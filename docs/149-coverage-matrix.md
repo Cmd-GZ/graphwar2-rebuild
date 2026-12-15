@@ -106,7 +106,7 @@
 | `graphwar_button.rs` | 6 | 3 | `src/graphwar_button.rs` | 72 | 观测 |
 | `graphwar_campaign_control.rs` | 1 | 1 | `src/graphwar_campaign_control.rs` | 50 | 观测 |
 | `graphwar_client_connection_handler.rs` | 8 | 16 | `src/graphwar_client_connection_handler.rs` | 44 | 观测 |
-| `graphwar_color_manager.rs` | 4 | 6 | `src/graphwar_color_manager.rs` | 36 | 观测 |
+| `graphwar_color_manager.rs` | 4 | 6 | `src/graphwar_color_manager.rs` | 34 | 观测 |
 | `graphwar_computer_player_manager.rs` | 5 | 27 | `src/graphwar_computer_player_manager.rs` | 58 | 观测 |
 | `graphwar_crash_reporter.rs` | 0 | 0 | `src/graphwar_crash_reporter.rs` | 25 | 观测 |
 | `graphwar_draw_util.rs` | 1 | 4 | `src/graphwar_draw_util.rs` | 4 | 观测 |
@@ -123,7 +123,7 @@
 | `graphwar_game_recorder.rs` | 2 | 4 | `src/graphwar_game_recorder.rs` | 29 | 观测 |
 | `graphwar_game_server.rs` | 3 | 86 | `src/graphwar_game_server.rs+src/server.rs` | 48 | 逐位 |
 | `graphwar_game_state_manager.rs` | 33 | 207 | `src/game.rs+src/turnstate.rs+src/graphwar_game_state_manager.rs` | 259 | 逐位 |
-| `graphwar_graphics_manager.rs` | 6 | 8 | `src/graphwar_graphics_manager.rs` | 27 | 观测 |
+| `graphwar_graphics_manager.rs` | 6 | 8 | `src/graphwar_graphics_manager.rs` | 26 | 观测 |
 | `graphwar_id_maker.rs` | 0 | 0 | `src/graphwar_id_maker.rs` | 3 | 逐位 |
 | `graphwar_lan_broadcaster_v6.rs` | 4 | 4 | `src/graphwar_lan_broadcaster_v6.rs` | 35 | 观测 |
 | `graphwar_lan_vbox.rs` | 11 | 19 | `src/graphwar_lan_vbox.rs` | 78 | 观测 |
@@ -146,7 +146,7 @@
 | `graphwar_player_config.rs` | 0 | 0 | `src/graphwar_player_config.rs` | 11 | 观测 |
 | `graphwar_player_manager.rs` | 3 | 6 | `src/graphwar_player_manager.rs` | 19 | 观测 |
 | `graphwar_player_screen_control.rs` | 8 | 22 | `src/graphwar_player_screen_control.rs` | 41 | 观测 |
-| `graphwar_rank_manager.rs` | 4 | 4 | `src/graphwar_rank_manager.rs` | 17 | 观测 |
+| `graphwar_rank_manager.rs` | 4 | 4 | `src/graphwar_rank_manager.rs` | 16 | 观测 |
 | `graphwar_remote_event_handler.rs` | 3 | 171 | `src/graphwar_remote_event_handler.rs` | 232 | 观测 |
 | `graphwar_replay_control.rs` | 2 | 9 | `src/graphwar_replay_control.rs` | 12 | 观测 |
 | `graphwar_replay_player.rs` | 5 | 18 | `src/graphwar_replay_player.rs` | 49 | 观测 |
@@ -261,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（143 个文件、6466 条 `fn`） | `436ddcf55965ffec0517e2ca0da24fcf7d0084af939d7130fd3c14e4b5f4fa41` |
+| `src/` 树（143 个文件、6462 条 `fn`） | `f265623a28a793d81a556c01d63992ab55095cbddc7803188099181fa28fca98` |
 

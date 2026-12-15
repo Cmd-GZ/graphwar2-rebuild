@@ -256,9 +256,9 @@ fn soldier_count_runs_the_original_add_and_deferred_remove_loops() {
                 .add_to_team(47, GraphwarTeam::Team2);
             let graphics = modules.get_module::<GraphwarGraphicsManager>().unwrap();
             let mut graphics = graphics.borrow_mut();
-            graphics.set_skin_graphics(47, skin);
-            graphics.set_face_graphics(47, "face");
-            graphics.set_hat_graphics(47, "hat");
+            graphics.set_skin_graphics(47, skin.to_owned());
+            graphics.set_face_graphics(47, "face".to_owned());
+            graphics.set_hat_graphics(47, "hat".to_owned());
         }
         drop(modules);
         c.event_handler.process_events();

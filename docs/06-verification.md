@@ -2398,3 +2398,25 @@ cargo test --offline --test server_connection_truth --test player_screen_cutover
 〔逐位〕对局页以初始强引用 1、弱引用 5 和空白数据区运行两种事件。十份镜像中，两个槽都只将数据区 `+0x8b` 置 1，引用计数另验。没有把事件指针解释成独立方法地址。〔观测〕Mac 的 `#2`、服务端的 `#4` 均出现两张表共用同一对槽。〔未知〕折叠前各闭包的完整源码写法。
 
 〔观测〕相对 `00082f9`，11 个未知起点转入 `L6-subscriber`，其余 13 个槽入口只有 FDE。与[管理器](#84-管理器回调与实际方法参数)和[音频](#79-音频订阅和三次时钟查询)合计覆盖 [WeakCaller 登记](../tools/weak_specializations.py)中的 62 个不同闭包体。玩家页的点击、落盘和重新进页另见[客户端验收](16-client.md#112-玩家页点选和重新进页)。
+
+## 86. 外观段位和队伍配色
+
+```bash
+.reference/venv/bin/python tools/manager_callbacks.py --check
+.reference/venv/bin/python tools/appearance_sync.py --check
+.reference/venv/bin/python tools/color_selection.py --check
+.reference/venv/bin/python tools/server_connection_oracle.py --check
+cargo test --offline --test appearance_sync_truth --test graphwar_color_manager --test graphwar_graphics_manager --test graphwar_rank_manager
+```
+
+〔观测〕第一组把相同输入交给 Linux、Android 和四版 Mac 双架构的订阅闭包及业务方法。每份映像执行外观 19 步、段位 15 步、颜色 10 步。`NewConnection` 不传给重发方法，`EntityRemoved` 原样传给删除方法。另向 Linux 三个删除方法传错标签，分别在 `0x469347`、`0x454ee0`、`0x4655d0` 触发显式 panic。未执行展开。
+
+〔逐位〕[44 步的 45 条事件](../fixtures/appearance_sync_truth.jsonl)比较标签、实体、有效载荷和表长。三张外观表按 51、53、55 重发。对拍 Rust 时只在同一张表内忽略随机桶序。外观 setter 让表沿用输入的指针、容量和字节，队列保存副本。用带额外容量的空串、中间含零的 UTF-8、替换和重复删除区分两者。在 Mac 另查到旧分配的释放。段位按 `Option<u32>` 对照，`None` 忽略空闲字，`Some(0)` 保留。颜色使用预置表，另在 Android 和 Mac 2.0.53、54 的两架构直接调用 `set_color` 检查覆盖和重发。
+
+〔观测〕Linux 队列已有读借用时，`set_skin_graphics` 在 `0x468d44` 进入借用失败路径，皮肤表还为空。`set_rank` 到 `0x45513f` 时已有新记录。两者都未入队。该合成反例约束写入顺序。
+
+〔逐位〕[选色矩阵](../fixtures/color_selection_truth.jsonl)使用原版构造器。每队按 64 个占用掩码、6 个起点检查颜色、61 号事件、原键覆盖及随机流位置。随机输入替代线程状态访问器，保留原版取数指令。十份映像各核对 768 个组合和 2 个缺池样本。额外把 Linux 的一个池长改为 0，确认取完两个字后到 `0x46502d`，此时没有发事件。该输入不由正常构造产生。选色规则见[战役与队伍](10-campaign.md)。
+
+〔观测〕Linux `0x5241e9`、Android `0x419148` 实际调用初始化。另执行 `0x465070`、`0x49c660` 和 Mac 2.0.57、60 的四个具名入口，六处返回表与十个构造器的队伍、颜色、长度及容量一致。四版 Mac 均保留 `HashMap<GraphwarTeam, Vec<GraphwarColor>, RandomState>` 的插入实例，2.0.60 arm64 `0x843c0` 使用 `rand::random::<usize>`。复原端仍显式注入随机源，未恢复原版线程局部状态的所有调用关系。
+
+相对 `f101f47`，只有 `0x465070..0x46545e` 从未知转为有执行证据的表外入口。S4 对照差 237 行。Linux 实现入口 498 条（426 + 70 + 2），待查线索 381 条。新增项已包含在 Android 132 组中。

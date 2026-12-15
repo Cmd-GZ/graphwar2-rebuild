@@ -4706,10 +4706,8 @@ pub mod godot_host {
                 } = req
                 {
                     rank_reqs += 1;
-                    let info = rank_mgr.set_rank(player_id, flag, level);
-                    if info.flag == SET_RANK_INSERT {
-                        applied_rank = Some(info.rank);
-                    }
+                    rank_mgr.set_rank(player_id, (flag == SET_RANK_INSERT).then_some(level));
+                    applied_rank = rank_mgr.rank_of(player_id);
                 }
             }
 

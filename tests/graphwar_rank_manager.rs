@@ -8,7 +8,7 @@
 //! | `two_subscriptions` | `new_connection_event`/`entity_removed_event` → 两个方法 | **逐位**（两个闭包的 `adr` 目标） |
 //! | `tags_match_the_event_table` | 67/66/5/14 与 `events.rs` 一致 | **逐位**（两侧独立） |
 //! | `rank_info_is_flag_value_player` | 载荷 `+8/+0xc/+0x10` 三个 dword | **逐位**（arm64 `stp`+`str` 与 x86 三处 `mov` 互校） |
-//! | `set_rank_writes_or_removes` | `op == 1` 写入，否则撤销，两条路都发一条 | **逐位**（`cmp w2,#1`） |
+//! | `set_rank_writes_or_removes` | `Some` 写入、`None` 撤销，两条路都发一条 | **逐位**（`cmp w2,#1`） |
 //! | `send_all_sets_flag_to_one` | 广播时 `+8` 恒为 1 | **逐位**（x86 `mov dword [rsp+8], 1`） |
 //! | `one_map_not_two` | 只有一张表（`self+0x18`，hasher `+0x38`） | **逐位**（`hash(self+0x38)`，docs/112 §5.3 修正） |
 //! | `module_emits_67_not_66` | 本模块只发 67 | **观测**（4 个函数里没有 tag 66 的构造） |
@@ -16,7 +16,7 @@
 
 use gw2_rebuild::events;
 
-use gw2_rebuild::graphwar_event_handler;
+use gw2_rebuild::graphwar_event_queue::QueuedEvent;
 use gw2_rebuild::graphwar_rank_manager;
 
 use graphwar_rank_manager::*;
@@ -62,53 +62,33 @@ fn rank_info_is_flag_value_player() {
     assert_eq!(e.triple(), (1, 17, 42));
 }
 
-/// `set_rank(player_id, op, rank)`：`op == 1` 写入，否则撤销；**两条路都发一条 (67)**。
+/// 写入与撤销都在队列中生成 67，含撤销不存在的键。
 #[test]
 fn set_rank_writes_or_removes() {
     let mut m = GraphwarRankManager::default();
-
-    let e = m.set_rank(42, SET_RANK_INSERT, 17);
-    assert_eq!(e.triple(), (1, 17, 42), "写入路：flag=1、value=rank、player=id");
+    m.set_rank(42, Some(17));
     assert_eq!(m.rank_of(42), Some(17));
-    assert_eq!(m.len(), 1);
-
-    // 覆盖写。
-    m.set_rank(42, SET_RANK_INSERT, 18);
+    m.set_rank(42, Some(18));
     assert_eq!(m.rank_of(42), Some(18));
     assert_eq!(m.len(), 1);
-
-    // 撤销路：表里删掉，但事件照样发（flag = 传进来的 op）。
-    let e = m.set_rank(42, 0, 18);
-    assert_eq!(e.triple(), (0, 18, 42));
+    m.set_rank(42, None);
     assert_eq!(m.rank_of(42), None);
+    m.set_rank(99, None);
     assert!(m.is_empty());
-
-    // 撤销一个不存在的玩家也不崩。
-    let e = m.set_rank(99, 0, 0);
-    assert_eq!(e.player_id, 99);
-    assert!(m.is_empty());
+    assert_eq!(m.take_outbox(), vec![events::Event::RankInfo; 4]);
 }
 
-/// 广播：每条都是 `flag = 1`，其余两个字段来自表。
+/// 重播只包含当前仍在表中的 Some 值，定义域字段由 appearance_sync_truth 逐条核对。
 #[test]
 fn send_all_sets_flag_to_one() {
     let mut m = GraphwarRankManager::default();
-    m.set_rank(1, SET_RANK_INSERT, 5);
-    m.set_rank(2, SET_RANK_INSERT, 9);
-
-    let mut all = m.send_all_info_events();
-    all.sort_unstable_by_key(|e| e.player_id);
-    assert_eq!(all.len(), 2);
-    assert!(all.iter().all(|i| i.flag == RANK_INFO_FLAG_SET));
-    assert_eq!(all[0].triple(), (1, 5, 1));
-    assert_eq!(all[1].triple(), (1, 9, 2));
-
-    // 空表广播出空向量。
-    assert!(
-        GraphwarRankManager::default()
-            .send_all_info_events()
-            .is_empty()
-    );
+    m.send_all_info_events();
+    assert_eq!(m.outbox_len(), 0);
+    m.set_rank(1, Some(5));
+    m.set_rank(2, Some(9));
+    m.take_outbox();
+    m.send_all_info_events();
+    assert_eq!(m.take_outbox(), vec![events::Event::RankInfo; 2]);
 }
 
 /// 只有**一张**表：`self + 0x18`，hasher 在表基 + 0x20（= `self + 0x38`）。
@@ -122,13 +102,15 @@ fn one_map_not_two() {
     assert_eq!(RANK_MAP_OFFSET + RANK_MAP_HASHER_OFFSET, 0x38);
 }
 
-/// 删实体：删到了返回 true，没删到返回 false。
+/// 重复删除不产生新的段位事件。
 #[test]
 fn entity_removed_drops_one() {
     let mut m = GraphwarRankManager::default();
-    m.set_rank(7, SET_RANK_INSERT, 3);
-    assert!(m.handle_entity_removed_event(7));
-    assert!(!m.handle_entity_removed_event(7));
+    m.set_rank(7, Some(3));
+    for _ in 0..2 {
+        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 7 });
+        assert_eq!(m.outbox_len(), 1);
+    }
     assert!(m.is_empty());
 }
 
@@ -140,10 +122,10 @@ fn module_emits_67_not_66() {
     assert_eq!(EVENT_RANK_REQUEST, 66);
 
     // 结构性的负结果：唯一的"分支"是 op 与 1 的比较，表里存的是外部给的值，
-    // 不做任何换算（`set_rank(.., op, rank)` 原样入表）。
+    // 不做任何换算（`set_rank(.., Some(rank))` 原样入表）。
     let mut m = GraphwarRankManager::default();
     for (id, rank) in [(1u32, 0u32), (2, 21), (3, 1000)] {
-        m.set_rank(id, SET_RANK_INSERT, rank);
+        m.set_rank(id, Some(rank));
     }
     assert_eq!(m.rank_of(1), Some(0));
     assert_eq!(m.rank_of(2), Some(21));

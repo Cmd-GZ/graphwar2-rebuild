@@ -1507,7 +1507,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4649e0		0x220	0x217	—	—	na:other	prop:third	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x464c00		0x110	0x107	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（rgbConnectingSetupWaitingForFunctionsCalculating）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
 0x464d10	graphwar_color_manager.rs::GraphwarColorManager::add_team_color	0x360	0x351	src/graphwar_color_manager.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x465070		0x3f0	0x3ee	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x465070	graphwar_color_manager.rs::GraphwarColorManager::init_team_colors	0x3f0	0x3ee	src/graphwar_color_manager.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x465070..0x46545e，Android 0x49c660 GraphwarColorManager::init_team_colors，计于 0x465070，执行见 tools/color_selection.py
 0x465460	graphwar_color_manager.rs::GraphwarColorManager::send_all_info_events	0x110	0x101	src/graphwar_color_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x465570	graphwar_color_manager.rs::GraphwarColorManager::handle_entity_removed_event	0x70	0x66	src/graphwar_color_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4655e0	graphwar_color_manager::GraphwarColorManager::subscribe_to_events_event_handler::{closure#1}	0x20	0x20	src/graphwar_color_manager.rs	callback	na:other	closure-in-fn	L6-manager	0	1	观测 表 0x957de8，注册 0x465620，closure-in-fn，WeakCaller 0x3d12c0，实参 0x465570 handle_entity_removed_event，见 fixtures/manager_callbacks.tsv

@@ -253,9 +253,9 @@ fn gsm_add_soldier_to_player_matches_three_platform_binary_truth() {
 
     // 玩家 500：Team1 + 完整外观（普通人类皮肤 -> DeathEffect）
     let _ = teams.add_to_team(500, GraphwarTeam::Team1);
-    let _ = graphics.set_skin_graphics(500, "human_0");
-    let _ = graphics.set_face_graphics(500, "face_smile");
-    let _ = graphics.set_hat_graphics(500, "hat_crown");
+    graphics.set_skin_graphics(500, "human_0".to_owned());
+    graphics.set_face_graphics(500, "face_smile".to_owned());
+    graphics.set_hat_graphics(500, "hat_crown".to_owned());
 
     // 连续添加 5 名士兵（验证不检查 GameState、不写 LifeState、完整外观继承与顺序）
     for idx in 0..MAX_SOLDIERS_PER_PLAYER {
@@ -314,7 +314,7 @@ fn gsm_add_soldier_to_player_matches_three_platform_binary_truth() {
 
     // 玩家 501：bot_ 皮肤（长度 >= 4 且以 "bot_" 开头）-> AshEffect
     let _ = teams.add_to_team(501, GraphwarTeam::Team2);
-    let _ = graphics.set_skin_graphics(501, "bot_4");
+    graphics.set_skin_graphics(501, "bot_4".to_owned());
     let bot_soldier = gsm
         .add_soldier_with_managers(
             &mut soldiers,
@@ -340,7 +340,7 @@ fn gsm_add_soldier_to_player_matches_three_platform_binary_truth() {
     );
 
     // 玩家 502：无队伍且皮肤为 "bot"（长度 3 < 4）-> 无 TeamInfo，且仍为 DeathEffect
-    let _ = graphics.set_skin_graphics(502, "bot");
+    graphics.set_skin_graphics(502, "bot".to_owned());
     let short_prefix = gsm
         .add_soldier_with_managers(
             &mut soldiers,

@@ -10,14 +10,14 @@
 //! | `base_is_random_mod_six_then_probe_plus_one` | 起点 = `random::<u64>() % 6`，探测 `+1` 回绕 | **逐位**（`udiv`+`msub`、`cmp`+`csinc`） |
 //! | `used_colors_are_skipped` | 已占用的颜色被跳过 | **逐位**（线性扫 `used` 的 3 字节） |
 //! | `fallback_is_random_rgb_mod_180` | 6 个全占 ⇒ `(r%180,g%180,b%180)` | **逐位**（`and #0xff` / `cmp #0xb4` / `csel`） |
-//! | `team_key_selects_the_pool` | 队号选池；没有该队 ⇒ 兜底 | **逐位**（`HashMap<u8,_>` 的键是 1 字节） |
+//! | `team_key_selects_the_pool` | 队号选池；没有该队 ⇒ 兜底 | **逐位**（`HashMap<GraphwarTeam,_>` 的键是 1 字节） |
 //! | `set_color_overrides_and_broadcasts` | 服务端 (61) 到了就采纳，不查池子 | **逐位**（`set_color` 只有 emit + insert） |
 //! | `color_info_payload_offsets` | 载荷 `+0x00` id、`+0x04..6` 颜色 | **逐位**（`str w1` / `strh w2` / `strb w9`） |
 #![allow(dead_code)]
 
 use gw2_rebuild::events;
 
-use gw2_rebuild::graphwar_event_handler;
+use gw2_rebuild::graphwar_event_queue::QueuedEvent;
 use gw2_rebuild::graphwar_color_manager;
 
 use graphwar_color_manager::*;
@@ -50,7 +50,7 @@ fn two_tables_are_exactly_docs_10_tables() {
         ]
     );
     assert_eq!(TEAM_POOL_LEN, 6);
-    assert_eq!((TEAM1_KEY, TEAM2_KEY), (0, 1));
+    assert_eq!((TEAM1_KEY.as_byte(), TEAM2_KEY.as_byte()), (0, 1));
 }
 
 /// 两表不相交（12 个值两两不同）——这是"同时活着的玩家颜色互不相同"的**唯一**原因。
@@ -72,19 +72,22 @@ fn base_is_random_mod_six_then_probe_plus_one() {
 
     // 起点 7 % 6 = 1 ⇒ Team1 的第 2 个。
     let mut rng = SeqRng::new(vec![7], vec![]);
-    let e = m.add_team_color(1, TEAM1_KEY, &mut rng);
-    assert_eq!(e.color.triple(), TEAM1_COLORS[1].triple());
+    m.add_team_color(1, TEAM1_KEY, &mut rng);
+    let e = m.color_of(1).unwrap();
+    assert_eq!(e.triple(), TEAM1_COLORS[1].triple());
 
     // 同一个起点再来一次：第 2 个已被占 ⇒ 探测到第 3 个（+1）。
     let mut rng = SeqRng::new(vec![7], vec![]);
-    let e = m.add_team_color(2, TEAM1_KEY, &mut rng);
-    assert_eq!(e.color.triple(), TEAM1_COLORS[2].triple());
+    m.add_team_color(2, TEAM1_KEY, &mut rng);
+    let e = m.color_of(2).unwrap();
+    assert_eq!(e.triple(), TEAM1_COLORS[2].triple());
 
     // 起点 5（= 最后一个）被占掉 ⇒ 探测回绕到 0（`csinc` 那条）。
     m.set_color(50, TEAM1_COLORS[5]);
     let mut rng = SeqRng::new(vec![5], vec![]);
-    let e = m.add_team_color(3, TEAM1_KEY, &mut rng);
-    assert_eq!(e.color.triple(), TEAM1_COLORS[0].triple());
+    m.add_team_color(3, TEAM1_KEY, &mut rng);
+    let e = m.color_of(3).unwrap();
+    assert_eq!(e.triple(), TEAM1_COLORS[0].triple());
 }
 
 /// `used` 里的颜色会被跳过（同一颜色的活人不会出现两次）。
@@ -96,8 +99,9 @@ fn used_colors_are_skipped() {
     m.set_color(101, TEAM1_COLORS[1]);
     // 起点 0 ⇒ 跳到 2。
     let mut rng = SeqRng::new(vec![0], vec![]);
-    let e = m.add_team_color(1, TEAM1_KEY, &mut rng);
-    assert_eq!(e.color.triple(), TEAM1_COLORS[2].triple());
+    m.add_team_color(1, TEAM1_KEY, &mut rng);
+    let e = m.color_of(1).unwrap();
+    assert_eq!(e.triple(), TEAM1_COLORS[2].triple());
     assert_eq!(m.color_of(1), Some(TEAM1_COLORS[2]));
     assert_eq!(m.len(), 3);
 }
@@ -111,10 +115,11 @@ fn fallback_is_random_rgb_mod_180() {
     }
     // 起点随意，但 6 个都被占 ⇒ 走到兜底；三个 u8 分别取模 180。
     let mut rng = SeqRng::new(vec![0], vec![181, 0, 200]);
-    let e = m.add_team_color(1, TEAM1_KEY, &mut rng);
-    assert_eq!(e.color.triple(), (1, 0, 20), "181%180=1、0%180=0、200%180=20");
+    m.add_team_color(1, TEAM1_KEY, &mut rng);
+    let e = m.color_of(1).unwrap();
+    assert_eq!(e.triple(), (1, 0, 20), "181%180=1、0%180=0、200%180=20");
     // 兜底色同样写进占用表，但**不一定**与池子里的颜色不同（原版不判重）。
-    assert_eq!(m.color_of(1), Some(e.color));
+    assert_eq!(m.len(), 7);
 }
 
 /// 队号选池：`0` → Team1、`1` → Team2；没有这个队 ⇒ 兜底随机色。
@@ -122,16 +127,20 @@ fn fallback_is_random_rgb_mod_180() {
 fn team_key_selects_the_pool() {
     let mut m = GraphwarColorManager::default();
     let mut rng = SeqRng::new(vec![0, 0], vec![10, 20, 30]);
-    let a = m.add_team_color(1, TEAM1_KEY, &mut rng);
-    let b = m.add_team_color(2, TEAM2_KEY, &mut rng);
-    assert_eq!(a.color.triple(), TEAM1_COLORS[0].triple());
-    assert_eq!(b.color.triple(), TEAM2_COLORS[0].triple());
+    m.add_team_color(1, TEAM1_KEY, &mut rng);
+    let a = m.color_of(1).unwrap();
+    m.add_team_color(2, TEAM2_KEY, &mut rng);
+    let b = m.color_of(2).unwrap();
+    assert_eq!(a.triple(), TEAM1_COLORS[0].triple());
+    assert_eq!(b.triple(), TEAM2_COLORS[0].triple());
 
-    // 队号 2 不存在 ⇒ 直接兜底（三个 u8 各 %180）。
+    // 合成缺池，仍传入有效的队伍枚举。
+    m.pools.remove(&TEAM2_KEY);
     let mut rng = SeqRng::new(vec![], vec![10, 20, 30]);
-    let c = m.add_team_color(3, 2, &mut rng);
-    assert_eq!(c.color.triple(), (10, 20, 30));
-    assert!(m.pool(2).is_none());
+    m.add_team_color(3, TEAM2_KEY, &mut rng);
+    let c = m.color_of(3).unwrap();
+    assert_eq!(c.triple(), (10, 20, 30));
+    assert!(m.pool(TEAM2_KEY).is_none());
     assert_eq!(m.pool(TEAM1_KEY).map(|p| p.len()), Some(6));
 }
 
@@ -139,17 +148,19 @@ fn team_key_selects_the_pool() {
 #[test]
 fn set_color_overrides_and_broadcasts() {
     let mut m = GraphwarColorManager::default();
-    let e = m.set_color(5, GraphwarColor::new(1, 2, 3));
-    assert_eq!((e.entity_id, e.color.triple()), (5, (1, 2, 3)));
-    // 覆盖成池子外的颜色也必须原样接受。
-    let e = m.set_color(5, GraphwarColor::new(9, 9, 9));
-    assert_eq!(e.color.triple(), (9, 9, 9));
+    m.set_color(5, GraphwarColor::new(1, 2, 3));
+    assert_eq!(m.color_of(5), Some(GraphwarColor::new(1, 2, 3)));
+    let replacement = GraphwarColor::new(9, 9, 9);
+    m.set_color(5, replacement);
+    assert_eq!(m.color_of(5), Some(replacement));
     assert_eq!(m.len(), 1);
-    // 广播与占用表一致。
-    assert_eq!(m.send_all_info_events(), vec![e]);
-    // 删实体 ⇒ 颜色回到池子（表里没了）。
-    assert!(m.handle_entity_removed_event(5));
-    assert!(!m.handle_entity_removed_event(5));
+    assert_eq!(m.take_outbox(), vec![events::Event::ColorInfo; 2]);
+    m.send_all_info_events();
+    assert_eq!(m.take_outbox(), [events::Event::ColorInfo]);
+    for _ in 0..2 {
+        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 5 });
+    }
+    assert_eq!(m.outbox_len(), 0);
     assert!(m.is_empty());
 }
 

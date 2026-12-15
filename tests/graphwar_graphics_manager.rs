@@ -16,7 +16,7 @@
 
 use gw2_rebuild::events;
 
-use gw2_rebuild::graphwar_event_handler;
+use gw2_rebuild::graphwar_event_queue::QueuedEvent;
 use gw2_rebuild::graphwar_graphics_manager;
 
 use graphwar_graphics_manager::*;
@@ -97,14 +97,11 @@ fn three_maps_are_thirty_bytes_apart() {
 fn setters_write_their_own_table() {
     let mut g = GraphwarGraphicsManager::default();
 
-    let e = g.set_skin_graphics(7, "skin_3");
-    assert_eq!((e.kind, e.player_id, e.name.as_str()), (GraphicsKind::Skin, 7, "skin_3"));
-
-    let e = g.set_face_graphics(7, "face_5");
-    assert_eq!((e.kind, e.player_id, e.name.as_str()), (GraphicsKind::Face, 7, "face_5"));
-
-    let e = g.set_hat_graphics(7, "hat_1");
-    assert_eq!((e.kind, e.player_id, e.name.as_str()), (GraphicsKind::Hat, 7, "hat_1"));
+    g.set_skin_graphics(7, "skin_3".to_owned());
+    g.set_face_graphics(7, "face_5".to_owned());
+    g.set_hat_graphics(7, "hat_1".to_owned());
+    use events::Event::*;
+    assert_eq!(g.take_outbox(), [SkinGraphicsInfo, FaceGraphicsInfo, HatGraphicsInfo]);
 
     assert_eq!(g.skins.get(&7).map(String::as_str), Some("skin_3"));
     assert_eq!(g.faces.get(&7).map(String::as_str), Some("face_5"));
@@ -121,8 +118,8 @@ fn setters_write_their_own_table() {
 #[test]
 fn set_overwrites() {
     let mut g = GraphwarGraphicsManager::default();
-    g.set_skin_graphics(1, "a");
-    g.set_skin_graphics(1, "b");
+    g.set_skin_graphics(1, "a".to_owned());
+    g.set_skin_graphics(1, "b".to_owned());
     assert_eq!(g.skins.len(), 1);
     assert_eq!(g.skins.get(&1).map(String::as_str), Some("b"));
 }
@@ -131,28 +128,15 @@ fn set_overwrites() {
 #[test]
 fn send_all_replays_skin_face_hat() {
     let mut g = GraphwarGraphicsManager::default();
-    g.set_skin_graphics(1, "s1");
-    g.set_skin_graphics(2, "s2");
-    g.set_face_graphics(1, "f1");
-    g.set_hat_graphics(1, "h1");
-    g.set_hat_graphics(3, "h3");
+    g.set_skin_graphics(1, "s1".to_owned());
+    g.set_skin_graphics(2, "s2".to_owned());
+    g.set_face_graphics(1, "f1".to_owned());
+    g.set_hat_graphics(1, "h1".to_owned());
+    g.set_hat_graphics(3, "h3".to_owned());
 
-    let all = g.send_all_info_events();
-    assert_eq!(all.len(), 5);
-
-    let kinds: Vec<GraphicsKind> = all.iter().map(|i| i.kind).collect();
-    assert_eq!(
-        kinds,
-        vec![
-            GraphicsKind::Skin,
-            GraphicsKind::Skin,
-            GraphicsKind::Face,
-            GraphicsKind::Hat,
-            GraphicsKind::Hat
-        ],
-        "三个循环的顺序是 皮肤 → 脸 → 帽子"
-    );
-    let tags: Vec<u16> = all.iter().map(|i| i.tag()).collect();
+    g.take_outbox();
+    g.send_all_info_events();
+    let tags: Vec<u16> = g.take_outbox().iter().map(|i| i.wire_tag()).collect();
     assert_eq!(tags, vec![51, 51, 53, 55, 55]);
 }
 
@@ -160,16 +144,18 @@ fn send_all_replays_skin_face_hat() {
 #[test]
 fn entity_removed_clears_all_three() {
     let mut g = GraphwarGraphicsManager::default();
-    g.set_skin_graphics(9, "s");
-    g.set_face_graphics(9, "f");
-    g.set_hat_graphics(9, "h");
-    g.set_skin_graphics(10, "s10");
+    g.set_skin_graphics(9, "s".to_owned());
+    g.set_face_graphics(9, "f".to_owned());
+    g.set_hat_graphics(9, "h".to_owned());
+    g.set_skin_graphics(10, "s10".to_owned());
 
-    assert_eq!(g.handle_entity_removed_event(9), 3);
+    g.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9 });
     assert_eq!(g.graphics_of(9), [None, None, None]);
     assert_eq!(g.skins.len(), 1);
-    assert_eq!(g.handle_entity_removed_event(9), 0);
-    assert_eq!(g.handle_entity_removed_event(10), 1);
+    g.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9 });
+    assert_eq!(g.skins.len(), 1);
+    g.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 10 });
+    assert!(g.skins.is_empty());
 }
 
 /// **`GraphwarTextureLoader` 不在本模块**：它是 `graphwar_texture_loader`，

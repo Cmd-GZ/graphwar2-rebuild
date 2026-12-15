@@ -1204,9 +1204,9 @@ fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
     colors.set_color(2, GraphwarColor::new(40, 50, 60));
     colors.set_color(3, GraphwarColor::new(70, 80, 90));
     for sid in [101u32, 201, 301] {
-        graphics.set_skin_graphics(sid, "yellow");
-        graphics.set_face_graphics(sid, "regular_eyes");
-        graphics.set_hat_graphics(sid, "soldier_helmet");
+        graphics.set_skin_graphics(sid, "yellow".to_owned());
+        graphics.set_face_graphics(sid, "regular_eyes".to_owned());
+        graphics.set_hat_graphics(sid, "soldier_helmet".to_owned());
     }
     pos_mgr.borrow().set_position(101, [-5.0, 2.0, 0.8]);
     pos_mgr.borrow().set_position(201, [5.0, 3.0, 0.8]);

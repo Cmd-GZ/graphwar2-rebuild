@@ -115,23 +115,30 @@ def mac_rows(vm, image, rows):
         yield local, trace, name
 
 
-def seed_table(linux, vm, rc, width, keys):
+def seed_map(linux, vm, table, width, entries):
     # Supply one legal hashbrown layout. Hash u32 keys with the original
     # Linux routine. Mirrored control bytes allow 8- and 16-byte probes.
     ctrl = vm.alloc(32 * width + 48) + 32 * width
     state = bytearray([255] * 32)
     key, seed = linux.alloc(4), linux.alloc(16)
     linux.wr(seed, struct.pack('<QQ', 11, 22))
-    for index, k in enumerate(keys):
+    require(len(entries) <= 28, 'table too large')
+    for k, bucket in entries.items():
+        require(len(bucket) == width, 'bucket size')
         linux.wr(key, struct.pack('<I', k))
         h = linux.invoke(0x47dec0, seed, key)
         j = h & 31
         while state[j] != 255:
             j = (j + 1) & 31
         state[j] = h >> 57
-        vm.wr(ctrl - width * (j + 1), struct.pack('<II', k, index % 4)[:width])
+        vm.wr(ctrl - width * (j + 1), bucket)
     vm.wr(ctrl, bytes(state + state[:16]))
-    vm.wr(rc + 48, struct.pack('<6Q', ctrl, 31, 28 - len(keys), len(keys), 11, 22))
+    vm.wr(table, struct.pack('<6Q', ctrl, 31, 28 - len(entries), len(entries), 11, 22))
+
+
+def seed_table(linux, vm, rc, width, keys):
+    entries = {k: struct.pack('<II', k, i % 4)[:width] for i, k in enumerate(keys)}
+    seed_map(linux, vm, rc + 48, width, entries)
 
 
 def live(linux, vm, owner, tables, keys, head, operations):
@@ -179,7 +186,7 @@ def cases(linux, vm, rows, locations):
             ('send', 14, 17)])
 
 
-def wrong_tag(vm, rows):
+def check_wrong_tag(vm, methods):
     """Stop before panic formatting, without continuing into unwinding."""
     seen = []
 
@@ -192,14 +199,14 @@ def wrong_tag(vm, rows):
 
     hook = vm.uc.hook_add(UC_HOOK_CODE, trap, begin=0x925660, end=0x925660)
     try:
-        for row in rows:
-            if row[0][1] in TARGETS and row[2] == 'entity_removed_event':
-                event = vm.alloc(72)
-                vm.wr(event, struct.pack('<Q', (1 << 63) + 5).ljust(72, b'\0'))
-                vm.call(row[6][1], [vm.alloc(72), event])
+        for addr, site in methods:
+            event = vm.alloc(72)
+            vm.wr(event, struct.pack('<Q', (1 << 63) + 5).ljust(72, b'\0'))
+            vm.call(addr, [vm.alloc(192), event])
+            require(seen == [(site, b'explicit panic')], f'{addr:#x} {seen}')
+            seen.clear()
     finally:
         vm.uc.hook_del(hook)
-    require(sorted(seen) == [(0x4658c8, b'explicit panic'), (0x478448, b'explicit panic')], str(seen))
 
 
 def report(rows, history):
@@ -239,7 +246,8 @@ def main():
             history[version + '_' + arch] = data
             require(truth == list(cases(x, vm, rows, [r[0] for r in data])), f'{version} {arch} live')
             print(version, arch, 'WeakCaller entries reached:', sum(bool(t) for _, t, _ in data))
-    wrong_tag(x, rows)
+    methods = [row[6][1] for row in rows if row[0][1] in TARGETS and row[2] == 'entity_removed_event']
+    check_wrong_tag(x, zip(sorted(methods), (0x4658c8, 0x478448), strict=True))
     raw = report(rows, history)
     if write:
         OUT.write_bytes(raw)

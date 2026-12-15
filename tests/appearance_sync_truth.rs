@@ -1,0 +1,284 @@
+//! Replay tools/appearance_sync.py (two ELF images and four universal Mach-O builds).
+use gw2_rebuild::{
+    graphwar_color_manager::{GraphwarColor, GraphwarColorManager},
+    graphwar_event_handler::GraphwarEventHandler,
+    graphwar_event_queue::{GraphwarEventQueue, QueuedEvent},
+    graphwar_graphics_manager::{GraphicsKind, GraphwarGraphicsManager},
+    graphwar_rank_manager::GraphwarRankManager,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{cell::RefCell, rc::Rc};
+
+#[derive(Deserialize)]
+struct Case {
+    owner: String,
+    initial: Vec<[u32; 4]>,
+    steps: Vec<Step>,
+}
+
+#[derive(Deserialize)]
+struct Step {
+    op: String,
+    key: u32,
+    value: Value,
+    emitted: Vec<Value>,
+    sizes: Vec<usize>,
+}
+
+fn payload(ev: QueuedEvent, graphics: &GraphwarGraphicsManager) -> Value {
+    use QueuedEvent::*;
+    let tag = ev.wire_tag();
+    match ev {
+        SkinGraphicsInfo {
+            entity_id,
+            graphics_str,
+        }
+        | FaceGraphicsInfo {
+            entity_id,
+            graphics_str,
+        }
+        | HatGraphicsInfo {
+            entity_id,
+            graphics_str,
+        } => {
+            let kind = GraphicsKind::ALL[usize::from((tag - 51) / 2)];
+            let stored = &graphics.table(kind)[&entity_id];
+            assert_eq!(stored, &graphics_str);
+            assert_eq!(graphics_str.capacity(), graphics_str.len());
+            if !graphics_str.is_empty() {
+                assert_ne!(graphics_str.as_ptr(), stored.as_ptr());
+            }
+            json!([tag, entity_id, graphics_str])
+        }
+        RankInfo { entity_id, rank } => json!([tag, entity_id, rank]),
+        ColorInfo { entity_id, r, g, b } => json!([tag, entity_id, r, g, b]),
+        _ => panic!("unexpected event {ev:?}"),
+    }
+}
+
+#[test]
+fn setters_and_two_weak_subscriptions_per_manager() {
+    for row in include_str!("../fixtures/appearance_sync_truth.jsonl").lines() {
+        let case: Case = serde_json::from_str(row).unwrap();
+        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+        let graphics =
+            GraphwarGraphicsManager::new(&mut handler, queue.clone(), Default::default());
+        let rank = GraphwarRankManager::new(&mut handler, queue.clone(), Default::default());
+        let color = GraphwarColorManager::new(&mut handler, queue.clone(), Default::default());
+        for [id, r, g, b] in case.initial {
+            color.borrow_mut().set_color(
+                id,
+                GraphwarColor::new(
+                    r.try_into().unwrap(),
+                    g.try_into().unwrap(),
+                    b.try_into().unwrap(),
+                ),
+            );
+        }
+        queue.borrow_mut().drain_entries();
+        for (idx, step) in case.steps.into_iter().enumerate() {
+            let Step {
+                op,
+                key,
+                value,
+                mut emitted,
+                sizes,
+            } = step;
+            let label = format!("{} {idx} {op}", case.owner);
+            match op.as_str() {
+                "skin" | "face" | "hat" => {
+                    let text = value.as_str().unwrap();
+                    let mut input = String::with_capacity(text.len() + 19);
+                    input.push_str(text);
+                    let (ptr, cap) = (input.as_ptr(), input.capacity());
+                    let mut mgr = graphics.borrow_mut();
+                    let kind = match op.as_str() {
+                        "skin" => {
+                            mgr.set_skin_graphics(key, input);
+                            GraphicsKind::Skin
+                        }
+                        "face" => {
+                            mgr.set_face_graphics(key, input);
+                            GraphicsKind::Face
+                        }
+                        _ => {
+                            mgr.set_hat_graphics(key, input);
+                            GraphicsKind::Hat
+                        }
+                    };
+                    let stored = &mgr.table(kind)[&key];
+                    assert_eq!((stored.as_ptr(), stored.capacity()), (ptr, cap), "{label}");
+                }
+                "rank" => rank
+                    .borrow_mut()
+                    .set_rank(key, serde_json::from_value(value).unwrap()),
+                "send" | "remove" => {
+                    let event = if op == "send" {
+                        QueuedEvent::NewConnection { connection_id: key }
+                    } else {
+                        QueuedEvent::EntityRemoved { entity_id: key }
+                    };
+                    queue.borrow_mut().add_event(event);
+                    assert!(handler.process_next_event().unwrap().1, "{label}");
+                }
+                _ => panic!("{label}"),
+            }
+            let gfx = graphics.borrow();
+            let actual_sizes = match case.owner.as_str() {
+                "GraphwarGraphicsManager" => GraphicsKind::ALL.map(|k| gfx.table(k).len()).to_vec(),
+                "GraphwarRankManager" => vec![rank.borrow().len()],
+                "GraphwarColorManager" => vec![color.borrow().len()],
+                _ => panic!("{label}"),
+            };
+            assert_eq!(actual_sizes, sizes, "{label}");
+            let mut actual: Vec<_> = queue
+                .borrow_mut()
+                .drain_entries()
+                .into_iter()
+                .map(|ev| payload(ev, &gfx))
+                .collect();
+            // RandomState decides the order of keys within a table. Preserve the order of tables.
+            assert!(
+                actual
+                    .iter()
+                    .map(|r| &r[0])
+                    .eq(emitted.iter().map(|r| &r[0])),
+                "{label} {actual:?} != {emitted:?}"
+            );
+            for payloads in [&mut actual, &mut emitted] {
+                payloads.sort_by_key(|v| (v[0].as_u64().unwrap(), v[1].as_u64().unwrap()));
+            }
+            assert_eq!(actual, emitted, "{label}");
+        }
+    }
+}
+
+#[test]
+fn removal_is_a_checked_event_at_the_method_boundary() {
+    const WRONG: QueuedEvent = QueuedEvent::NewConnection { connection_id: 0 };
+    for invoke in [
+        (|| GraphwarGraphicsManager::default().handle_entity_removed_event(&WRONG)) as fn(),
+        || GraphwarRankManager::default().handle_entity_removed_event(&WRONG),
+        || GraphwarColorManager::default().handle_entity_removed_event(&WRONG),
+    ] {
+        assert!(std::panic::catch_unwind(invoke).is_err());
+    }
+}
+
+#[derive(Deserialize)]
+struct Palette {
+    team: u8,
+    palette: [[u8; 3]; 6],
+    words: [[u32; 5]; 6],
+    grid: Vec<[[u8; 4]; 6]>,
+    missing: [u8; 4],
+}
+
+struct Words {
+    data: [u32; 5],
+    pos: usize,
+}
+
+impl gw2_rebuild::graphwar_color_manager::ColorRng for Words {
+    fn next_usize(&mut self) -> usize {
+        let n = self.data[self.pos] as u64 | (self.data[self.pos + 1] as u64) << 32;
+        self.pos += 2;
+        n as usize
+    }
+    fn next_u8(&mut self) -> u8 {
+        self.pos += 1;
+        self.data[self.pos - 1] as u8
+    }
+}
+
+#[test]
+fn team_color_grid_and_random_stream_position() {
+    use gw2_rebuild::graphwar_team_manager::GraphwarTeam;
+    for row in include_str!("../fixtures/color_selection_truth.jsonl").lines() {
+        let palette: Palette = serde_json::from_str(row).unwrap();
+        let team = GraphwarTeam::from_byte(palette.team).unwrap();
+        let expected = palette.palette.map(|[r, g, b]| GraphwarColor::new(r, g, b));
+        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+        let manager = GraphwarColorManager::new(&mut handler, queue.clone(), Default::default());
+        let mut mgr = manager.borrow_mut();
+        assert_eq!(mgr.pools[&team], expected);
+        assert_eq!(mgr.pools[&team].capacity(), 8);
+        assert_eq!(palette.grid.len(), 64);
+        let mut choose = |mask: Option<usize>, data, [r, g, b, words]: [u8; 4]| {
+            mgr.used.clear();
+            for (i, color) in expected.iter().enumerate() {
+                if mask.unwrap_or(0) & (1 << i) != 0 {
+                    mgr.used.insert(i as u32, *color);
+                }
+            }
+            let mut table = mgr.used.clone();
+            table.insert(0, GraphwarColor::new(r, g, b));
+            let mut rng = Words { data, pos: 0 };
+            if mask.is_none() {
+                mgr.pools.remove(&team);
+            }
+            mgr.add_team_color(0, team, &mut rng);
+            assert_eq!(rng.pos, usize::from(words));
+            assert_eq!(mgr.used, table);
+            assert_eq!(
+                queue.borrow_mut().drain_entries(),
+                [QueuedEvent::ColorInfo {
+                    entity_id: 0,
+                    r,
+                    g,
+                    b
+                }]
+            );
+        };
+        for (mask, results) in palette.grid.iter().enumerate() {
+            for (data, &result) in palette.words.into_iter().zip(results) {
+                choose(Some(mask), data, result);
+            }
+        }
+        choose(None, palette.words[3], palette.missing);
+    }
+}
+
+#[test]
+fn present_but_empty_pool_reaches_remainder_by_zero_after_start_draw() {
+    use gw2_rebuild::graphwar_color_manager::TEAM1_KEY;
+    let mut mgr = GraphwarColorManager::default();
+    mgr.pools.get_mut(&TEAM1_KEY).unwrap().clear();
+    let mut rng = Words {
+        data: [1; 5],
+        pos: 0,
+    };
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        mgr.add_team_color(0, TEAM1_KEY, &mut rng);
+    }));
+    assert!(outcome.is_err());
+    assert_eq!(rng.pos, 2);
+    assert!(mgr.used.is_empty());
+    assert_eq!(mgr.outbox_len(), 0);
+}
+
+#[test]
+fn busy_queue_distinguishes_which_table_already_changed() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+    let graphics = GraphwarGraphicsManager::new(&mut handler, queue.clone(), Default::default());
+    let rank = GraphwarRankManager::new(&mut handler, queue.clone(), Default::default());
+    let busy = queue.borrow();
+    assert!(catch_unwind(AssertUnwindSafe(|| {
+        graphics
+            .borrow_mut()
+            .set_skin_graphics(u32::MAX, "occupied".to_owned());
+    }))
+    .is_err());
+    assert!(graphics.borrow().skins.is_empty());
+    assert!(catch_unwind(AssertUnwindSafe(|| {
+        rank.borrow_mut().set_rank(u32::MAX, Some(0));
+    }))
+    .is_err());
+    assert_eq!(rank.borrow().rank_of(u32::MAX), Some(0));
+    assert_eq!(busy.len(), 0);
+}

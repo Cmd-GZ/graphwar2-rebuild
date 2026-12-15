@@ -190,9 +190,9 @@ fn layers_hide_at_death_and_reappear_at_revival_like_linux_process() {
     // using the recording host with 128px textures and 60x18 text bounds.
     for id in [107, 111] {
         names.set_name(id - 100, "E".into());
-        gfx.set_skin_graphics(id, "yellow");
-        gfx.set_face_graphics(id, "regular_eyes");
-        gfx.set_hat_graphics(id, "soldier_helmet");
+        gfx.set_skin_graphics(id, "yellow".to_owned());
+        gfx.set_face_graphics(id, "regular_eyes".to_owned());
+        gfx.set_hat_graphics(id, "soldier_helmet".to_owned());
     }
     for line in include_str!("../../fixtures/entity_layout_truth.jsonl").lines() {
         let row: Value = serde_json::from_str(line).unwrap();

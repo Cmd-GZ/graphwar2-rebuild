@@ -1918,7 +1918,8 @@ impl GraphwarGameStateManager {
         let mut team_events = teams.add_to_team(player_id, to);
         events.extend(team_events.iter().map(|_| Event::TeamInfo));
         // ⑧ 换队色 → 61 ColorInfo
-        let color = colors.add_team_color(player_id, to.as_byte(), rng);
+        colors.add_team_color(player_id, to, rng);
+        let color = ColorInfo { entity_id: player_id, color: colors.used[&player_id] };
         events.push(Event::ColorInfo);
         // ⑩⑪ 名下士兵逐个跟到新队 → 每人一条 24 TeamInfo
         let owned = soldiers.get_soldiers_from_owner(player_id);
@@ -1989,7 +1990,8 @@ impl GraphwarGameStateManager {
         let _ = players.add_player(player_id, connection_id);
         let team = teams.get_most_empty_team();
         let _ = teams.add_to_team(player_id, team);
-        let color = colors.add_team_color(player_id, team.as_byte(), rng);
+        colors.add_team_color(player_id, team, rng);
+        let color = ColorInfo { entity_id: player_id, color: colors.used[&player_id] };
         let events = vec![Event::PlayerInfo, Event::TeamInfo, Event::ColorInfo];
         Some(NewPlayerPlan {
             player_id,
@@ -2050,17 +2052,17 @@ impl GraphwarGameStateManager {
 
         let skin = graphics.skins.get(&player_id).cloned();
         if let Some(ref s) = skin {
-            let _ = graphics.set_skin_graphics(soldier_id, s);
+            graphics.set_skin_graphics(soldier_id, s.clone());
             events.push(Event::SkinGraphicsInfo);
         }
         let face = graphics.faces.get(&player_id).cloned();
         if let Some(ref f) = face {
-            let _ = graphics.set_face_graphics(soldier_id, f);
+            graphics.set_face_graphics(soldier_id, f.clone());
             events.push(Event::FaceGraphicsInfo);
         }
         let hat = graphics.hats.get(&player_id).cloned();
         if let Some(ref h) = hat {
-            let _ = graphics.set_hat_graphics(soldier_id, h);
+            graphics.set_hat_graphics(soldier_id, h.clone());
             events.push(Event::HatGraphicsInfo);
         }
 
@@ -2119,7 +2121,7 @@ impl GraphwarGameStateManager {
         let target_id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
         targets.add_target(target_id);
         teams.add_to_team(target_id, team);
-        graphics.set_skin_graphics(target_id, "target");
+        graphics.set_skin_graphics(target_id, "target".to_owned());
         entity_effects.register_target(target_id);
         target_id
     }

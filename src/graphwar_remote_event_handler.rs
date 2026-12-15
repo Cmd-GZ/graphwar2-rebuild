@@ -2127,17 +2127,17 @@ impl ServerRemoteHost for ModuleContainerRemoteHost {
 
     fn graphics_set_skin(&mut self, entity_id: u32, graphics_str: String) {
         let gm = self.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
-        gm.borrow_mut().set_skin_graphics(entity_id, &graphics_str);
+        gm.borrow_mut().set_skin_graphics(entity_id, graphics_str);
     }
 
     fn graphics_set_face(&mut self, entity_id: u32, graphics_str: String) {
         let gm = self.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
-        gm.borrow_mut().set_face_graphics(entity_id, &graphics_str);
+        gm.borrow_mut().set_face_graphics(entity_id, graphics_str);
     }
 
     fn graphics_set_hat(&mut self, entity_id: u32, graphics_str: String) {
         let gm = self.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
-        gm.borrow_mut().set_hat_graphics(entity_id, &graphics_str);
+        gm.borrow_mut().set_hat_graphics(entity_id, graphics_str);
     }
 
     fn entity_effect_set(&mut self, entity_id: u32, effect_type: EffectType) {
@@ -2157,10 +2157,10 @@ impl ServerRemoteHost for ModuleContainerRemoteHost {
     }
 
     fn rank_set(&mut self, entity_id: u32, rank: Option<u32>) {
-        use crate::graphwar_rank_manager::{GraphwarRankManager, SET_RANK_INSERT};
+        use crate::graphwar_rank_manager::GraphwarRankManager;
 
         let rm = self.get_module::<GraphwarRankManager>();
-        rm.borrow_mut().set_rank(entity_id, if rank.is_some() { SET_RANK_INSERT } else { 0 }, rank.unwrap_or(0));
+        rm.borrow_mut().set_rank(entity_id, rank);
     }
 }
 
@@ -3022,17 +3022,17 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
 
     fn graphics_set_skin(&mut self, entity_id: u32, graphics_str: String) {
         let gm = self.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
-        gm.borrow_mut().set_skin_graphics(entity_id, &graphics_str);
+        gm.borrow_mut().set_skin_graphics(entity_id, graphics_str);
     }
 
     fn graphics_set_face(&mut self, entity_id: u32, graphics_str: String) {
         let gm = self.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
-        gm.borrow_mut().set_face_graphics(entity_id, &graphics_str);
+        gm.borrow_mut().set_face_graphics(entity_id, graphics_str);
     }
 
     fn graphics_set_hat(&mut self, entity_id: u32, graphics_str: String) {
         let gm = self.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
-        gm.borrow_mut().set_hat_graphics(entity_id, &graphics_str);
+        gm.borrow_mut().set_hat_graphics(entity_id, graphics_str);
     }
 
     fn name_set(&mut self, entity_id: u32, name: String) {
@@ -3041,10 +3041,10 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
     }
 
     fn rank_set(&mut self, entity_id: u32, rank: Option<u32>) {
-        use crate::graphwar_rank_manager::{GraphwarRankManager, SET_RANK_INSERT};
+        use crate::graphwar_rank_manager::GraphwarRankManager;
 
         let rm = self.get_module::<GraphwarRankManager>();
-        rm.borrow_mut().set_rank(entity_id, if rank.is_some() { SET_RANK_INSERT } else { 0 }, rank.unwrap_or(0));
+        rm.borrow_mut().set_rank(entity_id, rank);
     }
 }
 
@@ -3309,7 +3309,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
                 calls.push("name_manager::handle_entity_removed_event");
             }
             if let Some(m) = manager(&bus, |w| w.graphics_manager()) {
-                m.borrow_mut().handle_entity_removed_event(id);
+                m.borrow_mut().handle_entity_removed_event(&removed);
                 drain(&bus, m.borrow_mut().take_outbox());
                 calls.push("graphics_manager::handle_entity_removed_event");
             }
@@ -3328,7 +3328,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
                 calls.push("life_manager::handle_entity_removed_event");
             }
             if let Some(m) = manager(&bus, |w| w.color_manager()) {
-                m.borrow_mut().handle_entity_removed_event(id);
+                m.borrow_mut().handle_entity_removed_event(&removed);
                 drain(&bus, m.borrow_mut().take_outbox());
                 calls.push("color_manager::handle_entity_removed_event");
             }

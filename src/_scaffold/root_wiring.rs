@@ -95,7 +95,7 @@ use crate::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, 
 use crate::graphwar_module_container::{self, GraphwarModuleContainer};
 use crate::graphwar_name_manager::GraphwarNameManager;
 use crate::graphwar_player_manager::GraphwarPlayerManager;
-use crate::graphwar_rank_manager::{GraphwarRankManager, SET_RANK_INSERT};
+use crate::graphwar_rank_manager::GraphwarRankManager;
 use crate::graphwar_shot_calculator::settle::Target;
 use crate::graphwar_soldier_manager::SoldierTable;
 use crate::graphwar_target_manager::GraphwarTargetManager;
@@ -1460,7 +1460,7 @@ impl RootWiring {
         //     → `handle_entity_removed_event`(0x454e80，**不发**) 删掉（回到空表 ⇒ 幂等）。
         if let Some(rank) = self.rank_manager() {
             let mut m = rank.borrow_mut();
-            let e = m.set_rank(9011, SET_RANK_INSERT, 3);
+            m.set_rank(9011, Some(3));
             out.push((
                 "rank.rank_of",
                 match m.rank_of(9011) {
@@ -1468,16 +1468,21 @@ impl RootWiring {
                     None => "none".to_string(),
                 },
             ));
-            out.push(("rank.triple", format!("{},{},{}", e.flag, e.rank, e.player_id)));
-            out.push(("rank.emitted", m.outbox_len().to_string()));
-            let replayed = m.handle_new_connection_event();
-            out.push(("rank.replayed", replayed.len().to_string()));
-            out.push((
-                "rank.replay_flag",
-                replayed.first().map(|i| i.flag).unwrap_or(u32::MAX).to_string(),
-            ));
-            out.push(("rank.outbox_after_replay", m.outbox_len().to_string()));
-            out.push(("rank.removed", m.handle_entity_removed_event(9011).to_string()));
+            let before = m.outbox_len();
+            m.send_all_info_events();
+            let entries = m.event_queue.borrow_mut().drain_entries();
+            if let Some(QueuedEvent::RankInfo { entity_id, rank }) = entries.first() {
+                out.push(("rank.triple", format!("{},{},{}", u8::from(rank.is_some()), rank.unwrap_or_default(), entity_id)));
+            }
+            out.push(("rank.emitted", before.to_string()));
+            out.push(("rank.replayed", (entries.len() - before).to_string()));
+            if let Some(QueuedEvent::RankInfo { rank, .. }) = entries.get(before) {
+                out.push(("rank.replay_flag", u8::from(rank.is_some()).to_string()));
+            }
+            out.push(("rank.outbox_after_replay", entries.len().to_string()));
+            let present = m.rank_of(9011).is_some();
+            m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9011 });
+            out.push(("rank.removed", (present && m.rank_of(9011).is_none()).to_string()));
             out.push(("rank.present_after", m.rank_of(9011).is_some().to_string()));
             out.push(("rank.subs", crate::graphwar_rank_manager::SUBSCRIPTIONS.len().to_string()));
             let _ = m.take_outbox();
@@ -1559,9 +1564,9 @@ impl RootWiring {
         if let Some(color) = self.color_manager() {
             let mut m = color.borrow_mut();
             let mut rng = crate::graphwar_color_manager::SeqRng::new(vec![0], vec![0]);
-            let info = m.add_team_color(9041, crate::graphwar_color_manager::TEAM1_KEY, &mut rng);
+            m.add_team_color(9041, crate::graphwar_color_manager::TEAM1_KEY, &mut rng);
             let rgb = |c: crate::graphwar_color_manager::GraphwarColor| format!("{},{},{}", c.r, c.g, c.b);
-            out.push(("color.rgb", rgb(info.color)));
+            out.push(("color.rgb", rgb(m.used[&9041])));
             out.push((
                 "color.read_back",
                 match m.color_of(9041) {
@@ -1570,10 +1575,13 @@ impl RootWiring {
                 },
             ));
             out.push(("color.emitted", m.outbox_len().to_string()));
-            let replayed = m.handle_new_connection_event();
-            out.push(("color.replayed", replayed.len().to_string()));
+            let before = m.outbox_len();
+            m.send_all_info_events();
+            out.push(("color.replayed", (m.outbox_len() - before).to_string()));
             out.push(("color.outbox_after_replay", m.outbox_len().to_string()));
-            out.push(("color.removed", m.handle_entity_removed_event(9041).to_string()));
+            let present = m.color_of(9041).is_some();
+            m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9041 });
+            out.push(("color.removed", (present && m.color_of(9041).is_none()).to_string()));
             out.push(("color.present_after", m.color_of(9041).is_some().to_string()));
             out.push(("color.subs", crate::graphwar_color_manager::SUBSCRIPTIONS.len().to_string()));
             let _ = m.take_outbox();
@@ -1624,9 +1632,9 @@ impl RootWiring {
         if let Some(graphics) = self.graphics_manager() {
             let mut m = graphics.borrow_mut();
             let _ = m.take_outbox();
-            let _ = m.set_skin_graphics(9044, "yellow");
-            let _ = m.set_face_graphics(9044, "smile");
-            let _ = m.set_hat_graphics(9044, "cap");
+            m.set_skin_graphics(9044, "yellow".to_owned());
+            m.set_face_graphics(9044, "smile".to_owned());
+            m.set_hat_graphics(9044, "cap".to_owned());
             out.push((
                 "graphics.skin",
                 match m.skins.get(&9044) {
@@ -1635,13 +1643,18 @@ impl RootWiring {
                 },
             ));
             out.push(("graphics.emitted", m.outbox_len().to_string()));
-            let replayed = m.handle_new_connection_event();
-            let tags: Vec<String> = replayed.iter().map(|g| g.tag().to_string()).collect();
+            let before = m.outbox_len();
+            m.send_all_info_events();
+            let after = m.outbox_len();
+            let tags: Vec<_> = m.take_outbox().into_iter().skip(before)
+                .map(|event| event.wire_tag().to_string()).collect();
             out.push(("graphics.tags", tags.join(",")));
-            out.push(("graphics.replayed", replayed.len().to_string()));
-            out.push(("graphics.outbox_after_replay", m.outbox_len().to_string()));
-            let _ = m.take_outbox();
-            out.push(("graphics.removed", m.handle_entity_removed_event(9044).to_string()));
+            out.push(("graphics.replayed", tags.len().to_string()));
+            out.push(("graphics.outbox_after_replay", after.to_string()));
+            let count = |m: &GraphwarGraphicsManager| m.skins.len() + m.faces.len() + m.hats.len();
+            let n = count(&m);
+            m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9044 });
+            out.push(("graphics.removed", (n - count(&m)).to_string()));
             out.push((
                 "graphics.present_after",
                 m.graphics_of(9044).iter().any(|v| v.is_some()).to_string(),
@@ -1997,8 +2010,7 @@ impl KernelBus {
             return false;
         };
         let mut manager = graphics.borrow_mut();
-        let info = manager.set_graphics(kind, id, name);
-        debug_assert_eq!(info.tag(), kind.tag());
+        manager.set_graphics(kind, id, name.to_owned());
         let outbox = manager.take_outbox();
         drop(manager);
         let mut queue = self.queue.borrow_mut();

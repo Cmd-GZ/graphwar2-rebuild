@@ -26,6 +26,7 @@ linux	end	android	module	owner	method	hard	probe
 0x458030	0x4581c9	0x489b98	graphwar_server_broker_handler	GraphwarServerBrokerHandler	get_game_info	—	tools/room_lookup_oracle.py
 0x4585e0	0x4586cb	0x489d64	graphwar_server_broker_handler	GraphwarServerBrokerHandler	new	—	tools/broker_lifetime_oracle.py
 0x4587f0	0x4588c1	0x489fa8	graphwar_server_broker_handler	GraphwarServerBrokerHandler	start	—	tools/broker_lifetime_oracle.py
+0x465070	0x46545e	0x49c660	graphwar_color_manager	GraphwarColorManager	init_team_colors	—	tools/color_selection.py
 0x47a300	0x47a512	0x4afef0	graphwar_computer_player_manager	GraphwarComputerPlayerManager	computer_function_thread	—	tools/worker_delivery_oracle.py
 0x47fd60	0x47ffa9	0x3c0da0	function_token	FunctionToken	new	—	tools/math_function_oracle.py
 0x498b70	0x498c6a	0x390a2c	function_drawer	FunctionDrawer	remove_function	—	tools/function_drawer_oracle.py

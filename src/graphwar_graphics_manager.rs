@@ -7,6 +7,10 @@
 //! 地址一律 **vaddr**（Ghidra = vaddr + `0x100000`）；arm64 侧来自未 strip 的
 //! 2.0.60 `libgraphwarrust.so` 的 `.symtab`。
 //!
+//! 〔观测〕`tools/appearance_sync.py` 在十份原版映像对照 UTF-8 内容、指针和容量。
+//! 先借用事件队列并克隆字符串，再把输入分配移入表。替换和移除时旧值释放由
+//! Mac 分配器调用核对。空串只比较长度和容量，事件副本没有要分配的数据。
+//!
 //! ## 1. 函数清单（全部已定位）
 //!
 //! | 函数 | x86 vaddr | arm64 vaddr / 字节 | 源码行 | 职责 | 等级 |
@@ -407,28 +411,13 @@ impl GraphwarGraphicsManager {
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         let replay = self.self_weak.clone();
-        assert!(
-            handler.subscribe_to_payload(SUBSCRIPTIONS[0].name, move |_| {
-                WeakCaller::call_0(replay.clone(), |m| {
-                    m.send_all_info_events();
-                });
-            })
-        );
+        assert!(handler.subscribe_to_payload(SUBSCRIPTIONS[0].name, move |_| {
+            WeakCaller::call_0(replay.clone(), Self::send_all_info_events);
+        }));
         let removed = self.self_weak.clone();
-        assert!(
-            handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
-                WeakCaller::call(
-                    removed.clone(),
-                    |m, event| {
-                        let &QueuedEvent::EntityRemoved { entity_id } = event else {
-                            panic!()
-                        };
-                        m.handle_entity_removed_event(entity_id);
-                    },
-                    event,
-                );
-            })
-        );
+        assert!(handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
+            WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
+        }));
     }
 
     /// 仅供独立测试取走私有队列。
@@ -442,7 +431,9 @@ impl GraphwarGraphicsManager {
         self.event_queue.borrow().len()
     }
 
-    fn emit(&self, kind: GraphicsKind, entity_id: u32, graphics_str: String) {
+    fn emit(&self, kind: GraphicsKind, entity_id: u32, name: &str) {
+        let mut queue = self.event_queue.borrow_mut();
+        let graphics_str = name.to_owned();
         let event = match kind {
             GraphicsKind::Skin => QueuedEvent::SkinGraphicsInfo {
                 entity_id,
@@ -457,7 +448,7 @@ impl GraphwarGraphicsManager {
                 graphics_str,
             },
         };
-        self.event_queue.borrow_mut().add_event(event);
+        queue.add_event(event);
     }
 
     fn table_mut(&mut self, kind: GraphicsKind) -> &mut std::collections::HashMap<u32, String> {
@@ -477,60 +468,42 @@ impl GraphwarGraphicsManager {
         }
     }
 
-    /// 先在共享队列写入对应的资料，再插入表中（Linux 0x468cde，arm64 0x49dd00）。
-    pub fn set_graphics(&mut self, kind: GraphicsKind, player_id: u32, name: &str) -> GraphicsInfo {
-        self.emit(kind, player_id, name.to_owned());
-        self.table_mut(kind).insert(player_id, name.to_string());
-        GraphicsInfo { kind, player_id, name: name.to_string() }
+    /// Linux 0x468c70 / 0x468b60 / 0x468a50。排队的是副本，表接收输入的分配。
+    #[inline]
+    pub(crate) fn set_graphics(&mut self, kind: GraphicsKind, player_id: u32, name: String) {
+        self.emit(kind, player_id, &name);
+        self.table_mut(kind).insert(player_id, name);
     }
 
-    /// `set_skin_graphics`（`SkinGraphicsInfo` = 51，表 `+0x18`）。
-    pub fn set_skin_graphics(&mut self, player_id: u32, name: &str) -> GraphicsInfo {
-        self.set_graphics(GraphicsKind::Skin, player_id, name)
+    pub fn set_skin_graphics(&mut self, player_id: u32, name: String) {
+        self.set_graphics(GraphicsKind::Skin, player_id, name);
     }
 
-    /// `set_face_graphics`（`FaceGraphicsInfo` = 53，表 `+0x48`）。
-    pub fn set_face_graphics(&mut self, player_id: u32, name: &str) -> GraphicsInfo {
-        self.set_graphics(GraphicsKind::Face, player_id, name)
+    pub fn set_face_graphics(&mut self, player_id: u32, name: String) {
+        self.set_graphics(GraphicsKind::Face, player_id, name);
     }
 
-    /// `set_hat_graphics`（`HatGraphicsInfo` = 55，表 `+0x78`）。
-    pub fn set_hat_graphics(&mut self, player_id: u32, name: &str) -> GraphicsInfo {
-        self.set_graphics(GraphicsKind::Hat, player_id, name)
+    pub fn set_hat_graphics(&mut self, player_id: u32, name: String) {
+        self.set_graphics(GraphicsKind::Hat, player_id, name);
     }
 
-    /// `send_all_info_events`：把三张表全部重播一遍。
-    ///
-    /// 表顺序固定为皮肤、脸、帽子，每张表内部的散列桶序随种子变化。
-    pub fn send_all_info_events(&self) -> Vec<GraphicsInfo> {
-        let mut out = Vec::new();
+    /// 0x468d80。皮肤、脸、帽子各走一次原表桶序，只向队列写 51、53、55。
+    pub fn send_all_info_events(&mut self) {
         for kind in GraphicsKind::ALL {
-            for (id, name) in self.table(kind) {
-                self.emit(kind, *id, name.clone());
-                out.push(GraphicsInfo { kind, player_id: *id, name: name.clone() });
+            for (&id, name) in self.table(kind) {
+                self.emit(kind, id, name);
             }
         }
-        out
     }
 
-    /// `new_connection_event` 的处理（闭包槽 `0x958330` → `0x469350` → `0x468d80`）：整表重播。
-    ///
-    /// 三个循环分别向共享队列写入 51、53、55。
-    pub fn handle_new_connection_event(&mut self) -> Vec<GraphicsInfo> {
-        self.send_all_info_events()
-    }
-
-    /// `handle_entity_removed_event`（`0x469220`）：从三张表各删一次。
-    ///
-    /// 返回真正删掉的条数（原版三张表各无条件 `remove` 一次，不看返回值）。
-    pub fn handle_entity_removed_event(&mut self, player_id: u32) -> usize {
-        let mut n = 0;
+    /// 0x469220。按顺序删三张表，某一张缺项也继续。标签不符在 0x469347 显式 panic。
+    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
+        let QueuedEvent::EntityRemoved { entity_id } = event else {
+            panic!()
+        };
         for kind in GraphicsKind::ALL {
-            if self.table_mut(kind).remove(&player_id).is_some() {
-                n += 1;
-            }
+            self.table_mut(kind).remove(entity_id);
         }
-        n
     }
 
     /// 某个玩家的三类外观，按 皮肤/脸/帽子 顺序给出。
@@ -636,10 +609,10 @@ mod inline_tests {
     fn setters_leave_one_event_in_the_outbox() {
         let mut g = GraphwarGraphicsManager::default();
         assert_eq!(g.outbox_len(), 0);
-        g.set_skin_graphics(229, "target");
+        g.set_skin_graphics(229, "target".to_owned());
         assert_eq!(g.skins.get(&229).map(String::as_str), Some("target"));
-        g.set_face_graphics(229, "no_face");
-        g.set_hat_graphics(229, "no_hat");
+        g.set_face_graphics(229, "no_face".to_owned());
+        g.set_hat_graphics(229, "no_hat".to_owned());
         assert_eq!(g.outbox_len(), 3);
         assert_eq!(
             g.take_outbox(),
@@ -678,14 +651,12 @@ mod inline_tests {
     #[test]
     fn replay_emits_51_53_55_in_table_order() {
         let mut g = GraphwarGraphicsManager::default();
-        let _ = g.set_skin_graphics(1, "yellow");
-        let _ = g.set_face_graphics(1, "smile");
-        let _ = g.set_hat_graphics(1, "cap");
+        g.set_skin_graphics(1, "yellow".to_owned());
+        g.set_face_graphics(1, "smile".to_owned());
+        g.set_hat_graphics(1, "cap".to_owned());
         let _ = g.take_outbox();
-        let replayed = g.handle_new_connection_event();
-        assert_eq!(replayed.len(), 3);
-        let tags: Vec<u16> = replayed.iter().map(|i| i.tag()).collect();
-        assert_eq!(tags, vec![51, 53, 55]);
+        g.send_all_info_events();
+        assert_eq!(g.outbox_len(), 3);
         assert_eq!(
             g.take_outbox(),
             vec![
@@ -696,7 +667,7 @@ mod inline_tests {
         );
         // 删一条：三张表各删一次，**一条事件都不发**（0x469220 体内零 add_event）
         let _ = g.take_outbox();
-        assert_eq!(g.handle_entity_removed_event(1), 3);
+        g.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 1 });
         assert_eq!(g.outbox_len(), 0);
         assert_eq!(g.graphics_of(1), [None, None, None]);
     }

@@ -13,17 +13,18 @@
 //!
 //! | 函数 | x86 vaddr / 字节 | arm64 vaddr / 字节 | 源码行 | 职责 | 等级 |
 //! |---|---|---|---|---|---|
-//! | `new` | `0x465620` / 237 | `0x49cbe8` / 396 | 46 | 订阅 `new_connection_event` + `entity_removed_event`，池子由 `Rc::new_cyclic_in` 的初始化闭包建 | 逐位（两个闭包） |
-//! | `init_team_colors` | **已内联**（无独立符号） | `0x49c660` / 944 | — | **两张 6 色表**（`HashMap<u8, Vec<GraphwarColor>>`，键 0/1） | 逐位 |
-//! | `add_team_color` | `0x464d10` / 720 | `0x49c244` / 1052 | 92, 99 | 选色 + 发 `ColorInfo`(61) + 写占用表 | 逐位 |
+//! | `new` | `0x465620` / 345（FDE） | `0x49cbe8` / 396 | 46 | 订阅 `new_connection_event` + `entity_removed_event`，池子由 `Rc::new_cyclic_in` 的初始化闭包建 | 逐位（两个闭包） |
+//! | `init_team_colors` | `0x465070` / 1006（FDE） | `0x49c660` / 944 | — | **两张 6 色表**（`HashMap<GraphwarTeam, Vec<GraphwarColor>>`，键 0/1） | 逐位 |
+//! | `add_team_color` | `0x464d10` / 849（FDE） | `0x49c244` / 1052 | 92, 99 | 选色 + 发 `ColorInfo`(61) + 写占用表 | 逐位 |
 //! | `set_color` | 内联进 `0x3e2830` | `0x49cd74` / 168 | 114 | 服务端说了算：发 (61) + 写占用表 | 逐位 |
-//! | `send_all_info_events` | `0x465460` / 231 | `0x49ca10` / 260 | 124 | 遍历占用表逐条发 (61) | 逐位 |
-//! | `handle_entity_removed_event` | `0x465570` / 77 | `0x49cb14` / 120 | 134 | 从占用表删（颜色**回到池子**） | 逐位 |
+//! | `send_all_info_events` | `0x465460` / 257（FDE） | `0x49ca10` / 260 | 124 | 遍历占用表逐条发 (61) | 逐位 |
+//! | `handle_entity_removed_event` | `0x465570` / 102（FDE） | `0x49cb14` / 120 | 134 | 从占用表删（颜色**回到池子**） | 逐位 |
 //! | `GraphwarColor::serialize` | `0x464c00` | `0x49c0e8` / 348 | — | 三个字段名 `r`/`g`/`b`，各 1 字节 | 逐位 |
 //!
-//! `init_team_colors` 在 x86 侧内联进 `new`（所以 `docs/02` §18.1 只列 5 个方法）；
-//! arm64 因为未 strip，它是独立符号，并且**只被 `alloc::rc::Rc::new_cyclic_in` 的
-//! 那一个实例调用**（`0x4190c4` → `0x419148`）—— 即 `new` 的初始化闭包。
+//! 〔观测〕Linux `0x465620 → 0x524140` 的 `Rc::new_cyclic` 实例在 `0x5241e9`
+//! 调 `0x465070`，Android `0x4190c4` 在 `0x419148` 调 `0x49c660`。
+//! `tools/color_selection.py` 独立执行两处初始化与 Mac 2.0.57/60 双架构同名函数，
+//! 并与全部十份映像的 `new` 对拍。六次 push 后两池长度均为 6，容量均为 8。
 //!
 //! ## 2. `docs/10` §10 的两张 6 色表 = `init_team_colors` 里的两个字面量（逐位，独立复算）
 //!
@@ -47,17 +48,18 @@
 //! 两表**不相交**（12 个值两两不同）——本模块不强制"全局唯一"，唯一性只是"两个池子
 //! 各管各的"的副产品。
 //!
-//! 表容器是 `HashMap<u8, Vec<GraphwarColor>>`（键是 **1 字节**：`sturb w2,[x29,#-0x4]`
-//! 之后 `hash_one(self+0x68, 那个字节)`），所以 `add_team_color` 的第二个参数是 `u8`。
+//! 〔观测〕四版 Mac 的双架构 `hashbrown::map::HashMap<GraphwarTeam,
+//! Vec<GraphwarColor>, RandomState>::insert` 单态给出键型。ARM64 `sturb w2`
+//! 只给出判别值的存储宽度，`2` 是 `Option<GraphwarTeam>::None` 的表示。
 //!
 //! ## 3. 分配算法（逐位，`add_team_color` 全函数）
 //!
 //! ```text
-//! fn add_team_color(self, entity_id: u32, team: u8)            ; w1 / w2
+//! fn add_team_color(self, entity_id: u32, team: GraphwarTeam)            ; w1 / w2
 //!     let pool = self.pools.get(&team) else -> random_rgb      ; 没这个队 ⇒ 兜底
 //!     let n = pool.len()                                       ; = 6
-//!     if n == 0 { -> random_rgb }
-//!     let base = rand::random::<u64>() % n                     ; udiv + msub
+//!     // 合成空池会在取随机数后因 % 0 panic，正常构造没有空池。
+//!     let base = rand::random::<usize>() % n                     ; udiv + msub
 //!     for k in 0..n {
 //!         let c = pool[base]                                   ; 3 字节，r/g/b 三取
 //!         if !self.used.values().any(|u| *u == c) {            ; 线性扫占用表
@@ -89,7 +91,7 @@
 //! 三条排他的可能（本模块**否定**它们）：
 //!
 //! * **不是进房顺序**：分配时唯一的输入是 `team` 与随机数；`entity_id` 只当 key。
-//! * **不是 `player_id` 取模**：`%` 的左边是 `rand::random::<u64>()`，右边是**池长 6**。
+//! * **不是 `player_id` 取模**：`%` 的左边是 `rand::random::<usize>()`，右边是**池长 6**。
 //! * **不是每局/每队固定**：起点每次重新抽（所以同一队第 2 个人拿到的颜色不是"索引 1"）。
 //!
 //! ## 4. 谁设颜色（逐位，`bl` 全扫）
@@ -156,16 +158,12 @@
 //! （`addr_probe.py locs 0x46e580`），即它是容器的 `get_module_wk` 一族。
 //! ⇒ 这个 `Weak` 指向**模块容器**；容器里取出来的模块再按 `+0x18` 那张表查 `player_id`。
 //!
-//! ## 7. 未确定
+//! ## 7. 随机流与证据边界
 //!
-//! * `add_team_color` 的 `team` 实参在 `request_new_player` / `request_change_team` 里
-//!   怎么来的（`docs/10` §13.3 的"队号算术"在 `team_manager`，不在本模块）。
-//! * 随机流的**消耗顺序**：起点用一次 `u64`（8 字节），兜底用三次 `u8`；
-//!   两者在 `rand_chacha` 的 block RNG 里取的是不同宽度的块 ⇒ 复现"第 n 个玩家"的
-//!   颜色必须用真 `rand` 流，本模块只给出**判定规则**（标推断）。
-//! * `init_team_colors` 在 x86 侧**是一个独立函数 `0x465070`**（唯一调用点
-//!   `0x5241e9`，在 `Rc::new_cyclic` 的实例 `0x524140` 里）；它不是方法，所以
-//!   `docs/02` 的方法表里没有它 —— 与 §1 的"内联"说法不矛盾（**没有符号**≠没有函数体）。
+//! 〔观测〕新玩家使用 `get_most_empty_team`，换队使用原队取反。Mac 2.0.60 arm64
+//! `0x843c0` 调 `rand::random::<usize>`。十份 64 位映像按 64 种占用 × 6 种起点
+//! × 2 队对拍，常规命中、全占、缺池分别消耗 2、5、3 个 32 位字。旧色在选色时仍占用。
+//! 〔未知〕整场真实随机流的初值与其他消费者的交织。复原端显式传入随机源供回放。
 //!
 //! ## 8. 事件流接线（任务 77 逐条复核，x86；`wired` 的第二件）
 //!
@@ -319,9 +317,9 @@ pub const TEAM2_COLORS: [GraphwarColor; TEAM_POOL_LEN] = [
 ];
 
 /// `init_team_colors` 的两个键：`0` = Team1、`1` = Team2。
-pub const TEAM1_KEY: u8 = 0;
+pub const TEAM1_KEY: GraphwarTeam = GraphwarTeam::Team1;
 /// 见 [`TEAM1_KEY`]。
-pub const TEAM2_KEY: u8 = 1;
+pub const TEAM2_KEY: GraphwarTeam = GraphwarTeam::Team2;
 
 /// `color_info_event`(61) 的载荷。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -345,10 +343,10 @@ impl ColorInfo {
 
 /// 原版取随机数用的两口子集（都是 `rand` 的**线程局部** ChaCha 流）。
 ///
-/// 单独抽成 trait 是为了让"选色规则"可以脱离 `rand` 复现（本 crate 无第三方依赖）。
+/// 测试和回放通过该接口提供固定随机流。
 pub trait ColorRng {
-    /// 等价 `rand::random::<u64>()`（起点用一次）。
-    fn next_u64(&mut self) -> u64;
+    /// 等价 `rand::random::<usize>()`（起点用一次）。
+    fn next_usize(&mut self) -> usize;
     /// 等价 `rand::random::<u8>()`（兜底随机色用三次）。
     fn next_u8(&mut self) -> u8;
 }
@@ -356,8 +354,8 @@ pub trait ColorRng {
 /// 0x464de3 取 64 位起点。颜色池耗尽时 0x464f2b..0x464f52 连取
 /// 三次 u8，每次消耗同一流的一个 32 位字。见 server_connection_truth 的 palette。
 impl ColorRng for crate::_scaffold::rng::ChaCha12 {
-    fn next_u64(&mut self) -> u64 {
-        crate::_scaffold::rng::ChaCha12::next_u64(self)
+    fn next_usize(&mut self) -> usize {
+        crate::_scaffold::rng::ChaCha12::next_u64(self) as usize
     }
 
     fn next_u8(&mut self) -> u8 {
@@ -386,10 +384,10 @@ impl SeqRng {
 }
 
 impl ColorRng for SeqRng {
-    fn next_u64(&mut self) -> u64 {
+    fn next_usize(&mut self) -> usize {
         let v = self.u64s.get(self.u64_pos).copied().unwrap_or(0);
         self.u64_pos += 1;
-        v
+        v as usize
     }
 
     fn next_u8(&mut self) -> u8 {
@@ -405,6 +403,7 @@ use std::rc::{Rc, Weak};
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
 use crate::graphwar_module_container::GraphwarModuleContainer;
+use crate::graphwar_team_manager::GraphwarTeam;
 use crate::weak_caller::WeakCaller;
 
 /// 〔观测〕Linux `0x465620`。头部三个指针和数据表共 120 B。
@@ -415,12 +414,13 @@ pub struct GraphwarColorManager {
     event_queue: Rc<RefCell<GraphwarEventQueue>>,
     container: Weak<RefCell<GraphwarModuleContainer>>,
     pub used: std::collections::HashMap<u32, GraphwarColor>,
-    pub pools: std::collections::HashMap<u8, Vec<GraphwarColor>>,
+    pub pools: std::collections::HashMap<GraphwarTeam, Vec<GraphwarColor>>,
 }
 
 const _: () = {
     assert!(std::mem::size_of::<GraphwarColorManager>() == 120);
     assert!(std::mem::offset_of!(GraphwarColorManager, used) == 0x18);
+    assert!(std::mem::offset_of!(GraphwarColorManager, pools) == 0x48);
 };
 
 impl Default for GraphwarColorManager {
@@ -454,76 +454,55 @@ impl GraphwarColorManager {
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         let replay = self.self_weak.clone();
-        assert!(
-            handler.subscribe_to_payload(SUBSCRIPTIONS[0].name, move |_| {
-                WeakCaller::call_0(replay.clone(), |m| {
-                    m.send_all_info_events();
-                });
-            })
-        );
+        assert!(handler.subscribe_to_payload(SUBSCRIPTIONS[0].name, move |_| {
+            WeakCaller::call_0(replay.clone(), Self::send_all_info_events);
+        }));
         let removed = self.self_weak.clone();
-        assert!(
-            handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
-                WeakCaller::call(
-                    removed.clone(),
-                    |m, event| {
-                        let &QueuedEvent::EntityRemoved { entity_id } = event else {
-                            panic!()
-                        };
-                        m.handle_entity_removed_event(entity_id);
-                    },
-                    event,
-                );
-            })
-        );
+        assert!(handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
+            WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
+        }));
     }
 
     /// `init_team_colors`：两份固定字面量，键 `0`/`1`。
-    pub fn init_team_colors() -> std::collections::HashMap<u8, Vec<GraphwarColor>> {
+    pub fn init_team_colors() -> std::collections::HashMap<GraphwarTeam, Vec<GraphwarColor>> {
+        let mut first = Vec::new();
+        let mut second = Vec::new();
+        for color in TEAM1_COLORS {
+            first.push(color);
+        }
+        for color in TEAM2_COLORS {
+            second.push(color);
+        }
         let mut pools = std::collections::HashMap::new();
-        pools.insert(TEAM1_KEY, TEAM1_COLORS.to_vec());
-        pools.insert(TEAM2_KEY, TEAM2_COLORS.to_vec());
+        pools.insert(TEAM1_KEY, first);
+        pools.insert(TEAM2_KEY, second);
         pools
     }
 
     /// 取某队的池子（没有就是 `None`）。
-    pub fn pool(&self, team: u8) -> Option<&[GraphwarColor]> {
+    pub fn pool(&self, team: GraphwarTeam) -> Option<&[GraphwarColor]> {
         self.pools.get(&team).map(|v| v.as_slice())
     }
 
-    /// `add_team_color(entity_id, team)`：按模块文档 §3 挑色，返回该发的那条 (61)。
-    ///
-    /// 返回 `None` 只在池子不存在且没走到兜底时才会发生——本实现里兜底总会给一个颜色，
-    /// 所以恒为 `Some`（保留 `Option` 只为让"没这个队"这条分支显式可见）。
+    /// Linux 0x464d10。先查池子，选色期间本人的旧色仍参与判重。
     pub fn add_team_color<R: ColorRng>(
         &mut self,
         entity_id: u32,
-        team: u8,
+        team: GraphwarTeam,
         rng: &mut R,
-    ) -> ColorInfo {
-        let color = match self.pick_from_pool(team, rng) {
-            Some(c) => c,
-            None => Self::random_color(rng),
-        };
-        self.set_color(entity_id, color)
-    }
-
-    /// §3 的"随机起点 + 线性探测"；池子缺失/为空/全占都返回 `None`（走兜底）。
-    fn pick_from_pool<R: ColorRng>(&self, team: u8, rng: &mut R) -> Option<GraphwarColor> {
-        let pool = self.pools.get(&team)?;
-        let n = pool.len();
-        if n == 0 {
-            return None;
-        }
-        let mut idx = (rng.next_u64() % n as u64) as usize;
-        for _ in 0..n {
-            let c = pool[idx];
-            if !self.used.values().any(|u| *u == c) {
-                return Some(c);
+    ) {
+        if let Some(pool) = self.pools.get(&team) {
+            // 0x464de3 早于 0x464dfe 的零长度检查。缺键才会跳过这次取数。
+            let start = rng.next_usize() % pool.len();
+            for k in 0..pool.len() {
+                let color = pool[(start + k) % pool.len()];
+                if !self.used.values().any(|&used| used == color) {
+                    self.set_color(entity_id, color);
+                    return;
+                }
             }
-            idx = (idx + 1) % n;
         }
-        None
+        self.set_color(entity_id, Self::random_color(rng));
     }
 
     /// 兜底随机色：三个独立的 `random::<u8>() % 180`。
@@ -550,35 +529,24 @@ impl GraphwarColorManager {
     ///
     /// 逐位：**先发后写**（`add_event` 在 `0x464fb6`，`insert` 在它之后；`set_color`
     /// 内联进 `0x3e2830` 时同序）。本实现同样先 push 再 insert。
-    pub fn set_color(&mut self, entity_id: u32, color: GraphwarColor) -> ColorInfo {
+    pub fn set_color(&mut self, entity_id: u32, color: GraphwarColor) {
         self.emit(entity_id, color);
         self.used.insert(entity_id, color);
-        ColorInfo { entity_id, color }
     }
 
-    /// `send_all_info_events`（`0x465460`）：遍历占用表逐条发 (61)。
-    pub fn send_all_info_events(&self) -> Vec<ColorInfo> {
-        self.used
-            .iter()
-            .map(|(&entity_id, &color)| {
-                self.emit(entity_id, color);
-                ColorInfo { entity_id, color }
-            })
-            .collect()
+    /// 0x465460。遍历的是已占用颜色，直接发布 61。
+    pub fn send_all_info_events(&mut self) {
+        for (&entity_id, &color) in &self.used {
+            self.emit(entity_id, color);
+        }
     }
 
-    /// `new_connection_event` 的处理（闭包槽 `0x957dc0` → `0x465600` → `0x465460`）：整表重播。
-    ///
-    /// 每行发一条 61，见 `0x465501`/`0x465517`。
-    pub fn handle_new_connection_event(&mut self) -> Vec<ColorInfo> {
-        self.send_all_info_events()
-    }
-
-    /// `handle_entity_removed_event`（`0x465570`）：删一条（颜色自动回池），返回是否删到了。
-    ///
-    /// 逐位：函数体只做「断言 tag 14 → 以 `event+8` 为键删表」，**没有** `add_event`。
-    pub fn handle_entity_removed_event(&mut self, entity_id: u32) -> bool {
-        self.used.remove(&entity_id).is_some()
+    /// 0x465570。只删占用表。标签不符在 0x4655d0 显式 panic。
+    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
+        let QueuedEvent::EntityRemoved { entity_id } = event else {
+            panic!()
+        };
+        self.used.remove(entity_id);
     }
 
     /// 仅供独立测试取走私有队列。
@@ -687,15 +655,14 @@ mod inline_tests {
         assert_eq!(m.outbox_len(), 1);
         assert_eq!(m.take_outbox(), vec![crate::events::Event::ColorInfo]);
         // `add_team_color` 走同一条 `set_color` ⇒ 同样一条
-        let info = m.add_team_color(2, TEAM1_KEY, &mut rng);
-        assert_eq!(info.entity_id, 2);
+        m.add_team_color(2, TEAM1_KEY, &mut rng);
+        assert_eq!(m.color_of(2), Some(TEAM1_COLORS[0]));
         assert_eq!(m.outbox_len(), 1);
         // 整表重播：两行 ⇒ 两条
-        let replayed = m.handle_new_connection_event();
-        assert_eq!(replayed.len(), 2);
+        m.send_all_info_events();
         assert_eq!(m.outbox_len(), 3);
         // 删一条不发事件
-        assert!(m.handle_entity_removed_event(2));
+        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 2 });
         assert_eq!(m.outbox_len(), 3, "0x465570 体内零 add_event");
         assert!(m.color_of(2).is_none(), "删掉之后颜色回到池子");
     }
