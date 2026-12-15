@@ -296,8 +296,8 @@ impl GraphwarRankManager {
         self.event_queue.borrow().len()
     }
 
-    /// 查段位（表里没有就是 `None`）。
-    pub fn rank_of(&self, player_id: u32) -> Option<u32> {
+    /// Windows 0x11c560。命中分支 0x11c620 返回表内 u32，包括零值。
+    pub fn get_rank(&self, player_id: u32) -> Option<u32> {
         self.ranks.get(&player_id).copied()
     }
 
@@ -337,7 +337,7 @@ mod inline_tests {
                 rank: Some(3)
             }))
         );
-        assert_eq!(m.rank_of(7), Some(3));
+        assert_eq!(m.get_rank(7), Some(3));
         m.set_rank(7, None);
         assert_eq!(
             m.event_queue.borrow_mut().get_event(),
@@ -346,7 +346,7 @@ mod inline_tests {
                 rank: None
             }))
         );
-        assert_eq!(m.rank_of(7), None);
+        assert_eq!(m.get_rank(7), None);
     }
 
     /// `new` 的两条订阅在代码侧落地（顺序 = `0x454fb5` 后 `0x455006`）。

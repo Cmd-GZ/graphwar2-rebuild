@@ -818,10 +818,10 @@ impl NameLabelContent {
         colors: &crate::graphwar_color_manager::GraphwarColorManager,
     ) -> Option<Self> {
         let owner = soldiers.owner_of(id)?;
-        let name = names.name_of(owner)?;
+        let name = names.get_name(owner)?;
         Some(Self {
             text: format!(" {name} "),
-            color: Color::from_packed_rgb(colors.color_of(owner).map_or(0, |c| c.to_u32())),
+            color: Color::from_packed_rgb(colors.get_color(owner).map_or(0, |c| c.to_u32())),
             font_size: (width / PIXELS_PER_UNIT_DIVISOR) as i32,
             outline_size: 2,
             outline_color: Color::from_packed_rgb(0),
@@ -923,7 +923,7 @@ impl EntityDrawContext<'_> {
             }
             let owner = self.soldiers.owner_of(id);
             let color = owner
-                .and_then(|o| self.colors.color_of(o))
+                .and_then(|o| self.colors.get_color(o))
                 .map(|c| Color::from_packed_rgb(c.to_u32()))
                 .unwrap_or_else(|| Color::from_packed_rgb(0));
             let local =
@@ -2635,9 +2635,9 @@ impl EntityDrawer {
             let graphics = client.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
             let graphics = graphics.borrow();
             match kind {
-                EntityChildNode::SkinSprite => loader.get_skin_texture(graphics.skins.get(&key)?),
-                EntityChildNode::FaceSprite => loader.get_face_texture(graphics.faces.get(&key)?),
-                EntityChildNode::HatSprite => loader.get_hat_texture(graphics.hats.get(&key)?),
+                EntityChildNode::SkinSprite => loader.get_skin_texture(graphics.get_skin_graphics(key)?),
+                EntityChildNode::FaceSprite => loader.get_face_texture(graphics.get_face_graphics(key)?),
+                EntityChildNode::HatSprite => loader.get_hat_texture(graphics.get_hat_graphics(key)?),
                 EntityChildNode::NameLabel => None,
             }?
         } else {

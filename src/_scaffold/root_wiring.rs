@@ -1467,7 +1467,7 @@ impl RootWiring {
             m.set_rank(9011, Some(3));
             out.push((
                 "rank.rank_of",
-                match m.rank_of(9011) {
+                match m.get_rank(9011) {
                     Some(v) => v.to_string(),
                     None => "none".to_string(),
                 },
@@ -1484,10 +1484,10 @@ impl RootWiring {
                 out.push(("rank.replay_flag", u8::from(rank.is_some()).to_string()));
             }
             out.push(("rank.outbox_after_replay", entries.len().to_string()));
-            let present = m.rank_of(9011).is_some();
+            let present = m.get_rank(9011).is_some();
             m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9011 }));
-            out.push(("rank.removed", (present && m.rank_of(9011).is_none()).to_string()));
-            out.push(("rank.present_after", m.rank_of(9011).is_some().to_string()));
+            out.push(("rank.removed", (present && m.get_rank(9011).is_none()).to_string()));
+            out.push(("rank.present_after", m.get_rank(9011).is_some().to_string()));
             out.push(("rank.subs", crate::graphwar_rank_manager::SUBSCRIPTIONS.len().to_string()));
             let _ = m.take_outbox();
         }
@@ -1499,10 +1499,7 @@ impl RootWiring {
             m.set_name(9012, "gw2".into());
             out.push((
                 "name.name_of",
-                match m.name_of(9012) {
-                    Some(v) => v.to_string(),
-                    None => "none".to_string(),
-                },
+                m.get_name(9012).unwrap_or_else(|| "none".to_string()),
             ));
             let emitted = m.outbox_len();
             m.send_all_info_events();
@@ -1514,10 +1511,10 @@ impl RootWiring {
             out.push(("name.emitted", emitted.to_string()));
             out.push(("name.replayed", (after - emitted).to_string()));
             out.push(("name.outbox_after_replay", after.to_string()));
-            let present = m.name_of(9012).is_some();
+            let present = m.get_name(9012).is_some();
             m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9012 }));
-            out.push(("name.removed", (present && m.name_of(9012).is_none()).to_string()));
-            out.push(("name.present_after", m.name_of(9012).is_some().to_string()));
+            out.push(("name.removed", (present && m.get_name(9012).is_none()).to_string()));
+            out.push(("name.present_after", m.get_name(9012).is_some().to_string()));
             out.push(("name.subs", crate::graphwar_name_manager::SUBSCRIPTIONS.len().to_string()));
             let _ = m.take_outbox();
         }
@@ -1577,7 +1574,7 @@ impl RootWiring {
             out.push(("color.rgb", rgb(m.used[&9041])));
             out.push((
                 "color.read_back",
-                match m.color_of(9041) {
+                match m.get_color(9041).copied() {
                     Some(c) => rgb(c),
                     None => "none".to_string(),
                 },
@@ -1587,10 +1584,10 @@ impl RootWiring {
             m.send_all_info_events();
             out.push(("color.replayed", (m.outbox_len() - before).to_string()));
             out.push(("color.outbox_after_replay", m.outbox_len().to_string()));
-            let present = m.color_of(9041).is_some();
+            let present = m.get_color(9041).is_some();
             m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9041 }));
-            out.push(("color.removed", (present && m.color_of(9041).is_none()).to_string()));
-            out.push(("color.present_after", m.color_of(9041).is_some().to_string()));
+            out.push(("color.removed", (present && m.get_color(9041).is_none()).to_string()));
+            out.push(("color.present_after", m.get_color(9041).is_some().to_string()));
             out.push(("color.subs", crate::graphwar_color_manager::SUBSCRIPTIONS.len().to_string()));
             let _ = m.take_outbox();
         }
@@ -1645,7 +1642,7 @@ impl RootWiring {
             m.set_hat_graphics(9044, "cap".to_owned());
             out.push((
                 "graphics.skin",
-                match m.skins.get(&9044) {
+                match m.get_skin_graphics(9044) {
                     Some(v) => v.clone(),
                     None => "none".to_string(),
                 },
@@ -1665,7 +1662,9 @@ impl RootWiring {
             out.push(("graphics.removed", (n - count(&m)).to_string()));
             out.push((
                 "graphics.present_after",
-                m.graphics_of(9044).iter().any(|v| v.is_some()).to_string(),
+                (m.get_skin_graphics(9044).is_some()
+                    || m.get_face_graphics(9044).is_some()
+                    || m.get_hat_graphics(9044).is_some()).to_string(),
             ));
             out.push(("graphics.outbox_after_remove", m.outbox_len().to_string()));
             out.push(("graphics.subs", crate::graphwar_graphics_manager::SUBSCRIPTIONS.len().to_string()));

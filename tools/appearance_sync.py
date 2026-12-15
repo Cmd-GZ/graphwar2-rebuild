@@ -71,7 +71,7 @@ class Probe:
             require(stored == {**RGB, key: rgb}, 'set_color writeback')
 
     def check_strings(self):
-        """The table owns the input allocation. Superseded data must be freed on Mac."""
+        """The table owns the input allocation. Check superseded allocations on macOS and Windows."""
         got = {}
         for i, base in enumerate(self.tables):
             ctrl = self.vm.rq(base)
@@ -108,17 +108,21 @@ class Probe:
         vm.wq(self.q + 48, 0)
         return result
 
+    def input_string(self, text):
+        cap = len(text) + 19  # distinguish the input buffer from a fresh clone
+        ptr = self.vm.alloc(cap)
+        self.vm.wr(ptr, text.ljust(cap, b'!'))
+        if self.allocated is not None:
+            self.allocated[ptr] = cap
+        self.vm.wr(self.event, struct.pack('<3Q', cap, ptr, len(text)))
+        return cap, ptr
+
     def step(self, op, key=0, value=None):
         vm = self.vm
         old = {ptr for _, ptr, _ in self.graphics.values()}
         if op in KINDS:
             text = value.encode()
-            cap = len(text) + 19  # distinguish the input buffer from a fresh clone
-            ptr = vm.alloc(cap)
-            vm.wr(ptr, text.ljust(cap, b'!'))
-            if self.allocated is not None:
-                self.allocated[ptr] = cap
-            vm.wr(self.event, struct.pack('<3Q', cap, ptr, len(text)))
+            cap, ptr = self.input_string(text)
             vm.invoke(self.setters[f'set_{op}_graphics'], self.rc + 24, key, self.event)
             self.graphics[KINDS.index(op), key] = (cap, ptr, text)
         elif op == 'rank':

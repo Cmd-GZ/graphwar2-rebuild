@@ -1312,7 +1312,7 @@ impl GraphwarGameClient {
         let bots = self.get_module::<GraphwarComputerPlayerManager>();
         let players = turns.borrow().get_current_turn_players();
         for player_id in players {
-            if !local.borrow().player_ids.contains(&player_id) || bots.borrow().is_computer_player(player_id) {
+            if !local.borrow().is_local_player(player_id) || bots.borrow().is_computer_player(player_id) {
                 continue;
             }
             self.event_queue
@@ -1339,7 +1339,7 @@ impl GraphwarGameClient {
         let bots = self.get_module::<GraphwarComputerPlayerManager>();
         let players = turns.borrow().get_current_turn_players();
         for player_id in players {
-            if !local.borrow().player_ids.contains(&player_id) || bots.borrow().is_computer_player(player_id) {
+            if !local.borrow().is_local_player(player_id) || bots.borrow().is_computer_player(player_id) {
                 continue;
             }
             self.event_queue
@@ -2382,7 +2382,7 @@ pub mod live_runtime {
                 if bm.is_computer_player(owner) {
                     continue;
                 }
-                if self.local_player_ids().contains(&owner) {
+                if self.local_player_mgr.borrow().is_local_player(owner) {
                     return Some((owner, sid));
                 }
             }
@@ -2866,48 +2866,42 @@ pub mod live_runtime {
                 let name = if is_target {
                     String::new()
                 } else {
-                    nm.name_of(eid)
-                        .or_else(|| nm.name_of(look_owner))
-                        .unwrap_or("")
-                        .to_string()
+                    nm.get_name(eid)
+                        .or_else(|| nm.get_name(look_owner))
+                        .unwrap_or_default()
                 };
                 let (skin, face, hat) = if is_target {
                     (
-                        gm.skins
-                            .get(&eid)
+                        gm.get_skin_graphics(eid)
                             .cloned()
                             .unwrap_or_else(|| "target".to_string()),
-                        gm.faces
-                            .get(&eid)
+                        gm.get_face_graphics(eid)
                             .cloned()
                             .unwrap_or_else(|| "no_face".to_string()),
-                        gm.hats
-                            .get(&eid)
+                        gm.get_hat_graphics(eid)
                             .cloned()
                             .unwrap_or_else(|| "no_hat".to_string()),
                     )
                 } else {
                     (
-                        gm.skins
-                            .get(&eid)
-                            .or_else(|| gm.skins.get(&look_owner))
+                        gm.get_skin_graphics(eid)
+                            .or_else(|| gm.get_skin_graphics(look_owner))
                             .cloned()
                             .unwrap_or_else(|| "yellow".to_string()),
-                        gm.faces
-                            .get(&eid)
-                            .or_else(|| gm.faces.get(&look_owner))
+                        gm.get_face_graphics(eid)
+                            .or_else(|| gm.get_face_graphics(look_owner))
                             .cloned()
                             .unwrap_or_else(|| "regular_eyes".to_string()),
-                        gm.hats
-                            .get(&eid)
-                            .or_else(|| gm.hats.get(&look_owner))
+                        gm.get_hat_graphics(eid)
+                            .or_else(|| gm.get_hat_graphics(look_owner))
                             .cloned()
                             .unwrap_or_else(|| "soldier_helmet".to_string()),
                     )
                 };
                 let color = cm
-                    .color_of(eid)
-                    .or_else(|| cm.color_of(look_owner))
+                    .get_color(eid)
+                    .or_else(|| cm.get_color(look_owner))
+                    .copied()
                     .unwrap_or_else(|| {
                         if team == 1 {
                             GraphwarColor::new(180, 40, 40)
@@ -2980,12 +2974,12 @@ pub mod live_runtime {
                     bot_tier,
                     team: teams.get_team(pid),
                     soldiers: soldier_counts.get(&pid).copied().unwrap_or(0),
-                    name: names.name_of(pid).map(str::to_owned),
-                    skin: graphics.skins.get(&pid).cloned(),
-                    face: graphics.faces.get(&pid).cloned(),
-                    hat: graphics.hats.get(&pid).cloned(),
-                    color: colors.color_of(pid),
-                    rank: ranks.ranks.get(&pid).copied(),
+                    name: names.get_name(pid),
+                    skin: graphics.get_skin_graphics(pid).cloned(),
+                    face: graphics.get_face_graphics(pid).cloned(),
+                    hat: graphics.get_hat_graphics(pid).cloned(),
+                    color: colors.get_color(pid).copied(),
+                    rank: ranks.get_rank(pid),
                 });
             }
             out

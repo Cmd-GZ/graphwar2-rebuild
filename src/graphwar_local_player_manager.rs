@@ -607,6 +607,11 @@ impl GraphwarLocalPlayerManager {
         self.queue.borrow().len()
     }
 
+    /// Windows 0x136620。按完整的本地玩家列表查找，连接号不参与判断。
+    pub fn is_local_player(&self, player_id: u32) -> bool {
+        self.player_ids.contains(&player_id)
+    }
+
     /// 我名下第一个 `player_id`（没有就是 `None`）。
     pub fn my_player_id(&self) -> Option<u32> {
         self.player_ids.first().copied()

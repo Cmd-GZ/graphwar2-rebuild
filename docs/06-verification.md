@@ -3557,3 +3557,30 @@ cargo test --release --locked --offline --features player-build --target x86_64-
   --test evolution_search_truth --no-run
 wine "$AI_TEST" --test-threads=1
 ```
+
+## 122. 玩家资料与外观查询
+
+〔观测〕Windows 2.0.60 COFF 保留以下七个查询入口。用发行版的写入、覆盖、移除方法建立状态，再把查询结果与实际桶地址、字节和分配记录比较。表内引用的生命周期及源码签名属推断。
+
+| Windows RVA | 入口 | 命中时的结果 | 命中 / 缺项 |
+|---|---|---|---|
+| `0x1028b0` / `0x1027d0` / `0x1025e0` | `get_{skin,face,hat}_graphics` | 各自表中桶首 +8 的字符串地址 | 62 / 280 |
+| `0x4d320` | `get_color` | 桶首 +4 的颜色地址 | 17 / 43 |
+| `0x11c560` | `get_rank` | 有效标志及 u32 值，缺项忽略数据寄存器 | 23 / 67 |
+| `0x1738c0` | `get_name` | 独立 String，空名仍命中 | 20 / 16 |
+| `0x136620` | `is_local_player` | AL 中的成员标志 | 9 / 11 |
+
+〔逐位〕Windows 对照 [外观同步夹具](../fixtures/appearance_sync_truth.jsonl) 44 步、45 个事件的载荷和表状态，与 Linux、Android 和八份 Mac 映像一致。548 次查询是 Windows 单侧检查。名字表使用种子 11、22，原版哈希入口 `0x664f0` 算出 35 和 63 在 32 桶表中起始桶和控制字节都相同。覆盖其一、删除另一项，还核对了包含零字节的 UTF-8、空串与缺项。非空复制检查独立分配和字节，缺名只检查返回区首字的最高位哨兵。对本地列表 `[17,0,17,u32::MAX,17]` 先删缺项，再删 17，原版保留其余 ID 的相对顺序。
+
+〔观测〕角色外观使用实体 ID。皮肤和脸部同时存在 `bot_0`，分别在两张表中解析为不同路径。原版 Android 两个哈希种子各执行 216 次加载器查询，Windows 执行 295 次。Godot 句柄使用替身，证据限于键、路径与取值。Linux 函数起点数不因 Windows 方法名增加而改变。
+
+```bash
+PY=.reference/venv/bin/python
+$PY tools/appearance_sync.py --check
+$PY tools/appearance_queries.py
+$PY tools/manager_constructor_oracle.py --check
+$PY tools/local_player_oracle.py --check
+$PY tools/resource_oracle.py --check
+$PY tools/windows_resource_check.py --check
+cargo test --offline --test appearance_sync_truth --test graphwar_graphics_manager
+```

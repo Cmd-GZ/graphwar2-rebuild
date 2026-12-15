@@ -184,7 +184,7 @@ fn gsm_request_new_player_matches_three_platform_binary_truth() {
         assert!(gsm.take_outbox().is_empty());
         assert_eq!(players.connection_of(expected_id), Some(conn));
         assert_eq!(teams.get_team(expected_id), Some(expected_team));
-        assert_eq!(colors.color_of(expected_id), Some(plan.color.color));
+        assert_eq!(colors.get_color(expected_id).copied(), Some(plan.color.color));
     }
     assert_eq!(players.len(), MAX_PLAYERS);
     assert_eq!(Some(ids.cursor()), Some((MAX_PLAYERS + 1) as u32));
@@ -256,9 +256,9 @@ fn gsm_add_soldier_to_player_matches_three_platform_binary_truth() {
         );
         assert_eq!(soldiers.owner_of(expected_sid), Some(500));
         assert_eq!(teams.get_team(expected_sid), Some(GraphwarTeam::Team1));
-        assert_eq!(graphics.graphics_of(expected_sid)[0].as_deref(), Some("human_0"));
-        assert_eq!(graphics.graphics_of(expected_sid)[1].as_deref(), Some("face_smile"));
-        assert_eq!(graphics.graphics_of(expected_sid)[2].as_deref(), Some("hat_crown"));
+        assert_eq!(graphics.get_skin_graphics(expected_sid).map(String::as_str), Some("human_0"));
+        assert_eq!(graphics.get_face_graphics(expected_sid).map(String::as_str), Some("face_smile"));
+        assert_eq!(graphics.get_hat_graphics(expected_sid).map(String::as_str), Some("hat_crown"));
         assert_eq!(entity_effects.get_entity_effect(expected_sid), Some(EffectType::Death));
         assert_eq!(life.get_alive(expected_sid), None, "add_soldier_to_player must not touch LifeState");
     }
@@ -886,13 +886,13 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     assert_eq!(
         get_mod::<GraphwarNameManager>(client1.modules())
             .borrow()
-            .name_of(p2),
+            .get_name(p2).as_deref(),
         Some("Bob")
     );
     assert_eq!(
         get_mod::<GraphwarRankManager>(client1.modules())
             .borrow()
-            .rank_of(p2),
+            .get_rank(p2),
         Some(1520)
     );
 
@@ -1203,14 +1203,14 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
             .borrow()
             .get_team(1)
     );
-    assert_eq!(
-        get_mod::<GraphwarGraphicsManager>(server.modules())
-            .borrow()
-            .graphics_of(1),
-        get_mod::<GraphwarGraphicsManager>(client1.modules())
-            .borrow()
-            .graphics_of(1)
-    );
+    {
+        let a = get_mod::<GraphwarGraphicsManager>(server.modules());
+        let b = get_mod::<GraphwarGraphicsManager>(client1.modules());
+        let (a, b) = (a.borrow(), b.borrow());
+        assert_eq!(a.get_skin_graphics(1), b.get_skin_graphics(1));
+        assert_eq!(a.get_face_graphics(1), b.get_face_graphics(1));
+        assert_eq!(a.get_hat_graphics(1), b.get_hat_graphics(1));
+    }
     assert_eq!(
         get_mod::<GraphwarModeManager>(server.modules())
             .borrow()

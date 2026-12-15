@@ -563,9 +563,9 @@ impl GraphwarColorManager {
         self.event_queue.borrow().len()
     }
 
-    /// 查某实体当前颜色。
-    pub fn color_of(&self, entity_id: u32) -> Option<GraphwarColor> {
-        self.used.get(&entity_id).copied()
+    /// Windows 0x4d320。0x4d3e7 返回桶内偏移 +4 的 RGB，缺项返回空指针。
+    pub fn get_color(&self, entity_id: u32) -> Option<&GraphwarColor> {
+        self.used.get(&entity_id)
     }
 
     /// 当前有多少条占用。
@@ -659,7 +659,7 @@ mod inline_tests {
         assert_eq!(m.take_outbox(), vec![crate::events::Event::ColorInfo]);
         // `add_team_color` 走同一条 `set_color` ⇒ 同样一条
         m.add_team_color(2, TEAM1_KEY, &mut rng);
-        assert_eq!(m.color_of(2), Some(TEAM1_COLORS[0]));
+        assert_eq!(m.get_color(2), Some(&TEAM1_COLORS[0]));
         assert_eq!(m.outbox_len(), 1);
         // 整表重播：两行 ⇒ 两条
         m.send_all_info_events();
@@ -669,6 +669,6 @@ mod inline_tests {
             entity_id: 2,
         }));
         assert_eq!(m.outbox_len(), 3, "0x465570 体内零 add_event");
-        assert!(m.color_of(2).is_none(), "删掉之后颜色回到池子");
+        assert!(m.get_color(2).is_none(), "删掉之后颜色回到池子");
     }
 }

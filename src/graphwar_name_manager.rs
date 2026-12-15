@@ -314,9 +314,9 @@ impl GraphwarNameManager {
         self.event_queue.borrow().len()
     }
 
-    /// 查名字（表里没有就是 `None`）。
-    pub fn name_of(&self, player_id: u32) -> Option<&str> {
-        self.names.get(&player_id).map(|s| s.as_str())
+    /// Windows 0x1738c0。0x17398f 调用 String::clone，缺项在 0x173979 返回 None。
+    pub fn get_name(&self, player_id: u32) -> Option<String> {
+        self.names.get(&player_id).cloned()
     }
 
     /// 表里有多少人。
@@ -346,11 +346,11 @@ mod inline_tests {
     fn set_then_remove() {
         let mut m = GraphwarNameManager::default();
         m.set_name(7, "Ann".into());
-        assert_eq!(m.name_of(7), Some("Ann"));
+        assert_eq!(m.get_name(7).as_deref(), Some("Ann"));
         let removed = GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 7 });
         m.handle_entity_removed_event(&removed);
         m.handle_entity_removed_event(&removed);
-        assert_eq!(m.name_of(7), None);
+        assert_eq!(m.get_name(7), None);
         assert_eq!(m.take_outbox(), vec![Event::NameInfo]);
     }
 

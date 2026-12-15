@@ -1,8 +1,4 @@
-//! `graphwar_graphics_manager` 的验收：**外观索引的三张表**，以及
-//! **`GraphwarTextureLoader` 不在这个模块**（这条本身就是验收项）。
-//!
-//! 取源方式：**真 crate 引用**（`use gw2_rebuild::…`）。T66 把本文件原来的 `#[path]` 包含换成真
-//! crate 引用（`src/lib.rs` 的 `pub mod` 早已落地；**断言行一条没动**，只改取源方式）。
+//! 三张实体外观表、重播和按名称取贴图的回归保护。
 //!
 //! | 测试 | 钉住的东西 | 证据等级 |
 //! |---|---|---|
@@ -11,7 +7,7 @@
 //! | `three_maps_are_thirty_bytes_apart` | `+0x18/+0x48/+0x78`，步长 0x30 | **逐位**（三个 setter 与 remove 的偏移） |
 //! | `send_all_replays_skin_face_hat` | 三个循环、判别值 `0x33|k` | **逐位**（`tag | 4`） |
 //! | `entity_removed_clears_all_three` | 三张表各删一次 | **观测**（`hash(self+0x38/0x68/0x98)` + `remove`） |
-//! | `texture_loader_is_its_own_module` | loader 的三张表在 `+0x150/+0x180/+0x1b0`、表项 0x28 | **逐位**（三个 getter 的探测循环） |
+//! | `entity_names_resolve_in_the_right_texture_table` | 外观名与资源表衔接 | `resource_truth.jsonl` 的路径 |
 #![allow(dead_code)]
 
 use gw2_rebuild::events;
@@ -64,13 +60,6 @@ fn tag_words_are_base_or_bits() {
     assert_eq!(GraphicsKind::Skin.tag_bits(), 0x8000_0000_0000_0033);
     assert_eq!(GraphicsKind::Face.tag_bits(), 0x8000_0000_0000_0035);
     assert_eq!(GraphicsKind::Hat.tag_bits(), 0x8000_0000_0000_0037);
-    let info = GraphicsInfo {
-        kind: GraphicsKind::Hat,
-        player_id: 3,
-        name: "top_hat".into(),
-    };
-    assert_eq!(info.tag(), 55);
-    assert_eq!(info.tag_word(), 0x8000_0000_0000_0037);
 }
 
 /// 三张表 `+0x18 / +0x48 / +0x78`，步长 0x30，`items`/hasher 在表基 +0x18/+0x20。
@@ -107,11 +96,12 @@ fn setters_write_their_own_table() {
     assert_eq!(g.faces.get(&7).map(String::as_str), Some("face_5"));
     assert_eq!(g.hats.get(&7).map(String::as_str), Some("hat_1"));
 
-    assert_eq!(
-        g.graphics_of(7),
-        [Some("skin_3".into()), Some("face_5".into()), Some("hat_1".into())]
-    );
-    assert_eq!(g.graphics_of(8), [None, None, None]);
+    assert_eq!(g.get_skin_graphics(7).map(String::as_str), Some("skin_3"));
+    assert_eq!(g.get_face_graphics(7).map(String::as_str), Some("face_5"));
+    assert_eq!(g.get_hat_graphics(7).map(String::as_str), Some("hat_1"));
+    assert_eq!(g.get_skin_graphics(8), None);
+    assert_eq!(g.get_face_graphics(8), None);
+    assert_eq!(g.get_hat_graphics(8), None);
 }
 
 /// 同名玩家被覆盖（`map.insert` 语义，不是 append）。
@@ -150,7 +140,9 @@ fn entity_removed_clears_all_three() {
     g.set_skin_graphics(10, "s10".to_owned());
 
     g.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9 }));
-    assert_eq!(g.graphics_of(9), [None, None, None]);
+    assert_eq!(g.get_skin_graphics(9), None);
+    assert_eq!(g.get_face_graphics(9), None);
+    assert_eq!(g.get_hat_graphics(9), None);
     assert_eq!(g.skins.len(), 1);
     g.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9 }));
     assert_eq!(g.skins.len(), 1);
@@ -158,36 +150,32 @@ fn entity_removed_clears_all_three() {
     assert!(g.skins.is_empty());
 }
 
-/// **`GraphwarTextureLoader` 不在本模块**：它是 `graphwar_texture_loader`，
-/// 三张 `HashMap<String, Gd<Texture2D>>` 在 `+0x150/+0x180/+0x1b0`，表项 0x28 字节。
+/// 两张表共享键 `bot_0`，必须按类别查找。实体存在不代表资源名可解析。
 #[test]
-fn texture_loader_is_its_own_module() {
-    assert_eq!(TEXTURE_MAP_OFFSETS, [0x150, 0x180, 0x1b0]);
-    assert_eq!(TEXTURE_ENTRY_SIZE, 0x28);
-    // 三张表同样间距 0x30（与本模块的三张表同构）。
-    for w in TEXTURE_MAP_OFFSETS.windows(2) {
-        assert_eq!(w[1] - w[0], MAP_STRIDE);
-    }
-
-    // 三个 getter 的表偏移与 `TextureGetter` 表一致。
-    let offs: Vec<usize> = TEXTURE_GETTERS.iter().map(|g| g.map_offset).collect();
-    assert_eq!(offs, TEXTURE_MAP_OFFSETS.to_vec());
-    // getter 名字按 皮肤 → 脸 → 帽子 的顺序，与本模块三类外观一一对应。
-    let names: Vec<&str> = TEXTURE_GETTERS.iter().map(|g| g.name).collect();
-    assert_eq!(
-        names,
-        vec!["get_skin_texture", "get_face_texture", "get_hat_texture"]
-    );
-    let kinds: Vec<GraphicsKind> = TEXTURE_GETTERS.iter().map(|g| g.kind).collect();
-    assert_eq!(kinds, GraphicsKind::ALL.to_vec());
-    for g in TEXTURE_GETTERS {
-        assert_eq!(g.arm64_size, 296);
-        assert!(g.arm64_addr >= 0x40_0000);
-    }
-
-    assert_eq!(TEXTURE_LOADER_CTOR_SITE, 0x39a328);
-    assert_eq!(TEXTURE_LOADER_OWNER_OFFSET, 0x16a0);
-    // 饿汉式：`new` 21 KB 一口气读完。
-    assert_eq!(TEXTURE_LOADER_NEW.1, 21212);
-    assert!(TEXTURE_LOADER_NEW.1 > 4 * 4096);
+fn entity_names_resolve_in_the_right_texture_table() {
+    use gw2_rebuild::graphwar_texture_loader::GraphwarTextureLoader;
+    let loader = GraphwarTextureLoader::new();
+    let mut g = GraphwarGraphicsManager::default();
+    g.set_skin_graphics(519, "bot_0".into());
+    g.set_face_graphics(519, "bot_0".into());
+    g.set_hat_graphics(519, "no_hat".into());
+    let skin = |g: &GraphwarGraphicsManager| {
+        g.get_skin_graphics(519).and_then(|key| loader.get_skin_texture(key))
+    };
+    let face = |g: &GraphwarGraphicsManager| {
+        g.get_face_graphics(519).and_then(|key| loader.get_face_texture(key))
+    };
+    let hat = |g: &GraphwarGraphicsManager| {
+        g.get_hat_graphics(519).and_then(|key| loader.get_hat_texture(key))
+    };
+    assert_eq!(skin(&g).as_deref(), Some("res://skins/bot_0.svg"));
+    assert_eq!(face(&g).as_deref(), Some("res://faces/bot_0.svg"));
+    assert_eq!(hat(&g).as_deref(), Some("res://hats/no_hat.svg"));
+    g.set_hat_graphics(519, "bot_0".into());
+    assert_eq!(hat(&g), None);
+    assert_eq!(g.get_hat_graphics(519).unwrap(), "bot_0");
+    g.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+        entity_id: 519,
+    }));
+    assert_eq!((skin(&g), face(&g), hat(&g)), (None, None, None));
 }

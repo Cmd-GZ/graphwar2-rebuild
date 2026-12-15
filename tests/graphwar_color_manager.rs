@@ -73,20 +73,20 @@ fn base_is_random_mod_six_then_probe_plus_one() {
     // 起点 7 % 6 = 1 ⇒ Team1 的第 2 个。
     let mut rng = SeqRng::new(vec![7], vec![]);
     m.add_team_color(1, TEAM1_KEY, &mut rng);
-    let e = m.color_of(1).unwrap();
+    let e = m.get_color(1).copied().unwrap();
     assert_eq!(e.triple(), TEAM1_COLORS[1].triple());
 
     // 同一个起点再来一次：第 2 个已被占 ⇒ 探测到第 3 个（+1）。
     let mut rng = SeqRng::new(vec![7], vec![]);
     m.add_team_color(2, TEAM1_KEY, &mut rng);
-    let e = m.color_of(2).unwrap();
+    let e = m.get_color(2).copied().unwrap();
     assert_eq!(e.triple(), TEAM1_COLORS[2].triple());
 
     // 起点 5（= 最后一个）被占掉 ⇒ 探测回绕到 0（`csinc` 那条）。
     m.set_color(50, TEAM1_COLORS[5]);
     let mut rng = SeqRng::new(vec![5], vec![]);
     m.add_team_color(3, TEAM1_KEY, &mut rng);
-    let e = m.color_of(3).unwrap();
+    let e = m.get_color(3).copied().unwrap();
     assert_eq!(e.triple(), TEAM1_COLORS[0].triple());
 }
 
@@ -100,9 +100,9 @@ fn used_colors_are_skipped() {
     // 起点 0 ⇒ 跳到 2。
     let mut rng = SeqRng::new(vec![0], vec![]);
     m.add_team_color(1, TEAM1_KEY, &mut rng);
-    let e = m.color_of(1).unwrap();
+    let e = m.get_color(1).copied().unwrap();
     assert_eq!(e.triple(), TEAM1_COLORS[2].triple());
-    assert_eq!(m.color_of(1), Some(TEAM1_COLORS[2]));
+    assert_eq!(m.get_color(1).copied(), Some(TEAM1_COLORS[2]));
     assert_eq!(m.len(), 3);
 }
 
@@ -116,7 +116,7 @@ fn fallback_is_random_rgb_mod_180() {
     // 起点随意，但 6 个都被占 ⇒ 走到兜底；三个 u8 分别取模 180。
     let mut rng = SeqRng::new(vec![0], vec![181, 0, 200]);
     m.add_team_color(1, TEAM1_KEY, &mut rng);
-    let e = m.color_of(1).unwrap();
+    let e = m.get_color(1).copied().unwrap();
     assert_eq!(e.triple(), (1, 0, 20), "181%180=1、0%180=0、200%180=20");
     // 兜底色同样写进占用表，但**不一定**与池子里的颜色不同（原版不判重）。
     assert_eq!(m.len(), 7);
@@ -128,9 +128,9 @@ fn team_key_selects_the_pool() {
     let mut m = GraphwarColorManager::default();
     let mut rng = SeqRng::new(vec![0, 0], vec![10, 20, 30]);
     m.add_team_color(1, TEAM1_KEY, &mut rng);
-    let a = m.color_of(1).unwrap();
+    let a = m.get_color(1).copied().unwrap();
     m.add_team_color(2, TEAM2_KEY, &mut rng);
-    let b = m.color_of(2).unwrap();
+    let b = m.get_color(2).copied().unwrap();
     assert_eq!(a.triple(), TEAM1_COLORS[0].triple());
     assert_eq!(b.triple(), TEAM2_COLORS[0].triple());
 
@@ -138,7 +138,7 @@ fn team_key_selects_the_pool() {
     m.pools.remove(&TEAM2_KEY);
     let mut rng = SeqRng::new(vec![], vec![10, 20, 30]);
     m.add_team_color(3, TEAM2_KEY, &mut rng);
-    let c = m.color_of(3).unwrap();
+    let c = m.get_color(3).copied().unwrap();
     assert_eq!(c.triple(), (10, 20, 30));
     assert!(m.pool(TEAM2_KEY).is_none());
     assert_eq!(m.pool(TEAM1_KEY).map(|p| p.len()), Some(6));
@@ -149,10 +149,10 @@ fn team_key_selects_the_pool() {
 fn set_color_overrides_and_broadcasts() {
     let mut m = GraphwarColorManager::default();
     m.set_color(5, GraphwarColor::new(1, 2, 3));
-    assert_eq!(m.color_of(5), Some(GraphwarColor::new(1, 2, 3)));
+    assert_eq!(m.get_color(5).copied(), Some(GraphwarColor::new(1, 2, 3)));
     let replacement = GraphwarColor::new(9, 9, 9);
     m.set_color(5, replacement);
-    assert_eq!(m.color_of(5), Some(replacement));
+    assert_eq!(m.get_color(5).copied(), Some(replacement));
     assert_eq!(m.len(), 1);
     assert_eq!(m.take_outbox(), vec![events::Event::ColorInfo; 2]);
     m.send_all_info_events();

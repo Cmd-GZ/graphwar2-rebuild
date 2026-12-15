@@ -500,13 +500,13 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
     );
     {
         let nm = container.borrow().get_module::<GraphwarNameManager>().unwrap();
-        assert_eq!(nm.borrow().name_of(229), Some("cmdgz"));
+        assert_eq!(nm.borrow().get_name(229).as_deref(), Some("cmdgz"));
 
         let cm = container.borrow().get_module::<GraphwarColorManager>().unwrap();
-        assert_eq!(cm.borrow().color_of(229), Some(GraphwarColor::new(125, 104, 0)));
+        assert_eq!(cm.borrow().get_color(229).copied(), Some(GraphwarColor::new(125, 104, 0)));
 
         let rm = container.borrow().get_module::<GraphwarRankManager>().unwrap();
-        assert_eq!(rm.borrow().rank_of(229), Some(1500));
+        assert_eq!(rm.borrow().get_rank(229), Some(1500));
     }
     let _ = host.event_queue().borrow_mut().drain_entries();
 
@@ -726,7 +726,7 @@ fn guarded_arms_and_edge_cases_match_binary_semantics() {
         GraphwarEvent::RankInfo(ge::RankInfoEvent { entity_id: 9, rank: None }),
         &mut host,
     );
-    assert_eq!(container.borrow().get_module::<GraphwarRankManager>().unwrap().borrow().rank_of(9), None);
+    assert_eq!(container.borrow().get_module::<GraphwarRankManager>().unwrap().borrow().get_rank(9), None);
     GraphwarRemoteEventHandler::dispatch_server_response(
         GraphwarEvent::TurnLimitInfo(ge::TurnLimitInfoEvent { turn_limit: Some(5) }),
         &mut host,

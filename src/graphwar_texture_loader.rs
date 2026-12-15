@@ -16,6 +16,11 @@
 //! 无资产构建需要允许空槽。双斜杠空段位与帽子表 no_hat 在 Godot 4.7.2
 //! 命中同一资源，分别持有引用。原版失败路径未在缺资源环境运行。
 //!
+//! 〔观测〕Android `GraphwarRootNode::init` 的 0x39a328 调 `new`，
+//! 0x39a338 将 0x2a0 字节的加载器放在共享分配的 +0x18，0x39a44c
+//! 将该分配指针写到根节点 +0x16a0。外观桶步长 0x28，24 字节的 String
+//! 后跟 16 字节句柄，控制字节在桶外。见 0x40c0f4、0x40c198..0x40c1a4。
+//!
 //! Windows COFF 保留构造及 17 个查询方法。调用边界由
 //! `tools/windows_resource_check.py` 在真实表上核对。
 //! Android 三个查询方法均为 296 字节，依次为 0x40c1cc、0x40c0a4、
@@ -70,7 +75,7 @@ pub const FACES: [&str; 17] = [
     "eye_patch", "baby_eyes", "alien_eyes",
 ];
 
-/// 帽子（28 个互不相同的名字；原版对 `no_hat` 登记了**两条**路径，见
+/// 帽子（28 个互不相同的名字。空段位另用带双斜线的路径，见
 /// [`NO_HAT_TYPO_PATH`]）。
 pub const HATS: [&str; 28] = [
     "no_hat", "soldier_helmet", "blonde_boy", "blonde_girl", "brunette_girl", "brown_boy",

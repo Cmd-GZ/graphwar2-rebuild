@@ -1980,17 +1980,17 @@ impl GraphwarGameStateManager {
             events.push(Event::TeamInfo);
         }
 
-        let skin = graphics.skins.get(&player_id).cloned();
+        let skin = graphics.get_skin_graphics(player_id).cloned();
         if let Some(ref s) = skin {
             graphics.set_skin_graphics(soldier_id, s.clone());
             events.push(Event::SkinGraphicsInfo);
         }
-        let face = graphics.faces.get(&player_id).cloned();
+        let face = graphics.get_face_graphics(player_id).cloned();
         if let Some(ref f) = face {
             graphics.set_face_graphics(soldier_id, f.clone());
             events.push(Event::FaceGraphicsInfo);
         }
-        let hat = graphics.hats.get(&player_id).cloned();
+        let hat = graphics.get_hat_graphics(player_id).cloned();
         if let Some(ref h) = hat {
             graphics.set_hat_graphics(soldier_id, h.clone());
             events.push(Event::HatGraphicsInfo);

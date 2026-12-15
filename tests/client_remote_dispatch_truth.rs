@@ -816,18 +816,18 @@ fn module_container_client_remote_host_wires_real_server_managers() {
     {
         let gm = GraphwarModuleContainer::get_module_wk::<GraphwarGraphicsManager>(host.modules())
             .unwrap();
-        assert_eq!(gm.borrow().graphics_of(101)[0].as_deref(), Some("bot_3"));
-        assert_eq!(gm.borrow().graphics_of(201)[0].as_deref(), Some("bot_3"));
-        assert_eq!(gm.borrow().graphics_of(202)[0].as_deref(), Some("bot_3"));
-        assert_eq!(gm.borrow().graphics_of(102)[0], None);
+        assert_eq!(gm.borrow().get_skin_graphics(101).map(String::as_str), Some("bot_3"));
+        assert_eq!(gm.borrow().get_skin_graphics(201).map(String::as_str), Some("bot_3"));
+        assert_eq!(gm.borrow().get_skin_graphics(202).map(String::as_str), Some("bot_3"));
+        assert_eq!(gm.borrow().get_skin_graphics(102).map(String::as_str), None);
 
         let nm = GraphwarModuleContainer::get_module_wk::<GraphwarNameManager>(host.modules())
             .unwrap();
-        assert_eq!(nm.borrow().name_of(102), Some("VeryLongPlayerName12345"));
+        assert_eq!(nm.borrow().get_name(102).as_deref(), Some("VeryLongPlayerName12345"));
 
         let rm = GraphwarModuleContainer::get_module_wk::<GraphwarRankManager>(host.modules())
             .unwrap();
-        assert_eq!(rm.borrow().rank_of(102), Some(1450));
+        assert_eq!(rm.borrow().get_rank(102), Some(1450));
     }
 
     // 6. GameStartRequest (Setup gate -> both teams present => true)

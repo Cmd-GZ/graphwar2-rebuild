@@ -67,12 +67,12 @@ fn rank_info_is_flag_value_player() {
 fn set_rank_writes_or_removes() {
     let mut m = GraphwarRankManager::default();
     m.set_rank(42, Some(17));
-    assert_eq!(m.rank_of(42), Some(17));
+    assert_eq!(m.get_rank(42), Some(17));
     m.set_rank(42, Some(18));
-    assert_eq!(m.rank_of(42), Some(18));
+    assert_eq!(m.get_rank(42), Some(18));
     assert_eq!(m.len(), 1);
     m.set_rank(42, None);
-    assert_eq!(m.rank_of(42), None);
+    assert_eq!(m.get_rank(42), None);
     m.set_rank(99, None);
     assert!(m.is_empty());
     assert_eq!(m.take_outbox(), vec![events::Event::RankInfo; 4]);
@@ -129,7 +129,7 @@ fn module_emits_67_not_66() {
     for (id, rank) in [(1u32, 0u32), (2, 21), (3, 1000)] {
         m.set_rank(id, Some(rank));
     }
-    assert_eq!(m.rank_of(1), Some(0));
-    assert_eq!(m.rank_of(2), Some(21));
-    assert_eq!(m.rank_of(3), Some(1000), "值不被截断/换算 ⇒ 换算不在本模块");
+    assert_eq!(m.get_rank(1), Some(0));
+    assert_eq!(m.get_rank(2), Some(21));
+    assert_eq!(m.get_rank(3), Some(1000), "值不被截断/换算 ⇒ 换算不在本模块");
 }

@@ -1,10 +1,13 @@
-//! Replay tools/appearance_sync.py (two ELF images and four universal Mach-O builds).
+//! Replay tools/appearance_sync.py and tools/appearance_queries.py.
+//! The setter trace also runs in the PE. Getter results there include pointer identity.
 use gw2_rebuild::{
     graphwar_color_manager::{GraphwarColor, GraphwarColorManager},
     graphwar_event_handler::GraphwarEventHandler,
     graphwar_event::{self as ge, GraphwarEvent},
     graphwar_event_queue::GraphwarEventQueue,
     graphwar_graphics_manager::{GraphicsKind, GraphwarGraphicsManager},
+    graphwar_local_player_manager::GraphwarLocalPlayerManager,
+    graphwar_name_manager::GraphwarNameManager,
     graphwar_rank_manager::GraphwarRankManager,
 };
 use serde::Deserialize;
@@ -137,6 +140,24 @@ fn setters_and_two_weak_subscriptions_per_manager() {
                 _ => panic!("{label}"),
             };
             assert_eq!(actual_sizes, sizes, "{label}");
+            for id in [0, 3, 9, 17, 19, u32::MAX] {
+                let pointers = |v: Option<&String>| v.map(std::ptr::from_ref);
+                for (actual, table) in [
+                    (gfx.get_skin_graphics(id), &gfx.skins),
+                    (gfx.get_face_graphics(id), &gfx.faces),
+                    (gfx.get_hat_graphics(id), &gfx.hats),
+                ] {
+                    assert_eq!(pointers(actual), pointers(table.get(&id)), "{label} {id}");
+                }
+                let c = color.borrow();
+                assert_eq!(
+                    c.get_color(id).map(std::ptr::from_ref),
+                    c.used.get(&id).map(std::ptr::from_ref),
+                    "{label} {id}"
+                );
+                let r = rank.borrow();
+                assert_eq!(r.get_rank(id), r.ranks.get(&id).copied(), "{label} {id}");
+            }
             let mut actual: Vec<_> = queue
                 .borrow_mut()
                 .drain_entries()
@@ -157,6 +178,42 @@ fn setters_and_two_weak_subscriptions_per_manager() {
             assert_eq!(actual, emitted, "{label}");
         }
     }
+}
+
+#[test]
+fn names_are_independent_copies_and_local_membership_checks_every_id() {
+    // IDs 35/63 share the starting bucket and control byte in the PE probe.
+    let mut names = GraphwarNameManager::default();
+    names.set_name(0, String::new());
+    names.set_name(35, "Ada".into());
+    names.set_name(63, "测试\0🙂".into());
+    names.set_name(u32::MAX, "É".into());
+    assert_eq!(names.get_name(0).as_deref(), Some(""));
+    assert_eq!(names.get_name(17), None);
+    let old = names.get_name(35).unwrap();
+    assert_ne!(old.as_ptr(), names.names[&35].as_ptr());
+    names.set_name(35, "New".into());
+    assert_eq!(old, "Ada");
+    assert_eq!(names.get_name(63).as_deref(), Some("测试\0🙂"));
+    let remove = |entity_id| GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id });
+    names.handle_entity_removed_event(&remove(63));
+    assert_eq!(names.get_name(63), None);
+    assert_eq!(names.get_name(35).as_deref(), Some("New"));
+    assert_eq!(names.get_name(u32::MAX).as_deref(), Some("É"));
+
+    let mut local = GraphwarLocalPlayerManager::default();
+    local.player_ids = vec![17, 0, 17, u32::MAX, 17];
+    assert!(local.is_local_player(u32::MAX));
+    assert!(!local.is_local_player(19));
+    local.handle_entity_removed_event(&remove(19));
+    assert!(local.is_local_player(17));
+    local.handle_entity_removed_event(&remove(17));
+    assert_eq!(local.player_ids, [0, u32::MAX]);
+    assert!(!local.is_local_player(17));
+    assert!(local.is_local_player(0));
+    local.handle_entity_removed_event(&remove(u32::MAX));
+    local.handle_entity_removed_event(&remove(0));
+    assert!(!local.is_local_player(0));
 }
 
 #[test]
@@ -281,6 +338,6 @@ fn busy_queue_distinguishes_which_table_already_changed() {
         rank.borrow_mut().set_rank(u32::MAX, Some(0));
     }))
     .is_err());
-    assert_eq!(rank.borrow().rank_of(u32::MAX), Some(0));
+    assert_eq!(rank.borrow().get_rank(u32::MAX), Some(0));
     assert_eq!(busy.len(), 0);
 }

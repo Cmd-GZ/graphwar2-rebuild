@@ -1,17 +1,16 @@
 //! 外观索引：`GraphwarGraphicsManager`（皮肤 / 脸 / 帽子三张表 + 三条广播）。
 //!
-//! 本模块回答三件事：**外观是"谁设置的"**、**三条 `*_graphics_info_event` 怎么发**、
-//! **`GraphwarTextureLoader` 到底在哪**（→ §3，答案是**不在本模块**）。
+//! 三张表都用实体 ID 查外观名。资源由 [`GraphwarTextureLoader`](crate::graphwar_texture_loader::GraphwarTextureLoader) 按名索引。
 //!
 //! 证据分级沿用仓库约定：**逐位验证** / **观测** / **推断** / **未知**。
 //! 地址一律 **vaddr**（Ghidra = vaddr + `0x100000`）；arm64 侧来自未 strip 的
 //! 2.0.60 `libgraphwarrust.so` 的 `.symtab`。
 //!
-//! 〔观测〕`tools/appearance_sync.py` 在十份原版映像对照 UTF-8 内容、指针和容量。
+//! 〔观测〕`tools/appearance_sync.py` 在 Linux、Android 和八份 Mac 原版映像对照 UTF-8 内容、指针和容量。
 //! 先借用事件队列并克隆字符串，再把输入分配移入表。替换和移除时旧值释放由
 //! Mac 分配器调用核对。空串只比较长度和容量，事件副本没有要分配的数据。
 //!
-//! ## 1. 函数清单（全部已定位）
+//! ## 1. Linux 和 Android 方法与订阅
 //!
 //! | 函数 | x86 vaddr | arm64 vaddr / 字节 | 源码行 | 职责 | 等级 |
 //! |---|---|---|---|---|---|
@@ -27,19 +26,22 @@
 //! `graphwar_graphics_manager` 行，`:38/:60/:69/:78/:88/:108`）双向唯一，
 //! 所以这张表的名字与地址**都不是猜的**。
 //!
+//! 〔观测〕Windows 另有 `get_skin_graphics`、`get_face_graphics`、`get_hat_graphics`。
+//! `tools/appearance_queries.py` 用原版 setter 写入后，逐次比对查询结果指针和桶内值地址。
+//!
 //! ## 2. 数据形状（逐位）
 //!
 //! 三个 setter 的骨架完全同形（每个 276 B），差别只有三处常量：
 //!
 //! ```text
-//! set_X_graphics(self, player_id: u32, name: &str)
+//! set_X_graphics(self, entity_id: u32, name: String)
 //!   st = self[8]                       ; 事件通道（+0x10 borrow 标志、+0x18 emit 入口）
 //!   if st[0x10] != 0 → panic           ; "src/graphwar_graphics_manager.rs"
 //!   event = { tag: 0x8000…|TAG          ; TAG = 0x33 / 0x35 / 0x37
-//!             String(cap,ptr,len) @+8,  ; name
-//!             u32 player_id       @+0x20 }
+//!             String(cap,ptr,len) @+8,  ; name.clone()
+//!             u32 entity_id       @+0x20 }
 //!   emit(st + 0x18, &event)
-//!   map.insert(player_id, name)        ; map = self + 0x18 / 0x48 / 0x78
+//!   map.insert(entity_id, name)        ; map = self + 0x18 / 0x48 / 0x78
 //! ```
 //!
 //! | 表 | 起始偏移 | 事件 | 判别值 | 名字长度 |
@@ -126,76 +128,11 @@
 //!   send_all_info_events 0x468d80: 0x468eac（51）/ 0x468fe6（53）/ 0x469122（55）
 //! ```
 //!
-//! ## 3. `GraphwarTextureLoader` 在哪？（问题的正面答案：**不在本模块**）
+//! ## 3. 外观名的使用（观测）
 //!
-//! arm64 `.symtab` 里模块段就是 **`graphwar_texture_loader`**：
-//!
-//! ```text
-//! _ZN12graphwarrust23graphwar_texture_loader21GraphwarTextureLoader3new
-//! _ZN12graphwarrust23graphwar_texture_loader21GraphwarTextureLoader16get_skin_texture
-//! _ZN12graphwarrust23graphwar_texture_loader21GraphwarTextureLoader16get_face_texture
-//! _ZN12graphwarrust23graphwar_texture_loader21GraphwarTextureLoader15get_hat_texture
-//! ```
-//!
-//! ⇒ `GraphwarTextureLoader` 属于 **`src/graphwar_texture_loader.rs`**，与
-//! `graphwar_graphics_manager.rs` 是两个模块。`graphics_manager` 只管
-//! **`player_id → 名字`** 三张索引表；贴图本体在 loader 里。
-//!
-//! ### 3.1 它管哪些贴图、怎么索引（逐位）
-//!
-//! | getter | arm64 vaddr / 字节 | 表偏移 | 表内容 |
-//! |---|---|---|---|
-//! | `get_skin_texture` | `0x40c1cc` / 296 | `+0x150` | `HashMap<String, Gd<Texture2D>>` |
-//! | `get_face_texture` | `0x40c0a4` / 296 | `+0x180` | 同上 |
-//! | `get_hat_texture` | `0x40bf7c` / 296 | `+0x1b0` | 同上 |
-//! | `new` | `0x40c2f4` / **21212** | — | 一次把所有资源读进来 |
-//!
-//! 三个 getter 也是完全同形（296 B），核心是 hashbrown 查表：
-//!
-//! ```text
-//! if self[MAP+0x18] == 0 (items) → None           ; 空表快路
-//! h = hash(name, state = self[MAP+0x20])
-//! ctrl = self[MAP+0];  mask = self[MAP+8]
-//! probe: 逐字节比 ctrl 的 tag 位 → 命中桶后
-//!        if key.len != entry.len → 下一个
-//!        if memcmp(key.ptr, entry.ptr, key.len) == 0 → 命中
-//! 命中 → clone 值（8 字节 Gd）
-//! ```
-//!
-//! ⇒ **按名字（`String`）索引**，不是按编号；键是 SVG/资源名本身。
-//! 表项 **0x28 = 40 字节**（`mov w25, #0x28`；1 字节 ctrl + 24 字节 `String` + 8 字节 `Gd`，对齐到 40）。
-//!
-//! **`docs/02` §1187 还列了 `get_chat_texture` / `get_time_mode_texture`**：
-//! arm64 `.symtab` 里**没有**这两个符号（只有上面 4 个），所以它们要么被内联/合并，
-//! 要么是旧文档多列了 ⇒ **标未知**（`docs/02` §1187 的 6 个方法名里 4 个有符号）。
-//!
-//! ### 3.2 谁创建、何时加载（观测）
-//!
-//! `GraphwarTextureLoader::new` 全二进制**只有一个调用点 `0x39a328`**，落在
-//! `impl INode for GraphwarRootNode`（arm64 `0x399dd0` 起）里 ⇒ **由
-//! `GraphwarRootNode` 在 ready 阶段构造一次**（这与
-//! `GraphwarRootNode + 0x16a0` 持有 `Weak<Rc<RefCell<GraphwarTextureLoader>>>`
-//! 的 drop 符号一致：`core::ptr::drop_in_place<alloc::rc::Weak<core::cell::RefCell<
-//! graphwarrust::graphwar_texture_loader::GraphwarTextureLoader>>>`）。
-//!
-//! `new` 有 **21212 字节** ⇒ 加载是**一次性、饿汉式**的（不是按需懒加载）。
-//!
-//! ### 3.3 谁消费（getter 的全部调用点，观测）
-//!
-//! | getter | 调用点（arm64） | 所在函数 |
-//! |---|---|---|
-//! | skin | `0x3e0fa0` `0x440174` `0x44e034` `0x44fe64` `0x4c1270` `0x4c8018` | `PlayScreenControl::add_player_victory_icon`、`PlayerShowcase`、`PlayerScreenControl::load_items` / `update_buttons_background`、`EntityDrawer::get_entity_skin_sprite`、`SetupControl::update_soldiers` |
-//! | face | `0x3e1154` `0x4401b0` `0x44e3b8` `0x4c0d9c` `0x4c8238` | `add_player_victory_icon`、`PlayerShowcase`、`load_items`、`EntityDrawer::get_entity_face_sprite`、`update_soldiers` |
-//! | hat | `0x3e1308` `0x4401ec` `0x44e81c` `0x4bfdb8` | `add_player_victory_icon`、`PlayerShowcase`、`load_items`、`EntityDrawer::get_entity_hat_sprite` |
-//!
-//! `EntityDrawer::get_entity_{skin,face,hat}_sprite` 三个函数名本身就是证据：
-//! **画一个士兵时的三张图，就是这三个 getter 取的**（`docs/16` §21/§22）。
-//!
-//! ⚠️ `docs/16` §21/§22 记的"`PlayerShowcase` 自己有三张 `HashMap`（`+0x168/+0x198/+0x1c8`，
-//! 间距 0x30）"：**这三个偏移正好是 loader 三张表的 `items` 字段**
-//! （`+0x150+0x18` / `+0x180+0x18` / `+0x1b0+0x18`）。两种读法都能解释字节：
-//! ① 那三处是 `get_*_texture` 内联后被误当成 PlayerShowcase 的字段（**推断**）；
-//! ② PlayerShowcase 另有一套同形的缓存表（**未证**）。本模块**不选边**，只记录这条歧义。
+//! `EntityDrawer::get_entity_{skin,face,hat}_sprite` 分别在 Android 0x4c1270、
+//! 0x4c0d9c、0x4bfdb8 调用贴图加载器。加载器保存以外观名为键的另一组表，
+//! 构造、字段和资源查找见 `graphwar_texture_loader` 及 `docs/16-client.md` §28。
 //!
 //! ## 4. 外观数据从哪来（观测）
 //!
@@ -208,16 +145,9 @@
 //! | `0x4a5868`（skin） | `GraphwarGameStateManager::add_target`（`0x4a5704`） |
 //! | `0x4aaf24` `0x4ab050`（face/hat） | `GraphwarGameStateManager::add_soldier_to_player`（`0x4aaab4`） |
 //!
-//! ⇒ 外观**只从远端事件**（`*_graphics_info_event`）进入本管理器；本地不生成名字。
-//! `add_target` / `add_soldier_to_player` 是"新实体落地时补一次外观"的两条旁路。
-//!
-//! ## 5. 未确定
-//!
-//! * 表值到底是 `String` 还是 Godot `GString`：setter 里先 `bl 0x82fda8` 把入参转成
-//!   24 字节三字结构（cap/ptr/len），`HashMap` 值也是 24 字节 ⇒ **形状**是
-//!   `{cap,ptr,len}`（**逐位**）；具体是哪个类型**标推断**。
-//! * `self[8]` 那个"事件通道"对象的类型（它有 `+0x10` borrow 标志与 `+0x18` emit 入口）。
-//! * `docs/02` 多列的两个 getter（§3.1 末）。
+//! 远端事件与创建靶子、士兵的本地路径都可写表。setter 先向
+//! `self+8` 的共享事件队列提交副本，再将输入移入对应表。
+//! 事件队列的构造与共享关系见 `tools/manager_constructor_oracle.py`。
 
 /// `skin_graphics_info_event` 的判别值。
 pub const EVENT_SKIN_GRAPHICS_INFO: u16 = 51;
@@ -278,7 +208,7 @@ impl GraphicsKind {
         }
     }
 
-    /// `player_id` 字段在事件载荷里的偏移（payload `+0x20`，事件结构从 `+0` 的 tag 算起）。
+    /// `entity_id` 字段在事件载荷里的偏移（payload `+0x20`，事件结构从 `+0` 的 tag 算起）。
     pub const ID_OFFSET: usize = 0x20;
 
     /// 三种外观，按 `send_all_info_events` 的播放顺序（皮肤 → 脸 → 帽子）。
@@ -340,29 +270,6 @@ pub const SUBSCRIPTIONS: [Subscription; 2] = [
         handler: "handle_entity_removed_event",
     },
 ];
-
-/// 一条广播出去的外观信息（事件载荷的可判定部分）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GraphicsInfo {
-    /// 哪一类外观。
-    pub kind: GraphicsKind,
-    /// 玩家 id（载荷 `+0x20`）。
-    pub player_id: u32,
-    /// 资源名（载荷 `+0x08` 的三字结构）。
-    pub name: String,
-}
-
-impl GraphicsInfo {
-    /// 事件判别值（= `kind.tag()`）。
-    pub fn tag(&self) -> u16 {
-        self.kind.tag()
-    }
-
-    /// 完整 tag word（`0x8000_0000_0000_0000 | tag`）。
-    pub fn tag_word(&self) -> u64 {
-        0x8000_0000_0000_0000 | u64::from(self.kind.tag())
-    }
-}
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -475,21 +382,21 @@ impl GraphwarGraphicsManager {
 
     /// Linux 0x468c70 / 0x468b60 / 0x468a50。排队的是副本，表接收输入的分配。
     #[inline]
-    pub(crate) fn set_graphics(&mut self, kind: GraphicsKind, player_id: u32, name: String) {
-        self.emit(kind, player_id, &name);
-        self.table_mut(kind).insert(player_id, name);
+    pub(crate) fn set_graphics(&mut self, kind: GraphicsKind, entity_id: u32, name: String) {
+        self.emit(kind, entity_id, &name);
+        self.table_mut(kind).insert(entity_id, name);
     }
 
-    pub fn set_skin_graphics(&mut self, player_id: u32, name: String) {
-        self.set_graphics(GraphicsKind::Skin, player_id, name);
+    pub fn set_skin_graphics(&mut self, entity_id: u32, name: String) {
+        self.set_graphics(GraphicsKind::Skin, entity_id, name);
     }
 
-    pub fn set_face_graphics(&mut self, player_id: u32, name: String) {
-        self.set_graphics(GraphicsKind::Face, player_id, name);
+    pub fn set_face_graphics(&mut self, entity_id: u32, name: String) {
+        self.set_graphics(GraphicsKind::Face, entity_id, name);
     }
 
-    pub fn set_hat_graphics(&mut self, player_id: u32, name: String) {
-        self.set_graphics(GraphicsKind::Hat, player_id, name);
+    pub fn set_hat_graphics(&mut self, entity_id: u32, name: String) {
+        self.set_graphics(GraphicsKind::Hat, entity_id, name);
     }
 
     /// 0x468d80。皮肤、脸、帽子各走一次原表桶序，只向队列写 51、53、55。
@@ -511,76 +418,21 @@ impl GraphwarGraphicsManager {
         }
     }
 
-    /// 某个玩家的三类外观，按 皮肤/脸/帽子 顺序给出。
-    pub fn graphics_of(&self, player_id: u32) -> [Option<String>; 3] {
-        [
-            self.skins.get(&player_id).cloned(),
-            self.faces.get(&player_id).cloned(),
-            self.hats.get(&player_id).cloned(),
-        ]
+    /// Windows 0x1028b0。命中时返回皮肤表桶内的 String 地址。
+    pub fn get_skin_graphics(&self, entity_id: u32) -> Option<&String> {
+        self.skins.get(&entity_id)
+    }
+
+    /// Windows 0x1027d0。脸部表从 +0x48 开始。
+    pub fn get_face_graphics(&self, entity_id: u32) -> Option<&String> {
+        self.faces.get(&entity_id)
+    }
+
+    /// Windows 0x1025e0。空字符串是命中，只有缺项返回 None。
+    pub fn get_hat_graphics(&self, entity_id: u32) -> Option<&String> {
+        self.hats.get(&entity_id)
     }
 }
-
-// ---------------------------------------------------------------------------
-// `graphwar_texture_loader` 的事实表
-// ---------------------------------------------------------------------------
-//
-// 这些常量属于**另一个模块**（`src/graphwar_texture_loader.rs`，本分支未落码），
-// 放在这里是因为它们是"外观从名字到贴图"那一步的**唯一**索引依据，
-// 与本模块的三张 `player_id → 名字` 表是同一套体系的两端。
-
-/// `GraphwarTextureLoader` 的三张贴图表在结构体里的偏移（间距 [`MAP_STRIDE`]）。
-pub const TEXTURE_MAP_OFFSETS: [usize; 3] = [0x150, 0x180, 0x1b0];
-
-/// 表项大小（字节）：ctrl 1 + `String` 24 + `Gd` 8，对齐到 40。
-pub const TEXTURE_ENTRY_SIZE: usize = 0x28;
-
-/// 贴图表与 getter 的对应关系。
-#[derive(Debug, Clone, Copy)]
-pub struct TextureGetter {
-    /// 哪一类外观。
-    pub kind: GraphicsKind,
-    /// getter 名字。
-    pub name: &'static str,
-    /// arm64 vaddr。
-    pub arm64_addr: u64,
-    /// arm64 字节数。
-    pub arm64_size: u32,
-    /// 表在 loader 里的偏移。
-    pub map_offset: usize,
-}
-
-/// 三个 getter（逐位；`new` 另有一个，见 [`TEXTURE_LOADER_NEW`]）。
-pub const TEXTURE_GETTERS: [TextureGetter; 3] = [
-    TextureGetter {
-        kind: GraphicsKind::Skin,
-        name: "get_skin_texture",
-        arm64_addr: 0x40c1cc,
-        arm64_size: 296,
-        map_offset: TEXTURE_MAP_OFFSETS[0],
-    },
-    TextureGetter {
-        kind: GraphicsKind::Face,
-        name: "get_face_texture",
-        arm64_addr: 0x40c0a4,
-        arm64_size: 296,
-        map_offset: TEXTURE_MAP_OFFSETS[1],
-    },
-    TextureGetter {
-        kind: GraphicsKind::Hat,
-        name: "get_hat_texture",
-        arm64_addr: 0x40bf7c,
-        arm64_size: 296,
-        map_offset: TEXTURE_MAP_OFFSETS[2],
-    },
-];
-
-/// `GraphwarTextureLoader::new`（饿汉式加载）。
-pub const TEXTURE_LOADER_NEW: (u64, u32) = (0x40c2f4, 21212);
-/// 唯一构造点（`impl INode for GraphwarRootNode` 里，arm64）。
-pub const TEXTURE_LOADER_CTOR_SITE: u64 = 0x39a328;
-/// `GraphwarRootNode` 持有它的偏移。
-pub const TEXTURE_LOADER_OWNER_OFFSET: usize = 0x16a0;
 
 #[cfg(test)]
 mod inline_tests {
@@ -628,7 +480,7 @@ mod inline_tests {
             ]
         );
         assert_eq!(g.outbox_len(), 0, "取走之后清空");
-        assert_eq!(g.graphics_of(229)[0].as_deref(), Some("target"));
+        assert_eq!(g.get_skin_graphics(229).map(String::as_str), Some("target"));
     }
 
     /// 两个订阅在 `new` 里落码；头部三个字的偏移与 168 B 的切法（模块文档 §2.2）。
@@ -676,6 +528,8 @@ mod inline_tests {
             entity_id: 1,
         }));
         assert_eq!(g.outbox_len(), 0);
-        assert_eq!(g.graphics_of(1), [None, None, None]);
+        assert_eq!(g.get_skin_graphics(1), None);
+        assert_eq!(g.get_face_graphics(1), None);
+        assert_eq!(g.get_hat_graphics(1), None);
     }
 }

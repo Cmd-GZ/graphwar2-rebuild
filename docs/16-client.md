@@ -605,9 +605,9 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ## 28. `graphwar_graphics_manager.rs` 规格 + `GraphwarTextureLoader` 到底在哪
 
-- **结论**：`graphwar_graphics_manager` 6 个函数：`new 0x469390`（arm64 `0x49e394`/396）/ `set_skin_graphics 0x468c70` / `set_face_graphics 0x468b60` / `set_hat_graphics 0x468a50`（各 276 B）+ 内联进 `new` 的 `subscribe_to_events_event_handler`（闭包 `0x49e338`/`0x49e368`）。
-- **结论**：三张 `HashMap<u32, String>` 在 `+0x18/+0x48/+0x78`（步长 **0x30**）= 皮肤/脸/帽子；`send_all_info_events` 用基数 `0x8000…0033` **加** `0/2/4` 造三个判别值（脸 `add #2`、帽 `orr #4`）。
-- 〔观测〕`GraphwarRootNode + 0x16a0` 持有 `GraphwarTextureLoader`。Linux 根节点构造时由 `0x3a2984` 调用 `0x4c9190`。Android 的 `0x39a328` 调用 `0x40c2f4`。完整加载结果含 12 张表和 6 个直接字段。三张外观表的 `String` 键与句柄合计 40 字节，其他表各项占 24 字节。
+- 〔观测〕Linux 的六个方法为构造 `0x469390`、设置皮肤 `0x468c70`、脸 `0x468b60`、帽子 `0x468a50`、重播 `0x468d80`、移除 `0x469220`。Android 构造 `0x49e394` 写入两个订阅闭包 `0x49e338` 和 `0x49e368`。
+- 〔逐位〕皮肤、脸、帽子三张表分别在 `+0x18/+0x48/+0x78`。重播的事件判别值为 `0x8000…0033` 加 `0/2/4`。〔观测〕Windows 的三个 `get_*_graphics` 用实体 ID 查表，命中时返回表内字符串地址，详见[玩家资料与外观查询](06-verification.md#122-玩家资料与外观查询)。
+- 〔观测〕`GraphwarRootNode + 0x16a0` 持有 `GraphwarTextureLoader`。Linux 根节点构造时由 `0x3a2984` 调用 `0x4c9190`。Android 的 `INode::init` 在 `0x39a328` 调用 `0x40c2f4`，`0x39a44c` 保存共享分配指针。完整加载结果含 12 张表和 6 个直接字段。三张外观表的 `String` 键与句柄合计 40 字节，其他表各项占 24 字节。
 - 〔逐位〕[验证 §97](06-verification.md#97-房间模板和贴图加载器) 核对了 119 次加载的路径、键和返回位置。Windows 保留 18 个具名方法，Android 的 4 个对应符号只覆盖其中一部分。移动端未运行真实引擎。
 
 ## 29. 靶子 / 特效 / 录像 / 回放 七模块

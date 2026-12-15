@@ -294,7 +294,7 @@ pub(crate) fn function_color(
 ) -> u32 {
     soldiers
         .owner_of(id)
-        .and_then(|owner| colors.color_of(owner))
+        .and_then(|owner| colors.get_color(owner))
         .map(|color| color.to_u32())
         .unwrap_or(MISSING_OWNER_COLOR_PACKED)
 }

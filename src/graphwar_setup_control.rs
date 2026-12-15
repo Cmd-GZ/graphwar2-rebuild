@@ -1972,7 +1972,7 @@ impl GraphwarSetupControl {
             return false;
         };
         players.get_players_from_connection(connection).first()
-            .is_some_and(|player| local.player_ids.contains(player))
+            .is_some_and(|player| local.is_local_player(*player))
     }
 }
 
@@ -2667,12 +2667,12 @@ impl SetupControlCore {
                             Some(pid) => {
                                 if entry.cached_sender_name.is_none() {
                                     entry.cached_sender_name = match &modules {
-                                        Some((_, names, _)) => names.borrow().name_of(pid).map(str::to_owned),
+                                        Some((_, names, _)) => names.borrow().get_name(pid),
                                         None => host.player_name(pid),
                                     };
                                 }
                                 match &colors {
-                                    Some(colors) => colors.color_of(pid).map(|c| [c.r, c.g, c.b]),
+                                    Some(colors) => colors.get_color(pid).map(|c| [c.r, c.g, c.b]),
                                     None => host.player_color_rgb(pid),
                                 }
                             }
@@ -3981,7 +3981,7 @@ pub mod godot_host {
         }
 
         fn player_rank(&self, player_id: u32) -> Option<u32> {
-            self.state.rank_mgr.ranks.get(&player_id).copied()
+            self.state.rank_mgr.get_rank(player_id)
         }
 
         fn rank_texture_path(&self, rank: u32) -> Option<String> {
@@ -4392,7 +4392,7 @@ pub mod godot_host {
                     rank_mgr.set_rank(entity_id, rank);
                 }
             }
-            let applied_rank = rank_mgr.rank_of(pid);
+            let applied_rank = rank_mgr.get_rank(pid);
 
             self.state.local_player_mgr = local_mgr;
             self.state.rank_mgr = rank_mgr;
@@ -4641,9 +4641,7 @@ pub mod godot_host {
                     "rank",
                     self.state
                         .rank_mgr
-                        .ranks
-                        .get(&p.player_id)
-                        .copied()
+                        .get_rank(p.player_id)
                         .map(i64::from)
                         .unwrap_or(-1),
                 );
