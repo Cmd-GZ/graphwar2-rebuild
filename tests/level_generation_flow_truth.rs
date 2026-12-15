@@ -104,7 +104,7 @@ fn linux_generation_both_callbacks_and_buffered_retries() {
             );
             assert_eq!(checkpoints, flow.staged);
         } else {
-            generator.generate_level(&mut next);
+            generator.generate_level_with_rng(&mut next);
             let actual = GraphwarPathCalculator::calculate_paths(&generator.container);
             assert_eq!(actual, flow.paths.into_iter().collect::<HashMap<_, _>>());
             assert_eq!(flow.staged, [flow.events.len() - 1]);

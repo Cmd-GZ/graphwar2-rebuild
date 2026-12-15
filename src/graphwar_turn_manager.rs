@@ -392,7 +392,13 @@ impl GraphwarTurnManager {
 
     /// 0x46f9c9..0x46ff0d。先收集玩家表的键并洗牌，再锁定回合数据。
     /// 两次取键共用 0x3bea40，Mac 的 Map<Keys<u32, u32>, _> 给出两个闭包的父方法。
-    pub fn initialize_players_turns(&mut self, next_u32: &mut impl FnMut() -> u32) {
+    pub fn initialize_players_turns(&mut self) {
+        let rng = crate::_scaffold::server_scope::generator(&self.event_queue);
+        self.initialize_players_turns_with_rng(&mut || rng.borrow_mut().next_u32());
+    }
+
+    /// 允许对拍器逐字重放原版洗牌和旋转，检查取随机数时的锁与借用。
+    pub fn initialize_players_turns_with_rng(&mut self, next_u32: &mut impl FnMut() -> u32) {
         let manager =
             GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.container).unwrap();
         let mut players: Vec<_> = manager.borrow().get_all_players().copied().collect();

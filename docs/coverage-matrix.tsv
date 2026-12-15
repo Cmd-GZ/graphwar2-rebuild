@@ -10,14 +10,14 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: df7831cb5a46fc29360345afe2d91b5783bc7c167453df9c46629139b382a4fe
+# src_tree_sha256: d75ac24a402a1fb2f5158fb734226c35594f83403d6c7088759af1b2fdd73056
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
 # src_files: 157
-# src_fns: 6510
+# src_fns: 6511
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	44	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
@@ -43,12 +43,12 @@ graphwar_game_client.rs	graphwar	36	19	59	src/graphwar_game_client.rs	169	观测
 graphwar_game_info.rs	graphwar	0	0	0	src/graphwar_game_info.rs	1	观测	九字段 GameInfo 复用同一 serde 类型。0x5060d0 键序，0x5041b0 的 +24 地址、+56 人数与 5 个枚举的位置均已复核，见 docs/06 §29。	1
 graphwar_game_recorder.rs	graphwar	2	1	4	src/graphwar_game_recorder.rs	29	观测	Linux 0x3d5260 与 Android 0x3d7e3c 注册 32 个订阅。0x3d4fa0 按客户端时钟记录，0x3d5740 写单成员 gzip 后清空，打开失败也清空。见 tools/game_recorder_oracle.py	3
 graphwar_game_server.rs	graphwar	3	1	86	src/graphwar_game_server.rs+src/server.rs	48	逐位	0x4500c0 装配 20 个管理器。GameServerData 120 B，管理器订阅 79 条，房间更新订阅 9 条。docs/06-verification.md §24 核验原版回调与帧字节，部署、线程调度与传输时序不在逐位口径内。	7
-graphwar_game_state_manager.rs	graphwar	33	10	207	src/game.rs+src/graphwar_game_state_manager.rs	251	逐位	0x4780c0 发布八态 GameStateInfo，状态 2/4 替换待发名单，6 计算可选胜负。tools/game_state_platforms.py 记录发布和借用顺序。0x46f690 开局按原版玩家桶序洗牌、交替取队、随机旋转，0x470266 进入 next_turn。受控随机字和回合状态见 fixtures/turn_start_truth.jsonl	44
+graphwar_game_state_manager.rs	graphwar	33	10	207	src/game.rs+src/graphwar_game_state_manager.rs	250	逐位	0x4780c0 发布八态 GameStateInfo，状态 2/4 替换待发名单，6 计算可选胜负。tools/game_state_platforms.py 记录发布和借用顺序。0x46f690 开局按原版玩家桶序洗牌、交替取队、随机旋转，0x470266 进入 next_turn。受控随机字和回合状态见 fixtures/turn_start_truth.jsonl	44
 graphwar_graphics_manager.rs	graphwar	6	0	8	src/graphwar_graphics_manager.rs	27	观测	6 函数。**TextureLoader 不在本模块**——它是独立模块 graphwar_texture_loader（三张 HashMap<String,Gd<Texture2D>> @ +0x150/+0x180/+0x1b0，按名字 memcmp 索引，GraphwarRootNode 的 INode impl 里 0x39a328 唯一构造、21KB 饿汉加载）。本模块只管 player_id→名字 三张表（+0x18/+0x48/+0x78）与 51/53/55 三条 info 事件（docs/16 §31）	8
 graphwar_id_maker.rs	graphwar	0	0	0	src/graphwar_id_maker.rs	3	逐位	**Android `.symtab` 里 `FUNC = 0`，只剩 1 个 LOCAL OBJECT** `graphwarrust::graphwar_id_maker::GraphwarIdMaker::get_unique_id::CURRENT_ID`（4 字节 @ arm64 `0x8b4378`），`get_unique_id` 本体被内联 ⇒ 只数 FUNC 会漏它。已落码：初值 `1`（arm64 `.data` 与 Linux `0x474b50` 的 `mov ebx,1`）、取值 = `lock xadd`（先返回旧值再 +1，计数器槽 Linux `0x9c10c0`）⇒ `AtomicU32::new(1).fetch_add(1)`。内存序在 x86 上无法区分（取 SeqCst）；调用者清单未解	0
 graphwar_lan_broadcaster_v6.rs	graphwar	4	0	4	src/graphwar_lan_broadcaster_v6.rs	35	观测	5/5（0x457110 查询 LAN 地址，room_lookup_oracle 双端执行，Mac 的 get_all_games 迭代 LanGameInfoInt）。广播周期 **1 秒**（elapsed > 1s，正好 1.000s 不发）；收侧去重 = 房间表键发送方 SocketAddr + **10 秒 TTL**（cmp x0,#0xa）；**广播的 address 恒为 [::1]:<port>**（set_room_info 里 IpAddr::from_str(「::1」)）（docs/09 §12）	5
 graphwar_lan_vbox.rs	graphwar	11	1	19	src/graphwar_lan_vbox.rs	75	观测	Android 13 个 FUNC。Linux 0x4f8e80 构造 112 B，0x4f90b0 按键复用行，处理器缺席则保留。0x4f01c0 / 0x500070 依次查 LAN、Global 并投递当前地址，process 在可见性判断前逐个取走。两处注册误配见 C-23。验证 §71。	5
-graphwar_level_generator.rs	graphwar	4	1	26	src/graphwar_level_generator.rs	68	逐位	0x466c40 经弱容器取障碍管理器。0x466d20 暂存关卡事件。13 个抓包障碍、1035 个正态样本、19 组落点与 3 组整轮生成的指定输出逐位对拍，含末桶与两侧尾部。对象总长 16 B 为推断。	6
+graphwar_level_generator.rs	graphwar	4	1	26	src/graphwar_level_generator.rs	69	逐位	0x466c40 经弱容器取障碍管理器。0x466d20 暂存关卡事件。13 个抓包障碍、1035 个正态样本、19 组落点与 3 组整轮生成的指定输出逐位对拍，含末桶与两侧尾部。对象总长 16 B 为推断。	6
 graphwar_level_manager.rs	graphwar	40	14	590	src/graphwar_level_manager.rs	73	观测	锚点最密（590 个 Location / 40 个函数）；LEVELS[21]+SETUPS[21]+campaign.save 逐位（docs/10 §12），Linux 0x499740 执行 21 个开局分支，0x46716a 验收斜率、障碍、距离与路径。全程及独立闭包见 tools/campaign_open_oracle.py、docs/10 §5。辅助类型的源码分组属推断	47
 graphwar_life_manager.rs	graphwar	9	0	12	src/graphwar_life_manager.rs	35	逐位	Linux 0x454790 的 72 B 管理器，三份弱订阅。0x454420 清除所有待死亡列表中的同一 ID，保留空桶。精确 Tick 与两张共享表见 tools/life_team_oracle.py、docs/15	12
 graphwar_lobby_control.rs	graphwar	1	0	6	src/graphwar_lobby_control.rs	17	观测	Linux 0x3ef990 / Android 0x423de4 构造 96 B 对象。取回按钮表中的两个回调运行至逐行移除，同源保留行。Godot 边界采用桩，见 tools/lobby_control_oracle.py	5
@@ -83,7 +83,7 @@ graphwar_target_manager.rs	graphwar	3	0	4	src/graphwar_target_manager.rs	13	观�
 graphwar_team_manager.rs	graphwar	7	0	10	src/graphwar_team_manager.rs	33	观测	Linux 0x3c1fc0 的 32 B 管理器与两份弱订阅，0x3c1b40 平手进 Team1。0x3cbe80 直接写出 0→Team1、1→Team2。见 tools/life_team_oracle.py、docs/10 §6	9
 graphwar_texture_loader.rs	graphwar	1	0	1	src/graphwar_texture_loader.rs	56	观测	**4，不是 1**（旧记 1 是 Location 口径下限：三个 getter 从不 panic）。三张 HashMap<String,_> @ +0x150/+0x180/+0x1b0（步长 0x30、表项 0x28），按名字 memcmp，21KB 饿汉加载；唯一构造点 0x39a328 在 GraphwarRootNode 的 INode impl 里（docs/16 §31/§32）	4
 graphwar_tick_handler.rs	graphwar	2	0	3	src/graphwar_tick_handler.rs	56	逐位	docs/35：113 个真实样本，TickReply 逐字节一致	6
-graphwar_turn_manager.rs	graphwar	14	1	45	src/graphwar_turn_manager.rs	34	逐位	0x463790、0x463da0、0x462fe0 的原版样本见 tools/turn_manager_oracle.py。固定输入下核对游标、按玩家的生命查询、发出事件及截止 tick 两个 u32。同时模式按桶序发 43，先发 0 再删除无可用单位的项。跨进程哈希顺序不作逐位承诺（docs/14 §3）	17
+graphwar_turn_manager.rs	graphwar	14	1	45	src/graphwar_turn_manager.rs	35	逐位	0x463790、0x463da0、0x462fe0 的原版样本见 tools/turn_manager_oracle.py。固定输入下核对游标、按玩家的生命查询、发出事件及截止 tick 两个 u32。同时模式按桶序发 43，先发 0 再删除无可用单位的项。跨进程哈希顺序不作逐位承诺（docs/14 §3）	17
 graphwar_version.rs	graphwar	0	0	0	src/graphwar_version.rs	1	观测	**Android 2.0.60 `.symtab`: 1 FUNC**（`graphwar_version_get_full_version` 0x3913e4）。返回**编译期常量** "2.0.60"（4 处立即数拼 6 字节 + sret 3 字）。Linux `.so` 里该模块的 Location 串 **0 次**（T109 落码，T112 补行）	1
 graphwar_video_writer.rs	graphwar	3	0	4	src/graphwar_video_writer.rs	10	观测	3：**真的是录视频**——openh264::Encoder + minimp4（60 fps，轨道名 Graphwar Clip），FileAccess 一次写盘；尺寸向上取偶。本仓只做结构，不产 MP4（无 openh264 依赖）（docs/16 §32）	3
 axis_drawer.rs	other	6	0	3	src/axis_drawer.rs	38	观测	3 个 pub fn / 24 常量：四档轴模式与全部数值逐条登记（docs/16 §21）	4

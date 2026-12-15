@@ -788,7 +788,7 @@ impl<H: ServerResponseContext> ServerRemoteHost for H {
     }
 
     fn gsm_set_name(&mut self, name: String) {
-        self.game_state_manager().borrow_mut().set_name(&name);
+        self.game_state_manager().borrow_mut().set_name(name);
     }
 
     fn gsm_report_fired_function(&mut self, soldier_id: u32) {
@@ -1208,7 +1208,7 @@ impl<H: ClientRequestContext> ClientRemoteHost for H {
     }
 
     fn gsm_set_name(&mut self, game_name: String) {
-        self.game_state_manager().borrow_mut().set_name(&game_name);
+        self.game_state_manager().borrow_mut().set_name(game_name);
     }
 
     fn gsm_request_start_game(&mut self) {

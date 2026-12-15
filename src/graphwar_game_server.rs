@@ -1734,7 +1734,7 @@ fn handle_server_control_command<L: ServerListener>(
         data.default_name = new_name.to_owned();
         data.module::<GraphwarGameStateManager>()
             .borrow_mut()
-            .set_name(new_name);
+            .set_name(new_name.to_owned());
     } else if cmd == SERVER_RESET_MODES_CMD {
         let modes = data.module::<GraphwarModeManager>();
         let turns = data.module::<TurnManager>();
@@ -1749,7 +1749,7 @@ fn handle_server_control_command<L: ServerListener>(
         tick.borrow_mut().set_tick(0);
         let state = data.module::<GraphwarGameStateManager>();
         state.borrow_mut().set_state(GameState::Setup);
-        state.borrow_mut().set_name(&data.default_name);
+        state.borrow_mut().set_name(data.default_name.clone());
         state.borrow_mut().set_lock(false);
     }
 }

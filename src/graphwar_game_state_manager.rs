@@ -630,42 +630,27 @@ impl GraphwarGameStateManager {
     /// 全员投票重新生成关卡则直接进入 setup_and_start_game。
     pub fn request_start_game(&mut self) {
         if self.state == GameState::Setup {
-            let rng = crate::_scaffold::server_scope::generator(&self.event_queue);
-            self.setup_and_start_game(&mut rng.borrow_mut());
+            self.setup_and_start_game();
         }
     }
 
-    pub(crate) fn can_start(&self) -> bool {
-        let soldiers = self.get_module::<SoldierTable>();
-        let targets = self.get_module::<GraphwarTargetManager>();
-        let ready = self.check_start_teams(
-            &self.get_module::<TeamTable>().borrow(),
-            &soldiers.borrow().get_all_soldiers().copied().collect::<Vec<_>>(),
-            &targets.borrow().get_all_targets().copied().collect::<Vec<_>>(),
-        );
-        ready
-    }
-
-    /// 0x474490。两个闭包槽 0x957f80/0x957fa8 的 +32 分别指向地形入口
-    /// 0x466c20、路径验收 0x4661a0。0x466d20 返回后直接调用 0x46f690。
-    pub fn setup_and_start_game(
-        &mut self,
-        rng: &mut crate::_scaffold::rng::ChaCha12,
-    ) -> Option<StartGamePlan> {
+    /// Linux 0x474490。0x474797 确认两队齐备且没有待移除记录后才创建生成器。
+    /// 0x474856 的两条闭包来自内联的 generate_level，Windows 0x59a22 仍有独立调用。
+    pub fn setup_and_start_game(&mut self) {
         if !self.can_start() {
-            return None;
+            return;
         }
         let generator = crate::graphwar_level_generator::GraphwarLevelGenerator {
             container: self.container.clone(),
             event_queue: self.event_queue.clone(),
         };
-        generator.generate_level(&mut || rng.next_u64());
-        Some(self.start_game(rng))
+        generator.generate_level();
+        self.start_game();
     }
 
     /// Linux 0x46f690。开局在同一次回合管理器可变借用里依次重排玩家、
     /// 重建士兵列表并推进首回合，释放后才由 set_state 查询待提交名单。
-    pub fn start_game(&mut self, rng: &mut crate::_scaffold::rng::ChaCha12) -> StartGamePlan {
+    pub fn start_game(&mut self) {
         let sync_connection_id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
         self.emit(GraphwarEvent::NewConnection(ge::NewConnectionEvent {
             connection_id: sync_connection_id,
@@ -679,40 +664,27 @@ impl GraphwarGameStateManager {
         self.winner = None;
         self.set_all_alive();
 
-        let soldier_ids = {
+        {
             let functions = self.get_module::<GraphwarFunctionManager>();
             let soldiers = self.get_module::<SoldierTable>();
-            let ids: Vec<_> = soldiers.borrow().get_all_soldiers().copied().collect();
-            for &sid in &ids {
-                functions.borrow_mut().set_function(sid, "", None);
+            // 0x46f7c8..0x46f894 遍历期间持有士兵的共享借用。
+            for &id in soldiers.borrow().get_all_soldiers() {
+                functions.borrow_mut().set_function(id, "", None);
             }
-            ids
-        };
-
-        let _ = self.set_turn_count(0);
-        let game_name = self.game_name.clone();
+        }
+        self.set_turn_count(0);
         self.emit(GraphwarEvent::GameNameInfo(ge::GameNameInfoEvent {
-            game_name: game_name.clone(),
+            game_name: self.game_name.clone(),
         }));
 
         let turns = self.get_module::<TurnManager>();
         {
             let mut turns = turns.borrow_mut();
-            turns.initialize_players_turns(&mut || rng.next_u32());
+            turns.initialize_players_turns();
             turns.initialize_soldiers_turns();
             turns.next_turn();
         }
         self.set_state(GameState::WaitingForFunctions);
-
-        let end_of_turn_tick = turns.borrow().get_end_of_turn_tick();
-        StartGamePlan {
-            sync_connection_id,
-            cleared_soldier_functions: soldier_ids,
-            game_name,
-            end_of_turn_tick,
-            time_mode: self.get_module::<GraphwarModeManager>().borrow().time_mode,
-            pending_fire: self.pending_fire.clone(),
-        }
     }
 
     pub fn fire_functions(&mut self) -> FireFunctionsPlan {
@@ -896,10 +868,9 @@ impl GraphwarGameStateManager {
 
     /// Linux `0x472400`，`0x472405/0x47240b` 保存 Option 的两字至 +0xc8/+0xcc，
     /// `0x472433..0x472447` 发布 tag 57。None 和 Some(0) 产生不同的载荷。
-    pub fn set_turn_limit(&mut self, limit: Option<u32>) -> Vec<Event> {
+    pub fn set_turn_limit(&mut self, limit: Option<u32>) {
         self.turn_limit = limit;
         self.emit(GraphwarEvent::TurnLimitInfo(ge::TurnLimitInfoEvent { turn_limit: limit }));
-        vec![Event::TurnLimitInfo]
     }
 
     /// 以 `Option<u32>` 口径读取当前回合上限。
@@ -907,12 +878,10 @@ impl GraphwarGameStateManager {
         self.turn_limit
     }
 
-    /// 对应原版 `GraphwarGameStateManager::set_turn_count(u32)`：
-    /// 写入当前回合计数并向事件发件箱推送 `TurnCountInfo`。
-    pub fn set_turn_count(&mut self, count: u32) -> Vec<Event> {
+    /// Windows 0x57900、Android 0x4a8460，Linux 0x46f914 内联入队。
+    pub fn set_turn_count(&mut self, count: u32) {
         self.turn_count = count;
         self.emit(GraphwarEvent::TurnCountInfo(ge::TurnCountInfoEvent { turn_count: count }));
-        vec![Event::TurnCountInfo]
     }
 
     /// 以 `u32` 口径读取当前回合计数。
@@ -932,11 +901,10 @@ impl GraphwarGameStateManager {
     /// 0x477fdf  call [slot 0x9bac80] -> 0x3d3530   ; add_event（只一条）
     /// ```
     ///
-    /// 写入锁定位，向共享队列发布 `LockInfo`。返回值供调用方记录事件类型。
-    pub fn set_lock(&mut self, lock: bool) -> Vec<Event> {
+    /// 写入锁定位，向共享队列发布 `LockInfo`。重复写相同值也会发布。
+    pub fn set_lock(&mut self, lock: bool) {
         self.lock = lock;
         self.emit(GraphwarEvent::LockInfo(ge::LockInfoEvent { lock }));
-        vec![Event::LockInfo]
     }
 
     /// 原版 `GraphwarGameStateManager::set_name`（**`0x478010`**，`0xae` 字节）。
@@ -951,12 +919,11 @@ impl GraphwarGameStateManager {
     /// ```
     ///
     /// 更新 +0 的游戏名，向共享队列发布 `GameNameInfo`。
-    pub fn set_name(&mut self, name: &str) -> Vec<Event> {
-        self.game_name = name.to_string();
+    pub fn set_name(&mut self, name: String) {
+        self.game_name = name;
         self.emit(GraphwarEvent::GameNameInfo(ge::GameNameInfoEvent {
             game_name: self.game_name.clone(),
         }));
-        vec![Event::GameNameInfo]
     }
 
     /// 完整 `GraphwarGameStateManager::handle_graphics_info`（订阅 6：`skin_graphics_info_event`，
@@ -1235,80 +1202,29 @@ impl GraphwarGameStateManager {
         }
     }
 
-    /// 原版 `GraphwarGameStateManager::setup_and_start_game`
-    /// （**`0x474490`**，FDE `0x474490..0x474a04` = `0x574` = 1 396 字节，7 个 `panic::Location`）。
-    ///
-    /// 宿主：玩家在 GameSetup 屏按 Start（`SetupControlIntent` 的那条路径）之后走到这里。
-    /// **体内一条 `add_event` 都没有** ⇒ 它不发报文，只做**判决 + 两次调用**。
-    ///
-    /// ## 全函数逐指令（`tools/addr_probe.py dis 0x474490`）
-    ///
-    /// ```text
-    /// 4744a3  lea rbx,[rdi+0xe0]                ; 模块容器
-    /// 4744ad  call 0x46e7a0                     ; ① get_module_wk::<GraphwarTeamManager>   None⇒panic
-    /// 4744c3  call 0x46e580                     ; ② get_module_wk::<GraphwarSoldierManager> None⇒panic
-    /// 4744d9  call 0x46ee00                     ; ③ get_module_wk::<GraphwarTargetManager>  None⇒panic
-    /// 474515  mov rbx,[rsi+0x48]                ; 士兵表 items；==0 ⇒ 整段跳过（0x4746fe）
-    /// 47452b..4745e8  遍历**士兵表**（步长 8 的 hashbrown 迭代）：
-    /// 4745c9  call 0x3c2120                     ;   GraphwarTeamManager::get_team(soldier_id)
-    /// 4745d0  je 0x474550                       ;   al == 0 (Team1) ⇒ [rsp+0x14] = 1
-    /// 4745dc  je 0x474556                       ;   al == 2 (None 哨兵) ⇒ 什么也不置
-    /// 4745e4  mov [rsp+0x10],1                  ;   al == 1 (Team2) ⇒ [rsp+0x10] = 1
-    /// 474617  mov rbx,[rax+0x48]                ; 靶子表 items；==0 ⇒ 整段跳过（0x47472b）
-    /// 474629..4746d8  遍历**靶子表**（同一段代码，第二次）：同样置那两个标志
-    /// 47476a  and al,byte [rsp+0x10]            ; ★ ④ 两个标志**同时**成立才继续
-    /// 474770  jne 0x474792 / 47478c je 返回     ;   否则直接 ret
-    /// 474797  cmp qword [rax+0xa0],0            ; ★ ⑤ 数据 +0xa0（= removed_entities 的 len）非 0 ⇒ 返回
-    /// 47479f  jne 0x4748bd                      ;   ⇒ 两个 Rc 包成两个闭包环境
-    /// 4747d7..47482c  alloc(8,8) ×2 + 各存一个指针 + 两处 vtable（@0x957f80 / @0x957fa8）
-    /// 474856  call <generate_level_custom>      ; ⑥ GraphwarLevelGenerator::generate_level_custom
-///                                            ;    ⚠️ 这里**故意不写它的裸 vaddr**：写了会被
-///                                            ;    `function_coverage.py` 的 P2 判据当成"我方实现了它"
-    /// 474881  call [slot 0x9bbee0]-><start_game> ; ⑦ GraphwarGameStateManager::start_game(self)
-    /// 4748ea/4748f7/474906                      ; 三条 `Option::unwrap` 的 panic 臂（三个 manager 各一）
-    /// 474946  ud2                              ; 其余全是 unwind landing pad
-    /// ```
-    ///
-    /// ## 语义（一句话）
-    ///
-    /// **只有"两队都有人"（把士兵表和靶子表都拿 `get_team` 查一遍，`Team1` 与 `Team2` 各至少
-    /// 出现一次）且"+待移除实体表"为空时**，才生成关卡（`generate_level_custom`）并开局
-    /// （`start_game`）；**否则直接返回，一个副作用都不做**。
-    ///
-    /// ⇒ 这条是攻略层的一条**硬规则**：**只有一方有实体时按不动 Start**
-    /// （`docs/10` §13.5 那条"打靶关只有人类、人类队是 Team1"能开局，是因为靶子本身是
-    /// `Team2` 的普通实体 —— 靶子表那一遍循环就是替它满足 `Team2` 那一半）。
-    ///
-    /// 〔观测〕0x474797 要求 +0x90 的待移除表为空。此函数返回开局条件，
-    /// `can_start` 从容器取出三张表。两个条件满足后 [`Self::setup_and_start_game`] 才会生成关卡。
-    fn check_start_teams(
-        &self,
-        teams: &TeamTable,
-        soldier_ids: &[u32],
-        target_ids: &[u32],
-    ) -> bool {
-        // ① ④ 两遍循环：先士兵表、再靶子表，两个标志**不重置**
-        // （`0x4745c9` 那一遍 + `0x4746b9` 那一遍，两段代码几乎同形）
-        let mut seen_team1 = false; // `[rsp+0x14]` ← `get_team == Team1`（判别值 0）
-        let mut seen_team2 = false; // `[rsp+0x10]` ← `get_team == Team2`（判别值 1）
-        for &id in soldier_ids.iter().chain(target_ids.iter()) {
-            match teams.get_team(id) {
-                Some(GraphwarTeam::Team1) => seen_team1 = true,
-                Some(GraphwarTeam::Team2) => seen_team2 = true,
-                // `al == 2` = `Option<GraphwarTeam>` 的 None 哨兵（`0x3c2182` 的 `mov r14b,2`）
-                None => {}
+    /// 抽出开局条件供对拍宿主记录。Linux 0x4744ad、0x4744c3、0x4744d9
+    /// 依次取得队伍、士兵、靶子表。0x4745c9 和 0x4746b9 逐项查队伍，
+    /// 查不到就略过。两队都出现后仍遍历剩余实体。0x474732..0x47477c
+    /// 释放三个模块引用，0x474797 再检查待移除列表。
+    /// 生成地形和开局调用分别在 0x474856、0x474881。详见 docs/06 §128。
+    pub(crate) fn can_start(&self) -> bool {
+        let teams = self.get_module::<TeamTable>();
+        let soldiers = self.get_module::<SoldierTable>();
+        let targets = self.get_module::<GraphwarTargetManager>();
+        let mut present = [false; 2];
+        let mut visit = |id| {
+            if let Some(team) = teams.borrow().get_team(id) {
+                present[team as usize] = true;
             }
+        };
+        for &id in soldiers.borrow().get_all_soldiers() {
+            visit(id);
         }
-        // 0x47476a `and al,[rsp+0x10]` ⇒ 两个标志**同时**成立
-        if !(seen_team1 && seen_team2) {
-            return false;
+        for &id in targets.borrow().get_all_targets() {
+            visit(id);
         }
-        // 0x474797 `cmp qword [rax+0xa0],0` ⇒ removed_entities 空才继续（语义未解，见上）
-        if !self.removed_entities.is_empty() {
-            return false;
-        }
-        // 0x474856 → 0x474881：⑥ generate_level_custom → ⑦ start_game
-        true
+        drop((targets, soldiers, teams));
+        present[0] && present[1] && self.removed_entities.is_empty()
     }
 
     /// 四个请求入口的状态、模块查找、写入、事件核对见 tools/mode_requests.py。
@@ -1425,8 +1341,7 @@ impl GraphwarGameStateManager {
             panic!()
         };
         if self.register_skip_vote(*entity_id, message) == SkipVote::AllVoted {
-            let rng = crate::_scaffold::server_scope::generator(&self.event_queue);
-            self.setup_and_start_game(&mut rng.borrow_mut());
+            self.setup_and_start_game();
         }
     }
 
@@ -1492,7 +1407,7 @@ impl GraphwarGameStateManager {
     /// ```
     ///
     /// ⇒ **把玩家表里每一个人都当成"实体被移除"播一遍**（同时静默推进 `self+0x90` 那张表）。
-    /// 返回 `Vec<Event>` = 发出去报文的判别值列表（本层口径同 [`Self::set_lock`]）。
+    /// 返回 `Vec<Event>` = 发出去报文的判别值列表。
     ///
     /// 证据档：**逐位**（tag word `0x800000000000000e`、四个字段偏移 `+0xe0/+0x30/+0x38/+0x48`、
     /// 三个 push 偏移 `+0x90/+0x98/+0xa0` 都是立即数）+ **观测**（"全部播出"是循环形状读出来的）。
@@ -2177,17 +2092,6 @@ impl GraphwarGameStateManager {
             executed_immediately: None,
         }
     }
-}
-
-/// [`GraphwarGameStateManager::start_game`] 的执行回执。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StartGamePlan {
-    pub sync_connection_id: u32,
-    pub cleared_soldier_functions: Vec<u32>,
-    pub game_name: String,
-    pub end_of_turn_tick: Option<u32>,
-    pub time_mode: TimeMode,
-    pub pending_fire: Vec<u32>,
 }
 
 /// `execute_results_on_container` 排入的障碍销毁记录。
@@ -3048,17 +2952,15 @@ mod gap_f3_tests {
     fn set_lock_writes_the_bit_and_emits_exactly_one_lock_info() {
         let mut m = match_with("gw2");
         assert!(!m.lock);
-        let out = m.set_lock(true);
-        assert_eq!(out, vec![Event::LockInfo]);
+        m.set_lock(true);
         assert!(m.lock);
         assert_eq!(m.take_outbox(), vec![Event::LockInfo]);
         // 再置一次同一值：原版也照样写位 + 发信（没有"值没变就不发"的分支）
-        let out = m.set_lock(true);
-        assert_eq!(out, vec![Event::LockInfo]);
+        m.set_lock(true);
         assert_eq!(m.take_outbox(), vec![Event::LockInfo]);
         // 解锁
-        let out = m.set_lock(false);
-        assert_eq!(out, vec![Event::LockInfo]);
+        m.set_lock(false);
+        assert_eq!(m.take_outbox(), vec![Event::LockInfo]);
         assert!(!m.lock);
     }
 
@@ -3068,8 +2970,10 @@ mod gap_f3_tests {
     #[test]
     fn set_name_replaces_the_name_and_emits_one_game_name_info() {
         let mut m = match_with("old");
-        let out = m.set_name("Level 3");
-        assert_eq!(out, vec![Event::GameNameInfo]);
+        let name = String::from("Level 3");
+        let data = name.as_ptr();
+        m.set_name(name);
+        assert_eq!(m.game_name.as_ptr(), data);
         assert_eq!(m.game_name, "Level 3");
         assert_eq!(m.take_outbox(), vec![Event::GameNameInfo]);
     }
@@ -3176,7 +3080,7 @@ mod gap_f3_tests {
             SkipVote::AllVoted
         );
         // 反向对照：把同一个短名字改成 "Level 7" 之后判决翻转
-        short.set_name("Level 7");
+        short.set_name("Level 7".into());
         short.players = vec![10];
         short.state = ready;
         short.is_server = true;
@@ -3753,38 +3657,53 @@ mod f3_boundary_tests {
         assert_eq!(m.state, GameState::ExecutingResults);
     }
 
-    /// `setup_and_start_game`（`0x474490`）：**"两队都有人 + 待移除表为空"才开局**。
-    ///
-    /// 期望值来源全是反汇编：
-    /// * `0x4745d0 test al,al / je 0x474550` ⇒ `get_team` 返回 `Team1`（判别值 0）置 `[rsp+0x14]`；
-    /// * `0x4745e4 mov [rsp+0x10],1` ⇒ 返回 `Team2`（判别值 1）置另一个标志；
-    /// * `0x4745dc cmp eax,2 / je` ⇒ `2` 是 `Option` 的 None 哨兵（`0x3c2182 mov r14b,2`），不置任何标志；
-    /// * `0x47476a and al,[rsp+0x10] / test al,1 / jne` ⇒ 两个标志**同时**成立才继续；
-    /// * `0x474797 cmp qword [rax+0xa0],0 / jne 返回` ⇒ `removed_entities` 必须为空。
+    /// tools/start_conditions.py 在生成地形入口停止。两侧均实际遍历士兵和靶子。
     #[test]
     fn setup_and_start_game_needs_both_teams_and_an_empty_removal_table() {
-        // 队伍表：1,2 → Team1；3 → Team2
-        let mut teams = TeamTable::default();
-        teams.add_to_team(1, GraphwarTeam::Team1);
-        teams.add_to_team(2, GraphwarTeam::Team1);
-        teams.add_to_team(3, GraphwarTeam::Team2);
-        let mut m = match_new();
-
-        // 士兵表同时含两队 ⇒ 开局
-        assert!(m.check_start_teams(&teams, &[1, 3], &[]));
-        // 只有士兵是 Team1、靶子补上 Team2 ⇒ 仍然开局（靶子表那一遍就是替靶子判 Team2）
-        assert!(m.check_start_teams(&teams, &[1, 2], &[3]));
-        // 只有一方有实体 ⇒ 不开局
-        assert!(!m.check_start_teams(&teams, &[1, 2], &[]));
-        assert!(!m.check_start_teams(&teams, &[3], &[3]));
-        // 空表 ⇒ 不开局
-        assert!(!m.check_start_teams(&teams, &[], &[]));
-        // 不在任何队的 id（`get_team` 给 None）不满足任何一半
-        assert!(!m.check_start_teams(&teams, &[1, 2, 99], &[]));
-
-        // ⑤ 的 `data+0xa0` 闸门：两队都齐，但待移除表非空 ⇒ 仍然不开局
-        m.removed_entities.push(42);
-        assert!(!m.check_start_teams(&teams, &[1, 3], &[]));
+        use crate::graphwar_game_client::GraphwarGameClient;
+        let mut checks = 0;
+        let mut accepted = 0;
+        for line in include_str!("../fixtures/start_conditions_truth.jsonl").lines() {
+            let row: serde_json::Value = serde_json::from_str(line).unwrap();
+            if row.get("setters").is_some() {
+                continue;
+            }
+            let client = GraphwarGameClient::new(None, None);
+            let teams = client.get_module::<TeamTable>();
+            let soldiers = client.get_module::<SoldierTable>();
+            let targets = client.get_module::<GraphwarTargetManager>();
+            let gsm = client.get_module::<GraphwarGameStateManager>();
+            let mut m = gsm.borrow_mut();
+            m.state = GameState::VARIANTS[row["phase"].as_u64().unwrap() as usize];
+            if row["pending"] == 1 {
+                m.removed_entities.push(989);
+            }
+            teams.borrow_mut().add_to_team(10, GraphwarTeam::Team1);
+            teams.borrow_mut().add_to_team(11, GraphwarTeam::Team2);
+            for (kind, base) in [("soldiers", 50), ("targets", 100)] {
+                for (i, team) in row[kind].as_array().unwrap().iter().enumerate() {
+                    let id = base + i as u32;
+                    if kind == "soldiers" {
+                        soldiers.borrow_mut().set_silent(id, 10);
+                    } else {
+                        targets.borrow_mut().add_target(id);
+                    }
+                    if let Some(t) = team.as_u64() {
+                        teams.borrow_mut().add_to_team(id, GraphwarTeam::from_byte(t as u8).unwrap());
+                    }
+                }
+            }
+            client.event_queue.borrow_mut().clear();
+            let ok = m.can_start();
+            assert_eq!(row["started"], ok, "{line}");
+            if !ok {
+                m.setup_and_start_game();
+                assert!(client.event_queue.borrow().is_empty());
+            }
+            accepted += usize::from(ok);
+            checks += 1;
+        }
+        assert_eq!((checks, accepted), (192, 48));
     }
 
     /// 原版 0x4748ea / 0x4748f7 / 0x474906 为容器查找失败的 panic 臂。
@@ -3792,6 +3711,6 @@ mod f3_boundary_tests {
     #[should_panic(expected = "missing game-state dependency")]
     fn setup_and_start_game_requires_live_modules() {
         let mut gsm = match_new();
-        gsm.setup_and_start_game(&mut crate::_scaffold::rng::ChaCha12::from_seed(&[0; 32]));
+        gsm.setup_and_start_game();
     }
 }

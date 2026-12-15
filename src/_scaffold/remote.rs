@@ -500,20 +500,26 @@ impl ModuleContainerClientRemoteHost {
             .borrow_mut()
             .register_skip_vote(entity_id, message);
         if vote == crate::graphwar_game_state_manager::SkipVote::AllVoted && self.live_lifecycle {
-            let ok = self.game_state_manager().borrow_mut()
-                .setup_and_start_game(&mut self.level_rng.borrow_mut())
-                .is_some();
-            self.setup_and_start_results.push(ok);
+            let manager = self.game_state_manager();
+            let mut manager = manager.borrow_mut();
+            self.setup_and_start_results.push(manager.can_start());
+            let scope = crate::_scaffold::server_scope::ServerScope::new(
+                &self.event_queue,
+                self.level_rng.clone(),
+            );
+            scope.during(|| manager.setup_and_start_game());
         }
         vote
     }
 
     /// 在容器全部真实管理器上执行 [`crate::game::GraphwarGameStateManager::start_game`]，
     /// 并按原版顺序向共享 `GraphwarEventQueue` 发布完整载荷事件流。
-    pub fn execute_start_game(&mut self) -> crate::graphwar_game_state_manager::StartGamePlan {
-        self.game_state_manager()
-            .borrow_mut()
-            .start_game(&mut self.level_rng.borrow_mut())
+    pub fn execute_start_game(&mut self) {
+        let scope = crate::_scaffold::server_scope::ServerScope::new(
+            &self.event_queue,
+            self.level_rng.clone(),
+        );
+        scope.during(|| self.game_state_manager().borrow_mut().start_game());
     }
 
     /// 在容器全部真实管理器上执行 [`crate::game::GraphwarGameStateManager::execute_results`]，

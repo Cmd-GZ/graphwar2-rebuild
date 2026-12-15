@@ -62,10 +62,7 @@ fn process_counter_and_linux_creation_sequence() {
                 "0x46f310" => {
                     gsm.borrow_mut().add_target(GraphwarTeam::from_byte(arg() as u8).unwrap());
                 }
-                "0x46f690" => {
-                    let plan = host.execute_start_game();
-                    assert_eq!(row["before"], plan.sync_connection_id);
-                }
+                "0x46f690" => host.execute_start_game(),
                 _ => panic!("unknown entry {row}"),
             }
             assert_eq!(row["after"], ids.cursor());

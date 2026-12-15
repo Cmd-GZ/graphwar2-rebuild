@@ -130,7 +130,7 @@ fn server_object_graph_and_subscriptions() {
     assert_eq!(server.room_info.lock().unwrap().address.to_string(), "[::1]:9876");
     // The room update reads managers, not a cached value of the queued payload.
     let gsm = module::<gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager>(&server);
-    gsm.borrow_mut().set_name("new room");
+    gsm.borrow_mut().set_name("new room".into());
     gsm.borrow_mut().set_lock(true);
     assert_ne!(server.room_info.lock().unwrap().room_name, "new room");
     server.event_handler.process_next_event().unwrap();

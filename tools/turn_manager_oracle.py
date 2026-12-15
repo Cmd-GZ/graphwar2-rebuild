@@ -37,6 +37,7 @@ class Oracle(LinuxOracle):
             self.trace(addr, self.lookup)
         self.lookups, self.checks, self.events = [], [], []
         self.start = None
+        self.opening = None
 
     def now(self, uc):
         uc.reg_write(DX, 0)
@@ -77,7 +78,35 @@ class Oracle(LinuxOracle):
 
     def before_next(self, uc, _):
         assert uc.reg_read(DI) == self.t
+        if self.opening is not None:
+            assert self.rq(self.t - 8) == (1 << 64) - 1
+            self.opening.append('advance')
         self.start = self.roster()
+
+    def trace_opening(self, uc, pc):
+        if self.opening is None:
+            return
+        arg = uc.reg_read(DI)
+        if pc == 0x470b70:
+            assert arg == self.gsm and self.rq(arg + 136) == 0 and self.rd(arg + 287, 1) == b'\3'
+            self.opening.append('alive')
+        elif pc == 0x455e30:
+            from unicorn.x86_const import UC_X86_REG_RCX, UC_X86_REG_R8
+            assert self.rq(self.s - 8) == 1 and self.rq(arg - 8) == (1 << 64) - 1
+            assert not uc.reg_read(UC_X86_REG_RCX) and not uc.reg_read(UC_X86_REG_R8)
+            self.opening.append(uc.reg_read(SI) & 0xffffffff)
+        elif pc in (0x46f914, 0x46f985):
+            assert self.rq(self.s - 8) == 0
+            event = uc.reg_read(SI)
+            tag = self.rq(event) - HIGH
+            assert tag == (58 if pc == 0x46f914 else 29)
+            if tag == 58:
+                assert self.u32(event + 8) == self.u32(self.gsm + 280) == 0
+            self.opening.append('count' if tag == 58 else 'name')
+        else:
+            assert pc == 0x4780c0 and arg == self.gsm and uc.reg_read(SI) == 2
+            assert not self.rq(self.t - 8)
+            self.opening.append('wait')
 
     def vec(self, p):
         n = self.rq(p + 16)
@@ -114,7 +143,16 @@ class Oracle(LinuxOracle):
         self.checks.clear()
         refs = [self.rq(x-24) for x in (self.life, self.tick, self.m)]
         if start:
+            # Make the three reset stores observable even on the first call.
+            votes = self.alloc(4)
+            self.wr(votes, struct.pack('<I', 19))
+            self.wr(self.gsm + 120, struct.pack('<3Q', 1, votes, 1))
+            self.wr(self.gsm + 280, struct.pack('<I', 37))
+            self.wr(self.gsm + 287, b'\1')
+            self.opening = []
             self.invoke(0x46f690, self.gsm, max_steps=30_000_000)
+            assert self.opening == ['alive', *self.soldiers, 'count', 'name', 'advance', 'wait'], self.opening
+            self.opening = None
         else:
             self.invoke(0x463da0, self.t)
         assert refs == [self.rq(x-24) for x in (self.life, self.tick, self.m)]
@@ -188,6 +226,8 @@ class Oracle(LinuxOracle):
         self.hook(self.rq(0x9bb290), thread_rng)
         assert len(words) == 64
         self.wr(self.rng+16, struct.pack('<64I', *words))
+        for pc in (0x470b70, 0x455e30, 0x46f914, 0x46f985, 0x4780c0):
+            self.trace(pc, self.trace_opening)
         self.trace(0x46fda8, self.read_rotation)
         self.shuffle = []
         self.trace(0x46fa83, self.read_shuffle)

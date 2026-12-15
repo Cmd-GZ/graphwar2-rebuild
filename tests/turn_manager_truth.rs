@@ -441,7 +441,7 @@ fn linux_opening_rounds_with_original_bucket_order_and_random_words() {
             let mut turns = rig.turns.borrow_mut();
             let data = turns.data.clone();
             let mut consumed = 0;
-            turns.initialize_players_turns(&mut || {
+            turns.initialize_players_turns_with_rng(&mut || {
                 assert!(pm.try_borrow_mut().is_ok());
                 // Only the last two words, which encode the rotation, are drawn under lock.
                 assert_eq!(data.try_lock().is_ok(), consumed + 2 < step.words.len());
@@ -515,12 +515,8 @@ fn server_start_publishes_native_prefix_once_without_flushing_the_callers_buffer
         if staged {
             q.borrow_mut().add_event(GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {}));
         }
-        let plan = host.execute_start_game();
-        assert_eq!(plan.pending_fire, step.current[1]);
-        assert_eq!(
-            host.game_state_manager().borrow().pending_fire,
-            plan.pending_fire
-        );
+        host.execute_start_game();
+        assert_eq!(host.game_state_manager().borrow().pending_fire, step.current[1]);
         let end = step.events.iter().position(|e| e[0] == 30).unwrap();
         // Events after GameStateInfo come from the native new-connection callbacks.
         if staged {

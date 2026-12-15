@@ -760,7 +760,7 @@ impl CampaignSetup<'_> {
             .get_players_from_connection(self.connection_id)
             .first()?;
         let gsm = self.module::<GraphwarGameStateManager>();
-        gsm.borrow_mut().set_name(LEVELS[index].title);
+        gsm.borrow_mut().set_name(LEVELS[index].title.to_owned());
         self.handler.process_events();
         self.module::<GraphwarTeamManager>()
             .borrow_mut()
@@ -823,15 +823,12 @@ impl CampaignSetup<'_> {
             event_queue: self.queue.clone(),
         };
         let stream = crate::_scaffold::server_scope::generator(self.queue);
-        let mut rng = stream.borrow_mut();
         generator.generate_level_custom(
-            &mut || rng.next_u64(),
+            &mut || stream.borrow_mut().next_u64(),
             Box::new(terrain),
             Box::new(accept),
         );
-        self.module::<GraphwarGameStateManager>()
-            .borrow_mut()
-            .start_game(&mut rng);
+        self.module::<GraphwarGameStateManager>().borrow_mut().start_game();
     }
 }
 

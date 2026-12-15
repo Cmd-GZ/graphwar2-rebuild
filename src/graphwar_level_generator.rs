@@ -155,7 +155,13 @@ impl GraphwarLevelGenerator {
     /// `csel ...,lo` 选择较大值；x86 `0x4668ff` 的 `cmova` 交叉确认）。
     /// 不同人数时跳过平衡检查。无队伍的实体跳过；未建路径表项不补造失败项。
     /// 事件经 `generate_level_custom` 进入共享队列。整体 **观测**。
-    pub fn generate_level(&self, next: &mut dyn FnMut() -> u64) {
+    pub fn generate_level(&self) {
+        let rng = crate::_scaffold::server_scope::generator(&self.event_queue);
+        self.generate_level_with_rng(&mut || rng.borrow_mut().next_u64());
+    }
+
+    /// 允许对拍器在每次取字时检查 Weak 计数并重放指定的地形和布阵。
+    pub fn generate_level_with_rng(&self, next: &mut dyn FnMut() -> u64) {
         // 0x4747fe 捕获生成器本身。0x474807..0x47483a 单独克隆 Weak，验收
         // 闭包借用它，直到 0x47485b 在两条闭包释放之后再减少弱引用。
         let terrain = Box::new(|next: &mut dyn FnMut() -> u64| {
@@ -913,7 +919,7 @@ mod generation_flow_tests {
         let (world, generator) = test_generator(&teams, &p, &probe.manager, &[1, 2], &[]);
         let before = Rc::weak_count(&world);
         let mut weak_counts = Vec::new();
-        generator.generate_level(&mut || {
+        generator.generate_level_with_rng(&mut || {
             // 0x474807..0x47486a。地形返回后释放按值传入的 Weak，
             // 验收闭包借用的那一份要保留到生成器返回。
             let current = Rc::weak_count(&world);

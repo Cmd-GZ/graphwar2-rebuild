@@ -3728,3 +3728,46 @@ $PY tools/entity_setup_platforms.py
 $PY tools/state_callbacks_oracle.py --check
 cargo test --offline --test state_callbacks_truth --test id_maker_truth --test gsm_c2s_e2e_truth --test turn_manager_truth
 ```
+
+## 128. 开局条件、房间属性与首回合
+
+### 128.1 双队和待移除记录
+
+〔观测〕`tools/start_conditions.py` 在每份映像上分别交叉 12 组士兵与靶子、8 个阶段、2 种待移除状态。队伍表另有两个不在士兵或靶子表内的玩家 ID，分别属于两队。原版查队伍、士兵、靶子三个模块，先遍历士兵，再遍历靶子。每个实体都读一次队伍，已经看齐两队也不会提前退出。查不到的键不贡献队伍。两队都出现且待移除表空才生成地形，随后开局。各端均在 192 组中放行相同的 48 组。这个入口可由投票换图调用。准备页外层 `request_start_game` 另有阶段判断，见 §124。
+
+| 映像 | `setup_and_start_game` | 本次截断的地形调用 | `start_game` |
+|---|---|---|---|
+| Linux | `0x474490` | `0x474856` 调 `0x466d20`，两组回调来自默认生成路径 | `0x46f690` |
+| Windows RVA | `0x59730` | `0x59a22` 调 `generate_level`（`0xd6b90`） | `0x54d90` |
+| Android | `0x4aa614` | `0x4aa914` 调 `generate_level`（`0x3db780`） | `0x4a5b38` |
+| Mac 2.0.53、54 双架构 | 同名入口 | `generate_level` | 同名入口 |
+| Mac 2.0.57、60 双架构 | 同名入口 | `generate_level_custom` | 同名入口 |
+
+〔观测〕比较范围为实际查表、各自的桶序、借用与释放、是否调用两项及其顺序。模块查找提供受控引用，在地形和开局入口记录参数并返回。此组不运行地图生成或联网。完整开局另用 §23.1 的投票路径和下述原版执行验证。
+
+### 128.2 设置属性
+
+〔逐位〕实跑具名或已定位的独立入口，对照存储和入队的有效字段。每次调用都发一条，即使新值与旧值相同。`None` 与 `Some(0)` 的标志字不同，空选项忽略第二个字。房间名的输入缓冲区移入状态，非空事件另持一份内容相同的字符串。样本包括多字节文本、内嵌空字符、空串和 257 字节名称。外层请求的截断规则另计。
+
+| 方法 | Linux | Windows RVA | Android | 每份调用 | 有独立入口的映像数 |
+|---|---|---|---|---:|---:|
+| `set_turn_limit` | `0x472400` | `0x57970` | `0x4a84dc` | 6 | 11 |
+| `set_turn_count` | 开局处内联 | `0x57900` | `0x4a8460` | 6 | 6 |
+| `set_lock` | `0x477fa0` | `0x5d080` | `0x4ae258` | 5 | 7 |
+| `set_name` | `0x478010` | `0x5d0f0` | `0x4ae2d4` | 7 | 11 |
+
+Mac 2.0.57、60 没有单独的 `set_turn_count` 和 `set_lock` 同名路径，未将其计入这两行。`fixtures/start_conditions_truth.jsonl` 保存决策和四组写值。独立回合计数序列采自 Android，另外三组采自 Linux。
+
+### 128.3 首回合借用与顺序
+
+〔观测〕Linux `tools/turn_manager_oracle.py` 在 `0x46f690` 入口前预置投票、胜者与非零回合数。14 组执行 17 次开局，共清空 92 个士兵函数，洗牌与旋转消耗 101 个 32 位字。`0x470b70` 入口前已清空投票并重置胜者。`0x455e30` 每次在士兵共享借用和函数管理器独占借用下接收空串与空选项。`0x46f914`、`0x46f985` 发布回合数 0 和游戏名。`0x463da0` 推进回合时仍持有回合管理器的可变借用，`0x4780c0` 进入等待函数阶段前已释放。此组用给定的随机字和玩家表，未测自然随机种子。
+
+```bash
+PY=.reference/venv/bin/python
+$PY tools/start_conditions.py --check
+$PY tools/turn_manager_oracle.py --check
+$PY tools/turn_initialization_oracle.py --check
+$PY tools/state_callbacks_oracle.py --check
+cargo test --offline --lib setup_and_start_game
+cargo test --offline --test state_callbacks_truth --test turn_manager_truth --test level_generation_flow_truth
+```

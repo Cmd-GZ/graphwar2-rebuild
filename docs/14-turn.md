@@ -162,7 +162,7 @@ Setup
    - 写入 `[self+0x120] = state` 并发 `GameStateInfo`(30)；进入 `EndingGame` 时调用 `get_alive_teams`（`0x473520`）并按 `[self+0xc8]`（是否设过回合上限）写胜方字节 `[self+0x11f]`：`0 = Team1`、`1 = Team2`、`2 = 无人胜/平局`（双方均存活且设过回合上限 → 写 `1` 即 `Team2` 胜）〔逐位〕。
    - 〔观测〕发布时结果和待提交列表尚未改变。仅阶段 2、4 从回合管理器重新取得整份列表。阶段 6 计算胜负，`Some(0)` 同样算已设上限。未决时结果为 `None`，界面不写胜负文字。见[跨构建对照](06-verification.md#118-对局状态与胜负类型)。
 3. **回合计数与上限 setter**：
-   - `set_turn_limit`（x86 `0x472400`，arm64 `0x4a84f0`）：写 `(has_limit, limit)` 到 `[+0xc8..+0xcc]`，发 `TurnLimitInfo`(57)〔逐位〕；
+   - `set_turn_limit`（x86 `0x472400`，arm64 入口 `0x4a84dc`，写点 `0x4a84f0`）：写 `(has_limit, limit)` 到 `[+0xc8..+0xcc]`，发 `TurnLimitInfo`(57)〔逐位〕；
    - `set_turn_count`（x86 内联，arm64 `0x4a8460`）：写 `turn_count` 到 `[+0x118]`，发 `TurnCountInfo`(58)〔逐位〕。
 4. **事件订阅**。〔观测〕`new`（`0x477bc0`）按 0、5、14、6、37、51、71 的顺序登记时钟、新连接、实体移除、断线、函数点、皮肤、聊天七项。两端均通过弱引用接收事件。`0x4758f0..0x47593d` 和 Android `0x4abb24..0x4abbc8` 均会移除同一射手的所有重复项，保留其余项的相对次序。
 
@@ -176,7 +176,7 @@ Setup
 | 2 | `deserialize` | `0x46f0c0` | 592 / 796 | JSON 反序列化（跳表 `0x1c17e0`） | `GraphwarGameState` 派生 `Deserialize` |
 | 3 | `visit_str` | `0x47a930` | 432 / 652 | 按长度跳表（`0x1c1814`）匹配变体名 | `Deserialize` 派生的枚举访问器 |
 | 4 | `add_target` | `0x46f310` | 896 / 1076 | 依次发布靶子、队伍、`"target"` 皮肤和火花特效 | `GraphwarGameStateManager::add_target`，见 [取号及事件](06-verification.md) §22。离线快照用 `load_live_target` |
-| 5 | `start_game` | `0x46f690` | 4528 / 3996 | 初始化对局、函数槽与首回合 | `start_game` 和回合管理器的两次初始化，见 §2.1 |
+| 5 | `start_game` | `0x46f690` | 4528 / 3996 | 初始化对局、函数槽与首回合 | `start_game` 和回合管理器的两次初始化，见 §2.1 与 [开局借用](06-verification.md) §128 |
 | 6 | `handle_tick` | `0x470840` | 816 / 784 | tick 转发 + 超时自动开火 + 回 `Setup` 计时 | `handle_tick` |
 | 7 | `set_all_alive` | `0x470b70` | 832 / 892 | 先士兵、后靶子，按各表桶序逐个登记存活 | `set_all_alive` |
 | 8 | `fire_functions` | `0x470eb0` | 5456 / 4864 | 计算当前回合弹道 → 调 `execute_results` | `fire_functions_on_container` |
@@ -189,7 +189,7 @@ Setup
 | 15 | `handle_chat_message` | `0x473d00` | 336 / 380 | 解析 `-skip` 并更新开局投票 | `handle_chat_message` |
 | 16 | `request_change_team` | `0x473e50` | 848 / 936 | Setup 查队成功才发玩家 24、61，再给该玩家的每名士兵发 24 | `request_change_team` |
 | 17 | `handle_graphics_info` | `0x4741a0` | 752 / 784 | 识别 `bot_` 外观并为所属士兵写入 Ash 效果 | `handle_graphics_info` |
-| 18 | `setup_and_start_game` | `0x474490` | 1408 / 1184 | 生成自定义关卡 → `start_game` | `setup_and_start_game`，含双队及待移除检查、地图生成和开局 |
+| 18 | `setup_and_start_game` | `0x474490` | 1408 / 1184 | 确认双队齐备且没有待移除记录后调用默认地图生成和开局 | `setup_and_start_game`，见 [跨平台入口](06-verification.md) §128 |
 | 19 | `add_soldier_to_player` | `0x474a10` | 2736 / 2856 | 每人至多五名，继承已有的队伍和外观，按皮肤登记死亡特效 | `add_soldier_to_player` |
 | 20 | `report_fired_function` | 内联 | — / 236 | 向事件队列压入已开火事件（arm64 `0x4ab5dc`） | `report_fired_function` |
 | 21 | `request_fire_function` | `0x4754c0` | 208 / 224 | 校验提交后调 `fire_functions` | `request_fire_function` |

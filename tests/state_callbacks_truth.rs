@@ -375,7 +375,7 @@ fn spectator_vote_generates_the_native_terrain_and_first_turn_only_when_eligible
             gsm.borrow_mut().removed_entities.push(99);
         }
         if row["condition"] == "level" {
-            gsm.borrow_mut().set_name("Level 2");
+            gsm.borrow_mut().set_name("Level 2".into());
         }
         drop(modules);
         c.event_handler.process_events();
@@ -978,4 +978,67 @@ fn entity_setup_compares_immediate_events_and_per_table_iteration_order() {
         }
     }
     assert_eq!(steps, 94);
+}
+
+#[test]
+fn room_properties_publish_every_assignment_including_repeated_values() {
+    let row: Value = serde_json::from_str(
+        include_str!("../fixtures/start_conditions_truth.jsonl")
+            .lines()
+            .last()
+            .unwrap(),
+    )
+    .unwrap();
+    let client = GraphwarGameClient::new(None, None);
+    let manager = client.get_module::<GraphwarGameStateManager>();
+    let mut gsm = manager.borrow_mut();
+    client.event_queue.borrow_mut().clear();
+    let mut total = 0;
+    for (setter, values) in row["setters"].as_object().unwrap() {
+        for value in values.as_array().unwrap() {
+            match setter.as_str() {
+                "set_name" => {
+                    let input = value.as_str().unwrap().to_owned();
+                    let ptr = input.as_ptr();
+                    gsm.set_name(input);
+                    assert_eq!(gsm.game_name.as_ptr(), ptr);
+                }
+                "set_lock" => gsm.set_lock(value.as_bool().unwrap()),
+                "set_turn_count" => gsm.set_turn_count(value.as_u64().unwrap() as u32),
+                "set_turn_limit" => gsm.set_turn_limit(value.as_u64().map(|v| v as u32)),
+                _ => panic!("{setter}"),
+            }
+            let events = client.event_queue.borrow_mut().drain_entries();
+            assert_eq!(events.len(), 1);
+            let actual = match &events[0] {
+                GraphwarEvent::GameNameInfo(e) => {
+                    assert_eq!(setter, "set_name");
+                    assert_eq!(e.game_name, gsm.game_name);
+                    if !e.game_name.is_empty() {
+                        assert_ne!(e.game_name.as_ptr(), gsm.game_name.as_ptr());
+                    }
+                    json!(e.game_name)
+                }
+                GraphwarEvent::LockInfo(e) => {
+                    assert_eq!(setter, "set_lock");
+                    assert_eq!(e.lock, gsm.lock);
+                    json!(e.lock)
+                }
+                GraphwarEvent::TurnCountInfo(e) => {
+                    assert_eq!(setter, "set_turn_count");
+                    assert_eq!(e.turn_count, gsm.turn_count);
+                    json!(e.turn_count)
+                }
+                GraphwarEvent::TurnLimitInfo(e) => {
+                    assert_eq!(setter, "set_turn_limit");
+                    assert_eq!(e.turn_limit, gsm.turn_limit);
+                    json!(e.turn_limit)
+                }
+                _ => panic!("{setter}"),
+            };
+            assert_eq!(&actual, value);
+            total += 1;
+        }
+    }
+    assert_eq!(total, 24);
 }
