@@ -13,8 +13,8 @@
 1. `tools/build_client.py` 在 `.gw2-build/` 中创建临时工程。即使 Git 把 45 个符号链接检出为普通文本，也从 `client/src/views/` 和 `client/tools/recovered_ad_holder_stub.gd` 复制真实脚本。无需修改 Git 全局设置。
 2. 按[原始清单与客户端清单](17-resources.md)准备资源。ZIP 只读取唯一的 `Graphwar.exe` 或 `Graphwar.pck` 成员，目录其他内容不会写到磁盘。
 3. Windows 首次启动用 PowerShell 获取 [Python 3.14.11 嵌入包](https://www.python.org/downloads/release/python-31411/)。本机无合适 Rust 或传入 `--portable` 时，在项目内准备 [Rust 1.99.0 GNU](https://static.rust-lang.org/dist/channel-rust-1.99.0.toml) 的 cargo、rustc、rust-std、rust-mingw 和 llvm-tools。扩展用 `rust-lld` 链接，导入库使用 LLVM 的 dlltool 入口。Linux 使用本机 Rust、Cargo 和 `cc`。工具包下载后校验 SHA-256，[Godot 4.7.2](https://godotengine.org/download/archive/4.7.2-stable/) 另按[官方 SHA-512 清单](https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/SHA512-SUMS.txt)核对。
-4. `cargo build --locked --release --lib --no-default-features --features gdext-bindings` 构建实际加载的控制器。工具指定目标三元组和独立的 `.gw2-build/target`。一键构建默认不要求 C++ 和 libclang。加 `--video-codecs` 时同时启用 `gdext-bindings,video-codecs`。常规 Cargo 默认功能含视频编码。Cargo 解析锁文件时仍可能需要读取可选依赖 `minimp4.rs` 的 Git 仓库。
-5. 放入 DLL 或 SO 后运行 `--headless --import`，再由 `tools/client_smoke.gd` 实例化主场景，检查 Rust 类、主菜单、实体绘制节点、贴图、字体和六个游戏音频。仅当退出码为零、没有错误且出现 `GW2_CLIENT_READY` 时，替换 `.gw2-build/client/`。若换入失败则恢复旧工程。`--play` 校验资源后直接启动，不编译。
+4. `cargo build --locked --release --lib --no-default-features --features player-build` 构建实际加载的控制器。`player-build` 启用官方绑定，并从 Godot 类表中去掉自测接口。工具指定目标三元组和独立的 `.gw2-build/target`。一键构建默认不要求 C++ 和 libclang。加 `--video-codecs` 时同时启用 `player-build,video-codecs`。常规 Cargo 默认功能含视频编码。Cargo 解析锁文件时仍可能需要读取可选依赖 `minimp4.rs` 的 Git 仓库。
+5. 放入 DLL 或 SO 后运行 `--headless --import`，再由 `tools/client_smoke.gd` 实例化主场景，检查 Rust 类、主菜单、实体绘制节点、贴图和字体。五个 MP3 在检查前应已被资源缓存，另从 WAV 文件验证能解码出非空嗡鸣音轨。后者不检查 Rust 内部 PCM 缓冲或实际发声。仅当退出码为零、没有错误或崩溃标记且出现 `GW2_CLIENT_READY` 时，替换 `.gw2-build/client/`。若换入失败则恢复旧工程。`--play` 校验资源后直接启动，不编译。
 
 **下载与校验**　Windows 的 `build.cmd` 只为引导脚本的 PowerShell 子进程指定 `-ExecutionPolicy Bypass`，不会改写机器或用户的执行策略。`tools/bootstrap_python.ps1` 先检查缓存，再依次尝试 python.org、[阿里云](https://mirrors.aliyun.com/python-release/windows/)和[华为云](https://mirrors.huaweicloud.com/python/3.14.11/)。响应和每次读数据各等待至多 15 秒，单站限时 120 秒。只有 SHA-256 正确才替换 ZIP，并在临时目录解压。`--offline` 与 `--play` 禁止引导脚本联网。`GW2_PYTHON` 或已装好的本地解释器优先。
 
@@ -60,7 +60,8 @@ python3 tools/test_bootstrap_python.py -v
 | 构建模式 | 命令 | 特点与用途 |
 |---|---|---|
 | 默认（手写 FFI） | `cargo build --release --offline` | `src/_scaffold/gdext.rs` 实现 `gdext_rust_init`。协议、数学解析、时间与回放使用 `serde`、`serde_json`、`regex`、`chrono` 和 `flate2`。游戏参数使用 `clap`，退出路径使用 `libc` |
-| 官方 gdext 绑定 | `cargo build --release --offline --features gdext-bindings` | `src/_scaffold/gdext_mod.rs` 使用 `godot` crate 0.5.x，启用客户端与 Godot 文件接口 |
+| 官方 gdext 绑定 | `cargo build --release --offline --features gdext-bindings` | `src/_scaffold/gdext_mod.rs` 使用 `godot` crate 0.5.x，启用客户端、Godot 文件接口和开发自测入口 |
+| 官方绑定的玩家构建 | `cargo build --release --offline --lib --no-default-features --features player-build` | 一键构建采用此配置。开发自测仍使用上一行。两者的可见成员差异见[玩家构建与屏表](06-verification.md#101-玩家构建与屏表) |
 
 离线构建需先备齐 `Cargo.lock` 中的依赖。若本地缓存缺包，在下方导出变量后联网执行 `cargo fetch --locked`。回放压缩使用 `flate2 1.0.30` 与锁文件中的 `miniz_oxide 0.7.4`。调整版本时复跑[录制和读取对拍](06-verification.md#30-回放录制与读取)。
 
@@ -111,7 +112,7 @@ $PWD/.reference/venv/bin/python tools/capi_check.py
 | `PlayerShowcase` | `on_text_change` |
 | `AxisDrawer`, `EffectDrawer`, `GraphwarLanVBox`, `GraphwarLongPressAnimation` | 无公开方法 |
 
-〔观测〕原版只导出 `GraphwarButton.input_text` 和 `long_press_input_text` 两个属性。玩法逻辑留在 Rust 内部。复原端仍有额外的类和检查接口。[类表与回调对照](06-verification.md#96-公开方法与平台回调)会分开统计额外项，方法比较排除加载时动态分配的 ID。
+〔观测〕原版只导出 `GraphwarButton.input_text` 和 `long_press_input_text` 两个属性。玩法逻辑留在 Rust 内部。复原端的额外类和检查接口只在开发配置中注册。[玩家构建](06-verification.md#101-玩家构建与屏表)按同样口径严格比较，不允许有额外项。[类表与回调对照](06-verification.md#96-公开方法与平台回调)会分开统计额外项，方法比较排除加载时动态分配的 ID。
 
 ---
 

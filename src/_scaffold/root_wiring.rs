@@ -3149,7 +3149,7 @@ mod tests {
 // （只摆时钟、不碰数据；与 `kernel_set_clock` / `graphwar_plane_class::set_fractional_tick`
 // 是同一种**我方接线口**）。不摆的时候读的是真墙钟。
 
-#[cfg(feature = "gdext-bindings")]
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 mod kernel_process_class {
     use godot::prelude::*;
 

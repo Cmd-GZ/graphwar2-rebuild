@@ -137,7 +137,7 @@ def definitions(classes):
     return classes
 
 
-def compare(api, client, expected, actual):
+def compare(api, client, expected, actual, *, exact=False):
     differences = []
     extras = {}
     for name, row in api.items():
@@ -153,6 +153,14 @@ def compare(api, client, expected, actual):
                 if found != item:
                     fields = [k for k in item if found.get(k) != item[k]]
                     differences.append(f'{name}.{member}: {fields or "extra fields"}')
+    if exact:
+        for name in sorted(client.keys() - api.keys()):
+            differences.append(f'additional class: {name}')
+        for name in sorted(api.keys() & client.keys()):
+            for group in ('methods', 'signals', 'properties'):
+                more = client[name][group].keys() - api[name][group].keys()
+                if more:
+                    differences.append(f'{name}: additional {group}: {sorted(more)}')
     if actual != expected:
         differences.append(f'scene: got {actual!r}, expected {expected!r}')
     if differences:
@@ -166,7 +174,10 @@ def main():
     mode.add_argument('--write', action='store_true')
     mode.add_argument('--check', action='store_true')
     parser.add_argument('--client', type=Path, default=ROOT / 'client')
+    parser.add_argument('--exact', action='store_true', help='also reject extra classes and members')
     args = parser.parse_args()
+    if args.write and args.exact:
+        parser.error('--exact requires --check')
     with pair(args.client) as (work, original, client):
         (work / 'probe.gd').write_text(SCRIPT)
         (work / 'plain').mkdir()
@@ -183,7 +194,8 @@ def main():
             OUT.write_text(text)
         else:
             assert text == OUT.read_text(), f'original changed: {OUT.name}'
-            compare(api, definitions(run(work, 'rebuild', client)), expected, run(work, 'live-scene', client, True))
+            compare(api, definitions(run(work, 'rebuild', client)), expected,
+                    run(work, 'live-scene', client, True), exact=args.exact)
 
 
 if __name__ == '__main__':

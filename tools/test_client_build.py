@@ -187,7 +187,7 @@ class Installation(TempCase):
                 for cmd in commands:
                     self.assertIn("--no-default-features", cmd)
                     features = cmd[cmd.index("--features") + 1]
-                    self.assertEqual(features, "gdext-bindings,video-codecs" if video else "gdext-bindings")
+                    self.assertEqual(features, "player-build,video-codecs" if video else "player-build")
 
     def test_video_codecs_require_local_tools(self):
         with patch.object(toolchain, "WINDOWS", True), patch.object(toolchain, "local_rust", return_value=None), \
@@ -283,6 +283,18 @@ class Installation(TempCase):
             build.main(["--play", "--", *extra])
             launch.assert_called_once_with("godot", ["godot", "--path", self.tmp, "--", *extra])
 
+    def test_import_crash_on_exit_zero_prevents_smoke(self):
+        def run(args, stdout, **kwargs):
+            self.assertIn("--import", args)
+            stdout.write(b"CrashHandlerException: Program crashed with signal 11\r\n")
+            return build.subprocess.CompletedProcess(args, 0)
+
+        stage = self.tmp / "client"
+        stage.mkdir()
+        with patch.object(build, "WORK", self.tmp), patch.object(build.subprocess, "run", run):
+            with self.assertRaisesRegex(ValueError, "CrashHandlerException"):
+                build.check_engine("godot", stage)
+
     def test_smoke_requires_marker_and_no_errors_even_on_exit_zero(self):
         def run(args, stdout, **kwargs):
             if "--script" in args:
@@ -292,7 +304,8 @@ class Installation(TempCase):
         stage = self.tmp / "client"
         stage.mkdir()
         with patch.object(build, "WORK", self.tmp), patch.object(build.subprocess, "run", run):
-            for result in (b"", b"ERROR: missing texture\nGW2_CLIENT_READY\n"):
+            for result in (b"", b"ERROR: missing texture\nGW2_CLIENT_READY\n",
+                           b"GW2_CLIENT_READY\nCrashHandlerException: Program crashed with signal 11\n"):
                 with self.assertRaisesRegex(ValueError, "smoke"):
                     build.check_engine("godot", stage)
             result = b"GW2_CLIENT_READY\n"

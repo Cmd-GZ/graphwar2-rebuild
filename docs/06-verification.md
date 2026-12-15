@@ -2666,7 +2666,7 @@ unshare --user --map-root-user --net sh -c 'ip link set lo up && cargo test --of
 
 〔观测〕在仅有回环接口的独立网络内，分别用 Godot 4.7.2 加载空工程、原版 Linux 2.0.60 的 PCK 和扩展、当前复原端。扣除空工程已有的类，取各类自己声明的成员，去掉运行时分配的 ID。原版有 12 个类、25 个方法、两个属性，无自定义信号。[类表与场景记录](../fixtures/classdb_truth.jsonl)包括基类、是否能实例化、常量、参数名、参数类型、默认值、标志和返回类型。
 
-〔观测〕从 `1f03ca4` 的绑定出发，9 个同名方法存在下列差异。按实测修订后，25 个方法和两个属性的上述字段都匹配。类表比较不验证整个方法体。此时复原端另有 17 个类，在 12 个原版类上另有 489 个方法、9 个信号、16 个属性。额外成员单列，不能计入原版实现。
+〔观测〕从 `1f03ca4` 的绑定出发，9 个同名方法存在下列差异。按实测修订后，25 个方法和两个属性的上述字段都匹配。类表比较不验证整个方法体。此时的开发构建另有 17 个类，在 12 个原版类上另有 489 个方法、9 个信号、16 个属性。额外成员单列，不能计入原版实现。玩家构建的分离与验证见[§101](#101-玩家构建与屏表)。
 
 | 目标类 | 修订后的公开接口 |
 |---|---|
@@ -2810,4 +2810,51 @@ unshare --user --map-root-user --net bash -ec 'ip link set lo up && python3 tool
 cargo test --offline --test root_args_truth
 cargo test --offline --lib graphwar_server_broker_handler::tests::broker_
 unshare --user --map-root-user --net bash -ec 'ip link set lo up && python3 tools/broker_scene.py --check && python3 tools/broker_cli_probe.py --display-num 169'
+```
+
+## 101. 玩家构建与屏表
+
+### 101.1 屏名、弹窗与广告时序
+
+〔观测〕Linux `0x3af700` 和 `0x3af850` 都会经过 Godot 类型检查。全局表曾据字符串把它们归到 `na:gdext-glue`。前者实际按弹窗名查一次表，后者遍历实占桶设置各屏的可见性。对照 Android 的符号和 Windows 的 COFF 可定位两个方法。旧版同名 Rust 方法只供自测使用，运行时另有两条切换路径。
+
+| 平台 | `show_pop_up` | `show_screen` | 字符串哈希 |
+|---|---|---|---|
+| Linux x86_64 | `0x3af700` | `0x3af850` | `0x47daa0` |
+| Android arm64 | `0x3a5d60` | `0x3a5ea8` | `0x3ec230` |
+| Windows x64（映像 VA） | `0x1801d0d20` | `0x1801d0e80` | `0x1800670e0` |
+
+〔观测〕用三个发行库各自的哈希函数构造空表和两个带碰撞的 32 槽布局，每桶 40 字节。探针保留查表、遍历和分支，替代 Godot 类型检查、读写可见性、延后调用及释放 Variant。140 组输入在三端产生相同的有序调用记录，含大小写、非 ASCII、内含 NUL、查无此键、广告节点有无及进出对局。这个结果只比较给定桶布局，正常启动时哈希种子和顺序可以不同。
+
+- 弹窗只在命中时写该节点为可见，其他节点没有写入。
+- 切屏逐桶处理。未点名的 `background` 保留原状，点名时设置可见。普通屏按名字相等与否写可见性。
+- 只对 `PlayScreen` 读旧可见性。有广告节点且状态改变时，先排入进入时的 `destroy_ad_view` 或离开时的 `create_ad_view`，再写可见性。
+
+〔观测〕按钮命令与状态机共用 `GraphwarRootNode::show_screen` 和 `show_pop_up`，后者直接查 `HashMap`。场景子节点顺序只在开发配置中留作观测。相对 `9fe8d72`，新增两个无项目行号的 Linux 实现入口，全局表为 426 条 F1、76 条 `entry:no-loc` 和 2 条 `entry:split-loc`。331 条候选未动。Android 分组数不变。
+
+### 101.2 玩家和开发配置
+
+〔观测〕`player-build` 依赖 `gdext-bindings`。11 个类的自测方法已移到 `src/_scaffold/`，内部互调直接使用 Rust 函数或字段。Linux 一键构建和 Windows 交叉编译的玩家 DLL 在 Godot 4.7.2 下都只增加原版 12 类、25 个公开方法、2 个属性、0 个信号，比较字段见[§96](#96-公开方法与平台回调)。开发配置复测仍多出 17 类，原版类上另有 489 个方法、9 个信号、16 个属性。`--exact` 同时拒绝多余类和多余成员。
+
+〔观测〕Windows 试验使用临时 Wine 前缀。以 Godot 4.7.2 加载 Windows 原包内嵌的主包和同版原始 DLL 比较类表。玩家端 26 条场景回调与 §96 的 Linux 原版记录一致。另一次用原版 Windows DLL 执行这些回调，退出前已写出的 26 条记录也一致，但引擎随后报告信号 11。不能据此宣称原版启动退出测试通过。`--reference-scene` 可单独重试这条路径，默认检查只从 Windows 原版读类表。
+
+〔观测〕修订前的复原 DLL 在同环境中也曾在打印 `GW2_CLIENT_READY` 后报告信号 11，进程返回 0。Wine 日志记录主线程卸载 DLL 后另一线程在原映像范围内发生访问异常。〔推断〕主线程的线程局部变量仍持有日志器，可能使监听工作延续到卸载阶段。没有定位到异常线程的具体职责。现在在扩展反初始化时主动释放这一引用，日志默认地址及访问条件仍见[§95](#95-调试日志和线程本地槽)。构建脚本同时检查退出码、错误及崩溃文本。
+
+〔观测〕轻量与启用视频的玩家 DLL 均在全新 Wine 前缀中通过导入、主场景、类表、回调及两种退出检查。两种退出都先成功读取测试日志，一种先关闭 HTTP 连接，另一种保持连接直到引擎退出。〔未知〕原生 Windows 下是否存在相同的退出时序问题，及其他并发场景的表现。
+
+### 101.3 复跑
+
+第一项只执行本地机器码。场景测试在只有回环网卡的独立网络命名空间内运行，使用自己的 2.0.60 样本。Linux 玩家检查先按[构建说明](18-build.md)生成 `.gw2-build/client`。Windows 检查传入 Godot 4.7.2 标准版和本次编译的 DLL。使用 llvm-mingw 的视频构建另传 `--runtime`，目录中应有 `libc++.dll` 和 `libunwind.dll`。
+
+```bash
+.reference/venv/bin/python tools/screen_map_oracle.py --check
+cargo test --offline --test root_foundation_truth popup_and_screen_calls_follow_original_bucket_order
+python3 tools/classdb_scene.py --check
+python3 tools/classdb_scene.py --check --exact --client .gw2-build/client
+for probe in resource_scene logger_scene remote_output_scene broker_scene
+do
+  python3 tools/$probe.py --check --client .gw2-build/client
+done
+xvfb-run -a python3 tools/windows_classdb.py --check --engine "$GODOT_WIN" --dll "$PLAYER_DLL"
+python3 tools/test_client_build.py
 ```

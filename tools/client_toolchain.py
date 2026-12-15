@@ -186,7 +186,7 @@ def local_rust():
 
 def run_cargo(cargo, host, env, offline, video_codecs=False):
     """Use Cargo source replacement for the single locked GitHub dependency."""
-    features = "gdext-bindings,video-codecs" if video_codecs else "gdext-bindings"
+    features = "player-build,video-codecs" if video_codecs else "player-build"
     common = ["--locked", "--target", host, "--no-default-features", "--features", features]
     command = [cargo, "build", "--release", "--lib", "--target-dir", WORK / "target", *common]
     if offline:

@@ -2091,10 +2091,12 @@ impl GraphwarFunctionInput {
 #[godot_api]
 impl GraphwarFunctionInput {
     /// **机制 1**：自造的、带参数信号（去空格之后的表达式）。
+    #[cfg(not(feature = "player-build"))]
     #[signal]
     fn expression_changed(expression: GString);
 
     /// **机制 1**：自造的、带参数信号（提交的文本，**原样**）。
+    #[cfg(not(feature = "player-build"))]
     #[signal]
     fn function_submitted(text: GString);
 
@@ -2132,14 +2134,12 @@ impl GraphwarFunctionInput {
     }
 
     /// 0x4f2010 将光标移至当前文本末尾（含只读回放态）。
-    #[func]
     pub fn move_caret_end(&mut self) {
         let end = self.base().get_text().to_string().chars().count() as i32;
         self.base_mut().set_caret_column(end);
     }
 
     /// 编程式更新输入框文本并同步光标、表达式缓存与自适应字号。
-    #[func]
     pub fn set_text_and_sync(&mut self, text: GString, move_end: bool) {
         if self.base().get_text() != text {
             self.base_mut().set_text(&text);
@@ -2150,22 +2150,7 @@ impl GraphwarFunctionInput {
         self.force_update_cb();
     }
 
-    /// 按原版公式刷新同级 `OffsetLabel`（使用当前输入框文本）。
-    #[func]
-    pub fn sync_offset_label(
-        &mut self,
-        pos_x: f64,
-        pos_y: f64,
-        team: i64,
-        function_mode: i64,
-        has_shooter: bool,
-    ) -> GString {
-        let expr = self.base().get_text();
-        self.sync_offset_label_for_expr(expr, pos_x, pos_y, team, function_mode, has_shooter)
-    }
-
     /// 按原版 `format_offset_label` 公式刷新同级 `OffsetLabel`（可指定表达式文本，供回放同步用）。
-    #[func]
     pub fn sync_offset_label_for_expr(
         &mut self,
         expr: GString,
@@ -2201,7 +2186,6 @@ impl GraphwarFunctionInput {
     }
 
     /// 按函数模式同步同级 `FxTextureButton` 图标（0 = Normal，1 = DiffEq）。
-    #[func]
     pub fn sync_fx_button(&mut self, function_mode: i64) -> bool {
         let mode = if function_mode == 1 { 1u8 } else { 0u8 };
         if self.last_fx_mode == Some(mode) {
@@ -2242,13 +2226,16 @@ impl GraphwarFunctionInput {
             callable.call(&[arg.clone()]);
         }
 
-        self.submit_emits += 1;
-        let payload = text;
-        let err = self
-            .base_mut()
-            .emit_signal("function_submitted", &[payload.to_variant()]);
-        if err != godot::global::Error::OK {
-            self.emit_errors.push(format!("function_submitted: {err:?}"));
+        #[cfg(not(feature = "player-build"))]
+        {
+            self.submit_emits += 1;
+            let payload = text;
+            let err = self
+                .base_mut()
+                .emit_signal("function_submitted", &[payload.to_variant()]);
+            if err != godot::global::Error::OK {
+                self.emit_errors.push(format!("function_submitted: {err:?}"));
+            }
         }
     }
 
@@ -2260,123 +2247,6 @@ impl GraphwarFunctionInput {
         let text = self.base().get_text().to_string();
         self.recompute_expression(text);
         self.update_sizes();
-    }
-
-    /// 最近一次去空格之后的表达式。
-    #[func]
-    fn expression(&self) -> GString {
-        self.expression.clone()
-    }
-
-    /// **机制 3 的替代方案**：登记一个 `Callable`，返回现在有几个。
-    #[func]
-    fn subscribe(&mut self, cb: Callable) -> i64 {
-        if cb.is_valid() {
-            self.fire_callables.push(cb);
-        }
-        self.fire_callables.len() as i64
-    }
-
-    /// **机制 3 的原版形态**：设那个**单个** dyn 回调（原版 `[+0x68]` 就只有一个）。
-    #[func]
-    fn subscribe_native_probe(&mut self) -> bool {
-        let capture = self.native_capture.clone();
-        self.fire_native = Some(Box::new(move |text: &str| {
-            capture.borrow_mut().push(text.to_owned());
-        }));
-        self.fire_native.is_some()
-    }
-
-    /// `_ready` 成功连接的信号数，包括根窗口的 `size_changed` 和自身的两条文本信号。
-    #[func]
-    fn wired_count(&self) -> i64 {
-        self.wired
-    }
-
-    /// `_ready` 里连不上的信号（`信号名: 错误码`，`|` 分隔）。
-    ///
-    /// 非空就是"原版那条 connect 在本机 Godot 上连不上"的证据。
-    #[func]
-    fn connect_errors(&self) -> GString {
-        GString::from(join_text(&self.connect_errors).as_str())
-    }
-
-    /// 引擎对该节点派发 `gui_input` 的次数。
-    #[func]
-    fn gui_input_call_count(&self) -> i64 {
-        self.gui_input_calls
-    }
-
-    /// `on_text_change` 被调到几次。
-    #[func]
-    fn text_change_count(&self) -> i64 {
-        self.text_change_calls
-    }
-
-    /// `on_text_submitted` 被调到几次。
-    #[func]
-    fn submit_count(&self) -> i64 {
-        self.submit_calls
-    }
-
-    /// `on_size_changed` 被调到几次。
-    #[func]
-    fn size_changed_count(&self) -> i64 {
-        self.size_changed_calls
-    }
-
-    /// `_ready` 被调到几次。
-    #[func]
-    fn ready_call_count(&self) -> i64 {
-        self.ready_calls
-    }
-
-    /// `_process` 被调到几次。
-    #[func]
-    fn process_call_count(&self) -> i64 {
-        self.process_calls
-    }
-
-    /// `force_update_cb` 被调到几次。
-    #[func]
-    fn force_update_count(&self) -> i64 {
-        self.force_update_calls
-    }
-
-    /// 往 `LineEdit` 里插过几次字（`FN_INSERT_TEXT` 的落点）。
-    #[func]
-    fn insert_count(&self) -> i64 {
-        self.insert_count
-    }
-
-    /// `expression_changed` 发了几次。
-    #[func]
-    fn expression_emit_count(&self) -> i64 {
-        self.expression_emits
-    }
-
-    /// `function_submitted` 发了几次。
-    #[func]
-    fn submit_emit_count(&self) -> i64 {
-        self.submit_emits
-    }
-
-    /// 那个单 dyn 回调收到过的文本（`|` 分隔）。
-    #[func]
-    fn fire_captured(&self) -> GString {
-        GString::from(join_text(&self.native_capture.borrow()).as_str())
-    }
-
-    /// `Callable` 收到过的文本（`|` 分隔）。
-    #[func]
-    fn callable_captured(&self) -> GString {
-        GString::from(join_text(&self.callable_capture.borrow()).as_str())
-    }
-
-    /// emit 失败的记录（`|` 分隔；空 = 一次都没失败）。
-    #[func]
-    fn emit_errors(&self) -> GString {
-        GString::from(join_text(&self.emit_errors).as_str())
     }
 
     // -----------------------------------------------------------------------
@@ -2425,18 +2295,23 @@ impl GraphwarFunctionInput {
             return;
         }
         self.expression = GString::from(stripped.as_str());
-        self.expression_emits += 1;
-        // 机制 1：这条走**裸** `emit_signal`（与 GraphwarButton 的类型安全生成器对照）。
-        let payload = self.expression.clone();
-        let err = self
-            .base_mut()
-            .emit_signal("expression_changed", &[payload.to_variant()]);
-        if err != godot::global::Error::OK {
-            self.emit_errors.push(format!("expression_changed: {err:?}"));
+        #[cfg(not(feature = "player-build"))]
+        {
+            self.expression_emits += 1;
+            // 机制 1：这条走**裸** `emit_signal`（与 GraphwarButton 的类型安全生成器对照）。
+            let payload = self.expression.clone();
+            let err = self
+                .base_mut()
+                .emit_signal("expression_changed", &[payload.to_variant()]);
+            if err != godot::global::Error::OK {
+                self.emit_errors.push(format!("expression_changed: {err:?}"));
+            }
         }
     }
-
 }
+
+#[cfg(not(feature = "player-build"))]
+include!("_scaffold/graphwar_function_input_diagnostics.rs");
 
 /// 把一串字符串接成 `a|b|c`。
 ///

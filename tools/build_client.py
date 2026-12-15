@@ -112,9 +112,16 @@ def check_engine(engine, stage):
             rc = subprocess.run(command, stdout=output, stderr=subprocess.STDOUT,
                                 env=env, timeout=300).returncode
         text = log.read_text(encoding="utf-8", errors="replace")
-        if rc or "ERROR:" in text or (name == "smoke" and "GW2_CLIENT_READY" not in text):
-            lines = [line for line in text.splitlines() if "ERROR:" in line] or text.splitlines()[-4:]
-            raise ValueError(f"Godot {name} 失败，详见 {log}\n" + "\n".join(lines[:4]))
+        check_engine_output(name, log, rc, text)
+
+
+def check_engine_output(name, log, rc, text):
+    # Wine can report exit code zero even after Godot logs a crash at shutdown.
+    errors = ("ERROR:", "CrashHandlerException:", "Program crashed with signal")
+    lines = [line for line in text.splitlines() if any(reason in line for reason in errors)]
+    if rc or lines or (name == "smoke" and "GW2_CLIENT_READY" not in text):
+        lines = lines or text.splitlines()[-4:]
+        raise ValueError(f"Godot {name} 失败，详见 {log}\n" + "\n".join(lines[:4]))
 
 
 def publish(stage):

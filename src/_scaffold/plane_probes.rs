@@ -2,10 +2,14 @@
 //! These helpers neither register drawer classes nor allocate substitute nodes.
 
 use crate::graphwar_obstacle_manager::GraphwarObstacleData;
+#[cfg(not(feature = "player-build"))]
 use crate::graphwar_plane::{GraphwarPlane, FULL_CANVAS_RECT};
 use crate::plane::{CANVAS_H, CANVAS_W, EMPTY};
+#[cfg(not(feature = "player-build"))]
 use godot::classes::{Control, Sprite2D};
+#[cfg(not(feature = "player-build"))]
 use godot::obj::EngineEnum;
+#[cfg(not(feature = "player-build"))]
 use godot::prelude::*;
 use std::sync::{Arc, Mutex};
 
@@ -46,6 +50,7 @@ impl PlaneProbes {
     }
 }
 
+#[cfg(not(feature = "player-build"))]
 #[godot_api(secondary)]
 impl GraphwarPlane {
     #[func]

@@ -634,7 +634,7 @@ mod node_class {
     #[class(base = Control)]
     pub struct AxisDrawer {
         base: Base<Control>,
-        #[export]
+        #[cfg_attr(not(feature = "player-build"), export)]
         pub(crate) axis_mode: u8,
         // 仅供客户端自检。累计实际发出的调用，避免为计数再生成一遍图元。
         draw_call_count: i64,
@@ -700,5 +700,6 @@ mod node_class {
         }
     }
 
+    #[cfg(not(feature = "player-build"))]
     include!("_scaffold/axis_drawer_diagnostics.rs");
 }

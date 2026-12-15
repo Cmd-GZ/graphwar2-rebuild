@@ -220,7 +220,7 @@
 
 ## 15. `graphwar_root_node.rs` 规格（屏表 / 命令总线 / 状态分派）
 
-12 个 GDExtension 类中最大的一个；`fixtures/module_funcs.tsv` 记 23 个可归属函数（`docs/149-coverage-matrix.md`），7 个主干已解：构造 `0x3a22f0`（`0xb20`，无 panic 锚）/ `_ready` `0x3a2e10`（`0x26d0`）/ 状态机 `0x3a5760`（`0x4f40`，20 288 B / 339 比较 / 64 直接调用，疑为 `_process`/`notification` 级入口+内联）/ 独占切屏与广告闸门 `show_screen 0x3af850`（`0x2b0`）/ 对局中判定 `0x3afcf0`（`0x1a0`）/ 命令总线 `process_button_pressed 0x3b0830`（`0x4690`，39+2 条命令全解，已升至 F1）/ 叠加弹窗 **`show_pop_up 0x3af700`**（仅将目标弹窗设可见，不隐藏底层屏）。注：`0x3a5ea8`/`0x3a6038`/`0x3a60dc` 均非函数入口，广告控制链为命令总线/状态机 → `0x3af850` → `call_deferred("create_ad_view"|"destroy_ad_view")`。（观测；`0x3a5760` 完整源码形状仍为部分观测）
+12 个 GDExtension 类中最大的一个；`fixtures/module_funcs.tsv` 记 23 个可归属函数（`docs/149-coverage-matrix.md`），7 个主干已解：构造 `0x3a22f0`（`0xb20`，无 panic 锚）/ `_ready` `0x3a2e10`（`0x26d0`）/ 状态机 `0x3a5760`（`0x4f40`，20 288 B / 339 比较 / 64 直接调用，疑为 `_process`/`notification` 级入口+内联）/ 独占切屏与广告闸门 `show_screen 0x3af850`（`0x2b0`）/ 对局中判定 `0x3afcf0`（`0x1a0`）/ 命令总线 `process_button_pressed 0x3b0830`（`0x4690`，39+2 条命令全解，已升至 F1）/ 叠加弹窗 **`show_pop_up 0x3af700`**（仅将目标弹窗设可见，不隐藏底层屏）。Linux 中 `0x3a5ea8`/`0x3a6038`/`0x3a60dc` 均非函数入口。Android 中 `0x3a5ea8` 是 `show_screen`，后两处是其中的延后调用点。Linux 广告控制链为命令总线/状态机 → `0x3af850` → `call_deferred("create_ad_view"|"destroy_ad_view")`。（观测；`0x3a5760` 完整源码形状仍为部分观测）
 
 ### 15.1 模块函数清单（`fixtures/module_funcs.tsv`，23 条 vaddr）
 
@@ -241,7 +241,7 @@
 
 ### 15.5 `0x3af850` 广告可见性闸门与 `0x3af700` `show_pop_up`（观测）
 
-〔观测〕`[rdi+0x18]` 是屏表长度，空表时返回。先检查名字长度，再通过 `0x9baa10` 调 `bcmp`。`background` 与 `PlayScreen` 有专门分支。进入原先不可见的 `PlayScreen` 时延后调用 `destroy_ad_view`，离开可见的 `PlayScreen` 时延后调用 `create_ad_view`。两个分支都检查第 4 个参数是否带有 `Ad_holder`，随后通过 `0x9ba978` 更新可见性。确认购买时另有 `0x3aff82` 延后调用 `destroy_ad_view`。`0x3af700` 只显示指定弹窗，保留底层屏。见[公开方法与平台回调](06-verification.md#96-公开方法与平台回调)。
+〔观测〕`[rdi+0x18]` 是屏表长度，空表时返回。先检查名字长度，再通过 `0x9baa10` 调 `bcmp`。`background` 与 `PlayScreen` 有专门分支。进入原先不可见的 `PlayScreen` 时延后调用 `destroy_ad_view`，离开可见的 `PlayScreen` 时延后调用 `create_ad_view`。两个分支都检查第 4 个参数是否带有 `Ad_holder`，随后通过 `0x9ba978` 更新可见性。确认购买时另有 `0x3aff82` 延后调用 `destroy_ad_view`。`0x3af700` 只显示指定弹窗，保留底层屏。两条路径共用屏名哈希表，切屏按实占桶遍历，弹窗直接查键。原版三端机器码试验见[玩家构建与屏表](06-verification.md#101-玩家构建与屏表)。另见[公开方法与平台回调](06-verification.md#96-公开方法与平台回调)。
 
 ### 15.6 `0x3b0830` 命令总线（逐位 / 观测：39+2 条命令全解）
 

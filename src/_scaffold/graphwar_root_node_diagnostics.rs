@@ -1,0 +1,2031 @@
+// 开发版 Godot 自测接口。通过 include! 与节点共用模块和私有字段。
+use crate::_scaffold::protocol::Broadcast;
+use crate::_scaffold::root_wiring::{self, Wired};
+use crate::function_history_recorder::FunctionData;
+use crate::graphwar_audio_control::{GraphwarAudioControl, SoundSlot, HUM_BUFFER_LENGTH, HUM_MIX_RATE, MASTER_BUS, PCM_FULL_SCALE, SFX_HUMM};
+use crate::graphwar_campaign_control::GodotCampaignFileAccess;
+use crate::graphwar_lan_broadcaster_v6::local_broadcast_address;
+use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+use crate::graphwar_play_screen_control::{PlayPauseIcon, TeamOverview};
+use crate::graphwar_replay_reader::parse_event_lines;
+use crate::graphwar_root_node::encode_optional_game_state;
+use crate::graphwar_setup_control::ChatButtonSlot;
+use crate::graphwar_setup_control::godot_host::DEFAULT_LOCAL_SERVER_PORT;
+use crate::graphwar_turn_manager::TurnMode;
+use crate::player_showcase::NODE_NAME_EDIT;
+
+#[godot_api(secondary)]
+impl GraphwarRootNode {
+    /// 构建隔离自测使用的节点骨架，返回直接子节点数。
+    #[func]
+    fn build_scene_graph(&mut self) -> i64 {
+        self.ensure_scene_graph()
+    }
+
+    /// 三个 holder 的名字（顺序同原版 `_ready`）。
+    #[func]
+    fn holder_names(&self) -> PackedStringArray {
+        let mut out = PackedStringArray::new();
+        for name in HOLDER_NAMES {
+            out.push(&GString::from(name));
+        }
+        out
+    }
+
+    /// 屏表里有多少个屏。
+    #[func]
+    fn screen_count(&self) -> i64 {
+        self.screens.len() as i64
+    }
+
+    /// 屏名（保持插入序：独立骨架下为 `ALL_SCREENS` 顺序，真场景下为 `ScreensControl` 子节点顺序）。
+    #[func]
+    fn screen_names(&self) -> PackedStringArray {
+        let mut out = PackedStringArray::new();
+        for name in &self.screen_order {
+            out.push(&GString::from(name.as_str()));
+        }
+        out
+    }
+
+    /// **切屏**：跑一遍 `0x3af850` 的决策表（纯逻辑在
+    /// [`crate::graphwar_root_node::apply_show_screen`]），把 `set_visible` 转发到真子节点。
+    ///
+    /// 返回真的写出了多少次 `set_visible`（`background` / 不在屏表里的键不算，也不写）。
+    #[func(rename = show_screen)]
+    fn inspect_show_screen(&mut self, name: GString) -> i64 {
+        self.ensure_scene_graph();
+        self.switch_to(&name.to_string())
+    }
+
+    #[func(rename = show_pop_up)]
+    fn inspect_show_pop_up(&mut self, name: GString) -> bool {
+        self.ensure_scene_graph();
+        self.open_popup(&name.to_string())
+    }
+
+    #[func]
+    fn visible_screens(&self) -> PackedStringArray {
+        let mut out = PackedStringArray::new();
+        for name in &self.screen_order {
+            if let Some(node) = self.screens.get(name) {
+                if node.is_visible() {
+                    out.push(&GString::from(name.as_str()));
+                }
+            }
+        }
+        out
+    }
+
+    /// 单独设某个屏的可见性（`screen_swap` 之外的旁路，方便验收脚本摆前置状态）。
+    #[func]
+    fn set_screen_visible(&mut self, name: GString, visible: bool) -> bool {
+        self.ensure_scene_graph();
+        let key = name.to_string();
+        let Some(node) = self.screens.get_mut(&key) else {
+            return false;
+        };
+        node.set_visible(visible);
+        true
+    }
+
+    /// 贴图加载器当前成功载入的 `Texture2D` 总数（无 `client/assets/` 时为 0）。
+    #[func]
+    fn texture_loader_loaded_count(&self) -> i64 {
+        self.texture_loader.borrow().loaded_count() as i64
+    }
+
+    /// 当前主模式编码（`AppMode`：`0=MainMenu, 1=Campaign, 2=Multiplayer, 3=PlayerSettings, 4=Replay`）。
+    #[func]
+    fn app_mode(&self) -> i64 {
+        self.control_state.app_mode.as_u8() as i64
+    }
+
+    /// 同步执行一条 39 + 2 命令总线指令，返回待过渡桥 `/root/App` 消费的动作数组。
+    #[func]
+    fn dispatch_button_command(&mut self, cmd: GString) -> VarArray {
+        self.ensure_scene_graph();
+        let text = cmd.to_string();
+        match text.as_str() {
+            "show_local" => {
+                self.mount_lobby_control_if_present();
+                if let Some(lobby) = &self.lobby_control {
+                    lobby.borrow_mut().show_local_button();
+                }
+                self.last_command = GString::from("show_local");
+                return VarArray::new();
+            }
+            "show_global" => {
+                self.mount_lobby_control_if_present();
+                if let Some(lobby) = &self.lobby_control {
+                    lobby.borrow_mut().show_global_button();
+                }
+                self.browse_global();
+                self.last_command = GString::from("show_global");
+                return VarArray::new();
+            }
+            "lock_game" => {
+                if let Some(setup) = &self.setup_control {
+                    setup.borrow_mut().toggle_lock();
+                }
+                self.last_command = GString::from("lock_game");
+                let mut out = VarArray::new();
+                out.push(&AppBridgeAction::SyncSetupState.to_variant_dict());
+                return out;
+            }
+            "toggle_chat" => {
+                let play_visible = self
+                    .screens
+                    .get(GAME_SCREEN_NAME)
+                    .map(|n| n.is_visible())
+                    .unwrap_or(false);
+                let slot = if play_visible {
+                    ChatButtonSlot::Play
+                } else {
+                    ChatButtonSlot::Setup
+                };
+                if let Some(setup) = &self.setup_control {
+                    setup.borrow_mut().toggle_chat(slot);
+                }
+                self.last_command = GString::from("toggle_chat");
+                return VarArray::new();
+            }
+            _ => {}
+        }
+        self.dispatch_command_collecting_actions(&text, false)
+    }
+
+    #[func]
+    fn lobby_control_mounted(&self) -> bool {
+        self.lobby_control.is_some()
+    }
+
+    #[func]
+    fn lobby_show_global(&self) -> bool {
+        self.lobby_control
+            .as_ref()
+            .map(|c| c.borrow().show_global())
+            .unwrap_or(false)
+    }
+
+    #[func]
+    fn lobby_set_room_source(&mut self, show_global: bool) -> bool {
+        self.ensure_scene_graph();
+        self.mount_lobby_control_if_present();
+        let Some(lobby) = &self.lobby_control else {
+            return false;
+        };
+        if show_global {
+            lobby.borrow_mut().show_global_button();
+        } else {
+            lobby.borrow_mut().show_local_button();
+        }
+        true
+    }
+
+    /// 绑定并启动实时 Rust LAN UDP 广播监听器（`port == 0` 分配临时端口）。返回实际绑定端口，失败返回 `-1`。
+    #[func]
+    fn lan_listen(&mut self, port: i64) -> i64 {
+        let req_port = port.clamp(0, i64::from(u16::MAX)) as u16;
+        self.backend.borrow_mut().stop_lan_broadcaster();
+        if let Some(lobby) = &self.lobby_control {
+            if !lobby.borrow().show_global() {
+                lobby.borrow().lan_vbox().bind_mut().clear_live_rows();
+            }
+        }
+        match self.backend.borrow_mut().start_lan_broadcaster(req_port) {
+            Ok(actual) => {
+                self.lan_listen_port = actual.port();
+                i64::from(actual.port())
+            }
+            Err(_) => -1,
+        }
+    }
+
+    #[func]
+    fn lan_stop(&mut self) {
+        self.backend.borrow_mut().stop_lan_broadcaster();
+        if let Some(lobby) = &self.lobby_control {
+            if !lobby.borrow().show_global() {
+                lobby.borrow().lan_vbox().bind_mut().clear_live_rows();
+            }
+        }
+    }
+
+    #[func]
+    fn lan_listening(&self) -> bool {
+        self.backend.borrow().is_live_lan_running()
+    }
+
+    #[func]
+    fn lan_port(&self) -> i64 {
+        self.backend
+            .borrow()
+            .live_lan_local_addr()
+            .map(|a| i64::from(a.port()))
+            .unwrap_or(0)
+    }
+
+    #[func]
+    fn lan_room_count(&self) -> i64 {
+        self.backend
+            .borrow()
+            .lan_rooms()
+            .map(|r| r.len() as i64)
+            .unwrap_or(0)
+    }
+
+    #[func]
+    fn lan_packets_received(&self) -> i64 {
+        self.backend.borrow().live_lan_packets_received() as i64
+    }
+
+    #[func]
+    fn lan_has_local_room(&self) -> bool {
+        self.backend.borrow().live_lan_has_room_info()
+    }
+
+    #[func]
+    fn lan_rooms(&self) -> VarArray {
+        let mut arr = VarArray::new();
+        if let Some(rooms) = self.backend.borrow().lan_rooms() {
+            for (sender, snap) in rooms {
+                arr.push(&Self::room_snapshot_to_dict(sender, &snap));
+            }
+        }
+        arr
+    }
+
+    #[func]
+    fn lan_set_local_room(
+        &mut self,
+        room_name: GString,
+        player_count: i64,
+        server_port: i64,
+        locked: bool,
+    ) -> bool {
+        let port = server_port.clamp(1, i64::from(u16::MAX)) as u16;
+        let info = Broadcast {
+            room_name: room_name.to_string(),
+            game_state: GameState::Setup,
+            current_player_count: player_count.max(0) as u32,
+            address: local_broadcast_address(port),
+            axis_mode: AxisMode::EveryUnit,
+            function_mode: FunctionMode::NormalFunction,
+            turn_mode: TurnMode::SequentialTurns,
+            time_mode: TimeMode::Timer1m,
+            locked,
+        };
+        self.backend.borrow_mut().set_live_lan_room_info(info, port)
+    }
+
+    #[func]
+    fn lan_clear_local_room(&mut self) {
+        let _ = self.backend.borrow_mut().clear_live_lan_room_info();
+    }
+
+    /// 设置或清空显式 Global Broker 地址（空串停止并清空 Global 列表；有效 `ip:port` 立即建连）。
+    #[func]
+    fn set_broker_address(&mut self, addr: GString) -> bool {
+        self.stop_broker();
+        let text = addr.to_string();
+        self.broker_endpoint = text.trim().parse().ok().map(BrokerEndpoint::Direct);
+        text.trim().is_empty() || self.browse_global()
+    }
+
+    #[func]
+    fn browse_global(&mut self) -> bool {
+        let Some(endpoint) = &self.broker_endpoint else {
+            return false;
+        };
+        let mut backend = self.backend.borrow_mut();
+        backend.live_broker_running() || backend.start_broker_endpoint(endpoint)
+    }
+
+    #[func]
+    fn broker_last_error(&self) -> GString {
+        GString::from(self.backend.borrow().live_broker_error().unwrap_or_default().as_str())
+    }
+
+    #[func]
+    fn stop_broker(&mut self) {
+        let _ = self.backend.borrow_mut().stop_server_broker_handler();
+        if let Some(lobby) = &self.lobby_control {
+            if lobby.borrow().show_global() {
+                lobby.borrow().lan_vbox().bind_mut().clear_live_rows();
+            }
+        }
+    }
+
+    #[func]
+    fn broker_browsing(&self) -> bool {
+        self.backend.borrow().live_broker_running()
+    }
+
+    #[func]
+    fn broker_connected(&self) -> bool {
+        self.backend.borrow().is_live_broker_connected()
+    }
+
+    #[func]
+    fn global_rooms(&self) -> VarArray {
+        let mut arr = VarArray::new();
+        if let Some(rooms) = self.backend.borrow().broker_rooms() {
+            for (addr, snap) in rooms {
+                arr.push(&Self::room_snapshot_to_dict(addr, &snap));
+            }
+        }
+        arr
+    }
+
+    #[func]
+    fn replay_control_mounted(&self) -> bool {
+        self.replay_screen_control.is_some()
+    }
+
+    #[func]
+    fn replay_set_scan_dir(&mut self, dir: GString) {
+        self.ensure_scene_graph();
+        self.mount_replay_screen_if_present();
+        if let Some(ctrl) = &mut self.replay_screen_control {
+            ctrl.set_scan_dir(&dir.to_string());
+        }
+    }
+
+    #[func]
+    fn replay_update(&mut self) {
+        self.ensure_scene_graph();
+        self.mount_replay_screen_if_present();
+        if let Some(ctrl) = &mut self.replay_screen_control {
+            ctrl.update();
+        }
+    }
+
+    #[func]
+    fn replay_entry_count(&self) -> i64 {
+        self.replay_screen_control
+            .as_ref()
+            .map(|c| c.entry_count() as i64)
+            .unwrap_or(0)
+    }
+
+    #[func]
+    fn replay_pending_count(&self) -> i64 {
+        self.replay_screen_control
+            .as_ref()
+            .map(|c| c.pending_count() as i64)
+            .unwrap_or(0)
+    }
+
+    #[func]
+    fn replay_selected_path(&self) -> GString {
+        GString::from(self.last_selected_replay_path.as_str())
+    }
+
+    #[func]
+    fn setup_control_mounted(&self) -> bool {
+        self.setup_control.is_some()
+    }
+
+    #[func]
+    fn setup_state_snapshot(&self) -> VarDictionary {
+        if let Some(setup) = &self.setup_control {
+            let mut snapshot = setup.borrow().snapshot_dict();
+            // 在测试读快照时计数，不取走事件，也不启动下一帧的网络泵。
+            if let Some(client) = self.backend.borrow().client.as_ref() {
+                snapshot.set("pending_events", client.event_queue.borrow().len() as i64);
+            }
+            snapshot
+        } else {
+            VarDictionary::new()
+        }
+    }
+
+    #[func]
+    fn setup_create_local_room(&mut self, server_port: i64) -> VarDictionary {
+        self.ensure_scene_graph();
+        let port = if server_port > 0 && server_port <= i64::from(u16::MAX) {
+            server_port as u16
+        } else {
+            DEFAULT_LOCAL_SERVER_PORT
+        };
+        if let Some(setup) = &self.setup_control {
+            setup.borrow_mut().create_local_room(port);
+            return setup.borrow().snapshot_dict();
+        }
+        VarDictionary::new()
+    }
+
+    #[func]
+    fn setup_push_chat_message(&mut self, connection_id: i64, text: GString) {
+        self.ensure_scene_graph();
+        if let Some(setup) = &self.setup_control {
+            setup
+                .borrow_mut()
+                .push_chat_message(connection_id.max(0) as u32, text.to_string());
+        }
+    }
+
+    #[func]
+    fn setup_toggle_chat(&mut self, play_slot: bool) {
+        self.ensure_scene_graph();
+        let slot = if play_slot {
+            ChatButtonSlot::Play
+        } else {
+            ChatButtonSlot::Setup
+        };
+        if let Some(setup) = &self.setup_control {
+            setup.borrow_mut().toggle_chat(slot);
+        }
+    }
+
+    #[func]
+    fn setup_clear_state(&mut self) {
+        self.ensure_scene_graph();
+        if let Some(setup) = &self.setup_control {
+            setup.borrow_mut().clear_state();
+        }
+    }
+
+    #[func]
+    fn setup_enable_play_chat_button(&mut self, enabled: bool) {
+        self.ensure_scene_graph();
+        if let Some(setup) = &self.setup_control {
+            setup.borrow_mut().enable_play_chat_button(enabled);
+        }
+    }
+
+    /// `ButtonManager` 已绑定原生闭包的 `GraphwarButton` 总数。
+    #[func]
+    fn button_manager_count(&self) -> i64 {
+        self.button_manager
+            .as_ref()
+            .map(|m| m.borrow().wired_button_count() as i64)
+            .unwrap_or(0)
+    }
+
+    /// 最近一次命令总线分类短名。
+    #[func]
+    fn last_button_command(&self) -> GString {
+        self.last_command.clone()
+    }
+
+    /// 从 `user://campaign.save` 读取已通关最高关下标（不存在或解析失败返回 `-1`）。
+    #[func]
+    fn campaign_current_level(&self) -> i64 {
+        LiveCampaignControl::get_current_level_from_disk()
+            .map(|n| n as i64)
+            .unwrap_or(-1)
+    }
+
+    /// 当前最高可玩关卡下标（无存档返回 `0`，否则 `min(current + 1, 20)`）。
+    #[func]
+    fn campaign_highest_unlocked_level(&self) -> i64 {
+        match LiveCampaignControl::get_current_level_from_disk() {
+            Some(n) => n.saturating_add(1).min(CAMPAIGN_LEVEL_COUNT - 1) as i64,
+            None => 0,
+        }
+    }
+
+    /// 重新从 `user://campaign.save` 载入并刷新 21 个关卡按钮的 `CanvasItem::set_visible`。
+    #[func]
+    fn campaign_load_current_level(&mut self) -> i64 {
+        self.ensure_scene_graph();
+        self.mount_campaign_control_if_present();
+        if let Some(ctrl) = &self.campaign_control {
+            ctrl.borrow_mut().load_current_level_from_disk();
+        }
+        self.campaign_current_level()
+    }
+
+    /// 单调保存通关记录至 `user://campaign.save`（无尾换行）并刷新 21 个关卡按钮可见性。
+    #[func]
+    fn campaign_save_current_level(&mut self, level_name: GString) {
+        self.ensure_scene_graph();
+        self.mount_campaign_control_if_present();
+        let name = level_name.to_string();
+        if let Some(ctrl) = &self.campaign_control {
+            ctrl.borrow_mut().save_current_level_to_disk(&name);
+        } else {
+            let mut fs = GodotCampaignFileAccess::new();
+            let mut noop = GraphwarCampaignControl::new(NoopCampaignNodes);
+            noop.save_current_level(&name, &mut fs);
+        }
+    }
+
+    /// 隔离路径读取测试口：使用与 `user://campaign.save` 完全相同的原版读路径读取 `path`。
+    #[func]
+    fn campaign_read_level_at(&self, path: GString) -> i64 {
+        let mut fs = GodotCampaignFileAccess::with_path(path.to_string());
+        GraphwarCampaignControl::get_current_level(&mut fs)
+            .map(|n| n as i64)
+            .unwrap_or(-1)
+    }
+
+    /// 隔离路径写入测试口：使用与 `user://campaign.save` 完全相同的原版单调写路径写入 `path`。
+    #[func]
+    fn campaign_save_level_at(&mut self, path: GString, level_name: GString) {
+        self.ensure_scene_graph();
+        self.mount_campaign_control_if_present();
+        let mut fs = GodotCampaignFileAccess::with_path(path.to_string());
+        let name = level_name.to_string();
+        if let Some(ctrl) = &self.campaign_control {
+            ctrl.borrow_mut().save_current_level(&name, &mut fs);
+        } else {
+            let mut noop = GraphwarCampaignControl::new(NoopCampaignNodes);
+            noop.save_current_level(&name, &mut fs);
+        }
+    }
+
+    /// 当前选中的战役关卡键（如 `"level_0"`；未选中返回空串）。
+    #[func]
+    fn campaign_selected_level(&self) -> GString {
+        GString::from(self.control_state.selected_level.as_deref().unwrap_or(""))
+    }
+
+    /// 当前选中的战役关卡下标（未选中或非法键返回 `-1`）。
+    #[func]
+    fn campaign_selected_level_index(&self) -> i64 {
+        self.control_state
+            .selected_level
+            .as_deref()
+            .and_then(GraphwarCampaignControl::get_level_as_int)
+            .map(|n| n as i64)
+            .unwrap_or(-1)
+    }
+
+    /// 按原版规则直接填充 `JoinLevelPopUp`（供诊断或外部测试调用）。
+    #[func]
+    fn populate_join_level_popup(&mut self, level_key: GString) -> bool {
+        self.ensure_scene_graph();
+        populate_join_level_popup_nodes(
+            &self.screens,
+            &self.texture_loader,
+            &self.level_manager,
+            &level_key.to_string(),
+        )
+    }
+
+    /// 上一帧客户端对局状态的 1 字节编码（`0..=7` 对应 8 态，`8` 表示 `Option::None`）。
+    #[func]
+    fn previous_game_state_raw(&self) -> i64 {
+        encode_optional_game_state(self.control_state.previous_game_state) as i64
+    }
+
+    /// `call_deferred` 的方法名流水（顺序 = 原版的先后：`call_deferred` 先于 `set_visible`）。
+    #[func]
+    fn deferred_log(&self) -> PackedStringArray {
+        let mut out = PackedStringArray::new();
+        for method in self.deferred_log.iter() {
+            out.push(method);
+        }
+        out
+    }
+
+    /// 以下两个接口供复原端场景检查使用，不改变原版服务的日志内容。
+    #[func]
+    fn log_count(&self) -> i64 {
+        (self.logger.borrow().lines().len() - self.inspected_logs) as i64
+    }
+
+    #[func]
+    fn log_take(&mut self) -> PackedStringArray {
+        let mut out = PackedStringArray::new();
+        let log = self.logger.borrow();
+        for line in &log.lines()[self.inspected_logs..] {
+            out.push(&GString::from(line.as_str()));
+        }
+        self.inspected_logs = log.lines().len();
+        out
+    }
+
+    /// 复原端场景检查。
+    #[func]
+    fn ad_holder_present(&self) -> bool {
+        self.ad_holder.is_some()
+    }
+
+    #[func]
+    fn ads_enabled(&mut self) -> bool {
+        self.ensure_scene_graph();
+        self.ad_switch.clone().is_some_and(|mut ad| ad.bind_mut().are_ads_enabled())
+    }
+
+    /// 当前共享玩家档案的名字（供未迁回 Rust 的 GDScript 屏读取）。
+    #[func]
+    fn player_config_name(&self) -> GString {
+        GString::from(self.player_config.borrow().name.as_str())
+    }
+
+    /// 当前共享玩家档案的皮肤名。
+    #[func]
+    fn player_config_skin(&self) -> GString {
+        GString::from(self.player_config.borrow().skin.as_str())
+    }
+
+    /// 当前共享玩家档案的脸名。
+    #[func]
+    fn player_config_face(&self) -> GString {
+        GString::from(self.player_config.borrow().face.as_str())
+    }
+
+    /// 当前共享玩家档案的帽子名。
+    #[func]
+    fn player_config_hat(&self) -> GString {
+        GString::from(self.player_config.borrow().hat.as_str())
+    }
+
+    /// 当前共享玩家档案的静音状态。
+    #[func]
+    fn player_config_muted(&self) -> bool {
+        self.player_config.borrow().muted
+    }
+
+    /// 当前共享玩家档案的变更计数器。
+    #[func]
+    fn player_config_change_counter(&self) -> i64 {
+        self.player_config.borrow().change_counter as i64
+    }
+
+    /// 当前共享玩家档案是否允许提交外观选择。
+    #[func]
+    fn player_config_selection_unlocked(&self) -> bool {
+        self.player_config.borrow().selection_unlocked
+    }
+
+    /// 更新共享玩家档案的静音状态，写盘 `user://player.config`，并同步总线与 `MuteButton`。
+    #[func]
+    fn set_player_config_muted(&mut self, muted: bool) -> bool {
+        let mut file = GodotPlayerConfigFile::default();
+        self.player_config.borrow_mut().set_muted(muted, &mut file);
+        self.apply_mute_state(muted);
+        muted
+    }
+
+    /// 重新从 `user://player.config` 加载共享玩家档案，并同步 `PlayerNameLineEdit`、网格底图与静音态。
+    #[func]
+    fn reload_player_config(&mut self) {
+        let mut cfg_file = GodotPlayerConfigFile::default();
+        let mut cfg_env = GodotPlayerConfigEnv;
+        let fresh = GraphwarPlayerConfig::new(&mut cfg_file, &mut cfg_env);
+        let (name, saved_skin, muted) = {
+            let mut cfg = self.player_config.borrow_mut();
+            let next_counter = cfg.change_counter.wrapping_add(1);
+            *cfg = fresh;
+            cfg.change_counter = next_counter;
+            (cfg.name.clone(), cfg.saved_skin.clone(), cfg.muted)
+        };
+        let self_node = self.to_gd().upcast::<Node>();
+        if let Some(mut edit) =
+            GraphwarNodes::get_node_by_name_rec::<LineEdit>(self_node, NODE_NAME_EDIT)
+        {
+            edit.set_text(&GString::from(name.as_str()));
+        }
+        if let Some(psc) = &self.player_screen_control {
+            let mut ctrl = psc.borrow_mut();
+            let mut host = GodotPlayerScreenHost::new(&ctrl, Some(self.texture_loader.clone()));
+            ctrl.update_buttons_background(&mut host, &saved_skin);
+        }
+        self.apply_mute_state(muted);
+    }
+
+    /// `GodotPlayScreenHost` 是否已在真场景树中挂载。
+    #[func]
+    fn play_screen_control_mounted(&self) -> bool {
+        self.play_screen_control.is_some()
+    }
+
+    /// 切换 5 个对局/回放布局节点的可见性（直接走 `CanvasItem::set_visible`）。
+    #[func]
+    fn play_screen_set_replay_buttons(&mut self, replay: bool) -> i64 {
+        self.ensure_scene_graph();
+        self.mount_play_screen_control_if_present();
+        let Some(psc) = &self.play_screen_control else {
+            return 0;
+        };
+        psc.borrow_mut().set_replay_buttons(replay) as i64
+    }
+
+    /// 对局屏当前二态函数历史开关态（原版初值 `false`）。
+    #[func]
+    fn play_screen_view_functions(&self) -> bool {
+        self.play_screen_control
+            .as_ref()
+            .map(|p| p.borrow().view_functions())
+            .unwrap_or(false)
+    }
+
+    /// 清空 `ViewFunctionsLabel` 并复位状态脏位（新开局/退出对局时调用）。
+    #[func]
+    fn play_screen_clear_state(&mut self) {
+        self.ensure_scene_graph();
+        self.mount_play_screen_control_if_present();
+        if let Some(psc) = &self.play_screen_control {
+            psc.borrow_mut().reset_for_match();
+        }
+    }
+
+    /// 标记函数信息/开火事件脏位，触发 `ViewFunctionsLabel` 刷新。
+    #[func]
+    fn play_screen_on_function_event(&mut self) {
+        self.ensure_scene_graph();
+        self.mount_play_screen_control_if_present();
+        if let Some(psc) = &self.play_screen_control {
+            psc.borrow_mut().on_function_event();
+        }
+    }
+
+    /// 驱动实时 `GraphwarPlayScreenControl::process` 四段同步：
+    /// A `TimerLabel`（含 5 空格空白）、B `ViewFunctionsLabel`（二态 + 逆序历史）、
+    /// C `PlayPauseButton`（暂停哨兵图标）、D `YButton`（微分方程模式启用）。
+    #[func]
+    fn play_screen_sync_widgets(&mut self, state: VarDictionary) -> VarDictionary {
+        self.ensure_scene_graph();
+        self.mount_play_screen_control_if_present();
+        let mut out = VarDictionary::new();
+        let Some(psc) = &self.play_screen_control else {
+            out.set("ran", false);
+            return out;
+        };
+
+        let end_raw = Self::dict_i64(&state, "end_of_turn_tick", -1);
+        let limit_raw = Self::dict_i64(&state, "turn_limit", -1);
+        let mut snap = PlayScreenFrameSnapshot {
+            has_game_client: Self::dict_bool(&state, "has_game_client", true),
+            now_tick: Self::dict_i64(&state, "now_tick", 0).max(0) as u32,
+            end_of_turn_tick: (end_raw >= 0).then_some(end_raw as u32),
+            turn_limit: (limit_raw >= 0).then_some(limit_raw as u32),
+            turn_count: Self::dict_i64(&state, "turn_count", 0).max(0) as u32,
+            game_state: Self::dict_i64(&state, "game_state", 2).clamp(0, 255) as u8,
+            function_mode: Self::dict_i64(&state, "function_mode", 0).clamp(0, 255) as u8,
+            tick_override_nanos: Self::dict_i64(&state, "tick_override_nanos", 0).max(0) as u32,
+            pending: Vec::new(),
+            player_names: HashMap::new(),
+            player_colors: HashMap::new(),
+            history: Vec::new(),
+        };
+
+        if let Some(arr) = state
+            .get("pending_entries")
+            .and_then(|v| v.try_to::<VarArray>().ok())
+        {
+            for item in arr.iter_shared() {
+                if let Ok(d) = item.try_to::<VarDictionary>() {
+                    let soldier_id = Self::dict_i64(&d, "soldier_id", 0).max(0) as u32;
+                    let player_id = Self::dict_i64(&d, "player_id", soldier_id as i64).max(0) as u32;
+                    let name = Self::dict_string(&d, "name");
+                    let text = Self::dict_string(&d, "text");
+                    if !name.is_empty() {
+                        snap.player_names.insert(player_id, name);
+                    }
+                    if let Some(rgb) = Self::dict_color_rgb(&d, "color") {
+                        snap.player_colors.insert(player_id, rgb);
+                    }
+                    snap.pending.push(PendingFunctionEntry {
+                        soldier_id,
+                        player_id,
+                        text,
+                    });
+                }
+            }
+        }
+
+        if let Some(arr) = state
+            .get("history_entries")
+            .and_then(|v| v.try_to::<VarArray>().ok())
+        {
+            for item in arr.iter_shared() {
+                if let Ok(d) = item.try_to::<VarDictionary>() {
+                    let soldier_id = Self::dict_i64(&d, "soldier_id", 0).max(0) as u32;
+                    let player_id = Self::dict_i64(&d, "player_id", 0).max(0) as u32;
+                    let name = Self::dict_string(&d, "name");
+                    let text = Self::dict_string(&d, "text");
+                    if !name.is_empty() {
+                        snap.player_names.insert(player_id, name);
+                    }
+                    if let Some(rgb) = Self::dict_color_rgb(&d, "color") {
+                        snap.player_colors.insert(player_id, rgb);
+                    }
+                    snap.history.push(FunctionData {
+                        soldier_id,
+                        player_id,
+                        text,
+                    });
+                }
+            }
+        }
+
+        let report = psc.borrow_mut().process_snapshot(&snap);
+        out.set("ran", report.ran);
+        out.set(
+            "timer_text",
+            &GString::from(report.timer_text.as_deref().unwrap_or("")),
+        );
+        out.set("view_functions_refreshed", report.view_functions_refreshed);
+        out.set(
+            "pending_entries_appended",
+            report.pending_entries_appended as i64,
+        );
+        out.set(
+            "history_entries_appended",
+            report.history_entries_appended as i64,
+        );
+        out.set(
+            "play_pause_paused",
+            matches!(report.play_pause_icon_updated, Some(PlayPauseIcon::Play)),
+        );
+        out.set(
+            "y_button_disabled",
+            psc.borrow().y_button.is_disabled(),
+        );
+        out
+    }
+
+    /// 胜方字节真值表（直接转发至 `crate::turnstate::winner_byte`：`0`=Team1、`1`=Team2、`2`=Tie）。
+    #[func]
+    fn end_game_winner_byte(
+        &self,
+        team1_alive: bool,
+        team2_alive: bool,
+        turn_limit_set: bool,
+    ) -> i64 {
+        i64::from(crate::turnstate::winner_byte(
+            team1_alive,
+            team2_alive,
+            turn_limit_set,
+        ))
+    }
+
+    /// 驱动实时 `GodotEndGamePopUpHost` 填充 `EndGamePopUp` 节点树：
+    /// 重置 1..=10 槽、写入胜负横幅（含旁观/回放空串）、填充胜方玩家或靶子兜底或平局 `empty_set.svg`。
+    #[func]
+    fn update_end_game_pop_up(&mut self, payload: VarDictionary) -> VarDictionary {
+        self.ensure_scene_graph();
+        self.mount_play_screen_control_if_present();
+        let mut out = VarDictionary::new();
+        let Some(psc) = &self.play_screen_control else {
+            out.set("ok", false);
+            return out;
+        };
+        if psc.borrow().end_game_pop_up.is_none() {
+            if let Some(popup) = self.screens.get(Screen::EndGamePopUp.name()).cloned() {
+                psc.borrow_mut().set_end_game_pop_up(popup);
+            }
+        }
+
+        let winner_byte = Self::dict_i64(&payload, "winner_byte", 2).clamp(0, 2) as u8;
+        let overview = TeamOverview {
+            has_local_team1: Self::dict_bool(&payload, "has_local_team1", false),
+            has_local_team2: Self::dict_bool(&payload, "has_local_team2", false),
+            team1_on_turn: Self::dict_bool(&payload, "team1_on_turn", false),
+            team2_on_turn: Self::dict_bool(&payload, "team2_on_turn", false),
+        };
+
+        let mut players: Vec<u32> = Vec::new();
+        let mut positions: Vec<u32> = Vec::new();
+        let mut teams: HashMap<u32, u8> = HashMap::new();
+        let mut looks: HashMap<u32, (String, String, String)> = HashMap::new();
+
+        if let Some(arr) = payload
+            .get("players")
+            .and_then(|v| v.try_to::<VarArray>().ok())
+        {
+            for (idx, item) in arr.iter_shared().enumerate() {
+                if let Ok(d) = item.try_to::<VarDictionary>() {
+                    let id = Self::dict_i64(&d, "id", (idx as i64) + 1).max(0) as u32;
+                    let team = Self::dict_i64(&d, "team", -1);
+                    players.push(id);
+                    if team == 0 || team == 1 {
+                        teams.insert(id, team as u8);
+                    }
+                    looks.insert(
+                        id,
+                        (
+                            Self::dict_string(&d, "skin"),
+                            Self::dict_string(&d, "face"),
+                            Self::dict_string(&d, "hat"),
+                        ),
+                    );
+                }
+            }
+        }
+
+        if let Some(arr) = payload
+            .get("positions")
+            .and_then(|v| v.try_to::<VarArray>().ok())
+        {
+            for (idx, item) in arr.iter_shared().enumerate() {
+                if let Ok(d) = item.try_to::<VarDictionary>() {
+                    let id = Self::dict_i64(&d, "id", 1000 + idx as i64).max(0) as u32;
+                    let team = Self::dict_i64(&d, "team", -1);
+                    positions.push(id);
+                    if team == 0 || team == 1 {
+                        teams.insert(id, team as u8);
+                    }
+                    looks.entry(id).or_insert_with(|| {
+                        (
+                            Self::dict_string(&d, "skin"),
+                            Self::dict_string(&d, "face"),
+                            Self::dict_string(&d, "hat"),
+                        )
+                    });
+                }
+            }
+        }
+
+        let loader = self.texture_loader.borrow();
+        let result = psc.borrow().update_end_game_pop_up(
+            overview,
+            winner_byte,
+            players,
+            positions,
+            teams,
+            |kind, entity_id| {
+                let (skin, face, hat) = looks.get(&entity_id)?;
+                match kind {
+                    VictoryTextureKind::Skin => {
+                        let short = Self::strip_asset_prefix(skin, "skins/")?;
+                        loader.get_skin_texture(short)
+                    }
+                    VictoryTextureKind::Face => {
+                        let short = Self::strip_asset_prefix(face, "faces/")?;
+                        loader.get_face_texture(short)
+                    }
+                    VictoryTextureKind::Hat => {
+                        let short = Self::strip_asset_prefix(hat, "hats/")?;
+                        loader.get_hat_texture(short)
+                    }
+                }
+            },
+        );
+        drop(loader);
+
+        if let Some(res) = result {
+            out.set("ok", true);
+            out.set("team_text", &GString::from(res.team_text));
+            out.set("self_text", &GString::from(res.self_text));
+            out.set("slots_reset", res.slots_reset as i64);
+            out.set("victory_icons_count", res.victory_icons_added.len() as i64);
+            out.set("used_position_fallback", res.used_position_fallback);
+            out.set("tie_icon_added", res.tie_icon_added);
+        } else {
+            out.set("ok", false);
+        }
+        out
+    }
+
+    /// `GodotAudioControl` 是否已在真场景树中挂载。
+    #[func]
+    fn audio_control_mounted(&self) -> bool {
+        self.audio_control.is_some()
+    }
+
+    /// 缺失的原版音频资源列表（全齐时为空数组）。
+    #[func]
+    fn audio_missing_assets(&self) -> PackedStringArray {
+        let mut out = PackedStringArray::new();
+        if let Some(audio) = &self.audio_control {
+            for p in audio.borrow().missing_assets() {
+                out.push(&GString::from(p.as_str()));
+            }
+        }
+        out
+    }
+
+    /// 成功载入的原版音频资产总数（5 槽 MP3 + `humm.wav` = 6）。
+    #[func]
+    fn audio_loaded_count(&self) -> i64 {
+        self.audio_control
+            .as_ref()
+            .map(|a| a.borrow().loaded_asset_count() as i64)
+            .unwrap_or(0)
+    }
+
+    /// 5 个静态音量资源槽的元数据与加载状态。
+    #[func]
+    fn audio_slot_info(&self) -> VarArray {
+        let mut arr = VarArray::new();
+        let audio_ref = self.audio_control.as_ref().map(|a| a.borrow());
+        for slot in SoundSlot::ALL {
+            let mut d = VarDictionary::new();
+            let label = Self::sound_slot_hex_label(slot);
+            d.set("slot", &GString::from(label.as_str()));
+            d.set("offset", slot.offset() as i64);
+            d.set("path", &GString::from(slot.path()));
+            d.set("volume_db", slot.volume_db() as f64);
+            d.set(
+                "loaded",
+                audio_ref.as_ref().is_some_and(|a| a.slot_loaded(slot)),
+            );
+            arr.push(&d);
+        }
+        arr
+    }
+
+    /// `humm.wav` 流式生成器常数与加载状态。
+    #[func]
+    fn audio_humm_config(&self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        d.set("path", &GString::from(SFX_HUMM));
+        d.set("master_bus", &GString::from(MASTER_BUS));
+        d.set("mix_rate", HUM_MIX_RATE as f64);
+        d.set("buffer_length", HUM_BUFFER_LENGTH as f64);
+        d.set("pcm_full_scale", PCM_FULL_SCALE as f64);
+        d.set(
+            "frames_per_buffer",
+            GraphwarAudioControl::hum_frames_per_buffer() as i64,
+        );
+        if let Some(audio) = &self.audio_control {
+            let a = audio.borrow();
+            d.set("loaded", a.humm_loaded());
+            d.set("samples", a.humm_sample_count() as i64);
+        } else {
+            d.set("loaded", false);
+            d.set("samples", 0i64);
+        }
+        d
+    }
+
+    /// 触发 `effect_info_event`（4 臂落 3 槽，音量 `-15.0 dB`），若已到期立即驱动播放。
+    #[func]
+    fn audio_effect_info_event(&mut self, kind: i64, start_tick: i64) -> VarDictionary {
+        self.ensure_scene_graph();
+        self.mount_audio_control_if_present();
+        let mut d = VarDictionary::new();
+        let Some(audio) = &self.audio_control else {
+            d.set("ok", false);
+            return d;
+        };
+        let tick_u32 = start_tick.max(0) as u32;
+        let data = audio
+            .borrow_mut()
+            .effect_info_event(kind.clamp(0, 255) as u8, tick_u32);
+        let loaded = audio.borrow().slot_loaded(data.slot);
+        if tick_u32 <= self.audio_tick {
+            self.pump_audio_frame();
+        }
+        let label = Self::sound_slot_hex_label(data.slot);
+        d.set("ok", loaded);
+        d.set("slot", &GString::from(label.as_str()));
+        d.set("path", &GString::from(data.path()));
+        d.set("volume_db", data.volume_db() as f64);
+        d.set("start_tick", data.value as i64);
+        d
+    }
+
+    /// 触发 `soldier_info_event`（`pop.mp3`，`0.0 dB`）。
+    #[func]
+    fn audio_soldier_info_event(&mut self) -> VarDictionary {
+        self.ensure_scene_graph();
+        self.mount_audio_control_if_present();
+        let mut d = VarDictionary::new();
+        let Some(audio) = &self.audio_control else {
+            d.set("ok", false);
+            return d;
+        };
+        let data = audio.borrow_mut().soldier_info_event();
+        let loaded = audio.borrow().slot_loaded(data.slot);
+        self.pump_audio_frame();
+        let label = Self::sound_slot_hex_label(data.slot);
+        d.set("ok", loaded);
+        d.set("slot", &GString::from(label.as_str()));
+        d.set("path", &GString::from(data.path()));
+        d.set("volume_db", data.volume_db() as f64);
+        d
+    }
+
+    /// 触发 `entity_removed_event`（`unpop.mp3`，`-5.0 dB`）。
+    #[func]
+    fn audio_entity_removed_event(&mut self) -> VarDictionary {
+        self.ensure_scene_graph();
+        self.mount_audio_control_if_present();
+        let mut d = VarDictionary::new();
+        let Some(audio) = &self.audio_control else {
+            d.set("ok", false);
+            return d;
+        };
+        let data = audio.borrow_mut().entity_removed_event();
+        let loaded = audio.borrow().slot_loaded(data.slot);
+        self.pump_audio_frame();
+        let label = Self::sound_slot_hex_label(data.slot);
+        d.set("ok", loaded);
+        d.set("slot", &GString::from(label.as_str()));
+        d.set("path", &GString::from(data.path()));
+        d.set("volume_db", data.volume_db() as f64);
+        d
+    }
+
+    /// 触发 `game_state_event`（`state == 1` 时清空待播队列并释放播放器）。
+    #[func]
+    fn audio_game_state_event(&mut self, state: i64) -> i64 {
+        self.ensure_scene_graph();
+        self.mount_audio_control_if_present();
+        let Some(audio) = &self.audio_control else {
+            return 0;
+        };
+        audio.borrow_mut().game_state_event(state.clamp(0, 255) as u8) as i64
+    }
+
+    /// 设置用户静音（更新 `MuteButton` 图标并同步 Master 总线为 `muted | hidden_muted`）。
+    #[func]
+    fn audio_set_muted(&mut self, muted: bool) -> bool {
+        self.ensure_scene_graph();
+        self.mount_audio_control_if_present();
+        if let Some(audio) = &self.audio_control {
+            audio.borrow_mut().set_muted(muted)
+        } else {
+            self.apply_mute_state(muted);
+            muted
+        }
+    }
+
+    /// 设置隐式静音（仅同步 Master 总线为 `muted | hidden_muted`，绝不改动 `MuteButton` 图标）。
+    #[func]
+    fn audio_set_hidden_muted(&mut self, hidden: bool) -> bool {
+        self.ensure_scene_graph();
+        self.mount_audio_control_if_present();
+        if let Some(audio) = &self.audio_control {
+            audio.borrow_mut().set_hidden_muted(hidden)
+        } else {
+            hidden
+        }
+    }
+
+    /// 读取用户静音标志。
+    #[func]
+    fn audio_is_muted(&self) -> bool {
+        self.audio_control
+            .as_ref()
+            .map(|a| a.borrow().muted)
+            .unwrap_or_else(|| self.player_config.borrow().muted)
+    }
+
+    /// 读取隐式静音标志。
+    #[func]
+    fn audio_is_hidden_muted(&self) -> bool {
+        self.audio_control
+            .as_ref()
+            .map(|a| a.borrow().hidden_muted)
+            .unwrap_or(false)
+    }
+
+    /// 读取有效静音（`muted | hidden_muted`）。
+    #[func]
+    fn audio_effective_muted(&self) -> bool {
+        self.audio_control
+            .as_ref()
+            .map(|a| a.borrow().effective_mute())
+            .unwrap_or_else(|| self.player_config.borrow().muted)
+    }
+
+    /// 注册一条活跃飞行弹道以驱动 `humm.wav` 音高调制流式合成器。
+    #[func]
+    fn audio_start_humm_trajectory(
+        &mut self,
+        id: i64,
+        active_tick: i64,
+        points: PackedVector2Array,
+    ) {
+        self.ensure_scene_graph();
+        self.mount_audio_control_if_present();
+        let fid = id.max(0) as u32;
+        let atick = active_tick.max(0) as u32;
+        let pts: Vec<(f64, f64)> = points
+            .as_slice()
+            .iter()
+            .map(|p| (f64::from(p.x), f64::from(p.y)))
+            .collect();
+        self.manual_audio_functions.retain(|f| f.id != fid);
+        self.manual_audio_functions.push(ActiveFunctionSnapshot {
+            id: fid,
+            active_tick: atick,
+            points: pts,
+        });
+        if self.audio_tick <= atick {
+            self.audio_tick = atick.saturating_add(1);
+        }
+        self.pump_audio_frame();
+    }
+
+    /// 清除所有活跃 `humm` 弹道并释放对应生成器节点。
+    #[func]
+    fn audio_clear_humm_trajectories(&mut self) {
+        self.manual_audio_functions.clear();
+        self.pump_audio_frame();
+    }
+
+    /// 停止并释放所有活跃的一次性音效与 `humm` 播放器。
+    #[func]
+    fn audio_stop_all(&mut self) {
+        self.manual_audio_functions.clear();
+        if let Some(audio) = &self.audio_control {
+            audio.borrow_mut().stop_all();
+        }
+    }
+
+    /// 诊断只记录实际调用的 play，不计入仅设置过资源的播放器。
+    #[func]
+    fn audio_played_log(&self) -> VarArray {
+        let mut arr = VarArray::new();
+        for rec in &self.audio_plays {
+            let mut d = VarDictionary::new();
+            let label = Self::sound_slot_hex_label(rec.slot);
+            d.set("slot", &GString::from(label.as_str()));
+            d.set("path", &GString::from(rec.slot.path()));
+            d.set("event", &GString::from(rec.event));
+            d.set("start_tick", rec.start_tick as i64);
+            d.set("played_tick", rec.played_tick as i64);
+            d.set("volume_db", rec.volume_db as f64);
+            d.set("loaded", true);
+            arr.push(&d);
+        }
+        arr
+    }
+
+    #[func]
+    fn audio_clear_played_log(&mut self) {
+        self.audio_plays.clear();
+    }
+
+    /// 诊断：读取当前挂载在场景树上的活跃 `AudioStreamPlayer` 的真实 `(slot, volume_db)`。
+    #[func]
+    fn audio_active_player_volumes(&self) -> VarArray {
+        let mut arr = VarArray::new();
+        if let Some(audio) = &self.audio_control {
+            for (slot, db) in audio.borrow().active_effect_player_volumes() {
+                let mut d = VarDictionary::new();
+                let label = Self::sound_slot_hex_label(slot);
+                d.set("slot", &GString::from(label.as_str()));
+                d.set("volume_db", db as f64);
+                arr.push(&d);
+            }
+        }
+        arr
+    }
+
+    /// 诊断：在隔离空父节点上探测指定资产目录缺失的音频列表（验证缺资产静默降级不崩）。
+    #[func]
+    fn audio_probe_missing_assets(&self, bogus_assets_root: GString) -> PackedStringArray {
+        let dummy = Node::new_alloc();
+        let probe = GodotAudioControl::new(
+            None,
+            dummy.clone(), self.texture_loader.clone(), None, Some(&bogus_assets_root.to_string()),
+        );
+        let mut out = PackedStringArray::new();
+        for p in probe.borrow().missing_assets() {
+            out.push(&GString::from(p.as_str()));
+        }
+        drop(probe);
+        dummy.free();
+        out
+    }
+
+    /// 模块容器里有多少个**槽**（`graphwar_module_container::MODULES`，25 个模块类型）。
+    #[func]
+    fn manager_slot_count(&self) -> i64 {
+        MODULES.len() as i64
+    }
+
+    /// 最大的一处注册点注册了多少个 manager（`GraphwarGameClient::new` = 22）。
+    #[func]
+    fn manager_registration_count(&self) -> i64 {
+        MANAGER_REGISTRATION_COUNT as i64
+    }
+
+    /// 容器装好了吗（`build_scene_graph` / `_ready` 会做）。
+    #[func]
+    fn wiring_done(&mut self) -> bool {
+        self.ensure_scene_graph();
+        self.wiring.is_some()
+    }
+
+    /// 容器里现在有几个模块（= `HashMap::len`，原版 `get_module` 的空表快路径就是它）。
+    ///
+    /// ⚠️ 这只是**一个数**：验收要按类型逐条断言，见
+    /// [`GraphwarRootNode::container_has_module`]。
+    #[func]
+    fn container_module_count(&mut self) -> i64 {
+        self.ensure_scene_graph();
+        match self.wiring.as_ref() {
+            Some(w) => w.len() as i64,
+            None => -1,
+        }
+    }
+
+    /// **按类型**查在不在容器里（名字 → `TypeId` → `contains::<M>()`）。
+    ///
+    /// 名字是原版类型名（`graphwar_module_container::MODULES` 的原文）；未知名字一律 `false`。
+    /// `GraphwarBanList` 等三个未注册在这里的类型同样返回 `false`。
+    #[func]
+    fn container_has_module(&mut self, type_name: GString) -> bool {
+        self.ensure_scene_graph();
+        match self.wiring.as_ref() {
+            Some(w) => w.has_name(&type_name.to_string()),
+            None => false,
+        }
+    }
+
+    /// 按类型查**成立**的那几个名字，顺序 = **原版注册序**（`docs/16-client.md` §41.2 的
+    /// 22 条：`GraphwarTickHandler` → … → `GraphwarRankManager`）。
+    #[func]
+    fn container_module_names(&mut self) -> PackedStringArray {
+        self.ensure_scene_graph();
+        let mut out = PackedStringArray::new();
+        if let Some(w) = self.wiring.as_ref() {
+            for name in w.registered_names() {
+                out.push(&GString::from(name));
+            }
+        }
+        out
+    }
+
+    /// 按类型查成立的个数（[`GraphwarRootNode::container_module_count`] 的**类型版**）。
+    #[func]
+    fn wired_manager_count(&mut self) -> i64 {
+        self.ensure_scene_graph();
+        match self.wiring.as_ref() {
+            Some(w) => w.registered().len() as i64,
+            None => -1,
+        }
+    }
+
+    /// 保留原有演示接口名。第 7 槽只保存对局状态，名册直接从第 5 槽读取。
+    #[func]
+    fn container_game_state_soldiers(&mut self) -> i64 {
+        self.ensure_scene_graph();
+        let Some(w) = self.wiring.as_ref() else {
+            return -1;
+        };
+        match (w.game_state(), w.soldier_manager()) {
+            (Some(_), Some(soldiers)) => soldiers.borrow().len() as i64,
+            _ => -1,
+        }
+    }
+
+    /// 取回 `TurnManager`，读某个玩家的士兵数（`player_id` 不存在 ⇒ `-1`）。
+    ///
+    /// 原版的 `TurnManager` 是 `player_id → {Vec<soldier_id>, 游标}`（`0x463f27`–`0x463fa6`
+    /// 那张表，`docs/98` §1.1）；这个口子读的就是那张表的长度。
+    #[func]
+    fn container_turn_manager_soldiers(&mut self, player_id: i64) -> i64 {
+        self.ensure_scene_graph();
+        let Some(w) = self.wiring.as_ref() else {
+            return -1;
+        };
+        let Some(turns) = w.turn_manager() else {
+            return -1;
+        };
+        let turns = turns.borrow();
+        match turns.player(player_id) {
+            Some(entry) => entry.turns.len() as i64,
+            None => -1,
+        }
+    }
+
+    /// 取回 `PlayerManager`，读 `player_id → connection_id` 那张表的行数。
+    #[func]
+    fn container_player_manager_players(&mut self) -> i64 {
+        self.ensure_scene_graph();
+        let Some(w) = self.wiring.as_ref() else {
+            return -1;
+        };
+        match w.player_manager() {
+            Some(players) => players.borrow().len() as i64,
+            None => -1,
+        }
+    }
+
+    /// 某个槽位的**复原档位**（四档，按序判断、第一个命中者为准；`docs/16` §47.1）：
+    /// `"wired"`（容器 + 事件流 + 最小交互断言）/ `"layout"`（原版字段布局逐字段解出）/
+    /// `"assembled"`（容器里是我方复原类型）/ `"stub"`（我方形状，布局未知）。
+    /// 另有 `"placeholder"`（原版有这一型，本层没装）/ `"unknown"`（原版 25 型里也没有这名字）。
+    ///
+    /// 判据是**运行时的**（[`crate::_scaffold::root_wiring::RootWiring::has`]），不是静态表：
+    /// 装失败就掉回 `placeholder`。
+    #[func]
+    fn module_slot_status(&mut self, type_name: GString) -> GString {
+        self.ensure_scene_graph();
+        let name = type_name.to_string();
+        if let Some(which) = Wired::from_type_name(&name) {
+            let assembled = self.wiring.as_ref().map(|w| w.has(which)).unwrap_or(false);
+            return GString::from(if assembled {
+                which.status()
+            } else {
+                root_wiring::SLOT_PLACEHOLDER
+            });
+        }
+        if root_wiring::is_module_type_name(&name) {
+            GString::from(root_wiring::SLOT_PLACEHOLDER)
+        } else {
+            GString::from(root_wiring::SLOT_UNKNOWN)
+        }
+    }
+
+    /// **按类型取回**（`get_module::<M>()` 真的 downcast 成功吗）。
+    ///
+    /// 比 [`GraphwarRootNode::container_has_module`] 强一档：那一支只查
+    /// `HashMap::contains_key(&TypeId::of::<M>())`，这一支走完整的取回路径
+    /// （`hash_one` → 探测 → `Any::type_id` 比对 → `Rc::downcast`，`docs/02` §22.5）。
+    #[func]
+    fn container_module_live(&mut self, type_name: GString) -> bool {
+        self.ensure_scene_graph();
+        match self.wiring.as_ref() {
+            Some(w) => w.retrievable_name(&type_name.to_string()),
+            None => false,
+        }
+    }
+
+    /// 22 个槽里"能取回活对象"的个数（[`GraphwarRootNode::container_module_live`] 的计数版）。
+    #[func]
+    fn container_live_count(&mut self) -> i64 {
+        self.ensure_scene_graph();
+        match self.wiring.as_ref() {
+            Some(w) => Wired::ALL.into_iter().filter(|x| w.retrievable(*x)).count() as i64,
+            None => -1,
+        }
+    }
+
+    /// 演示容器直接装入复原类型的槽数。
+    #[func]
+    fn container_real_manager_count(&mut self) -> i64 {
+        self.ensure_scene_graph();
+        match self.wiring.as_ref() {
+            Some(w) => w.real_managers().len() as i64,
+            None => -1,
+        }
+    }
+
+    /// 演示容器里使用独立探针的槽数，按 `SlotKind::Stub` 计数。
+    /// 对应的交互档位由 `module_slot_status` 单独报告。
+    #[func]
+    fn container_stub_manager_count(&mut self) -> i64 {
+        self.ensure_scene_graph();
+        match self.wiring.as_ref() {
+            Some(w) => w.stub_managers().len() as i64,
+            None => -1,
+        }
+    }
+
+    /// 这一槽的原版 `size_of::<M>()`（`docs/02` §22.3；**两架构相同**，vtable size 字 − 8）。
+    ///
+    /// 22 个数按注册序连起来就是 §41.2 那串
+    /// `80,120,72,80,80,32,304,40,80,40,80,88,40,80,40,176,80,80,56,80,128,80`（+8 之后）。
+    /// 未知名字 ⇒ `-1`。
+    #[func]
+    fn manager_slot_size(&mut self, type_name: GString) -> i64 {
+        match Wired::from_type_name(&type_name.to_string()) {
+            Some(w) => w.slot().size as i64,
+            None => -1,
+        }
+    }
+
+    /// 返回演示槽实际登记的类型路径。未知名字回空串。
+    #[func]
+    fn manager_impl_type(&mut self, type_name: GString) -> GString {
+        match Wired::from_type_name(&type_name.to_string()) {
+            Some(w) => GString::from(w.slot().our_type),
+            None => GString::new(),
+        }
+    }
+
+    /// 原版注册点与演示容器均为 22 槽，类型来源另计。
+    #[func]
+    fn assembled_manager_total(&self) -> i64 {
+        Wired::COUNT as i64
+    }
+
+    /// `_ready` 被引擎调到几次。
+    #[func]
+    fn ready_call_count(&self) -> i64 {
+        self.ready_calls
+    }
+
+    /// `_process` 被引擎调到几次。
+    #[func]
+    fn process_call_count(&self) -> i64 {
+        self.process_calls
+    }
+
+    /// 累计 `set_visible` 写成功多少次。
+    #[func]
+    fn visibility_write_count(&self) -> i64 {
+        self.visibility_writes
+    }
+
+    /// 最近一次 `show_screen` 的屏名。
+    #[func]
+    fn last_queried_screen(&self) -> GString {
+        self.last_queried.clone()
+    }
+
+    /// 输出按每个演示槽读回的 `名字=值`，见 `client/tools/assemble_check.gd`。
+    #[func]
+    fn manager_probe_selftest(&mut self) -> PackedStringArray {
+        self.ensure_scene_graph();
+        match self.wiring.as_ref() {
+            Some(w) => {
+                let mut out = PackedStringArray::new();
+                for line in w.interaction_selftest_strings() {
+                    out.push(&GString::from(line.as_str()));
+                }
+                out
+            }
+            None => PackedStringArray::new(),
+        }
+    }
+
+    /// 单条查询：[`GraphwarRootNode::manager_probe_selftest`] 里那个 `"名字=值"` 的**值**。
+    ///
+    /// 未知名字 ⇒ 空串（不是 `"0"`，也不是 panic）。
+    #[func]
+    fn manager_probe(&mut self, name: GString) -> GString {
+        self.ensure_scene_graph();
+        let wanted = name.to_string();
+        match self.wiring.as_ref() {
+            Some(w) => match w
+                .interaction_selftest()
+                .into_iter()
+                .find(|(k, _)| *k == wanted.as_str())
+            {
+                Some((_, v)) => GString::from(v.as_str()),
+                None => GString::new(),
+            },
+            None => GString::new(),
+        }
+    }
+
+    #[func]
+    fn live_client_active(&self) -> bool {
+        self.live_client.is_some()
+    }
+
+    #[func]
+    fn live_server_active(&self) -> bool {
+        self.backend.borrow().server.is_some()
+    }
+
+    #[func]
+    fn live_server_port(&self) -> i64 {
+        i64::from(self.backend.borrow().local_server_port().unwrap_or_default())
+    }
+
+    #[func]
+    fn live_game_state(&self) -> GString {
+        let name = self
+            .live_client
+            .as_ref()
+            .map(|c| c.game_state().as_str())
+            .unwrap_or("None");
+        GString::from(name)
+    }
+
+    #[func]
+    fn live_game_state_byte(&self) -> i64 {
+        self.live_client
+            .as_ref()
+            .map(|c| i64::from(c.game_state_byte()))
+            .unwrap_or(-1)
+    }
+
+    #[func]
+    fn live_process_ticks_total(&self) -> i64 {
+        self.live_ticks_total
+    }
+
+    #[func]
+    fn live_backend_process_calls(&self) -> i64 {
+        self.backend_process_calls
+    }
+
+    #[func]
+    fn live_last_disconnect_reason(&self) -> GString {
+        GString::from(self.last_disconnect_reason.as_str())
+    }
+
+    #[func]
+    fn live_state_snapshot(&self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        let Some(client) = &self.live_client else {
+            d.set("active", false);
+            return d;
+        };
+        d.set("active", true);
+        let bots = client.module::<crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager>();
+        let searching = bots
+            .borrow()
+            .iter()
+            .filter_map(|(_, bot)| bot.thread.as_ref())
+            .filter(|thread| thread.worker_is_running())
+            .count();
+        d.set("searching_bots", searching as i64);
+        d.set("game_state", &GString::from(client.game_state().as_str()));
+        d.set("game_state_byte", i64::from(client.game_state_byte()));
+        d.set("is_replay", client.is_replay());
+        d.set("paused", client.is_paused());
+        d.set("tick", i64::from(client.current_tick()));
+        d.set("fractional_tick", client.fractional_tick());
+        d.set("replay_end_tick", i64::from(client.replay_end_tick()));
+        d.set("replay_event_count", client.replay_event_count() as i64);
+        d.set("turn_count", i64::from(client.turn_count()));
+        d.set(
+            "turn_limit",
+            client.turn_limit().map(i64::from).unwrap_or(-1),
+        );
+        d.set(
+            "end_of_turn_tick",
+            client.end_of_turn_tick().map(i64::from).unwrap_or(-1),
+        );
+        d.set("room_name", &GString::from(client.room_name().as_str()));
+        d.set("locked", client.is_locked());
+        d.set("axis_mode", i64::from(client.axis_mode().as_u8()));
+        d.set("function_mode", i64::from(client.function_mode().as_u8()));
+        d.set("turn_mode", i64::from(client.turn_mode().as_u8()));
+        d.set("time_mode", i64::from(client.time_mode().as_u8()));
+        d.set(
+            "connection_id",
+            client.local_connection_id.map(i64::from).unwrap_or(-1),
+        );
+        d.set("winner_byte", i64::from(client.winner_byte()));
+        d.set("mirror_x", client.mirror_x());
+        d.set("frames_sent", client.frames_sent as i64);
+        d.set("frames_received", client.frames_received as i64);
+        d.set("server_port", i64::from(self.backend.borrow().local_server_port().unwrap_or_default()));
+        d.set("can_fire", client.active_local_human_turn().is_some());
+        d.set("state_sync_count", client.state_sync_progress() as i64);
+        d.set(
+            "show_names",
+            self.play_screen_control
+                .as_ref()
+                .map(|p| p.borrow().show_names())
+                .unwrap_or(true),
+        );
+        d.set(
+            "last_fired_expression",
+            &GString::from(client.last_fired_expression.as_str()),
+        );
+        d.set(
+            "last_corrected_function",
+            &GString::from(client.last_corrected_function.as_str()),
+        );
+        d.set("obstacle_count", client.current_obstacles.len() as i64);
+        let mut obs_arr = VarArray::new();
+        for &(ox, oy, orad) in &client.current_obstacles {
+            let mut od = VarDictionary::new();
+            od.set("x", ox);
+            od.set("y", oy);
+            od.set("r", orad);
+            obs_arr.push(&od);
+        }
+        d.set("obstacles", &obs_arr);
+
+        let mut ev_counts = VarDictionary::new();
+        for (k, &v) in &client.event_counts {
+            ev_counts.set(k.as_str(), i64::from(v));
+        }
+        d.set("event_counts", &ev_counts);
+
+        let mut eff_counts = VarDictionary::new();
+        for (k, &v) in &client.effect_spawn_counts {
+            eff_counts.set(k.as_str(), i64::from(v));
+        }
+        d.set("effect_counts", &eff_counts);
+        if let Some((ex, ey)) = client.last_effect_pos {
+            d.set("last_effect_x", ex);
+            d.set("last_effect_y", ey);
+        }
+        if let Some((owner_id, sx, sy, ex)) = client.last_function_points {
+            let mut fp_d = VarDictionary::new();
+            fp_d.set("owner_id", i64::from(owner_id));
+            fp_d.set("start_x", sx);
+            fp_d.set("start_y", sy);
+            fp_d.set("end_x", ex);
+            d.set("last_function_points", &fp_d);
+        }
+        d.set(
+            "history_count",
+            client.module::<FunctionHistoryRecorder>().borrow().entries().len() as i64,
+        );
+        d.set(
+            "active_function_count",
+            client.active_function_count() as i64,
+        );
+
+        let mut local_ids = PackedInt64Array::new();
+        for &pid in client.local_player_ids().iter() {
+            local_ids.push(i64::from(pid));
+        }
+        d.set("local_player_ids", &local_ids);
+
+        let mut turn_ids = PackedInt64Array::new();
+        for sid in client.current_turn_soldiers() {
+            turn_ids.push(i64::from(sid));
+        }
+        d.set("turn_soldiers", &turn_ids);
+
+        let mut checkpoints = PackedInt64Array::new();
+        for cp in client.replay_checkpoints() {
+            checkpoints.push(i64::from(cp));
+        }
+        d.set("replay_checkpoints", &checkpoints);
+
+        let mut ents = VarArray::new();
+        for e in client.entities_snapshot() {
+            let mut ed = VarDictionary::new();
+            ed.set("id", i64::from(e.entity_id));
+            ed.set(
+                "owner_id",
+                e.owner_player_id.map(i64::from).unwrap_or(-1),
+            );
+            ed.set("is_target", e.is_target);
+            ed.set("team", i64::from(e.team));
+            ed.set("x", e.pos_x);
+            ed.set("y", e.pos_y);
+            ed.set("radius", e.radius);
+            ed.set("alive", e.alive);
+            ed.set("name", &GString::from(e.name.as_str()));
+            ed.set("skin", &GString::from(e.skin.as_str()));
+            ed.set("face", &GString::from(e.face.as_str()));
+            ed.set("hat", &GString::from(e.hat.as_str()));
+            ents.push(&ed);
+        }
+        d.set("entities", &ents);
+
+        let mut players = VarArray::new();
+        for p in client.players_snapshot() {
+            let mut pd = VarDictionary::new();
+            pd.set("player_id", i64::from(p.player_id));
+            pd.set("connection_id", i64::from(p.connection_id));
+            pd.set("is_bot", p.is_bot);
+            pd.set("bot_tier", i64::from(p.bot_tier));
+            pd.set("team", p.team.map_or(-1, |t| i64::from(t.as_byte())));
+            pd.set("has_name", p.name.is_some());
+            pd.set("soldiers", i64::from(p.soldiers));
+            pd.set("name", &GString::from(p.name.as_deref().unwrap_or_default()));
+            pd.set("skin", &GString::from(p.skin.as_deref().unwrap_or_default()));
+            pd.set("face", &GString::from(p.face.as_deref().unwrap_or_default()));
+            pd.set("hat", &GString::from(p.hat.as_deref().unwrap_or_default()));
+            pd.set("rank", p.rank.map(i64::from).unwrap_or(-1));
+            players.push(&pd);
+        }
+        d.set("players", &players);
+        d
+    }
+
+    #[func]
+    fn live_start_campaign(&mut self, level_index: i64) -> bool {
+        let clamped = level_index.clamp(0, (CAMPAIGN_LEVEL_COUNT as i64) - 1);
+        let key = format!("level_{clamped}");
+        self.start_live_campaign_level(&key)
+    }
+
+    #[func]
+    fn live_create_host(&mut self) -> i64 {
+        if self.start_live_host_session() {
+            i64::from(self.backend.borrow().local_server_port().unwrap_or_default())
+        } else {
+            -1
+        }
+    }
+
+    #[func]
+    fn live_connect_remote(&mut self, addr: GString, request_player: bool) -> bool {
+        let raw = addr.to_string();
+        let Ok(parsed) = raw.trim().parse::<std::net::SocketAddr>() else {
+            return false;
+        };
+        self.start_live_remote_session(parsed, request_player)
+    }
+
+    #[func]
+    fn live_start_replay_path(&mut self, path: GString) -> bool {
+        self.start_live_replay_path(&path.to_string())
+    }
+
+    #[func]
+    fn live_start_replay_text(&mut self, text: GString) -> bool {
+        let events = parse_event_lines(&text.to_string());
+        !events.is_empty() && self.start_live_replay_events(events, None)
+    }
+
+    #[func]
+    fn live_replay_toggle_pause(&mut self) -> bool {
+        let paused = self
+            .live_client
+            .as_mut()
+            .map(|c| c.replay_toggle_pause())
+            .unwrap_or(false);
+        if let Some(audio) = &self.audio_control {
+            audio.borrow_mut().set_hidden_muted(paused);
+        }
+        self.sync_live_client_to_scene();
+        paused
+    }
+
+    #[func]
+    fn live_replay_set_paused(&mut self, paused: bool) -> bool {
+        let now_paused = self
+            .live_client
+            .as_mut()
+            .map(|c| c.replay_set_paused(paused))
+            .unwrap_or(false);
+        if let Some(audio) = &self.audio_control {
+            audio.borrow_mut().set_hidden_muted(now_paused);
+        }
+        self.sync_live_client_to_scene();
+        now_paused
+    }
+
+    #[func]
+    fn live_replay_next_checkpoint(&mut self) -> i64 {
+        if let Some(client) = self.live_client.as_mut() {
+            client.replay_next_checkpoint();
+        }
+        self.sync_live_client_to_scene();
+        self.live_client
+            .as_ref()
+            .map(|c| i64::from(c.current_tick()))
+            .unwrap_or(-1)
+    }
+
+    #[func]
+    fn live_replay_prev_checkpoint(&mut self) -> i64 {
+        self.apply_runtime_ops(vec![
+            RootRuntimeOp::PlaneClearState,
+            RootRuntimeOp::PlayScreenClearState,
+            RootRuntimeOp::ReplayPrevCheckpoint,
+            RootRuntimeOp::PlaneQueueRedraw,
+        ]);
+        self.live_client
+            .as_ref()
+            .map(|c| i64::from(c.current_tick()))
+            .unwrap_or(-1)
+    }
+
+    #[func]
+    fn live_replay_seek(&mut self, target_tick: i64) -> i64 {
+        let target = target_tick.max(0) as u32;
+        let previous = self.live_client.as_ref().map(LiveGameClient::current_tick);
+        if previous.is_some_and(|t| target < t) {
+            self.clear_live_play_visuals();
+        }
+        if let Some(client) = self.live_client.as_mut() {
+            client.replay_seek_tick(target);
+        }
+        self.sync_replay_jump(previous);
+        self.live_client
+            .as_ref()
+            .map(|c| i64::from(c.current_tick()))
+            .unwrap_or(-1)
+    }
+
+    #[func]
+    fn live_replay_step_ticks(&mut self, ticks: i64) -> i64 {
+        let previous = self.live_client.as_ref().map(LiveGameClient::current_tick);
+        let count = ticks.clamp(0, 10_000) as u32;
+        let ran = self
+            .live_client
+            .as_mut()
+            .map(|c| c.replay_advance_ticks(count))
+            .unwrap_or(0);
+        self.sync_replay_jump(previous);
+        i64::from(ran)
+    }
+
+    #[func]
+    fn live_fire_expression(&mut self, expr: GString) -> bool {
+        let s = expr.to_string();
+        if let Some(input) = &mut self.play_func_input {
+            input.bind_mut().set_text_and_sync(expr, true);
+        }
+        let sent = self
+            .live_client
+            .as_mut()
+            .is_some_and(|c| c.send_function_fire(&s));
+        self.sync_live_client_to_scene();
+        sent
+    }
+
+    #[func]
+    fn live_fire_current(&mut self) -> bool {
+        let expr = self
+            .play_func_input
+            .as_ref()
+            .map(|i| i.get_text().to_string())
+            .unwrap_or_default();
+        self.live_client
+            .as_mut()
+            .is_some_and(|c| c.send_function_fire(&expr))
+    }
+
+    #[func]
+    fn live_send_start_game(&mut self) -> bool {
+        self.live_client
+            .as_mut()
+            .is_some_and(|c| c.send_start_game())
+    }
+
+    #[func]
+    fn live_send_add_bot(&mut self, strength: i64) -> bool {
+        self.live_client
+            .as_mut()
+            .is_some_and(|c| c.send_add_bot(strength.max(0) as u32))
+    }
+
+    #[func]
+    fn live_send_chat(&mut self, message: GString) -> bool {
+        self.live_client
+            .as_mut()
+            .is_some_and(|c| c.send_chat(&message.to_string()))
+    }
+
+    #[func]
+    fn live_disconnect(&mut self) {
+        self.stop_live_session();
+    }
+
+    #[func]
+    fn live_pump_once(&mut self) -> i64 {
+        i64::from(self.pump_live_backend_frame())
+    }
+
+    #[func]
+    fn live_plane_points(&self) -> PackedVector2Array {
+        let Some(plane) = &self.play_plane else {
+            return PackedVector2Array::new();
+        };
+        for child in plane.get_children().iter_shared() {
+            if let Ok(line) = child.try_cast::<godot::classes::Line2D>() {
+                if !line.is_queued_for_deletion() && line.get_point_count() > 0 {
+                    return line.get_points();
+                }
+            }
+        }
+        PackedVector2Array::new()
+    }
+
+    #[func]
+    fn live_set_axis_mode(&mut self, mode: i64) {
+        self.ensure_scene_graph();
+        self.mount_play_screen_control_if_present();
+        if let Some(plane) = &mut self.play_plane {
+            plane.bind_mut().set_axis_mode(mode);
+        }
+    }
+
+    #[func(rename = play_screen_show_names)]
+    fn inspect_play_screen_show_names(&self) -> bool {
+        self.play_screen_show_names()
+    }
+}
+
+impl GraphwarRootNode {
+    fn sound_slot_hex_label(slot: SoundSlot) -> String {
+        format!("0x{:02x}", slot.offset())
+    }
+
+    fn dict_i64(dict: &VarDictionary, key: &str, default: i64) -> i64 {
+        dict.get(key)
+            .and_then(|v| v.try_to::<i64>().ok())
+            .unwrap_or(default)
+    }
+
+    fn dict_bool(dict: &VarDictionary, key: &str, default: bool) -> bool {
+        dict.get(key)
+            .and_then(|v| v.try_to::<bool>().ok())
+            .unwrap_or(default)
+    }
+
+    fn dict_string(dict: &VarDictionary, key: &str) -> String {
+        dict.get(key)
+            .and_then(|v| v.try_to::<GString>().ok())
+            .map(|s| s.to_string())
+            .unwrap_or_default()
+    }
+
+    fn dict_color_rgb(dict: &VarDictionary, key: &str) -> Option<[u8; 3]> {
+        let c = dict.get(key)?.try_to::<Color>().ok()?;
+        Some([
+            (c.r * 255.0).round().clamp(0.0, 255.0) as u8,
+            (c.g * 255.0).round().clamp(0.0, 255.0) as u8,
+            (c.b * 255.0).round().clamp(0.0, 255.0) as u8,
+        ])
+    }
+
+    /// 两个分析接口可以在同一次场景同步内跨过多帧。原版回放按钮仍走播放器。
+    fn sync_replay_jump(&mut self, previous: Option<u32>) {
+        if let (Some(plane), Some(client), Some(old)) =
+            (&mut self.play_plane, self.live_client.as_ref(), previous)
+        {
+            if client.is_replay() && client.current_tick() < old {
+                // 分析接口回跳可能停在首个函数事件之前，清掉上一个客户端的标签。
+                if let Some(screen) = &self.play_screen_control {
+                    screen.borrow_mut().reset_for_match();
+                }
+            }
+            if client.is_replay() && client.current_tick().saturating_sub(old) > 1 {
+                plane.bind_mut().reconcile_replay_seek(old);
+            }
+        }
+        self.sync_live_client_to_scene();
+    }
+}

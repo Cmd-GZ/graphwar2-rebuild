@@ -221,8 +221,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3aed10		0x390	0x38d	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x3af0a0		0x390	0x38d	—	—	na:std-mono	std:	L1-location	18	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x3af430		0x2d0	0x2cd	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（upcast_refUpcast failed. This is a bug; please report it）⇒ gdext 侧产物
-0x3af700		0x150	0x14f	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（upcast_refUpcast failed. This is a bug; please report it）⇒ gdext 侧产物
-0x3af850		0x2b0	0x2af	—	—	na:gdext-glue	str-godot	L3-str	5	0	引用 Godot 引擎/gdext 字符串（upcast_refUpcast failed. This is a bug; please report it）⇒ gdext 侧产物
+0x3af700	graphwar_root_node.rs::GraphwarRootNode::show_pop_up	0x150	0x14f	src/graphwar_root_node.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x3af700..0x3af84f，Android 0x3a5d60 GraphwarRootNode::show_pop_up，计于 0x3af700，执行见 tools/screen_map_oracle.py
+0x3af850	graphwar_root_node.rs::GraphwarRootNode::show_screen	0x2b0	0x2af	src/graphwar_root_node.rs	entry	implemented	entry:no-loc	L6-entry	5	0	观测 FDE 0x3af850..0x3afaff，Android 0x3a5ea8 GraphwarRootNode::show_screen，计于 0x3af850，执行见 tools/screen_map_oracle.py
 0x3afb00	graphwar_root_node.rs::GraphwarRootNode::purchase_denied	0x1f0	0x1e6	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3afcf0	graphwar_root_node.rs::GraphwarRootNode::check_save_level	0x1a0	0x19d	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3afe90	graphwar_root_node.rs::GraphwarRootNode::purchase_confirmed	0x240	0x23c	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）

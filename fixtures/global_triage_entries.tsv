@@ -1,6 +1,8 @@
 # 已有直接执行证据的函数入口。规则见 global_triage_entry_plan.txt。Linux 地址按 ELF vaddr，end 为开区间上界。
 # hard 为此 FDE 内应有的 527 地址，— 表示没有。原版名与 Android 地址在 denom_outside.tsv 交叉核对。
 linux	end	android	module	owner	method	hard	probe
+0x3af700	0x3af84f	0x3a5d60	graphwar_root_node	GraphwarRootNode	show_pop_up	—	tools/screen_map_oracle.py
+0x3af850	0x3afaff	0x3a5ea8	graphwar_root_node	GraphwarRootNode	show_screen	—	tools/screen_map_oracle.py
 0x3b5290	0x3b538f	0x3ab19c	graphwar_root_node	GraphwarRootNode	print_help_and_exit_if_requested	—	tools/root_args_oracle.py
 0x3b5390	0x3b56b8	0x3ab2bc	graphwar_root_node	GraphwarRootNode	user_args	—	tools/root_args_oracle.py
 0x3c2530	0x3c2bb9	0x3b5374	graphwar_shot_calculator	GraphwarShotCalculator	calculate_function	—	tools/sampler_oracle.py

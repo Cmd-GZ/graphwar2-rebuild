@@ -23,6 +23,8 @@ video-codecs = ["dep:openh264", "dep:openh264-sys2", "dep:minimp4"]
 # 两份入口都导出 `gdext_rust_init`，所以手写的 `src/_scaffold/gdext.rs` 在
 # `_scaffold/mod.rs` 里被 `#[cfg(not(feature = "gdext-bindings"))]` 关掉。
 gdext-bindings = ["dep:godot", "dep:reqwest"]
+# 面向玩家的构建只注册原版的 Godot 接口。开发自测仍使用 gdext-bindings。
+player-build = ["gdext-bindings"]
 
 [dependencies]
 # ⚠️ **2026-11-29 起本 crate 不再是"零依赖"** —— 这是为**忠实还原原版**付出的代价：

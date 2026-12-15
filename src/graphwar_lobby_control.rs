@@ -190,7 +190,7 @@ pub mod godot_host {
         }
 
         fn show_global(list: &Self::List) -> bool {
-            list.bind().get_show_global()
+            list.bind().show_global()
         }
     }
 }

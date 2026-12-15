@@ -28,6 +28,12 @@ pub fn set_global_logger(logger: Rc<RefCell<GraphwarLogger>>) {
     GLOBAL_LOGGER.with(|slot| *slot.borrow_mut() = Some(logger));
 }
 
+/// Drop the engine thread's strong reference before the extension is unloaded.
+#[cfg(feature = "gdext-bindings")]
+pub(crate) fn clear_global_logger() {
+    let _ = GLOBAL_LOGGER.try_with(|slot| slot.borrow_mut().take());
+}
+
 /// Linux 0x3b6b20。外层读取和内层写入分别检查，借用冲突不排队重试。
 pub fn log_global(message: &str) {
     GLOBAL_LOGGER.with(|slot| {
@@ -95,6 +101,19 @@ impl GraphwarLogger {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "gdext-bindings")]
+    #[test]
+    fn extension_teardown_drops_the_last_logger_and_is_idempotent() {
+        let logger = Rc::new(RefCell::new(GraphwarLogger::new(0)));
+        let weak = Rc::downgrade(&logger);
+        set_global_logger(logger);
+        assert!(weak.upgrade().is_some());
+        clear_global_logger();
+        assert!(weak.upgrade().is_none());
+        clear_global_logger();
+        log_global("after shutdown");
+    }
 
     #[test]
     fn thread_slot_conflicts_and_replacement() {

@@ -749,12 +749,10 @@ use std::time::Instant;
 use godot::classes::{Button, ColorRect, Control, IButton};
 use crate::graphwar_nodes::GraphwarNodes;
 use crate::graphwar_long_press_animation::GraphwarLongPressAnimation;
-use godot::obj::WithUserSignals;
 use godot::prelude::*;
 
 use crate::graphwar_button::{self, ButtonState, Stamp};
 // T72 归一：`join_text` 的唯一实现在 `_scaffold/api.rs`（原版没有这个助手，两处曾各一份）。
-use crate::_scaffold::api::join_text;
 
 /// 一次派发之后，`dispatch_log` 最多留多少条（防止长按连发把内存吃光）。
 const DISPATCH_LOG_LIMIT: usize = 32;
@@ -912,6 +910,7 @@ impl IButton for GraphwarButton {
         };
 
         self.dispatch(&text);
+        #[cfg(not(feature = "player-build"))]
         self.emit_long_press_finished();
     }
 }
@@ -922,10 +921,12 @@ impl GraphwarButton {
     ///
     /// 原版**没有**这条信号（6 个方法里一个 `emit_signal` 都没有）—— 它存在的唯一理由是
     /// 让宿主（GDScript / 别的节点）能观察到"长按派发完了"，而不必去订阅那张闭包表。
+    #[cfg(not(feature = "player-build"))]
     #[signal]
     fn long_press_finished();
 
     /// **机制 1**：自造的、带参数（`String`）的信号。
+    #[cfg(not(feature = "player-build"))]
     #[signal]
     fn input_selected(text: GString);
 
@@ -943,6 +944,7 @@ impl GraphwarButton {
         self.sync_from_properties();
         let text = self.state.pressed().to_owned();
         self.dispatch(&text);
+        #[cfg(not(feature = "player-build"))]
         self.emit_input_selected(&text);
     }
 
@@ -972,151 +974,9 @@ impl GraphwarButton {
         self.apply_effects(&effects);
     }
 
-    /// **机制 3 的替代方案**：把 GDScript 的 `Callable` 注册进来，返回新的订阅者个数。
-    ///
-    /// 原版的表装的是 `Box<dyn FnMut(&str)>`；`Variant` 的类型表里**没有**这一项
-    /// （见 `docs/16-client.md` §35.4），所以 GDScript 只能给 `Callable`。
-    #[func]
-    fn subscribe(&mut self, cb: Callable) -> i64 {
-        if cb.is_valid() {
-            self.callables.push(cb);
-        }
-        self.state.subscribers = self.subscribers.len() + self.callables.len();
-        self.state.subscribers as i64
-    }
-
-    /// **机制 3 的原版形态**：在 Rust 侧往 `Vec<Box<dyn FnMut(&str)>>` 里 push 一个探针闭包。
-    ///
-    /// 闭包捕获的是 [`GraphwarButton::native_capture`]（`Rc<RefCell<Vec<String>>>`），
-    /// **不是** `self` —— 见文件头 §坑 3。
-    #[func]
-    fn subscribe_native_probe(&mut self) -> i64 {
-        let capture = self.native_capture.clone();
-        self.subscribers.push(Box::new(move |text: &str| {
-            capture.borrow_mut().push(text.to_owned());
-        }));
-        self.state.subscribers = self.subscribers.len() + self.callables.len();
-        self.state.subscribers as i64
-    }
-
-    /// 清空两张表（`Vec<Box<dyn FnMut>>` 与 `Vec<Callable>`）。
-    #[func]
-    fn unsubscribe_all(&mut self) {
-        self.subscribers.clear();
-        self.callables.clear();
-        self.state.subscribers = 0;
-    }
-
-    /// `pressed` 被调用过几次。
-    #[func]
-    fn pressed_call_count(&self) -> i64 {
-        self.pressed_calls
-    }
-
-    /// `button_down` 被调用过几次。
-    #[func]
-    fn button_down_call_count(&self) -> i64 {
-        self.button_down_calls
-    }
-
-    /// `button_up` 被调用过几次。
-    #[func]
-    fn button_up_call_count(&self) -> i64 {
-        self.button_up_calls
-    }
-
-    /// `_ready` 被调用过几次。
-    #[func]
-    fn ready_call_count(&self) -> i64 {
-        self.ready_calls
-    }
-
-    /// `_process` 被调用过几次。
-    #[func]
-    fn process_call_count(&self) -> i64 {
-        self.process_calls
-    }
-
-    /// `long_press_finished` 发了几次（**我们发**的次数，不是别人收到的次数）。
-    #[func]
-    fn long_press_emit_count(&self) -> i64 {
-        self.long_press_emits
-    }
-
-    /// `input_selected` 发了几次。
-    #[func]
-    fn input_selected_emit_count(&self) -> i64 {
-        self.input_selected_emits
-    }
-
-    /// `Vec<Box<dyn FnMut(&str)>>` 里有几个（原版 `[self+0x48]` 那个长度）。
-    #[func]
-    fn subscriber_count(&self) -> i64 {
-        self.subscribers.len() as i64
-    }
-
-    /// `Vec<Callable>` 里有几个。
-    #[func]
-    fn callable_count(&self) -> i64 {
-        self.callables.len() as i64
-    }
-
-    /// 探针闭包收到过的文本（`|` 分隔）—— **非空就证明 `Box<dyn FnMut(&str)>` 真的被调到了**。
-    #[func]
-    fn native_captured(&self) -> GString {
-        GString::from(join_text(&self.native_capture.borrow()).as_str())
-    }
-
-    /// GDScript 的 `Callable` 收到过的文本（`|` 分隔）。
-    #[func]
-    fn callable_captured(&self) -> GString {
-        GString::from(join_text(&self.callable_capture.borrow()).as_str())
-    }
-
-    /// 派发流水（`|` 分隔，最多 [`DISPATCH_LOG_LIMIT`] 条）。
-    #[func]
-    fn dispatch_log(&self) -> GString {
-        GString::from(join_text(&self.dispatch_log).as_str())
-    }
-
-    /// 状态机现在认为"按着"吗（`cmp dword [r+0x68],0x3b9aca00` 的否定）。
-    #[func]
-    fn press_stamp_is_pressed(&self) -> bool {
-        self.state.press.is_pressed()
-    }
-
-    /// 只观测 +0x00 的 ColorRect。句柄释放后不再访问它。
-    #[func]
-    fn animation_rect_linked(&self) -> bool {
-        self.animation_rect.as_ref().is_some_and(Gd::is_instance_valid)
-    }
-
     /// +0x18 是否真的有可供按下和释放使用的动画节点。
-    #[func]
     fn animation_linked(&self) -> bool {
         self.long_press_animation.as_ref().is_some_and(Gd::is_instance_valid)
-    }
-
-    /// **把"闭包捕获 `Gd<Self>` 会怎样"抓成返回值**（§坑 3）。
-    ///
-    /// 这里**故意**在 `#[func](&mut self)` 里对同一个实例再要一次 `bind_mut()`；
-    /// gdext 的 balanced safeguard 会 panic。`catch_unwind` 把它接住，于是
-    /// 验收脚本能拿到一条字符串证据，而不是让整个 headless 进程卡死。
-    ///
-    /// 返回 `"no panic: …"` 或 `"panic: …"`。
-    #[func]
-    fn reentrancy_probe(&mut self) -> GString {
-        let mut myself = self.to_gd();
-        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-            let _second = myself.bind_mut();
-        }));
-        match caught {
-            Ok(()) => GString::from("no panic: second bind_mut() succeeded"),
-            Err(payload) => {
-                let text = panic_text(&payload);
-                GString::from(format!("panic: {text}").as_str())
-            }
-        }
     }
 
     // -----------------------------------------------------------------------
@@ -1177,18 +1037,22 @@ impl GraphwarButton {
     }
 
     /// **机制 1**：用 gdext 的类型安全生成器发无参信号。
+    #[cfg(not(feature = "player-build"))]
     fn emit_long_press_finished(&mut self) {
         self.long_press_emits += 1;
         self.signals().long_press_finished().emit();
     }
 
     /// **机制 1**：发带参数的信号（`GString` 参数在 GDScript 侧就是 `String`）。
+    #[cfg(not(feature = "player-build"))]
     fn emit_input_selected(&mut self, text: &str) {
         self.input_selected_emits += 1;
-        let payload = GString::from(text);
-        self.signals().input_selected().emit(&payload);
+        self.signals().input_selected().emit(&GString::from(text));
     }
 }
+
+#[cfg(not(feature = "player-build"))]
+include!("_scaffold/graphwar_button_diagnostics.rs");
 
 // `join_text` **不在这里**（T72 归一，台账 C 档 `join_text`）：它是**我方自造**的文本助手
 // （原版没有这个函数），T63 搬类时被带进了本模块，与 `graphwar_setup_control.rs` 那份
@@ -1522,6 +1386,7 @@ pub const INNER_INIT_L111_CALLS: &[GlueCall] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::_scaffold::api::join_text;
 
     // ---- T80：gdext 宏产物落码的自校验（期望值全部来自反汇编）-----------------
 

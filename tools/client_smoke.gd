@@ -5,6 +5,17 @@ func _initialize() -> void:
 	run.call_deferred()
 
 
+func audio_ready() -> bool:
+	# Check the cache before loading anything here. A missing Rust load must fail.
+	for sound in ["explosion", "squash", "spark", "pop", "unpop"]:
+		var path := "res://assets/sounds/%s.mp3" % sound
+		if not ResourceLoader.has_cached(path) or not load(path) is AudioStream:
+			return false
+	# The continuous track is read as PCM from the WAV file, outside ResourceLoader.
+	var wav := AudioStreamWAV.load_from_buffer(FileAccess.get_file_as_bytes("res://assets/sounds/humm.wav"))
+	return wav != null and wav.get_length() > 0.0
+
+
 func run() -> void:
 	var ok := false
 	if ClassDB.class_exists("GraphwarRootNode"):
@@ -16,8 +27,8 @@ func run() -> void:
 			await process_frame
 			var plane := main.find_child("GraphwarPlane", true, false) as Control
 			ok = main.is_class("GraphwarRootNode") \
-				and main.has_method("audio_loaded_count") \
-				and int(main.call("audio_loaded_count")) == 6 \
+				and not main.has_method("audio_loaded_count") \
+				and main.has_method("log") and audio_ready() \
 				and main.find_child("MainMenu", true, false) != null \
 				and plane != null and plane.clip_contents and plane.get_child_count() >= 3 \
 				and plane.get_child(0).is_class("AxisDrawer") \

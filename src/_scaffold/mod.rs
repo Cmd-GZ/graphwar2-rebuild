@@ -103,32 +103,32 @@ pub(crate) mod bot_workers;
 // 与 LAN 房间 TTL `graphwar_lan_broadcaster_v6::ENTRY_TTL_SECS = 10`（arm64 `0x3de6e4 cmp x0,#0xa`）。
 // `client/src/net/*.gd` 以前自己编了 3 s / 12 s，现在一律经这里问 Rust 要。
 // 只在 `gdext-bindings` 下编译。
-#[cfg(feature = "gdext-bindings")]
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 pub mod net_constants_class;
 // 表达式求值器的出口（T58 / `docs/06-verification.md` (6-90) C 档第 4 段）：`client/src/core/expr.gd`（229 行）
 // 原本是**完整的第二实现**（词法 + 隐式乘法 + 优先级 + shunting-yard + 栈式求值 + 8 个数学
 // 函数）。真值在 `math_function`（解析 `0x4ed670` / 求值 `0x4eb9d0`，逐位）⇒ `.gd` 改薄壳。
 // 只在 `gdext-bindings` 下编译。
-#[cfg(feature = "gdext-bindings")]
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 pub mod math_expr_class;
 // 帧层规则的出口（T58 / §90 C 档第 8 段）：`client/src/net/frame.gd` 的 `u16` 大端前缀、
 // 写侧 `0xffff`、**读侧 `0x1000`**（`.gd` 改前缺这条）、`Ok(None)` vs `Err` 三档语义。
 // 真值在 `graphwar_stream_buffer`（`read_event 0x45c51c` / `write_event 0x45c818`，逐位）。
 // 只在 `gdext-bindings` 下编译。
-#[cfg(feature = "gdext-bindings")]
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 pub mod stream_buffer_class;
 // 函数输入 / 键盘的**规则出口**（T42 ③）：把 `client/src/play/function_input.gd` 的编辑规则
 // （8 个 `match` 分支）与 `keyboard_input.gd` 的"按键 → 字符"规则收进 Rust ——
 // 落点是 `graphwar_function_input::Buffer`（`0x4f3210`/`0x4f3910`/`0x4f44c0`）与
 // `classify_key`（`gui_input` 折叠跳转表 `0x1c3d5c`，198 项里 28 项）。`.gd` 只留视图。
 // 只在 `gdext-bindings` 下编译。
-#[cfg(feature = "gdext-bindings")]
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 pub mod function_input_rules_class;
 // Batch 3B 已退役：`audio_control_class` 已由实时 `GodotAudioControl` + `GraphwarRootNode` 接管。
 // Wave 4 Slice 3A 已退役：`color_manager_class` 已由实时 `GraphwarGameServer` + `LiveGameClient` 接管。
 // T67 留下的战役数据诊断出口。预览表由 GraphwarLevelManager::new
 // （Linux 0x4ad380）构造，开局分派另见 0x499740。
-#[cfg(feature = "gdext-bindings")]
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 pub mod campaign_control_class;
 // Batch 3C 已退役：`lan_v6_class` 已由实时 `GraphwarBackend` + `GraphwarLanVBox` + `GraphwarLobbyControl` 接管。
 // 连接状态机的出口（T67 / `docs/06-verification.md` (6-90) C 档第 5 段）：`client/src/net/link.gd` 改前自己
@@ -136,14 +136,14 @@ pub mod campaign_control_class;
 // `graphwar_client_connection_handler`（`ConnectionState` 4 个写入点、`tick` 闩锁
 // `0x48b488`、超时 `0x48dccc mov w1,#0x1e`）。`.gd` 只留 `StreamPeerTCP` 与信号。
 // 只在 `gdext-bindings` 下编译。
-#[cfg(feature = "gdext-bindings")]
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 pub mod client_link_class;
 // 屏表 / 切屏决策 / 命令键的出口（T67 / `docs/06-verification.md` (6-90) C 档第 3 段）：`client/src/app/app.gd`
 // 改前的 `BASE_SCREENS`、`show_screen()` 可见性循环、命令键识别都是第二份实现；真值在
 // `graphwar_root_node`（`SCREEN_TABLE` 15 项带 `.rodata` 地址、`apply_show_screen`=`0x3af850`、
 // `enum Command` 12 条=`0x3b0830`）。`.gd` 只留"把 plan 落到节点上"与动作分派。
 // 只在 `gdext-bindings` 下编译。
-#[cfg(feature = "gdext-bindings")]
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 pub mod root_node_class;
 #[cfg(feature = "gdext-bindings")]
 // 播放屏的**流程权威**（`dispatch/54`，`docs/16-client.md` §52）：把原来写在
@@ -151,7 +151,7 @@ pub mod root_node_class;
 // `GwLevelRules` = 胜负判定（`0x473520`/`0x4759f0`/`0x478133`–`0x478236`）；
 // `GwTurnDriver` = 射手轮转（`0x463da0`）+ 同时回合收集（`RoundCollection`）。只在
 // `gdext-bindings` 下编译。
-#[cfg(feature = "gdext-bindings")]
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 pub mod play_flow_class;
 // Wave 4 Slice 3A 已退役：`flow_clock_class` 已由实时 `GraphwarGameClient` + `GraphwarTickHandler` 接管。
 pub(crate) mod plane_events;
@@ -165,7 +165,7 @@ pub mod root_wiring;
 pub mod replay_driver;
 // 旧 `GwReplayDriver` 的 GDExtension 测试入口。只在
 // `gdext-bindings` 下编译。
-#[cfg(feature = "gdext-bindings")]
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 pub mod replay_driver_class;
 pub mod recording;
 pub mod replay;

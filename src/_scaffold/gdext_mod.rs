@@ -20,12 +20,14 @@
 //! 结果整形复用同一组 `*_pairs()`。本文件只做 **Godot 类型 ↔ Rust 类型** 的搬运，
 //! 与手写 FFI 层搬的是同一批数。
 
+#[cfg(not(feature = "player-build"))]
 use godot::classes::{IRefCounted, RefCounted};
 use godot::prelude::*;
 
 
 // T72 归一：本文件原来有一份与 `api.rs` 逐字符相同的 `triples`（台账 C 档）。
 // 入参形状检查只该有一处 ⇒ 直接用 `api::triples`。
+#[cfg(not(feature = "player-build"))]
 use super::api::{self, hit_result_pairs, obstacle_pairs, result_pairs, triples, ApiValue};
 
 // ---------------------------------------------------------------------------
@@ -41,11 +43,13 @@ use super::api::{self, hit_result_pairs, obstacle_pairs, result_pairs, triples, 
 /// `PACKED_VECTOR2_ARRAY` 时也是 f32，所以两边**同样**掉一遍精度，没有差别。
 /// `hit_test` 的入参 `obstacles` / `soldiers` 故意用 `PackedFloat64Array`
 /// 就是为了不在这条路上丢精度（`docs/120`）。
+#[cfg(not(feature = "player-build"))]
 fn v2(x: f64, y: f64) -> Vector2 {
     Vector2::new(x as f32, y as f32)
 }
 
 /// [`ApiValue`] 落进 `Dictionary`。键的**顺序**由调用方的 `*_pairs()` 决定，这里不改。
+#[cfg(not(feature = "player-build"))]
 fn set_value(dict: &mut VarDictionary, key: &str, value: &ApiValue) {
     match value {
         ApiValue::Bool(b) => dict.set(key, *b),
@@ -72,6 +76,7 @@ fn set_value(dict: &mut VarDictionary, key: &str, value: &ApiValue) {
 }
 
 /// 把 `*_pairs()` 的产物整形成 GDScript 看到的 `Dictionary`。
+#[cfg(not(feature = "player-build"))]
 fn dict_of(pairs: &[(&'static str, ApiValue)]) -> VarDictionary {
     let mut dict = VarDictionary::new();
     for (key, value) in pairs {
@@ -104,12 +109,14 @@ fn dict_of(pairs: &[(&'static str, ApiValue)]) -> VarDictionary {
 /// `ping` 的返回值与手写层**不同**：手写层 `ping` 是空方法（`has_return_value = 0`），
 /// 这里返回 `"pong:gdext"`。理由是可验证性——headless 里打印一次就能分辨
 /// "加载的是 gdext 版还是手写版"，而客户端没有任何地方读 `ping` 的返回值。
+#[cfg(not(feature = "player-build"))]
 #[derive(GodotClass)]
 #[class(base = RefCounted)]
 pub struct GW2Rebuild {
     base: Base<RefCounted>,
 }
 
+#[cfg(not(feature = "player-build"))]
 #[godot_api]
 impl IRefCounted for GW2Rebuild {
     fn init(base: Base<RefCounted>) -> Self {
@@ -117,6 +124,7 @@ impl IRefCounted for GW2Rebuild {
     }
 }
 
+#[cfg(not(feature = "player-build"))]
 #[godot_api]
 impl GW2Rebuild {
     /// 存活探针。返回 `"pong:gdext"`（见类型文档里"为什么与手写层不同"）。
@@ -190,6 +198,7 @@ const BINDING_TAG: &str = "gdext";
 ///
 /// 手写层是在 `unsafe extern "C"` 回调里直接建这个结构；gdext 版没有那块内存，
 /// 所以按 `HitOutcome` 的**公开字段**照抄一份（字段全 `pub`，`api.rs` 不需要改动）。
+#[cfg(not(feature = "player-build"))]
 fn bad_hit(code: &'static str) -> api::HitOutcome {
     api::HitOutcome {
         ok: false,
@@ -225,6 +234,7 @@ unsafe impl ExtensionLibrary for Gw2RebuildExtension {
     fn on_stage_deinit(stage: InitStage) {
         if matches!(stage, InitStage::MainLoop | InitStage::Scene) {
             super::bot_workers::WORKERS.shutdown();
+            crate::graphwar_logger::clear_global_logger();
         }
     }
 }
@@ -233,7 +243,7 @@ unsafe impl ExtensionLibrary for Gw2RebuildExtension {
 // 4. 单测（**不碰引擎**：只测纯逻辑与契约键名）
 // ---------------------------------------------------------------------------
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "player-build")))]
 mod tests {
     use super::*;
     use crate::_scaffold::axis_drawer_class::{clamp_mode, line_primitive_count};

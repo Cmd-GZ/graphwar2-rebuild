@@ -1483,7 +1483,7 @@ pub struct GraphwarLanVBox {
     receiver: Receiver<SocketAddr>,
     base: Base<VBoxContainer>,
     rows: HashMap<SocketAddr, Gd<Node>>,
-    #[var(get = get_show_global, set = set_show_global)]
+    #[cfg_attr(not(feature = "player-build"), var(get = get_show_global, set = set_show_global))]
     show_global: bool,
 }
 
@@ -1637,7 +1637,6 @@ impl GraphwarLanVBox {
 #[cfg(feature = "gdext-bindings")]
 #[godot_api]
 impl GraphwarLanVBox {
-    #[func]
     pub fn set_room_source(&mut self, global: bool) -> bool {
         if self.show_global == global {
             return false;
@@ -1647,46 +1646,26 @@ impl GraphwarLanVBox {
         true
     }
 
-    #[func]
-    pub fn get_show_global(&self) -> bool {
+    pub fn show_global(&self) -> bool {
         self.show_global
     }
 
+    #[cfg(not(feature = "player-build"))]
+    #[func]
+    fn get_show_global(&self) -> bool {
+        self.show_global()
+    }
+
+
+    #[cfg(not(feature = "player-build"))]
     #[func]
     fn set_show_global(&mut self, global: bool) {
         self.set_room_source(global);
     }
-
-    #[func]
-    fn source_name(&self) -> GString {
-        GString::from(if self.show_global { "Broker" } else { "Lan" })
-    }
-
-    #[func]
-    fn row_count(&self) -> i64 {
-        self.rows.len() as i64
-    }
-
-    /// 离线检查只允许在尚未挂到树上的列表和根节点间注入数据。
-    #[func]
-    fn probe_rooms(&mut self, root: Gd<GraphwarRootNode>, rows: GString) -> i64 {
-        if self.base().is_inside_tree() || root.is_inside_tree() {
-            return -1;
-        }
-        crate::_scaffold::lan_vbox_probe::project(self, &root.bind(), &rows.to_string())
-            .then_some(self.row_count())
-            .unwrap_or(-1)
-    }
-
-    #[func]
-    fn drain_join_requests(&self) -> PackedStringArray {
-        let mut out = PackedStringArray::new();
-        for address in self.receiver.try_iter() {
-            out.push(&GString::from(address.to_string().as_str()));
-        }
-        out
-    }
 }
+
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
+include!("_scaffold/graphwar_lan_vbox_diagnostics.rs");
 
 #[cfg(all(test, feature = "gdext-bindings", target_pointer_width = "64"))]
 mod layout {
