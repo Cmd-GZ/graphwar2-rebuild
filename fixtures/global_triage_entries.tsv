@@ -52,6 +52,8 @@ linux	end	android	module	owner	method	hard	probe
 0x4ee0e0	0x4ee393	0x447390	math_function	FunctionRandomizer	adjust_tokens	—	tools/ai_gen_parity.py
 0x4ee3a0	0x4ee712	0x4475fc	math_function	FunctionRandomizer	mutate_function	—	tools/ai_gen_parity.py
 0x4ef020	0x4ef390	0x448160	math_function	FunctionRandomizer	create_random_region	—	tools/ai_gen_parity.py
+0x4f7bb0	0x4f804d	0x44fa48	graphwar_player_screen_control	GraphwarPlayerScreenControl	insert_button_in_vbox	—	tools/player_grid_oracle.py
+0x4f8330	0x4f8768	0x450020	graphwar_player_screen_control	GraphwarPlayerScreenControl	update_buttons_background_in_vbox	—	tools/player_grid_oracle.py
 0x5147b0	0x5147f0	0x406b4c	graphwar_backend	GraphwarBackend	setup_level	—	tools/server_lifetime_oracle.py
 0x514860	0x514899	0x406c0c	graphwar_backend	GraphwarBackend	stop_server	—	tools/server_lifetime_oracle.py
 0x5148a0	0x514a01	0x406c64	graphwar_backend	GraphwarBackend	start_server	—	tools/server_lifetime_oracle.py

@@ -3067,7 +3067,8 @@ use crate::graphwar_play_screen_control::{
     PlayPauseIcon, TeamOverview, VictoryTextureKind,
 };
 use crate::graphwar_player_config::GraphwarPlayerConfig;
-use crate::graphwar_player_screen_control::{LivePlayerScreenControl, SKINS_VBOX};
+use crate::_scaffold::player_screen_host::GodotPlayerScreenHost;
+use crate::graphwar_player_screen_control::{GraphwarPlayerScreenControl, SKINS_VBOX};
 use crate::_scaffold::replay_screen::godot_host::LiveReplayScreenControl;
 use crate::graphwar_replay_control::LoadedGame;
 use crate::graphwar_replay_player::GraphwarReplayPlayer;
@@ -4124,7 +4125,7 @@ pub struct GraphwarRootNode {
     player_config: Rc<RefCell<GraphwarPlayerConfig>>,
 
     /// 玩家选项屏控制器（原版 `GraphwarPlayerScreenControl`，在 `ready` 中挂载）。
-    player_screen_control: Option<Rc<RefCell<LivePlayerScreenControl>>>,
+    player_screen_control: Option<Rc<RefCell<GraphwarPlayerScreenControl>>>,
 
     /// 〔观测〕0x3a2977 构造，0x3b0eb9 取根节点 +0x1670，0x3b0ec6 查表。
     level_manager: GraphwarLevelManager,
@@ -5675,7 +5676,7 @@ impl GraphwarRootNode {
         ticks_stepped
     }
 
-    /// 真场景模式下挂载 `LivePlayerScreenControl`、填充商品网格、同步静音并连接 `IAP_holder` 信号。
+    /// 真场景模式下挂载 `GraphwarPlayerScreenControl`、填充商品网格、同步静音并连接 `IAP_holder` 信号。
     fn mount_player_screen_if_present(&mut self) {
         if self.player_screen_control.is_some() {
             return;
@@ -5686,10 +5687,13 @@ impl GraphwarRootNode {
         {
             return;
         }
-        let psc = LivePlayerScreenControl::new(self_node.clone(), self.player_config.clone());
+        let psc = GraphwarPlayerScreenControl::bind(self_node.clone(), self.player_config.clone());
         {
-            let loader = self.texture_loader.borrow();
-            psc.borrow().load_items(&loader);
+            let mut ctrl = psc.borrow_mut();
+            let mut host = GodotPlayerScreenHost::new(&ctrl, Some(self.texture_loader.clone()));
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            ctrl.unlock(&mut host);
+            ctrl.load_items(&mut host);
         }
         self.player_screen_control = Some(psc);
 
@@ -5983,7 +5987,7 @@ impl INode for GraphwarRootNode {
     }
 
     /// `_ready`：扫描 `ScreensControl`、先挂载 `ButtonManager`、再挂载 `GraphwarCampaignControl`、
-    /// `GodotPlayScreenHost`、`GodotAudioControl`、`LivePlayerScreenControl`、`LiveLobbyControl`、
+    /// `GodotPlayScreenHost`、`GodotAudioControl`、`GraphwarPlayerScreenControl`、`LiveLobbyControl`、
     /// `LiveReplayScreenControl` 与 `LiveSetupControl`，最后设置 `VersionLabel`。
     fn ready(&mut self) {
         {
@@ -6742,7 +6746,9 @@ impl GraphwarRootNode {
     fn purchase_confirmed(&mut self) -> bool {
         self.ensure_scene_graph();
         if let Some(psc) = &self.player_screen_control {
-            psc.borrow().unlock();
+            let mut ctrl = psc.borrow_mut();
+            let mut host = GodotPlayerScreenHost::new(&ctrl, None);
+            ctrl.unlock(&mut host);
         }
         self.player_config.borrow_mut().unlock();
         let Some(mut holder) = self.ad_holder.clone() else {
@@ -6757,7 +6763,9 @@ impl GraphwarRootNode {
     fn purchase_denied(&mut self) -> bool {
         self.ensure_scene_graph();
         if let Some(psc) = &self.player_screen_control {
-            psc.borrow().lock();
+            let mut ctrl = psc.borrow_mut();
+            let mut host = GodotPlayerScreenHost::new(&ctrl, None);
+            ctrl.lock(&mut host);
         }
         self.player_config.borrow_mut().lock();
         let Some(mut holder) = self.ad_holder.clone() else {
@@ -6772,7 +6780,9 @@ impl GraphwarRootNode {
     fn purchase_pending(&mut self) {
         self.ensure_scene_graph();
         if let Some(psc) = &self.player_screen_control {
-            psc.borrow().pending();
+            let mut ctrl = psc.borrow_mut();
+            let mut host = GodotPlayerScreenHost::new(&ctrl, None);
+            ctrl.pending(&mut host);
         }
         self.player_config.borrow_mut().lock();
     }
@@ -6848,8 +6858,9 @@ impl GraphwarRootNode {
             edit.set_text(&GString::from(name.as_str()));
         }
         if let Some(psc) = &self.player_screen_control {
-            let loader = self.texture_loader.borrow();
-            psc.borrow().update_buttons_background(&saved_skin, &loader);
+            let mut ctrl = psc.borrow_mut();
+            let mut host = GodotPlayerScreenHost::new(&ctrl, Some(self.texture_loader.clone()));
+            ctrl.update_buttons_background(&mut host, &saved_skin);
         }
         self.apply_mute_state(muted);
     }

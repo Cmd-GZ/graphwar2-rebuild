@@ -1490,7 +1490,7 @@ cargo test --offline --test graphwar_lobby_control --test lobby_replay_control_t
 | `0x3ab19c`、`0x3ab2bc` | `GraphwarRootNode` 的 `print_help_and_exit_if_requested`、`user_args` | 启动参数与退出路径，后续见 §60 |
 | `0x3deec8`、`0x3df07c` | `GraphwarPlayScreenControl` 的 `append_debug_text`、`append_function_entry` | 面板写入与辅助函数，后续见 §58 |
 | `0x43b400` | `AxisDrawer` 的 `IControl::draw` | `AxisDrawerCore` 与 `_scaffold/gdext_mod.rs` 里的节点回调，后续见 §57 |
-| `0x450020` | `GraphwarPlayerScreenControl::update_buttons_background_in_vbox` | 自由函数与 `LivePlayerScreenControl` 的节点操作 |
+| `0x450020` | `GraphwarPlayerScreenControl::update_buttons_background_in_vbox` | 自由函数与 `LivePlayerScreenControl` 的节点操作，后续见 §61 |
 | `0x4afef0` | `GraphwarComputerPlayerManager::computer_function_thread` | 线程入口与计算循环 |
 | `0x4ca8b4` | `GraphwarCrashReporter::resolve_default_address` | 地址解析与调用者，后续见 §60 |
 
@@ -1655,4 +1655,34 @@ export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference
 cargo test --offline --test root_args_truth --test crash_report_truth
 # 部署 gdext-bindings 客户端后，需 Xvfb、ImageMagick 和 xdotool
 .reference/venv/bin/python tools/broker_cli_probe.py
+```
+
+## 61. 玩家页商品网格
+
+### 61.1. 从商品表到按钮回调
+
+〔观测〕[原版执行器](../tools/player_grid_oracle.py)从 Linux ELF 的 `load_items`（`0x4f57d0`）进入，保留三张表的哈希与查找、节点递归与类型判断、插入行、订阅记录、`WeakCaller` 和档案 setter 的机器码。替身提供 Godot 对象、场景、贴图、文件保存边界和终止 panic 的出口。[样本](../fixtures/player_grid_truth.jsonl)中，三类贴图表各有一个合成加载器槽，档案保存态是黄色，预览态是红色。
+
+| 分组 | Linux 名字表 | 数量 | 场景加载调用点 | 插入调用点 | 订阅记录的入口 | 传给 `0x3d10e0` 的函数 |
+|---|---|---:|---|---|---|---|
+| 皮肤 | `0x9606b0` | 15 | 裸按钮分配 `0x4f596b` | `0x4f5d1b` | `0x4f7770` | `0x4f7940` |
+| 脸 | `0x960538` | 15 | `0x4f5ff5` | `0x4f6359` | `0x4f57a0` | `0x4f7870` |
+| 帽子 | `0x960930` | 27 | `0x4f66bb` | `0x4f6a20` | `0x4f8c10` | `0x4f77a0` |
+
+〔观测〕57 个按钮各持有一个订阅。读取 `Vec` 中的闭包指针和虚表，再调用实际注册的函数。把档案 `+0xac` 固定为 0 时，三次点击只写预览。单独将这位设为 1 后，每次调用只更新对应的保存字段，另外两个字段保留旧值，进入 `save` 的次数均为 1。此处没有执行购买过程。最后把控制器强计数设为 0，旧订阅不再修改档案。保存函数内的文件操作另由 `tools/player_config_oracle.py` 核对。
+
+〔观测〕`0x4f7bb0..0x4f804d` 对应 Android `0x44fa48`。首行已有两个控件、次行为空时，再放七个按钮，先补首行再填次行。第 5 个按钮先挂进新行，随后才把行挂到父容器。`0x4f8330..0x4f8768` 对应 Android `0x450020`。从每个条目的子节点开始递归匹配 `SkinBackgroundButton`，跳过类型不符的同名节点但继续进入它的子树。条目自身和同一条目中第二个有效匹配都不写。刷新缺一张皮肤底图会早退，加载商品遇到缺失贴图则走 `unwrap`。逐项删除必需资源与控件的失败顺序见 [玩家页商品加载与刷新](16-client.md#99-玩家页商品加载与刷新)。
+
+### 61.2. Mac 交叉核对与计数
+
+〔逐位〕[静态检查](../tools/macos_grid_check.py)只取 `load_items` 中指令引用的表。macOS 2.0.60 的 x86_64 表地址分别为 `0x765ef0`、`0x765d60`、`0x766170`，arm64 为 `0x70e740`、`0x70e5c8`、`0x70e9c0`。四版共八个架构切片中，三个分组的 57 个 UTF-8 键、长度及次序逐一等于 Linux 执行记录。〔观测〕各切片的具名 `load_items` 依次有三处直接调用插入助手和一处刷新，刷新又有两处直接调用底图助手。此处未执行 Mac 界面。
+
+〔观测〕相对 `39a2db1`，两条 Linux FDE 从 `na:gdext-glue` 转入 `entry:no-loc`，全局表 488 个实现入口由 426 条 F1、60 个无项目行号入口和 2 个拆段入口构成。420 条候选未变。Android 的 132 组中，117 组固有方法、9 组 trait 方法、3 组类型锚点，另有自由函数、分层锚点和待核查项各 1 组。`load_skins` 等三个分组方法的边界依 Android 闭包名和 Linux 内联块推断，未计作三个新增独立入口。
+
+```bash
+export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
+.reference/venv/bin/python tools/player_grid_oracle.py --check
+.reference/venv/bin/python tools/macos_grid_check.py --history
+.reference/venv/bin/python tools/player_config_oracle.py --check
+cargo test --offline --test player_screen_cutover_truth
 ```

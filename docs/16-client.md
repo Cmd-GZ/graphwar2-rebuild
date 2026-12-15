@@ -574,7 +574,7 @@
 - **〔逐位：读盘 `load 0x4166b0` 与 OS 名字回退〕**：`load`（Win `0x180173de0`、arm64 `0x3917d4`）以 `READ=1` 打开 `user://player.config`。打开成功时读取 `get_as_text()`，按 `str::lines()` 逐行遍历，对每行执行无界 `line.split(':').collect::<Vec<&str>>()`（多冒号行丢弃 `parts[2..]`）；当 `parts.len() >= 2` 时对 `parts[0]`/`parts[1]` 做 Unicode `str::trim()`，精确匹配小写键 `name` / `skin` / `face` / `hat` / `muted`（`muted` 按 `value.parse::<bool>().unwrap_or(false)` 覆写，任意非 `"true"` 均置 `false`）。循环结束后（仍在 `if Some(file)` 内）：若 `selection_unlocked`（`+0xac`）为真则将当前 `skin/face/hat` 克隆回 `saved_*`（即使文件为空也执行），随后调用 `file.close()`；打开失败则同时跳过克隆与 `close()`。文件处理后若 `name.is_empty()`，按序查询 `Os::singleton()`：`has_environment("USERNAME") -> get_environment("USERNAME")`，否则 `has_environment("USER") -> get_environment("USER")`，否则 `"player"`（不对环境变量值做 `trim` 或二次判空，`USERNAME=""` 即止步）。`load` 从不调用 `save()`，不修改 `change_counter` 或 `selection_unlocked`。
 - **〔逐位：写盘 `save 0x417560`、5 处调用方与状态变更〕**：穷举直接调用与 GOT 槽（阳性对照 `0x9bac98` = 2 命中）确认 `save`（`0x417560`）全库恰有 5 处调用方：`set_hat 0x417c70` / `set_face 0x417d50` / `set_skin 0x417e20`、`PlayerShowcase::on_text_change 0x4efd70`（内联 `set_name`，Win `0x180175550`）与 `GraphwarRootNode::process_button_pressed` 的 `"toggle_mute"` 分支 `0x3b17c9`（内联 `set_muted`，Win `0x180175670`）。`set_hat/face/skin` 在 `+0xac` 为真时先更新对应 `saved_*` 并调用 `save`，再更新当前字段与计数 wrapping 加一（打开失败仍更新当前值与计数；`+0xac` 为假只改当前值与计数）。`set_name`（`on_text_change`）与 `set_muted`（`toggle_mute`）均不受 `+0xac` 影响，先写字段并调用 `save()` 再将 `+0xa8` wrapping 加一，且 `on_text_change` 不调用 `queue_redraw()`（`src/player_showcase.rs` 已删除多余的 `queue_redraw()`）。档案 `lock 0x4173f0` 置 `+0xac=false` 并把 `saved_*` 重置默认、当前三项不变；`unlock 0x417ba0` 置 `+0xac=true` 并将当前三项复制到 `saved_*`；两者均递增计数且不写文件，与 §26.3 的控制器可见性方法不同。`save` 以 `WRITE=2` 打开 `user://player.config`，失败即返回；成功写出 `name: {名字}\nskin: {保存用皮肤}\nface: {保存用脸}\nhat: {保存用帽}\nmuted: {true或false}\n` 后 `close`。
 - **证据及复跑**：固定 Linux `.so` SHA256 `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187`；运行 `.reference/venv/bin/python tools/player_config_oracle.py --check` 重新执行全部 10 个入口（`new`/`load`/`on_text_change`/`toggle_mute`/`set_hat`/`set_face`/`set_skin`/`lock`/`unlock`/`save`）的 **110 条**原版机器码场景并校验 `fixtures/player_config_truth.jsonl`（含状态、写出字节、`read_opens`/`write_opens`/`closes`/`env_calls` 调用序列、Rc/RefCell 平衡与零 GString 泄漏），再用 `cargo test --offline --test player_config_truth` 验收 Rust 实现。分配器及 FileAccess/Os/RTTI/refcount 接缝在机器码对拍中被替换，不包含异常展开或真实 Godot 文件系统等价性。
-- **〔Wave 2 已完成：PlayerScreen 整屏切换〕**：`GraphwarRootNode` 在 `init` 中读取 `user://player.config` 建立共享 `player_config: Rc<RefCell<GraphwarPlayerConfig>>`（`+0x16a8`），并在存在真实 `SkinsVbox` 时于 `ready` 挂载 `LivePlayerScreenControl`（`+0x16e0`：`Rc::new_cyclic`、桌面端 `new() -> unlock()`、皮肤为裸 `GraphwarButton`、脸/帽实例化原版 `res://shop_button_entry.tscn` 的 `"Button"`、每行 3 个 `insert_button_in_vbox`、原生 `+0x40` `WeakCaller` 闭包、`lock`/`unlock`/`pending` 与 `IAP_holder` 信号）。仿制 GDScript 已删除：`client/src/screens/player_screen.gd`（354 行）+ `client/src/play/player_showcase.gd`（46 行）= **400 行**，`client/src/app/store.gd` 退役 `[profile]` 段，`client/scenes/screens/shop_button_entry.tscn` 与 `recovered-src/` 逐字节相同。接缝 trait（`PlayerConfigFile` / `PlayerConfigReadFile` / `PlayerConfigEnv` / `GodotPlayerConfigFile` / `GodotPlayerConfigEnv`）归属 `src/_scaffold/`。
+- **〔Wave 2 已完成：PlayerScreen 整屏切换〕**：`GraphwarRootNode` 在 `init` 中读取 `user://player.config` 建立共享 `player_config: Rc<RefCell<GraphwarPlayerConfig>>`（`+0x16a8`），并在存在真实 `SkinsVbox` 时于 `ready` 挂载当时的 `LivePlayerScreenControl`（现行入口见 [§99](#99-玩家页商品加载与刷新)）（`+0x16e0`：`Rc::new_cyclic`、桌面端 `new() -> unlock()`、皮肤为裸 `GraphwarButton`、脸/帽实例化原版 `res://shop_button_entry.tscn` 的 `"Button"`、每行 3 个 `insert_button_in_vbox`、原生 `+0x40` `WeakCaller` 闭包、`lock`/`unlock`/`pending` 与 `IAP_holder` 信号）。仿制 GDScript 已删除：`client/src/screens/player_screen.gd`（354 行）+ `client/src/play/player_showcase.gd`（46 行）= **400 行**，`client/src/app/store.gd` 退役 `[profile]` 段，`client/scenes/screens/shop_button_entry.tscn` 与 `recovered-src/` 逐字节相同。接缝 trait（`PlayerConfigFile` / `PlayerConfigReadFile` / `PlayerConfigEnv` / `GodotPlayerConfigFile` / `GodotPlayerConfigEnv`）归属 `src/_scaffold/`。
 - **整屏验收（观测）**：本机 Xvfb 1920×1160 对原版 2.0.60 Linux 二进制（`tools/frame_capture.py --flow player` + `tools/frame_diff.py`，在 player-cutover 工作树、提交 `5861b8d3` 上运行）三种状态均为 `tol>32: 0 px`：① 空 `HOME`（无 `player.config`，且不产生多余写盘）`player_skins`/`player_faces`/`player_hats`；② 预置 `player.config`（`cutover-test`/`red`/`anime_eyes`/`crown`/`muted: true`，两侧文件均未被改写）；③ 真实 X11 点击 `blue`→`anime_eyes`→`mohawk` 并改名 `liveclick` 后，两侧落盘 `user://player.config` **69/69 字节一致**（`name: liveclick\nskin: blue\nface: anime_eyes\nhat: mohawk\nmuted: false\n`）。`global_triage.py --denom-outside` 的 `real-missing` 保持 **`0/132`**（`graphwar_player_config` 8/8，`tools/test_player_config_accounting.py` 防回归）。C-19 已关闭（见 [CONFLICTS.md](CONFLICTS.md)）。
 
 ## 27. `graphwar_audio_control.rs` 规格（音效 ↔ 游戏事件已解）
@@ -1670,3 +1670,27 @@ GW2_MEDIA_CLIENT="$PWD/.gw2-build/client" bash client/tools/media_capture_check.
 〔观测〕五个选项支持空格、等号和下划线别名。比如 `--server-port=0` 和 `--server_port 0` 都显式请求 0，两者同时使用算重复。参数未知、缺值、端口越界或重复会打印错误，保留游戏启动并重置整组参数。地址在下一步分别解析。地址无效只丢弃该地址，仍使用其他选项。IPv6 地址需加方括号，命令行地址不去首尾空白。目录文本的处理见[网络章节](09-network.md#42-global-broker-graphwar_server_broker_handler--server_broker_request_connection)。
 
 〔观测〕复原端保留了分析环境的 `GW2_BROKER_ADDR`、`GW2_BROKER_URL`、无窗口默认离线和自测参数。正常桌面缺少有效显式地址时走目录。`--logger-port` 设置日志对象的端口，`--crash-report-address` 可解析。HTTP 调试日志服务、自动读取并上传崩溃记录均未启用。[验证记录](06-verification.md#60-启动参数与崩溃报告)给出实测路径与限制。
+
+## 99. 玩家页商品加载与刷新
+
+〔观测〕`GraphwarRootNode` 持有 `Rc<RefCell<GraphwarPlayerScreenControl>>`。按钮回调持有控制器的弱引用，配置与根节点共享。实机和离线测试共用 [控制器](../src/graphwar_player_screen_control.rs)，Godot 访问由 [宿主](../src/_scaffold/player_screen_host.rs) 实现。桌面挂载时隐藏锁定和挂起遮罩。首次刷新读取 `saved_skin`，点击皮肤读取按钮文字，即便购买选项锁定也能预览。
+
+〔观测〕原版从 `SkinsVbox`、`FacesVbox`、`HatsVbox` 依次加载商品。皮肤先分配按钮再查图标，脸和帽子先查图标，再逐个加载 `res://shop_button_entry.tscn`、实例化并寻找 `Button`。同一路径的 42 次加载可能命中资源缓存。每个容器按子节点顺序找第一行未满三格的位置，新建行时先接收控件，再挂到容器。
+
+| 改动的样本 | Linux 原版行为 |
+|---|---|
+| 依次少一个商品容器 | 在原版源文件第 135、156、183 行停止，前面容器已完成 |
+| 缺 `pink`、`blue_eyes`、`mohawk` 的商品图标 | 分别停止在第 139、159、186 行，此时场景加载次数为 0、1、17 |
+| 第一张脸或第一顶帽子只有同名但类型不符的 `Button` | 第 165、192 行停止，当前条目未插入 |
+| 底图表为空或保存的皮肤名未知 | 本次刷新直接返回，已插入的商品保留 |
+| 底图命中后缺 `FacesVbox` 或 `HatsVbox` | 第 230 或 233 行停止。只有第二个容器缺失时，前一个已刷完 |
+| 条目里有多个 `SkinBackgroundButton` | 每个条目只写第一个可转为 `GraphwarButton` 的后代，找不到就继续下一条目 |
+
+〔观测〕[原版执行与 Mac 表核对](06-verification.md#61-玩家页商品网格)之外，本次在 Linux Xvfb、1920×1160、Vulkan Forward+、RTX 4060 Laptop GPU 下用独立空数据目录采集皮肤、脸和帽子三页。三页内容互异，每页 3 对 RGB 帧逐字节相同，无排除区。限这次桌面采样。复跑前将开发库部署到 `client/`，用一个新目录保存截图。
+
+```bash
+D="$(mktemp -d)"
+python3 tools/frame_capture.py --side original --flow player --display-num 85 --out "$D/original" --game-arg=-- --game-arg=--broker-address=127.0.0.1:1
+python3 tools/frame_capture.py --side ours --flow player --display-num 86 --out "$D/ours" --game-arg=-- --game-arg=--broker-address=127.0.0.1:1
+python3 tools/frame_diff.py --orig "$D/original" --mine "$D/ours" --screens player_skins,player_faces,player_hats --out "$D/compare.tsv"
+```

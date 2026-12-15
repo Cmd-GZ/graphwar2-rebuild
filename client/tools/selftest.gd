@@ -476,9 +476,9 @@ const GROUP_EXPECT := {
 	"replay_lobby": 2,
 	"lan_lobby": 9,
 	"ui_text_and_measured_geometry": 10,
-	"tab_fix": 12,
+	"tab_fix": 13,
 	"game_setup": 36,
-	"pixel_truth_geometry": 26,
+	"pixel_truth_geometry": 28,
 	"play_screen": 33,
 	"endgame": 13,
 	"fonts_and_icons": 3,
@@ -856,7 +856,7 @@ func _test_player_screen() -> void:
 		return
 	_expect(screen.visible, "PlayerScreen 可见")
 	_expect(screen.get_script() == null,
-		"PlayerScreen 无仿制 GDScript（由原版 .tscn + Rust LivePlayerScreenControl 驱动）")
+		"PlayerScreen 无仿制 GDScript（由原版 .tscn + Rust GraphwarPlayerScreenControl 驱动）")
 	var showcase := screen.find_child("PlayerShowcase", true, false)
 	_expect(showcase != null and showcase.is_class("PlayerShowcase"),
 		"PlayerScreen 持有原生 Rust PlayerShowcase 节点")
@@ -1155,9 +1155,29 @@ func _test_tab_fix() -> void:
 	_expect(target_skin != "" and switched == entries,
 		"点 Skins 页的 %s 皮肤 ⇒ Faces/Hats %d 格立刻换成它（实际 %d）"
 		% [target_skin, entries, switched])
-	# 还原：点回原皮肤按钮（走真实 Rust skin_button_pressed），再离开并重新进入本屏校验持久态。
+	# 同原版 player_grid_truth 的 nested 样本。条目自身同名，首个同名子节点类型不符，
+	# 其后代和第二个分支都可转换为 GraphwarButton。只应命中第一个分支的后代。
 	if want_button != null:
+		var test_row := Node.new()
+		var test_entry := ClassDB.instantiate("GraphwarButton") as Button
+		var wrong_type := Button.new()
+		var first := ClassDB.instantiate("GraphwarButton") as Button
+		var second := ClassDB.instantiate("GraphwarButton") as Button
+		var wrapper := Node.new()
+		for test_button: Button in [test_entry, wrong_type, first, second]:
+			test_button.name = "SkinBackgroundButton"
+		test_entry.add_child(wrong_type)
+		wrong_type.add_child(first)
+		test_entry.add_child(wrapper)
+		wrapper.add_child(second)
+		test_row.add_child(test_entry)
+		player.find_child("FacesVbox", true, false).add_child(test_row)
+		# 点回原皮肤按钮，经过真实 Rust skin_button_pressed。
 		want_button.emit_signal("pressed")
+		_expect(want_icon != null and first.icon == want_icon and second.icon == null
+			and test_entry.icon == null and wrong_type.icon == null,
+			"底图刷新仅写第一个类型匹配的后代，继续搜索同名普通 Button 的子树")
+		test_row.free()
 		await _frames(2)
 	_command("exit_player_settings")
 	await _frames(2)
@@ -1581,9 +1601,25 @@ func _test_pixel_truth_geometry() -> void:
 	native_root_cfg.call("reload_player_config")
 	_expect(true, "player.config 实验结束后恢复现场（name=%s）" % saved_name)
 
-	# ---- 3) 网格顺序：直接读运行期 Rust LivePlayerScreenControl 建出的按钮 input_text ----
+	# ---- 3) 网格顺序：直接读运行期 Rust GraphwarPlayerScreenControl 建出的按钮 input_text ----
 	var ps: Control = _screen("PlayerScreen")
 	if ps != null:
+		var grid_ok := true
+		var button_flags := 0
+		for box_name: String in ["SkinsVbox", "FacesVbox", "HatsVbox"]:
+			var box := ps.find_child(box_name, true, false)
+			if box == null or box.get_child_count() != (9 if box_name == "HatsVbox" else 5):
+				grid_ok = false
+				continue
+			for row: Node in box.get_children():
+				grid_ok = grid_ok and row is HBoxContainer and row.get_child_count() == 3
+				for entry: Node in row.get_children():
+					var icon_button := (entry if box_name == "SkinsVbox" else entry.find_child("Button", true, false)) as Button
+					if icon_button != null and icon_button.icon != null and icon_button.expand_icon \
+						and icon_button.mouse_filter == Control.MOUSE_FILTER_PASS and icon_button.mouse_force_pass_scroll_events:
+						button_flags += 1
+		_expect(grid_ok, "三个商品容器各 5 / 5 / 9 行，每个 HBoxContainer 恰有三个条目")
+		_expect(button_flags == 57, "57 个商品按钮均有贴图、扩展图标并转发鼠标与滚轮，实际 %d" % button_flags)
 		var skin_names: Array[String] = []
 		var skins_box := ps.find_child("SkinsVbox", true, false)
 		if skins_box != null:

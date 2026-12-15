@@ -7,21 +7,58 @@
 use gw2_rebuild::_scaffold::player_config_file::PlayerConfigFile;
 use gw2_rebuild::graphwar_player_config::GraphwarPlayerConfig;
 use gw2_rebuild::graphwar_player_screen_control::{
-    BlockState, GraphwarPlayerScreenControl, PlayerScreenHost, BUTTON_CHILD, FACES_VBOX,
-    FACE_ITEMS, HATS_VBOX, HAT_ITEMS, ROOT_NODE, SHOP_BUTTON_ENTRY_SCENE, SKINS_VBOX, SKIN_ITEMS,
-    VBOXES,
+    BlockState, GraphwarPlayerScreenControl, PlayerScreenHost, BUTTON_CHILD, FACE_ITEMS, HAT_ITEMS,
+    ROOT_NODE, SHOP_BUTTON_ENTRY_SCENE, SKINS_VBOX, SKIN_ITEMS, VBOXES,
 };
 use gw2_rebuild::graphwar_texture_loader::{FACES, HATS, SKINS};
+
+use gw2_rebuild::graphwar_nodes::{get_node_by_name_rec, SceneTree};
+use gw2_rebuild::graphwar_player_screen_control::{
+    ButtonIconSink, ConfigField, BLOCKS, SKIN_BACKGROUND_BUTTON,
+};
+use gw2_rebuild::weak_caller::WeakCaller;
+use serde_json::{json, Value};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::rc::Rc;
+
+type Handler = fn(&mut GraphwarPlayerScreenControl, &mut TruthHost, &str);
 
 #[derive(Default)]
 struct TruthHost {
     writes: Vec<String>,
-    events: Vec<String>,
-    textures: Vec<(&'static str, &'static str)>,
+    visible: Vec<(String, bool)>,
+    missing: String,
+    empty: bool,
+    children: BTreeMap<usize, Vec<usize>>,
+    names: BTreeMap<usize, (&'static str, bool)>,
+    root_queries: Vec<String>,
+    painted: Vec<(usize, String)>,
+    raw: usize,
+    scenes: usize,
+    rows: [Vec<Vec<usize>>; 3],
+    items: BTreeMap<usize, String>,
+    handlers: BTreeMap<String, Handler>,
+}
+
+struct Branch<'a>(&'a TruthHost, usize);
+
+impl SceneTree for Branch<'_> {
+    fn child_count(&self) -> usize {
+        self.0.children.get(&self.1).map_or(0, Vec::len)
+    }
+    fn child(&self, i: usize) -> Self {
+        Self(self.0, self.0.children[&self.1][i])
+    }
+    fn node_name(&self) -> String {
+        self.0.names[&self.1].0.to_string()
+    }
 }
 
 impl PlayerConfigFile for TruthHost {
-    fn open_write(&mut self, _path: &str) -> bool {
+    fn open_write(&mut self, path: &str) -> bool {
+        assert_eq!(path, "user://player.config");
         true
     }
     fn store_string(&mut self, text: &str) {
@@ -30,30 +67,96 @@ impl PlayerConfigFile for TruthHost {
     fn close(&mut self) {}
 }
 
+impl ButtonIconSink for TruthHost {
+    type Node = usize;
+    type Button = usize;
+    type Texture = String;
+
+    fn children(&self, n: usize) -> Vec<usize> {
+        self.children.get(&n).cloned().unwrap_or_default()
+    }
+    fn node_by_name_rec(&self, node: &usize, name: &str) -> Option<usize> {
+        get_node_by_name_rec(&Branch(self, *node), name, |n| {
+            self.names[&n.1].1.then_some(n.1)
+        })
+    }
+    fn set_button_icon(&mut self, button: usize, tex: &String) {
+        self.painted.push((button, tex.clone()));
+    }
+}
+
 impl PlayerScreenHost for TruthHost {
-    fn has_node(&mut self, name: &str) -> bool {
-        self.events.push(format!("has:{name}"));
-        true
+    fn root_loader(&mut self, name: &str) -> Option<()> {
+        self.root_queries.push(name.into());
+        (self.missing != name).then_some(())
     }
-    fn set_block_visible(&mut self, block: &str, visible: bool) {
-        self.events.push(format!("vis:{block}={visible}"));
+    fn set_block_visible(&mut self, block: &str, visible: bool) -> Option<()> {
+        if self.missing == block {
+            return None;
+        }
+        self.visible.push((block.into(), visible));
+        Some(())
     }
-    fn load_scene(&mut self, path: &str) {
-        self.events.push(format!("load:{path}"));
+    fn vbox(&self, name: &str) -> Option<usize> {
+        if self.missing == name {
+            return None;
+        }
+        VBOXES.iter().position(|v| v.node == name).map(|j| 21 + j)
     }
-    fn insert_button(&mut self, vbox: &str, child: &str, item: &str) -> bool {
-        self.events.push(format!("ins:{vbox}/{child}/{item}"));
-        true
+    fn texture(&self, kind: ConfigField, name: &str) -> Option<String> {
+        let items = match kind {
+            ConfigField::Skin => SKIN_ITEMS,
+            ConfigField::Face => FACE_ITEMS,
+            ConfigField::Hat => HAT_ITEMS,
+        };
+        (!self.empty && self.missing != name && items.contains(&name)).then(|| name.to_string())
     }
-    fn background_texture(&mut self, skin: &str) -> Option<String> {
-        self.textures
-            .iter()
-            .find(|(k, _)| *k == skin)
-            .map(|(_, v)| (*v).to_string())
+    fn new_button(&mut self) -> (usize, usize) {
+        self.raw += 1;
+        (100 + self.raw, 100 + self.raw)
     }
-    fn set_icon_on_children(&mut self, vbox: &str, tex: &str) -> usize {
-        self.events.push(format!("bg:{vbox}={tex}"));
-        1
+    fn instantiate(&mut self, scene: &str) -> usize {
+        assert_eq!(scene, SHOP_BUTTON_ENTRY_SCENE);
+        self.scenes += 1;
+        let id = 1000 + self.scenes * 3;
+        self.children.insert(id, vec![id + 1, id + 2]);
+        self.names.insert(id + 1, (SKIN_BACKGROUND_BUTTON, true));
+        let skip = matches!(
+            (self.missing.as_str(), self.scenes),
+            ("face_button", 1) | ("hat_button", 16)
+        );
+        self.names.insert(id + 2, (BUTTON_CHILD, !skip));
+        id
+    }
+    fn configure(&mut self, button: usize, icon: String, item: &str, handler: Handler) {
+        assert_eq!(item, icon);
+        assert!(self.handlers.insert(item.into(), handler).is_none());
+        assert!(self.items.insert(button, icon).is_none());
+    }
+    fn insert(&mut self, vbox: &usize, entry: usize) {
+        let rows = &mut self.rows[*vbox - 21];
+        let i = GraphwarPlayerScreenControl::insert_button_in_vbox(rows, entry);
+        let row = 2000 + vbox * 32 + i;
+        if rows[i].len() == 1 {
+            self.children.entry(*vbox).or_default().push(row);
+        }
+        self.children.entry(row).or_default().push(entry);
+    }
+}
+
+fn cases(name: &str) -> Vec<Value> {
+    include_str!("../fixtures/player_grid_truth.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|row| row["case"] == name)
+        .collect()
+}
+
+fn sample_host(row: &Value) -> TruthHost {
+    TruthHost {
+        missing: row["missing"].as_str().unwrap_or("").to_owned(),
+        empty: row["empty"].as_bool().unwrap_or(false),
+        ..Default::default()
     }
 }
 
@@ -72,7 +175,9 @@ fn static_shop_tables_are_verified_subsets_of_texture_loader() {
     for h in HAT_ITEMS {
         assert!(HATS.contains(h), "hat {h} missing from texture loader");
     }
-    for excluded_skin in ["gray", "target", "bot_0", "bot_1", "bot_2", "bot_3", "bot_4", "bot_5"] {
+    for excluded_skin in [
+        "gray", "target", "bot_0", "bot_1", "bot_2", "bot_3", "bot_4", "bot_5",
+    ] {
         assert!(!SKIN_ITEMS.contains(&excluded_skin));
     }
     for excluded_face in ["no_face", "bot_0"] {
@@ -81,67 +186,13 @@ fn static_shop_tables_are_verified_subsets_of_texture_loader() {
     assert!(!HAT_ITEMS.contains(&"antenna_0"));
 }
 
-/// 2. `load_items` 末尾使用 `saved_skin`（档案 `+0x18`），不是预览态 `skin`（`+0x60`）。
-#[test]
-fn load_items_paints_background_with_saved_skin_not_preview_skin() {
-    let mut cfg = GraphwarPlayerConfig::default();
-    cfg.selection_unlocked = false;
-    cfg.saved_skin = "yellow".into();
-    cfg.skin = "red".into();
-    let mut ctrl = GraphwarPlayerScreenControl::new(cfg);
-    let mut host = TruthHost {
-        textures: vec![("yellow", "tex_yellow"), ("red", "tex_red")],
-        ..Default::default()
-    };
-
-    let report = ctrl.load_items(&mut host);
-    assert_eq!(report.buttons, [15, 15, 27]);
-    assert!(report.background_updated);
-    assert_eq!(host.events[0], format!("load:{SHOP_BUTTON_ENTRY_SCENE}"));
-    assert_eq!(
-        &host.events[host.events.len() - 2..],
-        &[
-            format!("bg:{FACES_VBOX}=tex_yellow"),
-            format!("bg:{HATS_VBOX}=tex_yellow"),
-        ]
-    );
-}
-
-/// 3. 锁定态点击皮肤按钮：不写盘 `user://player.config`，但仍以点击的皮肤名更新预览 `skin` 与底图。
-#[test]
-fn locked_skin_click_skips_save_but_updates_preview_and_background() {
-    let mut cfg = GraphwarPlayerConfig::default();
-    cfg.lock();
-    let mut ctrl = GraphwarPlayerScreenControl::new(cfg);
-    let mut host = TruthHost {
-        textures: vec![("blue", "tex_blue")],
-        ..Default::default()
-    };
-
-    ctrl.skin_button_pressed(&mut host, "blue");
-    assert!(host.writes.is_empty(), "locked config must not save");
-    assert_eq!(ctrl.config().skin, "blue");
-    assert_eq!(ctrl.config().saved_skin, "yellow");
-    assert_eq!(
-        host.events,
-        vec![
-            format!("has:{ROOT_NODE}"),
-            format!("bg:{FACES_VBOX}=tex_blue"),
-            format!("bg:{HATS_VBOX}=tex_blue"),
-        ]
-    );
-}
-
 /// 4. 解锁态点击皮肤/脸/帽均落盘且保持 5 行精确格式；仅皮肤触发底图刷新。
 #[test]
 fn unlocked_clicks_persist_five_line_player_config() {
     let mut cfg = GraphwarPlayerConfig::default();
     cfg.name = "tester".into();
     let mut ctrl = GraphwarPlayerScreenControl::new(cfg);
-    let mut host = TruthHost {
-        textures: vec![("red", "tex_red")],
-        ..Default::default()
-    };
+    let mut host = TruthHost::default();
 
     ctrl.skin_button_pressed(&mut host, "red");
     ctrl.face_button_pressed(&mut host, "cat_eyes");
@@ -178,4 +229,183 @@ fn row_packing_matches_5_5_9_rows_and_141_dynamic_buttons() {
         BlockState::Unlocked.blocks(),
         [("SkinBlock", false), ("PendingBlock", false)]
     );
+}
+
+#[test]
+fn grid_loading_checks_order_subscribers_and_stops_at_first_failed_lookup() {
+    let samples = cases("load");
+    assert_eq!(samples.len(), 10);
+    for sample in samples {
+        let mut host = sample_host(&sample);
+        let mut cfg = GraphwarPlayerConfig::default();
+        cfg.saved_skin = sample["saved"].as_str().unwrap().to_string();
+        cfg.skin = "red".into();
+        let mut ctrl = GraphwarPlayerScreenControl::new(cfg);
+        let result = catch_unwind(AssertUnwindSafe(|| ctrl.load_items(&mut host)));
+        assert_eq!(result.is_err(), !sample["panic"].is_null(), "{sample}");
+        assert_eq!(host.raw, sample["raw"]);
+        assert_eq!(host.scenes, sample["scenes"]);
+        let lengths = host
+            .rows
+            .each_ref()
+            .map(|r| r.iter().map(Vec::len).collect::<Vec<_>>());
+        assert_eq!(json!(lengths), sample["rows"]);
+        assert_eq!(host.painted.len(), sample["backgrounds"]);
+        assert!(host
+            .painted
+            .iter()
+            .all(|(_, tex)| tex == &sample["texture"]));
+        if let Ok(report) = result {
+            assert_eq!(report.buttons, [15, 15, 27]);
+            assert_eq!(report.background_updated, !sample["texture"].is_null());
+        }
+        if sample["items"].is_array() {
+            let mut order = Vec::new();
+            for (i, rows) in host.rows.iter().enumerate() {
+                let mut entries = Vec::new();
+                for entry in rows.iter().flatten() {
+                    let button = if i == 0 { *entry } else { entry + 2 };
+                    let value = &host.items[&button];
+                    entries.push(value);
+                    assert!(host.handlers.contains_key(value));
+                    if i != 0 {
+                        order.push(entry + 1);
+                    }
+                }
+                assert_eq!(json!(entries), sample["items"][i]);
+            }
+            assert_eq!(
+                host.painted.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+                order
+            );
+        }
+    }
+}
+
+#[test]
+fn actual_subscribers_keep_locked_previews_separate_from_per_field_saves() {
+    let mut cfg = GraphwarPlayerConfig::default();
+    cfg.name = "name".into();
+    cfg.skin = "red".into();
+    cfg.selection_unlocked = false;
+    let mut ctrl = Some(Rc::new(RefCell::new(GraphwarPlayerScreenControl::new(cfg))));
+    let caller = Rc::downgrade(ctrl.as_ref().unwrap());
+    let config = ctrl.as_ref().unwrap().borrow().config.clone();
+    let mut host = TruthHost::default();
+    ctrl.as_ref().unwrap().borrow_mut().load_items(&mut host);
+    assert_eq!(host.handlers.len(), 57);
+    let samples = cases("click");
+    assert_eq!(samples.len(), 7);
+    for sample in samples {
+        let name = sample["name"].as_str().unwrap();
+        let handler = host.handlers[name];
+        config.borrow_mut().selection_unlocked = sample["unlocked"].as_bool().unwrap();
+        if sample["dead"] == true {
+            ctrl.take();
+        }
+        host.writes.clear();
+        host.painted.clear();
+        host.root_queries.clear();
+        WeakCaller::new(caller.clone())
+            .call(|target, value| handler(target, &mut host, value), name);
+        let state = config.borrow();
+        assert_eq!(json!([state.skin, state.face, state.hat]), sample["active"]);
+        assert_eq!(
+            json!([state.saved_skin, state.saved_face, state.saved_hat]),
+            sample["saved"]
+        );
+        assert_eq!(state.change_counter, sample["counter"]);
+        let saves = host
+            .writes
+            .iter()
+            .map(|w| {
+                w.lines()
+                    .skip(1)
+                    .take(3)
+                    .map(|l| l.split_once(": ").unwrap().1)
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(json!(saves), sample["saves"]);
+        assert_eq!(host.painted.len(), sample["backgrounds"]);
+        assert!(host.painted.iter().all(|(_, tex)| tex == name));
+        if host.painted.is_empty() {
+            assert!(host.root_queries.is_empty());
+        } else {
+            assert_eq!(host.root_queries, [ROOT_NODE]);
+        }
+    }
+}
+
+#[test]
+fn each_entry_uses_first_typed_descendant_and_never_itself() {
+    let samples = cases("nested");
+    assert_eq!(samples.len(), 5);
+    for sample in samples {
+        let mut host = sample_host(&sample);
+        host.children = BTreeMap::from([
+            (22, vec![2, 3]),
+            (23, vec![33]),
+            (33, vec![24]),
+            (24, vec![25]),
+            (2, vec![4, 5]),
+            (3, vec![6]),
+            (4, vec![7, 8]),
+            (5, vec![9, 10]),
+            (6, vec![11]),
+            (7, vec![12]),
+        ]);
+        for id in 1..=25 {
+            let name = if id == 8 || id == 11 {
+                "wrong"
+            } else {
+                SKIN_BACKGROUND_BUTTON
+            };
+            host.names
+                .insert(id, (name, [4, 8, 9, 10, 11, 12, 25].contains(&id)));
+        }
+        let mut ctrl = GraphwarPlayerScreenControl::default();
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            ctrl.update_buttons_background(&mut host, sample["skin"].as_str().unwrap())
+        }));
+        assert_eq!(result.is_err(), !sample["panic"].is_null());
+        if let Ok(changed) = result {
+            assert_eq!(changed, !sample["painted"].as_array().unwrap().is_empty());
+        }
+        assert_eq!(json!(host.painted), sample["painted"]);
+    }
+}
+
+#[test]
+fn block_writes_and_partial_updates_match_original() {
+    let samples = cases("blocks");
+    assert_eq!(samples.len(), 3);
+    for sample in samples {
+        let mut host = sample_host(&sample);
+        for (i, action) in [
+            GraphwarPlayerScreenControl::lock::<TruthHost>,
+            GraphwarPlayerScreenControl::unlock,
+            GraphwarPlayerScreenControl::pending,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                action(&mut GraphwarPlayerScreenControl::default(), &mut host)
+            }));
+            assert_eq!(result.is_err(), !sample["panic"][i].is_null());
+        }
+        assert_eq!(json!(host.visible), sample["visible"]);
+    }
+    assert_eq!(BLOCKS, ["SkinBlock", "PendingBlock"]);
+}
+
+#[test]
+fn first_underfilled_row_and_new_row_match_linux() {
+    let sample = &cases("packing")[0];
+    let mut rows = vec![vec![88, 89], vec![]];
+    for i in 91..98 {
+        GraphwarPlayerScreenControl::insert_button_in_vbox(&mut rows, i);
+    }
+    assert_eq!(json!(rows), sample["rows"]);
 }
