@@ -46,7 +46,7 @@ use crate::graphwar_path_calculator::Mode;
 use crate::plane::empty_mask;
 use crate::_scaffold::replaydiff::{
     captured_execution_tick, compare_batch, split_batches, BatchVerdict, Inputs, Msg, Policy,
-    Replay, ShotInput, StateMask,
+    Replay, ReplayInput, ShotInput, StateMask,
 };
 use crate::graphwar_shot_calculator::settle::{resolve_points_owned, Target};
 
@@ -200,24 +200,16 @@ pub struct ConvPredictor {
     pending_destroy: std::collections::HashMap<u32, Vec<[f64; 3]>>,
     life: crate::graphwar_life_manager::LifeState,
     execution_deadline: Option<u32>,
-    /// 每个士兵的皮肤（`SkinGraphicsInfo.graphics_str`）——**决定死亡特效的种类**。
+    /// 按实体登记的特效来源。target 由 TargetInfo 单独登记。
     pub skin: std::collections::BTreeMap<i64, String>,
 }
 
-/// 死亡特效的种类由**皮肤的类别**决定（全语料 936 条逐条核对，见 `docs/142` §4.3）：
-///
-/// | 皮肤 | 特效 | 条数 |
-/// |---|---|---|
-/// | `target`（靶子） | `SparkEffect` | 54 / 54 |
-/// | `bot_0`..`bot_5`（电脑玩家） | `AshEffect` | 363 / 368 |
-/// | 人类皮肤（`yellow`/`green`/`face_paint_2`…） | `DeathEffect` | 514 / 514 |
-///
-/// 这是本轮**对拍才发现**的一条：`docs/136` 把它记成"我方没有 Ash/Spark 发射器"，
-/// 其实不是缺发射器，是**同一次死亡按皮肤换特效类型**。
+/// 靶子用 Spark，士兵继承或收到所有者 bot_ 皮肤时用 Ash，其余士兵用 Death。
+/// 此处接收已投影的登记，不能直接使用回放中士兵自己的皮肤（见 docs/06 §64）。
 pub fn death_effect_type(skin: Option<&str>) -> &'static str {
     match skin {
-        Some("target") => "SparkEffect",
-        Some(s) if s.starts_with("bot_") => "AshEffect",
+        Some(crate::graphwar_entity_effect_manager::TARGET_SKIN) => "SparkEffect",
+        Some(s) if s.starts_with(crate::graphwar_entity_effect_manager::BOT_SKIN_PREFIX) => "AshEffect",
         _ => "DeathEffect",
     }
 }
@@ -243,6 +235,28 @@ impl ConvPredictor {
             life,
             execution_deadline: None,
             skin: std::collections::BTreeMap::new(),
+        }
+    }
+
+    pub fn from_inputs(inputs: &Inputs) -> Self {
+        let mut pred = Self::new(&inputs.obstacles, inputs.field(), mode_of(&inputs.room.function_mode));
+        for &id in &inputs.targets {
+            pred.skin.insert(id, crate::graphwar_entity_effect_manager::TARGET_SKIN.into());
+        }
+        pred.skin.extend(inputs.skins.iter().cloned());
+        pred
+    }
+
+    pub fn apply_input(&mut self, input: &ReplayInput) {
+        match input {
+            ReplayInput::Mode(name) => self.mode = mode_of(name),
+            ReplayInput::Skin(id, skin) => {
+                self.skin.insert(*id, skin.clone());
+            }
+            ReplayInput::Removed(id) => {
+                super::offline_events::remove_from_field(&mut self.soldiers, &mut self.life, *id);
+                self.skin.remove(&i64::from(*id));
+            }
         }
     }
 
@@ -986,33 +1000,12 @@ pub fn run_file(path: &std::path::Path, policy: &Policy, max_diffs: usize) -> Fi
         return res;
     }
     let inputs = Inputs::scan(&replay, batches[0].start);
-    let soldiers: Vec<Target> = inputs
-        .pos
-        .iter()
-        .filter(|(id, _)| inputs.alive.get(id).copied().unwrap_or(true))
-        .map(|(id, (x, y))| Target { id: *id, x: *x, y: *y, radius: 0.5 })
-        .collect();
-    let mut pred = ConvPredictor::new(&inputs.obstacles, soldiers, mode_of(&inputs.room.function_mode));
-    // 从**文件开头**扫，第一批之前就有 `SkinGraphicsInfo`（加入链）
-    let mut cursor = 0usize;
-    for b in batches.iter() {
-        for m in &replay.msgs[cursor..b.start] {
-            match m.kind.as_str() {
-                "FunctionModeInfo" => {
-                    if let Some(s) = m.get_str("function_mode") {
-                        pred.mode = mode_of(&s);
-                    }
-                }
-                // 皮肤是**输入**（加入链里的 `SkinGraphicsInfo`），不是预测目标
-                "SkinGraphicsInfo" => {
-                    if let (Some(id), Some(s)) = (m.get_i64("entity_id"), m.get_str("graphics_str")) {
-                        pred.skin.insert(id, s);
-                    }
-                }
-                _ => {}
-            }
+    let mut pred = ConvPredictor::from_inputs(&inputs);
+    let mut updates = inputs.into_updates(&replay);
+    for b in &batches {
+        for change in updates.before(b.start) {
+            pred.apply_input(&change);
         }
-        cursor = b.start;
         if b.shots.is_empty() {
             continue;
         }
@@ -1113,10 +1106,10 @@ pub struct Parity {
     pub diff_eq_shots: usize,
     /// `diff_eq_shots` 里**逐位全同**的发数（Ode 轴自己的分子，别拿总和减）。
     pub diff_eq_shots_identical: usize,
-    /// 挖洞点（两条路径都对 `hole_point`）：应逐位相同
+    /// 两条路径产出的挖洞点，按消息顺序逐位核对
     pub destroy_compared: usize,
     pub destroy_equal: usize,
-    /// 爆炸点：内核 ④ 仍用 `stop`，收敛层用 `hole_point` ⇒ 只计数、不算失败
+    /// 爆炸点也取原始 stop，比较长短、次序和两坐标的位型
     pub explosion_compared: usize,
     pub explosion_equal: usize,
 }
@@ -1189,58 +1182,17 @@ pub fn parity_file(path: &std::path::Path, p: &mut Parity, max_samples: usize) {
         return;
     }
     let inputs = Inputs::scan(&replay, batches[0].start);
-    let soldiers: Vec<Target> = inputs
-        .pos
-        .iter()
-        .filter(|(id, _)| inputs.alive.get(id).copied().unwrap_or(true))
-        .map(|(id, (x, y))| Target { id: *id, x: *x, y: *y, radius: 0.5 })
-        .collect();
-    let base_tick = replay.msgs[batches[0].start].tick;
-    // 路径 K：内核 `Match`（与 `examples/replay_attrib --drive batch` 同一套构造）
-    let mut kernel = crate::game::Match::new(
-        inputs.room.clone(),
-        inputs.obstacles.clone(),
-        soldiers.clone(),
-        (base_tick, 0),
-    );
-    for id in inputs.targets.iter() {
-        kernel.load_live_target(*id, 1);
-    }
-    for (id, g) in inputs.skins.iter() {
-        let _ = kernel.note_skin_graphics(*id, g);
-    }
-    // 路径 C：收敛层预测器
-    let mut conv = ConvPredictor::new(
-        &inputs.obstacles,
-        soldiers,
-        mode_of(&inputs.room.function_mode),
-    );
+    let mut kernel = inputs.offline_match(replay.msgs[batches[0].start].tick);
+    let mut conv = ConvPredictor::from_inputs(&inputs);
     p.files += 1;
 
-    let mut cursor = 0usize;
-    let mut mode = conv.mode;
+    let mut updates = inputs.into_updates(&replay);
     for (idx, b) in batches.iter().enumerate() {
-        // 模式 / 皮肤是**输入**，从文件开头扫（与 `run_file` 同一口径）
-        for m in &replay.msgs[cursor..b.start] {
-            match m.kind.as_str() {
-                "FunctionModeInfo" => {
-                    if let Some(s) = m.get_str("function_mode") {
-                        mode = mode_of(&s);
-                        conv.mode = mode;
-                        // 内核路径也要喂 —— 否则两条路径的模式不同，DiffEq 局必然不一致。
-                        // （这就是改之前那道 `if diff_eq { continue }` 挡住的东西。）
-                        kernel.set_function_mode_wire(&s);
-                    }
-                }
-                "SkinGraphicsInfo" => {
-                    if let (Some(id), Some(s)) = (m.get_i64("entity_id"), m.get_str("graphics_str")) {
-                        conv.skin.insert(id, s);
-                    }
-                }
-                _ => {}
-            }
+        for change in updates.before(b.start) {
+            conv.apply_input(&change);
+            change.apply(&mut kernel, true);
         }
-        cursor = b.start;
+        let mode = conv.mode;
         if b.shots.is_empty() {
             continue;
         }
@@ -1387,30 +1339,33 @@ pub fn parity_file(path: &std::path::Path, p: &mut Parity, max_samples: usize) {
             }
         }
 
-        // 挖洞点：两条路径都调 `game::hole_point` ⇒ 应逐位相同
-        let (dk, dc) = (destroy_points(&kmsgs), destroy_points(&cmsgs));
-        let n_destroy = dk.len().max(dc.len());
-        let eq_destroy = dk.iter().zip(dc.iter()).filter(|(a, b)| a == b).count();
-        p.destroy_compared += n_destroy;
-        p.destroy_equal += eq_destroy;
-        if eq_destroy != n_destroy {
-            p.mismatches_total += 1;
-            if p.mismatches.len() < max_samples {
-                p.mismatches.push(ParityMismatch {
-                    file: name.clone(),
-                    batch: idx,
-                    shot: 0,
-                    field: "destroy",
-                    ours: format!("{dc:?}"),
-                    kernel: format!("{dk:?}"),
-                });
+        for (field, k, c) in [
+            ("destroy", destroy_points(&kmsgs), destroy_points(&cmsgs)),
+            ("explosion", explosion_points(&kmsgs), explosion_points(&cmsgs)),
+        ] {
+            let count = k.len().max(c.len());
+            let equal = k.iter().zip(&c).filter(|(a, b)| a == b).count();
+            if field == "destroy" {
+                p.destroy_compared += count;
+                p.destroy_equal += equal;
+            } else {
+                p.explosion_compared += count;
+                p.explosion_equal += equal;
+            }
+            if equal != count {
+                p.mismatches_total += 1;
+                if p.mismatches.len() < max_samples {
+                    p.mismatches.push(ParityMismatch {
+                        file: name.clone(),
+                        batch: idx,
+                        shot: 0,
+                        field,
+                        ours: format!("{c:?}"),
+                        kernel: format!("{k:?}"),
+                    });
+                }
             }
         }
-
-        // 爆炸点：内核 ④ 仍 `stop`，收敛层 `hole_point` ⇒ 只计数
-        let (ek, ec) = (explosion_points(&kmsgs), explosion_points(&cmsgs));
-        p.explosion_compared += ek.len();
-        p.explosion_equal += ek.iter().zip(ec.iter()).filter(|(a, b)| a == b).count();
     }
 }
 

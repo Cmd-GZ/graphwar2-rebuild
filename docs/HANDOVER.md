@@ -20,7 +20,7 @@ P1 为已完成的迁移记录，行数与截图数据仅对应各批次。接�
      - **Wave 4 Slice 2 活体绘制器与输入框切换（`GraphwarPlane` + 5 绘制器 + `GraphwarFunctionInput`）**：挂载活体原版 Rust `GraphwarPlane`（精确子节点序 `["AxisDrawer", "EntityDrawer", "EffectDrawer"]`、`clip_contents=true`、相对 `z_index` `z-1/z/z+1/z+2/z+3`、`FULL_CANVAS_RECT`、`libm::ceil` 局部脏区更新、5 枚彗星头圆 `0.13..0.09`、统一 56 B `EffectGroup`/48 B `Particle` `EffectDrawer`、`GwTargetSet` 接管 `GraphwarTargetManager`）与活体 `GraphwarFunctionInput`（43 项折字表、死键 `^`、`OffsetLabel`/`FxTextureButton` 同步、C-07 零上下键历史）；退役删除 **5 个文件共 644 行**（`client/src/play/function_input.gd 264` + `.uid`、`client/src/play/keyboard_input.gd 80`、`client/src/game/effect_layer.gd 151`、`client/src/game/target_set.gd 149`），`client/src/screens/play_screen.gd` 从 3,772 行降至 **3,407 行（−365 行，总计 −1,009 行 GDScript，零命令式画布绘制残留）**。
      - **Wave 4 Slice 3A 60 Hz 活体 Rust 运行时与对局/联机/回放整段切换（`8001b5e` + `98a9982`）**：解除 [16-client.md](16-client.md) §58 门禁，在 `GraphwarRootNode` 上正式启用 60 Hz `GraphwarBackend::process`（`LiveGameClient` + 内嵌双栈 `[::]:0` `GraphwarGameServer` 含 `0.0.0.0:0` 回退与 `local_connect_addr()` + 活体 TCP `GraphwarClientConnectionHandler` + `GraphwarReplayPlayer`），端到端跑通全部四模式（战役 / 双栈 LAN 主机 / 联机加入 / 回放）；`FunctionDrawer` 彗星头迁至 `z+1`、Bot 未钳位 `difficulty_params(level)` 与 25.0 s 墙钟、`GraphwarFunctionInput` 对齐原版 `process()`；删除 **8 份仿制 GDScript + 2 `.uid`（−5,359 行）** 与 **4 份无用 `_scaffold/*_class.rs`（−1,421 行）**，`client/src/{screens,play,game,net}/` 全部清零；`GraphwarGameClient::process` 与 `GraphwarTurnManager::get_end_of_turn_tick` 升至 F1（`F1 = 366/527`）。
      - **Wave 4 Slice 3B 最终主场景与外壳切换（`ed523f9`，关闭 C-15）**：`client/scenes/main.tscn` 替换为与 `recovered-src/main.tscn` **逐字节一致**的原版入口场景（配套 15 份 `*.tscn.remap` 含 `GameSetup.tscn.remap` 与 6 份平台 holder 链接），从 `client/project.godot` 移除 `[autoload] App`，删除最后 **14 份仿制 GDScript（2,698 行）+ 12 `.uid`**（`main.gd`、`app/*`、`core/*`、`ui/*`），`client/src/` 现仅含回收的原版视图脚本 `views/*.gd`（44/44 逐字节一致，**非视图 `.gd` = 0**）；`client/tools/selftest_runner.gd` 直接加载纯原版 `main.tscn` 跑通全 34 组自检（`tests/wave4_slice3b_truth.rs` 验收）。Xvfb 1920×1160 对原版 Linux 2.0.60（`opengl3`）实测：**9/9 静态与核心屏 `0 px (0.0000%, max|Δ|=0, PASS)`**（`menu`/`campaign`/`level_popup`/`player_skins`/`player_faces`/`player_hats`/`lan_lobby_local`/`replay_lobby`/`endgame_popup`），`replay_play` `856 px (0.0384%)`，`replay_end` `1,126 px (0.0506%)`，`match_ready` `1,343 px (0.0603%)`，`match_play` `1,611 px (0.0723%, 低于原版噪声 10×)`，`game_setup`/`add_bot` `986 px (0.0443%, 仅左下角随机端口)`，全部 `L2=0`（[16-client.md](16-client.md) §58）。
-     - **冲突关闭**：C-01（三平台 `SampleInterleaved` + 原样 `out.stop` + `A/D/H/E/F` 精确延迟提交，`647 / 647 / 647`）、C-02（全平台 `H = wrapping_u32(T + 60 + ⌊Istop/30⌋)` + 342/342 冻结回放）、C-03（四构建 8/8 `score_function` Normal `V = source_len + 2` / DiffEq `source_len`）、C-04（三平台 21/21 `RcInner + 0x135 == gsm + 0x11d` 5 关写点）、C-05（三平台 56 B `EffectGroup` + 48 B `Particle`，603/603 步进逐位）、C-07（四构建 tag 33/35 发射/订阅与消费链闭环）、C-09（`+0x1705 = Option<GraphwarGameState>`）、C-11（三平台 `calculate_shot_results` 稳定排序仅按 `u32` `step_index` 无次键）、**C-15（纯原版 `main.tscn` + `client/src/` 0 份仿制 GDScript 全端收官）**、C-16（`0x9ba978 -> 0x8ab200` = `CanvasItem::set_visible`）、C-17（`0x418820` 仅 `set_visible`；`0x4183b0` 唯一调用方 `0x3afdde`）、C-18（`GraphwarAdSwitch` 基类 `Control`）、C-19（PlayerScreen 整屏切换）；另 `0x4c5b50` 换队闭包父绑定已解决。
+     - **冲突关闭**：C-01（三平台 `SampleInterleaved` + 原样 `out.stop` + `A/D/H/E/F` 精确延迟提交，当时为 `647 / 647 / 647`）、C-02（全平台 `H = wrapping_u32(T + 60 + ⌊Istop/30⌋)` + 342/342 冻结回放）、C-03（四构建 8/8 `score_function` Normal `V = source_len + 2` / DiffEq `source_len`）、C-04（三平台 21/21 `RcInner + 0x135 == gsm + 0x11d` 5 关写点）、C-05（三平台 56 B `EffectGroup` + 48 B `Particle`，603/603 步进逐位）、C-07（四构建 tag 33/35 发射/订阅与消费链闭环）、C-09（`+0x1705 = Option<GraphwarGameState>`）、C-11（三平台 `calculate_shot_results` 稳定排序仅按 `u32` `step_index` 无次键）、**C-15（纯原版 `main.tscn` + `client/src/` 0 份仿制 GDScript 全端收官）**、C-16（`0x9ba978 -> 0x8ab200` = `CanvasItem::set_visible`）、C-17（`0x418820` 仅 `set_visible`；`0x4183b0` 唯一调用方 `0x3afdde`）、C-18（`GraphwarAdSwitch` 基类 `Control`）、C-19（PlayerScreen 整屏切换）；另 `0x4c5b50` 换队闭包父绑定已解决。
      - **原版机器码对拍**：`player_config_oracle.py` 110 + `campaign_control_oracle.py` 91 + `remote_dispatch_oracle.py` 133 + `client_remote_dispatch_oracle.py` 177 = **511** 条场景，另 `entry_change_team_oracle.py` 18 条；`remote_dispatch_audit.py` 154 条前缀探针 + 2 条负对照。
      - **Rust 控制器核（全端收官）**：纯原版 `client/scenes/main.tscn` 直接以 `GraphwarRootNode` 为根节点启动，挂载全 15 屏/弹窗、`ButtonManager`、5 绘制器、`GraphwarFunctionInput` 与 60 Hz `GraphwarBackend::process` 四模式运行时，`client/src/` 零仿制 GDScript（0 行）。
      - **活体远端分发**：`ModuleContainerRemoteHost` 把 `handle_server_remote_event`（`0x3e2830`，74/74）接入 19 个真实管理器与载荷化 `GraphwarEventQueue`，`tests/remote_manager_wiring.rs` 端到端覆盖 41 个显式下行 tag 与 33 个默认 tag；`0x4780c0` `GraphwarGameStateManager::set_state` 升至 F1，`report_fired_function` 对齐 `Vec::retain`。服务端上行 `handle_client_remote_event`（`0x3dee00`，74/74 + 177 条 Unicorn 对拍）亦已通过 `ModuleContainerClientRemoteHost` + 全载荷 `QueuedEvent`（tag 5/6/10/71）与实装 GSM 生命周期（`request_new_player` `0x4739c0`、`add_soldier_to_player` `0x474a10`、`request_update_function` `0x475f50`、`start_game` `0x46f690`、`fire_functions_on_container`、`execute_results_on_container`）完成 C2S→GSM→S2C 25 请求全链路端到端打通（`tests/gsm_c2s_e2e_truth.rs`，GSM 32/33 F1）。
@@ -45,7 +45,7 @@ P1 为已完成的迁移记录，行数与截图数据仅对应各批次。接�
    - **1.3 后续工作焦点**：P1 客户端切换与活体服务端 `EntityRemoved` GSM 接线均已收官；下一步聚焦下述 **P2（共享落点的源码边界、管理器的真实调用链）**、**P3（需 Windows 宿主机/真机的少量开放冲突）** 与 **P4（符号来源复核与攻略手册剩余 `[推断]`/`[未知]` 证据补全）**。
    - **1.4 地址审计**。`impl_audit.py` 对 `pin=addr` 的 `keep` 仅表示保留落点。`0x438880` 和 `0x444fd0` 在 `fixtures/impl_mismatch.tsv` 中为 `keep`，在 `fixtures/function_coverage.tsv` 的严格类型检查中仍为 `tight-mismatch`，不能视作已证同类型。两项均无原名，已用 macOS 双架构核查 [`connect` 与 `retain` 的闭包归属](19-android.md#72-两条-linux-严格类型记录)。
 2. **P2 — 源码边界与调用关系**。30 个共享落点中，关卡部分的 17 个落点（35 条 F1）已按[生成器实参](06-verification.md#63-关卡开场和普通对局的生成回调)核对并恢复父方法内的闭包。其余落点继续区分泛型复用、回调注册与独立实现。节点排除见 C-20。Android 无项目行号的 132 组已逐项区分归属，仍需核对行为。见[最初的八个待查组](06-verification.md#56-安卓源码组归属与关卡预览表)和[机器人线程](06-verification.md#62-机器人计算线程与结果交付)。C-22 的关卡构造与查表已关闭。查服务端、准备页、构造订阅、双端评分与大厅来源前，先读[验证 §51–55](06-verification.md#51-本机服务端与房间广播)和[管理器台账](161-manager-gaps.md)，按已观测路径划定缺口。
-3. **P3 — 证据冲突**。原生 Windows 的数学库与浮点环境见 C-12。生命语义、跨构建定名、注册胶水与回放字段互斥分别见 C-06、C-08、C-10、C-13。开放状态以[冲突表](CONFLICTS.md)为准。
+3. **P3 — 证据冲突**。原生 Windows 的数学库与浮点环境见 C-12。生命语义、跨构建定名、注册胶水与回放字段差异分别见 C-06、C-08、C-10、C-13。开放状态以[冲突表](CONFLICTS.md)为准。
 4. **P4 — 定名与攻略手册**。按 `fixtures/function_coverage.tsv` 的现用名称来源和 `fixtures/naming_android.tsv` 的逐行裁决复核。179 条是 T87 输入样本，其中已有位置键补名和非游戏符号。攻略手册按[证据索引](guide/README.md)补齐缺失的真机观测。
 
 ## 2. 环境与常用复算命令
@@ -105,7 +105,7 @@ python3 tools/frame_diff.py --orig .agent-work/cap_original --mine .agent-work/c
 | 假设 / 方向 | 结论 | 关键证据 |
 |---|---|---|
 | “回放对不上是因为旧版本录制” | 否 | 当前版本新录的 bot-vs-bot 局出现完全相同的 1 ulp 偏差；unicorn 直调原版 `.so` 的输出与我方一致。 |
-| “调整采样步长/精度/起点可突破 647/1080” | 否 | 扫描 29 组假设配置，最高仍为 647，无一修复；真因是 211 批回放文件自身字段互斥 + 210 批机制缺口。 |
+| “旧扫描证明离线复算至多命中 647 批” | 否 | `fixtures/hypothesis_sweep.tsv` 的 647 只适用于当时的候选和驱动。补入实体移除后各轴为 652/1080。见[验证 §64](06-verification.md#64-实体移除与死亡排期)。 |
 | “修正常数打印-回代链路引入 1 ulp” | 否 | `corrected_function == function` 在 184/184 DiffEq 批中一致；常数 token 与真机印字 21/21 零 ulp 差。 |
 | “1 ulp 出在 AI 开火路径” | 未复现（停查） | 实测 LAN+AI 对局中传入 `0x3c5f70` 的 `&Point` 等于 `start_x`（3/3，0 ulp）；打印级判据无判别力。 |
 | “重叠/串发导致整批命中崩溃” | 否 | 89 发交叉命中 0/178；真因是同批更早爆炸的洞已写入掩膜且 `end_x` 早一个采样点。 |
@@ -120,10 +120,10 @@ python3 tools/frame_diff.py --orig .agent-work/cap_original --mine .agent-work/c
 
 ## 4. 两把验证尺子
 
-区分以下两种验证口径，避免将离线回放天花板误解为源码复原上限：
+两种验证口径需要分别报告。
 
 1. **单元级机器码对拍**（我方提供输入，直接用 unicorn 运行原版机器码比对输出）：没有理论天花板。目前求值器 372/372、采样器 224 条夹具（Normal/ODE 各 112 条）均已实现逐位相等。
-2. **离线回放端到端复现**（从历史回放文件反推输入）：受限于回放文件自身的 3 位小数修正常数、`end_x` 与 `pos_x` 双读点互斥以及随机/时钟因素，离线口径硬上界为 `869/1080 (80.5%)`。改用真机运行时抓取全精度输入可大幅抬高该上限，代价是每次仅覆盖单次运行。
+2. **离线回放端到端复现**用历史回放反推输入。要区分线上计算、录制前的数据转换、读取时的浮点解析与比对字段。仅凭三位小数修正文本和部分坐标差异无法推导离线复现上限。参见 [C-13](CONFLICTS.md)。
 
 > **红线**：运行时抓到的真机数据只能作为双方的**共同输入**来比对输出，严禁把抓到的原版输出直接塞回计算过程充当断言。
 

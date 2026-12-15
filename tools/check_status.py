@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""用已提交的 TSV 核对 README 和状态页的现行数字。只读，不改历史快照。"""
+"""用已提交的台账和冻结护栏核对现行数字。只读，不改历史快照。"""
 import csv
+import json
 import re
 from collections import Counter
 from pathlib import Path
@@ -107,6 +108,25 @@ def main():
           f"（{m} + {by_sub['entry:no-loc']} + {by_sub['entry:split-loc']}）",
           f"{sum(candidates.values())} 条待查线索", f"{x} 个无项目行号的源码组",
           f"{methods} 组同类型方法", f"{free} 组自由函数", f"{layered} 组分层锚点", f"{review} 组待核查")
+    axes = json.loads((ROOT / "fixtures/guardrails.json").read_text(encoding="utf-8"))["axes"]
+    guide = (ROOT / "docs/guide/08-回放格式.md").read_text(encoding="utf-8")
+    names = ("fire", "batch", "batch_conv")
+    for label, numerator, denominator in [
+        ("内容命中（逐字段）", "content_ok", "batches"),
+        ("事件种类序列", "kind_seq_ok", "batches"),
+        ("死亡对照（延迟段）", "deaths_ok", "deaths_checked"),
+        ("挖洞坐标（延迟段）", "destroy_ok", "destroy_checked"),
+    ]:
+        # 使用整行比对，防止三轴交换位置、少一列，或同一个数字碰巧出现在另一列。
+        cells = [f"`{axes[a][numerator]} / {axes[a][denominator]}`" for a in names]
+        check(status, f"| {label} |", "| " + " | ".join(cells) + " |")
+    for name in names:
+        axis = axes[name]
+        check(readme, "| **回放三轴对拍**", f"`{name}` {axis['content_ok']}",
+              f"{axis['kind_seq_ok']}/{axis['batches']}", f"{axis['deaths_ok']}/{axis['deaths_checked']}",
+              f"{axis['destroy_ok']}/{axis['destroy_checked']}")
+        check(guide, f"| `{name}` |", f"批 {axis['batches']} / 内容 {axis['content_ok']} / "
+              f"种类序列 {axis['kind_seq_ok']}（延迟死亡 {axis['deaths_ok']}/{axis['deaths_checked']}）")
     if errors:
         raise SystemExit("\n".join(errors))
     print(f"现行统计核对通过，Linux {n} 行、全局 {len(linux):,} 个起点，Android {x} 组。")

@@ -25,10 +25,9 @@
 //! 可以直接对**接线后**的产物做归因分桶（桶名含义见那个脚本头部表）。
 use gw2_rebuild::_scaffold::diffconv::{strict_policy, ConvPredictor};
 use gw2_rebuild::_scaffold::replaydiff::{
-    captured_execution_tick, class_name, compare_batch, split_batches, DiffClass, Inputs, Msg,
+    captured_execution_tick, class_name, compare_batch, queued_deaths, split_batches, DiffClass, Inputs, Msg,
     Policy, Replay,
 };
-use gw2_rebuild::graphwar_shot_calculator::settle::Target;
 use std::io::Write;
 
 fn kind_of(m: &Msg) -> String {
@@ -344,47 +343,18 @@ fn main() {
             continue;
         }
         let inputs = Inputs::scan(&replay, batches[0].start);
-        let soldiers: Vec<Target> = inputs
-            .pos
-            .iter()
-            .filter(|(id, _)| inputs.alive.get(id).copied().unwrap_or(true))
-            .map(|(id, (x, y))| Target { id: *id, x: *x, y: *y, radius: 0.5 })
-            .collect();
-        let new_pred = || {
-            ConvPredictor::new(
-                &inputs.obstacles,
-                soldiers.clone(),
-                gw2_rebuild::_scaffold::diffconv::mode_of(&inputs.room.function_mode),
-            )
-        };
-        // 两个预测器各自独立（状态自带，不能共用）
-        let mut preds = [new_pred(), new_pred()];
-        let mut cursors = [0usize, 0usize];
+        // 两个预测器只共享输入序列，各自推进死亡和障碍状态。
+        let mut preds = [ConvPredictor::from_inputs(&inputs), ConvPredictor::from_inputs(&inputs)];
+        let mut updates = inputs.into_updates(&replay);
         for t in tallies.iter_mut() {
             t.files_ok += 1;
         }
 
         for (idx, b) in batches.iter().enumerate() {
-            // 皮肤 / 模式是**输入**（加入链里的 `SkinGraphicsInfo`），从文件开头扫
-            for k in 0..2 {
-                for m in &replay.msgs[cursors[k]..b.start] {
-                    match m.kind.as_str() {
-                        "FunctionModeInfo" => {
-                            if let Some(s) = m.get_str("function_mode") {
-                                preds[k].mode = gw2_rebuild::_scaffold::diffconv::mode_of(&s);
-                            }
-                        }
-                        "SkinGraphicsInfo" => {
-                            if let (Some(id), Some(s)) =
-                                (m.get_i64("entity_id"), m.get_str("graphics_str"))
-                            {
-                                preds[k].skin.insert(id, s);
-                            }
-                        }
-                        _ => {}
-                    }
+            for change in updates.before(b.start) {
+                for pred in &mut preds {
+                    pred.apply_input(&change);
                 }
-                cursors[k] = b.start;
             }
             if b.shots.is_empty() {
                 continue;
@@ -509,7 +479,7 @@ fn main() {
                             "\"our_kinds\":[{}],\"obs_kinds\":[{}],\"bm_equal\":{},\"kind_multiset_equal\":{},",
                             "\"loo\":{{\"state\":{},\"deff\":{},\"expl\":{},\"state_deff\":{},\"struct\":{}}},",
                             "\"diffs\":[{}],\"missing\":{},\"extra\":{},\"collapsed\":{},\"invalid\":{},",
-                            "\"killed\":[{}],\"obs_deaths\":[{}],",
+                            "\"killed\":[{}],\"obs_deaths\":[{}],\"queued_deaths\":{},",
                             "\"blocked\":{},\"obs_destroy\":[{}],",
                             "\"our_destroy_in_window\":{},\"obs_destroy_in_window\":{}}}"
                         ),
@@ -539,6 +509,7 @@ fn main() {
                         invalid,
                         killed.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","),
                         obs_deaths.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","),
+                        serde_json::to_string(&queued_deaths(&ours)).unwrap(),
                         blocked_at
                             .map(|(x, y)| format!("[{},{}]", jnum(x), jnum(y)))
                             .unwrap_or_else(|| "null".into()),

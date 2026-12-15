@@ -1092,6 +1092,14 @@ pub fn captured_execution_tick(messages: &[Msg]) -> Option<u32> {
         .map(|active| (active as u32).wrapping_sub(60))
 }
 
+/// 记录实际发出的死亡排期，独立于每发轨迹的碰撞清单与回放的 LifeInfo。
+pub fn queued_deaths(messages: &[Msg]) -> Vec<(i64, i64)> {
+    messages.iter()
+        .filter(|m| m.kind == "LifeQueuedDeath")
+        .filter_map(|m| Some((m.get_i64("entity_id")?, m.get_i64("tick")?)))
+        .collect()
+}
+
 /// 从回放里切出所有结算批。
 pub fn split_batches(r: &Replay) -> Vec<Batch> {
     let mut out = Vec::new();
@@ -1193,8 +1201,11 @@ fn last_team_before(r: &Replay, upto: usize, entity: i64) -> Option<String> {
 // ===========================================================================
 
 use crate::game::{Match, Submission};
+use crate::graphwar_entity_effect_manager::BOT_SKIN_PREFIX;
+use crate::graphwar_soldier_manager::SoldierTable;
 use crate::server::RoomState;
 use crate::graphwar_shot_calculator::settle::Target;
+use std::collections::{BTreeMap, VecDeque};
 
 /// 从回放里攒出来的**输入态**（几何与身份）；不含 tick。
 pub struct Inputs {
@@ -1203,15 +1214,37 @@ pub struct Inputs {
     pub obstacles: Vec<(f64, f64, f64)>,
     /// 每个士兵的坐标（`PosInfo`；回放里恰好等于 `FunctionPoints.start`，实测 1290/1290）
     pub pos: std::collections::BTreeMap<i64, (f64, f64)>,
+    /// 碰撞半径与坐标由同一条 PosInfo 更新。省略半径的旧合成样本沿用 0.5。
+    radius: BTreeMap<i64, f64>,
     pub team: std::collections::BTreeMap<i64, String>,
     pub alive: std::collections::BTreeMap<i64, bool>,
     /// 靶子（`TargetInfo`，tag 23）⇒ 出生登记 `SparkEffect`
     pub targets: Vec<i64>,
-    /// 皮肤名（`SkinGraphicsInfo`，tag 51，`entity_id -> graphics_str`）⇒ `bot_` 前缀改成 `AshEffect`
+    /// 已投影到士兵的 Ash 登记。所有者的皮肤和士兵的显示贴图不能混用。
     pub skins: Vec<(i64, String)>,
+    roster: InputRoster,
+    cursor: usize,
 }
 
 impl Inputs {
+    pub(super) fn field(&self) -> Vec<Target> {
+        self.pos.iter()
+            .filter(|(id, _)| self.alive.get(id).copied().unwrap_or(true))
+            .map(|(&id, &(x, y))| Target { id, x, y, radius: self.radius.get(&id).copied().unwrap_or(0.5) })
+            .collect()
+    }
+
+    pub fn offline_match(&self, tick: i64) -> Match {
+        let mut model = Match::new(self.room.clone(), self.obstacles.clone(), self.field(), (tick, 0));
+        for &id in &self.targets {
+            model.load_live_target(id, 1);
+        }
+        for (id, skin) in &self.skins {
+            model.note_skin_graphics(*id, skin);
+        }
+        model
+    }
+
     pub fn scan(r: &Replay, upto: usize) -> Inputs {
         let mut room = RoomState {
             room_name: "Graphwar Game".into(),
@@ -1223,16 +1256,31 @@ impl Inputs {
         };
         let mut obstacles = Vec::new();
         let mut pos = std::collections::BTreeMap::new();
+        let mut radius = BTreeMap::new();
         let mut team = std::collections::BTreeMap::new();
         let mut alive = std::collections::BTreeMap::new();
         let mut targets: Vec<i64> = Vec::new();
-        let mut skins: Vec<(i64, String)> = Vec::new();
-        for m in &r.msgs[..upto.min(r.msgs.len())] {
+        let mut roster = InputRoster::default();
+        let mut skins = BTreeMap::new();
+        let cursor = upto.min(r.msgs.len());
+        for m in &r.msgs[..cursor] {
+            roster.observe(m, |event| match event {
+                ReplayInput::Skin(id, name) => {
+                    skins.insert(id, name);
+                }
+                ReplayInput::Mode(name) => room.function_mode = name,
+                ReplayInput::Removed(id) => {
+                    let id = i64::from(id);
+                    pos.remove(&id);
+                    radius.remove(&id);
+                    team.remove(&id);
+                    alive.remove(&id);
+                    targets.retain(|&v| v != id);
+                    skins.remove(&id);
+                }
+            });
             match m.kind.as_str() {
                 "AxisModeInfo" => room.axis_mode = m.get_str("axis_mode").unwrap_or(room.axis_mode),
-                "FunctionModeInfo" => {
-                    room.function_mode = m.get_str("function_mode").unwrap_or(room.function_mode)
-                }
                 "TurnModeInfo" => room.turn_mode = m.get_str("turn_mode").unwrap_or(room.turn_mode),
                 "TimeModeInfo" => room.time_mode = m.get_str("time_mode").unwrap_or(room.time_mode),
                 "GameNameInfo" => room.room_name = m.get_str("game_name").unwrap_or(room.room_name),
@@ -1245,6 +1293,7 @@ impl Inputs {
                 "PosInfo" => {
                     if let Some(id) = m.get_i64("entity_id") {
                         pos.insert(id, (m.get_f64("pos_x").unwrap_or(0.0), m.get_f64("pos_y").unwrap_or(0.0)));
+                        radius.insert(id, m.get_f64("radius").unwrap_or(0.5));
                     }
                 }
                 "TeamInfo" => {
@@ -1255,11 +1304,6 @@ impl Inputs {
                 "TargetInfo" => {
                     if let Some(id) = m.get_i64("target_id") {
                         targets.push(id);
-                    }
-                }
-                "SkinGraphicsInfo" => {
-                    if let Some(id) = m.get_i64("entity_id") {
-                        skins.push((id, m.get_str("graphics_str").unwrap_or_default()));
                     }
                 }
                 "LifeInfo" => {
@@ -1273,7 +1317,107 @@ impl Inputs {
                 _ => {}
             }
         }
-        Inputs { room, obstacles, pos, team, alive, targets, skins }
+        Inputs {
+            room, obstacles, pos, radius, team, alive, targets,
+            skins: skins.into_iter().collect(), roster, cursor,
+        }
+    }
+
+    /// 只保留首批以后可独立重放的输入，不缓存结算输出。
+    pub fn into_updates(mut self, r: &Replay) -> ReplayUpdates {
+        let mut updates = ReplayUpdates::default();
+        for (i, m) in r.msgs.iter().enumerate().skip(self.cursor) {
+            self.roster.observe(m, |event| updates.pending.push_back((i, event)));
+        }
+        updates
+    }
+}
+
+/// 文件中的 SoldierInfo 可晚于所有者的皮肤。出生时继承当时的皮肤；
+/// 后到的 bot_ 只改写名下士兵，普通皮肤不会撤销已登记的 Ash。
+#[derive(Default)]
+struct InputRoster {
+    soldiers: SoldierTable,
+    bot_skins: BTreeMap<u32, String>,
+}
+
+impl InputRoster {
+    fn observe(&mut self, m: &Msg, mut emit: impl FnMut(ReplayInput)) {
+        let id = |key| m.get_i64(key).and_then(|n| u32::try_from(n).ok());
+        match m.kind.as_str() {
+            "SoldierInfo" => {
+                let (Some(sid), Some(owner)) = (id("soldier_id"), id("player_id")) else { return };
+                self.soldiers.set_silent(sid, owner);
+                if let Some(skin) = self.bot_skins.get(&owner) {
+                    emit(ReplayInput::Skin(i64::from(sid), skin.clone()));
+                }
+            }
+            "SkinGraphicsInfo" => {
+                let (Some(owner), Some(skin)) = (id("entity_id"), m.get_str("graphics_str")) else { return };
+                if skin.starts_with(BOT_SKIN_PREFIX) {
+                    for sid in self.soldiers.get_soldiers_from_owner(owner) {
+                        emit(ReplayInput::Skin(i64::from(sid), skin.clone()));
+                    }
+                    self.bot_skins.insert(owner, skin);
+                } else {
+                    self.bot_skins.remove(&owner);
+                }
+            }
+            "EntityRemoved" => {
+                if let Some(entity) = id("entity_id") {
+                    self.bot_skins.remove(&entity);
+                    self.soldiers.handle_entity_removed_event(entity);
+                    // 子实体的移除在回放中另有独立记录。
+                    self.soldiers.take_outbox();
+                    emit(ReplayInput::Removed(entity));
+                }
+            }
+            "FunctionModeInfo" => {
+                if let Some(name) = m.get_str("function_mode") {
+                    emit(ReplayInput::Mode(name));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct ReplayUpdates {
+    pending: VecDeque<(usize, ReplayInput)>,
+}
+
+impl ReplayUpdates {
+    /// 计算批的起始下标为开区间的右端。相同 tick 也按文件顺序处理。
+    pub fn before(&mut self, start: usize) -> impl Iterator<Item = ReplayInput> + '_ {
+        std::iter::from_fn(move || {
+            if self.pending.front()?.0 >= start {
+                return None;
+            }
+            self.pending.pop_front().map(|(_, event)| event)
+        })
+    }
+}
+
+/// 批次之间允许重放的外部输入。排除伤亡、效果和挖洞等结算输出。
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReplayInput {
+    Mode(String),
+    Skin(i64, String),
+    Removed(u32),
+}
+
+impl ReplayInput {
+    /// batch 轴固定建局模式，fire 轴和独立对照驱动跟随模式变更。
+    pub fn apply(&self, model: &mut Match, follow_mode: bool) {
+        match self {
+            Self::Mode(mode) if follow_mode => model.set_function_mode_wire(mode),
+            Self::Mode(_) => {}
+            Self::Skin(id, skin) => {
+                model.note_skin_graphics(*id, skin);
+            }
+            Self::Removed(id) => model.handle_entity_removed(i64::from(*id)),
+        }
     }
 }
 
@@ -1286,14 +1430,8 @@ impl Inputs {
 pub struct Predictor {
     model: Match,
     pub policy: Policy,
-    /// 回放里的 `FunctionModeInfo` 时刻表：`(报文下标, 模式)`，按出现顺序。
-    ///
-    /// 为什么不是"建模型时读一次"：**模式是可以在局中改的**（`FunctionModeInfo` 是设置广播，
-    /// 语料里 125 份回放在同一文件里出现过两种取值）。二进制里写它的是 46 号事件的处理器，
-    /// 读它的是**每次开火** ⇒ 输入流喂到哪一批，开火就该用那一刻的模式（`docs/06-verification.md` (6-33.3)）。
-    mode_schedule: Vec<(usize, crate::graphwar_mode_manager::FunctionMode)>,
-    /// 已经喂进模型的表项游标。
-    mode_cursor: usize,
+    /// 只读首批建模后到达的外部输入，用文件顺序区分同 Tick 的先后。
+    updates: ReplayUpdates,
     /// Derived from captured FunctionActive A, not the CalculatingResults envelope timestamp.
     execution_origins: std::collections::BTreeMap<usize, u32>,
 }
@@ -1318,51 +1456,12 @@ impl Predictor {
     /// 用回放**第一批之前**的输入态建模型。
     pub fn new(r: &Replay, first_batch_start: usize, policy: Policy) -> Result<Self, String> {
         let inputs = Inputs::scan(r, first_batch_start);
-        let soldiers: Vec<Target> = inputs
-            .pos
-            .iter()
-            .filter(|(id, _)| inputs.alive.get(id).copied().unwrap_or(true))
-            .map(|(id, (x, y))| Target { id: *id, x: *x, y: *y, radius: 0.5 })
-            .collect();
-        if soldiers.is_empty() {
-            return Err("回放里没有 PosInfo，建不出局面".into());
+        let base_tick = r.msgs.get(first_batch_start).map_or(1, |m| m.tick);
+        let model = inputs.offline_match(base_tick);
+        if model.soldiers.is_empty() {
+            return Err("回放里没有可用的 PosInfo，建不出局面".into());
         }
-        let base_tick = r
-            .msgs
-            .get(first_batch_start)
-            .map(|m| m.tick)
-            .unwrap_or(1);
-        let mut model = Match::new(
-            inputs.room.clone(),
-            inputs.obstacles.clone(),
-            soldiers,
-            (base_tick, 0),
-        );
-        // ── 把"出生登记"喂进去（2026-11-07）：死亡特效照抄登记表，查不到就一条都不发。
-        // 不喂这两样，回放对拍器里每个实体都走"出生时还没有皮肤"⇒ 全 DeathEffect，
-        // 与旧实现逐字节相同，问题问不出来。见 `docs/16-client.md` §33.5。
-        // 靶子是 **Team2**（`docs/150`：打靶关的胜负 = Team2 全灭），u8 编码 1。
-        for id in inputs.targets.iter() {
-            model.load_live_target(*id, 1);
-        }
-        for (id, g) in inputs.skins.iter() {
-            model.note_skin_graphics(*id, g);
-        }
-        // `FunctionModeInfo` 的**时刻表**（全文件扫一遍）。模型建好时用的是
-        // "第一批之前"的那个值（`Inputs::scan` 已经把它放进 `room.function_mode`），
-        // 之后的每一条按报文下标在 [`Predictor::predict`] 里补齐。
-        let mut mode_schedule = Vec::new();
-        for (i, m) in r.msgs.iter().enumerate() {
-            if m.kind == "FunctionModeInfo" {
-                if let Some(s) = m.get_str("function_mode") {
-                    let fm = crate::game::function_mode_of(&s);
-                    // 同值连续出现不必重复入表（只是省几条比较）
-                    if mode_schedule.last().map(|e: &(usize, _)| e.1) != Some(fm) {
-                        mode_schedule.push((i, fm));
-                    }
-                }
-            }
-        }
+        let updates = inputs.into_updates(r);
         let execution_origins = split_batches(r)
             .iter()
             .filter_map(|batch| {
@@ -1370,18 +1469,7 @@ impl Predictor {
                     .map(|tick| (batch.start, tick))
             })
             .collect();
-        Ok(Predictor { model, policy, mode_schedule, mode_cursor: 0, execution_origins })
-    }
-
-    /// 把模型的状态对齐到"第 `upto` 条报文之前"：目前只有函数模式这一项会随报文变。
-    fn sync_mode(&mut self, upto: usize) {
-        while let Some((idx, fm)) = self.mode_schedule.get(self.mode_cursor).copied() {
-            if idx >= upto {
-                break;
-            }
-            self.model.set_function_mode(fm);
-            self.mode_cursor += 1;
-        }
+        Ok(Predictor { model, policy, updates, execution_origins })
     }
 
     /// 预测一批：**批内 ≥2 发**时一次 `Match::fire_batch`，单发批仍走 `Match::fire`。
@@ -1401,8 +1489,9 @@ impl Predictor {
     /// 单发批的行为**逐位不变**（`fire(f)` ≡ `fire_batch(&[f])`），所以这条分支只影响
     /// `shots ≥ 2` 的批。`--drive batch` 走的是 `Match` 的另一套接线，不受影响。
     pub fn predict(&mut self, batch: &Batch, obs_start_tick: i64) -> BatchPrediction {
-        // 本批之前到达的 `FunctionModeInfo` 先喂进去（模式是输入、不是常量）
-        self.sync_mode(batch.start);
+        for change in self.updates.before(batch.start) {
+            change.apply(&mut self.model, true);
+        }
         // Derive T from captured A when present; envelope fallback is content-only.
         let execution_tick = self
             .execution_origins

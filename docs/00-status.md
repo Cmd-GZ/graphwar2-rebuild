@@ -88,7 +88,7 @@ python3 tools/coverage_matrix.py --check
 |---|---|---|---|
 | 函数身份归属 | 527 个有项目行号归属，另有 48 个独立实现入口 | 13,263 个 `.text` 起点 | 归属含 101 条排除项。独立实现、内部分段与未定身份分列，见 §2.1 |
 | 符号命名 | 当前取名来源为 v2 锚定 312 条、Android 补名 52 条 | `fixtures/function_coverage.tsv` 的 527 个起点 | 其余来源含预测及未命名。T87 的 179 条是当时的输入集，含 52 条位置键补名、21 条非游戏符号和 106 条未定，见 `fixtures/naming_android.tsv`。 |
-| 离线回放行为对拍 | `fire` / `batch` / `batch_conv` 内容命中均为 `647 / 1080` | 401 份冻结回放的 1080 结算批 | 失败 433 批中：A 档（回放自相矛盾）211 批、B 档（机制已定位）210 批、C 档（三条开放线）12 批；离线硬上界 869 / 1080（80.5%） |
+| 离线回放行为对拍 | `fire` / `batch` / `batch_conv` 内容命中均为 `652 / 1080` | 401 份冻结回放中 282 份有发射，共 1080 个非空结算批 | 428 批仍有字段差异。离线复现上限未知，见 [C-13](CONFLICTS.md) |
 | 客户端源码化 | 20 份屏幕与条目场景、入口 `main.tscn` 和 `name_label.tscn`，另有 44 份视图 `.gd`。入口和名字标签与回收文本逐字节一致。15/15 屏、5 绘制器、输入框和四模式 60 Hz 运行时使用 Rust | 原版 Rust 控制器 | `client/src/` 已无仿制 GDScript 控制器（C-15 关闭）。实体绘制的实机路径与结构差异见 [§87](16-client.md) |
 
 ## 3. 行为一致：三条驱动轴
@@ -100,20 +100,22 @@ R=.reference/replays/gw2-replays-snapshot/replays
 cargo run --release --offline -q --example replay_attrib -- --dir $R --drive fire  --policy default --json f.jsonl
 cargo run --release --offline -q --example replay_attrib -- --dir $R --drive batch --policy default --json b.jsonl
 cargo run --release --offline -q --example batch_conv    -- --dir $R --policy strict --drive batch --json c.jsonl
-python3 tools/bit_exact_attrib.py --json f.jsonl --axis fire --check-baseline
-python3 tools/bit_exact_attrib.py --json b.jsonl --axis batch --check-baseline
-python3 tools/bit_exact_attrib.py --json c.jsonl --axis batch_conv --check-baseline
+python3 tools/bit_exact_attrib.py --json f.jsonl --axis fire --check-baseline --snapshot "$R"
+python3 tools/bit_exact_attrib.py --json b.jsonl --axis batch --check-baseline --snapshot "$R"
+python3 tools/bit_exact_attrib.py --json c.jsonl --axis batch_conv --check-baseline --snapshot "$R"
+python3 tools/removal_replays.py --snapshot "$R" --json f.jsonl b.jsonl c.jsonl --check
 ```
 
 | 指标 | `fire` | `batch` | `batch_conv`（收敛层） |
 |---|---|---|---|
-| 内容命中（逐字段） | `647 / 1080` | `647 / 1080` | `647 / 1080` |
-| 事件种类序列 | `1075 / 1080` | `1075 / 1080` | `1075 / 1080` |
-| 死亡集合（延迟段） | `366 / 385` | `366 / 385` | `347 / 385` |
+| 内容命中（逐字段） | `652 / 1080` | `652 / 1080` | `652 / 1080` |
+| 事件种类序列 | `1080 / 1080` | `1080 / 1080` | `1080 / 1080` |
+| 死亡对照（延迟段） | `368 / 380` | `368 / 380` | `348 / 380` |
 | 挖洞坐标（延迟段） | `207 / 294` | `207 / 294` | `207 / 294` |
 
 - 权威基线与 401 份回放的逐文件 sha256 指纹保存在 `fixtures/guardrails.json`。
-- 离线回放中存在 211 批无法命中的固有原因（界面 3 位小数有损保存与 `end_x`/`pos_x` 双读点互斥，见 [CONFLICTS.md](CONFLICTS.md) C-13），真正需要继续修复的机制缺口是剩余的 210 批与 12 批开放线。
+- 〔观测〕三轴各自发出的 874 条死亡排期均与原版特效的实体位置、起始 tick 对应。856 个实体按时出现死亡通知，3 个在此前移除，15 个预定时刻晚于记录末尾。`batch_conv` 的延迟段另含 20 批逐发重复命中。详见[验证 §64](06-verification.md#64-实体移除与死亡排期)。
+- 〔未知〕离线字段差异的成因仍须逐项区分。旧有的固定上限推论已撤回，见 [C-13](CONFLICTS.md)。
 
 ## 4. 已完成并有外部验收的模块
 

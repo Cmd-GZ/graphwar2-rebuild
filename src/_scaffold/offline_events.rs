@@ -2,7 +2,17 @@
 
 use crate::events::Event;
 use crate::game::OfflineMatch;
+use crate::graphwar_event_queue::QueuedEvent;
 use crate::graphwar_game_state_manager::SUBSCRIBED_EVENTS;
+use crate::graphwar_life_manager::LifeState;
+use crate::graphwar_shot_calculator::settle::Target;
+
+/// 位置和存活状态必须同时移除。原版生命管理器 0x454420 还会取消待处理的死亡。
+/// 原始回放已包含玩家移除后 0x4556d0 产生的各士兵 ID，逐条消费，避免重复派发。
+pub(super) fn remove_from_field(soldiers: &mut Vec<Target>, life: &mut LifeState, entity_id: u32) {
+    soldiers.retain(|target| target.id != i64::from(entity_id));
+    life.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id });
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GsmEvents {
@@ -59,13 +69,18 @@ impl GsmEvents {
 impl OfflineMatch {
     pub fn handle_tick(&mut self, now_tick: i64) -> Vec<String> {
         self.events.deliver(Event::TickEvent);
-        let due = self.tick(now_tick);
+        let (mut due, holes) = self.drain_tick(now_tick);
         for _ in &due {
+            self.events.publish(Event::LifeInfo);
+        }
+        for _ in &holes {
             self.events.publish(Event::DestroyObstacle);
         }
+        due.extend(holes);
         due
     }
 
+    /// 单个士兵的特效登记。所有者到士兵的展开由 replaydiff::InputRoster 完成。
     pub fn note_skin_graphics(&mut self, id: i64, graphics_str: &str) -> bool {
         self.events.deliver(Event::SkinGraphicsInfo);
         match u32::try_from(id) {
@@ -77,6 +92,10 @@ impl OfflineMatch {
     pub fn handle_entity_removed(&mut self, id: i64) {
         self.events.deliver(Event::EntityRemoved);
         if let Ok(eid) = u32::try_from(id) {
+            remove_from_field(&mut self.soldiers, &mut self.life, eid);
+            self.turns.handle_entity_removed_event(id);
+            self.teams.remove(&id);
+            self.targets.remove(&id);
             let _ = self.entity_effects.handle_entity_removed_event(
                 crate::graphwar_entity_effect_manager::ENTITY_REMOVED_TAG,
                 eid,

@@ -72,17 +72,21 @@ fn main() {
     println!("--- 两条路径逐位一致性（K = 内核 `Match::fire_batch`，C = 收敛层 `ConvPredictor`）---");
     println!("  {}", p.summary());
     println!(
-        "  挖洞点（两边都调 `game::hole_point`）：逐位相同 {} / {}",
+        "  排队挖洞点逐位相同 {} / {}",
         p.destroy_equal, p.destroy_compared
     );
     println!(
-        "  爆炸点（内核 ④ 仍用 stop，收敛层用 hole_point）：相同 {} / {} —— 差的那部分是**内核侧**未接线的 `Y` 类（§24）",
+        "  爆炸点逐位相同 {} / {}",
         p.explosion_equal, p.explosion_compared
     );
     println!(
         "  DiffEq 批 {} / {} 发：**已计入上面的分母**（内核开火路径补了 `Mode`，`docs/06-verification.md` (6-33)）",
         p.diff_eq_batches, p.diff_eq_shots
     );
+    if p.shots == 0 {
+        eprintln!("没有可比较的发射记录，请检查回放路径和窗口。");
+        std::process::exit(2);
+    }
     if p.mismatches_total == 0 && p.shots_identical == p.shots {
         println!(
             "  结论：{} 发（Normal {} + DiffEq {}）**逐位全同**，没有一处不一致",

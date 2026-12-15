@@ -26,11 +26,10 @@
 //!   逐条 diff 的数值幅度、延迟段的两组集合。
 use gw2_rebuild::_scaffold::diffconv::{strict_policy, ConvPredictor};
 use gw2_rebuild::_scaffold::replaydiff::{
-    captured_execution_tick, class_name, compare_batch, split_batches, DiffClass, Inputs, Msg,
+    captured_execution_tick, class_name, compare_batch, queued_deaths, split_batches, DiffClass, Inputs, Msg,
     Policy, Predictor, Replay,
 };
-use gw2_rebuild::game::{Match, Submission};
-use gw2_rebuild::graphwar_shot_calculator::settle::Target;
+use gw2_rebuild::game::Submission;
 use std::io::Write;
 
 fn kind_of(m: &Msg) -> String {
@@ -240,61 +239,20 @@ fn main() {
         // 2026-11-08 之后它与 `fire` 轴**都**按批结算，剩下的唯一差别是**模式时刻表**：
         // 本驱动用建局时读到的模式（不动），`Predictor` 按 `FunctionModeInfo` 逐批更新。
         // ⇒ 两条轴的差 = "局中改模式"这一项（`docs/06-verification.md` (6-39)）。
-        let mut model_batch = if drive == "batch" {
-            let soldiers: Vec<Target> = inputs
-                .pos
-                .iter()
-                .filter(|(id, _)| inputs.alive.get(id).copied().unwrap_or(true))
-                .map(|(id, (x, y))| Target { id: *id, x: *x, y: *y, radius: 0.5 })
-                .collect();
-            let base_tick = replay.msgs[batches[0].start].tick;
-            let mut m = Match::new(inputs.room.clone(), inputs.obstacles.clone(), soldiers, (base_tick, 0));
-            for id in inputs.targets.iter() {
-                m.load_live_target(*id, 1);
-            }
-            for (id, g) in inputs.skins.iter() {
-                let _ = m.note_skin_graphics(*id, g);
-            }
-            Some(m)
-        } else {
-            None
-        };
-        let mut pred_conv = if drive == "conv" {
-            let soldiers: Vec<Target> = inputs
-                .pos
-                .iter()
-                .filter(|(id, _)| inputs.alive.get(id).copied().unwrap_or(true))
-                .map(|(id, (x, y))| Target { id: *id, x: *x, y: *y, radius: 0.5 })
-                .collect();
-            Some(ConvPredictor::new(
-                &inputs.obstacles,
-                soldiers,
-                gw2_rebuild::_scaffold::diffconv::mode_of(&inputs.room.function_mode),
-            ))
-        } else {
-            None
-        };
-        // conv 驱动要从**文件开头**扫皮肤/模式（加入链里的 SkinGraphicsInfo 是输入）
-        let mut conv_cursor = 0usize;
-
+        let mut model_batch = (drive == "batch")
+            .then(|| inputs.offline_match(replay.msgs[batches[0].start].tick));
+        let mut pred_conv = (drive == "conv").then(|| ConvPredictor::from_inputs(&inputs));
+        let mut updates = pred_fire.is_none().then(|| inputs.into_updates(&replay));
         for (idx, b) in batches.iter().enumerate() {
-            if let Some(pc) = pred_conv.as_mut() {
-                for m in &replay.msgs[conv_cursor..b.start] {
-                    match m.kind.as_str() {
-                        "FunctionModeInfo" => {
-                            if let Some(s) = m.get_str("function_mode") {
-                                pc.mode = gw2_rebuild::_scaffold::diffconv::mode_of(&s);
-                            }
-                        }
-                        "SkinGraphicsInfo" => {
-                            if let (Some(id), Some(s)) = (m.get_i64("entity_id"), m.get_str("graphics_str")) {
-                                pc.skin.insert(id, s);
-                            }
-                        }
-                        _ => {}
+            if let Some(updates) = &mut updates {
+                for change in updates.before(b.start) {
+                    if let Some(pc) = pred_conv.as_mut() {
+                        pc.apply_input(&change);
+                    }
+                    if let Some(mb) = model_batch.as_mut() {
+                        change.apply(mb, false);
                     }
                 }
-                conv_cursor = b.start;
             }
             if b.shots.is_empty() {
                 continue;
@@ -469,7 +427,7 @@ fn main() {
                     "\"our_kinds\":[{}],\"obs_kinds\":[{}],\"bm_equal\":{},\"kind_multiset_equal\":{},",
                     "\"loo\":{{\"state\":{},\"deff\":{},\"expl\":{},\"state_deff\":{},\"struct\":{}}},",
                     "\"diffs\":[{}],\"missing\":{},\"extra\":{},\"collapsed\":{},\"invalid\":{},",
-                    "\"killed\":[{}],\"obs_deaths\":[{}],",
+                    "\"killed\":[{}],\"obs_deaths\":[{}],\"queued_deaths\":{},",
                     "\"blocked\":{},\"obs_destroy\":[{}],",
                     "\"our_destroy_in_window\":{},\"obs_destroy_in_window\":{}}}"
                 ),
@@ -499,6 +457,7 @@ fn main() {
                 invalid,
                 killed.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","),
                 obs_deaths.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","),
+                serde_json::to_string(&queued_deaths(&ours)).unwrap(),
                 blocked_at
                     .map(|(x, y)| format!("[{},{}]", jnum(x), jnum(y)))
                     .unwrap_or_else(|| "null".into()),

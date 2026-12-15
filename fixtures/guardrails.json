@@ -7,37 +7,37 @@
     "   内容 608→643、种类序列 947→1075、S 桶 126→0。在这份快照上 fire 轴与 batch 轴**逐字节相同**——",
     "   那不是抄错：两轴现在只差『模式时刻表』一项，而快照里没有『局中改模式』（首个结算批之后）。"
   ],
-  "_updated": "2026-12-11，C-01 联合时序修复（SampleInterleaved + 原始 out.stop + 驱动跨批精确 tick 推进：batch_conv content_ok 637 -> 647，fire/batch 保持 647/647）",
+  "_updated": "2026-12-15，离线预测按序消费 EntityRemoved。三轴内容 647→652、种类 1075→1080。延迟死亡 fire/batch 366/385→368/380，batch_conv 347/385→348/380。复算见 docs/06 §64。",
   "axes": {
     "fire": {
       "batches": 1080,
-      "content_ok": 647,
-      "kind_seq_ok": 1075,
-      "deaths_ok": 366,
-      "deaths_checked": 385,
+      "content_ok": 652,
+      "kind_seq_ok": 1080,
+      "deaths_ok": 368,
+      "deaths_checked": 380,
       "destroy_ok": 207,
       "destroy_checked": 294,
       "cmd": "cargo run --release --offline --example replay_attrib -- --dir <快照> --drive fire --policy default --json f.jsonl"
     },
     "batch": {
       "batches": 1080,
-      "content_ok": 647,
-      "kind_seq_ok": 1075,
-      "deaths_ok": 366,
-      "deaths_checked": 385,
+      "content_ok": 652,
+      "kind_seq_ok": 1080,
+      "deaths_ok": 368,
+      "deaths_checked": 380,
       "destroy_ok": 207,
       "destroy_checked": 294,
       "cmd": "cargo run --release --offline --example replay_attrib -- --dir <快照> --drive batch --policy default --json b.jsonl"
     },
     "batch_conv": {
       "batches": 1080,
-      "content_ok": 647,
-      "kind_seq_ok": 1075,
-      "deaths_ok": 347,
-      "deaths_checked": 385,
+      "content_ok": 652,
+      "kind_seq_ok": 1080,
+      "deaths_ok": 348,
+      "deaths_checked": 380,
       "destroy_ok": 207,
       "destroy_checked": 294,
-      "cmd": "cargo run --release --offline --example batch_conv -- --dir <快照> --policy strict --drive batch"
+      "cmd": "cargo run --release --offline --example batch_conv -- --dir <快照> --policy strict --drive batch --json c.jsonl"
     }
   },
   "corpus": {

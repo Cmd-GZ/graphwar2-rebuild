@@ -68,7 +68,7 @@ FunctionPointsEvent {
 
 - **当前 master 默认实现（`SampleInterleaved`，`src/game.rs::Match::fire_batch` / `src/graphwar_shot_calculator/settle.rs::resolve_points_interleaved`）〔逐位〕**：
   1. 三平台原版 `calculate_shot_results`（Linux `0x3c2bc0` / Windows `0x11d640` / Android `0x3b5770`）完全一致：在批初克隆的临时掩膜上，外层按采样点索引 `I = 0..max_len` 交错推进、内层按 `get_current_turn_soldiers` 顺序遍历各发弹道；任一发遇障碍/越界时立即记录原样 `points[I]` 并在临时掩膜挖洞（半径 `0.5`、`fill = 0xFF`），随后截断路径至 `Istop + 1`，再扫存活实体并按无符号 `u32` `step_index` 稳定排序（无次键，C-11 已闭环）+ 首次出现去重，最后按 **`Hole` → `Death` → `FunctionResult`** 顺序输出。
-  2. 执行阶段按三平台精确公式（`A=T+60`、`D=T+60+⌊I/30⌋`、`H=T+60+⌊Istop/30⌋`、`E=T+60+⌊L/30⌋`、`F=max_u32(T+1, max_i(T+120+⌊L_i/30⌋))`）延迟至精确 tick 再写回持久化掩膜与存活表；旧 `S3ArrivalHoles` 仅保留作 `GW2_SETTLE_ORDER=s3` 可选对照策略（[CONFLICTS.md](CONFLICTS.md) C-01 已三平台逐位关闭，三轴回放 `647 / 647 / 647`）。
+  2. 执行阶段按三平台精确公式（`A=T+60`、`D=T+60+⌊I/30⌋`、`H=T+60+⌊Istop/30⌋`、`E=T+60+⌊L/30⌋`、`F=max_u32(T+1, max_i(T+120+⌊L_i/30⌋))`）延迟至精确 tick 再写回持久化掩膜与存活表；旧 `S3ArrivalHoles` 仅保留作 `GW2_SETTLE_ORDER=s3` 可选对照策略（[CONFLICTS.md](CONFLICTS.md) C-01 已三平台逐位关闭，当时的三轴回放 `647 / 647 / 647`，现值见[验证 §64](06-verification.md#64-实体移除与死亡排期)）。
 
 ## 6. 独立装配校验
 

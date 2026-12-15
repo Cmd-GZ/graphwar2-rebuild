@@ -58,15 +58,16 @@ $PWD/.reference/venv/bin/python tools/parse_matrix.py --check-truth
 
 | 驱动轴 | 对应实现 | 命令 |
 |---|---|---|
-| `fire` | 逐发调用 `Match::fire`（与 `src/game.rs` 同口径） | `replay_attrib --drive fire --policy default` |
+| `fire` | 单发调用 `Match::fire`，多发调用 `fire_batch`，跟随函数模式 | `replay_attrib --drive fire --policy default` |
 | `batch` | 整批调用 `Match::fire_batch` | `replay_attrib --drive batch --policy default` |
 | `batch_conv` | 收敛层 `ConvPredictor::fire_batch` | `batch_conv --policy strict --drive batch` |
 
-权威基线与逐文件 sha256 登记在 `fixtures/guardrails.json`。当前基线为：内容命中 `fire 647 / batch 647 / batch_conv 647`（共 1,080 批），事件种类序列 `1075 / 1080`，死亡集合 `366/385`（收敛层 `347/385`），挖洞点 `207/294`。
+权威基线与逐文件 SHA-256 登记在 `fixtures/guardrails.json`。〔观测〕当前三轴各 1080 个非空批，内容命中 `fire 652 / batch 652 / batch_conv 652`，事件种类序列各为 `1080/1080`。延迟死亡 `fire` 与 `batch` 各 `368/380`，`batch_conv` 为 `348/380`。挖洞点各 `207/294`。口径与复算见[§64](#64-实体移除与死亡排期)。
 
-**为什么离线回放口径到不了 100%**：
-- 失败的 433 批（`fire` 轴）可分为三类：**A 档 211 批**为回放文件自身值级互斥（界面修正常数按 3 位小数有损落盘，以及 `end_x` 与 `pos_x` 双读点不一致，任何忠实实现都无法同时命中）；**B 档 210 批**为已定位的机制差异；**C 档 12 批**为开放残差线。
-- 因此离线回放口径的硬上界是 `1080 - 211 = 869 / 1080 (80.5%)`。这反映的是离线回放文件的残缺程度，而非源码复原的物理上限；改用真机运行时抓取全精度输入可绕过该限制（见 [CONFLICTS.md](CONFLICTS.md) C-13）。
+**离线回放的适用范围**
+
+- 〔观测〕`fire` 的 428 批字段差异按 `tools/bit_exact_attrib.py` 优先级可复算。分桶描述输出差异，不能单凭它确定根因。
+- 〔未知〕此前按 433 批失败划分的 211 / 210 / 12 不能推导固定上限。`869/1080` 作为硬上界的说法已撤回，见 [C-13](CONFLICTS.md)。早期实测仍保留当时版本的数字。
 - 严禁向冻结快照目录添加新样本，否则三轴基线全部不可比。
 
 ## 5. 客户端视觉帧对拍口径
@@ -1751,4 +1752,63 @@ $PY tools/test_global_triage.py
 python3 tools/test_batch4_accounting.py
 cargo test --offline --lib graphwar_level
 cargo test --offline --test level_generation_flow_truth --test campaign_open_truth --test campaign_cycle_truth
+```
+
+## 64. 实体移除与死亡排期
+
+### 64.1. 原版房间和离线输入
+
+〔观测〕`tools/removal_oracle.py` 在 Linux 2.0.60 原版房间中运行事件派发和结算。玩家 70 的士兵 71 从 (−4, 0) 提交 `0`。对方玩家 73 的士兵 75 位于 (0, 0)，半径 0.5。原版在采样下标 374 命中，在执行窗口发出 `LifeQueuedDeath` 和特效，预定 tick 为 172。随后向原版依次投递 101 至 173 的时钟事件。
+
+| 改变的输入 | 原版输出 |
+|---|---|
+| 结算前一次或两次移除 75 | 不命中 75，无对应排期、特效和死亡通知 |
+| 移除未放置的 72 或两次移除 `u32::MAX` | 仍命中 75 |
+| 对所有者 73 设置 `bot_0` | 74 和 75 登记 `AshEffect`，改为普通皮肤也保留已有登记 |
+| 直接对士兵 75 设置同一皮肤 | 仍为 `DeathEffect` |
+| 执行窗口已经发出排期和灰烬特效，随后两次移除 75 | 原排期和特效已经发出，tick 172 无死亡通知 |
+| 75 的纵坐标改为 0.35 | 半径 0.25 时未命中，0.5 时命中下标为 389 |
+
+〔逐位〕`fixtures/removal_truth.jsonl` 的 12 组测试分别从初始化与批间输入两种入口运行。对照命中下标、排期、激活时间、特效类型、坐标位型、开始时间以及实际死亡通知。特效的会话分配 ID 不在比较范围内。原版结果由机器码生成，复原代码不读取预期的特效或死亡作为输入。
+
+〔观测〕原版 Linux `0x4556d0 → 0x444fd0` 清理士兵归属，`0x454420` 清理生命表和待处理死亡。离线工具按文件顺序处理已有的 `EntityRemoved`，不额外生成一份级联。首批后只投影模式、归属、皮肤和移除，不回填 `LifeInfo`、`EntityEffectInfo`、`DestroyObstacle`。各轴按计算窗口推进到执行截止 tick，再在下一批前应用新输入。窗口内取消待处理死亡的时序有独立原版房间对照，三轴的 `killed` 指标仍保留原先的统计位置。
+
+### 64.2. 冻结回放的独立核对
+
+〔观测〕2026-12-15，以上一提交 `244795b` 为对照。401 份回放有 286 份进入结算，282 份有发射。1088 个执行窗口中有 8 个空批，其余 1080 批共 1290 发。快照还含两个清单文件。三轴各有 7 批变化，无已命中批次退回。未改比较字段、分母选择或冻结语料。
+
+| 驱动与口径 | 内容 | 种类和顺序 | 延迟死亡 | 挖洞点 |
+|---|---|---|---|---|
+| `fire/default` | 647→652 / 1080 | 1075→1080 / 1080 | 366/385→368/380 | 207/294 |
+| `batch/default` | 647→652 / 1080 | 1075→1080 / 1080 | 366/385→368/380 | 207/294 |
+| `batch_conv/batch/strict` | 647→652 / 1080 | 1075→1080 / 1080 | 347/385→348/380 | 207/294 |
+
+〔观测〕先移除、后结算的五批没有剩余死亡对照对象，故该项分母减少 5。另两批各排除一名误判，仍有其他字段差异。下表批号从 0 起算。
+
+| 回放 / 批 | 已移除实体 | 移除 tick | 进入计算 tick | 结果 |
+|---|---|---|---|---|
+| 1782647078 / 0 | 374025 | 53639 | 61542 | 仍有字段差异 |
+| 1782673653 / 1 | 401171 | 24565 | 24719 | 内容命中 |
+| 1782675099 / 0 | 183504 | 12481 | 15560 | 内容命中 |
+| 1782675586 / 0 | 184743 | 19422 | 19697 | 仍有字段差异 |
+| 1782927404 / 1 | 83231、83138 | 37812 | 37987 | 内容命中 |
+| 1782928065 / 1 | 83465 | 77420 | 77901 | 内容命中 |
+| 1787655342 / 1 | 102145 | 35811 | 35934 | 内容命中 |
+
+〔观测〕`tools/removal_replays.py` 按执行窗口内原版死亡类特效坐标的两个 f64 位型查找唯一的在场实体，并以特效开始时间与三轴 `queued_deaths` 分别核对。遇到多解、无解、重复排期或时间差都报错。457 条普通死亡、363 条灰烬、54 条火花，共 874 个实体和 tick 在三轴均吻合。计算起点仍取回放的 `FunctionActive.active_tick − 60`，本检查只验证相对于该起点的排期。
+
+- 856 个实体的首条 `LifeInfo{alive:false}` 恰落在预定 tick。另有 342 条重复死亡通知。
+- 2 批有 3 个实体提前被移除，10 批有 15 个预定时刻晚于记录尾。后者实际是否死亡未知。逐条见 `fixtures/removal_replays.tsv`。
+- `fire` 和 `batch` 的 `killed` 取排期 ID，`batch_conv` 沿用逐发命中 ID。收敛层另有 20 批共 106 次重复命中，同一个实体仍只发一次排期。保留三条旧口径，可与历史护栏直接对照。
+
+〔观测〕按 `fire` 的失败字段优先级，`Y` 189 批、`E1` 129 批、`X` 92 批、`C` 14 批、`E2` 4 批。这里的 428 批与延迟段分开统计。`diffconv_parity` 的两条内部路径在 1290 发的点序列、停止位置、阻挡、命中和修正文本上逐位相同，349 个排队挖洞点和 1290 个爆炸点一致。该检查不证明与原版一致。
+
+按[状态页 §3](00-status.md)生成三轴 JSONL，核对冻结指纹、分数和死亡排期。额外的原版探针和内部一致性检查如下。
+
+```bash
+R=.reference/replays/gw2-replays-snapshot/replays
+for p in removal life_team soldier_manager turn_manager; do .reference/venv/bin/python "tools/${p}_oracle.py" --check || exit 1; done
+cargo test --offline --test replay_removal_truth --test graphwar_game_state_manager
+cargo run --release --offline -q --example diffconv_parity -- --dir "$R"
+cargo run --release --offline -q --example replay_diff -- --dir "$R" --quiet
 ```

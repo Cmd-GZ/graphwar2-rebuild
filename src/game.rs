@@ -147,14 +147,14 @@ pub struct OfflineMatch {
 
     // ---- 接线层：射手轮转 + 按士兵的 AI 进化（`docs/109` §6.1 说的"还没接线"）----
     /// 玩家 → `{队伍, Vec<soldier_id>, 游标}`（`docs/98` §1.1 的 `0x28` 步长表）。
-    turns: TurnManager,
+    pub(crate) turns: TurnManager,
     /// 每个士兵一个函数槽（`docs/98` §3.1：一士兵一格，开局全空）。
     functions: SoldierFunctions,
     /// 生命状态表（`life_manager` 的 Rust 形态）：轮转据此判活（`0x463fb6` → `0x454950`）。
     ///
     /// 与 `self.soldiers`（场上活着的 `Target`）**分工不同**：这张表记得"死过"，
     /// 于是死掉的士兵返回 `0`（死）而不是 `2`（查不到）。
-    life: LifeState,
+    pub(crate) life: LifeState,
     /// AI 参数与预算（难度档 `docs/67`；预算 `docs/93`）。
     ai: AiConfig,
     /// 进化用的随机流。**确定性**：同一 seed ⇒ 同一串（`docs/47` §6：真游戏的 AI
@@ -1322,9 +1322,8 @@ impl OfflineMatch {
     // ─────────────────────────────────────────────────────────────────────
     // 原版边界：`handle_graphics_info`（`0x4aa304`，784 字节；订阅表里的处理器入口
     // `0x4741a0`）里那次 `add_entity_effect(_, AshEffect)` 循环（`0x4aa410`–`0x4aa47c`）。
-    // **已搬走**（任务 95）：`Match::note_skin_graphics` 现在在
-    // [`crate::graphwar_game_state_manager`]，连它体内那 1 处 `add_event`
-    // （tag 56 `EntityEffectInfo`，`0x4742b9`）的地址一起搬过去。本文件不再留副本。
+    // 实时入口在 graphwar_game_state_manager，按所有者查找士兵后发布 tag 56。
+    // 离线入口 _scaffold/offline_events.rs::note_skin_graphics 只接收单个士兵 ID。
     // ─────────────────────────────────────────────────────────────────────
 
     /// 实体特效登记表的投影（测试与对拍器用）：`None` = 这个实体**没有登记**，
@@ -1333,12 +1332,8 @@ impl OfflineMatch {
         u32::try_from(id).ok().and_then(|e| self.entity_effects.get(e))
     }
 
-    // ─────────────────────────────────────────────────────────────────────
-    // 原版边界：`entity_removed_event` 的处理器（判定值 14；处理器入口 `0x476a20`）。
-    // **已搬走**（任务 95）：`Match::handle_entity_removed` 现在在
-    // [`crate::graphwar_game_state_manager`]（含它体内那 1 处 `add_event` = tag 44
-    // `EffectInfo`，`0x476bbe`）。本文件不再留副本。
-    // ─────────────────────────────────────────────────────────────────────
+    // 实时房间经各管理器订阅 EntityRemoved。离线对拍的同名入口和字段投影
+    // 见 _scaffold/offline_events.rs。离场和战斗死亡的处理不同。
 
     /// 靶子被打死（等价于一条 `LifeInfo{alive:false}`）。返回是否真的从活翻成死。
     pub fn kill_target(&mut self, id: i64) -> bool {
@@ -1596,6 +1591,13 @@ impl OfflineMatch {
     // 真值的三段职责见 `Match::handle_tick` 的文档与 `docs/14` §11.3。
     // ─────────────────────────────────────────────────────────────────────
     pub fn tick(&mut self, now_tick: i64) -> Vec<String> {
+        let (mut messages, holes) = self.drain_tick(now_tick);
+        messages.extend(holes);
+        messages
+    }
+
+    /// 保留两个管理器的来源，供离线事件计数器分别记录 LifeInfo 与 DestroyObstacle。
+    pub(crate) fn drain_tick(&mut self, now_tick: i64) -> (Vec<String>, Vec<String>) {
         let tick = now_tick as u32;
         let dead = self.life.handle_tick(tick);
         let mut out = Vec::with_capacity(dead.len());
@@ -1606,10 +1608,10 @@ impl OfflineMatch {
             self.soldiers.retain(|soldier| soldier.id != i64::from(id));
             out.push(format!(r#"{{"LifeInfo":{{"entity_id":{id},"alive":false}}}}"#));
         }
-        out.extend(drain_due_destroy(&mut self.pending_destroy, tick, &mut self.mask));
+        let holes = drain_due_destroy(&mut self.pending_destroy, tick, &mut self.mask);
         // This aggregate already emitted the payload-bearing messages above.
         self.life.take_outbox();
-        out
+        (out, holes)
     }
 
     /// Scheduled end-turn tick `F` for the active execution batch.

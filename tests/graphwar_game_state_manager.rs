@@ -310,6 +310,7 @@ fn handle_tick_carries_the_destroy_queue() {
     let due = m.handle_tick(scheduled);
     assert_eq!(due.len(), 1);
     assert!(due[0].starts_with(r#"{"DestroyObstacle""#));
+    assert_eq!(m.take_outbox(), [gw2_rebuild::events::Event::DestroyObstacle]);
 }
 
 // ---------------------------------------------------------------------------

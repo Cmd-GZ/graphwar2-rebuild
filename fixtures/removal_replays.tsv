@@ -1,0 +1,20 @@
+# {"AshEffect": 363, "DeathEffect": 457, "SparkEffect": 54, "batch_conv_repeat_batches": 20, "batch_conv_repeated_hits": 106, "batch_repeat_batches": 0, "batch_repeated_hits": 0, "batches": 1080, "empty_windows": 8, "fire_repeat_batches": 0, "fire_repeated_hits": 0, "gap_batches": 12, "observed": 856, "record_ends_before_due": 15, "removed_before_due": 3, "repeated_life": 342, "replays": 401}
+file	batch	entity	effect	effect_id	calculation	due	removed	last_tick	reason
+1782677734	0	406601	DeathEffect	406617	20341	20762	20456	21035	removed_before_due
+1782677734	0	406602	DeathEffect	406618	20341	20840	20456	21035	removed_before_due
+1782760861	0	1887	DeathEffect	1898	173	315	-	179	record_ends_before_due
+1782763618	0	6520	DeathEffect	6533	126	332	-	133	record_ends_before_due
+1782763618	0	6521	DeathEffect	6532	126	299	-	133	record_ends_before_due
+1782763629	0	6984	DeathEffect	6996	106	268	-	112	record_ends_before_due
+1782763629	0	6987	DeathEffect	6995	106	245	-	112	record_ends_before_due
+1782763633	0	7218	DeathEffect	7228	85	270	-	92	record_ends_before_due
+1782763846	0	436	DeathEffect	448	151	328	-	160	record_ends_before_due
+1782763846	0	438	DeathEffect	449	151	399	-	160	record_ends_before_due
+1782763871	0	1325	DeathEffect	1335	94	316	-	100	record_ends_before_due
+1782763875	0	1545	DeathEffect	1557	96	276	-	102	record_ends_before_due
+1782763875	0	1548	DeathEffect	1558	96	327	-	102	record_ends_before_due
+1782763987	0	2918	DeathEffect	2927	67	235	-	212	record_ends_before_due
+1782763999	0	3358	DeathEffect	3370	73	222	-	79	record_ends_before_due
+1782763999	0	3360	DeathEffect	3369	73	202	-	79	record_ends_before_due
+1783011370	0	147029	DeathEffect	147035	10663	10955	10717	11101	removed_before_due
+1783255136	0	2116	AshEffect	2122	171	274	-	178	record_ends_before_due

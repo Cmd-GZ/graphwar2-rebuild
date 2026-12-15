@@ -774,13 +774,16 @@ fn death_effect_type_comes_from_the_registration() {
 
 /// **查不到就一条都不发**（`0x4a8c38` 分支）：这正是不许写 `unwrap_or(DeathEffect)` 的原因。
 ///
-/// 构造方式用 14 号事件（`entity_removed_event`）把表项删掉——原版删表项只走这条路，
-/// 死亡本身不删（`0x4a8cb0` 只查表）。删掉之后这个人再死，回放里就**没有**死亡特效。
+/// 单独向特效管理器投递 14，构造“可碰撞但无特效登记”的受控条件。
+/// 给整个房间投递 14 会一起清掉位置和生命记录，不能用来检验特效缺项。
 #[test]
 fn unregistered_entity_emits_no_death_effect() {
     let mut m = field(vec![tgt(10, 0.0, 0.0), tgt(7, 5.0, 0.0)], vec![]);
     assert_eq!(m.entity_effect_of(7), Some(gw2_rebuild::graphwar_effect_manager::EffectType::Death));
-    m.handle_entity_removed(7);
+    m.entity_effects.handle_entity_removed_event(
+        gw2_rebuild::graphwar_entity_effect_manager::ENTITY_REMOVED_TAG,
+        7,
+    ).unwrap();
     assert_eq!(m.entity_effect_of(7), None, "删号后表里不该还有它");
 
     let msgs = m.fire(10, "0.00", 0.0, 0.0, false, 0);

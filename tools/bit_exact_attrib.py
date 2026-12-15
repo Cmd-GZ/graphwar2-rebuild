@@ -1,57 +1,18 @@
 #!/usr/bin/env python3
-"""整局对拍**剩余失败**的归因分桶（`docs/06-verification.md` (6-24) 的那张表就是本脚本的输出）。
+"""按输出差异分类，另算延迟段和快照护栏。复算命令见 docs/06 §64。
 
-输入是 `examples/replay_attrib.rs` 吐的逐批 JSONL（**每一批一行**），
-输出是一张**互斥、可加总**的表：各行批数之和 == 失败批数。
+输入为三条驱动之一的逐批 JSONL。fire 和 batch 使用 replay_attrib，batch_conv
+使用 batch_conv --drive batch --policy strict。--check-baseline 配合 --snapshot
+先核对冻结快照的逐文件 SHA-256，再核对该轴的分数。新样本必须另放目录。
 
-为什么分桶不写在 Rust 里：分桶规则要能随时改而不重新编译；
-而且规则本身是**结论**，写在文档 §24 里、由本脚本执行，两者对得上才算数。
+互斥分类按 classify 的顺序。种类序列不符时先分 D、S、SD、K。种类吻合时
+依次检查 corrected_function、end_x、pos_x、pos_y。E1 和 Y 的阈值只决定
+如何描述失败，完全不改变逐批判定。分类只用输出中已有的 diffs，不能据此
+断言具体成因或离线复现上限。独占标记是按当前字段和排除实验给出的估计。
 
-## 用法
-
-```bash
-export CARGO_HOME=... CARGO_TARGET_DIR=$CARGO_HOME/target
-R=.reference/replays/gw2-replays-snapshot/replays
-# 1) 任务书基线（旧驱动：每发一次 Match::fire，默认口径）
-cargo run --release --offline --example replay_attrib -- \
-    --dir $R --drive fire --policy default --json /tmp/fire.jsonl
-python3 tools/bit_exact_attrib.py --json /tmp/fire.jsonl --check-baseline --axis fire --snapshot $R
-
-# 2) 收敛层（模式感知 + 修正文本 + 爆炸点回代 + 皮肤特效，严格口径）
-cargo run --release --offline --example replay_attrib -- \
-    --dir $R --drive conv --policy strict --json /tmp/conv.jsonl
-python3 tools/bit_exact_attrib.py --json /tmp/conv.jsonl
-```
-
-`--check-baseline` 会**先比语料指纹、再比数字**：语料（快照目录的文件名集合与逐文件
-sha256）登记在 `fixtures/guardrails.json` 的 `corpus` 里，与 `--snapshot` 指向的目录比对，
-不一致就打印**多了/少了/内容变了哪些文件**并非 0。语料一变，三轴数字全部不可比
-（401→403 那次的 647→654 就是这么来的）⇒ **新样本另开目录，不许混进快照**。
-真要换语料：`--update-corpus --snapshot <目录>` 重登记，并在 `docs/06` 写明。
-
-## 分桶规则（**按优先级取第一个命中**，所以互斥）
-
-| 序 | 桶 | 判据 |
-|---|---|---|
-| 1 | `C` corrected_function 文本 | 首个 diff 的路径是 `*.corrected_function` |
-| 2 | `D` 死效块（死亡集合多/少） | 批内**消息种类计数**只差 `EffectInfo/Death|Ash|Spark`（±），不含 `GameStateInfo` |
-| 3 | `S` 多发批结构 | ≥2 发，且种类计数只差多出来的 `GameStateInfo`（每发一个窗口 ⇒ +3/发） |
-| 4 | `SD` 多发批结构 + 死效块 | ≥2 发，且种类计数同时差 `GameStateInfo`(+) 与死效块(±) |
-| 5 | `E1` `end_x` 差一个采样点 | `end_x` 差 ≤ 0.02 且 `pos_x` 与回放逐位/1e-9 内相同 |
-| 6 | `E2` `end_x` 真分歧 | 其余 `end_x` 差 |
-| 7 | `X` 爆炸点 x（`pos_x ≠ end_x`） | 无 `end_x` 差、有 `pos_x` 差（全部 ≤1e-9 量级） |
-| 8 | `Y` 爆炸点 y 末位差 | 无 `end_x`/`pos_x` 差、`pos_y` 差 ≤ 1e-9 |
-| 9 | `Y2` 爆炸点 y 中等差 | 同上但 1e-9 < 差 ≤ 1e-3 |
-| 10 | `K` 其它（未定性） | 以上全不命中 |
-
-`独占` 列 = **把这一类修好、别的一动不动就会变干净的批数**
-（= 该批的 diff 全部落在本类的字段上）。它才是"预计能加多少批"。
-
-## 延迟段（死亡集合 / 挖洞点）是**另一根轴**
-
-它不属于上面那张表：分母是"有死亡/挖洞可比的批"（379/259），不是全部结算批。
-本脚本按 `replaydiff::run_file` 的**逐文件**去重规则复算它，用来核对任务书的
-`211/379`、`1/259` 两个数。
+延迟段独立统计。预测 killed 在 fire/batch 是已排期的实体，在 batch_conv
+是逐发碰撞列表，保留重复项。obs_deaths 沿用逐文件去重口径。另用
+tools/removal_replays.py 对照各轴真正发出的 queued_deaths 和原版特效。
 """
 
 import argparse
@@ -62,7 +23,7 @@ import os
 import sys
 
 DEATH_EFFECTS = ("EffectInfo/DeathEffect", "EffectInfo/AshEffect", "EffectInfo/SparkEffect")
-E1_MAX_DELTA = 0.02   # 一个采样步的量级上界（step=0.01，实测最大 0.009375）
+E1_MAX_DELTA = 0.02   # 仅供失败分类，保留历史阈值。
 
 
 def load(path):
@@ -151,13 +112,13 @@ NAME = {
     "PASS": "完全一致",
     "C": "corrected_function 文本",
     "D": "死效块数量（死亡集合多/少）",
-    "S": "多发批结构（**fire 驱动的口径产物**：batch 轴 128/130 已 OK）",
+    "S": "多发批种类或顺序差异",
     "SD": "多发批结构 + 死效块",
-    "E1": "end_x 小差（≤0.02）且爆炸点与我们一致 —— 含 Ode 局几何差，勿按字面理解",
-    "E2": "end_x 真分歧（几何）",
-    "X": "爆炸点 x 末位差（**回放自身 pos_x ≠ 其 end_x**，见 docs/06-verification.md (6-39)）",
-    "Y": "爆炸点 y 末位差（≤1e-9；求值器已逐位排除，见 §35/§36）",
-    "Y2": "爆炸点 y 中等差（3 位小数常数回代）",
+    "E1": "end_x 差 ≤ 0.02，pos_x 差 ≤ 1e-9 或未见差异",
+    "E2": "其余 end_x 差异",
+    "X": "pos_x 差异，未见 end_x 差异",
+    "Y": "pos_y 差 ≤ 1e-9",
+    "Y2": "pos_y 差 > 1e-9",
     "K": "其它（未定性）",
 }
 
