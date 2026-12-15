@@ -7,7 +7,10 @@
 //! 证据分级沿用仓库约定：**逐位验证** / **观测** / **推断** / **未知**。
 //! 地址一律写 **vaddr**（Ghidra = vaddr + `0x100000`）。
 //!
-//! ## 1. 函数清单
+//! 〔观测〕Windows 0x120ad0 接受现有编号，0x120b50 先取新号。两者都发 15。
+//! Linux 0x474a10 取号的内联路径对应后者，独立入口对照见 tools/manager_identity.py。
+//!
+//! ## 1. ELF 函数清单
 //!
 //! | 函数 | x86 vaddr | arm64 vaddr / 长度 | 职责 | 等级 |
 //! |---|---|---|---|---|
@@ -107,7 +110,7 @@
 //!
 //! | # | 未知 | 缺什么 |
 //! |---|---|---|
-//! | ~~A~~ **已结案（任务 77）** | `add_soldier` 的 x86 地址 | **它没有独立 x86 函数**：内联进 `GraphwarGameStateManager::add_soldier_to_player`（x86 `0x474a10`），正文 `0x474b38`–`0x474bab`。判据 ① 该函数就是调 `set_skin/face/hat_graphics`（`0x474d91`/`0x474eca`/`0x47500c`）的那个（arm64 `add_soldier_to_player` 0x4aaab4 同三个被调者）② `addr_probe.py locs 0x474a10` 命中 **`src/graphwar_soldier_manager.rs:65:26`** 一条（其余 17 条是 game_state_manager）③ 体内 `0x474b5d` 的表基/`0x474b6a` 的事件通道与 §2 的 `M+0x18`/`M+0x08` 逐字对上 |
+//! | ~~A~~ **已结案（任务 77）** | `add_soldier` 的 x86 地址 | **它没有独立 Linux x86 函数**：内联进 `GraphwarGameStateManager::add_soldier_to_player`（x86 `0x474a10`），正文 `0x474b38`–`0x474bab`。判据 ① 该函数就是调 `set_skin/face/hat_graphics`（`0x474d91`/`0x474eca`/`0x47500c`）的那个（arm64 `add_soldier_to_player` 0x4aaab4 同三个被调者）② `addr_probe.py locs 0x474a10` 命中 **`src/graphwar_soldier_manager.rs:65:26`** 一条（其余 17 条是 game_state_manager）③ 体内 `0x474b5d` 的表基/`0x474b6a` 的事件通道与 §2 的 `M+0x18`/`M+0x08` 逐字对上 |
 //! | ~~B~~ **已结案（任务 77）：会发** | `add_soldier` 有没有广播 `SoldierInfo`(15) | **发**。`0x474b8d movabs 0x8000000000000000` + `0x474b97 add rax,0xf` = tag 15 → `0x474ba5 call [0x9bac80]`（add_event）。**这正是 `addr_probe.py tags` 漏掉的第四种 materialize 形态**（基址 + `add`），它被记到 tag 0 的桶里（2235 处），所以旧普查只看到 `send_all_info_events` 的 1 处 |
 //! | ~~C~~ **已结案** | `get_soldiers_from_owner` 的返回形态 | 两端以迭代器加筛选条件调用收集函数，结果为按桶序排列的 `Vec<u32>`，可有多个元素 |
 //! | ~~D~~ **已结案（任务 77）** | 表里键值极性的**直接**证据 | 两条独立证据同向：`0x474b50` 原子计数器发的新号当 **key**、`ebp`（传入的 owner）当 **value**（§3）；级联方向（§4）也只在"键=士兵"时语义成立 |
@@ -252,9 +255,16 @@ impl GraphwarSoldierManager {
         }));
     }
 
+    /// Windows 0x120b50。新建时使用全局计数器，接收 SoldierInfo 时保留给定的 ID。
+    pub fn add_new_soldier(&mut self, player_id: u32) -> u32 {
+        let soldier_id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
+        self.add_soldier(soldier_id, player_id);
+        soldier_id
+    }
+
     /// `add_soldier`：写一行并**发一条 `SoldierInfo`(15)**。
     ///
-    /// 逐位（任务 77 结案，见模块文档 §6-B）：x86 侧没有独立函数，正文内联在
+    /// 逐位（任务 77 结案，见模块文档 §6-B）：Linux x86 侧没有独立函数，正文内联在
     /// `GraphwarGameStateManager::add_soldier_to_player`（`0x474a10`）的
     /// `0x474b38`–`0x474bab`：写表 `0x474b65`、发 (15) `0x474b8d`+`0x474b97` → `0x474ba5`。
     /// 载荷就是 `(新兵 id, owner)` 这一对（`+0x08` / `+0x0c`）。
@@ -284,12 +294,13 @@ impl GraphwarSoldierManager {
     }
 
     /// 0x466f3c..0x466fe1 从士兵表按桶序读取键，不按 id 排序。
-    pub(crate) fn soldier_ids(&self) -> impl Iterator<Item = u32> + '_ {
-        self.owners.keys().copied()
+    /// Windows 0x11c820 与玩家表共用迭代器构造入口，Keys 类型据调用方推断。
+    pub fn get_all_soldiers(&self) -> std::collections::hash_map::Keys<'_, u32, u32> {
+        self.owners.keys()
     }
 
-    /// 单个士兵的主人（`None` = 表里没有这个士兵）。
-    pub fn owner_of(&self, soldier_id: u32) -> Option<u32> {
+    /// Windows 0x11c560。单个士兵的主人（`None` = 表里没有这个士兵）。
+    pub fn get_soldier_owner(&self, soldier_id: u32) -> Option<u32> {
         self.owners.get(&soldier_id).copied()
     }
 
@@ -381,8 +392,8 @@ mod tests {
         assert_eq!(owned, vec![100, 101]);
         assert_eq!(table.get_soldiers_from_owner(2), vec![200]);
         assert!(table.get_soldiers_from_owner(3).is_empty());
-        assert_eq!(table.owner_of(101), Some(1));
-        assert_eq!(table.owner_of(999), None);
+        assert_eq!(table.get_soldier_owner(101), Some(1));
+        assert_eq!(table.get_soldier_owner(999), None);
         assert_eq!(table.len(), 3);
     }
 
@@ -408,7 +419,7 @@ mod tests {
         }));
         assert!(table.take_outbox().is_empty());
         assert_eq!(table.len(), 1);
-        assert_eq!(table.owner_of(200), Some(2));
+        assert_eq!(table.get_soldier_owner(200), Some(2));
     }
 
     /// 整表重发 = 每个桶一行；tag 与载荷长度钉死。

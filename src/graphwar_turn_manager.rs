@@ -395,7 +395,7 @@ impl GraphwarTurnManager {
     pub fn initialize_players_turns(&mut self, next_u32: &mut impl FnMut() -> u32) {
         let manager =
             GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.container).unwrap();
-        let mut players: Vec<_> = manager.borrow().players.keys().copied().collect();
+        let mut players: Vec<_> = manager.borrow().get_all_players().copied().collect();
 
         // 0x46fa7e → 0x483290。高半乘积取下标，低半超过 zone 时消耗新词。
         for n in (2..=players.len()).rev() {
@@ -443,7 +443,7 @@ impl GraphwarTurnManager {
     pub fn initialize_soldiers_turns(&mut self) {
         let manager =
             GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.container).unwrap();
-        let players: Vec<_> = manager.borrow().players.keys().copied().collect();
+        let players: Vec<_> = manager.borrow().get_all_players().copied().collect();
         for pid in players {
             let owners =
                 GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container).unwrap();

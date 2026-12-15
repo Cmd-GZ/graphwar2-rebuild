@@ -6,6 +6,9 @@
 //! 证据分级沿用仓库约定：**逐位验证** / **观测** / **推断** / **未知**。
 //! 地址一律 **vaddr**（Ghidra = vaddr + `0x100000`）。
 //!
+//! 〔观测〕Windows 将新分配和接收现有编号分成 `add_new_player` 与 `add_player`。
+//! 六个新建或查询方法见 `tools/manager_identity.py`，下表针对 ELF。
+//!
 //! ## 1. 方法与收集器
 //!
 //! Linux 的字节数按 .eh_frame FDE 复核，Android 取符号长度。
@@ -243,6 +246,13 @@ impl GraphwarPlayerManager {
         }));
     }
 
+    /// Windows 0x11c790。先取共享 ID，再走与显式编号相同的插表、入队路径。
+    pub fn add_new_player(&mut self, connection_id: u32) -> u32 {
+        let player_id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
+        self.add_player(player_id, connection_id);
+        player_id
+    }
+
     /// `add_player(player_id, connection_id)`：写表 + 发一条 (13)。
     pub fn add_player(&mut self, player_id: u32, connection_id: u32) {
         self.players.insert(player_id, connection_id);
@@ -302,8 +312,29 @@ impl GraphwarPlayerManager {
         self.event_queue.borrow().len()
     }
 
-    /// 查某玩家的连接 id。
-    pub fn connection_of(&self, player_id: u32) -> Option<u32> {
+    /// Windows 0x11c820 返回原表迭代器状态。Mac 的回合初始化与
+    /// remove_all_players 收集器使用 `Keys<u32, u32>`，见 tools/turn_initialization_oracle.py。
+    pub fn get_all_players(&self) -> std::collections::hash_map::Keys<'_, u32, u32> {
+        self.players.keys()
+    }
+
+    /// Windows 0x11c860。高 32 位非零时走转换失败分支。
+    pub fn get_num_players(&self) -> u32 {
+        self.players.len().try_into().unwrap()
+    }
+
+    /// Windows 0x11cf30。玩家 ID 与连接 ID 可能不同。
+    pub fn is_player(&self, entity_id: u32) -> bool {
+        self.players.contains_key(&entity_id)
+    }
+
+    /// Windows 0x11c9a0 和 Linux 0x3e59dd。按无符号连接 ID 取最小值。
+    pub fn get_leader_connection_id(&self) -> Option<u32> {
+        self.players.values().copied().min()
+    }
+
+    /// Windows 0x11c560。返回玩家所属的连接 ID。
+    pub fn get_player_connection_id(&self, player_id: u32) -> Option<u32> {
         self.players.get(&player_id).copied()
     }
 
@@ -464,6 +495,6 @@ mod inline_tests {
                 }))
             );
         }
-        assert_eq!(m.connection_of(1), Some(100), "重播不改表");
+        assert_eq!(m.get_player_connection_id(1), Some(100), "重播不改表");
     }
 }

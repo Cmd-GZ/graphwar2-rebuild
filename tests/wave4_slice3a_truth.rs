@@ -279,7 +279,7 @@ fn live_bot_turns_use_the_queue_and_independent_receivers() {
         }), "missing turns, {:?}", host.event_counts);
         let soldiers = host.module::<SoldierTable>();
         let owners: Vec<_> = host.current_turn_soldiers().into_iter()
-            .map(|s| (soldiers.borrow().owner_of(s).unwrap(), s)).collect();
+            .map(|s| (soldiers.borrow().get_soldier_owner(s).unwrap(), s)).collect();
         assert!(pump_until(&mut [&mut host], 8000, |_| {
             bots.borrow().iter().all(|(_, bot)| bot.can_think() && bot.soldiers.len() == 1)
         }), "computer players did not finish in {mode:?}");
@@ -549,7 +549,7 @@ fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
         assert_eq!(Some(entry.soldier_id), client.last_fired_soldier);
         assert_eq!(client.last_fired_expression, "0");
         assert_eq!(client.module::<SoldierTable>()
-            .borrow().owner_of(entry.soldier_id), Some(entry.player_id));
+            .borrow().get_soldier_owner(entry.soldier_id), Some(entry.player_id));
     }
 
     peer.disconnect();

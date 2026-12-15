@@ -1949,10 +1949,10 @@ impl GraphwarSetupControl {
         let teams = client.get_module::<GraphwarTeamManager>();
         let teams = teams.borrow();
         host.retain_entries(Team::One, |id| {
-            players.players.contains_key(&id) && teams.get_team(id) == Some(GraphwarTeam::Team1)
+            players.is_player(id) && teams.get_team(id) == Some(GraphwarTeam::Team1)
         });
         host.retain_entries(Team::Two, |id| {
-            players.players.contains_key(&id) && teams.get_team(id) == Some(GraphwarTeam::Team2)
+            players.is_player(id) && teams.get_team(id) == Some(GraphwarTeam::Team2)
         });
     }
 
@@ -1968,7 +1968,7 @@ impl GraphwarSetupControl {
         let local = local.borrow();
         // 0x4c2cdd 取最小连接号。0x4c2d4a 收集全部匹配项，0x4c2d5c
         // 只用第一项查本地列表。此处不能预先按玩家编号排序。
-        let Some(&connection) = players.players.values().min() else {
+        let Some(connection) = players.get_leader_connection_id() else {
             return false;
         };
         players.get_players_from_connection(connection).first()

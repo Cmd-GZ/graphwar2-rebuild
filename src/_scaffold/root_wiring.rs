@@ -1292,7 +1292,7 @@ impl RootWiring {
             player.add_player(9024, 9025);
             out.push((
                 "player.conn",
-                match player.connection_of(9024) {
+                match player.get_player_connection_id(9024) {
                     Some(c) => c.to_string(),
                     None => "none".to_string(),
                 },
@@ -1400,7 +1400,7 @@ impl RootWiring {
         if let (Some(effect), Some(tick)) = (self.effect_manager(), self.tick_handler()) {
             self.pump_session();
             effect.borrow_mut().add_effect(9028, (3.0, -4.0), EffectType::Explosion, 1000);
-            let kind = effect.borrow().get(9028).map(|d| d.effect_type.code());
+            let kind = effect.borrow().get_effect(9028).map(|d| d.effect_type.code());
             out.push(("effect.kind", kind.map_or_else(|| "none".into(), |k| k.to_string())));
             out.push(("effect.emitted", self.session_queue().borrow().len().to_string()));
             let mut handler = GraphwarEventHandler::default();
@@ -1416,7 +1416,7 @@ impl RootWiring {
                 out.push((label, (before - effect.borrow().len()).to_string()));
             }
             tick.borrow_mut().current_tick = saved;
-            out.push(("effect.gone", effect.borrow().get(9028).is_none().to_string()));
+            out.push(("effect.gone", effect.borrow().get_effect(9028).is_none().to_string()));
             out.push(("effect.outbox", self.session_queue().borrow().len().to_string()));
             self.pump_session();
         }
@@ -1603,7 +1603,7 @@ impl RootWiring {
             m.add_soldier(9042, 9043);
             out.push((
                 "soldier.owner",
-                match m.owner_of(9042) {
+                match m.get_soldier_owner(9042) {
                     Some(v) => v.to_string(),
                     None => "none".to_string(),
                 },
@@ -2453,8 +2453,8 @@ mod tests {
         assert_eq!(turns.borrow().player(2).map(|p| p.turns.len()), Some(1));
         let players = wiring.player_manager().expect("PlayerManager 取不回来");
         assert_eq!(players.borrow().len(), DEMO_PLAYERS.len());
-        assert_eq!(players.borrow().connection_of(1), Some(1));
-        assert_eq!(players.borrow().connection_of(2), Some(2));
+        assert_eq!(players.borrow().get_player_connection_id(1), Some(1));
+        assert_eq!(players.borrow().get_player_connection_id(2), Some(2));
 
         // 新装的几个：取回来读一次，证明不是"只有个键"
         let soldiers = wiring.soldier_manager().expect("SoldierManager 取不回来");
@@ -2995,7 +2995,7 @@ mod tests {
             assert!(matches!(entries.as_slice(), [GraphwarEvent::EffectInfo(ge::EffectInfoEvent { effect_id: 9108, .. })]));
             wiring.tick_handler().unwrap().borrow_mut().current_tick = 3600;
             f.tick();
-            assert!(f.get(9108).is_none());
+            assert!(f.get_effect(9108).is_none());
             assert_eq!(f.outbox_len(), 0, "tick 不发事件");
         }
     }
@@ -3034,7 +3034,7 @@ mod tests {
             for (now, live) in [(3639, true), (3640, false)] {
                 clock.borrow_mut().current_tick = now;
                 f.tick();
-                assert_eq!(f.get(9112).is_some(), live);
+                assert_eq!(f.get_effect(9112).is_some(), live);
             }
         }
     }

@@ -132,7 +132,7 @@ fn exercise(steps: usize, set_order: impl Fn(&mut GraphwarGameClient, &[Value]))
             let state = effects.borrow();
             assert_eq!(state.len(), active.len(), "seed {seed} step {count}");
             for id in active {
-                assert!(state.get(id.as_u64().unwrap() as u32).is_some());
+                assert!(state.get_effect(id.as_u64().unwrap() as u32).is_some());
             }
             assert!(c.event_queue.borrow().is_empty());
         }

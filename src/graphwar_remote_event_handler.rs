@@ -157,7 +157,7 @@ impl GraphwarRemoteEventHandler {
     pub fn is_leader(modules: &Weak<RefCell<GraphwarModuleContainer>>, connection_id: u32) -> bool {
         let manager = GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(modules).unwrap();
         let manager = manager.borrow();
-        manager.players.values().copied().min() == Some(connection_id)
+        manager.get_leader_connection_id() == Some(connection_id)
     }
 
     /// 原版 `GraphwarRemoteEventHandler::handle_server_remote_event`（服务端 → 客户端下行分派）：
@@ -1154,7 +1154,7 @@ impl<H: ClientRequestContext> ClientRemoteHost for H {
 
     fn player_get_connection(&mut self, player_id: u32) -> Option<u32> {
         let pm = self.get_module::<crate::graphwar_player_manager::GraphwarPlayerManager>();
-        let conn = pm.borrow().connection_of(player_id);
+        let conn = pm.borrow().get_player_connection_id(player_id);
         conn
     }
 

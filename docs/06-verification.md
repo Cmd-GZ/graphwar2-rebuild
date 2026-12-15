@@ -3584,3 +3584,29 @@ $PY tools/resource_oracle.py --check
 $PY tools/windows_resource_check.py --check
 cargo test --offline --test appearance_sync_truth --test graphwar_graphics_manager
 ```
+
+## 123. 玩家、士兵、靶子与特效的创建和查询
+
+〔观测〕Windows 2.0.60 COFF 把接受已有 ID 和从进程计数器取号的入口分开。下表是相对 PE 映像基址的 RVA。相同地址保留各自的原版方法名。
+
+| 管理器 | 传入编号 | 新建并返回编号 | 查询 |
+|---|---|---|---|
+| Player | `add_player 0x11c710` | `add_new_player 0x11c790` | `get_player_connection_id 0x11c560`、`get_all_players 0x11c820`、`get_num_players 0x11c860`、`get_leader_connection_id 0x11c9a0`、`is_player 0x11cf30` |
+| Soldier | `add_soldier 0x120ad0` | `add_new_soldier 0x120b50` | `get_soldier_owner 0x11c560`、`get_all_soldiers 0x11c820` |
+| Target | `add_target 0x136120` | `add_new_target 0x136190` | `get_all_targets 0x136210` |
+| Effect | `add_effect 0x190270` | `add_new_effect 0x190520` | `get_effect 0x190440` |
+
+〔逐位〕原版 `GraphwarIdMaker::get_unique_id::CURRENT_ID` 位于 `0x14b7a70`，初值 1。四种新建入口各取一次旧值，按 u32 回绕。显式编号写入不消耗新号。[四组记录](../fixtures/manager_identity_truth.jsonl)用初值 1、`u32::MAX-1`、`u32::MAX` 和 0 驱动同一批操作。后三种是模拟器内人工设置的边界。每组 23 行状态依次保存下一编号、玩家数、房主连接号与队列长度。20 条事件只记有效字段，坐标用 f64 原始位型，连接移除另查 `reason=None`。原表预置 32 个空桶，事件队列从第 30 槽开始，跨尾写入。记录不含分配器地址、填充区或无效分支的数据。
+
+〔观测〕重复登记靶子仍发 `TargetInfo`，重复指定玩家号只覆盖连接并发 `PlayerInfo`。`0x11cc50` 处理移除时，只有确实删除且该连接已无玩家才发 `ConnectionRemoved`。房主查询用 `0x11ca29..0x11ca2c` 的无符号比较取最小连接号，空表无值。探针让 35、63 都属于连接 7，另外三条连接为 0、`0x80000000`、`0xffffffff`。删掉连接 0 的唯一玩家后轮到 7，接着删除 35、再次删除 35 都保留 7，删掉 63 后轮到 `0x80000000`。本地权限另见[准备页实测](#74-准备页的房主聊天与房名)。
+
+〔观测〕三个 `get_all_*` 返回 40 字节的表迭代器状态，核对控制区、下一组指针、终点、首组位图和剩余条数。八份 Mac 映像的两条回合初始化路径和 `remove_all_players` 的收集器含 `Map<Keys<u32,u32>,_>`，见 [Linux 与 Android 调用点](../fixtures/turn_sites.tsv)。〔推断〕复原端让玩家、士兵返回键迭代器，靶子返回集合迭代器。仅凭同形机器码无法判定每条源码签名或迭代器适配器的书写位置。`get_effect` 命中时返回桶首 +8，缺项返回空指针。Windows 的独立方法数不加进 Linux 入口分母。
+
+```bash
+PY=.reference/venv/bin/python
+$PY tools/manager_identity.py --check
+$PY tools/id_maker_oracle.py --check
+$PY tools/turn_initialization_oracle.py --check
+$PY tools/owner_sync.py --check
+cargo test --offline --test manager_identity_truth --test id_maker_truth --test owner_sync_truth
+```

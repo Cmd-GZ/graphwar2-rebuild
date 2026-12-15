@@ -22,8 +22,8 @@ fn one_row_per_soldier_two_columns() {
     table.set_silent(20, 2);
     assert_eq!(table.get_soldiers_from_owner(1).len(), 4);
     assert_eq!(table.get_soldiers_from_owner(2), vec![20]);
-    assert_eq!(table.owner_of(12), Some(1));
-    assert_eq!(table.owner_of(99), None);
+    assert_eq!(table.get_soldier_owner(12), Some(1));
+    assert_eq!(table.get_soldier_owner(99), None);
     assert_eq!(table.len(), 5);
     assert!(!table.is_empty());
 }
@@ -87,7 +87,7 @@ fn cascade_erases_rows() {
     table.set_silent(10, 1);
     let _ = remove(&mut table, 1);
     assert!(table.is_empty());
-    assert_eq!(table.owner_of(10), None);
+    assert_eq!(table.get_soldier_owner(10), None);
 }
 
 /// 新连接进来时的整表重发：一桶一条，载荷就是那一对 `(键, 值)`。
@@ -104,7 +104,7 @@ fn soldier_info_is_the_raw_bucket() {
         assert_eq!(event.payload_len(), 8);
         match event {
             SoldierEvent::SoldierInfo { first, second } => {
-                assert_eq!(table.owner_of(*first), Some(*second), "载荷就是 (键, 值)")
+                assert_eq!(table.get_soldier_owner(*first), Some(*second), "载荷就是 (键, 值)")
             }
             _ => panic!("重发只能发 soldier_info"),
         }

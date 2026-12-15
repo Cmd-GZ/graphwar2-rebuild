@@ -122,7 +122,7 @@ fn removed_target_is_not_rebroadcast() {
         entity_id: 1,
     }));
     mgr.send_all_info_events();
-    assert_eq!(mgr.targets().collect::<Vec<_>>(), vec![2]);
+    assert_eq!(mgr.get_all_targets().copied().collect::<Vec<_>>(), vec![2]);
     assert_eq!(mgr.take_outbox(), vec![Event::TargetInfo]);
 }
 

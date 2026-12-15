@@ -54,7 +54,7 @@ fn table_values_and_expiry_match_original_calls() {
             let live: Vec<_> = ids
                 .iter()
                 .copied()
-                .filter(|id| m.get(*id).is_some())
+                .filter(|id| m.get_effect(*id).is_some())
                 .collect();
             assert_eq!(m.len(), live.len());
             assert_eq!(serde_json::json!(live), r["live"], "{line}");
@@ -68,7 +68,7 @@ fn table_values_and_expiry_match_original_calls() {
         let float = |i: usize| f64::from_le_bytes(data[i..i + 8].try_into().unwrap());
         let read = || match kind {
             "PosDef" => positions.borrow().get_position(id).map(position),
-            "EffectState" => effects.borrow().get(id).map(effect),
+            "EffectState" => effects.borrow().get_effect(id).map(effect),
             "EffectType" => attached
                 .borrow()
                 .get_entity_effect(id)

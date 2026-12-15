@@ -10,7 +10,10 @@
 //! 2.0.60 `libgraphwarrust.so` 的 `.symtab`；x86 侧来自 `.eh_frame` FDE +
 //! `panic::Location` 锚（两侧靠**同一枚 `file:line:col`** 对名）。
 //!
-//! ## 1. 函数清单
+//! 〔观测〕Windows 0x136120 接受现有编号，0x136190 先取新号。重复写入同一
+//! 编号仍发 23。原版调用与字段比对见 tools/manager_identity.py。
+//!
+//! ## 1. ELF 函数清单
 //!
 //! | 函数 | arm64 vaddr / 字节 | x86 vaddr / 字节 | 源码行 | 职责 | 等级 |
 //! |---|---|---|---|---|---|
@@ -29,20 +32,22 @@
 //! **内联副本**。所以「13 个调用点全部落在关卡开场」的结论不变，但它的身份不是
 //! 「target_manager 的成员函数」，而是**调用方**。
 //!
-//! ## 2. 数据结构：`HashSet<u32>`（逐位）
+//! ## 2. 靶子集合（桶宽逐位，源码容器类型据用途推断）
 //!
 //! ```text
 //! Rc<RefCell<GraphwarTargetManager>>     ; 分配 0x60 = 0x18 头 + 0x48 值
+//!   值 +0x00 : Weak<RefCell<GraphwarTargetManager>>
 //!   值 +0x08 : Rc<RefCell<GraphwarEventQueue>>      ; 广播出口
+//!   值 +0x10 : Weak<RefCell<GraphwarModuleContainer>>
 //!   值 +0x18 : HashSet<u32>                          ; RawTable 0x20 + RandomState 0x10
 //! ```
 //!
-//! 三条独立证据说明「值类型是 `()`」：
+//! 〔观测〕原表按 4 字节 ID 存储。
 //!
 //! 1. 广播循环取键用 `ldur w8,[base-0x4]`、桶距 **4**（`and x8,x8,#0x3c`）；
 //! 2. `remove_entry` 的 monomorphization 是 `hd6fa74e75b817afe`，与
 //!    `entity_effect_manager` 那条（`he15425207191a51e`，值 `u8`、桶距 8）**不是同一个**；
-//! 3. 管理器值总长 0x48 = 8(队列) + 8(?) + 0x30(表) ⇒ 表后面**没有值**要放。
+//! 3. 三个指针占 0x18 字节，集合头占 0x30 字节，合计 0x48。桶内容另行分配。
 //!
 //! ## 3. 为什么「部分命中 ⇒ 全部复原」**不可能**在这个模块里
 //!
@@ -183,6 +188,13 @@ impl GraphwarTargetManager {
         }));
     }
 
+    /// Windows 0x136190。从共享计数器取号并登记靶子。
+    pub fn add_new_target(&mut self) -> u32 {
+        let target_id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
+        self.add_target(target_id);
+        target_id
+    }
+
     /// 登记一个靶子（原版 `add_target`，arm64 内联；x86 内联副本在 `0x46f310`，
     /// Location `:65:26`）。语义：把 id 塞进集合。
     pub fn add_target(&mut self, target_id: u32) {
@@ -193,9 +205,9 @@ impl GraphwarTargetManager {
             .add_event(GraphwarEvent::TargetInfo(ge::TargetInfoEvent { target_id }));
     }
 
-    /// 集合内容（迭代序不可复现，原版同样如此）。
-    pub fn targets(&self) -> impl Iterator<Item = u32> + '_ {
-        self.targets.iter().copied()
+    /// Windows 0x136210。按当前集合的桶顺序遍历。
+    pub fn get_all_targets(&self) -> std::collections::hash_set::Iter<'_, u32> {
+        self.targets.iter()
     }
 
     pub fn len(&self) -> usize {

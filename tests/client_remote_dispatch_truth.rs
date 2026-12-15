@@ -310,7 +310,7 @@ impl ClientRemoteHost for RecorderClientHost {
     }
 
     fn player_get_connection(&mut self, player_id: u32) -> Option<u32> {
-        self.players.borrow().connection_of(player_id)
+        self.players.borrow().get_player_connection_id(player_id)
     }
 
     fn soldier_get_by_owner(&mut self, owner_id: u32) -> Vec<u32> {

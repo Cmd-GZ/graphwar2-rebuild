@@ -118,7 +118,7 @@ impl GraphwarLevelGenerator {
                 let soldiers = GraphwarModuleContainer::get_module_wk::<SoldierTable>(
                     &self.container,
                 ).unwrap();
-                for id in soldiers.borrow().soldier_ids() {
+                for &id in soldiers.borrow().get_all_soldiers() {
                     if self.place_entity(id, next) {
                         continue 'layout;
                     }
@@ -126,7 +126,7 @@ impl GraphwarLevelGenerator {
                 let targets = GraphwarModuleContainer::get_module_wk::<GraphwarTargetManager>(
                     &self.container,
                 ).unwrap();
-                for id in targets.borrow().targets() {
+                for &id in targets.borrow().get_all_targets() {
                     if self.place_entity(id, next) {
                         continue 'layout;
                     }
@@ -175,7 +175,7 @@ impl GraphwarLevelGenerator {
                 let teams = GraphwarModuleContainer::get_module_wk::<TeamTable>(
                     &container,
                 ).unwrap();
-                let ids: Vec<_> = soldiers.borrow().soldier_ids().collect();
+                let ids: Vec<_> = soldiers.borrow().get_all_soldiers().copied().collect();
                 let teams = teams.borrow();
                 Self::accept_level_paths(&ids, &teams, &paths)
             }),

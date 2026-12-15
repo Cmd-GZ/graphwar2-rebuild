@@ -631,8 +631,8 @@ impl GraphwarGameStateManager {
         let targets = self.get_module::<GraphwarTargetManager>();
         let ready = self.check_start_teams(
             &self.get_module::<TeamTable>().borrow(),
-            &soldiers.borrow().soldier_ids().collect::<Vec<_>>(),
-            &targets.borrow().targets().collect::<Vec<_>>(),
+            &soldiers.borrow().get_all_soldiers().copied().collect::<Vec<_>>(),
+            &targets.borrow().get_all_targets().copied().collect::<Vec<_>>(),
         );
         ready
     }
@@ -677,7 +677,7 @@ impl GraphwarGameStateManager {
         let soldier_ids = {
             let functions = self.get_module::<GraphwarFunctionManager>();
             let soldiers = self.get_module::<SoldierTable>();
-            let ids: Vec<_> = soldiers.borrow().soldier_ids().collect();
+            let ids: Vec<_> = soldiers.borrow().get_all_soldiers().copied().collect();
             for &sid in &ids {
                 functions.borrow_mut().set_function(sid, "", None);
             }
@@ -1011,8 +1011,7 @@ impl GraphwarGameStateManager {
                 if let Some(pos) = positions.get_position(sid) {
                     let tick = clock.borrow().current_tick;
                     let mut effects = effects.borrow_mut();
-                    let id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
-                    effects.add_effect(id, (pos.pos_x, pos.pos_y), EffectType::Death, tick);
+                    effects.add_new_effect((pos.pos_x, pos.pos_y), EffectType::Death, tick);
                 }
             }
         }
@@ -1045,12 +1044,12 @@ impl GraphwarGameStateManager {
                     // 0x475b83 逐个只读借用，找到首个活靶就释放靶表（0x475c7d）。
                     let any_alive = targets
                         .borrow()
-                        .targets()
-                        .any(|id| life.borrow().get_alive(id) == Some(true));
+                        .get_all_targets()
+                        .any(|&id| life.borrow().get_alive(id) == Some(true));
                     if any_alive {
                         // 0x475ca1 从头重扫。0x475d17..0x475d35 每个写入各自借用，
                         // 连原本活着的靶子也要重新发布 LifeInfo，清除实际死亡 tick。
-                        for id in targets.borrow().targets() {
+                        for &id in targets.borrow().get_all_targets() {
                             life.borrow_mut().set_alive(id, true, None);
                         }
                     }
@@ -1147,7 +1146,7 @@ impl GraphwarGameStateManager {
             return;
         }
         let players = self.get_module::<GraphwarPlayerManager>();
-        if players.borrow().len() >= 10 {
+        if players.borrow().get_num_players() >= MAX_PLAYERS as u32 {
             return;
         }
         self.emit(GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent {
@@ -1213,7 +1212,7 @@ impl GraphwarGameStateManager {
         };
         // 0x477579 和 0x477671 两次取模块。两处只读借用都在入队前结束。
         let players = self.get_module::<GraphwarPlayerManager>();
-        let min_id = players.borrow().players.values().copied().min();
+        let min_id = players.borrow().get_leader_connection_id();
         let owners = self.get_module::<GraphwarPlayerManager>();
         let ids = owners.borrow().get_players_from_connection(connection_id);
         for player_id in ids {
@@ -1512,7 +1511,7 @@ impl GraphwarGameStateManager {
         players: &GraphwarPlayerManager,
     ) -> Vec<Event> {
         // ③ 0x3bea40 按原表桶序收集全部键，不额外排序。
-        let ids: Vec<u32> = players.players.keys().copied().collect();
+        let ids: Vec<u32> = players.get_all_players().copied().collect();
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
             self.removed_entities.push(id);
@@ -1647,9 +1646,9 @@ impl GraphwarGameStateManager {
         // ② 表为空 ⇒ 跳过 ③④（原版 `0x4755f7 je 0x47569e`），但仍会做 ⑤⑥。
         if !players.players.is_empty() {
             // ③ 命中标志 + 该玩家的连接 id
-            let found = players.connection_of(player_id);
+            let found = players.get_player_connection_id(player_id);
             // ④ 全表 value 的最小值（`0x47572c cmovb` 的 min 扫描）
-            let min_conn = players.players.values().copied().min();
+            let min_conn = players.get_leader_connection_id();
             if let (Some(conn), Some(min)) = (found, min_conn) {
                 // `test dl, cl` ⇒ "找到" ∧ "conn != min" 才发
                 if conn != min {
@@ -1683,7 +1682,7 @@ impl GraphwarGameStateManager {
         let soldiers = self.get_module::<SoldierTable>();
         self.pending_fire.retain(|&soldier_id| {
             let soldiers = soldiers.borrow();
-            if soldiers.owner_of(soldier_id) != Some(player_id) {
+            if soldiers.get_soldier_owner(soldier_id) != Some(player_id) {
                 return true;
             }
             self.event_queue
@@ -1877,7 +1876,7 @@ impl GraphwarGameStateManager {
     /// 逐条规则：
     /// 1. 仅在 `state == GameState::Setup` 时执行，否则返回 `None`（不检查 `self.lock`，房间锁只在
     ///    `handle_new_connection_event` 中生效）；
-    /// 2. 仅当当前玩家总数 `players.len() < MAX_PLAYERS`（10）时执行，否则不分配 id、不发事件并返回 `None`；
+    /// 2. 仅当当前玩家总数 `players.get_num_players() < MAX_PLAYERS`（10）时执行，否则不分配 id、不发事件并返回 `None`；
     /// 3. 从全局实体计数器分配新 `player_id`（初值 1，递增 1）；
     /// 4. 依次写入 `GraphwarPlayerManager::add_player`（发 tag 13 `PlayerInfo`）、
     ///    `TeamTable::get_most_empty_team` + `add_to_team`（发 tag 24 `TeamInfo`）、
@@ -1912,12 +1911,16 @@ impl GraphwarGameStateManager {
         if state != GameState::Setup {
             return None;
         }
-        if players.len() >= MAX_PLAYERS {
+        if players.get_num_players() >= MAX_PLAYERS as u32 {
             return None;
         }
-        let player_id = forced_player_id
-            .unwrap_or_else(|| crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id());
-        players.add_player(player_id, connection_id);
+        let player_id = match forced_player_id {
+            Some(id) => {
+                players.add_player(id, connection_id);
+                id
+            }
+            None => players.add_new_player(connection_id),
+        };
         let team = teams.get_most_empty_team();
         teams.add_to_team(player_id, team);
         colors.add_team_color(player_id, team, rng);
@@ -1968,10 +1971,9 @@ impl GraphwarGameStateManager {
         if soldiers.get_soldiers_from_owner(player_id).len() >= MAX_SOLDIERS_PER_PLAYER {
             return None;
         }
-        let soldier_id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
         let mut events = Vec::with_capacity(6);
 
-        soldiers.add_soldier(soldier_id, player_id);
+        let soldier_id = soldiers.add_new_soldier(player_id);
         events.push(Event::SoldierInfo);
 
         let team = teams.get_team(player_id);
@@ -2031,7 +2033,7 @@ impl GraphwarGameStateManager {
         let turns = turns.borrow();
         for sid in turns.get_current_turn_soldiers() {
             let soldiers = soldiers.borrow();
-            if soldiers.owner_of(sid) == Some(player_id) {
+            if soldiers.get_soldier_owner(sid) == Some(player_id) {
                 self.get_module::<GraphwarFunctionManager>()
                     .borrow_mut()
                     .set_function(sid, function, None);
@@ -2048,8 +2050,7 @@ impl GraphwarGameStateManager {
         entity_effects: &mut GraphwarEntityEffectManager,
         team: GraphwarTeam,
     ) -> u32 {
-        let target_id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
-        targets.add_target(target_id);
+        let target_id = targets.add_new_target();
         teams.add_to_team(target_id, team);
         graphics.set_skin_graphics(target_id, "target".to_owned());
         entity_effects.register_target(target_id);
@@ -2064,7 +2065,7 @@ impl GraphwarGameStateManager {
         targets: &GraphwarTargetManager,
         life: &mut LifeState,
     ) -> Vec<u32> {
-        let ids: Vec<_> = soldiers.soldier_ids().chain(targets.targets()).collect();
+        let ids: Vec<_> = soldiers.get_all_soldiers().chain(targets.get_all_targets()).copied().collect();
 
         for &id in &ids {
             life.set_alive(id, true, None);
@@ -2136,9 +2137,7 @@ impl GraphwarGameStateManager {
                     if let Some(&(end_x, end_y)) = points.last() {
                         let explosion_tick = active_tick
                             .wrapping_add((points.len() as u32) / EXECUTION_POINTS_PER_TICK);
-                        let effect_id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
-                        effects.add_effect(
-                            effect_id,
+                        let effect_id = effects.add_new_effect(
                             (end_x, end_y),
                             EffectType::Explosion,
                             explosion_tick,
@@ -2192,10 +2191,7 @@ impl GraphwarGameStateManager {
 
                     if let Some(pos) = positions.get_position(entity_id) {
                         if let Some(effect_type) = entity_effects.get_entity_effect(entity_id) {
-                            let effect_id =
-                                crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
-                            effects.add_effect(
-                                effect_id,
+                            let effect_id = effects.add_new_effect(
                                 (pos.pos_x, pos.pos_y),
                                 effect_type,
                                 death_tick,
@@ -3906,7 +3902,7 @@ mod f3_boundary_tests {
         st.add_soldier(30, 8);
 
         // 玩家 7 的两个兵只播桶序中的最后一个。
-        let last = st.soldier_ids().filter(|&sid| sid != 30).last().unwrap();
+        let last = st.get_all_soldiers().copied().filter(|&sid| sid != 30).last().unwrap();
         assert_eq!(
             m.remove_soldier_from_player(&st, 7),
             vec![Event::EntityRemoved]
@@ -3955,7 +3951,7 @@ mod f3_boundary_tests {
         );
         assert_eq!(soldiers.borrow().get_soldiers_from_owner(7).len(), 5);
         assert!(m.set_player_num_soldiers(7, 5).events.is_empty());
-        let last = soldiers.borrow().soldier_ids().last().unwrap();
+        let last = soldiers.borrow().get_all_soldiers().copied().last().unwrap();
         let plan = m.set_player_num_soldiers(7, 4);
         assert_eq!((plan.have, plan.add, plan.remove), (5, 0, 1));
         assert_eq!(plan.events, vec![Event::EntityRemoved]);

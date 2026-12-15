@@ -2277,7 +2277,7 @@ pub mod live_runtime {
             let mut out = Vec::new();
             for sid in self.current_turn_soldiers() {
                 if let Some(text) = funcs.get_function_text(sid) {
-                    let pid = soldiers.owner_of(sid).unwrap_or(sid);
+                    let pid = soldiers.get_soldier_owner(sid).unwrap_or(sid);
                     out.push((sid, pid, text));
                 }
             }
@@ -2376,7 +2376,7 @@ pub mod live_runtime {
                 if lm.get_alive(sid) != Some(true) {
                     continue;
                 }
-                let Some(owner) = sm.owner_of(sid) else {
+                let Some(owner) = sm.get_soldier_owner(sid) else {
                     continue;
                 };
                 if bm.is_computer_player(owner) {
@@ -2853,7 +2853,7 @@ pub mod live_runtime {
             let mut out = Vec::new();
             for (eid, coords) in pos.borrow().positions_sorted() {
                 let is_target = tgt.contains(eid);
-                let owner = sm.owner_of(eid);
+                let owner = sm.get_soldier_owner(eid);
                 if !is_target && owner.is_none() {
                     continue;
                 }

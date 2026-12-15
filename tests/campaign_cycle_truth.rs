@@ -32,7 +32,7 @@ fn entities(room: &Room, opening: &Value) -> Ids {
     let targets = targets.borrow();
     let order = opening["roster"][1].as_array().unwrap();
     assert_eq!(targets.len(), order.len());
-    ids.extend(targets.targets().zip(order.iter().map(number)));
+    ids.extend(targets.get_all_targets().copied().zip(order.iter().map(number)));
     ids
 }
 

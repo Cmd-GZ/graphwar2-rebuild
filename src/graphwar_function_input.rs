@@ -2464,7 +2464,7 @@ fn select_input_soldier(
 ) -> (Option<u32>, bool) {
     let mut active = None;
     for sid in turns.get_current_turn_soldiers() {
-        let Some(owner) = soldiers.owner_of(sid) else { continue };
+        let Some(owner) = soldiers.get_soldier_owner(sid) else { continue };
         active = Some(sid);
         if local.contains(&owner) && !is_bot(owner) {
             return (active, true);

@@ -59,7 +59,7 @@ fn check_room(room: &Room, row: &Value, index: usize) -> HashMap<u32, u32> {
         if id == bot && cfg.bot.is_none() {
             continue;
         }
-        assert_eq!(players.connection_of(id), Some(89));
+        assert_eq!(players.get_player_connection_id(id), Some(89));
         let ids = soldiers.get_soldiers_from_owner(id);
         assert_eq!(ids.len(), cfg.soldiers as usize);
         let expected = row["roster"][0]
@@ -82,7 +82,7 @@ fn check_room(room: &Room, row: &Value, index: usize) -> HashMap<u32, u32> {
     assert_eq!(targets.len(), cfg.targets as usize);
     let expected = row["roster"][1].as_array().unwrap();
     assert_eq!(expected.len(), targets.len());
-    for (tid, want) in targets.targets().zip(expected) {
+    for (tid, want) in targets.get_all_targets().copied().zip(expected) {
         assert_eq!(teams.get_team(tid), Some(GraphwarTeam::Team2));
         assert_eq!(life.get_alive(tid), Some(true));
         assert_eq!(effects.get_entity_effect(tid), Some(EffectType::Spark));

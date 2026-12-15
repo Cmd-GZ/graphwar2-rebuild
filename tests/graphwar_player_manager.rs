@@ -66,7 +66,7 @@ fn player_info_is_two_u32() {
 fn add_player_writes_the_table() {
     let mut m = GraphwarPlayerManager::default();
     m.add_player(7, 100);
-    assert_eq!(m.connection_of(7), Some(100));
+    assert_eq!(m.get_player_connection_id(7), Some(100));
     m.send_all_info_events();
     assert_eq!(m.take_outbox(), [events::Event::PlayerInfo; 2]);
 }

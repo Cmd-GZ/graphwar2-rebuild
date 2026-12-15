@@ -1890,7 +1890,7 @@ pub mod runtime {
             // 0x3cb080 保留找不到记录或尚未到期的 ID。同 ID 再次查询最新记录，
             // 包括同一帧内的重复 ID，构造与快进均发生在插入和覆盖旧组之前。
             pending.retain(|&id| {
-                let Some(info) = manager.get(id) else {
+                let Some(info) = manager.get_effect(id) else {
                     return true;
                 };
                 if now < info.start_tick {

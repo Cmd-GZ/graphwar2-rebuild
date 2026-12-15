@@ -170,11 +170,11 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
     dispatch(&mut host, GraphwarEvent::RemoveTeam(ge::RemoveTeamEvent { entity_id: 231 }), &mut covered);
     {
         let pm = container.borrow().get_module::<GraphwarPlayerManager>().unwrap();
-        assert_eq!(pm.borrow().connection_of(229), Some(228));
+        assert_eq!(pm.borrow().get_player_connection_id(229), Some(228));
         assert!(GraphwarRemoteEventHandler::is_leader(host.modules(), 228));
 
         let sm = container.borrow().get_module::<SoldierTable>().unwrap();
-        assert_eq!(sm.borrow().owner_of(230), Some(229));
+        assert_eq!(sm.borrow().get_soldier_owner(230), Some(229));
 
         let tgt = container.borrow().get_module::<GraphwarTargetManager>().unwrap();
         assert!(tgt.borrow().contains(235));
@@ -405,7 +405,7 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
     );
     {
         let em = container.borrow().get_module::<GraphwarEffectManager>().unwrap();
-        let d = em.borrow().get(400).copied().expect("effect stored");
+        let d = em.borrow().get_effect(400).copied().expect("effect stored");
         assert_eq!(d.effect_type, EffectType::Explosion);
         assert_eq!(d.start_tick, 1250);
     }

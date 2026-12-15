@@ -148,8 +148,8 @@ fn owner_snapshots_and_notifications() {
             for row in rows {
                 let id = row[0].try_into().unwrap();
                 let value = match case.owner.as_str() {
-                    "Player" => vec![u64::from(players.borrow().connection_of(id).unwrap())],
-                    "Soldier" => vec![u64::from(soldiers.borrow().owner_of(id).unwrap())],
+                    "Player" => vec![u64::from(players.borrow().get_player_connection_id(id).unwrap())],
+                    "Soldier" => vec![u64::from(soldiers.borrow().get_soldier_owner(id).unwrap())],
                     "Team" => vec![u64::from(teams.borrow().get_team(id).unwrap().as_byte())],
                     "PlanePos" => <[f64; 3]>::from(positions.borrow().get_position(id).unwrap())
                         .map(f64::to_bits)

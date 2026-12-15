@@ -293,7 +293,7 @@ pub(crate) fn function_color(
     colors: &crate::graphwar_color_manager::GraphwarColorManager,
 ) -> u32 {
     soldiers
-        .owner_of(id)
+        .get_soldier_owner(id)
         .and_then(|owner| colors.get_color(owner))
         .map(|color| color.to_u32())
         .unwrap_or(MISSING_OWNER_COLOR_PACKED)

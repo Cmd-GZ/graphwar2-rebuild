@@ -106,7 +106,7 @@ fn tick_emits_nothing() {
     clock.borrow_mut().current_tick = 99999;
     m.tick();
     assert_eq!(m.outbox_len(), before, "回收不该广播事件");
-    assert!(m.get(1).is_none());
+    assert!(m.get_effect(1).is_none());
 }
 
 #[test]
@@ -121,7 +121,7 @@ fn tick_removes_every_expired_entry() {
 
     clock.borrow_mut().current_tick = 5000;
     m.tick();
-    assert!(m.get(1).is_none() && m.get(2).is_some() && m.get(3).is_some());
+    assert!(m.get_effect(1).is_none() && m.get_effect(2).is_some() && m.get_effect(3).is_some());
     assert_eq!(m.len(), 2);
 
     clock.borrow_mut().current_tick = 5001 + 3600;
@@ -142,7 +142,7 @@ fn payload_layout_matches_the_event_offsets() {
     }
     assert_eq!(m.outbox_len(), 4);
     for i in 0..4u32 {
-        assert_eq!(m.get(100 + i).unwrap().effect_type.code(), i as u8);
-        assert_eq!(m.get(100 + i).unwrap().start_tick, 7);
+        assert_eq!(m.get_effect(100 + i).unwrap().effect_type.code(), i as u8);
+        assert_eq!(m.get_effect(100 + i).unwrap().start_tick, 7);
     }
 }

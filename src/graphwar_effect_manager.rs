@@ -10,7 +10,10 @@
 //! 2.0.60 `libgraphwarrust.so` 的 `.symtab`（源码级函数名**就是符号名**），
 //! x86 侧地址来自 `.eh_frame` FDE 函数边界 + `panic::Location` 锚。
 //!
-//! ## 1. 函数清单（5 个，全部已定位）
+//! 〔观测〕Windows 保留按编号写入、自动取号与按编号借用三个入口，
+//! 见 tools/manager_identity.py。以下 x86 地址均指 Linux。
+//!
+//! ## 1. ELF 函数清单
 //!
 //! | 函数 | arm64 vaddr / 字节 | x86 vaddr / 字节 | 职责 | 等级 |
 //! |---|---|---|---|---|
@@ -27,7 +30,7 @@
 //! `add_effect` 与 `tick` 的归属靠**同一枚 `panic::Location`** 定死：
 //! arm64 `0x40bb20` 引用 `graphwar_effect_manager.rs:87:26`，x86 侧同一枚
 //! `:87:26`（`.data.rel.ro 0x962940`）只被 `0x472470` / `0x476a20` 引用 ⇒
-//! 那两处是**内联副本**，x86 上没有独立的 `add_effect`。
+//! 那两处均为内联副本。Windows 0x190520 在取号后调用 0x190270。
 //! `tick` 的两枚锚（`:103:105` / `:104:41`）在两侧都落在同一个函数上。
 //!
 //! ## 2. 数据结构（逐位）
@@ -265,6 +268,18 @@ impl GraphwarEffectManager {
         });
     }
 
+    /// Windows 0x190520。取号后调用带 effect_id 的 0x190270。
+    pub fn add_new_effect(
+        &mut self,
+        pos: (f64, f64),
+        effect_type: EffectType,
+        start_tick: u32,
+    ) -> u32 {
+        let effect_id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
+        self.add_effect(effect_id, pos, effect_type, start_tick);
+        effect_id
+    }
+
     /// 登记一条特效并广播 `EffectInfo`（arm64 `0x40bb20`，模块文档 §3）。
     ///
     /// 形参顺序照 ARM64 寄存器：`effect_id` → `pos` → `effect_type` → `start_tick`。
@@ -297,7 +312,7 @@ impl GraphwarEffectManager {
 
     /// 最近一次广播的 `EffectInfo` 载荷（测试与上层装配用；原版没有这个函数）。
     pub fn last_effect_info(&self, effect_id: u32) -> Option<EffectInfo> {
-        let d = self.effects.get(&effect_id)?;
+        let d = self.get_effect(effect_id)?;
         Some(EffectInfo {
             pos_x: d.pos_x,
             pos_y: d.pos_y,
@@ -307,8 +322,8 @@ impl GraphwarEffectManager {
         })
     }
 
-    /// 查表（`tick` 与测试用）。
-    pub fn get(&self, effect_id: u32) -> Option<&EffectState> {
+    /// Windows 0x190440。返回桶首 +8 的状态地址，缺项返回空指针。
+    pub fn get_effect(&self, effect_id: u32) -> Option<&EffectState> {
         self.effects.get(&effect_id)
     }
 
@@ -375,7 +390,7 @@ mod event_flow_tests {
             clock.borrow_mut().current_tick = now;
             queue.borrow_mut().add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick: payload }));
             assert_eq!(handler.process_observed(), vec![Event::TickEvent]);
-            assert_eq!(manager.borrow().get(9006).is_some(), remains);
+            assert_eq!(manager.borrow().get_effect(9006).is_some(), remains);
             assert!(queue.borrow().is_empty());
         }
     }

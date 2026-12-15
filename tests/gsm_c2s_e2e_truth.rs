@@ -182,7 +182,7 @@ fn gsm_request_new_player_matches_three_platform_binary_truth() {
         assert_eq!(teams.take_outbox(), vec![Event::TeamInfo.wire_tag()]);
         assert_eq!(colors.take_outbox(), vec![Event::ColorInfo]);
         assert!(gsm.take_outbox().is_empty());
-        assert_eq!(players.connection_of(expected_id), Some(conn));
+        assert_eq!(players.get_player_connection_id(expected_id), Some(conn));
         assert_eq!(teams.get_team(expected_id), Some(expected_team));
         assert_eq!(colors.get_color(expected_id).copied(), Some(plan.color.color));
     }
@@ -254,7 +254,7 @@ fn gsm_add_soldier_to_player_matches_three_platform_binary_truth() {
                 Event::EntityEffectInfo,
             ]
         );
-        assert_eq!(soldiers.owner_of(expected_sid), Some(500));
+        assert_eq!(soldiers.get_soldier_owner(expected_sid), Some(500));
         assert_eq!(teams.get_team(expected_sid), Some(GraphwarTeam::Team1));
         assert_eq!(graphics.get_skin_graphics(expected_sid).map(String::as_str), Some("human_0"));
         assert_eq!(graphics.get_face_graphics(expected_sid).map(String::as_str), Some("face_smile"));
@@ -687,7 +687,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
             entity_id: removed_sid,
         }));
     assert_eq!(soldiers.borrow().outbox_len(), before);
-    assert_eq!(soldiers.borrow().owner_of(removed_sid), None);
+    assert_eq!(soldiers.borrow().get_soldier_owner(removed_sid), None);
     server
         .dispatch_graphwar_event(
             10,
@@ -964,7 +964,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
         .get_current_turn_soldiers()[0];
     let active_conn = get_mod::<GraphwarPlayerManager>(server.modules())
         .borrow()
-        .connection_of(active_player)
+        .get_player_connection_id(active_player)
         .unwrap();
     assert_eq!(
         server.game_state_manager().borrow().pending_fire,

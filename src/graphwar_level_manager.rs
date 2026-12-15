@@ -665,8 +665,8 @@ impl<'a> TargetAttempt<'a> {
         positions: &'a RefCell<GraphwarPlanePosManager>,
     ) -> Self {
         Self {
-            targets: targets.borrow().targets().collect(),
-            shooter: soldiers.borrow().soldier_ids().next().expect("campaign soldier"),
+            targets: targets.borrow().get_all_targets().copied().collect(),
+            shooter: soldiers.borrow().get_all_soldiers().copied().next().expect("campaign soldier"),
             positions,
         }
     }

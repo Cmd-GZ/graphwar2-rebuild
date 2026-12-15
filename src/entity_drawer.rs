@@ -817,7 +817,7 @@ impl NameLabelContent {
         names: &crate::graphwar_name_manager::GraphwarNameManager,
         colors: &crate::graphwar_color_manager::GraphwarColorManager,
     ) -> Option<Self> {
-        let owner = soldiers.owner_of(id)?;
+        let owner = soldiers.get_soldier_owner(id)?;
         let name = names.get_name(owner)?;
         Some(Self {
             text: format!(" {name} "),
@@ -921,7 +921,7 @@ impl EntityDrawContext<'_> {
             if alive == Some(false) || !on_turn {
                 continue;
             }
-            let owner = self.soldiers.owner_of(id);
+            let owner = self.soldiers.get_soldier_owner(id);
             let color = owner
                 .and_then(|o| self.colors.get_color(o))
                 .map(|c| Color::from_packed_rgb(c.to_u32()))
