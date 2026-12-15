@@ -4079,9 +4079,10 @@ func _test_net_join_fake_server() -> void:
 	var srv: TCPServer = fake["srv"]
 	var port := int(fake["port"])
 	_expect(_connect_to("127.0.0.1:%d" % port), "假服务器：connect_to 接受合法地址")
-	_expect(_screen("JoinIpPopUp") == null or not _screen("JoinIpPopUp").visible,
-		"假服务器：点 Join 后 JoinIpPopUp 关上")
-	_expect(_screen("ConnectingPopUp").visible, "假服务器：先进 ConnectingPopUp")
+	_expect(not _screen("JoinIpPopUp").visible and not _screen("ConnectingPopUp").visible,
+		"假服务器：直接连接不打开 IP 输入框，也不在调用栈内显示连接弹窗")
+	await _frames(2)
+	_expect(_screen("ConnectingPopUp").visible, "假服务器：处理 Connecting 后显示弹窗")
 	_expect(not _is_online(), "假服务器：此刻还没加入")
 
 	var got_peer := await _wait_until(func(): return srv.is_connection_available(), 120)
@@ -4167,21 +4168,24 @@ func _test_net_failure_path() -> void:
 	if port <= 0:
 		return
 	await _submit_join_ip_text("127.0.0.1:%d" % port)
-	_expect(_screen("ConnectingPopUp").visible or _screen("DisconnectedPopUp").visible,
-		"失败路径：先进 ConnectingPopUp")
+	var connecting := await _wait_until(func(): return _screen("ConnectingPopUp").visible)
+	_expect(connecting and _screen("JoinIpPopUp").visible,
+		"失败路径：连接提示叠在 IP 输入框上")
 	var failed_in_time := await _wait_until(func(): return _screen("DisconnectedPopUp").visible)
 	_expect(failed_in_time, "失败路径：连不上真的走 DisconnectedPopUp（不是计时器）")
 	_expect(not _is_online(), "失败路径：online 保持假")
-	_expect(not _screen("ConnectingPopUp").visible, "失败路径：ConnectingPopUp 已关")
+	_expect(_screen("JoinIpPopUp").visible and _screen("ConnectingPopUp").visible,
+		"失败路径：断线提示保留 IP 输入框和连接提示")
 	_expect(not String(native_root.call("live_last_disconnect_reason")).is_empty(),
 		"失败路径：Rust 记下了断线原因（%s）" % String(native_root.call("live_last_disconnect_reason")))
 	_expect(_current_base_screen() == "LanLobby", "失败路径：留在 LanLobby（没进对局）")
 
-	_command("cancel_connecting")
+	_command("ok_disconnected")
 	await _frames(2)
-	_expect(not _screen("DisconnectedPopUp").visible and not _screen("ConnectingPopUp").visible,
-		"失败路径：cancel_connecting 关掉两个连接弹窗")
-	_expect(not bool(native_root.call("live_client_active")), "失败路径：cancel_connecting 把实时会话丢掉了")
+	_expect(not _screen("DisconnectedPopUp").visible and not _screen("ConnectingPopUp").visible
+			and not _screen("JoinIpPopUp").visible,
+		"失败路径：ok_disconnected 切回大厅，关闭三层弹窗")
+	_expect(not bool(native_root.call("live_client_active")), "失败路径：断线后已释放会话")
 
 	_command("join_ip")
 	await _frames(1)

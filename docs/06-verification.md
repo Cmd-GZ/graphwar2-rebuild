@@ -3330,3 +3330,36 @@ $P tools/server_connection_oracle.py --check
 $P tools/broker_events_oracle.py --check
 cargo test --offline --test graphwar_stream_buffer --test graphwar_event --test server_broker_request_connection
 ```
+
+## 114. 手动与列表入房
+
+〔观测〕Windows 2.0.60 的 COFF 符号 `GraphwarRootNode::process_join_button_pressed` 对应 RVA `0x1d68a0`。`0x1d68bf` 调 `GraphwarBackend::start_client_to_remote_server`，后端借用冲突落在 `src/graphwar_root_node.rs:630:22`。各平台房间列表在接收地址的循环内直接调后端，同样落在 630:22。手动输入的按钮分支在解析成功后也直接调后端，借用位置为 398:34。
+
+| 2.0.60 映像 | 手动 IP 调用点 | 列表调用点 | 后端入口 |
+|---|---|---|---|
+| Linux | `0x3b3333` | `0x4f923c` | `0x9baab0 → 0x5159a0` |
+| Android | `0x3a9470` | `0x450d68` | `0x407b9c` |
+| Windows RVA | `0x1d49e4` | `0x3d9cb` | `0x12fbe0` |
+| macOS Intel | `0x11ef91` | `0x15b8bd` | `0x31590` |
+| macOS ARM | `0x163288` | `0x1363f4` | `0x149968` |
+
+〔逐位〕[调用点实验](../tools/join_buttons.py)从已解析或已接收地址开始，另跑 Windows 独立方法。截获后端实参时，根节点 `+0x1668` 指向分配块，借用计数为 −1，后端地址为块首加 24。IPv4 与含流标签和作用域的 IPv6 均原样交付 32 字节，返回后计数还原。预置只读或独占借用均在上表对应分支报错。〔推断〕列表分支是该方法的内联展开。没有把独立的 Windows 入口计成 Linux 函数。实验未执行后端内部逻辑。
+
+〔观测〕[场景对照](../tools/join_scene.py)在独立回环网络中运行原版 Linux、开发版和玩家版。驱动实际按钮，记录每次按下时和可见控件改变时的同级节点及输入框内容，端口归一化。按下当场可见集合不变。手动路径依次保留大厅、IP 框和连接提示。Global 路径没有 IP 框。另见[客户端入房表现](16-client.md#114-入房时的弹窗)。
+
+- 空串、缺端口、地址前或后多一个空格，各等六帧均无连接。合法地址可取消。
+- 拒绝连接和明确下发 `ConnectionRemoved` 分别出现默认英文提示和 `No entry`。两者均保留底下三层，确认后只见大厅。
+- 收到请求、尚未下发连接号时关闭对端，观察二十帧仍显示连接提示，随后主动取消。〔未知〕本实验不能判断更长时间内是否超时。
+- 手动和 Global 两条成功路径都将 `GameStateInfo(Setup)` 的末字节扣留八帧。两边都在补齐后才切换准备页，离开又回到大厅。这是有意构造的单帧输入，完整握手另见[连接状态机](09-network.md#31-graphwarclientconnectionhandler)。
+
+〔逐位〕五次收到请求的场景都得到 `00 45` 与相同的 69 字节 `NewConnectionRequest`。Global 另收到 `00 35` 与 53 字节 `VersionInfo`。〔观测〕Linux 目录读取 `0x3e5b38` 在 `0x3e5bae` 区分 `WouldBlock`，硬错误分支经过 `0x3e5bf4` 取时钟，`0x3e5c6c` 打印。直连和取址成功后断开目录端，标准输出均见 `src/server_broker_request_connection.rs:100 - Failed to read tcp_stream. Connection Lost`，HTTP 日志均无此行。
+
+```bash
+.reference/venv/bin/python tools/join_buttons.py --check
+unshare --user --map-root-user --net bash -ec '
+  ip link set lo up
+  for d in client .gw2-build/client; do
+    python3 tools/join_scene.py --check --client "$d"
+    python3 tools/broker_scene.py --check --client "$d"
+  done'
+```

@@ -96,7 +96,14 @@ impl<S: PeekRead> ServerBrokerRequestConnectionClient<S> {
                 Ok(Some(event)) => events.push(event),
                 Ok(None) => return Some(events),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Some(events),
-                Err(_) => return None,
+                Err(e) => {
+                    // 0x3e5bf4..0x3e5c6c。硬错误走 stdout，仍丢弃本批事件。
+                    println!(
+                        "[{}] src/server_broker_request_connection.rs:100 - Failed to read tcp_stream. {e}",
+                        chrono::Utc::now()
+                    );
+                    return None;
+                }
             }
         }
     }

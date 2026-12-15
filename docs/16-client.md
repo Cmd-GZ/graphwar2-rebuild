@@ -1808,3 +1808,9 @@ cmp "$(find "$D/original/home" -name player.config)" "$(find "$D/ours/home" -nam
 〔观测〕[开发检查](../client/tools/host_room.gd)等到本地段位、队伍、姓名、士兵和行数就绪才继续操作，超时向调用者报告失败。等待仅用于测试。`server_lifetime_check.gd` 对系统分配端口以及先占用 35245 再放开重试的情形分别检查握手、房间广播、退出释放和战役重用。
 
 〔观测〕本机 `xvfb-run` 默认创建 640×480 屏幕。原版视图脚本 `MarginContainer.gd` 会根据 `DisplayServer.get_display_safe_area()` 设置四边留白。仅扩大游戏窗口，得到的 PNG 可能足够大，准备页左侧和下半部仍受裁切。[截图脚本](../client/tools/shots.sh)将 Xvfb 和窗口同时设为 1280×720，逐张检查尺寸并核对主容器和显示器安全区域。此设置只作用于开发截图，未改玩家项目的窗口与渲染器配置。
+
+## 114. 入房时的弹窗
+
+〔观测〕手动加入时，`join_join_ip` 在地址解析成功后提交连接，保留 `JoinIpPopUp` 和输入内容。列表行点击则先投递地址，`GraphwarLanVBox::process` 收到后经 `GraphwarRootNode::process_join_button_pressed` 提交。两条路径由游戏状态变化显示 `ConnectingPopUp`。手动连接失败时，`DisconnectedPopUp` 出现在大厅、输入框和连接提示上方。`ok_disconnected` 确认后切回大厅，`cancel_connecting` 也回到大厅。收到准备状态时则只显示 `GameSetup`。详见[原版调用点与实际按钮对照](06-verification.md#114-手动与列表入房)。
+
+〔观测〕开发版 `live_connect_remote` 辅助入口能从空场景开始，先安装节点、清理旧会话并设置多人模式。它跳过手动输入框，不能用来核对手动入房的弹窗层数。真实按钮路径不执行这段开发准备逻辑。

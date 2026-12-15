@@ -1505,7 +1505,7 @@ impl IVBoxContainer for GraphwarLanVBox {
         // 0x4f90d8..0x4f926c。即使列表已隐藏，已投递的每个地址仍要交付。
         while let Ok(addr) = self.receiver.try_recv() {
             if let Some(mut root) = self.root_node() {
-                root.bind_mut().start_live_remote_session(addr, true);
+                root.bind_mut().process_join_button_pressed(addr);
             }
         }
         if !self.base().is_visible_in_tree() {

@@ -1792,7 +1792,15 @@ impl GraphwarRootNode {
         let Ok(parsed) = raw.trim().parse::<std::net::SocketAddr>() else {
             return false;
         };
-        self.start_live_remote_session(parsed, request_player)
+        // 调试入口可跳过主菜单和多人大厅，独立测试也可仅构造根节点。
+        self.ensure_scene_graph();
+        self.mount_play_screen_control_if_present();
+        self.mount_audio_control_if_present();
+        self.stop_live_session();
+        self.control_state.app_mode = AppMode::Multiplayer;
+        self.control_state.selected_level = None;
+        self.start_live_remote_session(parsed, request_player);
+        true
     }
 
     #[func]

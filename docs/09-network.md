@@ -118,7 +118,7 @@
   - `exit_lan_lobby`（arm64 `0x3a9520`）：`stop_lan_broadcaster` + `stop_server_broker_handler`；
   - `ok_disconnected`（arm64 `0x3a9484`）：`stop_client` + `stop_server`。
 
-〔观测〕`0x515590` 与 `0x5159a0` 均先装录制器再连接。安装客户端后重订阅，本机路径还将房名重置为 `Graphwar Game` 并在队尾追加 22。两条路径都保留后端原有的回放槽。常规切换由根节点先停旧客户端，`0x5147f0` 同时清除播放器。用旧播放器仍在的受控输入区分两种操作，见[验证 §33](06-verification.md#33-后端订阅与客户端替换)。
+〔观测〕`0x515590` 与 `0x5159a0` 均先装录制器再连接。安装客户端后重订阅，本机路径还将房名重置为 `Graphwar Game` 并在队尾追加 22。两条路径都保留后端原有的回放槽。`0x5147f0` 停客户端时也清除播放器。手动和列表入房的两个调用点均直接启动远端客户端，退出和断线确认另行清理。见[入房的两条路径](06-verification.md#114-手动与列表入房)。用旧播放器仍在的受控输入区分两种操作，见[验证 §33](06-verification.md#33-后端订阅与客户端替换)。
 
 〔观测〕开房和战役共用一次端口回报。`0x5148a0` 先构造 `GraphwarGameServer`、启动线程再安装。端口由工作线程实际绑定后经 `Result<u16, String>` 发回，主线程用 `0x44f2b0` 消费并缓存。成功后本机客户端连接 `[::1]:<已绑定端口>`，房间广播也从同一缓存读取。`0x5147b0` 在等待玩家时允许客户端推进，再把关卡键原样传给服务端。对象偏移与异常路径见[本机服务端](06-verification.md#51-本机服务端与房间广播)。
 
@@ -177,7 +177,7 @@
 〔观测〕`GameInfo` 只有处于 `Setup` 时才按 `GameInfo.address` 插入或覆盖。其余七种状态和 `GameRemoved` 都按地址移除。断线清表。Android `0x48a3f4`、Windows `0x18017ff24` 检查状态，`0x48a1f8`、`0x18017fbf5` 处理连接失败。Linux 原版执行了全部八种状态。未观测到客户端按房间年龄淘汰 Global 记录。
 〔观测〕原版后端 `+0x228` 内联 56 字节的处理器，只有首字为零时才装入。首字是连接的共享指针，其后 48 字节为房间表。线程建连期间重复启动不会另发请求。离开大厅在锁内关闭已有连接，再释放处理器。仍在运行的线程可完成版本握手，最终释放旧连接。它无法访问新处理器的表或连接。
 
-〔观测〕Linux `0x4589e1 → 0x3e5a80` 和 Android `0x48a150 → 0x3ea0cc` 读取一批事件。半帧保留在 TCP 缓冲区。无法解码的完整帧会被消费，后续帧留到下一轮。遇到 EOF 等硬错误时，连同这轮读取的完整事件一起丢弃，清空房间表。Linux 原版单轮实收 132 条完整事件，无复原端原先的 128 条截断。
+〔观测〕Linux `0x4589e1 → 0x3e5a80` 和 Android `0x48a150 → 0x3ea0cc` 读取一批事件。半帧保留在 TCP 缓冲区。无法解码的完整帧会被消费，后续帧留到下一轮。遇到 EOF 等硬错误时，连同这轮读取的完整事件一起丢弃，清空房间表。Linux 原版单轮实收 132 条完整事件，无复原端原先的 128 条截断。硬错误分支 `0x3e5c6c` 向标准输出写入 `server_broker_request_connection.rs:100` 的错误信息。目录端关闭时可见 `Connection Lost`，未进入 `/log`。
 
 〔观测〕原版目录客户端只接收房间信息和移除事件。模拟下行 `GameHeartbeat` 命中未预期变体的断言分支。复原端对此记录诊断计数并继续处理，避免外部消息终止宿主。此处理是有意保留的差异。真实房主上行心跳与目录服务端的处理仍为〔未知〕。详见[双端执行记录](06-verification.md#49-房间目录的连接与查表)。
 
@@ -195,7 +195,7 @@
 
 `GraphwarLanVBox`（基类 `VBoxContainer`，`process` x86 `0x4f90b0` / arm64 `0x450c20`，结构大小 `0x70`）不订阅事件总线，而是**每帧将房间表投影为行节点**〔观测〕：
 
-1. 排空内部 `mpmc` 通道（`Receiver<SocketAddr>`），对每个投递的地址调用 `start_client_to_remote_server`。同一地址连续投递两次会进入两次连接入口。
+1. 排空内部 `mpmc` 通道（`Receiver<SocketAddr>`），每个地址经 `GraphwarRootNode::process_join_button_pressed` 交给 `start_client_to_remote_server`。Windows 独立方法与五个映像内的调用点见[验证 §114](06-verification.md#114-手动与列表入房)。同一地址连续投递两次会进入两次连接入口。
 2. 若 `!is_visible_in_tree()` 则提前返回。
 3. 依 `show_global`（`+0x68`，默认 `false` = Local）读取 `GraphwarLanBroadcasterV6` 或 `GraphwarServerBrokerHandler` 的房间表。
 4. 按 `SocketAddr` 缓存复用 `res://game_room_entry.tscn` 行节点（不整页重建、**不排序**），更新 7 个按名查找的子节点：`JoinButton`、`RoomName`、`PlayerCount`（格式 `"  {n}  "` 前后各补 2 空格）、`AxisModeButton`、`FunctionModeButton`、`TurnModeButton`、`TimeModeButton`；`locked == true` 时置 `JoinButton.disabled = true`。

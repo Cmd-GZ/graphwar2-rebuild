@@ -3291,6 +3291,11 @@ struct LiveCommandBusHost<'a> {
 
 impl LiveCommandBusHost<'_> {
     fn push_stop_match_once(&mut self) {
+        // stop_live_session 已依次调用 stop_client 和 stop_server。
+        // 同一按钮的两次通知只应生成一次完整清理。
+        if !matches!(self.runtime_ops.last(), Some(RootRuntimeOp::StopSession)) {
+            self.runtime_ops.push(RootRuntimeOp::StopSession);
+        }
         if !matches!(self.actions.last(), Some(AppBridgeAction::StopMatch)) {
             self.actions.push(AppBridgeAction::StopMatch);
         }
@@ -3571,12 +3576,10 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_stop_client(&mut self) {
-        self.runtime_ops.push(RootRuntimeOp::StopSession);
         self.push_stop_match_once();
     }
 
     fn on_stop_server(&mut self) {
-        self.runtime_ops.push(RootRuntimeOp::StopSession);
         self.push_stop_match_once();
     }
 
@@ -4583,19 +4586,19 @@ impl GraphwarRootNode {
         true
     }
 
-    pub(crate) fn start_live_remote_session(
+    /// 〔观测〕Windows RVA 0x1d68a0。Linux 0x4f923c 和 Android 0x450d68
+    /// 在房间列表的消息接收循环内展开，借用后端的行号都是 630:22。
+    pub(crate) fn process_join_button_pressed(&mut self, addr: std::net::SocketAddr) {
+        self.start_live_remote_session(addr, true);
+    }
+
+    // IP 输入框另在 398:34 直接借用后端。两条路径都由后端安装新客户端，
+    // 进入 Connecting 时才显示弹窗。这里保留诊断接口的旁观选项。
+    fn start_live_remote_session(
         &mut self,
         addr: std::net::SocketAddr,
         request_player: bool,
-    ) -> bool {
-        self.ensure_scene_graph();
-        self.mount_play_screen_control_if_present();
-        self.mount_audio_control_if_present();
-
-        self.stop_live_session();
-        self.control_state.app_mode = AppMode::Multiplayer;
-        self.control_state.selected_level = None;
-
+    ) {
         let client = LiveGameClient::connect_on(
             self.backend.clone(),
             None,
@@ -4605,28 +4608,13 @@ impl GraphwarRootNode {
             None,
         ).expect("remote client always installs its endpoint");
 
-        {
-            let mut backend = self.backend.borrow_mut();
-            let _ = backend.clear_live_lan_room_info();
-        }
         if let Some(psc) = &self.play_screen_control {
             psc.borrow_mut().set_replay_buttons(false);
         }
         if let Some(setup) = &self.setup_control {
-            let mut s = setup.borrow_mut();
-            s.enable_play_chat_button(true);
+            setup.borrow_mut().enable_play_chat_button(true);
         }
-
         self.live_client = Some(client);
-        self.control_state.previous_game_state = Some(GraphwarGameState::Connecting);
-        if let Some(join_popup) = self.screens.get_mut(Screen::JoinIpPopUp.name()) {
-            join_popup.set_visible(false);
-        }
-        if let Some(disc_popup) = self.screens.get_mut(Screen::DisconnectedPopUp.name()) {
-            disc_popup.set_visible(false);
-        }
-        self.open_popup(Screen::ConnectingPopUp.name());
-        true
     }
 
     fn start_live_replay_events(&mut self, events: LoadedGame, path: Option<String>) -> bool {
@@ -4702,7 +4690,7 @@ impl GraphwarRootNode {
                     setup_level_key = Some(key);
                 }
                 RootRuntimeOp::ConnectRemote(addr) => {
-                    let _ = self.start_live_remote_session(addr, true);
+                    self.start_live_remote_session(addr, true);
                 }
                 RootRuntimeOp::StopSession => {
                     self.stop_live_session();
@@ -5036,11 +5024,7 @@ impl GraphwarRootNode {
                 self.switch_to(scr.name());
             }
             for pop in collector.show_popups {
-                if pop == Screen::DisconnectedPopUp {
-                    if let Some(cp) = self.screens.get_mut(Screen::ConnectingPopUp.name()) {
-                        cp.set_visible(false);
-                    }
-                }
+                // Linux 0x3af700。断线提示与连接提示均保留下层，切屏才关闭。
                 self.open_popup(pop.name());
             }
         }

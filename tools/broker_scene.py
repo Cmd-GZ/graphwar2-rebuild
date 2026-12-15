@@ -31,6 +31,10 @@ def run(home, cmd, test):
     args = ['--broker-address=' + ADDRESS] if test in ('direct', 'closed') else []
     lines, body = observe_output(home, cmd, SCRIPT, env, 'broker', args)
     assert b'graphwar_server_broker_handler.rs:' not in body
+    assert b'server_broker_request_connection.rs:' not in body
+    reads = [line for line in lines if 'server_broker_request_connection.rs:' in line]
+    closed = '[UTC] src/server_broker_request_connection.rs:100 - Failed to read tcp_stream. Connection Lost'
+    assert reads == ([closed] if test in ('direct', 'success') else []), reads
     rows = [json.loads(s[6:]) for s in lines if s.startswith('ROOMS ')]
     messages = [s for s in lines if 'graphwar_server_broker_handler.rs:' in s]
     hello = [bytes.fromhex(s[6:]) for s in lines if s.startswith('HELLO ')]
