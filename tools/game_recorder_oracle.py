@@ -53,7 +53,10 @@ class Recorder(LinuxLayout):
         stack = (emu.STACK + emu.STACK_SZ - 0x1000) & -16
         self.wr(stack + 0x48, self.rd(self.client, 72))
         self.hook(0x515661, lambda _: 0)
+        self.constructors = []
+        self.trace(0x3d5260, lambda _, pc: self.constructors.append(pc))
         self.invoke_sparse(0x515611, stack=stack)
+        assert self.constructors == [0x3d5260]
         self.wr(self.client, self.rd(stack + 0x48, 72))
         last = list(self.layout())[-1]
         assert (last['site'], last['add'], last['size']) == (0x515658, 0x469c70, 56)
@@ -247,6 +250,24 @@ def guard_paths():
         else:
             raise AssertionError(case)
 
+
+def replace_recorder():
+    """Re-enter the original registration block with a populated client."""
+    vm = Recorder()
+    old = vm.me
+    assert (vm.rq(old), vm.rq(old + 8)) == (1, 34)
+    stack = (emu.STACK + emu.STACK_SZ - 0x1000) & -16
+    vm.wr(stack + 0x48, vm.rd(vm.client, 72))
+    vm.invoke_sparse(0x515611, stack=stack)
+    assert vm.constructors == [0x3d5260] * 2
+    new = vm.registry[-1][-1]
+    assert new != old and len(vm.subscriptions) == 101 + 32
+    assert vm.rq(vm.modules + 48) == 23 and vm.rq(vm.modules + 16) == 0
+    # Raw Rc weak counts include one implicit weak while the value is alive.
+    assert (vm.rq(old), vm.rq(old + 8)) == (0, 32)
+    assert (vm.rq(new), vm.rq(new + 8)) == (1, 34)
+
+
 def main():
     binary = sys.argv[1:] == ['--gzip-bytes']
     write = not binary and fixture_mode(__doc__)
@@ -256,6 +277,7 @@ def main():
         sys.stdout.buffer.write(b''.join(driver.files))
         return
     guard_paths()
+    replace_recorder()
     jsonl(OUT, rows, write)
     print(len(driver.subs), 'subscriptions;', len(driver.files), 'gzip writes;',
           sum(map(len, driver.files)), 'compressed bytes;',

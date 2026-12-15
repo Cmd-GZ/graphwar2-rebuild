@@ -1107,11 +1107,10 @@ impl GraphwarGameClient {
         }
     }
 
-    /// Linux 0x515611..0x515660 / 0x515a0f. Only the two connected
-    /// backends register slot 23. Construction and replay keep 22 slots.
-    pub fn add_game_recorder(&mut self) {
+    /// Windows RVA `0x132150`。Linux 在 0x515611 和 0x515a0f 内联。
+    /// 联网时增加第 23 个模块。再次调用会替换旧录制器，旧订阅保留弱引用。
+    pub fn start_game_recorder(&mut self) {
         let mut modules = self.modules.borrow_mut();
-        assert!(!modules.contains::<GraphwarGameRecorder>());
         modules.add_module(GraphwarGameRecorder::new(
             &mut self.event_handler,
             self.event_queue.clone(),
@@ -1126,12 +1125,38 @@ impl GraphwarGameClient {
         tick.borrow_mut().tick();
     }
 
+    /// Windows RVA `0x130fc0`。0x131011 传 72 字节事件、队列地址与临时模块弱引用。
+    /// 只分派这一条，回放播放器决定何时处理队列。
+    pub fn inject_event(&self, event: crate::graphwar_event::GraphwarEvent) {
+        use crate::graphwar_remote_event_handler::{GraphwarRemoteEventHandler, ModuleContainerRemoteHost};
+        let mut host = ModuleContainerRemoteHost::new(
+            Rc::clone(&self.event_queue),
+            Rc::downgrade(&self.modules),
+        )
+        .with_diagnostic_output(|line| println!("{line}"));
+        GraphwarRemoteEventHandler::handle_server_remote_event(event.into(), &mut host);
+    }
+
+    /// Windows RVA `0x1314c0` → `0x134690`，处理器内联在 +8。
+    pub fn process_events(&mut self) {
+        self.event_handler.process_events();
+    }
+
+    /// Windows RVA `0x131f70` → `0x134960`。Linux 0x3d469a 未识别名称时触发 panic。
+    pub fn subscribe_to_event(
+        &mut self,
+        name: &str,
+        callback: impl FnMut(&crate::graphwar_event_queue::QueuedEvent) + 'static,
+    ) {
+        if !self.event_handler.subscribe_to_payload(name, callback) {
+            panic!();
+        }
+    }
+
     /// Linux `0x518400`。探测时复用句柄，每次 tick 仍按 TypeId 重新取。
     /// 只有确实推进了时间才泵本轮事件。返回计数仅供观测。
     pub fn process(&mut self) -> FrameTicks {
-        self.process_with(|core| {
-            core.event_handler.process_events();
-        })
+        self.process_with(Self::process_events)
     }
 
     /// 诊断与实机场景共用原版追赶循环。每刻在同一处泵送队列，实机另记录到达的事件。
@@ -2238,7 +2263,7 @@ pub mod live_runtime {
                         Some(addr), Some(config), Some(level),
                     ),
                 };
-                client.add_game_recorder();
+                client.start_game_recorder();
                 client.connect();
                 client
             };
@@ -2346,16 +2371,7 @@ pub mod live_runtime {
         }
 
         pub fn game_state_byte(&self) -> u8 {
-            match self.game_state() {
-                GameState::Connecting => 0,
-                GameState::Setup => 1,
-                GameState::WaitingForFunctions => 2,
-                GameState::CalculatingResults => 3,
-                GameState::SynchronizingResults => 4,
-                GameState::ExecutingResults => 5,
-                GameState::EndingGame => 6,
-                GameState::Disconnected => 7,
-            }
+            self.game_state() as u8
         }
 
         pub fn current_tick(&self) -> u32 {
@@ -2391,7 +2407,11 @@ pub mod live_runtime {
         }
 
         pub fn is_paused(&self) -> bool {
-            self.module::<GraphwarTickHandler>().borrow().is_paused()
+            if self.is_replay() {
+                self.backend.borrow().is_paused()
+            } else {
+                self.module::<GraphwarTickHandler>().borrow().is_paused()
+            }
         }
 
         pub fn sync_tick_clock_safe(&mut self) {
@@ -2781,14 +2801,21 @@ pub mod live_runtime {
             self.ticks_processed = self.ticks_processed.wrapping_add(1);
         }
 
+        /// 独立探针的入口。播放器已经借用了后端，直接将同一个客户端传入。
         pub fn dispatch_inbound_event(&mut self, ev: GraphwarEvent) {
-            // 回放直接注入事件。网络帧在槽 2 的锁内已分发，不再进入这里。
+            let backend = self.backend.clone();
+            if let Some(core) = &backend.borrow().client {
+                self.inject_observed(core, ev);
+            };
+        }
+
+        fn inject_observed(&mut self, core: &GraphwarGameClient, ev: GraphwarEvent) {
             self.received.borrow_mut().observe(&ev);
             self.update_receive_summary(false);
             if matches!(&ev, GraphwarEvent::GameStateInfo(info) if info.game_state == crate::turnstate::GameState::Setup) {
                 self.setup_state_dirty = true;
             }
-            self.remote_host.dispatch_graphwar_event(ev);
+            core.inject_event(ev);
         }
 
         pub fn drain_client_events(&mut self) {
@@ -2957,41 +2984,40 @@ pub mod live_runtime {
         }
 
         pub fn replay_toggle_pause(&mut self) -> bool {
-            self.with_player(|player, client| {
-                player.toggle_pause(client);
-                player.is_paused(client)
-            })
-            .unwrap_or(false)
+            let mut backend = self.backend.borrow_mut();
+            backend.toggle_replay_pause();
+            backend.is_paused()
         }
 
         pub fn replay_set_paused(&mut self, paused: bool) -> bool {
-            self.with_player(|player, client| {
-                if paused {
-                    player.pause(client);
-                } else if player.is_paused(client) {
-                    player.toggle_pause(client);
-                }
-                player.is_paused(client)
-            })
-            .unwrap_or(false)
+            let mut backend = self.backend.borrow_mut();
+            if paused {
+                backend.pause_replay();
+            } else if backend.is_paused() {
+                backend.toggle_replay_pause();
+            }
+            backend.is_paused()
         }
 
         pub fn replay_first_checkpoint(&mut self) {
-            self.with_player(|player, target| player.go_to_first_checkpoint(target));
+            let backend = self.backend.clone();
+            backend.borrow_mut().go_to_first_replay_checkpoint(|core| LiveTarget { live: self, core });
         }
 
         pub fn replay_next_checkpoint(&mut self) {
-            self.with_player(|player, target| player.go_to_next_checkpoint(target));
+            let backend = self.backend.clone();
+            backend.borrow_mut().go_to_next_replay_checkpoint(|core| LiveTarget { live: self, core });
         }
 
         pub fn replay_prev_checkpoint(&mut self) {
-            // 0x3b0b05..0x3b0bbb. Visuals are cleared by the root. Neither
-            // the timeline nor the manager container is reconstructed here.
-            self.with_player(|player, target| player.go_to_previous_checkpoint(target));
+            // 0x3b0b05..0x3b0bbb。只有根节点清画面，保留播放器和管理器。
+            let backend = self.backend.clone();
+            backend.borrow_mut().go_to_previous_replay_checkpoint(|core| LiveTarget { live: self, core });
         }
 
         pub fn replay_next_tick(&mut self) {
-            self.with_player(|player, target| player.go_to_next_tick(target));
+            let backend = self.backend.clone();
+            backend.borrow_mut().advance_replay_tick(|core| LiveTarget { live: self, core });
         }
 
         /// Analysis-only absolute seek also includes events at the requested
@@ -3270,7 +3296,7 @@ pub mod live_runtime {
 
     impl ReplayInjectTarget for LiveTarget<'_> {
         fn dispatch_replay_event(&mut self, ev: &EventInfo) {
-            self.live.dispatch_inbound_event(ev.event.clone());
+            self.live.inject_observed(self.core, ev.event.clone());
         }
 
         fn process_replay_events(&mut self) {
@@ -3278,22 +3304,19 @@ pub mod live_runtime {
         }
 
         fn game_state_byte(&self) -> u8 {
-            self.live.game_state_byte()
+            self.core.game_state_byte()
         }
 
         fn tick_handler_tick(&self) -> u32 {
-            self.live.current_tick()
+            self.core.tick_handler_tick()
         }
 
         fn set_tick_handler_tick(&mut self, tick: u32) {
-            self.live.module::<GraphwarTickHandler>()
-                .borrow_mut()
-                .set_tick(tick);
+            self.core.set_tick_handler_tick(tick);
         }
 
         fn tick_handler_step(&mut self) {
-            // 0x3d641a..0x3d65ec inlines TickHandler::tick in the event loop.
-            self.live.module::<GraphwarTickHandler>().borrow_mut().tick();
+            self.core.tick_handler_step();
             self.live.ticks_processed = self.live.ticks_processed.wrapping_add(1);
         }
 
@@ -3302,21 +3325,19 @@ pub mod live_runtime {
         }
 
         fn sync_tick_clock(&mut self) {
-            self.live.sync_tick_clock_safe();
+            self.core.sync_tick_clock();
         }
 
         fn tick_handler_base_nanos(&self) -> u32 {
-            self.live.tick_override_nanos()
+            self.core.tick_handler_base_nanos()
         }
 
         fn freeze_tick_handler(&mut self) {
-            self.live.module::<GraphwarTickHandler>().borrow_mut().pause();
+            self.core.freeze_tick_handler();
         }
 
         fn toggle_tick_clock(&mut self) {
-            self.live.module::<GraphwarTickHandler>()
-                .borrow_mut()
-                .toggle_pause();
+            self.core.toggle_tick_clock();
         }
     }
 }

@@ -38,3 +38,5 @@
 26. 检查外部跳转时，复解命中区间内部的立即数引用。若实际是 cmp 的立即操作数，不据此判为跳转。0x92bc91 和 0x92c8cf 比较的 0x4e414e 对应 ASCII NAN，碰巧也是 0x4e414a 的 lea 最后一个字节。直接调用和重定位仍单独检查，同值的其他非比较引用也保留。
 
 27. 函数输入框新增 7 个直接执行的入口。function_button_oracle.py 跟踪六条无项目行号的方法，含嵌套调用的 delete_chars_at_caret，function_input_oracle.py 由注册处复查 gui_input 的 FDE，两个内部起点 0x4fefd5、0x4ff11c 不重计。复原端固有方法与 FunctionInputHost 有同名的 move_caret_end、insert_text_at_caret。核对直接执行表时按 Android no-loc 组的固有方法或 trait 归属筛选，同时要求唯一且文件与行号一致。开局、重进和延迟查找的实测见验证 §105。
+
+28. 回放和切换会话的 4 个 Linux 无项目行号入口。game_recorder_oracle.py 从 0x515611 经 0x51564c 进入 0x3d5260，记录构造和重复安装。replay_reader_oracle.py 直接调 0x3d76f0 和 0x3d7950，包含 401 份冻结语料。backend_subscription_oracle.py 在切换会话时调 0x5147f0。Windows 独立保留的暂停、单步、跳转、剪辑点查询与事件转发见验证 §106，不把 Windows 方法或 Linux 内联片段另计为 Linux 起点。

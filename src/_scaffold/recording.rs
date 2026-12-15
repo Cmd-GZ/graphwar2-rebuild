@@ -50,7 +50,7 @@ pub fn recording_views(
         host.dispatch_graphwar_event(GraphwarEvent::TeamInfo(TeamInfoEvent { entity_id, team }));
     }
     client.event_handler.process_events();
-    client.add_game_recorder();
+    client.start_game_recorder();
     let recorder = client
         .modules
         .borrow()

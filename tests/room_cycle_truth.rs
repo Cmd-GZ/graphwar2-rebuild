@@ -311,7 +311,7 @@ fn calculated_points_through_receive_and_recording() {
         }
         assert_eq!(packets.len(), expected.len(), "{name}: packet count");
         let mut receiver = GraphwarGameClient::new(None, None);
-        receiver.add_game_recorder();
+        receiver.start_game_recorder();
         let mut remote = ModuleContainerRemoteHost::new(
             receiver.event_queue.clone(),
             Rc::downgrade(&receiver.modules),

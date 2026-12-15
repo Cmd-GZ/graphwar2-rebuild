@@ -3045,3 +3045,49 @@ python3 tools/function_button_live.py
 python3 tools/input_room_live.py --check
 python3 tools/campaign_scene.py --check
 ```
+
+## 106. 回放控制和录制器替换
+
+### 106.1 后端的两个可选槽
+
+〔观测〕Windows 2.0.60 保留了两层同名来源。下表是 COFF 的 RVA。前七行先检查后端内联客户端的首字，再检查播放器的判别值。Windows 在 `+0x1e8` 取客户端，Linux 在 `+0x1e0` 取。无客户端或无播放器时跳过操作，查询暂停返回 false。只查剪辑点时不要求有客户端。
+
+| GraphwarBackend | RVA | GraphwarReplayPlayer | RVA |
+|---|---|---|---|
+| `pause_replay` | `0x12e510` | `pause` | `0x18efe0` |
+| `toggle_replay_pause` | `0x12eba0` | `toggle_pause` | `0x18dd70` |
+| `is_paused` | `0x130580` | `is_paused` | `0x18f3a0` |
+| `go_to_first_replay_checkpoint` | `0x12fbc0` | `go_to_first_checkpoint` | `0x18e730` |
+| `go_to_next_replay_checkpoint` | `0x12f720` | `go_to_next_checkpoint` | `0x18e5a0` |
+| `go_to_previous_replay_checkpoint` | `0x12fd70` | `go_to_previous_checkpoint` | `0x18e920` |
+| `advance_replay_tick` | `0x12ea60` | `go_to_next_tick` 的指令内联到后端，两处都尾调 `inject_events` | `0x18e580`、`0x18de90` |
+| `get_next_clip_checkpoint` | `0x12f190` | `get_next_clip_checkpoint` 的查找循环也出现在后端 | `0x18e8a0` |
+
+〔观测〕`tools/replay_backend.py` 按 2 种客户端状态、3 种播放器状态和 2 组参数实跑前七个入口，共 84 次。探针在播放器被调方法或 `inject_events` 入口读取参数。另直接调四次播放器单步，两条路径都在游标缺席时从 0 开始，有游标则按 usize 加一，目标 tick 按 u32 加一。最大值回绕是人工边界。两层共 350 次剪辑查询走完整查找，覆盖空表、重复和最大值，均取严格大于当前值的首项。〔未知〕两处内联的原始 Rust 写法。现场对照不确定泛型或参数的源码拼写，复原端在注入事件时另借宿主观察步数与画面事件。
+
+### 106.2 事件交付和录制
+
+〔观测〕Windows `GraphwarGameClient::inject_event` 在 `0x130fc0` 搬入 72 字节事件，用客户端队列地址和临时模块弱引用在 `0x131011` 调 `handle_server_remote_event`。三次受控调用中，弱计数在调用期间从 11 变为 12，返回后恢复。`process_events` 和 `subscribe_to_event` 只需把接收者移到内联处理器 `+8`，从 `0x1314c0` 和 `0x131f70` 分别转入 `0x134690`、`0x134960`。这些探针截在被调处。交付与处理队列的不同时间点由 §31 的 Linux 执行轨迹交叉检查，14 场共 153 步。冻结目录另有 401 份文件、103,183 条事件、2,754 个普通检查点、1,591 个剪辑点和 5,568 组 Linux / Android 查询。
+
+〔观测〕Windows `start_game_recorder` 从 `0x132150` 到 `0x13218e`，构造和安装都在同一次模块容器独占借用中。Linux 本地联机路径在 `0x51564c` 调 `0x3d5260`，在 `0x515658` 调 `0x469c70`。让原版同一个客户端第二次执行 `0x515611..0x515660`，总订阅数由 101 增到 133，模块表仍有 23 项。旧对象的强计数归零，32 个闭包仍持有弱引用。新对象的原始计数是 1 强、34 弱，后者包括一个隐式弱引用和自引用。复原端撤去重复安装前的断言。〔未知〕原版正常界面操作能否在同一个客户端上重复进入。
+
+### 106.3 实际场景与统计
+
+〔观测〕`tools/replay_scene.py` 在独立用户目录中一次只放一个文件。通过列表行进入回放，按两次下一处、一次上一处、两次播放或暂停、一次上一处和一次下一处。采集初始值、按下后立即读值、四帧后读值。`1782640359`、`1782640520`、`1782640836` 各 15 组，比较可见性、计时文字、公式、可编辑状态、按钮图标资源主名和画布直接子节点数。第二份的时间文字从 5 到 4 再返回 5，第三份跳回时公式恢复为 `-11.54`。这里没有比较像素或精确时钟相位。初次无窗口试验的原版小视口在加载回放时发生布局消息队列耗尽，正式比较两端都指定并检查 1920×1080。
+
+〔观测〕§30 的录制器构造、读取器两入口和会话切换中的 `stop_client`（Linux `0x5147f0`）各有一个已执行的 Linux FDE。原分类分别涉及两条游戏逻辑推断和两条引擎胶水推断。全局台账至此 536 个实现入口（426 + 108 + 2），其余待查线索 327 条。Windows 的独立方法与 Linux 函数内部指令不另加到 Linux 分母。
+
+`live_replay_check.py` 和 `replay_scene.py` 在仅有回环的独立网络命名空间中执行。前者使用开发版，后者也可加 `--client .gw2-build/client` 核对玩家版。
+
+```bash
+P=.reference/venv/bin/python
+$P tools/replay_backend.py --check
+$P tools/backend_subscription_oracle.py --check
+$P tools/game_recorder_oracle.py --check
+$P tools/replay_reader_oracle.py --check
+$P tools/replay_player_oracle.py --check
+$P tools/replay_control_oracle.py --check
+$P tools/replay_capture_oracle.py --check
+python3 tools/live_replay_check.py
+python3 tools/replay_scene.py --check
+```

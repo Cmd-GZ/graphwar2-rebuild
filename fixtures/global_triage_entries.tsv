@@ -10,7 +10,10 @@ linux	end	android	module	owner	method	hard	probe
 0x3c2530	0x3c2bb9	0x3b5374	graphwar_shot_calculator	GraphwarShotCalculator	calculate_function	—	tools/sampler_oracle.py
 0x3c5c50	0x3c5f68	0x3b79a8	graphwar_shot_calculator	GraphwarShotCalculator	calculate_corrected_function	—	tools/sampler_oracle.py
 0x3c5f70	0x3c62a7	0x3b7c70	graphwar_shot_calculator	GraphwarShotCalculator	calculate_function_offset_str	—	tools/sampler_oracle.py
+0x3d5260	0x3d5738	0x3d7e3c	graphwar_game_recorder	GraphwarGameRecorder	new	—	tools/game_recorder_oracle.py
 0x3d6d70	0x3d7263	0x3d9878	graphwar_replay_player	GraphwarReplayPlayer	new	—	tools/replay_player_oracle.py
+0x3d76f0	0x3d7944	0x3da190	graphwar_replay_reader	GraphwarReplayReader	load_games	—	tools/replay_reader_oracle.py
+0x3d7950	0x3d869d	0x3da370	graphwar_replay_reader	GraphwarReplayReader	load_game	—	tools/replay_reader_oracle.py
 0x3d8fd0	0x3d8ff6	0x3deb08	graphwar_play_screen_control	GraphwarPlayScreenControl	clear_state	—	tools/media_capture_oracle.py
 0x3d93c0	0x3d9587	0x3deec8	graphwar_play_screen_control	GraphwarPlayScreenControl	append_debug_text	—	tools/play_text_oracle.py
 0x3d9590	0x3d9b4c	0x3df07c	graphwar_play_screen_control	GraphwarPlayScreenControl	append_function_entry	—	tools/play_text_oracle.py
@@ -97,6 +100,7 @@ linux	end	android	module	owner	method	hard	probe
 0x4f8e80	0x4f90a8	0x450a90	graphwar_lan_vbox	GraphwarLanVBox	init	—	tools/room_init_oracle.py
 0x4fedc0	0x4ff3d1	0x455ea0	graphwar_function_input	GraphwarFunctionInput	gui_input	—	tools/function_input_oracle.py
 0x5147b0	0x5147f0	0x406b4c	graphwar_backend	GraphwarBackend	setup_level	—	tools/server_lifetime_oracle.py
+0x5147f0	0x51485e	0x406ba4	graphwar_backend	GraphwarBackend	stop_client	—	tools/backend_subscription_oracle.py
 0x514860	0x514899	0x406c0c	graphwar_backend	GraphwarBackend	stop_server	—	tools/server_lifetime_oracle.py
 0x5148a0	0x514a01	0x406c64	graphwar_backend	GraphwarBackend	start_server	—	tools/server_lifetime_oracle.py
 0x514d20	0x514d73	0x407068	graphwar_backend	GraphwarBackend	stop_lan_broadcaster	—	tools/lan_lifetime_oracle.py

@@ -224,3 +224,100 @@ fn linux_ctor_guards_replacement_and_network_routes() {
         assert_eq!(queued, row.queued, "{line}");
     }
 }
+
+/// Windows COFF 0x12e510..0x1305a0. The query at 0x12f190 only needs a player.
+#[test]
+fn replay_commands_require_both_slots_but_clip_queries_can_run_without_client() {
+    use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
+    use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
+
+    let mut b = GraphwarBackend::default();
+    for slots in 0..=3 {
+        b.client = (slots & 1 != 0).then(|| GraphwarGameClient::new(None, None));
+        b.replay = (slots & 2 != 0).then(Default::default);
+        if let Some(player) = &mut b.replay {
+            player.clip_checkpoints = vec![0, 1, 1, u32::MAX];
+            player.cursor = Some(usize::MAX);
+            player.tick = u32::MAX;
+            assert_eq!(player.get_next_clip_checkpoint(1), Some(u32::MAX));
+            assert_eq!(player.get_next_clip_checkpoint(u32::MAX), None);
+        }
+        assert_eq!(b.get_next_clip_checkpoint(1), (slots & 2 != 0).then_some(u32::MAX));
+        let clock = b.client.as_ref().map(|c| c.get_module::<GraphwarTickHandler>());
+        if let Some(t) = &clock {
+            t.borrow_mut().pause();
+        }
+        let active = slots == 3;
+        assert_eq!(b.is_paused(), active);
+        b.toggle_replay_pause();
+        assert!(!b.is_paused());
+        if let Some(t) = &clock {
+            assert_eq!(t.borrow().is_paused(), !active);
+        }
+        b.pause_replay();
+        b.pause_replay();
+        assert_eq!(b.is_paused(), active);
+
+        let mut n = 0;
+        let mut attach = |_: &mut GraphwarGameClient| {
+            n += 1;
+            NoInjectTarget
+        };
+        b.advance_replay_tick(&mut attach);
+        if let Some(player) = &b.replay {
+            assert_eq!(player.tick, if active { 0 } else { u32::MAX });
+        }
+        b.go_to_first_replay_checkpoint(&mut attach);
+        b.go_to_next_replay_checkpoint(&mut attach);
+        b.go_to_previous_replay_checkpoint(&mut attach);
+        assert_eq!(n, if active { 4 } else { 0 });
+    }
+}
+
+/// 0x130fc0 dispatches with a temporary weak reference. Pumping is a separate call.
+#[test]
+fn client_injects_before_it_pumps_the_event_handler() {
+    use gw2_rebuild::graphwar_event::{GraphwarEvent, TeamInfoEvent};
+    use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
+    use gw2_rebuild::graphwar_team_manager::GraphwarTeam;
+
+    let mut client = GraphwarGameClient::new(None, None);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let cb = seen.clone();
+    client.subscribe_to_event("team_info_event", move |e| {
+        if let QueuedEvent::TeamInfo { entity_id, .. } = e {
+            cb.borrow_mut().push(*entity_id);
+        }
+    });
+    let weak = Rc::weak_count(&client.modules);
+    client.inject_event(GraphwarEvent::TeamInfo(TeamInfoEvent {
+        entity_id: 721,
+        team: GraphwarTeam::Team2,
+    }));
+    assert_eq!(Rc::weak_count(&client.modules), weak);
+    assert!(!client.event_queue.borrow().is_empty());
+    assert!(seen.borrow().is_empty());
+    client.process_events();
+    assert_eq!(*seen.borrow(), [721]);
+    assert!(client.event_queue.borrow().is_empty());
+}
+
+/// Repeated entry into the Linux 0x515611 block replaces the value under one TypeId.
+#[test]
+fn starting_a_second_recorder_leaves_only_weak_callbacks_on_the_first() {
+    use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
+    let mut client = GraphwarGameClient::new(None, None);
+    let count = |c: &GraphwarGameClient| c.event_handler.subscribers().iter().map(|(_, n)| n).sum::<usize>();
+    assert_eq!(count(&client), 69);
+    client.start_game_recorder();
+    let first = client.get_module::<GraphwarGameRecorder>();
+    assert_eq!(Rc::weak_count(&first), 33);
+    let old = Rc::downgrade(&first);
+    drop(first);
+    client.start_game_recorder();
+    assert!(old.upgrade().is_none());
+    assert_eq!(count(&client), 133);
+    assert_eq!(client.modules.borrow().len(), 23);
+    let second = client.get_module::<GraphwarGameRecorder>();
+    assert_eq!(Rc::weak_count(&second), 33);
+}

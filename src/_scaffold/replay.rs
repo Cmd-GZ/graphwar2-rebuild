@@ -860,6 +860,61 @@ pub trait ReplayInjectTarget {
     fn toggle_tick_clock(&mut self);
 }
 
+use crate::graphwar_tick_handler::{GraphwarTickHandler, NANOS_PER_SECOND};
+
+/// 直接借用后端里的客户端。场景需要观测事件和步数时再在外层加 LiveTarget。
+impl ReplayInjectTarget for crate::graphwar_game_client::GraphwarGameClient {
+    fn dispatch_replay_event(&mut self, ev: &EventInfo) {
+        self.inject_event(ev.event.clone());
+    }
+
+    fn process_replay_events(&mut self) {
+        self.process_events();
+    }
+
+    fn game_state_byte(&self) -> u8 {
+        self.get_module::<crate::graphwar_game_state_manager::GraphwarGameStateManager>()
+            .borrow()
+            .game_state() as u8
+    }
+
+    fn tick_handler_tick(&self) -> u32 {
+        self.get_module::<GraphwarTickHandler>().borrow().current_tick()
+    }
+
+    fn set_tick_handler_tick(&mut self, tick: u32) {
+        self.get_module::<GraphwarTickHandler>().borrow_mut().set_tick(tick);
+    }
+
+    fn tick_handler_step(&mut self) {
+        self.get_module::<GraphwarTickHandler>().borrow_mut().tick();
+    }
+
+    fn game_client_step(&mut self) {
+        self.tick();
+    }
+
+    fn sync_tick_clock(&mut self) {
+        self.get_module::<GraphwarTickHandler>().borrow_mut().sync_to_now();
+    }
+
+    fn tick_handler_base_nanos(&self) -> u32 {
+        let tick = self.get_module::<GraphwarTickHandler>();
+        let clock = tick.borrow();
+        clock.frozen_now.map_or(NANOS_PER_SECOND, |now| {
+            now.saturating_duration_since(clock.base).subsec_nanos()
+        })
+    }
+
+    fn freeze_tick_handler(&mut self) {
+        self.get_module::<GraphwarTickHandler>().borrow_mut().pause();
+    }
+
+    fn toggle_tick_clock(&mut self) {
+        self.get_module::<GraphwarTickHandler>().borrow_mut().toggle_pause();
+    }
+}
+
 /// 仅供验证后端装配顺序的空目标，不能用于实际播放。
 ///
 /// 计数器返回 `u32::MAX` 以跳过追赶循环；其余操作为空，暂停哨兵始终为已冻结。

@@ -434,6 +434,7 @@ use crate::graphwar_player_config::GraphwarPlayerConfig;
 use crate::_scaffold::broker_runtime::BrokerDiagnostics;
 use crate::_scaffold::lan_runtime::{LanDiagnostics, LanTickSummary};
 use crate::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6;
+use crate::graphwar_replay_player::ReplayInjectTarget;
 use crate::graphwar_server_broker_handler::{
     BrokerEndpoint, BrokerTickSummary, GraphwarServerBrokerHandler, BROKER_CONNECT_TIMEOUT_SECS,
 };
@@ -793,8 +794,77 @@ impl GraphwarBackend {
     /// Linux `0x515140` 经槽 `0x9baa68` 由 `save_clip` 调用。macOS 2.0.60 同名入口为
     /// `0x30e70` / `0x149398`，2.0.53、2.0.54 的同名查询在播放器，缺少后端空槽判断。
     pub fn get_next_clip_checkpoint(&self, current: u32) -> Option<u32> {
-        let clips = &self.replay.as_ref()?.clip_checkpoints;
-        clips.get(clips.partition_point(|&tick| tick <= current)).copied()
+        self.replay.as_ref()?.get_next_clip_checkpoint(current)
+    }
+
+    // Windows 的内联客户端起点是 +0x1e8，Linux 为 +0x1e0。控制命令先取客户端，
+    // 再看 +0 的播放器判别字。仅查询剪辑点不走这两个条件。
+    /// Windows RVA `0x12e510` → `0x18efe0`。
+    pub fn pause_replay(&mut self) {
+        let Some(client) = &mut self.client else { return };
+        if let Some(player) = &self.replay {
+            player.pause(client);
+        }
+    }
+
+    /// Windows RVA `0x12eba0` → `0x18dd70`。
+    pub fn toggle_replay_pause(&mut self) {
+        let Some(client) = &mut self.client else { return };
+        if let Some(player) = &self.replay {
+            player.toggle_pause(client);
+        }
+    }
+
+    /// Windows RVA `0x130580` → `0x18f3a0`，任一槽为空时返回 false。
+    pub fn is_paused(&self) -> bool {
+        let Some(client) = &self.client else { return false };
+        self.replay.as_ref().is_some_and(|player| player.is_paused(client))
+    }
+
+    // 四个会注入事件的入口与 start_client_to_replay 使用相同的宿主借用。
+    // 两个槽都有值时才挂接实机画面所需的事件观察，不改变客户端或播放器的所有权。
+    /// Windows RVA `0x12ea60` 将 `0x18e580` 内联后尾调 `0x18de90`。
+    pub fn advance_replay_tick<'a, T: ReplayInjectTarget>(
+        &'a mut self,
+        attach: impl FnOnce(&'a mut GraphwarGameClient) -> T,
+    ) {
+        let Some(client) = &mut self.client else { return };
+        if let Some(player) = &mut self.replay {
+            player.go_to_next_tick(&mut attach(client));
+        }
+    }
+
+    /// Windows RVA `0x12fbc0` → `0x18e730`。
+    pub fn go_to_first_replay_checkpoint<'a, T: ReplayInjectTarget>(
+        &'a mut self,
+        attach: impl FnOnce(&'a mut GraphwarGameClient) -> T,
+    ) {
+        let Some(client) = &mut self.client else { return };
+        if let Some(player) = &mut self.replay {
+            player.go_to_first_checkpoint(&mut attach(client));
+        }
+    }
+
+    /// Windows RVA `0x12f720` → `0x18e5a0`。
+    pub fn go_to_next_replay_checkpoint<'a, T: ReplayInjectTarget>(
+        &'a mut self,
+        attach: impl FnOnce(&'a mut GraphwarGameClient) -> T,
+    ) {
+        let Some(client) = &mut self.client else { return };
+        if let Some(player) = &mut self.replay {
+            player.go_to_next_checkpoint(&mut attach(client));
+        }
+    }
+
+    /// Windows RVA `0x12fd70` → `0x18e920`。
+    pub fn go_to_previous_replay_checkpoint<'a, T: ReplayInjectTarget>(
+        &'a mut self,
+        attach: impl FnOnce(&'a mut GraphwarGameClient) -> T,
+    ) {
+        let Some(client) = &mut self.client else { return };
+        if let Some(player) = &mut self.replay {
+            player.go_to_previous_checkpoint(&mut attach(client));
+        }
     }
 
     /// Linux 0x514ea0 / Android 0x407220。只有整个 +0x110 槽为空才 new。
@@ -1064,16 +1134,11 @@ impl GraphwarBackend {
             return false;
         };
         // 0x3d469a..0x3d46ad 对未知名字触发 explicit panic。
-        if !client
-            .event_handler
-            .subscribe_to_payload(name, move |event| {
-                if let Some((_, callback)) = subscriptions.borrow_mut().get_mut(&id) {
-                    callback(event);
-                }
-            })
-        {
-            panic!();
-        }
+        client.subscribe_to_event(name, move |event| {
+            if let Some((_, callback)) = subscriptions.borrow_mut().get_mut(&id) {
+                callback(event);
+            }
+        });
         true
     }
 
@@ -1086,7 +1151,7 @@ impl GraphwarBackend {
     ///
     /// 安装并重订阅之后才附加宿主，首段注入使用的也是内联客户端。
     /// 0x514f20 的原版执行见 tools/replay_player_oracle.py。
-    pub fn start_client_to_replay<'a, T: crate::graphwar_replay_player::ReplayInjectTarget>(
+    pub fn start_client_to_replay<'a, T: ReplayInjectTarget>(
         &'a mut self,
         events: Vec<crate::graphwar_game_recorder::EventInfo>,
         attach: impl FnOnce(&'a mut GraphwarGameClient) -> T,
@@ -1231,7 +1296,7 @@ impl GraphwarBackend {
         config: Rc<RefCell<GraphwarPlayerConfig>>,
     ) -> GraphwarGameClient {
         let mut client = GraphwarGameClient::new(Some(addr), Some(config));
-        client.add_game_recorder();
+        client.start_game_recorder();
         client
     }
 

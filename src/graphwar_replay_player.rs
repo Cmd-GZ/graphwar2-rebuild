@@ -128,7 +128,7 @@ pub const TICK_HANDLER_TICK_OFFSET: usize = 0x58;
 
 impl GraphwarReplayPlayer {
     pub(crate) fn next_index(&self) -> usize {
-        self.cursor.map_or(0, |i| i + 1)
+        self.cursor.map_or(0, |i| i.wrapping_add(1))
     }
 
     /// 观测。Linux `0x3d6d70`、Windows `0x18018eae0`、Android `0x3d9878`。
@@ -172,6 +172,12 @@ impl GraphwarReplayPlayer {
             clip_checkpoints,
             ..Self::default()
         }
+    }
+
+    /// Windows RVA `0x18e8a0`。只读 +0x48/+0x50，越过所有等于 current 的剪辑点。
+    pub fn get_next_clip_checkpoint(&self, current: u32) -> Option<u32> {
+        let clips = &self.clip_checkpoints;
+        clips.get(clips.partition_point(|&tick| tick <= current)).copied()
     }
 
     // Both loops publish the cursor before cloning and delivering the event.
@@ -302,7 +308,6 @@ impl GraphwarReplayPlayer {
         let from = self.next_index();
         self.inject_events(from, self.tick.wrapping_add(1), target);
     }
-
 
     /// 幂等暂停（Windows `0x18018efe0`）：仅在未冻结时冻结 TickHandler。
     pub fn pause<T: ReplayInjectTarget>(&self, target: &mut T) {
