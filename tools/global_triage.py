@@ -861,6 +861,16 @@ def comparison_immediate(ctx, pc, value):
             and ins.operands[1].type == X86_OP_IMM and ins.operands[1].imm == value)
 
 
+def entry_bodies(functions, owner, method, subclass):
+    """按 Android 分组限定固有方法或 trait 实现。具体落点仍须唯一且与分组行号相符。"""
+    impl = "" if owner == "_" else owner
+    return [f for f in functions
+            if f.has_body and not f.is_test and not f.is_local
+            and (f.impl_type, f.name) == (impl, method)
+            and (subclass != "no-loc:inherent" or not f.impl_trait)
+            and (subclass != "no-loc:trait" or f.impl_trait)]
+
+
 def observed_entries(ctx, starts, cov):
     """逐个验证 FDE、源函数和 Android 分组，返回允许覆盖的非 527 行。"""
     import function_coverage as fc
@@ -876,7 +886,7 @@ def observed_entries(ctx, starts, cov):
     for row in read_tsv(DENOM_TSV):
         android[row["android_addr"]].append(row)
     entries = read_tsv(ENTRIES, False)
-    if len(entries) != 102 or len({r["android"] for r in entries}) != len(entries):
+    if len(entries) != 109 or len({r["android"] for r in entries}) != len(entries):
         raise ValueError("直接调用输入表缺项或重复，新增入口须同步登记执行证据")
     drawers = fc.drawer_callbacks()
     out, files = {}, {}
@@ -927,13 +937,11 @@ def observed_entries(ctx, starts, cov):
         if mod not in files:
             src = Path(ROOT) / "src" / mod
             paths = [src.with_suffix(".rs"), *sorted(src.glob("*.rs"))]
-            files[mod] = [f for p in paths for f in fc.scan_file(str(p.relative_to(ROOT)))[0]
-                          if f.has_body and not f.is_test]
+            files[mod] = [f for p in paths for f in fc.scan_file(str(p.relative_to(ROOT)))[0]]
         # Android 的自由函数以 "_" 代表空 owner。这里要求源码扫描器也认作自由函数。
         if owner == "_" and sibling["subclass"] != "no-loc:free":
             raise ValueError(f"{s:#x} 自由函数与 Android 台账不一致")
-        impl = "" if owner == "_" else owner
-        bodies = [f for f in files[mod] if (f.impl_type, f.name) == (impl, method)]
+        bodies = entry_bodies(files[mod], owner, method, sibling["subclass"])
         if len(bodies) != 1 or (not hard and not via_child and sibling["ours_src"] !=
                                 "%s:%d" % (bodies[0].file, bodies[0].line)):
             raise ValueError("%#x 复原函数体或位置不符 %s" % (s, key))

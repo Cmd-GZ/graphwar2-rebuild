@@ -163,6 +163,15 @@ func start():
 			await process_frame
 			print("ROUTE ", JSON.stringify([[focused, sample[0], sample[1], key.ctrl_pressed], now, state(field)]))
 
+	# A zero override falls back to the theme. Read the stored value directly.
+	for value in ["x".repeat(4096), "π".repeat(8192), ""]:
+		field.add_theme_font_size_override("font_size", 91)
+		field.text = value
+		field.call("on_size_changed")
+		print("FONT ", JSON.stringify([field.text.to_utf8_buffer().size(),
+			field.get_viewport_rect().size.x, field.get("theme_override_font_sizes/font_size"),
+			field.get_theme_font_size("font_size")]))
+
 	print("DONE ", cases.size())
 	scene.queue_free()
 	await process_frame

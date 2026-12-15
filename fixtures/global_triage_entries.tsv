@@ -86,9 +86,16 @@ linux	end	android	module	owner	method	hard	probe
 0x4ef390	0x4ef55f	0x448470	graphwar_button	GraphwarButton	button_down	—	tools/graphwar_button_oracle.py
 0x4ef560	0x4ef6a0	0x448624	graphwar_button	GraphwarButton	pressed	—	tools/graphwar_button_oracle.py
 0x4ef6a0	0x4ef85c	0x448750	graphwar_button	GraphwarButton	button_up	—	tools/graphwar_button_oracle.py
+0x4f2010	0x4f21fc	0x44aa6c	graphwar_function_input	GraphwarFunctionInput	move_caret_end	—	tools/function_button_oracle.py
+0x4f31a0	0x4f3201	0x44b950	graphwar_function_input	GraphwarFunctionInput	move_caret_home	—	tools/function_button_oracle.py
+0x4f4250	0x4f431d	0x44c8e4	graphwar_function_input	GraphwarFunctionInput	on_text_submitted	—	tools/function_button_oracle.py
+0x4f4320	0x4f4405	0x44c9d8	graphwar_function_input	GraphwarFunctionInput	insert_text_at_caret	—	tools/function_button_oracle.py
+0x4f4410	0x4f44ba	0x44cac4	graphwar_function_input	GraphwarFunctionInput	delete_chars_at_caret	—	tools/function_button_oracle.py
+0x4f53d0	0x4f544d	0x44daec	graphwar_function_input	GraphwarFunctionInput	clear	—	tools/function_button_oracle.py
 0x4f7bb0	0x4f804d	0x44fa48	graphwar_player_screen_control	GraphwarPlayerScreenControl	insert_button_in_vbox	—	tools/player_grid_oracle.py
 0x4f8330	0x4f8768	0x450020	graphwar_player_screen_control	GraphwarPlayerScreenControl	update_buttons_background_in_vbox	—	tools/player_grid_oracle.py
 0x4f8e80	0x4f90a8	0x450a90	graphwar_lan_vbox	GraphwarLanVBox	init	—	tools/room_init_oracle.py
+0x4fedc0	0x4ff3d1	0x455ea0	graphwar_function_input	GraphwarFunctionInput	gui_input	—	tools/function_input_oracle.py
 0x5147b0	0x5147f0	0x406b4c	graphwar_backend	GraphwarBackend	setup_level	—	tools/server_lifetime_oracle.py
 0x514860	0x514899	0x406c0c	graphwar_backend	GraphwarBackend	stop_server	—	tools/server_lifetime_oracle.py
 0x5148a0	0x514a01	0x406c64	graphwar_backend	GraphwarBackend	start_server	—	tools/server_lifetime_oracle.py

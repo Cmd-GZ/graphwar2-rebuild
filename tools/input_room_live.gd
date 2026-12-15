@@ -2,6 +2,10 @@ extends SceneTree
 ## Drive both main scenes with a loopback room and real LineEdit key events.
 
 var scene
+var outside: Label
+var external_button: Button
+var inside: Label
+var fx: Button
 var play
 var edit
 var net := TCPServer.new()
@@ -83,6 +87,9 @@ func key(k, u=0):
 
 func start():
 	scene = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
+	var cache_test := OS.get_environment("GW2_INPUT_PROBE") in ["cache", "missing_label", "missing_fx"]
+	if cache_test:
+		prepare_probe()
 	root.add_child(scene)
 	current_scene = scene
 	play = scene.find_child("PlayScreen", true, false)
@@ -121,6 +128,8 @@ func start():
 	setup.insert(0 if probe == "late" else 7, player)
 	send(setup)
 	await pause_for(160)
+	if cache_test:
+		show_probe("setup")
 	print("HELLO ", JSON.stringify(rx))
 	var turn := [
 		{"SoldierInfo": {"soldier_id":71,"player_id":70}},
@@ -141,8 +150,11 @@ func start():
 		turn.append({"FunctionInfo": {"owner_id":71,"function":expr,"corrected_function":null}})
 	turn.append({"GameStateInfo": {"game_state":"WaitingForFunctions"}})
 	send(turn)
-	await sample("waiting")
+	if not cache_test:
+		await sample("waiting")
 	match probe:
+		"cache", "missing_label", "missing_fx":
+			await run_probe()
 		"edit":
 			await edit_after_submit()
 		"late":
@@ -215,3 +227,62 @@ func change_soldier():
 		await pause_for(130)
 		edit.call("force_update_cb")
 		await sample(pair[0])
+
+# Put same-name controls outside PlayScreen before the first refresh.
+func prepare_probe():
+	outside = Label.new()
+	outside.name = "OffsetLabel"
+	external_button = Button.new()
+	external_button.name = "FxTextureButton"
+	inside = scene.find_child("PlayScreen", true, false).find_child("OffsetLabel", true, false)
+	fx = scene.find_child("PlayScreen", true, false).find_child("FxTextureButton", true, false)
+	outside.text = "OUT"
+	inside.text = "IN"
+	fx.icon = null
+	match OS.get_environment("GW2_INPUT_PROBE"):
+		"missing_label":
+			outside.name = "LaterLabel"
+			inside.name = "OldInside"
+		"missing_fx":
+			external_button.name = "LaterFx"
+			fx.name = "OldInside"
+	root.add_child(outside)
+	root.add_child(external_button)
+	show_probe("before")
+
+func icon_name(b):
+	return b.icon.resource_path.get_file().get_basename() if b.icon != null else null
+
+func show_probe(label):
+	print("PROBE ", JSON.stringify([label,inside.text,outside.text,icon_name(fx),icon_name(external_button)]))
+
+func run_probe():
+	await pause_for(180)
+	if not play.is_visible_in_tree() or edit.text != "6":
+		return stop_test("missing turn in control lookup probe")
+	show_probe("waiting")
+	outside.name = "OffsetLabel"
+	external_button.name = "FxTextureButton"
+	edit.call("force_update_cb")
+	await pause_for(100)
+	show_probe("refreshed")
+	outside.name = "OldLabel"
+	external_button.name = "OldButton"
+	outside.text = "OUT"
+	inside.text = "IN"
+	fx.icon = null
+	external_button.icon = null
+	edit.text = "x+1"
+	edit.call("force_update_cb")
+	await pause_for(140)
+	show_probe("renamed")
+	send([{"FunctionModeInfo": {"function_mode":"DiffEqFunction"}}])
+	await pause_for(100)
+	edit.call("force_update_cb")
+	await pause_for(140)
+	show_probe("diff")
+	send([{"FunctionModeInfo": {"function_mode":"NormalFunction"}}])
+	await pause_for(100)
+	edit.call("force_update_cb")
+	await pause_for(140)
+	show_probe("normal")

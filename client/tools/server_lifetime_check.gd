@@ -72,6 +72,13 @@ func exercise(requested: int) -> void:
 	await press("MainMenu", "PlayButton")
 	await press("Campaign", "level_0")
 	await press("JoinLevelPopUp", "GraphwarButton", "start_level")
+	# setup_level returns after enqueueing the level. Observe the server reply
+	# on the ordinary processing path, including the frame spent in Setup.
+	var deadline := Time.get_ticks_msec() + 3000
+	while Time.get_ticks_msec() < deadline:
+		if main.call("live_state_snapshot").get("game_state") == "WaitingForFunctions":
+			break
+		await process_frame
 	var campaign := active(requested, "WaitingForFunctions")
 	main.call("live_disconnect")
 	idle(campaign)

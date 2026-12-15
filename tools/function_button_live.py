@@ -87,6 +87,13 @@ def observe(base, program, extra, events):
     assert holds[6][1:] == [['xβ', 2], ['xβπ', 3], ['xβπ', 3]]
     assert holds[9][1:] == [['xβπβ', 4], ['xβπβy', 5], ['xβπβy', 5]]
     assert holds[-1][1:] == [['xβπβyy', 6]] * 3
+    fonts = [json.loads(l[5:]) for l in log.splitlines() if l.startswith('FONT ')]
+    # The original and rebuilt headless projects have different viewport widths.
+    assert [row[0] for row in fonts] == [4096, 16384, 0], fonts
+    for _, _, override, effective in fonts[:2]:
+        assert override == 0 and 0 < effective != 91, fonts
+    _, width, override, effective = fonts[2]
+    assert override == int(width) // 30 == effective > 0, fonts
     return traces, holds
 
 
@@ -108,7 +115,7 @@ def main():
     if mismatches:
         raise SystemExit(f'{len(mismatches)}/{len(expected)} different\n' + '\n'.join(mismatches[:20]))
     print(f'Function buttons: {len(expected) - len(events) - 32} cases × 3 samples, physical keys: {len(events)} × 2, '
-          '32 focus-routing cases, submission and 15 FireButton steps × 3 match the supplied scene')
+          '32 focus-routing cases, submission and 15 FireButton steps × 3 match the supplied scene, 3 font checks passed')
 
 
 if __name__ == '__main__':

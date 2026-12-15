@@ -80,6 +80,24 @@ class GlobalEntryChecks(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     gt.button_entries(self.ctx, self.starts, self.cov, android, altered)
 
+    def test_input_host_is_not_the_native_insertion_method(self):
+        methods = fc.scan_file("src/graphwar_function_input.rs")[0]
+        for method in ("insert_text_at_caret", "move_caret_end"):
+            def hits(kind):
+                return gt.entry_bodies(methods, "GraphwarFunctionInput", method, kind)
+            actual, = hits("no-loc:inherent")
+            proxy, = hits("no-loc:trait")
+            self.assertEqual(actual.impl_trait, "")
+            self.assertEqual(proxy.impl_trait, "FunctionInputHost")
+            self.assertNotEqual(actual.line, proxy.line)
+            self.assertCountEqual(hits("has-game-loc"), [actual, proxy])
+            self.assertEqual(gt.entry_bodies([proxy], actual.impl_type, method, "no-loc:inherent"), [])
+            self.assertEqual(gt.entry_bodies([actual] * 2, actual.impl_type, method, "no-loc:inherent"),
+                             [actual, actual])
+        self.assertEqual(self.rows[0x4FEDC0]["sub"], "entry:no-loc")
+        for pc in (0x4FEFD5, 0x4FF11C):
+            self.assertEqual(self.rows[pc]["sub"], "dup:ghidra-split")
+
     def test_shared_collector(self):
         self.assertEqual(self.rows[0x3bf230]["cls"], gt.CLS_STD)
         self.assertEqual(self.rows[0x455660]["sub"], "entry:no-loc")

@@ -1893,8 +1893,8 @@ impl GraphwarRootNode {
     #[func]
     fn live_fire_expression(&mut self, expr: GString) -> bool {
         let s = expr.to_string();
-        if let Some(input) = &mut self.play_func_input {
-            input.bind_mut().set_text_and_sync(expr, true);
+        if let Some(mut input) = self.play_func_input.clone() {
+            input.bind_mut().set_text_from_root(self, expr);
         }
         let sent = self
             .live_client

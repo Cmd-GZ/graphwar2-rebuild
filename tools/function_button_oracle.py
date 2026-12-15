@@ -229,6 +229,11 @@ def rows():
     for compatible in ({1, 2}, {1, 2, 3, 5, 6, 7}, set(range(1, 8))):
         g = Buttons(compatible)
         yield g.setup_row()
+    # Separate checks for the nested edit operations. In particular, the two
+    # token branches share the deferred delete_chars_at_caret implementation.
+    edits = set()
+    for pc in (*METHODS, 0x4f4410, 0x4f4250):
+        g.trace(pc, lambda _, addr: edits.add(addr))
     scene = (ROOT / 'recovered-src/play_screen.tscn').read_text()
     keys = re.findall(r'^(?:long_press_)?input_text = "(.*)"$', scene, flags=re.M)
     assert len(set(keys)) == 48
@@ -247,6 +252,9 @@ def rows():
     positions.update((a + b, len(a)) for a in functions for b in functions)
     for text, col in sorted(positions):
         yield dict(node=7, text=text, caret=col, cases={k: g.press(7, k, text, col) for k in '←→⌫⌦'})
+
+
+    assert edits == set(METHODS) | {0x4f4410, 0x4f4250}, edits
 
 
 if __name__ == '__main__':

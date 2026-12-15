@@ -60,17 +60,20 @@ func run():
     for i in 75:
         await process_frame
     var field = play.find_child("GraphwarFunctionInput", true, false)
-    var board = play.find_child("GraphwarPlane", true, false)
-    var positions = []
-    for spr in board.find_children("*", "Sprite2D", true, false):
-        if spr.visible and spr.get_parent().is_class("EntityDrawer") and not positions.has(spr.position):
-            positions.append(spr.position)
-    assert(positions.size() == 2)
-    var delta: Vector2 = positions[1] - positions[0]
-    assert(abs(delta.x) > 0)
-    var slope := -delta.y / delta.x
+    if opts[2] == "restart":
+        print("OPEN ", JSON.stringify([play.visible, field.text, field.editable, field.is_editing(), field.has_focus()]))
+        press(play, "1")
+        press(play, "8")
+        for i in 5:
+            await process_frame
+        await leave_first()
+        await restart(field, "18", true)
+        finish()
+        return
+    var slope = target_slope()
     var miss := "-20*x" if slope >= 0.0 else "20*x"
     field.text = "%.7f*x" % slope if opts[2] == "hit" else miss
+    var submitted = field.text
     field.emit_signal("text_changed", field.text)
     for i in 5:
         await process_frame
@@ -96,10 +99,89 @@ func run():
     for i in 4:
         await process_frame
     track("campaign")
+    if opts[0] == null and opts[1] == "level_0":
+        await restart(field, submitted, false)
+    finish()
+
+func finish():
     node.queue_free()
     for i in 5:
         await process_frame
+    print("DONE")
     quit()
+
+func target_slope():
+    var board = play.find_child("GraphwarPlane", true, false)
+    var positions = []
+    for spr in board.find_children("*", "Sprite2D", true, false):
+        if spr.visible and spr.get_parent().is_class("EntityDrawer") and not positions.has(spr.position):
+            positions.append(spr.position)
+    assert(positions.size() == 2)
+    var delta: Vector2 = positions[1] - positions[0]
+    assert(abs(delta.x) > 0)
+    return -delta.y / delta.x
+
+func leave_first():
+    press(play, "ask_exit_play")
+    var confirm = node.find_child("ConfirmPlayExitPopUp", true, false)
+    for i in 60:
+        await process_frame
+        if confirm.is_visible_in_tree():
+            break
+    if not confirm.is_visible_in_tree():
+        push_error("cannot confirm exit")
+    press(confirm, "exit_play")
+    for i in 240:
+        await process_frame
+        if campaign.visible and not play.visible:
+            break
+    for i in 5:
+        await process_frame
+
+func restart(field, original_text, exercise_keys):
+    var label = play.find_child("OffsetLabel", true, false)
+    var old_label = label.text
+    if not campaign.visible or original_text.is_empty() or field.text != original_text:
+        push_error("input lost on exit")
+    var saw_disabled := false
+    for cmd in ["level_0", "start_level"]:
+        press(node, cmd)
+        for i in 300:
+            await process_frame
+            if not play.visible and not field.editable:
+                saw_disabled = true
+            if i >= 5 and (cmd != "start_level" or play.visible):
+                break
+    for i in 75:
+        await process_frame
+    print("REOPEN ", JSON.stringify([play.visible, field.text == original_text, field.editable,
+        field.is_editing(), field.has_focus(), saw_disabled, label.text == old_label]))
+    if exercise_keys:
+        press(play, "⇥")
+        press(play, "+")
+        press(play, "1")
+        for i in 6:
+            await process_frame
+        print("KEYS ", JSON.stringify([field.text, field.editable, field.has_focus()]))
+        # Pick a line sloping away from the randomly placed target.
+        var slope = target_slope()
+        for key in (["-", "2", "0", "*", "x"] if slope >= 0 else ["+", "2", "0", "*", "x"]):
+            press(play, key)
+        for i in 6:
+            await process_frame
+        var entered = field.text
+        var fire = play.find_child("FireButton", true, false)
+        fire.emit_signal("button_down")
+        for i in 6:
+            await process_frame
+        fire.emit_signal("button_up")
+        for i in 600:
+            await process_frame
+            if field.is_editing() or popup.visible:
+                break
+        print("NEXT ", JSON.stringify([entered in ["18+1-20*x", "18+1+20*x"], popup.visible,
+            field.text == entered, field.editable, field.is_editing(), field.has_focus()]))
+    await leave_first()
 '''
 
 
@@ -116,13 +198,26 @@ def run(work, program, label, case):
         if row[5] is not None:
             row[5] = bytes.fromhex(row[5]).decode('utf-8')
     # Both builds can emit Godot's polygon diagnostic on a generated board.
-    # Report it separately. Only progress, screen state and result text are compared.
+    # Report it separately. The scene traces compare the input state within each run.
     polygon = 'ERROR: Invalid polygon data, triangulation failed.'
     if polygon in proc.stdout:
         print(f'{label}: {proc.stdout.count(polygon)} polygon diagnostics', flush=True)
     errors = [line for line in proc.stdout.splitlines() if 'ERROR:' in line and line != polygon]
-    if proc.returncode or errors or len(rows) != 8:
+    quick = case[2] == 'restart'
+    if proc.returncode or errors or 'DONE' not in proc.stdout.splitlines() or len(rows) != (4 if quick else 8):
         raise RuntimeError(f'{label}: {proc.stdout[-2800:]}')
+    if case[0] is None and case[1] == 'level_0':
+        def trace(key):
+            val, = [json.loads(r[len(key) + 1:]) for r in proc.stdout.splitlines() if r.startswith(key + ' ')]
+            return val
+
+        reopened = trace('REOPEN')
+        assert reopened == [True, True, False, False, False, True, True], (label, reopened)
+        if quick:
+            assert trace('OPEN') == [True, '', True, True, True]
+            assert trace('KEYS') == ['18+1', False, False]
+            assert trace('NEXT') == [True, False, True, True, True, True], (label, trace('NEXT'))
+        print(f'{label}: reopened {reopened}, keypad and next turn={quick}', flush=True)
     return rows
 
 
@@ -133,6 +228,9 @@ def main():
     args = parser.parse_args()
     with pair(args.client) as (work, original, player):
         (work / 'campaign.gd').write_text(SCRIPT)
+        early = (None, 'level_0', 'restart', 'exit')
+        early_scene = run(work, original, 'original-early', early)
+        assert early_scene == run(work, player, 'player-early', early)
         for i, case in enumerate([
             (None, 'level_0', 'hit', 'exit'),
             (None, 'level_0', 'hit', 'auto'),

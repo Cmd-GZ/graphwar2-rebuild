@@ -1662,21 +1662,6 @@ mod tests {
 // ===========================================================================
 #[cfg(feature = "gdext-bindings")]
 mod node_class {
-//! [T57 已搬回原版模块] 这里是**原版 原版 `GraphwarFunctionInput` 的 gdext 节点类（`LineEdit` 子类）** 的方法体。
-//!
-//! 2026-11-27 从 `src/graphwar_function_input.rs` 搬进 `src/graphwar_function_input.rs`：原版把 `#[derive(GodotClass)]`
-//! 的 struct 与方法体**写在同一个 `graphwar_function_input.rs` 里**，证据：
-//! `panic::Location` 证据：`ready 0x4fd1b0` → `src/graphwar_function_input.rs:508:43`、`process 0x4fd4a0` → `:521:133`、`force_update_cb 0x4f2200` → `:327:133`；`gui_input 0x4fedc0`、`move_caret_* 0x4f3210/0x4f3910`、`delete_token_* 0x4f44c0/0x4f4a60` 见 `fixtures/name_to_addr_v2.tsv`。
-//!
-//! **本仓唯一的结构差异**：原版整个 crate 都是 gdext 扩展（不需要 `cfg`）；本仓 `cargo test`
-//! （不带 `gdext-bindings`）必须能编，所以这一层挂在
-//! `#[cfg(feature = "gdext-bindings")] mod node_class` 下，由 `pub use node_class::*;` 把对外路径
-//! 抬平 ⇒ `crate::graphwar_function_input::<类名>` 这类路径与原版一致。
-//!
-//! ---
-//! 以下是搬运前的原始说明（保留：里面逐条写着与原版的差别与证据档）。
-//!
-//!
 //! # Godot 绑定
 //!
 //! 原版的 `GraphwarFunctionInput` 继承 `LineEdit`。文字与光标由基类持有。
@@ -1695,10 +1680,10 @@ mod node_class {
 //! | `gui_input` | 按下且非重复，死键或 43 项折叠 | `read_key`，沿用插入方法和延迟刷新 | **观测** |
 //! | `^` | `get_key_label() == 94 && get_unicode() == 0` | 同 | **观测** |
 //! | token 边界（`delete_token_*` 的 N） | 四张立即数表（5/4/3/2 字符），见 `DELETE_TOKEN_TOKENS_*` | 调 `token_len_at_caret` / `token_len_after_caret`（同一份表） | **观测** |
-//! | `process` | 区分本地新回合与只读同步 | 根传入回合快照，节点执行 `process_turn` | **观测**（分支与调用顺序），快照传递为桥接 |
+//! | `process` | 区分本地新回合与只读同步 | 节点按名查根、取后端，依回合号判新回合 | **观测**（§105 还有跨局实测） |
 //! | 提交路径 | `[+0x68]` 的 dyn 回调只收 `"fire"` | 后端从更新回调缓存取文本 | **观测** |
 //!
-//! # 怎么打开 / 契约
+//! # 开发版检查接口（玩家构建不包含额外信号和记录器）
 //!
 //! ```text
 //! cargo build --release --features gdext-bindings
@@ -1732,7 +1717,7 @@ mod node_class {
 //!
 //! 1. `--script` 可用 `Viewport.push_input` 向聚焦输入框派发按键，见 `tools/function_button_live.gd`。
 //!    `Input.parse_input_event` 的异步派发另见 `client/tools/signal_classes_check.gd`。
-//!//! 2. **信号名与处理函数名不同名**（`text_changed` → `on_text_change`），所以这里的
+//! 2. **信号名与处理函数名不同名**（`text_changed` → `on_text_change`），所以这里的
 //!    `connect` 必须给两个不同的名字 —— 与 `GraphwarButton` 那条"同名"正好对照。
 //! 3. **`Callable` 不能当 `#[export]` 属性**：gdext 的 `impl_property_by_godot_convert!`
 //!    对 `Callable`/`Signal`/`Rid` 只生成 `SimpleVar`、**不生成 `Export`**
@@ -1741,75 +1726,51 @@ mod node_class {
 
 
 
-use std::cell::RefCell;
-use std::rc::{Rc, Weak};
-
-use godot::classes::{Button, ILineEdit, InputEvent, InputEventKey, Label, LineEdit, Node, Texture2D};
+use godot::classes::{Button, ILineEdit, InputEvent, InputEventKey, Label, LineEdit};
 use godot::prelude::*;
 
-use crate::graphwar_backend::GraphwarBackend;
 use crate::graphwar_function_input::{self as finput};
 use crate::graphwar_function_manager::GraphwarFunctionManager;
 use crate::graphwar_mode_manager::{FunctionMode, GraphwarModeManager};
 use crate::graphwar_nodes::GraphwarNodes;
 use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
-use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
-use crate::graphwar_texture_loader::GodotTextureLoader;
+use crate::graphwar_team_manager::GraphwarTeamManager;
+use crate::graphwar_root_node::GraphwarRootNode;
 
-/// 最多留多少条派发/提交流水。
-const LOG_LIMIT: usize = 32;
-
-/// 函数输入框。
-///
-/// 文字状态在**引擎**（`LineEdit` 自己的 `text`），Rust 侧只留"去空格之后的结果"
-/// [`GraphwarFunctionInput::expression`] —— 这正是原版的分工：`force_update_cb`
-/// 读引擎文本、去掉空格、再把结果送去算路径（`0x4f28be` 的 `str::replace`）。
+/// Linux 2.0.60 0x4f2304..0x4f2478 与 0x4fd7da..0x4fe429。字段名按读写用途推断。
+/// 文字和光标属于 LineEdit。+0/+0x18 在首次刷新时查找，并由偏移标签决定是否重试。
+#[repr(C)]
 #[derive(GodotClass)]
 #[class(base = LineEdit)]
 pub struct GraphwarFunctionInput {
-    base: Base<LineEdit>,
-
-    /// 最近一次去空格之后的表达式（原版 `force_update_cb` 的中间结果）。
-    expression: GString,
-
-    /// +0x68/+0x70。根节点在 0x3a3423 安装 vtable 0x951320。
-    fire_native: Option<Box<dyn FnMut(&str)>>,
-    /// 0x4f231c 通过 +0x58/+0x60 把未经修改的文本传给根节点闭包。
-    update_native: Option<Box<dyn FnMut(&str)>>,
-
-    /// 探针闭包写到这儿（闭包不能借 `self`，见 `graphwar_button.rs` §坑 3）。
-    native_capture: Rc<RefCell<Vec<String>>>,
-
-    /// **机制 3 的替代方案**：GDScript 只能给 `Callable`，而且允许登记多个（我方选择）。
-    fire_callables: Vec<Callable>,
-
-    /// `Callable` 的到货记录。
-    callable_capture: Rc<RefCell<Vec<String>>>,
-
-    ready_calls: i64,
-    process_calls: i64,
-    text_change_calls: i64,
-    submit_calls: i64,
-    size_changed_calls: i64,
-    force_update_calls: i64,
-    gui_input_calls: i64,
-    insert_count: i64,
-    expression_emits: i64,
-    submit_emits: i64,
-    emit_errors: Vec<String>,
-    /// `_ready` 里连不上的信号（`connect` 的返回码）；正确发射者下预期为空。
-    connect_errors: Vec<String>,
-    /// `_ready` 里真连上几条（根 Window 一条、自身两条，预期 3）。
-    wired: i64,
-    /// 缓存的同级 `FxTextureButton` 两态图标（Normal / DiffEq），由根节点预加载注入。
-    fx_textures: (Option<Gd<Texture2D>>, Option<Gd<Texture2D>>),
-    /// 上一次写入 `FxTextureButton` 的函数模式，避免重复替换图标。
-    last_fx_mode: Option<u8>,
-    // Godot 信号可在根节点方法中同步触发。保存弱引用，避免重借用根节点。
-    backend: Weak<RefCell<GraphwarBackend>>,
+    offset_label: Option<Gd<Label>>,
+    fx_button: Option<Gd<Button>>,
     active_soldier: Option<u32>,
     last_turn_number: Option<u32>,
+    base: Base<LineEdit>,
+    update_callback: Option<Box<dyn FnMut(&str)>>,
+    button_callback: Option<Box<dyn FnMut(&str)>>,
+    last_fx_mode: Option<FunctionMode>,
+    #[cfg(not(feature = "player-build"))]
+    diagnostics: InputDiagnostics,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    use std::mem::{offset_of, size_of};
+    type I = GraphwarFunctionInput;
+    let extra = size_of::<Gd<Label>>() - 16;
+    assert!(offset_of!(I, offset_label) == 0);
+    assert!(offset_of!(I, fx_button) == 0x18 + extra);
+    assert!(offset_of!(I, active_soldier) == 0x30 + 2 * extra);
+    assert!(offset_of!(I, last_turn_number) == 0x38 + 2 * extra);
+    assert!(offset_of!(I, base) == 0x40 + 2 * extra);
+    assert!(offset_of!(I, update_callback) == 0x58 + 3 * extra);
+    assert!(offset_of!(I, button_callback) == 0x68 + 3 * extra);
+    assert!(offset_of!(I, last_fx_mode) == 0x78 + 3 * extra);
+    if !cfg!(debug_assertions) { assert!(extra == 0); }
+    if cfg!(feature = "player-build") { assert!(size_of::<I>() == 0x80 + 3 * extra); }
+};
 
 impl finput::FunctionInputHost for GraphwarFunctionInput {
     fn connect_root_size_changed(&mut self, handler: &'static str) {
@@ -1861,36 +1822,62 @@ impl finput::FunctionInputHost for GraphwarFunctionInput {
     }
 
     fn set_offset_label_text(&mut self, text: &str) {
-        if let Some(mut label) = self.find_sibling_offset_label() {
+        if let Some(label) = self.offset_label.as_mut() {
             label.set_text(&GString::from(text));
         }
     }
 
     fn set_fx_button_icon_mode(&mut self, mode: FunctionMode) {
-        self.sync_fx_button(mode as i64);
+        if let Some(root) = self.root_node() {
+            self.sync_fx_button(mode, &root.bind());
+        }
     }
 
     fn on_update_callback(&mut self, text: &str) {
-        if let Some(update) = self.update_native.as_mut() {
+        if let Some(update) = self.update_callback.as_mut() {
             update(text);
         }
     }
 
     fn on_button_callback(&mut self, command: &'static str) {
-        if let Some(callback) = self.fire_native.as_mut() {
+        if let Some(callback) = self.button_callback.as_mut() {
             callback(command);
         }
     }
 }
 
 impl GraphwarFunctionInput {
-    pub(crate) fn bind_backend(&mut self, backend: &Rc<RefCell<GraphwarBackend>>) {
-        self.backend = Rc::downgrade(backend);
+    fn root_node(&self) -> Option<Gd<GraphwarRootNode>> {
+        GraphwarNodes::get_node_by_name(self.base().clone().upcast(), "GraphwarRootNode")
     }
 
-    pub(crate) fn reset_turn(&mut self) {
-        self.active_soldier = None;
-        self.last_turn_number = None;
+    // 0x4f231f。两次从根窗口搜索。只有标签命中才在这里额外更新一次字号。
+    fn cache_controls(&mut self) {
+        if self.offset_label.is_none() {
+            self.offset_label = GraphwarNodes::get_node_by_name(
+                self.base().clone().upcast(), finput::OFFSET_LABEL_NODE_NAME,
+            );
+            self.fx_button = GraphwarNodes::get_node_by_name(
+                self.base().clone().upcast(), finput::FX_BUTTON_NODE_NAME,
+            );
+            if self.offset_label.is_some() {
+                self.update_sizes();
+            }
+        }
+    }
+
+    // 0x4fe1ea..0x4fe429。未查到按钮时不记模式。取贴图失败也走到模式写回。
+    fn sync_fx_button(&mut self, mode: FunctionMode, root: &GraphwarRootNode) -> bool {
+        let Some(button) = self.fx_button.as_mut() else { return false };
+        if self.last_fx_mode == Some(mode) {
+            return true;
+        }
+        let texture = root.texture_loader().borrow().get_function_mode_texture(mode.as_u8());
+        if let Some(texture) = &texture {
+            button.set_button_icon(texture);
+        }
+        self.last_fx_mode = Some(mode);
+        texture.is_some()
     }
 
     fn connect_input_signal(&mut self, signal: &'static str, handler: &'static str) {
@@ -1903,10 +1890,12 @@ impl GraphwarFunctionInput {
             self.base_mut().connect(signal, &callable)
         };
         if err == godot::global::Error::OK {
-            self.wired += 1;
+            #[cfg(not(feature = "player-build"))]
+            { self.diagnostics.wired += 1; }
         } else {
             godot_warn!("GraphwarFunctionInput::ready 连接 {signal} 失败: {err:?}");
-            self.connect_errors.push(format!("{signal}: {err:?}"));
+            #[cfg(not(feature = "player-build"))]
+            { self.diagnostics.connect_errors.push(format!("{signal}: {err:?}")); }
         }
     }
 }
@@ -1916,50 +1905,35 @@ impl ILineEdit for GraphwarFunctionInput {
     fn init(base: Base<LineEdit>) -> Self {
         Self {
             base,
-            expression: GString::new(),
-            fire_native: None,
-            update_native: None,
-            native_capture: Rc::new(RefCell::new(Vec::new())),
-            fire_callables: Vec::new(),
-            callable_capture: Rc::new(RefCell::new(Vec::new())),
-            ready_calls: 0,
-            process_calls: 0,
-            text_change_calls: 0,
-            submit_calls: 0,
-            size_changed_calls: 0,
-            force_update_calls: 0,
-            gui_input_calls: 0,
-            insert_count: 0,
-            expression_emits: 0,
-            submit_emits: 0,
-            emit_errors: Vec::new(),
-            connect_errors: Vec::new(),
-            wired: 0,
-            fx_textures: (None, None),
-            last_fx_mode: None,
-            backend: Weak::new(),
+            offset_label: None,
+            fx_button: None,
             active_soldier: None,
             last_turn_number: None,
+            update_callback: None,
+            button_callback: None,
+            last_fx_mode: None,
+            #[cfg(not(feature = "player-build"))]
+            diagnostics: InputDiagnostics::default(),
         }
     }
 
-    /// `_ready`（原版 `0x4fd1b0`）：根 Window 的尺寸信号、自身的两条文本信号接回本类。
-    ///
-    /// Windows VA `0x180041c3f` / `0x180041c6f` 先取 SceneTree / root，
-    /// `0x180041cc0` 连 root.size_changed；另两条 connect 才用自身的 base_mut。
-    /// 原版 root 连接后调用 update_sizes（Windows VA `0x180041cc8`）。
     fn ready(&mut self) {
-        self.ready_calls += 1;
+        #[cfg(not(feature = "player-build"))]
+        { self.diagnostics.ready_calls += 1; }
 
-        let width = self.base().get_size().x;
-        let viewport = self.base().get_viewport_rect().size.x;
-        finput::FunctionInputCore::new().ready(width, viewport, self);
+        self.connect_input_signal("size_changed", "on_size_changed");
+        self.update_sizes();
+        self.connect_input_signal("text_changed", "on_text_change");
+        self.connect_input_signal("text_submitted", "on_text_submitted");
     }
 
     /// 0x4fd4a0。本地回合持续编辑时不覆盖输入，刷新只由文本变化和换回合触发。
     fn process(&mut self, _delta: f64) {
-        self.process_calls += 1;
-        let Some(backend) = self.backend.upgrade() else { return };
+        #[cfg(not(feature = "player-build"))]
+        { self.diagnostics.process_calls += 1; }
+        let Some(root) = self.root_node() else { return };
+        let root = root.bind();
+        let backend = &root.backend;
         // 0x4fd647 检查当前客户端。每次从本轮士兵表重选，绘制层的上一发不参与。
         let (soldier, local, waiting, number, text) = {
             let backend = backend.borrow();
@@ -1980,17 +1954,21 @@ impl ILineEdit for GraphwarFunctionInput {
         finput::process_turn(self, &mut last, number, waiting, local, text.as_deref());
         self.last_turn_number = last;
         // 0x4fe21d 在焦点和文本操作之后读取模式。
+        if self.fx_button.is_none() {
+            return;
+        }
         let mode = {
             let backend = backend.borrow();
             let Some(client) = backend.client.as_ref() else { return };
             client.get_module::<GraphwarModeManager>().borrow().function_mode
         };
-        self.sync_fx_button(i64::from(mode.as_u8()));
+        self.sync_fx_button(mode, &root);
     }
 
     /// 活体按键拦截：采用完整 43 项脱字符/上标表与死键脱字符判定，不处理上下方向键历史浏览。
     fn gui_input(&mut self, event: Gd<InputEvent>) {
-        self.gui_input_calls += 1;
+        #[cfg(not(feature = "player-build"))]
+        { self.diagnostics.gui_input_calls += 1; }
 
         let Ok(key) = event.try_cast::<InputEventKey>() else {
             return;
@@ -2001,8 +1979,9 @@ impl ILineEdit for GraphwarFunctionInput {
             || key.get_key_label().ord() as u32,
             || key.get_unicode(),
         ) {
-            finput::insert_and_refresh(self, &text);
-            self.insert_count += 1;
+            self.insert_text_at_caret(&text);
+            #[cfg(not(feature = "player-build"))]
+            { self.diagnostics.insert_count += 1; }
             self.base_mut().accept_event();
         }
     }
@@ -2083,8 +2062,9 @@ impl GraphwarFunctionInput {
         self.base_mut().set_caret_column(0);
     }
 
+    /// Windows COFF RVA 0x38220。替换 +0x58/+0x60 的唯一回调。
     pub fn set_update_callback(&mut self, callback: Box<dyn FnMut(&str)>) {
-        self.update_native = Some(callback);
+        self.update_callback = Some(callback);
     }
 }
 
@@ -2100,13 +2080,14 @@ impl GraphwarFunctionInput {
     #[signal]
     fn function_submitted(text: GString);
 
-    /// 原版 `on_text_change`（导出方法，`0x4c42ff` 那个名字）：文本变了 ⇒ 重新去空格。
+    /// 原版 `on_text_change`（导出方法，`0x1c42ff` 那个名字）：传入文本不参与计算。
     ///
     /// 参数是 `text_changed(new_text)` 的那一个 `String` —— `Callable::from_object_method`
     /// 会按注册的元数（1）传参，多一个少一个都是错。
     #[func]
     fn on_text_change(&mut self, _text: GString) {
-        self.text_change_calls += 1;
+        #[cfg(not(feature = "player-build"))]
+        { self.diagnostics.text_change_calls += 1; }
         // Windows RVA 0x35ffa → force_update_cb → 0x36964 → update_sizes。
         self.force_update_cb();
     }
@@ -2114,23 +2095,14 @@ impl GraphwarFunctionInput {
     /// 根 Window 的 `size_changed` 回调，无参数。
     #[func]
     pub fn on_size_changed(&mut self) {
-        self.size_changed_calls += 1;
+        #[cfg(not(feature = "player-build"))]
+        { self.diagnostics.size_changed_calls += 1; }
         self.update_sizes();
     }
 
-    /// 由根节点预注入 `FxTextureButton` 的 Normal / DiffEq 两态图标，避免运行期重复加载。
-    pub fn set_fx_textures(
-        &mut self,
-        normal: Option<Gd<Texture2D>>,
-        diffeq: Option<Gd<Texture2D>>,
-    ) {
-        self.fx_textures = (normal, diffeq);
-        self.last_fx_mode = None;
-    }
-
-    /// 注册原生 Rust 提交回调（由 `GraphwarRootNode` 注入通道转发，避免跨 FFI 重入借用）。
-    pub fn set_fire_callback(&mut self, callback: Box<dyn FnMut(&str)>) {
-        self.fire_native = Some(callback);
+    /// Windows COFF RVA 0x38190。替换 +0x68/+0x70 的唯一回调。
+    pub fn set_button_callback(&mut self, callback: Box<dyn FnMut(&str)>) {
+        self.button_callback = Some(callback);
     }
 
     /// 0x4f2010 将光标移至当前文本末尾（含只读回放态）。
@@ -2139,128 +2111,41 @@ impl GraphwarFunctionInput {
         self.base_mut().set_caret_column(end);
     }
 
-    /// 编程式更新输入框文本并同步光标、表达式缓存与自适应字号。
-    pub fn set_text_and_sync(&mut self, text: GString, move_end: bool) {
-        if self.base().get_text() != text {
-            self.base_mut().set_text(&text);
-        }
-        if move_end {
-            self.move_caret_end();
-        }
-        self.force_update_cb();
-    }
-
-    /// 按原版 `format_offset_label` 公式刷新同级 `OffsetLabel`（可指定表达式文本，供回放同步用）。
-    pub fn sync_offset_label_for_expr(
-        &mut self,
-        expr: GString,
-        pos_x: f64,
-        pos_y: f64,
-        team: i64,
-        function_mode: i64,
-        has_shooter: bool,
-    ) -> GString {
-        let mode = if function_mode == 1 {
-            FunctionMode::DiffEqFunction
-        } else {
-            FunctionMode::NormalFunction
-        };
-        let pos = if has_shooter {
-            Some([pos_x, pos_y, 0.0].into())
-        } else {
-            None
-        };
-        let team_opt = if !has_shooter {
-            None
-        } else if team == 1 {
-            Some(GraphwarTeam::Team2)
-        } else {
-            Some(GraphwarTeam::Team1)
-        };
-        let formatted = finput::format_offset_label(&expr.to_string(), pos, team_opt, mode);
-        let out = GString::from(formatted.as_str());
-        if let Some(mut label) = self.find_sibling_offset_label() {
-            label.set_text(&out);
-        }
-        out
-    }
-
-    /// 按函数模式同步同级 `FxTextureButton` 图标（0 = Normal，1 = DiffEq）。
-    pub fn sync_fx_button(&mut self, function_mode: i64) -> bool {
-        let mode = if function_mode == 1 { 1u8 } else { 0u8 };
-        if self.last_fx_mode == Some(mode) {
-            return true;
-        }
-        let Some(mut button) = self.find_sibling_fx_button() else {
-            return false;
-        };
-        let tex = match mode {
-            0 => self.fx_textures.0.clone(),
-            _ => self.fx_textures.1.clone(),
-        }
-        .or_else(|| GodotTextureLoader::new().get_function_mode_texture(mode));
-        if let Some(texture) = tex {
-            button.set_button_icon(&texture);
-            self.last_fx_mode = Some(mode);
-            true
-        } else {
-            false
-        }
-    }
-
     /// 0x4f4250 仅发送命令名，之后以默认参数调用 Control.grab_focus。
     /// 额外的 GDScript 观察接口仍可看到 text_submitted 的参数。
     #[func]
-    fn on_text_submitted(&mut self, text: GString) {
-        self.submit_calls += 1;
-        let raw = text.to_string();
-        let (method, submitted) = finput::submit_intent(&raw);
-        debug_assert_eq!(method, "fire");
-
-        // 机制 3 原版形态：一个 dyn 回调。
-        finput::FunctionInputHost::on_button_callback(self, method);
+    fn on_text_submitted(&mut self, _text: GString) {
+        finput::FunctionInputHost::on_button_callback(self, "fire");
         self.base_mut().grab_focus();
-        // 机制 3 替代方案：任意多个 Callable。
-        let arg = submitted.to_variant();
-        for callable in self.fire_callables.iter() {
-            callable.call(&[arg.clone()]);
-        }
-
         #[cfg(not(feature = "player-build"))]
-        {
-            self.submit_emits += 1;
-            let payload = text;
-            let err = self
-                .base_mut()
-                .emit_signal("function_submitted", &[payload.to_variant()]);
-            if err != godot::global::Error::OK {
-                self.emit_errors.push(format!("function_submitted: {err:?}"));
-            }
-        }
+        self.observe_submit(_text);
     }
 
-    /// 0x4f2200 先用原文调用更新回调，随后刷新偏移标签和字号。
-    /// 去空格的观察值由额外的 expression_changed 信号发出。
+    /// 0x4f2200。更新回调先收到原文，偏移计算会重新读取编辑框。
     #[func]
     fn force_update_cb(&mut self) {
-        self.force_update_calls += 1;
         let text = self.base().get_text().to_string();
-        self.recompute_expression(text);
+        finput::FunctionInputHost::on_update_callback(self, &text);
+        self.cache_controls();
+        if let Some(root) = self.root_node() {
+            self.refresh_offset(&root.bind());
+        }
         self.update_sizes();
+        #[cfg(not(feature = "player-build"))]
+        self.observe_update(&text);
     }
 
-    // -----------------------------------------------------------------------
-    // 内部
-    // -----------------------------------------------------------------------
-
-    fn find_sibling_offset_label(&self) -> Option<Gd<Label>> {
-        let parent: Gd<Node> = self.base().get_parent()?;
-        GraphwarNodes::get_node_by_name_rec::<Label>(parent, finput::OFFSET_LABEL_NODE_NAME)
-    }
-
-    fn find_sibling_fx_button(&self) -> Option<Gd<Button>> {
-        let parent: Gd<Node> = self.base().get_parent()?;
-        GraphwarNodes::get_node_by_name_rec::<Button>(parent, finput::FX_BUTTON_NODE_NAME)
+    fn refresh_offset(&mut self, root: &GraphwarRootNode) {
+        let text = self.base().get_text().to_string();
+        let (Some(_), Some(sid)) = (&self.offset_label, self.active_soldier) else { return };
+        let backend = root.backend.borrow();
+        let Some(client) = backend.client.as_ref() else { return };
+        let pos = client.get_module::<GraphwarPlanePosManager>().borrow().get_position(sid);
+        let team = client.get_module::<GraphwarTeamManager>().borrow().get_team(sid);
+        let mode = client.get_module::<GraphwarModeManager>().borrow().function_mode;
+        drop(backend);
+        let label = finput::format_offset_label(&text, pos, team, mode);
+        finput::FunctionInputHost::set_offset_label_text(self, &label);
     }
 
     /// 尺寸、viewport 和字号 override 的接收者都是自身。
@@ -2269,64 +2154,14 @@ impl GraphwarFunctionInput {
         let input_width = self.base().get_size().x;
         let viewport_width = self.base().get_viewport_rect().size.x;
         let font_size = finput::update_sizes(&text, input_width, viewport_width);
-        if font_size > 0 {
-            self.base_mut().add_theme_font_size_override("font_size", font_size);
-        }
+        // Linux 0x4f1c57 → 0x4f1c97 也会写 0，清掉之前的正字号。
+        self.base_mut().add_theme_font_size_override("font_size", font_size);
     }
 
-    /// 原版回调每次收到原文。附加的 expression_changed 观察信号仅在去空格后变化时发出。
-    fn recompute_expression(&mut self, raw: String) {
-        finput::FunctionInputHost::on_update_callback(self, &raw);
-        // 0x4f2615 无活动士兵时跳过标签写入。0x4f2744 和 0x4f27a5
-        // 两次都用士兵号，位置与队伍分别查找，缺一时写一个空格。
-        if let (Some(sid), Some(backend)) = (self.active_soldier, self.backend.upgrade()) {
-            let backend = backend.borrow();
-            if let Some(client) = backend.client.as_ref() {
-                let pos = client.get_module::<GraphwarPlanePosManager>().borrow().get_position(sid);
-                let team = client.get_module::<GraphwarTeamManager>().borrow().get_team(sid);
-                let mode = client.get_module::<GraphwarModeManager>().borrow().function_mode;
-                drop(backend);
-                let label = finput::format_offset_label(&raw, pos, team, mode);
-                finput::FunctionInputHost::set_offset_label_text(self, &label);
-            }
-        }
-        let stripped = finput::strip_spaces(&raw);
-        if self.expression.to_string() == stripped {
-            return;
-        }
-        self.expression = GString::from(stripped.as_str());
-        #[cfg(not(feature = "player-build"))]
-        {
-            self.expression_emits += 1;
-            // 机制 1：这条走**裸** `emit_signal`（与 GraphwarButton 的类型安全生成器对照）。
-            let payload = self.expression.clone();
-            let err = self
-                .base_mut()
-                .emit_signal("expression_changed", &[payload.to_variant()]);
-            if err != godot::global::Error::OK {
-                self.emit_errors.push(format!("expression_changed: {err:?}"));
-            }
-        }
-    }
 }
 
 #[cfg(not(feature = "player-build"))]
 include!("_scaffold/graphwar_function_input_diagnostics.rs");
-
-/// 把一串字符串接成 `a|b|c`。
-///
-/// **返回 `String` 而不是 `GString`**：`GString::from` 要调引擎的构造函数，没有 Godot 进程
-/// 就 panic，所以纯 Rust 的那一半留在 `String` 上，到 `#[func]` 边界才转。
-fn join_text<S: AsRef<str>>(items: &[S]) -> String {
-    let mut out = String::new();
-    for (i, item) in items.iter().enumerate() {
-        if i > 0 {
-            out.push('|');
-        }
-        out.push_str(item.as_ref());
-    }
-    out
-}
 
 // ---------------------------------------------------------------------------
 // 单测（**不碰引擎**）
@@ -2354,13 +2189,12 @@ mod tests {
         }
     }
 
-    /// `LOG_LIMIT` 与"去空格是唯一变换"这两件事在纯逻辑里都成立（本类不另立规则）。
+    /// 纯逻辑只移除 ASCII 空格。
     #[test]
     fn the_only_preprocessing_is_space_stripping() {
         assert_eq!(finput::strip_spaces("sin ( x )"), "sin(x)");
         // 不转 π、不小写、不动其它空白 —— 那都在解析器里。
         assert_eq!(finput::strip_spaces("PI + π"), "PI+π");
-        assert!(LOG_LIMIT > 0);
     }
 
     #[test]
@@ -2385,7 +2219,7 @@ mod tests {
 pub use node_class::*;
 
 // ---------------------------------------------------------------------------
-// `clear`（2026-11-28 T109 落码；`fixtures/denom_outside.tsv` 判 real-missing 0x44daec）
+// `clear`（Android 0x44daec，Linux 0x4f53d0）
 // ---------------------------------------------------------------------------
 
 /// `clear` 推迟调用的**方法名**：`"clear"`（5 字节）。

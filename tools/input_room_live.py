@@ -18,7 +18,7 @@ CASES = {
 }
 
 
-def run(work, program, original, case):
+def run_scene(work, program, original, case):
     home = work / (('reference-' if original else 'client-') + case)
     proc = subprocess.run(
         [*program, '--headless', '--max-fps', '120', '--quit-after', '3000',
@@ -32,12 +32,42 @@ def run(work, program, original, case):
     hello, = [json.loads(s[6:]) for s in lines if s.startswith('HELLO ')]
     if not {'NewConnectionRequest', 'NewPlayerRequest', 'TickRequest'} <= set(hello):
         raise ValueError(f'Incomplete handshake in {case}: {hello}')
+    return lines
+
+
+def run(work, program, original, case):
+    lines = run_scene(work, program, original, case)
     samples = [json.loads(s[7:]) for s in lines if s.startswith('SAMPLE ')]
     if [s[0] for s in samples] != CASES[case].split() or not all(s[1] for s in samples):
         raise ValueError(f'Incomplete play screen trace in {case}')
     for label, play, editable, editing, focus, text, offset, packets in samples:
         yield dict(case=case, label=label, play=play, editable=editable, editing=editing,
                    focus=focus, text=text, offset=offset, packets=packets)
+
+
+def controls(work, program, original):
+    # The cached label gates *both* lookups, including the icon retry.
+    # Compare the logical resource names. Imported file suffixes differ.
+    samples = []
+    for case in ('cache', 'missing_label', 'missing_fx'):
+        lines = run_scene(work, program, original, case)
+        actual = [json.loads(s[6:]) for s in lines if s.startswith('PROBE ')]
+        normal = 'fx_option' if case != 'missing_fx' else None
+        diff = 'dx_dy_option' if case != 'missing_fx' else None
+        expected = [
+            ['before', 'IN', 'OUT', None, None],
+            ['setup', 'IN', 'OUT', None, None],
+            ['waiting', 'IN', 'OUT' if case == 'missing_label' else ' - 6.000 ', None, normal],
+            ['refreshed', 'IN', ' - 6.000 ', None, normal],
+            ['renamed', 'IN', ' + 3.000 ', None, None],
+            ['diff', 'IN', ' ', None, diff],
+            ['normal', 'IN', ' + 3.000 ', None, normal],
+        ]
+        if actual != expected:
+            raise ValueError(f'{case} original={original}: {actual} expected {expected}')
+        samples.extend(actual)
+    print(f'{"reference" if original else "rebuild"}: {len(samples)} control and icon observations')
+    return samples
 
 
 def observe(work, program, original):
@@ -77,6 +107,8 @@ def main():
         else:
             compare(truth, FIXTURE.read_text(), 'fixture')
         compare(truth, observe(work, client, False), 'rebuild')
+        if controls(work, original, True) != controls(work, client, False):
+            raise ValueError('Control caching differs')
 
 
 if __name__ == '__main__':

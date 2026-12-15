@@ -3918,6 +3918,7 @@ pub struct GraphwarRootNode {
 
     /// 真场景 `PlayScreen` 内的活体棋盘与函数输入框句柄。
     play_plane: Option<Gd<GraphwarPlane>>,
+    #[cfg(not(feature = "player-build"))]
     play_func_input: Option<Gd<GraphwarFunctionInput>>,
 
     last_disconnect_reason: String,
@@ -4433,13 +4434,7 @@ impl GraphwarRootNode {
         if let Some(psc) = &self.play_screen_control {
             psc.borrow_mut().reset_for_match();
         }
-        if let Some(input) = &mut self.play_func_input {
-            input.bind_mut().reset_turn();
-            input.bind_mut().set_text_and_sync(GString::new(), false);
-            input
-                .bind_mut()
-                .sync_offset_label_for_expr(GString::new(), 0.0, 0.0, 0, 0, false);
-        }
+        // 输入框的文本、标签和上一次取得焦点的回合号随场景存活。见 §105。
     }
 
     fn discard_video(&mut self) {
@@ -4552,13 +4547,9 @@ impl GraphwarRootNode {
             setup.borrow_mut().enable_play_chat_button(false);
         }
 
+        // 0x3b2bba 调 setup_level，0x3b2bc4 跳至 0x3b425c 返回。
+        // 本帧后端还会照常 process。让准备、等待输入依次由状态迁移处理。
         self.live_client = Some(client);
-        self.control_state.previous_game_state = Some(GraphwarGameState::WaitingForFunctions);
-        self.settle_local_loopback(|c| {
-            c.game_state() == GameState::WaitingForFunctions && !c.entities_snapshot().is_empty()
-        });
-        self.switch_to(Screen::PlayScreen.name());
-        self.sync_live_client_to_scene();
         true
     }
 
@@ -5384,6 +5375,7 @@ impl INode for GraphwarRootNode {
             requested_server_port: options.server_port,
             live_client: None,
             play_plane: None,
+            #[cfg(not(feature = "player-build"))]
             play_func_input: None,
             last_disconnect_reason: String::new(),
             backend_process_calls: 0,
@@ -5455,32 +5447,24 @@ impl INode for GraphwarRootNode {
             // 0x3a2e10 挂入四个独立回调。编辑、回车和键盘各持一个后端 Rc，
             // 只有普通按钮回调持 Sender<String>。这里不重借用根节点。
             let play_screen = self.screens.get(Screen::PlayScreen.name()).cloned();
-            if let Some(screen) = &play_screen {
-                if let Some(mut input) = GraphwarNodes::get_node_by_name_rec::<GraphwarFunctionInput>(
-                    screen.clone().upcast::<Node>(),
-                    "GraphwarFunctionInput",
-                ) {
-                    let loader = self.texture_loader.borrow();
-                    let mut node = input.bind_mut();
-                    node.bind_backend(&self.backend);
-                    node.set_fx_textures(
-                        loader.get_function_mode_texture(0),
-                        loader.get_function_mode_texture(1),
-                    );
-                    drop(loader);
-                    let backend = self.backend.clone();
-                    node.set_update_callback(Box::new(move |text| {
-                        backend.borrow_mut().update_function_text(text);
-                    }));
-                    let backend = self.backend.clone();
-                    node.set_fire_callback(Box::new(move |command| {
-                        backend.borrow_mut().button_pressed(command);
-                    }));
-                    node.on_size_changed();
-                    drop(node);
-                    self.play_func_input = Some(input);
-                }
+            let mut play_input = play_screen.as_ref().and_then(|screen| {
+                GraphwarNodes::get_node_by_name_rec::<GraphwarFunctionInput>(
+                    screen.clone().upcast::<Node>(), "GraphwarFunctionInput",
+                )
+            });
+            if let Some(input) = play_input.as_mut() {
+                let mut node = input.bind_mut();
+                let backend = self.backend.clone();
+                node.set_update_callback(Box::new(move |text| {
+                    backend.borrow_mut().update_function_text(text);
+                }));
+                let backend = self.backend.clone();
+                node.set_button_callback(Box::new(move |command| {
+                    backend.borrow_mut().button_pressed(command);
+                }));
             }
+            #[cfg(not(feature = "player-build"))]
+            { self.play_func_input = play_input.clone(); }
             let tx = self.button_tx.clone();
             self.button_manager = Some(ButtonManager::new(
                 self.to_gd().upcast::<Node>(),
@@ -5488,7 +5472,7 @@ impl INode for GraphwarRootNode {
                     let _ = tx.send(command.to_owned());
                 }),
             ));
-            if let (Some(screen), Some(input)) = (play_screen, self.play_func_input.clone()) {
+            if let (Some(screen), Some(input)) = (play_screen, play_input) {
                 let backend = self.backend.clone();
                 self.function_button_manager = Some(FunctionButtonManager::new(
                     screen.upcast::<Node>(),

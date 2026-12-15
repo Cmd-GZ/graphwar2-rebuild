@@ -2699,7 +2699,7 @@ func _test_level_rules() -> void:
 			% [str(probe.ok), String(probe.get("note", ""))])
 
 	# ---------------- 2. ① 打靶关：空放一枪 ⇒ 不通关 ----------------
-	_expect(bool(native_root.call("live_start_campaign", 0)), "① 实时启动战役第 0 关")
+	_expect(await _start_campaign_and_wait(native_root, 0), "① 实时启动战役第 0 关")
 	await _frames(3)
 	var pre: Dictionary = native_root.call("live_state_snapshot")
 	var pre_t := _live_target_counts(pre)
@@ -2720,7 +2720,7 @@ func _test_level_rules() -> void:
 		"① 空放也消耗一个回合（turn_count = %d）" % int(after_miss.get("turn_count", -1)))
 
 	# ---------------- 3. ① 打靶关：打掉全部靶子 ⇒ 通关 ----------------
-	_expect(bool(native_root.call("live_start_campaign", 0)), "① 重开战役第 0 关测试命中通关")
+	_expect(await _start_campaign_and_wait(native_root, 0), "① 重开战役第 0 关测试命中通关")
 	await _frames(3)
 	var lv0_snap: Dictionary = native_root.call("live_state_snapshot")
 	var hit_expr := _aim_at_first_target(lv0_snap)
@@ -2739,7 +2739,7 @@ func _test_level_rules() -> void:
 	_expect((_screen("EndGamePopUp") as Control).visible, "① 通关 ⇒ EndGamePopUp 弹出")
 
 	# ---------------- 4. ② 打掉部分靶子 ⇒ C-04 靶子全部复原、且不通关 ----------------
-	_expect(bool(native_root.call("live_start_campaign", 6)), "② 实时启动战役第 6 关（C-04 目标重置）")
+	_expect(await _start_campaign_and_wait(native_root, 6), "② 实时启动战役第 6 关（C-04 目标重置）")
 	await _frames(3)
 	_close_all_popups()
 	var lv6_snap: Dictionary = native_root.call("live_state_snapshot")
@@ -2791,7 +2791,7 @@ func _test_level_rules() -> void:
 	# ---------------- 6. ④ 第 7 关（index 7）：turn_limit = 1 一回合没打中 ⇒ 失败 ----------------
 	_expect(int(GwCampaignControl.clamped_level(7)["turn_limit"]) == 1,
 		"④ 第 8 关（index 7，Level 7）回合上限 = 1（docs/118 §7.1）")
-	_expect(bool(native_root.call("live_start_campaign", 7)), "④ 实时启动战役第 7 关")
+	_expect(await _start_campaign_and_wait(native_root, 7), "④ 实时启动战役第 7 关")
 	await _frames(3)
 	_close_all_popups()
 	var lv7_snap: Dictionary = native_root.call("live_state_snapshot")
@@ -2912,6 +2912,15 @@ func _wait_until_ms(pred: Callable, timeout_ms: int = 10000) -> bool:
 			return true
 		await _frames(1)
 	return bool(pred.call())
+
+# 0x3b2bba 在排入关卡请求后返回。等独立的服务端与客户端完成开局。
+func _start_campaign_and_wait(native_root: Node, level: int) -> bool:
+	if native_root == null or not native_root.call("live_start_campaign", level):
+		return false
+	return await _wait_until_ms(func():
+		var state: Dictionary = native_root.call("live_state_snapshot")
+		return state.get("game_state") == "WaitingForFunctions" and not Array(state.get("entities", [])).is_empty(),
+		3000)
 
 # 0x46f690 的开局旋转可能让 Bot 先出手。等待本地玩家可提交，再记录相对回合和事件数。
 func _wait_live_human_turn(native_root: Node) -> bool:
@@ -3041,7 +3050,7 @@ func _press(keycode: int, unicode: int = 0, pressed: bool = true, ctrl: bool = f
 
 func _test_fire_fx() -> void:
 	var native_root := _net_root()
-	_expect(native_root != null and bool(native_root.call("live_start_campaign", 0)),
+	_expect(await _start_campaign_and_wait(native_root, 0),
 		"键盘：实时启动战役第 0 关进入 PlayScreen")
 	await _frames(3)
 	_close_all_popups()
@@ -3054,6 +3063,18 @@ func _test_fire_fx() -> void:
 	_expect(turn_ring != null and int(turn_ring.call("ring_count")) == 1,
 		"顺序回合的战役关卡只有当前行动士兵一个准备圈")
 
+	# 同回合号重开时原版会保留只读态。走屏幕发射键进入下个回合，
+	# 等输入框自行恢复编辑，再验证物理按键。tools/campaign_scene.py 另测连续重开。
+	if not input.editable:
+		var opening: Dictionary = native_root.call("live_state_snapshot")
+		input.text = _pick_miss_expr(opening, _live_active_shooter(opening))
+		input.emit_signal("text_changed", input.text)
+		var key := play.find_child("FireButton", true, false)
+		key.emit_signal("button_down")
+		await _frames(3)
+		key.emit_signal("button_up")
+		await _wait_live_turn_complete(native_root, int(opening.get("turn_count", 0)))
+		await _frames(1)
 	input.release_focus()
 	input.text = "sin(x)"
 	input.caret_column = 4
@@ -3173,7 +3194,7 @@ func _test_fire_fx() -> void:
 	_expect(plane.call("update_call_count") > 0, "已调用 ObstacleDrawer::update")
 	_expect(plane.call("sprite_count") == 1, "障碍使用单个 Sprite2D")
 	# 切到有障碍的关卡（Level 2 = 少量障碍 / Level 10 = 中等障碍）验证实时掩膜光栅化
-	_expect(bool(native_root.call("live_start_campaign", 10)), "障碍：启动带障碍的战役第 10 关")
+	_expect(await _start_campaign_and_wait(native_root, 10), "障碍：启动带障碍的战役第 10 关")
 	await _frames(3)
 	_expect(plane.call("occupied_pixels") > 0, "第 10 关的实时障碍掩膜非空")
 	_expect(plane.call("obstacle_sprite") == obstacle and plane.call("sprite_count") == 1,
@@ -3206,7 +3227,7 @@ func _test_fire_fx() -> void:
 			% [plane_child_names])
 
 	# ---------------- ③ 实时 60 Hz 弹道逐 tick 揭示与落地清线 ----------------
-	_expect(bool(native_root.call("live_start_campaign", 0)), "tick：重开战役第 0 关验实时 60 Hz 曲线揭示")
+	_expect(await _start_campaign_and_wait(native_root, 0), "tick：重开战役第 0 关验实时 60 Hz 曲线揭示")
 	await _frames(3)
 	_close_all_popups()
 	var snap_fx: Dictionary = native_root.call("live_state_snapshot")
@@ -5150,7 +5171,7 @@ func _test_play_flow() -> void:
 
 	# ---------------- 1. 发射 → 逐 tick → 飞完才结算（全走活体 Rust 60 Hz 服务端与客户端） ----------------
 	var native_root_pf := _net_root()
-	_expect(native_root_pf != null and bool(native_root_pf.call("live_start_campaign", 0)),
+	_expect(await _start_campaign_and_wait(native_root_pf, 0),
 		"① 实时启动战役第 0 关验 60 Hz 时序")
 	await _frames(3)
 	_close_all_popups()
@@ -5211,7 +5232,7 @@ func _test_play_flow() -> void:
 		_expect(found_boom, "③ 弹道飞完经 Rust GodotAudioControl 真的触发了爆炸音")
 
 	# ---------------- 3. 命中飞行期不提前判胜，落地才判胜弹框 + SparkEffect ----------------
-	_expect(bool(native_root_pf.call("live_start_campaign", 0)), "⑤ 重开战役第 0 关验击中时序")
+	_expect(await _start_campaign_and_wait(native_root_pf, 0), "⑤ 重开战役第 0 关验击中时序")
 	await _frames(3)
 	_close_all_popups()
 	var hit_snap0: Dictionary = native_root_pf.call("live_state_snapshot")
@@ -5238,7 +5259,7 @@ func _test_play_flow() -> void:
 	# ---------------- 5. 默认士兵数 = 关卡数据（Level 3 = 2 名士兵轮转） ----------------
 	_expect(int(GwCampaignControl.clamped_level(3)["soldiers"]) == 2,
 		"士兵数：Level 3 关卡数据是 2 个")
-	_expect(bool(native_root_pf.call("live_start_campaign", 3)), "士兵数：实时启动战役第 3 关")
+	_expect(await _start_campaign_and_wait(native_root_pf, 3), "士兵数：实时启动战役第 3 关")
 	await _frames(3)
 	_close_all_popups()
 	var lv3: Dictionary = native_root_pf.call("live_state_snapshot")

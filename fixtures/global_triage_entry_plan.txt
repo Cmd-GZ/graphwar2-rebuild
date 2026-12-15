@@ -36,3 +36,5 @@
 
 25. 按钮六个独立入口和两个管理器的递归查找。graphwar_button_oracle.py 按 Linux 实际偏移读取时刻、信号、回调和两个动画槽，button_platforms.py 另核对五份映像中除 ready 以外的五个方法。function_button_oracle.py 在原版构造时确认两次从各自管理器的独占借用中取首址，递归收集后才向订阅表追加。Windows 具名的 add_pressed_callback 不单独折入 Linux。
 26. 检查外部跳转时，复解命中区间内部的立即数引用。若实际是 cmp 的立即操作数，不据此判为跳转。0x92bc91 和 0x92c8cf 比较的 0x4e414e 对应 ASCII NAN，碰巧也是 0x4e414a 的 lea 最后一个字节。直接调用和重定位仍单独检查，同值的其他非比较引用也保留。
+
+27. 函数输入框新增 7 个直接执行的入口。function_button_oracle.py 跟踪六条无项目行号的方法，含嵌套调用的 delete_chars_at_caret，function_input_oracle.py 由注册处复查 gui_input 的 FDE，两个内部起点 0x4fefd5、0x4ff11c 不重计。复原端固有方法与 FunctionInputHost 有同名的 move_caret_end、insert_text_at_caret。核对直接执行表时按 Android no-loc 组的固有方法或 trait 归属筛选，同时要求唯一且文件与行号一致。开局、重进和延迟查找的实测见验证 §105。

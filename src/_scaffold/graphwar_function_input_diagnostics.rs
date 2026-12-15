@@ -1,7 +1,120 @@
 // 开发版 Godot 自测接口。通过 include! 与节点共用模块和私有字段。
+use crate::_scaffold::api::join_text;
+use crate::graphwar_team_manager::GraphwarTeam;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+#[derive(Default)]
+struct InputDiagnostics {
+    expression: GString,
+    native_capture: Rc<RefCell<Vec<String>>>,
+    fire_callables: Vec<Callable>,
+    callable_capture: Rc<RefCell<Vec<String>>>,
+    ready_calls: i64,
+    process_calls: i64,
+    text_change_calls: i64,
+    submit_calls: i64,
+    size_changed_calls: i64,
+    force_update_calls: i64,
+    gui_input_calls: i64,
+    insert_count: i64,
+    expression_emits: i64,
+    submit_emits: i64,
+    emit_errors: Vec<String>,
+    connect_errors: Vec<String>,
+    wired: i64,
+}
+
+impl GraphwarFunctionInput {
+    fn observe_submit(&mut self, text: GString) {
+        self.diagnostics.submit_calls += 1;
+        let arg = text.to_variant();
+        for callable in &self.diagnostics.fire_callables {
+            callable.call(std::slice::from_ref(&arg));
+        }
+        self.diagnostics.submit_emits += 1;
+        let err = self.base_mut().emit_signal("function_submitted", &[arg]);
+        if err != godot::global::Error::OK {
+            self.diagnostics.emit_errors.push(format!("function_submitted: {err:?}"));
+        }
+    }
+
+    fn observe_update(&mut self, raw: &str) {
+        self.diagnostics.force_update_calls += 1;
+        let stripped = GString::from(finput::strip_spaces(raw).as_str());
+        if self.diagnostics.expression != stripped {
+            self.diagnostics.expression = stripped.clone();
+            self.diagnostics.expression_emits += 1;
+            let err = self.base_mut().emit_signal("expression_changed", &[stripped.to_variant()]);
+            if err != godot::global::Error::OK {
+                self.diagnostics.emit_errors.push(format!("expression_changed: {err:?}"));
+            }
+        }
+    }
+
+    /// live_fire_expression 已经独占了根节点，沿用这一份借用。
+    pub(crate) fn set_text_from_root(&mut self, root: &GraphwarRootNode, text: GString) {
+        self.base_mut().set_text(&text);
+        self.move_caret_end();
+        let raw = self.base().get_text().to_string();
+        finput::FunctionInputHost::on_update_callback(self, &raw);
+        self.cache_controls();
+        self.refresh_offset(root);
+        self.update_sizes();
+        self.observe_update(&raw);
+    }
+
+    /// 编程式更新输入框文本并同步光标、表达式缓存与自适应字号。
+    pub fn set_text_and_sync(&mut self, text: GString, move_end: bool) {
+        if self.base().get_text() != text {
+            self.base_mut().set_text(&text);
+        }
+        if move_end {
+            self.move_caret_end();
+        }
+        self.force_update_cb();
+    }
+
+    /// 按原版 `format_offset_label` 公式刷新缓存的 `OffsetLabel`（可指定表达式文本，供回放同步用）。
+    pub fn sync_offset_label_for_expr(
+        &mut self,
+        expr: GString,
+        pos_x: f64,
+        pos_y: f64,
+        team: i64,
+        function_mode: i64,
+        has_shooter: bool,
+    ) -> GString {
+        let mode = if function_mode == 1 {
+            FunctionMode::DiffEqFunction
+        } else {
+            FunctionMode::NormalFunction
+        };
+        let pos = if has_shooter {
+            Some([pos_x, pos_y, 0.0].into())
+        } else {
+            None
+        };
+        let team_opt = if !has_shooter {
+            None
+        } else if team == 1 {
+            Some(GraphwarTeam::Team2)
+        } else {
+            Some(GraphwarTeam::Team1)
+        };
+        let formatted = finput::format_offset_label(&expr.to_string(), pos, team_opt, mode);
+        let out = GString::from(formatted.as_str());
+        self.cache_controls();
+        if let Some(label) = self.offset_label.as_mut() {
+            label.set_text(&out);
+        }
+        out
+    }
+}
+
 #[godot_api(secondary)]
 impl GraphwarFunctionInput {
-    /// 按原版公式刷新同级 `OffsetLabel`（使用当前输入框文本）。
+    /// 按原版公式刷新缓存的 `OffsetLabel`（使用当前输入框文本）。
     #[func]
     pub fn sync_offset_label(
         &mut self,
@@ -18,32 +131,32 @@ impl GraphwarFunctionInput {
     /// 最近一次去空格之后的表达式。
     #[func]
     fn expression(&self) -> GString {
-        self.expression.clone()
+        self.diagnostics.expression.clone()
     }
 
     /// **机制 3 的替代方案**：登记一个 `Callable`，返回现在有几个。
     #[func]
     fn subscribe(&mut self, cb: Callable) -> i64 {
         if cb.is_valid() {
-            self.fire_callables.push(cb);
+            self.diagnostics.fire_callables.push(cb);
         }
-        self.fire_callables.len() as i64
+        self.diagnostics.fire_callables.len() as i64
     }
 
     /// **机制 3 的原版形态**：设那个**单个** dyn 回调（原版 `[+0x68]` 就只有一个）。
     #[func]
     fn subscribe_native_probe(&mut self) -> bool {
-        let capture = self.native_capture.clone();
-        self.fire_native = Some(Box::new(move |text: &str| {
+        let capture = self.diagnostics.native_capture.clone();
+        self.set_button_callback(Box::new(move |text: &str| {
             capture.borrow_mut().push(text.to_owned());
         }));
-        self.fire_native.is_some()
+        self.button_callback.is_some()
     }
 
     /// `_ready` 成功连接的信号数，包括根窗口的 `size_changed` 和自身的两条文本信号。
     #[func]
     fn wired_count(&self) -> i64 {
-        self.wired
+        self.diagnostics.wired
     }
 
     /// `_ready` 里连不上的信号（`信号名: 错误码`，`|` 分隔）。
@@ -51,90 +164,94 @@ impl GraphwarFunctionInput {
     /// 非空就是"原版那条 connect 在本机 Godot 上连不上"的证据。
     #[func]
     fn connect_errors(&self) -> GString {
-        GString::from(join_text(&self.connect_errors).as_str())
+        GString::from(join_text(&self.diagnostics.connect_errors).as_str())
     }
 
     /// 引擎对该节点派发 `gui_input` 的次数。
     #[func]
     fn gui_input_call_count(&self) -> i64 {
-        self.gui_input_calls
+        self.diagnostics.gui_input_calls
     }
 
     /// `on_text_change` 被调到几次。
     #[func]
     fn text_change_count(&self) -> i64 {
-        self.text_change_calls
+        self.diagnostics.text_change_calls
     }
 
     /// `on_text_submitted` 被调到几次。
     #[func]
     fn submit_count(&self) -> i64 {
-        self.submit_calls
+        self.diagnostics.submit_calls
     }
 
     /// `on_size_changed` 被调到几次。
     #[func]
     fn size_changed_count(&self) -> i64 {
-        self.size_changed_calls
+        self.diagnostics.size_changed_calls
     }
 
     /// `_ready` 被调到几次。
     #[func]
     fn ready_call_count(&self) -> i64 {
-        self.ready_calls
+        self.diagnostics.ready_calls
     }
 
     /// `_process` 被调到几次。
     #[func]
     fn process_call_count(&self) -> i64 {
-        self.process_calls
+        self.diagnostics.process_calls
     }
 
     /// `force_update_cb` 被调到几次。
     #[func]
     fn force_update_count(&self) -> i64 {
-        self.force_update_calls
+        self.diagnostics.force_update_calls
     }
 
     /// 往 `LineEdit` 里插过几次字（`FN_INSERT_TEXT` 的落点）。
     #[func]
     fn insert_count(&self) -> i64 {
-        self.insert_count
+        self.diagnostics.insert_count
     }
 
     /// `expression_changed` 发了几次。
     #[func]
     fn expression_emit_count(&self) -> i64 {
-        self.expression_emits
+        self.diagnostics.expression_emits
     }
 
     /// `function_submitted` 发了几次。
     #[func]
     fn submit_emit_count(&self) -> i64 {
-        self.submit_emits
+        self.diagnostics.submit_emits
     }
 
     /// 那个单 dyn 回调收到过的文本（`|` 分隔）。
     #[func]
     fn fire_captured(&self) -> GString {
-        GString::from(join_text(&self.native_capture.borrow()).as_str())
+        GString::from(join_text(&self.diagnostics.native_capture.borrow()).as_str())
     }
 
     /// `Callable` 收到过的文本（`|` 分隔）。
     #[func]
     fn callable_captured(&self) -> GString {
-        GString::from(join_text(&self.callable_capture.borrow()).as_str())
+        GString::from(join_text(&self.diagnostics.callable_capture.borrow()).as_str())
     }
 
     /// emit 失败的记录（`|` 分隔；空 = 一次都没失败）。
     #[func]
     fn emit_errors(&self) -> GString {
-        GString::from(join_text(&self.emit_errors).as_str())
+        GString::from(join_text(&self.diagnostics.emit_errors).as_str())
     }
 
     #[func(rename = sync_fx_button)]
     fn inspect_sync_fx_button(&mut self, function_mode: i64) -> bool {
-        self.sync_fx_button(function_mode)
+        self.cache_controls();
+        let Some(root) = self.root_node() else { return false };
+        let mode = if function_mode == 1 { FunctionMode::DiffEqFunction } else { FunctionMode::NormalFunction };
+        let root = root.bind();
+        self.sync_fx_button(mode, &root)
     }
 
     #[func(rename = move_caret_end)]
