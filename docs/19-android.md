@@ -69,7 +69,8 @@
 
 ### 4.1 数据表对比（`fixtures/crossarch_tables.tsv`）
 
-- 全部真实连续数组/字符串表在 L / A / W 三份构建上内容逐字节一致：Ziggurat `ZIG_NORM_X`（2,056 B）与 `ZIG_NORM_F`（2,048 B）、21 段战役描述串（Windows 仅将关 9 顺次排入连写区，内容 21/21 逐字节一致）、`Team1`/`Team2` 变体名。
+- 全部真实连续数组/字符串表在 L / A / W 三份构建上内容逐字节一致：Ziggurat `ZIG_NORM_X` 和 `ZIG_NORM_F`（各 2,056 B）、21 段战役描述串（Windows 仅将关 9 顺次排入连写区，内容 21/21 逐字节一致）、`Team1`/`Team2` 变体名。
+- 〔逐位〕初次登记 T2 从 `0x25ac20` 开始的 2,048 B 为 `F[0..=255]`。补测 T2b 延伸到 `F[256] = 1.0`，与 T2 共用 256 项。全部 257 项和四版 macOS 的结果见[随机障碍与正态分布](06-verification.md#116-随机障碍与正态分布)。
 - 全 `.rodata` ≥ 32 B 块级覆盖：L 有 **90.45%** 逐字节存在于 A，**86.36%** 存在于 W。
 
 ### 4.2 数值核心对拍（`fixtures/crossarch_funcs.tsv`，175 组输入）

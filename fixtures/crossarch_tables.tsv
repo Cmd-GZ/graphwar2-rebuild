@@ -1,5 +1,5 @@
 # 由 tools/crossarch_tables.py 生成，不要手改（重跑会覆盖）。
-# 输入 = fixtures/crossarch_plan.txt（预注册件）sha256 51741666fc0cdc3dab7adae2ed91c60b1888f8b5dcf2e5d4d5d1ebbc0890e5a6
+# 输入 = fixtures/crossarch_plan.txt（预注册件）sha256 34e1ca52f9c25e660017f8c31edf1413a4b912803966e5ece6a0346061d4e21d
 # 三份构建（与 [bin] 同源，sha256 已按预注册核对）：
 #   L  linux-2.0.60（我方全部复原证据的基准）  sha256=9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187  size=10227896  x86-64 ELF .so, stripped
 #   S  steam-2026-08-28（**与 L 逐字节相同**）  sha256=9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187  size=10227896  x86-64 ELF .so, stripped
@@ -10,7 +10,8 @@
 #
 # 列：table_id / name / linux_section / linux_off / linux_va / length / a64_off / a64_anchor / a64_candidates / a64_diff_bytes / a64_first_diff / win_off / win_anchor / win_candidates / win_diff_bytes / win_first_diff / verdict
 T1	ziggurat ZIG_NORM_X（257×f64，rand 的 ziggurat 表 X）	.rodata	0x25b428	0x25b428	2056	0x22ff68	32	1	0	-	0x15c3198	32	1	0	-	A:identical; W:identical
-T2	ziggurat ZIG_NORM_F（256×f64，F[1..=256]）	.rodata	0x25ac20	0x25ac20	2048	0x22f760	32	1	0	-	0x15c2990	32	1	0	-	A:identical; W:identical
+T2	ziggurat ZIG_NORM_F（原登记范围 256×f64，F[0..=255]）	.rodata	0x25ac20	0x25ac20	2048	0x22f760	32	1	0	-	0x15c2990	32	1	0	-	A:identical; W:identical
+T2b	ziggurat ZIG_NORM_F（补测全表 257×f64，含 F[256]）	.rodata	0x25ac20	0x25ac20	2056	0x22f760	32	1	0	-	0x15c2990	32	1	0	-	A:identical; W:identical
 T3	战役 21 关描述串（关 0–8、10–20 首尾相接）	.rodata	0x1c21b1	0x1c21b1	1545	0x19c3c5	32	1	0	-	0x14d1340	32	1	837	650	A:identical; W:DIFF(837 B, first=650)
 T4	战役关 9 描述串（不在连写区，独立一处）	.rodata	0x1bcaa0	0x1bcaa0	32	0x1999b0	32	1	0	-	0x14d15ca	32	1	0	-	A:identical; W:identical
 T5	serde 变体名 Team1/Team2（GraphwarTeam 的判别名）	.rodata	0x1be2c0	0x1be2c0	10	0x1a0b41	10	1	0	-	0x14d4280	10	1	0	-	A:identical; W:identical

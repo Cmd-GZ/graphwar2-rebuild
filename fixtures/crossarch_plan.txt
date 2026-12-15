@@ -45,7 +45,10 @@ W	windows-2.0.60（Steam depot 3066842，x86-64 PE）	.reference/windows/graphwa
 # expect 一律 `byte-identical`；有差异要在 TSV 里给首个差异偏移。
 [table]
 T1	ziggurat ZIG_NORM_X（257×f64，rand 的 ziggurat 表 X）	linux_off	0x25b428	2056	byte-identical
-T2	ziggurat ZIG_NORM_F（256×f64，F[1..=256]）	linux_off	0x25ac20	2048	byte-identical
+# §116 复核后更正索引说明。保留 T2 初次登记的偏移和长度，原注 F[1..=256] 偏了一项。
+T2	ziggurat ZIG_NORM_F（原登记范围 256×f64，F[0..=255]）	linux_off	0x25ac20	2048	byte-identical
+# T2b 为后续补测，覆盖末桶读取的 F[256]。两行来自同一张表。
+T2b	ziggurat ZIG_NORM_F（补测全表 257×f64，含 F[256]）	linux_off	0x25ac20	2056	byte-identical
 T3	战役 21 关描述串（关 0–8、10–20 首尾相接）	linux_off	0x1c21b1	1545	byte-identical
 T4	战役关 9 描述串（不在连写区，独立一处）	linux_off	0x1bcaa0	32	byte-identical
 T5	serde 变体名 Team1/Team2（GraphwarTeam 的判别名）	linux_off	0x1be2c0	10	byte-identical

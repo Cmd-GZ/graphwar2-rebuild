@@ -302,14 +302,20 @@ impl GraphwarObstacleManager {
         next: &'a mut dyn FnMut() -> u64,
         min_count: i32,
     ) -> impl Iterator<Item = crate::graphwar_level_generator::Obstacle> + 'a {
-        use crate::graphwar_level_generator::{normal, Obstacle};
+        use crate::_scaffold::rng::WordRng;
+        use crate::graphwar_level_generator::Obstacle;
+        use rand::Rng;
+        use rand_distr::{Distribution, Normal};
 
-        let count = ((normal(next) * 7.0 + 15.0) as i32).max(min_count);
-        (0..count).map(move |_| {
-            let r = (normal(next) * 1.6 + 2.6).max(0.8);
-            let mut uniform = || ((next() >> 11) as f64) * (1.0 / 9007199254740992.0);
-            let x = (2.0 * r + 25.0) * (2.0 * uniform() - 1.0);
-            let y = (2.0 * r + 15.0) * (2.0 * uniform() - 1.0);
+        // Android 0x425d68 / 0x425db0 装入 [15, 7] 与 [2.6, 1.6]。
+        // 0x425d80 与 0x425e4c 调同一 Normal::sample，随后按 x、y 取两个 f64。
+        let mut rng = WordRng(next);
+        let count = Normal::new(15.0_f64, 7.0).unwrap().sample(&mut rng) as i32;
+        let radius = Normal::new(2.6_f64, 1.6).unwrap();
+        (0..count.max(min_count)).map(move |_| {
+            let r = radius.sample(&mut rng).max(0.8);
+            let x = (2.0 * r + 25.0) * (2.0 * rng.gen::<f64>() - 1.0);
+            let y = (2.0 * r + 15.0) * (2.0 * rng.gen::<f64>() - 1.0);
             Obstacle { x, y, r }
         })
     }

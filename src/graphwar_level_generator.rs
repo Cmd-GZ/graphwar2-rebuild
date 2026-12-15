@@ -1,9 +1,9 @@
-//! 关卡生成：把 `docs/55`/`docs/56` 反出来的公式实现成代码。
+//! 关卡地形与实体布局。控制流和采样证据见 docs/11-levelgen.md。
 //!
-//! 公式（全部由真实抓包验证，见 `docs/56`）：
+//! 〔观测〕Linux 0x3f1e50 随机散布公式。
 //!
 //! ```text
-//! n = trunc(normal() * 7.0 + 15.0)         // 障碍个数
+//! n = max(trunc(normal() * 7.0 + 15.0), min_count)
 //! 每个障碍：
 //!   r = max(normal() * 1.6 + 2.6, 0.8)     // 半径，下限 0.8
 //!   u = (next_u64() >> 11) * 2^-53
@@ -12,9 +12,8 @@
 //!   y = (2r + 15.0) * (2v - 1.0)
 //! ```
 //!
-//! `normal()` 是 ziggurat 标准正态采样器，表从 `.rodata` 原样导出
-//! （`graphwar_level_generator/tables.rs`）。采样器会**消耗不定数量**的随机数（拒绝采样），
-//! 这也是为什么不能用"固定偏移"去猜半径的来源。
+//! Android 0x43b9d4 的符号保留 rand_distr::Normal。Ziggurat 采样会在
+//! 拒绝时继续取随机字。给定随机流的对照见 tools/scatter_platforms.py。
 //!
 //! ## 生成入口与图案段的关系（`docs/103` 结论）
 //!
@@ -28,12 +27,11 @@
 //!   跳转表分派器 `FUN_004ea690` 的 case 0 产生的 0x30 字节"图案段"。
 //!   把它当成第三种关卡模式是 `docs/70` 的误读（`docs/72` 已提出怀疑）。
 
-mod tables;
-
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
-use tables::{ZIG_NORM_F, ZIG_NORM_X};
+#[cfg(test)]
+use crate::_scaffold::rng::normal;
 #[cfg(test)]
 use crate::graphwar_event as ge;
 use crate::graphwar_event_queue::GraphwarEventQueue;
@@ -51,44 +49,6 @@ pub struct Obstacle {
     pub x: f64,
     pub y: f64,
     pub r: f64,
-}
-
-/// Linux `0x4625b0`，Ziggurat 标准正态采样。低 8 位选桶，高 52 位给横坐标。
-/// 逐位对照含末桶、两侧尾部与多次拒绝的样本，见 `tools/normal_oracle.py`。
-/// 外部 exp / log 由本机 libm 提供，跨平台的舍入一致性未知。
-pub fn normal(next: &mut dyn FnMut() -> u64) -> f64 {
-    loop {
-        let word = next();
-        let i = (word & 0xff) as usize;
-        let u = f64::from_bits((word >> 12) | 0x4000_0000_0000_0000) - 3.0;
-        let x = ZIG_NORM_X[i] * u;
-        if x.abs() < ZIG_NORM_X[i + 1] {
-            return x;
-        }
-        if i == 0 {
-            // 0x4626e0..0x46279f，常数 0x19f000 是 -1 + 2^-53。
-            // 每次重试只重抽这一对，保留选桶时 u 的符号。
-            let r = ZIG_NORM_X[1];
-            let mut open01 = || {
-                f64::from_bits((next() >> 12) | 0x3ff0_0000_0000_0000)
-                    - f64::from_bits(0x3fef_ffff_ffff_ffff)
-            };
-            loop {
-                let a = open01();
-                let b = open01();
-                let t = a.ln() / r;
-                if t * t <= -2.0 * b.ln() {
-                    return if u < 0.0 { t - r } else { r - t };
-                }
-            }
-        }
-        // 0x462642 / 0x46264e 读取 F[i], F[i+1]。末桶使用 F[256] = 1。
-        let v = ((next() >> 11) as f64) * TWO_M53;
-        let y = ZIG_NORM_F[i + 1] + v * (ZIG_NORM_F[i] - ZIG_NORM_F[i + 1]);
-        if y < ((x * x) * -0.5).exp() {
-            return x;
-        }
-    }
 }
 
 /// 生成一关。`min_count` 是个数下限（游戏里由调用方传入）。

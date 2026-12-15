@@ -19,7 +19,7 @@ use crate::graphwar_turn_manager::{GraphwarTurnData, TurnHolder};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use crate::graphwar_level_generator::normal;
+use crate::_scaffold::rng::normal;
 use crate::math_function::{FunctionRandomizer, FunctionRng, MathFunction};
 
 use crate::{Function, Token};

@@ -26,6 +26,7 @@ linux	end	android	module	owner	method	hard	probe
 0x3ef7c0	0x3ef988	0x423ae0	graphwar_lobby_control	GraphwarLobbyControl	show_global_button	—	tools/lobby_control_oracle.py
 0x3f00b0	0x3f0264	0x424494	function_button_manager	FunctionButtonManager	find_buttons	—	tools/function_button_oracle.py
 0x3f10a0	0x3f11dc	0x49d9a0	function_history_recorder	FunctionHistoryRecorder	new	—	tools/manager_constructor_oracle.py
+0x3f1e50	0x3f20e8	0x425d30	graphwar_obstacle_manager	GraphwarObstacleManager	generate_obstacles	—	tools/scatter_platforms.py
 0x416350	0x4166a1	0x3914f4	graphwar_player_config	GraphwarPlayerConfig	new	—	tools/player_config_oracle.py
 0x4166b0	0x4173e8	0x3917d4	graphwar_player_config	GraphwarPlayerConfig	load	—	tools/player_config_oracle.py
 0x4173f0	0x41755e	0x392248	graphwar_player_config	GraphwarPlayerConfig	lock	—	tools/player_config_oracle.py

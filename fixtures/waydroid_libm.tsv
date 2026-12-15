@@ -1,7 +1,7 @@
 # tools/waydroid_libm.py --check | ARM64, game + libm executed under Unicorn
 # game sha256=8a612e954a030f86184667e88ec25797c9af538c2ab28b63549fe2b46b9554df
 # libm sha256=d5348e97648de62112f1625a70e87a93771ba641d1ee0c3f61f47e0858dec1e8
-# plan sha256=51741666fc0cdc3dab7adae2ed91c60b1888f8b5dcf2e5d4d5d1ebbc0890e5a6
+# plan sha256=34e1ca52f9c25e660017f8c31edf1413a4b912803966e5ece6a0346061d4e21d
 # baseline: crossarch_emu defaults (host glibc, gwemu pow convention)
 # Output digests cover full normalized out strings, comparisons also include extra.
 group	case	baseline_calls	sample_calls	baseline_extra	sample_extra	baseline_sha256	sample_sha256	difference

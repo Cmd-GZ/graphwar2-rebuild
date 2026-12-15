@@ -5,6 +5,37 @@
 use rand::{RngCore, SeedableRng};
 use rand_chacha::ChaCha12Rng;
 
+/// 让原版依赖直接读取已录制的 next_u64 流。用于注入障碍和 AI 的 f64
+/// 采样，整数分支仍由各自的随机字游标处理。
+pub(crate) struct WordRng<'a>(pub &'a mut dyn FnMut() -> u64);
+
+impl RngCore for WordRng<'_> {
+    fn next_u64(&mut self) -> u64 {
+        (self.0)()
+    }
+
+    fn next_u32(&mut self) -> u32 {
+        self.next_u64() as u32
+    }
+
+    fn fill_bytes(&mut self, out: &mut [u8]) {
+        for chunk in out.chunks_mut(8) {
+            chunk.copy_from_slice(&self.next_u64().to_le_bytes()[..chunk.len()]);
+        }
+    }
+
+    fn try_fill_bytes(&mut self, out: &mut [u8]) -> Result<(), rand::Error> {
+        self.fill_bytes(out);
+        Ok(())
+    }
+}
+
+/// Linux 0x4625b0。用指定的随机字复跑原版正态分布。
+pub fn normal(next: &mut dyn FnMut() -> u64) -> f64 {
+    use rand::distributions::Distribution;
+    rand_distr::StandardNormal.sample(&mut WordRng(next))
+}
+
 /// Thread 只标识使用当前线程。第一次取数才初始化该线程的 ThreadRng。
 /// 独立流可移到工作线程，不会携带另一个线程的随机句柄。
 pub enum ChaCha12 {

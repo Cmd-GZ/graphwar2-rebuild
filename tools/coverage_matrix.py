@@ -728,7 +728,7 @@ mod("graphwar_lan_broadcaster_v6.rs", "graphwar", ("src/graphwar_lan_broadcaster
     "5/5（0x457110 查询 LAN 地址，room_lookup_oracle 双端执行，Mac 的 get_all_games 迭代 LanGameInfoInt）。广播周期 **1 秒**（elapsed > 1s，正好 1.000s 不发）；收侧去重 = 房间表键发送方 SocketAddr + **10 秒 TTL**（cmp x0,#0xa）；**广播的 address 恒为 [::1]:<port>**（set_room_info 里 IpAddr::from_str(「::1」)）（docs/09 §12）")
 mod("graphwar_lan_vbox.rs", "graphwar", ("src/graphwar_lan_vbox.rs",), "观测",
     "Android 13 个 FUNC。Linux 0x4f8e80 构造 112 B，0x4f90b0 按键复用行，处理器缺席则保留。0x4f01c0 / 0x500070 依次查 LAN、Global 并投递当前地址，process 在可见性判断前逐个取走。两处注册误配见 C-23。验证 §71。")
-mod("graphwar_level_generator.rs", "graphwar", ("src/graphwar_level_generator.rs", "src/graphwar_level_generator/tables.rs"), "逐位",
+mod("graphwar_level_generator.rs", "graphwar", ("src/graphwar_level_generator.rs",), "逐位",
     "0x466c40 经弱容器取障碍管理器。0x466d20 暂存关卡事件。13 个抓包障碍、1035 个正态样本、19 组落点与 3 组整轮生成的指定输出逐位对拍，含末桶与两侧尾部。对象总长 16 B 为推断。")
 mod("graphwar_level_manager.rs", "graphwar", ("src/graphwar_level_manager.rs",), "观测",
     "锚点最密（590 个 Location / 40 个函数）；LEVELS[21]+SETUPS[21]+campaign.save 逐位（docs/10 §12），"
@@ -752,7 +752,7 @@ mod("graphwar_name_manager.rs", "graphwar", ("src/graphwar_name_manager.rs",), "
 mod("graphwar_nodes.rs", "graphwar", ("src/graphwar_nodes.rs",), "观测",
     "11 个按名入口、17 个按名递归、1 个按类型递归。Linux 80 个直接调用点含 42 个不同的固定名字。ClassId 和调试库类型检查见 tools/graphwar_nodes_oracle.py 及 docs/16 §25")
 mod("graphwar_obstacle_manager.rs", "graphwar", ("src/graphwar_obstacle_manager.rs",), "逐位",
-    "80 B 管理器内含 24 B 网格的 Arc 与按 tick 分桶的待销毁表。Linux 0x3f11e0 绘制，0x3f2360 订阅。42 步网格与事件对拍见 tools/obstacle_manager_oracle.py，锁顺序为观测。")
+    "80 B 管理器内含 24 B 网格的 Arc 与按 tick 分桶的待销毁表。Linux 0x3f11e0 绘制，0x3f2360 订阅。42 步网格与事件对拍见 tools/obstacle_manager_oracle.py。0x3f1e50 的采样、清图顺序与圆参数另见 tools/scatter_platforms.py，锁顺序为观测。")
 mod("graphwar_path_calculator.rs", "graphwar", ("src/graphwar_path_calculator.rs",), "逐位",
     "0x467530 通过容器 Weak 取位置和障碍，0x468639 读取默认开局的有序可达列表。见 docs/08 与 docs/06。")
 mod("graphwar_plane_pos_manager.rs", "graphwar", ("src/graphwar_plane_pos_manager.rs",), "观测",

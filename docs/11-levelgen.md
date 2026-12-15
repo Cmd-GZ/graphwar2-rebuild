@@ -1,6 +1,6 @@
 # 11 · 关卡障碍生成算法
 
-核心模块：`src/graphwar_level_generator.rs` 与 `src/graphwar_level_generator/tables.rs`。随机源与非确定性分析见 [12-rng.md](12-rng.md)，21 关具体配置参数见 [10-campaign.md](10-campaign.md)。
+地形入口位于 `src/graphwar_level_generator.rs`，随机障碍的生成和发布位于 `src/graphwar_obstacle_manager.rs`。随机源与非确定性分析见 [12-rng.md](12-rng.md)，21 关具体配置参数见 [10-campaign.md](10-campaign.md)。
 
 ## 1. 仅存在两种障碍生产者
 
@@ -17,7 +17,7 @@
 
 ## 2. 随机散布公式与 Ziggurat 正态采样
 
-随机散布生成器（`0x3f1e50`）使用 `rand::distributions::StandardNormal` 的 Ziggurat 正态采样器（`0x4625b0`，Ghidra `0x5625b0`，含标志性常量 `R = 3.654152885361009`）与 `[0, 1)` 均匀采样组合生成障碍：
+〔观测〕Android 的 `generate_obstacles` 调用 `rand_distr::normal::Normal` 的 `sample`（`0x43b9d4`），先取数量，再为每个障碍依次取半径与两个均匀随机坐标。Linux `0x3f1e50` 在调用 `0x4625b0` 后分别乘以标准差再加均值。两者均使用 Ziggurat 采样，`R = 3.654152885361009`。
 
 ```c
 n = (int)trunc(normal() * 7.0 + 15.0);   // 障碍总数
@@ -32,14 +32,14 @@ for i in 0..n:
     place_obstacle(r, ctx, x, y);
 ```
 
-- **两张 Ziggurat 常量表**：已从 `.rodata` 原样导出到 `src/graphwar_level_generator/tables.rs`：
+- 〔逐位〕当前锁定的 `rand_distr 0.4.3` 所带两张表与 11 份原版映像均相同。[验证 §116](06-verification.md#116-随机障碍与正态分布)记录依赖版本的证据边界。Linux 文件偏移如下。
   - `ZIG_NORM_X`（257 个 `f64`）：文件偏移 `0x25b428`；
   - `ZIG_NORM_F`（257 个 `f64`）：文件偏移 `0x25ac20`。
 - 〔观测〕当前 Linux 原版的 `0x3f1d85` 位于到期挖洞处理器 `0x3f1d30`。旧发送栈未记录对应构建，无法用它定位生成器。可复核的调用链为 `0x466c20 → 0x466c40 → 0x3f1e50`。中间入口按值接收容器 Weak 和数量下限，在 `0x466c57` 查找管理器，`0x466c6f` 借可变引用，`0x466c80` 进入清图和散布。
 
 ## 3. 随机采样的证据与边界
 
-〔逐位〕`tools/capture_rand_values.js` 在 `0x47f700`（`next_u64`）记录某局前 120 个随机字（`fixtures/levelgen_draws.txt`）及同局 `AddObstacle` 报文（`fixtures/levelgen_obstacles.txt`）。跳过前三个随机字，从下标 3 开始运行 `generate`，13 个障碍的 `x,y,r` 全部逐位相符。
+〔逐位〕`tools/capture_rand_values.js` 在 `0x47f700`（`next_u64`）记录某局前 120 个随机字（`fixtures/levelgen_draws.txt`）及同局 `AddObstacle` 报文（`fixtures/levelgen_obstacles.txt`）。跳过前三个随机字，从下标 3 开始，依次消费 40 个随机字，13 个障碍的 `x,y,r` 全部逐位相符。运行 `python3 tools/predict_obstacles.py --check` 可同时核对捕获值、正态尾部与拒绝重试。此处起点和耗字数只适用于这一局。
 
 〔观测〕`0x4625b0` 取随机字低 8 位选桶 i，用高 52 位构成 `u ∈ [-1,1)`，令 `x = u * X[i]`。当 `|x| < X[i+1]` 时立即返回。余下分两支。
 

@@ -3386,3 +3386,33 @@ unshare --user --map-root-user --net bash -ec '
 .reference/venv/bin/python tools/server_loop_oracle.py --check
 cargo test --offline --lib running_and_frozen_clocks_match_original_durations_and_fractional_bits
 ```
+
+## 116. 随机障碍与正态分布
+
+〔观测〕Linux 2.0.60 的 `GraphwarLevelGenerator::generate_terrain` 在 `0x466c80` 调用 `GraphwarObstacleManager::generate_obstacles`。后者独立覆盖 `0x3f1e50..0x3f20e8`，先清图，按数量下限逐个生成并发布。Android `0x425d68` 与 `0x425db0` 装入两组参数 `[15, 7]`、`[2.6, 1.6]`。`0x425d80` 和 `0x425e4c` 调 `0x43b9d4`，符号给出 `rand_distr::normal::Normal<F>` 的 `Distribution<F>::sample`。Windows 同一分布调用位于 RVA `0x1041f3` 与 `0x1042d1`，入口 `0x49ba0`，实参依次是均值和标准差。Linux `0x3f1e7d` 与 `0x3f1f66` 调 `0x4625b0` 后在调用方乘、加。
+
+| 系统和版本 | 地形入口 | 散布入口或所在路径 |
+|---|---|---|
+| Linux 2.0.60 | `0x466c40` | `0x3f1e50` |
+| Android 2.0.60 | `0x3dc164` | `0x425d30` |
+| Windows 2.0.60 RVA | `0xd7750` | `0x104170` |
+| macOS 2.0.53 Intel / ARM | `0xc81c0` / `0xcbfbc` | `0x46a10` / `0x4b8e0` |
+| macOS 2.0.54 Intel / ARM | `0x3ac70` / `0x39490` | `0xa0ad0` / `0x1329e4` |
+| macOS 2.0.57 Intel / ARM | `0x126060` / `0xc923c` | 地形函数内直接清图、采样和添加障碍 |
+| macOS 2.0.60 Intel / ARM | `0x17eab0` / `0x855c4` | 地形函数内直接清图、采样和添加障碍 |
+
+〔逐位〕[跨平台探针](../tools/scatter_platforms.py)从地形入口执行，替换模块查找、线程随机缓冲区，截获清图和添加障碍的参数。保留弱引用释放、独占借用、分布采样、数量截断以及半径下限。11 份映像的[七条随机流](../fixtures/scatter_truth.jsonl)逐项相同。跳过捕获流最前方三个字，原版消费 40 个 `u64`，复现已发布的 13 组坐标和半径。另有非正数量、下限抬高、恰等下限、两侧尾部和拒绝重采。每次取数量，以及每个圆的半径、横坐标、纵坐标，各自取得和释放一次 `ThreadRng`。尾部与拒绝重采在同一句柄内继续取字。网格和队列由 `obstacle_manager_oracle.py` 单独执行。数学函数统一使用宿主 `exp/log`，未覆盖不同系统数学库的舍入。
+
+〔逐位〕[采样探针](../tools/normal_oracle.py)先用 `Cargo.lock` 校验本地 `rand_distr-0.4.3.crate`，再从中读取 `ZIG_NORM_X` 和 `ZIG_NORM_F`。各 257 个 `f64` 与 Linux `0x25b428`、`0x25ac20` 相同，在其余十份映像各出现一次。Linux 原版 1,035 条采样路径的结果位型及耗字数与该版本吻合。〔未知〕发行包实际使用的补丁版本。复原端选择 `0.4.3`，删除项目内重复的常量表，通过 `_scaffold::rng::WordRng` 注入指定的随机字。当前散布方法仍显式接收字流，原版在函数内取线程随机句柄。全局表仅将 Linux 散布起点从邻居传播候选改为 `entry:no-loc`。
+
+```bash
+export CARGO_HOME=$PWD/.reference/cargo-home
+export CARGO_TARGET_DIR=$CARGO_HOME/target
+P=.reference/venv/bin/python
+$P tools/scatter_platforms.py --check --history
+$P tools/normal_oracle.py --check
+$P tools/obstacle_manager_oracle.py --check
+$P tools/level_generator_oracle.py --check
+python3 tools/predict_obstacles.py --check
+cargo test --locked --offline --test normal_truth --test level_generation_flow_truth --test obstacle_manager_truth
+```

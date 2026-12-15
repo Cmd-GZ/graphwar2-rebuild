@@ -1,5 +1,5 @@
 # 由 tools/crossarch_funcs.py 生成，不要手改（重跑会覆盖）。
-# 输入 = fixtures/crossarch_plan.txt（**预注册件**）sha256 51741666fc0cdc3dab7adae2ed91c60b1888f8b5dcf2e5d4d5d1ebbc0890e5a6
+# 输入 = fixtures/crossarch_plan.txt（**预注册件**）sha256 34e1ca52f9c25e660017f8c31edf1413a4b912803966e5ece6a0346061d4e21d
 # 执行体：x86-64 = analysis/gwemu.py（+ 真 glibc libm）；arm64 = tools/crossarch_emu.py
 #         （unicorn ARM64 跑 Android 2.0.60 的真机器码，入口来自该 .so 未 strip 的 .symtab）
 # 证据等级：**逐位**（在模拟器下执行真机器码 + 逐位比较；不是 cargo test）

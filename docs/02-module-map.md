@@ -84,7 +84,8 @@ pub struct GraphwarModuleContainer {
 | `src/graphwar_replay_player.rs` | 原版播放器、检查点和回放事件注入 | `src/graphwar_replay_reader.rs` 管读取。离线快照、分析时钟、测试接口与 C ABI 已迁入 `src/_scaffold/replay.rs`，保留旧导入路径。 |
 | `src/graphwar_level_manager.rs` | 关卡开局分派、预览表构造与查表，另保留静态查询与存档辅助接口 | 预览表归属见[验证 §56](06-verification.md#56-安卓源码组归属与关卡预览表)。`src/graphwar_campaign_control.rs` 的合并参数表供预览构造读取，重复静态视图和存档接口仍需清理。 |
 | `src/effect_drawer.rs` | 原版单文件模块（含内联 `particles` / `runtime` 子模块） | 已按原版单文件边界并回单一 `.rs` 文件。 |
-| `src/graphwar_shot_calculator/settle.rs` / `src/graphwar_level_generator/tables.rs` | 按主题/纯数据表拆分 | 保持现状以利阅读，无归属歧义。 |
+| `src/graphwar_shot_calculator/settle.rs` | 按主题拆分 | 保持现状以利阅读，无归属歧义。 |
+| 障碍和 AI 使用的正态分布 | Android 的 `rand_distr::normal::Normal` 实例 | 采样与常量表来自依赖。给定随机字流的适配器在 `src/_scaffold/rng.rs`。见[采样与依赖对照](06-verification.md#116-随机障碍与正态分布)。 |
 
 > 文件内函数顺序对照见 `fixtures/file_structure.tsv`（基于 `Location` 源码行号），共识别出 8 处我方文件内函数排列与原版顺序不同（主要在 `graphwar_game_client.rs`、`graphwar_turn_manager.rs`、`graphwar_function_input.rs`）。
 

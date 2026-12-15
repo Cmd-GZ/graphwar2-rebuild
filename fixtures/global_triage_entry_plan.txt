@@ -44,3 +44,4 @@
 29. 事件队列的 send_buffer 和 add_event 各有 Linux 独立 FDE，Android 符号为 0x3d793c 和 0x3d7a40。function_manager_oracle.py 在 0x3d3410 实跑重复提交和队尾追加，game_client_oracle.py 在 0x3d3530 直接入队并由原版处理。两条原属邻居传播候选。Windows COFF 的 0x18c860 和 0x18c9c0 及房间请求见验证 §107。
 30. 帧层与手写事件方法须交叉核对直接调用和重定位槽。stream_buffer_oracle.py 验证 Linux 0x3d86a0 的三个读调用点、0x3d89e0 的六个写调用点和三条槽引用。0x9bafb0、0x9bbd78、0x9bafb8 分别指向事件解码、握手构造、编码。每个 FDE 独立计一次，不把 serde 派生方法算入。执行对照保留两次 peek、读满和写满循环，底层 I/O 使用离线短读写和错误序列。握手与同版本抓包比较，原始错误对象释放另做受控失败验证。
 31. 两个时钟查询方法的 panic 位置都在标准库 time.rs 中。tick_platforms.py 交叉核对 Linux 0x519450、0x519530 两段 FDE 的三个和两个直接调用点、Android 名称、Windows COFF 与双架构 Mach-O 的原版执行。冻结与实时路径各比较等待时长、空值、小数刻位型及溢出消息。仅 Windows 独立成符号的 should_tick 不单列 Linux 起点。
+32. 障碍生成入口 0x3f1e50..0x3f20e8 通过 0x466c80 直接调用。scatter_platforms.py 从 generate_terrain 开始执行，记录生成入口、独占借用、清图、分布参数、随机字消耗及逐个圆的参数。与 Android 0x425d30、Windows RVA 0x104170、macOS 旧版独立方法和新版地形内部逻辑对照。原版 Ziggurat 表和分布采样属于 rand_distr，不另计游戏源码入口。
