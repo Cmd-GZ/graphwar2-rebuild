@@ -1,84 +1,31 @@
-//! 贴图饿汉加载：`GraphwarTextureLoader` —— **三张 `HashMap<String, Gd<Texture2D>>`**
-//! 加 119 条 `res://*.svg`（其中 91 个互不相同的 asset）。
+//! 贴图加载器。Linux 0x4c9190 和 Android 0x40c2f4 在构造时发出相同的
+//! 119 次 load。12 张 HashMap 持有 113 个结果，另 6 个直接保存。
+//! `tools/resource_oracle.py` 在两个原版上以不同种子执行插入和扩容，
+//! 按实际返回对象的桶读出 `fixtures/resource_truth.jsonl`（逐位，限载入
+//! 路径、键和返回句柄的归属，Godot load 使用替身）。
 //!
-//! 本模块把三件事钉死：**它是个独立模块**（不在 `graphics_manager` 里）、
-//! **只有 1 个可归属函数是错的**（arm64 有 **4** 个方法，见 §1）、
-//! **名字 → 路径的完整表**（§4，从 `.rodata` 逐条抠出来）。
-//!
-//! 证据分级沿用仓库约定：**逐位验证** / **观测** / **推断** / **未知**。
-//! 地址一律写 **vaddr**（Ghidra = vaddr + `0x100000`）。
-//!
-//! ## 1. 函数清单（4 个，**不是 1 个**）
-//!
-//! | 函数 | arm64 vaddr / 字节 | x86 vaddr / 字节 | 职责 | 等级 |
-//! |---|---|---|---|---|
-//! | `new` | `0x40c2f4` / **21212** | `0x4d3180` / 15936（推断，见下） | 饿汉加载全部贴图 | 观测 |
-//! | `get_skin_texture` | `0x40c1cc` / 296 | 无锚 | `HashMap<String, Gd<Texture2D>>` 查表（`+0x150`） | 逐位 |
-//! | `get_face_texture` | `0x40c0a4` / 296 | 无锚 | 同上（`+0x180`） | 逐位 |
-//! | `get_hat_texture` | `0x40bf7c` / 296 | 无锚 | 同上（`+0x1b0`） | 逐位 |
-//!
-//! ⚠️ **`docs/coverage-matrix.tsv` 记的「1 个可归属函数」是 `panic::Location` 口径的下限**：
-//! 这个模块只有一个 Location（`graphwar_texture_loader.rs:145:47`，落在 `new` 里），
-//! 另外 3 个 getter **一次都不 panic**，所以按 Location 数只能是 1。
-//! arm64 未 strip 的 `.symtab` 里有 **4 个** `GraphwarTextureLoader::*` 符号
-//! ⇒ 模块规模是 4，矩阵那个 1 不是「只有 1 个」。
-//!
-//! x86 侧 `0x4d3180` 的归属是**推断**：`:145:47` 这枚 Location 在 x86 被
-//! 4 个函数引用（`0x4c1ae0` / `0x4d1f10` / `0x4d2600` / `0x4d3180`），
-//! 说明那行代码被内联进了 4 个宿主；其中尺寸最接近（15936 / 21212 = 0.75，
-//! 在闸内）且引用最多贴图路径的就是 `0x4d3180`。
-//!
-//! ## 2. 数据结构（逐位）
-//!
-//! ```text
-//! GraphwarTextureLoader（GDExtension 类实例，前 0x150 字节是基类数据）
-//!   +0x150 : HashMap<String, Gd<Texture2D>>   ; skin    （RawTable 0x20 + hasher 0x10）
-//!   +0x180 : HashMap<String, Gd<Texture2D>>   ; face
-//!   +0x1b0 : HashMap<String, Gd<Texture2D>>   ; hat
-//! ```
-//!
-//! 三个 getter 的形状**完全一致**（各 296 字节）：`hash_one(&name)` →
-//! 桶里 `memcmp` 比 key（所以 key 是 `String`，不是 `u32`）→ 命中
-//! `RawGd::clone` 返回 `Some`，未命中返回 `None`（`Option` 的 niche：
-//! 命中写 1 + 两个 8 字节，未命中写 0）。
-//!
-//! * `get_skin_texture` 读 `[x0+0x168]` 判空、`add x0,x0,#0x170` 取 hasher ⇒ 表在 `+0x150`；
-//! * `get_face_texture` 读 `[x0+0x198]` / `+0x1a0` ⇒ 表在 `+0x180`；
-//! * `get_hat_texture` 读 `[x0+0x1c8]` / `+0x1d0` ⇒ 表在 `+0x1b0`。
-//!
-//! `+0x18` 偏移的差是 `RawTable.items` 与 `hasher` 在 `HashMap` 里的固定位置
-//! （`items` = 表 + 0x18，`hasher` = 表 + 0x20），三处一致 ⇒ 不是三个不同结构。
-//!
-//! ## 3. 为什么它不在 `graphics_manager` 里（回顾）
-//!
-//! `graphics_manager` 管的是 `player_id → 名字/脸/帽` **三张 id 表**（`+0x18/+0x48/+0x78`，
-//! `docs/16` §28）；本模块的三张表是**名字 → 贴图**，键类型不同（`String` vs `u32`）、
-//! 偏移不同、函数也不同。⇒ 独立模块，这个结论本轮用「键类型 + 偏移 + 方法名」三件事复核过。
-//!
-//! ## 4. 名字 → 路径全表（逐位，`.rodata` 逐条抠）
-//!
-//! `new` 里 119 次「名字 + `res://...svg`」成对出现。下面按目录分类列出
-//! （**已去重**；完整含重复的表见 [`TEXTURES`]）：
-//!
-//! | 目录 | 条数 | 名字 |
+//! | 偏移 | 键或直接字段 | 条数 |
 //! |---|---|---|
-//! | `res://skins/` | 23 | blue gray pink purple red **target** white_skin yellow green light_green true_purple brown calico wargod arrow face_paint_1 face_paint_2 bot_0…bot_5 |
-//! | `res://faces/` | 17 | no_face anime_eyes bot_0 regular_eyes blue_eyes green_eyes purple_eyes aviator_glare cute_eyes nerd_glasses mustache baggy_eyes asian cat_eyes eye_patch baby_eyes alien_eyes |
-//! | `res://hats/` | 29 | no_hat soldier_helmet mohawk mohawk_red cowboy straw_hat blonde_boy blonde_girl brunette_girl powdered_wig brown_boy witch_hat hood horned_helmet hair_band cat_ears unicorn roman_helmet chef_hat top_hat tricone asian_hat mad_hair baseball_cap crown anime_hair ponytail antenna_0 |
-//! | `res://ranks/` | 22 | rank_0 … rank_21 |
-//! | `res://`（UI 图标） | 28 | axis_option_0…3 fx_option dx_dy_option empty_set mute unmute play_option pause_option lock unlock turn_30s turn_1m turn_2m turn_3m turn_5m turn_inf turns_sequential turns_simultaneous no_chat view_chat no_chat_new_chat view_names hide_names view_recent_functions view_all_functions |
+//! | +0x000 / +0x030 / +0x060 / +0x090 | AxisMode / FunctionMode / TurnMode / TimeMode | 4 / 2 / 2 / 6 |
+//! | +0x0c0 / +0x0f0 / +0x120 | ViewFunctionMode / bool 显名 / bool 静音 | 2 / 2 / 2 |
+//! | +0x150 / +0x180 / +0x1b0 | String 外观名 | 23 / 17 / 28 |
+//! | +0x1e0 / +0x210 | u32 段位 / ChatTextures | 22 / 3 |
+//! | +0x240 至 +0x290 | 播放、暂停、锁定、解锁、空段位、平局 | 各 1 |
 //!
-//! **原版有一处笔误**：`res://hats//no_hat.svg`（双斜杠）与 `res://hats/no_hat.svg`
-//! **两条都在**（`docs/16` §29）。我们**不修**——修了就与真值不同。
+//! 键类型另见 macOS 双架构 RawTable 符号（观测）。上述偏移属于发行版，
+//! 无资产构建需要允许空槽。双斜杠空段位与帽子表 no_hat 在 Godot 4.7.2
+//! 命中同一资源，分别持有引用。原版失败路径未在缺资源环境运行。
 //!
-//! ## 5. 未知
-//!
-//! * 三张表只覆盖 skin/face/hat 三类；`ranks/` 与 UI 图标的查询入口**没有找到**
-//!   （它们同样在 `new` 里被加载，但没有任何方法按名字取它们）⇒ 存储位置**未知**；
-//! * `new` 里 15936/21212 字节中的**加载胶水**（`ResourceLoader` 调用、失败回退）
-//!   只看出「逐个 `load` 后插表」，失败时的默认贴图**没有解**；
-//! * `get_*_texture` 的 `Option` 未命中有没有回退到 `no_face` / `no_hat` 这类兜底：
-//!   **没有**——未命中直接返回 `None`，兜底在调用方（`entity_drawer`）。
+//! Windows COFF 保留构造及 17 个查询方法。调用边界由
+//! `tools/windows_resource_check.py` 在真实表上核对。
+//! Android 三个查询方法均为 296 字节，依次为 0x40c1cc、0x40c0a4、
+//! 0x40bf7c。命中时克隆句柄，缺名返回 None（观测，克隆为替身）。
+
+use std::collections::HashMap;
+
+use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+use crate::graphwar_play_screen_control::ViewFunctionMode;
+use crate::graphwar_turn_manager::TurnMode;
 
 /// 一条贴图登记：名字（HashMap 的键）与资源路径。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,7 +45,7 @@ pub enum TextureKind {
     Hat,
 }
 
-/// 三张表的偏移（逐位，见模块文档 §2）。
+/// 外观三表的偏移（逐位）。
 pub const SKIN_MAP_OFFSET: usize = 0x150;
 pub const FACE_MAP_OFFSET: usize = 0x180;
 pub const HAT_MAP_OFFSET: usize = 0x1b0;
@@ -126,14 +73,13 @@ pub const FACES: [&str; 17] = [
 /// 帽子（28 个互不相同的名字；原版对 `no_hat` 登记了**两条**路径，见
 /// [`NO_HAT_TYPO_PATH`]）。
 pub const HATS: [&str; 28] = [
-    "no_hat", "soldier_helmet", "mohawk", "mohawk_red", "cowboy", "straw_hat", "blonde_boy",
-    "blonde_girl", "brunette_girl", "powdered_wig", "brown_boy", "witch_hat", "hood",
-    "horned_helmet", "hair_band", "cat_ears", "unicorn", "roman_helmet", "chef_hat", "top_hat",
-    "tricone", "asian_hat", "mad_hair", "baseball_cap", "crown", "anime_hair", "ponytail",
-    "antenna_0",
+    "no_hat", "soldier_helmet", "blonde_boy", "blonde_girl", "brunette_girl", "brown_boy",
+    "anime_hair", "mohawk", "mohawk_red", "cowboy", "straw_hat", "powdered_wig", "ponytail",
+    "witch_hat", "hood", "horned_helmet", "hair_band", "cat_ears", "unicorn", "roman_helmet",
+    "chef_hat", "top_hat", "tricone", "asian_hat", "mad_hair", "baseball_cap", "crown", "antenna_0",
 ];
 
-/// 三张表之外的资产（加载了但没有查询入口，模块文档 §5）。
+/// 段位纹理，用数字键 0 至 21 查找。
 pub const RANKS: [&str; 22] = [
     "rank_0", "rank_1", "rank_2", "rank_3", "rank_4", "rank_5", "rank_6", "rank_7", "rank_8",
     "rank_9", "rank_10", "rank_11", "rank_12", "rank_13", "rank_14", "rank_15", "rank_16",
@@ -162,57 +108,228 @@ pub fn path_of(kind: TextureKind, name: &str) -> String {
 /// 原版 `.rodata` 里确实出现过的**第二条** `no_hat` 路径（双斜杠笔误）。
 pub const NO_HAT_TYPO_PATH: &str = "res://hats//no_hat.svg";
 
-/// 贴图加载器：三张表。
-///
-/// 原版的表值是 `Gd<Texture2D>`（16 字节 `RawGd`）；本 crate 不链 Godot，
-/// 所以值退化成「路径字符串」——**表结构、键、命中/未命中语义都保持原样**。
-#[derive(Debug, Default)]
-pub struct GraphwarTextureLoader {
-    pub skin: std::collections::HashMap<String, String>,
-    pub face: std::collections::HashMap<String, String>,
-    pub hat: std::collections::HashMap<String, String>,
+/// 两个 macOS 架构的 HashMap 单态名都指向本模块。变体拼写为推断。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[repr(u8)]
+pub enum ChatTextures {
+    #[default]
+    ClosedNoUnread = 0,
+    Open = 1,
+    ClosedUnread = 2,
+}
+
+impl ChatTextures {
+    pub const ALL: [Self; 3] = [Self::ClosedNoUnread, Self::Open, Self::ClosedUnread];
+}
+
+/// Linux 0x4c9190 / Android 0x40c2f4。按返回对象中的顺序排列。
+/// 泛型用于让离线路径和引擎句柄共用一次建表逻辑。六个直接字段的
+/// Option 允许本仓库无资产检查，原版直接存各 16 字节的 Gd。
+#[derive(Debug)]
+pub struct GraphwarTextureLoader<T = String> {
+    pub axis: HashMap<AxisMode, T>,
+    pub function: HashMap<FunctionMode, T>,
+    pub turns: HashMap<TurnMode, T>,
+    pub time: HashMap<TimeMode, T>,
+    pub view: HashMap<ViewFunctionMode, T>,
+    pub names: HashMap<bool, T>,
+    pub mute: HashMap<bool, T>,
+    pub skin: HashMap<String, T>,
+    pub face: HashMap<String, T>,
+    pub hat: HashMap<String, T>,
+    pub ranks: HashMap<u32, T>,
+    pub chat: HashMap<ChatTextures, T>,
+    pub play: Option<T>,
+    pub pause: Option<T>,
+    pub lock: Option<T>,
+    pub unlock: Option<T>,
+    pub empty: Option<T>,
+    pub empty_set: Option<T>,
 }
 
 impl GraphwarTextureLoader {
-    /// `new`（arm64 `0x40c2f4`，21212 字节）：把三类贴图全部按名字装进表。
-    ///
-    /// 原版在这里做「`load` SVG → 插表」，失败分支未解（§5）。
+    /// 离线保留传给 load 的原始路径。
     pub fn new() -> Self {
-        let mut me = Self::default();
-        for n in SKINS {
-            me.skin.insert(n.to_string(), path_of(TextureKind::Skin, n));
+        Self::load_with(|path| Some(path.to_owned()))
+    }
+}
+
+impl<T> Default for GraphwarTextureLoader<T> {
+    fn default() -> Self {
+        Self::load_with(|_| None)
+    }
+}
+
+impl<T> GraphwarTextureLoader<T> {
+    pub fn load_with(mut load: impl FnMut(&str) -> Option<T>) -> Self {
+        fn table<K: Eq + std::hash::Hash, T>(
+            keys: impl IntoIterator<Item = K>,
+            mut get: impl FnMut(&K) -> Option<T>,
+        ) -> HashMap<K, T> {
+            let mut result = HashMap::new();
+            for key in keys {
+                if let Some(texture) = get(&key) {
+                    result.insert(key, texture);
+                }
+            }
+            result
         }
-        for n in FACES {
-            me.face.insert(n.to_string(), path_of(TextureKind::Face, n));
+
+        let axis = table(AxisMode::ALL, |mode| load(mode.icon_path()));
+        let function = table(FunctionMode::ALL, |mode| load(mode.icon_path()));
+        let turns = table(TurnMode::ALL, |mode| load(mode.icon_path()));
+        let time = table(TimeMode::ALL, |mode| load(mode.icon_path()));
+        let view = table([ViewFunctionMode::Recent, ViewFunctionMode::All], |mode| {
+            load(&ui_icon_path(view_functions_button_icon_name(*mode == ViewFunctionMode::All)))
+        });
+        let names = table([true, false], |show| load(&ui_icon_path(names_button_icon_name(*show))));
+        let mute = table([true, false], |muted| load(&ui_icon_path(mute_button_icon_name(*muted))));
+        let skin = table(SKINS.into_iter().map(str::to_owned), |name| load(&path_of(TextureKind::Skin, name)));
+        let face = table(FACES.into_iter().map(str::to_owned), |name| load(&path_of(TextureKind::Face, name)));
+        let hat = table(HATS.into_iter().map(str::to_owned), |name| load(&path_of(TextureKind::Hat, name)));
+        let ranks = table(0..RANKS.len() as u32, |rank| load(&rank_icon_path(RANKS[*rank as usize])));
+        let play = load("res://play_option.svg");
+        let pause = load("res://pause_option.svg");
+        let lock = load("res://lock.svg");
+        let unlock = load("res://unlock.svg");
+        let empty = load(NO_HAT_TYPO_PATH);
+        let empty_set = load("res://empty_set.svg");
+        let chat = table(ChatTextures::ALL, |state| load(state.icon_path()));
+        Self {
+            axis, function, turns, time, view, names, mute, skin, face, hat, ranks,
+            chat, play, pause, lock, unlock, empty, empty_set,
         }
-        for n in HATS {
-            me.hat.insert(n.to_string(), path_of(TextureKind::Hat, n));
+    }
+
+}
+
+impl<T: Clone> GraphwarTextureLoader<T> {
+    /// Android 0x40c1cc，Windows 0x180178950。
+    pub fn get_skin_texture(&self, name: &str) -> Option<T> {
+        self.skin.get(name).cloned()
+    }
+
+    /// Android 0x40c0a4，Windows 0x1801786f0。
+    pub fn get_face_texture(&self, name: &str) -> Option<T> {
+        self.face.get(name).cloned()
+    }
+
+    /// Android 0x40bf7c，Windows 0x1801784b0。
+    pub fn get_hat_texture(&self, name: &str) -> Option<T> {
+        self.hat.get(name).cloned()
+    }
+
+    /// Windows 0x180178850。rank 是值，以下七个模式或开关键传地址。
+    pub fn get_rank_texture(&self, rank: u32) -> Option<T> {
+        self.ranks.get(&rank).cloned()
+    }
+
+    pub fn get_axis_mode_texture(&self, mode: &AxisMode) -> Option<T> {
+        self.axis.get(mode).cloned()
+    }
+
+    pub fn get_function_mode_texture(&self, mode: &FunctionMode) -> Option<T> {
+        self.function.get(mode).cloned()
+    }
+
+    pub fn get_turn_mode_texture(&self, mode: &TurnMode) -> Option<T> {
+        self.turns.get(mode).cloned()
+    }
+
+    pub fn get_time_mode_texture(&self, mode: &TimeMode) -> Option<T> {
+        self.time.get(mode).cloned()
+    }
+
+    pub fn get_view_function_texture(&self, mode: &ViewFunctionMode) -> Option<T> {
+        self.view.get(mode).cloned()
+    }
+
+    pub fn get_names_button_texture(&self, show: &bool) -> Option<T> {
+        self.names.get(show).cloned()
+    }
+
+    pub fn get_mute_button_texture(&self, muted: &bool) -> Option<T> {
+        self.mute.get(muted).cloned()
+    }
+
+    /// Windows 0x180178610。键按值传递，缺键在 0x1801786e5 进入 unwrap_failed。
+    pub fn get_chat_texture(&self, state: ChatTextures) -> T {
+        self.chat.get(&state).unwrap().clone()
+    }
+
+    /// 以下直接字段在发行版无空值分支。这里保留无素材构建的 None。
+    pub fn get_play_option_texture(&self) -> Option<T> {
+        self.play.clone()
+    }
+
+    pub fn get_pause_option_texture(&self) -> Option<T> {
+        self.pause.clone()
+    }
+
+    pub fn get_lock_option_texture(&self, locked: bool) -> Option<T> {
+        if locked { self.lock.clone() } else { self.unlock.clone() }
+    }
+
+    pub fn get_empty_texture(&self) -> Option<T> {
+        self.empty.clone()
+    }
+
+    pub fn get_empty_set_texture(&self) -> Option<T> {
+        self.empty_set.clone()
+    }
+
+    /// 按原版 UI 图标名解析已加载的槽，供房间适配层使用。
+    pub fn ui_by_name(&self, name: &str) -> Option<T> {
+        fn key<K: Copy>(keys: &[K], path: fn(K) -> &'static str, name: &str) -> Option<K> {
+            keys.iter().copied().find(|&k| {
+                path(k).strip_prefix("res://").and_then(|s| s.strip_suffix(".svg")) == Some(name)
+            })
         }
-        me
+        match name {
+            "play_option" => self.get_play_option_texture(),
+            "pause_option" => self.get_pause_option_texture(),
+            "lock" | "unlock" => self.get_lock_option_texture(name == "lock"),
+            EMPTY_SET_ICON => self.get_empty_set_texture(),
+            "view_names" | "hide_names" => self.get_names_button_texture(&(name == "view_names")),
+            "mute" | "unmute" => self.get_mute_button_texture(&(name == "mute")),
+            "view_recent_functions" => self.get_view_function_texture(&ViewFunctionMode::Recent),
+            "view_all_functions" => self.get_view_function_texture(&ViewFunctionMode::All),
+            _ => {
+                if let Some(mode) = key(&AxisMode::ALL, AxisMode::icon_path, name) {
+                    return self.get_axis_mode_texture(&mode);
+                }
+                if let Some(mode) = key(&FunctionMode::ALL, FunctionMode::icon_path, name) {
+                    return self.get_function_mode_texture(&mode);
+                }
+                if let Some(mode) = key(&TurnMode::ALL, TurnMode::icon_path, name) {
+                    return self.get_turn_mode_texture(&mode);
+                }
+                if let Some(mode) = key(&TimeMode::ALL, TimeMode::icon_path, name) {
+                    return self.get_time_mode_texture(&mode);
+                }
+                let state = key(&ChatTextures::ALL, ChatTextures::icon_path, name)?;
+                self.chat.contains_key(&state).then(|| self.get_chat_texture(state))
+            }
+        }
     }
+}
 
-    /// `get_skin_texture`（arm64 `0x40c1cc`，表 `+0x150`）。
-    pub fn get_skin_texture(&self, name: &str) -> Option<&String> {
-        self.skin.get(name)
-    }
-
-    /// `get_face_texture`（arm64 `0x40c0a4`，表 `+0x180`）。
-    pub fn get_face_texture(&self, name: &str) -> Option<&String> {
-        self.face.get(name)
-    }
-
-    /// `get_hat_texture`（arm64 `0x40bf7c`，表 `+0x1b0`）。
-    pub fn get_hat_texture(&self, name: &str) -> Option<&String> {
-        self.hat.get(name)
-    }
-
-    /// 三张表的总条数。
+impl<T> GraphwarTextureLoader<T> {
+    /// 保留外观三表计数的现有接口。
     pub fn len(&self) -> usize {
         self.skin.len() + self.face.len() + self.hat.len()
     }
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// 每个持有位置计一次。两条 no_hat 各占一处。
+    pub fn loaded_count(&self) -> usize {
+        let direct = [&self.play, &self.pause, &self.lock, &self.unlock, &self.empty, &self.empty_set];
+        self.axis.len() + self.function.len() + self.turns.len() + self.time.len()
+            + self.view.len() + self.names.len() + self.mute.len() + self.len()
+            + self.ranks.len() + self.chat.len() + direct.iter().filter(|slot| slot.is_some()).count()
     }
 }
 
@@ -320,17 +437,12 @@ pub fn rank_icon_path(name: &str) -> String {
 
 #[cfg(feature = "gdext-bindings")]
 mod godot_loader {
-    use std::collections::HashMap;
-
     use godot::classes::{FileAccess, ResourceLoader, Texture2D};
     use godot::prelude::*;
 
     use super::{
-        axis_mode_icon_name, chat_button_icon_name, function_mode_icon_name, lock_button_icon_name,
-        mute_button_icon_name, names_button_icon_name, path_of, play_pause_icon_name,
-        rank_icon_path, time_mode_icon_name, turn_mode_icon_name, ui_icon_path,
-        view_functions_button_icon_name, TextureKind, EMPTY_SET_ICON, FACES, HATS, RANKS, SKINS,
-        UI_ICONS,
+        AxisMode, ChatTextures, FunctionMode, GraphwarTextureLoader, TimeMode, TurnMode,
+        ViewFunctionMode, RANKS,
     };
 
     /// 默认本地解包资产根目录（`.ctex`/`.png`/`.webp`/`.svg`）。
@@ -368,140 +480,82 @@ mod godot_loader {
         None
     }
 
-    /// 运行期贴图加载器：对应 `GraphwarRootNode` 持有的 `Rc<RefCell<GraphwarTextureLoader>>`。
-    ///
-    /// 持有全部 5 类原版资产（skins 23 / faces 17 / hats 28 / ranks 22 / UI 28），
-    /// 供 `PlayerScreenControl`、`PlayerShowcase`、`PlayScreenControl`、`AudioControl`、
-    /// `SetupControl`、`LanVBox`、`ReplayControl`、`FunctionInput` 与 `EntityDrawer` 共用。
+    /// 实机场景使用同一结构，查询返回由调用方持有的引擎引用。
     #[derive(Debug, Default)]
-    pub struct GodotTextureLoader {
-        skins: HashMap<String, Gd<Texture2D>>,
-        faces: HashMap<String, Gd<Texture2D>>,
-        hats: HashMap<String, Gd<Texture2D>>,
-        ranks: HashMap<String, Gd<Texture2D>>,
-        ui: HashMap<String, Gd<Texture2D>>,
+    pub struct GodotTextureLoader(GraphwarTextureLoader<Gd<Texture2D>>);
+
+    impl std::ops::Deref for GodotTextureLoader {
+        type Target = GraphwarTextureLoader<Gd<Texture2D>>;
+
+        fn deref(&self) -> &Self::Target {
+            &self.0
+        }
     }
 
     impl GodotTextureLoader {
-        /// 构造空加载器（不触发任何 Godot 引擎调用，供纯测试或惰性初始化使用）。
         pub fn new_empty() -> Self {
             Self::default()
         }
 
-        /// 饿汉加载全部原版贴图（优先 `res://...svg`，回退 `res://assets/...`）。
         pub fn new() -> Self {
             Self::with_assets_root(DEFAULT_ASSETS_ROOT)
         }
 
-        /// 指定资产根目录执行饿汉加载。
         pub fn with_assets_root(assets_root: &str) -> Self {
-            let mut me = Self::default();
-            for name in SKINS {
-                let res_path = path_of(TextureKind::Skin, name);
-                if let Some(tex) = load_texture_resource(assets_root, &res_path) {
-                    me.skins.insert(name.to_owned(), tex);
-                }
-            }
-            for name in FACES {
-                let res_path = path_of(TextureKind::Face, name);
-                if let Some(tex) = load_texture_resource(assets_root, &res_path) {
-                    me.faces.insert(name.to_owned(), tex);
-                }
-            }
-            for name in HATS {
-                let res_path = path_of(TextureKind::Hat, name);
-                if let Some(tex) = load_texture_resource(assets_root, &res_path) {
-                    me.hats.insert(name.to_owned(), tex);
-                }
-            }
-            for name in RANKS {
-                let res_path = rank_icon_path(name);
-                if let Some(tex) = load_texture_resource(assets_root, &res_path) {
-                    me.ranks.insert(name.to_owned(), tex);
-                }
-            }
-            for name in UI_ICONS {
-                let res_path = ui_icon_path(name);
-                if let Some(tex) = load_texture_resource(assets_root, &res_path) {
-                    me.ui.insert(name.to_owned(), tex);
-                }
-            }
-            me
-        }
-
-        pub fn get_skin_texture(&self, name: &str) -> Option<Gd<Texture2D>> {
-            self.skins.get(name).cloned()
-        }
-
-        pub fn get_face_texture(&self, name: &str) -> Option<Gd<Texture2D>> {
-            self.faces.get(name).cloned()
-        }
-
-        pub fn get_hat_texture(&self, name: &str) -> Option<Gd<Texture2D>> {
-            self.hats.get(name).cloned()
-        }
-
-        pub fn get_rank_texture(&self, rank: u32) -> Option<Gd<Texture2D>> {
-            let key = format!("rank_{rank}");
-            self.ranks.get(&key).cloned()
+            Self(GraphwarTextureLoader::load_with(|path| load_texture_resource(assets_root, path)))
         }
 
         pub fn get_rank_texture_by_name(&self, name: &str) -> Option<Gd<Texture2D>> {
-            self.ranks.get(name).cloned()
+            self.get_rank_texture(RANKS.iter().position(|k| *k == name)? as u32)
         }
 
+        /// 为仍按资源路径传参的宿主提供反查，不再维护另一份字符串键表。
         pub fn get_ui_texture(&self, name: &str) -> Option<Gd<Texture2D>> {
-            self.ui.get(name).cloned()
+            self.0.ui_by_name(name)
         }
 
         pub fn get_mute_button_texture(&self, muted: bool) -> Option<Gd<Texture2D>> {
-            self.get_ui_texture(mute_button_icon_name(muted))
-        }
-
-        pub fn get_empty_set_texture(&self) -> Option<Gd<Texture2D>> {
-            self.get_ui_texture(EMPTY_SET_ICON)
+            self.0.get_mute_button_texture(&muted)
         }
 
         pub fn get_names_button_texture(&self, show_names: bool) -> Option<Gd<Texture2D>> {
-            self.get_ui_texture(names_button_icon_name(show_names))
+            self.0.get_names_button_texture(&show_names)
         }
 
         pub fn get_view_functions_button_texture(&self, view_all: bool) -> Option<Gd<Texture2D>> {
-            self.get_ui_texture(view_functions_button_icon_name(view_all))
+            let mode = if view_all { ViewFunctionMode::All } else { ViewFunctionMode::Recent };
+            self.0.get_view_function_texture(&mode)
         }
 
         pub fn get_play_pause_texture(&self, paused: bool) -> Option<Gd<Texture2D>> {
-            self.get_ui_texture(play_pause_icon_name(paused))
+            if paused { self.get_play_option_texture() } else { self.get_pause_option_texture() }
         }
 
         pub fn get_axis_mode_texture(&self, mode: u8) -> Option<Gd<Texture2D>> {
-            self.get_ui_texture(axis_mode_icon_name(mode)?)
+            self.0.get_axis_mode_texture(AxisMode::ALL.get(mode as usize)?)
         }
 
         pub fn get_function_mode_texture(&self, mode: u8) -> Option<Gd<Texture2D>> {
-            self.get_ui_texture(function_mode_icon_name(mode)?)
+            self.0.get_function_mode_texture(FunctionMode::ALL.get(mode as usize)?)
         }
 
         pub fn get_turn_mode_texture(&self, mode: u8) -> Option<Gd<Texture2D>> {
-            self.get_ui_texture(turn_mode_icon_name(mode)?)
+            self.0.get_turn_mode_texture(TurnMode::ALL.get(mode as usize)?)
         }
 
         pub fn get_time_mode_texture(&self, mode: u8) -> Option<Gd<Texture2D>> {
-            self.get_ui_texture(time_mode_icon_name(mode)?)
+            self.0.get_time_mode_texture(TimeMode::ALL.get(mode as usize)?)
         }
 
         pub fn get_lock_button_texture(&self, locked: bool) -> Option<Gd<Texture2D>> {
-            self.get_ui_texture(lock_button_icon_name(locked))
+            self.get_lock_option_texture(locked)
         }
 
         pub fn get_chat_button_texture(&self, state: u8) -> Option<Gd<Texture2D>> {
-            self.get_ui_texture(chat_button_icon_name(state)?)
+            let key = *ChatTextures::ALL.get(state as usize)?;
+            self.0.chat.contains_key(&key).then(|| self.0.get_chat_texture(key))
         }
 
-        /// 已成功加载到内存的 `Texture2D` 总数（5 类表之和）。
-        pub fn loaded_count(&self) -> usize {
-            self.skins.len() + self.faces.len() + self.hats.len() + self.ranks.len() + self.ui.len()
-        }
     }
 }
 

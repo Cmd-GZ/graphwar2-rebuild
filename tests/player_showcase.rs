@@ -399,7 +399,8 @@ fn missing_textures_are_skipped_not_substituted() {
 
 /// 判据 16：三张表（皮肤/脸/帽子）是**三张不同的 HashMap**，间距 `0x30`。
 ///
-/// 真值：arm64 三个 296 字节的 getter 各读一处
+/// Linux 0x4e5791 / 0x4e5956 / 0x4e5b08 从 Rc 读 ctrl。
+/// 同数值在 Android 三个 getter 中对应从加载器本体起算的 items
 /// （`0x40c1cc`→`+0x168`/`+0x170`、`0x40c0a4`→`+0x198`/`+0x1a0`、
 /// `0x40bf7c`→`+0x1c8`/`+0x1d0`），间距 `0x30`。
 #[test]

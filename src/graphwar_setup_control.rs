@@ -144,14 +144,10 @@ pub const FN_MODE_PANEL_SYNC: u64 = FN_IS_LEADER_LOCAL;
 /// `on_text_change`、`on_chat_submitted` 与 `force_title_update` 的函数入口（**观测**）。
 pub const FN_EVENT_CALLBACKS: [u64; 3] = [0x4c_27f0, 0x4c_44b0, 0x4c_4850];
 
-/// 图标路径表所在函数 `0x4c9190`（0x6130 字节；矩阵记在 `graphwar_texture_loader.rs`）。
-///
-/// 本文件**只借用它的数据**（[`AXIS_ICONS`] / [`FUNCTION_MODE_ICONS`] / [`TURN_MODE_ICONS`] /
-/// [`TIME_MODE_ICONS`]），**不**声称归属本模块。
-///
-/// 判据形态（**逐位**）：`lea rdi,<path>` + `mov esi,<len>` + `call 0x4b1c80`；
-/// 随后 `mov edx,<id>`（id 为 0 时是 `xor edx,edx`）+ `call 0x43f7c0` 把 `id → 纹理` 存表。
-/// 全函数 45 条 `(path, len, id)`，其中 4+2+2+6 条就是四格模式。
+/// GraphwarTextureLoader::new，Linux FDE 0x4c9190..0x4cf2b2。
+/// 119 次 load 中，45 次写入非字符串键表，包括四格模式 4+2+2+6 次。
+/// 前四次 0x4b1c80 返回的贴图通过 0x43f7c0 插入坐标轴表（逐位，
+/// 见 fixtures/resource_truth.jsonl）。其余键类型使用不同单态。
 pub const FN_ICON_PATH_TABLE: u64 = 0x4c_9190;
 
 // ===========================================================================
@@ -1663,7 +1659,7 @@ pub const LOCK_ICON_PATH: &str = "res://lock.svg";
 pub const UNLOCK_ICON_PATH: &str = "res://unlock.svg";
 
 /// `update_rank` 缺段位或未命中段位贴图时的回退路径（`GraphwarTextureLoader::get_empty_texture`，逐位）。
-pub const EMPTY_RANK_FALLBACK_ICON_PATH: &str = "res://hats//no_hat.svg";
+pub const EMPTY_RANK_FALLBACK_ICON_PATH: &str = crate::graphwar_texture_loader::NO_HAT_TYPO_PATH;
 
 /// 三态聊天按钮图标路径表（下标 0 = 关闭无未读、1 = 打开、2 = 关闭有未读，逐位）。
 pub const CHAT_ICON_PATHS: [&str; 3] = [
@@ -1859,18 +1855,8 @@ pub const READY_SIGNAL_WIRINGS: [(SetupSignalSource, &str, &str); 3] = [
     ),
 ];
 
-/// 聊天按钮三态图标状态（原版单字节字段 `chat_icon_state`：0 / 1 / 2，逐位）。
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ChatIconState {
-    /// 弹窗关闭且无未读消息（键 0：`res://no_chat.svg`）。
-    #[default]
-    ClosedNoUnread = 0,
-    /// 弹窗打开（键 1：`res://view_chat.svg`）。
-    Open = 1,
-    /// 弹窗关闭且有未读消息（键 2：`res://no_chat_new_chat.svg`）。
-    ClosedUnread = 2,
-}
+/// 房间沿用纹理加载器的聊天三态键。
+pub use crate::graphwar_texture_loader::ChatTextures as ChatIconState;
 
 impl ChatIconState {
     /// 对应 `GraphwarTextureLoader::get_chat_texture` 的键（0 / 1 / 2，逐位）。
@@ -2917,7 +2903,7 @@ mod node_class {
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use godot::classes::{Control, IControl, LineEdit, RichTextLabel};
+use godot::classes::{Control, IControl, LineEdit, PackedScene, RichTextLabel};
 use godot::obj::WithUserSignals;
 use godot::prelude::*;
 
@@ -2959,6 +2945,8 @@ pub struct GraphwarSetupControlStateMarker;
 #[class(base = Control)]
 pub struct GraphwarSetupControl {
     base: Base<Control>,
+    /// Linux 0x4cf440、Android 0x4cccd8。两个 PackedScene 随节点存活。
+    entry_scenes: [Gd<PackedScene>; 2],
 
     /// 四格模式（`GameInfo` 的 4 个字段）。
     options: SetupOptions,
@@ -3007,6 +2995,10 @@ impl IControl for GraphwarSetupControl {
     fn init(base: Base<Control>) -> Self {
         Self {
             base,
+            entry_scenes: [
+                load(setup::TEAM1_ENTRY_SCENE_PATH),
+                load(setup::TEAM2_ENTRY_SCENE_PATH),
+            ],
             options: ROOM_DEFAULT_OPTIONS,
             entries: Vec::new(),
             room_name: GString::new(),
@@ -3043,7 +3035,7 @@ impl IControl for GraphwarSetupControl {
             .and_then(|mut root| root.bind_mut().register_setup_control(myself.clone()));
             if let Some(control) = control {
                 self.live_host = Some(Rc::downgrade(&control));
-                let connected = self.core.ready(&mut control.borrow_mut().adapter());
+                let connected = self.core.ready(&mut control.borrow_mut().adapter(&self.entry_scenes));
                 for ((source, _, _), ok) in setup::READY_SIGNAL_WIRINGS.into_iter().zip(connected) {
                     if ok {
                         self.wired += 1;
@@ -3165,7 +3157,7 @@ impl GraphwarSetupControl {
         self.room_name = text;
         if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
             if let Ok(mut guard) = live.try_borrow_mut() {
-                self.core.on_text_change(&mut guard.adapter(), &text_str);
+                self.core.on_text_change(&mut guard.adapter(&self.entry_scenes), &text_str);
             }
         } else {
             // Standalone signal fixture, without a client or a room.
@@ -3201,7 +3193,7 @@ impl GraphwarSetupControl {
         self.chat_log.push(text_str.clone());
         if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
             if let Ok(mut guard) = live.try_borrow_mut() {
-                self.core.on_chat_submitted(&mut guard.adapter(), &text_str);
+                self.core.on_chat_submitted(&mut guard.adapter(&self.entry_scenes), &text_str);
             }
         }
 
@@ -3219,7 +3211,7 @@ impl GraphwarSetupControl {
     /// 实机场景用缓存的 `ChatButtonPlay`，独立控件测试才在子树中查找。
     pub fn enable_play_chat_button(&mut self, enabled: bool) {
         if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
-            self.core.enable_play_chat_button(&mut live.borrow_mut().adapter(), enabled);
+            self.core.enable_play_chat_button(&mut live.borrow_mut().adapter(&self.entry_scenes), enabled);
             return;
         }
         let Some(node) = self
@@ -3247,7 +3239,7 @@ impl GraphwarSetupControl {
     pub(super) fn on_chat_button_pressed(&mut self, slot: setup::ChatButtonSlot) {
         if let Some(host) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
             self.core
-                .on_chat_button_pressed(&mut host.borrow_mut().adapter(), slot);
+                .on_chat_button_pressed(&mut host.borrow_mut().adapter(&self.entry_scenes), slot);
         }
     }
 
@@ -3262,7 +3254,7 @@ impl GraphwarSetupControl {
         };
         if let Some(host) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
             self.core.on_chat_message_event(
-                &mut host.borrow_mut().adapter(),
+                &mut host.borrow_mut().adapter(&self.entry_scenes),
                 crate::events::Event::ChatMessage,
                 *entity_id,
                 message.clone(),
@@ -3290,6 +3282,10 @@ impl GraphwarSetupControl {
     /// 取得内部 Wave 2 纯逻辑核心可变引用。
     pub fn core_mut(&mut self) -> &mut setup::SetupControlCore {
         &mut self.core
+    }
+
+    pub(super) fn core_and_scenes(&mut self) -> (&mut setup::SetupControlCore, &[Gd<PackedScene>; 2]) {
+        (&mut self.core, &self.entry_scenes)
     }
 
     /// 对应 `GraphwarSetupControl::update_name`（委托给 [`setup::SetupControlCore`]）。
@@ -3340,7 +3336,7 @@ impl GraphwarSetupControl {
     /// Linux 0x4c1ae0 / arm64 0x4c6878。先清聊天框，再写两枚图标并隐藏弹窗。
     pub fn clear_state(&mut self) {
         if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
-            self.core.clear_state(&mut live.borrow_mut().adapter());
+            self.core.clear_state(&mut live.borrow_mut().adapter(&self.entry_scenes));
             return;
         }
         // 独立信号测试未挂载场景适配器。
@@ -3371,7 +3367,7 @@ impl GraphwarSetupControl {
         self.title = GString::from(names.join(" ").as_str());
         if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
             if let Ok(mut guard) = live.try_borrow_mut() {
-                self.core.force_title_update(&mut guard.adapter());
+                self.core.force_title_update(&mut guard.adapter(&self.entry_scenes));
             }
         }
     }
@@ -3791,9 +3787,9 @@ pub mod godot_host {
     use godot::classes::file_access::ModeFlags;
     use godot::classes::{
         BaseButton, Button, CanvasItem, Control, FileAccess, Label, LineEdit, Node, PackedScene,
-        HBoxContainer, ResourceLoader, RichTextLabel, Texture2D, TextureRect, VBoxContainer,
+        HBoxContainer, RichTextLabel, Texture2D, TextureRect, VBoxContainer,
     };
-    use godot::obj::{Gd, Singleton};
+    use godot::obj::Gd;
     use godot::prelude::ToGodot;
 
     use super::{
@@ -3973,6 +3969,9 @@ pub mod godot_host {
         loader: &GodotTextureLoader,
         res_path: &str,
     ) -> Option<Gd<Texture2D>> {
+        if res_path == super::EMPTY_RANK_FALLBACK_ICON_PATH {
+            return loader.get_empty_texture();
+        }
         let stripped = res_path.strip_prefix("res://").unwrap_or(res_path);
         let without_ext = stripped.strip_suffix(".svg").unwrap_or(stripped);
         let normalized = without_ext.replace("//", "/");
@@ -4089,6 +4088,7 @@ pub mod godot_host {
         state: &'a mut LiveSetupState,
         nodes: &'a mut GodotSetupSceneNodes,
         setup_node: &'a Gd<GraphwarSetupControl>,
+        entry_scenes: &'a [Gd<PackedScene>; 2],
         texture_loader: &'a Rc<RefCell<GodotTextureLoader>>,
         team1_rows: &'a mut HashMap<u32, Gd<Control>>,
         team2_rows: &'a mut HashMap<u32, Gd<Control>>,
@@ -4288,18 +4288,8 @@ pub mod godot_host {
         }
 
         fn rank_texture_path(&self, rank: u32) -> Option<String> {
-            let key = format!("rank_{rank}");
-            if self
-                .texture_loader
-                .borrow()
-                .get_rank_texture_by_name(&key)
-                .is_some()
-                || rank <= 21
-            {
-                Some(format!("res://ranks/rank_{rank}.svg"))
-            } else {
-                None
-            }
+            self.texture_loader.borrow().get_rank_texture(rank)
+                .map(|_| format!("res://ranks/rank_{rank}.svg"))
         }
 
         fn player_graphics(&self, player_id: u32) -> PlayerGraphicsNames {
@@ -4359,13 +4349,12 @@ pub mod godot_host {
         }
 
         fn instantiate_entry(&mut self, team: Team, scene_path: &str, player_id: u32) {
-            let mut loader = ResourceLoader::singleton();
-            let row = loader
-                .load(&GString::from(scene_path))
-                .and_then(|res| res.try_cast::<PackedScene>().ok())
-                .and_then(|scene| scene.instantiate())
-                .expect("missing player entry scene")
-                .cast::<Control>();
+            let index = match team {
+                Team::One => 0,
+                Team::Two => 1,
+            };
+            debug_assert_eq!(scene_path, [super::TEAM1_ENTRY_SCENE_PATH, super::TEAM2_ENTRY_SCENE_PATH][index]);
+            let row = self.entry_scenes[index].instantiate_as::<Control>();
             let container = match team {
                 Team::One => self.nodes.team1_container.as_mut(),
                 Team::Two => self.nodes.team2_container.as_mut(),
@@ -4653,8 +4642,12 @@ pub mod godot_host {
         }
 
         /// 节点的 Godot 信号已持有自身的可变绑定，只需借场景句柄。
-        pub(super) fn adapter(&mut self) -> LiveSetupAdapter<'_> {
+        pub(super) fn adapter<'a>(
+            &'a mut self,
+            entry_scenes: &'a [Gd<PackedScene>; 2],
+        ) -> LiveSetupAdapter<'a> {
             LiveSetupAdapter {
+                entry_scenes,
                 backend: &self.backend,
                 state: &mut self.state,
                 nodes: &mut self.nodes,
@@ -4671,7 +4664,8 @@ pub mod godot_host {
         ) -> R {
             let mut node = self.setup_node.clone();
             let mut control = node.bind_mut();
-            f(control.core_mut(), &mut self.adapter())
+            let (core, scenes) = control.core_and_scenes();
+            f(core, &mut self.adapter(scenes))
         }
 
         /// 离线房间探针。读取本机玩家队列里的 RankRequest，再由段位管理器更新图标。

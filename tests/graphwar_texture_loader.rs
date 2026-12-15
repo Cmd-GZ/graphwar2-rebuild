@@ -1,17 +1,5 @@
-//! `graphwar_texture_loader` 的验收：**三张表 + 119 条 `res://*.svg`**。
-//!
-//! ⚠️ 用 `#[path]` 把 `src/graphwar_texture_loader.rs` 编进本测试二进制，
-//! **不需要** `src/lib.rs` 加 `pub mod`。
-//!
-//! | 测试 | 钉住的东西 | 证据等级 |
-//! |---|---|---|
-//! | `three_maps_are_thirty_bytes_apart` | `+0x150/+0x180/+0x1b0`，间距 0x30 | **逐位**（三个 getter 的 `ldr [x0,#0x1c8]` 等） |
-//! | `module_has_four_methods_not_one` | arm64 有 4 个方法（矩阵记 1 是下限） | **逐位**（`.symtab` 4 个符号） |
-//! | `three_tables_have_the_rodata_counts` | 23/17/28 | **逐位**（`.rodata` 逐条） |
-//! | `name_maps_to_path` | `res://<dir>/<name>.svg` | **逐位** |
-//! | `no_hat_has_two_paths_in_the_binary` | 双斜杠笔误 | **逐位** |
-//! | `miss_returns_none_no_fallback` | 未命中直接 `None` | **逐位**（`0x40c068` 写 0） |
-#![allow(dead_code)]
+//! 由 tools/resource_oracle.py 生成的 Linux / Android 2.0.60 构造和查询真值。
+//! Godot 实际引用计数另由 tools/resource_scene.py 检查。
 
 use gw2_rebuild::graphwar_texture_loader::*;
 
@@ -25,9 +13,7 @@ fn three_maps_are_thirty_bytes_apart() {
 }
 
 #[test]
-fn module_has_four_methods_not_one() {
-    // `coverage-matrix` 记的「1 个可归属函数」是 `panic::Location` 口径的下限：
-    // 只有 `new` 里有一枚 Location（`:145:47`），三个 getter 从不 panic。
+fn android_constructor_and_getter_sizes() {
     assert_eq!(GETTER_SIZE, 296);
     assert_eq!(NEW_SIZE, 21212);
     // 三个 getter 长度完全相同（296 = 296 = 296）。
@@ -92,4 +78,78 @@ fn miss_returns_none_no_fallback() {
     assert!(t.get_hat_texture("no_such_hat").is_none());
     // 名字区分大小写（键是 `String`，`memcmp` 比较）。
     assert!(t.get_skin_texture("Target").is_none());
+}
+
+#[test]
+fn every_load_reaches_the_original_field_and_key() {
+    use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+    use gw2_rebuild::graphwar_play_screen_control::ViewFunctionMode;
+    use gw2_rebuild::graphwar_setup_control::{TEAM1_ENTRY_SCENE_PATH, TEAM2_ENTRY_SCENE_PATH};
+    use gw2_rebuild::graphwar_turn_manager::TurnMode;
+    use serde_json::{json, Value};
+
+    let mut rows = include_str!("../fixtures/resource_truth.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap());
+    assert_eq!(rows.next().unwrap()["scenes"], json!([TEAM1_ENTRY_SCENE_PATH, TEAM2_ENTRY_SCENE_PATH]));
+    let textures: Vec<_> = rows.collect();
+    let mut loads = 0;
+    let t = GraphwarTextureLoader::load_with(|path| {
+        let tag = loads;
+        assert_eq!(textures[tag]["path"], path);
+        loads += 1;
+        Some(tag)
+    });
+    assert_eq!(loads, 119);
+    assert_eq!(t.loaded_count(), textures.len());
+    for (i, row) in textures.iter().enumerate() {
+        let number = || row["key"].as_u64().unwrap() as usize;
+        let name = || row["key"].as_str().unwrap();
+        let tag = match row["offset"].as_u64().unwrap() {
+            0x000 => t.get_axis_mode_texture(&AxisMode::ALL[number()]).unwrap(),
+            0x030 => t.get_function_mode_texture(&FunctionMode::ALL[number()]).unwrap(),
+            0x060 => t.get_turn_mode_texture(&TurnMode::ALL[number()]).unwrap(),
+            0x090 => t.get_time_mode_texture(&TimeMode::ALL[number()]).unwrap(),
+            0x0c0 => t.get_view_function_texture(&[ViewFunctionMode::Recent, ViewFunctionMode::All][number()]).unwrap(),
+            0x0f0 => t.get_names_button_texture(&(number() == 1)).unwrap(),
+            0x120 => t.get_mute_button_texture(&(number() == 1)).unwrap(),
+            0x150 => t.get_skin_texture(name()).unwrap(),
+            0x180 => t.get_face_texture(name()).unwrap(),
+            0x1b0 => t.get_hat_texture(name()).unwrap(),
+            0x1e0 => t.get_rank_texture(number() as u32).unwrap(),
+            0x210 => t.get_chat_texture(ChatTextures::ALL[number()]),
+            0x240 => t.get_play_option_texture().unwrap(),
+            0x250 => t.get_pause_option_texture().unwrap(),
+            0x260 => t.get_lock_option_texture(true).unwrap(),
+            0x270 => t.get_lock_option_texture(false).unwrap(),
+            0x280 => t.get_empty_texture().unwrap(),
+            0x290 => t.get_empty_set_texture().unwrap(),
+            _ => panic!("{row}"),
+        };
+        assert_eq!(tag, i, "{row}");
+    }
+    for icon in UI_ICONS {
+        assert_eq!(textures[t.ui_by_name(icon).unwrap()]["path"], ui_icon_path(icon));
+    }
+    assert!(t.ui_by_name("no_hat").is_none());
+    for rank in [22, 23, u32::MAX] {
+        assert_eq!(t.get_rank_texture(rank), None);
+    }
+}
+
+#[test]
+fn partial_asset_tree_keeps_the_independent_rank_fallback() {
+    let loader = GraphwarTextureLoader::load_with(|path| (path == NO_HAT_TYPO_PATH).then_some(42));
+    assert_eq!(loader.loaded_count(), 1);
+    assert_eq!(loader.empty, Some(42));
+    assert_eq!(loader.empty_set, None);
+    assert!(loader.hat.is_empty());
+    assert!(loader.ranks.is_empty());
+}
+
+#[test]
+#[should_panic]
+fn windows_chat_lookup_unwraps_a_missing_key() {
+    let empty = GraphwarTextureLoader::<String>::default();
+    empty.get_chat_texture(ChatTextures::ClosedNoUnread);
 }

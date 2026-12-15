@@ -1059,7 +1059,7 @@ impl EntityDrawerCore {
                             let (handle, tex_width) = host.create_sprite(
                                 id,
                                 child_kind,
-                                path,
+                                &path,
                                 SPRITE_TEXTURE_FILTER,
                                 SPRITE_FLIP_V,
                             );
@@ -3506,9 +3506,9 @@ impl EntityDrawer {
 
         // ① 原版 loader 的三张表（纯逻辑那侧）按名字查路径。
         let res_path = match texture_kind {
-            TextureKind::Skin => self.loader.get_skin_texture(name).cloned(),
-            TextureKind::Face => self.loader.get_face_texture(name).cloned(),
-            TextureKind::Hat => self.loader.get_hat_texture(name).cloned(),
+            TextureKind::Skin => self.loader.get_skin_texture(name),
+            TextureKind::Face => self.loader.get_face_texture(name),
+            TextureKind::Hat => self.loader.get_hat_texture(name),
         };
 
         // ② 名字在表里 ⇒ 去资产目录要真贴图。

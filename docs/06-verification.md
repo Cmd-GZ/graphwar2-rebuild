@@ -2709,3 +2709,40 @@ unshare --user --map-root-user --net sh -c 'ip link set lo up && cargo test --of
 unshare --user --map-root-user --net sh -c 'ip link set lo up && python3 tools/classdb_scene.py --check'
 unshare --user --map-root-user --net sh -c 'ip link set lo up && bash client/tools/media_capture_check.sh && python3 tools/album_scene.py'
 ```
+
+## 97. 房间模板和贴图加载器
+
+### 97.1. 构造和引用寿命
+
+〔观测〕Linux 2.0.60 的 `0x4211da` 经 `0x9bb750` 调用 `GraphwarSetupControl::init`（`0x4cf440..0x4cf664`）。与 Android `0x4cccd8`、Windows `0x1800da760` 一样，它在挂树前按顺序加载 `team1_entry.tscn`、`team2_entry.tscn`。相对返回对象，`Base<Control>` 在 +0x158，两队行表在 +0x170、+0x1a0，模板在 +0x1d0、+0x1e0。复原端把每次建行时的路径加载改为借用控制器持有的模板。根节点另在 Linux `0x3a2984` 调 `GraphwarTextureLoader::new`（`0x4c9190..0x4cf2b2`）。旧的 `0x4d3180` 归属猜测撤回，该函数负责准备页列表更新。
+
+〔观测〕使用同一版 Godot 4.7.2，原版加载正版 PCK，复原端加载本地提取的资源。通过 ClassDB 分别创建、再创建、释放第一个、释放第二个、再等一帧。含创建前共 6 个时点，两端缓存对象数与引用计数均一致。准备页有 2 个模板，根节点每份持有 119 个贴图引用，涵盖 118 个不同对象。第二个根节点让 `no_hat` 多两个引用，其余对象各多一个。两个节点均释放后缓存归零。另经实际菜单进房核对 21 个玩家和房主采样点、9 个标题。
+
+### 97.2. 表与查询
+
+〔逐位〕`fixtures/resource_truth.jsonl` 首行记录准备页模板和尾部 9 字节，其余逐次记录 `load` 的路径、桶内实际键与字段偏移。运行 Linux、Android、Windows 2.0.60 和 macOS 2.0.53、54、57、60 的双架构代码，11 份输出相同。保留原哈希、插入和扩容，替换 Godot 句柄、系统内存和随机源等环境边界。每次加载发放唯一的双字标记，再从返回对象反查。Linux 和 Android 另以 `u64::MAX` 起始种子核过进位。偏移相对加载器本体。
+
+| 偏移 | macOS 两架构保留的键类型或直接字段用途 | 数量 |
+|---|---|---|
+| 0x000、0x030、0x060、0x090 | `AxisMode`、`FunctionMode`、`TurnMode`、`TimeMode` | 4、2、2、6 |
+| 0x0c0、0x0f0、0x120 | `ViewFunctionMode`、`bool` 显名、`bool` 静音 | 2、2、2 |
+| 0x150、0x180、0x1b0 | `String` 皮肤、脸、帽子 | 23、17、28 |
+| 0x1e0、0x210 | `u32` 段位、`ChatTextures` | 22、3 |
+| 0x240、0x250、0x260、0x270 | 播放、暂停、锁定、解锁 | 各 1 |
+| 0x280、0x290 | 空段位 `res://hats//no_hat.svg`、平局 `res://empty_set.svg` | 各 1 |
+
+〔观测〕12 表合计 113 项，含 68 个字符串键与 45 个其他键。聊天表最后加载。`PlayerShowcase` 的 Linux `0x4e5791`、`0x4e5956`、`0x4e5b08` 从 `Rc` 分配起点加 0x168、0x198、0x1c8 读 `ctrl`。减去两个引用计数和借用标志共 0x18，得到上表三处起点。相同的三个数在 Android 三个外观查询中是从本体读 `items`，各表内偏移 0x18。哈希种子在各表内 +0x20 和 +0x28。
+
+〔观测〕Windows COFF 留下 `new`（`0x1801791e0`）和 17 个查询方法，后者共执行 295 次。外观名按字节匹配，段位按值传递，7 个模式和布尔键传地址。上述 11 个返回可空句柄。`get_chat_texture`（`0x180178610`）按值收三态键，命中直接克隆，空表对照在 `0x1801786e5` 调 `unwrap_failed`。其余 5 个直接读取 6 个字段，锁定方法用布尔值二选一。Android 和 4 份 Mac ARM 切片各用 72 个字符串查询三张外观表，每轮 216 次。命中时以返回标记替代引擎克隆，未模拟真实引用计数变化。〔推断〕复原枚举的变体拼写。〔未知〕缺损资源包在原版引擎中的完整错误表现。复原端保留无素材测试用的可空直接字段和宿主缺键保护，未声称 Rust 对象逐字节同布局。
+
+〔观测〕Linux 全局表新增上述两个无项目行号的实现入口。该批统计为 426 个 F1、74 个无行号入口和 2 个切段入口，共 502 个代表。七条剩余游戏字符串线索仍需核对。Windows 的方法数不计入 Linux 入口数。
+
+```bash
+.reference/venv/bin/python tools/resource_oracle.py --check
+.reference/venv/bin/python tools/macos_resource_check.py --history --check
+.reference/venv/bin/python tools/windows_resource_check.py --check
+cargo test --offline --test graphwar_texture_loader
+unshare --user --map-root-user --net sh -ec 'ip link set lo up
+python3 tools/resource_scene.py --check
+python3 tools/setup_room_live.py --check'
+```

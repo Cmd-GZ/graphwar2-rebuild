@@ -93,6 +93,15 @@ pub const PLAYER_INFO_SIGNAL: &str = "player_info_event";
 // 2. 控件模式（0x3d9b50 / 0x3d9e40 这一对）
 // ---------------------------------------------------------------------------
 
+/// macOS 两个架构保留了本模块的键类型。取值对应 Linux 0x4c9190
+/// 构造的 +0xc0 表，变体拼写为推断。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum ViewFunctionMode {
+    Recent = 0,
+    All = 1,
+}
+
 /// 对局 / 回放两种控件布局。
 ///
 /// `0x3d9b50` 与 `0x3d9e40` 是**结构完全相同的孪生函数**：同样按 5 个节点名取节点、

@@ -939,8 +939,8 @@ impl TextureKind {
         }
     }
 
-    /// getter 读的那张 `HashMap` 的控制字节指针偏移（`0x168`/`0x198`/`0x1c8`）。
-    /// 三张表**间距 `0x30`**。档位：**观测**（arm64 三个 getter 各读一处）。
+    /// Linux draw 从 Rc 起点读 ctrl，含 0x18 的引用计数与借用字段。
+    /// Android getter 从加载器本体读表内 +0x18 的 items，数值相同，含义不同。
     pub const fn map_ctrl(self) -> usize {
         match self {
             TextureKind::Skin => 0x168,
@@ -949,7 +949,7 @@ impl TextureKind {
         }
     }
 
-    /// 该表的 hasher 字段偏移。档位：**观测**。
+    /// 从加载器本体起算的 hasher 字段偏移（Android 三个 getter）。
     pub const fn map_hasher(self) -> usize {
         match self {
             TextureKind::Skin => 0x170,
@@ -958,7 +958,7 @@ impl TextureKind {
         }
     }
 
-    /// 该表桶指针/掩码的偏移。档位：**观测**。
+    /// 从加载器本体起算的 ctrl 指针偏移，mask 紧跟在 +8。
     pub const fn map_buckets(self) -> usize {
         match self {
             TextureKind::Skin => 0x150,
@@ -984,7 +984,7 @@ pub const TEXTURE_KINDS: [TextureKind; 3] = [
     TextureKind::Hat,
 ];
 
-/// 偏移 → 是哪张表（`None` = 不是三张表之一的 ctrl 槽）。
+/// Linux draw 中从 Rc 起算的 ctrl 槽偏移 → 贴图种类。
 pub fn texture_kind_of_map(off: usize) -> Option<TextureKind> {
     TEXTURE_KINDS
         .iter()

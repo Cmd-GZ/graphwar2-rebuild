@@ -57,7 +57,7 @@ use std::rc::{Rc, Weak};
 /// `axis_mode`（`docs/07` §5.2，判别值 = 声明顺序，`逐位`）。
 ///
 /// 语义：坐标轴网格画多密。`OnlyMain` 只画主轴，`EveryUnit` 每格都画。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum AxisMode {
     #[default]
@@ -68,7 +68,7 @@ pub enum AxisMode {
 }
 
 /// `function_mode`（`docs/07` §5.2，`逐位`）。2 个变体。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum FunctionMode {
     #[default]

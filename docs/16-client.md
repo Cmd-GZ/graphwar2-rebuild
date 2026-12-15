@@ -280,7 +280,7 @@
 
 ## 16. `graphwar_setup_control.rs` 规格（37 个锚函数 / 四格模式 / 时间档 / 玩家条目）
 
-- **结论**：本模块 4 个滚动字段是四格模式：坐标轴 `+0x3a`（4 档）/ 函数 `+0x38`（2 档）/ 回合 `+0x39`（2 档）/ 时间 `+0x3b`（6 档）；**图标 id → 纹理**表在 `0x4c9190`（45 条 `(path,len,id)`），玩家条目 = **5 个士兵槽 + 4 个按钮**。
+- **结论**：本模块 4 个滚动字段是四格模式：坐标轴 `+0x3a`（4 档）/ 函数 `+0x38`（2 档）/ 回合 `+0x39`（2 档）/ 时间 `+0x3b`（6 档）；图标由 `0x4c9190` 构造，其中非字符串键 45 条（四格模式占 14 条），玩家条目 = **5 个士兵槽 + 4 个按钮**。
 - **结论**：时间档 = 30s/1m/2m/3m/5m/∞（判别值 0–5，线上名 `Timer30s…TimerInf`），**显示规则 = 时长 − 1 秒**（`02:59`/`01:59` 真帧观测），房间初值 `Timer1m`（两条独立证据：按键实验 + 首个 `GameInfo`）。
 - **证据**：`fixtures/setup_control_anchors.tsv`；`src/graphwar_setup_control.rs` 上的 Location 字面量 `0x1a4a55`（`.data.rel.ro` 里 70 个 `R_X86_64_RELATIVE` 槽全部指向它）。
 - **档位**：观测（函数归属、图标表、时长）/ 推断（30 s 与 5 m 的显示标签、无限档标签**未知**）/ 逐位（图标 id 表、名字表）。
@@ -310,7 +310,9 @@
 
 ### 16.3 四格模式：两张逐位表
 
-#### 16.3.1 图标 id 表（`0x4c9190`，size `0x6130`）
+#### 16.3.1 图标 id 表（`0x4c9190`，FDE 长 `0x6122`）
+
+〔观测〕此处为整个 `GraphwarTextureLoader::new`。到下一个起点的距离 `0x6130` 含尾部填充。完整加载次序和 12 张表见 [验证 §97](06-verification.md#97-房间模板和贴图加载器)。准备页自身在 Linux `0x4cf471` 和 `0x4cf494` 取得两个 `PackedScene`，在 +0x1d0 和 +0x1e0 持有到节点释放。玩家进入时从对应模板实例化。
 
 - Axis `+0x3a`：id 0–3 = `axis_option_0..3.svg`（len 23，`call 0x4b1c80` @`0x4c9205/0x4c928b/0x4c9314/0x4c939d`）；Function `+0x38`：0=`fx_option.svg`(19) / 1=`dx_dy_option.svg`(22) @`0x4c9493/0x4c9519`；Turn `+0x39`：0=`turns_sequential.svg`(26) / 1=`turns_simultaneous.svg`(28) @`0x4c960f/0x4c9695`；Time `+0x3b`：0–5 = `turn_30s/1m/2m/3m/5m/inf.svg`（len 18/17/17/17/17/18）@`0x4c978b…0x4c9a35`。
 - ⚠️ `turn_30s.svg` 与 `turn_inf.svg` 在 `.rodata` 里与邻居首尾相接（`0x1c3236`/`0x1c328c`），`strings` 会粘成一条 —— 只有按长度立即数切才对。
@@ -445,7 +447,7 @@
 
 - **结论**：`player_showcase` 画的是**三层贴图**（皮肤 / 脸 / 帽子）+ 一个档案：`draw` = `0x4e5400`（真实边界 `0x4e60bf`，其后 `0x4e60bf..0x4e6476` 是**外置冷路径** `lea "Upcast failed…"(47)` + `core::result::unwrap_failed`）/ `ready` `0x4e6480`（1136 B）/ `process` `0x4e68f0`（656 B）/ `on_text_change` `0x4efd70`（672 B）。
 - **结论**：`draw` 用 `draw_texture_rect(Rect2(0,0,Control::get_size()))` —— **铺满整个控件矩形，不居中、不裁成正方形**（`0x4e5cc3`/`0x4e5ccf`/`0x4e5cd8`）；`modulate` 恒 `.rodata 0x19ed00` = `Color{1,1,1,1}`、`tile=false`、`transpose=false`。
-- **结论**：它读**根节点的两个持有单元**：`+0x16a8` 的 `GraphwarPlayerConfig`（名字 `+0x00` / 皮肤 `+0x60` / 脸 `+0x78` / 帽 `+0x90` / 变更计数 `+0xa8`）与 `+0x16a0` 的 `GraphwarTextureLoader`（三张 HashMap `+0x158`/`+0x188`/`+0x1b8`，间距 `0x30`）；**它自己的状态只有一个 `u32`**（`+0x18` = 上次看到的变更计数）。
+- **结论**：它读**根节点的两个持有单元**：`+0x16a8` 的 `GraphwarPlayerConfig`（名字 `+0x00` / 皮肤 `+0x60` / 脸 `+0x78` / 帽 `+0x90` / 变更计数 `+0xa8`）与 `+0x16a0` 的 `GraphwarTextureLoader`（三张外观表相对加载器本体为 `+0x150`/`+0x180`/`+0x1b0`，相对 `Rc` 分配起点为 `+0x168`/`+0x198`/`+0x1c8`，见 [验证 §97](06-verification.md#97-房间模板和贴图加载器)）；**它自己的状态只有一个 `u32`**（`+0x18` = 上次看到的变更计数）。
 - **证据**：18 个 Location → panic 种类（本节最强的一条）；`x86` 侧 `0x4e5717..0x4e5c69` 三段内联 SwissTable 查表，arm64 保留成 `bl`。
 - **档位**：观测（地址、矩形、颜色、字段偏移）/ 推断（**字段名**）。
 - **否证**：`__register_constants` 那 4 个候选（`0x4e1160`/`0x4e12e0`/`0x4e87d0`/`0x4e8970`）**全部是真函数**，用的是 gdext 自己文件里的 Location（x86 `.data.rel.ro 0x853ce8`）—— 旧记"候选全是垃圾"作废。
@@ -593,9 +595,8 @@
 
 - **结论**：`graphwar_graphics_manager` 6 个函数：`new 0x469390`（arm64 `0x49e394`/396）/ `set_skin_graphics 0x468c70` / `set_face_graphics 0x468b60` / `set_hat_graphics 0x468a50`（各 276 B）+ 内联进 `new` 的 `subscribe_to_events_event_handler`（闭包 `0x49e338`/`0x49e368`）。
 - **结论**：三张 `HashMap<u32, String>` 在 `+0x18/+0x48/+0x78`（步长 **0x30**）= 皮肤/脸/帽子；`send_all_info_events` 用基数 `0x8000…0033` **加** `0/2/4` 造三个判别值（脸 `add #2`、帽 `orr #4`）。
-- **结论**：**`GraphwarTextureLoader` 的宿主 = `GraphwarRootNode + 0x16a0`**，`new`（21212 字节，饿汉式一次性加载）全二进制**只有一个调用点 `0x39a328`**，落在 `impl INode for GraphwarRootNode`（arm64 `0x399dd0` 起）⇒ 结清 `docs/02` 里 `graphwar_texture_loader` 那条「宿主未知」的登记。
-- **证据**：它持三张 `HashMap<String, Gd<Texture2D>>` 在 `+0x150/+0x180/+0x1b0`（步长 0x30，表项 **0x28 = 40 字节**）；arm64 全量 `bl` 扫描。
-- **档位**：逐位（表布局、判别值）/ 观测（构造点唯一）。
+- 〔观测〕`GraphwarRootNode + 0x16a0` 持有 `GraphwarTextureLoader`。Linux 根节点构造时由 `0x3a2984` 调用 `0x4c9190`。Android 的 `0x39a328` 调用 `0x40c2f4`。完整加载结果含 12 张表和 6 个直接字段。三张外观表的 `String` 键与句柄合计 40 字节，其他表各项占 24 字节。
+- 〔逐位〕[验证 §97](06-verification.md#97-房间模板和贴图加载器) 核对了 119 次加载的路径、键和返回位置。Windows 保留 18 个具名方法，Android 的 4 个对应符号只覆盖其中一部分。移动端未运行真实引擎。
 
 ## 29. 靶子 / 特效 / 录像 / 回放 七模块
 
@@ -897,9 +898,9 @@
 ## 44. 士兵/靶子不再是纯色方块：`GraphwarTextureLoader` 三张表接上真贴图
 
 - **结论**：原版按 **`skin` / `face` / `hat` 三个名字**取图，名字链：`ready` 订的三个 graphics 事件（判别值 **51/53/55**）→ 写 `HashMap<i32, String>`（`+0x30`）→ `get_entity_*_sprite` 按**实体 id** 查表取贴图（`get_entity_skin_sprite` x86 **`0x4bb6b0`** / arm64 `0x4c1068`，表项步长 `0x20`、键在 `-0x20`）。
-- **结论**：三张表**共享**同一个 `Rc<RefCell<GraphwarTextureLoader>>`（根节点 `+0x16a0`，`INode::init` arm64 `0x39a44c` 构造，6 个模块共用）；我方的差异 = 每实例一份 + 由调用方 `set_entity_look()` 给名字（**我方化，登记为自定**）。
+- 〔观测〕实机场景 `EntityDrawer::layout_live_entities` 与房间共用根节点加载器的三张外观表，详见 [验证 §97](06-verification.md#97-房间模板和贴图加载器)。本节早期 `set_entity_look()` 探针仍有自己的离线路径表。
 - **证据**：默认外观名 = `GraphwarPlayerConfig::new` 的字面量 `yellow` / `regular_eyes` / `soldier_helmet`（arm64 `0x39152c..0x3915a4`）；写入者 `GraphwarGraphicsManager::set_skin_graphics` x86 `0x468c70` / `set_face_graphics 0x468b60` / `set_hat_graphics 0x468a50`；`EntityDrawer::ready 0x4b4130` 订 6 个事件（第 4/5/6 个是三个 graphics 事件，`.rodata 0x1c2a95..0x1c2af6`）。
-- **档位**：观测（名字链、地址）/ 自定（我方每实例一份）。
+- **档位**：观测（名字链、地址）。每实例独立表限于早期探针。
 
 ### 44.0 先说没做到的
 
