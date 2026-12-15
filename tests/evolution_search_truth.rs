@@ -2,16 +2,29 @@
 //! scoring expression, step, score tuple and the whole vector moved to mpsc.
 
 use gw2_rebuild::_scaffold::rng::ChaCha12;
-use gw2_rebuild::graphwar_computer_player_manager::BotParams;
+use gw2_rebuild::graphwar_computer_player_manager::{
+    BotParams, ComputerFunctionThread, GraphwarComputerPlayerManager as Bots, NewBot,
+};
+use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
+use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
 use gw2_rebuild::graphwar_function_evolutionator::{
     Evaluation, GraphwarFunctionEvolutionator as AI, Individual, Phase, ScoringContext, VarMode,
 };
+use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
+use gw2_rebuild::graphwar_life_manager::{GraphwarLifeManager, Status};
+use gw2_rebuild::graphwar_mode_manager::{FunctionMode, GraphwarModeManager};
+use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
+use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
+use gw2_rebuild::graphwar_remote_event_handler::assemble_remote_modules;
 use gw2_rebuild::graphwar_shot_calculator::settle::Target;
+use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
+use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnManager, TurnHolder};
 use gw2_rebuild::math_function::MathFunction;
 use gw2_rebuild::{Function, Token};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{cell::Cell, time::Duration};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::mpsc};
 
 type Input = Vec<(u8, f64)>;
 
@@ -73,21 +86,8 @@ fn evaluation(e: Evaluation) -> Value {
 }
 
 impl Case {
-    fn check(&self) {
-        let mode = if self.mode == 0 {
-            VarMode::Normal
-        } else {
-            VarMode::DiffEq
-        };
-        let params = BotParams {
-            level: self.generations,
-            elite_count: self.slots,
-            per_slot_individuals: self.per,
-            limit: self.limit,
-        }
-        .search(mode);
-        let previous = self
-            .previous
+    fn population(&self) -> Vec<Individual> {
+        self.previous
             .iter()
             .enumerate()
             .map(|(i, row)| {
@@ -101,12 +101,32 @@ impl Case {
                     },
                 )
             })
-            .collect();
-        let mask = if self.air {
+            .collect()
+    }
+
+    fn mask(&self) -> Vec<u8> {
+        if self.air {
             vec![255; 600000]
         } else {
             (0..600000).map(|i| i as u8).collect()
+        }
+    }
+
+    fn check(&self) {
+        let mode = if self.mode == 0 {
+            VarMode::Normal
+        } else {
+            VarMode::DiffEq
         };
+        let params = BotParams {
+            level: self.generations,
+            elite_count: self.slots,
+            per_slot_individuals: self.per,
+            limit: self.limit,
+        }
+        .search(mode);
+        let previous = self.population();
+        let mask = self.mask();
         let target = Target {
             id: 102,
             x: self.target.0,
@@ -159,7 +179,7 @@ impl Case {
             e
         };
         let emitted = if mode == VarMode::Normal {
-            AI::calculate_functions(
+            AI::calculate_functions_with_score(
                 previous,
                 &params,
                 mode,
@@ -170,8 +190,11 @@ impl Case {
                 score,
             )
         } else {
-            AI::calculate_functions_old(
-                self.initial.as_ref().map(input).map(MathFunction::from_tokens),
+            AI::calculate_functions_old_with_score(
+                self.initial
+                    .as_ref()
+                    .map(input)
+                    .map(MathFunction::from_tokens),
                 &params,
                 mode,
                 self.origin,
@@ -203,4 +226,253 @@ fn worker_search_matches_every_linux_score_and_queued_result() {
     for line in include_str!("../fixtures/evolution_search_truth.jsonl").lines() {
         serde_json::from_str::<Case>(line).unwrap().check();
     }
+}
+
+#[derive(Deserialize)]
+struct Delivery {
+    name: String,
+    remove: Option<u32>,
+    delivered: bool,
+    posted: Value,
+}
+
+impl Case {
+    fn check_delivery(&self, delivery: Delivery) {
+        let name = &self.name;
+        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        let modules = assemble_remote_modules(queue.clone());
+        let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+        let capture = Rc::new(RefCell::new(None));
+        let retained = capture.clone();
+        let bots = Bots::with_worker(
+            &mut handler,
+            queue.clone(),
+            Rc::downgrade(&modules),
+            Some(Box::new(move |job: ComputerFunctionThread| {
+                assert!(retained.borrow_mut().replace(job).is_none());
+                None
+            })),
+        );
+        modules.borrow_mut().add_module(bots.clone());
+        let mut rng = ChaCha12::from_seed(&self.key);
+        assert_eq!(rng.next_u64(), self.first);
+        bots.borrow_mut().add_with_name_word(
+            NewBot::with_params(7, self.generations, self.slots, self.per, self.limit),
+            self.first,
+        );
+        let m = modules.borrow();
+        let data = m
+            .get_module::<GraphwarObstacleManager>()
+            .unwrap()
+            .borrow()
+            .data
+            .clone();
+        data.lock().unwrap().cells = self.mask();
+        m.get_module::<GraphwarModeManager>()
+            .unwrap()
+            .borrow_mut()
+            .function_mode = match self.mode {
+            0 => FunctionMode::NormalFunction,
+            1 => FunctionMode::DiffEqFunction,
+            _ => unreachable!(),
+        };
+        let positions = m
+            .get_module::<GraphwarPlanePosManager>()
+            .unwrap()
+            .borrow()
+            .data
+            .clone();
+        let life = m
+            .get_module::<GraphwarLifeManager>()
+            .unwrap()
+            .borrow()
+            .data
+            .clone();
+        let turns = m
+            .get_module::<GraphwarTurnManager>()
+            .unwrap()
+            .borrow()
+            .data
+            .clone();
+        let functions = m
+            .get_module::<GraphwarFunctionManager>()
+            .unwrap()
+            .borrow()
+            .data
+            .clone();
+        let teams = m
+            .get_module::<GraphwarTeamManager>()
+            .unwrap()
+            .borrow()
+            .data
+            .clone();
+        drop(m);
+        queue.borrow_mut().add_event(QueuedEvent::TurnInfo {
+            player_id: 7,
+            soldier_id: 101,
+        });
+        handler.process_events();
+        let mut job = capture.take().expect("TurnInfo should enqueue a job");
+        // The mask is captured at spawn. Managers are copied later, at worker entry.
+        data.lock().unwrap().cells = vec![0; 600000];
+        positions.lock().unwrap().positions.extend([
+            (101, [self.origin.0, self.origin.1, 0.45]),
+            (102, [self.target.0, self.target.1, self.target.2]),
+        ]);
+        for soldier in [101, 102] {
+            life.lock().unwrap().set(soldier, Status::Alive, None);
+        }
+        {
+            let mut t = turns.lock().unwrap();
+            t.order = vec![7];
+            t.players.insert(
+                7,
+                TurnHolder {
+                    soldiers: vec![101],
+                    current: 0,
+                },
+            );
+            t.timer_on = 1;
+            t.end_of_turn_tick = 240;
+        }
+        if let Some(initial) = self.initial.as_ref() {
+            functions
+                .lock()
+                .unwrap()
+                .set_function(101, MathFunction::from_tokens(input(initial)));
+        }
+        for (soldier, team) in [(101, self.flip), (102, !self.flip)] {
+            teams.lock().unwrap().insert(
+                soldier,
+                if team {
+                    GraphwarTeam::Team2
+                } else {
+                    GraphwarTeam::Team1
+                },
+            );
+        }
+        job.population = self.population();
+        job.through_obstacles = self.through;
+        if let Some(id) = delivery.remove {
+            queue
+                .borrow_mut()
+                .add_event(QueuedEvent::EntityRemoved { entity_id: id });
+            handler.process_events();
+        }
+        // Only normal samples tee the outgoing vector. Removal samples use the
+        // real channel unchanged to exercise the receiver's lifetime.
+        let tap = delivery.remove.is_none().then(|| {
+            let (sender, receiver) = mpsc::channel();
+            (std::mem::replace(&mut job.sender, sender), receiver)
+        });
+        let mut times = self.times.iter();
+        let mut pairs = 0;
+        Bots::computer_function_thread(
+            job,
+            &mut || {
+                pairs += 1;
+                rng.next_u64()
+            },
+            &mut || Duration::from_nanos(*times.next().expect("extra worker clock read")),
+        );
+        assert_eq!(times.len(), 0, "{name} worker clock reads");
+        assert_eq!(
+            pairs,
+            self.words.div_ceil(2),
+            "{name} worker random position"
+        );
+        if let Some((sender, receiver)) = tap {
+            let result = receiver.try_recv().expect("missing worker result");
+            assert_eq!(
+                receiver.try_recv().unwrap_err(),
+                mpsc::TryRecvError::Disconnected
+            );
+            let observed = Value::Array(
+                result
+                    .iter()
+                    .map(|v| json!([encoded(v.function.tokens()), evaluation(v.evaluation())]))
+                    .collect(),
+            );
+            assert_eq!(observed, self.sent, "{name} full worker population");
+            sender.send(result).unwrap();
+        }
+
+        let posted = Rc::new(RefCell::new(Vec::new()));
+        for event in [
+            "function_update_request_event",
+            "function_fire_request_event",
+        ] {
+            let sink = posted.clone();
+            assert!(handler.subscribe_to_payload(event, move |req| {
+                sink.borrow_mut().push(match req {
+                    QueuedEvent::FunctionUpdateRequest {
+                        player_id,
+                        function,
+                    } => json!([34, player_id, function]),
+                    QueuedEvent::FunctionFireRequest { player_id } => json!([32, player_id]),
+                    _ => unreachable!(),
+                });
+            }));
+        }
+        for tick in [1, 2] {
+            queue
+                .borrow_mut()
+                .add_event(QueuedEvent::TickEvent { current_tick: tick });
+            handler.process_events();
+            assert_eq!(
+                json!(*posted.borrow()),
+                delivery.posted,
+                "{name} tick {tick}"
+            );
+        }
+        let bots = bots.borrow();
+        assert_eq!(bots.get(7).is_some(), delivery.delivered);
+        if let Some(bot) = bots.get(7) {
+            assert!(bot.can_think());
+            let soldier = &bot.soldiers[&101];
+            assert!(soldier.population.is_empty());
+            assert!(!soldier.through_obstacles);
+            let winner = &soldier.winner;
+            assert_eq!(
+                json!([
+                    encoded(winner.function.tokens()),
+                    evaluation(winner.evaluation())
+                ]),
+                self.sent[0]
+            );
+        }
+    }
+}
+
+#[test]
+fn captured_job_to_manager_tick_matches_linux_even_after_removal() {
+    let references: BTreeMap<_, _> = include_str!("../fixtures/evolution_search_truth.jsonl")
+        .lines()
+        .map(|line| {
+            let c: Case = serde_json::from_str(line).unwrap();
+            (c.name.clone(), c)
+        })
+        .collect();
+    let mut intact = Vec::new();
+    let mut removed = Vec::new();
+    for line in include_str!("../fixtures/worker_delivery_truth.jsonl").lines() {
+        let row: Delivery = serde_json::from_str(line).unwrap();
+        if let Some(id) = row.remove {
+            removed.push((row.name.clone(), id));
+        } else {
+            intact.push(row.name.clone());
+        }
+        references[&row.name].check_delivery(row);
+    }
+    intact.sort();
+    assert_eq!(intact, references.into_keys().collect::<Vec<_>>());
+    assert_eq!(
+        removed,
+        [
+            ("cold".into(), 7),
+            ("cold".into(), 101),
+            ("old_cold".into(), 7),
+            ("old_cold".into(), 101)
+        ]
+    );
 }

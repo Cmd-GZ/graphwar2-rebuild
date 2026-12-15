@@ -1491,7 +1491,7 @@ cargo test --offline --test graphwar_lobby_control --test lobby_replay_control_t
 | `0x3deec8`、`0x3df07c` | `GraphwarPlayScreenControl` 的 `append_debug_text`、`append_function_entry` | 面板写入与辅助函数，后续见 §58 |
 | `0x43b400` | `AxisDrawer` 的 `IControl::draw` | `AxisDrawerCore` 与 `_scaffold/gdext_mod.rs` 里的节点回调，后续见 §57 |
 | `0x450020` | `GraphwarPlayerScreenControl::update_buttons_background_in_vbox` | 自由函数与 `LivePlayerScreenControl` 的节点操作，后续见 §61 |
-| `0x4afef0` | `GraphwarComputerPlayerManager::computer_function_thread` | 线程入口与计算循环 |
+| `0x4afef0` | `GraphwarComputerPlayerManager::computer_function_thread` | 线程入口与计算循环，后续见 §62 |
 | `0x4ca8b4` | `GraphwarCrashReporter::resolve_default_address` | 地址解析与调用者，后续见 §60 |
 
 ### 56.2. 关卡管理器的构造与查询
@@ -1685,4 +1685,30 @@ export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference
 .reference/venv/bin/python tools/macos_grid_check.py --history
 .reference/venv/bin/python tools/player_config_oracle.py --check
 cargo test --offline --test player_screen_cutover_truth
+```
+
+## 62. 机器人计算线程与结果交付
+
+〔观测〕`tools/worker_delivery_oracle.py` 在 Linux 原版的 `TurnInfo` 回调创建通道后留住 136 B 参数块。使用固定单调钟和随机流，在同一个模拟线程执行 `0x438780 → 0x47a300`，完成搜索、通道交付和两次事件泵。构造器 `0x51eb90` 与 `0x47a393` 分支读取同一个函数模式。对拍中模拟线程与建档共用 TLS，名称先消耗一个 u64，不能据此断定原生线程使用相同的随机流或完成时刻。
+
+| 模式 | 原版调用点 | 搜索入口 | 旧种群处理 |
+|---|---|---|---|
+| 普通 | `0x47a41e` | `0x51b440` | 移入代循环，收到每槽个体数 |
+| 微分方程 | `0x47a3d3` | `0x51d080` | `0x51d10c` 查射手函数，`0x51e650..0x51e6ac` 在返回前释放传入的旧种群 |
+
+〔逐位〕用 [30 个搜索输入](../fixtures/evolution_search_truth.jsonl)重跑，按位比较发送到通道的 132 个个体的有效 token、常数与评分字段。评分过程的 1,252 次调用另有专门比较，沿用原有的 CPU 对照处理一处 Unicorn 的 NaN 符号差别。新增[交付记录](../fixtures/worker_delivery_truth.jsonl)继续检查 Tick 收到的首个体和发布的函数文本。复原端经真实 `TurnInfo` 捕获参数块后，测试替换一次发送端来比对整份种群，原样转到管理器的接收端。第一个 Tick 先发布更新（34），再提交（32），第二个 Tick 无重复请求。
+
+〔观测〕另四组在工作线程开始前先移除实体，复原端这四组直接使用原通道。移除玩家 7 时，两种搜索都照常完成。`0x47a436` 尝试发送一次，`0x47a43b` 取回未送达的向量，随后释放各个已分配的 token 缓冲区和向量本体，两次 Tick 均无请求。移除士兵 101 时仍可送达。此处只向管理器发布 `EntityRemoved`，没有同时删除位置等测试输入。
+
+〔观测〕Mac 2.0.60 两个具名入口为 x86_64 `0x1920f0`、arm64 `0x9649c`。四版八个架构切片分别运行两种模式和两种穿障碍标志的笛卡尔积。`tools/macos_worker_check.py` 跳过构造器内体，记录参数并停在实际选择的搜索入口。32 次均将两个编号、代数、精英数和旧种群传入搜索，只有普通模式额外传每槽个体数。以上范围不含 Mac 搜索体或运行时线程调度。
+
+〔观测〕相对 `f9ceeac`，Linux `0x47a300..0x47a512` 从区域候选移至独立实现入口。全局 489 个实现入口由 426 条 F1、61 条无项目行号入口与 2 个拆段入口构成。419 条候选含区域 190、邻居传播 191、字符串 38。Android `0x4afef0` 现对应 `GraphwarComputerPlayerManager::computer_function_thread`，无项目行号的 132 组分为 118 组固有方法、9 组 trait 方法、3 组类型锚点、1 组自由函数和 1 组分层锚点。归属核查到此覆盖 §56 表内八个待查组，行为证据各自限于所列样本。
+
+```bash
+export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
+.reference/venv/bin/python tools/computer_player_oracle.py --check
+.reference/venv/bin/python tools/evolution_search_oracle.py --check
+.reference/venv/bin/python tools/worker_delivery_oracle.py --check
+.reference/venv/bin/python tools/macos_worker_check.py --history
+cargo test --offline --test evolution_search_truth --test computer_player_truth
 ```

@@ -11,7 +11,8 @@
 //! 只有收到种群后才能再次调度同一玩家。见 `docs/13-ai.md`。
 //!
 //! **逐位**只限夹具中记录的请求、模式、可见字段和种群。夹具在标准库建线程处
-//! 注入延迟返回值，实际搜索的随机流和耗时另验。Rust 枚举内部布局不作为跨版本 ABI。
+//! 注入延迟返回值。另用 `tools/evolution_search_oracle.py` 核对固定随机流下
+//! 从捕获块到真实接收端的执行。真实时间预算和 OS 调度不在逐位比较内。
 
 use crate::_scaffold::rng::{seed_from_os, ChaCha12};
 use crate::graphwar_event_handler::GraphwarEventHandler;
@@ -571,7 +572,12 @@ impl GraphwarComputerPlayerManager {
             handler,
             queue,
             container,
-            Some(Box::new(|job| Some(std::thread::spawn(move || job.run())))),
+            Some(Box::new(|job| {
+                Some(std::thread::spawn(move || {
+                    let mut rng = ChaCha12::from_seed(&seed_from_os());
+                    Self::computer_function_thread(job, &mut || rng.next_u64(), &mut search_clock());
+                }))
+            })),
         )
     }
 
@@ -783,6 +789,40 @@ impl GraphwarComputerPlayerManager {
         true
     }
 
+    /// Linux 0x47a300、Android 0x4afef0。0x438780 解开 136 B 捕获块，
+    /// 0x438810 交给这个关联函数。next 和 now 提供随机流与单调钟。
+    /// 0x47a43b..0x47a4b0 发送失败时只析构返回的种群，不重试也不发事件。
+    pub fn computer_function_thread(
+        job: ComputerFunctionThread,
+        next: &mut dyn FnMut() -> u64,
+        now: &mut dyn FnMut() -> std::time::Duration,
+    ) {
+        let ComputerFunctionThread {
+            sender,
+            mask,
+            population,
+            positions,
+            life,
+            turn_data,
+            functions,
+            teams,
+            turn,
+            params,
+            mode,
+            through_obstacles,
+        } = job;
+        let mut ai = GraphwarFunctionEvolutionator::new(
+            mask, positions, life, turn_data, functions, teams, mode, params.limit, through_obstacles,
+        );
+        // 0x47a388 / 0x47a393 构造与分支使用同一个模式字节。
+        let search = params.search(mode);
+        let result = match mode {
+            VarMode::Normal => ai.calculate_functions(turn, population, &search, next, now),
+            VarMode::DiffEq => ai.calculate_functions_old(turn, population, &search, next, now),
+        };
+        let _ = sender.send(result); // 0x47a436，正常交付由下一次 handle_tick 取走
+    }
+
     /// `0x4785f0`。try_recv 返回 Err 时保留任务。成功时第一个体直接决定发送文本。
     pub fn handle_tick(&mut self) -> Vec<u32> {
         let mut completed = Vec::new();
@@ -836,76 +876,6 @@ fn search_clock() -> impl FnMut() -> std::time::Duration {
 #[cfg(feature = "gdext-bindings")]
 fn search_clock() -> impl FnMut() -> std::time::Duration {
     crate::_scaffold::bot_workers::WORKERS.clock()
-}
-
-impl ComputerFunctionThread {
-    /// Linux `0x47a300`。模式字节同时传给构造器并选择新旧搜索。
-    fn run(self) {
-        let Self {
-            sender,
-            mask,
-            population,
-            positions,
-            life,
-            turn_data,
-            functions,
-            teams,
-            turn,
-            params,
-            mode,
-            through_obstacles,
-        } = self;
-        let soldier = turn.soldier_id;
-        let p = params.search(mode);
-        computer_function_thread(
-            mode == VarMode::DiffEq,
-            || {
-                GraphwarFunctionEvolutionator::new(
-                    mask,
-                    positions,
-                    life,
-                    turn_data,
-                    functions,
-                    teams,
-                    mode,
-                    params.limit,
-                    through_obstacles,
-                )
-            },
-            |mut ai| {
-                let mut rng = ChaCha12::from_seed(&seed_from_os());
-                let mut next = || rng.next_u64();
-                let initial = ai.functions.lock().unwrap().get_function(soldier);
-                let (origin, flip) = ai.shooter_origin(soldier);
-                GraphwarFunctionEvolutionator::calculate_functions_old(
-                    initial,
-                    &p,
-                    mode,
-                    origin,
-                    flip,
-                    &mut next,
-                    &mut search_clock(),
-                    |tokens, phase| ai.score_function(tokens, soldier, phase.step()),
-                )
-            },
-            |mut ai| {
-                let mut rng = ChaCha12::from_seed(&seed_from_os());
-                let mut next = || rng.next_u64();
-                let (origin, flip) = ai.shooter_origin(soldier);
-                GraphwarFunctionEvolutionator::calculate_functions(
-                    population,
-                    &p,
-                    mode,
-                    origin,
-                    flip,
-                    &mut next,
-                    &mut search_clock(),
-                    |tokens, phase| ai.score_function(tokens, soldier, phase.step()),
-                )
-            },
-            |result| sender.send(result).is_ok(),
-        );
-    }
 }
 
 #[cfg(test)]
@@ -1099,25 +1069,4 @@ mod tests {
             assert_eq!(name.len(), len, "{name}");
         }
     }
-}
-
-/// Linux `0x47a300`，Android `0x4afef0`。构造 → 按模式选择一次搜索 → 尝试发回。
-/// 返回 bool 仅供调用方检查通道，原版直接析构未送达的种群。
-pub fn computer_function_thread<P, R>(
-    use_old: bool,
-    make: impl FnOnce() -> P,
-    calc_old: impl FnOnce(P) -> R,
-    calc_new: impl FnOnce(P) -> R,
-    send: impl FnOnce(R) -> bool,
-) -> bool {
-    // ① 0x4aff50
-    let evo = make();
-    // ② 0x4aff58 的分支：位 0 == 0 ⇒ 新算法，否则老算法
-    let result = if use_old {
-        calc_old(evo)
-    } else {
-        calc_new(evo)
-    };
-    // ③ 0x4affd0
-    send(result)
 }

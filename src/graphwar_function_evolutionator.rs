@@ -9,6 +9,7 @@
 //! 运行时用 40 万样本核过一遍（`tools/hook_token_tags.js`），
 //! 实测频率与下表逐项吻合到小数点后第二位。
 
+use crate::graphwar_computer_player_manager::TurnInfo;
 use crate::graphwar_function_manager::GraphwarFunctionData;
 use crate::graphwar_life_manager::{GraphwarLifeData, Status};
 use crate::graphwar_plane_pos_manager::GraphwarPlanePosData;
@@ -1145,6 +1146,42 @@ impl GraphwarFunctionEvolutionator {
         self.score_function(&prepared, owner, phase.step())
     }
 
+    /// Linux 0x51b440，普通模式。捕获的旧种群直接进入代循环。
+    pub fn calculate_functions(
+        &mut self,
+        turn: TurnInfo,
+        previous: Vec<Individual>,
+        p: &Params,
+        next: &mut dyn FnMut() -> u64,
+        now: &mut dyn FnMut() -> std::time::Duration,
+    ) -> Vec<Individual> {
+        let owner = turn.soldier_id;
+        let (origin, flip) = self.shooter_origin(owner);
+        Self::calculate_functions_with_score(
+            previous, p, self.mode, origin, flip, next, now,
+            |tokens, phase| self.score_function(tokens, owner, phase.step()),
+        )
+    }
+
+    /// Linux 0x51d080，Android 0x413da0。0x51d10c 从工作线程的函数副本
+    /// 取当前射手的候选。旧种群随参数移入，0x51e650..0x51e6ac 在返回前释放。
+    pub fn calculate_functions_old(
+        &mut self,
+        turn: TurnInfo,
+        _previous: Vec<Individual>,
+        p: &Params,
+        next: &mut dyn FnMut() -> u64,
+        now: &mut dyn FnMut() -> std::time::Duration,
+    ) -> Vec<Individual> {
+        let owner = turn.soldier_id;
+        let initial = self.functions.lock().unwrap().get_function(owner);
+        let (origin, flip) = self.shooter_origin(owner);
+        Self::calculate_functions_old_with_score(
+            initial, p, self.mode, origin, flip, next, now,
+            |tokens, phase| self.score_function(tokens, owner, phase.step()),
+        )
+    }
+
     /// Linux `0x51b440`，普通模式。由线程移交上一轮存活者，开局为空。
     /// 原版 `0x51b71e` 先记时，`0x51b7cd` 每代入口判断是否已经超过 25 秒。
     /// 未跑任何一代时原样返回输入，不重评、不排序、不补槽。
@@ -1152,7 +1189,7 @@ impl GraphwarFunctionEvolutionator {
     /// 和旧入口一样，用注入的时钟和随机流复现实验，`score` 接收已修正序列。
     /// 逐位对拍见 `tools/evolution_search_oracle.py` 和对应测试。
     #[allow(clippy::too_many_arguments)]
-    pub fn calculate_functions<F>(
+    pub fn calculate_functions_with_score<F>(
         previous: Vec<Individual>,
         p: &Params,
         mode: VarMode,
@@ -1203,7 +1240,7 @@ impl GraphwarFunctionEvolutionator {
     /// 随机子段复用已验证的生成/补齐/微调；本次 `mutate_function` 子段通过
     /// 现有 40 条同流机器码夹具（token 标签、CONST 有效载荷逐位；非 CONST
     /// 未初始化载荷不比较）。完整线程对拍见 `tools/evolution_search_oracle.py`。
-    pub fn calculate_functions_old<F>(
+    pub fn calculate_functions_old_with_score<F>(
         initial: Option<MathFunction>,
         p: &Params,
         mode: VarMode,
@@ -1309,7 +1346,7 @@ mod old_evolution_tests {
         let zero = Evaluation { score: 0.0, dist: 0.0, hits: 0, esi: 0 };
         for input in [Some(Vec::new()), Some(parse("2+3"))] {
             let expected = MathFunction::simplify_recursive(input.as_ref().unwrap(), &mut 0);
-            let out = GraphwarFunctionEvolutionator::calculate_functions_old(
+            let out = GraphwarFunctionEvolutionator::calculate_functions_old_with_score(
                 input.map(MathFunction::from_tokens), &config(0, 40), VarMode::DiffEq, (0.0, 0.0), false,
                 &mut || panic!("Some must not initialize randomly"), &mut || Duration::ZERO,
                 |_, _| panic!("zero generations must not score"),
@@ -1318,7 +1355,7 @@ mod old_evolution_tests {
         }
         let mut rng = ChaCha12::from_seed(&[7; 32]);
         let mut draws = 0;
-        let out = GraphwarFunctionEvolutionator::calculate_functions_old(
+        let out = GraphwarFunctionEvolutionator::calculate_functions_old_with_score(
             None, &config(0, 40), VarMode::Normal, (0.0, 0.0), false,
             &mut || { draws += 1; rng.next_u64() }, &mut || Duration::ZERO,
             |_, _| panic!("zero generations must not score"),
@@ -1331,7 +1368,7 @@ mod old_evolution_tests {
     #[test]
     fn normal_strips_old_offset_then_uses_unrounded_mirrored_correction() {
         let mut phases = Vec::new();
-        let out = GraphwarFunctionEvolutionator::calculate_functions_old(
+        let out = GraphwarFunctionEvolutionator::calculate_functions_old_with_score(
             Some(MathFunction::from_text("x+7")), &config(1, 1), VarMode::Normal, (2.0, 3.1256789), true,
             &mut || panic!("one incumbent consumes no RNG"), &mut || Duration::ZERO,
             |prepared, phase| {
@@ -1355,7 +1392,7 @@ mod old_evolution_tests {
         let mut rng = ChaCha12::from_seed(&[11; 32]);
         let mut coarse = Vec::new();
         let mut fine_calls = 0;
-        let out = GraphwarFunctionEvolutionator::calculate_functions_old(
+        let out = GraphwarFunctionEvolutionator::calculate_functions_old_with_score(
             Some(MathFunction::from_text("x")), &config(1, 3), VarMode::DiffEq, (0.0, 0.0), false,
             &mut || rng.next_u64(), &mut || Duration::ZERO,
             |prepared, phase| {
@@ -1391,7 +1428,7 @@ mod old_evolution_tests {
     fn all_fine_failures_keep_incumbent_and_continue_next_generation() {
         let mut coarse_calls = 0;
         let mut fine_calls = 0;
-        let out = GraphwarFunctionEvolutionator::calculate_functions_old(
+        let out = GraphwarFunctionEvolutionator::calculate_functions_old_with_score(
             Some(MathFunction::from_text("x")), &config(3, 1), VarMode::DiffEq, (0.0, 0.0), false,
             &mut || panic!("no mutation slots"), &mut || Duration::ZERO,
             |_, phase| match phase {
@@ -1411,7 +1448,7 @@ mod old_evolution_tests {
         let mut clock = [Duration::from_secs(100), Duration::from_secs(125),
                          Duration::new(125, 1)].into_iter();
         let mut scores = 0;
-        let out = GraphwarFunctionEvolutionator::calculate_functions_old(
+        let out = GraphwarFunctionEvolutionator::calculate_functions_old_with_score(
             Some(MathFunction::from_text("x")), &config(3, 1), VarMode::DiffEq, (0.0, 0.0), false,
             &mut || panic!("no mutation slots"), &mut || clock.next().unwrap(),
             |_, _| { scores += 1; Evaluation::scalar(4.0) },
@@ -1419,7 +1456,7 @@ mod old_evolution_tests {
         assert_eq!(scores, 2);
         assert_eq!(out[0].score, 4.0);
         let mut clock = [Duration::ZERO, Duration::from_secs(26)].into_iter();
-        let out = GraphwarFunctionEvolutionator::calculate_functions_old(
+        let out = GraphwarFunctionEvolutionator::calculate_functions_old_with_score(
             Some(MathFunction::from_text("2+3")), &config(3, 1), VarMode::DiffEq, (0.0, 0.0), false,
             &mut || panic!("no mutation slots"), &mut || clock.next().unwrap(),
             |_, _| panic!("budget checked before scoring"),
@@ -1434,7 +1471,7 @@ mod old_evolution_tests {
             let mut rng = ChaCha12::from_seed(&[27; 32]);
             let mut coarse_calls = 0;
             let mut fine_calls = 0;
-            let out = GraphwarFunctionEvolutionator::calculate_functions_old(
+            let out = GraphwarFunctionEvolutionator::calculate_functions_old_with_score(
                 Some(MathFunction::from_text("x+2*3")), &config(2, 40), VarMode::DiffEq, (0.0, 0.0), false,
                 &mut || rng.next_u64(), &mut || Duration::ZERO,
                 |prepared, phase| {

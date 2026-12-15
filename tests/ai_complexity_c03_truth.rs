@@ -360,7 +360,7 @@ fn ga_callers_score_shifted_tokens_but_store_uncorrected_source_tokens() {
     //    and stores uncorrected source tokens.
     let mut seen_lens = Vec::new();
     let old_ctx = empty_ctx(&mask, &targets, 5, &teams);
-    let old_out = GraphwarFunctionEvolutionator::calculate_functions_old(
+    let old_out = GraphwarFunctionEvolutionator::calculate_functions_old_with_score(
         Some(MathFunction::from_text("0*0")),
         &Params { generations: 1, population: 1, per_slot: 5, limit: 5 },
         VarMode::Normal,
@@ -380,7 +380,7 @@ fn ga_callers_score_shifted_tokens_but_store_uncorrected_source_tokens() {
 
     // 3) calculate_functions_old (DiffEq mode) passes source_len unchanged.
     let mut seen_diffeq_lens = Vec::new();
-    let old_diffeq = GraphwarFunctionEvolutionator::calculate_functions_old(
+    let old_diffeq = GraphwarFunctionEvolutionator::calculate_functions_old_with_score(
         Some(MathFunction::from_text("sin(x)")),
         &Params { generations: 1, population: 1, per_slot: 5, limit: 5 },
         VarMode::DiffEq,

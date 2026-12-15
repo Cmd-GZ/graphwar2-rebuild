@@ -1,5 +1,4 @@
-//! T109 P6–P9 落码的验收：play_screen_control `clear_state` + root_node 2 条
-//! + computer_player_manager `computer_function_thread`。
+//! T109 的界面与启动参数回归。机器人真实线程的对拍见 evolution_search_truth.rs。
 //!
 //! 期望值全部来自 arm64 反汇编的立即数 / 分支 / 尾调用目标。
 //!
@@ -8,11 +7,9 @@
 //! | `clear_state_clears_the_debug_label` | 字段 `+0x38` 的 RichTextLabel 被清一次 | **观测**（`0x3deb38 b 0x7b5858`） |
 //! | `show_pop_up_sets_visible_true` | 命中 ⇒ `set_visible(true)`；未命中 ⇒ 什么都不做 | **观测**（`0x3a5e84 mov w1,#0x1` + `0x3a5ea4 b set_visible`） |
 //! | `help_predicate_is_or_two_equals_fourteen` | `(kind\|2)==0xe` ⇔ 打印并退出 | **观测**（`0x3ab1dc orr` / `0x3ab1e0 cmp`） |
-//! | `thread_branch_selects_old_or_new` | `use_old` ⇒ 老算法，否则新算法；最后一定 send | **观测**（`0x4aff58 tbz` / `0x4aff88` / `0x4affc0` / `0x4affd0`） |
 
 #![allow(dead_code)]
 
-use gw2_rebuild::graphwar_computer_player_manager::computer_function_thread;
 use gw2_rebuild::graphwar_play_screen_control::{DebugLabelSink, GraphwarPlayScreenControl};
 use gw2_rebuild::graphwar_root_node::{
     classify_cli_error, show_pop_up, HelpOutcome, PopUpHost, CLAP_ERROR_INNER_SIZE,
@@ -127,88 +124,4 @@ fn help_predicate_is_or_two_equals_fourteen() {
             "kind={kind:#x} 不该进打印臂"
         );
     }
-}
-
-// ── computer_function_thread ─────────────────────────────────────────────────
-
-#[test]
-fn thread_branch_selects_old_or_new() {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-    let log = Rc::new(RefCell::new(Vec::<&'static str>::new()));
-
-    // 老算法（`0x4aff88`）
-    let l = log.clone();
-    let ok = computer_function_thread(
-        true,
-        move || {
-            l.borrow_mut().push("new_evolutionator");
-            7u32
-        },
-        {
-            let l = log.clone();
-            move |x| {
-                l.borrow_mut().push("calculate_functions_old");
-                x + 1
-            }
-        },
-        {
-            let l = log.clone();
-            move |x| {
-                l.borrow_mut().push("calculate_functions");
-                x + 100
-            }
-        },
-        {
-            let l = log.clone();
-            move |r| {
-                l.borrow_mut().push("send");
-                assert_eq!(r, 8);
-                true
-            }
-        },
-    );
-    assert!(ok);
-    assert_eq!(
-        *log.borrow(),
-        vec!["new_evolutionator", "calculate_functions_old", "send"]
-    );
-
-    // 新算法（`0x4affc0`）——`tbz w25,#0` 为 0 的那支
-    let log2 = Rc::new(RefCell::new(Vec::<&'static str>::new()));
-    let l = log2.clone();
-    let ok = computer_function_thread(
-        false,
-        move || {
-            l.borrow_mut().push("new_evolutionator");
-            7u32
-        },
-        {
-            let l = log2.clone();
-            move |x| {
-                l.borrow_mut().push("calculate_functions_old");
-                x + 1
-            }
-        },
-        {
-            let l = log2.clone();
-            move |x| {
-                l.borrow_mut().push("calculate_functions");
-                x + 100
-            }
-        },
-        {
-            let l = log2.clone();
-            move |r| {
-                l.borrow_mut().push("send");
-                assert_eq!(r, 107);
-                false
-            }
-        },
-    );
-    assert!(!ok, "send 的结果原样返回");
-    assert_eq!(
-        *log2.borrow(),
-        vec!["new_evolutionator", "calculate_functions", "send"]
-    );
 }

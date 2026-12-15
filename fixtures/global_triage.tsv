@@ -1636,7 +1636,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4785f0	graphwar_computer_player_manager.rs::GraphwarComputerPlayerManager::handle_tick	0x9d0	0x9ce	src/graphwar_computer_player_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x478fc0	graphwar_computer_player_manager.rs::GraphwarComputerPlayerManager::add_computer_player	0x560	0x558	src/graphwar_computer_player_manager.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x479520	graphwar_computer_player_manager.rs::GraphwarComputerPlayerManager::handle_turn_info_event	0xde0	0xdd6	src/graphwar_computer_player_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x47a300		0x220	0x212	—	—	real-missing	region:game	L5-region	1	0	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x47a300	graphwar_computer_player_manager.rs::GraphwarComputerPlayerManager::computer_function_thread	0x220	0x212	src/graphwar_computer_player_manager.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x47a300..0x47a512，Android 0x4afef0 GraphwarComputerPlayerManager::computer_function_thread，计于 0x47a300，执行见 tools/worker_delivery_oracle.py
 0x47a520	graphwar_computer_player_manager.rs::GraphwarComputerPlayerManager::handle_entity_removed_event	0x1a0	0x192	src/graphwar_computer_player_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x47a6c0		0x20	0x20	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x47a6e0		0x20	0x20	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
