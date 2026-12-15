@@ -96,6 +96,7 @@ import value_sites  # noqa: E402
 import server_table_sites  # noqa: E402
 import media_drop_sites  # noqa: E402
 import classdb_sites  # noqa: E402
+import diagnostic_sites  # noqa: E402
 import parser_sites  # noqa: E402
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64  # noqa: E402
 from capstone.x86 import (  # noqa: E402
@@ -1049,6 +1050,31 @@ def observed_entries(ctx, starts, cov):
                     attributed="entry", evid="观测 注册四个方法，两次调用 0x4dec00。见 tools/lan_entry_oracle.py")
     out.update(classdb_entries(ctx, starts, cov, out))
     out.update(rng_entries(ctx, starts, cov, out))
+    out.update(diagnostic_entries(ctx, starts, cov, out))
+    return out
+
+
+def diagnostic_entries(ctx, starts, cov, previous):
+    """按错误接口和原版输出核对。宏生成的格式化器不增加业务方法。"""
+    tables = diagnostic_sites.error_tables(ctx)
+    slots = diagnostic_sites.error_slots(ctx, tables)
+    out = {}
+
+    def put(pc, cls, sub, name, note, module="—"):
+        if pc not in starts or pc in cov or pc in previous or pc in out:
+            raise ValueError(f'{pc:#x}: diagnostic entry collision')
+        out[pc] = dict(cls=cls, sub=sub, layer="L6-diagnostic", module=module,
+                       name=name, attributed="entry",
+                       evid=f"观测 {note}。见 tools/diagnostic_sites.py")
+
+    for pc, (role, refs) in diagnostic_sites.exclusive(ctx, slots).items():
+        put(pc, CLS_STD, "spec-error", "core::error::Error " + role,
+            f"Error 表槽 {refs}，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址")
+    kinds = {"std": (CLS_STD, "spec-fmt"), "third": (CLS_OTHER, "third-party"),
+             "derive": (CLS_OTHER, "macro-derive")}
+    for pc, (kind, name, note) in diagnostic_sites.formatters(ctx).items():
+        module = "src/function_token.rs" if kind == "derive" else "—"
+        put(pc, *kinds[kind], name, note, module)
     return out
 
 
@@ -1823,6 +1849,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）\n")
         fh.write("# L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。\n")
         fh.write("# L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。\n")
+        fh.write("# L6-diagnostic 为错误接口与原版诊断输出使用的格式化器，见 tools/diagnostic_sites.py。\n")
         fh.write("# L6-rng 为线程随机源的 u32、u64 取数入口，见 tools/random_stream_oracle.py。\n")
         fh.write("# L6-classdb 为方法注册、虚方法包装、占位实例报错及切段，见 classdb_bindings.tsv。\n")
         fh.write("# L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。\n")
@@ -3822,6 +3849,9 @@ def cmd_write_diff(old_path, path=None):
         elif n["layer"] == "L6-drawer":
             add("callback" if n["sub"] == "closure-in-fn" else "vtable-shim",
                 a, n["evid"], "fixtures/drawer_callbacks.tsv")
+        elif n["layer"] == "L6-diagnostic":
+            add("std-mono" if n["cls"] == CLS_STD else n["sub"],
+                a, n["evid"], "tools/diagnostic_sites.py")
         elif n["layer"] == "L6-rng":
             add("third-party", a, n["evid"], "tools/random_stream_oracle.py")
         elif n["layer"] == "L6-classdb":

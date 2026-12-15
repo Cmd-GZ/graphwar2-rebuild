@@ -173,6 +173,8 @@
 
 〔观测〕`GraphwarRootNode::user_args`（Android `0x3ab2bc`）保留首个 `--` 后的参数。`broker_address` 是字段名，帮助页列出 `--broker-address`。五个选项都能用下划线别名，重复会导致整组回退。两端实测见[启动参数](06-verification.md#60-启动参数与崩溃报告)。原版 Linux 2.0.60 的 `-- --help` 给出 `--broadcast-port` 默认 42968、`--logger-port` 默认 46868、`--server-port` 省略时由系统分配。前两个字段在填入默认值后必须有值，玩家可以省略这两个参数。五项字段的槽地址见 `fixtures/user_args_table.tsv`。目录、广播和本机服务端的按钮接线分别见[§47](06-verification.md#47-global-房间列表与启动参数)、[§50](06-verification.md#50-局域网广播器与大厅端口) 和 [§51](06-verification.md#51-本机服务端与房间广播)。
 
+〔观测〕收到 `ConnectionRemoved` 会把断线原因的 `Option<String>` 调试表示写到标准输出。未提供原因时，弹窗显示默认文案。提供空字符串时，弹窗保留空串。两条方向错误的事件在房间和回放中也各有一行诊断。这些行没有进入下述 HTTP 日志。见[网络诊断对照](06-verification.md#99-网络诊断与格式化入口)。
+
 〔观测〕即使未开房或关闭目录发现，根节点仍会启动独立的 [HTTP 日志服务](06-verification.md#95-调试日志和线程本地槽)。原版与复原端都在全部 IPv4 接口上监听，首选端口不可用时重试端口 0。每次读取 `/log` 都可能返回含路径的完整进程内日志，未见鉴权。防火墙需考虑动态端口。
 
 ---

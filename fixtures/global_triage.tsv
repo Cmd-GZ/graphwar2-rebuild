@@ -4,6 +4,7 @@
 # 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）
 # L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。
 # L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。
+# L6-diagnostic 为错误接口与原版诊断输出使用的格式化器，见 tools/diagnostic_sites.py。
 # L6-rng 为线程随机源的 u32、u64 取数入口，见 tools/random_stream_oracle.py。
 # L6-classdb 为方法注册、虚方法包装、占位实例报错及切段，见 classdb_bindings.tsv。
 # L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。
@@ -521,10 +522,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3e69b0		0x320	0x71	—	—	unknown	no-evidence	L-none	6	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3e6cd0		0x120	0x117	—	—	na:other	prop:third	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x3e6df0		0x1e0	0x1db	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x3e6fd0		0x10	0xd	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x3e6fe0		0x10	0x3	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x3e6ff0		0x10	0x1	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x3e7000		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x3e6fd0	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x953528，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x3e6fe0	core::error::Error source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x953518，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x3e6ff0	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x953538，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x3e7000	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x953520，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x3e7010		0x2a0	0x29c	—	—	unknown	no-evidence	L-none	7	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3e72b0		0x60	0x52	—	—	na:other	prop:third	L4-prop	90	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x3e7310		0x90	0x8b	—	—	unknown	no-evidence	L-none	8	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -1427,9 +1428,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x45fca0		0x90	0x88	—	—	unknown	no-evidence	L-none	6	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x45fd30		0x220	0x6e	—	—	real-missing	prop:game	L4-prop	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x45ff50		0x160	0xc3	—	—	real-missing	prop:game	L4-prop	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x4600b0		0x10	0xd	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（description() is deprecated; use Displaycalled `Result::）⇒ gdext 侧产物
-0x4600c0		0x10	0x1	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4600d0		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4600b0	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9577c0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x4600c0	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9577d0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x4600d0	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9577b8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x4600e0	—	0x100	0x100	src/graphwar_function_evolutionator.rs	hard	na:std-mono	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:std-mono
 0x4601e0	core::slice::sort::shared::pivot::median3_rec	0x110	0x10e	—	entry	na:std-mono	spec-sort	L6-contact	1	0	观测 GraphwarShotCalculator::remove_duplicate_hits 排序。26 组输入在 Linux 和 Mac 各切片分别访问 68 次。名称据 Mac 符号和调用路径指认，见 fixtures/contact_sites.tsv
 0x4602f0	—	0x100	0x100	src/graphwar_function_evolutionator.rs	hard	na:std-mono	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:std-mono
@@ -1483,7 +1484,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x461830		0x60	0x60	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（ConvertErrorvalueNullRawGdWrongObjectTypeI8U8I16U16I32U3）⇒ gdext 侧产物
 0x461890		0x210	0x20a	—	—	na:other	third-party	L1-location	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tiny_http-0.12.0/src/request.rs
 0x461aa0		0x200	0x1f3	—	—	na:other	third-party	L1-location	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tiny_http-0.12.0/src/request.rs
-0x461ca0		0x30	0x23	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x461ca0	Discriminant 的有符号 64 位整数格式化	0x30	0x23	—	entry	na:std-mono	spec-fmt	L6-diagnostic	0	1	观测 0x95a0e8，两个事件处理器的默认臂均执行，另测 i64 边界。见 tools/diagnostic_sites.py
 0x461cd0		0x110	0x109	—	—	na:gdext-glue	prop:gdext	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x461de0		0x110	0x109	—	—	na:gdext-glue	prop:gdext	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x461ef0		0x110	0x109	—	—	unknown	str-weak-game	L3-str	1	0	只命中**弱**游戏词（wrong reference passed inexplicit panicnew_conne）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
@@ -1734,13 +1735,13 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x47ebe0		0x200	0x1f3	—	—	real-missing	region:game	L5-region	13	0	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x47ede0		0x160	0x156	—	—	real-missing	region:game	L5-region	3	0	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x47ef40		0x160	0x155	—	—	real-missing	region:game	L5-region	5	0	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x47f0a0		0x10	0xd	—	—	real-missing	str-game	L3-str	0	1	引用**强**游戏侧串（res:// / 类名 / 场景文件）：description() is deprecated; use Displaycalled `Result::unwrap()
-0x47f0b0		0x10	0x3	—	—	real-missing	region:game	L5-region	0	3	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x47f0c0		0x10	0x1	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x47f0d0		0x10	0xe	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x47f0a0	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x957880，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x47f0b0	core::error::Error cause/source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	3	观测 Error 表槽 0x957870, 0x957888, 0x95e228，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x47f0c0	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x957890，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x47f0d0	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x957878，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x47f0e0		0x320	0x31d	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x47f400	rand 线程取一个 u32	0xd0	0xc4	—	entry	na:other	third-party	L6-rng	3	0	观测 FDE 止于 0x47f4c4，3 处直接调用。共享 0x751610 四块生成和 0x750270 重新播种，交错取数与跨块验证见 tools/random_stream_oracle.py
-0x47f4d0		0x50	0x46	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：DiscriminantIsPoisonedCustomgraphwarrust::player_showcase::Playe
+0x47f4d0	core::mem::Discriminant 的 Debug	0x50	0x46	—	entry	na:std-mono	spec-fmt	L6-diagnostic	0	0	观测 0x3e010c、0x3e428d 引用，0x47f4da 只取 12 字节，0x95a0e8 分派内层整数。见 tools/diagnostic_sites.py
 0x47f520		0x1e0	0x1d7	—	—	real-missing	region:game	L5-region	29	0	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x47f700	rand BlockRng::next_u64	0x190	0x105	—	entry	na:other	third-party	L6-rng	28	0	观测 FDE 止于 0x47f805，28 处直接调用。共享 0x751610 四块生成和 0x750270 重新播种，交错取数与跨块验证见 tools/random_stream_oracle.py
 0x47f890		0x90	0x8b	—	—	na:gdext-glue	loc-gdext	L1-location	159	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs
@@ -1751,7 +1752,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x47fb90		0x160	0x15e	—	—	na:gdext-glue	loc-gdext	L1-location	257	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs
 0x47fcf0		0x70	0x62	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x47fd60	function_token.rs::FunctionToken::new	0x250	0x249	src/function_token.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x47fd60..0x47ffa9，Android 0x3c0da0 FunctionToken::new，计于 0x47fd60，执行见 tools/math_function_oracle.py
-0x47ffb0		0x1e0	0x1d2	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：VAR_XVAR_YVAR_DYADDUNARY_MINUSDIVIDEPOWLOGLNEXPABSSINCOSTANCONST
+0x47ffb0	<&FunctionToken as Debug>::fmt	0x1e0	0x1d2	src/function_token.rs	entry	na:other	macro-derive	L6-diagnostic	0	0	观测 数学函数的四处引用，Linux 与 Android 对拍 20 个判别值，Mac 具名。见 tools/function_token_oracle.py。见 tools/diagnostic_sites.py
 0x480190		0x10	0x9	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4801a0		0xd	0x18	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4801ad		0x33	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -2200,24 +2201,24 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4dbda0		0xe0	0xd1	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4dbe80		0x120	0xb	—	—	na:gdext-glue	prop:gdext	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x4dbfa0		0x1c0	0xc3	—	—	real-missing	prop:game	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x4dc160		0x10	0xd	—	—	unknown	no-evidence	L-none	0	2	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4dc170		0x10	0xd	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4dc180		0x10	0xd	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4dc160	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x95e220, 0x95f630，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x4dc170	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x95f720，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x4dc180	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x95f6a8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x4dc190		0x10	0x3	—	—	unknown	no-evidence	L-none	0	5	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4dc1a0		0x10	0x3	—	—	unknown	no-evidence	L-none	0	2	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4dc1b0		0x10	0x3	—	—	unknown	no-evidence	L-none	0	2	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4dc1c0		0x10	0x1	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4dc1d0		0x10	0x1	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4dc1e0		0x10	0x1	—	—	unknown	no-evidence	L-none	0	2	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4dc1f0		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4dc200		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4dc210		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4dc220		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4dc1a0	core::error::Error cause/source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x95f698, 0x95f6b0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x4dc1b0	core::error::Error cause/source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x95f710, 0x95f728，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x4dc1c0	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x95f6b8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x4dc1d0	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x95f730，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x4dc1e0	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x95e230, 0x95f640，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x4dc1f0	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x95f718，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x4dc200	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x95f628，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x4dc210	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x95e218，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x4dc220	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x95f6a0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x4dc230		0xa0	0x93	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4dc2d0		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4dc2e0		0x70	0x64	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4dc350		0xa0	0x93	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4dc3f0		0xca	0x75	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（PoisonedSocketV4BotAddedTeamInfoNameInfolocation）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
+0x4dc3f0	chrono UTC 时间显示	0xca	0x75	—	entry	na:other	third-party	L6-diagnostic	0	0	观测 0x3e3a75、0x3e42ce 设置时间格式化回调，原版按固定 UTC 输出。见 tools/diagnostic_sites.py
 0x4dc4ba		0x36	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4dc4f0	EntityDrawer::ready [virtual]	0xc0	0xb6	src/entity_drawer.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4dc4f0..0x4dc5a6，EntityDrawer::ready [virtual]，派发 0x427b30。见 tools/classdb_sites.py
 0x4dc5b0		0x30	0x2b	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -3381,7 +3382,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x53bf80		0x260	0x25c	—	—	na:other	prop:third	L4-prop	15	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x53c1e0		0x170	0x16b	—	—	na:other	prop:third	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x53c350		0x160	0x160	—	—	na:other	prop:third	L4-prop	6	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x53c4b0		0x10	0x3	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x53c4b0	core::error::Error cause	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x964840，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x53c4c0		0x260	0x259	—	—	na:other	prop:third	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x53c720		0x400	0x3f4	—	—	na:other	third-party	L1-location	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/http-1.1.0/src/header/map.rs, /home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/hyper-util-0.1.6/src/client/legacy/client.rs
 0x53cb20		0x2c0	0x2bd	—	—	na:other	prop:third	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
@@ -3538,32 +3539,32 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x54a950		0xc0	0xba	—	—	na:other	region:third	L5-region	2	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x54aa10		0x40	0x38	—	—	na:other	region:third	L5-region	1	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x54aa50		0xc0	0xbe	—	—	na:other	region:third	L5-region	8	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54ab10		0x10	0xd	—	—	na:other	region:third	L5-region	0	5	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54ab20		0x10	0xd	—	—	na:other	region:third	L5-region	0	7	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54ab30		0x10	0xd	—	—	na:other	region:third	L5-region	0	4	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54ab40		0x10	0x3	—	—	na:other	region:third	L5-region	0	6	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54ab50		0x10	0x3	—	—	na:other	region:third	L5-region	0	6	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x54ab10	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	5	观测 Error 表槽 0x9644f0, 0x964568, 0x9645e0, 0x964838, 0x9648b0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x54ab20	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	7	观测 Error 表槽 0x964220, 0x964298, 0x964478, 0x9646d0, 0x964748, 0x9647c0, 0x964928，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x54ab30	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	4	观测 Error 表槽 0x964310, 0x964388, 0x964400, 0x964658，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x54ab40	core::error::Error cause/source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	6	观测 Error 表槽 0x9644e0, 0x9644f8, 0x964558, 0x9645d0, 0x964828, 0x9648a0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x54ab50	core::error::Error cause/source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	6	观测 Error 表槽 0x964300, 0x964318, 0x964378, 0x964390, 0x9643f0, 0x964648，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x54ab60		0x10	0x9	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54ab70		0x10	0x3	—	—	na:other	region:third	L5-region	0	3	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54ab80		0x10	0x1	—	—	na:other	region:third	L5-region	0	5	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54ab90		0x10	0x1	—	—	na:other	region:third	L5-region	0	4	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54aba0		0x10	0x1	—	—	na:other	region:third	L5-region	0	7	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54abb0		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54abc0		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54abd0		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54abe0		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54abf0		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54ac00		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54ac10		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54ac20		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54ac30		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54ac40		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54ac50		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54ac60		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54ac70		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54ac80		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54ac90		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54aca0		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x54ab70	core::error::Error cause/source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	3	观测 Error 表槽 0x9646c0, 0x9646d8, 0x9647b0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x54ab80	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	5	观测 Error 表槽 0x964500, 0x964578, 0x9645f0, 0x964848, 0x9648c0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x54ab90	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	4	观测 Error 表槽 0x964320, 0x964398, 0x964410, 0x964668，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x54aba0	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	7	观测 Error 表槽 0x964230, 0x9642a8, 0x964488, 0x9646e0, 0x964758, 0x9647d0, 0x964938，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x54abb0	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x964290，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x54abc0	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9647b8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x54abd0	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9643f8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x54abe0	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x964218，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x54abf0	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x964308，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x54ac00	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x964740，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x54ac10	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9648a8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x54ac20	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x964560，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x54ac30	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x964650，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x54ac40	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9646c8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x54ac50	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x964470，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x54ac60	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9645d8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x54ac70	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9644e8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x54ac80	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x964830，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x54ac90	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x964380，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x54aca0	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x964920，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x54acb0		0x27	0x4ec	—	—	na:other	region:third	L5-region	1	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x54acd7		0x486	—	—	—	na:other	region:third	L5-region	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x54b15d		0x7	—	—	—	na:other	region:third	L5-region	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -3662,8 +3663,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x5506c0		0x90	0x8e	—	—	na:other	region:third	L5-region	3	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x550750		0x100	0xa0	—	—	na:other	region:third	L5-region	2	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x550850		0xc0	0xba	—	—	na:other	region:third	L5-region	4	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x550910		0x10	0x3	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x550920		0x3	0x3	—	—	na:other	region:third	L5-region	0	3	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x550910	core::error::Error cause	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9645e8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x550920	core::error::Error cause	0x3	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	3	观测 Error 表槽 0x964408, 0x964660, 0x969290，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x550923		0x3d	0x33	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x550960		0x100	0xf9	—	—	na:other	third-party	L1-location	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/futures-channel-0.3.30/src/mpsc/mod.rs
 0x550a60		0x150	0x149	—	—	na:other	region:third	L5-region	22	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -3837,7 +3838,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x55bdda		0xc6	—	—	—	na:other	region:third	L5-region	0	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x55bea0		0x100	0xfe	—	—	na:other	region:third	L5-region	2	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x55bfa0		0x140	0xca	—	—	na:other	region:third	L5-region	2	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x55c0e0		0x10	0x3	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x55c0e0	core::error::Error cause	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9647c8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x55c0f0		0x470	0x468	—	—	na:other	third-party	L1-location	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/http-1.1.0/src/header/map.rs
 0x55c560		0x530	0x521	—	—	na:other	third-party	L1-location	3	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/http-1.1.0/src/header/map.rs
 0x55ca90		0x140	0x13e	—	—	na:other	region:third	L5-region	4	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -3927,15 +3928,15 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x567720		0xe0	0xdc	—	—	na:other	region:third	L5-region	8	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x567800		0xa0	0x9a	—	—	na:other	region:third	L5-region	20	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5678a0		0x480	0x479	—	—	na:other	region:third	L5-region	5	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x567d20		0x10	0xd	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x567d30		0x10	0xd	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x567d20	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x968620，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x567d30	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x968408，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x567d40		0x20	0x11	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x567d60		0x10	0x3	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x567d70		0x10	0x3	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x567d80		0x10	0x1	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x567d90		0x10	0x1	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x567da0		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x567db0		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x567d60	core::error::Error source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9683f8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x567d70	core::error::Error source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x968610，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x567d80	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x968418，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x567d90	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x968630，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x567da0	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x968618，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x567db0	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x968400，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x567dc0		0x30	0x29	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x567df0		0x150	0x142	—	—	na:other	region:third	L5-region	6	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x567f40		0x10	0x1	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -4404,15 +4405,15 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x58aaf0		0x90	0x86	—	—	na:other	region:third	L5-region	1	0	布局局部性推断：region 0x580000 内硬证据 28 条里 27 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x58ab80		0x280	0x8e	—	—	na:other	region:third	L5-region	17	0	布局局部性推断：region 0x580000 内硬证据 28 条里 27 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x58ae00		0xb0	0xa2	—	—	na:other	region:third	L5-region	2	0	布局局部性推断：region 0x580000 内硬证据 28 条里 27 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x58aeb0		0x10	0xd	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x580000 内硬证据 28 条里 27 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x58aec0		0x10	0xd	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x580000 内硬证据 28 条里 27 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x58aeb0	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x969288，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x58aec0	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x969100，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x58aed0		0x10	0x8	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x580000 内硬证据 28 条里 27 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x58aee0		0x10	0x3	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x580000 内硬证据 28 条里 27 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x58aef0		0x10	0x3	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x580000 内硬证据 28 条里 27 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x58af00		0x10	0x1	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x580000 内硬证据 28 条里 27 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x58af10		0x10	0x1	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x580000 内硬证据 28 条里 27 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x58af20		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x580000 内硬证据 28 条里 27 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x58af30		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x580000 内硬证据 28 条里 27 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x58aee0	core::error::Error source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x969278，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x58aef0	core::error::Error source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9690f0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x58af00	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x969110，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x58af10	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x969298，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x58af20	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x969280，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x58af30	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9690f8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x58af40		0x170	0x164	—	—	na:other	region:third	L5-region	3	0	布局局部性推断：region 0x580000 内硬证据 28 条里 27 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x58b0b0		0x1c0	0x1b9	—	—	na:other	third-party	L1-location	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/hyper-util-0.1.6/src/client/legacy/client.rs
 0x58b270		0x630	0x628	—	—	na:other	third-party	L1-location	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/hyper-util-0.1.6/src/client/legacy/client.rs
@@ -4471,13 +4472,13 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x5911b0		0x60	0x57	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x591210		0x70	0x69	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x591280		0x10	0xa	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x591290		0x10	0xd	—	—	unknown	no-evidence	L-none	0	2	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x591290	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x969570, 0x969970，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x5912a0		0x20	0x12	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x5912c0		0x10	0x3	—	—	unknown	no-evidence	L-none	0	3	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x5912d0		0x10	0x3	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x5912e0		0x10	0x1	—	—	unknown	no-evidence	L-none	0	2	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x5912f0		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x591300		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x5912c0	core::error::Error cause	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	3	观测 Error 表槽 0x964570, 0x9648b8, 0x968628，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x5912d0	core::error::Error source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x969560，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x5912e0	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x969580, 0x969980，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x5912f0	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x969968，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x591300	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x969568，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x591310		0x100	0xff	—	—	na:other	prop:third	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x591410		0xc0	0xbe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x5914d0		0xb0	0xae	—	—	unknown	no-evidence	L-none	0	2	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -4565,10 +4566,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x597315		0x3b	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x597350		0x50	0x44	—	—	na:other	prop:third	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x5973a0		0xa0	0x96	—	—	na:other	prop:third	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x597440		0x10	0xd	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x597450		0x10	0x3	—	—	unknown	no-evidence	L-none	0	2	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x597460		0x10	0x1	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x597470		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x597440	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x969c78，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x597450	core::error::Error cause/source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x969c68, 0x969c80，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x597460	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x969c88，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x597470	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x969c70，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x597480		0xd0	0xc5	—	—	na:other	third-party	L1-location	2	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/url-2.5.2/src/lib.rs
 0x597550		0x1e0	0x1df	—	—	na:other	prop:third	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x597730		0x70	0x70	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
@@ -4675,10 +4676,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x59d170		0x40	0x38	—	—	na:other	prop:third	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x59d1b0		0x480	0x479	—	—	na:other	prop:third	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x59d630		0xc0	0xbe	—	—	na:other	prop:third	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x59d6f0		0x10	0xd	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x59d700		0x10	0x3	—	—	unknown	no-evidence	L-none	0	5	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x59d710		0x10	0x1	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x59d720		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x59d6f0	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x969de0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x59d700	core::error::Error cause/source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	5	观测 Error 表槽 0x968410, 0x969108, 0x969578, 0x969dd0, 0x969de8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x59d710	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x969df0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x59d720	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x969dd8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x59d730		0x58	0x350	—	—	na:other	prop:third	L4-prop	5	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x59d788		0x75	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x59d7fd		0x5a	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -4842,10 +4843,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x5a9870		0x30	0x26	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5a98a0		0x50	0x26	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5a98f0		0x70	0x41	—	—	na:other	region:third	L5-region	1	0	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5a9960		0x10	0xd	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5a9970		0x10	0x3	—	—	na:other	region:third	L5-region	0	2	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5a9980		0x10	0x1	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5a9990		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5a9960	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x96a5c0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x5a9970	core::error::Error cause/source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x96a5b0, 0x96a5c8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x5a9980	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x96a5d0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x5a9990	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x96a5b8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x5a99a0		0x80	0x7f	—	—	na:other	region:third	L5-region	1	0	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5a9a20		0x90	0x6f	—	—	na:other	region:third	L5-region	6	0	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5a9ab0		0xe0	0xdc	—	—	na:other	region:third	L5-region	0	0	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -4865,10 +4866,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x5aba70		0x5b0	0x5af	—	—	na:other	third-party	L1-location	3	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ipnet-2.9.0/src/parser.rs
 0x5ac020		0x4d0	0x4af	—	—	na:other	third-party	L1-location	2	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ipnet-2.9.0/src/parser.rs
 0x5ac4f0		0x110	0x10b	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5ac600		0x10	0xd	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5ac610		0x10	0x3	—	—	na:other	region:third	L5-region	0	2	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5ac620		0x10	0x1	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5ac630		0x30	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5ac600	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x96a9d0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x5ac610	core::error::Error cause/source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x96a9c0, 0x96a9d8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x5ac620	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x96a9e0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x5ac630	core::error::Error type_id	0x30	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x96a9c8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x5ac660		0x40	0x3b	—	—	na:other	region:third	L5-region	1	0	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5ac6a0		0x39	0x84	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5ac6d9		0x57	—	—	—	na:other	region:third	L5-region	0	0	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -5704,10 +5705,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x5fb660		0x40	0x3f	—	—	na:other	region:third	L5-region	1	0	布局局部性推断：region 0x5f0000 内硬证据 42 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5fb6a0		0xf	0x13f	—	—	na:other	region:third	L5-region	1	0	布局局部性推断：region 0x5f0000 内硬证据 42 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5fb6af		0x131	—	—	—	na:other	region:third	L5-region	0	0	布局局部性推断：region 0x5f0000 内硬证据 42 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5fb7e0		0x10	0xd	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x5f0000 内硬证据 42 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5fb7f0		0x10	0x3	—	—	na:other	region:third	L5-region	0	2	布局局部性推断：region 0x5f0000 内硬证据 42 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5fb800		0x10	0x1	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x5f0000 内硬证据 42 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5fb810		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x5f0000 内硬证据 42 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5fb7e0	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x96ce48，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x5fb7f0	core::error::Error cause/source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x96ce38, 0x96ce50，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x5fb800	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x96ce58，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x5fb810	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x96ce40，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x5fb820		0x70	0x62	—	—	na:other	region:third	L5-region	1	0	布局局部性推断：region 0x5f0000 内硬证据 42 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5fb890		0x5b	0x454	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x5f0000 内硬证据 42 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5fb8eb		0xb9	—	—	—	na:other	region:third	L5-region	0	0	布局局部性推断：region 0x5f0000 内硬证据 42 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -6497,11 +6498,11 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x669aa0		0x50	0x50	—	—	na:other	region:third	L5-region	1	0	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x669af0		0x170	0xaf	—	—	na:other	region:third	L5-region	7	2	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x669c60		0x70	0x66	—	—	na:other	region:third	L5-region	1	0	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x669cd0		0x10	0xd	—	—	na:other	region:third	L5-region	0	2	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x669ce0		0x10	0x3	—	—	na:other	region:third	L5-region	0	2	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x669cf0		0x10	0x1	—	—	na:other	region:third	L5-region	0	2	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x669d00		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x669d10		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x669cd0	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x970010, 0x970088，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x669ce0	core::error::Error cause/source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x970000, 0x970018，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x669cf0	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x970020, 0x970098，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x669d00	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x970008，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x669d10	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x970080，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x669d20		0x1d0	0x1c9	—	—	na:other	region:third	L5-region	2	0	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x669ef0		0x30	0x26	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x669f20		0xa0	0x9a	—	—	na:other	region:third	L5-region	1	0	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -6558,9 +6559,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x66dd20		0x60	0x5f	—	—	na:other	region:third	L5-region	1	0	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x66dd80		0x32	0xbb	—	—	na:other	region:third	L5-region	1	0	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x66ddb2		0x8e	—	—	—	na:other	region:third	L5-region	0	0	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x66de40		0x10	0xd	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x66de50		0x10	0x1	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x66de60		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x66de40	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x970f70，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x66de50	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x970f80，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x66de60	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x970f68，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x66de70		0x30	0x29	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x66dea0		0x20	0x11	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x66dec0		0x10	0x1	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -6820,14 +6821,14 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x681278		0x28	—	—	—	na:other	region:third	L5-region	0	0	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x6812a0		0x1d	0x2b	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x6812bd		0x1e3	—	—	—	na:other	region:third	L5-region	5	0	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x6814a0		0x10	0xd	—	—	na:other	region:third	L5-region	0	2	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x6814b0		0x10	0x3	—	—	na:other	region:third	L5-region	0	3	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x6814a0	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x972088, 0x9721a0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x6814b0	core::error::Error cause/source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	3	观测 Error 表槽 0x972078, 0x972090, 0x972410，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x6814c0		0x10	0x3	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x6814d0		0x10	0x1	—	—	na:other	region:third	L5-region	0	2	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x6814d0	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x972098, 0x9721b0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x6814e0		0x10	0x1	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x6814f0		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x6814f0	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x972080，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x681500		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x681510		0x40	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x681510	core::error::Error type_id	0x40	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x972198，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x681550		0x20	0x1d	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x681570		0x88	0x114	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x6815f8		0x78	—	—	—	na:other	region:third	L5-region	0	0	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -6897,10 +6898,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x683f20		0x20	0x15	—	—	na:other	region:third	L5-region	0	2	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x683f40		0x9	0x5a	—	—	na:other	region:third	L5-region	2	0	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x683f49		0x207	—	—	—	na:other	region:third	L5-region	2	0	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x684150		0x10	0xd	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x684160		0x10	0x3	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x684170		0x10	0x1	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x684180		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x684150	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x972408，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x684160	core::error::Error source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9723f8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x684170	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x972418，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x684180	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x972400，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x684190		0x200	0x200	—	—	na:other	region:third	L5-region	1	0	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x684390		0x220	0x21b	—	—	na:other	region:third	L5-region	1	0	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x6845b0		0xe0	0xd9	—	—	na:other	third-party	L1-location	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/hyper-1.4.1/src/body/incoming.rs
@@ -7424,7 +7425,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x6b2090		0x100	0xf6	—	—	na:other	third-party	L1-location	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/percent-encoding-2.3.1/src/lib.rs
 0x6b2190		0xd0	0xc6	—	—	na:other	third-party	L1-location	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/percent-encoding-2.3.1/src/lib.rs
 0x6b2260		0xc0	0x2c	—	—	unknown	no-evidence	L-none	3	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x6b2320		0x10	0x3	—	—	unknown	no-evidence	L-none	0	2	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x6b2320	core::error::Error cause	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x974658, 0x9746d0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x6b2330		0x1f0	0x1ed	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6b2520		0x750	0x750	—	—	na:other	third-party	L1-location	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/http-1.1.0/src/uri/mod.rs
 0x6b2c70		0x30	0x25	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -7435,19 +7436,19 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x6b2ed0		0x70	0x3	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6b2f40		0x130	0x123	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6b3070		0x30	0x10	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x6b30a0		0x10	0xd	—	—	unknown	no-evidence	L-none	0	2	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x6b30b0		0x10	0xd	—	—	unknown	no-evidence	L-none	0	5	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x6b30c0		0x10	0x3	—	—	unknown	no-evidence	L-none	0	7	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x6b30d0		0x10	0x3	—	—	unknown	no-evidence	L-none	0	2	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x6b30e0		0x10	0x1	—	—	unknown	no-evidence	L-none	0	2	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x6b30f0		0x10	0x1	—	—	unknown	no-evidence	L-none	0	5	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x6b3100		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x6b3110		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x6b3120		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x6b3130		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x6b3140		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x6b3150		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x6b3160		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x6b30a0	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x974650, 0x9746c8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x6b30b0	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	5	观测 Error 表槽 0x974560, 0x9745d8, 0x974740, 0x9747b8, 0x974830，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x6b30c0	core::error::Error cause/source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	7	观测 Error 表槽 0x974550, 0x974568, 0x9745c8, 0x9745e0, 0x974730, 0x9747a8, 0x974820，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x6b30d0	core::error::Error source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x974640, 0x9746b8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x6b30e0	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x974660, 0x9746d8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x6b30f0	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	5	观测 Error 表槽 0x974570, 0x9745e8, 0x974750, 0x9747c8, 0x974840，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x6b3100	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x974648，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x6b3110	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9747b0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x6b3120	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x974558，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x6b3130	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9746c0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x6b3140	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9745d0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x6b3150	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x974828，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x6b3160	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x974738，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x6b3170		0x1b0	0x1ad	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6b3320		0xf0	0xe9	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6b3410		0x330	0x32d	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（Unavailable For Legal ReasonsInternal Server ErrorNot Im）⇒ gdext 侧产物
@@ -7472,12 +7473,12 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x6b4b70		0x170	0x166	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6b4ce0		0x30	0x23	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6b4d10		0x70	0x6c	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x6b4d80		0x10	0x3	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x6b4d80	core::error::Error cause	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x974748，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x6b4d90		0x390	0x384	—	—	na:other	third-party	L1-location	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytes-1.6.1/src/bytes.rs
 0x6b5120		0x2a90	0x2a90	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6b7bb0		0x160	0x151	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6b7d10		0x50	0x2c	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x6b7d60		0x10	0x3	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x6b7d60	core::error::Error cause	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x974838，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x6b7d70		0x60	0x5c	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6b7dd0		0x50	0x48	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6b7e20		0x30	0x26	—	—	na:other	third-party	L1-location	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/http-1.1.0/src/method.rs
@@ -7490,7 +7491,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x6b8130		0x10	0x3	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6b8140		0x50	0x2c	—	—	unknown	no-evidence	L-none	0	7	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6b8190		0x30	0x23	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x6b81c0		0x10	0x3	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x6b81c0	core::error::Error cause	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9747c0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x6b81d0		0x1e6	0x70	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6b83b6		0x5a	—	—	—	na:other	third-party	L1-location	0	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/http-1.1.0/src/header/value.rs
 0x6b8410		0x50	0x2c	—	—	unknown	no-evidence	L-none	0	3	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -7852,11 +7853,11 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x6dda10		0x70	0x41	—	—	na:other	prop:third	L4-prop	2	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x6dda80		0x270	0x268	—	—	na:other	prop:third	L4-prop	8	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x6ddcf0		0x1e0	0xaf	—	—	na:other	prop:third	L4-prop	12	3	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x6dded0		0x10	0xd	—	—	unknown	no-evidence	L-none	0	2	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x6ddee0		0x10	0x3	—	—	unknown	no-evidence	L-none	0	2	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x6ddef0		0x10	0x1	—	—	unknown	no-evidence	L-none	0	2	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x6ddf00		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x6ddf10		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x6dded0	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x975dd8, 0x975e50，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x6ddee0	core::error::Error cause/source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x975dc8, 0x975de0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x6ddef0	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x975de8, 0x975e60，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x6ddf00	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x975e48，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x6ddf10	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x975dd0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x6ddf20		0x340	0x332	—	—	na:other	third-party	L1-location	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tiny_http-0.12.0/src/lib.rs
 0x6de260		0xa0	0x98	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6de300		0xa0	0x9f	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -8738,10 +8739,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x73ea90		0x80	0x7a	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（msgDecompressErrordeflate decompression errorrequires a ）⇒ gdext 侧产物
 0x73eb10		0x50	0x26	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x73eb60		0x60	0x5f	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x73ebc0		0x10	0xd	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x73ebd0		0x10	0x3	—	—	unknown	no-evidence	L-none	0	2	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x73ebe0		0x10	0x1	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x73ebf0		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x73ebc0	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9774d8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x73ebd0	core::error::Error cause/source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x9774c8, 0x9774e0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x73ebe0	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9774e8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x73ebf0	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9774d0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x73ec00		0x40	0x3d	—	—	na:other	third-party	L1-location	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/flate2-1.0.30/src/zio.rs
 0x73ec40		0x80	0x7f	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x73ecc0		0x70	0x6f	—	—	na:other	prop:third	L4-prop	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
@@ -8868,10 +8869,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x751610		0x830	0x830	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x750000 内硬证据 75 条里 71 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x751e40		0x600	0x5fa	—	—	na:other	region:third	L5-region	0	0	布局局部性推断：region 0x750000 内硬证据 75 条里 71 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x752440		0x370	0x364	—	—	na:other	region:third	L5-region	0	0	布局局部性推断：region 0x750000 内硬证据 75 条里 71 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x7527b0		0x10	0xd	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x750000 内硬证据 75 条里 71 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x7527c0		0x10	0x3	—	—	na:other	region:third	L5-region	0	2	布局局部性推断：region 0x750000 内硬证据 75 条里 71 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x7527d0		0x10	0x1	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x750000 内硬证据 75 条里 71 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x7527e0		0x10	0xe	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x750000 内硬证据 75 条里 71 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x7527b0	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x978b20，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x7527c0	core::error::Error cause/source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x978b10, 0x978b28，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x7527d0	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x978b30，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x7527e0	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x978b18，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x7527f0		0x60	0x59	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x750000 内硬证据 75 条里 71 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x752850		0x40	0x33	—	—	na:other	region:third	L5-region	0	1	布局局部性推断：region 0x750000 内硬证据 75 条里 71 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x752890		0x10	0x10	—	—	na:other	region:third	L5-region	0	0	布局局部性推断：region 0x750000 内硬证据 75 条里 71 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -10960,16 +10961,16 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x881f20		0xf0	0xe	—	—	unknown	no-evidence	L-none	3	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x882010		0xa0	0x94	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x8820b0		0xe0	0xd2	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x882190		0x10	0xd	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x8821a0		0x10	0xd	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x8821b0		0x10	0xd	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x8821c0		0x10	0x3	—	—	unknown	no-evidence	L-none	0	2	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x8821d0		0x10	0x1	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x8821e0		0x10	0x1	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x8821f0		0x10	0x1	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x882200		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x882210		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x882220		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x882190	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9b0a10，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x8821a0	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9b0ba0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x8821b0	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9b0c18，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x8821c0	core::error::Error cause/source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x9b0b90, 0x9b0ba8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x8821d0	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9b0bb0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x8821e0	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9b0a20，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x8821f0	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9b0c28，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x882200	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9b0c10，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x882210	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9b0a08，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x882220	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9b0b98，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x882230		0x150	0x14b	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x882380		0x100	0xf1	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x882480		0x150	0x143	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -11595,7 +11596,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x8a9ac0		0x170	0x16b	—	—	na:gdext-glue	region:gdext	L5-region	3	0	布局局部性推断：region 0x8a0000 内硬证据 75 条里 72 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x8a9c30		0x160	0x156	—	—	na:gdext-glue	region:gdext	L5-region	8	0	布局局部性推断：region 0x8a0000 内硬证据 75 条里 72 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x8a9d90		0x1b0	0x1b0	—	—	na:gdext-glue	region:gdext	L5-region	3	0	布局局部性推断：region 0x8a0000 内硬证据 75 条里 72 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
-0x8a9f40		0x10	0x3	—	—	na:gdext-glue	region:gdext	L5-region	0	1	布局局部性推断：region 0x8a0000 内硬证据 75 条里 72 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
+0x8a9f40	core::error::Error cause	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9b28a0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x8a9f50		0x1e0	0x1d7	—	—	na:gdext-glue	region:gdext	L5-region	19	0	布局局部性推断：region 0x8a0000 内硬证据 75 条里 72 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x8aa130		0x150	0x14a	—	—	na:gdext-glue	region:gdext	L5-region	0	1	布局局部性推断：region 0x8a0000 内硬证据 75 条里 72 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x8aa280		0x40	0x3f	—	—	na:gdext-glue	region:gdext	L5-region	0	1	布局局部性推断：region 0x8a0000 内硬证据 75 条里 72 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
@@ -11847,10 +11848,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x8c3470		0x80	0x7e	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x8c34f0		0x80	0x7e	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x8c3570		0x430	0x424	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/obj/gd.rs
-0x8c39a0		0x10	0xd	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x8c39b0		0x10	0x3	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x8c39c0		0x10	0x1	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x8c39d0		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x8c39a0	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9b2898，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x8c39b0	core::error::Error source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9b2888，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x8c39c0	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9b28a8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x8c39d0	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9b2890，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x8c39e0		0xb0	0xaa	—	—	na:std-mono	struct:sortmono	L2-struct	1	0	std 单态化特征 A：自递归 3/步长 0x70/比较器 0+0/搬运 0/cmov 2/尺寸成对 True（0xb0 字节）
 0x8c3a90		0x390	0x38e	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x8c3e20		0xd0	0xcc	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -12469,10 +12470,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x9123f0		0x1d0	0x1c1	—	—	na:std-mono	std:	L1-location	1	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x9125c0		0xc0	0xbd	—	—	na:std-mono	std:	L1-location	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x912680		0xa0	0x94	—	—	na:std-mono	std:	L1-location	15	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x912720		0x10	0xd	—	—	na:std-mono	region:std	L5-region	0	1	布局局部性推断：region 0x910000 内硬证据 57 条里 57 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
-0x912730		0x10	0x3	—	—	na:std-mono	region:std	L5-region	0	2	布局局部性推断：region 0x910000 内硬证据 57 条里 57 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
-0x912740		0x10	0x1	—	—	na:std-mono	region:std	L5-region	0	1	布局局部性推断：region 0x910000 内硬证据 57 条里 57 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
-0x912750		0x10	0xe	—	—	na:std-mono	region:std	L5-region	0	1	布局局部性推断：region 0x910000 内硬证据 57 条里 57 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
+0x912720	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9b57f0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x912730	core::error::Error cause/source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x9b57e0, 0x9b57f8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x912740	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9b5800，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x912750	core::error::Error type_id	0x10	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9b57e8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x912760		0x10	0x9	—	—	na:std-mono	region:std	L5-region	0	1	布局局部性推断：region 0x910000 内硬证据 57 条里 57 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
 0x912770		0x10	0x9	—	—	na:std-mono	region:std	L5-region	0	1	布局局部性推断：region 0x910000 内硬证据 57 条里 57 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
 0x912780		0x20	0x1b	—	—	na:std-mono	region:std	L5-region	0	0	布局局部性推断：region 0x910000 内硬证据 57 条里 57 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
@@ -12616,10 +12617,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x91e590		0x180	0x135	—	—	na:std-mono	region:std	L5-region	0	1	布局局部性推断：region 0x910000 内硬证据 57 条里 57 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
 0x91e710		0x60	0x5c	—	—	na:std-mono	region:std	L5-region	0	1	布局局部性推断：region 0x910000 内硬证据 57 条里 57 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
 0x91e770		0xf0	0xc1	—	—	na:std-mono	region:std	L5-region	0	1	布局局部性推断：region 0x910000 内硬证据 57 条里 57 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
-0x91e860		0x10	0xd	—	—	na:std-mono	region:std	L5-region	0	1	布局局部性推断：region 0x910000 内硬证据 57 条里 57 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
-0x91e870		0x10	0x3	—	—	na:std-mono	region:std	L5-region	0	2	布局局部性推断：region 0x910000 内硬证据 57 条里 57 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
-0x91e880		0x10	0x1	—	—	na:std-mono	region:std	L5-region	0	1	布局局部性推断：region 0x910000 内硬证据 57 条里 57 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
-0x91e890		0xe	0xe	—	—	na:std-mono	region:std	L5-region	0	1	布局局部性推断：region 0x910000 内硬证据 57 条里 57 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
+0x91e860	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9b67b8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x91e870	core::error::Error cause/source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	2	观测 Error 表槽 0x9b67a8, 0x9b67c0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x91e880	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9b67c8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
+0x91e890	core::error::Error type_id	0xe	0xe	—	entry	na:std-mono	spec-error	L6-diagnostic	0	1	观测 Error 表槽 0x9b67b0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x91e89e		0x35	0x35	—	—	na:std-mono	region:std	L5-region	0	1	布局局部性推断：region 0x910000 内硬证据 57 条里 57 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
 0x91e8d3		0x35	0x35	—	—	na:std-mono	region:std	L5-region	0	1	布局局部性推断：region 0x910000 内硬证据 57 条里 57 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
 0x91e908		0x38	0x35	—	—	na:std-mono	region:std	L5-region	0	1	布局局部性推断：region 0x910000 内硬证据 57 条里 57 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**

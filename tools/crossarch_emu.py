@@ -482,8 +482,8 @@ class A64:
         raise RuntimeError('unhandled import %s' % name)
 
     # ---- 调用 ----
-    def call(self, addr, iregs=(), dregs=(), sret=None, max_steps=400000000):
-        """`sret` 非 None 时写 x8（Rust 的间接返回寄存器）。"""
+    def call(self, addr, iregs=(), dregs=(), sret=None, max_steps=400000000, *, stop_at=None):
+        """`sret` 非 None 时写 x8。`stop_at` 是本次允许命中的单个探针停点。"""
         uc = self.uc
         sp = (STACK + STACK_SZ - 0x2000) & ~0xF
         for i in range(16):
@@ -514,15 +514,28 @@ class A64:
                 if ret is not None:
                     uc_.reg_write(a64c.UC_ARM64_REG_X0, ret)
 
+        stopped = False
+
+        def breakpoint_hit(machine, pc, *_):
+            nonlocal stopped
+            stopped = (pc == stop_at)
+            machine.emu_stop()
+
         h = uc.hook_add(UC_HOOK_CODE, hook, begin=TRAP, end=TRAP + TRAP_SZ - 1)
+        stop = None
         try:
+            if stop_at is not None:
+                stop = uc.hook_add(UC_HOOK_CODE, breakpoint_hit, begin=stop_at, end=stop_at)
             uc.emu_start(addr, MAGIC, 0, max_steps)
-            if uc.reg_read(a64c.UC_ARM64_REG_PC) != MAGIC:
-                raise RuntimeError('unicorn: instruction limit reached at %#x' %
-                                   uc.reg_read(a64c.UC_ARM64_REG_PC))
+            pc = uc.reg_read(a64c.UC_ARM64_REG_PC)
+            # 步数用尽时 PC 也可能正好落在停点，必须有回调实际命中。
+            if pc != MAGIC and not (stopped and pc == stop_at):
+                raise RuntimeError('unicorn: unexpected stop or instruction limit at %#x' % pc)
         except UcError as e:
             raise RuntimeError('unicorn: %s' % e)
         finally:
+            if stop is not None:
+                uc.hook_del(stop)
             uc.hook_del(h)
         return uc.reg_read(a64c.UC_ARM64_REG_X0)
 

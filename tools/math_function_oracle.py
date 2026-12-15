@@ -126,18 +126,18 @@ class Parser:
         e.wq(cursor, start)
         args = (3.0, -2.0, 0.5)
         panic = 0x445528 if self.arm else 0x4ebbda
-        stop = e.uc.hook_add(UC_HOOK_CODE, lambda uc, *_: uc.emu_stop(), begin=panic, end=panic)
-        try:
-            if self.arm:
-                e.call(0x4452d4, (v, cursor), dregs=args, max_steps=100000)
-                pc = e.uc.reg_read(a64c.UC_ARM64_REG_PC)
-                assert pc in (MAGIC, panic)
-            else:
+        if self.arm:
+            e.call(0x4452d4, (v, cursor), dregs=args, max_steps=100000, stop_at=panic)
+            pc = e.uc.reg_read(a64c.UC_ARM64_REG_PC)
+            assert pc in (MAGIC, panic)
+        else:
+            stop = e.uc.hook_add(UC_HOOK_CODE, lambda uc, *_: uc.emu_stop(), begin=panic, end=panic)
+            try:
                 e.call(0x4eb9d0, (v, cursor), xmm=args, max_steps=100000)
                 pc = e.uc.reg_read(UC_X86_REG_RIP)
                 assert pc in (0xdeadbeef, panic)
-        finally:
-            e.uc.hook_del(stop)
+            finally:
+                e.uc.hook_del(stop)
         bits = e.uc.reg_read(self.result[1]) & (2**64-1)
         return dict(tags=tags, start=start, end=e.rq(cursor),
                     result='panic' if pc == panic else f'{bits:016x}')

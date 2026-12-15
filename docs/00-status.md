@@ -41,11 +41,11 @@ python3 tools/function_coverage.py --stats
 |---|---|---|
 | Linux `fixtures/function_coverage.tsv` 的 `na` 列，527 个归属起点 | `419` 条 `real-missing`，7 条 `unknown`，101 条 `na:*` | 在排除审查中没有归入免手写类别。是否已指认另看 F1–F4 分档，当前 419 条均为 F1。 |
 | Android `fixtures/denom_outside.tsv`，194 个无项目行号的机器码入口归并为 132 个源码组 | T105 含人工裁决，`real-missing` 为 `0/132`。132 组本模块同名，0 组跨模块同名，0 组分层锚点 | 〔观测〕`verdict` 记录检索结果。按模块、类型、方法归组后，同名检索仍能命中不同类型或自由函数。〔推断〕仅凭 Android 缺项目行号，无法逐一确定 Linux 情况。 |
-| Linux `fixtures/global_triage.tsv`，13,263 个 `.text` 起点 | `341` 条候选，区域推断 164、邻居传播 171、字符串线索 6 | 〔推断〕可能属于游戏逻辑的起点。尚需排除泛型副本、内部切段等，不能据此认定缺少 341 个源码函数。 |
+| Linux `fixtures/global_triage.tsv`，13,263 个 `.text` 起点 | `335` 条候选，区域推断 161、邻居传播 171、字符串线索 3 | 〔推断〕可能属于游戏逻辑的起点。尚需排除泛型副本、内部切段等，不能据此认定缺少 335 个源码函数。 |
 
 **Android 类型复核**　〔观测〕`subclass` 把 132 组分为 131 组同类型方法、1 组自由函数、0 组分层锚点、0 组待核查。最后一个分层标记已由[崩溃钩子实装](06-verification.md#83-崩溃日志与编译期版本)取代。`ours_src` 指向本模块唯一匹配的定义，此处的待核查只指落点归属，不能据此断定已有等价实现。普通与微分方程的机器人线程见[验证记录](06-verification.md#62-机器人计算线程与结果交付)。原来跨模块误配的构造函数已由双端执行确认，见 [C-22](CONFLICTS.md)。
 
-Linux 全局表的 `implemented = 502` 由 426 条 F1、74 个 `entry:no-loc` 和 2 个 `entry:split-loc` 组成。后两类记录独立入口，后者的行号在另一个切段里。它们不进 F1，也不能与 Android 的源码组数相加。对照[关卡入口核算](06-verification.md#56-安卓源码组归属与关卡预览表)和[后续核对](06-verification.md#98-线程随机流和重开)。可用 `python3 tools/check_status.py` 从台账复核。
+Linux 全局表的 `implemented = 502` 由 426 条 F1、74 个 `entry:no-loc` 和 2 个 `entry:split-loc` 组成。后两类记录独立入口，后者的行号在另一个切段里。它们不进 F1，也不能与 Android 的源码组数相加。对照[关卡入口核算](06-verification.md#56-安卓源码组归属与关卡预览表)和[后续核对](06-verification.md#99-网络诊断与格式化入口)。可用 `python3 tools/check_status.py` 从台账复核。
 
 #### 指认与调用证据
 
@@ -142,7 +142,7 @@ python3 tools/removal_replays.py --snapshot "$R" --json f.jsonl b.jsonl c.jsonl 
 
 | 项目 | 性质与现状 | 参考文档 |
 |---|---|---|
-| 回合出场顺序 / 开局广播批内序 | **A 类非确定性**（缺熵）：源于 `HashMap` 随机种子。钉住 `getrandom` 16 字节与 ChaCha 种子后可跨进程一致（345/370 帧逐字节相同）。 | [12-rng.md](12-rng.md) |
+| 回合出场顺序 / 开局广播批内序 | 〔观测〕哈希桶序与开局随机流共同影响顺序。固定两路输入的历史对照中，345/370 帧逐字节一致，另 25 帧仍有时钟字段差异。 | [12-rng.md](12-rng.md) |
 | 25 s 墙钟截断 / 多客户端竞态 | **B 类非确定性**：本质受宿主机负载与网络到达时序影响，无法按输入完全复现。 | [06-verification.md](06-verification.md) |
 | 1 ulp 残差来源 | 已暂停追查：四条路线（含 LAN+AI 实测）均未复现，现有打印级观测无判别力。 | [06-verification.md](06-verification.md) |
 | 527 之外的 12,736 个起点 | 包含独立入口、重复分段和其他库代码。项目行号可能只出现在另一个分段，身份与边界须结合调用和符号逐一确认。 | [02-module-map.md](02-module-map.md) |

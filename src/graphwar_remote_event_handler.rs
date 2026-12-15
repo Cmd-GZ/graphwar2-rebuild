@@ -1818,6 +1818,7 @@ pub struct ModuleContainerRemoteHost {
     event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
     modules: std::rc::Weak<std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>>,
     bot_name_index: Option<u64>,
+    diagnostic_output: Option<fn(&str)>,
     pub connection_removed_logs: Vec<Option<String>>,
     pub unhandled_events: Vec<Event>,
 }
@@ -1834,9 +1835,16 @@ impl ModuleContainerRemoteHost {
             event_queue,
             modules,
             bot_name_index: None,
+            diagnostic_output: None,
             connection_removed_logs: Vec::new(),
             unhandled_events: Vec::new(),
         }
+    }
+
+    /// 原版下行两个诊断臂都调 _print。离线探针未接输出时保留结构化记录。
+    pub fn with_diagnostic_output(mut self, output: fn(&str)) -> Self {
+        self.diagnostic_output = Some(output);
+        self
     }
 
     /// 构造默认共享事件队列 + 装配全部 19 个真实管理器的容器 + 对应的 [`Self`]。
@@ -1910,11 +1918,21 @@ impl ServerRemoteHost for ModuleContainerRemoteHost {
     }
 
     fn log_connection_removed(&mut self, reason: Option<&str>) {
-        self.connection_removed_logs.push(reason.map(str::to_string));
+        if let Some(print) = self.diagnostic_output {
+            let line = ServerRemoteLog::ConnectionRemoved(reason);
+            print(&line.format_line(&chrono::Utc::now().to_string()));
+        } else {
+            self.connection_removed_logs.push(reason.map(str::to_string));
+        }
     }
 
     fn log_unhandled_event(&mut self, event: Event) {
-        self.unhandled_events.push(event);
+        if let Some(print) = self.diagnostic_output {
+            let line = ServerRemoteLog::UnhandledEvent(event);
+            print(&line.format_line(&chrono::Utc::now().to_string()));
+        } else {
+            self.unhandled_events.push(event);
+        }
     }
 
     fn tick_handler_get_current_tick(&mut self) -> u32 {
@@ -2290,6 +2308,25 @@ impl ClientQueuedRemoteEvent {
                     message,
                 })
             }
+        }
+    }
+}
+
+/// 下行 `0x3e3a9e`、`0x3e42f7` 的两个 _print 调用。见 tools/remote_output_oracle.py。
+pub enum ServerRemoteLog<'a> {
+    ConnectionRemoved(Option<&'a str>),
+    UnhandledEvent(Event),
+}
+
+impl ServerRemoteLog<'_> {
+    pub fn format_line(&self, utc: &str) -> String {
+        let prefix = format!("[{utc}] src/graphwar_remote_event_handler.rs");
+        match self {
+            Self::ConnectionRemoved(reason) => format!("{prefix}:465 - {reason:?}"),
+            Self::UnhandledEvent(event) => format!(
+                r#"{prefix}:129 - Server event handler can't handle event "Discriminant({})"."#,
+                event.wire_tag(),
+            ),
         }
     }
 }

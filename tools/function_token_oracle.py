@@ -41,8 +41,9 @@ class Tokens:
             self.panic = (0x4eb9c5, 0x4ebbda)
             self.template, self.debug, self.location = 0x1a24a2, 0x47ffb0, 0x95fe90
             assert machine.rq(0x9ba718) == 0x91ded0
-        for pc in self.panic:
-            machine.uc.hook_add(UC_HOOK_CODE, lambda uc, *_: uc.emu_stop(), begin=pc, end=pc)
+        if not self.arm:
+            for pc in self.panic:
+                machine.uc.hook_add(UC_HOOK_CODE, lambda uc, *_: uc.emu_stop(), begin=pc, end=pc)
         p, n, line, column = struct.unpack('<QQII', machine.rd(self.location, 24))
         assert (machine.rd(p, n), line, column) == (b'src/math_function.rs', 184, 24)
 
@@ -71,7 +72,8 @@ class Tokens:
             e.wq(cursor, 0)
             args = (vec, cursor)
         if self.arm:
-            e.call(self.entry[recursive], args, dregs=values, max_steps=300000)
+            e.call(self.entry[recursive], args, dregs=values, max_steps=300000,
+                   stop_at=self.panic[recursive])
         else:
             e.call(self.entry[recursive], args, xmm=values, max_steps=300000)
         pc = e.uc.reg_read(self.pc)
@@ -158,7 +160,10 @@ def offset_result(vm, raw):
     e.wr(p, raw + bytes([0x59]) * 48)
     e.wr(vec, struct.pack('<3Q', cap, p, n))
     try:
-        e.call(0x44510c if vm.arm else 0x4eb830, (vec,), max_steps=500000)
+        if vm.arm:
+            e.call(0x44510c, (vec,), max_steps=500000, stop_at=vm.panic[1])
+        else:
+            e.call(0x4eb830, (vec,), max_steps=500000)
     except UcError:
         # Emu.call dereferences RAX even on a void return or a stopped panic.
         if vm.arm or e.uc.reg_read(vm.pc) not in (vm.ret, vm.panic[1]):
@@ -197,8 +202,11 @@ class Printer(Tokens):
             self.print_loc = 0x95fea8
         p, n, line, column = struct.unpack('<QQII', machine.rd(self.print_loc, 24))
         assert (machine.rd(p, n), line, column) == (b'src/math_function.rs', 285, 28)
-        for pc in [self.print_entry, self.print_ret, self.print_error]:
+        for pc in (self.print_entry, self.print_ret):
             machine.uc.hook_add(UC_HOOK_CODE, self.observe, begin=pc, end=pc)
+        if not self.arm:
+            machine.uc.hook_add(UC_HOOK_CODE, lambda uc, *_: uc.emu_stop(),
+                                begin=self.print_error, end=self.print_error)
 
     def observe(self, uc, pc, *_):
         e = self.e
@@ -216,7 +224,6 @@ class Printer(Tokens):
             assert (template, e.rq(arg + 8), loc) == (self.template, self.debug, self.print_loc)
             self.bad = e.rq(e.rq(arg))
             assert self.bad == self.data + (e.rq(self.cursor) - 1) * 16
-            uc.emu_stop()
 
     def render(self, raw, start):
         e = self.e
@@ -230,9 +237,11 @@ class Printer(Tokens):
         e.wq(self.cursor, start)
         e.wr(out, b'\xa5' * 24)
         # Both internal ABIs pass the result slot first. ARM64 uses x0 here.
-        e.call(self.print_entry, (out, self.vec, self.cursor), max_steps=4000000)
+        opts = dict(stop_at=self.print_error) if self.arm else {}
+        e.call(self.print_entry, (out, self.vec, self.cursor), max_steps=4000000, **opts)
         pc = e.uc.reg_read(self.pc)
         if pc == self.print_error:
+            self.observe(e.uc, pc)
             assert self.bad is not None
             return self.frames, e.rq(self.cursor), self.message(self.bad)
         assert pc == self.ret and not self.stack and self.frames

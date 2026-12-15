@@ -896,8 +896,8 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
 
     fn dispatch(&self, event: GraphwarEvent) {
         crate::_scaffold::receive_probe::record(&self.event_queue, &event);
-        let mut host =
-            ModuleContainerRemoteHost::new(self.event_queue.clone(), self.modules.clone());
+        let mut host = ModuleContainerRemoteHost::new(self.event_queue.clone(), self.modules.clone())
+            .with_diagnostic_output(|line| println!("{line}"));
         host.dispatch_graphwar_event(event);
     }
 

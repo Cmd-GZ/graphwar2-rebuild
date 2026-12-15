@@ -2763,3 +2763,28 @@ cargo test --offline --test random_stream_truth
 cargo test --offline --features gdext-bindings --test wave4_slice3a_truth live_server_default_and_explicit_zero_seed_have_distinct_lifetimes
 .reference/venv/bin/python tools/global_triage.py --denom-outside --check-ledger
 ```
+
+## 99. 网络诊断与格式化入口
+
+〔观测〕Linux 上行 `0x3dee00` 和下行 `0x3e2830` 把无法处理的枚举写成 `Discriminant(n)`。两处都把 `0x47f4d0` 交给格式化器，内层 `0x95a0e8 → 0x461ca0` 打印有符号整数。下行另外在 `0x3e3a34` 取 `0x3e7880` 格式化断线原因。在 `0x906630` 入口复制仍然有效的时间、已格式化消息和回调地址，再交给原版 `0x91ded0` 生成整行。这里只替换时钟、标准输出、合成事件析构和状态管理器访问。
+
+〔逐位〕[95 条原版记录](../fixtures/remote_output_truth.jsonl)包括上行 49 和下行 33 个默认分支输入，另各有 3 个 `GameInfo` 内存编码。最后 7 条是断线原因。固定 UTC，对比整个输出行，包括行号、引号、空字符、换行转义和行尾 LF。原版在切成断开状态后打印，再把原因写入管理器。复原端在连接处理器的临时宿主和回放持有的宿主上都连接输出。离线探针仍可单独保留结构化记录。
+
+〔观测〕在仅有回环接口的网络中用同一 Godot 运行时加载两份库。四个临时房间都从界面点击按地址加入。两种不适用的下行事件分别打印 1 和 8，随后收到带不同原因的断线事件。两边弹窗的标签内容和去掉时间差异的三行输出一致。`None` 显示默认提示，`Some("")` 标签为空。另在两边菜单载入各自临时目录的五事件合成回放，两条诊断也相同。每次都在独立 `/log` 里验证了脚本写入的标记和上述诊断的缺席。〔未知〕没有由这些样本推断其他日志来源的可见性。
+
+〔观测〕[诊断入口校验](../tools/diagnostic_sites.py)以返回 40 字节的完整函数和对应的 Display 表核出 57 张错误接口表。执行其中 263 个简单槽，167 个不同起点，按当前直接调用、RIP 和重定位索引排除另有用途的 `0x4dc190`、`0x882710` 和 `0x882770`。`0x957840` 和 `0x95e1e0` 的类型标识逐字节一致，三个变体的 Debug 和 Display 均吻合 `BorrowStateErr`。〔推断〕接口方法名按槽位给出。不能由短返回指令确定唯一源码类型或判定是否手写覆盖。复杂的错误来源链未归类。
+
+〔观测〕原 Android 探针会主动停在 `0x4452d0`、`0x445528`、`0x446530` 读取报错参数。加入指令预算检查后，这些预期停点曾被判成超限。现在每次调用只允许显式指定的停点，必须实际命中回调，返回后移除。用三条 ARM64 指令独立检查预算耗尽、停点泄漏与意外中断。复跑 82 条词元、109 条偏移、1,049 条递归打印及 150 条数学函数记录，旧夹具不变。
+
+〔观测〕Linux `0x47ffb0` 与 Android `0x3c10fc` 格式化函数词元。四版 Mac 双架构的具名 `<&FunctionToken as Debug>::fmt` 分别执行全部 20 个分支。〔逐位〕传给下一层的 160 个标签与 Linux 对应标签一致，`CONST` 传递词元内偏移 8 的载荷引用。Mac 对比止于格式化调用边界。以上 164 个入口和 4 个格式化入口记入 `L6-diagnostic`。本轮 Linux 实现入口仍为 502，候选剩 335（区域 161、邻居 171、字符串 3）。
+
+```bash
+.reference/venv/bin/python tools/remote_dispatch_audit.py --check
+.reference/venv/bin/python tools/remote_output_oracle.py --check
+.reference/venv/bin/python tools/test_crossarch_stops.py
+.reference/venv/bin/python tools/math_function_oracle.py --check
+.reference/venv/bin/python tools/function_token_oracle.py --check
+.reference/venv/bin/python tools/diagnostic_sites.py --check --history
+cargo test --offline --test remote_output_truth
+unshare --user --map-root-user --net bash -ec 'ip link set lo up && python3 tools/remote_output_scene.py --check'
+```

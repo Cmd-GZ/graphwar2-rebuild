@@ -2120,6 +2120,7 @@ pub mod live_runtime {
                 client.event_queue.clone(),
                 Rc::downgrade(&client.modules),
             )
+            .with_diagnostic_output(|line| println!("{line}"))
         }
 
         // 0x514f2c..0x514f6f 传 [::1]:0 和后端 +0x1d0 的配置。不会主动连接。
