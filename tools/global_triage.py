@@ -921,6 +921,51 @@ def observed_entries(ctx, starts, cov):
     if set(closures).intersection(out):
         raise ValueError("关卡闭包与独立入口重叠")
     out.update(closures)
+    shims = button_entries(ctx, starts, cov, android, fc.button_callbacks())
+    if set(shims).intersection(out):
+        raise ValueError("按钮的 FnOnce 入口与其它 L6 证据重叠")
+    out.update(shims)
+    return out
+
+
+def button_entries(ctx, starts, cov, android, entries):
+    """Check the original local table references and exclude only out-of-ledger FnOnce shims."""
+    _, rips, _ = ctx.index()
+    out, outside = {}, set()
+    for item in entries:
+        caller, vt, once, body = (int(item["linux_" + k], 16) for k in ("caller", "vt", "once", "body"))
+        parent = "::".join(item[k] for k in ("module", "owner", "method"))
+        lo, hi = ctx.fde_extent(caller)
+        if (lo != caller or not any(lo <= p < hi for p in rips.get(vt, ()))
+                or (ctx.rel.get(vt + 24), ctx.rel.get(vt + 32)) != (once, body)
+                or not all(ctx.fde_extent(pc)[0] == pc for pc in (once, body))
+                or struct.unpack("<QQ", ctx.read(vt + 8, 16)) != (int(item["capture_bytes"]), 8)):
+            raise ValueError(f"{vt:#x} 表引用、捕获布局或入口冲突")
+        peers = android[item["android_body"]]
+        if len(peers) != 1 or peers[0]["form"] != "closure" or any(
+                peers[0][k] != item[k] for k in ("module", "owner", "method")):
+            raise ValueError(f"{body:#x} Android 闭包符号不符")
+        pairs = peers[0]["linux_pair"].removeprefix("K-join:").split(";")
+        if hex(body) not in pairs or (once in cov and hex(once) not in pairs):
+            raise ValueError(f"{body:#x} Android 行号对照不符")
+        if body not in cov or any(cov[pc]["name"].replace(".rs::", "::") != parent + "::{{closure}}"
+                                  for pc in (body, once) if pc in cov):
+            raise ValueError(f"{body:#x} 闭包与 527 指认冲突")
+        if once in cov:
+            continue
+        if once not in starts:
+            outside.add(once)
+            continue
+        if once in T93_MANUAL_NA:
+            raise ValueError(f"{once:#x} 已有其它排除证据")
+        info = (f'观测 {caller:#x} 引用 {vt:#x}，+24 消费入口，+32 闭包体 {body:#x}，'
+                f'{item["consumer"]}，跨构建槽见 fixtures/button_callbacks.tsv')
+        out[once] = dict(cls=CLS_OTHER, sub="vtable-shim", layer="L6-once",
+                         module="src/" + item["module"] + ".rs",
+                         name=parent + "::{closure#" + item["ordinal"] + "}::call_once::{shim:vtable#0}",
+                         attributed="callback", evid=info)
+    if len(out) != 3 or outside != {0x4d97d0, 0x4d90e0}:
+        raise ValueError("表外 FnOnce 或非 Ghidra 入口数不符")
     return out
 
 
@@ -1207,6 +1252,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# 重算：.reference/venv/bin/python tools/global_triage.py\n")
         fh.write("# 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）\n")
         fh.write("# L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。\n")
+        fh.write("# L6-once 为实测闭包表的消费入口，见 button_callbacks.tsv，按编译器适配入口单列。\n")
         fh.write("# L6-callback 为原版调用实参确认的表外闭包，归入父方法，见 campaign_callbacks.tsv。\n")
         fh.write("# layer=L1-t93 的 %d 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；\n"
                  "#   证据 fixtures/gap_modcontainer.tsv + docs/06-verification.md (6-139、6-142.3)；表在 tools/global_triage.py::T93_MANUAL_NA\n"
@@ -3152,7 +3198,9 @@ def cmd_write_diff(old_path, path=None):
         o, n = old.get(a), new.get(a)
         if o == n:
             continue
-        if n["layer"] == "L6-callback":
+        if n["layer"] == "L6-once":
+            add("vtable-shim", a, n["evid"], "fixtures/button_callbacks.tsv")
+        elif n["layer"] == "L6-callback":
             add("callback", a, n["evid"], "fixtures/campaign_callbacks.tsv")
         elif n["layer"].startswith("L6-"):
             add("entry", a, n["evid"], "fixtures/global_triage_entries.tsv")

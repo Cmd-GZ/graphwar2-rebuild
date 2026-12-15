@@ -49,7 +49,7 @@
 //! | **事件回调** | [`FN_EVENT_CALLBACKS`] | `on_text_change`、`on_chat_submitted` 和 `force_title_update`（**观测**） |
 //! | **按钮回调** | 0x4d1e60 / 0x4d2550 / 0x4d1d50 / 0x4d1ca0 / 0x4d1e00 | 依次为坐标轴、函数、回合、限时与锁，捕获各 8 B。**观测**，原版 `ready` 写入 5 个 `GraphwarButton.callbacks` 的 vtable |
 //! | **聊天与房间状态** | 0x4d1f10 / 0x4d2600 / 0x4d2f70 | 两枚聊天按钮共用切换回调，另两处订阅 `ChatMessage` / `GameStateInfo`。**观测**，见 `tools/setup_control_oracle.py` 和 docs/06 §36 |
-//! | **其余闭包** | 0x4c5b50 / 0x4c5c00 / 0x4c5cb0 / 0x4c5d60 / 0x4d88b0 / 0x4d8a00 / 0x4d8d30 / 0x4d8ff0 / 0x4d9270 / 0x4d9370 / 0x4d9500 / 0x4d95f0 / 0x4d96e0 | 归属见 `fixtures/function_coverage.tsv`。本次 `ready` 实跑不含玩家行创建 |
+//! | **玩家行与消费入口** | `0x4c4c20` 下四个按钮各有一个闭包。普通调用与 FnOnce 入口逐项见 `fixtures/button_callbacks.tsv`，包括 `0x4d88b0`（锁按钮的消费入口）。〔观测〕 |
 //! | **Godot 虚方法 / 属性胶水（语义未知）** | 0x4b88d0 / 0x4b8a50 / 0x4bcc60 / 0x4bce80 / 0x4bd030 / 0x4bd280 | 体内唯一的字面量是 `called `Result::unwrap()` on an `Err` value`；只调 gdext 胶水 `0x4da1e0`/`0x4da330`/`0x4da440`/`0x4db030`/`0x4ffaea`；**六个入口地址全都出现在 `.data.rel.ro` 的函数指针槽里**（`0x9bb670`/`0x9bb678` 两个相邻槽，`0x9ba278`/`0x9ba288`/`0x9ba280`/`0x9ba290` 四个）⇒ **观测**：是函数指针表（虚方法/回调）里的实现。**推断**：`Virtual` 方法（`_ready`/`_process`/`_draw`/`_notification`…）之一，**具体哪个未定**（缺 vtable 槽序与 gdext 版本的对齐） |
 //!
 //! # 2. 待核实项
@@ -775,13 +775,13 @@ pub const fn join_level_cancel() -> SetupAction {
 // 逐条台账（FDE 范围 / 体量 / 调用者 / Location / 档位）在
 // `fixtures/setup_control_anchors.tsv`；推翻了旧结论的那一条记在 `docs/06-verification.md` (6-103.2)。
 //
-// ⚠️ **三条名字未定**（`AGENTS.md` §0.1：不许把推断写成结论）：
+// ⚠️ **两条名字未定**（`AGENTS.md` §0.1：不许把推断写成结论）：
 //   * `0x4b_d280` —— 体与 `0x4b_d030`（已确认的 `__init::__inner_init`）**逐项同形**，
 //     名字按同族取；**哪一份对应哪个 `#[godot_api] impl I*` 块是推断**（缺 gdext 版本的
 //     vtable 槽序对齐）。
 //   * `0x4b_ce80` —— 候选 `__register_constants`，但 `fixtures/name_to_addr.tsv` 给的是
 //     **4 选 1 的歧义**（{0x4b88d0, 0x4b8a50, 0x4bce80, 0x4bd280}）⇒ 名字标 `?`。
-//   * `0x4d_88b0` —— 候选 `ready`，同样是 2 选 1 歧义（{0x4d1e00, 0x4d88b0}）⇒ 名字标 `?`。
+//   * `0x4d_88b0` 已由 LockButton 的 0x95f338+24 定为 FnOnce 入口。
 
 /// `GraphwarSetupControl::update_name` —— **x86 `0x4c1e40`**（FDE `0x4c1e40..0x4c213e`，`0x2fe` = **766 B**）。
 ///
@@ -807,28 +807,6 @@ pub const FN_UPDATE_SOLDIERS: u64 = 0x4c_2ef0;
 /// `GraphwarSetupControl::connect_entry_buttons` —— **x86 `0x4c4c20`**（FDE `0x4c4c20..0x4c5b43`，`0xf23` = **3875 B**）。
 /// 名字来源：唯一锚（`257:133`）。既有常量 [`FN_PLAYER_ROW`]。
 pub const FN_CONNECT_ENTRY_BUTTONS: u64 = 0x4c_4c20;
-
-/// `connect_entry_buttons` 的换队闭包（x86 **`0x4c5b50`**）。证据档：观测。
-///
-/// 原版先可变借用捕获的客户端状态（`0x4c5b5a..0x4c5b68`），从
-/// `RcInner+0x1f8` 取可选队列（`0x4c5b69..0x4c5b73`）；存在时再借队列，
-/// 将捕获的 i32 与 tag 11 入队（`0x4c5b7c..0x4c5ba0`）。两级借用依次归还。
-///
-/// `state` 仅投影原对象中的可选队列字段，未复原完整客户端布局；`Q` 是队列接缝。
-/// 返回 `()`：机器码中的 rax 是归还借用时的临时值，不能当成成功标志。
-/// 原版机器码验收语料与复跑入口见 `tools/entry_change_team_oracle.py`。
-pub fn change_team_request_event_a<Q: crate::graphwar_game_client::EventQueue>(
-    state: &std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>,
-    player_id: i32,
-) {
-    let state = state.borrow_mut();
-    if let Some(queue) = state.as_ref() {
-        queue.borrow_mut().push(crate::graphwar_game_client::QueuedEvent {
-            event: crate::events::Event::ChangeTeamRequest,
-            payload: crate::graphwar_game_client::EventPayload::Id(player_id),
-        });
-    }
-}
 
 // ===========================================================================
 // 1b. **arm64 2.0.60 侧**的三条手写方法（T98 / `docs/06-verification.md` (6-144)）
@@ -965,12 +943,8 @@ pub const FN_SETUP_INNER_INIT_V2: u64 = 0x4b_d280;
 /// 候选 4 个（`{0x4b88d0, 0x4b8a50, 0x4bce80, 0x4bd280}`）。体是观测的，名是未知的。
 pub const FN_SETUP_REGISTER_CONSTANTS_CANDIDATE: u64 = 0x4b_ce80;
 
-/// 候选 `GraphwarSetupControl::ready` —— **x86 `0x4d88b0`**（FDE `0x4d88b0..0x4d8957`，`0xa7` = **167 B**；Location `705:76`）。
-///
-/// ⚠️ **名字未定**：`fixtures/name_to_addr.tsv` 判"歧义"，候选 2 个（`{0x4d1e00, 0x4d88b0}`）。
-/// 体是观测的，且**被调者已知**：`0x51_7490` = `GraphwarGameClient::request_lock_change`
-/// （`docs/02` §22 的函数表 + `fixtures/name_to_addr_v2.tsv` 唯一锚）。
-pub const FN_SETUP_READY_CANDIDATE: u64 = 0x4d_88b0;
+/// LockButton 的 FnOnce 入口，重复调用入口是 `0x4d1e00`（观测）。
+pub const FN_SETUP_LOCK_ONCE: u64 = 0x4d_88b0;
 
 /// 本批 9 条的 `(vaddr, fde_lo, fde_hi, size, 真名或候选名, 名字档位)`。
 ///
@@ -986,7 +960,7 @@ pub const F3_ANCHORS: &[(u64, u64, u64, u32, &str, Evidence)] = &[
     (0x4b_d030, 0x4b_d030, 0x4b_d27f, 0x24f, "_::__init::__inner_init", Evidence::Observed),
     (0x4b_d280, 0x4b_d280, 0x4b_d426, 0x1a6, "_::__init::__inner_init (实例 #2)", Evidence::Inferred),
     (0x4b_ce80, 0x4b_ce80, 0x4b_d028, 0x1a8, "__register_constants（候选，未定）", Evidence::Unknown),
-    (0x4d_88b0, 0x4d_88b0, 0x4d_8957, 0xa7, "GraphwarSetupControl::ready（候选，未定）", Evidence::Unknown),
+    (0x4d_88b0, 0x4d_88b0, 0x4d_8957, 0xa7, "GraphwarSetupControl::ready::{closure#4} FnOnce", Evidence::Observed),
 ];
 
 /// 一条结论的档位（`AGENTS.md` §0.3 的四档）。
@@ -1121,14 +1095,6 @@ pub trait SetupEngine {
 
     /// `0x3a01a0` + 操作名 `"set_texture"`(11 B @`0x1c2d61`)。
     fn set_texture(&mut self, icon: GdHandle, tex: GdHandle);
-
-    /// `0x4b1640` —— 把 `connect_entry_buttons` 入参的**裸对象指针**（`rdi`）做成 `Gd`
-    /// （`Gd::from_obj_sys` 形态：出参两字，`0x4c4c68`/`0x4c4c72` 各判一次非空）。
-    fn gd_from_obj(&mut self, raw: usize) -> Option<GdHandle>;
-
-    /// `0x4095a0`（`GraphwarRootNode` 那一支）/ `0x4098f0`（按钮那一支）—— 把按钮的
-    /// `pressed` 连到一个回调。**引擎侧成员名未解**（缺：`0x4095a0` 体内的 GOT 槽成员名）。
-    fn connect_button(&mut self, button: GdHandle, handler: GdHandle);
 
     /// `0x41ce80` / `0x405c70` / `0x405d20` / `0x4068f0` 一族 —— `Gd` 引用计数/借用包装。
     /// **语义未解**（缺：引擎侧成员名）；本层只记"发生了这一步"。
@@ -1442,56 +1408,6 @@ impl SetupControlIntent {
         }
     }
 
-    /// `GraphwarSetupControl::connect_entry_buttons` —— **x86 `0x4c4c20`**。
-    ///
-    /// 关联函数：`(obj: usize, index: i32, a: u64, b: u64)` —— 第 1 项是**裸对象指针**
-    /// （`0x4c4c33 mov rsi,rdi` 把它转手给 `0x4b1640` 做成 `Gd`）。
-    ///
-    /// ```text
-    /// 4c4c63 call 0x4b1640                        ; Gd::from_obj_sys(rdi) → 两字出参
-    /// 4c4c7c/4c4c8d "clone"(5 B) 0x4066c0         ; 两个分量都非空才 clone
-    /// 4c4ca5 call 0x447e20 = upcast_ref
-    /// 4c4cbf call 0x3ab590 + "GraphwarRootNode"(16 B @0x19e490, r8d=0x10 @0x4c4ccb)
-    /// 4c4d00 call 0x47fb90 / 4c4d0d call 0x4095a0 ; 根节点那一支的接线
-    /// ---- 4 段同形块（每段：clone/upcast → get_node → 0x3ad570 → 0x4098f0）----
-    /// 4c4d75..4c4dcf "ChangeTeamButton"(16 B @0x19e030, r8d=0x10 @0x4c4dc9)  → 4c4e28 0x4098f0
-    /// 4c4f0e..4c4f56 "RemovePlayerButton"(18 B @0x1c2de5, r8d=0x12 @0x4c4f62) → 4c4fba 0x4098f0
-    /// 4c508e..4c50d6 "AddSoldierButton"(16 B @0x19e740, r8d=0x10 @0x4c50e2)   → 4c513a 0x4098f0
-    /// 4c520e..4c5256 "RemoveSoldierButton"(19 B @0x1c2df7, r8d=0x13 @0x4c5262)→ 4c52ba 0x4098f0
-    /// ```
-    ///
-    /// 档位：**观测**（4 个按钮字面量 + 长度 + 4 段的存在 + 每段的被调地址）。
-    /// **推断**：每段连到哪个 `*_request_event` 构造器 —— 依据是 `docs/16-client.md` §17.6
-    /// 记的"本函数经 `.data.rel.ro` 槽引用 A 组 8 张表"，**缺**按钮 → 构造器的直接跳转证据
-    /// （`connect` 的回调是函数指针，不在 `call rel32` 里）。
-    pub fn connect_entry_buttons<E: SetupEngine + ?Sized>(
-        engine: &mut E,
-        obj: usize,
-        _index: i32,
-        _a: u64,
-        _b: u64,
-    ) {
-        // 0x4c4c20  —— 本函数起点；FDE 0x4c4c20..0x4c5b43（0xf23 = 3875 B）
-        // 0x4c4c63：裸对象指针 → Gd（出参两字；`0x4c4c6d`/`0x4c4c77` 各判一次非空）
-        let root = engine.gd_from_obj(obj).expect(MSG_OPTION_UNWRAP);
-        let mut owned = root;
-        if !root.is_null() && root.rtti != 0 {
-            owned = engine.gd_clone(root).expect(MSG_OPTION_UNWRAP); // 0x4c4c8d
-        }
-        let up = engine.upcast_ref(owned).expect(MSG_UPCAST_FAILED); // 0x4c4ca5
-        let base = engine
-            .get_node_by_name(up, "GraphwarRootNode")
-            .expect(MSG_OPTION_UNWRAP); // 0x4c4cbf
-        engine.gd_touch(base); // 0x4c4d00
-        engine.connect_button(base, base); // 0x4c4d0d → 0x4095a0
-        for name in ENTRY_BUTTONS {
-            let button = engine
-                .get_node_by_name(base, name)
-                .expect(MSG_OPTION_UNWRAP);
-            engine.gd_touch(button); // 0x3ad570 之后的引用计数包装
-            engine.connect_button(button, button); // 0x4098f0
-        }
-    }
 
 }
 
@@ -1580,48 +1496,18 @@ pub fn register_constants_candidate(
 /// `0x4bce80` 装进两张注册表的两个函数指针。档位：**逐位**（`0x4bcee9` / `0x4bcf22`）。
 pub const REGISTER_CONSTANTS_PTRS: (u64, u64) = (0x4d_98d0, 0x4d_9820);
 
-/// `0x4d88b0`（候选 `ready`）用到的客户端内层字段偏移。
+/// `0x4d88b0`（锁按钮 FnOnce）用到的后端内嵌客户端队列字段偏移。
 ///
 /// 判据（**观测**）：`0x4d88b4 mov r14,[rdi]` → `0x4d88bb cmp qword [r14+0x10],0`
 /// （`RefCell` 借用标志）→ `0x4d88ca cmp qword [r14+0x1f8],0`。
 /// `+0x1f8` 与 `graphwar_game_client` 那 8 个请求构造器取的**同一个**内层单元
 /// （`0x4d8a28 mov rbx,[r14+0x1f8]`）。
-pub const READY_CANDIDATE_INNER_FIELD: u64 = 0x1f8;
+pub const LOCK_BUTTON_CLIENT_QUEUE_OFFSET: u64 = 0x1f8;
 
 /// 原版 `0x4d88b0` 里唯一的一跳：`call *[0x9bc160]` = **`0x51_7490`**。
 ///
 /// 档位：**逐位**（GOT 槽 `0x9bc160` 的 `R_X86_64_RELATIVE` addend = `0x51_7490`）。
 pub const FN_REQUEST_LOCK_CHANGE: u64 = 0x51_7490;
-
-/// `0x4d88b0` 的落码体。
-///
-/// 档位：**观测**（体）/ **未知**（名：`ready` 2 选 1 歧义）。
-/// 被调者已知：`GraphwarGameClient::request_lock_change`（地址见常量
-/// [`FN_REQUEST_LOCK_CHANGE`]；这里不重复写地址字面量，否则审计工具会把
-/// "我引用了它" 误判成 "我实现了它" —— `tools/function_coverage.py` 的 P2 就是这么判的）。
-pub fn ready_candidate<C: LockChangeClient + ?Sized>(client: &mut C) {
-    // 0x4d88b0  —— 本函数起点；FDE 0x4d88b0..0x4d8957（0xa7 = 167 B）
-    // 0x4d88bb cmp qword [r14+0x10],0 / jne 0x4d891c —— 已被可变借用 ⇒ panic
-    // 0x4d88c2 mov qword [r14+0x10],-1         —— 置"已可变借用"
-    // 0x4d88ca cmp qword [r14+0x1f8],0 / je    —— 内层为空 ⇒ 什么都不做
-    if let Some(inner) = client.inner_unit() {
-        // 0x4d88db call *[0x9bc160] → FN_REQUEST_LOCK_CHANGE（值见该常量的定义）
-        client.request_lock_change(inner);
-    }
-    // 0x4d88e9..0x4d88ec：解除借用
-}
-
-/// `ready_candidate` 需要的客户端句柄（原版是 `Rc<RefCell<GraphwarGameClient 内层>>`）。
-pub trait LockChangeClient {
-    /// 内层单元（`[env+0x1f8]`）；`None` = 原版那处 `je 0x4d88fd` 走"什么都不做"。
-    fn inner_unit(&mut self) -> Option<()>;
-    /// `GraphwarGameClient::request_lock_change`（地址见 [`FN_REQUEST_LOCK_CHANGE`]）。
-    fn request_lock_change(&mut self, inner: ());
-}
-
-// ---------------------------------------------------------------------------
-// 10.4 单测：期望值全部来自反汇编（.rodata 字面量 / FDE / 分支），不来自本实现
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // T78 收敛的 pin 测试（`docs/06-verification.md` (6-120)）
@@ -2078,166 +1964,6 @@ impl ChatIconState {
     }
 }
 
-/// 单元载荷或 `i32` 载荷的本地队列事件（用于覆盖 4 个带参行按钮与 4 个无参模式按钮，逐位）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SetupEventPayload {
-    /// 无载荷（4 个模式按钮 tag 18..=21：只写 8 字节事件头，不写载荷字段，逐位）。
-    Unit,
-    /// `i32` 玩家 id 载荷（4 个行按钮 tag 11 / 12 / 16 / 17，逐位）。
-    Id(i32),
-}
-
-/// Setup 按钮闭包入队的事件记录（逐位）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SetupQueuedEvent {
-    pub event: crate::events::Event,
-    pub payload: SetupEventPayload,
-}
-
-impl SetupQueuedEvent {
-    /// 64 位事件判别字（最高位为 1，低 16 位为 `Event` 判别值，逐位）。
-    pub const fn tag_word(&self) -> u64 {
-        (1_u64 << 63) | (self.event as u64)
-    }
-}
-
-/// 接受单元载荷与 `i32` 载荷的 Setup 事件队列接缝（观测）。
-pub trait SetupEventQueue {
-    fn push_setup_event(&mut self, ev: SetupQueuedEvent);
-}
-
-impl SetupEventQueue for Vec<SetupQueuedEvent> {
-    fn push_setup_event(&mut self, ev: SetupQueuedEvent) {
-        self.push(ev);
-    }
-}
-
-/// `connect_entry_buttons` 4 条行按钮闭包的统一执行体（逐位）。
-///
-/// 与 [`change_team_request_event_a`] 共享同一双层 `RefCell` 借用语义：
-/// 1. 先对最外层 `state` 可变借用（已借则 panic）；
-/// 2. 外层为 `None` 时直接归还，不碰内层队列；
-/// 3. 外层为 `Some(queue)` 时对内层可变借用（已借则 panic）并压入 `(kind.event(), Id(player_id))`。
-pub fn entry_button_request_event<Q: crate::graphwar_game_client::EventQueue>(
-    kind: EntryButtonKind,
-    state: &std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>,
-    player_id: i32,
-) {
-    let state = state.borrow_mut();
-    if let Some(queue) = state.as_ref() {
-        queue.borrow_mut().push(crate::graphwar_game_client::QueuedEvent {
-            event: kind.event(),
-            payload: crate::graphwar_game_client::EventPayload::Id(player_id),
-        });
-    }
-}
-
-/// `RemovePlayerButton` 行按钮闭包（tag 12 `RemovePlayerRequest`，逐位）。
-pub fn remove_player_request_event<Q: crate::graphwar_game_client::EventQueue>(
-    state: &std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>,
-    player_id: i32,
-) {
-    entry_button_request_event(EntryButtonKind::RemovePlayer, state, player_id);
-}
-
-/// `AddSoldierButton` 行按钮闭包（tag 16 `AddSoldierRequest`，逐位）。
-pub fn add_soldier_request_event<Q: crate::graphwar_game_client::EventQueue>(
-    state: &std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>,
-    player_id: i32,
-) {
-    entry_button_request_event(EntryButtonKind::AddSoldier, state, player_id);
-}
-
-/// `RemoveSoldierButton` 行按钮闭包（tag 17 `RemoveSoldierRequest`，逐位）。
-pub fn remove_soldier_request_event<Q: crate::graphwar_game_client::EventQueue>(
-    state: &std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>,
-    player_id: i32,
-) {
-    entry_button_request_event(EntryButtonKind::RemoveSoldier, state, player_id);
-}
-
-/// 构造压入 `GraphwarButton.callbacks` 的玩家行按钮原生闭包（捕获 16 B `{ backend, player_id }`，逐位）。
-pub fn make_entry_button_callback<Q: crate::graphwar_game_client::EventQueue + 'static>(
-    kind: EntryButtonKind,
-    state: std::rc::Rc<std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>>,
-    player_id: i32,
-) -> SetupButtonCallback {
-    Box::new(move |_input_text: &str| {
-        entry_button_request_event(kind, &state, player_id);
-    })
-}
-
-/// `ready` 4 条模式按钮闭包的统一执行体（单元载荷 + 双层 `RefCell` 守卫，逐位）。
-pub fn mode_button_request_event<Q: SetupEventQueue>(
-    button: SetupModeButton,
-    state: &std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>,
-) {
-    let state = state.borrow_mut();
-    if let Some(queue) = state.as_ref() {
-        queue.borrow_mut().push_setup_event(SetupQueuedEvent {
-            event: button.event(),
-            payload: SetupEventPayload::Unit,
-        });
-    }
-}
-
-/// `AxisModeButton` 闭包（tag 18 `AxisModeChangeRequest`，单元载荷，逐位）。
-pub fn axis_mode_change_request_event<Q: SetupEventQueue>(
-    state: &std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>,
-) {
-    mode_button_request_event(SetupModeButton::Axis, state);
-}
-
-/// `FunctionModeButton` 闭包（tag 19 `FunctionModeChangeRequest`，单元载荷，逐位）。
-pub fn function_mode_change_request_event<Q: SetupEventQueue>(
-    state: &std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>,
-) {
-    mode_button_request_event(SetupModeButton::Function, state);
-}
-
-/// `TurnModeButton` 闭包（tag 20 `TurnModeChangeRequest`，单元载荷，逐位）。
-pub fn turn_mode_change_request_event<Q: SetupEventQueue>(
-    state: &std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>,
-) {
-    mode_button_request_event(SetupModeButton::Turn, state);
-}
-
-/// `TurnTimeButton` 闭包（tag 21 `TimeModeChangeRequest`，单元载荷，逐位）。
-pub fn time_mode_change_request_event<Q: SetupEventQueue>(
-    state: &std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>,
-) {
-    mode_button_request_event(SetupModeButton::Time, state);
-}
-
-/// 构造压入 `GraphwarButton.callbacks` 的模式按钮原生闭包（捕获 8 B `{ backend }`，逐位）。
-pub fn make_mode_button_callback<Q: SetupEventQueue + 'static>(
-    button: SetupModeButton,
-    state: std::rc::Rc<std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Q>>>>>,
-) -> SetupButtonCallback {
-    Box::new(move |_input_text: &str| {
-        mode_button_request_event(button, &state);
-    })
-}
-
-/// `LockButton` 闭包执行体：可变借用外层后端并在客户端存在时调 `request_lock_change`（逐位）。
-pub fn lock_change_request_event<C: LockChangeClient>(
-    state: &std::cell::RefCell<Option<C>>,
-) {
-    let mut state = state.borrow_mut();
-    if let Some(client) = state.as_mut() {
-        client.request_lock_change(());
-    }
-}
-
-/// 构造压入 `LockButton.callbacks` 的原生闭包（逐位）。
-pub fn make_lock_button_callback<C: LockChangeClient + 'static>(
-    state: std::rc::Rc<std::cell::RefCell<Option<C>>>,
-) -> SetupButtonCallback {
-    Box::new(move |_input_text: &str| {
-        lock_change_request_event(&state);
-    })
-}
-
 /// 根据锁定态返回 `LockButton` 图标路径（`locked=true`→`res://lock.svg`，`false`→`res://unlock.svg`，逐位）。
 pub const fn lock_option_icon_path(locked: bool) -> &'static str {
     if locked {
@@ -2369,25 +2095,18 @@ pub trait SetupControlHost {
     fn bind_setup_nodes(&mut self) -> SetupBoundNodes;
 
     /// 连接一条 Godot 信号（`ready` 中的 3 条接线）。
-    fn connect_signal(&mut self, source: SetupSignalSource, signal_name: &str, handler_name: &str);
+    fn connect_signal(&mut self, source: SetupSignalSource, signal_name: &str, handler_name: &str) -> bool;
 
-    /// 记录/挂载 `ready` 中 7 个 `GraphwarButton` 的原生回调目标。
-    fn bind_setup_button_target(&mut self, target: SetupButtonTarget);
+    /// Keep the backend alive. Resolve its current client at click time.
+    fn setup_backend(&self) -> &std::rc::Rc<std::cell::RefCell<crate::graphwar_backend::GraphwarBackend>>;
+    fn bind_setup_button_target(&mut self, target: SetupButtonTarget, callback: SetupButtonCallback);
+    fn bind_chat_button(&mut self, slot: ChatButtonSlot);
 
     /// 向 `GraphwarBackend` 订阅事件名（`game_state_info_event` 与 `chat_message_event`）。
     fn subscribe_backend_event(&mut self, event_name: &'static str);
 
     /// 对应 `Object::call_deferred(method_name)`（`on_visibility_change` → `"force_title_update"`）。
     fn call_deferred(&mut self, method_name: &str);
-
-    /// 写入 `backend.game_name` 字段（`on_text_change` 无条件写入）。
-    fn set_backend_game_name(&mut self, name: &str);
-
-    /// 客户端存在时调用 `GraphwarGameClient::request_game_name_change`。
-    fn request_game_name_change(&mut self, name: &str);
-
-    /// 客户端存在时调用 `GraphwarGameClient::send_chat_message`。
-    fn send_chat_message(&mut self, message: &str);
 
     /// 对应 `ChatLineEdit::clear()`（`on_chat_submitted` 无条件清空）。
     fn clear_chat_line_edit(&mut self);
@@ -2462,7 +2181,13 @@ pub trait SetupControlHost {
     fn entry_soldier_slot_count(&self, team: Team, player_id: u32) -> usize;
 
     /// 为新建玩家行的单个按钮挂载原生回调（`connect_entry_buttons`）。
-    fn bind_entry_button(&mut self, team: Team, player_id: u32, kind: EntryButtonKind);
+    fn bind_entry_button(
+        &mut self,
+        team: Team,
+        player_id: u32,
+        kind: EntryButtonKind,
+        callback: SetupButtonCallback,
+    );
 
     /// 更新玩家行第 `slot_index` 个士兵槽位的可见性与贴图。
     ///
@@ -2594,61 +2319,90 @@ impl SetupControlCore {
         }
     }
 
-    /// 对应 `GraphwarSetupControl::ready`：绑定 11 个节点、连 3 条信号、挂 7 个原生按钮回调、订阅 2 条后端事件（逐位）。
-    pub fn ready<H: SetupControlHost>(&mut self, host: &mut H) {
+    /// Linux 0x4cf670（观测）。返回三条信号的连接结果供场景检查。
+    pub fn ready<H: SetupControlHost>(&mut self, host: &mut H) -> [bool; 3] {
+        let mut connected = [false; 3];
         self.bound_nodes = host.bind_setup_nodes();
 
         // 1. 3 条 Godot 信号接线（严格按原版顺序：RoomNameLineEdit → self → ChatLineEdit）
         if self.bound_nodes.room_name_line_edit {
             let (src, sig, handler) = READY_SIGNAL_WIRINGS[0];
-            host.connect_signal(src, sig, handler);
+            connected[0] = host.connect_signal(src, sig, handler);
         }
         {
             let (src, sig, handler) = READY_SIGNAL_WIRINGS[1];
-            host.connect_signal(src, sig, handler);
+            connected[1] = host.connect_signal(src, sig, handler);
         }
 
-        // 2. 7 个原生 GraphwarButton.callbacks 按钮目标
+        // Linux 0x4cf670. Each mode and lock callback captures one backend Rc.
         if self.bound_nodes.axis_mode_button {
-            host.bind_setup_button_target(SetupButtonTarget::Mode(SetupModeButton::Axis));
+            let backend = host.setup_backend().clone();
+            host.bind_setup_button_target(SetupButtonTarget::Mode(SetupModeButton::Axis), Box::new(move |_| {
+                if let Some(client) = &mut backend.borrow_mut().client {
+                    client.request_axis_mode_change();
+                }
+            }));
         }
         if self.bound_nodes.function_mode_button {
-            host.bind_setup_button_target(SetupButtonTarget::Mode(SetupModeButton::Function));
+            let backend = host.setup_backend().clone();
+            host.bind_setup_button_target(SetupButtonTarget::Mode(SetupModeButton::Function), Box::new(move |_| {
+                if let Some(client) = &mut backend.borrow_mut().client {
+                    client.request_function_mode_change();
+                }
+            }));
         }
         if self.bound_nodes.turn_mode_button {
-            host.bind_setup_button_target(SetupButtonTarget::Mode(SetupModeButton::Turn));
+            let backend = host.setup_backend().clone();
+            host.bind_setup_button_target(SetupButtonTarget::Mode(SetupModeButton::Turn), Box::new(move |_| {
+                if let Some(client) = &mut backend.borrow_mut().client {
+                    client.request_turn_mode_change();
+                }
+            }));
         }
         if self.bound_nodes.turn_time_button {
-            host.bind_setup_button_target(SetupButtonTarget::Mode(SetupModeButton::Time));
+            let backend = host.setup_backend().clone();
+            host.bind_setup_button_target(SetupButtonTarget::Mode(SetupModeButton::Time), Box::new(move |_| {
+                if let Some(client) = &mut backend.borrow_mut().client {
+                    client.request_time_mode_change();
+                }
+            }));
         }
         if self.bound_nodes.lock_button {
-            host.bind_setup_button_target(SetupButtonTarget::Lock);
+            let backend = host.setup_backend().clone();
+            host.bind_setup_button_target(SetupButtonTarget::Lock, Box::new(move |_| {
+                if let Some(client) = &mut backend.borrow_mut().client {
+                    client.request_lock_change();
+                }
+            }));
         }
         if self.bound_nodes.chat_button_setup {
-            host.bind_setup_button_target(SetupButtonTarget::Chat(ChatButtonSlot::Setup));
+            host.bind_chat_button(ChatButtonSlot::Setup);
         }
         if self.bound_nodes.chat_button_play {
-            host.bind_setup_button_target(SetupButtonTarget::Chat(ChatButtonSlot::Play));
+            host.bind_chat_button(ChatButtonSlot::Play);
         }
 
         // ChatLineEdit 位于父节点子树（ChatPopUp 下）
         if self.bound_nodes.chat_line_edit {
             let (src, sig, handler) = READY_SIGNAL_WIRINGS[2];
-            host.connect_signal(src, sig, handler);
+            connected[2] = host.connect_signal(src, sig, handler);
         }
 
         // 3. 2 条后端事件订阅
         host.subscribe_backend_event(GAME_STATE_INFO_EVENT_NAME);
         host.subscribe_backend_event(CHAT_MESSAGE_EVENT_NAME);
+        connected
     }
 
     /// 对应 `GraphwarSetupControl::on_text_change`（逐位）。
     ///
     /// 无条件更新 `backend.game_name`；仅当 `game_client` 存在时发送 `request_game_name_change`。
     pub fn on_text_change<H: SetupControlHost>(&mut self, host: &mut H, new_text: &str) {
-        host.set_backend_game_name(new_text);
-        if host.has_game_client() {
-            host.request_game_name_change(new_text);
+        // 0x4c2990 stores the name even before connecting. Only 0x4c29c3 sends.
+        let mut backend = host.setup_backend().borrow_mut();
+        backend.room_name = new_text.to_owned();
+        if let Some(client) = &mut backend.client {
+            client.request_game_name_change(new_text);
         }
     }
 
@@ -2674,8 +2428,12 @@ impl SetupControlCore {
     ///
     /// 客户端存在时发送聊天消息；无论客户端是否存在，只要 `ChatLineEdit` 已绑定就清空输入框。
     pub fn on_chat_submitted<H: SetupControlHost>(&mut self, host: &mut H, message: &str) {
-        if host.has_game_client() {
-            host.send_chat_message(message);
+        // 0x4c4649 transfers the whole String. Even an empty submission
+        // reaches the connection check. 0x4c4676 also clears while offline.
+        let backend = host.setup_backend().clone();
+        let mut backend = backend.borrow_mut();
+        if let Some(client) = &mut backend.client {
+            client.send_chat_message(message.to_owned());
         }
         if self.bound_nodes.chat_line_edit {
             host.clear_chat_line_edit();
@@ -2782,9 +2540,34 @@ impl SetupControlCore {
         team: Team,
         player_id: u32,
     ) {
-        for kind in EntryButtonKind::ALL {
-            host.bind_entry_button(team, player_id, kind);
-        }
+        // Linux 0x4c4c20 reads the root at 0x4095a0, then binds the *row's*
+        // four buttons via 0x4098f0. Each box captures the backend and player_id.
+        // The root is not a fifth button. See tools/setup_request_oracle.py.
+        // The order of the vtables differs from the order of the code addresses.
+        let backend = host.setup_backend().clone();
+        host.bind_entry_button(team, player_id, EntryButtonKind::ChangeTeam, Box::new(move |_| {
+            if let Some(client) = &mut backend.borrow_mut().client {
+                client.request_change_team(player_id);
+            }
+        }));
+        let backend = host.setup_backend().clone();
+        host.bind_entry_button(team, player_id, EntryButtonKind::RemovePlayer, Box::new(move |_| {
+            if let Some(client) = &mut backend.borrow_mut().client {
+                client.request_remove_player(player_id);
+            }
+        }));
+        let backend = host.setup_backend().clone();
+        host.bind_entry_button(team, player_id, EntryButtonKind::AddSoldier, Box::new(move |_| {
+            if let Some(client) = &mut backend.borrow_mut().client {
+                client.request_add_soldier(player_id);
+            }
+        }));
+        let backend = host.setup_backend().clone();
+        host.bind_entry_button(team, player_id, EntryButtonKind::RemoveSoldier, Box::new(move |_| {
+            if let Some(client) = &mut backend.borrow_mut().client {
+                client.request_remove_soldier(player_id);
+            }
+        }));
         self.prev_is_leader_local = None;
     }
 
@@ -3115,9 +2898,8 @@ mod node_class {
 //! # 场景与独立测试
 //!
 //! 真场景由 `game_setup.tscn`、`play_screen.tscn` 和 `chat_pop_up.tscn` 提供节点。
-//! 节点 `ready` 连接两个输入框和自身的信号。根节点装配 `LiveSetupControl` 时，
-//! 接入 7 个按钮的原生回调和 2 个后端事件。场景适配器和信号均通过当前节点操作同一份状态。
-//! 原版在一次 `ready` 中完成全部接线，见 `docs/06-verification.md` §36。
+//! 节点 `ready` 取得根节点后端，连接两个输入框和自身的信号、7 个按钮和 2 个后端事件。
+//! 场景适配器和信号均通过当前节点操作同一份状态，见 `docs/06-verification.md` §36、§66。
 //!
 //! `build_stub_children` 与额外的四个信号只用于独立测试。实机玩家行由
 //! `SetupControlCore::process` 通过 `LiveSetupAdapter` 创建并更新。
@@ -3279,12 +3061,38 @@ impl IControl for GraphwarSetupControl {
         }
     }
 
-    /// Linux 0x4cf670。两条输入信号和自身的可见性信号。
-    /// 聊天输入框在同一屏幕容器的弹窗内。根节点挂载时补齐按钮与后端。
+    /// Linux 0x4cf670。子节点 ready 时场景树已包含兄弟屏和弹窗。
     fn ready(&mut self) {
         self.ready_calls += 1;
         use setup::SetupSignalSource::{Child, ParentDescendant, SelfNode};
         let myself = self.to_gd();
+        // 独立信号测试和根节点动态创建的 GameSetup 替身不挂接实机后端。
+        if myself.get_name() == StringName::from("GraphwarSetupControl") {
+            use crate::graphwar_nodes::GraphwarNodes;
+            use crate::graphwar_root_node::GraphwarRootNode;
+            let node = myself.clone().upcast::<Node>();
+            let control = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
+                node.clone(), "GraphwarRootNode",
+            )
+            .filter(|root| root.is_ancestor_of(&node))
+            .and_then(|mut root| root.bind_mut().register_setup_control(myself.clone()));
+            if let Some(control) = control {
+                self.live_host = Some(Rc::downgrade(&control));
+                let connected = self.core.ready(&mut control.borrow_mut().adapter());
+                for ((source, _, _), ok) in setup::READY_SIGNAL_WIRINGS.into_iter().zip(connected) {
+                    if ok {
+                        self.wired += 1;
+                    } else {
+                        let name = match source {
+                            SelfNode => "self",
+                            Child(name) | ParentDescendant(name) => name,
+                        };
+                        self.missing.borrow_mut().push(name.to_owned());
+                    }
+                }
+                return;
+            }
+        }
         for (source, signal, handler) in setup::READY_SIGNAL_WIRINGS {
             let (name, target) = match source {
                 SelfNode => ("self", Some(myself.clone().upcast::<Node>())),
@@ -3394,8 +3202,10 @@ impl GraphwarSetupControl {
             if let Ok(mut guard) = live.try_borrow_mut() {
                 self.core.on_text_change(&mut guard.adapter(), &text_str);
             }
+        } else {
+            // Standalone signal fixture, without a client or a room.
+            self.force_title_update();
         }
-        self.force_title_update();
     }
 
     /// `GraphwarSetupControl.visibility_changed` 的落点（原版方法名 `on_visibility_change`）。
@@ -3427,7 +3237,6 @@ impl GraphwarSetupControl {
         if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
             if let Ok(mut guard) = live.try_borrow_mut() {
                 self.core.on_chat_submitted(&mut guard.adapter(), &text_str);
-                guard.flush_pending_chat_echo(&mut self.core);
             }
         }
 
@@ -3506,14 +3315,6 @@ impl GraphwarSetupControl {
         };
         self.core
             .on_game_state_info_event(crate::events::Event::GameStateInfo, game_state.index());
-    }
-
-    /// 挂载真实场景树上的活体控制器（供 `GraphwarRootNode` 调用）。
-    pub fn attach_live_host(
-        &mut self,
-        host: std::rc::Weak<RefCell<crate::graphwar_setup_control::godot_host::LiveSetupControl>>,
-    ) {
-        self.live_host = Some(host);
     }
 
     /// 取得内部 Wave 2 纯逻辑核心引用（供 Wave 3 挂载与验收复用）。
@@ -4038,7 +3839,7 @@ pub mod godot_host {
     use super::{
         ChatButtonSlot, ChatIconState, EntryButtonKind, GraphwarSetupControl, PlayerGraphicsNames,
         SetupBoundNodes, SetupButtonTarget, SetupControlCore, SetupControlHost, SetupModeButton,
-        SetupOptions, SetupSignalSource, Team, MAX_SOLDIERS_PER_PLAYER, ROOM_DEFAULT_OPTIONS,
+        SetupOptions, SetupSignalSource, Team, ROOM_DEFAULT_OPTIONS,
     };
     use crate::events::Event;
     use crate::graphwar_backend::GraphwarBackend;
@@ -4081,17 +3882,6 @@ pub mod godot_host {
     pub use crate::graphwar_game_client::live_runtime::LivePlayerRecord as LiveSetupPlayer;
     use crate::graphwar_team_manager::GraphwarTeam;
 
-    /// 原生按钮回调排入的无重入动作队列（由 `LiveSetupControl::process` 统一消费）。
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    enum SetupQueuedAction {
-        CycleMode(SetupModeButton),
-        ToggleLock,
-        EntryButton {
-            player_id: u32,
-            kind: EntryButtonKind,
-        },
-    }
-
     /// `game_setup.tscn` + `chat_pop_up.tscn` 上与原版结构体字段一一对应的 Godot 节点句柄集合。
     #[derive(Default)]
     pub struct GodotSetupSceneNodes {
@@ -4116,7 +3906,7 @@ pub mod godot_host {
         /// 原版从场景树的根查找。ChatPopUp 与 GameSetup 是兄弟节点。
         /// Linux 的按钮查找指定 GraphwarButton，队伍栏指定 VBoxContainer，
         /// 玩家列表指定 HBoxContainer。类型过滤发生在遍历途中。
-        pub fn bind_from_scene(setup_control: &Gd<Control>, _root_scope: &Gd<Node>) -> Self {
+        pub fn bind_from_scene(setup_control: &Gd<Control>) -> Self {
             let node = setup_control.clone().upcast::<Node>();
             use GraphwarNodes as Nodes;
 
@@ -4341,20 +4131,6 @@ pub mod godot_host {
         texture_loader: &'a Rc<RefCell<GodotTextureLoader>>,
         team1_rows: &'a mut HashMap<u32, Gd<Node>>,
         team2_rows: &'a mut HashMap<u32, Gd<Node>>,
-        action_queue: &'a Rc<RefCell<Vec<SetupQueuedAction>>>,
-    }
-
-    /// 挂在 `LiveSetupControl` 内的权威房间/玩家/段位状态。
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub enum SetupOutboundC2S {
-        CycleMode(SetupModeButton),
-        ToggleLock(bool),
-        EntryButton {
-            player_id: u32,
-            kind: EntryButtonKind,
-        },
-        SetRoomName(String),
-        SendChat(String),
     }
 
     struct LiveSetupState {
@@ -4366,7 +4142,6 @@ pub mod godot_host {
         locked: bool,
         active_client: bool,
         has_local_server: bool,
-        live_network_bound: bool,
         connection_addr: Option<SocketAddr>,
         next_player_id: u32,
         bot_name_counter: u64,
@@ -4374,8 +4149,6 @@ pub mod godot_host {
         last_rank_requests_sent: u64,
         last_rank_value: Option<u32>,
         app_sync_dirty: bool,
-        pending_chat_echo: Vec<(u32, String)>,
-        outbound_c2s: Vec<SetupOutboundC2S>,
     }
 
     impl LiveSetupAdapter<'_> {
@@ -4404,43 +4177,26 @@ pub mod godot_host {
             source: SetupSignalSource,
             signal_name: &str,
             handler_name: &str,
-        ) {
-            let callable = self.setup_node.callable(handler_name);
-            let target_node: Option<Gd<Node>> = match source {
-                SetupSignalSource::Child(name) => {
-                    if name == "RoomNameLineEdit" {
-                        self.nodes
-                            .room_name_line_edit
-                            .as_ref()
-                            .map(|n| n.clone().upcast::<Node>())
-                    } else {
-                        find_typed::<Node>(&self.setup_node.clone().upcast::<Node>(), name)
-                    }
-                }
-                SetupSignalSource::SelfNode => {
-                    Some(self.setup_node.clone().upcast::<Node>())
-                }
-                SetupSignalSource::ParentDescendant(name) => {
-                    if name == "ChatLineEdit" {
-                        self.nodes
-                            .chat_line_edit
-                            .as_ref()
-                            .map(|n| n.clone().upcast::<Node>())
-                    } else {
-                        self.setup_node
-                            .get_parent()
-                            .and_then(|p| find_typed::<Node>(&p, name))
-                    }
-                }
+        ) -> bool {
+            let node = match source {
+                SetupSignalSource::Child("RoomNameLineEdit") => self.nodes.room_name_line_edit
+                    .as_ref().map(|n| n.clone().upcast::<Node>()),
+                SetupSignalSource::SelfNode => Some(self.setup_node.clone().upcast::<Node>()),
+                SetupSignalSource::ParentDescendant("ChatLineEdit") => self.nodes.chat_line_edit
+                    .as_ref().map(|n| n.clone().upcast::<Node>()),
+                _ => None,
             };
-            if let Some(mut node) = target_node {
-                if !node.is_connected(signal_name, &callable) {
-                    let _ = node.connect(signal_name, &callable);
-                }
-            }
+            let Some(mut node) = node else { return false };
+            let callable = self.setup_node.callable(handler_name);
+            node.is_connected(signal_name, &callable)
+                || node.connect(signal_name, &callable) == godot::global::Error::OK
         }
 
-        fn bind_setup_button_target(&mut self, target: SetupButtonTarget) {
+        fn setup_backend(&self) -> &Rc<RefCell<GraphwarBackend>> {
+            self.backend
+        }
+
+        fn bind_setup_button_target(&mut self, target: SetupButtonTarget, callback: super::SetupButtonCallback) {
             let btn_opt = match target {
                 SetupButtonTarget::Mode(SetupModeButton::Axis) => {
                     self.nodes.axis_mode_button.as_ref()
@@ -4465,20 +4221,13 @@ pub mod godot_host {
             let Some(mut gw_btn) = btn_opt.cloned() else {
                 return;
             };
-            let action = match target {
-                SetupButtonTarget::Mode(mode_btn) => SetupQueuedAction::CycleMode(mode_btn),
-                SetupButtonTarget::Lock => SetupQueuedAction::ToggleLock,
-                SetupButtonTarget::Chat(slot) => {
-                    let mut node = self.setup_node.clone();
-                    gw_btn.bind_mut().push_subscriber(Box::new(move |_| {
-                        node.bind_mut().on_chat_button_pressed(slot);
-                    }));
-                    return;
-                }
-            };
-            let queue = Rc::clone(self.action_queue);
-            gw_btn.bind_mut().push_subscriber(Box::new(move |_text: &str| {
-                queue.borrow_mut().push(action);
+            gw_btn.bind_mut().push_subscriber(callback);
+        }
+
+        fn bind_chat_button(&mut self, slot: ChatButtonSlot) {
+            let mut node = self.setup_node.clone();
+            self.bind_setup_button_target(SetupButtonTarget::Chat(slot), Box::new(move |_| {
+                node.bind_mut().on_chat_button_pressed(slot);
             }));
         }
 
@@ -4504,43 +4253,6 @@ pub mod godot_host {
         fn call_deferred(&mut self, method_name: &str) {
             let callable = self.setup_node.callable(method_name);
             let _ = callable.call_deferred(&[]);
-        }
-
-        fn set_backend_game_name(&mut self, name: &str) {
-            self.state.room_name = name.to_owned();
-            if self.state.live_network_bound {
-                self.state
-                    .outbound_c2s
-                    .push(SetupOutboundC2S::SetRoomName(name.to_owned()));
-            }
-            self.state.app_sync_dirty = true;
-        }
-
-        fn request_game_name_change(&mut self, name: &str) {
-            self.state.room_name = name.to_owned();
-            if self.state.live_network_bound {
-                self.state
-                    .outbound_c2s
-                    .push(SetupOutboundC2S::SetRoomName(name.to_owned()));
-            }
-            self.state.app_sync_dirty = true;
-        }
-
-        fn send_chat_message(&mut self, message: &str) {
-            let trimmed = message.trim();
-            if trimmed.is_empty() {
-                return;
-            }
-            if self.state.live_network_bound {
-                self.state
-                    .outbound_c2s
-                    .push(SetupOutboundC2S::SendChat(trimmed.to_owned()));
-                return;
-            }
-            let conn_id = self.state.local_player_mgr.connection_id.max(1);
-            self.state
-                .pending_chat_echo
-                .push((conn_id, trimmed.to_owned()));
         }
 
         fn clear_chat_line_edit(&mut self) {
@@ -4712,19 +4424,20 @@ pub mod godot_host {
                 .unwrap_or(0)
         }
 
-        fn bind_entry_button(&mut self, team: Team, player_id: u32, kind: EntryButtonKind) {
-            let Some(row) = self.row_map(team).get(&player_id).cloned() else {
+        fn bind_entry_button(
+            &mut self,
+            team: Team,
+            player_id: u32,
+            kind: EntryButtonKind,
+            callback: super::SetupButtonCallback,
+        ) {
+            let Some(row) = self.row_map(team).get(&player_id) else {
                 return;
             };
-            let Some(mut btn) = find_typed::<GraphwarButton>(&row, kind.node_name()) else {
-                return;
-            };
-            let queue = Rc::clone(self.action_queue);
-            btn.bind_mut().push_subscriber(Box::new(move |_text: &str| {
-                queue
-                    .borrow_mut()
-                    .push(SetupQueuedAction::EntryButton { player_id, kind });
-            }));
+            // 0x4c4dd9, 0x4c4f72, 0x4c50f2, 0x4c5272 all unwrap.
+            let mut button = find_typed::<GraphwarButton>(row, kind.node_name())
+                .unwrap_or_else(|| panic!("missing setup row button {}", kind.node_name()));
+            button.bind_mut().push_subscriber(callback);
         }
 
         fn set_entry_soldier_slot(
@@ -4915,25 +4628,18 @@ pub mod godot_host {
         player_config: Rc<RefCell<GraphwarPlayerConfig>>,
         team1_rows: HashMap<u32, Gd<Node>>,
         team2_rows: HashMap<u32, Gd<Node>>,
-        action_queue: Rc<RefCell<Vec<SetupQueuedAction>>>,
         state: LiveSetupState,
     }
 
     impl LiveSetupControl {
-        /// 查找场景中的 `GraphwarSetupControl` 及其关联控件，执行 `SetupControlCore::ready`
-        /// 绑定 3 条信号与 7 枚原生按钮回调，并把弱引用注入 `GraphwarSetupControl`。
-        pub fn mount(
-            root_scope: &Gd<Node>,
+        /// 由准备页自身初始化。调用方已持有节点可变绑定，不能再次 bind_mut。
+        pub(crate) fn from_scene(
+            setup_node: Gd<GraphwarSetupControl>,
             backend: Rc<RefCell<GraphwarBackend>>,
             texture_loader: Rc<RefCell<GodotTextureLoader>>,
             player_config: Rc<RefCell<GraphwarPlayerConfig>>,
-        ) -> Option<Rc<RefCell<Self>>> {
-            let setup_node = GraphwarNodes::get_node_by_name::<GraphwarSetupControl>(
-                root_scope.clone(),
-                "GraphwarSetupControl",
-            )?;
-            let setup_as_ctrl = setup_node.clone().upcast::<Control>();
-            let nodes = GodotSetupSceneNodes::bind_from_scene(&setup_as_ctrl, root_scope);
+        ) -> Rc<RefCell<Self>> {
+            let nodes = GodotSetupSceneNodes::bind_from_scene(&setup_node.clone().upcast::<Control>());
             let cfg_profile = {
                 let cfg = player_config.borrow();
                 LocalPlayerProfile {
@@ -4944,15 +4650,14 @@ pub mod godot_host {
                 }
             };
 
-            let ctrl = Rc::new(RefCell::new(Self {
+            Rc::new(RefCell::new(Self {
                 backend,
                 nodes,
-                setup_node: setup_node.clone(),
+                setup_node,
                 texture_loader,
                 player_config,
                 team1_rows: HashMap::new(),
                 team2_rows: HashMap::new(),
-                action_queue: Rc::new(RefCell::new(Vec::new())),
                 state: LiveSetupState {
                     local_player_mgr: GraphwarLocalPlayerManager::new(cfg_profile),
                     rank_mgr: GraphwarRankManager::default(),
@@ -4962,7 +4667,6 @@ pub mod godot_host {
                     locked: false,
                     active_client: false,
                     has_local_server: false,
-                    live_network_bound: false,
                     connection_addr: None,
                     next_player_id: 1,
                     bot_name_counter: 0,
@@ -4970,15 +4674,8 @@ pub mod godot_host {
                     last_rank_requests_sent: 0,
                     last_rank_value: None,
                     app_sync_dirty: false,
-                    pending_chat_echo: Vec::new(),
-                    outbound_c2s: Vec::new(),
                 },
-            }));
-
-            let mut setup_handle = setup_node;
-            setup_handle.bind_mut().attach_live_host(Rc::downgrade(&ctrl));
-            ctrl.borrow_mut().with_adapter(|core, adapter| core.ready(adapter));
-            Some(ctrl)
+            }))
         }
 
         /// 节点的 Godot 信号已持有自身的可变绑定，只需借场景句柄。
@@ -4991,7 +4688,6 @@ pub mod godot_host {
                 texture_loader: &self.texture_loader,
                 team1_rows: &mut self.team1_rows,
                 team2_rows: &mut self.team2_rows,
-                action_queue: &self.action_queue,
             }
         }
 
@@ -5065,8 +4761,6 @@ pub mod godot_host {
             self.state.locked = false;
             self.state.active_client = true;
             self.state.has_local_server = true;
-            self.state.live_network_bound = false;
-            self.state.outbound_c2s.clear();
             self.state.connection_addr = Some(SocketAddr::new(
                 IpAddr::V6(Ipv6Addr::LOCALHOST),
                 server_port,
@@ -5091,23 +4785,8 @@ pub mod godot_host {
             self.state.players.clear();
             self.state.active_client = false;
             self.state.has_local_server = false;
-            self.state.live_network_bound = false;
             self.state.connection_addr = None;
-            self.state.outbound_c2s.clear();
             self.state.app_sync_dirty = true;
-        }
-
-        /// 绑定或解除绑定至实时网络客户端（开启后操作转发为 C2S 请求，由 S2C 权威回写）。
-        pub fn set_live_network_bound(&mut self, bound: bool) {
-            self.state.live_network_bound = bound;
-            if !bound {
-                self.state.outbound_c2s.clear();
-            }
-        }
-
-        /// 取出待由 `GraphwarRootNode` 发往实时 `LiveGameClient` 的 C2S 房间/聊天请求。
-        pub fn drain_outbound_c2s(&mut self) -> Vec<SetupOutboundC2S> {
-            std::mem::take(&mut self.state.outbound_c2s)
         }
 
         /// 从权威实时 `LiveGameClient` 同步玩家行、模式、锁态、房名、段位与连接地址。
@@ -5120,7 +4799,6 @@ pub mod godot_host {
             let prev_name = self.state.room_name.clone();
             let was_active = self.state.active_client;
 
-            self.state.live_network_bound = true;
             self.state.active_client = true;
             self.state.has_local_server = has_local_server;
             self.state.connection_addr = client.remote_addr.or_else(|| {
@@ -5246,12 +4924,6 @@ pub mod godot_host {
             });
         }
 
-        pub(super) fn flush_pending_chat_echo(&mut self, core: &mut SetupControlCore) {
-            for (id, text) in std::mem::take(&mut self.state.pending_chat_echo) {
-                core.on_chat_message_event(&mut self.adapter(), Event::ChatMessage, id, text);
-            }
-        }
-
         /// 切换聊天弹窗与聊天图标态（支持程序化命令 `toggle_chat` 与原生按钮回调）。
         pub fn toggle_chat(&mut self, slot: ChatButtonSlot) {
             self.with_adapter(|core, adapter| {
@@ -5259,108 +4931,11 @@ pub mod godot_host {
             });
         }
 
-        /// 切换房间锁定状态（支持程序化命令 `lock_game` 与原生按钮回调）。
+        /// Programmatic lock_game command. Native presses use the ready closure.
         pub fn toggle_lock(&mut self) {
-            if !self.is_leader_local() {
-                return;
-            }
-            if self.state.live_network_bound {
-                self.state
-                    .outbound_c2s
-                    .push(SetupOutboundC2S::ToggleLock(!self.state.locked));
-                return;
-            }
-            self.state.locked = !self.state.locked;
-            self.state.app_sync_dirty = true;
-        }
-
-        /// 循环切换 4 个对局模式之一。
-        pub fn cycle_mode(&mut self, button: SetupModeButton) {
-            if !self.is_leader_local() {
-                return;
-            }
-            if self.state.live_network_bound {
-                self.state
-                    .outbound_c2s
-                    .push(SetupOutboundC2S::CycleMode(button));
-                return;
-            }
-            match button {
-                SetupModeButton::Axis => {
-                    self.state.modes.axis = self.state.modes.axis.prev();
-                }
-                SetupModeButton::Function => {
-                    self.state.modes.function = self.state.modes.function.next();
-                }
-                SetupModeButton::Turn => {
-                    self.state.modes.turns = self.state.modes.turns.next();
-                }
-                SetupModeButton::Time => {
-                    self.state.modes.time = self.state.modes.time.next();
-                }
-            }
-            self.state.app_sync_dirty = true;
-        }
-
-        fn apply_entry_button(&mut self, player_id: u32, kind: EntryButtonKind) {
-            if !self.is_leader_local() {
-                return;
-            }
-            if self.state.live_network_bound {
-                self.state
-                    .outbound_c2s
-                    .push(SetupOutboundC2S::EntryButton { player_id, kind });
-                return;
-            }
-            match kind {
-                EntryButtonKind::ChangeTeam => {
-                    if let Some(p) = self
-                        .state
-                        .players
-                        .iter_mut()
-                        .find(|p| p.player_id == player_id)
-                    {
-                        p.team = p.team.map(GraphwarTeam::other);
-                        self.state.app_sync_dirty = true;
-                    }
-                }
-                EntryButtonKind::RemovePlayer => {
-                    let before = self.state.players.len();
-                    self.state.players.retain(|p| p.player_id != player_id);
-                    if self.state.players.len() != before {
-                        let _ = self
-                            .state
-                            .local_player_mgr
-                            .handle_entity_removed_event(player_id);
-                        self.state.rank_mgr.handle_entity_removed_event(player_id);
-                        self.state.app_sync_dirty = true;
-                    }
-                }
-                EntryButtonKind::AddSoldier => {
-                    if let Some(p) = self
-                        .state
-                        .players
-                        .iter_mut()
-                        .find(|p| p.player_id == player_id)
-                    {
-                        if p.soldiers < MAX_SOLDIERS_PER_PLAYER {
-                            p.soldiers += 1;
-                            self.state.app_sync_dirty = true;
-                        }
-                    }
-                }
-                EntryButtonKind::RemoveSoldier => {
-                    if let Some(p) = self
-                        .state
-                        .players
-                        .iter_mut()
-                        .find(|p| p.player_id == player_id)
-                    {
-                        if p.soldiers > 0 {
-                            p.soldiers -= 1;
-                            self.state.app_sync_dirty = true;
-                        }
-                    }
+            if self.is_leader_local() {
+                if let Some(client) = &mut self.backend.borrow_mut().client {
+                    client.request_lock_change();
                 }
             }
         }
@@ -5394,19 +4969,8 @@ pub mod godot_host {
             super::is_leader_local_from_players(&pairs, &self.state.local_player_mgr.player_ids)
         }
 
-        /// 每帧驱动：先排空原生按钮动作队列，再跑原版 9 段 `SetupControlCore::process`。
-        /// 返回本帧是否有状态变化需同步到过渡层 `App.state`。
+        /// Button requests are already in the GameClient queue by this point.
         pub fn process(&mut self) -> bool {
-            let queued: Vec<SetupQueuedAction> = self.action_queue.borrow_mut().drain(..).collect();
-            for action in queued {
-                match action {
-                    SetupQueuedAction::CycleMode(mode_btn) => self.cycle_mode(mode_btn),
-                    SetupQueuedAction::ToggleLock => self.toggle_lock(),
-                    SetupQueuedAction::EntryButton { player_id, kind } => {
-                        self.apply_entry_button(player_id, kind);
-                    }
-                }
-            }
             self.with_adapter(|core, adapter| {
                 core.process(adapter);
             });
@@ -5518,13 +5082,6 @@ mod f3_landing_tests {
         }
         fn set_texture(&mut self, icon: GdHandle, _tex: GdHandle) {
             self.trace.push(format!("set_texture({:#x})", icon.obj));
-        }
-        fn gd_from_obj(&mut self, raw: usize) -> Option<GdHandle> {
-            self.trace.push(format!("from_obj({raw:#x})"));
-            Some(GdHandle::new(raw, 0x2000))
-        }
-        fn connect_button(&mut self, button: GdHandle, _handler: GdHandle) {
-            self.trace.push(format!("connect({:#x})", button.obj));
         }
         fn gd_touch(&mut self, _src: GdHandle) {
             self.trace.push("touch".into());
@@ -5657,14 +5214,9 @@ mod f3_landing_tests {
         assert_eq!(SOLDIER_ICON_ORDER.to_vec(), icons);
     }
 
-    /// `connect_entry_buttons`：先根节点、再 4 个按钮，顺序 = `.rodata` 字面量顺序。
     #[test]
-    fn connect_entry_buttons_walks_root_then_four_buttons() {
-        let mut e = FakeEngine::default();
-        SetupControlIntent::connect_entry_buttons(&mut e, 0xDEAD, 0, 0, 0);
-        let nodes: Vec<&str> = e.trace.iter().filter_map(|s| s.strip_prefix("get_node(").and_then(|r| r.strip_suffix(')'))).collect();
-        assert_eq!(nodes, vec!["GraphwarRootNode", "ChangeTeamButton", "RemovePlayerButton", "AddSoldierButton", "RemoveSoldierButton"]);
-        assert_eq!(ENTRY_BUTTONS.len(), 4);
+    fn entry_buttons_follow_registration_order() {
+        assert_eq!(EntryButtonKind::ALL.map(EntryButtonKind::node_name), ENTRY_BUTTONS);
     }
 
     /// `upcast_ref` 失败 ⇒ 原版走 `MSG_UPCAST_FAILED` 的 panic 臂（`0x4c208a`）。
@@ -5758,7 +5310,7 @@ mod f3_landing_tests {
         assert_eq!(INNER_INIT_V2_PTRS, (0x40_dac0, 0x40_e6c0));
         assert_eq!(REGISTER_CONSTANTS_PTRS, (0x4d_98d0, 0x4d_9820));
         assert_eq!(FN_REQUEST_LOCK_CHANGE, 0x51_7490);
-        assert_eq!(READY_CANDIDATE_INNER_FIELD, 0x1f8);
+        assert_eq!(LOCK_BUTTON_CLIENT_QUEUE_OFFSET, 0x1f8);
         assert_eq!(INNER_INIT_SEQUENCE.len(), 4);
     }
 }

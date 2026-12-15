@@ -477,7 +477,7 @@ const GROUP_EXPECT := {
 	"lan_lobby": 9,
 	"ui_text_and_measured_geometry": 10,
 	"tab_fix": 13,
-	"game_setup": 36,
+	"game_setup": 42,
 	"pixel_truth_geometry": 28,
 	"play_screen": 33,
 	"endgame": 13,
@@ -1351,6 +1351,16 @@ func _test_game_setup() -> void:
 	_expect(screen.get_script() == null and _screen("ChatPopUp").get_script() == null,
 		"GameSetup 与 ChatPopUp 已退役仿制 .gd，完全由原版 .tscn + Rust 驱动")
 	var snap0: Dictionary = native_root.call("setup_state_snapshot")
+	var pending := func() -> int: return int(native_root.call("setup_state_snapshot").get("pending_events", -1))
+	var setup_node := screen.find_child("GraphwarSetupControl", true, false)
+	var title_edit := screen.find_child("RoomNameLineEdit", true, false) as LineEdit
+	_expect(setup_node != null and int(setup_node.call("wired_count")) == 3
+		and String(setup_node.call("missing_nodes")).is_empty(), "准备页 ready 在实机场景接齐三条信号")
+	var before_title := int(pending.call())
+	if title_edit != null:
+		title_edit.text_changed.emit(title_edit.text)
+	_expect(before_title >= 0 and pending.call() == before_title + 1,
+		"一次房名编辑在下一帧前恰好排入一条请求")
 	var players0: Array = Array(snap0.get("players", []))
 	_expect(players0.size() == 1, "建房后玩家表 1 人（实际 %d）" % players0.size())
 
@@ -1400,8 +1410,11 @@ func _test_game_setup() -> void:
 	var chat_edit := chat_popup.find_child("ChatLineEdit", true, false) as LineEdit
 	var chat_box := chat_popup.find_child("ChatBox", true, false) as RichTextLabel
 	if chat_edit != null:
-		chat_edit.text = "second msg"
-		chat_edit.text_submitted.emit("second msg")
+		var before_chat := int(pending.call())
+		chat_edit.text = "  second msg  "
+		chat_edit.text_submitted.emit(chat_edit.text)
+		_expect(pending.call() == before_chat + 1 and chat_edit.text.is_empty(),
+			"聊天提交当场入队并清空输入框")
 		for _frame in range(60):
 			await _frames(1)
 			if chat_box != null and chat_box.get_parsed_text().contains("second msg"):
@@ -1412,7 +1425,7 @@ func _test_game_setup() -> void:
 			"网络回送一条 ChatMessage 只入队一次")
 	var box_txt := chat_box.get_parsed_text() if chat_box != null else ""
 	_expect(chat_edit != null and chat_edit.text == ""
-		and box_txt.find("second msg") >= 0 and box_txt.find("unread hello") > box_txt.find("second msg"),
+		and box_txt.find("  second msg  ") >= 0 and box_txt.find("unread hello") > box_txt.find("second msg"),
 		"ChatLineEdit 提交后清空且 ChatBox 按最新在上逆序渲染（'%s'）" % box_txt.replace("\n", "\\n"))
 	# 再次点击关闭 ChatPopUp -> 状态回 0
 	chat_btn_setup.emit_signal("pressed")
@@ -1427,7 +1440,9 @@ func _test_game_setup() -> void:
 	var lock_after := lock_before
 	var lock_reset := lock_before
 	if lock_btn != null:
+		var before_lock := int(pending.call())
 		lock_btn.emit_signal("pressed")
+		_expect(pending.call() == before_lock + 1, "锁按钮在本次信号内入队")
 		lock_after = bool(await _wait_for_setup("lock", read_lock, not lock_before))
 		lock_btn.emit_signal("pressed")
 		lock_reset = bool(await _wait_for_setup("unlock", read_lock, lock_before))
@@ -1442,7 +1457,9 @@ func _test_game_setup() -> void:
 		var player_id := int(players_sol[0].player_id)
 		var soldiers := func(): return _setup_soldiers(native_root, player_id)
 		var sol_before := int(soldiers.call())
+		var before_add := int(pending.call())
 		add_sol_btn.emit_signal("pressed")
+		_expect(pending.call() == before_add + 1, "玩家行按钮在本次信号内入队")
 		var sol_after_add := int(await _wait_for_setup("add", soldiers, sol_before + 1))
 		rem_sol_btn.emit_signal("pressed")
 		var sol_after_rem := int(await _wait_for_setup("remove", soldiers, sol_before))
@@ -1460,8 +1477,10 @@ func _test_game_setup() -> void:
 	var time_button := _find_button(screen, "TurnTimeButton")
 	var t_now := t0
 	if time_button != null:
+		var before_time := int(pending.call())
 		time_button.emit_signal("pressed")
 		time_button.emit_signal("pressed")
+		_expect(pending.call() == before_time + 2, "同帧两次时间按钮回调各入队一次")
 		t_now = int(await _wait_for_setup("time x2", read_time, _TIME_3M))
 	_expect(t_now == _TIME_3M,
 		"时间档按 2 次到 3 分钟档（docs/92 §6，实际 index %d）" % t_now)

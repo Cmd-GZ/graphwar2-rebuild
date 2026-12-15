@@ -178,10 +178,6 @@ MANUAL = {
                  "落点与 0x4500c0 **同一条注释**（`gate_set_turn_mode`，验收用生产者，"
                  "「本层还没有那些模块」）⇒ **纠正 T132 §3.2**：这条不是「挂错到 impl EntityDrawer」，"
                  "而是**根本没有实现**（`impl EntityDrawer` 只是注释宿主）", "—"),
-    "0x4c5b50": ("fake", "wrong",
-                 "落点 `request_event` 是「16 个函数共同的那一行」，模块自己写明「**不是**把 16 个函数"
-                 "合并成 1 个」；`change_team` 实例 A 的闭包体没有落（只落了 add_soldier/remove_soldier/"
-                 "remove_player 三条 A 组）", "—"),
     "0x516970": ("fake", "wrong",
                  "落点 `add_bot_value` 是六条命令键 → 立即数的**元数据表**（doc: `add_bot_N` → "
                  "0x516970 收到的 u32），不是 `GraphwarGameClient::request_add_bot` 的体 ⇒ 没实现", "—"),
@@ -276,17 +272,6 @@ MANUAL = {
                  "同名 `GraphwarSetupControl::clear_state`（arm64 `.symtab` `0x4c6878`）；"
                  "T_orig=`GraphwarSetupControl` = 我方 impl ⇒ 类型与文件均对"
                  "（Location 锚仅因内联贴图调用落 `graphwar_texture_loader.rs`，故走 `pin=addr`）", "—"),
-    "0x4c5c00": ("keep", "ok",
-                 "原版是 `connect_entry_buttons::{{closure}}`（闭包，匿名类型）；我方落地为自由函数 "
-                 "`add_soldier_request_event_a` + trait 接缝，是**结构选择**不是挂错类型。"
-                 "⚠ L1/L2 冲突（名字模块=setup_control，Location 主文件=game_client，主:次=1:1）"
-                 "⇒ 文件归属无证据", "—"),
-    "0x4c5cb0": ("keep", "ok", "同 0x4c5c00（`remove_soldier_request_event_a`；闭包 + L1/L2 冲突 1:1）", "—"),
-    "0x4c5d60": ("keep", "ok", "同 0x4c5c00（`remove_player_request_event_a`；闭包 + L1/L2 冲突 1:1）", "—"),
-    "0x4d8a00": ("keep", "ok", "同 0x4c5c00（实例化 B：`remove_soldier_request_event_b`；闭包 + L1/L2 冲突 1:1）", "—"),
-    "0x4d8d30": ("keep", "ok", "同 0x4c5c00（实例化 B：`change_team_request_event_b`；闭包 + L1/L2 冲突 1:1）", "—"),
-    "0x4d9270": ("keep", "ok", "同 0x4c5c00（实例化 B：`add_soldier_request_event_b`；闭包 + L1/L2 冲突 1:1）", "—"),
-    "0x4d9370": ("keep", "ok", "同 0x4c5c00（实例化 B：`remove_player_request_event_b`；闭包 + L1/L2 冲突 1:1）", "—"),
     "0x4d1f10": ("keep", "ok",
                  "0x4d047b / 0x4d068d 注册同一 0x95f428+32。原版两枚聊天按钮各只改变自身图标，"
                  "同时更新共享状态与弹窗。GraphwarSetupControl 实机回调，见 docs/06 §36", "—"),
@@ -316,9 +301,12 @@ MANUAL = {
 # Batch 4：同类型的已落地方法不再沿用 T132「Match 尚未改名」的 move 判词。
 for _addr in ("0x472400", "0x477fa0", "0x478010"):
     MANUAL[_addr] = ("keep", "ok", "实现已位于 GraphwarGameStateManager；类型边界吻合", "—")
-MANUAL["0x4c5b50"] = (
-    "keep", "ok", "换队闭包已按原版指令落码；18 条机器码语料覆盖队列判空、载荷与两级借用闸门；对象布局仍为字段投影",
-    "父函数到闭包的 Godot 信号绑定仍需独立取证，不据此宣称完整控制器已复原")
+# The two slots share one registered closure. Preserve the historical S-A decisions above.
+for _addr in ("0x4c5b50", "0x4c5c00", "0x4c5cb0", "0x4c5d60", "0x4d8a00", "0x4d8d30",
+              "0x4d9270", "0x4d9370"):
+    MANUAL[_addr] = (
+        "keep", "ok", "准备页 connect_entry_buttons 内的行按钮闭包。内联队列借用在 GraphwarGameClient，"
+        "两种调用入口及真实队列见 fixtures/button_callbacks.tsv 与 setup_requests.jsonl", "—")
 
 
 # ---------------------------------------------------------------------------

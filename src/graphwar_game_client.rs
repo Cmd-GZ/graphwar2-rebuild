@@ -44,7 +44,7 @@
 //! | 键 | 动作（指令） | 档位 |
 //! |---|---|---|
 //! | `start_game` | `[self+0x1e0]` 非空时，把 `{tag=0x800000000000001f}` push 进该对象的 `Vec`（`+0x18`）：`0x514a73` 组 tag、`0x514a84` 调 `0x3d3530`（`Vec::push`） | 观测 |
-//! | `fire` | 先 `clone` `[self+0xe0]`（`0x514aa6` → `0x91e260`），再调 **`0x516510`**（`0x514acd`，`rdi=&[self+0x1e0]`），最后 drop | 观测（`0x516510` 的语义未解，见 §7） |
+//! | `fire` | 先 `clone` `[self+0xe0]`（`0x514aa6` → `0x91e260`），再调 **`0x516510`**（`0x514acd`，`rdi=&[self+0x1e0]`），最后 drop | 观测（`0x516510` 是 GraphwarGameClient::fire_function，见 §12.6） |
 //! | 其它 | 立即返回（`0x514a2b` 的公共出口） | 观测 |
 //!
 //! **`0x800000000000001f` = `Event` 判别值 31 = `GameStartRequest`**
@@ -57,49 +57,16 @@
 //! 所有键都没命中时把 `(name,len)` 原样转发，见 `0x3b2242`-`0x3b2266`）、
 //! `0x3a55f7`、`0x3a5637`、`0x3b6e1e`、`0x3b703e`（四个蹦床，同样把 `name/len` 转下去）。
 //!
-//! ## 3. 8 种「请求事件」的构造器（16 个函数 = 8 × 2 个实例化）
+//! ## 3. 准备页请求，8 个闭包、16 个入口
 //!
-//! 16 个 0xb0–0x140 字节的小函数，每个只做一件事：把
-//! `{tag = 0x8000000000000000 | N, +0x8 = 一个 i32}` 这条 0x48 字节的 `Event`
-//! push 进 `[[self]+0x1f8]->Vec`（`+0x18`）。
-//! 判据（以 `0x4d8a00` 为例，全 16 个同形）：
-//!
-//! ```text
-//! 0x4d8a07  mov (%rdi),%r14        ; self.0 = 绑定单元
-//! 0x4d8a0a  mov 0x8(%rdi),%eax     ; self.1 = i32（请求参数）
-//! 0x4d8a28  mov 0x1f8(%r14),%rbx   ; 内层单元
-//! 0x4d8a4b  movabs $0x8000000000000011,%rax    ; ⇒ 判别值 0x11 = 17
-//! 0x4d8a55/5a 组 16 字节 {tag, i32}
-//! 0x4d8a5f  call *0x9bac80         ; = 0x3d3530 = Vec::push
-//! ```
-//!
-//! 8 个判别值与两份实例化的关系（**观测**，槽位在 `.data.rel.ro` 里成对相邻，
-//! 说明是 8 张「2 方法」表 = 同一函数的两个单态化）：
-//!
-//! | 判别值 | 事件（`docs/07` §7.2） | 实例化 A | 实例化 B | 共用槽 |
-//! |---|---|---|---|---|
-//! | 11 | `change_team_request_event` | `0x4c5b50` | `0x4d8d30` | `0x95eff0` / `0x95eff8` |
-//! | 12 | `remove_player_request_event` | `0x4c5d60` | `0x4d9370` | `0x95f030` / `0x95f038` |
-//! | 16 | `add_soldier_request_event` | `0x4c5c00` | `0x4d9270` | `0x95f070` / `0x95f078` |
-//! | 17 | `remove_soldier_request_event` | `0x4c5cb0` | `0x4d8a00` | `0x95f0b0` / `0x95f0b8` |
-//! | 18 | `axis_mode_change_request_event` | `0x4d1e60` | `0x4d95f0` | `0x95f2b0` / `0x95f2b8` |
-//! | 19 | `function_mode_change_request_event` | `0x4d2550` | `0x4d96e0` | `0x95f2d8` / `0x95f2e0` |
-//! | 20 | `turn_mode_change_request_event` | `0x4d1d50` | `0x4d8ff0` | `0x95f300` / `0x95f308` |
-//! | 21 | `time_mode_change_request_event` | `0x4d1ca0` | `0x4d9500` | `0x95f328` / `0x95f330` |
-//!
-//! 同一条目里两份实例化的 **panic 锚行号完全相同**（190/194/198/202/206/210/214/218，
-//! 列 26），⇒ 它们是**同一个源函数**的两份代码，不是两个源函数。〔观测〕
-//! 两份的差别只在收尾的 drop 路径（B 多一次 `decq (%rcx)` 与一次
-//! `0x525f60`/`0x526d80` 调用）⇒ **推断**：`self` 的接收者所有权不同
-//! （`&Self` vs `Self`）；缺的证据：把两份的调用点各自追到 Rust 签名。
-//!
-//! **谁在用它们**（观测）：这些函数的指针槽被 `graphwar_setup_control.rs` 的两个
-//! 大函数引用 —— `0x4c4c20`（引用 A 组 8 张表）与 `0x4cf670`（引用 B 组 8 张表）。
-//! `0x4c4c20` 体内有 `.rodata` 字面量 `GraphwarRootNode`(0x19e490)、
-//! `ChangeTeamButton`(0x19e030)、`RemovePlayerButton`(0x1c2de5)、
-//! `AddSoldierButton`(0x19e740)、`RemoveSoldierButton`(0x1c2df7) ⇒
-//! **推断**：这 8 条请求就是 GameSetup/LanLobby 那排按钮按下时发出去的
-//! （缺的证据：`call_deferred`/`connect` 的闭包不在 `call rel32` 里）。
+//! 〔观测〕Linux `0x4c4c20` 逐行注册换队、移除、增加士兵、减少士兵，
+//! `0x4cf670` 注册四种模式等按钮。每个闭包只有一张表，+24 是消费捕获值的
+//! FnOnce 适配入口，+32 是普通点击入口，具体槽和捕获大小见 `fixtures/button_callbacks.tsv`。
+//! 两个入口均有客户端内联的 panic 行号 190、194、198、202、206、210、214、218（列 26）。
+//! 〔逐位〕`tools/setup_request_oracle.py` 跑两个入口，逐个比较进队列的标签和原版序列化字节。
+//! 前四种带 u32 player_id，后四种没有载荷。两组都只有 backend.client 存在时才入队。
+//! 〔推断〕每隔四行一次的队列借用对应八个短方法，按同模块 `request_lock_change`
+//! 的命名方式恢复。符号只保留了调用它们的准备页闭包，原方法拼写和可见性未知。
 //!
 //! ## 4. `add_bot_0..add_bot_5`：根节点命令总线转给本模块的 6 条键（**观测**）
 //!
@@ -169,11 +136,11 @@
 //!
 //! ## 7. 本文件**没有**做的事（诚实清单）
 //!
-//! ### 7.1 T62（2026-11-27）：本模块 19 条 F3 **已全部落成独立函数**，见 §12
+//! ### 7.1 T62（2026-11-27）：当时按独立入口处理的 19 条 F3
 //!
 //! `fixtures/function_coverage.tsv` 里本模块曾有 **19 条** `F3 / register-only`；T62 按
 //! `tools/addr_probe.py fde/dis` 逐指令读完后全部落码（本模块 F3 缺口 **19 → 0**），
-//! 每条的真名/FDE/语义/被调者/档位在 §12 各自条目里，台账在 `fixtures/game_client_anchors.tsv`。
+//! 早期台账见 `fixtures/game_client_anchors.tsv`。其中七个请求入口现已归回准备页闭包，见 §3。
 //! **下表保留原文以便对照历史**，已解的行用删除线标出。
 //!
 //! | 缺口 | 缺什么证据 |
@@ -241,7 +208,7 @@ pub enum Role {
     TurnMode,
     /// `time_mode_change_request_event`
     TimeMode,
-    /// `fire` 键的落地（`0x516510`，语义未解）
+    /// `fire` 键的落地（`0x516510`，fire_function）
     FireRequest,
     /// 收到一段字节后投给客户端（调用者 `0x3a54e0` 先 `memcpy` 再转）
     IncomingBytes,
@@ -282,7 +249,7 @@ pub struct OrigFn {
     pub role: Role,
     /// 该函数体内 `panic::Location` 的 `(line, col)`，全部属 `src/graphwar_game_client.rs`。
     ///
-    /// 同一个 `(line,col)` 出现在两个函数里 ⇒ 它们是同一源函数的两个实例化（§3）。
+    /// 同一 `(line,col)` 可以来自内联。重复入口的归属还需核对表引用，见 §3。
     pub anchors: &'static [(u32, u32)],
     /// 同一个函数体里**另**引用到的模块 Location（`contested`，归属有歧义）。
     pub also_in: &'static [&'static str],
@@ -418,13 +385,13 @@ impl RequestKind {
         }
     }
 
-    /// 这个请求在二进制里的两个实例化地址 `(A, B)`（§3 的表）。
+    /// 该按钮的重复调用入口与消费入口（按此顺序）。
     pub fn constructors(self) -> (u32, u32) {
         let row = REQUEST_CONSTRUCTORS
             .iter()
             .find(|r| r.kind == self)
             .expect("REQUEST_CONSTRUCTORS 覆盖全部 8 种");
-        (row.instance_a, row.instance_b)
+        (row.body, row.once)
     }
 }
 
@@ -432,18 +399,18 @@ impl RequestKind {
 #[derive(Debug, Clone, Copy)]
 pub struct RequestConstructor {
     pub kind: RequestKind,
-    /// 实例化 A（`0x4c5b50` 那一组：`mov (%rdi),%rbx; mov 0x8(%rdi),%eax`）。
-    pub instance_a: u32,
-    /// 实例化 B（`0x4d8a00` 那一组：多一次 `decq (%rcx)` 与一次 `0x525f60` 调用）。
-    pub instance_b: u32,
-    /// 两份共用的 `.data.rel.ro` 双槽（`[A, B]`，8 字节步长 ⇒ 同一张「2 方法」表）。
+    /// FnMut 槽 +32，普通点击。
+    pub body: u32,
+    /// FnOnce 槽 +24，消费捕获的 Rc。
+    pub once: u32,
+    /// 两个方法槽按内存顺序排列，即 [once_slot, body_slot]。
     pub vtable_slots: [u32; 2],
     /// 源文件里的 panic 锚行（两份**相同**，列 26）。
     pub source_line: u32,
 }
 
 impl RequestConstructor {
-    /// 该构造器在 [`ORIG_FUNCS`] 里对应的 `role`（两份实例化共用）。
+    /// 对应 [`ORIG_FUNCS`] 的角色，两个入口共用。
     pub const fn kind_role(self) -> Role {
         match self.kind {
             RequestKind::ChangeTeam => Role::ChangeTeam,
@@ -458,179 +425,81 @@ impl RequestConstructor {
     }
 }
 
-/// 8 条请求构造器 + 两份实例化 + 共用槽（全部观测，判据见模块文档 §3）。
+/// 8 种请求的闭包入口、消费入口和两个方法槽（全部观测，判据见模块文档 §3）。
 pub const REQUEST_CONSTRUCTORS: &[RequestConstructor] = &[
-    RequestConstructor { kind: RequestKind::ChangeTeam, instance_a: 0x4c5b50, instance_b: 0x4d8d30, vtable_slots: [0x95eff0, 0x95eff8], source_line: 190 },
-    RequestConstructor { kind: RequestKind::RemovePlayer, instance_a: 0x4c5d60, instance_b: 0x4d9370, vtable_slots: [0x95f030, 0x95f038], source_line: 194 },
-    RequestConstructor { kind: RequestKind::AddSoldier, instance_a: 0x4c5c00, instance_b: 0x4d9270, vtable_slots: [0x95f070, 0x95f078], source_line: 198 },
-    RequestConstructor { kind: RequestKind::RemoveSoldier, instance_a: 0x4c5cb0, instance_b: 0x4d8a00, vtable_slots: [0x95f0b0, 0x95f0b8], source_line: 202 },
-    RequestConstructor { kind: RequestKind::AxisMode, instance_a: 0x4d1e60, instance_b: 0x4d95f0, vtable_slots: [0x95f2b0, 0x95f2b8], source_line: 206 },
-    RequestConstructor { kind: RequestKind::FunctionMode, instance_a: 0x4d2550, instance_b: 0x4d96e0, vtable_slots: [0x95f2d8, 0x95f2e0], source_line: 210 },
-    RequestConstructor { kind: RequestKind::TurnMode, instance_a: 0x4d1d50, instance_b: 0x4d8ff0, vtable_slots: [0x95f300, 0x95f308], source_line: 214 },
-    RequestConstructor { kind: RequestKind::TimeMode, instance_a: 0x4d1ca0, instance_b: 0x4d9500, vtable_slots: [0x95f328, 0x95f330], source_line: 218 },
+    RequestConstructor { kind: RequestKind::ChangeTeam, body: 0x4c5b50, once: 0x4d8d30, vtable_slots: [0x95eff0, 0x95eff8], source_line: 190 },
+    RequestConstructor { kind: RequestKind::RemovePlayer, body: 0x4c5d60, once: 0x4d9370, vtable_slots: [0x95f030, 0x95f038], source_line: 194 },
+    RequestConstructor { kind: RequestKind::AddSoldier, body: 0x4c5c00, once: 0x4d9270, vtable_slots: [0x95f070, 0x95f078], source_line: 198 },
+    RequestConstructor { kind: RequestKind::RemoveSoldier, body: 0x4c5cb0, once: 0x4d8a00, vtable_slots: [0x95f0b0, 0x95f0b8], source_line: 202 },
+    RequestConstructor { kind: RequestKind::AxisMode, body: 0x4d1e60, once: 0x4d95f0, vtable_slots: [0x95f2b0, 0x95f2b8], source_line: 206 },
+    RequestConstructor { kind: RequestKind::FunctionMode, body: 0x4d2550, once: 0x4d96e0, vtable_slots: [0x95f2d8, 0x95f2e0], source_line: 210 },
+    RequestConstructor { kind: RequestKind::TurnMode, body: 0x4d1d50, once: 0x4d8ff0, vtable_slots: [0x95f300, 0x95f308], source_line: 214 },
+    RequestConstructor { kind: RequestKind::TimeMode, body: 0x4d1ca0, once: 0x4d9500, vtable_slots: [0x95f328, 0x95f330], source_line: 218 },
 ];
 
 /// `Event` 记录在二进制里的形状（**观测**）：`Vec::push` 的元素是 **0x48** 字节，
-/// `+0x00` 是 tag word `0x8000000000000000 | 判别值`，`+0x08` 是这 8 条请求的 i32 参数。
+/// `+0x00` 是 tag word `0x8000000000000000 | 判别值`，行按钮另在 `+0x08` 存 player_id。
 pub const EVENT_RECORD_SIZE: usize = 0x48;
 /// `Event` tag word 的高位（`0x8000000000000000 | discriminant`，`docs/07` §7.3.1）。
 pub const EVENT_TAG_BASE: u64 = 0x8000_0000_0000_0000;
 
-/// 一条「请求事件」记录：8 条构造器实际 push 的东西。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RequestEvent {
-    /// 事件判别值对应的变体。
-    pub event: Event,
-    /// 落在记录 `+0x08` 的 i32（来源：`mov 0x8(%rdi),%eax`，即 `self.1`）。
-    pub arg: i32,
-}
-
-impl RequestEvent {
-    /// 按二进制的方式拼出 tag word（`0x8000…|判别值`）。
-    pub fn tag_word(self) -> u64 {
-        EVENT_TAG_BASE | self.event.wire_tag() as u64
+// 行 190..218 的四组玩家行请求和四组无载荷模式请求。调用边界见模块 §3。
+impl GraphwarGameClient {
+    /// 原版客户端 190:26（内联）。方法名为推断。
+    pub fn request_change_team(&mut self, player_id: u32) {
+        self.event_queue.borrow_mut().add_event(
+            crate::graphwar_event_queue::QueuedEvent::ChangeTeamRequest { player_id },
+        );
     }
-}
 
-/// 8 条构造器的纯逻辑等价：给定请求种类与 i32 参数，返回要 push 的记录。
-///
-/// 二进制里这一步在 `0x4c5b50..0x4d96e0` 那 16 个函数体内（每个函数只认一种，
-/// 判别值是编译期常量），所以本函数是「16 个函数共同的那一行」的还原，
-/// **不是**把 16 个函数合并成 1 个。
-pub fn request_event(kind: RequestKind, arg: i32) -> RequestEvent {
-    RequestEvent {
-        event: kind.event(),
-        arg,
+    /// 原版客户端 194:26（内联）。方法名为推断。
+    pub fn request_remove_player(&mut self, player_id: u32) {
+        self.event_queue.borrow_mut().add_event(
+            crate::graphwar_event_queue::QueuedEvent::RemovePlayerRequest { player_id },
+        );
     }
-}
 
-// ---------------------------------------------------------------------------
-// 3.1 「信号闭包」那一族自己的函数边界（T119 落码；`connect_entry_buttons::{{closure}}`）
-// ---------------------------------------------------------------------------
-//
-// §3 只落了「16 个函数共同的那一行」（`request_event`），**函数边界本身**没落 ——
-// 于是三条（`0x4c5c00` / `0x4c5cb0` / `0x4c5d60`）在 `fixtures/function_coverage.tsv`
-// 里一直是 `register-only`（地址在注释/表里登记过，但没有贴到任何函数体）。
-// 这里把**三条闭包各自的函数体**写出来：它们比 §12.1 的 B 组多两件事 ——
-// **借客户端状态**（`[rbx+0x10]` 借标志 0→-1）与**取 `+0x1e0` 的事件队列**（`Option`，
-// 空就不发），最后才是 push。三条的指令形状逐条相同，只有 tag 立即数不同。
-//
-// 三条的父函数 `GraphwarSetupControl::connect_entry_buttons`（x86 `0x4c4c20`）我方已落
-// （`src/graphwar_setup_control.rs` 的 `connect_entry_buttons`），但闭包**不是**它的一部分：
-// LLVM 把三条闭包体各自发成独立 FDE（各 169 B），所以这里是三个独立 `fn`。
+    /// 原版客户端 198:26（内联）。方法名为推断。
+    pub fn request_add_soldier(&mut self, player_id: u32) {
+        self.event_queue.borrow_mut().add_event(
+            crate::graphwar_event_queue::QueuedEvent::AddSoldierRequest { player_id },
+        );
+    }
 
-/// 三个请求闭包共用的宿主接缝。
-///
-/// 原版闭包捕获两样：`self.0 = Rc<RefCell<客户端状态>>`（借标志在 `RcInner + 0x10`）、
-/// `self.1 = i32` 请求参数（`mov eax,dword ptr [rdi+8]`）。闭包体只做两件事：
-/// 借状态 → 从状态 `+0x1e0` 取事件队列（`Option`）→ push。
-///
-/// `request_queue()` 返回 `None` = 原版 `test r14,r14` + `je` 的返分支
-/// （客户端状态还没装上事件队列 ⇒ **一条事件都不发**，返回值 0）。
-pub trait RequestClosureEnv {
-    /// `mov r14,[rbx+0x1f8]`（= 客户端状态 `+0x1e0`）取到的事件队列。
-    fn request_queue(&mut self) -> Option<&mut dyn EventQueue>;
-    /// `mov eax,dword ptr [rdi+8]`：闭包捕获的 i32 参数。
-    fn request_arg(&self) -> i32;
-}
+    /// 原版客户端 202:26（内联）。方法名为推断。
+    pub fn request_remove_soldier(&mut self, player_id: u32) {
+        self.event_queue.borrow_mut().add_event(
+            crate::graphwar_event_queue::QueuedEvent::RemoveSoldierRequest { player_id },
+        );
+    }
 
-/// `0x4c5c00` —— `add_soldier_request_event` 的**实例化 A**（信号闭包体）。
-///
-/// **FDE `0x4c5c00..0x4c5ca9`（`0xa9` = 169 B）**。`fixtures/name_to_addr.tsv` 里没有这个
-/// 地址（闭包体不进 arm64 `.symtab` 的方法名表），真名按父函数给：
-/// `graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}`，
-/// 三条闭包共用同一组父函数锚（`src/graphwar_setup_control.rs` 第 270 / 277 / 284 行，列 72）。
-///
-/// ```text
-/// 4c5c00  push r14 / push rbx / sub rsp,0x48
-/// 4c5c07  mov  rbx,[rdi]                 ; self.0 = 客户端状态 Rc
-/// 4c5c0a  cmp  qword ptr [rbx+0x10],0    ; 借标志
-/// 4c5c0f  jne  4c5c71                    ; ⇒ panic!("already borrowed") 臂
-/// 4c5c11  mov  qword ptr [rbx+0x10],-1   ; borrow_mut
-/// 4c5c19  mov  r14,[rbx+0x1f8]           ; 客户端状态 +0x1e0 = 事件队列（Option）
-/// 4c5c20  test r14,r14
-/// 4c5c23  je   4c5c63                    ; ⇒ 队列不在场：rax=0（返回 false），只做引用计数收尾
-/// 4c5c25  cmp  qword ptr [r14+0x10],0 ; jne 4c5c7e   ; 队列自己的借标志（第二次 borrow_mut）
-/// 4c5c2c  mov  eax,dword ptr [rdi+8]     ; self.1 = i32 参数
-/// 4c5c2f  mov  qword ptr [r14+0x10],-1   ; 队列 borrow_mut
-/// 4c5c3b  mov  dword ptr [rsp+8],eax     ; 记录 +0x08 = i32
-/// 4c5c3f  movabs rax,0x8000000000000010  ; ⇒ tag 16 = AddSoldierRequest
-/// 4c5c49  mov  qword ptr [rsp],rax       ; 记录 +0x00 = tag word
-/// 4c5c50  call qword ptr [rip+…] slot 0x9bac80 -> 0x3d3530   ; GraphwarEventQueue::add_event
-/// 4c5c56  inc  qword ptr [r14+0x10]      ; 归还队列 borrow_mut
-/// 4c5c5a  mov  rax,[rbx+0x10] ; inc rax  ; 归还状态 borrow_mut
-/// 4c5c65  mov  qword ptr [rbx+0x10],rax
-/// 4c5c70  ret                            ; 返回 true
-/// ```
-///
-/// 档位：**观测**（tag 立即数 / 两级借标志 / `+0x1e0` 队列偏移 / `add_event` 槽值全部逐条可指）。
-pub fn add_soldier_request_event_a<E>(env: &mut E) -> bool
-where
-    E: RequestClosureEnv + ?Sized,
-{
-    // 0x4c5c00 本函数起点；FDE 0x4c5c00..0x4c5ca9
-    let arg = env.request_arg(); // 0x4c5c2c mov eax,dword ptr [rdi+8]
-    let Some(queue) = env.request_queue() else {
-        // 0x4c5c20 test r14,r14 / 0x4c5c23 je ⇒ rax=0
-        return false;
-    };
-    queue.push(QueuedEvent {
-        // 0x4c5c3f movabs $0x8000000000000010 ⇒ 判别值 16
-        event: Event::AddSoldierRequest,
-        payload: EventPayload::Id(arg),
-    });
-    true
-}
+    /// 原版客户端 206:26（内联）。方法名为推断。
+    pub fn request_axis_mode_change(&mut self) {
+        self.event_queue.borrow_mut().add_event(
+            crate::graphwar_event_queue::QueuedEvent::AxisModeChangeRequest,
+        );
+    }
 
-/// `0x4c5cb0` —— `remove_soldier_request_event` 的**实例化 A**（信号闭包体）。
-///
-/// **FDE `0x4c5cb0..0x4c5d59`（`0xa9` = 169 B）**，与 [`add_soldier_request_event_a`]
-/// 逐条同形（同一源闭包的另一处单态化），唯一差别是 tag 立即数：
-/// `0x4c5cef movabs $0x8000000000000011` ⇒ 判别值 **17** = `RemoveSoldierRequest`。
-/// 档位：**观测**。
-pub fn remove_soldier_request_event_a<E>(env: &mut E) -> bool
-where
-    E: RequestClosureEnv + ?Sized,
-{
-    // 0x4c5cb0 本函数起点；FDE 0x4c5cb0..0x4c5d59
-    let arg = env.request_arg(); // 0x4c5cdc mov eax,dword ptr [rdi+8]
-    let Some(queue) = env.request_queue() else {
-        // 0x4c5cd0 test r14,r14 / 0x4c5cd3 je ⇒ rax=0
-        return false;
-    };
-    queue.push(QueuedEvent {
-        // 0x4c5cef movabs $0x8000000000000011 ⇒ 判别值 17
-        event: Event::RemoveSoldierRequest,
-        payload: EventPayload::Id(arg),
-    });
-    true
-}
+    /// 原版客户端 210:26（内联）。方法名为推断。
+    pub fn request_function_mode_change(&mut self) {
+        self.event_queue.borrow_mut().add_event(
+            crate::graphwar_event_queue::QueuedEvent::FunctionModeChangeRequest,
+        );
+    }
 
-/// `0x4c5d60` —— `remove_player_request_event` 的**实例化 A**（信号闭包体）。
-///
-/// **FDE `0x4c5d60..0x4c5e09`（`0xa9` = 169 B）**，同上两个逐条同形，
-/// tag 是 `0x4c5d9f movabs $0x800000000000000c` ⇒ 判别值 **12** = `RemovePlayerRequest`。
-///
-/// 三条闭包挂的是三个不同的按钮（`connect_entry_buttons` 里 3 次
-/// `Box::new(同一个源闭包)` 的三处单态化），`.rodata` 里对应的 `.data.rel.ro` 双槽
-/// 依次是 `0x95f030` / `0x95f070` / `0x95f0b0`（见 [`REQUEST_CONSTRUCTORS`]）。
-/// 档位：**观测**。
-pub fn remove_player_request_event_a<E>(env: &mut E) -> bool
-where
-    E: RequestClosureEnv + ?Sized,
-{
-    // 0x4c5d60 本函数起点；FDE 0x4c5d60..0x4c5e09
-    let arg = env.request_arg(); // 0x4c5d8c mov eax,dword ptr [rdi+8]
-    let Some(queue) = env.request_queue() else {
-        // 0x4c5d80 test r14,r14 / 0x4c5d83 je ⇒ rax=0
-        return false;
-    };
-    queue.push(QueuedEvent {
-        // 0x4c5d9f movabs $0x800000000000000c ⇒ 判别值 12
-        event: Event::RemovePlayerRequest,
-        payload: EventPayload::Id(arg),
-    });
-    true
+    /// 原版客户端 214:26（内联）。方法名为推断。
+    pub fn request_turn_mode_change(&mut self) {
+        self.event_queue.borrow_mut().add_event(
+            crate::graphwar_event_queue::QueuedEvent::TurnModeChangeRequest,
+        );
+    }
+
+    /// 原版客户端 218:26（内联）。方法名为推断。
+    pub fn request_time_mode_change(&mut self) {
+        self.event_queue.borrow_mut().add_event(
+            crate::graphwar_event_queue::QueuedEvent::TimeModeChangeRequest,
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1511,7 +1380,7 @@ mod conn_facade_tests {
 //
 // ⚠️ 原版这些函数**不是**自由函数：除两条 `get_module` 单态化外都是
 // `impl GraphwarGameClient`（或 `impl GraphwarReplayPlayer`）上的方法，`self` 在 `rdi`
-// （`connect`/`disconnect` 是 `0x517490`/`0x5172d0` 那几条也一样）。
+// （`connect`/`disconnect` 是 `0x518320`/`0x516370`）。
 // 本节的接缝 trait（`*Env` / `ModuleGetter` / `EventQueue`）是**我方接线**：原版没有它们，
 // 它们只把"函数体真正依赖的几件事"抽出来，好让语义单独可验。
 
@@ -1592,76 +1461,6 @@ pub trait ModuleGetter<T> {
 }
 
 // ---------------------------------------------------------------------------
-// 12.1 7 条「实例化 B」请求构造器（`0x4d8a00` 那一组）
-// ---------------------------------------------------------------------------
-//
-// 8 种请求各有**两份实例化**（A 组 `0x4c5b50…` 已在 §3 落码，B 组这 7 条是 F3；
-// 第 8 条 `0x4d96e0` 早就是 F1）。两份的 panic 锚行号**完全相同**
-// （`fixtures/boundary_audit.tsv`：190/194/198/202/206/210/214/218 列 26）⇒ 同一个源函数
-// 的两个单态化。B 组比 A 组多一次 `decq (%rcx)` 与一次 `0x525f60` 调用（收尾 drop 路径不同）。
-//
-// B 组的统一形状（以 `0x4d8a00` 为例，全部 7 条同形）：
-//
-// ```text
-// 4d8a07  mov  r14,(%rdi)                  ; self.0 = 绑定单元（Rc）
-// 4d8a0a  mov  eax,0x8(%rdi)               ; self.1 = i32（请求参数）
-// 4d8a28  mov  rbx,0x1f8(%r14)             ; 内层单元
-// 4d8a2f  test rbx,rbx ; je 0x4d8a85        ; 内层为空 ⇒ 只做引用计数收尾，不 push
-// 4d8a4b  movabs rax,0x80000000000000NN     ; ⇒ 判别值 NN
-// 4d8a5f  call *0x9bac80                    ; = 0x3d3530 = Vec::push
-// ```
-
-/// `0x4d8a00` —— `remove_soldier_request_event` 的**实例化 B**（FDE `0x4d8a00..0x4d8af4`，0xf4）。
-///
-/// `0x4d8a4b movabs $0x8000000000000011` ⇒ 判别值 **17** = `RemoveSoldierRequest`
-/// （`src/events.rs`；`docs/07` §7.2）。档位：**观测**。
-pub fn remove_soldier_request_event_b(arg: i32) -> RequestEvent {
-    request_event(RequestKind::RemoveSoldier, arg)
-}
-
-/// `0x4d8d30` —— `change_team_request_event` 的实例化 B（FDE `0x4d8d30..0x4d8e24`，0xf4）。
-///
-/// `0x4d8d7b movabs $0x800000000000000b` ⇒ 判别值 **11** = `ChangeTeamRequest`。档位：**观测**。
-pub fn change_team_request_event_b(arg: i32) -> RequestEvent {
-    request_event(RequestKind::ChangeTeam, arg)
-}
-
-/// `0x4d8ff0` —— `turn_mode_change_request_event` 的实例化 B（FDE `0x4d8ff0..0x4d90e0`，0xf0）。
-///
-/// `0x4d903b movabs $0x8000000000000014` ⇒ 判别值 **20** = `TurnModeChangeRequest`。档位：**观测**。
-pub fn turn_mode_change_request_event_b(arg: i32) -> RequestEvent {
-    request_event(RequestKind::TurnMode, arg)
-}
-
-/// `0x4d9270` —— `add_soldier_request_event` 的实例化 B（FDE `0x4d9270..0x4d9364`，0xf4）。
-///
-/// `0x4d92bb movabs $0x8000000000000010` ⇒ 判别值 **16** = `AddSoldierRequest`。档位：**观测**。
-pub fn add_soldier_request_event_b(arg: i32) -> RequestEvent {
-    request_event(RequestKind::AddSoldier, arg)
-}
-
-/// `0x4d9370` —— `remove_player_request_event` 的实例化 B（FDE `0x4d9370..0x4d9464`，0xf4）。
-///
-/// `0x4d93bb movabs $0x800000000000000c` ⇒ 判别值 **12** = `RemovePlayerRequest`。档位：**观测**。
-pub fn remove_player_request_event_b(arg: i32) -> RequestEvent {
-    request_event(RequestKind::RemovePlayer, arg)
-}
-
-/// `0x4d9500` —— `time_mode_change_request_event` 的实例化 B（FDE `0x4d9500..0x4d95f0`，0xf0）。
-///
-/// `0x4d954b movabs $0x8000000000000015` ⇒ 判别值 **21** = `TimeModeChangeRequest`。档位：**观测**。
-pub fn time_mode_change_request_event_b(arg: i32) -> RequestEvent {
-    request_event(RequestKind::TimeMode, arg)
-}
-
-/// `0x4d95f0` —— `axis_mode_change_request_event` 的实例化 B（FDE `0x4d95f0..0x4d96e0`，0xf0）。
-///
-/// `0x4d963b movabs $0x8000000000000012` ⇒ 判别值 **18** = `AxisModeChangeRequest`。档位：**观测**。
-pub fn axis_mode_change_request_event_b(arg: i32) -> RequestEvent {
-    request_event(RequestKind::AxisMode, arg)
-}
-
-// ---------------------------------------------------------------------------
 // 12.2 两条 `get_module` 单态化（`0x516450` / `0x5164b0`）
 // ---------------------------------------------------------------------------
 //
@@ -1688,50 +1487,6 @@ pub const FN_GET_TICK_HANDLER: u32 = 0x46_aa50;
 ///
 /// 同上表：`0x46aea0` = `get_module::<GraphwarGameRecorder>`。
 pub const FN_GET_GAME_RECORDER: u32 = 0x46_ae_a0;
-
-
-
-// ---------------------------------------------------------------------------
-// 12.3 `request_game_name_change`（`0x5175b0`）
-// ---------------------------------------------------------------------------
-
-
-// ---------------------------------------------------------------------------
-// 12.4 `request_lock_change`（`0x517490`）
-// ---------------------------------------------------------------------------
-
-/// `0x517490` 需要的两件事。
-pub trait LockChangeEnv {
-    /// `GraphwarGameStateManager` 的 **`+0x136`** 那个字节
-    /// （`0x5174f0 movzx %eax,byte ptr [%rbx+0x136]`；`rbx` = `0x46be70` 取到的
-    /// `get_module::<GraphwarGameStateManager>()` 句柄，字段在 `+0x18` 之后 ⇒ 对象内 `+0x11e`）。
-    ///
-    /// ⚠️ **推断**：字段的**含义**（是否"房间已锁"）没有单独证据，只能读到
-    /// "一个 bool，被取反后当 `LockRequest` 的载荷发出去"。缺的证据：`+0x136` 的写入者。
-    fn locked_flag(&self) -> bool;
-    fn push_event(&mut self, ev: QueuedEvent);
-}
-
-
-// ---------------------------------------------------------------------------
-// 12.5 `send_chat_message`（`0x5172d0`）
-// ---------------------------------------------------------------------------
-
-/// `0x5172d0` 需要的三件事。
-pub trait ChatEnv {
-    /// 连接模块的 **`+0x18`** 那个字节（`0x517337 cmp byte ptr [%r14+0x18],0`；
-    /// `r14` = `0x46b180` 取到的 `get_module::<GraphwarClientConnectionHandler>()` 句柄）。
-    ///
-    /// 0x51706c 同样在连接有效时才继续查询玩家，见 game_client_oracle.py。
-    fn is_connected(&self) -> bool;
-    /// 连接模块的 **`+0x1c`** 那个 i32（`0x51734c mov %eax,dword ptr [%r14+0x1c]`）。
-    ///
-    /// `0x51708a` 取相同的连接号，`0x517118` 据此查找连接名下的玩家。
-    /// 发聊天时把此连接号写入 `ChatMessageRequest.entity_id`。
-    fn local_entity_id(&self) -> i64;
-    fn push_event(&mut self, ev: QueuedEvent);
-}
-
 
 // ---------------------------------------------------------------------------
 // 12.6 `update_function`（`0x516ad0`）/ `fire_function`（`0x516510`）
@@ -1928,16 +1683,12 @@ impl GraphwarGameClient {
     ///
     /// 档位：**观测**（tag、alloc/memcpy、push、借用序列全部逐条可指）。
     /// 线格式 `{"GameNameRequest":{"game_name":"…"}}` 与 `WIRE_SPEC` 一致（`docs/07` §3.3，tag 22）。
-    pub fn request_game_name_change<Q>(queue: &mut Q, game_name: &str)
-    where
-        Q: EventQueue + ?Sized,
-    {
-        // 0x5175b0 本函数起点；FDE 0x5175b0..0x517684
-        // 0x5175cf = borrow_mut；0x51763e = tag 22；0x517652 = Vec::push
-        queue.push(QueuedEvent {
-            event: Event::GameNameRequest,
-            payload: EventPayload::Name(game_name.to_string()),
-        });
+    pub fn request_game_name_change(&mut self, game_name: &str) {
+        self.event_queue.borrow_mut().add_event(
+            crate::graphwar_event_queue::QueuedEvent::GameNameRequest {
+                game_name: game_name.to_owned(),
+            },
+        );
     }
 
     /// `0x517490` —— `GraphwarGameClient::request_lock_change`（FDE `0x517490..0x5175ac`，0x11c）。
@@ -1960,16 +1711,14 @@ impl GraphwarGameClient {
     /// （`WIRE_SPEC`，`docs/07` §3.3；T53 官服抓包拿到 2 帧真 `LockRequest`）。
     ///
     /// 调用者：**只从虚表槽 `0x9bc160`** 被调用（`graphwar_setup_control` 的两处）。
-    pub fn request_lock_change<E>(env: &mut E)
-    where
-        E: LockChangeEnv + ?Sized,
-    {
-        // 0x517490 本函数起点；FDE 0x517490..0x5175ac
-        let lock = !env.locked_flag(); // 0x5174f0 读 + 0x517505 xor al,1
-        env.push_event(QueuedEvent {
-            event: Event::LockRequest,
-            payload: EventPayload::Lock(lock),
-        });
+    pub fn request_lock_change(&mut self) {
+        use crate::graphwar_game_state_manager::GraphwarGameStateManager;
+        let state = self.modules.borrow().get_module::<GraphwarGameStateManager>().unwrap();
+        // 0x5174de checks exclusive access; 0x5174f0 reads +0x11e in the value.
+        let state = state.borrow_mut();
+        self.event_queue.borrow_mut().add_event(
+            crate::graphwar_event_queue::QueuedEvent::LockRequest { lock: !state.lock },
+        );
     }
 
     /// `0x5172d0` —— `GraphwarGameClient::send_chat_message`（FDE `0x5172d0..0x51748d`，0x1bd）。
@@ -1990,24 +1739,20 @@ impl GraphwarGameClient {
     /// ⇒ **没连接时一条事件都不发**（`0x51733c je 0x51739d`）。档位：**观测**。
     /// 线格式 `{"ChatMessageRequest":{"entity_id":i64,"message":"…"}}`（`WIRE_SPEC`，tag 70；
     /// T53 官服抓包 1 帧真样本）。
-    pub fn send_chat_message<E>(env: &mut E, message: &str) -> bool
-    where
-        E: ChatEnv + ?Sized,
-    {
-        // 0x5172d0 本函数起点；FDE 0x5172d0..0x51748d
-        if !env.is_connected() {
-            // 0x51733c je 0x51739d ⇒ 只做引用计数收尾，不 push
+    pub fn send_chat_message(&mut self, message: String) -> bool {
+        let handler = self.modules.borrow()
+            .get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>()
+            .unwrap();
+        let handler = handler.borrow_mut();
+        if handler.connected == 0 {
             return false;
         }
-        let id = env.local_entity_id(); // 0x51734c
-        env.push_event(QueuedEvent {
-            // 0x517371 add r12,0x47 ⇒ tag 70 = ChatMessageRequest
-            event: Event::ChatMessageRequest,
-            payload: EventPayload::TextAndId {
-                text: message.to_string(),
-                id,
+        self.event_queue.borrow_mut().add_event(
+            crate::graphwar_event_queue::QueuedEvent::ChatMessageRequest {
+                entity_id: handler.connection_id,
+                message,
             },
-        });
+        );
         true
     }
 
@@ -2132,105 +1877,29 @@ mod f3_landing_tests {
         }
     }
 
-    // -- 12.1 7 条实例化 B ---------------------------------------------------
-
-    /// 7 条的 tag 都是**指令里的立即数**（`0x4d8a4b` 那一族的 `movabs`）。
     #[test]
-    fn instance_b_constructors_carry_the_immediate_tag() {
-        let got = [
-            (remove_soldier_request_event_b(7).event, Event::RemoveSoldierRequest, 0x11),
-            (change_team_request_event_b(7).event, Event::ChangeTeamRequest, 0x0b),
-            (turn_mode_change_request_event_b(7).event, Event::TurnModeChangeRequest, 0x14),
-            (add_soldier_request_event_b(7).event, Event::AddSoldierRequest, 0x10),
-            (remove_player_request_event_b(7).event, Event::RemovePlayerRequest, 0x0c),
-            (time_mode_change_request_event_b(7).event, Event::TimeModeChangeRequest, 0x15),
-            (axis_mode_change_request_event_b(7).event, Event::AxisModeChangeRequest, 0x12),
-        ];
-        for (ev, want, imm) in got {
-            assert_eq!(ev, want);
-            assert_eq!(ev.wire_tag(), imm, "{want:?} 的判别值必须是立即数 {imm:#x}");
+    fn setup_requests_use_the_shared_queue_and_preserve_player_bits() {
+        use crate::graphwar_event_queue::QueuedEvent::*;
+        let mut client = after_initial_state();
+        let player_id = 0xfedcba98;
+        client.request_change_team(player_id);
+        client.request_remove_player(player_id);
+        client.request_add_soldier(player_id);
+        client.request_remove_soldier(player_id);
+        client.request_axis_mode_change();
+        client.request_function_mode_change();
+        client.request_turn_mode_change();
+        client.request_time_mode_change();
+        let mut queue = client.event_queue.borrow_mut();
+        for (index, event) in [
+            ChangeTeamRequest { player_id }, RemovePlayerRequest { player_id },
+            AddSoldierRequest { player_id }, RemoveSoldierRequest { player_id },
+            AxisModeChangeRequest, FunctionModeChangeRequest, TurnModeChangeRequest, TimeModeChangeRequest,
+        ].into_iter().enumerate() {
+            assert_eq!(event.wire_tag(), REQUEST_CONSTRUCTORS[index].kind.event().wire_tag());
+            assert_eq!(queue.pop_entry(), Some(event));
         }
-        // 参数原样落在 +0x08（`mov 0x8(%rdi),%eax`）
-        assert_eq!(remove_soldier_request_event_b(-9).arg, -9);
-        assert_eq!(remove_soldier_request_event_b(-9).tag_word(), 0x8000_0000_0000_0011);
-    }
-
-    /// B 组 7 条与 A 组 7 条是**同一源函数的两份实例化**：判别值必须逐条相同。
-    #[test]
-    fn instance_b_matches_instance_a_tag_for_tag() {
-        let pairs = [
-            (RequestKind::RemoveSoldier, remove_soldier_request_event_b(0).event),
-            (RequestKind::ChangeTeam, change_team_request_event_b(0).event),
-            (RequestKind::TurnMode, turn_mode_change_request_event_b(0).event),
-            (RequestKind::AddSoldier, add_soldier_request_event_b(0).event),
-            (RequestKind::RemovePlayer, remove_player_request_event_b(0).event),
-            (RequestKind::TimeMode, time_mode_change_request_event_b(0).event),
-            (RequestKind::AxisMode, axis_mode_change_request_event_b(0).event),
-        ];
-        for (kind, got) in pairs {
-            assert_eq!(got, kind.event(), "{kind:?}");
-        }
-    }
-
-    // -- 3.1 三条「信号闭包」自己的函数边界（A 组） --------------------------
-
-    /// 假闭包环境：`arg` 是 `self.1`，`queue` 是「客户端状态 `+0x1e0` 有没有装上队列」。
-    struct FakeClosureEnv {
-        arg: i32,
-        queue: Option<Recorder>,
-    }
-
-    impl RequestClosureEnv for FakeClosureEnv {
-        fn request_queue(&mut self) -> Option<&mut dyn EventQueue> {
-            match self.queue.as_mut() {
-                Some(q) => Some(q as &mut dyn EventQueue),
-                None => None,
-            }
-        }
-        fn request_arg(&self) -> i32 {
-            self.arg
-        }
-    }
-
-    /// 三条闭包的 tag 是**指令里的立即数**：`0x4c5c3f` / `0x4c5cef` / `0x4c5d9f` 的 `movabs`。
-    ///
-    /// 判别值 16 / 17 / 12 同时被 `docs/07` §3.3 的 tag 表与 `WIRE_SPEC` 两边钉住
-    /// （`AddSoldierRequest` / `RemoveSoldierRequest` / `RemovePlayerRequest`）。
-    #[test]
-    fn three_signal_closures_carry_the_immediate_tag_and_push_once() {
-        let cases: [(&str, fn(&mut FakeClosureEnv) -> bool, Event, u64); 3] = [
-            ("0x4c5c00", |e| add_soldier_request_event_a(e), Event::AddSoldierRequest, 0x10),
-            ("0x4c5cb0", |e| remove_soldier_request_event_a(e), Event::RemoveSoldierRequest, 0x11),
-            ("0x4c5d60", |e| remove_player_request_event_a(e), Event::RemovePlayerRequest, 0x0c),
-        ];
-        for (what, call, want_event, want_tag) in cases {
-            let mut env = FakeClosureEnv { arg: 0x1234_5678, queue: Some(Recorder::default()) };
-            assert!(call(&mut env), "{what} 有队列时返回 true（原版 eax=1）");
-            let queued = &env.queue.as_ref().unwrap().events;
-            assert_eq!(queued.len(), 1, "{what} 只 push 一条");
-            assert_eq!(queued[0].event, want_event, "{what}");
-            assert_eq!(queued[0].tag_word(), 0x8000_0000_0000_0000 | want_tag, "{what}");
-            // `mov eax,dword ptr [rdi+8]` → `mov dword ptr [rsp+8],eax`：参数原样进 +0x08
-            assert_eq!(queued[0].payload, EventPayload::Id(0x1234_5678), "{what}");
-        }
-    }
-
-    /// 队列不在场（客户端状态 `+0x1e0` 为空）⇒ **一条都不发**且返回 false。
-    ///
-    /// 对应 `0x4c5c20 test r14,r14` + `0x4c5c23 je 0x4c5c63`（另两条同形：
-    /// `0x4c5cd0`/`0x4c5cd3`、`0x4c5d80`/`0x4c5d83`）—— 那条支路里 `rax` 被 `xor eax,eax`
-    /// 置 0，随后只做引用计数收尾就 `ret`。
-    #[test]
-    fn three_signal_closures_push_nothing_without_a_queue() {
-        let cases: [(&str, fn(&mut FakeClosureEnv) -> bool); 3] = [
-            ("0x4c5c00", |e| add_soldier_request_event_a(e)),
-            ("0x4c5cb0", |e| remove_soldier_request_event_a(e)),
-            ("0x4c5d60", |e| remove_player_request_event_a(e)),
-        ];
-        for (what, call) in cases {
-            let mut env = FakeClosureEnv { arg: 3, queue: None };
-            assert!(!call(&mut env), "{what} 无队列时返回 false（原版 eax=0）");
-        }
+        assert!(queue.is_empty());
     }
 
     // -- 12.2 两条 get_module 单态化 -----------------------------------------
@@ -2327,103 +1996,67 @@ mod f3_landing_tests {
         assert_eq!(event.payload.record_bytes(), 8);
     }
 
+    fn after_initial_state() -> GraphwarGameClient {
+        let client = GraphwarGameClient::new(None, None, || None);
+        let initial = client.event_queue.borrow_mut().pop_entry().unwrap();
+        assert_eq!(initial.wire_tag(), 30);
+        assert!(client.event_queue.borrow().is_empty());
+        client
+    }
+
     // -- 12.3 request_game_name_change --------------------------------------
 
     /// tag 22 + 载荷是那个串本身（`0x51763e` 的立即数 / `0x517621` 的 memcpy）。
     #[test]
     fn game_name_request_carries_the_name_and_tag_22() {
-        let mut q = Recorder::default();
-        GraphwarGameClient::request_game_name_change(&mut q, "US Room 1");
-        assert_eq!(q.events.len(), 1);
-        assert_eq!(q.events[0].event, Event::GameNameRequest);
-        assert_eq!(q.events[0].tag_word(), 0x8000_0000_0000_0016);
-        assert_eq!(q.events[0].payload, EventPayload::Name("US Room 1".into()));
-        assert_eq!(q.events[0].payload.record_bytes(), 24);
+        let mut client = after_initial_state();
+        client.request_game_name_change("US Room 1");
+        let item = client.event_queue.borrow_mut().pop_entry().unwrap();
+        assert_eq!(item.wire_tag(), 22);
+        assert_eq!(item, crate::graphwar_event_queue::QueuedEvent::GameNameRequest {
+            game_name: "US Room 1".to_owned(),
+        });
+        assert!(client.event_queue.borrow().is_empty());
     }
 
-    // -- 12.4 request_lock_change -------------------------------------------
-
-    struct FakeLockEnv {
-        flag: bool,
-        events: Vec<QueuedEvent>,
-    }
-
-    impl LockChangeEnv for FakeLockEnv {
-        fn locked_flag(&self) -> bool {
-            self.flag
-        }
-        fn push_event(&mut self, ev: QueuedEvent) {
-            self.events.push(ev);
-        }
-    }
-
-    /// `0x517505 xor %al,1`：载荷 = 那个字节的**取反**；tag 68（`0x51750b add r15,0x45`）。
     #[test]
     fn lock_request_negates_the_flag_and_uses_tag_68() {
-        for (flag, want) in [(false, true), (true, false)] {
-            let mut env = FakeLockEnv {
-                flag,
-                events: Vec::new(),
-            };
-            GraphwarGameClient::request_lock_change(&mut env);
-            assert_eq!(env.events.len(), 1);
-            assert_eq!(env.events[0].event, Event::LockRequest);
-            assert_eq!(env.events[0].tag_word(), 0x8000_0000_0000_0044);
-            assert_eq!(env.events[0].payload, EventPayload::Lock(want));
+        use crate::graphwar_game_state_manager::GraphwarGameStateManager;
+        let mut client = after_initial_state();
+        let state = client.modules.borrow().get_module::<GraphwarGameStateManager>().unwrap();
+        for flag in [false, true] {
+            state.borrow_mut().lock = flag;
+            client.request_lock_change();
+            let item = client.event_queue.borrow_mut().pop_entry().unwrap();
+            assert_eq!(item.wire_tag(), 68);
+            assert_eq!(item, crate::graphwar_event_queue::QueuedEvent::LockRequest { lock: !flag });
+            assert_eq!(state.borrow().lock, flag);
         }
+        assert!(client.event_queue.borrow().is_empty());
     }
 
-    // -- 12.5 send_chat_message ---------------------------------------------
-
-    struct FakeChatEnv {
-        connected: bool,
-        entity_id: i64,
-        events: Vec<QueuedEvent>,
-    }
-
-    impl ChatEnv for FakeChatEnv {
-        fn is_connected(&self) -> bool {
-            self.connected
-        }
-        fn local_entity_id(&self) -> i64 {
-            self.entity_id
-        }
-        fn push_event(&mut self, ev: QueuedEvent) {
-            self.events.push(ev);
-        }
-    }
-
-    /// 已连接：发一条 tag 70，`entity_id` 来自连接模块 `+0x1c`。
     #[test]
     fn chat_message_sends_one_event_with_local_entity_id() {
-        let mut env = FakeChatEnv {
-            connected: true,
+        let mut client = after_initial_state();
+        let handler = client.modules.borrow()
+            .get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>().unwrap();
+        handler.borrow_mut().connected = 1;
+        handler.borrow_mut().connection_id = 232;
+        assert!(client.send_chat_message("hi".into()));
+        let item = client.event_queue.borrow_mut().pop_entry().unwrap();
+        assert_eq!(item.wire_tag(), 70);
+        assert_eq!(item, crate::graphwar_event_queue::QueuedEvent::ChatMessageRequest {
             entity_id: 232,
-            events: Vec::new(),
-        };
-        assert!(GraphwarGameClient::send_chat_message(&mut env, "hi"));
-        assert_eq!(env.events.len(), 1);
-        assert_eq!(env.events[0].event, Event::ChatMessageRequest);
-        assert_eq!(env.events[0].tag_word(), 0x8000_0000_0000_0046);
-        assert_eq!(
-            env.events[0].payload,
-            EventPayload::TextAndId {
-                text: "hi".into(),
-                id: 232
-            }
-        );
+            message: "hi".into(),
+        });
+        assert!(client.event_queue.borrow().is_empty());
     }
 
-    /// **没连接 ⇒ 一条都不发**（`0x51733c je 0x51739d`）。
     #[test]
     fn chat_message_sends_nothing_when_not_connected() {
-        let mut env = FakeChatEnv {
-            connected: false,
-            entity_id: 232,
-            events: Vec::new(),
-        };
-        assert!(!GraphwarGameClient::send_chat_message(&mut env, "hi"));
-        assert!(env.events.is_empty());
+        let mut client = after_initial_state();
+        assert!(!client.send_chat_message("hi".into()));
+        assert!(client.event_queue.borrow().is_empty());
     }
 
     // -- 12.6 update_function / fire_function -------------------------------

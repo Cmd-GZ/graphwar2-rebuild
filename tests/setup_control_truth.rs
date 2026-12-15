@@ -1,7 +1,6 @@
-//! `GraphwarSetupControl` Wave 2 Core 外部真值验收测试。
-//!
-//! 每条断言均对齐 Linux `libgraphwarrust.so`、Windows 2.0.60 DLL（COFF 符号表）与
-//! Android arm64 2.0.60 `.so`（`.symtab`）交叉验证后的指令级真值（`逐位`/`观测`）。
+//! 准备页信号、按钮和后端事件的验收。原版 Linux 机器码样本见
+//! setup_requests.jsonl、entry_change_team_truth.tsv、setup_control_truth.jsonl。
+//! 本地借用保护与图标更新的其它组合用于回归，不推及未运行的平台。
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -10,19 +9,19 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;
 
 use gw2_rebuild::events::Event;
-use gw2_rebuild::graphwar_game_client::{EventPayload, EventQueue, QueuedEvent};
+use gw2_rebuild::graphwar_backend::GraphwarBackend;
+use gw2_rebuild::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
+use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
+use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
+use gw2_rebuild::graphwar_remote_event_handler::queued_event_to_graphwar_event;
+use gw2_rebuild::graphwar_event_queue::QueuedEvent;
 use gw2_rebuild::graphwar_level_manager::{AxisMode, FunctionMode, TurnMode};
 use gw2_rebuild::graphwar_setup_control::{
-    add_soldier_request_event, axis_mode_change_request_event, change_team_request_event_a,
-    chat_font_size_for_width, function_mode_change_request_event, is_leader_local_from_players,
-    lock_change_request_event, lock_option_icon_path, make_chat_message_event_callback,
-    make_chat_toggle_callback, make_entry_button_callback, make_game_state_event_callback,
-    make_lock_button_callback, make_mode_button_callback, remove_player_request_event,
-    remove_soldier_request_event, resolve_rank_icon, soldier_slot_visibility,
-    time_mode_change_request_event, turn_mode_change_request_event, ChatButtonSlot, ChatIconState,
-    EntryButtonKind, LockChangeClient, PlayerGraphicsNames, SetupBoundNodes, SetupButtonCallback,
-    SetupButtonTarget, SetupControlCore, SetupControlHost, SetupEventPayload, SetupModeButton,
-    SetupOptions, SetupQueuedEvent, SetupSignalSource, Team, TimeMode, CHAT_BODY_COLOR,
+    chat_font_size_for_width, is_leader_local_from_players, lock_option_icon_path,
+    make_chat_message_event_callback, make_chat_toggle_callback, make_game_state_event_callback,
+    resolve_rank_icon, soldier_slot_visibility, ChatButtonSlot, ChatIconState, EntryButtonKind,
+    PlayerGraphicsNames, SetupBoundNodes, SetupButtonCallback, SetupButtonTarget, SetupControlCore,
+    SetupControlHost, SetupModeButton, SetupOptions, SetupSignalSource, Team, TimeMode, CHAT_BODY_COLOR,
     CHAT_FALLBACK_SENDER_RGB, CHAT_ICON_PATHS, CHAT_OUTLINE_COLOR, CHAT_OUTLINE_SIZE,
     DEFERRED_FORCE_TITLE_UPDATE, EMPTY_RANK_FALLBACK_ICON_PATH, GAME_STATE_INFO_EVENT_NAME,
     CHAT_MESSAGE_EVENT_NAME, LOCAL_IP_CONFIG_PATH, LOCK_ICON_PATH, READY_SIGNAL_WIRINGS,
@@ -32,30 +31,6 @@ use gw2_rebuild::graphwar_setup_control::{
 // ---------------------------------------------------------------------------
 // 通用测试桩
 // ---------------------------------------------------------------------------
-
-#[derive(Default)]
-struct RecordingEventQueue(Vec<QueuedEvent>);
-
-impl EventQueue for RecordingEventQueue {
-    fn push(&mut self, ev: QueuedEvent) {
-        self.0.push(ev);
-    }
-}
-
-#[derive(Default)]
-struct RecordingLockClient {
-    calls: usize,
-}
-
-impl LockChangeClient for RecordingLockClient {
-    fn inner_unit(&mut self) -> Option<()> {
-        Some(())
-    }
-
-    fn request_lock_change(&mut self, _inner: ()) {
-        self.calls += 1;
-    }
-}
 
 #[derive(Debug, Clone, PartialEq)]
 enum ChatOp {
@@ -111,9 +86,8 @@ struct FakeSetupHost {
     setup_button_targets: Vec<SetupButtonTarget>,
     subscribed_events: Vec<&'static str>,
     deferred_calls: Vec<String>,
-    backend_game_names: Vec<String>,
-    game_name_requests: Vec<String>,
-    sent_chat_messages: Vec<String>,
+    backend: Rc<RefCell<GraphwarBackend>>,
+    requests: Vec<(&'static str, SetupButtonCallback)>,
     chat_line_clears: usize,
     instantiated_entries: Vec<(Team, String, u32)>,
     freed_entries: Vec<(Team, u32)>,
@@ -167,9 +141,8 @@ impl Default for FakeSetupHost {
             setup_button_targets: Vec::new(),
             subscribed_events: Vec::new(),
             deferred_calls: Vec::new(),
-            backend_game_names: Vec::new(),
-            game_name_requests: Vec::new(),
-            sent_chat_messages: Vec::new(),
+            backend: Rc::default(),
+            requests: Vec::new(),
             chat_line_clears: 0,
             instantiated_entries: Vec::new(),
             freed_entries: Vec::new(),
@@ -197,27 +170,26 @@ impl SetupControlHost for FakeSetupHost {
     fn bind_setup_nodes(&mut self) -> SetupBoundNodes {
         self.bound_nodes
     }
-    fn connect_signal(&mut self, source: SetupSignalSource, signal_name: &str, handler_name: &str) {
+    fn connect_signal(&mut self, source: SetupSignalSource, signal_name: &str, handler_name: &str) -> bool {
         self.signals
             .push((source, signal_name.to_owned(), handler_name.to_owned()));
+        true
     }
-    fn bind_setup_button_target(&mut self, target: SetupButtonTarget) {
+    fn setup_backend(&self) -> &Rc<RefCell<GraphwarBackend>> {
+        &self.backend
+    }
+    fn bind_setup_button_target(&mut self, target: SetupButtonTarget, callback: SetupButtonCallback) {
         self.setup_button_targets.push(target);
+        self.requests.push((target.node_name(), callback));
+    }
+    fn bind_chat_button(&mut self, slot: ChatButtonSlot) {
+        self.setup_button_targets.push(SetupButtonTarget::Chat(slot));
     }
     fn subscribe_backend_event(&mut self, event_name: &'static str) {
         self.subscribed_events.push(event_name);
     }
     fn call_deferred(&mut self, method_name: &str) {
         self.deferred_calls.push(method_name.to_owned());
-    }
-    fn set_backend_game_name(&mut self, name: &str) {
-        self.backend_game_names.push(name.to_owned());
-    }
-    fn request_game_name_change(&mut self, name: &str) {
-        self.game_name_requests.push(name.to_owned());
-    }
-    fn send_chat_message(&mut self, message: &str) {
-        self.sent_chat_messages.push(message.to_owned());
     }
     fn clear_chat_line_edit(&mut self) {
         self.chat_line_clears += 1;
@@ -292,7 +264,8 @@ impl SetupControlHost for FakeSetupHost {
     fn entry_soldier_slot_count(&self, _team: Team, _player_id: u32) -> usize {
         5
     }
-    fn bind_entry_button(&mut self, team: Team, player_id: u32, kind: EntryButtonKind) {
+    fn bind_entry_button(&mut self, team: Team, player_id: u32, kind: EntryButtonKind, callback: SetupButtonCallback) {
+        self.requests.push((kind.node_name(), callback));
         self.bound_entry_buttons.push((team, player_id, kind));
     }
     fn set_entry_soldier_slot(
@@ -415,60 +388,55 @@ fn all_four_entry_button_closures_match_oracle_tags_payloads_and_refcell_guards(
         assert_eq!(kind.node_name(), node_name);
         assert_eq!(kind.event(), expected_event);
 
-        // 对拍 entry_change_team_truth.tsv 的全部 18 组双层 RefCell 借用场景
+        // 原版的借用冲突语料来自换队按钮。其余三项额外做相同的回归。
         for line in include_str!("../fixtures/entry_change_team_truth.tsv").lines() {
             if line.starts_with('#') || line.starts_with("present") {
                 continue;
             }
             let c: Vec<_> = line.split('\t').collect();
-            let present = c[0] == "1";
             let outer: i32 = c[1].parse().unwrap();
             let inner: i32 = c[2].parse().unwrap();
-            let player_id: i32 = c[3].parse().unwrap();
-
-            let queue = Rc::new(RefCell::new(RecordingEventQueue::default()));
-            let state = Rc::new(RefCell::new(present.then(|| queue.clone())));
-            let mut callbacks: Vec<SetupButtonCallback> =
-                vec![make_entry_button_callback(kind, state.clone(), player_id)];
-
-            let outer_r = (outer > 0).then(|| state.borrow());
-            let outer_w = (outer < 0).then(|| state.borrow_mut());
+            let player_id = c[3].parse::<i32>().unwrap() as u32;
+            let mut host = FakeSetupHost::default();
+            host.set_client(true);
+            let queue = host.backend.borrow().client.as_ref().unwrap().event_queue.clone();
+            if c[0] == "0" {
+                host.set_client(false);
+            }
+            SetupControlCore::new().connect_entry_buttons(&mut host, Team::One, player_id);
+            let (label, callback) = &mut host.requests[idx];
+            assert_eq!(*label, node_name);
+            let outer_r = (outer > 0).then(|| host.backend.borrow());
+            let outer_w = (outer < 0).then(|| host.backend.borrow_mut());
             let inner_r = (inner > 0).then(|| queue.borrow());
             let inner_w = (inner < 0).then(|| queue.borrow_mut());
-
-            let res = catch_unwind(AssertUnwindSafe(|| {
-                callbacks[0]("");
-            }));
+            let res = catch_unwind(AssertUnwindSafe(|| callback("")));
             assert_eq!(res.is_err(), c[4] == "panic", "{kind:?} / {line}");
+            if res.is_ok() {
+                assert_eq!(host.backend.try_borrow_mut().is_ok(), c[7] == "0");
+                assert_eq!(queue.try_borrow_mut().is_ok(), c[8] == "0");
+            }
             drop((outer_r, outer_w, inner_r, inner_w));
 
-            let q = queue.borrow();
-            assert_eq!(q.0.len(), usize::from(c[5] != "-"), "{kind:?} / {line}");
-            if let Some(ev) = q.0.first() {
-                assert_eq!(ev.event, expected_event);
-                assert_eq!(ev.tag_word(), expected_tag_word);
-                assert_eq!(ev.payload, EventPayload::Id(player_id));
+            let mut pending = queue.borrow_mut();
+            assert_eq!(pending.len(), usize::from(c[5] != "-"), "{kind:?} / {line}");
+            if let Some(ev) = pending.pop_entry() {
+                assert_eq!((1_u64 << 63) | u64::from(ev.wire_tag()), expected_tag_word);
+                let id = match ev {
+                    QueuedEvent::ChangeTeamRequest { player_id }
+                    | QueuedEvent::RemovePlayerRequest { player_id }
+                    | QueuedEvent::AddSoldierRequest { player_id }
+                    | QueuedEvent::RemoveSoldierRequest { player_id } => player_id,
+                    other => panic!("unexpected request {other:?}"),
+                };
+                assert_eq!(id, player_id);
+                if kind == EntryButtonKind::ChangeTeam {
+                    assert_eq!(format!("{expected_tag_word:016x}"), c[5]);
+                    assert_eq!((id as i32).to_string(), c[6]);
+                }
             }
         }
     }
-
-    // 直接具名辅助函数也覆盖一次
-    let queue = Rc::new(RefCell::new(RecordingEventQueue::default()));
-    let state = RefCell::new(Some(queue.clone()));
-    change_team_request_event_a(&state, 10);
-    remove_player_request_event(&state, 20);
-    add_soldier_request_event(&state, 30);
-    remove_soldier_request_event(&state, 40);
-    let q = queue.borrow();
-    assert_eq!(
-        q.0,
-        vec![
-            QueuedEvent { event: Event::ChangeTeamRequest, payload: EventPayload::Id(10) },
-            QueuedEvent { event: Event::RemovePlayerRequest, payload: EventPayload::Id(20) },
-            QueuedEvent { event: Event::AddSoldierRequest, payload: EventPayload::Id(30) },
-            QueuedEvent { event: Event::RemoveSoldierRequest, payload: EventPayload::Id(40) },
-        ]
-    );
 }
 
 // ---------------------------------------------------------------------------
@@ -515,16 +483,15 @@ fn signal_callbacks_match_binary_guards_and_deferred_semantics() {
     let mut host = FakeSetupHost::default();
     core.ready(&mut host);
 
-    // 1. on_text_change：有客户端时写 backend.game_name 并 request_game_name_change
+    host.set_client(true);
     core.on_text_change(&mut host, "Algebra Arena");
-    assert_eq!(host.backend_game_names, vec!["Algebra Arena"]);
-    assert_eq!(host.game_name_requests, vec!["Algebra Arena"]);
+    assert_eq!(host.backend.borrow().room_name, "Algebra Arena");
+    assert_eq!(host.requests_on_wire(), serde_json::json!([[22, r#"{"GameNameRequest":{"game_name":"Algebra Arena"}}"#]]));
 
-    // 无客户端时只写 backend.game_name，不发请求
-    host.has_game_client = false;
+    host.set_client(false);
     core.on_text_change(&mut host, "Offline Name");
-    assert_eq!(host.backend_game_names, vec!["Algebra Arena", "Offline Name"]);
-    assert_eq!(host.game_name_requests, vec!["Algebra Arena"]);
+    assert_eq!(host.backend.borrow().room_name, "Offline Name");
+    assert_eq!(host.requests_on_wire(), serde_json::json!([]));
 
     // 2. on_visibility_change：延迟调用 force_title_update（不直接改文本框）
     core.on_visibility_change(&mut host);
@@ -539,14 +506,14 @@ fn signal_callbacks_match_binary_guards_and_deferred_semantics() {
     core.force_title_update(&mut host);
     assert_eq!(host.room_name_text_writes, vec!["Synced Room"]);
 
-    // 3. on_chat_submitted：有客户端发消息并清空；无客户端不发消息但依然清空 ChatLineEdit！
+    host.set_client(true);
+    host.set_inputs(false, Some(71));
     core.on_chat_submitted(&mut host, "gl hf");
-    assert_eq!(host.sent_chat_messages, vec!["gl hf"]);
+    assert_eq!(host.requests_on_wire(), serde_json::json!([[70, r#"{"ChatMessageRequest":{"entity_id":71,"message":"gl hf"}}"#]]));
     assert_eq!(host.chat_line_clears, 1);
-
-    host.has_game_client = false;
+    host.set_client(false);
     core.on_chat_submitted(&mut host, "dropped");
-    assert_eq!(host.sent_chat_messages, vec!["gl hf"]);
+    assert_eq!(host.requests_on_wire(), serde_json::json!([]));
     assert_eq!(host.chat_line_clears, 2);
 }
 
@@ -556,70 +523,37 @@ fn signal_callbacks_match_binary_guards_and_deferred_semantics() {
 
 #[test]
 fn mode_and_lock_button_closures_enforce_unit_payloads_and_refcell_guards() {
-    let queue = Rc::new(RefCell::new(Vec::<SetupQueuedEvent>::new()));
-    let state = Rc::new(RefCell::new(Some(queue.clone())));
-
-    let mut mode_cbs: Vec<SetupButtonCallback> = SetupModeButton::ALL
-        .iter()
-        .map(|&btn| make_mode_button_callback(btn, state.clone()))
-        .collect();
-    for cb in &mut mode_cbs {
-        cb("");
-    }
-
-    {
-        let q = queue.borrow();
-        assert_eq!(q.len(), 4);
-        assert_eq!(q[0], SetupQueuedEvent { event: Event::AxisModeChangeRequest, payload: SetupEventPayload::Unit });
-        assert_eq!(q[0].tag_word(), 0x8000_0000_0000_0012);
-        assert_eq!(q[1], SetupQueuedEvent { event: Event::FunctionModeChangeRequest, payload: SetupEventPayload::Unit });
-        assert_eq!(q[1].tag_word(), 0x8000_0000_0000_0013);
-        assert_eq!(q[2], SetupQueuedEvent { event: Event::TurnModeChangeRequest, payload: SetupEventPayload::Unit });
-        assert_eq!(q[2].tag_word(), 0x8000_0000_0000_0014);
-        assert_eq!(q[3], SetupQueuedEvent { event: Event::TimeModeChangeRequest, payload: SetupEventPayload::Unit });
-        assert_eq!(q[3].tag_word(), 0x8000_0000_0000_0015);
-    }
-
-    // 具名模式辅助函数 + None 队列时不碰内层借用
-    let none_state: RefCell<Option<Rc<RefCell<Vec<SetupQueuedEvent>>>>> = RefCell::new(None);
-    let _inner_guard = queue.borrow_mut();
-    axis_mode_change_request_event(&none_state);
-    function_mode_change_request_event(&none_state);
-    turn_mode_change_request_event(&none_state);
-    time_mode_change_request_event(&none_state);
-    // 外层 Some + 内层已借 ⇒ panic
-    let inner_conflict = catch_unwind(AssertUnwindSafe(|| {
-        axis_mode_change_request_event(&state);
-    }));
-    assert!(inner_conflict.is_err());
-    drop(_inner_guard);
-
-    // 外层已借 ⇒ panic
-    let _outer_guard = state.borrow();
-    let outer_conflict = catch_unwind(AssertUnwindSafe(|| {
-        mode_cbs[0]("");
-    }));
-    assert!(outer_conflict.is_err());
-    drop(_outer_guard);
-
-    // LockButton 闭包
-    let lock_state = Rc::new(RefCell::new(Some(RecordingLockClient::default())));
-    let mut lock_cb = make_lock_button_callback(lock_state.clone());
-    lock_cb("");
-    lock_change_request_event(&lock_state);
-    assert_eq!(lock_state.borrow().as_ref().unwrap().calls, 2);
-
-    let none_lock: RefCell<Option<RecordingLockClient>> = RefCell::new(None);
-    lock_change_request_event(&none_lock);
-
-    let _lock_borrow = lock_state.borrow();
-    assert!(catch_unwind(AssertUnwindSafe(|| lock_cb(""))).is_err());
-    drop(_lock_borrow);
-
-    // enable_play_chat_button 极性：set_disabled(!enabled)
     let mut core = SetupControlCore::new();
     let mut host = FakeSetupHost::default();
-    core.ready(&mut host);
+    host.set_client(true);
+    assert_eq!(core.ready(&mut host), [true; 3]);
+    let backend = host.backend.clone();
+    let queue = backend.borrow().client.as_ref().unwrap().event_queue.clone();
+    for (_, callback) in &mut host.requests {
+        callback("unused");
+    }
+    for expected in [
+        QueuedEvent::AxisModeChangeRequest, QueuedEvent::FunctionModeChangeRequest,
+        QueuedEvent::TurnModeChangeRequest, QueuedEvent::TimeModeChangeRequest,
+        QueuedEvent::LockRequest { lock: true },
+    ] {
+        assert_eq!(queue.borrow_mut().pop_entry(), Some(expected));
+    }
+    assert!(queue.borrow().is_empty());
+    for (_, callback) in &mut host.requests {
+        let inner = queue.borrow_mut();
+        assert!(catch_unwind(AssertUnwindSafe(|| callback(""))).is_err());
+        drop(inner);
+        let outer = backend.borrow();
+        assert!(catch_unwind(AssertUnwindSafe(|| callback(""))).is_err());
+        drop(outer);
+    }
+    host.set_client(false);
+    let _guard = queue.borrow_mut();
+    for (_, callback) in &mut host.requests {
+        callback("");
+    }
+    // enable_play_chat_button 极性 set_disabled(!enabled)
     core.enable_play_chat_button(&mut host, false);
     core.enable_play_chat_button(&mut host, true);
     assert_eq!(host.play_chat_disabled_writes, vec![true, false]);
@@ -1258,4 +1192,91 @@ fn linux_ready_and_chat_callbacks_follow_the_supplied_image() {
         }
     }
     assert_eq!(total, 88);
+}
+
+impl FakeSetupHost {
+    fn set_client(&mut self, present: bool) {
+        self.has_game_client = present;
+        self.backend.borrow_mut().client = present.then(|| {
+            let client = GraphwarGameClient::new(None, None, || None);
+            let initial = client.event_queue.borrow_mut().pop_entry().unwrap();
+            assert_eq!(initial.wire_tag(), 30);
+            client
+        });
+    }
+
+    fn set_inputs(&self, lock: bool, connection: Option<u32>) {
+        let backend = self.backend.borrow();
+        let Some(client) = &backend.client else { return };
+        let modules = client.modules.borrow();
+        modules.get_module::<GraphwarGameStateManager>().unwrap().borrow_mut().lock = lock;
+        let link = modules.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>().unwrap();
+        let mut link = link.borrow_mut();
+        link.connected = u32::from(connection.is_some());
+        link.connection_id = connection.unwrap_or_default();
+    }
+
+    fn requests_on_wire(&self) -> serde_json::Value {
+        let mut result = vec![];
+        if let Some(client) = &self.backend.borrow().client {
+            while let Some(event) = client.event_queue.borrow_mut().pop_entry() {
+                let wire = queued_event_to_graphwar_event(&event).unwrap().serialize().unwrap();
+                result.push((event.wire_tag(), String::from_utf8(wire).unwrap()));
+            }
+        }
+        serde_json::to_value(result).unwrap()
+    }
+}
+
+#[test]
+fn registered_buttons_and_input_signals_match_original_client_queue_before_next_frame() {
+    for line in include_str!("../fixtures/setup_requests.jsonl").lines() {
+        let case: serde_json::Value = serde_json::from_str(line).unwrap();
+        let mut host = FakeSetupHost::default();
+        let mut core = SetupControlCore::new();
+        for missing in case["missing"].as_array().unwrap() {
+            match missing.as_str().unwrap() {
+                "LockButton" => host.bound_nodes.lock_button = false,
+                "FunctionModeButton" => host.bound_nodes.function_mode_button = false,
+                "TurnModeButton" => host.bound_nodes.turn_mode_button = false,
+                "ChatLineEdit" => host.bound_nodes.chat_line_edit = false,
+                other => panic!("unknown button {other}"),
+            }
+        }
+        let before = Rc::strong_count(&host.backend);
+        core.ready(&mut host);
+        core.connect_entry_buttons(&mut host, Team::Two, case["pid"].as_u64().unwrap() as u32);
+        let buttons: Vec<_> = host.requests.iter().map(|(name, _)| *name).collect();
+        assert_eq!(serde_json::json!(buttons), case["buttons"]);
+        assert_eq!(Rc::strong_count(&host.backend) - before, host.requests.len());
+        for (i, (_, handler)) in host.requests.iter().enumerate() {
+            let words = if i + 4 < buttons.len() { 1 } else { 2 };
+            assert_eq!(std::mem::size_of_val(&**handler), words * std::mem::size_of::<usize>());
+        }
+        for step in case["steps"].as_array().unwrap() {
+            let present = step["client"].as_bool().unwrap();
+            if host.backend.borrow().client.is_some() != present {
+                host.set_client(present);
+            }
+            host.set_inputs(step["lock"].as_bool().unwrap(), step["connection"].as_u64().map(|v| v as u32));
+            let clears = host.chat_line_clears;
+            if step["once"].as_bool().unwrap() {
+                for (_, mut handler) in host.requests.drain(..) {
+                    handler("irrelevant");
+                }
+                assert_eq!(Rc::strong_count(&host.backend), before);
+            } else {
+                for (_, handler) in &mut host.requests {
+                    handler("irrelevant");
+                }
+            }
+            let text = step["text"].as_str().unwrap();
+            core.on_text_change(&mut host, text);
+            core.on_chat_submitted(&mut host, text);
+            assert_eq!(host.backend.borrow().room_name, step["room"]);
+            let cleared = step["changes"].as_array().unwrap().iter().any(|op| op == "clear");
+            assert_eq!(host.chat_line_clears - clears, usize::from(cleared));
+            assert_eq!(host.requests_on_wire(), step["appended"], "{step}");
+        }
+    }
 }

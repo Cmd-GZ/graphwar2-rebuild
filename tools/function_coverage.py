@@ -71,7 +71,7 @@ T85 接进计分的那份台账（`fixtures/f3_triage.tsv`，T82 人工裁决）
 三层机判：
   S0 ours 文件不存在 / 空                     -> F4
   S1 ours 文件没有任何**实现函数**（非 #[cfg(test)]）-> F3 子类 skel
-  P1 NAME 原版真名（v2*、naming_android、campaign_callback）的函数段在我方同名实现函数里命中 -> pin=name
+  P1 NAME 原版真名（v2*、naming_android、campaign_callback、button_callback）的函数段在我方同名实现函数里命中 -> pin=name
   P2 ADDR 原版地址出现在我方注释里且能贴到一个 fn 上                 -> pin=addr
   P3 HYB  只有结构指纹预测名（name_src=hyb:*）命中                  -> pin=hyb（只能到 F2）
   定档：pin∈{name,addr} 且 grade≠推断 -> F1；pin∈{hyb,scaffold} 或 grade=推断 -> F2；
@@ -280,7 +280,6 @@ ADDR_TARGETS = {
     **{addr: ("src/graphwar_nodes.rs", "get_node_by_name")
        for addr in ("0x3aafa0", "0x3ab0a0", "0x3ab190", "0x3ab590")},
     "0x3d2520": ("src/weak_caller.rs", "call"),
-    "0x4c5b50": ("src/graphwar_setup_control.rs", "change_team_request_event_a"),
 }
 
 # 正对照（T30 三个新文件，形态已知）；期望写在预注册文件 §3
@@ -727,6 +726,46 @@ def load_matrix():
 ANDROID_NAMES = "fixtures/naming_android.tsv"
 ANDROID_SRC = "naming_android"
 CAMPAIGN_SRC = "campaign_callback"
+BUTTON_SRC = "button_callback"
+
+
+def button_callbacks():
+    """保留 +24 适配入口和 +32 闭包体各自的地址，按源码闭包归组。"""
+    header, *rows = read_rows("fixtures/button_callbacks.tsv")
+    entries = [dict(zip(header, row, strict=True)) for row in rows]
+    counts = {("GraphwarRootNode", "ready"): 4, ("ButtonManager", "new"): 1,
+              ("FunctionButtonManager", "new"): 1, ("GraphwarSetupControl", "ready"): 8,
+              ("GraphwarSetupControl", "connect_entry_buttons"): 4}
+    expected = [(o, m, str(n)) for (o, m), k in counts.items() for n in range(k)]
+    if [(r["owner"], r["method"], r["ordinal"]) for r in entries] != expected:
+        raise ValueError("按钮或订阅回调缺失或乱序")
+    for arch in ("linux", "android", "mac_x86_64", "mac_arm64"):
+        if len({int(r[arch + suffix], 16) for suffix in ("_body", "_once") for r in entries}) != 36:
+            raise ValueError(f"{arch} 闭包体与消费入口不唯一")
+    return entries
+
+
+def overlay_buttons(rows):
+    """以实际 vtable 补全三个只有结构预测名的闭包。冻结表中适配入口沿用父方法指认。"""
+    index = {r["addr"]: r for r in rows}
+    seen = 0
+    for item in button_callbacks():
+        parent = "::".join(item[k] for k in ("module", "owner", "method"))
+        for slot in ("linux_body", "linux_once"):
+            addr = item[slot]
+            if addr not in index and slot == "linux_once":
+                continue
+            seen += 1
+            row = index[addr]
+            name = parent + "::{{closure}}"
+            if row["name_src"].startswith("hyb:"):
+                if slot != "linux_body" or row["name"] != parent:
+                    raise ValueError(f"{addr} 按钮闭包父名冲突")
+                row.update(name=name, name_src=BUTTON_SRC)
+            elif row["name"].replace(".rs::", "::") != name:
+                raise ValueError(f"{addr} 闭包与表内已有真名不符")
+    if seen != 31:
+        raise ValueError("带 Location 的按钮与事件回调入口数不符")
 
 
 def campaign_callbacks():
@@ -1160,7 +1199,7 @@ def judge(row, matrix, idx, na=None):
     cands, kind, note = name_candidates(row["name"], row["name_src"])
     v2 = row["name_src"].startswith("v2")
     # T87：`naming_android` 与 `v2*` **同级**（都是真名来源，预注册 §6）⇒ 一起走 P1
-    true_name = v2 or row["name_src"] in (ANDROID_SRC, CAMPAIGN_SRC)
+    true_name = v2 or row["name_src"] in (ANDROID_SRC, CAMPAIGN_SRC, BUTTON_SRC)
     hyb = row["name_src"].startswith("hyb")
 
     hit = None
@@ -1437,6 +1476,7 @@ def build(ledger=None, android_names=None):
             for a, c, nm in na_skip:
                 print(f"     {a}  台账 {c}  ← T87 名字 {nm}")
         overlay_campaign(rows)
+        overlay_buttons(rows)
     matrix = load_matrix()
     idx = SrcIndex()
     out = []

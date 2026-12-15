@@ -102,7 +102,7 @@ $PWD/.reference/venv/bin/python tools/parse_matrix.py --check-truth
 
 > **防止假抬**：地址注释只提供候选，人工否决见 `tools/function_coverage.py` 的 `ADDR_MANUAL`。已知缺失记 F3，合并/片段模型记 F2；`ADDR_TARGETS` 对重名引用指定已复核函数体，落点失效时硬失败。审计必须复用覆盖表选中的真实落点，不能再次取首条地址提及。回归检查：`python3 tools/test_batch4_accounting.py`。
 
-换队闭包 `0x4c5b50` 的新增外部验收可用 `.reference/venv/bin/python tools/entry_change_team_oracle.py --check` 复跑：在 Unicorn 中执行原版机器码，只截获 `add_event` 的输入与 panic 入口，18 组覆盖可选队列、i32 载荷、两级借用冲突和正常借用归还。Rust 回归入口为 `cargo test --offline --test entry_change_team`。证据档为〔观测〕：对象布局仍是字段投影，panic 展开与 Godot 信号连接未在此验收。
+换队闭包 `0x4c5b50` 的新增外部验收可用 `.reference/venv/bin/python tools/entry_change_team_oracle.py --check` 复跑：在 Unicorn 中执行原版机器码，只截获 `add_event` 的输入与 panic 入口，18 组覆盖可选客户端、载荷位型、两级借用冲突和正常借用归还。Rust 回归入口为 `cargo test --offline --test setup_control_truth --test entry_change_team`。〔观测〕此探针只投影涉及借用和队列的字段，不检验 panic 展开。注册与客户端队列见[§66](#66-准备页请求与按钮闭包入口)。
 
 ## 8. 两类非确定性与可验证边界
 
@@ -893,7 +893,7 @@ cp "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" client/libgw2_rebuild.so
 | `0x4d0a7b`，`0x95f3a8` | `0x4d2f70` | 24 B | `GraphwarSetupControl::on_game_state_info_event` |
 | `0x4d0cde`，`0x95f3d0` | `0x4d2600` | 96 B | `GraphwarSetupControl::on_chat_message_event` |
 
-〔观测〕坐标轴、函数、回合、时间、锁五个按钮分别指向 `0x4d1e60 / 0x4d2550 / 0x4d1d50 / 0x4d1ca0 / 0x4d1e00`，各捕获 8 B。这次只记录这五个入口的注册，未据此推断按下后的完整链路。原版 `0x4cf8e9 / 0x4cf96f / 0x4d09ba` 的信号源分别为房名框、准备页自身、聊天输入框。
+〔观测〕坐标轴、函数、回合、时间、锁五个按钮分别指向 `0x4d1e60 / 0x4d2550 / 0x4d1d50 / 0x4d1ca0 / 0x4d1e00`，各捕获 8 B。本节只记录这五个入口的注册。按下后的请求和可重复调用的条件见[§66](#66-准备页请求与按钮闭包入口)。原版 `0x4cf8e9 / 0x4cf96f / 0x4d09ba` 的信号源分别为房名框、准备页自身、聊天输入框。
 
 ### 36.2 三态图标和两条订阅
 
@@ -1860,4 +1860,40 @@ echo "5461e535328078fb72f25f7ca2bf36bc71c415bbf573ccdfa289a7b796ddfdd3  $M" | sh
 LD_PRELOAD="$M" "$B/replay_attrib" --dir "$R" --drive fire --policy default --recording --json "$D/p231"
 LD_PRELOAD="$M" "$B/placement_envelope" --dir "$R" --json "$D/e231" --jobs 8
 "$P" tools/recording_math.py --libm231 "$M" --json "$D/p231" --envelope "$D/e231" --check
+```
+
+## 66. 准备页请求与按钮闭包入口
+
+### 66.1. 从注册表区分闭包和消费入口
+
+〔观测〕Linux 2.0.60 的准备页、根节点和两种按钮管理器共注册 18 种闭包。`tools/button_callbacks.py` 从原版对象读取已装入的虚表，确认注册者的指令引用该表、两个槽都指向独立 FDE。Android 按闭包符号、内联行号和父方法里的表引用复核。macOS 两个切片同时检查 `+24` 的 `FnOnce::call_once` 适配入口和 `+32` 的具名闭包体、闭包序号与捕获大小。逐项地址在 [button_callbacks.tsv](../fixtures/button_callbacks.tsv)，每列只对该构建有效。加 `--history` 时另查三个旧版的六个切片，不将旧版地址写到表内。
+
+| 原版源码归属 | Linux 引用表的入口 | 闭包数 | Linux 捕获大小，按源码顺序 |
+|---|---|---:|---|
+| `GraphwarRootNode::ready` | `0x3a2e10` | 4 | 8、8、16、8 B |
+| `ButtonManager::new` | 内联于 `0x3a2e10` | 1 | 8 B |
+| `FunctionButtonManager::new` | `0x3f0270` | 1 | 8 B |
+| `GraphwarSetupControl::ready` | `0x4cf670` | 8 | 8、8、8、8、8、56、24、96 B |
+| `GraphwarSetupControl::connect_entry_buttons` | `0x4c4c20` | 4 | 各 16 B |
+
+〔观测〕两个聊天按钮各自注册同一类闭包，另有两种后端订阅。它们的普通入口 `0x4d1f10 / 0x4d2f70 / 0x4d2600` 以前按旁注落在三个接收方法，现在按 R2 归回 `ready`。`LockButton` 的 `0x95f338+24` 指向 `0x4d88b0`，`+32` 指向 `0x4d1e00`。普通入口可反复点击，消费入口另归还一次捕获的后端引用。按钮管理器的注册和命令次序见 `tools/function_button_oracle.py`。本表不证明每个回调的行为和内存布局已完全等价。
+
+〔观测〕18 个闭包体和 13 个含项目行号的消费入口保留在 527 表，归父方法指认。加上四个带行号的注册者共 35 条 F1。另有三个表外消费入口 `0x3b6e90 / 0x4008a0 / 0x4d9470` 在全局表标作 `L6-once`，其中后两个原属邻居传播候选。`0x4d97d0 / 0x4d90e0` 有独立 FDE，未列入 13,263 个 Ghidra 起点。受此修订影响，F1 仍为 426，按行去重从 316 变为 313。闭包表达式与编译器生成的消费入口不应重复计算手写实现。
+
+### 66.2. 准备页请求
+
+〔观测〕`tools/setup_request_oracle.py` 保留 Linux 原版注册、客户端构造和替换、事件循环与序列化。以替身提供 Godot 句柄和文本输入，`LockInfo` 和 `NewConnection` 经 `0x5041b0 → 0x3e2830 → 0x3d3630` 设置状态。调用已安装的按钮入口及 `on_text_change`（`0x4c27f0`）、`on_chat_submitted`（`0x4c44b0`）后，在下次事件循环前读取队列。没有打开网络连接。
+
+〔逐位〕三种节点组合各八步，逐项比较原版和复原端新增请求的顺序、编号、序列化字节。四个模式按钮只发 tag 18–21。行按钮按换队、移除玩家、增加士兵、减少士兵注册，分别发 11、12、16、17，携带原玩家号的 32 位，含 `0xffffffff`。锁按钮取当前 `lock` 的反值发 68，点击不直接改写状态。房名写入后端，有客户端时发送一次 22。聊天仅在连接处理器的已连接标记置位时发送 70，保留空串、空白和连接号 0。旧客户端销毁后仍使用同一组回调，新请求进入新队列。
+
+〔观测〕普通设置按钮缺失时略过该项。四个行按钮分别缺失时，原版进入 `graphwar_setup_control.rs` 的 `260:145 / 267:149 / 274:145 / 281:151` 解包失败分支。〔推断〕客户端第 190 至 218 行每隔四行一次的队列借用来自八个短方法。原名和可见性未知，复原端沿用同模块 `request_*` 命名。
+
+```bash
+PY=.reference/venv/bin/python
+$PY tools/button_callbacks.py --history --check
+for name in setup_request setup_rows setup_control entry_change_team function_button; do
+    $PY "tools/${name}_oracle.py" --check
+done
+$PY tools/test_global_triage.py
+cargo test --offline --test setup_control_truth --test entry_change_team --test graphwar_game_client
 ```

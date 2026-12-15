@@ -3080,8 +3080,8 @@ use crate::graphwar_root_node::{
     Screen, ScreenHost, ALL_SCREENS, READY_NODES,
 };
 use crate::graphwar_setup_control::{
-    godot_host::{LiveSetupControl, SetupOutboundC2S, DEFAULT_LOCAL_SERVER_PORT},
-    ChatButtonSlot, EntryButtonKind, GraphwarSetupControl, SetupModeButton,
+    godot_host::{LiveSetupControl, DEFAULT_LOCAL_SERVER_PORT},
+    ChatButtonSlot, GraphwarSetupControl,
 };
 use crate::graphwar_texture_loader::GodotTextureLoader;
 use crate::graphwar_turn_manager::TurnMode;
@@ -4604,20 +4604,22 @@ impl GraphwarRootNode {
         self.replay_path_rx = Some(path_rx);
     }
 
-    /// 真场景模式下挂载 `LiveSetupControl`（`game_setup.tscn` + `chat_pop_up.tscn` + `ChatButtonPlay`）。
-    fn mount_setup_control_if_present(&mut self) {
+    /// GraphwarSetupControl 在自己的 ready 中取得后端。此时父节点尚未 ready。
+    pub(crate) fn register_setup_control(
+        &mut self,
+        setup: Gd<GraphwarSetupControl>,
+    ) -> Option<Rc<RefCell<LiveSetupControl>>> {
         if self.setup_control.is_some() || self.wiring.is_some() {
-            return;
+            return None;
         }
-        let self_node = self.to_gd().upcast::<Node>();
-        if let Some(ctrl) = LiveSetupControl::mount(
-            &self_node,
-            Rc::clone(&self.backend),
-            Rc::clone(&self.texture_loader),
-            Rc::clone(&self.player_config),
-        ) {
-            self.setup_control = Some(ctrl);
-        }
+        let control = LiveSetupControl::from_scene(
+            setup,
+            self.backend.clone(),
+            self.texture_loader.clone(),
+            self.player_config.clone(),
+        );
+        self.setup_control = Some(control.clone());
+        Some(control)
     }
 
     /// 将单个房间快照转换为 GDScript 侧可读字典（供 `GwNet` 适配层与自检查询）。
@@ -4865,7 +4867,6 @@ impl GraphwarRootNode {
         self.ensure_scene_graph();
         self.mount_play_screen_control_if_present();
         self.mount_audio_control_if_present();
-        self.mount_setup_control_if_present();
         self.mount_campaign_control_if_present();
 
         let Some(level_idx) = GraphwarCampaignControl::get_level_as_int(level_key) else {
@@ -4966,7 +4967,6 @@ impl GraphwarRootNode {
         self.ensure_scene_graph();
         self.mount_play_screen_control_if_present();
         self.mount_audio_control_if_present();
-        self.mount_setup_control_if_present();
 
         self.stop_live_session();
         self.control_state.app_mode = AppMode::Multiplayer;
@@ -4992,7 +4992,6 @@ impl GraphwarRootNode {
         }
         if let Some(setup) = &self.setup_control {
             let mut s = setup.borrow_mut();
-            s.set_live_network_bound(true);
             s.enable_play_chat_button(true);
         }
 
@@ -5016,7 +5015,6 @@ impl GraphwarRootNode {
         self.ensure_scene_graph();
         self.mount_play_screen_control_if_present();
         self.mount_audio_control_if_present();
-        self.mount_setup_control_if_present();
 
         self.stop_live_session();
         self.control_state.app_mode = AppMode::Multiplayer;
@@ -5040,7 +5038,6 @@ impl GraphwarRootNode {
         }
         if let Some(setup) = &self.setup_control {
             let mut s = setup.borrow_mut();
-            s.set_live_network_bound(true);
             s.enable_play_chat_button(true);
         }
 
@@ -5060,7 +5057,6 @@ impl GraphwarRootNode {
         self.ensure_scene_graph();
         self.mount_play_screen_control_if_present();
         self.mount_audio_control_if_present();
-        self.mount_setup_control_if_present();
 
         // 0x3a6dd8..0x3a6e3d 接受包括空 Vec 在内的每个成功接收值。
         // 从一个回放切往另一个时，旧槽由 0x514f20 按原顺序替换。
@@ -5376,49 +5372,6 @@ impl GraphwarRootNode {
         );
     }
 
-    fn dispatch_setup_outbound_c2s(&mut self) {
-        let Some(setup_ctrl) = &self.setup_control else {
-            return;
-        };
-        let outbound = setup_ctrl.borrow_mut().drain_outbound_c2s();
-        if outbound.is_empty() {
-            return;
-        }
-        let prev_rx = self
-            .live_client
-            .as_ref()
-            .map(|c| c.frames_received)
-            .unwrap_or(0);
-        let Some(client) = self.live_client.as_mut() else {
-            return;
-        };
-        let mut sent_any = false;
-        for req in outbound {
-            let ok = match req {
-                SetupOutboundC2S::CycleMode(SetupModeButton::Axis) => client.send_axis_mode_change(),
-                SetupOutboundC2S::CycleMode(SetupModeButton::Function) => {
-                    client.send_function_mode_change()
-                }
-                SetupOutboundC2S::CycleMode(SetupModeButton::Turn) => client.send_turn_mode_change(),
-                SetupOutboundC2S::CycleMode(SetupModeButton::Time) => client.send_time_mode_change(),
-                SetupOutboundC2S::ToggleLock(lock) => client.send_lock(lock),
-                SetupOutboundC2S::EntryButton { player_id, kind } => match kind {
-                    EntryButtonKind::ChangeTeam => client.send_change_team(player_id),
-                    EntryButtonKind::RemovePlayer => client.send_remove_player(player_id),
-                    EntryButtonKind::AddSoldier => client.send_add_soldier(player_id),
-                    EntryButtonKind::RemoveSoldier => client.send_remove_soldier(player_id),
-                },
-                SetupOutboundC2S::SetRoomName(name) => client.send_game_name(&name),
-                SetupOutboundC2S::SendChat(msg) => client.send_chat(&msg),
-            };
-            sent_any |= ok;
-        }
-        if sent_any && self.backend.borrow().server.is_some() {
-            self.settle_local_loopback(|c| c.frames_received > prev_rx);
-            self.sync_setup_control_now();
-        }
-    }
-
     fn sync_live_client_to_scene(&mut self) {
         if self.live_client.is_none() {
             return;
@@ -5654,7 +5607,6 @@ impl GraphwarRootNode {
             }
             setup_ctrl.borrow_mut().process();
         }
-        self.dispatch_setup_outbound_c2s();
 
         // 3. 同步对局界面、五大绘制层与音频
         if self.live_client.is_some() {
@@ -5988,7 +5940,7 @@ impl INode for GraphwarRootNode {
 
     /// `_ready`：扫描 `ScreensControl`、先挂载 `ButtonManager`、再挂载 `GraphwarCampaignControl`、
     /// `GodotPlayScreenHost`、`GodotAudioControl`、`GraphwarPlayerScreenControl`、`LiveLobbyControl`、
-    /// `LiveReplayScreenControl` 与 `LiveSetupControl`，最后设置 `VersionLabel`。
+    /// `LiveReplayScreenControl`，最后设置 `VersionLabel`。准备页在子节点 ready 时已经接线。
     fn ready(&mut self) {
         {
             let mut tree = self.base().get_tree();
@@ -6006,7 +5958,6 @@ impl INode for GraphwarRootNode {
         self.mount_player_screen_if_present();
         self.mount_lobby_control_if_present();
         self.mount_replay_screen_if_present();
-        self.mount_setup_control_if_present();
         self.apply_version_label_if_present();
     }
 
@@ -6225,7 +6176,6 @@ impl GraphwarRootNode {
                 return VarArray::new();
             }
             "lock_game" => {
-                self.mount_setup_control_if_present();
                 if let Some(setup) = &self.setup_control {
                     setup.borrow_mut().toggle_lock();
                 }
@@ -6235,7 +6185,6 @@ impl GraphwarRootNode {
                 return out;
             }
             "toggle_chat" => {
-                self.mount_setup_control_if_present();
                 let play_visible = self
                     .screens
                     .get(GAME_SCREEN_NAME)
@@ -6496,7 +6445,12 @@ impl GraphwarRootNode {
     #[func]
     fn setup_state_snapshot(&self) -> VarDictionary {
         if let Some(setup) = &self.setup_control {
-            setup.borrow().snapshot_dict()
+            let mut snapshot = setup.borrow().snapshot_dict();
+            // 在测试读快照时计数，不取走事件，也不启动下一帧的网络泵。
+            if let Some(client) = self.backend.borrow().client.as_ref() {
+                snapshot.set("pending_events", client.event_queue.borrow().len() as i64);
+            }
+            snapshot
         } else {
             VarDictionary::new()
         }
@@ -6505,7 +6459,6 @@ impl GraphwarRootNode {
     #[func]
     fn setup_create_local_room(&mut self, server_port: i64) -> VarDictionary {
         self.ensure_scene_graph();
-        self.mount_setup_control_if_present();
         let port = if server_port > 0 && server_port <= i64::from(u16::MAX) {
             server_port as u16
         } else {
@@ -6521,7 +6474,6 @@ impl GraphwarRootNode {
     #[func]
     fn setup_push_chat_message(&mut self, connection_id: i64, text: GString) {
         self.ensure_scene_graph();
-        self.mount_setup_control_if_present();
         if let Some(setup) = &self.setup_control {
             setup
                 .borrow_mut()
@@ -6532,7 +6484,6 @@ impl GraphwarRootNode {
     #[func]
     fn setup_toggle_chat(&mut self, play_slot: bool) {
         self.ensure_scene_graph();
-        self.mount_setup_control_if_present();
         let slot = if play_slot {
             ChatButtonSlot::Play
         } else {
@@ -6546,7 +6497,6 @@ impl GraphwarRootNode {
     #[func]
     fn setup_clear_state(&mut self) {
         self.ensure_scene_graph();
-        self.mount_setup_control_if_present();
         if let Some(setup) = &self.setup_control {
             setup.borrow_mut().clear_state();
         }
@@ -6555,7 +6505,6 @@ impl GraphwarRootNode {
     #[func]
     fn setup_enable_play_chat_button(&mut self, enabled: bool) {
         self.ensure_scene_graph();
-        self.mount_setup_control_if_present();
         if let Some(setup) = &self.setup_control {
             setup.borrow_mut().enable_play_chat_button(enabled);
         }

@@ -6,11 +6,10 @@ maps, team changes, soldier counts and the name/graphics lookups. Substitute
 the scene, resource handles, row-button registration and unrelated rank
 refresh. Stop at the first leader query, outside the row loop.
 """
-import json
 import struct
 
 from linux_oracle import ROOT, fixture_mode, jsonl
-from setup_control_oracle import Setup, DI, SI, DX, CX, R8, HIGH
+from setup_control_oracle import Setup, DI, SI, DX, CX, R8
 
 
 class Rows(Setup):
@@ -28,15 +27,6 @@ class Rows(Setup):
         p, s = self.rq(uc.reg_read(DI)), uc.reg_read(SI)
         assert self.nodes[p] == 'PlayerNameLabel'
         self.record['names'].append(self.rd(self.rq(s + 8), self.rq(s + 16)).decode())
-
-    def event(self, kind, **kwargs):
-        text = json.dumps({kind: kwargs}, ensure_ascii=False).encode()
-        data, event = self.alloc(len(text)), self.alloc(72)
-        self.wr(data, text)
-        self.invoke_sparse(0x5041b0, event, data, len(text))
-        assert 0 <= self.rq(event) - HIGH < 74
-        self.invoke_sparse(0x3e2830, event, self.client, self.client + 64)
-        self.invoke_sparse(0x3d3630, self.client + 8)
 
     def setup_icons(self):
         for p in [0x3acb00, 0x3adc50]:
@@ -151,7 +141,7 @@ class Rows(Setup):
     def step(self, *events):
         for event in events:
             (tag, fields), = event.items()
-            self.event(tag, **fields)
+            self.remote_event(tag, **fields)
         self.changes, self.writes = [], []
         # The rest of process normally releases two Rc clones and a backend borrow.
         counters = (self.loader, self.backend - 24, self.backend - 8)

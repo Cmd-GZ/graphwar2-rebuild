@@ -113,6 +113,15 @@ class Setup(Subscriptions):
     def clear(self, uc):
         self.draw.append((self.nodes[self.rq(uc.reg_read(DI))], 0))
 
+    def remote_event(self, kind, **kwargs):
+        text = json.dumps({kind: kwargs}, ensure_ascii=False).encode()
+        data, event = self.alloc(len(text)), self.alloc(72)
+        self.wr(data, text)
+        self.invoke_sparse(0x5041b0, event, data, len(text))
+        assert 0 <= self.rq(event) - HIGH < 74
+        self.invoke_sparse(0x3e2830, event, self.client, self.client + 64)
+        self.invoke_sparse(0x3d3630, self.client + 8)
+
     def emit(self, variant, **args):
         text = json.dumps({variant: args}, ensure_ascii=False).encode()
         data, event = self.alloc(len(text)), self.alloc(72)

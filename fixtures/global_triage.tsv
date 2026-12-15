@@ -3,6 +3,7 @@
 # 重算：.reference/venv/bin/python tools/global_triage.py
 # 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）
 # L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。
+# L6-once 为实测闭包表的消费入口，见 button_callbacks.tsv，按编译器适配入口单列。
 # L6-callback 为原版调用实参确认的表外闭包，归入父方法，见 campaign_callbacks.tsv。
 # layer=L1-t93 的 49 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；
 #   证据 fixtures/gap_modcontainer.tsv + docs/06-verification.md (6-139、6-142.3)；表在 tools/global_triage.py::T93_MANUAL_NA
@@ -242,7 +243,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3b6c70	—	0xd0	0xd0	src/graphwar_logger.rs	hard	na:std-mono	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:std-mono
 0x3b6d40		0xc0	0xba	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x3b6e00	graphwar_root_node::GraphwarRootNode::ready::{{closure}}	0x90	0x85	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x3b6e90		0x40	0x3b	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x3b6e90	graphwar_root_node::GraphwarRootNode::ready::{closure#2}::call_once::{shim:vtable#0}	0x40	0x3b	src/graphwar_root_node.rs	callback	na:other	vtable-shim	L6-once	0	1	观测 0x3a2e10 引用 0x951360，+24 消费入口，+32 闭包体 0x3a5660，command_sender，跨构建槽见 fixtures/button_callbacks.tsv
 0x3b6ed0	graphwar_root_node::GraphwarRootNode::ready::{{closure}}	0x150	0x14a	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3b7020	graphwar_root_node::GraphwarRootNode::ready::{{closure}}	0x90	0x85	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3b70b0	button_manager::ButtonManager::new::{{closure}}	0x90	0x86	src/button_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -607,7 +608,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4006d0		0xc0	0xb2	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x400790		0x90	0x88	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x400820		0x80	0x9	—	—	real-missing	prop:game	L4-prop	0	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x4008a0		0x280	0x50	—	—	real-missing	prop:game	L4-prop	5	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x4008a0	function_button_manager::FunctionButtonManager::new::{closure#0}::call_once::{shim:vtable#0}	0x280	0x50	src/function_button_manager.rs	callback	na:other	vtable-shim	L6-once	5	1	观测 0x3f0270 引用 0x954f98，+24 消费入口，+32 闭包体 0x3f06b0，play_buttons，跨构建槽见 fixtures/button_callbacks.tsv
 0x400b20		0xc0	0xbd	—	—	real-missing	prop:game	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x400be0		0x120	0x41	—	—	real-missing	prop:game	L4-prop	7	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x400d00		0xd0	0x47	—	—	na:std-mono	prop:std	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
@@ -2098,10 +2099,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4d1d50	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0xb0	0xa2	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d1e00	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0x60	0x58	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d1e60	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0xb0	0xa2	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4d1f10	graphwar_setup_control::GraphwarSetupControl::ready	0x640	0x63e	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x4d1f10	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0x640	0x63e	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d2550	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0xb0	0xa2	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4d2600	graphwar_setup_control::GraphwarSetupControl::ready	0x970	0x96f	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4d2f70	graphwar_setup_control::GraphwarSetupControl::ready	0x210	0x202	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x4d2600	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0x970	0x96f	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x4d2f70	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0x210	0x202	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d3180	graphwar_setup_control.rs::GraphwarSetupControl::process	0x3e40	0x3e37	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d6fc0		0xc00	0xbfa	—	—	na:std-mono	std:	L1-location	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x4d7bc0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_long_press_animation.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
@@ -2135,7 +2136,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4d9206		0x6a	—	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x4d9270	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0x100	0xf4	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d9370	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0x100	0xf4	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4d9470		0x80	0x5	—	—	real-missing	prop:game	L4-prop	0	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x4d9470	graphwar_setup_control::GraphwarSetupControl::ready::{closure#6}::call_once::{shim:vtable#0}	0x80	0x5	src/graphwar_setup_control.rs	callback	na:other	vtable-shim	L6-once	0	1	观测 0x4cf670 引用 0x95f3a8，+24 消费入口，+32 闭包体 0x4d2f70，game_state_info_event，跨构建槽见 fixtures/button_callbacks.tsv
 0x4d94f0		0x10	0x5	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4d9500	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0xf0	0xf0	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d95f0	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0xf0	0xf0	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）

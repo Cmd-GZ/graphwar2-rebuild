@@ -90,36 +90,45 @@ fn every_function_has_an_evidence_anchor() {
     }
 }
 
-/// §16.3：8 种请求 × 2 份实例化 = 16 个函数；两份共用一个 `.data.rel.ro` 双槽。
+/// §16.3：8 个闭包各有两个方法槽。核对 Linux 实际注册表，不按地址大小配对。
 #[test]
-fn eight_request_constructors_each_have_two_instances() {
+fn eight_request_callbacks_match_original_vtables() {
     assert_eq!(REQUEST_CONSTRUCTORS.len(), 8);
     let mut all: Vec<u32> = Vec::new();
     for row in REQUEST_CONSTRUCTORS {
-        assert_ne!(row.instance_a, row.instance_b);
+        assert_ne!(row.body, row.once);
+        assert_eq!(row.kind.constructors(), (row.body, row.once));
+        let callback = include_str!("../fixtures/button_callbacks.tsv")
+            .lines().skip(1)
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .find(|cols| cols[9] == format!("{:#x}", row.body)).unwrap();
+        let vtable = u32::from_str_radix(&callback[7][2..], 16).unwrap();
+        assert_eq!(row.vtable_slots, [vtable + 24, vtable + 32]);
+        assert_eq!(callback[8], format!("{:#x}", row.once));
+        assert_eq!(callback[1], "GraphwarSetupControl");
         // 双槽相邻 8 字节 ⇒ 同一张「2 方法」表。
         assert_eq!(row.vtable_slots[1] - row.vtable_slots[0], 8);
-        // 两份实例化都在 36 条清单里，且都被分成 RequestConstruction。
-        for a in [row.instance_a, row.instance_b] {
-            let f = orig_fn(a).expect("实例化必须在本模块清单里");
+        // 两个入口都在 36 条清单里，且都被分成 RequestConstruction。
+        for a in [row.body, row.once] {
+            let f = orig_fn(a).expect("入口必须在本模块清单里");
             assert_eq!(f.class, Class::RequestConstruction);
             assert_eq!(f.role, row.kind_role());
         }
-        all.push(row.instance_a);
-        all.push(row.instance_b);
+        all.push(row.body);
+        all.push(row.once);
     }
     all.sort_unstable();
     all.dedup();
     assert_eq!(all.len(), 16);
 }
 
-/// 同一请求的两份实例化**共享同一个 panic 锚行**（= 同一个源函数的两份代码），
+/// 同一请求的两个入口共享同一个内联 panic 锚行，
 /// 而 8 条请求的行号是 190..218 步长 4（源文件里的书写顺序）。
 #[test]
 fn paired_instances_share_the_panic_line() {
     for row in REQUEST_CONSTRUCTORS {
-        let a = orig_fn(row.instance_a).unwrap();
-        let b = orig_fn(row.instance_b).unwrap();
+        let a = orig_fn(row.body).unwrap();
+        let b = orig_fn(row.once).unwrap();
         assert_eq!(a.anchors, b.anchors, "{:?} 两份锚不一致", row.kind);
         assert_eq!(a.anchors.len(), 1);
         assert_eq!(a.anchors[0], (row.source_line, 26));
@@ -148,21 +157,9 @@ fn request_tags_equal_event_discriminants() {
     ];
     for (kind, tag) in want {
         assert_eq!(kind.event().wire_tag(), tag, "{kind:?} 判别值");
-        let rec = request_event(kind, 7);
-        assert_eq!(rec.tag_word(), 0x8000_0000_0000_0000 | tag as u64);
-        assert_eq!(rec.arg, 7);
+        assert_eq!(EVENT_TAG_BASE | kind.event().wire_tag() as u64, 0x8000_0000_0000_0000 | tag as u64);
     }
-}
-
-/// §16.3：`Event` 记录的形状（0x48 字节、tag 在高位、i32 在 `+0x08`）。
-#[test]
-fn event_record_shape() {
     assert_eq!(EVENT_RECORD_SIZE, 0x48);
-    let rec = request_event(RequestKind::ChangeTeam, -3);
-    assert_eq!(rec.tag_word() >> 48, 0x8000);
-    assert_eq!(rec.arg, -3);
-    // 判别值只在低位：0x8000…|11，不会碰到别的位。
-    assert_eq!(rec.tag_word() & !EVENT_TAG_BASE, 11);
 }
 
 /// §16.2：`0x514a10` 的两条立即数窗口拼起来正好是 `start_game`，4 字节立即数是 `fire`。

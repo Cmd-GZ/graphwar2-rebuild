@@ -306,7 +306,7 @@
 #### 16.2.1 `0x4cf670` 的 11 个 `get_node` 实参（观测）
 
 - 按 `0x4cf670` 的实际查找顺序，11 个目标依次是 `RoomNameLineEdit`、`AxisModeButton`、`FunctionModeButton`、`TurnModeButton`、`TurnTimeButton`、`LockButton`、`ChatButtonSetup`、`ChatButtonPlay`、`ChatPopUp`、`ChatBox`、`ChatLineEdit`。玩家名、段位和士兵图标由玩家行更新函数查找。
-- `0x4cf96f` 把 `visibility_changed` 接在准备页自身。两个输入框各接一条信号，按钮另写原生回调表。`0x4d0a7b` 和 `0x4d0cde` 分别向后端订阅 `game_state_info_event` 与 `chat_message_event`。事件与每帧更新共用节点里的 `SetupControlCore`。实机在根节点挂载时装配按钮和订阅，原版在 `ready` 内完成。接收者、图标写入顺序及缺节点分支见[验证 §36](06-verification.md)。
+- `0x4cf96f` 把 `visibility_changed` 接在准备页自身。两个输入框各接一条信号，按钮另写原生回调表。`0x4d0a7b` 和 `0x4d0cde` 分别向后端订阅 `game_state_info_event` 与 `chat_message_event`。事件与每帧更新共用节点里的 `SetupControlCore`。[准备页自身的 `ready`](#100-准备页的请求时机)完成按钮和订阅装配。接收者、图标写入顺序及缺节点分支见[验证 §36](06-verification.md)。
 
 ### 16.3 四格模式：两张逐位表
 
@@ -1694,3 +1694,11 @@ python3 tools/frame_capture.py --side original --flow player --display-num 85 --
 python3 tools/frame_capture.py --side ours --flow player --display-num 86 --out "$D/ours" --game-arg=-- --game-arg=--broker-address=127.0.0.1:1
 python3 tools/frame_diff.py --orig "$D/original" --mine "$D/ours" --screens player_skins,player_faces,player_hats --out "$D/compare.tsv"
 ```
+
+## 100. 准备页的请求时机
+
+〔观测〕原版 `GraphwarSetupControl::ready`（Linux `0x4cf670`）从场景树取根节点，在同一次初始化中连接三个 Godot 信号、七个原生按钮和两个后端事件。行按钮在 `0x4c4c20` 单独绑定。详细入口和请求字节见[验证 §66](06-verification.md#66-准备页请求与按钮闭包入口)。
+
+复原端在准备页子节点 `ready` 时取得根节点已有的后端句柄。行按钮捕获玩家号，四个模式按钮和锁按钮只捕获后端。点击时查找当前客户端，当场向其队列追加请求。控件禁用状态由界面更新，回调里不再另做一次房主检查。房名变更只发一条，聊天提交保留原文，等服务器回送再显示。触发可见性变更时仍延迟调用 `force_title_update`。
+
+〔观测〕部署当前扩展后运行 `bash client/run.sh selftest`，`game_setup` 在回环服务器上检查信号数量、同帧队列增量、房名和锁、行按钮增减、连续两次时间按钮请求及带空格的聊天回送。这里只验证复原端的场景接线。原版的引擎外部时序、弱引用布局和公网延迟未在该检查中比较。

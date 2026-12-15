@@ -62,6 +62,24 @@ class GlobalEntryChecks(unittest.TestCase):
                 self.assertNotIn(pc, self.cov)
                 self.assertEqual((row["cls"], row["sub"]), (gt.CLS_OTHER, "closure-in-fn"))
 
+    def test_button_tables(self):
+        self.assertEqual({pc for pc, r in self.rows.items() if r["layer"] == "L6-once"},
+                         {0x3b6e90, 0x4008a0, 0x4d9470})
+        for pc in (0x4d97d0, 0x4d90e0):
+            self.assertNotIn(pc, self.rows)
+        for pc in (0x4d1f10, 0x4d2f70, 0x4d2600):
+            self.assertTrue(self.cov[pc]["name"].endswith("::ready::{{closure}}"))
+        groups = fc.button_callbacks()
+        android = {r["android_addr"]: [r] for r in gt.read_tsv(gt.DENOM_TSV)}
+        # Two callbacks in the same parent, with the same capture size.
+        axis, function = groups[6:8]
+        for field in ("linux_once", "linux_body", "linux_vt", "android_body", "capture_bytes"):
+            with self.subTest(field=field):
+                other = "16" if field == "capture_bytes" else function[field]
+                altered = [{**axis, field: other}, *groups[:6], *groups[7:]]
+                with self.assertRaises(ValueError):
+                    gt.button_entries(self.ctx, self.starts, self.cov, android, altered)
+
     def test_callback_wrong_slot_or_owner(self):
         original = fc.read_rows
         for field, value in (("linux", "0x49e650"), ("role", "terrain"),
