@@ -1563,12 +1563,15 @@ impl GraphwarPlayScreenControl {
         });
         Self::update_view_function_button_texture(buttons, u8::from(control.borrow().view_functions));
         Self::update_names_button_texture(buttons, u8::from(control.borrow().show_names));
-        for name in SUBSCRIBED_SIGNALS {
-            let weak = control.borrow().weak_self.clone();
-            backend.subscribe_to_event(name, move |event| {
-                WeakCaller::call(weak.clone(), |screen, _| screen.on_function_event(), event);
-            });
-        }
+        // 0x953a68 / 0x953aa8 为两张独立表，两个入口槽均被折叠到相同地址。
+        let info = control.borrow().weak_self.clone();
+        backend.subscribe_to_event(SUBSCRIBED_SIGNALS[0], move |event| {
+            WeakCaller::call(info.clone(), |screen, _| screen.on_function_event(), event);
+        });
+        let fire = control.borrow().weak_self.clone();
+        backend.subscribe_to_event(SUBSCRIBED_SIGNALS[1], move |event| {
+            WeakCaller::call(fire.clone(), |screen, _| screen.on_function_event(), event);
+        });
         control
     }
 

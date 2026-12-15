@@ -578,6 +578,7 @@ pub const HAT_ITEMS: &[&str] = &[
 
 pub use crate::_scaffold::player_screen_host::{ButtonIconSink, ButtonRows, PlayerScreenHost};
 use crate::graphwar_player_config::GraphwarPlayerConfig;
+use crate::weak_caller::WeakCaller;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -586,21 +587,21 @@ use std::rc::Rc;
 #[derive(Debug, Default)]
 pub struct GraphwarPlayerScreenControl {
     pub config: Rc<RefCell<GraphwarPlayerConfig>>,
-    #[cfg(feature = "gdext-bindings")]
-    pub(crate) weak_self: std::rc::Weak<RefCell<Self>>,
+    weak_self: std::rc::Weak<RefCell<Self>>,
     #[cfg(feature = "gdext-bindings")]
     pub(crate) node: Option<godot::prelude::Gd<godot::classes::Node>>,
 }
 
 impl GraphwarPlayerScreenControl {
-    pub fn new(config: GraphwarPlayerConfig) -> Self {
-        Self {
-            config: Rc::new(RefCell::new(config)),
-            #[cfg(feature = "gdext-bindings")]
-            weak_self: std::rc::Weak::new(),
-            #[cfg(feature = "gdext-bindings")]
-            node: None,
-        }
+    pub fn new(config: Rc<RefCell<GraphwarPlayerConfig>>) -> Rc<RefCell<Self>> {
+        Rc::new_cyclic(|weak| {
+            RefCell::new(Self {
+                config,
+                weak_self: weak.clone(),
+                #[cfg(feature = "gdext-bindings")]
+                node: None,
+            })
+        })
     }
 
     #[cfg(feature = "gdext-bindings")]
@@ -608,13 +609,9 @@ impl GraphwarPlayerScreenControl {
         node: godot::prelude::Gd<godot::classes::Node>,
         config: Rc<RefCell<GraphwarPlayerConfig>>,
     ) -> Rc<RefCell<Self>> {
-        Rc::new_cyclic(|weak| {
-            RefCell::new(Self {
-                config,
-                weak_self: weak.clone(),
-                node: Some(node),
-            })
-        })
+        let controller = Self::new(config);
+        controller.borrow_mut().node = Some(node);
+        controller
     }
 
     /// 当前共享档案的只读借用。
@@ -760,7 +757,10 @@ impl GraphwarPlayerScreenControl {
         for &name in SKIN_ITEMS {
             let (entry, button) = host.new_button();
             let icon = host.texture(ConfigField::Skin, name).expect(name);
-            host.configure(button, icon, name, H::SKIN_PRESSED);
+            let weak = self.weak_self.clone();
+            host.configure(button, icon, name, Box::new(move |input| {
+                WeakCaller::call(weak.clone(), H::SKIN_PRESSED, input);
+            }));
             host.insert(&vbox, entry);
         }
         SKIN_ITEMS.len()
@@ -773,7 +773,10 @@ impl GraphwarPlayerScreenControl {
             let icon = host.texture(ConfigField::Face, name).expect(name);
             let entry = host.instantiate(SHOP_BUTTON_ENTRY_SCENE);
             let button = host.node_by_name_rec(&entry, BUTTON_CHILD).expect(BUTTON_CHILD);
-            host.configure(button, icon, name, H::FACE_PRESSED);
+            let weak = self.weak_self.clone();
+            host.configure(button, icon, name, Box::new(move |input| {
+                WeakCaller::call(weak.clone(), H::FACE_PRESSED, input);
+            }));
             host.insert(&vbox, entry);
         }
         FACE_ITEMS.len()
@@ -786,7 +789,10 @@ impl GraphwarPlayerScreenControl {
             let icon = host.texture(ConfigField::Hat, name).expect(name);
             let entry = host.instantiate(SHOP_BUTTON_ENTRY_SCENE);
             let button = host.node_by_name_rec(&entry, BUTTON_CHILD).expect(BUTTON_CHILD);
-            host.configure(button, icon, name, H::HAT_PRESSED);
+            let weak = self.weak_self.clone();
+            host.configure(button, icon, name, Box::new(move |input| {
+                WeakCaller::call(weak.clone(), H::HAT_PRESSED, input);
+            }));
             host.insert(&vbox, entry);
         }
         HAT_ITEMS.len()

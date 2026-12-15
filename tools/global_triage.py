@@ -109,6 +109,7 @@ ENTRIES = os.path.join(ROOT, "fixtures", "global_triage_entries.tsv")
 QUERIES = os.path.join(ROOT, "fixtures", "owner_queries.tsv")
 REPLAY_CALLBACK = os.path.join(ROOT, "fixtures", "replay_callback.tsv")
 WEAK_CALLBACKS = os.path.join(ROOT, "fixtures", "weak_callbacks.tsv")
+SUBSCRIBERS = os.path.join(ROOT, "fixtures", "subscriber_slots.tsv")
 
 # ---------------------------------------------------------------------------
 # 预注册常量（写死；改这里必须同时改 fixtures/global_triage_plan.txt）
@@ -963,6 +964,10 @@ def observed_entries(ctx, starts, cov):
     if set(managers).intersection(out):
         raise ValueError("管理器回调与其它 L6 证据重叠")
     out.update(managers)
+    subscribers = subscriber_entries(ctx, starts, cov, android, read_tsv(SUBSCRIBERS, False))
+    if set(subscribers).intersection(out):
+        raise ValueError("服务端或界面回调与其它 L6 证据重叠")
+    out.update(subscribers)
     replay = replay_entries(ctx, starts, cov, android, read_tsv(REPLAY_CALLBACK, False))
     if set(replay).intersection(out):
         raise ValueError("回放按钮与其它 L6 证据重叠")
@@ -1207,6 +1212,76 @@ def drawer_entries(ctx, starts, cov, android, entries):
     return out
 
 
+def weak_method_operand(ctx, body, pc, weak, arg):
+    # For &str both the address and the length are forwarded. In all
+    # three variants the remaining instructions clone the captured Weak,
+    # load the method (RIP-relative, sometimes via GOT), then tail-call.
+    prefix = {"-": b"", "&str": b"\x48\x89\xd1\x48\x89\xf2",
+              "&GraphwarEvent": b"\x48\x89\xf2"}.get(arg)
+    if prefix is None or ctx.read(body, len(prefix) + 3) != prefix + b"\x48\x8b\x3f":
+        raise ValueError(f"{body:#x} 闭包参数不符")
+    p = body + len(prefix) + 15
+    op, disp, jmp, tail = struct.unpack("<3siBi", ctx.read(p, 12))
+    method = p + 7 + disp
+    if op == b"\x48\x8b\x35":
+        method = ctx.rel.get(method)
+    if (op not in (b"\x48\x8d\x35", b"\x48\x8b\x35") or jmp != 0xe9 or method != pc
+            or p + 12 + tail != weak):
+        raise ValueError(f"{body:#x} WeakCaller 目标或方法不符")
+
+
+def subscriber_entries(ctx, starts, cov, android, entries):
+    """Keep distinct registrations when two tables fold to identical code."""
+    _, rips, _ = ctx.index()
+    starts = set(starts)
+    out, groups = {}, collections.defaultdict(list)
+    with open(os.path.join(ROOT, "fixtures/server_connection_truth.jsonl"), encoding="utf-8") as f:
+        server, = [r["subs"] for r in map(json.loads, f) if r.get("name") == "GraphwarServerConnectionHandler"]
+    expected = [(label, hex(body)) for _, label, body in server]
+    actual = [(label, item["linux_body"]) for item in entries if item["owner"] == "GraphwarServerConnectionHandler"
+              for label in item["consumer"].split(",")]
+    if actual != expected or len(entries) != 14 or len({r["linux_vt"] for r in entries}) != 14:
+        raise ValueError("服务端订阅清单或表数不符")
+    for item in entries:
+        parent, caller, vt, once, body, sites, _ = callback_slots(ctx, rips, android, item)
+        if item["capture_bytes"] != "8" or once in starts or (body in starts) != (body != 0x3dcb90):
+            raise ValueError(f"{vt:#x} 回调边界变化")
+        for addr in (once, body):
+            if any(p in starts for p in range(addr + 1, ctx.fde_extent(addr)[1])):
+                raise ValueError(f"{addr:#x} 回调内部分段变化")
+        groups[body].append((item, parent, vt, once))
+        if body == 0x3dcb90:
+            if (item["target"] != "-" or item["linux_target"] != "-" or item["linux_weak"] != "0x3d22a0"
+                    or any(ctx.read(p, 2) != op or p + 6 + struct.unpack("<i", ctx.read(p + 2, 4))[0] != 0x3d22a0
+                           for p, op in ((body + 7, b"\x0f\x84"), (body + 17, b"\x0f\x85")))):
+                raise ValueError("对局页回调的两条分支不符")
+            continue
+        method = int(item["linux_target"], 16)
+        arg = item["argument"].replace("&graphwarrust::graphwar_event::GraphwarEvent", "&GraphwarEvent")
+        weak_method_operand(ctx, body, method, int(item["linux_weak"], 16), arg)
+        expected_name = "::".join(item[k] for k in ("module", "owner", "target"))
+        if method in cov and cov[method]["name"].replace(".rs::", "::") != expected_name:
+            raise ValueError(f"{method:#x} 方法名冲突")
+        peer = android.get(item["android_target"], [])
+        if len(peer) != 1 or peer[0]["src_fn_group"] != expected_name:
+            raise ValueError(f"{method:#x} Android 方法不符")
+    if {b: len(rows) for b, rows in groups.items() if len(rows) > 1} != {0x45ac70: 2, 0x3dcb90: 2}:
+        raise ValueError("服务端与对局页共享关系不符")
+    for body, rows in groups.items():
+        item, parent, _, _ = rows[0]
+        if len({(r["ordinal"], p, once) for r, p, _, once in rows}) != 1 or body in cov:
+            raise ValueError(f"{body:#x} 共享方法或消费入口不符")
+        if body not in starts:
+            continue
+        tables = "/".join(hex(v) for _, _, v, _ in rows)
+        name = parent + "::" + "{closure#" + item["ordinal"] + "}"
+        out[body] = dict(cls=CLS_OTHER, sub="closure-in-fn", layer="L6-subscriber", name=name,
+                         module="src/" + item["module"] + ".rs", attributed="callback",
+                         evid=(f"观测 表 {tables}，转到 {item['linux_weak']}，方法实参 {item['linux_target']} "
+                               f"{item['target']}，见 fixtures/subscriber_slots.tsv"))
+    return out
+
+
 def manager_entries(ctx, starts, cov, android, entries):
     """Resolve the dispatcher's method operand separately from the two vtable slots."""
     import function_coverage as fc
@@ -1221,16 +1296,7 @@ def manager_entries(ctx, starts, cov, android, entries):
         if (len(sites) != (2 if vt == 0x956d50 else 1) or pc not in cov
                 or cov[pc]["name"].replace(".rs::", "::") != name):
             raise ValueError(f"{vt:#x} 订阅父函数或目标名冲突")
-        # Linux closure forwards rsi via rdx for call, drops it for call_0.
-        event = ctx.read(body, 3) == b"\x48\x89\xf2"
-        p = body + (18 if event else 15)
-        op, disp, jmp, tail = struct.unpack("<3siBi", ctx.read(p, 12))
-        arg = p + 7 + disp
-        if op == b"\x48\x8b\x35":
-            arg = ctx.rel.get(arg)
-        if (op not in (b"\x48\x8d\x35", b"\x48\x8b\x35") or jmp != 0xe9 or arg != pc
-                or p + 12 + tail != weak or event != bool(int(item["takes_event"]))):
-            raise ValueError(f"{body:#x} WeakCaller 目标或实参不符")
+        weak_method_operand(ctx, body, pc, weak, "&GraphwarEvent" if item["takes_event"] == "1" else "-")
         for slot, role in ((body, "closure-in-fn"), (once, "vtable-shim")):
             lo, hi = ctx.fde_extent(slot)
             if (slot in start_set) != (slot == body or slot == 0x520020) or any(
@@ -1632,6 +1698,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L6-panic 为已安装的 panic 回调和按值调用入口，见 tools/panic_hook_oracle.py。\n")
         fh.write("# L6-parser 为正则分词时的收集、迭代与释放，见 tools/macos_parser.py。\n")
         fh.write("# L6-turn 为玩家表取键和 TurnHolder 的哈希表操作，见 turn_sites.tsv。\n")
+        fh.write("# L6-subscriber 为服务端、房间来源按钮和玩家外观按钮中的 11 个闭包，见 subscriber_slots.tsv。\n")
         fh.write("# L6-manager 为管理器的 46 条闭包体和 1 条消费入口，见 manager_callbacks.tsv。\n")
         fh.write("# L6-weak 为音频订阅的闭包、消费入口和内部分段，见 weak_callbacks.tsv。\n")
         fh.write("# L6-replay 为回放点击体和消费入口，见 replay_callback.tsv。\n")
@@ -3584,6 +3651,8 @@ def cmd_write_diff(old_path, path=None):
             continue
         if n["layer"] == "L6-once":
             add("vtable-shim", a, n["evid"], "fixtures/button_callbacks.tsv")
+        elif n["layer"] == "L6-subscriber":
+            add("callback", a, n["evid"], "fixtures/subscriber_slots.tsv")
         elif n["layer"] == "L6-manager":
             add(n["sub"], a, n["evid"], "fixtures/manager_callbacks.tsv")
         elif n["layer"] == "L6-weak":

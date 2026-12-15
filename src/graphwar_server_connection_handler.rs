@@ -218,7 +218,8 @@ pub struct GraphwarServerConnectionHandler<L: ServerListener = TcpListener> {
 
 impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
     /// 0x450727..0x4507f2 读监听端口，创建循环弱引用，再设置非阻塞。
-    /// 仅 tick 回调捕获复原端的持久随机流和累计接入统计，均不占用实例字段。
+    /// 原版 tick 表只捕获 Weak，走 call_0。复原端仍由这一槽持有确定性随机流
+    /// 和累计接入统计，见 docs/06-verification.md §85。
     pub fn new(
         handler: &mut GraphwarEventHandler,
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
@@ -278,22 +279,24 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
                 );
             }
         ));
-        for &tag in &SUBSCRIPTIONS[1..] {
-            let caller = self.weak_self.clone();
-            let callback: fn(&mut Self, &QueuedEvent) = match tag {
-                Event::ConnectionRemoved => Self::handle_connection_removed_event,
-                Event::BanConnectionRequest => Self::handle_ban_connection_request_event,
-                Event::ClearBansRequest => |server, _| server.handle_clear_bans_request_event(),
-                Event::NewConnection | Event::BotAdded => |server, event| {
-                    server.forward_connection_specific_event(event);
-                },
-                _ => Self::forward_event,
-            };
-            assert!(
-                handler.subscribe_to_payload(dispatch_name(tag).unwrap(), move |event| {
-                    WeakCaller::call(caller.clone(), callback, event);
-                })
-            );
+        // 0x956f50..0x957018。每张表只捕获自身 Weak，方法地址写在闭包体内。
+        // 两个定向转发槽同码，最后一张表供余下 37 条注册共用。
+        macro_rules! subscribe {
+            ($tag:expr, $method:ident) => {{
+                let caller = self.weak_self.clone();
+                assert!(handler.subscribe_to_payload(
+                    dispatch_name($tag).unwrap(),
+                    move |event| WeakCaller::call(caller.clone(), Self::$method, event),
+                ));
+            }};
+        }
+        subscribe!(Event::ConnectionRemoved, handle_connection_removed_event);
+        subscribe!(Event::BanConnectionRequest, handle_ban_connection_request_event);
+        subscribe!(Event::ClearBansRequest, handle_clear_bans_request_event);
+        subscribe!(Event::NewConnection, forward_connection_specific_event);
+        subscribe!(Event::BotAdded, forward_connection_specific_event);
+        for &tag in &SUBSCRIPTIONS[6..] {
+            subscribe!(tag, forward_event);
         }
     }
 
@@ -332,7 +335,7 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
     }
 
     /// 0x45aab0。5 / 10 取事件 +8 的连接号，6 取 +32。查不到时不写也不排入断线。
-    pub fn forward_connection_specific_event(&mut self, event: &QueuedEvent) -> bool {
+    pub fn forward_connection_specific_event(&mut self, event: &QueuedEvent) {
         let id = match *event {
             QueuedEvent::NewConnection { connection_id }
             | QueuedEvent::BotAdded { connection_id, .. }
@@ -340,12 +343,11 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
             _ => panic!("explicit panic"),
         };
         let Some((_, stream)) = self.connections.get_mut(&id) else {
-            return false;
+            return;
         };
         if !Self::send(stream, &queued_event_to_graphwar_event(event).unwrap()) {
             self.queue_removal(id);
         }
-        true
     }
 
     /// 0x45a7b0。先发带原始原因的 6，再关闭流，删除时间和地址记录。地址封禁保留。
@@ -365,7 +367,8 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
     }
 
     /// 0x45a6b0。只清地址集合，保留连接到地址的映射。
-    pub fn handle_clear_bans_request_event(&mut self) {
+    /// 0x45ad10 经 0x3d21b0 传入事件。此方法不读载荷，也不校验标签。
+    pub fn handle_clear_bans_request_event(&mut self, _event: &QueuedEvent) {
         self.ban_list().borrow_mut().banned.clear();
     }
 

@@ -166,6 +166,23 @@ class GlobalEntryChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gt.contact_entries(self.ctx, self.starts, self.cov, entries)
 
+    def test_additional_subscriber_slots(self):
+        entries = gt.read_tsv(gt.SUBSCRIBERS, False)
+        android = {r["android_addr"]: [r] for r in gt.read_tsv(gt.DENOM_TSV)}
+        actual = gt.subscriber_entries(self.ctx, self.starts, self.cov, android, entries)
+        self.assertEqual({pc for pc, r in self.rows.items() if r["layer"] == "L6-subscriber"}, set(actual))
+        self.assertEqual(len(actual), 11)
+        self.assertIn("0x956fc8/0x956ff0", actual[0x45ac70]["evid"])
+        self.assertNotIn(0x3dcb90, actual)
+        for index, key in ((0, "linux_vt"), (0, "linux_weak"), (1, "linux_target"),
+                           (4, "consumer"), (5, "ordinal"), (7, "android_target"),
+                           (10, "argument"), (12, "target")):
+            mutated = copy.deepcopy(entries)
+            mutated[index][key] = entries[2][key]
+            self.assertNotEqual(entries[index][key], mutated[index][key])
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                gt.subscriber_entries(self.ctx, self.starts, self.cov, android, mutated)
+
     def test_manager_callbacks(self):
         entries = fc.manager_callbacks()
         android = {r["android_addr"]: [r] for r in gt.read_tsv(gt.DENOM_TSV)}

@@ -9,7 +9,7 @@ drives live registrations through the real event bus.
 import argparse
 import struct
 from unicorn import UC_HOOK_CODE
-from unicorn.x86_const import UC_X86_REG_RDI, UC_X86_REG_RSI, UC_X86_REG_RDX
+from unicorn.x86_const import UC_X86_REG_RDI, UC_X86_REG_RSI, UC_X86_REG_RDX, UC_X86_REG_RCX
 from unicorn.arm64_const import UC_ARM64_REG_X0
 
 from addr_probe import Ctx, SO_DEFAULT
@@ -25,7 +25,7 @@ AUDIO = ('graphwar_audio_control', 'GraphwarAudioControl', 'subscribe_to_events'
 METHODS = ('effect_info_event', 'soldier_info_event', 'entity_removed_event', 'game_state_event')
 
 
-def observe_weak(vm, weak_entries, once, body, *, arm=False):
+def observe_weak(vm, weak_entries, once, body, *, arm=False, text=False):
     """Exercise a weak capture with no strong owners. Do not replace the dispatcher.
 
     Return (dispatcher, method, forwarded_event) or None if no entry was
@@ -34,7 +34,7 @@ def observe_weak(vm, weak_entries, once, body, *, arm=False):
     """
     env, ptr, event = vm.alloc(8), vm.alloc(24), vm.alloc(72)
     vm.wr(env, struct.pack('<Q', ptr))
-    vm.wr(event, bytes(72))
+    vm.wr(event, b'example'.ljust(72, b'\0') if text else bytes(72))
     args = [UC_ARM64_REG_X0 + i for i in range(3)] if arm else [
         UC_X86_REG_RDI, UC_X86_REG_RSI, UC_X86_REG_RDX]
     seen = []
@@ -42,15 +42,23 @@ def observe_weak(vm, weak_entries, once, body, *, arm=False):
     def observe(u, pc, _length, _):
         owner, method, arg = (u.reg_read(r) for r in args)
         require(owner == ptr and vm.rq(ptr + 8) == 4, f'{pc:#x} missing weak clone')
+        if text:
+            length = u.reg_read(UC_ARM64_REG_X0 + 3 if arm else UC_X86_REG_RCX)
+            require(arg == event and length == 7, f'{pc:#x} string argument')
         seen.append((pc, method, arg == event))
 
-    hooks = [vm.uc.hook_add(UC_HOOK_CODE, observe, begin=p, end=p) for p in weak_entries]
+    # A live call between probes may have translated this dispatcher with
+    # no hook installed. Invalidate that block before observing it again.
+    sites = tuple(weak_entries)
+    for entry in sites:
+        vm.uc.ctl_remove_cache(entry, entry + 1)
+    hooks = [vm.uc.hook_add(UC_HOOK_CODE, observe, begin=p, end=p) for p in sites]
     try:
         outcomes = []
         for pc, count in [(body, 3), (once, 2)]:
             seen.clear()
             vm.wr(ptr, struct.pack('<3Q', 0, 3, 0))
-            vm.invoke(pc, env, event, 0x12345)
+            vm.invoke(pc, env, event, 7 if text else 0x12345)
             require(len(seen) <= 1, f'{pc:#x} unexpected dispatches {seen}')
             require(vm.rd(ptr, 24) == struct.pack('<3Q', 0, count, 0), f'{pc:#x} weak count')
             outcomes.append(seen[0] if seen else None)

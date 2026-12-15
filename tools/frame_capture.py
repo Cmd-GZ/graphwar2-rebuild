@@ -459,6 +459,15 @@ def steps_for(flow, side, endgame_wait=None):
             # ⇒ 拍早了会拿"还没画完"的帧去比。判据一个数没改，只是等到屏稳定。
             ('lan_lobby_global', [('click', LAN_TAB_GLOBAL, 3.0)]),
         ]
+    if flow == 'player-edit':
+        # Click a registered button in each tab, then check the reopened page.
+        return [
+            ('before_edit', [('click', PLAYER_BTN, 2.0)]),
+            ('skin_pink', [('click', (480, 365), 1.0)]),
+            ('face_blue_eyes', [('click', PLAYER_TAB_FACES, 1.0), ('click', (480, 365), 1.0)]),
+            ('hat_mohawk', [('click', PLAYER_TAB_HATS, 1.0), ('click', (780, 365), 1.0)]),
+            ('after_edit', [('click', (70, 48), 1.0), ('click', PLAYER_BTN, 1.5)]),
+        ]
     if flow == 'player':
         # §1.2：玩家选择/商店三页（Skins 是进屏默认页 ⇒ 不需要点）
         return [
@@ -1115,13 +1124,13 @@ def main(argv=None):
     ap.add_argument('--shots', default=None, help='截图输出子目录（默认 <out>/frames）')
     ap.add_argument('--flow', default='replay',
                     choices=['campaign', 'replay', 'static', 'match', 'endgame',
-                             'lobby', 'player', 'setup', 'connect', 'matchpop', 'level'],
+                             'lobby', 'player', 'player-edit', 'setup', 'connect', 'matchpop', 'level'],
                     help='点法：replay = 增补 1 的四屏（回放局面，默认）；campaign = 原登记的三屏；'
                          'static = T6 的静态两屏（campaign / level_popup，见 fixtures/static_screens_targets.txt）；'
                          'match = T8 的对局屏两屏（match_ready / match_play，见 fixtures/frame_match_events.txt）；'
                          'endgame = T18 的三屏（match_ready / match_play / endgame_popup，'
                          '见 fixtures/frame_endgame_events.txt）；'
-                         'lobby/player/setup/connect/matchpop/level = T20 的剩余 13 屏'
+                         'player-edit = 点选三件商品再返回玩家页；lobby/player/setup/connect/matchpop/level = T20 的剩余 13 屏'
                          '（见 fixtures/frame_rest_targets.txt §1）')
     # ── T8（`--flow match` 专用；不给 ⇒ 行为与既有三支完全一致）────────────────────────
     ap.add_argument('--match-fixture', default=None,

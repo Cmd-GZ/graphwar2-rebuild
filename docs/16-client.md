@@ -1785,3 +1785,19 @@ GW2_BROKER_ADDR=off .reference/godot/Godot_v4.7.2-stable_linux.x86_64 \
 〔观测〕实机的 `GodotAudioControl` 是 `GraphwarAudioControl<Player, AudioResources>` 的类型别名。构造器把四个弱订阅交给后端，换客户端时由后端重装。无引擎的测试用 `GraphwarAudioControl::default()` 创建空控制器，录制宿主可提供自己的播放器类型。Linux 入口 `0x4bf550`、`0x4bfe10` 的落点分别指向现场构造和处理方法。
 
 曲线音源由按士兵号索引的表拥有。一次性音效由队列元素拥有。删除记录时释放对应播放器，音效排队和实际启动分开统计。`audio_replay_check.gd` 从场景装入合成回放，核对原始增益、首个到期项、暂停、跳转、重复订阅和曲线尚可见时的音源移除。原版证据见[时钟与回调](06-verification.md#79-音频订阅和三次时钟查询)，听感的验证范围见[本章的士兵音效与曲线嗡鸣](#88-士兵音效和曲线嗡鸣何时播放)。
+
+## 112. 玩家页点选和重新进页
+
+〔观测〕三处 `load_skins`、`load_faces`、`load_hats` 在各自循环内创建按钮回调，闭包只持有控制器的 `Weak`。Godot 宿主安装已经构造好的闭包。回归在同一位置接收回调，点击时直接执行，同时核对每次借用结束后的档案与场景操作。见[回调表](06-verification.md#85-服务端和界面的弱引用回调)。
+
+〔观测〕[原版 Linux 样本](../fixtures/player_grid_truth.jsonl)保留原先混合切换的 7 次点击。另建控制器，从同一批注册的 57 个按钮各执行三轮，共 171 次。锁定时更新预览但不写档，解锁后 57 次都写档，控制器释放后 57 次均无档案或场景变化。前两轮选皮肤时每次重画 42 个底图，共 1,260 次。该实验直接设置解锁位，只用于核对点击回调。
+
+〔逐位〕用临时空数据目录，在 Xvfb、1920×1160、Vulkan Forward+、RTX 4060 Laptop GPU 下采集进页、粉色皮肤、蓝眼睛、莫霍克发型、退出再进入共五个状态。每个状态 3 对整屏 RGB 帧逐字节一致，五个状态画面各不相同。两侧保存的 `player.config` 逐字节一致，所选值依次为 `pink`、`blue_eyes`、`mohawk`。本次文件长 61 字节，名字长度会影响文件大小。
+
+```bash
+D="$(mktemp -d)"
+python3 tools/frame_capture.py --side original --flow player-edit --display-num 85 --out "$D/original" --game-arg=-- --game-arg=--broker-address=127.0.0.1:1
+python3 tools/frame_capture.py --side ours --flow player-edit --display-num 86 --out "$D/ours" --game-arg=-- --game-arg=--broker-address=127.0.0.1:1
+python3 tools/frame_diff.py --orig "$D/original" --mine "$D/ours" --screens before_edit,skin_pink,face_blue_eyes,hat_mohawk,after_edit --out "$D/compare.tsv"
+cmp "$(find "$D/original/home" -name player.config)" "$(find "$D/ours/home" -name player.config)"
+```

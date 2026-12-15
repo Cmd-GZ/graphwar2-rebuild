@@ -2,7 +2,6 @@
 
 use super::player_config_file::PlayerConfigFile;
 use crate::graphwar_player_screen_control::ConfigField;
-#[cfg(feature = "gdext-bindings")]
 use crate::graphwar_player_screen_control::GraphwarPlayerScreenControl;
 
 /// 对应 VBoxContainer 的直接子节点。新行要先接收控件，再挂到容器。
@@ -35,10 +34,11 @@ pub trait ButtonIconSink {
 }
 
 pub trait PlayerScreenHost: PlayerConfigFile + ButtonIconSink {
-    type Handler: Copy;
-    const SKIN_PRESSED: Self::Handler;
-    const FACE_PRESSED: Self::Handler;
-    const HAT_PRESSED: Self::Handler;
+    /// Godot passes only &str. The test host also supplies its own mutable scene.
+    type Input<'a>;
+    const SKIN_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>);
+    const FACE_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>);
+    const HAT_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>);
 
     fn root_loader(&mut self, name: &str) -> Option<()>;
     fn set_block_visible(&mut self, block: &str, visible: bool) -> Option<()>;
@@ -51,7 +51,7 @@ pub trait PlayerScreenHost: PlayerConfigFile + ButtonIconSink {
         button: Self::Button,
         icon: Self::Texture,
         item: &str,
-        handler: Self::Handler,
+        handler: Box<dyn for<'a> FnMut(Self::Input<'a>)>,
     );
     fn insert(&mut self, vbox: &Self::Node, entry: Self::Node);
 }
@@ -67,17 +67,15 @@ mod live {
     use crate::graphwar_nodes::GraphwarNodes;
     use crate::graphwar_root_node::GraphwarRootNode;
     use crate::graphwar_texture_loader::GodotTextureLoader;
-    use crate::weak_caller::WeakCaller;
     use godot::classes::control::MouseFilter;
     use godot::classes::{Button, Control, HBoxContainer, Node, Texture2D, VBoxContainer};
     use godot::prelude::*;
     use std::cell::RefCell;
-    use std::rc::{Rc, Weak};
+    use std::rc::Rc;
 
     /// 短借用。启动时由根节点传入加载器，按钮回调则通过 root_loader 重取它。
     pub(crate) struct GodotPlayerScreenHost {
         node: Gd<Node>,
-        weak: Weak<RefCell<GraphwarPlayerScreenControl>>,
         loader: Option<Rc<RefCell<GodotTextureLoader>>>,
         file: GodotPlayerConfigFile,
     }
@@ -89,7 +87,6 @@ mod live {
         ) -> Self {
             Self {
                 node: ctrl.node.clone().expect("mounted player screen"),
-                weak: ctrl.weak_self.clone(),
                 loader,
                 file: GodotPlayerConfigFile::default(),
             }
@@ -144,17 +141,20 @@ mod live {
     }
 
     impl PlayerScreenHost for GodotPlayerScreenHost {
-        type Handler = fn(&mut GraphwarPlayerScreenControl, &str);
+        type Input<'a> = &'a str;
 
-        const SKIN_PRESSED: Self::Handler = |target, name| {
-            target.skin_button_pressed(&mut Self::new(target, None), name);
-        };
-        const FACE_PRESSED: Self::Handler = |target, name| {
-            target.face_button_pressed(&mut Self::new(target, None), name);
-        };
-        const HAT_PRESSED: Self::Handler = |target, name| {
-            target.hat_button_pressed(&mut Self::new(target, None), name);
-        };
+        const SKIN_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
+            |target, name| {
+                target.skin_button_pressed(&mut Self::new(target, None), name);
+            };
+        const FACE_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
+            |target, name| {
+                target.face_button_pressed(&mut Self::new(target, None), name);
+            };
+        const HAT_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
+            |target, name| {
+                target.hat_button_pressed(&mut Self::new(target, None), name);
+            };
 
         fn root_loader(&mut self, name: &str) -> Option<()> {
             let root =
@@ -199,20 +199,17 @@ mod live {
             button: Self::Button,
             icon: Self::Texture,
             item: &str,
-            handler: Self::Handler,
+            handler: Box<dyn for<'a> FnMut(Self::Input<'a>)>,
         ) {
             let mut base = button.clone().upcast::<Button>();
             base.set_button_icon(&icon);
             base.set_expand_icon(true);
             base.set_mouse_filter(MouseFilter::PASS);
             base.set_force_pass_scroll_events(true);
-            let weak = self.weak.clone();
             let mut button = button;
             let mut bound = button.bind_mut();
             bound.set_input_text_native(item);
-            bound.push_subscriber(Box::new(move |text: &str| {
-                WeakCaller::call(weak.clone(), handler, text);
-            }));
+            bound.push_subscriber(handler);
         }
 
         fn insert(&mut self, vbox: &Gd<Node>, entry: Gd<Node>) {

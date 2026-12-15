@@ -2369,3 +2369,32 @@ cargo test --offline --test manager_callback_truth --test manager_sync_truth
 〔逐位〕在上述十份镜像中按同一合法桶布局、队列初值和输入执行[六组活对象样本](../fixtures/manager_callback_truth.jsonl)。26 步的表长和出队的标签、ID、特效类型及顺序一致，含队列绕回、空表、重复删除、`0` 和 `u32::MAX`。只比较已定义字段。复原端使用随机哈希种子，Rust 回归按多重集核对载荷。〔观测〕直接把事件 14 送到重发槽，仍重发整表。反向把事件 5 送到移除方法，Linux 在 `0x4658c8` 和 `0x478448` 进入显式 panic。正常总线没有这样路由。
 
 〔观测〕92 个 Linux 槽入口各有独立 FDE。其中 46 个闭包体和一个消费入口 `0x520020` 是 Ghidra 起点，归入 `L6-manager`。其余 45 个仅随表登记。相对 `e2d0f78`，原未知 26 条、区域推断 20 条、邻居传播 1 条转到回调类，F1 和独立实现入口数均不变。〔未知〕优化前的完整形参名和源代码写法。
+
+## 85. 服务端和界面的弱引用回调
+
+```bash
+.reference/venv/bin/python tools/subscriber_slots.py --check
+.reference/venv/bin/python tools/server_connection_oracle.py --check
+.reference/venv/bin/python tools/player_grid_oracle.py --check
+.reference/venv/bin/python tools/play_subscription_oracle.py --check
+.reference/venv/bin/python tools/weak_callbacks.py --history --check
+.reference/venv/bin/python tools/manager_callbacks.py --check
+cargo test --offline --test server_connection_truth --test player_screen_cutover_truth
+```
+
+〔观测〕[回调表](../fixtures/subscriber_slots.tsv)按实际注册顺序记录 Linux 和 Android 两份 ELF、Mac 2.0.60 两架构的表地址和调用槽。另用 Mac 2.0.53、54、57 双架构核对闭包序号和方法实参。每张表的捕获大小均为 8 字节。各版本都执行了接收引用和消费闭包两种入口。重复探测同一地址前清除 Unicorn 该处的翻译缓存，避免漏记此前已在无钩子状态下翻译的调用。
+
+| 注册位置 | 表数 | 不同入口对 | Linux 执行结果 |
+|---|---:|---:|---|
+| `GraphwarServerConnectionHandler` | 7 | 6 | 43 条订阅。`0x956fc8` 和 `0x956ff0` 都经 `0x45ac70` 定向转发，最后一张表接 37 种广播 |
+| `GraphwarLobbyControl` | 2 | 2 | 按钮传字符串，回调通过 `call_0` 分别选本地或全球 |
+| `GraphwarPlayerScreenControl` | 3 | 3 | 57 份订阅来自三个加载方法。参数为字符串地址和长度 |
+| `GraphwarPlayScreenControl` | 2 | 1 | 表 `0x953a68`、`0x953aa8` 共享 `0x3e6190` 和 `0x3dcb90`，后者跳到 `0x3d22a0` |
+
+〔观测〕服务端 `0x45ad10` 经 `0x3d21b0` 将事件传给 `handle_clear_bans_request_event`。在原版接收两条连接、加入一条封禁记录后，单独调用 `0x45a6b0` 并将事件实参指向未映射页，未发生读取。结果为封禁集合清空，两个连接号到地址的映射未变。复原端保留参数，直接投递不同事件也不按标签分支。
+
+〔观测〕原版 `0x45acd0` 经 `0x3d2a70` 用无参 `tick`。复原端仍由这条回调持有收包宿主、共享随机流与接入计数，调用边界待对齐。其余六张服务端表已经各自仅捕获自身弱引用。定向转发的 Rust 测试核对实际写入及断线事件，已移除诊断布尔返回。
+
+〔逐位〕对局页以初始强引用 1、弱引用 5 和空白数据区运行两种事件。十份镜像中，两个槽都只将数据区 `+0x8b` 置 1，引用计数另验。没有把事件指针解释成独立方法地址。〔观测〕Mac 的 `#2`、服务端的 `#4` 均出现两张表共用同一对槽。〔未知〕折叠前各闭包的完整源码写法。
+
+〔观测〕相对 `00082f9`，11 个未知起点转入 `L6-subscriber`，其余 13 个槽入口只有 FDE。与[管理器](#84-管理器回调与实际方法参数)和[音频](#79-音频订阅和三次时钟查询)合计覆盖 [WeakCaller 登记](../tools/weak_specializations.py)中的 62 个不同闭包体。玩家页的点击、落盘和重新进页另见[客户端验收](16-client.md#112-玩家页点选和重新进页)。

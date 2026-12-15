@@ -16,14 +16,13 @@ use gw2_rebuild::graphwar_nodes::{get_node_by_name_rec, SceneTree};
 use gw2_rebuild::graphwar_player_screen_control::{
     ButtonIconSink, ConfigField, BLOCKS, SKIN_BACKGROUND_BUTTON,
 };
-use gw2_rebuild::weak_caller::WeakCaller;
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;
 
-type Handler = fn(&mut GraphwarPlayerScreenControl, &mut TruthHost, &str);
+type Handler = Box<dyn for<'a> FnMut((&'a mut TruthHost, &'a str))>;
 
 #[derive(Default)]
 struct TruthHost {
@@ -86,10 +85,13 @@ impl ButtonIconSink for TruthHost {
 }
 
 impl PlayerScreenHost for TruthHost {
-    type Handler = Handler;
-    const SKIN_PRESSED: Handler = GraphwarPlayerScreenControl::skin_button_pressed;
-    const FACE_PRESSED: Handler = GraphwarPlayerScreenControl::face_button_pressed;
-    const HAT_PRESSED: Handler = GraphwarPlayerScreenControl::hat_button_pressed;
+    type Input<'a> = (&'a mut TruthHost, &'a str);
+    const SKIN_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
+        |target, (host, name)| target.skin_button_pressed(host, name);
+    const FACE_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
+        |target, (host, name)| target.face_button_pressed(host, name);
+    const HAT_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
+        |target, (host, name)| target.hat_button_pressed(host, name);
 
     fn root_loader(&mut self, name: &str) -> Option<()> {
         self.root_queries.push(name.into());
@@ -135,6 +137,10 @@ impl PlayerScreenHost for TruthHost {
     }
     fn configure(&mut self, button: usize, icon: String, item: &str, handler: Handler) {
         assert_eq!(item, icon);
+        assert_eq!(
+            std::mem::size_of_val(&*handler),
+            std::mem::size_of::<usize>()
+        );
         assert!(self.handlers.insert(item.into(), handler).is_none());
         assert!(self.items.insert(button, icon).is_none());
     }
@@ -196,12 +202,12 @@ fn static_shop_tables_are_verified_subsets_of_texture_loader() {
 fn unlocked_clicks_persist_five_line_player_config() {
     let mut cfg = GraphwarPlayerConfig::default();
     cfg.name = "tester".into();
-    let mut ctrl = GraphwarPlayerScreenControl::new(cfg);
+    let ctrl = GraphwarPlayerScreenControl::new(Rc::new(RefCell::new(cfg)));
     let mut host = TruthHost::default();
 
-    ctrl.skin_button_pressed(&mut host, "red");
-    ctrl.face_button_pressed(&mut host, "cat_eyes");
-    ctrl.hat_button_pressed(&mut host, "crown");
+    ctrl.borrow_mut().skin_button_pressed(&mut host, "red");
+    ctrl.borrow_mut().face_button_pressed(&mut host, "cat_eyes");
+    ctrl.borrow_mut().hat_button_pressed(&mut host, "crown");
 
     assert_eq!(host.writes.len(), 3);
     assert_eq!(
@@ -245,8 +251,8 @@ fn grid_loading_checks_order_subscribers_and_stops_at_first_failed_lookup() {
         let mut cfg = GraphwarPlayerConfig::default();
         cfg.saved_skin = sample["saved"].as_str().unwrap().to_string();
         cfg.skin = "red".into();
-        let mut ctrl = GraphwarPlayerScreenControl::new(cfg);
-        let result = catch_unwind(AssertUnwindSafe(|| ctrl.load_items(&mut host)));
+        let ctrl = GraphwarPlayerScreenControl::new(Rc::new(RefCell::new(cfg)));
+        let result = catch_unwind(AssertUnwindSafe(|| ctrl.borrow_mut().load_items(&mut host)));
         assert_eq!(result.is_err(), !sample["panic"].is_null(), "{sample}");
         assert_eq!(host.raw, sample["raw"]);
         assert_eq!(host.scenes, sample["scenes"]);
@@ -289,21 +295,28 @@ fn grid_loading_checks_order_subscribers_and_stops_at_first_failed_lookup() {
 
 #[test]
 fn actual_subscribers_keep_locked_previews_separate_from_per_field_saves() {
+    click_registered("click", 7);
+    click_registered("click_all", 57 * 3);
+}
+
+fn click_registered(case: &str, total: usize) {
     let mut cfg = GraphwarPlayerConfig::default();
     cfg.name = "name".into();
     cfg.skin = "red".into();
     cfg.selection_unlocked = false;
-    let mut ctrl = Some(Rc::new(RefCell::new(GraphwarPlayerScreenControl::new(cfg))));
+    let mut ctrl = Some(GraphwarPlayerScreenControl::new(Rc::new(RefCell::new(cfg))));
     let caller = Rc::downgrade(ctrl.as_ref().unwrap());
     let config = ctrl.as_ref().unwrap().borrow().config.clone();
     let mut host = TruthHost::default();
     ctrl.as_ref().unwrap().borrow_mut().load_items(&mut host);
     assert_eq!(host.handlers.len(), 57);
-    let samples = cases("click");
-    assert_eq!(samples.len(), 7);
+    assert_eq!(Rc::weak_count(ctrl.as_ref().unwrap()), 59);
+    let mut handlers = std::mem::take(&mut host.handlers);
+    let samples = cases(case);
+    assert_eq!(samples.len(), total);
     for sample in samples {
         let name = sample["name"].as_str().unwrap();
-        let handler = host.handlers[name];
+        let handler = handlers.get_mut(name).unwrap();
         config.borrow_mut().selection_unlocked = sample["unlocked"].as_bool().unwrap();
         if sample["dead"] == true {
             ctrl.take();
@@ -311,11 +324,8 @@ fn actual_subscribers_keep_locked_previews_separate_from_per_field_saves() {
         host.writes.clear();
         host.painted.clear();
         host.root_queries.clear();
-        WeakCaller::call(
-            caller.clone(),
-            |target, (handler, host, value)| handler(target, host, value),
-            (handler, &mut host, name),
-        );
+        handler((&mut host, name));
+        assert_eq!(caller.upgrade().is_none(), ctrl.is_none());
         let state = config.borrow();
         assert_eq!(json!([state.skin, state.face, state.hat]), sample["active"]);
         assert_eq!(

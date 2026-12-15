@@ -10,6 +10,7 @@
 # L6-panic 为已安装的 panic 回调和按值调用入口，见 tools/panic_hook_oracle.py。
 # L6-parser 为正则分词时的收集、迭代与释放，见 tools/macos_parser.py。
 # L6-turn 为玩家表取键和 TurnHolder 的哈希表操作，见 turn_sites.tsv。
+# L6-subscriber 为服务端、房间来源按钮和玩家外观按钮中的 11 个闭包，见 subscriber_slots.tsv。
 # L6-manager 为管理器的 46 条闭包体和 1 条消费入口，见 manager_callbacks.tsv。
 # L6-weak 为音频订阅的闭包、消费入口和内部分段，见 weak_callbacks.tsv。
 # L6-replay 为回放点击体和消费入口，见 replay_callback.tsv。
@@ -567,8 +568,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3ef5f0	graphwar_lobby_control.rs::GraphwarLobbyControl::show_local_button	0x1d0	0x1c8	src/graphwar_lobby_control.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x3ef5f0..0x3ef7b8，Android 0x4237e0 GraphwarLobbyControl::show_local_button，计于 0x3ef5f0，执行见 tools/lobby_control_oracle.py
 0x3ef7c0	graphwar_lobby_control.rs::GraphwarLobbyControl::show_global_button	0x1d0	0x1c8	src/graphwar_lobby_control.rs	entry	implemented	entry:no-loc	L6-entry	0	0	观测 FDE 0x3ef7c0..0x3ef988，Android 0x423ae0 GraphwarLobbyControl::show_global_button，计于 0x3ef7c0，执行见 tools/lobby_control_oracle.py
 0x3ef990	graphwar_lobby_control.rs::GraphwarLobbyControl::new	0x6e0	0x6dd	src/graphwar_lobby_control.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x3f0070		0x20	0x1d	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x3f0090		0x20	0x1d	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x3f0070	graphwar_lobby_control::GraphwarLobbyControl::new::{closure#2}	0x20	0x1d	src/graphwar_lobby_control.rs	callback	na:other	closure-in-fn	L6-subscriber	0	1	观测 表 0x954f58，转到 0x3d2b50，方法实参 0x3ef7c0 show_global_button，见 fixtures/subscriber_slots.tsv
+0x3f0090	graphwar_lobby_control::GraphwarLobbyControl::new::{closure#1}	0x20	0x1d	src/graphwar_lobby_control.rs	callback	na:other	closure-in-fn	L6-subscriber	0	1	观测 表 0x954f18，转到 0x3d2b50，方法实参 0x3ef5f0 show_local_button，见 fixtures/subscriber_slots.tsv
 0x3f00b0		0x1c0	0x1b4	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（upcast_refShowLocalButtonGraphwarLanVBoxexplicit panicfu；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x3f0270	function_button_manager.rs::FunctionButtonManager::new	0x440	0x440	src/function_button_manager.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3f06b0	function_button_manager.rs::FunctionButtonManager::new::{{closure}}	0x790	0x784	src/function_button_manager.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -1347,12 +1348,12 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x45a6b0	graphwar_server_connection_handler.rs::GraphwarServerConnectionHandler::handle_clear_bans_request_event	0x100	0xf4	src/graphwar_server_connection_handler.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x45a7b0	graphwar_server_connection_handler.rs::GraphwarServerConnectionHandler::handle_connection_removed_event	0x300	0x2fb	src/graphwar_server_connection_handler.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x45aab0	graphwar_server_connection_handler.rs::GraphwarServerConnectionHandler::forward_connection_specific_event	0x1c0	0x1bc	src/graphwar_server_connection_handler.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x45ac70		0x20	0x20	—	—	unknown	no-evidence	L-none	0	2	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x45ac90		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x45acb0		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x45acd0		0x20	0x1d	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x45acf0		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x45ad10		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x45ac70	graphwar_server_connection_handler::GraphwarServerConnectionHandler::subscribe_to_events_event_handler::{closure#4}	0x20	0x20	src/graphwar_server_connection_handler.rs	callback	na:other	closure-in-fn	L6-subscriber	0	2	观测 表 0x956fc8/0x956ff0，转到 0x3d21b0，方法实参 0x45aab0 forward_connection_specific_event，见 fixtures/subscriber_slots.tsv
+0x45ac90	graphwar_server_connection_handler::GraphwarServerConnectionHandler::subscribe_to_events_event_handler::{closure#6}	0x20	0x20	src/graphwar_server_connection_handler.rs	callback	na:other	closure-in-fn	L6-subscriber	0	1	观测 表 0x957018，转到 0x3d21b0，方法实参 0x45a560 forward_event，见 fixtures/subscriber_slots.tsv
+0x45acb0	graphwar_server_connection_handler::GraphwarServerConnectionHandler::subscribe_to_events_event_handler::{closure#2}	0x20	0x20	src/graphwar_server_connection_handler.rs	callback	na:other	closure-in-fn	L6-subscriber	0	1	观测 表 0x956f78，转到 0x3d21b0，方法实参 0x45ad30 handle_ban_connection_request_event，见 fixtures/subscriber_slots.tsv
+0x45acd0	graphwar_server_connection_handler::GraphwarServerConnectionHandler::subscribe_to_events_event_handler::{closure#0}	0x20	0x1d	src/graphwar_server_connection_handler.rs	callback	na:other	closure-in-fn	L6-subscriber	0	1	观测 表 0x956f28，转到 0x3d2a70，方法实参 0x45b020 tick，见 fixtures/subscriber_slots.tsv
+0x45acf0	graphwar_server_connection_handler::GraphwarServerConnectionHandler::subscribe_to_events_event_handler::{closure#1}	0x20	0x20	src/graphwar_server_connection_handler.rs	callback	na:other	closure-in-fn	L6-subscriber	0	1	观测 表 0x956f50，转到 0x3d21b0，方法实参 0x45a7b0 handle_connection_removed_event，见 fixtures/subscriber_slots.tsv
+0x45ad10	graphwar_server_connection_handler::GraphwarServerConnectionHandler::subscribe_to_events_event_handler::{closure#3}	0x20	0x20	src/graphwar_server_connection_handler.rs	callback	na:other	closure-in-fn	L6-subscriber	0	1	观测 表 0x956fa0，转到 0x3d21b0，方法实参 0x45a6b0 handle_clear_bans_request_event，见 fixtures/subscriber_slots.tsv
 0x45ad30	graphwar_server_connection_handler.rs::GraphwarServerConnectionHandler::handle_ban_connection_request_event	0x2f0	0x2e8	src/graphwar_server_connection_handler.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x45b020	graphwar_server_connection_handler.rs::GraphwarServerConnectionHandler::tick	0x860	0x85a	src/graphwar_server_connection_handler.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x45b880		0x220	0x211	—	—	na:gdext-glue	loc-gdext	L1-location	4	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/meta/traits.rs, /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/obj/gd.rs
@@ -2445,9 +2446,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4f4a60	graphwar_function_input.rs::GraphwarFunctionInput::delete_token_after_caret	0x970	0x965	src/graphwar_function_input.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4f53d0		0x80	0x7d	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（upcast_refEffectDrawerGraphwarSetupControlGraphwarFuncti；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4f5450	polish_notation_converter.rs::PolishNotationConverter::reorder_recursive	0x350	0x349	src/polish_notation_converter.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4f57a0		0x30	0x23	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4f57a0	graphwar_player_screen_control::GraphwarPlayerScreenControl::load_faces::{closure#0}	0x30	0x23	src/graphwar_player_screen_control.rs	callback	na:other	closure-in-fn	L6-subscriber	0	1	观测 表 0x960658，转到 0x3d10e0，方法实参 0x4f7870 face_button_pressed，见 fixtures/subscriber_slots.tsv
 0x4f57d0	graphwar_player_screen_control.rs::GraphwarPlayerScreenControl::load_items	0x1fa0	0x1f99	src/graphwar_player_screen_control.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4f7770		0x30	0x23	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4f7770	graphwar_player_screen_control::GraphwarPlayerScreenControl::load_skins::{closure#0}	0x30	0x23	src/graphwar_player_screen_control.rs	callback	na:other	closure-in-fn	L6-subscriber	0	1	观测 表 0x9607b8，转到 0x3d10e0，方法实参 0x4f7940 skin_button_pressed，见 fixtures/subscriber_slots.tsv
 0x4f77a0	graphwar_player_screen_control.rs::GraphwarPlayerScreenControl::hat_button_pressed	0xd0	0xc5	src/graphwar_player_screen_control.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4f7870	graphwar_player_screen_control.rs::GraphwarPlayerScreenControl::face_button_pressed	0xd0	0xc5	src/graphwar_player_screen_control.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4f7940	graphwar_player_screen_control.rs::GraphwarPlayerScreenControl::skin_button_pressed	0x270	0x270	src/graphwar_player_screen_control.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -2458,7 +2459,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4f8850	graphwar_player_screen_control.rs::GraphwarPlayerScreenControl::lock	0x140	0x133	src/graphwar_player_screen_control.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4f8990	graphwar_player_screen_control.rs::GraphwarPlayerScreenControl::unlock	0x140	0x13d	src/graphwar_player_screen_control.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4f8ad0	graphwar_player_screen_control.rs::GraphwarPlayerScreenControl::pending	0x140	0x140	src/graphwar_player_screen_control.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4f8c10		0x30	0x23	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4f8c10	graphwar_player_screen_control::GraphwarPlayerScreenControl::load_hats::{closure#0}	0x30	0x23	src/graphwar_player_screen_control.rs	callback	na:other	closure-in-fn	L6-subscriber	0	1	观测 表 0x960b10，转到 0x3d10e0，方法实参 0x4f77a0 hat_button_pressed，见 fixtures/subscriber_slots.tsv
 0x4f8c40		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（processupcast_refEffectDrawerGraphwarSetupControlGraphwa；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4f8d00		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyPlayerShowcaseGraphwarLanVBoxAudioServerget_bus_ind；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4f8dc0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（GraphwarFunctionInputUpcast failed. This is a bug; pleas；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物

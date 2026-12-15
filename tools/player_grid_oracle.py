@@ -327,6 +327,17 @@ def cases():
         yield grid.click(name, True)
     yield grid.click('blue', True, dead=True)
 
+    # Use a fresh controller so the original mixed preview/save sequence
+    # remains independently replayable. The same registered slots are reused.
+    grid = Grid()
+    groups = grid.load_grid()['items']
+    for unlocked, dead in ((False, False), (True, False), (True, True)):
+        for items in groups:
+            for name in items:
+                row = grid.click(name, unlocked, dead)
+                row['case'] = 'click_all'
+                yield row
+
 
 if __name__ == '__main__':
     jsonl(OUT, list(cases()), fixture_mode(__doc__))

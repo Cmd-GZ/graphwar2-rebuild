@@ -173,6 +173,21 @@ fn linux_server_offsets() {
 }
 
 #[test]
+fn clearing_bans_ignores_the_payload_and_preserves_connected_addresses() {
+    use gw2_rebuild::graphwar_ban_list::GraphwarBanList;
+    let server = room(Listener::default(), false, Rc::default());
+    let list = module::<GraphwarBanList>(&server);
+    let ip: std::net::IpAddr = "192.0.2.7".parse().unwrap();
+    list.borrow_mut().by_connection.insert(89, ip);
+    list.borrow_mut().banned.insert(ip);
+    module::<Handler>(&server)
+        .borrow_mut()
+        .handle_clear_bans_request_event(&QueuedEvent::NewConnection { connection_id: 89 });
+    assert!(list.borrow().banned.is_empty());
+    assert_eq!(list.borrow().by_connection.get(&89), Some(&ip));
+}
+
+#[test]
 fn server_routes_only_to_the_elf_selected_connection() {
     for line in include_str!("../fixtures/connection_route_truth.jsonl").lines() {
         let row: Value = serde_json::from_str(line).unwrap();
@@ -200,7 +215,7 @@ fn server_routes_only_to_the_elf_selected_connection() {
             },
             _ => unreachable!(),
         };
-        let attempted = h.borrow_mut().forward_connection_specific_event(&event);
+        h.borrow_mut().forward_connection_specific_event(&event);
         let removed = server
             .event_queue
             .borrow_mut()
@@ -229,7 +244,6 @@ fn server_routes_only_to_the_elf_selected_connection() {
             assert_eq!(frame[2..], wire);
         }
         assert_eq!(json!(tried), row["attempts"]);
-        assert_eq!(attempted, !tried.is_empty());
     }
 }
 
