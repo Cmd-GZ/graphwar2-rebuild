@@ -341,6 +341,26 @@ class GlobalEntryChecks(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, reason):
                     gt.observed_entries(self.ctx, self.starts, self.cov)
 
+    def test_button_ready_and_nan_comparisons(self):
+        # ASCII NAN as an integer coincides with the last byte of a lea.
+        target = int.from_bytes(b"NAN", "little")
+        _, _, immediates = self.ctx.index()
+        sites = immediates[target]
+        self.assertEqual(set(sites), {0x92bc91, 0x92c8cf})
+        for pc in sites:
+            self.assertTrue(gt.comparison_immediate(self.ctx, pc, target))
+            self.assertFalse(gt.comparison_immediate(self.ctx, pc, target + 1))
+        # Leave both comparisons in place and introduce an additional branch
+        # to the very same byte. The comparisons cannot mask the branch.
+        pc = 0x92bcc0
+        branch = b"\xe9" + (target - pc - 5).to_bytes(4, 'little', signed=True)
+        read = self.ctx.read
+        with mock.patch.dict(immediates, {target: [*sites, pc]}), mock.patch.object(
+                self.ctx, 'read', side_effect=lambda p, n: branch if p == pc else read(p, n)):
+            self.assertFalse(gt.comparison_immediate(self.ctx, pc, target))
+            with self.assertRaisesRegex(ValueError, "0x4e3f20.*外部跳转"):
+                gt.observed_entries(self.ctx, self.starts, self.cov)
+
     def test_independent_entry_and_positive_control(self):
         with mock.patch.dict(self.ctx.rel, {0x9bac98: 0}):
             with self.assertRaisesRegex(ValueError, "正对照"):

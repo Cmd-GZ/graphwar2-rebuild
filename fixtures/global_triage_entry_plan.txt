@@ -33,3 +33,6 @@
 23. 根节点构造按同一进程的一次嵌套调用核对档案、参数、日志、后端与资源表。比较 Rc 分配大小、档案指针、线程本地日志槽、表条目与哈希种子次序。档案的八个独立入口由 player_config_oracle.py 直接执行，profile_platforms.py 对照五份映像的读盘前初值、状态变更和保存调用时序，另在 Android 执行读盘。0x4166b0 包含标准库 Location，0x417560 含引擎字面量，两者均覆盖业务路径。
 
 24. 战役存档的解析、读取与写入。campaign_control_oracle.py 执行三处独立入口，check_save_level_oracle.py 由 0x3afcf0 进入已注册客户端模块和完整的存档调用链。引擎字符串及标准库行号均不足以判定这些入口属于依赖。
+
+25. 按钮六个独立入口和两个管理器的递归查找。graphwar_button_oracle.py 按 Linux 实际偏移读取时刻、信号、回调和两个动画槽，button_platforms.py 另核对五份映像中除 ready 以外的五个方法。function_button_oracle.py 在原版构造时确认两次从各自管理器的独占借用中取首址，递归收集后才向订阅表追加。Windows 具名的 add_pressed_callback 不单独折入 Linux。
+26. 检查外部跳转时，复解命中区间内部的立即数引用。若实际是 cmp 的立即操作数，不据此判为跳转。0x92bc91 和 0x92c8cf 比较的 0x4e414e 对应 ASCII NAN，碰巧也是 0x4e414a 的 lea 最后一个字节。直接调用和重定位仍单独检查，同值的其他非比较引用也保留。

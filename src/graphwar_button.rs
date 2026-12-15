@@ -1,22 +1,11 @@
-//! `graphwar_button` —— 原版 `src/graphwar_button.rs` 的还原（**纯逻辑层**）
+//! `GraphwarButton` 按钮。地址未特别标出的均为 Linux 2.0.60 ELF vaddr。
 //!
-//! 按 `AGENTS.md` §0：目标是**还原源码**，不是"写得像"。每一个条目都能指到
-//! **反汇编地址**或**符号表真名**；指不到的写 `未知` 并说明缺什么证据。
+//! 〔观测〕普通按钮和函数键盘共用此类。`pressed` 传递 `input_text`。按下后
+//! 第一次处理非空的 `long_press_input_text` 时复位并派发。两个管理器分别从
+//! 根场景和 PlayScreen 收集按钮，再追加回调。原版执行见 tools/function_button_oracle.py。
+//! 引擎字段和五份平台映像的对照见 tools/button_platforms.py、docs/06 §104。
 //!
-//! **地址口径**：本节所有地址一律是 **ELF 虚地址**（`objdump` 口径）；
-//! Ghidra/REA 地址 = 本值 + `0x100000`（只加一次）。
-//!
-//! ## 0. 这个模块是什么（一句话 + 证据档）
-//!
-//! `GraphwarButton` 是 `Button` 的子类（实现 `IButton`，见 [`TRAIT_IMPLS`]），
-//! 长得像**虚拟键盘上的一个键**：点一下 → 把自己的 `input_text` 发给订阅者；
-//! 按住不放 → 把 `long_press_input_text` 发出去（只发一次）；
-//! 同时驱动一个**长按动画节点**（`GraphwarLongPressAnimation`）。
-//! 〔类型与接口 = 观测（arm64 `.symtab` + x86 `.rodata`）；
-//! `ready`/`process`/`pressed` 的字段选择 = 观测；
-//! 「虚拟键盘」这个**用途** = 推断，缺的证据是订阅者注册点〕
-//!
-//! ## 1. 名字从哪来（**本轮最大的杠杆**：2.0.60 的 arm64 构建没 strip）
+//! ## 1. Linux 与 Android 入口定名
 //!
 //! `fixtures/name_to_addr.tsv` 里本模块的方法名全是 `歧义` 或 `未知`；
 //! 它的候选地址经反汇编核对**全是错的**（见 [`NAME_BRIDGE_CONFLICTS`]——
@@ -25,7 +14,7 @@
 //! 真名来自**同一版本（2.0.60）的 arm64 `.so` 的 `.symtab`**：
 //!
 //! ```text
-//! .reference/x/arm64/lib/arm64-v8a/libgraphwarrust.so
+//! .reference/steam/android-2.0.60/libgraphwarrust.so
 //! readelf -sW libgraphwarrust.so | c++filt      # 见 ARM64_SYMS
 //! ```
 //!
@@ -54,9 +43,8 @@
 //!
 //! ## 3. 方法名 ↔ 分派表（**观测**）
 //!
-//! gdext 的 `#[func]` 与属性存取器**不产生 Rust 符号**，而是「按名字分派」：
-//! 每个可调用入口是一个小函数，体内 `lea` 出 `(类名, 方法名)` 两对 `&str`
-//! （`(ptr,len)` 全部自校验过）。本模块 16 个入口实测如下：
+//! Linux 注册器暴露方法名、属性名及两种调用约定。表中是本类的两条虚方法
+//! 入口和七对 ptrcall / varcall 入口，见 fixtures/classdb_bindings.tsv。
 //!
 //! ```text
 //! x86 vaddr              大小  类名              方法名
@@ -67,13 +55,12 @@
 //! 0x4e4d40               192      GraphwarButton  process
 //! 0x4e4e00               192      GraphwarButton  ready
 //! 0x4ef860 / 0x4efaa0    192/240  GraphwarButton  button_down
-//! 0x4ef920 / 0x4efc81    192/239  GraphwarButton  button_up
+//! 0x4ef920 / 0x4efc80    192/240  GraphwarButton  button_up
 //! 0x4ef9e0 / 0x4efb90    192/240  GraphwarButton  pressed
 //! ```
 //!
-//! 成对的 192/240 字节是同一模板的两个实例化（ptrcall / varcall），
-//! 差别只在尾部（多一次 drop）⇒ **推断**：接收者所有权不同（`&Self` vs `Self`）；
-//! 缺的证据：两份调用点的 Rust 签名。
+//! 〔观测〕Windows RVA 0x30ad0/0x30b20、0x30b70/0x30bc0 为生成的两对读写函数。
+//! Getter 从 +0x88、+0x90 复制对应字段，setter 先释放旧值再写新值。
 //!
 //! `0x4e4ac0`（640 B）是**属性表**（[`FN_REGISTER_EXPORTS`]）；
 //! `0x5009f0`（368 B）按名字分派 `pressed`/`button_up`/`button_down`
@@ -81,13 +68,13 @@
 //!
 //! ## 4. 状态机（**观测**：偏移 + 立即数；字段名是推断）
 //!
-//! `init`（`0x4e3e00`，写初值的那一段在 `0x4e3e5a`–`0x4e3eb3`）逐字段写出：
+//! `init`（`0x4e3e00`，写初值的那一段在 `0x4e3e5c`–`0x4e3eb3`）逐字段写出：
 //!
 //! ```text
 //! [self+0x38] = {0, 8}          Vec<Box<dyn FnMut(&str)>>（cap=0，悬垂指针 8）
 //! [self+0x48] = 0                 长度 0
 //! [self+0x50] = 0              ┐ Duration
-//! [self+0x58] = 0x1dcd6500     ┘ = 500_000_000 ns = 0.5 s      ← 长按阈值
+//! [self+0x58] = 0x1dcd6500     ┘ = 500_000_000 ns = 0.5 s      ← 构造初值
 //! [self+0x68] = 0x3b9aca00       Instant.nanos = 1e9           ← "没按下"哨兵
 //! [self+0x88] = GString("")      input_text
 //! [self+0x90] = GString("")      long_press_input_text
@@ -101,7 +88,7 @@
 //! button_down  0x4ef39d  call Instant::now → [self+0x60]=secs,[self+0x68]=nanos
 //!              0x4ef3aa  cmp dword [self+0x18],1 ; jne 返回       ; 没接动画节点就到此为止
 //!              0x4ef3e2  call Instant::now → [lpa+0x18]=secs,[lpa+0x20]=nanos
-//!              0x4ef420  base_mut() → queue_redraw()
+//!              0x4ef417  base_mut() → queue_redraw()
 //! button_up    0x4ef6aa  mov dword [self+0x68],0x3b9aca00          ; 哨兵（在判别**之前**）
 //!              0x4ef6e9  mov dword [lpa +0x20],0x3b9aca00
 //!              同上 base_mut() → queue_redraw()
@@ -113,10 +100,8 @@
 //! ```
 //!
 //! ⇒ **`pressed` 发 `input_text`；`process` 发 `long_press_input_text`，且只发一次。**
-//! `0.5 s` 这个阈值 `process` **没有读**（它只判「还按着」）；
-//! 阈值的消费者是长按动画（`draw` 里 `elapsed > 0.5`，见
-//! `graphwar_long_press_animation::SPIN_DURATION_SECS`）〔推断：两者是同一个 0.5 s；
-//! 缺的证据：把 0.5 s 交给动画节点的那条指令〕
+//! 按钮存有 0.5 s，但 process 没有读它。动画 draw 自身以角速度 4π/s、角度大于
+//! 2π 为结束条件。两者数值相符，尚无证据显示按钮把时长传给了动画。
 //!
 //! ## 5. `ready`：3 条信号 + 1 次按名找节点（**观测**）
 //!
@@ -135,13 +120,9 @@
 //! 按下和释放读取的 `+0x18` 是另一个 Option，两者在 `init` 里分别清零。
 //! `tools/graphwar_button_oracle.py` 执行原版六个入口，验证信号次序与两个字段互不覆盖。
 //!
-//! ## 6. 本节没解出来的（照实写）
+//! ## 6. 仍待核实
 //!
-//! * 4 个属性存取器的**函数体**：它们只经 `(类名,方法名)` 分派，静态拿不到函数指针
-//!   ⇒ [`PROPERTIES`] 只记名字与入口地址，**没有**记实现。
-//! * `+0x18` 动画句柄的实际赋值点仍**未知**。注入句柄可检验分支行为，并不能证明场景里会接上它。
-//! * `0.5 s` 阈值（`+0x50/+0x58`）在本模块 6 个方法里**没有任何读者**
-//!   （已按立即数与偏移全函数搜索）⇒ 推断它经属性/参数传给动画节点；缺的证据：那个传递点。
+//! * `+0x18` 动画句柄的实际赋值点仍未知。注入句柄可检验分支行为。
 //! * 订阅者在类外注册。已观测大厅 `0x3ef990` 注册 `0x3f0090` / `0x3f0070`，其余注册点未穷举。
 
 /// 原版函数表的一行。
@@ -351,16 +332,11 @@ pub const NAME_BRIDGE_CONFLICTS: &[(&str, u32, &str)] = &[
 /// （`0x4e3e8e` / `0x4e42c9` / `0x4e42d7` / `0x4ef6aa` / `0x4ef6e9` 五处）。
 pub const NANOS_PER_SEC: u32 = 1_000_000_000;
 
-/// 长按阈值 = `0.5 s`。
-///
-/// `init` 在 `0x4e3e95`/`0x4e3e9d` 写 `[self+0x50]=0`、`[self+0x58]=0x1dcd6500`
-/// ⇒ `Duration { secs: 0, nanos: 500_000_000 }`。
+/// `0x4e3e95`/`0x4e3e9d` 的初始时长。六个方法中不以此值决定是否触发。
 pub const LONG_PRESS_HOLD_NANOS: u32 = 0x1dcd_6500;
 
-/// `Instant` 的两个半区（`+0x60` secs / `+0x68` nanos）。
-///
-/// 「没按下」用 **nanos = 1e9** 表示（超出合法纳秒范围），这是原版的哨兵写法，
-/// **不是** `Option`：`init` 先写哨兵，`button_up`/`process` 再写回哨兵。
+/// 纯数据对拍用的时刻。1e9 与本机 Option<Instant>::None 的纳秒编码相符。
+/// 对拍时只复现观察到的字节，不读取 None 中无效的秒字段。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Stamp {
     /// 秒（`[+0x60]`，x86 上是 `mov qword`）。
@@ -505,7 +481,7 @@ pub const OFF_ANIMATION_TAG: u32 = 0x18;
 /// `Instant` 的偏移（`+0x60` secs / `+0x68` nanos）。
 pub const OFF_PRESS_STAMP: u32 = 0x60;
 
-/// `Duration`（长按阈值）的偏移（`+0x50` secs / `+0x58` nanos）。
+/// `Duration`（构造时长）的偏移（`+0x50` secs / `+0x58` nanos）。
 pub const OFF_HOLD_DURATION: u32 = 0x50;
 
 /// 一次按下/抬起会产生的可观察效果。
@@ -525,14 +501,14 @@ pub enum Effect {
     QueueRedraw,
 }
 
-/// `GraphwarButton` 的状态（偏移取自反汇编，字段名是**推断**）。
+/// 供无引擎测试对拍的状态投影。正式节点直接持有 GString 和 Option<Instant>。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ButtonState {
     /// `[self+0x18]`：是否已经拿到动画节点（arm64 上是 `Some(Gd<…>)`）。
     pub animation_linked: bool,
     /// `[self+0x60..0x68]`：最近一次按下时刻。
     pub press: Stamp,
-    /// `[self+0x50..0x58]`：长按阈值（`Duration`，装着 [`LONG_PRESS_HOLD_NANOS`]）。
+    /// `[self+0x50..0x58]`：初始时长（`Duration`，装着 [`LONG_PRESS_HOLD_NANOS`]）。
     pub hold: Stamp,
     /// `[self+0x88]`。
     pub input_text: String,
@@ -633,204 +609,69 @@ impl Default for ButtonState {
 
 
 // ===========================================================================
-// 原版方法体：原版 `GraphwarButton` 的 gdext 节点类（`Button` 子类）（T57 从 `src/graphwar_button.rs` 搬回）
-// ===========================================================================
 #[cfg(feature = "gdext-bindings")]
 mod node_class {
-//! [T57 已搬回原版模块] 这里是**原版 原版 `GraphwarButton` 的 gdext 节点类（`Button` 子类）** 的方法体。
-//!
-//! 2026-11-27 从 `src/graphwar_button.rs` 搬进 `src/graphwar_button.rs`：原版把 `#[derive(GodotClass)]`
-//! 的 struct 与方法体**写在同一个 `graphwar_button.rs` 里**，证据：
-//! 名字证据：`src/graphwar_button.rs` 的 6 方法全解（init/ready/process/button_down/pressed/button_up），模块归属靠 `fixtures/name_to_addr_v2.tsv` 的 `_::__init::__inner_init 0x4e8020` + arm64 `.symtab` 序；⚠️ `locs 0x4e4040`(ready) / `0x4e42a0`(process) 无 Location 锚 —— 这一点记在台账 `bt-00`。
-//!
-//! **本仓唯一的结构差异**：原版整个 crate 都是 gdext 扩展（不需要 `cfg`）；本仓 `cargo test`
-//! （不带 `gdext-bindings`）必须能编，所以这一层挂在
-//! `#[cfg(feature = "gdext-bindings")] mod node_class` 下，由 `pub use node_class::*;` 把对外路径
-//! 抬平 ⇒ `crate::graphwar_button::<类名>` 这类路径与原版一致。
-//!
-//! ---
-//! 以下是搬运前的原始说明（保留：里面逐条写着与原版的差别与证据档）。
-//!
-//!
-//! # 为什么会有这一份
-//!
-//! 原版 `GraphwarButton` 是 **`Button` 的子类**（`impl IButton`，见
-//! [`graphwar_button::TRAIT_IMPLS`]）：长得像虚拟键盘上的一个键，点一下把自己的
-//! `input_text` 发给**一张外部注册的回调表**，按住时把 `long_press_input_text` 发一次。
-//! `src/graphwar_button.rs` 已经把这 6 个方法的**状态机**复原出来了，但它按约定**不碰引擎**
-//! （一行 Godot 调用都没有）。本文件是"让那个状态机真的挂到节点上"的那层薄壳：
-//!
-//! ```text
-//! src/graphwar_button.rs            纯逻辑：SIGNAL_LINKS / ButtonState / Stamp / Effect
-//! src/graphwar_button.rs   ← 本文件：connect 信号、持有回调表、发信号
-//! ```
-//!
-//! 状态机本体（`button_down` / `button_up` / `process` / `pressed` 的判定顺序）**只有一份**，
-//! 仍然在 `src/graphwar_button.rs` 里；本文件不复制任何判定。
-//!
-//! # 本轮要验的三种机制（结论见 `docs/16-client.md` §35）
-//!
-//! | # | 机制 | 原版形态 | 本文件怎么用 |
-//! |---|---|---|---|
-//! | 1 | **自造 `#[signal]`** | 无（原版 6 个方法里没有 `emit_signal`） | `#[signal] long_press_finished()` / `input_selected(text)`，用**类型安全生成器** `self.signals().…().emit()` |
-//! | 2 | **连引擎原生信号** | `ready` 里 3 条 `connect`（[`graphwar_button::SIGNAL_LINKS`]） | `self.base_mut().connect("pressed", callable(self,"pressed"))` 等 3 条 |
-//! | 3 | **外部注册的闭包表** | `Vec<Box<dyn FnMut(&str)>>`（`+0x38/+0x40/+0x48`） | 字段就写这个类型（原样）；另存一份 `Vec<Callable>` 给 GDScript |
-//!
-//! # 与原版的差别（逐条，别当成"已复原"）
-//!
-//! | 项 | 原版 | 本文件 | 档位 |
-//! |---|---|---|---|
-//! | 基类 / trait | `Button` + `IButton`（`TRAIT_IMPLS`） | 同 | **观测** |
-//! | `ready` 的 3 条连接 | `pressed`/`button_up`/`button_down` → 同名方法 | 同（信号名与处理函数名是同一个 `&str`，见 [`graphwar_button::SIGNAL_LINKS`]） | **观测** |
-//! | `ready` 的按名找节点 | 在父节点子树中查找 `AnimationRect` 的 `ColorRect` 句柄 | 同 | **观测** |
-//! | 订阅者表 | `Vec<Box<dyn FnMut(&str)>>`，大厅 `0x3ef990` 写入两条回调 | 大厅由 `push_subscriber` 注册，另有 `subscribe_native_probe()` 和 `subscribe(Callable)` | 大厅路径**观测**，探针为自建 |
-//! | 长按阈值 500 ms | `+0x50/+0x58` = `Duration{0, 0x1dcd6500}`，6 个方法里**没有读者** | 照抄进 `ButtonState::hold`，同样**不读**（`process` 只看"还按着"） | **观测** |
-//! | 时间戳 | `Instant::now()`（`+0x60` secs / `+0x68` nanos），哨兵 = nanos 1e9 | 本实例构造时锚一个 `std::time::Instant`，之后用 `elapsed()` 造 [`Stamp`] | 语义**推断**（原版是绝对时刻，我们只要"与哨兵可比"） |
-//! | 动画节点上的时间 | `button_down`/`button_up` 写 `[lpa+0x18..+0x20]` 并重绘 | 已有句柄时重置本地计时或停止，并请求动画节点重绘 | **观测**，实际绑定来源**未知** |
-//! | 自造信号 | **原版没有**（`pressed`/`button_up`/`button_down` 都是 `BaseButton` 的） | 本文件加了 2 个，供宿主观察 | 我方**新增** |
-//!
-//! # 怎么打开
-//!
-//! ```text
-//! cargo build --release --features gdext-bindings
-//! cp $CARGO_TARGET_DIR/release/libgw2_rebuild.so client/libgw2_rebuild.so
-//! godot --headless --path client --import
-//! godot --headless --path client --script res://tools/signal_classes_check.gd
-//! ```
-//!
-//! 默认**关闭**：不打开 `gdext-bindings` 时本文件整个不参与编译，crate 仍然零依赖。
-//!
-//! # 暴露给 GDScript 的契约
-//!
-//! ```text
-//! GraphwarButton : Button
-//!   @export input_text : String              # 原版 +0x88
-//!   @export long_press_input_text : String   # 原版 +0x90
-//!
-//!   signal long_press_finished()             # 自造：长按文本派发完了
-//!   signal input_selected(text: String)      # 自造：点一下派发的文本
-//!
-//!   pressed() / button_down() / button_up()  # 原版同名方法（被 ready 里的 connect 指着）
-//!   subscribe(cb: Callable) -> int           # 替代方案：把 GDScript 的 Callable 塞进表里
-//!   subscribe_native_probe() -> int          # 原版形态：Rust 侧 push 一个 Box<dyn FnMut(&str)>
-//!   unsubscribe_all() -> void
-//!   pressed_call_count() / button_down_call_count() / button_up_call_count() -> int
-//!   ready_call_count() / process_call_count() -> int
-//!   long_press_emit_count() / input_selected_emit_count() -> int
-//!   subscriber_count() -> int                # = Vec<Box<dyn FnMut>>.len()
-//!   callable_count() -> int
-//!   native_captured() / callable_captured() / dispatch_log() -> String
-//!   press_stamp_is_pressed() -> bool
-//!   animation_linked() -> bool
-//!   reentrancy_probe() -> String             # 见 §"坑 3"
-//! ```
-//!
-//! # 写这类"带信号"的类必须知道的五条（本轮实测）
-//!
-//! 1. **`Gd<Node>` 不保活**。检查 `animation_rect` 或读写动画对象时须确认句柄仍有效。
-//! 2. **`#[signal]` 的生成器要 `&mut self`**（`WithUserSignals::signals(&mut self)`）⇒
-//!    发信号时**不能再借 `self` 的字段**。所有要发的值必须先算成局部变量。
-//! 3. **闭包表不能捕获 `Gd<Self>`**：在 `#[func](&mut self)` 里调 `self.to_gd().bind_mut()`
-//!    会撞"已经可变借用"。本文件用 `Rc<RefCell<Vec<String>>>` 这一层间接来记录，
-//!    [`GraphwarButton::reentrancy_probe`] 把那条 panic **抓成返回值**（不炸进程）。
-//! 4. **信号名与处理函数名可以同名**（原版 `pressed` 既是被连的信号、也是方法名），
-//!    但**自造信号名不能与 `BaseButton` 的已有信号同名**（`pressed`/`button_up`/
-//!    `button_down`/`toggled` 都是基类的），所以本文件自造的两个信号叫
-//!    `long_press_finished` / `input_selected`。
-//! 5. **`_ready` 里才连信号** ⇒ 树外 `emit_signal("pressed")` 不会被我们收到
-//!    （连接还没建立）。验收脚本因此都先 `root.add_child` 再发信号。
+//! Linux 0x4e3e00..0x4e43ff、0x4ef390..0x4ef85b。原版的两个属性直接保留为
+//! GString。每个 FnMut 单独格式化一次，空订阅表不创建 Rust 字符串。
+//! 对照 tools/graphwar_button_oracle.py。时刻的源码类型按 Option<Instant> 推断。
 
+use std::time::{Duration, Instant};
 
-
-use std::cell::RefCell;
-use std::rc::Rc;
-use std::time::Instant;
-
-use godot::classes::{Button, ColorRect, Control, IButton};
-use crate::graphwar_nodes::GraphwarNodes;
-use crate::graphwar_long_press_animation::GraphwarLongPressAnimation;
+use godot::classes::{Button, ColorRect, IButton};
 use godot::prelude::*;
 
-use crate::graphwar_button::{self, ButtonState, Stamp};
-// T72 归一：`join_text` 的唯一实现在 `_scaffold/api.rs`（原版没有这个助手，两处曾各一份）。
+use crate::graphwar_button::{LONG_PRESS_HOLD_NANOS, NODE_ANIMATION_RECT, SIGNAL_LINKS};
+use crate::graphwar_long_press_animation::GraphwarLongPressAnimation;
+use crate::graphwar_nodes::GraphwarNodes;
 
-/// 一次派发之后，`dispatch_log` 最多留多少条（防止长按连发把内存吃光）。
-const DISPATCH_LOG_LIMIT: usize = 32;
-
-/// `GraphwarButton`：虚拟键盘上的一个键。
-///
-/// 状态机的**唯一**持有者是 [`graphwar_button::ButtonState`]；本结构只往里塞
-/// `Stamp`、把 `Effect` 落到引擎调用上、以及在派发时驱动两张回调表。
+#[repr(C)]
 #[derive(GodotClass)]
 #[class(base = Button)]
 pub struct GraphwarButton {
+    animation_rect: Option<Gd<ColorRect>>,
+    long_press_animation: Option<Gd<GraphwarLongPressAnimation>>,
+    subscribers: Vec<Box<dyn FnMut(&str)>>,
+    long_press_duration: Duration,
+    pressed_at: Option<Instant>,
     base: Base<Button>,
-
-    /// 原版 `[self+0x88]`（`pressed` 里 `add r?,0x88` 那个字段）。
-    ///
-    /// ⚠️ `#[export]` 是**直接读写字段**，没有 setter 钩子 ⇒ 每次派发之前
-    /// [`GraphwarButton::sync_from_properties`] 把它抄进状态机。
     #[export]
     input_text: GString,
-
-    /// 原版 `[self+0x90]`（`process` 里 `lea rbx,[rdi+0x90]` 那个字段）。
     #[export]
     long_press_input_text: GString,
-
-    /// 原版的状态机（6 个方法的全部判定）。
-    state: ButtonState,
-
-    /// **机制 3 的原版形态**：`Vec<Box<dyn FnMut(&str)>>`（`+0x38/+0x40/+0x48`）。
-    ///
-    /// 这是原版逐字段复原出来的类型，本文件**原样**用它。见
-    /// [`GraphwarButton::subscribe_native_probe`]。
-    subscribers: Vec<Box<dyn FnMut(&str)>>,
-
-    /// 探针闭包往这里写：`Rc<RefCell<_>>` 是"闭包不能借 `self`"的绕法（§坑 3）。
-    native_capture: Rc<RefCell<Vec<String>>>,
-
-    /// **机制 3 的替代方案**：GDScript 能给过来的只有 `Callable`
-    /// （`Variant` 的类型表里没有"Rust 闭包"这一项）。
-    callables: Vec<Callable>,
-
-    /// GDScript 侧 Callable 的到货记录。
-    callable_capture: Rc<RefCell<Vec<String>>>,
-
-    /// Linux +0x00，位于父节点子树中的色块，常在兄弟按钮下面。
-    animation_rect: Option<Gd<ColorRect>>,
-    /// Linux +0x18，两个按钮事件使用的独立句柄。原版 ready 不写此处。
-    long_press_animation: Option<Gd<GraphwarLongPressAnimation>>,
-
-    /// 时间戳的锚点：原版用绝对 `Instant::now()`，我们只要"与哨兵可比"。
-    epoch: Instant,
-
-    /// 派发过的文本（按顺序，最多 [`DISPATCH_LOG_LIMIT`] 条）。
-    dispatch_log: Vec<String>,
-
-    ready_calls: i64,
-    process_calls: i64,
-    pressed_calls: i64,
-    button_down_calls: i64,
-    button_up_calls: i64,
-    long_press_emits: i64,
-    input_selected_emits: i64,
+    #[cfg(not(feature = "player-build"))]
+    diagnostics: ButtonDiagnostics,
 }
 
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    use std::mem::{offset_of, size_of};
+    type B = GraphwarButton;
+    let extra = size_of::<Gd<ColorRect>>() - 16;
+    assert!(offset_of!(B, animation_rect) == 0);
+    assert!(offset_of!(B, long_press_animation) == 0x18 + extra);
+    assert!(offset_of!(B, subscribers) == 0x38 + 2 * extra);
+    assert!(offset_of!(B, long_press_duration) == 0x50 + 2 * extra);
+    assert!(offset_of!(B, pressed_at) == 0x60 + 2 * extra);
+    assert!(offset_of!(B, base) == 0x70 + 2 * extra);
+    assert!(offset_of!(B, input_text) == 0x88 + 3 * extra);
+    assert!(offset_of!(B, long_press_input_text) == 0x90 + 3 * extra);
+    if !cfg!(debug_assertions) { assert!(extra == 0); }
+    if cfg!(feature = "player-build") {
+        assert!(size_of::<B>() == 0x98 + 3 * extra);
+    }
+};
+
 impl GraphwarButton {
-    /// Rust 侧设置按钮的 `input_text` 并同步到纯逻辑状态机（供动态造按钮的控制器使用）。
     pub fn set_input_text_native(&mut self, text: &str) {
         self.input_text = GString::from(text);
-        self.state.input_text = text.to_owned();
     }
 
-    /// Rust 侧向原版原生回调表 `subscribers`（`Vec<Box<dyn FnMut(&str)>>`）压入一条闭包。
-    /// `ButtonManager`、`PlayerScreenControl`、`SetupControl`、`LobbyControl`、`ReplayControl` 均经此接线。
-    pub fn push_subscriber(&mut self, cb: Box<dyn FnMut(&str)>) {
+    /// Windows 2.0.60 COFF 真名，RVA 0x30a60。0x30a72..0x30a9c 向 +0x38 的
+    /// Vec 追加两个机器字。Linux 同形内联见 0x3a38ab 与 0x3f0390。
+    pub fn add_pressed_callback(&mut self, cb: Box<dyn FnMut(&str)>) {
         self.subscribers.push(cb);
-        self.state.subscribers = self.subscribers.len() + self.callables.len();
     }
 
-    /// Rust 侧读取当前 `input_text`。
     pub fn input_text_native(&self) -> String {
         self.input_text.to_string()
     }
@@ -840,241 +681,105 @@ impl GraphwarButton {
 impl IButton for GraphwarButton {
     fn init(base: Base<Button>) -> Self {
         Self {
+            animation_rect: None,
+            long_press_animation: None,
+            subscribers: Vec::new(),
+            long_press_duration: Duration::new(0, LONG_PRESS_HOLD_NANOS),
+            pressed_at: None,
             base,
             input_text: GString::new(),
             long_press_input_text: GString::new(),
-            state: ButtonState::new(),
-            subscribers: Vec::new(),
-            native_capture: Rc::new(RefCell::new(Vec::new())),
-            callables: Vec::new(),
-            callable_capture: Rc::new(RefCell::new(Vec::new())),
-            animation_rect: None,
-            long_press_animation: None,
-            epoch: Instant::now(),
-            dispatch_log: Vec::new(),
-            ready_calls: 0,
-            process_calls: 0,
-            pressed_calls: 0,
-            button_down_calls: 0,
-            button_up_calls: 0,
-            long_press_emits: 0,
-            input_selected_emits: 0,
+            #[cfg(not(feature = "player-build"))]
+            diagnostics: ButtonDiagnostics::default(),
         }
     }
 
-    /// `_ready`：**机制 2** —— 连 3 条 `BaseButton` 原生信号（顺序即
-    /// [`graphwar_button::SIGNAL_LINKS`] 的指令顺序），再按名找 `"AnimationRect"`。
-    ///
-    /// 原版两件事的证据都在 `0x4e3f20`：三个 `lea "pressed"/"button_up"/"button_down"`
-    /// （`0x4e3f4e`/`0x4e3fc7`/`0x4e4040`）各配一次 `connect`，然后
-    /// `lea "AnimationRect"`（`0x4e410d`）走 `get_node_by_name_rec` + cast。
     fn ready(&mut self) {
-        self.ready_calls += 1;
-
-        // `Callable::from_object_method(self, name)` 的 gdext 写法：先拿 `Gd<Self>`。
+        #[cfg(not(feature = "player-build"))]
+        { self.diagnostics.ready_calls += 1; }
         let myself = self.to_gd();
-        for link in graphwar_button::SIGNAL_LINKS {
+        for link in SIGNAL_LINKS {
             let callable = myself.callable(link.name);
-            // 同一个 `&str` 既是信号名、也是处理函数名 —— 这是原版的形态（§5）。
-            let err = self.base_mut().connect(link.name, &callable);
-            if err != godot::global::Error::OK {
-                godot_warn!("GraphwarButton::ready 连接 {} 失败: {err:?}", link.name);
-            }
+            self.base_mut().connect(link.name, &callable);
         }
-
         if let Some(parent) = self.base().get_parent() {
-            self.animation_rect = GraphwarNodes::get_node_by_name_rec::<ColorRect>(
-                parent,
-                graphwar_button::NODE_ANIMATION_RECT,
-            );
+            self.animation_rect =
+                GraphwarNodes::get_node_by_name_rec::<ColorRect>(parent, NODE_ANIMATION_RECT);
         }
     }
 
-    /// `_process`：原版 `0x4e42a0` 的**长按一次性派发**。
-    ///
-    /// 判定顺序逐条照抄 [`GraphwarButton::process`] 的调用方：
-    /// 文本空 → 已释放 → 置哨兵 → 无订阅者（前三步都在 `ButtonState::process` 里）。
+    // 0x4e42bb..0x4e42df。空文本保留按压状态，否则先释放，再看表长。
     fn process(&mut self, _delta: f64) {
-        self.process_calls += 1;
-        // `#[export]` 字段是**直接读写**的、没有 setter 钩子（实测），而状态机读的是自己那份
-        // 拷贝 ⇒ 每帧读之前必须同步一次，否则 GDScript 改了 `long_press_input_text` 也不生效。
-        self.sync_from_properties();
-
-        // 先把借用结束掉再动 `self`（`ButtonState::process` 返回 `&str`，借的是 `self.state`）。
-        let dispatched: Option<String> = self
-            .state
-            .process()
-            .map(|text| text.to_owned());
-        let Some(text) = dispatched else {
-            return;
-        };
-
-        self.dispatch(&text);
         #[cfg(not(feature = "player-build"))]
-        self.emit_long_press_finished();
+        { self.diagnostics.process_calls += 1; }
+        if self.long_press_input_text.is_empty() || self.pressed_at.take().is_none() {
+            return;
+        }
+        for callback in &mut self.subscribers {
+            callback(&self.long_press_input_text.to_string()); // 0x4e434f / 0x4e4370
+        }
+        #[cfg(not(feature = "player-build"))]
+        if !self.subscribers.is_empty() || !self.diagnostics.callables.is_empty() {
+            self.diagnostics.dispatch(&self.long_press_input_text);
+            self.diagnostics.long_press_emits += 1;
+            self.signals().long_press_finished().emit();
+        }
     }
 }
 
 #[godot_api]
 impl GraphwarButton {
-    /// **机制 1**：自造的、无参信号。
-    ///
-    /// 原版**没有**这条信号（6 个方法里一个 `emit_signal` 都没有）—— 它存在的唯一理由是
-    /// 让宿主（GDScript / 别的节点）能观察到"长按派发完了"，而不必去订阅那张闭包表。
     #[cfg(not(feature = "player-build"))]
     #[signal]
     fn long_press_finished();
 
-    /// **机制 1**：自造的、带参数（`String`）的信号。
     #[cfg(not(feature = "player-build"))]
     #[signal]
     fn input_selected(text: GString);
 
-    /// 原版 `GraphwarButton::pressed`（`0x4ef560`）：把 `input_text` 交给每个订阅者。
-    ///
-    /// 原版**不改状态**（只读 `+0x88`），这里也一样。它是 `#[func]` 而不是
-    /// `IButton::pressed` 虚方法 —— 原版那条 `connect("pressed", …)` 指的就是一个能按名字
-    /// 找到的方法（`docs/16` §19 的 9 个名字分派入口里有 `GraphwarButton pressed`）。
-    ///
-    /// ⚠️ 注意它与 `BaseButton` 的**虚方法** `pressed`（Godot 侧 `_pressed`）是两回事：
-    /// 本类**没有**实现那个虚方法，只连信号。
-    #[func]
-    fn pressed(&mut self) {
-        self.pressed_calls += 1;
-        self.sync_from_properties();
-        let text = self.state.pressed().to_owned();
-        self.dispatch(&text);
-        #[cfg(not(feature = "player-build"))]
-        self.emit_input_selected(&text);
-    }
-
-    /// 原版 `GraphwarButton::button_down`（`0x4ef390`）：**先**记时间，**再**看有没有动画节点。
-    ///
-    /// 原版真的调了两次 `Instant::now()`（`0x4ef39d` 写自己、`0x4ef3e2` 写动画节点）
-    /// 只有独立的动画句柄有效时才读取第二次。
     #[func]
     fn button_down(&mut self) {
-        self.button_down_calls += 1;
-        let now = self.stamp();
-        self.state.animation_linked = self.animation_linked();
-        let epoch = self.epoch;
-        let effects = self.state.button_down_with_clock(now, || {
-            let elapsed = epoch.elapsed();
-            Stamp::now(elapsed.as_secs(), elapsed.subsec_nanos())
-        });
-        self.apply_effects(&effects);
+        #[cfg(not(feature = "player-build"))]
+        { self.diagnostics.button_down_calls += 1; }
+        self.pressed_at = Some(Instant::now()); // 0x4ef39d
+        if let Some(animation) = &mut self.long_press_animation {
+            let mut animation = animation.bind_mut(); // 0x4ef3c0
+            animation.begin_press(Instant::now()); // 0x4ef3e2
+            animation.base_mut().queue_redraw(); // 0x4ef417
+        }
     }
 
-    /// 原版 `GraphwarButton::button_up`（`0x4ef6a0`）：把两处 nanos 写成哨兵，再请求重绘。
+    #[func]
+    fn pressed(&mut self) {
+        #[cfg(not(feature = "player-build"))]
+        { self.diagnostics.pressed_calls += 1; }
+        for callback in &mut self.subscribers {
+            callback(&self.input_text.to_string()); // 0x4ef5ef / 0x4ef610
+        }
+        #[cfg(not(feature = "player-build"))]
+        {
+            self.diagnostics.dispatch(&self.input_text);
+            self.diagnostics.input_selected_emits += 1;
+            let text = self.input_text.clone();
+            self.signals().input_selected().emit(&text);
+        }
+    }
+
     #[func]
     fn button_up(&mut self) {
-        self.button_up_calls += 1;
-        self.state.animation_linked = self.animation_linked();
-        let effects = self.state.button_up();
-        self.apply_effects(&effects);
-    }
-
-    /// +0x18 是否真的有可供按下和释放使用的动画节点。
-    fn animation_linked(&self) -> bool {
-        self.long_press_animation.as_ref().is_some_and(Gd::is_instance_valid)
-    }
-
-    // -----------------------------------------------------------------------
-    // 内部：状态机 ↔ 引擎
-    // -----------------------------------------------------------------------
-
-    /// 从两个导出属性把 `input_text` / `long_press_input_text` 抄进状态机。
-    ///
-    /// `#[export]` 字段是直接访问的（没有 setter 钩子），所以每次派发前同步一次。
-    fn sync_from_properties(&mut self) {
-        self.state.input_text = self.input_text.to_string();
-        self.state.long_press_input_text = self.long_press_input_text.to_string();
-        self.state.subscribers = self.subscribers.len() + self.callables.len();
-    }
-
-    /// `Duration` 的当前值（原版 `Instant::now()` 的两个半区）。
-    fn stamp(&self) -> Stamp {
-        let elapsed = self.epoch.elapsed();
-        Stamp::now(elapsed.as_secs(), elapsed.subsec_nanos())
-    }
-
-    /// 写入可选动画节点后在该节点上请求重绘。按钮自身的按压状态已由 ButtonState 记录。
-    fn apply_effects(&mut self, effects: &[graphwar_button::Effect]) {
-        use graphwar_button::Effect;
-        let Some(animation) = self.long_press_animation.as_mut().filter(|a| a.is_instance_valid()) else {
-            return;
-        };
-        for effect in effects {
-            match effect {
-                Effect::RecordPress(_) => {}
-                Effect::StartAnimation(stamp) => {
-                    let since_epoch = std::time::Duration::new(stamp.secs, stamp.nanos);
-                    animation.bind_mut().begin_press(self.epoch + since_epoch);
-                }
-                Effect::StopAnimation => animation.bind_mut().release(),
-                Effect::QueueRedraw => animation.upcast_mut::<Control>().queue_redraw(),
-            }
+        #[cfg(not(feature = "player-build"))]
+        { self.diagnostics.button_up_calls += 1; }
+        self.pressed_at = None; // 0x4ef6aa
+        if let Some(animation) = &mut self.long_press_animation {
+            let mut animation = animation.bind_mut();
+            animation.release(); // 0x4ef6e9
+            animation.base_mut().queue_redraw(); // 0x4ef714
         }
-    }
-
-    /// 把 `text` 交给**两张**回调表（原版只有第一张；第二张是给 GDScript 的替代方案）。
-    fn dispatch(&mut self, text: &str) {
-        if self.dispatch_log.len() >= DISPATCH_LOG_LIMIT {
-            self.dispatch_log.remove(0);
-        }
-        self.dispatch_log.push(text.to_owned());
-
-        // 机制 3 原版形态：`for f in self.subscribers { f(text) }`
-        for callback in self.subscribers.iter_mut() {
-            callback(text);
-        }
-
-        // 机制 3 替代方案：`Callable::call(&[Variant])`
-        let arg = text.to_variant();
-        for callable in self.callables.iter() {
-            callable.call(&[arg.clone()]);
-        }
-    }
-
-    /// **机制 1**：用 gdext 的类型安全生成器发无参信号。
-    #[cfg(not(feature = "player-build"))]
-    fn emit_long_press_finished(&mut self) {
-        self.long_press_emits += 1;
-        self.signals().long_press_finished().emit();
-    }
-
-    /// **机制 1**：发带参数的信号（`GString` 参数在 GDScript 侧就是 `String`）。
-    #[cfg(not(feature = "player-build"))]
-    fn emit_input_selected(&mut self, text: &str) {
-        self.input_selected_emits += 1;
-        self.signals().input_selected().emit(&GString::from(text));
     }
 }
 
 #[cfg(not(feature = "player-build"))]
 include!("_scaffold/graphwar_button_diagnostics.rs");
-
-// `join_text` **不在这里**（T72 归一，台账 C 档 `join_text`）：它是**我方自造**的文本助手
-// （原版没有这个函数），T63 搬类时被带进了本模块，与 `graphwar_setup_control.rs` 那份
-// **逐字符相同**。现在收回 `_scaffold/api.rs`（唯一一份），本模块只 `use`。
-
-/// `catch_unwind` 的 payload → 可读文本（`panic!` 的两种载荷都照顾到）。
-fn panic_text(payload: &Box<dyn std::any::Any + Send>) -> String {
-    if let Some(s) = payload.downcast_ref::<&'static str>() {
-        (*s).to_owned()
-    } else if let Some(s) = payload.downcast_ref::<String>() {
-        s.clone()
-    } else {
-        "<non-string panic payload>".to_owned()
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 单测（**不碰引擎**：只钉"这个类用的是哪份常量/哪份状态机"）
-// ---------------------------------------------------------------------------
-//
-// 真正的验收在 `client/tools/signal_classes_check.gd`（headless，真引擎）。
-// 这里只保证：① 类里没有第二份状态机；② 三个原生信号的名字就是原版那三个。
 
 // ---------------------------------------------------------------------------
 // T80. gdext 登记存储 / 注册驱动 / `__init::__inner_init`（本轮落码的 6 条宏产物）
@@ -1386,6 +1091,7 @@ pub const INNER_INIT_L111_CALLS: &[GlueCall] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::graphwar_button::{self, ButtonState, Stamp};
     use crate::_scaffold::api::join_text;
 
     // ---- T80：gdext 宏产物落码的自校验（期望值全部来自反汇编）-----------------
@@ -1482,11 +1188,9 @@ mod tests {
         assert!(!state.press.is_pressed());
     }
 
-    /// **没有第二份状态机**：一次"按下 → 派发 → 抬起"的判定全来自 `ButtonState`。
-    ///
-    /// 这也顺便钉住了"长按只发一次"（`process` 第二次返回 `None`）。
+    /// 无引擎时检查对拍模型的单次派发。实际节点另跑 tools/function_button_live.py。
     #[test]
-    fn long_press_dispatch_comes_from_the_pure_state_machine() {
+    fn button_trace_consumes_long_press_once() {
         let mut state = ButtonState::new();
         state.long_press_input_text = "S".to_owned();
         // 原版 `process` 的第 4 步是"无订阅者就返回"（`+0x48` 当长度）⇒ 先得有 1 个。

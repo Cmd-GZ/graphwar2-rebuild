@@ -2,6 +2,7 @@
 # hard 为此 FDE 内应有的 527 地址，— 表示没有。原版名与 Android 地址在 denom_outside.tsv 交叉核对。
 linux	end	android	module	owner	method	hard	probe
 0x3a22f0	0x3a2e0e	0x399dd0	graphwar_root_node	GraphwarRootNode	init	—	tools/root_init_oracle.py
+0x3aaca0	0x3aae54	0x3a1a6c	button_manager	ButtonManager	find_buttons	—	tools/function_button_oracle.py
 0x3af700	0x3af84f	0x3a5d60	graphwar_root_node	GraphwarRootNode	show_pop_up	—	tools/screen_map_oracle.py
 0x3af850	0x3afaff	0x3a5ea8	graphwar_root_node	GraphwarRootNode	show_screen	—	tools/screen_map_oracle.py
 0x3b5290	0x3b538f	0x3ab19c	graphwar_root_node	GraphwarRootNode	print_help_and_exit_if_requested	—	tools/root_args_oracle.py
@@ -16,6 +17,7 @@ linux	end	android	module	owner	method	hard	probe
 0x3e5a80	0x3e5dad	0x3ea0cc	server_broker_request_connection	ServerBrokerRequestConnectionClient	process	—	tools/broker_events_oracle.py
 0x3ef5f0	0x3ef7b8	0x4237e0	graphwar_lobby_control	GraphwarLobbyControl	show_local_button	—	tools/lobby_control_oracle.py
 0x3ef7c0	0x3ef988	0x423ae0	graphwar_lobby_control	GraphwarLobbyControl	show_global_button	—	tools/lobby_control_oracle.py
+0x3f00b0	0x3f0264	0x424494	function_button_manager	FunctionButtonManager	find_buttons	—	tools/function_button_oracle.py
 0x3f10a0	0x3f11dc	0x49d9a0	function_history_recorder	FunctionHistoryRecorder	new	—	tools/manager_constructor_oracle.py
 0x416350	0x4166a1	0x3914f4	graphwar_player_config	GraphwarPlayerConfig	new	—	tools/player_config_oracle.py
 0x4166b0	0x4173e8	0x3917d4	graphwar_player_config	GraphwarPlayerConfig	load	—	tools/player_config_oracle.py
@@ -69,6 +71,9 @@ linux	end	android	module	owner	method	hard	probe
 0x4c9190	0x4cf2b2	0x40c2f4	graphwar_texture_loader	GraphwarTextureLoader	new	—	tools/resource_oracle.py
 0x4cf440	0x4cf664	0x4cccd8	graphwar_setup_control	GraphwarSetupControl	init	—	tools/resource_oracle.py
 0x4e05b0	0x4e0c18	0x43b400	axis_drawer	AxisDrawer	draw	—	tools/axis_drawer_oracle.py
+0x4e3e00	0x4e3f18	0x43eb08	graphwar_button	GraphwarButton	init	—	tools/graphwar_button_oracle.py
+0x4e3f20	0x4e429d	0x43ec20	graphwar_button	GraphwarButton	ready	—	tools/graphwar_button_oracle.py
+0x4e42a0	0x4e4400	0x43ef84	graphwar_button	GraphwarButton	process	—	tools/graphwar_button_oracle.py
 0x4eb450	0x4eb82b	0x444d2c	effect_drawer	EffectDrawer	step_effect	—	tools/effect_drawer_oracle.py
 0x4eb830	0x4eb920	0x44510c	math_function	MathFunction	remove_offset	0x4eb86a	tools/function_token_oracle.py
 0x4eb920	0x4eb9cb	0x44520c	math_function	MathFunction	evaluate_token	0x4eb94b	tools/function_token_oracle.py
@@ -78,6 +83,9 @@ linux	end	android	module	owner	method	hard	probe
 0x4ee0e0	0x4ee393	0x447390	math_function	FunctionRandomizer	adjust_tokens	—	tools/ai_gen_parity.py
 0x4ee3a0	0x4ee712	0x4475fc	math_function	FunctionRandomizer	mutate_function	—	tools/ai_gen_parity.py
 0x4ef020	0x4ef390	0x448160	math_function	FunctionRandomizer	create_random_region	—	tools/ai_gen_parity.py
+0x4ef390	0x4ef55f	0x448470	graphwar_button	GraphwarButton	button_down	—	tools/graphwar_button_oracle.py
+0x4ef560	0x4ef6a0	0x448624	graphwar_button	GraphwarButton	pressed	—	tools/graphwar_button_oracle.py
+0x4ef6a0	0x4ef85c	0x448750	graphwar_button	GraphwarButton	button_up	—	tools/graphwar_button_oracle.py
 0x4f7bb0	0x4f804d	0x44fa48	graphwar_player_screen_control	GraphwarPlayerScreenControl	insert_button_in_vbox	—	tools/player_grid_oracle.py
 0x4f8330	0x4f8768	0x450020	graphwar_player_screen_control	GraphwarPlayerScreenControl	update_buttons_background_in_vbox	—	tools/player_grid_oracle.py
 0x4f8e80	0x4f90a8	0x450a90	graphwar_lan_vbox	GraphwarLanVBox	init	—	tools/room_init_oracle.py

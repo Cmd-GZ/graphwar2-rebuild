@@ -191,7 +191,7 @@ pub mod godot_host {
             let path_tx = self.selected_path_tx.clone();
             child::<GraphwarButton>(&row, PLAY_REPLAY_BUTTON)
                 .bind_mut()
-                .push_subscriber(Box::new(move |_text| {
+                .add_pressed_callback(Box::new(move |_text| {
                     if selection(&mut directory) {
                         let _ = path_tx.send(full_path.clone());
                     }

@@ -11,7 +11,9 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::Path;
 
-use gw2_rebuild::button_manager::{find_buttons, Node as ButtonTreeNode};
+#[path = "support/button_tree.rs"]
+mod button_tree;
+use button_tree::Node as ButtonTreeNode;
 use gw2_rebuild::graphwar_campaign_control::{
     CampaignFileAccess, CampaignFileMode, CampaignLevelNodes, GraphwarCampaignControl,
     JoinLevelTimeDisplay, CAMPAIGN_LEVEL_COUNT, LEVEL_INFO,
@@ -512,7 +514,5 @@ fn button_manager_dfs_preorder_collects_buttons() {
             ),
         ],
     );
-    let mut found = Vec::new();
-    find_buttons(&tree, &mut found);
-    assert_eq!(found, vec!["PlayButton", "CharacterButton", "level_0"]);
+    tree.check_both(&["PlayButton", "CharacterButton", "level_0"]);
 }

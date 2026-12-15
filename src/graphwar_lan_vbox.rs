@@ -1580,7 +1580,7 @@ impl GraphwarLanVBox {
                     Nodes::get_node_by_name_rec::<GraphwarButton>(row.clone(), ROW_NODE_NAMES[0].0)
                         .unwrap();
                 let backend = backend.clone();
-                join.bind_mut().push_subscriber(Box::new(move |_| {
+                join.bind_mut().add_pressed_callback(Box::new(move |_| {
                     // 0x4f0212..0x4f027b。按点击时的表查地址，释放共享借用后再发送。
                     let target = {
                         let b = backend.borrow();

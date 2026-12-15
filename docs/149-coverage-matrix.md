@@ -103,7 +103,7 @@
 | `graphwar_audio_control.rs` | 7 | 16 | `src/graphwar_audio_control.rs` | 103 | 观测 |
 | `graphwar_backend.rs` | 6 | 12 | `src/graphwar_backend.rs` | 91 | 观测 |
 | `graphwar_ban_list.rs` | 0 | 0 | `src/graphwar_ban_list.rs` | 2 | 观测 |
-| `graphwar_button.rs` | 6 | 3 | `src/graphwar_button.rs` | 54 | 观测 |
+| `graphwar_button.rs` | 6 | 3 | `src/graphwar_button.rs` | 46 | 观测 |
 | `graphwar_campaign_control.rs` | 1 | 1 | `src/graphwar_campaign_control.rs` | 50 | 观测 |
 | `graphwar_client_connection_handler.rs` | 8 | 16 | `src/graphwar_client_connection_handler.rs` | 42 | 观测 |
 | `graphwar_color_manager.rs` | 4 | 6 | `src/graphwar_color_manager.rs` | 34 | 观测 |
@@ -172,7 +172,7 @@
 |---|---|---|---|---|---|
 | `axis_drawer.rs` | 6 | 3 | `src/axis_drawer.rs` | 38 | 观测 |
 | `backtracer.rs` | 0 | 0 | `src/backtracer.rs` | 5 | 观测 |
-| `button_manager.rs` | 2 | 3 | `src/button_manager.rs` | 17 | 观测 |
+| `button_manager.rs` | 2 | 3 | `src/button_manager.rs` | 13 | 观测 |
 | `effect_drawer.rs` | 11 | 17 | `src/effect_drawer.rs` | 90 | 观测 |
 | `entity_drawer.rs` | 14 | 36 | `src/entity_drawer.rs` | 105 | 观测 |
 | `function_button_manager.rs` | 2 | 3 | `src/function_button_manager.rs` | 8 | 观测 |
@@ -261,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（156 个文件、6521 条 `fn`） | `e8e53bff07d9eb9bc469596e4ca0b74b9d2f9d04d74732436833bb6650fc96e2` |
+| `src/` 树（156 个文件、6511 条 `fn`） | `1823655c7728b5a24cb8993ae1aa7db50edf190b71b1561cefc64ca0ffc21d7e` |
 

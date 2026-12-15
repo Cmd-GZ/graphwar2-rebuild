@@ -90,50 +90,6 @@ pub fn find_buttons_arm64(module: &str) -> Option<u32> {
         .map(|(a, _)| *a)
 }
 
-/// 一棵极小的节点树 —— 只为了把 `find_buttons` 的行为写成可测的纯逻辑。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Node {
-    /// 节点名。
-    pub name: &'static str,
-    /// 是不是按钮。
-    pub is_button: bool,
-    /// 子节点。
-    pub children: Vec<Node>,
-}
-
-impl Node {
-    /// 叶子。
-    pub fn leaf(name: &'static str, is_button: bool) -> Self {
-        Self {
-            name,
-            is_button,
-            children: Vec::new(),
-        }
-    }
-
-    /// 带子节点。
-    pub fn branch(name: &'static str, children: Vec<Node>) -> Self {
-        Self {
-            name,
-            is_button: false,
-            children,
-        }
-    }
-}
-
-/// `find_buttons` 的纯逻辑等价物：**深度优先、先序**收集按钮名。
-///
-/// 与本模块的兄弟实现（`function_button_manager::find_buttons`）**必须是同一个算法** ——
-/// 两侧的机器码逐被调者相同，只是类型参数不同。
-pub fn find_buttons<'a>(node: &'a Node, out: &mut Vec<&'a str>) {
-    for c in &node.children {
-        if c.is_button {
-            out.push(c.name);
-        }
-        find_buttons(c, out);
-    }
-}
-
 /// 按名字查一条。
 pub fn func(name: &str) -> Option<&'static Func> {
     FUNCTIONS.iter().find(|f| f.name == Some(name))
@@ -165,16 +121,6 @@ pub trait ButtonHandle: 'static {
     fn subscribe(&mut self, callback: Subscriber);
 }
 
-/// 0x3aaca0 与 0x3f00b0 均先判断子节点，再无条件访问其子树。根自身不参与 cast。
-pub(crate) fn collect_buttons<N: ButtonTree>(node: N, out: &mut Vec<N::Button>) {
-    node.for_each_child(|child| {
-        if let Some(button) = child.as_button() {
-            out.push(button);
-        }
-        collect_buttons(child, out);
-    });
-}
-
 #[repr(C)]
 pub struct ButtonManager<B> {
     buttons: Vec<B>,
@@ -182,18 +128,24 @@ pub struct ButtonManager<B> {
 }
 
 impl<B: ButtonHandle> ButtonManager<B> {
-    pub fn find_buttons(root: impl ButtonTree<Button = B>) -> Vec<B> {
-        let mut buttons = Vec::new();
-        collect_buttons(root, &mut buttons);
-        buttons
+    /// 0x3aaca0。0x3a37be 在管理器已分配并独占借用时传入载荷首址。
+    /// 只检查后代，即使命中按钮也会继续遍历它的子节点。
+    fn find_buttons(&mut self, root: impl ButtonTree<Button = B>) {
+        root.for_each_child(|child| {
+            if let Some(button) = child.as_button() {
+                self.buttons.push(button);
+            }
+            self.find_buttons(child);
+        });
     }
 
     /// GraphwarRootNode::ready 内联段 0x3a36b5。先完整收集，再按相同顺序追加订阅。
     pub fn new(root: impl ButtonTree<Button = B>, send: Subscriber) -> Rc<RefCell<Self>> {
         let manager = Rc::new(RefCell::new(Self {
-            buttons: Self::find_buttons(root),
+            buttons: Vec::new(),
             send,
         }));
+        manager.borrow_mut().find_buttons(root);
         for button in &mut manager.borrow_mut().buttons {
             let owner = Rc::clone(&manager);
             button.subscribe(Box::new(move |command| {
@@ -229,7 +181,7 @@ mod godot_host {
 
     impl ButtonHandle for Gd<GraphwarButton> {
         fn subscribe(&mut self, callback: Subscriber) {
-            self.bind_mut().push_subscriber(callback);
+            self.bind_mut().add_pressed_callback(callback);
         }
     }
 }

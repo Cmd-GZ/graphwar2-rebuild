@@ -9,6 +9,44 @@ func _initialize():
 func state(field):
 	return [field.text, field.caret_column]
 
+## Keep all controllers except the real FireButton paused. Use insertable commands
+## in its exported text fields so the expression records the delivered order.
+func holds(scene, play, field):
+	var btn = play.find_child("FireButton", true, false)
+	var saved = [btn.input_text, btn.long_press_input_text, btn.process_mode]
+	var connected = []
+	for key in ["pressed", "button_up", "button_down"]:
+		for c in btn.get_signal_connection_list(key):
+			if c.callable.get_object() == btn:
+				connected.append(c.callable.get_method())
+	var rects = btn.get_parent().find_children("AnimationRect", "ColorRect", true, false)
+	var animations = scene.find_children("*", "GraphwarLongPressAnimation", true, false)
+	print("FIRE ", JSON.stringify([saved[0], saved[1], connected, rects.size(), animations.size()]))
+	btn.process_mode = Node.PROCESS_MODE_ALWAYS
+	field.editable = true
+	field.text = ""
+	field.caret_column = 0
+	btn.input_text = "β"
+	btn.long_press_input_text = "x"
+	for step in ["button_down button_up", "button_down", "wait", "pressed", "button_up",
+			"clear button_down", "set", "replace", "button_up", "button_down pressed",
+			"button_up", "button_down button_down", "button_up", "clear button_down button_up", "set"]:
+		for op in step.split(" "):
+			match op:
+				"clear": btn.long_press_input_text = ""
+				"set": btn.long_press_input_text = "π"
+				"replace": btn.long_press_input_text = "y"
+				"wait": pass
+				_: btn.emit_signal(op)
+		var before = state(field)
+		await process_frame
+		var after = state(field)
+		await process_frame
+		print("HOLD ", JSON.stringify([step, before, after, state(field)]))
+	btn.input_text = saved[0]
+	btn.long_press_input_text = saved[1]
+	btn.process_mode = saved[2]
+
 func start():
 	var scene = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
 	scene.process_mode = Node.PROCESS_MODE_DISABLED
@@ -57,6 +95,7 @@ func start():
 		var idle = state(field)
 		await process_frame
 		print("KEY ", JSON.stringify([test, now, idle, state(field)]))
+	await holds(scene, play, field)
 	# Enter should recover keyboard focus even when the submitted signal and
 	# the current LineEdit value differ. Keep the process loop disabled.
 	var parent = field

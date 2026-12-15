@@ -178,7 +178,7 @@ pub mod godot_host {
         }
 
         fn register(button: &mut Self::Button, callback: Box<dyn FnMut(&str)>) {
-            button.bind_mut().push_subscriber(callback);
+            button.bind_mut().add_pressed_callback(callback);
         }
 
         fn set_pressed(button: &mut Self::Button, pressed: bool) {

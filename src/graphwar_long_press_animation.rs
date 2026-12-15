@@ -579,6 +579,7 @@ fn arc_args(call: &DrawCall) -> ((f32, f32), f32, f32, f32, i32, FxColor, f32, b
 /// （`+0x18` / `+0x20`），纯逻辑的 `elapsed_secs` 也按这个形状吃参数。
 ///
 /// 用 `floor` 而不是 `as`：负数 `as u64` 会饱和成 0，而 `floor` 之后再夹一次更直白。
+#[cfg(any(test, not(feature = "player-build")))]
 fn split_secs(elapsed: f64) -> (u64, u32) {
     if !(elapsed > 0.0) {
         return (0, 0);
@@ -590,30 +591,29 @@ fn split_secs(elapsed: f64) -> (u64, u32) {
     (secs as u64, nanos)
 }
 
-/// `GraphwarLongPressAnimation`：转一圈就停的 `draw_arc` 动画（`Control` 子类）。
+/// Linux 0x4d810d 读 +0x20，0x4d811e 取 +0x18。静态类型按 Option<Instant> 推断。
+#[repr(C)]
 #[derive(GodotClass)]
 #[class(base = Control)]
 pub struct GraphwarLongPressAnimation {
     base: Base<Control>,
-
-    /// 活体状态对应原版 Option<Instant>，None 的纳秒槽是 1e9。
     started: Option<Instant>,
-
-    /// 仅用于脚本手动推进，按钮启动时清空。
-    probe_elapsed: Option<f64>,
-    elapsed: f64,
-    last_center: Vector2,
-
-    /// 最近一次算出来的角度（`elapsed × 4π`）。观测点。
-    last_angle: f64,
-
-    /// `_draw` 被引擎调用过几次。
-    draw_calls: i64,
-    /// 累计发出过几条 `draw_arc`（每次绘制恒 2 条）。
-    arc_total: i64,
-    /// 动画**自己**结束过几次（`angle > 2π` 那条分支）。
-    finished_count: i64,
+    #[cfg(not(feature = "player-build"))]
+    diagnostics: AnimationDiagnostics,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    use std::mem::{offset_of, size_of};
+    type A = GraphwarLongPressAnimation;
+    let extra = size_of::<Gd<Control>>() - 16;
+    assert!(offset_of!(A, base) == 0);
+    assert!(offset_of!(A, started) == 0x18 + extra);
+    if !cfg!(debug_assertions) { assert!(extra == 0); }
+    if cfg!(feature = "player-build") {
+        assert!(size_of::<A>() == 0x28 + extra);
+    }
+};
 
 #[godot_api]
 impl IControl for GraphwarLongPressAnimation {
@@ -621,13 +621,8 @@ impl IControl for GraphwarLongPressAnimation {
         Self {
             base,
             started: None,
-            probe_elapsed: None,
-            last_center: Vector2::ZERO,
-            elapsed: 0.0,
-            last_angle: 0.0,
-            draw_calls: 0,
-            arc_total: 0,
-            finished_count: 0,
+            #[cfg(not(feature = "player-build"))]
+            diagnostics: AnimationDiagnostics::default(),
         }
     }
 
@@ -637,7 +632,8 @@ impl IControl for GraphwarLongPressAnimation {
     /// 再算 elapsed/angle 画**两条弧**（`0x4d8485` 黑、`0x4d84ed` 白），
     /// 最后判 `angle > 2π` 并写哨兵（`0x4d8503` / `0x4d850d`）。
     fn draw(&mut self) {
-        self.draw_calls += 1;
+        #[cfg(not(feature = "player-build"))]
+        { self.diagnostics.draw_calls += 1; }
 
         let Some(started) = self.started else { return };
         let pos = self.base().get_parent().unwrap().cast::<Control>().get_position();
@@ -645,16 +641,20 @@ impl IControl for GraphwarLongPressAnimation {
         let window_width = DisplayServer::singleton().window_get_size().x;
         let global_x = self.base().get_global_position().x;
         let geometry = lpa::geometry((pos.x, pos.y), (size.x, size.y), window_width, global_x);
-        self.last_center = Vector2::new(geometry.v8, geometry.y);
-
-        let (secs, nanos) = if let Some(probe) = self.probe_elapsed {
-            split_secs(probe)
-        } else {
+        #[cfg(not(feature = "player-build"))]
+        let probe = self.diagnostics.probe_elapsed.map(split_secs);
+        #[cfg(feature = "player-build")]
+        let probe: Option<(u64, u32)> = None;
+        let (secs, nanos) = probe.unwrap_or_else(|| {
             let elapsed = started.elapsed();
             (elapsed.as_secs(), elapsed.subsec_nanos())
-        };
-        self.elapsed = lpa::elapsed_secs(SpinState::started(0, 0), secs, nanos);
-        self.last_angle = lpa::spin_angle(self.elapsed);
+        });
+        #[cfg(not(feature = "player-build"))]
+        {
+            self.diagnostics.last_center = Vector2::new(geometry.v8, geometry.y);
+            self.diagnostics.elapsed = lpa::elapsed_secs(SpinState::started(0, 0), secs, nanos);
+            self.diagnostics.last_angle = lpa::spin_angle(self.diagnostics.elapsed);
+        }
         let frame = lpa::draw_frame(SpinState::started(0, 0), secs, nanos, geometry);
         let finished = matches!(frame, Frame::Finished(_));
 
@@ -679,14 +679,16 @@ impl IControl for GraphwarLongPressAnimation {
                         .antialiased(antialiased)
                         .done();
                 }
-                self.arc_total += plan.len() as i64;
+                #[cfg(not(feature = "player-build"))]
+                { self.diagnostics.arc_total += plan.len() as i64; }
             }
         }
 
         if finished {
             // `0x4d850d`：只写 nanos = 1e9（secs 原样保留）。
             self.started = None;
-            self.finished_count += 1;
+            #[cfg(not(feature = "player-build"))]
+            { self.diagnostics.finished_count += 1; }
         }
     }
 }
@@ -695,9 +697,12 @@ impl IControl for GraphwarLongPressAnimation {
 impl GraphwarLongPressAnimation {
     pub(crate) fn begin_press(&mut self, started: Instant) {
         self.started = Some(started);
-        self.probe_elapsed = None;
-        self.elapsed = 0.0;
-        self.last_angle = 0.0;
+        #[cfg(not(feature = "player-build"))]
+        {
+            self.diagnostics.probe_elapsed = None;
+            self.diagnostics.elapsed = 0.0;
+            self.diagnostics.last_angle = 0.0;
+        }
     }
 
     pub(crate) fn release(&mut self) {

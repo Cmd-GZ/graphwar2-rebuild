@@ -190,7 +190,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3aa9a0	GraphwarRootNode::process [virtual]	0xc0	0xb6	src/graphwar_root_node.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x3aa9a0..0x3aaa56，GraphwarRootNode::process [virtual]，派发 0x42a8a0。见 tools/classdb_sites.py
 0x3aaa60	GraphwarRootNode::ready [virtual]	0xc0	0xb6	src/graphwar_root_node.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x3aaa60..0x3aab16，GraphwarRootNode::ready [virtual]，派发 0x42fdf0。见 tools/classdb_sites.py
 0x3aab20	clap_builder::derive::Parser::try_parse_from	0x180	0x172	—	entry	na:other	third-party	L6-startup	2	0	观测 帮助预检、Root 初始化分别调用。Windows COFF、Android、Mach-O 同路径。见 tools/startup_sites.py
-0x3aaca0		0x1c0	0x1b4	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（upcast_refUpcast failed. This is a bug; please report it）⇒ gdext 侧产物
+0x3aaca0	button_manager.rs::ButtonManager::find_buttons	0x1c0	0x1b4	src/button_manager.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x3aaca0..0x3aae54，Android 0x3a1a6c ButtonManager::find_buttons，计于 0x3aaca0，执行见 tools/function_button_oracle.py
 0x3aae60	button_manager::ButtonManager::new::{{closure}}	0x40	0x3d	src/button_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3aaea0	graphwar_nodes::GraphwarNodes::get_node_by_name	0x100	0xf9	src/graphwar_nodes.rs	hard	na:other	F3	L1-ledger	9	0	F3，na_ledger_full.tsv 核准 na:other
 0x3aafa0	graphwar_nodes::GraphwarNodes::get_node_by_name	0x100	0xf9	src/graphwar_nodes.rs	hard	implemented	F1	L1-location	7	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -578,7 +578,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3ef990	graphwar_lobby_control.rs::GraphwarLobbyControl::new	0x6e0	0x6dd	src/graphwar_lobby_control.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3f0070	graphwar_lobby_control::GraphwarLobbyControl::new::{closure#2}	0x20	0x1d	src/graphwar_lobby_control.rs	callback	na:other	closure-in-fn	L6-subscriber	0	1	观测 表 0x954f58，转到 0x3d2b50，方法实参 0x3ef7c0 show_global_button，见 fixtures/subscriber_slots.tsv
 0x3f0090	graphwar_lobby_control::GraphwarLobbyControl::new::{closure#1}	0x20	0x1d	src/graphwar_lobby_control.rs	callback	na:other	closure-in-fn	L6-subscriber	0	1	观测 表 0x954f18，转到 0x3d2b50，方法实参 0x3ef5f0 show_local_button，见 fixtures/subscriber_slots.tsv
-0x3f00b0		0x1c0	0x1b4	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（upcast_refShowLocalButtonGraphwarLanVBoxexplicit panicfu；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x3f00b0	function_button_manager.rs::FunctionButtonManager::find_buttons	0x1c0	0x1b4	src/function_button_manager.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x3f00b0..0x3f0264，Android 0x424494 FunctionButtonManager::find_buttons，计于 0x3f00b0，执行见 tools/function_button_oracle.py
 0x3f0270	function_button_manager.rs::FunctionButtonManager::new	0x440	0x440	src/function_button_manager.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3f06b0	function_button_manager.rs::FunctionButtonManager::new::{{closure}}	0x790	0x784	src/function_button_manager.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3f0e40	function_history_recorder.rs::FunctionHistoryRecorder::handle_function_fire_event	0x240	0x236	src/function_history_recorder.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -2287,9 +2287,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4e3ad0		0x30	0x24	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4e3b00	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_lan_vbox.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4e3c80	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_lan_vbox.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
-0x4e3e00		0x120	0x118	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4e3f20		0x380	0x37d	—	—	na:gdext-glue	loc-gdext	L1-location	0	1	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/obj/gd.rs
-0x4e42a0		0x160	0x160	—	—	na:std-mono	std:	L1-location	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
+0x4e3e00	graphwar_button.rs::GraphwarButton::init	0x120	0x118	src/graphwar_button.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x4e3e00..0x4e3f18，Android 0x43eb08 GraphwarButton::init，计于 0x4e3e00，执行见 tools/graphwar_button_oracle.py
+0x4e3f20	graphwar_button.rs::GraphwarButton::ready	0x380	0x37d	src/graphwar_button.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x4e3f20..0x4e429d，Android 0x43ec20 GraphwarButton::ready，计于 0x4e3f20，执行见 tools/graphwar_button_oracle.py
+0x4e42a0	graphwar_button.rs::GraphwarButton::process	0x160	0x160	src/graphwar_button.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x4e42a0..0x4e4400，Android 0x43ef84 GraphwarButton::process，计于 0x4e42a0，执行见 tools/graphwar_button_oracle.py
 0x4e4400	GraphwarButton::get_input_text [ptrcall]	0xc0	0xb6	src/graphwar_button.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4e4400..0x4e44b6，GraphwarButton::get_input_text [ptrcall]，派发 0x4330a0，由 0x4e4ac0 注册。见 tools/classdb_sites.py
 0x4e44c0	GraphwarButton::set_long_press_input_text [ptrcall]	0xc0	0xb6	src/graphwar_button.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4e44c0..0x4e4576，GraphwarButton::set_long_press_input_text [ptrcall]，派发 0x4280b0，由 0x4e4ac0 注册。见 tools/classdb_sites.py
 0x4e4580	GraphwarButton::set_input_text [ptrcall]	0xc0	0xb6	src/graphwar_button.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4e4580..0x4e4636，GraphwarButton::set_input_text [ptrcall]，派发 0x42fa10，由 0x4e4ac0 注册。见 tools/classdb_sites.py
@@ -2412,9 +2412,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4ee3a0	math_function.rs::FunctionRandomizer::mutate_function	0x380	0x372	src/math_function.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x4ee3a0..0x4ee712，Android 0x4475fc FunctionRandomizer::mutate_function，计于 0x4ee3a0，执行见 tools/ai_gen_parity.py
 0x4ee720	math_function.rs::FunctionRandomizer::mutate_fine_tune	0x900	0x900	src/math_function.rs	hard	implemented	F1	L1-location	7	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4ef020	math_function.rs::FunctionRandomizer::create_random_region	0x370	0x370	src/math_function.rs	entry	implemented	entry:no-loc	L6-entry	7	0	观测 FDE 0x4ef020..0x4ef390，Android 0x448160 FunctionRandomizer::create_random_region，计于 0x4ef020，执行见 tools/ai_gen_parity.py
-0x4ef390		0x1d0	0x1cf	—	—	na:gdext-glue	loc-gdext	L1-location	2	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs
-0x4ef560		0x140	0x140	—	—	na:std-mono	std:	L1-location	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x4ef6a0		0x1c0	0x1bc	—	—	na:gdext-glue	loc-gdext	L1-location	2	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs
+0x4ef390	graphwar_button.rs::GraphwarButton::button_down	0x1d0	0x1cf	src/graphwar_button.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x4ef390..0x4ef55f，Android 0x448470 GraphwarButton::button_down，计于 0x4ef390，执行见 tools/graphwar_button_oracle.py
+0x4ef560	graphwar_button.rs::GraphwarButton::pressed	0x140	0x140	src/graphwar_button.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x4ef560..0x4ef6a0，Android 0x448624 GraphwarButton::pressed，计于 0x4ef560，执行见 tools/graphwar_button_oracle.py
+0x4ef6a0	graphwar_button.rs::GraphwarButton::button_up	0x1c0	0x1bc	src/graphwar_button.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x4ef6a0..0x4ef85c，Android 0x448750 GraphwarButton::button_up，计于 0x4ef6a0，执行见 tools/graphwar_button_oracle.py
 0x4ef860	GraphwarButton::button_down [ptrcall]	0xc0	0xb6	src/graphwar_button.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4ef860..0x4ef916，GraphwarButton::button_down [ptrcall]，派发 0x425dd0，由 0x5009f0 注册。见 tools/classdb_sites.py
 0x4ef920	GraphwarButton::button_up [ptrcall]	0xc0	0xb6	src/graphwar_button.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4ef920..0x4ef9d6，GraphwarButton::button_up [ptrcall]，派发 0x432470，由 0x5009f0 注册。见 tools/classdb_sites.py
 0x4ef9e0	GraphwarButton::pressed [ptrcall]	0xc0	0xb6	src/graphwar_button.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4ef9e0..0x4efa96，GraphwarButton::pressed [ptrcall]，派发 0x424760，由 0x5009f0 注册。见 tools/classdb_sites.py

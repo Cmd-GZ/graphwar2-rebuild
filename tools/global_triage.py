@@ -852,6 +852,15 @@ def apply_manual(rows, verbose=True):
 
 # 独立于 T93 的末层。地址只来自逐项核对过的输入，不按名字相似度猜入口。
 # 原版直接调用和跨架构配对证据见 fixtures/global_triage_entry_plan.txt。
+def comparison_immediate(ctx, pc, value):
+    """ctx.index 的第三张表也含比较常量。只剔除原指令可复核的 cmp 操作数。"""
+    decoder = Cs(CS_ARCH_X86, CS_MODE_64)
+    decoder.detail = True
+    ins = next(decoder.disasm(ctx.read(pc, 15), pc, count=1), None)
+    return (ins is not None and ins.mnemonic == "cmp" and len(ins.operands) == 2
+            and ins.operands[1].type == X86_OP_IMM and ins.operands[1].imm == value)
+
+
 def observed_entries(ctx, starts, cov):
     """逐个验证 FDE、源函数和 Android 分组，返回允许覆盖的非 527 行。"""
     import function_coverage as fc
@@ -867,7 +876,7 @@ def observed_entries(ctx, starts, cov):
     for row in read_tsv(DENOM_TSV):
         android[row["android_addr"]].append(row)
     entries = read_tsv(ENTRIES, False)
-    if len(entries) != 94 or len({r["android"] for r in entries}) != len(entries):
+    if len(entries) != 102 or len({r["android"] for r in entries}) != len(entries):
         raise ValueError("直接调用输入表缺项或重复，新增入口须同步登记执行证据")
     drawers = fc.drawer_callbacks()
     out, files = {}, {}
@@ -881,7 +890,8 @@ def observed_entries(ctx, starts, cov):
             raise ValueError("%#x FDE 边界、次序或分段不符" % s)
         prev_end = e
         if (any(s < t < e for t in targets)
-                or any(s < t < e and any(i < s or i >= e for i in sites)
+                or any(s < t < e and any(not s <= pc < e and not comparison_immediate(ctx, pc, t)
+                                        for pc in sites)
                        for t, sites in imms.items())):
             raise ValueError("%#x FDE 内另有调用、重定位或外部跳转，需单独复核" % s)
         members = [a for a in starts if s <= a < e]

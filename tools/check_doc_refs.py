@@ -39,6 +39,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from pathlib import Path
@@ -204,15 +205,18 @@ def markers(line: str) -> list[tuple[int, int, str]]:
 
 def iter_files() -> list[Path]:
     out = []
-    for p in sorted(ROOT.rglob("*")):
-        if not p.is_file() or p.suffix not in SCAN_SUFFIXES:
-            continue
-        if any(part in SKIP_DIR_NAMES for part in p.relative_to(ROOT).parts):
-            continue
-        if p.resolve() == Path(__file__).resolve():
-            continue  # 本脚本自己的说明文字里全是 § 举例
-        out.append(p)
-    return out
+    script = Path(__file__).resolve()
+    for path, dirs, files in os.walk(ROOT):
+        directory = Path(path)
+        # 在下降前排除构建与物证目录。参考包和玩家构建副本只存在于部分工作区。
+        dirs[:] = [d for d in dirs if d not in SKIP_DIR_NAMES and
+                   not (directory == ROOT and d in {".reference", ".gw2-build"})]
+        for name in files:
+            p = directory / name
+            if (name not in SKIP_DIR_NAMES and p.suffix in SCAN_SUFFIXES and p.is_file()
+                    and p.resolve() != script):
+                out.append(p)
+    return sorted(out)
 
 
 def check_headings_for(doc_path: Path) -> list[str]:

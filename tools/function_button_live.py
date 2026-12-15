@@ -2,21 +2,16 @@
 """Compare button presses and physical keys in both live scenes, including deferred text edits.
 
 Run after installing the current gdext build in client/libgw2_rebuild.so.
-The reference Godot logger needs local socket access even in headless mode.
+Use a private loopback-only network, including for the headless builds.
 """
-import hashlib
+import argparse
 import json
-import os
 from pathlib import Path
 import subprocess
-import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
-GODOT = ROOT / '.reference/godot/Godot_v4.7.2-stable_linux.x86_64'
-GAME = ROOT / '.reference/game'
+from godot_pair import ROOT, isolated_home, pair
+
 SCRIPT = Path(__file__).resolve().with_suffix('.gd')
-PACK_HASH = '24fe9ec5c61415eb1ddcd3441c47bea84739a6a916e18817d660b1d54d9bbe7a'
-SO_HASH = '9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187'
 
 
 def extra_cases():
@@ -42,32 +37,12 @@ def physical_cases():
         for editable in (True, False):
             yield [keycode, label, unicode, True, False, editable]
 
-def prepare_scene(base, original):
-    home = base / 'user'
-    home.mkdir(parents=True)
-    run = base / 'game'
-    run.mkdir()
-    if original:
-        lib = base / 'rust/target/debug/libgraphwarrust.so'
-        lib.parent.mkdir(parents=True)
-        lib.symlink_to(GAME / lib.name)
-        pack = GAME / 'Graphwar.pck'
-        for path, wanted in ((pack, PACK_HASH), (lib, SO_HASH)):
-            if hashlib.sha256(path.read_bytes()).hexdigest() != wanted:
-                raise ValueError(f'Unexpected reference file {path}')
-        args = ['--main-pack', pack]
-    else:
-        args = ['--path', ROOT / 'client']
-    return home, run, args
 
-
-def observe(base, original, extra, events):
-    home, run, args = prepare_scene(base, original)
-    process = subprocess.run([GODOT, '--headless', '--fixed-fps', '60', '--quit-after', '5000',
-                              *args, '--script', SCRIPT, '--', extra],
-                             cwd=run, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90,
-                             env=dict(os.environ, HOME=str(home), XDG_DATA_HOME=str(home / 'data'),
-                                      XDG_CONFIG_HOME=str(home / 'config'), XDG_CACHE_HOME=str(home / 'cache')),
+def observe(base, program, extra, events):
+    env = isolated_home(base)
+    process = subprocess.run([*program, '--headless', '--fixed-fps', '60', '--quit-after', '5000',
+                              '--script', SCRIPT, '--', extra], cwd=base, env=env,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90,
                              encoding='utf-8')
     log = process.stdout
     if process.returncode or 'ERROR:' in log or 'panicked at' in log:
@@ -84,13 +59,12 @@ def observe(base, original, extra, events):
     traces = {tuple(test): states for test, *states in physical}
     if len(traces) != len(events):
         raise SystemExit('Duplicated physical key trace')
-    if original:
-        # Positive controls guard against both sides silently dropping input.
-        for key, u, upper in [(94, 0, '^'), (65, 178, '^2'), (65, 194, '^A'), (65, 0x207d, '^(')]:
-            for editable in (True, False):
-                expected = [f'12{upper}3', 2 + len(upper)]
-                if traces[key, key, u, True, False, editable][:2] != [expected, expected]:
-                    raise SystemExit(f'Original did not insert {upper} for {key}, U+{u:04X}')
+    # Positive controls guard against both sides silently dropping input.
+    for key, u, upper in [(94, 0, '^'), (65, 178, '^2'), (65, 194, '^A'), (65, 0x207d, '^(')]:
+        for editable in (True, False):
+            expected = [f'12{upper}3', 2 + len(upper)]
+            if traces[key, key, u, True, False, editable][:2] != [expected, expected]:
+                raise SystemExit(f'{base.name} did not insert {upper} for {key}, U+{u:04X}')
     routing = [json.loads(l[6:]) for l in log.splitlines() if l.startswith('ROUTE ')]
     if 'ROOT_INPUT [false,false,false]' not in log:
         raise SystemExit(f'{base.name} has extra root input handlers')
@@ -104,18 +78,29 @@ def observe(base, original, extra, events):
         raise SystemExit(f'{base.name}: focused LineEdit lost uppercase text')
 
     traces.update({tuple(test): states for test, *states in rows})
-    return traces
+    fire = [json.loads(l[5:]) for l in log.splitlines() if l.startswith('FIRE ')]
+    holds = [json.loads(l[5:]) for l in log.splitlines() if l.startswith('HOLD ')]
+    assert fire == [['', 'fire', ['pressed', 'button_up', 'button_down'], 1, 0]], fire
+    assert len(holds) == 15, holds
+    # Guard against both scripts failing to tick, dispatching on down, or repeating.
+    assert holds[0][1:] == [['', 0]] * 3 and holds[1][1:] == [['', 0], ['x', 1], ['x', 1]]
+    assert holds[6][1:] == [['xβ', 2], ['xβπ', 3], ['xβπ', 3]]
+    assert holds[9][1:] == [['xβπβ', 4], ['xβπβy', 5], ['xβπβy', 5]]
+    assert holds[-1][1:] == [['xβπβyy', 6]] * 3
+    return traces, holds
 
 
 def main():
-    work = ROOT / '.agent-work'
-    work.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=work) as private:
-        extra = Path(private) / 'positions.json'
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--client', type=Path, default=ROOT / 'client')
+    args = parser.parse_args()
+    with pair(args.client) as (work, original, client):
+        extra = work / 'positions.json'
         events = list(physical_cases())
         extra.write_text(json.dumps(dict(buttons=list(extra_cases()), physical=events), ensure_ascii=False))
-        expected = observe(Path(private) / 'original', True, extra, events)
-        actual = observe(Path(private) / 'rebuilt', False, extra, events)
+        expected, holds = observe(work / 'original', original, extra, events)
+        actual, rebuilt = observe(work / 'rebuilt', client, extra, events)
+        assert holds == rebuilt, (holds, rebuilt)
     mismatches = [f'{k}: ELF={v} rebuilt={actual.get(k)}'
                   for k, v in expected.items() if actual.get(k) != v]
     if actual.keys() != expected.keys():
@@ -123,7 +108,7 @@ def main():
     if mismatches:
         raise SystemExit(f'{len(mismatches)}/{len(expected)} different\n' + '\n'.join(mismatches[:20]))
     print(f'Function buttons: {len(expected) - len(events) - 32} cases × 3 samples, physical keys: {len(events)} × 2, '
-          '32 focus-routing cases and submission match the supplied scene')
+          '32 focus-routing cases, submission and 15 FireButton steps × 3 match the supplied scene')
 
 
 if __name__ == '__main__':

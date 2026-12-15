@@ -209,7 +209,7 @@ mod live {
             let mut button = button;
             let mut bound = button.bind_mut();
             bound.set_input_text_native(item);
-            bound.push_subscriber(handler);
+            bound.add_pressed_callback(handler);
         }
 
         fn insert(&mut self, vbox: &Gd<Node>, entry: Gd<Node>) {

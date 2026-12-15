@@ -8,7 +8,7 @@
 //! bind_mut 附近的 assert_eq! 比较借用守卫中的值（例如 0x3f071a）。
 //! 参见 tools/function_button_oracle.py 与 tools/function_button_live.py。
 
-use crate::button_manager::{collect_buttons, ButtonHandle, ButtonTree, Subscriber};
+use crate::button_manager::{ButtonHandle, ButtonTree, Subscriber};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -123,11 +123,15 @@ pub struct FunctionButtonManager<B, I> {
 }
 
 impl<B: ButtonHandle, I: FunctionButtonInput> FunctionButtonManager<B, I> {
-    /// 0x3f00b0。调用者传入 PlayScreen，根自身不入表。
-    pub fn find_buttons(root: impl ButtonTree<Button = B>) -> Vec<B> {
-        let mut buttons = Vec::new();
-        collect_buttons(root, &mut buttons);
-        buttons
+    /// 0x3f00b0。0x3f0353 在管理器已分配并独占借用时传入载荷首址。
+    /// 只检查后代，即使命中按钮也会继续遍历它的子节点。
+    fn find_buttons(&mut self, root: impl ButtonTree<Button = B>) {
+        root.for_each_child(|child| {
+            if let Some(button) = child.as_button() {
+                self.buttons.push(button);
+            }
+            self.find_buttons(child);
+        });
     }
 
     /// 0x3f0270。先按先序遍历收集，再向每颗按钮追加一个捕获管理器的闭包。
@@ -137,10 +141,11 @@ impl<B: ButtonHandle, I: FunctionButtonInput> FunctionButtonManager<B, I> {
         backend: Subscriber,
     ) -> Rc<RefCell<Self>> {
         let manager = Rc::new(RefCell::new(Self {
-            buttons: Self::find_buttons(root),
+            buttons: Vec::new(),
             backend,
             input,
         }));
+        manager.borrow_mut().find_buttons(root);
         for button in &mut manager.borrow_mut().buttons {
             let owner = Rc::clone(&manager);
             button.subscribe(Box::new(move |command| {

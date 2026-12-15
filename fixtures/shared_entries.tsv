@@ -1,11 +1,11 @@
 pin	addr	location_module	recorded_parent	role	detail	evidence	conflict
-src/button_manager.rs:192	0x3aae60	button_manager.rs	ButtonManager::new	fn-mut	all_buttons @ 0x951608	fixtures/button_callbacks.tsv	—
-src/button_manager.rs:192	0x3b70b0	button_manager.rs	ButtonManager::new	fn-once	all_buttons @ 0x951608	fixtures/button_callbacks.tsv	—
+src/button_manager.rs:143	0x3aae60	button_manager.rs	ButtonManager::new	fn-mut	all_buttons @ 0x951608	fixtures/button_callbacks.tsv	—
+src/button_manager.rs:143	0x3b70b0	button_manager.rs	ButtonManager::new	fn-once	all_buttons @ 0x951608	fixtures/button_callbacks.tsv	—
 src/effect_drawer.rs:831	0x4e25b0	effect_drawer.rs	EffectDrawer::ready	method	0x95fb50	fixtures/drawer_callbacks.tsv	—
 src/effect_drawer.rs:831	0x4e2a30	effect_drawer.rs	EffectDrawer::ready	fn-mut	tick_event @ 0x95fb78	fixtures/drawer_callbacks.tsv	—
 src/effect_drawer.rs:831	0x4e2d50	effect_drawer.rs	EffectDrawer::ready	fn-mut	effect_info_event @ 0x95fb50	fixtures/drawer_callbacks.tsv	—
-src/function_button_manager.rs:134	0x3f0270	function_button_manager.rs	FunctionButtonManager::new	method	0x954f98	fixtures/button_callbacks.tsv	—
-src/function_button_manager.rs:134	0x3f06b0	function_button_manager.rs	FunctionButtonManager::new	fn-mut	play_buttons @ 0x954f98	fixtures/button_callbacks.tsv	—
+src/function_button_manager.rs:138	0x3f0270	function_button_manager.rs	FunctionButtonManager::new	method	0x954f98	fixtures/button_callbacks.tsv	—
+src/function_button_manager.rs:138	0x3f06b0	function_button_manager.rs	FunctionButtonManager::new	fn-mut	play_buttons @ 0x954f98	fixtures/button_callbacks.tsv	—
 src/graphwar_backend.rs:1057	0x5153f0	graphwar_backend.rs	GraphwarBackend::subscribe_to_event_with_id	fn-mut	event_proxy @ 0x961fa8	fixtures/drawer_callbacks.tsv	—
 src/graphwar_backend.rs:1057	0x520100	graphwar_backend.rs	GraphwarBackend::subscribe_to_event_with_id	fn-once	event_proxy @ 0x961fa8	fixtures/drawer_callbacks.tsv	—
 src/graphwar_game_client.rs:1464	0x516450	graphwar_game_client.rs	GraphwarGameClient::get_module	generic	GraphwarTickHandler -> 0x46aa50	tools/module_container_oracle.py	—

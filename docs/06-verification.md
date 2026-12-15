@@ -1960,7 +1960,7 @@ cargo test --offline --test graphwar_game_client --test game_client_truth
 〔观测〕冻结的 401 份回放有 1,302 条 `FunctionFire`，其中 355 条在 `SimultaneousTurns`。剔除已进入计算才出现的 6 条和没有后续计算文本的 11 条，338 条能按同回合、同士兵配对。62 条在准备后仍有 `FunctionInfo`，其中 13 条至少变过一次，2 条改回原文，11 条最终不同（10 份回放，含 1 条清空）。338 条的计算原文都等于等待阶段最后一条 `function`，未用 `corrected_function` 替代。例见[零基事件索引](../fixtures/input_room_replays.tsv)首行，回放 `1782642582` 的第 112 号事件为准备，115 号清空，119 号计算原文为空。回放不提供实际按键或修改者的意图。
 
 ```bash
-python3 tools/input_room_live.py --check
+unshare --user --map-root-user --net sh -c 'ip link set lo up && python3 tools/input_room_live.py --check'
 .reference/venv/bin/python tools/input_room_oracle.py --check
 python3 tools/input_room_replays.py --snapshot .reference/replays/gw2-replays-snapshot/replays --check
 cargo test --offline --test room_cycle_truth --test plane_drawers_slice2_truth
@@ -2940,4 +2940,52 @@ python3 tools/logger_scene.py --check
 .reference/venv/bin/python tools/campaign_control_oracle.py --check
 cargo test --offline --test campaign_control_truth --test root_foundation_truth
 python3 tools/campaign_scene.py --check
+```
+
+## 104. 按钮的字段和回调顺序
+
+### 104.1 五份映像中的按下与松开
+
+〔逐位〕`tools/button_platforms.py` 执行 Linux、Android、Windows、macOS Intel 与 ARM 的 `GraphwarButton` 构造、按下、松开、点击、逐帧处理。时钟、字符串 API、订阅者和临时串释放在调用边界替代，长按动画槽置空。用两种底色初始化内存，只比较有效字段。每份映像按各自空值编码读取后，20 步的时刻、时钟调用数、35 次回调的顺序、文本和回调内观察到的时刻状态一致。另跑 2.0.53、2.0.54、2.0.57 的六个 Mac 切片，所比字段相同。
+
+| 相对偏移 | 原版观测 |
+|---|---|
+| `+0x00`、`+0x18` | 两个独立空槽。Linux `0x4e411d` 从父节点查找 `AnimationRect`，结果写第一槽。按压和释放只检查第二槽。 |
+| `+0x38/40/48` | 订阅表容量、指针、长度。空表为 `0/8/0`。每项两个机器字。 |
+| `+0x50/58` | 初值 0 秒、500000000 纳秒。按压派发路径没有用它判断时间。 |
+| `+0x60/68` | 按下时的读钟结果。未按下时 Linux、Android、Windows 的后一个字为 `10⁹`，Mac 两架构为 `0xffffffff`。空值下不比较前一个字。 |
+| `+0x70` | 24 字节基类句柄。 |
+| `+0x88/90` | 普通文本和长按文本。两个构造返回值各自进入对应字段。 |
+
+〔观测〕Linux `0x4e42bb..0x4e42df` 先测长按文本。空文本保留按下状态。有文本且已按下时先复位，再读订阅表长度。即使没有订阅者也只消耗一次。`0x4e434f/0x4e4370` 为每一项单独格式化和调用。点击走 `0x4ef5ef/0x4ef610`，读取另一个属性，保留按下状态。单独注入动画对象时，按下在 `0x4ef39d` 读钟，借到动画对象后才在 `0x4ef3e2` 再读一次。Linux 的两个句柄、信号和动画分支见 `tools/graphwar_button_oracle.py`，动画的绘制参数见[客户端说明](16-client.md) §19.7。
+
+〔观测〕Windows COFF 保留 `GraphwarButton::add_pressed_callback` 真名。RVA `0x30a60` 从空表连续追加五个不同的回调，容量依次为 4、4、4、4、8，重分配后仍按追加顺序派发。`0x30ad0/0x30b20` 和 `0x30b70/0x30bc0` 两对生成方法读取对应字段，写入时先释放旧串。此处替代了引擎的复制与释放函数。
+
+〔推断〕时长与按压时刻分别使用 `Duration`、`Option<Instant>`。源码字段名称和类型没有调试信息直接确认。发布配置在本机 Linux 与交叉编译 Windows x64 上静态检查按钮的全部偏移和 152 字节大小，动画节点为 40 字节。调试计数、手工推进时间和脚本回调仅在开发构建中保留。〔未知〕原版何处会填入第二个动画句柄，Mac 本机重编译后的具体空值布局。
+
+### 104.2 谁向按钮表订阅
+
+〔观测〕Linux `0x3a37be`、`0x3f0353` 已经持有管理器的独占借用，首参数指向相应管理器载荷。`0x3aaca0/0x3f00b0` 只检查后代，找到按钮后继续递归，整棵子树使用同一首址。普通管理器从根节点开始，函数管理器从 PlayScreen 开始。`tools/function_button_oracle.py` 核实借用标记、两个管理器的身份和先后追加的订阅项。代码将 `push_subscriber` 改回 `add_pressed_callback`。两个 `find_buttons` 直接更新各自管理器的首字段，原先用于模拟树的 `button_manager::Node` 和自由函数已退出运行库。
+
+〔观测〕`tools/function_button_live.py` 在同一 Godot 中运行原版与复原端。原版 `FireButton` 属性为空串和 `fire`，有三个自连信号。其父节点下有一个 `AnimationRect`，初始化后的主场景中没有 `GraphwarLongPressAnimation` 实例。测试暂停根节点，单独让按钮处理帧，把两个属性临时改成能插入函数框的字符。在 15 步里各取即时、下一帧、再下一帧三个样本。按下后同帧松开无长按输入，保持按下到下一帧输入一次。按下时属性为空、后来补上文本也能派发。点击和长按同帧时先出现普通字符。这里直接触发按钮信号，未测物理触屏到信号的耗时。开发与玩家构建另对照 1238 组按键、774 组物理键事件、32 组焦点路由和提交。
+
+### 104.3 入口审计
+
+〔观测〕Linux 的六个按钮入口和两个管理器递归入口补入全局表，之前五条归入引擎、两条归入标准库、一条未知。`0x92bc91`、`0x92c8cf` 的 `cmp eax, 0x4e414e` 比较 ASCII `NAN`，相等时分别加载单、双精度 NaN。数值恰好落在 `ready` 内 `0x4e414a` 的 `lea` 末字节。入口校验现在复解命中指令，排除这种比较操作数。另用同值跳转、重定位与 GOT 正对照检查误判。Linux 全局表现有 525 个实现入口（426 + 97 + 2），剩余线索 329 条。Windows 的追加回调方法没有增加 Linux 入口计数。
+
+在只有回环接口的网络命名空间中运行场景检查。历史版本需本地参考包。
+
+```bash
+P=.reference/venv/bin/python
+$P tools/button_platforms.py --check --history
+$P tools/graphwar_button_oracle.py --check
+$P tools/long_press_oracle.py --check
+$P tools/function_button_oracle.py --check
+$P tools/test_global_triage.py
+python3 tools/function_button_live.py
+python3 tools/function_button_live.py --client .gw2-build/client
+for name in input setup; do
+    python3 tools/${name}_room_live.py --check
+    python3 tools/${name}_room_live.py --check --client .gw2-build/client
+done
 ```

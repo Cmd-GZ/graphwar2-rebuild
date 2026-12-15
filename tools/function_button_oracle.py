@@ -48,12 +48,22 @@ class Buttons(Nodes):
         self.trace(0x3a3584, self.ready_frame)
         self.hook(0x3a3aab, lambda _: None)  # stop just after storing both Rcs
         self.paths = [[], []]
+        owners = [set(), set()]
+
+        def find(uc, index):
+            payload = uc.reg_read(RDI)
+            owners[index].add(payload - 24)
+            assert self.rq(payload - 8) == (1 << 64) - 1  # exclusive borrow
+            assert self.rq(payload + 32) == (0x951360, 0x9513b8)[index]
+            self.paths[index].append(uc.reg_read(RSI))
+
         for index, pc in enumerate((0x3aaca0, 0x3f00b0)):
-            self.trace(pc, lambda uc, _, i=index: self.paths[i].append(uc.reg_read(RSI)))
+            self.trace(pc, lambda uc, _, i=index: find(uc, i))
         self.invoke(0x3a3584)
         self.channel = self.rq(self.root + 0x98)
         self.general = self.rq(self.root + 0x16b8)
         self.keypad = self.rq(self.root + 0x16c0)
+        assert owners == [{self.general}, {self.keypad}]
         assert self.general != self.keypad
         assert self.rq(self.general + 56) == 0x951360
         assert self.rq(self.keypad + 56) == 0x9513b8

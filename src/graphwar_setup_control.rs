@@ -3906,7 +3906,7 @@ pub mod godot_host {
             let Some(mut gw_btn) = btn_opt.cloned() else {
                 return;
             };
-            gw_btn.bind_mut().push_subscriber(callback);
+            gw_btn.bind_mut().add_pressed_callback(callback);
         }
 
         fn bind_chat_button(&mut self, slot: ChatButtonSlot) {
@@ -4124,7 +4124,7 @@ pub mod godot_host {
             // 0x4c4dd9, 0x4c4f72, 0x4c50f2, 0x4c5272 all unwrap.
             let mut button = find_typed::<GraphwarButton>(row, kind.node_name())
                 .unwrap_or_else(|| panic!("missing setup row button {}", kind.node_name()));
-            button.bind_mut().push_subscriber(callback);
+            button.bind_mut().add_pressed_callback(callback);
         }
 
         fn set_entry_soldier_slot(

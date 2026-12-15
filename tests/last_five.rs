@@ -20,6 +20,9 @@
 //! | `od_*` | `obstacle_drawer`：`update` 的比值 / 7 个 Location / 字面量 |
 #![allow(dead_code)]
 
+#[path = "support/button_tree.rs"]
+mod button_tree;
+
 use gw2_rebuild::button_manager as bm;
 use gw2_rebuild::function_button_manager as fbm;
 use gw2_rebuild::function_drawer as fd;
@@ -362,7 +365,7 @@ fn bm_two_monomorphizations_of_find_buttons() {
     );
 
     // 同一棵树，两个模块的模型必须给出同样的顺序
-    use bm::Node;
+    use button_tree::Node;
     let tree = Node::branch(
         "Root",
         vec![
@@ -370,9 +373,7 @@ fn bm_two_monomorphizations_of_find_buttons() {
             Node::branch("Sub", vec![Node::leaf("B", true), Node::leaf("C", false)]),
         ],
     );
-    let mut a = Vec::new();
-    bm::find_buttons(&tree, &mut a);
-    assert_eq!(a, vec!["A", "B"]);
+    tree.check_both(&["A", "B"]);
 }
 
 /// 3 个 Location，其中 `:29:26` 被**两个**函数共用（同一个槽 `0x951660`）。

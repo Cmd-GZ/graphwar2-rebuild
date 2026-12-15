@@ -726,7 +726,7 @@ fn gdext_foundation_api_signatures_compile_cleanly() {
 
     // GraphwarButton 原生写入与回调压栈入口签名检查
     let _b1: fn(&mut GraphwarButton, &str) = GraphwarButton::set_input_text_native;
-    let _b2: fn(&mut GraphwarButton, Box<dyn FnMut(&str)>) = GraphwarButton::push_subscriber;
+    let _b2: fn(&mut GraphwarButton, Box<dyn FnMut(&str)>) = GraphwarButton::add_pressed_callback;
 
     // GodotTextureLoader 空实例与全部 getter 签名检查
     let empty = GodotTextureLoader::new_empty();

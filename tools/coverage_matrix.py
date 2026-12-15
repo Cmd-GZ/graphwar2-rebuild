@@ -682,7 +682,7 @@ mod("graphwar_audio_control.rs", "graphwar", ("src/graphwar_audio_control.rs",),
 mod("graphwar_backend.rs", "graphwar", ("src/graphwar_backend.rs",), "观测",
     "Android 18 个方法及 1 个订阅闭包。Linux +0x1d0 配置、+0x1d8 回调表、+0x1e0 内联客户端。0x514d80 每轮只借用登记表一次，0x515320 按编号安装代理，0x5153f0 再查当前回调，见 docs/06 §33、§72。0x515500 / 0x5151b0 装卸 56 字节 Broker，见 docs/09 §4.2。")
 mod("graphwar_button.rs", "graphwar", ("src/graphwar_button.rs",), "观测",
-    "6 个方法执行见 tools/graphwar_button_oracle.py。0x4e411d 从父节点找 AnimationRect（ColorRect，+0），+0x18 为另一可选动画句柄，实际来源未知。process 首帧消耗长按分支，见 docs/16 §19")
+    "Linux 六个方法执行见 tools/graphwar_button_oracle.py。0x4e411d 查 AnimationRect（+0），+0x18 为另一可选动画句柄，赋值点未知。Windows 0x30a60 为 add_pressed_callback，跨端派发与订阅顺序见 docs/06 §104")
 mod("graphwar_campaign_control.rs", "graphwar", ("src/graphwar_campaign_control.rs",), "观测",
     "定性完成；get_current_level 返回 Option 给 local_player_manager 的 RankRequest 用（docs/16 §33）")
 mod("graphwar_client_connection_handler.rs", "graphwar", ("src/graphwar_client_connection_handler.rs",), "观测",
