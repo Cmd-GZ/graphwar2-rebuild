@@ -4804,7 +4804,7 @@ impl GraphwarRootNode {
             },
             None,
             true,
-            LiveCampaignControl::get_current_level_from_disk,
+            None,
         ) else {
             self.backend.borrow_mut().stop_server();
             return false;
@@ -4897,7 +4897,7 @@ impl GraphwarRootNode {
             LiveClientMode::MultiplayerHost,
             None,
             true,
-            LiveCampaignControl::get_current_level_from_disk,
+            None,
         ) else {
             self.backend.borrow_mut().stop_server();
             return false;
@@ -4942,7 +4942,7 @@ impl GraphwarRootNode {
             LiveClientMode::MultiplayerJoin,
             Some(addr),
             request_player,
-            LiveCampaignControl::get_current_level_from_disk,
+            None,
         ).expect("remote client always installs its endpoint");
 
         {

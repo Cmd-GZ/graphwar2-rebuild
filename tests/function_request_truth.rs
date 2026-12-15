@@ -62,7 +62,7 @@ struct Observed {
 }
 
 fn room(roster: &[(u32, u32)]) -> (GraphwarGameClient, Rc<RefCell<GraphwarGameStateManager>>) {
-    let mut client = GraphwarGameClient::new(None, None, || None);
+    let mut client = GraphwarGameClient::new(None, None);
     client.event_handler.process_events();
     let soldiers = client
         .modules

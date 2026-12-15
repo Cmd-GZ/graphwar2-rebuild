@@ -246,7 +246,7 @@ fn gsm_tick_runs_end_turn_in_the_live_container_before_deadlines() {
     use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
     use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 
-    let client = GraphwarGameClient::new(None, None, || None);
+    let client = GraphwarGameClient::new(None, None);
     let modules = client.modules.borrow();
     let state = modules.get_module::<GraphwarGameStateManager>().unwrap();
     let turns = modules.get_module::<TurnManager>().unwrap();
@@ -469,7 +469,7 @@ fn embedded_game_server_and_client_connection_handler_complete_loopback_tcp_hand
     use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 
     let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
-    let mut client = GraphwarGameClient::new(Some(addr), None, || None);
+    let mut client = GraphwarGameClient::new(Some(addr), None);
     let client_rc = client
         .modules
         .borrow()

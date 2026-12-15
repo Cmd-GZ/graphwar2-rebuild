@@ -189,7 +189,7 @@ fn run(case: &Value) {
     let mut client = GraphwarGameClient::with_transport::<Stream>(
         Some(ADDR.parse().unwrap()),
         None,
-        || None,
+        None,
         move |event| {
             assert!(matches!(
                 watch.get().unwrap().try_lock(),
@@ -359,7 +359,7 @@ fn linux_function_packets_to_history_samples_and_windows() {
     let mut client = GraphwarGameClient::with_transport::<Stream>(
         None,
         None,
-        || None,
+        None,
         move |ev| trace.lock().unwrap().remote.push(as_value(ev)),
     );
     let c = module::<GraphwarClientConnectionHandler<Stream>>(&client);
@@ -477,7 +477,7 @@ fn wait_uses_the_current_connection_and_checks_its_players_before_each_frame() {
     let mut count = 0;
     for row in waits().filter(|r| r["states"].is_array()) {
         count += 1;
-        let mut core = GraphwarGameClient::new(None, None, || None);
+        let mut core = GraphwarGameClient::new(None, None);
         let handler = module::<GraphwarClientConnectionHandler<TcpStream>>(&core);
         let players = module::<GraphwarPlayerManager>(&core);
         let states = row["states"].as_array().unwrap();
@@ -539,7 +539,7 @@ fn linux_wait_runs_the_real_clock_stream_and_managers_until_level_setup() {
         let mut core = GraphwarGameClient::with_transport::<Stream>(
             Some(ADDR.parse().unwrap()),
             None,
-            || None,
+            None,
             |_| {},
         );
         let handler = module::<GraphwarClientConnectionHandler<Stream>>(&core);

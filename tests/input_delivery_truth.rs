@@ -25,7 +25,7 @@ fn id(x: &Value) -> u32 {
 fn prepare(backend: &mut GraphwarBackend, state: &Value) -> Vec<u32> {
     let client = backend
         .client
-        .insert(GraphwarGameClient::new(None, None, || None));
+        .insert(GraphwarGameClient::new(None, None));
     let mut remote = ModuleContainerRemoteHost::new(
         Rc::clone(&client.event_queue),
         Rc::downgrade(&client.modules),

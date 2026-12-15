@@ -5,7 +5,7 @@ use gw2_rebuild::graphwar_remote_event_handler::queued_event_to_graphwar_event;
 
 #[test]
 fn change_team_preserves_all_player_id_bits_through_wire_encoding() {
-    let mut client = GraphwarGameClient::new(None, None, || None);
+    let mut client = GraphwarGameClient::new(None, None);
     assert_eq!(client.event_queue.borrow_mut().pop_entry().unwrap().wire_tag(), 30);
     let mut checked = 0;
     for line in include_str!("../fixtures/entry_change_team_truth.tsv").lines() {

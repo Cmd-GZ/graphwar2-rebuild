@@ -212,7 +212,7 @@ fn table_copies_and_fade_match_the_two_client_libraries() {
     use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
     use gw2_rebuild::math_function::MathFunction;
     use gw2_rebuild::Token;
-    let client = GraphwarGameClient::new(None, None, || None);
+    let client = GraphwarGameClient::new(None, None);
     let manager = client
         .modules
         .borrow()

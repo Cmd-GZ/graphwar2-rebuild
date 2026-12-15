@@ -5,7 +5,7 @@
 //!   ephemeral port synchronization, and `has_room_info` / `room_info` inspection
 //! - Live `GraphwarBackend` LAN / Broker inspection helpers on loopback sockets
 //! - End-to-end `RankIcon` chain: `GraphwarLocalPlayerManager::handle_player_info`
-//!   feeding `campaign_level` -> `MetadataRequest::Rank(66)` ->
+//!   feeding `campaign_level` -> `QueuedEvent::RankRequest(66)` ->
 //!   `GraphwarRankManager::set_rank(67)` -> `resolve_rank_icon`
 //!   (`res://ranks/rank_<n>.svg` for humans vs `res://hats//no_hat.svg` for bots)
 //! - Cutover retirement & recovered scene/remap/view-script integrity
@@ -22,11 +22,11 @@ use gw2_rebuild::graphwar_lan_broadcaster_v6::{
     GraphwarLanBroadcasterV6, DEFAULT_BROADCAST_PORT,
 };
 use gw2_rebuild::graphwar_local_player_manager::{
-    GraphwarLocalPlayerManager, LocalPlayerProfile, MetadataRequest, EVENT_RANK_REQUEST,
-    RANK_REQUEST_FLAG,
+    GraphwarLocalPlayerManager, LocalPlayerProfile, EVENT_RANK_REQUEST,
 };
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
-use gw2_rebuild::graphwar_rank_manager::{GraphwarRankManager, SET_RANK_INSERT};
+use gw2_rebuild::graphwar_rank_manager::GraphwarRankManager;
+use gw2_rebuild::graphwar_event_queue::QueuedEvent;
 use gw2_rebuild::graphwar_setup_control::{
     resolve_rank_icon, EMPTY_RANK_FALLBACK_ICON_PATH,
 };
@@ -158,33 +158,26 @@ fn backend_live_lan_and_broker_accessors_reflect_lifecycle() {
 
 #[test]
 fn rank_icon_chain_maps_campaign_level_through_local_player_and_rank_manager() {
-    let mut local_mgr = GraphwarLocalPlayerManager::new(LocalPlayerProfile {
+    let mut local_mgr = GraphwarLocalPlayerManager::standalone(LocalPlayerProfile {
         name: "Alice".to_string(),
         skin: "black_circle".to_string(),
         face: "happy".to_string(),
         hat: "no_hat".to_string(),
     });
-    local_mgr.handle_connected_to_server(1);
-
-    let campaign_level: u32 = 7;
-    let reqs = local_mgr.handle_player_info(10, 1, Some(campaign_level));
-    let rank_req = reqs
-        .iter()
-        .find_map(|r| match r {
-            MetadataRequest::Rank {
-                flag,
-                level,
-                player_id,
-            } => Some((*flag, *level, *player_id)),
-            _ => None,
-        })
-        .expect("handle_player_info must emit MetadataRequest::Rank");
+    local_mgr.handle_connected_to_server(&QueuedEvent::ConnectedToServer { connection_id: 1 });
+    local_mgr.standalone_player_info(
+        &QueuedEvent::PlayerInfo { player_id: 10, connection_id: 1 }, || Some(7),
+    );
+    let rank_req = local_mgr.take_requests().into_iter().find_map(|r| match r {
+        QueuedEvent::RankRequest { rank, entity_id } => Some((entity_id, rank)),
+        _ => None,
+    }).expect("missing RankRequest");
     assert_eq!(EVENT_RANK_REQUEST, 66);
-    assert_eq!(rank_req, (RANK_REQUEST_FLAG, 7, 10));
+    assert_eq!(rank_req, (10, Some(7)));
 
     // Apply RankInfo(67) to GraphwarRankManager.
     let mut rank_mgr = GraphwarRankManager::default();
-    rank_mgr.set_rank(rank_req.2, (rank_req.0 == SET_RANK_INSERT).then_some(rank_req.1));
+    rank_mgr.set_rank(rank_req.0, rank_req.1);
     assert_eq!(rank_mgr.ranks.get(&10).copied(), Some(7));
 
     // Human player gets res://ranks/rank_7.svg; bot (no rank) falls back to no_hat.svg.

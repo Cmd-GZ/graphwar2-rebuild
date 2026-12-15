@@ -3808,10 +3808,11 @@ pub mod godot_host {
     use crate::graphwar_nodes::GraphwarNodes;
     use crate::graphwar_computer_player_manager::{self, BOT_FACE, BOT_HAT, SKIN_PER_TIER};
     use crate::graphwar_local_player_manager::{
-        GraphwarLocalPlayerManager, LocalPlayerProfile, MetadataRequest,
+        GraphwarLocalPlayerManager, LocalPlayerProfile,
     };
     use crate::graphwar_player_config::GraphwarPlayerConfig;
-    use crate::graphwar_rank_manager::{GraphwarRankManager, SET_RANK_INSERT};
+    use crate::graphwar_rank_manager::GraphwarRankManager;
+    use crate::graphwar_event_queue::QueuedEvent;
     use crate::graphwar_remote_event_handler::INITIAL_PLAYER_SOLDIERS;
     use crate::graphwar_texture_loader::{
         load_texture_resource, GodotTextureLoader, DEFAULT_ASSETS_ROOT, FACES, HATS, SKINS,
@@ -4632,7 +4633,7 @@ pub mod godot_host {
                 team1_rows: HashMap::new(),
                 team2_rows: HashMap::new(),
                 state: LiveSetupState {
-                    local_player_mgr: GraphwarLocalPlayerManager::new(cfg_profile),
+                    local_player_mgr: GraphwarLocalPlayerManager::standalone(cfg_profile),
                     rank_mgr: GraphwarRankManager::default(),
                     players: Vec::new(),
                     modes: ROOM_DEFAULT_OPTIONS,
@@ -4673,11 +4674,7 @@ pub mod godot_host {
             f(control.core_mut(), &mut self.adapter())
         }
 
-        /// 创建本机房主对局并执行原版段位请求链：
-        /// `GraphwarLocalPlayerManager::handle_connected_to_server(1)` ->
-        /// `LiveCampaignControl::get_current_level_from_disk()` ->
-        /// `handle_player_info(pid, 1, level)` -> `MetadataRequest::Rank`(66) ->
-        /// `GraphwarRankManager::set_rank`(67) -> `RankIcon`。
+        /// 离线房间探针。读取本机玩家队列里的 RankRequest，再由段位管理器更新图标。
         pub fn create_local_room(&mut self, server_port: u16) {
             self.free_all_entry_rows();
             let profile = {
@@ -4689,27 +4686,22 @@ pub mod godot_host {
                     hat: cfg.hat.clone(),
                 }
             };
-            let mut local_mgr = GraphwarLocalPlayerManager::new(profile.clone());
-            let _ = local_mgr.handle_connected_to_server(1);
+            let mut local_mgr = GraphwarLocalPlayerManager::standalone(profile.clone());
+            local_mgr.handle_connected_to_server(&QueuedEvent::ConnectedToServer { connection_id: 1 });
             let mut rank_mgr = GraphwarRankManager::default();
-
             let pid = 1u32;
-            let campaign_level = LiveCampaignControl::get_current_level_from_disk();
-            let requests = local_mgr.handle_player_info(pid, 1, campaign_level);
-            let mut applied_rank: Option<u32> = None;
+            local_mgr.standalone_player_info(
+                &QueuedEvent::PlayerInfo { player_id: pid, connection_id: 1 },
+                LiveCampaignControl::get_current_level_from_disk,
+            );
             let mut rank_reqs: u64 = 0;
-            for req in requests {
-                if let MetadataRequest::Rank {
-                    flag,
-                    level,
-                    player_id,
-                } = req
-                {
+            for req in local_mgr.take_requests() {
+                if let QueuedEvent::RankRequest { entity_id, rank } = req {
                     rank_reqs += 1;
-                    rank_mgr.set_rank(player_id, (flag == SET_RANK_INSERT).then_some(level));
-                    applied_rank = rank_mgr.rank_of(player_id);
+                    rank_mgr.set_rank(entity_id, rank);
                 }
             }
+            let applied_rank = rank_mgr.rank_of(pid);
 
             self.state.local_player_mgr = local_mgr;
             self.state.rank_mgr = rank_mgr;
@@ -4778,7 +4770,7 @@ pub mod godot_host {
                     None
                 }
             });
-            self.state.local_player_mgr.connection_id = client.local_connection_id.unwrap_or(0);
+            self.state.local_player_mgr.connection_id = client.local_player_mgr.borrow().connection_id;
             self.state.local_player_mgr.player_ids = client.local_player_ids().to_vec();
 
             self.state.rank_mgr.ranks.clear();

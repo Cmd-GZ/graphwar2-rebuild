@@ -34,7 +34,7 @@ pub fn recording_views(
     mode: FunctionMode,
     server: &[Msg],
 ) -> Result<RecordingViews, String> {
-    let mut client = GraphwarGameClient::new(None, None, || None);
+    let mut client = GraphwarGameClient::new(None, None);
     let mut host =
         ModuleContainerRemoteHost::new(client.event_queue.clone(), Rc::downgrade(&client.modules));
     host.dispatch_graphwar_event(GraphwarEvent::FunctionModeInfo(FunctionModeInfoEvent {

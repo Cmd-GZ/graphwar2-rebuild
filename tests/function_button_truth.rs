@@ -150,7 +150,7 @@ fn original_ready_and_installed_button_subscribers() {
         caret: 0,
     }));
     let backend = Rc::new(RefCell::new(GraphwarBackend::new()));
-    backend.borrow_mut().client = Some(GraphwarGameClient::new(None, None, || None));
+    backend.borrow_mut().client = Some(GraphwarGameClient::new(None, None));
     let mut sequences = 0;
     let mut long_press = false;
     for line in TRUTH.lines() {

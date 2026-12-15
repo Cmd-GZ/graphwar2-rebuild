@@ -18,7 +18,8 @@
 //!
 //! arm64 三个闭包 `0x411d4c` / `0x411d7c` / `0x411dac` 各有 48 B，
 //! 用 `adr x1, <handler>` 把方法地址交给 `WeakCaller::call`。
-//! Linux 构造及回调的队列记录见 `tools/game_client_oracle.py` 和 `tests/game_client_truth.rs`。
+//! Linux 装配的队列记录见 `tools/game_client_oracle.py`。Mac 四版双架构均保留独立
+//! `new`，构造器、重连和资料请求的跨架构对照见 `tools/local_player_oracle.py`。
 //!
 //! ⚠️ **纠 `docs/112` §9.3**：`0x51a610` 不是"只有一条 `panic_fmt` 出口的空处理"。
 //! x86 与 arm64 **两边都是** `Vec::retain`（把 `player_ids` 里等于该 id 的全部删掉），
@@ -32,7 +33,10 @@
 //! | `player_info_event` | 13 | `handle_player_info` | 观测（闭包 `0x411d7c` + 方法内 `cmp` 13） |
 //! | `entity_removed_event` | 14 | `handle_entity_removed_event` | 观测（闭包 `0x411dac` + 方法内 `cmp` 14） |
 //!
-//! ## 3. 数据形状（逐位）
+//! ## 3. 数据形状
+//!
+//! 〔观测〕十份原版构造器都只清 +0x18 的 4 B，+0x1c 的填充值到连接成功时才被覆盖。
+//! 〔推断〕两项合成 `Option<u32>`。判别字和载荷的字节位置不唯一确定源码拼法。
 //!
 //! ```text
 //! +0x00 cap   +0x08 ptr   +0x10 len      ← Vec<u32>：**我的** player_id 列（同一条连接可以有多条）
@@ -41,7 +45,7 @@
 //! +0x20 Weak  自身
 //! +0x28 Rc    事件通道（+0x10 borrow 标志、+0x18 emit 入口）
 //! +0x30       模块容器（`get_module_wk` 的 self）
-//! +0x38 Rc<RefCell<本机玩家配置>>：+0x10 strong/borrow、配置从 +0x18 起
+//! +0x38 Option<Rc<RefCell<本机玩家配置>>>：+0x10 borrow、配置从 +0x18 起
 //!             配置里的四个 String 依次在 +0x18 / +0x30 / +0x48 / +0x60
 //!             （名字 / 皮肤 / 脸 / 帽子；每处 24 字节，字段序 cap/ptr/len）
 //! ```
@@ -60,14 +64,8 @@
 //! self.player_ids.len = 0               ; 最后一句 str xzr, [x19, #0x10]
 //! ```
 //!
-//! 语义（**推断**，缺的是 ws 上"服务端收到 8 之后干什么"那一侧）：
-//! 服务端告诉我"你连上了，连接号 = N"，于是本机（1）记住 N、（2）请求为这个连接
-//! 建一个玩家实体、（3）把旧的 id 列表清空。
-//!
-//! ⇒ **"本机玩家"的单一真相就在这两个字段**：`+0x18`（有没有连上）与 `+0x1c`（我的连接号），
-//! 再加上 `+0x00/+0x08/+0x10` 那个 `Vec<u32>`（我名下的所有 `player_id`）。
-//! `handle_player_info` 是唯一往这个 `Vec` 里写的地方，而它**只接受**
-//! `payload.connection_id == self.connection_id` 的那些 `player_info`。
+//! 〔观测〕本机保存连接号、请求建玩家、清空旧 ID。只有已连接且连接号一致的
+//! `player_info` 会追加到 `player_ids`。原版队列和本机回环对照见验证文档 §73、§88。
 //!
 //! ## 5. `handle_player_info` 与那 5 条请求（逐位）
 //!
@@ -218,23 +216,19 @@
 //! `0x478fc0` 插表之后按顺序发 59/50/52/54/66（`docs/161` §2 第 18 行），
 //! 所以本模块**不该**替一个 Bot 再申报一遍。
 //!
-//! ⚠️ 门的**可达性**（运行时两局都是这样，见 `docs/06-verification.md` (6-46)）：门④（"`Vec` 旧长 == 0"）先拦住，
-//! 而 `handle_connected_to_server` 会把 `Vec` 清空 ⇒ ⑤ 只在"本连接连上之后的**第一个**
-//! `player_info`"上求值一次。实测那个第一发永远是本机玩家自己（LAN 进大厅时就建好，pid 229），
-//! Bot 永远晚到（`vec_len ≥ 1`）⇒ 两局里 ⑤ 的**命中分支没走到**，走的是 `0x51a084`（未命中）。
-//! 这条门要触发的场景是"本连接的第一个玩家是 Bot"（纯 Bot 客户端 / 连接重建），本次没有造出来。
+//! 〔观测〕早期两局里 Bot 都在另一名玩家之后到达。验证文档 §88 合成首位为 Bot 的
+//! 输入，十份原版均保留其 ID 且不发送资料。名单清空后再次查表，重连也会清表。
 //!
 //! ## 10. 复跑
 //!
 //! ```bash
-//! ../.venv/bin/python tools/addr_probe.py dis 0x517690   # 3 条订阅 + 内联构造的 8 条写入点
-//! ../.venv/bin/python tools/addr_probe.py dis 0x519f40   # 5 条请求 + 五个 tag + 五道门
-//! ../.venv/bin/python tools/addr_probe.py dis 0x51a570   # connected → NewPlayerRequest(8)
-//! ../.venv/bin/python tools/addr_probe.py dis 0x51a610   # 删一条（不发）
-//! ../.venv/bin/python tools/addr_probe.py dis 0x51a730   # 跳板 → 0x51a570（另两条 0x51a710/0x51a6f0）
+//! .reference/venv/bin/python tools/local_player_oracle.py --check
+//! .reference/venv/bin/python tools/addr_probe.py dis 0x517690   # 3 条订阅 + 内联构造的 8 条写入点
+//! .reference/venv/bin/python tools/addr_probe.py dis 0x519f40   # 5 条请求 + 五个 tag + 五道门
+//! .reference/venv/bin/python tools/addr_probe.py dis 0x51a570   # connected → NewPlayerRequest(8)
+//! .reference/venv/bin/python tools/addr_probe.py dis 0x51a610   # 删一条（不发）
+//! .reference/venv/bin/python tools/addr_probe.py dis 0x51a730   # 跳板 → 0x51a570（另两条 0x51a710/0x51a6f0）
 //! ```
-
-use crate::events::Event;
 
 /// `connected_to_server_event` 的判别值。
 pub const EVENT_CONNECTED_TO_SERVER: u16 = 7;
@@ -340,99 +334,14 @@ pub struct LocalPlayerProfile {
     pub hat: String,
 }
 
-/// 那 5 条一次性请求。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MetadataRequest {
-    /// `name_request_event`(59)：`{String, u32}`。
-    Name {
-        /// 本机名字。
-        name: String,
-        /// 我名下的 player_id。
-        player_id: u32,
-    },
-    /// `skin_graphics_request_event`(50)：`{String, u32}`。
-    Skin {
-        /// 本机皮肤名。
-        skin: String,
-        /// 我名下的 player_id。
-        player_id: u32,
-    },
-    /// `face_graphics_request_event`(52)：`{String, u32}`。
-    Face {
-        /// 本机脸名。
-        face: String,
-        /// 我名下的 player_id。
-        player_id: u32,
-    },
-    /// `hat_graphics_request_event`(54)：`{String, u32}`。
-    Hat {
-        /// 本机帽子名。
-        hat: String,
-        /// 我名下的 player_id。
-        player_id: u32,
-    },
-    /// `rank_request_event`(66)：`{1, level, player_id}`（三个 dword）。
-    Rank {
-        /// `+0x08`：恒为 1。
-        flag: u32,
-        /// `+0x0c`：当前战役关（没有就是 0）。
-        level: u32,
-        /// `+0x10`：我名下的 player_id。
-        player_id: u32,
-    },
-}
-
-impl MetadataRequest {
-    /// 该请求的事件判别值。
-    pub const fn tag(&self) -> u16 {
-        match self {
-            Self::Name { .. } => EVENT_NAME_REQUEST,
-            Self::Skin { .. } => EVENT_SKIN_GRAPHICS_REQUEST,
-            Self::Face { .. } => EVENT_FACE_GRAPHICS_REQUEST,
-            Self::Hat { .. } => EVENT_HAT_GRAPHICS_REQUEST,
-            Self::Rank { .. } => EVENT_RANK_REQUEST,
-        }
-    }
-
-    /// 该请求指向的 `player_id`。
-    pub const fn player_id(&self) -> u32 {
-        match self {
-            Self::Name { player_id, .. }
-            | Self::Skin { player_id, .. }
-            | Self::Face { player_id, .. }
-            | Self::Hat { player_id, .. }
-            | Self::Rank { player_id, .. } => *player_id,
-        }
-    }
-
-    /// 该请求的载荷字节数（前四条 0x20，第五条 12）。
-    pub const fn payload_size(&self) -> usize {
-        match self {
-            Self::Rank { .. } => 12,
-            _ => STRING_REQUEST_PAYLOAD_SIZE,
-        }
-    }
-
-    /// 该请求在 `crate::events::Event` 里的变体（发件箱只记这个）。
-    pub const fn event(&self) -> Event {
-        match self {
-            Self::Name { .. } => Event::NameRequest,
-            Self::Skin { .. } => Event::SkinGraphicsRequest,
-            Self::Face { .. } => Event::FaceGraphicsRequest,
-            Self::Hat { .. } => Event::HatGraphicsRequest,
-            Self::Rank { .. } => Event::RankRequest,
-        }
-    }
-}
-
-use std::cell::RefCell;
-use std::rc::{Rc, Weak};
 use crate::graphwar_computer_player_manager::ComputerPlayers;
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::weak_caller::WeakCaller;
 use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_player_config::GraphwarPlayerConfig;
+use crate::weak_caller::WeakCaller;
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
 
 impl From<LocalPlayerProfile> for GraphwarPlayerConfig {
     fn from(profile: LocalPlayerProfile) -> Self {
@@ -449,23 +358,6 @@ impl From<LocalPlayerProfile> for GraphwarPlayerConfig {
     }
 }
 
-impl MetadataRequest {
-    fn queued(&self) -> QueuedEvent {
-        let entity_id = self.player_id();
-        match self {
-            Self::Name { name, .. } => QueuedEvent::NameRequest { entity_id, name: name.clone() },
-            Self::Skin { skin, .. } =>
-                QueuedEvent::SkinGraphicsRequest { entity_id, graphics_str: skin.clone() },
-            Self::Face { face, .. } =>
-                QueuedEvent::FaceGraphicsRequest { entity_id, graphics_str: face.clone() },
-            Self::Hat { hat, .. } =>
-                QueuedEvent::HatGraphicsRequest { entity_id, graphics_str: hat.clone() },
-            Self::Rank { flag, level, .. } =>
-                QueuedEvent::RankRequest { entity_id, rank: (*flag != 0).then_some(*level) },
-        }
-    }
-}
-
 /// 本机玩家管理器。
 ///
 /// # 事件流（任务 74 补，`wired` 的第二件；见模块文档 §9）
@@ -477,33 +369,44 @@ impl MetadataRequest {
 /// `0x51a3f5`/`0x51a451`），`handle_connected_to_server` 里 8（`0x51a5bb` 重入队）。
 /// `handle_entity_removed_event` 体内**零** `add_event`。
 ///
-/// 〔观测〕`0x517945..0x517a87` 内联构造。弱自引用、共享队列、弱容器、可选配置
+/// 〔观测〕`0x517946..0x517a87` 内联构造。弱自引用、共享队列、弱容器、可选配置
 /// 分别在 +32 / +40 / +48 / +56。订阅的闭包只增加弱计数。
 #[repr(C)]
 #[derive(Debug, Clone)]
 pub struct GraphwarLocalPlayerManager {
     pub player_ids: Vec<u32>,
-    pub connected: u32,
-    pub connection_id: u32,
+    pub connection_id: Option<u32>,
     weak_self: Weak<RefCell<Self>>,
     queue: Rc<RefCell<GraphwarEventQueue>>,
     modules: Weak<RefCell<GraphwarModuleContainer>>,
     pub config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
 }
 
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    use std::mem::{offset_of, size_of};
+    type M = GraphwarLocalPlayerManager;
+    assert!(size_of::<M>() == 64);
+    assert!(offset_of!(M, player_ids) == PLAYER_IDS_OFFSET);
+    assert!(offset_of!(M, connection_id) == CONNECTED_OFFSET);
+    assert!(offset_of!(M, weak_self) == 32);
+    assert!(offset_of!(M, queue) == EVENT_CHANNEL_OFFSET);
+    assert!(offset_of!(M, modules) == MODULE_CONTAINER_OFFSET);
+    assert!(offset_of!(M, config) == PLAYER_CONFIG_OFFSET);
+};
+
 impl Default for GraphwarLocalPlayerManager {
     fn default() -> Self {
-        Self::new(LocalPlayerProfile::default())
+        Self::standalone(LocalPlayerProfile::default())
     }
 }
 
 impl GraphwarLocalPlayerManager {
     /// 独立的界面探针使用私有队列。
-    pub fn new(profile: LocalPlayerProfile) -> Self {
+    pub fn standalone(profile: LocalPlayerProfile) -> Self {
         Self {
             player_ids: Vec::new(),
-            connected: 0,
-            connection_id: 0,
+            connection_id: None,
             weak_self: Weak::new(),
             queue: Rc::default(),
             modules: Weak::new(),
@@ -511,98 +414,82 @@ impl GraphwarLocalPlayerManager {
         }
     }
 
-    /// Linux `0x5179d4`、`0x517a27`、`0x517a77`。由调用端提供当前关卡查询，
-    /// 对应 `0x51a408` 的 `get_current_level`。
-    pub fn register(
+    /// Linux `0x517946..0x517a87`、Mac 2.0.60 arm64 `0x335c0`。
+    pub fn new(
         handler: &mut GraphwarEventHandler,
         queue: Rc<RefCell<GraphwarEventQueue>>,
         modules: Weak<RefCell<GraphwarModuleContainer>>,
         config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
-        current_level: impl Fn() -> Option<u32> + 'static,
     ) -> Rc<RefCell<Self>> {
-        let local = Rc::new_cyclic(|weak| RefCell::new(Self {
-            player_ids: Vec::new(),
-            connected: 0,
-            connection_id: 0,
-            weak_self: weak.clone(),
-            queue,
-            modules,
-            config,
-        }));
+        Self::with_level_override(handler, queue, modules, config, None)
+    }
+
+    /// 离线回环和验收测试可以在原版读盘点提供关卡。
+    pub fn with_level_override(
+        handler: &mut GraphwarEventHandler,
+        queue: Rc<RefCell<GraphwarEventQueue>>,
+        modules: Weak<RefCell<GraphwarModuleContainer>>,
+        config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
+        level_override: Option<Box<dyn Fn() -> Option<u32>>>,
+    ) -> Rc<RefCell<Self>> {
+        let local = Rc::new_cyclic(|weak| {
+            RefCell::new(Self {
+                player_ids: Vec::new(),
+                connection_id: None,
+                weak_self: weak.clone(),
+                queue,
+                modules,
+                config,
+            })
+        });
         local
             .borrow_mut()
-            .subscribe_to_events_event_handler(handler, current_level);
+            .subscribe_to_events_event_handler(handler, level_override);
         local
     }
 
     fn subscribe_to_events_event_handler(
         &mut self,
         handler: &mut GraphwarEventHandler,
-        current_level: impl Fn() -> Option<u32> + 'static,
+        level_override: Option<Box<dyn Fn() -> Option<u32>>>,
     ) {
         let connected = self.weak_self.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIPTIONS[0].name, move |event| {
-                WeakCaller::call(
-                    connected.clone(),
-                    |local, event| {
-                        let &QueuedEvent::ConnectedToServer { connection_id } = event else {
-                            panic!("expected ConnectedToServer");
-                        };
-                        local.handle_connected_to_server(connection_id);
-                    },
-                    event,
-                );
+                WeakCaller::call(connected.clone(), Self::handle_connected_to_server, event);
             })
         );
         let player = self.weak_self.clone();
-        assert!(
-            handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
-                WeakCaller::call(
-                    player.clone(),
-                    |local, (event, current_level)| {
-                        let &QueuedEvent::PlayerInfo {
-                            player_id,
-                            connection_id,
-                        } = event
-                        else {
-                            panic!("expected PlayerInfo");
-                        };
-                        local.player_info(
-                            player_id,
-                            connection_id,
-                            current_level,
-                            |id, modules| {
-                                GraphwarModuleContainer::get_module_wk::<ComputerPlayers>(modules)
-                                    .unwrap()
-                                    .borrow()
-                                    .is_computer_player(id)
-                            },
-                        );
-                    },
-                    (event, &current_level),
-                );
-            })
-        );
+        if let Some(read) = level_override {
+            // 离线测试或受控回环。正式客户端下方的闭包仅捕获 Weak。
+            assert!(
+                handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
+                    WeakCaller::call(
+                        player.clone(),
+                        |m, (ev, reader)| m.player_info(ev, reader),
+                        (event, &read),
+                    );
+                })
+            );
+        } else {
+            assert!(
+                handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
+                    WeakCaller::call(player.clone(), Self::handle_player_info, event);
+                })
+            );
+        }
         let removed = self.weak_self.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIPTIONS[2].name, move |event| {
-                WeakCaller::call(
-                    removed.clone(),
-                    |local, event| {
-                        let &QueuedEvent::EntityRemoved { entity_id } = event else {
-                            panic!("expected EntityRemoved");
-                        };
-                        local.handle_entity_removed_event(entity_id);
-                    },
-                    event,
-                );
+                WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
             })
         );
     }
 
     pub fn local_profile(&self) -> LocalPlayerProfile {
-        let Some(config) = &self.config else { return LocalPlayerProfile::default() };
+        let Some(config) = &self.config else {
+            return LocalPlayerProfile::default();
+        };
         let config = config.borrow();
         LocalPlayerProfile {
             name: config.name.clone(),
@@ -613,105 +500,113 @@ impl GraphwarLocalPlayerManager {
     }
 
     /// Linux `0x51a570`。先写两个 u32，再请求玩家，最后清除旧 ID。
-    pub fn handle_connected_to_server(&mut self, connection_id: u32) -> u32 {
-        self.connected = 1;
-        self.connection_id = connection_id;
-        // 原版此处 emit(NewPlayerRequest { connection_id })；返回它作为可断言的载荷。
-        self.queue.borrow_mut().add_event(QueuedEvent::NewPlayerRequest { connection_id });
+    pub fn handle_connected_to_server(&mut self, event: &QueuedEvent) {
+        let &QueuedEvent::ConnectedToServer { connection_id } = event else {
+            panic!("expected ConnectedToServer");
+        };
+        self.connection_id = Some(connection_id);
+        self.queue
+            .borrow_mut()
+            .add_event(QueuedEvent::NewPlayerRequest { connection_id });
         self.player_ids.clear();
-        connection_id
     }
 
-    /// `handle_player_info`：过滤 → push → **首次入列**时给 5 条请求。
-    ///
-    /// `level` 对应 `campaign_control::get_current_level()`（`Some` 用它，`None` 用 0）。
-    ///
-    /// 这里**没有** Bot 表可查 ⇒ 第五道门恒为"未命中"（等价于原版表为空那一支）。
-    pub fn handle_player_info(
-        &mut self,
-        player_id: u32,
-        connection_id: u32,
-        level: Option<u32>,
-    ) -> Vec<MetadataRequest> {
-        self.handle_player_info_with_bots(player_id, connection_id, level, |_| false)
+    /// Linux `0x519f40`。在前四条请求已入队、尚未借用队列发送第五条时读当前关卡。
+    pub fn handle_player_info(&mut self, event: &QueuedEvent) {
+        #[cfg(feature = "gdext-bindings")]
+        self.player_info(
+            event,
+            crate::graphwar_campaign_control::LiveCampaignControl::get_current_level_from_disk,
+        );
+        #[cfg(not(feature = "gdext-bindings"))]
+        self.player_info(event, || None);
     }
 
-    /// `handle_player_info` + **第五道门**（模块文档 §9.1，`0x519fb1`→`0x51a058`）。
-    ///
-    /// `is_computer_player(pid)` 回答"这个 `player_id` 在 `GraphwarComputerPlayerManager`
-    /// 的 Bot 表里吗"（原版是 `get_module_wk::<GraphwarComputerPlayerManager>` 之后一次哈希查，
-    /// 只管"在不在"，不读 `BotData` 的任何字段 ⇒ 传 `|id| bots.get(id).is_some()` 即可）。
-    ///
-    /// 三条要注意的**顺序**（逐位，`0x519f7b`–`0x51a058`）：
-    /// 1. `push` 在门⑤**之前** ⇒ 即使是 Bot，它的 id 也照样进 [`Self::player_ids`]；
-    /// 2. 门④（旧长 == 0）先拦 ⇒ 门⑤ 只对"本连接的第一个 player_info"求值一次；
-    /// 3. 门⑤命中 ⇒ 直接收尾，**一条请求都不发**（`0x51a058 je 0x51a0e0`）。
-    pub fn handle_player_info_with_bots(
-        &mut self,
-        player_id: u32,
-        connection_id: u32,
-        level: Option<u32>,
-        is_computer_player: impl Fn(u32) -> bool,
-    ) -> Vec<MetadataRequest> {
-        self.player_info(player_id, connection_id, || level, |id, _| is_computer_player(id))
-    }
-
-    fn player_info(
-        &mut self,
-        player_id: u32,
-        connection_id: u32,
-        level: impl FnOnce() -> Option<u32>,
-        is_computer_player: impl FnOnce(u32, &Weak<RefCell<GraphwarModuleContainer>>) -> bool,
-    ) -> Vec<MetadataRequest> {
-        if self.connected != 1 {
-            return Vec::new();
+    fn player_info(&mut self, event: &QueuedEvent, read: impl FnOnce() -> Option<u32>) {
+        let Some(player_id) = self.record_player(event) else {
+            return;
+        };
+        // 0x519fb1..0x51a45c。先查机器人表再判配置。Rc 保留到请求发完，
+        // 但只读借用在 0x51a084 已释放。
+        let bots =
+            GraphwarModuleContainer::get_module_wk::<ComputerPlayers>(&self.modules).unwrap();
+        if bots.borrow().is_computer_player(player_id) {
+            return;
         }
-        if connection_id != self.connection_id {
-            return Vec::new();
+        self.request_profile(player_id, read);
+    }
+
+    fn record_player(&mut self, event: &QueuedEvent) -> Option<u32> {
+        let &QueuedEvent::PlayerInfo {
+            player_id,
+            connection_id,
+        } = event
+        else {
+            panic!("expected PlayerInfo");
+        };
+        if self.connection_id != Some(connection_id) {
+            return None;
         }
         let first = self.player_ids.is_empty();
         self.player_ids.push(player_id);
-        if !first {
-            return Vec::new();
-        }
-        // ⑤ 本连接的第一个玩家是个 Bot ⇒ Bot 的身份由 add_computer_player 自己申报过了
-        if is_computer_player(player_id, &self.modules) || self.config.is_none() {
-            return Vec::new();
-        }
-        let profile = self.local_profile();
-        let mut requests = vec![
-            MetadataRequest::Name { name: profile.name, player_id },
-            MetadataRequest::Skin { skin: profile.skin, player_id },
-            MetadataRequest::Face { face: profile.face, player_id },
-            MetadataRequest::Hat { hat: profile.hat, player_id },
-        ];
-        for request in &requests {
-            self.queue.borrow_mut().add_event(request.queued());
-        }
-        let rank = MetadataRequest::Rank {
-            flag: RANK_REQUEST_FLAG,
-            level: level().unwrap_or(0),
-            player_id,
+        first.then_some(player_id)
+    }
+
+    fn request_profile(&self, entity_id: u32, read: impl FnOnce() -> Option<u32>) {
+        let Some(config) = &self.config else { return };
+        // 十份原版均按 queue.borrow_mut → config.borrow 的次序逐条发送，见 §88。
+        self.queue.borrow_mut().add_event(QueuedEvent::NameRequest {
+            entity_id,
+            name: config.borrow().name.clone(),
+        });
+        self.queue
+            .borrow_mut()
+            .add_event(QueuedEvent::SkinGraphicsRequest {
+                entity_id,
+                graphics_str: config.borrow().saved_skin.clone(),
+            });
+        self.queue
+            .borrow_mut()
+            .add_event(QueuedEvent::FaceGraphicsRequest {
+                entity_id,
+                graphics_str: config.borrow().saved_face.clone(),
+            });
+        self.queue
+            .borrow_mut()
+            .add_event(QueuedEvent::HatGraphicsRequest {
+                entity_id,
+                graphics_str: config.borrow().saved_hat.clone(),
+            });
+        let level = read().unwrap_or(0);
+        self.queue.borrow_mut().add_event(QueuedEvent::RankRequest {
+            entity_id,
+            rank: Some(level),
+        });
+    }
+
+    /// Linux `0x51a610`、Android `0x411c9c`。删除全部同 ID 项。
+    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
+        let &QueuedEvent::EntityRemoved { entity_id } = event else {
+            panic!("expected EntityRemoved");
         };
-        self.queue.borrow_mut().add_event(rank.queued());
-        requests.push(rank);
-        requests
-    }
-
-    /// `handle_entity_removed_event`：把该 id 从 [`Self::player_ids`] 里**全部**删掉。
-    ///
-    /// 逐位：`Vec::retain`（x86 `0x51a610`、arm64 `0x411c9c` 两边同形）。返回删了几个。
-    /// `0x51a610` 体内**没有** `add_event` ⇒ 这条处理器不发事件。
-    pub fn handle_entity_removed_event(&mut self, entity_id: u32) -> usize {
-        let before = self.player_ids.len();
         self.player_ids.retain(|id| *id != entity_id);
-        before - self.player_ids.len()
     }
 
-    /// 取走发件箱（与原版 `GraphwarEventQueue` 的"取空"同口径）。
-    pub fn take_outbox(&mut self) -> Vec<Event> {
-        assert_eq!(self.weak_self.strong_count(), 0, "shared player queue");
-        self.queue.borrow_mut().drain_tags()
+    /// 界面探针用的独立配置没有模块容器和机器人。
+    pub fn standalone_player_info(
+        &mut self,
+        event: &QueuedEvent,
+        read: impl FnOnce() -> Option<u32>,
+    ) {
+        assert!(self.weak_self.ptr_eq(&Weak::new()), "registered player");
+        if let Some(player_id) = self.record_player(event) {
+            self.request_profile(player_id, read);
+        }
+    }
+
+    pub fn take_requests(&mut self) -> Vec<QueuedEvent> {
+        assert!(self.weak_self.ptr_eq(&Weak::new()), "shared player queue");
+        self.queue.borrow_mut().drain_entries()
     }
 
     /// 发件箱里有几条。
@@ -726,7 +621,7 @@ impl GraphwarLocalPlayerManager {
 
     /// 是否已经知道"我是谁"。
     pub fn is_connected(&self) -> bool {
-        self.connected == 1
+        self.connection_id.is_some()
     }
 }
 
@@ -734,127 +629,40 @@ impl GraphwarLocalPlayerManager {
 mod inline_tests {
     use super::*;
 
-    fn mgr() -> GraphwarLocalPlayerManager {
-        GraphwarLocalPlayerManager::new(LocalPlayerProfile {
-            name: "Ann".into(),
-            skin: "skin_1".into(),
-            face: "face_2".into(),
-            hat: "hat_3".into(),
-        })
-    }
-
-    #[test]
-    fn five_requests_in_order() {
-        let mut m = mgr();
-        assert!(m.handle_player_info(11, 100, None).is_empty(), "还没连上 ⇒ 一条都不发");
-        m.handle_connected_to_server(100);
-        let reqs = m.handle_player_info(11, 100, Some(4));
-        let tags: Vec<u16> = reqs.iter().map(|r| r.tag()).collect();
-        assert_eq!(tags, vec![59, 50, 52, 54, 66]);
-        assert_eq!(reqs.iter().map(|r| r.player_id()).collect::<Vec<_>>(), vec![11; 5]);
-        match &reqs[4] {
-            MetadataRequest::Rank { flag, level, player_id } => {
-                assert_eq!((*flag, *level, *player_id), (1, 4, 11));
-            }
-            other => panic!("第五条必须是 Rank，得到 {other:?}"),
-        }
-        // 第二条 `player_info` 不再发请求。
-        assert!(m.handle_player_info(12, 100, Some(4)).is_empty());
-        assert_eq!(m.player_ids, vec![11, 12]);
-    }
-
-    #[test]
-    fn retain_removes_every_match() {
-        let mut m = mgr();
-        m.handle_connected_to_server(7);
-        m.handle_player_info(5, 7, None);
-        m.player_ids.push(5);
-        assert_eq!(m.handle_entity_removed_event(5), 2);
-        assert!(m.player_ids.is_empty());
-    }
-
     /// `new` 的三条订阅在代码侧落地（顺序 = `0x5179d4` / `0x517a27` / `0x517a77`）。
     #[test]
     fn new_registers_the_three_subscriptions() {
         let mut handler = GraphwarEventHandler::new();
-        let m = GraphwarLocalPlayerManager::register(&mut handler, Rc::default(), Weak::new(), None, || None);
+        let m = GraphwarLocalPlayerManager::new(&mut handler, Rc::default(), Weak::new(), None);
         assert_eq!(Rc::weak_count(&m), 4);
         assert_eq!(std::mem::size_of::<GraphwarLocalPlayerManager>(), 64);
-        for name in ["connected_to_server_event", "player_info_event", "entity_removed_event"] {
+        for name in [
+            "connected_to_server_event",
+            "player_info_event",
+            "entity_removed_event",
+        ] {
             assert_eq!(handler.subscriber_count(name), 1);
         }
         assert_eq!(m.borrow().outbox_len(), 0);
     }
 
-    /// 发方向 6 条（模块文档 §9）：connected → 1 条 (8)；首次 player_info → 5 条
-    /// 59/50/52/54/66；第二次 → 0；`entity_removed` → 0（`0x51a610` 无 `add_event`）。
     #[test]
-    fn outbox_tracks_the_six_emitters() {
-        let mut m = mgr();
-        m.handle_connected_to_server(100);
-        assert_eq!(m.take_outbox(), vec![Event::NewPlayerRequest]);
-
-        m.handle_player_info(11, 100, Some(4));
-        assert_eq!(
-            m.take_outbox(),
-            vec![
-                Event::NameRequest,
-                Event::SkinGraphicsRequest,
-                Event::FaceGraphicsRequest,
-                Event::HatGraphicsRequest,
-                Event::RankRequest,
-            ]
-        );
-
-        assert!(m.handle_player_info(12, 100, Some(4)).is_empty());
-        assert!(m.outbox_len() == 0, "第二次 player_info 不发请求");
-
-        m.handle_entity_removed_event(11);
-        assert!(m.outbox_len() == 0, "删一条不发事件（0x51a610 无 add_event）");
-    }
-
-    /// 两条门的反面对照（模块文档 §9 ②③）：没连上 / 连接号不匹配 ⇒ 一条都不发。
-    #[test]
-    fn two_gates_block_before_any_request() {
-        let mut m = mgr();
-        assert!(m.handle_player_info(11, 100, None).is_empty(), "② connected != 1");
-        assert!(m.outbox_len() == 0);
-        m.handle_connected_to_server(100);
-        let _ = m.take_outbox();
-        assert!(m.handle_player_info(11, 101, None).is_empty(), "③ connection_id 不匹配");
-        assert!(m.outbox_len() == 0);
-    }
-
-    /// 第五道门（§9.1，`0x519fb1`→`0x51a058`）：本连接的第一个 `player_id` 是个 Bot
-    /// ⇒ **一条都不发**；而且它照样进了 `player_ids`（`push` 在门之前，`0x519f91`）。
-    #[test]
-    fn gate_five_blocks_requests_for_a_bot_first_player() {
-        let mut m = mgr();
-        m.handle_connected_to_server(228);
-        let _ = m.take_outbox();
-        let bots = [232u32, 235];
-        let reqs = m.handle_player_info_with_bots(232, 228, Some(7), |id| bots.contains(&id));
-        assert!(reqs.is_empty(), "第一个玩家是 Bot ⇒ 5 连发被门⑤拦掉");
-        assert!(m.outbox_len() == 0);
-        assert_eq!(m.player_ids, vec![232], "push 在门⑤之前，Bot 的 id 也进 Vec");
-
-        // 反面对照：同一个 id、表里没有它 ⇒ 5 连发照发（这就是两局运行时观测到的那条路）。
-        let mut n = mgr();
-        n.handle_connected_to_server(228);
-        let _ = n.take_outbox();
-        let reqs = n.handle_player_info_with_bots(229, 228, None, |id| bots.contains(&id));
-        assert_eq!(reqs.len(), 5, "非 Bot ⇒ 门⑤未命中，5 连发照发");
-    }
-
-    /// 门④ 先于门⑤：第二个 `player_info` 即使是 Bot 也不会再发请求（两局运行时都是这条路）。
-    #[test]
-    fn gate_four_runs_before_gate_five() {
-        let mut m = mgr();
-        m.handle_connected_to_server(228);
-        let _ = m.take_outbox();
-        assert_eq!(m.handle_player_info(229, 228, None).len(), 5);
-        let _ = m.take_outbox();
-        assert!(m.handle_player_info_with_bots(232, 228, None, |id| id == 232).is_empty());
-        assert_eq!(m.player_ids, vec![229, 232]);
+    fn wrong_tag_panics_before_any_write() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        for callback in [
+            GraphwarLocalPlayerManager::handle_connected_to_server,
+            GraphwarLocalPlayerManager::handle_player_info,
+            GraphwarLocalPlayerManager::handle_entity_removed_event,
+        ] {
+            let mut m = GraphwarLocalPlayerManager::default();
+            assert!(catch_unwind(AssertUnwindSafe(|| callback(
+                &mut m,
+                &QueuedEvent::TickRequest
+            )))
+            .is_err());
+            assert!(m.player_ids.is_empty());
+            assert!(!m.is_connected());
+            assert_eq!(m.outbox_len(), 0);
+        }
     }
 }

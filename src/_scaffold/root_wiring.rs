@@ -89,7 +89,7 @@ use crate::graphwar_life_manager::{
     LifeState,
 };
 use crate::graphwar_local_player_manager::{
-    GraphwarLocalPlayerManager, LocalPlayerProfile, MetadataRequest,
+    GraphwarLocalPlayerManager, LocalPlayerProfile,
 };
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
 use crate::graphwar_module_container::{self, GraphwarModuleContainer};
@@ -726,7 +726,7 @@ impl RootWiring {
         c.add_module(wiring.fresh_connection());
 
         // ③ GraphwarLocalPlayerManager —— 本机玩家（配置四个字段我方给空串）。
-        add(&mut c, GraphwarLocalPlayerManager::new(DEMO_LOCAL_PROFILE));
+        add(&mut c, GraphwarLocalPlayerManager::standalone(DEMO_LOCAL_PROFILE));
 
         // ④ GraphwarPlayerManager —— `player_id → connection_id` 那张表。
         let mut players = GraphwarPlayerManager::default();
@@ -1521,38 +1521,42 @@ impl RootWiring {
         //     首次 `handle_player_info`(0x519f40) 连发 59/50/52/54/66；
         //     第二次一条都不发；`handle_entity_removed_event`(0x51a610) 走 `Vec::retain`。
         //
-        // ⚠️ 末尾把三个字段**复位**到"没连上"（`connected` / `connection_id` / 空 id 表）——
+        // ⚠️ 末尾把连接号和玩家列表复位到初始状态——
         // 原版没有这个操作，这是探针的幂等口（`docs/16` §54.5 记了这条差异）。
         if let Some(local) = self.local_player_manager() {
             let mut m = local.borrow_mut();
-            out.push(("local_player.before_connect", m.handle_player_info(9013, 9030, None).len().to_string()));
-            m.handle_connected_to_server(9030);
-            out.push(("local_player.connected", (m.connected == 1).to_string()));
-            out.push(("local_player.conn", m.connection_id.to_string()));
+            let info = |player_id| QueuedEvent::PlayerInfo { player_id, connection_id: 9030 };
+            m.standalone_player_info(&info(9013), || None);
+            out.push(("local_player.before_connect", m.outbox_len().to_string()));
+            m.handle_connected_to_server(&QueuedEvent::ConnectedToServer { connection_id: 9030 });
+            out.push(("local_player.connected", m.is_connected().to_string()));
+            out.push(("local_player.conn", m.connection_id.unwrap().to_string()));
             out.push(("local_player.emitted_connect", m.outbox_len().to_string()));
-            let requests = m.handle_player_info(9013, 9030, Some(4));
-            let tags: Vec<String> = requests.iter().map(|r| r.tag().to_string()).collect();
+            m.standalone_player_info(&info(9013), || Some(4));
+            let requests = m.take_requests();
+            let tags: Vec<String> = requests.iter().skip(1).map(|r| (r.event() as u16).to_string()).collect();
             out.push(("local_player.tags", tags.join(",")));
             out.push((
                 "local_player.rank_req",
                 match requests.last() {
-                    Some(MetadataRequest::Rank { flag, level, player_id }) =>
-                        format!("{flag},{level},{player_id}"),
+                    Some(QueuedEvent::RankRequest { entity_id, rank: Some(level) }) =>
+                        format!("1,{level},{entity_id}"),
                     _ => "none".to_string(),
                 },
             ));
-            out.push(("local_player.emitted_requests", m.outbox_len().to_string()));
-            let second = m.handle_player_info(9014, 9030, Some(4)).len();
-            out.push(("local_player.second", second.to_string()));
+            out.push(("local_player.emitted_requests", requests.len().to_string()));
+            m.standalone_player_info(&info(9014), || Some(4));
+            out.push(("local_player.second", m.outbox_len().to_string()));
             out.push(("local_player.ids", m.player_ids.len().to_string()));
-            out.push(("local_player.removed", m.handle_entity_removed_event(9013).to_string()));
+            let before = m.player_ids.len();
+            m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9013 });
+            out.push(("local_player.removed", (before - m.player_ids.len()).to_string()));
             out.push(("local_player.ids_after", m.player_ids.len().to_string()));
             out.push(("local_player.subs", crate::graphwar_local_player_manager::SUBSCRIPTIONS.len().to_string()));
-            let _ = m.take_outbox();
+            let _ = m.take_requests();
             // 复位（幂等口，见上面的 ⚠️）
             m.player_ids.clear();
-            m.connected = 0;
-            m.connection_id = 0;
+            m.connection_id = None;
         }
 
         // ⑯ ColorManager（任务 77）：`add_team_color`(0x464d10) 发 (61) → `color_of` 读回

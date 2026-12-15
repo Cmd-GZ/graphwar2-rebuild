@@ -679,8 +679,7 @@ fn register_fresh_online_match_modules() -> OnlineModules {
     }
 
     // ---- ③ GraphwarLocalPlayerManager（`new` 内联在 0x517690 体内，3 条 subscribe）-----
-    // 状态 = `player_ids`（我名下的玩家，**对局数据**）+ `connected` / `connection_id`
-    // + 本机配置（`profile`，**不是**对局数据）。⇒ 配置结转、三个对局字段清空。
+    // 重置玩家列表和可选连接号，保留本机配置。
     {
         let before = read_of::<GraphwarLocalPlayerManager, _, _>(&container, |m| {
             m.player_ids.len() as i64
@@ -688,7 +687,7 @@ fn register_fresh_online_match_modules() -> OnlineModules {
         let profile: LocalPlayerProfile =
             read_of::<GraphwarLocalPlayerManager, _, _>(&container, |m| m.local_profile())
                 .unwrap_or_else(|| DEMO_LOCAL_PROFILE.clone());
-        let ok = rereg(&container, GraphwarLocalPlayerManager::new(profile));
+        let ok = rereg(&container, GraphwarLocalPlayerManager::standalone(profile));
         let after = read_of::<GraphwarLocalPlayerManager, _, _>(&container, |m| {
             m.player_ids.len() as i64
         });
@@ -1787,6 +1786,7 @@ mod tests {
             mode.borrow_mut().set_time_mode(TimeMode::TimerInf);
             let local = g.get_module::<GraphwarLocalPlayerManager>().expect("LocalPlayerManager");
             local.borrow().config.as_ref().unwrap().borrow_mut().name = String::from("cmdgz");
+            local.borrow_mut().connection_id = Some(0);
             local.borrow_mut().player_ids.push(229); // 对局数据 ⇒ 该清
             let players = g.get_module::<GraphwarPlayerManager>().expect("PlayerManager");
             players.borrow_mut().add_player(229, 7); // 对局数据 ⇒ 该清
@@ -1811,7 +1811,7 @@ mod tests {
             let local = local.borrow();
             assert_eq!(local.local_profile().name, "cmdgz", "本机配置必须结转（不是对局数据）");
             assert!(local.player_ids.is_empty(), "`player_ids` 是对局数据 ⇒ 必须清空");
-            assert_eq!(local.connected, 0, "`connected` 是对局数据 ⇒ 必须清空");
+            assert_eq!(local.connection_id, None, "新对局清空旧连接号");
             let plane = g.get_module::<GraphwarPlanePosManager>().expect("PlanePos");
             let plane_mgr = plane.borrow();
             assert!(

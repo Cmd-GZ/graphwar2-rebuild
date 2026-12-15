@@ -326,7 +326,7 @@ mod tests {
 
     #[test]
     fn client_subscriptions_follow_the_linux_construction_order() {
-        let client = crate::graphwar_game_client::GraphwarGameClient::new(None, None, || None);
+        let client = crate::graphwar_game_client::GraphwarGameClient::new(None, None);
         let mut actual: Vec<_> = client.event_handler.subscribers.iter()
             .flat_map(|(&tag, bucket)| bucket.keys().map(move |&id| (id, tag)))
             .collect();

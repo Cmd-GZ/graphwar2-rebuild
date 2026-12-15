@@ -37,7 +37,7 @@ struct Room {
 }
 
 fn prepare(case: &Value) -> Room {
-    let mut client = GraphwarGameClient::new(None, None, || None);
+    let mut client = GraphwarGameClient::new(None, None);
     client.event_handler.process_events();
     let mut host = ModuleContainerClientRemoteHost::new(
         client.event_queue.clone(),
@@ -310,7 +310,7 @@ fn calculated_points_through_receive_and_recording() {
             }
         }
         assert_eq!(packets.len(), expected.len(), "{name}: packet count");
-        let mut receiver = GraphwarGameClient::new(None, None, || None);
+        let mut receiver = GraphwarGameClient::new(None, None);
         receiver.add_game_recorder();
         let mut remote = ModuleContainerRemoteHost::new(
             receiver.event_queue.clone(),

@@ -2440,3 +2440,19 @@ cargo test --offline --test owner_sync_truth --test graphwar_team_manager --test
 〔观测〕八份 Mac 映像的符号均含 `Mutex<GraphwarTeamData>` 与 `Mutex<GraphwarPlanePosData>`。Windows 2.0.60 COFF 中两种数据的 `new` 共用 PE VA `0x1800cd770`，`GraphwarTeamData::get_team` 独立于管理器，位于 `0x1800cd7d0`。按 DLL 指纹装载，模拟 `0x1800e2700` 的 TLS 访问，在预填 `0xa5` 的 48 B 区域执行构造并检查空表、散列种子和初始缺项。
 
 〔逐位〕Windows 数据查询在 19 个表状态各查 7 个键，133 个低字节与 Linux `0x3c2120`、Android `0x499798` 及八份 Mac 的管理器查询一致，两个队伍为 0、1，缺项为 2。Windows 仅在模拟器中执行上述数据方法。〔推断〕单表字段暂名 `teams`，由 32 B 管理器和计算线程共享。本次恢复数据类型及方法边界，没有据此增列 Linux 独立函数。
+
+## 88. 本机连接号、机器人和首次资料请求
+
+```bash
+.reference/venv/bin/python tools/local_player_oracle.py --check
+.reference/venv/bin/python tools/game_client_oracle.py --check
+cargo test --offline --test graphwar_local_player_manager --test game_client_truth --test client_connection_truth --test campaign_control_truth --test graphwar_rank_manager
+```
+
+〔观测〕Linux `0x517946` 与 Android `0x409ebc` 在客户端构造器中内联创建本机玩家管理器。四版 Mac 双架构均保留 `GraphwarLocalPlayerManager::new`，2.0.60 x86_64 `0x188c10`、arm64 `0x335c0` 接收处理器、队列、容器弱引用和可选配置。十处都在写入前把对象 `+24..+32` 预填 `0xa5`。Linux `0x51795e`、Android `0x409ec4` 及两处 Mac `0x188c71`、`0x33610` 只清前四字节。〔逐位〕每份映像构造结束时这八字节均为 `0xa5a5a5a500000000`。另核对 Rc 强计数 1、含隐式弱引用的弱计数 5、借用字 0、空 Vec 三个字和四个句柄。〔推断〕连接状态按 `Option<u32>` 复原，未连接时不解读高四字节。不能由布局唯一确定原版字段名与类型拼法。
+
+〔观测〕`fixtures/local_player_truth.jsonl` 另用合成 Weak 环境走三张订阅表的 `FnMut` 槽。把取电脑玩家模块重定向到预填的机器人表，把关卡文件读取重定向到指定结果。实际执行哈希查找、向量扩容和删除、字符串复制及队列写入。四组共 66 步、37 条出队事件、12 次获取电脑玩家模块、6 次读取关卡，每份映像一致。Linux 另向三个方法传入错误标签，分别到达 `0x51a5e8`、`0x51a47d`、`0x51a6e0` 的失败分支。实际模块装配与套接字握手另见 §73。
+
+〔观测〕`0x51a570` 先保存连接号，发 8 后清旧 ID。`0x519f40` 只接受本连接的玩家，先追加 ID，只有追加前为空才检查机器人和配置。首位是机器人也会占位，后到的真人不再发资料。`0x51a610` 会删除所有同 ID 项。列表清空后，再到的第一名玩家重新经过这些检查。此处机器人先到是合成输入，正式房间是否会自然出现此时序仍待实测。
+
+〔逐位〕依次核对 59、50、52、54 的字符串和 ID，原串预留 17 字节额外容量，事件另持仅含实际长度的副本。66 的三字为 `[1, level, player_id]`，无存档时为 `Some(0)`。〔观测〕监测两个 RefCell 的借用字，前四条逐条借用队列再借用配置，先释放配置再释放队列。`0x51a408` 读档时两处都已释放，电脑玩家模块的 Rc 还在，表的借用已结束。复原端实机三条回调只捕获 Weak，独立回环可替换读档函数，无 Godot 的默认构建按无存档处理。

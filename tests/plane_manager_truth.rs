@@ -79,7 +79,7 @@ fn packed_team_overview_matches_linux_for_both_turn_modes() {
         let row: Row = serde_json::from_str(line).unwrap();
         let client = row.roster.client();
         let strong = Rc::strong_count(&client.local_player_mgr);
-        let core = GraphwarGameClient::new(None, None, || None);
+        let core = GraphwarGameClient::new(None, None);
         row.roster.populate(&core.modules.borrow());
         let overview = GraphwarDrawUtil::get_team_overview(Some(&core));
         assert_eq!(overview.packed(), row.packed, "{} #{i}", row.roster.case);

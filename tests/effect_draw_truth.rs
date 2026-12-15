@@ -108,8 +108,8 @@ fn empty_and_disconnected_frames_use_current_client_even_before_cache_refresh() 
     use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
     let mut rt = EffectRuntime::default();
     let size = (712.25, 427.75);
-    let old = GraphwarGameClient::new(None, None, || None);
-    let new = GraphwarGameClient::new(None, None, || None);
+    let old = GraphwarGameClient::new(None, None);
+    let new = GraphwarGameClient::new(None, None);
     rt.process(&mut vec![], Some(&old), || unreachable!());
     let initial = rt.now();
     let modules = new.modules.borrow();

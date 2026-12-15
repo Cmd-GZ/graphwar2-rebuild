@@ -39,7 +39,7 @@ fn exercise(steps: usize, set_order: impl Fn(&mut GraphwarGameClient, &[Value]))
             .take(62)
             .collect::<Vec<_>>();
         let ids = IdProbe::install(1);
-        let mut c = GraphwarGameClient::new(None, None, || None);
+        let mut c = GraphwarGameClient::new(None, None);
         assert_eq!(ids.cursor(), 70);
         set_order(&mut c, trace[58]["removal_order"].as_array().unwrap());
         let mut remote =

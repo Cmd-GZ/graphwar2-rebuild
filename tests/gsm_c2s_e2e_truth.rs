@@ -364,7 +364,7 @@ fn gsm_add_soldier_to_player_matches_three_platform_binary_truth() {
 
 #[test]
 fn gsm_request_update_function_matches_three_platform_binary_truth() {
-    let client = gw2_rebuild::graphwar_game_client::GraphwarGameClient::new(None, None, || None);
+    let client = gw2_rebuild::graphwar_game_client::GraphwarGameClient::new(None, None);
     let queue = client.event_queue.clone();
     let modules = client.modules.borrow();
     let clock = modules.get_module::<GraphwarTickHandler>().unwrap();

@@ -91,7 +91,7 @@ fn enter_room(client: &mut GraphwarGameClient) -> bool {
 fn backend_guards_and_unstarted_server() {
     let row = rows("constructor").next().unwrap();
     let mut backend = GraphwarBackend::new();
-    backend.client = Some(GraphwarGameClient::new(None, None, || None));
+    backend.client = Some(GraphwarGameClient::new(None, None));
     assert!(!backend.setup_level("no server", |_| unreachable!()));
     backend.stop_server();
     let server = Server::new(Some(4242), true);
@@ -150,7 +150,7 @@ fn actual_threads_match_port_cache_commands_and_stop() {
         );
         backend.server = Some(server);
         assert!(!backend.setup_level("no client", |_| unreachable!()));
-        backend.client = Some(GraphwarGameClient::new(None, None, || None));
+        backend.client = Some(GraphwarGameClient::new(None, None));
         assert!(!backend.setup_level("aborted", |_| false));
         let mut calls = 0;
         for cmd in ["level_1", "raw_中文", ""] {

@@ -1066,20 +1066,19 @@ pub struct GraphwarGameClient {
 
 impl GraphwarGameClient {
     /// `0x517690`。SocketAddr 和可选配置来自调用方。回放保留未连接的槽 2，
-    /// 禁用电脑工作线程。关卡读取器对应 `0x51a408`，便于在无磁盘时复测。
+    /// 禁用电脑工作线程。正式客户端在本机玩家回调内读取关卡。
     pub fn new(
         addr: Option<std::net::SocketAddr>,
         config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
-        current_level: impl Fn() -> Option<u32> + 'static,
     ) -> Self {
-        Self::with_transport::<std::net::TcpStream>(addr, config, current_level, |_| {})
+        Self::with_transport::<std::net::TcpStream>(addr, config, None, |_| {})
     }
 
     /// 同一构造路径。传输泛型用于重放原版套接字读写，观察器只接收临时借用。
     pub fn with_transport<S: Transport + Send + 'static>(
         addr: Option<std::net::SocketAddr>,
         config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
-        current_level: impl Fn() -> Option<u32> + 'static,
+        level_override: Option<Box<dyn Fn() -> Option<u32>>>,
         observe: impl Fn(&crate::graphwar_event::GraphwarEvent) + Clone + 'static,
     ) -> Self {
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
@@ -1097,15 +1096,14 @@ impl GraphwarGameClient {
                 Rc::downgrade(&modules),
                 observe,
             )); // 0x5178d6
-        modules
-            .borrow_mut()
-            .add_module(GraphwarLocalPlayerManager::register(
-                &mut handler,
-                queue.clone(),
-                Rc::downgrade(&modules),
-                config,
-                current_level,
-            )); // 0x517a87
+        let container = Rc::downgrade(&modules);
+        let local = match level_override {
+            None => GraphwarLocalPlayerManager::new(&mut handler, queue.clone(), container, config),
+            Some(read) => GraphwarLocalPlayerManager::with_level_override(
+                &mut handler, queue.clone(), container, config, Some(read),
+            ),
+        };
+        modules.borrow_mut().add_module(local); // 0x517a87
         register_game_modules(&modules, &mut handler, &queue, addr.is_some(), true, false);
         Self {
             event_queue: queue,
@@ -1300,7 +1298,7 @@ mod conn_facade_tests {
         for (_, target, _) in CONN_FACADE_TARGETS {
             assert!(*target == 0x45_a340 || *target == 0x45_92d0);
         }
-        let client = GraphwarGameClient::new(None, None, || None);
+        let client = GraphwarGameClient::new(None, None);
         let handler = client
             .modules
             .borrow()
@@ -1328,7 +1326,7 @@ mod conn_facade_tests {
     #[test]
     #[should_panic(expected = "None")]
     fn missing_module_panics_like_the_original_unwrap() {
-        let client = GraphwarGameClient::new(None, None, || None);
+        let client = GraphwarGameClient::new(None, None);
         *client.modules.borrow_mut() = GraphwarModuleContainer::new();
         client.connect();
     }
@@ -1337,7 +1335,7 @@ mod conn_facade_tests {
     #[test]
     #[should_panic(expected = "already mutably borrowed")]
     fn already_borrowed_panics_like_the_original_refcell() {
-        let client = GraphwarGameClient::new(None, None, || None);
+        let client = GraphwarGameClient::new(None, None);
         let handler = client
             .modules
             .borrow()
@@ -1744,8 +1742,8 @@ mod f3_landing_tests {
             }
             handler.borrow_mut().connected = row["connected"].as_bool().unwrap() as u32;
             handler.borrow_mut().connection_id = row["connection_id"].as_u64().unwrap() as u32;
-            local.borrow_mut().connected = row["local"].as_bool().unwrap() as u32;
-            local.borrow_mut().connection_id = row["local_id"].as_u64().unwrap() as u32;
+            local.borrow_mut().connection_id = row["local"].as_bool().unwrap()
+                .then_some(row["local_id"].as_u64().unwrap() as u32);
             client.event_queue.borrow_mut().add_event(QueuedEvent::GameStartRequest);
             assert_eq!(client.request_add_bot(level), !row["record"].is_null());
             let mut queue = client.event_queue.borrow_mut();
@@ -1768,7 +1766,7 @@ mod f3_landing_tests {
     }
 
     fn after_initial_state() -> GraphwarGameClient {
-        let client = GraphwarGameClient::new(None, None, || None);
+        let client = GraphwarGameClient::new(None, None);
         let initial = client.event_queue.borrow_mut().pop_entry().unwrap();
         assert_eq!(initial.wire_tag(), 30);
         assert!(client.event_queue.borrow().is_empty());
@@ -1848,7 +1846,7 @@ mod f3_landing_tests {
     fn wait_for_players_releases_borrows_and_honours_host_abort() {
         use std::net::TcpStream;
         use crate::graphwar_player_manager::GraphwarPlayerManager;
-        let mut core = GraphwarGameClient::new(None, None, || None);
+        let mut core = GraphwarGameClient::new(None, None);
         let handler = core.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
         let players = core.get_module::<GraphwarPlayerManager>();
         let entry_count = Rc::strong_count(&handler);
@@ -1867,8 +1865,8 @@ mod f3_landing_tests {
     fn wait_for_players_gets_the_current_connection_every_round() {
         use std::net::TcpStream;
         use crate::graphwar_player_manager::GraphwarPlayerManager;
-        let mut first = GraphwarGameClient::new(None, None, || None);
-        let second = GraphwarGameClient::new(None, None, || None);
+        let mut first = GraphwarGameClient::new(None, None);
+        let second = GraphwarGameClient::new(None, None);
         let old = first.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
         let new = second.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
         new.borrow_mut().connected = 1;
@@ -2219,7 +2217,7 @@ pub mod live_runtime {
                 mode,
                 Some(addr),
                 request_player_on_connect,
-                current_level,
+                Some(Box::new(current_level)),
             ).expect("remote client always installs its endpoint")
         }
 
@@ -2229,7 +2227,7 @@ pub mod live_runtime {
             mode: LiveClientMode,
             remote: Option<SocketAddr>,
             request_player_on_connect: bool,
-            current_level: impl Fn() -> Option<u32> + 'static,
+            level_override: Option<Box<dyn Fn() -> Option<u32>>>,
         ) -> Option<Self> {
             let received = Rc::new(RefCell::new(ReceiveSummary::default()));
             let observer = received.clone();
@@ -2239,7 +2237,7 @@ pub mod live_runtime {
                 let mut client = GraphwarGameClient::with_transport::<TcpStream>(
                     Some(addr),
                     Some(config),
-                    current_level,
+                    level_override,
                     move |event| observer.borrow_mut().observe(event),
                 );
                 client.add_game_recorder();
@@ -2912,7 +2910,6 @@ pub mod live_runtime {
             backend.client = Some(GraphwarGameClient::new(
                 None,
                 Some(backend.player_config.clone()),
-                || None,
             ));
             backend.resubscribe_to_events();
             let core = backend.client.as_mut().unwrap();

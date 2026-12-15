@@ -122,9 +122,14 @@ export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
 
 # 1) 重新构建并更新 client/libgw2_rebuild.so
 cargo build --offline --features gdext-bindings
-cp "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" client/libgw2_rebuild.so
+tmp_lib="$(mktemp client/.libgw2_rebuild.XXXXXXXX)" &&
+  cp --preserve=mode "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" "$tmp_lib" &&
+  cmp "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" "$tmp_lib" &&
+  mv -f "$tmp_lib" client/libgw2_rebuild.so
 .reference/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --path client --import
 ```
+
+若另一个 Godot 进程仍在运行，原地覆盖共享库可能使正在映射该文件的进程收到 `SIGBUS`。上面先在同一目录写好临时文件，校验后再改名。已经运行的实例沿用旧库，重启后才使用新库。
 
 ### `selftest` 的运行环境
 

@@ -1241,7 +1241,7 @@ impl FakeSetupHost {
     fn set_client(&mut self, present: bool) {
         self.has_game_client = present;
         self.backend.borrow_mut().client = present.then(|| {
-            let client = GraphwarGameClient::new(None, None, || None);
+            let client = GraphwarGameClient::new(None, None);
             let initial = client.event_queue.borrow_mut().pop_entry().unwrap();
             assert_eq!(initial.wire_tag(), 30);
             client

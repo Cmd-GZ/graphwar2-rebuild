@@ -3621,7 +3621,7 @@ mod gap_f3_tests {
     #[test]
     fn request_fire_function_drops_the_players_soldiers_and_fires_only_when_armed() {
         assert_eq!(Event::FunctionFire.wire_tag(), 33);
-        let client = crate::graphwar_game_client::GraphwarGameClient::new(None, None, || None);
+        let client = crate::graphwar_game_client::GraphwarGameClient::new(None, None);
         let gsm = client
             .modules
             .borrow()
@@ -4054,7 +4054,7 @@ mod f3_boundary_tests {
     #[test]
     fn set_player_num_soldiers_is_setup_gated_and_counts_both_directions() {
         use crate::graphwar_game_client::GraphwarGameClient;
-        let mut client = GraphwarGameClient::new(None, None, || None);
+        let mut client = GraphwarGameClient::new(None, None);
         client.event_handler.process_events();
         let mods = client.modules.borrow();
         let gsm = mods.get_module::<GraphwarGameStateManager>().unwrap();

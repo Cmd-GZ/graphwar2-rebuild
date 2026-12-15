@@ -123,7 +123,7 @@ fn registered_recorder_tracks_the_original_buffer_and_file_operations() {
             .map(|x| x.1)
             .sum::<usize>()
     };
-    let mut client = GraphwarGameClient::new(None, None, || None);
+    let mut client = GraphwarGameClient::new(None, None);
     assert_eq!(
         (client.modules.borrow().len(), subscriber_count(&client)),
         (22, 69)

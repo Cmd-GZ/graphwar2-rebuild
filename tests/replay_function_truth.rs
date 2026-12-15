@@ -38,7 +38,7 @@ fn replay_endpoints_and_original_point_vectors() {
             .spawn()
             .expect("start pinned Linux point oracle")
     });
-    let mut client = GraphwarGameClient::new(None, None, || None);
+    let mut client = GraphwarGameClient::new(None, None);
     let mut host =
         ModuleContainerRemoteHost::new(client.event_queue.clone(), Rc::downgrade(&client.modules));
     let functions = client

@@ -1099,7 +1099,7 @@ impl GraphwarBackend {
         let mut steps = Vec::with_capacity(7);
 
         // 0x514f4f, 0x514f6f
-        let client = GraphwarGameClient::new(None, Some(self.player_config.clone()), || None);
+        let client = GraphwarGameClient::new(None, Some(self.player_config.clone()));
         self.client_addr = Some(REPLAY_CLIENT_ADDR);
         steps.push(ReplayStartStep::NewClient);
 
@@ -1235,7 +1235,7 @@ impl GraphwarBackend {
         addr: std::net::SocketAddr,
         config: Rc<RefCell<GraphwarPlayerConfig>>,
     ) -> GraphwarGameClient {
-        let mut client = GraphwarGameClient::new(Some(addr), Some(config), || None);
+        let mut client = GraphwarGameClient::new(Some(addr), Some(config));
         client.add_game_recorder();
         client
     }
@@ -1484,7 +1484,7 @@ mod lifecycle_tests {
     fn stop_client_disconnects_then_clears_both_slots() {
         // ① 两个槽都满：disconnect → drop client → drop player → 判别字=2
         let mut b = GraphwarBackend::new();
-        b.client = Some(GraphwarGameClient::new(None, None, || None));
+        b.client = Some(GraphwarGameClient::new(None, None));
         b.replay = Some(crate::graphwar_replay_player::GraphwarReplayPlayer::default());
         assert_eq!(
             b.stop_client(),
@@ -1536,7 +1536,6 @@ mod lifecycle_tests {
         b.client = Some(GraphwarGameClient::new(
             None,
             Some(b.player_config.clone()),
-            || None,
         ));
         assert_eq!(b.resubscribe_to_events(), 1);
         assert!(b.subscribe_to_event("tick_event", |_| {}));

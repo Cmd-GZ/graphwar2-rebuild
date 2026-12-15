@@ -1,7 +1,6 @@
 //! `graphwar_local_player_manager` 的验收：**谁是我 / 5 条请求 / `RankRequest`(66) 的发起侧**。
 //!
-//! 取源方式：**真 crate 引用**（`use gw2_rebuild::…`）。T66 把本文件原来的 `#[path]` 包含换成真
-//! crate 引用（`src/lib.rs` 的 `pub mod` 早已落地；**断言行一条没动**，只改取源方式）。
+//! 队列载荷与调用顺序来自 `tools/local_player_oracle.py`，见验证文档 §88。
 //!
 //! | 测试 | 钉住的东西 | 证据等级 |
 //! |---|---|---|
@@ -15,18 +14,71 @@
 #![allow(dead_code)]
 
 use gw2_rebuild::events;
+use gw2_rebuild::graphwar_computer_player_manager::{ComputerPlayers, NewBot};
+use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
+use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent as Q};
+use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
+use gw2_rebuild::graphwar_player_config::GraphwarPlayerConfig;
+use serde_json::{json, Value};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use gw2_rebuild::graphwar_local_player_manager;
 
 use graphwar_local_player_manager::*;
 
 fn mgr() -> GraphwarLocalPlayerManager {
-    GraphwarLocalPlayerManager::new(LocalPlayerProfile {
+    GraphwarLocalPlayerManager::standalone(LocalPlayerProfile {
         name: "Ann".into(),
         skin: "skin_1".into(),
         face: "face_2".into(),
         hat: "hat_3".into(),
     })
+}
+
+fn connected(m: &mut GraphwarLocalPlayerManager, connection_id: u32) {
+    m.handle_connected_to_server(&Q::ConnectedToServer { connection_id });
+    assert!(
+        matches!(m.take_requests().as_slice(), [Q::NewPlayerRequest { connection_id: id }] if *id == connection_id)
+    );
+}
+
+fn info(
+    m: &mut GraphwarLocalPlayerManager,
+    player_id: u32,
+    connection_id: u32,
+    level: Option<u32>,
+) -> Vec<Q> {
+    m.standalone_player_info(
+        &Q::PlayerInfo {
+            player_id,
+            connection_id,
+        },
+        || level,
+    );
+    m.take_requests()
+}
+
+fn payload(e: &Q) -> Value {
+    let tag = e.wire_tag();
+    match e {
+        Q::NewPlayerRequest { connection_id } => json!([tag, connection_id]),
+        Q::NameRequest { entity_id, name } => json!([tag, entity_id, name]),
+        Q::SkinGraphicsRequest {
+            entity_id,
+            graphics_str,
+        }
+        | Q::FaceGraphicsRequest {
+            entity_id,
+            graphics_str,
+        }
+        | Q::HatGraphicsRequest {
+            entity_id,
+            graphics_str,
+        } => json!([tag, entity_id, graphics_str]),
+        Q::RankRequest { entity_id, rank } => json!([tag, entity_id, rank]),
+        _ => panic!("unexpected request {e:?}"),
+    }
 }
 
 /// 三条订阅，判别值 7 / 13 / 14。
@@ -50,9 +102,8 @@ fn three_subscriptions() {
 fn connected_records_connection_and_clears() {
     let mut m = mgr();
     m.player_ids.push(99); // 上一次会话残留
-    let payload = m.handle_connected_to_server(4242);
-    assert_eq!(payload, 4242, "(8) 的载荷就是那个连接号");
-    assert_eq!((m.connected, m.connection_id), (1, 4242));
+    connected(&mut m, 4242);
+    assert_eq!(m.connection_id, Some(4242));
     assert!(m.player_ids.is_empty(), "+0x10 必须清零");
     assert!(m.is_connected());
 }
@@ -62,14 +113,14 @@ fn connected_records_connection_and_clears() {
 fn player_info_is_filtered_by_connection() {
     let mut m = mgr();
     // 没连上：忽略。
-    assert!(m.handle_player_info(1, 7, None).is_empty());
+    assert!(info(&mut m, 1, 7, None).is_empty());
     assert!(m.player_ids.is_empty());
-    m.handle_connected_to_server(7);
+    connected(&mut m, 7);
     // 连接号不符：忽略。
-    assert!(m.handle_player_info(1, 8, None).is_empty());
+    assert!(info(&mut m, 1, 8, None).is_empty());
     assert!(m.player_ids.is_empty());
     // 符了：入列。
-    assert_eq!(m.handle_player_info(1, 7, None).len(), 5);
+    assert_eq!(info(&mut m, 1, 7, None).len(), 5);
     assert_eq!(m.my_player_id(), Some(1));
 }
 
@@ -77,31 +128,26 @@ fn player_info_is_filtered_by_connection() {
 #[test]
 fn five_requests_on_first_entry_only() {
     let mut m = mgr();
-    m.handle_connected_to_server(7);
-    let reqs = m.handle_player_info(11, 7, Some(3));
-    let tags: Vec<u16> = reqs.iter().map(|r| r.tag()).collect();
-    assert_eq!(tags, vec![59, 50, 52, 54, 66]);
-    assert_eq!(reqs.iter().map(|r| r.player_id()).collect::<Vec<_>>(), vec![11; 5]);
-    // 前四条带本机配置里的字符串；第五条带三个 dword。
-    match (&reqs[0], &reqs[1], &reqs[2], &reqs[3]) {
-        (
-            MetadataRequest::Name { name, .. },
-            MetadataRequest::Skin { skin, .. },
-            MetadataRequest::Face { face, .. },
-            MetadataRequest::Hat { hat, .. },
-        ) => {
-            assert_eq!(name, "Ann");
-            assert_eq!(skin, "skin_1");
-            assert_eq!(face, "face_2");
-            assert_eq!(hat, "hat_3");
-        }
-        other => panic!("前四条顺序必须是 名字/皮肤/脸/帽子，得到 {other:?}"),
-    }
-    assert_eq!(reqs[0].payload_size(), 0x20);
-    assert_eq!(reqs[4].payload_size(), 12);
+    connected(&mut m, 7);
+    let reqs = info(&mut m, 11, 7, Some(3));
+    assert_eq!(
+        json!(reqs.iter().map(payload).collect::<Vec<_>>()),
+        json!([
+            [59, 11, "Ann"],
+            [50, 11, "skin_1"],
+            [52, 11, "face_2"],
+            [54, 11, "hat_3"],
+            [66, 11, 3]
+        ])
+    );
+    assert_eq!(STRING_REQUEST_PAYLOAD_SIZE, 0x20);
+    assert_eq!(
+        RANK_REQUEST_PLAYER_OFFSET + 4 - RANK_REQUEST_FLAG_OFFSET,
+        12
+    );
 
     // 第二次入列：不再发。
-    assert!(m.handle_player_info(12, 7, Some(3)).is_empty());
+    assert!(info(&mut m, 12, 7, Some(3)).is_empty());
     assert_eq!(m.player_ids, vec![11, 12]);
 }
 
@@ -119,47 +165,38 @@ fn rank_request_has_three_dwords() {
     assert_eq!(RANK_REQUEST_FLAG, 1);
 
     let mut m = mgr();
-    m.handle_connected_to_server(7);
-    let reqs = m.handle_player_info(42, 7, Some(9));
-    match &reqs[4] {
-        MetadataRequest::Rank { flag, level, player_id } => {
-            assert_eq!((*flag, *level, *player_id), (1, 9, 42));
-        }
-        other => panic!("第五条必须是 Rank，得到 {other:?}"),
-    }
-
-    // 没有当前关卡 ⇒ level = 0（`csel w8, w1, wzr, ne`）。
+    connected(&mut m, 7);
+    assert_eq!(
+        payload(&info(&mut m, 42, 7, Some(9))[4]),
+        json!([66, 42, 9])
+    );
     let mut m2 = mgr();
-    m2.handle_connected_to_server(7);
-    let reqs2 = m2.handle_player_info(42, 7, None);
-    match &reqs2[4] {
-        MetadataRequest::Rank { level, .. } => assert_eq!(*level, 0),
-        other => panic!("第五条必须是 Rank，得到 {other:?}"),
-    }
+    connected(&mut m2, 7);
+    assert_eq!(payload(&info(&mut m2, 42, 7, None)[4]), json!([66, 42, 0]));
 }
 
-/// `entity_removed_event` 把该 id 从 `Vec` 里**全部**删掉（`Vec::retain`）。
-///
-/// ⚠️ `docs/112` §9.3 说这个函数"只有一条 `panic_fmt` 出口"（空处理）——**错**：
-/// x86 `0x51a610` 与 arm64 `0x411c9c` 两边都是 retain 循环（arm64 那一侧
-/// `str w13,[x9, x8, lsl #2]` 的写回索引就是 `retain` 的紧凑化）。
 #[test]
 fn entity_removed_retains() {
     let mut m = mgr();
-    m.handle_connected_to_server(7);
+    connected(&mut m, 7);
     m.player_ids.extend_from_slice(&[5, 6, 5]);
-    assert_eq!(m.handle_entity_removed_event(5), 2);
-    assert_eq!(m.player_ids, vec![6]);
-    assert_eq!(m.handle_entity_removed_event(5), 0, "已经没了 ⇒ 删掉 0 个");
+    for _ in 0..2 {
+        m.handle_entity_removed_event(&Q::EntityRemoved { entity_id: 5 });
+        assert_eq!(m.player_ids, vec![6]);
+        assert!(m.take_requests().is_empty());
+    }
 }
 
 /// 本模块的 5 条请求里**没有** `function_info_event`(35)：上行不归它管。
 #[test]
 fn module_does_not_emit_function_info() {
     let mut m = mgr();
-    m.handle_connected_to_server(7);
-    let reqs = m.handle_player_info(1, 7, None);
-    assert!(reqs.iter().all(|r| r.tag() != 35), "35 必须不在本模块的输出里");
+    connected(&mut m, 7);
+    let reqs = info(&mut m, 1, 7, None);
+    assert!(
+        reqs.iter().all(|r| r.wire_tag() != 35),
+        "35 必须不在本模块的输出里"
+    );
     // 与事件表交叉核对：35 与 66 / 59 是三个不同的变体。
     assert_eq!(events::Event::FunctionInfo as u16, 35);
     assert_ne!(EVENT_RANK_REQUEST, 35);
@@ -194,4 +231,149 @@ fn module_does_not_emit_function_info() {
         (STRING_REQUEST_STRING_OFFSET, STRING_REQUEST_PLAYER_OFFSET),
         (0x00, 0x18)
     );
+}
+
+#[test]
+fn all_callbacks_match_wrapped_queues_and_first_player_gates() {
+    let mut totals = [0; 4];
+    for text in include_str!("../fixtures/local_player_truth.jsonl").lines() {
+        let row: Value = serde_json::from_str(text).unwrap();
+        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+        let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+        // Separate the bot table from the handler. Each original probe invokes
+        // a single callback, so removing a local id must leave this table alone.
+        let bots = Rc::new(RefCell::new(ComputerPlayers::default()));
+        for id in [71, u32::MAX] {
+            bots.borrow_mut()
+                .add_with_name_word(NewBot::from_level(id, 4), 0);
+        }
+        modules.borrow_mut().add_module(bots.clone());
+        let cfg = row["profile"].as_array().map(|fields| {
+            let [name, skin, face, hat]: [String; 4] =
+                serde_json::from_value(json!(fields)).unwrap();
+            let mut player = GraphwarPlayerConfig::from(LocalPlayerProfile {
+                name,
+                skin,
+                face,
+                hat,
+            });
+            player.skin = "unsaved skin".into();
+            player.face = "unsaved face".into();
+            player.hat = "unsaved hat".into();
+            Rc::new(RefCell::new(player))
+        });
+
+        let level = Rc::new(Cell::new(None));
+        let reads = Rc::new(Cell::new(0));
+        let reader = {
+            let queue = queue.clone();
+            let cfg = cfg.clone();
+            let level = level.clone();
+            let reads = reads.clone();
+            let bot_ref = Rc::downgrade(&bots);
+            move || {
+                assert_eq!(bot_ref.strong_count(), 3);
+                assert!(bot_ref.upgrade().unwrap().try_borrow_mut().is_ok());
+                assert!(cfg.as_ref().unwrap().try_borrow_mut().is_ok());
+                assert_eq!(queue.borrow_mut().len(), 4);
+                reads.set(reads.get() + 1);
+                level.get()
+            }
+        };
+        let m = GraphwarLocalPlayerManager::with_level_override(
+            &mut handler,
+            queue.clone(),
+            Rc::downgrade(&modules),
+            cfg.clone(),
+            Some(Box::new(reader)),
+        );
+        for step in row["steps"].as_array().unwrap() {
+            let action: Vec<Option<u32>> = serde_json::from_value(step["action"].clone()).unwrap();
+            let key = action[1].unwrap();
+            let event = match action[0].unwrap() {
+                7 => Q::ConnectedToServer { connection_id: key },
+                13 => Q::PlayerInfo {
+                    player_id: key,
+                    connection_id: action[2].unwrap(),
+                },
+                14 => Q::EntityRemoved { entity_id: key },
+                _ => unreachable!(),
+            };
+            let trace = step["trace"].as_array().unwrap();
+            let lookup = trace.iter().any(|s| s == "lookup");
+            let read = trace.iter().any(|s| s == "read");
+            // An unnecessary table or profile read on a skipped branch is an error.
+            let _skip_bots = (!lookup).then(|| bots.borrow_mut());
+            let _skip_cfg = cfg.as_ref().filter(|_| !read).map(|c| c.borrow_mut());
+            level.set(action.get(3).copied().flatten());
+            reads.set(0);
+            queue.borrow_mut().add_event(event);
+            assert!(handler.process_next_event().unwrap().1);
+            let out = queue.borrow_mut().drain_entries();
+            assert_eq!(
+                json!(out.iter().map(payload).collect::<Vec<_>>()),
+                step["out"],
+                "{step}"
+            );
+            assert_eq!(reads.get(), usize::from(read));
+            assert_eq!(Rc::strong_count(&bots), 2);
+            let local = m.borrow();
+            assert_eq!(step["connection"], json!(local.connection_id));
+            assert_eq!(step["ids"], json!(local.player_ids));
+            totals[0] += 1;
+            totals[1] += out.len();
+            totals[2] += usize::from(lookup);
+            totals[3] += usize::from(read);
+        }
+    }
+    assert_eq!(totals, [66, 37, 12, 6]);
+}
+
+#[test]
+fn normal_callbacks_keep_their_original_borrow_order() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+    let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+    let bots = Rc::new(RefCell::new(ComputerPlayers::default()));
+    modules.borrow_mut().add_module(bots.clone());
+    let m =
+        GraphwarLocalPlayerManager::new(&mut handler, queue.clone(), Rc::downgrade(&modules), None);
+    m.borrow_mut().player_ids.push(3);
+    let hold = queue.borrow_mut();
+    assert!(catch_unwind(AssertUnwindSafe(|| {
+        m.borrow_mut()
+            .handle_connected_to_server(&Q::ConnectedToServer { connection_id: 17 });
+    }))
+    .is_err());
+    assert_eq!(m.borrow().connection_id, Some(17));
+    assert_eq!(m.borrow().player_ids, vec![3]);
+    drop(hold);
+    queue
+        .borrow_mut()
+        .add_event(Q::ConnectedToServer { connection_id: 17 });
+    assert!(handler.process_next_event().unwrap().1);
+    assert!(m.borrow().player_ids.is_empty());
+    queue.borrow_mut().drain_entries();
+
+    let _blocked = bots.borrow_mut();
+    queue.borrow_mut().add_event(Q::PlayerInfo {
+        player_id: 8,
+        connection_id: 17,
+    });
+    assert!(catch_unwind(AssertUnwindSafe(|| handler.process_next_event())).is_err());
+    assert_eq!(m.borrow().player_ids, vec![8]);
+    assert_eq!(queue.borrow().len(), 0);
+    queue.borrow_mut().add_event(Q::PlayerInfo {
+        player_id: 9,
+        connection_id: 17,
+    });
+    assert!(handler.process_next_event().unwrap().1);
+    assert_eq!(m.borrow().player_ids, vec![8, 9]);
+    queue
+        .borrow_mut()
+        .add_event(Q::EntityRemoved { entity_id: 8 });
+    assert!(handler.process_next_event().unwrap().1);
+    assert_eq!(m.borrow().player_ids, vec![9]);
 }

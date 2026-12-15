@@ -18,7 +18,7 @@ struct Scene {
 
 impl Scene {
     fn new() -> Self {
-        let game = GraphwarGameClient::new(None, None, || None);
+        let game = GraphwarGameClient::new(None, None);
         let remote =
             ModuleContainerRemoteHost::new(game.event_queue.clone(), Rc::downgrade(&game.modules));
         Self {

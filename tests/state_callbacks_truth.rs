@@ -109,7 +109,7 @@ fn seven_callbacks_match_the_linux_state_and_queue() {
             continue;
         };
         tags.insert(tag);
-        let mut c = GraphwarGameClient::new(None, None, || None);
+        let mut c = GraphwarGameClient::new(None, None);
         c.event_handler.process_events();
         let modules = c.modules.borrow();
         let state = modules.get_module::<GraphwarGameStateManager>().unwrap();
@@ -188,7 +188,7 @@ fn setters_use_live_turn_and_team_tables_for_all_eight_states() {
 
     let mut count = 0;
     for row in rows().filter(|r| r.get("alive").is_some()) {
-        let mut client = GraphwarGameClient::new(None, None, || None);
+        let mut client = GraphwarGameClient::new(None, None);
         let modules = client.modules.borrow();
         let turns = modules.get_module::<TurnManager>().unwrap();
         let life = modules.get_module::<LifeState>().unwrap();
@@ -238,7 +238,7 @@ fn soldier_count_runs_the_original_add_and_deferred_remove_loops() {
 
     let mut count = 0;
     for row in rows().filter(|r| r.get("soldiers").is_some()) {
-        let mut c = GraphwarGameClient::new(None, None, || None);
+        let mut c = GraphwarGameClient::new(None, None);
         let modules = c.modules.borrow();
         let gsm = modules.get_module::<GraphwarGameStateManager>().unwrap();
         let soldiers = modules.get_module::<SoldierTable>().unwrap();
@@ -341,7 +341,7 @@ fn spectator_vote_generates_the_native_terrain_and_first_turn_only_when_eligible
 
     let mut count = 0;
     for row in rows().filter(|r| r.get("votes").is_some()) {
-        let mut c = GraphwarGameClient::new(None, None, || None);
+        let mut c = GraphwarGameClient::new(None, None);
         let mut host =
             ModuleContainerClientRemoteHost::new(c.event_queue.clone(), Rc::downgrade(&c.modules))
                 .with_live_lifecycle(true);
