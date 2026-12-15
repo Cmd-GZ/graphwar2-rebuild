@@ -2075,3 +2075,37 @@ python3 tools/shared_entries.py --check
 python3 tools/test_shared_entries.py
 "$P" tools/test_global_triage.py
 ```
+
+## 73. 等待玩家与归属表查询
+
+〔观测〕在 Linux `GraphwarBackend::setup_level`（`0x5147b0`）中，`+0x1e0` 的客户端先执行 `wait_for_players`，然后才把关卡键交给 `+0x60` 的服务端入口 `0x44f1f0`。等待逻辑有两项条件。
+
+1. `0x517040` 从模块表取当前连接管理器，`0x51706c` 检查已连接，`0x51708a` 取连接号。
+2. `0x517099` 取全局玩家管理器，`0x517118` 收集归属于该连接的玩家 ID。只要求结果非空。连接号可以为零，玩家 ID 恰好等于连接号也无法代替归属检查。
+
+〔观测〕未就绪时先释放可变借用，保留连接管理器强引用，依次调用 `0x518400` 处理一帧和 `0x906f70` 睡眠 1 ms，再从模块表重新取连接。即使刚处理的帧已经收齐玩家也会睡这一次。`fixtures/client_wait_truth.jsonl` 前 12 组替换帧推进和睡眠，保留模块查询、借用、收集与循环。Linux `0x516fd0`、Android `0x4094ec` 和四版 Mac 的双架构均复核了有效的 0/1 连接标志。
+
+后 5 组从 Linux 后端进入真实客户端、时钟和收发分派，在向服务端提交 `level_1` 时停下。线程、套接字与单调时钟由试验提供。每次睡眠推进 1 ms，末行另给 75 ms 的初始积累。次数仅描述这组输入下的轮询顺序。
+
+| 输入 | 睡眠次数 | 退出时 tick | 本地玩家列表 |
+|---|---:|---:|---|
+| 首 tick 收齐 | 18 | 1 | [100] |
+| 先到其他连接的同号玩家 | 35 | 2 | [100] |
+| 分段交付 | 51 | 3 | [100] |
+| 玩家先于握手确认到达 | 35 | 2 | [] |
+| 单帧追赶 | 1 | 4 | [100] |
+
+〔观测〕Linux `0x3bf230` 同时服务于 `GraphwarPlayerManager::get_players_from_connection` 和 `GraphwarSoldierManager::get_soldiers_from_owner`。Mac 2.0.60 的 `0xe37b0`（x86_64）及 `0xa2958`（arm64）各有两个同址的 `SpecFromIterNested::from_iter` 符号。两组泛型实参都含所属方法的过滤与映射闭包。这里只把共享收集器归入泛型实例。Linux `0x455660` 另有独立的士兵查询入口，三个图形请求路径都调用了它。
+
+〔观测〕`fixtures/owner_queries.tsv` 的单位是 Linux 直接调用指令。先核对管理器实例的哈希表地址，再按原桶顺序筛选值并比对返回向量。36 个调用函数内的 59 处均有实测，26 处查玩家（45 次），33 处查士兵（1,400 次）。例如等待玩家、玩家移除、房主判定与聊天分别在 `0x517118/0x455306/0x4c2d4a/0x4d5215` 查玩家，准备页图标在 `0x4c3086` 查士兵。聊天样本只覆盖查询片段。关卡 5 的布阵验收从 `0x4a0de5` 借用士兵表，经 `0x4a0e1a` 求路径，`0x4a0e72` 取人类士兵，`0x4a0f5e/0x4a125a` 逐人重取对手。
+
+```bash
+P=.reference/venv/bin/python
+"$P" tools/client_wait_oracle.py --history --check
+"$P" tools/owner_queries.py --check
+for t in game_client client_connection soldier_manager server_lifetime manager_sync campaign_open; do
+    "$P" "tools/${t}_oracle.py" --check
+done
+"$P" tools/campaign_callbacks.py --history --check
+cargo test --offline --test client_connection_truth
+```

@@ -4818,7 +4818,10 @@ impl GraphwarRootNode {
             self.backend.borrow_mut().stop_server();
             return false;
         };
-        if !GraphwarBackend::setup_level(&self.backend, &mut client, level_key) {
+        let ready = self.backend.borrow_mut().setup_level(level_key, |core| {
+            client.process_wait_frame(core)
+        });
+        if !ready {
             client.cancel_pending();
             self.backend.borrow_mut().stop_client();
             self.backend.borrow_mut().stop_server();

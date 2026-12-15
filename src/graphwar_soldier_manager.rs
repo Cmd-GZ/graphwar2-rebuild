@@ -296,7 +296,9 @@ impl GraphwarSoldierManager {
     pub fn get_soldiers_from_owner(&self, owner_id: u32) -> Vec<u32> {
         self.owners
             .iter()
-            .filter_map(|(&soldier, &owner)| (owner == owner_id).then_some(soldier))
+            // 两层闭包的类型见 Mac 0xe37b0 / 0xa2958 的 SpecFromIterNested 符号。
+            .filter(|(_, owner)| **owner == owner_id)
+            .map(|(soldier, _)| *soldier)
             .collect()
     }
 

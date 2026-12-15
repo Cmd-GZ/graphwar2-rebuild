@@ -4,6 +4,7 @@
 # 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）
 # L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。
 # L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。
+# L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。
 # L6-drawer 为绘制事件的闭包体和消费适配入口，见 drawer_callbacks.tsv。
 # L6-once 为实测闭包表的消费入口，见 button_callbacks.tsv，按编译器适配入口单列。
 # L6-callback 为原版调用实参确认的表外闭包，归入父方法，见 campaign_callbacks.tsv。
@@ -302,7 +303,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3bec50		0x210	0x208	—	—	real-missing	prop:game	L4-prop	5	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3bee60		0x1b0	0x1ac	—	—	na:std-mono	prop:std	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
 0x3bf010		0x220	0x212	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x3bf230		0x200	0x1fa	—	—	real-missing	prop:game	L4-prop	59	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x3bf230	alloc::vec::spec_from_iter_nested::SpecFromIterNested::from_iter	0x200	0x1fa	—	entry	na:std-mono	spec-from-iter	L6-collect	59	0	观测 26 处按连接取玩家，33 处按玩家取士兵。Mac 两个具名实例共用入口。见 fixtures/owner_queries.tsv
 0x3bf430		0x1f0	0x1eb	—	—	na:other	prop:third	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x3bf620		0x280	0x271	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3bf8a0		0x2b0	0x2ab	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
@@ -1299,7 +1300,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4553f0		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x455410	graphwar_player_manager.rs::GraphwarPlayerManager::new	0x160	0x159	src/graphwar_player_manager.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x455570	graphwar_soldier_manager.rs::GraphwarSoldierManager::send_all_info_events	0xf0	0xe9	src/graphwar_soldier_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x455660		0x70	0x61	—	—	real-missing	prop:game	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x455660	graphwar_soldier_manager.rs::GraphwarSoldierManager::get_soldiers_from_owner	0x70	0x61	src/graphwar_soldier_manager.rs	entry	implemented	entry:no-loc	L6-entry	3	0	观测 FDE 0x455660..0x4556c1，Android 0x49d478 GraphwarSoldierManager::get_soldiers_from_owner，计于 0x455660，执行见 tools/soldier_manager_oracle.py
 0x4556d0	graphwar_soldier_manager.rs::GraphwarSoldierManager::handle_entity_removed_event	0x50	0x44	src/graphwar_soldier_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x455720		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x455740		0x20	0x1d	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了

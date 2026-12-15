@@ -1136,6 +1136,13 @@ impl GraphwarGameClient {
     /// Linux `0x518400`。探测时复用句柄，每次 tick 仍按 TypeId 重新取。
     /// 只有确实推进了时间才泵本轮事件。返回计数仅供观测。
     pub fn process(&mut self) -> FrameTicks {
+        self.process_with(|core| {
+            core.event_handler.process_events();
+        })
+    }
+
+    /// 诊断与实机场景共用原版追赶循环。每刻在同一处泵送队列，实机另记录到达的事件。
+    fn process_with(&mut self, mut pump: impl FnMut(&mut Self)) -> FrameTicks {
         let tick = self.get_module::<GraphwarTickHandler>();
         let mut frame = FrameTicks::default();
         loop {
@@ -1145,7 +1152,7 @@ impl GraphwarGameClient {
             }
             self.tick();
             frame.ticks += 1;
-            self.event_handler.process_events();
+            pump(self);
             frame.pumps += 1;
         }
     }
@@ -1402,29 +1409,7 @@ pub const FN_GET_GAME_RECORDER: u32 = 0x46_ae_a0;
 // 0x516cf0 / 0x51671d 命中电脑表时跳过。实跑见 tools/input_delivery_oracle.py。
 
 // ---------------------------------------------------------------------------
-// 12.7 `wait_for_players`（`0x516fd0`）
-// ---------------------------------------------------------------------------
-
-/// `wait_for_players` 需要的三件事。
-pub trait WaitForPlayersHost {
-    /// "本地 player 已经在 player_manager 里了"：
-    /// `0x517040` 取 `get_module::<GraphwarClientConnectionHandler>()` →
-    /// `0x51706c` 判 `+0x18` 那个"已连接"字节 →
-    /// `0x51708a` 取连接号（`+0x1c`）→ `0x517099` 取玩家管理器（`0x46a490`）→
-    /// `0x517118 call 0x3bf230` 查询连接名下的玩家 →
-    /// **`0x517155 test %r15,%r15; jne 0x5171ac`（非空 ⇒ 退出等待）**。
-    fn local_player_present(&mut self) -> bool;
-    /// `GraphwarGameClient::process`（**`0x518400`**；`0x517189 call rbp`，`rbp = [GOT 0x9bc468]`）。
-    fn process_frame(&mut self);
-    /// `0x51718d mov $0xf4240,%esi` + `0x517192 call r15`（`r15 = [GOT 0x9bbcf8] = 0x906f70`）
-    /// = `sleep(0 s + 1_000_000 ns)` ⇒ **1 ms**（`%edi = 0` 是 `Duration` 的 secs 位）。
-    fn sleep_one_millisecond(&mut self);
-    /// 嵌入式宿主可在连接失败时结束等待。原版轮询未见这一分支。
-    fn wait_failed(&self) -> bool { false }
-}
-
-
-// ---------------------------------------------------------------------------
+// 12.7 等待循环见下方 GraphwarGameClient::wait_for_players。
 // 12.8 客户端装配（含 local 的额外命名请求）见 graphwar_backend.rs。
 // ---------------------------------------------------------------------------
 // 12.9 原版回放时钟的两个入口（`0x3d6080` / `0x3d7630`），实现见 graphwar_replay_player.rs
@@ -1641,8 +1626,8 @@ impl GraphwarGameClient {
     /// ```text
     /// 517020  <循环头>  取模块容器 → get conn_handler
     /// 51706c  cmp byte [rbx+0x18],0 ; je 0x517180     ; 没连接 ⇒ 这一圈只 process+sleep
-    /// 517099  get_module::<GraphwarPlayerManager>()   ; 0x46a490
     /// 51708a  r12d = [conn_handler+0x1c]              ; 服务端分配的连接号
+    /// 517099  get_module::<GraphwarPlayerManager>()   ; 0x46a490
     /// 517118  call 0x3bf230                           ; 用 id 查 player 表
     /// 517155  test r15,r15 ; jne 0x5171ac              ; 查到了 ⇒ **返回**
     /// 517189  call rbp = 0x518400                      ; GraphwarGameClient::process
@@ -1650,23 +1635,35 @@ impl GraphwarGameClient {
     /// 5171a7  jmp 0x517020                              ; 回到循环头
     /// ```
     ///
-    /// 档位：**观测**（三步的顺序、1 ms 立即数、`process` 的 GOT 槽）。语义一句话：
-    /// **没等到人就地睡 1 ms，边睡边跑 `process` 一帧**（原版是**阻塞**式等待，不是异步）。
-    /// 返回转了几圈（**我方观测值**；原版没有返回值）。
-    pub fn wait_for_players<H>(host: &mut H) -> u32
-    where
-        H: WaitForPlayersHost + ?Sized,
-    {
-        // 0x516fd0 本函数起点；FDE 0x516fd0..0x5172c5
-        let mut rounds = 0;
+    /// 〔观测〕0x516fd0、Android 0x4094ec、Mac 双架构见 tools/client_wait_oracle.py。
+    /// 轮询持有连接 Rc 至睡眠返回。两次独占借用均在 process 之前释放。
+    /// 帧处理和休眠可替换以复核同一组输入。false 是嵌入宿主的中止信号。
+    pub fn wait_for_players<S: Transport + Send + 'static>(
+        &mut self,
+        mut process: impl FnMut(&mut Self) -> bool,
+        mut sleep: impl FnMut(std::time::Duration),
+    ) -> bool {
+        use crate::graphwar_player_manager::GraphwarPlayerManager;
+
         loop {
-            // 0x517020 循环头 → 0x517040 … 0x517118 查本地 player
-            if host.local_player_present() || host.wait_failed() {
-                return rounds; // 0x517155 jne 0x5171ac ⇒ 返回
+            let connection = self.get_module::<GraphwarClientConnectionHandler<S>>();
+            {
+                let handler = connection.borrow_mut();
+                if handler.connected as u8 != 0 {
+                    let players = self.get_module::<GraphwarPlayerManager>();
+                    if !players
+                        .borrow_mut()
+                        .get_players_from_connection(handler.connection_id)
+                        .is_empty()
+                    {
+                        return true;
+                    }
+                }
             }
-            host.process_frame(); // 0x517189 call rbp = 0x518400
-            host.sleep_one_millisecond(); // 0x51718d esi=0xf4240 → 0x517192 call 0x906f70
-            rounds += 1;
+            if !process(self) {
+                return false;
+            }
+            sleep(std::time::Duration::from_millis(1));
         }
     }
 }
@@ -1847,72 +1844,49 @@ mod f3_landing_tests {
 
     // -- 12.7 wait_for_players ---------------------------------------------
 
-    /// 假宿主：`queries` 记"问了几次"，第 `present_after` 次之后就算"人到了"。
-    struct FakeWait {
-        /// 问过几次之后才"到"（0 = 第一次问就到了）。
-        present_after: u32,
-        queries: u32,
-        trace: Vec<char>,
-    }
-
-    impl WaitForPlayersHost for FakeWait {
-        fn local_player_present(&mut self) -> bool {
-            self.trace.push('Q');
-            let seen = self.queries;
-            self.queries += 1;
-            seen >= self.present_after
-        }
-        fn process_frame(&mut self) {
-            self.trace.push('P');
-        }
-        fn sleep_one_millisecond(&mut self) {
-            self.trace.push('S');
-        }
-    }
-
-    /// 顺序是 **查 → process → sleep**（`0x517118` → `0x517189` → `0x517192`），
-    /// 且查到人那一圈**不**再 process/sleep（`0x517155 jne 0x5171ac` 直接返回）。
     #[test]
-    fn wait_for_players_polls_process_and_sleeps_one_ms() {
-        // 前两圈没到 ⇒ Q P S | Q P S | 第三圈到 ⇒ Q 然后返回
-        let mut w = FakeWait {
-            present_after: 2,
-            queries: 0,
-            trace: Vec::new(),
-        };
-        assert_eq!(GraphwarGameClient::wait_for_players(&mut w), 2);
-        assert_eq!(w.trace, vec!['Q', 'P', 'S', 'Q', 'P', 'S', 'Q']);
-        // 一开始就有人 ⇒ 一圈都不转
-        let mut w0 = FakeWait {
-            present_after: 0,
-            queries: 0,
-            trace: Vec::new(),
-        };
-        assert_eq!(GraphwarGameClient::wait_for_players(&mut w0), 0);
-        assert_eq!(w0.trace, vec!['Q']);
+    fn wait_for_players_releases_borrows_and_honours_host_abort() {
+        use std::net::TcpStream;
+        use crate::graphwar_player_manager::GraphwarPlayerManager;
+        let mut core = GraphwarGameClient::new(None, None, || None);
+        let handler = core.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
+        let players = core.get_module::<GraphwarPlayerManager>();
+        let entry_count = Rc::strong_count(&handler);
+        let mut slept = 0;
+        assert!(!core.wait_for_players::<TcpStream>(|_| {
+            assert!(handler.try_borrow_mut().is_ok());
+            assert!(players.try_borrow_mut().is_ok());
+            assert_eq!(Rc::strong_count(&handler), entry_count + 1);
+            false
+        }, |_| slept += 1));
+        assert_eq!(slept, 0);
+        assert_eq!(Rc::strong_count(&handler), entry_count);
     }
 
-    /// 没人来的话会一直转；这里只验"转 3 圈 = 3 次 process + 3 次 1 ms 睡"。
     #[test]
-    fn wait_for_players_sleeps_once_per_round() {
-        struct ThreeTimes(u32, Vec<char>);
-        impl WaitForPlayersHost for ThreeTimes {
-            fn local_player_present(&mut self) -> bool {
-                self.1.push('Q');
-                self.0 >= 3
-            }
-            fn process_frame(&mut self) {
-                self.1.push('P');
-                self.0 += 1;
-            }
-            fn sleep_one_millisecond(&mut self) {
-                self.1.push('S');
-            }
-        }
-        let mut t = ThreeTimes(0, Vec::new());
-        assert_eq!(GraphwarGameClient::wait_for_players(&mut t), 3);
-        assert_eq!(t.1.iter().filter(|c| **c == 'S').count(), 3);
-        assert_eq!(t.1.iter().filter(|c| **c == 'P').count(), 3);
+    fn wait_for_players_gets_the_current_connection_every_round() {
+        use std::net::TcpStream;
+        use crate::graphwar_player_manager::GraphwarPlayerManager;
+        let mut first = GraphwarGameClient::new(None, None, || None);
+        let second = GraphwarGameClient::new(None, None, || None);
+        let old = first.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
+        let new = second.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
+        new.borrow_mut().connected = 1;
+        new.borrow_mut().connection_id = 7;
+        first.get_module::<GraphwarPlayerManager>().borrow_mut().players.insert(1, 7);
+        let mut slept = 0;
+        assert!(first.wait_for_players::<TcpStream>(|core| {
+            assert_eq!(Rc::strong_count(&old), 3);
+            core.modules.borrow_mut().add_module(new.clone());
+            true
+        }, |duration| {
+            assert_eq!(duration, std::time::Duration::from_millis(1));
+            assert_eq!(Rc::strong_count(&old), 2);
+            slept += 1;
+            assert_eq!(slept, 1);
+        }));
+        assert_eq!(Rc::strong_count(&old), 1);
+        assert_eq!(slept, 1);
     }
 
     #[test]
@@ -1987,7 +1961,7 @@ pub mod live_runtime {
     use std::collections::{BTreeMap, HashMap, HashSet};
     use std::net::{SocketAddr, TcpStream};
     use std::rc::Rc;
-    use super::{GraphwarGameClient, GraphwarPlayerConfig, WaitForPlayersHost};
+    use super::{GraphwarGameClient, GraphwarPlayerConfig};
 
     use crate::events::Event;
     use crate::game::GraphwarGameStateManager;
@@ -2149,38 +2123,6 @@ pub mod live_runtime {
         pub current_obstacles: Vec<(f64, f64, f64)>,
         pub setup_state_dirty: bool,
         pub winner_saved_once: bool,
-    }
-
-    impl WaitForPlayersHost for LiveGameClient {
-        fn local_player_present(&mut self) -> bool {
-            let Some(handler) = &self.conn_handler else {
-                return false;
-            };
-            let handler = handler.borrow();
-            handler.connected != 0
-                && !self
-                    .module::<GraphwarPlayerManager>()
-                    .borrow()
-                    .players_of_connection(handler.connection_id)
-                    .is_empty()
-        }
-
-        fn process_frame(&mut self) {
-            self.process();
-        }
-
-        fn sleep_one_millisecond(&mut self) {
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-
-        fn wait_failed(&self) -> bool {
-            !self.request_player_on_connect
-                || matches!(
-                    self.connection_state(),
-                    ConnectionState::Disconnected | ConnectionState::Failed
-                )
-                || self.disconnect_reason().is_some()
-        }
     }
 
     impl LiveGameClient {
@@ -2463,10 +2405,27 @@ pub mod live_runtime {
             guard.sync_to_now();
         }
 
-        /// ARM64 0x406b80 与 Linux 0x516fd0。等自己的玩家真正入表再发关卡命令。
+        /// 0x406b80 和 0x5147d6 是后端的调用点。独立客户端也复用同一等待循环。
         pub fn wait_for_players(&mut self) -> bool {
-            GraphwarGameClient::wait_for_players(self);
-            self.local_player_present()
+            let backend = self.backend.clone();
+            let mut backend = backend.borrow_mut();
+            let Some(core) = backend.client.as_mut() else { return false };
+            core.wait_for_players::<TcpStream>(|client| self.process_wait_frame(client), std::thread::sleep)
+        }
+
+        /// 〔复原端保护〕断线或未请求玩家时结束阻塞。原版 0x516fd0 未见此退出分支。
+        fn wait_failed(&self) -> bool {
+            !self.request_player_on_connect
+                || matches!(self.connection_state(), ConnectionState::Disconnected | ConnectionState::Failed)
+                || self.disconnect_reason().is_some()
+        }
+
+        pub(crate) fn process_wait_frame(&mut self, core: &mut GraphwarGameClient) -> bool {
+            if self.wait_failed() {
+                return false;
+            }
+            // One pump may deliver the player and a disconnect together.
+            self.process_game_client(core) == 0 || !self.wait_failed()
         }
 
         pub fn connection_state(&self) -> ConnectionState {
@@ -2798,13 +2757,10 @@ pub mod live_runtime {
         }
 
         pub(crate) fn process_game_client(&mut self, core: &mut GraphwarGameClient) -> u32 {
-            self.last_frame_ticks = 0;
-            let tick = self.module::<GraphwarTickHandler>();
-            while tick.borrow_mut().should_tick() {
-                self.step_single_tick(core);
-                self.drain_events(core);
-                self.last_frame_ticks += 1;
-            }
+            self.last_frame_ticks = core.process_with(|client| {
+                self.ticks_processed = self.ticks_processed.wrapping_add(1);
+                self.drain_events(client);
+            }).ticks;
             self.last_frame_ticks
         }
 
@@ -2861,13 +2817,11 @@ pub mod live_runtime {
         fn drain_events(&mut self, core: &mut GraphwarGameClient) {
             let is_replay = self.is_replay();
 
-            loop {
-                let Some(entry) = core.event_queue.borrow_mut().pop_entry() else { break };
-                // 旁观或回放宿主可显式关闭建人请求。战役与普通房间均通过 8 创建玩家。
-                if matches!(entry, QueuedEvent::NewPlayerRequest { .. }) && !self.request_player_on_connect {
-                    continue;
-                }
-                core.event_handler.dispatch(&entry);
+            // 旁观探针可关闭 8 号建人请求。战役和普通房间都由同一事件泵派发。
+            let request = self.request_player_on_connect;
+            while let Some((entry, _)) = core.event_handler.process_next_event_if(|event| {
+                request || !matches!(event, QueuedEvent::NewPlayerRequest { .. })
+            }) {
                 match entry {
                     // 只记录生命管理器真正提交的变更，排队仍在时入站 LifeInfo 可能被过滤。
                     QueuedEvent::LifeInfo { entity_id, alive } => {

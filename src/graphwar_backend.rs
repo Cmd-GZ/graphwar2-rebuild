@@ -427,7 +427,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::graphwar_event_queue::QueuedEvent;
-use crate::graphwar_game_client::{CommandAction, GraphwarGameClient, WaitForPlayersHost};
+use crate::graphwar_game_client::{CommandAction, GraphwarGameClient};
 use crate::graphwar_game_server::{GraphwarGameServer, ServerThreadConfig};
 use crate::graphwar_player_config::GraphwarPlayerConfig;
 
@@ -674,22 +674,18 @@ impl GraphwarBackend {
     }
 
     /// 〔观测〕Linux 0x5147b0、Android 0x406b4c。先查 server 和 client，
-    /// 再 wait_for_players，最后尾调 0x44f1f0。等待时 process 需要借用同一个
-    /// 后端，故此处不跨帧持有 Ref。wait_failed 是宿主处理连接失败的退出条件。
+    /// 在内联的客户端等待归属玩家，再尾调 0x44f1f0。
     pub fn setup_level(
-        backend: &RefCell<Self>,
-        client: &mut impl WaitForPlayersHost,
+        &mut self,
         level: &str,
+        process: impl FnMut(&mut GraphwarGameClient) -> bool,
     ) -> bool {
-        {
-            let b = backend.borrow();
-            if b.server.is_none() || b.client.is_none() {
-                return false;
-            }
-        }
-        GraphwarGameClient::wait_for_players(client);
-        !client.wait_failed() && backend.borrow().server.as_ref().is_some_and(|s| s.setup_level(level))
+        let Some(server) = self.server.as_ref() else { return false };
+        let Some(client) = self.client.as_mut() else { return false };
+        client.wait_for_players::<std::net::TcpStream>(process, std::thread::sleep)
+            && server.setup_level(level)
     }
+
     /// Linux 0x5147f0..0x514838，先断开、释放客户端，再释放播放器。
     /// `stop_client` —— **原版 arm64 `0x406ba4` / 104 字节**（x86 侧**无 Location 锚**，527 外）。
     ///

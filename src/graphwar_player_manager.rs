@@ -6,22 +6,21 @@
 //! 证据分级沿用仓库约定：**逐位验证** / **观测** / **推断** / **未知**。
 //! 地址一律 **vaddr**（Ghidra = vaddr + `0x100000`）。
 //!
-//! ## 1. 函数清单（4 个，全部已定位）
+//! ## 1. 方法与收集器
 //!
-//! | 函数 | x86 vaddr / 字节 | arm64 vaddr / 字节 | 源码行 | 职责 | 等级 |
+//! Linux 的字节数按 .eh_frame FDE 复核，Android 取符号长度。
+//!
+//! | 函数 | Linux vaddr / 字节 | arm64 vaddr / 字节 | 源码行 | 职责 | 等级 |
 //! |---|---|---|---|---|---|
-//! | `new` | `0x455410` / 237 | `0x49d170` / 396 | 36 | 订阅 `new_connection_event` + `entity_removed_event` | 逐位（两个闭包） |
-//! | `add_player` | **已内联**（无独立符号） | `0x49ce1c` / 148 | 66, 74 | 写表 + 发 `PlayerInfo`(13) | 逐位 |
-//! | `send_all_info_events` | `0x455160` / 207 | `0x49ceb0` / 240 | 91 | 遍历整表逐条发 (13) | 逐位 |
-//! | `handle_entity_removed_event` | `0x455250` / 294 | `0x49cfa0` / 372 | 120, 124 | 删一条 + 判"该连接是否已无人" | 逐位 |
+//! | `new` | `0x455410` / 345 | `0x49d170` / 396 | 36 | 注册连接与移除回调 | 观测 |
+//! | `add_player` | 宿主内联 | `0x49ce1c` / 148 | 66, 74 | 写表 + 发 `PlayerInfo`(13) | 观测 |
+//! | `send_all_info_events` | `0x455160` / 233 | `0x49ceb0` / 240 | 91 | 遍历整表逐条发 (13) | 观测 |
+//! | `handle_entity_removed_event` | `0x455250` / 384 | `0x49cfa0` / 372 | 120, 124 | 删一条并查剩余玩家 | 观测 |
+//! | `get_players_from_connection` | `0x455306 / 0x517118` 调共享收集器 | `0x49d040 / 0x40960c` 同形 | 未定 | 按连接号筛出玩家 | 观测 |
 //!
-//! **这就是本批"未知"那个模块的答案：它有 4 个方法，不是 3 个。**
-//! `add_player` 在 x86 侧被内联进 `remote_event_handler`（`panic::Location`
-//! `src/graphwar_player_manager.rs:66:26` / `:74:39` 只出现在**宿主函数**里：
-//! `0x3e2830`、`0x4739c0`、`0x4500c0`、`0x477140`），所以 `docs/02` §18.1 的
-//! "3 个方法"漏了它；arm64 因为未 strip，`GraphwarPlayerManager::add_player` 是独立符号。
-//! 这也解释了 `docs/02` §18.1 为什么给 player_manager 的行范围是 `36–124（4）`——
-//! 锚点 4 个（36/91/120/124），而 66/74 那两个落到了别的函数的体内。
+//! 前四条有 Android 同名入口。第五条的两层闭包名来自四版 Mac 两种架构，
+//! 见 tools/client_wait_oracle.py。Linux 的 `0x3bf230` 同时接收玩家表和士兵表，
+//! 不能把整个入口独占归给本模块。实际调用点见 fixtures/owner_queries.tsv。
 //!
 //! ## 2. 数据形状（逐位）
 //!
@@ -294,8 +293,9 @@ impl GraphwarPlayerManager {
     /// `handle_entity_removed_event(entity_id)`：删一条；若**该连接已无人**，返回要级联的 (6)。
     pub fn handle_entity_removed_event(&mut self, entity_id: u32) -> Option<ConnectionRemoved> {
         let conn = self.players.remove(&entity_id)?;
-        let still_here = self.players.values().any(|c| *c == conn);
-        if still_here {
+        // 0x455306 收集全部剩余玩家，0x45530b 检查 Vec 的长度。
+        let remaining = self.get_players_from_connection(conn);
+        if !remaining.is_empty() {
             None
         } else {
             self.event_queue.borrow_mut().add_event(QueuedEvent::ConnectionRemoved { connection_id: conn, reason: None });
@@ -319,8 +319,9 @@ impl GraphwarPlayerManager {
         self.players.get(&player_id).copied()
     }
 
-    /// 某个连接下还有几个玩家。
-    pub fn players_of_connection(&self, connection_id: u32) -> Vec<u32> {
+    /// Mac 2.0.60 的 0xe37b0 / 0xa2958 保留此方法的 filter 和 map 闭包名。
+    /// Linux 0x517118 与士兵查询共用 0x3bf230，按桶序收集属于该连接的所有玩家。
+    pub fn get_players_from_connection(&self, connection_id: u32) -> Vec<u32> {
         self.players
             .iter()
             .filter(|(_, c)| **c == connection_id)
@@ -361,7 +362,7 @@ mod inline_tests {
         m.add_player(1, 100);
         m.add_player(2, 100);
         m.add_player(3, 200);
-        let mut players = m.players_of_connection(100);
+        let mut players = m.get_players_from_connection(100);
         players.sort_unstable();
         assert_eq!(players, [1, 2]);
         // 同连接还有一个人 ⇒ 不级联。

@@ -1745,3 +1745,9 @@ python3 tools/frame_diff.py --orig "$D/original" --mine "$D/ours" --screens play
 GW2_BROKER_ADDR=off .reference/godot/Godot_v4.7.2-stable_linux.x86_64 \
   --headless --path client --script res://tools/drawer_subscriptions_check.gd
 ```
+
+## 106. 战役的连接等待
+
+〔观测〕战役等待从客户端模块容器读当前连接与全局玩家表。握手确认会清空本地玩家 ID 列表，但此前已登记在全局表的玩家仍可满足等待条件。`GraphwarGameClient::wait_for_players` 给每次等待调用与正常帧共用的时钟和事件处理路径。分段输入及追赶时序见[开局试验](06-verification.md#73-等待玩家与归属表查询)。
+
+〔推断〕宿主另设退出保护。未发起连接、连接失败或断开时终止等待，不再下发关卡。处理一帧后也查一次，避免同一帧内最后一名玩家的信息与断连同时到达。原版等待循环未见此退出条件。

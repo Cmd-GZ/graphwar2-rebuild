@@ -236,9 +236,21 @@ impl GraphwarEventHandler {
     /// 0x3d3770..0x3d38a4 的单次迭代。先结束队列的写借用，回调可以向同一队列追加。
     /// 将已派发的事件一并交给仍显式消费事件的客户端或服务端。
     pub fn process_next_event(&mut self) -> Option<(QueuedEvent, bool)> {
-        let entry = self.queue.borrow_mut().pop_entry()?;
-        let subscribed = self.dispatch(&entry);
-        Some((entry, subscribed))
+        self.process_next_event_if(|_| true)
+    }
+
+    /// 观测宿主在派发前可略过建人请求。默认路径接受每条事件。
+    pub(crate) fn process_next_event_if(
+        &mut self,
+        accept: impl Fn(&QueuedEvent) -> bool,
+    ) -> Option<(QueuedEvent, bool)> {
+        loop {
+            let entry = self.queue.borrow_mut().pop_entry()?;
+            if accept(&entry) {
+                let subscribed = self.dispatch(&entry);
+                return Some((entry, subscribed));
+            }
+        }
     }
 
     /// 处理已经出队的条目。回调可继续向同一队列追加新事件。

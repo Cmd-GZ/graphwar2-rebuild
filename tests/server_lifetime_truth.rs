@@ -4,17 +4,18 @@
 mod server_io;
 
 use gw2_rebuild::graphwar_backend::GraphwarBackend;
-use gw2_rebuild::graphwar_game_client::{GraphwarGameClient, WaitForPlayersHost};
+use gw2_rebuild::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
+use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_game_server::{
     game_server_thread_with, GraphwarGameServer as Server, RxTxData, ServerThreadChannels,
     ServerThreadConfig,
 };
+use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
 use serde_json::{json, Value};
 use std::{
-    cell::RefCell,
     io,
     mem::{offset_of, size_of},
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
     sync::{mpsc, Arc},
     time::Duration,
 };
@@ -77,52 +78,39 @@ fn server_and_capture_offsets() {
     );
 }
 
-struct Player<'a>(&'a RefCell<GraphwarBackend>, usize);
-impl WaitForPlayersHost for Player<'_> {
-    fn local_player_present(&mut self) -> bool {
-        // As in live play, the backend may be borrowed during the wait.
-        assert!(self.0.borrow_mut().client.is_some());
-        self.1 += 1;
-        true
-    }
-    fn process_frame(&mut self) {
-        unreachable!()
-    }
-    fn sleep_one_millisecond(&mut self) {
-        unreachable!()
-    }
+fn enter_room(client: &mut GraphwarGameClient) -> bool {
+    let handler = client.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
+    let players = client.get_module::<GraphwarPlayerManager>();
+    handler.borrow_mut().connected = 1;
+    handler.borrow_mut().connection_id = 17;
+    assert_eq!(players.borrow_mut().players.insert(21, 17), None);
+    true
 }
 
 #[test]
 fn backend_guards_and_unstarted_server() {
     let row = rows("constructor").next().unwrap();
-    let backend = RefCell::new(GraphwarBackend::new());
-    let mut player = Player(&backend, 0);
-    backend.borrow_mut().client = Some(GraphwarGameClient::new(None, None, || None));
-    assert!(!GraphwarBackend::setup_level(
-        &backend,
-        &mut player,
-        "no server"
-    ));
-    backend.borrow_mut().stop_server();
+    let mut backend = GraphwarBackend::new();
+    backend.client = Some(GraphwarGameClient::new(None, None, || None));
+    assert!(!backend.setup_level("no server", |_| unreachable!()));
+    backend.stop_server();
     let server = Server::new(Some(4242), true);
     compare(&server, &row["initial"]);
-    backend.borrow_mut().server = Some(server);
-    assert!(!GraphwarBackend::setup_level(
-        &backend,
-        &mut player,
-        "no sender"
-    ));
-    assert_eq!(player.1, row["steps"].as_array().unwrap().len());
-    backend.borrow_mut().stop_server();
-    assert!(backend.borrow().server.is_none());
+    backend.server = Some(server);
+    let mut calls = 0;
+    assert!(!backend.setup_level("no sender", |core| {
+        calls += 1;
+        enter_room(core)
+    }));
+    assert_eq!(calls, row["steps"].as_array().unwrap().len());
+    backend.stop_server();
+    assert!(backend.server.is_none());
 }
 
 #[test]
 fn actual_threads_match_port_cache_commands_and_stop() {
     for row in rows("run") {
-        let backend = RefCell::new(GraphwarBackend::new());
-        let mut player = Player(&backend, 0);
+        let mut backend = GraphwarBackend::new();
         let mut server = Server::new(
             serde_json::from_value(row["before"]["requested"].clone()).unwrap(),
             false,
@@ -160,18 +148,27 @@ fn actual_threads_match_port_cache_commands_and_stop() {
             server.thread.as_ref().unwrap().thread().name().unwrap(),
             row["steps"][0][1]
         );
-        backend.borrow_mut().server = Some(server);
-        assert!(!GraphwarBackend::setup_level(
-            &backend,
-            &mut player,
-            "no client"
-        ));
-        backend.borrow_mut().client = Some(GraphwarGameClient::new(None, None, || None));
+        backend.server = Some(server);
+        assert!(!backend.setup_level("no client", |_| unreachable!()));
+        backend.client = Some(GraphwarGameClient::new(None, None, || None));
+        assert!(!backend.setup_level("aborted", |_| false));
+        let mut calls = 0;
         for cmd in ["level_1", "raw_中文", ""] {
-            assert!(GraphwarBackend::setup_level(&backend, &mut player, cmd));
+            backend
+                .client
+                .as_ref()
+                .unwrap()
+                .get_module::<GraphwarPlayerManager>()
+                .borrow_mut()
+                .players
+                .clear();
+            assert!(backend.setup_level(cmd, |core| {
+                calls += 1;
+                enter_room(core)
+            }));
         }
         assert_eq!(
-            player.1,
+            calls,
             row["steps"]
                 .as_array()
                 .unwrap()
@@ -179,7 +176,7 @@ fn actual_threads_match_port_cache_commands_and_stop() {
                 .filter(|s| **s == "wait")
                 .count()
         );
-        let mut b = backend.borrow_mut();
+        let b = &mut backend;
         let s = b.server.as_mut().unwrap();
         assert_eq!(
             json!([s.get_server_port(), s.get_server_port()]),

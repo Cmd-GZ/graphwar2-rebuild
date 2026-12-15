@@ -102,6 +102,7 @@ F3TSV = os.path.join(ROOT, "fixtures", "f3_triage.tsv")
 COV = os.path.join(ROOT, "fixtures", "function_coverage.tsv")
 FULL_NA = os.path.join(ROOT, "fixtures", "na_ledger_full.tsv")
 ENTRIES = os.path.join(ROOT, "fixtures", "global_triage_entries.tsv")
+QUERIES = os.path.join(ROOT, "fixtures", "owner_queries.tsv")
 
 # ---------------------------------------------------------------------------
 # 预注册常量（写死；改这里必须同时改 fixtures/global_triage_plan.txt）
@@ -852,7 +853,7 @@ def observed_entries(ctx, starts, cov):
     for row in read_tsv(DENOM_TSV):
         android[row["android_addr"]].append(row)
     entries = read_tsv(ENTRIES, False)
-    if len(entries) != 69 or len({r["android"] for r in entries}) != len(entries):
+    if len(entries) != 70 or len({r["android"] for r in entries}) != len(entries):
         raise ValueError("直接调用输入表缺项或重复，新增入口须同步登记执行证据")
     drawers = fc.drawer_callbacks()
     out, files = {}, {}
@@ -944,6 +945,10 @@ def observed_entries(ctx, starts, cov):
     if set(events).intersection(out):
         raise ValueError("绘制回调与其它 L6 证据重叠")
     out.update(events)
+    query = ownership_collector(ctx, read_tsv(QUERIES))
+    if 0x3bf230 in out or 0x3bf230 not in starts or 0x3bf230 in cov or 0x455660 not in out:
+        raise ValueError("归属表查询与现有入口冲突")
+    out[0x3bf230] = query
     # 0x500810 registers four methods. The other two addresses (registrar
     # and metadata builder) stay inside the historical 527, marked C-23.
     fc.room_registration_conflicts()
@@ -956,6 +961,34 @@ def observed_entries(ctx, starts, cov):
                     module="src/graphwar_function_input.rs", name="GraphwarFunctionInput 注册器",
                     attributed="entry", evid="观测 注册四个方法，两次调用 0x4dec00。见 tools/lan_entry_oracle.py")
     return out
+
+
+def ownership_collector(ctx, rows):
+    """Check every direct caller, including both inlined player lookups."""
+    calls = ctx.index()[0]
+    sites = [int(row["site"], 16) for row in rows]
+    if (ctx.fde_extent(0x3bf230) != (0x3bf230, 0x3bf42a) or len(sites) != 59
+            or sites != sorted(set(calls[0x3bf230])) or len(set(sites)) != len(sites)
+            or set(calls[0x455660]) != {0x3e0577, 0x3e0832, 0x3e0ab5}):
+        raise ValueError("归属表收集器调用点不全")
+    types = {"GraphwarPlayerManager": "get_players_from_connection",
+             "GraphwarSoldierManager": "get_soldiers_from_owner"}
+    by_site = {}
+    for row, site in zip(rows, sites):
+        visits, populated = int(row["visits"]), int(row["nonempty"])
+        if (types.get(row["owner"]) != row["method"] or int(row["caller"], 16) != ctx.fde_extent(site)[0]
+                or visits < 1 or not 0 <= populated <= visits
+                or (row["first_result"] != "—" and not populated)):
+            raise ValueError(f"{site:#x} 调用区间、归属类型或返回记录不符")
+        by_site[site] = row["owner"]
+    if (collections.Counter(by_site.values()) != {"GraphwarPlayerManager": 26, "GraphwarSoldierManager": 33}
+            or any(by_site[s] != "GraphwarPlayerManager" for s in (0x455306, 0x517118))
+            or by_site[0x4556b3] != "GraphwarSoldierManager"):
+        raise ValueError("收集器关联的查询方法不符")
+    return dict(cls=CLS_STD, sub="spec-from-iter", layer="L6-collect",
+                name="alloc::vec::spec_from_iter_nested::SpecFromIterNested::from_iter",
+                module="—", attributed="entry",
+                evid="观测 26 处按连接取玩家，33 处按玩家取士兵。Mac 两个具名实例共用入口。见 fixtures/owner_queries.tsv")
 
 
 def callback_slots(ctx, rips, android, item):
@@ -1327,6 +1360,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）\n")
         fh.write("# L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。\n")
         fh.write("# L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。\n")
+        fh.write("# L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。\n")
         fh.write("# L6-drawer 为绘制事件的闭包体和消费适配入口，见 drawer_callbacks.tsv。\n")
         fh.write("# L6-once 为实测闭包表的消费入口，见 button_callbacks.tsv，按编译器适配入口单列。\n")
         fh.write("# L6-callback 为原版调用实参确认的表外闭包，归入父方法，见 campaign_callbacks.tsv。\n")
@@ -3276,6 +3310,8 @@ def cmd_write_diff(old_path, path=None):
             continue
         if n["layer"] == "L6-once":
             add("vtable-shim", a, n["evid"], "fixtures/button_callbacks.tsv")
+        elif n["layer"] == "L6-collect":
+            add("std-mono", a, n["evid"], "fixtures/owner_queries.tsv")
         elif n["layer"] == "L6-drawer":
             add("callback" if n["sub"] == "closure-in-fn" else "vtable-shim",
                 a, n["evid"], "fixtures/drawer_callbacks.tsv")

@@ -82,7 +82,7 @@ fn cascade_only_when_connection_is_empty() {
     m.add_player(2, 100);
     m.add_player(3, 200);
 
-    let mut owned = m.players_of_connection(100);
+    let mut owned = m.get_players_from_connection(100);
     owned.sort_unstable();
     assert_eq!(owned, [1, 2]);
     assert_eq!(m.handle_entity_removed_event(1), None, "同连接还有人 ⇒ 不级联");

@@ -1124,7 +1124,7 @@ impl GraphwarGameStateManager {
         let min_conn = players.players.values().copied().min();
         let is_min = min_conn == Some(connection_id);
         // ⑥/⑦：属于这条连接的玩家，逐个播 `EntityRemoved` + 记进 `removed_entities`
-        for player_id in players.players_of_connection(connection_id) {
+        for player_id in players.get_players_from_connection(connection_id) {
             self.removed_entities.push(player_id);
             self.emit(QueuedEvent::EntityRemoved {
                 entity_id: player_id,
@@ -4299,7 +4299,7 @@ mod f3_boundary_tests {
         );
         assert_eq!(m.take_outbox(), plan.events, "发件箱与返回同一份");
         // ② 记进 removed_entities（data+0x90 基），同一连接的玩家依表内顺序。
-        let mut expected = pm.players_of_connection(7);
+        let mut expected = pm.get_players_from_connection(7);
         assert_eq!(m.removed_entities, expected);
         // ③ 两张 Vec 都摘掉 conn 7
         assert_eq!(m.players, vec![9]);

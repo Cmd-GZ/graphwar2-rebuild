@@ -57,7 +57,7 @@ struct Socket {
 
 struct Stream(Arc<Mutex<Socket>>);
 
-// Only linux_client_tcp_and_event_pump uses this type. Keep the worker parked
+// Only linux_client_tcp_and_event_pump spawns the worker. Keep it parked
 // in connect_timeout until the recorded success or failure step.
 static NEXT: Mutex<Option<mpsc::Receiver<io::Result<Stream>>>> = Mutex::new(None);
 const ADDR: &str = "127.0.0.1:47812";
@@ -463,4 +463,147 @@ fn linux_function_packets_to_history_samples_and_windows() {
         assert_eq!(compared, want.len());
         assert!(compared > 0);
     }
+}
+
+fn waits() -> impl Iterator<Item = Value> {
+    include_str!("../fixtures/client_wait_truth.jsonl")
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+}
+
+#[test]
+fn wait_uses_the_current_connection_and_checks_its_players_before_each_frame() {
+    use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
+    let mut count = 0;
+    for row in waits().filter(|r| r["states"].is_array()) {
+        count += 1;
+        let mut core = GraphwarGameClient::new(None, None, || None);
+        let handler = module::<GraphwarClientConnectionHandler<TcpStream>>(&core);
+        let players = module::<GraphwarPlayerManager>(&core);
+        let states = row["states"].as_array().unwrap();
+        let apply = |state: &Value| {
+            let (connected, id, entries): (u32, u32, Vec<(u32, u32)>) =
+                serde_json::from_value(state.clone()).unwrap();
+            handler.borrow_mut().connected = connected;
+            handler.borrow_mut().connection_id = id;
+            players.borrow_mut().players = entries.into_iter().collect();
+        };
+        apply(&states[0]);
+        let refs = (Rc::strong_count(&handler), Rc::strong_count(&players));
+        let trace = RefCell::new(vec![]);
+        let mut pos = 0;
+        let check = || {
+            assert!(handler.try_borrow_mut().is_ok());
+            assert!(players.try_borrow_mut().is_ok());
+            assert_eq!(Rc::strong_count(&handler), refs.0 + 1);
+            assert_eq!(Rc::strong_count(&players), refs.1);
+        };
+        assert!(core.wait_for_players::<TcpStream>(
+            |_| {
+                check();
+                trace.borrow_mut().push("process");
+                pos += 1;
+                apply(&states[pos]);
+                true
+            },
+            |duration| {
+                check();
+                assert_eq!(duration, Duration::from_millis(1));
+                trace.borrow_mut().push("sleep");
+            }
+        ));
+        assert_eq!(pos + 1, states.len(), "{}", row["name"]);
+        let expected = row["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .filter(|v| matches!(*v, "sleep" | "process"))
+            .collect::<Vec<_>>();
+        assert_eq!(trace.into_inner(), expected, "{}", row["name"]);
+        assert_eq!(Rc::strong_count(&handler), refs.0);
+        assert_eq!(Rc::strong_count(&players), refs.1);
+    }
+    assert_eq!(count, 12);
+}
+
+#[test]
+fn linux_wait_runs_the_real_clock_stream_and_managers_until_level_setup() {
+    use gw2_rebuild::graphwar_client_connection_handler::ConnectionState;
+    use gw2_rebuild::graphwar_local_player_manager::GraphwarLocalPlayerManager;
+    use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
+    let mut count = 0;
+    for row in waits().filter(|r| r["rounds"].is_array()) {
+        count += 1;
+        let socket = Arc::new(Mutex::new(Socket::default()));
+        let mut core = GraphwarGameClient::with_transport::<Stream>(
+            Some(ADDR.parse().unwrap()),
+            None,
+            || None,
+            |_| {},
+        );
+        let handler = module::<GraphwarClientConnectionHandler<Stream>>(&core);
+        let clock = module::<GraphwarTickHandler>(&core);
+        let players = module::<GraphwarPlayerManager>(&core);
+        let local = module::<GraphwarLocalPlayerManager>(&core);
+        // Begin at the completed worker. The thread itself is covered above.
+        *handler.borrow().stream.lock().unwrap() =
+            Some(GraphwarStreamBuffer::new(Stream(socket.clone())));
+        *handler.borrow().state.lock().unwrap() = ConnectionState::Connected;
+        let feed = |i| {
+            for chunk in row["chunks"].as_array().unwrap() {
+                if chunk[0] == i {
+                    socket.lock().unwrap().input.extend(bytes(&chunk[1]));
+                }
+            }
+            clock.borrow_mut().set_elapsed_time(
+                Duration::from_nanos(row["start_ns"].as_u64().unwrap()) + Duration::from_millis(i),
+            );
+        };
+        let expected = row["rounds"].as_array().unwrap();
+        let mut i = 0;
+        feed(i);
+        assert!(core.wait_for_players::<Stream>(
+            |client| {
+                let frame = client.process();
+                assert_eq!(frame.probes, frame.ticks + 1);
+                assert_eq!(frame.pumps, frame.ticks);
+                true
+            },
+            |duration| {
+                assert_eq!(duration, Duration::from_millis(1));
+                let h = handler.borrow();
+                assert_eq!(
+                    json!([
+                        clock.borrow().current_tick(),
+                        h.connected,
+                        h.connection_id,
+                        players.borrow().players.len()
+                    ]),
+                    expected[i as usize],
+                    "{} round {i}",
+                    row["name"]
+                );
+                i += 1;
+                feed(i);
+            },
+        ));
+        assert_eq!(i as usize, expected.len());
+        assert_eq!(json!(local.borrow().player_ids), row["local"]);
+        let io = socket.lock().unwrap();
+        assert!(io.input.is_empty());
+        let mut want: Vec<Vec<u8>> = row["writes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(bytes)
+            .collect();
+        // The handshake must be first. The two connected subscribers can swap.
+        assert_eq!(want.len(), 3);
+        if io.writes != want.concat() {
+            want.swap(1, 2);
+        }
+        assert_eq!(io.writes, want.concat(), "{}", row["name"]);
+    }
+    assert_eq!(count, 5);
 }

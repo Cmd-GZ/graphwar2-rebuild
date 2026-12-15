@@ -465,6 +465,7 @@ pub struct LevelSetup {
 /// 的靶子可能不同。每次调用重新取位置和路径。各入口见 level_setup_anchors.tsv。
 struct CampaignLayout<'a> {
     humans: &'a [u32],
+    #[cfg(test)]
     bots: &'a [u32],
     targets: &'a [u32],
 }
@@ -579,11 +580,16 @@ impl CampaignLayout<'_> {
         x < -10.0 && from_shooter && from_target
     }
 
-    fn versus(&self, mut reaches: impl FnMut(u32, &[u32]) -> Option<bool>) -> bool {
-        // 0x4a0e1a..0x4a106d。当前行未包含目标就跳到下一个射手，继续检查余下的行。
+    fn versus(
+        humans: &[u32],
+        mut opponents: impl FnMut() -> Vec<u32>,
+        mut reaches: impl FnMut(u32, &[u32]) -> Option<bool>,
+    ) -> bool {
+        // 0x4a0f5e / 0x4a125a。每个射手重查一次对手，即使路径表为空。
+        // 当前行未包含目标时只退出内层循环。
         let mut ok = true;
-        for &source in self.humans {
-            for target in self.bots {
+        for &source in humans {
+            for target in &opponents() {
                 if reaches(source, std::slice::from_ref(target)) == Some(false) {
                     ok = false;
                     break;
@@ -614,7 +620,7 @@ impl CampaignLayout<'_> {
             12 => self.barrier(Barrier::HitOnly, position, is_obstacle, paths),
             6 | 17 => self.connected(true, position, paths),
             8 | 10 | 13 => self.connected(false, position, paths),
-            5 | 9 | 11 | 14 | 15 | 18 | 19 | 20 => self.versus(paths()),
+            5 | 9 | 11 | 14 | 15 | 18 | 19 | 20 => Self::versus(self.humans, || self.bots.to_vec(), paths()),
             _ => unreachable!("invalid campaign index"),
         }
     }
@@ -667,6 +673,7 @@ impl<'a> TargetAttempt<'a> {
     fn layout(&self) -> CampaignLayout<'_> {
         CampaignLayout {
             humans: std::slice::from_ref(&self.shooter),
+            #[cfg(test)]
             bots: &[],
             targets: &self.targets,
         }
@@ -702,9 +709,11 @@ fn versus(
     human: u32,
     bot: u32,
 ) -> bool {
-    let humans = soldiers.borrow().get_soldiers_from_owner(human);
-    let bots = soldiers.borrow().get_soldiers_from_owner(bot);
-    CampaignLayout { humans: &humans, bots: &bots, targets: &[] }.versus(path_lookup(modules))
+    // 0x4a0de5 开始共享借用，0x4a0e1a 先计算路径，0x4a0e72 再查己方。
+    let soldiers = soldiers.borrow();
+    let paths = path_lookup(modules);
+    let humans = soldiers.get_soldiers_from_owner(human);
+    CampaignLayout::versus(&humans, || soldiers.get_soldiers_from_owner(bot), paths)
 }
 
 // 4a. 21 关的开场臂 = 原版的 21 个 `setup_level_N`（**每个都有自己的函数边界**）
@@ -752,7 +761,7 @@ impl CampaignSetup<'_> {
         let player = *self
             .module::<GraphwarPlayerManager>()
             .borrow()
-            .players_of_connection(self.connection_id)
+            .get_players_from_connection(self.connection_id)
             .first()?;
         let gsm = self.module::<GraphwarGameStateManager>();
         gsm.borrow_mut().set_name(LEVELS[index].title);
@@ -2257,6 +2266,21 @@ mod tests {
                 assert_eq!(json!(calls), c["calls"], "{name} path calls");
                 assert_eq!(json!(lookups), c["lookups"], "{name} path lookups");
                 assert_eq!(json!(accept), c["accept"], "{name} result");
+                // tools/owner_queries.py observes one opposing lookup per
+                // human in each versus sample, even for an empty path table.
+                if matches!(level, 5 | 9 | 11 | 14 | 15 | 18 | 19 | 20) {
+                    let mut queries = 0;
+                    let accepted = CampaignLayout::versus(
+                        layout.humans,
+                        || {
+                            queries += 1;
+                            layout.bots.to_vec()
+                        },
+                        |id, goals| CampaignLayout::reaches(&paths, id, goals),
+                    );
+                    assert_eq!(queries, layout.humans.len(), "{name} opponent queries");
+                    assert_eq!(json!(accepted), c["accept"], "{name} versus");
+                }
                 count += 1;
             }
         }

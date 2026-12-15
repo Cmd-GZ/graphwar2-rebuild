@@ -80,6 +80,17 @@ class GlobalEntryChecks(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     gt.button_entries(self.ctx, self.starts, self.cov, android, altered)
 
+    def test_shared_collector(self):
+        self.assertEqual(self.rows[0x3bf230]["cls"], gt.CLS_STD)
+        self.assertEqual(self.rows[0x455660]["sub"], "entry:no-loc")
+        queries = gt.read_tsv(gt.QUERIES)
+        for altered in (queries[1:], [queries[1], *queries[1:]],
+                        [{**queries[0], "visits": "0"}, *queries[1:]],
+                        [{**queries[0], "owner": queries[1]["owner"]}, *queries[1:]],
+                        [{**queries[0], "caller": queries[1]["caller"]}, *queries[1:]]):
+            with self.assertRaises(ValueError):
+                gt.ownership_collector(self.ctx, altered)
+
     def test_drawer_tables(self):
         rows = {pc: r for pc, r in self.rows.items() if r["layer"] == "L6-drawer"}
         self.assertEqual(set(rows), {0x4b8210, 0x4b8010, 0x4d8e30, 0x4d94f0, 0x500470, 0x4fffb0})
