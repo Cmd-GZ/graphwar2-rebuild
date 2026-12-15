@@ -22,50 +22,18 @@ pub use to_text::{const_text, CONST_DECIMALS};
 
 fn normalize(mut text: String) -> String {
     text.make_ascii_lowercase();
-    text.replace("pi", "n").replace('π', "n")
+    // 0x4ed7ed 和 0x4ed850 均调用同一 replace::<&str> 特化。
+    text.replace("pi", "n").replace("π", "n")
 }
 
-fn fragments(text: &str) -> Vec<&str> {
-    // 0x4ed884..0x4ed9f5。按正则出现顺序取非重叠片段，未匹配的字节跳过。
+/// 诊断用的原始词元投影。`-` 仍是二元减，隐式乘号尚未插入。
+pub fn lex(text: &str) -> Vec<Token> {
+    let text = normalize(text.to_owned());
     Regex::new(TOKEN_PATTERN)
         .expect("original token regex")
-        .find_iter(text)
-        .map(|m| m.as_str())
+        .find_iter(&text)
+        .filter_map(|m| FunctionToken::new(m.as_str()))
         .collect()
-}
-
-fn tokenize(text: String) -> Vec<Token> {
-    let text = normalize(text);
-    // 0x4eda60..0x4eda7e 先构造整组，再由 0x4edae1 跳过 tag 20。
-    let raw: Vec<_> = fragments(&text).into_iter().map(FunctionToken::new).collect();
-    raw.into_iter().flatten().collect()
-}
-
-/// 兼容调用者获取正则分词结果。此时 `-` 仍是二元减，隐式乘号尚未插入。
-pub fn lex(text: &str) -> Vec<Token> {
-    tokenize(text.to_owned())
-}
-
-fn infix(raw: &[Token]) -> Vec<Token> {
-    let mut input = Vec::new();
-    let Some(&first) = raw.first() else { return input };
-    // 0x4edb5f..0x4edb75，首位的减号单独处理。
-    input.push(if first == SUBTRACT { UNARY_MINUS } else { first });
-    for pair in raw.windows(2) {
-        // 0x4edde3 从原始数组读相邻两项。左边是 3..=16 或 18 时还缺操作数。
-        let previous = pair[0].tag();
-        let mut next = pair[1];
-        if (3..=16).contains(&(previous as u64)) || previous == Function::LeftBracket {
-            if next == SUBTRACT {
-                next = UNARY_MINUS; // 0x4ede28
-            }
-        } else if (0x7fe27_u64 >> next.tag() as u64) & 1 != 0 {
-            // 0x4ede40..0x4ede69，左边 x/y/y'/常量/右括号，右边可开始一个项。
-            input.push(MULTIPLY);
-        }
-        input.push(next);
-    }
-    input
 }
 
 /// 文本 → 前缀 token。所有调用者与原版类型入口共用一次转换。
@@ -302,8 +270,8 @@ pub(crate) use m_hypot as hypot;
 // 4. `math_function::MathFunction` —— 原版那个**类型**本身
 // ---------------------------------------------------------------------------
 //
-// 前面几节全是自由函数（`lex` / `parse` / `eval`），因为**它们**在原版里就是自由函数。
-// 但原版 `math_function` 里还有两条**方法**（arm64 2.0.60 `.symtab` 真名）：
+// `parse` 和 `eval` 是本仓库的便捷入口。Android 与 Mac 的符号均将构造、
+// 递归求值和下列两条方法放在 MathFunction 上。
 //
 // | 真名 | Linux x86-64 FDE | 字节 | panic::Location |
 // |---|---|---|---|
@@ -352,12 +320,43 @@ fn is_leaf_tag(tag: Token) -> bool {
 }
 
 impl MathFunction {
-    /// Linux `0x4ed670`、Android `0x446c4c`。先处理相邻词元，再由转换器
-    /// 按括号深度与优先级选根。空向量在 `0x4edd0d` 跳过递归。
+    /// Linux `0x4ed670`、Android `0x446c4c`。空向量在 `0x4edd0d` 跳过递归。
     pub fn new(text: String) -> Self {
-        let raw = tokenize(text);
-        let converter = PolishNotationConverter::new(infix(&raw));
+        let input = Self::create_regular_notation_tokens(text);
+        let converter = PolishNotationConverter::new(input);
         Self { tokens: converter.convert() }
+    }
+
+    /// 四版 Mac 的 Map<Matches, _> 都保留本方法名。两个 2.0.60 切片在
+    /// 0x8f801 / 0xb8370 释放 Regex，然后才进入 reorder_recursive。
+    /// 将相邻词元改写归到本方法是根据临时对象寿命作的推断。
+    fn create_regular_notation_tokens(text: String) -> Vec<Token> {
+        let text = normalize(text);
+        let regex = Regex::new(TOKEN_PATTERN).unwrap();
+        // Linux 0x4ed9f5 先收集整组切片。0x4eda69 逐个构造，0x4edae1 才过滤 tag 20。
+        let fragments: Vec<_> = regex.find_iter(&text).map(|m| m.as_str()).collect();
+        let tokens: Vec<_> = fragments.into_iter().map(FunctionToken::new).collect();
+        let raw: Vec<_> = tokens.into_iter().flatten().collect();
+
+        let mut input = Vec::new();
+        let Some(&first) = raw.first() else { return input };
+        // 0x4edb5f..0x4edb75，首位的减号单独处理。
+        input.push(if first == SUBTRACT { UNARY_MINUS } else { first });
+        for pair in raw.windows(2) {
+            // 0x4edde3 从原始数组读相邻两项。左边是 3..=16 或 18 时还缺操作数。
+            let previous = pair[0].tag();
+            let mut next = pair[1];
+            if (3..=16).contains(&(previous as u64)) || previous == Function::LeftBracket {
+                if next == SUBTRACT {
+                    next = UNARY_MINUS; // 0x4ede28
+                }
+            } else if (0x7fe27_u64 >> next.tag() as u64) & 1 != 0 {
+                // 0x4ede40..0x4ede69，左边 x/y/y'/常量/右括号，右边可开始一个项。
+                input.push(MULTIPLY);
+            }
+            input.push(next);
+        }
+        input
     }
 
     pub fn from_tokens(tokens: Vec<Token>) -> Self {
@@ -705,11 +704,14 @@ mod parser_tests {
                 }
                 Truth::Expression { text, matched, raw, infix: expected, prefix } => {
                     let normalized = normalize(text.clone());
-                    assert_eq!(fragments(&normalized), matched, "{text:?}");
+                    let regex = Regex::new(TOKEN_PATTERN).unwrap();
+                    let parts: Vec<_> = regex.find_iter(&normalized).map(|m| m.as_str()).collect();
+                    assert_eq!(parts, matched, "{text:?}");
                     let tokens = lex(&text);
                     assert_eq!(encode(&tokens), raw, "{text:?}");
                     pairs.extend(tokens.windows(2).map(|w| (w[0].tag() as u64, w[1].tag() as u64)));
-                    assert_eq!(encode(&infix(&tokens)), expected, "{text:?}");
+                    let regular = MathFunction::create_regular_notation_tokens(text.clone());
+                    assert_eq!(encode(&regular), expected, "{text:?}");
                     let function = MathFunction::new(text.clone());
                     assert_eq!(encode(function.tokens()), prefix, "{text:?}");
                     assert_eq!(parse(&text), function.tokens(), "{text:?}");

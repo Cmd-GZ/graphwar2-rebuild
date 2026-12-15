@@ -15,3 +15,4 @@
 11. 音频的函数表和一次性音效表各增加一个 retain 特化（0x4449b0、0x3caef0），同第 10 项。事件回调从原版注册时给出的 vtable 开始，要求两槽在 Linux、Android 与 2.0.60 Mac 双架构分别转交同一事件给同一个 WeakCaller 实例，并验证弱计数。历史版另核具名符号，不以旧地址替代目标地址。已证实的闭包与按值消费入口仅计非独立项。Linux 只有 FDE 且未列为 Ghidra 起点的地址保留在回调表。若 Ghidra 将同一 FDE 切成多条，逐条核对在体内且无独立项目行号、无其他 L6 归属，才记为内部分段。
 12. 目标扫描的 7 个稳定排序相关特化和 3 个哈希函数分别核对 Linux 直接调用、GOT 槽及父 FDE。共享 hash_one 的全局调用点只计总数，另列扫描、插入和扩容内的五处。tools/contact_order_oracle.py 对每个合成向量检查 Linux 与八个 Mac 切片的十项调用次数、排序与保留结果。独立的哈希样本和事件分发、靶子注册样本不并入次数。
 13. 三处玩家表取键共享同一个收集器。TurnHolder 表的插入与扩容分别核对直接调用与 GOT。六处 Linux 调用点都须实际命中并有 Android 对应 BL。Mac 同址的闭包名用于确认类型，initialize_players_turns 和 initialize_soldiers_turns 均留在 start_game 内。set_turn 的独立符号只用于有该路径的两个旧版本。
+14. MathFunction::new 的分词阶段按实际调用核对四项特化。Linux 两个 next 调用、四个迭代器释放点、两个 Regex 释放点分别计数，空输入单独检查。Mac 具名的 Map 和 Vec 约束闭包、迭代器及收集类型。两个 ELF 和四版 Mac 双架构必须在相同输入上通过调用顺序及各阶段结果对拍。

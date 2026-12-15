@@ -10,12 +10,14 @@ HEAP, STACK, END = 0x1000000, 0x13f0000, 0x13ff000
 
 
 class MachMachine:
-    def __init__(self, image):
+    def __init__(self, image, *, lse=False):
         self.arm = image.arch == "arm64"
         self.image = image
         self.free = HEAP
         assert len(image.data) < HEAP
         uc = self.uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM) if self.arm else Uc(UC_ARCH_X86, UC_MODE_64)
+        if self.arm and lse:
+            uc.ctl_set_cpu_model(arm.UC_CPU_ARM64_MAX)
         uc.mem_map(0, (len(image.data) + 4095) & ~4095)
         uc.mem_write(0, image.data)
         uc.mem_map(HEAP, END + 4096 - HEAP)
@@ -47,7 +49,7 @@ class MachMachine:
     def wq(self, p, v):
         self.wr(p, struct.pack("<Q", v))
 
-    def invoke(self, addr, *args):
+    def invoke(self, addr, *args, max_steps=1_000_000):
         uc = self.uc
         assert len(args) <= len(self.args) and addr in self.image.starts
         for r, v in zip(self.args, args):
@@ -59,33 +61,65 @@ class MachMachine:
             self.wq(STACK - 8, END)
             uc.reg_write(self.sp, STACK - 8)
         try:
-            uc.emu_start(addr, END, count=1_000_000)
+            uc.emu_start(addr, END, count=max_steps)
         except UcError as e:
             raise ValueError(f"{self.image.arch} {addr:#x} stopped at {uc.reg_read(self.pc):#x}") from e
         assert uc.reg_read(self.pc) == END and uc.reg_read(self.sp) == STACK
         return uc.reg_read(self.result)
 
 
-def mac_imports(e):
-    """Stub only memory imports identified by the Mach-O indirect symbol table."""
+def mac_imports(e, *, random_bytes=None):
+    """Resolve memory stubs by symbol. Opt in to one thread's TLS and fixed entropy."""
     stubs = subprocess.check_output(['llvm-objdump', '--macho', '--indirect-symbols', '-'],
                                     input=e.image.data).decode()
     stubs = stubs.split('(__TEXT,__stubs)')[1].split('Indirect symbols')[0]
     allocated = {}
 
+    def alloc(n):
+        assert 0 < n <= STACK - HEAP
+        ptr = e.alloc(n)
+        allocated[ptr] = n
+        return ptr
+
     def library(uc, addr, size, symbol):
+        a, b, c = [uc.reg_read(r) for r in e.args[:3]]
+        result = 0
         if symbol == '_malloc':
-            n = uc.reg_read(e.args[0])
-            assert 0 < n <= 32768
-            ptr = e.alloc(n)
-            allocated[ptr] = n
-            uc.reg_write(e.result, ptr)
+            result = alloc(a)
+        elif symbol == '_calloc':
+            result = alloc(a * b)
+            e.wr(result, bytes(a * b))
+        elif symbol == '_realloc':
+            result = alloc(b)
+            if a:
+                e.wr(result, e.rd(a, min(allocated.pop(a), b)))
         elif symbol == '_free':
-            allocated.pop(uc.reg_read(e.args[0]))
+            if a:
+                allocated.pop(a)
+        elif symbol == '_posix_memalign':
+            assert b >= 8 and not b & (b - 1)
+            e.free = (e.free + b - 1) & -b
+            e.wq(a, alloc(c))
+        elif symbol in ('_memcpy', '_memmove', '_memset'):
+            e.wr(a, bytes([b & 255]) * c if symbol == '_memset' else e.rd(b, c))
+            result = a
+        elif symbol in ('_memcmp', '_bcmp'):
+            left, right = e.rd(a, c), e.rd(b, c)
+            result = (left > right) - (left < right)
+        elif symbol in ('___bzero', '_bzero'):
+            e.wr(a, bytes(b))
+        elif symbol == '_memset_pattern16':
+            e.wr(a, (e.rd(b, 16) * ((c + 15) // 16))[:c])
+        elif symbol == '_CCRandomGenerateBytes' and random_bytes is not None:
+            assert b == len(random_bytes)
+            e.wr(a, random_bytes)
+        elif symbol == 'thread_local':
+            assert begin <= a < limit and (a - begin) % 24 == 0
+            result = tls + e.rq(a + 16)
+            assert tls <= result < end_tls
         else:
-            dest, src, size = [uc.reg_read(r) for r in e.args[:3]]
-            e.wr(dest, bytes([src & 255]) * size if symbol == '_memset' else e.rd(src, size))
-            uc.reg_write(e.result, dest)
+            raise ValueError(f'unsupported Mach import {symbol} at {addr:#x}')
+        uc.reg_write(e.result, result)
         if e.arm:
             ret = uc.reg_read(arm.UC_ARM64_REG_LR)
         else:
@@ -94,7 +128,23 @@ def mac_imports(e):
             uc.reg_write(e.sp, sp + 8)
         uc.reg_write(e.pc, ret)
 
-    for address, sym in re.findall(r'(0x\w+)\s+\d+\s+(_memcpy|_memmove|_memset|_malloc|_free)$', stubs, re.M):
+    for address, sym in re.findall(r'^(0x\w+)\s+\d+\s+(\S+)$', stubs, re.M):
         pc = int(address, 16)
         e.uc.hook_add(UC_HOOK_CODE, library, sym, begin=pc, end=pc)
+    if random_bytes is not None:
+        headers = subprocess.check_output(['llvm-objdump', '--macho', '--private-headers', '-'],
+                                          input=e.image.data).decode()
+        sections = {name: (int(base, 16), int(length, 16)) for name, base, length in
+                    re.findall(r'sectname (\w+)\s+segname __DATA\s+addr (0x\w+)\s+size (0x\w+)', headers)}
+        begin, size = sections['__thread_vars']
+        tls, initial = sections['__thread_data']
+        bss, zeros = sections['__thread_bss']
+        limit, end_tls = begin + size, bss + zeros
+        assert size % 24 == 0 and tls + initial == bss
+        e.wr(bss, bytes(zeros))
+        # Each tlv_descriptor has a thunk, key and offset into the TLS image.
+        thunk = END + 0x500
+        for descriptor in range(begin, limit, 24):
+            e.wq(descriptor, thunk)
+        e.uc.hook_add(UC_HOOK_CODE, library, 'thread_local', begin=thunk, end=thunk)
     return allocated

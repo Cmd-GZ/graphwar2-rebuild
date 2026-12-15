@@ -7,6 +7,7 @@
 # L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。
 # L6-retain 为容器特化或逐元素谓词适配器，见 retain_sites.tsv。
 # L6-contact 为目标扫描所用的排序和哈希函数，见 contact_sites.tsv。
+# L6-parser 为正则分词时的收集、迭代与释放，见 tools/macos_parser.py。
 # L6-turn 为玩家表取键和 TurnHolder 的哈希表操作，见 turn_sites.tsv。
 # L6-weak 为音频订阅的闭包、消费入口和内部分段，见 weak_callbacks.tsv。
 # L6-replay 为回放点击体和消费入口，见 replay_callback.tsv。
@@ -299,7 +300,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3bda40		0x50	0x29	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（TryFromIntErrorErrorinternal error: entered unreachable ）⇒ gdext 侧产物
 0x3bda90		0x110	0x10e	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3bdba0		0x70	0x6c	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x3bdc10		0x2f0	0x2e4	—	—	na:other	third-party	L1-location	2	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/regex-1.10.5/src/regex/string.rs, /home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/regex-automata-0.4.7/src/util/iter.rs, /home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/regex-automata-0.4.7/src/util/search.rs
+0x3bdc10	Map<Matches, create_regular_notation_tokens::{closure#0}>::next	0x2f0	0x2e4	—	entry	na:std-mono	spec-next	L6-parser	2	0	观测 MathFunction::new 内 81 条表达式，Linux 0x3bf44a×81 / 0x3bf528×946。八个 Mac 具名实例、Linux 与 Android 调用顺序见 tools/macos_parser.py
 0x3bdf00		0x430	0x421	—	—	na:other	third-party	L1-location	102	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.121/src/ser.rs
 0x3be330		0x210	0x208	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3be540		0x290	0x288	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
@@ -309,7 +310,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3bee60		0x1b0	0x1ac	—	—	na:std-mono	prop:std	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
 0x3bf010		0x220	0x212	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3bf230	alloc::vec::spec_from_iter_nested::SpecFromIterNested::from_iter	0x200	0x1fa	—	entry	na:std-mono	spec-from-iter	L6-collect	59	0	观测 26 处按连接取玩家，33 处按玩家取士兵。Mac 两个具名实例共用入口。见 fixtures/owner_queries.tsv
-0x3bf430		0x1f0	0x1eb	—	—	na:other	prop:third	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x3bf430	Vec<&str>::from_iter(Map<Matches, create_regular_notation_tokens::{closure#0}>)	0x1f0	0x1eb	—	entry	na:std-mono	spec-from-iter	L6-parser	1	0	观测 MathFunction::new 内 81 条表达式，Linux 0x4ed9f5×81。八个 Mac 具名实例、Linux 与 Android 调用顺序见 tools/macos_parser.py
 0x3bf620		0x280	0x271	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3bf8a0		0x2b0	0x2ab	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x3bfb50		0x280	0x271	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
@@ -354,7 +355,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3c75e0		0x50	0x41	—	—	real-missing	prop:game	L4-prop	8	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3c7630		0x560	0x4b8	—	—	real-missing	prop:game	L4-prop	7	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3c7b90		0x120	0x41	—	—	real-missing	prop:game	L4-prop	19	6	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x3c7cb0		0x8e0	0x8d9	—	—	na:other	third-party	L1-location	4	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/regex-automata-0.4.7/src/util/pool.rs
+0x3c7cb0	drop_glue::<Map<Matches, create_regular_notation_tokens::{closure#0}>>	0x8e0	0x8d9	—	entry	na:other	drop-glue	L6-parser	4	0	观测 MathFunction::new 内 81 条表达式，Linux 0x3bf565×79 / 0x3bf59b×2 / 0x3bf5d4×0 / 0x3bf5eb×0。八个 Mac 具名实例、Linux 与 Android 调用顺序见 tools/macos_parser.py
 0x3c8590		0x260	0xb8	—	—	unknown	no-evidence	L-none	9	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3c87f0		0xd0	0xc8	—	—	unknown	no-evidence	L-none	4	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3c88c0		0x5b0	0x5af	—	—	real-missing	prop:game	L4-prop	12	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
@@ -2532,7 +2533,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x501360		0x50	0x42	—	—	real-missing	prop:game	L4-prop	3	2	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x5013b0		0x170	0x101	—	—	na:gdext-glue	prop:gdext	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x501520		0x40	0x3f	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x501560		0x90	0x84	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x501560	drop_glue::<regex::regex::string::Regex>	0x90	0x84	—	entry	na:other	drop-glue	L6-parser	2	0	观测 MathFunction::new 内 81 条表达式，Linux 0x4edcad×81 / 0x4ee07f×0。八个 Mac 具名实例、Linux 与 Android 调用顺序见 tools/macos_parser.py
 0x5015f0		0x65	0x380	—	—	unknown	no-evidence	L-none	6	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x501655		0x31b	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x501970		0x1c0	0x1b2	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了

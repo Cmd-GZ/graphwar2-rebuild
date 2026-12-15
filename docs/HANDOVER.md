@@ -26,7 +26,7 @@ P1 为已完成的迁移记录，行数与截图数据仅对应各批次。接�
      - **活体远端分发**：`ModuleContainerRemoteHost` 把 `handle_server_remote_event`（`0x3e2830`，74/74）接入 19 个真实管理器与载荷化 `GraphwarEventQueue`，`tests/remote_manager_wiring.rs` 端到端覆盖 41 个显式下行 tag 与 33 个默认 tag；`0x4780c0` `GraphwarGameStateManager::set_state` 升至 F1，`report_fired_function` 对齐 `Vec::retain`。服务端上行 `handle_client_remote_event`（`0x3dee00`，74/74 + 177 条 Unicorn 对拍）亦已通过 `ModuleContainerClientRemoteHost` + 全载荷 `QueuedEvent`（tag 5/6/10/71）与实装 GSM 生命周期（`request_new_player` `0x4739c0`、`add_soldier_to_player` `0x474a10`、`request_update_function` `0x475f50`、`start_game` `0x46f690`、`fire_functions_on_container`、`execute_results_on_container`）完成 C2S→GSM→S2C 25 请求全链路端到端打通（`tests/gsm_c2s_e2e_truth.rs`，GSM 32/33 F1）。
      - **函数历史与场景查找**。真实订阅者按 `FunctionInfo` 的 `corrected_function` 记录并逆序显示。原版函数管理器、暂存队列、历史回调、39 个弱调用实例、29 个节点查找实例、按钮与动画的证据和复算命令见 [06-verification.md](06-verification.md) §10。`cargo test --offline` 和 `cargo test --offline --features gdext-bindings` 通过。重复编译源文件的集成测试改为引用实际库，测试数量变化不能代表复原进度。
      - **开局与回合**。第 13、15 槽在实机路径中恢复共享队列与弱订阅。两种回合的无可用士兵分支不同，开局依赖两种随机来源。原版真值和仍由外层分派的第 5 槽见 [06-verification.md](06-verification.md) §13 和 [161-manager-gaps.md](161-manager-gaps.md)。
-     - **公式解析与求值**。`MathFunction::new` 已接回原版词元和转换器边界，`evaluate_recursive` 的游标、补零与错误分支见 [03-function-language.md](03-function-language.md) §3、§7。
+     - **公式解析与求值**。`MathFunction::new` 先调 `create_regular_notation_tokens`，分词与相邻改写的归属证据见 [06-verification.md](06-verification.md#82-分词入口与迭代器寿命)。`evaluate_recursive` 的游标、补零与错误分支见 [03-function-language.md](03-function-language.md) §3、§7。
 
      - **电脑玩家**。客户端按玩家派发任务和接收结果，按士兵取出种群。两种搜索的源码、受控时钟与熵、多轮评分和返回值见 [06-verification.md](06-verification.md) §16、§17。首次返回只保存胜者。最低档按钮发送的是 3 代，传入 0 代会触发空种群边界。
 

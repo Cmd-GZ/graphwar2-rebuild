@@ -2282,3 +2282,27 @@ cargo test --offline --features gdext-bindings --test graphwar_audio_control
 两个控制样本只在第二次开局的 `0x46ff12` 换入预置的完整玩家表。先读 `[7,4]`，再读 `[99,4]`，出场序仍为 `[7,4]`，写入顺序为 `[99,4]`。旧玩家 7 的条目仍在。这个操作用于鉴别循环来源，实际网络能否在两次读取之间改变表为〔未知〕。常规样本保持两次输入相同。Rust 测试按原始桶序与新表桶序一一映射编号，输入原随机字，再比较游标、名单和首回合事件。原有的 `tools/turn_manager_oracle.py --check` 继续独立校验。
 
 〔逐位〕[六处调用](../fixtures/turn_sites.tsv)核对两份 ELF 的调用点并在 Linux 实际触发。另在 Linux、Android 和八个 Mac 切片上各执行 5 种键布局、20 次新插入和 5 次替换。各端按桶序返回相同的键，替换返回各自原来的 32 字节 `TurnHolder`。首次插入时返回槽首字在两个 ELF 上为 `0x8000000000000000`，在 Mac 为 `0xffffffffffffffff`。2.0.60 Mac 在 `0x180acd`、`0x873dc` 调用后分别用 `cmp`、`cmn` 检查全 1。历史 `set_turn` 的独立具名入口仅在 2.0.53 和 2.0.54 双架构核对。三个 Linux 起点归为通用容器特化，均不计入新手写方法。
+
+## 82. 分词入口与迭代器寿命
+
+```bash
+.reference/venv/bin/python tools/math_function_oracle.py --check
+.reference/venv/bin/python tools/macos_parser.py --history --check
+.reference/venv/bin/python tools/math_function_native.py --check
+```
+
+〔观测〕Mac 四版双架构各有三条符号把 `MathFunction::create_regular_notation_tokens::{closure#0}` 嵌进 `Map<Matches, _>`。外层分别是 `Vec<&str>` 的收集、迭代器的 `next` 和析构函数。下表是 2.0.60 构造函数和被调用的四个特化入口。Linux 用 ELF 虚拟地址，Mac 用各切片的未滑移地址。
+
+| 入口 | Linux x86-64 | Android arm64 | Mac x86-64 | Mac arm64 |
+|---|---|---|---|---|
+| `MathFunction::new` | `0x4ed670` | `0x446c4c` | `0x8f200` | `0xb7e28` |
+| 收集 | `0x3bf430` | `0x3b43b8` | `0xe3130` | `0xa27bc` |
+| 迭代 | `0x3bdc10` | `0x3b27bc` | `0xe4860` | `0xa3808` |
+| 释放迭代器 | `0x3c7cb0` | `0x3b9a38` | `0xdb630` | `0x9b3bc` |
+| 释放正则 | `0x501560` | `0x4583d8` | `0x8bc80` | `0xb5154` |
+
+〔观测〕每个构建分别运行[同一批](../fixtures/math_function_truth.jsonl) 81 条表达式，共 946 次匹配、1,027 次 `next`。Linux 在 `0x3bf44a` 读首项，随后在 `0x3bf528` 循环。79 条有匹配的输入从 `0x3bf565` 释放迭代器，空串与 `?!🙂` 从 `0x3bf59b` 释放。分词后处理相邻项，再从 `0x4edcad` 调 `0x501560` 释放正则。两个 Mac 目标切片在 `0x8f801`、`0xb8370` 释放正则，非空时才在 `0x8f87a`、`0xb83b0` 进入递归转换。Linux 的另外三个释放调用点在这批样本内未触发。四个特化归在 `L6-parser`，不另计手写入口。
+
+〔逐位〕十个原版构建逐条比较匹配片段、词元标签、常量的 64 位载荷、转换前的中缀序列及返回的前缀序列。Mac 使用原版正则代码，宿主提供单线程存储、固定随机字节及内存操作。另在 Linux 原生 CPU 对比复原端的 7,106 条构造公式与 16,821 条回放公式，各取七组求值参数，结果见[求值对照](03-function-language.md#72-本机-cpu原版导入的数学库与模拟器)。跨平台分词对照不涵盖超越函数实现。
+
+〔推断〕由正则对象释放点推定相邻改写仍在该父方法内。方法名有符号支持，参数所有权及内联前的返回类型仍为〔未知〕。

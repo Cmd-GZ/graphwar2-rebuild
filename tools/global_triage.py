@@ -91,6 +91,7 @@ import addr_probe as ap  # noqa: E402
 import retain_sites  # noqa: E402
 import contact_sites  # noqa: E402
 import turn_sites  # noqa: E402
+import parser_sites  # noqa: E402
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64  # noqa: E402
 from capstone.x86 import (  # noqa: E402
     X86_OP_IMM, X86_OP_MEM, X86_OP_REG, X86_REG_RIP,
@@ -974,6 +975,10 @@ def observed_entries(ctx, starts, cov):
     if set(turn).intersection(out):
         raise ValueError("轮次初始化特化与其它 L6 证据重叠")
     out.update(turn)
+    parser = parser_entries(ctx, starts, cov)
+    if set(parser).intersection(out):
+        raise ValueError("正则分词与其它 L6 证据重叠")
+    out.update(parser)
     # 0x500810 registers four methods. The other two addresses (registrar
     # and metadata builder) stay inside the historical 527, marked C-23.
     fc.room_registration_conflicts()
@@ -985,6 +990,32 @@ def observed_entries(ctx, starts, cov):
     out[reg] = dict(cls=CLS_GDX, sub="register:methods", layer="L6-register",
                     module="src/graphwar_function_input.rs", name="GraphwarFunctionInput 注册器",
                     attributed="entry", evid="观测 注册四个方法，两次调用 0x4dec00。见 tools/lan_entry_oracle.py")
+    return out
+
+
+def parser_entries(ctx, starts, cov):
+    parser_sites.validate(ctx)
+    if cov[parser_sites.NEW]["bucket"] != "F1":
+        raise ValueError("分词器的调用方发生变化")
+    examples = parser_sites.examples()
+    visits = collections.Counter(pc for case in examples
+                                 for pc in parser_sites.expected_sites(len(case["matched"])))
+    out = {}
+    for addr, name in parser_sites.NAMES.items():
+        if addr not in starts or addr in cov:
+            raise ValueError(f"{addr:#x} 分词特化与现有入口冲突")
+        if addr == parser_sites.COLLECT:
+            cls, sub = CLS_STD, "spec-from-iter"
+        elif addr == parser_sites.NEXT:
+            cls, sub = CLS_STD, "spec-next"
+        else:
+            cls, sub = CLS_OTHER, "drop-glue"
+        sites = parser_sites.SITES[addr]
+        counts = " / ".join(f"{pc:#x}×{visits[pc]}" for pc in sites)
+        out[addr] = dict(
+            cls=cls, sub=sub, layer="L6-parser", module="—", name=name, attributed="entry",
+            evid=(f"观测 MathFunction::new 内 {len(examples)} 条表达式，Linux {counts}。"
+                  "八个 Mac 具名实例、Linux 与 Android 调用顺序见 tools/macos_parser.py"))
     return out
 
 
@@ -1511,6 +1542,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。\n")
         fh.write("# L6-retain 为容器特化或逐元素谓词适配器，见 retain_sites.tsv。\n")
         fh.write("# L6-contact 为目标扫描所用的排序和哈希函数，见 contact_sites.tsv。\n")
+        fh.write("# L6-parser 为正则分词时的收集、迭代与释放，见 tools/macos_parser.py。\n")
         fh.write("# L6-turn 为玩家表取键和 TurnHolder 的哈希表操作，见 turn_sites.tsv。\n")
         fh.write("# L6-weak 为音频订阅的闭包、消费入口和内部分段，见 weak_callbacks.tsv。\n")
         fh.write("# L6-replay 为回放点击体和消费入口，见 replay_callback.tsv。\n")
@@ -3469,6 +3501,9 @@ def cmd_write_diff(old_path, path=None):
             add("std-mono", a, n["evid"], "fixtures/retain_sites.tsv")
         elif n["layer"] == "L6-contact":
             add("std-mono", a, n["evid"], "fixtures/contact_sites.tsv")
+        elif n["layer"] == "L6-parser":
+            add("std-mono" if n["cls"] == CLS_STD else "drop-glue",
+                a, n["evid"], "tools/macos_parser.py")
         elif n["layer"] == "L6-turn":
             add("std-mono", a, n["evid"], "fixtures/turn_sites.tsv")
         elif n["layer"] == "L6-collect":

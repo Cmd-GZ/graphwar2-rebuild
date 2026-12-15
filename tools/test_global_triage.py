@@ -122,6 +122,17 @@ class GlobalEntryChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gt.turn_entries(self.ctx, self.starts, self.cov, entries)
 
+    def test_parser(self):
+        actual = gt.parser_entries(self.ctx, self.starts, self.cov)
+        self.assertEqual({a for a, r in self.rows.items() if r["layer"] == "L6-parser"}, set(actual))
+        self.assertEqual({a for a, r in actual.items() if r["cls"] == gt.CLS_STD}, {0x3bf430, 0x3bdc10})
+        self.assertEqual({a for a, r in actual.items() if r["sub"] == "drop-glue"}, {0x3c7cb0, 0x501560})
+        for change in (mock.patch.dict(gt.parser_sites.SITES, {0x501560: (0x4edcad,)}),
+                       mock.patch.dict(self.ctx.rel, {0x9bba60: 0x3bdc10}),
+                       mock.patch.dict(self.cov, {0x3bf430: self.cov[0x4ed670]})):
+            with change, self.assertRaises(ValueError):
+                gt.parser_entries(self.ctx, self.starts, self.cov)
+
     def test_contact_sort_and_hash(self):
         entries = gt.read_tsv(gt.contact_sites.OUT, False)
         actual = gt.contact_entries(self.ctx, self.starts, self.cov, entries)

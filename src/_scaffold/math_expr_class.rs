@@ -7,7 +7,7 @@
 //! `client/src/core/expr.gd`（改前 229 行）是一台**完整的第二实现**：自己词法、自己补
 //! 隐式乘法、自己算优先级（`_prec`）、自己 shunting-yard 转 RPN、自己栈式求值、自己实现
 //! 8 个数学函数与 5 个运算符。而真值早就复原在 Rust 里：
-//! `src/math_function.rs` 的 `lex`（`0x4ed670` 解析器）/ `parse` / `eval`（`0x4eb9d0` 求值器），
+//! `math_function::parse` 调用 `MathFunction::new`（`0x4ed670`），`eval` 调用 `MathFunction::evaluate_recursive`（`0x4eb9d0`）。
 //! 逐位对拍记录见 `docs/03-function-language.md` 与 `docs/06-verification.md` (6-30)。
 //!
 //! 同一规则两份真相源的后果**已经发生了**：`.gd` 那台在四个地方与真值不同
@@ -20,7 +20,7 @@
 //! | 3 | `sqrt(-1)` ⇒ 正 `NaN` | `sqrtsd` 给**负** NaN `fff8…` | 逐位，`docs/06-verification.md` (6-30) |
 //! | 4 | 除零一律正 `NaN` | `1/0=+inf`、`0/0=负 NaN`（`divsd`） | 逐位，`docs/06-verification.md` (6-30) |
 //!
-//! 所以本文件**不新增任何判据**：它只把 `math_function::{lex,parse,eval}` 包成一句
+//! 所以本文件**不新增任何判据**：它只把 `math_function::{parse,eval}` 包成一句
 //! GDScript 能调的 API，`.gd` 侧不再有任何解析/求值逻辑。
 //!
 //! # 接口
@@ -43,8 +43,7 @@ use godot::prelude::*;
 
 use crate::math_function;
 
-/// 表达式求值器（scaffold；原版没有这个类 —— 原版是 `GraphwarFunctionInput` 内部的
-/// `Vec<Function>` + 自由函数 `eval`）。
+/// 供 GDScript 调用复原端解析和求值入口的桥接类。
 #[derive(GodotClass)]
 #[class(base = RefCounted)]
 pub struct GwMathExpr {
