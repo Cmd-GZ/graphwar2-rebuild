@@ -1,4 +1,4 @@
-//! 音频：`GraphwarAudioControl`（原版节点类名 **`SoundHandler`**）。
+//! `GraphwarAudioControl` 由根节点持有。`SoundHandler` 是 MP4 音轨描述，见 `docs/17-resources.md` §3。
 //!
 //! 本模块回答四件事：**订阅了哪些事件**、**每个事件播哪个音效**、**音量/静音怎么走**、
 //! **`humm.wav` 那条流式链路是什么形状**。
@@ -6,9 +6,9 @@
 //! 证据分级沿用仓库约定：**逐位验证** / **观测**（能指到地址或字节）/ **推断** / **未知**。
 //! 地址一律写 **vaddr**（Ghidra = vaddr + `0x100000`）。arm64 侧地址来自未 strip 的
 //! 2.0.60 `libgraphwarrust.so` 的 `.symtab`（源码级函数名**就是符号名**），
-//! x86 侧地址来自 `.eh_frame` FDE 函数边界 + `panic::Location` 锚（同 `docs/111`）。
+//! x86 侧地址来自 `.eh_frame` FDE 函数边界 + `panic::Location` 锚。
 //!
-//! ## 1. 函数清单（全部已定位）
+//! ## 1. 函数与调用证据
 //!
 //! | 函数 | x86 vaddr / 字节 | arm64 vaddr / 字节 | 源码行 | 职责 | 等级 |
 //! |---|---|---|---|---|---|
@@ -23,16 +23,18 @@
 //! | `EffectAudioData::new` | `0x4bed70` / 423 | `0x4c4144` / 388 | — | 建一条待播记录（设 stream + 音量） | 逐位 |
 //! | `subscribe_to_events` | 内联进 `new` | 4 个闭包 `0x4c47cc`… | — | 四条订阅的胶合层 | 逐位 |
 //!
+//! Windows COFF 还有 `GraphwarAudioControl::update_muted`（RVA `0xce7d0`）。
+//! 〔观测〕该入口和两条 setter 都向 `Master` 写两标志的或值。Linux 两条 setter
+//! 也直接写总线。〔推断〕它们内联了同一方法，源码接收者签名未知。
+//!
 //! x86 的 5 个锚（`:170` `:245` `:328` `:351` `:362`）来自 `fixtures/name_to_addr.tsv`；
 //! 剩下 4 个（`set_hidden_muted` / `soldier_info_event` / `entity_removed_event` /
 //! `EffectAudioData::new`）**在 x86 侧无锚**，靠 arm64 符号名 + 尺寸比闸
 //! （x86 ÷ arm64 = 1.07 / 1.15 / 1.12 / 1.09，全部落在 0.61–1.19 内）定名，
 //! 且每个都有一处**独立字节证据**（见 §3、§4 各表）。
 //!
-//! > `docs/111` §4.2 把 x86 `0x4bed70` 记成"包住 `set_stream` 的辅助函数、签名含
-//! > `player_ref/stream_ref/volume_db`"，**它就是 `EffectAudioData::new`** ——
-//! > arm64 侧 6 个调用点（`effect_info_event` ×4、`soldier_info_event` ×1、
-//! > `entity_removed_event` ×1）与文档里"6 次 `set_stream`"逐一对上。
+//! `EffectAudioData::new` 在 arm64 有 6 个调用点，`effect_info_event` 占 4 个，
+//! `soldier_info_event` 和 `entity_removed_event` 各占 1 个。
 //!
 //! ## 2. 订阅：4 条（逐位）
 //!
@@ -76,10 +78,9 @@
 //! 它由 `AudioStreamGenerator` 流式播放（§5）。
 //!
 //! 音量立即数在 arm64 上是 `fmov s0, #-15.0` / `#-5.0` / `movi d0, #0`，
-//! 在 x86 上是 `movss 0x1bb818`(-15.0f) / `movss 0x1b9ba0`(-5.0f)（`docs/111` §4.5
-//! 记的 `0x1b9ba0` 就在 `entity_removed_event`=x86 `0x4bf480` 里）。
-//! **`docs/111` §4.5 把 `-5.0f` 归给 `humm` 那一路是不成立的**：`0xc0` 槽装的是
-//! `unpop.mp3`，`humm` 走的是 generator（资源槽之外）。
+//! Linux x86 用 `movss 0x1bb818` 传 -15.0f，`entity_removed_event` 用 `0x1b9ba0`
+//! 传 -5.0f，`soldier_info_event` 在 `0x4bf38f` 清零 xmm0。三者均经过
+//! `0x4bee79` 显式设置播放音量。`humm` 走独立生成器。
 //!
 //! ## 4. `effect_info_event` 的分支（逐位）
 //!
@@ -98,7 +99,7 @@
 //! * **清空**：`game_state_event` 读到 payload `+0x8` 的 u8 **等于 1** 时把 `len` 置 0 并逐个
 //!   清理（`str xzr,[self+0x10]` 后按保存的旧 len 遍历）。
 //! * **静音**：`+0xd0` = 用户静音（`set_muted` 写），`+0xd1` = 隐式静音
-//!   （`set_hidden_muted` 写，`docs/111` §5.3 悬着的那个字节就是它）。
+//!   （`set_hidden_muted` 写）。
 //!   两者都**只做整条 `Master` 总线静音**：`set_bus_mute(get_bus_index("Master"), arg | 另一个标志)`。
 //! * **`humm`**：`hound` 解析 → `AudioStreamGenerator`（`set_mix_rate(16000.0f)`、
 //!   `set_buffer_length(0.1f)`）→ `push_buffer`；归一化 `32767.0f`（i16 满量程）。
@@ -123,7 +124,7 @@
 //!   3. **`EffectAudioData` 队列泵**：只对首个 `now_tick >= entry.value && !is_playing && !started` 条目
 //!      调 `play(0.0)` 并置 `started = true`；随后 `Vec::retain` 仅保留 `now_tick < entry.value || is_playing`，
 //!      被移出者在 `Drop` 时若句柄仍有效则调用 `queue_free()`。
-//! * `tear.mp3` / `humm_2` / `humm_b` / `shepard_2` 依旧没有任何引用（`docs/111` §5.2 的负结果仍成立）。
+//! * `tear.mp3` / `humm_2` / `humm_b` / `shepard_2` 的引用排查范围见 `docs/17-resources.md` §4。
 
 /// `res://sounds/explosion.mp3`（`.rodata` 里无 NUL，长度 26）。
 use crate::graphwar_event as ge;
@@ -178,7 +179,7 @@ impl SoundSlot {
     /// 入队时对该槽设的音量（dB）。
     ///
     /// 三个特效槽 `-15.0`、`pop` 是 `0.0`、`unpop` 是 `-5.0`。
-    /// 注意：**不是**玩家可调项，是写死的立即数（`docs/111` §4.5）。
+    /// 常量和调用地址见 `docs/17-resources.md` §3.1。
     pub const fn volume_db(self) -> f32 {
         match self {
             SoundSlot::Explosion | SoundSlot::Squash | SoundSlot::Spark => EFFECT_VOLUME_DB,
@@ -431,14 +432,18 @@ impl<P, R: AudioOutput<P>> GraphwarAudioControl<P, R> {
     pub fn set_muted(&mut self, mute: bool) -> bool {
         self.muted = mute;
         self.resources.mute_icon(mute);
-        let effective = self.effective_mute();
-        self.resources.master_mute(effective);
-        effective
+        self.update_muted()
     }
 
     /// `set_hidden_muted(hidden)`（Linux 0x4bf000，arm64 0x4c439c）：写 `+0xd1`，再用 `hidden | muted` 设总线。
     pub fn set_hidden_muted(&mut self, hidden: bool) -> bool {
         self.hidden_muted = hidden;
+        self.update_muted()
+    }
+
+    /// Windows 0xce7d0 取两个标志，查找 Master，总线更新不涉及图标。
+    /// 返回值仅供诊断。Linux 0x4bf012 和 0x4c135e 可见同样的逻辑。
+    fn update_muted(&mut self) -> bool {
         let effective = self.effective_mute();
         self.resources.master_mute(effective);
         effective
@@ -1118,7 +1123,9 @@ pub mod godot_host {
         }
 
         fn mute_icon(&mut self, muted: bool) {
-            let icon = self.loader.borrow().get_mute_button_texture(muted);
+            // 0x4c1359 在图标赋值后才结束对 TextureLoader 的借用。
+            let loader = self.loader.borrow();
+            let icon = loader.get_mute_button_texture(muted);
             if let (Some(mut button), Some(icon)) = (
                 Option::<Gd<Button>>::from_ffi(self.mute_button.clone()),
                 icon,

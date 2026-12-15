@@ -144,10 +144,8 @@
 ## 9. 音频播放层
 
 - 〔观测〕`GraphwarRootNode` 挂载 Rust 的 `GodotAudioControl`。客户端从本地 `client/assets/sounds/` 使用五个一次性音效与一条 `humm` 波形。资源不入库。订阅和播放条件见 §88。
-- **结论**：音量是**逐 player 的静态常量**：`0x80/0x90/0xa0 = −15.0 dB`、`0xc0 = −5.0 dB`、`0xb0` 未设置（默认 0 dB）；静音走 `AudioServer.set_bus_mute("Master")`（**不是**逐 player 调音量），`store.muted` ↔ 总线**双向**同步。
-- **结论**：事件 → 音效已结案（逐位，见 §27）：按资源槽 `+0x80/+0x90/+0xa0/+0xb0/+0xc0` 选音，`effect_info_event` 按 payload `+0x20` 分四臂；客户端早期 3 条接线带 `PENDING_MAPPING` 标记，属自定（详见 `docs/17-resources.md`）。
-- **证据**：`17-resources.md` §4.5 的音量常量 + 实测峰值比 0.1778 = 10^(-15/20)；`0x4c13a4/0x4c13c7`（静音）+ 总线 −200 dB；端到端 `sfx_played=["explosion@0xa0"]`、32768 帧、峰值 0.20081。
-- **档位**：观测（音量/静音/出声）/ 逐位（事件→槽，§27）/ 自定（早期三条接线）。
+- 〔逐位〕`0x80/0x90/0xa0` 三个特效槽设为 −15.0 dB，`0xc0` 移除声为 −5.0 dB，`0xb0` 出现声为 +0.0 dB。五个槽均会显式调用 `set_volume_db`，参见本篇 §27 和 [资源与事件映射](17-resources.md) §3.1。
+- 〔观测〕启动时根节点从 `player.config` 初始化用户静音位。点按钮时翻转控制器中的用户位，再保存到配置。隐式静音参与总线计算，不影响按钮图标与存档。原版和复原端的两种图标、总线读数和写盘对照见 [验证记录](06-verification.md) §125。
 
 ## 10. 回放：文件格式与播放器
 
@@ -595,7 +593,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 - **结论**：事件 → 音效是逐位确定的（见 `docs/17-resources.md`）：三个处理方法按资源槽选音，槽 = `self+0x80/+0x90/+0xa0/+0xb0/+0xc0`；`effect_info_event` 按 payload `+0x20` 的 u8 分四臂落三槽；`game_state_info_event` 的 payload `+0x8 == 1` 时清空待播队列。
 - 〔观测〕`+0xd0` 为用户静音，`+0xd1` 为隐式静音。`0x4bf000` 写入后者，两者相或控制 Master 总线。控制器值占 `0xd8` 字节，连同 `Rc<RefCell<_>>` 头共 `0xf0` 字节。队列元素占 `0x18` 字节。
-- **证据**：`soldier_info_event 0x4bf340`（`lea rdi,[rbx+0xb0]` = `pop` 槽）；`entity_removed_event 0x4bf480`（`lea rdi,[rbx+0xc0]` = `unpop` 槽 + `movss 0x1b9ba0` = `-5.0f`）；`EffectAudioData::new 0x4bed70`；`process 0x4c5040`（`humm` 的 PCM 泵，每帧）；`new 0x4c4964`（载 6 个资源 + 订阅 4 条）。
+- **证据**：`soldier_info_event 0x4bf340`（`lea rdi,[rbx+0xb0]` = `pop` 槽）；`entity_removed_event 0x4bf480`（`lea rdi,[rbx+0xc0]` = `unpop` 槽 + `movss 0x1b9ba0` = `-5.0f`）；`EffectAudioData::new 0x4bed70`；Android `process 0x4c5040`（`humm` 的 PCM 泵，每帧）；`new 0x4c4964`（载 6 个资源 + 订阅 4 条）。
 - **档位**：逐位（槽位、分臂、静音、结构体尺寸）/ 观测（`new`/`process`）。
 
 ### 27.4 事件 → 音效（详见 `docs/17-resources.md`）

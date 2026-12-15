@@ -1137,7 +1137,7 @@ godot --headless --path client --script res://tools/entity_replay_check.gd
 
 〔观测〕`0x4bfa63..0x4bfb65` 调 `0x514b40` 注册四个弱调用者。后端表中 vtable 的 `+0x20` 是 `FnMut`，`+0x18` 是 `FnOnce`。Linux `0x4bf400/420/460/440` 经 `0x3d1df0` 依次派到 `0x4bf090/340/480` 和 `0x4bef20`。Android 四个 `FnMut` 分别是 `0x4c47cc/482c/47fc/485c`，两槽实际调用与弱引用计数见[音频订阅](#79-音频订阅和三次时钟查询)。
 
-〔逐位〕`tools/audio_control_oracle.py` 执行 Linux 构造器、四个闭包、事件接收、静音和 `process`。`audio_control_truth.jsonl` 用 8 组样本、53 步对照入队内容、启动次序、清理、函数通道状态、双声道浮点位串和总线操作。用合成的 7 个 i16 输入跑原版 WAV 解码器，替代引擎对象与音频设备，在宿主执行 `expf`。无按钮图标的静音样本不覆盖真实贴图。播放器调用和 PCM 位串不证明物理声卡输出、设备延迟或削波。
+〔逐位〕`tools/audio_control_oracle.py` 执行 Linux 构造器、四个闭包、事件接收、静音和 `process`。`audio_control_truth.jsonl` 用 8 组样本、55 步对照入队内容、启动次序、清理、函数通道状态、双声道浮点位串和总线操作。用合成的 7 个 i16 输入跑原版 WAV 解码器，替代引擎对象与音频设备，在宿主执行 `expf`。静音样本用合成贴图句柄记录图标更新，真实贴图对拍见 §125。播放器调用和 PCM 位串不证明物理声卡输出、设备延迟或削波。
 
 〔观测〕旧日志 `cov-09` 和 `cx-03` 里的 `play` 时间戳来自 `tools/frida_audio_map.js` 缓存的 `TickHandler::tick` 入口值。`0x519878..0x51987d` 随即递增 `+0x40`。`check_tick_source` 用四个历史激活刻各造一条水平轨迹，执行 `0x518240`、`0x3d3630`、`0x4bfe10`，分别在递增前和 `0x4c01de` 播放返回点实读时钟，得到 `615→616`、`1550→1551`、`87→88`、`3525→3526`。原始标记仍可用于事件归属，不能据此把起播条件改成 `d ≥ 0`。
 
@@ -2256,7 +2256,7 @@ PY=.reference/venv/bin/python
 
 Mac 的 `HashMap<u32, FunctionAudioData>::retain` 和 `Vec<EffectAudioData>::retain` 分别带 `create_new_function_audios`、`process_effect_audio` 的闭包路径。Linux 两处各执行 35 次，与[第 78 节](#78-特效创建与回收的借用顺序)合计七个容器特化或适配入口、十一处直接调用、167 次实过。
 
-〔逐位〕复原端的 [Rust 记录器](../tests/support/audio_control.rs)使用控制器注册的四个弱订阅，记录资源创建、播放和析构，不另维护播放器队列。原版八组 53 步包括 35 次创建、35 次释放、16 次播放及 11 个缓冲区的 275 帧立体声浮点位串。原版载荷和测量边界同 §44。真实场景的音源生命周期另见[客户端记录](16-client.md#111-音频控制器和播放器的所有权)。
+〔逐位〕复原端的 [Rust 记录器](../tests/support/audio_control.rs)使用控制器注册的四个弱订阅，记录资源创建、播放和析构，不另维护播放器队列。原版八组 55 步包括 35 次创建、35 次释放、16 次播放及 11 个缓冲区的 275 帧立体声浮点位串。原版载荷和测量边界同 §44。真实场景的音源生命周期另见[客户端记录](16-client.md#111-音频控制器和播放器的所有权)。
 
 ```bash
 PY=.reference/venv/bin/python
@@ -3643,4 +3643,42 @@ $PY tools/client_remote_dispatch_oracle.py --check
 $PY tools/state_callbacks_oracle.py --check
 $PY tools/backend_requests.py --check
 cargo test --offline --test state_callbacks_truth --test client_remote_dispatch_truth --test gsm_c2s_e2e_truth
+```
+
+## 125. 静音按钮、图标与总线
+
+〔观测〕Linux 根节点在 `0x3a439c` 调用 `GraphwarAudioControl::new`，把返回的 Rc 存到 `+0x16f0`。`0x3a440b` 读玩家配置 Rc 的 `+0xc5`，`0x3a4413` 调 `set_muted`。先以 `0x9bac98` 的两处引用验证 GOT 扫描，`get_bus_index` 与 `set_bus_mute` 的调用和图标更新顺序另由原版机器码执行核对。旧的 `SoundHandler` 标签归属见 [资源记录](17-resources.md) §3。
+
+〔观测〕[按钮探针](../tools/audio_mute.py)在 Linux 构造器的实际返回对象上执行 `process_button_pressed("toggle_mute")`。组合控制器有无、用户位、隐式位、保存位共 16 路。`0x3b174f` 取不到控制器就返回。其余各路 `0x3b1782` 读音频 Rc 的 `+0xe8`，翻转后在 `0x3b179b` 调 `0x4c11d0`。先更新图标和 Master，再释放音频对象的可变借用，写玩家配置，在 `0x3b17c9` 调保存，返回后递增修改计数。保存钩子观测到旧计数和新用户位。两个偏好位冲突时以控制器为准，隐式位保持不变。另两次空纹理表调用仍更新总线。探针替代 Godot 和档案保存，写盘见下方场景对照。
+
+〔逐位〕Windows COFF 的 `GraphwarAudioControl::update_muted`（RVA `0xce7d0`）以两个标志为输入。四种组合均查找 `Master` 并把两者的或值传给同一索引。`set_muted`（`0xd0e10`）与 `set_hidden_muted`（`0xce940`）共 16 路，逐项核对两个字节与引擎调用次序，包括设为原值的情况。Linux 的 [55 步记录](../fixtures/audio_control_truth.jsonl)中 `master` 有 10 次总线写入和 5 次图标赋值。两平台都用原版散列与查表指令读取合成纹理。图标回调期间纹理加载器处于共享借用，查总线时已释放。〔推断〕两条设置路径内联了同一操作。〔未知〕独立入口在 Rust 源码里是否通过 `self` 取标志，无法从优化后的两个寄存器还原。
+
+〔逐位〕[双端场景](../tools/profile_scene.py)在 Godot 4.7.2 隔离回环内分别比较原版与开发版、原版与玩家版。每轮 6 组配置，各取启动、进入玩家页、首次切换、改名、再次切换五个样本，核对静音读数、图标名主体、图像尺寸、格式、解码字节 SHA-256 和档案内容。两种图标均为 128×128。原版资源路径为 `.svg`，复原端直接加载 `.ctex`，保留这一差异。卸载后再核档案。该对照不测扬声器输出。
+
+```bash
+PY=.reference/venv/bin/python
+$PY tools/audio_mute.py
+$PY tools/audio_control_oracle.py --check
+$PY tools/player_config_oracle.py --check
+cargo test --offline --test graphwar_audio_control --test player_config_truth
+# 预先部署开发版并构建玩家版
+unshare --user --map-root-user --net bash -ec '
+    ip link set lo up
+    python3 tools/profile_scene.py --check
+    python3 tools/profile_scene.py --check --client .gw2-build/client
+'
+```
+
+### 125.1 回放退出时的音效资源
+
+〔观测〕在回环隔离环境中，旧版 [回放对照](../tools/replay_scene.py) 把场景释放后的等待固定为五帧。原版 `1782640520` 偶有 `DONE` 后报告两个对象、一个资源仍被引用，进程状态为 0。固定 120 FPS 并开详细日志，原版与玩家版各 18 次未重现。在原版上将等待缩到一帧，轮换帧率上限 60、120、180、240 各四次，16 次中 6 次报错。详细日志均指向 `AudioStreamMP3`、`AudioStreamPlaybackMP3` 和 `res://sounds/pop.mp3`。〔推断〕退出时播放实例尚未完成释放。首次未带详细日志，不能确认当时的对象名，也未证明正常游戏中存在持续泄漏。
+
+〔观测〕保留 15 个界面样本和错误检查。最后一次退出后，先确认五个音效流在缓存中，再释放场景，逐帧等到这五个资源都离开缓存。逾 1.5 秒仍未释放即失败。原版与开发版三份回放各 15 处相同。附加的 16 次运行按上述帧率轮换，两端均释放五个流并正常退出。附加轮只检查各自的界面约束和资源释放。玩家版另跑三份回放，逐项核对 45 处界面读数。
+
+```bash
+unshare --user --map-root-user --net bash -ec '
+    ip link set lo up
+    python3 tools/replay_scene.py --check --check-teardown
+    python3 tools/replay_scene.py --check --client .gw2-build/client
+'
 ```

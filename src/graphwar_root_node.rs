@@ -2784,7 +2784,7 @@ use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use godot::classes::{
-    AudioServer, Button, Control, DirAccess, DisplayServer, Image, INode, Os,
+    Button, Control, DirAccess, DisplayServer, Image, INode, Os,
     Label, LineEdit, Node, ProjectSettings, TextEdit, VBoxContainer,
 };
 use godot::prelude::*;
@@ -3116,26 +3116,6 @@ impl AppBridgeAction {
             }
         }
         d
-    }
-}
-
-/// 将静音状态同步到 Master 音频总线与场景中存在的 `MuteButton` 图标。
-fn apply_mute_to_tree(
-    self_node: &Gd<Node>,
-    texture_loader: &Rc<RefCell<GodotTextureLoader>>,
-    muted: bool,
-) {
-    let mut audio = AudioServer::singleton();
-    let bus = audio.get_bus_index("Master");
-    if bus >= 0 {
-        audio.set_bus_mute(bus, muted);
-    }
-    if let Some(mut mute_btn) =
-        GraphwarNodes::get_node_by_name_rec::<Button>(self_node.clone(), "MuteButton")
-    {
-        if let Some(tex) = texture_loader.borrow().get_mute_button_texture(muted) {
-            mute_btn.set_button_icon(&tex);
-        }
     }
 }
 
@@ -3569,14 +3549,14 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_toggle_mute(&mut self) {
-        let next = !self.player_config.borrow().muted;
+        // 0x3b174f..0x3b17d4。先翻转音频控制器的用户位，释放借用后才写盘。
+        let Some(audio) = self.audio_control else {
+            return;
+        };
+        let next = !audio.borrow().muted;
+        audio.borrow_mut().set_muted(next);
         let mut file = GodotPlayerConfigFile::default();
         self.player_config.borrow_mut().set_muted(next, &mut file);
-        if let Some(audio) = self.audio_control {
-            audio.borrow_mut().set_muted(next);
-        } else {
-            apply_mute_to_tree(&self.self_node, self.texture_loader, next);
-        }
         self.actions.push(AppBridgeAction::ToggleMute(next));
     }
 
@@ -4062,16 +4042,6 @@ impl GraphwarRootNode {
         self.player_config.clone()
     }
 
-    /// 同步 Master 总线静音状态与（若存在）`MuteButton` 图标。
-    fn apply_mute_state(&self, muted: bool) {
-        if let Some(audio) = &self.audio_control {
-            audio.borrow_mut().set_muted(muted);
-        } else {
-            let self_node = self.to_gd().upcast::<Node>();
-            apply_mute_to_tree(&self_node, &self.texture_loader, muted);
-        }
-    }
-
     /// 供下游 Rust 节点/控制器借用的对局界面控制器共享句柄。
     pub fn play_screen_control(&self) -> Option<Rc<RefCell<GodotPlayScreenHost>>> {
         self.play_screen_control.clone()
@@ -4126,8 +4096,9 @@ impl GraphwarRootNode {
             button,
             None,
         );
+        // 0x3a43ce..0x3a441c。挂载后读档一次，PlayerScreen 不再重设总线。
+        let audio = self.audio_control.insert(audio);
         audio.borrow_mut().set_muted(self.player_config.borrow().muted);
-        self.audio_control = Some(audio);
     }
 
     fn pump_audio_frame(&mut self) {
@@ -5019,7 +4990,7 @@ impl GraphwarRootNode {
         ticks_stepped
     }
 
-    /// 真场景模式下挂载 `GraphwarPlayerScreenControl`、填充商品网格、同步静音并连接 `IAP_holder` 信号。
+    /// 真场景模式下挂载 `GraphwarPlayerScreenControl`、填充商品网格并连接 `IAP_holder` 信号。
     fn mount_player_screen_if_present(&mut self) {
         if self.player_screen_control.is_some() {
             return;
@@ -5039,9 +5010,6 @@ impl GraphwarRootNode {
             ctrl.load_items(&mut host);
         }
         self.player_screen_control = Some(psc);
-
-        let initial_muted = self.player_config.borrow().muted;
-        self.apply_mute_state(initial_muted);
 
         if let Some(mut iap) =
             GraphwarNodes::get_node_by_name_rec::<Node>(self_node, HOLDER_NAMES[1])

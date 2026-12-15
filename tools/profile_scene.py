@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare startup, visible player names and on-disk config edits in the two Linux clients."""
+"""Compare startup, player names, mute icon, Master bus and on-disk config edits in the two Linux clients."""
 import argparse
 import json
 from pathlib import Path
@@ -13,6 +13,20 @@ const CONFIG := "user://player.config"
 
 func disk():
     return FileAccess.get_file_as_string(CONFIG) if FileAccess.file_exists(CONFIG) else null
+
+func snapshot(scene, field):
+    var button = scene.find_child("MuteButton", true, false)
+    var bus = AudioServer.get_bus_index("Master")
+    assert(bus >= 0 and button != null and button.icon != null)
+    # The game loads .svg via Godot remaps. The local build uses the imported .ctex.
+    var icon = button.icon.resource_path.get_file().get_basename()
+    var image = button.icon.get_image()
+    assert(image != null and not image.is_empty())
+    var digest := HashingContext.new()
+    digest.start(HashingContext.HASH_SHA256)
+    digest.update(image.get_data())
+    var pixels = [image.get_width(), image.get_height(), image.get_format(), digest.finish().hex_encode()]
+    return [field.text, disk(), AudioServer.is_bus_mute(bus), icon, pixels]
 
 func _initialize():
     run.call_deferred()
@@ -29,7 +43,7 @@ func run():
     await process_frame
     await process_frame
     var field = scene.find_child("PlayerNameLineEdit", true, false)
-    var saves := [[field.text, disk()]]
+    var saves := [snapshot(scene, field)]
     for key in ["player_settings", "toggle_mute", "rename", "toggle_mute"]:
         if key == "rename":
             field.text = "测试 Ω"
@@ -44,7 +58,7 @@ func run():
             assert(found, key)
         for i in 4:
             await process_frame
-        saves.append([field.text, disk()])
+        saves.append(snapshot(scene, field))
     scene.queue_free()
     await process_frame
     await process_frame
@@ -93,13 +107,18 @@ def main():
             a = check(work, original, f'original-{i}', text, env)
             b = check(work, player, f'player-{i}', text, env)
             assert a == b, (i, a, b)
-            assert a[0] == a[1] == [expected_names[i], text]
+            assert a[0] == a[1] and a[0][:2] == [expected_names[i], text]
+            initial = i in (2, 3)
+            for sample, muted in zip(a[:5], (initial, initial, not initial, not initial, initial), strict=True):
+                assert sample[2:4] == [muted, 'mute' if muted else 'unmute'], sample
+                assert sample[4][:2] == [128, 128] and len(sample[4][-1]) == 64
+            assert a[0][4] == a[4][4] != a[2][4] == a[3][4]
             assert a[2][1].startswith('name: ' + expected_names[i] + '\n')
             assert a[3][0] == '测试 Ω' and a[3][1].startswith('name: 测试 Ω\n')
             assert a[4][1] == a[5]
             endings = [a[k][1].splitlines()[-1] for k in (2, 3, 4)]
             assert endings[0] == endings[1] and set(endings) == {'muted: true', 'muted: false'}
-            print(i, repr(a[0][0]), 'startup, menu, mute, name, mute, free match', flush=True)
+            print(i, repr(a[0][0]), 'startup, menu, mute, name, mute, free match including bus and 128x128 icon bytes', flush=True)
 
 
 if __name__ == '__main__':

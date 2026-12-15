@@ -487,7 +487,7 @@ const GROUP_EXPECT := {
 	"assets_and_original_settings": 6,
 	"geometry_and_campaign_save": 48,
 	"core_path_mode": 18,
-	"audio": 37,
+	"audio": 41,
 	"level_rules": 57,
 	"fire_fx": 67,
 	"play_flow": 40,
@@ -2452,6 +2452,21 @@ func _test_audio() -> void:
 	root.call("audio_set_hidden_muted", false)
 	_expect(not AudioServer.is_bus_mute(bus) and not bool(root.call("audio_effective_muted")),
 		"静音：set_hidden_muted(false) 恢复 Master 总线未静音")
+
+	# Linux 0x3b1782 从控制器取反。刻意令档案和用户位相反，同时保留隐式静音。
+	root.call("audio_set_hidden_muted", true)
+	root.call("audio_set_muted", true)
+	_expect(not bool(root.call("player_config_muted")) and bool(root.call("audio_is_muted")),
+		"静音：注入前置条件，档案关闭而音频控制器开启静音")
+	_command("toggle_mute")
+	await _frames(1)
+	_expect(not bool(root.call("audio_is_muted")) and not bool(root.call("player_config_muted"))
+		and mute_btn != null and mute_btn.icon == unmute_icon,
+		"静音：取反控制器用户位，再同步档案与图标")
+	_expect(AudioServer.is_bus_mute(bus) and bool(root.call("audio_is_hidden_muted")),
+		"静音：用户位清零后仍保持隐式静音")
+	root.call("audio_set_hidden_muted", false)
+	_expect(not AudioServer.is_bus_mute(bus), "静音：两位清零时恢复 Master")
 
 	# ---- 队列清空（game_state_event(1) 清空待播队列，其它状态不动）----
 	root.call("audio_stop_all")

@@ -1,6 +1,6 @@
 # 17 · 游戏资源（`rsc/`）与音频系统
 
-本篇记录 `Graphwar.pck`（PCK v4）的包格式与文件构成、音频资产的完整性校验结果，以及 `graphwar_audio_control`（`SoundHandler`）的播放链路、音量常量与事件映射。
+本篇记录 `Graphwar.pck`（PCK v4）的包格式与文件构成、音频资产的完整性校验结果，以及 `GraphwarAudioControl`的播放链路、音量常量与事件映射。
 
 - 客户端播放层见 [`16-client.md` §88](16-client.md)
 - 文本源码（`.gd` / `.tscn` / `.tres`）回收见 [`20-source-recovery.md`](20-source-recovery.md)
@@ -76,33 +76,35 @@ PCK 中共有 **11 个音频内容文件**（6 个 `.mp3str`、3 个 `.sample`�
 
 ## 3. 播放链路、音量常量与事件映射（`graphwar_audio_control`）
 
-节点类名 **`SoundHandler`**（`.rodata 0x1adeab`），由 `GraphwarRootNode` 在启动阶段初始化（`0x4bf550` 载入资源、`0x4c11d0` 设静音），运行期每帧驱动 `SoundHandler::process`（`0x4bfe10`）〔观测〕。
+〔观测〕`GraphwarRootNode` 在启动阶段构造 `GraphwarAudioControl`（Linux `0x3a439c → 0x4bf550`），挂到根对象 `+0x16f0`，从玩家配置取值后在 `0x3a4413` 设置静音。每帧由 `GraphwarAudioControl::process`（`0x4bfe10`）驱动播放。
+
+〔观测〕预注册和早期音频观测台账里的 `SoundHandler` 是旧标签。Linux `0x73b5e0` 选中 `0x736f756e`（`soun`），`0x73b5e9` 引用 `0x1adeab` 的 `SoundHandler`，随后写入 `trak` 与 `tkhd`。锁定的 `minimp4.rs` 提交 `f528d5d` 中，`packages/minimp4-sys/minimp4.h` 第 656、1189、1303–1311 行给出了同一音轨描述和分支。它属于 MP4 写入逻辑。游戏侧的方法归属取自 Android 符号及 Windows COFF，见 [验证记录](06-verification.md) §125。
 
 ### 3.1 五条 MP3 音效与事件映射
 
-通过 frida 真机指针追踪与冻结回放逐条对齐（`fixtures/audio_event_map.tsv`），5 个资源槽（`SoundHandler +0x80..+0xc0`）的归属与写死音量常量已全部确定〔观测〕：
+通过 frida 真机指针追踪与冻结回放逐条对齐（`fixtures/audio_event_map.tsv`），5 个资源槽（`GraphwarAudioControl +0x80..+0xc0`）的归属与写死音量常量已全部确定〔观测〕：
 
 | 资源槽 | 路径（`0x4bf550` 载入顺序） | 触发事件与条件 | 音量 (`volume_db`) |
 |---|---|---|---|
 | `+0x80` | `res://sounds/explosion.mp3` | `EffectInfo { effect_type: ExplosionEffect }` | `-15.0 dB` |
 | `+0x90` | `res://sounds/squash.mp3` | `EffectInfo { effect_type: DeathEffect }` | `-15.0 dB` |
 | `+0xa0` | `res://sounds/spark.mp3` | `EffectInfo { effect_type: SparkEffect \| AshEffect }`（兜底臂） | `-15.0 dB` |
-| `+0xb0` | `res://sounds/pop.mp3` | `SoldierInfo` | `0.0 dB`（未覆写） |
+| `+0xb0` | `res://sounds/pop.mp3` | `SoldierInfo` | `0.0 dB`（显式设置） |
 | `+0xc0` | `res://sounds/unpop.mp3` | `EntityRemoved` | `-5.0 dB` |
 
-〔观测〕`+0x80..+0xc0` 为五个资源句柄。入队时 `EffectAudioData::new`（`0x4bed70`）创建播放器并调用 `set_stream`（`0x3eb8b0`）、`set_volume_db`（`0x8adf10`）。`process` 在 `0x4c0c7a..0x4c0c9e` 查找已到期、未播放且未启动的第一条，`0x4c0cba` 调 `play`（`0x8ae4c0`），`0x4c0cc0` 标记已启动，接着直接进入清理。`0x4c0cd5` 调 `0x3caef0`，只留下未到期或正在播放的记录。
+〔观测〕`+0x80..+0xc0` 为五个资源句柄。`soldier_info_event` 在 `0x4bf38f` 清零 `xmm0`，经 `0x4bf39e` 调用构造器，在 `0x4bee79` 给 `pop` 设置 `+0.0 dB`。入队时 `EffectAudioData::new`（`0x4bed70`）创建播放器并调用 `set_stream`（`0x3eb8b0`）、`set_volume_db`（`0x8adf10`）。`process` 在 `0x4c0c7a..0x4c0c9e` 查找已到期、未播放且未启动的第一条，`0x4c0cba` 调 `play`（`0x8ae4c0`），`0x4c0cc0` 标记已启动，接着直接进入清理。`0x4c0cd5` 调 `0x3caef0`，只留下未到期或正在播放的记录。
 
 〔逐位〕例如同轮 14 个士兵出现，建立 14 条，实际调用一次 `pop.mp3` 的 `play`，其余 13 条当轮释放。两类不同音效也共享这个限制。即便首个播放器启动失败，本轮也不尝试第二个。见 `fixtures/audio_control_truth.jsonl` 的 `load`、`one-shot`、`failed-start`。
 
 ### 3.2 `humm.wav` 的流式播放路径
 
 - **读取**：`0x4bf681` 通过 `FileAccess::get_file_as_bytes("res://sounds/humm.wav")` 直接读取原始 WAV 字节，不走 Godot 资源导入器，再交由 **`hound-3.5.1`**（`0x50a080`）解码为 16-bit PCM——这就是为何 `humm.wav` 是包内唯一保留的原始 WAV 文件〔观测〕。
-- **播放**：`SoundHandler::process`（`0x4bfe10`）使用 `AudioStreamGenerator`（`mix_rate = 16000.0f`、`buffer_length = 0.1f`），将 `i16` 样本除以 `32767.0f` 后调用 `AudioStreamGeneratorPlayback::push_buffer`（`0x8ba630`）〔观测〕。
+- **播放**：`GraphwarAudioControl::process`（`0x4bfe10`）使用 `AudioStreamGenerator`（`mix_rate = 16000.0f`、`buffer_length = 0.1f`），将 `i16` 样本除以 `32767.0f` 后调用 `AudioStreamGeneratorPlayback::push_buffer`（`0x8ba630`）〔观测〕。
 - 〔观测〕`0x4bff08` 调 `0x456f80`，在 `0x3bf6e1..0x3bf6ed` 判断 `d = 当前整数刻 − active_tick > 0` 且 `30d < 点数`。绘制侧 `0x4b6339` 调 `0x456df0`，`0x3be60b` 给点数加 1800，通常多显示 60 刻。旧实测记录的是上一条 tick 入口缓存值，见 [C-21](CONFLICTS.md)。
 
 ### 3.3 静音机制
 
-`0x4c11d0(self, mute: bool)` 将 `self+0xd0 = mute`，计算有效静音值 `mute | self[0xd1]`，随后调用 `AudioServer::get_bus_index("Master")` 与 `AudioServer::set_bus_mute(bus, effective_mute)`（`0x89d7a0`），静音作用于整条 `Master` 总线〔观测〕。
+〔观测〕用户静音位 `+0xd0` 决定按钮图标，隐式静音位 `+0xd1` 不改图标。任一位为真都会静音 `Master` 总线。Windows `update_muted`（RVA `0xce7d0`）和 Linux 两个设置入口（`0x4c11d0`、`0x4bf000`）都按总线名查索引再调用 `set_bus_mute`。点击按钮时，先翻转控制器的用户位再写入玩家配置。关闭隐式静音不会重置用户的选择。
 
 ---
 

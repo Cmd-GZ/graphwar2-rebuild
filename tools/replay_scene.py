@@ -64,21 +64,42 @@ func start():
     for i in 5: await process_frame
     press(scene, "exit_play")
     for i in 5: await process_frame
+    # All UI observations are complete. At high FPS the last pop can still be
+    # referenced by AudioStreamPlaybackMP3 after the scene has left the tree.
+    var sounds: Array[String] = []
+    for path in ["res://sounds/", "res://assets/sounds/"]:
+        for name in ["pop", "unpop", "squash", "spark", "explosion"]:
+            var file_name = path + name + ".mp3"
+            if ResourceLoader.has_cached(file_name):
+                sounds.append(file_name)
+    if sounds.size() != 5:
+        push_error("Expected the five in-game effect streams, got " + str(sounds))
+        quit(4)
+        return
     scene.queue_free()
-    for i in 5: await process_frame
+    var deadline := Time.get_ticks_msec() + 1500
+    while not sounds.is_empty():
+        await process_frame
+        for i in range(sounds.size() - 1, -1, -1):
+            if not ResourceLoader.has_cached(sounds[i]):
+                sounds.remove_at(i)
+        if not sounds.is_empty() and Time.get_ticks_msec() >= deadline:
+            push_error("Effect streams still cached after scene teardown: " + str(sounds))
+            quit(5)
+            return
     print("DONE")
     quit()
 '''
 
 
-def observe(work, program, name, case):
+def observe(work, program, name, case, fps=120):
     home = work / f'{name}-{case}'
     env = isolated_home(home)
     source = SNAPSHOT / case
     if not source.is_file():
         raise SystemExit(f'Missing replay {source}')
     env['REPLAY_SOURCE'] = str(source)
-    proc = subprocess.run([*program, '--headless', '--max-fps', '120', '--quit-after', '600',
+    proc = subprocess.run([*program, '--headless', '--verbose', '--max-fps', str(fps), '--quit-after', '600',
                            '--script', work / 'buttons.gd', '--', '--broker-address=127.0.0.1:9',
                            '--crash-report-address=127.0.0.1:9'], cwd=home, env=env, text=True,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
@@ -100,6 +121,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--client', type=Path, default=ROOT / 'client')
     parser.add_argument('--check', action='store_true', required=True)
+    parser.add_argument('--check-teardown', action='store_true',
+                        help='Repeat 1782640520 at four frame caps and check stream release')
     args = parser.parse_args()
     with pair(args.client) as (work, original, rebuilt):
         (work / 'buttons.gd').write_text(SCRIPT)
@@ -109,6 +132,12 @@ def main():
             for i, (x, y) in enumerate(zip(a, b, strict=True)):
                 assert x == y, (case, i, x, y)
             print(case, len(a), 'replay UI samples matched', flush=True)
+        if args.check_teardown:
+            for i, fps in enumerate((60, 120, 180, 240) * 4):
+                for label, program in [('original', original), ('rebuilt', rebuilt)]:
+                    # Keep the per-run checks. Timer and interpolation samples depend on FPS.
+                    observe(work, program, f'{label}-{i}-{fps}', '1782640520', fps)
+            print('1782640520: all five streams released in 16 runs per client', flush=True)
 
 
 if __name__ == '__main__':

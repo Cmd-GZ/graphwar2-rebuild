@@ -156,6 +156,7 @@ class Audio(Functions):
         self.actions.append(['volume', self.rq(uc.reg_read(DI)), bits(uc)])
 
     def master(self, uc):
+        assert not self.rq(self.loader + 16)
         assert self.rd(uc.reg_read(SI), uc.reg_read(DX)) == b'Master'
         return 17
 
@@ -276,6 +277,37 @@ def path(sid, tick, text='0', end=1.):
     return [soldier(sid), team(1, sid), info(text, sid=sid), active(tick, sid), points(x=-1. if text == '0' else 0., end=end, sid=sid)]
 
 
+def seed_icons(vm, loader, hash_bool):
+    """HashMap<bool, Gd<Texture2D>> under TextureLoader. Use real hash and lookup."""
+    ctrl = vm.alloc(16 * 24 + 32) + 16 * 24
+    vm.wr(loader + 0x138, struct.pack('<4Q', ctrl, 15, 12, 2))
+    flags = bytearray([255] * 16)
+    for key in (0, 1):
+        addr = vm.alloc(1)
+        vm.wr(addr, bytes([key]))
+        h = hash_bool(loader + 0x158, addr)
+        i = h & 15
+        while flags[i] != 255:
+            i = (i + 1) & 15
+        flags[i] = h >> 57
+        vm.wr(ctrl - (i + 1) * 24, struct.pack('<3Q', key, 300 + key, 600 + key))
+    vm.wr(ctrl, bytes(flags * 2))
+
+
+def install_icons(a):
+    def icon(uc):
+        assert a.rq(a.loader + 16) == 1
+        assert a.rq(uc.reg_read(DI)) == 941
+        key = a.rq(uc.reg_read(SI)) - 300
+        assert key in (0, 1) and a.rq(uc.reg_read(SI) + 8) == key + 600
+        a.actions.append(['icon', key])
+
+    seed_icons(a, a.loader, lambda k, p: a.invoke(0x47ef40, k, p))
+    a.hook(0x41ce80, a.clone_stream)
+    a.hook(0x407630, lambda _: None)
+    a.hook(0x3ec6f0, icon)
+
+
 def check_tick_source():
     # In frida_audio_map.js the clock is cached on entry to TickHandler.tick.
     # Replay those four activation times with synthetic paths. Read both the
@@ -297,9 +329,11 @@ def check_tick_source():
 def rows(factory=Audio):
     a = factory()
     yield dict(case='new', files=a.files, pcm=PCM, callbacks=a.callbacks, layout=a.layout, **a.snapshot())
+    install_icons(a)
     yield dict(case='master', steps=[a.volume(hidden, value) for hidden, value in
                                     [(True, True), (False, True), (True, False), (False, False),
-                                     (False, True), (True, True), (False, False), (True, False)]])
+                                     (False, True), (True, True), (False, False), (True, False),
+                                     (False, False), (True, False)]])
     setup = frame('GameStateInfo', game_state='Setup')
     wait = frame('GameStateInfo', game_state='WaitingForFunctions')
     remove = frame('EntityRemoved', entity_id=SID)

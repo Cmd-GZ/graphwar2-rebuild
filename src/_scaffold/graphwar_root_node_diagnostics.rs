@@ -13,6 +13,27 @@ use crate::graphwar_setup_control::godot_host::DEFAULT_LOCAL_SERVER_PORT;
 use crate::graphwar_turn_manager::TurnMode;
 use crate::player_showcase::NODE_NAME_EDIT;
 
+impl GraphwarRootNode {
+    // 仅供开发版注入配置。没有 PlayScreen 的测试树没有音频控制器。
+    fn apply_mute_state(&self, muted: bool) {
+        if let Some(audio) = &self.audio_control {
+            audio.borrow_mut().set_muted(muted);
+            return;
+        }
+        let mut server = godot::classes::AudioServer::singleton();
+        let bus = server.get_bus_index(MASTER_BUS);
+        if bus >= 0 {
+            server.set_bus_mute(bus, muted);
+        }
+        let node = self.to_gd().upcast::<Node>();
+        if let Some(mut button) = GraphwarNodes::get_node_by_name_rec::<Button>(node, MUTE_BUTTON_NODE) {
+            if let Some(tex) = self.texture_loader.borrow().get_mute_button_texture(muted) {
+                button.set_button_icon(&tex);
+            }
+        }
+    }
+}
+
 #[godot_api(secondary)]
 impl GraphwarRootNode {
     /// 构建隔离自测使用的节点骨架，返回直接子节点数。

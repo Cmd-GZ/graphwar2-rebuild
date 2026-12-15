@@ -59,6 +59,10 @@ impl AudioOutput<Player> for Output {
         }
     }
 
+    fn mute_icon(&mut self, muted: bool) {
+        self.0.borrow_mut().set_mute_button_icon(muted);
+    }
+
     fn master_mute(&mut self, muted: bool) {
         self.0.borrow_mut().set_master_bus_mute(muted);
     }
@@ -216,7 +220,9 @@ impl AudioControlHost<Player> for Host {
     fn set_master_bus_mute(&mut self, muted: bool) {
         self.calls.borrow_mut().push(json!(["mute", muted as u8]));
     }
-    fn set_mute_button_icon(&mut self, _: bool) {}
+    fn set_mute_button_icon(&mut self, muted: bool) {
+        self.calls.borrow_mut().push(json!(["icon", muted as u8]));
+    }
 }
 
 #[test]
