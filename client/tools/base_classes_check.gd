@@ -12,7 +12,7 @@ extends SceneTree
 ##
 ## 1. **换基类**：`GraphwarRootNode`(`Node`) / `GraphwarLanVBox`(`VBoxContainer`) /
 ##    `GraphwarAdSwitch`(`Control`，C-18 已定案) 三个类都能 `class_exists` + `instantiate`，
-##    `is_class()` 认对了父类，`#[func]` 方法表与 `@export` 属性在三套基类下**行为一致**；
+##    对照父类、方法表和属性。根节点与广告开关不导出控制状态。
 ##    `_ready` / `_process` 在 `Node` 与 `VBoxContainer` 两种基类下都真的被引擎调到
 ##    （⚠️ 不写 `set_process(true)`：Godot 4.7 自己开，`docs/16` §37.4 第 5 条）。
 ## 2. **局域网列表不排序**：`GraphwarLanVBox.probe_rooms()` 给 3 条**故意打乱**的源表，
@@ -20,7 +20,7 @@ extends SceneTree
 ##    只刷新不重建（节点实例 id 不变）；少一条 ⇒ 那一条被 `queue_free`。
 ##    `VBoxContainer` 还会**纵向排列**子节点 ⇒ 进树后 y 必须递增（纯 `Node` 没有这个行为）。
 ## 3. **根节点只做骨架也能转发**：`GraphwarRootNode` 持有子对象 `Ad_holder`
-##    （`GraphwarAdSwitch`），`purchase_confirmed()` → `owned = true` → `are_ads_enabled() = false`
+##    和子节点 `GraphwarAdSwitch`。根节点写购买状态，桌面广告开关仍为 false。
 ##    （原版 arm64 `0x3a658c` 就是写那个 `+0x18` 字节）；`show_screen()` 把
 ##    `graphwar_root_node::apply_show_screen` 的决策**转发成真子节点的 `set_visible`**。
 ##
@@ -157,21 +157,10 @@ func _initialize() -> void:
 	# 原版只有 2 个导出方法，而且**一个虚方法都不覆写**（这正是它的基类定不出来的原因）
 	ok(not ad_methods.has("ready") and not ad_methods.has("process"),
 		"GraphwarAdSwitch **不**实现 ready/process（原版 6 个函数全是注册驱动）")
-	ok(ad_methods.has("notification") and ad_methods.has("set_owned"),
-		"方法表里只有引擎方法 + 2 个 getter（`set_owned` 是 `@export owned` 自动生成的）")
+	ok(not ad_methods.has("set_owned") and not ad_methods.has("get_owned"),
+		"原版类表中没有 owned 的访问方法")
 
-	# ------------------------------------------------------------------
-	# 3) 属性机制：三套基类的 `@export` 都能读写
-	# ------------------------------------------------------------------
-	root_node.set("ads_slot", true)
-	# T50（`docs/06-verification.md` (6-100)）：**契约断言，不含语义** —— 只证明 `@export` 属性真的接到了
-	# Rust 字段（setter/getter 转发），不证明这个值在游戏里被用对。同组的语义断言在下一行/本节后段。
-	ok(bool(root_node.get("ads_slot")), "属性 ads_slot 往返一致（true）（契约断言）")
-	root_node.set("ads_slot", false)
-	# T50（`docs/06-verification.md` (6-100)）：**契约断言，不含语义** —— 只证明 `@export` 属性真的接到了
-	# Rust 字段（setter/getter 转发），不证明这个值在游戏里被用对。同组的语义断言在下一行/本节后段。
-	ok(not bool(root_node.get("ads_slot")), "属性 ads_slot 往返一致（false）（契约断言）")
-
+	# 3) 独立检查节点只有 show_global 是检查用属性。
 	vbox.set("show_global", true)
 	# T50（`docs/06-verification.md` (6-100)）：**契约断言，不含语义** —— 只证明 `@export` 属性真的接到了
 	# Rust 字段（setter/getter 转发），不证明这个值在游戏里被用对。同组的语义断言在下一行/本节后段。
@@ -180,21 +169,11 @@ func _initialize() -> void:
 	vbox.set("show_global", false)
 	ok(String(vbox.call("source_name")) == "Lan", "show_global = false ⇒ 源 = Lan")
 
-	ad.set("owned", false)
-	# T50（`docs/06-verification.md` (6-100)）：**契约断言，不含语义** —— 只证明 `@export` 属性真的接到了
-	# Rust 字段（setter/getter 转发），不证明这个值在游戏里被用对。同组的语义断言在下一行/本节后段。
-	ok(bool(ad.get("owned")) == false, "属性 owned 往返一致（false）（契约断言）")
-	ok(bool(ad.call("are_ads_enabled")) == true, "owned = false ⇒ are_ads_enabled() = true")
-	ad.set("owned", true)
-	ok(bool(ad.call("owned_raw")) == true, "属性 owned 写回字段本身（owned_raw）")
-	ok(bool(ad.call("are_ads_enabled")) == false, "owned = true ⇒ are_ads_enabled() = false")
-	print("      ad.get(\"owned\")=%s are_ads_enabled()=%s"
-		% [ad.get("owned"), ad.call("are_ads_enabled")])
-
-	# 属性表里真的有这三条（`get_property_list` 是引擎口径）
-	ok(property_names(root_node).has("ads_slot"), "属性表里有 ads_slot")
+	ok(bool(ad.call("owned_raw")), "初始字段为 true")
+	ok(not bool(ad.call("are_ads_enabled")), "初始化时不显示广告")
+	ok(not property_names(root_node).has("ads_slot"), "根节点没有 ads_slot 属性")
 	ok(property_names(vbox).has("show_global"), "属性表里有 show_global")
-	ok(property_names(ad).has("owned"), "属性表里有 owned（推断：属性可写）")
+	ok(not property_names(ad).has("owned"), "开关字段没有注册成属性")
 
 	# ------------------------------------------------------------------
 	# 4) `GraphwarAdSwitch` 的语义（纯 getter）
@@ -271,25 +250,23 @@ func _initialize() -> void:
 	ok(int(root_node.call("manager_registration_count")) == 22,
 		"manager_registration_count() == 22（GraphwarGameClient::new 的注册点）")
 
-	# Ad_holder 是**另一个扩展类**
 	var ad_holder: Node = root_node.get_node("Ad_holder")
+	var ad_switch: Node = ad_holder.get_node("GraphwarAdSwitch")
 	ok(bool(root_node.call("ad_holder_present")), "ad_holder_present()")
-	ok(ad_holder.is_class("GraphwarAdSwitch"),
-		"Ad_holder 的身份是 GraphwarAdSwitch（跨类持有，class_exists 级别的证据）")
-
-	# —— 转发一次调用：purchase_confirmed → 子对象的 owned = true ——
-	ok(bool(ad_holder.call("are_ads_enabled")) == false, "初始 owned = true ⇒ 不显示广告")
-	ok(bool(root_node.call("purchase_denied")) == true,
-		"purchase_confirmed/denied 转发链：purchase_denied() ⇒ ads_enabled() = true")
-	ok(bool(ad_holder.call("are_ads_enabled")) == true,
-		"**转发真的写进了子对象的字段**（Ad_holder.are_ads_enabled() = true）")
-	ok(bool(ad_holder.call("owned_raw")) == false, "Ad_holder.owned == false")
-	ok(bool(root_node.call("purchase_confirmed")) == false,
-		"purchase_confirmed() ⇒ ads_enabled() = false（买断 ⇒ 关广告）")
-	ok(bool(ad_holder.call("owned_raw")) == true, "Ad_holder.owned == true")
+	ok(ad_holder.get_class() == "Control" and ad_switch.is_class("GraphwarAdSwitch"),
+		"Ad_holder 是父控件，GraphwarAdSwitch 是子控件")
+	ok(not bool(ad_switch.call("are_ads_enabled")), "初始广告开关关闭")
+	ok(root_node.call("purchase_denied") == null, "purchase_denied 无返回值")
+	ok(not bool(ad_switch.call("owned_raw")), "拒绝回调写入 false")
+	ok(not bool(ad_switch.call("are_ads_enabled")) and not bool(root_node.call("ads_enabled")),
+		"桌面构建拒绝回调后仍不显示广告")
+	ok(root_node.call("purchase_pending") == null and not bool(ad_switch.call("owned_raw")),
+		"等待回调不写开关")
+	ok(root_node.call("purchase_confirmed") == null, "purchase_confirmed 无返回值")
+	ok(bool(ad_switch.call("owned_raw")) and not bool(ad_switch.call("are_ads_enabled")),
+		"确认回调写入 true，桌面广告仍关闭")
 
 	# —— 转发一次调用：show_screen → 真子节点的 set_visible ——
-	root_node.set("ads_slot", false)
 	var writes: int = int(root_node.call("show_screen", "Campaign"))
 	print("      show_screen(\"Campaign\") 写了 %d 次 set_visible" % writes)
 	ok(writes == 15, "show_screen 遍历了全部 15 个条目（每个都写一次 set_visible）")
@@ -308,10 +285,9 @@ func _initialize() -> void:
 	#   * 进入 PlayScreen（隐藏 → 可见）⇒ destroy_ad_view；
 	#   * 已可见再次 show_screen("PlayScreen") ⇒ 不重复拆广告。
 	root_node.call("set_screen_visible", "PlayScreen", true)
-	root_node.set("ads_slot", true)
 	root_node.call("show_screen", "Campaign")
 	ok(screens_control.get_node("PlayScreen").visible == false,
-		"ads_slot = true 时，离开 PlayScreen ⇒ PlayScreen 被隐藏")
+		"持有 Ad_holder 时，离开 PlayScreen ⇒ PlayScreen 被隐藏")
 	var deferred := PackedStringArray(root_node.call("deferred_log"))
 	print("      deferred_log = %s" % deferred)
 	ok(deferred.size() >= 1 and deferred[deferred.size() - 1] == "create_ad_view",
@@ -336,7 +312,6 @@ func _initialize() -> void:
 	var stacked := PackedStringArray(root_node.call("visible_screens"))
 	ok(stacked == PackedStringArray(["PlayScreen", "ConfirmPlayExitPopUp"]),
 		"show_pop_up 叠层显示，不隐藏 PlayScreen（实际 %s）" % stacked)
-	root_node.set("ads_slot", false)
 	root_node.call("show_screen", "PlayScreen")
 	ok(PackedStringArray(root_node.call("visible_screens")) == PackedStringArray(["PlayScreen"]),
 		"show_screen(\"PlayScreen\") 关掉弹窗只留底层屏")
@@ -369,7 +344,6 @@ func _initialize() -> void:
 	live_root.free()
 
 	# 非屏名（原版 `background` 那条单列分支）不写可见性、也不报错
-	root_node.set("ads_slot", false)
 	var writes_bg: int = int(root_node.call("show_screen", "background"))
 	ok(writes_bg == 15, "「background」不在屏表里 ⇒ 15 个真屏各写一次（不 panic）")
 	ok(PackedStringArray(root_node.call("visible_screens")).is_empty(),
@@ -380,7 +354,6 @@ func _initialize() -> void:
 	# ------------------------------------------------------------------
 	# 7) 进树：`_ready` / `_process` 在**两种基类**下都真的被引擎调到
 	# ------------------------------------------------------------------
-	root_node.set("ads_slot", false)
 	root_node.name = "GraphwarRootNode"
 	root.add_child(root_node)
 	vbox.set("show_global", true)

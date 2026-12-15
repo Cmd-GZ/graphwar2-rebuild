@@ -3159,10 +3159,10 @@ impl GraphwarSetupControl {
 
     /// `RoomNameLineEdit.text_changed` 的落点（原版方法名 `on_text_change`）。
     #[func]
-    fn on_text_change(&mut self, new_text: GString) {
+    fn on_text_change(&mut self, text: GString) {
         self.text_change_calls += 1;
-        let text_str = new_text.to_string();
-        self.room_name = new_text;
+        let text_str = text.to_string();
+        self.room_name = text;
         if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
             if let Ok(mut guard) = live.try_borrow_mut() {
                 self.core.on_text_change(&mut guard.adapter(), &text_str);

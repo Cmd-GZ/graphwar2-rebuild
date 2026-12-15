@@ -227,7 +227,7 @@ func _check_ad_container() -> void:
 			% bare.custom_minimum_size)
 	await _drop(bare)
 
-	# ② 用**我们注册的** GraphwarRootNode 建骨架（它自己会造 Ad_holder = GraphwarAdSwitch）。
+	# ② 用**我们注册的** GraphwarRootNode 建骨架（只有父子控件，没有平台脚本）。
 	var rn: Node = GraphwarRootNode.new()
 	rn.name = "GraphwarRootNode"
 	root.add_child(rn)
@@ -235,9 +235,10 @@ func _check_ad_container() -> void:
 	var ad := rn.get_node_or_null("Ad_holder")
 	ok(ad != null, "D②：GraphwarRootNode 建出了 Ad_holder（类 %s）"
 		% (ad.get_class() if ad != null else "无"))
-	ok(ad is GraphwarAdSwitch, "D②：Ad_holder 就是我们注册的 GraphwarAdSwitch")
-	ok(ad != null and ad.has_method("are_ads_enabled"),
-		"D②：它**有** `are_ads_enabled()`（原版 `Ad_holder.gd` 用的那个）")
+	var ad_switch := rn.get_node_or_null("Ad_holder/GraphwarAdSwitch")
+	ok(ad != null and ad.get_class() == "Control", "D②：Ad_holder 是 Control")
+	ok(ad_switch is GraphwarAdSwitch and ad_switch.has_method("are_ads_enabled"),
+		"D②：开关 getter 属于 GraphwarAdSwitch 子节点")
 	ok(ad != null and not _has_member(ad, "ad_loaded"),
 		"D②：它**没有** `ad_loaded` 信号 —— 这正是 `AdContainer.gd` 第 8 行要的")
 	ok(ad != null and not _has_member(ad, "ad_size"),

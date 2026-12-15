@@ -95,6 +95,7 @@ import turn_sites  # noqa: E402
 import value_sites  # noqa: E402
 import server_table_sites  # noqa: E402
 import media_drop_sites  # noqa: E402
+import classdb_sites  # noqa: E402
 import parser_sites  # noqa: E402
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64  # noqa: E402
 from capstone.x86 import (  # noqa: E402
@@ -1046,6 +1047,47 @@ def observed_entries(ctx, starts, cov):
     out[reg] = dict(cls=CLS_GDX, sub="register:methods", layer="L6-register",
                     module="src/graphwar_function_input.rs", name="GraphwarFunctionInput 注册器",
                     attributed="entry", evid="观测 注册四个方法，两次调用 0x4dec00。见 tools/lan_entry_oracle.py")
+    out.update(classdb_entries(ctx, starts, cov, out))
+    return out
+
+
+def classdb_entries(ctx, starts, cov, previous):
+    """Godot 注册、方法包装和占位实例报错。包装体不增加手写方法数。"""
+    rows = list(classdb_sites.sites(ctx))
+    if classdb_sites.render(rows) != classdb_sites.OUT.read_text():
+        raise ValueError("ClassDB 入口与当前二进制不符")
+    modules = {k: name for _, k, role, name, _, _ in rows if role == "placeholder"}
+    modules["PlayerShowcase"] = "player_showcase"
+    out = {}
+
+    def put(pc, owner, role, title, note):
+        if pc not in starts or pc in cov or pc in previous or pc in out:
+            raise ValueError("ClassDB 入口不存在或重复覆盖 %#x" % pc)
+        out[pc] = dict(cls=CLS_GDX, sub="classdb:" + role, layer="L6-classdb",
+                       module="src/%s.rs" % modules[owner], name=title,
+                       attributed="entry", evid="观测 " + note + "。见 tools/classdb_sites.py")
+
+    for a, k, kind, name, dest, reg in rows:
+        lo, hi = ctx.fde_extent(a)
+        if kind == "placeholder":
+            label, detail = k + " 占位实例报错", "类全名与格式串 %#x，调用槽 0x9ba698" % dest
+        else:
+            label = "%s::%s [%s]" % (k, name, kind)
+            detail = "%s，派发 %#x" % (label, dest)
+            if reg:
+                detail += "，由 %#x 注册" % reg
+        put(a, k, kind, label, "FDE %#x..%#x，%s" % (lo, hi, detail))
+        members = starts[bisect.bisect_right(starts, lo):bisect.bisect_left(starts, hi)]
+        if members:
+            if (lo, hi, members) != (0x4efc80, 0x4efd70, [0x4efc81]):
+                raise ValueError("ClassDB 出现额外切段")
+            put(members[0], k, "fragment", "", "0x4efc80 的 push rbx 之后一字节，注册指针指向 FDE 开头")
+
+    for reg, owner in classdb_sites.REGISTRARS.items():
+        if reg in (0x5005b0, 0x500810):  # C-23 保留两行原裁决
+            continue
+        names = [name for _, _, kind, name, _, pc in rows if pc == reg and kind == "ptrcall"]
+        put(reg, owner, "register", owner + " 注册器", "原版执行注册 " + ", ".join(names))
     return out
 
 
@@ -1752,6 +1794,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）\n")
         fh.write("# L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。\n")
         fh.write("# L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。\n")
+        fh.write("# L6-classdb 为方法注册、虚方法包装、占位实例报错及切段，见 classdb_bindings.tsv。\n")
         fh.write("# L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。\n")
         fh.write("# L6-cyclic 为 Rc::new_cyclic_in 的 13 个表外特化，见 cyclic_sites.tsv。\n")
         fh.write("# L6-retain 为容器特化或逐元素谓词适配器，见 retain_sites.tsv。\n")
@@ -3749,6 +3792,8 @@ def cmd_write_diff(old_path, path=None):
         elif n["layer"] == "L6-drawer":
             add("callback" if n["sub"] == "closure-in-fn" else "vtable-shim",
                 a, n["evid"], "fixtures/drawer_callbacks.tsv")
+        elif n["layer"] == "L6-classdb":
+            add("registration", a, n["evid"], "fixtures/classdb_bindings.tsv")
         elif n["layer"] == "L6-register":
             add("registration", a, n["evid"], "fixtures/room_entries.jsonl")
         elif n["layer"] == "L6-callback":

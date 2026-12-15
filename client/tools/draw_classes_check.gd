@@ -486,7 +486,7 @@ func _check_showcase() -> void:
 		"计数器没变 ⇒ _process 不请求重画（%d）" % redraws_before)
 
 	# `on_text_change`：名字改回档案 + 计数器 +1（原版 `0x448e40`）。
-	ok(int(show.call("on_text_change", "Alice")) == 1, "on_text_change(\"Alice\") 返回新的计数器 1")
+	ok(show.call("on_text_change", "Alice") == null, "on_text_change 无返回值")
 	ok(String(show.call("player_name")) == "Alice", "名字被改成 Alice")
 	ok(int(show.call("change_counter")) == 1, "变更计数器 +1 == 1")
 	await process_frame

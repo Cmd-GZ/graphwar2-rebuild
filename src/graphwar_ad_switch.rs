@@ -6,7 +6,7 @@
 //! `recovered-src/main.tscn` 中 `[node name="GraphwarAdSwitch" type="GraphwarAdSwitch" parent="Ad_holder"]`
 //! 带有 `layout_mode = 3` / `anchors_preset = 0` / `offset_*` 等 `Control` 专有属性）：
 //!
-//! * `are_ads_enabled() -> bool` —— **`!owned`**；
+//! * `are_ads_enabled() -> bool`，桌面端返回 false，Android 返回 `!owned`；
 //! * `get_ad_unit_id() -> GString` —— 返回一个 **38 字节** 的 AdMob 单元 id 字面量。
 //!
 //! 它**不是**联机层：`graphwar_backend.rs` 与广告无关（`docs/19-android.md` 已更正
@@ -74,18 +74,14 @@
 //!   另一个 Control 派生类在同槽写 `3`，所以该槽是**按类不同的实例字段**）；
 //! * 全 `.text` 里落在 `[reg,#0x18]` 的字节写共 167 处，**只有 2 处**触及本类：
 //!   `GraphwarRootNode::purchase_confirmed`（写 `1`）与 `purchase_denied`（写 `0`）；
-//! * **没有任何 `graphwar_ad_switch` 函数**写这个字节 ⇒ `owned` 只能由 GDScript 改。
-//!
-//! ⚠️ x86 侧的等价指令（`0x422ab0` / `0x42b7e0` 里 `!owned` 的那一步）本轮**没有**
-//! 逐指令钉死：`0x422ab0` 在 `0x422b26` 处有一条 `movb $0x0,(%r15)` 写返回槽，
-//! 但它是"借用成功"分支的常量写，不是 `!owned` 本身。缺的证据：x86 上
-//! `ldrb/eor` 那一对的地址（arm64 侧已有）。
-//!
+//! * 〔观测〕Linux 的写点在 0x3aff26 和 0x3afb8e。两个 getter 的成功分支都
+//!   返回 0。ClassDB 没有注册 `owned` 属性或 setter。
+
 //! # 38 字节的 AdMob 单元 id
 //!
-//! 字面量在 `.rodata` `0x1c43ff`，长度 **38**（`docs/19-android.md` §3.0.3 记的
-//! arm64 地址是 `0x19dd6c`，长度同样是 38）。内容是 **Google 官方的测试广告单元 id**
-//! ——即原版在所有平台都只用测试单元，不接真实收益。见 [`AD_UNIT_ID`]。
+//! 〔逐位〕Linux `0x1c43ff`、Windows 和两种 Mac 架构的 38 字节相同，
+//! Android `0x19dd6c` 是另一个值。桌面端的两个调用入口都写常量 false。
+//! Android 从字段读取并取反。见 docs/06-verification.md §96。
 
 // ---------------------------------------------------------------------------
 // 1. 常量与字面量
@@ -112,6 +108,13 @@ pub const CLASS_LEN: u32 = 16;
 /// 原版没有为正式发布换 id —— 所以"游戏靠广告赚钱"这件事在 2.0.60 的 Linux 构建里
 /// **没有证据**；`are_ads_enabled()` 的返回值才是闸门。
 pub const AD_UNIT_ID: &str = "ca-app-pub-3940256099942544/6300978111";
+
+/// Android 2.0.60 字面量。验证只比较返回值，不请求广告。
+pub const ANDROID_AD_UNIT_ID: &str = "ca-app-pub-2005941169362714/5433871375";
+
+const fn unit_id() -> &'static str {
+    if cfg!(target_os = "android") { ANDROID_AD_UNIT_ID } else { AD_UNIT_ID }
+}
 
 /// 上面那条字面量的地址。档位：**观测**。
 pub const AD_UNIT_ID_LITERAL: u64 = 0x1c43_ff;
@@ -220,20 +223,17 @@ pub fn export(name: &str) -> Option<&'static MethodRegistration> {
 }
 
 // ---------------------------------------------------------------------------
-// 4. 语义：`are_ads_enabled() = !owned`
+// 4. 各平台的 getter
 // ---------------------------------------------------------------------------
 
-/// `owned` → `are_ads_enabled()` 的返回值。
-///
-/// 档位：**观测 +（arm64 逐指令）**。arm64 侧的实现在 `0x377cf4`
-/// （ptrcall 实例）：`ldrb w22,[obj+0x18]` → `eor w8,w22,#1` → 写回 out。
-/// 见 `docs/19-android.md` §3.0.3 那张表。
-///
-/// 语义推论（**推断**，缺"这个字节叫 owned"的直接证据）：`owned == true` 表示
-/// **已买断/无广告**，所以广告开关 = `!owned`。`docs/19` §2.10② 用跨类判别器
-/// 证明初值是 `true` ⇒ **首次启动时 `are_ads_enabled()` 返回 `false`**。
+/// 〔观测〕Linux 0x422b26 / 0x42ba2a、Windows 与 Mac 的两条入口都写 0。
+/// Android 0x377d64..0x377d88 读取 +0x18 并取反。其他平台保留旧推断。
 pub const fn ads_enabled_from_owned(owned: bool) -> bool {
-    !owned
+    if cfg!(any(target_os = "linux", target_os = "windows", target_os = "macos")) {
+        false
+    } else {
+        !owned
+    }
 }
 
 /// 持有 `owned` 的类的最小模型。
@@ -257,14 +257,14 @@ impl AdSwitch {
         Self { owned }
     }
 
-    /// `are_ads_enabled()`：**`!owned`**。档位：**观测（arm64 逐指令）+ 推断（字段语义）**。
+    /// 与目标平台的两个注册入口使用同一个判据。
     pub const fn are_ads_enabled(&self) -> bool {
         ads_enabled_from_owned(self.owned)
     }
 
     /// `get_ad_unit_id()`：返回那个 38 字节字面量。档位：**观测**。
     pub const fn get_ad_unit_id(&self) -> &'static str {
-        AD_UNIT_ID
+        unit_id()
     }
 
     /// 当前 `owned`。
@@ -275,14 +275,14 @@ impl AdSwitch {
     /// `GraphwarRootNode.purchase_confirmed()` 的效果：`owned = 1`。
     ///
     /// 档位：**观测**（arm64 `0x3a658c` `strb w10(=1),[x8,#0x18]`；
-    /// `docs/19-android.md` §2.10③）。x86 侧对应函数本轮未逐指令定位。
+    /// `docs/19-android.md` §2.10③）。Linux 0x3aff26 同样写 1。
     pub fn purchase_confirmed(&mut self) {
         self.owned = true;
     }
 
     /// `GraphwarRootNode.purchase_denied()` 的效果：`owned = 0`。
     ///
-    /// 档位：**观测**（arm64 `0x3a61b0` `strb wzr,[x8,#0x18]`）。同上，x86 未定位。
+    /// 档位：**观测**（arm64 `0x3a61b0` `strb wzr,[x8,#0x18]`）。Linux 0x3afb8e 同样写 0。
     pub fn purchase_denied(&mut self) {
         self.owned = false;
     }
@@ -324,13 +324,12 @@ pub const AD_VIEW_CHAIN: (&str, &str, u64) = ("create_ad_view", "destroy_ad_view
 
 /// 未解清单。写文档时照抄。
 pub const UNKNOWNS: [&str; 3] = [
-    "x86 侧 `!owned` 的指令位置：arm64 是 0x377cf4 的 `ldrb/eor`（docs/19 §3.0.3），\
-x86 的等价两条在 trampoline 0x422ab0 / 0x42b7e0 里，本轮只确认了 0x422b26 的常量写返回槽，没有逐指令钉死。",
+    "iOS 的开关与广告单元 ID 未获二进制验证。桌面和 Android 的分支已分开。",
     "6 个注册驱动各自注册的是哪一张表（methods / constants / properties / signals / virtuals）：\
 形状一致，归属未逐项还原；name_to_addr.tsv 把 __register_constants 标“歧义”，候选正是 0x4e5100 / \
 0x4e5280 / 0x4e9730 / 0x4e9af0 四个。",
     "`owned` 这个**字段名**本身没有符号证据：名字来自 docs/19 §2.10 的语义推断（“已买断 ⇒ 无广告”），\
-严格说只观测到“偏移 0x18 的一个 bool + 取反后返回”。",
+字段偏移 0x18，已观测到 Android 取反和桌面端固定返回 false。",
 ];
 
 #[cfg(feature = "gdext-bindings")]
@@ -350,8 +349,7 @@ mod node_class {
 // `#[cfg(feature = "gdext-bindings")] mod node_class` 下，由 `pub use node_class::*;`
 // 把对外路径抬平 ⇒ `crate::graphwar_ad_switch::GraphwarAdSwitch` 与原版一致（T57 的 11 处同款）。
 //
-// 搬的时候**一字未改语义**（只搬位置）：`are_ads_enabled` = `!owned`、`get_ad_unit_id` = 38 字节
-// 字面量、`write_owned` 只给根节点在 Rust 侧写，全部沿用搬运前的实现与它的证据档声明。
+// 当前导出签名由 ClassDB 对照，平台条件见 §96。
 
 //! **不是原版的东西**：把复原的 [`crate::graphwar_ad_switch`] 挂成**真 Godot 节点类**的绑定外壳。
 //!
@@ -359,7 +357,7 @@ mod node_class {
 //!
 //! 原版 `GraphwarAdSwitch` 是 12 个 GDExtension 类之一（`docs/02-module-map.md` §16.2 第 10 项），
 //! 全模块只有 **2 个导出方法**、**1 个字段**、**6 个函数**（`docs/16-client.md` §20）。
-//! `src/graphwar_ad_switch.rs` 已经把语义（`are_ads_enabled = !owned`）、字面量（38 字节 AdMob 单元 id）、
+//! `src/graphwar_ad_switch.rs` 已经把语义（平台相关的 `are_ads_enabled`）、字面量（38 字节 AdMob 单元 id）、
 //! 字段偏移（`+0x18`）和 6 条注册驱动的地址全复原出来了，但它按约定**不碰引擎**。
 //!
 //! 本文件只做一件事：让那 2 个 getter 真的出现在 Godot 的**方法表**里，
@@ -445,16 +443,10 @@ mod node_class {
 //! | 项 | 原版 | 本文件 | 档位 |
 //! |---|---|---|---|
 //! | 基类 | `Control`（`recovered-src/main.tscn` 中带 `layout_mode = 3` / `offset_*`） | `Control`（`IControl`） | **观测**（C-18 已关闭） |
-//! | `are_ads_enabled` | `!owned`（arm64 `0x377cf4` 的 `ldrb`/`eor`） | 调 `graphwar_ad_switch::ads_enabled_from_owned` | 观测（arm64 逐指令） |
+//! | `are_ads_enabled` | 桌面 false，Android `!owned` | 调 `graphwar_ad_switch::ads_enabled_from_owned` | 观测（arm64 逐指令） |
 //! | `get_ad_unit_id` | 返回 `.rodata` 的 38 字节字面量 | 返回 [`graphwar_ad_switch::AD_UNIT_ID`] | 观测 |
-//! | `owned` 的可见性 | 只有 2 个**读**方法；写点只有 `GraphwarRootNode::purchase_confirmed` / `purchase_denied` | 导出一个 `bool` **属性** `owned`；另给 [`GraphwarAdSwitch::set_owned`]（Rust 侧，给根节点转发用） | **推断**（见下） |
-//! | 那个 38 字节 id | Linux 构建是 **Google 测试单元** | 同值 | 观测 |
-//!
-//! **属性 `owned` 是推断**：`docs/19` §2.10③ 的穷举说这个字节「只能由 GDScript 改」，
-//! 而原版**没有** setter 方法（方法表只有 2 个 getter）⇒ 最自然的解释是它是个
-//! **可写属性**。缺的证据：属性注册表（gdext 把 `#[var]` 塞在 `__register_methods`
-//! 里，符号表看不到内容）。若它其实是私有字段，本文件唯一的差别是多了一个可写属性。
-//!
+//! | `owned` 的可见性 | 私有字段，ClassDB 无属性 | 根节点调用 `write_owned` | 观测 |
+
 //! # 怎么打开
 //!
 //! ```text
@@ -464,17 +456,15 @@ mod node_class {
 //! godot --headless --path client --script res://tools/base_classes_check.gd
 //! ```
 //!
-//! 默认**关闭**：不打开 `gdext-bindings` 时本文件整个不参与编译，crate 仍然零依赖。
+//! 节点绑定需要 `gdext-bindings`，纯判据也可单独验证。
 //!
 //! # 暴露给 GDScript 的契约
 //!
 //! ```text
 //! GraphwarAdSwitch : Control
-//!   @export owned : bool          # +0x18（推断：属性可写）
-//!
-//!   are_ads_enabled() -> bool     # = !owned（原版）
+//!   are_ads_enabled() -> bool     # 桌面 false，Android !owned
 //!   get_ad_unit_id() -> String    # 38 字节 AdMob 单元 id（原版）
-//!   owned_raw() -> bool           # 观测点：字段当前值（与属性同源）
+//!   owned_raw() -> bool           # 观测点：字段当前值
 //! ```
 //!
 //! ⚠️ 本类**故意不实现任何虚方法**（`ready` / `process` 都没有）：原版证据里就没有
@@ -502,9 +492,7 @@ pub const DEFAULT_OWNED: bool = graphwar_ad_switch::DEFAULT_OWNED;
 pub struct GraphwarAdSwitch {
     base: Base<Control>,
 
-    /// `self + 0x18` 那个 bool。档位：**观测（arm64 逐位）** 偏移 / 初值；
-    /// 「它是个**可写属性**」是**推断**（见文件头的说明）。
-    #[export]
+    /// 2.0.60 +0x18。原版 ClassDB 没有导出属性。
     owned: bool,
 }
 
@@ -515,8 +503,6 @@ impl GraphwarAdSwitch {
     /// `0x3a61b0` 写 0）—— 那两条在 `docs/19` §2.10③ 的穷举里是**唯一**两个写点。
     /// 所以这里也**不**导出成方法，只让根节点在 Rust 侧写。
     ///
-    /// ⚠️ 名字**不能**叫 `set_owned`：`#[export] owned` 已经由 gdext 生成了
-    /// `set_owned` / `get_owned`（`E0592` 重复定义，本轮实测踩到）。
     pub fn write_owned(&mut self, owned: bool) {
         self.owned = owned;
     }
@@ -537,23 +523,16 @@ impl IControl for GraphwarAdSwitch {
 
 #[godot_api]
 impl GraphwarAdSwitch {
-    /// `are_ads_enabled()`：**`!owned`**。
-    ///
-    /// 档位：**观测**（arm64 ptrcall 实例 `0x377cf4`：`ldrb w22,[obj+0x18]` → `eor w8,w22,#1`）。
-    /// 判据只有一份，在 [`graphwar_ad_switch::ads_enabled_from_owned`]。
+    /// 两个 getter 在 2.0.60 ClassDB 中的 flags 都是 1。Android 入口有可变借用。
     #[func]
-    pub fn are_ads_enabled(&self) -> bool {
+    pub fn are_ads_enabled(&mut self) -> bool {
         graphwar_ad_switch::ads_enabled_from_owned(self.owned)
     }
 
-    /// `get_ad_unit_id()`：那个 38 字节的 AdMob 单元 id。
-    ///
-    /// 档位：**观测**（`.rodata` `0x1c43ff`；arm64 侧 `0x19dd6c` 起 38 字节，内容不是同一个 id ——
-    /// Android 构建里是 `ca-app-pub-2005941169362714/5433871375`，见下面的测试）。
-    /// ⚠️ Linux 2.0.60 的这份是 **Google 官方测试单元**，原版没换成正式 id。
+    /// 每个平台返回固定的 38 字节字符串。
     #[func]
-    fn get_ad_unit_id(&self) -> GString {
-        GString::from(graphwar_ad_switch::AD_UNIT_ID)
+    fn get_ad_unit_id(&mut self) -> GString {
+        GString::from(graphwar_ad_switch::unit_id())
     }
 
     /// 字段当前值（观测点）：绕开 `!` 直接读 `owned`。
@@ -573,7 +552,7 @@ impl GraphwarAdSwitch {
     /// 纯逻辑模型（`AdSwitch`）与实例字段是否同源。
     ///
     /// 两个 getter 都只经 [`AdSwitch`]：本方法把同一份 `owned` 灌进模型再比一次，
-    /// 防止"类里悄悄长了第二份 `!owned`"。
+    /// 校验绑定与纯模型的判据一致。
     #[func]
     fn model_matches(&self) -> bool {
         AdSwitch::with_owned(self.owned).are_ads_enabled()
@@ -1060,11 +1039,14 @@ mod tests {
         assert_eq!(AD_UNIT_ID.len(), 38);
         assert_eq!(AD_UNIT_ID.len() as u32, AD_UNIT_ID_LEN);
         assert!(AD_UNIT_ID.starts_with("ca-app-pub-3940256099942544/"));
-        assert_eq!(AdSwitch::new().get_ad_unit_id(), AD_UNIT_ID);
+        assert_eq!(AdSwitch::new().get_ad_unit_id(), unit_id());
     }
 
     #[test]
-    fn ads_enabled_is_not_owned() {
+    fn enabled_depends_on_build_and_owned() {
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        assert!(!ads_enabled_from_owned(false));
+        #[cfg(target_os = "android")]
         assert!(ads_enabled_from_owned(false));
         assert!(!ads_enabled_from_owned(true));
         // 初值 true（arm64 create 写 1）⇒ 首次启动「广告关闭」
@@ -1072,7 +1054,7 @@ mod tests {
         let s = AdSwitch::new();
         assert_eq!(s.owned(), true);
         assert_eq!(s.are_ads_enabled(), false);
-        assert_eq!(AdSwitch::with_owned(false).are_ads_enabled(), true);
+        assert_eq!(AdSwitch::with_owned(false).are_ads_enabled(), ads_enabled_from_owned(false));
         assert_eq!(AdSwitch::default(), AdSwitch::new());
     }
 
@@ -1087,7 +1069,7 @@ mod tests {
         let mut s = AdSwitch::new();
         s.purchase_denied();
         assert_eq!(s.owned(), OWNED_WRITERS[1].1);
-        assert_eq!(s.are_ads_enabled(), true);
+        assert_eq!(s.are_ads_enabled(), ads_enabled_from_owned(false));
         s.purchase_confirmed();
         assert_eq!(s.owned(), OWNED_WRITERS[0].1);
         assert_eq!(s.are_ads_enabled(), false);

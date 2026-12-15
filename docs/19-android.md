@@ -39,7 +39,7 @@
 
 ### 2.2 代码与编译配置差异〔观测〕
 
-- **唯一确认的平台条件常量**：`GraphwarAdSwitch::get_ad_unit_id()` 返回的 38 字节 AdMob 广告位 ID——Android 为发布者真实广告位 `ca-app-pub-2005941169362714/5433871375`（`0x19dd6c`），Linux 为 Google 测试横幅位 `ca-app-pub-3940256099942544/6300978111`（`0x1c43ff`）。
+- 〔逐位〕`GraphwarAdSwitch::get_ad_unit_id` 对应的 38 字节字面量，Android `0x19dd6c` 和桌面端不同。Linux `0x1c43ff`、Windows 和两种 Mac 架构相同。取值和条件分支见[五份原版对照](06-verification.md#96-公开方法与平台回调)。
 - **Windows DLL 为何 41 MB**：① 含 14.19 MB 未 strip 的 COFF 符号表；② `.text` 达 21.7 MB（48,853 个函数），编入了 `overflow-checks` 与 `gimli`/`addr2line` 回溯路径，且链接期未剔除 4 个 broker/room 服务端模块（`room_server_room_provider`、`server_broker_http_handler`、`server_broker_room_request_handler`、`server_broker_room_provider_handler`）。
 - **Windows 与 Linux 共享 95/95 相同的 `src/<file>.rs:<line>` panic 锚点**（Android 亦为同一 95 条，Windows 额外多出上述 4 个模块的 12 条）〔逐位〕。
 
@@ -57,7 +57,7 @@
 - **购买回调**：
   - `GraphwarRootNode::purchase_confirmed`（arm64 `0x3a64e4`）：解锁 `GraphwarPlayerScreenControl`（隐藏 `SkinBlock`）与 `GraphwarPlayerConfig`（生效槽改读玩家自选皮肤/脸/帽）→ 置 `GraphwarAdSwitch.owned = true`（`[obj+0x18] = 1`）→ `Ad_holder.call_deferred("destroy_ad_view")`；
   - `GraphwarRootNode::purchase_denied`（arm64 `0x3a610c`）：锁定外观（强制 `"yellow"` / `"regular_eyes"` / `"soldier_helmet"`）→ 置 `owned = false`（`[obj+0x18] = 0`）。
-- **开关与默认态**：`GraphwarAdSwitch` 仅注册 `are_ads_enabled()`（返回 `!owned`）与 `get_ad_unit_id()` 两个 getter。构造回调（arm64 `0x38c058`）在初始化时显式写入 **`owned = true`（`mov w8, #1`）**〔逐位〕——即**广告默认关闭**，只有当移动端 IAP 桥启动并回调 `purchase_denied()` 将 `owned` 翻回 `false` 后，才会发起广告请求。
+- 〔观测〕Android `GraphwarAdSwitch` 只注册 `are_ads_enabled` 和 `get_ad_unit_id`。前者在 `0x377d64..0x377d88` 读字段并取反。构造回调 `0x38c058` 将字段置 1，默认返回 false。收到拒绝回调后字段为 0，返回 true。广告视图脚本还需被调用，能否实际显示取决于插件与请求结果。桌面端的 getter 始终返回 false。
 - **展示范围**：仅 12 个菜单/大厅/弹窗场景含 `AdContainer`，`play_screen` 不含广告（对局中不弹广告）；游戏不调用 UMP 同意流程。
 - **为何桌面端从无广告**：`Ad_holder.gd::_ready()` 首行直接调用 `MobileAds.initialize()`，桌面端缺少 Android/iOS 的 `MobileAds` 与 `AndroidIAPP` 单例，无法进入广告创建路径〔观测〕。
 

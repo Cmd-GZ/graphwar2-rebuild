@@ -4,6 +4,7 @@
 # 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）
 # L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。
 # L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。
+# L6-classdb 为方法注册、虚方法包装、占位实例报错及切段，见 classdb_bindings.tsv。
 # L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。
 # L6-cyclic 为 Rc::new_cyclic_in 的 13 个表外特化，见 cyclic_sites.tsv。
 # L6-retain 为容器特化或逐元素谓词适配器，见 retain_sites.tsv。
@@ -149,7 +150,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x39f040		0x90	0x6c	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x39f0d0		0xa0	0x99	—	—	real-missing	prop:game	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x39f170		0x30	0x29	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（SystemTimeErrorreadyProjectSettingsglobalize_pathOSget_e）⇒ gdext 侧产物
-0x39f1a0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyProjectSettingsglobalize_pathOSget_environmentOshas；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x39f1a0	GraphwarRootNode::ready [virtual]	0xc0	0xb6	src/graphwar_root_node.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x39f1a0..0x39f256，GraphwarRootNode::ready [virtual]，派发 0x425370。见 tools/classdb_sites.py
 0x39f260		0x30	0x2b	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x39f290		0x2e0	0x2d9	—	—	na:gdext-glue	loc-gdext	L1-location	3	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /mnt/m2/godot/projects/Graphwar/rust/target/x86_64-unknown-linux-gnu/release/build/godot-ffi-f36ae4379ea843e6/out/table_core_classes.rs
 0x39f570		0x2e0	0x2d9	—	—	na:gdext-glue	loc-gdext	L1-location	2	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /mnt/m2/godot/projects/Graphwar/rust/target/x86_64-unknown-linux-gnu/release/build/godot-ffi-f36ae4379ea843e6/out/table_core_classes.rs
@@ -183,8 +184,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3a5760	graphwar_root_node.rs::GraphwarRootNode::process	0x4f40	0x4f36	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3aa6a0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_root_node.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x3aa820	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_root_node.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
-0x3aa9a0		0xc0	0xb6	—	—	real-missing	str-game	L3-str	0	1	引用**强**游戏侧串（res:// / 类名 / 场景文件）：GraphwarRootNodeJoinIpIpLineEdit
-0x3aaa60		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyProjectSettingsglobalize_pathOSget_environmentOshas；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x3aa9a0	GraphwarRootNode::process [virtual]	0xc0	0xb6	src/graphwar_root_node.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x3aa9a0..0x3aaa56，GraphwarRootNode::process [virtual]，派发 0x42a8a0。见 tools/classdb_sites.py
+0x3aaa60	GraphwarRootNode::ready [virtual]	0xc0	0xb6	src/graphwar_root_node.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x3aaa60..0x3aab16，GraphwarRootNode::ready [virtual]，派发 0x42fdf0。见 tools/classdb_sites.py
 0x3aab20		0x180	0x172	—	—	real-missing	str-game	L3-str	2	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：Graphwar II0.1.0The following required argument was not provided
 0x3aaca0		0x1c0	0x1b4	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（upcast_refUpcast failed. This is a bug; please report it）⇒ gdext 侧产物
 0x3aae60	button_manager::ButtonManager::new::{{closure}}	0x40	0x3d	src/button_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -231,16 +232,16 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3b5910	axis_drawer::?::_	0x1b0	0x1a6	src/graphwar_root_node.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x3b5ac0	graphwar_root_node.rs::_::__init::__inner_init	0x220	0x219	src/graphwar_root_node.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x3b5ce0	graphwar_button::?::_	0x1b0	0x1a8	src/graphwar_root_node.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
-0x3b5e90		0xc0	0xb6	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：GraphwarRootNodeJoinIpIpLineEdit
-0x3b5f50		0xc0	0xb6	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：GraphwarRootNodeJoinIpIpLineEdit
-0x3b6010		0xc0	0xb6	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：GraphwarRootNodeJoinIpIpLineEdit
-0x3b60d0		0xc0	0xb6	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：GraphwarRootNodeJoinIpIpLineEdit
-0x3b6190		0xc0	0xb6	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：GraphwarRootNodeJoinIpIpLineEdit
-0x3b6250		0xf0	0xf0	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：GraphwarRootNodeJoinIpIpLineEdit
-0x3b6340		0xf0	0xf0	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：GraphwarRootNodeJoinIpIpLineEdit
-0x3b6430		0xf0	0xf0	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：GraphwarRootNodeJoinIpIpLineEdit
-0x3b6520		0xf0	0xf0	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：GraphwarRootNodeJoinIpIpLineEdit
-0x3b6610		0xf0	0xf0	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：GraphwarRootNodeJoinIpIpLineEdit
+0x3b5e90	GraphwarRootNode::purchase_confirmed [ptrcall]	0xc0	0xb6	src/graphwar_root_node.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x3b5e90..0x3b5f46，GraphwarRootNode::purchase_confirmed [ptrcall]，派发 0x4269e0，由 0x3b7150 注册。见 tools/classdb_sites.py
+0x3b5f50	GraphwarRootNode::purchase_denied [ptrcall]	0xc0	0xb6	src/graphwar_root_node.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x3b5f50..0x3b6006，GraphwarRootNode::purchase_denied [ptrcall]，派发 0x430190，由 0x3b7150 注册。见 tools/classdb_sites.py
+0x3b6010	GraphwarRootNode::log [ptrcall]	0xc0	0xb6	src/graphwar_root_node.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x3b6010..0x3b60c6，GraphwarRootNode::log [ptrcall]，派发 0x42b180，由 0x3b7150 注册。见 tools/classdb_sites.py
+0x3b60d0	GraphwarRootNode::request_permissions_result [ptrcall]	0xc0	0xb6	src/graphwar_root_node.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x3b60d0..0x3b6186，GraphwarRootNode::request_permissions_result [ptrcall]，派发 0x4243c0，由 0x3b7150 注册。见 tools/classdb_sites.py
+0x3b6190	GraphwarRootNode::purchase_pending [ptrcall]	0xc0	0xb6	src/graphwar_root_node.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x3b6190..0x3b6246，GraphwarRootNode::purchase_pending [ptrcall]，派发 0x426430，由 0x3b7150 注册。见 tools/classdb_sites.py
+0x3b6250	GraphwarRootNode::request_permissions_result [varcall]	0xf0	0xf0	src/graphwar_root_node.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x3b6250..0x3b6340，GraphwarRootNode::request_permissions_result [varcall]，派发 0x4287f0，由 0x3b7150 注册。见 tools/classdb_sites.py
+0x3b6340	GraphwarRootNode::log [varcall]	0xf0	0xf0	src/graphwar_root_node.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x3b6340..0x3b6430，GraphwarRootNode::log [varcall]，派发 0x422790，由 0x3b7150 注册。见 tools/classdb_sites.py
+0x3b6430	GraphwarRootNode::purchase_pending [varcall]	0xf0	0xf0	src/graphwar_root_node.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x3b6430..0x3b6520，GraphwarRootNode::purchase_pending [varcall]，派发 0x433c00，由 0x3b7150 注册。见 tools/classdb_sites.py
+0x3b6520	GraphwarRootNode::purchase_confirmed [varcall]	0xf0	0xf0	src/graphwar_root_node.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x3b6520..0x3b6610，GraphwarRootNode::purchase_confirmed [varcall]，派发 0x433380，由 0x3b7150 注册。见 tools/classdb_sites.py
+0x3b6610	GraphwarRootNode::purchase_denied [varcall]	0xf0	0xf0	src/graphwar_root_node.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x3b6610..0x3b6700，GraphwarRootNode::purchase_denied [varcall]，派发 0x42d270，由 0x3b7150 注册。见 tools/classdb_sites.py
 0x3b6700		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3b6710		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3b6720		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -264,7 +265,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3b7020	graphwar_root_node::GraphwarRootNode::ready::{{closure}}	0x90	0x85	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3b70b0	button_manager::ButtonManager::new::{{closure}}	0x90	0x86	src/button_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3b7140		0x10	0x1	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x3b7150		0x310	0x2ad	—	—	na:gdext-glue	prop:gdext	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x3b7150	GraphwarRootNode 注册器	0x310	0x2ad	src/graphwar_root_node.rs	entry	na:gdext-glue	classdb:register	L6-classdb	1	0	观测 原版执行注册 purchase_confirmed, purchase_denied, log, request_permissions_result, purchase_pending。见 tools/classdb_sites.py
 0x3b7460		0xf0	0xe9	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3b7550		0x170	0x167	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3b76c0		0x190	0x18e	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -927,17 +928,17 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x41fd50		0x1f0	0x1e8	—	—	na:gdext-glue	loc-gdext	L1-location	0	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/obj/gd.rs
 0x41ff40		0x1f0	0x1e8	—	—	na:gdext-glue	loc-gdext	L1-location	0	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/obj/gd.rs
 0x420130		0x1f0	0x1e8	—	—	na:gdext-glue	loc-gdext	L1-location	0	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/obj/gd.rs
-0x420320		0x60	0x5a	—	—	real-missing	str-game	L3-str	1	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：graphwarrust::graphwar_long_press_animation::GraphwarLongPressAn
-0x420380		0x60	0x5a	—	—	real-missing	str-game	L3-str	1	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：graphwarrust::graphwar_lan_vbox::GraphwarLanVBoxgraphwarrust::ef
-0x4203e0		0x60	0x5a	—	—	real-missing	str-game	L3-str	1	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：graphwarrust::effect_drawer::EffectDrawergraphwarrust::graphwar_
-0x420440		0x60	0x5a	—	—	real-missing	str-game	L3-str	2	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：graphwarrust::graphwar_root_node::GraphwarRootNodegraphwarrust::
-0x4204a0		0x60	0x5a	—	—	real-missing	str-game	L3-str	1	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：graphwarrust::graphwar_ad_switch::GraphwarAdSwitchgraphwarrust::
-0x420500		0x60	0x5a	—	—	real-missing	str-game	L3-str	1	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：graphwarrust::graphwar_button::GraphwarButtongraphwarrust::axis_
-0x420560		0x60	0x5a	—	—	real-missing	str-game	L3-str	1	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：graphwarrust::axis_drawer::AxisDrawergraphwarrust::graphwar_setu
-0x4205c0		0x60	0x5a	—	—	real-missing	str-game	L3-str	2	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：graphwarrust::graphwar_setup_control::GraphwarSetupControlgraphw
-0x420620		0x60	0x5a	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（graphwarrust::graphwar_plane::GraphwarPlanegraphwarrust:；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x420680		0x60	0x5a	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（graphwarrust::graphwar_function_input::GraphwarFunctionI；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4206e0		0x60	0x5a	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（graphwarrust::entity_drawer::EntityDrawerupcast_refgodot；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x420320	GraphwarLongPressAnimation 占位实例报错	0x60	0x5a	src/graphwar_long_press_animation.rs	entry	na:gdext-glue	classdb:placeholder	L6-classdb	1	0	观测 FDE 0x420320..0x42037a，类全名与格式串 0x1a55e5，调用槽 0x9ba698。见 tools/classdb_sites.py
+0x420380	GraphwarLanVBox 占位实例报错	0x60	0x5a	src/graphwar_lan_vbox.rs	entry	na:gdext-glue	classdb:placeholder	L6-classdb	1	0	观测 FDE 0x420380..0x4203da，类全名与格式串 0x1a55e5，调用槽 0x9ba698。见 tools/classdb_sites.py
+0x4203e0	EffectDrawer 占位实例报错	0x60	0x5a	src/effect_drawer.rs	entry	na:gdext-glue	classdb:placeholder	L6-classdb	1	0	观测 FDE 0x4203e0..0x42043a，类全名与格式串 0x1a55e5，调用槽 0x9ba698。见 tools/classdb_sites.py
+0x420440	GraphwarRootNode 占位实例报错	0x60	0x5a	src/graphwar_root_node.rs	entry	na:gdext-glue	classdb:placeholder	L6-classdb	2	0	观测 FDE 0x420440..0x42049a，类全名与格式串 0x1a55e5，调用槽 0x9ba698。见 tools/classdb_sites.py
+0x4204a0	GraphwarAdSwitch 占位实例报错	0x60	0x5a	src/graphwar_ad_switch.rs	entry	na:gdext-glue	classdb:placeholder	L6-classdb	1	0	观测 FDE 0x4204a0..0x4204fa，类全名与格式串 0x1a55e5，调用槽 0x9ba698。见 tools/classdb_sites.py
+0x420500	GraphwarButton 占位实例报错	0x60	0x5a	src/graphwar_button.rs	entry	na:gdext-glue	classdb:placeholder	L6-classdb	1	0	观测 FDE 0x420500..0x42055a，类全名与格式串 0x1a55e5，调用槽 0x9ba698。见 tools/classdb_sites.py
+0x420560	AxisDrawer 占位实例报错	0x60	0x5a	src/axis_drawer.rs	entry	na:gdext-glue	classdb:placeholder	L6-classdb	1	0	观测 FDE 0x420560..0x4205ba，类全名与格式串 0x1a55e5，调用槽 0x9ba698。见 tools/classdb_sites.py
+0x4205c0	GraphwarSetupControl 占位实例报错	0x60	0x5a	src/graphwar_setup_control.rs	entry	na:gdext-glue	classdb:placeholder	L6-classdb	2	0	观测 FDE 0x4205c0..0x42061a，类全名与格式串 0x1a55e5，调用槽 0x9ba698。见 tools/classdb_sites.py
+0x420620	GraphwarPlane 占位实例报错	0x60	0x5a	src/graphwar_plane.rs	entry	na:gdext-glue	classdb:placeholder	L6-classdb	1	0	观测 FDE 0x420620..0x42067a，类全名与格式串 0x1a55e5，调用槽 0x9ba698。见 tools/classdb_sites.py
+0x420680	GraphwarFunctionInput 占位实例报错	0x60	0x5a	src/graphwar_function_input.rs	entry	na:gdext-glue	classdb:placeholder	L6-classdb	1	0	观测 FDE 0x420680..0x4206da，类全名与格式串 0x1a55e5，调用槽 0x9ba698。见 tools/classdb_sites.py
+0x4206e0	EntityDrawer 占位实例报错	0x60	0x5a	src/entity_drawer.rs	entry	na:gdext-glue	classdb:placeholder	L6-classdb	1	0	观测 FDE 0x4206e0..0x42073a，类全名与格式串 0x1a55e5，调用槽 0x9ba698。见 tools/classdb_sites.py
 0x420740		0x100	0xfa	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/obj/gd.rs
 0x420840		0x100	0xfa	—	—	na:gdext-glue	loc-gdext	L1-location	2	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/obj/gd.rs
 0x420940		0x100	0xfa	—	—	na:gdext-glue	loc-gdext	L1-location	4	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/obj/gd.rs
@@ -2005,26 +2006,26 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4b20e0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/entity_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4b2260	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_plane.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4b23e0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_plane.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
-0x4b2560		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（GraphwarSetupControlreadyEntityDrawerprocessUpcast faile；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4b2620		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（EntityDrawerprocessUpcast failed. This is a bug; please ；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4b26e0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（EntityDrawerprocessUpcast failed. This is a bug; please ；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4b27a0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyEntityDrawerprocessUpcast failed. This is a bug; pl；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4b2560	GraphwarSetupControl::ready [virtual]	0xc0	0xb6	src/graphwar_setup_control.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4b2560..0x4b2616，GraphwarSetupControl::ready [virtual]，派发 0x42f330。见 tools/classdb_sites.py
+0x4b2620	EntityDrawer::draw [virtual]	0xc0	0xb6	src/entity_drawer.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4b2620..0x4b26d6，EntityDrawer::draw [virtual]，派发 0x4220c0。见 tools/classdb_sites.py
+0x4b26e0	EntityDrawer::process [virtual]	0xc0	0xb6	src/entity_drawer.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4b26e0..0x4b2796，EntityDrawer::process [virtual]，派发 0x426d10。见 tools/classdb_sites.py
+0x4b27a0	EntityDrawer::ready [virtual]	0xc0	0xb6	src/entity_drawer.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4b27a0..0x4b2856，EntityDrawer::ready [virtual]，派发 0x4218e0。见 tools/classdb_sites.py
 0x4b2860		0x30	0x2b	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4b2890	entity_drawer.rs::EntityDrawer::draw	0x1760	0x175b	src/entity_drawer.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4b3ff0		0x140	0x136	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4b4130	entity_drawer.rs::EntityDrawer::ready	0x860	0x85f	src/entity_drawer.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4b4990	entity_drawer::EntityDrawer::ready::{{closure}}	0x1d0	0x1cc	src/entity_drawer.rs	callback	na:other	closure-in-fn	L6-drawer	0	6	观测 见 fixtures/drawer_callbacks.tsv，0x4b4130 pos_info_event 引用 0x95e318，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990；0x4b4130 life_info_event 引用 0x95e340，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990；0x4b4130 entity_removed_event 引用 0x95e368，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990；0x4b4130 skin_graphics_info_event 引用 0x95e390，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990；0x4b4130 face_graphics_info_event 引用 0x95e3b8，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990；0x4b4130 hat_graphics_info_event 引用 0x95e3e0，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990
 0x4b4b60	entity_drawer.rs::EntityDrawer::process	0x1050	0x1050	src/entity_drawer.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4b5bb0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyEntityDrawerprocessUpcast failed. This is a bug; pl；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4b5c70		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（processUpcast failed. This is a bug; please report it.on；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4b5d30		0xc0	0xb6	—	—	real-missing	str-game	L3-str	0	1	引用**强**游戏侧串（res:// / 类名 / 场景文件）：GraphwarPlaneadd_obstacle_eventdestroy_obstacle_eventclear_obsta
+0x4b5bb0	GraphwarPlane::ready [virtual]	0xc0	0xb6	src/graphwar_plane.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4b5bb0..0x4b5c66，GraphwarPlane::ready [virtual]，派发 0x429650。见 tools/classdb_sites.py
+0x4b5c70	GraphwarPlane::process [virtual]	0xc0	0xb6	src/graphwar_plane.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4b5c70..0x4b5d26，GraphwarPlane::process [virtual]，派发 0x42cf10。见 tools/classdb_sites.py
+0x4b5d30	GraphwarPlane::draw [virtual]	0xc0	0xb6	src/graphwar_plane.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4b5d30..0x4b5de6，GraphwarPlane::draw [virtual]，派发 0x429320。见 tools/classdb_sites.py
 0x4b5df0	graphwar_plane.rs::GraphwarPlane::draw	0x1590	0x1589	src/graphwar_plane.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4b7380	graphwar_plane.rs::GraphwarPlane::init	0x6f0	0x6e7	src/obstacle_drawer.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4b7a70	graphwar_plane.rs::GraphwarPlane::ready	0x5a0	0x592	src/graphwar_plane.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4b8010	graphwar_plane::GraphwarPlane::ready::{{closure}}	0x200	0x1f7	src/graphwar_plane.rs	callback	na:other	closure-in-fn	L6-drawer	0	1	观测 见 fixtures/drawer_callbacks.tsv，0x4b7a70 clear_obstacles_event 引用 0x95e5a8，+24 消费入口 0x4d94f0，+32 闭包体 0x4b8010
 0x4b8210	graphwar_plane::GraphwarPlane::ready::{{closure}}	0x1e0	0x1d7	src/graphwar_plane.rs	callback	na:other	closure-in-fn	L6-drawer	0	2	观测 见 fixtures/drawer_callbacks.tsv，0x4b7a70 add_obstacle_event 引用 0x95e558，+24 消费入口 0x4d8e30，+32 闭包体 0x4b8210；0x4b7a70 destroy_obstacle_event 引用 0x95e580，+24 消费入口 0x4d8e30，+32 闭包体 0x4b8210
 0x4b83f0	graphwar_plane.rs::GraphwarPlane::process	0x3f0	0x3e2	src/graphwar_plane.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4b87e0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyEntityDrawerprocessUpcast failed. This is a bug; pl；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4b87e0	GraphwarLongPressAnimation::ready [virtual]	0xc0	0xb6	src/graphwar_long_press_animation.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4b87e0..0x4b8896，GraphwarLongPressAnimation::ready [virtual]，派发 0x424040。见 tools/classdb_sites.py
 0x4b88a0		0x30	0x2b	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4b88d0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_setup_control.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4b8a50	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_setup_control.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
@@ -2054,14 +2055,14 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4bd650	axis_drawer::?::_	0x1b0	0x1a6	src/graphwar_long_press_animation.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4bd800	axis_drawer::?::_	0x250	0x24f	src/graphwar_long_press_animation.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4bda50	axis_drawer::?::_	0x1b0	0x1aa	src/graphwar_long_press_animation.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
-0x4bdc00		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（EntityDrawerprocessUpcast failed. This is a bug; please ；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4bdcc0		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（EntityDrawerprocessUpcast failed. This is a bug; please ；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4bdc00	EntityDrawer::on_resized [ptrcall]	0xc0	0xb6	src/entity_drawer.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4bdc00..0x4bdcb6，EntityDrawer::on_resized [ptrcall]，派发 0x4256f0，由 0x4d9830 注册。见 tools/classdb_sites.py
+0x4bdcc0	EntityDrawer::on_resized [varcall]	0xf0	0xf0	src/entity_drawer.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x4bdcc0..0x4bddb0，EntityDrawer::on_resized [varcall]，派发 0x42c360，由 0x4d9830 注册。见 tools/classdb_sites.py
 0x4bddb0		0x120	0x11b	—	—	na:gdext-glue	str-godot	L3-str	3	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem）⇒ gdext 侧产物
 0x4bded0	graphwar_plane.rs::GraphwarPlane::clear_state	0x3a0	0x3a0	src/graphwar_plane.rs	entry	implemented	entry:no-loc	L6-entry	3	0	观测 FDE 0x4bded0..0x4be270，Android 0x4c3408 GraphwarPlane::clear_state，计于 0x4bded0，执行见 tools/plane_state_oracle.py
 0x4be270	graphwar_plane.rs::GraphwarPlane::update_entities	0x170	0x161	src/graphwar_plane.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x4be270..0x4be3d1，Android 0x4c378c GraphwarPlane::update_entities，计于 0x4be270，执行见 tools/plane_state_oracle.py
 0x4be3e0	graphwar_plane.rs::GraphwarPlane::obstacle_partial_update_event	0x150	0x142	src/graphwar_plane.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4be530		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（on_resizedupcast_refresizedpos_info_eventlife_info_event；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4be5f0		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（on_resizedupcast_refresizedpos_info_eventlife_info_event；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4be530	GraphwarPlane::on_resized [ptrcall]	0xc0	0xb6	src/graphwar_plane.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4be530..0x4be5e6，GraphwarPlane::on_resized [ptrcall]，派发 0x4319c0，由 0x4d9b00 注册。见 tools/classdb_sites.py
+0x4be5f0	GraphwarPlane::on_resized [varcall]	0xf0	0xf0	src/graphwar_plane.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x4be5f0..0x4be6e0，GraphwarPlane::on_resized [varcall]，派发 0x4337c0，由 0x4d9b00 注册。见 tools/classdb_sites.py
 0x4be6e0	graphwar_draw_util.rs::GraphwarDrawUtil::get_team_overview	0x690	0x68d	src/graphwar_draw_util.rs	hard	implemented	F1	L1-location	8	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4bed70	graphwar_audio_control.rs::EffectAudioData::new	0x1b0	0x1a7	src/graphwar_audio_control.rs	entry	implemented	entry:no-loc	L6-entry	6	0	观测 FDE 0x4bed70..0x4bef17，Android 0x4c4144 EffectAudioData::new，计于 0x4bed70，执行见 tools/audio_control_oracle.py
 0x4bef20	graphwar_audio_control.rs::GraphwarAudioControl::game_state_event	0xe0	0xd4	src/graphwar_audio_control.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -2076,14 +2077,14 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4bf550	graphwar_audio_control.rs::GraphwarAudioControl::new	0x8c0	0x8b6	src/graphwar_audio_control.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4bfe10	graphwar_audio_control.rs::GraphwarAudioControl::process	0x13c0	0x13bc	src/graphwar_audio_control.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4c11d0	graphwar_audio_control.rs::GraphwarAudioControl::set_muted	0x250	0x242	src/graphwar_audio_control.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4c1420		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarSetupControlreadyEntityDrawerprocessUpcast faile；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4c14e0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarSetupControlreadyEntityDrawerprocessUpcast faile；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4c15a0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarSetupControlreadyEntityDrawerprocessUpcast faile；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4c1660		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarSetupControlreadyEntityDrawerprocessUpcast faile；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4c1720		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarSetupControlreadyEntityDrawerprocessUpcast faile；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4c1810		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarSetupControlreadyEntityDrawerprocessUpcast faile；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4c1900		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarSetupControlreadyEntityDrawerprocessUpcast faile；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4c19f0		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarSetupControlreadyEntityDrawerprocessUpcast faile；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4c1420	GraphwarSetupControl::force_title_update [ptrcall]	0xc0	0xb6	src/graphwar_setup_control.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4c1420..0x4c14d6，GraphwarSetupControl::force_title_update [ptrcall]，派发 0x423d10，由 0x4d98d0 注册。见 tools/classdb_sites.py
+0x4c14e0	GraphwarSetupControl::on_visibility_change [ptrcall]	0xc0	0xb6	src/graphwar_setup_control.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4c14e0..0x4c1596，GraphwarSetupControl::on_visibility_change [ptrcall]，派发 0x431690，由 0x4d98d0 注册。见 tools/classdb_sites.py
+0x4c15a0	GraphwarSetupControl::on_text_change [ptrcall]	0xc0	0xb6	src/graphwar_setup_control.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4c15a0..0x4c1656，GraphwarSetupControl::on_text_change [ptrcall]，派发 0x432d00，由 0x4d98d0 注册。见 tools/classdb_sites.py
+0x4c1660	GraphwarSetupControl::on_chat_submitted [ptrcall]	0xc0	0xb6	src/graphwar_setup_control.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4c1660..0x4c1716，GraphwarSetupControl::on_chat_submitted [ptrcall]，派发 0x434500，由 0x4d98d0 注册。见 tools/classdb_sites.py
+0x4c1720	GraphwarSetupControl::on_visibility_change [varcall]	0xf0	0xf0	src/graphwar_setup_control.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x4c1720..0x4c1810，GraphwarSetupControl::on_visibility_change [varcall]，派发 0x421c80，由 0x4d98d0 注册。见 tools/classdb_sites.py
+0x4c1810	GraphwarSetupControl::force_title_update [varcall]	0xf0	0xf0	src/graphwar_setup_control.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x4c1810..0x4c1900，GraphwarSetupControl::force_title_update [varcall]，派发 0x4238d0，由 0x4d98d0 注册。见 tools/classdb_sites.py
+0x4c1900	GraphwarSetupControl::on_text_change [varcall]	0xf0	0xf0	src/graphwar_setup_control.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x4c1900..0x4c19f0，GraphwarSetupControl::on_text_change [varcall]，派发 0x427eb0，由 0x4d98d0 注册。见 tools/classdb_sites.py
+0x4c19f0	GraphwarSetupControl::on_chat_submitted [varcall]	0xf0	0xf0	src/graphwar_setup_control.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x4c19f0..0x4c1ae0，GraphwarSetupControl::on_chat_submitted [varcall]，派发 0x432270，由 0x4d98d0 注册。见 tools/classdb_sites.py
 0x4c1ae0	graphwar_setup_control::GraphwarSetupControl::clear_state	0x360	0x35b	src/graphwar_texture_loader.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4c1e40	graphwar_setup_control.rs::GraphwarSetupControl::update_name	0x300	0x2fe	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	4	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4c2140	graphwar_setup_control.rs::GraphwarSetupControl::update_rank	0x6b0	0x6a7	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	4	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -2107,8 +2108,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4c6cc0	graphwar_replay_control.rs::GraphwarReplayScreenControl::update	0x280	0x277	src/graphwar_replay_control.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x4c6cc0..0x4c6f37，Android 0x4caeec GraphwarReplayScreenControl::update，计于 0x4c6cc0，执行见 tools/replay_control_oracle.py
 0x4c6f40	graphwar_replay_control.rs::GraphwarReplayScreenControl::process	0x2250	0x224b	src/graphwar_replay_control.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4c9190		0x6130	0x6122	—	—	real-missing	str-game	L3-str	1	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：res://unlock.svg
-0x4cf2c0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（GraphwarSetupControlreadyEntityDrawerprocessUpcast faile；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4cf380		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（GraphwarSetupControlreadyEntityDrawerprocessUpcast faile；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4cf2c0	GraphwarSetupControl::process [virtual]	0xc0	0xb6	src/graphwar_setup_control.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4cf2c0..0x4cf376，GraphwarSetupControl::process [virtual]，派发 0x424c90。见 tools/classdb_sites.py
+0x4cf380	GraphwarSetupControl::ready [virtual]	0xc0	0xb6	src/graphwar_setup_control.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4cf380..0x4cf436，GraphwarSetupControl::ready [virtual]，派发 0x42b440。见 tools/classdb_sites.py
 0x4cf440		0x230	0x224	—	—	real-missing	str-game	L3-str	0	1	引用**强**游戏侧串（res:// / 类名 / 场景文件）：res://team1_entry.tscnres://team2_entry.tscntext_changedvisibili
 0x4cf670	graphwar_setup_control.rs::GraphwarSetupControl::ready	0x2630	0x2622	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d1ca0	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0xb0	0xa2	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -2123,9 +2124,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4d6fc0		0xc00	0xbfa	—	—	na:std-mono	std:	L1-location	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x4d7bc0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_long_press_animation.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4d7d40	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_long_press_animation.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
-0x4d7ec0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（processUpcast failed. This is a bug; please report it.on；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4d7f80		0xc0	0xb6	—	—	real-missing	str-game	L3-str	0	1	引用**强**游戏侧串（res:// / 类名 / 场景文件）：GraphwarLongPressAnimationuser://crash_log.txt<unnamed>unknowndr
-0x4d8040		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyEntityDrawerprocessUpcast failed. This is a bug; pl；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4d7ec0	GraphwarLongPressAnimation::process [virtual]	0xc0	0xb6	src/graphwar_long_press_animation.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4d7ec0..0x4d7f76，GraphwarLongPressAnimation::process [virtual]，派发 0x430bf0。见 tools/classdb_sites.py
+0x4d7f80	GraphwarLongPressAnimation::draw [virtual]	0xc0	0xb6	src/graphwar_long_press_animation.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4d7f80..0x4d8036，GraphwarLongPressAnimation::draw [virtual]，派发 0x422de0。见 tools/classdb_sites.py
+0x4d8040	GraphwarLongPressAnimation::ready [virtual]	0xc0	0xb6	src/graphwar_long_press_animation.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4d8040..0x4d80f6，GraphwarLongPressAnimation::ready [virtual]，派发 0x42da30。见 tools/classdb_sites.py
 0x4d8100	graphwar_long_press_animation.rs::GraphwarLongPressAnimation::draw	0x4d0	0x4c4	src/graphwar_long_press_animation.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d85d0		0x10	0xe	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4d85e0		0xc0	0xb6	—	—	na:std-mono	std:	L1-location	15	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
@@ -2158,9 +2159,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4d95f0	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0xf0	0xf0	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d96e0	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0x140	0xf0	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d9820		0x10	0x1	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4d9830		0xa0	0xa0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（on_resizedupcast_refresizedpos_info_eventlife_info_event）⇒ gdext 侧产物
-0x4d98d0		0x230	0x22c	—	—	na:gdext-glue	prop:gdext	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
-0x4d9b00		0xa0	0xa0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（on_resizedupcast_refresizedpos_info_eventlife_info_event）⇒ gdext 侧产物
+0x4d9830	EntityDrawer 注册器	0xa0	0xa0	src/entity_drawer.rs	entry	na:gdext-glue	classdb:register	L6-classdb	0	0	观测 原版执行注册 on_resized。见 tools/classdb_sites.py
+0x4d98d0	GraphwarSetupControl 注册器	0x230	0x22c	src/graphwar_setup_control.rs	entry	na:gdext-glue	classdb:register	L6-classdb	0	0	观测 原版执行注册 force_title_update, on_visibility_change, on_text_change, on_chat_submitted。见 tools/classdb_sites.py
+0x4d9b00	GraphwarPlane 注册器	0xa0	0xa0	src/graphwar_plane.rs	entry	na:gdext-glue	classdb:register	L6-classdb	0	0	观测 原版执行注册 on_resized。见 tools/classdb_sites.py
 0x4d9ba0		0xf0	0xe9	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4d9c90	core::ptr::drop_in_place<core::option::Option<graphwarrust::graphwar_video_writer::GraphwarVideoWriter>>	0xc0	0xc0	—	entry	na:other	drop-glue	L6-media	2	0	观测 0x4db3c0 的 +0xc8 析构，Some 依次释放编码器和两个字节缓冲，见 tools/media_drop_sites.py
 0x4d9d50		0x10	0x1	—	—	unknown	no-evidence	L-none	0	13	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -2217,9 +2218,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4dc350		0xa0	0x93	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4dc3f0		0xca	0x75	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（PoisonedSocketV4BotAddedTeamInfoNameInfolocation）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
 0x4dc4ba		0x36	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4dc4f0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyEntityDrawerprocessUpcast failed. This is a bug; pl；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4dc4f0	EntityDrawer::ready [virtual]	0xc0	0xb6	src/entity_drawer.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4dc4f0..0x4dc5a6，EntityDrawer::ready [virtual]，派发 0x427b30。见 tools/classdb_sites.py
 0x4dc5b0		0x30	0x2b	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4dc5e0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyEntityDrawerprocessUpcast failed. This is a bug; pl；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4dc5e0	GraphwarPlane::ready [virtual]	0xc0	0xb6	src/graphwar_plane.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4dc5e0..0x4dc696，GraphwarPlane::ready [virtual]，派发 0x42d6b0。见 tools/classdb_sites.py
 0x4dc6a0		0x30	0x2b	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4dc6d0		0x10	0xf	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4dc6e0		0x10	0xe	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -2229,13 +2230,13 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4dc7a0		0x110	0x10e	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4dc8b0		0x90	0x6c	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4dc940		0xa0	0x99	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x4dc9e0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（GraphwarButtonreadyPlayerShowcaseGraphwarLanVBoxAudioSer；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4dcaa0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyPlayerShowcaseGraphwarLanVBoxAudioServerget_bus_ind；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4dc9e0	GraphwarButton::ready [virtual]	0xc0	0xb6	src/graphwar_button.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4dc9e0..0x4dca96，GraphwarButton::ready [virtual]，派发 0x428fa0。见 tools/classdb_sites.py
+0x4dcaa0	PlayerShowcase::ready [virtual]	0xc0	0xb6	src/player_showcase.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4dcaa0..0x4dcb56，PlayerShowcase::ready [virtual]，派发 0x42e180。见 tools/classdb_sites.py
 0x4dcb60		0x30	0x24	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4dcb90		0x30	0x24	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4dcbc0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyPlayerShowcaseGraphwarLanVBoxAudioServerget_bus_ind；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4dcbc0	GraphwarLanVBox::ready [virtual]	0xc0	0xb6	src/graphwar_lan_vbox.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4dcbc0..0x4dcc76，GraphwarLanVBox::ready [virtual]，派发 0x431ef0。见 tools/classdb_sites.py
 0x4dcc80		0x30	0x24	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4dccb0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyPlayerShowcaseGraphwarLanVBoxAudioServerget_bus_ind；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4dccb0	GraphwarAdSwitch::ready [virtual]	0xc0	0xb6	src/graphwar_ad_switch.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4dccb0..0x4dcd66，GraphwarAdSwitch::ready [virtual]，派发 0x423110。见 tools/classdb_sites.py
 0x4dcd70	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/axis_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4dcef0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/axis_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4dd070		0x2e0	0x2d9	—	—	na:gdext-glue	loc-gdext	L1-location	3	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /mnt/m2/godot/projects/Graphwar/rust/target/x86_64-unknown-linux-gnu/release/build/godot-ffi-f36ae4379ea843e6/out/table_servers_classes.rs
@@ -2261,20 +2262,20 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4df9c0		0x220	0x218	—	—	na:gdext-glue	loc-gdext	L1-location	2	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/registry/method.rs
 0x4dfbe0		0x200	0x1ff	—	—	na:gdext-glue	loc-gdext	L1-location	2	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/registry/method.rs
 0x4dfde0		0x290	0x28d	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/meta/signature.rs, /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/registry/method.rs
-0x4e0070		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyPlayerShowcaseGraphwarLanVBoxAudioServerget_bus_ind；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4e0130		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（AxisDrawerprocessupcast_refEffectDrawerGraphwarSetupCont；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4e01f0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（AxisDrawerprocessupcast_refEffectDrawerGraphwarSetupCont；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4e0070	AxisDrawer::ready [virtual]	0xc0	0xb6	src/axis_drawer.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4e0070..0x4e0126，AxisDrawer::ready [virtual]，派发 0x42ec90。见 tools/classdb_sites.py
+0x4e0130	AxisDrawer::draw [virtual]	0xc0	0xb6	src/axis_drawer.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4e0130..0x4e01e6，AxisDrawer::draw [virtual]，派发 0x426100。见 tools/classdb_sites.py
+0x4e01f0	AxisDrawer::process [virtual]	0xc0	0xb6	src/axis_drawer.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4e01f0..0x4e02a6，AxisDrawer::process [virtual]，派发 0x42f010。见 tools/classdb_sites.py
 0x4e02b0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/effect_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4e0430	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/effect_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4e05b0	axis_drawer.rs::AxisDrawer::draw	0x670	0x668	src/axis_drawer.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x4e05b0..0x4e0c18，Android 0x43b400 AxisDrawer::draw，计于 0x4e05b0，执行见 tools/axis_drawer_oracle.py
-0x4e0c20		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyPlayerShowcaseGraphwarLanVBoxAudioServerget_bus_ind；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4e0ce0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（processupcast_refEffectDrawerGraphwarSetupControlGraphwa；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4e0da0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（EffectDrawerGraphwarSetupControlGraphwarFunctionInputUpc；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4e0c20	EffectDrawer::ready [virtual]	0xc0	0xb6	src/effect_drawer.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4e0c20..0x4e0cd6，EffectDrawer::ready [virtual]，派发 0x42a1d0。见 tools/classdb_sites.py
+0x4e0ce0	EffectDrawer::process [virtual]	0xc0	0xb6	src/effect_drawer.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4e0ce0..0x4e0d96，EffectDrawer::process [virtual]，派发 0x421580。见 tools/classdb_sites.py
+0x4e0da0	EffectDrawer::draw [virtual]	0xc0	0xb6	src/effect_drawer.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4e0da0..0x4e0e56，EffectDrawer::draw [virtual]，派发 0x42a570。见 tools/classdb_sites.py
 0x4e0e60	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_button.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4e0fe0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_button.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4e1160	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/player_showcase.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4e12e0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/player_showcase.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
-0x4e1460		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyPlayerShowcaseGraphwarLanVBoxAudioServerget_bus_ind；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4e1460	GraphwarFunctionInput::ready [virtual]	0xc0	0xb6	src/graphwar_function_input.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4e1460..0x4e1516，GraphwarFunctionInput::ready [virtual]，派发 0x42ac00。见 tools/classdb_sites.py
 0x4e1520	effect_drawer.rs::EffectDrawer::draw	0x1090	0x108f	src/effect_drawer.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4e25b0	effect_drawer.rs::EffectDrawer::ready	0x480	0x473	src/effect_drawer.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4e2a30	effect_drawer.rs::EffectDrawer::ready::{{closure}}	0x320	0x317	src/effect_drawer.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -2286,28 +2287,28 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4e3e00		0x120	0x118	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4e3f20		0x380	0x37d	—	—	na:gdext-glue	loc-gdext	L1-location	0	1	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/obj/gd.rs
 0x4e42a0		0x160	0x160	—	—	na:std-mono	std:	L1-location	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x4e4400		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarButtonreadyPlayerShowcaseGraphwarLanVBoxAudioSer；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4e44c0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarButtonreadyPlayerShowcaseGraphwarLanVBoxAudioSer；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4e4580		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarButtonreadyPlayerShowcaseGraphwarLanVBoxAudioSer；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4e4640		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarButtonreadyPlayerShowcaseGraphwarLanVBoxAudioSer；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4e4700		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarButtonreadyPlayerShowcaseGraphwarLanVBoxAudioSer；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4e47f0		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarButtonreadyPlayerShowcaseGraphwarLanVBoxAudioSer；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4e48e0		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarButtonreadyPlayerShowcaseGraphwarLanVBoxAudioSer；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4e49d0		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarButtonreadyPlayerShowcaseGraphwarLanVBoxAudioSer；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4e4ac0		0x280	0x27e	—	—	real-missing	str-game	L3-str	0	1	引用**强**游戏侧串（res:// / 类名 / 场景文件）：set_long_press_input_textset_input_textget_long_press_input_text
-0x4e4d40		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（GraphwarButtonreadyPlayerShowcaseGraphwarLanVBoxAudioSer；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4e4e00		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（GraphwarButtonreadyPlayerShowcaseGraphwarLanVBoxAudioSer；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4e4ec0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（PlayerShowcaseGraphwarLanVBoxAudioServerget_bus_indexCon；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4e4f80		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyPlayerShowcaseGraphwarLanVBoxAudioServerget_bus_ind；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4e5040		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（PlayerShowcaseGraphwarLanVBoxAudioServerget_bus_indexCon；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4e4400	GraphwarButton::get_input_text [ptrcall]	0xc0	0xb6	src/graphwar_button.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4e4400..0x4e44b6，GraphwarButton::get_input_text [ptrcall]，派发 0x4330a0，由 0x4e4ac0 注册。见 tools/classdb_sites.py
+0x4e44c0	GraphwarButton::set_long_press_input_text [ptrcall]	0xc0	0xb6	src/graphwar_button.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4e44c0..0x4e4576，GraphwarButton::set_long_press_input_text [ptrcall]，派发 0x4280b0，由 0x4e4ac0 注册。见 tools/classdb_sites.py
+0x4e4580	GraphwarButton::set_input_text [ptrcall]	0xc0	0xb6	src/graphwar_button.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4e4580..0x4e4636，GraphwarButton::set_input_text [ptrcall]，派发 0x42fa10，由 0x4e4ac0 注册。见 tools/classdb_sites.py
+0x4e4640	GraphwarButton::get_long_press_input_text [ptrcall]	0xc0	0xb6	src/graphwar_button.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4e4640..0x4e46f6，GraphwarButton::get_long_press_input_text [ptrcall]，派发 0x4313b0，由 0x4e4ac0 注册。见 tools/classdb_sites.py
+0x4e4700	GraphwarButton::set_long_press_input_text [varcall]	0xf0	0xf0	src/graphwar_button.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x4e4700..0x4e47f0，GraphwarButton::set_long_press_input_text [varcall]，派发 0x4327a0，由 0x4e4ac0 注册。见 tools/classdb_sites.py
+0x4e47f0	GraphwarButton::get_input_text [varcall]	0xf0	0xf0	src/graphwar_button.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x4e47f0..0x4e48e0，GraphwarButton::get_input_text [varcall]，派发 0x4277b0，由 0x4e4ac0 注册。见 tools/classdb_sites.py
+0x4e48e0	GraphwarButton::get_long_press_input_text [varcall]	0xf0	0xf0	src/graphwar_button.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x4e48e0..0x4e49d0，GraphwarButton::get_long_press_input_text [varcall]，派发 0x424ff0，由 0x4e4ac0 注册。见 tools/classdb_sites.py
+0x4e49d0	GraphwarButton::set_input_text [varcall]	0xf0	0xf0	src/graphwar_button.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x4e49d0..0x4e4ac0，GraphwarButton::set_input_text [varcall]，派发 0x424a90，由 0x4e4ac0 注册。见 tools/classdb_sites.py
+0x4e4ac0	GraphwarButton 注册器	0x280	0x27e	src/graphwar_button.rs	entry	na:gdext-glue	classdb:register	L6-classdb	0	1	观测 原版执行注册 get_input_text, set_long_press_input_text, set_input_text, get_long_press_input_text。见 tools/classdb_sites.py
+0x4e4d40	GraphwarButton::process [virtual]	0xc0	0xb6	src/graphwar_button.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4e4d40..0x4e4df6，GraphwarButton::process [virtual]，派发 0x42de20。见 tools/classdb_sites.py
+0x4e4e00	GraphwarButton::ready [virtual]	0xc0	0xb6	src/graphwar_button.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4e4e00..0x4e4eb6，GraphwarButton::ready [virtual]，派发 0x427410。见 tools/classdb_sites.py
+0x4e4ec0	PlayerShowcase::draw [virtual]	0xc0	0xb6	src/player_showcase.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4e4ec0..0x4e4f76，PlayerShowcase::draw [virtual]，派发 0x421250。见 tools/classdb_sites.py
+0x4e4f80	PlayerShowcase::ready [virtual]	0xc0	0xb6	src/player_showcase.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4e4f80..0x4e5036，PlayerShowcase::ready [virtual]，派发 0x4304c0。见 tools/classdb_sites.py
+0x4e5040	PlayerShowcase::process [virtual]	0xc0	0xb6	src/player_showcase.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4e5040..0x4e50f6，PlayerShowcase::process [virtual]，派发 0x428490。见 tools/classdb_sites.py
 0x4e5100	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_ad_switch.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4e5280	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_ad_switch.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4e5400	player_showcase.rs::PlayerShowcase::draw	0x1080	0x1076	src/player_showcase.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4e6480	player_showcase.rs::PlayerShowcase::ready	0x470	0x46b	src/player_showcase.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4e68f0	player_showcase.rs::PlayerShowcase::process	0x290	0x290	src/player_showcase.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4e6b80		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyPlayerShowcaseGraphwarLanVBoxAudioServerget_bus_ind；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4e6c40		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（GraphwarLanVBoxAudioServerget_bus_indexControladd_theme_；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4e6d00		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyPlayerShowcaseGraphwarLanVBoxAudioServerget_bus_ind；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4e6b80	GraphwarLanVBox::ready [virtual]	0xc0	0xb6	src/graphwar_lan_vbox.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4e6b80..0x4e6c36，GraphwarLanVBox::ready [virtual]，派发 0x430860。见 tools/classdb_sites.py
+0x4e6c40	GraphwarLanVBox::process [virtual]	0xc0	0xb6	src/graphwar_lan_vbox.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4e6c40..0x4e6cf6，GraphwarLanVBox::process [virtual]，派发 0x42f6b0。见 tools/classdb_sites.py
+0x4e6d00	GraphwarAdSwitch::ready [virtual]	0xc0	0xb6	src/graphwar_ad_switch.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4e6d00..0x4e6db6，GraphwarAdSwitch::ready [virtual]，派发 0x423110。见 tools/classdb_sites.py
 0x4e6dc0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_function_input.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4e6f40	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_function_input.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4e70c0	graphwar_root_node::?::_	0x1a0	0x19c	src/axis_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
@@ -2411,32 +2412,32 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4ef390		0x1d0	0x1cf	—	—	na:gdext-glue	loc-gdext	L1-location	2	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs
 0x4ef560		0x140	0x140	—	—	na:std-mono	std:	L1-location	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x4ef6a0		0x1c0	0x1bc	—	—	na:gdext-glue	loc-gdext	L1-location	2	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs
-0x4ef860		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarButtonreadyPlayerShowcaseGraphwarLanVBoxAudioSer；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4ef920		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarButtonreadyPlayerShowcaseGraphwarLanVBoxAudioSer；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4ef9e0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarButtonreadyPlayerShowcaseGraphwarLanVBoxAudioSer；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4efaa0		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarButtonreadyPlayerShowcaseGraphwarLanVBoxAudioSer；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4efb90		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarButtonreadyPlayerShowcaseGraphwarLanVBoxAudioSer；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4efc80		0x1	0xf0	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4efc81		0xef	—	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarButtonreadyPlayerShowcaseGraphwarLanVBoxAudioSer；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4ef860	GraphwarButton::button_down [ptrcall]	0xc0	0xb6	src/graphwar_button.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4ef860..0x4ef916，GraphwarButton::button_down [ptrcall]，派发 0x425dd0，由 0x5009f0 注册。见 tools/classdb_sites.py
+0x4ef920	GraphwarButton::button_up [ptrcall]	0xc0	0xb6	src/graphwar_button.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4ef920..0x4ef9d6，GraphwarButton::button_up [ptrcall]，派发 0x432470，由 0x5009f0 注册。见 tools/classdb_sites.py
+0x4ef9e0	GraphwarButton::pressed [ptrcall]	0xc0	0xb6	src/graphwar_button.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4ef9e0..0x4efa96，GraphwarButton::pressed [ptrcall]，派发 0x424760，由 0x5009f0 注册。见 tools/classdb_sites.py
+0x4efaa0	GraphwarButton::button_down [varcall]	0xf0	0xf0	src/graphwar_button.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x4efaa0..0x4efb90，GraphwarButton::button_down [varcall]，派发 0x42c7a0，由 0x5009f0 注册。见 tools/classdb_sites.py
+0x4efb90	GraphwarButton::pressed [varcall]	0xf0	0xf0	src/graphwar_button.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x4efb90..0x4efc80，GraphwarButton::pressed [varcall]，派发 0x429d90，由 0x5009f0 注册。见 tools/classdb_sites.py
+0x4efc80	GraphwarButton::button_up [varcall]	0x1	0xf0	src/graphwar_button.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x4efc80..0x4efd70，GraphwarButton::button_up [varcall]，派发 0x430f70，由 0x5009f0 注册。见 tools/classdb_sites.py
+0x4efc81		0xef	—	src/graphwar_button.rs	entry	na:gdext-glue	classdb:fragment	L6-classdb	0	0	观测 0x4efc80 的 push rbx 之后一字节，注册指针指向 FDE 开头。见 tools/classdb_sites.py
 0x4efd70	player_showcase.rs::PlayerShowcase::on_text_change	0x2a0	0x296	src/player_showcase.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4f0010		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（PlayerShowcaseGraphwarLanVBoxAudioServerget_bus_indexCon；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4f00d0		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（PlayerShowcaseGraphwarLanVBoxAudioServerget_bus_indexCon；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4f0010	PlayerShowcase::on_text_change [ptrcall]	0xc0	0xb6	src/player_showcase.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4f0010..0x4f00c6，PlayerShowcase::on_text_change [ptrcall]，派发 0x4223f0，由 0x5005b0 注册。见 tools/classdb_sites.py
+0x4f00d0	PlayerShowcase::on_text_change [varcall]	0xf0	0xf0	src/player_showcase.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x4f00d0..0x4f01c0，PlayerShowcase::on_text_change [varcall]，派发 0x42af80，由 0x5005b0 注册。见 tools/classdb_sites.py
 0x4f01c0	graphwar_lan_vbox::GraphwarLanVBox::update_game_list::{{closure}}	0xf0	0xeb	src/graphwar_lan_vbox.rs	hard	implemented	F1	L1-location	0	2	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4f02b0		0xc0	0xb6	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：are_ads_enabledget_ad_unit_idGraphwar Clipon_size_changedon_text
-0x4f0370		0xc0	0xb6	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：get_ad_unit_idGraphwar Clipon_size_changedon_text_submittedforce
-0x4f0430		0xf0	0xf0	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：get_ad_unit_idGraphwar Clipon_size_changedon_text_submittedforce
-0x4f0520		0xf0	0xf0	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：are_ads_enabledget_ad_unit_idGraphwar Clipon_size_changedon_text
+0x4f02b0	GraphwarAdSwitch::are_ads_enabled [ptrcall]	0xc0	0xb6	src/graphwar_ad_switch.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4f02b0..0x4f0366，GraphwarAdSwitch::are_ads_enabled [ptrcall]，派发 0x422ab0，由 0x500b60 注册。见 tools/classdb_sites.py
+0x4f0370	GraphwarAdSwitch::get_ad_unit_id [ptrcall]	0xc0	0xb6	src/graphwar_ad_switch.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4f0370..0x4f0426，GraphwarAdSwitch::get_ad_unit_id [ptrcall]，派发 0x42e920，由 0x500b60 注册。见 tools/classdb_sites.py
+0x4f0430	GraphwarAdSwitch::get_ad_unit_id [varcall]	0xf0	0xf0	src/graphwar_ad_switch.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x4f0430..0x4f0520，GraphwarAdSwitch::get_ad_unit_id [varcall]，派发 0x42e500，由 0x500b60 注册。见 tools/classdb_sites.py
+0x4f0520	GraphwarAdSwitch::are_ads_enabled [varcall]	0xf0	0xf0	src/graphwar_ad_switch.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x4f0520..0x4f0610，GraphwarAdSwitch::are_ads_enabled [varcall]，派发 0x42b7e0，由 0x500b60 注册。见 tools/classdb_sites.py
 0x4f0610	graphwar_video_writer.rs::GraphwarVideoWriter::write_video	0x5a0	0x59d	src/graphwar_video_writer.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4f0bb0	graphwar_video_writer.rs::GraphwarVideoWriter::new	0x270	0x267	src/graphwar_video_writer.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4f0e20	graphwar_video_writer.rs::GraphwarVideoWriter::add_frame	0x570	0x565	src/graphwar_video_writer.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4f1390		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarFunctionInputUpcast failed. This is a bug; pleas；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4f1450		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarFunctionInputUpcast failed. This is a bug; pleas；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4f1510		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarFunctionInputUpcast failed. This is a bug; pleas；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4f15d0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarFunctionInputUpcast failed. This is a bug; pleas；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4f1690		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarFunctionInputUpcast failed. This is a bug; pleas；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4f1780		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarFunctionInputUpcast failed. This is a bug; pleas；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4f1870		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarFunctionInputUpcast failed. This is a bug; pleas；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4f1960		0xf0	0xf0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（GraphwarFunctionInputUpcast failed. This is a bug; pleas；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4f1390	GraphwarFunctionInput::on_size_changed [ptrcall]	0xc0	0xb6	src/graphwar_function_input.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4f1390..0x4f1446，GraphwarFunctionInput::on_size_changed [ptrcall]，派发 0x42c030，由 0x500810 注册。见 tools/classdb_sites.py
+0x4f1450	GraphwarFunctionInput::on_text_submitted [ptrcall]	0xc0	0xb6	src/graphwar_function_input.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4f1450..0x4f1506，GraphwarFunctionInput::on_text_submitted [ptrcall]，派发 0x427070，由 0x500810 注册。见 tools/classdb_sites.py
+0x4f1510	GraphwarFunctionInput::force_update_cb [ptrcall]	0xc0	0xb6	src/graphwar_function_input.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4f1510..0x4f15c6，GraphwarFunctionInput::force_update_cb [ptrcall]，派发 0x42cbe0，由 0x500810 注册。见 tools/classdb_sites.py
+0x4f15d0	GraphwarFunctionInput::on_text_change [ptrcall]	0xc0	0xb6	src/graphwar_function_input.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4f15d0..0x4f1686，GraphwarFunctionInput::on_text_change [ptrcall]，派发 0x42bc20，由 0x500810 注册。见 tools/classdb_sites.py
+0x4f1690	GraphwarFunctionInput::on_text_submitted [varcall]	0xf0	0xf0	src/graphwar_function_input.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x4f1690..0x4f1780，GraphwarFunctionInput::on_text_submitted [varcall]，派发 0x4267e0，由 0x500810 注册。见 tools/classdb_sites.py
+0x4f1780	GraphwarFunctionInput::force_update_cb [varcall]	0xf0	0xf0	src/graphwar_function_input.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x4f1780..0x4f1870，GraphwarFunctionInput::force_update_cb [varcall]，派发 0x4340c0，由 0x500810 注册。见 tools/classdb_sites.py
+0x4f1870	GraphwarFunctionInput::on_size_changed [varcall]	0xf0	0xf0	src/graphwar_function_input.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x4f1870..0x4f1960，GraphwarFunctionInput::on_size_changed [varcall]，派发 0x423490，由 0x500810 注册。见 tools/classdb_sites.py
+0x4f1960	GraphwarFunctionInput::on_text_change [varcall]	0xf0	0xf0	src/graphwar_function_input.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x4f1960..0x4f1a50，GraphwarFunctionInput::on_text_change [varcall]，派发 0x431cf0，由 0x500810 注册。见 tools/classdb_sites.py
 0x4f1a50		0x5c0	0x5b5	—	—	na:gdext-glue	loc-gdext	L1-location	5	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /mnt/m2/godot/projects/Graphwar/rust/target/x86_64-unknown-linux-gnu/release/build/godot-ffi-f36ae4379ea843e6/out/table_scene_classes.rs
 0x4f2010		0x1f0	0x1ec	—	—	na:std-mono	std:	L1-location	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x4f2200	graphwar_function_input.rs::GraphwarFunctionInput::force_update_cb	0xfa0	0xfa0	src/graphwar_function_input.rs	hard	implemented	F1	L1-location	4	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -2464,9 +2465,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4f8990	graphwar_player_screen_control.rs::GraphwarPlayerScreenControl::unlock	0x140	0x13d	src/graphwar_player_screen_control.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4f8ad0	graphwar_player_screen_control.rs::GraphwarPlayerScreenControl::pending	0x140	0x140	src/graphwar_player_screen_control.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4f8c10	graphwar_player_screen_control::GraphwarPlayerScreenControl::load_hats::{closure#0}	0x30	0x23	src/graphwar_player_screen_control.rs	callback	na:other	closure-in-fn	L6-subscriber	0	1	观测 表 0x960b10，转到 0x3d10e0，方法实参 0x4f77a0 hat_button_pressed，见 fixtures/subscriber_slots.tsv
-0x4f8c40		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（processupcast_refEffectDrawerGraphwarSetupControlGraphwa；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4f8d00		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyPlayerShowcaseGraphwarLanVBoxAudioServerget_bus_ind；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4f8dc0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（GraphwarFunctionInputUpcast failed. This is a bug; pleas；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4f8c40	GraphwarFunctionInput::process [virtual]	0xc0	0xb6	src/graphwar_function_input.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4f8c40..0x4f8cf6，GraphwarFunctionInput::process [virtual]，派发 0x4329a0。见 tools/classdb_sites.py
+0x4f8d00	GraphwarFunctionInput::ready [virtual]	0xc0	0xb6	src/graphwar_function_input.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4f8d00..0x4f8db6，GraphwarFunctionInput::ready [virtual]，派发 0x4299f0。见 tools/classdb_sites.py
+0x4f8dc0	GraphwarFunctionInput::gui_input [virtual]	0xc0	0xb6	src/graphwar_function_input.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4f8dc0..0x4f8e76，GraphwarFunctionInput::gui_input [virtual]，派发 0x425a20。见 tools/classdb_sites.py
 0x4f8e80	graphwar_lan_vbox.rs::GraphwarLanVBox::init	0x230	0x228	src/graphwar_lan_vbox.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x4f8e80..0x4f90a8，Android 0x450a90 GraphwarLanVBox::init，计于 0x4f8e80，执行见 tools/room_init_oracle.py
 0x4f90b0	graphwar_lan_vbox.rs::GraphwarLanVBox::process	0x4100	0x4100	src/graphwar_lan_vbox.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4fd1b0	graphwar_function_input.rs::GraphwarFunctionInput::ready	0x2f0	0x2ee	src/graphwar_function_input.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -2527,8 +2528,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x500580		0x30	0x2f	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x5005b0	graphwar_lan_vbox::GraphwarLanVBox::update_game_list::{{closure}}	0x260	0x258	src/graphwar_lan_vbox.rs	hard	implemented	F1	L1-location	0	0	C-23 旧规则误配，仅保留历史计数。实际为PlayerShowcase 的 on_text_change 注册，见 tools/lan_entry_oracle.py
 0x500810	GraphwarFunctionInput 注册器	0x1e0	0x1d9	src/graphwar_function_input.rs	entry	na:gdext-glue	register:methods	L6-register	0	0	观测 注册四个方法，两次调用 0x4dec00。见 tools/lan_entry_oracle.py
-0x5009f0		0x170	0x16a	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x500b60		0x480	0x47f	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：are_ads_enabledget_ad_unit_idGraphwar Clipon_size_changedon_text
+0x5009f0	GraphwarButton 注册器	0x170	0x16a	src/graphwar_button.rs	entry	na:gdext-glue	classdb:register	L6-classdb	0	0	观测 原版执行注册 button_down, button_up, pressed。见 tools/classdb_sites.py
+0x500b60	GraphwarAdSwitch 注册器	0x480	0x47f	src/graphwar_ad_switch.rs	entry	na:gdext-glue	classdb:register	L6-classdb	0	0	观测 原版执行注册 are_ads_enabled, get_ad_unit_id。见 tools/classdb_sites.py
 0x500fe0		0x10	0x1	—	—	unknown	no-evidence	L-none	0	7	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x500ff0		0x90	0x81	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x501080		0x70	0x41	—	—	na:gdext-glue	prop:gdext	L4-prop	21	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
@@ -2565,9 +2566,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x502c90		0x90	0x8c	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（ErrorGraphwarButtonreadyPlayerShowcaseGraphwarLanVBoxAud；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x502d20		0xb20	0xb1c	—	—	na:std-mono	std:	L1-location	3	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x503840		0x10	0x9	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x503850		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyPlayerShowcaseGraphwarLanVBoxAudioServerget_bus_ind；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x503850	AxisDrawer::ready [virtual]	0xc0	0xb6	src/axis_drawer.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x503850..0x503906，AxisDrawer::ready [virtual]，派发 0x42ec90。见 tools/classdb_sites.py
 0x503910		0x30	0x24	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x503940		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyPlayerShowcaseGraphwarLanVBoxAudioServerget_bus_ind；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x503940	EffectDrawer::ready [virtual]	0xc0	0xb6	src/effect_drawer.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x503940..0x5039f6，EffectDrawer::ready [virtual]，派发 0x4348a0。见 tools/classdb_sites.py
 0x503a00		0x30	0x24	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x503a30		0x330	0x32f	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-ffi/src/toolbox.rs
 0x503d60		0x350	0x32f	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-ffi/src/toolbox.rs

@@ -2103,7 +2103,7 @@ impl GraphwarFunctionInput {
     /// 参数是 `text_changed(new_text)` 的那一个 `String` —— `Callable::from_object_method`
     /// 会按注册的元数（1）传参，多一个少一个都是错。
     #[func]
-    fn on_text_change(&mut self, _new_text: GString) {
+    fn on_text_change(&mut self, _text: GString) {
         self.text_change_calls += 1;
         // Windows RVA 0x35ffa → force_update_cb → 0x36964 → update_sizes。
         self.force_update_cb();
@@ -2227,23 +2227,23 @@ impl GraphwarFunctionInput {
     /// 0x4f4250 仅发送命令名，之后以默认参数调用 Control.grab_focus。
     /// 额外的 GDScript 观察接口仍可看到 text_submitted 的参数。
     #[func]
-    fn on_text_submitted(&mut self, new_text: GString) {
+    fn on_text_submitted(&mut self, text: GString) {
         self.submit_calls += 1;
-        let raw = new_text.to_string();
-        let (method, text) = finput::submit_intent(&raw);
+        let raw = text.to_string();
+        let (method, submitted) = finput::submit_intent(&raw);
         debug_assert_eq!(method, "fire");
 
         // 机制 3 原版形态：一个 dyn 回调。
         finput::FunctionInputHost::on_button_callback(self, method);
         self.base_mut().grab_focus();
         // 机制 3 替代方案：任意多个 Callable。
-        let arg = text.to_variant();
+        let arg = submitted.to_variant();
         for callable in self.fire_callables.iter() {
             callable.call(&[arg.clone()]);
         }
 
         self.submit_emits += 1;
-        let payload = new_text.clone();
+        let payload = text;
         let err = self
             .base_mut()
             .emit_signal("function_submitted", &[payload.to_variant()]);
@@ -2255,12 +2255,11 @@ impl GraphwarFunctionInput {
     /// 0x4f2200 先用原文调用更新回调，随后刷新偏移标签和字号。
     /// 去空格的观察值由额外的 expression_changed 信号发出。
     #[func]
-    fn force_update_cb(&mut self) -> GString {
+    fn force_update_cb(&mut self) {
         self.force_update_calls += 1;
         let text = self.base().get_text().to_string();
         self.recompute_expression(text);
         self.update_sizes();
-        self.expression.clone()
     }
 
     /// 最近一次去空格之后的表达式。

@@ -7,14 +7,13 @@
 
 use gw2_rebuild::graphwar_ad_switch as ads;
 
-/// 判据 1：`are_ads_enabled() = !owned`，且 `owned` 初值 `true`。
-///
-/// 真值：arm64 ptrcall 实例 `0x377cf4` = `ldrb w22,[obj+0x18]` → `eor w8,w22,#1`
-/// → 写回 out（`docs/19-android.md` §3.0.3）；初值来自 create 里写 `1`
-/// （`docs/19` §2.10②，跨类判别器证明该槽是"按类不同的实例字段"）。
+/// 2.0.60 的桌面构建直接返回 false。Android 才将字段取反。
 #[test]
-fn ads_enabled_is_not_owned_with_default_true() {
-    assert_eq!(ads::DEFAULT_OWNED, true);
+fn unowned_on_the_three_desktop_targets_still_returns_false() {
+    assert!(ads::DEFAULT_OWNED);
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    assert!(!ads::ads_enabled_from_owned(false));
+    #[cfg(target_os = "android")]
     assert!(ads::ads_enabled_from_owned(false));
     assert!(!ads::ads_enabled_from_owned(true));
 
@@ -22,7 +21,10 @@ fn ads_enabled_is_not_owned_with_default_true() {
     assert_eq!(s.owned(), true);
     assert_eq!(s.are_ads_enabled(), false, "首次启动：广告关闭");
     assert_eq!(ads::AdSwitch::default(), s);
-    assert_eq!(ads::AdSwitch::with_owned(false).are_ads_enabled(), true);
+    assert_eq!(
+        ads::AdSwitch::with_owned(false).are_ads_enabled(),
+        ads::ads_enabled_from_owned(false)
+    );
 }
 
 /// 判据 2：`owned` 在实例结构里的偏移是 `+0x18`。
@@ -49,10 +51,18 @@ fn ad_unit_id_is_38_bytes_and_points_at_the_test_unit() {
         "ca-app-pub-3940256099942544/6300978111",
         "Google 官方测试单元，原版没有换正式 id"
     );
-    assert_eq!(ads::AdSwitch::new().get_ad_unit_id(), ads::AD_UNIT_ID);
+    let unit_id = if cfg!(target_os = "android") {
+        ads::ANDROID_AD_UNIT_ID
+    } else {
+        ads::AD_UNIT_ID
+    };
+    assert_eq!(ads::AdSwitch::new().get_ad_unit_id(), unit_id);
     // 引用这条字面量的两条指令就是 get_ad_unit_id 的两个 trampoline
     assert_eq!(ads::AD_UNIT_ID_REFS, [0x42e500, 0x42e920]);
-    assert_eq!(ads::AD_UNIT_ID_REFS, [ads::EXPORTS[1].trampoline_b, ads::EXPORTS[1].trampoline_a]);
+    assert_eq!(
+        ads::AD_UNIT_ID_REFS,
+        [ads::EXPORTS[1].trampoline_b, ads::EXPORTS[1].trampoline_a]
+    );
 }
 
 /// 判据 4：全二进制只有 **6 条** `FUNC` 属于本模块，且形状都是 gdext 惰性注册驱动。
@@ -105,7 +115,10 @@ fn two_exports_only_getters() {
 fn owned_is_written_only_by_the_root_node() {
     assert!(ads::MODULE_HAS_NO_OWNED_WRITER);
     assert_eq!(ads::OWNED_WRITERS.len(), 2);
-    assert_eq!(ads::OWNED_WRITERS[0].0, "GraphwarRootNode::purchase_confirmed");
+    assert_eq!(
+        ads::OWNED_WRITERS[0].0,
+        "GraphwarRootNode::purchase_confirmed"
+    );
     assert_eq!(ads::OWNED_WRITERS[0].1, true);
     assert_eq!(ads::OWNED_WRITERS[1].0, "GraphwarRootNode::purchase_denied");
     assert_eq!(ads::OWNED_WRITERS[1].1, false);
@@ -113,7 +126,8 @@ fn owned_is_written_only_by_the_root_node() {
     // 两个回调的效果与 AdSwitch 的方法一致
     let mut s = ads::AdSwitch::new();
     s.purchase_denied();
-    assert_eq!(s.are_ads_enabled(), true);
+    assert!(!s.owned());
+    assert_eq!(s.are_ads_enabled(), ads::ads_enabled_from_owned(false));
     s.purchase_confirmed();
     assert_eq!(s.are_ads_enabled(), false);
 }
@@ -144,4 +158,34 @@ fn class_identity_and_unknowns() {
     for u in ads::UNKNOWNS.iter() {
         assert!(!u.is_empty());
     }
+}
+
+/// Linux, PE, and both Mach-O builds return the same value even with
+/// the ownership bit clear. Android's live ptrcall uses the field.
+#[test]
+fn getter_matches_original_dispatches() {
+    let mut platforms = std::collections::BTreeSet::new();
+    for line in include_str!("../fixtures/ad_switch_truth.jsonl").lines() {
+        let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        let platform = row["platform"].as_str().unwrap();
+        let owned = row["owned"].as_bool().unwrap();
+        let enabled = row["enabled"].as_bool().unwrap();
+        let android = platform == "android";
+        assert!(platforms.insert((platform.to_owned(), owned)));
+        assert_eq!(enabled, android && !owned, "{platform}");
+        let literal = if android {
+            ads::ANDROID_AD_UNIT_ID
+        } else {
+            ads::AD_UNIT_ID
+        };
+        assert_eq!(row["unit_literal"], literal);
+        if platform == std::env::consts::OS
+            || (cfg!(target_os = "macos") && platform.starts_with("mac-"))
+        {
+            let switch = ads::AdSwitch::with_owned(owned);
+            assert_eq!(switch.are_ads_enabled(), enabled);
+            assert_eq!(switch.get_ad_unit_id(), literal);
+        }
+    }
+    assert_eq!(platforms.len(), 10);
 }

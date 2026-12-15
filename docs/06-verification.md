@@ -2600,7 +2600,7 @@ cargo test --offline --test server_connection_truth --test client_remote_dispatc
 
 〔观测〕[24 条原版执行](../fixtures/album_truth.jsonl)使用替代的时钟、Godot、编码器和文件系统。每条命令覆盖两种系统名、成功、错误码 13、缺节点、大小写，以及人造的连续系统名变化。最后一组在一轮中依次调用两个节点，证明两次比较相互独立。即使保存返回错误也会先尝试发布，再显示错误。原版视频分支在发布后释放写入器。Android `0x39c8a0` 和八份 macOS 架构样本的根节点 `process` 均有 3 次目录调用、6 次 Control 查找、各 2 次加帧、写视频与写入器 Option 析构。移动脚本和公开插件接口见[移动端 §9](19-android.md#9-移动平台相册桥与版本线索)。
 
-〔观测〕复原端 Linux 窗口检查 45 项，临时构建分别模拟 iOS 与 Android 时各 48 项，实际解码片段 5 帧、摘要 90 帧。两份回收脚本均可同步回调根节点的日志方法。真实插件由测试对象替代。原版在查找后已从 `0x47fb90` 返回。早期复原端延长 `base_mut` 借用以支持重入。查明日志走线程本地槽后已取消该借用，并复验三组窗口检查，见 §95。〔未知〕真机发布结果。
+〔观测〕复原端 Linux 窗口检查 45 项，临时构建分别模拟 iOS 与 Android 时各 48 项，实际解码片段 5 帧、摘要 90 帧。两份回收脚本收到路径后都能调用根节点的日志方法。此处仅验证最终结果。补查入队和执行时序见 §96。真实插件由测试对象替代。原版在查找后已从 `0x47fb90` 返回。早期复原端延长 `base_mut` 借用以支持重入。查明日志走线程本地槽后已取消该借用，并复验三组窗口检查，见 §95。〔未知〕真机发布结果。
 
 ### 94.2. 写入器字段与引用计数
 
@@ -2658,4 +2658,54 @@ cargo test --offline --test media_capture_truth
 .reference/venv/bin/python tools/macos_symbols.py --find '::with::<graphwarrust::graphwar_logger::'
 unshare --user --map-root-user --net sh -c 'ip link set lo up && python3 tools/logger_scene.py --check'
 unshare --user --map-root-user --net sh -c 'ip link set lo up && cargo test --offline --test logger_truth && cargo test --offline --lib graphwar_logger'
+```
+
+## 96. 公开方法与平台回调
+
+### 96.1. Godot 类表与原版注册函数
+
+〔观测〕在仅有回环接口的独立网络内，分别用 Godot 4.7.2 加载空工程、原版 Linux 2.0.60 的 PCK 和扩展、当前复原端。扣除空工程已有的类，取各类自己声明的成员，去掉运行时分配的 ID。原版有 12 个类、25 个方法、两个属性，无自定义信号。[类表与场景记录](../fixtures/classdb_truth.jsonl)包括基类、是否能实例化、常量、参数名、参数类型、默认值、标志和返回类型。
+
+〔观测〕从 `1f03ca4` 的绑定出发，9 个同名方法存在下列差异。按实测修订后，25 个方法和两个属性的上述字段都匹配。类表比较不验证整个方法体。此时复原端另有 17 个类，在 12 个原版类上另有 489 个方法、9 个信号、16 个属性。额外成员单列，不能计入原版实现。
+
+| 目标类 | 修订后的公开接口 |
+|---|---|
+| GraphwarFunctionInput | `on_text_change` 和 `on_text_submitted` 的参数名均为 `text`。`force_update_cb` 无返回值 |
+| GraphwarSetupControl | `on_text_change` 的参数名为 `text` |
+| PlayerShowcase | `on_text_change` 无返回值。调用后单独读取档案计数 |
+| GraphwarRootNode | `purchase_confirmed` 与 `purchase_denied` 均无返回值 |
+| GraphwarAdSwitch | 两个 getter 的标志均为 1。复原端用可变接收者 |
+
+〔观测〕[注册与派发记录](../fixtures/classdb_bindings.tsv)从 ELF FDE 读取类名、方法名、长度和调用目标。在原版指令中运行 9 个注册函数，替代引擎的名称驻留、属性构造、接收与清理。逐个核对 25 组方法名和参数名，确认 `GraphwarButton` 的 `input_text` 与 `long_press_input_text` 的读写方法名。从两个函数指针槽各取出 25 个入口，另取 42 个虚方法相关入口。92 个入口逐一执行到第一层类型派发，核对类名与方法名。包含默认虚方法和重复的 `ready` 包装，不能按入口数推算手写覆盖数。
+
+〔观测〕全局表 `L6-classdb` 标记上述 92 处、7 个注册器、11 个占位实例报错函数及 1 个内部分段。另两个注册器 `0x5005b0` 和 `0x500810` 保留 [C-23](CONFLICTS.md) 的历史归类。报错函数须同时有类路径、占位实例消息和 panic 调用槽。`button_up` 的 varcall 指向 `0x4efc80`，FDE 截止 `0x4efd70`。`0x4efc81` 紧随 `push rbx`。这 111 个起点原有 82 个已在绑定类，另 27 个来自字符串候选，2 个来自未知。剩余 Linux 候选 345 条，按区域、邻居、字符串分别为 165、171、9。实现入口仍为 500。
+
+### 96.2. 广告控件和平台取值
+
+〔逐位〕[十组原版返回值](../fixtures/ad_switch_truth.jsonl)从 `are_ads_enabled` 的字符串引用和调用指令定位 ptrcall 派发体。对两种字段值分别执行到结果字节写入，替代 GdCell 借用与释放，检查紧随其后的哨兵未变。另直接读取 38 字节常量。表中 Windows 用 RVA，Mac 用各架构的映像地址。未运行广告 SDK。
+
+| 2.0.60 | 派发体 | 写返回值 | 字段 0 | 字段 1 | 单元 ID 字面量 |
+|---|---|---|---|---|---|
+| Linux x86_64 | `0x422ab0` | `0x422b26` | false | false | `0x1c43ff` |
+| Windows x86_64 | `0xa54a0` | `0xa552a` | false | false | `0x14c95a8` |
+| Mac x86_64 | `0xf2520` | `0xf259f` | false | false | `0x5fe6f7` |
+| Mac arm64 | `0x3b1dc` | `0x3b244` | false | false | `0x52fb08` |
+| Android arm64 | `0x377cf4` | `0x377d88` | true | false | `0x19dd6c` |
+
+〔观测〕桌面端四个字面量相同，Android 另有取值。Linux 的 varcall 在 `0x42ba2a` 写 0，经 `0x42ba39` 转成 Variant。确认和拒绝回调分别在 `0x3aff26` 和 `0x3afb8e` 写开关的 `+0x18`。〔推断〕字段名 `owned`。〔未知〕iOS 的 getter、原始条件编译表达式与真实商店交互。
+
+### 96.3. 实例字段和延后调用
+
+〔观测〕原版 `Ad_holder` 是父控件，`GraphwarAdSwitch` 是它的子控件。根节点的 `+0x58` 和 `+0x70` 分别检查两份引用是否存在。切屏函数 `0x3af850` 的第 4 参数在 `0x3b420d..0x3b4257` 收到标记和对象的两个字。`0x3af875` 取得 `+8` 的句柄，`0x3af9dc` 与 `0x3afa93` 检查标记。〔推断〕形状对应 `Option<Gd<Control>>`。原版类表不导出字段 `owned` 和 `ads_slot`，已移除早期检查用的写属性。
+
+〔观测〕原版与复原端各用独立临时档案，挂树前换成只记调用的父控件脚本，注入模拟回调。拒绝时只显示 `SkinBlock`，等待时只显示 `PendingBlock`，确认时两块都隐藏。确认调用返回时没有收到销毁通知，到下一帧已收到一次。两端都经实际按钮从菜单进入第一关，进入对局销毁一次，显示退出确认框无新增，离开对局创建一次。26 项观测还含输入、提交和名字变更的返回值。未请求购买。
+
+〔观测〕同一入口 `0x39fe10` 也服务于 §94 的相册分支。`0x39fe97`、`0x39ff43`、`0x3a000c` 都指向 `0x1bd8b7` 的 `call_deferred`。相册夹具的 `call` 记录入队时刻。之前直接调用脚本的复原端能通过只查最终路径的测试。改为延后调用后，新增检查在模拟相册收到路径时读取回放控件与结果标签。截图、片段和摘要的控件均已恢复，标签均含正确路径。Linux 桌面 45 项，模拟 Android、iOS 各 51 项。〔未知〕真机交付结果。
+
+```bash
+.reference/venv/bin/python tools/classdb_sites.py --check
+.reference/venv/bin/python tools/ad_switch_oracle.py --check
+.reference/venv/bin/python tools/album_oracle.py --check
+unshare --user --map-root-user --net sh -c 'ip link set lo up && python3 tools/classdb_scene.py --check'
+unshare --user --map-root-user --net sh -c 'ip link set lo up && bash client/tools/media_capture_check.sh && python3 tools/album_scene.py'
 ```

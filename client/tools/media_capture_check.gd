@@ -5,14 +5,20 @@ extends SceneTree
 # Recovered holders call through to these stand-ins. No native albums are written.
 class Gallery:
 	var calls := []
+	var grid: Control
+	var label: RichTextLabel
+	var feedback := []
+	func delivered(platform: String, kind: String, path: String) -> void:
+		calls.append([platform, kind, path])
+		feedback.append([grid.visible, label.get_parsed_text().strip_edges()])
 	func publishImageToGallery(path: String) -> void:
-		calls.append(["Android", "image", path])
+		delivered("Android", "image", path)
 	func publishVideoToGallery(path: String) -> void:
-		calls.append(["Android", "video", path])
+		delivered("Android", "video", path)
 	func publish_image_to_album(path: String) -> void:
-		calls.append(["iOS", "image", path])
+		delivered("iOS", "image", path)
 	func publish_video_to_album(path: String) -> void:
-		calls.append(["iOS", "video", path])
+		delivered("iOS", "video", path)
 
 
 var album := OS.get_environment("GW2_ALBUM_TEST_OS")
@@ -47,13 +53,15 @@ func media_directory(pictures: String) -> String:
 func check_album(logs: PackedStringArray, kind: String, path: String) -> PackedStringArray:
 	if album in ["iOS", "Android"]:
 		check(gallery.calls == [[album, kind, path]], "holder delivery %s" % [gallery.calls])
+		check(gallery.feedback == [[true, path]], "deferred after controls and feedback %s" % [gallery.feedback])
 		check(not logs.is_empty() and logs[-1].ends_with(" UTC] publishing %s: %s" % [kind, path]),
-				"holder reentered root.log, got %s" % [logs])
+				"holder called root.log, got %s" % [logs])
 		if not logs.is_empty():
 			logs.remove_at(logs.size() - 1)
 	else:
 		check(gallery.calls.is_empty(), "unexpected album call %s" % [gallery.calls])
 	gallery.calls.clear()
+	gallery.feedback.clear()
 	return logs
 
 
@@ -98,6 +106,8 @@ func run() -> void:
 	if not check(grid != null and grid.is_visible_in_tree() and label != null, "mounted replay UI"):
 		finish()
 		return
+	gallery.grid = grid
+	gallery.label = label
 	var button := grid.get_node("GraphwarButton") as Button
 	check(button.get("input_text") == "save_screenshot", "screenshot command")
 	main.call("log_take")

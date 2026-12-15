@@ -106,11 +106,12 @@ $PWD/.reference/venv/bin/python tools/capi_check.py
 | `GraphwarRootNode` | `request_permissions_result`, `purchase_confirmed`, `purchase_pending`, `purchase_denied`, `log` |
 | `GraphwarSetupControl` | `on_text_change`, `on_visibility_change`, `force_title_update`, `on_chat_submitted` |
 | `GraphwarPlane` / `EntityDrawer` | `on_resized` |
-| `GraphwarButton` | `pressed`, `button_up`, `button_down`, `get_input_text`, `set_input_text` 等 |
+| `GraphwarButton` | `pressed`, `button_up`, `button_down`, `get_input_text`, `set_input_text`, `get_long_press_input_text`, `set_long_press_input_text` |
 | `GraphwarAdSwitch` | `are_ads_enabled`, `get_ad_unit_id` |
-| `AxisDrawer`, `EffectDrawer`, `GraphwarLanVBox`, `GraphwarLongPressAnimation`, `PlayerShowcase` | 无公开方法 |
+| `PlayerShowcase` | `on_text_change` |
+| `AxisDrawer`, `EffectDrawer`, `GraphwarLanVBox`, `GraphwarLongPressAnimation` | 无公开方法 |
 
-所有玩法逻辑（解析、采样、命中、AI、回合、网络）均封装在 Rust 内部，不直接向 GDScript 暴露接口。
+〔观测〕原版只导出 `GraphwarButton.input_text` 和 `long_press_input_text` 两个属性。玩法逻辑留在 Rust 内部。复原端仍有额外的类和检查接口。[类表与回调对照](06-verification.md#96-公开方法与平台回调)会分开统计额外项，方法比较排除加载时动态分配的 ID。
 
 ---
 

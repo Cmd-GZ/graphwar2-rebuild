@@ -588,7 +588,6 @@ func _initialize() -> void:
 	ok(game_screen is Control, "Game 屏是 Control 容器（PlayScreenControl 还没节点化）")
 
 	# —— 切到 Setup 屏 ——
-	root_node.set("ads_slot", false)
 	var writes_setup: int = int(root_node.call("show_screen", SETUP_SCREEN))
 	var visible_setup: PackedStringArray = PackedStringArray(root_node.call("visible_screens"))
 	print("      show_screen(%s) 写了 %d 次；可见 = %s" % [SETUP_SCREEN, writes_setup, visible_setup])

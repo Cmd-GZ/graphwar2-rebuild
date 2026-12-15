@@ -369,8 +369,8 @@ func _check_function_input() -> void:
 
 	# --- `force_update_cb` 直接调 ---
 	edit.text = "sqrt ( x ) + 1"
-	ok(String(inp.call("force_update_cb")) == "sqrt(x)+1",
-		"force_update_cb() 读引擎文本并去掉空格（实际 \"%s\"）" % inp.call("force_update_cb"))
+	ok(inp.call("force_update_cb") == null, "force_update_cb 无返回值")
+	ok(String(inp.call("expression")) == "sqrt(x)+1", "更新后可从检查接口读到去空格的表达式")
 	ok(int(inp.call("force_update_count")) >= 1, "force_update_count() >= 1")
 
 	# --- `_gui_input`：能不能从 GDScript 直接调虚方法 ---

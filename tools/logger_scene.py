@@ -7,17 +7,12 @@ serve synthetic messages in a temporary HOME. Never use a normal user profile.
 import argparse
 from http.client import HTTPConnection
 from pathlib import Path
-import os
 import re
-import shutil
-import socket
 import subprocess
-import tempfile
 import time
 
-ROOT = Path(__file__).resolve().parents[1]
-GAME = ROOT / '.reference/game'
-GODOT = ROOT / '.reference/godot/Godot_v4.7.2-stable_linux.x86_64'
+from godot_pair import ROOT, isolated_home, pair
+
 SCRIPT = r'''extends SceneTree
 
 func _initialize():
@@ -69,12 +64,8 @@ def request(port, method, path):
 
 
 def run(directory, cmd, script, port):
-    directory.mkdir()
-    env = dict(os.environ, HOME=str(directory), GODOT_SILENCE_ROOT_WARNING='1',
-               GW2_BROKER_ADDR='off', GW2_LOG_FINISH=str(directory / 'done'),
-               GW2_LOG_SECOND='yes' if port is not None else 'no')
-    for key in ('DATA', 'CONFIG', 'CACHE'):
-        env[f'XDG_{key}_HOME'] = str(directory / key)
+    env = isolated_home(directory)
+    env.update(GW2_LOG_FINISH=str(directory / 'done'), GW2_LOG_SECOND='yes' if port is not None else 'no')
     cmd += ['--headless', '--disable-crash-handler', '--script', str(script), '--max-fps', '60']
     if port is not None:
         cmd += ['--', '--logger-port', str(port)]
@@ -112,21 +103,12 @@ def main():
     parser.add_argument('--check', required=True, action='store_true')
     parser.add_argument('--client', type=Path, default=ROOT / 'client')
     args = parser.parse_args()
-    if not __debug__ or {n for _, n in socket.if_nameindex()} != {'lo'}:
-        raise SystemExit('Use a private loopback-only network namespace and enable assertions.')
-    staging = ROOT / '.agent-work'
-    staging.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=staging, prefix='logger-') as location:
-        work = Path(location)
+    with pair(args.client) as (work, original, client):
         script = work / 'logger.gd'
         script.write_text(SCRIPT)
-        engine = work / 'Graphwar.x86_64'
-        shutil.copy(GODOT, engine)
-        for filename in ('Graphwar.pck', 'libgraphwarrust.so'):
-            shutil.copy(GAME / filename, work / filename)
         for port in (None, 46721):
-            reference = run(work / f'original-{port}', [engine, '--main-pack', work / 'Graphwar.pck'], script, port)
-            actual = run(work / f'rebuild-{port}', [GODOT, '--path', args.client.resolve()], script, port)
+            reference = run(work / f'original-{port}', original.copy(), script, port)
+            actual = run(work / f'rebuild-{port}', client.copy(), script, port)
             assert '[UTC] src/graphwar_root_node.rs:1302 - Root node ready\n' in reference
             suffix = '[UTC] probe #1 整行\nprobe #2.\n[UTC] \n'
             if port is not None:

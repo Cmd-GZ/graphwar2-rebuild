@@ -1913,32 +1913,24 @@ impl PlayerShowcase {
         GString::from(ps::NODE_NAME_EDIT)
     }
 
-    /// 等价原版 `on_text_change`：`name = 新文本` → `save()` → **计数器 +1**。
-    ///
-    /// `save()` 真的会写盘（`FileAccess` + `store_string`），本类**故意不写**
-    /// （headless 验收不该产生副作用）；计数器与名字照原版的顺序更新。
-    ///
-    /// 返回新的 `change_counter()`。
+    /// Linux 0x448e40。共享档案先更新名字和存档，再递增计数。
+    /// Godot 调用不返回计数。独立检查节点只模拟档案变更。
     #[func]
-    fn on_text_change(&mut self, text: GString) -> i64 {
+    fn on_text_change(&mut self, text: GString) {
         if let Some(cfg_rc) = &self.live_config {
             let mut file = GodotPlayerConfigFile::default();
             let mut cfg = cfg_rc.borrow_mut();
             cfg.set_name(text.to_string(), &mut file);
-            return cfg.change_counter as i64;
+            return;
         }
         let effect = ps::on_text_change_effect(&text.to_string());
         self.config.name = effect.new_name;
-        if effect.saved {
-            // 独立验收节点无 `GraphwarRootNode` 宿主，不写盘 —— 见文件头。
-        }
         // 原版更新 `name` → `save()` → 回绕递增 `change_counter`，不直接调 `queue_redraw()`
         // （重画由 `process` 轮询 `change_counter` 变化触发）。
         self.config.change_counter = self
             .config
             .change_counter
             .wrapping_add(effect.counter_delta);
-        self.config.change_counter as i64
     }
 
     /// 只改档案里的名字（不过控件、不算 `on_text_change` 的计数 +1）。

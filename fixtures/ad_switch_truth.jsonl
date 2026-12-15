@@ -1,0 +1,10 @@
+{"platform":"linux","entry":"0x422ab0","owned":false,"enabled":false,"unit_literal":"ca-app-pub-3940256099942544/6300978111"}
+{"platform":"linux","entry":"0x422ab0","owned":true,"enabled":false,"unit_literal":"ca-app-pub-3940256099942544/6300978111"}
+{"platform":"windows","entry":"0xa54a0","owned":false,"enabled":false,"unit_literal":"ca-app-pub-3940256099942544/6300978111"}
+{"platform":"windows","entry":"0xa54a0","owned":true,"enabled":false,"unit_literal":"ca-app-pub-3940256099942544/6300978111"}
+{"platform":"mac-x86_64","entry":"0xf2520","owned":false,"enabled":false,"unit_literal":"ca-app-pub-3940256099942544/6300978111"}
+{"platform":"mac-x86_64","entry":"0xf2520","owned":true,"enabled":false,"unit_literal":"ca-app-pub-3940256099942544/6300978111"}
+{"platform":"mac-arm64","entry":"0x3b1dc","owned":false,"enabled":false,"unit_literal":"ca-app-pub-3940256099942544/6300978111"}
+{"platform":"mac-arm64","entry":"0x3b1dc","owned":true,"enabled":false,"unit_literal":"ca-app-pub-3940256099942544/6300978111"}
+{"platform":"android","entry":"0x377cf4","owned":false,"enabled":true,"unit_literal":"ca-app-pub-2005941169362714/5433871375"}
+{"platform":"android","entry":"0x377cf4","owned":true,"enabled":false,"unit_literal":"ca-app-pub-2005941169362714/5433871375"}

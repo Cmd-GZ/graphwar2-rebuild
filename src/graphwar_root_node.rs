@@ -450,7 +450,7 @@ pub const READY_NODES: [ReadyNode; 3] = [
 /// ⚠️ 这正是 `docs/16` §15.5 旧读法要更正的地方：那里把 `[rdi+0x18]` 读成
 /// 「`Option<Gd<AdHolder>>`，没有就返回」。但同一条 `dec %rbx` 把它当**循环计数**，
 /// 而且 `0x3a57ba` 用**同一个偏移**判「屏表空」—— 两处一起看，它是**屏表长度**，
-/// 不是广告持有者（广告持有者在第 4 实参那个 16 字节捕获态的 `+8`）。见 §15.10 更正 ③。
+/// 广告持有者在第 4 实参的 `+8`。见 §15.10 更正 ③。
 pub const SCREENS_MAP_OFFSET: u64 = 0x1638;
 
 /// `_ready()` 用到的池字面量（`.rodata` `0x1bd956` 起**首尾相接**的一段）。档位：**观测**。
@@ -840,12 +840,9 @@ pub const SPECIAL_MAP_KEYS: [&str; 2] = ["background", "PlayScreen"];
 ///   `0x3a7bed`(`"PlayScreen"`,10)、`0x3a899b`(`"Campaign"`,8)、
 ///   `0x3b3f2b`(`"MainMenu"`/`"Campaign"`/`"LanLobby"`/`"ReplayLobby"`, 8/8/8/11)、
 ///   `0x3b410f`(`"ReplayLobby"`,11)、`0x3b4257` —— 全是 [`Screen`] 里的名字（**观测**）。
-/// * `ads_slot` —— 第 4 实参指向的 16 字节捕获态里的 bool（`rcx+0`，
-///   `cmpb $0x0,(%rax)` @`0x3af9dc` / `0x3afa93`）。
-///   **推断**：它是「这次切屏允许动广告」。依据：`0x3b0830` 内 4 个调用点把它写死成
-///   `false`（`0x3b3ec4`/`0x3b3ed7`/`0x3b3ef7`/`0x3b3f0a` 都是 `xor eax,eax` 后存 0），
-///   而 `0x3a7bed`（切到 `PlayScreen`）写死成 `true`（`0x3a7bd2`）。
-///   缺的证据：语义命名 —— 得靠运行时读那个捕获态。
+/// * `ads_slot` 仅表示这次调用带有 Ad_holder。Linux 0x3b420d..0x3b4257
+///   在 +0x58 检查标记，复制 +0x60 起的对象，向第 4 参数写入标记和两个字。
+///   0x3af9dc / 0x3afa93 检查首字，0x3af875 从 +8 取得调用目标。
 /// * `play_screen_visible` —— `call *0x9baa20` 对 `PlayScreen` 节点取回的 bool
 ///   （只在该条目是 `PlayScreen` 时才取：`0x3af9c7`、`0x3afa7d`）。
 ///   **推断**：`is_visible()`；缺的证据：`0x9baa20` 的 GOT 槽符号（§15.9 已登记）。
@@ -2922,12 +2919,11 @@ mod node_class {
 //!
 //! * 建出 `_ready` 里真的 `get_node` 过的那 3 个 holder（[`READY_NODES`]，**观测**）：
 //!   `ScreensControl` / `IAP_holder` / `Ad_holder`，其中 `ScreensControl` 下挂 15 个屏节点、
-//!   `Ad_holder` 是**另一个扩展类** [`super::graphwar_ad_switch::GraphwarAdSwitch`]；
+//!   `Ad_holder` 是平台脚本的宿主，其子节点为 `GraphwarAdSwitch`。
 //! * [`GraphwarRootNode::show_screen`] 真正跑一遍 `graphwar_root_node::apply_show_screen`
 //!   （`0x3af850` 决策表的纯逻辑版），把 `set_visible` **转发到真子节点**上；
 //! * [`GraphwarRootNode::purchase_confirmed`] / [`GraphwarRootNode::purchase_denied`]
-//!   把一次调用**转发给子对象** `Ad_holder`（arm64 `0x3a658c` / `0x3a61b0` 就是写那个
-//!   `+0x18` 字节的两条指令）。
+//!   写入 `GraphwarAdSwitch` 的 `+0x18` 字段。确认回调还单独通知 `Ad_holder`。
 //!
 //! # 真装配：**22 个 manager 按原版注册序进容器**（`docs/16-client.md` §41）
 //!
@@ -3003,7 +2999,6 @@ mod node_class {
 //!
 //! ```text
 //! GraphwarRootNode : Node
-//!   @export ads_slot : bool        # 0x3af850 的第 4 实参（推断：这次切屏允许动广告）
 //!
 //!   build_scene_graph() -> int     # 幂等；建 3 个 holder + 15 个屏 + N 个 module 占位
 //!   holder_names() -> PackedStringArray
@@ -3014,8 +3009,8 @@ mod node_class {
 //!   set_screen_visible(name, visible) -> bool
 //!   deferred_log() -> PackedStringArray    # create_ad_view / destroy_ad_view 的调用顺序
 //!   ad_holder_present() -> bool
-//!   ads_enabled() -> bool                  # 转发给 Ad_holder
-//!   purchase_confirmed() / purchase_denied() -> bool   # 原版写 +0x18 的两条
+//!   ads_enabled() -> bool                  # 观察 GraphwarAdSwitch
+//!   purchase_confirmed() / purchase_denied() -> void   # 写 +0x18
 //!   manager_slot_count() -> int
 //!   ready_call_count() / process_call_count() -> int
 //!
@@ -3109,7 +3104,7 @@ use crate::_scaffold::root_wiring::{self, RootWiring, DEMO_SOLDIERS, Wired};
 // T71：`check_save_level` / `request_permissions_result` 的纯逻辑写在本文件的第 8 节
 // （`mod node_class` 之外，这样不带 `gdext-bindings` 也能编），这里把它们抬进来。
 use crate::graphwar_root_node::{
-    save_level, MediaCaptureHost, MediaPathHost,
+    save_level, MediaCaptureHost, MediaPathHost, AD_VIEW_METHODS,
     PermissionsResult, SaveLevelDecision, SaveLevelInputs, SaveLevelSkip,
 };
 
@@ -3118,8 +3113,7 @@ use crate::graphwar_root_node::{
 /// 顺序同原版：`ScreensControl` → `IAP_holder` → `Ad_holder`。
 pub const HOLDER_NAMES: [&str; 3] = [READY_NODES[0].name, READY_NODES[1].name, READY_NODES[2].name];
 
-/// `Ad_holder` 挂的扩展类名（**推断**：`docs/16` §15.4 记的 `upcast_ref` 目标池里
-/// 有 `graphwar_ad_switch::GraphwarAdSwitch`，但没有逐条对上哪个 holder 上抛到哪个类）。
+/// 原版 main.tscn 的 Ad_holder/GraphwarAdSwitch。
 pub const AD_HOLDER_CLASS: &str = crate::graphwar_ad_switch::CLASS;
 
 /// `GraphwarGameClient::new` 注册了多少个 manager（`graphwar_module_container::REGISTRATION_SITES[0]`）。
@@ -3160,11 +3154,13 @@ pub const VIEWPORT_SIZE: (f32, f32) = (1600.0, 900.0);
 /// * `0x39fe10` + `call *0x9ba720`（`(out, gd, name, len, 8, 0)`）→ [`ScreenHost::call_deferred`]；
 /// * `call *0x9baa20`（无参、返回 bool）→ [`ScreenHost::play_screen_visible`]。
 ///
-/// 三条 GOT 槽的**引擎成员名至今未定名**（`docs/16` §15.9），所以这里只写意图结构。
+/// `0x9ba978` 对应 CanvasItem::set_visible。延后调用的引擎方法名在 `0x1bd8b7`。
 struct NodeScreenHost<'a> {
     /// 屏名 → 真 `Control` 节点（屏表 `+0x1638`，动态收录 `ScreensControl` 子节点）。
     screens: &'a mut BTreeMap<String, Gd<Control>>,
-    /// `call_deferred` 的方法名流水（`Ad_holder` 上根本没有这两个方法，只记名字）。
+    /// Linux 0x3af875 访问 Option 后的对象句柄，0x3afa1e/0x3afad5 延后调用。
+    ad_holder: Option<Gd<Control>>,
+    /// 复原端的调用顺序观察点。
     deferred: &'a mut Vec<GString>,
     /// 真的写出了多少次 `set_visible`（观测点）。
     writes: &'a mut i64,
@@ -3179,6 +3175,12 @@ impl ScreenHost for NodeScreenHost<'_> {
     }
 
     fn call_deferred(&mut self, method: &str) {
+        if let Some(holder) = &mut self.ad_holder {
+            // 单独构造的无脚本检查节点不挂平台桥。
+            if holder.has_method(method) {
+                holder.call_deferred(method, &[]);
+            }
+        }
         self.deferred.push(GString::from(method));
     }
 
@@ -3537,7 +3539,7 @@ struct LiveCommandBusHost<'a> {
     self_node: Gd<Node>,
     screens: &'a mut BTreeMap<String, Gd<Control>>,
     screen_order: &'a [String],
-    ads_slot: bool,
+    ad_holder: Option<Gd<Control>>,
     deferred_log: &'a mut Vec<GString>,
     visibility_writes: &'a mut i64,
     last_queried: &'a mut GString,
@@ -3606,10 +3608,10 @@ impl MediaCaptureHost for GraphwarRootNode {
     }
 
     fn call_album_holder(&mut self, holder: &str, method: &str, path: &str) {
-        // 两份回收脚本会同步回调 log。目标版本的 log 只查线程本地槽。
+        // 0x39fe10 调用 Object.call_deferred。脚本收到路径后回调 log。
         let root = self.to_gd().upcast::<Node>();
         if let Some(mut node) = GraphwarNodes::get_node_by_name::<Control>(root, holder) {
-            node.call(method, &[path.to_variant()]);
+            node.call_deferred(method, &[path.to_variant()]);
         }
     }
 
@@ -3784,10 +3786,11 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
         {
             let mut host = NodeScreenHost {
                 screens: self.screens,
+                ad_holder: self.ad_holder.clone(),
                 deferred: self.deferred_log,
                 writes: &mut writes,
             };
-            apply_show_screen(&mut host, &entries, screen.name(), self.ads_slot);
+            apply_show_screen(&mut host, &entries, screen.name(), self.ad_holder.is_some());
         }
         *self.visibility_writes += writes;
         *self.last_queried = GString::from(screen.name());
@@ -4125,7 +4128,8 @@ fn button_command_tag(cmd: ButtonCommand<'_>) -> &'static str {
 /// │       └── GraphwarPlane            ← 棋盘本体（真节点类）
 /// │           └── @EntityDrawer@N      ← 实体绘制器（真节点类，自动名）
 /// ├── IAP_holder             ← 空 Node 占位（原版 ready 里 get_node 过）
-/// ├── Ad_holder              ← GraphwarAdSwitch（另一个扩展类）
+/// ├── Ad_holder              ← Control
+/// │   └── GraphwarAdSwitch   ← 购买状态
 /// └── GraphwarModuleContainer
 ///     └── GraphwarBanList … （25 个空 Node，名字 = 模块类名；**真装配在 Rust 容器里**）
 /// ```
@@ -4134,14 +4138,7 @@ fn button_command_tag(cmd: ButtonCommand<'_>) -> &'static str {
 pub struct GraphwarRootNode {
     base: Base<Node>,
 
-    /// `0x3af850` 的第 4 实参（那个 16 字节捕获态里的 bool）。
-    ///
-    /// 档位：**推断**（`0x3b0830` 的 4 个调用点把它写死 0、`0x3a7bed`（切到 `PlayScreen`）
-    /// 写死 1 ⇒ 最自然的语义是"这次切屏允许动广告"；缺的证据：运行时读那个捕获态）。
-    #[export]
-    ads_slot: bool,
-
-    /// 屏表（原版 `self+0x1638` 的 `HashMap<String, Gd<Control>>`，动态从 `ScreensControl` 子节点填充）。
+    /// 从 ScreensControl 收集的场景节点。
     screens: BTreeMap<String, Gd<Control>>,
 
     /// 屏表的插入顺序（独立骨架下保持 `ALL_SCREENS` 顺序；真场景下保持 `ScreensControl` 子节点顺序）。
@@ -4227,8 +4224,9 @@ pub struct GraphwarRootNode {
     // Linux +0xc8。八份 Mac 均具名 drop_glue::<Option<GraphwarVideoWriter>>。
     video_writer: Option<GraphwarVideoWriter>,
 
-    /// `Ad_holder` 子对象（`GraphwarAdSwitch`，基类为 `Control`，C-18 已定案）。
-    ad_holder: Option<Gd<GraphwarAdSwitch>>,
+    /// Linux +0x58 的 Ad_holder 负责脚本调用，+0x70 的开关保存购买结果。
+    ad_holder: Option<Gd<Control>>,
+    ad_switch: Option<Gd<GraphwarAdSwitch>>,
 
     /// **已装配的模块容器**（22 个 manager，顺序 = 原版注册序，见 [`crate::_scaffold::root_wiring`]）。
     ///
@@ -4297,18 +4295,12 @@ impl GraphwarRootNode {
                     self.screens.insert(name, ctrl);
                 }
             }
-            if self.ad_holder.is_none() {
-                self.ad_holder = GraphwarNodes::get_node_by_name_rec::<GraphwarAdSwitch>(
-                    self_node.clone(),
-                    AD_HOLDER_CLASS,
-                )
-                .or_else(|| {
-                    GraphwarNodes::get_node_by_name_rec::<GraphwarAdSwitch>(
-                        self_node,
-                        HOLDER_NAMES[2],
-                    )
-                });
-            }
+            self.ad_holder = GraphwarNodes::get_node_by_name_rec::<Control>(
+                self_node.clone(), HOLDER_NAMES[2],
+            );
+            self.ad_switch = GraphwarNodes::get_node_by_name_rec::<GraphwarAdSwitch>(
+                self_node, AD_HOLDER_CLASS,
+            );
             self.built = true;
             return self.child_slot_count();
         }
@@ -4368,11 +4360,15 @@ impl GraphwarRootNode {
         iap.set_name(&StringName::from(HOLDER_NAMES[1]));
         self.base_mut().add_child(&iap.upcast::<Node>());
 
-        // ③ Ad_holder：`GraphwarAdSwitch`（`Control` 子类，C-18 已定案）
-        let mut ad = GraphwarAdSwitch::new_alloc();
-        ad.set_name(&StringName::from(HOLDER_NAMES[2]));
-        self.base_mut().add_child(&ad.clone().upcast::<Node>());
-        self.ad_holder = Some(ad);
+        // ③ 与原版相同的父子关系。独立检查不加载广告 SDK 或平台脚本。
+        let mut holder = Control::new_alloc();
+        holder.set_name(&StringName::from(HOLDER_NAMES[2]));
+        let mut switch = GraphwarAdSwitch::new_alloc();
+        switch.set_name(&StringName::from(AD_HOLDER_CLASS));
+        holder.add_child(&switch.clone().upcast::<Node>());
+        self.base_mut().add_child(&holder.clone().upcast::<Node>());
+        self.ad_holder = Some(holder);
+        self.ad_switch = Some(switch);
 
         // ④ 管理器**节点槽**：一个空 Node 容器 + 按 `MODULES` 建的空 Node。
         //    ⚠️ 名字是原版类名，但节点是空的 —— **真装配在 Rust 容器里**（第 ⓪ 步），
@@ -4594,7 +4590,6 @@ impl GraphwarRootNode {
             return VarArray::new();
         }
         let self_node = self.to_gd().upcast::<Node>();
-        let ads_slot = self.ads_slot;
         let lan_listen_port = self.lan_listen_port;
         let live_replay_paused = self
             .live_client
@@ -4605,7 +4600,7 @@ impl GraphwarRootNode {
                 self_node,
                 screens: &mut self.screens,
                 screen_order: &self.screen_order,
-                ads_slot,
+                ad_holder: self.ad_holder.clone(),
                 deferred_log: &mut self.deferred_log,
                 visibility_writes: &mut self.visibility_writes,
                 last_queried: &mut self.last_queried,
@@ -4643,16 +4638,17 @@ impl GraphwarRootNode {
     fn show_screen_internal(&mut self, screen: Screen) {
         let entry_names: Vec<String> = self.screen_order.clone();
         let entries: Vec<&str> = entry_names.iter().map(String::as_str).collect();
-        let ads_slot = self.ads_slot;
+        let has_holder = self.ad_holder.is_some();
         let mut writes = 0i64;
         let mut deferred = std::mem::take(&mut self.deferred_log);
         {
             let mut host = NodeScreenHost {
                 screens: &mut self.screens,
+                ad_holder: self.ad_holder.clone(),
                 deferred: &mut deferred,
                 writes: &mut writes,
             };
-            apply_show_screen(&mut host, &entries, screen.name(), ads_slot);
+            apply_show_screen(&mut host, &entries, screen.name(), has_holder);
         }
         self.deferred_log = deferred;
         self.visibility_writes += writes;
@@ -5727,7 +5723,6 @@ impl INode for GraphwarRootNode {
         );
         Self {
             base,
-            ads_slot: false,
             screens: BTreeMap::new(),
             screen_order: Vec::new(),
             texture_loader: Rc::new(RefCell::new(GodotTextureLoader::new())),
@@ -5765,6 +5760,7 @@ impl INode for GraphwarRootNode {
             #[cfg(feature = "video-codecs")]
             video_writer: None,
             ad_holder: None,
+            ad_switch: None,
             wiring: None,
             setup_screen: None,
             plane: None,
@@ -5975,17 +5971,18 @@ impl GraphwarRootNode {
         let queried = name.to_string();
         let entry_names: Vec<String> = self.screen_order.clone();
         let entries: Vec<&str> = entry_names.iter().map(String::as_str).collect();
-        let ads_slot = self.ads_slot;
+        let has_holder = self.ad_holder.is_some();
         let mut writes = 0i64;
 
         let mut deferred = std::mem::take(&mut self.deferred_log);
         {
             let mut host = NodeScreenHost {
                 screens: &mut self.screens,
+                ad_holder: self.ad_holder.clone(),
                 deferred: &mut deferred,
                 writes: &mut writes,
             };
-            apply_show_screen(&mut host, &entries, &queried, ads_slot);
+            apply_show_screen(&mut host, &entries, &queried, has_holder);
         }
         self.deferred_log = deferred;
 
@@ -6560,28 +6557,21 @@ impl GraphwarRootNode {
         out
     }
 
-    /// `Ad_holder` 在不在（**推断**它是个 `GraphwarAdSwitch`）。
+    /// 复原端场景检查。
     #[func]
     fn ad_holder_present(&self) -> bool {
         self.ad_holder.is_some()
     }
 
-    /// 转发给 `Ad_holder`：`are_ads_enabled()` = `!owned`。
     #[func]
     fn ads_enabled(&mut self) -> bool {
         self.ensure_scene_graph();
-        match self.ad_holder.clone() {
-            Some(holder) => holder.bind().are_ads_enabled(),
-            // 没有 Ad_holder ⇒ 广告不可用（原版 `0x3af850` 一开头 `test rbx,rbx; je` 就返回）
-            None => false,
-        }
+        self.ad_switch.clone().is_some_and(|mut ad| ad.bind_mut().are_ads_enabled())
     }
 
-    /// `GraphwarRootNode::purchase_confirmed()`：解锁玩家外观提交与遮罩块，并将 `Ad_holder` 置 `owned = true`。
-    ///
-    /// 返回写完之后 `are_ads_enabled()` 的值（买断 ⇒ 关广告 ⇒ `false`）。
+    /// Linux 0x3afe90。依次更新界面、档案和开关，再通知父控件。
     #[func]
-    fn purchase_confirmed(&mut self) -> bool {
+    fn purchase_confirmed(&mut self) {
         self.ensure_scene_graph();
         if let Some(psc) = &self.player_screen_control {
             let mut ctrl = psc.borrow_mut();
@@ -6589,16 +6579,20 @@ impl GraphwarRootNode {
             ctrl.unlock(&mut host);
         }
         self.player_config.borrow_mut().unlock();
-        let Some(mut holder) = self.ad_holder.clone() else {
-            return self.ads_enabled();
-        };
-        holder.bind_mut().write_owned(true);
-        self.ads_enabled()
+        if let Some(switch) = &mut self.ad_switch {
+            switch.bind_mut().write_owned(true);
+        }
+        // 0x3aff44..0x3aff82 单独检查 Ad_holder 是否存在。
+        if let Some(holder) = &mut self.ad_holder {
+            if holder.has_method(AD_VIEW_METHODS[1]) {
+                holder.call_deferred(AD_VIEW_METHODS[1], &[]);
+            }
+        }
     }
 
-    /// `GraphwarRootNode::purchase_denied()`：锁定玩家外观提交与遮罩块，并将 `Ad_holder` 置 `owned = false`。
+    /// Linux 0x3afb00。锁定外观并写开关，不调用父控件。
     #[func]
-    fn purchase_denied(&mut self) -> bool {
+    fn purchase_denied(&mut self) {
         self.ensure_scene_graph();
         if let Some(psc) = &self.player_screen_control {
             let mut ctrl = psc.borrow_mut();
@@ -6606,11 +6600,9 @@ impl GraphwarRootNode {
             ctrl.lock(&mut host);
         }
         self.player_config.borrow_mut().lock();
-        let Some(mut holder) = self.ad_holder.clone() else {
-            return self.ads_enabled();
-        };
-        holder.bind_mut().write_owned(false);
-        self.ads_enabled()
+        if let Some(switch) = &mut self.ad_switch {
+            switch.bind_mut().write_owned(false);
+        }
     }
 
     /// `GraphwarRootNode::purchase_pending()`：显示 `PendingBlock` 并锁定外观提交。

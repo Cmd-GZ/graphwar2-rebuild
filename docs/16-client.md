@@ -241,7 +241,7 @@
 
 ### 15.5 `0x3af850` 广告可见性闸门与 `0x3af700` `show_pop_up`（观测）
 
-无 `Ad_holder`（`[rdi+0x18]`）直接返回；长度比对后调 `call *0x9baa10`（memcmp），含 `background` 与 `PlayScreen` 两个特例（与 `docs/19-android.md` 一致）；经 `upcast_ref` 调 `0x9ba978`（`CanvasItem::set_visible`，§86）。`PlayScreen` 广告极性已逐指令核实：`0x3afa83 jne` 进入 `PlayScreen` 且原先 `!visible` 时调用 `destroy_ad_view`（已可见则不重复调用）；`0x3af9cf je` 离开 `PlayScreen` 且原先 `visible` 时调用 `create_ad_view`。`create_ad_view`/`destroy_ad_view` 仅在此函数引用；调用者位于 `0x3a5760`（×2）与 `0x3b0830`（×3）。`0x3af700` 为 `show_pop_up`（仅将指定弹窗置 `visible=true`，保留底层屏可见）。
+〔观测〕`[rdi+0x18]` 是屏表长度，空表时返回。先检查名字长度，再通过 `0x9baa10` 调 `bcmp`。`background` 与 `PlayScreen` 有专门分支。进入原先不可见的 `PlayScreen` 时延后调用 `destroy_ad_view`，离开可见的 `PlayScreen` 时延后调用 `create_ad_view`。两个分支都检查第 4 个参数是否带有 `Ad_holder`，随后通过 `0x9ba978` 更新可见性。确认购买时另有 `0x3aff82` 延后调用 `destroy_ad_view`。`0x3af700` 只显示指定弹窗，保留底层屏。见[公开方法与平台回调](06-verification.md#96-公开方法与平台回调)。
 
 ### 15.6 `0x3b0830` 命令总线（逐位 / 观测：39+2 条命令全解）
 
@@ -253,7 +253,7 @@
 
 ### 15.9 本节没解出来的
 
-`0x9baa10` 引擎成员名、`Vec` 屏名数为 12 还是 15（`docs/19-android.md` 统计带 `AdContainer` 为 12）、`0x3a5760` 完整源码边界、`+0x15d8` 语义（未知）。
+〔观测〕Linux `readelf -Wr` 在 `0x9baa10` 给出 `bcmp@GLIBC_2.2.5`。主场景 `VBoxContainer/ScreensControl` 下有 15 个直接子屏。回收场景中 12 份引用 `AdContainer.gd`。〔未知〕`0x3a5760` 完整源码边界和 `+0x15d8` 语义。
 
 ### 15.10 实现侧（落码清单）
 
@@ -401,10 +401,10 @@
 
 - **结论**：`GraphwarAdSwitch` **不是联机层**，是广告开关门面：两个导出方法 `are_ads_enabled() -> bool`（名长 15，`0x1c4425`）/ `get_ad_unit_id() -> GString`（名长 14，`0x1c4434`），实例 `0x4f02b0`/`0x4f0520`、ptrcall `0x422ab0`/`0x42b7e0`（arm64 `0x377cf4` 等）。
 - **结论**：唯一字段 `owned` 偏移 **`+0x18`**，初值 `true`；AdMob 单元 id 字面量 `.rodata 0x1c43ff` 长 **38**，全 `.text` 只有 `0x42e500`/`0x42e920` 引用它。
-- **结论**：`owned` 的写入者是 `GraphwarRootNode::purchase_confirmed`（arm64 `0x3a658c`，写 1）与 `purchase_denied`（arm64 `0x3a61b0`，写 0）⇒ 广告开关由内购结果驱动。
+- 〔观测〕`GraphwarRootNode::purchase_confirmed` 和 `purchase_denied` 写入开关字段。Android 分别在 `0x3a658c` 写 1、`0x3a61b0` 写 0，Linux 在 `0x3aff26`、`0x3afb8e`。原版 Linux 类表没有 `owned` 或 `ads_slot` 属性。
 - **证据**：6 个函数全是 gdext 惰性注册驱动（once 锁 `lock cmpxchg` + 遍历静态函数指针表），四个闭包都引用类名字面量 `0x19e6a0`（len `0x10`=`"GraphwarAdSwitch"`）；`0x9ba978` 的语义已结案为 `CanvasItem::set_visible`（§86）。
 - **档位**：观测。
-- **未定**：x86 侧 `!owned` 那一步没逐指令钉死（`0x422ab0` 在 `0x422b26` 确有一条，但语义未定）。
+- 〔逐位〕Android 从字段取反。Linux、Windows、Mac 双架构的成功返回值均为 false。五份原版指令执行见[§96](06-verification.md#96-公开方法与平台回调)。〔未知〕iOS 取值。
 
 ### 20.5 六个函数（全部是 gdext 惰性注册驱动）
 
@@ -767,7 +767,7 @@
 ## 35. 三个「基类不是 `Control`」的类成了真节点（`Node` / `VBoxContainer` / `GraphwarAdSwitch`）
 
 - **结论**：12 个类的基类（arm64 2.0.60 `.symtab` 定名）：`GraphwarLanVBox` = **`VBoxContainer`**（`init 0x450a90`、`process 0x450c20`）；`GraphwarRootNode` = **`Node`**（`init 0x399dd0`、`ready 0x39a6f0`、`process 0x39c8a0`）；**其余 10 个（含 `GraphwarAdSwitch`）= `Control` 一族**。
-- **结论**：`GraphwarAdSwitch` 是 Godot 类，原版基类已由 arm64 `.symtab` 证实为 **`Control`**（`0x38c07c <Control as GodotClass>::class_id`，见 `docs/19-android.md`）；`src/graphwar_ad_switch.rs` 与 `client/tools/base_classes_check.gd` 均已同步改为 `Control`/`IControl` 并通过无头验证（`BASE_CLASSES 128 passed, 0 failed`，`docs/CONFLICTS.md` C-18 已关闭）。
+- **结论**：`GraphwarAdSwitch` 是 Godot 类，原版基类已由 arm64 `.symtab` 证实为 **`Control`**（`0x38c07c <Control as GodotClass>::class_id`，见 `docs/19-android.md`）；`src/graphwar_ad_switch.rs` 与 `client/tools/base_classes_check.gd` 均已同步改为 `Control`/`IControl` 并通过无头验证（`docs/CONFLICTS.md` C-18 已关闭）。
 - **证据**：`client/tools/base_classes_check.gd`；arm64 `.symtab` 中 `GraphwarAdSwitch` 的 6 条注册符号与 `<Control as GodotClass>::class_id` 证据。
 - **档位**：观测（12 类基类）。
 

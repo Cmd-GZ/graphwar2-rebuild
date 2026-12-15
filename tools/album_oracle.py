@@ -28,6 +28,11 @@ class Album(Video):
             self.hook(addr, lambda u: 1)
         self.hook(0x3acb00, self.lookup)
         self.hook(0x3edeb0, self.variant)
+        # The fixture's "call" records queuing, not synchronous script execution.
+        assert self.rd(0x1bd8b1, 19) == b'Objectcall_deferred'
+        for pc in (0x39fe97, 0x39ff43, 0x3a000c):
+            assert self.rd(pc, 2) == b'\x48\x8d'
+            assert pc + 7 + struct.unpack('<i', self.rd(pc+3, 4))[0] == 0x1bd8b7
         self.hook(0x39fe10, self.publish)
         self.hook(self.rq(0x9ba8e0), self.os_name)
         for pc in (0x3a824c, 0x3a833d, 0x3a8bdb, 0x3a8d06, 0x3a8e31, 0x3a8f5a):
