@@ -162,6 +162,7 @@ pub mod remote;
 // `GameStateManager` / `TurnManager` / `PlayerManager` 装进 `GraphwarModuleContainer`。
 #[cfg(feature = "gdext-bindings")]
 pub mod root_wiring;
+pub(crate) mod tick_probe;
 // Offline delta-driven playback used by analysis and regression tests.
 // The live root uses GraphwarBackend, GraphwarReplayPlayer and the client clock.
 pub mod replay_driver;

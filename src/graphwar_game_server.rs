@@ -1590,8 +1590,7 @@ pub fn game_server_thread_on<L: ServerListener>(
     listener: L,
     clock: &mut impl crate::_scaffold::server_clock::ServerClock,
 ) -> ServerThreadSummary {
-    use crate::graphwar_tick_handler::{GraphwarTickHandler, NANOS_PER_SECOND};
-    use std::time::Duration;
+    use crate::graphwar_tick_handler::GraphwarTickHandler;
 
     let local_addr = listener
         .local_addr()
@@ -1660,9 +1659,8 @@ pub fn game_server_thread_on<L: ServerListener>(
             // 0x4524da..0x4524f0。此处不处理队列。恰好到点仍调用 sleep(0)。
             let mut tick = tick_handler.borrow_mut();
             clock.before_wait(&mut tick);
-            let (secs, nanos) = tick.get_time_to_tick();
-            if nanos != NANOS_PER_SECOND {
-                clock.sleep(Duration::new(secs, nanos));
+            if let Some(remaining) = tick.get_time_to_tick() {
+                clock.sleep(remaining);
             }
         }
         clock.after_poll(&data, &commands_handled, ticks_executed, periodic_checks);

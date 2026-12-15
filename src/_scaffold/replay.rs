@@ -755,7 +755,7 @@ impl ReplayPlayer {
     /// `16 666 666 ns`（`NANOS_PER_TICK` / `0xfe502a`，`docs/06-verification.md` (6-63.2)），而 `1/60` 与它
     /// 不是同一个数 ⇒ 两套时钟在长序列上必然漂。
     ///
-    /// 现在定步折叠只有一份：[`crate::graphwar_tick_handler::fold_dt_into_ticks`]
+    /// 现在定步折叠只有一份：[`crate::_scaffold::tick_probe::fold_dt_into_ticks`]
     /// （余数进 [`ReplayPlayer::accum_ns`]，与 `0x51948f` 的进位分支同源）。
     /// `dt` 仍夹到 1.0 s（掉帧不跳一大截，这是旧 `.gd` 的行为，`docs/16` §56 有登记）。
     pub fn advance_dt(&mut self, dt_seconds: f64) -> Vec<usize> {
@@ -764,7 +764,7 @@ impl ReplayPlayer {
         }
         let dt = dt_seconds.max(0.0).min(1.0); // 掉帧时不跳一大截
         let dt = dt * self.speed.max(0.0);
-        let n = crate::graphwar_tick_handler::fold_dt_into_ticks(dt, &mut self.accum_ns);
+        let n = crate::_scaffold::tick_probe::fold_dt_into_ticks(dt, &mut self.accum_ns);
         self.tick += n as f64;
         let target = self.tick.floor() as i64;
         if target > self.last_tick {

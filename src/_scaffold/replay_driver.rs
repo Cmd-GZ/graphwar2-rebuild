@@ -374,11 +374,11 @@ impl ReplayDriver {
         let speed = self.player.speed;
         let dt = if dt_seconds.is_finite() { dt_seconds.max(0.0) * speed.max(0.0) } else { 0.0 };
         // 先夹到 `MAX_FRAME_NS`（防 f64 溢出/恶意入参），再交给**唯一的**定步折叠：
-        // `graphwar_tick_handler::fold_dt_into_ticks`（T72 归一，台账 C 档 `drive_frame`）。
+        // `_scaffold::tick_probe::fold_dt_into_ticks`（T72 归一，台账 C 档 `drive_frame`）。
         let dt = dt.min(MAX_FRAME_NS as f64 / 1e9);
         self.stats.frames += 1;
         report.frames = 1;
-        let mut n = crate::graphwar_tick_handler::fold_dt_into_ticks(dt, &mut self.accum_ns);
+        let mut n = crate::_scaffold::tick_probe::fold_dt_into_ticks(dt, &mut self.accum_ns);
         if n == 0 {
             self.stats.zero_tick_frames += 1;
         }

@@ -11,7 +11,10 @@
 
 ## 1. tick 时钟与回合截止时刻
 
-- **基准频率**：**60 ticks/秒**（113 份带时间戳的 `TickReply` 回归样本，`fixtures/ticks.tsv`）〔观测〕。
+〔观测〕按名义 60 Hz 折算抓包时刻，113 条 `TickReply` 中有 110 条与整数 tick 相同，2 条相差 1，1 条相差 7。〔未知〕抓包时刻和服务端读钟时刻的实际差值。
+
+〔逐位〕每步累加 16,666,666 ns，60 步合计 999,999,960 ns。只有经过时间严格大于下一步边界时，客户端和服务端才推进。恰好相等时，等待结果为零，此时绘制用的小数刻可以已经到达下一整数。见[时钟查询的跨平台对照](06-verification.md#115-时钟查询和空值表示)。
+
 - **`end_of_turn_tick`**：含义为本回合截止的绝对 tick（`turn_start_tick + duration_ticks`），与 `current_tick` 同为 60 Hz〔观测〕。
 - **6 档时间模式**（按钮循环序 `Timer1m → Timer2m → Timer3m → Timer5m → TimerInf → Timer30s`；档位定义见 `src/graphwar_mode_manager.rs`，换人计时见 `src/graphwar_turn_manager.rs`）：
 

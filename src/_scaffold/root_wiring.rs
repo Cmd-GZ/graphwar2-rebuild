@@ -2089,20 +2089,13 @@ impl KernelBus {
     }
 }
 
-/// `KernelBus` 就是 **`0x518400` 的宿主**：`GraphwarGameClient::process` 每帧进来一次，
-/// 循环体（[`crate::graphwar_game_client::process`]）只问下面这三件事。
-///
-/// 原版这三个动作分散在三个对象上（`GraphwarTickHandler` / `GraphwarGameClient` /
-/// `GraphwarEventHandler`），本层没有那条对象图 ⇒ 由总线一个人扮演（**我方接线**）。
-impl crate::graphwar_game_client::ProcessLoop for KernelBus {
-    /// `GraphwarTickHandler::get_time_to_tick`（x86 `0x519450`）——循环头那次探测。
-    fn time_to_tick(&mut self) -> (u64, u32) {
+/// 演示总线由单调时钟驱动。空槽返回零等待并结束本帧。
+impl super::tick_probe::ProcessLoop for KernelBus {
+    fn time_to_tick(&mut self) -> Option<std::time::Duration> {
         self.probes += 1;
         match self.wiring.tick_handler() {
             Some(slot) => slot.borrow().get_time_to_tick(),
-            // 容器里没有 tick handler（装配失败）⇒ 给"还差一个 tick"。若返回 (0,0)，
-            // 本层的到期判据会把它当"欠账"，`drive_frame` 立刻变成死循环。
-            None => (0, crate::graphwar_tick_handler::NANOS_PER_TICK),
+            None => Some(std::time::Duration::ZERO),
         }
     }
 
@@ -2146,7 +2139,7 @@ impl KernelBus {
     /// 入口属于演示总线。联网客户端通过 `GraphwarGameClient::process` 驱动。
     pub fn drive_frame(&mut self, delta: f64) -> crate::graphwar_game_client::FrameTicks {
         self.frames += 1;
-        crate::graphwar_game_client::process(self, delta)
+        super::tick_probe::process(self, delta)
     }
 
     /// [`Self::drive_frame`] 被调过几次（= 帧数）。
@@ -3159,7 +3152,7 @@ mod kernel_process_class {
     use godot::prelude::*;
 
     use super::{install_kernel_bus, kernel_bus, uninstall_kernel_bus};
-    use crate::graphwar_game_client::{FrameTicks, DUE_SENTINEL_NANOS};
+    use crate::graphwar_game_client::FrameTicks;
     use crate::graphwar_tick_handler::NANOS_PER_SECOND;
 
     /// 定步循环的验收外壳（**scaffold**，原版没有这个类；见本节标题下的说明）。
@@ -3311,12 +3304,11 @@ mod kernel_process_class {
         fn time_to_tick_nanos(&self) -> i64 {
             match kernel_bus() {
                 Some(bus) => match bus.borrow().wiring().tick_handler() {
-                    Some(slot) => {
-                        let (secs, nanos) = slot.borrow().get_time_to_tick();
-                        (secs as i64)
-                            .saturating_mul(NANOS_PER_SECOND as i64)
-                            .saturating_add(nanos as i64)
-                    }
+                    Some(slot) => match slot.borrow().get_time_to_tick() {
+                        Some(wait) => i64::try_from(wait.as_nanos()).unwrap_or(i64::MAX),
+                        // 仅保留 Linux 开发探针的既有返回约定。
+                        None => NANOS_PER_SECOND as i64,
+                    },
                     None => -1,
                 },
                 None => -1,
@@ -3326,7 +3318,7 @@ mod kernel_process_class {
         /// `0x51848e` 的比较立即数（`1e9`），让脚本能对一遍文档里的数。
         #[func]
         fn due_sentinel_nanos(&self) -> i64 {
-            DUE_SENTINEL_NANOS as i64
+            NANOS_PER_SECOND as i64
         }
 
         /// `GraphwarTickHandler::get_fractional_tick()`（`0x519530`）—— `EntityDrawer::draw` 的 `V`。
@@ -3456,7 +3448,7 @@ mod process_host_tests {
         let out = bus.borrow_mut().drive_frame(0.0);
         assert_eq!((out.ticks, out.pumps), (2, 2));
         let slot = bus.borrow().wiring().tick_handler().expect("TickHandler");
-        assert_eq!(slot.borrow().get_time_to_tick(), (0, 8_333_333));
+        assert_eq!(slot.borrow().get_time_to_tick(), Some(std::time::Duration::from_nanos(8_333_333)));
         uninstall_kernel_bus();
     }
 

@@ -119,5 +119,7 @@ linux	end	android	module	owner	method	hard	probe
 0x515b30	0x515dbb	0x407d08	graphwar_backend	GraphwarBackend	new	—	tools/root_init_oracle.py
 0x5186c0	0x5187ee	0x498090	graphwar_mode_manager	GraphwarModeManager	new	—	tools/manager_constructor_oracle.py
 0x519100	0x519342	0x40af68	graphwar_name_manager	GraphwarNameManager	new	—	tools/manager_constructor_oracle.py
+0x519450	0x519529	0x40b298	graphwar_tick_handler	GraphwarTickHandler	get_time_to_tick	—	tools/tick_platforms.py
+0x519530	0x519625	0x40b3bc	graphwar_tick_handler	GraphwarTickHandler	get_fractional_tick	—	tools/tick_platforms.py
 0x519690	0x519811	0x40b528	graphwar_tick_handler	GraphwarTickHandler	new	—	tools/manager_constructor_oracle.py
 0x519ba0	0x519d7e	0x40bc0c	graphwar_effect_manager	GraphwarEffectManager	new	—	tools/manager_constructor_oracle.py

@@ -8,7 +8,7 @@
    与 `docs/guide/README.md` §3 的统计表同一口径）；
 2. **重新数** `fixtures/guide_debt.tsv` 的 A/B/C/M 分类（一行一条，建账口径见
    `fixtures/guide_debt_plan.txt` §2）；
-3. 把 ① 的每章四档数字与 `docs/guide/README.md` §3 表格**逐格对账**（不一致 ⇒ 非 0 退出）。
+3. 核对 `docs/guide/README.md` §3 中每章的四档数字、正文行数和合计。
 
 ⚠️ 三件事都**只读**。任何一处对不上就打印差在哪，退出码非 0 —— 文档改了档位而没重跑这张表，
 就是本次合并前的红灯（`docs/guide/README.md` §3 那句话："改任何一章后请重跑，别手调"）。
@@ -22,11 +22,8 @@
 ## 已知口径边界（别偷偷放宽）
 
 * 统计按**标记出现次数**，不是行数：一行里同时有 `[观测]` 和 `[推断]` 时两边都记（手册就是这么写的）。
-* `[推断]` / `[未知]` 里**有一部分是"元引用"**（图例、统计表表头、"原写 `[推断]`，已升级"这类历史注记），
-  它们不是对游戏行为的结论，因此**不进四档分母**——台账把它们标成 `M`，并在 `docs/21` §11 里单列。
-  这就是为什么"台账 226 行"与"9 章正文 128+81"不是同一个数（差额 = README 自身 + 元引用）。
-* 台账的行号是**建账时刻**（2026-11-29，commit 见 `git log fixtures/guide_debt.tsv`）的行号；
-  本轮改档只改行内文字、不增删行，所以行号仍然对得上。若日后正文换行，行号会漂——以 `excerpt` 列为准。
+* 表内数字包括正文的图例、历史注记等元引用。2026-11-29 建账的 `guide_debt.tsv`
+  将当时的元引用单列为 M。正文换行或改档后，历史行号可能漂移，请结合 excerpt 列复查。
 """
 
 import argparse
@@ -42,6 +39,7 @@ TSV = os.path.join(HERE, 'guide_debt.tsv')
 
 TIERS = ['逐位', '观测', '推断', '未知']
 # README §3 表格里的章节顺序与名字（表格第一列是 markdown 链接）
+COLUMNS = TIERS + ['行数']
 CHAP_ORDER = ['01', '02', '03', '04', '05', '06', '07', '08', 'bot']
 
 
@@ -54,11 +52,14 @@ def guide_files():
 
 
 def count_markers():
-    """{file: {tier: n}}，按标记出现次数。"""
+    """四档按标记出现次数，行数按 Markdown 源文件的实际行数。"""
     res = {}
     for p in guide_files():
-        txt = open(p, encoding='utf-8').read()
-        res[os.path.basename(p)] = {t: len(re.findall(r'\[%s\]' % t, txt)) for t in TIERS}
+        with open(p, encoding='utf-8') as f:
+            txt = f.read()
+        counts = {t: txt.count(f'[{t}]') for t in TIERS}
+        counts['行数'] = len(txt.splitlines())
+        res[os.path.basename(p)] = counts
     return res
 
 
@@ -76,33 +77,34 @@ def read_debt():
 
 
 def readme_table():
-    """从 docs/guide/README.md §3 的表里抽出 {章节键: {tier: n}}。"""
+    """按行读取章节链接或合计，数值只允许完整整数或加粗的完整整数。"""
     got = {}
-    in_tbl = False
-    for line in open(README, encoding='utf-8'):
-        s = line.strip()
-        if s.startswith('| 章节 |'):
-            in_tbl = True
-            continue
-        if not in_tbl:
-            continue
-        if not s.startswith('|'):
-            break
-        cells = [x.strip() for x in s.strip('|').split('|')]
-        if len(cells) < 6 or set(cells[0]) <= set('-: '):
-            continue
-        if cells[0].startswith('**合计**'):
-            got['合计'] = {TIERS[i]: int(re.sub(r'\D', '', cells[i + 1]) or 0) for i in range(4)}
-            continue
-        key = None
-        for k in CHAP_ORDER:
-            if k == 'bot':
-                if 'bot' in cells[0].lower():
-                    key = k
-            elif ('%s ' % k) in cells[0].replace('](', '] (') or cells[0].startswith('[%s ' % k):
-                key = k
-        if key:
-            got[key] = {TIERS[i]: int(re.sub(r'\D', '', cells[i + 1]) or 0) for i in range(4)}
+    with open(README, encoding='utf-8') as f:
+        for line in f:
+            if line.startswith('| 章节 |'):
+                break
+        for line in f:
+            if not line.startswith('|'):
+                break
+            cells = [x.strip() for x in line.strip().strip('|').split('|')]
+            if cells[0] and set(cells[0]) <= set('-: '):
+                continue
+            link = re.fullmatch(r'\[([^ ]+) [^\]]+\]\(([^)]+)\)', cells[0])
+            if cells[0] == '**合计**':
+                key = '合计'
+            elif (link and link[1] in CHAP_ORDER and key_of(link[2]) == link[1]
+                  and os.path.basename(link[2]) == link[2] and link[2].endswith('.md')
+                  and os.path.isfile(os.path.join(GUIDE, link[2]))):
+                key = link[1]
+            else:
+                raise SystemExit('无法识别章节或链接错位 ' + cells[0])
+            if key in got or len(cells) != len(COLUMNS) + 1:
+                raise SystemExit('重复章节或列数不符 ' + cells[0])
+            got[key] = {}
+            for field, raw in zip(COLUMNS, cells[1:]):
+                if not re.fullmatch(r'(?:[0-9]+|\*\*[0-9]+\*\*)', raw):
+                    raise SystemExit(f'{key} {field} 应为整数，得到 {raw!r}')
+                got[key][field] = int(raw.strip('*'))
     return got
 
 
@@ -135,15 +137,20 @@ def main():
         c = mk[name]
         k = key_of(name)
         if k:
+            if k in per_chap:
+                raise SystemExit('重复的章节文件 ' + name)
             per_chap[k] = c
+        elif name != 'README.md':
+            raise SystemExit('未登记的攻略章节 ' + name)
         for t in TIERS:
             tot[t] += c[t]
         print('  %-24s 逐位=%-3d 观测=%-4d 推断=%-3d 未知=%-3d' % (name, c['逐位'], c['观测'], c['推断'], c['未知']))
     print('  %-24s 逐位=%-3d 观测=%-4d 推断=%-3d 未知=%-3d（含 README 自身）'
           % ('合计', tot['逐位'], tot['观测'], tot['推断'], tot['未知']))
-    nine = {t: sum(per_chap[k][t] for k in per_chap) for t in TIERS}
+    nine = {t: sum(c[t] for c in per_chap.values()) for t in COLUMNS}
     print('  %-24s 逐位=%-3d 观测=%-4d 推断=%-3d 未知=%-3d（**9 章正文**，README §3 那张表的口径）'
           % ('9 章正文合计', nine['逐位'], nine['观测'], nine['推断'], nine['未知']))
+    print('  正文行数', nine['行数'])
 
     print('\n== ② fixtures/guide_debt.tsv 的分类计数 ==')
     from collections import Counter
@@ -163,23 +170,22 @@ def main():
     print('\n== ③ 与 docs/guide/README.md §3 表格对账 ==')
     tbl = readme_table()
     bad = 0
-    for k in CHAP_ORDER:
+    per_chap['合计'] = nine
+    for k in [*CHAP_ORDER, '合计']:
         if k not in tbl or k not in per_chap:
             print('  ⚠ %s：表格或正文档缺失' % k)
             bad += 1
             continue
-        diff = {t: (per_chap[k][t], tbl[k][t]) for t in TIERS if per_chap[k][t] != tbl[k][t]}
+        diff = {t: (per_chap[k][t], tbl[k][t]) for t in COLUMNS if per_chap[k][t] != tbl[k][t]}
         if diff:
             bad += 1
             print('  ✗ %s：正文 vs 表格不一致 %s' % (k, diff))
         else:
             print('  ✓ %s' % k)
     if bad:
-        print('  ⇒ 对账失败：%d 章不一致（改了档位就要重跑并更新 README §3 表）' % bad)
+        print('  ⇒ %d 行不一致，请更新 README §3 表' % bad)
         return 1
     print('  ⇒ 全部对上')
-    if a.check:
-        return 0
     return 0
 
 

@@ -3363,3 +3363,26 @@ unshare --user --map-root-user --net bash -ec '
     python3 tools/broker_scene.py --check --client "$d"
   done'
 ```
+
+## 115. 时钟查询和空值表示
+
+〔观测〕Linux 两个入口的 panic 位置均来自标准库 `time.rs`。直接调用、跨端具名入口和[可执行对照](../tools/tick_platforms.py)将它们归回 `GraphwarTickHandler`。全局表新增两个 `entry:no-loc`，不改变 527 行或 F1。
+
+| 方法 | Linux FDE，右端开区间 | Linux 调用点 | Android | Windows RVA | macOS Intel / ARM |
+|---|---|---|---|---|---|
+| `get_time_to_tick` | `0x519450..0x519529` | 服务端 `0x451ba3`、`0x4524da`，客户端 `0x518484` | `0x40b298` | `0x134170` | `0x17cf20` / `0x83aa4` |
+| `get_fractional_tick` | `0x519530..0x519625` | 实体 `0x4b2e10`，平面 `0x4b631a` | `0x40b3bc` | `0x134260` | `0x17d000` / `0x83ba8` |
+
+〔逐位〕[53 组输入](../fixtures/tick_getters.jsonl)分别在实时读钟和冻结状态执行。Linux、Windows、Android 2.0.60 与 macOS 四个版本各两种架构的等待时长、空值、小数刻 `f64` 位型及溢出消息一致。保留各自的 `Instant` 减法，固定 `Instant::now` 与 Windows 计数器频率，异常截在 `expect_failed`。不比较空值中无定义的秒寄存器。〔未知〕系统时钟实际分辨率及调度延迟。
+
+- 〔观测〕Linux `0x51945f` 和 `0x51953f` 在 `+0x28` 为十亿时读钟。Android、Windows 同值。macOS Intel `0x17cf2c` 与 ARM `0x83ab8` 等处使用 `0xffffffff`。等待结果为空时各自也返回对应标记。〔推断〕源码分别使用 `Option<Instant>` 和 `Option<Duration>`。保留枚举语义，避免依赖某一构建的寄存器编码。
+- 〔逐位〕等待量为已累计时长加 16,666,666 ns 再对当前相对时间做 `checked_sub`。相等得到 `Some(Duration::ZERO)`，多 1 ns 得到 `None`。Windows 独立方法 `should_tick` 在 `0x1340b4` 调前者，`0x1340bf` 的 `sete` 只在空值时为真。客户端追赶与服务端休眠见[客户端循环 §48](16-client.md)和[服务端循环](09-network.md#25-服务端时钟与控制命令)。
+- 〔逐位〕小数刻按 `current_tick + ((now − base) − elapsed).as_secs_f64() / 0.016666666` 求值。先算 `Instant` 差，早于基准时得零。再减累计 `Duration`，不足时触发溢出。常量在 `0x19f7f8`，位型为 `0x3f911111059d0921`。整刻仍为 0、恰处在第一拍边界时，此值已为 1.0。
+- 〔观测〕Windows `toggle_pause`（RVA `0x134110`）将当前时间写入空槽，恢复时把暂停时长加到基准并清除冻结值。`sync_to_now`（`0x1340d0`）用当前时间减累计时长重设基准。冻结时在 `0x1340fc` 再读一次时钟刷新冻结值。实验给第二次读钟多加 37 ns，两个字段能区分两次采样。三种 Windows 独立方法未另计 Linux 入口。
+
+```bash
+.reference/venv/bin/python tools/tick_platforms.py --check --history
+.reference/venv/bin/python tools/game_client_oracle.py --check
+.reference/venv/bin/python tools/server_loop_oracle.py --check
+cargo test --offline --lib running_and_frozen_clocks_match_original_durations_and_fractional_bits
+```

@@ -1020,7 +1020,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 ## 51. 60 Hz 定步 `process` 循环落进内核
 
 - 〔观测〕`GraphwarGameClient::process` 驱动同名 `tick` 与处理器。`LiveGameClient` 的联机和战役路径在同一到期条件下逐步交付收到的载荷。未到期时不读流，不限制单帧追赶步数。`GraphwarTickHandler` 的基准与覆盖值为单调时钟 `Instant`，累计量使用 `Duration`。每步 16,666,666 ns，计数自增后若为 60 的倍数则额外发起 `TickRequest`，回绕到 0 也成立。
-- 〔逐位〕时钟边界及事件序列见 [验证方法 §20](06-verification.md#20-客户端构造事件队列与连接路由)。独立驱动器 `ProcessLoop` 与 `KernelBus` 供固定时间的接线测试使用。
+- 〔逐位〕时钟边界及事件序列见 [验证方法 §20](06-verification.md#20-客户端构造事件队列与连接路由)。演示总线 `KernelBus` 和 [`ProcessLoop`](../src/_scaffold/tick_probe.rs) 供固定时间的接线测试使用。实机由 `GraphwarGameClient::process` 查询时钟。等待结果为 `None` 时才推进，`Some(Duration::ZERO)` 也会退出。各平台原版空值的寄存器表示见[时钟查询](06-verification.md#115-时钟查询和空值表示)。
 
 ### 51.5 剩余差异
 

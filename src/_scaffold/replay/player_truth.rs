@@ -248,3 +248,45 @@ fn backend_clock_queue_and_manager_state_follow_original() {
     assert_eq!(count, if have_corpus { 28 } else { 22 });
     eprintln!("{count} replay sessions checked");
 }
+
+#[test]
+fn running_and_frozen_clocks_match_original_durations_and_fractional_bits() {
+    use serde_json::{json, Value};
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    fn result(f: impl FnOnce() -> Value) -> Value {
+        match catch_unwind(AssertUnwindSafe(f)) {
+            Ok(value) => value,
+            Err(e) => {
+                if let Some(s) = e.downcast_ref::<String>() {
+                    json!(s)
+                } else {
+                    json!(e.downcast_ref::<&str>().expect("expected a duration error"))
+                }
+            }
+        }
+    }
+
+    let _guard = ClockGuard;
+    let origin = Instant::now();
+    for line in include_str!("../../../fixtures/tick_getters.jsonl").lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let mut clock = GraphwarTickHandler::default();
+        clock.base = origin + Duration::from_nanos(row["base"].as_u64().unwrap());
+        let now = origin + Duration::from_nanos(row["now"].as_u64().unwrap());
+        let (s, ns): (u64, u32) = serde_json::from_value(row["elapsed"].clone()).unwrap();
+        clock.elapsed = Duration::new(s, ns);
+        clock.current_tick = serde_json::from_value(row["tick"].clone()).unwrap();
+        for frozen in [false, true] {
+            NOW.set(Some(if frozen { origin } else { now }));
+            clock.frozen_now = frozen.then_some(now);
+            let wait = result(|| json!(clock.get_time_to_tick().map(|d| (d.as_secs(), d.subsec_nanos()))));
+            let fractional = result(|| json!(format!("{:016x}", clock.get_fractional_tick().to_bits())));
+            assert_eq!(wait, row["wait"], "{line}, frozen={frozen}");
+            assert_eq!(fractional, row["fractional"], "{line}, frozen={frozen}");
+            if !wait.is_string() {
+                assert_eq!(clock.should_tick(), wait.is_null(), "{line}, frozen={frozen}");
+            }
+        }
+    }
+}

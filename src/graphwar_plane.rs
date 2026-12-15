@@ -2539,7 +2539,7 @@ mod tick_outbox_tests {
                 }
                 new_plan.push(r);
 
-                let m = crate::graphwar_tick_handler::fold_dt_into_ticks(d, &mut old_carry);
+                let m = crate::_scaffold::tick_probe::fold_dt_into_ticks(d, &mut old_carry);
                 let mut r2 = 0;
                 for _ in 0..m {
                     old_h.tick();
