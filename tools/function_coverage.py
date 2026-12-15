@@ -734,13 +734,16 @@ DRAWER_SRC = "drawer_callback"
 
 
 def drawer_callbacks():
-    """六张事件表，增删障碍物共享两条入口。"""
+    """增删障碍物和六条实体事件各自共享一对入口。"""
     header, *rows = read_rows("fixtures/drawer_callbacks.tsv")
     entries = [dict(zip(header, row, strict=True)) for row in rows]
     groups = [
         ("graphwar_plane", "GraphwarPlane", "ready", 24,
          ["add_obstacle_event", "destroy_obstacle_event", "clear_obstacles_event"]),
         ("effect_drawer", "EffectDrawer", "ready", 24, ["effect_info_event", "tick_event"]),
+        ("entity_drawer", "EntityDrawer", "ready", 24,
+         ["pos_info_event", "life_info_event", "entity_removed_event", "skin_graphics_info_event",
+          "face_graphics_info_event", "hat_graphics_info_event"]),
         ("graphwar_backend", "GraphwarBackend", "subscribe_to_event_with_id", 16, ["event_proxy"]),
     ]
     expected = [(mod, owner, name, str(i), con, str(size))
@@ -752,8 +755,10 @@ def drawer_callbacks():
         callers = [int(r[arch + "caller"], 16) for r in entries]
         vts = {int(r[arch + "vt"], 16) for r in entries}
         slots = [(int(r[arch + "once"], 16), int(r[arch + "body"], 16)) for r in entries]
-        if (len(set(callers)) != 3 or callers != [callers[0]] * 3 + [callers[3]] * 2 + [callers[5]]
-                or len(vts) != 6 or slots[0] != slots[1] or len({p for pair in slots for p in pair}) != 10):
+        if (len(set(callers)) != 4 or len(vts) != len(entries)
+                or callers != [callers[0]] * 3 + [callers[3]] * 2 + [callers[5]] * 6 + [callers[-1]]
+                or slots[0] != slots[1] or len(set(slots[5:11])) != 1
+                or len({p for pair in slots for p in pair}) != 12):
             raise ValueError(f"{arch} 事件回调共享关系不符")
     return entries
 

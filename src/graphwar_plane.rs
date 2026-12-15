@@ -1906,7 +1906,6 @@ impl IControl for GraphwarPlane {
         };
         let backend = root.bind().backend.clone();
         self.backend = Some(Rc::downgrade(&backend));
-        self.entity_drawer.bind_mut().set_backend(&backend);
         let mut backend = backend.borrow_mut();
         // 0x95e558 / 0x95e580 各有一份捕获，两个表的 +32 都是 0x4b8210。
         let mut add = self.to_gd();

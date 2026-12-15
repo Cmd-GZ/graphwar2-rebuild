@@ -1015,7 +1015,7 @@ def callback_slots(ctx, rips, android, item):
 
 
 def drawer_entries(ctx, starts, cov, android, entries):
-    """Two Plane callbacks intentionally share machine code but not vtables."""
+    """Two Plane handlers and six EntityDrawer refresh handlers each share code, not vtables."""
     _, rips, _ = ctx.index()
     out, previous = {}, {}
     for item in entries:
@@ -1039,7 +1039,7 @@ def drawer_entries(ctx, starts, cov, android, entries):
             info = (f'{caller:#x} {item["consumer"]} 引用 {vt:#x}，'
                     f'+24 消费入口 {once:#x}，+32 闭包体 {body:#x}')
             if pc in out:
-                if out[pc]["sub"] != sub or pc not in (0x4b8210, 0x4d8e30):
+                if out[pc]["sub"] != sub or pc not in (0x4b8210, 0x4d8e30, 0x4b4990, 0x4d8b00):
                     raise ValueError(f"{pc:#x} 意外的事件入口合并")
                 out[pc]["evid"] += "；" + info
                 continue
@@ -1047,7 +1047,7 @@ def drawer_entries(ctx, starts, cov, android, entries):
             out[pc] = dict(cls=CLS_OTHER, sub=sub, layer="L6-drawer", name=name,
                            module="src/" + item["module"] + ".rs", attributed="callback",
                            evid="观测 见 fixtures/drawer_callbacks.tsv，" + info)
-    if set(out) != {0x4b8210, 0x4b8010, 0x4d8e30, 0x4d94f0, 0x500470, 0x4fffb0}:
+    if set(out) != {0x4b8210, 0x4b8010, 0x4d8e30, 0x4d94f0, 0x500470, 0x4fffb0, 0x4b4990, 0x4d8b00}:
         raise ValueError("绘制回调表外入口集合不符")
     return out
 

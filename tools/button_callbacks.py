@@ -154,8 +154,9 @@ def mac_tables(m, rows, *, events=False):
     for key, n, label, size, *_ in rows:
         pc, local = locations[key]
         body_name = method_name(key) + '::{closure#%d}' % n
-        # add/destroy use two tables with one shared body on the supplied builds.
-        if events and label == 'destroy_obstacle_event' and body_name not in m.names:
+        # The binary folds the six dirty flags and two obstacle add/destroy handlers.
+        dirty = events and key[:2] == ('entity_drawer', 'EntityDrawer')
+        if events and (dirty or label == 'destroy_obstacle_event') and body_name not in m.names:
             body_name = method_name(key) + '::{closure#0}'
         event = events or (key == SETUP and n >= 6)
         arg = 'graphwarrust::graphwar_event::GraphwarEvent' if event else 'str'
@@ -163,7 +164,7 @@ def mac_tables(m, rows, *, events=False):
         once, body = m.one(shim), m.one(body_name)
         candidates = [v for v in local if 0 < v <= len(m.data) - 40 and v % 8 == 0
                       and struct.unpack_from('<Q', m.data, v + 32)[0] == body and v not in used]
-        count = 2 if events and label == 'add_obstacle_event' else 1
+        count = 6 - n if dirty else (2 if events and label == 'add_obstacle_event' else 1)
         require(len(candidates) == count, f'{m.arch} {label}: unexpected tables {candidates}')
         vt = candidates[0]
         used.add(vt)

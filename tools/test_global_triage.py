@@ -105,11 +105,16 @@ class GlobalEntryChecks(unittest.TestCase):
 
     def test_drawer_tables(self):
         rows = {pc: r for pc, r in self.rows.items() if r["layer"] == "L6-drawer"}
-        self.assertEqual(set(rows), {0x4b8210, 0x4b8010, 0x4d8e30, 0x4d94f0, 0x500470, 0x4fffb0})
+        self.assertEqual(set(rows), {0x4b8210, 0x4b8010, 0x4d8e30, 0x4d94f0, 0x500470,
+                                     0x4fffb0, 0x4b4990, 0x4d8b00})
         for pc, item in rows.items():
             self.assertNotIn(pc, self.cov)
-            role = "closure-in-fn" if pc in (0x4b8210, 0x4b8010) else "vtable-shim"
+            role = "closure-in-fn" if pc in (0x4b8210, 0x4b8010, 0x4b4990) else "vtable-shim"
             self.assertEqual((item["cls"], item["sub"]), (gt.CLS_OTHER, role))
+            if pc in (0x4b4990, 0x4d8b00):
+                self.assertEqual(item["evid"].count("0x4b4130 "), 6)
+                self.assertIn("pos_info_event", item["evid"])
+                self.assertIn("hat_graphics_info_event", item["evid"])
             if pc in (0x4b8210, 0x4d8e30):
                 for name in ("add", "destroy"):
                     self.assertIn(name + "_obstacle_event", item["evid"])

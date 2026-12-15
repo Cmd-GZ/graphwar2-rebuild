@@ -352,15 +352,17 @@ def legacy_replays_dir(side, home):
                         'Graphwar', 'replays')
 
 
-def seed_replays(side, home, snapshot=None):
-    """把快照里的两份回放拷进该侧的 user://replays；返回拷进去的文件名。"""
+def seed_replays(side, home, snapshot=None, names=SNAPSHOT_REPLAYS):
+    """把指定的回放拷进该侧的 user://replays。默认使用快照中的两份固定样本。"""
     src = snapshot_dir(snapshot)
     dirs = [user_replays_dir(side, home)]
     legacy = legacy_replays_dir(side, home)
     if legacy:
         dirs.append(legacy)
     got = []
-    for name in SNAPSHOT_REPLAYS:
+    for name in names:
+        if not name.isdecimal():
+            raise ValueError("expected a replay filename")
         p = os.path.join(src, name)
         if not os.path.exists(p):
             raise RuntimeError('冻结快照里找不到回放 %s' % p)

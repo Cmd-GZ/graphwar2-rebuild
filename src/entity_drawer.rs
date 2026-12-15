@@ -439,9 +439,9 @@ pub const READY_EVENTS: [&str; 6] = [
     "hat_graphics_info_event",
 ];
 
-/// `ready` 里置位的 `bool` 字段偏移（在"连完信号、订完事件"之后立刻写）。
+/// `ready` 连接 resized 后、订阅后端事件前置位的 `bool` 字段偏移。
 /// arm64 `0x4babd4`：`strb w8(1),[x20,#0x108]`；x86 `0x4b41be`：
-/// `mov BYTE PTR [rbx+0x108],0x1`（两侧同一位置、同一字节值）。字段名 = **推断**（"已就绪"）。
+/// `mov BYTE PTR [rbx+0x108],0x1`（两侧同一位置、同一字节值）。0x4b4a13 六个事件回调也置位，process 完成布局后清零。
 pub const READY_FLAG_OFFSET: usize = 0x108;
 
 // ---------------------------------------------------------------------------
@@ -844,7 +844,6 @@ pub trait EntityDrawerHost {
         texture_filter: i32,
         flip_v: bool,
     ) -> (u64, u32);
-    fn set_sprite_texture(&mut self, handle: u64, texture_path: &str) -> u32;
     fn update_sprite(&mut self, handle: u64, transform: SpriteTransform, visible: bool);
     fn set_sprite_visible(&mut self, handle: u64, visible: bool);
     fn create_name_label(&mut self, entity_id: u32, content: &NameLabelContent) -> (u64, Vec2);
@@ -945,7 +944,6 @@ impl EntityDrawContext<'_> {
 #[derive(Clone, Debug)]
 struct SpriteSlot {
     handle: u64,
-    texture_path: String,
     tex_width: u32,
 }
 
@@ -958,8 +956,8 @@ struct SpriteSlot {
 pub struct EntityDrawerCore {
     pub dirty: bool,
     closing_ticks: std::collections::HashMap<u32, f64>,
-    sprites: std::collections::BTreeMap<(u32, u8), SpriteSlot>,
-    name_labels: std::collections::BTreeMap<u32, u64>,
+    sprites: [std::collections::HashMap<u32, SpriteSlot>; 3],
+    name_labels: std::collections::HashMap<u32, u64>,
 }
 
 impl Default for EntityDrawerCore {
@@ -974,8 +972,8 @@ impl EntityDrawerCore {
         Self {
             dirty: true,
             closing_ticks: std::collections::HashMap::new(),
-            sprites: std::collections::BTreeMap::new(),
-            name_labels: std::collections::BTreeMap::new(),
+            sprites: Default::default(),
+            name_labels: Default::default(),
         }
     }
 
@@ -996,7 +994,7 @@ impl EntityDrawerCore {
 
     /// 当前缓存的 `Sprite2D` 节点数。
     pub fn sprite_node_count(&self) -> usize {
-        self.sprites.len()
+        self.sprites.iter().map(|table| table.len()).sum()
     }
 
     /// 当前缓存的 `RichTextLabel` 名字节点数。
@@ -1033,11 +1031,8 @@ impl EntityDrawerCore {
     pub fn process_live(&mut self, ctx: &EntityProcessContext<'_>, host: &mut dyn EntityDrawerHost) {
         use crate::graphwar_graphics_manager::GraphicsKind;
 
-        let positions = ctx.pos_mgr.positions_sorted();
-        let mut live_ids = std::collections::BTreeSet::new();
-
-        for (id, pos) in positions {
-            live_ids.insert(id);
+        for id in ctx.pos_mgr.get_all_positions() {
+            let Some(pos) = ctx.pos_mgr.get_position(id) else { continue };
             let alive = crate::graphwar_life_manager::is_drawable_alive_byte(ctx.life.get_alive(id));
 
             if self.dirty {
@@ -1049,50 +1044,29 @@ impl EntityDrawerCore {
                 .into_iter()
                 .enumerate()
                 {
-                    let tex_path = ctx
-                        .graphics
-                        .table(gfx_kind)
-                        .get(&id)
-                        .and_then(|name| match gfx_kind {
-                            GraphicsKind::Skin => ctx.textures.get_skin_texture(name),
-                            GraphicsKind::Face => ctx.textures.get_face_texture(name),
-                            GraphicsKind::Hat => ctx.textures.get_hat_texture(name),
-                        })
-                        .map(|s| s.as_str());
-
-                    let Some(tex_path) = tex_path else {
-                        continue;
-                    };
-
-                    let key = (id, layer_idx as u8);
-                    let (handle, tex_width) = match self.sprites.get_mut(&key) {
-                        Some(slot) => {
-                            if slot.texture_path != tex_path {
-                                slot.tex_width = host.set_sprite_texture(slot.handle, tex_path);
-                                slot.texture_path = tex_path.to_owned();
-                            }
-                            (slot.handle, slot.tex_width)
-                        }
-                        None => {
+                    let slot = match self.sprites[layer_idx].entry(id) {
+                        std::collections::hash_map::Entry::Occupied(o) => o.into_mut(),
+                        std::collections::hash_map::Entry::Vacant(v) => {
+                            let Some(name) = ctx.graphics.table(gfx_kind).get(&id) else {
+                                continue;
+                            };
+                            let path = match gfx_kind {
+                                GraphicsKind::Skin => ctx.textures.get_skin_texture(name),
+                                GraphicsKind::Face => ctx.textures.get_face_texture(name),
+                                GraphicsKind::Hat => ctx.textures.get_hat_texture(name),
+                            };
+                            let Some(path) = path else { continue };
                             let (handle, tex_width) = host.create_sprite(
                                 id,
                                 child_kind,
-                                tex_path,
+                                path,
                                 SPRITE_TEXTURE_FILTER,
                                 SPRITE_FLIP_V,
                             );
-                            self.sprites.insert(
-                                key,
-                                SpriteSlot {
-                                    handle,
-                                    texture_path: tex_path.to_owned(),
-                                    tex_width,
-                                },
-                            );
-                            (handle, tex_width)
+                            v.insert(SpriteSlot { handle, tex_width })
                         }
                     };
-
+                    let (handle, tex_width) = (slot.handle, slot.tex_width);
                     if alive {
                         let transform =
                             sprite_transform(ctx.size, ctx.team_overview, tex_width, pos[0], pos[1]);
@@ -1124,24 +1098,24 @@ impl EntityDrawerCore {
             }
         }
 
-        self.sprites.retain(|&(id, _), slot| {
-            if live_ids.contains(&id) {
-                true
-            } else {
-                host.queue_free_node(slot.handle);
-                false
-            }
-        });
+        self.dirty = false;
+        for table in &mut self.sprites {
+            table.retain(|&id, slot| {
+                let keep = ctx.pos_mgr.get_position(id).is_some();
+                if !keep {
+                    host.queue_free_node(slot.handle);
+                }
+                keep
+            });
+        }
         self.name_labels.retain(|&id, &mut handle| {
-            if live_ids.contains(&id) {
-                true
-            } else {
+            let keep = ctx.pos_mgr.get_position(id).is_some();
+            if !keep {
                 host.queue_free_node(handle);
-                false
             }
+            keep
         });
 
-        self.dirty = false;
         host.queue_redraw();
     }
 
@@ -1208,10 +1182,9 @@ mod node_class {
 //! 四个子节点 getter 与 `update_sprite` 锚在 `src/entity_drawer.rs`。
 //!
 //! 实机从当前客户端模块读待提交名单、本地归属、回合和标签。
-//! 位置、外观与死亡记录经 `sync_live_entities` 输入。客户端仍以快照变化、平面刷新
-//! 和尺寸变化置脏，独立的 `pos_*`、`kernel_*`、`gate_*`、`set_ring` 接口供无后端检查。
-//! `GraphwarTextureLoader` 的纹理路径适配用户本地解包目录，资源缺失时保留检查用纯色。
-//! 证据范围与差异见 `docs/16-client.md` §87。
+//! 实机订阅六条后端事件。process 读位置、生命、计时和共用贴图加载器，按需查询外观。
+//! 独立的 `pos_*`、`kernel_*`、`gate_*`、`set_ring` 接口和缺图纯色仅供无后端检查。
+//! 证据范围与差异见 `docs/16-client.md` §87 和 §109。
 //!
 //! # 怎么打开
 //!
@@ -1262,7 +1235,7 @@ mod node_class {
 //!   pos_remove(id: int) -> bool                   # 删一格（只认 tag 14，不发事件）
 //!   pos_count() -> int
 //!   pos_ids_raw() -> PackedInt64Array             # get_all_positions() 的原序（**散列序**，观测用）
-//!   pos_ids_sorted() -> PackedInt64Array          # 排序版（id 升序；`_draw` 用的就是这个）
+//!   pos_ids_sorted() -> PackedInt64Array          # 排序版（id 升序，用于诊断）
 //!   pos_get_position(id: int) -> PackedFloat64Array   # [pos_x, pos_y, radius]
 //!   pos_drawn_ids() -> PackedInt64Array           # 最近一次 `_draw` 实际画的 id 顺序
 //!   pos_event_count() -> int                      # 表的事件队列长度（set_position 每条 +1）
@@ -1346,7 +1319,9 @@ use crate::graphwar_life_manager::{
 use crate::graphwar_plane_pos_manager::{
     GraphwarPlanePosManager, PlanePos, ENTITY_REMOVED_EVENT_TAG,
 };
-use crate::graphwar_texture_loader::{GraphwarTextureLoader, TextureKind};
+use crate::graphwar_texture_loader::{GodotTextureLoader, GraphwarTextureLoader, TextureKind};
+use crate::graphwar_game_client::GraphwarGameClient;
+use crate::graphwar_root_node::GraphwarRootNode;
 use crate::_scaffold::turn_probe::TurnProbe as TurnManager;
 use crate::graphwar_turn_manager::{Team, TurnMode};
 use crate::player_showcase::{DEFAULT_FACE, DEFAULT_HAT, DEFAULT_SKIN};
@@ -1562,7 +1537,7 @@ fn load_asset_texture(assets_root: &str, res_path: &str) -> Option<(String, Gd<T
 // 3. 实体显示数据
 // ---------------------------------------------------------------------------
 
-/// 供客户端快照和独立绘制检查传入的显示数据。节点句柄分属 EntityDrawer 的四张表。
+/// 供无后端的独立绘制检查传入的显示数据。节点句柄分属 EntityDrawer 的四张表。
 struct EntityDisplay {
     /// 活体 ColorInfo 对应的颜色。独立绘制探针可回退到 team_color。
     ring_color: Option<entity_drawer::Color>,
@@ -1786,8 +1761,8 @@ pub struct EntityDrawer {
     /// 资产根目录（`res://`）。默认 [`DEFAULT_ASSETS_ROOT`]。
     ///
     /// **这是我方接线**：原版没有这个属性——贴图由 `GraphwarRootNode` 构造的那一个
-    /// `GraphwarTextureLoader` 统一加载（`INode::init`，arm64 `0x39a44c`）。本切片还没有那个
-    /// 持有者，所以每个实例自己读盘。把它设成空串就等价于"这台机器没有 `client/assets/`"，
+    /// `GraphwarTextureLoader` 统一加载（`INode::init`，arm64 `0x39a44c`）。
+    /// 独立预览把根目录设为空串时模拟机器缺少 `client/assets/`，
     /// 验收脚本用这一手**在任何机器上**都能断言退化分支。
     #[export]
     assets_root: GString,
@@ -1804,7 +1779,7 @@ pub struct EntityDrawer {
     #[export]
     show_ring_arrows: bool,
 
-    /// 当前帧显示输入，不持有节点。
+    /// 无后端时的显示输入，不持有节点。
     entities: BTreeMap<i64, EntityDisplay>,
 
     /// `GraphwarTextureLoader` 的三张表：名字 → `res://skins|faces|hats/*.svg`。
@@ -1816,9 +1791,9 @@ pub struct EntityDrawer {
     /// 贴图缓存：`(种类, 名字)` → `Gd<Texture2D>`（**每个类实例一份**）。
     ///
     /// 原版是 loader 里的三张 `HashMap<String, Gd<Texture2D>>`（全二进制共享一份，挂在
-    /// `GraphwarRootNode +0x16a0` 的 `Rc<RefCell<…>>` 里）。这里退化成每实例一份，键多带一个
+    /// `GraphwarRootNode +0x16a0` 的 `Rc<RefCell<…>>` 里）。独立预览的键多带一个
     /// 「种类」——因为同一个名字（`no_face` / `bot_0` 这种）在 skins 与 faces 两张表里都有，
-    /// 光用名字会串表。**我方化简**（共享那一层要等 `GraphwarRootNode` 接上）。
+    /// 光用名字会串表。实机直接使用共享加载器。
     textures: BTreeMap<(u8, String), Gd<Texture2D>>,
 
     /// 从磁盘加载成功的贴图数（观测点：验收脚本拿它区分"真贴图"与"纯色兜底"）。
@@ -1916,7 +1891,7 @@ impl IControl for EntityDrawer {
             // 原版箭头与弧各有各的门（见字段文档）；默认发箭头 = 与上一轮行为逐字相同。
             show_ring_arrows: true,
             entities: BTreeMap::new(),
-            // 原版这个对象由 `GraphwarRootNode` 构造一次（arm64 `0x39a44c`）；本切片每实例一份。
+            // 独立预览使用。实机共用根节点加载器（arm64 0x39a44c）。
             loader: GraphwarTextureLoader::new(),
             textures: BTreeMap::new(),
             loaded_textures: 0,
@@ -1956,7 +1931,7 @@ impl IControl for EntityDrawer {
     /// `_ready`：原版在这里连 `resized` 信号（[`entity_drawer::RESIZED_SIGNAL`] →
     /// [`entity_drawer::RESIZED_HANDLER`]）并订 6 个后端事件（[`entity_drawer::READY_EVENTS`]）。
     ///
-    /// 信号在这里连接。实机通过平面和快照差异标记刷新，六条订阅的接线仍有差异。
+    /// Linux 0x4b41be 先标记待刷新，随后注册六个独立捕获。
     ///
     /// 这里**没有** `set_process(true)`，两条理由：
     ///
@@ -1977,6 +1952,19 @@ impl IControl for EntityDrawer {
             // 连不上不是致命错（`resized` 只影响"窗口变大后重摆"，`process` 每帧也会摆）。
             godot_warn!("EntityDrawer::ready 连接 resized 失败: {err:?}");
         }
+        self.kernel_dirty = true;
+        let Some(root) = self.scene_root() else { return };
+        let backend = root.bind().backend.clone();
+        self.backend = Some(Rc::downgrade(&backend));
+        let mut backend = backend.borrow_mut();
+        for event in entity_drawer::READY_EVENTS {
+            // 0x95e318..0x95e3e0。每份捕获独立，六个 +32 槽都指向 0x4b4990。
+            let mut drawer = self.to_gd();
+            backend.subscribe_to_event(event, move |_| {
+                drawer.bind_mut().kernel_dirty = true;
+            });
+            self.kernel_subscriptions += 1;
+        }
     }
 
     /// 原版 `0x4b4b60` 对脏帧更新三层，死亡标签在非脏帧也要继续淡出。
@@ -1986,8 +1974,18 @@ impl IControl for EntityDrawer {
     /// 子节点（sprite / 标签）不受影响：它们自己有自己的 `NOTIFICATION_DRAW`。
     fn process(&mut self, _delta: f64) {
         self.process_calls += 1;
-        self.layout_entities(self.kernel_dirty || self.backend.is_none());
-        self.kernel_dirty = false;
+        if let Some(backend) = self.backend.as_ref() {
+            let Some(backend) = backend.upgrade() else { return };
+            let backend = backend.borrow();
+            let Some(client) = backend.client.as_ref() else { return };
+            let Some(root) = self.scene_root() else { return };
+            let loader = root.bind().texture_loader();
+            self.show_names = root.bind().play_screen_show_names();
+            self.layout_live_entities(client, &loader.borrow());
+        } else {
+            self.layout_entities(true);
+            self.kernel_dirty = false;
+        }
         self.base_mut().queue_redraw();
     }
 
@@ -2099,83 +2097,93 @@ impl IControl for EntityDrawer {
 }
 
 impl EntityDrawer {
-    /// 原版通过根节点取当前客户端。只保存后端弱引用，换局后重新查询九个模块。
-    pub(crate) fn set_backend(
-        &mut self,
-        backend: &Rc<RefCell<crate::graphwar_backend::GraphwarBackend>>,
-    ) {
-        self.backend = Some(Rc::downgrade(backend));
+    fn scene_root(&self) -> Option<Gd<GraphwarRootNode>> {
+        use crate::graphwar_nodes::GraphwarNodes;
+
+        let node = self.to_gd().upcast::<godot::classes::Node>();
+        // 实机平面来自原版场景，独立绘制探针和动态预览保留手动输入。
+        node.get_parent()?.get_owner()?;
+        GraphwarNodes::get_node_by_name::<GraphwarRootNode>(node.clone(), "GraphwarRootNode")
+            .filter(|root| root.is_ancestor_of(&node))
     }
 
-    /// 承接客户端位置、外观和生命快照。事件脏帧与快照变化均只触发一次整表布局。
-    /// 死亡的第 0 刻也必须进入隐藏分支。无死亡记录时跳过标签淡出。
-    pub(crate) fn sync_live_entities(
-        &mut self,
-        entities: &[crate::graphwar_game_client::live_runtime::LiveEntityRecord],
-        overview: u32,
-        show_names: bool,
-        tick: u32,
-    ) {
-        let mut dirty = self.kernel_dirty
-            || self.team_overview != i64::from(overview)
-            || self.show_names != show_names;
-        self.team_overview = i64::from(overview);
-        self.show_names = show_names;
+    /// Linux 0x4b4f24 / 0x4b5004。从位置管理器的键集逐个读位置。
+    /// 清理在布局之后，且不受脏标志、死亡状态、外观和士兵归属影响。
+    fn layout_live_entities(&mut self, client: &GraphwarGameClient, loader: &GodotTextureLoader) {
+        use crate::graphwar_tick_handler::GraphwarTickHandler;
 
-        let stale: Vec<_> = self
-            .entities
-            .keys()
-            .copied()
-            .filter(|&id| !entities.iter().any(|e| i64::from(e.entity_id) == id))
-            .collect();
-        for id in stale {
-            self.remove_entity(id);
-        }
-        for e in entities {
-            let id = i64::from(e.entity_id);
-            let board = BoardVec2::new(e.pos_x, e.pos_y);
-            let dead_ticks = (!e.alive).then(|| {
-                e.dead_since_tick
-                    .map(|t| tick.saturating_sub(t))
+        let positions = client.get_module::<GraphwarPlanePosManager>();
+        let life = client.get_module::<LifeState>();
+        let tick = client.get_module::<GraphwarTickHandler>().borrow().current_tick();
+        self.team_overview = i64::from(
+            crate::graphwar_draw_util::GraphwarDrawUtil::get_team_overview(Some(client)).packed(),
+        );
+        let positions = positions.borrow();
+        let life = life.borrow();
+        for id in positions.get_all_positions() {
+            let Some(pos) = positions.get_position(id) else { continue };
+            let dead_ticks = (!is_drawable_alive_byte(life.get_alive(id))).then(|| {
+                life.get_death_tick(id)
+                    .map(|start| tick.saturating_sub(start))
                     .unwrap_or(entity_drawer::DEATH_FADE_TICKS)
             });
-            let color = entity_drawer::Color::from_packed_rgb(e.color.to_u32());
-            let look = || EntityLook {
-                skin: e.skin.clone(),
-                face: e.face.clone(),
-                hat: e.hat.clone(),
-            };
-            let Some(entity) = self.entities.get_mut(&id) else {
-                self.entities.insert(
-                    id,
-                    EntityDisplay {
-                        ring_color: Some(color),
-                        look: look(),
-                        board,
-                        name: GString::from(e.name.as_str()),
-                        dead_ticks,
-                    },
-                );
-                dirty = true;
-                continue;
-            };
-            dirty |= entity.board != board || entity.dead_ticks.is_some() != dead_ticks.is_some();
-            entity.board = board;
-            entity.dead_ticks = dead_ticks;
-            let name = GString::from(e.name.as_str());
-            if entity.name != name || entity.ring_color != Some(color) {
-                entity.name = name;
-                entity.ring_color = Some(color);
-                dirty = true;
+            self.layout_entity(
+                i64::from(id),
+                BoardVec2::new(pos[0], pos[1]),
+                dead_ticks,
+                self.kernel_dirty,
+                Some((client, loader)),
+            );
+        }
+        // 0x4b5409 清标志。0x4b5446 再取位置模块，第一次借用仍存活。
+        self.kernel_dirty = false;
+        let positions = client.get_module::<GraphwarPlanePosManager>();
+        let positions = positions.borrow();
+        for table in &mut self.sprites {
+            Self::remove_sprites_from_hashmap(table, &positions);
+        }
+        Self::remove_labels_from_hashmap(&mut self.name_labels, &positions);
+    }
+
+    /// 0x4b548c / 0x4b5498 / 0x4b54a7 → 0x444570。见 macos_retain.tsv。
+    fn remove_sprites_from_hashmap(
+        sprites: &mut HashMap<u32, Gd<Sprite2D>>,
+        positions: &GraphwarPlanePosManager,
+    ) {
+        sprites.retain(|&id, sprite| {
+            if positions.get_position(id).is_some() {
+                return true;
             }
-            if entity.look.skin != e.skin || entity.look.face != e.face || entity.look.hat != e.hat {
-                entity.look = look();
-                self.refresh_textures(id);
-                dirty = true;
+            sprite.queue_free();
+            false
+        });
+    }
+
+    /// 0x4b54b6 → 0x444380。死亡淡出的标签也保留到位置退出。
+    fn remove_labels_from_hashmap(
+        labels: &mut HashMap<u32, Gd<RichTextLabel>>,
+        positions: &GraphwarPlanePosManager,
+    ) {
+        labels.retain(|&id, label| {
+            if positions.get_position(id).is_some() {
+                return true;
+            }
+            label.queue_free();
+            false
+        });
+    }
+
+    /// 根节点断开客户端时，位置管理器也已脱离场景。
+    pub(crate) fn clear_live_nodes(&mut self) {
+        for table in &mut self.sprites {
+            for (_, mut sprite) in table.drain() {
+                sprite.queue_free();
             }
         }
-        self.layout_entities(dirty);
-        self.kernel_dirty = false;
+        for (_, mut label) in self.name_labels.drain() {
+            label.queue_free();
+        }
+        self.kernel_dirty = true;
     }
 
     fn live_rings(
@@ -2373,6 +2381,11 @@ impl EntityDrawer {
     /// 当前持有几个实体。
     #[func]
     fn entity_count(&self) -> i64 {
+        if let Some(backend) = self.backend.as_ref().and_then(|weak| weak.upgrade()) {
+            return backend.borrow().client.as_ref().map_or(0, |client| {
+                client.get_module::<GraphwarPlanePosManager>().borrow().get_all_positions().len() as i64
+            });
+        }
         self.entities.len() as i64
     }
 
@@ -2389,7 +2402,7 @@ impl EntityDrawer {
         if self.backend.is_some() {
             self.kernel_dirty = dirty;
         }
-        // 独立检查可经 pos_info 注入位置。实机直接采用同一帧的客户端快照。
+        // 独立检查可经 pos_info 注入位置。实机由 layout_live_entities 读取位置表。
         let table = if self.backend.is_none() && self.pos_table_enabled {
             self.pos_manager.borrow().positions_sorted()
         } else {
@@ -2403,36 +2416,46 @@ impl EntityDrawer {
                 .find(|(key, _)| i64::from(*key) == id)
                 .map(|(_, pos)| BoardVec2::new(pos[0], pos[1]))
                 .unwrap_or(entity.board);
-            let dead_ticks = entity.dead_ticks;
-            if dirty {
-                // 0x4b503b..0x4b52c3。死亡只隐藏三层，缓存到实体离开位置表才释放。
-                let sprites = [
-                    self.get_entity_skin_sprite(id),
-                    self.get_entity_face_sprite(id),
-                    self.get_entity_hat_sprite(id),
-                ];
-                for mut sprite in sprites.into_iter().flatten() {
-                    if dead_ticks.is_some() {
-                        sprite.set_visible(false);
-                    } else {
-                        self.update_sprite(&mut sprite, board);
-                    }
+            self.layout_entity(id, board, entity.dead_ticks, dirty, None);
+        }
+    }
+
+    fn layout_entity(
+        &mut self,
+        id: i64,
+        board: BoardVec2,
+        dead_ticks: Option<u32>,
+        dirty: bool,
+        live: Option<(&GraphwarGameClient, &GodotTextureLoader)>,
+    ) {
+        if dirty {
+            // 0x4b503b..0x4b52c3。死亡只隐藏已有图层，缓存到实体离开位置表才释放。
+            let sprites = [
+                self.get_entity_skin_sprite(id, live),
+                self.get_entity_face_sprite(id, live),
+                self.get_entity_hat_sprite(id, live),
+            ];
+            for mut sprite in sprites.into_iter().flatten() {
+                if dead_ticks.is_some() {
+                    sprite.set_visible(false);
+                } else {
+                    self.update_sprite(&mut sprite, board);
                 }
             }
-            if !dirty && dead_ticks.is_none() {
-                continue;
+        }
+        if !dirty && dead_ticks.is_none() {
+            return;
+        }
+        let Some(mut label) = self.get_entity_name_label(id) else {
+            return;
+        };
+        match dead_ticks {
+            Some(t) if t < entity_drawer::DEATH_FADE_TICKS => {
+                self.update_name_label(&mut label, board, entity_drawer::death_alpha(t));
             }
-            let Some(mut label) = self.get_entity_name_label(id) else {
-                continue;
-            };
-            match dead_ticks {
-                Some(t) if t < entity_drawer::DEATH_FADE_TICKS => {
-                    self.update_name_label(&mut label, board, entity_drawer::death_alpha(t));
-                }
-                None if self.show_names => self.update_name_label(&mut label, board, 1.0),
-                _ if label.is_visible() => label.set_visible(false),
-                _ => {}
-            }
+            None if self.show_names => self.update_name_label(&mut label, board, 1.0),
+            _ if label.is_visible() => label.set_visible(false),
+            _ => {}
         }
     }
 
@@ -2633,7 +2656,7 @@ impl EntityDrawer {
         out
     }
 
-    /// [`GraphwarPlanePosManager::get_all_positions_sorted`]：id 升序 —— **`_draw` 用的就是这个**。
+    /// [`GraphwarPlanePosManager::get_all_positions_sorted`]：id 升序，用于诊断。实机 _draw 读取原表顺序。
     #[func]
     fn pos_ids_sorted(&self) -> PackedInt64Array {
         let mut out = PackedInt64Array::new();
@@ -3176,9 +3199,9 @@ impl EntityDrawer {
     /// 换一个实体的外观（三张贴图的名字），返回 `false` = 没有这个实体。
     ///
     /// **这是我方接线**：原版没有这个 `#[func]`。原版的名字**不在** `EntityDrawer` 的任何字段里——
-    /// `get_entity_{skin,face,hat}_sprite` 每次取图都当场 `get_module::<GraphwarGraphicsManager>`
+    /// `get_entity_{skin,face,hat}_sprite` 缓存未命中时才 `get_module::<GraphwarGraphicsManager>`
     /// 再查那三张表（`+0x18/+0x48/+0x78`，键 = 实体 id），见 `docs/16-client.md` §46.3。
-    /// 真链路（事件 → `kernel_pump` 拉表 → `apply_look`）已经接上；这个入口留给调用方直接指定名字。
+    /// 实机每层精灵第一次创建时读取名字。此接口用于独立预览，允许直接换图。
     ///
     /// 名字就是 `GraphwarTextureLoader` 三张表的键：皮肤 23 个、脸 17 个、帽子 28 个
     /// （`src/graphwar_texture_loader.rs` 的 `SKINS` / `FACES` / `HATS`）。靶子用
@@ -3197,9 +3220,7 @@ impl EntityDrawer {
 
     /// 真正换装的那一半：写 `look` + 三张 `Sprite2D.texture` + 重摆。
     ///
-    /// [`Self::set_entity_look`]（手工入口）与内核拉取（[`Self::kernel_pump`] 的第 ③ 步，
-    /// 原版 `get_entity_*_sprite` 那条路）**共用这一份**，所以两条路的贴图/缩放/relayout
-    /// 一定一致。
+    /// [`Self::set_entity_look`] 与 [`Self::kernel_pump`] 共用这一份预览逻辑。
     fn apply_look(&mut self, id: i64, look: EntityLook) -> bool {
         let Some(entity) = self.entities.get_mut(&id) else {
             return false;
@@ -3214,6 +3235,21 @@ impl EntityDrawer {
     #[func]
     fn entity_look(&self, id: i64) -> PackedStringArray {
         let mut out = PackedStringArray::new();
+        if let Some(backend) = self.backend.as_ref().and_then(|weak| weak.upgrade()) {
+            use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
+            let backend = backend.borrow();
+            let Some(client) = backend.client.as_ref() else { return out };
+            let Ok(key) = u32::try_from(id) else { return out };
+            if client.get_module::<GraphwarPlanePosManager>().borrow().get_position(key).is_none() {
+                return out;
+            }
+            let graphics = client.get_module::<GraphwarGraphicsManager>();
+            let graphics = graphics.borrow();
+            for table in [&graphics.skins, &graphics.faces, &graphics.hats] {
+                out.push(&GString::from(table.get(&key).map_or("", String::as_str)));
+            }
+            return out;
+        }
         let Some(entity) = self.entities.get(&id) else {
             return out;
         };
@@ -3306,8 +3342,12 @@ impl EntityDrawer {
     /// ```
     ///
     /// 返回 `Option<Gd<Sprite2D>>`（表未命中 ⇒ `None`；名字表未命中同样 `None`）。
-    fn get_entity_skin_sprite(&mut self, id: i64) -> Option<Gd<Sprite2D>> {
-        self.entity_sprite(id, EntityChildNode::SkinSprite)
+    fn get_entity_skin_sprite(
+        &mut self,
+        id: i64,
+        live: Option<(&GraphwarGameClient, &GodotTextureLoader)>,
+    ) -> Option<Gd<Sprite2D>> {
+        self.entity_sprite(id, EntityChildNode::SkinSprite, live)
     }
 
     /// 原版 `EntityDrawer::get_entity_face_sprite` —— **x86 `0x4bb0a0` / arm64 `0x4c0b94`**（1236 B）。
@@ -3316,8 +3356,12 @@ impl EntityDrawer {
     /// `cmp qword ptr [rsi+0x90],0` / `lea rdi,[r15+0x98]`（= 脸的**名字**表 `+0x78` + `RcBox` 的 `+0x18`）。
     /// 两条 FDE 尺寸也**逐字节相同**（都是 `0x60d`，`addr_probe.py fde 0x4bb0a0` / `0x4bb6b0`）
     /// ——这是"两个函数是同一段源码的两份实例"的独立旁证。
-    fn get_entity_face_sprite(&mut self, id: i64) -> Option<Gd<Sprite2D>> {
-        self.entity_sprite(id, EntityChildNode::FaceSprite)
+    fn get_entity_face_sprite(
+        &mut self,
+        id: i64,
+        live: Option<(&GraphwarGameClient, &GodotTextureLoader)>,
+    ) -> Option<Gd<Sprite2D>> {
+        self.entity_sprite(id, EntityChildNode::FaceSprite, live)
     }
 
     /// 原版 `EntityDrawer::get_entity_hat_sprite` —— **x86 `0x4b9e70` / arm64 `0x4bfbb0`**（1236 B）。
@@ -3326,8 +3370,12 @@ impl EntityDrawer {
     /// ⚠️ 它的 x86 FDE 比 face/skin 多 **0x1f B**（`0x62c` vs `0x60d`，`addr_probe.py fde`）：
     /// arm64 三份 `st_size` 是**完全相同**的 1236 ⇒ 多出来的是 x86 侧一处展开差异（**未解**，
     /// 缺的证据：逐指令 diff 到具体那 31 字节）。**这一条不影响返回值语义**（表/节点/调用序三者一致）。
-    fn get_entity_hat_sprite(&mut self, id: i64) -> Option<Gd<Sprite2D>> {
-        self.entity_sprite(id, EntityChildNode::HatSprite)
+    fn get_entity_hat_sprite(
+        &mut self,
+        id: i64,
+        live: Option<(&GraphwarGameClient, &GodotTextureLoader)>,
+    ) -> Option<Gd<Sprite2D>> {
+        self.entity_sprite(id, EntityChildNode::HatSprite, live)
     }
 
     /// 原版 `EntityDrawer::get_entity_name_label` —— **x86 `0x4ba4a0` / arm64 `0x4c0084`**（2832 B）。
@@ -3384,17 +3432,33 @@ impl EntityDrawer {
         Some(label)
     }
 
-    fn entity_sprite(&mut self, id: i64, kind: EntityChildNode) -> Option<Gd<Sprite2D>> {
+    fn entity_sprite(
+        &mut self,
+        id: i64,
+        kind: EntityChildNode,
+        live: Option<(&GraphwarGameClient, &GodotTextureLoader)>,
+    ) -> Option<Gd<Sprite2D>> {
         let key = u32::try_from(id).ok()?;
         let index = kind.sprite_index()?;
         if let Some(sprite) = self.sprites[index].get(&key) {
             return Some(sprite.clone());
         }
-        let name = self.entities.get(&id)?.look.name_for(kind)?.to_owned();
+        let texture = if let Some((client, loader)) = live {
+            // 0x4bb7a7..0x4bba59。两次查询都须命中，使用实体本身的 id。
+            let graphics = client.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
+            let graphics = graphics.borrow();
+            match kind {
+                EntityChildNode::SkinSprite => loader.get_skin_texture(graphics.skins.get(&key)?),
+                EntityChildNode::FaceSprite => loader.get_face_texture(graphics.faces.get(&key)?),
+                EntityChildNode::HatSprite => loader.get_hat_texture(graphics.hats.get(&key)?),
+                EntityChildNode::NameLabel => None,
+            }?
+        } else {
+            let name = self.entities.get(&id)?.look.name_for(kind)?.to_owned();
+            self.texture_for(kind, &name)?
+        };
         let mut sprite = Sprite2D::new_alloc();
-        if let Some(texture) = self.texture_for(kind, &name) {
-            sprite.set_texture(&texture);
-        }
+        sprite.set_texture(&texture);
         sprite.set_texture_filter(TextureFilter::LINEAR_WITH_MIPMAPS);
         sprite.set_flip_v(entity_drawer::SPRITE_FLIP_V);
         self.base_mut().add_child(&sprite);
@@ -3527,7 +3591,7 @@ impl EntityDrawer {
     //   └─ 6 × GraphwarBackend::subscribe_to_event   x86 0x514b40 / arm64 0x406e80
     //        pos_info_event / life_info_event / entity_removed_event /
     //        skin|face|hat_graphics_info_event     (entity_drawer::READY_EVENTS)
-    //        ⇒ 六条订阅共用**同一个闭包**   x86 0x4b4990 / arm64 0x4bb378
+    //        ⇒ 六份独立捕获共用一段闭包代码   x86 0x4b4990 / arm64 0x4bb378
     //          闭包体只有一句： self[+0x108] = 1   （x86 0x4b4a13 `mov byte [rax+0x108],1`）
     // process (x86 0x4b4b60) / draw (x86 0x4b2890)
     //   └─ **拉**：PlanePosManager::get_all_positions/get_position（x86 0x3c66a0 / 0x3c62b0）

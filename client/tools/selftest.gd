@@ -3134,17 +3134,24 @@ func _test_fire_fx() -> void:
 	if entities != null:
 		var sprites := 0
 		var labels := 0
-		var named := 0
+		# Level 0 sends all three names for the soldier, only a skin for the target.
+		var layers_match := true
+		var target_count := 0
 		for entity in snap0.get("entities", []):
-			if int(entity.get("owner_id", -1)) >= 0:
-				named += 1
+			var is_target := bool(entity.is_target)
+			if is_target:
+				target_count += 1
+			for layer in 3:
+				var path := String(entities.call("sprite_texture_path", int(entity.id), layer))
+				if path.is_empty() != (is_target and layer != 0):
+					layers_match = false
 		for child in entities.get_children():
 			if child is Sprite2D:
 				sprites += 1
 			elif child is RichTextLabel:
 				labels += 1
-		_expect(sprites == 3 * live_ents and labels == named,
-			"真节点：每个实体三层精灵，只有具名玩家的士兵有标签（%d 层，%d 标签）" % [sprites, labels])
+		_expect(live_ents == 2 and target_count == 1 and layers_match and sprites == 4 and labels == 1,
+			"战役第 0 关：士兵三层和名字，靶子只有皮肤（%d 层，%d 标签）" % [sprites, labels])
 		_expect(int(entities.call("process_call_count")) > 0,
 			"真节点：EntityDrawer 的 `_process` 真在跑（%d 次）" % int(entities.call("process_call_count")))
 	_expect(bool(snap0.get("show_names", false)), "名字：默认开着")

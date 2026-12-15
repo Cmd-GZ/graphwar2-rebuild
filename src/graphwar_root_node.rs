@@ -4683,7 +4683,7 @@ impl GraphwarRootNode {
         self.clear_plane_state();
         if let Some(plane) = &mut self.play_plane {
             let mut drawer = plane.bind().entity_drawer();
-            drawer.bind_mut().sync_live_entities(&[], 0, true, 0);
+            drawer.bind_mut().clear_live_nodes();
         }
         if let Some(psc) = &self.play_screen_control {
             psc.borrow_mut().reset_for_match();
@@ -5286,12 +5286,6 @@ impl GraphwarRootNode {
         if self.live_client.is_none() {
             return;
         }
-        let show_names = self
-            .play_screen_control
-            .as_ref()
-            .map(|p| p.borrow().show_names())
-            .unwrap_or(true);
-
         let (
             now_tick,
             tick_override,
@@ -5304,7 +5298,6 @@ impl GraphwarRootNode {
             end_of_turn_tick,
             turn_limit,
             turn_count,
-            entities,
             pending_fns,
             player_names,
             player_colors,
@@ -5334,7 +5327,6 @@ impl GraphwarRootNode {
                 client.end_of_turn_tick(),
                 client.turn_limit(),
                 client.turn_count(),
-                client.entities_snapshot(),
                 pending_entries,
                 client.player_names_map(),
                 client.player_colors_map(),
@@ -5351,9 +5343,6 @@ impl GraphwarRootNode {
                 board.begin_live_frame();
                 board.set_axis_mode(i64::from(axis_mode.as_u8()));
             }
-            let mut drawer = plane.bind().entity_drawer();
-            drawer.bind_mut().sync_live_entities(&entities, overview, show_names, now_tick);
-
             // 0x4b6339，棋盘从当前客户端读取活跃函数及原始点列。
             plane.bind_mut().feed_and_sync_transform();
         }
@@ -6784,7 +6773,7 @@ impl GraphwarRootNode {
 
     /// 对局屏当前名字显示开关态（原版初值 `true`）。
     #[func]
-    fn play_screen_show_names(&self) -> bool {
+    pub(crate) fn play_screen_show_names(&self) -> bool {
         self.play_screen_control
             .as_ref()
             .map(|p| p.borrow().show_names())

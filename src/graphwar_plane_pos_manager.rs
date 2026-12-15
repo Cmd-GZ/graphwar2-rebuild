@@ -181,7 +181,7 @@
 //! |---|---|---|
 //! | 值类型精确写法（`[f64;3]` vs `(f64,f64,f64)` vs `struct PlanePos{f64×3}`） | **推断**（24 B POD 是**观测**） | 没有任何一处读到字段名/算术；只能由线格式 `PosInfo` 反推 |
 //! | 三个 f64 的**语义**（`pos_x` / `pos_y` / `radius`？） | **推断** | 同上；`protocol.rs` 的字段名来自真实报文，但"表里存的就是这三个"没做点对点验证 |
-//! | `get_all_positions` 的**顺序** | **未知** | 就是 `RawTable` 的迭代序（散列序），原版没有排序调用；跨进程不确定。我方消费方一律走 §8.2 的排序接口 |
+//! | `get_all_positions` 的**顺序** | **未知** | 就是 `RawTable` 的迭代序（散列序），原版没有排序调用；跨进程不确定。实机按表顺序绘制，诊断接口见 §8.2 |
 //! | `PosInfo` 的**字段排布**（`{pos, id}` 还是 `{id, pos}`） | **观测**（`{pos@+8, id@+0x20}`，两架构一致） | — |
 //! | 谁调 `set_position` | **观测**：`graphwar_remote_event_handler`（x86 `0x3e2830` 内 `0x3e3347`）与 `0x465a70`（`locs` 投 `graphwar_level_generator.rs`）；全部 35 个 `get_position` 调用点在 §〇 已列 | — |
 //! | `+0x00` 弱自句柄**谁在用** | **观测**（`new` 里为两条订阅闭包各 `Weak::clone` 一次） | 管理器内部**没有**一处读它；"谁替它订阅"= 它自己（在 `new` 里） |
@@ -231,13 +231,13 @@
 //!
 //! ## 8.2 我方接口（**原版没有这两个方法**）
 //!
-//! 散列序跨帧/跨进程不定 ⇒ 绘制顺序会抖（同一帧的内容一样，但 `draw_arc`/`draw_polygon`
-//! 的先后变，`last_arc` 这类观测口也就不稳定）。任务 41 起，所有消费方都改走：
+//! 原版按散列桶顺序读位置。实机的实体布局和待机环都按当前表顺序遍历。
+//! 以下两个方法仅供需要按 id 排序的快照与诊断使用。
 //!
 //! | 方法 | 返回 | 用途 |
 //! |---|---|---|
 //! | [`GraphwarPlanePosManager::get_all_positions_sorted`] | `Vec<u32>`（id 升序） | **键**的稳定顺序（原版 `get_all_positions` 的排序版） |
-//! | [`GraphwarPlanePosManager::positions_sorted`] | `Vec<(u32, PlanePos)>` | id 与三份 f64 一起给，绘制侧的唯一读表入口 |
+//! | [`GraphwarPlanePosManager::positions_sorted`] | `Vec<(u32, PlanePos)>` | 按 id 返回位置和半径 |
 //!
 //! 两者都**先调原版同名方法再排序**（`get_all_positions()` / `get_position(id)`），
 //! 不是另开一条读 `HashMap` 的路——顺序是唯一被我方改动的量（`推断`不到，直接是口径差异）。

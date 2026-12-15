@@ -2149,3 +2149,36 @@ Linux 在 527 表外补记 `new` 和 `update` 的入口 `0x4c6b40 / 0x4c6cc0`。
 .reference/venv/bin/python tools/replay_callback.py --history --check
 .reference/venv/bin/python tools/test_global_triage.py
 ```
+
+## 76. 从位置记录到实体节点
+
+〔观测〕[后端事件表](../fixtures/drawer_callbacks.tsv)增加 `EntityDrawer::ready` 的六份捕获。Linux `0x4b41be` 在注册前置位。`0x95e318..0x95e3e0` 的六张表分别指向独立的 24 字节环境，共用 `+24 → 0x4d8b00` 和 `+32 → 0x4b4990`。用原版安装的每份捕获分别调用两种入口，检查场景前 `0x110` 字节里仅 `+0x108` 从 0 变 1。Android 和八个 Mac 切片也分别有六张表、同一对入口。Linux 全局表将这两个起点从引擎归属推断改记为闭包及消费入口，不改变 F1。
+
+[节点记录](../fixtures/entity_sprite_truth.jsonl)的 15 帧实际执行了 Linux `process` 和四个 getter，替身只提供引擎接口、指定名字的纹理表和句柄。`0x4bb6b0 / 0x4bb0a0 / 0x4b9e70` 对各层分别查缓存、实体外观名和共享纹理。换外观、死亡、复活和移除后复用同一编号的记录按节点创建 tick 对比。`0x4b5409` 清标志后，`0x4b5446` 再取位置管理器，`0x4b548c / 0x4b5498 / 0x4b54a7` 调用 `0x444570`，`0x4b54b6` 调用 `0x444380`。逐表检查每个桶都在 `0x444658 / 0x444468` 查询了 `get_position`。方法名来自 [Mac 闭包实参](19-android.md#8-从闭包实参找父方法)。
+
+401 份冻结回放中，按文件顺序合并同 tick 的连续记录，统计位置首次进入、至该组末尾仍在表内的 2274 个实例。移除后重新出现另计。按当时收到的类型与外观事件分类如下。此处不推算实际出现在屏幕上的帧数。
+
+| 已收到的类型 | 外观齐全 | 皮肤和脸 | 仅皮肤 | 尚无外观 |
+|---|---:|---:|---:|---:|
+| 士兵 | 1579 | 31 | 10 | 442 |
+| 靶子 | 0 | 0 | 127 | 0 |
+| 尚未收到类型 | 81 | 0 | 0 | 4 |
+
+〔逐位〕冻结回放 `1782640359` 的靶子 350 在 3515 收到死亡。Linux 原版 `set_visible` 的返回地址在显示时为 `0x4b9798`，隐藏时为 `0x4b521b`。实际显示帧可跨越多刻。第一轮读到的隐藏帧播放器 tick 为 3517，第二轮为 3516。原版与复原端在 Vulkan Forward+、1920×1160、2D 4× MSAA 下，[固定样本](../fixtures/entity_raster_truth.tsv) 3478、3597 与独立重采 3463、3590 的 `[1036,1100) × [508,572)` 区域 RGB 分别完全相同。仅校验靶子附近。两端的播放与跳转路径不同，士兵周围的回合环不在此区域。
+
+```bash
+.reference/venv/bin/python tools/drawer_callbacks.py --history --check
+.reference/venv/bin/python tools/entity_sprite_oracle.py --check
+.reference/venv/bin/python tools/entity_layout_oracle.py --check
+.reference/venv/bin/python tools/entity_ring_oracle.py --check
+python3 tools/entity_replays.py --snapshot .reference/replays/gw2-replays-snapshot/replays
+
+work=$(mktemp -d)
+screen="-screen 0 1920x1160x24 -nolisten tcp"
+xvfb-run -a -s "$screen" python3 tools/entity_raster.py check "$work/check"
+xvfb-run -a -s "$screen" .reference/venv/bin/python tools/entity_raster.py capture "$work/original"
+python3 tools/entity_raster.py measure "$work/original" > "$work/new.tsv"
+xvfb-run -a -s "$screen" python3 tools/entity_raster.py check "$work/new" --reference "$work/new.tsv"
+```
+
+采集器向独立用户目录只放入这一份回放。复原端走 `live_start_replay_path`，跳到实测暂停时刻，额外检查靶子皮肤节点的可见状态及另两层缺席。无头回归见 `client/tools/entity_replay_check.gd`。

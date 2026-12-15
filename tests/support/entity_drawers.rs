@@ -389,3 +389,71 @@ fn name_lookup_style_cache_and_retain_match_linux_getter() {
         assert_eq!(args, expected);
     }
 }
+
+#[test]
+fn original_sprite_cache_and_four_retain_passes() {
+    let mut scene = Scene::new();
+    let pos = scene.module::<GraphwarPlanePosManager>();
+    let life = scene.module::<LifeState>();
+    let gfx = scene.module::<GraphwarGraphicsManager>();
+    let names = scene.module::<GraphwarNameManager>();
+    let colors = scene.module::<GraphwarColorManager>();
+    let soldiers = scene.module::<SoldierTable>();
+    let clock = scene.module::<GraphwarTickHandler>();
+    let textures = GraphwarTextureLoader::new();
+    let mut nodes = std::collections::HashMap::new();
+    for line in include_str!("../../fixtures/entity_sprite_truth.jsonl").lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let tick = row["tick"].as_u64().unwrap();
+        scene.step(tick as f64, &row["input"]);
+        if row["dirty"] == true {
+            scene.drawer.mark_dirty();
+        }
+        let ctx = EntityProcessContext {
+            size: EntVec2::new(712.25, 427.75),
+            team_overview: 0,
+            show_names: true,
+            pos_mgr: &pos.borrow(),
+            life: &life.borrow(),
+            graphics: &gfx.borrow(),
+            names: &names.borrow(),
+            colors: &colors.borrow(),
+            soldiers: &soldiers.borrow(),
+            tick_handler: &clock.borrow(),
+            textures: &textures,
+        };
+        let host = &mut scene.host;
+        scene.drawer.process_live(&ctx, host);
+        for (h, id, layer, path, filter, flip) in host.sprites_created.drain(..) {
+            assert_eq!((filter, flip), (4, true));
+            let key = std::path::Path::new(&path).file_stem().unwrap().to_str().unwrap();
+            nodes.insert(h, (id, layer.sprite_index().unwrap(), tick, Some(key.to_owned()), true));
+        }
+        for (h, id, _) in host.labels_created.drain(..) {
+            nodes.insert(h, (id, 3, tick, None, true));
+        }
+        for (h, _, shown) in host.sprite_updates.drain(..) {
+            nodes.get_mut(&h).unwrap().4 = shown;
+        }
+        for (h, shown) in host.sprite_vis.drain(..) {
+            nodes.get_mut(&h).unwrap().4 = shown;
+        }
+        for (h, shown) in &host.visible_labels {
+            if let Some(n) = nodes.get_mut(h) {
+                n.4 = *shown;
+            }
+        }
+        let mut freed = Vec::new();
+        for h in host.freed.drain(..) {
+            let (id, index, ..) = nodes.remove(&h).expect("freed a missing node");
+            freed.push((id, index));
+        }
+        // The fixture removes at most one entry from each table. No claim
+        // about bucket order for several removals from the same HashMap.
+        assert_eq!(json!(freed), row["freed"], "tick {tick}");
+        let mut live: Vec<_> = nodes.values().collect();
+        live.sort_unstable();
+        assert_eq!(json!(live), row["nodes"], "tick {tick}");
+    }
+    assert!(nodes.is_empty());
+}

@@ -7,6 +7,7 @@ No game files or captured frames are written to the repository fixtures.
 """
 import argparse
 import csv
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -46,7 +47,8 @@ rpc.exports = { read() { return state; } };
 """
 
 
-def capture(out):
+@contextmanager
+def playback(out, probe, seed=None):
     import frida
 
     if any(out.iterdir()):
@@ -57,7 +59,10 @@ def capture(out):
     # The list order and screen positions are the same as --flow replay --seed-replays.
     display = os.environ["DISPLAY"]
     home = str(out / "home")
-    fc.seed_replays("original", home)
+    if seed is None:
+        fc.seed_replays("original", home)
+    else:
+        fc.seed_replays("original", home, seed.parent, (seed.name,))
     proc, env, title, log = fc.start_game(
         "original", display, home, str(out / "orig.log"),
         ["--display-driver", "x11", "--audio-driver", "Dummy", "--max-fps", "60"])
@@ -70,12 +75,24 @@ def capture(out):
             raise ValueError(f"unexpected window geometry {geo}")
         time.sleep(1.5)
         session = frida.attach(proc.pid)
-        script = session.create_script(READ_FRAME)
+        script = session.create_script(probe)
         script.on("message", lambda msg, _: print(msg))
         script.load()
         sample = script.exports_sync.read
-        fc.click(env, fc.REPLAYS_BTN, 1.25)
-        fc.click(env, fc.REPLAY_ROW1_PLAY["original"], 1.2)
+        try:
+            fc.click(env, fc.REPLAYS_BTN, 1.25)
+            fc.click(env, fc.REPLAY_ROW1_PLAY["original"], 1.2)
+            yield env, win, sample
+        finally:
+            script.unload()
+            session.detach()
+    finally:
+        fc.kill_proc(proc)
+        log.close()
+
+
+def capture(out):
+    with playback(out, READ_FRAME) as (env, win, sample):
         if sample()["tick"] != 558:
             raise ValueError("expected the first checkpoint of 1793897298")
         # UI latency can change the pause time. Record the stable sub-tick,
@@ -98,11 +115,6 @@ def capture(out):
             print(a)
             fc.snap(env, win, str(out / f"{tick}.png"))
             (out / f"{tick}.json").write_text(json.dumps(a) + "\n", encoding="utf-8")
-        script.unload()
-        session.detach()
-    finally:
-        fc.kill_proc(proc)
-        log.close()
 
 
 def region(path, rect):
@@ -144,20 +156,16 @@ def measure(out):
     writer.writerows(rows)
 
 
-def check(out, reference, compatibility):
-    with reference.open(encoding="utf-8") as src:
-        rows = list(csv.DictReader(src, delimiter="\t"))
-    if len(rows) != 4 or len({row["tick"] for row in rows}) != 4:
-        raise ValueError("expected four distinct ticks")
+def render_rebuild(out, replay, expectations, compatibility=False):
     engine = os.path.abspath(fc.GODOT)
     args = [engine, "--path", fc.CLIENT, "--display-driver", "x11", "--resolution", "1920x1160",
             "--position", "0,0", "--audio-driver", "Dummy", "--max-fps", "60"]
     if compatibility:
         args += ["--rendering-method", "gl_compatibility"]
     args += ["--script", str(Path(__file__).with_name("curve_frame.gd").resolve()), "--",
-             str(Path(fc.SNAPSHOT) / REPLAY), str(out)]
-    for row in rows:
-        args += [row["ftick"], row["points"]]
+             str(replay), str(out)]
+    for tick, item in expectations:
+        args += [str(tick), str(item)]
     with TemporaryDirectory(dir=out) as tmp:
         env = dict(os.environ, HOME=tmp, XDG_DATA_HOME=tmp + "/data",
                    XDG_CACHE_HOME=tmp + "/cache", XDG_CONFIG_HOME=tmp + "/config")
@@ -166,6 +174,15 @@ def check(out, reference, compatibility):
     print(result.stdout, end="")
     if result.returncode or "ERROR:" in result.stdout or "CAPTURE_DONE" not in result.stdout:
         raise ValueError("replay render failed")
+
+
+def check(out, reference, compatibility):
+    with reference.open(encoding="utf-8") as src:
+        rows = list(csv.DictReader(src, delimiter="\t"))
+    if len(rows) != 4 or len({row["tick"] for row in rows}) != 4:
+        raise ValueError("expected four distinct ticks")
+    render_rebuild(out, Path(fc.SNAPSHOT) / REPLAY,
+                   [(r["ftick"], r["points"]) for r in rows], compatibility)
     matched = True
     for row in rows:
         tick = row["tick"]

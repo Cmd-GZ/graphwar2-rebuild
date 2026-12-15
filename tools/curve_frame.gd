@@ -1,14 +1,37 @@
 extends SceneTree
 ## Replay an existing recording on the live Rust path, then read back the viewport.
+## Each tick takes either a curve point count or a visible:<id> / hidden:<id>
+## expectation for a single-layer target with a distinct skin texture.
 
 func _initialize() -> void:
 	run.call_deferred()
 
 
+func check_target(plane: Node, expected: String) -> bool:
+	var fields := expected.split(":")
+	if fields.size() != 2 or fields[0] not in ["visible", "hidden"] or not fields[1].is_valid_int():
+		return false
+	var id := int(fields[1])
+	var drawer: Control = plane.call("entity_drawer")
+	var skin := String(drawer.call("sprite_texture_path", id, 0))
+	if skin.is_empty():
+		return false
+	for index in [1, 2]:
+		if not String(drawer.call("sprite_texture_path", id, index)).is_empty():
+			return false
+	var matches := 0
+	for child in drawer.get_children():
+		if child is Sprite2D and child.texture != null and child.texture.resource_path == skin:
+			if child.visible != (fields[0] == "visible"):
+				return false
+			matches += 1
+	return matches == 1
+
+
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() < 4 or args.size() % 2 != 0:
-		push_error("Expected recording, output directory and fractional tick / point count pairs")
+		push_error("Expected recording, output directory and tick / expectation pairs")
 		quit(2)
 		return
 	var main: Node = load("res://scenes/main.tscn").instantiate()
@@ -47,6 +70,13 @@ func run() -> void:
 			push_error("Cannot read or save the viewport")
 			quit(1)
 			return
+		if not args[i + 1].is_valid_int():
+			if not check_target(plane, args[i + 1]):
+				push_error("Target visibility mismatch at %d: %s" % [got, args[i + 1]])
+				quit(1)
+				return
+			print("TARGET ", got, " ", args[i + 1])
+			continue
 		var pts: PackedVector2Array = main.call("live_plane_points")
 		if pts.size() != int(args[i + 1]):
 			push_error("Wrong point count at %d, got %d" % [got, pts.size()])

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Follow the two slots of the Plane, EffectDrawer and Backend event callbacks.
+"""Follow the two slots of the Plane, EntityDrawer, EffectDrawer and Backend callbacks.
 
 Observe the tables actually installed by Linux ready and subscribe_to_event_with_id.
 Run each reusable / consuming pair against the same controlled input. On Android
@@ -19,12 +19,16 @@ from plane_oracle import PlaneOracle, cases, DI, SI, DX, R8, CX, HIGH_BIT
 
 OUT = ROOT / 'fixtures/drawer_callbacks.tsv'
 PLANE = 'graphwar_plane', 'GraphwarPlane', 'ready'
+ENTITY = 'entity_drawer', 'EntityDrawer', 'ready'
 EFFECT = 'effect_drawer', 'EffectDrawer', 'ready'
 BACKEND = 'graphwar_backend', 'GraphwarBackend', 'subscribe_to_event_with_id'
 PARENTS = {
     PLANE: (0x4b7a70, [('add_obstacle_event', 40), ('destroy_obstacle_event', 41),
                        ('clear_obstacles_event', 39)]),
     EFFECT: (0x4e25b0, [('effect_info_event', 44), ('tick_event', 0)]),
+    ENTITY: (0x4b4130, [('pos_info_event', 26), ('life_info_event', 27),
+                        ('entity_removed_event', 14), ('skin_graphics_info_event', 51),
+                        ('face_graphics_info_event', 53), ('hat_graphics_info_event', 55)]),
     BACKEND: (0x515320, [('event_proxy', None)]),
 }
 
@@ -38,7 +42,14 @@ def installed(g, key):
         captures[role] = u.reg_read(R8), u.reg_read(CX)
 
     g.trace(0x514b40, subscribe)
-    if key == PLANE:
+    if key == ENTITY:
+        g.hook(0x4b1800, g.plane_base)
+        g.hook(0x44b3c0, g.cast)
+        g.hook(0x409a10, g.plane_node)
+        g.invoke(0x4b4130, g.scene)
+        assert g.calls == ['on_resized', 'resized'] and g.rd(g.scene + 0x108, 1) == b'\x01'
+        assert len({env for _, env in captures.values()}) == 6
+    elif key == PLANE:
         g.frame(*next(cases()))
         assert g.rects() == []
     else:
@@ -58,6 +69,9 @@ def drawer(g, key):
         for i, pc in enumerate((body, once)):
             x, y = (1., 2.) if tag == 40 else (-1., -2.)
             g.wr(ev, struct.pack('<Q3d', HIGH_BIT + tag, x, y, 0.875))
+            if key == ENTITY:
+                g.wr(g.scene + 0x108, b'\x00')
+                before = g.rd(g.scene, 0x110)
             if key == EFFECT:
                 g.wr(ev + 24, struct.pack('<I', 17 + i))
                 g.visits.clear()
@@ -65,7 +79,9 @@ def drawer(g, key):
             copy = g.alloc(size)
             g.wr(copy, g.rd(env, size))
             g.invoke(pc, copy if pc == once else env, ev)
-            if key == PLANE:
+            if key == ENTITY:
+                assert g.rd(g.scene, 0x110) == before[:0x108] + b'\x01' + before[0x109:]
+            elif key == PLANE:
                 if tag == 39:
                     additions = [(0, 0, 1000, 600)]
                 else:
@@ -141,7 +157,7 @@ def rows():
     ctx, a = Ctx(SO_DEFAULT), AndroidOracle()
     symbols = list(tsv('denom_outside.tsv'))
     for key, (caller, roles) in PARENTS.items():
-        g = {PLANE: PlaneOracle, EFFECT: Drawer, BACKEND: Probe}[key]()
+        g = {PLANE: PlaneOracle, ENTITY: PlaneOracle, EFFECT: Drawer, BACKEND: Probe}[key]()
         tables = proxies(g) if key == BACKEND else drawer(g, key)
         lo, hi = ctx.fde_extent(caller)
         assert lo == caller

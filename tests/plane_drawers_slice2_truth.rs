@@ -344,9 +344,6 @@ impl EntityDrawerHost for RecordingEntityHost {
         ));
         (h, 128)
     }
-    fn set_sprite_texture(&mut self, _handle: u64, _texture_path: &str) -> u32 {
-        128
-    }
     fn update_sprite(&mut self, handle: u64, transform: SpriteTransform, visible: bool) {
         self.sprite_updates.push((handle, transform, visible));
     }
