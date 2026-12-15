@@ -97,6 +97,9 @@ func start():
 	if net.listen(0, "127.0.0.1") != OK:
 		return stop_test("cannot bind loopback")
 	await pause_for(100)
+	if OS.get_environment("GW2_INPUT_PROBE") == "popup":
+		button("multiplayer").emit_signal("pressed")
+		await pause_for(100)
 	button("join_ip").emit_signal("pressed")
 	await pause_for(100)
 	var address = scene.find_child("JoinIpIpLineEdit", true, false)
@@ -157,6 +160,8 @@ func start():
 			await run_probe()
 		"edit":
 			await edit_after_submit()
+		"popup":
+			await check_exit_popup()
 		"late":
 			key(KEY_X, 120)
 			await sample("before")
@@ -172,6 +177,37 @@ func start():
 	net.stop()
 	print("DONE ", probe)
 	quit(0)
+
+func check_exit_popup():
+	var confirm = scene.find_child("ConfirmPlayExitPopUp", true, false)
+	var offset = play.find_child("OffsetLabel", true, false)
+	var setup_screen = scene.find_child("GameSetup", true, false)
+	button("ask_exit_play").emit_signal("pressed")
+	await pause_for(120)
+	print("POPUP ", JSON.stringify(["open", play.is_visible_in_tree(), confirm.is_visible_in_tree()]))
+	var y := 0
+	for state in ["CalculatingResults", "SynchronizingResults", "ExecutingResults", "WaitingForFunctions"]:
+		y += 1
+		# The following position update marks delivery of this packet group.
+		send([{"GameStateInfo": {"game_state":state}},
+			{"PosInfo": {"entity_id":71,"pos_x":-4.0,"pos_y":y,"radius":0.4}}])
+		var deadline := Time.get_ticks_msec() + 2000
+		# Local function is 6. Offset is soldier y minus f(0).
+		var expected := " - %d.000 " % (6 - y)
+		while offset.text != expected:
+			await pause_for(25)
+			edit.call("force_update_cb")
+			if Time.get_ticks_msec() > deadline:
+				return stop_test("marker %s got %s" % [state, offset.text])
+		await pause_for(80)
+		print("POPUP ", JSON.stringify([state, play.is_visible_in_tree(), confirm.is_visible_in_tree()]))
+	send([{"GameStateInfo": {"game_state":"Setup"}}])
+	var stop := Time.get_ticks_msec() + 2000
+	while not setup_screen.is_visible_in_tree():
+		await pause_for(20)
+		if Time.get_ticks_msec() > stop:
+			return stop_test("failed to return to GameSetup")
+	print("POPUP ", JSON.stringify(["Setup", play.is_visible_in_tree(), confirm.is_visible_in_tree()]))
 
 func edit_after_submit():
 	key(KEY_X, 120)

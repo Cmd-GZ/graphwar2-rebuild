@@ -985,8 +985,8 @@ impl AppMode {
 /// 原版 8 态客户端/对局状态（`0..=7`）。
 ///
 /// 在 `GraphwarRootNode` 中，`[+0x1705]` 存的是 `Option<GraphwarGameState>`：
-/// Rust 对 8 变体 `u8` 枚举采用 1 字节 niche 编码，**`8` 即 `Option::None`**（当
-/// `backend.game_client` 为 `None` 时）。这一结论完整关闭了 `CONFLICTS.md` C-09。
+/// Linux、Windows、Android 2.0.60 在无客户端时写 `8`。macOS 两种架构写 `0xff`。
+/// 以下原始字节编解码按 Linux，业务逻辑直接持有 `Option`。见 `CONFLICTS.md` C-09。
 /// 档位：**逐位/观测**。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -1001,7 +1001,7 @@ pub enum GraphwarGameState {
     Disconnected = 7,
 }
 
-/// `Option<GraphwarGameState>::None` 的 1 字节 niche 编码值（构造期写入 `+0x1705` 的 `0x08`）。
+/// Linux `Option<GraphwarGameState>::None` 的 1 字节 niche 编码值（构造期写入 `+0x1705` 的 `0x08`）。
 pub const GAME_STATE_NONE_NICHE: u8 = 8;
 
 /// 全部 8 个有效对局状态（按判别值升序）。
@@ -1170,7 +1170,13 @@ pub fn process_game_state_transition<H: GameStateTransitionHost + ?Sized>(
             host.on_plane_clear_state();
         }
         Some(st) if st.is_in_match() => {
-            if prev.is_some() || state.app_mode == AppMode::Replay {
+            // Linux 0x3a71bc 检查上一状态是否命中 0x83，0x3a7d73 另放行回放。
+            // 重复 show_screen 会同时关闭已叠加的弹窗。
+            if matches!(
+                prev,
+                Some(GraphwarGameState::Connecting | GraphwarGameState::Setup | GraphwarGameState::Disconnected)
+            ) || state.app_mode == AppMode::Replay
+            {
                 host.on_show_screen(Screen::PlayScreen);
             }
         }

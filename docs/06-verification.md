@@ -3416,3 +3416,27 @@ $P tools/level_generator_oracle.py --check
 python3 tools/predict_obstacles.py --check
 cargo test --locked --offline --test normal_truth --test level_generation_flow_truth --test obstacle_manager_truth
 ```
+
+## 117. 回合状态与退出确认框
+
+〔观测〕本地房间测试有一次在点击 `ask_exit_play` 后先看到 `PlayScreen + ConfirmPlayExitPopUp`，随后在按键后约 40 ms 只剩 `PlayScreen`。下一次按 `exit_play` 时已经找不到可见的确认按钮。该次仅记录了画面，无法由时间确定当时收到的事件。
+
+〔观测〕Linux `GraphwarRootNode::process` 在 `0x3a6c0d` 读上一状态。相等时跳到 `0x3a8a10`。跳表 `0x1bd7e8` 的当前状态 `2..=5` 共用 `0x3a71bc`。上一状态在 `0..=7` 时按 `0x83` 逐位检查，命中 `Connecting`、`Setup`、`Disconnected` 便在 `0x3a7bed` 调 `show_screen("PlayScreen")`。未命中或上一状态为空时，`0x3a7d73` 只放行模式 `4`（回放）。两条路径汇合后在 `0x3a8a09` 写回新状态。此前复原端用 `prev.is_some()`，把普通回合内的切换也送进了关掉其他可见控件的 `show_screen`。
+
+〔逐位〕[状态探针](../tools/match_screen.py)先执行各自的无客户端分支，Linux `0x3a6e7b`、Windows RVA `0x1c72fb`、Android `0x39db4c` 写入 `8`，macOS 两架构四版均写入 `0xff`。macOS 2.0.53 与 54 的上一状态在 `+0x16d1`，57 在 `+0x1701`，60 在 `+0x1705`。对齐空值语义后，十一份映像的[五种模式 × 九种上一状态 × 四种当前状态](../fixtures/match_screen_truth.jsonl)逐项相符，每份 80 次调用、100 次跳过，最终模式、状态字节全部吻合。探针从读取上一状态进入，广告持有者置空，截获屏幕名和调用次数。未执行引擎绘制或把不可达组合计作游玩样本。
+
+〔观测〕[隔离房间](../tools/input_room_live.gd)通过 `multiplayer` 和 IP 加入按钮进入本机模拟房间。从等待函数打开退出提示，依次发计算、同步、执行、等待四条状态，逐次跟随不同的士兵纵坐标，以函数 `6` 的偏移栏文字确认该组已送达。原版和修复后的 Linux 客户端在五个采样点上都同时显示对局屏和确认框，收到 `Setup` 后显示房间并隐藏二者。旧版 `e50d016` 在首条计算状态后丢失确认框。采样点之间没有连续逐帧对比。
+
+```bash
+export CARGO_HOME=$PWD/.reference/cargo-home
+export CARGO_TARGET_DIR=$CARGO_HOME/target
+.reference/venv/bin/python tools/match_screen.py --check --history
+cargo test --offline --test root_foundation_truth
+# 先部署开发库或准备一键构建玩家版。隔离回环内运行。
+unshare --user --map-root-user --net bash -ec '
+    ip link set lo up
+    python3 tools/input_room_live.py --check
+    python3 tools/host_scene.py --check
+    python3 tools/input_room_live.py --check --client .gw2-build/client
+'
+```

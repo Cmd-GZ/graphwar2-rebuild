@@ -45,6 +45,19 @@ def run(work, program, original, case):
                    focus=focus, text=text, offset=offset, packets=packets)
 
 
+def exit_popup(work, program, original):
+    lines = run_scene(work, program, original, 'popup')
+    states = [json.loads(s[6:]) for s in lines if s.startswith('POPUP ')]
+    labels = ['open', 'CalculatingResults', 'SynchronizingResults', 'ExecutingResults',
+              'WaitingForFunctions', 'Setup']
+    if [s[0] for s in states] != labels:
+        raise ValueError(f'Incomplete popup trace: {states}')
+    if original and states != [[s, True, True] for s in labels[:-1]] + [['Setup', False, False]]:
+        raise ValueError(f'Unexpected original popup trace: {states}')
+    print('reference' if original else 'rebuild', 'exit confirmation:', [s[2] for s in states])
+    return states
+
+
 def controls(work, program, original):
     # The cached label gates *both* lookups, including the icon retry.
     # Compare the logical resource names. Imported file suffixes differ.
@@ -109,6 +122,8 @@ def main():
         compare(truth, observe(work, client, False), 'rebuild')
         if controls(work, original, True) != controls(work, client, False):
             raise ValueError('Control caching differs')
+        if exit_popup(work, original, True) != exit_popup(work, client, False):
+            raise ValueError('Exit confirmation visibility differs')
 
 
 if __name__ == '__main__':

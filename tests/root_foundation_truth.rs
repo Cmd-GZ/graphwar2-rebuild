@@ -308,6 +308,49 @@ fn game_state_transitions_match_eight_arm_process_table() {
     assert_eq!(st.previous_game_state, None);
 }
 
+// Run the same state matrix as tools/match_screen.py. Each true bit is an
+// observed show_screen("PlayScreen") call, which also clears stacked popups.
+#[test]
+fn match_screen_calls_follow_the_original_previous_state_gate() {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        mode: u8,
+        previous: Option<u8>,
+        show: [bool; 4],
+    }
+
+    #[derive(Default)]
+    struct Trace(Vec<Screen>);
+    impl GameStateTransitionHost for Trace {
+        fn on_show_screen(&mut self, screen: Screen) {
+            self.0.push(screen);
+        }
+        fn on_show_pop_up(&mut self, popup: Screen) {
+            panic!("unexpected {popup:?}");
+        }
+    }
+
+    let rows = include_str!("../fixtures/match_screen_truth.jsonl");
+    assert_eq!(rows.lines().count(), 45);
+    for (i, line) in rows.lines().enumerate() {
+        let Case { mode, previous, show } = serde_json::from_str(line).unwrap();
+        assert_eq!((mode as usize, previous.unwrap_or(8) as usize), (i / 9, i % 9));
+        let prev = previous.map(|raw| GraphwarGameState::from_u8(raw).unwrap());
+        for (byte, visible) in (2..=5).zip(show) {
+            let current = Some(GraphwarGameState::from_u8(byte).unwrap());
+            let mut state = RootControlState::new();
+            state.app_mode = AppMode::from_u8(mode).unwrap();
+            state.previous_game_state = prev;
+            let mut trace = Trace::default();
+            let changed = process_game_state_transition(&mut state, &mut trace, current);
+            assert_eq!(changed, current != prev);
+            assert_eq!(state.previous_game_state, current);
+            let screens = if visible { vec![Screen::PlayScreen] } else { vec![] };
+            assert_eq!(trace.0, screens, "mode={mode}, {prev:?} → {current:?}");
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // 3. 完整 39 + 2 命令总线（process_button_pressed）
 // ---------------------------------------------------------------------------
