@@ -16,6 +16,7 @@ pub struct IoState {
     pub fail: Vec<u32>,
     pub errors: Vec<u32>,
     pub closed: Vec<u32>,
+    pub before_header: Option<Box<dyn FnMut(u32)>>,
 }
 
 #[derive(Clone, Default)]
@@ -78,6 +79,11 @@ impl ServerStream for Stream {
 
 impl PeekRead for Stream {
     fn peek(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.len() == 2 {
+            if let Some(callback) = &mut self.io.borrow_mut().before_header {
+                callback(self.fd);
+            }
+        }
         let io = self.io.borrow();
         let Some(input) = &io.input[&self.fd] else {
             return Ok(0);

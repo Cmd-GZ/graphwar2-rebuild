@@ -356,6 +356,29 @@ mod tests {
     }
 
     #[test]
+    fn server_connection_slots_capture_one_weak_each() {
+        use crate::graphwar_game_server::GameServerData;
+        let mut server = GameServerData::new(Default::default(), Default::default(), Default::default());
+        server.assemble(std::net::TcpListener::bind("127.0.0.1:0").unwrap(), false);
+        let mut entries: Vec<_> = server.event_handler.subscribers.iter()
+            .flat_map(|(&tag, bucket)| bucket.iter().map(move |(&id, cb)| {
+                (id, (tag, std::mem::size_of_val(&**cb)))
+            }))
+            .collect();
+        entries.sort_unstable_by_key(|&(id, _)| id);
+        let layout: Vec<_> = entries.into_iter().map(|(_, slot)| slot).collect();
+        let expected: Vec<_> = include_str!("../fixtures/server_connection_truth.jsonl")
+            .lines().take(20).flat_map(|line| {
+                let manager: serde_json::Value = serde_json::from_str(line).unwrap();
+                manager["subs"].as_array().unwrap().iter()
+                    .map(|s| (s[0].as_u64().unwrap(), 8)).collect::<Vec<_>>()
+            }).collect();
+        assert_eq!(layout.len(), 88);
+        assert_eq!(expected.len(), 79);
+        assert_eq!(layout[..79], expected);
+    }
+
+    #[test]
     fn callback_can_append_behind_pending_events_in_the_same_pump() {
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
         let mut handler = GraphwarEventHandler::with_queue(Rc::clone(&queue));

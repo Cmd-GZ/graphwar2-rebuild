@@ -11,6 +11,7 @@
 # L6-panic 为已安装的 panic 回调和按值调用入口，见 tools/panic_hook_oracle.py。
 # L6-parser 为正则分词时的收集、迭代与释放，见 tools/macos_parser.py。
 # L6-turn 为玩家表取键和 TurnHolder 的哈希表操作，见 turn_sites.tsv。
+# L6-socket 为连接、封禁及共用 u32 映射的哈希表特化，见 tools/server_table_sites.py。
 # L6-value 为位置、效果、队伍、生命表的共用或独立特化，见 tools/value_sites.py。
 # L6-subscriber 为服务端、房间来源按钮和玩家外观按钮中的 11 个闭包，见 subscriber_slots.tsv。
 # L6-manager 为管理器的 46 条闭包体和 1 条消费入口，见 manager_callbacks.tsv。
@@ -1155,8 +1156,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x43e930		0x1f0	0x1e3	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x43eb20		0x450	0x444	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x43ef70		0x420	0x41d	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x43f390		0x1c0	0x1b8	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x43f550		0x270	0x263	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x43f390	<hashbrown::map::HashMap<u32, core::net::ip_addr::IpAddr, std::hash::random::RandomState>>::insert	0x1c0	0x1b8	—	entry	na:std-mono	spec-hash	L6-socket	1	0	观测 Linux 调用点 0x45b1a0。八份 Mac 特化名、Android BL 与 Linux 服务端读写见 tools/server_tick_oracle.py
+0x43f550	<hashbrown::map::HashMap<core::net::ip_addr::IpAddr, (), std::hash::random::RandomState>>::insert	0x270	0x263	—	entry	na:std-mono	spec-hash	L6-socket	1	0	观测 Linux 调用点 0x45af72。八份 Mac 特化名、Android BL 与 Linux 服务端读写见 tools/server_tick_oracle.py
 0x43f7c0		0x1f0	0x1e3	—	—	real-missing	prop:game	L4-prop	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x43f9b0	<hashbrown::map::HashMap<u32, graphwarrust::graphwar_team_manager::GraphwarTeam, std::hash::random::RandomState>>::insert	0x1a0	0x193	—	entry	na:std-mono	spec-hash	L6-value	1	0	观测 Linux 调用点 0x3c1832。八份 Mac 特化名及两份 ELF 的写入和查询见 tools/value_tables_oracle.py
 0x43fb50		0x1f0	0x1e3	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
@@ -1167,7 +1168,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x440490		0x210	0x20c	—	—	na:gdext-glue	region:gdext	L5-region	2	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x4406a0		0x1f0	0x1e3	—	—	na:gdext-glue	region:gdext	L5-region	2	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x440890		0x2c0	0x2b3	—	—	na:gdext-glue	region:gdext	L5-region	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
-0x440b50		0x1f0	0x1e4	—	—	na:gdext-glue	region:gdext	L5-region	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
+0x440b50	<hashbrown::map::HashMap<u32, graphwarrust::graphwar_server_connection_handler::ConnectionInfo, std::hash::random::RandomState>>::insert	0x1f0	0x1e4	—	entry	na:std-mono	spec-hash	L6-socket	1	0	观测 Linux 调用点 0x45b1e6。八份 Mac 特化名、Android BL 与 Linux 服务端读写见 tools/server_tick_oracle.py
 0x440d40	<hashbrown::map::HashMap<u32, bool, std::hash::random::RandomState>>::insert	0x1a0	0x193	—	entry	na:std-mono	spec-hash	L6-value	1	0	观测 Linux 调用点 0x454bb0。八份 Mac 特化名及两份 ELF 的写入和查询见 tools/value_tables_oracle.py
 0x440ee0		0x320	0x31b	—	—	na:gdext-glue	region:gdext	L5-region	68	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x441200		0x1b0	0x1af	—	—	na:gdext-glue	region:gdext	L5-region	2	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
@@ -1178,7 +1179,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x441e30	<hashbrown::map::HashMap<u32, graphwarrust::graphwar_effect_manager::EffectType, std::hash::random::RandomState>>::insert	0x1a0	0x193	—	entry	na:std-mono	spec-hash	L6-value	6	0	观测 Linux 调用点 0x3e2e44, 0x46f4f3, 0x474328, 0x475089, 0x475143, 0x47522f。八份 Mac 特化名及两份 ELF 的写入和查询见 tools/value_tables_oracle.py
 0x441fd0	<hashbrown::map::HashMap<u32, graphwarrust::graphwar_effect_manager::EffectState, std::hash::random::RandomState>>::insert	0x1d0	0x1c9	—	entry	na:std-mono	spec-hash	L6-value	4	0	观测 Linux 调用点 0x3e3bba, 0x472977, 0x472de7, 0x476cd1。八份 Mac 特化名及两份 ELF 的写入和查询见 tools/value_tables_oracle.py
 0x4421a0		0x190	0x187	—	—	na:gdext-glue	region:gdext	L5-region	4	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
-0x442330		0x1a0	0x197	—	—	na:gdext-glue	region:gdext	L5-region	7	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
+0x442330	<hashbrown::map::HashMap<u32, u32, std::hash::random::RandomState>>::insert	0x1a0	0x197	—	entry	na:std-mono	spec-hash	L6-socket	7	0	观测 Linux 调用点 0x3e34f1, 0x3e3720, 0x454bc7, 0x4550bc, 0x45b48f, 0x473a67, 0x474b65。八份 Mac 特化名、Android BL 与 Linux 服务端读写见 tools/server_tick_oracle.py
 0x4424d0		0x1f0	0x1e3	—	—	na:gdext-glue	region:gdext	L5-region	3	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x4426c0		0x1f0	0x1e2	—	—	na:gdext-glue	region:gdext	L5-region	22	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x4428b0		0x1f0	0x1e3	—	—	na:gdext-glue	region:gdext	L5-region	4	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
@@ -1807,15 +1808,15 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x485e80		0x180	0x17f	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x486000		0x150	0x141	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x486150		0x120	0x11c	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x486270		0x130	0x12a	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x486270	<hashbrown::raw::RawTable<(u32, core::net::ip_addr::IpAddr)>>::remove_entry	0x130	0x12a	—	entry	na:std-mono	spec-hash	L6-socket	1	0	观测 Linux 调用点 0x45a9e1。八份 Mac 特化名、Android BL 与 Linux 服务端读写见 tools/server_tick_oracle.py
 0x4863a0		0x130	0x128	—	—	real-missing	prop:game	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x4864d0		0x140	0x134	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4864d0	<hashbrown::raw::RawTable<(u32, graphwarrust::graphwar_server_connection_handler::ConnectionInfo)>>::remove_entry	0x140	0x134	—	entry	na:std-mono	spec-hash	L6-socket	1	0	观测 Linux 调用点 0x45a8fe。八份 Mac 特化名、Android BL 与 Linux 服务端读写见 tools/server_tick_oracle.py
 0x486610		0x130	0x123	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x486740		0x150	0x14e	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x486890		0x100	0x100	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x486990		0x130	0x128	—	—	real-missing	prop:game	L4-prop	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x486ac0		0x100	0x100	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x486bc0		0x130	0x121	—	—	real-missing	prop:game	L4-prop	6	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x486bc0	<hashbrown::raw::RawTable<(u32, u32)>>::remove_entry	0x130	0x121	—	entry	na:std-mono	spec-hash	L6-socket	6	0	观测 Linux 调用点 0x4544d6, 0x454bed, 0x454ec0, 0x4550e2, 0x4552a1, 0x45a982。八份 Mac 特化名、Android BL 与 Linux 服务端读写见 tools/server_tick_oracle.py
 0x486cf0		0x130	0x121	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x486e20		0x100	0x100	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x486f20		0x140	0x13c	—	—	real-missing	prop:game	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
@@ -1834,13 +1835,13 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x48b790		0x5e0	0x5dd	—	—	unknown	no-evidence	L-none	0	3	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x48bd70		0x6a0	0x696	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x48c410	RawTable<(u32, GraphwarTeam)>::reserve_rehash / RawTable<(u32, bool)>::reserve_rehash / RawTable<(u32, EffectType)>::reserve_rehash	0x5c0	0x5b4	—	entry	na:std-mono	spec-hash	L6-value	0	3	观测 Linux 调用点 0x43fb20, 0x440eb0, 0x441fa0。八份 Mac 特化名及两份 ELF 的写入和查询见 tools/value_tables_oracle.py
-0x48c9d0		0x660	0x660	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x48c9d0	<hashbrown::raw::RawTable<(core::net::ip_addr::IpAddr, ())>>::reserve_rehash	0x660	0x660	—	entry	na:std-mono	spec-hash	L6-socket	0	1	观测 Linux 调用点 0x43f78e。八份 Mac 特化名、Android BL 与 Linux 服务端读写见 tools/server_tick_oracle.py
 0x48d030		0x580	0x57c	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x48d5b0		0x790	0x78f	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x48dd40		0x600	0x5fb	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x48e340		0x5e0	0x5dd	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x48e920		0x660	0x651	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x48ef80		0x640	0x636	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x48ef80	<hashbrown::raw::RawTable<(u32, graphwarrust::graphwar_server_connection_handler::ConnectionInfo)>>::reserve_rehash	0x640	0x636	—	entry	na:std-mono	spec-hash	L6-socket	0	1	观测 Linux 调用点 0x440d00。八份 Mac 特化名、Android BL 与 Linux 服务端读写见 tools/server_tick_oracle.py
 0x48f5c0	RawTable<(u32, EffectState)>::reserve_rehash	0x5e0	0x5dd	—	entry	na:std-mono	spec-hash	L6-value	0	1	观测 Linux 调用点 0x442176。八份 Mac 特化名及两份 ELF 的写入和查询见 tools/value_tables_oracle.py
 0x48fba0		0x760	0x754	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x490300		0x670	0x66d	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -1849,9 +1850,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x491630		0x720	0x720	—	—	na:gdext-glue	struct:G1b	L2-struct	0	1	结构证据 G1b（体积 0x720 ≤ 上限 0x721；调用点 0、表槽 1）
 0x491d50		0x600	0x5fb	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x492350		0x680	0x67e	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4929d0		0x600	0x5fb	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4929d0	<hashbrown::raw::RawTable<(u32, core::net::ip_addr::IpAddr)>>::reserve_rehash	0x600	0x5fb	—	entry	na:std-mono	spec-hash	L6-socket	0	1	观测 Linux 调用点 0x43f525。八份 Mac 特化名、Android BL 与 Linux 服务端读写见 tools/server_tick_oracle.py
 0x492fd0		0x600	0x5fb	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4935d0		0x5c0	0x5b4	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4935d0	<hashbrown::raw::RawTable<(u32, u32)>>::reserve_rehash	0x5c0	0x5b4	—	entry	na:std-mono	spec-hash	L6-socket	0	1	观测 Linux 调用点 0x4424a4。八份 Mac 特化名、Android BL 与 Linux 服务端读写见 tools/server_tick_oracle.py
 0x493b90	RawTable<(u32, PosDef)>::reserve_rehash	0x5e0	0x5dd	—	entry	na:std-mono	spec-hash	L6-value	0	1	观测 Linux 调用点 0x44375d。八份 Mac 特化名及两份 ELF 的写入和查询见 tools/value_tables_oracle.py
 0x494170		0x660	0x651	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4947d0		0x660	0x651	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了

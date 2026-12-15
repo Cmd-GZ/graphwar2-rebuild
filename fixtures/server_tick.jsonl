@@ -1,0 +1,6 @@
+{"case":"empty","tick":1,"advances":[],"clocks":[1],"frames":[],"refresh":[],"replies":[],"last":[],"closed":[]}
+{"case":"race","tick":5,"advances":[1,1,1,1,1,1],"clocks":[5,8,11],"frames":[[[1,6],[1,7]],[[1,9],[1,10]]],"refresh":[[0,5],[0,5],[1,8],[1,8]],"replies":[[6,7],[9,10]],"last":[5,8],"closed":[]}
+{"case":"timeout","tick":17,"advances":[1,1,1,1,1,596],"clocks":[17,20,618],"frames":[[[1,18],[1,19]],[[1,21],[1,22]]],"refresh":[[0,17],[0,17],[1,20],[1,20]],"replies":[[18,19],[21,22]],"last":[null,20],"closed":[0]}
+{"case":"partial","tick":1000,"advances":[1],"clocks":[1000,1001],"frames":[[]],"refresh":[],"replies":[[]],"last":[20],"closed":[]}
+{"case":"eof","tick":1001,"advances":[1],"clocks":[1001,1002],"frames":[[[6,1002]]],"refresh":[],"replies":[[]],"last":[null],"closed":[0]}
+{"case":"logs","lines":["] src/graphwar_remote_event_handler.rs:326 - Client \"90\" sent request with incorrect player id \"91\".\n","] src/graphwar_remote_event_handler.rs:437 - Client \"90\" sent request with incorrect id \"89\".\n","] src/graphwar_remote_event_handler.rs:77 - Client event handler can't handle event \"Discriminant(0)\".\n","] src/graphwar_remote_event_handler.rs:77 - Client event handler can't handle event \"Discriminant(30)\".\n","] src/graphwar_remote_event_handler.rs:155\n"]}

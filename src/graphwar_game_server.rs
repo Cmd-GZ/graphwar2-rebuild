@@ -1164,8 +1164,6 @@ impl GameServerData {
         &mut self,
         listener: L,
         check_single_connection: bool,
-        rng: Rc<RefCell<ChaCha12>>,
-        accepted: Rc<std::cell::Cell<u32>>,
     ) -> RoomInfoUpdate {
         use crate::graphwar_ban_list::GraphwarBanList;
         use crate::graphwar_color_manager::GraphwarColorManager;
@@ -1192,7 +1190,7 @@ impl GameServerData {
         modules.borrow_mut().add_module(ban_list);
         let server_conn_handler = GraphwarServerConnectionHandler::new(
             &mut self.event_handler, event_queue.clone(), weak_modules.clone(), listener,
-            check_single_connection, rng, accepted,
+            check_single_connection,
         );
         modules.borrow_mut().add_module(server_conn_handler);
         let player_manager = GraphwarPlayerManager::new(&mut self.event_handler, event_queue.clone(), weak_modules.clone());
@@ -1604,9 +1602,9 @@ pub fn game_server_thread_on<L: ServerListener>(
         channels.room_state.clone(),
         channels.room_info.clone(),
     );
-    let accepted = Rc::new(std::cell::Cell::new(0));
     let rng = Rc::new(RefCell::new(ChaCha12::from_seed(&config.seed)));
-    data.assemble(listener, channels.check_single_connection, rng.clone(), accepted.clone());
+    let scope = crate::_scaffold::server_scope::ServerScope::new(&data.event_queue, rng.clone());
+    data.assemble(listener, channels.check_single_connection);
     let assembled_managers = data.modules.borrow().len();
     // 初始名字在第 7 槽。GameServerData +0 在收到 name_ 之前仍是空串。
     data.module::<GraphwarGameStateManager>()
@@ -1627,7 +1625,7 @@ pub fn game_server_thread_on<L: ServerListener>(
         if due {
             tick_handler.borrow_mut().tick();
             ticks_executed = ticks_executed.wrapping_add(1);
-            data.event_handler.process_events();
+            scope.during(|| data.event_handler.process_events());
             // 0x451be5..0x451c4c 在事件派发后重新读时钟。0x45250c 先读玩家数。
             let current = data.module::<GraphwarTickHandler>().borrow().current_tick();
             if current % SERVER_PERIODIC_TICK_MODULO == 0 {
@@ -1682,7 +1680,7 @@ pub fn game_server_thread_on<L: ServerListener>(
         .borrow_mut()
         .remove_all_players(&data.module::<GraphwarPlayerManager>().borrow());
     let removed_players_on_shutdown = removed.len();
-    data.event_handler.process_events();
+    scope.during(|| data.event_handler.process_events());
     let final_room_info = channels
         .room_info
         .lock()
@@ -1699,7 +1697,7 @@ pub fn game_server_thread_on<L: ServerListener>(
         commands_handled,
         last_level,
         removed_players_on_shutdown,
-        accepted_connections: accepted.get(),
+        accepted_connections: scope.accepted(),
         stop_log: SERVER_STOP_LOG_MSG.to_string(),
         final_room_info,
     }
@@ -1850,8 +1848,6 @@ mod f3_room_info_update_tests {
             Rc::downgrade(&modules),
             TcpListener::bind("127.0.0.1:0").unwrap(),
             false,
-            Rc::new(RefCell::new(ChaCha12::from_seed(&[0; 32]))),
-            Rc::default(),
         );
         connection.borrow_mut().local_port = 35245;
         modules.borrow_mut().add_module(connection);

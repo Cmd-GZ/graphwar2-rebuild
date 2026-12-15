@@ -2393,7 +2393,7 @@ cargo test --offline --test server_connection_truth --test player_screen_cutover
 
 〔观测〕服务端 `0x45ad10` 经 `0x3d21b0` 将事件传给 `handle_clear_bans_request_event`。在原版接收两条连接、加入一条封禁记录后，单独调用 `0x45a6b0` 并将事件实参指向未映射页，未发生读取。结果为封禁集合清空，两个连接号到地址的映射未变。复原端保留参数，直接投递不同事件也不按标签分支。
 
-〔观测〕原版 `0x45acd0` 经 `0x3d2a70` 用无参 `tick`。复原端仍由这条回调持有收包宿主、共享随机流与接入计数，调用边界待对齐。其余六张服务端表已经各自仅捕获自身弱引用。定向转发的 Rust 测试核对实际写入及断线事件，已移除诊断布尔返回。
+〔观测〕原版 `0x45acd0` 经 `0x3d2a70` 用无参 `tick`。复原端在[逐流核查](#93-服务端连接表与逐流取时)后把共享随机流与接入计数移出回调，七张服务端表各自仅捕获自身弱引用。定向转发的 Rust 测试核对实际写入及断线事件，已移除诊断布尔返回。
 
 〔逐位〕对局页以初始强引用 1、弱引用 5 和空白数据区运行两种事件。十份镜像中，两个槽都只将数据区 `+0x8b` 置 1，引用计数另验。没有把事件指针解释成独立方法地址。〔观测〕Mac 的 `#2`、服务端的 `#4` 均出现两张表共用同一对槽。〔未知〕折叠前各闭包的完整源码写法。
 
@@ -2551,3 +2551,31 @@ cargo test --offline --test value_tables_truth --test graphwar_effect_manager --
 〔观测〕对原版模块表登记 `GraphwarTickHandler`，通过 `GraphwarEffectManager::new` 实际注册的虚表 +32 调 12 次。事件标签轮换为 0、5、71，载荷取 `u32::MAX - now`。这是对回调体的直接试验，事件泵只派发订阅的 0。非空表各读一次时钟对象 +64，最后的空表未读该字。队列始终为空。Linux `0x519e6c..0x519e75` 将开始时间按 u32 回绕加 3600，严格大于当前时钟的记录才保留。删除直接更新桶和计数。〔推断〕复原采用 `retain` 表达这个单趟过程，源码调用拼法未知。
 
 〔观测〕每份 ELF 的扩容由真实插入触发。Linux 三个扩容入口实测调用 15、5、5 次。八份 Mac 中前三种类型也都共享同一个扩容入口。Linux 台账以 `L6-value` 标记 5 个插入、3 个扩容和 1 个收集入口，原先有 2 个邻居传播候选、4 个区域推断的绑定入口和 3 个未知入口。九项均为容器特化，项目实现入口总数不变。
+
+## 93. 服务端连接表与逐流取时
+
+〔观测〕[连接表调用点](../tools/server_table_sites.py)核对 Linux 直接调用和 GOT，Android 对照 `BL`，四版 macOS 的两种架构分别查带类型的符号和父调用。`GraphwarServerConnectionHandler::tick` 在 2.0.60 的入口为 Linux `0x45b020`、Android `0x48c644`、Mac x86-64 `0x53420`、Mac arm64 `0xf5c58`。三张映射和一个集合涉及 4 个插入、4 个扩容、3 个移除入口，记作 `L6-socket`。其中 `u32 → u32` 还用于生命、段位和归属数据。11 个 Linux 起点中先前 3 条是按邻居传播的待查线索，6 条未知，2 条归在引擎桥接。它们属于标准库特化，未增加业务实现入口。
+
+| 用途 | 键和值 | Linux 插入 | Linux 扩容 | Linux 移除 |
+|---|---|---|---|---|
+| 地址索引 | `u32 → IpAddr` | `0x43f390` | `0x4929d0` | `0x486270` |
+| 连接 | `u32 → ConnectionInfo` | `0x440b50` | `0x48ef80` | `0x4864d0` |
+| 最近收包时刻 | `u32 → u32` | `0x442330` | `0x4935d0` | `0x486bc0` |
+| 封禁地址 | `IpAddr → ()` | `0x43f550` | `0x48c9d0` | 此路径只清空集合 |
+
+〔观测〕[原版执行器](../tools/server_tick_oracle.py)运行 Linux 线程入口、事件泵和流读写。监听和字节流由脚本提供。`0x45b0f0` 在设非阻塞之前取得 ID，`0x45b1a0` 向封禁模块写 IP，`0x45b1e6` 向连接表写 `ConnectionInfo`。后一次调用时仍持有封禁模块的 `Rc`，可变借用已释放。连接桶共 40 B，+0 是 ID，+4 是完整地址，+36 是文件描述符。IPv6 的两个附加字段用非零值验证传递。〔未知〕Rust 原字段拼写与声明顺序。
+
+〔观测〕每次处理一条连接，`0x45b3a1` 取时钟句柄，`0x45b3ed` 读刻数，值在该流的所有完整帧间保持。`0x45b480` 和 `0x45b4fd` 分别把完整帧和读错生成的移除事件交给 `0x3dee00`。两处传同一流和管理器 +104、+112 的引用。只有前者返回后在 `0x45b48f` 刷新最近收包时刻。每条流读完释放句柄。`0x45b541` 重取时钟，即使当前没有连接。扫描条件为连接数大于一或开启单连接检查，过期判据为 `now > last.wrapping_add(600)`。
+
+〔逐位〕[六条记录](../fixtures/server_tick.jsonl)的前五条控制时钟，在每次窥读两字节帧头时推进。按散列表实际访问顺序比较，两个种子的读数一致。起点 5、8 的两条连接分别直接回复 6、7 和 9、10，收包表仍为 5、8。第二轮起点 17、20，末读数 618，只移除第一条。剩余一条在未开启单连接检查时收到半帧不刷新，下一次 EOF 移除。第六条保留原版格式化后的五行日志，逐字节比较 UTC 时间字段之后的部分。默认分支打印 `Discriminant(n)`，版本不兼容在源码行号 155 后直接换行。
+
+〔观测〕复原端上行入口直接接收流和共享对象引用，`TickReply` 写失败不另排断线。Rust 测试按原版安装顺序核对服务端前 20 个管理器的 79 个订阅，每个闭包环境 8 B，含连接处理器的 43 项。另 9 个房间信息回调单独计算。[服务线程辅助](../src/_scaffold/server_scope.rs)仅为可复现随机流和统计提供作用域。〔未知〕真实系统调度间隔，不能由受控窥读时钟反推网络延迟。
+
+```bash
+for name in server_tick_oracle server_connection_oracle subscriber_slots server_lifetime_oracle client_remote_dispatch_oracle id_maker_oracle campaign_open_oracle campaign_cycle_oracle; do
+    .reference/venv/bin/python "tools/$name.py" --check
+done
+.reference/venv/bin/python tools/global_triage.py --denom-outside --check-ledger
+cargo test --offline --lib server_connection_slots_capture_one_weak_each
+cargo test --offline --test server_connection_truth --test client_remote_dispatch_truth --test campaign_open_truth --test campaign_cycle_truth
+```

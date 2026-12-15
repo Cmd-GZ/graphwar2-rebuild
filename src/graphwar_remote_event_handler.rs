@@ -458,10 +458,21 @@ impl GraphwarRemoteEventHandler {
     /// 10. `ChatMessageRequest`(70)：不查 `PlayerManager`，直接比对 `entity_id == 发送方连接号`，不符则打
     ///     `incorrect id` 日志，相符则推入 `ChatMessage{entity_id: connection_id, message}`。
     ///
-    /// 架构差异：原版函数签名为 `(u32, GraphwarEvent, &mut GraphwarStreamBuffer, &Rc<RefCell<GraphwarEventQueue>>,
-    /// &Weak<RefCell<GraphwarModuleContainer>>)`，本实现通过 [`ClientRemoteHost`] 抽象流写入、队列写入、
-    /// 管理器查找与诊断输出，保证无引擎依赖下可与真值逐位对拍。
-    pub fn handle_client_remote_event<H: ClientRemoteHost>(
+    /// Linux 0x45b480 和 0x45b4fd 均传入连接号、完整事件、当前流与连接管理器
+    /// +104 / +112 的两个引用。直接写回不占用队列，流与容器引用只在本次调用有效。
+    pub fn handle_client_remote_event<S: std::io::Write>(
+        connection_id: u32,
+        event: crate::graphwar_event::GraphwarEvent,
+        stream: &mut crate::graphwar_stream_buffer::GraphwarStreamBuffer<S>,
+        event_queue: &Rc<RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
+        modules: &std::rc::Weak<RefCell<crate::graphwar_module_container::GraphwarModuleContainer>>,
+    ) {
+        let mut host = StreamRequest { stream, event_queue, modules };
+        Self::dispatch_client_request(connection_id, event.into(), &mut host);
+    }
+
+    /// 同一张分派表也用于隔离管理器的单臂对拍。
+    pub fn dispatch_client_request<H: ClientRemoteHost>(
         connection_id: u32,
         event: ClientRemoteEvent,
         host: &mut H,
@@ -2209,33 +2220,37 @@ impl ClientQueuedRemoteEvent {
     /// 转换为携带完整载荷的队列事件 [`crate::graphwar_event_queue::QueuedEvent`]（覆盖全部 4 类：
     /// tag 5 `NewConnection`、tag 6 `ConnectionRemoved`、tag 10 `BotAdded`、tag 71 `ChatMessage`）。
     pub fn to_queued_event(&self) -> crate::graphwar_event_queue::QueuedEvent {
+        self.clone().into_queued_event()
+    }
+
+    fn into_queued_event(self) -> crate::graphwar_event_queue::QueuedEvent {
         use crate::graphwar_event_queue::QueuedEvent;
         match self {
             ClientQueuedRemoteEvent::NewConnection { connection_id } => {
                 QueuedEvent::NewConnection {
-                    connection_id: *connection_id,
+                    connection_id,
                 }
             }
             ClientQueuedRemoteEvent::ConnectionRemoved {
                 connection_id,
                 reason,
             } => QueuedEvent::ConnectionRemoved {
-                connection_id: *connection_id,
-                reason: reason.clone(),
+                connection_id,
+                reason,
             },
             ClientQueuedRemoteEvent::BotAdded {
                 connection_id,
                 player_id,
                 level,
             } => QueuedEvent::BotAdded {
-                connection_id: *connection_id,
-                player_id: *player_id,
-                level: *level,
+                connection_id,
+                player_id,
+                level,
             },
             ClientQueuedRemoteEvent::ChatMessage { entity_id, message } => {
                 QueuedEvent::ChatMessage {
-                    entity_id: *entity_id,
-                    message: message.clone(),
+                    entity_id,
+                    message,
                 }
             }
         }
@@ -2302,6 +2317,25 @@ pub enum ClientRemoteLog {
 }
 
 impl ClientRemoteLog {
+    /// 0x3dee00 的 _print 模板。155 行没有消息参数，默认臂输出判别值的 Debug。
+    /// Linux 实际格式化的字节见 tools/server_tick_oracle.py。
+    pub fn format_line(&self, utc: &str) -> String {
+        let prefix = format!("[{utc}] src/graphwar_remote_event_handler.rs:{}", self.source_line());
+        match self {
+            Self::IncompatibleVersion => prefix,
+            Self::UnhandledEvent { event } => format!(
+                r#"{prefix} - Client event handler can't handle event "Discriminant({})"."#,
+                event.wire_tag(),
+            ),
+            Self::IncorrectId { connection_id, requested_id, .. } => format!(
+                r#"{prefix} - Client "{connection_id}" sent request with incorrect id "{requested_id}"."#,
+            ),
+            Self::IncorrectPlayerId { connection_id, player_id, .. } => format!(
+                r#"{prefix} - Client "{connection_id}" sent request with incorrect player id "{player_id}"."#,
+            ),
+        }
+    }
+
     /// 对应原版 `src/graphwar_remote_event_handler.rs` 中的日志源码行号（Linux / arm64 / Windows 核对）。
     pub const fn source_line(&self) -> u32 {
         match self {
@@ -2590,7 +2624,7 @@ pub struct ModuleContainerClientRemoteHost {
     event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
     modules: std::rc::Weak<std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>>,
     /// 0x464de8 首次选色、关卡地形和首回合共用服务器线程上的随机流。
-    pub(crate) level_rng: Rc<RefCell<crate::_scaffold::rng::ChaCha12>>,
+    level_rng: Rc<RefCell<crate::_scaffold::rng::ChaCha12>>,
     next_new_player_id: Option<u32>,
     live_lifecycle: bool,
     /// 由 `TickRequest` 直接写回发送方流的 `TickReply.current_tick` 记录。
@@ -2614,16 +2648,6 @@ pub struct ModuleContainerClientRemoteHost {
 }
 
 impl ModuleContainerClientRemoteHost {
-    /// 实时服务器在一轮读完后释放对拍所用的事件副本，保留随机流状态。
-    pub(crate) fn clear_frame_trace(&mut self) {
-        self.pushed_client_events.clear();
-        self.diagnostics.clear();
-        self.pending_new_player_requests.clear();
-        self.pending_add_soldier_requests.clear();
-        self.pending_function_updates.clear();
-        self.setup_and_start_results.clear();
-    }
-
     /// 绑定共享队列与模块容器。默认不自动建图或换图。
     pub fn new(
         event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
@@ -2728,13 +2752,13 @@ impl ModuleContainerClientRemoteHost {
     }
 
     /// 直接把线格式 [`crate::graphwar_event::GraphwarEvent`] 解包并交给
-    /// [`GraphwarRemoteEventHandler::handle_client_remote_event`] 处理。
+    /// [`GraphwarRemoteEventHandler::dispatch_client_request`] 处理。
     pub fn dispatch_graphwar_event(
         &mut self,
         connection_id: u32,
         event: crate::graphwar_event::GraphwarEvent,
     ) {
-        GraphwarRemoteEventHandler::handle_client_remote_event(connection_id, event.into(), self);
+        GraphwarRemoteEventHandler::dispatch_client_request(connection_id, event.into(), self);
     }
 
     /// 服务端消费一条 `ChatMessage(entity_id, message)` 事件并驱动 `-skip` 计票。
@@ -2759,7 +2783,7 @@ impl ModuleContainerClientRemoteHost {
             .start_game(&mut self.level_rng.borrow_mut())
     }
 
-    /// 在容器全部真实管理器上执行 [`crate::game::GraphwarGameStateManager::execute_results_on_container`]，
+    /// 在容器全部真实管理器上执行 [`crate::game::GraphwarGameStateManager::execute_results`]，
     /// 消费 `gsm.shot_results` 并广播 `FunctionActive`、`EffectInfo`、`QueueDestroyObstacle`、
     /// `LifeQueuedDeath` 与 `GameStateInfo(ExecutingResults)`。
     pub fn execute_results_now(
@@ -2767,30 +2791,93 @@ impl ModuleContainerClientRemoteHost {
     ) -> crate::graphwar_game_state_manager::ExecuteResultsPlan {
         self.game_state_manager().borrow_mut().execute_results()
     }
+}
 
-    fn get_module<M: 'static>(&self) -> std::rc::Rc<std::cell::RefCell<M>> {
-        crate::graphwar_module_container::GraphwarModuleContainer::get_module_wk::<M>(&self.modules)
+// 与对拍宿主共用管理器调用。实时分派只借用原版的三个引用，不构造事件副本或诊断向量。
+struct StreamRequest<'a, S> {
+    stream: &'a mut crate::graphwar_stream_buffer::GraphwarStreamBuffer<S>,
+    event_queue: &'a Rc<RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
+    modules: &'a std::rc::Weak<RefCell<crate::graphwar_module_container::GraphwarModuleContainer>>,
+}
+
+trait ClientRequestContext {
+    fn queue(&self) -> &Rc<RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>;
+    fn registry(&self) -> &std::rc::Weak<RefCell<crate::graphwar_module_container::GraphwarModuleContainer>>;
+    fn reply(&mut self, tick: u32);
+
+    fn trace(&mut self) -> Option<&mut ModuleContainerClientRemoteHost> {
+        None
+    }
+
+    fn generator(&self) -> Rc<RefCell<crate::_scaffold::rng::ChaCha12>> {
+        crate::_scaffold::server_scope::generator(self.queue())
+    }
+
+    fn get_module<M: 'static>(&self) -> Rc<RefCell<M>> {
+        crate::graphwar_module_container::GraphwarModuleContainer::get_module_wk::<M>(self.registry())
             .expect("required manager module missing from GraphwarModuleContainer")
     }
 
-    fn emit(&self, event: crate::graphwar_event_queue::QueuedEvent) {
-        self.event_queue.borrow_mut().add_payload_event(event);
+    fn game_state_manager(&self) -> Rc<RefCell<crate::game::GraphwarGameStateManager>> {
+        self.get_module()
     }
 }
 
-impl ClientRemoteHost for ModuleContainerClientRemoteHost {
+impl<S: std::io::Write> ClientRequestContext for StreamRequest<'_, S> {
+    fn queue(&self) -> &Rc<RefCell<crate::graphwar_event_queue::GraphwarEventQueue>> {
+        self.event_queue
+    }
+
+    fn registry(&self) -> &std::rc::Weak<RefCell<crate::graphwar_module_container::GraphwarModuleContainer>> {
+        self.modules
+    }
+
+    fn reply(&mut self, current_tick: u32) {
+        use crate::graphwar_event::{GraphwarEvent, TickReplyEvent};
+        let _ = self.stream.write_event(&GraphwarEvent::TickReply(TickReplyEvent { current_tick }));
+    }
+}
+
+impl ClientRequestContext for ModuleContainerClientRemoteHost {
+    fn queue(&self) -> &Rc<RefCell<crate::graphwar_event_queue::GraphwarEventQueue>> {
+        &self.event_queue
+    }
+
+    fn registry(&self) -> &std::rc::Weak<RefCell<crate::graphwar_module_container::GraphwarModuleContainer>> {
+        &self.modules
+    }
+
+    fn reply(&mut self, tick: u32) {
+        self.stream_tick_replies.push(tick);
+    }
+
+    fn trace(&mut self) -> Option<&mut ModuleContainerClientRemoteHost> {
+        Some(self)
+    }
+
+    fn generator(&self) -> Rc<RefCell<crate::_scaffold::rng::ChaCha12>> {
+        self.level_rng.clone()
+    }
+}
+
+impl<H: ClientRequestContext> ClientRemoteHost for H {
     fn stream_write_tick_reply(&mut self, current_tick: u32) {
-        self.stream_tick_replies.push(current_tick);
+        self.reply(current_tick);
     }
 
     fn push_event(&mut self, event: ClientQueuedRemoteEvent) {
-        let queued = event.to_queued_event();
-        self.pushed_client_events.push(event);
-        self.emit(queued);
+        if let Some(trace) = self.trace() {
+            trace.pushed_client_events.push(event.clone());
+        }
+        self.queue().borrow_mut().add_payload_event(event.into_queued_event());
     }
 
     fn log_diagnostic(&mut self, log: ClientRemoteLog) {
-        self.diagnostics.push(log);
+        if let Some(trace) = self.trace() {
+            trace.diagnostics.push(log);
+        } else {
+            println!("{}", log.format_line(&chrono::Utc::now().to_string()));
+        }
     }
 
     fn is_leader(&mut self, connection_id: u32) -> bool {
@@ -2830,10 +2917,11 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
     }
 
     fn gsm_request_new_player(&mut self, connection_id: u32) -> Option<u32> {
-
-        self.pending_new_player_requests.push(connection_id);
+        let forced_id = self.trace().and_then(|trace| {
+            trace.pending_new_player_requests.push(connection_id);
+            trace.next_new_player_id.take()
+        });
         let state = self.gsm_get_state();
-        let forced_id = self.next_new_player_id.take();
         let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
         let pm = self.get_module::<crate::graphwar_player_manager::GraphwarPlayerManager>();
         let tm = self.get_module::<crate::graphwar_team_manager::GraphwarTeamManager>();
@@ -2850,7 +2938,7 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
                 &mut c,
                 connection_id,
                 forced_id,
-                &mut *self.level_rng.borrow_mut(),
+                &mut *self.generator().borrow_mut(),
             );
             plan
         };
@@ -2858,7 +2946,9 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
     }
 
     fn gsm_add_soldier_to_player(&mut self, player_id: u32) {
-        self.pending_add_soldier_requests.push(player_id);
+        if let Some(trace) = self.trace() {
+            trace.pending_add_soldier_requests.push(player_id);
+        }
         self.game_state_manager()
             .borrow_mut()
             .add_soldier_to_player(player_id);
@@ -2872,7 +2962,7 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
         let sm = self.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
         let mut g = gsm.borrow_mut();
         let mut c = cm.borrow_mut();
-        g.request_change_team(state, &mut tm.borrow_mut(), &mut c, &sm.borrow(), player_id, &mut *self.level_rng.borrow_mut());
+        g.request_change_team(state, &mut tm.borrow_mut(), &mut c, &sm.borrow(), player_id, &mut *self.generator().borrow_mut());
     }
 
     fn gsm_request_remove_player(&mut self, player_id: u32) {
@@ -2928,15 +3018,17 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
 
     fn gsm_setup_and_start_game(&mut self) {
         let manager = self.game_state_manager();
-        let ok = if self.live_lifecycle {
+        let ok = if self.trace().is_none_or(|trace| trace.live_lifecycle) {
             manager
                 .borrow_mut()
-                .setup_and_start_game(&mut self.level_rng.borrow_mut())
+                .setup_and_start_game(&mut self.generator().borrow_mut())
                 .is_some()
         } else {
             manager.borrow().can_start()
         };
-        self.setup_and_start_results.push(ok);
+        if let Some(trace) = self.trace() {
+            trace.setup_and_start_results.push(ok);
+        }
     }
 
     fn gsm_request_fire_function(&mut self, player_id: u32) {
@@ -2945,13 +3037,16 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
             .borrow_mut()
             .request_fire_function(player_id)
         {
-            self.auto_fire_triggers += 1;
+            if let Some(trace) = self.trace() {
+                trace.auto_fire_triggers += 1;
+            }
         }
     }
 
     fn gsm_request_update_function(&mut self, player_id: u32, function: &str) {
-        self.pending_function_updates
-            .push((player_id, function.to_string()));
+        if let Some(trace) = self.trace() {
+            trace.pending_function_updates.push((player_id, function.to_string()));
+        }
         self.game_state_manager()
             .borrow_mut()
             .request_update_function(player_id, function);
@@ -2959,7 +3054,9 @@ impl ClientRemoteHost for ModuleContainerClientRemoteHost {
 
     fn gsm_set_function_calculated(&mut self, connection_id: u32) {
         let plan = self.game_state_manager().borrow_mut().set_function_calculated(connection_id);
-        self.execute_results_triggers += usize::from(plan.is_some());
+        if let Some(trace) = self.trace() {
+            trace.execute_results_triggers += usize::from(plan.is_some());
+        }
     }
 
     fn gsm_set_lock(&mut self, lock: bool) {

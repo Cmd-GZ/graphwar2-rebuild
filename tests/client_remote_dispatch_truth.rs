@@ -517,7 +517,7 @@ fn all_177_machine_code_oracle_cases_match_is_leader_and_handle_client_remote_ev
                 assert_eq!(ev.tag(), case.tag, "tag mismatch on {}", case.label);
 
                 let mut host = RecorderClientHost::from_setup(case.tag, &case.setup);
-                GraphwarRemoteEventHandler::handle_client_remote_event(
+                GraphwarRemoteEventHandler::dispatch_client_request(
                     case.connection_id,
                     ev,
                     &mut host,

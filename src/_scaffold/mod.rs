@@ -23,6 +23,7 @@ pub mod ai_explain;
 pub mod api;
 pub mod history_probe;
 pub mod receive_probe;
+pub mod server_scope;
 #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
 pub(crate) mod elf_math;
 pub mod obstacle_probe;

@@ -1,6 +1,6 @@
 //! A real room with a scripted stream and the deterministic ELF seed.
 use super::server_io::Listener;
-use gw2_rebuild::_scaffold::{id_probe::IdProbe, rng::ChaCha12};
+use gw2_rebuild::_scaffold::{id_probe::IdProbe, rng::ChaCha12, server_scope::ServerScope};
 use gw2_rebuild::graphwar_event_queue::QueuedEvent;
 use gw2_rebuild::graphwar_game_server::GameServerData;
 use gw2_rebuild::graphwar_level_manager::{GraphwarLevelManager, SETUPS};
@@ -26,6 +26,7 @@ pub struct Room {
     pub listener: Listener,
     pub rng: Rc<RefCell<ChaCha12>>,
     pub ids: IdProbe,
+    scope: ServerScope,
 }
 
 impl Room {
@@ -39,7 +40,8 @@ impl Room {
         let listener = Listener::default();
         let seed = std::array::from_fn(|i| i as u8);
         let rng = Rc::new(RefCell::new(ChaCha12::from_seed(&seed)));
-        data.assemble(listener.clone(), false, rng.clone(), Rc::default());
+        let scope = ServerScope::new(&data.event_queue, rng.clone());
+        data.assemble(listener.clone(), false);
         data.event_handler.process_events();
         assert_eq!(ids.cursor(), 89);
         Self {
@@ -47,6 +49,7 @@ impl Room {
             listener,
             rng,
             ids,
+            scope,
         }
     }
 
@@ -114,7 +117,7 @@ impl Room {
             .event_queue
             .borrow_mut()
             .add_event(QueuedEvent::TickEvent { current_tick });
-        self.data.event_handler.process_events();
+        self.scope.during(|| self.data.event_handler.process_events());
     }
 
     pub fn connect(&mut self, player: bool) {

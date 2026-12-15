@@ -45,17 +45,22 @@ def signature(kind):
 
 
 def validate(ctx):
-    direct, rips, _ = ctx.index()
-    if ctx.rel.get(0x9bac98) != 0x3c2530 or 0x3c30c1 not in rips[0x9bac98]:
-        raise ValueError('value tables: RIP positive control')
     names = {a: signature(k) for k, (a, _) in ELF.items()}
     names[COLLECT] = 'Vec<u32>::from_iter(Map<Keys<u32, bool>, GraphwarLifeManager::get_all_entities::{closure#0}>)'
     for a, (_, aliases) in REHASH.items():
         names[a] = ' / '.join(f'RawTable<(u32, {k})>::reserve_rehash' for k in aliases)
-    for a, expected in SITES.items():
+    check_sites(ctx, SITES, REHASH)
+    return names
+
+
+def check_sites(ctx, sites, indirect):
+    direct, rips, _ = ctx.index()
+    if ctx.rel.get(0x9bac98) != 0x3c2530 or 0x3c30c1 not in rips[0x9bac98]:
+        raise ValueError('value tables: RIP positive control')
+    for a, expected in sites.items():
         actual = list(direct.get(a, ()))
         slots = [slot for slot, target in ctx.rel.items() if target == a]
-        if ctx.fde_extent(a)[0] != a or len(slots) != (len(expected) if a in REHASH else 0):
+        if ctx.fde_extent(a)[0] != a or len(slots) != (len(expected) if a in indirect else 0):
             raise ValueError(f'{a:#x}: FDE / slot count')
         for slot in slots:
             pc, = rips[slot]
@@ -64,7 +69,6 @@ def validate(ctx):
             actual.append(pc)
         if sorted(actual) != sorted(expected) or any(ctx.fde_extent(pc)[0] != expected[pc] for pc in actual):
             raise ValueError(f'{a:#x}: call sites or parents')
-    return names
 
 
 def check_android(vm):

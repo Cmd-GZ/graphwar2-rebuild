@@ -3,9 +3,9 @@
 //! 连接表保存完整 SocketAddr 和流，第二张表只在收到消息后写入 tick。
 //! 〔观测〕`tools/server_connection_oracle.py` 从线程入口运行到端口通知前，
 //! 继续执行队列、原版帧读写和回调。地址为 Linux ELF vaddr。
-//! 〔推断〕测试用传输抽象与回调持有的随机流、统计量是复原适配，原始字段拼写未知。
+//! 〔观测〕Mac 两架构给出 ConnectionInfo 类型名。其字段拼写未知，测试传输与对拍辅助见 _scaffold。
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::{self, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -13,12 +13,12 @@ use std::rc::{Rc, Weak};
 
 use crate::events::Event;
 use crate::graphwar_ban_list::GraphwarBanList;
-use crate::graphwar_event::{ConnectionRemovedEvent, GraphwarEvent, TickReplyEvent};
+use crate::graphwar_event::{ConnectionRemovedEvent, GraphwarEvent};
 use crate::graphwar_event_handler::{GraphwarEventHandler, dispatch_name};
 use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_remote_event_handler::{
-    ModuleContainerClientRemoteHost, queued_event_to_graphwar_event,
+    GraphwarRemoteEventHandler, queued_event_to_graphwar_event,
 };
 use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead, ReadError};
 use crate::graphwar_tick_handler::GraphwarTickHandler;
@@ -201,12 +201,20 @@ impl ServerStream for TcpStream {
     }
 }
 
+/// Mac HashMap<u32, graphwar_server_connection_handler::ConnectionInfo>。
+/// Linux 0x45b1a9..0x45b1e6 将完整 SocketAddr 和流一起传给 insert。
+#[repr(C)]
+pub struct ConnectionInfo<S = TcpStream> {
+    pub address: SocketAddr,
+    pub stream: S,
+}
+
 /// Linux 0x5229d0。下列偏移从 RefCell 数据区算，RcInner 地址再加 24。
 #[repr(C)]
 pub struct GraphwarServerConnectionHandler<L: ServerListener = TcpListener> {
     pub weak_self: Weak<RefCell<Self>>,
     /// +8，0x45a5ee 每桶 40 B，键在 +0，流在 +36。
-    pub connections: HashMap<u32, (SocketAddr, L::Stream)>,
+    pub connections: HashMap<u32, ConnectionInfo<L::Stream>>,
     /// +56，0x45b48f 收到完整帧后写键值各 4 B。
     pub last_received: HashMap<u32, u32>,
     pub event_queue: Rc<RefCell<GraphwarEventQueue>>,
@@ -218,21 +226,14 @@ pub struct GraphwarServerConnectionHandler<L: ServerListener = TcpListener> {
 
 impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
     /// 0x450727..0x4507f2 读监听端口，创建循环弱引用，再设置非阻塞。
-    /// 原版 tick 表只捕获 Weak，走 call_0。复原端仍由这一槽持有确定性随机流
-    /// 和累计接入统计，见 docs/06-verification.md §85。
     pub fn new(
         handler: &mut GraphwarEventHandler,
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
         modules: Weak<RefCell<GraphwarModuleContainer>>,
         listener: L,
         check_single_connection: bool,
-        rng: Rc<RefCell<crate::_scaffold::rng::ChaCha12>>,
-        accepted: Rc<Cell<u32>>,
     ) -> Rc<RefCell<Self>> {
         let local_port = listener.local_addr().expect("bound listener").port();
-        let mut host = ModuleContainerClientRemoteHost::new(event_queue.clone(), modules.clone())
-            .with_live_lifecycle(true);
-        host.level_rng = rng;
         let manager = Rc::new_cyclic(|weak| {
             RefCell::new(Self {
                 weak_self: weak.clone(),
@@ -251,33 +252,17 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
             .set_nonblocking(true)
             .expect(crate::graphwar_game_server::SERVER_NONBLOCKING_ERR_MSG);
 
-        manager
-            .borrow()
-            .subscribe_to_events_event_handler(handler, host, accepted);
+        manager.borrow().subscribe_to_events_event_handler(handler);
         manager
     }
 
     /// Android 0x48c210..0x48c32c 有六个订阅闭包入口，Linux 六个虚表调用点
     /// 为 0x45ac70、0x45ac90、0x45acb0、0x45acd0、0x45acf0、0x45ad10。
-    fn subscribe_to_events_event_handler(
-        &self,
-        handler: &mut GraphwarEventHandler,
-        mut host: ModuleContainerClientRemoteHost,
-        accepted: Rc<Cell<u32>>,
-    ) {
+    fn subscribe_to_events_event_handler(&self, handler: &mut GraphwarEventHandler) {
         let tick = self.weak_self.clone();
         assert!(handler.subscribe_to_payload(
             dispatch_name(SUBSCRIPTIONS[0]).unwrap(),
-            move |_| {
-                WeakCaller::call(
-                    tick.clone(),
-                    |server, (host, accepted): (_, &Cell<u32>)| {
-                        let count = server.tick(host);
-                        accepted.set(accepted.get().wrapping_add(count));
-                    },
-                    (&mut host, accepted.as_ref()),
-                );
-            }
+            move |_| WeakCaller::call_0(tick.clone(), Self::tick),
         ));
         // 0x956f50..0x957018。每张表只捕获自身 Weak，方法地址写在闭包体内。
         // 两个定向转发槽同码，最后一张表供余下 37 条注册共用。
@@ -322,8 +307,8 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
         let Some(wire) = queued_event_to_graphwar_event(event) else {
             return;
         };
-        for (&connection_id, (_, stream)) in &mut self.connections {
-            if !Self::send(stream, &wire) {
+        for (&connection_id, info) in &mut self.connections {
+            if !Self::send(&mut info.stream, &wire) {
                 self.event_queue
                     .borrow_mut()
                     .add_event(QueuedEvent::ConnectionRemoved {
@@ -342,10 +327,10 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
             | QueuedEvent::ConnectionRemoved { connection_id, .. } => connection_id,
             _ => panic!("explicit panic"),
         };
-        let Some((_, stream)) = self.connections.get_mut(&id) else {
+        let Some(info) = self.connections.get_mut(&id) else {
             return;
         };
-        if !Self::send(stream, &queued_event_to_graphwar_event(event).unwrap()) {
+        if !Self::send(&mut info.stream, &queued_event_to_graphwar_event(event).unwrap()) {
             self.queue_removal(id);
         }
     }
@@ -359,8 +344,8 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
             panic!("explicit panic")
         };
         self.forward_connection_specific_event(event);
-        if let Some((_, stream)) = self.connections.remove(&id) {
-            let _ = stream.shutdown(Shutdown::Both);
+        if let Some(info) = self.connections.remove(&id) {
+            let _ = info.stream.shutdown(Shutdown::Both);
         }
         self.last_received.remove(&id);
         self.ban_list().borrow_mut().by_connection.remove(&id);
@@ -392,35 +377,32 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
 
     /// 0x45b020。同一轮先接收新连接，再逐流读到帧不完整或 WouldBlock，最后扫描超时。
     /// 使用时钟模块的读数。帧中即便没有可执行的请求，只要成功读入事件也会刷新时间。
-    pub fn tick(&mut self, host: &mut ModuleContainerClientRemoteHost) -> u32 {
-        let mut accepted = 0;
+    pub fn tick(&mut self) {
         loop {
             match self.listener.accept() {
-                Ok((stream, addr)) => {
+                Ok((stream, address)) => {
                     let id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
-                    stream
-                        .set_nonblocking(true)
-                        .expect("non-blocking server stream");
-                    self.ban_list()
-                        .borrow_mut()
-                        .by_connection
-                        .insert(id, addr.ip());
-                    self.connections.insert(id, (addr, stream));
-                    accepted += 1;
+                    stream.set_nonblocking(true).expect("Cannot set non-blocking");
+                    let list = self.ban_list();
+                    list.borrow_mut().by_connection.insert(id, address.ip());
+                    self.connections.insert(id, ConnectionInfo { address, stream });
+                    crate::_scaffold::server_scope::record_accept(&self.event_queue);
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(e) => {
-                    eprintln!("accept: {e}");
+                    println!("[{}] src/graphwar_server_connection_handler.rs:196 - IO error: {e}", chrono::Utc::now());
                     break;
                 }
             }
         }
-        let clock = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.modules)
-            .expect("GraphwarTickHandler");
-        for (&id, (_, stream)) in &mut self.connections {
+        for (&id, info) in &mut self.connections {
+            // 0x45b3a1..0x45b3ed。保留 Rc 到本流读完，取完刻立刻释放 Ref。
+            let clock = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.modules)
+                .expect("GraphwarTickHandler");
             let now = clock.borrow().current_tick();
+            let mut buffer = GraphwarStreamBuffer::new(&mut info.stream);
             loop {
-                let event = match GraphwarStreamBuffer::new(&mut *stream).read_event() {
+                let event = match buffer.read_event() {
                     Ok(Some(event)) => event,
                     Ok(None) | Err(ReadError::WouldBlock) => break,
                     Err(_) => {
@@ -429,25 +411,21 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
                             connection_id: id,
                             reason: None,
                         });
-                        host.dispatch_graphwar_event(id, removal);
+                        GraphwarRemoteEventHandler::handle_client_remote_event(
+                            id, removal, &mut buffer, &self.event_queue, &self.modules,
+                        );
                         break;
                     }
                 };
-                host.dispatch_graphwar_event(id, event);
-                if let Some(tick) = host.stream_tick_replies.pop() {
-                    // 0x3dee00 的直接回复不走广播，也不因写失败追加断线。
-                    Self::send(
-                        stream,
-                        &GraphwarEvent::TickReply(TickReplyEvent {
-                            current_tick: tick,
-                        }),
-                    );
-                }
+                GraphwarRemoteEventHandler::handle_client_remote_event(
+                    id, event, &mut buffer, &self.event_queue, &self.modules,
+                );
                 self.last_received.insert(id, now);
             }
         }
-        host.clear_frame_trace();
-
+        // 0x45b541。即使本轮一个连接也没有，仍查一次时钟。
+        let clock = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.modules)
+            .expect("GraphwarTickHandler");
         // 0x45b579 比较连接表长度，0x45b62e..0x45b632 用 32 位加法和无符号严格大于。
         let now = clock.borrow().current_tick();
         if self.connections.len() > 1 || self.check_single_connection {
@@ -457,6 +435,5 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
                 }
             }
         }
-        accepted
     }
 }
