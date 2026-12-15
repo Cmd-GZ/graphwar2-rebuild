@@ -15,7 +15,7 @@
 //!
 //! 另外 4 个"预设"本体（`0x49fe80` `0x4a12f0` `0x4a2410` `0x4a2da0`）与 1 个第二闭包
 //! （`0x49f360`）**没有** Location 锚，因此不在这 40 个里，但它们同样是本模块的代码
-//! （`min_count` 立即数就在那 32 字节形参里，见 [`SETUPS`]）。
+//! （四个散布闭包各有 24 B FDE，占用 32 B 对齐区间，见 `fixtures/campaign_callbacks.tsv`）。
 //!
 //! ## 已还原的部分（以及每一格证据在哪）
 //!
@@ -40,7 +40,7 @@
 //!    重新生成地形。`level_4` 有连续 60 次拒绝的样本。详见 `docs/10-campaign.md` §5。
 //! 6. **布局谓词**〔观测〕。按关卡检查斜率、直线上的障碍、横坐标及有向路径，
 //!    `level_3` 无条件通过。两份夹具分别保留完整开场和控制路径输入的单独闭包调用。
-//!    各关共用的 `CampaignSetup` 与 `CampaignLayout` 是按调用关系抽取的辅助类型〔推断〕。
+//!    各关各自构造两个闭包。共用的 `CampaignSetup`、`CampaignLayout`、`TargetAttempt` 为按调用关系抽取的辅助类型〔推断〕。
 //!
 //! ## 归属边界
 //!
@@ -416,7 +416,7 @@ pub fn level_by_key(key: &str) -> Option<&'static LevelInfo> {
 ///   `reset_mask`（`0x3f19a0`），**不**放障碍；
 /// * [`ObstaclePreset::CentreSingle`] —— `0x49f1c0` / `0x49f370` / `0x4a5e80`：
 ///   `reset_mask` → `u = (next_u64 >> 11)·2^-53` → `place_obstacle(原点, u*5.0 + 3.0)`；
-/// * [`ObstaclePreset::Scatter`] —— 32 字节形参 `mov esi, <min_count>; jmp 0x466c40`。
+/// * [`ObstaclePreset::Scatter`] —— 四个复用的闭包，递增弱引用，设置 `esi = min_count` 后尾跳到 `0x466c40`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ObstaclePreset {
     /// 无障碍（掩膜仍然会被重置）。
@@ -433,13 +433,12 @@ pub struct LevelSetup {
     /// 该关开场臂的入口（`level_<n>` 分派跳到的地方）。8 关的臂内联在 `0x499740` 里，
     /// 那些下标给的是**臂的起始地址**（不是函数入口，因为它们不是独立函数）。
     pub start_fn: u32,
-    /// 障碍预设闭包（`FnMut`）的入口地址。注意：散布式给的是 32 字节形参的地址，
-    /// 本体是 `0x466c40`。
+    /// 障碍预设闭包（`FnMut`）的入口地址。散布式闭包尾调用 `0x466c40`。
     pub preset_fn: u32,
     pub preset: ObstaclePreset,
     /// 布局验收闭包的入口。几何条件和路径表查询见 CampaignLayout。
     ///
-    /// 第 3 关的 `0x49f360` 是 `mov al, 1; ret` —— 恒定 `true` 的桩（16 字节）。
+    /// 第 3 关的 `0x49f360` 是 `mov al, 1; ret`，3 B FDE，捕获为空。
     pub second_fn: u32,
     /// `0x476320(mgr, player, N)` 的 `edx` 立即数 = 该关我方士兵数。
     pub soldiers: u32,
@@ -514,9 +513,17 @@ impl CampaignLayout<'_> {
         hit
     }
 
-    fn accepts<P>(
+    fn slope(&self, mut position: impl FnMut(u32) -> [f64; 2]) -> bool {
+        // 0x49e7a8..0x49e7df，0x49e9d8，0x4a9308。相等和 NaN 都不通过。
+        let b = position(self.targets[0]);
+        let a = position(self.humans[0]);
+        let slope = ((b[1] - a[1]) / (b[0] - a[0])).abs();
+        0.1 < slope && slope < 2.0
+    }
+
+    fn barrier<P>(
         &self,
-        level: usize,
+        rule: Barrier,
         mut position: impl FnMut(u32) -> [f64; 2],
         is_obstacle: impl FnMut([f64; 2]) -> bool,
         paths: impl FnOnce() -> P,
@@ -524,74 +531,180 @@ impl CampaignLayout<'_> {
     where
         P: FnMut(u32, &[u32]) -> Option<bool>,
     {
+        let shooter = self.humans[0];
+        let b = position(self.targets[0]);
+        let a = position(shooter);
+        // 0x4a6253 命中就返回，不求路径。其余三关走完整段，再调用 0x467530。
+        if let Barrier::HitOnly = rule {
+            return Self::blocked(a, b, is_obstacle, true);
+        }
+        let blocked = Self::blocked(a, b, is_obstacle, false);
+        let reached = paths()(shooter, &self.targets[..1]) == Some(true);
+        let separated = match rule {
+            Barrier::Beyond(dx) => a[0] < -dx && b[0] > dx,
+            _ => true,
+        };
+        blocked && reached && separated
+    }
+
+    fn connected<P>(
+        &self,
+        leftmost: bool,
+        mut position: impl FnMut(u32) -> [f64; 2],
+        paths: impl FnOnce() -> P,
+    ) -> bool
+    where
+        P: FnMut(u32, &[u32]) -> Option<bool>,
+    {
+        let shooter = self.humans[0];
+        let x = position(shooter)[0];
+        let mut reaches = paths();
+        let from_shooter = reaches(shooter, self.targets) != Some(false);
+        let from_target = if leftmost {
+            // 0x4a201c..0x4a2024 严格比较，等横坐标时保留先遇到的那个。
+            let mut first = self.targets[0];
+            let mut left = position(first)[0];
+            for &target in &self.targets[1..] {
+                let tx = position(target)[0];
+                if left > tx {
+                    first = target;
+                    left = tx;
+                }
+            }
+            reaches(first, self.targets) != Some(false)
+        } else {
+            // 0x4a4064..0x4a417c 只查首靶的行，目标集合包含它自己。
+            reaches(self.targets[0], self.targets) == Some(true)
+        };
+        x < -10.0 && from_shooter && from_target
+    }
+
+    fn versus(&self, mut reaches: impl FnMut(u32, &[u32]) -> Option<bool>) -> bool {
+        // 0x4a0e1a..0x4a106d。当前行未包含目标就跳到下一个射手，继续检查余下的行。
+        let mut ok = true;
+        for &source in self.humans {
+            for target in self.bots {
+                if reaches(source, std::slice::from_ref(target)) == Some(false) {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        ok
+    }
+
+    // 单独执行原版闭包的夹具只有关号与本次布局。实机分派在各开场臂里。
+    #[cfg(test)]
+    fn accepts<P>(
+        &self,
+        level: usize,
+        position: impl FnMut(u32) -> [f64; 2],
+        is_obstacle: impl FnMut([f64; 2]) -> bool,
+        paths: impl FnOnce() -> P,
+    ) -> bool
+    where
+        P: FnMut(u32, &[u32]) -> Option<bool>,
+    {
         match level {
-            // 0x49e7a8..0x49e7df，0x49e9d8，0x4a9308。相等和 NaN 都不通过。
-            0 | 1 | 16 => {
-                let b = position(self.targets[0]);
-                let a = position(self.humans[0]);
-                let slope = ((b[1] - a[1]) / (b[0] - a[0])).abs();
-                0.1 < slope && slope < 2.0
-            }
-            // 0x49ee0f、0x4a0102、0x4a3022 走完整段，再调用 0x467530。
-            // 0x4a6253 命中就返回，不求路径。
-            2 | 4 | 7 | 12 => {
-                let shooter = self.humans[0];
-                let b = position(self.targets[0]);
-                let a = position(shooter);
-                let blocked = Self::blocked(a, b, is_obstacle, level == 12);
-                if level == 12 {
-                    return blocked;
-                }
-                let reached = paths()(shooter, &self.targets[..1]) == Some(true);
-                let separated = match level {
-                    4 => a[0] < -15.0 && b[0] > 15.0,
-                    7 => a[0] < -10.0 && b[0] > 10.0,
-                    _ => true,
-                };
-                blocked && reached && separated
-            }
-            3 => true, // 0x49f360
-            6 | 8 | 10 | 13 | 17 => {
-                let shooter = self.humans[0];
-                let x = position(shooter)[0];
-                let mut reaches = paths();
-                let from_shooter = reaches(shooter, self.targets) != Some(false);
-                let from_target = if matches!(level, 6 | 17) {
-                    // 0x4a201c..0x4a2024 严格比较，等横坐标时保留先遇到的那个。
-                    let mut first = self.targets[0];
-                    let mut left = position(first)[0];
-                    for &target in &self.targets[1..] {
-                        let tx = position(target)[0];
-                        if left > tx {
-                            first = target;
-                            left = tx;
-                        }
-                    }
-                    reaches(first, self.targets) != Some(false)
-                } else {
-                    // 0x4a4064..0x4a417c 只查首靶的行，目标集合包含它自己。
-                    reaches(self.targets[0], self.targets) == Some(true)
-                };
-                x < -10.0 && from_shooter && from_target
-            }
-            5 | 9 | 11 | 14 | 15 | 18 | 19 | 20 => {
-                // 0x4a0e1a..0x4a106d。每个己方士兵独立检查全部对手。
-                // 当前行未包含目标就跳到下一个射手，仍然继续检查余下的行。
-                let mut reaches = paths();
-                let mut ok = true;
-                for &source in self.humans {
-                    for target in self.bots {
-                        if reaches(source, std::slice::from_ref(target)) == Some(false) {
-                            ok = false;
-                            break;
-                        }
-                    }
-                }
-                ok
-            }
+            0 | 1 | 16 => self.slope(position),
+            2 => self.barrier(Barrier::Reachable, position, is_obstacle, paths),
+            3 => true,
+            4 => self.barrier(Barrier::Beyond(15.0), position, is_obstacle, paths),
+            7 => self.barrier(Barrier::Beyond(10.0), position, is_obstacle, paths),
+            12 => self.barrier(Barrier::HitOnly, position, is_obstacle, paths),
+            6 | 17 => self.connected(true, position, paths),
+            8 | 10 | 13 => self.connected(false, position, paths),
+            5 | 9 | 11 | 14 | 15 | 18 | 19 | 20 => self.versus(paths()),
             _ => unreachable!("invalid campaign index"),
         }
     }
+}
+
+enum Barrier {
+    HitOnly,
+    Reachable,
+    Beyond(f64),
+}
+
+type Modules = Rc<RefCell<GraphwarModuleContainer>>;
+
+fn obstacles(modules: &Modules) -> Rc<RefCell<GraphwarObstacleManager>> {
+    modules.borrow().get_module().expect("campaign obstacles")
+}
+
+fn center_obstacle(modules: &Modules, next: &mut dyn FnMut() -> u64) {
+    let handle = obstacles(modules);
+    let obstacles = handle.borrow();
+    obstacles.clear_obstacles();
+    obstacles.add_obstacle([0.0, 0.0], graphwar_level_generator::center_radius(next));
+}
+
+fn path_lookup(modules: &Modules) -> impl Fn(u32, &[u32]) -> Option<bool> {
+    let paths = GraphwarPathCalculator::calculate_paths(&Rc::downgrade(modules));
+    move |id, goals| CampaignLayout::reaches(&paths, id, goals)
+}
+
+// 以下数据只在一次验收内有效。每次重排后重新取表，尤其不能缓存上一轮的路径。
+struct TargetAttempt<'a> {
+    shooter: u32,
+    targets: Vec<u32>,
+    positions: &'a RefCell<GraphwarPlanePosManager>,
+}
+
+impl<'a> TargetAttempt<'a> {
+    fn read(
+        targets: &RefCell<GraphwarTargetManager>,
+        soldiers: &RefCell<SoldierTable>,
+        positions: &'a RefCell<GraphwarPlanePosManager>,
+    ) -> Self {
+        Self {
+            targets: targets.borrow().targets().collect(),
+            shooter: soldiers.borrow().soldier_ids().next().expect("campaign soldier"),
+            positions,
+        }
+    }
+
+    fn layout(&self) -> CampaignLayout<'_> {
+        CampaignLayout {
+            humans: std::slice::from_ref(&self.shooter),
+            bots: &[],
+            targets: &self.targets,
+        }
+    }
+
+    fn position(&self, id: u32) -> [f64; 2] {
+        let [x, y, _] = self.positions.borrow().get_position(id).expect("placed entity");
+        [x, y]
+    }
+
+    fn slope(&self) -> bool {
+        self.layout().slope(|id| self.position(id))
+    }
+
+    fn barrier(&self, modules: &Modules, rule: Barrier) -> bool {
+        let obstacles = obstacles(modules);
+        self.layout().barrier(
+            rule,
+            |id| self.position(id),
+            |p| obstacles.borrow().is_obstacle(p),
+            || path_lookup(modules),
+        )
+    }
+
+    fn connected(&self, modules: &Modules, leftmost: bool) -> bool {
+        self.layout().connected(leftmost, |id| self.position(id), || path_lookup(modules))
+    }
+}
+
+fn versus(
+    soldiers: &RefCell<SoldierTable>,
+    modules: &Modules,
+    human: u32,
+    bot: u32,
+) -> bool {
+    let humans = soldiers.borrow().get_soldiers_from_owner(human);
+    let bots = soldiers.borrow().get_soldiers_from_owner(bot);
+    CampaignLayout { humans: &humans, bots: &bots, targets: &[] }.versus(path_lookup(modules))
 }
 
 // 4a. 21 关的开场臂 = 原版的 21 个 `setup_level_N`（**每个都有自己的函数边界**）
@@ -708,63 +821,27 @@ impl CampaignSetup<'_> {
         self.module()
     }
 
-    fn generate_and_start<const LEVEL: usize>(&mut self, player: u32, bot: Option<u32>) {
+    fn target_tables(&self) -> (
+        Rc<RefCell<GraphwarTargetManager>>,
+        Rc<RefCell<SoldierTable>>,
+        Rc<RefCell<GraphwarPlanePosManager>>,
+    ) {
+        (self.module(), self.module(), self.module())
+    }
+
+    fn generate_and_start(
+        &mut self,
+        terrain: impl FnMut(&mut dyn FnMut() -> u64),
+        accept: impl FnMut() -> bool,
+    ) {
         let generator = GraphwarLevelGenerator {
             container: Rc::downgrade(self.modules),
             event_queue: self.queue.clone(),
         };
-        let obstacles = self.module::<GraphwarObstacleManager>();
-        let positions = self.module::<GraphwarPlanePosManager>();
-        let soldiers = self.module::<SoldierTable>();
-        let targets = self.module::<GraphwarTargetManager>();
         generator.generate_level_custom(
             &mut || self.rng.next_u64(),
-            |next| match SETUPS[LEVEL].preset {
-                ObstaclePreset::None => obstacles.borrow().clear_obstacles(),
-                ObstaclePreset::CentreSingle => {
-                    let obstacles = obstacles.borrow();
-                    obstacles.clear_obstacles();
-                    obstacles
-                        .add_obstacle([0.0, 0.0], graphwar_level_generator::center_radius(next));
-                }
-                ObstaclePreset::Scatter { min_count } => {
-                    GraphwarLevelGenerator::generate_terrain(
-                        generator.container.clone(),
-                        min_count,
-                        next,
-                    );
-                }
-            },
-            || {
-                let soldiers = soldiers.borrow();
-                // 0x49e776、0x4a3f13 直接读士兵表首项。对战关才按玩家分组。
-                let humans = if bot.is_some() {
-                    soldiers.get_soldiers_from_owner(player)
-                } else {
-                    soldiers.soldier_ids().take(1).collect()
-                };
-                let bots = bot
-                    .map(|id| soldiers.get_soldiers_from_owner(id))
-                    .unwrap_or_default();
-                let targets = targets.borrow().targets().collect::<Vec<_>>();
-                let layout = CampaignLayout {
-                    humans: &humans,
-                    bots: &bots,
-                    targets: &targets,
-                };
-                layout.accepts(
-                    LEVEL,
-                    |id| {
-                        let [x, y, _] = positions.borrow().get_position(id).expect("placed entity");
-                        [x, y]
-                    },
-                    |p| obstacles.borrow().is_obstacle(p),
-                    || {
-                        let paths = GraphwarPathCalculator::calculate_paths(&generator.container);
-                        move |id, goals: &[u32]| CampaignLayout::reaches(&paths, id, goals)
-                    },
-                )
-            },
+            Box::new(terrain),
+            Box::new(accept),
         );
         self.module::<GraphwarGameStateManager>()
             .borrow_mut()
@@ -858,10 +935,15 @@ impl GraphwarLevelManager {
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 0 行。
     fn setup_level_0(room: &mut CampaignSetup) -> Option<()> {
-        let human = room.prepare_player(0)?;
+        let modules = room.modules;
+        let (targets, soldiers, positions) = room.target_tables();
+        room.prepare_player(0)?;
         room.add_targets(Self::LEVEL_0.targets);
         room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.generate_and_start::<0>(human, None);
+        room.generate_and_start(
+            |_| obstacles(modules).borrow().clear_obstacles(),
+            || TargetAttempt::read(&targets, &soldiers, &positions).slope(),
+        );
         Some(())
     }
 
@@ -899,13 +981,18 @@ impl GraphwarLevelManager {
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 1 行。
     fn setup_level_1(room: &mut CampaignSetup) -> Option<()> {
-        let human = room.prepare_player(1)?;
+        let modules = room.modules;
+        let (targets, soldiers, positions) = room.target_tables();
+        room.prepare_player(1)?;
         room.add_targets(Self::LEVEL_1.targets);
         room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
         room.module::<GraphwarGameStateManager>()
             .borrow_mut()
             .set_turn_limit(Self::LEVEL_1.turn_limit);
-        room.generate_and_start::<1>(human, None);
+        room.generate_and_start(
+            |_| obstacles(modules).borrow().clear_obstacles(),
+            || TargetAttempt::read(&targets, &soldiers, &positions).slope(),
+        );
         Some(())
     }
 
@@ -943,13 +1030,21 @@ impl GraphwarLevelManager {
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 2 行。
     fn setup_level_2(room: &mut CampaignSetup) -> Option<()> {
-        let human = room.prepare_player(2)?;
+        let modules = room.modules;
+        let (targets, soldiers, positions) = room.target_tables();
+        room.prepare_player(2)?;
         room.add_targets(Self::LEVEL_2.targets);
         room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
         room.module::<GraphwarGameStateManager>()
             .borrow_mut()
             .set_turn_limit(Self::LEVEL_2.turn_limit);
-        room.generate_and_start::<2>(human, None);
+        room.generate_and_start(
+            |next| center_obstacle(modules, next),
+            || {
+                TargetAttempt::read(&targets, &soldiers, &positions)
+                    .barrier(modules, Barrier::Reachable)
+            },
+        );
         Some(())
     }
 
@@ -981,19 +1076,23 @@ impl GraphwarLevelManager {
     /// | 模块 getter | 4 次：GameState@`0x49bb8b`、Player@`0x49bbb3`、Team@`0x49bbdb`、Mode@`0x49bc03` |
     /// | 回合模式 | 没调 `0x462d20`（顺序回合，沿用默认） |
     /// | 障碍预设 | `CentreSingle`：闭包 `setup_level_3::{{closure}}` `0x49f370`（`0x49f370..0x49f501`（**401 B**），源行 379-382），`reset_mask` → `place_obstacle(原点, u*5.0+3.0)` |
-    /// | 第二闭包 | `setup_level_3::{{closure}}` `0x49f360` `0x49f360..0x49f370`（**16 B**），源行 `unknown(无锚)` |
+    /// | 第二闭包 | `setup_level_3::{{closure}}` `0x49f360` `0x49f360..0x49f363`（3 B FDE），无行号，恒为真 |
     /// | 士兵 / 靶子 / Bot / 回合上限 | 2 / 3 / 无 / 10（`0x476320` 的 `edx`、`0x46f310` 的调用次数、
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 3 行。
     fn setup_level_3(room: &mut CampaignSetup) -> Option<()> {
-        let human = room.prepare_player(3)?;
+        let modules = room.modules;
+        room.prepare_player(3)?;
         room.add_targets(Self::LEVEL_3.targets);
         room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
         room.module::<GraphwarGameStateManager>()
             .borrow_mut()
             .set_turn_limit(Self::LEVEL_3.turn_limit);
-        room.generate_and_start::<3>(human, None);
+        room.generate_and_start(
+            |next| center_obstacle(modules, next),
+            || true,
+        );
         Some(())
     }
 
@@ -1020,20 +1119,28 @@ impl GraphwarLevelManager {
     /// | 开场驱动 | `call 0x466d20` @`0x49f9f3`（本关**唯一**一次） |
     /// | 模块 getter | 7 次：GameState@`0x49f54e`、Player@`0x49f576`、Team@`0x49f59e`、Mode@`0x49f5c6`、Target@`0x49f5ee`、Soldier@`0x49f616`、PlanePos@`0x49f63e` |
     /// | 回合模式 | 没调 `0x462d20`（顺序回合，沿用默认） |
-    /// | 障碍预设 | `Scatter{min_count:15}`：**32 字节形参** `0x49fe80`（`mov esi, 15` 的立即数；本体是 `graphwar_level_generator` 里的散布生产者，见 `docs/11` §1）——**不是函数** |
+    /// | 障碍预设 | `Scatter{min_count:15}`：闭包 `0x49fe80`（24 B FDE），递增弱引用，`mov esi, 15` 后尾跳至 `0x466c40` |
     /// | 第二闭包 | `setup_level_4::{{closure}}` `0x49fea0` `0x49fea0..0x4a04cf`（**1583 B**），源行 `441-458` |
     /// | 士兵 / 靶子 / Bot / 回合上限 | 1 / 1 / 无 / 10（`0x476320` 的 `edx`、`0x46f310` 的调用次数、
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 4 行。
     fn setup_level_4(room: &mut CampaignSetup) -> Option<()> {
-        let human = room.prepare_player(4)?;
+        let modules = room.modules;
+        let (targets, soldiers, positions) = room.target_tables();
+        room.prepare_player(4)?;
         room.add_targets(Self::LEVEL_4.targets);
         room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
         room.module::<GraphwarGameStateManager>()
             .borrow_mut()
             .set_turn_limit(Self::LEVEL_4.turn_limit);
-        room.generate_and_start::<4>(human, None);
+        room.generate_and_start(
+            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 15, next),
+            || {
+                TargetAttempt::read(&targets, &soldiers, &positions)
+                    .barrier(modules, Barrier::Beyond(15.0))
+            },
+        );
         Some(())
     }
 
@@ -1060,17 +1167,22 @@ impl GraphwarLevelManager {
     /// | 开场驱动 | `call 0x466d20` @`0x4a09eb`（本关**唯一**一次） |
     /// | 模块 getter | 5 次：GameState@`0x4a050d`、Player@`0x4a0535`、Team@`0x4a055d`、Mode@`0x4a0585`、Soldier@`0x4a05ad` |
     /// | 回合模式 | 没调 `0x462d20`（顺序回合，沿用默认） |
-    /// | 障碍预设 | `Scatter{min_count:5}`：**32 字节形参** `0x4a12f0`（`mov esi, 5` 的立即数；本体是 `graphwar_level_generator` 里的散布生产者，见 `docs/11` §1）——**不是函数** |
+    /// | 障碍预设 | `Scatter{min_count:5}`：闭包 `0x4a12f0`（24 B FDE），递增弱引用，`mov esi, 5` 后尾跳至 `0x466c40` |
     /// | 第二闭包 | `setup_level_5::{{closure}}` `0x4a0db0` `0x4a0db0..0x4a12ec`（**1340 B**），源行 `540` |
     /// | 士兵 / 靶子 / Bot / 回合上限 | 2 / 0 / 3 / 无上限（`0x476320` 的 `edx`、`0x46f310` 的调用次数、
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 5 行。
     fn setup_level_5(room: &mut CampaignSetup) -> Option<()> {
+        let modules = room.modules;
+        let soldiers = room.module::<SoldierTable>();
         let human = room.prepare_player(5)?;
         let bot = room.add_bot(Self::LEVEL_5)?;
         room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.generate_and_start::<5>(human, Some(bot));
+        room.generate_and_start(
+            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5, next),
+            || versus(&soldiers, modules, human, bot),
+        );
         Some(())
     }
 
@@ -1097,14 +1209,16 @@ impl GraphwarLevelManager {
     /// | 开场驱动 | `call 0x466d20` @`0x4a1835`（本关**唯一**一次） |
     /// | 模块 getter | 7 次：GameState@`0x4a134e`、Player@`0x4a1376`、Team@`0x4a139e`、Mode@`0x4a13c6`、Target@`0x4a13ee`、Soldier@`0x4a1416`、PlanePos@`0x4a143e` |
     /// | 回合模式 | 没调 `0x462d20`（顺序回合，沿用默认） |
-    /// | 障碍预设 | `Scatter{min_count:10}`：**32 字节形参** `0x4a2410`（`mov esi, 10` 的立即数；本体是 `graphwar_level_generator` 里的散布生产者，见 `docs/11` §1）——**不是函数** |
+    /// | 障碍预设 | `Scatter{min_count:10}`：闭包 `0x4a2410`（24 B FDE），递增弱引用，`mov esi, 10` 后尾跳至 `0x466c40` |
     /// | 第二闭包 | `setup_level_6::{{closure}}` `0x4a1cd0` `0x4a1cd0..0x4a2405`（**1845 B**），源行 `615-639` |
     /// | 士兵 / 靶子 / Bot / 回合上限 | 1 / 2 / 无 / 6（`0x476320` 的 `edx`、`0x46f310` 的调用次数、
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 6 行。
     fn setup_level_6(room: &mut CampaignSetup) -> Option<()> {
-        let human = room.prepare_player(6)?;
+        let modules = room.modules;
+        let (targets, soldiers, positions) = room.target_tables();
+        room.prepare_player(6)?;
         room.add_targets(Self::LEVEL_6.targets);
         room.module::<GraphwarGameStateManager>()
             .borrow_mut()
@@ -1113,7 +1227,10 @@ impl GraphwarLevelManager {
         room.module::<GraphwarGameStateManager>()
             .borrow_mut()
             .set_turn_limit(Self::LEVEL_6.turn_limit);
-        room.generate_and_start::<6>(human, None);
+        room.generate_and_start(
+            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10, next),
+            || TargetAttempt::read(&targets, &soldiers, &positions).connected(modules, true),
+        );
         Some(())
     }
 
@@ -1140,20 +1257,28 @@ impl GraphwarLevelManager {
     /// | 开场驱动 | `call 0x466d20` @`0x4a2913`（本关**唯一**一次） |
     /// | 模块 getter | 7 次：GameState@`0x4a246e`、Player@`0x4a2496`、Team@`0x4a24be`、Mode@`0x4a24e6`、Target@`0x4a250e`、Soldier@`0x4a2536`、PlanePos@`0x4a255e` |
     /// | 回合模式 | 没调 `0x462d20`（顺序回合，沿用默认） |
-    /// | 障碍预设 | `Scatter{min_count:6}`：**32 字节形参** `0x4a2da0`（`mov esi, 6` 的立即数；本体是 `graphwar_level_generator` 里的散布生产者，见 `docs/11` §1）——**不是函数** |
+    /// | 障碍预设 | `Scatter{min_count:6}`：闭包 `0x4a2da0`（24 B FDE），递增弱引用，`mov esi, 6` 后尾跳至 `0x466c40` |
     /// | 第二闭包 | `setup_level_7::{{closure}}` `0x4a2dc0` `0x4a2dc0..0x4a33ef`（**1583 B**），源行 `721-738` |
     /// | 士兵 / 靶子 / Bot / 回合上限 | 1 / 1 / 无 / 1（`0x476320` 的 `edx`、`0x46f310` 的调用次数、
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 7 行。
     fn setup_level_7(room: &mut CampaignSetup) -> Option<()> {
-        let human = room.prepare_player(7)?;
+        let modules = room.modules;
+        let (targets, soldiers, positions) = room.target_tables();
+        room.prepare_player(7)?;
         room.add_targets(Self::LEVEL_7.targets);
         room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
         room.module::<GraphwarGameStateManager>()
             .borrow_mut()
             .set_turn_limit(Self::LEVEL_7.turn_limit);
-        room.generate_and_start::<7>(human, None);
+        room.generate_and_start(
+            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 6, next),
+            || {
+                TargetAttempt::read(&targets, &soldiers, &positions)
+                    .barrier(modules, Barrier::Beyond(10.0))
+            },
+        );
         Some(())
     }
 
@@ -1180,14 +1305,16 @@ impl GraphwarLevelManager {
     /// | 开场驱动 | `call 0x466d20` @`0x4a3940`（本关**唯一**一次） |
     /// | 模块 getter | 7 次：GameState@`0x4a342e`、Player@`0x4a3456`、Team@`0x4a347e`、Mode@`0x4a34a6`、Target@`0x4a34ce`、Soldier@`0x4a34f6`、PlanePos@`0x4a351e` |
     /// | 回合模式 | 没调 `0x462d20`（顺序回合，沿用默认） |
-    /// | 障碍预设 | `Scatter{min_count:10}`：**32 字节形参** `0x4a2410`（`mov esi, 10` 的立即数；本体是 `graphwar_level_generator` 里的散布生产者，见 `docs/11` §1）——**不是函数** |
+    /// | 障碍预设 | `Scatter{min_count:10}`：闭包 `0x4a2410`（24 B FDE），递增弱引用，`mov esi, 10` 后尾跳至 `0x466c40` |
     /// | 第二闭包 | `setup_level_8::{{closure}}` `0x4a3df0` `0x4a3df0..0x4a439b`（**1451 B**），源行 `817-824` |
     /// | 士兵 / 靶子 / Bot / 回合上限 | 1 / 3 / 无 / 6（`0x476320` 的 `edx`、`0x46f310` 的调用次数、
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 8 行。
     fn setup_level_8(room: &mut CampaignSetup) -> Option<()> {
-        let human = room.prepare_player(8)?;
+        let modules = room.modules;
+        let (targets, soldiers, positions) = room.target_tables();
+        room.prepare_player(8)?;
         room.add_targets(Self::LEVEL_8.targets);
         room.module::<GraphwarGameStateManager>()
             .borrow_mut()
@@ -1196,7 +1323,10 @@ impl GraphwarLevelManager {
         room.module::<GraphwarGameStateManager>()
             .borrow_mut()
             .set_turn_limit(Self::LEVEL_8.turn_limit);
-        room.generate_and_start::<8>(human, None);
+        room.generate_and_start(
+            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10, next),
+            || TargetAttempt::read(&targets, &soldiers, &positions).connected(modules, false),
+        );
         Some(())
     }
 
@@ -1223,17 +1353,22 @@ impl GraphwarLevelManager {
     /// | 开场驱动 | `call 0x466d20` @`0x4a48bb`（本关**唯一**一次） |
     /// | 模块 getter | 5 次：GameState@`0x4a43dd`、Player@`0x4a4405`、Team@`0x4a442d`、Mode@`0x4a4455`、Soldier@`0x4a447d` |
     /// | 回合模式 | 没调 `0x462d20`（顺序回合，沿用默认） |
-    /// | 障碍预设 | `Scatter{min_count:5}`：**32 字节形参** `0x4a12f0`（`mov esi, 5` 的立即数；本体是 `graphwar_level_generator` 里的散布生产者，见 `docs/11` §1）——**不是函数** |
+    /// | 障碍预设 | `Scatter{min_count:5}`：闭包 `0x4a12f0`（24 B FDE），递增弱引用，`mov esi, 5` 后尾跳至 `0x466c40` |
     /// | 第二闭包 | `setup_level_9::{{closure}}` `0x4a4c80` `0x4a4c80..0x4a51bc`（**1340 B**），源行 `918` |
     /// | 士兵 / 靶子 / Bot / 回合上限 | 3 / 0 / 25 / 无上限（`0x476320` 的 `edx`、`0x46f310` 的调用次数、
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 9 行。
     fn setup_level_9(room: &mut CampaignSetup) -> Option<()> {
+        let modules = room.modules;
+        let soldiers = room.module::<SoldierTable>();
         let human = room.prepare_player(9)?;
         let bot = room.add_bot(Self::LEVEL_9)?;
         room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.generate_and_start::<9>(human, Some(bot));
+        room.generate_and_start(
+            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5, next),
+            || versus(&soldiers, modules, human, bot),
+        );
         Some(())
     }
 
@@ -1264,14 +1399,16 @@ impl GraphwarLevelManager {
     /// | 开场驱动 | `call 0x466d20` @`0x49a389`（本关**唯一**一次） |
     /// | 模块 getter | 7 次：GameState@`0x499e46`、Player@`0x499e6d`、Team@`0x499e95`、Mode@`0x499ebd`、Target@`0x499ee5`、Soldier@`0x499f0d`、PlanePos@`0x499f35` |
     /// | 回合模式 | 没调 `0x462d20`（顺序回合，沿用默认） |
-    /// | 障碍预设 | `Scatter{min_count:10}`：**32 字节形参** `0x4a2410`（`mov esi, 10` 的立即数；本体是 `graphwar_level_generator` 里的散布生产者，见 `docs/11` §1）——**不是函数** |
+    /// | 障碍预设 | `Scatter{min_count:10}`：闭包 `0x4a2410`（24 B FDE），递增弱引用，`mov esi, 10` 后尾跳至 `0x466c40` |
     /// | 第二闭包 | `setup_level_10::{{closure}}` `0x4a5390` `0x4a5390..0x4a593b`（**1451 B**），源行 `995-1002` |
     /// | 士兵 / 靶子 / Bot / 回合上限 | 1 / 2 / 无 / 6（`0x476320` 的 `edx`、`0x46f310` 的调用次数、
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 10 行。
     fn setup_level_10(room: &mut CampaignSetup) -> Option<()> {
-        let human = room.prepare_player(10)?;
+        let modules = room.modules;
+        let (targets, soldiers, positions) = room.target_tables();
+        room.prepare_player(10)?;
         room.add_targets(Self::LEVEL_10.targets);
         room.module::<GraphwarGameStateManager>()
             .borrow_mut()
@@ -1283,7 +1420,10 @@ impl GraphwarLevelManager {
         room.module::<GraphwarGameStateManager>()
             .borrow_mut()
             .set_turn_limit(Self::LEVEL_10.turn_limit);
-        room.generate_and_start::<10>(human, None);
+        room.generate_and_start(
+            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10, next),
+            || TargetAttempt::read(&targets, &soldiers, &positions).connected(modules, false),
+        );
         Some(())
     }
 
@@ -1314,13 +1454,15 @@ impl GraphwarLevelManager {
     /// | 开场驱动 | `call 0x466d20` @`0x49aed2`（本关**唯一**一次） |
     /// | 模块 getter | 6 次：GameState@`0x49a94c`、Player@`0x49a974`、Team@`0x49a99c`、Mode@`0x49a9c4`、Turn@`0x49a9ec`、Soldier@`0x49aa14` |
     /// | 回合模式 | `call 0x462d20` @`0x49ae2b`（`GraphwarTurnManager::set_turn_mode`）—— 本关是**同时回合** |
-    /// | 障碍预设 | `Scatter{min_count:5}`：**32 字节形参** `0x4a12f0`（`mov esi, 5` 的立即数；本体是 `graphwar_level_generator` 里的散布生产者，见 `docs/11` §1）——**不是函数** |
+    /// | 障碍预设 | `Scatter{min_count:5}`：闭包 `0x4a12f0`（24 B FDE），递增弱引用，`mov esi, 5` 后尾跳至 `0x466c40` |
     /// | 第二闭包 | `setup_level_11::{{closure}}` `0x4a5940` `0x4a5940..0x4a5e7c`（**1340 B**），源行 `1099` |
     /// | 士兵 / 靶子 / Bot / 回合上限 | 3 / 0 / 50 / 无上限（`0x476320` 的 `edx`、`0x46f310` 的调用次数、
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 11 行。
     fn setup_level_11(room: &mut CampaignSetup) -> Option<()> {
+        let modules = room.modules;
+        let soldiers = room.module::<SoldierTable>();
         let human = room.prepare_player(11)?;
         let bot = room.add_bot(Self::LEVEL_11)?;
         room.modes()
@@ -1330,7 +1472,10 @@ impl GraphwarLevelManager {
         room.module::<TurnManager>()
             .borrow_mut()
             .set_turn_mode(LEVELS[11].modes.turns);
-        room.generate_and_start::<11>(human, Some(bot));
+        room.generate_and_start(
+            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5, next),
+            || versus(&soldiers, modules, human, bot),
+        );
         Some(())
     }
 
@@ -1368,7 +1513,9 @@ impl GraphwarLevelManager {
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 12 行。
     fn setup_level_12(room: &mut CampaignSetup) -> Option<()> {
-        let human = room.prepare_player(12)?;
+        let modules = room.modules;
+        let (targets, soldiers, positions) = room.target_tables();
+        room.prepare_player(12)?;
         room.add_targets(Self::LEVEL_12.targets);
         room.modes()
             .borrow_mut()
@@ -1377,7 +1524,13 @@ impl GraphwarLevelManager {
         room.module::<GraphwarGameStateManager>()
             .borrow_mut()
             .set_turn_limit(Self::LEVEL_12.turn_limit);
-        room.generate_and_start::<12>(human, None);
+        room.generate_and_start(
+            |next| center_obstacle(modules, next),
+            || {
+                TargetAttempt::read(&targets, &soldiers, &positions)
+                    .barrier(modules, Barrier::HitOnly)
+            },
+        );
         Some(())
     }
 
@@ -1408,14 +1561,16 @@ impl GraphwarLevelManager {
     /// | 开场驱动 | `call 0x466d20` @`0x49c4b5`（本关**唯一**一次） |
     /// | 模块 getter | 7 次：GameState@`0x49bf69`、Player@`0x49bf90`、Team@`0x49bfb8`、Mode@`0x49bfe0`、Target@`0x49c008`、Soldier@`0x49c030`、PlanePos@`0x49c058` |
     /// | 回合模式 | 没调 `0x462d20`（顺序回合，沿用默认） |
-    /// | 障碍预设 | `Scatter{min_count:10}`：**32 字节形参** `0x4a2410`（`mov esi, 10` 的立即数；本体是 `graphwar_level_generator` 里的散布生产者，见 `docs/11` §1）——**不是函数** |
+    /// | 障碍预设 | `Scatter{min_count:10}`：闭包 `0x4a2410`（24 B FDE），递增弱引用，`mov esi, 10` 后尾跳至 `0x466c40` |
     /// | 第二闭包 | `setup_level_13::{{closure}}` `0x4a63d0` `0x4a63d0..0x4a697b`（**1451 B**），源行 `1258-1265` |
     /// | 士兵 / 靶子 / Bot / 回合上限 | 1 / 2 / 无 / 5（`0x476320` 的 `edx`、`0x46f310` 的调用次数、
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 13 行。
     fn setup_level_13(room: &mut CampaignSetup) -> Option<()> {
-        let human = room.prepare_player(13)?;
+        let modules = room.modules;
+        let (targets, soldiers, positions) = room.target_tables();
+        room.prepare_player(13)?;
         room.add_targets(Self::LEVEL_13.targets);
         room.module::<GraphwarGameStateManager>()
             .borrow_mut()
@@ -1427,7 +1582,10 @@ impl GraphwarLevelManager {
         room.module::<GraphwarGameStateManager>()
             .borrow_mut()
             .set_turn_limit(Self::LEVEL_13.turn_limit);
-        room.generate_and_start::<13>(human, None);
+        room.generate_and_start(
+            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10, next),
+            || TargetAttempt::read(&targets, &soldiers, &positions).connected(modules, false),
+        );
         Some(())
     }
 
@@ -1454,13 +1612,15 @@ impl GraphwarLevelManager {
     /// | 开场驱动 | `call 0x466d20` @`0x4a6f59`（本关**唯一**一次） |
     /// | 模块 getter | 6 次：GameState@`0x4a69c0`、Player@`0x4a69e7`、Team@`0x4a6a0f`、Mode@`0x4a6a37`、Soldier@`0x4a6a5f`、Turn@`0x4a6a87` |
     /// | 回合模式 | `call 0x462d20` @`0x4a6eb0`（`GraphwarTurnManager::set_turn_mode`）—— 本关是**同时回合** |
-    /// | 障碍预设 | `Scatter{min_count:5}`：**32 字节形参** `0x4a12f0`（`mov esi, 5` 的立即数；本体是 `graphwar_level_generator` 里的散布生产者，见 `docs/11` §1）——**不是函数** |
+    /// | 障碍预设 | `Scatter{min_count:5}`：闭包 `0x4a12f0`（24 B FDE），递增弱引用，`mov esi, 5` 后尾跳至 `0x466c40` |
     /// | 第二闭包 | `setup_level_14::{{closure}}` `0x4a73b0` `0x4a73b0..0x4a78ec`（**1340 B**），源行 `1362` |
     /// | 士兵 / 靶子 / Bot / 回合上限 | 4 / 0 / 100 / 无上限（`0x476320` 的 `edx`、`0x46f310` 的调用次数、
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 14 行。
     fn setup_level_14(room: &mut CampaignSetup) -> Option<()> {
+        let modules = room.modules;
+        let soldiers = room.module::<SoldierTable>();
         let human = room.prepare_player(14)?;
         let bot = room.add_bot(Self::LEVEL_14)?;
         room.modes()
@@ -1470,7 +1630,10 @@ impl GraphwarLevelManager {
         room.module::<TurnManager>()
             .borrow_mut()
             .set_turn_mode(LEVELS[14].modes.turns);
-        room.generate_and_start::<14>(human, Some(bot));
+        room.generate_and_start(
+            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5, next),
+            || versus(&soldiers, modules, human, bot),
+        );
         Some(())
     }
 
@@ -1497,13 +1660,15 @@ impl GraphwarLevelManager {
     /// | 开场驱动 | `call 0x466d20` @`0x4a7ec6`（本关**唯一**一次） |
     /// | 模块 getter | 6 次：GameState@`0x4a7930`、Player@`0x4a7957`、Team@`0x4a797f`、Mode@`0x4a79a7`、Soldier@`0x4a79cf`、Turn@`0x4a79f7` |
     /// | 回合模式 | `call 0x462d20` @`0x4a7e1d`（`GraphwarTurnManager::set_turn_mode`）—— 本关是**同时回合** |
-    /// | 障碍预设 | `Scatter{min_count:10}`：**32 字节形参** `0x4a2410`（`mov esi, 10` 的立即数；本体是 `graphwar_level_generator` 里的散布生产者，见 `docs/11` §1）——**不是函数** |
+    /// | 障碍预设 | `Scatter{min_count:10}`：闭包 `0x4a2410`（24 B FDE），递增弱引用，`mov esi, 10` 后尾跳至 `0x466c40` |
     /// | 第二闭包 | `setup_level_15::{{closure}}` `0x4a8320` `0x4a8320..0x4a885c`（**1340 B**），源行 `1445` |
     /// | 士兵 / 靶子 / Bot / 回合上限 | 5 / 0 / 250 / 无上限（`0x476320` 的 `edx`、`0x46f310` 的调用次数、
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 15 行。
     fn setup_level_15(room: &mut CampaignSetup) -> Option<()> {
+        let modules = room.modules;
+        let soldiers = room.module::<SoldierTable>();
         let human = room.prepare_player(15)?;
         let bot = room.add_bot(Self::LEVEL_15)?;
         room.modes()
@@ -1513,7 +1678,10 @@ impl GraphwarLevelManager {
         room.module::<TurnManager>()
             .borrow_mut()
             .set_turn_mode(LEVELS[15].modes.turns);
-        room.generate_and_start::<15>(human, Some(bot));
+        room.generate_and_start(
+            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10, next),
+            || versus(&soldiers, modules, human, bot),
+        );
         Some(())
     }
 
@@ -1547,13 +1715,18 @@ impl GraphwarLevelManager {
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 16 行。
     fn setup_level_16(room: &mut CampaignSetup) -> Option<()> {
-        let human = room.prepare_player(16)?;
+        let modules = room.modules;
+        let (targets, soldiers, positions) = room.target_tables();
+        room.prepare_player(16)?;
         room.add_targets(Self::LEVEL_16.targets);
         room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
         room.modes()
             .borrow_mut()
             .set_function_mode(LEVELS[16].modes.function);
-        room.generate_and_start::<16>(human, None);
+        room.generate_and_start(
+            |_| obstacles(modules).borrow().clear_obstacles(),
+            || TargetAttempt::read(&targets, &soldiers, &positions).slope(),
+        );
         Some(())
     }
 
@@ -1580,14 +1753,16 @@ impl GraphwarLevelManager {
     /// | 开场驱动 | `call 0x466d20` @`0x4a9a3f`（本关**唯一**一次） |
     /// | 模块 getter | 7 次：GameState@`0x4a94fe`、Player@`0x4a9526`、Team@`0x4a954e`、Mode@`0x4a9576`、Target@`0x4a959e`、Soldier@`0x4a95c6`、PlanePos@`0x4a95ee` |
     /// | 回合模式 | 没调 `0x462d20`（顺序回合，沿用默认） |
-    /// | 障碍预设 | `Scatter{min_count:10}`：**32 字节形参** `0x4a2410`（`mov esi, 10` 的立即数；本体是 `graphwar_level_generator` 里的散布生产者，见 `docs/11` §1）——**不是函数** |
+    /// | 障碍预设 | `Scatter{min_count:10}`：闭包 `0x4a2410`（24 B FDE），递增弱引用，`mov esi, 10` 后尾跳至 `0x466c40` |
     /// | 第二闭包 | `setup_level_17::{{closure}}` `0x4a9f00` `0x4a9f00..0x4aa635`（**1845 B**），源行 `1590-1614` |
     /// | 士兵 / 靶子 / Bot / 回合上限 | 1 / 2 / 无 / 6（`0x476320` 的 `edx`、`0x46f310` 的调用次数、
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 17 行。
     fn setup_level_17(room: &mut CampaignSetup) -> Option<()> {
-        let human = room.prepare_player(17)?;
+        let modules = room.modules;
+        let (targets, soldiers, positions) = room.target_tables();
+        room.prepare_player(17)?;
         room.add_targets(Self::LEVEL_17.targets);
         room.module::<GraphwarGameStateManager>()
             .borrow_mut()
@@ -1599,7 +1774,10 @@ impl GraphwarLevelManager {
         room.module::<GraphwarGameStateManager>()
             .borrow_mut()
             .set_turn_limit(Self::LEVEL_17.turn_limit);
-        room.generate_and_start::<17>(human, None);
+        room.generate_and_start(
+            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10, next),
+            || TargetAttempt::read(&targets, &soldiers, &positions).connected(modules, true),
+        );
         Some(())
     }
 
@@ -1626,20 +1804,25 @@ impl GraphwarLevelManager {
     /// | 开场驱动 | `call 0x466d20` @`0x4aabcc`（本关**唯一**一次） |
     /// | 模块 getter | 5 次：GameState@`0x4aa680`、Player@`0x4aa6a8`、Team@`0x4aa6d0`、Mode@`0x4aa6f8`、Soldier@`0x4aa720` |
     /// | 回合模式 | 没调 `0x462d20`（顺序回合，沿用默认） |
-    /// | 障碍预设 | `Scatter{min_count:10}`：**32 字节形参** `0x4a2410`（`mov esi, 10` 的立即数；本体是 `graphwar_level_generator` 里的散布生产者，见 `docs/11` §1）——**不是函数** |
+    /// | 障碍预设 | `Scatter{min_count:10}`：闭包 `0x4a2410`（24 B FDE），递增弱引用，`mov esi, 10` 后尾跳至 `0x466c40` |
     /// | 第二闭包 | `setup_level_18::{{closure}}` `0x4aafc0` `0x4aafc0..0x4ab4fc`（**1340 B**），源行 `1704` |
     /// | 士兵 / 靶子 / Bot / 回合上限 | 3 / 0 / 100 / 无上限（`0x476320` 的 `edx`、`0x46f310` 的调用次数、
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 18 行。
     fn setup_level_18(room: &mut CampaignSetup) -> Option<()> {
+        let modules = room.modules;
+        let soldiers = room.module::<SoldierTable>();
         let human = room.prepare_player(18)?;
         let bot = room.add_bot(Self::LEVEL_18)?;
         room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
         room.modes()
             .borrow_mut()
             .set_function_mode(LEVELS[18].modes.function);
-        room.generate_and_start::<18>(human, Some(bot));
+        room.generate_and_start(
+            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10, next),
+            || versus(&soldiers, modules, human, bot),
+        );
         Some(())
     }
 
@@ -1666,13 +1849,15 @@ impl GraphwarLevelManager {
     /// | 开场驱动 | `call 0x466d20` @`0x4abaea`（本关**唯一**一次） |
     /// | 模块 getter | 5 次：GameState@`0x4ab540`、Player@`0x4ab568`、Team@`0x4ab590`、Mode@`0x4ab5b8`、Soldier@`0x4ab5e0` |
     /// | 回合模式 | 没调 `0x462d20`（顺序回合，沿用默认） |
-    /// | 障碍预设 | `Scatter{min_count:10}`：**32 字节形参** `0x4a2410`（`mov esi, 10` 的立即数；本体是 `graphwar_level_generator` 里的散布生产者，见 `docs/11` §1）——**不是函数** |
+    /// | 障碍预设 | `Scatter{min_count:10}`：闭包 `0x4a2410`（24 B FDE），递增弱引用，`mov esi, 10` 后尾跳至 `0x466c40` |
     /// | 第二闭包 | `setup_level_19::{{closure}}` `0x4abf00` `0x4abf00..0x4ac43c`（**1340 B**），源行 `1785` |
     /// | 士兵 / 靶子 / Bot / 回合上限 | 4 / 0 / 100 / 无上限（`0x476320` 的 `edx`、`0x46f310` 的调用次数、
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 19 行。
     fn setup_level_19(room: &mut CampaignSetup) -> Option<()> {
+        let modules = room.modules;
+        let soldiers = room.module::<SoldierTable>();
         let human = room.prepare_player(19)?;
         let bot = room.add_bot(Self::LEVEL_19)?;
         room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
@@ -1682,7 +1867,10 @@ impl GraphwarLevelManager {
         room.modes()
             .borrow_mut()
             .set_function_mode(LEVELS[19].modes.function);
-        room.generate_and_start::<19>(human, Some(bot));
+        room.generate_and_start(
+            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10, next),
+            || versus(&soldiers, modules, human, bot),
+        );
         Some(())
     }
 
@@ -1709,13 +1897,15 @@ impl GraphwarLevelManager {
     /// | 开场驱动 | `call 0x466d20` @`0x4aca2a`（本关**唯一**一次） |
     /// | 模块 getter | 5 次：GameState@`0x4ac480`、Player@`0x4ac4a8`、Team@`0x4ac4d0`、Mode@`0x4ac4f8`、Soldier@`0x4ac520` |
     /// | 回合模式 | 没调 `0x462d20`（顺序回合，沿用默认） |
-    /// | 障碍预设 | `Scatter{min_count:15}`：**32 字节形参** `0x49fe80`（`mov esi, 15` 的立即数；本体是 `graphwar_level_generator` 里的散布生产者，见 `docs/11` §1）——**不是函数** |
+    /// | 障碍预设 | `Scatter{min_count:15}`：闭包 `0x49fe80`（24 B FDE），递增弱引用，`mov esi, 15` 后尾跳至 `0x466c40` |
     /// | 第二闭包 | `setup_level_20::{{closure}}` `0x4ace40` `0x4ace40..0x4ad37c`（**1340 B**），源行 `1867` |
     /// | 士兵 / 靶子 / Bot / 回合上限 | 5 / 0 / 250 / 无上限（`0x476320` 的 `edx`、`0x46f310` 的调用次数、
     /// `bot_added_event` 载荷、`turn_limit_info` 载荷） |
     ///
     /// 证据档：**观测**。台账 `fixtures/level_setup_anchors.tsv` 第 20 行。
     fn setup_level_20(room: &mut CampaignSetup) -> Option<()> {
+        let modules = room.modules;
+        let soldiers = room.module::<SoldierTable>();
         let human = room.prepare_player(20)?;
         let bot = room.add_bot(Self::LEVEL_20)?;
         room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
@@ -1725,7 +1915,10 @@ impl GraphwarLevelManager {
         room.modes()
             .borrow_mut()
             .set_function_mode(LEVELS[20].modes.function);
-        room.generate_and_start::<20>(human, Some(bot));
+        room.generate_and_start(
+            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 15, next),
+            || versus(&soldiers, modules, human, bot),
+        );
         Some(())
     }
 

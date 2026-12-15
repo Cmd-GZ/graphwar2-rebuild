@@ -916,6 +916,57 @@ def observed_entries(ctx, starts, cov):
             out[addr] = dict(cls=cls, sub=sub, layer="L6-entry" if addr == s else "L6-fde",
                              module="src/%s.rs" % mod, name=mod + ".rs::" + key if addr == s else "",
                              attributed="entry" if addr == s else "split", evid=evidence)
+    # 同一控制开关，但另列闭包。它们有独立机器码，不增加独立手写方法数。
+    closures = campaign_entries(ctx, starts, cov, android, fc.campaign_callbacks())
+    if set(closures).intersection(out):
+        raise ValueError("关卡闭包与独立入口重叠")
+    out.update(closures)
+    return out
+
+
+def campaign_entries(ctx, starts, cov, android, groups):
+    """Use the actual vtable references and named peers. No region propagation."""
+    calls, rips, _ = ctx.index()
+    sites = collections.defaultdict(set)
+    for slot, target in ctx.rel.items():
+        if hex(target) in groups:
+            sites[target].update(rips.get(slot - 32, ()))
+    out = {}
+    for addr, group in groups.items():
+        pc, item = int(addr, 16), group[0]
+        ordinary = item["level"] == "default"
+        if ordinary:
+            module, owner, method = "graphwar_level_generator", "GraphwarLevelGenerator", "generate_level"
+        else:
+            module, owner = "graphwar_level_manager", "GraphwarLevelManager"
+            method = "setup_level_" + item["symbol_level"]
+        key = module + ".rs::" + owner + "::" + method + "::{{closure}}"
+        peers = android[item["android"]]
+        if len(peers) != 1 or any(peers[0][k] != value for k, value in (
+                ("module", module), ("owner", owner), ("method", method),
+                ("form", "closure"))):
+            raise ValueError(f"{addr} Android 闭包符号不符")
+        if pc not in starts or len(sites[pc]) != len(group):
+            raise ValueError(f"{addr} 闭包入口或调用方数量不符")
+        for row in group:
+            call = int(row["linux_call"], 16)
+            if call not in calls[0x466d20] or sum(0 < call - p <= 64 for p in sites[pc]) != 1:
+                raise ValueError(f"{addr} 生成器调用点或 vtable 引用不符")
+        if pc in cov:
+            if cov[pc]["name"] != key or peers[0]["linux_pair"] != "K-join:" + addr:
+                raise ValueError(f"{addr} 关卡闭包与 527 或原版行号不符")
+            continue
+        size = 30 if ordinary else 3 if item["role"] == "layout" else 24
+        if (pc in T93_MANUAL_NA or ctx.fde_extent(pc) != (pc, pc + size)
+                or peers[0]["game_loc"] != "0" or peers[0]["subclass"] != "closure-in-fn"):
+            raise ValueError(f"{addr} 表外闭包边界或行号不符")
+        levels = ",".join(r["level"] for r in group)
+        evidence = (f'观测 0x466d20 的 {item["role"]}，关卡 {levels}，'
+                    f'Android {item["android"]}，具名槽见 fixtures/campaign_callbacks.tsv')
+        out[pc] = dict(cls=CLS_OTHER, sub="closure-in-fn", layer="L6-callback",
+                       module="src/" + module + ".rs", name=key, attributed="callback", evid=evidence)
+    if len(out) != 6:
+        raise ValueError("表外关卡闭包数量不符")
     return out
 
 
@@ -1156,6 +1207,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# 重算：.reference/venv/bin/python tools/global_triage.py\n")
         fh.write("# 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）\n")
         fh.write("# L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。\n")
+        fh.write("# L6-callback 为原版调用实参确认的表外闭包，归入父方法，见 campaign_callbacks.tsv。\n")
         fh.write("# layer=L1-t93 的 %d 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；\n"
                  "#   证据 fixtures/gap_modcontainer.tsv + docs/06-verification.md (6-139、6-142.3)；表在 tools/global_triage.py::T93_MANUAL_NA\n"
                  % sum(r["layer"] == MANUAL_LAYER for r in rows))
@@ -3100,7 +3152,9 @@ def cmd_write_diff(old_path, path=None):
         o, n = old.get(a), new.get(a)
         if o == n:
             continue
-        if n["layer"].startswith("L6-"):
+        if n["layer"] == "L6-callback":
+            add("callback", a, n["evid"], "fixtures/campaign_callbacks.tsv")
+        elif n["layer"].startswith("L6-"):
             add("entry", a, n["evid"], "fixtures/global_triage_entries.tsv")
         elif a in T93_MANUAL_NA:
             add("manual-t93", a, T93_MANUAL_NA[a][1], "fixtures/gap_modcontainer.tsv")

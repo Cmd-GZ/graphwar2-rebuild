@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import function_coverage as fc
 import global_triage as gt
 
 
@@ -44,6 +45,38 @@ class GlobalEntryChecks(unittest.TestCase):
             rows = {**self.rows, address: {**self.rows[address], **invalid}}
             with self.subTest(address=hex(address)), self.assertRaises(ValueError):
                 gt.check_hard(rows, self.cov, self.bnd)
+
+    def test_campaign_callbacks(self):
+        rows = fc.load_boundary()
+        by_pc = {r["addr"]: r for r in rows}
+        self.assertTrue(by_pc["0x4a91b0"]["name"].endswith("::setup_level_0"))
+        fc.overlay_campaign(rows)
+        name = by_pc["0x4a91b0"]["name"]
+        self.assertTrue(name.endswith("::setup_level_16::{{closure}}"))
+        self.assertEqual(self.rows[0x4a91b0]["name"], name)
+        self.assertEqual(sum(r["name_src"] == fc.CAMPAIGN_SRC for r in rows), 8)
+        self.assertEqual({a for a, r in self.rows.items() if r["layer"] == "L6-callback"},
+                         {0x466c20, 0x49f360, 0x49fe80, 0x4a12f0, 0x4a2410, 0x4a2da0})
+        for pc, row in self.rows.items():
+            if row["layer"] == "L6-callback":
+                self.assertNotIn(pc, self.cov)
+                self.assertEqual((row["cls"], row["sub"]), (gt.CLS_OTHER, "closure-in-fn"))
+
+    def test_callback_wrong_slot_or_owner(self):
+        original = fc.read_rows
+        for field, value in (("linux", "0x49e650"), ("role", "terrain"),
+                             ("symbol_level", "0"), ("linux_call", "0x499db5")):
+            def changed(path):
+                rows = original(path)
+                if path == "fixtures/campaign_callbacks.tsv":
+                    for row in rows[1:]:
+                        if row[:2] == ["16", "layout"]:
+                            row[rows[0].index(field)] = value
+                return rows
+
+            with self.subTest(field=field), mock.patch.object(fc, "read_rows", changed):
+                with self.assertRaises(ValueError):
+                    fc.campaign_callbacks()
 
     def test_trait_method_owner(self):
         def draw(header):

@@ -3,6 +3,7 @@
 # 重算：.reference/venv/bin/python tools/global_triage.py
 # 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）
 # L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。
+# L6-callback 为原版调用实参确认的表外闭包，归入父方法，见 campaign_callbacks.tsv。
 # layer=L1-t93 的 49 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；
 #   证据 fixtures/gap_modcontainer.tsv + docs/06-verification.md (6-139、6-142.3)；表在 tools/global_triage.py::T93_MANUAL_NA
 addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
@@ -1506,7 +1507,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x465910	graphwar_target_manager.rs::GraphwarTargetManager::new	0x160	0x159	src/graphwar_target_manager.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x465a70	graphwar_level_generator.rs::GraphwarLevelGenerator::place_entity	0x730	0x72c	src/graphwar_level_generator.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4661a0	graphwar_level_generator.rs::GraphwarLevelGenerator::generate_level::{{closure}}	0xa80	0xa75	src/graphwar_level_generator.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x466c20		0x20	0x1e	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x466c20	graphwar_level_generator.rs::GraphwarLevelGenerator::generate_level::{{closure}}	0x20	0x1e	src/graphwar_level_generator.rs	callback	na:other	closure-in-fn	L6-callback	0	1	观测 0x466d20 的 terrain，关卡 default，Android 0x3dc138，具名槽见 fixtures/campaign_callbacks.tsv
 0x466c40	graphwar_level_generator.rs::GraphwarLevelGenerator::generate_terrain	0xe0	0xdc	src/graphwar_level_generator.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x466d20	graphwar_level_generator.rs::GraphwarLevelGenerator::generate_level_custom	0x810	0x806	src/graphwar_level_generator.rs	hard	implemented	F1	L1-location	22	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x467530	graphwar_path_calculator.rs::GraphwarPathCalculator::calculate_paths	0x1520	0x1517	src/graphwar_path_calculator.rs	hard	implemented	F1	L1-location	17	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -1880,25 +1881,25 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4992b0	function_drawer.rs::FunctionDrawer::update_function_fade	0x110	0x103	src/function_drawer.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x4992b0..0x4993b3，Android 0x3910a0 FunctionDrawer::update_function_fade，计于 0x4992b0，执行见 tools/function_drawer_oracle.py
 0x4993c0	function_drawer.rs::FunctionDrawer::draw	0x380	0x376	src/function_drawer.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x4993c0..0x499736，Android 0x3911b4 FunctionDrawer::draw，计于 0x4993c0，执行见 tools/function_drawer_oracle.py
 0x499740	graphwar_level_manager.rs::GraphwarLevelManager::setup_level	0x4e30	0x4e2a	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x49e570	graphwar_level_manager::GraphwarLevelManager::setup_level_0	0xe0	0xd9	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x49e650	graphwar_level_manager::GraphwarLevelManager::setup_level_0	0x230	0x22a	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x49e880	graphwar_level_manager::GraphwarLevelManager::setup_level_1	0x230	0x22a	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x49e570	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_0::{{closure}}	0xe0	0xd9	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x49e650	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_0::{{closure}}	0x230	0x22a	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x49e880	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_1::{{closure}}	0x230	0x22a	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x49eab0	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_1::{{closure}}	0xe0	0xd9	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x49eb90	graphwar_level_manager::GraphwarLevelManager::setup_level_2	0x630	0x62a	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x49eb90	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_2::{{closure}}	0x630	0x62a	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x49f1c0	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_2::{{closure}}	0x1a0	0x191	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x49f360		0x10	0x3	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x49f360	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_3::{{closure}}	0x10	0x3	src/graphwar_level_manager.rs	callback	na:other	closure-in-fn	L6-callback	0	1	观测 0x466d20 的 layout，关卡 3，Android 0x3f6764，具名槽见 fixtures/campaign_callbacks.tsv
 0x49f370	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_3::{{closure}}	0x1a0	0x191	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x49f510	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_4	0x970	0x962	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x49fe80		0x20	0x18	—	—	unknown	no-evidence	L-none	0	2	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x49fe80	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_4::{{closure}}	0x20	0x18	src/graphwar_level_manager.rs	callback	na:other	closure-in-fn	L6-callback	0	2	观测 0x466d20 的 terrain，关卡 4,20，Android 0x3f79d8，具名槽见 fixtures/campaign_callbacks.tsv
 0x49fea0	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_4::{{closure}}	0x630	0x62f	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4a04d0	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_5	0x8e0	0x8d2	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4a0db0	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_5::{{closure}}	0x540	0x53c	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4a12f0		0x20	0x18	—	—	real-missing	region:game	L5-region	0	4	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x4a12f0	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_5::{{closure}}	0x20	0x18	src/graphwar_level_manager.rs	callback	na:other	closure-in-fn	L6-callback	0	4	观测 0x466d20 的 terrain，关卡 5,9,11,14，Android 0x3f87d8，具名槽见 fixtures/campaign_callbacks.tsv
 0x4a1310	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_6	0x9c0	0x9be	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4a1cd0	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_6::{{closure}}	0x740	0x735	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4a2410		0x20	0x18	—	—	real-missing	region:game	L5-region	0	8	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x4a2410	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_6::{{closure}}	0x20	0x18	src/graphwar_level_manager.rs	callback	na:other	closure-in-fn	L6-callback	0	8	观测 0x466d20 的 terrain，关卡 6,8,10,13,15,17,18,19，Android 0x3f9274，具名槽见 fixtures/campaign_callbacks.tsv
 0x4a2430	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_7	0x970	0x962	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4a2da0		0x20	0x18	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x4a2da0	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_7::{{closure}}	0x20	0x18	src/graphwar_level_manager.rs	callback	na:other	closure-in-fn	L6-callback	0	1	观测 0x466d20 的 terrain，关卡 7，Android 0x3fa2f8，具名槽见 fixtures/campaign_callbacks.tsv
 0x4a2dc0	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_7::{{closure}}	0x630	0x62f	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4a33f0	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_8	0xa00	0x9f4	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4a3df0	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_8::{{closure}}	0x5b0	0x5ab	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -1907,16 +1908,16 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4a51c0	graphwar_level_manager.rs::GraphwarLevelManager::get_level_data	0x1d0	0x1c4	src/graphwar_level_manager.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x4a51c0..0x4a5384，Android 0x3fc6d4 GraphwarLevelManager::get_level_data，计于 0x4a51c0，执行见 tools/level_manager_oracle.py
 0x4a5390	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_10::{{closure}}	0x5b0	0x5ab	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4a5940	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_11::{{closure}}	0x540	0x53c	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4a5e80	graphwar_level_manager::GraphwarLevelManager::setup_level_12	0x1a0	0x191	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4a6020	graphwar_level_manager::GraphwarLevelManager::setup_level_12	0x3b0	0x3ab	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x4a5e80	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_12::{{closure}}	0x1a0	0x191	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x4a6020	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_12::{{closure}}	0x3b0	0x3ab	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4a63d0	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_13::{{closure}}	0x5b0	0x5ab	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4a6980	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_14	0xa30	0xa2e	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4a73b0	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_14::{{closure}}	0x540	0x53c	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4a78f0	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_15	0xa30	0xa2b	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4a8320	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_15::{{closure}}	0x540	0x53c	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4a8860	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_16	0x950	0x94f	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4a91b0	graphwar_level_manager::GraphwarLevelManager::setup_level_0	0x230	0x22a	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4a93e0	graphwar_level_manager::GraphwarLevelManager::setup_level_16	0xe0	0xd9	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x4a91b0	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_16::{{closure}}	0x230	0x22a	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x4a93e0	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_16::{{closure}}	0xe0	0xd9	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4a94c0	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_17	0xa40	0xa38	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4a9f00	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_17::{{closure}}	0x740	0x735	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4aa640	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_18	0x980	0x972	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）

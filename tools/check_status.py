@@ -25,6 +25,11 @@ def main():
     # function_coverage.tsv 的列名在注释中，列序见 tools/function_coverage.py 的 TSV 输出。
     coverage = rows("function_coverage", header=False)
     f1 = [r for r in coverage if r[6] == "F1"]
+    by_addr = {r[0] for r in f1 if r[8] == "addr"}
+    audit = rows("impl_mismatch", header=False)
+    if len(audit) != len(by_addr) or {r[0] for r in audit} != by_addr:
+        raise SystemExit("F1 地址审计与函数覆盖表的地址集合不一致")
+    decisions = Counter(r[5] for r in audit)
     types = Counter(r[9] for r in f1)
     pins = Counter(r[5].partition("(")[0] for r in f1)
     shared = [v for v in pins.values() if v > 1]
@@ -84,6 +89,7 @@ def main():
 
     check(status, "**如何读落点**", f"{len(pins)} 个不同落点", f"{len(pins) - len(shared)} 个各对应",
           f"{len(shared)} 个由 {sum(shared)} 条 F1")
+    check(status, "- **F1 地址审计**", f"`S-A = {len(by_addr)}`", f"`keep {decisions['keep']}`")
     check(status, "| Linux `fixtures/function_coverage.tsv`", f"`{na['real-missing']}` 条 `real-missing`",
           f"{na['unknown']} 条 `unknown`", f"{excluded} 条 `na:*`")
     check(status, "| Android `fixtures/denom_outside.tsv`", f"{len(android)} 个无项目行号",

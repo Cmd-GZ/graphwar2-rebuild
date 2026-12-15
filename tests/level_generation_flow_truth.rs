@@ -90,16 +90,16 @@ fn linux_generation_both_callbacks_and_buffered_retries() {
             let mut checkpoints = Vec::new();
             generator.generate_level_custom(
                 &mut next,
-                |next| {
+                Box::new(|next| {
                     GraphwarLevelGenerator::generate_terrain(generator.container.clone(), 5, next)
-                },
-                || {
+                }),
+                Box::new(|| {
                     let q = queue.borrow();
                     assert!(q.is_buffering());
                     assert_eq!(q.len(), 1);
                     checkpoints.push(q.staged_len());
                     checkpoints.len() == accept_on
-                },
+                }),
             );
             assert_eq!(checkpoints, flow.staged);
         } else {

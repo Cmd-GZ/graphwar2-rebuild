@@ -132,17 +132,16 @@ impl GraphwarLevelGenerator {
     /// 布局重试之间不清缓冲：同一份地形的失败尝试仍留有 PosInfo。
     /// 成功后 `send_buffer`（x86 `0x4671e1`）然后关闭缓冲。
     ///
-    /// 地形与位置事件直接进入同一个队列。两个闭包读取实况，
+    /// 两组实参均为带 vtable 的拥有型闭包。0x466d62、0x466d6b 读取 +32 槽，
+    /// 0x4671fe..0x467257 先释放验收闭包，再释放地形闭包。Box<dyn FnMut> 为
+    /// 对应的源码表达〔推断〕。地形与位置事件直接进入同一个队列。
     /// 随机字流作为额外入参，允许按原版 0x47f700 的返回值依次重放。
-    pub fn generate_level_custom<T, A>(
+    pub fn generate_level_custom(
         &self,
         next: &mut dyn FnMut() -> u64,
-        mut terrain: T,
-        mut accept: A,
-    ) where
-        T: FnMut(&mut dyn FnMut() -> u64),
-        A: FnMut() -> bool,
-    {
+        mut terrain: Box<dyn FnMut(&mut dyn FnMut() -> u64) + '_>,
+        mut accept: Box<dyn FnMut() -> bool + '_>,
+    ) {
         self.event_queue.borrow_mut().set_buffering(true);
         loop {
             self.event_queue.borrow_mut().clear_buffer();
@@ -184,8 +183,9 @@ impl GraphwarLevelGenerator {
     ///
     /// **观测**：地形闭包 arm64 `0x3dc138` 把 **5** 传给障碍生成；验收闭包
     /// arm64 `0x3db8a8` / Linux **`0x4661a0`** 调路径探查并检查队伍可达性。
-    /// 注意：Linux 此地址是**验收闭包**，不是外层入口（外层 x86 真名地址仍
-    /// **未知**）；`boundary_audit.tsv` 的闭包归属与 arm64 符号/指令相符。
+    /// Linux 0x4747d7..0x474856 和 macOS 2.0.60 均在 setup_and_start_game
+    /// 内构造两条闭包后直接调 generate_level_custom。Android 0x4aa914 和
+    /// macOS 2.0.53/54 保留独立方法，见 tools/campaign_callbacks.py。
     ///
     /// 验收先要求每个有队伍的路径表项能到达**全部**异队士兵（靶子不加入这两组
     /// 士兵名单）。若两队士兵数相同，还统计两队各自的有向队内可达对数，包含
@@ -194,24 +194,29 @@ impl GraphwarLevelGenerator {
     /// 不同人数时跳过平衡检查。无队伍的实体跳过；未建路径表项不补造失败项。
     /// 事件经 `generate_level_custom` 进入共享队列。整体 **观测**。
     pub fn generate_level(&self, next: &mut dyn FnMut() -> u64) {
+        // 0x4747fe 捕获生成器本身。0x474807..0x47483a 单独克隆 Weak，验收
+        // 闭包借用它，直到 0x47485b 在两条闭包释放之后再减少弱引用。
+        let terrain = Box::new(|next: &mut dyn FnMut() -> u64| {
+            Self::generate_terrain(self.container.clone(), 5, next)
+        });
+        let container = self.container.clone();
         self.generate_level_custom(
             next,
-            // Linux 0x466c20..0x466c37 克隆 Weak，传 5 后尾调用 0x466c40。
-            |next| Self::generate_terrain(self.container.clone(), 5, next),
-            || {
+            terrain,
+            Box::new(|| {
                 let paths = crate::graphwar_path_calculator::GraphwarPathCalculator::calculate_paths(
-                    &self.container,
+                    &container,
                 );
                 let soldiers = GraphwarModuleContainer::get_module_wk::<SoldierTable>(
-                    &self.container,
+                    &container,
                 ).unwrap();
                 let teams = GraphwarModuleContainer::get_module_wk::<TeamTable>(
-                    &self.container,
+                    &container,
                 ).unwrap();
                 let ids: Vec<_> = soldiers.borrow().soldier_ids().collect();
                 let teams = teams.borrow();
                 Self::accept_level_paths(&ids, &teams, &paths)
-            },
+            }),
         )
     }
 
@@ -807,8 +812,8 @@ mod generation_flow_tests {
         let (_world, generator) = test_generator(&teams, &p, &probe.manager, &[1], &[2]);
         generator.generate_level_custom(
             &mut || rng.next_u64(),
-            |_| probe.manager.borrow().clear_obstacles(),
-            || {
+            Box::new(|_| probe.manager.borrow().clear_obstacles()),
+            Box::new(|| {
                 let p = p.borrow();
                 assert!(p.get_position(99).is_none());
                 assert!(p.get_position(1).unwrap()[0] < 0.0);
@@ -818,7 +823,7 @@ mod generation_flow_tests {
                 assert_eq!(queue.len(), 1);
                 assert_eq!(queue.staged_len(), 3);
                 true
-            },
+            }),
         );
         let manager = p.borrow();
         let mut queue = manager.event_queue.borrow_mut();
@@ -850,13 +855,13 @@ mod generation_flow_tests {
         let (_world, generator) = test_generator(&teams, &p, &probe.manager, &[1], &[]);
         generator.generate_level_custom(
             &mut || rng.next_u64(),
-            |_| { terrain_calls += 1; probe.manager.borrow().clear_obstacles(); },
-            || {
+            Box::new(|_| { terrain_calls += 1; probe.manager.borrow().clear_obstacles(); }),
+            Box::new(|| {
                 let p = p.borrow();
                 assert_eq!(p.get_all_positions().len(), 1);
                 candidates.push(p.get_position(1).unwrap());
                 candidates.len() == 3
-            },
+            }),
         );
         assert_eq!(terrain_calls, 1);
         assert_ne!(candidates[0], candidates[1]);
@@ -882,8 +887,8 @@ mod generation_flow_tests {
         let (_world, generator) = test_generator(&TeamTable::default(), &p, &probe.manager, &[], &[]);
         generator.generate_level_custom(
             &mut || panic!("empty entity lists consume no placement RNG"),
-            |_| { terrain_calls += 1; probe.manager.borrow().clear_obstacles(); },
-            || { accepted_calls += 1; accepted_calls == 6 },
+            Box::new(|_| { terrain_calls += 1; probe.manager.borrow().clear_obstacles(); }),
+            Box::new(|| { accepted_calls += 1; accepted_calls == 6 }),
         );
         assert_eq!((terrain_calls, accepted_calls), (2, 6));
         let batch = p.borrow().event_queue.borrow_mut().drain_tags();
@@ -903,13 +908,13 @@ mod generation_flow_tests {
         let (_world, generator) = test_generator(&teams, &p, &probe.manager, &[1], &[]);
         generator.generate_level_custom(
             &mut || { draws += 1; half },
-            |_| {
+            Box::new(|_| {
                 let o = probe.manager.borrow();
                 terrain_calls += 1;
                 o.clear_obstacles();
                 if terrain_calls == 1 { o.add_obstacle([0.0, 0.0], 100.0); }
-            },
-            || { accept_calls += 1; true },
+            }),
+            Box::new(|| { accept_calls += 1; true }),
         );
         assert_eq!((terrain_calls, accept_calls, draws), (2, 1, 5 * 100 * 2 + 2));
         let batch = p.borrow().event_queue.borrow_mut().drain_tags();
@@ -943,10 +948,20 @@ mod generation_flow_tests {
         teams.add_to_team(2, GraphwarTeam::Team2);
         let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(p.borrow().event_queue.clone());
         let mut rng = ChaCha12::from_seed(&[13; 32]);
-        let (_world, generator) = test_generator(&teams, &p, &probe.manager, &[1, 2], &[]);
-        generator.generate_level(
-            &mut || rng.next_u64(),
-        );
+        let (world, generator) = test_generator(&teams, &p, &probe.manager, &[1, 2], &[]);
+        let before = Rc::weak_count(&world);
+        let mut weak_counts = Vec::new();
+        generator.generate_level(&mut || {
+            // 0x474807..0x47486a。地形返回后释放按值传入的 Weak，
+            // 验收闭包借用的那一份要保留到生成器返回。
+            let current = Rc::weak_count(&world);
+            if weak_counts.last() != Some(&current) {
+                weak_counts.push(current);
+            }
+            rng.next_u64()
+        });
+        assert!(weak_counts.starts_with(&[before + 2, before + 1]));
+        assert_eq!(Rc::weak_count(&world), before);
         let batch = p.borrow().event_queue.borrow_mut().drain_tags();
         assert_eq!(batch[0], Event::ClearObstacles);
         assert!(batch.iter().filter(|&&ev| ev == Event::AddObstacle).count() >= 5);
@@ -955,6 +970,44 @@ mod generation_flow_tests {
         );
         assert!(paths[&1].contains(&2) && paths[&2].contains(&1));
         assert!(p.borrow().event_queue.borrow().is_empty());
+    }
+
+    #[test]
+    fn owned_callbacks_drop_after_flush_in_reverse_order() {
+        struct Capture<'a>(
+            &'a RefCell<Vec<&'static str>>,
+            &'static str,
+            &'a RefCell<GraphwarEventQueue>,
+        );
+        impl Drop for Capture<'_> {
+            fn drop(&mut self) {
+                assert!(!self.2.borrow().is_buffering());
+                assert_eq!(self.2.borrow().staged_len(), 0);
+                self.0.borrow_mut().push(self.1);
+            }
+        }
+        let p = positions();
+        let queue = p.borrow().event_queue.clone();
+        let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(queue.clone());
+        let (_world, generator) = test_generator(&TeamTable::default(), &p, &probe.manager, &[], &[]);
+        let log = RefCell::new(Vec::new());
+        let terrain = Capture(&log, "terrain", &queue);
+        let layout = Capture(&log, "layout", &queue);
+        let mut attempts = 0;
+        generator.generate_level_custom(
+            &mut || unreachable!(),
+            Box::new(move |_| {
+                let _keep = &terrain;
+                probe.manager.borrow().clear_obstacles();
+            }),
+            Box::new(move || {
+                let _keep = &layout;
+                attempts += 1;
+                attempts == 6
+            }),
+        );
+        assert!(!queue.borrow().is_buffering());
+        assert_eq!(*log.borrow(), ["layout", "terrain"]);
     }
 
     #[test]

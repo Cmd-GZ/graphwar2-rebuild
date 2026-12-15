@@ -1712,3 +1712,43 @@ export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference
 .reference/venv/bin/python tools/macos_worker_check.py --history
 cargo test --offline --test evolution_search_truth --test computer_player_truth
 ```
+
+## 63. 关卡开场和普通对局的生成回调
+
+### 63.1. 从实参区分两个闭包
+
+〔观测〕在 Linux 原版上对连接 89 走 `0x499740` 的 21 个有效键，抵达 `0x466d20` 时读返回地址、两组数据指针和 vtable。`rdx+32` 指向地形回调，`r8+32` 指向布局回调。逐个解引用捕获的栈槽，对照服务器模块注册表与士兵的所有者。这个探针在交接点截断生成器，完整开场及单次验收由[原有驱动](#25-战役开场与布局验收)分别执行。普通对局另用两连接的 `-skip` 投票进入 `0x474490`，保留原生成器执行到两次释放。
+
+〔观测〕Android 的 `bl 0x3dc29c`、macOS 的 `generate_level_custom` 直接调用点按实参寄存器找到 vtable，读取大小和调用槽，与各自符号表核对。macOS 的 `{closure#0}` 是地形，`{closure#1}` 是布局。四版双架构共 8 个切片各有 22 个调用点，33 个不同回调入口。当前 [44 行交接记录](../fixtures/campaign_callbacks.tsv)只收 2.0.60，各地址属于所在列的二进制。`captures` 为 Linux 捕获内容，其他构建只比捕获字节数、符号、槽位、共用关系及散布下限。没有在 macOS 上运行整局。
+
+| 布局回调（内部关号） | Linux 捕获 | 作用 |
+|---|---|---|
+| 0、1、16 | 靶子、士兵、位置三张表 | 首靶与首名士兵的斜率 |
+| 2、4、7、12 | 上述三表和模块容器 | 直线阻挡，12 只检查阻挡 |
+| 3 | 无 | 直接返回真，通用放置检查仍执行 |
+| 6、8、10、13、17 | 上述三表和模块容器 | 多靶有向可达性 |
+| 5、9、11、14、15、18、19、20 | 士兵表、模块容器、人和机器人的玩家 ID | 分组后检查可达性 |
+| 普通对局 | 另行克隆的容器弱引用所在栈槽 | 跨队可达性及人数相等时的队内平衡 |
+
+〔观测〕21 关的 42 次传参对应 10 个地形入口和 21 个布局入口。散布下限 15、5、10、6 分别有 2、4、8、1 个调用方，共用的四段各有 24 B FDE。32 B 是相邻起点间距。`0x49f360` 的 FDE 只有 3 B。已按原 ELF 改正 [开场表](../fixtures/level_setup_anchors.tsv) 的这两类范围。普通对局用另一对闭包，`0x466c20` 在克隆弱引用前另检查空弱指针。
+
+〔观测〕Linux `0x47483d/0x474844` 取 `0x957f80/0x957fa8` 后直接在 `0x474856` 调用生成器。两块 8 B 的捕获数据在 `0x467229`、`0x467251` 按布局、地形的顺序释放。`0x47485b` 才取回先前克隆的弱引用。Android `0x4aa914 → 0x3db780` 及 macOS 2.0.53/54 各保留一层 `generate_level`，2.0.57/60 在 `setup_and_start_game` 内直接传两个闭包。〔推断〕复原用 `Box<dyn FnMut>` 表达所有权和调用槽，保留显式随机字流。共用的几何与路径辅助方法按重复代码抽取，未据此断定作者的源码写法。
+
+### 63.2. 台账口径与复算
+
+〔观测〕以 `3f226eb` 为对照。527 表内关卡的 26 个有行号回调中，18 个 v2 名称保持不变，8 个旧 `hyb:*` 名称按回调实参消歧。`0x49e880`、`0x4a5e80`、`0x4a91b0`、`0x4a93e0` 也在 C-08 的历史冲突表中。尤其 `0x4a8d30` 传入 `0x4a93e0` 和 `0x4a91b0`，后者是 `setup_level_16` 的布局回调，先前落到同形的 `setup_level_0`。保留原始 `boundary_audit.tsv`、排除表和双轴预测，M7 在叠加前检查原输入。8 条地址指认转为具名父方法指认，`pin=addr` 的 F1 从 70 降至 62，F1 总数仍为 426。按方法去重仍有 30 个共享落点，关卡占 17 个、35 条 F1。
+
+〔观测〕表外 5 个关卡闭包和普通对局的 `0x466c20` 在传播后归入 `L6-callback / na:other / closure-in-fn`，不另计独立手写方法。三个区域候选和三个未知起点由此有了归属。全局实现入口仍为 489，候选 416（区域 187、邻居 191、字符串 38）。`--no-entries` 差集为 118 行，含原有 112 行和 6 个闭包。`--no-manual` 仍相差 49 行。控制测试会拒绝错关号、错角色、错调用点和错误的共享关系。
+
+```bash
+PY=.reference/venv/bin/python
+$PY tools/campaign_callbacks.py --check --history
+$PY tools/campaign_open_oracle.py --check
+$PY tools/state_callbacks_oracle.py --check
+$PY tools/level_generator_oracle.py --check
+$PY tools/global_triage.py --self-check
+$PY tools/test_global_triage.py
+python3 tools/test_batch4_accounting.py
+cargo test --offline --lib graphwar_level
+cargo test --offline --test level_generation_flow_truth --test campaign_open_truth --test campaign_cycle_truth
+```

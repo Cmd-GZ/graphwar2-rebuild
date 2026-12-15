@@ -71,7 +71,7 @@ T85 接进计分的那份台账（`fixtures/f3_triage.tsv`，T82 人工裁决）
 三层机判：
   S0 ours 文件不存在 / 空                     -> F4
   S1 ours 文件没有任何**实现函数**（非 #[cfg(test)]）-> F3 子类 skel
-  P1 NAME 原版真名（name_src=v2* 或 naming_android）的函数段在我方同名实现函数里命中 -> pin=name
+  P1 NAME 原版真名（v2*、naming_android、campaign_callback）的函数段在我方同名实现函数里命中 -> pin=name
   P2 ADDR 原版地址出现在我方注释里且能贴到一个 fn 上                 -> pin=addr
   P3 HYB  只有结构指纹预测名（name_src=hyb:*）命中                  -> pin=hyb（只能到 F2）
   定档：pin∈{name,addr} 且 grade≠推断 -> F1；pin∈{hyb,scaffold} 或 grade=推断 -> F2；
@@ -726,6 +726,65 @@ def load_matrix():
 # 与 `v2*` 同级走 P1；预测名/未定行一个字都不进计分。
 ANDROID_NAMES = "fixtures/naming_android.tsv"
 ANDROID_SRC = "naming_android"
+CAMPAIGN_SRC = "campaign_callback"
+
+
+def campaign_callbacks():
+    """按指令入口分组。关号来自真实开场调用，角色由两个实参的槽位区分。"""
+    def records(path):
+        header, *rows = read_rows(path)
+        return [dict(zip(header, row, strict=True)) for row in rows]
+
+    anchors = [a for a in records("fixtures/level_setup_anchors.tsv") if a["kind"] != "dispatch"]
+    rows = records("fixtures/campaign_callbacks.tsv")
+    if (len(anchors), len(rows)) != (21, 44):
+        raise ValueError("关卡开场或闭包记录数不符")
+    anchors.append(dict(level="default", gen_call="0x474856", preset_fn="0x466c20",
+                        second_fn="0x4661a0"))
+    groups = collections.defaultdict(list)
+    for i, row in enumerate(rows):
+        a = anchors[i // 2]
+        role, field = (("terrain", "preset_fn"), ("layout", "second_fn"))[i % 2]
+        level = str(i // 2) if i < 42 else "default"
+        if (a["level"] != level or (row["level"], row["role"], row["linux_call"], row["linux"]) !=
+                (level, role, a["gen_call"], a[field])):
+            raise ValueError(f"level_{level} {role} 回调与原版分派表不符")
+        groups[row["linux"]].append(row)
+    if len(groups) != 33:
+        raise ValueError("实际关卡闭包入口数不符")
+    for addr, group in groups.items():
+        if any(len({r[k] for r in group}) != 1 for k in
+               ("role", "symbol_level", "android", "mac_x86", "mac_arm", "min_count", "captures")):
+            raise ValueError(f"{addr} 共用入口的跨构建记录冲突")
+        if group[0]["symbol_level"] not in {r["level"] for r in group}:
+            raise ValueError(f"{addr} 无调用方对应符号")
+    return groups
+
+
+def overlay_campaign(rows):
+    """保留历史 boundary 和 M7 输入。只给当前 527 表的 26 个闭包消歧。"""
+    index = {r["addr"]: r for r in rows}
+    seen = 0
+    for addr, group in campaign_callbacks().items():
+        item = group[0]
+        if item["level"] == "default":
+            continue
+        if item["min_count"] != "-" or item["captures"] == "-":
+            if addr in index:
+                raise ValueError(f"{addr} 预计无独立 Location")
+            continue
+        r = index[addr]
+        seen += 1
+        name = ("graphwar_level_manager.rs::GraphwarLevelManager::setup_level_" +
+                item["level"] + "::{{closure}}")
+        if len(group) != 1 or r["loc_main_file"] != "src/graphwar_level_manager.rs":
+            raise ValueError(f"{addr} 关卡闭包归属冲突")
+        if r["name_src"].startswith("hyb:"):
+            r.update(name=name, name_src=CAMPAIGN_SRC)
+        elif r["name"] != name:
+            raise ValueError(f"{addr} 已有真名与关卡闭包不符")
+    if seen != 26:
+        raise ValueError("带 Location 的关卡闭包数不符")
 
 
 def load_android_names():
@@ -1101,7 +1160,7 @@ def judge(row, matrix, idx, na=None):
     cands, kind, note = name_candidates(row["name"], row["name_src"])
     v2 = row["name_src"].startswith("v2")
     # T87：`naming_android` 与 `v2*` **同级**（都是真名来源，预注册 §6）⇒ 一起走 P1
-    true_name = v2 or row["name_src"] == ANDROID_SRC
+    true_name = v2 or row["name_src"] in (ANDROID_SRC, CAMPAIGN_SRC)
     hyb = row["name_src"].startswith("hyb")
 
     hit = None
@@ -1345,6 +1404,7 @@ def build(ledger=None, android_names=None):
     """ledger=None ⇒ 旧行为（--no-na）；ledger=dict ⇒ na 口径 + P2 负向排除（T85 默认）。
 
     `android_names` = T87 的跨构建真名叠加表 `{addr: (name, basis)}`；None/{} ⇒ 不叠加（旧行为）。
+    启用跨构建映射时，另按关卡实参和具名闭包核对父方法，保留 v2 真名。
     叠加规则（预注册 `fixtures/naming_android_plan.txt` §6）：**同 v2 的优先级之下**，
     只在原有名字不是 `v2*`（即还不是真名）时才换，`name_src` 记 `naming_android`。
 
@@ -1376,6 +1436,7 @@ def build(ledger=None, android_names=None):
                   f"冲突登记在 docs/06-verification.md (6-136)：")
             for a, c, nm in na_skip:
                 print(f"     {a}  台账 {c}  ← T87 名字 {nm}")
+        overlay_campaign(rows)
     matrix = load_matrix()
     idx = SrcIndex()
     out = []
@@ -1756,7 +1817,7 @@ def main(argv=None):
                          "给后续 merge / CI 自动发现「na 台账覆盖面有洞 / F1 里又冒出宏产物」用")
     ap.add_argument("--module", default="", help="只打印某个模块的逐条判定")
     ap.add_argument("--no-android-names", dest="no_android", action="store_true",
-                    help="不叠加 T87 的跨构建真名（fixtures/naming_android.tsv）⇒ 与 T87 之前逐字节相同")
+                    help="关闭 T87 真名表和关卡回调的跨构建消歧，供对照")
     ap.add_argument("--android-na-report", dest="android_na", action="store_true",
                     help="只打印 T87 R3 判出的「非游戏 crate 单态化」候选（**不进计分**，na 台账权威来源是 na_ledger_full.tsv）")
     ap.add_argument("--no-noloc", dest="no_noloc", action="store_true",
