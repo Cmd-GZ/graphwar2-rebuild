@@ -68,7 +68,7 @@ use crate::graphwar_game_info::GameInfo;
 use crate::graphwar_lan_vbox::RoomSnapshot;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_turn_manager::TurnMode;
-use crate::turnstate::GameState;
+use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
 
 /// 原版 `GraphwarRootNode::init` 写入的默认 LAN 广播 UDP 端口。
 ///
@@ -355,7 +355,7 @@ mod tests {
     fn info(address: &str) -> GameInfo {
         GameInfo {
             room_name: "Graphwar Game".into(),
-            game_state: crate::turnstate::GameState::Setup,
+            game_state: crate::graphwar_game_state_manager::GraphwarGameState::Setup,
             current_player_count: 2,
             address: address.parse().unwrap(),
             axis_mode: crate::graphwar_mode_manager::AxisMode::EveryUnit,

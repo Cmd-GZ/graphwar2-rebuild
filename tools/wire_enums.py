@@ -34,18 +34,19 @@ Rust 字面量**不以 NUL 结尾**，`strings` 会把相邻字面量粘成一�
 
 ## 校准点（方法有效性的判据）
 
-`GraphwarGameState` 的真值在 `docs/07` §3.4 / `docs/14` §11 / `src/turnstate.rs` 已记为
+`GraphwarGameState` 的真值在 `docs/07` §3.4 / `docs/14` §11 / `src/graphwar_game_state_manager.rs` 已记为
 `.data.rel.ro 0x9586d0` 那张 `[&str; 8]`，**字节长 10/5/19/18/20/16/10/12**。
 本工具必须原样复现这 8 个名字与这 8 个长度，否则方法就是错的 —— `--verify` 把它当硬断言。
 
 ## 用法
 
-    ../.venv/bin/python tools/wire_enums.py            # 人读
-    ../.venv/bin/python tools/wire_enums.py --json     # 机器读
-    ../.venv/bin/python tools/wire_enums.py --verify   # 自校验；不自洽退出码 1
+    python3 tools/wire_enums.py            # 人读
+    python3 tools/wire_enums.py --json     # 机器读
+    python3 tools/wire_enums.py --verify   # 自校验；不自洽退出码 1
 
-需要上游目录里的 `libgraphwarrust.so`（x86-64 目标版）。用 `GW2_UPSTREAM=/path/to/gw2`
-硬指，或从本脚本位置逐级上溯。可选 `--so PATH` 直接指定。
+可以用 `--so PATH` 指定 Linux x86-64 原件，也可设置 `GW2_UPSTREAM`。
+自动查找优先读取各根目录的 `.reference/steam/<日期>`，再查 `.reference/game` 和根目录。
+所有候选先核对 ELF 的架构。
 
 ## 地址口径
 
@@ -62,6 +63,12 @@ import sys
 # ---------------------------------------------------------------- ELF 极简解析
 
 
+def x86_64_header(data):
+    # EI_CLASS=ELFCLASS64, EI_DATA=ELFDATA2LSB, e_machine=EM_X86_64.
+    return (len(data) >= 64 and data[:6] == b"\x7fELF\x02\x01"
+            and struct.unpack_from("<H", data, 18)[0] == 62)
+
+
 class Elf:
     """只读本工具要的三样东西：节头、`.rela.dyn` 的 RELATIVE 表、`.text` 原始字节。"""
 
@@ -70,8 +77,8 @@ class Elf:
         with open(path, "rb") as f:
             self.data = f.read()
         d = self.data
-        if d[:4] != b"\x7fELF" or d[4] != 2 or d[5] != 1:
-            raise SystemExit(f"{path}: 不是 ELF64 little-endian")
+        if not x86_64_header(d):
+            raise SystemExit(f"{path}: 需要 Linux x86-64 ELF（小端，e_machine=62）")
         (self.shoff,) = struct.unpack_from("<Q", d, 0x28)
         self.shentsize, self.shnum, self.shstrndx = struct.unpack_from("<HHH", d, 0x3A)
         self.sections = {}
@@ -207,7 +214,7 @@ KNOWN_TAGS = {
 # 缺口 A：VARIANTS 里 63 / 65 这两格就是这两个事件的**声明位置**。
 GAP_A_EXPECT = {63: "GameHeartbeat", 65: "VersionInfo"}
 
-# 校准点：GraphwarGameState（docs/07 §3.4、docs/14 §11、src/turnstate.rs）。
+# 校准点：GraphwarGameState（docs/07 §3.4、docs/14 §11、src/graphwar_game_state_manager.rs）。
 GAMESTATE = ["Connecting", "Setup", "WaitingForFunctions", "CalculatingResults",
              "SynchronizingResults", "ExecutingResults", "EndingGame", "Disconnected"]
 GAMESTATE_LENS = [10, 5, 19, 18, 20, 16, 10, 12]
@@ -251,35 +258,34 @@ OBSERVED = {
 # ------------------------------------------------------------------------- 定位 so
 
 
-def find_so(explicit, ghidra=False):
-    """x86-64 目标版 libgraphwarrust.so。
+def find_in_root(root):
+    steam = os.path.join(root, ".reference", "steam")
+    folders = []
+    if os.path.isdir(steam):
+        folders = [os.path.join(steam, name) for name in sorted(os.listdir(steam), reverse=True)
+                   if re.fullmatch(r"\d{4}-\d{2}-\d{2}", name)]
+    for folder in [*folders, os.path.join(root, ".reference", "game"), root]:
+        candidate = os.path.join(folder, "libgraphwarrust.so")
+        if os.path.isfile(candidate):
+            with open(candidate, "rb") as so:
+                if x86_64_header(so.read(64)):
+                    return candidate
+    return None
 
-    优先 `.reference/steam/*/libgraphwarrust.so`（本项目逆向目标），
-    再退回上游根目录那份（`.venv` 的 difftest 用的就是它）。
-    不按 Ghidra 地址口径做任何换算：本文件全用 ELF 虚地址。
-    """
+
+def find_so(explicit):
     if explicit:
         return explicit
-    roots = []
     env = os.environ.get("GW2_UPSTREAM")
-    if env:
-        roots.append(env)
+    roots = [env] if env else []
     here = os.path.dirname(os.path.abspath(__file__))
-    p = here
     for _ in range(8):
-        roots.append(p)
-        p = os.path.dirname(p)
-    for r in roots:
-        # `.reference/steam/<date>/libgraphwarrust.so`（本项目钉死的逆向目标，日期倒序取最新）
-        steams = os.path.join(r, ".reference", "steam")
-        if os.path.isdir(steams):
-            for name in sorted(os.listdir(steams), reverse=True):
-                cand = os.path.join(steams, name, "libgraphwarrust.so")
-                if os.path.isfile(cand):
-                    return cand
-        cand = os.path.join(r, "libgraphwarrust.so")
-        if os.path.isfile(cand):
-            return cand
+        roots.append(here)
+        here = os.path.dirname(here)
+    for root in dict.fromkeys(roots):
+        target = find_in_root(root)
+        if target is not None:
+            return target
     return None
 
 
@@ -378,6 +384,7 @@ def verify(res):
             fails.append(f"④事件名与枚举名冲突：{dup}")
 
     # ⑤ 缺口 B：7 个值枚举的集合大小 + 全集唯一性（同名集合不得在别的表里重复出现）。
+    before = len(fails)
     sizes = {k: len(v) for k, v in VALUE_ENUMS.items()}
     for name, want in VALUE_ENUMS.items():
         a = by_enum.get(name)
@@ -393,16 +400,19 @@ def verify(res):
         others = [o for o, w in VALUE_ENUMS.items() if o != name and w == a["names"]]
         if others:
             fails.append(f"⑤{name} 的表与 {others} 同形，无法区分")
-    notes.append("⑤7 个值枚举全集：" + ", ".join(f"{k}({v})" for k, v in sizes.items()))
+    if len(fails) == before:
+        notes.append("⑤7 个值枚举全集：" + ", ".join(f"{k}({v})" for k, v in sizes.items()))
 
     # ⑥ 线上字段 → 枚举，全部有着落；抓包观测值必须是成员。
+    before = len(fails)
     for field, enm in WIRE_FIELDS.items():
         if enm not in VALUE_ENUMS:
             fails.append(f"⑥字段 {field} 指到未知枚举 {enm}")
         for v in OBSERVED.get(field, []):
             if v not in VALUE_ENUMS[enm]:
                 fails.append(f"⑥抓包观测值 {field}={v} 不在 {enm} 的集合里")
-    notes.append("⑥线上 enum(str) 字段 → 枚举 全部有着落；抓包观测值全部落在集合内")
+    if len(fails) == before:
+        notes.append("⑥线上 enum(str) 字段 → 枚举 全部有着落；抓包观测值全部落在集合内")
 
     return fails, notes
 
@@ -417,7 +427,7 @@ def main():
 
     so = find_so(args.so)
     if so is None:
-        raise SystemExit("找不到 libgraphwarrust.so；用 --so 指定，或设 GW2_UPSTREAM")
+        raise SystemExit("找不到 x86-64 libgraphwarrust.so，可用 --so 指定，或设 GW2_UPSTREAM")
     res = collect(so)
 
     if args.json:

@@ -719,8 +719,8 @@ mod("graphwar_game_server.rs", "graphwar", ("src/graphwar_game_server.rs", "src/
     "0x4500c0 装配 20 个管理器。GameServerData 120 B，管理器订阅 79 条，房间更新订阅 9 条。"
     "docs/06-verification.md §24 核验原版回调与帧字节，部署、线程调度与传输时序不在逐位口径内。")
 mod("graphwar_game_state_manager.rs", "graphwar",
-    ("src/game.rs", "src/turnstate.rs", "src/graphwar_game_state_manager.rs"), "逐位",
-    "docs/41：6 状态 7 事件、13 次迁移在真实对局里逐个相同；"
+    ("src/game.rs", "src/graphwar_game_state_manager.rs"), "逐位",
+    "0x4780c0 发布八态 GameStateInfo，状态 2/4 替换待发名单，6 计算可选胜负。tools/game_state_platforms.py 记录发布和借用顺序。"
     "0x46f690 开局按原版玩家桶序洗牌、交替取队、随机旋转，0x470266 进入 next_turn。受控随机字和回合状态见 fixtures/turn_start_truth.jsonl")
 mod("graphwar_graphics_manager.rs", "graphwar", ("src/graphwar_graphics_manager.rs",), "观测",
     "6 函数。**TextureLoader 不在本模块**——它是独立模块 graphwar_texture_loader（三张 HashMap<String,Gd<Texture2D>> @ +0x150/+0x180/+0x1b0，按名字 memcmp 索引，GraphwarRootNode 的 INode impl 里 0x39a328 唯一构造、21KB 饿汉加载）。本模块只管 player_id→名字 三张表（+0x18/+0x48/+0x78）与 51/53/55 三条 info 事件（docs/16 §31）")

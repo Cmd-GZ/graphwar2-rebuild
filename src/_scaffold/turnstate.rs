@@ -19,94 +19,11 @@
 //!       → ExecutingResults → WaitingForFunctions → … → EndingGame → Setup
 //! ```
 //!
-//! **未确定**：各状态持续的 tick 数（`EndOfTurnInfo.end_of_turn_tick` 的取值
-//! 与我们的 60Hz tick 时钟对不上，见 `docs/41`）。
+//! 原版枚举和结果判据在 `graphwar_game_state_manager`。这里保留离线转换、
+//! 旧工具的类型导出及数字输出，运行中的客户端不借此推进状态。
 
-/// 对局状态（原版 `GraphwarGameState`）。
-///
-/// **变体表是观测到的**，不再是"抓包里见过 6 个"：真值把 8 个变体名做成一张
-/// `[&str; 8]` 静态表放在 `.data.rel.ro`（x86 `0x9586d0`–`0x958740`，逐项 16 字节
-/// `(ptr, len)`，`len` 分别为 10/5/19/18/20/16/10/12），由
-/// `GraphwarGameState::deserialize` 交给 serde（`0x46f0c0`）；同一组名字又被
-/// `GraphwarGameState::serialize`（`0x46f020`）用一张 8 项的跳表
-/// （`.rodata 0x1c17c0`）取出来写 `serialize_str`。
-///
-/// 本枚举的**声明顺序 = 那张表的顺序**，所以判别值就是原版的判别值（[`GameState::index`]）。
-/// 抓包里只出现过中间 6 个：`Connecting` / `Disconnected` 是连接期状态，对局报文里不发
-/// （`docs/14` §11.2）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[repr(u8)]
-pub enum GameState {
-    Connecting,
-    Setup,
-    WaitingForFunctions,
-    CalculatingResults,
-    SynchronizingResults,
-    ExecutingResults,
-    EndingGame,
-    Disconnected,
-}
-
-impl GameState {
-    /// 原版的 8 个变体，**按声明顺序**（= `.data.rel.ro` `0x9586d0` 那张表的顺序）。
-    pub const VARIANTS: [GameState; 8] = [
-        GameState::Connecting,
-        GameState::Setup,
-        GameState::WaitingForFunctions,
-        GameState::CalculatingResults,
-        GameState::SynchronizingResults,
-        GameState::ExecutingResults,
-        GameState::EndingGame,
-        GameState::Disconnected,
-    ];
-
-    /// 原版的判别值（写进 `[self+0x120]` 的那个字节，`set_state` `0x4780cc`）。
-    ///
-    /// 依据：`serialize` 的跳表按判别值索引变体名表 ⇒ 判别值 = 声明序。
-    /// `handle_tick`（`0x470989`）拿 `cmp BYTE [self+0x120], 2` 判"正在等开火"，
-    /// 而它判的正是 `WaitingForFunctions` —— 与这里的 2 对得上（`docs/14` §11.3）。
-    pub fn index(self) -> u8 {
-        match self {
-            GameState::Connecting => 0,
-            GameState::Setup => 1,
-            GameState::WaitingForFunctions => 2,
-            GameState::CalculatingResults => 3,
-            GameState::SynchronizingResults => 4,
-            GameState::ExecutingResults => 5,
-            GameState::EndingGame => 6,
-            GameState::Disconnected => 7,
-        }
-    }
-
-    /// 协议里用的名字。
-    pub fn as_str(self) -> &'static str {
-        match self {
-            GameState::Connecting => "Connecting",
-            GameState::Setup => "Setup",
-            GameState::WaitingForFunctions => "WaitingForFunctions",
-            GameState::CalculatingResults => "CalculatingResults",
-            GameState::SynchronizingResults => "SynchronizingResults",
-            GameState::ExecutingResults => "ExecutingResults",
-            GameState::EndingGame => "EndingGame",
-            GameState::Disconnected => "Disconnected",
-        }
-    }
-
-    /// 从协议名解析。
-    pub fn from_str(s: &str) -> Option<Self> {
-        Some(match s {
-            "Connecting" => GameState::Connecting,
-            "Disconnected" => GameState::Disconnected,
-            "Setup" => GameState::Setup,
-            "WaitingForFunctions" => GameState::WaitingForFunctions,
-            "CalculatingResults" => GameState::CalculatingResults,
-            "SynchronizingResults" => GameState::SynchronizingResults,
-            "ExecutingResults" => GameState::ExecutingResults,
-            "EndingGame" => GameState::EndingGame,
-            _ => return None,
-        })
-    }
-}
+pub use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
+use crate::graphwar_game_state_manager::GraphwarGameResult;
 
 /// 驱动状态机的事件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,37 +87,9 @@ pub fn should_auto_fire(
         && matches!(end_of_turn_tick, Some(end) if now_tick >= end)
 }
 
-/// 原版 `set_state`（`0x4780c0`）在 `EndingGame` 分支里算出来的**胜方字节**
-/// （写进 `[self+0x11f]`，`0x478236`）。
-///
-/// 反汇编 `0x478133`–`0x478236` 是四行表：
-///
-/// | `Team1` 有活体 | `Team2` 有活体 | 回合上限设过 | 返回值 |
-/// |---|---|---|---|
-/// | 否 | 否 | — | `2`（没人赢） |
-/// | 否 | 是 | — | `1`（`Team2`） |
-/// | 是 | 否 | — | `0`（`Team1`） |
-/// | 是 | 是 | 否 | `2` |
-/// | 是 | 是 | 是 | `1`（`Team2`） |
-///
-/// 第四/五行是 `cmp DWORD [self+0xc8], 1` + `adc al, 1` 的直译：`[+0xc8]` 是
-/// `set_turn_limit`（`0x472405`）写进去的**第一个参数**，也就是"这局设过上限"标志，
-/// **不是**"上限已经用尽"。两者只在"两边都还有人却进了 `EndingGame`"这一种收场上分叉，
-/// 而那种收场只可能由上限触发，所以 [`crate::game::Match::ending`] 用 `turn_count >= limit`
-/// 判出来的结果在可达输入上一致（`docs/14` §11.4）。
+/// Linux 0x478133..0x478236，旧工具按 Linux 的字节表示比较结果。
 pub fn winner_byte(team1_alive: bool, team2_alive: bool, turn_limit_set: bool) -> u8 {
-    match (team1_alive, team2_alive) {
-        (false, false) => 2,
-        (false, true) => 1,
-        (true, false) => 0,
-        (true, true) => {
-            if turn_limit_set {
-                1
-            } else {
-                2
-            }
-        }
-    }
+    GraphwarGameResult::from_alive(team1_alive, team2_alive, turn_limit_set) as u8
 }
 
 #[cfg(test)]

@@ -178,7 +178,7 @@ fn original_target_levels_through_ending_and_return() {
                     check.get("next").is_some()
                 );
                 if let Some(winner) = check.get("winner") {
-                    assert_eq!(gsm.winner, *winner, "{label} winner");
+                    assert_eq!(gsm.winner.map_or(3, |value| value as u8), *winner, "{label} winner");
                 }
             }
             let expected = stream

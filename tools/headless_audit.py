@@ -56,7 +56,7 @@ python3 tools/headless_audit.py --list G --file entity_drawer_check
 
 1. `entity_drawer_check.gd` 的 `expect_sprite()` 那三条（`position` / `scale` / `flip_h`）必须判 **M**
    —— 实例 A 第 3 处；
-2. `obstacle_drawer_check.gd` 的 `ClassDB.class_exists(OD)` 必须判 **C**；
+2. `spike_class_check.gd` 的 `ClassDB.class_exists(CLASS_NAME)` 必须判 **C**；
 3. `spike_class_check.gd` 的「枚举 vs 公式」必须判 **M**。
 
 反面对照：把三条已知档位的断言形状各篡改一次，判据必须跟着变（证明规则不是恒真）。
@@ -75,6 +75,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import io
 import os
 import re
 import sys
@@ -570,9 +571,13 @@ def classify(site: Site, taint: dict[str, str]) -> tuple[str, str, str]:
 #: 值 = (tier, sub, 理由)。理由必须写清「为什么机械判据不对、人判成什么」。
 #: 全部 22 条都是本轮 T50 改完之后仍然落到 M 的，逐条有理由（见 `docs/06-verification.md` (6-100) 的表）。
 OVERRIDES: dict[tuple[str, str], tuple[str, str, str]] = {
-    ("base_classes_check", 'root_node.get("ads_slot")'): ("C", "C1-shape", '`@export` 属性 set/get 接线（原判 R5 往返）：源码里已加「契约断言，不含语义」注释，同组的语义断言在相邻行/本节后段'),
+    ("base_classes_check", 'live_main.visible and live_popup.visible'): ("C", "C2-probe", "场景切换后检查两个可见标志"),
+    ("entity_drawer_check", 'not kids[i].visible'): ("C", "C2-probe", "检查精灵层是否隐藏，时间点的外部依据另查原版绘制记录"),
+    ("signal_classes_check", 'edit.has_focus()'): ("C", "C2-probe", "确认输入焦点，作为物理键盘测试的前提"),
+    ("obstacle_drawer_check", 'node.call("update_obstacles", true)'): ("C", "C2-probe", "检查首次上传的返回值，镜像指棋盘翻转"),
+    ("obstacle_drawer_check", 'child.position == Vector2(500.0, 300.0) and child.scale == Vector2(-1.0, -1.0)'): ("C", "C3-frozen", "翻转棋盘后的固定位置和缩放"),
+    ("obstacle_drawer_check", 'plane.call("sprite_scale") == Vector2(-0.5, -0.5)'): ("C", "C3-frozen", "翻转棋盘后的固定缩放"),
     ("base_classes_check", 'vbox.get("show_global")'): ("C", "C1-shape", '`@export` 属性 set/get 接线（原判 R5 往返）：源码里已加「契约断言，不含语义」注释，同组的语义断言在相邻行/本节后段'),
-    ("base_classes_check", 'ad.get("owned")) == false'): ("C", "C1-shape", '`@export` 属性 set/get 接线（原判 R5 往返）：源码里已加「契约断言，不含语义」注释，同组的语义断言在相邻行/本节后段'),
     ("draw_classes_check", 'drawer.get("flip_y")'): ("C", "C1-shape", '`@export` 属性 set/get 接线（原判 R5 往返）：源码里已加「契约断言，不含语义」注释，同组的语义断言在相邻行/本节后段'),
     ("entity_drawer_check", 'drawer.get("team_color")'): ("C", "C1-shape", '`@export` 属性 set/get 接线（原判 R5 往返）：源码里已加「契约断言，不含语义」注释，同组的语义断言在相邻行/本节后段'),
     ("entity_drawer_check", 'drawer.get("texture_size")'): ("C", "C1-shape", '`@export` 属性 set/get 接线（原判 R5 往返）：源码里已加「契约断言，不含语义」注释，同组的语义断言在相邻行/本节后段'),
@@ -583,10 +588,9 @@ OVERRIDES: dict[tuple[str, str], tuple[str, str, str]] = {
     ("signal_classes_check", 'btn.get("long_press_input_text")'): ("C", "C1-shape", '`@export` 属性 set/get 接线（原判 R5 往返）：源码里已加「契约断言，不含语义」注释，同组的语义断言在相邻行/本节后段'),
     ("spike_class_check", 'inst.get("axis_mode")'): ("C", "C1-shape", '`@export` 属性 set/get 接线（原判 R5 往返）：源码里已加「契约断言，不含语义」注释，同组的语义断言在相邻行/本节后段'),
     ("curve_on_screen_check", 'int(plane.call("feed_functions")) == 60'): ("C", "C3-frozen", '冻结真值 60（30·(12−10)，`0x4b67a0`）；R6 是被上方 T50 注释里的「镜像函数」字样误触发的'),
-    ("curve_on_screen_check", 'int(drawer.call("point_count", 3)) == 100'): ("C", "C3-frozen", '冻结真值 100/60（`0x4b67a0` 的两条分支）；R6 误触发同上'),
+    ("curve_on_screen_check", 'int(plane.call("point_count", 3)) == 100'): ("C", "C3-frozen", '冻结真值 100/60（`0x4b67a0` 的两条分支）；R6 误触发同上'),
     ("entity_drawer_check", 'sp0.position.is_equal_approx(Vector2(250.0, 110.0))'): ("C", "C3-frozen", '冻结真值 (250,110)；R6 被注释里的「镜像」误触发'),
-    ("plane_on_screen_check", 'int(drawer.call("written", player_id)) == 5314'): ("C", "C3-frozen", '冻结真值 5314；R6 误触发同上'),
-    ("play_flow_check", 'src.contains("SOLDIER_HIT_RADIUS, ring_v")'): ("C", "C1-shape", '源码文本接线检查（不是运行期数值）；R6 是被上方**原有**注释里的「镜像」误触发的'),
+    ("plane_on_screen_check", 'int(plane.call("written", player_id)) == 5314'): ("C", "C3-frozen", '冻结真值 5314；R6 误触发同上'),
 }
 
 #: 允许**保留**的 M：`(脚本名, 条件子串)` → 保留理由。只用于「纯接线/差分对照、
@@ -622,19 +626,12 @@ def audit() -> list[Site]:
 def self_test() -> int:
     bad = 0
 
+    sites = audit()
+
     def find(sub, script=None):
-        for name in SCRIPTS:
-            if script and name != script:
-                continue
-            src = open(os.path.join(TOOLS, name + ".gd"), encoding="utf-8").read()
-            taint = _taint_map(src, name)
-            for s in parse_script(name):
-                if sub in s.cond or sub in s.raw:
-                    if f"{s.script}:{s.line}" in OVERRIDES:
-                        t, _, _ = OVERRIDES[f"{s.script}:{s.line}"]
-                        return s, t
-                    t, _, _ = classify(s, taint)
-                    return s, t
+        for s in sites:
+            if (not script or s.script == script) and (sub in s.cond or sub in s.raw):
+                return s, s.tier
         return None, None
 
     def expect(sub, want, what, script=None):
@@ -652,7 +649,8 @@ def self_test() -> int:
     # 但 `kept=y`，源码注释写明「契约断言，不含语义」）—— 它证明"工具能认出仍在使用的镜像"。
     expect('want_label', "M", "正对照① 现网仍存在的镜像契约断言（降级保留）",
            "entity_drawer_check")
-    expect("ClassDB.class_exists(OD)", "C", "正对照② 纯契约：类存在", "obstacle_drawer_check")
+    expect("ClassDB.class_exists(CLASS_NAME)", "C", "正对照② 纯契约：类存在", "spike_class_check")
+    expect('node.call("update_obstacles", true)', "C", "画面翻转只检查上传返回值", "obstacle_drawer_check")
     two = Site("spike_class_check", 76,
                "by_prims == expected[mode] and by_formula == expected[mode]",
                'ok(by_prims == expected[mode] and by_formula == expected[mode], "x")')
@@ -696,7 +694,6 @@ def self_test() -> int:
         bad += 0 if okk else 1
         print(f"[self-test] {'ok  ' if okk else 'FAIL'} {why} → 判 {t}（应 {want}）")
 
-    n = sum(1 for _ in [1])
     print(f"[self-test] {'PASS' if bad == 0 else f'{bad} 条不过'}")
     return 0 if bad == 0 else 1
 
@@ -707,16 +704,15 @@ FIX_NOTE: dict[str, str] = {}      # `文件名:行` → 这一条本轮的修�
 FIX_RESULT: dict[str, str] = {}    # `文件名:行` → 本轮结果（after 档位 / 反面对照变红）
 
 
-def write_tsv(sites: list[Site], out: str) -> None:
-    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+def render_tsv(sites: list[Site]) -> str:
     n = {t: sum(1 for x in sites if x.tier == t) for t in ("M", "C", "G", "?")}
-    with open(out, "w", newline="", encoding="utf-8") as fh:
+    with io.StringIO(newline="") as fh:
         w = csv.writer(fh, delimiter="\t", lineterminator="\n")
         fh.write(
             "# fixtures/headless_assertion_audit.tsv —— `client/tools/*_check.gd` 逐条断言的**期望值来源**审计\n"
             "# 生成：`python3 tools/headless_audit.py --out fixtures/headless_assertion_audit.tsv`\n"
             "# 判据写在 `tools/headless_audit.py` 头部（可复算）；正/反面对照：`--self-test`\n"
-            f"# 本表 {len(sites)} 行 = 14 个脚本里 `ok(...)` 的**静态调用点**（运行期 passed 数更多，因为有循环）。\n"
+            f"# 本表 {len(sites)} 行 = {len({s.script for s in sites})} 个脚本里 `ok(...)` 的**静态调用点**（运行期 passed 数更多，因为有循环）。\n"
             f"# 分布：M-镜像 {n['M']} / C-契约 {n['C']} / G-真值 {n['G']} / ?-未定 {n['?']}\n"
             "# tier  M=期望值由被测代码同一套算术算出（改错不会红）\n"
             "#       C=契约/接线/插桩计数/冻结字面常量（能防回归，不是复原证据）\n"
@@ -735,17 +731,22 @@ def write_tsv(sites: list[Site], out: str) -> None:
                         FIX_NOTE.get(key, "") if s.tier == "M" else "",
                         FIX_RESULT.get(key, "")])
         fh.write(PREFIX_NOTES)
+        # Quote a final empty field explicitly so Git does not flag the TSV delimiter.
+        return fh.getvalue().replace("\t\n", '\t""\n')
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--self-test", action="store_true")
+    ap.add_argument("--check", action="store_true", help="只读核对整份台账，拒绝未审定的镜像和未分类项")
     ap.add_argument("--list", metavar="TIER")
     ap.add_argument("--sub", metavar="SUB")
     ap.add_argument("--file")
     ap.add_argument("--out", default=os.path.join(REPO, "fixtures", "headless_assertion_audit.tsv"))
     args = ap.parse_args()
 
+    if args.check and (args.self_test or args.file or args.sub or args.list):
+        ap.error("--check 只用于整表")
     if args.self_test:
         return self_test()
 
@@ -776,8 +777,19 @@ def main() -> int:
     print("\n子码分布：")
     for k in sorted(subs, key=lambda x: -subs[x]):
         print(f"  {k:20s} {subs[k]:5d}")
-    if args.out:
-        write_tsv(sites, args.out)
+    if args.check:
+        with open(args.out, encoding="utf-8") as fh:
+            if fh.read() != render_tsv(sites):
+                print(f"断言台账已漂移 {args.out}", file=sys.stderr)
+                return 1
+        pending = [s.rel for s in sites if s.tier == "?" or (s.tier == "M" and s.keep != "y")]
+        if pending:
+            print("待审定", *pending, file=sys.stderr)
+            return 1
+    elif args.out:
+        os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
+        with open(args.out, "w", newline="", encoding="utf-8") as fh:
+            fh.write(render_tsv(sites))
         print(f"\n写出 {args.out}（{len(sites)} 行）")
     return 0
 

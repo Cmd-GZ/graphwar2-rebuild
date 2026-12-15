@@ -150,7 +150,7 @@ Setup
 
 ## 5. `graphwar_game_state_manager`（45 个可归属函数）
 
-经 x86（stripped）与 arm64 2.0.60（未 strip）符号尺寸比校验（0.61–1.19 区间），本模块共 45 个函数（34 个有独立 x86 地址 + 3 个 serde 函数 + 4 组内联函数）〔观测〕：
+〔观测〕§5.2 依照原有模块清单编号，共 45 项，含 3 项 serde、9 项表中记作内联的函数。表中编号与台账按源码组或 Linux 起点的计数口径不同。
 
 ### 5.1 核心机制补充
 
@@ -160,6 +160,7 @@ Setup
    - 〔观测〕第 3 段（`0x470a04`）在服务端检查 `[self+0xc0] == 1` 且 `now_tick > [self+0xc4]`。结束回合时 `0x475c21` 从时钟模块读取 tick 并加 300 写下截止值。等于该值时仍为 `EndingGame`，超过才清空计时并转 `Setup`。
 2. **胜方字节表（`set_state`，`0x4780c0`）**：
    - 写入 `[self+0x120] = state` 并发 `GameStateInfo`(30)；进入 `EndingGame` 时调用 `get_alive_teams`（`0x473520`）并按 `[self+0xc8]`（是否设过回合上限）写胜方字节 `[self+0x11f]`：`0 = Team1`、`1 = Team2`、`2 = 无人胜/平局`（双方均存活且设过回合上限 → 写 `1` 即 `Team2` 胜）〔逐位〕。
+   - 〔观测〕发布时结果和待提交列表尚未改变。仅阶段 2、4 从回合管理器重新取得整份列表。阶段 6 计算胜负，`Some(0)` 同样算已设上限。未决时结果为 `None`，界面不写胜负文字。见[跨构建对照](06-verification.md#118-对局状态与胜负类型)。
 3. **回合计数与上限 setter**：
    - `set_turn_limit`（x86 `0x472400`，arm64 `0x4a84f0`）：写 `(has_limit, limit)` 到 `[+0xc8..+0xcc]`，发 `TurnLimitInfo`(57)〔逐位〕；
    - `set_turn_count`（x86 内联，arm64 `0x4a8460`）：写 `turn_count` 到 `[+0x118]`，发 `TurnCountInfo`(58)〔逐位〕。
@@ -171,9 +172,9 @@ Setup
 
 | # | 原版函数 | x86 vaddr | 大小 (x86/arm64) | 职责摘要 | 我方落点 |
 |---:|---|---:|---|---|---|
-| 1 | `serialize` | `0x46f020` | 160 / 244 | `GraphwarGameState` 8 变体序列化（跳表 `0x1c17c0`） | `turnstate::GameState::as_str` |
-| 2 | `deserialize` | `0x46f0c0` | 592 / 796 | JSON 反序列化（跳表 `0x1c17e0`） | `turnstate::GameState::from_str` |
-| 3 | `visit_str` | `0x47a930` | 432 / 652 | 按长度跳表（`0x1c1814`）匹配变体名 | `turnstate::GameState::from_str` |
+| 1 | `serialize` | `0x46f020` | 160 / 244 | `GraphwarGameState` 8 变体序列化（跳表 `0x1c17c0`） | `GraphwarGameState` 派生 `Serialize` |
+| 2 | `deserialize` | `0x46f0c0` | 592 / 796 | JSON 反序列化（跳表 `0x1c17e0`） | `GraphwarGameState` 派生 `Deserialize` |
+| 3 | `visit_str` | `0x47a930` | 432 / 652 | 按长度跳表（`0x1c1814`）匹配变体名 | `Deserialize` 派生的枚举访问器 |
 | 4 | `add_target` | `0x46f310` | 896 / 1076 | 注册靶子：队伍 + `"target"` 外观 + 模块存取 | `GraphwarGameStateManager::add_target`，见 [取号及事件](06-verification.md) §22。离线快照用 `load_live_target` |
 | 5 | `start_game` | `0x46f690` | 4528 / 3996 | 初始化对局、函数槽与首回合 | `start_game` 和回合管理器的两次初始化，见 §2.1 |
 | 6 | `handle_tick` | `0x470840` | 816 / 784 | tick 转发 + 超时自动开火 + 回 `Setup` 计时 | `handle_tick` |
@@ -206,7 +207,7 @@ Setup
 | 35–41 | `subscribe_to_events_*` ×7 | 内联 | — / 7×48 | 7 个事件订阅闭包 | `new` 登记七项弱订阅，`receive` 派发 |
 | 42 | `new` | `0x477bc0` | 992 / 1004 | 初始化表并完成 7 项订阅 | 本模块 `GraphwarGameStateManager::new` |
 | 43–44 | `set_lock` / `set_name` | `0x477fa0` / `0x478010` | 112 / 176 | 设置房间锁/房名并发 info | `set_lock` / `set_name` |
-| 45 | `set_state` | `0x4780c0` | 560 / 652 | 写状态字节、发 `GameStateInfo`(30)、算胜方字节 | `set_state` / `set_state_with_turns` |
+| 45 | `set_state` | `0x4780c0` | 560（FDE 557） / 652 | 写阶段、发 `GameStateInfo`(30)，按阶段更新待交列表或胜负 | `set_state` |
 
 〔观测〕`0x475514` 调用的 `0x3caa20` 是 `Vec::retain` 实例。它从待提交表中摘除该玩家的士兵，并在遍历中逐个广播 `FunctionFire`。该实例不计入 45 项。见[更新函数与提前提交](06-verification.md#37-更新函数与提前提交)。
 

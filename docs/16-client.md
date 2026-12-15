@@ -1337,7 +1337,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 ## 76. `EndGamePopUp` 接通：联机收场从"什么都不弹"到面板区 0 px 差
 
 - **结论**：联机收场现在**会弹** `EndGamePopUp`，**面板区 0 px 差**（Wave 3 Batch 3B 已切至活体 Rust `GodotEndGamePopUpHost` + `GraphwarRootNode`，删除旧 `client/src/screens/endgame_pop_up.gd` 237 行与 `src/_scaffold/endgame_class.rs` 260 行，`EndGameTieAdapter` 按 `0x3d90aa`/`0x3d9130` 限定在 `VictoryPlayerContainer1` 下查找 `SkinIcon`；Xvfb 1920×1160 实测 `EndGamePopUp` 950×690 面板区 **`0 px (max|Δ|=0)`** 逐位一致）；根因更正：线上事件的**名字不是 `EndingGame`**（是这个弹窗自己的事件名）。
-- **结论**：数据三条来源（逐条标档）：① 队伍存活态 ② 活体 `GraphwarPlayScreenControl::update_end_game_pop_up`（`winner_byte` = `turnstate::winner_b…`）③ 文案来自内核 `VICTORY_TEXTS`（6 条，`.rodata 0x1bf91e` 起，如 `"YOU lO…`）。
+- **当时的实现**从队伍存活态推导胜方字节并更新文字。现行管理器和显示端共享 `Option<GraphwarGameResult>`，见 §84.3。
 - **结论**：唯一的"版式以外"的坑是 **`z_index = 5`**（不加就被底图盖住）。
 - **证据**：`app/app.gd::online_result()`（新增路径）+ `screens/endgame_pop_up.gd` 的展示位；`SelfVictoryLabel`/`TeamVictoryLabel` 的字面量在 `src/graphwar_play_screen_control.rs::VICTORY_TEXTS`。
 - **档位**：观测（0 px、字面量）/ 自定（关连接的两道闸是我方补的）。
@@ -1393,7 +1393,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ## 79. 对局屏的流程状态机搬进 Rust：8 个 `GameState` 第一次有了宿主
 
-- **结论**：`turnstate.rs` 的 8 个 `GameState` 有了宿主（`src/graphwar_play_screen_control.rs`）：状态字节 `[+0x120]`，变体名表 `.data.rel.ro 0x9586d0`–`0x958740`；`GwShotFlow::judge()`（新增方法）走 `graphwar_shot_calculator::settle::resolve_points_owned`，射手按 id 排除 = `0x3c4452` / `0x3c3e81`（**逐位**）。
+- **历史实现**（当前阶段类型见 §84.3）。当时 `turnstate.rs` 的 8 个 `GameState` 有了宿主（`src/graphwar_play_screen_control.rs`）：状态字节 `[+0x120]`，变体名表 `.data.rel.ro 0x9586d0`–`0x958740`；`GwShotFlow::judge()`（新增方法）走 `graphwar_shot_calculator::settle::resolve_points_owned`，射手按 id 排除 = `0x3c4452` / `0x3c3e81`（**逐位**）。
 - **结论**：**胜负入参** = 从实体表数"两队各有没有活实体"（`get_alive_teams` 形状，`0x473520`）；留在 GDScript 的只有"胜负文案、结算框怎么弹"。
 - **结论**：播放屏怎么接 = 8 处事件 + 3 处询问（都是"问状态"而不是"自己判"）。
 - **证据**：`0x120` 状态字节 + 名表；`0x3c4452`/`0x3c3e81`（排除逻辑）。
@@ -1474,13 +1474,14 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ### 84.3 `FN_SHOW_VICTORY 0x3da130` 怎么接的（下次接别的控制器照这个形状）
 
-- 形状 = 控制器按节点名表取句柄 → 设文案/可见性；照同形接下一个控制器即可。
+〔观测〕控制器按节点名表取句柄。Linux `0x3da2e9` 根据结果跳转，未决时归还借用并直接返回。已有结果时先写胜方、再写个人提示。当前 `GraphwarGameState`（八阶段）、`GraphwarGameResult`（三种已决结果）归 `graphwar_game_state_manager.rs`。`selftest.gd` 检查未决时保留已有横幅和图标。执行范围、夹具与复跑见[对局状态与胜负类型](06-verification.md#118-对局状态与胜负类型)。
 
 ## 85. `client/tools/*_check.gd` 的取证纪律：什么是契约断言、什么是真值
 
 - **结论**：三种断言必须分清：**契约断言**（`ClassDB.class_exists`、方法表、信号连上、`@export` 往返）只证明接线、**不证明语义**；**回归断言**（计数、冻结字面量）有回归价值但**不是复原证据**；**真值断言**（期望值有外部出处：vaddr / 冻结语料 / 真帧 / `fixtures/` 实测表）才有证据档。
 - **结论**：断言中的期望值不能由被测实现的同一套算术算出 —— 反面案例：`expect_sprite()` 曾把 `src/entity_drawer.rs::sprite_transform` 的算式逐字重写，导致 `scale.x` 漏 `k` 的缺陷长期通过检查（见 `docs/06-verification.md`）。最低门槛：把实现改错时，断言必须失败。
-- **证据**：`fixtures/headless_assertion_audit.tsv`（每行 = 一条断言的 `script/line/tier/sub/kept/reason/condition/message`）；`python3 tools/headless_audit.py`（出表）/ `--list M`（只看镜像档）/ `--self-test`（判据自检：正对照 5 + 反面对照 3 + 历史形状 3）。
+- **证据**：`fixtures/headless_assertion_audit.tsv`（每行 = 一条断言的 `script/line/tier/sub/kept/reason/condition/message`）；`python3 tools/headless_audit.py`（出表）/ `--list M`（只看镜像档）/ `--self-test`（含类注册与画面翻转对照）/ `--check`（只读逐行核对，检查未分类项和未经审定的镜像断言）。
+- **范围**。静态工具仅分析 `SCRIPTS` 列出的 14 份脚本，按 `ok(...)` 调用点计数。画面翻转的固定缩放属于回归断言。三个保留项分别检查标签布局写入和两次批边界差分。全套运行另含其他 `*_check.gd`、`*_probe.gd` 和 `selftest.gd`，不从静态表推算运行时通过数。
 - **档位**：观测（审计表）/ 自定（三档判据是我方标准）。
 
 ## 屏幕上精灵四边形的边长（px）—— 只看两个可观测的量

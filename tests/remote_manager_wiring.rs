@@ -3,6 +3,7 @@
 //! `GraphwarRemoteEventHandler::handle_server_remote_event`，覆盖全部 41 个显式下行判别值、
 //! 全部守卫边界、真实线格式 JSON 解码与全部 33 个默认未处理判别值。
 
+use gw2_rebuild::graphwar_game_state_manager::GraphwarGameResult;
 use std::collections::BTreeSet;
 
 #[path = "support/event_sample.rs"]
@@ -781,23 +782,20 @@ fn guarded_arms_and_edge_cases_match_binary_semantics() {
             .set_turn_mode(TurnMode::SimultaneousTurns);
         turns.borrow_mut().set_turn(1, 11);
         turns.borrow_mut().set_turn(2, 12);
-        assert_eq!(
-            m.set_state(GameState::WaitingForFunctions),
-            vec![Event::GameStateInfo]
-        );
+        client.event_queue.borrow_mut().drain_tags();
+        m.set_state(GameState::WaitingForFunctions);
+        assert_eq!(client.event_queue.borrow_mut().drain_tags(), [Event::GameStateInfo]);
         assert_eq!(m.pending_fire, turns.borrow().get_current_turn_soldiers());
         assert_eq!(m.pending_fire.len(), 2);
         turns.borrow_mut().set_turn(1, 0);
-        assert_eq!(
-            m.set_state(GameState::SynchronizingResults),
-            vec![Event::GameStateInfo]
-        );
+        client.event_queue.borrow_mut().drain_tags();
+        m.set_state(GameState::SynchronizingResults);
+        assert_eq!(client.event_queue.borrow_mut().drain_tags(), [Event::GameStateInfo]);
         assert_eq!(m.pending_fire, vec![12]);
-        assert_eq!(
-            m.set_state(GameState::EndingGame),
-            vec![Event::GameStateInfo]
-        );
-        assert_eq!(m.winner, 2);
+        client.event_queue.borrow_mut().drain_tags();
+        m.set_state(GameState::EndingGame);
+        assert_eq!(client.event_queue.borrow_mut().drain_tags(), [Event::GameStateInfo]);
+        assert_eq!(m.winner, Some(GraphwarGameResult::Draw));
     }
 }
 
@@ -876,7 +874,7 @@ fn ending_game_winner_reads_live_container_life_and_team_managers() {
     );
     assert_eq!(
         host.game_state_manager().borrow().winner,
-        0,
+        Some(GraphwarGameResult::Team1),
         "Team1 alive only -> Team1 wins (0)"
     );
 
@@ -895,7 +893,7 @@ fn ending_game_winner_reads_live_container_life_and_team_managers() {
     );
     assert_eq!(
         host.game_state_manager().borrow().winner,
-        2,
+        Some(GraphwarGameResult::Draw),
         "both alive without turn_limit -> draw (2)"
     );
 
@@ -910,7 +908,7 @@ fn ending_game_winner_reads_live_container_life_and_team_managers() {
     );
     assert_eq!(
         host.game_state_manager().borrow().winner,
-        1,
+        Some(GraphwarGameResult::Team2),
         "both alive with turn_limit -> Team2 wins (1)"
     );
 
@@ -929,7 +927,7 @@ fn ending_game_winner_reads_live_container_life_and_team_managers() {
     );
     assert_eq!(
         host.game_state_manager().borrow().winner,
-        1,
+        Some(GraphwarGameResult::Team2),
         "Team2 alive only -> Team2 wins (1)"
     );
 
@@ -944,7 +942,7 @@ fn ending_game_winner_reads_live_container_life_and_team_managers() {
     );
     assert_eq!(
         host.game_state_manager().borrow().winner,
-        2,
+        Some(GraphwarGameResult::Draw),
         "mutual wipe -> draw (2)"
     );
 }

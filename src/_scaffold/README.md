@@ -32,12 +32,13 @@
 | `replaydiff.rs` | 回放**消息级**对拍器（工具） | 原版没有这种工具模块 | `docs/136` |
 | `diffconv.rs` | 上一条的收敛层（模式感知预测 + 分歧归因） | 同上 | `docs/142` |
 | `ai_explain.rs` | AI 决策链解释器（把 evolutionator 的零件按原版顺序跑一遍并留痕） | 同上：它**不引入新行为**，只是把已对过地址的零件串起来读 | `docs/147` |
+| `turnstate.rs` | 离线阶段转换、自动提交和胜负判据的兼容入口 | 重导出 `GraphwarGameState`，实时逻辑由原版同名管理器负责 | [阶段与胜负](../../docs/06-verification.md#118-对局状态与胜负类型) |
 
-## 与"混装"的区别
+## 与混装文件的区别
 
 本目录的文件**每一个**整体都是我方自造；而 `src/events.rs` / `game.rs` / `plane.rs` /
-`server.rs` / `turnstate.rs` 是**复原文件里混了多个原版模块**，它们留在 `src/` 根目录，
-登记在 [`docs/02-module-map.md` §17.4](../../docs/02-module-map.md) 的"待拆分"表里。
+`server.rs` 是**复原文件里混了多个原版模块**，它们留在 `src/` 根目录，
+登记在 [`docs/02-module-map.md` §5](../../docs/02-module-map.md) 的"待拆分"表里。
 两者不要混为一谈：前者是"原版没有"，后者是"原版有、我们还没拆干净"。
 
 ## 依赖方向

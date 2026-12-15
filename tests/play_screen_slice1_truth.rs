@@ -7,6 +7,7 @@
 //! 所有期望值均来自 Linux `libgraphwarrust.so`、Android arm64 `.symtab` 与 Windows 2.0.60 DLL
 //! 的跨平台反汇编观测/逐位模板（详见板帖 #12 与两模块文档）。
 
+use gw2_rebuild::graphwar_game_state_manager::GraphwarGameResult;
 use gw2_rebuild::graphwar_event as ge;
 use std::collections::BTreeMap;
 
@@ -141,20 +142,20 @@ fn end_game_banner_texts_match_all_winner_and_local_combinations() {
     let hotseat = TeamOverview { has_local_team1: true, has_local_team2: true, ..Default::default() };
 
     // Team 1 胜
-    assert_eq!(end_game_banner_texts(0, only_t1), ("Team 1 Victory!", "YOU WON"));
-    assert_eq!(end_game_banner_texts(0, only_t2), ("Team 1 Victory!", "YOU lOST"));
-    assert_eq!(end_game_banner_texts(0, spectator), ("Team 1 Victory!", ""));
-    assert_eq!(end_game_banner_texts(0, hotseat), ("Team 1 Victory!", ""));
+    assert_eq!(end_game_banner_texts(GraphwarGameResult::Team1, only_t1), ("Team 1 Victory!", "YOU WON"));
+    assert_eq!(end_game_banner_texts(GraphwarGameResult::Team1, only_t2), ("Team 1 Victory!", "YOU lOST"));
+    assert_eq!(end_game_banner_texts(GraphwarGameResult::Team1, spectator), ("Team 1 Victory!", ""));
+    assert_eq!(end_game_banner_texts(GraphwarGameResult::Team1, hotseat), ("Team 1 Victory!", ""));
 
     // Team 2 胜
-    assert_eq!(end_game_banner_texts(1, only_t2), ("Team 2 Victory!", "YOU WON"));
-    assert_eq!(end_game_banner_texts(1, only_t1), ("Team 2 Victory!", "YOU lOST"));
-    assert_eq!(end_game_banner_texts(1, spectator), ("Team 2 Victory!", ""));
-    assert_eq!(end_game_banner_texts(1, hotseat), ("Team 2 Victory!", ""));
+    assert_eq!(end_game_banner_texts(GraphwarGameResult::Team2, only_t2), ("Team 2 Victory!", "YOU WON"));
+    assert_eq!(end_game_banner_texts(GraphwarGameResult::Team2, only_t1), ("Team 2 Victory!", "YOU lOST"));
+    assert_eq!(end_game_banner_texts(GraphwarGameResult::Team2, spectator), ("Team 2 Victory!", ""));
+    assert_eq!(end_game_banner_texts(GraphwarGameResult::Team2, hotseat), ("Team 2 Victory!", ""));
 
     // 平局（winner = 2）：无论本地在不在任一队都是 ("Tie!", "YOU DID NOT WIN")
     for ov in [only_t1, only_t2, spectator, hotseat] {
-        assert_eq!(end_game_banner_texts(2, ov), ("Tie!", "YOU DID NOT WIN"));
+        assert_eq!(end_game_banner_texts(GraphwarGameResult::Draw, ov), ("Tie!", "YOU DID NOT WIN"));
     }
 }
 
@@ -166,7 +167,7 @@ struct MockEndGameHost {
     cleared_textures: Vec<String>,
     applied_textures: Vec<(String, u32)>,
     overview: TeamOverview,
-    winner: u8,
+    winner: Option<GraphwarGameResult>,
     players: Vec<u32>,
     positions: Vec<u32>,
     teams: BTreeMap<u32, u8>,
@@ -228,7 +229,7 @@ impl EndGamePopUpHost for MockEndGameHost {
         self.overview
     }
 
-    fn winner_byte(&self) -> u8 {
+    fn game_result(&self) -> Option<GraphwarGameResult> {
         self.winner
     }
 
@@ -246,18 +247,65 @@ impl EndGamePopUpHost for MockEndGameHost {
 }
 
 #[test]
+fn team_and_personal_labels_match_the_original_writes() {
+    #[derive(serde::Deserialize)]
+    struct Row {
+        result: u8,
+        local: u8,
+        labels: Vec<String>,
+    }
+    let ctrl = GraphwarPlayScreenControl::default();
+    let rows = include_str!("../fixtures/game_result_labels.jsonl");
+    assert_eq!(rows.lines().count(), 16);
+    for (id, line) in rows.lines().enumerate() {
+        let Row { result, local, labels } = serde_json::from_str(line).unwrap();
+        assert_eq!((result, local), (id as u8 / 4, id as u8 % 4));
+        let mut host = MockEndGameHost {
+            winner: GraphwarGameResult::from_u8(result),
+            overview: TeamOverview {
+                has_local_team1: local & 1 != 0,
+                has_local_team2: local & 2 != 0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let report = ctrl.update_end_game_pop_up(&mut host);
+        assert_eq!(report.is_some(), !labels.is_empty());
+        assert_eq!(host.labels.len(), labels.len());
+        for ((target, observed), (expected, name)) in host.labels.iter()
+            .zip(labels.iter().zip(["TeamVictoryLabel", "SelfVictoryLabel"]))
+        {
+            assert_eq!(target, name);
+            assert_eq!(observed, expected, "{line}");
+        }
+    }
+}
+
+#[test]
+fn undecided_game_returns_before_changing_labels_or_icons() {
+    // ELF 0x1bea50[3] -> 0x3daea6 drops the borrow and returns.
+    let ctrl = GraphwarPlayScreenControl::default();
+    let mut host = MockEndGameHost { players: vec![1], ..Default::default() };
+    assert!(ctrl.update_end_game_pop_up(&mut host).is_none());
+    assert!(host.labels.is_empty());
+    assert!(host.visibility.is_empty());
+    assert!(host.cleared_textures.is_empty());
+    assert!(host.applied_textures.is_empty());
+}
+
+#[test]
 fn update_end_game_pop_up_resets_ten_slots_and_populates_winning_players() {
     let ctrl = GraphwarPlayScreenControl::default();
     let mut host = MockEndGameHost {
         overview: TeamOverview { has_local_team1: true, ..Default::default() },
-        winner: 0,
+        winner: Some(GraphwarGameResult::Team1),
         players: vec![10, 11, 12, 13],
         positions: vec![99],
         teams: BTreeMap::from([(10, 0), (11, 1), (12, 0)]), // 13 无队（哨兵 2）
         ..Default::default()
     };
 
-    let res = ctrl.update_end_game_pop_up(&mut host);
+    let res = ctrl.update_end_game_pop_up(&mut host).unwrap();
     assert_eq!(res.team_text, "Team 1 Victory!");
     assert_eq!(res.self_text, "YOU WON");
     assert_eq!(res.slots_reset, 10);
@@ -297,14 +345,14 @@ fn update_end_game_pop_up_target_only_team2_win_uses_plane_pos_fallback() {
     // 纯打靶关：PlayerManager 只有人类 Team1，回合上限用尽 ⇒ Team2(靶子) 获胜
     let mut host = MockEndGameHost {
         overview: TeamOverview { has_local_team1: true, ..Default::default() },
-        winner: 1,
+        winner: Some(GraphwarGameResult::Team2),
         players: vec![10],
         positions: vec![10, 501, 502],
         teams: BTreeMap::from([(10, 0), (501, 1), (502, 1)]),
         ..Default::default()
     };
 
-    let res = ctrl.update_end_game_pop_up(&mut host);
+    let res = ctrl.update_end_game_pop_up(&mut host).unwrap();
     assert_eq!(res.team_text, "Team 2 Victory!");
     assert_eq!(res.self_text, "YOU lOST");
     assert!(res.used_position_fallback, "PlayerManager 无 Team2 玩家 ⇒ 走 PlanePosManager 兜底");
@@ -320,12 +368,12 @@ fn update_end_game_pop_up_tie_sets_empty_set_icon_in_both_paths() {
     // 路径 1：PlayerManager 非空时的平局
     let mut host = MockEndGameHost {
         overview: TeamOverview { has_local_team1: true, ..Default::default() },
-        winner: 2,
+        winner: Some(GraphwarGameResult::Draw),
         players: vec![10, 11],
         teams: BTreeMap::from([(10, 0), (11, 1)]),
         ..Default::default()
     };
-    let res = ctrl.update_end_game_pop_up(&mut host);
+    let res = ctrl.update_end_game_pop_up(&mut host).unwrap();
     assert_eq!(res.team_text, "Tie!");
     assert_eq!(res.self_text, "YOU DID NOT WIN");
     assert!(res.tie_icon_added);
@@ -336,13 +384,13 @@ fn update_end_game_pop_up_tie_sets_empty_set_icon_in_both_paths() {
     // 路径 2：PlayerManager 为空、仅 PlanePosManager 有实体时的平局（调用点 #2）
     let mut host2 = MockEndGameHost {
         overview: TeamOverview::default(),
-        winner: 2,
+        winner: Some(GraphwarGameResult::Draw),
         players: vec![],
         positions: vec![501],
         teams: BTreeMap::from([(501, 1)]),
         ..Default::default()
     };
-    let res2 = ctrl.update_end_game_pop_up(&mut host2);
+    let res2 = ctrl.update_end_game_pop_up(&mut host2).unwrap();
     assert!(res2.used_position_fallback);
     assert!(res2.tie_icon_added);
     assert!(host2.applied_textures.iter().any(|(_, tex)| *tex == 9999));
@@ -353,12 +401,12 @@ fn update_end_game_pop_up_spectator_or_replay_leaves_self_label_empty() {
     let ctrl = GraphwarPlayScreenControl::default();
     let mut host = MockEndGameHost {
         overview: TeamOverview::default(), // 旁观/回放：has_local_team1 == false, has_local_team2 == false
-        winner: 0,
+        winner: Some(GraphwarGameResult::Team1),
         players: vec![10],
         teams: BTreeMap::from([(10, 0)]),
         ..Default::default()
     };
-    let res = ctrl.update_end_game_pop_up(&mut host);
+    let res = ctrl.update_end_game_pop_up(&mut host).unwrap();
     assert_eq!(res.team_text, "Team 1 Victory!");
     assert_eq!(res.self_text, "", "旁观/回放模式 SelfVictoryLabel 必须为空串而非 YOU lOST");
 }

@@ -1251,7 +1251,7 @@ impl GraphwarBackend {
         use crate::graphwar_mode_manager::GraphwarModeManager;
         use crate::graphwar_player_manager::GraphwarPlayerManager;
         use crate::graphwar_turn_manager::TurnManager;
-        use crate::turnstate::GameState;
+        use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
 
         let server = self.server.as_mut()?;
         let modules = self.client.as_ref()?.modules.borrow();

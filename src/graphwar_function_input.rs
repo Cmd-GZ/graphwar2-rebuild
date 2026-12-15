@@ -2483,7 +2483,7 @@ pub(crate) fn live_input_turn(
     let bots = client.get_module::<crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager>();
     let state = client.get_module::<crate::graphwar_game_state_manager::GraphwarGameStateManager>();
     let state = state.borrow();
-    let waiting = state.game_state() == crate::turnstate::GameState::WaitingForFunctions;
+    let waiting = state.game_state() == crate::graphwar_game_state_manager::GraphwarGameState::WaitingForFunctions;
     let (active, human) = select_input_soldier(
         &turns.borrow(), &soldiers.borrow(), &local.borrow().player_ids,
         |id| bots.borrow().is_computer_player(id),

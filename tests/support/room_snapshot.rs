@@ -48,7 +48,7 @@ pub fn snapshot(
     let hash = digest(grid.data.lock().unwrap().cells.iter().copied());
     json!({
         "ids":ids.cursor(), "phase":g.state.index(), "turn":g.turn_count,
-        "winner":g.winner, "back":g.return_to_setup_tick, "pending":g.pending_fire,
+        "winner":g.winner.map_or(3, |value| value as u8), "back":g.return_to_setup_tick, "pending":g.pending_fire,
         "sync":g.sync_waiting, "triggers":triggers, "grid":hash,
         "shots":g.shot_results.iter().map(shot).collect::<Vec<_>>()
     })

@@ -1743,7 +1743,7 @@ pub mod live_runtime {
     use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
     use crate::graphwar_tick_handler::{GraphwarTickHandler, NANOS_PER_SECOND};
     use crate::graphwar_turn_manager::{TurnManager, TurnMode};
-    use crate::turnstate::GameState;
+    use crate::graphwar_game_state_manager::{GraphwarGameResult, GraphwarGameState as GameState};
 
     use crate::graphwar_backend::GraphwarBackend;
 
@@ -2238,8 +2238,13 @@ pub mod live_runtime {
 
         /// 0x3da29e..0x3da2e9。胜负提示取结算时存下的同一个字节。后续回到 Setup
         /// 时实体表可已变动，战役存档 0x3afd95 仍从管理器读先前的胜方。
-        pub fn winner_byte(&self) -> u8 {
+        pub fn game_result(&self) -> Option<GraphwarGameResult> {
             self.module::<GraphwarGameStateManager>().borrow().winner
+        }
+
+        /// Linux 表示，用于诊断和回放对照。
+        pub fn winner_byte(&self) -> u8 {
+            self.game_result().map_or(3, |result| result as u8)
         }
 
         pub fn local_player_ids(&self) -> std::cell::Ref<'_, [u32]> {
@@ -2556,7 +2561,7 @@ pub mod live_runtime {
         fn inject_observed(&mut self, core: &GraphwarGameClient, ev: GraphwarEvent) {
             self.received.borrow_mut().observe(&ev);
             self.update_receive_summary(false);
-            if matches!(&ev, GraphwarEvent::GameStateInfo(info) if info.game_state == crate::turnstate::GameState::Setup) {
+            if matches!(&ev, GraphwarEvent::GameStateInfo(info) if info.game_state == crate::graphwar_game_state_manager::GraphwarGameState::Setup) {
                 self.setup_state_dirty = true;
             }
             core.inject_event(ev);
@@ -2597,7 +2602,7 @@ pub mod live_runtime {
                         }
                     }
                     GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state })
-                        if !is_replay && game_state == crate::turnstate::GameState::Setup =>
+                        if !is_replay && game_state == crate::graphwar_game_state_manager::GraphwarGameState::Setup =>
                     {
                         // Linux 客户端收到 Setup 后仍保留函数表。这里只处理界面与宿主工作线程。
                         self.module::<ComputerPlayers>().borrow_mut().cancel_pending();

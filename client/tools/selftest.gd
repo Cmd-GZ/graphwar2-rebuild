@@ -482,7 +482,7 @@ const GROUP_EXPECT := {
 	"game_setup": 44,
 	"pixel_truth_geometry": 28,
 	"play_screen": 34,
-	"endgame": 13,
+	"endgame": 14,
 	"fonts_and_icons": 3,
 	"assets_and_original_settings": 6,
 	"geometry_and_campaign_save": 48,
@@ -2006,6 +2006,16 @@ func _test_endgame() -> void:
 			_expect(bool(win_res.get("ok", false)) and self_label.text == "YOU WON"
 				and team_label.text == "Team 1 Victory!",
 				"Rust EndGamePopUp 胜方分支：YOU WON + Team 1 Victory!")
+			# Linux 0x3da2e9，未定值经 0x1bea50[3] 返回，不写标签也不重置头像。
+			var icon := slot1.find_child("SkinIcon", true, false) as TextureRect if slot1 else null
+			var saved_texture := icon.texture if icon else null
+			var pending: Dictionary = native_root.call("update_end_game_pop_up", {
+				"winner_byte": 3, "players": [], "positions": [],
+			})
+			_expect(pending.get("ok") == false and self_label.text == "YOU WON"
+				and team_label.text == "Team 1 Victory!" and slot1 != null and slot1.visible
+				and saved_texture != null and icon.texture == saved_texture,
+				"胜负未定时保留已有横幅和头像")
 			# 旁观/回放态（has_local_team1 == has_local_team2 ⇒ SelfVictoryLabel 空串）
 			native_root.call("update_end_game_pop_up", {
 				"winner_byte": 0, "has_local_team1": false, "has_local_team2": false,

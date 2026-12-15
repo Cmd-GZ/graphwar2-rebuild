@@ -3,6 +3,7 @@
 //! 所有断言均来自三平台真二进制反汇编结论与独立真值夹具（如
 //! `fixtures/windows_campaign_target_reset.json`），不以实现自洽充当证据。
 
+use gw2_rebuild::graphwar_game_state_manager::GraphwarGameResult;
 use std::cell::RefCell;
 use std::net::{SocketAddr, TcpStream};
 use std::rc::Rc;
@@ -304,7 +305,7 @@ fn gsm_tick_runs_end_turn_in_the_live_container_before_deadlines() {
     gsm.queue_end_turn_trigger(1201);
     gsm.handle_tick(&GraphwarEvent::Tick(ge::TickEvent { current_tick: 1201 }));
     assert_eq!(gsm.turn_count, 2);
-    assert_eq!(gsm.winner, 0);
+    assert_eq!(gsm.winner, Some(GraphwarGameResult::Team1));
     assert_eq!(
         gsm.return_to_setup_tick,
         Some(1200 + ENDING_TO_SETUP_DELAY_TICKS)

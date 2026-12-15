@@ -35,7 +35,7 @@ fn snapshot(g: &GraphwarGameStateManager) -> Value {
         "back":g.return_to_setup_tick, "limit":g.turn_limit, "triggers":triggers,
         "turn":g.turn_count, "server":g.is_server as u8,
         "reset":g.reset_targets_on_partial_hit as u8, "lock":g.lock as u8,
-        "winner":g.winner, "state":g.state.index()
+        "winner":g.winner.map_or(3, |value| value as u8), "state":g.state.index()
     })
 }
 
@@ -212,7 +212,7 @@ fn setters_use_live_turn_and_team_tables_for_all_eight_states() {
         for phase in GameState::VARIANTS {
             gsm.pending_fire = vec![9, 9, 10];
             gsm.set_state(phase);
-            states.push(json!([gsm.state.index(), gsm.winner, gsm.pending_fire]));
+            states.push(json!([gsm.state.index(), gsm.winner.map_or(3, |value| value as u8), gsm.pending_fire]));
         }
         assert_eq!(Value::Array(states), row["states"], "{row}");
         let stream = client

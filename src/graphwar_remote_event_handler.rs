@@ -77,7 +77,7 @@ use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_player_manager::GraphwarPlayerManager;
 use crate::graphwar_team_manager::GraphwarTeam;
 use crate::graphwar_turn_manager::TurnMode;
-use crate::turnstate::GameState;
+use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
 use crate::_scaffold::remote::{
     ClientRequestContext, ServerResponse, ServerResponseContext, StreamRequest,
 };
@@ -1440,7 +1440,7 @@ mod leader_tests {
     fn agrees_with_request_remove_player_min_scan() {
         use crate::events::Event;
         use crate::game::GraphwarGameStateManager;
-        use crate::turnstate::GameState;
+        use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
         let (modules, mgr) = table();
         let weak = Rc::downgrade(&modules);
         mgr.borrow_mut().add_player(1, 10); // player 1 → conn 10

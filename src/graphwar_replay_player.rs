@@ -142,7 +142,7 @@ impl GraphwarReplayPlayer {
         let mut clip_checkpoints = Vec::new();
         use crate::graphwar_effect_manager::EffectType;
         use crate::graphwar_event::GraphwarEvent;
-        use crate::turnstate::GameState;
+        use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
         for ev in &events {
             match &ev.event {
                 GraphwarEvent::GameStateInfo(e) => match e.game_state {
@@ -673,7 +673,7 @@ mod replay_player_orig_tests {
     fn new_builds_distinct_sorted_checkpoint_tables_in_file_order() {
         use crate::graphwar_effect_manager::EffectType;
         use crate::graphwar_event::{GraphwarEvent, GameStateInfoEvent, EffectInfoEvent};
-        use crate::turnstate::GameState;
+        use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
         let state = |tick, game_state| EventInfo {
             tick,
             event: GraphwarEvent::GameStateInfo(GameStateInfoEvent { game_state }),

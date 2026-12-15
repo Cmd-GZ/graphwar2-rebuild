@@ -390,8 +390,11 @@ fn c11_death_sort_is_stable_strictly_on_u32_sample_index_with_first_occurrence_d
 fn gsm_fire_functions_on_container_appends_hole_then_death_then_function_result() {
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
     let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
-    let mut gsm = GraphwarGameStateManager::default();
-    gsm.is_server = true;
+    let mut handler = gw2_rebuild::graphwar_event_handler::GraphwarEventHandler::new(queue.clone());
+    let manager = GraphwarGameStateManager::new(
+        &mut handler, queue.clone(), Rc::downgrade(&container), true,
+    );
+    let mut gsm = manager.borrow_mut();
     gsm.players = vec![1, 2];
 
     let mut turns = TurnManager::default();
@@ -436,9 +439,11 @@ fn gsm_fire_functions_on_container_appends_hole_then_death_then_function_result(
     entity_effects.register_soldier(30, None);
     let mut effects = GraphwarEffectManager::default();
 
+    let turns = Rc::new(RefCell::new(turns));
+    container.borrow_mut().add_module(turns.clone());
     let plan = gsm.fire_functions_on_container(
         500,
-        &turns,
+        &turns.borrow(),
         &teams,
         &positions.borrow(),
         &mut obstacles,
@@ -498,7 +503,7 @@ fn gsm_fire_functions_on_container_appends_hole_then_death_then_function_result(
     assert_eq!(misses, [(10, 20), (20, 10), (20, 30)]);
 
     // Paths follow the turn table's bucket order, independently of hole/death order.
-    let shooters = turns.get_current_turn_soldiers();
+    let shooters = turns.borrow().get_current_turn_soldiers();
     assert_eq!(shooters.len(), 2);
     for (result, sid) in gsm.shot_results[6..].iter().zip(shooters) {
         assert!(matches!(result, ShotResult::Path { owner, .. } if *owner == sid));

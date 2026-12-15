@@ -57,7 +57,7 @@ use crate::graphwar_server_connection_handler::{GraphwarServerConnectionHandler,
 
 use crate::graphwar_shot_calculator::settle::Target;
 use crate::graphwar_turn_manager::{SkipReason, Team, TurnManager};
-use crate::turnstate::GameState;
+use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
 
 use std::cell::RefCell;
 use std::io::{Read, Write};

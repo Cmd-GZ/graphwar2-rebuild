@@ -48,8 +48,116 @@ use crate::graphwar_soldier_manager::SoldierTable;
 use crate::graphwar_target_manager::GraphwarTargetManager;
 use crate::graphwar_team_manager::{GraphwarTeam, TeamEvent, TeamTable};
 use crate::graphwar_turn_manager::{TurnManager, TurnMode};
-use crate::turnstate::GameState;
 use std::collections::HashMap;
+
+use self::GraphwarGameState as GameState;
+
+/// Android 0x4a52f4 / 0x4a53e8 的 serde 类型。Linux 0x46f020 跳表与
+/// 0x46f0c0 读取的名称序列一致。根节点、房间、事件和客户端共享该类型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[repr(u8)]
+pub enum GraphwarGameState {
+    Connecting,
+    Setup,
+    WaitingForFunctions,
+    CalculatingResults,
+    SynchronizingResults,
+    ExecutingResults,
+    EndingGame,
+    Disconnected,
+}
+
+impl GraphwarGameState {
+    /// 原始判别值（`0..=7`）。
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    /// Linux 0x9586d0 的八个项目，按 serde 序号排列。
+    pub const VARIANTS: [Self; 8] = [
+        Self::Connecting,
+        Self::Setup,
+        Self::WaitingForFunctions,
+        Self::CalculatingResults,
+        Self::SynchronizingResults,
+        Self::ExecutingResults,
+        Self::EndingGame,
+        Self::Disconnected,
+    ];
+
+    pub const fn index(self) -> u8 {
+        self.as_u8()
+    }
+
+    pub const fn from_u8(raw: u8) -> Option<Self> {
+        if (raw as usize) < Self::VARIANTS.len() {
+            Some(Self::VARIANTS[raw as usize])
+        } else {
+            None
+        }
+    }
+
+    /// 是否处于对局进行态（`WaitingForFunctions..=ExecutingResults`，即 `2..=5`）。
+    pub const fn is_in_match(self) -> bool {
+        matches!(
+            self,
+            Self::WaitingForFunctions
+                | Self::CalculatingResults
+                | Self::SynchronizingResults
+                | Self::ExecutingResults
+        )
+    }
+
+    /// 协议里用的名字。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Connecting => "Connecting",
+            Self::Setup => "Setup",
+            Self::WaitingForFunctions => "WaitingForFunctions",
+            Self::CalculatingResults => "CalculatingResults",
+            Self::SynchronizingResults => "SynchronizingResults",
+            Self::ExecutingResults => "ExecutingResults",
+            Self::EndingGame => "EndingGame",
+            Self::Disconnected => "Disconnected",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Option<Self> {
+        Self::VARIANTS.into_iter().find(|state| state.as_str() == s)
+    }
+}
+
+/// Android 符号与 macOS 的 serde 字段访问器保留了 GraphwarGameResult 类型名。
+/// Linux 0x478133..0x478236 写 0、1、2。变体拼写为推断，不作为协议字符串。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum GraphwarGameResult {
+    Team1 = 0,
+    Team2 = 1,
+    Draw = 2,
+}
+
+impl GraphwarGameResult {
+    /// 只解析已裁决的结果。未定值分别为 3 和 0xff。
+    pub const fn from_u8(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Team1),
+            1 => Some(Self::Team2),
+            2 => Some(Self::Draw),
+            _ => None,
+        }
+    }
+
+    /// 双方都有存活实体时只检查回合上限是否存在，包括 Some(0)。
+    pub const fn from_alive(team1: bool, team2: bool, limit_set: bool) -> Self {
+        match (team1, team2) {
+            (true, false) => Self::Team1,
+            (false, true) => Self::Team2,
+            (true, true) if limit_set => Self::Team2,
+            _ => Self::Draw,
+        }
+    }
+}
 
 /// `EndingGame` 状态下等待自动返回 `Setup` 的延迟 tick 数（300 tick = 60 Hz 下 5.0 秒）。
 ///
@@ -245,7 +353,7 @@ pub struct GraphwarGameStateManager {
     ///   `soldier_id → owner_id` 表的 key（`docs/06-verification.md` (6-161.2) 的指令清单）。
     ///
     /// **四个写点全部定名**（`docs/06-verification.md` (6-165)，T118 补齐）：
-    /// * **登记（整表替换）**：[`Self::refresh_pending_fire`] = `set_state`（`0x4780c0`）
+    /// * **登记（整表替换）**：[`Self::set_state`]（`0x4780c0`）
     ///   在状态 **2 `WaitingForFunctions` / 4 `SynchronizingResults`** 两支里，把本表
     ///   **整表 ← `TurnManager::get_current_turn_soldiers()`**（旧缓冲区先 `__rust_dealloc`）；
     /// * **摘除（按玩家）**：[`Self::request_fire_function`] 的 `Vec::retain`（`0x4754c0`）；
@@ -261,7 +369,7 @@ pub struct GraphwarGameStateManager {
     /// 所以登记路径**不需要**动 `src/game.rs`，本模块就是它的原版归属。
     ///
     /// 三字偏移（`+0x48` cap / `+0x50` ptr / `+0x58` len）由 ≥4 个独立读写点互证，
-    /// 详见 [`Self::refresh_pending_fire`] 的文档。
+    /// 详见 [`Self::set_state`] 的文档。
     pub pending_fire: Vec<u32>,
     /// 数据 **`+0x60`**（cap）/ **`+0x68`**（ptr）/ **`+0x70`**（len）的 `Vec<u32>`：
     /// **同步阶段还在等结果的连接 id 表**（T128 落码时新增，见 `docs/06-verification.md` (6-175)）。
@@ -342,17 +450,17 @@ pub struct GraphwarGameStateManager {
     pub lock: bool,
     /// 数据 **`+0x11f`**（对象 `+0x137`）：**结局字节**。
     ///
-    /// * 取值语义 = [`crate::turnstate::winner_byte`]（`0` = Team1 赢 / `1` = Team2 赢 /
-    ///   `2` = 两边都没人）；`3` = **未定**（`start_game` `0x46f761` `movb $0x3,0x11f(%r12)`）；
+    /// * 取值语义见 [`GraphwarGameResult::from_alive`]（`0` = Team1 赢 / `1` = Team2 赢 /
+    ///   `2` = 平局）；`3` = **未定**（`start_game` `0x46f761` `movb $0x3,0x11f(%r12)`）；
     /// * 写点还有 `set_state` (`0x478236` `mov $0x2,%al; sub %dl,%al` ⇒ 写 `2-(x&1)` ∈ {1,2})
     ///   与 `queue_end_turn_trigger` 的闭包 (`0x475c14`)；
     /// * 读点 `check_save_level` (`0x3afd95` `movzbl 0x137(%rax)` → `test bpl,bpl; jne ret`)：
     ///   **非 0 就不写战役存档** ⇒ 战役里只有 Team1（本地玩家）赢的那一局才写进度。
     ///
     /// 证据档：**观测**（三处写点 + 两处读点）。`0x46be70` 的 TypeId 见 §140.6。
-    /// 以上为 ELF 编码。Mac 的 `new` 与 `start_game` 用 0xff 表示未定，见验证 §91。
-    pub winner: u8,
-    pub state: GameState,
+    /// ELF 与 Windows 用 3 表示未定，macOS 用 0xff。源码只判断 None。
+    pub winner: Option<GraphwarGameResult>,
+    pub state: GraphwarGameState,
 }
 
 const _: () = {
@@ -417,7 +525,7 @@ impl GraphwarGameStateManager {
             is_server,
             reset_targets_on_partial_hit: false,
             lock: false,
-            winner: 3,
+            winner: None,
             state: if is_server {
                 GameState::Setup
             } else {
@@ -559,7 +667,7 @@ impl GraphwarGameStateManager {
         }));
 
         self.skip_votes.clear();
-        self.winner = 3;
+        self.winner = None;
         let alive_entities = self.set_all_alive(
             &self.get_module::<SoldierTable>().borrow(),
             &self.get_module::<GraphwarTargetManager>().borrow(),
@@ -589,7 +697,7 @@ impl GraphwarGameStateManager {
             turns.initialize_soldiers_turns();
             turns.next_turn();
         }
-        let _ = self.set_state(GameState::WaitingForFunctions);
+        self.set_state(GameState::WaitingForFunctions);
 
         let end_of_turn_tick = turns.borrow().get_end_of_turn_tick();
         StartGamePlan {
@@ -705,51 +813,71 @@ pub enum SkipVote {
 }
 
 impl GraphwarGameStateManager {
-    /// 读取当前类型化的对局状态 [`GameState`]。
-    ///
-    /// 从 `self.room.game_state` 解析，未识别时回退为 `GameState::Connecting`。
-    pub fn game_state(&self) -> GameState {
+    pub fn game_state(&self) -> GraphwarGameState {
         self.state
     }
 
-    /// [`Self::game_state`] 的别名。
-    pub fn get_state(&self) -> GameState {
-        self.game_state()
-    }
-
-    /// Linux 0x4780c0。先发 GameStateInfo，再按新阶段查询回合表或存活队伍。
-    pub fn set_state(&mut self, state: GameState) -> Vec<Event> {
-        self.set_state_with_turns(state, None)
-    }
-
-    /// 计算结果的调用者已持有当轮名单。开局在释放可变借用后重新读取。
-    fn set_state_with_turns(&mut self, state: GameState, turns: Option<&[u32]>) -> Vec<Event> {
+    /// 原版 `GraphwarGameStateManager::set_state`（**`0x4780c0`**，`0x22d` = 557 B）里
+    /// **与待开火表（数据 `+0x48`）有关的那一段** —— 这就是 T114（`docs/06-verification.md` (6-163.9) 遗留 3）
+    /// 留下的"登记半边"：**进 `WaitingForFunctions` / `SynchronizingResults` 时，整表 ← 本回合的士兵表**。
+    ///
+    /// 逐条指令（x86 `0x4780c0`；arm64 `0x4ae398` / `0x28c` = 652 B 逐段同形，符号名由未 strip
+    /// 的 arm64 `.symtab` 钉死为 `GraphwarGameStateManager::set_state`）：
+    ///
+    /// ```text
+    /// 0x4780cc  mov byte [rdi+0x120], bpl      ; ① 先落状态字节（`GameState::index()`）
+    /// 0x4780fa  lea rdi,[r14+0x18] / 0x478111 call *[0x9bac80]=0x3d3530
+    ///                                          ; ② add_event(tag `0x8000_0000_0000_001E` = 30 GameStateInfo{state})
+    /// 0x47811b  cmp bpl, 2   ; je 0x4781a0     ; ③-a 状态 2 = WaitingForFunctions ⇒ 走刷新
+    /// 0x478125  cmp eax, 4   ; je 0x47815c     ; ③-b 状态 4 = SynchronizingResults ⇒ 走刷新
+    /// 0x47812a  cmp eax, 6   ; jne 0x47823c    ; ③-c 状态 6 = EndingGame 是另一段（胜负字节 `+0x11f`，
+    ///                                          ;      我方在 §7 的 `LevelRules` 一族里，不在本函数）
+    /// 0x4781a0  lea rdi,[rbx+0xe0] / 0x4781a7 call 0x46ce20
+    ///                                          ; ④ get_module_wk::<GraphwarTurnManager>（wk 单态）
+    /// 0x4781dd  call 0x463460                  ; ⑤ TurnManager::get_current_turn_soldiers() -> Vec<u32>
+    ///                                          ;    （x86 真名已由 `docs/02` §22.3 系列定过）
+    /// 0x4781e2  lea r15,[rbx+0x48]             ; ⑥ 表的三字结构体起点 = data+0x48
+    /// 0x4781e6  mov rsi,[rbx+0x48]             ;    旧 **cap**（三字第 1 个）
+    /// 0x4781ea  test rsi,rsi / je 0x478202     ;    cap == 0 ⇒ 没有缓冲区，不用释放
+    /// 0x4781ef  mov rdi,[rbx+0x50]             ;    旧 **ptr**（第 2 个）
+    /// 0x4781f3  shl rsi,2 / 0x4781f7 mov edx,4 ;    size = cap·4 / align = 4 ⇒ **元素是 u32**
+    /// 0x4781fc  call *[0x9ba5a0]=0x528070      ;    __rust_dealloc(旧 ptr, cap·4, 4)
+    /// 0x478202  mov rax,[rsp+0x20]             ; ⑦ 新 **len**
+    /// 0x478207  mov [r15+0x10], rax            ;    data+0x58 = len
+    /// 0x47820b  movups xmm0,[rsp+0x10]
+    /// 0x478210  movups [r15],xmm0              ;    data+0x48/+0x50 ← {cap,ptr}（16 字节整块搬）
+    /// ```
+    ///
+    /// ⇒ 语义 = **"换到这两个状态时，待开火表 := `get_current_turn_soldiers()`"**；是**替换**
+    /// （旧缓冲区先 free），**不是** push/append，**不查重、不排序**（顺序 = 被调者返回的顺序）。
+    ///
+    /// 表的三字偏移（`+0x48` cap / `+0x50` ptr / `+0x58` len）由 **≥4 个独立读写点互证**：
+    /// 本函数 ⑥⑦；`request_fire_function` 的 `lea rdi,[rbx+0x48]` + `cmp qword [rbx+0x58],0`；
+    /// `fire_functions`（arm64 `0x4a71c8` 读 `+0x58` / `0x4a71d0` 读 `+0x50` / `0x4a7218` 清 `+0x58`）；
+    /// `report_fired_function`（arm64 `0x4ab5ec` / `0x4ab5f4` / `0x4ab67c`）。
+    /// 同一形状在数据 `+0x78/+0x80/+0x88`（`skip_votes`，见 [`GraphwarGameStateManager::skip_votes`]）上重复出现
+    /// ⇒ 本构建的 `Vec` 三字次序是 **(cap, ptr, len)**（`retain` 的入口实参 `&data+0x48` 与它按 `+8` 取
+    /// ptr、按 `+0x10` 取 len 完全自洽）。
+    ///
+    /// 证据档：**逐位**（两架构指令序列 + 五个立即数 `2 / 4 / 6 / 30 / (size=cap·4, align=4)`
+    /// + 三个被调者 `0x46ce20`(wk 单态) / `0x463460`(真名) / `0x528070`(`__rust_dealloc`) 全部定名）。
+    ///
+    /// 0x4780cc 先写阶段，0x478111 发布 tag 30 并归还队列，随后才查回合或队伍。
+    pub fn set_state(&mut self, state: GraphwarGameState) {
         self.state = state;
-        self.emit(GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent {
-            game_state: state,
-        }));
+        self.emit(GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state: state }));
         match state {
             GameState::WaitingForFunctions | GameState::SynchronizingResults => {
-                let current;
-                let ids = match turns {
-                    Some(ids) => ids,
-                    None => {
-                        current = self
-                            .get_module::<TurnManager>()
-                            .borrow()
-                            .get_current_turn_soldiers();
-                        &current[..]
-                    }
-                };
-                self.refresh_pending_fire(state, ids);
+                self.pending_fire = self.get_module::<TurnManager>()
+                    .borrow()
+                    .get_current_turn_soldiers();
             }
             GameState::EndingGame => {
                 let (a, b) = self.get_alive_teams();
-                self.winner = crate::turnstate::winner_byte(a, b, self.turn_limit.is_some());
+                self.winner = Some(GraphwarGameResult::from_alive(a, b, self.turn_limit.is_some()));
             }
             _ => {}
         }
-        vec![Event::GameStateInfo]
     }
 
     /// 对应原版 `GraphwarGameStateManager::set_disconnect_reason`：写入断开原因，不发事件。
@@ -1573,75 +1701,6 @@ impl GraphwarGameStateManager {
         }
     }
 
-    /// 原版 `GraphwarGameStateManager::set_state`（**`0x4780c0`**，`0x22d` = 557 B）里
-    /// **与待开火表（数据 `+0x48`）有关的那一段** —— 这就是 T114（`docs/06-verification.md` (6-163.9) 遗留 3）
-    /// 留下的"登记半边"：**进 `WaitingForFunctions` / `SynchronizingResults` 时，整表 ← 本回合的士兵表**。
-    ///
-    /// 逐条指令（x86 `0x4780c0`；arm64 `0x4ae398` / `0x28c` = 652 B 逐段同形，符号名由未 strip
-    /// 的 arm64 `.symtab` 钉死为 `GraphwarGameStateManager::set_state`）：
-    ///
-    /// ```text
-    /// 0x4780cc  mov byte [rdi+0x120], bpl      ; ① 先落状态字节（`GameState::index()`）
-    /// 0x4780fa  lea rdi,[r14+0x18] / 0x478111 call *[0x9bac80]=0x3d3530
-    ///                                          ; ② add_event(tag `0x8000_0000_0000_001E` = 30 GameStateInfo{state})
-    /// 0x47811b  cmp bpl, 2   ; je 0x4781a0     ; ③-a 状态 2 = WaitingForFunctions ⇒ 走刷新
-    /// 0x478125  cmp eax, 4   ; je 0x47815c     ; ③-b 状态 4 = SynchronizingResults ⇒ 走刷新
-    /// 0x47812a  cmp eax, 6   ; jne 0x47823c    ; ③-c 状态 6 = EndingGame 是另一段（胜负字节 `+0x11f`，
-    ///                                          ;      我方在 §7 的 `LevelRules` 一族里，不在本函数）
-    /// 0x4781a0  lea rdi,[rbx+0xe0] / 0x4781a7 call 0x46ce20
-    ///                                          ; ④ get_module_wk::<GraphwarTurnManager>（wk 单态）
-    /// 0x4781dd  call 0x463460                  ; ⑤ TurnManager::get_current_turn_soldiers() -> Vec<u32>
-    ///                                          ;    （x86 真名已由 `docs/02` §22.3 系列定过）
-    /// 0x4781e2  lea r15,[rbx+0x48]             ; ⑥ 表的三字结构体起点 = data+0x48
-    /// 0x4781e6  mov rsi,[rbx+0x48]             ;    旧 **cap**（三字第 1 个）
-    /// 0x4781ea  test rsi,rsi / je 0x478202     ;    cap == 0 ⇒ 没有缓冲区，不用释放
-    /// 0x4781ef  mov rdi,[rbx+0x50]             ;    旧 **ptr**（第 2 个）
-    /// 0x4781f3  shl rsi,2 / 0x4781f7 mov edx,4 ;    size = cap·4 / align = 4 ⇒ **元素是 u32**
-    /// 0x4781fc  call *[0x9ba5a0]=0x528070      ;    __rust_dealloc(旧 ptr, cap·4, 4)
-    /// 0x478202  mov rax,[rsp+0x20]             ; ⑦ 新 **len**
-    /// 0x478207  mov [r15+0x10], rax            ;    data+0x58 = len
-    /// 0x47820b  movups xmm0,[rsp+0x10]
-    /// 0x478210  movups [r15],xmm0              ;    data+0x48/+0x50 ← {cap,ptr}（16 字节整块搬）
-    /// ```
-    ///
-    /// ⇒ 语义 = **"换到这两个状态时，待开火表 := `get_current_turn_soldiers()`"**；是**替换**
-    /// （旧缓冲区先 free），**不是** push/append，**不查重、不排序**（顺序 = 被调者返回的顺序）。
-    ///
-    /// 表的三字偏移（`+0x48` cap / `+0x50` ptr / `+0x58` len）由 **≥4 个独立读写点互证**：
-    /// 本函数 ⑥⑦；`request_fire_function` 的 `lea rdi,[rbx+0x48]` + `cmp qword [rbx+0x58],0`；
-    /// `fire_functions`（arm64 `0x4a71c8` 读 `+0x58` / `0x4a71d0` 读 `+0x50` / `0x4a7218` 清 `+0x58`）；
-    /// `report_fired_function`（arm64 `0x4ab5ec` / `0x4ab5f4` / `0x4ab67c`）。
-    /// 同一形状在数据 `+0x78/+0x80/+0x88`（`skip_votes`，见 [`GraphwarGameStateManager::skip_votes`]）上重复出现
-    /// ⇒ 本构建的 `Vec` 三字次序是 **(cap, ptr, len)**（`retain` 的入口实参 `&data+0x48` 与它按 `+8` 取
-    /// ptr、按 `+0x10` 取 len 完全自洽）。
-    ///
-    /// 证据档：**逐位**（两架构指令序列 + 五个立即数 `2 / 4 / 6 / 30 / (size=cap·4, align=4)`
-    /// + 三个被调者 `0x46ce20`(wk 单态) / `0x463460`(真名) / `0x528070`(`__rust_dealloc`) 全部定名）。
-    ///
-    /// ⚠️ **架构差异**（不是证据缺口）：
-    /// * 原版自己 `get_module_wk::<TurnManager>()` 再调 `get_current_turn_soldiers()`；我方把
-    ///   **本回合士兵表**当入参；
-    /// * 原版 ② 那条 `GameStateInfo`(30) 由**调用方**发（本函数只做表这一半，避免重复发 30）。
-    ///
-    /// ⚠️ **T114 的前提在这里被证伪**：往这张表"登记"的代码**不在** `request_update_function`
-    /// （`0x475f50`）一族里 —— 那个函数整条（x86 `0x3c8` B / arm64 `0x394` B）**一处都没有**写
-    /// `data+0x48/+0x50/+0x58`（见 `docs/06-verification.md` (6-165.3) 的负对照 N1）。所以我方**不需要**动 `src/game.rs`。
-    ///
-    /// 返回值 = 是否命中闸门（= 表是否被替换）。
-    pub fn refresh_pending_fire(
-        &mut self,
-        state: GameState,
-        turn_soldiers: &[u32],
-    ) -> bool {
-        // ③ 只在这两个状态里刷新（`0x47811b cmp bpl,2` / `0x478125 cmp eax,4`，其余整条跳过）
-        if state != GameState::WaitingForFunctions && state != GameState::SynchronizingResults {
-            return false;
-        }
-        // ⑥⑦ 整表替换（真值先 `__rust_dealloc` 旧缓冲区再整块写入；语义等价于直接覆盖）
-        self.pending_fire = turn_soldiers.to_vec();
-        true
-    }
-
     /// 原版 `GraphwarGameStateManager::handle_function_points`（**`0x4758b0`**，arm64 `0x4abad4` /
     /// `0x12c` = 300 B）—— **"某士兵的 `FunctionPoints`（tag 37）到了 ⇒ 把它从待开火表里摘掉；
     /// 摘空就发 38 `FunctionsCalculated`"**。它是待开火表的**第 2 个摘除点**。
@@ -2155,7 +2214,7 @@ impl GraphwarGameStateManager {
             }
         }
 
-        let _ = self.set_state(GameState::ExecutingResults);
+        self.set_state(GameState::ExecutingResults);
         events.push(Event::GameStateInfo);
 
         ExecuteResultsPlan {
@@ -2197,7 +2256,7 @@ impl GraphwarGameStateManager {
         entity_effects: &GraphwarEntityEffectManager,
         effects: &mut GraphwarEffectManager,
     ) -> FireFunctionsPlan {
-        let _ = self.set_state(GameState::CalculatingResults);
+        self.set_state(GameState::CalculatingResults);
 
         // 0x470f1f..0x470fa8 逐项广播，然后只清 len，保留原分配。
         for &soldier_id in &self.pending_fire {
@@ -2277,7 +2336,7 @@ impl GraphwarGameStateManager {
 
         self.sync_waiting = self.players.clone();
         let sync_waiting = self.sync_waiting.clone();
-        let _ = self.set_state_with_turns(GameState::SynchronizingResults, Some(&turn_soldiers));
+        self.set_state(GameState::SynchronizingResults);
 
         FireFunctionsPlan {
             shot_count,
@@ -3167,7 +3226,7 @@ impl LevelRules {
 
         // 胜方字节：**逐位**那张表（`0x478133`–`0x478236`）。
         // `turn_limit_set` 是 "set_turn_limit 被调过"（`[+0xc8] == 1`），**不是**"上限用尽"。
-        let byte = crate::turnstate::winner_byte(team1_alive, team2_alive, self.turn_limit > 0);
+        let byte = GraphwarGameResult::from_alive(team1_alive, team2_alive, self.turn_limit > 0) as u8;
         // 字节 -> 界面队伍号：0 = Team1、1 = Team2、2 = 没人赢。
         let winner_from_byte = match byte {
             0 => Some(0),
@@ -3566,68 +3625,41 @@ mod gap_f3_tests {
         assert_eq!(m.state, GameState::ExecutingResults);
     }
 
-    /// `set_state`（`0x4780c0`）的**登记半边**：**状态 2 / 4 ⇒ 待开火表整表 ← 本回合士兵表**。
-    ///
-    /// 期望值来源（逐条指到指令，判据 R3.1：**只来自反汇编常数/分支**）：
-    /// * `0x47811b cmp bpl,2` + `0x478125 cmp eax,4` + `0x47812a cmp eax,6` ⇒ 只有两个状态刷新
-    ///   （第三支 6 是 `EndingGame` 的胜负字节，不碰这张表）；两个判别值就是
-    ///   `GameState::index()` 的 2 / 4，且 `Event::GameStateInfo` 的线上 tag = 30；
-    /// * `0x4781e2 lea r15,[rbx+0x48]` + `0x478207 mov [r15+0x10],rax` ⇒ 是**整表写**
-    ///   （旧 cap 非 0 时先 `__rust_dealloc(ptr, cap·4, 4)`，`0x4781f3 shl rsi,2` / `0x4781f7 mov edx,4`）
-    ///   ⇒ **替换**，不是 append；也不查重（`0x478210 movups` 是 16 字节整块搬，中间没有逐元素比较）。
+    // Inspect the published event rather than a second return value. Insert
+    // duplicate soldiers under different players to detect sorting or dedup.
     #[test]
     fn set_state_replaces_pending_fire_only_in_the_two_gated_states() {
-        // ②–④ 的 tag 立即数（`0x478103 lea rax,[r15+0x1f]` ⇒ 30）
-        assert_eq!(Event::GameStateInfo.wire_tag(), 30, "set_state 发的状态事件 = 30");
-        // 闸门判别值：从 `set_state` 的两个 cmp 立即数读出来（2 / 4）
-        assert_eq!(GameState::WaitingForFunctions.index(), 2);
-        assert_eq!(GameState::SynchronizingResults.index(), 4);
-
-        let mut m = match_with("gw2");
-        // 本回合士兵表（顺序 = `get_current_turn_soldiers()` 的返回顺序；故意不排序、含重复）
-        let turn = [7u32, 3, 7, 9];
-
-        // ① 两个闸门状态都整表替换
-        for st in [GameState::WaitingForFunctions, GameState::SynchronizingResults] {
-            m.pending_fire = vec![99, 98];
-            assert!(m.refresh_pending_fire(st, &turn), "{st:?}");
-            assert_eq!(
-                m.pending_fire,
-                vec![7, 3, 7, 9],
-                "{st:?}：整表替换 + 保序 + 不查重"
-            );
+        use crate::graphwar_game_client::GraphwarGameClient;
+        let client = GraphwarGameClient::new(None, None);
+        let turns = client.get_module::<TurnManager>();
+        let manager = client.get_module::<GraphwarGameStateManager>();
+        let mut m = manager.borrow_mut();
+        turns.borrow_mut().set_turn_mode(TurnMode::SimultaneousTurns);
+        for (id, soldier) in [(10, 7), (11, 3), (12, 7), (13, 9)] {
+            turns.borrow_mut().set_turn(id, soldier);
         }
-
-        // ② 闸门之外的状态：一格不动（含 `EndingGame`=6 —— 它的那一段是胜负字节，不碰这张表）
-        for st in [
-            GameState::Connecting,
-            GameState::Setup,
-            GameState::CalculatingResults,
-            GameState::ExecutingResults,
-            GameState::EndingGame,
-            GameState::Disconnected,
-        ] {
-            m.pending_fire = vec![99, 98];
-            assert!(!m.refresh_pending_fire(st, &turn), "{st:?}");
-            assert_eq!(
-                m.pending_fire,
-                vec![99, 98],
-                "{st:?}：闸门没过 ⇒ 表一格不动"
-            );
+        let supplied = turns.borrow().get_current_turn_soldiers();
+        assert_eq!(supplied.len(), 4);
+        let _ = client.event_queue.borrow_mut().drain_entries();
+        for state in GameState::VARIANTS {
+            for _ in 0..2 {
+                m.pending_fire = vec![99, 98];
+                m.set_state(state);
+                assert_eq!(m.state, state);
+                let gated = matches!(state, GameState::WaitingForFunctions | GameState::SynchronizingResults);
+                assert_eq!(m.pending_fire.as_slice(), if gated { &supplied[..] } else { &[99, 98] });
+                let published = client.event_queue.borrow_mut().drain_entries();
+                assert_eq!(
+                    published,
+                    [GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state: state })]
+                );
+            }
         }
-        // 反面对照（R3.3）：同一份非空表 + 闸门外状态 ⇒ 仍是原值（删掉闸门这条必红）
-        m.pending_fire = vec![1];
-        assert!(!m.refresh_pending_fire(GameState::Setup, &[]));
-        assert_eq!(m.pending_fire, vec![1], "反面对照：闸门外不许被空表覆盖");
-
-        // ③ 空表也照样替换成整表（替换不是"只在旧表非空时"）
-        assert!(m.refresh_pending_fire(GameState::WaitingForFunctions, &turn));
-        assert_eq!(m.pending_fire, vec![7, 3, 7, 9]);
-
-        // ④ 本回合没有士兵（例如单人局无兵）⇒ 表被替换成空，而不是保留旧值
-        m.pending_fire = vec![5, 6];
-        assert!(m.refresh_pending_fire(GameState::SynchronizingResults, &[]));
-        assert!(m.pending_fire.is_empty(), "整表替换 ⇒ 旧值必须消失");
+        for player in 10..=13 {
+            turns.borrow_mut().set_turn(player, 0);
+        }
+        m.set_state(GameState::SynchronizingResults);
+        assert!(m.pending_fire.is_empty());
     }
 
     /// `handle_function_points`（`0x4758b0` / arm64 `0x4abad4`）：**摘 owner，摘空发 38**。

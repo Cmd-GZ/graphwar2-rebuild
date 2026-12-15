@@ -78,7 +78,7 @@ use crate::weak_caller::WeakCaller;
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
-use crate::turnstate::GameState;
+use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
 
 /// 录像目录（含结尾斜杠，长度 15）。
 pub const REPLAY_DIR: &str = "user://replays/";

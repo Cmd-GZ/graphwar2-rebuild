@@ -50,9 +50,9 @@
 pub struct GameInfo {
     /// `String`（24 字节，值偏移 `0x00`；单态 `0x3cb250`）。
     pub room_name: String,
-    /// `enum GameState`（8 变体；单态 `0x3cc260`，表现 `0x46f020`、跳表 `0x1c17c0`）。
+    /// `enum GraphwarGameState`（8 变体；单态 `0x3cc260`，表现 `0x46f020`、跳表 `0x1c17c0`）。
     /// 值偏移 `0x41`。
-    pub game_state: crate::turnstate::GameState,
+    pub game_state: crate::graphwar_game_state_manager::GraphwarGameState,
     /// **`u32`**（4 字节：由 `GameInfo` 内存布局的偏移差定；且 `0x3cc060` 单态体里是
     /// itoa 的 u32 阈值 `0x2710`/`0x5f5e0ff` 且**无**符号检查 ⇒ 无符号 32 位）。值偏移 `0x38`。
     pub current_player_count: u32,
@@ -78,7 +78,7 @@ impl Default for GameInfo {
     fn default() -> Self {
         Self {
             room_name: String::new(),
-            game_state: crate::turnstate::GameState::Connecting,
+            game_state: crate::graphwar_game_state_manager::GraphwarGameState::Connecting,
             current_player_count: 0,
             address: std::net::SocketAddr::from(([0, 0, 0, 0], 0)),
             axis_mode: crate::graphwar_mode_manager::AxisMode::NoAxis,

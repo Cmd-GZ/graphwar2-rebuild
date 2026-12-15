@@ -2525,7 +2525,7 @@ cargo test --offline --test state_callbacks_truth --test gsm_c2s_e2e_truth
 - 〔观测〕`0x476a20` 按士兵、生命、效果、位置、时钟取模块。有坐标的活士兵在 `0x476cd1` 先写死亡效果，`0x476d30` 再发 44。士兵借用结束后才可能自动发射。`0x4741a0` 检查区分大小写的 `bot_` 前缀，匹配后逐个借用附着效果管理器，`0x474312` 先发 56，`0x474328` 再写表。四名士兵的样例中，四次入队时表长依次为 0、1、2、3。
 - 〔观测〕`0x4758b0` 在阶段 3 和 4 删掉待发列表中该玩家的所有项，清空即发 38。`0x473d00` 只在服务端接受字节完全相等的 `-skip`，按连接号去重。在等待函数阶段，所有连接都已投票且房名不以 `Level` 开头时调 `0x474490`。空连接表也通过全员检查，能否开局另由后续检查决定。
 
-〔逐位〕构造时数据 +287 的胜方未决值在两份 ELF 为 3，八份 Mach-O 为 `0xff`。Mac 2.0.60 开局时 x86_64 `0x1800c7` 和 arm64 `0x86bf8..0x86bfc` 重新写入 `0xff`。+168 和断开事件 +8 的空字符串选项首字在 ELF 为 `1 << 63`，在 Mac 为全 1。上述均为进程内表示。复原端胜方字段沿用 ELF 的值。
+〔逐位〕构造时数据 +287 的胜方未决值在两份 ELF 为 3，八份 Mach-O 为 `0xff`。Mac 2.0.60 开局时 x86_64 `0x1800c7` 和 arm64 `0x86bf8..0x86bfc` 重新写入 `0xff`。+168 和断开事件 +8 的空字符串选项首字在 ELF 为 `1 << 63`，在 Mac 为全 1。上述均为进程内表示。复原端现在用 `Option<GraphwarGameResult>` 表示，诊断接口沿用 ELF 的数值，见 §118。
 
 〔观测〕[模式发布](../fixtures/mode_publish.jsonl)覆盖坐标轴、函数、回合、时间的 4 × 2 × 2 × 6 种组合，每份映像 384 条新连接通知。Linux `0x5185a0` 的 45、46、48 分别借还一次队列，`0x462fe0` 在持有回合锁时发 47。两条独立订阅之间不规定顺序。回合设置方法在十份映像上均直接执行。坐标轴和函数设置方法直接执行于 Android 和 Mac 2.0.53、2.0.54，时间设置还覆盖 Linux 和 Mac 2.0.57、2.0.60 的 arm64。其余无独立符号的设置步骤直接写状态字节，随后仍走原版回调。Mac 外部互斥锁按无竞争情况模拟。
 
@@ -3440,3 +3440,36 @@ unshare --user --map-root-user --net bash -ec '
     python3 tools/input_room_live.py --check --client .gw2-build/client
 '
 ```
+
+## 118. 对局状态与胜负类型
+
+### 118.1 同一个阶段枚举
+
+〔观测〕Android 2.0.60 的 `0x4a52f4`、`0x4a53e8` 和 `0x4b0a28` 分别给出 `graphwar_game_state_manager::GraphwarGameState` 的 serde 序列化、反序列化和字段访问器。Linux `0x46f020` 经 `0x1c17c0` 跳表输出，`0x46f0c0` 与 `0x47a930` 解析，`0x9586d0` 起八项由 `Connecting` 到 `Disconnected`。房间信息、事件、根节点、回放与管理器共用这一个类型。旧的 `turnstate::GameState` 和根节点路径均重导出它。纯离线判据转入 `src/_scaffold/turnstate.rs`。
+
+〔观测〕Android 和 Mac 均留有同模块 `GraphwarGameResult` 类型名。Android `0x4b07a0` 的 `expecting` 被多种类型共享。〔推断〕复原采用 `Option<GraphwarGameResult>`，三个有值分支暂名 `Team1`、`Team2`、`Draw`。〔未知〕原始变体拼写、字段声明及 serde 名称。共享入口和内存字节不足以裁定这些问题。
+
+### 118.2 发布先于状态分支
+
+〔观测〕执行 Linux `0x4780c0`、Android `0x4ae398`、Windows RVA `0x5d1b0` 与 Mac 四版双架构同名方法。每份映像取 `state_callbacks_truth.jsonl` 实际管理器的 16 行，四种存活组合乘以无上限、0、6、`u32::MAX`，逐个调用八个阶段。另执行各自 `start_game` 中的结果复位指令（Linux `0x46f761`，Android `0x4a5be8`，Windows RVA `0x54e69`，当代 Mac 地址见 §91）。替代边界限于队列、队伍查询、回合模块取用与向量释放等外部调用。此实验没有在十一份映像上各跑一整局。
+
+- 〔逐位〕Linux `0x4780cc` 写数据 +288，`0x478111` 发布事件。入队处的首字为 `(1 << 63) | 30`，+8 为新阶段。此时 +287 结果与 +72 向量仍是进入前的值，查询时队列借用已归还。
+- 〔观测〕仅阶段 2、4 取回合模块及其当前士兵（Linux `0x46ce20`、`0x463460`）。受控向量从 `[9,9,10]` 整体换为 `[27]`，旧分配释放一次，大小 12、对齐 4。其余阶段不动该向量。
+- 〔逐位〕阶段 6 在 `0x478136` 调 `0x473520`，`0x478236` 写结果。单方存活分别为 0、1，均死亡为 2。双方均存活时，有上限（含 0）为 1，无上限为 2。复位未决值在 ELF 与 PE 为 3，Mach-O 为 `0xff`。只在诊断和跨构建对照中归一化未决值。
+
+### 118.3 未决结果与平局
+
+〔观测〕Linux `update_end_game_pop_up` 从 `0x3da2e9` 读取含 Rc 头的 +311。`0x1bea50` 四项分别指向 `0x3da305`、`0x3da352`、`0x3da39b`、`0x3daea6`。结果未决时走归还借用、减引用和 `0x3daecf` 返回。其余分支在 `0x3da47b` 前各写两次文字。替代 Godot 向上转型与 `0x3ec410` 文字调用，四种结果乘以四个本地标记，记录到 `fixtures/game_result_labels.jsonl`，保留空串与原文 `YOU lOST` 中的小写 l。只覆盖这段标签调用和未决返回路径。图标资源的完整选择过程另验。
+
+〔观测〕复原端此前将未决值落入平局分支。现在接收类型化结果，未决直接返回。`tests/play_screen_slice1_truth.rs` 检查标签顺序与无写入分支，`client/tools/selftest.gd` 从胜利横幅切入未决，检查两条标签及图标未被改动。两者均属回归检查。
+
+```bash
+.reference/venv/bin/python tools/state_callbacks_oracle.py --check
+.reference/venv/bin/python tools/game_state_platforms.py --check --history
+.reference/venv/bin/python tools/match_screen.py --check --history
+.reference/venv/bin/python tools/check_save_level_oracle.py --check
+python3 tools/wire_enums.py --verify
+python3 tools/test_wire_enums.py
+```
+
+`wire_enums.py` 需要 Linux x86_64 ELF。自动发现先检查 ELF 头，显式传入其他架构会报错。`tools/struct_audit.py` 的字段类型比对按完整末级类型名进行，避免较短名称误匹配。

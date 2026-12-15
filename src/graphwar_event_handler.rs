@@ -79,7 +79,7 @@ use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_team_manager::GraphwarTeam;
 use crate::graphwar_turn_manager::TurnMode;
-use crate::turnstate::GameState;
+use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
 
 // Linux 0x3d38f0 uses a name-specific prototype to obtain a discriminant.
 // Optimized-out scalar fields are placeholders. They never reach the queue.

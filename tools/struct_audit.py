@@ -1019,7 +1019,7 @@ AUDIT2_SERDE = [
 ]
 AUDIT2_ENUM = [
     # (枚举, 我方文件, 我方类型名, 单态地址, 枚举 Serialize 实现地址)
-    ("GameState", "src/turnstate.rs", "GameState", 0x3CC260, 0x46F020),
+    ("GameState", "src/graphwar_game_state_manager.rs", "GraphwarGameState", 0x3CC260, 0x46F020),
     ("AxisMode", "src/graphwar_mode_manager.rs", "AxisMode", 0x3CB560, None),
     ("FunctionMode", "src/graphwar_mode_manager.rs", "FunctionMode", 0x3CB670, None),
     ("TurnMode", "src/graphwar_turn_manager.rs", "TurnMode", 0x3CBF70, None),
@@ -1161,7 +1161,7 @@ def cmd_tsv2(p, args):
         k, sva, slot = e1.get(name, (None, None, None))
         bad, ok = [], []
         WANT_TY = {
-            "game_state": "GameState",
+            "game_state": "GraphwarGameState",
             "axis_mode": "AxisMode",
             "function_mode": "FunctionMode",
             "turn_mode": "TurnMode",
@@ -1176,12 +1176,12 @@ def cmd_tsv2(p, args):
                 else:
                     bad.append("address 偏移或类型不一致 %s %s" % (r["off"], t))
             elif r["name"] in WANT_TY:
-                if WANT_TY[r["name"]] in t:
+                if t.split("::")[-1] == WANT_TY[r["name"]]:
                     ok.append("%s=%s ✅" % (r["name"], WANT_TY[r["name"]]))
                 else:
                     bad.append("%s 我方 `%s`，原版 `%s`" % (r["name"], t or "?", r["kind"]["detail"][:40]))
             elif kk == "int":
-                if "u32" in t:
+                if t == "u32":
                     ok.append("%s=u32 ✅" % r["name"])
                 else:
                     bad.append("%s@%s：u32（4 字节），我方 `%s`" % (r["name"], fmt(r["off"]), t or "?"))
@@ -1922,7 +1922,7 @@ MONO_CLASS = {
     0x3cb670: "enum FunctionMode",
     0x3cbf70: "enum TurnMode",
     0x3cbce0: "enum TimeMode",
-    0x3cc260: "enum GameState",
+    0x3cc260: "enum GraphwarGameState",
     0x3cbe80: "enum GraphwarTeam",
     0x3cb9e0: "GraphwarColor",
     0x3cbdb0: "GameInfo",
@@ -1935,7 +1935,7 @@ VALUETYPE_OK = {
     "Bool": {"bool"},
     "Str": {"String", "SocketAddr",
             "enum AxisMode", "enum FunctionMode", "enum TurnMode", "enum TimeMode",
-            "enum GameState", "enum GraphwarTeam", "enum EffectType"},
+            "enum GraphwarGameState", "enum GraphwarTeam", "enum EffectType"},
     "OptU32": {"Option<u32>"},
     "OptStr": {"Option<String>"},
     "Color": {"GraphwarColor"},

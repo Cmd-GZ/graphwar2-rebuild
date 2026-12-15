@@ -982,72 +982,14 @@ impl AppMode {
     }
 }
 
-/// 原版 8 态客户端/对局状态（`0..=7`）。
-///
-/// 在 `GraphwarRootNode` 中，`[+0x1705]` 存的是 `Option<GraphwarGameState>`：
-/// Linux、Windows、Android 2.0.60 在无客户端时写 `8`。macOS 两种架构写 `0xff`。
-/// 以下原始字节编解码按 Linux，业务逻辑直接持有 `Option`。见 `CONFLICTS.md` C-09。
-/// 档位：**逐位/观测**。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[repr(u8)]
-pub enum GraphwarGameState {
-    Connecting = 0,
-    Setup = 1,
-    WaitingForFunctions = 2,
-    CalculatingResults = 3,
-    SynchronizingResults = 4,
-    ExecutingResults = 5,
-    EndingGame = 6,
-    Disconnected = 7,
-}
+// 在根节点 +0x1705 保存可空的管理器状态，空值随平台变化，见 C-09。
+pub use crate::graphwar_game_state_manager::GraphwarGameState;
 
 /// Linux `Option<GraphwarGameState>::None` 的 1 字节 niche 编码值（构造期写入 `+0x1705` 的 `0x08`）。
 pub const GAME_STATE_NONE_NICHE: u8 = 8;
 
 /// 全部 8 个有效对局状态（按判别值升序）。
-pub const ALL_GAME_STATES: [GraphwarGameState; 8] = [
-    GraphwarGameState::Connecting,
-    GraphwarGameState::Setup,
-    GraphwarGameState::WaitingForFunctions,
-    GraphwarGameState::CalculatingResults,
-    GraphwarGameState::SynchronizingResults,
-    GraphwarGameState::ExecutingResults,
-    GraphwarGameState::EndingGame,
-    GraphwarGameState::Disconnected,
-];
-
-impl GraphwarGameState {
-    /// 原始判别值（`0..=7`）。
-    pub const fn as_u8(self) -> u8 {
-        self as u8
-    }
-
-    /// 原始判别值 → 枚举（`0..=7`）。
-    pub const fn from_u8(raw: u8) -> Option<Self> {
-        match raw {
-            0 => Some(Self::Connecting),
-            1 => Some(Self::Setup),
-            2 => Some(Self::WaitingForFunctions),
-            3 => Some(Self::CalculatingResults),
-            4 => Some(Self::SynchronizingResults),
-            5 => Some(Self::ExecutingResults),
-            6 => Some(Self::EndingGame),
-            7 => Some(Self::Disconnected),
-            _ => None,
-        }
-    }
-
-    /// 是否处于对局进行态（`WaitingForFunctions..=ExecutingResults`，即 `2..=5`）。
-    pub const fn is_in_match(self) -> bool {
-        matches!(
-            self,
-            Self::WaitingForFunctions
-                | Self::CalculatingResults
-                | Self::SynchronizingResults
-                | Self::ExecutingResults
-        )
-    }
-}
+pub const ALL_GAME_STATES: [GraphwarGameState; 8] = GraphwarGameState::VARIANTS;
 
 /// 按 Rust 1 字节 niche 编码解码 `[+0x1705]`：`0..=7 => Ok(Some(_))`、`8 => Ok(None)`。
 pub const fn decode_optional_game_state(raw: u8) -> Result<Option<GraphwarGameState>, u8> {
@@ -1769,7 +1711,7 @@ impl GraphwarRootNode {
         campaign: Option<&std::cell::RefCell<crate::graphwar_campaign_control::GraphwarCampaignControl<N>>>,
         file: &mut impl crate::graphwar_campaign_control::CampaignFileAccess,
     ) {
-        use crate::graphwar_game_state_manager::GraphwarGameStateManager;
+        use crate::graphwar_game_state_manager::{GraphwarGameResult, GraphwarGameStateManager};
         let Some(level) = state.selected_level.as_deref() else { return };
         if state.previous_game_state != Some(GraphwarGameState::EndingGame) {
             return;
@@ -1778,7 +1720,7 @@ impl GraphwarRootNode {
             let backend = backend.borrow(); // 0x3afd27..0x3afdac
             let Some(client) = backend.client.as_ref() else { return };
             let manager = client.get_module::<GraphwarGameStateManager>(); // 0x3afd73
-            if manager.borrow().winner != 0 { // 0x3afd95
+            if manager.borrow().winner != Some(GraphwarGameResult::Team1) { // 0x3afd95
                 return;
             }
         }
@@ -2897,7 +2839,6 @@ use crate::graphwar_setup_control::{
     GraphwarSetupControl,
 };
 use crate::graphwar_texture_loader::GodotTextureLoader;
-use crate::turnstate::GameState;
 
 use crate::entity_drawer::EntityDrawer;
 use crate::graphwar_ad_switch::GraphwarAdSwitch;
@@ -4658,7 +4599,7 @@ impl GraphwarRootNode {
             audio.borrow_mut().set_hidden_muted(client.is_paused());
         }
 
-        let cur_state = GraphwarGameState::from_u8(client.game_state_byte());
+        let cur_state = Some(client.game_state());
         self.live_client = Some(client);
         self.control_state.previous_game_state = cur_state;
         self.switch_to(Screen::PlayScreen.name());
@@ -4809,7 +4750,7 @@ impl GraphwarRootNode {
             }
         }
 
-        let winner_byte = client.winner_byte();
+        let winner = client.game_result();
         let overview = client.team_overview();
         let player_snaps = client.players_snapshot();
         let entity_snaps = client.entities_snapshot();
@@ -4845,7 +4786,7 @@ impl GraphwarRootNode {
         let loader = self.texture_loader.borrow();
         let _ = psc.borrow().update_end_game_pop_up(
             overview,
-            winner_byte,
+            winner,
             players,
             positions,
             teams,
@@ -4946,7 +4887,7 @@ impl GraphwarRootNode {
         // 3. PlayScreen 顶栏与复盘控件（Timer / ViewFunctions / PlayPause / YButton）
         if let Some(psc) = &self.play_screen_control {
             let snap = PlayScreenFrameSnapshot {
-                has_game_client: game_state != GameState::Disconnected,
+                has_game_client: game_state != GraphwarGameState::Disconnected,
                 now_tick,
                 end_of_turn_tick,
                 turn_limit,
@@ -4986,7 +4927,7 @@ impl GraphwarRootNode {
         let current_state = self
             .live_client
             .as_ref()
-            .and_then(|c| GraphwarGameState::from_u8(c.game_state_byte()));
+            .map(|c| c.game_state());
         let mut collector = TransitionActions {
             disconnect_reason: self
                 .live_client

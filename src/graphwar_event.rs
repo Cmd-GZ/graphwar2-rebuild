@@ -177,7 +177,7 @@ pub use crate::graphwar_game_info::{GameInfo as GameInfoPayload, GAME_INFO_FIELD
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_team_manager::GraphwarTeam;
 use crate::graphwar_turn_manager::TurnMode;
-use crate::turnstate::GameState;
+use crate::graphwar_game_state_manager::GraphwarGameState;
 use std::net::SocketAddr;
 // ---------------------------------------------------------------------------
 // 4. 74 个 `*Event` 载荷结构体（名字 = derive 里 `serialize_struct` 的字面量）
@@ -622,10 +622,10 @@ pub struct GameNameInfoEvent {
 ///
 /// | 字段 | 本文件类型 | `serialize_field` 单态 |
 /// |---|---|---|
-/// | `game_state` | `GameState` | `0x3cc260` |
+/// | `game_state` | `GraphwarGameState` | `0x3cc260` |
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GameStateInfoEvent {
-    pub game_state: GameState,
+    pub game_state: GraphwarGameState,
 }
 
 /// `GameStartRequest` —— 线上键名 `"GameStartRequest"`，逻辑编号 `31`。

@@ -346,6 +346,7 @@ pub const VICTORY_ICONS: [&str; 3] = ["SkinIcon", "FaceIcon", "HatIcon"];
 // 本文件剩下的是**播放屏自己的东西**：节点名 / 控件模式 / 订阅 / 胜负横幅（§1–§4），
 // 以及弹道生命周期与回合时钟的**指针注释**（§6–§7，实体已搬走或仍在评估）。
 
+use crate::graphwar_game_state_manager::GraphwarGameResult;
 pub use crate::graphwar_game_state_manager::{LevelKind, LevelRules, MatchState, TARGET_TEAM, Verdict};
 
 // 测试专用：弹道生命周期 2026-11-26 按 `Location` 证据搬到
@@ -494,11 +495,11 @@ impl TurnClock {
             return TurnAction::Nothing;
         }
         let state = if !running {
-            crate::turnstate::GameState::EndingGame
+            crate::graphwar_game_state_manager::GraphwarGameState::EndingGame
         } else if in_flight {
-            crate::turnstate::GameState::ExecutingResults
+            crate::graphwar_game_state_manager::GraphwarGameState::ExecutingResults
         } else {
-            crate::turnstate::GameState::WaitingForFunctions
+            crate::graphwar_game_state_manager::GraphwarGameState::WaitingForFunctions
         };
         let waiting = running && !in_flight;
         if crate::turnstate::should_auto_fire(state, self.elapsed_ticks, self.end_of_turn_tick(), waiting)
@@ -2757,18 +2758,18 @@ pub fn compute_team_overview(
 /// 按原版 `update_end_game_pop_up` 的精确分支计算 `(TeamVictoryLabel, SelfVictoryLabel)`。
 ///
 /// 档位：**观测**（三平台指令逐分支闭合）：
-/// * `winner_byte == 0`（Team1 胜）：
+/// * `GraphwarGameResult::Team1`（Team1 胜）：
 ///   - `has_local_team1 && !has_local_team2` ⇒ `("Team 1 Victory!", "YOU WON")`
 ///   - `!has_local_team1 && has_local_team2` ⇒ `("Team 1 Victory!", "YOU lOST")`（小写 `l`）
 ///   - `has_local_team1 == has_local_team2`（旁观 / 回放 / 本机双人热座）⇒ `("Team 1 Victory!", "")`
-/// * `winner_byte == 1`（Team2 胜）：对称；
-/// * `winner_byte == 2`（平局 / 其余）⇒ `("Tie!", "YOU DID NOT WIN")`。
+/// * `GraphwarGameResult::Team2`（Team2 胜）：对称；
+/// * `GraphwarGameResult::Draw`（平局）⇒ `("Tie!", "YOU DID NOT WIN")`。
 pub const fn end_game_banner_texts(
-    winner_byte: u8,
+    winner: GraphwarGameResult,
     overview: TeamOverview,
 ) -> (&'static str, &'static str) {
-    match winner_byte {
-        0 => {
+    match winner {
+        GraphwarGameResult::Team1 => {
             let self_text = if overview.has_local_team1 && !overview.has_local_team2 {
                 VICTORY_TEXTS[2] // "YOU WON"
             } else if !overview.has_local_team1 && overview.has_local_team2 {
@@ -2778,7 +2779,7 @@ pub const fn end_game_banner_texts(
             };
             (VICTORY_TEXTS[0], self_text) // "Team 1 Victory!"
         }
-        1 => {
+        GraphwarGameResult::Team2 => {
             let self_text = if overview.has_local_team2 && !overview.has_local_team1 {
                 VICTORY_TEXTS[2] // "YOU WON"
             } else if !overview.has_local_team2 && overview.has_local_team1 {
@@ -2788,7 +2789,7 @@ pub const fn end_game_banner_texts(
             };
             (VICTORY_TEXTS[1], self_text) // "Team 2 Victory!"
         }
-        _ => (VICTORY_TEXTS[5], VICTORY_TEXTS[3]), // ("Tie!", "YOU DID NOT WIN")
+        GraphwarGameResult::Draw => (VICTORY_TEXTS[5], VICTORY_TEXTS[3]), // ("Tie!", "YOU DID NOT WIN")
     }
 }
 
@@ -2826,8 +2827,8 @@ pub trait EndGamePopUpHost {
 
     /// `GraphwarDrawUtil::get_team_overview`。
     fn team_overview(&self) -> TeamOverview;
-    /// `GraphwarGameStateManager` 的胜方字节（`+0x11f`：`0`=Team1，`1`=Team2，`2`=Tie）。
-    fn winner_byte(&self) -> u8;
+    /// `GraphwarGameStateManager` 的胜负结果，未定时为 `None`。
+    fn game_result(&self) -> Option<GraphwarGameResult>;
     /// `GraphwarPlayerManager` 玩家 id 列表。
     fn player_ids(&self) -> Vec<u32>;
     /// `GraphwarPlanePosManager::get_all_positions()` 实体 id 列表（用于无玩家匹配时的靶子兜底）。
@@ -2956,15 +2957,15 @@ impl GraphwarPlayScreenControl {
     ///
     /// 逐段与原版二进制等价（**观测**）：
     /// 1. 取 `TeamVictoryLabel` 与 `SelfVictoryLabel`；
-    /// 2. 调 `team_overview` + 读 `winner_byte`（`0`=Team1 / `1`=Team2 / `2`=Tie），写入两条文案；
+    /// 2. 读取 `team_overview` 和胜负结果，未定时返回，已定时写入两条文案。
     /// 3. 复位槽位 `1..=10`：`set_visible(false)` 并清空 `SkinIcon`/`FaceIcon`/`HatIcon` 贴图
     ///    （原版**不**修改 `custom_minimum_size`，不存在仿制品的 `SLOT_ROW_FRACTION`）；
     /// 4. 遍历 `PlayerManager`：将属于胜方的玩家按 `1, 2, ...` 顺序写入 `add_player_victory_icon`；
-    ///    若为平局（`winner_byte >= 2`）则立即调 `add_tie_icon` 并返回；
+    ///    若为平局（`Draw`）则立即调 `add_tie_icon` 并返回；
     /// 5. 若第 4 步未写入任何玩家（例如纯打靶关 Team2 获胜或空玩家表回放），回退遍历
     ///    `PlanePosManager::get_all_positions()`，找到首个匹配实体写入 `add_player_victory_icon`
     ///    （或平局时 `add_tie_icon`）后立即结束。
-    pub fn update_end_game_pop_up<H>(&self, host: &mut H) -> EndGamePopUpResult
+    pub fn update_end_game_pop_up<H>(&self, host: &mut H) -> Option<EndGamePopUpResult>
     where
         H: EndGamePopUpHost + ?Sized,
     {
@@ -2976,7 +2977,8 @@ impl GraphwarPlayScreenControl {
             .expect("SelfVictoryLabel");
 
         let overview = host.team_overview();
-        let winner = host.winner_byte();
+        // Linux 0x3da2e9 → 0x1bea50[3] → 0x3daea6 直接归还借用并返回。
+        let winner = host.game_result()?;
         let (team_text, self_text) = end_game_banner_texts(winner, overview);
         host.set_label_text(team_label, team_text);
         host.set_label_text(self_label, self_text);
@@ -3010,7 +3012,7 @@ impl GraphwarPlayScreenControl {
                 continue;
             };
             match winner {
-                0 => {
+                GraphwarGameResult::Team1 => {
                     if team == 0 {
                         let mut adapter = EndGameVictoryAdapter { host, last_container: None };
                         Self::add_player_victory_icon(&mut adapter, player_id, slot_index);
@@ -3019,7 +3021,7 @@ impl GraphwarPlayScreenControl {
                         added_any = true;
                     }
                 }
-                1 => {
+                GraphwarGameResult::Team2 => {
                     if team == 1 {
                         let mut adapter = EndGameVictoryAdapter { host, last_container: None };
                         Self::add_player_victory_icon(&mut adapter, player_id, slot_index);
@@ -3028,18 +3030,18 @@ impl GraphwarPlayScreenControl {
                         added_any = true;
                     }
                 }
-                _ => {
+                GraphwarGameResult::Draw => {
                     let mut adapter = EndGameTieAdapter { host, container: None };
                     self.add_tie_icon(&mut adapter);
                     tie_icon_added = true;
-                    return EndGamePopUpResult {
+                    return Some(EndGamePopUpResult {
                         team_text,
                         self_text,
                         slots_reset,
                         victory_icons_added,
                         used_position_fallback,
                         tie_icon_added,
-                    };
+                    });
                 }
             }
         }
@@ -3052,7 +3054,7 @@ impl GraphwarPlayScreenControl {
                     continue;
                 };
                 match winner {
-                    0 => {
+                    GraphwarGameResult::Team1 => {
                         if team == 0 {
                             let mut adapter = EndGameVictoryAdapter { host, last_container: None };
                             Self::add_player_victory_icon(&mut adapter, entity_id, slot_index);
@@ -3060,7 +3062,7 @@ impl GraphwarPlayScreenControl {
                             break;
                         }
                     }
-                    1 => {
+                    GraphwarGameResult::Team2 => {
                         if team == 1 {
                             let mut adapter = EndGameVictoryAdapter { host, last_container: None };
                             Self::add_player_victory_icon(&mut adapter, entity_id, slot_index);
@@ -3068,7 +3070,7 @@ impl GraphwarPlayScreenControl {
                             break;
                         }
                     }
-                    _ => {
+                    GraphwarGameResult::Draw => {
                         let mut adapter = EndGameTieAdapter { host, container: None };
                         self.add_tie_icon(&mut adapter);
                         tie_icon_added = true;
@@ -3078,14 +3080,14 @@ impl GraphwarPlayScreenControl {
             }
         }
 
-        EndGamePopUpResult {
+        Some(EndGamePopUpResult {
             team_text,
             self_text,
             slots_reset,
             victory_icons_added,
             used_position_fallback,
             tie_icon_added,
-        }
+        })
     }
 }
 
@@ -3423,7 +3425,8 @@ pub mod godot_host {
     use godot::prelude::*;
 
     use super::{
-        ButtonIconSink, ButtonSlot, DebugLabelSink, EndGamePopUpResult, GraphwarPlayScreenControl,
+        ButtonIconSink, ButtonSlot, DebugLabelSink, EndGamePopUpResult, GraphwarGameResult,
+        GraphwarPlayScreenControl,
         IconTable, PlayPauseIcon, PlayScreenProcessHost, ProcessReport, RichTextDebugSink,
         TeamOverview, TieIconSink, VictoryTextureKind, WidgetSink, ICON_SET_TEXTURE,
         INITIAL_LAST_GAME_STATE, VIEW_FUNCTIONS_LABEL_Z_INDEX,
@@ -3678,7 +3681,7 @@ pub mod godot_host {
         pub fn update_end_game_pop_up<F>(
             &self,
             overview: TeamOverview,
-            winner_byte: u8,
+            winner: Option<GraphwarGameResult>,
             players: Vec<u32>,
             positions: Vec<u32>,
             teams: HashMap<u32, u8>,
@@ -3692,13 +3695,13 @@ pub mod godot_host {
                 popup,
                 self.textures.empty_set.clone(),
                 overview,
-                winner_byte,
+                winner,
                 players,
                 positions,
                 teams,
                 lookup_texture,
             );
-            Some(self.core.borrow().update_end_game_pop_up(&mut host))
+            self.core.borrow().update_end_game_pop_up(&mut host)
         }
 
         /// 驱动核心 4 段 `GraphwarPlayScreenControl::process`（A `TimerLabel` /
@@ -4068,7 +4071,7 @@ pub mod godot_host {
         textures: Vec<Gd<Texture2D>>,
         empty_set: Option<Gd<Texture2D>>,
         overview: super::TeamOverview,
-        winner_byte: u8,
+        winner: Option<GraphwarGameResult>,
         players: Vec<u32>,
         positions: Vec<u32>,
         teams: std::collections::HashMap<u32, u8>,
@@ -4084,7 +4087,7 @@ pub mod godot_host {
             end_game_pop_up: Gd<Control>,
             empty_set: Option<Gd<Texture2D>>,
             overview: super::TeamOverview,
-            winner_byte: u8,
+            winner: Option<GraphwarGameResult>,
             players: Vec<u32>,
             positions: Vec<u32>,
             teams: std::collections::HashMap<u32, u8>,
@@ -4096,7 +4099,7 @@ pub mod godot_host {
                 textures: Vec::new(),
                 empty_set,
                 overview,
-                winner_byte,
+                winner,
                 players,
                 positions,
                 teams,
@@ -4181,8 +4184,8 @@ pub mod godot_host {
             self.overview
         }
 
-        fn winner_byte(&self) -> u8 {
-            self.winner_byte
+        fn game_result(&self) -> Option<GraphwarGameResult> {
+            self.winner
         }
 
         fn player_ids(&self) -> Vec<u32> {

@@ -542,7 +542,7 @@ use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead};
-use crate::turnstate::GameState;
+use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
 
 /// 传输层要的两件**只有 `TcpStream` 才做得到**的事（连接建立 + 置非阻塞）。
 ///

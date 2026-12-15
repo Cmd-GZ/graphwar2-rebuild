@@ -266,7 +266,7 @@ impl GraphwarRootNode {
         let port = server_port.clamp(1, i64::from(u16::MAX)) as u16;
         let info = Broadcast {
             room_name: room_name.to_string(),
-            game_state: GameState::Setup,
+            game_state: GraphwarGameState::Setup,
             current_player_count: player_count.max(0) as u32,
             address: local_broadcast_address(port),
             axis_mode: AxisMode::EveryUnit,
@@ -872,7 +872,9 @@ impl GraphwarRootNode {
             }
         }
 
-        let winner_byte = Self::dict_i64(&payload, "winner_byte", 2).clamp(0, 2) as u8;
+        let winner = crate::graphwar_game_state_manager::GraphwarGameResult::from_u8(
+            Self::dict_i64(&payload, "winner_byte", 2).clamp(0, 3) as u8,
+        );
         let overview = TeamOverview {
             has_local_team1: Self::dict_bool(&payload, "has_local_team1", false),
             has_local_team2: Self::dict_bool(&payload, "has_local_team2", false),
@@ -935,7 +937,7 @@ impl GraphwarRootNode {
         let loader = self.texture_loader.borrow();
         let result = psc.borrow().update_end_game_pop_up(
             overview,
-            winner_byte,
+            winner,
             players,
             positions,
             teams,

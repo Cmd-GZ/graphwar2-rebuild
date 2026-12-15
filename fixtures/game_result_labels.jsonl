@@ -1,0 +1,16 @@
+{"result":0,"local":0,"labels":["Team 1 Victory!",""]}
+{"result":0,"local":1,"labels":["Team 1 Victory!","YOU WON"]}
+{"result":0,"local":2,"labels":["Team 1 Victory!","YOU lOST"]}
+{"result":0,"local":3,"labels":["Team 1 Victory!",""]}
+{"result":1,"local":0,"labels":["Team 2 Victory!",""]}
+{"result":1,"local":1,"labels":["Team 2 Victory!","YOU lOST"]}
+{"result":1,"local":2,"labels":["Team 2 Victory!","YOU WON"]}
+{"result":1,"local":3,"labels":["Team 2 Victory!",""]}
+{"result":2,"local":0,"labels":["Tie!","YOU DID NOT WIN"]}
+{"result":2,"local":1,"labels":["Tie!","YOU DID NOT WIN"]}
+{"result":2,"local":2,"labels":["Tie!","YOU DID NOT WIN"]}
+{"result":2,"local":3,"labels":["Tie!","YOU DID NOT WIN"]}
+{"result":3,"local":0,"labels":[]}
+{"result":3,"local":1,"labels":[]}
+{"result":3,"local":2,"labels":[]}
+{"result":3,"local":3,"labels":[]}

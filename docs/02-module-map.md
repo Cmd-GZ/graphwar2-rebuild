@@ -76,7 +76,7 @@ pub struct GraphwarModuleContainer {
 |---|---|---|
 | `src/graphwar_remote_event_handler.rs` | 上下行专用分派与诊断、房主判定 | 观测接口和测试容器已归 `src/_scaffold/remote.rs`，已移除旧演示分派。见[验证 §110](06-verification.md#110-远端事件与房主判定)和[验证 §111](06-verification.md#111-各端事件解码与空值)。 |
 | `src/events.rs` | `graphwar_event.rs` 的事件名和逻辑编号对照 | 74 个类型化变体和收发方法在 `src/graphwar_event.rs`。九字段 `GameInfo` 已归入 `src/graphwar_game_info.rs`，此处保留旧导入路径。`src/graphwar_event_handler.rs` 按事件本身的判别值派发，见[验证 §109](06-verification.md#109-订阅键与回调投递)。 |
-| `src/game.rs` & `src/turnstate.rs` | `graphwar_game_state_manager.rs` 与 `graphwar_function_manager.rs` | 同名文件保存实时 296 B 管理器、七个订阅、结算、`ShotLifecycle` 与 `LevelRules`。`game.rs` 的 `OfflineMatch` 供离线驱动使用，事件计数器在 `_scaffold/offline_events.rs`。阶段和纯判据仍在 `turnstate.rs`。 |
+| `src/game.rs` | `graphwar_game_state_manager.rs` 与 `graphwar_function_manager.rs` | 同名文件保存实时 296 B 管理器、七个订阅、结算、`ShotLifecycle` 与 `LevelRules`。`game.rs` 的 `OfflineMatch` 供离线驱动使用，事件计数器在 `_scaffold/offline_events.rs`。`GraphwarGameState` 和 `GraphwarGameResult` 在 `graphwar_game_state_manager.rs`，旧的状态路径与离线判据在 `_scaffold/turnstate.rs`。 |
 | `src/plane.rs` | `graphwar_obstacle_manager.rs` 的位图掩膜逻辑 | 像素变换已迁入 `src/graphwar_plane.rs`，布局类型已建独立文件，掩膜实现暂留 `plane.rs`。 |
 | `src/server.rs` | `graphwar_tick_handler.rs` 的 `on_tick_request` 薄封装 | 第 3 槽的真实订阅和读写位于 `src/graphwar_server_connection_handler.rs`。固定握手样例移至 `src/_scaffold/offline_handshake.rs`，保留再导出。 |
 | `src/graphwar_function_evolutionator.rs` | 进化器本体 + 自建接线层（`SoldierEvolver`/`FunctionSlot`） | 接线层在原版归 `graphwar_computer_player_manager`，待后续迁出。 |

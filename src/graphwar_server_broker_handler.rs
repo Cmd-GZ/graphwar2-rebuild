@@ -80,7 +80,7 @@ use crate::graphwar_lan_vbox::RoomSnapshot;
 use crate::server_broker_request_connection::{
     ServerBrokerRequestConnectionClient, CONNECT_TIMEOUT_SECS, VERSION,
 };
-use crate::turnstate::GameState;
+use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
 
 /// Linux 0x4581e1、Android 0x48e168。仅在未指定地址时发起此 GET。
 pub const DEFAULT_BROKER_URL: &str = crate::graphwar_backend::GLOBAL_SERVER_URL;
@@ -415,7 +415,7 @@ mod tests {
     fn info_event(address: &str) -> String {
         crate::_scaffold::broker::game_info_event(&GameInfo {
             room_name: "Room".into(),
-            game_state: crate::turnstate::GameState::Setup,
+            game_state: crate::graphwar_game_state_manager::GraphwarGameState::Setup,
             current_player_count: 1,
             address: address.parse().unwrap(),
             axis_mode: crate::graphwar_mode_manager::AxisMode::EveryUnit,

@@ -8,6 +8,7 @@
 //! - GraphwarAudioControl 5 static-volume slots, dual-flag mute, queue clear, and process pump
 //! - Cutover retirement check confirming scaffold and GDScript imitations are removed
 
+use gw2_rebuild::graphwar_game_state_manager::GraphwarGameResult;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -42,7 +43,7 @@ enum MockNode {
 #[derive(Default)]
 struct MockEndGameHost {
     overview: TeamOverview,
-    winner: u8,
+    winner: Option<GraphwarGameResult>,
     players: Vec<u32>,
     positions: Vec<u32>,
     teams: BTreeMap<u32, u8>,
@@ -57,10 +58,10 @@ struct MockEndGameHost {
 }
 
 impl MockEndGameHost {
-    fn new(winner: u8, overview: TeamOverview) -> Self {
+    fn new(winner: GraphwarGameResult, overview: TeamOverview) -> Self {
         Self {
             overview,
-            winner,
+            winner: Some(winner),
             empty_set_tex: Some(999),
             ..Default::default()
         }
@@ -151,7 +152,7 @@ impl EndGamePopUpHost for MockEndGameHost {
         self.overview
     }
 
-    fn winner_byte(&self) -> u8 {
+    fn game_result(&self) -> Option<GraphwarGameResult> {
         self.winner
     }
 
@@ -174,7 +175,7 @@ fn endgame_tie_adapter_scopes_skin_icon_under_victory_container_1() {
 
     // Case A: Tie triggered inside PlayerManager loop (players non-empty)
     let mut host = MockEndGameHost::new(
-        2,
+        GraphwarGameResult::Draw,
         TeamOverview {
             has_local_team1: true,
             has_local_team2: false,
@@ -185,7 +186,7 @@ fn endgame_tie_adapter_scopes_skin_icon_under_victory_container_1() {
     host.teams.insert(10, 0);
     host.teams.insert(20, 1);
 
-    let res = ctrl.update_end_game_pop_up(&mut host);
+    let res = ctrl.update_end_game_pop_up(&mut host).unwrap();
     assert_eq!(res.team_text, "Tie!");
     assert_eq!(res.self_text, "YOU DID NOT WIN");
     assert_eq!(res.slots_reset, 10);
@@ -214,11 +215,11 @@ fn endgame_tie_adapter_scopes_skin_icon_under_victory_container_1() {
     );
 
     // Case B: Tie triggered via PlanePosManager fallback loop (players empty)
-    let mut fallback_host = MockEndGameHost::new(2, TeamOverview::default());
+    let mut fallback_host = MockEndGameHost::new(GraphwarGameResult::Draw, TeamOverview::default());
     fallback_host.positions = vec![77];
     fallback_host.teams.insert(77, 1);
 
-    let res_fb = ctrl.update_end_game_pop_up(&mut fallback_host);
+    let res_fb = ctrl.update_end_game_pop_up(&mut fallback_host).unwrap();
     assert!(res_fb.tie_icon_added);
     assert!(res_fb.used_position_fallback);
     assert_eq!(
@@ -257,11 +258,11 @@ fn endgame_popup_banners_slots_and_target_fallback_match_original() {
     assert!(ov_human_t1.has_local_team1);
     assert!(!ov_human_t1.has_local_team2);
     assert_eq!(
-        end_game_banner_texts(0, ov_human_t1),
+        end_game_banner_texts(GraphwarGameResult::Team1, ov_human_t1),
         ("Team 1 Victory!", "YOU WON")
     );
     assert_eq!(
-        end_game_banner_texts(1, ov_human_t1),
+        end_game_banner_texts(GraphwarGameResult::Team2, ov_human_t1),
         ("Team 2 Victory!", "YOU lOST")
     );
     assert_eq!(VICTORY_TEXTS[4], "YOU lOST");
@@ -269,11 +270,11 @@ fn endgame_popup_banners_slots_and_target_fallback_match_original() {
     // Spectator / replay -> empty SelfVictoryLabel.
     let ov_replay = compute_team_overview(&players, None, &[]);
     assert_eq!(
-        end_game_banner_texts(0, ov_replay),
+        end_game_banner_texts(GraphwarGameResult::Team1, ov_replay),
         ("Team 1 Victory!", "")
     );
     assert_eq!(
-        end_game_banner_texts(1, ov_replay),
+        end_game_banner_texts(GraphwarGameResult::Team2, ov_replay),
         ("Team 2 Victory!", "")
     );
 
@@ -284,12 +285,12 @@ fn endgame_popup_banners_slots_and_target_fallback_match_original() {
         ..Default::default()
     };
     assert_eq!(
-        end_game_banner_texts(0, ov_hotseat),
+        end_game_banner_texts(GraphwarGameResult::Team1, ov_hotseat),
         ("Team 1 Victory!", "")
     );
 
     // Multi-player Team 1 win populates containers 1 and 2, keeps 3..=10 hidden.
-    let mut host = MockEndGameHost::new(0, ov_human_t1);
+    let mut host = MockEndGameHost::new(GraphwarGameResult::Team1, ov_human_t1);
     host.players = vec![101, 102, 201];
     host.teams.insert(101, 0);
     host.teams.insert(102, 0);
@@ -297,7 +298,7 @@ fn endgame_popup_banners_slots_and_target_fallback_match_original() {
     host.add_entity_textures(101, 11, 12, 13);
     host.add_entity_textures(102, 21, 22, 23);
 
-    let res = ctrl.update_end_game_pop_up(&mut host);
+    let res = ctrl.update_end_game_pop_up(&mut host).unwrap();
     assert_eq!(res.team_text, "Team 1 Victory!");
     assert_eq!(res.self_text, "YOU WON");
     assert_eq!(res.slots_reset, 10);
@@ -315,7 +316,7 @@ fn endgame_popup_banners_slots_and_target_fallback_match_original() {
 
     // Target-only campaign defeat: PlayerManager only has Team 1, winner is Team 2 ->
     // falls back to PlanePosManager and renders first Team 2 target in slot 1.
-    let mut target_host = MockEndGameHost::new(1, ov_human_t1);
+    let mut target_host = MockEndGameHost::new(GraphwarGameResult::Team2, ov_human_t1);
     target_host.players = vec![101];
     target_host.positions = vec![101, 500, 501];
     target_host.teams.insert(101, 0);
@@ -323,7 +324,7 @@ fn endgame_popup_banners_slots_and_target_fallback_match_original() {
     target_host.teams.insert(501, 1);
     target_host.add_entity_textures(500, 51, 52, 53);
 
-    let res_t = ctrl.update_end_game_pop_up(&mut target_host);
+    let res_t = ctrl.update_end_game_pop_up(&mut target_host).unwrap();
     assert_eq!(res_t.team_text, "Team 2 Victory!");
     assert_eq!(res_t.self_text, "YOU lOST");
     assert!(res_t.used_position_fallback);

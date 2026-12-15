@@ -384,7 +384,7 @@ mod check_save_level {
     use super::*;
     use gw2_rebuild::graphwar_backend::GraphwarBackend;
     use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
-    use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
+    use gw2_rebuild::graphwar_game_state_manager::{GraphwarGameResult, GraphwarGameStateManager};
     use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
     use gw2_rebuild::graphwar_root_node::{GraphwarGameState, GraphwarRootNode, RootControlState};
     use std::cell::RefCell;
@@ -418,7 +418,7 @@ mod check_save_level {
             let mut backend = GraphwarBackend::default();
             let client = GraphwarGameClient::new(None, None);
             let manager = client.get_module::<GraphwarGameStateManager>();
-            manager.borrow_mut().winner = case.winner;
+            manager.borrow_mut().winner = GraphwarGameResult::from_u8(case.winner);
             if case.client {
                 backend.client = Some(client);
             }
@@ -467,7 +467,7 @@ mod check_save_level {
             let mut backend = GraphwarBackend::default();
             let mut client = GraphwarGameClient::new(None, None);
             let manager = client.get_module::<GraphwarGameStateManager>();
-            manager.borrow_mut().winner = 0;
+            manager.borrow_mut().winner = Some(GraphwarGameResult::Team1);
             if lock == "missing" {
                 client.modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
             }
