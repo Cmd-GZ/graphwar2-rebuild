@@ -2592,18 +2592,6 @@ pub mod live_runtime {
             (t1, t2)
         }
 
-        pub fn is_leader_local(&self) -> bool {
-            let pm = self.module::<GraphwarPlayerManager>();
-            let pairs: Vec<(u32, u32)> = pm.borrow().players.iter().map(|(&p, &c)| (p, c)).collect();
-            if pairs.is_empty() {
-                return matches!(self.mode, LiveClientMode::MultiplayerHost);
-            }
-            crate::graphwar_setup_control::is_leader_local_from_players(
-                &pairs,
-                &self.local_player_ids(),
-            )
-        }
-
         /// 和按钮闭包一样只入队，连接处理器在本轮或下一轮事件泵转发。
         fn request(&self, event: QueuedEvent) -> bool {
             if self.is_replay() || self.conn_handler.is_none() {

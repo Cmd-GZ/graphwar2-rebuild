@@ -797,7 +797,7 @@ pub const FN_UPDATE_RANK: u64 = 0x4c_2140;
 ///
 /// [`FN_MODE_PANEL_SYNC`] 是真名确定前的旧称。
 /// 返回 **`bool`**（`0x4c2db9 mov bl,1` / `0x4c2e03 xor ebx,ebx` / `0x4c2e15 mov eax,ebx`）。
-/// 见 `docs/06-verification.md` (6-103.2) 与台账文件头。
+/// 两个 process 调用点与实测顺序见 tools/setup_messages_oracle.py。
 pub const FN_IS_LEADER_LOCAL: u64 = 0x4c_2b90;
 
 /// `GraphwarSetupControl::update_soldiers` —— **x86 `0x4c2ef0`**（FDE `0x4c2ef0..0x4c44a3`，`0x15b3` = **5555 B**）。
@@ -1105,16 +1105,12 @@ pub trait SetupEngine {
 ///
 /// 返回 `None` ⇒ 原版 `get` 返回 `None`，由**各调用点自己的** `unwrap()` panic
 /// （每个函数的 panic 槽地址写在该函数文档里）。
-/// 七个 `get` 的地址来自 `docs/02-module-map.md` §22.3 的 25 模块表（**逐位**：三路证据交集）。
+/// 各 `get` 的地址来自 `docs/02-module-map.md` §22.3 的 25 模块表（**逐位**：三路证据交集）。
 pub trait SetupModules {
     /// `0x46ba20` = `get::<GraphwarNameManager>()`。**观测**（§22.3 表 + `0x4c1e84`）。
     fn name_manager(&mut self) -> Option<ModuleSlot>;
     /// `0x46bfe0` = `get::<GraphwarRankManager>()`。**观测**（`0x4c218e`）。
     fn rank_manager(&mut self) -> Option<ModuleSlot>;
-    /// `0x46a490` = `get::<GraphwarPlayerManager>()`。**观测**（`0x4c2bc8`）。
-    fn player_manager(&mut self) -> Option<ModuleSlot>;
-    /// `0x46c430` = `get::<GraphwarLocalPlayerManager>()`。**观测**（`0x4c2c10`）。
-    fn local_player_manager(&mut self) -> Option<ModuleSlot>;
     /// `0x46a770` = `get::<GraphwarSoldierManager>()`。**观测**（`0x4c2f46`）。
     fn soldier_manager(&mut self) -> Option<ModuleSlot>;
     /// `0x46b8b0` = `get::<GraphwarTeamManager>()`。**观测**（`0x4c2f90`）。
@@ -1133,25 +1129,6 @@ pub trait SetupModules {
     /// `GraphwarRankManager` 的按 rank 查找（`0x4c2255 call 0x47dec0` = 哈希，随后 hashbrown 探测）。
     /// 字段偏移**未解**（本函数只用了 `0x47dec0` 之后的探测，桶基址在寄存器里转手多次）。
     fn rank_row(&mut self, mgr: ModuleSlot, rank_id: u32) -> Option<OpaqueValue>;
-
-    /// 遍历 `GraphwarPlayerManager` 的玩家表 —— 返回每条记录的**不透明** id（`OpaqueValue::a`）。
-    ///
-    /// 判据（**观测**）：`0x4c2c3f mov rax,[rbx+0x48]`（len）、`0x4c2c4f mov rcx,[rbx+0x30]`
-    /// （桶）、`0x4c2c53` 起是 hashbrown 的迭代器（`pmovmskb` + `xor 0xffff` 找有效桶）。
-    fn player_rows(&mut self, mgr: ModuleSlot) -> Vec<OpaqueValue>;
-
-    /// `GraphwarLocalPlayerManager` 的**本地玩家 id 向量**（`Vec<u32>`）。
-    ///
-    /// 字段偏移（**观测**，`0x4c2d5e..0x4c2d75`）：`+0x20` = 数据指针、`+0x28` = 元素个数，
-    /// 线性扫描步长 4 字节（`0x4c2d66 shl rdx,2`、`0x4c2d78 lea rsi,[rsi+4]`）。
-    fn local_player_ids(&mut self, mgr: ModuleSlot) -> Vec<u32>;
-
-    /// `0x3bf230` —— 从一条玩家记录里取出参与比对的那个 `i32`。
-    ///
-    /// 判据（**观测**）：`0x4c2d4a call 0x3bf230` 之后 `0x4c2d57 mov rdi,[rsp+0x20]` /
-    /// `0x4c2d5c mov eax,[rdi]`。**`0x3bf230` 本身语义未解**（缺：它体内的字段读法），
-    /// 只能确定"它产出一个带 `i32` 首字段的东西"。
-    fn player_ident(&mut self, row: OpaqueValue) -> i32;
 
     /// `GraphwarTeamManager::get_team`（**x86 `0x3c2120`**，`docs/02` §… 函数表；
     /// 也是 `0x473520 get_alive_teams` 的同一个被调者）。返回队伍句柄。
@@ -1207,49 +1184,6 @@ pub const ENTRY_BUTTONS: [&str; 4] = [
 ];
 
 impl SetupControlIntent {
-    /// `GraphwarSetupControl::is_leader_local` —— **x86 `0x4c2b90`**。
-    ///
-    /// 关联**方法**（`rdi` = self，`[self+0x40]` = 模块容器 `Rc<RefCell<..>>`）。
-    /// 返回 **`bool`**（`0x4c2e15 mov eax,ebx`）。
-    ///
-    /// ```text
-    /// 4c2ba6 mov r12,[rdi+0x40]        ; self+0x40 = 模块容器 Rc（借用标志 @+0x10）
-    /// 4c2baf cmp rax,0x7fff…ff / jae   ; borrow() 计数溢出 ⇒ panic 0x925320（槽 0x9620c8）
-    /// 4c2bc8 call 0x46a490             ; get::<GraphwarPlayerManager>()，None ⇒ panic 0x4c2e31
-    /// 4c2c10 call 0x46c430             ; get::<GraphwarLocalPlayerManager>()，None ⇒ panic 0x4c2e5e
-    /// 4c2c3f mov rax,[rbx+0x48]        ; 玩家表 len
-    /// 4c2c4f mov rcx,[rbx+0x30]        ; 玩家表桶
-    /// 4c2c53..4c2c72                   ; hashbrown 迭代（pmovmskb / xor 0xffff）
-    /// 4c2d4a call 0x3bf230             ; 取本条记录的 id
-    /// 4c2d5c mov eax,[rdi]             ; = 那个 i32
-    /// 4c2d5e mov rcx,[r14+0x20]        ; LocalPlayerManager 的 Vec 数据
-    /// 4c2d66 shl rdx,2                 ; len*4（元素 4 字节）
-    /// 4c2d70/4c2d75/4c2d7c             ; 线性比对 cmp dword [rcx+rsi],eax
-    /// 4c2db9 mov bl,1                  ; 命中 ⇒ true
-    /// 4c2e03 xor ebx,ebx               ; 扫完 ⇒ false
-    /// ```
-    ///
-    /// 档位：**观测**（控制流 + 字段偏移 + 返回值位置全部出自本函数自己的指令）。
-    pub fn is_leader_local<M: SetupModules + ?Sized>(modules: &mut M) -> bool {
-        // 0x4c2b90  —— 本函数起点；FDE 0x4c2b90..0x4c2ee2（0x352 = 850 B）
-        // 0x4c2bc8 / 0x4c2c10：两次 get，各自的 None 臂是独立的 panic 点
-        let players = modules.player_manager().expect(MSG_OPTION_UNWRAP);
-        let locals = modules.local_player_manager().expect(MSG_OPTION_UNWRAP);
-        // 0x4c2d5e..0x4c2d75：本地 id 向量（+0x20 数据 / +0x28 个数 / 步长 4 B）
-        let local_ids = modules.local_player_ids(locals);
-        // 0x4c2c3f..0x4c2c72：遍历玩家表
-        for row in modules.player_rows(players) {
-            // 0x4c2d4a → 0x4c2d5c
-            let ident = modules.player_ident(row);
-            // 0x4c2d75 cmp dword [rcx+rsi],eax —— 命中就返回 true（0x4c2db9）
-            if local_ids.contains(&(ident as u32)) {
-                return true;
-            }
-        }
-        // 0x4c2e03 xor ebx,ebx
-        false
-    }
-
     /// `GraphwarSetupControl::update_name` —— **x86 `0x4c1e40`**。
     ///
     /// 关联函数（无 `self`）：`(index: i32, label: Gd, modules: &Rc<RefCell<ModuleContainer>>)`。
@@ -2002,13 +1936,31 @@ pub fn soldier_slot_visibility(
     out
 }
 
-/// `is_leader_local` 真值计算（逐位）。
-///
-/// 原版读取 `GraphwarPlayerManager`（`player_id -> connection_id` 映射）与
-/// `GraphwarLocalPlayerManager`（本地 `player_id` 列表）：
-/// 1. 若玩家表为空返回 `false`；
-/// 2. 求全部记录中最小的 `connection_id`（房主/最早连接）；
-/// 3. 取出归属该最小 `connection_id` 的首个玩家 id，判断它是否在 `local_player_ids` 中。
+#[cfg(not(feature = "gdext-bindings"))]
+pub use SetupControlCore as GraphwarSetupControl;
+
+impl GraphwarSetupControl {
+    /// Linux 0x4c2b90。参数为游戏客户端，+0x40 是模块容器。准备页在更新
+    /// 列表按钮和房名输入框时各调用一次（0x4d449d / 0x4d4d30）。
+    pub fn is_leader_local(client: &crate::graphwar_game_client::GraphwarGameClient) -> bool {
+        use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
+        use crate::graphwar_player_manager::GraphwarPlayerManager;
+
+        let players = client.get_module::<GraphwarPlayerManager>();
+        let players = players.borrow();
+        let local = client.get_module::<GraphwarLocalPlayerManager>();
+        let local = local.borrow();
+        // 0x4c2cdd 取最小连接号。0x4c2d4a 收集全部匹配项，0x4c2d5c
+        // 只用第一项查本地列表。此处不能预先按玩家编号排序。
+        let Some(&connection) = players.players.values().min() else {
+            return false;
+        };
+        players.get_players_from_connection(connection).first()
+            .is_some_and(|player| local.player_ids.contains(player))
+    }
+}
+
+/// 未接入模块容器的离线视图。输入的顺序必须与玩家表遍历顺序相同。
 pub fn is_leader_local_from_players(players: &[(u32, u32)], local_player_ids: &[u32]) -> bool {
     let Some(min_conn) = players.iter().map(|&(_, conn)| conn).min() else {
         return false;
@@ -2523,11 +2475,11 @@ impl SetupControlCore {
         }
     }
 
-    /// 对应 `GraphwarSetupControl::is_leader_local`（逐位）。
-    pub fn is_leader_local<H: SetupControlHost>(&self, host: &H) -> bool {
-        let players = host.all_players();
-        let locals = host.local_player_ids();
-        is_leader_local_from_players(&players, &locals)
+    fn leader_for_host<H: SetupControlHost>(host: &H) -> bool {
+        if let Some(client) = host.setup_backend().borrow().client.as_ref() {
+            return GraphwarSetupControl::is_leader_local(client);
+        }
+        is_leader_local_from_players(&host.all_players(), &host.local_player_ids())
     }
 
     /// 对应 `GraphwarSetupControl::connect_entry_buttons`（逐位）。
@@ -2672,7 +2624,7 @@ impl SetupControlCore {
                 }
 
                 // 3. 房主门控：变化或失效时批量设置 PlayerListContainer 下按钮禁用态
-                let leader = self.is_leader_local(host);
+                let leader = Self::leader_for_host(host);
                 if self.prev_is_leader_local != Some(leader) {
                     self.prev_is_leader_local = Some(leader);
                     host.set_player_list_buttons_disabled(!leader);
@@ -2699,7 +2651,7 @@ impl SetupControlCore {
 
                 // 5. RoomNameLineEdit 可编辑态与非房主房间名同步
                 if self.bound_nodes.room_name_line_edit {
-                    let leader_now = self.is_leader_local(host);
+                    let leader_now = Self::leader_for_host(host);
                     host.set_room_name_editable(leader_now);
                     if !leader_now {
                         let room_name = host.game_name();
@@ -2724,30 +2676,42 @@ impl SetupControlCore {
                 let font_size = chat_font_size_for_width(width);
                 if self.bound_nodes.chat_box {
                     host.chat_box_clear();
-                    let players = host.all_players();
+                    use crate::graphwar_color_manager::GraphwarColorManager;
+                    use crate::graphwar_name_manager::GraphwarNameManager;
+                    use crate::graphwar_player_manager::GraphwarPlayerManager;
+
+                    // Linux 0x4d5037..0x4d50fc。整次重绘共享颜色表借用。
+                    // 名字只在缓存缺失时查询，颜色始终取当前最小的玩家号。
+                    let modules = host.setup_backend().borrow().client.as_ref().map(|client| (
+                        client.get_module::<GraphwarPlayerManager>(),
+                        client.get_module::<GraphwarNameManager>(),
+                        client.get_module::<GraphwarColorManager>(),
+                    ));
+                    let colors = modules.as_ref().map(|(_, _, colors)| colors.borrow());
                     for entry in self.chat_messages.iter_mut().rev() {
-                        let min_pid = players
-                            .iter()
-                            .filter(|&&(_, conn)| conn == entry.sender_connection_id)
-                            .map(|&(pid, _)| pid)
-                            .min();
+                        let connection = entry.sender_connection_id;
+                        let min_pid = if let Some((players, _, _)) = &modules {
+                            let ids = players.borrow().get_players_from_connection(connection);
+                            ids.into_iter().min()
+                        } else {
+                            host.all_players().into_iter()
+                                .filter(|&(_, conn)| conn == connection)
+                                .map(|(pid, _)| pid)
+                                .min()
+                        };
 
                         let sender_rgb = match min_pid {
-                            None => {
-                                if entry.cached_sender_name.is_some() {
-                                    Some(CHAT_FALLBACK_SENDER_RGB)
-                                } else {
-                                    None
-                                }
-                            }
+                            None => Some(CHAT_FALLBACK_SENDER_RGB),
                             Some(pid) => {
                                 if entry.cached_sender_name.is_none() {
-                                    entry.cached_sender_name = host.player_name(pid);
+                                    entry.cached_sender_name = match &modules {
+                                        Some((_, names, _)) => names.borrow().name_of(pid).map(str::to_owned),
+                                        None => host.player_name(pid),
+                                    };
                                 }
-                                if entry.cached_sender_name.is_some() {
-                                    host.player_color_rgb(pid)
-                                } else {
-                                    None
+                                match &colors {
+                                    Some(colors) => colors.color_of(pid).map(|c| [c.r, c.g, c.b]),
+                                    None => host.player_color_rgb(pid),
                                 }
                             }
                         };
@@ -3325,11 +3289,6 @@ impl GraphwarSetupControl {
     /// 取得内部 Wave 2 纯逻辑核心可变引用。
     pub fn core_mut(&mut self) -> &mut setup::SetupControlCore {
         &mut self.core
-    }
-
-    /// 对应 `GraphwarSetupControl::is_leader_local`（委托给 [`setup::SetupControlCore`]）。
-    pub fn is_leader_local<H: setup::SetupControlHost>(&self, host: &H) -> bool {
-        self.core.is_leader_local(host)
     }
 
     /// 对应 `GraphwarSetupControl::update_name`（委托给 [`setup::SetupControlCore`]）。
@@ -4274,12 +4233,7 @@ pub mod godot_host {
         }
 
         fn control_size_x(&self) -> f32 {
-            let w = self.setup_node.get_size().x;
-            if w > 0.0 {
-                w
-            } else {
-                self.setup_node.get_viewport_rect().size.x
-            }
+            self.setup_node.get_size().x
         }
 
         fn all_players(&self) -> Vec<(u32, u32)> {
@@ -4382,6 +4336,11 @@ pub mod godot_host {
         }
 
         fn game_name(&self) -> String {
+            // Linux 0x4c49a0 / 0x4d4d93，延迟回调也读取此时的客户端。
+            if let Some(client) = self.backend.borrow().client.as_ref() {
+                let state = client.get_module::<crate::graphwar_game_state_manager::GraphwarGameStateManager>();
+                return state.borrow().game_name.clone();
+            }
             self.state.room_name.clone()
         }
 
@@ -4796,7 +4755,6 @@ pub mod godot_host {
             has_local_server: bool,
             server_port: u16,
         ) {
-            let prev_name = self.state.room_name.clone();
             let was_active = self.state.active_client;
 
             self.state.active_client = true;
@@ -4836,10 +4794,9 @@ pub mod godot_host {
                 turns: client.turn_mode(),
                 time: client.time_mode(),
             };
-            let live_room_name = client.room_name();
-            if !live_room_name.is_empty() {
-                self.state.room_name = live_room_name;
-            }
+            // GameNameInfo 可以携带空名。房主的输入框只在 visibility_changed
+            // 触发的延迟刷新中重读，其他玩家每帧由 process 同步。
+            self.state.room_name = client.room_name();
             self.state.locked = client.is_locked();
 
             // 0x4d3180 的四个查询各自保留未命中，直到相应的 Info 到达。
@@ -4847,16 +4804,6 @@ pub mod godot_host {
             self.state.app_sync_dirty = true;
             if !was_active {
                 self.setup_node.bind_mut().core_mut().prev_is_leader_local = None;
-                self.force_title_update();
-            } else if self.state.room_name != prev_name {
-                let is_editing = self
-                    .nodes
-                    .room_name_line_edit
-                    .as_ref()
-                    .is_some_and(|e| e.has_focus());
-                if !is_editing {
-                    self.force_title_update();
-                }
             }
         }
 
@@ -4957,8 +4904,11 @@ pub mod godot_host {
 
         /// 对应 `GraphwarSetupControl::is_leader_local`。
         pub fn is_leader_local(&self) -> bool {
+            if let Some(client) = self.backend.borrow().client.as_ref() {
+                return GraphwarSetupControl::is_leader_local(client);
+            }
             if !self.state.active_client {
-                return true;
+                return false;
             }
             let pairs: Vec<(u32, u32)> = self
                 .state
@@ -5088,11 +5038,9 @@ mod f3_landing_tests {
         }
     }
 
-    /// 假模块容器：七个 get 都成功，表查找按构造给值。
+    /// 假模块容器，表查找按构造给值。
     #[derive(Default)]
     struct FakeModules {
-        local_ids: Vec<u32>,
-        rows: Vec<i32>,
         name_rows: Vec<(i32, OpaqueValue)>,
         empty_name_table: bool,
     }
@@ -5100,8 +5048,6 @@ mod f3_landing_tests {
     impl SetupModules for FakeModules {
         fn name_manager(&mut self) -> Option<ModuleSlot> { Some(ModuleSlot("name")) }
         fn rank_manager(&mut self) -> Option<ModuleSlot> { Some(ModuleSlot("rank")) }
-        fn player_manager(&mut self) -> Option<ModuleSlot> { Some(ModuleSlot("player")) }
-        fn local_player_manager(&mut self) -> Option<ModuleSlot> { Some(ModuleSlot("local")) }
         fn soldier_manager(&mut self) -> Option<ModuleSlot> { Some(ModuleSlot("soldier")) }
         fn team_manager(&mut self) -> Option<ModuleSlot> { Some(ModuleSlot("team")) }
         fn graphics_manager(&mut self) -> Option<ModuleSlot> { Some(ModuleSlot("graphics")) }
@@ -5110,11 +5056,6 @@ mod f3_landing_tests {
             self.name_rows.iter().find(|(k, _)| *k == index).map(|(_, v)| *v)
         }
         fn rank_row(&mut self, _m: ModuleSlot, _rank: u32) -> Option<OpaqueValue> { Some(OpaqueValue::default()) }
-        fn player_rows(&mut self, _m: ModuleSlot) -> Vec<OpaqueValue> {
-            self.rows.iter().map(|id| OpaqueValue { a: *id as usize, b: 0, c: 0 }).collect()
-        }
-        fn local_player_ids(&mut self, _m: ModuleSlot) -> Vec<u32> { self.local_ids.clone() }
-        fn player_ident(&mut self, row: OpaqueValue) -> i32 { row.a as i32 }
         fn get_team(&mut self, _m: ModuleSlot, _t: u32) -> Option<ModuleSlot> { Some(ModuleSlot("team")) }
         fn soldier_slots(&mut self, _m: ModuleSlot, _t: ModuleSlot) -> Vec<bool> {
             vec![true, true, false, false, false]
@@ -5153,19 +5094,6 @@ mod f3_landing_tests {
         }
         // 0x2f = 47（0x4c20b0 mov esi,0x2f）
         assert_eq!(MSG_UPCAST_FAILED.len(), 47);
-    }
-
-    /// `is_leader_local` 返回 bool：命中本地 id ⇒ true，扫完 ⇒ false。
-    ///
-    /// 真值来源：`0x4c2db9 mov bl,1` / `0x4c2e03 xor ebx,ebx` / `0x4c2e15 mov eax,ebx`。
-    #[test]
-    fn is_leader_local_returns_true_iff_a_local_id_is_in_the_player_table() {
-        let mut hit = FakeModules { local_ids: vec![7], rows: vec![3, 7], ..Default::default() };
-        assert!(SetupControlIntent::is_leader_local(&mut hit));
-        let mut miss = FakeModules { local_ids: vec![9], rows: vec![3, 7], ..Default::default() };
-        assert!(!SetupControlIntent::is_leader_local(&mut miss));
-        let mut none = FakeModules { local_ids: vec![], rows: vec![3], ..Default::default() };
-        assert!(!SetupControlIntent::is_leader_local(&mut none));
     }
 
     /// `update_name` 的节点名必须是 `PlayerNameLabel`（`0x4c1ef3` + 15 字节立即数）。

@@ -2109,3 +2109,24 @@ done
 "$P" tools/campaign_callbacks.py --history --check
 cargo test --offline --test client_connection_truth
 ```
+
+## 74. 准备页的房主、聊天与房名
+
+〔观测〕`tools/setup_messages_oracle.py` 在 Linux 镜像内先执行 `ready`、启动客户端，再经真实接收分派和后端订阅运行 21 帧 `process`（`0x4d3180`）直至返回。实验替代引擎、两个列表按钮与窗口尺寸，初始权限缓存设为未判定，省略 IP 标签，不创建队伍行。`fixtures/setup_messages_truth.jsonl` 记录了原始输入、玩家表顺序、本地列表、昵称缓存和引擎写入。
+
+- 19 帧可见时，`0x4d449d` 与 `0x4d4d30` 分别为列表按钮和房名框调用 `is_leader_local`。按钮仅在权限变化或缓存失效时刷新，房名框每个可见帧都会设置可编辑状态。`0x3b2d47..0x3b2d77` 还在处理 `add_bot` 时查同一个客户端，缺客户端时跳过弹窗。
+- `0x4c2b90` 的实参是客户端，`+0x40` 为模块容器。`0x4c2cdd` 求最小无符号连接号，`0x4c2d4a` 收集此连接的玩家，`0x4c2d5c` 只读第一人并在本地列表中查找。样本 `first-vs-min` 的同一连接下玩家顺序为 71、7，本地只登记 7，判定为假。不同散列种子可能改变顺序，回归分别覆盖固定原序和运行时实际桶序。
+- `0x4d4f73` 检查聊天重绘标志，隐藏时也会执行。13 次重绘从新到旧，共查了 103 次发送连接。`0x4d5215` 调同一收集器，`0x4d5222..0x4d5336` 再求最小玩家号，所以上述样本取 7 的名字。`0x4d5349..0x4d5489` 在缺失时缓存名字，含空字符串。颜色取当前最小玩家号，若仍有该玩家却查不到颜色，跳过整条。连接下已无玩家时，已缓存名字的消息采用 `0x1c2dca` 的灰色 `[128,128,128]`。只改名或改色未见触发重绘。
+- 〔逐位〕Rust 比对了 1,118 次富文本操作的序列、文本、字号、描边和颜色分量的 `f32` 位型，另核对每次清空和各条缓存名。字体大小用控件自身的宽度除以 50，零宽样本字号为 0。
+
+〔观测〕`tools/setup_room_live.py` 用同一份脚本驱动 Linux 原版与复原场景。两端从 Battle 进入 IP 加入页，连到回环测试房间。按 21 帧记录检查聊天解析文本、权限、可见性与添加电脑弹窗。对本地成员混合的那一帧只检查弹窗与当次房名框的权限一致。另测 9 次房名框状态，原版记录见 `fixtures/setup_titles.json`。房主的本地输入不会被每次 `GameNameInfo` 覆盖，非房主会在 `0x4d4de4` 收到最新房名，包括空串。切换可见性后，延迟回调通过 `0x4c49a0..0x4c49f1` 重新取当前房名。此实验未比较公网握手延迟、像素或服务端权限。
+
+```bash
+P=.reference/venv/bin/python
+for t in setup_control setup_messages setup_rows setup_chat setup_request play_text; do
+    "$P" "tools/${t}_oracle.py" --check
+done
+cargo test --offline --test setup_control_truth --test setup_rows_truth
+# 先导入 client 并部署扩展。此处用 Linux 临时网络命名空间限制自动发现。
+unshare --user --map-root-user --net sh -c 'ip link set lo up && python3 tools/setup_room_live.py --check'
+```

@@ -3542,7 +3542,6 @@ struct LiveCommandBusHost<'a> {
     live_client: Option<&'a LiveGameClient>,
     live_replay_paused: bool,
     logger: &'a mut GraphwarLogger,
-    is_leader_local: bool,
     actions: Vec<AppBridgeAction>,
     runtime_ops: Vec<RootRuntimeOp>,
 }
@@ -3801,10 +3800,9 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_is_leader_local(&self) -> bool {
-        if let Some(setup) = self.setup_control {
-            return setup.borrow().is_leader_local();
-        }
-        self.is_leader_local
+        // 0x3b2d47..0x3b2d77。只有 add_bot 取当前客户端，无客户端时不弹窗。
+        self.backend.borrow().client.as_ref()
+            .is_some_and(crate::graphwar_setup_control::GraphwarSetupControl::is_leader_local)
     }
 
     fn on_start_server(&mut self) {
@@ -4585,13 +4583,6 @@ impl GraphwarRootNode {
         if cmd.is_empty() {
             return VarArray::new();
         }
-        let is_leader_local = self
-            .live_client
-            .as_ref()
-            .map(|c| c.is_leader_local())
-            .or_else(|| self.setup_control.as_ref().map(|s| s.borrow().is_leader_local()))
-            .unwrap_or(true);
-
         let self_node = self.to_gd().upcast::<Node>();
         let ads_slot = self.ads_slot;
         let lan_listen_port = self.lan_listen_port;
@@ -4623,7 +4614,6 @@ impl GraphwarRootNode {
                 live_client: self.live_client.as_ref(),
                 live_replay_paused,
                 logger: &mut self.logger,
-                is_leader_local,
                 actions: Vec::new(),
                 runtime_ops: Vec::new(),
             };

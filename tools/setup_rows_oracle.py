@@ -13,8 +13,10 @@ from setup_control_oracle import Setup, DI, SI, DX, CX, R8
 
 
 class Rows(Setup):
-    def __init__(self):
-        super().__init__()
+    def __init__(self, missing=(), *, ready=False):
+        super().__init__(missing)
+        if ready:
+            self.ready_setup()
         self.start([])
         self.hook(0x3ac770, self.lookup)
         self.hook(0x4061a0, lambda _: 0)

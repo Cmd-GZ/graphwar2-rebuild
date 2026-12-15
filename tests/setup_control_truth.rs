@@ -1310,3 +1310,142 @@ fn registered_buttons_and_input_signals_match_original_client_queue_before_next_
         }
     }
 }
+
+/// Execute the same event batches as Linux 0x4d3180. The offline row order
+/// replays the observed hash seed. The real maps have their own RandomState.
+#[test]
+fn setup_messages_match_client_tables_cache_and_rich_text_ops() {
+    use gw2_rebuild::{
+        graphwar_event::GraphwarEvent,
+        graphwar_local_player_manager::GraphwarLocalPlayerManager,
+        graphwar_player_manager::GraphwarPlayerManager,
+        graphwar_remote_event_handler::ModuleContainerRemoteHost,
+        graphwar_setup_control::GraphwarSetupControl,
+    };
+    use serde::Deserialize;
+    use serde_json::{json, Value};
+
+    #[derive(Deserialize)]
+    struct Frame {
+        name: String,
+        events: Vec<GraphwarEvent>,
+        visible: bool,
+        width: f32,
+        pairs: Vec<(u32, u32)>,
+        local: Vec<u32>,
+        owners: Vec<Vec<u32>>,
+        leader: Vec<bool>,
+        disabled: Vec<bool>,
+        titles: Vec<String>,
+        cache: Vec<Option<String>>,
+        dirty: bool,
+        ops: Vec<Value>,
+    }
+
+    fn encode(op: &ChatOp) -> Value {
+        match op {
+            ChatOp::Clear => unreachable!("clear handled separately"),
+            ChatOp::PushFontSize(n) => json!(["font", n]),
+            ChatOp::PushOutlineSize(n) => json!(["outline_size", n]),
+            ChatOp::PushOutlineColor(c) | ChatOp::PushColor(c) => {
+                let tag = if matches!(op, ChatOp::PushColor(_)) { "color" } else { "outline_color" };
+                let [r, g, b, a] = c.map(f32::to_bits);
+                json!([tag, r, g, b, a])
+            }
+            ChatOp::AppendText(s) => json!(["append", s]),
+            ChatOp::Pop => json!(["pop"]),
+        }
+    }
+
+    let mut host = FakeSetupHost { game_name: "Graphwar Game".to_owned(), ..Default::default() };
+    let mut core = SetupControlCore::new();
+    core.ready(&mut host);
+    host.set_client(true);
+    let backend = host.backend.clone();
+    let mut backend = backend.borrow_mut();
+    let client = backend.client.as_mut().unwrap();
+    let players = client.get_module::<GraphwarPlayerManager>();
+    let local = client.get_module::<GraphwarLocalPlayerManager>();
+    let mut remote = ModuleContainerRemoteHost::new(
+        client.event_queue.clone(),
+        Rc::downgrade(&client.modules),
+    );
+    drop(backend);
+    let mut previous = None;
+    let mut observed_previous = None;
+    let mut total = 0;
+    for line in include_str!("../fixtures/setup_messages_truth.jsonl").lines() {
+        let f: Frame = serde_json::from_str(line).unwrap();
+        let step = &f.name;
+        total += 1;
+        host.visible_in_tree = f.visible;
+        host.control_size_x = f.width;
+        host.player_list_disabled_writes.clear();
+        host.room_name_editable_writes.clear();
+        host.room_name_text_writes.clear();
+        host.chat_ops.clear();
+        for event in f.events {
+            remote.dispatch_graphwar_event(event);
+            loop {
+                let next = host.backend.borrow_mut().client.as_mut().unwrap()
+                    .event_handler.process_next_event();
+                let Some((event, _)) = next else { break };
+                if let QueuedEvent::ChatMessage { entity_id, message } = event {
+                    core.on_chat_message_event(&mut host, Event::ChatMessage, entity_id, message);
+                }
+            }
+        }
+        // Keep the host's fallback lists empty so a snapshot cannot pass in place of a module query.
+        assert_eq!(players.borrow().players, f.pairs.iter().copied().collect(), "{step}");
+        assert_eq!(local.borrow().player_ids, f.local, "{step}");
+        assert_eq!(core.chat_dirty, f.dirty, "{step}");
+        let ids = f.owners.first().map(Vec::as_slice).unwrap_or_default();
+        let mut leader = false;
+        if f.visible {
+            let observed = is_leader_local_from_players(&f.pairs, &f.local);
+            assert_eq!(f.leader, [observed], "{step}");
+            assert_eq!(f.disabled, (observed_previous != Some(observed)).then_some(!observed)
+                .into_iter().collect::<Vec<_>>(), "{step}");
+            assert_eq!(f.titles, if observed { vec![] } else { vec!["Graphwar Game"] }, "{step}");
+            observed_previous = Some(observed);
+
+            let backend = host.backend.borrow();
+            let client = backend.client.as_ref().unwrap();
+            let order: Vec<_> = players.borrow().players.keys().copied()
+                .filter(|id| ids.contains(id)).collect();
+            assert_eq!(order.len(), ids.len());
+            leader = order.first().is_some_and(|id| f.local.contains(id));
+            assert_eq!(GraphwarSetupControl::is_leader_local(client), leader, "{step}");
+            if step == "first-vs-min" {
+                assert_eq!(ids, [71, 7]);
+                for id in &order {
+                    local.borrow_mut().player_ids = vec![*id];
+                    assert_eq!(GraphwarSetupControl::is_leader_local(client), *id == order[0]);
+                }
+                local.borrow_mut().player_ids = f.local;
+            } else {
+                assert_eq!(leader, observed, "{step}");
+            }
+        }
+        core.process(&mut host);
+        let editable: Vec<_> = f.visible.then_some(leader).into_iter().collect();
+        assert_eq!(host.room_name_editable_writes, editable, "{step}");
+        let disabled: Vec<_> = (f.visible && previous != Some(leader))
+            .then_some(!leader).into_iter().collect();
+        assert_eq!(host.player_list_disabled_writes, disabled, "{step}");
+        assert_eq!(host.room_name_text_writes, if f.visible && !leader {
+            vec!["Graphwar Game"]
+        } else { vec![] }, "{step}");
+        if f.visible {
+            previous = Some(leader);
+        }
+        assert_eq!(core.prev_is_leader_local, previous, "{step}");
+        assert!(!core.chat_dirty);
+        let cache: Vec<_> = core.chat_messages.iter().map(|m| m.cached_sender_name.clone()).collect();
+        assert_eq!(cache, f.cache, "{step}");
+        assert_eq!(host.chat_ops.first() == Some(&ChatOp::Clear), f.dirty, "{step}");
+        let ops: Vec<_> = host.chat_ops.iter().skip(usize::from(f.dirty)).map(encode).collect();
+        assert_eq!(ops, f.ops, "{step}");
+    }
+    assert_eq!(total, 21);
+}

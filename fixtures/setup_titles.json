@@ -1,0 +1,47 @@
+[
+  [
+    0,
+    true,
+    "Graphwar Game"
+  ],
+  [
+    1,
+    true,
+    "Graphwar Game"
+  ],
+  [
+    2,
+    true,
+    "local edit"
+  ],
+  [
+    3,
+    false,
+    "server"
+  ],
+  [
+    4,
+    false,
+    ""
+  ],
+  [
+    5,
+    false,
+    "visitor"
+  ],
+  [
+    6,
+    true,
+    "visitor"
+  ],
+  [
+    7,
+    true,
+    "visitor"
+  ],
+  [
+    8,
+    true,
+    "again"
+  ]
+]
