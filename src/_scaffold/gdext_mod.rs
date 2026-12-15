@@ -213,6 +213,10 @@ struct Gw2RebuildExtension;
 #[gdextension]
 unsafe impl ExtensionLibrary for Gw2RebuildExtension {
     fn on_stage_init(stage: InitStage) {
+        // Linux 0x420f3e / 0x420f75。gdext 在 Scene 首次加载时也会补调 Core。
+        if stage == InitStage::Core {
+            crate::graphwar_root_node::GraphwarRootNode::print_help_and_exit_if_requested();
+        }
         if matches!(stage, InitStage::MainLoop | InitStage::Scene) {
             super::bot_workers::WORKERS.start();
         }

@@ -171,7 +171,7 @@
 
 - **房间名来源**：`US Room 1/2/3` 等全球房间名不在二进制或 `.pck` 中，均由官方 broker 运行时下发〔观测〕。
 
-〔观测〕`GraphwarRootNode::user_args`（Android `0x3ab2bc`）保留首个 `--` 后的参数。`broker_address` 是字段名，长选项为 `--broker-address`。原版 Linux 2.0.60 的 `-- --help` 给出 `--broadcast-port` 默认 42968、`--logger-port` 默认 46868、`--server-port` 省略时由系统分配。前两个字段在填入默认值后必须有值，玩家可以省略这两个参数。五项字段的槽地址见 `fixtures/user_args_table.tsv`。目录、广播和本机服务端的按钮接线分别见[§47](06-verification.md#47-global-房间列表与启动参数)、[§50](06-verification.md#50-局域网广播器与大厅端口) 和 [§51](06-verification.md#51-本机服务端与房间广播)。
+〔观测〕`GraphwarRootNode::user_args`（Android `0x3ab2bc`）保留首个 `--` 后的参数。`broker_address` 是字段名，帮助页列出 `--broker-address`。五个选项都能用下划线别名，重复会导致整组回退。两端实测见[启动参数](06-verification.md#60-启动参数与崩溃报告)。原版 Linux 2.0.60 的 `-- --help` 给出 `--broadcast-port` 默认 42968、`--logger-port` 默认 46868、`--server-port` 省略时由系统分配。前两个字段在填入默认值后必须有值，玩家可以省略这两个参数。五项字段的槽地址见 `fixtures/user_args_table.tsv`。目录、广播和本机服务端的按钮接线分别见[§47](06-verification.md#47-global-房间列表与启动参数)、[§50](06-verification.md#50-局域网广播器与大厅端口) 和 [§51](06-verification.md#51-本机服务端与房间广播)。
 
 ---
 

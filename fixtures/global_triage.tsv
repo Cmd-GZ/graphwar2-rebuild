@@ -207,8 +207,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3b00d0	graphwar_root_node.rs::GraphwarRootNode::get_media_storage_path	0x760	0x754	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	3	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3b0830	graphwar_root_node.rs::GraphwarRootNode::process_button_pressed	0x4690	0x4688	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3b4ec0	graphwar_root_node.rs::GraphwarRootNode::request_permissions_result	0x3d0	0x3c8	src/graphwar_root_node.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x3b5290		0x100	0xff	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x3b5390		0x330	0x328	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x3b5290	graphwar_root_node.rs::GraphwarRootNode::print_help_and_exit_if_requested	0x100	0xff	src/graphwar_root_node.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x3b5290..0x3b538f，Android 0x3ab19c GraphwarRootNode::print_help_and_exit_if_requested，计于 0x3b5290，执行见 tools/root_args_oracle.py
+0x3b5390	graphwar_root_node.rs::GraphwarRootNode::user_args	0x330	0x328	src/graphwar_root_node.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x3b5390..0x3b56b8，Android 0x3ab2bc GraphwarRootNode::user_args，计于 0x3b5390，执行见 tools/root_args_oracle.py
 0x3b56c0	axis_drawer::?::_	0x250	0x24f	src/graphwar_root_node.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x3b5910	axis_drawer::?::_	0x1b0	0x1a6	src/graphwar_root_node.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x3b5ac0	graphwar_root_node.rs::_::__init::__inner_init	0x220	0x219	src/graphwar_root_node.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
@@ -2081,9 +2081,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4c5cb0	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0xb0	0xa9	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4c5d60	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0xb0	0xa9	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4c5e10		0x50	0x48	—	—	na:gdext-glue	str-godot	L3-str	2	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem）⇒ gdext 侧产物
-0x4c5e60		0x140	0x132	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4c5fa0		0x580	0x575	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x4c6520		0x480	0x480	—	—	real-missing	str-game	L3-str	1	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：https://graphwar.com/graphwar_II_ip.txtFailed to get global serv
+0x4c5e60	graphwar_crash_reporter.rs::GraphwarCrashReporter::clear_report	0x140	0x132	src/graphwar_crash_reporter.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x4c5e60..0x4c5f92，Android 0x4ca340 GraphwarCrashReporter::clear_report，计于 0x4c5e60，执行见 tools/crash_report_oracle.py
+0x4c5fa0	graphwar_crash_reporter.rs::GraphwarCrashReporter::send_pending_report	0x580	0x575	src/graphwar_crash_reporter.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x4c5fa0..0x4c6515，Android 0x4ca444 GraphwarCrashReporter::send_pending_report，计于 0x4c5fa0，执行见 tools/crash_report_oracle.py
+0x4c6520	graphwar_crash_reporter.rs::GraphwarCrashReporter::resolve_default_address	0x480	0x480	src/graphwar_crash_reporter.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x4c6520..0x4c69a0，Android 0x4ca8b4 GraphwarCrashReporter::resolve_default_address，计于 0x4c6520，执行见 tools/crash_report_oracle.py
 0x4c69a0		0x1a0	0x197	—	—	na:gdext-glue	prop:gdext	L4-prop	1	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x4c6b40		0x180	0x175	—	—	na:std-mono	prop:std	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
 0x4c6cc0		0x280	0x277	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem）⇒ gdext 侧产物

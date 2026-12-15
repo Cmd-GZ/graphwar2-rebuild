@@ -273,7 +273,7 @@ func run() -> void:
 	var external := "--public" in OS.get_cmdline_user_args()
 	if not external:
 		for arg in OS.get_cmdline_user_args():
-			if arg == "--broker-address" or arg.begins_with("--broker-address="):
+			if arg.get_slice("=", 0) in ["--broker-address", "--broker_address"]:
 				push_error("Remove --broker-address before running the loopback check")
 				quit(1)
 				return

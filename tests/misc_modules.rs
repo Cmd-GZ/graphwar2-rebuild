@@ -520,7 +520,7 @@ mod event_queue_tests {
 // ===========================================================================
 mod crash_tests {
     use super::backtracer::PanicLogHook;
-    use super::graphwar_crash_reporter::{self as cr, CrashReportTarget};
+    use super::graphwar_crash_reporter as cr;
 
     // ===================================================================
     // T73 真值表：`fixtures/test_expectation_truth4.tsv` 的 `R/*` 段
@@ -602,60 +602,8 @@ mod crash_tests {
         assert_eq!(cr::CRASH_REPORT_PORT as u64, 0xa7dc, "端口位型（mov w8,#0xa7dc）");
     }
 
-    /// ## 口径（T73 / 计划 D03）：下面六条是**推断，不是控制流证据**
-    ///
-    /// 六条断言的是我方 `resolve_default_address` 的**优先级顺序**（CLI > env > 全局地址 >
-    /// 待发）。真值侧的物证只有三样：①`port_is_42972` 钉住的**端口立即数**（两条
-    /// `mov w8,#0xa7dc`，`逐位`）；②`.rodata` 里 clap 的三条帮助串与三条失败串；
-    /// ③ 函数体里 `reqwest::blocking::get`（拉 `graphwar_ii_ip.txt`）与
-    /// `chrono::Utc::now`（时间戳）的调用。**优先级顺序本身**没有逐条读成证据
-    /// ⇒ 本组是**推断**，缺的是 `resolve_default_address` 里三条 `if`/`Option::or_else`
-    /// 链的逐条控制流（`0x4ca8b4..0x4cac88` 只读到了两条端口立即数附近的片段）。
-    #[test]
-    fn cli_wins_over_env_and_global() {
-        assert_eq!(
-            cr::resolve_default_address(Some("1.2.3.4:9000"), Some("5.6.7.8:9001"), Some("9.9.9.9")),
-            CrashReportTarget::Address("1.2.3.4:9000".into())
-        );
-    }
-
-    #[test]
-    fn env_is_second() {
-        assert_eq!(
-            cr::resolve_default_address(None, Some("5.6.7.8:9001"), Some("9.9.9.9")),
-            CrashReportTarget::Address("5.6.7.8:9001".into())
-        );
-    }
-
-    #[test]
-    fn global_address_gets_the_crash_port() {
-        // 帮助文本：the game's global server address is reused with CRASH_REPORT_PORT
-        assert_eq!(
-            cr::resolve_default_address(None, None, Some("9.9.9.9")),
-            CrashReportTarget::Address("9.9.9.9:42972".into())
-        );
-    }
-
-    #[test]
-    fn nothing_available_means_pending() {
-        assert_eq!(
-            cr::resolve_default_address(None, None, None),
-            CrashReportTarget::PendingWithoutAddress
-        );
-        assert_eq!(
-            cr::resolve_default_address(Some("  "), Some(""), None),
-            CrashReportTarget::PendingWithoutAddress
-        );
-    }
-
-    #[test]
-    fn address_without_port_gets_the_default() {
-        assert_eq!(
-            cr::resolve_default_address(Some("127.0.0.1"), None, None),
-            CrashReportTarget::Address("127.0.0.1:42972".into())
-        );
-    }
-
+    // 旧的环境变量优先级和补全裸 IP 假设已由原版执行否定。
+    // 目录、显式地址、发送与清空路径见 tests/crash_report_truth.rs。
     #[test]
     fn messages_are_the_ones_in_rodata() {
         assert!(cr::MESSAGES

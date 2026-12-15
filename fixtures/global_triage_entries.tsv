@@ -1,6 +1,8 @@
 # 已有直接执行证据的函数入口。规则见 global_triage_entry_plan.txt。Linux 地址按 ELF vaddr，end 为开区间上界。
 # hard 为此 FDE 内应有的 527 地址，— 表示没有。原版名与 Android 地址在 denom_outside.tsv 交叉核对。
 linux	end	android	module	owner	method	hard	probe
+0x3b5290	0x3b538f	0x3ab19c	graphwar_root_node	GraphwarRootNode	print_help_and_exit_if_requested	—	tools/root_args_oracle.py
+0x3b5390	0x3b56b8	0x3ab2bc	graphwar_root_node	GraphwarRootNode	user_args	—	tools/root_args_oracle.py
 0x3c2530	0x3c2bb9	0x3b5374	graphwar_shot_calculator	GraphwarShotCalculator	calculate_function	—	tools/sampler_oracle.py
 0x3c5c50	0x3c5f68	0x3b79a8	graphwar_shot_calculator	GraphwarShotCalculator	calculate_corrected_function	—	tools/sampler_oracle.py
 0x3c5f70	0x3c62a7	0x3b7c70	graphwar_shot_calculator	GraphwarShotCalculator	calculate_function_offset_str	—	tools/sampler_oracle.py
@@ -37,6 +39,9 @@ linux	end	android	module	owner	method	hard	probe
 0x4bf000	0x4bf086	0x4c439c	graphwar_audio_control	GraphwarAudioControl	set_hidden_muted	—	tools/audio_control_oracle.py
 0x4bf340	0x4bf3fc	0x4c46f4	graphwar_audio_control	GraphwarAudioControl	soldier_info_event	—	tools/audio_control_oracle.py
 0x4bf480	0x4bf541	0x4c488c	graphwar_audio_control	GraphwarAudioControl	entity_removed_event	—	tools/audio_control_oracle.py
+0x4c5e60	0x4c5f92	0x4ca340	graphwar_crash_reporter	GraphwarCrashReporter	clear_report	—	tools/crash_report_oracle.py
+0x4c5fa0	0x4c6515	0x4ca444	graphwar_crash_reporter	GraphwarCrashReporter	send_pending_report	—	tools/crash_report_oracle.py
+0x4c6520	0x4c69a0	0x4ca8b4	graphwar_crash_reporter	GraphwarCrashReporter	resolve_default_address	—	tools/crash_report_oracle.py
 0x4e05b0	0x4e0c18	0x43b400	axis_drawer	AxisDrawer	draw	—	tools/axis_drawer_oracle.py
 0x4eb450	0x4eb82b	0x444d2c	effect_drawer	EffectDrawer	step_effect	—	tools/effect_drawer_oracle.py
 0x4eb830	0x4eb920	0x44510c	math_function	MathFunction	remove_offset	0x4eb86a	tools/function_token_oracle.py

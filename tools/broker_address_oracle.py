@@ -14,19 +14,8 @@ from unicorn.x86_const import (
 from linux_oracle import LinuxOracle, ROOT, fixture_mode, jsonl
 
 
-class Broker(LinuxOracle):
-    def __init__(self):
-        super().__init__()
-        self.hook(0x461680, self.get)
-        self.hook(self.rq(0x9bbd50), self.text)
-        self.hook(self.rq(0x9bafd0), self.connect)
-        # No real reqwest Response/Error or io::Error was constructed.
-        for addr in (0x45e5d0, 0x45f0a0, 0x43c800, self.rq(0x9ba768), self.rq(0x9ba770)):
-            self.hook(addr, lambda _: None)
-        self.hook(self.rq(0x9ba718), lambda uc: self.wr(uc.reg_read(DI), struct.pack('<3Q', 0, 1, 0)))
-        self.trace(0x4581d0, lambda uc, pc: self.events.append('resolve'))
-        self.trace(0x502700, lambda uc, pc: self.events.append('trim'))
-        self.trace(self.rq(0x9ba618), lambda uc, pc: self.events.append('parse'))
+class Directory(LinuxOracle):
+    """Shared in-memory I/O at the request, response and connect boundaries."""
 
     def get(self, uc):
         self.events.append('get')
@@ -45,7 +34,7 @@ class Broker(LinuxOracle):
             self.wr(ptr, raw)
         self.wr(result, struct.pack('<3Q', len(raw), ptr, len(raw)))
 
-    def connect(self, uc):
+    def record_target(self, uc):
         self.events.append('connect')
         raw = self.rd(uc.reg_read(SI), 32)
         if raw[:2] == b'\0\0':
@@ -57,6 +46,24 @@ class Broker(LinuxOracle):
             zone = f'%{scope}' if scope else ''
             host = f'[{ipaddress.IPv6Address(raw[4:20])}{zone}]'
         self.row.update(target=f'{host}:{port}', seconds=uc.reg_read(DX), nanos=uc.reg_read(CX))
+
+
+class Broker(Directory):
+    def __init__(self):
+        super().__init__()
+        self.hook(0x461680, self.get)
+        self.hook(self.rq(0x9bbd50), self.text)
+        self.hook(self.rq(0x9bafd0), self.connect)
+        # No real reqwest Response/Error or io::Error was constructed.
+        for addr in (0x45e5d0, 0x45f0a0, 0x43c800, self.rq(0x9ba768), self.rq(0x9ba770)):
+            self.hook(addr, lambda _: None)
+        self.hook(self.rq(0x9ba718), lambda uc: self.wr(uc.reg_read(DI), struct.pack('<3Q', 0, 1, 0)))
+        self.trace(0x4581d0, lambda uc, pc: self.events.append('resolve'))
+        self.trace(0x502700, lambda uc, pc: self.events.append('trim'))
+        self.trace(self.rq(0x9ba618), lambda uc, pc: self.events.append('parse'))
+
+    def connect(self, uc):
+        self.record_target(uc)
         # Return an I/O error once the requested destination is captured.
         self.wr(uc.reg_read(DI), struct.pack('<2Q', 1, 0))
 

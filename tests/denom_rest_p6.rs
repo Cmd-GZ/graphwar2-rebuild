@@ -15,7 +15,7 @@
 use gw2_rebuild::graphwar_computer_player_manager::computer_function_thread;
 use gw2_rebuild::graphwar_play_screen_control::{DebugLabelSink, GraphwarPlayScreenControl};
 use gw2_rebuild::graphwar_root_node::{
-    print_help_and_exit_if_requested, show_pop_up, HelpOutcome, PopUpHost, CLAP_ERROR_INNER_SIZE,
+    classify_cli_error, show_pop_up, HelpOutcome, PopUpHost, CLAP_ERROR_INNER_SIZE,
     CLAP_ERROR_KIND_OFFSET, CLAP_PRINT_KINDS_EQ, CLAP_PRINT_KINDS_MASK,
     POPUP_TABLE_ITEMS_OFFSET, POPUP_TABLE_STRIDE,
 };
@@ -106,15 +106,15 @@ fn help_predicate_is_or_two_equals_fourteen() {
     assert_eq!(CLAP_ERROR_INNER_SIZE, 0xe0);
 
     // 解析成功 ⇒ Proceed（0x3ab1c8 的非 Err 臂）
-    assert_eq!(print_help_and_exit_if_requested(None), HelpOutcome::Proceed);
+    assert_eq!(classify_cli_error(None), HelpOutcome::Proceed);
 
     // (kind|2)==14 的两个取值 ⇒ 打印并退出
     assert_eq!(
-        print_help_and_exit_if_requested(Some(0x0e)),
+        classify_cli_error(Some(0x0e)),
         HelpOutcome::PrintedAndExited
     );
     assert_eq!(
-        print_help_and_exit_if_requested(Some(0x0c)),
+        classify_cli_error(Some(0x0c)),
         HelpOutcome::PrintedAndExited,
         "0x0c | 0x2 = 0x0e ⇒ 同一臂"
     );
@@ -122,7 +122,7 @@ fn help_predicate_is_or_two_equals_fourteen() {
     // 其它 kind ⇒ 走 drop_in_place<ErrorInner> + dealloc(0xe0,8) 那条路（Proceed）
     for kind in [0u8, 1, 2, 3, 0x0d, 0x0f, 0xff] {
         assert_eq!(
-            print_help_and_exit_if_requested(Some(kind)),
+            classify_cli_error(Some(kind)),
             HelpOutcome::Proceed,
             "kind={kind:#x} 不该进打印臂"
         );

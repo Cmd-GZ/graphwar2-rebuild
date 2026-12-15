@@ -37,10 +37,13 @@
 //! HTTP 的**报文格式**本轮未读出（响应头/正文模板都在 `process` 里，
 //! 需要逐条解 `tiny_http::Response` 的构造），标 `未知`。
 
+/// Linux 0x3a24c8，帮助文本与无参数分支均为 46868。
+pub const DEFAULT_LOGGER_PORT: u16 = 46868;
+
 /// clap 里的端口选项名（`逐位`：`.rodata` 的 clap 定义块）。
 pub const CLI_ARG_SNAKE: &str = "logger_port";
-/// 环境变量名（同块）。
-pub const ENV_VAR: &str = "LOGGER_PORT";
+/// 命令行帮助中的值占位符。
+pub const CLI_VALUE_NAME: &str = "LOGGER_PORT";
 /// 命令行风格写法（同块）。
 pub const CLI_ARG_KEBAB: &str = "logger-port";
 /// clap 帮助原文（`逐位`）。
@@ -48,15 +51,14 @@ pub const CLI_HELP: &str = "Port used for the debug logger";
 
 /// 日志端点。原版持有 `Rc<RefCell<GraphwarLogger>>`（全局 `GLOBAL_LOGGER`），
 /// 本 crate 只还原**数据面**（`log` 塞一行 / `process` 取走），
-/// 不引 `tiny_http`（本 crate 无第三方依赖，见 `Cargo.toml`）。
+/// 调试用 HTTP 服务未接入。
 ///
 /// `逐位`：`log` 的目标是 `Vec<OsString>`（`RawVec<OsString>::grow_one`）。
 /// 这里用 `Vec<String>`：语义相同（一行一条），类型差一档并已在文档标注。
 #[derive(Debug, Default)]
 pub struct GraphwarLogger {
     pending: Vec<String>,
-    /// 监听端口；原版由 clap 的 `logger_port` 决定（未给则系统挑空闲端口，
-    /// 见帮助文本里的 `server-port` 同理表述）。
+    /// clap 的 `logger_port`，省略时使用 [`DEFAULT_LOGGER_PORT`]。
     pub port: u16,
 }
 

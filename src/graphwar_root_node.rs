@@ -3050,7 +3050,7 @@ use crate::graphwar_function_input::{GraphwarFunctionInput, InputTurn};
 use crate::graphwar_game_client::GraphwarGameClient;
 use crate::graphwar_game_client::live_runtime::{LiveClientMode, LiveGameClient};
 use crate::graphwar_game_server::ServerThreadConfig;
-use crate::graphwar_lan_broadcaster_v6::{local_broadcast_address, DEFAULT_BROADCAST_PORT};
+use crate::graphwar_lan_broadcaster_v6::local_broadcast_address;
 use crate::graphwar_lan_vbox::{LiveLanVBoxBinding, RoomSnapshot};
 use crate::graphwar_level_manager::GraphwarLevelManager;
 use crate::graphwar_lobby_control::godot_host::LiveLobbyControl;
@@ -5853,55 +5853,37 @@ impl GraphwarRootNode {
 
 }
 
-/// 只读 user_args 交给游戏的选项。原版长名见 CLI_ARG_TABLE。
-fn initial_port(args: &[String], key: &str) -> Option<u16> {
-    for (i, arg) in args.iter().enumerate().skip(1) {
-        let value = if arg == key {
-            args.get(i + 1).map(String::as_str)
-        } else {
-            arg.strip_prefix(key).and_then(|s| s.strip_prefix('='))
-        };
-        if let Some(raw) = value {
-            return raw.parse().ok();
-        }
-    }
-    None
-}
-
-fn initial_broadcast_port(args: &[String]) -> u16 {
-    initial_port(args, "--broadcast-port").unwrap_or(DEFAULT_BROADCAST_PORT)
+/// 自建测试工具使用同一个引擎分隔符，不把工具的参数交给游戏解析器。
+fn initial_options(mut argv: Vec<String>) -> (super::StartupOptions, bool) {
+    let before = argv.len();
+    argv.retain(|arg| {
+        arg != "--selftest" && arg != "--dump-tree" && !arg.starts_with("--shots=")
+    });
+    let diagnostic = before != argv.len();
+    let options = super::Args::startup_from(argv, |line, message| {
+        println!("[{}] src/graphwar_root_node.rs:{line} - {message}", chrono::Utc::now());
+    });
+    (options, diagnostic)
 }
 
 /// 正常桌面沿用原版目录。分析与回归脚本默认离线，可显式选择环回服务器。
-/// 只扫描 user_args 已截取的首个 `--` 之后部分，名称来自 CLI_ARG_TABLE。
 fn initial_broker_endpoint(
-    args: &[String],
+    address: Option<std::net::SocketAddr>,
     configured: Option<&str>,
     directory: Option<&str>,
-    headless: bool,
+    offline: bool,
 ) -> Option<BrokerEndpoint> {
-    let direct = |s: &str| s.trim().parse().ok().map(BrokerEndpoint::Direct);
-    for (i, arg) in args.iter().enumerate().skip(1) {
-        if arg == "--broker-address" {
-            return direct(args.get(i + 1)?);
-        }
-        if let Some(value) = arg.strip_prefix("--broker-address=") {
-            return direct(value);
-        }
+    if let Some(address) = address {
+        return Some(BrokerEndpoint::Direct(address));
     }
     if let Some(s) = configured {
         // 旧脚本可用空串或 off 禁止外连，错误的覆盖值也不触发公网查询。
-        return direct(s);
+        return s.trim().parse().ok().map(BrokerEndpoint::Direct);
     }
     if let Some(url) = directory {
         return (!url.trim().is_empty()).then(|| BrokerEndpoint::Directory(url.trim().to_owned()));
     }
-    if headless || args.iter().any(|arg| {
-        arg == "--selftest" || arg == "--dump-tree" || arg.starts_with("--shots=")
-    }) {
-        return None;
-    }
-    Some(BrokerEndpoint::Directory(DEFAULT_BROKER_URL.to_owned()))
+    (!offline).then(|| BrokerEndpoint::Directory(DEFAULT_BROKER_URL.to_owned()))
 }
 
 #[godot_api]
@@ -5916,12 +5898,12 @@ impl INode for GraphwarRootNode {
         let (button_tx, button_rx) = mpsc::channel();
         let (lan_connect_tx, lan_connect_rx) = mpsc::channel();
         let (function_tx, function_rx) = mpsc::channel();
-        let argv = crate::graphwar_root_node::user_args();
+        let (options, diagnostic) = initial_options(Self::user_args());
         let broker_endpoint = initial_broker_endpoint(
-            &argv,
+            options.broker_address,
             std::env::var("GW2_BROKER_ADDR").ok().as_deref(),
             std::env::var("GW2_BROKER_URL").ok().as_deref(),
-            DisplayServer::singleton().get_name().to_string() == "headless",
+            diagnostic || DisplayServer::singleton().get_name().to_string() == "headless",
         );
         Self {
             base,
@@ -5944,12 +5926,12 @@ impl INode for GraphwarRootNode {
             replay_events_rx: None,
             replay_path_rx: None,
             last_selected_replay_path: String::new(),
-            lan_listen_port: initial_broadcast_port(&argv),
+            lan_listen_port: options.broadcast_port,
             broker_endpoint,
             audio_tick: 0,
             audio_plays: Vec::new(),
             manual_audio_functions: Vec::new(),
-            requested_server_port: initial_port(&argv, "--server-port"),
+            requested_server_port: options.server_port,
             live_client: None,
             play_plane: None,
             plane_events: Default::default(),
@@ -5978,7 +5960,7 @@ impl INode for GraphwarRootNode {
             ready_calls: 0,
             process_calls: 0,
             visibility_writes: 0,
-            logger: GraphwarLogger::new(0),
+            logger: GraphwarLogger::new(options.logger_port),
             last_queried: GString::new(),
             last_command: GString::new(),
         }
@@ -8257,7 +8239,7 @@ mod tests {
     fn broadcast_port_is_read_after_the_engine_separator() {
         let port = |args: &[&str]| {
             let argv = crate::graphwar_root_node::user_args_from(args.iter().map(|s| s.to_string()));
-            initial_broadcast_port(&argv)
+            initial_options(argv).0.broadcast_port
         };
         assert_eq!(port(&["game"]), 42968);
         assert_eq!(port(&["game", "--broadcast-port", "65432"]), 42968);
@@ -8270,7 +8252,7 @@ mod tests {
     fn requested_server_port_keeps_zero_separate_from_no_argument() {
         let parse = |args: &[&str]| {
             let argv = crate::graphwar_root_node::user_args_from(args.iter().map(|s| s.to_string()));
-            initial_port(&argv, "--server-port")
+            initial_options(argv).0.server_port
         };
         assert_eq!(parse(&["game", "--server-port=42"]), None);
         assert_eq!(parse(&["game", "--", "--broadcast-port", "42"]), None);
@@ -8282,7 +8264,8 @@ mod tests {
     fn broker_source_is_selected_before_entering_the_lobby() {
         let endpoint = |args: &[&str], cfg: Option<&str>, url: Option<&str>, headless| {
             let argv = crate::graphwar_root_node::user_args_from(args.iter().map(|s| s.to_string()));
-            initial_broker_endpoint(&argv, cfg, url, headless)
+            let (options, diagnostic) = initial_options(argv);
+            initial_broker_endpoint(options.broker_address, cfg, url, headless || diagnostic)
         };
         let directory = BrokerEndpoint::Directory(DEFAULT_BROKER_URL.to_owned());
         assert_eq!(endpoint(&["game"], None, None, false), Some(directory.clone()));
@@ -8381,7 +8364,7 @@ pub use node_class::*;
 //
 // 这两条与 `user_args` 一起是 T97/T105 挂在「分母外真缺」里的 3 条（`fixtures/gap_rootnode.tsv`、
 // `fixtures/denom_outside.tsv`）。三条体内都**没有** `panic::Location` ⇒ 527 分母看不见。
-// 本轮落 2 条；`user_args` 见本节末尾的「未落」说明（依赖 5752 B 的 clap derive 展开）。
+// T113 后续核验及实际命令行入口见 §11 和 tools/root_args_oracle.py。
 // ---------------------------------------------------------------------------
 
 /// 弹窗节点表在根节点里的字段偏移：`+0x18` 的 `items`、`+0x20` 的 hasher（hashbrown 形状）。
@@ -8467,9 +8450,7 @@ pub const CLAP_PRINT_KINDS_MASK: u8 = 0x2;
 ///
 /// 档位：**观测**（`0x3ab1e0 cmp w8, #0xe`）。
 ///
-/// ⇒ 判据是 **`(kind | 0x2) == 0xe`**，即 `kind ∈ {0xc, 0xe}` 两个取值走"打印并退出"臂
-/// （clap 4 的 `DisplayHelp` / `DisplayVersion` 两个 kind 恰好落在这两个值上 ——
-/// "哪两个枚举变体"这一步是**推断**，二进制只给出这两个数）。
+/// Linux 0x3b52bb 观测帮助为 0x0c、版本为 0x0e。见 fixtures/root_args_truth.jsonl。
 pub const CLAP_PRINT_KINDS_EQ: u8 = 0x0e;
 
 /// `clap_builder::error::ErrorInner` 的大小：**224 字节**（`0xe0`）、对齐 8。
@@ -8486,36 +8467,13 @@ pub enum HelpOutcome {
     PrintedAndExited,
 }
 
-/// `GraphwarRootNode::print_help_and_exit_if_requested`（arm64 **`0x3ab19c`** / **288** B）：
-    /// 命令行解析的"**`--help` / `--version` 就打印并退出**"那一支。
-    ///
-    /// 逐条指令：
-    ///
-    /// ```text
-    /// 0x3ab1b0  bl GraphwarRootNode::user_args            ; 取 argv（见「未落」）
-    /// 0x3ab1bc  bl clap_builder::derive::Parser::try_parse_from
-    /// 0x3ab1c8  cmp x1, -0x7fff…ffff                      ; Result 判别字 ⇒ 只看 Err 臂
-    /// 0x3ab1d4  ldrb w8, [error + 0xdd]                    ; ErrorKind
-    /// 0x3ab1dc  orr  w8, w8, #0x2
-    /// 0x3ab1e0  cmp  w8, #0xe  ; b.eq 0x3ab258             ; (kind|2)==14 ⇒ 是 help/version
-    /// 0x3ab258  bl clap_builder::error::Error::print       ; 打印用法/版本
-    /// 0x3ab264  bl std::io::stdio::stdout
-    /// 0x3ab270  bl std::io::Stdout::flush
-    /// 0x3ab27c  bl fflush@plt ; 0x3ab284 bl _exit@plt      ; **进程退出码 0**
-    /// ```
-    ///
-    /// 不是那一支时：`0x3ab1e8` 起依次 `drop_in_place<ErrorInner>` + `dealloc(0xe0, 8)` 并返回。
-    ///
-    /// 档位：**观测**（判定式、打印、flush、`_exit(0)` 全部指到指令）。
-    /// 参数：本层收 `Err` 臂的 `ErrorKind` 字节（`None` = 解析成功、没有 error）。
-pub fn print_help_and_exit_if_requested(error_kind: Option<u8>) -> HelpOutcome {
+/// 原版错误字节的独立判据。运行时使用 clap 的枚举，不读取库的私有布局。
+pub fn classify_cli_error(error_kind: Option<u8>) -> HelpOutcome {
     let Some(kind) = error_kind else {
         return HelpOutcome::Proceed; // 0x3ab1c8 的非 Err 臂
     };
     // 0x3ab1dc + 0x3ab1e0 的判据：**或上 0x2 再比 0xe**
     if (kind | CLAP_PRINT_KINDS_MASK) == CLAP_PRINT_KINDS_EQ {
-        // 0x3ab258 → 0x3ab284：打印后 _exit(0)；本层只描述"打印并退出"这件事，
-        // 真正的 `_exit` 由进程入口做（测试里不能真的退出）。
         HelpOutcome::PrintedAndExited
     } else {
         HelpOutcome::Proceed
@@ -8527,16 +8485,8 @@ pub fn print_help_and_exit_if_requested(error_kind: Option<u8>) -> HelpOutcome {
 // 11. `user_args` 与命令行参数表（2026-11-28 T113 落码）
 // ---------------------------------------------------------------------------
 //
-// §10 末尾那条「**未落**：`user_args`」是 T109 的登记（缺 clap 依赖 + 5752 B derive 展开
-// 读不通）。本轮把这条前提**证伪**并落掉：
-//
-// * `_<graphwar_root_node::Args as clap_builder::derive::Args>::augment_args` 在 arm64
-//   `.symtab` 里是**独立符号**（`0x3b0bd8` / **5752** B，正好是 T109 记的那个字节数）；
-// * `user_args`（`0x3ab2bc` / **672** B）里**一条 clap builder 调用都没有** —— 它只做
-//   「取命令行」这一件事，用的全是 `std`（`std::env::args` / `Vec<String>` / `String::clone`）；
-// * 那 5752 B 的 builder 链属 `clap_builder`，**不是**游戏业务逻辑 ⇒ 按 §0.3 只登记
-//   （不引 clap 依赖硬翻译），登记结果见 [`CLI_ARG_TABLE`] 与
-//   `fixtures/user_args_table.tsv`（每条的 `.rodata` 槽地址 + 长度）。
+// Android 0x3ab2bc 仅负责分隔和复制。派生体 0x3b0bd8（5752 B）交给
+// clap 生成，选项来源见 fixtures/user_args_table.tsv。
 //
 // # `user_args` 逐条指令（arm64 `0x3ab2bc`）
 //
@@ -8557,7 +8507,7 @@ pub fn print_help_and_exit_if_requested(error_kind: Option<u8>) -> HelpOutcome {
 // （命中即跳进构造臂，不再扫）。
 //
 // 例如没有前导分隔符时，`--broker-address …` 不会到达解析器。长选项为连字符，
-// `broker_address` 是解析器内部的 id，参照 fixtures/user_args_table.tsv。
+// `broker_address` 同时也是可用别名，见 fixtures/root_args_truth.jsonl。
 
 /// 合成 argv[0]：**`"graphwar"`**（8 字节，`0x3ab3a0`–`0x3ab3b8` 的四条 `movk` 拼出
 /// `0x7261_7768_7061_7267`，`0x3ab3c0 str x8,[x0]` 写进新分配的首元素）。
@@ -8593,15 +8543,94 @@ where
     out
 }
 
-/// `GraphwarRootNode::user_args`（arm64 **`0x3ab2bc`** / **672** B）：取进程命令行。
-///
-/// 逐条指令见本节开头。档位：**观测**（取值来源 `std::env::args`、分隔符与合成 argv[0] 都指到指令）。
-///
-/// ⚠️ 原版是 `GraphwarRootNode` 的方法但**不碰 `self`**（`0x3ab2e0 mov x20,x0` 存了 self 之后
-/// 再没读过）⇒ 本层落成**无参自由函数**，语义不变。
-pub fn user_args() -> Vec<String> {
-    // 0x3ab2e4 bl std::env::args
-    user_args_from(std::env::args())
+/// Android 0x3b0bd8/0x3b2250 的 clap 派生体。五个隐藏别名都由 Linux
+/// 0x3aab20 实测接受，长名和帮助文本参照 `CLI_ARG_TABLE`。
+#[derive(Debug, clap::Parser)]
+#[command(name = CLI_COMMAND_NAME, version = CLI_VERSION, about = CLI_COMMAND_NAME)]
+pub struct Args {
+    #[arg(long, alias = CLI_ARG_TABLE[0].id, help = CLI_ARG_TABLE[0].help)]
+    pub broker_address: Option<String>,
+    #[arg(long, alias = CLI_ARG_TABLE[1].id, help = CLI_ARG_TABLE[1].help,
+          default_value_t = crate::graphwar_lan_broadcaster_v6::DEFAULT_BROADCAST_PORT)]
+    pub broadcast_port: u16,
+    #[arg(long, alias = CLI_ARG_TABLE[2].id, help = CLI_ARG_TABLE[2].help,
+          default_value_t = crate::graphwar_logger::DEFAULT_LOGGER_PORT)]
+    pub logger_port: u16,
+    #[arg(long, alias = CLI_ARG_TABLE[3].id, help = CLI_ARG_TABLE[3].help)]
+    pub server_port: Option<u16>,
+    #[arg(long, alias = CLI_ARG_TABLE[4].id, help = CLI_ARG_TABLE[4].help)]
+    pub crash_report_address: Option<String>,
+}
+
+/// Linux 0x3a27c6 时仍在栈和寄存器中的五个值，类型名为复原端所加。
+#[derive(Debug, PartialEq, Eq)]
+pub struct StartupOptions {
+    pub broker_address: Option<std::net::SocketAddr>,
+    pub broadcast_port: u16,
+    pub logger_port: u16,
+    pub server_port: Option<u16>,
+    pub crash_report_address: Option<std::net::SocketAddr>,
+}
+
+impl Args {
+    /// 根节点初始化时再次解析。clap 报错整组回退，两个 SocketAddr 各自失败。
+    pub fn startup_from(argv: Vec<String>, mut log: impl FnMut(u32, String)) -> StartupOptions {
+        use clap::Parser;
+        let args = Self::try_parse_from(argv).unwrap_or_else(|error| {
+            log(1215, format!("Failed to parse command line arguments: {error}"));
+            // 0x3a24af..0x3a24d3
+            Self {
+                broker_address: None,
+                broadcast_port: crate::graphwar_lan_broadcaster_v6::DEFAULT_BROADCAST_PORT,
+                logger_port: crate::graphwar_logger::DEFAULT_LOGGER_PORT,
+                server_port: None,
+                crash_report_address: None,
+            }
+        });
+        // 0x3a2564 / 0x3a26af。与在线目录内容的解析不同，此处没有 trim。
+        let mut socket = |line, name: &str, input: Option<String>| {
+            input.and_then(|value| match value.parse() {
+                Ok(addr) => Some(addr),
+                Err(_) => {
+                    log(line, format!("Failed to parse --{name}: {value}."));
+                    None
+                }
+            })
+        };
+        StartupOptions {
+            broker_address: socket(1223, "broker_address", args.broker_address),
+            broadcast_port: args.broadcast_port,
+            logger_port: args.logger_port,
+            server_port: args.server_port,
+            crash_report_address: socket(1234, "crash_report_address", args.crash_report_address),
+        }
+    }
+}
+
+impl GraphwarRootNode {
+    /// Android 0x3ab2bc / Linux 0x3b5390。保留首个分隔符之后的所有参数。
+    pub fn user_args() -> Vec<String> {
+        user_args_from(std::env::args())
+    }
+
+    /// Android 0x3ab19c / Linux 0x3b5290。只处理主动请求的帮助、版本。
+    /// 其他解析错误留给创建根节点时的第二次解析，首次解析不打印它们。
+    pub fn print_help_and_exit_if_requested() {
+        use clap::{error::ErrorKind, Parser};
+        use std::io::Write;
+        if let Err(error) = Args::try_parse_from(Self::user_args()) {
+            if matches!(error.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) {
+                let _ = error.print();
+                let _ = std::io::stdout().flush();
+                // SAFETY: fflush(NULL) 刷新所有 C 输出流，随后按原版 0x3b5370
+                // 直接退出进程。调用点在 Core，尚未创建游戏节点和后台线程。
+                unsafe {
+                    libc::fflush(std::ptr::null_mut());
+                    libc::_exit(0);
+                }
+            }
+        }
+    }
 }
 
 /// 一条 CLI 参数的实测规格。
@@ -8627,8 +8656,7 @@ pub struct CliArgSpec {
 ///
 /// 档位：**观测**（id / long / value_name / help 四条串各有 `.rodata` 槽地址与长度，
 /// `from_arg_matches_mut` 的 `try_remove_one` 长度、`Error::raw` 次数、`Arg::value_parser`
-/// 的 `ValueParserFactory` 单态类型都互相对上）；只有 `required` 与 `value_name` 的**逐条配对**
-/// 是**推断**（见下）。
+/// 的 `ValueParserFactory` 单态类型都互相对上）。五个显示名与默认值另经 Linux 帮助输出核验。
 ///
 /// 取证链（arm64）：
 /// * `augment_args` **`0x3b0bd8`** / 5752 B：5 次 `Arg::value_names`、3 次
@@ -8760,7 +8788,7 @@ mod user_args_tests {
     /// 真进程 argv 也必须走同一条规则（本测试跑在 `cargo test` 里，argv 里没有 `--`）。
     #[test]
     fn real_argv_starts_with_the_synthesized_name() {
-        let got = user_args();
+        let got = GraphwarRootNode::user_args();
         assert_eq!(got.first().map(String::as_str), Some("graphwar"));
         assert!(!got.is_empty());
     }

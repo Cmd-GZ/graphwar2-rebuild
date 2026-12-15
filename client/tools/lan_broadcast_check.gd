@@ -62,9 +62,13 @@ func exercise() -> void:
 	await button("LocalButton")
 	var port: int = main.call("lan_port")
 	var requested := 42968
-	for arg in OS.get_cmdline_user_args():
-		if arg.begins_with("--broadcast-port="):
-			requested = int(arg.get_slice("=", 1))
+	var args := OS.get_cmdline_user_args()
+	for i in args.size():
+		var key := args[i].replace("_", "-")
+		if key.begins_with("--broadcast-port="):
+			requested = int(args[i].get_slice("=", 1))
+		elif key == "--broadcast-port" and i + 1 < args.size():
+			requested = int(args[i + 1])
 	if not check(port > 0 and (requested == 0 or requested == port), "Battle binds requested port"):
 		return
 	check(not main.call("broker_browsing"), "directory deliberately off")

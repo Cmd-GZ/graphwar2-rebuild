@@ -28,15 +28,44 @@ def listener():
 
 def check_help(home):
     exe = Path(frames.GAME_DIR).resolve() / "Graphwar.x86_64"
-    result = subprocess.run(
-        [exe, "--headless", "--", "--help"], cwd=exe.parent, timeout=15, check=True,
-        env={**os.environ, "XDG_DATA_HOME": str(home / "data"),
-             "XDG_CONFIG_HOME": str(home / "config"), "XDG_CACHE_HOME": str(home / "cache")},
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-    )
-    for expected in ("--broker-address <BROKER_ADDRESS>", "--broadcast-port <BROADCAST_PORT>", "[default: 42968]", "[default: 46868]"):
-        if expected not in result.stdout:
-            raise ValueError(f"original help lacks {expected}")
+    env = {**os.environ, "HOME": str(home), "NO_COLOR": "1", "XDG_DATA_HOME": str(home / "data"),
+           "XDG_CONFIG_HOME": str(home / "config"), "XDG_CACHE_HOME": str(home / "cache")}
+    commands = ([exe], [Path(frames.GODOT).resolve(), "--path", frames.CLIENT])
+    for flag in ("--help", "-h", "--version", "-V"):
+        outputs = []
+        for command in commands:
+            result = subprocess.run(command + ["--headless", "--", flag],
+                                    cwd=command[0].parent, timeout=15, check=True, env=env,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            banner, _, body = result.stdout.partition(b"\n")
+            if not banner.startswith(b"Initialize godot-rust ") or result.stderr:
+                raise ValueError(f"unexpected startup output for {flag}: {banner!r} {result.stderr!r}")
+            outputs.append(body)
+        if outputs[0] != outputs[1]:
+            raise ValueError(f"output differs for {flag}: {outputs!r}")
+        if flag in ("--help", "-h"):
+            for fragment in (b"--broker-address <BROKER_ADDRESS>", b"--broadcast-port <BROADCAST_PORT>",
+                             b"[default: 42968]", b"[default: 46868]"):
+                if fragment not in outputs[0]:
+                    raise ValueError(f"help lacks {fragment}")
+        elif outputs[0] != b"Graphwar II 0.1.0\n":
+            raise ValueError(f"unexpected CLI version: {outputs[0]!r}")
+        print(f"{flag}: identical {len(outputs[0])} bytes after godot-rust banner, exit 0", flush=True)
+
+
+def focus_menu(env, window):
+    # Xvfb has no window manager. Without focus a first press may only hover.
+    frames.run(["xdotool", "windowfocus", "--sync", window], env, check=True)
+    frames.xdo(env, "mousemove", "10", "10")
+    end = time.monotonic() + 15
+    while time.monotonic() < end:
+        # At 1920x1160 this is the left side of the unhovered Battle button.
+        rgb = subprocess.check_output(["import", "-window", window, "-crop", "1x1+1005+613",
+                                       "-depth", "8", "rgb:-"], env=env, timeout=5)
+        if rgb == bytes((26, 59, 45)):
+            return
+        time.sleep(0.2)
+    raise RuntimeError(f"Battle button not ready, last pixel: {tuple(rgb)}")
 
 
 def observe(broker, proxy):
@@ -65,14 +94,25 @@ def lan_port(port, occupied=False):
             raise RuntimeError(f"LAN UDP port {port} is still free after Battle")
         return udp.getsockname()[1]
 
+
+DEFAULT_PORT = {"before", "repeated"}
+DIRECTORY = DEFAULT_PORT | {"bad_address"}
+
+
 def probe(side, style, display, home):
     with listener() as broker, listener() as proxy:
         address = "127.0.0.1:%d" % broker.getsockname()[1]
         custom = lan_port(0)
-        port = 42968 if style == "before" else custom
+        port = 42968 if style in DEFAULT_PORT else custom
         args = ["--broker-address", address, "--broadcast-port", str(custom)]
         if style == "equals":
             args = ["--broker-address=" + address, f"--broadcast-port={custom}"]
+        elif style == "aliases":
+            args = ["--broker_address=" + address, "--broadcast_port", str(custom)]
+        elif style == "repeated":
+            args.append(f"--broadcast_port={custom}")
+        elif style == "bad_address":
+            args[1] = "invalid"
         if style != "before":
             args.insert(0, "--")
         proxy_url = "http://127.0.0.1:%d" % proxy.getsockname()[1]
@@ -87,15 +127,19 @@ def probe(side, style, display, home):
                 side, display, str(home / f"{side}-{style}"), log,
                 ["--audio-driver", "Dummy", "--rendering-method", "gl_compatibility"] + args)
         try:
-            if not frames.wait_window(display, child_env, title, seconds=15):
+            window = frames.wait_window(display, child_env, title, seconds=15)
+            if not window:
                 raise RuntimeError(f"{side}: no window\n{log.read_text(errors='replace')[-500:]}")
-            time.sleep(1.7)
+            focus_menu(child_env, window)
             if select.select([broker, proxy], [], [], 0)[0]:
                 raise RuntimeError(f"{side}: unexpected connection before Battle")
             lan_port(port)
             frames.click(child_env, frames.MENU_PLAY, 0.15)
-            result = observe(broker, proxy)
-            lan_port(port, occupied=True)
+            try:
+                result = observe(broker, proxy)
+                lan_port(port, occupied=True)
+            except (RuntimeError, OSError) as exc:
+                raise RuntimeError(f"{side} {style}: {exc}\n{log.read_text(errors='replace')[-800:]}") from exc
             if port != custom:
                 lan_port(custom)
         finally:
@@ -117,10 +161,10 @@ def main():
         try:
             if not frames.wait_display(display, env):
                 raise RuntimeError("private Xvfb not ready")
-            for style in ("separate", "equals", "before"):
+            for style in ("separate", "equals", "before", "aliases", "repeated", "bad_address"):
                 orig = probe("original", style, display, home)
                 rebuilt = probe("ours", style, display, home)
-                want = (("proxy", b"CONNECT graphwar.com:443 HTTP/1.1\r\n") if style == "before"
+                want = (("proxy", b"CONNECT graphwar.com:443 HTTP/1.1\r\n") if style in DIRECTORY
                         else ("broker", b'\x00\x35{"VersionInfo":{"version":"2.0.60","system":"linux"}}'))
                 if not orig == rebuilt == want:
                     raise ValueError(f"{style}: original {orig!r} rebuild {rebuilt!r} expected {want!r}")

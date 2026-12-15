@@ -57,10 +57,12 @@ python3 tools/test_bootstrap_python.py -v
 
 | 构建模式 | 命令 | 特点与用途 |
 |---|---|---|
-| 默认（手写 FFI） | `cargo build --release --offline` | `src/_scaffold/gdext.rs` 实现 `gdext_rust_init`。协议、数学解析、时间与回放使用 `serde`、`serde_json`、`regex`、`chrono` 和 `flate2` |
+| 默认（手写 FFI） | `cargo build --release --offline` | `src/_scaffold/gdext.rs` 实现 `gdext_rust_init`。协议、数学解析、时间与回放使用 `serde`、`serde_json`、`regex`、`chrono` 和 `flate2`。游戏参数使用 `clap`，退出路径使用 `libc` |
 | 官方 gdext 绑定 | `cargo build --release --offline --features gdext-bindings` | `src/_scaffold/gdext_mod.rs` 使用 `godot` crate 0.5.x，启用客户端与 Godot 文件接口 |
 
 离线构建需先备齐 `Cargo.lock` 中的依赖。若本地缓存缺包，在下方导出变量后联网执行 `cargo fetch --locked`。回放压缩使用 `flate2 1.0.30` 与锁文件中的 `miniz_oxide 0.7.4`。调整版本时复跑[录制和读取对拍](06-verification.md#30-回放录制与读取)。
+
+〔观测〕Windows 2.0.60 原版 DLL 的路径串包含 `clap_builder 4.5.11`、`clap_lex 0.7.2`、`anstream 0.6.15`、`anstyle 1.0.8` 和 `anstyle-parse 0.2.5`。复原端按同版选择 `clap` 与派生宏。Windows 目标上，`anstream 0.6.15` 与 `anstyle-wincon 3.0.12` 会重复实现 `WinconStream`，报 E0119。锁文件采用 `clap 4.5.11` 随包锁定的 `anstyle-wincon 3.0.3`，已在 x86_64 GNU 交叉构建通过。〔未知〕原版外层宏和控制台适配库的确切补丁版本。更新锁文件时需同时验证 Windows 目标和[命令行样本](06-verification.md#60-启动参数与崩溃报告)。
 
 ### 1.1 本机离线开发环境设置
 

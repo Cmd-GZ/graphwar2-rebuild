@@ -1615,7 +1615,7 @@
 
 〔观测〕`client/tools/lan_broadcast_check.gd` 使用 IPv6 回环和真实按钮，先占用 UDP 端口使启动失败，解除占用后验证须先离开大厅再进入。随后同一个发送端连续发送两条记录，列表按帧更新，只有一行。脚本改写按钮元数据，点击 Join 后仍由更新后的游戏端口收到 `NewConnectionRequest`。`selftest.gd` 另在双栈 Linux 上验证 IPv4 映射地址。
 
-〔未知〕不同物理网卡间的组播可达性和 Windows 原生环境的防火墙提示未在回环测试中覆盖。无效或重复命令行选项的报错行为尚未对齐。
+〔未知〕不同物理网卡间的组播可达性和 Windows 原生环境的防火墙提示未在回环测试中覆盖。无效或重复命令行选项的处理见[启动参数](#98-启动参数)。
 
 ## 94. 开房和战役端口
 
@@ -1662,3 +1662,11 @@ GW2_MEDIA_CLIENT="$PWD/.gw2-build/client" bash client/tools/media_capture_check.
 ```
 
 第一行用已部署的开发库，第二行用 [一键构建](../client/README.md#保存回放视频)生成的客户端。默认要求编入视频功能。若测试精简版，另设 `GW2_TEST_NO_CODECS=1`。脚本隔离图片目录，检测到 `ffprobe` 时还会解码计帧。
+
+## 98. 启动参数
+
+〔观测〕Godot 和游戏都接受帮助参数。查游戏帮助时在中间写一个单独的 `--`，如 `play.cmd -- --help` 或 `./build.sh --play -- --help`。原版只保留进程参数中第一个 `--` 之后的项目，补入程序名 `graphwar`。`-h` 和 `--help` 输出帮助，`-V` 和 `--version` 输出 `Graphwar II 0.1.0`，随后以 0 退出。主菜单和网络握手另用发行版本 `2.0.60`。
+
+〔观测〕五个选项支持空格、等号和下划线别名。比如 `--server-port=0` 和 `--server_port 0` 都显式请求 0，两者同时使用算重复。参数未知、缺值、端口越界或重复会打印错误，保留游戏启动并重置整组参数。地址在下一步分别解析。地址无效只丢弃该地址，仍使用其他选项。IPv6 地址需加方括号，命令行地址不去首尾空白。目录文本的处理见[网络章节](09-network.md#42-global-broker-graphwar_server_broker_handler--server_broker_request_connection)。
+
+〔观测〕复原端保留了分析环境的 `GW2_BROKER_ADDR`、`GW2_BROKER_URL`、无窗口默认离线和自测参数。正常桌面缺少有效显式地址时走目录。`--logger-port` 设置日志对象的端口，`--crash-report-address` 可解析。HTTP 调试日志服务、自动读取并上传崩溃记录均未启用。[验证记录](06-verification.md#60-启动参数与崩溃报告)给出实测路径与限制。

@@ -8,8 +8,8 @@
 #   之后 2 次 clap_builder::error::Error::raw（长度 64 / 61 = "The following required argument was not
 #   provided: broadcast_port" / 同句 + "logger_port") ⇒ 只有这两个在默认值填充后必须有值，其余是 Option<..>
 # Linux -- --help 和 tools/broker_cli_probe.py 实测 broadcast-port 默认 42968，logger-port 默认 46868，可省略。
-# 证据档：观测（id/long/value_name/help/类型/字段约束都有指令或槽）；value_name 与参数的**逐条配对**是推断
-#   （5 次 Arg::value_names + 5 条大写串，命名与 id 一一对应，但没有把每次调的实参逐个配对）
+# 观测：Linux 0x3b5290 的完整帮助正文逐条给出 long / value_name / help。五个 id 也都是可用别名。
+# 复核：tools/root_args_oracle.py --check，fixtures/root_args_truth.jsonl。大写占位符不证明有环境变量接口。
 id	long	value_name	rust_type	required	is_port	slot_id	slot_value_name	slot_help	slot_long	len_id	len_value_name	len_help	len_long	help
 broker_address	broker-address	BROKER_ADDRESS	Option<String>	no	no	0x19ad2b	0x19ad71	0x19ad7f	0x19ae14	14	14	149	14	Address of the broker server to connect (e.g. 127.0.0.1:42970). If not specified, the address is fetched from https://graphwar.com/graphwar_II_ip.txt
 broadcast_port	broadcast-port	BROADCAST_PORT	u16	yes	yes	0x19ad39	0x19ae22	0x19ae30	0x19ae5b	14	14	43	14	Port used for LAN game discovery broadcasts

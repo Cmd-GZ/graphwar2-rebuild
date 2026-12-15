@@ -82,9 +82,10 @@ func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	var port := 0
 	for i in args.size():
-		if args[i].begins_with("--server-port="):
+		var key := args[i].replace("_", "-")
+		if key.begins_with("--server-port="):
 			port = args[i].get_slice("=", 1).to_int()
-		elif args[i] == "--server-port" and i + 1 < args.size():
+		elif key == "--server-port" and i + 1 < args.size():
 			port = args[i + 1].to_int()
 	main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)

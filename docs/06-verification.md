@@ -1487,12 +1487,12 @@ cargo test --offline --test graphwar_lobby_control --test lobby_replay_control_t
 
 | Android 入口 | 源码组 | 待查边界 |
 |---|---|---|
-| `0x3ab19c`、`0x3ab2bc` | `GraphwarRootNode` 的 `print_help_and_exit_if_requested`、`user_args` | 启动参数与退出路径 |
+| `0x3ab19c`、`0x3ab2bc` | `GraphwarRootNode` 的 `print_help_and_exit_if_requested`、`user_args` | 启动参数与退出路径，后续见 §60 |
 | `0x3deec8`、`0x3df07c` | `GraphwarPlayScreenControl` 的 `append_debug_text`、`append_function_entry` | 面板写入与辅助函数，后续见 §58 |
 | `0x43b400` | `AxisDrawer` 的 `IControl::draw` | `AxisDrawerCore` 与 `_scaffold/gdext_mod.rs` 里的节点回调，后续见 §57 |
 | `0x450020` | `GraphwarPlayerScreenControl::update_buttons_background_in_vbox` | 自由函数与 `LivePlayerScreenControl` 的节点操作 |
 | `0x4afef0` | `GraphwarComputerPlayerManager::computer_function_thread` | 线程入口与计算循环 |
-| `0x4ca8b4` | `GraphwarCrashReporter::resolve_default_address` | 地址解析与调用者 |
+| `0x4ca8b4` | `GraphwarCrashReporter::resolve_default_address` | 地址解析与调用者，后续见 §60 |
 
 ### 56.2. 关卡管理器的构造与查询
 
@@ -1615,3 +1615,44 @@ cargo test --offline --test graphwar_video_writer --test media_capture_truth
 ```
 
 不加 `--history` 时仅核对目标库。只跑编码器机器码时可省去 `--compare` 和输出目录。窗口测试须先部署带 `gdext-bindings` 的客户端库。
+
+## 60. 启动参数与崩溃报告
+
+### 60.1. 两次解析
+
+〔观测〕Linux 2.0.60 的扩展初始化在 `0x420f3e` 或 `0x420f75` 调 `0x3b5290`。它先调用 `0x3b5390` 提取参数，再调 `0x3aab20`。对应 Android `0x3ab19c`、`0x3ab2bc` 的两个根节点方法。macOS x86_64 / arm64 的同名符号分别位于 `0x120f10 / 0x165060`、`0x120ff0 / 0x16515c`。旧版符号的缺失只用于定位版本差异。
+
+〔逐位〕[原版执行样本](../fixtures/root_args_truth.jsonl)包含 23 组。写入合成 argc 和 argv 后，在 `0x3b52bb` 读到帮助的错误字节 `0x0c`，版本为 `0x0e`。两者通过 `(kind | 2) == 14` 的判定，输出后 `fflush(NULL)` 并 `_exit(0)`。原版 Linux 和复原端在管道捕获、禁用颜色时，扣除 godot-rust 初始化行，长短帮助的 881 字节及长短版本的 18 字节分别相同。命令行版本为 `Graphwar II 0.1.0`。另在 Wine 中用 itch.io Windows 包的 `Graphwar.exe` 和搭载复原 DLL 的 Windows Godot 执行 `--headless -- --help` 及 `--headless -- --version`。去除初始化行后，两个长选项在 Linux 与 Windows 的四份输出分别逐字节相同。Windows 目标的两个样本测试也在 Wine 通过，系统错误消息按宿主系统处理。未在原生 Windows 控制台验证。
+
+〔观测〕其他错误在第一次解析时释放。第二次从 `0x3a2396` 运行到 `0x3a27c6`，在创建日志服务前记录参数和格式化错误正文。解析失败时 `0x3a24af..0x3a24d3` 清除两个地址和本机服务端口，恢复广播端口 42968 和日志端口 46868。解析成功后 `0x3a2564` 和 `0x3a26af` 各自解析完整地址。命令行中的首尾空白不剔除。五个下划线别名与长名指向同一字段。实测该路径只为颜色控制读取了环境变量。`LOGGER_PORT` 和 `CRASH_REPORT_ADDRESS` 出现在帮助占位符里，不能据此当成环境变量接口。
+
+| Linux 实机启动方式 | Battle 后首个请求 | UDP 端口 |
+|---|---|---|
+| 分隔符后使用空格、等号或下划线别名，三组 | 显式回环 Broker，首帧均为 2.0.60 的 VersionInfo | 自选 |
+| 参数放在分隔符之前 | 回环代理收到目录站点的 CONNECT | 42968 |
+| 广播端口重复，长名和别名各一次 | 回环代理收到 CONNECT | 42968 |
+| 地址无效，广播端口有效 | 回环代理收到 CONNECT | 自选 |
+
+〔观测〕以上六组先检查主菜单未绑定，再按 Battle，退出后重新绑定同一端口。两端一致。代理不转发，未请求官服房间列表。使用方式和未接入的服务见[客户端说明](16-client.md#98-启动参数)。
+
+### 60.2. 日志内容与目标地址
+
+〔观测〕[23 组原版执行](../fixtures/crash_report_truth.jsonl)从 `0x4c5fa0` 进入。Godot 文件、路径、时钟、线程创建、HTTP、TCP 和文件写入由内存桩提供。`0x4c60ae` 关闭文件，`0x4c60bc` 只用去空白后的长度判空。`0x4c6199..0x4c61ef` 交给线程的是原始正文、绝对路径和显式地址。取出这份捕获数据，单独执行工作线程入口 `0x438220`（`0x43af5b` 经槽 `0x9bb918` 调用）。没有读取、清空或上传玩家的崩溃日志。
+
+- 〔观测〕`0x43822f` 检查显式地址，有值时原样使用。缺少时才调用 `0x4c6520` 请求目录。`0x4c6759..0x4c6764` 去首尾空白并解析完整 SocketAddr。单独 IP、域名、非法端口都失败。`0x4c6825..0x4c6880` 只保留 IP，将端口设为 42972。目录返回 `[fe80::c%3]:9191` 时结果为 `[fe80::c]:42972`。显式 IPv6 地址保留作用域和端口。
+- 〔观测〕`0x438380..0x43838a` 设置连接超时 10 秒。`0x4384b9` 把原文交给 write_all。只有成功才在 `0x438628` 调用 `0x4c5e60`，写入零字节清空。Linux 模拟 EACCES 时，错误按 Debug 格式显示。清空失败消息的首个占位符来自 `0x4c5e9b` 读到的路径。时间只在日志前缀中。旧版推断的两次时间、裸 IP 自动补端口和独立环境变量优先级均已移除。
+- 〔未知〕真实服务端对上传的处理、实际线程调度、其他系统本地化的系统错误正文。复原端在注入的 I/O 上执行流程，未启用自动上报。
+
+### 60.3. 入口核算与复核
+
+〔观测〕相对 `89ee717`，两条根节点入口来自邻居传播，`resolve_default_address` 来自字符串线索，`clear_report` 来自未知，`send_pending_report` 先前仅按库内行号归为 `na:std-mono`。五个完整 FDE 与 Android 方法分别对应，未增加 527 分母内的 F1。Linux 全局表计 486 个实现入口，含 426 条 F1、58 个无位置入口和 2 个拆段入口。候选 420 条，区域和传播各 191 条，字符串 38 条。Android 无项目行号源码组中，116 组固有方法、9 组 trait 方法、3 组类型锚点，另有自由函数和分层锚点各 1 组，剩余 2 组待核查。线程闭包不另算同名方法。
+
+```bash
+export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
+.reference/venv/bin/python tools/root_args_oracle.py --check
+.reference/venv/bin/python tools/crash_report_oracle.py --check
+.reference/venv/bin/python tools/broker_address_oracle.py --check
+cargo test --offline --test root_args_truth --test crash_report_truth
+# 部署 gdext-bindings 客户端后，需 Xvfb、ImageMagick 和 xdotool
+.reference/venv/bin/python tools/broker_cli_probe.py
+```

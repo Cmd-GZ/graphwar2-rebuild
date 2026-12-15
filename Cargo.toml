@@ -36,6 +36,11 @@ gdext-bindings = ["dep:godot", "dep:rand", "dep:reqwest"]
 # MathFunction::new (Linux 0x4ed884..0x4ed898) 编译 77 B 正则后取不重叠匹配。
 # 沿用锁文件中的本地版本，原版具体 patch 版本不由此推定。
 regex = "1"
+# Linux 0x3aab20、0x3b5290 与 Android Args 派生体。二进制路径直接给出
+# clap_builder 4.5.11，外层 clap 与派生宏的 patch 版本按同版选择。
+clap = { version = "=4.5.11", features = ["derive"] }
+# 帮助/版本分支，Linux 0x3b5368、0x3b5370。
+libc = "0.2"
 chrono = "0.4.45"
 serde = { version = "1.0.229", features = ["derive"] }
 # Linux 0x5041b0 → 0x504500 对 1717 条官服帧有 24 条重写。原版收包使用
