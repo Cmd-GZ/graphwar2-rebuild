@@ -328,6 +328,7 @@ func _initialize() -> void:
 	for wanted in PROBE_METHODS:
 		ok(methods.has(wanted), "方法 %s() 存在（我方观测口，§43）" % wanted)
 
+	const REMOVAL_WITH_SETTLEMENT := "14,30,73|settle=true"
 	var expected_probe := [
 		# ① LifeManager：set_alive(0x454b40) → get_alive(0x454950)
 		"life.alive=1", "life.death_tick=42", "life.due_at_42=1",
@@ -415,7 +416,7 @@ func _initialize() -> void:
 		# 另 4 个处理器（读写 ManagerBytes）的 5 条交互
 		"game_state.new_connection=30,29", "game_state.new_connection_locked=6",
 		"game_state.function_points=38", "game_state.skip_vote=AllVoted",
-		"game_state.connection_removed=14,73|settle=true",
+		"game_state.connection_removed=" + REMOVAL_WITH_SETTLEMENT,
 	]
 	var probe: PackedStringArray = root_node.call("manager_probe_selftest")
 	print("      manager_probe_selftest() 给出 %d 条（期望 %d 条）" % [probe.size(), expected_probe.size()])
@@ -535,7 +536,7 @@ func _initialize() -> void:
 	ok(String(root_node.call("manager_probe", "game_state.subs")) == "7",
 		"GameStateManager「订阅」7 条（0x477bc0 体内 7 次 call [0x9bac88]：tick/new_connection/entity_removed/connection_removed/function_points/skin_graphics_info/chat_message）")
 	ok(String(root_node.call("manager_probe", "game_state.publish_tag")) == "58",
-		"GameStateManager「发布」set_turn_count 发 TurnCountInfo(58)；处理器体内 10 处 add_event 的清单见 docs/161 §2.4（8 处已发：6 类，见 graphwar_game_state_manager.rs §3）")
+		"GameStateManager「发布」set_turn_count 发 TurnCountInfo(58)")
 	ok(String(root_node.call("manager_probe", "game_state.turn_count")) == "7"
 		and String(root_node.call("manager_probe", "game_state.delivered_tag")) == "0",
 		"GameStateManager「状态/入方向」turn_count 写 7 读回 7（末尾复位）+ handle_tick 收到 TickEvent(0)")
@@ -545,8 +546,8 @@ func _initialize() -> void:
 		and String(root_node.call("manager_probe", "game_state.function_points")) == "38",
 		"GameStateManager「new_connection / function_points」Setup 未锁发 GameStateInfo(30)+GameNameInfo(29)，已锁发 ConnectionRemoved(6)，待开火表摘空发 FunctionsCalculated(38)")
 	ok(String(root_node.call("manager_probe", "game_state.skip_vote")) == "AllVoted"
-		and String(root_node.call("manager_probe", "game_state.connection_removed")) == "14,73|settle=true",
-		"GameStateManager「chat_message / connection_removed」-skip 全员投票 ⇒ AllVoted；房主连接断开 ⇒ EntityRemoved(14)+ClearBansRequest(73)")
+		and String(root_node.call("manager_probe", "game_state.connection_removed")) == REMOVAL_WITH_SETTLEMENT,
+		"GameStateManager「chat_message / connection_removed」-skip 投票达成。最小连接断开且同步表为空时依次发出 EntityRemoved(14)、GameStateInfo(30)、ClearBansRequest(73)")
 
 	# 逐个确认保留的两个探针，不能用 wired 数量代替类型检查。
 	for type_name in PACKAGED:

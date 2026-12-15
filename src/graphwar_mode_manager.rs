@@ -47,7 +47,6 @@
 //! 注意 `0x4b07a0` 上**三个** `__FieldVisitor::expecting` 是同一地址（`14` 字节的
 //! 同一个函数体）——链接器把三个枚举的同形小函数合并了，别误读成"只有一个枚举"。
 
-use crate::events::Event;
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
 use crate::graphwar_module_container::GraphwarModuleContainer;
@@ -269,44 +268,6 @@ const _: () = {
 /// `new` 订阅的那一条（`0x518753` 的 `lea rsi` + `mov edx, 0x14`）。
 pub const SUBSCRIBED_EVENTS: [&str; 1] = ["new_connection_event"];
 
-/// `send_all_info_events` 一次吐哪三个事件（判别值取自 `docs/07` §4）。
-///
-/// 顺序照 `GraphwarModeManager::send_all_info_events` 的函数体
-/// （arm64 `0x497f3c`，296 字节，3 条 `add_event`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModeInfoEvent {
-    /// 判别值 45，字段 `axis_mode`
-    AxisModeInfo(AxisMode),
-    /// 判别值 46，字段 `function_mode`
-    FunctionModeInfo(FunctionMode),
-    /// 判别值 48，字段 `time_mode`
-    TimeModeInfo(TimeMode),
-}
-
-impl ModeInfoEvent {
-    /// 这条事件在发件箱里对应的判别值（`docs/07` §3.3 的 45 / 46 / 48）。
-    pub const fn event(self) -> Event {
-        match self {
-            ModeInfoEvent::AxisModeInfo(_) => Event::AxisModeInfo,
-            ModeInfoEvent::FunctionModeInfo(_) => Event::FunctionModeInfo,
-            ModeInfoEvent::TimeModeInfo(_) => Event::TimeModeInfo,
-        }
-    }
-}
-
-/// `[ModeInfoEvent; 3]` 的别名。
-///
-/// ⚠️ **不是为了好看，是为了修掉一个扫描器假阴性**（T111 发现并登记）：
-/// `tools/function_coverage.py::scan_file` 判"函数有没有函数体"用的是
-/// `has_body = (nsc < 0) or (nob < nsc)` —— 它取函数名之后的**第一个 `{`** 与
-/// **第一个 `;`** 比先后。返回类型写成数组 `[T; 3]` 时，那个 `;` 在 `{` 之前 ⇒
-/// 这个函数被**误判成"只有声明没有体"**（`FnDef.has_body = False`），于是
-/// `function_coverage.tsv` 把它判成 `F3 / register-only`，
-/// 尽管函数体就在 `src/graphwar_mode_manager.rs` 里。
-/// 用一层类型别名把 `;` 挪出签名后，扫描器能看见函数体。
-/// **这不是新增复原**：函数体一个字都没动，只是让机判能看见它（见 `docs/06-verification.md` (6-157.6)）。
-pub type ModeInfoEvents = [ModeInfoEvent; 3];
-
 impl GraphwarModeManager {
     /// Linux 0x5186c0，经 0x9bbcf0 在 0x4512b6、0x517d36 各构造一次。
     pub fn new(
@@ -332,9 +293,7 @@ impl GraphwarModeManager {
         let caller = self.self_weak.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0], move |_| {
-                WeakCaller::call_0(caller.clone(), |manager| {
-                    manager.send_all_info_events();
-                });
+                WeakCaller::call_0(caller.clone(), Self::send_all_info_events);
             })
         );
     }
@@ -353,36 +312,23 @@ impl GraphwarModeManager {
         }
     }
 
-    fn publish(&self, event: ModeInfoEvent) -> ModeInfoEvent {
-        self.event_queue.borrow_mut().add_event(match event {
-            ModeInfoEvent::AxisModeInfo(mode) => QueuedEvent::AxisModeInfo {
-                axis_mode: mode,
-            },
-            ModeInfoEvent::FunctionModeInfo(mode) => QueuedEvent::FunctionModeInfo {
-                function_mode: mode,
-            },
-            ModeInfoEvent::TimeModeInfo(mode) => QueuedEvent::TimeModeInfo {
-                time_mode: mode,
-            },
-        });
-        event
+    /// Android 0x497dc8，写入后发 45。
+    pub fn set_axis_mode(&mut self, axis_mode: AxisMode) {
+        self.axis_mode = axis_mode;
+        self.event_queue.borrow_mut().add_event(QueuedEvent::AxisModeInfo { axis_mode });
     }
 
-    pub fn set_axis_mode(&mut self, mode: AxisMode) -> ModeInfoEvent {
-        self.axis_mode = mode;
-        self.publish(ModeInfoEvent::AxisModeInfo(mode))
-    }
-
-    pub fn set_function_mode(&mut self, mode: FunctionMode) -> ModeInfoEvent {
-        self.function_mode = mode;
-        self.publish(ModeInfoEvent::FunctionModeInfo(mode))
+    /// Android 0x497ec0，写入后发 46。
+    pub fn set_function_mode(&mut self, function_mode: FunctionMode) {
+        self.function_mode = function_mode;
+        self.event_queue.borrow_mut().add_event(QueuedEvent::FunctionModeInfo { function_mode });
     }
 
     /// Linux 0x518530，0x49be4d 经 0x9bbfc8 调用。+0x18 写入后在 0x518569 发 48。
     /// arm64 0x497e44 具有相同 Location :113，见 tools/turn_manager_oracle.py。
-    pub fn set_time_mode(&mut self, mode: TimeMode) -> ModeInfoEvent {
-        self.time_mode = mode;
-        self.publish(ModeInfoEvent::TimeModeInfo(mode))
+    pub fn set_time_mode(&mut self, time_mode: TimeMode) {
+        self.time_mode = time_mode;
+        self.event_queue.borrow_mut().add_event(QueuedEvent::TimeModeInfo { time_mode });
     }
 
     pub const fn get_axis_mode(&self) -> AxisMode {
@@ -400,18 +346,24 @@ impl GraphwarModeManager {
     }
 
     /// 对应 `0x497f3c`：三个事件按 `45 / 46 / 48` 顺序全量广播。
-    pub fn send_all_info_events(&self) -> ModeInfoEvents {
-        [
-            self.publish(ModeInfoEvent::AxisModeInfo(self.axis_mode)),
-            self.publish(ModeInfoEvent::FunctionModeInfo(self.function_mode)),
-            self.publish(ModeInfoEvent::TimeModeInfo(self.time_mode)),
-        ]
+    /// 0x5185e5、0x518611、0x51863c 各借用队列一次。turn_mode 在另一管理器中。
+    pub fn send_all_info_events(&mut self) {
+        self.event_queue.borrow_mut().add_event(QueuedEvent::AxisModeInfo {
+            axis_mode: self.axis_mode,
+        });
+        self.event_queue.borrow_mut().add_event(QueuedEvent::FunctionModeInfo {
+            function_mode: self.function_mode,
+        });
+        self.event_queue.borrow_mut().add_event(QueuedEvent::TimeModeInfo {
+            time_mode: self.time_mode,
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::events::Event;
 
     /// 订阅方向：`new`（`0x5186c0`）只订一条 `new_connection_event`。
     #[test]
@@ -486,20 +438,17 @@ mod tests {
     /// `new_connection_event` 的处理 = 三个模式全量重播（跳板 `0x5186a0` → `0x5185a0`）。
     #[test]
     fn new_connection_replays_three_modes() {
-        let m = GraphwarModeManager::with_modes(
+        let mut m = GraphwarModeManager::with_modes(
             AxisMode::OnlyMain,
             FunctionMode::NormalFunction,
             TimeMode::TimerInf,
         );
-        let replayed = m.send_all_info_events();
-        assert_eq!(replayed.len(), 3);
-        assert_eq!(replayed[0], ModeInfoEvent::AxisModeInfo(AxisMode::OnlyMain));
-        assert_eq!(
-            replayed[1],
-            ModeInfoEvent::FunctionModeInfo(FunctionMode::NormalFunction)
-        );
-        assert_eq!(replayed[2], ModeInfoEvent::TimeModeInfo(TimeMode::TimerInf));
-        assert_eq!(m.event_queue.borrow().len(), 3, "重播也要进发件箱");
+        m.send_all_info_events();
+        assert_eq!(m.event_queue.borrow_mut().drain_entries(), [
+            QueuedEvent::AxisModeInfo { axis_mode: AxisMode::OnlyMain },
+            QueuedEvent::FunctionModeInfo { function_mode: FunctionMode::NormalFunction },
+            QueuedEvent::TimeModeInfo { time_mode: TimeMode::TimerInf },
+        ]);
         assert_eq!(m.axis_mode, AxisMode::OnlyMain, "重播不改表");
     }
 }

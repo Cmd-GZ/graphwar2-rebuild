@@ -462,26 +462,34 @@ mod mode_manager_tests {
     }
 
     #[test]
-    fn setters_return_the_event_to_broadcast() {
+    fn setters_update_then_publish() {
+        use gw2_rebuild::graphwar_event_queue::QueuedEvent;
         let mut m = GraphwarModeManager::default();
-        assert_eq!(m.set_axis_mode(AxisMode::EveryUnit), ModeInfoEvent::AxisModeInfo(AxisMode::EveryUnit));
+        m.set_axis_mode(AxisMode::EveryUnit);
+        m.set_function_mode(FunctionMode::DiffEqFunction);
+        m.set_time_mode(TimeMode::Timer3m);
         assert_eq!(m.axis_mode, AxisMode::EveryUnit);
-        assert_eq!(
-            m.set_function_mode(FunctionMode::DiffEqFunction),
-            ModeInfoEvent::FunctionModeInfo(FunctionMode::DiffEqFunction)
-        );
-        assert_eq!(m.set_time_mode(TimeMode::Timer3m), ModeInfoEvent::TimeModeInfo(TimeMode::Timer3m));
+        assert_eq!(m.function_mode, FunctionMode::DiffEqFunction);
+        assert_eq!(m.time_mode, TimeMode::Timer3m);
+        assert_eq!(m.event_queue.borrow_mut().drain_entries(), [
+            QueuedEvent::AxisModeInfo { axis_mode: m.axis_mode },
+            QueuedEvent::FunctionModeInfo { function_mode: m.function_mode },
+            QueuedEvent::TimeModeInfo { time_mode: m.time_mode },
+        ]);
     }
 
     #[test]
     fn send_all_info_events_is_three_and_in_order() {
-        let m = GraphwarModeManager::with_modes(AxisMode::OnlyMain, FunctionMode::NormalFunction, TimeMode::Timer2m);
-        let ev = m.send_all_info_events();
-        assert_eq!(ev.len(), 3);
-        assert!(matches!(ev[0], ModeInfoEvent::AxisModeInfo(_)));
-        assert!(matches!(ev[1], ModeInfoEvent::FunctionModeInfo(_)));
-        // TurnMode 不在这个管理器里 —— 这是本模块最重要的一条结论
-        assert!(matches!(ev[2], ModeInfoEvent::TimeModeInfo(_)));
+        use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+        let mut m = GraphwarModeManager::with_modes(
+            AxisMode::OnlyMain, FunctionMode::NormalFunction, TimeMode::Timer2m,
+        );
+        m.send_all_info_events();
+        assert_eq!(m.event_queue.borrow_mut().drain_entries(), [
+            QueuedEvent::AxisModeInfo { axis_mode: AxisMode::OnlyMain },
+            QueuedEvent::FunctionModeInfo { function_mode: FunctionMode::NormalFunction },
+            QueuedEvent::TimeModeInfo { time_mode: TimeMode::Timer2m },
+        ]);
     }
 }
 

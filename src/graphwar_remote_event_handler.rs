@@ -2737,57 +2737,6 @@ impl ModuleContainerClientRemoteHost {
         GraphwarRemoteEventHandler::handle_client_remote_event(connection_id, event.into(), self);
     }
 
-    /// 服务端消费一条 `NewConnection(connection_id)` 事件并驱动 `GraphwarGameStateManager::handle_new_connection_event`。
-    ///
-    /// - 在 `Setup` 且未锁且人数未满 10 时：记账连接 id 进 `gsm.players`，广播完整载荷
-    ///   `GameStateInfo("Setup")` 与 `GameNameInfo`；
-    /// - 在非 `Setup` 或房间已锁时：广播 `ConnectionRemoved { connection_id, reason: None }`。
-    pub fn handle_server_new_connection(&mut self, connection_id: u32) -> Vec<Event> {
-        let players = self.get_module::<crate::graphwar_player_manager::GraphwarPlayerManager>();
-        let state = self.gsm_get_state();
-        let result = self
-            .game_state_manager()
-            .borrow_mut()
-            .handle_new_connection_event(state, &players.borrow(), connection_id);
-        result
-    }
-
-    /// 服务端消费一条 `ConnectionRemoved(connection_id)` 事件并驱动
-    /// `GraphwarGameStateManager::handle_connection_removed_event`。
-    ///
-    /// 从 `players` 清除连接号并发布该连接名下所有玩家的 `EntityRemoved`。
-    /// 服务端处于 `SynchronizingResults` 且清除后等待表为空时立即执行结算。
-    pub fn handle_server_connection_removed(
-        &mut self,
-        connection_id: u32,
-    ) -> crate::graphwar_game_state_manager::ConnectionRemovedPlan {
-        let players = self.get_module::<crate::graphwar_player_manager::GraphwarPlayerManager>();
-        let result = self
-            .game_state_manager()
-            .borrow_mut()
-            .handle_connection_removed_event(&players.borrow(), connection_id);
-        result
-    }
-
-    /// 服务端消费一条 `SkinGraphicsInfo(entity_id, graphics_str)` 事件并驱动
-    /// `GraphwarGameStateManager::handle_graphics_info`（`bot_*` 皮肤把名下士兵死亡特效改写为 `AshEffect`）。
-    pub fn handle_server_skin_graphics_info(
-        &mut self,
-        entity_id: u32,
-        graphics_str: &str,
-    ) -> Vec<crate::graphwar_entity_effect_manager::EntityEffectInfo> {
-        let soldiers = self.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
-        let effects =
-            self.get_module::<crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager>();
-        let result = self.game_state_manager().borrow_mut().handle_graphics_info(
-            &soldiers.borrow(),
-            &mut effects.borrow_mut(),
-            entity_id,
-            graphics_str,
-        );
-        result
-    }
-
     /// 服务端消费一条 `ChatMessage(entity_id, message)` 事件并驱动 `-skip` 计票。
     /// 若全员投票通过且启用 `live_lifecycle`，立即重新生成关卡并开局。
     pub fn handle_server_chat_message(
@@ -2795,14 +2744,7 @@ impl ModuleContainerClientRemoteHost {
         entity_id: u32,
         message: &str,
     ) -> crate::graphwar_game_state_manager::SkipVote {
-        let state = self.gsm_get_state();
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        let is_server = gsm.borrow().is_server;
-        let vote = {
-            let mut g = gsm.borrow_mut();
-            let v = g.handle_chat_message(state, is_server, entity_id, message);
-            v
-        };
+        let vote = self.game_state_manager().borrow_mut().register_skip_vote(entity_id, message);
         if vote == crate::graphwar_game_state_manager::SkipVote::AllVoted && self.live_lifecycle {
             self.gsm_setup_and_start_game();
         }

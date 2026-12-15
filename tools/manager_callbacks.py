@@ -222,7 +222,7 @@ def cases(linux, vm, rows, locations):
             ('send', 14, 17)])
 
 
-def check_wrong_tag(vm, methods):
+def check_wrong_tag(vm, methods, *, tag=5):
     """Stop before panic formatting, without continuing into unwinding."""
     seen = []
 
@@ -237,7 +237,7 @@ def check_wrong_tag(vm, methods):
     try:
         for addr, site in methods:
             event = vm.alloc(72)
-            vm.wr(event, struct.pack('<Q', (1 << 63) + 5).ljust(72, b'\0'))
+            vm.wr(event, struct.pack('<Q', (1 << 63) + tag).ljust(72, b'\0'))
             vm.call(addr, [vm.alloc(192), event])
             require(seen == [(site, b'explicit panic')], f'{addr:#x} {seen}')
             seen.clear()

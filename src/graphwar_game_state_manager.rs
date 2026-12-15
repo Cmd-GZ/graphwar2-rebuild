@@ -32,7 +32,7 @@ use std::rc::{Rc, Weak};
 use crate::graphwar_color_manager::{ColorInfo, ColorRng, GraphwarColorManager};
 use crate::graphwar_effect_manager::{EffectInfo, EffectType, GraphwarEffectManager};
 use crate::graphwar_entity_effect_manager::{
-    EntityEffectInfo, GraphwarEntityEffectManager, BOT_SKIN_PREFIX,
+    GraphwarEntityEffectManager, BOT_SKIN_PREFIX,
 };
 use crate::graphwar_function_manager::GraphwarFunctionManager;
 use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
@@ -349,6 +349,7 @@ pub struct GraphwarGameStateManager {
     ///   **非 0 就不写战役存档** ⇒ 战役里只有 Team1（本地玩家）赢的那一局才写进度。
     ///
     /// 证据档：**观测**（三处写点 + 两处读点）。`0x46be70` 的 TypeId 见 §140.6。
+    /// 以上为 ELF 编码。Mac 的 `new` 与 `start_game` 用 0xff 表示未定，见验证 §91。
     pub winner: u8,
     pub state: GameState,
 }
@@ -446,67 +447,22 @@ impl GraphwarGameStateManager {
     }
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
-        for sub in SUBSCRIBED_EVENTS {
-            let caller = self.self_weak.clone();
-            assert!(handler.subscribe_to_payload(sub.name, move |event| {
-                WeakCaller::call(caller.clone(), Self::receive, event);
-            }));
+        // 0x477ae0..0x477ba0。七个捕获各自独立，均只持自己的弱引用。
+        macro_rules! subscribe {
+            ($index:literal, $method:ident) => {{
+                let caller = self.self_weak.clone();
+                assert!(handler.subscribe_to_payload(SUBSCRIBED_EVENTS[$index].name, move |event| {
+                    WeakCaller::call(caller.clone(), Self::$method, event);
+                }));
+            }};
         }
-    }
-
-    fn receive(&mut self, event: &QueuedEvent) {
-        match event {
-            &QueuedEvent::TickEvent { current_tick } => self.handle_tick(current_tick),
-            &QueuedEvent::NewConnection { connection_id } => {
-                let players = self.get_module::<GraphwarPlayerManager>();
-                self.handle_new_connection_event(self.state, &players.borrow(), connection_id);
-            }
-            &QueuedEvent::EntityRemoved { entity_id } => {
-                let outcome = self.handle_entity_removed_event(
-                    self.state,
-                    &self.get_module::<SoldierTable>().borrow(),
-                    &self.get_module::<LifeState>().borrow(),
-                    &self.get_module::<GraphwarPlanePosManager>().borrow(),
-                    &mut self.get_module::<GraphwarEffectManager>().borrow_mut(),
-                    self.current_tick(),
-                    entity_id,
-                );
-                if outcome.auto_fire {
-                    self.fire_functions();
-                }
-            }
-            &QueuedEvent::ConnectionRemoved { connection_id, .. } => {
-                self.handle_connection_removed_event(
-                    &self.get_module::<GraphwarPlayerManager>().borrow(),
-                    connection_id,
-                );
-            }
-            &QueuedEvent::FunctionPoints { owner_id, .. } => {
-                self.handle_function_points(self.state, owner_id);
-            }
-            QueuedEvent::SkinGraphicsInfo {
-                entity_id,
-                graphics_str,
-            } => {
-                self.handle_graphics_info(
-                    &self.get_module::<SoldierTable>().borrow(),
-                    &mut self
-                        .get_module::<GraphwarEntityEffectManager>()
-                        .borrow_mut(),
-                    *entity_id,
-                    graphics_str,
-                );
-            }
-            QueuedEvent::ChatMessage { entity_id, message } => {
-                let vote =
-                    self.handle_chat_message(self.state, self.is_server, *entity_id, message);
-                if vote == SkipVote::AllVoted {
-                    use crate::_scaffold::rng::{ChaCha12, seed_from_os};
-                    self.setup_and_start_game(&mut ChaCha12::from_seed(&seed_from_os()));
-                }
-            }
-            _ => unreachable!("unexpected game-state subscription"),
-        }
+        subscribe!(0, handle_tick);
+        subscribe!(1, handle_new_connection_event);
+        subscribe!(2, handle_entity_removed_event);
+        subscribe!(3, handle_connection_removed_event);
+        subscribe!(4, handle_function_points);
+        subscribe!(5, handle_graphics_info);
+        subscribe!(6, handle_chat_message);
     }
 
     fn current_tick(&self) -> u32 {
@@ -536,7 +492,10 @@ impl GraphwarGameStateManager {
 
     /// 0x470840。精确取出本 tick 的闭包。回调可再次排程或切换状态，
     /// 后续两段分别在执行时读取回合截止时刻和回大厅截止时刻。
-    pub fn handle_tick(&mut self, current_tick: u32) {
+    pub fn handle_tick(&mut self, event: &QueuedEvent) {
+        let &QueuedEvent::TickEvent { current_tick } = event else {
+            panic!()
+        };
         if let Some(callbacks) = self.pending_tick_triggers.remove(&current_tick) {
             for mut callback in callbacks {
                 callback(self);
@@ -733,12 +692,7 @@ pub const TIME_MODE_CHANGE: [TimeMode; 6] = [
     TimeMode::Timer30s,
 ];
 
-/// `handle_chat_message`（`0x473d00`）的判决。
-///
-/// 原版这个处理器**没有返回值**：满足全部条件时它是一条 `jmp` 到尾调用
-/// `setup_and_start_game`（该函数的 vaddr 见 `docs/06-verification.md` (6-140.4) 表；**本体本轮没有落码**）
-/// （= 尾调用 `setup_and_start_game`，`0x473e22`）。我方把"要不要走那一步"显式化，
-/// 因为 `setup_and_start_game` 本体尚未落码（§140.5 遗留 2）。
+/// 宿主用于观察 `-skip` 的分支。原版回调返回单元值，全员通过时尾调开局。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkipVote {
     /// 不是 `-skip` / 闸门没过 —— 原版在这里 `ret`（`0x473e27` 那一组出口）。
@@ -747,15 +701,6 @@ pub enum SkipVote {
     Recorded,
     /// 全员都投过 ⇒ 原版尾跳 `setup_and_start_game`（`0x473e1e`/`0x473e22`）。
     AllVoted,
-}
-
-/// [`GraphwarGameStateManager::handle_entity_removed_event`] 的执行回执。
-#[derive(Debug, Clone, PartialEq)]
-pub struct EntityRemovedPlan {
-    pub removed_id: u32,
-    pub death_effects: Vec<EffectInfo>,
-    pub events: Vec<Event>,
-    pub auto_fire: bool,
 }
 
 impl GraphwarGameStateManager {
@@ -884,88 +829,63 @@ impl GraphwarGameStateManager {
     /// 完整 `GraphwarGameStateManager::handle_graphics_info`（订阅 6：`skin_graphics_info_event`，
     /// 判别值 51；发布方向补齐判别值 56 `EntityEffectInfo`）。
     ///
-    /// 逐指令语义（**逐位**，Linux / ARM64 / Windows 三平台一致）：
-    /// 1. 仅接受 `graphics_str.len() >= 4 && graphics_str.starts_with("bot_")`，其余直接返回空；
-    /// 2. 通过 `SoldierTable::get_soldiers_from_owner(entity_id)` 枚举该玩家名下全部士兵；
-    /// 3. 对每名士兵将 `GraphwarEntityEffectManager` 改写为 `EffectType::Ash`（判别值 3），
-    ///    并广播一条 `EntityEffectInfo`（判别值 56）。
-    pub fn handle_graphics_info(
-        &mut self,
-        soldiers: &SoldierTable,
-        entity_effects: &mut GraphwarEntityEffectManager,
-        entity_id: u32,
-        graphics_str: &str,
-    ) -> Vec<EntityEffectInfo> {
-        if graphics_str.len() < BOT_SKIN_PREFIX.len() || !graphics_str.starts_with(BOT_SKIN_PREFIX) {
-            return Vec::new();
+    /// 0x4741a0 先查前缀。士兵借用跨循环，每个实体单独借用特效管理器。
+    /// 0x474312 先将 56 入队，0x474328 再写表。
+    pub fn handle_graphics_info(&mut self, event: &QueuedEvent) {
+        let QueuedEvent::SkinGraphicsInfo { entity_id, graphics_str } = event else {
+            panic!()
+        };
+        if !graphics_str.starts_with(BOT_SKIN_PREFIX) {
+            return;
         }
-        let owned = soldiers.get_soldiers_from_owner(entity_id);
-        let mut emitted = Vec::with_capacity(owned.len());
-        for sid in owned {
-            entity_effects.set_entity_effect(sid, EffectType::Ash);
-            emitted.push(EntityEffectInfo {
-                entity_id: sid,
-                effect_type: EffectType::Ash,
-            });
+        let soldiers = self.get_module::<SoldierTable>();
+        let effects = self.get_module::<GraphwarEntityEffectManager>();
+        let soldiers = soldiers.borrow();
+        for sid in soldiers.get_soldiers_from_owner(*entity_id) {
+            effects.borrow_mut().set_entity_effect(sid, EffectType::Ash);
         }
-        emitted
     }
 
     /// 完整 `GraphwarGameStateManager::handle_entity_removed_event`（订阅 3：`entity_removed_event`，
     /// 判别值 14；发布方向补齐判别值 44 `EffectInfo` 与 `removed_entities`/`pending_fire` 清理）。
     ///
-    /// 逐指令语义（**观测/逐位**，Linux / ARM64 交叉验证）：
+    /// 〔观测〕跨架构路径和入队顺序见 `tools/state_slot_oracle.py`。
     /// 1. 从 `self.removed_entities` 中摘除 `entity_id`（闭合待移除表的消费点）；
-    /// 2. 清理 `entity_effects` 表项；
+    /// 2. 取士兵、生命、效果、位置、时钟。附着效果表由其管理器的独立订阅清理。
     /// 3. 枚举 `soldiers.get_soldiers_from_owner(entity_id)`：对每名仍存活（`get_alive & 1 != 0`，
     ///    跳过 `Dead=0` 与 `Missing=2`）且有位置记录的士兵，分配递增 `effect_id`，写入
     ///    `GraphwarEffectManager` 并广播 `EffectInfo`（判别值 44，`EffectType::Death`，`start_tick = current_tick`）；
     /// 4. 从 `self.pending_fire` 中摘除 `entity_id`；若表变空且处于服务端 `WaitingForFunctions`，
-    ///    置 `auto_fire = true` 通知调用方触发 `fire_functions`。
-    #[allow(clippy::too_many_arguments)]
-    pub fn handle_entity_removed_event(
-        &mut self,
-        state: GameState,
-        soldiers: &SoldierTable,
-        life: &LifeState,
-        positions: &GraphwarPlanePosManager,
-        effects: &mut GraphwarEffectManager,
-        current_tick: u32,
-        entity_id: u32,
-    ) -> EntityRemovedPlan {
+    ///    直接调用 `fire_functions`。此时 0x476d6f 后的士兵借用已释放。
+    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
+        let &QueuedEvent::EntityRemoved { entity_id } = event else {
+            panic!()
+        };
         self.removed_entities.retain(|&id| id != entity_id);
-
-        let owned = soldiers.get_soldiers_from_owner(entity_id);
-        let mut death_effects = Vec::new();
-        let mut events = Vec::new();
-        for sid in owned {
-            let alive_byte = life.get_alive(sid);
-            if (alive_byte & 1) == 0 {
-                continue;
-            }
-            if let Some(pos) = positions.get_position(sid) {
-                let effect_id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
-                effects.add_effect(effect_id, (pos[0], pos[1]), EffectType::Death, current_tick);
-                events.push(Event::EffectInfo);
-                death_effects.push(EffectInfo {
-                    pos_x: pos[0],
-                    pos_y: pos[1],
-                    effect_id,
-                    start_tick: current_tick,
-                    effect_type: EffectType::Death,
-                });
+        let soldiers = self.get_module::<SoldierTable>();
+        let life = self.get_module::<LifeState>();
+        let effects = self.get_module::<GraphwarEffectManager>();
+        let positions = self.get_module::<GraphwarPlanePosManager>();
+        let clock = self.get_module::<GraphwarTickHandler>();
+        {
+            let soldiers = soldiers.borrow();
+            for sid in soldiers.get_soldiers_from_owner(entity_id) {
+                let life = life.borrow();
+                if !is_alive_byte(life.get_alive(sid)) {
+                    continue;
+                }
+                let positions = positions.borrow();
+                if let Some(pos) = positions.get_position(sid) {
+                    let tick = clock.borrow().current_tick;
+                    let mut effects = effects.borrow_mut();
+                    let id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
+                    effects.add_effect(id, (pos[0], pos[1]), EffectType::Death, tick);
+                }
             }
         }
-
         self.pending_fire.retain(|&id| id != entity_id);
-        let auto_fire =
-            self.pending_fire.is_empty() && self.is_server && state == GameState::WaitingForFunctions;
-
-        EntityRemovedPlan {
-            removed_id: entity_id,
-            death_effects,
-            events,
-            auto_fire,
+        if self.pending_fire.is_empty() && self.is_server && self.state == GameState::WaitingForFunctions {
+            self.fire_functions();
         }
     }
 
@@ -1063,7 +983,7 @@ impl GraphwarGameStateManager {
     ///   写、被本函数克隆进 tag 29 `GameNameInfo` 的载荷；`0x91e260` 是 `(out, src)` 形态的
     ///   **缓冲 clone**（读 `[src+0x10]` 当 len、`[src+8]` 当 ptr、空串写 `dangling=1`）。
     /// * **`PlayerManager+0x30` = 玩家表 items（表内条目数 = 玩家数）**：
-    ///   `0x46d8c0` 返回的是 `Arc<RefCell<PlayerManager>>`（`[ptr]` = strong、
+    ///   `0x46d8c0` 返回的是 `Rc<RefCell<PlayerManager>>`（`[ptr]` = strong、
     ///   `[ptr+0x10]` = RefCell borrow flag、实例数据从 `[ptr+0x18]` 起），所以代码里的
     ///   `[r14+0x48]` = **数据 `+0x30`**；而 `src/graphwar_player_manager.rs` §2 已把
     ///   `+0x18 ctrl / +0x20 bucket_mask / +0x28 growth_left / +0x30 items` 逐位钉住
@@ -1080,46 +1000,21 @@ impl GraphwarGameStateManager {
     ///
     /// 〔逐位〕`tools/state_callbacks_oracle.py` 覆盖锁定、9/10 名玩家和八种状态。
     /// `players` 记的是连接号。对应的玩家实体号由第 4 项的映射查得。
-    pub fn handle_new_connection_event(
-        &mut self,
-        state: GameState,
-        players: &GraphwarPlayerManager,
-        connection_id: u32,
-    ) -> Vec<Event> {
-        let mut events = Vec::new();
-        // ③ 闸门 A（`0x477169`）：只有 Setup 态才可能接纳；否则落到分支 ②。
-        // ④ 闸门 B（`0x477172`）：Setup 里还要看房间锁位。
-        if state == GameState::Setup && !self.lock {
-            // ---- 分支 ③（`0x477208`）：Setup ∧ 未锁 ⇒ 给新连接补局面 ----
-            // `0x477253 cmp rcx,0xa / jae` ⇒ **满 10 人一条都不发**（连踢都不踢）
-            if players.len() >= 10 {
-                return events;
-            }
-            // ③-a `0x477283`：tag 30 `GameStateInfo`，载荷 = 1 字节枚举判别值 = `Setup`
-            self.emit(QueuedEvent::GameStateInfo {
-                game_state: state,
-            });
-            events.push(Event::GameStateInfo);
-            // ③-b/③-c `0x4772b6`/`0x4772d0`：tag 29 `GameNameInfo`，载荷 = `data+0x00` 的克隆
-            self.emit(QueuedEvent::GameNameInfo {
-                game_name: self.game_name.clone(),
-            });
-            events.push(Event::GameNameInfo);
-            // ③-d `0x477304`：记账 —— data+0x18 基的 `Vec<u32>` 追一个 connection_id
-            self.players.push(connection_id);
-        } else {
-            // ---- 分支 ①（`0x47717f`，Setup ∧ 已锁）与分支 ②（`0x4771bc`，非 Setup）----
-            // 两段的指令**逐字节同形**：都是"发一条 tag 6 `ConnectionRemoved{cid}`"。
-            // 载荷 +0x00 = `0x8000000000000000`（`reason: Option<String>` 的 None 哨兵，
-            // 与 `0x4592fb`/`0x459713` 两处 `disconnect`/`forward_event` 合成时同形）/
-            // 载荷 +0x18 = connection_id（消费者读 `event+0x20`）。
-            self.emit(QueuedEvent::ConnectionRemoved {
-                connection_id,
-                reason: None,
-            });
-            events.push(Event::ConnectionRemoved);
+    pub fn handle_new_connection_event(&mut self, event: &QueuedEvent) {
+        let &QueuedEvent::NewConnection { connection_id } = event else {
+            panic!()
+        };
+        if self.state != GameState::Setup || self.lock {
+            self.emit(QueuedEvent::ConnectionRemoved { connection_id, reason: None });
+            return;
         }
-        events
+        let players = self.get_module::<GraphwarPlayerManager>();
+        if players.borrow().len() >= 10 {
+            return;
+        }
+        self.emit(QueuedEvent::GameStateInfo { game_state: self.state });
+        self.emit(QueuedEvent::GameNameInfo { game_name: self.game_name.clone() });
+        self.players.push(connection_id);
     }
 
     /// 原版 `GraphwarGameStateManager::handle_connection_removed_event`
@@ -1168,40 +1063,29 @@ impl GraphwarGameStateManager {
     /// 仅服务端且处于 `SynchronizingResults` 时同步清除 +96 的等待项，
     /// 摘空就先执行 `0x472470`。移除前玩家表非空且此连接号最小时，最后发 73。
     /// 〔逐位〕事件载荷和字段变化由 `tools/state_callbacks_oracle.py` 复核。
-    pub fn handle_connection_removed_event(
-        &mut self,
-        players: &GraphwarPlayerManager,
-        connection_id: u32,
-    ) -> ConnectionRemovedPlan {
-        let mut plan = ConnectionRemovedPlan::default();
-        // ④/⑤：`items`（`+0x30`）与"全表 connection_id 最小值"（`0x4775a1..0x477603`）
-        let has_players = players.len() != 0;
-        let min_conn = players.players.values().copied().min();
-        let is_min = min_conn == Some(connection_id);
-        // ⑥/⑦：属于这条连接的玩家，逐个播 `EntityRemoved` + 记进 `removed_entities`
-        for player_id in players.get_players_from_connection(connection_id) {
+    pub fn handle_connection_removed_event(&mut self, event: &QueuedEvent) {
+        let &QueuedEvent::ConnectionRemoved { connection_id, .. } = event else {
+            panic!()
+        };
+        // 0x477579 和 0x477671 两次取模块。两处只读借用都在入队前结束。
+        let players = self.get_module::<GraphwarPlayerManager>();
+        let min_id = players.borrow().players.values().copied().min();
+        let owners = self.get_module::<GraphwarPlayerManager>();
+        let ids = owners.borrow().get_players_from_connection(connection_id);
+        for player_id in ids {
             self.removed_entities.push(player_id);
-            self.emit(QueuedEvent::EntityRemoved {
-                entity_id: player_id,
-            });
-            plan.events.push(Event::EntityRemoved);
+            self.emit(QueuedEvent::EntityRemoved { entity_id: player_id });
         }
-        // ⑧：从 `players`（data+0x18 基）里摘掉这条连接
-        self.players.retain(|&x| x != connection_id);
-        // ⑨：从 `sync_waiting`（data+0x60 基）里摘掉这条连接；**摘空 ⇒ 该结算了**
+        self.players.retain(|&id| id != connection_id);
         if self.is_server && self.state == GameState::SynchronizingResults {
             self.sync_waiting.retain(|&id| id != connection_id);
-            plan.settle = self.sync_waiting.is_empty();
-            if plan.settle && self.container.strong_count() != 0 {
+            if self.sync_waiting.is_empty() {
                 self.execute_results();
             }
         }
-        // ⑩：`has_players & is_min`（房主那条连接走了，房里还有人）⇒ 播 `ClearBansRequest`(73)
-        if has_players && is_min {
+        if min_id == Some(connection_id) {
             self.emit(QueuedEvent::ClearBansRequest);
-            plan.events.push(Event::ClearBansRequest);
         }
-        plan
     }
 
     /// 原版 `GraphwarGameStateManager::setup_and_start_game`
@@ -1402,46 +1286,32 @@ impl GraphwarGameStateManager {
     /// 语义复述（**观测**）：**只有不在战役关卡里（局名不以 `Level` 开头）且所有玩家都发过
     /// `-skip` 时才开局**；战役关卡靠 `setup_and_start_game` 走自己那条路。
     ///
-    /// ⚠️ **两处未定，写在这里不许当结论**：
-    /// ① 数据 `+0x11c` 那一位的语义 —— **T114 已结案：= `is_server`（权威侧）**，证据三条：
-    ///    唯一写点 = 构造器（`0x522d3e mov byte ptr [rbx+0x134], al`，对象口径；
-    ///    数据口径 `+0x11c`），实参由两个 `new` 调用点给出（`GraphwarGameClient::new`
-    ///    传 **0**、`game_server_thread` 传 **1**）；6 个读点全是只有服务端才做的事
-    ///    （自动开火 / `-skip` 计票 / 移除级联）。逐条见 `docs/06-verification.md` (6-161.3)；
-    /// ② `setup_and_start_game` 本体尚未落码（见 §140.5 遗留 2）⇒ 本函数只返回判决，
-    ///    不真的开局（§140.5 遗留 2）。
-    pub fn handle_chat_message(
-        &mut self,
-        state: GameState,
-        is_server: bool,
-        entity_id: u32,
-        message: &str,
-    ) -> SkipVote {
-        // ②③ 只有 5 个字节且正好是 "-skip" 才算指令（0x473d1b / 0x473d2f / 0x473d35）。
-        if message.len() != 5 || message != "-skip" {
+    /// 0x473d40 检查构造时写入的服务端角色，0x473e22 尾调 0x474490。
+    pub fn handle_chat_message(&mut self, event: &QueuedEvent) {
+        let QueuedEvent::ChatMessage { entity_id, message } = event else {
+            panic!()
+        };
+        if self.register_skip_vote(*entity_id, message) == SkipVote::AllVoted {
+            use crate::_scaffold::rng::{ChaCha12, seed_from_os};
+            self.setup_and_start_game(&mut ChaCha12::from_seed(&seed_from_os()));
+        }
+    }
+
+    pub(crate) fn register_skip_vote(&mut self, entity_id: u32, message: &str) -> SkipVote {
+        if message != "-skip" || !self.is_server {
             return SkipVote::Ignored;
         }
-        // ④ `is_server` 位（0x473d40 `cmpb $0x0,[rdi+0x11c]`）：**只有服务端**处理 -skip 计票。
-        if !is_server {
-            return SkipVote::Ignored;
-        }
-        // ⑤ 投票（幂等：同一个 id 只记一次，0x473d70 的线性查表）。
         if !self.skip_votes.contains(&entity_id) {
             self.skip_votes.push(entity_id);
         }
-        // ⑥ 玩家表里每一个都投过才继续（0x473dbf–0x473df6；空表 ⇒ 这个循环不执行）。
-        if !self.players.is_empty() && !self.players.iter().all(|p| self.skip_votes.contains(p)) {
-            return SkipVote::Recorded;
+        if self.players.iter().all(|p| self.skip_votes.contains(p))
+            && self.state == GameState::WaitingForFunctions
+            && !self.game_name.starts_with("Level")
+        {
+            SkipVote::AllVoted
+        } else {
+            SkipVote::Recorded
         }
-        // ⑦ 状态必须是 WaitingForFunctions（0x473df8）。
-        if state != GameState::WaitingForFunctions {
-            return SkipVote::Recorded;
-        }
-        // ⑧ 局名以 "Level" 开头 ⇒ 战役关卡，不从这里开局（0x473e0c–0x473e17）。
-        if self.game_name.len() >= 5 && self.game_name.starts_with("Level") {
-            return SkipVote::Recorded;
-        }
-        SkipVote::AllVoted
     }
 }
 
@@ -1611,12 +1481,9 @@ impl GraphwarGameStateManager {
     /// 0x475806  call [slot 0x9bac80]          ; ⑥ **无条件**再发一条 EntityRemoved{player_id}
     /// ```
     ///
-    /// ⇒ **"移除这个玩家" = 先判定要不要请服务器踢掉它，再无条件宣布这个实体消失**。
-    /// 判定里的"最小值"就是 **leader = 连接 id 最小的那个玩家**（这与
-    /// [`crate::graphwar_remote_event_handler`] 里那个**尚未落码**的 `is_leader` 同源，
-    /// 见 `docs/06-verification.md` (6-157) —— 那条本轮只登记、不落码，所以这里**故意不写它的地址**：
-    /// `function_coverage.py` 的 P2 规则会把我方注释里出现的地址当成"地址指认"，
-    /// 写上去就会给它造一个假命中（T111 已踩过一次并改正）。
+    /// 先判断是否请求封禁，再无条件发布目标实体移除事件。
+    /// 与 `GraphwarRemoteEventHandler::is_leader` 一样，取玩家表中的最小连接号。
+    /// 多名玩家可以共用一个连接号。
     ///
     /// 证据档：**逐位**（闸门 `1`、tag word `…0048`/`…000e`、两个载荷偏移 `+0x18`/`+0x1c`、
     /// `+0x49`/`+0xf` 两个加数、`+0x90` 三格）+ **观测**（"最小值 = leader"由
@@ -1794,28 +1661,16 @@ impl GraphwarGameStateManager {
     ///
     /// 〔逐位〕Linux 0x4758f0..0x47593d 与 arm64 的压实循环相符。
     /// 含重复 owner 的输入见 `tools/state_callbacks_oracle.py`。
-    /// * ① 的"判别值 = 37"是**订阅闭包**那边做的事（不匹配就 panic），所以本函数的签名只收
-    ///   **已解出的 `owner_id`**，不重复判 tag。
-    ///
-    /// 返回 `Some(Event::FunctionsCalculated)` = 原版 ⑥ 真发了那条 38；`None` = 什么都没发。
-    pub fn handle_function_points(
-        &mut self,
-        state: GameState,
-        owner_id: u32,
-    ) -> Option<Event> {
-        // ② 闸门：`sub w9,w9,#3 / cmp w9,#2 / b.hs ret` ⇒ 只有 3=CalculatingResults
-        //            与 4=SynchronizingResults 两个状态做（其余一个字都不改）
-        if state != GameState::CalculatingResults && state != GameState::SynchronizingResults {
-            return None;
-        }
-        // ③④ 从第一个命中项开始压实，保留所有其他 owner 的相对次序。
-        self.pending_fire.retain(|&id| id != owner_id);
-        // ⑥ 表空（本来空 / 摘完空）⇒ 发 38 `FunctionsCalculated`
-        if self.pending_fire.is_empty() {
-            self.emit(QueuedEvent::FunctionsCalculated);
-            Some(Event::FunctionsCalculated)
-        } else {
-            None
+    /// 0x4758b5 由处理器本身检查标签，在状态检查之前。
+    pub fn handle_function_points(&mut self, event: &QueuedEvent) {
+        let &QueuedEvent::FunctionPoints { owner_id, .. } = event else {
+            panic!()
+        };
+        if matches!(self.state, GameState::CalculatingResults | GameState::SynchronizingResults) {
+            self.pending_fire.retain(|&id| id != owner_id);
+            if self.pending_fire.is_empty() {
+                self.emit(QueuedEvent::FunctionsCalculated);
+            }
         }
     }
 
@@ -2526,19 +2381,6 @@ pub struct SoldierCountPlan {
     pub remove: u32,
     /// 两个循环发布的事件，按入队顺序记录。
     pub events: Vec<Event>,
-}
-
-/// `handle_connection_removed_event`（`0x477540`）的判决 + 载荷。
-///
-/// 与原版一一对应：`events` = 体内那 ①⑦⑩ 三处 `add_event` 播出去的东西；
-/// `settle` = ⑨ 的"`sync_waiting` 摘空 ⇒ `call 0x472470 execute_results`"那条触发
-/// （我方不在这里直接调，理由见该方法的"我方落法/差异"）。
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct ConnectionRemovedPlan {
-    /// 体内播出去的报文判别值（顺序 = 原版的调用序）。
-    pub events: Vec<Event>,
-    /// 是否该触发结算（`0x477918 call 0x472470`）。
-    pub settle: bool,
 }
 
 /// `request_remove_player`（`0x475590`）的判决 + 载荷。
@@ -3534,51 +3376,67 @@ mod gap_f3_tests {
         let ready = GameState::WaitingForFunctions;
 
         // ① 文本不是 "-skip"：长度对但不是这 5 个字节 / 字节对但长度不对，都不算
+        m.state = ready;
+        m.is_server = true;
         assert_eq!(
-            m.handle_chat_message(ready, true, 10, "hello"),
+            m.register_skip_vote(10, "hello"),
             SkipVote::Ignored
         );
+        m.state = ready;
+        m.is_server = true;
         assert_eq!(
-            m.handle_chat_message(ready, true, 10, "-ski"),
+            m.register_skip_vote(10, "-ski"),
             SkipVote::Ignored
         );
+        m.state = ready;
+        m.is_server = true;
         assert_eq!(
-            m.handle_chat_message(ready, true, 10, "-skip!"),
+            m.register_skip_vote(10, "-skip!"),
             SkipVote::Ignored
         );
         assert!(m.skip_votes.is_empty(), "闸门没过 ⇒ 一票都不记");
 
         // ② is_server 位（+0x11c）为 0 ⇒ 不算（0x473d40 的闸门）
+        m.state = ready;
+        m.is_server = false;
         assert_eq!(
-            m.handle_chat_message(ready, false, 10, "-skip"),
+            m.register_skip_vote(10, "-skip"),
             SkipVote::Ignored
         );
         assert!(m.skip_votes.is_empty());
 
         // ③ 玩家 10 先投：只记一票，玩家 11 还没投 ⇒ Recorded
+        m.state = ready;
+        m.is_server = true;
         assert_eq!(
-            m.handle_chat_message(ready, true, 10, "-skip"),
+            m.register_skip_vote(10, "-skip"),
             SkipVote::Recorded
         );
         assert_eq!(m.skip_votes, vec![10]);
         // 幂等：同一个人再发一次不重复记（0x473d70 的线性查表）
+        m.state = ready;
+        m.is_server = true;
         assert_eq!(
-            m.handle_chat_message(ready, true, 10, "-skip"),
+            m.register_skip_vote(10, "-skip"),
             SkipVote::Recorded
         );
         assert_eq!(m.skip_votes, vec![10]);
 
         // ④ 玩家 11 也投 ⇒ 全票
+        m.state = ready;
+        m.is_server = true;
         assert_eq!(
-            m.handle_chat_message(ready, true, 11, "-skip"),
+            m.register_skip_vote(11, "-skip"),
             SkipVote::AllVoted
         );
         assert_eq!(m.skip_votes, vec![10, 11]);
 
         // ⑤ 全票但状态不是 WaitingForFunctions ⇒ 不开局
         for st in [GameState::Setup, GameState::CalculatingResults, GameState::EndingGame] {
+            m.state = st;
+            m.is_server = true;
             assert_eq!(
-                m.handle_chat_message(st, true, 10, "-skip"),
+                m.register_skip_vote(10, "-skip"),
                 SkipVote::Recorded,
                 "{st:?}"
             );
@@ -3587,22 +3445,28 @@ mod gap_f3_tests {
         // ⑥ 全票 + 状态对，但局名以 "Level" 开头 ⇒ 战役关卡，不开局
         let mut lvl = match_with("Level 7");
         lvl.players = vec![10];
+        lvl.state = ready;
+        lvl.is_server = true;
         assert_eq!(
-            lvl.handle_chat_message(ready, true, 10, "-skip"),
+            lvl.register_skip_vote(10, "-skip"),
             SkipVote::Recorded
         );
         // ⑦ 局名短于 5（`0x473e01 jb`）⇒ 直接开局，不比对 "Level"
         let mut short = match_with("gw2");
         short.players = vec![10];
+        short.state = ready;
+        short.is_server = true;
         assert_eq!(
-            short.handle_chat_message(ready, true, 10, "-skip"),
+            short.register_skip_vote(10, "-skip"),
             SkipVote::AllVoted
         );
         // 反向对照：把同一个短名字改成 "Level 7" 之后判决翻转
         short.set_name("Level 7");
         short.players = vec![10];
+        short.state = ready;
+        short.is_server = true;
         assert_eq!(
-            short.handle_chat_message(ready, true, 10, "-skip"),
+            short.register_skip_vote(10, "-skip"),
             SkipVote::Recorded
         );
     }
@@ -3763,62 +3627,32 @@ mod gap_f3_tests {
     fn handle_function_points_removes_the_owner_and_announces_when_the_table_empties() {
         assert_eq!(Event::FunctionPoints.wire_tag(), 37);
         assert_eq!(Event::FunctionsCalculated.wire_tag(), 38);
-
         let mut m = match_with("gw2");
-        // ① 闸门：状态 {3,4} 之外一个字都不改、一条都不发
-        for st in [
-            GameState::Connecting,
-            GameState::Setup,
-            GameState::WaitingForFunctions,
-            GameState::ExecutingResults,
-            GameState::EndingGame,
-        ] {
+        let points = |owner_id| QueuedEvent::FunctionPoints {
+            owner_id, start_x: -1., start_y: 0., end_x: 1.,
+        };
+        for state in GameState::VARIANTS {
+            m.state = state;
             m.pending_fire = vec![5, 6];
-            assert_eq!(m.handle_function_points(st, 5), None, "{st:?}");
-            assert_eq!(m.pending_fire, vec![5, 6], "{st:?}：闸门没过 ⇒ 表一格不动");
+            m.handle_function_points(&points(5));
+            if matches!(state, GameState::CalculatingResults | GameState::SynchronizingResults) {
+                assert_eq!(m.pending_fire, [6]);
+                assert!(m.take_outbox().is_empty());
+                m.handle_function_points(&points(6));
+                assert!(m.pending_fire.is_empty());
+                assert_eq!(m.take_outbox(), [Event::FunctionsCalculated]);
+                m.handle_function_points(&points(1234));
+                assert_eq!(m.take_outbox(), [Event::FunctionsCalculated]);
+                m.pending_fire = vec![7, 7, 8];
+                m.handle_function_points(&points(7));
+                assert_eq!(m.pending_fire, [8]);
+                m.handle_function_points(&points(7));
+                assert_eq!(m.pending_fire, [8]);
+            } else {
+                assert_eq!(m.pending_fire, [5, 6], "{state:?}");
+            }
+            assert!(m.take_outbox().is_empty(), "{state:?}");
         }
-        assert_eq!(m.event_queue.borrow().len(), 0, "闸门没过 ⇒ 一条 38 都不发");
-
-        // ② 状态 3：摘掉 owner 5，表里还剩 6 ⇒ 不发 38
-        m.pending_fire = vec![5, 6];
-        assert_eq!(
-            m.handle_function_points(GameState::CalculatingResults, 5),
-            None
-        );
-        assert_eq!(m.pending_fire, vec![6], "只摘命中的，其余保持原序");
-        assert_eq!(m.event_queue.borrow().len(), 0);
-
-        // ③ 状态 4：摘到表空 ⇒ 发一条 38（`0x4abb78` 的 +1）
-        assert_eq!(
-            m.handle_function_points(GameState::SynchronizingResults, 6),
-            Some(Event::FunctionsCalculated)
-        );
-        assert!(m.pending_fire.is_empty());
-        assert_eq!(m.take_outbox(), vec![Event::FunctionsCalculated], "表空 ⇒ 恰好一条 38");
-
-        // ④ 表**本来**就空（`0x4abb0c cbz` 直接跳发 38 那支）⇒ 也发
-        m.pending_fire.clear();
-        assert_eq!(
-            m.handle_function_points(GameState::CalculatingResults, 1234),
-            Some(Event::FunctionsCalculated)
-        );
-        assert_eq!(m.take_outbox(), vec![Event::FunctionsCalculated]);
-
-        // ⑤ 一次移除该 owner 的全部重复项。
-        m.pending_fire = vec![7, 7, 8];
-        assert_eq!(
-            m.handle_function_points(GameState::CalculatingResults, 7),
-            None
-        );
-        assert_eq!(m.pending_fire, vec![8], "重复项全部移除");
-
-        // ⑥ 表非空但不含这个 owner ⇒ 表不动、也不发
-        m.pending_fire = vec![8];
-        assert_eq!(
-            m.handle_function_points(GameState::CalculatingResults, 7),
-            None
-        );
-        assert_eq!(m.pending_fire, vec![8]);
     }
 
     /// `report_fired_function`（arm64 `0x4ab5dc`）：**摘这个士兵，并且无条件广播一条 33**。
@@ -4144,140 +3978,119 @@ mod f3_boundary_tests {
     /// * `0x4772d0 add r15,0x1d` ⇒ tag `0x1d` = 29 `GameNameInfo`；
     /// * `0x4771a6 add r15,6` ⇒ tag `6` = `ConnectionRemoved`；
     /// * `0x477253 cmp rcx,0xa / jae` ⇒ **`>= 10` 才跳过**，所以 9 人必须要发。
-    fn player_manager_with(n: u32) -> GraphwarPlayerManager {
-        let mut pm = GraphwarPlayerManager::default();
+    fn room_with_players(n: u32) -> crate::graphwar_game_client::GraphwarGameClient {
+        let client = crate::graphwar_game_client::GraphwarGameClient::new(None, None);
+        let pm = client.get_module::<GraphwarPlayerManager>();
         for i in 0..n {
-            pm.add_player(i, i);
+            pm.borrow_mut().add_player(i, i);
         }
-        assert_eq!(pm.len(), n as usize, "`+0x30` items 的对应物");
-        pm
+        let gsm = client.get_module::<GraphwarGameStateManager>();
+        gsm.borrow_mut().state = GameState::Setup;
+        gsm.borrow_mut().is_server = true;
+        client.event_queue.borrow_mut().drain_tags();
+        client
     }
 
-    /// 分支 ③：`Setup` ∧ 未锁 ∧ 不满 10 人 ⇒ 两条报文（先 30 后 29）+ 记账。
     #[test]
     fn new_connection_in_setup_unlocked_replays_state_then_name_then_books_it() {
-        let mut m = match_new();
-        let pm = player_manager_with(3);
-        let r = m.handle_new_connection_event(GameState::Setup, &pm, 7);
-        // 顺序：③-a `GameStateInfo` → ③-c `GameNameInfo` → ③-d push（`0x47727e`/`0x4772e1`/`0x477304`）
-        assert_eq!(r, vec![Event::GameStateInfo, Event::GameNameInfo]);
-        assert_eq!(m.take_outbox(), vec![Event::GameStateInfo, Event::GameNameInfo]);
-        // ③-d：记账表 data+0x18 基，推的是事件载荷那个 u32
-        assert_eq!(m.players, vec![7]);
+        let client = room_with_players(3);
+        let manager = client.get_module::<GraphwarGameStateManager>();
+        let mut m = manager.borrow_mut();
+        m.handle_new_connection_event(&QueuedEvent::NewConnection { connection_id: 7 });
+        assert_eq!(client.event_queue.borrow_mut().drain_tags(), [Event::GameStateInfo, Event::GameNameInfo]);
+        assert_eq!(m.players, [7]);
     }
 
-    /// 闸门 ④：`Setup` ∧ **已锁** ⇒ 分支 ①（`0x47717f`）= 踢掉，两条报文一条都不发。
     #[test]
     fn new_connection_in_setup_locked_is_rejected() {
+        // The rejection path must work even without a module container.
         let mut m = match_new();
+        m.state = GameState::Setup;
         m.lock = true;
-        let pm = player_manager_with(0);
-        let r = m.handle_new_connection_event(GameState::Setup, &pm, 9);
-        assert_eq!(r, vec![Event::ConnectionRemoved]);
-        assert_eq!(m.take_outbox(), vec![Event::ConnectionRemoved]);
-        assert!(m.players.is_empty(), "被拒绝的连接不记账");
+        m.handle_new_connection_event(&QueuedEvent::NewConnection { connection_id: 9 });
+        assert_eq!(m.take_outbox(), [Event::ConnectionRemoved]);
+        assert!(m.players.is_empty());
     }
 
-    /// 闸门 ③：**非 `Setup`** ⇒ 分支 ②（`0x4771bc`），与分支 ① 逐字节同形 ⇒ 同样只有一条 tag 6。
     #[test]
     fn new_connection_outside_setup_is_rejected_on_every_other_state() {
-        for st in [
-            GameState::Connecting,
-            GameState::WaitingForFunctions,
-            GameState::CalculatingResults,
-            GameState::SynchronizingResults,
-            GameState::ExecutingResults,
-            GameState::EndingGame,
-            GameState::Disconnected,
-        ] {
+        for state in GameState::VARIANTS {
+            if state == GameState::Setup {
+                continue;
+            }
             let mut m = match_new();
-            let pm = player_manager_with(0);
-            let r = m.handle_new_connection_event(st, &pm, 1);
-            assert_eq!(r, vec![Event::ConnectionRemoved], "state = {st:?}");
-            assert!(m.players.is_empty(), "state = {st:?}");
+            m.state = state;
+            m.handle_new_connection_event(&QueuedEvent::NewConnection { connection_id: 1 });
+            assert_eq!(m.take_outbox(), [Event::ConnectionRemoved], "{state:?}");
+            assert!(m.players.is_empty(), "{state:?}");
         }
     }
 
-    /// `0x477253 cmp rcx,0xa / jae 0x477314` ⇒ **满 10 人一条报文都不发**（连踢都不踢），
-    /// 而 9 人照发。这条同时是"10"这个常量的边界证据。
     #[test]
     fn new_connection_ten_player_cap_is_exclusive() {
-        let mut m = match_new();
-        let pm9 = player_manager_with(9);
-        let r = m.handle_new_connection_event(GameState::Setup, &pm9, 2);
-        assert_eq!(r, vec![Event::GameStateInfo, Event::GameNameInfo], "9 人 < 10 ⇒ 仍接纳");
-        assert_eq!(m.players, vec![2]);
-
-        let mut m2 = match_new();
-        let pm10 = player_manager_with(10);
-        let r2 = m2.handle_new_connection_event(GameState::Setup, &pm10, 3);
-        assert!(r2.is_empty(), "满 10 人 ⇒ 无事件（team_manager 的 D 行同口径）");
-        assert!(m2.take_outbox().is_empty());
-        assert!(m2.players.is_empty());
+        for n in [9, 10, 11] {
+            let client = room_with_players(n);
+            let manager = client.get_module::<GraphwarGameStateManager>();
+            let mut m = manager.borrow_mut();
+            m.handle_new_connection_event(&QueuedEvent::NewConnection { connection_id: 22 });
+            let events = client.event_queue.borrow_mut().drain_tags();
+            if n == 9 {
+                assert_eq!(events, [Event::GameStateInfo, Event::GameNameInfo]);
+                assert_eq!(m.players, [22]);
+            } else {
+                assert!(events.is_empty());
+                assert!(m.players.is_empty());
+            }
+        }
     }
 
-    /// `handle_connection_removed_event`（`0x477540`）的四条语义一次验完。
-    ///
-    /// 期望值来源**全部是反汇编**：
-    /// * `0x4777a1 mov qword [rsp+0x50],0x800000000000000e` ⇒ tag 14 `EntityRemoved`，
-    ///   载荷 `+0x08` = player_id（`0x477797 mov dword [rsp+0x58],r13d`）；
-    /// * `0x477943 add r15,0x4a`（r15 = `0x7fffffffffffffff`）⇒ tag `0x49` = 73 `ClearBansRequest`；
-    /// * `0x477918 call 0x472470` ⇒ 触发结算（`settle`）；
-    /// * `0x4775a1..477603` 的 `cmovb` 求的是**全表 connection_id 的最小值**，
-    ///   而 `0x477663 cmp r8d,ebp / sete` 判"本条事件 id 是不是那个最小值"。
     #[test]
     fn connection_removed_emits_entity_removed_per_player_and_clear_bans_for_the_min_connection() {
-        let mut m = match_new();
-        // player 1,2 → conn 7（最小）；player 3 → conn 9
-        let mut pm = GraphwarPlayerManager::default();
-        pm.add_player(1, 7);
-        pm.add_player(2, 7);
-        pm.add_player(3, 9);
+        let client = room_with_players(0);
+        let manager = client.get_module::<GraphwarGameStateManager>();
+        let mut m = manager.borrow_mut();
+        let pm = client.get_module::<GraphwarPlayerManager>();
+        for (player, connection) in [(1, 7), (2, 7), (3, 9)] {
+            pm.borrow_mut().add_player(player, connection);
+        }
+        let drain = || client.event_queue.borrow_mut().drain_tags();
+        drain();
         m.players = vec![7, 9];
         m.sync_waiting = vec![7, 9];
         m.state = GameState::SynchronizingResults;
-        m.is_server = true;
-        let plan = m.handle_connection_removed_event(&pm, 7);
-        // ① 每个属于 conn 7 的玩家一条 EntityRemoved；⑩ 断的是最小连接且房里还有人 ⇒ 73
-        assert_eq!(
-            plan.events,
-            vec![Event::EntityRemoved, Event::EntityRemoved, Event::ClearBansRequest]
-        );
-        assert_eq!(m.take_outbox(), plan.events, "发件箱与返回同一份");
-        // ② 记进 removed_entities（data+0x90 基），同一连接的玩家依表内顺序。
-        let mut expected = pm.get_players_from_connection(7);
+        let disconnect = |connection_id| QueuedEvent::ConnectionRemoved {
+            connection_id, reason: None,
+        };
+        m.handle_connection_removed_event(&disconnect(7));
+        assert_eq!(drain(), [Event::EntityRemoved, Event::EntityRemoved, Event::ClearBansRequest]);
+        let mut expected = pm.borrow().get_players_from_connection(7);
         assert_eq!(m.removed_entities, expected);
-        // ③ 两张 Vec 都摘掉 conn 7
-        assert_eq!(m.players, vec![9]);
-        assert_eq!(m.sync_waiting, vec![9]);
-        // ④ 同步表还剩一个 ⇒ 还不结算
-        assert!(!plan.settle);
+        assert_eq!(m.players, [9]);
+        assert_eq!(m.sync_waiting, [9]);
+        assert_eq!(m.state, GameState::SynchronizingResults);
 
-        // 再把 conn 9 摘掉 ⇒ 同步表空 ⇒ settle
-        let plan2 = m.handle_connection_removed_event(&pm, 9);
-        // player 3 属于 conn 9；但 conn 9 **不是**最小连接（7 < 9）⇒ 不发 73
-        assert_eq!(plan2.events, vec![Event::EntityRemoved]);
+        m.handle_connection_removed_event(&disconnect(9));
+        assert_eq!(drain(), [Event::EntityRemoved, Event::GameStateInfo]);
         expected.push(3);
         assert_eq!(m.removed_entities, expected);
         assert!(m.sync_waiting.is_empty());
-        assert!(plan2.settle, "`0x477918 call 0x472470`：同步表摘空 ⇒ 触发结算");
+        assert_eq!(m.state, GameState::ExecutingResults);
     }
 
-    /// ⑩ 的反面：**空玩家表**时 `has_players = false` ⇒ 一条 `ClearBansRequest` 都不发
-    /// （`0x47765c test rdx,rdx / setne` 那个 `r15b`），也不会有 `EntityRemoved`。
     #[test]
-    fn connection_removed_with_empty_player_table_is_silent() {
-        let mut m = match_new();
-        let pm = GraphwarPlayerManager::default();
+    fn connection_removed_with_empty_player_table_settles_without_removal_or_clear_bans() {
+        let client = room_with_players(0);
+        let manager = client.get_module::<GraphwarGameStateManager>();
+        let mut m = manager.borrow_mut();
         m.players = vec![4];
-        m.sync_waiting = vec![];
         m.state = GameState::SynchronizingResults;
-        m.is_server = true;
-        let plan = m.handle_connection_removed_event(&pm, 4);
-        assert!(plan.events.is_empty(), "没有玩家 ⇒ 没有 EntityRemoved，也没有 73");
+        m.handle_connection_removed_event(&QueuedEvent::ConnectionRemoved {
+            connection_id: 4, reason: None,
+        });
+        assert_eq!(client.event_queue.borrow_mut().drain_tags(), [Event::GameStateInfo]);
         assert!(m.players.is_empty());
-        // 同步表本来就是空的 ⇒ 仍然算"摘空"
-        assert!(plan.settle);
+        assert!(m.sync_waiting.is_empty());
+        assert_eq!(m.state, GameState::ExecutingResults);
     }
 
     /// `setup_and_start_game`（`0x474490`）：**"两队都有人 + 待移除表为空"才开局**。

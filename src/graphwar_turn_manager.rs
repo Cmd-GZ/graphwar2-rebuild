@@ -280,7 +280,7 @@ impl GraphwarTurnManager {
         let replay = self.self_weak.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0], move |_| {
-                WeakCaller::call_0(replay.clone(), |manager| manager.send_all_info_events());
+                WeakCaller::call_0(replay.clone(), Self::send_all_info_events);
             })
         );
         let caller = self.self_weak.clone();
@@ -300,7 +300,7 @@ impl GraphwarTurnManager {
     }
 
     /// 0x462fe0 唯一的发布点 0x46306a，判别值 47。
-    pub fn send_all_info_events(&self) {
+    pub fn send_all_info_events(&mut self) {
         let data = self.data.lock().unwrap();
         self.event_queue
             .borrow_mut()

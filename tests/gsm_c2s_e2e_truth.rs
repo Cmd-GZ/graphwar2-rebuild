@@ -641,14 +641,9 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     );
     // Deliver NewConnection to server GSM (admits both connections and populates gsm_gsm.players)
     // and to each client's S2C handler (converts NewConnection -> ConnectedToServer).
-    assert_eq!(
-        server.handle_server_new_connection(10),
-        vec![Event::GameStateInfo, Event::GameNameInfo]
-    );
-    assert_eq!(
-        server.handle_server_new_connection(20),
-        vec![Event::GameStateInfo, Event::GameNameInfo]
-    );
+    for event in &join_events {
+        server.game_state_manager().borrow_mut().handle_new_connection_event(event);
+    }
     assert_eq!(server.game_state_manager().borrow().players, vec![10, 20]);
 
     client1
@@ -663,7 +658,10 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
         client2.event_queue().borrow_mut().drain_payload_events(),
         vec![QueuedEvent::ConnectedToServer { connection_id: 20 }]
     );
-    let _ = pump_server_to_clients(&mut server, &mut [&mut client1, &mut client2]);
+    let joined = pump_server_to_clients(&mut server, &mut [&mut client1, &mut client2]);
+    assert_eq!(joined.iter().map(QueuedEvent::event).collect::<Vec<_>>(), [
+        Event::GameStateInfo, Event::GameNameInfo, Event::GameStateInfo, Event::GameNameInfo,
+    ]);
     assert_eq!(
         get_mod::<GraphwarGameStateManager>(client1.modules())
             .borrow()
@@ -890,11 +888,16 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
             }),
         );
     // Server GSM skin_graphics_info subscription upgrades bot soldiers (9, 10) to AshEffect
-    let ash_emitted = server.handle_server_skin_graphics_info(bot_player_id, "bot_3");
-    assert_eq!(ash_emitted.len(), 2);
-    assert!(ash_emitted.iter().all(|e| e.effect_type == EffectType::Ash));
-
-    let _ = pump_server_to_clients(&mut server, &mut [&mut client1, &mut client2]);
+    server.game_state_manager().borrow_mut().handle_graphics_info(&QueuedEvent::SkinGraphicsInfo {
+        entity_id: bot_player_id,
+        graphics_str: "bot_3".into(),
+    });
+    let updates = pump_server_to_clients(&mut server, &mut [&mut client1, &mut client2]);
+    let ash_emitted: Vec<_> = updates.iter().filter_map(|e| match e {
+        QueuedEvent::EntityEffectInfo { effect_type, .. } => Some(*effect_type),
+        _ => None,
+    }).collect();
+    assert_eq!(ash_emitted, [EffectType::Ash; 2]);
     assert_eq!(
         get_mod::<GraphwarGameStateManager>(client1.modules())
             .borrow()
@@ -1074,13 +1077,14 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     // -----------------------------------------------------------------------
     // Stage 6: Both clients reply FunctionsCalculated -> Server ExecuteResults
     // -----------------------------------------------------------------------
-    let c1_ack = {
-        let gsm_rc = get_mod::<GraphwarGameStateManager>(client1.modules());
-        let state = gsm_rc.borrow().game_state();
-        let mut g = gsm_rc.borrow_mut();
-        g.handle_function_points(state, active_soldier)
-    };
-    assert_eq!(c1_ack, Some(Event::FunctionsCalculated));
+    let points = fire_events.iter().find(|event| matches!(
+        event, QueuedEvent::FunctionPoints { owner_id, .. } if *owner_id == active_soldier
+    )).unwrap();
+    let gsm_rc = get_mod::<GraphwarGameStateManager>(client1.modules());
+    let before = client1.event_queue().borrow().len();
+    gsm_rc.borrow_mut().handle_function_points(points);
+    let received = client1.event_queue().borrow_mut().drain_tags();
+    assert_eq!(&received[before..], &[Event::FunctionsCalculated]);
 
     get_mod::<GraphwarTickHandler>(server.modules())
         .borrow_mut()
@@ -1190,8 +1194,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
         }]
     );
 
-    let dc_plan = server.handle_server_connection_removed(20);
-    assert_eq!(dc_plan.events, vec![Event::EntityRemoved]);
+    server.game_state_manager().borrow_mut().handle_connection_removed_event(&dc_queued[0]);
     assert_eq!(server.game_state_manager().borrow().players, vec![10]);
     let dc_broadcasts = pump_server_to_clients(&mut server, &mut [&mut client1]);
     assert_eq!(dc_broadcasts, vec![QueuedEvent::EntityRemoved { entity_id: p2 }]);

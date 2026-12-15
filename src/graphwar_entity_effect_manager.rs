@@ -124,10 +124,8 @@
 //! | 5 | `GraphwarGameStateManager::handle_graphics_info`（`0x4aa304`） | `0x4aa464` | **3 `AshEffect`**（循环，逐 id） | 收到 `SkinGraphicsInfo{bot_*}` |
 //! | 6 | `GraphwarRemoteEventHandler::handle_server_remote_event`（`0x3e6df0`） | `0x3e8554` | 照抄收到的 `EntityEffectInfo` 载荷 | 收到远端的 `EntityEffectInfo` |
 //!
-//! `set_entity_effect` 的**独立函数体不存在**（arm64 上 `graphwar_entity_effect_manager.rs:57:26`
-//! 那枚 `panic::Location` 没有任何函数引用它 ⇒ 全部内联）：6 个写入点各自把
-//! 「写表 + 组 56 号事件 + `add_event`」整段展开，三次在 `add_soldier_to_player` 里、
-//! 一次在 `add_target` 里、一次在 `handle_graphics_info` 里、一次在远端处理器里。
+//! Android 2.0.60 这六处均内联。Linux 对应的六组先入队 (0x3d3530) 再插入
+//! (0x441e30) 的调用点见验证 §91。Mac 2.0.53/54 有具名方法。
 //!
 //! ### 6.1 士兵：`bot_` 前缀决定 `AshEffect`（逐位）
 //!
@@ -294,10 +292,10 @@ impl GraphwarEntityEffectManager {
     }
 
     /// 登记一个实体的特效（原版符号 `GraphwarEntityEffectManager::set_entity_effect`）：
-    /// 写表并广播 `EntityEffectInfo`（判别值 56）。
+    /// 先将 `EntityEffectInfo`（判别值 56）入队，再写表。0x474312 → 0x474328。
     pub fn set_entity_effect(&mut self, entity_id: u32, effect_type: EffectType) {
-        self.effects.insert(entity_id, effect_type);
         self.emit(entity_id, effect_type);
+        self.effects.insert(entity_id, effect_type);
     }
 
     /// 对应原版符号 `GraphwarEntityEffectManager::get_entity_effect`。

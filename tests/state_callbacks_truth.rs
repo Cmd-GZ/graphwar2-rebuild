@@ -423,3 +423,288 @@ fn spectator_vote_generates_the_native_terrain_and_first_turn_only_when_eligible
     }
     assert_eq!(count, 12);
 }
+
+fn slot_payload(event: &QueuedEvent) -> Value {
+    match event {
+        QueuedEvent::EffectInfo {
+            pos_x,
+            pos_y,
+            start_tick,
+            effect_type,
+            ..
+        } => json!([44, pos_x, pos_y, start_tick, effect_type.code()]),
+        QueuedEvent::EntityEffectInfo {
+            entity_id,
+            effect_type,
+        } => json!([56, entity_id, effect_type.code()]),
+        QueuedEvent::GameStateInfo { game_state } => json!([30, game_state.index()]),
+        QueuedEvent::GameNameInfo { game_name } => json!([29, game_name]),
+        QueuedEvent::ConnectionRemoved {
+            connection_id,
+            reason: None,
+        } => json!([6, connection_id]),
+        QueuedEvent::EntityRemoved { entity_id } => json!([14, entity_id]),
+        QueuedEvent::FunctionsCalculated => json!([38]),
+        QueuedEvent::ClearBansRequest => json!([73]),
+        _ => panic!("unexpected slot output {event:?}"),
+    }
+}
+
+#[test]
+fn installed_slots_match_the_ten_image_trace() {
+    use gw2_rebuild::graphwar_life_manager::LifeState;
+    use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
+
+    for line in include_str!("../fixtures/state_slot_truth.jsonl").lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let args = &row["args"];
+        let value = args["value"].as_u64().unwrap_or(7) as u32;
+        let c = GraphwarGameClient::new(None, None);
+        let state = c.get_module::<GraphwarGameStateManager>();
+        let mut g = state.borrow_mut();
+        g.game_name = args["name"].as_str().unwrap_or("Test").to_owned();
+        g.is_server = args["role"] == 1;
+        g.lock = args["lock"] == 1;
+        g.state = GameState::VARIANTS[args["state"].as_u64().unwrap_or(1) as usize];
+        g.return_to_setup_tick = args["back"].as_u64().map(|t| t as u32);
+        let ids = |k: &str| {
+            args.get(k)
+                .map(|v| serde_json::from_value::<Vec<u32>>(v.clone()).unwrap())
+                .unwrap_or_default()
+        };
+        g.players = ids("players");
+        g.pending_fire = ids("pending");
+        g.sync_waiting = ids("sync");
+        g.skip_votes = ids("votes");
+        g.removed_entities = ids("removed");
+        let players = c.get_module::<GraphwarPlayerManager>();
+        for n in 0..args["roster"].as_u64().unwrap_or(3) as u32 {
+            players.borrow_mut().add_player(n + 80, 7 + n / 2);
+        }
+        let soldiers = c.get_module::<SoldierTable>();
+        for id in [220, 221, 222, 223, 230] {
+            soldiers
+                .borrow_mut()
+                .add_soldier(id, if id == 230 { 8 } else { 7 });
+            if id != 223 {
+                c.get_module::<LifeState>()
+                    .borrow_mut()
+                    .set_alive(id, id != 221, None);
+            }
+            if id != 222 {
+                c.get_module::<GraphwarPlanePosManager>()
+                    .borrow()
+                    .set_position(id, [f64::from(id) + 0.25, -1.5, 10.]);
+            }
+        }
+        c.get_module::<GraphwarTickHandler>()
+            .borrow_mut()
+            .set_tick(241);
+        if let Some(t) = args["deadline"].as_u64() {
+            c.get_module::<TurnManager>()
+                .borrow_mut()
+                .set_end_of_turn_tick(1, t as u32);
+        }
+        c.event_queue.borrow_mut().drain_tags();
+        let text = || args["text"].as_str().unwrap().to_owned();
+        let tag = row["tag"].as_u64().unwrap();
+        match tag {
+            0 => g.handle_tick(&QueuedEvent::TickEvent {
+                current_tick: value,
+            }),
+            5 => g.handle_new_connection_event(&QueuedEvent::NewConnection {
+                connection_id: value,
+            }),
+            6 => g.handle_connection_removed_event(&QueuedEvent::ConnectionRemoved {
+                connection_id: value,
+                reason: None,
+            }),
+            14 => g.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: value }),
+            37 => g.handle_function_points(&QueuedEvent::FunctionPoints {
+                owner_id: value,
+                start_x: 0.25,
+                start_y: -1.,
+                end_x: 0.,
+            }),
+            51 => g.handle_graphics_info(&QueuedEvent::SkinGraphicsInfo {
+                entity_id: value,
+                graphics_str: text(),
+            }),
+            71 => g.handle_chat_message(&QueuedEvent::ChatMessage {
+                entity_id: value,
+                message: text(),
+            }),
+            _ => panic!("{line}"),
+        }
+        let mut events = c.event_queue.borrow_mut().drain_entries();
+        let trace = row["trace"].as_array().unwrap();
+        if trace.contains(&json!("fire_functions")) {
+            // The native probe stops at entry. Full Linux results use the separate pump fixture.
+            let end = events
+                .iter()
+                .position(|e| e.event() == Event::GameStateInfo)
+                .unwrap();
+            events.truncate(end);
+            assert_ne!(g.state, GameState::WaitingForFunctions);
+        } else if trace.contains(&json!("execute_results")) {
+            assert_eq!(g.state, GameState::ExecutingResults);
+            let i = events
+                .iter()
+                .position(|e| e.event() == Event::GameStateInfo)
+                .unwrap();
+            assert!(events[..i]
+                .iter()
+                .all(|e| e.event() == Event::EntityRemoved));
+            assert!(events[i + 1..]
+                .iter()
+                .all(|e| e.event() == Event::ClearBansRequest));
+            events.remove(i);
+        } else {
+            let s = snapshot(&g);
+            for (key, val) in row["after"].as_object().unwrap() {
+                if tag == 6 && key == "removed" {
+                    let removed: Vec<_> = events
+                        .iter()
+                        .filter_map(|e| match e {
+                            QueuedEvent::EntityRemoved { entity_id } => Some(*entity_id),
+                            _ => None,
+                        })
+                        .collect();
+                    assert_eq!(g.removed_entities, removed, "{line}");
+                    let expected: Vec<_> = row["out"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|r| r[0] == 14)
+                        .map(|r| &r[1])
+                        .collect();
+                    assert_eq!(&json!(expected), val, "{line}");
+                } else {
+                    assert_eq!(&s[key], val, "{key} {line}");
+                }
+            }
+        }
+        let mut got: Vec<_> = events.iter().map(slot_payload).collect();
+        let mut want = row["out"].as_array().unwrap().clone();
+        // Hash seeds differ. Only sort the same-tag payloads, preserving lifecycle order.
+        for t in [14, 56] {
+            for rows in [&mut got, &mut want] {
+                let n = rows.iter().take_while(|r| r[0] == t).count();
+                rows[..n].sort_by_key(|r| r[1].as_u64());
+            }
+        }
+        assert_eq!(got, want, "{line}");
+    }
+}
+
+#[test]
+fn entity_registration_queues_first_but_death_effects_are_stored_first() {
+    use gw2_rebuild::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
+    use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    let client = GraphwarGameClient::new(None, None);
+    let entity = client.get_module::<GraphwarEntityEffectManager>();
+    let effect = client.get_module::<GraphwarEffectManager>();
+    entity.borrow_mut().set_entity_effect(7, EffectType::Death);
+    // Interrupt at the queue borrow to distinguish the two writes. Do not unwind in production.
+    let _busy = client.event_queue.borrow_mut();
+    assert!(catch_unwind(AssertUnwindSafe(|| {
+        entity.borrow_mut().set_entity_effect(7, EffectType::Ash);
+    }))
+    .is_err());
+    assert_eq!(entity.borrow().get(7), Some(EffectType::Death));
+    assert!(catch_unwind(AssertUnwindSafe(|| {
+        effect
+            .borrow_mut()
+            .add_effect(9, (1., 2.), EffectType::Death, 241);
+    }))
+    .is_err());
+    assert_eq!(effect.borrow().last_effect_info(9).unwrap().start_tick, 241);
+}
+
+#[test]
+fn mode_and_turn_announcements_are_independent_for_every_combination() {
+    use gw2_rebuild::graphwar_mode_manager::{
+        AxisMode, FunctionMode, GraphwarModeManager, TimeMode,
+    };
+    use gw2_rebuild::graphwar_turn_manager::TurnMode;
+
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+    let modes = GraphwarModeManager::new(&mut handler, queue.clone(), Weak::new());
+    let turns = TurnManager::new(&mut handler, queue.clone(), Weak::new());
+    let pair = |event: QueuedEvent| {
+        let tag = event.wire_tag();
+        let arg = match event {
+            QueuedEvent::AxisModeInfo { axis_mode } => axis_mode as u8,
+            QueuedEvent::FunctionModeInfo { function_mode } => function_mode as u8,
+            QueuedEvent::TimeModeInfo { time_mode } => time_mode as u8,
+            QueuedEvent::TurnModeInfo { turn_mode } => turn_mode.byte(),
+            _ => panic!("{event:?}"),
+        };
+        json!([tag, arg])
+    };
+    for line in include_str!("../fixtures/mode_publish.jsonl").lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let [axis, function, turn, time]: [usize; 4] =
+            serde_json::from_value(row["values"].clone()).unwrap();
+        modes.borrow_mut().set_axis_mode(
+            [
+                AxisMode::NoAxis,
+                AxisMode::OnlyMain,
+                AxisMode::EveryFive,
+                AxisMode::EveryUnit,
+            ][axis],
+        );
+        modes.borrow_mut().set_function_mode(
+            [FunctionMode::NormalFunction, FunctionMode::DiffEqFunction][function],
+        );
+        turns
+            .borrow_mut()
+            .set_turn_mode(TurnMode::from_known_byte(turn as u8).unwrap());
+        modes.borrow_mut().set_time_mode(
+            [
+                TimeMode::Timer30s,
+                TimeMode::Timer1m,
+                TimeMode::Timer2m,
+                TimeMode::Timer3m,
+                TimeMode::Timer5m,
+                TimeMode::TimerInf,
+            ][time],
+        );
+        let setters: Vec<_> = queue
+            .borrow_mut()
+            .drain_entries()
+            .into_iter()
+            .map(pair)
+            .collect();
+        assert_eq!(
+            setters,
+            [
+                json!([45, axis]),
+                json!([46, function]),
+                json!([47, turn]),
+                json!([48, time])
+            ]
+        );
+        queue
+            .borrow_mut()
+            .add_event(QueuedEvent::NewConnection { connection_id: 42 });
+        assert!(handler.process_next_event().unwrap().1);
+        let mut replay: Vec<_> = queue
+            .borrow_mut()
+            .drain_entries()
+            .into_iter()
+            .map(pair)
+            .collect();
+        // Independent subscribers can run in either order, each publishes a contiguous group.
+        let separate = if replay.first() == Some(&row["Turn"][0]) {
+            replay.remove(0)
+        } else {
+            replay.pop().unwrap()
+        };
+        assert_eq!(json!([separate]), row["Turn"], "{line}");
+        assert_eq!(json!(replay), row["Mode"], "{line}");
+    }
+}

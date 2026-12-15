@@ -1353,7 +1353,9 @@ impl RootWiring {
             let before = mode.axis_mode;
             mode.set_axis_mode(AxisMode::EveryFive);
             out.push(("mode.axis", (mode.axis_mode as u8).to_string()));
-            let replayed = mode.send_all_info_events().len();
+            let count = mode.event_queue.borrow().len();
+            mode.send_all_info_events();
+            let replayed = mode.event_queue.borrow().len() - count;
             out.push(("mode.replayed", replayed.to_string()));
             // 复位：这一条没有副作用，第二次调用读到的还是同一串
             mode.set_axis_mode(before);
@@ -1820,44 +1822,46 @@ impl RootWiring {
             game.borrow_mut().set_turn_count(0);
             queue.borrow_mut().drain_tags();
 
-            // 场景依赖的门控单独给定名册，避免改变演示房间。
-            let mut g = GraphwarGameStateManager::default();
+            // 用独立客户端的队列观察七个回调中的五个，不修改演示房间。
             use crate::turnstate::GameState;
+            let client = crate::graphwar_game_client::GraphwarGameClient::new(None, None);
+            let gsm = client.get_module::<GraphwarGameStateManager>();
+            let mut g = gsm.borrow_mut();
             let tags = |evs: &[Event]| {
                 evs.iter().map(|e| e.wire_tag().to_string()).collect::<Vec<_>>().join(",")
             };
-            let mut pm = GraphwarPlayerManager::default();
-            // ① Setup 且未锁 ⇒ GameStateInfo(30) + GameNameInfo(29)，并登记这条连接
-            let evs = g.handle_new_connection_event(GameState::Setup, &pm, 5);
-            out.push(("game_state.new_connection", tags(&evs)));
-            // ② 已锁 ⇒ 替它发 ConnectionRemoved(6)
+            let drain = || client.event_queue.borrow_mut().drain_tags();
+            drain();
+            g.state = GameState::Setup;
+            g.handle_new_connection_event(&QueuedEvent::NewConnection { connection_id: 5 });
+            out.push(("game_state.new_connection", tags(&drain())));
             g.lock = true;
-            let evs = g.handle_new_connection_event(GameState::Setup, &pm, 6);
-            out.push(("game_state.new_connection_locked", tags(&evs)));
+            g.handle_new_connection_event(&QueuedEvent::NewConnection { connection_id: 6 });
+            out.push(("game_state.new_connection_locked", tags(&drain())));
             g.lock = false;
-            // ③ 待开火表摘空 ⇒ FunctionsCalculated(38)
             g.pending_fire = vec![9046];
-            let done = g.handle_function_points(GameState::CalculatingResults, 9046);
-            out.push((
-                "game_state.function_points",
-                done.map(|e| e.wire_tag().to_string()).unwrap_or_else(|| "none".to_string()),
-            ));
-            // ④ 全员（连接 5）发过 `-skip`、WaitingForFunctions、房名不以 Level 开头 ⇒ AllVoted
-            let verdict =
-                g.handle_chat_message(GameState::WaitingForFunctions, true, 5, "-skip");
-            out.push(("game_state.skip_vote", format!("{verdict:?}")));
-            // ⑤ 玩家 1→连接 5、玩家 2→连接 7；连接 5（最小 id）断开 ⇒ EntityRemoved(14) +
-            //    ClearBansRequest(73)；`sync_waiting` 本来就空 ⇒ settle = true
-            pm.add_player(1, 5);
-            pm.add_player(2, 7);
+            g.state = GameState::CalculatingResults;
+            g.handle_function_points(&QueuedEvent::FunctionPoints {
+                owner_id: 9046, start_x: 0., start_y: 0., end_x: 0.,
+            });
+            out.push(("game_state.function_points", tags(&drain())));
+            g.state = GameState::WaitingForFunctions;
             g.is_server = true;
+            let verdict = g.register_skip_vote(5, "-skip");
+            out.push(("game_state.skip_vote", format!("{verdict:?}")));
+            let pm = client.get_module::<GraphwarPlayerManager>();
+            pm.borrow_mut().add_player(1, 5);
+            pm.borrow_mut().add_player(2, 7);
+            drain();
             g.state = GameState::SynchronizingResults;
-            let plan = g.handle_connection_removed_event(&pm, 5);
+            g.handle_connection_removed_event(&QueuedEvent::ConnectionRemoved {
+                connection_id: 5, reason: None,
+            });
+            let events = drain();
             out.push((
                 "game_state.connection_removed",
-                format!("{}|settle={}", tags(&plan.events), plan.settle),
+                format!("{}|settle={}", tags(&events), g.state == GameState::ExecutingResults),
             ));
-            let _ = g.take_outbox();
         }
 
         out
@@ -2718,7 +2722,7 @@ mod tests {
             ("game_state.new_connection_locked", "6"),
             ("game_state.function_points", "38"),
             ("game_state.skip_vote", "AllVoted"),
-            ("game_state.connection_removed", "14,73|settle=true"),
+            ("game_state.connection_removed", "14,30,73|settle=true"),
         ]
         .into_iter()
         .map(|(k, v)| (k, v.to_string()))

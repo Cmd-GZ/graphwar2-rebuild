@@ -22,7 +22,7 @@ use gw2_rebuild::graphwar_client_connection_handler::{
 use gw2_rebuild::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
 use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
-use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
+use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
 use gw2_rebuild::graphwar_game_info::GameInfo;
 use gw2_rebuild::graphwar_game_server::{
     game_server_thread, GraphwarGameServer, ServerThreadChannels,
@@ -154,91 +154,83 @@ fn all_21_level_keys_and_campaign_settings() {
 
 #[test]
 fn gsm_handle_graphics_info_emits_tag56_ash_only_for_bot_prefix_and_owned_soldiers() {
-    let mut gsm = new_gsm("Lobby", "Setup");
-    let mut soldiers = SoldierTable::default();
-    soldiers.add_soldier(101, 10);
-    soldiers.add_soldier(102, 10);
-    soldiers.add_soldier(201, 20);
-
-    let mut effects = GraphwarEntityEffectManager::default();
-    // 非 bot_ 前缀或长度 < 4：零事件、不写表
-    for skin in ["", "bot", "human_0", "target", "BOT_0"] {
-        let out = gsm.handle_graphics_info(&soldiers, &mut effects, 10, skin);
-        assert!(out.is_empty(), "skin={skin:?} must not emit");
-        assert!(gsm.take_outbox().is_empty());
+    use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
+    let client = GraphwarGameClient::new(None, None);
+    let state = client.get_module::<GraphwarGameStateManager>();
+    let soldiers = client.get_module::<SoldierTable>();
+    for (id, owner) in [(101, 10), (102, 10), (201, 20)] {
+        soldiers.borrow_mut().add_soldier(id, owner);
     }
-
-    // bot_ 前缀：对玩家 10 名下全部 2 名士兵写 AshEffect 并发 2 条 tag 56 EntityEffectInfo
-    let out = gsm.handle_graphics_info(&soldiers, &mut effects, 10, "bot_0");
-    assert_eq!(out.len(), 2);
-    assert_eq!(out.iter().map(|e| e.entity_id).collect::<Vec<_>>(), soldiers.get_soldiers_from_owner(10));
-    assert_eq!(out[0].effect_type, EffectType::Ash);
-    assert_eq!(out[1].effect_type, EffectType::Ash);
-    assert_eq!(
-        effects.take_outbox(),
-        vec![Event::EntityEffectInfo, Event::EntityEffectInfo]
-    );
+    let effects = client.get_module::<GraphwarEntityEffectManager>();
+    client.event_queue.borrow_mut().drain_entries();
+    let mut gsm = state.borrow_mut();
+    let skin = |name: &str| QueuedEvent::SkinGraphicsInfo {
+        entity_id: 10, graphics_str: name.to_owned(),
+    };
+    for name in ["", "bot", "human_0", "target", "BOT_0"] {
+        // Neither module is borrowed until the prefix matches.
+        let _soldiers = soldiers.borrow_mut();
+        let _effects = effects.borrow_mut();
+        gsm.handle_graphics_info(&skin(name));
+        assert!(client.event_queue.borrow().is_empty());
+    }
+    gsm.handle_graphics_info(&skin("bot_0"));
+    let ids = soldiers.borrow().get_soldiers_from_owner(10);
+    let expected: Vec<_> = ids.into_iter().map(|entity_id| QueuedEvent::EntityEffectInfo {
+        entity_id, effect_type: EffectType::Ash,
+    }).collect();
+    assert_eq!(expected.len(), 2);
+    assert_eq!(client.event_queue.borrow_mut().drain_entries(), expected);
     assert_eq!(Event::EntityEffectInfo.wire_tag(), 56);
-    assert_eq!(effects.get_entity_effect(101), Some(EffectType::Ash));
-    assert_eq!(effects.get_entity_effect(102), Some(EffectType::Ash));
-    assert_eq!(effects.get_entity_effect(201), None);
+    assert_eq!(effects.borrow().get_entity_effect(101), Some(EffectType::Ash));
+    assert_eq!(effects.borrow().get_entity_effect(102), Some(EffectType::Ash));
+    assert_eq!(effects.borrow().get_entity_effect(201), None);
 }
 
 #[test]
 fn gsm_handle_entity_removed_event_emits_tag44_for_alive_positioned_soldiers_and_cleans_vecs() {
-    let mut gsm = new_gsm("Lobby", "WaitingForFunctions");
+    use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
+    use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
+
+    let client = GraphwarGameClient::new(None, None);
+    let state = client.get_module::<GraphwarGameStateManager>();
+    let mut gsm = state.borrow_mut();
+    gsm.state = GameState::WaitingForFunctions;
     gsm.is_server = true;
-    gsm.removed_entities = vec![10, 99];
-    gsm.pending_fire = vec![10];
-    let ids = IdProbe::install(500);
-    let mut soldiers = SoldierTable::default();
-    soldiers.add_soldier(101, 10); // Alive + positioned -> emits EffectInfo (tag 44)
-    soldiers.add_soldier(102, 10); // Dead + positioned -> skipped
-    soldiers.add_soldier(103, 10); // Missing life + positioned -> skipped
-    soldiers.add_soldier(104, 10); // Alive + unpositioned -> skipped
-    soldiers.add_soldier(201, 20); // Other owner -> untouched
-
-    let mut life = LifeState::default();
-    life.set_alive(101, true, None);
-    life.set_alive(102, false, None);
-    life.set_alive(104, true, None);
-    life.set_alive(201, true, None);
-
-    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-    let positions = GraphwarPlanePosManager::with_queue(Rc::clone(&queue));
+    gsm.removed_entities = vec![10, 99, 10];
+    gsm.pending_fire = vec![10, 10];
+    let soldiers = client.get_module::<SoldierTable>();
+    for (id, owner) in [(101, 10), (102, 10), (103, 10), (104, 10), (201, 20)] {
+        soldiers.borrow_mut().add_soldier(id, owner);
+    }
+    let life = client.get_module::<LifeState>();
+    for (id, alive) in [(101, true), (102, false), (104, true), (201, true)] {
+        life.borrow_mut().set_alive(id, alive, None);
+    }
+    let positions = client.get_module::<GraphwarPlanePosManager>();
     positions.borrow().set_position(101, [-5.5, 2.25, 0.5]);
     positions.borrow().set_position(102, [1.0, 1.0, 0.5]);
     positions.borrow().set_position(103, [2.0, 2.0, 0.5]);
     positions.borrow().set_position(201, [9.0, -3.0, 0.5]);
-
-    let mut effects = GraphwarEffectManager::default();
-
-    let plan = gsm.handle_entity_removed_event(
-        GameState::WaitingForFunctions,
-        &soldiers,
-        &life,
-        &positions.borrow(),
-        &mut effects,
-        777,
-        10,
-    );
-
-    assert_eq!(plan.removed_id, 10);
-    assert_eq!(gsm.removed_entities, vec![99], "entity 10 retained out");
+    client.get_module::<GraphwarTickHandler>().borrow_mut().set_tick(777);
+    let effects = client.get_module::<GraphwarEffectManager>();
+    client.event_queue.borrow_mut().drain_entries();
+    let ids = IdProbe::install(500);
+    gsm.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 10 });
+    assert_eq!(gsm.removed_entities, [99]);
     assert!(gsm.pending_fire.is_empty());
-    assert!(plan.auto_fire, "pending_fire empty + server + WaitingForFunctions => auto_fire");
-    assert_eq!(plan.events, vec![Event::EffectInfo]);
+    let posted = client.event_queue.borrow_mut().drain_entries();
+    assert_eq!(posted.first(), Some(&QueuedEvent::EffectInfo {
+        effect_id: 500, pos_x: -5.5, pos_y: 2.25, start_tick: 777, effect_type: EffectType::Death,
+    }));
+    // The actual auto-fire branch runs after releasing the per-soldier borrows.
+    assert!(posted.iter().skip(1).any(|e| e.event() == Event::GameStateInfo), "{posted:?}");
+    assert_ne!(gsm.state, GameState::WaitingForFunctions);
     assert_eq!(Event::EffectInfo.wire_tag(), 44);
-    assert_eq!(effects.take_outbox(), vec![Event::EffectInfo]);
-    assert_eq!(plan.death_effects.len(), 1);
-    let eff = plan.death_effects[0];
-    assert_eq!(eff.effect_id, 500);
-    assert_eq!(eff.pos_x, -5.5);
-    assert_eq!(eff.pos_y, 2.25);
-    assert_eq!(eff.start_tick, 777);
-    assert_eq!(eff.effect_type, EffectType::Death);
-    assert_eq!(effects.len(), 1);
-    assert_eq!(Some(ids.cursor()), Some(501));
+    assert_eq!(effects.borrow().len(), 1);
+    assert_eq!(effects.borrow().last_effect_info(500).unwrap().start_tick, 777);
+    assert_eq!(ids.cursor(), 501);
+
 }
 
 #[test]
@@ -271,10 +263,10 @@ fn gsm_tick_runs_end_turn_in_the_live_container_before_deadlines() {
     let drain = || client.event_queue.borrow_mut().drain_tags();
     drain();
     gsm.queue_end_turn_trigger(500);
-    gsm.handle_tick(499);
+    gsm.handle_tick(&QueuedEvent::TickEvent { current_tick: 499 });
     assert!(drain().is_empty());
     assert_eq!(gsm.pending_tick_triggers[&500].len(), 1);
-    gsm.handle_tick(500);
+    gsm.handle_tick(&QueuedEvent::TickEvent { current_tick: 500 });
     assert!(gsm.pending_tick_triggers.is_empty());
     assert_eq!(gsm.turn_count, 1);
     assert_eq!(gsm.state, GameState::WaitingForFunctions);
@@ -295,12 +287,12 @@ fn gsm_tick_runs_end_turn_in_the_live_container_before_deadlines() {
 
     turns.borrow_mut().set_end_of_turn_tick(1, 1000);
     drain();
-    gsm.handle_tick(999);
+    gsm.handle_tick(&QueuedEvent::TickEvent { current_tick: 999 });
     gsm.is_server = false;
-    gsm.handle_tick(1000);
+    gsm.handle_tick(&QueuedEvent::TickEvent { current_tick: 1000 });
     assert!(drain().is_empty());
     gsm.is_server = true;
-    gsm.handle_tick(1000);
+    gsm.handle_tick(&QueuedEvent::TickEvent { current_tick: 1000 });
     assert!(drain().contains(&Event::FunctionFire));
 
     for id in [301, 302] {
@@ -309,7 +301,7 @@ fn gsm_tick_runs_end_turn_in_the_live_container_before_deadlines() {
     clock.borrow_mut().set_tick(1200);
     drain();
     gsm.queue_end_turn_trigger(1201);
-    gsm.handle_tick(1201);
+    gsm.handle_tick(&QueuedEvent::TickEvent { current_tick: 1201 });
     assert_eq!(gsm.turn_count, 2);
     assert_eq!(gsm.winner, 0);
     assert_eq!(
@@ -319,14 +311,14 @@ fn gsm_tick_runs_end_turn_in_the_live_container_before_deadlines() {
     assert_eq!(life.borrow().status(301), Some(Status::Dead));
     assert_eq!(drain(), [Event::TurnCountInfo, Event::GameStateInfo]);
 
-    gsm.handle_tick(1500);
+    gsm.handle_tick(&QueuedEvent::TickEvent { current_tick: 1500 });
     assert_eq!(gsm.state, GameState::EndingGame);
     gsm.is_server = false;
-    gsm.handle_tick(1501);
+    gsm.handle_tick(&QueuedEvent::TickEvent { current_tick: 1501 });
     assert_eq!(gsm.return_to_setup_tick, Some(1500));
     assert!(drain().is_empty());
     gsm.is_server = true;
-    gsm.handle_tick(1501);
+    gsm.handle_tick(&QueuedEvent::TickEvent { current_tick: 1501 });
     assert_eq!(drain(), [Event::GameStateInfo]);
     assert_eq!(gsm.state, GameState::Setup);
     assert_eq!(gsm.return_to_setup_tick, None);
