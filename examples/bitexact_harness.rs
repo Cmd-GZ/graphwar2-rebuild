@@ -18,7 +18,7 @@
 //! * `[parse]` 我方 `math_function::parse` ↔ 真 `MathFunction::new` 之后的前缀 token 流（`0x4ed670`）；
 //! * `[eval]`  我方 `math_function::eval`   ↔ 真求值器 `0x4eb9d0`；
 //! * `[path]`  我方 `graphwar_path_calculator::calculate` ↔ 真采样器 `0x3c2530`；
-//! * `[pnc]`   我方 `polish_notation_converter::PolishNotationConverter::reorder`
+//! * `[pnc]`   我方 `polish_notation_converter::PolishNotationConverter::to_polish_notation`
 //!             ↔ 真 `PolishNotationConverter::reorder_recursive`（`0x4f5450`，439 个观测级函数之一）。
 //!
 //! 用法：
@@ -151,7 +151,7 @@ fn main() {
             }
             "pnc" => {
                 let toks = rd_tokens(c[1]);
-                let res = PolishNotationConverter::reorder(toks);
+                let res = PolishNotationConverter::to_polish_notation(toks);
                 write!(out, "{}|", cid).unwrap();
                 wr_tokens(&mut out, &res).unwrap();
                 writeln!(out).unwrap();

@@ -142,7 +142,7 @@ mod polish_tests {
     }
 
     fn to_prefix(s: &[&str]) -> Vec<Token> {
-        PolishNotationConverter::reorder(infix(s))
+        PolishNotationConverter::to_polish_notation(infix(s))
     }
 
     fn op(f: Function) -> Token {
@@ -182,7 +182,7 @@ mod polish_tests {
     #[test]
     fn empty_input_stays_empty() {
         // 真值 M01：真 reorder 拿到空 Vec 时输出也是空（`len==0` 连 call 都不做）
-        assert!(pnc::PolishNotationConverter::reorder(vec![]).is_empty());
+        assert!(pnc::PolishNotationConverter::to_polish_notation(vec![]).is_empty());
     }
 
     #[test]
@@ -332,7 +332,7 @@ mod polish_tests {
         // ⇒ `[UnaryMinus, Pow, VarX, Const(2)]`（即 `-(x^2)`：tag 5 比 `^` 松）。
         let input = vec![op(Function::UnaryMinus), op(Function::VarX), op(Function::Pow), c(2.0)];
         assert_eq!(
-            PolishNotationConverter::reorder(input),
+            PolishNotationConverter::to_polish_notation(input),
             vec![
                 op(Function::UnaryMinus),
                 op(Function::Pow),

@@ -3473,3 +3473,52 @@ python3 tools/test_wire_enums.py
 ```
 
 `wire_enums.py` 需要 Linux x86_64 ELF。自动发现先检查 ELF 头，显式传入其他架构会报错。`tools/struct_audit.py` 的字段类型比对按完整末级类型名进行，避免较短名称误匹配。
+
+## 119. 随机候选与中缀转换
+
+〔观测〕Windows 2.0.60 的 COFF 还保留两处完整入口。下表中的地址为 RVA。Linux、Android 和 Windows 的调用点由指令与原版执行分别核对。
+
+| 方法 | Windows | 对照 |
+|---|---|---|
+| `FunctionRandomizer::create_random_function` | `0x307e0` 从引用读取模式，`0x307f7 → 0x30490` 生成一段，`0x30806 → 0x2f580` 调整，`0x30831 → 0x2fba0` 微调 | Linux 三步为 `0x4ef020 / 0x4ee0e0 / 0x4ee720`，Android 为 `0x448160 / 0x447390 / 0x4478bc` |
+| `PolishNotationConverter::to_polish_notation` | `0x546c0` 在栈上放输入与输出两个向量，`0x546f4` 分流空输入，`0x54703 → 0x543c0` 递归，`0x5471b..0x54734` 按输入容量释放 | `MathFunction::new` 在 Windows `0x2f18e`、Linux `0x4edd1f`、Android `0x4471b4` 直接调用各自递归体 |
+
+〔观测〕在 Linux、Android、Windows 和 macOS 四版双架构共 11 份映像中，分别取 `calculate_functions` 与 `calculate_functions_old` 的直接调用，只看目标为上述三个阶段的指令。按地址排序，前者出现四组、后者两组。Linux 各组首条调用在 `0x51b90f / 0x51c3f6 / 0x51c731 / 0x51c9eb` 和 `0x51d185 / 0x51df27`。Windows 依次为 `0x137efd / 0x1389af / 0x138d6f / 0x139029` 和 `0x139784 / 0x13a476`。这些是静态位置，单次搜索执行哪些位置还取决于输入和分支。
+
+〔逐位〕用 `00 01 … 1f` 作为连续 ChaCha12 流的种子，在普通与微分方程模式间交替 512 次。Linux 用原版随机流初始化，其他映像提供等价的线程句柄和初始状态。Windows 直接执行完整入口并在下一步读取前截取中间值。其他端按顺序调用原版三步，每步对照词元判别值、常数位型和累计耗用的 `u32` 数。11 份映像全部相同，其中 16 次初始段为空，最终消耗 12,196 个字。[夹具](../fixtures/function_creation_truth.jsonl)保存各轮最终值与游标。测试共用一条流，避免每轮重置掩盖多取或漏取的随机数。〔推断〕复原用 `MathFunction` 接住 24 字节的返回值，用额外的随机流参数支持受控输入。返回类型的源码拼法、发布环境的系统熵和不同系统数学库的所有输入结果仍〔未知〕。此处 macOS 的外部 `exp / log` 使用宿主数学库。
+
+〔逐位〕取 [解析阶段夹具](../fixtures/math_function_truth.jsonl) 的 81 条中缀序列，以容量 `n` 和 `n + 3` 各执行一次 Windows 完整转换。158 次进入递归，首区间均为闭区间 `[0, n−1]`，初始输出为 `(cap, ptr, len) = (0, 8, 0)`。4 次空输入均跳过递归。162 份输出按词元与常数位型全部相同。分配记录同时检查了所有有容量的输入按 `cap × 16` 字节、对齐 8 释放，包括长度为零的两次预留。
+
+```bash
+.reference/venv/bin/python tools/function_creation.py --history --check
+cargo test --offline create_random_function_matches_tokens_and_continuous_word_cursor
+cargo test --offline --test misc_modules
+```
+
+## 120. Windows 函数与回放点列
+
+〔逐位〕在 Wine 11.23 下用同一进程内的原版 Windows x64 DLL 和复原端执行。§41 的两种 x87 控制字各再测 30,106 个算子输入，两组均逐位吻合。另以 `tools/windows_path_probe.py` 对照 70 组求值、104 组化简和 224 条采样轨迹。求值、所有坐标及化简的游标、词元序列和常数位型一致。H14 的 `sin(1e300)` 使用 Windows 原版的 `bfe52ec076f4df9b`，与 Linux 的 `bfea2c16b010e385` 不同。
+
+〔观测〕完整原始缓冲区仍有三条差异。J03、J08 的部分非数字词元在第二个字保留 `4`，K01 的 `ADD` 在同处保留 `401e000000000000`，探针经 `Token::value` 导出为零。默认严格比较报告这三条并返回失败，`--check-fields` 仍打印原始差异，同时按探针字段独立核对。仅后者通过时不能覆盖历史夹具。原生 Windows 采样记录与本机 Wine 中的原版还有 7 条 `tan` 轨迹、56 个坐标分量不同，数据行从零编号为 `208/209/210/211/215/219/223`。见 [C-12](CONFLICTS.md)。
+
+〔观测〕按 §28 的输入投影，每条记录独立提交此前的队伍、模式、函数，再提交原文中的 `FunctionPoints`。Windows 测试装载前核对 §41 的 DLL 指纹，`0x1325d0` 创建离线客户端，`0x53700` 取函数管理器。`0x1a78c0` 解码，`0x130fc0 / 0x1314c0` 入队并推进，检查两队列已空。表在 `Arc + 24`，`0xd9505` 使用单字节锁，另查毒化标记。`0xd95b7` 对应桶宽 120。新函数信息提交后点列必须为空。点列事件还检查原版解出的所有者和 `end_x` 位型。控制组只将解码后的 `end_x` 换成最接近十进制原文的浮点数。
+
+| 对照环境 | 原始投影条数 | 总点数 | 与同环境原版逐字节相同的点列字节 | 改用原文时端点位型不同 / 原点列更短 |
+|---|---:|---:|---:|---:|
+| 本机 Linux | 1,291 | 8,069,269 | 129,108,304 | 101 / 17 |
+| Wine 下 Windows x64 | 1,291 | 8,069,266 | 129,108,256 | 101 / 17 |
+
+〔逐位〕Windows 还直接比较 101 条控制组点列的全部字节。两平台之间有 548 条的点数或 CRC 不同，只有 `1782763618` 第 212 条（零起，所有者 6529）改变了点数，Linux 为 5,400，Windows 为 5,397。Linux 仍逐条断言原始归档计数与 CRC。Windows 只用它们报告跨环境差异，验收直接比较本次原版 DLL 的每个坐标字节。此项只考察接收端的函数投影，不含整局碰撞结算，也无法据此认定录像的生成平台。§65 末尾两发的回放编号与本例不同。
+
+按[跨平台构建](18-build.md)准备编译器与原版运行库。`PY_WIN` 指向 Windows Python，`GAME_DLL` 指向原版 DLL，与其运行库同目录。Wine 使用能访问工程目录的盘符，测试可执行文件使用本次 Cargo 输出的确切路径。回放测试只保留一个离线客户端及模块句柄到测试进程退出，避免跨分配器析构。
+
+```bash
+GW2_ORACLE_PYTHON="$PWD/.reference/venv/bin/python" cargo test --release --offline --test replay_function_truth -- --nocapture
+python3 tools/test_windows_path_probe.py
+wine "$PY_WIN" -I tools/windows_path_probe.py --original "$GAME_DLL" \
+  --candidate "$WIN/windows_path_probe.dll" --check-fields
+cargo test --offline --locked --release --features player-build --target x86_64-pc-windows-gnu \
+  --test function_token_truth --test replay_function_truth --no-run
+wine "$FUNCTION_TEST" --include-ignored --test-threads=1 --nocapture
+wine "$REPLAY_TEST" --include-ignored --test-threads=1 --nocapture
+```

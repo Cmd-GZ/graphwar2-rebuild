@@ -122,7 +122,7 @@ P=$PWD/.reference/venv/bin/python
 仓库中纳入了一套针对 Windows 2.0.60 `graphwarrust.dll` 的静态与 unicorn 核对夹具（16 份文本夹具 + `tools/windows_pe_check.py`），在 Linux 上验证结果如下〔逐位 / 观测〕：
 
 - **指令锚点**：298 条 `(rva, bytes)` 指令锚点 100% 校验通过（0 失败），98 条时序锚点与 146 项静态检查全部通过。
-- **数学真值**。〔逐位〕Linux 上用 Unicorn 复核了 18,422 个返回值。另有 3,834 行依赖 x87 超越指令、7,850 行经 `msvcrt.dll` 的 `tan` 或 `log10` 跳板。在 Wine 中直接执行 DLL 的 30,106 个输入时，正式求值路径与同进程原版结果全部一致。历史真机记录与 Wine 的差异见 [验证 §41](06-verification.md)。
+- **数学真值**。〔逐位〕Linux 上用 Unicorn 复核了 18,422 个返回值。另有 3,834 行依赖 x87 超越指令、7,850 行经 `msvcrt.dll` 的 `tan` 或 `log10` 跳板。在 Wine 中直接执行 DLL 的 30,106 个输入时，正式求值路径与同进程原版结果全部一致。历史真机记录与 Wine 的差异见 [验证 §41](06-verification.md)，回放点列与非数字词元的原始字节差异见[验证 §120](06-verification.md#120-windows-函数与回放点列)。
 - **已吸收进 `src/` 的关键指令级结论**：
   - `GraphwarReplayPlayer`（`new` `0x18eae0`、`process` `0x18f0f0`、`inject_events` `0x18de90`）
   - `GraphwarTickHandler`：严格大于边界判断，状态 4/5 下忽略 `TickReply`

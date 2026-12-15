@@ -85,8 +85,8 @@ class MachMachine:
         return uc.reg_read(self.result)
 
 
-def mac_imports(e, *, random_bytes=None, mutexes=None):
-    """Resolve memory stubs by symbol. Opt in to one thread's TLS and fixed entropy."""
+def mac_imports(e, *, random_bytes=None, mutexes=None, unary_math=None):
+    """Resolve memory stubs. TLS, mutexes and unary libm functions are opt-in."""
     stubs = subprocess.check_output(['llvm-objdump', '--macho', '--indirect-symbols', '-'],
                                     input=e.image.data).decode()
     stubs = stubs.split('(__TEXT,__stubs)')[1].split('Indirect symbols')[0]
@@ -102,7 +102,11 @@ def mac_imports(e, *, random_bytes=None, mutexes=None):
     def library(uc, addr, size, symbol):
         a, b, c = [uc.reg_read(r) for r in e.args[:3]]
         result = 0
-        if mutexes is not None and symbol.startswith('_pthread_mutex'):
+        if unary_math is not None and symbol in unary_math:
+            fp = arm.UC_ARM64_REG_D0 if e.arm else x86.UC_X86_REG_XMM0
+            arg = struct.unpack('<d', struct.pack('<Q', uc.reg_read(fp) & ((1 << 64) - 1)))[0]
+            uc.reg_write(fp, struct.unpack('<Q', struct.pack('<d', unary_math[symbol](arg)))[0])
+        elif mutexes is not None and symbol.startswith('_pthread_mutex'):
             # Single simulated thread. No contention, recursive entry or unlocking
             # a free mutex is allowed. Preserve Darwin's lazy allocation path.
             if symbol == '_pthread_mutexattr_init':

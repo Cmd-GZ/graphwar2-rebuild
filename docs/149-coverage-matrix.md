@@ -179,10 +179,10 @@
 | `function_drawer.rs` | 1 | 1 | `src/function_drawer.rs` | 54 | 观测 |
 | `function_history_recorder.rs` | 1 | 3 | `src/function_history_recorder.rs` | 16 | 观测 |
 | `function_token.rs` | 0 | 0 | `src/function_token.rs` | 11 | 逐位 |
-| `math_function.rs` | 7 | 15 | `src/math_function.rs+src/math_function/to_text.rs` | 99 | 逐位 |
+| `math_function.rs` | 7 | 15 | `src/math_function.rs+src/math_function/to_text.rs` | 100 | 逐位 |
 | `obstacle_drawer.rs` | 2 | 7 | `src/obstacle_drawer.rs` | 22 | 观测 |
 | `player_showcase.rs` | 10 | 18 | `src/player_showcase.rs` | 63 | 观测 |
-| `polish_notation_converter.rs` | 1 | 2 | `src/polish_notation_converter.rs` | 6 | 逐位 |
+| `polish_notation_converter.rs` | 1 | 2 | `src/polish_notation_converter.rs` | 4 | 逐位 |
 | `server_broker_request_connection.rs` | 0 | 1 | `src/server_broker_request_connection.rs` | 5 | 观测 |
 | `time_probe.rs` | 0 | 0 | `src/time_probe.rs` | 7 | 观测 |
 | `weak_caller.rs` | 39 | 2 | `src/weak_caller.rs` | 2 | 观测 |
@@ -261,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（157 个文件、6509 条 `fn`） | `decf9daba507d34bcc3e066415e0be126d49776ee6c12560a46add843fafa015` |
+| `src/` 树（157 个文件、6508 条 `fn`） | `dbc1d37496cd549df2ea9e2cf8a846703ea4802054bf6127f3efbd56aa51eb1a` |
 

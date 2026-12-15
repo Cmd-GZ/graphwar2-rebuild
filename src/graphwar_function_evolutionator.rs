@@ -640,6 +640,7 @@ pub fn assemble_w(tokens: &mut Vec<Token>, mode: VarMode, w: &mut Words<'_>) {
     *tokens = FunctionRandomizer::from(mode).adjust_tokens(std::mem::take(tokens), w);
 }
 
+/// 历史实验接口，只抽原始片段。完整候选见 [`FunctionRandomizer::create_random_function`]。
 /// 抽一个随机 token 流：先按 `trunc(N(0,1)×5+10)` 定长度，再抽那么多个 token。
 ///
 /// 就是二进制 `FUN_004ef020`（vaddr `0x4ef020`）**本体**：
@@ -733,7 +734,7 @@ fn fine_pass<F>(
         }
         // 不一致 → 整条换新：生成（0x4ef020）→ 装配（0x4ee0e0）→ 变异（0x4ee720）
         // （三个调用点成对出现：0x51c3f6 / 0x51c40a / 0x51c44c，`docs/97` §3）
-        survivors[rank].function = MathFunction::from_tokens(fresh_candidate(mode, w));
+        survivors[rank].function = FunctionRandomizer::from(mode).create_random_function(w);
         // 注意：分数字段保持旧值（反汇编只覆盖 Vec 的 ptr/len/cap）。
     }
 }
@@ -819,7 +820,7 @@ where
         let source = if let Some(previous) = pop.get(i) {
             &previous.function
         } else {
-            fresh = MathFunction::from_tokens(fresh_candidate(mode, w));
+            fresh = FunctionRandomizer::from(mode).create_random_function(w);
             &fresh
         };
         // 0x51b993 / 0x51bdd7。每个子代都取原父代的简化结果。
@@ -1215,7 +1216,7 @@ impl GraphwarFunctionEvolutionator {
     ///
     /// * 从函数表取当前候选；仅 `None` 才调用 FunctionRandomizer 的
     ///   `create_random_region → adjust_tokens → mutate_fine_tune`。`Some([])` 不重生。
-    ///   本模块对应 `random_individual_w` + `mutate_w`，复用连续 u32 随机字流。
+    ///   对应 Windows RVA `0x307e0` 的 `create_random_function`，复用连续 u32 随机字流。
     /// * Normal 入口先 `remove_offset`；循环开始前启动计时，每轮顶部检查
     ///   `elapsed > Duration::from_secs(25)`，等于 25 秒仍执行。代数参数用
     ///   `p.generations`，候选数用 `p.population`；旧算法不使用 `per_slot`。
@@ -1274,7 +1275,7 @@ where
     F: FnMut(&[Token], Phase) -> Evaluation,
 {
     let mut w = Words::new(next);
-    let mut function = initial.unwrap_or_else(|| MathFunction::from_tokens(fresh_candidate(mode, &mut w)));
+    let mut function = initial.unwrap_or_else(|| FunctionRandomizer::from(mode).create_random_function(&mut w));
     if mode == VarMode::Normal {
         function.remove_offset();
     }
@@ -1310,7 +1311,7 @@ where
     for slot in 0..p.population {
         let tokens = match slot {
             0 => best.function.tokens.clone(),
-            1..=20 => fresh_candidate(mode, w),
+            1..=20 => FunctionRandomizer::from(mode).create_random_function(w).into_tokens(),
             21..=35 => factory_child_w(best.function.tokens(), mode, w),
             _ => factory_child_w(&simplified, mode, w),
         };
@@ -1322,13 +1323,6 @@ where
         let fine = score(candidate.function.tokens(), Phase::Fine);
         variant_b_converged(candidate.hits, fine.hits, candidate.dist, fine.dist)
     })
-}
-
-// 下列都是入口内子段的抽取，不宣称为原版独立函数。
-fn fresh_candidate(mode: VarMode, w: &mut Words<'_>) -> Vec<Token> {
-    let mut tokens = random_individual_w(w, mode);
-    mutate_w(&mut tokens, w);
-    tokens
 }
 
 #[cfg(test)]
@@ -1987,6 +1981,40 @@ pub fn fitness_eval(tokens: &[Token], ctx: &ScoringContext) -> Evaluation {
 mod tests {
     use super::*;
     use crate::_scaffold::rng::ChaCha12;
+
+    /// Windows RVA 0x307e0 与 ELF / Mach-O 各阶段逐次对照。
+    /// 保留两次调用间未使用的高半字，单独比较每次生成结束的字游标。
+    #[test]
+    fn create_random_function_matches_tokens_and_continuous_word_cursor() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            mode: u8,
+            words: usize,
+            tokens: String,
+        }
+        let mut rng = ChaCha12::from_seed(&std::array::from_fn(|i| i as u8));
+        let fetched = std::cell::Cell::new(0usize);
+        let mut next = || {
+            fetched.set(fetched.get() + 2);
+            rng.next_u64()
+        };
+        let mut stream = Words::new(&mut next);
+        let rows = include_str!("../fixtures/function_creation_truth.jsonl");
+        assert_eq!(rows.lines().count(), 512);
+        for (i, line) in rows.lines().enumerate() {
+            let case: Case = serde_json::from_str(line).unwrap();
+            assert_eq!(case.mode as usize, i % 2);
+            let randomizer = FunctionRandomizer { diff_eq: case.mode == 1 };
+            let function = randomizer.create_random_function(&mut stream);
+            let tokens = function.tokens().iter().map(|t| match t.tag() {
+                Function::Const => format!("17:{:016x}", t.value().to_bits()),
+                tag => (tag as u64).to_string(),
+            }).collect::<Vec<_>>().join(" ");
+            assert_eq!(tokens, case.tokens, "candidate {i}");
+            let consumed = fetched.get() - usize::from(stream.spare.is_some());
+            assert_eq!(consumed, case.words, "word cursor after candidate {i}");
+        }
+    }
 
     /// `fixtures/ai_gen_parity.tsv` 里的 32 字节 key（十六进制）。
     // ===================================================================
@@ -2815,7 +2843,6 @@ mod tests {
         );
 
         // ② 自己人（队 0）：命中 ⇒ −2e6 − 1e6 − (source_len+2)²/100（距离项**不更新**）
-        let t_friend = target_at(10.0, 0.0);
         let friend_ctx = ScoringContext { teams: &[(101, 0), (201, 0)], ..enemy_ctx };
         let friend = fitness_eval(&tokens, &friend_ctx);
         assert_eq!(friend.hits, u32::MAX, "−1 的 32 位补码");
@@ -3131,7 +3158,7 @@ mod tests {
                 Individual::new(toks)
             })
             .collect();
-        let out = next_generation(&pop, &p, VarMode::Normal, &mut next, |t, _| {
+        let out = next_generation(&pop, &p, VarMode::Normal, &mut next, |_, _| {
             Evaluation { score: 0.0, dist: DIST_SENTINEL, hits: 0, esi: 0 }
         });
         // 截断到 s = 10/5 = 2

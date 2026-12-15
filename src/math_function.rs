@@ -176,6 +176,15 @@ impl FunctionRandomizer {
         (0..len).map(|_| self.draw_token(rng)).collect()
     }
 
+    /// Windows RVA `0x307e0`，通过引用读取模式。三个阶段消费同一条字流。
+    /// Linux 缺槽分支 `0x51b90f / 0x51b923 / 0x51b95c` 也依次执行这三步。
+    /// 返回对象只有一个 Vec，外层采用 MathFunction 是按评分调用方推断的。
+    pub fn create_random_function(&self, rng: &mut impl FunctionRng) -> MathFunction {
+        let region = self.create_random_region(rng);
+        let tokens = self.adjust_tokens(region, rng);
+        MathFunction { tokens: Self::mutate_fine_tune(tokens, rng) }
+    }
+
     pub(crate) fn draw_token(self, rng: &mut impl FunctionRng) -> Token {
         let tag = self.draw_tag(rng.word());
         if tag == Function::Const {
@@ -323,8 +332,7 @@ impl MathFunction {
     /// Linux `0x4ed670`、Android `0x446c4c`。空向量在 `0x4edd0d` 跳过递归。
     pub fn new(text: String) -> Self {
         let input = Self::create_regular_notation_tokens(text);
-        let converter = PolishNotationConverter::new(input);
-        Self { tokens: converter.convert() }
+        Self { tokens: PolishNotationConverter::to_polish_notation(input) }
     }
 
     /// 四版 Mac 的 Map<Matches, _> 都保留本方法名。两个 2.0.60 切片在
@@ -712,6 +720,8 @@ mod parser_tests {
                     pairs.extend(tokens.windows(2).map(|w| (w[0].tag() as u64, w[1].tag() as u64)));
                     let regular = MathFunction::create_regular_notation_tokens(text.clone());
                     assert_eq!(encode(&regular), expected, "{text:?}");
+                    let converted = PolishNotationConverter::to_polish_notation(regular);
+                    assert_eq!(encode(&converted), prefix, "{text:?}");
                     let function = MathFunction::new(text.clone());
                     assert_eq!(encode(function.tokens()), prefix, "{text:?}");
                     assert_eq!(parse(&text), function.tokens(), "{text:?}");
@@ -1091,6 +1101,11 @@ mod remove_offset_tests {
 mod simplify_tests {
     use super::*;
 
+    // Both tables share their inputs. H14 exercises argument reduction for sin(1e300).
+    // Linux 0x4ebbe0 and Windows x64 RVA 0x2ce80 return different constant bits.
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    const TRUTH: &str = include_str!("../fixtures/windows_simplify_truth.tsv");
+    #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
     const TRUTH: &str = include_str!("../fixtures/simplify_truth.tsv");
 
     fn tag_of(v: u64) -> Function {
@@ -1146,7 +1161,7 @@ mod simplify_tests {
 
     /// **主判据**：104 条输入集，token 流 + 常量位型 + 消费计数逐位相同。
     #[test]
-    fn simplify_recursive_is_bit_exact_against_0x4ebbe0() {
+    fn simplify_recursive_matches_the_platform_fixture_bit_for_bit() {
         let mut n = 0usize;
         let mut folded = 0usize;
         for f in rows() {

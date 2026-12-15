@@ -184,17 +184,21 @@ wine "$WIN"/deps/function_token_truth-*.exe
 
 〔观测〕用 `objdump -p` 查看 Windows 导出和依赖，Android 则用 `nm -D --defined-only` 和 `readelf -d`。本机两个构建都导出 `gdext_rust_init` 和 13 个 `gw2_*` 函数。Windows 依赖系统 UCRT 和 Win32 DLL，Android 依赖 `libc`、`libm` 和 `libdl`。在 Wine 下，PE 版 `gdext_probe` 通过 `LoadLibraryA` 与 `GetProcAddress` 加载入口，入口、初始化与反初始化调用次数均为 1。词元测试也通过，非 Linux 目标仅比较 NaN 分类，未要求符号位一致。如果目录有多个同名测试产物，应使用 Cargo 本次打印的路径。
 
-交叉链接 `tools/windows_path_probe.rs` 还需要宿主端过程宏所在的依赖目录。
+交叉链接 `tools/windows_path_probe.rs` 需要宿主端过程宏所在的依赖目录和 `windows-targets` 的导入库。下面使用当前 `Cargo.lock` 对应的版本。
 
 ```bash
-rustc --edition=2021 --crate-type=cdylib --target x86_64-pc-windows-gnu \
+wlibs=("$CARGO_HOME"/registry/src/*/windows_x86_64_gnu-0.52.6/lib)
+test -f "${wlibs[0]}/libwindows.0.52.0.a"
+rustc -L "native=${wlibs[0]}" --edition=2021 --crate-type=cdylib --target x86_64-pc-windows-gnu \
   -C opt-level=3 -C target-feature=+crt-static tools/windows_path_probe.rs \
   --extern gw2_rebuild="$WIN/libgw2_rebuild.rlib" \
   -L dependency="$WIN/deps" -L dependency="$CARGO_TARGET_DIR/release/deps" \
   -o "$WIN/windows_path_probe.dll"
 ```
 
-[验证 §41](06-verification.md) 的可选同进程测试还需要原版 `.reference/windows/graphwarrust-2.0.60.dll`、冻结回放和该 DLL 导入的 MinGW 运行库。本机将 `libstdc++-6.dll`、`libgcc_s_seh-1.dll`、`libwinpthread-1.dll` 放在测试可执行文件所在目录，加载时使用程序目录与系统目录。原版和复原版使用各自的分配器。这里的额外运行库是原版的依赖。
+若用 `player-build` 编译的 rlib，检查 `objdump -p "$WIN/windows_path_probe.dll"` 列出的导入。加载探针时保证同一工具链的 `libc++.dll` 与其依赖 `libunwind.dll` 可见，可把 `$LMW/../x86_64-w64-mingw32/bin` 的 Windows 路径加入 `WINEPATH`。采样、化简和回放分别按[验证 §120](06-verification.md#120-windows-函数与回放点列)执行。
+
+[验证 §41](06-verification.md) 与 §120 的可选同进程测试还需要原版 `.reference/windows/graphwarrust-2.0.60.dll`、冻结回放和该 DLL 导入的 MinGW 运行库。本机将 `libstdc++-6.dll`、`libgcc_s_seh-1.dll`、`libwinpthread-1.dll` 放在测试可执行文件所在目录，加载时使用程序目录与系统目录。原版和复原版使用各自的分配器。这里的额外运行库是原版的依赖。
 
 - 平台适配（位于 `src/_scaffold/`）：`rng.rs` 在 Windows 下改用 `std::collections::hash_map::RandomState` 获取系统熵（替代 `/dev/urandom`）；`replaydiff.rs` 在 Windows 下将默认回放路径切至 `%APPDATA%\Godot\app_userdata\Graphwar\replays`。
 

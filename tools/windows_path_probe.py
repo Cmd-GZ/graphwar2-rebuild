@@ -25,6 +25,10 @@ Observed ABI in objdump -d -C -Mintel, image base 0x180000000:
 --report records full original/candidate bits and differences, including failed
 comparisons. --out-dir creates NEW Windows fixtures only if every selected row
 matches a supplied candidate. Existing Linux fixtures are only input/control.
+--check-fields compares the candidate in the current process, including
+every cursor and CONST bit. Unit variants must export zero. Print all raw
+mismatch counts and separately report historical Windows outputs that differ
+on this machine. --out-dir still requires a full unmodified byte match.
 """
 import argparse
 import ctypes as C
@@ -67,6 +71,30 @@ def parse_tokens(text):
     if any(tag < 0 or tag > 19 for tag, _ in result):
         raise ValueError("fixture contains an invalid Function discriminant")
     return result
+
+
+def exported_tokens(result):
+    """The Rust adapter exports zero for every unit variant; retain every CONST bit."""
+    end, tokens = result
+    if any(not 0 <= tag < 20 for tag, _ in tokens):
+        raise ValueError("invalid simplify token discriminant")
+    return end, [(tag, bits if tag == 17 else 0) for tag, bits in tokens]
+
+
+def archived_differences(name, rows, columns):
+    """Keep native Windows output drift separate from a same-process replay (C-12)."""
+    archived = (ROOT / "fixtures" / name).read_text(encoding="utf-8").splitlines()
+    different = []
+    for i, (old, new) in enumerate(zip(archived, rows, strict=True)):
+        a, b = old.split("\t"), new.split("\t")
+        # 99356b2 corrected the caption only. The token for negation is 5.
+        if name == "windows_eval.tsv" and a[0] == "abs" and a[1].startswith("5:") and b[0] == "neg":
+            a[0] = "neg"
+        if a[:columns] != b[:columns]:
+            raise ValueError(f"{name} input changed at row {i}")
+        if a[columns:] != b[columns:]:
+            different.append(i)
+    return different
 
 
 def token_array(tokens):
@@ -194,8 +222,13 @@ def main():
                         help="link adapter using existing production rlib; defaults to target/release/libgw2_rebuild.rlib")
     parser.add_argument("--rustc", type=Path, default=Path.home() / ".cargo/bin/rustc.exe")
     parser.add_argument("--report", type=Path, help="full bits/report JSON, including discrepancies")
-    parser.add_argument("--out-dir", type=Path, help="new Windows fixtures; requires a fully matching candidate")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--out-dir", type=Path, help="new Windows fixtures; requires a fully matching candidate")
+    mode.add_argument("--check-fields", action="store_true",
+                      help="check the current DLL against typed adapter output and report archived drift separately")
     args = parser.parse_args()
+    if args.check_fields and not args.candidate:
+        parser.error("--check-fields requires --candidate")
     if args.out_dir and not args.candidate:
         parser.error("--out-dir requires --candidate")
     if args.build_from and not args.candidate:
@@ -210,6 +243,9 @@ def main():
     rows, output_eval, output_path, output_simplify = [], [], [], []
     counts = {kind: {"rows": 0, "linux_differences": 0, "candidate_differences": 0}
               for kind in ("eval", "simplify", "path")}
+
+    field_differences = []
+    inactive_differences = []
 
     def record(kind, identity, inputs, original, linux, actual):
         stat = counts[kind]
@@ -249,6 +285,11 @@ def main():
         actual = candidate.simplify(tokens, index) if candidate else None
         linux = (int(parts[5]), parse_tokens(parts[6]))
         record("simplify", parts[0], parts[:5], original, linux, actual)
+        if candidate:
+            if exported_tokens(original) != actual:
+                field_differences.append(parts[0])
+            elif original != actual:
+                inactive_differences.append(parts[0])
         # Preserve all nine baseline columns, including notes/shape/import annotations.
         # These annotation columns are retained input metadata, not fresh Windows tracing.
         parts[5] = str(original[0])
@@ -268,14 +309,29 @@ def main():
         encoded = ";".join("%016x,%016x" % point for point in original)
         output_path.append("\t".join(parts[:7] + [str(len(original)), encoded or "-"]))
 
+    files = (("windows_eval.tsv", output_eval), ("windows_simplify_truth.tsv", output_simplify),
+             ("windows_path.tsv", output_path))
     report = dict(original_sha256=ORIGINAL_SHA256,
+                  simplify_adapter_differences=field_differences,
+                  simplify_inactive_only=inactive_differences,
                   candidate_sha256=candidate.sha256 if candidate else None,
                   candidate_compared=candidate is not None, rvas=RVA, counts=counts, cases=rows)
+    if args.check_fields:
+        report["archived_vs_runtime"] = {
+            name: archived_differences(name, lines, cols)
+            for (name, lines), cols in zip(files, (5, 5, 7), strict=True)
+        }
+        print("archived vs runtime DLL, differing zero-based rows", report["archived_vs_runtime"])
     print(json.dumps(counts, indent=2), flush=True)
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     differences = sum(stat["candidate_differences"] for stat in counts.values())
+    if args.check_fields:
+        print("simplify adapter differences", field_differences,
+              "raw inactive-only differences", inactive_differences)
+        return int(bool(field_differences or counts["eval"]["candidate_differences"]
+                        or counts["path"]["candidate_differences"]))
     if args.out_dir:
         if differences:
             print("No Windows fixture written: candidate discrepancies remain", file=sys.stderr)
@@ -284,8 +340,6 @@ def main():
         if {kind: stat["rows"] for kind, stat in counts.items()} != expected_counts:
             raise ValueError("input corpus changed; refusing to generate incomplete Windows fixtures")
         args.out_dir.mkdir(parents=True, exist_ok=True)
-        files = (("windows_eval.tsv", output_eval), ("windows_simplify_truth.tsv", output_simplify),
-                 ("windows_path.tsv", output_path))
         if any((args.out_dir / filename).exists() for filename, _ in files):
             raise FileExistsError("Windows fixtures already exist; refusing to overwrite them")
         # The eval/path consumers do not accept comments. Provenance/ABI is in this

@@ -40,26 +40,15 @@ pub struct PolishNotationConverter {
 }
 
 impl PolishNotationConverter {
-    /// 拿一段中缀 token 建转换器。
-    pub fn new(input: Vec<Token>) -> Self {
-        Self { input, output: Vec::new() }
-    }
-
-    /// 一趟转完，返回前缀序列。
-    ///
-    /// 对应 x86 `0x4edd0d..0x4edd1f`：`len == 0` 时**不调用** `reorder_recursive`
-    /// （空输入 ⇒ 空输出）。
-    pub fn convert(mut self) -> Vec<Token> {
-        if !self.input.is_empty() {
-            let last = self.input.len() - 1;
-            self.reorder_recursive(0, last);
+    /// Windows RVA `0x546c0`。接收中缀 Vec，构造临时转换器并移出前缀 Vec。
+    /// `0x5471b..0x54734` 根据原容量释放输入，长度为零也可能有分配。
+    /// Linux `0x4edd0d` 与 Windows `0x546f4` 都在空输入时跳过递归。
+    pub fn to_polish_notation(input: Vec<Token>) -> Vec<Token> {
+        let mut converter = Self { input, output: Vec::new() };
+        if let Some(last) = converter.input.len().checked_sub(1) {
+            converter.reorder_recursive(0, last);
         }
-        self.output
-    }
-
-    /// 便捷入口：中缀 token → 前缀 token。
-    pub fn reorder(input: Vec<Token>) -> Vec<Token> {
-        Self::new(input).convert()
+        converter.output
     }
 
     /// 原版 `PolishNotationConverter::reorder_recursive`（x86 `0x4f5450`，arm64 `0x44db78`）。
