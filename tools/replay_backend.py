@@ -18,13 +18,6 @@ REMOTE = 'graphwar_remote_event_handler', 'GraphwarRemoteEventHandler'
 U32, U64 = (1 << 32) - 1, (1 << 64) - 1
 
 
-def method(vm, owner, name, rva):
-    prefix = '_ZN12graphwarrust' + ''.join(f'{len(p)}{p}' for p in (*owner, name)) + '17h'
-    addr, = [pc for pc, symbols in vm.text.items() if any(s.startswith(prefix) for s in symbols)]
-    assert addr == vm.pe.image_base + rva
-    return addr
-
-
 def navigation(vm, obj):
     routes = [
         ('pause_replay', 0x12e510, 'pause', 0x18efe0),
@@ -41,12 +34,12 @@ def navigation(vm, obj):
         def leaf(*args, name=target):
             calls.append((name, args if name == 'inject_events' else args[:2]))
             return paused
-        vm.hook(method(vm, PLAYER, target, rva), leaf)
+        vm.hook(vm.method(PLAYER, target, rva), leaf)
 
-    step = method(vm, PLAYER, 'go_to_next_tick', 0x18e580)
+    step = vm.method(PLAYER, 'go_to_next_tick', 0x18e580)
     count = direct = 0
     for name, addr, target, _ in routes:
-        entry = method(vm, BACKEND, name, addr)
+        entry = vm.method(BACKEND, name, addr)
         for has_client in (False, True):
             vm.wq(client, 0x12340 if has_client else 0)
             for tag in (0, 1, 2):  # present without/with cursor, no player
@@ -76,8 +69,8 @@ def navigation(vm, obj):
 
 
 def clips(vm, obj):
-    backend = method(vm, BACKEND, 'get_next_clip_checkpoint', 0x12f190)
-    player = method(vm, PLAYER, 'get_next_clip_checkpoint', 0x18e8a0)
+    backend = vm.method(BACKEND, 'get_next_clip_checkpoint', 0x12f190)
+    player = vm.method(PLAYER, 'get_next_clip_checkpoint', 0x18e8a0)
     count = 0
     vm.wq(obj + 0x1e8, 0)  # never require a client
     for values in [[], [0], [99], [1, 1, 1, 5, 7, 7, U32], [0, 12, 12, 13, 21, 101, U32 - 1, U32]]:
@@ -99,8 +92,8 @@ def clips(vm, obj):
 
 
 def injection(vm):
-    inject = method(vm, CLIENT, 'inject_event', 0x130fc0)
-    remote = method(vm, REMOTE, 'handle_server_remote_event', 0x19b180)
+    inject = vm.method(CLIENT, 'inject_event', 0x130fc0)
+    remote = vm.method(REMOTE, 'handle_server_remote_event', 0x19b180)
     client, modules, event = vm.alloc(72), vm.alloc(72), vm.alloc(72)
     vm.wq(client + 0x40, modules)
     vm.wq(modules, 3)
@@ -126,15 +119,15 @@ def forwarding(vm):
     for name, entry, leaf in [('process_events', 0x1314c0, 0x134690),
                               ('subscribe_to_event', 0x131f70, 0x134960)]:
         calls = []
-        vm.hook(method(vm, HANDLER, name, leaf), lambda *args: calls.append(args))
-        vm.invoke(method(vm, CLIENT, name, entry), client, 0x11, 0x22, 0x33)
+        vm.hook(vm.method(HANDLER, name, leaf), lambda *args: calls.append(args))
+        vm.invoke(vm.method(CLIENT, name, entry), client, 0x11, 0x22, 0x33)
         assert calls == [(client + 8, 0x11, 0x22, 0x33)], calls
     print('2 client forwards to the embedded handler at +8')
 
 
 def recorder(vm):
-    start = method(vm, CLIENT, 'start_game_recorder', 0x132150)
-    new = method(vm, ('graphwar_game_recorder', 'GraphwarGameRecorder'), 'new', 0x18ce30)
+    start = vm.method(CLIENT, 'start_game_recorder', 0x132150)
+    new = vm.method(('graphwar_game_recorder', 'GraphwarGameRecorder'), 'new', 0x18ce30)
     add = vm.pe.image_base + 0x4ed30
     assert any('23GraphwarModuleContainer10add_module17h' in n for n in vm.text[add])
     client, queue, modules = vm.alloc(72), vm.alloc(72), vm.alloc(72)

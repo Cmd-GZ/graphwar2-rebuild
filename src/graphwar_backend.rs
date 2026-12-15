@@ -1387,9 +1387,86 @@ impl GraphwarBackend {
         steps
     }
 
-    /// 0x3a54e0。即使没有客户端也保存原文。返回是否调用了客户端方法，
-    /// 请求能否入队另由该客户端在调用时判断。
-    pub fn update_function_text(&mut self, text: &str) -> bool {
+    // Windows COFF 保留后端和客户端两层方法。Linux 把八个入队分支内联到
+    // 房间按钮闭包。复原端 bool 供宿主观察是否已转交请求，不代表服务器应答。
+    /// Windows RVA `0x12e860` → `0x1314d0`。还需连接编号才能发送。
+    pub fn request_add_bot(&mut self, level: u32) -> bool {
+        self.client.as_mut().is_some_and(|client| client.request_add_bot(level))
+    }
+
+    /// Windows RVA `0x12eb30`。客户端 `0x131fe0`。
+    pub fn request_team_change(&mut self, player_id: u32) -> bool {
+        let Some(client) = &mut self.client else { return false };
+        client.request_change_team(player_id);
+        true
+    }
+
+    /// Windows RVA `0x12ed00`。客户端 `0x1322b0`。
+    pub fn request_remove_player(&mut self, player_id: u32) -> bool {
+        let Some(client) = &mut self.client else { return false };
+        client.request_remove_player(player_id);
+        true
+    }
+
+    /// Windows RVA `0x12eaa0`。客户端 `0x131f80`。
+    pub fn request_add_soldier(&mut self, player_id: u32) -> bool {
+        let Some(client) = &mut self.client else { return false };
+        client.request_add_soldier(player_id);
+        true
+    }
+
+    /// Windows RVA `0x12eef0`。客户端 `0x132310`。
+    pub fn request_remove_soldier(&mut self, player_id: u32) -> bool {
+        let Some(client) = &mut self.client else { return false };
+        client.request_remove_soldier(player_id);
+        true
+    }
+
+    /// Windows RVA `0x12f210`。客户端 `0x132370`。
+    pub fn request_axis_mode_change(&mut self) -> bool {
+        let Some(client) = &mut self.client else { return false };
+        client.request_axis_mode_change();
+        true
+    }
+
+    /// Windows RVA `0x12f740`。客户端 `0x132570`。
+    pub fn request_function_mode_change(&mut self) -> bool {
+        let Some(client) = &mut self.client else { return false };
+        client.request_function_mode_change();
+        true
+    }
+
+    /// Windows RVA `0x12f2f0`。客户端 `0x132510`。
+    pub fn request_turn_mode_change(&mut self) -> bool {
+        let Some(client) = &mut self.client else { return false };
+        client.request_turn_mode_change();
+        true
+    }
+
+    /// Windows RVA `0x12f280`。客户端 `0x1324b0`。
+    pub fn request_time_mode_change(&mut self) -> bool {
+        let Some(client) = &mut self.client else { return false };
+        client.request_time_mode_change();
+        true
+    }
+
+    /// Windows RVA `0x12eb10`。客户端 `0x132040`。
+    pub fn request_lock_change(&mut self) -> bool {
+        let Some(client) = &mut self.client else { return false };
+        client.request_lock_change();
+        true
+    }
+
+    /// Windows RVA `0x12e6b0`，Linux `0x4c2990`。接管字符串，即使还没有客户端。
+    pub fn set_game_name(&mut self, name: String) -> bool {
+        self.room_name = name;
+        let Some(client) = &mut self.client else { return false };
+        client.request_game_name_change(&self.room_name);
+        true
+    }
+
+    /// Windows RVA `0x12ebc0`，Linux `0x3a54e0`。保留独立副本，把传入的原文借给客户端。
+    pub fn function_text_update(&mut self, text: &str) -> bool {
         self.function_text = text.to_owned();
         let Some(client) = self.client.as_mut() else { return false };
         client.update_function(text);
@@ -1399,18 +1476,16 @@ impl GraphwarBackend {
     /// Linux 0x514a10。回车、键盘按钮和普通按钮命令均在本次调用内处理。
     /// 返回值记录转发到哪个分支，不表示服务器已接受。
     pub fn button_pressed(&mut self, command: &str) -> BackendButtonAction {
-        let Some(client) = self.client.as_mut() else {
-            return BackendButtonAction::Ignored;
-        };
         match Self::classify_button(command) {
             CommandAction::Queue(_) => {
-                client.event_queue.borrow_mut().add_event(
-                    crate::graphwar_event_queue::QueuedEvent::GameStartRequest,
-                );
+                let Some(client) = &mut self.client else { return BackendButtonAction::Ignored };
+                client.request_start_game();
                 BackendButtonAction::GameStartRequest
             }
             CommandAction::FireRequest => {
+                // Linux 0x514aa6 与 Windows 0x12e7c7 均在检查客户端前复制。
                 let text = self.function_text.clone();
+                let Some(client) = &mut self.client else { return BackendButtonAction::Ignored };
                 client.fire_function(&text);
                 BackendButtonAction::FireFunction(text)
             }

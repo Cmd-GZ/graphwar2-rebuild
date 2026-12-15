@@ -10,6 +10,8 @@ linux	end	android	module	owner	method	hard	probe
 0x3c2530	0x3c2bb9	0x3b5374	graphwar_shot_calculator	GraphwarShotCalculator	calculate_function	—	tools/sampler_oracle.py
 0x3c5c50	0x3c5f68	0x3b79a8	graphwar_shot_calculator	GraphwarShotCalculator	calculate_corrected_function	—	tools/sampler_oracle.py
 0x3c5f70	0x3c62a7	0x3b7c70	graphwar_shot_calculator	GraphwarShotCalculator	calculate_function_offset_str	—	tools/sampler_oracle.py
+0x3d3410	0x3d3529	0x3d793c	graphwar_event_queue	GraphwarEventQueue	send_buffer	—	tools/function_manager_oracle.py
+0x3d3530	0x3d3628	0x3d7a40	graphwar_event_queue	GraphwarEventQueue	add_event	—	tools/game_client_oracle.py
 0x3d5260	0x3d5738	0x3d7e3c	graphwar_game_recorder	GraphwarGameRecorder	new	—	tools/game_recorder_oracle.py
 0x3d6d70	0x3d7263	0x3d9878	graphwar_replay_player	GraphwarReplayPlayer	new	—	tools/replay_player_oracle.py
 0x3d76f0	0x3d7944	0x3da190	graphwar_replay_reader	GraphwarReplayReader	load_games	—	tools/replay_reader_oracle.py

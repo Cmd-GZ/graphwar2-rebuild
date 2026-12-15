@@ -473,8 +473,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3d3170	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3d3250	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3d3330	weak_caller::WeakCaller::call_0	0xe0	0xde	src/weak_caller.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x3d3410		0x120	0x119	—	—	real-missing	prop:game	L4-prop	0	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x3d3530		0x100	0xf8	—	—	real-missing	prop:game	L4-prop	0	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x3d3410	graphwar_event_queue.rs::GraphwarEventQueue::send_buffer	0x120	0x119	src/graphwar_event_queue.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x3d3410..0x3d3529，Android 0x3d793c GraphwarEventQueue::send_buffer，计于 0x3d3410，执行见 tools/function_manager_oracle.py
+0x3d3530	graphwar_event_queue.rs::GraphwarEventQueue::add_event	0x100	0xf8	src/graphwar_event_queue.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x3d3530..0x3d3628，Android 0x3d7a40 GraphwarEventQueue::add_event，计于 0x3d3530，执行见 tools/game_client_oracle.py
 0x3d3630	graphwar_event_handler.rs::GraphwarEventHandler::process_events	0x2c0	0x2b7	src/graphwar_event_handler.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3d38f0	graphwar_event_handler.rs::GraphwarEventHandler::subscribe_to_event	0x16b0	0x16a7	src/graphwar_event_handler.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3d4fa0	graphwar_game_recorder.rs::GraphwarGameRecorder::subscribe_to_events::{{closure}}	0x2c0	0x2b8	src/graphwar_game_recorder.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）

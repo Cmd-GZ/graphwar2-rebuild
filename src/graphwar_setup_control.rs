@@ -2303,41 +2303,31 @@ impl SetupControlCore {
         if self.bound_nodes.axis_mode_button {
             let backend = host.setup_backend().clone();
             host.bind_setup_button_target(SetupButtonTarget::Mode(SetupModeButton::Axis), Box::new(move |_| {
-                if let Some(client) = &mut backend.borrow_mut().client {
-                    client.request_axis_mode_change();
-                }
+                backend.borrow_mut().request_axis_mode_change();
             }));
         }
         if self.bound_nodes.function_mode_button {
             let backend = host.setup_backend().clone();
             host.bind_setup_button_target(SetupButtonTarget::Mode(SetupModeButton::Function), Box::new(move |_| {
-                if let Some(client) = &mut backend.borrow_mut().client {
-                    client.request_function_mode_change();
-                }
+                backend.borrow_mut().request_function_mode_change();
             }));
         }
         if self.bound_nodes.turn_mode_button {
             let backend = host.setup_backend().clone();
             host.bind_setup_button_target(SetupButtonTarget::Mode(SetupModeButton::Turn), Box::new(move |_| {
-                if let Some(client) = &mut backend.borrow_mut().client {
-                    client.request_turn_mode_change();
-                }
+                backend.borrow_mut().request_turn_mode_change();
             }));
         }
         if self.bound_nodes.turn_time_button {
             let backend = host.setup_backend().clone();
             host.bind_setup_button_target(SetupButtonTarget::Mode(SetupModeButton::Time), Box::new(move |_| {
-                if let Some(client) = &mut backend.borrow_mut().client {
-                    client.request_time_mode_change();
-                }
+                backend.borrow_mut().request_time_mode_change();
             }));
         }
         if self.bound_nodes.lock_button {
             let backend = host.setup_backend().clone();
             host.bind_setup_button_target(SetupButtonTarget::Lock, Box::new(move |_| {
-                if let Some(client) = &mut backend.borrow_mut().client {
-                    client.request_lock_change();
-                }
+                backend.borrow_mut().request_lock_change();
             }));
         }
         if self.bound_nodes.chat_button_setup {
@@ -2359,16 +2349,9 @@ impl SetupControlCore {
         connected
     }
 
-    /// 对应 `GraphwarSetupControl::on_text_change`（逐位）。
-    ///
-    /// 无条件更新 `backend.game_name`；仅当 `game_client` 存在时发送 `request_game_name_change`。
+    /// Linux 0x4c2990 先写房间名，0x4c29c3 仅在有客户端时转发。
     pub fn on_text_change<H: SetupControlHost>(&mut self, host: &mut H, new_text: &str) {
-        // 0x4c2990 stores the name even before connecting. Only 0x4c29c3 sends.
-        let mut backend = host.setup_backend().borrow_mut();
-        backend.room_name = new_text.to_owned();
-        if let Some(client) = &mut backend.client {
-            client.request_game_name_change(new_text);
-        }
+        host.setup_backend().borrow_mut().set_game_name(new_text.to_owned());
     }
 
     /// 对应 `GraphwarSetupControl::on_visibility_change`（逐位）。
@@ -2511,27 +2494,19 @@ impl SetupControlCore {
         // The order of the vtables differs from the order of the code addresses.
         let backend = host.setup_backend().clone();
         host.bind_entry_button(team, player_id, EntryButtonKind::ChangeTeam, Box::new(move |_| {
-            if let Some(client) = &mut backend.borrow_mut().client {
-                client.request_change_team(player_id);
-            }
+            backend.borrow_mut().request_team_change(player_id);
         }));
         let backend = host.setup_backend().clone();
         host.bind_entry_button(team, player_id, EntryButtonKind::RemovePlayer, Box::new(move |_| {
-            if let Some(client) = &mut backend.borrow_mut().client {
-                client.request_remove_player(player_id);
-            }
+            backend.borrow_mut().request_remove_player(player_id);
         }));
         let backend = host.setup_backend().clone();
         host.bind_entry_button(team, player_id, EntryButtonKind::AddSoldier, Box::new(move |_| {
-            if let Some(client) = &mut backend.borrow_mut().client {
-                client.request_add_soldier(player_id);
-            }
+            backend.borrow_mut().request_add_soldier(player_id);
         }));
         let backend = host.setup_backend().clone();
         host.bind_entry_button(team, player_id, EntryButtonKind::RemoveSoldier, Box::new(move |_| {
-            if let Some(client) = &mut backend.borrow_mut().client {
-                client.request_remove_soldier(player_id);
-            }
+            backend.borrow_mut().request_remove_soldier(player_id);
         }));
         self.prev_is_leader_local = None;
     }
@@ -4601,9 +4576,7 @@ pub mod godot_host {
         /// Programmatic lock_game command. Native presses use the ready closure.
         pub fn toggle_lock(&mut self) {
             if self.is_leader_local() {
-                if let Some(client) = &mut self.backend.borrow_mut().client {
-                    client.request_lock_change();
-                }
+                self.backend.borrow_mut().request_lock_change();
             }
         }
 

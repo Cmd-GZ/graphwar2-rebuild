@@ -65,8 +65,8 @@
 //! 两个入口均有客户端内联的 panic 行号 190、194、198、202、206、210、214、218（列 26）。
 //! 〔逐位〕`tools/setup_request_oracle.py` 跑两个入口，逐个比较进队列的标签和原版序列化字节。
 //! 前四种带 u32 player_id，后四种没有载荷。两组都只有 backend.client 存在时才入队。
-//! 〔推断〕每隔四行一次的队列借用对应八个短方法，按同模块 `request_lock_change`
-//! 的命名方式恢复。符号只保留了调用它们的准备页闭包，原方法拼写和可见性未知。
+//! 〔观测〕Windows COFF 保留这八个方法及其后端入口。换队的后端是 `request_team_change`，
+//! 客户端是 `request_change_team`。见 tools/backend_requests.py。源码可见性未知。
 //!
 //! ## 4. `add_bot_0..add_bot_5`：根节点命令总线转给本模块的 6 条键（**观测**）
 //!
@@ -446,56 +446,63 @@ pub const EVENT_TAG_BASE: u64 = 0x8000_0000_0000_0000;
 
 // 行 190..218 的四组玩家行请求和四组无载荷模式请求。调用边界见模块 §3。
 impl GraphwarGameClient {
-    /// 原版客户端 190:26（内联）。方法名为推断。
+    /// Windows RVA `0x131f10`。Linux 在后端 `0x514a73` 内联，入队编号 31。
+    pub fn request_start_game(&mut self) {
+        self.event_queue.borrow_mut().add_event(
+            crate::graphwar_event_queue::QueuedEvent::GameStartRequest,
+        );
+    }
+
+    /// 原版客户端 190:26（Linux 内联）。Windows COFF RVA `0x131fe0`。
     pub fn request_change_team(&mut self, player_id: u32) {
         self.event_queue.borrow_mut().add_event(
             crate::graphwar_event_queue::QueuedEvent::ChangeTeamRequest { player_id },
         );
     }
 
-    /// 原版客户端 194:26（内联）。方法名为推断。
+    /// 原版客户端 194:26（Linux 内联）。Windows COFF RVA `0x1322b0`。
     pub fn request_remove_player(&mut self, player_id: u32) {
         self.event_queue.borrow_mut().add_event(
             crate::graphwar_event_queue::QueuedEvent::RemovePlayerRequest { player_id },
         );
     }
 
-    /// 原版客户端 198:26（内联）。方法名为推断。
+    /// 原版客户端 198:26（Linux 内联）。Windows COFF RVA `0x131f80`。
     pub fn request_add_soldier(&mut self, player_id: u32) {
         self.event_queue.borrow_mut().add_event(
             crate::graphwar_event_queue::QueuedEvent::AddSoldierRequest { player_id },
         );
     }
 
-    /// 原版客户端 202:26（内联）。方法名为推断。
+    /// 原版客户端 202:26（Linux 内联）。Windows COFF RVA `0x132310`。
     pub fn request_remove_soldier(&mut self, player_id: u32) {
         self.event_queue.borrow_mut().add_event(
             crate::graphwar_event_queue::QueuedEvent::RemoveSoldierRequest { player_id },
         );
     }
 
-    /// 原版客户端 206:26（内联）。方法名为推断。
+    /// 原版客户端 206:26（Linux 内联）。Windows COFF RVA `0x132370`。
     pub fn request_axis_mode_change(&mut self) {
         self.event_queue.borrow_mut().add_event(
             crate::graphwar_event_queue::QueuedEvent::AxisModeChangeRequest,
         );
     }
 
-    /// 原版客户端 210:26（内联）。方法名为推断。
+    /// 原版客户端 210:26（Linux 内联）。Windows COFF RVA `0x132570`。
     pub fn request_function_mode_change(&mut self) {
         self.event_queue.borrow_mut().add_event(
             crate::graphwar_event_queue::QueuedEvent::FunctionModeChangeRequest,
         );
     }
 
-    /// 原版客户端 214:26（内联）。方法名为推断。
+    /// 原版客户端 214:26（Linux 内联）。Windows COFF RVA `0x132510`。
     pub fn request_turn_mode_change(&mut self) {
         self.event_queue.borrow_mut().add_event(
             crate::graphwar_event_queue::QueuedEvent::TurnModeChangeRequest,
         );
     }
 
-    /// 原版客户端 218:26（内联）。方法名为推断。
+    /// 原版客户端 218:26（Linux 内联）。Windows COFF RVA `0x1324b0`。
     pub fn request_time_mode_change(&mut self) {
         self.event_queue.borrow_mut().add_event(
             crate::graphwar_event_queue::QueuedEvent::TimeModeChangeRequest,
@@ -1107,7 +1114,7 @@ impl GraphwarGameClient {
         }
     }
 
-    /// Windows RVA `0x132150`。Linux 在 0x515611 和 0x515a0f 内联。
+    /// Windows RVA `0x132150`。Linux 在 0x51564c 和 0x515a03 调构造器。
     /// 联网时增加第 23 个模块。再次调用会替换旧录制器，旧订阅保留弱引用。
     pub fn start_game_recorder(&mut self) {
         let mut modules = self.modules.borrow_mut();
@@ -1250,6 +1257,13 @@ pub(crate) fn register_game_modules(
 }
 
 impl GraphwarGameClient {
+    /// Windows RVA `0x1321d0`。释放模块容器借用，随后只读借用连接处理器。
+    pub fn get_connection_state(&self) -> crate::graphwar_client_connection_handler::ConnectionState {
+        self.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>()
+            .borrow()
+            .get_connection_state()
+    }
+
     /// `GraphwarGameClient::connect` —— **x86 `0x518320`**（`0xdb` = 219 B）。
     ///
     /// ```text
@@ -2429,25 +2443,23 @@ pub mod live_runtime {
         }
 
         /// 〔复原端保护〕断线或未请求玩家时结束阻塞。原版 0x516fd0 未见此退出分支。
-        fn wait_failed(&self) -> bool {
+        fn wait_failed(&self, core: &GraphwarGameClient) -> bool {
             !self.request_player_on_connect
-                || matches!(self.connection_state(), ConnectionState::Disconnected | ConnectionState::Failed)
+                || matches!(core.get_connection_state(), ConnectionState::Disconnected | ConnectionState::Failed)
                 || self.disconnect_reason().is_some()
         }
 
         pub(crate) fn process_wait_frame(&mut self, core: &mut GraphwarGameClient) -> bool {
-            if self.wait_failed() {
+            if self.wait_failed(core) {
                 return false;
             }
             // One pump may deliver the player and a disconnect together.
-            self.process_game_client(core) == 0 || !self.wait_failed()
+            self.process_game_client(core) == 0 || !self.wait_failed(core)
         }
 
         pub fn connection_state(&self) -> ConnectionState {
-            match &self.conn_handler {
-                Some(c) => c.borrow().get_connection_state(),
-                None => ConnectionState::Disconnected,
-            }
+            self.backend.borrow().client.as_ref()
+                .map_or(ConnectionState::Disconnected, GraphwarGameClient::get_connection_state)
         }
 
         pub fn disconnect_reason(&self) -> Option<String> {
@@ -2608,16 +2620,6 @@ pub mod live_runtime {
             (t1, t2)
         }
 
-        /// 和按钮闭包一样只入队，连接处理器在本轮或下一轮事件泵转发。
-        fn request(&self, event: QueuedEvent) -> bool {
-            if self.is_replay() || self.conn_handler.is_none() {
-                return false;
-            }
-            debug_assert!(event.is_client_request());
-            self.remote_host.event_queue().borrow_mut().add_event(event);
-            true
-        }
-
         /// 对应 `GraphwarFunctionInput::process` 的在场射手判定（独立于 `GameState`）：
         /// 返回 `(active_soldier, is_local_human, function_text)`。
         pub fn function_input_turn_info(&self) -> (Option<u32>, bool, String) {
@@ -2675,56 +2677,73 @@ pub mod live_runtime {
         }
 
         pub fn send_start_game(&mut self) -> bool {
-            self.request(QueuedEvent::GameStartRequest)
+            !self.is_replay() && self.conn_handler.is_some()
+                && self.backend.borrow_mut().button_pressed("start_game")
+                    == crate::graphwar_backend::BackendButtonAction::GameStartRequest
         }
 
         pub fn send_add_bot(&mut self, level: u32) -> bool {
-            self.backend.borrow_mut().client.as_mut().is_some_and(|c| c.request_add_bot(level))
+            self.backend.borrow_mut().request_add_bot(level)
         }
 
         pub fn send_change_team(&mut self, player_id: u32) -> bool {
-            self.request(QueuedEvent::ChangeTeamRequest { player_id })
+            !self.is_replay() && self.conn_handler.is_some()
+                && self.backend.borrow_mut().request_team_change(player_id)
         }
 
         pub fn send_remove_player(&mut self, player_id: u32) -> bool {
-            self.request(QueuedEvent::RemovePlayerRequest { player_id })
+            !self.is_replay() && self.conn_handler.is_some()
+                && self.backend.borrow_mut().request_remove_player(player_id)
         }
 
         pub fn send_add_soldier(&mut self, player_id: u32) -> bool {
-            self.request(QueuedEvent::AddSoldierRequest { player_id })
+            !self.is_replay() && self.conn_handler.is_some()
+                && self.backend.borrow_mut().request_add_soldier(player_id)
         }
 
         pub fn send_remove_soldier(&mut self, player_id: u32) -> bool {
-            self.request(QueuedEvent::RemoveSoldierRequest { player_id })
+            !self.is_replay() && self.conn_handler.is_some()
+                && self.backend.borrow_mut().request_remove_soldier(player_id)
         }
 
         pub fn send_axis_mode_change(&mut self) -> bool {
-            self.request(QueuedEvent::AxisModeChangeRequest)
+            !self.is_replay() && self.conn_handler.is_some()
+                && self.backend.borrow_mut().request_axis_mode_change()
         }
 
         pub fn send_function_mode_change(&mut self) -> bool {
-            self.request(QueuedEvent::FunctionModeChangeRequest)
+            !self.is_replay() && self.conn_handler.is_some()
+                && self.backend.borrow_mut().request_function_mode_change()
         }
 
         pub fn send_turn_mode_change(&mut self) -> bool {
-            self.request(QueuedEvent::TurnModeChangeRequest)
+            !self.is_replay() && self.conn_handler.is_some()
+                && self.backend.borrow_mut().request_turn_mode_change()
         }
 
         pub fn send_time_mode_change(&mut self) -> bool {
-            self.request(QueuedEvent::TimeModeChangeRequest)
+            !self.is_replay() && self.conn_handler.is_some()
+                && self.backend.borrow_mut().request_time_mode_change()
         }
 
         pub fn send_game_name(&mut self, name: &str) -> bool {
-            self.request(QueuedEvent::GameNameRequest { game_name: name.into() })
+            !self.is_replay() && self.conn_handler.is_some()
+                && self.backend.borrow_mut().set_game_name(name.to_owned())
         }
 
+        /// 独立联机探针可以指定锁值。房间按钮由后端按现有状态取反。
         pub fn send_lock(&mut self, lock: bool) -> bool {
-            self.request(QueuedEvent::LockRequest { lock })
+            if self.is_replay() || self.conn_handler.is_none() {
+                return false;
+            }
+            self.remote_host.event_queue().borrow_mut().add_event(QueuedEvent::LockRequest { lock });
+            true
         }
 
         pub fn send_chat(&mut self, message: &str) -> bool {
-            let Some(entity_id) = self.local_connection_id else { return false };
-            self.request(QueuedEvent::ChatMessageRequest { entity_id, message: message.into() })
+            !self.is_replay() && self.conn_handler.is_some()
+                && self.backend.borrow_mut().client.as_mut()
+                    .is_some_and(|c| c.send_chat_message(message.to_owned()))
         }
 
         /// 0x459360 在连接处理器内直接发送一次 ConnectionRemoved。

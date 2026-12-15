@@ -40,3 +40,5 @@
 27. 函数输入框新增 7 个直接执行的入口。function_button_oracle.py 跟踪六条无项目行号的方法，含嵌套调用的 delete_chars_at_caret，function_input_oracle.py 由注册处复查 gui_input 的 FDE，两个内部起点 0x4fefd5、0x4ff11c 不重计。复原端固有方法与 FunctionInputHost 有同名的 move_caret_end、insert_text_at_caret。核对直接执行表时按 Android no-loc 组的固有方法或 trait 归属筛选，同时要求唯一且文件与行号一致。开局、重进和延迟查找的实测见验证 §105。
 
 28. 回放和切换会话的 4 个 Linux 无项目行号入口。game_recorder_oracle.py 从 0x515611 经 0x51564c 进入 0x3d5260，记录构造和重复安装。replay_reader_oracle.py 直接调 0x3d76f0 和 0x3d7950，包含 401 份冻结语料。backend_subscription_oracle.py 在切换会话时调 0x5147f0。Windows 独立保留的暂停、单步、跳转、剪辑点查询与事件转发见验证 §106，不把 Windows 方法或 Linux 内联片段另计为 Linux 起点。
+
+29. 事件队列的 send_buffer 和 add_event 各有 Linux 独立 FDE，Android 符号为 0x3d793c 和 0x3d7a40。function_manager_oracle.py 在 0x3d3410 实跑重复提交和队尾追加，game_client_oracle.py 在 0x3d3530 直接入队并由原版处理。两条原属邻居传播候选。Windows COFF 的 0x18c860 和 0x18c9c0 及房间请求见验证 §107。

@@ -128,7 +128,7 @@ impl FunctionButtonInput for Input {
 }
 
 fn update(backend: &mut GraphwarBackend, calls: &Log, text: &str) {
-    if backend.update_function_text(text) {
+    if backend.function_text_update(text) {
         calls.borrow_mut().push(json!(["update", backend.function_text]));
     }
 }

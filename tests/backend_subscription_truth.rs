@@ -321,3 +321,84 @@ fn starting_a_second_recorder_leaves_only_weak_callbacks_on_the_first() {
     let second = client.get_module::<GraphwarGameRecorder>();
     assert_eq!(Rc::weak_count(&second), 33);
 }
+
+/// Windows backend_requests.py executes both the wrappers and the matching
+/// client queue operations. Linux setup_requests.jsonl checks the UI closures.
+#[test]
+fn setup_requests_use_the_attached_client_and_respect_buffering() {
+    use gw2_rebuild::events::Event;
+    use gw2_rebuild::graphwar_backend::BackendButtonAction;
+
+    let mut backend = GraphwarBackend::default();
+    for has_client in [false, true] {
+        if has_client {
+            backend.start_client_to_replay(Vec::new(), |_| NoInjectTarget);
+            let core = backend.client.as_ref().unwrap();
+            assert_eq!(core.event_queue.borrow_mut().drain_tags(), [Event::GameStateInfo]);
+        }
+        for staged in [false, true] {
+            if let Some(core) = &backend.client {
+                core.event_queue.borrow_mut().set_buffering(staged);
+            }
+            let mut name = String::with_capacity(64);
+            name.push_str("一 二");
+            let buf = name.as_ptr();
+            assert_eq!(backend.set_game_name(name), has_client);
+            assert_eq!(backend.room_name.as_ptr(), buf);
+            let text = " π + x ".to_owned();
+            assert_eq!(backend.function_text_update(&text), has_client);
+            assert_eq!(backend.function_text, text);
+            assert_ne!(backend.function_text.as_ptr(), text.as_ptr());
+            assert!(!backend.request_add_bot(25)); // neither state has a connection ID
+            assert_eq!(backend.request_lock_change(), has_client);
+            assert_eq!(backend.request_team_change(0), has_client);
+            assert_eq!(backend.request_remove_player(12), has_client);
+            assert_eq!(backend.request_add_soldier(0x12345678), has_client);
+            assert_eq!(backend.request_remove_soldier(u32::MAX), has_client);
+            assert_eq!(backend.request_axis_mode_change(), has_client);
+            assert_eq!(backend.request_function_mode_change(), has_client);
+            assert_eq!(backend.request_turn_mode_change(), has_client);
+            assert_eq!(backend.request_time_mode_change(), has_client);
+            let action = backend.button_pressed("start_game");
+            if !has_client {
+                assert_eq!(action, BackendButtonAction::Ignored);
+                continue;
+            }
+            assert_eq!(action, BackendButtonAction::GameStartRequest);
+            let mut q = backend.client.as_ref().unwrap().event_queue.borrow_mut();
+            if staged {
+                assert_eq!(q.staged_len(), 11);
+                assert!(q.get_event().is_none());
+                q.send_buffer();
+                q.send_buffer();
+                assert!(q.is_buffering());
+            }
+            assert_eq!(q.get_event(), Some(QueuedEvent::GameNameRequest { game_name: "一 二".into() }));
+            assert_eq!(q.get_event().unwrap().event(), Event::LockRequest);
+            assert_eq!(q.get_event(), Some(QueuedEvent::ChangeTeamRequest { player_id: 0 }));
+            assert_eq!(q.get_event(), Some(QueuedEvent::RemovePlayerRequest { player_id: 12 }));
+            assert_eq!(q.get_event(), Some(QueuedEvent::AddSoldierRequest { player_id: 0x12345678 }));
+            assert_eq!(q.get_event(), Some(QueuedEvent::RemoveSoldierRequest { player_id: u32::MAX }));
+            assert_eq!(q.drain_tags(), [
+                Event::AxisModeChangeRequest,
+                Event::FunctionModeChangeRequest,
+                Event::TurnModeChangeRequest,
+                Event::TimeModeChangeRequest,
+                Event::GameStartRequest,
+            ]);
+        }
+    }
+}
+
+#[test]
+fn client_reads_the_connection_handler_under_a_shared_borrow() {
+    use gw2_rebuild::graphwar_client_connection_handler::ConnectionState::*;
+    use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
+    let client = GraphwarGameClient::new(None, None);
+    let handler = client.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
+    let guard = handler.borrow();
+    for state in [Disconnected, Connecting, Connected, Failed] {
+        *guard.state.lock().unwrap() = state;
+        assert_eq!(client.get_connection_state(), state);
+    }
+}

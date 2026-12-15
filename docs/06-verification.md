@@ -1892,7 +1892,7 @@ LD_PRELOAD="$M" "$B/placement_envelope" --dir "$R" --json "$D/e231" --jobs 8
 
 〔逐位〕三种节点组合各八步，逐项比较原版和复原端新增请求的顺序、编号、序列化字节。四个模式按钮只发 tag 18–21。行按钮按换队、移除玩家、增加士兵、减少士兵注册，分别发 11、12、16、17，携带原玩家号的 32 位，含 `0xffffffff`。锁按钮取当前 `lock` 的反值发 68，点击不直接改写状态。房名写入后端，有客户端时发送一次 22。聊天仅在连接处理器的已连接标记置位时发送 70，保留空串、空白和连接号 0。旧客户端销毁后仍使用同一组回调，新请求进入新队列。
 
-〔观测〕普通设置按钮缺失时略过该项。四个行按钮分别缺失时，原版进入 `graphwar_setup_control.rs` 的 `260:145 / 267:149 / 274:145 / 281:151` 解包失败分支。〔推断〕客户端第 190 至 218 行每隔四行一次的队列借用来自八个短方法。原名和可见性未知，复原端沿用同模块 `request_*` 命名。
+〔观测〕普通设置按钮缺失时略过该项。四个行按钮分别缺失时，原版进入 `graphwar_setup_control.rs` 的 `260:145 / 267:149 / 274:145 / 281:151` 解包失败分支。〔观测〕客户端第 190 至 218 行每隔四行一次的队列借用与 Windows COFF 中八个具名请求方法相符，后端另有一组同类方法，见 §107。〔未知〕原始可见性。
 
 ```bash
 PY=.reference/venv/bin/python
@@ -3090,4 +3090,44 @@ $P tools/replay_control_oracle.py --check
 $P tools/replay_capture_oracle.py --check
 python3 tools/live_replay_check.py
 python3 tools/replay_scene.py --check
+```
+
+## 107. 准备页请求与事件缓冲
+
+### 107.1 哪一层接收按钮
+
+〔观测〕§66 的 Linux 内联位置由 Windows 2.0.60 COFF 补足方法名。表中的编号是事件判别值。后端先检查内联客户端，再进入入队逻辑。两层都保留独立方法名，但在下表这些 Windows 后端函数中，写入队列的客户端逻辑已经内联。
+
+| 编号 | 后端方法与 RVA | 客户端方法与 RVA |
+|---|---|---|
+| 11 | `request_team_change` `0x12eb30` | `request_change_team` `0x131fe0` |
+| 12 | `request_remove_player` `0x12ed00` | `request_remove_player` `0x1322b0` |
+| 16 | `request_add_soldier` `0x12eaa0` | `request_add_soldier` `0x131f80` |
+| 17 | `request_remove_soldier` `0x12eef0` | `request_remove_soldier` `0x132310` |
+| 18 | `request_axis_mode_change` `0x12f210` | `request_axis_mode_change` `0x132370` |
+| 19 | `request_function_mode_change` `0x12f740` | `request_function_mode_change` `0x132570` |
+| 20 | `request_turn_mode_change` `0x12f2f0` | `request_turn_mode_change` `0x132510` |
+| 21 | `request_time_mode_change` `0x12f280` | `request_time_mode_change` `0x1324b0` |
+| 31 | `button_pressed` `0x12e730` 的 `start_game` 分支 | `request_start_game` `0x131f10` |
+
+〔观测〕`tools/backend_requests.py` 在本地 DLL 上运行上述入口。前四个请求各取 0、`0x12345678`、`0xffffffff`，余下各取一次。未装客户端时 17 次调用均跳过。装入客户端后，两层入口分别以直接与缓冲方式写入，合计 68 个请求，按序读回编号和玩家号。主队列的起始下标为 60、容量为 64，覆盖跨过末端的情况。Windows 原版 `add_event` `0x18c9c0`、`get_event` `0x18cac0`、`send_buffer` `0x18c860` 和 `clear_buffer` `0x18c980` 均直接执行。缓冲区在提交前不影响出队，连续提交不重复，清空缓冲区不改变开关。
+
+〔观测〕`request_add_bot` `0x12e860` 和 `request_lock_change` `0x12eb10` 由后端转给 `0x1314d0` 和 `0x132040`。16 次检查停在客户端入口，锁操作没有玩家号。连接状态另从 `GraphwarGameClient::get_connection_state` `0x1321d0` 实跑到 `0x180aa0`，替代按类型取模块的调用。四个状态均在无竞争的锁下读取，返回后借用、强引用计数和锁字节复原。Linux 请求载荷另见 §66、§68。
+
+### 107.2 两个字符串的所有权
+
+〔观测〕Windows `set_game_name` 在 `0x12e6b0` 接管房间名（后端 `+0xf8`），有客户端时把已存的字节切片交给 `0x1323d0`。`function_text_update` 在 `0x12ebc0` 给输入原文另存副本（`+0xe0`），有客户端时把原输入交给 `0x131620`。`fire` 分支在 `0x12e7c7` 再复制缓存，随后才判断客户端是否存在。Linux 对应复制点为 `0x514aa6`。六组输入含空串、多字节字符、内嵌零和无客户端的情况，检查数据指针、长度、房间名容量以及释放。后端的 bool 返回值供测试记录转发，原始返回类型和可见性未知。
+
+〔观测〕本次将 Linux `send_buffer` `0x3d3410` 和 `add_event` `0x3d3530` 从邻居传播线索改列为直接执行的入口。全局表至此 538 个实现入口（426 + 110 + 2），待查线索 325 条。原版每个队列条目占 72 字节。此批次的复原端已有同尺寸的 `GraphwarEvent`，但队列中仍放 56 字节的 `QueuedEvent`，通过转换接入网络与录像。指认这两个入口不能证明元素布局已经对齐。
+
+场景命令使用独立回环网络，开发版与玩家版分别运行，后者加 `--client .gw2-build/client`。
+
+```bash
+P=.reference/venv/bin/python
+$P tools/backend_requests.py --check
+for t in setup_request setup_control setup_rows setup_chat setup_messages input_delivery game_client function_manager function_request; do
+    $P "tools/${t}_oracle.py" --check
+done
+python3 tools/input_room_live.py --check
+python3 tools/setup_room_live.py --check
 ```

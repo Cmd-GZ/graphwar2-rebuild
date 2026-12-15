@@ -5456,7 +5456,7 @@ impl INode for GraphwarRootNode {
                 let mut node = input.bind_mut();
                 let backend = self.backend.clone();
                 node.set_update_callback(Box::new(move |text| {
-                    backend.borrow_mut().update_function_text(text);
+                    backend.borrow_mut().function_text_update(text);
                 }));
                 let backend = self.backend.clone();
                 node.set_button_callback(Box::new(move |command| {

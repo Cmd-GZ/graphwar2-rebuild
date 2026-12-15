@@ -32,6 +32,13 @@ class WindowsMachine:
         uc.mem_map(self.END, 0x400000)
         self.free = self.HEAP
 
+    def method(self, owner, name, rva):
+        """Require a single COFF Rust method with this module, type, name and RVA."""
+        prefix = '_ZN12graphwarrust' + ''.join(f'{len(p)}{p}' for p in (*owner, name)) + '17h'
+        matches = [pc for pc, names in self.text.items() if any(n.startswith(prefix) for n in names)]
+        assert matches == [self.pe.image_base + rva], (owner, name, matches, rva)
+        return matches[0]
+
     def rd(self, ptr, size):
         return bytes(self.uc.mem_read(ptr, size))
 

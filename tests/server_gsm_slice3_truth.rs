@@ -626,7 +626,7 @@ fn backend_remote_client_and_button_pressed_dispatch_follow_binary_guards() {
         backend.button_pressed("start_game"),
         BackendButtonAction::Ignored
     );
-    backend.update_function_text("sin(x)");
+    backend.function_text_update("sin(x)");
     assert_eq!(
         backend.button_pressed("fire"),
         BackendButtonAction::Ignored
@@ -657,7 +657,7 @@ fn backend_remote_client_and_button_pressed_dispatch_follow_binary_guards() {
         backend.button_pressed("start_game"),
         BackendButtonAction::GameStartRequest
     );
-    backend.update_function_text("x^2");
+    backend.function_text_update("x^2");
     assert_eq!(
         backend.button_pressed("fire"),
         BackendButtonAction::FireFunction("x^2".into())

@@ -72,7 +72,7 @@ fn exercise(backend: &mut GraphwarBackend, steps: &Value) {
         let calls = &step["calls"];
         match step["role"].as_str().unwrap() {
             "edit" => {
-                let sent = backend.update_function_text(text);
+                let sent = backend.function_text_update(text);
                 assert_eq!(sent, calls == &json!(["update", "players"]), "{step}");
             }
             "submit" | "keypad" => {

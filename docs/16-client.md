@@ -360,6 +360,10 @@
 
 - 六条键 → `0x516970` 收到 **3 / 10 / 25 / 100 / 250 / 1000**（六个 `mov $N,%esi`）；这些数是 Bot 的强度参数，转给 `graphwar_ai` 一族。
 
+### 17.7 房间按钮的请求链
+
+〔观测〕Windows COFF 在后端与客户端各保留八个玩家行或模式请求方法。换队时后端方法为 `request_team_change`，客户端为 `request_change_team`。锁按钮走 `request_lock_change`，房间名由 `set_game_name` 接管。函数输入由 `function_text_update` 复制缓存。回车和发射按钮读取触发时的副本。无客户端、缓冲开关与原版入队对照见[验证 §107](06-verification.md#107-准备页请求与事件缓冲)。
+
 ### 17.9 回放播放器与客户端的分工
 
 - 〔观测〕`0x3d6080`、`0x3d7380`、`0x3d7630` 分别是 `GraphwarReplayPlayer` 的切换暂停、逐帧播放和查询暂停。共享的客户端模块查找产生了跨模块 Location。复跑见[验证 §31](06-verification.md#31-回放播放与检查点)。

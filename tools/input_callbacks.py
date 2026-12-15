@@ -27,10 +27,7 @@ def check():
     w.wr(table + 0x14f0, b'\x01')
 
     def method(name, rva):
-        prefix = f'_ZN12graphwarrust23graphwar_function_input21GraphwarFunctionInput{len(name)}{name}17h'
-        pc, = [p for p, names in w.text.items() if any(n.startswith(prefix) for n in names)]
-        assert pc == base + rva
-        return pc
+        return w.method(('graphwar_function_input', 'GraphwarFunctionInput'), name, rva)
 
     update = method('force_update_cb', 0x36070)
     submit = method('on_text_submitted', 0x380b0)
