@@ -89,6 +89,7 @@ sys.path.insert(0, HERE)
 
 import addr_probe as ap  # noqa: E402
 import retain_sites  # noqa: E402
+import contact_sites  # noqa: E402
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64  # noqa: E402
 from capstone.x86 import (  # noqa: E402
     X86_OP_IMM, X86_OP_MEM, X86_OP_REG, X86_REG_RIP,
@@ -964,6 +965,10 @@ def observed_entries(ctx, starts, cov):
     if set(retained).intersection(out):
         raise ValueError("retain 特化与其它 L6 证据重叠")
     out.update(retained)
+    contacts = contact_entries(ctx, starts, cov, read_tsv(contact_sites.OUT, False))
+    if set(contacts).intersection(out):
+        raise ValueError("命中排序和哈希特化与其它 L6 证据重叠")
+    out.update(contacts)
     # 0x500810 registers four methods. The other two addresses (registrar
     # and metadata builder) stay inside the historical 527, marked C-23.
     fc.room_registration_conflicts()
@@ -975,6 +980,26 @@ def observed_entries(ctx, starts, cov):
     out[reg] = dict(cls=CLS_GDX, sub="register:methods", layer="L6-register",
                     module="src/graphwar_function_input.rs", name="GraphwarFunctionInput 注册器",
                     attributed="entry", evid="观测 注册四个方法，两次调用 0x4dec00。见 tools/lan_entry_oracle.py")
+    return out
+
+
+def contact_entries(ctx, starts, cov, rows):
+    contact_sites.validate(ctx, rows)
+    parent = cov[contact_sites.PARENT]
+    if parent["bucket"] != "F1" or not parent["name"].endswith("::calculate_shot_results"):
+        raise ValueError("目标扫描入口不符")
+    out = {}
+    for row in rows:
+        addr = int(row["linux"], 16)
+        if addr not in starts or addr in cov:
+            raise ValueError(f"{addr:#x} 命中特化入口冲突")
+        sort = addr in contact_sites.SORT
+        role = "GraphwarShotCalculator::remove_duplicate_hits 排序" if sort else "目标去重所用的共享哈希操作"
+        out[addr] = dict(
+            cls=CLS_STD, sub="spec-sort" if sort else "spec-hash", layer="L6-contact",
+            module="—", name=row["symbol"], attributed="entry",
+            evid=(f"观测 {role}。26 组输入在 Linux 和 Mac 各切片分别访问 {row['contact_visits']} 次。"
+                  "名称据 Mac 符号和调用路径指认，见 fixtures/contact_sites.tsv"))
     return out
 
 
@@ -1459,6 +1484,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。\n")
         fh.write("# L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。\n")
         fh.write("# L6-retain 为容器特化或逐元素谓词适配器，见 retain_sites.tsv。\n")
+        fh.write("# L6-contact 为目标扫描所用的排序和哈希函数，见 contact_sites.tsv。\n")
         fh.write("# L6-weak 为音频订阅的闭包、消费入口和内部分段，见 weak_callbacks.tsv。\n")
         fh.write("# L6-replay 为回放点击体和消费入口，见 replay_callback.tsv。\n")
         fh.write("# L6-drawer 为绘制事件的闭包体和消费适配入口，见 drawer_callbacks.tsv。\n")
@@ -3414,6 +3440,8 @@ def cmd_write_diff(old_path, path=None):
             add(n["sub"], a, n["evid"], "fixtures/weak_callbacks.tsv")
         elif n["layer"] == "L6-retain":
             add("std-mono", a, n["evid"], "fixtures/retain_sites.tsv")
+        elif n["layer"] == "L6-contact":
+            add("std-mono", a, n["evid"], "fixtures/contact_sites.tsv")
         elif n["layer"] == "L6-collect":
             add("std-mono", a, n["evid"], "fixtures/owner_queries.tsv")
         elif n["layer"] == "L6-replay":

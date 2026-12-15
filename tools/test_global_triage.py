@@ -107,6 +107,24 @@ class GlobalEntryChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gt.retain_entries(self.ctx, self.starts, self.cov, rows)
 
+    def test_contact_sort_and_hash(self):
+        entries = gt.read_tsv(gt.contact_sites.OUT, False)
+        actual = gt.contact_entries(self.ctx, self.starts, self.cov, entries)
+        self.assertEqual({a for a, r in self.rows.items() if r["layer"] == "L6-contact"}, set(actual))
+        self.assertEqual(len(actual), 10)
+        self.assertEqual(actual[0x43e390]["sub"], "spec-hash")
+        self.assertEqual(actual[0x460720]["sub"], "spec-sort")
+        changed = [entries[1:], entries + entries[:1]]
+        for key, value in (("sites", "0x41c3ae"), ("slot", "0x9bac98"), ("contact_visits", "0"),
+                           ("symbol", entries[-1]["symbol"]), ("all_sites", "3"), ("mac_slices", "7")):
+            changed.append([{**entries[0], key: value}, *entries[1:]])
+        for rows in changed:
+            with self.assertRaises(ValueError):
+                gt.contact_entries(self.ctx, self.starts, self.cov, rows)
+        with mock.patch.dict(self.ctx.rel, {0x9bace0: 0x41acb0}):
+            with self.assertRaises(ValueError):
+                gt.contact_entries(self.ctx, self.starts, self.cov, entries)
+
     def test_weak_callbacks(self):
         entries = gt.read_tsv(gt.WEAK_CALLBACKS, False)
         android = {r["android_addr"]: [r] for r in gt.read_tsv(gt.DENOM_TSV)}

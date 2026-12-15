@@ -235,6 +235,55 @@ fn score_and_contacts_from_linux_elf() {
 }
 
 #[test]
+fn sorted_contacts_keep_the_original_first_hit_and_every_distance() {
+    #[derive(Deserialize)]
+    struct Contacts {
+        name: String,
+        input: Vec<Value>,
+        retained: Vec<usize>,
+    }
+
+    let mut lengths = std::collections::HashSet::new();
+    for line in include_str!("../fixtures/contact_order_truth.jsonl").lines() {
+        let Contacts {
+            name,
+            input,
+            retained,
+        } = serde_json::from_str(line).unwrap();
+        lengths.insert(input.len());
+        let records = input
+            .iter()
+            .map(|value| {
+                let word = |i: usize| u32::try_from(value[i].as_u64().unwrap()).unwrap();
+                match value[0].as_str().unwrap() {
+                    "hit" => GraphwarShotResult::Hit {
+                        target: word(1),
+                        index: word(2),
+                    },
+                    "miss" => GraphwarShotResult::Miss {
+                        owner: word(1),
+                        target: word(2),
+                        distance: f64::from_bits(
+                            u64::from_str_radix(value[3].as_str().unwrap(), 16).unwrap(),
+                        ),
+                    },
+                    other => panic!("unexpected contact {other}"),
+                }
+            })
+            .collect();
+        let actual: Vec<_> = GraphwarShotCalculator::remove_duplicate_hits(records)
+            .into_iter()
+            .map(event)
+            .collect();
+        let expected: Vec<_> = retained.into_iter().map(|i| input[i].clone()).collect();
+        assert_eq!(actual, expected, "{name}");
+    }
+    for n in [0, 1, 2, 20, 21, 128, 129] {
+        assert!(lengths.contains(&n));
+    }
+}
+
+#[test]
 fn x86_64_layout() {
     assert_eq!(size_of::<GraphwarLifeData>(), 96);
     assert_eq!(size_of::<GraphwarFunctionEvolutionator>(), 96);

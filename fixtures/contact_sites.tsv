@@ -1,0 +1,11 @@
+linux	end	symbol	slot	sites	all_sites	contact_visits	mac_slices
+0x41acb0	0x41ae55	core::slice::sort::shared::smallsort::sort4_stable	-	0x41c3ae,0x41c3b9	2	80	8
+0x41b660	0x41b71c	core::slice::sort::shared::smallsort::insertion_sort_shift_left	-	0x3c53da	1	9	8
+0x41c360	0x41c719	core::slice::sort::shared::smallsort::small_sort_general_with_scratch	-	0x482559	1	42	8
+0x43e390	0x43e4fd	<hashbrown::map::HashMap<u32, (), std::hash::random::RandomState>>::insert	-	0x3c4a17,0x3c4b4b,0x3e31cf,0x46f398	4	624	8
+0x4601e0	0x4602ee	core::slice::sort::shared::pivot::median3_rec	-	0x460227,0x460241,0x46025f,0x4820ab	4	68	8
+0x460720	0x460855	core::slice::sort::stable::driftsort_main	0x9bace0	0x3c55fe	1	15	8
+0x47dec0	0x47e014	<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&u32>	-	0x3c49da,0x3c4b0b,0x43e3ae,0x4899aa,0x489b38	228	2656	8
+0x480a70	0x48113f	core::slice::sort::stable::drift::sort	-	0x460802,0x48253c	2	15	8
+0x481fa0	0x4825aa	core::slice::sort::stable::quicksort::quicksort	0x9bbf30	0x480bb2,0x480ebb,0x480f23,0x481127,0x48230a	5	42	8
+0x489780	0x489d23	<hashbrown::raw::RawTable<(u32, ())>>::reserve_rehash::<hashbrown::map::make_hasher<u32, (), std::hash::random::RandomState>::{closure#0}>	0x9bba78	0x43e4d8	1	87	8

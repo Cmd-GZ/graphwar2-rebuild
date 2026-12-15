@@ -1013,6 +1013,28 @@ impl ShotPath {
 }
 
 impl GraphwarShotCalculator {
+    /// Linux `0x3c4876..0x3c4bdb`、Android `0x3b6ae0..0x3b6d3c` 内联。
+    /// Mac 的两个闭包分别保留了 `sort_by` 和 `Vec::retain` 的调用名。
+    /// 只传入目标扫描产生的记录。同下标保留扫描顺序，距离记录不参与去重。
+    #[must_use]
+    pub fn remove_duplicate_hits(mut contacts: Vec<GraphwarShotResult>) -> Vec<GraphwarShotResult> {
+        use std::cmp::Ordering;
+        use GraphwarShotResult::Hit;
+
+        contacts.sort_by(|a, b| match (a, b) {
+            (Hit { index: i, .. }, Hit { index: j, .. }) => i.cmp(j),
+            (Hit { .. }, _) => Ordering::Less,
+            (_, Hit { .. }) => Ordering::Greater,
+            _ => Ordering::Equal,
+        });
+        let mut seen = HashSet::new();
+        contacts.retain(|event| match event {
+            Hit { target, .. } => seen.insert(*target),
+            _ => true,
+        });
+        contacts
+    }
+
     /// Linux `0x3c2bc0`，由实战 `0x471825` 和 AI `0x51a9a1` 共用。
     /// 观测见 `tools/evolutionator_oracle.py`。入表的函数已完成偏移修正。
     pub fn calculate_shot_results(cfg: &ShotConfig) -> Vec<GraphwarShotResult> {
@@ -1061,18 +1083,7 @@ impl GraphwarShotCalculator {
                 }
             }
         }
-        // 0x3c53da → 0x41b660 按命中下标稳定排序，距离项的相对次序不变。
-        // 0x3c49b7..0x3c4b7b 只对命中项用 HashSet 去重。
-        contacts.sort_by_key(|event| match event {
-            Hit { index, .. } => *index,
-            _ => u32::MAX,
-        });
-        let mut seen = HashSet::new();
-        contacts.retain(|event| match event {
-            Hit { target, .. } => seen.insert(*target),
-            _ => true,
-        });
-        out.extend(contacts);
+        out.extend(Self::remove_duplicate_hits(contacts));
 
         // 0x3c4c80..0x3c50c5。所有路径共用一个截止点，不含命中点本身。
         if cfg.count_obstacles {

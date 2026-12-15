@@ -2262,3 +2262,13 @@ PY=.reference/venv/bin/python
 cargo test --offline --test graphwar_audio_control
 cargo test --offline --features gdext-bindings --test graphwar_audio_control
 ```
+
+## 80. 命中排序和去重
+
+〔观测〕四版 Mac 的两个架构均在 `GraphwarShotCalculator::calculate_shot_results` 调用的稳定排序特化中保留了 `remove_duplicate_hits::{closure#0}` 和 `sort_by`。2.0.53、2.0.54 另有调用 `Vec<GraphwarShotResult>::retain` 的具名实例，参数指向同一方法的 `{closure#1}`。2.0.60 的循环在 x86_64 `0xe0a2b..0xe0ca1` 和 arm64 `0x9eef8..0x9f0cc`。〔推断〕按 Linux 的向量移入和返回槽恢复为接收并返回 `Vec` 的方法。原始参数名和可见性未知。
+
+〔逐位〕用 `.reference/venv/bin/python tools/contact_order_oracle.py --check` 重跑 [26 组合成输入](../fixtures/contact_order_truth.jsonl)。Linux `0x3c4876..0x3c4bdb`、Android `0x3b6ae0..0x3b6d3c` 执行从接收向量到释放集合的指令。在查哈希种子前读排序结果，最后读保留的前缀。Mac 分别执行排序和去重，给空集固定种子，保留扩容操作。用每项最后 8 个未用字节携带输入序号，两端各放 32 字节哨兵。10 个镜像上排序后的 1403 条和保留的 787 条记录逐字节一致。Windows DLL `RVA 0x1b0430` 仅比较其中长度 2 至 20 的 9 组排序结果。Rust 测试比较去重后的有效字段，包括距离的浮点位型。填充区只用于跟踪原版记录的先后。
+
+〔观测〕[十个通用函数](../fixtures/contact_sites.tsv)在 Linux 和每个 Mac 切片上逐例核对访问数，各计 3638 次。七个排序函数含短表插入排序和长表 `driftsort_main` 及其下游。其余三个位置为整数哈希、插入和扩容。Linux `0x43e390` 的另外两处调用用接收事件及添加靶子的原版入口单独验证。`0x47dec0` 的 228 个直接调用点仅列这条路径上的 5 个，未逐个认定其它调用方的键类型。另测三对种子各七个整数，Linux、Android 和八个 Mac 切片返回相同的 64 位值。
+
+`tools/global_triage.py` 的 `L6-contact` 在原有传播之后标记这十条。原有 6 条未知、2 条标准库和 2 条推断的游戏逻辑归入标准库及容器特化。没有为内联的 `remove_duplicate_hits` 增列独立入口。完整扫描与评分的前后关系另用 `.reference/venv/bin/python tools/evolutionator_oracle.py --check` 校验，控制变量和攻略含义见[目标扫描](05-shot-pipeline.md#7-结算结果与目标扫描)。

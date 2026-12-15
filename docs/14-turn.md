@@ -81,7 +81,7 @@ Setup
 1. **几何并行**：每发弹道以回合开始时的存活表各自独立计算（同一回合所有发的 `FunctionActive.active_tick` 相同，13/13 回合验证）。
 2. **到达序唯一死亡**：弹丸沿弹道飞行，命中任意士兵时记录其到达时刻；**每个士兵每回合最多死一次，归属最早到达的那一发**（152/152 死亡并集一致，38/38 可判别例按最早到达获胜）。
 3. **同批掩膜更新**：先爆炸的弹道在临时掩膜上挖出的洞，对同批中后到达该区域的弹道可见；三平台原版 `calculate_shot_results`（Linux `0x3c2bc0` / Win `0x11d640` / Android `0x3b5770`）均为外层采样索引 `I`、内层 `get_current_turn_soldiers` 顺序的 `SampleInterleaved` 交错推进（见 [`05-shot-pipeline.md`](05-shot-pipeline.md)）〔逐位〕。
-4. **真并列规则**：三平台稳定排序器（Linux `0x3c53da→0x41b660` / `0x480a70`、Android `0x396880`、Win `0x1801b0430`）严格仅比较无符号 `u32` `step_index`、**无次级比较键**，随后按 `entity_id` 保留首次出现，因此两发同采样索引 `I` 命中同一士兵时保留外层 `get_current_turn_soldiers` 顺序，靠前的一发确定性获胜（[`CONFLICTS.md`](CONFLICTS.md) C-11 已关闭）〔逐位〕。
+4. **同下标的命中**。两条轨迹在相同采样下标命中同一士兵时，只保留路径遍历中先出现的记录。按 `get_current_turn_soldiers` 顺序收集路径，比较时不再按实体编号打破并列。若下标不同但除以 30 后落在同一 tick，仍由小下标排在前面。〔观测〕[命中扫描](05-shot-pipeline.md#7-结算结果与目标扫描)。〔逐位〕[排序与保留样本](06-verification.md#80-命中排序和去重)。
 
 ### 3.2 三段流程与广播分组（130/130 多发批验证）
 
