@@ -16,6 +16,8 @@ linux	end	android	module	owner	method	hard	probe
 0x3d6d70	0x3d7263	0x3d9878	graphwar_replay_player	GraphwarReplayPlayer	new	—	tools/replay_player_oracle.py
 0x3d76f0	0x3d7944	0x3da190	graphwar_replay_reader	GraphwarReplayReader	load_games	—	tools/replay_reader_oracle.py
 0x3d7950	0x3d869d	0x3da370	graphwar_replay_reader	GraphwarReplayReader	load_game	—	tools/replay_reader_oracle.py
+0x3d86a0	0x3d89dc	0x45c51c	graphwar_stream_buffer	GraphwarStreamBuffer	read_event	—	tools/stream_buffer_oracle.py
+0x3d89e0	0x3d8fc9	0x45c818	graphwar_stream_buffer	GraphwarStreamBuffer	write_event	—	tools/stream_buffer_oracle.py
 0x3d8fd0	0x3d8ff6	0x3deb08	graphwar_play_screen_control	GraphwarPlayScreenControl	clear_state	—	tools/media_capture_oracle.py
 0x3d93c0	0x3d9587	0x3deec8	graphwar_play_screen_control	GraphwarPlayScreenControl	append_debug_text	—	tools/play_text_oracle.py
 0x3d9590	0x3d9b4c	0x3df07c	graphwar_play_screen_control	GraphwarPlayScreenControl	append_function_entry	—	tools/play_text_oracle.py
@@ -101,6 +103,9 @@ linux	end	android	module	owner	method	hard	probe
 0x4f8330	0x4f8768	0x450020	graphwar_player_screen_control	GraphwarPlayerScreenControl	update_buttons_background_in_vbox	—	tools/player_grid_oracle.py
 0x4f8e80	0x4f90a8	0x450a90	graphwar_lan_vbox	GraphwarLanVBox	init	—	tools/room_init_oracle.py
 0x4fedc0	0x4ff3d1	0x455ea0	graphwar_function_input	GraphwarFunctionInput	gui_input	—	tools/function_input_oracle.py
+0x5041b0	0x50442c	0x4691a4	graphwar_event	GraphwarEvent	deserialize	—	tools/stream_buffer_oracle.py
+0x504430	0x5044fe	0x4693c0	graphwar_event	GraphwarEvent	make_new_connection_request_event	—	tools/stream_buffer_oracle.py
+0x504500	0x504640	0x46947c	graphwar_event	GraphwarEvent	serialize	—	tools/stream_buffer_oracle.py
 0x5147b0	0x5147f0	0x406b4c	graphwar_backend	GraphwarBackend	setup_level	—	tools/server_lifetime_oracle.py
 0x5147f0	0x51485e	0x406ba4	graphwar_backend	GraphwarBackend	stop_client	—	tools/backend_subscription_oracle.py
 0x514860	0x514899	0x406c0c	graphwar_backend	GraphwarBackend	stop_server	—	tools/server_lifetime_oracle.py

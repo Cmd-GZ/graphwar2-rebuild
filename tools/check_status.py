@@ -107,6 +107,9 @@ def main():
           f"字符串线索 {candidates['str-game']}")
     check(status, "Linux 全局表的", f"`implemented = {len(entries)}`", f"{m} 条 F1",
           f"{by_sub['entry:no-loc']} 个 `entry:no-loc`", f"{by_sub['entry:split-loc']} 个 `entry:split-loc`")
+    check(status, "| 函数身份归属 |", f"{n} 个有项目行号归属",
+          f"{by_sub['entry:no-loc'] + by_sub['entry:split-loc']} 个独立实现入口",
+          f"{len(linux):,} 个 `.text` 起点", f"{excluded} 条排除项")
     check(readme, "| **表外入口与候选**", f"{len(entries)} 个实现入口",
           f"（{m} + {by_sub['entry:no-loc']} + {by_sub['entry:split-loc']}）",
           f"{sum(candidates.values())} 条待查线索", f"{x} 个无项目行号的源码组",

@@ -18,7 +18,7 @@ use crate::graphwar_event_handler::{GraphwarEventHandler, dispatch_name};
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_remote_event_handler::GraphwarRemoteEventHandler;
-use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead, ReadError};
+use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead};
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::weak_caller::WeakCaller;
 
@@ -399,7 +399,8 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
             loop {
                 let event = match buffer.read_event() {
                     Ok(Some(event)) => event,
-                    Ok(None) | Err(ReadError::WouldBlock) => break,
+                    Ok(None) => break,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                     Err(_) => {
                         // 0x45b4b8..0x45b4fd。读错误经同一上行分派入口，不刷新时间。
                         let removal = GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {

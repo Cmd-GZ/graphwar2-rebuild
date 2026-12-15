@@ -10,14 +10,14 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: c01f04855f10621a3b90a93f295b4273dbc66f5a290fb25d2d8a450031bbb450
+# src_tree_sha256: cdf2fc01a86d1476343ef7eb9b5b953122f39e34eb674f9354cbe12f7613c192
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
 # src_files: 157
-# src_fns: 6520
+# src_fns: 6505
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	44	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
@@ -78,7 +78,7 @@ graphwar_server_connection_handler.rs	graphwar	6	0	24	src/graphwar_server_connec
 graphwar_setup_control.rs	graphwar	21	8	70	src/graphwar_setup_control.rs	342	观测	70 锚 -> 37 函数（矩阵的 21 是压平口径）；四格模式/时间档/玩家条目/Start-Cancel 已落码（docs/16 §16），原版初始化与清理见 docs/06 §36，按钮与信号见 §66，房主权限、聊天和房名框见 §74	27
 graphwar_shot_calculator.rs	graphwar	1	1	12	src/graphwar_shot_calculator.rs+src/graphwar_shot_calculator/settle.rs	93	逐位	0x3c2530 采样和 0x3c5c50、0x3c5f70 修正函数双平台对拍见 docs/06 §39。Windows RVA 0x120410 calculate_function_offset 及 0x11d000 采样逐点对拍见 §41。docs/86 §14：82 发并集 152/152、漏报 0、时刻判决 38:0；docs/122 按 id 排除射手是指令级。0x3c2bc0 与 0x51a750 联跑，直接比较命中、未命中距离、阻挡、穿障计数和路径摘要。范围见 docs/13-ai.md	4
 graphwar_soldier_manager.rs	graphwar	4	0	5	src/graphwar_soldier_manager.rs	22	观测	0x455660 / arm64 0x49d478 返回桶序 Vec<u32>。0x444fd0 / 0x468224 在键或值命中时删除该行，值命中另发 14。两端原版操作见 tools/soldier_manager_oracle.py	7
-graphwar_stream_buffer.rs	graphwar	0	0	0	src/graphwar_stream_buffer.rs	26	观测	2/2：**不是 TCP 拆包队列**——内部无字节队列，靠 TcpStream::peek 前瞻：写侧 u16 大端(len)+两段 write_all（限 0xffff）；读侧 peek 2 -> 校验 <=0x1000 -> peek(len+2) 不足即 Ok(None) **一个字节都不消费** -> read_exact 整帧取走。顺带结掉 docs/09 §11.7#4：0x…4a 是「整帧未到」，不是 EOF（docs/09 §12）	2
+graphwar_stream_buffer.rs	graphwar	0	0	0	src/graphwar_stream_buffer.rs	13	观测	2/2：**不是 TCP 拆包队列**——内部无字节队列，靠 TcpStream::peek 前瞻：写侧 u16 大端(len)+两段 write_all（限 0xffff）；读侧 peek 2 -> 校验 <=0x1000 -> peek(len+2) 不足即 Ok(None) **一个字节都不消费** -> read_exact 整帧取走。顺带结掉 docs/09 §11.7#4：0x…4a 是「整帧未到」，不是 EOF（docs/09 §12）	2
 graphwar_target_manager.rs	graphwar	3	0	4	src/graphwar_target_manager.rs	12	观测	3 + 内联 add_target。**只是 HashSet<u32>：无 alive 字段、唯一写操作是 remove**。「打不全就全部复原」的判定点**不在这里**（见 game_state_manager 那条）（docs/16 §32）	3
 graphwar_team_manager.rs	graphwar	7	0	10	src/graphwar_team_manager.rs	33	观测	Linux 0x3c1fc0 的 32 B 管理器与两份弱订阅，0x3c1b40 平手进 Team1。0x3cbe80 直接写出 0→Team1、1→Team2。见 tools/life_team_oracle.py、docs/10 §6	9
 graphwar_texture_loader.rs	graphwar	1	0	1	src/graphwar_texture_loader.rs	56	观测	**4，不是 1**（旧记 1 是 Location 口径下限：三个 getter 从不 panic）。三张 HashMap<String,_> @ +0x150/+0x180/+0x1b0（步长 0x30、表项 0x28），按名字 memcmp，21KB 饿汉加载；唯一构造点 0x39a328 在 GraphwarRootNode 的 INode impl 里（docs/16 §31/§32）	4
@@ -99,6 +99,6 @@ math_function.rs	other	7	0	15	src/math_function.rs+src/math_function/to_text.rs	
 obstacle_drawer.rs	other	2	1	7	src/obstacle_drawer.rs	22	观测	0x3ee190 由 r8 收矩形。首次整幅构造 LA8，后续裁剪闭区间、只改 alpha 并建新图。原版执行到 Image::create_from_data，见 docs/08 §6	1
 player_showcase.rs	other	10	0	18	src/player_showcase.rs	63	观测	10 个函数全解：ready 0x4e6480 / on_text_change 0x4efd70 / process 0x4e68f0 / draw 0x4e5400 + 6 个 gdext 生成物。**三次 draw_texture_rect_full**（皮肤→脸→帽），与颜色/段位无关；读根节点 +0x16a8 的 GraphwarPlayerConfig（名字+0x00/皮肤+0x60/脸+0x78/帽+0x90/变更计数+0xa8），process 轮询计数才重画（docs/16 §25）	7
 polish_notation_converter.rs	other	1	0	2	src/polish_notation_converter.rs	6	逐位	MathFunction::new 在 0x4edd1f / 0x4471b4 调 reorder_recursive。按有符号深度、优先级与二元同级规则选根，只有加减补零。双平台阶段对照见 docs/03 §3，直接转换器对照见 fixtures/bit_exact_sweep.tsv	1
-server_broker_request_connection.rs	other	0	0	1	src/server_broker_request_connection.rs	7	观测	0x4589e1 调用 0x3e5a80，读出一批事件或在 EOF 等错误时丢弃并返回空值。broker_events_oracle 实测（docs/09 §4.2）	1
+server_broker_request_connection.rs	other	0	0	1	src/server_broker_request_connection.rs	5	观测	0x4589e1 调用 0x3e5a80，读出一批事件或在 EOF 等错误时丢弃并返回空值。broker_events_oracle 实测（docs/09 §4.2）	1
 time_probe.rs	other	0	0	0	src/time_probe.rs	7	观测	**`FUNC = 0` 且 `OBJECT = 0`**，静态侧只剩泛型实例化 `core::ptr::drop_in_place<graphwarrust::time_probe::TimeProbe>`（arm64 `0x3eabcc`，208 B）。已落码：字段 `+0x00 name: String` / `+0x18 start_time: Instant` / `+0x28 always_print: bool`；`Drop` = `dt = elapsed().as_secs_f64()`，`always_print || dt > 0.005` 时 `println!("{}: dt:{}", name, dt)`（阈值 `.rodata 0x179fa0` 逐位；格式串 `.rodata 0x1918de`）。构造点内联、`always_print` 的调用点未解	0
 weak_caller.rs	other	39	0	2	src/weak_caller.rs	2	观测	Linux 39 个 FDE（call 23，call_0 16）由 62 个不同闭包定位。Mac v0 明示方法泛型参数，Linux、Android 与八个 Mac 切片逐实例执行六种引用状态。0x3d4fa0 属于内联 call 的 GraphwarGameRecorder。见 docs/06-verification.md §70。	35

@@ -19,8 +19,8 @@ use std::io;
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
-use crate::graphwar_event::GraphwarEvent;
-use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead, ReadError, WriteError};
+use crate::graphwar_event::{GraphwarEvent, VersionInfoEvent};
+use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead};
 
 /// Broker TCP 连接超时（秒）。
 ///
@@ -76,13 +76,13 @@ impl ServerBrokerRequestConnectionClient {
         })
     }
 
-    pub(crate) fn send_version_info(
-        &mut self,
-        version: &str,
-        system: &str,
-    ) -> Result<(), WriteError> {
+    /// 〔观测〕Linux `0x437ef8` 与对局共用 `GraphwarStreamBuffer::write_event`。
+    pub(crate) fn send_version_info(&mut self, version: &str, system: &str) -> io::Result<()> {
         self.buffer
-            .write_frame(version_info_frame(version, system).as_bytes())
+            .write_event(&GraphwarEvent::VersionInfo(VersionInfoEvent {
+                version: version.to_owned(),
+                system: system.to_owned(),
+            }))
     }
 }
 
@@ -94,22 +94,12 @@ impl<S: PeekRead> ServerBrokerRequestConnectionClient<S> {
         loop {
             match self.buffer.read_event() {
                 Ok(Some(event)) => events.push(event),
-                Ok(None) | Err(ReadError::WouldBlock) => return Some(events),
+                Ok(None) => return Some(events),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Some(events),
                 Err(_) => return None,
             }
         }
     }
-}
-
-/// broker 连接的第一帧：`{"VersionInfo":{"version":"2.0.60","system":"linux"}}`。
-///
-/// **观测**。Linux 实收字节见 `tools/broker_cli_probe.py`。
-pub fn version_info_frame(version: &str, system: &str) -> String {
-    format!(
-        "{{\"VersionInfo\":{{\"version\":{},\"system\":{}}}}}",
-        crate::_scaffold::protocol::json_str(version),
-        crate::_scaffold::protocol::json_str(system)
-    )
 }
 
 /// 默认版本串。档位：**逐位**（`0x4693c0` 里 `mov w9,#0x2e32`=`"2."`、`mov w9,#0x3036`=`"60"`）。
@@ -118,7 +108,6 @@ pub const VERSION: &str = "2.0.60";
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graphwar_stream_buffer::GraphwarStreamBuffer;
 
     #[test]
     #[cfg(all(target_pointer_width = "64", target_os = "linux"))]
@@ -131,26 +120,6 @@ mod tests {
         assert_eq!(size_of::<Client>(), 56);
         assert_eq!(size_of::<Option<Client>>(), 56);
         assert_eq!(size_of::<std::sync::Mutex<Option<Client>>>(), 64);
-    }
-
-    #[test]
-    fn version_info_frame_is_the_observed_one() {
-        assert_eq!(
-            version_info_frame("2.0.60", "linux"),
-            "{\"VersionInfo\":{\"version\":\"2.0.60\",\"system\":\"linux\"}}"
-        );
-        assert_eq!(VERSION, "2.0.60");
-        // 帧层加上去就是线上字节：两字节大端长度
-        let f = version_info_frame(VERSION, "linux");
-        let mut w = Vec::new();
-        GraphwarStreamBuffer::new(&mut w)
-            .write_frame(f.as_bytes())
-            .unwrap();
-        assert_eq!(
-            u16::from_be_bytes([w[0], w[1]]) as usize,
-            f.len(),
-            "长度只算负载"
-        );
     }
 
     #[test]

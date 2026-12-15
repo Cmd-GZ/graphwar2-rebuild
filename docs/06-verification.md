@@ -3294,3 +3294,39 @@ unshare --user --map-root-user --net bash -ec '
     python3 tools/host_scene.py --check --client .gw2-build/client
 '
 ```
+
+## 113. 事件帧收发与错误传递
+
+〔观测〕`tools/stream_buffer_oracle.py` 在原版中执行下表五个方法。Linux 使用 FDE 的半开区间。Windows 按 COFF 具名入口核对 RVA。macOS 的两个地址依次为 x86-64 与 arm64 的切片内地址。
+
+| 方法 | Linux 2.0.60 | Android ARM64 | Windows RVA | macOS 2.0.60 |
+|---|---|---|---|---|
+| `GraphwarStreamBuffer::read_event` | `0x3d86a0..0x3d89dc` | `0x45c51c` | `0xe7860` | `0x1089c0 / 0xaa97c` |
+| `GraphwarStreamBuffer::write_event` | `0x3d89e0..0x3d8fc9` | `0x45c818` | `0xe7c40` | `0x108bb0 / 0xaab78` |
+| `GraphwarEvent::deserialize` | `0x5041b0..0x50442c` | `0x4691a4` | `0x1a78c0` | `0xd6b80 / 0x10c7b0` |
+| `GraphwarEvent::make_new_connection_request_event` | `0x504430..0x5044fe` | `0x4693c0` | `0x1a7b40` | `0xd6dc0 / 0x10c9a4` |
+| `GraphwarEvent::serialize` | `0x504500..0x504640` | `0x46947c` | `0x1a7c10` | `0xd6e90 / 0x10ca60` |
+
+〔观测〕Linux 读入口有 3 处直接调用，写入口有 6 处，含 Broker 工作线程 `0x437ef8`。读入口在 `0x3d890e` 经槽 `0x9bafb0` 调解码，写入口在 `0x3d89f6` 经 `0x9bafb8` 调编码，连接处理器在 `0x459fa8` 经 `0x9bbd78` 构造握手。探针核对重定位正对照 `0x9bac98` 和三个槽各自的引用位置。
+
+〔逐位〕2.0.60 五个映像构造的握手负载与 `protocol_live_frames.jsonl` 的 tag 4 相同，69 字节，帧头 `00 45`。历史 macOS 三版另按各自的 minor 检查。每个映像均从连续两帧中读取一帧，保留第二帧，再由原版编码写出。`event_layout_truth.jsonl` 的 74 条标记样本全部还原原帧。真实浮点数可能发生接收端舍入，范围见[发送字节与接收舍入](07-protocol.md#11-发送字节与接收舍入)。
+
+〔观测〕11 个映像共用 `stream_buffer_truth.jsonl` 的 64 条读记录与 21 条写记录。逐次核对调用类型、请求长度、返回值、实际字节数和错误消息。边界包括一条 Tick 帧的全部前缀、空载荷、损坏的 JSON、未知事件、无效 UTF-8、读上限 4096 和写上限 65535 的两侧。短读写后发生错误时保留已经传输的字节数。只替换标准库传输原语，保留读满、写满和事件处理代码。用固定时间处理诊断输出。注入的是已经分类的 `io::ErrorKind`，未验证每个操作系统对原始错误码的转换。
+
+〔观测〕Android `0x821a6c` 的错误名表将 3、13、35、37、40 分别映射为 `ConnectionReset`、`WouldBlock`、`Interrupted`、`UnexpectedEof`、`Other`。执行 macOS 的 `ErrorKind::fmt`，2.0.53/54 的 `Other` 为 40，2.0.57/60 为 41。各 Mac 样本中帧层空值首字为全 1，错误为全 1 减 1。其他三个平台分别为 `0x8000_0000_0000_004a` 和 `0x8000_0000_0000_004b`。
+
+〔观测〕额外执行 Linux 的序列化失败分支。在派生编码入口 `0x504640` 返回一个受控的无附加载荷错误。外层 `0x504500` 先释放 128 字节的缓冲，向 24 字节返回区仅写首字，再释放 40 字节的错误对象。经过 `write_event` 时，底层写调用为零，返回 `Other` 与 `Failed to serialize event.`。〔未知〕尚无普通游戏事件自然触发此错误的样本。
+
+〔推断〕两个编解码入口分别用 `Option<GraphwarEvent>`、`Option<Vec<u8>>`。传出空值的行为有证据，`Result<T, ()>` 也可以产生同样的失败表示。可排除把已释放的 serde 错误本身返回给调用者。帧层以 `io::Result` 保留读取错误，读写细节见[帧层语义](09-network.md#11-graphwarstreambuffer-帧层语义)。
+
+〔观测〕本次 `global_triage.tsv` 把 3 个未定入口和先前误分到引擎、标准库的各 1 个入口改为 `entry:no-loc`。同一输入复算 `--no-entries` 的控制差为 631 行，其中 117 个独立实现代表。全局 `implemented` 为 543 个，含 426 条 F1、115 条 `entry:no-loc` 和 2 条 `entry:split-loc`。未改变 527 行分母、132 个 Android 源码组或 325 条 Linux 待查线索。
+
+```bash
+P=.reference/venv/bin/python
+$P tools/stream_buffer_oracle.py --check --history
+$P tools/event_platforms.py --check --history
+$P tools/client_connection_oracle.py --check
+$P tools/server_connection_oracle.py --check
+$P tools/broker_events_oracle.py --check
+cargo test --offline --test graphwar_stream_buffer --test graphwar_event --test server_broker_request_connection
+```

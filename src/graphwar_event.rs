@@ -25,17 +25,12 @@
 //!
 //! * `make_new_connection_request_event` 对应 `0x4693c0`，共 47 条指令。
 //! * `deserialize` / `serialize` 复用 serde 的外部标签枚举。
-//!   * `serialize(&self) -> Result<Vec<u8>, serde_json::Error>` = **`serde_json::to_vec(self)`**
-//!     一句话。判据不是"看起来像"，是 `0x469498 mov w0,#0x80` 那个 **128** 正好是
-//!     `serde_json-1.0.154/src/ser.rs:2213` `to_vec` 体里 `Vec::with_capacity(128)` 的字面量，
-//!     加上失败臂 drop 的 40 字节堆对象 = `serde_json::error::ErrorImpl`
-//!     （`code`+`line`+`column`；`ErrorCode::Message(Box<str>)`=0 释放 `(ptr,len)`、
-//!     `ErrorCode::Io(io::Error)`=1 drop io::Error、再 `dealloc(_,40,8)`）。
-//!   * `deserialize(bytes: &[u8]) -> Result<GraphwarEvent, ()>` =
-//!     `from_utf8` → `serde_json::from_str` → 两条失败臂 `print!`（**stdout**）+ 返回 `Err(())`。
-//!     ⚠️ 错误类型的**具体写法不可确证**：两条失败臂只写判别值、不写 payload ⇒ 错误载荷是 ZST，
-//!     `Result<GraphwarEvent, ()>` 与 `Option<GraphwarEvent>` 在机器码上**完全不可区分**
-//!     （都是 72 字节 + niche `0x8000_0000_0000_004a`）。本文件取前者，**这条是推断**。
+//!   * 〔观测〕`serialize` 成功时交出字节数组。失败时在返回前释放写入缓冲和
+//!     40 字节的 serde 错误对象。调用者只见空判别值。
+//!   * 〔观测〕`deserialize` 先检查 UTF-8 再调用 `serde_json::from_str`。
+//!     两条失败臂均向 stdout 写日志，空判别值直接进入 `read_event` 的空事件分支。
+//!   * 〔推断〕两个入口用 `Option` 表示缺值。`Result<T, ()>` 也能生成相同的
+//!     失败表示。机器码能区分是否送出具体错误，不能唯一还原类型拼写。
 //! * 〔观测〕`tools/event_layout_oracle.py` 在 Linux 原版上探测每个事件的
 //!   整数边界、可选字段、枚举值、地址格式及载荷内偏移。类型复用原版所属模块。
 //!
@@ -71,14 +66,13 @@ pub const TAG_NEW_CONNECTION_REQUEST: u64 = 0x8000_0000_0000_0004;
 /// `0x469288 ldr x8,[sp,#0x38]; cmp x8,x20; b.ne 0x469334` 用它做"是不是错误"的判据。
 /// `0x4a` = 74 = **变体数**，落在 `0..=73` 之外 ⇒ 不可能是合法变体。**观测**。
 ///
-/// **本轮定案（T126 §173）**：它就是 `Result<GraphwarEvent, _>` 的 **niche 取值**
-/// （"合法判别值集合的下一个"），不是源码里写的常量 —— 依据是 derive
+/// 〔观测〕此值被编译器用作空判别值。内部 derive
 /// `Deserialize`（`0x469c54`）里构造返回值时用 `sub x8, x21, #N` 从 `x21 = 0x…004a`
 /// 反推各变体判别值（如 `0x46ab14 sub x8,x21,#0x40` = `0x4a-0x40` = **10** = `BotAdded`），
 /// 也就是 rustc 把 `0x…004a` 当成"紧邻合法区间的那个 niche 值"复用了。**观测**。
 ///
 /// 〔观测〕Linux `0x3d890e` 调用反序列化后原样复制结果，解码失败的
-/// `0x…004a` 直接交给客户端作为 STREAM_READ_NONE。原版调用链见
+/// `0x…004a` 与半帧一样交给客户端。macOS 取全 1。原版调用链见
 /// `tools/client_connection_oracle.py` 的 invalid 用例。
 pub const TAG_INVALID: u64 = 0x8000_0000_0000_004a;
 
@@ -94,7 +88,7 @@ pub const EVENT_BYTES: usize = 0x48;
 /// 真值：`0x469498` `mov w0,#0x80` + `0x46949c` `mov w1,#0x1` + `bl __rust_alloc`
 /// （`__rust_alloc(0x80, 1)`），`0x4694a8 mov w8,#0x80` 再把 cap 存进栈上的 Vec。
 /// **128 = `serde_json::to_vec` 内部 `Vec::with_capacity(128)` 的字面量** —— 这是
-/// "`serialize` 就是 `serde_json::to_vec(self)`" 的关键判据之一。**观测**。
+/// 识别 `serde_json::to_vec` 写入路径的判据之一。**观测**。
 pub const SERIALIZE_VEC_CAPACITY: usize = 128;
 
 // ---------------------------------------------------------------------------
@@ -1466,9 +1460,7 @@ pub enum GraphwarEvent {
 // ---------------------------------------------------------------------------
 
 impl GraphwarEvent {
-    /// 原版 `GraphwarEvent::serialize`（arm64 **`0x46947c`**，**304 B**）—— 函数体已复原。
-    ///
-    /// ## 证据（56 条指令全读，**观测**；结论 **逐位** 见 `docs/06-verification.md` (6-173.4)）
+    /// 〔观测〕Android ARM64 `0x46947c`，Linux `0x504500`。见验证 §113。
     ///
     /// ```text
     /// 0x46948c  mov x19,x0 ; mov x20,x8        ; x19 = &self, x20 = sret
@@ -1478,52 +1470,24 @@ impl GraphwarEvent {
     /// 0x4694b0  stp x8(=128), x0(ptr), [sp] ; str xzr,[sp,#0x10] ; 栈上 Vec = (cap,ptr,len=0)
     /// 0x4694bc  sub x1,x29,#0x8 ; mov x0,x19
     /// 0x4694c4  bl 0x4695ac      ; = <GraphwarEvent as Serialize>::serialize（x1 = &mut Serializer）
-    /// 0x4694c8  cbz x0, 0x4694e8 ; x0 == 0 = Ok
-    ///   ── Err 臂（0x4694f8..0x46953c）：先把 serde_json::Error 的 40 字节 ErrorImpl 拆掉
-    ///      （`cmp x8,#1` ⇒ ErrorCode::Io(io::Error) 走 `drop_in_place<std::io::error::Error>`；
-    ///       否则 `dealloc(ptr,len,1)` 释放 ErrorCode::Message 的 Box<str>），
-    ///      再 `dealloc(vec_ptr, 128, 1)` 释放缓冲，sret 首字写 niche 值，返回
-    ///   ── Ok 臂（0x469550..0x469568）：把栈上 Vec 三字拷进 sret
+    /// 0x4694c8..0x4694e0  失败时先释放写入缓冲
+    /// 0x4694f8..0x469500  读 ErrorCode，仅向 sret 首字写空判别值
+    /// 0x469504..0x46953c  析构消息或 io::Error，释放 ErrorImpl (40, 8)
+    /// 0x469550..0x469568  成功时把栈上 Vec 三字拷进 sret
     /// ```
     ///
-    /// ⇒ 体就是 **`serde_json::to_vec(self)` 一句话**。判据是**库源码行号**，不是"形态像"：
-    /// * `0x80` = `serde_json-1.0.154/src/ser.rs:2213` `to_vec` 体内的
-    ///   `let mut writer = Vec::with_capacity(128);`；
-    /// * Err 臂 drop 的 40 字节堆对象 = `serde_json-1.0.154/src/error.rs:230-241` 的
-    ///   `ErrorImpl { code: ErrorCode, line, column }`，两个变体的析构形态逐项吻合；
-    /// * 签名 `Result<Vec<u8>, serde_json::Error>`：sret 只 24 字节（`Vec` 本身就 24），
-    ///   错误是 8 字节 `Box<ErrorImpl>` ⇒ 靠 `Vec` 的指针 niche 压成 24 字节。
-    ///   调用者 `GraphwarStreamBuffer::write_event`（`0x45c818`）在 `0x45c844` 正是拿
-    ///   首字与 niche 值 `cmp` 判 Err（本轮 arm64 全 `.text` 扫 `bl` 得**唯一**调用点）。
-    ///
-    /// ⚠️ **niche 具体取值不是源码常量**：原版踩在 `0x8000_000000000000`，本机同一份源码
-    /// 编出来是 `0xffff_ffff_ffff_ffff`（§6 对照 `niche_sentinel_is_compiler_dependent`）
-    /// ⇒ 谁要拿"原版写了哨兵"当结论就错了。
-    pub fn serialize(&self) -> Result<Vec<u8>, serde_json::Error> {
-        serde_json::to_vec(self)
+    /// Linux `0x504554` 处的 derive 调用返回错误时，`0x50457e` 释放缓冲，
+    /// `0x504594` 写首字，`0x5045d5` 释放错误对象。见 `tools/stream_buffer_oracle.py`
+    /// 的受控失败。〔推断〕用 `ok()` 表达这一丢弃行为。
+    pub fn serialize(&self) -> Option<Vec<u8>> {
+        serde_json::to_vec(self).ok()
     }
 
-    /// 原版 `GraphwarEvent::deserialize`（arm64 **`0x4691a4`**，**540 B**）—— 函数体已复原。
-    ///
-    /// ## 证据（逐指令全读，**观测**；逐位见 `docs/06-verification.md` (6-173.4)）
-    ///
-    /// `from_utf8(bytes)` →（Ok）→ `serde_json::from_str::<GraphwarEvent>(s)`；
-    /// 两条失败臂都是「`Utc::now()` + `format!(…)` + `print!`（**stdout**）」然后返回错误：
-    ///
-    /// ```text
-    /// 0x4691dc / 0x469298   bl chrono::offset::utc::Utc::now
-    /// 0x469204 / 0x4692c0   bl alloc::fmt::format::format_inner   ; 内层 format!
-    /// 0x46922c / 0x4692fc   bl std::io::stdio::_print            ; 外层 print!（stdout）
-    /// 0x469244 / 0x469318   返回值首字写 0x8000_0000_0000_004a（payload 区不写）
-    /// ```
-    ///
-    /// 内层 `{}` 打的是**输入**（不是错误原因）：UTF-8 臂实参是 `&[u8]` + `Debug::fmt`
-    /// （`{:?}`），JSON 臂实参是 `&str` + `Display::fmt`（`{}`）。见 §2 的段注。
-    ///
-    /// ⚠️ **返回类型的写法是推断**：两条臂只写判别值、不写 payload ⇒ 错误载荷是 ZST，
-    /// `Result<GraphwarEvent, ()>` 与 `Option<GraphwarEvent>` 在机器码上完全不可区分
-    /// （都是 72 B + niche `0x…004a`）。本文件取前者。
-    pub fn deserialize(bytes: &[u8]) -> Result<GraphwarEvent, ()> {
+    /// 〔观测〕Android `0x4691a4`、Linux `0x5041b0`。原版向 stdout 打印输入。
+    /// UTF-8 失败在 `0x46922c` 打印字节列表，JSON 失败在 `0x4692fc` 打印文本。
+    /// `0x469244` 和 `0x469318` 只写首字，Linux `0x3d8914..0x3d893f`
+    /// 直接传递整个 72 字节结果。〔推断〕取与帧层相同的 `Option`。
+    pub fn deserialize(bytes: &[u8]) -> Option<GraphwarEvent> {
         match std::str::from_utf8(bytes) {
             Err(_) => {
                 // 0x469220 → .rodata 0x17c634（`:1154`）；内层 `{:?}` 打在入参 byte slice 上
@@ -1532,7 +1496,7 @@ impl GraphwarEvent {
                     chrono::Utc::now(),
                     format!("Failed to deserialize {:?}.", bytes)
                 );
-                Err(())
+                None
             }
             Ok(s) => match serde_json::from_str::<GraphwarEvent>(s) {
                 Err(_) => {
@@ -1542,9 +1506,9 @@ impl GraphwarEvent {
                         chrono::Utc::now(),
                         format!("Failed to deserialize {}.", s)
                     );
-                    Err(())
+                    None
                 }
-                Ok(event) => Ok(event),
+                Ok(event) => Some(event),
             },
         }
     }
@@ -1613,7 +1577,7 @@ mod tests {
         assert_eq!(core::mem::size_of::<GraphwarEvent>(), EVENT_BYTES);
         assert_eq!(core::mem::size_of::<GameInfoPayload>(), EVENT_BYTES);
         assert_eq!(
-            core::mem::size_of::<Result<GraphwarEvent, ()>>(),
+            core::mem::size_of::<Option<GraphwarEvent>>(),
             EVENT_BYTES
         );
         assert_eq!(core::mem::size_of::<SocketAddr>(), 32);

@@ -22,6 +22,19 @@ class GlobalEntryChecks(unittest.TestCase):
         args = argparse.Namespace(out=None, baseline=None, entries_baseline=None)
         self.assertEqual(gt.cmd_self_check(args), 0)
 
+    def test_stream_and_event_methods_are_distinct_entries(self):
+        for pc, owner, method in (
+            (0x3d86a0, "GraphwarStreamBuffer", "read_event"),
+            (0x3d89e0, "GraphwarStreamBuffer", "write_event"),
+            (0x5041b0, "GraphwarEvent", "deserialize"),
+            (0x504430, "GraphwarEvent", "make_new_connection_request_event"),
+            (0x504500, "GraphwarEvent", "serialize"),
+        ):
+            r = self.rows[pc]
+            self.assertEqual((r["cls"], r["sub"], r["layer"]), (gt.CLS_IMPL, "entry:no-loc", "L6-entry"))
+            self.assertTrue(r["name"].endswith(f"::{owner}::{method}"))
+            self.assertNotIn(pc, self.cov)
+
     def test_set_and_columns(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "part.tsv"

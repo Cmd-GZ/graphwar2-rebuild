@@ -1,157 +1,201 @@
-//! `graphwar_stream_buffer` 的验收：**帧层**（`u16` 大端长度 + JSON 负载）。
-//!
-//! ⚠️ 用 `#[path]` 把源码编进本测试二进制 ⇒ **不需要** `src/lib.rs` 加 `pub mod`
-//! （与 `tests/graphwar_replay_control.rs` 同一手法）。
-//!
-//! | 测试 | 钉住的东西 | 证据等级 |
-//! |---|---|---|
-//! | `length_prefix_is_big_endian` | 2 字节大端、只算负载 | **逐位**（`rev16` / `rol $0x8`） |
-//! | `max_message_is_4096` | 读侧上限 `0x1000` | **逐位**（`cmp w24,#1,lsl #12`；x86 `cmp $0x1000`） |
-//! | `write_cap_is_u16` | 写侧上限 `0xffff` | **逐位**（x86 `cmp $0xffff`） |
-//! | `zero_bytes_is_connection_lost` | peek 0 字节 ⇒ 错误（**不是** EOF-静默） | **观测**（`0x45c57c`） |
-//! | `partial_is_pending_and_non_consuming` | 半帧 ⇒ `Ok(None)` 且不消费 | **观测**（`0x45c584`/`0x45c6c4`） |
-//! | `read_exact_takes_len_plus_two` | 消费的是 `len+2`，负载从 `+2` 起 | **逐位**（`0x45c684`/`0x45c734`） |
-//! | `error_literals_are_the_ones_in_rodata` | 5 条错误串与其长度 | **逐位**（`.rodata` + `mov w,#len`） |
-//! | `discriminants` | `0x…4a` = `Ok(None)`、`0x…4b` = `Err` | **观测**（`0x45c6fc`/`0x45c5f0`） |
+//! 原版字节与传输调用顺序来自 tools/stream_buffer_oracle.py --check --history。
+//! 这里用 Read/Write 的默认读满和写满循环，检查每一步的请求长度、消费与返回。
+
+use gw2_rebuild::graphwar_event::GraphwarEvent;
 use gw2_rebuild::graphwar_stream_buffer::*;
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+use std::io::{self, ErrorKind, Read, Write};
+
+#[derive(Default)]
+struct Stream {
+    input: VecDeque<u8>,
+    output: Vec<u8>,
+    plan: VecDeque<Value>,
+    steps: Vec<Value>,
+}
+
+impl Stream {
+    fn amount(&mut self, op: &str, requested: usize) -> io::Result<usize> {
+        let limit = self.plan.pop_front().unwrap_or(json!(requested));
+        if let Some(code) = limit.as_str() {
+            self.steps.push(json!([op, requested, code]));
+            return Err(match code {
+                "WouldBlock" => ErrorKind::WouldBlock,
+                "Interrupted" => ErrorKind::Interrupted,
+                "ConnectionReset" => ErrorKind::ConnectionReset,
+                _ => panic!("unknown test error {code}"),
+            }
+            .into());
+        }
+        let mut n = requested.min(limit.as_u64().unwrap() as usize);
+        if op != "write" {
+            n = n.min(self.input.len());
+        }
+        self.steps.push(json!([op, requested, n]));
+        Ok(n)
+    }
+}
+
+impl PeekRead for Stream {
+    fn peek(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.amount("peek", buf.len())?;
+        buf[..n].copy_from_slice(&self.input.make_contiguous()[..n]);
+        Ok(n)
+    }
+
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        Read::read_exact(self, buf)
+    }
+}
+
+impl Read for Stream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.amount("read", buf.len())?;
+        buf[..n].copy_from_slice(&self.input.make_contiguous()[..n]);
+        self.input.drain(..n);
+        Ok(n)
+    }
+}
+
+impl Write for Stream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.amount("write", buf.len())?;
+        self.output.extend_from_slice(&buf[..n]);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        panic!("unexpected flush")
+    }
+}
+
+fn frame(payload: &[u8]) -> Vec<u8> {
+    let mut data = u16::try_from(payload.len()).unwrap().to_be_bytes().to_vec();
+    data.extend_from_slice(payload);
+    data
+}
+
+fn input(row: &Value, read: bool) -> Vec<u8> {
+    if let Some(hex) = row["hex"].as_str() {
+        return (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+    }
+    let n = row["payload_len"].as_u64().unwrap() as usize;
+    let blank = r#"{"VersionInfo":{"version":"","system":""}}"#;
+    let body = blank.replacen(r#""""#, &format!("\"{}\"", "a".repeat(n - blank.len())), 1);
+    assert_eq!(body.len(), n);
+    if read {
+        frame(body.as_bytes())
+    } else {
+        body.into_bytes()
+    }
+}
+
+fn error(err: io::Error) -> String {
+    if err.kind() == ErrorKind::Other {
+        format!("Other: {err}")
+    } else {
+        format!("{:?}", err.kind())
+    }
+}
 
 #[test]
-fn length_prefix_is_big_endian() {
-    // 抓包实测那一帧：0x0031 = 49（docs/09 §1.1）
-    let mut wire = Vec::new();
-    GraphwarStreamBuffer::new(&mut wire)
-        .write_frame(&[b'x'; 49])
+fn native_io_boundaries_and_failure_schedules() {
+    let mut cases = [0, 0];
+    for line in include_str!("../fixtures/stream_buffer_truth.jsonl").lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let read = row["direction"] == "read";
+        let data = input(&row, read);
+        let mut stream = Stream {
+            plan: serde_json::from_value(row["plan"].clone()).unwrap(),
+            ..Default::default()
+        };
+        let status = if read {
+            cases[0] += 1;
+            stream.input = data.clone().into();
+            let result = GraphwarStreamBuffer::new(&mut stream).read_event();
+            let consumed = data.len() - stream.input.len();
+            assert_eq!(row["bytes"], consumed, "{line}");
+            assert_eq!(stream.input.make_contiguous(), &data[consumed..]);
+            match result {
+                Err(e) => error(e),
+                Ok(None) => "None".into(),
+                Ok(Some(event)) => {
+                    assert_eq!(event.serialize().unwrap(), data[2..consumed]);
+                    "Some".into()
+                }
+            }
+        } else {
+            cases[1] += 1;
+            let event = GraphwarEvent::deserialize(&data).unwrap();
+            let result = GraphwarStreamBuffer::new(&mut stream).write_event(&event);
+            assert_eq!(row["bytes"], stream.output.len(), "{line}");
+            if !stream.output.is_empty() {
+                assert_eq!(stream.output, frame(&data)[..stream.output.len()]);
+            }
+            result.map_or_else(error, |()| "Ok".into())
+        };
+        assert_eq!(row["status"], status, "{line}");
+        assert_eq!(row["steps"], Value::Array(stream.steps), "{line}");
+        assert!(stream.plan.is_empty());
+    }
+    assert_eq!(cases, [64, 21]);
+}
+
+#[test]
+fn native_payloads_leave_the_next_frame_in_place() {
+    let mut count = 0;
+    for line in include_str!("../fixtures/event_layout_truth.jsonl").lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let packet = frame(row["event"].as_str().unwrap().as_bytes());
+        let wire = packet.repeat(2);
+        let mut buf = GraphwarStreamBuffer::new(wire.as_slice());
+        let event = buf.read_event().unwrap().unwrap();
+        assert_eq!(row["tag"], event.wire_tag());
+        assert_eq!(buf.stream, packet);
+        let mut out = Vec::new();
+        GraphwarStreamBuffer::new(&mut out)
+            .write_event(&event)
+            .unwrap();
+        assert_eq!(out, packet);
+        count += 1;
+    }
+    assert_eq!(count, 74);
+}
+
+#[test]
+fn handshake_matches_captured_bytes() {
+    let event = GraphwarEvent::make_new_connection_request_event();
+    let mut out = Vec::new();
+    GraphwarStreamBuffer::new(&mut out)
+        .write_event(&event)
         .unwrap();
-    assert_eq!(&wire[..2], &[0x00, 0x31]);
-    assert_eq!(wire.len(), 51);
-    assert_eq!(decode_len([0x00, 0x31]), 49);
-    // 0x0102 vs 0x0201：小端实现会在这里翻车
-    assert_eq!(encode_len(0x0102), Some([0x01, 0x02]));
-    assert_eq!(LEN_PREFIX_LEN, 2);
-}
-
-#[test]
-fn round_trip_is_byte_identical() {
-    let frames: [&[u8]; 3] = [
-        b"{}",
-        br#"{"TickRequest":{}}"#,
-        br#"{"NewConnectionRequest":{"major_version":"2.0","minor_version":"60"}}"#,
-    ];
-    let mut wire = Vec::new();
-    for f in frames {
-        GraphwarStreamBuffer::new(&mut wire).write_frame(f).unwrap();
-    }
-    let mut cur = &wire[..];
-    for f in frames {
-        assert_eq!(
-            GraphwarStreamBuffer::new(&mut cur).read_frame(),
-            StreamRead::Event(f.to_vec())
-        );
-    }
-    assert!(cur.is_empty());
-}
-
-#[test]
-fn max_message_is_4096() {
-    assert_eq!(MAX_MESSAGE_LEN, 4096);
-    // 4096 合法
-    let mut ok = vec![0x10u8, 0x00];
-    ok.extend(std::iter::repeat(b'x').take(4096));
-    let mut c = &ok[..];
-    assert!(matches!(
-        GraphwarStreamBuffer::new(&mut c).read_frame(),
-        StreamRead::Event(ref v) if v.len() == 4096
-    ));
-    // 4097 拒收
-    let mut bad = vec![0x10u8, 0x01];
-    bad.extend(std::iter::repeat(b'x').take(4097));
-    let mut c = &bad[..];
+    assert_eq!(&out[..2], &[0, 0x45]);
     assert_eq!(
-        GraphwarStreamBuffer::new(&mut c).read_frame(),
-        StreamRead::Failed(ReadError::TooLarge(4097))
+        &out[2..],
+        br#"{"NewConnectionRequest":{"major_version":"2.0","minor_version":"60"}}"#
     );
+    assert_eq!(decode_len([1, 2]), 0x0102);
+    assert_eq!(encode_len(0x0102), Some([1, 2]));
+    assert_eq!(encode_len(65536), None);
 }
 
 #[test]
-fn write_cap_is_u16() {
-    let mut out = Vec::new();
-    assert!(GraphwarStreamBuffer::new(&mut out)
-        .write_frame(&vec![0u8; 0xffff])
-        .is_ok());
-    assert_eq!(out.len(), 0xffff + 2);
-    let mut out = Vec::new();
-    assert_eq!(
-        GraphwarStreamBuffer::new(&mut out).write_frame(&vec![0u8; 0x1_0000]),
-        Err(WriteError::TooLong)
-    );
-    assert!(out.is_empty(), "超长一个字节都不写");
-    assert_eq!(encode_len(0x1_0000), None);
-}
-
-#[test]
-fn zero_bytes_is_connection_lost() {
-    let mut empty = &[][..];
-    assert_eq!(
-        GraphwarStreamBuffer::new(&mut empty).read_frame(),
-        StreamRead::Failed(ReadError::ConnectionLost)
-    );
-    // EOF 有自己的一条消息，**不**借用 "还没到"
-    assert_eq!(ReadError::ConnectionLost.message(), Some("Connection Lost"));
-}
-
-#[test]
-fn partial_is_pending_and_non_consuming() {
-    // 头只到 1 字节
-    let mut one = &[0u8][..];
-    assert_eq!(
-        GraphwarStreamBuffer::new(&mut one).read_frame(),
-        StreamRead::Pending
-    );
-    assert_eq!(one.len(), 1, "peek 不消费");
-    // 身子没到
-    let wire = [0x00u8, 0x04, b'{', b'}'];
-    let mut cur = &wire[..];
-    assert!(is_idle(
-        &GraphwarStreamBuffer::new(&mut cur).read_frame()
-    ));
-    assert_eq!(cur.len(), 4, "整帧没齐之前一个字节都不消费");
-}
-
-#[test]
-fn read_exact_takes_len_plus_two() {
-    // 原版 read_exact 读 len+2（头一起消费），负载是 buf[2..]
-    let wire = [0x00u8, 0x02, b'{', b'}'];
-    let mut cur = &wire[..];
-    assert_eq!(
-        GraphwarStreamBuffer::new(&mut cur).read_frame(),
-        StreamRead::Event(b"{}".to_vec())
-    );
-    assert!(cur.is_empty(), "整帧一次消费干净");
-}
-
-#[test]
-fn error_literals_are_the_ones_in_rodata() {
+fn original_constants() {
+    assert_eq!(TAG_OK_NONE, 0x8000_0000_0000_004a);
+    assert_eq!(TAG_ERR, TAG_OK_NONE + 1);
+    assert_eq!(CUSTOM_ERROR_KIND, 0x28);
     assert_eq!(MSG_CONNECTION_LOST, "Connection Lost");
-    assert_eq!(MSG_CONNECTION_LOST.len(), 15);
     assert_eq!(MSG_TOO_LARGE, "Message too large");
-    assert_eq!(MSG_TOO_LARGE.len(), 17);
     assert_eq!(MSG_SERIALIZE_FAILED, "Failed to serialize event.");
-    assert_eq!(MSG_SERIALIZE_FAILED.len(), 26);
     assert_eq!(MSG_WRITE_FAILED, "Failed to write to tcp_stream.");
-    assert_eq!(MSG_WRITE_FAILED.len(), 30);
     assert_eq!(
         MSG_WRITE_TOO_LONG,
         "Failed to write to tcp_stream. Message too long."
     );
-    assert_eq!(MSG_WRITE_TOO_LONG.len(), 48);
-    assert_eq!(WriteError::Serialize.message(), MSG_SERIALIZE_FAILED);
-    assert_eq!(WriteError::Io.message(), MSG_WRITE_FAILED);
-}
-
-#[test]
-fn discriminants() {
-    assert_eq!(TAG_OK_NONE, 0x8000_0000_0000_004a);
-    assert_eq!(TAG_ERR, 0x8000_0000_0000_004b);
-    assert_eq!(CUSTOM_ERROR_KIND, 0x28);
     assert_eq!(MAX_FRAME_PAYLOAD, u16::MAX as usize);
+    assert_eq!(MAX_MESSAGE_LEN, 4096);
 }

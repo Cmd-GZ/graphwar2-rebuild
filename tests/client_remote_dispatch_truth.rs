@@ -643,7 +643,7 @@ fn decoded_requests_reach_all_25_explicit_arms_and_49_defaults() {
     assert_eq!(explicit, EXPLICIT_CLIENT_TAGS);
 
     // Out-of-range IDs are rejected before dispatch by the wire decoder.
-    assert!(GraphwarEvent::deserialize(br#"{"NewPlayerRequest":{"connection_id":-1}}"#).is_err());
+    assert!(GraphwarEvent::deserialize(br#"{"NewPlayerRequest":{"connection_id":-1}}"#).is_none());
 
     // Verify truncate_game_name directly
     assert_eq!(truncate_game_name("123456789012345"), "123456789012");

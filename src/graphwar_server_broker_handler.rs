@@ -580,9 +580,10 @@ mod tests {
             wire.eof = r["eof"].as_bool().unwrap();
             for _ in 0..r["repeat"].as_u64().unwrap() {
                 for text in r["frames"].as_array().unwrap() {
-                    GraphwarStreamBuffer::new(&mut tail)
-                        .write_frame(text.as_str().unwrap().as_bytes())
-                        .unwrap();
+                    // 原版夹具也含无法解码的 JSON，直接重放输入字节。
+                    let data = text.as_str().unwrap().as_bytes();
+                    tail.extend_from_slice(&u16::try_from(data.len()).unwrap().to_be_bytes());
+                    tail.extend_from_slice(data);
                 }
             }
             wire.data

@@ -28,9 +28,9 @@ use gw2_rebuild::graphwar_server_broker_handler::{
     GraphwarServerBrokerHandler, BROKER_CONNECT_TIMEOUT_SECS, DEFAULT_BROKER_PORT,
     DEFAULT_BROKER_URL, FALLBACK_BROKER_ADDR,
 };
-use gw2_rebuild::graphwar_stream_buffer::{decode_len, GraphwarStreamBuffer, LEN_PREFIX_LEN};
+use gw2_rebuild::graphwar_stream_buffer::{decode_len, LEN_PREFIX_LEN};
 use gw2_rebuild::graphwar_turn_manager::TurnMode;
-use gw2_rebuild::server_broker_request_connection::{version_info_frame, VERSION};
+use gw2_rebuild::server_broker_request_connection::VERSION;
 use gw2_rebuild::turnstate::GameState;
 
 
@@ -125,11 +125,16 @@ fn read_framed_json(stream: &mut TcpStream) -> io::Result<String> {
     String::from_utf8(body).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
+fn expected_version() -> String {
+    format!(
+        r#"{{"VersionInfo":{{"version":"{VERSION}","system":"{}"}}}}"#,
+        std::env::consts::OS
+    )
+}
+
 fn encode_frame(json: &str) -> Vec<u8> {
-    let mut out = Vec::new();
-    GraphwarStreamBuffer::new(&mut out)
-        .write_frame(json.as_bytes())
-        .expect("encode frame");
+    let mut out = u16::try_from(json.len()).unwrap().to_be_bytes().to_vec();
+    out.extend_from_slice(json.as_bytes());
     out
 }
 
@@ -277,8 +282,8 @@ fn game_info_address_is_required_on_the_wire() {
         };
         total += 1;
         let decoded = GraphwarEvent::deserialize(wire.as_bytes());
-        assert_eq!(decoded.is_ok(), r["accepted"], "{wire}");
-        if let Ok(event) = decoded {
+        assert_eq!(decoded.is_some(), r["accepted"], "{wire}");
+        if let Some(event) = decoded {
             assert_eq!(event.serialize().unwrap(), wire.as_bytes());
             let GraphwarEvent::GameInfo(e) = event else {
                 panic!("{wire}")
@@ -596,7 +601,7 @@ fn broker_live_tcp_mock_gameinfo_heartbeat_removed_and_lan_vbox_integration() {
     let first = ver_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("VersionInfo handshake");
-    assert_eq!(first, version_info_frame(VERSION, std::env::consts::OS));
+    assert_eq!(first, expected_version());
     assert!(poll_until(Duration::from_secs(1), || backend.is_live_broker_connected()));
 
     // 2. 发送完整 GameInfo + 拆分（半帧）GameInfo + GameHeartbeat + 更新的 GameInfo
@@ -826,7 +831,7 @@ fn backend_process_live_lan_and_broker_lifecycle_feeding_lan_vbox() {
     let broker_thread = thread::spawn(move || {
         let (mut stream, _) = broker_listener.accept().expect("accept client backend");
         let ver = read_framed_json(&mut stream).expect("read VersionInfo");
-        assert_eq!(ver, version_info_frame(VERSION, std::env::consts::OS));
+        assert_eq!(ver, expected_version());
 
         let ev = game_info_event(&sample_broadcast(
             "Backend Global Room",

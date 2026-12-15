@@ -18,9 +18,17 @@
 
 ### 1.1 `GraphwarStreamBuffer` 帧层语义
 
-`graphwar_stream_buffer`（x86 `read_event` `0x3d86a0` / `write_event` `0x3d89e0`；arm64 `0x45c51c` / `0x45c818`）被对局客户端、对局服务端和 broker 客户端三路共用，**不维护内部字节队列**，而是依赖 `TcpStream::peek` 前瞻整帧〔观测〕：
-- **写侧**：序列化 JSON → 校验 `len <= 0xffff`（超限报 `Message too long`）→ `write_all(u16::to_be_bytes)` → `write_all(payload)`；
-- **读侧**：`peek(2)` 读长度 → 若 `len > 0x1000` 报 `Message too large` → `peek(len + 2)` 不足则返回 `Ok(None)`（不消费字节）→ 足够时 `read_exact(len + 2)` 并交 `serde_json` 解析；`peek` 返回 0 字节视为断线（EOF）。
+〔观测〕对局两端和 Broker 共用 `GraphwarStreamBuffer`。Linux 读写入口为 `0x3d86a0` 和 `0x3d89e0`，Android ARM64 为 `0x45c51c` 和 `0x45c818`。每次从 socket 前瞻，不维护跨帧字节队列。跨端执行和抓包依据见[验证 §113](06-verification.md#113-事件帧收发与错误传递)。
+
+| 时点 | 处理 | 已消费的输入 |
+|---|---|---|
+| 第一次 `peek(2)` | 0 字节报 `Connection Lost`，1 字节返回空，2 字节取大端长度 | 0 |
+| 负载长度超过 4096 | 报 `Message too large` | 0 |
+| 第二次 `peek(len + 2)` | 不足则返回空，包括本次看见 0 字节 | 0 |
+| `read_exact(len + 2)` 成功 | 解码时跳过前缀。无效 UTF-8 或 JSON 会写诊断并返回空 | 整帧 |
+| 前瞻或读满报错 | 保留读错误。`WouldBlock` 等待下一轮，其余硬错误由上层处理 | 前瞻不消费，读满过程中已读部分不回退 |
+
+〔逐位〕负载长度只计算 JSON 的字节。2.0.60 入房握手前缀为 `00 45`。〔观测〕发送时先序列化，长度超过 65535 则不写，否则分别写满两字节前缀和正文，任何一段失败都返回 `Failed to write to tcp_stream.`。前瞻遇 `Interrupted` 直接返回，读满和写满则重试。读写上限不对称，能写出的长帧仍可能被接收方拒绝。
 
 ---
 

@@ -157,7 +157,7 @@
 | `graphwar_setup_control.rs` | 21 | 70 | `src/graphwar_setup_control.rs` | 342 | 观测 |
 | `graphwar_shot_calculator.rs` | 1 | 12 | `src/graphwar_shot_calculator.rs+src/graphwar_shot_calculator/settle.rs` | 93 | 逐位 |
 | `graphwar_soldier_manager.rs` | 4 | 5 | `src/graphwar_soldier_manager.rs` | 22 | 观测 |
-| `graphwar_stream_buffer.rs` | 0 | 0 | `src/graphwar_stream_buffer.rs` | 26 | 观测 |
+| `graphwar_stream_buffer.rs` | 0 | 0 | `src/graphwar_stream_buffer.rs` | 13 | 观测 |
 | `graphwar_target_manager.rs` | 3 | 4 | `src/graphwar_target_manager.rs` | 12 | 观测 |
 | `graphwar_team_manager.rs` | 7 | 10 | `src/graphwar_team_manager.rs` | 33 | 观测 |
 | `graphwar_texture_loader.rs` | 1 | 1 | `src/graphwar_texture_loader.rs` | 56 | 观测 |
@@ -183,7 +183,7 @@
 | `obstacle_drawer.rs` | 2 | 7 | `src/obstacle_drawer.rs` | 22 | 观测 |
 | `player_showcase.rs` | 10 | 18 | `src/player_showcase.rs` | 63 | 观测 |
 | `polish_notation_converter.rs` | 1 | 2 | `src/polish_notation_converter.rs` | 6 | 逐位 |
-| `server_broker_request_connection.rs` | 0 | 1 | `src/server_broker_request_connection.rs` | 7 | 观测 |
+| `server_broker_request_connection.rs` | 0 | 1 | `src/server_broker_request_connection.rs` | 5 | 观测 |
 | `time_probe.rs` | 0 | 0 | `src/time_probe.rs` | 7 | 观测 |
 | `weak_caller.rs` | 39 | 2 | `src/weak_caller.rs` | 2 | 观测 |
 
@@ -261,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（157 个文件、6520 条 `fn`） | `c01f04855f10621a3b90a93f295b4273dbc66f5a290fb25d2d8a450031bbb450` |
+| `src/` 树（157 个文件、6505 条 `fn`） | `cdf2fc01a86d1476343ef7eb9b5b953122f39e34eb674f9354cbe12f7613c192` |
 

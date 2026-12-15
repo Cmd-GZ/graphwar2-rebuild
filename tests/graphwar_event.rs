@@ -155,7 +155,7 @@ fn inner_deserialize_message_prefix_is_22_bytes() {
 // 4. 函数体落码后的验收：往返 + **真实报文逐位对拍**（本轮新增，`docs/06-verification.md` (6-173.4)）
 // ---------------------------------------------------------------------------
 
-/// `serialize` 就是 `serde_json::to_vec`：对 `make_new_connection_request_event()` 必须
+/// `serialize` 成功路径对 `make_new_connection_request_event()` 必须
 /// 产出**逐字节等于**握手帧的 JSON（不带空格、键序 = 结构体字段序）。
 ///
 /// 真值：`fixtures/protocol_live_frames.jsonl` 里 `NewConnectionRequest` 那一帧的原文
@@ -214,7 +214,7 @@ fn decode_hex(s: &str) -> Vec<u8> {
 
 const PRINT_CHILD_ENV: &str = "GW2_T126_PRINT_CHILD";
 
-/// 两条失败臂必须 ①返回 `Err` ②把带原版行号的串打到 **stdout**（`0x46922c`/`0x4692fc`
+/// 两条失败臂必须 ①返回 `None` ②把带原版行号的串打到 **stdout**（`0x46922c`/`0x4692fc`
 /// 是 `std::io::stdio::_print`，不是 `eprintln!`）。
 ///
 /// 实现方式：本测试把自己当成子进程再跑一次（`std::io::set_output_capture` 至今
@@ -223,9 +223,9 @@ const PRINT_CHILD_ENV: &str = "GW2_T126_PRINT_CHILD";
 fn failure_arms_print_to_stdout_with_original_line_numbers() {
     if std::env::var(PRINT_CHILD_ENV).is_ok() {
         // 子进程：①非 UTF-8 ②合法 UTF-8 但不是合法事件 JSON
-        assert!(GraphwarEvent::deserialize(&[0xff, 0xfe, 0x80]).is_err());
-        assert!(GraphwarEvent::deserialize(br#"{"NoSuchEvent":{}}"#).is_err());
-        assert!(GraphwarEvent::deserialize(b"").is_err());
+        assert!(GraphwarEvent::deserialize(&[0xff, 0xfe, 0x80]).is_none());
+        assert!(GraphwarEvent::deserialize(br#"{"NoSuchEvent":{}}"#).is_none());
+        assert!(GraphwarEvent::deserialize(b"").is_none());
         return;
     }
     let exe = std::env::current_exe().expect("拿不到自身路径");
@@ -268,9 +268,9 @@ fn failure_arms_print_to_stdout_with_original_line_numbers() {
 /// 非 UTF-8 输入必须停在**第一条**臂（`:1154`），不是 `:1149` —— 这条挡"先 JSON 后 UTF-8"的顺序错。
 #[test]
 fn utf8_failure_stops_at_the_first_arm() {
-    assert!(GraphwarEvent::deserialize(b"\xff\xfe").is_err());
+    assert!(GraphwarEvent::deserialize(b"\xff\xfe").is_none());
     // 合法 UTF-8 但 JSON 语法错 ⇒ 走第二条臂
-    assert!(GraphwarEvent::deserialize(b"{").is_err());
+    assert!(GraphwarEvent::deserialize(b"{").is_none());
 }
 
 // ---------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 //! 同一个连接读取循环供真实 TCP、确定性字节流及内存夹具使用。
 //! Linux 直接证据见 tools/broker_events_oracle.py 和处理器的批次对拍。
 
-use gw2_rebuild::graphwar_event::GraphwarEvent;
+use gw2_rebuild::graphwar_event::{GraphwarEvent, VersionInfoEvent};
 use gw2_rebuild::graphwar_stream_buffer::GraphwarStreamBuffer;
 use gw2_rebuild::server_broker_request_connection::*;
 use std::time::Instant;
@@ -19,7 +19,10 @@ fn one_pass_drains_valid_events_up_to_a_partial_frame() {
     let mut data = Vec::new();
     for _ in 0..3 {
         GraphwarStreamBuffer::new(&mut data)
-            .write_frame(br#"{"GameRemoved":{"game_address":"[::1]:3000"}}"#)
+            .write_event(
+                &GraphwarEvent::deserialize(br#"{"GameRemoved":{"game_address":"[::1]:3000"}}"#)
+                    .unwrap(),
+            )
             .unwrap();
     }
     data.push(0);
@@ -37,7 +40,9 @@ fn one_pass_drains_valid_events_up_to_a_partial_frame() {
 fn partial_body_is_idle_and_eof_discards_the_batch() {
     let mut data = Vec::new();
     GraphwarStreamBuffer::new(&mut data)
-        .write_frame(br#"{"GameRemoved":{"game_address":"[::1]:1"}}"#)
+        .write_event(
+            &GraphwarEvent::deserialize(br#"{"GameRemoved":{"game_address":"[::1]:1"}}"#).unwrap(),
+        )
         .unwrap();
     let mut partial = client(&data[..data.len() - 1]);
     assert!(partial.process().unwrap().is_empty());
@@ -48,14 +53,13 @@ fn partial_body_is_idle_and_eof_discards_the_batch() {
 
 #[test]
 fn version_info_first_frame() {
-    assert_eq!(
-        version_info_frame("2.0.60", "linux"),
-        "{\"VersionInfo\":{\"version\":\"2.0.60\",\"system\":\"linux\"}}"
-    );
-    let f = version_info_frame(VERSION, "linux");
+    let f = r#"{"VersionInfo":{"version":"2.0.60","system":"linux"}}"#;
     let mut w = Vec::new();
     GraphwarStreamBuffer::new(&mut w)
-        .write_frame(f.as_bytes())
+        .write_event(&GraphwarEvent::VersionInfo(VersionInfoEvent {
+            version: VERSION.to_owned(),
+            system: "linux".to_owned(),
+        }))
         .unwrap();
     assert_eq!(u16::from_be_bytes([w[0], w[1]]) as usize, f.len());
     assert_eq!(&w[2..], f.as_bytes());

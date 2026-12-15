@@ -541,7 +541,7 @@ use crate::weak_caller::WeakCaller;
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
-use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead, ReadError};
+use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead};
 use crate::turnstate::GameState;
 
 /// 传输层要的两件**只有 `TcpStream` 才做得到**的事（连接建立 + 置非阻塞）。
@@ -882,7 +882,8 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
         loop {
             match buffer.read_event() {
                 Ok(Some(event)) => self.dispatch(event), // 0x45a13f
-                Ok(None) | Err(ReadError::WouldBlock) => break,
+                Ok(None) => break,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(_) => {
                     if let Some(connection_id) = self.connection_id {
                         self.dispatch(Self::connection_removed(connection_id)); // 0x45a19c

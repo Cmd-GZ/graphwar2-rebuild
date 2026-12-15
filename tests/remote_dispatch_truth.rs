@@ -1019,7 +1019,7 @@ fn original_enumerations_decode_in_real_event_bodies() {
                 };
                 assert_eq!(value.$field, $value);
             )+
-            assert!(decode($bad).is_err(), "accepted {}", $bad);
+            assert!(decode($bad).is_none(), "accepted {}", $bad);
         }};
     }
     check!(AxisModeInfo, axis_mode, "Every5Units",

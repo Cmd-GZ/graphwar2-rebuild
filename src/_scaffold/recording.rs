@@ -72,7 +72,7 @@ pub fn recording_views(
         // do not parse the number, serialize it again, then feed it to serde.
         let wire = format!(r#"{{"{}":{}}}"#, msg.kind, msg.body_raw);
         let event = GraphwarEvent::deserialize(wire.as_bytes())
-            .map_err(|()| format!("invalid outgoing {} payload", msg.kind))?;
+            .ok_or_else(|| format!("invalid outgoing {} payload", msg.kind))?;
         decoded.push(message(&event));
         let before = recorder.borrow().len();
         host.dispatch_graphwar_event(event);

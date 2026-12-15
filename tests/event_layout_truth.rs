@@ -126,7 +126,7 @@ fn offsets(event: &GraphwarEvent) -> BTreeMap<String, usize> {
 #[test]
 fn typed_payload_locations_and_serialized_order() {
     assert_eq!(size_of::<GraphwarEvent>(), EVENT_BYTES);
-    assert_eq!(size_of::<Result<GraphwarEvent, ()>>(), EVENT_BYTES);
+    assert_eq!(size_of::<Option<GraphwarEvent>>(), EVENT_BYTES);
     let mut count = 0;
     for (i, p) in probes().enumerate() {
         assert_eq!(usize::from(p.tag), i);
@@ -159,7 +159,7 @@ fn original_bounds_options_enums_addresses_and_container_forms() {
         for (input, expected) in p.checks {
             let decoded = GraphwarEvent::deserialize(input.as_bytes());
             let Some(output) = expected else {
-                assert!(decoded.is_err(), "native decoder rejected {input}");
+                assert!(decoded.is_none(), "native decoder rejected {input}");
                 continue;
             };
             let want = match output {
@@ -167,7 +167,7 @@ fn original_bounds_options_enums_addresses_and_container_forms() {
                 Expected::Unchanged(false) => panic!("bad fixture marker"),
                 Expected::Reencoded(ref json) => json.as_bytes(),
             };
-            let event = decoded.unwrap_or_else(|_| panic!("native decoder accepted {input}"));
+            let event = decoded.unwrap_or_else(|| panic!("native decoder accepted {input}"));
             assert_eq!(event.wire_tag(), p.tag);
             assert_eq!(event.serialize().unwrap(), want, "{input}");
         }

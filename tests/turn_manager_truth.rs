@@ -538,6 +538,6 @@ fn server_start_publishes_native_prefix_once_without_flushing_the_callers_buffer
             events.iter().map(payload).collect::<Events>(),
             step.events[..=end]
         );
-        assert!(events.iter().all(|event| event.serialize().is_ok()));
+        assert!(events.iter().all(|event| event.serialize().is_some()));
     }
 }

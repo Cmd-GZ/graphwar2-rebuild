@@ -550,7 +550,7 @@ fn connection_time_is_sampled_before_peek_but_direct_replies_read_the_fresh_cloc
     let handler = module::<Handler>(&server);
     let mut request = Vec::new();
     gw2_rebuild::graphwar_stream_buffer::GraphwarStreamBuffer::new(&mut request)
-        .write_frame(br#"{"TickRequest":{}}"#).unwrap();
+        .write_event(&GraphwarEvent::TickRequest(ge::TickRequestEvent {})).unwrap();
     let addresses: [SocketAddr; 2] = ["[2001:db8::2]:1023".parse().unwrap(), "192.0.2.1:1024".parse().unwrap()];
 
     for line in include_str!("../fixtures/server_tick.jsonl").lines() {

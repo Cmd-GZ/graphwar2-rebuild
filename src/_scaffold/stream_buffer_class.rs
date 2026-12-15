@@ -14,8 +14,8 @@
 //! | 1 | 前缀 = **2 字节大端、只算负载** | `LEN_PREFIX_LEN` / `encode_len` | 一致 |
 //! | 2 | **写侧**上限 `0xffff`（`Message too long.`） | `MAX_FRAME_PAYLOAD` | 一致 |
 //! | 3 | **读侧**上限 `0x1000` = 4096（`Message too large`） | `MAX_MESSAGE_LEN`（arm64 `0x45c590 cmp w24,#1,lsl #12`） | **缺**（无损读到任意长） |
-//! | 4 | peek 0 字节 = 对端关了（`Connection Lost`） | `ReadError::ConnectionLost` | 无对应判据 |
-//! | 5 | peek 不足 = **不是错误**（`Ok(None)`） | `StreamRead::Pending` | 一致（`break`） |
+//! | 4 | peek 0 字节 = 对端关了（`Connection Lost`） | `io::ErrorKind::Other` | 无对应判据 |
+//! | 5 | peek 不足 = **不是错误**（`Ok(None)`） | `Ok(None)` | 一致（`break`） |
 //! | 6 | 整帧到齐才消费，消费 `len+2` 字节 | `read_event` ④ | 一致 |
 //!
 //! ⚠️ GDScript 侧手里是**一整块缓冲**（Godot `StreamPeerTCP` 没有 `peek`），所以这里把
@@ -38,7 +38,7 @@
 //! GwStreamBuffer.provenance()          # 出处/档位
 //! ```
 //!
-//! `status` 三档与 [`crate::graphwar_stream_buffer::StreamRead`] 一一对应：
+//! `status` 表示解码前的帧状态。这里不调用事件解码器。
 //! `event` ↔ `Ok(Some)`、`pending` ↔ `Ok(None)`（**不是错误**）、`failed` ↔ `Err`。
 
 use godot::classes::RefCounted;
@@ -116,7 +116,7 @@ impl GwStreamBuffer {
     /// 从 `buf[offset..]` 尝试切**一帧**（不修改 `buf`，由调用方按 `consumed` 推进）。
     ///
     /// 返回字典的键：
-    /// * `status` —— `"event"` / `"pending"` / `"failed"`（对应 `StreamRead` 三档）；
+    /// * `status` —— `"event"` / `"pending"` / `"failed"`（仅检查原始帧）；
     /// * `frame` —— 负载的 UTF-8 文本（只有 `event` 有意义）；
     /// * `consumed` —— 该推进多少字节（只有 `event` 非 0：`len + 2`）；
     /// * `reason` —— `""` / `"connection_lost"` / `"too_large"` / `"bad_utf8"`；

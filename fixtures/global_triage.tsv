@@ -491,8 +491,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3d7630	graphwar_replay_player.rs::GraphwarReplayPlayer::is_paused	0xc0	0xbf	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3d76f0	graphwar_replay_reader.rs::GraphwarReplayReader::load_games	0x260	0x254	src/graphwar_replay_reader.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x3d76f0..0x3d7944，Android 0x3da190 GraphwarReplayReader::load_games，计于 0x3d76f0，执行见 tools/replay_reader_oracle.py
 0x3d7950	graphwar_replay_reader.rs::GraphwarReplayReader::load_game	0xd50	0xd4d	src/graphwar_replay_reader.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x3d7950..0x3d869d，Android 0x3da370 GraphwarReplayReader::load_game，计于 0x3d7950，执行见 tools/replay_reader_oracle.py
-0x3d86a0		0x340	0x33c	—	—	na:gdext-glue	str-godot	L3-str	3	0	引用 Godot 引擎/gdext 字符串（Message too largeFailed to write to tcp_stream.Failed to）⇒ gdext 侧产物
-0x3d89e0		0x5f0	0x5e9	—	—	na:std-mono	std:	L1-location	6	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
+0x3d86a0	graphwar_stream_buffer.rs::GraphwarStreamBuffer::read_event	0x340	0x33c	src/graphwar_stream_buffer.rs	entry	implemented	entry:no-loc	L6-entry	3	0	观测 FDE 0x3d86a0..0x3d89dc，Android 0x45c51c GraphwarStreamBuffer::read_event，计于 0x3d86a0，执行见 tools/stream_buffer_oracle.py
+0x3d89e0	graphwar_stream_buffer.rs::GraphwarStreamBuffer::write_event	0x5f0	0x5e9	src/graphwar_stream_buffer.rs	entry	implemented	entry:no-loc	L6-entry	6	0	观测 FDE 0x3d89e0..0x3d8fc9，Android 0x45c818 GraphwarStreamBuffer::write_event，计于 0x3d89e0，执行见 tools/stream_buffer_oracle.py
 0x3d8fd0	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::clear_state	0x30	0x26	src/graphwar_play_screen_control.rs	entry	implemented	entry:no-loc	L6-entry	3	0	观测 FDE 0x3d8fd0..0x3d8ff6，Android 0x3deb08 GraphwarPlayScreenControl::clear_state，计于 0x3d8fd0，执行见 tools/media_capture_oracle.py
 0x3d9000	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::add_tie_icon	0x3c0	0x3bc	src/graphwar_play_screen_control.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3d93c0	graphwar_play_screen_control.rs::GraphwarPlayScreenControl::append_debug_text	0x1d0	0x1c7	src/graphwar_play_screen_control.rs	entry	implemented	entry:no-loc	L6-entry	6	0	观测 FDE 0x3d93c0..0x3d9587，Android 0x3deec8 GraphwarPlayScreenControl::append_debug_text，计于 0x3d93c0，执行见 tools/play_text_oracle.py
@@ -2579,9 +2579,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x504110		0x60	0x51	—	—	na:gdext-glue	loc-gdext	L1-location	7	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/builtin/collections/packed_array.rs
 0x504170		0x20	0x11	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x504190		0x20	0x11	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x5041b0		0x280	0x27c	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x504430		0xd0	0xce	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x504500		0x140	0x140	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x5041b0	graphwar_event.rs::GraphwarEvent::deserialize	0x280	0x27c	src/graphwar_event.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x5041b0..0x50442c，Android 0x4691a4 GraphwarEvent::deserialize，计于 0x5041b0，执行见 tools/stream_buffer_oracle.py
+0x504430	graphwar_event.rs::GraphwarEvent::make_new_connection_request_event	0xd0	0xce	src/graphwar_event.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x504430..0x5044fe，Android 0x4693c0 GraphwarEvent::make_new_connection_request_event，计于 0x504430，执行见 tools/stream_buffer_oracle.py
+0x504500	graphwar_event.rs::GraphwarEvent::serialize	0x140	0x140	src/graphwar_event.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x504500..0x504640，Android 0x46947c GraphwarEvent::serialize，计于 0x504500，执行见 tools/stream_buffer_oracle.py
 0x504640		0x440	0x43b	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x504a80		0x18d	0x164a	—	—	na:other	prop:third	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x504c0d		0xeb	—	—	—	na:other	prop:third	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
