@@ -389,14 +389,11 @@ impl HostChannel {
 //    `subscribe_to_event_with_id`（T95 落码）
 // ---------------------------------------------------------------------------
 //
-// ⚠️ 这三条是**函数边界已定、语义分层**的落码：
-//   * 名字：`start_client_to_replay` / `resubscribe_to_events` 来自 `fixtures/name_to_addr_v2.tsv`
-//     的 v2 三向唯一锚（android+win+win_old 同名），**是硬的**；
-//     `subscribe_to_event_with_id` 在 v2 是"未知"（arm64/win 侧有名字但**没有 Location 锚**），
-//     x86 侧是 `fixtures/hybrid_names.tsv` 的高置信同源预测（`0x515320`，score 0.7115 / margin 0.2116）
-//     ⇒ 档位只能到 **推断**，本文件里明确标注。
-//   * 登记、重订阅、客户端替换和闭包转发均可脱离 Godot 运行，
-//     对应 tools/backend_subscription_oracle.py 的原版路径。
+// 〔观测〕`subscribe_to_event_with_id` 缺函数本体的项目 Location。
+// 0x514ca5 和 0x514e52 的入口实参、代理安装和多次派发见
+// tools/backend_subscription_oracle.py 与 tools/drawer_callbacks.py。
+// Android 0x407580 与 Mac 双架构的具名方法引用同构代理表。
+// 〔推断〕Rust 借用写法。返回 bool 用于观察是否安装，原始返回类型未定。
 //
 // ## 三个 x86 vaddr 与 FDE
 //
@@ -404,7 +401,7 @@ impl HostChannel {
 // |---|---|---|---|
 // | `resubscribe_to_events` | **`0x514d80`** / `0x112` | `0x407114` / `0x10c` | v2 唯一锚（硬） |
 // | `start_client_to_replay` | **`0x514f20`** / `0x213` | `0x4072b0` / `0x1ac` | v2 唯一锚（硬） |
-// | `subscribe_to_event_with_id` | **`0x515320`** / `0xc9` | `0x407580` / `0x108` | hyb 预测（**推断**） |
+// | `subscribe_to_event_with_id` | **`0x515320`** / `0xc9` | `0x407580` / `0x108` | 实测调用与具名回调（观测） |
 //
 // ## `resubscribe_to_events`（x86 `0x514d80`）：逐条重订阅
 //
@@ -464,7 +461,7 @@ pub struct GraphwarBackend {
     /// +0x1d0。新客户端把它传给槽 3，换局时释放上一份强引用。
     pub player_config: Rc<RefCell<GraphwarPlayerConfig>>,
     /// +0x1d8。每个活跃转发器都持有表的强引用。
-    subscriptions: Subscriptions,
+    pub subscriptions: Subscriptions,
     /// +0x1e0。内联 72 字节，事件处理器 +8、模块表 +64。
     pub client: Option<GraphwarGameClient>,
     /// `+0x228`：**内联 `GraphwarServerBrokerHandler`**（0x38 字节，空时首字为 0）。
@@ -651,8 +648,8 @@ impl GraphwarBackend {
     /// 0x406f94..0x406fac  恢复 borrow
     /// 0x406fb0  ldr x8,[x23,#0x1e0] / 0x406fcc csel x1,xzr,x9,eq  ; x1 = Option<&mut client>（槽空则 null）
     /// 0x406fc4  mov w4,w22                                       ; 第 5 个实参 = id
-    /// 0x406fd0  bl 0x407580                                      ; **subscribe_to_event_with_id**(self, client, name, id)
-    /// 0x406fd0 之后直接 epilogue ⇒ **返回值就是被调者的返回值**
+    /// 0x406fd0  bl 0x407580                                      ; **subscribe_to_event_with_id**(subscriptions, client, name, id)
+    /// 0x406fd0 之后直接 epilogue，原始返回类型未定。
     /// ```
     ///
     /// ⇒ 语义：**给这条事件分配 id（全局计数器自增）→ 登记进 `+0x1d8` 的表 → 转给
@@ -668,7 +665,12 @@ impl GraphwarBackend {
         self.subscriptions
             .borrow_mut()
             .insert(id, (name.to_owned(), Box::new(callback)));
-        self.subscribe_to_event_with_id(name, id)
+        Self::subscribe_to_event_with_id(
+            Rc::clone(&self.subscriptions),
+            self.client.as_mut(),
+            name,
+            id,
+        )
     }
 
     /// 〔观测〕Linux 0x5147b0、Android 0x406b4c。先查 server 和 client，
@@ -1023,10 +1025,15 @@ impl GraphwarBackend {
     /// 返回重订阅条数。客户端槽为空（`+0x1e0 == None`）时**每次调用都走"客户端为 None"的早退分支**
     /// （`0x514e2e mov rsi,[rbx+0x1e0]` + `0x514e38 cmovne`：为 0 就传 null）。
     pub fn resubscribe_to_events(&mut self) -> usize {
-        let subscriptions = Rc::clone(&self.subscriptions);
         let mut installed = 0;
-        for (&id, (name, _)) in subscriptions.borrow().iter() {
-            if self.subscribe_to_event_with_id(name, id) {
+        // 0x514d8b 只借用一次表。0x514e13 在每个桶恰好克隆一次供闭包持有。
+        for (&id, (name, _)) in self.subscriptions.borrow().iter() {
+            if Self::subscribe_to_event_with_id(
+                Rc::clone(&self.subscriptions),
+                self.client.as_mut(),
+                name,
+                id,
+            ) {
                 installed += 1;
             }
         }
@@ -1039,7 +1046,7 @@ impl GraphwarBackend {
     /// ```text
     /// 0x515334 test rsi,rsi / je 0x515399     ; 客户端为 None ⇒ 释放 Rc 后返回（什么都不注册）
     /// 0x515355 mov edi,0x10 / mov esi,8       ; 分配 16 字节闭包捕获体
-    /// 0x51536a mov [rax],rbx                  ;   捕获[0] = self（登记表 Rc 指针）
+    /// 0x51536a mov [rax],rbx                  ;   捕获[0] = subscriptions（登记表 Rc 指针）
     /// 0x51536d mov [rax+8],ebp                ;   捕获[8] = 事件 id（u32）
     /// 0x515370 add r12,8                      ; GraphwarEventHandler 在内联客户端 +0x08
     /// 0x515374 lea r8,[0x961fa8]              ; dyn FnMut vtable（见下）
@@ -1051,14 +1058,18 @@ impl GraphwarBackend {
     /// `+0x08` size = `0x10`（= 上面的 16 字节捕获体）、`+0x10` align = `8`、
     /// `+0x18` 为消费环境的 `0x520100`，`+0x20` 为复用环境的 `0x5153f0`。
     /// 在事件泵中反复执行的是后者。两者对应同一个闭包。
-    /// 闭包体（arm64 `0x407688` 有真名）：`self.<表>.borrow_mut().get_mut(&id)` 命中就
+    /// 闭包体（arm64 `0x407688` 有真名）：`subscriptions.borrow_mut().get_mut(&id)` 命中就
     /// `handler(event)`（arm64 `0x407760 ldp x0,x8,[x15,#-0x10]` + `0x407764 ldr x8,[x8,#0x20]`
     /// + `0x40776c blr x8`：**经 vtable +0x20 = call_mut 再派发一层**）。
     ///
     /// 〔观测〕捕获体中只有 Rc 和 id。即使 id 被覆盖，旧转发器仍按此刻的值派发。
-    pub fn subscribe_to_event_with_id(&mut self, name: &str, id: u32) -> bool {
-        let subscriptions = Rc::clone(&self.subscriptions);
-        let Some(client) = self.client.as_mut() else {
+    pub fn subscribe_to_event_with_id(
+        subscriptions: Subscriptions,
+        client: Option<&mut GraphwarGameClient>,
+        name: &str,
+        id: u32,
+    ) -> bool {
+        let Some(client) = client else {
             return false;
         };
         // 0x3d469a..0x3d46ad 对未知名字触发 explicit panic。
@@ -1541,7 +1552,10 @@ mod lifecycle_tests {
         assert_eq!(Rc::strong_count(&b.player_config), 1);
         assert_eq!(b.subscriptions.borrow().len(), 2);
         assert_eq!(b.resubscribe_to_events(), 0);
-        assert!(!b.subscribe_to_event_with_id("tick_event", 999));
+        assert!(!GraphwarBackend::subscribe_to_event_with_id(
+            Rc::clone(&b.subscriptions), None, "tick_event", 999,
+        ));
+        assert_eq!(Rc::strong_count(&b.subscriptions), 1);
     }
 
     #[test]

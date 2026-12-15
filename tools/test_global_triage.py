@@ -80,6 +80,42 @@ class GlobalEntryChecks(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     gt.button_entries(self.ctx, self.starts, self.cov, android, altered)
 
+    def test_drawer_tables(self):
+        rows = {pc: r for pc, r in self.rows.items() if r["layer"] == "L6-drawer"}
+        self.assertEqual(set(rows), {0x4b8210, 0x4b8010, 0x4d8e30, 0x4d94f0, 0x500470, 0x4fffb0})
+        for pc, item in rows.items():
+            self.assertNotIn(pc, self.cov)
+            role = "closure-in-fn" if pc in (0x4b8210, 0x4b8010) else "vtable-shim"
+            self.assertEqual((item["cls"], item["sub"]), (gt.CLS_OTHER, role))
+            if pc in (0x4b8210, 0x4d8e30):
+                for name in ("add", "destroy"):
+                    self.assertIn(name + "_obstacle_event", item["evid"])
+        self.assertEqual(self.cov[0x4e2d50]["name_src"], fc.DRAWER_SRC)
+        entries = fc.drawer_callbacks()
+        android = {r["android_addr"]: [r] for r in gt.read_tsv(gt.DENOM_TSV)}
+        for col, replacement in (("linux_vt", entries[1]["linux_vt"]),
+                                 ("linux_body", "0x4b8010"), ("android_body", "0x407688"),
+                                 ("android_caller", "0x43d294"), ("capture_bytes", "16")):
+            with self.subTest(col=col), self.assertRaises(ValueError):
+                gt.drawer_entries(self.ctx, self.starts, self.cov, android,
+                                  [{**entries[0], col: replacement}, *entries[1:]])
+
+    def test_proxy_group(self):
+        self.assertEqual(self.rows[0x515320]["sub"], "entry:no-loc")
+        for pc in (0x5153f0, 0x520100):
+            self.assertEqual(self.rows[pc]["sub"], "F1")
+        original = gt.read_tsv
+
+        def broken(path, *args, **kwargs):
+            values = original(path, *args, **kwargs)
+            if path == gt.DENOM_TSV:
+                child, = [r for r in values if r["android_addr"] == "0x407688"]
+                child["src_fn_group"] = "different::method"
+            return values
+
+        with mock.patch.object(gt, "read_tsv", broken), self.assertRaisesRegex(ValueError, "0x515320"):
+            gt.observed_entries(self.ctx, self.starts, self.cov)
+
     def test_callback_wrong_slot_or_owner(self):
         original = fc.read_rows
         for field, value in (("linux", "0x49e650"), ("role", "terrain"),

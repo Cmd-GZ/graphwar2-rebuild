@@ -4,6 +4,7 @@
 # 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）
 # L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。
 # L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。
+# L6-drawer 为绘制事件的闭包体和消费适配入口，见 drawer_callbacks.tsv。
 # L6-once 为实测闭包表的消费入口，见 button_callbacks.tsv，按编译器适配入口单列。
 # L6-callback 为原版调用实参确认的表外闭包，归入父方法，见 campaign_callbacks.tsv。
 # layer=L1-t93 的 49 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；
@@ -2006,8 +2007,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4b5df0	graphwar_plane.rs::GraphwarPlane::draw	0x1590	0x1589	src/graphwar_plane.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4b7380	graphwar_plane.rs::GraphwarPlane::init	0x6f0	0x6e7	src/obstacle_drawer.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4b7a70	graphwar_plane.rs::GraphwarPlane::ready	0x5a0	0x592	src/graphwar_plane.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4b8010		0x200	0x1f7	—	—	na:gdext-glue	loc-gdext	L1-location	0	1	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs
-0x4b8210		0x1e0	0x1d7	—	—	na:gdext-glue	loc-gdext	L1-location	0	2	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs
+0x4b8010	graphwar_plane::GraphwarPlane::ready::{{closure}}	0x200	0x1f7	src/graphwar_plane.rs	callback	na:other	closure-in-fn	L6-drawer	0	1	观测 见 fixtures/drawer_callbacks.tsv，0x4b7a70 clear_obstacles_event 引用 0x95e5a8，+24 消费入口 0x4d94f0，+32 闭包体 0x4b8010
+0x4b8210	graphwar_plane::GraphwarPlane::ready::{{closure}}	0x1e0	0x1d7	src/graphwar_plane.rs	callback	na:other	closure-in-fn	L6-drawer	0	2	观测 见 fixtures/drawer_callbacks.tsv，0x4b7a70 add_obstacle_event 引用 0x95e558，+24 消费入口 0x4d8e30，+32 闭包体 0x4b8210；0x4b7a70 destroy_obstacle_event 引用 0x95e580，+24 消费入口 0x4d8e30，+32 闭包体 0x4b8210
 0x4b83f0	graphwar_plane.rs::GraphwarPlane::process	0x3f0	0x3e2	src/graphwar_plane.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4b87e0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyEntityDrawerprocessUpcast failed. This is a bug; pl；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4b88a0		0x30	0x2b	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -2127,7 +2128,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4d8cc0		0x1f	0x6c	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4d8cdf		0x51	—	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x4d8d30	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0x100	0xf4	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4d8e30		0x1c0	0x1bf	—	—	na:gdext-glue	loc-gdext	L1-location	0	2	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs
+0x4d8e30	graphwar_plane::GraphwarPlane::ready::{{closure}}::call_once::{shim:vtable#0}	0x1c0	0x1bf	src/graphwar_plane.rs	callback	na:other	vtable-shim	L6-drawer	0	2	观测 见 fixtures/drawer_callbacks.tsv，0x4b7a70 add_obstacle_event 引用 0x95e558，+24 消费入口 0x4d8e30，+32 闭包体 0x4b8210；0x4b7a70 destroy_obstacle_event 引用 0x95e580，+24 消费入口 0x4d8e30，+32 闭包体 0x4b8210
 0x4d8ff0	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0xef	0xf0	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d90df		0x61	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4d9140		0x50	0x4c	—	—	na:gdext-glue	prop:gdext	L4-prop	0	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
@@ -2138,7 +2139,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4d9270	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0x100	0xf4	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d9370	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0x100	0xf4	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d9470	graphwar_setup_control::GraphwarSetupControl::ready::{closure#6}::call_once::{shim:vtable#0}	0x80	0x5	src/graphwar_setup_control.rs	callback	na:other	vtable-shim	L6-once	0	1	观测 0x4cf670 引用 0x95f3a8，+24 消费入口，+32 闭包体 0x4d2f70，game_state_info_event，跨构建槽见 fixtures/button_callbacks.tsv
-0x4d94f0		0x10	0x5	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4d94f0	graphwar_plane::GraphwarPlane::ready::{{closure}}::call_once::{shim:vtable#0}	0x10	0x5	src/graphwar_plane.rs	callback	na:other	vtable-shim	L6-drawer	0	1	观测 见 fixtures/drawer_callbacks.tsv，0x4b7a70 clear_obstacles_event 引用 0x95e5a8，+24 消费入口 0x4d94f0，+32 闭包体 0x4b8010
 0x4d9500	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0xf0	0xf0	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d95f0	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0xf0	0xf0	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d96e0	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0x140	0xf0	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -2263,7 +2264,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4e1520	effect_drawer.rs::EffectDrawer::draw	0x1090	0x108f	src/effect_drawer.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4e25b0	effect_drawer.rs::EffectDrawer::ready	0x480	0x473	src/effect_drawer.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4e2a30	effect_drawer.rs::EffectDrawer::ready::{{closure}}	0x320	0x317	src/effect_drawer.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4e2d50	effect_drawer::EffectDrawer::ready	0x230	0x222	src/effect_drawer.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
+0x4e2d50	effect_drawer::EffectDrawer::ready::{{closure}}	0x230	0x222	src/effect_drawer.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4e2f80	effect_drawer.rs::EffectDrawer::process	0xb50	0xb45	src/effect_drawer.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4e3ad0		0x30	0x24	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4e3b00	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_lan_vbox.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
@@ -2493,7 +2494,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4ffe40		0x70	0x64	—	—	na:std-mono	std:	L1-location	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x4ffeb0		0x40	0x37	—	—	na:std-mono	std:	L1-location	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x4ffef0		0xc0	0xb4	—	—	na:std-mono	std:	L1-location	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x4fffb0		0x10	0x5	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4fffb0	effect_drawer::EffectDrawer::ready::{{closure}}::call_once::{shim:vtable#0}	0x10	0x5	src/effect_drawer.rs	callback	na:other	vtable-shim	L6-drawer	0	1	观测 见 fixtures/drawer_callbacks.tsv，0x4e25b0 tick_event 引用 0x95fb78，+24 消费入口 0x4fffb0，+32 闭包体 0x4e2a30
 0x4fffc0		0xb0	0x37	—	—	na:std-mono	std:	L1-location	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x500070	graphwar_lan_vbox::GraphwarLanVBox::update_game_list::{{closure}}	0x140	0x13b	src/graphwar_lan_vbox.rs	hard	implemented	F1	L1-location	0	2	Location src/… 硬归属；T38 台账 F1（已实现）
 0x5001b0		0x40	0x37	—	—	na:std-mono	std:	L1-location	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
@@ -2505,7 +2506,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x5003b0		0x40	0x37	—	—	na:std-mono	std:	L1-location	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x5003f0		0x40	0x37	—	—	na:std-mono	std:	L1-location	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x500430		0x40	0x37	—	—	na:std-mono	std:	L1-location	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x500470		0x80	0x5	—	—	real-missing	prop:game	L4-prop	0	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x500470	effect_drawer::EffectDrawer::ready::{{closure}}::call_once::{shim:vtable#0}	0x80	0x5	src/effect_drawer.rs	callback	na:other	vtable-shim	L6-drawer	0	1	观测 见 fixtures/drawer_callbacks.tsv，0x4e25b0 effect_info_event 引用 0x95fb50，+24 消费入口 0x500470，+32 闭包体 0x4e2d50
 0x5004f0		0x40	0x37	—	—	na:std-mono	std:	L1-location	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x500530		0x40	0x37	—	—	na:std-mono	std:	L1-location	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x500570		0x10	0x1	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -2804,7 +2805,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x514f20	graphwar_backend.rs::GraphwarBackend::start_client_to_replay	0x220	0x213	src/graphwar_backend.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x515140	graphwar_backend.rs::GraphwarBackend::get_next_clip_checkpoint	0x70	0x70	src/graphwar_backend.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x515140..0x5151b0，Android 0x40745c GraphwarBackend::get_next_clip_checkpoint，计于 0x515140，执行见 tools/replay_player_oracle.py
 0x5151b0	graphwar_backend.rs::GraphwarBackend::stop_server_broker_handler	0x170	0x169	src/graphwar_backend.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x5151b0..0x515319，Android 0x4074f8 GraphwarBackend::stop_server_broker_handler，计于 0x5151b0，执行见 tools/broker_lifetime_oracle.py
-0x515320		0xd0	0xc9	—	—	real-missing	region:game	L5-region	2	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x515320	graphwar_backend.rs::GraphwarBackend::subscribe_to_event_with_id	0xd0	0xc9	src/graphwar_backend.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x515320..0x5153e9，Android 0x407580 GraphwarBackend::subscribe_to_event_with_id，计于 0x515320，执行见 tools/drawer_callbacks.py
 0x5153f0	graphwar_backend::GraphwarBackend::subscribe_to_event_with_id::{{closure}}	0x110	0x10a	src/graphwar_backend.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x515500	graphwar_backend.rs::GraphwarBackend::start_server_broker_handler	0x90	0x85	src/graphwar_backend.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x515500..0x515585，Android 0x4077bc GraphwarBackend::start_server_broker_handler，计于 0x515500，执行见 tools/broker_lifetime_oracle.py
 0x515590	graphwar_backend::GraphwarBackend::start_client_to_local_server	0x410	0x406	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）

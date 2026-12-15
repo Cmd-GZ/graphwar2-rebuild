@@ -2141,7 +2141,7 @@ pub mod live_runtime {
         pub last_effect_pos: Option<(f64, f64)>,
         pub last_fired_expression: String,
         pub last_fired_soldier: Option<u32>,
-        plane_events: PlaneEvents,
+        plane_events: Option<PlaneEvents>,
         pub pending_effect_spawns: Vec<LiveEffectSpawn>,
         /// 独立网络探针观察副本。实机 GraphwarSetupControl 由 Backend 直接订阅。
         pub pending_chat_messages: Vec<(u32, String)>,
@@ -2202,7 +2202,7 @@ pub mod live_runtime {
 
         fn attach(
             backend: Rc<RefCell<GraphwarBackend>>,
-            plane_events: PlaneEvents,
+            plane_events: Option<PlaneEvents>,
             core: &GraphwarGameClient,
             mode: LiveClientMode,
         ) -> Self {
@@ -2210,7 +2210,9 @@ pub mod live_runtime {
             let remote_host = Self::attach_host(core);
             let local_player_mgr = remote_host.get_module();
             let conn_handler = (!is_replay).then(|| remote_host.get_module());
-            plane_events.reset();
+            if let Some(probe) = &plane_events {
+                probe.reset();
+            }
             Self {
                 mode,
                 backend,
@@ -2271,7 +2273,7 @@ pub mod live_runtime {
             let (backend, plane_events) = Self::standalone_backend(config);
             Self::connect_on(
                 backend,
-                plane_events,
+                Some(plane_events),
                 mode,
                 Some(addr),
                 request_player_on_connect,
@@ -2281,7 +2283,7 @@ pub mod live_runtime {
 
         pub(crate) fn connect_on(
             backend: Rc<RefCell<GraphwarBackend>>,
-            plane_events: PlaneEvents,
+            plane_events: Option<PlaneEvents>,
             mode: LiveClientMode,
             remote: Option<SocketAddr>,
             request_player_on_connect: bool,
@@ -2339,12 +2341,12 @@ pub mod live_runtime {
             config: Rc<RefCell<GraphwarPlayerConfig>>,
         ) -> Self {
             let (backend, plane_events) = Self::standalone_backend(config);
-            Self::from_replay_on(backend, plane_events, events, replay_path)
+            Self::from_replay_on(backend, Some(plane_events), events, replay_path)
         }
 
         pub(crate) fn from_replay_on(
             backend: Rc<RefCell<GraphwarBackend>>,
-            plane_events: PlaneEvents,
+            plane_events: Option<PlaneEvents>,
             events: Vec<EventInfo>,
             replay_path: Option<String>,
         ) -> Self {
@@ -2973,7 +2975,9 @@ pub mod live_runtime {
             backend.resubscribe_to_events();
             let core = backend.client.as_mut().unwrap();
             self.remote_host = Self::attach_host(core);
-            self.plane_events.reset();
+            if let Some(probe) = &self.plane_events {
+                probe.reset();
+            }
             self.local_player_mgr = self.module::<GraphwarLocalPlayerManager>();
             self.last_fired_expression.clear();
             self.last_fired_soldier = None;
@@ -3297,8 +3301,9 @@ pub mod live_runtime {
             out
         }
 
+        /// 仅无场景探针保留副本。Godot 的三个订阅直接更改棋盘刷新范围。
         pub fn take_plane_events(&self) -> Vec<QueuedEvent> {
-            self.plane_events.take()
+            self.plane_events.as_ref().map(PlaneEvents::take).unwrap_or_default()
         }
 
         pub fn team_overview(&self) -> crate::graphwar_draw_util::TeamOverview {

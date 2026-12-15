@@ -70,7 +70,12 @@ fn linux_backend_registration_delivery_and_replacement() {
             "again" => {
                 backend.resubscribe_to_events();
             }
-            "missing" => assert!(backend.subscribe_to_event_with_id("tick_event", arg)),
+            "missing" => assert!(GraphwarBackend::subscribe_to_event_with_id(
+                Rc::clone(&backend.subscriptions),
+                backend.client.as_mut(),
+                "tick_event",
+                arg,
+            )),
             "tick" | "effect" => {
                 let client = backend.client.as_mut().unwrap();
                 if step.op == "tick" {
@@ -96,6 +101,11 @@ fn linux_backend_registration_delivery_and_replacement() {
             Rc::strong_count(&backend.player_config) - 1,
             step.profile,
             "{ctx}"
+        );
+        assert_eq!(
+            Rc::strong_count(&backend.subscriptions),
+            1 + step.proxies.len(),
+            "{ctx} one owner plus one reference per installed proxy"
         );
         let registered: Vec<_> = backend
             .subscription_names()

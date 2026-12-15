@@ -1732,3 +1732,16 @@ python3 tools/frame_diff.py --orig "$D/original" --mine "$D/ours" --screens play
 〔观测〕`GraphwarLanVBox` 持有发送端、接收端、Godot 基类、按 `SocketAddr` 索引的行表和 `show_global`。实机 `process` 直接迭代广播器或 Broker 的 `get_all_games`。新键实例化 `game_room_entry.tscn` 并添加一次订阅，每次投影都刷新七个控件。行键和房间实际公布的地址可以不同，按钮只捕获发送端、行键和后端句柄。控制器下一次执行 `process` 时先交付请求，再检查可见性。根节点无需再轮询第二条地址队列。跨版本差异及控制流见[验证 §71](06-verification.md#71-房间列表的构造与点击入口)。
 
 复原端自检分三层。`base_classes_check.gd` 向未入树的控件注入有序样本，复用实机的行投影方法。`lan_broadcast_check.gd` 和 `global_broker_check.gd` 用本地回环建立房间，暂停根节点的逐帧处理，按下 Join 时没有立即建客户端，经过列表帧后建立。`LanVBoxCore` 仅供无引擎宿主核对原版记录。Godot 检查使用本地房间，不能据此推断公网目录的可用性。
+
+## 105. 棋盘与特效的场景订阅
+
+〔观测〕真实入口、捕获和派发见[绘制事件](06-verification.md#72-绘制事件与共享源码落点)。实机场景由 `GraphwarPlane::ready` 在更新尺寸后订阅三类障碍事件，`EffectDrawer::ready` 订阅编号与时钟。两者都经 `GraphwarNodes` 找到根节点。换客户端时由后端统一重订阅。根节点已移除障碍事件的第二次排队和逐帧转送。`_scaffold/plane_events.rs` 只为没有场景的独立探针记录事件。
+
+〔推断〕用场景所有者和祖先检查隔离动态演示与脱离场景的探针。这两类节点仍用手动输入和时钟。原版对这种人为构造的场景是否有同样的保护未知。
+
+[场景检查](../client/tools/drawer_subscriptions_check.gd)在同一场景依次打开两份合成回放，分别在首帧处理特效之前和之后回退。原版 `clear_state` 对粒子组和待处理编号的区别见 [状态样本](../fixtures/plane_state_truth.jsonl)。两轮都检查完整刷新、增删障碍、清空后再添加、每次交付只增加一个编号、三刻推进和更换客户端时旧粒子组的清除。该测试用于防止接线回退。
+
+```bash
+GW2_BROKER_ADDR=off .reference/godot/Godot_v4.7.2-stable_linux.x86_64 \
+  --headless --path client --script res://tools/drawer_subscriptions_check.gd
+```

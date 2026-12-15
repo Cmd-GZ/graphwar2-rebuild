@@ -852,8 +852,9 @@ def observed_entries(ctx, starts, cov):
     for row in read_tsv(DENOM_TSV):
         android[row["android_addr"]].append(row)
     entries = read_tsv(ENTRIES, False)
-    if len(entries) != 68 or len({r["android"] for r in entries}) != len(entries):
+    if len(entries) != 69 or len({r["android"] for r in entries}) != len(entries):
         raise ValueError("直接调用输入表缺项或重复，新增入口须同步登记执行证据")
+    drawers = fc.drawer_callbacks()
     out, files = {}, {}
     prev_end = 0
     for row in entries:
@@ -878,7 +879,19 @@ def observed_entries(ctx, starts, cov):
         if len(matched) != 1 or any(matched[0][k] != row[k] for k in ("module", "owner", "method")):
             raise ValueError("%#x Android 同名符号不符" % s)
         sibling = matched[0]
-        verdict = "denom:in" if hard else "implemented/denom:no-loc"
+        # Android groups by source method. The proxy alone carries the
+        # project's Location. Its parent still has a distinct Linux FDE.
+        via_child = s == 0x515320
+        if via_child:
+            proxy = drawers[-1]
+            children = android[proxy["android_body"]]
+            if (hard or proxy["linux_caller"] != row["linux"] or proxy["android_caller"] != row["android"]
+                    or row["probe"] != "tools/drawer_callbacks.py" or sibling["ours_src"] != "—"
+                    or len(children) != 1 or children[0]["src_fn_group"] != sibling["src_fn_group"]
+                    or children[0]["game_loc"] != "graphwar_backend.rs:359"
+                    or set(calls.get(s, ())) != {0x514ca5, 0x514e52}):
+                raise ValueError("0x515320 登记/重订阅调用或闭包分组不符")
+        verdict = "denom:in" if hard or via_child else "implemented/denom:no-loc"
         if (sibling["form"] != "business" or sibling["verdict"] != verdict
                 or (sibling["game_loc"] == "0") != (hard is None)):
             raise ValueError("%#x Android 源码分组不符" % s)
@@ -892,7 +905,7 @@ def observed_entries(ctx, starts, cov):
             files[mod] = [f for p in paths for f in fc.scan_file(str(p.relative_to(ROOT)))[0]
                           if f.has_body and not f.is_test]
         bodies = [f for f in files[mod] if (f.impl_type, f.name) == (owner, method)]
-        if len(bodies) != 1 or (not hard and sibling["ours_src"] !=
+        if len(bodies) != 1 or (not hard and not via_child and sibling["ours_src"] !=
                                 "%s:%d" % (bodies[0].file, bodies[0].line)):
             raise ValueError("%#x 复原函数体或位置不符 %s" % (s, key))
         rep = s
@@ -927,6 +940,10 @@ def observed_entries(ctx, starts, cov):
     if set(shims).intersection(out):
         raise ValueError("按钮的 FnOnce 入口与其它 L6 证据重叠")
     out.update(shims)
+    events = drawer_entries(ctx, starts, cov, android, drawers)
+    if set(events).intersection(out):
+        raise ValueError("绘制回调与其它 L6 证据重叠")
+    out.update(events)
     # 0x500810 registers four methods. The other two addresses (registrar
     # and metadata builder) stay inside the historical 527, marked C-23.
     fc.room_registration_conflicts()
@@ -941,24 +958,68 @@ def observed_entries(ctx, starts, cov):
     return out
 
 
+def callback_slots(ctx, rips, android, item):
+    caller, vt, once, body = (int(item["linux_" + k], 16) for k in ("caller", "vt", "once", "body"))
+    parent = "::".join(item[k] for k in ("module", "owner", "method"))
+    lo, hi = ctx.fde_extent(caller)
+    sites = [p for p in rips.get(vt, ()) if lo <= p < hi]
+    if (lo != caller or not sites
+            or (ctx.rel.get(vt + 24), ctx.rel.get(vt + 32)) != (once, body)
+            or not all(ctx.fde_extent(pc)[0] == pc for pc in (once, body))
+            or struct.unpack("<QQ", ctx.read(vt + 8, 16)) != (int(item["capture_bytes"]), 8)):
+        raise ValueError(f"{vt:#x} 表引用、捕获布局或入口冲突")
+    peers = android.get(item["android_body"], [])
+    if len(peers) != 1 or peers[0]["form"] != "closure" or any(
+            peers[0][k] != item[k] for k in ("module", "owner", "method")):
+        raise ValueError(f"{body:#x} Android 闭包符号不符")
+    pairs = peers[0]["linux_pair"].removeprefix("K-join:").split(";")
+    return parent, caller, vt, once, body, sites, pairs
+
+
+def drawer_entries(ctx, starts, cov, android, entries):
+    """Two Plane callbacks intentionally share machine code but not vtables."""
+    _, rips, _ = ctx.index()
+    out, previous = {}, {}
+    for item in entries:
+        parent, caller, vt, once, body, sites, pairs = callback_slots(ctx, rips, android, item)
+        outer = android.get(item["android_caller"], [])
+        if (len(sites) != 1 or sites[0] <= previous.get(caller, 0) or len(outer) != 1
+                or outer[0]["form"] != "business" or outer[0]["src_fn_group"] != parent
+                or (caller != 0x515320 and cov[caller]["name"].replace(".rs::", "::") != parent)):
+            raise ValueError(f"{vt:#x} 订阅顺序或父方法不符")
+        previous[caller] = sites[0]
+        expected = {hex(pc) for pc in (once, body) if pc in cov}
+        if set(pairs) != (expected or {"—(L空)"}):
+            raise ValueError(f"{body:#x} 事件闭包位置键不符")
+        for pc, sub in ((body, "closure-in-fn"), (once, "vtable-shim")):
+            if pc in cov:
+                if cov[pc]["name"].replace(".rs::", "::") != parent + "::{{closure}}":
+                    raise ValueError(f"{pc:#x} 事件闭包与 527 冲突")
+                continue
+            if pc not in starts or pc in T93_MANUAL_NA:
+                raise ValueError(f"{pc:#x} 事件入口不在可分类范围")
+            info = (f'{caller:#x} {item["consumer"]} 引用 {vt:#x}，'
+                    f'+24 消费入口 {once:#x}，+32 闭包体 {body:#x}')
+            if pc in out:
+                if out[pc]["sub"] != sub or pc not in (0x4b8210, 0x4d8e30):
+                    raise ValueError(f"{pc:#x} 意外的事件入口合并")
+                out[pc]["evid"] += "；" + info
+                continue
+            name = parent + "::{{closure}}" + ("::call_once::{shim:vtable#0}" if pc == once else "")
+            out[pc] = dict(cls=CLS_OTHER, sub=sub, layer="L6-drawer", name=name,
+                           module="src/" + item["module"] + ".rs", attributed="callback",
+                           evid="观测 见 fixtures/drawer_callbacks.tsv，" + info)
+    if set(out) != {0x4b8210, 0x4b8010, 0x4d8e30, 0x4d94f0, 0x500470, 0x4fffb0}:
+        raise ValueError("绘制回调表外入口集合不符")
+    return out
+
+
 def button_entries(ctx, starts, cov, android, entries):
     """Check the original local table references and exclude only out-of-ledger FnOnce shims."""
     _, rips, _ = ctx.index()
     out, outside = {}, set()
     for item in entries:
-        caller, vt, once, body = (int(item["linux_" + k], 16) for k in ("caller", "vt", "once", "body"))
-        parent = "::".join(item[k] for k in ("module", "owner", "method"))
-        lo, hi = ctx.fde_extent(caller)
-        if (lo != caller or not any(lo <= p < hi for p in rips.get(vt, ()))
-                or (ctx.rel.get(vt + 24), ctx.rel.get(vt + 32)) != (once, body)
-                or not all(ctx.fde_extent(pc)[0] == pc for pc in (once, body))
-                or struct.unpack("<QQ", ctx.read(vt + 8, 16)) != (int(item["capture_bytes"]), 8)):
-            raise ValueError(f"{vt:#x} 表引用、捕获布局或入口冲突")
-        peers = android[item["android_body"]]
-        if len(peers) != 1 or peers[0]["form"] != "closure" or any(
-                peers[0][k] != item[k] for k in ("module", "owner", "method")):
-            raise ValueError(f"{body:#x} Android 闭包符号不符")
-        pairs = peers[0]["linux_pair"].removeprefix("K-join:").split(";")
+        parent, caller, vt, once, body, _, pairs = callback_slots(ctx, rips, android, item)
         if hex(body) not in pairs or (once in cov and hex(once) not in pairs):
             raise ValueError(f"{body:#x} Android 行号对照不符")
         if body not in cov or any(cov[pc]["name"].replace(".rs::", "::") != parent + "::{{closure}}"
@@ -1266,6 +1327,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）\n")
         fh.write("# L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。\n")
         fh.write("# L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。\n")
+        fh.write("# L6-drawer 为绘制事件的闭包体和消费适配入口，见 drawer_callbacks.tsv。\n")
         fh.write("# L6-once 为实测闭包表的消费入口，见 button_callbacks.tsv，按编译器适配入口单列。\n")
         fh.write("# L6-callback 为原版调用实参确认的表外闭包，归入父方法，见 campaign_callbacks.tsv。\n")
         fh.write("# layer=L1-t93 的 %d 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；\n"
@@ -3214,6 +3276,9 @@ def cmd_write_diff(old_path, path=None):
             continue
         if n["layer"] == "L6-once":
             add("vtable-shim", a, n["evid"], "fixtures/button_callbacks.tsv")
+        elif n["layer"] == "L6-drawer":
+            add("callback" if n["sub"] == "closure-in-fn" else "vtable-shim",
+                a, n["evid"], "fixtures/drawer_callbacks.tsv")
         elif n["layer"] == "L6-register":
             add("registration", a, n["evid"], "fixtures/room_entries.jsonl")
         elif n["layer"] == "L6-callback":

@@ -1,5 +1,5 @@
-//! Defer the Godot borrow until event dispatch is finished. The plane keeps
-//! its subscriptions when the backend replaces the underlying game client.
+//! Standalone replay and network probes record obstacle events without a scene.
+//! Godot installs its own callbacks in GraphwarPlane::ready.
 
 use std::cell::RefCell;
 use std::rc::Rc;

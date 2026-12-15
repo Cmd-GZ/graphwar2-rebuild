@@ -22,6 +22,7 @@
 | `api.rs` | 内核 → GDScript / JSON 的对外 API（`GW2Rebuild.path_calculate` …） | 原版把"给脚本用"这件事直接交给 Godot 模块反射，没有这一层 | `docs/108` §2.3、`docs/116`、`docs/138`（ODE 口径） |
 | `player_config_file.rs` | 玩家档案的 FileAccess 接缝 trait | 自建测试/宿主接口，不是原版类型；真实 Godot I/O 尚待接入 | `docs/16-client.md` §26.4 |
 | `protocol.rs` | 报文编解码装配层（`Frame` / `parse_message` / `emit_*`） | 原版没有同名模块：它的事件编解码分散在 `graphwar_event.rs` 与各 handler 里（我方还没按那些边界拆） | 线格式来自真实抓包：`docs/07`、`docs/33`、`fixtures/protocol*.jsonl` |
+| `plane_events.rs` | 无场景的回放、网络探针记录三类障碍事件 | 实际场景在 `GraphwarPlane::ready` 注册三个回调 | `docs/06-verification.md` §72 |
 | `broker_runtime.rs` | 目录线程的错误信息和帧统计 | 复原端诊断，连接与房间表由原版模块持有 | `docs/09-network.md` |
 | `broker.rs` | **我们自己的一台** broker（房间列表）服务端 | 原版只有**连** broker 的客户端，没有服务端 | `docs/115` |
 | `rng.rs` | ChaCha12 的重写 | 原版用的是 `rand_chacha` crate（第三方依赖），不是游戏模块 | 状态布局 `docs/53` |

@@ -75,8 +75,8 @@ fn linux_backend_callbacks_cache_expiry_and_all_particles() {
                 let tick = drawer.clone();
                 drawer.borrow_mut().runtime.subscribe(
                     &mut backend,
-                    move |id| info.borrow_mut().pending.push(id),
-                    move || {
+                    move |event| info.borrow_mut().pending.push(EffectRuntime::effect_id(event)),
+                    move |_| {
                         let mut d = tick.borrow_mut();
                         d.steps += d.runtime.on_tick().unwrap_or_default();
                     },

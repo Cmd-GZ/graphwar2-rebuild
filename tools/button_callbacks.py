@@ -10,7 +10,7 @@ import struct
 
 from capstone import Cs, CS_ARCH_ARM64, CS_ARCH_X86, CS_MODE_64, CS_MODE_ARM
 
-from addr_probe import Ctx, SO_DEFAULT
+from addr_probe import Ctx, SO_DEFAULT, maybe_location
 from function_button_oracle import Buttons
 from itch_reference import ROOT, require
 from macos_grid_check import references
@@ -67,7 +67,7 @@ def installed():
 def refs(arm, addr, raw):
     md = Cs(CS_ARCH_ARM64, CS_MODE_ARM) if arm else Cs(CS_ARCH_X86, CS_MODE_64)
     md.detail = True
-    return set(references(md.disasm(raw, addr), arm))
+    return tuple(dict.fromkeys(references(md.disasm(raw, addr), arm)))
 
 
 def slots(read, vt):
@@ -103,6 +103,17 @@ def elf_tables():
             require(vt in local, f'installed {vt:#x} not referenced by {pc:#x}')
             size, once, body = slots(elf.rd, vt)
             require(all(ctx.fde_extent(p)[0] == p for p in (once, body)), f'not an entry at {label}')
+            if key in (ENTRY, SETUP) and n < 4:
+                # Both slots carry a Location for the inlined client request
+                # and one for its enclosing setup closure (16 shared F1 rows).
+                request_line = (190 if key == ENTRY else 206) + 4 * n
+                expected = {f'src/graphwar_setup_control.rs:{line}:{72 if key == ENTRY else 76}',
+                            f'src/graphwar_game_client.rs:{request_line}:26'}
+                for slot in (once, body):
+                    _, hi = ctx.fde_extent(slot)
+                    locations = {loc for ptr in refs(False, slot, elf.rd(slot, hi - slot))
+                                 if (loc := maybe_location(ctx, ptr)) and loc.startswith('src/')}
+                    require(locations == expected, f'{label} {slot:#x} Location mismatch: {locations}')
             member, = [r for r in children if f'{module}.rs:{line}' in r['game_loc'].split(',')]
             entry = int(member['android_addr'], 16)
             # The consumer and its two slots must belong to the same table.
@@ -123,36 +134,48 @@ def method_name(key):
     return f'<{name}>::{method}'
 
 
-def mac_tables(m, rows):
+def mac_tables(m, rows, *, events=False):
     def read(a, size):
         return m.data[a:a + size]
 
     locations = {}
-    for key in PARENTS:
+    for key in dict.fromkeys(r[0] for r in rows):
         outer = method_name(key)
         if key == GENERAL and outer not in m.names:
             outer = method_name(NODE)
         pc = m.one(outer)
         locations[key] = (pc, refs(m.arch == 'arm64', pc, m.span(pc)))
+    used = set()
     result = []
     for key, n, label, size, *_ in rows:
         pc, local = locations[key]
         body_name = method_name(key) + '::{closure#%d}' % n
-        arg = 'graphwarrust::graphwar_event::GraphwarEvent' if key == SETUP and n >= 6 else 'str'
+        # add/destroy use two tables with one shared body on the supplied builds.
+        if events and label == 'destroy_obstacle_event' and body_name not in m.names:
+            body_name = method_name(key) + '::{closure#0}'
+        event = events or (key == SETUP and n >= 6)
+        arg = 'graphwarrust::graphwar_event::GraphwarEvent' if event else 'str'
         shim = f'<{body_name} as core::ops::function::FnOnce<(&{arg},)>>::call_once::{{shim:vtable#0}}'
         once, body = m.one(shim), m.one(body_name)
-        vt, = [v for v in local if 0 < v <= len(m.data) - 40 and v % 8 == 0
-               and struct.unpack_from('<Q', m.data, v + 32)[0] == body]
+        candidates = [v for v in local if 0 < v <= len(m.data) - 40 and v % 8 == 0
+                      and struct.unpack_from('<Q', m.data, v + 32)[0] == body and v not in used]
+        count = 2 if events and label == 'add_obstacle_event' else 1
+        require(len(candidates) == count, f'{m.arch} {label}: unexpected tables {candidates}')
+        vt = candidates[0]
+        used.add(vt)
         require(slots(read, vt) == (size, once, body), f'{m.arch} {label} mismatch')
         result.append((pc, vt, once, body))
     return result
 
 
 def render(history):
-    rows = list(elf_tables())
+    return render_rows(list(elf_tables()), history)
+
+
+def render_rows(rows, history, *, events=False):
     versions = load()[0] if history else {TARGET: images()}
     for version, slices in versions.items():
-        checked = {arch: mac_tables(m, rows) for arch, m in slices.items()}
+        checked = {arch: mac_tables(m, rows, events=events) for arch, m in slices.items()}
         print(f'{version} verified {len(rows)} pairs of named slots in each of {len(checked)} slices')
         if version == TARGET:
             mac = checked

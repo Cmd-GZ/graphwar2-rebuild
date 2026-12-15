@@ -1880,17 +1880,48 @@ impl IControl for GraphwarPlane {
         }
     }
 
-    /// 0x4b7a70 连接 resized 后立即同步尺寸。事件由客户端创建及倒带时
-    /// 的 PlaneEvents 订阅，场景同步时再交给这里，避免 Godot 可变借用重入。
+    /// Linux 0x4b7a70。先同步尺寸，再注册三条只捕获棋盘句柄的回调。
     fn ready(&mut self) {
+        use crate::graphwar_nodes::GraphwarNodes;
+        use crate::graphwar_root_node::GraphwarRootNode;
+
         self.ready_calls += 1;
-        let ((signal, handler), _events) = self.plane.ready_plan();
+        let ((signal, handler), events) = self.plane.ready_plan();
         let callable = self.to_gd().callable(handler);
         let err = self.base_mut().connect(signal, &callable);
         if err != godot::global::Error::OK {
             godot_warn!("GraphwarPlane::ready 连接 {signal} 失败: {err:?}");
         }
         self.on_resized();
+
+        let node = self.to_gd().upcast::<godot::classes::Node>();
+        // 未归属场景的独立绘制探针与动态演示棋盘没有实机后端。
+        if node.get_owner().is_none() {
+            return;
+        }
+        let Some(root) = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
+            node.clone(), "GraphwarRootNode",
+        ).filter(|root| root.is_ancestor_of(&node)) else {
+            return;
+        };
+        let backend = root.bind().backend.clone();
+        self.backend = Some(Rc::downgrade(&backend));
+        self.entity_drawer.bind_mut().set_backend(&backend);
+        let mut backend = backend.borrow_mut();
+        // 0x95e558 / 0x95e580 各有一份捕获，两个表的 +32 都是 0x4b8210。
+        let mut add = self.to_gd();
+        backend.subscribe_to_event(events[0], move |event| {
+            add.bind_mut().obstacle_partial_update_event(event);
+        });
+        let mut destroy = self.to_gd();
+        backend.subscribe_to_event(events[1], move |event| {
+            destroy.bind_mut().obstacle_partial_update_event(event);
+        });
+        // 0x95e5a8 +32 → 0x4b8010。仅重置障碍区域，保留弹道和特效。
+        let mut clear = self.to_gd();
+        backend.subscribe_to_event(events[2], move |_| {
+            gp::reset_partial_updates(&mut clear.bind_mut().plane.partial_updates);
+        });
     }
 
     /// Linux 0x4b83f0。0x4b842b 总是请求重画，0x4b843e 空队列提前返回。
@@ -2029,33 +2060,13 @@ impl GraphwarPlane {
         let data = Arc::clone(&manager.borrow().data);
         Some(data)
     }
-
-    pub(crate) fn sync_obstacle_events(&mut self, events: &[crate::graphwar_event_queue::QueuedEvent]) {
-        for event in events {
-            if matches!(event, crate::graphwar_event_queue::QueuedEvent::ClearObstacles) {
-                // 0x4b8010。清障碍只重置待刷新范围，不能在这里清弹道和特效。
-                gp::reset_partial_updates(&mut self.plane.partial_updates);
-            } else {
-                self.obstacle_partial_update_event(event);
-            }
-        }
-    }
 }
 
 #[godot_api]
 impl GraphwarPlane {
-    /// 控件已经由 init 挂载。这里仅接入后端和当前屏幕的显示参数。
+    /// 控件由 init 挂载，订阅由 ready 建立。这里仅应用播放屏的显示参数。
     #[func]
     pub fn mount_live_drawers(&mut self) -> bool {
-        self.mount_live_drawers_on(None)
-    }
-
-    pub(crate) fn mount_live_drawers_on(&mut self, backend: Option<&Rc<RefCell<GraphwarBackend>>>) -> bool {
-        if let Some(backend) = backend {
-            self.backend = Some(Rc::downgrade(backend));
-            self.entity_drawer.bind_mut().set_backend(backend);
-            self.effect_drawer.bind_mut().set_backend(backend);
-        }
         use godot::classes::control::MouseFilter;
         self.axis_drawer.set_mouse_filter(MouseFilter::IGNORE);
         self.entity_drawer.set_mouse_filter(MouseFilter::IGNORE);

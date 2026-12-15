@@ -6,6 +6,8 @@ import re
 from collections import Counter
 from pathlib import Path
 
+import shared_entries
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -34,6 +36,7 @@ def main():
     types = Counter(r[9] for r in f1)
     pins = Counter(r[5].partition("(")[0] for r in f1)
     shared = [v for v in pins.values() if v > 1]
+    shared_entries.check()
     na = Counter(r[13] for r in coverage)
     excluded = sum(v for k, v in na.items() if k.startswith("na:"))
     n, m = len(coverage), len(f1)

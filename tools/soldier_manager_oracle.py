@@ -9,6 +9,9 @@ snapshot, lookup and removal routines without intercepted game calls.
 
 import struct
 
+from unicorn import UC_HOOK_CODE
+from unicorn.x86_const import UC_X86_REG_RDI, UC_X86_REG_RSI, UC_X86_REG_RDX
+
 from linux_oracle import LinuxOracle, ROOT, fixture_mode, jsonl
 from module_container_oracle import AndroidOracle, MAGIC, a64c
 
@@ -71,7 +74,22 @@ class Table:
 
     def remove(self, entity):
         self.e.wr(self.request, struct.pack('<QI', (1 << 63) | 14, entity))
-        self.e.invoke(0x49d4d4 if self.android else 0x4556d0, self.m, self.request)
+        # Observe the retain specialization, including empty and absent keys.
+        target = 0x468224 if self.android else 0x444fd0
+        args = ((a64c.UC_ARM64_REG_X0, a64c.UC_ARM64_REG_X1, a64c.UC_ARM64_REG_X2)
+                if self.android else (UC_X86_REG_RDI, UC_X86_REG_RSI, UC_X86_REG_RDX))
+        seen = []
+
+        def visit(u, pc, size, data):
+            owners, id_ptr, sender = map(u.reg_read, args)
+            seen.append((owners, self.e.rd(id_ptr, 4), sender, self.e.rq(sender)))
+
+        hook = self.e.uc.hook_add(UC_HOOK_CODE, visit, begin=target, end=target)
+        try:
+            self.e.invoke(0x49d4d4 if self.android else 0x4556d0, self.m, self.request)
+        finally:
+            self.e.uc.hook_del(hook)
+        assert seen == [(self.m + 24, struct.pack('<I', entity), self.m + 8, self.queue)]
         return self.take()
 
 

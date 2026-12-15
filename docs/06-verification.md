@@ -2026,3 +2026,52 @@ done
 cargo test --offline --test lan_broker_live_truth --test setup_control_truth
 cargo test --release --offline --features gdext-bindings --lib room_list_object_matches_the_live_offsets
 ```
+
+## 72. 绘制事件与共享源码落点
+
+### 72.1 订阅时序
+
+〔观测〕[绘制事件表](../fixtures/drawer_callbacks.tsv)记录六张虚表。Linux 执行真实注册代码，替代 Godot 运行时的句柄和引用操作。逐表调用 `+32` 的可复用入口和 `+24` 的消费入口。Android 与四版 Mac 双架构按父方法、局部引用次序、捕获大小和具名闭包交叉检查。跨平台静态核对只覆盖这些关系。
+
+| Linux 父入口 | 事件与虚表 | 复用 / 消费 | 对照结果 |
+|---|---|---|---|
+| `0x4b7a70` | 增加 `0x95e558`、销毁 `0x95e580` | `0x4b8210 / 0x4d8e30` | 两个独立的 24 B 捕获，均追加局部矩形 |
+| 同上 | 清空 `0x95e5a8` | `0x4b8010 / 0x4d94f0` | 以全图矩形替换已有更新 |
+| `0x4e25b0` | 特效 `0x95fb50` | `0x4e2d50 / 0x500470` | 读事件 44 的 `+24` 编号，先后加入 17 和 18 |
+| 同上 | 时钟 `0x95fb78` | `0x4e2a30 / 0x4fffb0` | 进入时钟回调，待处理编号保持不变 |
+| `0x515320` | 后端代理 `0x961fa8` | `0x5153f0 / 0x520100` | 16 B 捕获，按编号取当前处理器，未命中时跳过，消费入口另释放一次强引用 |
+
+〔观测〕棋盘在 `0x4b7cb1 / 0x4b7d67 / 0x4b7e19`、特效在 `0x4e281b / 0x4e28ac` 向 `0x514b40` 注册。特效先在 `0x4e2640` 取根节点，再于 `0x4e26f8 / 0x4e274f` 尝试读取障碍和时钟。两处绘制节点的回调均在原版 `ready` 内注册。
+
+〔观测〕后端 `0x514ca5` 登记时已释放表的可变借用。`0x514e52` 重订阅时保留一个共享借用。两处传给 `0x515320` 的首参均为表的 Rc，其后是可空客户端、名称指针、长度和编号。初始两条登记、空客户端重订阅、打开回放、再次重订阅、追加登记的九次入口强计数依次为 `2,2 / 2,2 / 2,3 / 4,5 / 6`，停用后回到 1。〔推断〕复原端用关联函数接收这份强引用。原返回类型未知，布尔值供复原端检查是否安装。
+
+〔观测〕Android `0x407580` 本体无项目行号，同组闭包 `0x407688` 有 `graphwar_backend.rs:359`，所以父方法组属于 `denom:in`。Linux 在 527 之外新增一个独立 `entry:no-loc`，Android 的 132 组不变。六张表共十个不同的槽入口，其中四个留在原 527，两个闭包体和四个消费入口在 [Linux 全局表](../fixtures/global_triage.tsv) 另列为 `L6-drawer`。
+
+### 72.2 逐地址复核
+
+[共享表](../fixtures/shared_entries.tsv)保留所有共用文件和行号的 F1。当前 31 处共 146 条。`location_module` 是历史行号归属，`recorded_parent` 是按历史落点找到的父方法。`role` 和 `detail` 记录外部证据支持的机器码职责，包括已发现的冲突。
+
+| 类别 | 条数 | 判据 |
+|---|---:|---|
+| 泛型实例 | 65 | 弱调用 39、模块容器 20、客户端取模块 2、节点查询 4。按实参记录，仍共用泛型定义 |
+| 父方法 | 19 | 13 个独立关卡入口、4 个按钮相关入口、特效初始化、士兵移除 |
+| 关卡闭包 | 22 | 按生成器实参及共用入口记录所有关号 |
+| 复用与消费入口 | 22 + 15 | 按按钮、加入房间、绘制和后端的回调表区分。只统计位于共享 F1 内的槽 |
+| 归属表筛选 | 1 | Linux `0x4556f4 → 0x444fd0`、Android `0x49d50c → 0x468224` 都传入管理器 `+24` 的表、编号指针和 `+8` 的队列槽 |
+| 已证伪的历史归属 | 2 | C-23 的参数元数据与方法注册。保留旧记录供追溯，行为归于注册代码 |
+
+〔观测〕准备页八个按钮的两套入口均同时引用 `graphwar_setup_control.rs` 和 `graphwar_game_client.rs`。前者为 263、270、277、284、669、678、687、696 行之一，后者为 190 至 218 行间隔四行的对应请求。历史表选后者作为模块。原版真实虚表和闭包名支持前者作为定义位置。逐行检查覆盖这 16 条，未外推至所有多文件入口。
+
+复跑时先生成当前四份派生台账，再执行以下检查。`shared_entries.py` 只核对同一落点的记录、源码体与已登记证据，原版调用要另跑相应的执行器。
+
+```bash
+P=.reference/venv/bin/python
+"$P" tools/drawer_callbacks.py --history --check
+"$P" tools/button_callbacks.py --history --check
+for t in plane plane_state effect_drawer backend_subscription soldier_manager; do
+    "$P" "tools/${t}_oracle.py" --check
+done
+python3 tools/shared_entries.py --check
+python3 tools/test_shared_entries.py
+"$P" tools/test_global_triage.py
+```

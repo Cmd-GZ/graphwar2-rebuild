@@ -245,10 +245,9 @@ MANUAL = {
                  "「`connect` 里那个 move 闭包的**本体**」⇒ 类型/文件都对；"
                  "原版是**闭包**（匿名类型，无 impl 归属）", "—"),
     "0x444fd0": ("keep", "ok",
-                 "落点 `SoldierTable::handle_entity_removed_event` 注释明写「级联实现」；"
-                 "原版无独立符号名（arm64 未见同名，内联副本）⇒ 没有「原版类型」可对。"
-                 "⚠ `SoldierTable` 不是原版类型名（原版是 `GraphwarSoldierManager`）属**全局类型改名轴**，"
-                 "不是本行挂错", "—"),
+                 "GraphwarSoldierManager::handle_entity_removed_event 调用的 retain 实例。"
+                 "Linux 0x4556f4 和 Android 0x49d50c 传入 +24 的归属表、实体编号和 +8 队列槽。"
+                 "见 tools/soldier_manager_oracle.py", "—"),
     "0x465870": ("keep", "ok",
                  "原版是 `subscribe_to_events_event_handler::{{closure}}`（闭包，匿名类型）；"
                  "T_orig=`GraphwarTargetManager` = 我方 impl ⇒ 类型本来就对", "—"),
@@ -284,7 +283,7 @@ MANUAL = {
 
     "0x4e2d50": ("keep", "ok",
                  "0x4e281b 注册 0x95fb50+32 所指 FnMut，受控原版后端触发 EffectDrawer 的 EffectInfo 回调。"
-                 "只读 tag 44 的 effect_id 入队，实机接在同一类型，见 docs/06 §34", "—"),
+                 "只读 tag 44 的 effect_id 入队，实机回调位于 EffectDrawer::ready 内，见 docs/06 §34、§72", "—"),
 
     "0x4ebbe0": ("keep", "ok", "同名 `MathFunction::simplify_recursive`；T_orig=我方 impl ⇒ 类型对", "—"),
     "0x516450": ("keep", "ok",

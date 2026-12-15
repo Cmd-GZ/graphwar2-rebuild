@@ -680,7 +680,7 @@ mod("graphwar_ad_switch.rs", "graphwar", ("src/graphwar_ad_switch.rs",), "观测
 mod("graphwar_audio_control.rs", "graphwar", ("src/graphwar_audio_control.rs",), "观测",
     "9 函数 + 4 订阅闭包。订阅 effect_info(44，按 +0x20 的 u8 四臂落三槽) / soldier_info(15) / entity_removed(14) / game_state_info(30)；槽 +0x80/90/a0/b0/c0 = explosion/squash/spark/pop/unpop，音量 -15/-15/-15/0/-5 dB；state==1 清待播队列（docs/16 §30）")
 mod("graphwar_backend.rs", "graphwar", ("src/graphwar_backend.rs",), "观测",
-    "Android 18 个方法及 1 个订阅闭包。Linux +0x1d0 配置、+0x1d8 回调表、+0x1e0 内联客户端。0x514d80 重订阅，0x5153f0 按编号取当前回调，见 docs/06 §33。0x515500 / 0x5151b0 装卸 56 字节 Broker，见 docs/09 §4.2。")
+    "Android 18 个方法及 1 个订阅闭包。Linux +0x1d0 配置、+0x1d8 回调表、+0x1e0 内联客户端。0x514d80 每轮只借用登记表一次，0x515320 按编号安装代理，0x5153f0 再查当前回调，见 docs/06 §33、§72。0x515500 / 0x5151b0 装卸 56 字节 Broker，见 docs/09 §4.2。")
 mod("graphwar_button.rs", "graphwar", ("src/graphwar_button.rs",), "观测",
     "6 个方法执行见 tools/graphwar_button_oracle.py。0x4e411d 从父节点找 AnimationRect（ColorRect，+0），+0x18 为另一可选动画句柄，实际来源未知。process 首帧消耗长按分支，见 docs/16 §19")
 mod("graphwar_campaign_control.rs", "graphwar", ("src/graphwar_campaign_control.rs",), "观测",
@@ -758,7 +758,7 @@ mod("graphwar_path_calculator.rs", "graphwar", ("src/graphwar_path_calculator.rs
 mod("graphwar_plane_pos_manager.rs", "graphwar", ("src/graphwar_plane_pos_manager.rs",), "观测",
     "位置表。set_position 发布 PosInfo(26)，载荷由 emit_pos_info 统一写出。原版 24 B 对象的字段与发报链见 docs/16 §47.2")
 mod("graphwar_plane.rs", "graphwar", ("src/graphwar_plane.rs", "src/plane.rs"), "观测",
-    "0x4b7a70 订阅 40/41/39，0x4be3e0 半径先 ceil 后换算，0x4b83f0 无条件重画且每个矩形只调用一次更新。"
+    "0x4b7a70 订阅 40/41/39，三张表共享两对回调入口（docs/06 §72）。0x4be3e0 半径先 ceil 后换算，0x4b83f0 无条件重画且每个矩形只调用一次更新。"
     "tools/plane_oracle.py 核对 35 组矩形与异常、7 组逐帧转发。Godot 调用以外部桩记录，见 docs/16 §23.3")
 mod("graphwar_player_manager.rs", "graphwar", ("src/graphwar_player_manager.rs",), "观测",
     "4/4（旧记 3，add_player 在 x86 被内联、arm64 有独立符号）：player_id -> connection_id；该连接最后一人被删时级联 ConnectionRemoved(6)（docs/10 §15）")
@@ -834,7 +834,7 @@ mod("entity_drawer.rs", "other", ("src/entity_drawer.rs",), "观测",
     "（skin/face/hat 贴图）+ 1 个 RichTextLabel（res://name_label.tscn），懒建缓存于 4 张 HashMap，"
     "由 process 每帧摆位置；draw() 只画准星（3 弧 + 3 箭头）。0x4b347a 按实体取色，视角另从 0x4be6e0 取得，见 docs/16 §23.3、§24")
 mod("effect_drawer.rs", "other", ("src/effect_drawer.rs",), "观测",
-    "0x4e25b0 订阅效果 ID 和 tick，0x4e2f80 查询管理器再补建组。Linux 0x4ea690 / 0x4eb450 "
+    "0x4e25b0 在 ready 中订阅效果 ID 和 tick（docs/06 §72），0x4e2f80 查询管理器再补建组。Linux 0x4ea690 / 0x4eb450 "
     "固定随机输入逐字节核对 56 B 组和 48 B 粒子的已知字段，见 docs/06 §34。现场种子未知")
 mod("axis_drawer.rs", "other", ("src/axis_drawer.rs",), "观测",
     "3 个 pub fn / 24 常量：四档轴模式与全部数值逐条登记（docs/16 §21）")

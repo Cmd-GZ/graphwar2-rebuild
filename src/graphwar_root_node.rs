@@ -4180,7 +4180,6 @@ pub struct GraphwarRootNode {
 
     /// 真场景 `PlayScreen` 内的活体棋盘与函数输入框句柄。
     play_plane: Option<Gd<GraphwarPlane>>,
-    plane_events: crate::_scaffold::plane_events::PlaneEvents,
     play_func_input: Option<Gd<GraphwarFunctionInput>>,
 
     last_disconnect_reason: String,
@@ -4426,12 +4425,7 @@ impl GraphwarRootNode {
             play_screen.clone().upcast::<Node>(),
             "GraphwarPlane",
         ) {
-            plane.bind_mut().mount_live_drawers_on(Some(&self.backend));
-            if self.play_plane.is_none() {
-                self.plane_events = crate::_scaffold::plane_events::PlaneEvents::subscribe(
-                    &mut self.backend.borrow_mut(),
-                );
-            }
+            plane.bind_mut().mount_live_drawers();
             self.play_plane = Some(plane);
         }
         let end_game_pop_up = self.screens.get(Screen::EndGamePopUp.name()).cloned();
@@ -4813,7 +4807,7 @@ impl GraphwarRootNode {
         self.backend.borrow_mut().start_server(self.requested_server_port, cfg);
         let Some(mut client) = LiveGameClient::connect_on(
             self.backend.clone(),
-            self.plane_events.clone(),
+            None,
             LiveClientMode::Campaign {
                 level_key: level_key.to_owned(),
             },
@@ -4905,7 +4899,7 @@ impl GraphwarRootNode {
         );
         let Some(client) = LiveGameClient::connect_on(
             self.backend.clone(),
-            self.plane_events.clone(),
+            None,
             LiveClientMode::MultiplayerHost,
             None,
             true,
@@ -4950,7 +4944,7 @@ impl GraphwarRootNode {
 
         let client = LiveGameClient::connect_on(
             self.backend.clone(),
-            self.plane_events.clone(),
+            None,
             LiveClientMode::MultiplayerJoin,
             Some(addr),
             request_player,
@@ -5001,7 +4995,7 @@ impl GraphwarRootNode {
 
         let client = LiveGameClient::from_replay_on(
             self.backend.clone(),
-            self.plane_events.clone(),
+            None,
             events,
             path,
         );
@@ -5322,10 +5316,8 @@ impl GraphwarRootNode {
             player_names,
             player_colors,
             history,
-            obstacle_ops,
         ) = {
             let client = self.live_client.as_mut().expect("checked above");
-            let obs_ops = client.take_plane_events();
             // 外部观测队列不参与实机调度。
             client.pending_effect_spawns.clear();
             let pending_entries: Vec<PendingFunctionEntry> = client
@@ -5354,7 +5346,6 @@ impl GraphwarRootNode {
                 client.player_names_map(),
                 client.player_colors_map(),
                 client.module::<FunctionHistoryRecorder>().borrow().entries().to_vec(),
-                obs_ops,
             )
         };
 
@@ -5366,7 +5357,6 @@ impl GraphwarRootNode {
                 let mut board = plane.bind_mut();
                 board.begin_live_frame();
                 board.set_axis_mode(i64::from(axis_mode.as_u8()));
-                board.sync_obstacle_events(&obstacle_ops);
             }
             let mut drawer = plane.bind().entity_drawer();
             drawer.bind_mut().sync_live_entities(&entities, overview, show_names, now_tick);
@@ -5782,7 +5772,6 @@ impl INode for GraphwarRootNode {
             requested_server_port: options.server_port,
             live_client: None,
             play_plane: None,
-            plane_events: Default::default(),
             play_func_input: None,
             last_disconnect_reason: String::new(),
             campaign_seed_counter: 0,

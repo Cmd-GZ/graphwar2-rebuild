@@ -64,6 +64,7 @@ linux	end	android	module	owner	method	hard	probe
 0x514ea0	0x514f11	0x407220	graphwar_backend	GraphwarBackend	start_lan_broadcaster	—	tools/lan_lifetime_oracle.py
 0x515140	0x5151b0	0x40745c	graphwar_backend	GraphwarBackend	get_next_clip_checkpoint	—	tools/replay_player_oracle.py
 0x5151b0	0x515319	0x4074f8	graphwar_backend	GraphwarBackend	stop_server_broker_handler	—	tools/broker_lifetime_oracle.py
+0x515320	0x5153e9	0x407580	graphwar_backend	GraphwarBackend	subscribe_to_event_with_id	—	tools/drawer_callbacks.py
 0x515500	0x515585	0x4077bc	graphwar_backend	GraphwarBackend	start_server_broker_handler	—	tools/broker_lifetime_oracle.py
 0x5186c0	0x5187ee	0x498090	graphwar_mode_manager	GraphwarModeManager	new	—	tools/manager_constructor_oracle.py
 0x519100	0x519342	0x40af68	graphwar_name_manager	GraphwarNameManager	new	—	tools/manager_constructor_oracle.py

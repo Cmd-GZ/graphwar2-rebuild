@@ -730,6 +730,54 @@ ANDROID_NAMES = "fixtures/naming_android.tsv"
 ANDROID_SRC = "naming_android"
 CAMPAIGN_SRC = "campaign_callback"
 BUTTON_SRC = "button_callback"
+DRAWER_SRC = "drawer_callback"
+
+
+def drawer_callbacks():
+    """六张事件表，增删障碍物共享两条入口。"""
+    header, *rows = read_rows("fixtures/drawer_callbacks.tsv")
+    entries = [dict(zip(header, row, strict=True)) for row in rows]
+    groups = [
+        ("graphwar_plane", "GraphwarPlane", "ready", 24,
+         ["add_obstacle_event", "destroy_obstacle_event", "clear_obstacles_event"]),
+        ("effect_drawer", "EffectDrawer", "ready", 24, ["effect_info_event", "tick_event"]),
+        ("graphwar_backend", "GraphwarBackend", "subscribe_to_event_with_id", 16, ["event_proxy"]),
+    ]
+    expected = [(mod, owner, name, str(i), con, str(size))
+                for mod, owner, name, size, consumers in groups for i, con in enumerate(consumers)]
+    keys = ("module", "owner", "method", "ordinal", "consumer", "capture_bytes")
+    if [tuple(e[k] for k in keys) for e in entries] != expected:
+        raise ValueError("事件回调缺失、乱序或捕获大小不符")
+    for arch in ("linux_", "android_", "mac_x86_64_", "mac_arm64_"):
+        callers = [int(r[arch + "caller"], 16) for r in entries]
+        vts = {int(r[arch + "vt"], 16) for r in entries}
+        slots = [(int(r[arch + "once"], 16), int(r[arch + "body"], 16)) for r in entries]
+        if (len(set(callers)) != 3 or callers != [callers[0]] * 3 + [callers[3]] * 2 + [callers[5]]
+                or len(vts) != 6 or slots[0] != slots[1] or len({p for pair in slots for p in pair}) != 10):
+            raise ValueError(f"{arch} 事件回调共享关系不符")
+    return entries
+
+
+def overlay_drawers(rows):
+    index = {r["addr"]: r for r in rows}
+    seen = set()
+    for item in drawer_callbacks():
+        parent = "::".join(item[k] for k in ("module", "owner", "method"))
+        for key in ("linux_once", "linux_body"):
+            addr = item[key]
+            if addr not in index:
+                continue
+            seen.add(addr)
+            row = index[addr]
+            name = parent + "::{{closure}}"
+            if row["name_src"].startswith("hyb:"):
+                if addr != "0x4e2d50" or key != "linux_body" or row["name"] != parent:
+                    raise ValueError(f"{addr} 事件闭包父名冲突")
+                row.update(name=name, name_src=DRAWER_SRC)
+            elif row["name"].replace(".rs::", "::") != name:
+                raise ValueError(f"{addr} 事件闭包与表内已有真名不符")
+    if seen != {"0x4e2a30", "0x4e2d50", "0x5153f0", "0x520100"}:
+        raise ValueError("带 Location 的事件回调入口不符")
 
 
 def button_callbacks():
@@ -1202,7 +1250,7 @@ def judge(row, matrix, idx, na=None):
     cands, kind, note = name_candidates(row["name"], row["name_src"])
     v2 = row["name_src"].startswith("v2")
     # T87：`naming_android` 与 `v2*` **同级**（都是真名来源，预注册 §6）⇒ 一起走 P1
-    true_name = v2 or row["name_src"] in (ANDROID_SRC, CAMPAIGN_SRC, BUTTON_SRC)
+    true_name = v2 or row["name_src"] in (ANDROID_SRC, CAMPAIGN_SRC, BUTTON_SRC, DRAWER_SRC)
     hyb = row["name_src"].startswith("hyb")
 
     hit = None
@@ -1497,6 +1545,7 @@ def build(ledger=None, android_names=None):
                 print(f"     {a}  台账 {c}  ← T87 名字 {nm}")
         overlay_campaign(rows)
         overlay_buttons(rows)
+        overlay_drawers(rows)
     matrix = load_matrix()
     idx = SrcIndex()
     out = []

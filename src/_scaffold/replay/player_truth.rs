@@ -123,7 +123,7 @@ fn run(session: Session, through_backend: bool) -> bool {
     NOW.set(Some(now));
     let backend = Rc::new(RefCell::new(GraphwarBackend::new()));
     let events = crate::_scaffold::plane_events::PlaneEvents::subscribe(&mut backend.borrow_mut());
-    let mut client = LiveGameClient::from_replay_on(backend.clone(), events, row_data, None);
+    let mut client = LiveGameClient::from_replay_on(backend.clone(), Some(events), row_data, None);
     let modules = client.remote_host.modules().upgrade().unwrap();
     let mut ticks = 0;
     let mut dispatched = HashMap::<String, u32>::new();

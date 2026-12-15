@@ -679,9 +679,8 @@ pub const READY_SUBSCRIPTIONS: [(&str, u64, u64); 2] = [
 // ===========================================================================
 #[cfg(feature = "gdext-bindings")]
 mod node_class {
-//! 原版 Control。同一文件放置节点与行为。Godot 初始化时由父节点在入树前
-//! 传入后端弱引用，避免在 `add_child` 内递归借用 GraphwarRootNode。
-//! `ready` 的两个闭包各自捕获绘制器，`process` 再查当前客户端。
+//! 原版 Control。场景内的绘制器在子节点 ready 时查找根节点，缓存模块，
+//! 向后端注册两个各自只捕获绘制器的闭包。process 再查当前客户端。
 //! `spawn_effect`、`receive_at`、`step` 和自定义信号只服务独立诊断。
 //!
 //! 对照覆盖七相位、整帧变换与客户端缺席，详见 `docs/06-verification.md` §35。
@@ -827,9 +826,38 @@ impl IControl for EffectDrawer {
     /// Linux `0x4e25b0`。先订阅 effect_info_event，再订阅 tick_event。
     fn ready(&mut self) {
         self.ready_calls += 1;
-        if let Some(backend) = self.backend.as_ref().and_then(Weak::upgrade) {
-            self.subscribe(&mut backend.borrow_mut());
+        use crate::graphwar_nodes::GraphwarNodes;
+        use crate::graphwar_root_node::GraphwarRootNode;
+
+        let node = self.to_gd().upcast::<godot::classes::Node>();
+        // 独立诊断与动态演示棋盘没有场景所有者，继续使用手动时钟。
+        if node.get_parent().and_then(|plane| plane.get_owner()).is_none() {
+            return;
         }
+        let Some(root) = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
+            node.clone(), "GraphwarRootNode",
+        ).filter(|root| root.is_ancestor_of(&node)) else {
+            return;
+        };
+        let backend = root.bind().backend.clone();
+        self.backend = Some(Rc::downgrade(&backend));
+        let mut info = self.to_gd();
+        let mut tick = self.to_gd();
+        self.runtime.subscribe(
+            &mut backend.borrow_mut(),
+            move |event| {
+                // 0x4e2d50。事件 44 的 +24 字段。此处不借用后端或客户端。
+                let id = EffectRuntime::effect_id(event);
+                info.bind_mut().pending_effects.push(id);
+            },
+            move |_| {
+                // 0x4e2a30。只用已缓存的障碍管理器和时钟，忽略事件载荷。
+                let mut drawer = tick.bind_mut();
+                if drawer.runtime.on_tick().is_some() {
+                    drawer.actual_tick_steps += 1;
+                }
+            },
+        );
     }
 
     /// Linux `0x4e2f80`。活体粒子只在 tick 回调和初次构造时积分。
@@ -968,39 +996,6 @@ impl IControl for EffectDrawer {
 }
 
 impl EffectDrawer {
-    pub(crate) fn set_backend(&mut self, backend: &Rc<RefCell<GraphwarBackend>>) {
-        if self.backend.is_some() {
-            return;
-        }
-        self.backend = Some(Rc::downgrade(backend));
-        // A pre-existing child may have received _ready before the plane mounted.
-        if self.ready_calls != 0 {
-            self.subscribe(&mut backend.borrow_mut());
-        }
-    }
-
-    fn subscribe(&mut self, backend: &mut GraphwarBackend) {
-        let mut info = self.to_gd();
-        let mut tick = info.clone();
-        self.runtime.subscribe(
-            backend,
-            move |id| info.bind_mut().on_effect_info_event(id),
-            move || tick.bind_mut().on_tick_event(),
-        );
-    }
-
-    /// Linux `0x4e2d50`。0x95fb50 的 FnMut 槽仅将 tag 44 的 +24 字段入队。
-    fn on_effect_info_event(&mut self, effect_id: u32) {
-        self.pending_effects.push(effect_id);
-    }
-
-    /// Linux `0x4e2a30`。使用上次 ready/process 缓存的 Rc。
-    fn on_tick_event(&mut self) {
-        if self.runtime.on_tick().is_some() {
-            self.actual_tick_steps += 1;
-        }
-    }
-
     fn process_groups(&mut self) {
         if let Some(backend) = &self.backend {
             let backend = backend.upgrade();
@@ -2083,24 +2078,25 @@ pub mod runtime {
             self.clock = Some(modules.get_module().unwrap());
         }
 
-        /// 0x4e281b / 0x4e28ac。两个回调仅访问捕获的绘制器，
-        /// 派发期间 Backend 和 Client 都可能已被独占借用。
+        /// 0x4e26f8 / 0x4e274f 先取模块，0x4e281b / 0x4e28ac 注册两条原生事件。
         pub fn subscribe(
             &mut self,
             backend: &mut GraphwarBackend,
-            mut info: impl FnMut(u32) + 'static,
-            mut tick: impl FnMut() + 'static,
+            info: impl FnMut(&QueuedEvent) + 'static,
+            tick: impl FnMut(&QueuedEvent) + 'static,
         ) {
             if let Some(client) = &backend.client {
                 self.refresh(client);
             }
-            backend.subscribe_to_event(SUBSCRIBED_EVENTS[0], move |event| {
-                let QueuedEvent::EffectInfo { effect_id, .. } = event else {
-                    panic!()
-                };
-                info(*effect_id);
-            });
-            backend.subscribe_to_event(SUBSCRIBED_EVENTS[1], move |_| tick());
+            backend.subscribe_to_event(SUBSCRIBED_EVENTS[0], info);
+            backend.subscribe_to_event(SUBSCRIBED_EVENTS[1], tick);
+        }
+
+        pub fn effect_id(event: &QueuedEvent) -> u32 {
+            let QueuedEvent::EffectInfo { effect_id, .. } = event else {
+                panic!()
+            };
+            *effect_id
         }
 
         pub fn now(&self) -> Option<u32> {
