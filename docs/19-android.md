@@ -144,3 +144,45 @@ python3 tools/macos_symbols.py --check
 python3 tools/macos_symbols.py --find 'AxisDrawer.*::draw|GraphwarSoldierManager>::handle_entity_removed_event'
 python3 tools/test_macos_symbols.py
 ```
+
+## 7. macOS 历史样本
+
+### 7.1. 版本差异
+
+〔逐位〕三份 Steam ZIP 分别保存在 `.reference/macos/history/<版本>/`，原包、通用库和 PCK 的 SHA-256 见 [macos_history.tsv](../fixtures/macos_history.tsv)。目标仍为 §6 的 `.reference/macos/Graphwar_II_macos.zip`。每一行都按本版指纹、Info.plist 和架构核验，不用历史库替换目标库。地址均相对各自版本的对应切片。
+
+〔观测〕下表按 §6 的口径合并两个架构的项目路径。修订号取自库内 `/rustc/<提交>/`，日期取自文件名。旧版 GNU `c++filt` 输出中有省略前导零的 crate 消歧哈希，例如 `core[318a34b566a36fe]::`。归一化只剥去标识符之后、`::` 之前的 1–16 位十六进制方括号，保留数组参数、闭包和泛型。
+
+| 版本 | 包日期 | rustc 路径前缀 | x86_64 起点 | arm64 起点 | 项目路径 | 其中目标版未见 |
+|---|---|---|---:|---:|---:|---:|
+| 2.0.53 | 2026-08-16 | `8bab26f4f` | 13,061 | 12,384 | 833 | 53 |
+| 2.0.54 | 2026-08-19 | `8bab26f4f` | 13,059 | 12,377 | 830 | 53 |
+| 2.0.57 | 2026-08-27 | `88d9e12ae` | 12,640 | 12,500 | 796 | 1 |
+| 2.0.60 | itch.io | `88d9e12ae` | 12,717 | 12,583 | 800 | 0 |
+
+四版并集有 853 条路径，775 条四版共有。[差异表](../fixtures/macos_history_delta.tsv) 列出其余 78 条的八组地址。53 和 54 相对 60 多出的 53 条相同，包括 `GraphwarRootNode::process_replay_button_pressed` 与 `GraphwarReplayPlayer::get_next_clip_checkpoint`。57 多出 `GraphwarRootNode::log`。〔未知〕未见独立符号的原因，要分别核查内联、裁剪、归属和版本变更。
+
+〔观测〕将 [Android 台账](../fixtures/denom_outside.tsv) 的 `denom:in` 365 行与 `implemented/denom:no-loc` 194 行分别按模块、类型、方法名去重，自由函数的类型写 `_`。仅计完整方法或函数，排除嵌套在闭包和其他库泛型参数中的名字。目标版单独命中 277/302 和 127/132 个键，四版合并命中 302/302 和 130/132。余下 `GraphwarCrashReporter::{clear_report,resolve_default_address}`。历史同名只供追查，不据此认定目标版行为、推定 Linux 地址或增加覆盖率。
+
+〔逐位〕四版 macOS PCK 的 692 条路径相同，105 份 `.gdc` 逐一相同。53→54 与 57→60 各只有 `project.binary` 的 `application/config/version` 版本字节变化。54→57 另有 31 份 `.scn` 不同。逐文件核对 `PackedScene` 的 `node_ids` 数组类型、长度与 `node_count`，共 868 个值全部变化，数组之外的字节相同。未据此推定运行中节点引用的行为。
+
+### 7.2. 两条 Linux 严格类型记录
+
+[函数台账](../fixtures/function_coverage.tsv) 的 `0x444fd0` 和 `0x438880` 均靠地址指认，原名栏为 `—`。严格检查把空类型段和实现中的具名 `impl` 比较，结果为 `tight-mismatch`。两项均维持原判，严格同类型数仍为 424。以下补充各自的调用关系。
+
+- 〔观测〕Linux `0x4556d0` 在 `0x4556f4` 调 `0x444fd0`，Android `0x49d4d4` 对应调用 `0x468224`。macOS 53 的 `GraphwarSoldierManager::handle_entity_removed_event` 在 x86_64 `0xc8bf9 → 0xae2c0`、arm64 `0xcca28 → 0x13931c` 调 `HashMap::retain`，泛型参数具名为该方法的 `{closure#0}`。54 同样有 `0x3b6a9 → 0x23e00` 和 `0x39efc → 0x24024`。60 仍有该特化，分别在 `0x1071e0`、`0xa8f80`。〔推断〕Linux 子入口对应携带删除回调的集合遍历，保留在 [士兵管理器](../src/graphwar_soldier_manager.rs) 的 `owners.retain` 内。
+- 〔观测〕Linux `0x518377 → 0x45a340`，后者在 `0x45a41e` 调 `0x439e80`，`0x43b101` 引用指向 `0x438880` 的 `0x9bb940` 槽。macOS 60 的 `GraphwarClientConnectionHandler::connect` 在 x86_64 `0x378de → 0x2bd20`、arm64 `0x14db20 → 0x145894` 调 `spawn_unchecked`，类型参数是 `connect::{closure#0}`。Linux 对拍分开拦截线程创建、用捕获的环境执行工作入口，未运行宿主线程调度。〔推断〕[连接处理器](../src/graphwar_client_connection_handler.rs) 的 `connect_thread` 表达该闭包。原源码是否另有同名方法仍未知。
+
+### 7.3. 复核
+
+在各历史版本目录保留与 ZIP 相同的 `Graphwar.app` 层级，供 LLVM 独立比对起点和符号地址。`--find` 也搜索标准库泛型特化。
+
+```bash
+python3 tools/macos_symbols.py --check
+python3 tools/macos_history.py --check
+python3 tools/macos_history.py --find 'handle_entity_removed_event|GraphwarClientConnectionHandler>::connect'
+python3 tools/test_macos_history.py
+.reference/venv/bin/python tools/ptr_slots.py 0x3c2530 0x438880 0x444fd0
+.reference/venv/bin/python tools/soldier_manager_oracle.py --check
+.reference/venv/bin/python tools/client_connection_oracle.py --check
+```

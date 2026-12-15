@@ -22,6 +22,11 @@ CPU = {"x86_64": 0x01000007, "arm64": 0x0100000C}
 def slices(path=MAC / DYLIB):
     blob = path.read_bytes()
     require(fingerprint(blob) == expected("macos")[DYLIB], "unexpected macOS Rust library")
+    return fat_slices(blob)
+
+
+def fat_slices(blob):
+    """Read the two slices of a verified universal dylib."""
     require(struct.unpack_from(">II", blob) == (0xCAFEBABE, 2), "expected universal binary")
     result = {}
     for i in range(2):
@@ -45,7 +50,13 @@ def demangle(symbols):
     require(len(decoded) == len(symbols) and not any(s.startswith("_R") for s in decoded)
             and any("graphwarrust[" in s for s in decoded),
             "need GNU c++filt with Rust v0 demangling")
-    return [re.sub(r"(?<=\w)\[[0-9a-f]{16}\]", "", s) for s in decoded]
+    return [normalize_path(s) for s in decoded]
+
+
+def normalize_path(path):
+    # Older v0 symbols can print without leading zeroes, e.g. core[318a34b566a36fe].
+    # Keep array bounds and any bracketed text outside the path segment.
+    return re.sub(r"(?<=\w)\[[0-9a-f]{1,16}\](?=::)", "", path)
 
 
 class Mach:
