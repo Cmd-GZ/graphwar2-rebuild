@@ -3,7 +3,7 @@
 
 ## 为什么需要它
 
-x86 目标版是 **stripped** 的，而 `docs/07` §7 里那张 72 条「名字 → 判别值」全表
+x86 目标版是 **stripped** 的，而 `docs/07-protocol.md` §2 里那张 72 条「名字 → 判别值」全表
 是从 **名字分派函数** `0x3d38f0` 反推的 —— 那条路径拿不到 `VersionInfo` /
 `GameHeartbeat`，因为它们在 `0x3d38f0` 里**没有分支**（缺口 A）。
 
@@ -34,7 +34,7 @@ br    x11
 ⇒ **表的下标就是判别值**，每个臂就是「序列化该变体」的调用。把每个臂（或其直接被调的
 outlined 函数）里写出的 `(名字指针, 名字长度)` 读出来，就是 `判别值 → 变体名`。
 
-这条路径**完全不经过名字分派表**，因此与 `docs/07` §7 的 72 条是**独立证据**；
+这条路径**完全不经过名字分派表**，因此与 `docs/07-protocol.md` §2 的 72 条是**独立证据**；
 两者在交集上必须一致 —— `--verify` 把这一点当硬断言。
 
 ## 只需要四个 AArch64 编码
@@ -45,14 +45,13 @@ LDRH-reg / BR / MOVZ / BL / B 九种指令；遇到不认识的指令就跳过�
 
 ## 用法
 
-    ../.venv/bin/python tools/event_tags_arm64.py            # 74 条全表
-    ../.venv/bin/python tools/event_tags_arm64.py --verify   # 自校验；失败退出码 1
-    ../.venv/bin/python tools/event_tags_arm64.py --json
-    ../.venv/bin/python tools/event_tags_arm64.py --so PATH  # 指定 so
+    .reference/venv/bin/python tools/event_tags_arm64.py            # 74 条全表
+    .reference/venv/bin/python tools/event_tags_arm64.py --verify   # 自校验；失败退出码 1
+    .reference/venv/bin/python tools/event_tags_arm64.py --json
+    .reference/venv/bin/python tools/event_tags_arm64.py --so PATH  # 指定 so
 
-arm64 so 的默认位置：`.rea-work/apk/arm64/lib/arm64-v8a/libgraphwarrust.so`
-（从 `Graphwar II_1.0.apks` 里解 `split_config.arm64_v8a.apk` 得到）。
-不在就设 `GW2_ARM64_SO`，或用 `--so`。
+arm64 so 默认取 `.reference/steam/android-2.0.60/libgraphwarrust.so`，
+可用 `--so` 或 `GW2_ARM64_SO` 覆盖，兼容旧的 `.rea-work/apk` 样本路径。
 """
 
 import argparse
@@ -334,7 +333,7 @@ def camel(snake):
     return "".join(p.capitalize() for p in snake.split("_"))
 
 
-# docs/07 §7.2 的 72 条（snake_case → 判别值）。
+# docs/07-protocol.md §2 的 72 条（snake_case → 判别值）。
 KNOWN_TAGS_SNAKE = {
     "tick_event": 0, "tick_request_event": 1, "tick_reply_event": 2, "subscribe_event": 3,
     "new_connection_request_event": 4, "new_connection_event": 5,
@@ -379,6 +378,10 @@ def find_so(explicit):
     if env and os.path.isfile(env):
         return env
     here = os.path.dirname(os.path.abspath(__file__))
+    sample = os.path.join(os.path.dirname(here), ".reference", "steam",
+                          "android-2.0.60", "libgraphwarrust.so")
+    if os.path.isfile(sample):
+        return sample
     p = here
     for _ in range(8):
         for rel in (".rea-work/apk/arm64/lib/arm64-v8a/libgraphwarrust.so",):
@@ -411,7 +414,7 @@ def verify(res):
         notes.append(f"②缺口 A：63 = {var[63]['name']}，65 = {var[65]['name']}（"
                      f"臂 0x{var[63]['arm']:x} / 0x{var[65]['arm']:x}）")
 
-    # ③ 与 docs/07 §7 的 72 条独立证据对账（snake_case → CamelCase）。
+    # ③ 与 docs/07-protocol.md §2 的 72 条独立证据对账（snake_case → CamelCase）。
     bad = []
     for snake, tag in KNOWN_TAGS_SNAKE.items():
         want = camel(snake)

@@ -1134,11 +1134,11 @@ impl GraphwarBackend {
             return false;
         };
         // 0x3d469a..0x3d46ad 对未知名字触发 explicit panic。
-        client.subscribe_to_event(name, move |event| {
+        client.subscribe_to_event(name, Box::new(move |event| {
             if let Some((_, callback)) = subscriptions.borrow_mut().get_mut(&id) {
                 callback(event);
             }
-        });
+        }));
         true
     }
 

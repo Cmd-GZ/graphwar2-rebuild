@@ -5,7 +5,7 @@ use gw2_rebuild::events::{
 };
 use gw2_rebuild::graphwar_life_manager::LifeState;
 
-/// 名字 → 判别值全表（`docs/114` §3，逐条来自 `0x3d38f0`）。
+/// 名字和判别值见 `docs/07-protocol.md`，逐条来自 `0x3d38f0`。
 /// 每行左边是 `.rodata`/立即数里重建出的名字，右边是该分支 `mov $N,%ebx`
 /// 的立即数（注释里是相等测试的地址）。
 const MEASURED: &[(&str, u16)] = &[
@@ -105,8 +105,7 @@ fn dispatch_name_to_discriminant_is_pinned() {
 
 #[test]
 fn discriminants_are_sparse_and_sorted() {
-    // 判别值不是 0..N 的稠密编号：63 / 65 缺号（全 .text 没有 tag 63/65），
-    // 74 只出现一次（0x3d3660）且名字未知，不占本枚举的号。
+    // 订阅名缺 63 和 65。两个变体仍可入队，74 是空队列的返回值。
     let tags: Vec<u16> = MEASURED.iter().map(|(_, t)| *t).collect();
     for w in tags.windows(2) {
         assert!(w[0] < w[1], "实测表必须按判别值严格递增：{w:?}");
@@ -163,4 +162,98 @@ fn life_state_two_tables() {
 fn unknown_soldier_is_not_assumed() {
     let s = LifeState::default();
     assert_eq!(s.get_alive(42), None); // 不默认存活，也不默认死亡
+}
+
+// tools/event_handler_oracle.py runs these names and these event bodies on the
+// actual Linux, Windows, Android and macOS dispatchers. A tag alone cannot
+// exercise the nonnegative GameInfo head or heap-backed string variants.
+#[test]
+fn original_names_select_the_corresponding_typed_payloads() {
+    use gw2_rebuild::_scaffold::id_probe::IdProbe;
+    use gw2_rebuild::graphwar_event::GraphwarEvent;
+    use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
+    use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
+    use std::{cell::RefCell, rc::Rc};
+
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut handler = GraphwarEventHandler::new(queue.clone());
+    assert_eq!(Rc::strong_count(&queue), 2);
+    let ids = IdProbe::install(1);
+    let delivered = Rc::new(RefCell::new(Vec::new()));
+    for &(name, tag) in MEASURED.iter().chain([&MEASURED[0], &MEASURED[0]]) {
+        let out = delivered.clone();
+        let source = Rc::downgrade(&queue);
+        handler.subscribe_to_event(name, Box::new(move |event| {
+            assert!(source.upgrade().unwrap().try_borrow_mut().is_ok());
+            assert_eq!(event.wire_tag(), tag);
+            out.borrow_mut().push(event.serialize().unwrap());
+        }));
+    }
+    assert_eq!(ids.cursor(), 75);
+    assert_eq!(handler.subscriber_ids("tick_event"), [1, 73, 74]);
+    assert_eq!(handler.subscribers().len(), 72);
+
+    let events: Vec<Vec<u8>> = include_str!("../fixtures/event_layout_truth.jsonl")
+        .lines()
+        .map(|line| {
+            let row: serde_json::Value = serde_json::from_str(line).unwrap();
+            row["event"].as_str().unwrap().as_bytes().to_vec()
+        })
+        .collect();
+    let expected: Vec<_> = [events[0].clone(), events[0].clone()]
+        .into_iter()
+        .chain(MEASURED.iter().map(|&(_, tag)| events[usize::from(tag)].clone()))
+        .collect();
+    for staged in [false, true] {
+        delivered.borrow_mut().clear();
+        queue.borrow_mut().set_buffering(staged);
+        for raw in &events {
+            queue.borrow_mut().add_event(GraphwarEvent::deserialize(raw).unwrap());
+        }
+        if staged {
+            handler.process_events();
+            assert!(delivered.borrow().is_empty());
+            assert_eq!(queue.borrow().staged_len(), 74);
+            queue.borrow_mut().send_buffer();
+        }
+        handler.process_events();
+        assert_eq!(*delivered.borrow(), expected);
+        assert!(queue.borrow().is_empty());
+        assert_eq!(queue.borrow().is_buffering(), staged);
+    }
+    drop(handler);
+    assert_eq!(Rc::strong_count(&queue), 1);
+    assert_eq!(Rc::weak_count(&queue), 0);
+}
+
+#[test]
+fn invalid_subscriptions_abort_before_id_allocation_and_borrow_conflicts_abort_in_the_pump() {
+    use gw2_rebuild::_scaffold::id_probe::IdProbe;
+    use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
+    use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::{cell::RefCell, rc::Rc};
+
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut handler = GraphwarEventHandler::new(queue.clone());
+    let ids = IdProbe::install(1);
+    for name in [
+        "", "tick", "tick_evenx", "Tick_event", "tick_event\0", &"x".repeat(35),
+        "game_heartbeat_event", "version_info_event", "名字_event",
+    ] {
+        assert!(Event::from_dispatch_name(name).is_none());
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            handler.subscribe_to_event(name, Box::new(|_| {}));
+        }));
+        assert!(result.is_err(), "{name:?}");
+        assert_eq!(ids.cursor(), 1);
+        assert!(handler.subscribers().is_empty());
+    }
+    let read = queue.borrow();
+    assert!(catch_unwind(AssertUnwindSafe(|| handler.process_events())).is_err());
+    drop(read);
+    let write = queue.borrow_mut();
+    assert!(catch_unwind(AssertUnwindSafe(|| handler.process_events())).is_err());
+    drop(write);
+    handler.process_events();
 }

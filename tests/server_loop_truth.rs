@@ -43,7 +43,7 @@ impl Clock {
         assert_eq!(self.ids.as_ref().unwrap().cursor(), 89);
         for &(name, _) in DISPATCH_NAME_TAGS {
             let events = self.events.clone();
-            assert!(data.event_handler.subscribe_to_payload(name, move |e| {
+            data.event_handler.subscribe_to_event(name, Box::new(move |e| {
                 events.borrow_mut().push(serde_json::to_value(e).unwrap());
             }));
         }

@@ -31,7 +31,7 @@ fn resend_and_removal_preserve_every_defined_event_field() {
     for line in include_str!("../fixtures/manager_callback_truth.jsonl").lines() {
         let case: Case = serde_json::from_str(line).unwrap();
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+        let mut handler = GraphwarEventHandler::new(queue.clone());
         let targets = GraphwarTargetManager::new(&mut handler, queue.clone(), Default::default());
         let effects =
             GraphwarEntityEffectManager::new(&mut handler, queue.clone(), Default::default());

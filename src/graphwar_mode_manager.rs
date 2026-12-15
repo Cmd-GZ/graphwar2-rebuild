@@ -292,11 +292,9 @@ impl GraphwarModeManager {
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         let caller = self.self_weak.clone();
-        assert!(
-            handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0], move |_| {
-                WeakCaller::call_0(caller.clone(), Self::send_all_info_events);
-            })
-        );
+        handler.subscribe_to_event(SUBSCRIBED_EVENTS[0], Box::new(move |_| {
+            WeakCaller::call_0(caller.clone(), Self::send_all_info_events);
+        }));
     }
 
     /// 独立测试用的模式快照，与实机的共享队列隔离。
@@ -382,7 +380,7 @@ mod tests {
     #[test]
     fn new_registers_the_single_observed_subscription() {
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+        let mut handler = GraphwarEventHandler::new(queue.clone());
         let m = GraphwarModeManager::new(&mut handler, queue.clone(), Weak::new());
         assert_eq!(handler.subscriber_count("new_connection_event"), 1);
         assert!(queue.borrow().is_empty());
@@ -394,14 +392,14 @@ mod tests {
             "function_mode_info_event",
             "time_mode_info_event",
         ] {
-            assert!(handler.subscribe_to_event(name));
+            handler.subscribe_to_event(name, Box::new(|_| {}));
         }
 
         queue
             .borrow_mut()
             .add_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 8 }));
         assert_eq!(
-            handler.process_events(),
+            handler.process_observed(),
             [
                 Event::NewConnection,
                 Event::AxisModeInfo,
@@ -413,7 +411,7 @@ mod tests {
         queue
             .borrow_mut()
             .add_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 9 }));
-        assert_eq!(handler.process_events(), [Event::NewConnection]);
+        assert_eq!(handler.process_observed(), [Event::NewConnection]);
     }
 
     #[test]

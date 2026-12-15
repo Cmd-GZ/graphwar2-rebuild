@@ -701,7 +701,7 @@ mod("graphwar_effect_manager.rs", "graphwar", ("src/graphwar_effect_manager.rs",
 mod("graphwar_entity_effect_manager.rs", "graphwar", ("src/graphwar_entity_effect_manager.rs",), "观测",
     "3 + 内联 set_entity_effect。登记表 = u32->u8 的 entity_effect_map（全库唯一，桶距 8）；**死亡特效照抄出生登记**：execute_results 用 effect_type=map[entity_id]，查不到就一条都不发（0x4a8c38）=> Ash/Death 的分界在出生登记处，正是 docs/141 那 19 例的成因（docs/16 §32）")
 mod("graphwar_event_handler.rs", "graphwar", ("src/graphwar_event_handler.rs",), "观测",
-    "0x3d38f0 解析订阅名，0x3d4e15 分配 ID。0x3d3630 经两层哈希桶派发 FnMut(&GraphwarEvent)，回调时主队列借用已归还。历史订阅已接入，其他管理器仍有手动分派，见 docs/06 §10")
+    "Windows RVA 0x136090 接管队列 Rc。Linux 0x3d38f0 识别 72 个订阅名，0x3d4e15 分配 ID。0x3d3630 归还队列借用后按判别值及编号派发 FnMut(&GraphwarEvent)，见 docs/06 §109")
 mod("graphwar_event.rs", "graphwar", ("src/graphwar_event.rs", "src/events.rs"), "观测",
     "0x5041b0 → 0x504500。74 个变体、124 个字段偏移和 72 B 事件，见 docs/06 §28–29。GameInfo 首字为字符串容量，其他变体首字为高位加编号。")
 mod("graphwar_function_evolutionator.rs", "graphwar", ("src/graphwar_function_evolutionator.rs",), "观测",
@@ -857,7 +857,7 @@ mod("backtracer.rs", "other", ("src/backtracer.rs",), "观测",
 mod("function_token.rs", "other", ("src/function_token.rs",), "逐位",
     "FunctionToken::new 0x47fd60 / 0x3c0da0，42 个片段的 tag 与常量位逐一对拍，含无效值 20。0x47ffb0 / 0x3c10fc 给出 20 个枚举名和 CONST 的 f64 载荷，见 docs/06 §40。Windows RVA 0x4a330 precedes 比较全部 400 对变体，见 §41。完整公式另受 77 B 正则限制，见 docs/03 §2")
 mod("graphwar_event_queue.rs", "graphwar", ("src/graphwar_event_queue.rs",), "观测",
-    "0x3d3530 按 +0x38 分流。0x3d3410 克隆暂存事件到主队尾，清暂存且保留开关。0x4671e1 经重定位槽调用，见 docs/16 §30.5")
+    "0x3d3530 按 +0x38 分流。0x3d3410 克隆暂存事件到主队尾，清暂存且保留开关。Windows 0x18cac0 出队，空时首字为高位加 74。见 docs/06 §108–109")
 mod("graphwar_game_info.rs", "graphwar", ("src/graphwar_game_info.rs",), "观测",
     "九字段 GameInfo 复用同一 serde 类型。0x5060d0 键序，0x5041b0 的 +24 地址、+56 人数与 5 个枚举的位置均已复核，见 docs/06 §29。")
 mod("graphwar_player_config.rs", "graphwar", ("src/graphwar_player_config.rs",), "观测",

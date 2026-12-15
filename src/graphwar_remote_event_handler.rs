@@ -1343,7 +1343,7 @@ fn assemble_dispatch_modules(
     use crate::graphwar_module_container::GraphwarModuleContainer;
     use crate::graphwar_tick_handler::GraphwarTickHandler;
 
-    let mut handler = crate::graphwar_event_handler::GraphwarEventHandler::with_queue(event_queue.clone());
+    let mut handler = crate::graphwar_event_handler::GraphwarEventHandler::new(event_queue.clone());
     let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
     modules.borrow_mut().add_module(GraphwarTickHandler::new(&mut handler, event_queue.clone()));
     crate::graphwar_game_client::register_game_modules(

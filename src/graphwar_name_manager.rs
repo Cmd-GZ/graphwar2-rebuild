@@ -263,11 +263,11 @@ impl GraphwarNameManager {
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         let replay = self.self_weak.clone();
-        assert!(handler.subscribe_to_payload(SUBSCRIPTIONS[0].name, move |_| {
+        handler.subscribe_to_event(SUBSCRIPTIONS[0].name, Box::new(move |_| {
             WeakCaller::call_0(replay.clone(), Self::send_all_info_events);
         }));
         let removed = self.self_weak.clone();
-        assert!(handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
+        handler.subscribe_to_event(SUBSCRIPTIONS[1].name, Box::new(move |event| {
             WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
         }));
     }
@@ -372,7 +372,7 @@ mod inline_tests {
     #[test]
     fn new_registers_the_two_subscriptions() {
         let m = GraphwarNameManager::default();
-        let mut handler = GraphwarEventHandler::new();
+        let mut handler = GraphwarEventHandler::default();
         let bound = GraphwarNameManager::new(&mut handler, Default::default(), Default::default());
         assert_eq!(std::rc::Rc::weak_count(&bound), 3);
         assert_eq!(handler.subscriber_count("new_connection_event"), 1);

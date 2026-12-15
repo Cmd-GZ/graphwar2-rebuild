@@ -259,7 +259,7 @@ impl FunctionHistoryRecorder {
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         let caller = self.self_weak.clone();
         // 0x3f115a → 闭包 0x3f1080 → WeakCaller::call 0x3d2520。
-        assert!(handler.subscribe_to_payload(SUBSCRIPTION_NAME, move |event| {
+        handler.subscribe_to_event(SUBSCRIPTION_NAME, Box::new(move |event| {
             WeakCaller::call(caller.clone(), Self::handle_function_fire_event, event);
         }));
     }
@@ -346,7 +346,7 @@ mod inline_tests {
     #[test]
     fn none_does_not_need_a_container_and_a_dropped_subscriber_is_skipped() {
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let mut handler = GraphwarEventHandler::with_queue(Rc::clone(&queue));
+        let mut handler = GraphwarEventHandler::new(Rc::clone(&queue));
         let recorder = FunctionHistoryRecorder::new(&mut handler, Rc::clone(&queue), Weak::new());
         let weak = Rc::downgrade(&recorder);
         let event = |corrected_function| GraphwarEvent::FunctionInfo(ge::FunctionInfoEvent {
@@ -365,7 +365,7 @@ mod inline_tests {
     #[test]
     #[should_panic(expected = "expected FunctionInfo")]
     fn direct_call_with_fire_instead_of_info_panics() {
-        let mut handler = GraphwarEventHandler::new();
+        let mut handler = GraphwarEventHandler::default();
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
         let recorder = FunctionHistoryRecorder::new(&mut handler, queue, Weak::new());
         recorder

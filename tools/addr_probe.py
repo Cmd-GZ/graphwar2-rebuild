@@ -475,9 +475,8 @@ def cmd_jt(ctx, a, base=None, owner=None):
 #                   投票的函数里 ⇒ 必须仍记 tag 1，**不许**冒出 tag 3
 TAG_SENTINEL = 0x7fffffffffffffff
 TAG_BASE = 0x8000000000000000
-# 形态④ 判出来的判别值上界：`GraphwarEvent` 只有 0..=73，这里留到 0x7f —— 实测有一处
-# `0x3d3656 add rdx, 0x4a`（= 74，graphwar_event_handler.rs 里的 SwissTable 探针，
-# 是否真是 GraphwarEvent 判别值**未证**），宁可多记一个桶也不静默丢掉。
+# 形态④ 保留至 0x7f，供复查超界常量。0x3d3656 构造的高位加 74 表示队列空，
+# 实际事件只占 0..=73。见 docs/07-protocol.md §2。
 TAG_N_MAX = 0x7f
 
 

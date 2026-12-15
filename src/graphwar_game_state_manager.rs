@@ -452,7 +452,7 @@ impl GraphwarGameStateManager {
         macro_rules! subscribe {
             ($index:literal, $method:ident) => {{
                 let caller = self.self_weak.clone();
-                assert!(handler.subscribe_to_payload(SUBSCRIBED_EVENTS[$index].name, move |event| {
+                handler.subscribe_to_event(SUBSCRIBED_EVENTS[$index].name, Box::new(move |event| {
                     WeakCaller::call(caller.clone(), Self::$method, event);
                 }));
             }};
@@ -2493,7 +2493,7 @@ mod inline_tests {
     #[test]
     fn all_seven_handlers_register_and_drop_with_the_manager() {
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::default()));
-        let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+        let mut handler = GraphwarEventHandler::new(queue.clone());
         let manager = GraphwarGameStateManager::new(&mut handler, queue.clone(), Weak::new(), true);
         for sub in SUBSCRIBED_EVENTS {
             assert!(sub.landed);

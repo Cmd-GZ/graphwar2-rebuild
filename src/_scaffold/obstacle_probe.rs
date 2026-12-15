@@ -27,7 +27,7 @@ impl ObstacleTable {
     }
 
     pub fn with_queue(queue: Rc<RefCell<GraphwarEventQueue>>) -> Self {
-        let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+        let mut handler = GraphwarEventHandler::new(queue.clone());
         let manager = GraphwarObstacleManager::new(&mut handler, queue, Weak::new());
         Self { manager, handler }
     }

@@ -1,4 +1,4 @@
-//! 联机事件枚举：判别值**已按真二进制逐条解出**（`docs/114`）。
+//! 事件编号对照表（`docs/07-protocol.md` §2）。实际队列与回调使用 `GraphwarEvent`。
 //!
 //! ## 判别值从哪来
 //!
@@ -11,8 +11,8 @@
 //! 2. 17 条会顺手拼一个 `Event` 前缀的分支里，写进 `+0` 的 tag word
 //!    `0x8000000000000000 | N` 与 `%ebx` **完全相等**（17/17）。
 //!
-//! 复现：`../.venv/bin/python tools/event_tags.py`。逐条证据地址见 `docs/114` §3
-//! 与 `DISPATCH_NAME_TAGS` 的生成口径（那是「拿名字跟常量比」的那条指令）。
+//! 复现命令为 `.reference/venv/bin/python tools/event_tags.py`。各平台动态投递见
+//! `tools/event_handler_oracle.py` 与 `docs/06-verification.md` §109。
 //!
 //! ## ⚠️ 旧版本的「顺序 = `.rodata` 变体名表的位置」是错的
 //!
@@ -33,19 +33,16 @@
 //! `EntityEffectInfo`、`NameInfo`、`ClearBansRequest` 等变体，所以「位置」根本不是编号。
 //! **旧编号整体作废**；`tests/events.rs` 原先那两条「连续 0..=32」的断言也一起作废。
 //!
-//! ## 判别值不上线（这条仍然成立）
+//! ## 事件编号仅供内部查询
 //!
-//! 线上走的是 serde 的**外部标签 JSON**（`{"NameInfo":{…}}`），事件被写成
-//! `{变体名: 字段}`。判别值既不出现在线路，也不出现在 replay 里
-//! （`docs/96` §4，380 份 replay 佐证）。⇒ 本文件的编号是**内部保真**，
-//! 改它**不会**改变任何线格式；补事件仍然只需要「名字 + 字段」。
+//! 线上与回放都用 serde 的外部标签 JSON（`{"NameInfo":{…}}`），见 `docs/07-protocol.md` §1。
 //!
 //! ## 枚举现在是完整的 74 个（2026-11-07 收口）
 //!
 //! **`enum Event` 恰好 74 个变体，判别值 `0..=73`，一个不缺。**
 //! 曾经缺的 `63` / `65` 已定死：`GameHeartbeat = 63`、`VersionInfo = 65`。
 //!
-//! 两条**独立机制**互校（`docs/07` §5.1，各 72/72 全中）：
+//! 两条**独立机制**互校（`docs/07-protocol.md` §2，各 72/72 全中）：
 //! ① x86 侧 `.data.rel.ro 0x961608` 的 serde `VARIANTS` 表（长度 74 来自
 //!    `unknown_variant` 的 `mov ecx,0x4a`；元素 `(ptr,len)` 全在 `R_X86_64_RELATIVE` 里，
 //!    **文件里是 0**，所以直读/`strings` 都拿不到）；
@@ -78,7 +75,7 @@ pub use crate::graphwar_event_handler::{DISPATCH_NAME_TAGS, NAMED_VARIANT_COUNT}
 
 /// 联机事件枚举。
 ///
-/// 判别值 = `0x3d38f0` 里 `mov $N,%ebx` 的立即数（`docs/114` §3 全表）。
+/// 72 个订阅名的编号见 `0x3d38f0` 中 `mov $N,%ebx` 的立即数。另两项见模块文档。
 /// **现在连续了**：74 个变体覆盖 `0..=73`（63/65 已于 2026-11-07 定死，见模块文档）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]
@@ -209,7 +206,7 @@ pub enum Event {
     ColorInfo = 61,
     /// `game_info_event`
     GameInfo = 62,
-    /// 心跳/保活。**判别值 63 已在 2026-11-07 定死**（`docs/07` §5.1）：
+    /// 心跳/保活。**判别值 63 已在 2026-11-07 定死**（`docs/07-protocol.md` §2）：
     /// x86 侧 `.data.rel.ro 0x961608` 的 serde `VARIANTS` 表 `[63]`、
     /// 与 arm64 侧 `GraphwarEvent::serialize`(`0x4695ac`) 的跳转表(`0x19e770`) `[63]` 臂
     /// （写 len 13 的 `"GameHeartbeat"`）两条独立机制互校 72/72。
@@ -236,7 +233,7 @@ pub enum Event {
     ClearBansRequest = 73,
 }
 
-/// `enum Event` 的**全部 74 个变体**，按判别值升序（2026-11-07 定死，`docs/07` §5.1）。
+/// `enum Event` 的**全部 74 个变体**，按判别值升序（2026-11-07 定死，`docs/07-protocol.md` §2）。
 ///
 /// 用途：不经过 `DISPATCH_NAME_TAGS` 也能校验"某个判别值是否存在于枚举里"——
 /// 这很重要，因为 `GameHeartbeat`(63) 与 `VersionInfo`(65) **没有** `*_event` 派发名。
@@ -265,7 +262,7 @@ pub const ALL_VARIANTS: [Event; VARIANT_COUNT] = [
 impl Event {
     /// 判别值（`0x3d38f0` 里 `mov $N,%ebx` 的立即数）。
     ///
-    /// **不要**把它写到线上去：线上是外部标签 JSON，没有数值判别值（`docs/96` §4）。
+    /// **不要**把它写到线上去：线上是外部标签 JSON，没有数值判别值（`docs/07-protocol.md` §1）。
     pub const fn wire_tag(self) -> u16 {
         self as u16
     }

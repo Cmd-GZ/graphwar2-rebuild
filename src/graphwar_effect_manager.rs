@@ -245,7 +245,7 @@ impl GraphwarEffectManager {
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         let tick = self.self_weak.clone();
-        assert!(handler.subscribe_to_payload(Self::SUBSCRIPTION, move |_| {
+        handler.subscribe_to_event(Self::SUBSCRIPTION, Box::new(move |_| {
             WeakCaller::call_0(tick.clone(), Self::tick);
         }));
     }
@@ -345,7 +345,7 @@ mod event_flow_tests {
     #[test]
     fn new_registers_the_single_observed_subscription() {
         let m = GraphwarEffectManager::default();
-        let mut handler = GraphwarEventHandler::new();
+        let mut handler = GraphwarEventHandler::default();
         let bound =
             GraphwarEffectManager::new(&mut handler, Default::default(), Default::default());
         assert_eq!(std::rc::Rc::weak_count(&bound), 2);
@@ -358,7 +358,7 @@ mod event_flow_tests {
     #[test]
     fn add_effect_emits_but_tick_does_not() {
         let queue = Rc::default();
-        let mut handler = GraphwarEventHandler::with_queue(Rc::clone(&queue));
+        let mut handler = GraphwarEventHandler::new(Rc::clone(&queue));
         let c = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
         let clock = Rc::new(RefCell::new(crate::graphwar_tick_handler::GraphwarTickHandler::default()));
         c.borrow_mut().add_module(clock.clone());
@@ -374,7 +374,7 @@ mod event_flow_tests {
         for (now, payload, remains) in [(3699, u32::MAX, true), (3700, 0, false)] {
             clock.borrow_mut().current_tick = now;
             queue.borrow_mut().add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick: payload }));
-            assert_eq!(handler.process_events(), vec![Event::TickEvent]);
+            assert_eq!(handler.process_observed(), vec![Event::TickEvent]);
             assert_eq!(manager.borrow().get(9006).is_some(), remains);
             assert!(queue.borrow().is_empty());
         }

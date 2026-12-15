@@ -124,7 +124,7 @@ fn callbacks_and_channel_match_linux() {
         .unwrap()
         .cells
         .clone_from(&mask);
-    let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+    let mut handler = GraphwarEventHandler::new(queue.clone());
     let pending = Rc::new(RefCell::new(BTreeMap::new()));
     let senders = pending.clone();
     let spawned = Rc::new(RefCell::new(Value::Null));
@@ -163,7 +163,7 @@ fn callbacks_and_channel_match_linux() {
         "function_fire_request_event",
     ] {
         let output = posted.clone();
-        assert!(handler.subscribe_to_payload(name, move |event| {
+        handler.subscribe_to_event(name, Box::new(move |event| {
             output.borrow_mut().push(request(event));
         }));
     }
@@ -267,7 +267,7 @@ fn zero_generation_empty_result_follows_linux_first_unwrap() {
     use gw2_rebuild::graphwar_computer_player_manager::TurnInfo;
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
     let modules = assemble_remote_modules(queue.clone());
-    let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+    let mut handler = GraphwarEventHandler::new(queue.clone());
     let bots = ComputerPlayers::new(&mut handler, queue, Rc::downgrade(&modules));
     let mut bots = bots.borrow_mut();
     bots.add_with_name_word(NewBot::from_level(7, 0), 0);
@@ -286,7 +286,7 @@ fn idle_bots_follow_all_three_callbacks_in_ten_images() {
     let rows: Vec<Value> = include_str!("../fixtures/bot_callback_scan.jsonl")
         .lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-    let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+    let mut handler = GraphwarEventHandler::new(queue.clone());
     let bots = ComputerPlayers::new(&mut handler, queue.clone(), Default::default());
     for key in rows[0]["after"].as_array().unwrap() {
         let player_id = key.as_u64().unwrap() as u32;

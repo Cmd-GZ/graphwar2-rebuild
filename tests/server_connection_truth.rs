@@ -56,7 +56,7 @@ fn room(listener: Listener, single: bool) -> GameServerData {
     );
     server.assemble(listener, single);
     assert_eq!(
-        server.event_handler.process_events(),
+        server.event_handler.process_observed(),
         [Event::GameStateInfo]
     );
     server

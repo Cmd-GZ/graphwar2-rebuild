@@ -174,15 +174,13 @@ impl GraphwarTargetManager {
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         let replay = self.self_weak.clone();
-        assert!(handler.subscribe_to_payload(SUBSCRIPTIONS[0], move |_| {
+        handler.subscribe_to_event(SUBSCRIPTIONS[0], Box::new(move |_| {
             WeakCaller::call_0(replay.clone(), Self::send_all_info_events);
         }));
         let removed = self.self_weak.clone();
-        assert!(
-            handler.subscribe_to_payload(SUBSCRIPTIONS[1], move |event| {
-                WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
-            })
-        );
+        handler.subscribe_to_event(SUBSCRIPTIONS[1], Box::new(move |event| {
+            WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
+        }));
     }
 
     /// 登记一个靶子（原版 `add_target`，arm64 内联；x86 内联副本在 `0x46f310`，

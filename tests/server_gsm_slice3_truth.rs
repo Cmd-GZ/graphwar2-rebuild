@@ -671,7 +671,7 @@ fn backend_remote_client_and_button_pressed_dispatch_follow_binary_guards() {
 
 #[test]
 fn client_connection_handler_failed_tick_sets_real_gsm_to_disconnected() {
-    let mut ev_handler = GraphwarEventHandler::new();
+    let mut ev_handler = GraphwarEventHandler::default();
     let ev_queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
     let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
     let gsm = Rc::new(RefCell::new(new_gsm("Remote", "Connecting")));

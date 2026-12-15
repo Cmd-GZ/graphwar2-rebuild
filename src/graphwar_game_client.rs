@@ -1089,7 +1089,7 @@ impl GraphwarGameClient {
         level_override: Option<Box<dyn Fn() -> Option<u32>>>,
     ) -> Self {
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let mut handler = GraphwarEventHandler::with_queue(Rc::clone(&queue));
+        let mut handler = GraphwarEventHandler::new(Rc::clone(&queue));
         let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
         modules
             .borrow_mut()
@@ -1154,11 +1154,9 @@ impl GraphwarGameClient {
     pub fn subscribe_to_event(
         &mut self,
         name: &str,
-        callback: impl FnMut(&GraphwarEvent) + 'static,
+        callback: Box<dyn FnMut(&GraphwarEvent)>,
     ) {
-        if !self.event_handler.subscribe_to_payload(name, callback) {
-            panic!();
-        }
+        self.event_handler.subscribe_to_event(name, callback);
     }
 
     /// Linux `0x518400`。探测时复用句柄，每次 tick 仍按 TypeId 重新取。

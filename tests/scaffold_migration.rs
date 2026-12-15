@@ -175,10 +175,10 @@ fn event_handler_subscribes_by_name_and_drops_unsubscribed() {
     use std::{cell::RefCell, rc::Rc};
 
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-    let mut h = GraphwarEventHandler::with_queue(Rc::clone(&queue));
-    assert!(!h.subscribe_to_event("no_such_event"), "名字不在 0x3d38f0 的表里 ⇒ false");
-    assert!(h.subscribe_to_event("tick_event"));
-    assert!(h.subscribe_to_event("tick_event"), "同一个名字可以登记多次（不同订阅编号）");
+    let mut h = GraphwarEventHandler::new(Rc::clone(&queue));
+    assert!(Event::from_dispatch_name("no_such_event").is_none());
+    h.subscribe_to_event("tick_event", Box::new(|_| {}));
+    h.subscribe_to_event("tick_event", Box::new(|_| {}));
     assert_eq!(h.subscriber_count("tick_event"), 2);
     assert_eq!(h.subscriber_count("pos_info_event"), 0);
 
@@ -187,10 +187,10 @@ fn event_handler_subscribes_by_name_and_drops_unsubscribed() {
     queue.borrow_mut().add_event(GraphwarEvent::PosInfo(PosInfoEvent {
         entity_id: 4, pos_x: 1.0, pos_y: 2.0, radius: 3.0,
     }));
-    let delivered = h.process_events();
+    let delivered = h.process_observed();
     assert_eq!(delivered, vec![Event::TickEvent], "没人订阅的 PosInfo 被丢掉");
     assert!(queue.borrow().is_empty());
-    assert!(h.process_events().is_empty(), "投递过的事件不能再投");
+    assert!(h.process_observed().is_empty(), "投递过的事件不能再投");
     // `TICKS_PER_SECOND` 只是把它带进编译，确认 tick handler 模块仍可依赖（无关断言）
     assert_eq!(TICKS_PER_SECOND, 60);
 }

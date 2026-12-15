@@ -1151,7 +1151,7 @@ impl GameServerData {
         Self {
             default_name: String::new(),
             event_queue: Rc::clone(&queue),
-            event_handler: GraphwarEventHandler::with_queue(queue),
+            event_handler: GraphwarEventHandler::new(queue),
             modules,
             room_info,
             state,
@@ -1276,7 +1276,7 @@ impl GameServerData {
         };
         for name in ROOM_INFO_UPDATE_EVENTS {
             let callback = update.clone();
-            assert!(self.event_handler.subscribe_to_payload(name, move |_| callback.call_for::<L>()));
+            self.event_handler.subscribe_to_event(name, Box::new(move |_| callback.call_for::<L>()));
         }
         update
     }
@@ -1844,7 +1844,7 @@ mod f3_room_info_update_tests {
             Arc::clone(&room_info),
         );
         let connection = GraphwarServerConnectionHandler::new(
-            &mut GraphwarEventHandler::new(),
+            &mut GraphwarEventHandler::default(),
             data.event_queue.clone(),
             Rc::downgrade(&modules),
             TcpListener::bind("127.0.0.1:0").unwrap(),

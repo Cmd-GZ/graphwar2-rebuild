@@ -61,7 +61,7 @@ fn linux_generation_both_callbacks_and_buffered_retries() {
     for row in include_str!("../fixtures/level_generation_flow_truth.jsonl").lines() {
         let flow: Flow = serde_json::from_str(row).unwrap();
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+        let mut handler = GraphwarEventHandler::new(queue.clone());
         let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
         let generator = GraphwarLevelGenerator {
             container: Rc::downgrade(&modules),

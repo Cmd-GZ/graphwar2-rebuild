@@ -240,7 +240,7 @@ fn all_callbacks_match_wrapped_queues_and_first_player_gates() {
     for text in include_str!("../fixtures/local_player_truth.jsonl").lines() {
         let row: Value = serde_json::from_str(text).unwrap();
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+        let mut handler = GraphwarEventHandler::new(queue.clone());
         let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
         // Separate the bot table from the handler. Each original probe invokes
         // a single callback, so removing a local id must leave this table alone.
@@ -335,7 +335,7 @@ fn all_callbacks_match_wrapped_queues_and_first_player_gates() {
 fn normal_callbacks_keep_their_original_borrow_order() {
     use std::panic::{catch_unwind, AssertUnwindSafe};
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-    let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+    let mut handler = GraphwarEventHandler::new(queue.clone());
     let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
     let bots = Rc::new(RefCell::new(ComputerPlayers::default()));
     modules.borrow_mut().add_module(bots.clone());

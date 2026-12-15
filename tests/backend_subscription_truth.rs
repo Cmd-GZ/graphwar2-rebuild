@@ -284,11 +284,11 @@ fn client_injects_before_it_pumps_the_event_handler() {
     let mut client = GraphwarGameClient::new(None, None);
     let seen = Rc::new(RefCell::new(Vec::new()));
     let cb = seen.clone();
-    client.subscribe_to_event("team_info_event", move |e| {
+    client.subscribe_to_event("team_info_event", Box::new(move |e| {
         if let GraphwarEvent::TeamInfo(ge::TeamInfoEvent { entity_id, .. }) = e {
             cb.borrow_mut().push(*entity_id);
         }
-    });
+    }));
     let weak = Rc::weak_count(&client.modules);
     client.inject_event(GraphwarEvent::TeamInfo(TeamInfoEvent {
         entity_id: 721,

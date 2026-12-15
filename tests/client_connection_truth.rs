@@ -608,7 +608,7 @@ fn handshake_id_survives_transport_teardown_in_the_original_slots() {
     use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
     use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
     let q = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-    let mut h = GraphwarEventHandler::with_queue(q.clone());
+    let mut h = GraphwarEventHandler::new(q.clone());
     let addr = "[::1]:44982".parse().unwrap();
     let c = GraphwarClientConnectionHandler::<TcpStream>::new(
         &mut h,

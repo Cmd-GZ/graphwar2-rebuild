@@ -44,7 +44,7 @@ fn effect_type_codes_are_declaration_order() {
 
 #[test]
 fn subscription_is_tick_event() {
-    let mut handler = gw2_rebuild::graphwar_event_handler::GraphwarEventHandler::new();
+    let mut handler = gw2_rebuild::graphwar_event_handler::GraphwarEventHandler::default();
     let bound = GraphwarEffectManager::new(&mut handler, Default::default(), Default::default());
     assert_eq!(std::rc::Rc::weak_count(&bound), 2);
     assert_eq!(handler.subscriber_count("tick_event"), 1);

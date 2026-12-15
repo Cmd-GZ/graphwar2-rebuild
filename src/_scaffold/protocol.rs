@@ -37,6 +37,19 @@ impl crate::graphwar_event::GraphwarEvent {
     }
 }
 
+impl crate::graphwar_event_handler::GraphwarEventHandler {
+    /// Only diagnostic callers collect a trace. The game pump returns no list.
+    pub fn process_observed(&mut self) -> Vec<crate::events::Event> {
+        let mut delivered = Vec::new();
+        while let Some((event, subscribed)) = self.process_next_event() {
+            if subscribed {
+                delivered.push(event.event());
+            }
+        }
+        delivered
+    }
+}
+
 /// 一帧：长度前缀 + JSON 负载。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {

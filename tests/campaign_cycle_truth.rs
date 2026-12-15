@@ -49,14 +49,11 @@ fn observe(room: &mut Room) -> Rc<RefCell<Vec<Value>>> {
     let seen = Rc::new(RefCell::new(Vec::new()));
     for &(name, _) in DISPATCH_NAME_TAGS {
         let seen = seen.clone();
-        assert!(room
-            .data
-            .event_handler
-            .subscribe_to_payload(name, move |event| {
-                let msg = event.serialize().unwrap();
-                seen.borrow_mut()
-                    .push(serde_json::from_slice(&msg).unwrap());
-            }));
+        room.data.event_handler.subscribe_to_event(name, Box::new(move |event| {
+            let msg = event.serialize().unwrap();
+            seen.borrow_mut()
+                .push(serde_json::from_slice(&msg).unwrap());
+        }));
     }
     seen
 }

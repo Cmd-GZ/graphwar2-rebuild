@@ -66,7 +66,7 @@ fn setters_and_two_weak_subscriptions_per_manager() {
     for row in include_str!("../fixtures/appearance_sync_truth.jsonl").lines() {
         let case: Case = serde_json::from_str(row).unwrap();
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+        let mut handler = GraphwarEventHandler::new(queue.clone());
         let graphics =
             GraphwarGraphicsManager::new(&mut handler, queue.clone(), Default::default());
         let rank = GraphwarRankManager::new(&mut handler, queue.clone(), Default::default());
@@ -205,7 +205,7 @@ fn team_color_grid_and_random_stream_position() {
         let team = GraphwarTeam::from_byte(palette.team).unwrap();
         let expected = palette.palette.map(|[r, g, b]| GraphwarColor::new(r, g, b));
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+        let mut handler = GraphwarEventHandler::new(queue.clone());
         let manager = GraphwarColorManager::new(&mut handler, queue.clone(), Default::default());
         let mut mgr = manager.borrow_mut();
         assert_eq!(mgr.pools[&team], expected);
@@ -266,7 +266,7 @@ fn present_but_empty_pool_reaches_remainder_by_zero_after_start_draw() {
 fn busy_queue_distinguishes_which_table_already_changed() {
     use std::panic::{catch_unwind, AssertUnwindSafe};
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-    let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+    let mut handler = GraphwarEventHandler::new(queue.clone());
     let graphics = GraphwarGraphicsManager::new(&mut handler, queue.clone(), Default::default());
     let rank = GraphwarRankManager::new(&mut handler, queue.clone(), Default::default());
     let busy = queue.borrow();

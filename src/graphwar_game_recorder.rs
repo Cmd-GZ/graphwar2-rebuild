@@ -253,7 +253,7 @@ impl GraphwarGameRecorder {
         for name in SUBSCRIPTIONS {
             let weak = self.self_weak.clone();
             let record = record.clone();
-            assert!(handler.subscribe_to_payload(name, move |event| record(weak.clone(), event)));
+            handler.subscribe_to_event(name, Box::new(move |event| record(weak.clone(), event)));
         }
     }
 
@@ -413,7 +413,7 @@ mod layout_pins {
     /// `new` 的三条接线（自指 Weak / 队列 Rc / 容器 Weak）+ 32 条订阅真的落到 handler 上。
     #[test]
     fn new_wires_self_weak_queue_container_and_32_subscriptions() {
-        let mut handler = GraphwarEventHandler::new();
+        let mut handler = GraphwarEventHandler::default();
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
         let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
         let rec = GraphwarGameRecorder::new(&mut handler, queue.clone(), Rc::downgrade(&container));
@@ -455,7 +455,7 @@ mod layout_pins {
 
     #[test]
     fn dead_recorder_skips_the_callback() {
-        let mut handler = GraphwarEventHandler::new();
+        let mut handler = GraphwarEventHandler::default();
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
         let recorder = GraphwarGameRecorder::new(&mut handler, queue, Weak::new());
         let weak = Rc::downgrade(&recorder);
@@ -467,7 +467,7 @@ mod layout_pins {
     #[test]
     #[should_panic(expected = "recorder requires GraphwarTickHandler")]
     fn live_recorder_requires_the_clock() {
-        let mut handler = GraphwarEventHandler::new();
+        let mut handler = GraphwarEventHandler::default();
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
         let _recorder = GraphwarGameRecorder::new(&mut handler, queue, Weak::new());
         handler.dispatch(&turn());
@@ -476,7 +476,7 @@ mod layout_pins {
     #[test]
     fn callback_reads_module_tick_at_dispatch_and_does_not_keep_a_clock() {
         let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
-        let mut handler = GraphwarEventHandler::new();
+        let mut handler = GraphwarEventHandler::default();
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
         let recorder = GraphwarGameRecorder::new(&mut handler, queue, Rc::downgrade(&container));
         assert_eq!(recorder.borrow().last_state(), INITIAL_LAST_STATE);

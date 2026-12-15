@@ -83,7 +83,7 @@ fn linux_function_manager_and_history_trace() {
         .unwrap();
     let soldiers = modules.borrow().get_module::<SoldierTable>().unwrap();
     soldiers.borrow_mut().set_silent(367951, 367950);
-    let mut handler = GraphwarEventHandler::with_queue(Rc::clone(&queue));
+    let mut handler = GraphwarEventHandler::new(Rc::clone(&queue));
     let history =
         FunctionHistoryRecorder::new(&mut handler, Rc::clone(&queue), Rc::downgrade(&modules));
     assert_eq!(handler.subscribers(), [(SUBSCRIPTION_NAME, 1)]);
@@ -96,7 +96,7 @@ fn linux_function_manager_and_history_trace() {
         "function_points_event",
     ] {
         let received = Rc::clone(&received);
-        assert!(handler.subscribe_to_payload(name, move |entry| {
+        handler.subscribe_to_event(name, Box::new(move |entry| {
             received.borrow_mut().push(event_fields(entry));
         }));
     }
@@ -110,7 +110,7 @@ fn linux_function_manager_and_history_trace() {
         let context = format!("oracle row {}: {args}", index + 1);
         if op == "pump" {
             let before = history.borrow().entries().len();
-            let delivered = handler.process_events();
+            let delivered = handler.process_observed();
             let records = received.take();
             assert_eq!(delivered.len(), records.len(), "{context}");
             // String rendering also distinguishes the sign bit of -0.0 from +0.0.

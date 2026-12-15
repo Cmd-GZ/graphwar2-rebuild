@@ -54,7 +54,7 @@ fn exercise(steps: usize, set_order: impl Fn(&mut GraphwarGameClient, &[Value]))
         let seen = Rc::new(RefCell::new(Vec::<Value>::new()));
         for &(name, _) in DISPATCH_NAME_TAGS {
             let events = seen.clone();
-            assert!(c.event_handler.subscribe_to_payload(name, move |ev| {
+            c.event_handler.subscribe_to_event(name, Box::new(move |ev| {
                 events
                     .borrow_mut()
                     .push(serde_json::from_slice(&ev.serialize().unwrap()).unwrap());

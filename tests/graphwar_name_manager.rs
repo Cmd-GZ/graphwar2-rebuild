@@ -59,7 +59,7 @@ fn name_info_is_string_then_player() {
 #[test]
 fn name_changes_and_callbacks_match_both_clients() {
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-    let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+    let mut handler = GraphwarEventHandler::new(queue.clone());
     let manager = GraphwarNameManager::new(&mut handler, queue.clone(), Default::default());
     for (i, line) in include_str!("../fixtures/name_manager_truth.jsonl")
         .lines()

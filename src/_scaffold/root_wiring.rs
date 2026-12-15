@@ -634,7 +634,7 @@ struct DemoSession {
 impl DemoSession {
     fn new() -> Self {
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let handler = GraphwarEventHandler::with_queue(queue.clone());
+        let handler = GraphwarEventHandler::new(queue.clone());
         Self { queue, handler }
     }
 }
@@ -1403,7 +1403,7 @@ impl RootWiring {
             let kind = effect.borrow().get(9028).map(|d| d.effect_type.code());
             out.push(("effect.kind", kind.map_or_else(|| "none".into(), |k| k.to_string())));
             out.push(("effect.emitted", self.session_queue().borrow().len().to_string()));
-            let mut handler = GraphwarEventHandler::new();
+            let mut handler = GraphwarEventHandler::default();
             let _effect = GraphwarEffectManager::new(
                 &mut handler, Default::default(), Default::default(),
             );
@@ -1803,7 +1803,7 @@ impl RootWiring {
             queue
                 .borrow_mut()
                 .add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick: 0 }));
-            let delivered = handler.process_events();
+            let delivered = handler.process_observed();
             out.push((
                 "game_state.due",
                 game.borrow().pending_tick_triggers.len().to_string(),
@@ -1957,13 +1957,13 @@ impl KernelBus {
         &self.wiring
     }
 
-    /// 订阅一个事件名 —— **薄转发**到 [`GraphwarEventHandler::subscribe_to_event`]
-    /// （原版 `0x3d38f0`，T49 把方法体搬回 `src/graphwar_event_handler.rs`）。
-    ///
-    /// 名字必须在 `0x3d38f0` 解出的那张表里（[`crate::events::DISPATCH_NAME_TAGS`]），
-    /// 否则返回 `false`（原版那 6 条订阅名全部在表里，见 `docs/16` §46）。
+    /// 调试口把非法名字报告为 false，不把它送入原版的 panic 分支。
     pub fn subscribe(&mut self, name: &str) -> bool {
-        self.handler.subscribe_to_event(name)
+        if Event::from_dispatch_name(name).is_none() {
+            return false;
+        }
+        self.handler.subscribe_to_event(name, Box::new(|_| {}));
+        true
     }
 
     /// 某个事件名上挂了几个订阅者（转发）。
@@ -1983,7 +1983,7 @@ impl KernelBus {
     /// 没订阅的照原版口径丢掉。
     pub fn pump(&mut self) -> Vec<Event> {
         self.pumps += 1;
-        let delivered = self.handler.process_events();
+        let delivered = self.handler.process_observed();
         self.delivered.extend_from_slice(&delivered);
         delivered
     }
@@ -2195,7 +2195,7 @@ pub fn install_kernel_bus() -> Rc<RefCell<KernelBus>> {
     // 从总线安装时刻开始计时，避免把装配耗时计入首帧。
     anchor_tick_handler_to_now(&wiring);
     let bus = Rc::new(RefCell::new(KernelBus {
-        handler: GraphwarEventHandler::with_queue(Rc::clone(&queue)),
+        handler: GraphwarEventHandler::new(Rc::clone(&queue)),
         queue,
         wiring,
         delivered: Vec::new(),

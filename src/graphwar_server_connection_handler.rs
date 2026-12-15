@@ -258,19 +258,19 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
     /// 为 0x45ac70、0x45ac90、0x45acb0、0x45acd0、0x45acf0、0x45ad10。
     fn subscribe_to_events_event_handler(&self, handler: &mut GraphwarEventHandler) {
         let tick = self.weak_self.clone();
-        assert!(handler.subscribe_to_payload(
+        handler.subscribe_to_event(
             dispatch_name(SUBSCRIPTIONS[0]).unwrap(),
-            move |_| WeakCaller::call_0(tick.clone(), Self::tick),
-        ));
+            Box::new(move |_| WeakCaller::call_0(tick.clone(), Self::tick)),
+        );
         // 0x956f50..0x957018。每张表只捕获自身 Weak，方法地址写在闭包体内。
         // 两个定向转发槽同码，最后一张表供余下 37 条注册共用。
         macro_rules! subscribe {
             ($tag:expr, $method:ident) => {{
                 let caller = self.weak_self.clone();
-                assert!(handler.subscribe_to_payload(
+                handler.subscribe_to_event(
                     dispatch_name($tag).unwrap(),
-                    move |event| WeakCaller::call(caller.clone(), Self::$method, event),
-                ));
+                    Box::new(move |event| WeakCaller::call(caller.clone(), Self::$method, event)),
+                );
             }};
         }
         subscribe!(Event::ConnectionRemoved, handle_connection_removed_event);

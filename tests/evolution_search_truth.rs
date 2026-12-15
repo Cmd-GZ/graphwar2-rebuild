@@ -242,7 +242,7 @@ impl Case {
         let name = &self.name;
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
         let modules = assemble_remote_modules(queue.clone());
-        let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+        let mut handler = GraphwarEventHandler::new(queue.clone());
         let capture = Rc::new(RefCell::new(None));
         let retained = capture.clone();
         let bots = Bots::with_worker(
@@ -404,7 +404,7 @@ impl Case {
             "function_fire_request_event",
         ] {
             let sink = posted.clone();
-            assert!(handler.subscribe_to_payload(event, move |req| {
+            handler.subscribe_to_event(event, Box::new(move |req| {
                 sink.borrow_mut().push(match req {
                     GraphwarEvent::FunctionUpdateRequest(ge::FunctionUpdateRequestEvent {
                         player_id,

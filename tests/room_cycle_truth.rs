@@ -55,7 +55,7 @@ fn prepare(case: &Value) -> Room {
     let seen = Rc::new(RefCell::new(Vec::new()));
     for &(name, _) in DISPATCH_NAME_TAGS {
         let seen = seen.clone();
-        assert!(client.event_handler.subscribe_to_payload(name, move |ev| {
+        client.event_handler.subscribe_to_event(name, Box::new(move |ev| {
             seen.borrow_mut().push(ev.serialize().unwrap());
         }));
     }

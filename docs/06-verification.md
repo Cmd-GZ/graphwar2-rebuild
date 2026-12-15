@@ -154,7 +154,7 @@ python3 tools/test_batch4_accounting.py
 
 〔逐位〕`fixtures/function_manager_truth.jsonl` 的 81 步记录核验上述载荷、token、点坐标及 `0x455a40` 淡出结果。`0x456df0` 与 `0x456f80` 都要求当前 tick 严格大于激活 tick，`30 × 差值` 按 u32 回绕，分别与点数加 1800、点数比较。另核验 `0x455b60` 和 `0x4565f0` 的读取。比较范围为夹具中的字段，分配地址及哈希桶顺序未作逐字节比较。
 
-〔观测〕事件经 `add_event 0x3d3530` 入队，`send_buffer 0x3d3410` 只把暂存克隆入主队。`subscribe_to_event 0x3d38f0` 用 `0x3d4e15` 的原子自增旧值分配编号。`process_events 0x3d3630` 先归还队列的 RefCell 借用，再遍历外表对应的内表。两层桶宽为 56 B / 24 B。Windows `0x1800813d0` 的析构符号给出 `Box<dyn FnMut(&GraphwarEvent)>`。外表键采用 u64、原子内存序选 Relaxed 均为〔推断〕。其他管理器仍含手动分派路径，不能据此断言所有回调的相对顺序。
+〔观测〕事件经 `add_event 0x3d3530` 入队，`send_buffer 0x3d3410` 只把暂存克隆入主队。`subscribe_to_event 0x3d38f0` 用 `0x3d4e15` 的原子自增旧值分配编号。`process_events 0x3d3630` 先归还队列的 RefCell 借用，再遍历外表对应的内表。两层桶宽为 56 B / 24 B。Windows `0x1800813d0` 的析构符号给出 `Box<dyn FnMut(&GraphwarEvent)>`。外表键宽 8 字节，当前 Rust 表达与各端投递复核见[§109](#109-订阅键与回调投递)。原子内存序选 Relaxed 为〔推断〕。这些观测不能确定同桶回调间的固定顺序。
 
 〔观测〕`0x3f10a0` 订阅 tag 35。由事件泵实际执行 `0x3f1080 → 0x3d2520 → 0x3f0e40`，81 步累计追加 9 条。容器注册和查询使用原版机器码，tick、哈希种子、士兵表输入和外部运行库使用替身。真实回放另由独立 JSON 解析重建士兵归属表，逐条核对历史及回退后的状态。见 [16-client.md](16-client.md) §32.4。
 
@@ -3155,4 +3155,40 @@ for t in event_layout event_queue client_connection server_connection game_recor
 done
 cargo test --offline --test event_layout_truth
 cargo test --offline --lib shared_queue_forwards_original_bodies
+```
+
+## 109. 订阅键与回调投递
+
+〔观测〕`tools/event_handler_oracle.py` 在 Unicorn 中执行原版订阅、扩表、解码、入队、冲刷暂存与投递。回调由探针提供，拦截随机种子来源和 panic 终点。Windows 还执行具名构造器，其他平台从已有队列和空订阅表起步。下表为 2.0.60。另行复跑的 2.0.53、2.0.54、2.0.57 各两份 macOS 切片只作历史对照。
+
+| 平台 | `subscribe_to_event` | `process_events` |
+|---|---|---|
+| Linux x86_64 | `0x3d38f0` | `0x3d3630` |
+| Windows x86_64，DLL RVA | `0x134960` | `0x134690` |
+| Android arm64 | `0x486bc8` | `0x486970` |
+| macOS x86_64 | `0x33040` | `0x32d60` |
+| macOS arm64 | `0xede7c` | `0xedc30` |
+
+〔观测〕Windows `new` 在 RVA `0x136090` 接管队列的 Rc，强计数不增加。56 字节对象首字是队列指针，余下是外表。Linux `0x3d38f0` 先按名字长度和字节分派，72 个名字中有 3 个要拼合指令里的重叠片段。`0x3e6830` 接到 18 个待析构样本，其中 17 个首字为高位加编号，`GameInfo` 首字为零，符合空房名容量。第 62、64 号都解析 `127.0.0.1:8080`。这些临时值没有进队列。
+
+〔逐位〕在每份样本中按编号顺序登记 72 个名字，再登记两次 `tick_event`。逐桶核对外键、内层 u32 编号、回调数据指针及虚表指针与实参的关系。外层 72 桶，内层合计 74 项。三条 Tick 分别取得 1、73、74。逐项比较的是有效占用项，桶位置与运行时地址不跨进程比较。
+
+〔观测〕9 个无效名字含大小写变化、尾零、超长、`game_heartbeat_event` 和 `version_info_event`。都在 `graphwar_event_handler.rs:454:17` 触发 `explicit panic`，计数器与空表不变。Linux 在 `0x3d469a` 准备参数、`0x3d46ad` 调用。合法分支到 `0x3d4e15` 才取号。队列有共享或独占借用时，投递都在 `467:42` 触发借用冲突。
+
+〔观测〕直接与暂存两轮各送入 §29 的 74 种事件，逐次核对回调编号、事件首字和队列借用。冲刷前暂存区没有投递。每轮 Tick 调用三次，63 和 65 均出队且无回调，其余每种一次。两种队列都排空，暂存开关保持原值。Linux 另在 `TickRequest` 的探针回调中进入原版 `add_event`，同轮先投递已排队的 `TickReply`，再投递新追加的 Tick。多个回调随内表占用桶顺序变化。
+
+〔逐位〕Windows 另调用 `clear_buffer`（RVA `0x18c980`），核对清除后仍保留暂存分配和开关。再直接入队并以 `get_event`（`0x18cac0`）逐项弹出，74 份重新序列化的字节与输入一致。只有暂存和彻底排空时，主队列返回相同的 `0x800000000000004a`。
+
+〔推断〕Rust 以 `Discriminant<GraphwarEvent>` 表达 8 字节外键，回调接收事件借用。普通订阅直接交付 `Box<dyn FnMut(&GraphwarEvent)>`。主路径处理到队列空为止，收集编号的观察接口在 `_scaffold`。原始类型别名、已优化掉的样本字段、原子内存序的源码写法与哈希随机种子均未知。§22 给出 Android 的原子指令。
+
+```bash
+P=.reference/venv/bin/python
+$P tools/event_tags.py
+$P tools/event_tags_arm64.py --verify
+$P tools/event_handler_oracle.py --check --history
+$P tools/id_maker_oracle.py --check
+$P tools/manager_constructor_oracle.py --check
+$P tools/manager_callbacks.py --check
+cargo test --offline --test events
+cargo test --offline --lib graphwar_event_handler
 ```

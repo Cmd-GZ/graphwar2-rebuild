@@ -368,7 +368,7 @@ impl GraphwarTickHandler {
         let tick = Rc::new_cyclic(|weak| RefCell::new(Self::with_queue(weak.clone(), queue)));
         // 0x519820 → 0x3d13b0 转交事件，0x519630 只发送 TickRequest。
         let connected = tick.borrow().weak_self.clone();
-        assert!(handler.subscribe_to_payload(SUBSCRIPTION, move |event| {
+        handler.subscribe_to_event(SUBSCRIPTION, Box::new(move |event| {
             WeakCaller::call(connected.clone(), |tick, _| tick.handle_connected_to_server_event(), event);
         }));
         tick
@@ -857,7 +857,7 @@ mod handler_tests {
                     offset_of!(H, weak_self), offset_of!(H, queue), offset_of!(H, current_tick)],
                    [0, 16, 32, 48, 56, 64]);
         let q = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let mut handler = GraphwarEventHandler::with_queue(q.clone());
+        let mut handler = GraphwarEventHandler::new(q.clone());
         let h = H::new(&mut handler, q.clone());
         assert_eq!(handler.subscriber_count(SUBSCRIPTION), 1);
         assert_eq!(Rc::weak_count(&h), 2);

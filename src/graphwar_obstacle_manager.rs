@@ -240,7 +240,7 @@ impl GraphwarObstacleManager {
         });
         let caller = manager.borrow().self_weak.clone();
         // 0x955198 + 0x20 → 0x3f2460 → 0x3d20c0 → 0x3f1d30。
-        assert!(handler.subscribe_to_payload("tick_event", move |event| {
+        handler.subscribe_to_event("tick_event", Box::new(move |event| {
             WeakCaller::call(caller.clone(), Self::handle_tick_event, event);
         }));
         manager
@@ -391,7 +391,7 @@ mod tests {
     #[test]
     fn weak_subscription_does_not_retain_the_manager() {
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+        let mut handler = GraphwarEventHandler::new(queue.clone());
         let m = GraphwarObstacleManager::new(&mut handler, queue.clone(), Weak::new());
         let weak = Rc::downgrade(&m);
         assert!(m.borrow().self_weak.ptr_eq(&weak));
@@ -404,7 +404,7 @@ mod tests {
             .borrow_mut()
             .add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick: 12 }));
         assert_eq!(
-            handler.process_events(),
+            handler.process_observed(),
             vec![crate::events::Event::TickEvent]
         );
         assert!(queue.borrow().is_empty());
@@ -413,7 +413,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "expected TickEvent")]
     fn bad_dispatch_matches_explicit_panic_at_line_295() {
-        let mut handler = GraphwarEventHandler::new();
+        let mut handler = GraphwarEventHandler::default();
         let m = GraphwarObstacleManager::new(&mut handler, Rc::default(), Weak::new());
         m.borrow_mut().handle_tick_event(&GraphwarEvent::TickRequest(ge::TickRequestEvent {}));
     }

@@ -40,7 +40,7 @@ fn two_subscriptions_are_the_20_byte_names() {
         assert_eq!(s.len(), 20, "{} 的长度不是 20", s);
     }
 
-    let mut handler = gw2_rebuild::graphwar_event_handler::GraphwarEventHandler::new();
+    let mut handler = gw2_rebuild::graphwar_event_handler::GraphwarEventHandler::default();
     let bound = GraphwarTargetManager::new(&mut handler, Default::default(), Default::default());
     assert_eq!(std::rc::Rc::weak_count(&bound), 3);
     assert_eq!(handler.subscriber_count("new_connection_event"), 1);
@@ -63,7 +63,7 @@ fn tags_match_the_event_table() {
 
 #[test]
 fn register_then_rebroadcast() {
-    let mut handler = graphwar_event_handler::GraphwarEventHandler::new();
+    let mut handler = graphwar_event_handler::GraphwarEventHandler::default();
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
     let owner = GraphwarTargetManager::new(&mut handler, queue.clone(), Default::default());
     let mut mgr = owner.borrow_mut();

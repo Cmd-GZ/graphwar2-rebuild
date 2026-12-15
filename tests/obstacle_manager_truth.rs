@@ -53,7 +53,7 @@ fn payload(event: &GraphwarEvent) -> Value {
 #[test]
 fn linux_grid_pending_buckets_and_event_stream() {
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-    let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+    let mut handler = GraphwarEventHandler::new(queue.clone());
     let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
     let m = GraphwarObstacleManager::new(&mut handler, queue.clone(), Rc::downgrade(&modules));
     modules.borrow_mut().add_module(m.clone());
@@ -66,7 +66,7 @@ fn linux_grid_pending_buckets_and_event_stream() {
         "queue_destroy_obstacle_event",
     ] {
         let observed = observed.clone();
-        assert!(handler.subscribe_to_payload(name, move |ev| {
+        handler.subscribe_to_event(name, Box::new(move |ev| {
             observed.borrow_mut().push(payload(ev));
         }));
     }
@@ -133,7 +133,7 @@ fn linux_grid_pending_buckets_and_event_stream() {
             }
             _ => panic!("unknown case {op}"),
         }
-        let delivered = handler.process_events();
+        let delivered = handler.process_observed();
         let events = observed.take();
         assert_eq!(delivered.len(), events.len());
         assert_eq!(json!(events), row["events"], "{op}");
@@ -184,7 +184,7 @@ fn linux_grid_pending_buckets_and_event_stream() {
 fn queued_match_checks_all_three_floats_with_ordered_equality() {
     // Windows 2.0.60 0x1801044ff / 0x18010450e / 0x18010451d.
     let q = Rc::default();
-    let mut handler = GraphwarEventHandler::with_queue(Rc::clone(&q));
+    let mut handler = GraphwarEventHandler::new(Rc::clone(&q));
     let m = GraphwarObstacleManager::new(&mut handler, q, Weak::new());
     let mut m = m.borrow_mut();
     m.queue_destroy_obstacle([0.0, 0.5], 0.5, 1);

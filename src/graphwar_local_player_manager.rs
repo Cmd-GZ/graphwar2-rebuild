@@ -455,36 +455,28 @@ impl GraphwarLocalPlayerManager {
         level_override: Option<Box<dyn Fn() -> Option<u32>>>,
     ) {
         let connected = self.weak_self.clone();
-        assert!(
-            handler.subscribe_to_payload(SUBSCRIPTIONS[0].name, move |event| {
-                WeakCaller::call(connected.clone(), Self::handle_connected_to_server, event);
-            })
-        );
+        handler.subscribe_to_event(SUBSCRIPTIONS[0].name, Box::new(move |event| {
+            WeakCaller::call(connected.clone(), Self::handle_connected_to_server, event);
+        }));
         let player = self.weak_self.clone();
         if let Some(read) = level_override {
             // 离线测试或受控回环。正式客户端下方的闭包仅捕获 Weak。
-            assert!(
-                handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
-                    WeakCaller::call(
-                        player.clone(),
-                        |m, (ev, reader)| m.player_info(ev, reader),
-                        (event, &read),
-                    );
-                })
-            );
+            handler.subscribe_to_event(SUBSCRIPTIONS[1].name, Box::new(move |event| {
+                WeakCaller::call(
+                    player.clone(),
+                    |m, (ev, reader)| m.player_info(ev, reader),
+                    (event, &read),
+                );
+            }));
         } else {
-            assert!(
-                handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
-                    WeakCaller::call(player.clone(), Self::handle_player_info, event);
-                })
-            );
+            handler.subscribe_to_event(SUBSCRIPTIONS[1].name, Box::new(move |event| {
+                WeakCaller::call(player.clone(), Self::handle_player_info, event);
+            }));
         }
         let removed = self.weak_self.clone();
-        assert!(
-            handler.subscribe_to_payload(SUBSCRIPTIONS[2].name, move |event| {
-                WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
-            })
-        );
+        handler.subscribe_to_event(SUBSCRIPTIONS[2].name, Box::new(move |event| {
+            WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
+        }));
     }
 
     pub fn local_profile(&self) -> LocalPlayerProfile {
@@ -633,7 +625,7 @@ mod inline_tests {
     /// `new` 的三条订阅在代码侧落地（顺序 = `0x5179d4` / `0x517a27` / `0x517a77`）。
     #[test]
     fn new_registers_the_three_subscriptions() {
-        let mut handler = GraphwarEventHandler::new();
+        let mut handler = GraphwarEventHandler::default();
         let m = GraphwarLocalPlayerManager::new(&mut handler, Rc::default(), Weak::new(), None);
         assert_eq!(Rc::weak_count(&m), 4);
         assert_eq!(std::mem::size_of::<GraphwarLocalPlayerManager>(), 64);

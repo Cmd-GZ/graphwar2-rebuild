@@ -41,7 +41,7 @@ fn typed_manager_subscriptions_match_linux_per_operation() {
         .collect();
     for case in rows.chunk_by(|a, b| a.case == b.case) {
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+        let mut handler = GraphwarEventHandler::new(queue.clone());
         let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
         let teams = GraphwarTeamManager::new(&mut handler, queue.clone(), Rc::downgrade(&modules));
         let life = GraphwarLifeManager::new(&mut handler, queue.clone());
@@ -57,8 +57,7 @@ fn typed_manager_subscriptions_match_linux_per_operation() {
             "life_queued_death_event",
         ] {
             let sink = emitted.clone();
-            assert!(handler
-                .subscribe_to_payload(name, move |event| sink.borrow_mut().push(output(event))));
+            handler.subscribe_to_event(name, Box::new(move |event| sink.borrow_mut().push(output(event))));
         }
         for step in case {
             let args = &step.args;

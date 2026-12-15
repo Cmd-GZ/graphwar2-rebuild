@@ -1904,7 +1904,7 @@ def stats(out, verbose=True, na=None, noloc=None):
 
 def control(out):
     """正 / 反面对照。判法自校验的**判据**在预注册文件 §3 里写死，这里只报结果。"""
-    print("\n=== 正对照① T30 三个新文件（形态已知，`docs/06-verification.md` (6-80)）")
+    print("\n=== 正对照① T30 三个文件（保留当时的规格及判读，当前分类按本次源码重算）")
     spec = {
         "graphwar_event_handler.rs": "F1=1（0x3d38f0 名字表有实现）、F3=1（0x3d3630 没有独立函数体）",
         "graphwar_remote_event_handler.rs": "三条全 F4（规格 §2 的期望）",
@@ -1928,12 +1928,12 @@ def control(out):
         rows = [o for o in out if os.path.basename(o["row"]["loc_main_file"]) == mod]
         cc = collections.Counter(o["bucket"] for o in rows)
         print(f"\n  {mod}   n={len(rows)}（台账 orig_funcs 见 coverage-matrix）")
-        print(f"    规格期望: {want}")
-        print(f"    实测:     " + "  ".join(f"{k}={cc[k]}" for k in ("F1", "F2", "F3", "F4")))
+        print(f"    T30 当时规格    {want}")
+        print(f"    本次分类        " + "  ".join(f"{k}={cc[k]}" for k in ("F1", "F2", "F3", "F4")))
         for o in sorted(rows, key=lambda x: x["row"]["addr"]):
             print(f"      {o['row']['addr']}  {o['bucket']}/{o['sub']:16s} pin={o['pin']:9s} "
                   f"{o['row']['name'][:62]}")
-        print(f"    {note[mod]}")
+        print(f"    T30 当时判读    {note[mod]}")
 
     print("\n=== 反面对照② 已知扎实的模块：'真名 + 我方同 impl 同名函数'必须判 F1")
     viol = 0

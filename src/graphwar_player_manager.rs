@@ -234,11 +234,11 @@ impl GraphwarPlayerManager {
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         let replay = self.self_weak.clone();
-        assert!(handler.subscribe_to_payload(SUBSCRIPTIONS[0].name, move |_| {
+        handler.subscribe_to_event(SUBSCRIPTIONS[0].name, Box::new(move |_| {
             WeakCaller::call_0(replay.clone(), Self::send_all_info_events);
         }));
         let removed = self.self_weak.clone();
-        assert!(handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
+        handler.subscribe_to_event(SUBSCRIPTIONS[1].name, Box::new(move |event| {
             WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
         }));
     }
@@ -385,7 +385,7 @@ mod inline_tests {
     #[test]
     fn new_registers_the_two_observed_subscriptions() {
         let q = Rc::new(RefCell::new(GraphwarEventQueue::default()));
-        let mut h = GraphwarEventHandler::with_queue(q.clone());
+        let mut h = GraphwarEventHandler::new(q.clone());
         let m = GraphwarPlayerManager::new(&mut h, q.clone(), Weak::new());
         for sub in SUBSCRIPTIONS {
             assert_eq!(h.subscriber_count(sub.name), 1);

@@ -378,11 +378,11 @@ impl GraphwarPlanePosManager {
         handler: &mut crate::graphwar_event_handler::GraphwarEventHandler,
     ) {
         let replay = self.self_weak.clone();
-        assert!(handler.subscribe_to_payload(SUBSCRIBED[0], move |_| {
+        handler.subscribe_to_event(SUBSCRIBED[0], Box::new(move |_| {
             crate::weak_caller::WeakCaller::call_0(replay.clone(), Self::send_all_info_events);
         }));
         let removed = self.self_weak.clone();
-        assert!(handler.subscribe_to_payload(SUBSCRIBED[1], move |event| {
+        handler.subscribe_to_event(SUBSCRIBED[1], Box::new(move |event| {
             crate::weak_caller::WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
         }));
     }

@@ -124,21 +124,17 @@ impl GraphwarLifeManager {
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         let replay = self.self_weak.clone();
-        assert!(handler.subscribe_to_payload(SUBSCRIPTIONS[0], move |_| {
+        handler.subscribe_to_event(SUBSCRIPTIONS[0], Box::new(move |_| {
             WeakCaller::call_0(replay.clone(), Self::send_all_info_events);
         }));
         let removed = self.self_weak.clone();
-        assert!(
-            handler.subscribe_to_payload(SUBSCRIPTIONS[1], move |event| {
-                WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
-            })
-        );
+        handler.subscribe_to_event(SUBSCRIPTIONS[1], Box::new(move |event| {
+            WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
+        }));
         let tick = self.self_weak.clone();
-        assert!(
-            handler.subscribe_to_payload(SUBSCRIPTIONS[2], move |event| {
-                WeakCaller::call(tick.clone(), Self::handle_tick_event, event);
-            })
-        );
+        handler.subscribe_to_event(SUBSCRIPTIONS[2], Box::new(move |event| {
+            WeakCaller::call(tick.clone(), Self::handle_tick_event, event);
+        }));
     }
 
     pub fn set(&mut self, soldier_id: u32, alive: bool, actual_tick: Option<u32>) {
@@ -406,7 +402,7 @@ mod wiring_tests {
         assert_eq!(TICK_EVENT_TAG, 0);
         assert_eq!(NEW_CONNECTION_EVENT_TAG, 5);
         let queue = Rc::default();
-        let mut handler = GraphwarEventHandler::with_queue(Rc::clone(&queue));
+        let mut handler = GraphwarEventHandler::new(Rc::clone(&queue));
         let life = GraphwarLifeManager::new(&mut handler, queue);
         assert!(SUBSCRIPTIONS
             .iter()

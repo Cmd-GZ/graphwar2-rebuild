@@ -45,7 +45,7 @@ fn two_subscriptions_and_their_tags() {
     assert_eq!(Event::EntityRemoved.wire_tag(), 14);
     assert_eq!(Event::EntityEffectInfo.wire_tag(), 56);
 
-    let mut handler = gw2_rebuild::graphwar_event_handler::GraphwarEventHandler::new();
+    let mut handler = gw2_rebuild::graphwar_event_handler::GraphwarEventHandler::default();
     let bound =
         GraphwarEntityEffectManager::new(&mut handler, Default::default(), Default::default());
     assert_eq!(std::rc::Rc::weak_count(&bound), 3);
@@ -108,7 +108,7 @@ fn removal_clears_the_registration() {
 
 #[test]
 fn rebroadcast_one_per_entity() {
-    let mut handler = graphwar_event_handler::GraphwarEventHandler::new();
+    let mut handler = graphwar_event_handler::GraphwarEventHandler::default();
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
     let owner = GraphwarEntityEffectManager::new(&mut handler, queue.clone(), Default::default());
     let mut m = owner.borrow_mut();

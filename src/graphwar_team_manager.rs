@@ -286,17 +286,13 @@ impl GraphwarTeamManager {
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         let replay = self.self_weak.clone();
-        assert!(
-            handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0].0, move |event| {
-                WeakCaller::call(replay.clone(), Self::send_all_info_events, event);
-            })
-        );
+        handler.subscribe_to_event(SUBSCRIBED_EVENTS[0].0, Box::new(move |event| {
+            WeakCaller::call(replay.clone(), Self::send_all_info_events, event);
+        }));
         let removed = self.self_weak.clone();
-        assert!(
-            handler.subscribe_to_payload(SUBSCRIBED_EVENTS[1].0, move |event| {
-                WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
-            })
-        );
+        handler.subscribe_to_event(SUBSCRIBED_EVENTS[1].0, Box::new(move |event| {
+            WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
+        }));
     }
 
     fn emit_team(&self, entity_id: u32, team: GraphwarTeam) {
@@ -542,7 +538,7 @@ mod tests {
     #[test]
     fn new_registers_the_two_observed_subscriptions() {
         let queue = Rc::default();
-        let mut handler = GraphwarEventHandler::with_queue(Rc::clone(&queue));
+        let mut handler = GraphwarEventHandler::new(Rc::clone(&queue));
         let table = GraphwarTeamManager::new(&mut handler, queue, Weak::new());
         for (name, _) in SUBSCRIBED_EVENTS {
             assert_eq!(handler.subscriber_count(name), 1);

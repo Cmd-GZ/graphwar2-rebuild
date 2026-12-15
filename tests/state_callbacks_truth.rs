@@ -49,7 +49,7 @@ fn initial_state_and_first_notification_for_each_role() {
     let mut roles = Vec::new();
     for case in rows().filter(|r| r.get("ctor").is_some()) {
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+        let mut handler = GraphwarEventHandler::new(queue.clone());
         let server = case["ctor"] == 1;
         roles.push(server);
         let gsm = GraphwarGameStateManager::new(&mut handler, queue.clone(), Weak::new(), server);
@@ -323,7 +323,7 @@ fn observe(c: &mut GraphwarGameClient) -> Rc<RefCell<Vec<Value>>> {
     let seen = Rc::new(RefCell::new(Vec::new()));
     for &(name, _) in DISPATCH_NAME_TAGS {
         let seen = seen.clone();
-        assert!(c.event_handler.subscribe_to_payload(name, move |ev| {
+        c.event_handler.subscribe_to_event(name, Box::new(move |ev| {
             seen.borrow_mut().push(serialized(ev));
         }));
     }
@@ -629,7 +629,7 @@ fn mode_and_turn_announcements_are_independent_for_every_combination() {
     use gw2_rebuild::graphwar_turn_manager::TurnMode;
 
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-    let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+    let mut handler = GraphwarEventHandler::new(queue.clone());
     let modes = GraphwarModeManager::new(&mut handler, queue.clone(), Weak::new());
     let turns = TurnManager::new(&mut handler, queue.clone(), Weak::new());
     let pair = |event: GraphwarEvent| {

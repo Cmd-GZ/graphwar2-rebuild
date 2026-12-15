@@ -155,7 +155,7 @@ fn new_subscribes_all_32_into_a_real_handler() {
     use std::cell::RefCell;
     use std::rc::{Rc, Weak};
 
-    let mut handler = graphwar_event_handler::GraphwarEventHandler::new();
+    let mut handler = graphwar_event_handler::GraphwarEventHandler::default();
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
     let rec = GraphwarGameRecorder::new(&mut handler, queue.clone(), Weak::new());
 

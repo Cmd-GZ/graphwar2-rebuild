@@ -72,7 +72,7 @@ fn owner_snapshots_and_notifications() {
     for line in include_str!("../fixtures/owner_sync_truth.jsonl").lines() {
         let case: Case = serde_json::from_str(line).unwrap();
         let q = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let mut handler = GraphwarEventHandler::with_queue(q.clone());
+        let mut handler = GraphwarEventHandler::new(q.clone());
         let players = GraphwarPlayerManager::new(&mut handler, q.clone(), Default::default());
         let soldiers = GraphwarSoldierManager::new(&mut handler, q.clone(), Default::default());
         let teams = GraphwarTeamManager::new(&mut handler, q.clone(), Default::default());
@@ -165,7 +165,7 @@ fn owner_snapshots_and_notifications() {
 #[test]
 fn team_lock_covers_publication_but_position_lock_ends_before_it() {
     let q = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-    let mut handler = GraphwarEventHandler::with_queue(q.clone());
+    let mut handler = GraphwarEventHandler::new(q.clone());
     let teams = GraphwarTeamManager::new(&mut handler, q.clone(), Default::default());
     let positions = GraphwarPlanePosManager::new(&mut handler, q.clone());
     let read = q.borrow();

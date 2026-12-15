@@ -2226,7 +2226,7 @@ mod tests {
                 let paths: HashMap<u32, Vec<u32>> =
                     serde_json::from_value(c["paths"].clone()).unwrap();
                 let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-                let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+                let mut handler = GraphwarEventHandler::new(queue.clone());
                 let obstacles = GraphwarObstacleManager::new(&mut handler, queue, Weak::new());
                 if let Some(circle) = c["circle"].as_array() {
                     let [x, y, r]: [f64; 3] = serde_json::from_value(json!(circle)).unwrap();
@@ -2329,7 +2329,7 @@ mod tests {
             };
             let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
             let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-            let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+            let mut handler = GraphwarEventHandler::new(queue.clone());
             let positions = GraphwarPlanePosManager::with_queue(queue.clone());
             let container = Rc::downgrade(&modules);
             let obstacles = GraphwarObstacleManager::new(&mut handler, queue, container.clone());

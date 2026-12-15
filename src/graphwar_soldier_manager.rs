@@ -243,11 +243,11 @@ impl GraphwarSoldierManager {
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         let replay = self.self_weak.clone();
-        assert!(handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0].0, move |_| {
+        handler.subscribe_to_event(SUBSCRIBED_EVENTS[0].0, Box::new(move |_| {
             WeakCaller::call_0(replay.clone(), Self::send_all_info_events);
         }));
         let removed = self.self_weak.clone();
-        assert!(handler.subscribe_to_payload(SUBSCRIBED_EVENTS[1].0, move |event| {
+        handler.subscribe_to_event(SUBSCRIBED_EVENTS[1].0, Box::new(move |event| {
             WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
         }));
     }
@@ -448,7 +448,7 @@ mod tests {
     #[test]
     fn new_subscribes_the_two_events() {
         let q = Rc::new(RefCell::new(GraphwarEventQueue::default()));
-        let mut h = GraphwarEventHandler::with_queue(q.clone());
+        let mut h = GraphwarEventHandler::new(q.clone());
         let table = GraphwarSoldierManager::new(&mut h, q.clone(), Weak::new());
         for (name, _) in SUBSCRIBED_EVENTS {
             assert_eq!(h.subscriber_count(name), 1);

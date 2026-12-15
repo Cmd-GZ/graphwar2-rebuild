@@ -609,23 +609,17 @@ impl GraphwarComputerPlayerManager {
         mut on_turn: impl FnMut(Weak<RefCell<Self>>, &GraphwarEvent) + 'static,
     ) {
         let tick = self.self_weak.clone();
-        assert!(
-            handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0].0, move |event| {
-                WeakCaller::call(tick.clone(), Self::handle_tick, event);
-            })
-        );
+        handler.subscribe_to_event(SUBSCRIBED_EVENTS[0].0, Box::new(move |event| {
+            WeakCaller::call(tick.clone(), Self::handle_tick, event);
+        }));
         let turn = self.self_weak.clone();
-        assert!(
-            handler.subscribe_to_payload(SUBSCRIBED_EVENTS[1].0, move |event| {
-                on_turn(turn.clone(), event);
-            })
-        );
+        handler.subscribe_to_event(SUBSCRIBED_EVENTS[1].0, Box::new(move |event| {
+            on_turn(turn.clone(), event);
+        }));
         let removed = self.self_weak.clone();
-        assert!(
-            handler.subscribe_to_payload(SUBSCRIBED_EVENTS[2].0, move |event| {
-                WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
-            })
-        );
+        handler.subscribe_to_event(SUBSCRIBED_EVENTS[2].0, Box::new(move |event| {
+            WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
+        }));
     }
 
     /// `0x478fc0`。`0x4790fe` 对 thread_rng 的一个 u64 取模。

@@ -138,7 +138,7 @@ impl Rig {
     fn new() -> Self {
         let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+        let mut handler = GraphwarEventHandler::new(queue.clone());
         let turns =
             GraphwarTurnManager::new(&mut handler, queue.clone(), Rc::downgrade(&container));
         let modes =
@@ -181,9 +181,10 @@ impl Rig {
             "end_of_turn_info_event",
         ] {
             let out = seen.clone();
-            assert!(self
-                .handler
-                .subscribe_to_payload(event, move |e| out.borrow_mut().push(payload(e))));
+            self.handler.subscribe_to_event(
+                event,
+                Box::new(move |e| out.borrow_mut().push(payload(e))),
+            );
         }
         self.queue
             .borrow_mut()

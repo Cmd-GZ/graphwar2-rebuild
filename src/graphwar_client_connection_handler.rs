@@ -648,20 +648,18 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     ) {
         // 0x4599d0 → 0x3d1670 → 0x459950
         let connected = self.weak_self.clone();
-        assert!(
-            handler.subscribe_to_payload(EVENT_CONNECTED_TO_SERVER_NAME, move |event| {
-                WeakCaller::call(connected.clone(), Self::handle_connected_to_server, event);
-            })
-        );
+        handler.subscribe_to_event(EVENT_CONNECTED_TO_SERVER_NAME, Box::new(move |event| {
+            WeakCaller::call(connected.clone(), Self::handle_connected_to_server, event);
+        }));
         // 0x459990 → 0x3d3250 → 0x459f20
         let tick = self.weak_self.clone();
-        assert!(handler.subscribe_to_payload(EVENT_TICK, move |_| {
+        handler.subscribe_to_event(EVENT_TICK, Box::new(move |_| {
             WeakCaller::call_0(tick.clone(), Self::tick);
         }));
         // 0x4599b0 → 0x3d1670 → 0x459690，24 个事件共用同一类闭包。
         for name in FORWARDED_REQUEST_EVENTS {
             let caller = self.weak_self.clone();
-            assert!(handler.subscribe_to_payload(name, move |event| {
+            handler.subscribe_to_event(name, Box::new(move |event| {
                 WeakCaller::call(caller.clone(), Self::forward_event, event);
             }));
         }
@@ -1089,7 +1087,7 @@ mod function_bodies_tests {
         for buffered in [false, true] {
             let tx = Arc::new(Mutex::new(Vec::new()));
             let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-            let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+            let mut handler = GraphwarEventHandler::new(queue.clone());
             let conn = GraphwarClientConnectionHandler::<FakeSock>::new(
                 &mut handler, queue.clone(), Weak::new(), addr(),
             );
@@ -1109,11 +1107,11 @@ mod function_bodies_tests {
                 }
             }
             if buffered {
-                assert!(handler.process_events().is_empty());
+                assert!(handler.process_observed().is_empty());
                 assert!(tx.lock().unwrap().is_empty());
                 queue.borrow_mut().send_buffer();
             }
-            assert_eq!(handler.process_events().len(), 24);
+            assert_eq!(handler.process_observed().len(), 24);
             assert!(queue.borrow().is_empty());
             assert_eq!(*tx.lock().unwrap(), expected);
         }

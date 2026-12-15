@@ -204,7 +204,7 @@ fn client_clock_and_local_player_events_match_the_linux_queue() {
             for (name, event) in gw2_rebuild::graphwar_event_handler::DISPATCH_NAME_TAGS {
                 if matches!(event.wire_tag(), 0 | 1 | 8 | 50 | 52 | 54 | 59 | 66) {
                     let output = Rc::clone(&output);
-                    assert!(c.event_handler.subscribe_to_payload(name, move |ev| {
+                    c.event_handler.subscribe_to_event(name, Box::new(move |ev| {
                         output.borrow_mut().push(observe(ev));
                     }));
                 }
@@ -388,7 +388,7 @@ fn all_connection_subscriptions_write_the_original_framed_bytes() {
     use std::sync::{Arc, Mutex};
     let bytes = Arc::new(Mutex::new(Vec::new()));
     let q = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-    let mut h = GraphwarEventHandler::with_queue(q.clone());
+    let mut h = GraphwarEventHandler::new(q.clone());
     let conn = GraphwarClientConnectionHandler::<Capture>::new(
         &mut h,
         q.clone(),

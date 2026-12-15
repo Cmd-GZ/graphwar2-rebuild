@@ -14,18 +14,18 @@
 因为长度已知，所有测试的字节区间并集必须**恰好铺满** `[0, len)`：
 既不能有空洞、也不能两个测试打架 —— 这就是自校验。
 重建出的名字还要能在 `.rodata` 里逐字节找到（72 条里 69 条能；剩下 3 条
-是 LLVM 用两条已有串的重叠片段拼出来的，见 docs/114 §4）。
+是 LLVM 用两条已有串的重叠片段拼出来的，见 docs/06-verification.md §109）。
 
 命中分支把判别值写进 `%ebx`，其中一部分分支还会先拼一个 `Event` 前缀
 （tag word `0x8000000000000000 | N` 在 `+0`）再调 `0x3e6830`。
 
 ⚠ `0x3e6830` **不是**"补 payload"：它是 `Event` 的**析构（drop glue）**——零次写回 `(%rdi)`，
-69 项跳表里 50 项直接 `ret`，其余臂只 dealloc 载荷（`docs/151` §2.1）。
+69 项跳表里 50 项直接 `ret`，其余臂只 dealloc 载荷（`tools/event_handler_oracle.py` 观察到 18 条分支析构样本）。
 
 用法：
-    ../.venv/bin/python tools/event_tags.py            # 表 + 自检
-    ../.venv/bin/python tools/event_tags.py --json     # 机器可读
-    ../.venv/bin/python tools/event_tags.py --rust     # 枚举体片段
+    .reference/venv/bin/python tools/event_tags.py            # 表 + 自检
+    .reference/venv/bin/python tools/event_tags.py --json     # 机器可读
+    .reference/venv/bin/python tools/event_tags.py --rust     # 枚举体片段
 
 地址约定：本脚本一律用 **ELF 虚地址**（Ghidra = 虚地址 + 0x100000，只加一次）。
 """
@@ -40,9 +40,8 @@ from capstone import Cs, CS_ARCH_X86, CS_MODE_64, CS_OP_IMM, CS_OP_MEM, CS_OP_RE
 from capstone.x86 import X86_REG_RIP
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SUB = os.path.dirname(HERE)
-ROOT = os.path.dirname(SUB)
-SO = os.path.join(ROOT, "libgraphwarrust.so")
+ROOT = os.path.dirname(HERE)
+SO = os.path.join(ROOT, ".reference", "upstream", "libgraphwarrust.so")
 
 FUNC = 0x3D38F0          # 名字分派函数入口
 FUNC_END = 0x3D4FB0      # 0x16b0 字节函数体的安全上界
@@ -445,7 +444,7 @@ def main(argv):
         "判别值相等（%ebx == tag word 低 32 位）": (sum(1 for r in agree if r["disc"] == r["tag"]), len(agree)),
         "0x1bf537 排序数组按判别值严格递增": (len(run_names) if run_mono else 0, len(run_names)),
     }
-    # 这 3 条是 LLVM 用两条已有串的重叠片段拼出来的，.rodata 里没有整串（见 docs/114 §4.3）
+    # 这 3 条是 LLVM 用两条已有串的重叠片段拼出来的，.rodata 里没有整串（见 docs/06-verification.md §109）
     absent = [r["name"] for r in named if r["name"].encode() not in rodata]
     if "--json" in argv:
         print(json.dumps(sorted(rows, key=lambda r: (r["disc"] is None, r["disc"])), indent=1, ensure_ascii=False))
