@@ -765,7 +765,7 @@ mod("graphwar_player_manager.rs", "graphwar", ("src/graphwar_player_manager.rs",
 mod("graphwar_player_screen_control.rs", "graphwar", ("src/graphwar_player_screen_control.rs",), "观测",
     "8/8：**就是写 GraphwarPlayerConfig 的地方**——set_skin/set_face/set_hat 三条具名 bl 直证，三个 setter 写 +0x60/+0x78/+0x90 且 inc dword [+0xa8]，与 docs/16 §22.9 布局逐字段吻合（§29）")
 mod("graphwar_play_screen_control.rs", "graphwar", ("src/graphwar_play_screen_control.rs",), "观测",
-    "docs/14-turn.md §9 逐函数规格。控制器位于 src/graphwar_play_screen_control.rs，原版视图脚本见 client/src/views/。")
+    "docs/14-turn.md §9 与 docs/16-client.md §103。Linux 0x3dc7f0 构造、按钮更新和两条后端订阅经 tools/play_subscription_oracle.py 核对，真实事件驱动 +0x8b 刷新。")
 mod("graphwar_rank_manager.rs", "graphwar", ("src/graphwar_rank_manager.rs",), "观测",
     "4 函数。段位**只从远端事件进**（RemoteEventHandler::handle_{client,server}_remote_event 各一处 set_rank），模块内零换算；RankInfo(67) = 三个 dword（+8 标志 / +0xc 段位 / +0x10 player_id）；66 由 local_player_manager 发（推断）（docs/10 §14）")
 mod("graphwar_remote_event_handler.rs", "graphwar", ("src/graphwar_remote_event_handler.rs",), "观测",
@@ -872,7 +872,7 @@ mod("time_probe.rs", "other", ("src/time_probe.rs",), "观测",
     "`Drop` = `dt = elapsed().as_secs_f64()`，`always_print || dt > 0.005` 时 `println!(\"{}: dt:{}\", name, dt)`"
     "（阈值 `.rodata 0x179fa0` 逐位；格式串 `.rodata 0x1918de`）。构造点内联、`always_print` 的调用点未解")
 mod("weak_caller.rs", "other", ("src/weak_caller.rs",), "观测",
-    "Linux 39 个 FDE（call 23，call_0 16）共享两个泛型方法。逐实例执行空弱引用、借用冲突、参数转发和析构，见 tools/weak_caller_oracle.py。0x3d4fa0 属于内联 call 的 GraphwarGameRecorder")
+    "Linux 39 个 FDE（call 23，call_0 16）由 62 个不同闭包定位。Mac v0 明示方法泛型参数，Linux、Android 与八个 Mac 切片逐实例执行六种引用状态。0x3d4fa0 属于内联 call 的 GraphwarGameRecorder。见 docs/06-verification.md §70。")
 
 SCOPE_ORDER = {"graphwar": 0, "other": 1, "dep": 2}
 STATUS_ORDER = ["逐位", "观测", "推断", "未做", "未知"]

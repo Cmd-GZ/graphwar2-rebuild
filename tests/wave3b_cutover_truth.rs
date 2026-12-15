@@ -170,7 +170,7 @@ impl EndGamePopUpHost for MockEndGameHost {
 
 #[test]
 fn endgame_tie_adapter_scopes_skin_icon_under_victory_container_1() {
-    let ctrl = GraphwarPlayScreenControl::new();
+    let ctrl = GraphwarPlayScreenControl::default();
 
     // Case A: Tie triggered inside PlayerManager loop (players non-empty)
     let mut host = MockEndGameHost::new(
@@ -236,7 +236,7 @@ fn endgame_tie_adapter_scopes_skin_icon_under_victory_container_1() {
 
 #[test]
 fn endgame_popup_banners_slots_and_target_fallback_match_original() {
-    let ctrl = GraphwarPlayScreenControl::new();
+    let ctrl = GraphwarPlayScreenControl::default();
 
     // Bots on the local connection must NOT be counted as local human team members.
     let players = [
@@ -486,7 +486,7 @@ fn play_screen_control_widgets_process_and_two_state_toggles() {
     assert!(y_button_disabled_for_function_mode(0));
     assert!(!y_button_disabled_for_function_mode(DIFF_EQ_FUNCTION_MODE));
 
-    let mut ctrl = GraphwarPlayScreenControl::new();
+    let mut ctrl = GraphwarPlayScreenControl::default();
     let mut btn_sink = MockButtonSink::default();
 
     // Initial state: show_names=true, view_functions=false.

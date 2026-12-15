@@ -4178,8 +4178,6 @@ pub struct GraphwarRootNode {
     plane_events: crate::_scaffold::plane_events::PlaneEvents,
     play_func_input: Option<Gd<GraphwarFunctionInput>>,
 
-    /// 活体对局渲染同步状态（避免重复建节点/覆盖未完成的编辑文本/重放旧特效）。
-    last_synced_function_events: u64,
     last_disconnect_reason: String,
     campaign_seed_counter: u64,
     backend_process_calls: i64,
@@ -4434,7 +4432,9 @@ impl GraphwarRootNode {
         let end_game_pop_up = self.screens.get(Screen::EndGamePopUp.name()).cloned();
         let textures = PlayScreenButtonTextures::from_texture_loader(&self.texture_loader.borrow());
         if let Some(host) =
-            GodotPlayScreenHost::bind_from_play_screen(play_screen, end_game_pop_up, textures)
+            GodotPlayScreenHost::bind_from_play_screen(
+                play_screen, end_game_pop_up, textures, &mut self.backend.borrow_mut(),
+            )
         {
             self.play_screen_control = Some(Rc::new(RefCell::new(host)));
         }
@@ -4702,7 +4702,6 @@ impl GraphwarRootNode {
             let mut drawer = plane.bind().entity_drawer();
             drawer.bind_mut().sync_live_entities(&[], 0, true, 0);
         }
-        self.last_synced_function_events = 0;
         if let Some(psc) = &self.play_screen_control {
             psc.borrow_mut().reset_for_match();
         }
@@ -5319,7 +5318,6 @@ impl GraphwarRootNode {
             end_of_turn_tick,
             turn_limit,
             turn_count,
-            fn_events,
             entities,
             pending_fns,
             player_names,
@@ -5352,7 +5350,6 @@ impl GraphwarRootNode {
                 client.end_of_turn_tick(),
                 client.turn_limit(),
                 client.turn_count(),
-                client.function_event_counter,
                 client.entities_snapshot(),
                 pending_entries,
                 client.player_names_map(),
@@ -5391,10 +5388,6 @@ impl GraphwarRootNode {
 
         // 3. PlayScreen 顶栏与复盘控件（Timer / ViewFunctions / PlayPause / YButton）
         if let Some(psc) = &self.play_screen_control {
-            if fn_events != self.last_synced_function_events {
-                self.last_synced_function_events = fn_events;
-                psc.borrow_mut().on_function_event();
-            }
             let snap = PlayScreenFrameSnapshot {
                 has_game_client: game_state != GameState::Disconnected,
                 now_tick,
@@ -5795,7 +5788,6 @@ impl INode for GraphwarRootNode {
             play_plane: None,
             plane_events: Default::default(),
             play_func_input: None,
-            last_synced_function_events: 0,
             last_disconnect_reason: String::new(),
             campaign_seed_counter: 0,
             backend_process_calls: 0,
@@ -8037,6 +8029,12 @@ impl GraphwarRootNode {
         if let (Some(plane), Some(client), Some(old)) =
             (&mut self.play_plane, self.live_client.as_ref(), previous)
         {
+            if client.is_replay() && client.current_tick() < old {
+                // 分析接口回跳可能停在首个函数事件之前，清掉上一个客户端的标签。
+                if let Some(screen) = &self.play_screen_control {
+                    screen.borrow_mut().reset_for_match();
+                }
+            }
             if client.is_replay() && client.current_tick().saturating_sub(old) > 1 {
                 plane.bind_mut().reconcile_replay_seek(old);
             }

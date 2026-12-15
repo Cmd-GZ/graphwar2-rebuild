@@ -1512,8 +1512,10 @@ pub const DEFAULT_ENTRY_COLOR: [f32; 4] = [50.0 / 255.0, 50.0 / 255.0, 50.0 / 25
 /// * `+0x8a` `view_functions_toggle_dirty: bool` — `toggle_view_functions` 置脏；
 /// * `+0x8b` `function_event_dirty: bool` — `function_info_event`/`function_fire_event` 回调置脏；
 /// * `+0x8c` `last_game_state: u8` — 上次刷新时的游戏状态（构造初值 `7`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct GraphwarPlayScreenControl {
+    /// 0x52236a 写入的弱自引用。对局页销毁后，后端中的两个闭包只保留失效的弱引用。
+    weak_self: std::rc::Weak<std::cell::RefCell<Self>>,
     /// `+0x00` 定时刷新 tick（`process` 读取，`now_tick >= t` 触发重绘；写点`未知`）。
     pub refresh_tick: Option<u32>,
     /// `+0x88` 是否展示函数历史/当前函数（二态 `bool`，初值 `false`）。
@@ -1529,22 +1531,10 @@ pub struct GraphwarPlayScreenControl {
 }
 
 impl Default for GraphwarPlayScreenControl {
+    /// 独立绘制探针使用的状态。挂载时由 `new` 建立弱自引用和两条订阅。
     fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl GraphwarPlayScreenControl {
-    /// `GraphwarPlayScreenControl::new`（Linux `0x3dc7f0` / arm64 + Win COFF 实证）。
-    ///
-    /// 初始化 144 B 控制器状态位：`refresh_tick = None`、`view_functions = false`、
-    /// `show_names = true`、`view_functions_toggle_dirty = false`、
-    /// `function_event_dirty = false`、`last_game_state = 7`。
-    /// 宿主侧（见 `godot_host`）同步将 `ViewFunctionsLabel.set_z_index(10)` 并通过
-    /// `GraphwarBackend::subscribe_to_event` 订阅 [`SUBSCRIBED_SIGNALS`] 两条事件。
-    /// 档位：**观测**。
-    pub fn new() -> Self {
         Self {
+            weak_self: std::rc::Weak::new(),
             refresh_tick: None,
             view_functions: false,
             show_names: true,
@@ -1552,6 +1542,34 @@ impl GraphwarPlayScreenControl {
             function_event_dirty: false,
             last_game_state: INITIAL_LAST_GAME_STATE,
         }
+    }
+}
+
+impl GraphwarPlayScreenControl {
+    /// Linux 0x3dc7f0 → 0x522070。先更新两个按钮，再经 0x514b40 向后端登记。
+    /// 0x953a68 与 0x953aa8 的 FnMut 槽都指向 0x3dcb90 → 0x3d22a0。
+    pub fn new(
+        backend: &mut crate::graphwar_backend::GraphwarBackend,
+        buttons: &mut impl ButtonIconSink,
+    ) -> std::rc::Rc<std::cell::RefCell<Self>> {
+        use crate::weak_caller::WeakCaller;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        let control = Rc::new_cyclic(|weak| {
+            RefCell::new(Self {
+                weak_self: weak.clone(),
+                ..Self::default()
+            })
+        });
+        Self::update_view_function_button_texture(buttons, u8::from(control.borrow().view_functions));
+        Self::update_names_button_texture(buttons, u8::from(control.borrow().show_names));
+        for name in SUBSCRIBED_SIGNALS {
+            let weak = control.borrow().weak_self.clone();
+            backend.subscribe_to_event(name, move |event| {
+                WeakCaller::call(weak.clone(), |screen, _| screen.on_function_event(), event);
+            });
+        }
+        control
     }
 
     /// 收到 `function_info_event` 或 `function_fire_event` 时的事件回调体（`+0x8b = 1`）。
@@ -2548,7 +2566,7 @@ mod append_text_tests {
             size: (100.0, 40.0),
             ..Default::default()
         };
-        GraphwarPlayScreenControl::new().append_debug_text(&mut s, "hello".into());
+        GraphwarPlayScreenControl::default().append_debug_text(&mut s, "hello".into());
         assert_eq!(
             s.ops,
             vec![
@@ -2587,7 +2605,7 @@ mod append_text_tests {
             size: (50.0, 10.0),
             ..Default::default()
         };
-        GraphwarPlayScreenControl::new().append_debug_text(&mut s, "x".into());
+        GraphwarPlayScreenControl::default().append_debug_text(&mut s, "x".into());
         assert_eq!(s.ops.iter().filter(|o| *o == "pop").count(), DEBUG_TEXT_POPS);
         assert_eq!(DEBUG_TEXT_POPS, 3);
 
@@ -3385,7 +3403,9 @@ impl GraphwarPlayScreenControl {
 /// `GraphwarRootNode` 以 `Rc<RefCell<GraphwarPlayScreenControl>>` 持有）。
 #[cfg(feature = "gdext-bindings")]
 pub mod godot_host {
+    use std::cell::RefCell;
     use std::collections::HashMap;
+    use std::rc::Rc;
 
     use godot::classes::{Button, CanvasItem, Control, Label, Node, RichTextLabel, Texture2D};
     use godot::prelude::*;
@@ -3477,7 +3497,7 @@ pub mod godot_host {
     /// 绑定到 `play_screen.tscn`（及可选 `endgame_pop_up.tscn`）真实节点的宿主。
     pub struct GodotPlayScreenHost {
         /// 核心状态机（144 B 控制器语义）。
-        pub core: GraphwarPlayScreenControl,
+        pub core: Rc<RefCell<GraphwarPlayScreenControl>>,
         /// `PlayScreen` 根节点。
         pub play_screen: Gd<Control>,
         /// 可选 `EndGamePopUp` 根节点（平局/胜负弹窗节点查找起点）。
@@ -3505,13 +3525,14 @@ pub mod godot_host {
             play_screen: Gd<Control>,
             end_game_pop_up: Option<Gd<Control>>,
             textures: PlayScreenButtonTextures,
+            backend: &mut crate::graphwar_backend::GraphwarBackend,
         ) -> Option<Self> {
             let root: Gd<Node> = play_screen.clone().upcast();
-            let timer_label = find_node_rec(&root, "TimerLabel")?.try_cast::<Label>().ok()?;
             let mut view_functions_label = find_node_rec(&root, "ViewFunctionsLabel")?
                 .try_cast::<RichTextLabel>()
                 .ok()?;
             view_functions_label.set_z_index(VIEW_FUNCTIONS_LABEL_Z_INDEX);
+            let timer_label = find_node_rec(&root, "TimerLabel")?.try_cast::<Label>().ok()?;
             let view_function_button = find_node_rec(&root, "ViewFunctionButton")?
                 .try_cast::<Button>()
                 .ok()?;
@@ -3522,8 +3543,14 @@ pub mod godot_host {
                 .try_cast::<Button>()
                 .ok()?;
             let y_button = find_node_rec(&root, "YButton")?.try_cast::<Button>().ok()?;
+            let mut sink = LiveButtonIconSink {
+                show_names_button: show_names_button.clone(),
+                view_function_button: view_function_button.clone(),
+                textures: textures.clone(),
+                cache: Vec::new(),
+            };
             let mut host = Self {
-                core: GraphwarPlayScreenControl::new(),
+                core: GraphwarPlayScreenControl::new(backend, &mut sink),
                 play_screen,
                 end_game_pop_up,
                 timer_label,
@@ -3535,26 +3562,7 @@ pub mod godot_host {
                 textures,
             };
             host.clear_view_functions_label();
-            host.sync_initial_button_icons();
             Some(host)
-        }
-
-        /// 按原版 `new` 初始化顺序同步 `ViewFunctionButton` 与 `ShowNames` 图标。
-        pub fn sync_initial_button_icons(&mut self) {
-            let mut sink = LiveButtonIconSink {
-                show_names_button: self.show_names_button.clone(),
-                view_function_button: self.view_function_button.clone(),
-                textures: self.textures.clone(),
-                cache: Vec::new(),
-            };
-            GraphwarPlayScreenControl::update_view_function_button_texture(
-                &mut sink,
-                u8::from(self.core.view_functions),
-            );
-            GraphwarPlayScreenControl::update_names_button_texture(
-                &mut sink,
-                u8::from(self.core.show_names),
-            );
         }
 
         /// 更新 `EndGamePopUp` 节点引用（若挂接时弹窗后创建）。
@@ -3564,23 +3572,26 @@ pub mod godot_host {
 
         /// 当前名字显示开关状态。
         pub fn show_names(&self) -> bool {
-            self.core.show_names
+            self.core.borrow().show_names
         }
 
         /// 当前二态函数历史开关状态。
         pub fn view_functions(&self) -> bool {
-            self.core.view_functions
+            self.core.borrow().view_functions
         }
 
         /// 标记函数信息/开火事件脏位，触发下一帧 `ViewFunctionsLabel` 刷新。
         pub fn on_function_event(&mut self) {
-            self.core.on_function_event();
+            self.core.borrow_mut().on_function_event();
         }
 
         /// 新开局/退局时复位 `ViewFunctionsLabel` 与状态脏位。
         pub fn reset_for_match(&mut self) {
-            self.core.last_game_state = INITIAL_LAST_GAME_STATE;
-            self.core.function_event_dirty = true;
+            {
+                let mut core = self.core.borrow_mut();
+                core.last_game_state = INITIAL_LAST_GAME_STATE;
+                core.function_event_dirty = true;
+            }
             self.clear_view_functions_label();
         }
 
@@ -3610,7 +3621,7 @@ pub mod godot_host {
             let mut sink = LiveRichTextSink {
                 label: self.view_functions_label.clone(),
             };
-            self.core.append_debug_text(&mut sink, text);
+            self.core.borrow().append_debug_text(&mut sink, text);
         }
 
         /// 切换名字显示并同步 `ShowNames` 图标。
@@ -3621,7 +3632,7 @@ pub mod godot_host {
                 textures: self.textures.clone(),
                 cache: Vec::new(),
             };
-            self.core.toggle_names(&mut sink)
+            self.core.borrow_mut().toggle_names(&mut sink)
         }
 
         /// 切换函数历史面板（二态 `bool`）并同步 `ViewFunctionButton` 图标与脏标记。
@@ -3632,7 +3643,7 @@ pub mod godot_host {
                 textures: self.textures.clone(),
                 cache: Vec::new(),
             };
-            self.core.toggle_view_functions(&mut sink)
+            self.core.borrow_mut().toggle_view_functions(&mut sink)
         }
 
         /// 在 `EndGamePopUp` 上执行 `add_tie_icon`。
@@ -3646,7 +3657,7 @@ pub mod godot_host {
                 empty_set: self.textures.empty_set.clone(),
                 nodes: Vec::new(),
             };
-            self.core.add_tie_icon(&mut sink)
+            self.core.borrow().add_tie_icon(&mut sink)
         }
 
         /// 在真实的 `EndGamePopUp` 节点树上执行完整 `update_end_game_pop_up`（重置 1..=10 槽、
@@ -3675,19 +3686,18 @@ pub mod godot_host {
                 teams,
                 lookup_texture,
             );
-            Some(self.core.update_end_game_pop_up(&mut host))
+            Some(self.core.borrow().update_end_game_pop_up(&mut host))
         }
 
         /// 驱动核心 4 段 `GraphwarPlayScreenControl::process`（A `TimerLabel` /
         /// B `ViewFunctionsLabel` / C `PlayPauseButton` / D `YButton`）落地至真实 Godot 节点。
         pub fn process_snapshot(&mut self, snapshot: &PlayScreenFrameSnapshot) -> ProcessReport {
-            let mut core = std::mem::replace(&mut self.core, GraphwarPlayScreenControl::new());
+            let core = self.core.clone();
             let mut adapter = LivePlayScreenProcessAdapter {
                 host: self,
                 snapshot,
             };
-            let report = core.process(&mut adapter);
-            self.core = core;
+            let report = core.borrow_mut().process(&mut adapter);
             report
         }
 

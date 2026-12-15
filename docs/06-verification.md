@@ -160,7 +160,7 @@ python3 tools/test_batch4_accounting.py
 
 ### 10.2 泛型实例与引擎边界
 
-- 〔观测〕`0x3d10e0..0x3d3410` 内有 39 个独立 FDE，分别执行 `WeakCaller::call`（23）与 `call_0`（16）。用空句柄、已失效对象、末个弱引用、共享借用、独占借用及有效对象复验转发与回收。`0x3d22a0` 直接写相对对象偏移 139。两条大厅闭包另外执行到按钮与清表的引擎边界。每种 T 的全部游戏调用方是否已接入仍需独立检查。
+- 〔观测〕`0x3d10e0..0x3d3410` 内有 39 个独立 FDE，分别执行 `WeakCaller::call`（23）与 `call_0`（16）。用空句柄、已失效对象、末个弱引用、共享借用、独占借用及有效对象复验转发与回收。`0x3d22a0` 直接写相对对象偏移 139。两条大厅闭包另外执行到按钮与清表的引擎边界。入口与注册者的对应及复原端边界见[§70](#70-弱引用回调的类型与生命周期)。
 - 〔观测〕`graphwar_nodes_oracle.py` 用真实注册名、场景树查找和模拟引擎接口验证 11 个入口与 18 个递归实例。`--library` 比较 29 对方法名和目标类型。单态化的数目与 Rust 源函数数目分开统计。既有 `na:other` 冲突见 [CONFLICTS.md](CONFLICTS.md) C-20。
 - 〔观测〕按钮的 6 个入口实际运行，时钟、信号、借用及重绘为桩。`long_press_oracle.py` 另执行 `0x4d8100` 的空闲、四个解包失败与 21 个绘制样本。两次弧线调用的非 NaN 参数逐位比较，零高度产生的 NaN 仅核验类别。场景检查见 `client/tools/signal_classes_check.gd` 和 `client/tools/draw_classes_check.gd`。详见 [客户端文档](16-client.md) 的按钮与场景树查找两节。
 
@@ -1958,4 +1958,30 @@ python3 tools/input_room_live.py --check
 .reference/venv/bin/python tools/input_room_oracle.py --check
 python3 tools/input_room_replays.py --snapshot .reference/replays/gw2-replays-snapshot/replays --check
 cargo test --offline --test room_cycle_truth --test plane_drawers_slice2_truth
+```
+
+## 70. 弱引用回调的类型与生命周期
+
+〔观测〕从原版构造器、事件注册表和控件订阅记录取出 62 个不同的 Linux 闭包入口。给每个闭包传入强引用数为零的对象，跟到复制弱引用后调用的代码，确认 23 个 `call` 和 16 个 `call_0` 各自对应的注册者。每个入口恰有一个「方法、接收类型」组合。对象分配大小单独比对，大小相同不用于定名。见[逐项地址表](../fixtures/weak_specializations.tsv)。
+
+〔观测〕Mach-O 的 Rust v0 路径把类型参数放在方法上。`WeakCaller::call_0::<T>` 只有接收类型，`WeakCaller::call::<T, A>` 的 `A` 为 `&GraphwarEvent`，玩家档案页的特例为 `&str`。Mac 的地址按[切片](19-android.md#6-itchio-发行包与-macos-符号)分别记录，短横线表示未找到独立实例。按同一类型和方法交叉执行的结果如下。
+
+| 原版 | x86_64 独立入口 | arm64 独立入口 | 与 Linux 同键的数量，依次为 x86_64 和 arm64 |
+|---|---:|---:|---:|
+| macOS 2.0.53 | 39 | 39 | 39 / 39 |
+| macOS 2.0.54 | 37 | 35 | 37 / 35 |
+| macOS 2.0.57 | 26 | 26 | 25 / 25 |
+| macOS 2.0.60 | 26 | 24 | 25 / 23 |
+
+〔观测〕八个切片合计 252 个独立入口，每个执行 §10.2 的六种状态。跨平台同键的借用冲突位置、释放参数、转发字、非零写入和返回时计数一致。2.0.57 和 2.0.60 额外出现 `GraphwarGameRecorder`，Linux 在 `0x3d4fa0` 内联。Android 的[35 份记录](../fixtures/android_weak_truth.jsonl)也逐例执行六种状态。其旧式符号只明示方法，未按大小补写类型。表中 `rc_bytes` 包含计数和借用位，Android 的 `size` 是代码符号大小。
+
+〔观测〕有效对象从强、弱和借用计数 `1/3/0` 进入，替身回调中为 `2/3/−1`，返回为 `1/2/0`。无参、事件引用和字符串切片分别转发零、一、两个机器字。对局页的特例在实例内直接把对象 `+139` 置 1，另经[真实事件泵](16-client.md#103-对局页的函数事件订阅)复验。借用冲突指向 `src/weak_caller.rs` 的 `11:28` 和 `17:28`。
+
+〔推断〕据此恢复两个静态泛型方法，按值接收 `Weak<RefCell<T>>` 和普通函数指针。可见性、原始类型别名与参数拼写未知。复原端的事件引用目前指向 `QueuedEvent`，网络观测、服务端适配器和关卡读取器仍会携带额外上下文。这里验证的是原版实例的归属与所列分支，未证明复原端生成相同的所有单态化入口或完整对象布局。
+
+```bash
+.reference/venv/bin/python tools/weak_caller_oracle.py --check
+.reference/venv/bin/python tools/play_subscription_oracle.py --check
+.reference/venv/bin/python tools/weak_specializations.py --history --check
+cargo test --offline --test weak_caller --test play_screen_slice1_truth
 ```

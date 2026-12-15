@@ -1,0 +1,10 @@
+{"op":"new","nodes":["ViewFunctionsLabel","TimerLabel","ViewFunctionButton","ShowNames","PlayPauseButton","YButton"],"counts":[1,4,0],"subscriptions":[[1,"function_info_event","0x953a68","0x3dcb90"],[2,"function_fire_event","0x953aa8","0x3dcb90"]]}
+{"op":"client","proxies":[[33,72,2],[35,73,1]],"counts":[1,4,0]}
+{"op":"event","event":{"TurnInfo":{"player_id":50,"soldier_id":51}},"tag":43,"visits":[],"dirty":false,"counts":[1,4,0]}
+{"op":"event","event":{"FunctionInfo":{"owner_id":51,"function":"x","corrected_function":null}},"tag":35,"visits":[["0x3dcb90",1,4,0],["0x3d22a0",1,5,0]],"dirty":true,"counts":[1,4,0]}
+{"op":"event","event":{"FunctionFire":{"soldier_id":51}},"tag":33,"visits":[["0x3dcb90",1,4,0],["0x3d22a0",1,5,0]],"dirty":true,"counts":[1,4,0]}
+{"op":"client","proxies":[[33,143,2],[35,144,1]],"counts":[1,4,0]}
+{"op":"event","event":{"TurnInfo":{"player_id":50,"soldier_id":51}},"tag":43,"visits":[],"dirty":false,"counts":[1,4,0]}
+{"op":"event","event":{"FunctionInfo":{"owner_id":51,"function":"x","corrected_function":null}},"tag":35,"visits":[["0x3dcb90",1,4,0],["0x3d22a0",1,5,0]],"dirty":true,"counts":[1,4,0]}
+{"op":"event","event":{"FunctionFire":{"soldier_id":51}},"tag":33,"visits":[["0x3dcb90",1,4,0],["0x3d22a0",1,5,0]],"dirty":true,"counts":[1,4,0]}
+{"op":"expired","event":{"FunctionFire":{"soldier_id":51}},"tag":33,"visits":[["0x3dcb90",0,2,0],["0x3d22a0",0,3,0]],"counts":[0,2,0]}

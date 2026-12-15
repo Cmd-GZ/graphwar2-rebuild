@@ -88,7 +88,7 @@
 //!
 //! | 问题 | 结论 | 档位 | 证据 |
 //! |---|---|---|---|
-//! | 存多少条 | **没有上限，也没有预留容量** | **观测** | `new`（arm64 `0x49d9a0`）只 `__rust_alloc(0x48,8)` 造 `RcInner` 与 `__rust_alloc(8,8)` 造 `WeakCaller`，**没有**任何 `0x20*N` 的缓冲区分配；两条推送路径都是 `Vec::push` 语义（x86 `0x3f0f..` 里 `len == cap` 时调 `RawVec` 的 grow，arm64 直接 `RawVec::grow_one`）⇒ 从 0 涨起、按需翻倍 |
+//! | 存多少条 | **没有上限，也没有预留容量** | **观测** | `new`（arm64 `0x49d9a0`）只 `__rust_alloc(0x48,8)` 造 `RcInner` 与 `__rust_alloc(8,8)` 存放捕获 `Weak` 的闭包，**没有**任何 `0x20*N` 的缓冲区分配；两条推送路径都是 `Vec::push` 语义（x86 `0x3f0f..` 里 `len == cap` 时调 `RawVec` 的 grow，arm64 直接 `RawVec::grow_one`）⇒ 从 0 涨起、按需翻倍 |
 //! | 重复的函数会去重吗 | **不会** | **观测** | 推送前唯一查找以士兵 ID 为键取 owner，不比较历史文本。相同文本仍追加。 |
 //!
 //! # 历史读取（Windows 指令观测）
@@ -256,10 +256,10 @@ impl FunctionHistoryRecorder {
     }
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
-        let caller = WeakCaller::new(self.self_weak.clone());
+        let caller = self.self_weak.clone();
         // 0x3f115a → 闭包 0x3f1080 → WeakCaller::call 0x3d2520。
         assert!(handler.subscribe_to_payload(SUBSCRIPTION_NAME, move |event| {
-            caller.clone().call(Self::handle_function_fire_event, event);
+            WeakCaller::call(caller.clone(), Self::handle_function_fire_event, event);
         }));
     }
 

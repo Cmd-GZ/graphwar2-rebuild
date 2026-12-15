@@ -1229,7 +1229,7 @@ impl GraphwarBackend {
         config: Rc<RefCell<GraphwarPlayerConfig>>,
     ) -> GraphwarGameClient {
         let mut client = GraphwarGameClient::new(Some(addr), Some(config), || None);
-        client.add_game_recorder(crate::_scaffold::replay_store::GameFiles);
+        client.add_game_recorder();
         client
     }
 

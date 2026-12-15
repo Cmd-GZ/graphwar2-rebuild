@@ -185,7 +185,7 @@
 //! | `PosInfo` 的**字段排布**（`{pos, id}` 还是 `{id, pos}`） | **观测**（`{pos@+8, id@+0x20}`，两架构一致） | — |
 //! | 谁调 `set_position` | **观测**：`graphwar_remote_event_handler`（x86 `0x3e2830` 内 `0x3e3347`）与 `0x465a70`（`locs` 投 `graphwar_level_generator.rs`）；全部 35 个 `get_position` 调用点在 §〇 已列 | — |
 //! | `+0x00` 弱自句柄**谁在用** | **观测**（`new` 里为两条订阅闭包各 `Weak::clone` 一次） | 管理器内部**没有**一处读它；"谁替它订阅"= 它自己（在 `new` 里） |
-//! | 订阅后 `GraphwarEventHandler` 里存的是什么 | **观测** | 事件判别值 → 订阅 ID → FnMut，闭包 = `WeakCaller::{call_0, call}`（`src/weak_caller.rs` 有 2 行 `GraphwarPlanePosManager` 的记录） |
+//! | 订阅后 `GraphwarEventHandler` 里存的是什么 | **观测** | 事件判别值 → 订阅 ID → FnMut，闭包通过 `WeakCaller::{call_0, call}` 调用处理函数（见 `fixtures/weak_specializations.tsv` 中的 `GraphwarPlanePosManager`） |
 //!
 //! # 七、与我方其它模块的关系（**别再重复实现**）
 //!
@@ -361,15 +361,16 @@ impl GraphwarPlanePosManager {
         &mut self,
         handler: &mut crate::graphwar_event_handler::GraphwarEventHandler,
     ) {
-        let replay = crate::weak_caller::WeakCaller::new(self.self_weak.clone());
+        let replay = self.self_weak.clone();
         assert!(handler.subscribe_to_payload(SUBSCRIBED[0], move |_| {
-            replay.clone().call_0(|m| {
+            crate::weak_caller::WeakCaller::call_0(replay.clone(), |m| {
                 m.send_all_info_events();
             });
         }));
-        let removed = crate::weak_caller::WeakCaller::new(self.self_weak.clone());
+        let removed = self.self_weak.clone();
         assert!(handler.subscribe_to_payload(SUBSCRIBED[1], move |event| {
-            removed.clone().call(
+            crate::weak_caller::WeakCaller::call(
+                removed.clone(),
                 |m, event| {
                     let &QueuedEvent::EntityRemoved { entity_id } = event else {
                         panic!()

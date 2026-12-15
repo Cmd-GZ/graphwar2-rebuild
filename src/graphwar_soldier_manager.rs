@@ -241,18 +241,19 @@ impl GraphwarSoldierManager {
     }
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
-        let replay = WeakCaller::new(self.self_weak.clone());
+        let replay = self.self_weak.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0].0, move |_| {
-                replay.clone().call_0(|m| {
+                WeakCaller::call_0(replay.clone(), |m| {
                     m.send_all_info_events();
                 });
             })
         );
-        let removed = WeakCaller::new(self.self_weak.clone());
+        let removed = self.self_weak.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIBED_EVENTS[1].0, move |event| {
-                removed.clone().call(
+                WeakCaller::call(
+                    removed.clone(),
                     |m, event| {
                         let &QueuedEvent::EntityRemoved { entity_id } = event else {
                             panic!()

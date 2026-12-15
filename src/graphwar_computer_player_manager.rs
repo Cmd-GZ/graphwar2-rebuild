@@ -568,17 +568,9 @@ impl GraphwarComputerPlayerManager {
         queue: Rc<RefCell<GraphwarEventQueue>>,
         container: Weak<RefCell<GraphwarModuleContainer>>,
     ) -> Rc<RefCell<Self>> {
-        Self::with_worker(
-            handler,
-            queue,
-            container,
-            Some(Box::new(|job| {
-                Some(std::thread::spawn(move || {
-                    let mut rng = ChaCha12::from_seed(&seed_from_os());
-                    Self::computer_function_thread(job, &mut || rng.next_u64(), &mut search_clock());
-                }))
-            })),
-        )
+        Self::register(handler, queue, container, |weak, event| {
+            WeakCaller::call(weak, Self::handle_turn_info_event, event);
+        })
     }
 
     /// 回放只消费已录制的结果，仍须接收实体删除。
@@ -586,7 +578,24 @@ impl GraphwarComputerPlayerManager {
         handler: &mut GraphwarEventHandler,
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
         container: Weak<RefCell<GraphwarModuleContainer>>,
-        worker: Option<Worker>,
+        mut worker: Option<Worker>,
+    ) -> Rc<RefCell<Self>> {
+        Self::register(handler, event_queue, container, move |weak, event| {
+            if let Some(launch) = worker.as_mut() {
+                WeakCaller::call(
+                    weak,
+                    |manager, (event, launch)| manager.turn_with_worker(event, launch),
+                    (event, launch),
+                );
+            }
+        })
+    }
+
+    fn register(
+        handler: &mut GraphwarEventHandler,
+        event_queue: Rc<RefCell<GraphwarEventQueue>>,
+        container: Weak<RefCell<GraphwarModuleContainer>>,
+        on_turn: impl FnMut(Weak<RefCell<Self>>, &QueuedEvent) + 'static,
     ) -> Rc<RefCell<Self>> {
         let manager = Rc::new_cyclic(|weak| {
             RefCell::new(Self {
@@ -596,19 +605,20 @@ impl GraphwarComputerPlayerManager {
                 bots: HashMap::new(),
             })
         });
-        manager.borrow_mut().subscribe_to_events_event_handler(handler, worker);
+        manager.borrow_mut().subscribe_to_events_event_handler(handler, on_turn);
         manager
     }
 
     fn subscribe_to_events_event_handler(
         &mut self,
         handler: &mut GraphwarEventHandler,
-        mut worker: Option<Worker>,
+        mut on_turn: impl FnMut(Weak<RefCell<Self>>, &QueuedEvent) + 'static,
     ) {
-        let tick = WeakCaller::new(self.self_weak.clone());
+        let tick = self.self_weak.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0].0, move |event| {
-                tick.clone().call(
+                WeakCaller::call(
+                    tick.clone(),
                     |manager, _| {
                         manager.handle_tick();
                     },
@@ -616,21 +626,17 @@ impl GraphwarComputerPlayerManager {
                 );
             })
         );
-        let turn = WeakCaller::new(self.self_weak.clone());
+        let turn = self.self_weak.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIBED_EVENTS[1].0, move |event| {
-                if let Some(launch) = worker.as_mut() {
-                    turn.clone().call(
-                        |manager, event| manager.handle_turn_info_event(event, launch),
-                        event,
-                    );
-                }
+                on_turn(turn.clone(), event);
             })
         );
-        let removed = WeakCaller::new(self.self_weak.clone());
+        let removed = self.self_weak.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIBED_EVENTS[2].0, move |event| {
-                removed.clone().call(
+                WeakCaller::call(
+                    removed.clone(),
                     |manager, event| {
                         let &QueuedEvent::EntityRemoved { entity_id } = event else {
                             panic!("expected EntityRemoved");
@@ -702,7 +708,20 @@ impl GraphwarComputerPlayerManager {
     }
 
     /// `0x479520`。其他玩家可以同时运算，同一玩家只有一个接收端。
-    fn handle_turn_info_event(&mut self, event: &QueuedEvent, launch: &mut Worker) {
+    fn handle_turn_info_event(&mut self, event: &QueuedEvent) {
+        self.turn_with_worker(event, &mut |job| {
+            Some(std::thread::spawn(move || {
+                let mut rng = ChaCha12::from_seed(&seed_from_os());
+                Self::computer_function_thread(job, &mut || rng.next_u64(), &mut search_clock());
+            }))
+        });
+    }
+
+    fn turn_with_worker(
+        &mut self,
+        event: &QueuedEvent,
+        launch: &mut dyn FnMut(ComputerFunctionThread) -> Option<JoinHandle<()>>,
+    ) {
         let QueuedEvent::TurnInfo {
             player_id,
             soldier_id,
@@ -995,7 +1014,7 @@ mod tests {
             out.replace(Some(job));
             None
         });
-        bots.handle_turn_info_event(&QueuedEvent::TurnInfo {
+        bots.turn_with_worker(&QueuedEvent::TurnInfo {
             player_id: 7, soldier_id: 11,
         }, &mut launch);
         let job = saved.take().unwrap();

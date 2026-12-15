@@ -3,7 +3,6 @@
 //! retained endpoints. The recorder at 0x3d4fa0 observes the *queued* events.
 //! No recorded endpoint, corrected text or explosion is accepted as input.
 
-use super::replay_store::GameFiles;
 use super::replaydiff::{Batch, Inputs, Msg, Policy, Predictor, Replay, ShotInput};
 use crate::graphwar_event::{FunctionModeInfoEvent, GraphwarEvent, TeamInfoEvent};
 use crate::graphwar_game_client::GraphwarGameClient;
@@ -51,7 +50,7 @@ pub fn recording_views(
         host.dispatch_graphwar_event(GraphwarEvent::TeamInfo(TeamInfoEvent { entity_id, team }));
     }
     client.event_handler.process_events();
-    client.add_game_recorder(GameFiles);
+    client.add_game_recorder();
     let recorder = client
         .modules
         .borrow()

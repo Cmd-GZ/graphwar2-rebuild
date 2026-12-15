@@ -329,10 +329,10 @@ impl GraphwarModeManager {
     }
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
-        let caller = WeakCaller::new(self.self_weak.clone());
+        let caller = self.self_weak.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0], move |_| {
-                caller.clone().call_0(|manager| {
+                WeakCaller::call_0(caller.clone(), |manager| {
                     manager.send_all_info_events();
                 });
             })

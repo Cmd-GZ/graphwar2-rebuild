@@ -129,7 +129,13 @@ fn registered_recorder_tracks_the_original_buffer_and_file_operations() {
         (22, 69)
     );
     let fs = Capture::default();
-    client.add_game_recorder(fs.clone());
+    let recorder = GraphwarGameRecorder::new_with_storage(
+        &mut client.event_handler,
+        client.event_queue.clone(),
+        Rc::downgrade(&client.modules),
+        fs.clone(),
+    );
+    client.modules.borrow_mut().add_module(recorder);
     assert_eq!(
         (client.modules.borrow().len(), subscriber_count(&client)),
         (23, 101)

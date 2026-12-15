@@ -115,22 +115,20 @@ impl GraphwarLifeManager {
     }
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
-        let replay = WeakCaller::new(self.self_weak.clone());
+        let replay = self.self_weak.clone();
         assert!(handler.subscribe_to_payload(SUBSCRIPTIONS[0], move |_| {
-            replay.clone().call_0(Self::send_all_info_events);
+            WeakCaller::call_0(replay.clone(), Self::send_all_info_events);
         }));
-        let removed = WeakCaller::new(self.self_weak.clone());
+        let removed = self.self_weak.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIPTIONS[1], move |event| {
-                removed
-                    .clone()
-                    .call(Self::handle_entity_removed_event, event);
+                WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
             })
         );
-        let tick = WeakCaller::new(self.self_weak.clone());
+        let tick = self.self_weak.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIPTIONS[2], move |event| {
-                tick.clone().call(Self::handle_tick_event, event);
+                WeakCaller::call(tick.clone(), Self::handle_tick_event, event);
             })
         );
     }

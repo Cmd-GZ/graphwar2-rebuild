@@ -264,21 +264,22 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
         mut host: ModuleContainerClientRemoteHost,
         accepted: Rc<Cell<u32>>,
     ) {
-        let tick = WeakCaller::new(self.weak_self.clone());
+        let tick = self.weak_self.clone();
         assert!(handler.subscribe_to_payload(
             dispatch_name(SUBSCRIPTIONS[0]).unwrap(),
             move |_| {
-                tick.clone().call(
-                    |server, ()| {
-                        let count = server.tick(&mut host);
+                WeakCaller::call(
+                    tick.clone(),
+                    |server, (host, accepted): (_, &Cell<u32>)| {
+                        let count = server.tick(host);
                         accepted.set(accepted.get().wrapping_add(count));
                     },
-                    (),
+                    (&mut host, accepted.as_ref()),
                 );
             }
         ));
         for &tag in &SUBSCRIPTIONS[1..] {
-            let caller = WeakCaller::new(self.weak_self.clone());
+            let caller = self.weak_self.clone();
             let callback: fn(&mut Self, &QueuedEvent) = match tag {
                 Event::ConnectionRemoved => Self::handle_connection_removed_event,
                 Event::BanConnectionRequest => Self::handle_ban_connection_request_event,
@@ -290,7 +291,7 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
             };
             assert!(
                 handler.subscribe_to_payload(dispatch_name(tag).unwrap(), move |event| {
-                    caller.clone().call(callback, event);
+                    WeakCaller::call(caller.clone(), callback, event);
                 })
             );
         }

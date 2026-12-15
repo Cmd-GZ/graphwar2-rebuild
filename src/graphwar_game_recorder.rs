@@ -207,16 +207,32 @@ impl GraphwarGameRecorder {
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
         module_container: Weak<RefCell<GraphwarModuleContainer>>,
     ) -> Rc<RefCell<Self>> {
-        Self::new_with_storage(event_handler, event_queue, module_container, GameFiles)
+        Self::register(event_handler, event_queue, module_container, |weak, event| {
+            WeakCaller::call(weak, |me, event| me.record_received(event, &GameFiles), event);
+        })
     }
 
-    /// Storage is captured in the callbacks. The real Godot implementation
-    /// is zero sized, leaving exactly one Weak pointer per subscription.
+    /// 支持只在内存中观测写入的测试存储。生产订阅只捕获一个弱引用。
     pub fn new_with_storage<S: ReplayStorage + Clone + 'static>(
         event_handler: &mut GraphwarEventHandler,
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
         module_container: Weak<RefCell<GraphwarModuleContainer>>,
         storage: S,
+    ) -> Rc<RefCell<Self>> {
+        Self::register(event_handler, event_queue, module_container, move |weak, event| {
+            WeakCaller::call(
+                weak,
+                |me, (event, storage)| me.record_received(event, storage),
+                (event, &storage),
+            );
+        })
+    }
+
+    fn register(
+        event_handler: &mut GraphwarEventHandler,
+        event_queue: Rc<RefCell<GraphwarEventQueue>>,
+        module_container: Weak<RefCell<GraphwarModuleContainer>>,
+        record: impl Fn(Weak<RefCell<Self>>, &QueuedEvent) + Clone + 'static,
     ) -> Rc<RefCell<Self>> {
         let this = Rc::new_cyclic(|weak| {
             RefCell::new(Self {
@@ -227,40 +243,33 @@ impl GraphwarGameRecorder {
                 last_state: None,
             })
         });
-        this.borrow_mut()
-            .subscribe_to_events(event_handler, storage);
+        this.borrow_mut().subscribe_to_events(event_handler, record);
         this
     }
 
-    fn subscribe_to_events<S: ReplayStorage + Clone + 'static>(
+    fn subscribe_to_events(
         &mut self,
         handler: &mut GraphwarEventHandler,
-        storage: S,
+        record: impl Fn(Weak<RefCell<Self>>, &QueuedEvent) + Clone + 'static,
     ) {
         for name in SUBSCRIPTIONS {
-            let caller = WeakCaller::new(self.self_weak.clone());
-            let storage = storage.clone();
-            assert!(handler.subscribe_to_payload(name, move |event| {
-                caller.clone().call(
-                    |me, event| {
-                        // Tag-only test entries have no corresponding original payload.
-                        if matches!(event, QueuedEvent::TagOnly(_)) {
-                            return;
-                        }
-                        // 0x3d500e..0x3d5038. A dead recorder is skipped by
-                        // WeakCaller. A live one requires the clock in slot #1.
-                        let clock = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(
-                            &me.module_container,
-                        )
-                        .expect("recorder requires GraphwarTickHandler");
-                        let tick = clock.borrow().current_tick;
-                        let owned = queued_event_to_graphwar_event(event).expect("typed event");
-                        me.record_with_storage(tick, owned, &storage);
-                    },
-                    event,
-                );
-            }));
+            let weak = self.self_weak.clone();
+            let record = record.clone();
+            assert!(handler.subscribe_to_payload(name, move |event| record(weak.clone(), event)));
         }
+    }
+
+    fn record_received(&mut self, event: &QueuedEvent, storage: &impl ReplayStorage) {
+        // 仅离线测试投递无正文的标签。
+        if matches!(event, QueuedEvent::TagOnly(_)) {
+            return;
+        }
+        // 0x3d500e..0x3d5038。升级成功后才读第 1 槽的时钟。
+        let clock = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.module_container)
+            .expect("recorder requires GraphwarTickHandler");
+        let tick = clock.borrow().current_tick;
+        let owned = queued_event_to_graphwar_event(event).expect("typed event");
+        self.record_with_storage(tick, owned, storage);
     }
 
     /// Standalone buffer for inspecting a decoded event sequence.

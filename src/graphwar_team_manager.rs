@@ -262,11 +262,12 @@ impl GraphwarTeamManager {
     }
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
-        let replay = WeakCaller::new(self.self_weak.clone());
+        let replay = self.self_weak.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0].0, move |event| {
                 // 0x3c1fa0 仍转交事件，0x3c1cf0 重播整张表。
-                replay.clone().call(
+                WeakCaller::call(
+                    replay.clone(),
                     |manager, _| {
                         manager.send_all_info_events();
                     },
@@ -274,12 +275,10 @@ impl GraphwarTeamManager {
                 );
             })
         );
-        let removed = WeakCaller::new(self.self_weak.clone());
+        let removed = self.self_weak.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIBED_EVENTS[1].0, move |event| {
-                removed
-                    .clone()
-                    .call(Self::handle_entity_removed_event, event);
+                WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
             })
         );
     }

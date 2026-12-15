@@ -1,7 +1,9 @@
 //! 玩家页使用的 Godot 接口。商品、回调、查找顺序与排布规则见 graphwar_player_screen_control。
 
 use super::player_config_file::PlayerConfigFile;
-use crate::graphwar_player_screen_control::{ConfigField, GraphwarPlayerScreenControl};
+use crate::graphwar_player_screen_control::ConfigField;
+#[cfg(feature = "gdext-bindings")]
+use crate::graphwar_player_screen_control::GraphwarPlayerScreenControl;
 
 /// 对应 VBoxContainer 的直接子节点。新行要先接收控件，再挂到容器。
 pub trait ButtonRows<T> {
@@ -33,6 +35,11 @@ pub trait ButtonIconSink {
 }
 
 pub trait PlayerScreenHost: PlayerConfigFile + ButtonIconSink {
+    type Handler: Copy;
+    const SKIN_PRESSED: Self::Handler;
+    const FACE_PRESSED: Self::Handler;
+    const HAT_PRESSED: Self::Handler;
+
     fn root_loader(&mut self, name: &str) -> Option<()>;
     fn set_block_visible(&mut self, block: &str, visible: bool) -> Option<()>;
     fn vbox(&self, name: &str) -> Option<Self::Node>;
@@ -44,7 +51,7 @@ pub trait PlayerScreenHost: PlayerConfigFile + ButtonIconSink {
         button: Self::Button,
         icon: Self::Texture,
         item: &str,
-        handler: fn(&mut GraphwarPlayerScreenControl, &mut Self, &str),
+        handler: Self::Handler,
     );
     fn insert(&mut self, vbox: &Self::Node, entry: Self::Node);
 }
@@ -137,6 +144,18 @@ mod live {
     }
 
     impl PlayerScreenHost for GodotPlayerScreenHost {
+        type Handler = fn(&mut GraphwarPlayerScreenControl, &str);
+
+        const SKIN_PRESSED: Self::Handler = |target, name| {
+            target.skin_button_pressed(&mut Self::new(target, None), name);
+        };
+        const FACE_PRESSED: Self::Handler = |target, name| {
+            target.face_button_pressed(&mut Self::new(target, None), name);
+        };
+        const HAT_PRESSED: Self::Handler = |target, name| {
+            target.hat_button_pressed(&mut Self::new(target, None), name);
+        };
+
         fn root_loader(&mut self, name: &str) -> Option<()> {
             let root =
                 GraphwarNodes::get_node_by_name::<GraphwarRootNode>(self.node.clone(), name)?;
@@ -180,7 +199,7 @@ mod live {
             button: Self::Button,
             icon: Self::Texture,
             item: &str,
-            handler: fn(&mut GraphwarPlayerScreenControl, &mut Self, &str),
+            handler: Self::Handler,
         ) {
             let mut base = button.clone().upcast::<Button>();
             base.set_button_icon(&icon);
@@ -192,10 +211,7 @@ mod live {
             let mut bound = button.bind_mut();
             bound.set_input_text_native(item);
             bound.push_subscriber(Box::new(move |text: &str| {
-                WeakCaller::new(weak.clone()).call(
-                    |ctrl, value| handler(ctrl, &mut Self::new(ctrl, None), value),
-                    text,
-                );
+                WeakCaller::call(weak.clone(), handler, text);
             }));
         }
 

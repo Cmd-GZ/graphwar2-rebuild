@@ -1116,17 +1116,13 @@ impl GraphwarGameClient {
 
     /// Linux 0x515611..0x515660 / 0x515a0f. Only the two connected
     /// backends register slot 23. Construction and replay keep 22 slots.
-    pub fn add_game_recorder<S: crate::_scaffold::replay_store::ReplayStorage + Clone + 'static>(
-        &mut self,
-        storage: S,
-    ) {
+    pub fn add_game_recorder(&mut self) {
         let mut modules = self.modules.borrow_mut();
         assert!(!modules.contains::<GraphwarGameRecorder>());
-        modules.add_module(GraphwarGameRecorder::new_with_storage(
+        modules.add_module(GraphwarGameRecorder::new(
             &mut self.event_handler,
             self.event_queue.clone(),
             Rc::downgrade(&self.modules),
-            storage,
         ));
     }
 
@@ -2093,7 +2089,6 @@ pub mod live_runtime {
         corrected: Option<String>,
         soldier: Option<u32>,
         points: Option<(u32, f64, f64, f64)>,
-        function_events: u64,
     }
 
     impl ReceiveSummary {
@@ -2108,14 +2103,12 @@ pub mod live_runtime {
                             self.corrected = Some(corrected.clone());
                         }
                     }
-                    self.function_events = self.function_events.wrapping_add(1);
                 }
                 GraphwarEvent::FunctionPoints(info) => {
                     self.points = Some((info.owner_id, info.start_x, info.start_y, info.end_x));
                 }
                 GraphwarEvent::FunctionFire(info) => {
                     self.soldier = Some(info.soldier_id);
-                    self.function_events = self.function_events.wrapping_add(1);
                 }
                 _ => {}
             }
@@ -2148,7 +2141,6 @@ pub mod live_runtime {
         pub last_effect_pos: Option<(f64, f64)>,
         pub last_fired_expression: String,
         pub last_fired_soldier: Option<u32>,
-        pub function_event_counter: u64,
         plane_events: PlaneEvents,
         pub pending_effect_spawns: Vec<LiveEffectSpawn>,
         /// 独立网络探针观察副本。实机 GraphwarSetupControl 由 Backend 直接订阅。
@@ -2243,7 +2235,6 @@ pub mod live_runtime {
                 last_effect_pos: None,
                 last_fired_expression: String::new(),
                 last_fired_soldier: None,
-                function_event_counter: 0,
                 plane_events,
                 pending_effect_spawns: Vec::new(),
                 pending_chat_messages: Vec::new(),
@@ -2307,7 +2298,7 @@ pub mod live_runtime {
                     current_level,
                     move |event| observer.borrow_mut().observe(event),
                 );
-                client.add_game_recorder(crate::_scaffold::replay_store::GameFiles);
+                client.add_game_recorder();
                 client.connect();
                 client
             };
@@ -2841,9 +2832,6 @@ pub mod live_runtime {
             if let Some(points) = received.points.take() {
                 self.last_function_points = Some(points);
             }
-            self.function_event_counter = self
-                .function_event_counter
-                .wrapping_add(std::mem::take(&mut received.function_events));
         }
 
         fn step_single_tick(&mut self, core: &GraphwarGameClient) {
@@ -2993,7 +2981,6 @@ pub mod live_runtime {
             self.last_corrected_function.clear();
             self.effect_spawn_counts.clear();
             self.last_effect_pos = None;
-            self.function_event_counter = self.function_event_counter.wrapping_add(1);
             self.dead_since_tick.clear();
             self.current_obstacles.clear();
             self.pending_effect_spawns.clear();

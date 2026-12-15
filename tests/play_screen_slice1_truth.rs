@@ -51,14 +51,13 @@ fn play_screen_control_layout_and_defaults_match_binary() {
     assert_eq!(TIE_SLOT_CONTAINER, "VictoryPlayerContainer1");
     assert_eq!(VICTORY_SLOT_COUNT, 10);
 
-    let ctrl = GraphwarPlayScreenControl::new();
+    let ctrl = GraphwarPlayScreenControl::default();
     assert_eq!(ctrl.refresh_tick, None);
     assert!(!ctrl.view_functions, "+0x88 初值 false");
     assert!(ctrl.show_names, "+0x89 初值 true");
     assert!(!ctrl.view_functions_toggle_dirty, "+0x8a 初值 false");
     assert!(!ctrl.function_event_dirty, "+0x8b 初值 false");
     assert_eq!(ctrl.last_game_state, 7, "+0x8c 初值 7");
-    assert_eq!(GraphwarPlayScreenControl::default(), ctrl);
 }
 
 // ---------------------------------------------------------------------------
@@ -97,7 +96,7 @@ impl TieIconSink for MockTieSink {
 
 #[test]
 fn add_tie_icon_unhides_slot_one_and_sets_empty_set_on_skin_icon() {
-    let ctrl = GraphwarPlayScreenControl::new();
+    let ctrl = GraphwarPlayScreenControl::default();
     let mut sink = MockTieSink {
         has_empty_set: true,
         ..Default::default()
@@ -247,7 +246,7 @@ impl EndGamePopUpHost for MockEndGameHost {
 
 #[test]
 fn update_end_game_pop_up_resets_ten_slots_and_populates_winning_players() {
-    let ctrl = GraphwarPlayScreenControl::new();
+    let ctrl = GraphwarPlayScreenControl::default();
     let mut host = MockEndGameHost {
         overview: TeamOverview { has_local_team1: true, ..Default::default() },
         winner: 0,
@@ -293,7 +292,7 @@ fn update_end_game_pop_up_resets_ten_slots_and_populates_winning_players() {
 
 #[test]
 fn update_end_game_pop_up_target_only_team2_win_uses_plane_pos_fallback() {
-    let ctrl = GraphwarPlayScreenControl::new();
+    let ctrl = GraphwarPlayScreenControl::default();
     // 纯打靶关：PlayerManager 只有人类 Team1，回合上限用尽 ⇒ Team2(靶子) 获胜
     let mut host = MockEndGameHost {
         overview: TeamOverview { has_local_team1: true, ..Default::default() },
@@ -315,7 +314,7 @@ fn update_end_game_pop_up_target_only_team2_win_uses_plane_pos_fallback() {
 
 #[test]
 fn update_end_game_pop_up_tie_sets_empty_set_icon_in_both_paths() {
-    let ctrl = GraphwarPlayScreenControl::new();
+    let ctrl = GraphwarPlayScreenControl::default();
 
     // 路径 1：PlayerManager 非空时的平局
     let mut host = MockEndGameHost {
@@ -350,7 +349,7 @@ fn update_end_game_pop_up_tie_sets_empty_set_icon_in_both_paths() {
 
 #[test]
 fn update_end_game_pop_up_spectator_or_replay_leaves_self_label_empty() {
-    let ctrl = GraphwarPlayScreenControl::new();
+    let ctrl = GraphwarPlayScreenControl::default();
     let mut host = MockEndGameHost {
         overview: TeamOverview::default(), // 旁观/回放：has_local_team1 == false, has_local_team2 == false
         winner: 0,
@@ -388,9 +387,90 @@ impl ButtonIconSink for MockButtonSink {
     }
 }
 
+/// Original 0x3dc7f0 constructor and the two FnMut registrations on each
+/// replay client. A HashMap can assign the two new proxy IDs in either order.
+#[test]
+fn play_screen_receives_function_events_across_replacement() {
+    use gw2_rebuild::_scaffold::id_probe::IdProbe;
+    use gw2_rebuild::graphwar_backend::GraphwarBackend;
+    use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+    use gw2_rebuild::graphwar_remote_event_handler::queued_event_to_graphwar_event;
+    use gw2_rebuild::graphwar_replay_player::NoInjectTarget;
+    use serde_json::{json, Value};
+    use std::rc::Rc;
+
+    let _ids = IdProbe::install(1);
+    let mut backend = GraphwarBackend::new();
+    let mut sink = MockButtonSink::default();
+    let mut screen = Some(GraphwarPlayScreenControl::new(&mut backend, &mut sink));
+    assert_eq!(sink.set_calls, [(ButtonSlot::ViewFunction, 0), (ButtonSlot::Names, 1)]);
+    let lines = include_str!("../fixtures/play_subscriptions.jsonl");
+    assert_eq!(lines.lines().count(), 10);
+    for line in lines.lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let op = row["op"].as_str().unwrap();
+        match op {
+            "new" => {
+                let expected: Vec<_> = row["subscriptions"].as_array().unwrap().iter()
+                    .map(|s| json!([s[0], s[1]])).collect();
+                assert_eq!(json!(backend.subscription_names()), json!(expected));
+                assert!(!screen.as_ref().unwrap().borrow().function_event_dirty);
+            }
+            "client" => {
+                backend.start_client_to_replay(vec![], |_| NoInjectTarget);
+                let handler = &backend.client.as_ref().unwrap().event_handler;
+                let mut expected = Vec::new();
+                let mut actual = Vec::new();
+                for proxy in row["proxies"].as_array().unwrap() {
+                    let (id, name) = backend.subscription_names().into_iter()
+                        .find(|(id, _)| proxy[2] == *id).unwrap();
+                    assert_eq!(name, if proxy[0] == 33 { "function_fire_event" } else { "function_info_event" });
+                    assert!(id > 0);
+                    actual.extend(handler.subscriber_ids(&name));
+                    expected.push(proxy[1].as_u64().unwrap() as u32);
+                }
+                let first = *expected.iter().min().unwrap();
+                actual.retain(|id| *id >= first);
+                expected.sort_unstable();
+                actual.sort_unstable();
+                assert_eq!(actual, expected);
+            }
+            "event" | "expired" => {
+                if op == "expired" {
+                    let value = screen.take().unwrap();
+                    let weak = Rc::downgrade(&value);
+                    drop(value);
+                    assert!(weak.upgrade().is_none());
+                } else {
+                    screen.as_ref().unwrap().borrow_mut().function_event_dirty = false;
+                }
+                let event = match row["tag"].as_u64().unwrap() {
+                    43 => QueuedEvent::TurnInfo { player_id: 50, soldier_id: 51 },
+                    35 => QueuedEvent::FunctionInfo { owner_id: 51, function: "x".into(), corrected_function: None },
+                    33 => QueuedEvent::FunctionFire { soldier_id: 51 },
+                    tag => panic!("unexpected {tag}"),
+                };
+                let raw = queued_event_to_graphwar_event(&event).unwrap().serialize().unwrap();
+                assert_eq!(serde_json::from_slice::<Value>(&raw).unwrap(), row["event"]);
+                let client = backend.client.as_mut().unwrap();
+                client.event_queue.borrow_mut().add_payload_event(event);
+                client.event_handler.process_events();
+                if let Some(control) = &screen {
+                    assert_eq!(row["dirty"], control.borrow().function_event_dirty);
+                }
+            }
+            _ => panic!("unexpected {op}"),
+        }
+        if let Some(control) = &screen {
+            assert_eq!(row["counts"], json!([Rc::strong_count(control), 1 + Rc::weak_count(control), 0]));
+            assert!(control.try_borrow_mut().is_ok());
+        }
+    }
+}
+
 #[test]
 fn toggles_are_binary_and_mark_dirty_flags_correctly() {
-    let mut ctrl = GraphwarPlayScreenControl::new();
+    let mut ctrl = GraphwarPlayScreenControl::default();
     let mut sink = MockButtonSink::default();
 
     // show_names 初值 true：翻转 false → true
@@ -571,7 +651,7 @@ impl PlayScreenProcessHost for MockProcessHost {
 
 #[test]
 fn process_respects_client_gate_and_runs_all_four_sections() {
-    let mut ctrl = GraphwarPlayScreenControl::new();
+    let mut ctrl = GraphwarPlayScreenControl::default();
     let mut host = MockProcessHost {
         has_client: false,
         now_tick: 120,

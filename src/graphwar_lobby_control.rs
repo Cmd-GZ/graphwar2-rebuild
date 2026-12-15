@@ -96,18 +96,18 @@ impl<H: LobbyControlHost> GraphwarLobbyControl<H> {
             })
         });
 
-        let caller = WeakCaller::new(control.borrow().self_weak.clone());
+        let caller = control.borrow().self_weak.clone();
         H::register(
             &mut local,
             Box::new(move |_| {
-                caller.clone().call_0(Self::show_local_button);
+                WeakCaller::call_0(caller.clone(), Self::show_local_button);
             }),
         );
-        let caller = WeakCaller::new(control.borrow().self_weak.clone());
+        let caller = control.borrow().self_weak.clone();
         H::register(
             &mut global,
             Box::new(move |_| {
-                caller.clone().call_0(Self::show_global_button);
+                WeakCaller::call_0(caller.clone(), Self::show_global_button);
             }),
         );
         control.borrow_mut().show_local_button();

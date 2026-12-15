@@ -274,20 +274,16 @@ impl GraphwarTurnManager {
     }
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
-        let replay = WeakCaller::new(self.self_weak.clone());
+        let replay = self.self_weak.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0], move |_| {
-                replay
-                    .clone()
-                    .call_0(|manager| manager.send_all_info_events());
+                WeakCaller::call_0(replay.clone(), |manager| manager.send_all_info_events());
             })
         );
-        let caller = WeakCaller::new(self.self_weak.clone());
+        let caller = self.self_weak.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIBED_EVENTS[1], move |event| {
-                caller
-                    .clone()
-                    .call(Self::handle_entity_removed_event, event);
+                WeakCaller::call(caller.clone(), Self::handle_entity_removed_event, event);
             })
         );
     }

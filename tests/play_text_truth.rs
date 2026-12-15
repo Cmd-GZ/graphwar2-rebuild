@@ -40,7 +40,7 @@ impl RichTextDebugSink for Label {
 
 #[test]
 fn play_text_matches_linux_and_android() {
-    let control = GraphwarPlayScreenControl::new();
+    let control = GraphwarPlayScreenControl::default();
     let cases = include_str!("../fixtures/play_text_truth.jsonl");
     assert_eq!(cases.lines().count(), 7);
     for line in cases.lines() {

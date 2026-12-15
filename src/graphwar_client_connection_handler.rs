@@ -660,29 +660,27 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
         observe: impl Fn(&GraphwarEvent) + Clone + 'static,
     ) {
         // 0x4599d0 → 0x3d1670 → 0x459950
-        let connected = WeakCaller::new(self.weak_self.clone());
+        let connected = self.weak_self.clone();
         assert!(
             handler.subscribe_to_payload(EVENT_CONNECTED_TO_SERVER_NAME, move |event| {
-                connected
-                    .clone()
-                    .call(Self::handle_connected_to_server, event);
+                WeakCaller::call(connected.clone(), Self::handle_connected_to_server, event);
             })
         );
         // 0x459990 → 0x3d3250 → 0x459f20
-        let tick = WeakCaller::new(self.weak_self.clone());
+        let tick = self.weak_self.clone();
         let on_tick = observe.clone();
         assert!(handler.subscribe_to_payload(EVENT_TICK, move |_| {
-            tick.clone()
-                .call_0(|connection| connection.tick_observed(&on_tick));
+            WeakCaller::call(tick.clone(), Self::tick_observed, &on_tick);
         }));
         // 0x4599b0 → 0x3d1670 → 0x459690，24 个事件共用同一类闭包。
         for name in FORWARDED_REQUEST_EVENTS {
-            let caller = WeakCaller::new(self.weak_self.clone());
+            let caller = self.weak_self.clone();
             let observe = observe.clone();
             assert!(handler.subscribe_to_payload(name, move |event| {
-                caller.clone().call(
-                    |connection, event| connection.forward_event(event, &observe),
-                    event,
+                WeakCaller::call(
+                    caller.clone(),
+                    |connection, (event, observe)| connection.forward_event(event, observe),
+                    (event, &observe),
                 );
             }));
         }

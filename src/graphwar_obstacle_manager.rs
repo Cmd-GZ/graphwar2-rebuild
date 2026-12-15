@@ -237,10 +237,10 @@ impl GraphwarObstacleManager {
                 pending_destroy: HashMap::new(),
             })
         });
-        let caller = WeakCaller::new(manager.borrow().self_weak.clone());
+        let caller = manager.borrow().self_weak.clone();
         // 0x955198 + 0x20 → 0x3f2460 → 0x3d20c0 → 0x3f1d30。
         assert!(handler.subscribe_to_payload("tick_event", move |event| {
-            caller.clone().call(Self::handle_tick_event, event);
+            WeakCaller::call(caller.clone(), Self::handle_tick_event, event);
         }));
         manager
     }

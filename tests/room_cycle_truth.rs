@@ -227,7 +227,6 @@ fn original_key_events_back_through_the_room_until_the_next_turn() {
 #[test]
 fn calculated_points_through_receive_and_recording() {
     use gw2_rebuild::_scaffold::recording::{placement_candidates, recording_views};
-    use gw2_rebuild::_scaffold::replay_store::GameFiles;
     use gw2_rebuild::_scaffold::replaydiff::{Msg, ShotInput};
     use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
     use gw2_rebuild::graphwar_level_generator::{place_entity_x_abs, place_entity_y};
@@ -312,7 +311,7 @@ fn calculated_points_through_receive_and_recording() {
         }
         assert_eq!(packets.len(), expected.len(), "{name}: packet count");
         let mut receiver = GraphwarGameClient::new(None, None, || None);
-        receiver.add_game_recorder(GameFiles);
+        receiver.add_game_recorder();
         let mut remote = ModuleContainerRemoteHost::new(
             receiver.event_queue.clone(),
             Rc::downgrade(&receiver.modules),

@@ -974,7 +974,7 @@ pub mod godot_host {
     /// Linux 0x523aa9..0x523b13，偏移相对控制器本体。
     #[repr(C)]
     pub struct AudioResources {
-        weak_self: WeakCaller<GodotAudioControl>,      // +0x18
+        weak_self: std::rc::Weak<RefCell<GodotAudioControl>>,      // +0x18
         loader: Rc<RefCell<GodotTextureLoader>>,       // +0x20
         humm_players: HashMap<u32, FunctionAudioData>, // +0x28
         humm_pcm: Rc<Vec<i16>>,                        // +0x58
@@ -1070,7 +1070,7 @@ pub mod godot_host {
             }
             Rc::new_cyclic(|this| {
                 let resources = AudioResources {
-                    weak_self: WeakCaller::new(this.clone()),
+                    weak_self: this.clone(),
                     loader,
                     humm_players: HashMap::new(),
                     humm_pcm: Rc::new(samples),
@@ -1093,11 +1093,12 @@ pub mod godot_host {
         pub fn subscribe_to_events(&self, backend: &mut GraphwarBackend) {
             let caller = self.core.resources.weak_self.clone();
             backend.subscribe_to_event(SUBSCRIPTIONS[0].name, move |ev| {
-                caller.clone().call(Self::on_effect_info, ev);
+                WeakCaller::call(caller.clone(), Self::on_effect_info, ev);
             });
             let caller = self.core.resources.weak_self.clone();
             backend.subscribe_to_event(SUBSCRIPTIONS[1].name, move |ev| {
-                caller.clone().call(
+                WeakCaller::call(
+                    caller.clone(),
                     |audio, _| {
                         audio.soldier_info_event();
                     },
@@ -1106,7 +1107,8 @@ pub mod godot_host {
             });
             let caller = self.core.resources.weak_self.clone();
             backend.subscribe_to_event(SUBSCRIPTIONS[2].name, move |ev| {
-                caller.clone().call(
+                WeakCaller::call(
+                    caller.clone(),
                     |audio, _| {
                         audio.entity_removed_event();
                     },
@@ -1115,7 +1117,7 @@ pub mod godot_host {
             });
             let caller = self.core.resources.weak_self.clone();
             backend.subscribe_to_event(SUBSCRIPTIONS[3].name, move |ev| {
-                caller.clone().call(Self::on_game_state, ev);
+                WeakCaller::call(caller.clone(), Self::on_game_state, ev);
             });
         }
 

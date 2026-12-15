@@ -447,9 +447,9 @@ impl GraphwarGameStateManager {
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         for sub in SUBSCRIBED_EVENTS {
-            let caller = WeakCaller::new(self.self_weak.clone());
+            let caller = self.self_weak.clone();
             assert!(handler.subscribe_to_payload(sub.name, move |event| {
-                caller.clone().call(Self::receive, event);
+                WeakCaller::call(caller.clone(), Self::receive, event);
             }));
         }
     }

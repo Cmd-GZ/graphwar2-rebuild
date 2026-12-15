@@ -107,6 +107,9 @@ class Oracle(LinuxOracle):
 
     def probe(self, addr, length, span):
         assert self.rd(addr + length, span - length) == b'\xcc' * (span - length)
+        return dict(rva=hex(addr), fde=length, span=span, **self.lifecycle(addr))
+
+    def lifecycle(self, addr):
         # No access to the sentinel. An expired weak handle is always consumed.
         assert self.scenario(addr, 0, 2, 0, dangling=True) == [0, 2, 0]
         assert not self.calls and not self.releases
@@ -135,7 +138,7 @@ class Oracle(LinuxOracle):
         else:
             call = None
             assert writes == [[139, 1]]
-        return dict(rva=hex(addr), fde=length, span=span, location=locations[0],
+        return dict(location=locations[0],
                     dealloc=layout, callback=call, writes=writes, after=after)
 
 

@@ -86,6 +86,11 @@ impl ButtonIconSink for TruthHost {
 }
 
 impl PlayerScreenHost for TruthHost {
+    type Handler = Handler;
+    const SKIN_PRESSED: Handler = GraphwarPlayerScreenControl::skin_button_pressed;
+    const FACE_PRESSED: Handler = GraphwarPlayerScreenControl::face_button_pressed;
+    const HAT_PRESSED: Handler = GraphwarPlayerScreenControl::hat_button_pressed;
+
     fn root_loader(&mut self, name: &str) -> Option<()> {
         self.root_queries.push(name.into());
         (self.missing != name).then_some(())
@@ -306,8 +311,11 @@ fn actual_subscribers_keep_locked_previews_separate_from_per_field_saves() {
         host.writes.clear();
         host.painted.clear();
         host.root_queries.clear();
-        WeakCaller::new(caller.clone())
-            .call(|target, value| handler(target, &mut host, value), name);
+        WeakCaller::call(
+            caller.clone(),
+            |target, (handler, host, value)| handler(target, host, value),
+            (handler, &mut host, name),
+        );
         let state = config.borrow();
         assert_eq!(json!([state.skin, state.face, state.hat]), sample["active"]);
         assert_eq!(

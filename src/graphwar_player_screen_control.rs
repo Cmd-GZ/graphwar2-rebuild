@@ -760,7 +760,7 @@ impl GraphwarPlayerScreenControl {
         for &name in SKIN_ITEMS {
             let (entry, button) = host.new_button();
             let icon = host.texture(ConfigField::Skin, name).expect(name);
-            host.configure(button, icon, name, Self::skin_button_pressed);
+            host.configure(button, icon, name, H::SKIN_PRESSED);
             host.insert(&vbox, entry);
         }
         SKIN_ITEMS.len()
@@ -773,7 +773,7 @@ impl GraphwarPlayerScreenControl {
             let icon = host.texture(ConfigField::Face, name).expect(name);
             let entry = host.instantiate(SHOP_BUTTON_ENTRY_SCENE);
             let button = host.node_by_name_rec(&entry, BUTTON_CHILD).expect(BUTTON_CHILD);
-            host.configure(button, icon, name, Self::face_button_pressed);
+            host.configure(button, icon, name, H::FACE_PRESSED);
             host.insert(&vbox, entry);
         }
         FACE_ITEMS.len()
@@ -786,7 +786,7 @@ impl GraphwarPlayerScreenControl {
             let icon = host.texture(ConfigField::Hat, name).expect(name);
             let entry = host.instantiate(SHOP_BUTTON_ENTRY_SCENE);
             let button = host.node_by_name_rec(&entry, BUTTON_CHILD).expect(BUTTON_CHILD);
-            host.configure(button, icon, name, Self::hat_button_pressed);
+            host.configure(button, icon, name, H::HAT_PRESSED);
             host.insert(&vbox, entry);
         }
         HAT_ITEMS.len()

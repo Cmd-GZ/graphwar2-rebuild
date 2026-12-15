@@ -4,35 +4,13 @@
 //! 测试从 crate 导入实际泛型实现，与夹具对照借用、弱引用消耗、载荷和回调结果。
 //! 表中具体类型名的证据另见调用点，回调所用的合成内存本身不证明类型。
 //!
-//! 本文件分两半，**证据等级完全不同**，不要混着看：
-//!
-//! * **行为半**（`live_*` / `dropped_*` / `borrow_*` / `reenter*`）：跑的是**我们自己**
-//!   写的 `call`/`call_0`。按 `AGENTS.md` §0.2，这只能证明**我们的实现与「从二进制读出的
-//!   语义」自洽**，是**回归保护**，**不是**复原证据。复原证据在另一半。
-//! * **台账半**（`*_matches_*` / `*_counts` / `blocks_are_contiguous` / `anchors_*`）：
-//!   断言的是**真二进制里读出来的数**（地址、长度、`dealloc` 布局常量、Location 行号）。
-//!   这些数可以由文件头「复算命令」那四条命令独立重算，所以这一半是有内容的。
-//!
-//! | 测试 | 钉住的东西 | 证据等级 |
-//! |---|---|---|
-//! | `live_handle_runs_the_callback` | 升级成功 ⇒ `f(&mut T)` 拿到的就是那个 `T` | 行为（回归） |
-//! | `dropped_target_is_silently_skipped` | `Rc` 放掉后 ⇒ **静默跳过**，不 panic、不回调 | 行为（回归） |
-//! | `dangling_weak_is_skipped` | `Weak::default()`（哨兵 `usize::MAX`）⇒ 跳过 | 行为（回归） |
-//! | `payload_reaches_the_callback` | `call` 的载荷按值到达；16 字节载荷也对 | 行为（回归） |
-//! | `borrow_mut_is_what_panics` | 冲突时 panic 且**不是** `borrow()` 的那条消息 | 行为（回归）+ 语义对应 `观测` |
-//! | `reentrant_call_panics` | 回调里再 `call` 同一个 `T` ⇒ panic（不是死锁） | 行为（回归） |
-//! | `strong_and_weak_counts_track_the_live_value` | `self` 被消费 ⇒ 弱计数 −1 | 行为（回归） |
-//! | `weak_caller_is_one_word` | 8 字节、`Option` 也是 8（niche）＝ 单寄存器 ABI | 观测 |
-//! | `counts_are_39_and_35_and_26` | x86 23+16=39、arm64 21+14=35、26 个类型 | 观测 |
-//! | `linux_entries_match_original_fdes` | 两块各自**首尾相接**（`addr+len == next`） | 观测 |
-//! | `arm64_rcb_size_matches_the_other_arch` | 35 个 `rcb_size` 与 x86 推出的 `24+size_of_t` **逐一相等** | 观测 |
-//! | `every_mono_names_a_known_type` | 39 行的 `ty` 都在 `TYPES` 里，`size_of_t` 一致 | 观测 |
-//! | `types_matrix_is_derivable_from_monos` | `TYPES` 的 `(call, call_0)` 布尔完全由 `MONOS` 推出 | 观测 |
-//! | `ticks_are_the_payload_free_end` | `T::tick` 只走 `call_0`、`handle_*` 只走 `call`；`send_all_info_events` **两种都有**（10 : 1） | 观测 |
-//! | `anchors_are_the_two_borrow_mut_sites` | 11:28 = `call_0`、17:28 = `call` | 观测 |
-//! | `anchor_arithmetic_admits_a_six_line_body` | 11 → 17 的间距允许「6 行一个方法、中间不空行」 | **推断** |
-//! | `the_40th_function_is_not_a_monomorphisation` | `0x3d4fa0` 不在 39 行里 | 观测 |
+//! `tools/weak_specializations.py --history --check` 还运行 Android 的 35 个入口，
+//! 从 Mac v0 符号取得方法类型参数，重新执行 Linux 各注册闭包确定类型归属。
+//! 下面的 Rust 行为测试不独立证明源码声明。
 
+#[path = "support/weak_caller_layout.rs"]
+mod layout;
+use layout::*;
 use std::cell::RefCell;
 use std::panic::AssertUnwindSafe;
 use std::rc::{Rc, Weak};
@@ -41,25 +19,21 @@ use std::rc::{Rc, Weak};
 mod lobby;
 use gw2_rebuild::graphwar_lobby_control::GraphwarLobbyControl;
 use gw2_rebuild::graphwar_play_screen_control::GraphwarPlayScreenControl;
-use gw2_rebuild::weak_caller::*;
+use gw2_rebuild::weak_caller::WeakCaller;
 use serde_json::{json, Value};
 
 // ---------------------------------------------------------------------------
 // 小工具
 // ---------------------------------------------------------------------------
 
-/// 造一个「活着的」句柄：返回 `Rc` 与指向它的 `WeakCaller`。
-fn live<T>(v: T) -> (Rc<RefCell<T>>, WeakCaller<T>) {
+fn live<T>(v: T) -> (Rc<RefCell<T>>, Weak<RefCell<T>>) {
     let rc = Rc::new(RefCell::new(v));
-    let wk = WeakCaller::new(Rc::downgrade(&rc));
+    let wk = Rc::downgrade(&rc);
     (rc, wk)
 }
 
 fn panic_message<F: FnOnce()>(f: F) -> Option<String> {
-    let prev = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
     let out = std::panic::catch_unwind(AssertUnwindSafe(f)).err();
-    std::panic::set_hook(prev);
     out.map(|e| {
         e.downcast_ref::<String>()
             .cloned()
@@ -75,10 +49,10 @@ fn panic_message<F: FnOnce()>(f: F) -> Option<String> {
 #[test]
 fn live_handle_runs_the_callback() {
     let (rc, wk) = live(7u32);
-    wk.clone().call_0(|t| *t += 1);
+    WeakCaller::call_0(wk.clone(), |t| *t += 1);
     assert_eq!(*rc.borrow(), 8);
     // `call` 把载荷原样交出去，返回值是 `()`。
-    wk.clone().call(|t, a: u32| *t += a, 35);
+    WeakCaller::call(wk.clone(), |t, a: u32| *t += a, 35);
     assert_eq!(*rc.borrow(), 43);
 }
 
@@ -86,33 +60,26 @@ fn live_handle_runs_the_callback() {
 fn dropped_target_is_silently_skipped() {
     let (rc, wk) = live(1u32);
     drop(rc);
-    let mut ran = false;
-    // 不 panic、不回调、也没有返回值可以查 —— 这就是「引擎侧还活着、Rust 侧没了」的处理。
-    wk.clone().call_0(|_| ran = true);
-    wk.clone().call(|_, _: u32| ran = true, 9);
-    assert!(!ran);
+    WeakCaller::call_0(wk.clone(), |_| panic!("expired handle"));
+    WeakCaller::call(wk.clone(), |_, _: u32| panic!("expired handle"), 9);
     assert_eq!(wk.strong_count(), 0);
 }
 
 #[test]
 fn dangling_weak_is_skipped() {
-    let wk: WeakCaller<u32> = WeakCaller::new(Weak::new());
-    assert!(wk.ptr_is_dangling());
-    let mut ran = false;
-    wk.clone().call_0(|_| ran = true);
-    wk.call(|_, _: u32| ran = true, 1u32);
-    assert!(!ran);
-    // `Default` 与 `Weak::default()` 一样落到哨兵上。
-    assert!(WeakCaller::<u32>::default().ptr_is_dangling());
+    let wk = Weak::<RefCell<u32>>::new();
+    assert_eq!(wk.as_ptr().cast::<()>() as usize, DANGLING_WEAK);
+    WeakCaller::call_0(wk.clone(), |_| panic!("dangling handle"));
+    WeakCaller::call(wk, |_, _: u32| panic!("dangling handle"), 1);
 }
 
 #[test]
 fn payload_reaches_the_callback() {
     let (rc, wk) = live(String::new());
-    wk.clone().call(|s, who: &str| s.push_str(who), "abc");
+    WeakCaller::call(wk.clone(), |s, who: &str| s.push_str(who), "abc");
     assert_eq!(&*rc.borrow(), "abc");
     // 16 字节载荷（两个整数寄存器）—— 对应 `GraphwarPlayerScreenControl` 那一行。
-    wk.call(|s, pair: (u64, u64)| s.push_str(&format!("{}+{}", pair.0, pair.1)), (2u64, 3u64));
+    WeakCaller::call(wk, |s, pair: (u64, u64)| s.push_str(&format!("{}+{}", pair.0, pair.1)), (2u64, 3u64));
     assert_eq!(&*rc.borrow(), "abc2+3");
 }
 
@@ -121,7 +88,7 @@ fn borrow_mut_is_what_panics() {
     let (rc, wk) = live(0u8);
     // 先取一个**共享**借用：`borrow_mut` 会失败，`borrow` 不会。
     let shared = rc.borrow();
-    let msg = panic_message(|| wk.clone().call_0(|_| {})).expect("必须 panic");
+    let msg = panic_message(|| WeakCaller::call_0(wk.clone(), |_| {})).expect("必须 panic");
     assert!(
         msg.contains("already borrowed"),
         "期望 already borrowed，实得 {msg:?}"
@@ -135,7 +102,7 @@ fn borrow_mut_is_what_panics() {
 
     // 已经被可变借出时也一样 panic。
     let mut exclusive = rc.borrow_mut();
-    let msg2 = panic_message(|| wk.clone().call_0(|_| {})).expect("必须 panic");
+    let msg2 = panic_message(|| WeakCaller::call_0(wk.clone(), |_| {})).expect("必须 panic");
     assert!(msg2.contains("already borrowed"), "实得 {msg2:?}");
     *exclusive += 1;
     drop(exclusive);
@@ -144,22 +111,12 @@ fn borrow_mut_is_what_panics() {
 
 #[test]
 fn reentrant_call_panics() {
-    // 回调里再对同一个 T 发一次 `call`：`RefCell` 已经可变借出 ⇒ panic。
-    // 这不是死锁、也不是被静默丢弃，而是 `already borrowed`。
     let (rc, wk) = live(0u32);
-    let inner = wk.clone();
-    let probe = Rc::new(RefCell::new(None::<String>));
-    let probe2 = probe.clone();
-    let msg = panic_message(move || {
-        wk.call_0(move |_| {
-            let m = panic_message(|| inner.call_0(|_| {}));
-            *probe2.borrow_mut() = m;
-        })
-    });
-    assert!(msg.is_none(), "外层不该 panic：{msg:?}");
-    let got = probe.borrow().clone().expect("内层必须 panic");
-    assert!(got.contains("already borrowed"), "实得 {got:?}");
-    drop(rc);
+    WeakCaller::call(wk.clone(), |_, inner| {
+        let msg = panic_message(|| WeakCaller::call_0(inner, |_| {})).expect("nested borrow");
+        assert!(msg.contains("already borrowed"), "{msg}");
+    }, wk);
+    assert!(rc.try_borrow_mut().is_ok());
 }
 
 #[test]
@@ -167,9 +124,8 @@ fn strong_and_weak_counts_track_the_live_value() {
     let (rc, wk) = live(0u32);
     assert_eq!(Rc::strong_count(&rc), 1);
     assert_eq!(Rc::weak_count(&rc), 1);
-    // `self` 按值消费：`_rc` 是 `upgrade()` 出来的临时强引用，函数返回前放掉，
-    // 所以外部看到的强计数不变；而弱计数因为 `self` 被 drop 而 −1。
-    wk.call_0(|_| {});
+    // 升级得到的强引用只活到调用结束，作为实参传入的弱引用被消耗。
+    WeakCaller::call_0(wk, |_| {});
     assert_eq!(Rc::strong_count(&rc), 1);
     assert_eq!(Rc::weak_count(&rc), 0);
     // 句柄还活着（升级成功过），只是我们把自己的那一份交出去了。
@@ -177,13 +133,13 @@ fn strong_and_weak_counts_track_the_live_value() {
 }
 
 #[test]
-fn weak_caller_is_one_word() {
+fn weak_argument_is_one_word() {
     // 单寄存器 ABI：`cmn x0,#1` / `cmp $-1,%rdi` 直接拿实参当 `NonNull` 比。
-    assert_eq!(std::mem::size_of::<WeakCaller<u64>>(), 8);
+    assert_eq!(std::mem::size_of::<Weak<RefCell<u64>>>(), 8);
     // `Weak` 有 niche（NonNull），所以 `Option` 不额外占字。
     assert_eq!(
-        std::mem::size_of::<Option<WeakCaller<u64>>>(),
-        std::mem::size_of::<WeakCaller<u64>>()
+        std::mem::size_of::<Option<Weak<RefCell<u64>>>>(),
+        std::mem::size_of::<Weak<RefCell<u64>>>()
     );
     // RcBox 头：strong@0, weak@8, 借用标志@0x10, 值@0x18。
     assert_eq!(RCB_STRONG_OFFSET, 0);
@@ -239,34 +195,41 @@ fn linux_entries_match_original_fdes() {
         assert_eq!(row["dealloc"], json!([24 + m.size_of_t, 8]));
 
         // Rc::weak_count excludes the implicit weak held while strong > 0.
-        let (rc, caller) = live(());
-        let watcher = Rc::downgrade(&rc);
-        let mut actual = Vec::<u64>::new();
-        let mut capture = |_: &mut (), payload: &[u64]| {
-            assert!(rc.try_borrow().is_err() && rc.try_borrow_mut().is_err());
-            actual.push(watcher.strong_count() as u64);
-            actual.push((watcher.weak_count() + 1) as u64);
-            actual.extend_from_slice(payload);
-        };
+        #[derive(Default)]
+        struct Probe {
+            owner: Weak<RefCell<Probe>>,
+            values: Vec<u64>,
+        }
+        impl Probe {
+            fn capture(&mut self, payload: &[u64]) {
+                self.values.push(self.owner.strong_count() as u64);
+                self.values.push((self.owner.weak_count() + 1) as u64);
+                let owner = self.owner.upgrade().unwrap();
+                assert!(owner.try_borrow().is_err() && owner.try_borrow_mut().is_err());
+                self.values.extend_from_slice(payload);
+            }
+        }
+        let (rc, caller) = live(Probe::default());
+        rc.borrow_mut().owner = caller.clone();
         let words = [0x0102030405060708u64, 0x1122334455667788u64];
         match (m.method, m.payload_words) {
-            (Method::Call0, None) => caller.call_0(|t| capture(t, &[])),
-            (Method::Call, Some(1)) => caller.call(|t, a| capture(t, &[a]), words[0]),
-            (Method::Call, Some(2)) => caller.call(|t, a: [u64; 2]| capture(t, &a), words),
+            (Method::Call0, None) => WeakCaller::call_0(caller, |t| t.capture(&[])),
+            (Method::Call, Some(1)) => WeakCaller::call(caller, |t, a| t.capture(&[a]), words[0]),
+            (Method::Call, Some(2)) => WeakCaller::call(caller, |t, a: [u64; 2]| t.capture(&a), words),
             (Method::Call, None) => {
                 assert_eq!(m.addr, 0x3d22a0);
                 assert!(row["callback"].is_null());
-                let (screen, handler) = live(GraphwarPlayScreenControl::new());
-                handler.call(|s, _| s.on_function_event(), words[0]);
+                let (screen, handler) = live(GraphwarPlayScreenControl::default());
+                WeakCaller::call(handler, |s, _| s.on_function_event(), words[0]);
                 assert_eq!(row["writes"], json!([[0x8b, screen.borrow().function_event_dirty as u8]]));
                 continue;
             }
             _ => panic!("unexpected payload at {:#x}", m.addr),
         }
-        assert_eq!(row["callback"], json!(actual), "entry {:#x}", m.addr);
+        assert_eq!(row["callback"], json!(rc.borrow().values), "entry {:#x}", m.addr);
         assert_eq!(row["writes"], json!([]));
         assert!(rc.try_borrow_mut().is_ok());
-        assert_eq!(row["after"], json!([watcher.strong_count(), watcher.weak_count() + 1, 0]));
+        assert_eq!(row["after"], json!([Rc::strong_count(&rc), Rc::weak_count(&rc) + 1, 0]));
     }
     assert_eq!(next, 0x3d3410);
 }
@@ -300,6 +263,42 @@ fn lobby_callbacks_match_both_linux_destinations() {
         let cleared = state.host.freed_rows.iter().map(|_| state.list.show_global() as u8)
             .collect::<Vec<_>>();
         assert_eq!(event["clears"], json!(cleared));
+    }
+}
+
+#[test]
+fn mac_type_arguments_and_android_weak_lifecycle() {
+    let table = include_str!("../fixtures/weak_specializations.tsv");
+    let rows: Vec<_> = table.lines().skip(1).map(|s| s.split('\t').collect::<Vec<_>>()).collect();
+    assert_eq!(rows.len(), 40);
+    for mono in MONOS {
+        let address = format!("{:#x}", mono.addr);
+        let row = rows.iter().find(|row| row[4] == address).unwrap();
+        assert_eq!(row[1], mono.ty);
+        assert_eq!(row[3], (mono.size_of_t + 24).to_string());
+        match mono.method {
+            Method::Call0 => assert_eq!((row[0], row[2]), ("call_0", "-")),
+            Method::Call => {
+                assert_eq!(row[0], "call");
+                assert_eq!(row[2], if mono.ty == "GraphwarPlayerScreenControl" { "&str" } else { "&GraphwarEvent" });
+            }
+        }
+    }
+    let android = include_str!("../fixtures/android_weak_truth.jsonl");
+    assert_eq!(android.lines().count(), ARM64_MONOS.len());
+    for (line, mono) in android.lines().zip(ARM64_MONOS) {
+        let row: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(row["rva"], format!("{:#x}", mono.addr));
+        assert_eq!(row["symbol_hash"], mono.sym_hash);
+        assert_eq!(row["size"], mono.len);
+        assert_eq!(row["dealloc"], json!([mono.rcb_size, 8]));
+        let linux = MONOS.iter().find(|m| m.method == mono.method && m.ty == mono.ty).unwrap();
+        let original = include_str!("../fixtures/weak_caller_truth.jsonl").lines()
+            .map(|s| serde_json::from_str::<Value>(s).unwrap())
+            .find(|r| r["rva"] == format!("{:#x}", linux.addr)).unwrap();
+        for field in ["location", "dealloc", "callback", "writes", "after"] {
+            assert_eq!(row[field], original[field], "{} {}", mono.ty, field);
+        }
     }
 }
 
@@ -459,38 +458,15 @@ fn anchors_are_the_two_borrow_mut_sites() {
 }
 
 #[test]
-fn anchor_arithmetic_admits_a_six_line_body() {
-    // **推断**：把「6 行一个方法、两个方法之间不留空行、`impl` 之前 8 行」摊成文本，
-    // 两处 `borrow_mut` 是否真的落在 11:28 与 17:28。
-    // 这解释了为什么原版这个文件几乎没有模块级文档（`//!` 每多一行，锚就整体下移）。
-    const TEMPLATE: &str = "\
-//! weak_caller
-//! (only these two lines fit before `use`)
-use std::cell::RefCell;
-use std::rc::{Rc, Weak};
-
-pub struct WeakCaller<T>(pub Weak<RefCell<T>>);
-
-impl<T> WeakCaller<T> {
-    pub fn call_0<F: FnOnce(&mut T)>(self, f: F) {
-        if let Some(target) = self.0.upgrade() {
-            f(&mut *target.borrow_mut());
-        }
-    }
-
-    pub fn call<A, F: FnOnce(&mut T, A)>(self, f: F, a: A) {
-        if let Some(target) = self.0.upgrade() {
-            f(&mut *target.borrow_mut(), a);
-        }
-    }
-}
-";    let mut hits: Vec<(u32, u32)> = Vec::new();
-    for (i, line) in TEMPLATE.lines().enumerate() {
+fn production_borrow_sites_match_original_locations() {
+    let source = include_str!("../src/weak_caller.rs");
+    let mut hits: Vec<(u32, u32)> = Vec::new();
+    for (i, line) in source.lines().enumerate() {
         if let Some(col) = line.find("borrow_mut") {
             hits.push(((i + 1) as u32, (col + 1) as u32));
         }
     }
-    assert_eq!(hits, vec![(11, 28), (17, 28)], "模板算出来的是 {hits:?}");
+    assert_eq!(hits, vec![(11, 28), (17, 28)], "实现在 {hits:?}");
     assert_eq!(hits[0], (ANCHORS[0].2, ANCHORS[0].3));
     assert_eq!(hits[1], (ANCHORS[1].2, ANCHORS[1].3));
 }

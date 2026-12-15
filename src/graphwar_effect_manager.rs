@@ -249,9 +249,9 @@ impl GraphwarEffectManager {
     }
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
-        let tick = WeakCaller::new(self.self_weak.clone());
+        let tick = self.self_weak.clone();
         assert!(handler.subscribe_to_payload(Self::SUBSCRIPTION, move |_| {
-            tick.clone().call_0(Self::tick);
+            WeakCaller::call_0(tick.clone(), Self::tick);
         }));
     }
 

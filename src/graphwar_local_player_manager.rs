@@ -540,10 +540,11 @@ impl GraphwarLocalPlayerManager {
         handler: &mut GraphwarEventHandler,
         current_level: impl Fn() -> Option<u32> + 'static,
     ) {
-        let connected = WeakCaller::new(self.weak_self.clone());
+        let connected = self.weak_self.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIPTIONS[0].name, move |event| {
-                connected.clone().call(
+                WeakCaller::call(
+                    connected.clone(),
                     |local, event| {
                         let &QueuedEvent::ConnectedToServer { connection_id } = event else {
                             panic!("expected ConnectedToServer");
@@ -554,11 +555,12 @@ impl GraphwarLocalPlayerManager {
                 );
             })
         );
-        let player = WeakCaller::new(self.weak_self.clone());
+        let player = self.weak_self.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
-                player.clone().call(
-                    |local, event| {
+                WeakCaller::call(
+                    player.clone(),
+                    |local, (event, current_level)| {
                         let &QueuedEvent::PlayerInfo {
                             player_id,
                             connection_id,
@@ -569,7 +571,7 @@ impl GraphwarLocalPlayerManager {
                         local.player_info(
                             player_id,
                             connection_id,
-                            &current_level,
+                            current_level,
                             |id, modules| {
                                 GraphwarModuleContainer::get_module_wk::<ComputerPlayers>(modules)
                                     .unwrap()
@@ -578,14 +580,15 @@ impl GraphwarLocalPlayerManager {
                             },
                         );
                     },
-                    event,
+                    (event, &current_level),
                 );
             })
         );
-        let removed = WeakCaller::new(self.weak_self.clone());
+        let removed = self.weak_self.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIPTIONS[2].name, move |event| {
-                removed.clone().call(
+                WeakCaller::call(
+                    removed.clone(),
                     |local, event| {
                         let &QueuedEvent::EntityRemoved { entity_id } = event else {
                             panic!("expected EntityRemoved");
