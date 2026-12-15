@@ -1740,9 +1740,9 @@ impl RootWiring {
                     .collect::<Vec<_>>()
                     .join(","),
             ));
-            m.add_computer_player(crate::graphwar_computer_player_manager::NewBot::from_level(
-                9046, 1000,
-            ));
+            m.add_with_name_word(
+                crate::graphwar_computer_player_manager::NewBot::from_level(9046, 1000), 0,
+            );
             let (level, limit) = match m.get(9046) {
                 Some(b) => (b.params.level, b.params.limit),
                 None => (0, 0),
@@ -1777,12 +1777,16 @@ impl RootWiring {
                 "computer.blocked_while_running",
                 (!m.start_turn(turn, |_,_,_,_| unreachable!())).to_string(),
             ));
-            out.push(("computer.reset", m.handle_tick().len().to_string()));
+            let before = m.ready_count();
+            m.handle_tick(&QueuedEvent::TickEvent { current_tick: 1 });
+            out.push(("computer.reset", (m.ready_count() - before).to_string()));
             out.push((
                 "computer.state_after_tick",
                 m.get(9046).map(|b| b.state()).unwrap_or(-1).to_string(),
             ));
-            out.push(("computer.removed", m.handle_entity_removed_event(9046).to_string()));
+            let present = m.is_computer_player(9046);
+            m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9046 });
+            out.push(("computer.removed", (present && !m.is_computer_player(9046)).to_string()));
         }
 
         // 与客户端共用构造器。只向第 7 槽的演示队列投递空闲 tick。

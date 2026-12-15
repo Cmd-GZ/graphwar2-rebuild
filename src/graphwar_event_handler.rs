@@ -326,13 +326,8 @@ mod tests {
 
     #[test]
     fn client_subscriptions_follow_the_linux_construction_order() {
-        let client = crate::graphwar_game_client::GraphwarGameClient::new(None, None);
-        let mut actual: Vec<_> = client.event_handler.subscribers.iter()
-            .flat_map(|(&tag, bucket)| bucket.keys().map(move |&id| (id, tag)))
-            .collect();
-        // Other clients can subscribe concurrently. Only compare the order within this handler.
-        actual.sort_unstable_by_key(|&(id, _)| id);
-        let actual: Vec<_> = actual.into_iter().map(|(_, tag)| tag).collect();
+        // The installed vtables in fixtures/manager_callbacks.tsv have size 8.
+        // Check the environments stored in the event handler, including live TCP.
         let mut expected = Vec::new();
         for line in include_str!("../fixtures/game_client_truth.jsonl").lines() {
             let slot: serde_json::Value = serde_json::from_str(line).unwrap();
@@ -342,10 +337,22 @@ mod tests {
             for sub in slot["subs"].as_array().unwrap() {
                 let event = Event::from_dispatch_name(sub[1].as_str().unwrap()).unwrap();
                 assert_eq!(event.wire_tag(), sub[0]);
-                expected.push(sub[0].as_u64().unwrap());
+                expected.push((sub[0].as_u64().unwrap(), 8));
             }
         }
-        assert_eq!(actual, expected);
+        assert_eq!(expected.len(), 69);
+        for endpoint in [None, Some((std::net::Ipv6Addr::LOCALHOST, 0).into())] {
+            let client = crate::graphwar_game_client::GraphwarGameClient::new(endpoint, None);
+            let mut actual: Vec<_> = client.event_handler.subscribers.iter()
+                .flat_map(|(&tag, bucket)| bucket.iter().map(move |(&id, cb)| {
+                    (id, (tag, std::mem::size_of_val(&**cb)))
+                }))
+                .collect();
+            // Other clients can subscribe concurrently. Only compare relative order.
+            actual.sort_unstable_by_key(|&(id, _)| id);
+            let actual: Vec<_> = actual.into_iter().map(|(_, pair)| pair).collect();
+            assert_eq!(actual, expected, "{endpoint:?}");
+        }
     }
 
     #[test]

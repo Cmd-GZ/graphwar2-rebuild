@@ -176,7 +176,7 @@ fn simultaneous_clients_follow_their_actual_bucket_order_skipping_remote_and_bot
     for variant in row["variants"].as_array().unwrap() {
         for pid in variant["bots"].as_array().unwrap().iter().map(id) {
             bots.borrow_mut()
-                .add_computer_player_params(pid, 0, 0, 0, 0);
+                .add_computer_player(pid, 0, 0, 0, 0);
         }
         // Bot profile events precede this input. Only compare the new requests.
         while backend
@@ -190,7 +190,12 @@ fn simultaneous_clients_follow_their_actual_bucket_order_skipping_remote_and_bot
         {}
         exercise(&mut backend, &variant["callbacks"]);
         for pid in variant["bots"].as_array().unwrap().iter().map(id) {
-            assert!(bots.borrow_mut().handle_entity_removed_event(pid));
+            use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+            assert!(bots.borrow().is_computer_player(pid));
+            bots.borrow_mut().handle_entity_removed_event(&QueuedEvent::EntityRemoved {
+                entity_id: pid,
+            });
+            assert!(!bots.borrow().is_computer_player(pid));
         }
     }
 }

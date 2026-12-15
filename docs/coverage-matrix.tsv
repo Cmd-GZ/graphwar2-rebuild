@@ -10,14 +10,14 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: ed6f8bc29bf9da8e8ffa39285f4600f9aa63aaaae88e35f797a0d6328a1f3edb
+# src_tree_sha256: 7ae785b270875384ec84ab01505a772a1169c732d1740f6172150f013fb797ab
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
-# src_files: 143
-# src_fns: 6456
+# src_files: 144
+# src_fns: 6457
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	46	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
@@ -26,9 +26,9 @@ graphwar_backend.rs	graphwar	6	1	12	src/graphwar_backend.rs	92	观测	Android 18
 graphwar_ban_list.rs	graphwar	0	0	0	src/graphwar_ban_list.rs	2	观测	**Android 2.0.60 `.symtab`: 2 FUNC**（`GraphwarBanList::new` 0x4086a0 / `is_connection_banned` 0x408460）。96 字节值 + 120 B `RcInner<RefCell<…>>`；两张表 ctrl+0x00/mask+0x08/items+0x18/hasher+0x20。Linux 0x45b1a0 记录地址，0x45af72 写入封禁表，0x45a9e1 解除连接号映射。IPv4、IPv6 及同址不同端口的对照见 docs/06-verification.md §24。	2
 graphwar_button.rs	graphwar	6	0	3	src/graphwar_button.rs	72	观测	6 个方法执行见 tools/graphwar_button_oracle.py。0x4e411d 从父节点找 AnimationRect（ColorRect，+0），+0x18 为另一可选动画句柄，实际来源未知。process 首帧消耗长按分支，见 docs/16 §19	13
 graphwar_campaign_control.rs	graphwar	1	0	1	src/graphwar_campaign_control.rs	50	观测	定性完成；get_current_level 返回 Option 给 local_player_manager 的 RankRequest 用（docs/16 §33）	4
-graphwar_client_connection_handler.rs	graphwar	8	0	16	src/graphwar_client_connection_handler.rs	45	观测	连接状态独立于 GameState，建连失败时设置 GameState=7。本机连接 [::1]，远端按 IP 字面量解析，connect_timeout 30s。客户端转发 TickRequest，服务端的收包计时与 broker 的 GameHeartbeat 分开，见 docs/09-network.md §2、§3。	10
+graphwar_client_connection_handler.rs	graphwar	8	0	16	src/graphwar_client_connection_handler.rs	42	观测	连接状态独立于 GameState，建连失败时设置 GameState=7。本机连接 [::1]，远端按 IP 字面量解析，connect_timeout 30s。客户端转发 TickRequest，服务端的收包计时与 broker 的 GameHeartbeat 分开，见 docs/09-network.md §2、§3。	10
 graphwar_color_manager.rs	graphwar	4	0	6	src/graphwar_color_manager.rs	34	观测	7/7（含 GraphwarColor::serialize）：两张 6 色表就是 init_team_colors 里的字面量；分配 = **队号选池** -> rand::random::<u64>()%6 起点 -> +1 线性探测跳过 used -> 6 个全占则 (r%180,g%180,b%180)。**不是进房顺序、不是 player_id 取模**（docs/10 §15）	9
-graphwar_computer_player_manager.rs	graphwar	5	0	27	src/graphwar_computer_player_manager.rs	58	观测	0x47a720 构造、0x478fc0 建档及三订阅。Linux 原版队列和 mpsc 核验 0x4785f0 收件、0x479520 取走士兵种群、0x47a520 移除。0x438780 → 0x47a300 按函数模式分派，搜索整代另验（docs/13 §5）	9
+graphwar_computer_player_manager.rs	graphwar	5	0	27	src/graphwar_computer_player_manager.rs	57	观测	0x47a720 构造、0x478fc0 建档及三订阅。Linux 原版队列和 mpsc 核验 0x4785f0 收件、0x479520 取走士兵种群、0x47a520 移除。0x438780 → 0x47a300 按函数模式分派，搜索整代另验（docs/13 §5）	9
 graphwar_crash_reporter.rs	graphwar	0	0	0	src/graphwar_crash_reporter.rs	25	观测	崩溃日志的**上报端**（与落盘端 backtracer 是两个模块），**不抓栈**。端口 42972（mov w8,#0xa7dc ×2），三级回退：CLI/env --crash_report_address -> 全局地址+42972 -> pending。钩子在 GraphwarRootNode::ready +0x30/+0x44 => 每次进主场景装一次。2024 版 0 符号 0 串 => 后加功能（docs/16 §33）	3
 graphwar_draw_util.rs	graphwar	1	1	4	src/graphwar_draw_util.rs	4	观测	get_team_overview(0x4be6e0) 从本地、电脑、队伍和回合四个模块计算视角。170 组输入的四字节结果逐位核对，见 docs/16 §23.3	1
 graphwar_effect_manager.rs	graphwar	1	0	3	src/graphwar_effect_manager.rs	17	观测	5（含 EffectType::deserialize）：EffectType 4 个取值已穷举（ExplosionEffect/DeathEffect/SparkEffect/AshEffect）（docs/16 §32）	5

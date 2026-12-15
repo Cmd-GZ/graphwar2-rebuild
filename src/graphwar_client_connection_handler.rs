@@ -623,16 +623,6 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
         modules: Weak<RefCell<GraphwarModuleContainer>>,
         addr: SocketAddr,
     ) -> Rc<RefCell<Self>> {
-        Self::with_observer(event_handler, event_queue, modules, addr, None::<fn(&GraphwarEvent)>)
-    }
-
-    pub(crate) fn with_observer(
-        event_handler: &mut GraphwarEventHandler,
-        event_queue: Rc<RefCell<GraphwarEventQueue>>,
-        modules: Weak<RefCell<GraphwarModuleContainer>>,
-        addr: SocketAddr,
-        observe: Option<impl Fn(&GraphwarEvent) + Clone + 'static>,
-    ) -> Rc<RefCell<Self>> {
         let handler = Rc::new_cyclic(|weak| {
             RefCell::new(Self {
                 weak_self: weak.clone(),
@@ -648,14 +638,13 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
         });
         handler
             .borrow_mut()
-            .subscribe_to_events_event_handler(event_handler, observe);
+            .subscribe_to_events_event_handler(event_handler);
         handler
     }
 
     fn subscribe_to_events_event_handler(
         &mut self,
         handler: &mut GraphwarEventHandler,
-        observe: Option<impl Fn(&GraphwarEvent) + Clone + 'static>,
     ) {
         // 0x4599d0 → 0x3d1670 → 0x459950
         let connected = self.weak_self.clone();
@@ -666,33 +655,14 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
         );
         // 0x459990 → 0x3d3250 → 0x459f20
         let tick = self.weak_self.clone();
-        let Some(observe) = observe else {
-            assert!(handler.subscribe_to_payload(EVENT_TICK, move |_| {
-                WeakCaller::call_0(tick.clone(), Self::tick);
-            }));
-            for name in FORWARDED_REQUEST_EVENTS {
-                let caller = self.weak_self.clone();
-                assert!(handler.subscribe_to_payload(name, move |event| {
-                    WeakCaller::call(caller.clone(), Self::forward_event, event);
-                }));
-            }
-            return;
-        };
-        // 受控传输和 LiveGameClient 的接收摘要额外捕获观察器。
-        let on_tick = observe.clone();
         assert!(handler.subscribe_to_payload(EVENT_TICK, move |_| {
-            WeakCaller::call(tick.clone(), Self::tick_observed, &on_tick);
+            WeakCaller::call_0(tick.clone(), Self::tick);
         }));
         // 0x4599b0 → 0x3d1670 → 0x459690，24 个事件共用同一类闭包。
         for name in FORWARDED_REQUEST_EVENTS {
             let caller = self.weak_self.clone();
-            let observe = observe.clone();
             assert!(handler.subscribe_to_payload(name, move |event| {
-                WeakCaller::call(
-                    caller.clone(),
-                    |connection, (event, observe)| connection.forward_observed(event, observe),
-                    (event, &observe),
-                );
+                WeakCaller::call(caller.clone(), Self::forward_event, event);
             }));
         }
     }
@@ -799,16 +769,12 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     /// （FDE `0x459690..0x459834`，`0x1a4` 字节；唯一 Location `255:67`）。
     ///
     fn forward_event(&mut self, event: &QueuedEvent) {
-        self.forward_observed(event, &|_| {});
-    }
-
-    fn forward_observed(&mut self, event: &QueuedEvent, observe: &impl Fn(&GraphwarEvent)) {
         let mut guard = self.stream.lock().unwrap(); // 255:67
         let Some(buffer) = guard.as_mut() else { return };
         let event = queued_event_to_graphwar_event(event).expect("forwarded request");
         if buffer.write_event(&event).is_err() {
             if let Some(connection_id) = self.connection_id {
-                self.dispatch(Self::connection_removed(connection_id), observe); // 0x459735
+                self.dispatch(Self::connection_removed(connection_id)); // 0x459735
             }
         }
     }
@@ -886,10 +852,6 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     /// 45a169 cmp byte [rbx],0                        ; 否则：仅当已握手才合成 ConnectionRemoved 派发
     /// ```
     pub fn tick(&mut self) {
-        self.tick_observed(&|_| {});
-    }
-
-    fn tick_observed(&mut self, observe: &impl Fn(&GraphwarEvent)) {
         if !self.latched {
             match self.get_connection_state() {
                 ConnectionState::Disconnected | ConnectionState::Connecting => {}
@@ -920,11 +882,11 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
         let Some(buffer) = guard.as_mut() else { return };
         loop {
             match buffer.read_event() {
-                Ok(Some(event)) => self.dispatch(event, observe), // 0x45a13f
+                Ok(Some(event)) => self.dispatch(event), // 0x45a13f
                 Ok(None) | Err(ReadError::WouldBlock) => break,
                 Err(_) => {
                     if let Some(connection_id) = self.connection_id {
-                        self.dispatch(Self::connection_removed(connection_id), observe); // 0x45a19c
+                        self.dispatch(Self::connection_removed(connection_id)); // 0x45a19c
                     }
                     break;
                 }
@@ -932,8 +894,8 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
         }
     }
 
-    fn dispatch(&self, event: GraphwarEvent, observe: &impl Fn(&GraphwarEvent)) {
-        observe(&event);
+    fn dispatch(&self, event: GraphwarEvent) {
+        crate::_scaffold::receive_probe::record(&self.event_queue, &event);
         let mut host =
             ModuleContainerRemoteHost::new(self.event_queue.clone(), self.modules.clone());
         host.dispatch_graphwar_event(event);
@@ -1078,7 +1040,6 @@ mod function_bodies_tests {
     fn connect_thread_maps_tcp_outcome_to_state_3_or_2() {
         // Err 臂
         CONNECT_OK.store(false, Ordering::SeqCst);
-        let tx: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
         let state = Arc::new(Mutex::new(ConnectionState::Connecting));
         let stream: Arc<Mutex<Option<GraphwarStreamBuffer<FakeSock>>>> = Arc::new(Mutex::new(None));
         let worker =
@@ -1154,12 +1115,14 @@ mod function_bodies_tests {
             let tx = Arc::new(Mutex::new(Vec::new()));
             let mut h = handler(&tx, fail, ConnectionState::Connected, connected);
             h.modules = Rc::downgrade(&container);
-            let seen = std::cell::Cell::new(false);
-            h.forward_observed(&QueuedEvent::TickRequest, &|event| {
+            let seen = Rc::new(std::cell::Cell::new(false));
+            let traced = seen.clone();
+            let probe = crate::_scaffold::receive_probe::ReceiveProbe::new(&h.event_queue, move |event| {
                 assert!(matches!(event, GraphwarEvent::ConnectionRemoved(e)
                     if e.connection_id == 7 && e.reason.is_none()));
-                assert!(!seen.replace(true));
+                assert!(!traced.replace(true));
             });
+            probe.during(|| h.forward_event(&QueuedEvent::TickRequest));
             assert_eq!(seen.get(), removed);
         }
         assert_eq!(

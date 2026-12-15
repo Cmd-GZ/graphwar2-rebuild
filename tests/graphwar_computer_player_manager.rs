@@ -12,6 +12,7 @@
 //! | `bot_is_created_only_by_bot_added` | 建档入口唯一；**没有**掉线/超时接管 | **观测**（订阅表 + `0x3e2830` 的 `case 10`） |
 //! | `turn_info_needs_state_three` | 三道门：tag=43 / 表非空 / `state == 3` | **观测** |
 use gw2_rebuild::graphwar_computer_player_manager::*;
+use gw2_rebuild::graphwar_event_queue::QueuedEvent;
 
 /// `level` 的六个区间，逐个边界钉。
 #[test]
@@ -146,7 +147,7 @@ fn bot_is_created_only_by_bot_added() {
     // 建档只需要 level 两个数
     let bot = NewBot::from_level(5, 26);
     assert_eq!(bot.level, 26);
-    assert_eq!(bot.connection_id, 5);
+    assert_eq!(bot.player_id, 5);
 }
 
 /// 表空 / 不在表里 / `state != 3` 均不启动新任务。
@@ -155,7 +156,7 @@ fn turn_info_needs_state_three() {
     let mut bots = ComputerPlayers::default();
     let turn = TurnInfo { player_id: 4, soldier_id: 40 };
     assert!(!bots.start_turn(turn, |_, _, _, _| unreachable!()));
-    bots.add_computer_player(NewBot::from_level(4, 3));
+    bots.add_with_name_word(NewBot::from_level(4, 3), 0);
     assert_eq!(bots.get(4).unwrap().state(), BOT_STATE_READY);
     assert!(!bots.start_turn(TurnInfo { player_id: 5, ..turn }, |_, _, _, _| unreachable!()));
     assert!(bots.start_turn(turn, |_, params, population, through| {
@@ -165,19 +166,21 @@ fn turn_info_needs_state_three() {
         None
     }));
     assert!(!bots.start_turn(turn, |_, _, _, _| unreachable!()));
-    assert!(bots.handle_tick().is_empty());
+    bots.handle_tick(&QueuedEvent::TickEvent { current_tick: 1 });
     assert_eq!(bots.get(4).unwrap().state(), BOT_STATE_RUNNING);
 }
 
-/// `entity_removed_event` 把该连接从 Bot 表里摘掉（不是"暂停"，是真删）。
+/// `entity_removed_event` 按玩家 ID 从 Bot 表里摘掉（不是"暂停"，是真删）。
 #[test]
 fn entity_removed_erases_the_bot() {
     let mut bots = ComputerPlayers::default();
-    bots.add_computer_player(NewBot::from_level(40, 0));
+    bots.add_with_name_word(NewBot::from_level(40, 0), 0);
     assert_eq!(bots.ready_count(), 1);
-    assert!(bots.handle_entity_removed_event(40));
+    let removed = QueuedEvent::EntityRemoved { entity_id: 40 };
+    bots.handle_entity_removed_event(&removed);
     assert_eq!(bots.len(), 0);
-    assert!(!bots.handle_entity_removed_event(40));
+    bots.handle_entity_removed_event(&removed);
+    assert!(bots.is_empty());
     assert_eq!(TAG_ENTITY_REMOVED & 0xff, EVENT_ENTITY_REMOVED as u64);
     assert_eq!(TAG_TURN_INFO & 0xff, EVENT_TURN_INFO as u64);
 }

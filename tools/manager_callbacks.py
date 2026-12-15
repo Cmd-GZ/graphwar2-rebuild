@@ -90,14 +90,18 @@ def elf_rows(linux, android):
                    (generic, target, event), other, name)
 
 
-def mac_rows(vm, image, rows):
+def mac_callback_tables(image, rows):
     callers = {}
     for key, *_ in rows:
         ctor = key[:2] + ('new',)
         if key[1] == 'GraphwarComputerPlayerManager' and method_name(ctor) not in image.names:
             ctor = GAME
         callers[key] = ctor
-    tables = mac_tables(image, rows, events=True, callers=callers)
+    return mac_tables(image, rows, events=True, callers=callers)
+
+
+def mac_rows(vm, image, rows):
+    tables = mac_callback_tables(image, rows)
     weak = {p for k, values in image.names.items() if k.startswith(OWNER + '::call') for p in values}
     for local, row in zip(tables, rows, strict=True):
         key, n = row[:2]

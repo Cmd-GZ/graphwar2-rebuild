@@ -59,7 +59,7 @@ pub const TAG_TURN_INFO: u64 = 0x8000_0000_0000_002b;
 /// `entity_removed_event` 的 tag 字面量。
 pub const TAG_ENTITY_REMOVED: u64 = 0x8000_0000_0000_000e;
 
-/// `BotData` 里那个"可以开始算"的状态值（观测：`state == 3` 才放行）。
+/// Linux / Android 空任务的判别值。仅供调试显示，Mac 使用全 1，见验证 §90。
 ///
 /// 写入点：`0x478fe3`（建档时 `mov qword [rsp+0x10],3` → 搬进 `BotData+0x00`）、
 /// `0x47864f`（`handle_tick` 收尾 `mov qword [r15],3`）、`0x478ef9`（panic 路径复位）。
@@ -196,14 +196,11 @@ impl BotProfile {
     }
 }
 
-/// `bot_added_event` 落到 `add_computer_player` 之后要写进 `BotData` 的两组数。
-///
-/// 注：字段名 `connection_id` 为历史兼容保留，实际语义与原版一致为该 Bot 的 **`player_id`**
-/// （见 `handle_server_remote_event` 的 `BotAdded` 臂）。
+/// `add_computer_player` 的五个实参。供固定姓名的对拍和数据构造使用。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NewBot {
-    /// 历史兼容字段名；实际语义为该 Bot 的 `player_id`（同时是 Bot 表的键）。
-    pub connection_id: u32,
+    /// Bot 表的键，来自 BotAdded.player_id。
+    pub player_id: u32,
     /// 原始难度参数（= "最多跑几代"）。
     pub level: u32,
     /// 精英数（`= 种群/5`）。
@@ -218,7 +215,7 @@ impl NewBot {
     /// 复刻调用点：`level` 进，其余两个表算出来（首参为该 Bot 的 `player_id`）。
     pub const fn from_level(player_id: u32, level: u32) -> Self {
         Self {
-            connection_id: player_id,
+            player_id,
             level,
             elite_count: elite_for_level(level),
             per_slot_individuals: PER_SLOT_INDIVIDUALS,
@@ -235,17 +232,12 @@ impl NewBot {
         limit: u32,
     ) -> Self {
         Self {
-            connection_id: player_id,
+            player_id,
             level,
             elite_count,
             per_slot_individuals,
             limit,
         }
-    }
-
-    /// 返回该 Bot 的真实键 `player_id`。
-    pub const fn player_id(&self) -> u32 {
-        self.connection_id
     }
 
     /// 档号。
@@ -298,26 +290,26 @@ impl BotEvent {
 }
 
 /// 建档时要发的 5 条事件（顺序就是反编译里的发送顺序）。
-pub fn add_computer_player_events(connection_id: u32, profile: &BotProfile) -> Vec<BotEvent> {
+pub fn add_computer_player_events(player_id: u32, profile: &BotProfile) -> Vec<BotEvent> {
     vec![
         BotEvent::NameRequest {
-            player_id: connection_id,
+            player_id,
             name: profile.name,
         },
         BotEvent::SkinGraphicsRequest {
-            player_id: connection_id,
+            player_id,
             graphics: profile.skin,
         },
         BotEvent::FaceGraphicsRequest {
-            player_id: connection_id,
+            player_id,
             graphics: profile.face,
         },
         BotEvent::HatGraphicsRequest {
-            player_id: connection_id,
+            player_id,
             graphics: profile.hat,
         },
         BotEvent::RankRequest {
-            player_id: connection_id,
+            player_id,
         },
     ]
 }
@@ -578,16 +570,17 @@ impl GraphwarComputerPlayerManager {
         handler: &mut GraphwarEventHandler,
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
         container: Weak<RefCell<GraphwarModuleContainer>>,
-        mut worker: Option<Worker>,
+        worker: Option<Worker>,
     ) -> Rc<RefCell<Self>> {
+        let Some(mut launch) = worker else {
+            return Self::register(handler, event_queue, container, |_, _| {});
+        };
         Self::register(handler, event_queue, container, move |weak, event| {
-            if let Some(launch) = worker.as_mut() {
-                WeakCaller::call(
-                    weak,
-                    |manager, (event, launch)| manager.turn_with_worker(event, launch),
-                    (event, launch),
-                );
-            }
+            WeakCaller::call(
+                weak,
+                |manager, (event, launch)| manager.turn_with_worker(event, launch),
+                (event, &mut launch),
+            );
         })
     }
 
@@ -617,13 +610,7 @@ impl GraphwarComputerPlayerManager {
         let tick = self.self_weak.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0].0, move |event| {
-                WeakCaller::call(
-                    tick.clone(),
-                    |manager, _| {
-                        manager.handle_tick();
-                    },
-                    event,
-                );
+                WeakCaller::call(tick.clone(), Self::handle_tick, event);
             })
         );
         let turn = self.self_weak.clone();
@@ -635,56 +622,51 @@ impl GraphwarComputerPlayerManager {
         let removed = self.self_weak.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIBED_EVENTS[2].0, move |event| {
-                WeakCaller::call(
-                    removed.clone(),
-                    |manager, event| {
-                        let &QueuedEvent::EntityRemoved { entity_id } = event else {
-                            panic!("expected EntityRemoved");
-                        };
-                        manager.handle_entity_removed_event(entity_id);
-                    },
-                    event,
-                );
+                WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
             })
         );
     }
 
     /// `0x478fc0`。`0x4790fe` 对 thread_rng 的一个 u64 取模。
-    pub fn add_computer_player(&mut self, bot: NewBot) {
+    pub fn add_computer_player(
+        &mut self,
+        player_id: u32,
+        level: u32,
+        elite_count: u32,
+        per_slot_individuals: u32,
+        limit: u32,
+    ) {
+        let bot = NewBot::with_params(player_id, level, elite_count, per_slot_individuals, limit);
+        self.bots.insert(player_id, BotData::new(bot));
         #[cfg(feature = "gdext-bindings")]
         let word = rand::random::<u64>();
         #[cfg(not(feature = "gdext-bindings"))]
         let word = ChaCha12::from_seed(&seed_from_os()).next_u64();
-        self.add_with_name_word(bot, word);
+        self.publish_profile(player_id, BotProfile::new(level, word));
     }
 
     pub fn add_with_name_word(&mut self, bot: NewBot, word: u64) {
-        let player = bot.player_id();
-        self.bots.insert(player, BotData::new(bot));
-        let profile = BotProfile::new(bot.level, word);
+        self.bots.insert(bot.player_id, BotData::new(bot));
+        self.publish_profile(bot.player_id, BotProfile::new(bot.level, word));
+    }
+
+    fn publish_profile(&self, player: u32, profile: BotProfile) {
         let mut queue = self.event_queue.borrow_mut();
         for event in add_computer_player_events(player, &profile) {
             queue.add_event(QueuedEvent::from(event));
         }
     }
 
-    pub fn add_computer_player_params(
-        &mut self,
-        player: u32,
-        level: u32,
-        elite: u32,
-        per_slot: u32,
-        limit: u32,
-    ) {
-        self.add_computer_player(NewBot::with_params(player, level, elite, per_slot, limit));
-    }
-
     pub fn is_computer_player(&self, player_id: u32) -> bool {
         self.bots.contains_key(&player_id)
     }
 
-    pub fn handle_entity_removed_event(&mut self, entity_id: u32) -> bool {
-        self.bots.remove(&entity_id).is_some()
+    /// 0x47a52e 检查 tag 14。0x47a5f8 对每个占用桶比较键，删除后继续扫描。
+    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
+        let QueuedEvent::EntityRemoved { entity_id } = event else {
+            panic!()
+        };
+        self.bots.retain(|id, _| id != entity_id);
     }
 
     pub fn get(&self, player_id: u32) -> Option<&BotData> {
@@ -843,8 +825,7 @@ impl GraphwarComputerPlayerManager {
     }
 
     /// `0x4785f0`。try_recv 返回 Err 时保留任务。成功时第一个体直接决定发送文本。
-    pub fn handle_tick(&mut self) -> Vec<u32> {
-        let mut completed = Vec::new();
+    pub fn handle_tick(&mut self, _event: &QueuedEvent) {
         for (&player_id, bot) in &mut self.bots {
             let Some(thread) = bot.thread.as_ref() else {
                 continue;
@@ -868,9 +849,7 @@ impl GraphwarComputerPlayerManager {
             if let Some(handle) = bot.thread.take().unwrap().handle.take() {
                 handle.join().unwrap();
             }
-            completed.push(player_id);
         }
-        completed
     }
 
     pub fn ready_count(&self) -> usize {
@@ -1044,7 +1023,7 @@ mod tests {
             soldier_id: 70,
         };
         assert!(!bots.start_turn(turn, |_, _, _, _| unreachable!()));
-        bots.add_computer_player(NewBot::from_level(232, 1000));
+        bots.add_with_name_word(NewBot::from_level(232, 1000), 0);
         assert_eq!(bots.get(232).unwrap().state(), BOT_STATE_READY);
         let mut result = None;
         assert!(bots.start_turn(turn, |tx, params, previous, through| {
@@ -1054,15 +1033,18 @@ mod tests {
             None
         }));
         assert_eq!(bots.get(232).unwrap().state(), BOT_STATE_RUNNING);
-        assert!(bots.handle_tick().is_empty());
+        let tick = QueuedEvent::TickEvent { current_tick: 1 };
+        bots.handle_tick(&tick);
         assert!(!bots.start_turn(turn, |_, _, _, _| unreachable!()));
         result
             .unwrap()
             .send(vec![Individual::new(vec![crate::Token::constant(1.)])])
             .unwrap();
-        assert_eq!(bots.handle_tick(), vec![232]);
+        bots.handle_tick(&tick);
         assert_eq!(bots.get(232).unwrap().state(), BOT_STATE_READY);
-        assert!(bots.handle_tick().is_empty());
+        bots.event_queue.borrow_mut().drain_entries();
+        bots.handle_tick(&tick);
+        assert!(bots.event_queue.borrow_mut().drain_entries().is_empty());
     }
 
     #[test]
@@ -1075,10 +1057,12 @@ mod tests {
     #[test]
     fn entity_removed_erases_the_bot() {
         let mut bots = ComputerPlayers::default();
-        bots.add_computer_player(NewBot::from_level(7, 4));
+        bots.add_with_name_word(NewBot::from_level(7, 4), 0);
         assert_eq!(bots.len(), 1);
-        assert!(bots.handle_entity_removed_event(7));
-        assert!(!bots.handle_entity_removed_event(7), "再删一次返回 false");
+        let removed = QueuedEvent::EntityRemoved { entity_id: 7 };
+        bots.handle_entity_removed_event(&removed);
+        assert!(bots.is_empty());
+        bots.handle_entity_removed_event(&removed);
         assert!(bots.is_empty());
     }
 

@@ -46,8 +46,8 @@
 //!
 //! | 构建 | 构造体地址 | 说明 |
 //! |---|---|---|
-//! | arm64 2.0.60 | `0x419c80`（`Rc<T,A>::new_cyclic_in`，416 B） | 被 `GraphwarGameClient::new` 在 `0x40a158` 直接调用 |
-//! | x86 2.0.60 | `0x5236e0`（208 B） | 被 `GraphwarGameClient::new` `0x517b9f` 调用，紧接 `add_module::<GraphwarFunctionManager>` `0x469db0` |
+//! | arm64 2.0.60 | `0x419c80`（`Rc<T,A>::new_cyclic_in`，416 B） | 客户端 `0x40a158`、服务端 `0x4840a8` 调用 |
+//! | x86 2.0.60 | `0x5236e0`（FDE 到 `0x5238b6`，470 B） | 客户端 `0x517b9f`、服务端 `0x4510af` 调用，见 `fixtures/cyclic_sites.tsv` |
 //! | Windows 2.0.60 DLL | `0x18013f360` | `GraphwarFunctionManager::new`（`0x1800d9ab0`）是个 16 B 的 thunk，只做 `jmp` |
 //!
 //! 三份构建的字段写入顺序**完全一致**（`movq %rsi,0x18(%rsi)` / `mov %rdi,0x20(%rsi)` /

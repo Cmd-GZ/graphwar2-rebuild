@@ -14,6 +14,7 @@
 
 | 文件 | 是什么 | 为什么不在复原层 | 证据 / 说明 |
 |---|---|---|---|
+| `receive_probe.rs` | 在指定队列派发时观察接收帧 | 实机统计与测试诊断，不占连接处理器的订阅环境 | [验证 §90](../../docs/06-verification.md#90-订阅捕获与机器人删除) |
 | `lan_vbox_probe.rs` | 向未入树的控件提供离线房间样本 | Godot 自检接口，实际房间行仍由 `GraphwarLanVBox::update_game_list` 建立 | [验证 §71](../../docs/06-verification.md#71-房间列表的构造与点击入口) |
 | `elf_math.rs` | Linux x86-64 glibc 的版本化数学符号 | 构建环境的 ABI 兼容层 | [原版求值器对照](../../docs/03-function-language.md) §7 |
 | `gdext.rs` | GDExtension 入口（`gdext_rust_init`，唯一的动态导出符号） | 原版的入口在 Godot 模块侧，不在原版模块归属范围内 | 导出符号名是从 `.so` 里读出来的（`nm -D`），但**入口代码**本身无法归属到某个 `src/*.rs` |

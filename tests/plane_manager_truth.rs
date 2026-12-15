@@ -50,7 +50,7 @@ impl Roster {
                 .get_module::<ComputerPlayers>()
                 .unwrap()
                 .borrow_mut()
-                .add_computer_player_params(bot, 1, 1, 5, 100);
+                .add_computer_player(bot, 1, 1, 5, 100);
         }
         let turns = modules.get_module::<GraphwarTurnManager>().unwrap();
         for (i, id) in self.turn.iter().enumerate() {

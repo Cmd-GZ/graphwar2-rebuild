@@ -2478,4 +2478,26 @@ cargo test --offline --test client_connection_truth --test graphwar_client_conne
 
 〔逐位〕在构造器下方的临时栈分别预填 `0xa5` 和 `0x5a`。返回时本体 +0 的四字节均为零，+4 的四字节在 Linux 和 Android 保留填充图案，八份 Mac 均为 1。〔推断〕按 `Option<u32>` 表示握手结果，缺省时不读载荷。Linux `0x459962/0x459968` 写入有效标志和连接号，错误标签到 `0x459980`。
 
-〔观测〕`fixtures/connection_option_truth.jsonl` 用无套接字的处理器，注入传输状态，分别调用真实握手、时钟、转发槽和 `disconnect`。14 步在十份映像、两种填充值下相同。传输状态变 2 后首个 tick 发 4，再次 tick 不重发。请求中的两个版本串按各自原包检查。主动断开后传输状态回到 0，握手 ID 和一次性闩锁都保持，连接号 0 仍是有效值。正常重连由 `connect` 重置闩锁，见 §27。Mac 锁调用限单线程无争用。复原端基础构造用 `WeakCaller::call_0` 调时钟，24 个转发回调直接传事件。带调试接收摘要的传输仍额外捕获观察器。
+〔观测〕`fixtures/connection_option_truth.jsonl` 用无套接字的处理器，注入传输状态，分别调用真实握手、时钟、转发槽和 `disconnect`。14 步在十份映像、两种填充值下相同。传输状态变 2 后首个 tick 发 4，再次 tick 不重发。请求中的两个版本串按各自原包检查。主动断开后传输状态回到 0，握手 ID 和一次性闩锁都保持，连接号 0 仍是有效值。正常重连由 `connect` 重置闩锁，见 §27。Mac 锁调用限单线程无争用。复原端用 `WeakCaller::call_0` 调时钟，24 个转发回调直接传事件。实机统计和测试探针的边界见 §90。
+
+## 90. 订阅捕获与机器人删除
+
+```bash
+P=.reference/venv/bin/python
+$P tools/manager_callbacks.py --check
+$P tools/connection_option.py --check
+$P tools/client_connection_oracle.py --check
+$P tools/client_function_oracle.py --check
+$P tools/bot_callback_scan.py --check
+$P tools/computer_player_oracle.py --check
+cargo test --offline --lib client_subscriptions_follow
+GW2_ORACLE_PYTHON=$PWD/$P cargo test --offline --test client_connection_truth --test computer_player_truth
+```
+
+〔观测〕[管理器回调表](../fixtures/manager_callbacks.tsv)的 46 对槽覆盖客户端 22 个初始模块中的 69 次订阅，各捕获 8 B。第 2 个模块的 26 份环境都只指回同一个连接对象（§89）。第 18 个模块 `GraphwarComputerPlayerManager` 的三个回调均经过带事件的 `WeakCaller::call`。其中 `handle_tick` 不检查事件标签，给它传标签 5 也会正常返回。Linux 的 `handle_turn_info_event` 和 `handle_entity_removed_event` 收到这个标签时，分别在 `0x479e56`、`0x47a6ac` 走显式 panic。建档入口 `0x478fc0` 的 `esi/edx/ecx/r8d/r9d` 依次传玩家号、代数、精英数、每槽个体数、复杂度上限，插入后才在 `0x4790fe` 选名字。后台返回、晚到结果与请求次序仍以 §16、§62 为准。
+
+〔观测〕[跨平台读记录](../fixtures/bot_callback_scan.jsonl)在 Linux、Android 和四版 Mac 双架构上分别驱动 28 步。探针用固定散列种子和 18 个无任务的机器人，监视 120 B 桶首的键读取。23 次删除累计读取 223 个键，逐次按占用桶顺序读完整张表，包括删首桶、删尾桶、重复删除、找不到和空表。Linux `0x47a5f8` 比较键，`0x47a5a9` 析构后回到枚举。〔推断〕据此以 `HashMap::retain` 表达，未取得原始源码中的调用拼法。散列种子与输入由探针设定，键顺序不推广到一般对局。
+
+〔观测〕Linux 和 Android 的空任务可用 3 表示。Mac 探针用全 1，2.0.60 的 `handle_tick` 在 x86_64 `0x190b1d` 比较低 32 位，arm64 `0x95210` 比较 64 位。此处只验证跳过空任务和析构，未在 Mac 运行真实工作线程。
+
+复原端输出诊断由 [receive_probe.rs](../src/_scaffold/receive_probe.rs) 在事件泵调用期间临时启用，按线程和队列弱指针隔离。入站读取与写失败时的本地断开仍在持锁时记录。实机联网和回放基础构造均检查 69 个环境的大小和顺序，诊断没有增加订阅。回放仍禁用电脑工作线程，固定调度的对拍器仍可注入启动器。探针和禁用策略都属于宿主选择。

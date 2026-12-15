@@ -1071,24 +1071,14 @@ impl GraphwarGameClient {
         addr: Option<std::net::SocketAddr>,
         config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
     ) -> Self {
-        Self::build::<std::net::TcpStream>(addr, config, None, None::<fn(&crate::graphwar_event::GraphwarEvent)>)
+        Self::with_transport::<std::net::TcpStream>(addr, config, None)
     }
 
-    /// 同一构造路径。传输泛型用于重放原版套接字读写，观察器只接收临时借用。
+    /// 同一构造路径。传输泛型用于重放原版套接字读写。
     pub fn with_transport<S: Transport + Send + 'static>(
         addr: Option<std::net::SocketAddr>,
         config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
         level_override: Option<Box<dyn Fn() -> Option<u32>>>,
-        observe: impl Fn(&crate::graphwar_event::GraphwarEvent) + Clone + 'static,
-    ) -> Self {
-        Self::build::<S>(addr, config, level_override, Some(observe))
-    }
-
-    fn build<S: Transport + Send + 'static>(
-        addr: Option<std::net::SocketAddr>,
-        config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
-        level_override: Option<Box<dyn Fn() -> Option<u32>>>,
-        observe: Option<impl Fn(&crate::graphwar_event::GraphwarEvent) + Clone + 'static>,
     ) -> Self {
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
         let mut handler = GraphwarEventHandler::with_queue(Rc::clone(&queue));
@@ -1097,14 +1087,9 @@ impl GraphwarGameClient {
             .borrow_mut()
             .add_module(GraphwarTickHandler::new(&mut handler, queue.clone())); // 0x517897
         let endpoint = addr.unwrap_or_else(|| (std::net::Ipv6Addr::LOCALHOST, 0).into());
-        let connection = match observe {
-            None => GraphwarClientConnectionHandler::<S>::new(
-                &mut handler, queue.clone(), Rc::downgrade(&modules), endpoint,
-            ),
-            Some(receive) => GraphwarClientConnectionHandler::<S>::with_observer(
-                &mut handler, queue.clone(), Rc::downgrade(&modules), endpoint, Some(receive),
-            ),
-        };
+        let connection = GraphwarClientConnectionHandler::<S>::new(
+            &mut handler, queue.clone(), Rc::downgrade(&modules), endpoint,
+        );
         modules.borrow_mut().add_module(connection); // 0x5178d6
         let container = Rc::downgrade(&modules);
         let local = match level_override {
@@ -2010,6 +1995,7 @@ pub mod live_runtime {
     }
 
     use crate::_scaffold::plane_events::PlaneEvents;
+    use crate::_scaffold::receive_probe::ReceiveProbe;
 
     #[derive(Debug, Clone, PartialEq)]
     pub struct LiveEffectSpawn {
@@ -2105,6 +2091,7 @@ pub mod live_runtime {
         pub request_player_on_connect: bool,
         pub handshake_sent: bool,
         received: Rc<RefCell<ReceiveSummary>>,
+        receive_probe: Option<ReceiveProbe>,
         pub frames_received: u64,
         pub frames_sent: u64,
         pub ticks_processed: u64,
@@ -2154,6 +2141,13 @@ pub mod live_runtime {
             let remote_host = Self::attach_host(core);
             let local_player_mgr = remote_host.get_module();
             let conn_handler = (!is_replay).then(|| remote_host.get_module());
+            let received = Rc::new(RefCell::new(ReceiveSummary::default()));
+            let receive_probe = (!is_replay).then(|| {
+                let summary = received.clone();
+                ReceiveProbe::new(&core.event_queue, move |event| {
+                    summary.borrow_mut().observe(event);
+                })
+            });
             if let Some(probe) = &plane_events {
                 probe.reset();
             }
@@ -2163,7 +2157,8 @@ pub mod live_runtime {
                 remote_host,
                 local_player_mgr,
                 conn_handler,
-                received: Rc::default(),
+                received,
+                receive_probe,
                 replay_path: None,
                 remote_addr: None,
                 local_connection_id: None,
@@ -2233,17 +2228,15 @@ pub mod live_runtime {
             request_player_on_connect: bool,
             level_override: Option<Box<dyn Fn() -> Option<u32>>>,
         ) -> Option<Self> {
-            let received = Rc::new(RefCell::new(ReceiveSummary::default()));
-            let observer = received.clone();
             let mut connected = None;
             let connect = |addr, config| {
                 connected = Some(addr);
-                let mut client = GraphwarGameClient::with_transport::<TcpStream>(
-                    Some(addr),
-                    Some(config),
-                    level_override,
-                    move |event| observer.borrow_mut().observe(event),
-                );
+                let mut client = match level_override {
+                    None => GraphwarGameClient::new(Some(addr), Some(config)),
+                    Some(level) => GraphwarGameClient::with_transport::<TcpStream>(
+                        Some(addr), Some(config), Some(level),
+                    ),
+                };
                 client.add_game_recorder();
                 client.connect();
                 client
@@ -2261,7 +2254,6 @@ pub mod live_runtime {
                 b.client.as_ref().unwrap(),
                 mode,
             );
-            live.received = received;
             live.remote_addr = Some(addr);
             live.request_player_on_connect = request_player_on_connect;
             Some(live)
@@ -2805,6 +2797,14 @@ pub mod live_runtime {
         }
 
         fn drain_events(&mut self, core: &mut GraphwarGameClient) {
+            if let Some(probe) = self.receive_probe.clone() {
+                probe.during(|| self.process_pending(core));
+            } else {
+                self.process_pending(core);
+            }
+        }
+
+        fn process_pending(&mut self, core: &mut GraphwarGameClient) {
             let is_replay = self.is_replay();
 
             // 旁观探针可关闭 8 号建人请求。战役和普通房间都由同一事件泵派发。

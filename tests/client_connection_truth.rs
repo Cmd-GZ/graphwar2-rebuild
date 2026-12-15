@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use gw2_rebuild::_scaffold::receive_probe::ReceiveProbe;
 use gw2_rebuild::game::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_client_connection_handler::{
     ConnectThreadEnv, GraphwarClientConnectionHandler, Transport,
@@ -186,26 +187,23 @@ fn run(case: &Value) {
     let slot = Rc::new(OnceCell::<Slot>::new());
     let watch = slot.clone();
     let output = socket.clone();
-    let mut client = GraphwarGameClient::with_transport::<Stream>(
-        Some(ADDR.parse().unwrap()),
-        None,
-        None,
-        move |event| {
-            assert!(matches!(
-                watch.get().unwrap().try_lock(),
-                Err(std::sync::TryLockError::WouldBlock)
-            ));
-            let mut io = output.lock().unwrap();
-            io.ops.push(
-                if matches!(event, GraphwarEvent::ConnectionRemoved(e) if e.reason.is_none()) {
-                    "removed"
-                } else {
-                    "event"
-                },
-            );
-            io.remote.push(as_value(event));
-        },
-    );
+    let mut client =
+        GraphwarGameClient::with_transport::<Stream>(Some(ADDR.parse().unwrap()), None, None);
+    let probe = ReceiveProbe::new(&client.event_queue, move |event| {
+        assert!(matches!(
+            watch.get().unwrap().try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        ));
+        let mut io = output.lock().unwrap();
+        io.ops.push(
+            if matches!(event, GraphwarEvent::ConnectionRemoved(e) if e.reason.is_none()) {
+                "removed"
+            } else {
+                "event"
+            },
+        );
+        io.remote.push(as_value(event));
+    });
     let c = module::<GraphwarClientConnectionHandler<Stream>>(&client);
     let gsm = module::<GraphwarGameStateManager>(&client);
     let clock = module::<GraphwarTickHandler>(&client);
@@ -276,7 +274,9 @@ fn run(case: &Value) {
                         .borrow_mut()
                         .add_event(QueuedEvent::TickRequest);
                 }
-                while let Some((event, _)) = client.event_handler.process_next_event() {
+                while let Some((event, _)) =
+                    probe.during(|| client.event_handler.process_next_event())
+                {
                     events.push(as_value(&queued_event_to_graphwar_event(&event).unwrap()));
                 }
             }
@@ -360,23 +360,21 @@ fn linux_function_packets_to_history_samples_and_windows() {
     let mut compared = 0;
     let socket = Arc::new(Mutex::new(Socket::default()));
     let trace = socket.clone();
-    let mut client = GraphwarGameClient::with_transport::<Stream>(
-        None,
-        None,
-        None,
-        move |ev| trace.lock().unwrap().remote.push(as_value(ev)),
-    );
+    let mut client = GraphwarGameClient::with_transport::<Stream>(None, None, None);
+    let probe = ReceiveProbe::new(&client.event_queue, move |ev| {
+        trace.lock().unwrap().remote.push(as_value(ev));
+    });
     let c = module::<GraphwarClientConnectionHandler<Stream>>(&client);
     let functions = module::<GraphwarFunctionManager>(&client);
     let history = module::<FunctionHistoryRecorder>(&client);
     // The native script runs one idle tick, then the successful worker and
     // a handshake tick. The worker itself is covered by linux_client_tcp_and_event_pump.
     client.tick();
-    client.event_handler.process_events();
+    probe.during(|| client.event_handler.process_events());
     *c.borrow().stream.lock().unwrap() = Some(GraphwarStreamBuffer::new(Stream(socket.clone())));
     *c.borrow().state.lock().unwrap() = ConnectionState::Connected;
     client.tick();
-    client.event_handler.process_events();
+    probe.during(|| client.event_handler.process_events());
     for line in include_str!("../fixtures/client_function_truth.jsonl").lines() {
         let row: Value = serde_json::from_str(line).unwrap();
         let label = row["case"].as_str().unwrap();
@@ -393,7 +391,7 @@ fn linux_function_packets_to_history_samples_and_windows() {
         }
         client.tick();
         let mut events = Vec::new();
-        while let Some((event, _)) = client.event_handler.process_next_event() {
+        while let Some((event, _)) = probe.during(|| client.event_handler.process_next_event()) {
             events.push(as_value(&queued_event_to_graphwar_event(&event).unwrap()));
         }
         assert_eq!(
@@ -539,12 +537,8 @@ fn linux_wait_runs_the_real_clock_stream_and_managers_until_level_setup() {
     for row in waits().filter(|r| r["rounds"].is_array()) {
         count += 1;
         let socket = Arc::new(Mutex::new(Socket::default()));
-        let mut core = GraphwarGameClient::with_transport::<Stream>(
-            Some(ADDR.parse().unwrap()),
-            None,
-            None,
-            |_| {},
-        );
+        let mut core =
+            GraphwarGameClient::with_transport::<Stream>(Some(ADDR.parse().unwrap()), None, None);
         let handler = module::<GraphwarClientConnectionHandler<Stream>>(&core);
         let clock = module::<GraphwarTickHandler>(&core);
         let players = module::<GraphwarPlayerManager>(&core);
@@ -620,7 +614,10 @@ fn handshake_id_survives_transport_teardown_in_the_original_slots() {
     let mut h = GraphwarEventHandler::with_queue(q.clone());
     let addr = "[::1]:44982".parse().unwrap();
     let c = GraphwarClientConnectionHandler::<TcpStream>::new(
-        &mut h, q.clone(), Default::default(), addr,
+        &mut h,
+        q.clone(),
+        Default::default(),
+        addr,
     );
     assert_eq!(c.borrow().addr, addr);
     assert_eq!(h.subscriber_count("connected_to_server_event"), 1);
@@ -638,8 +635,12 @@ fn handshake_id_survives_transport_teardown_in_the_original_slots() {
                 c.borrow_mut().disconnect();
                 None
             }
-            "tick" => Some(QueuedEvent::TickEvent { current_tick: value }),
-            "ack" => Some(QueuedEvent::ConnectedToServer { connection_id: value }),
+            "tick" => Some(QueuedEvent::TickEvent {
+                current_tick: value,
+            }),
+            "ack" => Some(QueuedEvent::ConnectedToServer {
+                connection_id: value,
+            }),
             "forward" => Some(QueuedEvent::TickRequest),
             op => panic!("unexpected {op}"),
         };

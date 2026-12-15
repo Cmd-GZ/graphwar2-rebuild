@@ -199,7 +199,7 @@ fn client_clock_and_local_player_events_match_the_linux_queue() {
             });
             let level = row["level"].as_u64().map(|x| x as u32);
             let mut c = GraphwarGameClient::with_transport::<std::net::TcpStream>(
-                None, config, Some(Box::new(move || level)), |_| {},
+                None, config, Some(Box::new(move || level)),
             );
             for (name, event) in gw2_rebuild::graphwar_event_handler::DISPATCH_NAME_TAGS {
                 if matches!(event.wire_tag(), 0 | 1 | 8 | 50 | 52 | 54 | 59 | 66) {

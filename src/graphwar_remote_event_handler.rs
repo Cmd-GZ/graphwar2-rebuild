@@ -1969,10 +1969,14 @@ impl ServerRemoteHost for ModuleContainerRemoteHost {
     ) {
         use crate::graphwar_computer_player_manager::{ComputerPlayers, NewBot};
         let bots = self.get_module::<ComputerPlayers>();
-        let bot = NewBot::with_params(player_id, level, elite_count, per_slot_individuals, limit);
         match self.bot_name_index {
-            Some(word) => bots.borrow_mut().add_with_name_word(bot, word),
-            None => bots.borrow_mut().add_computer_player(bot),
+            Some(word) => bots.borrow_mut().add_with_name_word(
+                NewBot::with_params(player_id, level, elite_count, per_slot_individuals, limit),
+                word,
+            ),
+            None => bots.borrow_mut().add_computer_player(
+                player_id, level, elite_count, per_slot_individuals, limit,
+            ),
         }
     }
 

@@ -280,5 +280,52 @@ fn zero_generation_empty_result_follows_linux_first_unwrap() {
         sender.send(old).unwrap();
         None
     }));
-    bots.handle_tick();
+    bots.handle_tick(&QueuedEvent::TickEvent { current_tick: 1 });
+}
+
+#[test]
+fn idle_bots_follow_all_three_callbacks_in_ten_images() {
+    let rows: Vec<Value> = include_str!("../fixtures/bot_callback_scan.jsonl")
+        .lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+    let bots = ComputerPlayers::new(&mut handler, queue.clone(), Default::default());
+    for key in rows[0]["after"].as_array().unwrap() {
+        let player_id = key.as_u64().unwrap() as u32;
+        bots.borrow_mut().add_computer_player(player_id, 100, 8, 6, 60);
+        assert_eq!(params(bots.borrow().get(player_id).unwrap().params), [100, 8, 6, 60]);
+        assert_eq!(queue.borrow_mut().drain_entries().len(), 5);
+    }
+    for row in rows {
+        let value = row["value"].as_u64().unwrap() as u32;
+        match (row["callback"].as_str().unwrap(), row["tag"].as_u64().unwrap()) {
+            // The original tick callback accepts even an unrelated tag when called directly.
+            ("tick", 5) => bots.borrow_mut().handle_tick(&QueuedEvent::NewConnection {
+                connection_id: value,
+            }),
+            ("tick", 0) => queue.borrow_mut().add_event(QueuedEvent::TickEvent {
+                current_tick: value,
+            }),
+            ("turn", 43) => queue.borrow_mut().add_event(QueuedEvent::TurnInfo {
+                player_id: value, soldier_id: 0,
+            }),
+            ("remove", 14) => queue.borrow_mut().add_event(QueuedEvent::EntityRemoved {
+                entity_id: value,
+            }),
+            _ => panic!("{row}"),
+        }
+        handler.process_events();
+        let mut remaining: Vec<_> = bots.borrow().iter().map(|(key, _)| key).collect();
+        remaining.sort_unstable();
+        assert_eq!(json!(remaining), row["after"], "{row}");
+        assert_eq!(bots.borrow().ready_count(), remaining.len());
+    }
+}
+
+#[test]
+#[should_panic(expected = "explicit panic")]
+fn removal_checks_the_event_before_looking_at_an_empty_table() {
+    ComputerPlayers::default().handle_entity_removed_event(&QueuedEvent::NewConnection {
+        connection_id: 42,
+    });
 }
