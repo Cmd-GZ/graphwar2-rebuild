@@ -198,7 +198,7 @@ rustc -L "native=${wlibs[0]}" --edition=2021 --crate-type=cdylib --target x86_64
 
 若用 `player-build` 编译的 rlib，检查 `objdump -p "$WIN/windows_path_probe.dll"` 列出的导入。加载探针时保证同一工具链的 `libc++.dll` 与其依赖 `libunwind.dll` 可见，可把 `$LMW/../x86_64-w64-mingw32/bin` 的 Windows 路径加入 `WINEPATH`。采样、化简和回放分别按[验证 §120](06-verification.md#120-windows-函数与回放点列)执行。
 
-[验证 §41](06-verification.md) 与 §120 的可选同进程测试还需要原版 `.reference/windows/graphwarrust-2.0.60.dll`、冻结回放和该 DLL 导入的 MinGW 运行库。本机将 `libstdc++-6.dll`、`libgcc_s_seh-1.dll`、`libwinpthread-1.dll` 放在测试可执行文件所在目录，加载时使用程序目录与系统目录。原版和复原版使用各自的分配器。这里的额外运行库是原版的依赖。
+[验证 §41](06-verification.md) 与 §120 的可选同进程测试还需要原版 `.reference/windows/graphwarrust-2.0.60.dll`、冻结回放和该 DLL 导入的 MinGW 运行库。本机将 `libstdc++-6.dll`、`libgcc_s_seh-1.dll`、`libwinpthread-1.dll` 放在测试可执行文件所在目录，加载时使用程序目录与系统目录。原版和复原版使用各自的分配器。这里的额外运行库是原版的依赖。Windows 电脑玩家的独立原版执行用 64 位 Python 和 `unicorn`，另编译 `tests/support/windows_x87.rs` 作为进程内的测试辅助 DLL，见[验证 §121](06-verification.md#121-windows-电脑玩家的搜索与常数)。这些工具只用于复核。
 
 - 平台适配（位于 `src/_scaffold/`）：`rng.rs` 在 Windows 下改用 `std::collections::hash_map::RandomState` 获取系统熵（替代 `/dev/urandom`）；`replaydiff.rs` 在 Windows 下将默认回放路径切至 `%APPDATA%\Godot\app_userdata\Graphwar\replays`。
 

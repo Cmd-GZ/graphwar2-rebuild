@@ -3522,3 +3522,38 @@ cargo test --offline --locked --release --features player-build --target x86_64-
 wine "$FUNCTION_TEST" --include-ignored --test-threads=1 --nocapture
 wine "$REPLAY_TEST" --include-ignored --test-threads=1 --nocapture
 ```
+
+## 121. Windows 电脑玩家的搜索与常数
+
+〔观测〕Windows x64 2.0.60 的 `computer_function_thread` 在 `0x5f060`。`0x5f0ea` 调 `0x13b0f0` 构造进化器，`0x5f0fd` 检查模式。普通分支 `0x5f180 → 0x137a50`，微分方程分支 `0x5f138 → 0x139660`，两路到 `0x5f194 → 0x107660` 发送。前者传入代数、槽数、每槽个体数和旧种群，后者省去每槽个体数。两者把玩家和士兵分别放入 `r8d`、`r9d`。`score_function` 在 `0x136e10`。普通分支五个评分返回地址为 `0x138275/0x13867b/0x138976/0x138d36/0x138ff0`，旧分支三个为 `0x139eee/0x13a766/0x13a253`。
+
+[Windows 执行器](../tools/windows_evolution.py)与 [Linux 执行器](../tools/evolution_search_oracle.py)共用[输入](../fixtures/evolution_search_truth.jsonl)。按以下范围分别验收。
+
+- 〔观测〕Windows 的模拟执行从线程入口到发送函数入口为止。给定五个共享数据表、位图、旧种群和种子，原版 `0x67c80` 先取走用于名字的一个 `u64`。提供确定的哈希键、线程随机流和 `Instant::now / elapsed`。在原版评分函数入口读表达式、步长与随机游标，返回时读分数、距离、命中数和结果项累计计数（`esi`）。正则解析 `0x2ead0`、化简 `0x2ce80`、求值 `0x2cbd0` 和采样 `0x11d000` 在同一指纹的 DLL 内直接执行，避免以模拟器的超越函数充当真值。没有加载复原端代码。
+- 〔逐位〕另用原版 DLL 在 CPU 上直接调用构造器与两套完整搜索方法。26 个不依赖指定时间的输入，每种精度各返回 124 个个体。全部词元、常数位、评分字段和最终随机游标均与上面的模拟执行相同。原版自行分配并消费输入，测试进程退出时回收仍持有的资源。固定随机流仅作用于该独立进程的工作线程，调用后恢复。
+- 〔观测〕另 4 例由模拟时钟提供两种模式的边界。代首恰好 25 秒还执行，25 秒加 1 纳秒就退出。它们贡献另外 8 个个体。未用实际等待代替精确边界，也未运行 Windows 的通道接收。下游 34 组管理器交付仍据 [Linux 记录](../fixtures/worker_delivery_truth.jsonl)核对。
+- 〔逐位〕在本机 Wine 11.23，两种精度相对 Linux 本机结果（含原版 CPU 复核过的一处 NaN 符号）均有相同的 30 组时钟读取、1,252 次评分顺序、步长、评分四字段、随机耗用和 132 个输出的次序。词元种类都一致。下表按每种设置各执行一遍统计。
+
+| x87 控制字 | 评分表达式不同 | 其中常数位型不同 | 发送时个体不同 | 发送时常数位型不同 |
+|---|---:|---:|---:|---:|
+| `0x027f`（53 位） | 56 | 72 | 3 | 3 |
+| `0x037f`（64 位） | 25 | 25 | 0 | 0 |
+
+〔逐位〕只切换原版的 x87 精度，31 条评分表达式中有 47 个常数变化。`first_tier` 发送的下标 0、2、4 的常数在两种精度下分别为 `418af08282675908` 和 `418af08282675909`。用 `0x037f` 仍与 Linux 不同的 25 个输入值中，24 个只差 NaN 符号，另一处是 `three_rounds` 下标 16 的偏移。〔未知〕具体 Windows 主机和运行库能否重现全部常数，见 [C-12](CONFLICTS.md)。客户端不改调用方精度。测试在每种设置结束后恢复原控制字。
+
+[差异表](../fixtures/windows_evolution_deltas.jsonl)只存变化的常数。每条记录依次为评分或输出序号、词元序号、Linux CPU、Windows `0x027f`、Windows `0x037f` 的位型。下标从零起。脚本先独立执行两次原版，检查全部非差异字段，再与归档比较。Rust 在 Linux 也校验差异表的基值，在 Windows 切换两种精度并逐字段断言。
+
+在仓库根目录用带 `unicorn 2.1.4` 的 Windows x64 Python 执行。模拟侧按约定读取 `.reference/windows/graphwarrust-2.0.60.dll`，CPU 侧由 `--original` 指向运行库齐全的同指纹 DLL。辅助 DLL 只读写当前线程的浮点控制字。以下为交叉构建与 Wine 示例，`AI_TEST` 使用 Cargo 实际打印的可执行文件路径。
+
+```bash
+.reference/venv/bin/python tools/evolutionator_oracle.py --check
+.reference/venv/bin/python tools/evolution_search_oracle.py --check
+.reference/venv/bin/python tools/worker_delivery_oracle.py --check
+cargo test --offline --test evolution_search_truth
+rustc --edition=2021 --target x86_64-pc-windows-gnu --crate-type=cdylib -O \
+  tests/support/windows_x87.rs -o "$WIN/windows_x87.dll"
+wine "$PY_WIN" -I tools/windows_evolution.py --check --original "$GAME_DLL" --x87 "$WIN/windows_x87.dll"
+cargo test --release --locked --offline --features player-build --target x86_64-pc-windows-gnu \
+  --test evolution_search_truth --no-run
+wine "$AI_TEST" --test-threads=1
+```

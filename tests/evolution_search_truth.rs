@@ -1,5 +1,6 @@
-//! Same stream as tools/evolution_search_oracle.py. Verify every temporary
-//! scoring expression, step, score tuple and the whole vector moved to mpsc.
+//! Replay tools/evolution_search_oracle.py and tools/windows_evolution.py.
+//! Verify every scoring expression, step, score tuple and the whole vector
+//! passed to mpsc. The downstream manager delivery trace comes from Linux.
 
 use gw2_rebuild::_scaffold::rng::ChaCha12;
 use gw2_rebuild::graphwar_computer_player_manager::{
@@ -164,16 +165,7 @@ impl Case {
             // its spare high half across candidates and generations.
             assert_eq!(pairs.get(), words.div_ceil(2), "{at} draw count");
             assert_eq!(phase.step(), *step, "{at} step");
-            // At one call both operands of addsd are NaNs of opposite signs.
-            // Keep Unicorn's value in the trace and compare to the ELF's SSE2
-            // result on the CPU. No tolerance or NaN normalization.
-            let mut expected = prepared.clone();
-            if let Some((_, bits)) = self.cpu_offsets.iter().find(|&&(n, _)| n == i) {
-                let last = expected.as_array_mut().unwrap().last_mut().unwrap();
-                assert_ne!(last, bits);
-                *last = json!(bits);
-            }
-            assert_eq!(encoded(function.tokens()), expected, "{at} expression");
+            assert_eq!(encoded(function.tokens()), *prepared, "{at} expression");
             let e = ai.score_function(function, 101, phase.step());
             assert_eq!(evaluation(e), *eval, "{at} evaluation");
             i += 1;
@@ -222,11 +214,91 @@ impl Case {
     }
 }
 
-#[test]
-fn worker_search_matches_every_linux_score_and_queued_result() {
-    for line in include_str!("../fixtures/evolution_search_truth.jsonl").lines() {
-        serde_json::from_str::<Case>(line).unwrap().check();
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+#[path = "support/windows_x87.rs"]
+mod windows_x87;
+
+#[derive(Deserialize)]
+struct Constant(usize, usize, String, String, String);
+
+impl Constant {
+    fn apply(self, tokens: &mut Value, precision: Option<u16>) {
+        let Self(_, j, linux, double, extended) = self;
+        assert_eq!(tokens[j], linux);
+        assert!(linux != double || linux != extended);
+        for bits in [&linux, &double, &extended] {
+            assert_eq!(bits.len(), 16);
+            u64::from_str_radix(bits, 16).unwrap();
+        }
+        tokens[j] = Value::String(match precision {
+            None => linux,
+            Some(0x027f) => double,
+            Some(0x037f) => extended,
+            _ => unreachable!(),
+        });
     }
+}
+
+#[derive(Deserialize)]
+struct WindowsDeltas {
+    name: String,
+    scores: Vec<Constant>,
+    sent: Vec<Constant>,
+}
+
+fn reference_cases(precision: Option<u16>) -> BTreeMap<String, Case> {
+    let mut cases = BTreeMap::new();
+    for line in include_str!("../fixtures/evolution_search_truth.jsonl").lines() {
+        let mut case: Case = serde_json::from_str(line).unwrap();
+        // Linux SSE2 retains the left NaN in addsd. Preserve the original
+        // Unicorn result in the source file and verify the CPU correction.
+        for (i, value) in &case.cpu_offsets {
+            let last = case.scores[*i]
+                .3
+                .as_array_mut()
+                .unwrap()
+                .last_mut()
+                .unwrap();
+            assert_ne!(last, value);
+            *last = json!(value);
+        }
+        assert!(cases.insert(case.name.clone(), case).is_none());
+    }
+    // Both images agree on call order, draws and Evaluation fields. Check
+    // the base words even on Linux so stale Windows deltas cannot pass.
+    for line in include_str!("../fixtures/windows_evolution_deltas.jsonl").lines() {
+        let delta: WindowsDeltas = serde_json::from_str(line).unwrap();
+        let case = cases.get_mut(&delta.name).unwrap();
+        for change in delta.scores {
+            let i = change.0;
+            change.apply(&mut case.scores[i].3, precision);
+        }
+        for change in delta.sent {
+            let i = change.0;
+            change.apply(&mut case.sent[i][0], precision);
+        }
+    }
+    cases
+}
+
+fn check_profiles(check: impl Fn(BTreeMap<String, Case>)) {
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    for word in [0x027f, 0x037f] {
+        let _guard = windows_x87::Precision::select(word);
+        check(reference_cases(Some(word)));
+        assert_eq!(windows_x87::x87_control_word(), word);
+    }
+    #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
+    check(reference_cases(None));
+}
+
+#[test]
+fn worker_search_matches_every_original_score_and_queued_result() {
+    check_profiles(|references| {
+        for case in references.into_values() {
+            case.check();
+        }
+    });
 }
 
 #[derive(Deserialize)]
@@ -448,14 +520,11 @@ impl Case {
 }
 
 #[test]
-fn captured_job_to_manager_tick_matches_linux_even_after_removal() {
-    let references: BTreeMap<_, _> = include_str!("../fixtures/evolution_search_truth.jsonl")
-        .lines()
-        .map(|line| {
-            let c: Case = serde_json::from_str(line).unwrap();
-            (c.name.clone(), c)
-        })
-        .collect();
+fn captured_job_to_manager_tick_matches_linux_delivery_even_after_removal() {
+    check_profiles(check_delivery);
+}
+
+fn check_delivery(references: BTreeMap<String, Case>) {
     let mut intact = Vec::new();
     let mut removed = Vec::new();
     for line in include_str!("../fixtures/worker_delivery_truth.jsonl").lines() {

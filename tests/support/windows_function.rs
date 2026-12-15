@@ -312,16 +312,8 @@ unsafe fn paths(base: *const u8) {
     assert_eq!(failures, 0);
 }
 
-fn control_word() -> u16 {
-    let mut out = 0u16;
-    // SAFETY: FNSTCW writes two bytes and leaves the floating point stack alone.
-    unsafe { core::arch::asm!("fnstcw word ptr [{}]", in(reg) &mut out, options(nostack)) };
-    out
-}
-fn set_control_word(word: u16) {
-    // SAFETY: word lives through FLDCW, and both selected masks disable exceptions.
-    unsafe { core::arch::asm!("fldcw word ptr [{}]", in(reg) &word, options(nostack)) };
-}
+#[path = "windows_x87.rs"]
+mod windows_x87;
 
 fn replay_texts() -> std::collections::BTreeSet<String> {
     use std::io::Read;
@@ -444,16 +436,9 @@ fn original_windows_function_entries() {
     let replays: Vec<_> = replay_texts().into_iter().collect();
     println!("matrix {} replays {}", matrix.len(), replays.len());
     assert_eq!((matrix.len(), replays.len()), (7106, 16821));
-    struct Restore(u16);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            set_control_word(self.0);
-        }
-    }
-    let _restore = Restore(control_word());
     for word in [0x037f, 0x027f] {
         println!("x87 {word:04x}");
-        set_control_word(word);
+        let _guard = windows_x87::Precision::select(word);
         unsafe {
             wrappers(base);
             check_numeric(base);
@@ -461,6 +446,6 @@ fn original_windows_function_entries() {
             parse_and_evaluate(base, &matrix);
             parse_and_evaluate(base, &replays);
         }
-        assert_eq!(control_word(), word);
+        assert_eq!(windows_x87::x87_control_word(), word);
     }
 }

@@ -12,8 +12,9 @@ import math
 import struct
 
 from capstone import Cs, CS_ARCH_ARM64, CS_ARCH_X86, CS_MODE_64, CS_MODE_ARM
-from unicorn import UC_HOOK_CODE, arm64_const as arm, x86_const as x86
+from unicorn import UC_HOOK_CODE
 
+from guest_random import attach, cursor
 from linux_oracle import ROOT, jsonl
 from macos_closures import direct_calls
 from macos_machine import MachMachine, mac_imports
@@ -36,39 +37,6 @@ def vector(vm, addr):
     cap, ptr, length = struct.unpack('<3Q', vm.rd(addr, 24))
     assert length <= cap and length < 4096
     return ' '.join(token(*struct.unpack('<QQ', vm.rd(ptr + i * 16, 16))) for i in range(length))
-
-
-def attach(vm, thread, a64):
-    """Match the different alignment of the RNG core after the buffer cursor."""
-    rng = vm.alloc(0x168)
-    vm.wr(rng, struct.pack('<2Q', 2, 1))
-    vm.wq(rng + 0x110, 64)
-    core = rng + (0x118 if a64 else 0x120)
-    vm.wr(core, SEEDS[0] + struct.pack('<4Q', 0, 0, 65536, 65536))
-
-    def acquire(uc, *_):
-        vm.wq(rng, vm.rq(rng) + 1)
-        if a64:
-            uc.reg_write(arm.UC_ARM64_REG_X0, rng)
-            uc.reg_write(arm.UC_ARM64_REG_PC, uc.reg_read(arm.UC_ARM64_REG_LR))
-        else:
-            sp = uc.reg_read(x86.UC_X86_REG_RSP)
-            uc.reg_write(x86.UC_X86_REG_RAX, rng)
-            uc.reg_write(x86.UC_X86_REG_RSP, sp + 8)
-            uc.reg_write(x86.UC_X86_REG_RIP, vm.rq(sp))
-
-    vm.uc.hook_add(UC_HOOK_CODE, acquire, begin=thread, end=thread)
-    return rng, core
-
-
-def cursor(vm, rng, core):
-    # The stream is short enough not to reach the reseed boundary.
-    assert vm.rq(rng) == 2
-    used = vm.rq(rng + 0x110)
-    blocks = vm.rq(core + 32)
-    assert 0 < used <= 64 and 0 < blocks < 1024 and blocks % 4 == 0
-    assert vm.rq(core + 56) == 65536 - blocks * 64
-    return (blocks - 4) * 16 + used
 
 
 def check_sites(vm, methods, ranges, a64=False):
@@ -98,7 +66,7 @@ def parts(vm, methods, rng, core):
 
 
 def check_parts(label, vm, methods, thread, a64, reference):
-    rng, core = attach(vm, thread, a64)
+    rng, core = attach(vm, thread, a64, SEEDS[0])
     if isinstance(vm, MachMachine):
         mac_imports(vm, unary_math={'_exp': math.exp, '_log': math.log})
     for i, (actual, expected) in enumerate(zip(parts(vm, methods, rng, core), reference, strict=True)):
@@ -114,7 +82,7 @@ def windows_random(vm, allocations, reference):
              for method, rva in zip(LOOPS, (0x137a50, 0x139660), strict=True)]
     check_sites(vm, (first, second, last), [(loops[0], loops[1] - loops[0]),
                                            (loops[1], 0x13b0f0 - 0x139660)])
-    rng, core = attach(vm, vm.pe.image_base + 0x4afc20, False)
+    rng, core = attach(vm, vm.pe.image_base + 0x4afc20, False, SEEDS[0])
     mode_ptr, dst = vm.alloc(8), vm.alloc(24)
     calls, stages = [], []
 

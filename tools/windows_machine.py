@@ -11,6 +11,7 @@ import win_names
 
 class WindowsMachine:
     """No OS or engine. Hook only boundaries explicitly selected by the caller."""
+    ARENA = 0x400000
     END, SP, HEAP = 0x100000, 0x180008, 0x190000
     ARGS = (x86.UC_X86_REG_RCX, x86.UC_X86_REG_RDX, x86.UC_X86_REG_R8, x86.UC_X86_REG_R9)
 
@@ -29,7 +30,7 @@ class WindowsMachine:
         for s in pe.sections:
             off = s['rawptr']
             uc.mem_write(pe.image_base + s['vaddr'], pe.data[off:off+s['rawsize']])
-        uc.mem_map(self.END, 0x400000)
+        uc.mem_map(self.END, self.ARENA)
         self.free = self.HEAP
 
     def method(self, owner, name, rva):
@@ -55,7 +56,7 @@ class WindowsMachine:
         assert 0 < size <= 0x300000 and 0 < align <= 0x1000 and align & (align - 1) == 0
         start = (self.free + align - 1) & -align
         self.free = start + size
-        assert self.free <= self.END + 0x400000
+        assert self.free <= self.END + self.ARENA
         return start
 
     def hook(self, address, callback):
