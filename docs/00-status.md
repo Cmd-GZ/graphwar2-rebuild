@@ -43,7 +43,7 @@ python3 tools/function_coverage.py --stats
 
 **Android 类型复核**　〔观测〕`subclass` 把 132 组分为 125 组同类型方法、1 组自由函数、1 组分层锚点、5 组待核查。`ours_src` 只指向本模块唯一匹配的定义或人工核验的分层标记，待核查行显示 `—`。同类型同名仍需核对调用关系和行为。原来跨模块误配的构造函数已由双端执行确认，见 [C-22](CONFLICTS.md)。
 
-Linux 全局表的 `implemented = 480` 由 426 条 F1、52 个 `entry:no-loc` 和 2 个 `entry:split-loc` 组成。后两类记录独立入口，后者的行号在另一个切段里。它们不进 F1，也不能与 Android 的源码组数相加。对照[关卡入口核算](06-verification.md#56-安卓源码组归属与关卡预览表)和[后续核对](06-verification.md#58-函数面板和回放截图)。可用 `python3 tools/check_status.py` 从台账复核。
+Linux 全局表的 `implemented = 481` 由 426 条 F1、53 个 `entry:no-loc` 和 2 个 `entry:split-loc` 组成。后两类记录独立入口，后者的行号在另一个切段里。它们不进 F1，也不能与 Android 的源码组数相加。对照[关卡入口核算](06-verification.md#56-安卓源码组归属与关卡预览表)和[后续核对](06-verification.md#59-回放视频和剪辑检查点)。可用 `python3 tools/check_status.py` 从台账复核。
 
 #### 指认与调用证据
 

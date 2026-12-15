@@ -112,6 +112,7 @@ pub mod graphwar_target_manager;
 pub mod graphwar_entity_effect_manager;
 pub mod graphwar_effect_manager;
 pub mod graphwar_game_recorder;
+#[cfg(feature = "video-codecs")]
 pub mod graphwar_video_writer;
 // 这两个模块的**字段布局**是 2026-11-08 任务 22 解出来的（32 B / 4 字段、80 B / 5 字段，
 // 三向交叉验证：arm64 2.0.60 / x86 Linux 2.0.60 / Windows 2.0.60 DLL）。

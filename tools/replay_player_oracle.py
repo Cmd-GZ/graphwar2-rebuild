@@ -206,6 +206,24 @@ def scripts():
         yield dict(case=name, rows=rows, steps=steps)
 
 
+def projected_events(elf, vec, n):
+    """80-byte records with only the discriminant, queried fields and tick."""
+    assert n <= 2048
+    projected = bytearray(n * 80)
+    if n:
+        event_data = elf.rd(elf.rq(vec + 8), n * 80)
+        for i in range(0, len(projected), 80):
+            head = struct.unpack_from('<Q', event_data, i)[0]
+            assert HIGH <= head < HIGH + 74
+            projected[i:i+8] = event_data[i:i+8]
+            if head == HIGH + 30:
+                projected[i+8] = event_data[i+8]       # game state
+            elif head == HIGH + 44:
+                projected[i+28:i+33] = event_data[i+28:i+33]  # start tick and kind
+            projected[i+72:i+76] = event_data[i+72:i+76]
+    return bytes(projected)
+
+
 class AndroidTables(AndroidOracle):
     """Project the fields read by the Android constructor. No heap pointers cross ABIs."""
     def __init__(self):
@@ -217,20 +235,8 @@ class AndroidTables(AndroidOracle):
         assert self.invoke(0x40745c, self.player, 0) == 0
 
     def check(self, elf, vec, n, expected):
-        assert n <= 2048
-        projected = bytearray(n * 80)
         if n:
-            event_data = elf.rd(elf.rq(vec + 8), n * 80)
-            for i in range(0, len(projected), 80):
-                head = struct.unpack_from('<Q', event_data, i)[0]
-                assert HIGH <= head < HIGH + 74
-                projected[i:i+8] = event_data[i:i+8]
-                if head == HIGH + 30:
-                    projected[i+8] = event_data[i+8]       # game state
-                elif head == HIGH + 44:
-                    projected[i+28:i+33] = event_data[i+28:i+33]  # start tick and kind
-                projected[i+72:i+76] = event_data[i+72:i+76]
-            self.wr(self.data_ptr, bytes(projected))
+            self.wr(self.data_ptr, projected_events(elf, vec, n))
         self.wr(self.vec, struct.pack('<3Q', n, self.data_ptr, n))
         player = self.player
         self.wr(player, b'\x55' * 96)

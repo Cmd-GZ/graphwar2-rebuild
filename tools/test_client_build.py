@@ -176,6 +176,29 @@ class Installation(TempCase):
                     self.assertIn("--offline", cmd)
                     self.assertEqual(toolchain.CARGO_PROXY in cmd, mode != "direct")
 
+    def test_video_codecs_are_explicit_on_cache_probe_and_build(self):
+        for video in (False, True):
+            with self.subTest(video=video), patch.dict(os.environ, GW2_GITHUB="auto"), \
+                    patch.object(toolchain.subprocess, "run") as run:
+                run.return_value.returncode = 0
+                self.assertEqual(toolchain.run_cargo("cargo", "host", {}, True, video), 0)
+                commands = [call.args[0] for call in run.call_args_list]
+                self.assertEqual([cmd[1] for cmd in commands], ["tree", "build"])
+                for cmd in commands:
+                    self.assertIn("--no-default-features", cmd)
+                    features = cmd[cmd.index("--features") + 1]
+                    self.assertEqual(features, "gdext-bindings,video-codecs" if video else "gdext-bindings")
+
+    def test_video_codecs_require_local_tools(self):
+        with patch.object(toolchain, "WINDOWS", True), patch.object(toolchain, "local_rust", return_value=None), \
+                patch.object(toolchain, "install_rust") as install, self.assertRaisesRegex(ValueError, "libclang"):
+            toolchain.compile_library(True, False, True)
+        install.assert_not_called()
+        for option in ("--portable", "--play"):
+            with self.subTest(option=option), patch.object(build, "WINDOWS", True), \
+                    redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                build.main(["--video-codecs", option])
+
     def test_windows_text_checkout(self):
         source, stage = self.tmp / "client", self.tmp / "build"
         (source / "src/views").mkdir(parents=True)

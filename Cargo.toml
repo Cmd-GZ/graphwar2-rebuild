@@ -13,8 +13,8 @@ name = "gw2_rebuild"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-# 保留常规构建对原版编码依赖的检查。桌面试玩入口只运行当前已接线的控制器，
-# 用 --no-default-features --features gdext-bindings，免装 C++ 和 libclang。
+# 常规构建启用 MP4 回放导出。一键试玩默认省去 C++ 和 libclang，
+# 本机已有编译环境时用 --video-codecs 启用。
 default = ["video-codecs"]
 video-codecs = ["dep:openh264", "dep:openh264-sys2", "dep:minimp4"]
 # 用**官方 gdext**（`godot` crate）替代手写的 GDExtension 绑定层。

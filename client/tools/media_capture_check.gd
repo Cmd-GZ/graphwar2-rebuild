@@ -46,7 +46,10 @@ func run() -> void:
 	event.call(1, "Connecting")
 	event.call(2, "Setup")
 	event.call(8, "WaitingForFunctions")
-	event.call(300, "EndingGame")
+	event.call(23, "ExecutingResults")
+	event.call(26, "WaitingForFunctions")
+	event.call(27, "ExecutingResults")
+	event.call(30, "EndingGame")
 	if not check(main.call("live_start_replay_text", "\n".join(rows) + "\n"), "load replay"):
 		finish()
 		return
@@ -92,6 +95,74 @@ func run() -> void:
 			check(label.get_parsed_text().is_empty(), "expire save feedback")
 	else:
 		check(label.get_parsed_text().is_empty(), "no image in a headless viewport")
+	for command in ["save_clip", "save_summary"]:
+		await capture_video(main, grid, label, command, rendered, pictures)
+	if rendered and OS.get_environment("GW2_TEST_NO_CODECS") != "1":
+		# At the last endpoint the writer must be dropped immediately, without a second file.
+		main.call("log_take")
+		grid.get_node("GraphwarButton4").emit_signal("pressed")
+		await process_frame
+		await process_frame
+		check(grid.visible and not main.call("audio_is_hidden_muted"), "no remaining clip")
+		check((main.call("live_state_snapshot") as Dictionary).get("paused", false),
+				"no remaining clip still pauses")
+		check(DirAccess.get_files_at(pictures + "/Graphwar").size() == 1,
+				"no extra file at the last clip endpoint")
 	main.queue_free()
 	await process_frame
 	finish()
+
+
+func capture_video(main: Node, grid: Control, label: RichTextLabel, command: String,
+		rendered: bool, pictures: String) -> void:
+	var summary := command == "save_summary"
+	var button := grid.get_node("GraphwarButton3" if summary else "GraphwarButton4") as Button
+	check(button.get("input_text") == command, "replay button %s" % command)
+	main.call("log_take")
+	if not summary and rendered and OS.get_environment("GW2_TEST_NO_CODECS") != "1":
+		main.call("live_replay_set_paused", false)
+		check(not main.call("audio_is_hidden_muted"), "start clip from playing replay")
+	button.emit_signal("pressed")
+	await process_frame
+	if not rendered or OS.get_environment("GW2_TEST_NO_CODECS") == "1":
+		check(grid.visible, "controls remain usable without video capture")
+		var msg := label.get_parsed_text()
+		check("video-codecs" in msg or (not rendered and "No viewport image" in msg),
+				"useful export diagnostic, got %s" % msg)
+		return
+	if not check(not grid.visible, "%s hides controls" % command):
+		return
+	if not summary:
+		check(main.call("audio_is_hidden_muted"), "clip sets hidden mute")
+	for i in 18:
+		await process_frame
+		if grid.visible:
+			break
+	var state: Dictionary = main.call("live_state_snapshot")
+	if not check(grid.visible, "%s completed, tick %s" % [command, state.get("tick")]):
+		return
+	var end_tick := 30 if summary else 26
+	check(state.get("tick") == end_tick, "%s last tick, got %s" % [command, state.get("tick")])
+	check(state.get("paused", false), "export leaves replay paused")
+	if not summary:
+		check(not main.call("audio_is_hidden_muted"), "clip restores user mute")
+	var path := label.get_parsed_text().strip_edges()
+	var prefix := pictures + "/Graphwar/graphwar_"
+	if not check(path.begins_with(prefix) and path.ends_with(".mp4") and FileAccess.file_exists(path),
+			"%s path, got %s" % [command, path]):
+		return
+	check(path.trim_prefix(prefix).trim_suffix(".mp4").is_valid_int(), "video Unix timestamp")
+	var logs: PackedStringArray = main.call("log_take")
+	var line := 1022 if summary else 1096
+	check(logs.size() >= 2 and logs[-1].ends_with(
+			"src/graphwar_root_node.rs:%s - saving %s = Ok(())." % [line, path]),
+			"%s log, got %s" % [command, logs])
+	var bytes := FileAccess.get_file_as_bytes(path)
+	check(bytes.size() > 156 and bytes.slice(4, 8).get_string_from_ascii() == "ftyp",
+			"nonempty MP4 for %s" % command)
+	# Both saves may fall within one Unix second. Keep each isolated test output.
+	var checked_path := pictures + "/" + command + ".mp4"
+	if check(not FileAccess.file_exists(checked_path), "fresh video test path"):
+		check(DirAccess.rename_absolute(path, checked_path) == OK, "move test recording")
+		print("MEDIA_MP4 command=%s path=%s bytes=%s tick=%s" % [command, checked_path,
+				bytes.size(), state.get("tick")])

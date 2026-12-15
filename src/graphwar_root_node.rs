@@ -1100,6 +1100,8 @@ pub struct RootControlState {
     pub selected_level: Option<String>,
     /// `[+0x1702]`：是否正在导出摘要视频（`save_summary` 置位）。
     pub is_saving_summary: bool,
+    /// 写入器在 +0xc8。仅在它存在时读取 +0x16fc 的终点。
+    pub video_end_tick: Option<u32>,
     /// `[+0x1703]`：是否正在等待权限回调（`request_permissions` 返回 `false` 时置位）。
     pub waiting_for_permissions: bool,
     /// `[+0x15c8]`：截图/录制捕获闸门。
@@ -1118,6 +1120,7 @@ impl RootControlState {
             previous_game_state: None,
             selected_level: None,
             is_saving_summary: false,
+            video_end_tick: None,
             waiting_for_permissions: false,
             capture_active: false,
             capture_countdown: 0,
@@ -1423,6 +1426,10 @@ pub trait CommandBusHost {
     fn on_request_permissions(&mut self) -> bool {
         true
     }
+    fn on_replay_pause(&mut self) {}
+    fn on_video_end_tick(&self, _summary: bool) -> Option<u32> {
+        None
+    }
     fn on_start_video_clip(&mut self) {}
     fn on_start_video_summary(&mut self) {}
     fn on_drop_video_writer(&mut self) {}
@@ -1534,6 +1541,15 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             host.on_disable_replay_buttons();
             host.on_play_screen_queue_redraw();
             host.on_plane_queue_redraw();
+            // 0x3b1c04..0x3b1cce。先隐式静音和暂停，再找严格晚于当前 tick 的剪辑点。
+            host.on_set_hidden_muted(true);
+            host.on_replay_pause();
+            state.video_end_tick = host.on_video_end_tick(false);
+            if state.video_end_tick.is_none() {
+                host.on_drop_video_writer();
+                host.on_enable_replay_buttons();
+                host.on_set_hidden_muted(false);
+            }
         }
         ButtonCommand::PlayPause => {
             if state.app_mode == AppMode::Replay {
@@ -1587,6 +1603,15 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             host.on_replay_first_checkpoint();
             host.on_plane_clear_state();
             host.on_disable_replay_buttons();
+            host.on_play_screen_queue_redraw();
+            host.on_plane_queue_redraw();
+            // 0x3b3d84..0x3b3da7。摘要取最后一个剪辑点，跳转用普通检查点表。
+            state.video_end_tick = host.on_video_end_tick(true);
+            if state.video_end_tick.is_none() {
+                host.on_drop_video_writer();
+                host.on_enable_replay_buttons();
+                state.is_saving_summary = false;
+            }
         }
         ButtonCommand::UnlockSkins => {
             host.on_iap_unlock_skins();
@@ -1917,6 +1942,16 @@ pub trait MediaCaptureHost: MediaPathHost {
     fn now(&self) -> std::time::Instant;
 }
 
+pub trait VideoCaptureHost: MediaCaptureHost {
+    fn add_video_frame(&mut self, image: &Self::Image) -> std::io::Result<()>;
+    fn current_tick(&self) -> u32;
+    fn next_checkpoint(&mut self);
+    fn next_tick(&mut self);
+    fn write_video(&mut self, path: &str) -> std::io::Result<()>;
+    fn drop_writer(&mut self);
+    fn set_hidden_muted(&mut self, hidden: bool);
+}
+
 impl RootControlState {
     /// 0x3b4ec0。授权和拒绝都在 0x3b50d4 清零等待标志。
     pub fn finish_permissions_request(
@@ -1967,6 +2002,72 @@ impl RootControlState {
             host.clear_message();
             self.clear_media_message_at = None;
         }
+    }
+
+    /// 0x3a619c..0x3a6a16。在按钮收件箱和后端 process 之前，截取上一帧的视口。
+    pub fn process_video_capture(
+        &mut self,
+        host: &mut impl VideoCaptureHost,
+        log: &mut crate::graphwar_logger::GraphwarLogger,
+    ) {
+        let Some(end) = self.video_end_tick else { return };
+        if self.is_saving_summary {
+            if !self.capture_active {
+                return;
+            }
+            if self.capture_countdown != 0 {
+                self.capture_countdown -= 1;
+                return;
+            }
+            if self.waiting_for_permissions {
+                return;
+            }
+        }
+
+        if let Some(image) = host.viewport_image() {
+            if let Err(err) = host.add_video_frame(&image) {
+                // 窗口在录制中途变更尺寸时，避免向编码器传入错误的行长。
+                self.finish_video(host, format!("Error saving clip {err}."));
+                return;
+            }
+        }
+        if host.current_tick() < end {
+            if self.is_saving_summary {
+                // 0x3a65d0、0x3a65ea，跳到下一个检查点后等待一帧绘制。
+                host.next_checkpoint();
+                self.capture_countdown = 1;
+            } else {
+                // 0x3a69ef..0x3a6a06 取 player.tick + 1，与上方的客户端时钟分开。
+                host.next_tick();
+            }
+            return;
+        }
+
+        let dir = GraphwarRootNode::get_media_storage_path(host, log);
+        host.make_directory(&dir);
+        let path = format!("{dir}/graphwar_{}.mp4", host.unix_seconds());
+        let result = host.write_video(&path);
+        let line = if self.is_saving_summary { 1022 } else { 1096 };
+        log.log(format!(
+            "[{}] src/graphwar_root_node.rs:{line} - saving {path} = {result:?}.",
+            host.utc_now_text()
+        ));
+        self.finish_video(host, if result.is_ok() {
+            path
+        } else {
+            format!("Error saving clip {result:?}.")
+        });
+    }
+
+    fn finish_video(&mut self, host: &mut impl VideoCaptureHost, message: String) {
+        self.video_end_tick = None;
+        host.drop_writer();
+        host.show_save_result(message);
+        self.finish_capture(host);
+        if !self.is_saving_summary {
+            host.set_hidden_muted(false);
+        }
+        self.is_saving_summary = false;
     }
 
     fn finish_capture(&mut self, host: &mut impl MediaCaptureHost) {
@@ -3128,6 +3229,10 @@ enum RootRuntimeOp {
     ReplayPrevCheckpoint,
     ReplayFirstCheckpoint,
     ReplayTogglePause,
+    ReplayPause,
+    StartVideo { summary: bool },
+    DropVideoWriter,
+    PlayScreenQueueRedraw,
     EnableReplayButtons(bool),
     PlaneClearState,
     PlayScreenClearState,
@@ -3439,7 +3544,7 @@ struct LiveCommandBusHost<'a> {
     lan_listen_port: u16,
     broker_endpoint: Option<&'a BrokerEndpoint>,
     from_button_channel: bool,
-    has_live_client: bool,
+    live_client: Option<&'a LiveGameClient>,
     live_replay_paused: bool,
     logger: &'a mut GraphwarLogger,
     is_leader_local: bool,
@@ -3455,7 +3560,16 @@ impl LiveCommandBusHost<'_> {
     }
 }
 
+#[cfg(feature = "video-codecs")]
+use crate::graphwar_video_writer::{FrameFormat, GraphwarVideoWriter};
+
 struct GodotMediaHost<'a> {
+    #[cfg(feature = "video-codecs")]
+    writer: &'a mut Option<Box<GraphwarVideoWriter>>,
+    #[cfg(feature = "video-codecs")]
+    client: Option<&'a mut LiveGameClient>,
+    #[cfg(feature = "video-codecs")]
+    audio: Option<&'a Rc<RefCell<GodotAudioControl>>>,
     screen: Option<&'a Gd<Control>>,
     panel: Option<&'a Rc<RefCell<GodotPlayScreenHost>>>,
 }
@@ -3534,14 +3648,117 @@ impl MediaCaptureHost for GodotMediaHost<'_> {
     }
 }
 
+impl GodotMediaHost<'_> {
+    #[cfg(feature = "video-codecs")]
+    fn start_video(&mut self, summary: bool) -> Result<(), &'static str> {
+        let image = self.viewport_image().ok_or("No viewport image")?;
+        let writer = GraphwarVideoWriter::new(image.get_width(), image.get_height(), summary)
+            .map_err(|_| "Could not initialize video encoder")?;
+        *self.writer = Some(Box::new(writer));
+        Ok(())
+    }
+
+    #[cfg(not(feature = "video-codecs"))]
+    fn start_video(&mut self, _summary: bool) -> Result<(), &'static str> {
+        Err("Video export requires a build with video-codecs")
+    }
+}
+
+#[cfg(feature = "video-codecs")]
+impl super::VideoCaptureHost for GodotMediaHost<'_> {
+    fn add_video_frame(&mut self, image: &Self::Image) -> std::io::Result<()> {
+        let Some(format) = FrameFormat::from_godot(image.get_format().ord()) else {
+            return Ok(());
+        };
+        let writer = self.writer.as_mut().ok_or_else(|| std::io::Error::other("No video writer"))?;
+        writer
+            .add_frame(
+                format,
+                image.get_width() as usize,
+                image.get_height() as usize,
+                image.get_data().as_slice(),
+            )
+            .map_err(|_| std::io::Error::other("Viewport dimensions changed"))
+    }
+
+    fn current_tick(&self) -> u32 {
+        self.client.as_ref().map_or(0, |c| c.current_tick())
+    }
+
+    fn next_checkpoint(&mut self) {
+        if let Some(client) = self.client.as_mut() {
+            client.replay_next_checkpoint();
+        }
+    }
+
+    fn next_tick(&mut self) {
+        if let Some(client) = self.client.as_mut() {
+            client.replay_next_tick();
+        }
+    }
+
+    fn write_video(&mut self, path: &str) -> std::io::Result<()> {
+        use godot::classes::{file_access::ModeFlags, FileAccess};
+        let writer = self.writer.as_ref().ok_or_else(|| std::io::Error::other("No video writer"))?;
+        writer.write_video(path, |path, bytes| {
+            if let Some(mut file) = FileAccess::open(path, ModeFlags::WRITE) {
+                let _ = file.store_buffer(&PackedByteArray::from(bytes));
+                let error = file.get_error();
+                if error.ord() != 0 {
+                    return Err(error.as_str().to_owned());
+                }
+            }
+            let error = FileAccess::get_open_error();
+            if error.ord() == 0 {
+                Ok(())
+            } else {
+                Err(error.as_str().to_owned())
+            }
+        }).map_err(std::io::Error::other)
+    }
+
+    fn drop_writer(&mut self) {
+        *self.writer = None;
+    }
+
+    fn set_hidden_muted(&mut self, hidden: bool) {
+        if let Some(audio) = self.audio {
+            audio.borrow_mut().set_hidden_muted(hidden);
+        }
+    }
+}
+
 impl CommandBusHost for LiveCommandBusHost<'_> {
     fn on_request_permissions(&mut self) -> bool {
         Os::singleton().request_permissions()
     }
 
     fn on_play_screen_queue_redraw(&mut self) {
-        if let Some(screen) = self.screens.get_mut(Screen::PlayScreen.name()) {
-            screen.queue_redraw();
+        self.runtime_ops.push(RootRuntimeOp::PlayScreenQueueRedraw);
+    }
+
+    fn on_replay_pause(&mut self) {
+        self.runtime_ops.push(RootRuntimeOp::ReplayPause);
+    }
+
+    fn on_start_video_clip(&mut self) {
+        self.runtime_ops.push(RootRuntimeOp::StartVideo { summary: false });
+    }
+
+    fn on_start_video_summary(&mut self) {
+        self.runtime_ops.push(RootRuntimeOp::StartVideo { summary: true });
+    }
+
+    fn on_drop_video_writer(&mut self) {
+        self.runtime_ops.push(RootRuntimeOp::DropVideoWriter);
+    }
+
+    fn on_video_end_tick(&self, summary: bool) -> Option<u32> {
+        let backend = self.backend.borrow();
+        if summary {
+            backend.replay.as_ref()?.clip_checkpoints.last().copied()
+        } else {
+            backend.get_next_clip_checkpoint(self.live_client?.current_tick())
         }
     }
 
@@ -3669,7 +3886,7 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_request_add_bot(&mut self, strength: u32) {
-        if self.has_live_client {
+        if self.live_client.is_some() {
             self.runtime_ops.push(RootRuntimeOp::AddBot(strength));
         } else if let Some(setup) = self.setup_control {
             let _ = setup.borrow_mut().add_bot_with_strength(strength);
@@ -3987,6 +4204,8 @@ pub struct GraphwarRootNode {
 
     /// 控制面状态（`AppMode`、`previous_game_state`、`selected_level` 与捕获闸门）。
     control_state: RootControlState,
+    #[cfg(feature = "video-codecs")]
+    video_writer: Option<Box<GraphwarVideoWriter>>,
 
     /// `Ad_holder` 子对象（`GraphwarAdSwitch`，基类为 `Control`，C-18 已定案）。
     ad_holder: Option<Gd<GraphwarAdSwitch>>,
@@ -4448,7 +4667,6 @@ impl GraphwarRootNode {
         let self_node = self.to_gd().upcast::<Node>();
         let ads_slot = self.ads_slot;
         let lan_listen_port = self.lan_listen_port;
-        let has_live_client = self.live_client.is_some();
         let live_replay_paused = self
             .live_client
             .as_ref()
@@ -4474,7 +4692,7 @@ impl GraphwarRootNode {
                 lan_listen_port,
                 broker_endpoint: self.broker_endpoint.as_ref(),
                 from_button_channel,
-                has_live_client,
+                live_client: self.live_client.as_ref(),
                 live_replay_paused,
                 logger: &mut self.logger,
                 is_leader_local,
@@ -4564,7 +4782,34 @@ impl GraphwarRootNode {
         while self.function_rx.try_recv().is_ok() {}
     }
 
+    fn media_parts(&mut self) -> (&mut RootControlState, &mut GraphwarLogger, GodotMediaHost<'_>) {
+        let host = GodotMediaHost {
+            screen: self.screens.get(Screen::PlayScreen.name()),
+            panel: self.play_screen_control.as_ref(),
+            #[cfg(feature = "video-codecs")]
+            writer: &mut self.video_writer,
+            #[cfg(feature = "video-codecs")]
+            client: self.live_client.as_mut(),
+            #[cfg(feature = "video-codecs")]
+            audio: self.audio_control.as_ref(),
+        };
+        (&mut self.control_state, &mut self.logger, host)
+    }
+
+    fn discard_video(&mut self) {
+        #[cfg(feature = "video-codecs")]
+        {
+            self.video_writer = None;
+        }
+        self.control_state.video_end_tick = None;
+        if self.control_state.is_saving_summary {
+            self.control_state.capture_active = false;
+            self.control_state.is_saving_summary = false;
+        }
+    }
+
     fn stop_live_session(&mut self) {
+        self.discard_video();
         if let Some(client) = self.live_client.take() {
             client.cancel_pending();
         }
@@ -4902,6 +5147,28 @@ impl GraphwarRootNode {
                     if sent && self.backend.borrow().server.is_some() {
                         self.settle_local_loopback(|c| c.players_snapshot().len() > prev_players);
                         self.sync_setup_control_now();
+                    }
+                }
+                RootRuntimeOp::StartVideo { summary } => {
+                    let (state, _, mut host) = self.media_parts();
+                    if let Err(reason) = host.start_video(summary) {
+                        // 无渲染设备、便携版未编编码器或初始化失败。不要继续隐藏控件或跳转。
+                        state.video_end_tick = None;
+                        state.is_saving_summary = false;
+                        host.show_save_result(reason.to_owned());
+                        state.finish_capture(&mut host);
+                        return;
+                    }
+                }
+                RootRuntimeOp::DropVideoWriter => self.discard_video(),
+                RootRuntimeOp::ReplayPause => {
+                    if let Some(client) = self.live_client.as_mut() {
+                        client.replay_set_paused(true);
+                    }
+                }
+                RootRuntimeOp::PlayScreenQueueRedraw => {
+                    if let Some(screen) = self.screens.get_mut(Screen::PlayScreen.name()) {
+                        screen.queue_redraw();
                     }
                 }
                 RootRuntimeOp::ReplayNextCheckpoint => {
@@ -5699,6 +5966,8 @@ impl INode for GraphwarRootNode {
             button_tx,
             button_rx,
             control_state: RootControlState::new(),
+            #[cfg(feature = "video-codecs")]
+            video_writer: None,
             ad_holder: None,
             wiring: None,
             setup_screen: None,
@@ -5761,12 +6030,14 @@ impl INode for GraphwarRootNode {
     /// 执行对局状态迁移与 `LiveSetupControl` / `PlayScreen` 五大绘制层 / `GodotAudioControl` 同步。
     fn process(&mut self, _delta: f64) {
         self.process_calls += 1;
-        if self.control_state.capture_active || self.control_state.clear_media_message_at.is_some() {
-            let mut host = GodotMediaHost {
-                screen: self.screens.get(Screen::PlayScreen.name()),
-                panel: self.play_screen_control.as_ref(),
-            };
-            self.control_state.process_capture(&mut host, &mut self.logger);
+        if self.control_state.capture_active
+            || self.control_state.video_end_tick.is_some()
+            || self.control_state.clear_media_message_at.is_some()
+        {
+            let (state, log, mut host) = self.media_parts();
+            state.process_capture(&mut host, log);
+            #[cfg(feature = "video-codecs")]
+            state.process_video_capture(&mut host, log);
         }
 
         // 按钮/回车的直接回调先取快照。0x3a6d7d 再消费普通命令，并由

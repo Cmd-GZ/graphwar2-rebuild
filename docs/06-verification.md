@@ -1562,3 +1562,56 @@ cargo test --offline --test axis_drawer
 cargo test --offline --test play_text_truth --test media_capture_truth
 bash client/tools/media_capture_check.sh
 ```
+
+## 59. 回放视频和剪辑检查点
+
+### 59.1. 从按钮到文件
+
+〔观测〕[回放按钮记录](../fixtures/replay_capture_truth.jsonl) 覆盖 Linux `0x3b0830` 和 `0x3a5760`。在 Godot、编码器、控制器和事件注入处记录调用，分别给定客户端时钟与播放器游标。时间比较、剪辑点查找、路径、日志、错误文本和到期时间由原版执行。
+
+| 步骤 | `save_clip` | `save_summary` |
+|---|---|---|
+| 建立 | `0x3b1b20` 传 false。隐藏控制栏，重绘，临时静音并暂停。`0x3b1cc0` 经 `0x9baa68` 调 `0x515140` 取严格晚于当前 tick 的剪辑点 | `0x3b398f` 置捕获和等待一帧，申请权限。`0x3b3c08` 传 true。回首个普通检查点、清场、隐藏控制栏、重绘。`0x3b3da7` 取最后一个剪辑点 |
+| 取图 | 写入器存在时每帧取一次，`0x3a68ad` 调 `add_frame`。不等权限位 | 每次先等一帧，若仍在等待权限则延后取图。`0x3a648f` 调 `add_frame` |
+| 未到终点 | `0x3a6a06` 从游标下一条注入到 `player.tick + 1` | `0x3a65d0` 前往下一个普通检查点，重设一帧等待 |
+| 已到或越过 | `0x3a7748` 写文件，日志行 1096，解除临时静音。保持暂停 | `0x3a84fb` 写文件，日志行 1022，清除摘要与捕获标志 |
+
+两边均先收图，再比较 `GraphwarTickHandler` 的 tick 和 `+0x16fc`。普通片段在末尾找不到更晚剪辑点时释放写入器、恢复控件并解除临时静音，不保存文件。摘要表为空时 `0x3b404f..0x3b4094` 丢弃写入器并清摘要位，捕获位和倒计数仍在，夹具只覆盖这次按键返回。文件名为 `graphwar_<Unix 秒>.mp4`，沿用 §58 的目录。成功和失败均恢复控件，显示结果至严格超过三秒。
+
+### 59.2. 图像、编码和 MP4
+
+〔逐位〕[写入器记录](../fixtures/video_writer_truth.jsonl) 来自 Linux `0x4f0bb0 / 0x4f0e20 / 0x4f0610`，包括库内 OpenH264 和 minimp4。限制单核，模拟时钟、同步、诊断格式化和 Godot 文件边界。用 `(37i + 11 + 17k) mod 256` 填充第 k 张图的第 i 个字节。11 组包括混合格式、奇数宽高、空输入、小图编码失败、不支持的格式、打开和写入错误。只入库尺寸、时序、错误名和摘要值。
+
+- RGB8 与 RGBA8 的原始值为 4 与 5。奇数宽度在每行右侧补零像素，奇数高度在底部补零行。OpenH264 复用一张 YUV420 缓冲，累积 Annex-B 字节。
+- 普通片段每张图调用一次编码器，步长 16,666,667 ns。`Timestamp + Duration` 每步取整毫秒，前三次输入为 0、16、32。摘要每张图重复编码 30 次，每次成功加 500 ms。失败不写入、不推进时间戳。4×4 样本输入一次后时钟仍为零。
+- `Graphwar Clip` 传给 `init_video`。两种模式均以 60 fps 封装，摘要的 30 次编码对应半秒成片。编码时钟与 MP4 播放时长分开。空码流仍生成 156 字节容器。`FileAccess` 用 WRITE 模式，原版依次读文件错误和打开错误。
+
+〔逐位〕本机 Linux x86_64 与 Wine 下的 Windows x64 测试程序用同一组合成图，逐字节比较 11 份 H.264 流和 10 份交给文件接口的 MP4，全部相同。打开失败那组没有 MP4 缓冲传给 Godot。前者还核对了补零数据和 YUV 的长度或 CRC32。〔未知〕不同 CPU 路径、其他图像或平台的编码字节。真实视口验证另见[客户端回放视频导出](16-client.md#97-回放视频导出)。
+
+### 59.3. 四版 macOS 对照
+
+〔逐位〕重跑 §31 的 Linux / Android 对照。另用 [macOS 四版](19-android.md#71-版本差异) 的原版代码分别建表，用与 Android 一致的 80 字节记录投影，只保留所读字段。代替向量扩容与 libc 内存复制，保留原排序、去重和查询。每个切片在冻结的 401 份回放、103,183 条输入上均与 [replay_player_truth.jsonl](../fixtures/replay_player_truth.jsonl) 的 2,754 个普通检查点、1,591 个剪辑点和 5,568 次查询一致。
+
+| macOS | `GraphwarReplayPlayer::new` x86_64 / arm64 | `get_next_clip_checkpoint` x86_64 / arm64 | 查询归属 |
+|---|---|---|---|
+| 2.0.53 | `0x7ed20 / 0x9491c` | `0x7eac0 / 0x9464c` | 播放器 |
+| 2.0.54 | `0xd41b0 / 0xb0a14` | `0xd3f50 / 0xb0744` | 播放器 |
+| 2.0.57 | `0x181860 / 0x1105c0` | `0x445f0 / 0x449d0` | 后端，另查空槽 |
+| 2.0.60 | `0x50180 / 0xf2d3c` | `0x30e70 / 0x149398` | 后端，另查空槽 |
+
+〔观测〕Linux `0x3d6d70..0x3d7263` 有独立 FDE 和直接执行记录，Android 同名入口 `0x3d9878`。相对 `7787ca4` 将这一条从 `unknown` 改为 `entry:no-loc`。实现入口 481 个，含 426 条 F1、53 个无位置入口和 2 个拆段入口。`real-missing` 候选仍为 423 条。旧版同名方法不参与目标版计数。
+
+### 59.4. 复核
+
+```bash
+export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
+export GW2_VIDEO_DUMP="$(mktemp -d)"
+cargo test --offline --lib graphwar_video_writer
+cargo test --offline --test graphwar_video_writer --test media_capture_truth
+.reference/venv/bin/python tools/video_writer_oracle.py --check --compare "$GW2_VIDEO_DUMP"
+.reference/venv/bin/python tools/replay_capture_oracle.py --check
+.reference/venv/bin/python tools/replay_player_oracle.py --check
+.reference/venv/bin/python tools/macos_replay_oracle.py --history
+```
+
+不加 `--history` 时仅核对目标库。只跑编码器机器码时可省去 `--compare` 和输出目录。窗口测试须先部署带 `gdext-bindings` 的客户端库。

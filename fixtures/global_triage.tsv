@@ -463,7 +463,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3d68b0	graphwar_replay_player.rs::GraphwarReplayPlayer::go_to_next_checkpoint	0x190	0x186	src/graphwar_replay_player.rs	hard	implemented	F1	L1-location	3	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3d6a40	graphwar_replay_player.rs::GraphwarReplayPlayer::go_to_first_checkpoint	0x170	0x162	src/graphwar_replay_player.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3d6bb0	graphwar_replay_player.rs::GraphwarReplayPlayer::go_to_previous_checkpoint	0x1c0	0x1bc	src/graphwar_replay_player.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x3d6d70		0x500	0x4f3	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x3d6d70	graphwar_replay_player.rs::GraphwarReplayPlayer::new	0x500	0x4f3	src/graphwar_replay_player.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x3d6d70..0x3d7263，Android 0x3d9878 GraphwarReplayPlayer::new，计于 0x3d6d70，执行见 tools/replay_player_oracle.py
 0x3d7270	graphwar_replay_player.rs::GraphwarReplayPlayer::pause	0x110	0x10e	src/graphwar_replay_player.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3d7380	graphwar_replay_player.rs::GraphwarReplayPlayer::process	0x2b0	0x2a4	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3d7630	graphwar_replay_player.rs::GraphwarReplayPlayer::is_paused	0xc0	0xbf	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）

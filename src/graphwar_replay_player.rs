@@ -131,7 +131,9 @@ impl GraphwarReplayPlayer {
         self.cursor.map_or(0, |i| i + 1)
     }
 
-    /// 观测。Linux `0x3d6d70`、Windows `0x18018eae0`。
+    /// 观测。Linux `0x3d6d70`、Windows `0x18018eae0`、Android `0x3d9878`。
+    /// macOS 2.0.60 的同名入口为 x86_64 `0x50180`、arm64 `0xf2d3c`。
+    /// 四版 Mac 的两张表见 `tools/macos_replay_oracle.py`，范围仅限投影字段。
     ///
     /// 普通表包含 ExecutingResults 的事件 tick、ExplosionEffect 的 start_tick + 9；
     /// 剪辑表包含 WaitingForFunctions 的事件 tick。两表都追加文件末条 tick，再排序去重。

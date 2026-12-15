@@ -147,7 +147,7 @@ def build(args):
         print("[2/4] 准备 Godot 4.7.2")
         engine, console = godot_path(args.godot, args.offline)
         print("[3/4] 构建 Rust 扩展")
-        library = compile_library(args.offline, args.portable)
+        library = compile_library(args.offline, args.portable, args.video_codecs)
         shutil.copyfile(library, stage / library.name)
         print("[4/4] 首次导入并加载主场景、字体、图形和音频")
         shutil.copyfile(ROOT / "tools/client_smoke.gd", stage / "smoke.gd")
@@ -171,6 +171,7 @@ def main(argv=None):
     parser.add_argument("--offline", action="store_true", help="仅使用本地工具与 Cargo 缓存")
     parser.add_argument("--godot", help="指定本机 Godot 4.7.2 可执行文件")
     parser.add_argument("--portable", action="store_true", help="Windows 强制使用独立 GNU 工具链")
+    parser.add_argument("--video-codecs", action="store_true", help="编入回放 MP4 导出，需要本机 C/C++ 和 libclang")
     argv = sys.argv[1:] if argv is None else argv
     separator = argv.index("--") if "--" in argv else len(argv)
     args = parser.parse_args(argv[:separator])
@@ -179,6 +180,8 @@ def main(argv=None):
         parser.error("--build-only 不会启动游戏，不能同时传入游戏参数")
     if args.play and args.build_only:
         parser.error("--play 与 --build-only 不能同时使用")
+    if args.video_codecs and (args.play or args.portable):
+        parser.error("--video-codecs 用于本机编译，不能与 --play 或 --portable 合用")
     if args.portable and not WINDOWS:
         parser.error("--portable 只适用于 Windows")
     if not WINDOWS and (sys.platform != "linux" or platform.machine() not in ("x86_64", "amd64")):

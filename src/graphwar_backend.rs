@@ -797,6 +797,8 @@ impl GraphwarBackend {
     /// ⚠️ 档位：**观测**（逐指令；函数名来自 arm64 `.symtab` 的
     /// `graphwarrust::graphwar_backend::GraphwarBackend::get_next_clip_checkpoint::h9639fc97afa47d4`）。
     /// 读取播放器自己的 `+0x40` 向量，`0x407468` 只取其中的指针和长度。
+    /// Linux `0x515140` 经槽 `0x9baa68` 由 `save_clip` 调用。macOS 2.0.60 同名入口为
+    /// `0x30e70` / `0x149398`，2.0.53、2.0.54 的同名查询在播放器，缺少后端空槽判断。
     pub fn get_next_clip_checkpoint(&self, current: u32) -> Option<u32> {
         let clips = &self.replay.as_ref()?.clip_checkpoints;
         clips.get(clips.partition_point(|&tick| tick <= current)).copied()

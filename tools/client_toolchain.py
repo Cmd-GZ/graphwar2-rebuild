@@ -184,9 +184,10 @@ def local_rust():
     return None
 
 
-def run_cargo(cargo, host, env, offline):
+def run_cargo(cargo, host, env, offline, video_codecs=False):
     """Use Cargo source replacement for the single locked GitHub dependency."""
-    common = ["--locked", "--target", host, "--no-default-features", "--features", "gdext-bindings"]
+    features = "gdext-bindings,video-codecs" if video_codecs else "gdext-bindings"
+    common = ["--locked", "--target", host, "--no-default-features", "--features", features]
     command = [cargo, "build", "--release", "--lib", "--target-dir", WORK / "target", *common]
     if offline:
         command.append("--offline")
@@ -214,7 +215,7 @@ def run_cargo(cargo, host, env, offline):
     return subprocess.run([*command, *proxy], cwd=ROOT, env=env).returncode
 
 
-def compile_library(offline, portable):
+def compile_library(offline, portable, video_codecs=False):
     host = None if portable else local_rust()
     if host == TRIPLE and not all(shutil.which(t) for t in ("dlltool", "as", "gcc")):
         host = None
@@ -222,6 +223,9 @@ def compile_library(offline, portable):
     if not host:
         if not WINDOWS:
             raise ValueError("Linux 需要 x86_64 GNU 版 Rust 1.94 或更新版本和 Cargo，见 client/README.md")
+        if video_codecs:
+            raise ValueError("--video-codecs 需要已安装的 Windows Rust、C/C++ 工具链和 libclang。"
+                             "普通试玩请去掉此选项。")
         tools = install_rust(offline)
         host = TRIPLE
         # Use Unicode-safe LLVM tools for both the DLL and host build scripts.
@@ -235,8 +239,12 @@ def compile_library(offline, portable):
     if not WINDOWS and not shutil.which("cc"):
         raise ValueError("缺少链接器 cc，请安装系统构建工具，例如 Debian 的 build-essential")
     print(f"编译 {host}，首次构建可能需要几分钟", flush=True)
-    if run_cargo(cargo, host, env, offline):
+    if video_codecs:
+        print("启用回放视频导出，需要本机 C/C++ 工具链与 libclang", flush=True)
+    if run_cargo(cargo, host, env, offline, video_codecs):
         hint = "。本机工具链缺少组件时可加 --portable" if WINDOWS and cargo == "cargo" else ""
+        if video_codecs:
+            hint = "。请检查 C/C++ 工具链和 libclang，或去掉 --video-codecs"
         raise ValueError("Cargo 构建失败，请检查上面的错误" + hint)
     lib = WORK / "target" / host / "release" / ("gw2_rebuild.dll" if WINDOWS else "libgw2_rebuild.so")
     if not lib.is_file():

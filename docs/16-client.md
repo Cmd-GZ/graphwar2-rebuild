@@ -1647,3 +1647,18 @@
 〔观测〕`save_screenshot` 让回放控件退出画面并请求重绘，经过一帧等待后读取 `PlayScreen` 的整个视口。等待权限时延后取图。`SceneTree.on_request_permissions_result` 连接到 `GraphwarRootNode::request_permissions_result`，两种结果都会结束等待。成功与错误信息都使用 `ViewFunctionsLabel`。截图目录、到期比较和原版调用见[验证 §58](06-verification.md#58-函数面板和回放截图)。
 
 〔逐位〕当前回合与历史列表均通过 `GraphwarPlayScreenControl::append_function_entry` 写入。`+ - * / ^ ( )` 各自前后都有 U+200B。这个差异会改变可换行的位置。未改函数解析、发送内容或回放存档。
+
+## 97. 回放视频导出
+
+〔观测〕`RightReplaysButtonsGrid` 的 `GraphwarButton4` 发 `save_clip`，`GraphwarButton3` 发 `save_summary`。根节点按[原版按钮和逐帧记录](06-verification.md#59-回放视频和剪辑检查点) 控制按钮、取图和时间推进，复用现有播放器。`GraphwarVideoWriter` 接收视口 RGB8 或 RGBA8 像素，生成 H.264，封成单视频轨 MP4，最后用 Godot `FileAccess` 写入。未增加音轨或编码尺寸缩放。
+
+〔观测〕[窗口测试](../client/tools/media_capture_check.gd) 加载一份合成回放，设置普通检查点 23、27、30 和剪辑点 8、26、30。从 tick 22 开始录制，片段含 22–26 的 5 帧，摘要含 3 张各持续 30 帧的画面。实际读出并解码的两路视频都是 H.264、60 fps。Linux Godot 4.7.2 开发库与一键构建发布库在 Xvfb 下各得到 640×480。Windows x64 发布 DLL 经 Wine 运行 Windows Godot，得到 640×454。分辨率来自各自视口。没有据此比较两端整帧像素。
+
+〔观测〕复原端在无可读视口或未编入 `video-codecs` 时提示原因并恢复控件。录制中途改变视口尺寸会终止本次写入并提示。〔未知〕原版遇到上述异常环境时的完整处理、其他系统及原生 Windows 上的导出表现。
+
+```bash
+bash client/tools/media_capture_check.sh
+GW2_MEDIA_CLIENT="$PWD/.gw2-build/client" bash client/tools/media_capture_check.sh
+```
+
+第一行用已部署的开发库，第二行用 [一键构建](../client/README.md#保存回放视频)生成的客户端。默认要求编入视频功能。若测试精简版，另设 `GW2_TEST_NO_CODECS=1`。脚本隔离图片目录，检测到 `ffprobe` 时还会解码计帧。

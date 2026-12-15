@@ -437,6 +437,9 @@ impl CommandBusHost for BusRecorder {
         self.ops.push("req_perms".into());
         self.perms_granted
     }
+    fn on_video_end_tick(&self, _summary: bool) -> Option<u32> {
+        Some(180)
+    }
     fn on_start_video_clip(&mut self) {
         self.ops.push("start_clip".into());
     }

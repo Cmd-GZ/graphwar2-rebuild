@@ -10,5 +10,21 @@ export GW2_BROKER_ADDR=off GW2_CAPTURE_TEST_DIR="$out/pictures"
 mkdir -p "$HOME" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$GW2_CAPTURE_TEST_DIR"
 printf 'XDG_PICTURES_DIR="%s"\n' "$GW2_CAPTURE_TEST_DIR" > "$XDG_CONFIG_HOME/user-dirs.dirs"
 echo "Isolated media test output $out"
-xvfb-run -a "$godot" --path "$repo/client" --display-driver x11 --audio-driver Dummy \
-    --resolution 960x640 --rendering-method gl_compatibility --script res://tools/media_capture_check.gd
+xvfb-run -a "$godot" --path "${GW2_MEDIA_CLIENT:-$repo/client}" --display-driver x11 --audio-driver Dummy \
+    --resolution 960x640 --rendering-method gl_compatibility --script "$repo/client/tools/media_capture_check.gd"
+
+if [[ "${GW2_TEST_NO_CODECS:-0}" != 1 ]] && command -v ffprobe >/dev/null; then
+    # Decode frames. A valid MP4 header or a sample count alone can hide broken data.
+    for kind in clip summary; do
+        frames=5
+        if [[ "$kind" == summary ]]; then frames=90; fi
+        file="$GW2_CAPTURE_TEST_DIR/save_$kind.mp4"
+        result="$(ffprobe -v error -count_frames \
+            -show_entries stream=codec_name,r_frame_rate,nb_read_frames -of csv=p=0 "$file")"
+        if [[ "$result" != "h264,60/1,$frames" ]]; then
+            echo "Unexpected $kind streams: $result" >&2
+            exit 1
+        fi
+        echo "DECODED $kind $result"
+    done
+fi

@@ -5,7 +5,7 @@
 - **与上游分析仓库的关系**：[`graphwar2-analysis`](https://github.com/Cmd-GZ/graphwar2-analysis) 存放逆向报告与对拍脚本；本仓库（`Cmd-GZ/graphwar2-rebuild`）存放复原后的 Rust 源码、客户端工程、验证夹具与技术文档，两者互不包含。
 - **版权与素材边界**：本仓库**不包含任何官方美术、字体、音频等版权素材或二进制导出包**（`.svg` / `.ttf` / `.png` / `.ctex` / `.pck` 等均在 `.gitignore` 中）。需要使用者自备正版游戏的 `Graphwar.pck`（或官方二进制包），通过仓库内脚本本地提取资源后方可构建和运行客户端。
 
-**[试玩与一键构建](client/README.md)**　Windows x64 双击 `build.cmd`，选择自己的 2.0.60 `Graphwar.exe` 或原版 ZIP。以后双击 `play.cmd`。Linux x86_64 可运行 `./build.sh "/path/to/Graphwar.pck"`。
+**[试玩与一键构建](client/README.md)**　Windows x64 双击 `build.cmd`，选择自己的 2.0.60 `Graphwar.exe` 或原版 ZIP。以后双击 `play.cmd`。Linux x86_64 可运行 `./build.sh "/path/to/Graphwar.pck"`。需要[导出回放视频](client/README.md#保存回放视频)时可加 `--video-codecs`，另需本机 C++ 和 libclang。
 
 ## 项目边界与进度说明
 
@@ -39,7 +39,7 @@ python3 tools/coverage_matrix.py --check
 | **函数缺口分档** | `F1 = 426` / `F2 = 0` / `F3 = 101` / `F4 = 0`，`na = 101` | 按全量台账，F3 的 101 条均已排除。按名入口 11 个均有类型与原版调用证据，旧台账排除其中 7 个，见 [C-20](docs/CONFLICTS.md)。[验证方法](docs/06-verification.md) 记录证据范围。 |
 | **模块级覆盖** | 模块粒度 `82/82`（66 `scope=graphwar` + 16 `other`） | `graphwar_id_maker`（逐位）与 `time_probe`（观测）在原版 `.symtab` 中 `FUNC = 0`，对 527 函数分母贡献为 0 行；527 个可归属函数占 Ghidra 全部 13,263 个 `.text` 函数的 4.0%。 |
 | **管理器接线** | 客户端 22 槽、69/69 条订阅。演示装配单列，其中 20 槽直接使用复原类型，回合与历史使用独立探针。 | 见[管理器接线台账](docs/161-manager-gaps.md)。 |
-| **表外入口与候选** | Linux 全局表记录 480 个实现入口（426 + 52 + 2），另有 423 条待查线索。Android 有 132 个无项目行号的源码组，含 125 组同类型方法、1 组自由函数、1 组分层锚点、5 组待核查。 | 两平台统计单位不同，不能相加。见[三种 `real-missing`](docs/00-status.md#三张表中的-real-missing)、[类型复核](docs/06-verification.md#56-安卓源码组归属与关卡预览表)和[后续核对](docs/06-verification.md#58-函数面板和回放截图)。 |
+| **表外入口与候选** | Linux 全局表记录 481 个实现入口（426 + 53 + 2），另有 423 条待查线索。Android 有 132 个无项目行号的源码组，含 125 组同类型方法、1 组自由函数、1 组分层锚点、5 组待核查。 | 两平台统计单位不同，不能相加。见[三种 `real-missing`](docs/00-status.md#三张表中的-real-missing)、[类型复核](docs/06-verification.md#56-安卓源码组归属与关卡预览表)和[后续核对](docs/06-verification.md#59-回放视频和剪辑检查点)。 |
 | **符号命名** | 在 527 个起点中，312 条采用 v2 锚定，52 条采用 Android 位置键补名。 | 按 `fixtures/function_coverage.tsv` 的名称来源统计。符号来源与实现指认独立，见[模块地图](docs/02-module-map.md)。 |
 | **网络协议** | `74 / 74` 事件字段、74 条判别值、7 个线上枚举全集已闭合 | 详见 [docs/07-protocol.md](docs/07-protocol.md)。 |
 | **回放三轴对拍** | 内容命中：`fire` 647 / `batch` 647 / `batch_conv` 647（共 1080 批）；种类序列 1075×3；死亡集合 366/385（收敛层 347/385）；挖洞点 207/294 | 基于 401 份冻结回放语料（`fixtures/guardrails.json`）。离线口径硬上界为 869/1080（80.5%），其余 211 批为回放文件自身有损/字段互斥（见 `docs/CONFLICTS.md` C-13）。 |
