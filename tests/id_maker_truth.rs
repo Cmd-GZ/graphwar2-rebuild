@@ -1,13 +1,13 @@
 //! One test process isolates the process counter from unrelated Rust tests.
 use gw2_rebuild::game::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_backend::GraphwarBackend;
-use gw2_rebuild::graphwar_color_manager::{GraphwarColorManager, SeqRng};
+use gw2_rebuild::_scaffold::{rng::ChaCha12, server_scope::ServerScope};
+use std::{cell::RefCell, rc::Rc};
 use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::_scaffold::id_probe::IdProbe;
 use gw2_rebuild::graphwar_graphics_manager::GraphwarGraphicsManager;
 use gw2_rebuild::graphwar_id_maker::GraphwarIdMaker;
-use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
 use gw2_rebuild::graphwar_remote_event_handler::ModuleContainerClientRemoteHost;
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_target_manager::GraphwarTargetManager;
@@ -39,14 +39,14 @@ fn process_counter_and_linux_creation_sequence() {
         let (container, mut host) = ModuleContainerClientRemoteHost::with_live_server_modules();
         let modules = container.borrow();
         let gsm = modules.get_module::<GraphwarGameStateManager>().unwrap();
-        let players = modules.get_module::<GraphwarPlayerManager>().unwrap();
         let soldiers = modules.get_module::<SoldierTable>().unwrap();
         let targets = modules.get_module::<GraphwarTargetManager>().unwrap();
         let teams = modules.get_module::<TeamTable>().unwrap();
-        let colors = modules.get_module::<GraphwarColorManager>().unwrap();
         let graphics = modules.get_module::<GraphwarGraphicsManager>().unwrap();
         let effects = modules.get_module::<GraphwarEntityEffectManager>().unwrap();
-        let mut rng = SeqRng::default();
+        drop(modules);
+        let rng = ChaCha12::from_seed(&std::array::from_fn(|i| i as u8));
+        let scope = ServerScope::new(host.event_queue(), Rc::new(RefCell::new(rng)));
         let ids = IdProbe::install(seed);
         host.event_queue().borrow_mut().drain_entries();
         let mut count = 0;
@@ -64,14 +64,8 @@ fn process_counter_and_linux_creation_sequence() {
                     } else {
                         GameState::Setup
                     };
-                    gsm.borrow_mut().request_new_player(
-                        state,
-                        &mut players.borrow_mut(),
-                        &mut teams.borrow_mut(),
-                        &mut colors.borrow_mut(),
-                        arg(),
-                        &mut rng,
-                    );
+                    gsm.borrow_mut().state = state;
+                    scope.during(|| gsm.borrow_mut().request_new_player(arg()));
                 }
                 "0x474a10" => {
                     gsm.borrow_mut().add_soldier_with_managers(
@@ -99,7 +93,7 @@ fn process_counter_and_linux_creation_sequence() {
                 _ => panic!("unknown entry {row}"),
             }
             assert_eq!(row["after"], ids.cursor());
-            let mut got: Vec<Value> = host
+            let got: Vec<Value> = host
                 .event_queue()
                 .borrow_mut()
                 .drain_entries()
@@ -109,13 +103,7 @@ fn process_counter_and_linux_creation_sequence() {
                     serde_json::from_slice(&entry.serialize().unwrap()).unwrap()
                 })
                 .collect();
-            let mut expected = row["stream"].as_array().unwrap().clone();
-            // Only the entity_id and event order are compared for randomly chosen colors.
-            for event in got.iter_mut().chain(&mut expected) {
-                if let Some(rgb) = event.get_mut("ColorInfo") {
-                    rgb.as_object_mut().unwrap().remove("color").unwrap();
-                }
-            }
+            let expected = row["stream"].as_array().unwrap().clone();
             assert_eq!(got, expected, "seed {seed} operation {count}");
             count += 1;
         }

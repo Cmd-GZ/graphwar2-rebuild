@@ -709,7 +709,7 @@ fn mode_and_turn_announcements_are_independent_for_every_combination() {
 
 #[test]
 fn setup_requests_check_state_before_accessing_any_other_manager() {
-    // 0x590b0, 0x59210 and 0x5b140. No modules or server RNG are installed.
+    // No registry or server RNG. All setup request gates must precede the lookups.
     for phase in GameState::VARIANTS {
         if phase == GameState::Setup {
             continue;
@@ -723,6 +723,9 @@ fn setup_requests_check_state_before_accessing_any_other_manager() {
         gsm.request_turn_mode_change();
         gsm.request_time_mode_change();
         for player in [0, 35, u32::MAX] {
+            assert_eq!(gsm.request_new_player(player), None);
+            gsm.request_change_team(player);
+            gsm.request_remove_player(player);
             gsm.request_add_soldier(player);
             gsm.request_remove_soldier(player);
         }
@@ -816,4 +819,69 @@ fn mode_requests_read_live_state_and_forward_only_in_setup() {
         }
     }
     assert_eq!(cases, 112);
+}
+
+/// Linux 0x4739c0, 0x473e50 and 0x475590. Compare the queue before subscribers run.
+#[test]
+fn roster_requests_preserve_ids_colors_and_the_pending_removal_list() {
+    use gw2_rebuild::_scaffold::{id_probe::IdProbe, rng::ChaCha12, server_scope::ServerScope};
+    use gw2_rebuild::graphwar_remote_event_handler::ModuleContainerClientRemoteHost;
+    use gw2_rebuild::graphwar_team_manager::TeamTable;
+
+    let mut count = 0;
+    for line in include_str!("../fixtures/roster_requests_truth.jsonl").lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let (modules, host) = ModuleContainerClientRemoteHost::with_default_modules();
+        let manager = host.game_state_manager();
+        let soldiers = modules.borrow().get_module::<SoldierTable>().unwrap();
+        let teams = modules.borrow().get_module::<TeamTable>().unwrap();
+        let players = modules.borrow().get_module::<GraphwarPlayerManager>().unwrap();
+        let ids = IdProbe::install(row["seed"].as_u64().unwrap() as u32);
+        let rng = ChaCha12::from_seed(&std::array::from_fn(|i| i as u8));
+        let scope = ServerScope::new(host.event_queue(), Rc::new(RefCell::new(rng)));
+        host.event_queue().borrow_mut().clear();
+        let mut gsm = manager.borrow_mut();
+        for (index, step) in row["steps"].as_array().unwrap().iter().enumerate() {
+            let label = format!("{} step {index}", row["case"]);
+            let id = step["arg"].as_u64().unwrap() as u32;
+            let op = step["op"].as_str().unwrap();
+            let phase = GameState::from_u8(step["phase"].as_u64().unwrap() as u8).unwrap();
+            gsm.state = phase;
+            gsm.lock = step["lock"].as_bool().unwrap();
+            let owned = soldiers.borrow().get_soldiers_from_owner(id);
+            let owner = players.borrow().get_player_connection_id(id);
+            scope.during(|| match op {
+                "join" => assert_eq!(json!(gsm.request_new_player(id)), step["result"], "{label}"),
+                "soldier" => gsm.request_add_soldier(id),
+                "change" => gsm.request_change_team(id),
+                "remove" => {
+                    gsm.request_remove_player(id);
+                    assert_eq!(players.borrow().get_player_connection_id(id), owner);
+                }
+                _ => panic!("unknown request {step}"),
+            });
+            assert_eq!(gsm.state, phase);
+            assert_eq!(json!(gsm.removed_entities), step["removed"], "{label}");
+            assert_eq!(ids.cursor(), step["cursor"], "{label}");
+            let events = host.event_queue().borrow_mut().drain_entries();
+            let got: Vec<_> = events.iter().map(serialized).collect();
+            let expected = step["events"].as_array().unwrap();
+            if op == "change" && !expected.is_empty() {
+                // HashMap order varies across processes. Check the actual local bucket
+                // order and compare all team payloads by soldier ID against the ELF.
+                assert_eq!(&got[..2], &expected[..2], "{label}");
+                assert_eq!(got.len(), expected.len());
+                assert_eq!(owned.len() + 2, got.len());
+                for (soldier, info) in owned.iter().zip(&got[2..]) {
+                    assert_eq!(info["TeamInfo"]["entity_id"], *soldier);
+                    assert!(expected[2..].contains(info), "{label}: {info}");
+                    assert_eq!(teams.borrow().get_team(*soldier), teams.borrow().get_team(id));
+                }
+            } else {
+                assert_eq!(&got, expected, "{label}");
+            }
+            count += 1;
+        }
+    }
+    assert_eq!(count, 73);
 }

@@ -423,7 +423,7 @@ cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --
 
 〔推断〕十处 Android 指令序列均为 `ldxr/add/stxr/cbnz`。实现选择 `Ordering::Relaxed`。指令能区分这里的读写与带获取或释放语义的指令，原源码写法仍未知。
 
-〔观测〕`fixtures/id_maker_truth.jsonl` 由 Linux 客户端原构造器装配管理器。以自然计数 70 和注入计数 `0xfffffffe` 各跑 30 步，比较每步前后值和原版序列化的事件。`0x4739c0` 在非准备态或已有十位玩家时、`0x474a10` 在已有五名士兵时均不取号。`0x46f310` 接受两队，依次发 23、24（队伍）、51（`target`）、56（`SparkEffect`），生命由开局统一登记。`0x46f690` 开头的 5 与 6 共用一次分配。颜色只比事件与实体 id，开局只比这两条。队伍、靶子皮肤和特效类型都比完整字段。
+〔观测〕`fixtures/id_maker_truth.jsonl` 由 Linux 客户端原构造器装配管理器。以自然计数 70 和注入计数 `0xfffffffe` 各跑 30 步，比较每步前后值和原版序列化的事件。`0x4739c0` 在非准备态或已有十位玩家时、`0x474a10` 在已有五名士兵时均不取号。`0x46f310` 接受两队，依次发 23、24（队伍）、51（`target`）、56（`SparkEffect`），生命由开局统一登记。`0x46f690` 开头的 5 与 6 共用一次分配。开局只比这两条。选色使用与原版探针相同的固定种子，颜色、队伍、靶子皮肤和特效类型都比完整字段。
 
 〔未知〕上述执行不能给出真实多线程调度下的绝对 id。离线对拍用 `_scaffold::id_probe::IdProbe` 为测试线程指定初值，真实管理器不存编号游标。嵌入式服务端允许预加载，首个握手成功后把尚未绑定的玩家与机器人归给该连接。这是本仓库控制通道的兼容处理。
 
@@ -3681,4 +3681,24 @@ unshare --user --map-root-user --net bash -ec '
     python3 tools/replay_scene.py --check --check-teardown
     python3 tools/replay_scene.py --check --client .gw2-build/client
 '
+```
+
+## 126. 申请玩家、换队与移除
+
+〔观测〕Linux 2.0.60 的 `0x4739c0`、`0x473e50`、`0x475590` 都在查第一个模块之前判断是否处于 Setup。`tools/roster_requests.py` 用原版客户端构造器装配管理器，设服务端身份，记录管理器查找、借用、`0x3d3530` 入队与 `0x504500` 序列化的结果。16 组共 73 步、128 条即时事件。每次移除都停在订阅者执行之前，避免把后续级联算作请求本身的写入。
+
+- 申请玩家只查阶段与人数上限。锁定房间时直接调用仍能连加十人，第十一次不取号。是否接纳新连接另有判断。成功依次发玩家、队伍、颜色。`eax` 区分成功和失败，`edx` 在成功时给出 ID，`0xffffffff` 和 0 都可返回。
+- 换队先以可变借用读队伍，查不到就返回。命中后发玩家的 24、61，再持有士兵表共享借用，按桶序给其名下每个士兵发 24。两名玩家的士兵交错加入也不串队。两队各一名玩家时，第一队多出的两名士兵会让下一名玩家加入第二队。
+- 移除用玩家的连接号和全表最小无符号连接号比较。查得到且不同才先发 72。同一连接的其他玩家也受这条规则约束。Setup 内即使查无此人或归房主，仍把请求的 ID 追加到待移除表并发 14。
+
+〔逐位〕`tools/roster_platforms.py` 在 Linux、Windows、Android 2.0.60 与 macOS 2.0.53、54、57、60 每版双架构上执行这三个入口。每份映像各比 68 次调用、113 条即时事件的有效字段、入房返回值、ID 游标和待移除列表，同时检查取模块顺序和随机流位置。跨平台探针提供模块引用、初始表、系统设施和固定种子，五次加兵的 15 条事件只在 Linux 完整注册表中执行，跨平台比较借其结果设置前置条件。各端先对自身桶序，跨进程只按士兵 ID 比后缀。最后一组十名玩家陆续转入同一队，六色用满后四次走随机 RGB，共消耗 42 个 32 位字。未覆盖自然随机种子、网络接入或不同系统的实际调度。
+
+`fixtures/roster_requests_truth.jsonl` 保存 Linux 步骤。复原端通过房间的共享编号、队伍、颜色和事件队列执行，测试才指定初始编号和随机流。
+
+```bash
+PY=.reference/venv/bin/python
+$PY tools/roster_requests.py --check
+$PY tools/roster_platforms.py
+$PY tools/id_maker_oracle.py --check
+cargo test --offline --test state_callbacks_truth --test id_maker_truth --test gsm_c2s_e2e_truth
 ```

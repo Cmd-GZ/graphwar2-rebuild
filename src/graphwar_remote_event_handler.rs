@@ -1161,32 +1161,10 @@ impl<H: ClientRequestContext> ClientRemoteHost for H {
     }
 
     fn gsm_request_new_player(&mut self, connection_id: u32) -> Option<u32> {
-        let forced_id = self.trace().and_then(|trace| {
+        if let Some(trace) = self.trace() {
             trace.pending_new_player_requests.push(connection_id);
-            trace.next_new_player_id.take()
-        });
-        let gsm = self.game_state_manager();
-        let state = gsm.borrow().game_state();
-        let pm = self.get_module::<crate::graphwar_player_manager::GraphwarPlayerManager>();
-        let tm = self.get_module::<crate::graphwar_team_manager::GraphwarTeamManager>();
-        let cm = self.get_module::<crate::graphwar_color_manager::GraphwarColorManager>();
-        let plan = {
-            let mut g = gsm.borrow_mut();
-            let mut p = pm.borrow_mut();
-            let mut t = tm.borrow_mut();
-            let mut c = cm.borrow_mut();
-            let plan = g.request_new_player_with_id(
-                state,
-                &mut p,
-                &mut t,
-                &mut c,
-                connection_id,
-                forced_id,
-                &mut *self.generator().borrow_mut(),
-            );
-            plan
-        };
-        plan.map(|plan| plan.player_id)
+        }
+        self.game_state_manager().borrow_mut().request_new_player(connection_id)
     }
 
     fn gsm_request_add_soldier(&mut self, player_id: u32) {
@@ -1200,22 +1178,11 @@ impl<H: ClientRequestContext> ClientRemoteHost for H {
     }
 
     fn gsm_request_change_team(&mut self, player_id: u32) {
-        let gsm = self.game_state_manager();
-        let state = gsm.borrow().game_state();
-        let tm = self.get_module::<crate::graphwar_team_manager::GraphwarTeamManager>();
-        let cm = self.get_module::<crate::graphwar_color_manager::GraphwarColorManager>();
-        let sm = self.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
-        let mut g = gsm.borrow_mut();
-        let mut c = cm.borrow_mut();
-        g.request_change_team(state, &mut tm.borrow_mut(), &mut c, &sm.borrow(), player_id, &mut *self.generator().borrow_mut());
+        self.game_state_manager().borrow_mut().request_change_team(player_id);
     }
 
     fn gsm_request_remove_player(&mut self, player_id: u32) {
-        let players = self.get_module::<crate::graphwar_player_manager::GraphwarPlayerManager>();
-        let gsm = self.game_state_manager();
-        let state = gsm.borrow().game_state();
-        gsm.borrow_mut()
-            .request_remove_player(state, &players.borrow(), player_id);
+        self.game_state_manager().borrow_mut().request_remove_player(player_id);
     }
 
     fn gsm_request_remove_soldier(&mut self, player_id: u32) {
@@ -1399,37 +1366,28 @@ mod leader_tests {
         assert!(!GraphwarRemoteEventHandler::is_leader(&weak, 704), "704 是 player id 不是最小 conn");
     }
 
-    /// 与 `Match::request_remove_player` 里那段 min 扫描**同一语义**（交叉对照）。
-    ///
-    /// T111 落 `0x475590` 时的注释写着"最小值 = leader"，但当时 `is_leader` 只有登记、
-    /// 没有函数体 ⇒ 那条只能算"同源推断"。本轮两条都在，可以真的对一次：
-    /// 同表同连接 id 下，`is_leader` 为真 ⟺ `request_remove_player` **不发**那条 72。
+    /// 使用同一个玩家表和队列，交叉核对 0x3e59dd 与 0x47572c 两处 min 扫描。
     #[test]
     fn agrees_with_request_remove_player_min_scan() {
         use crate::events::Event;
-        use crate::game::GraphwarGameStateManager;
-        use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
-        let (modules, mgr) = table();
+        let (modules, host) = ModuleContainerClientRemoteHost::with_default_modules();
+        let players = modules.borrow().get_module::<crate::graphwar_player_manager::GraphwarPlayerManager>().unwrap();
         let weak = Rc::downgrade(&modules);
-        mgr.borrow_mut().add_player(1, 10); // player 1 → conn 10
-        mgr.borrow_mut().add_player(2, 20);
-        mgr.borrow_mut().add_player(3, 30);
-        let _ = mgr.borrow_mut().take_outbox();
-        let min_conn = *mgr.borrow().players.values().min().unwrap();
-        assert_eq!(min_conn, 10, "最小值 10 落在连接 10 上");
-
-        // leader 那一方：is_leader 真 ⇒ request_remove_player **不发** 72
-        assert!(GraphwarRemoteEventHandler::is_leader(&weak, 10));
-        let mut m = GraphwarGameStateManager::default();
-        let req = m.request_remove_player(GameState::Setup, &mgr.borrow(), 1);
-        assert!(req.ban.is_none(), "leader 不该被踢");
-        assert_eq!(req.events, vec![Event::EntityRemoved], "但 14 照发（无条件）");
-
-        // 非 leader：is_leader 假 ⇒ request_remove_player 发 72 且载荷 = (自己的 conn, 最小 conn)
-        assert!(!GraphwarRemoteEventHandler::is_leader(&weak, 20));
-        let mut m2 = GraphwarGameStateManager::default();
-        let req2 = m2.request_remove_player(GameState::Setup, &mgr.borrow(), 2);
-        assert_eq!(req2.ban, Some((20, 10)));
-        assert_eq!(req2.events, vec![Event::BanConnectionRequest, Event::EntityRemoved]);
+        for (id, conn) in [(1, 10), (2, 20), (3, 30), (4, 10)] {
+            players.borrow_mut().add_player(id, conn);
+        }
+        let gsm = host.game_state_manager();
+        host.event_queue().borrow_mut().clear();
+        for (id, conn) in [(1, 10), (2, 20), (4, 10)] {
+            let leader = GraphwarRemoteEventHandler::is_leader(&weak, conn);
+            assert_eq!(leader, conn == 10);
+            gsm.borrow_mut().request_remove_player(id);
+            let mut tags = host.event_queue().borrow_mut().drain_tags();
+            assert_eq!(tags.pop(), Some(Event::EntityRemoved));
+            if !leader {
+                assert_eq!(tags.pop(), Some(Event::BanConnectionRequest));
+            }
+            assert!(tags.is_empty());
+        }
     }
 }

@@ -52,8 +52,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::_scaffold::rng::ChaCha12;
-use crate::graphwar_color_manager::GraphwarColorManager;
 use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event::{self as ge, GraphwarEvent};
@@ -738,14 +736,13 @@ fn versus(
 // * SETUPS 提供静态参数查询，21 个函数执行各自的设置次序。公共代码抽取在
 //   CampaignSetup 中，分组属推断，四至七次 process_events 的边界来自原版轨迹。
 
-/// 0x452400..0x452419 传给 0x499740 的借用。随机流在原版走线程局部状态，
-/// 复原侧显式传入，便于与选色、地形、布阵、回合洗牌共用相同的游标。
+/// 0x452400..0x452419 传给 0x499740 的借用。选色、地形、布阵和回合洗牌
+/// 依次消耗服务线程上的随机流。测试可以按队列设置相同的起点。
 struct CampaignSetup<'a> {
     connection_id: u32,
     modules: &'a Rc<RefCell<GraphwarModuleContainer>>,
     queue: &'a Rc<RefCell<GraphwarEventQueue>>,
     handler: &'a mut GraphwarEventHandler,
-    rng: &'a mut ChaCha12,
 }
 
 impl CampaignSetup<'_> {
@@ -800,18 +797,7 @@ impl CampaignSetup<'_> {
     fn add_bot(&mut self, config: LevelSetup) -> Option<u32> {
         let gsm = self.module::<GraphwarGameStateManager>();
         let teams = self.module::<GraphwarTeamManager>();
-        let state = gsm.borrow().game_state();
-        let bot = gsm
-            .borrow_mut()
-            .request_new_player(
-                state,
-                &mut self.module::<GraphwarPlayerManager>().borrow_mut(),
-                &mut teams.borrow_mut(),
-                &mut self.module::<GraphwarColorManager>().borrow_mut(),
-                self.connection_id,
-                self.rng,
-            )?
-            .player_id;
+        let bot = gsm.borrow_mut().request_new_player(self.connection_id)?;
         self.handler.process_events();
         teams.borrow_mut().add_to_team(bot, GraphwarTeam::Team2);
         self.handler.process_events();
@@ -848,14 +834,16 @@ impl CampaignSetup<'_> {
             container: Rc::downgrade(self.modules),
             event_queue: self.queue.clone(),
         };
+        let stream = crate::_scaffold::server_scope::generator(self.queue);
+        let mut rng = stream.borrow_mut();
         generator.generate_level_custom(
-            &mut || self.rng.next_u64(),
+            &mut || rng.next_u64(),
             Box::new(terrain),
             Box::new(accept),
         );
         self.module::<GraphwarGameStateManager>()
             .borrow_mut()
-            .start_game(self.rng);
+            .start_game(&mut rng);
     }
 }
 
@@ -887,14 +875,12 @@ impl GraphwarLevelManager {
         modules: &Rc<RefCell<GraphwarModuleContainer>>,
         queue: &Rc<RefCell<GraphwarEventQueue>>,
         handler: &mut GraphwarEventHandler,
-        rng: &mut ChaCha12,
     ) -> bool {
         let mut room = CampaignSetup {
             connection_id,
             modules,
             queue,
             handler,
-            rng,
         };
         match name {
             "level_0" => Self::setup_level_0(&mut room),

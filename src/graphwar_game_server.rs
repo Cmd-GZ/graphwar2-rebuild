@@ -1603,7 +1603,7 @@ pub fn game_server_thread_on<L: ServerListener>(
     );
     let rng = config.seed.as_ref().map_or(ChaCha12::Thread, ChaCha12::from_seed);
     let rng = Rc::new(RefCell::new(rng));
-    let scope = crate::_scaffold::server_scope::ServerScope::new(&data.event_queue, rng.clone());
+    let scope = crate::_scaffold::server_scope::ServerScope::new(&data.event_queue, rng);
     data.assemble(listener, channels.check_single_connection);
     let assembled_managers = data.modules.borrow().len();
     // 初始名字在第 7 槽。GameServerData +0 在收到 name_ 之前仍是空串。
@@ -1653,7 +1653,7 @@ pub fn game_server_thread_on<L: ServerListener>(
                         break;
                     }
                 };
-                handle_server_control_command::<L>(&mut data, &cmd, &mut last_level, &rng);
+                scope.during(|| handle_server_control_command::<L>(&mut data, &cmd, &mut last_level));
                 commands_handled.push(cmd);
             }
             // 0x4524da..0x4524f0。此处不处理队列。恰好到点仍调用 sleep(0)。
@@ -1707,7 +1707,6 @@ fn handle_server_control_command<L: ServerListener>(
     data: &mut GameServerData,
     cmd: &str,
     last_level: &mut Option<String>,
-    rng: &RefCell<ChaCha12>,
 ) {
     use crate::graphwar_level_manager::GraphwarLevelManager;
     use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
@@ -1728,7 +1727,6 @@ fn handle_server_control_command<L: ServerListener>(
             &data.modules,
             &data.event_queue,
             &mut data.event_handler,
-            &mut rng.borrow_mut(),
         ) {
             *last_level = Some(cmd.to_string());
         }

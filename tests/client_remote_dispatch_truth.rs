@@ -842,12 +842,15 @@ fn module_container_client_remote_host_wires_real_server_managers() {
     host.dispatch_graphwar_event(10, GraphwarEvent::GameStartRequest(GameStartRequestEvent {}));
     assert_eq!(host.setup_and_start_results, vec![true]);
 
-    // 7. NewBotRequest with next_new_player_id -> 2x add_soldier + BotAdded
-    host.set_next_new_player_id(Some(301));
-    host.dispatch_graphwar_event(
-        10,
-        GraphwarEvent::NewBotRequest(NewBotRequestEvent { connection_id: 10, level: 4 }),
-    );
+    // 7. NewBotRequest consumes one player and two soldier IDs from the same allocator.
+    {
+        let ids = gw2_rebuild::_scaffold::id_probe::IdProbe::install(301);
+        host.dispatch_graphwar_event(
+            10,
+            GraphwarEvent::NewBotRequest(NewBotRequestEvent { connection_id: 10, level: 4 }),
+        );
+        assert_eq!(ids.cursor(), 304);
+    }
     assert_eq!(host.pending_new_player_requests, vec![10]);
     assert_eq!(host.pending_add_soldier_requests, vec![301, 301]);
     assert_eq!(

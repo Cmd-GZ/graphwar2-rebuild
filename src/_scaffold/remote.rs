@@ -368,7 +368,6 @@ pub struct ModuleContainerClientRemoteHost {
     modules: Registry,
     /// 0x464de8 首次选色、关卡地形和首回合共用服务器线程上的随机流。
     level_rng: Rc<RefCell<crate::_scaffold::rng::ChaCha12>>,
-    pub(crate) next_new_player_id: Option<u32>,
     pub(crate) live_lifecycle: bool,
     /// 由 `TickRequest` 直接写回发送方流的 `TickReply.current_tick` 记录。
     pub stream_tick_replies: Vec<u32>,
@@ -399,7 +398,6 @@ impl ModuleContainerClientRemoteHost {
             level_rng: Rc::new(RefCell::new(crate::_scaffold::rng::ChaCha12::from_seed(
                 &[1u8; 32],
             ))),
-            next_new_player_id: None,
             live_lifecycle: false,
             stream_tick_replies: Vec::new(),
             pushed_client_events: Vec::new(),
@@ -467,15 +465,16 @@ impl ModuleContainerClientRemoteHost {
         self.get_module()
     }
 
-    /// 预设下一次 `gsm_request_new_player` 的外部指定 `player_id`（`None` 时走 GSM 递增计数器）。
-    pub fn set_next_new_player_id(&mut self, next_id: Option<u32>) {
-        self.next_new_player_id = next_id;
-    }
-
     /// 将完整的 [`GraphwarEvent`] 交给
     /// [`GraphwarRemoteEventHandler::dispatch_client_request`] 处理。
     pub fn dispatch_graphwar_event(&mut self, connection_id: u32, event: GraphwarEvent) {
-        GraphwarRemoteEventHandler::dispatch_client_request(connection_id, event, self);
+        let scope = crate::_scaffold::server_scope::ServerScope::new(
+            &self.event_queue,
+            self.level_rng.clone(),
+        );
+        scope.during(|| {
+            GraphwarRemoteEventHandler::dispatch_client_request(connection_id, event, self);
+        });
     }
 
     /// 对拍宿主记录通过请求检查后的开局条件。完整演练沿用指定的随机流。
@@ -485,11 +484,7 @@ impl ModuleContainerClientRemoteHost {
         }
         self.setup_and_start_results.push(manager.can_start());
         if self.live_lifecycle {
-            let scope = crate::_scaffold::server_scope::ServerScope::new(
-                &self.event_queue,
-                self.level_rng.clone(),
-            );
-            scope.during(|| manager.request_start_game());
+            manager.request_start_game();
         }
     }
 
@@ -544,10 +539,6 @@ pub(crate) trait ClientRequestContext: RemoteModules {
     fn trace(&mut self) -> Option<&mut ModuleContainerClientRemoteHost> {
         None
     }
-
-    fn generator(&self) -> Rc<RefCell<crate::_scaffold::rng::ChaCha12>> {
-        crate::_scaffold::server_scope::generator(self.queue())
-    }
 }
 
 impl<S> RemoteModules for StreamRequest<'_, S> {
@@ -586,9 +577,5 @@ impl ClientRequestContext for ModuleContainerClientRemoteHost {
 
     fn trace(&mut self) -> Option<&mut ModuleContainerClientRemoteHost> {
         Some(self)
-    }
-
-    fn generator(&self) -> Rc<RefCell<crate::_scaffold::rng::ChaCha12>> {
-        self.level_rng.clone()
     }
 }

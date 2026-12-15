@@ -200,7 +200,7 @@
 
 〔逐位〕Linux 字段序列化器 `0x3cbe80` 直接写出 `0 → "Team1"`、`1 → "Team2"`。`0x3c1b40` 遍历整张表，用两个 32 位累加器统计两队条目数。`0x3c1c1c` 的有符号比较只在 Team2 较少时选择 Team2，平手进 Team1。复算见 [06-verification.md](06-verification.md) §18。
 
-〔观测〕`GraphwarGameStateManager::request_new_player` 在 `0x4739ce` 检查 Setup，`0x473a34` 检查玩家数上限 10，`0x473ae0` 才查队伍表。人数上限和分队使用不同的表。只有从空表开始、连续加入玩家且没有其他条目变化时，才保证依次分到 Team1、Team2。`0x473ee8` 和 `0x474002` 在换队时分别写玩家和名下士兵。
+〔观测〕`GraphwarGameStateManager::request_new_player` 在 `0x4739ce` 检查 Setup，`0x473a34` 检查玩家数上限 10，`0x473ae0` 才查队伍表。人数上限和分队使用不同的表。只有从空表开始、连续加入玩家且没有其他条目变化时，才保证依次分到 Team1、Team2。`0x473ee8` 和 `0x474002` 在换队时分别写玩家和名下士兵。原版执行也能看到这个差别。两队各一名玩家，Team1 的玩家先加两名士兵，此时再加入的玩家进入 Team2。换队时先给玩家重配色，然后按士兵表的桶序更新其名下士兵的队伍。复跑见 [06-verification.md](06-verification.md) §126。
 
 ### 6.2 队伍半场与开火方向
 

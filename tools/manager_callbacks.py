@@ -151,9 +151,9 @@ def sync_pair(owner, arch, image=None):
     return dict(zip(('send', 'remove'), entries, strict=True))
 
 
-def seed_map(linux, vm, table, width, entries):
-    # Supply one legal hashbrown layout. Hash u32 keys with the original
-    # Linux routine. Mirrored control bytes allow 8- and 16-byte probes.
+def seed_map(linux, vm, table, width, entries, *, hash_one=0x47dec0):
+    # Use the original Linux hash routine for the key type (u32 by default).
+    # Mirrored control bytes allow 8- and 16-byte probes.
     ctrl = vm.alloc(32 * width + 48) + 32 * width
     state = bytearray([255] * 32)
     key, seed = linux.alloc(4), linux.alloc(16)
@@ -162,7 +162,7 @@ def seed_map(linux, vm, table, width, entries):
     for k, bucket in entries.items():
         require(len(bucket) == width, 'bucket size')
         linux.wr(key, struct.pack('<I', k))
-        h = linux.invoke(0x47dec0, seed, key)
+        h = linux.invoke(hash_one, seed, key)
         j = h & 31
         while state[j] != 255:
             j = (j + 1) & 31

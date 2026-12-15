@@ -185,15 +185,15 @@ Setup
 | 11 | `execute_results` | `0x472470` | 4272 / 3712 | 排空事件队列：激活 tick / 计划死亡 / 排队挖洞 | `execute_results_on_container` |
 | 12 | `get_alive_teams` | `0x473520` | 640 / 680 | 枚举生命表返回 `(t1_alive, t2_alive)` | `get_alive_teams` |
 | 13 | `remove_all_players` | `0x4737a0` | 544 / 532 | 清空房间玩家 | `remove_all_players` |
-| 14 | `request_new_player` | `0x4739c0` | 832 / 1356 | 满 10 人拒绝；建玩家、分队、配色 | `request_new_player` / `request_new_player_with_id` |
+| 14 | `request_new_player` | `0x4739c0` | 832 / 1356 | Setup 未满 10 人才取号，依次发 13、24、61，返回可选玩家 ID | `request_new_player` |
 | 15 | `handle_chat_message` | `0x473d00` | 336 / 380 | 解析 `-skip` 并更新开局投票 | `handle_chat_message` |
-| 16 | `request_change_team` | `0x473e50` | 848 / 936 | 切换队伍并按新队池重配色 | `request_change_team` |
+| 16 | `request_change_team` | `0x473e50` | 848 / 936 | Setup 查队成功才发玩家 24、61，再给该玩家的每名士兵发 24 | `request_change_team` |
 | 17 | `handle_graphics_info` | `0x4741a0` | 752 / 784 | 识别 `bot_` 外观并为所属士兵写入 Ash 效果 | `handle_graphics_info` |
 | 18 | `setup_and_start_game` | `0x474490` | 1408 / 1184 | 生成自定义关卡 → `start_game` | `setup_and_start_game`，含双队及待移除检查、地图生成和开局 |
 | 19 | `add_soldier_to_player` | `0x474a10` | 2736 / 2856 | 为玩家添加士兵与外观 | `add_soldier_to_player` |
 | 20 | `report_fired_function` | 内联 | — / 236 | 向事件队列压入已开火事件（arm64 `0x4ab5dc`） | `report_fired_function` |
 | 21 | `request_fire_function` | `0x4754c0` | 208 / 224 | 校验提交后调 `fire_functions` | `request_fire_function` |
-| 22 | `request_remove_player` | `0x475590` | 800 / 812 | 移除指定玩家 | `request_remove_player` |
+| 22 | `request_remove_player` | `0x475590` | 800 / 812 | Setup 对非房主连接先发 72，所有请求均登记待移除并发 14 | `request_remove_player` |
 | 23 | `handle_function_points` | `0x4758b0` | 320 / 300 | 在计算或同步阶段剔除该射手的所有待开火项，空表发 38 | `handle_function_points` |
 | 24 | `queue_end_turn_trigger` | `0x4759f0` | 1376 / 1420 | 判胜负 / 靶子复位 / 推进下一回合 | `queue_end_turn_trigger` 登记无捕获闭包，触发时判定或换人 |
 | 25 | `request_update_function` | `0x475f50` | 976 / 916 | 更新当前回合士兵的函数文本 | `request_update_function` |

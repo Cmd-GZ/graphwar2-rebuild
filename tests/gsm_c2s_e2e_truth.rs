@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use gw2_rebuild::events::Event;
 use gw2_rebuild::game::GraphwarGameStateManager;
-use gw2_rebuild::graphwar_color_manager::{GraphwarColorManager, SeqRng};
+use gw2_rebuild::graphwar_color_manager::GraphwarColorManager;
 use gw2_rebuild::graphwar_computer_player_manager::ComputerPlayers;
 use gw2_rebuild::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
 use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
@@ -119,89 +119,45 @@ fn c2s_connection_events_keep_payloads_in_fifo_order() {
 
 #[test]
 fn gsm_request_new_player_matches_three_platform_binary_truth() {
-    let mut gsm = new_gsm("Lobby", GameState::Setup);
+    let client = gw2_rebuild::graphwar_game_client::GraphwarGameClient::new(None, None);
+    let manager = client.get_module::<GraphwarGameStateManager>();
+    let mut gsm = manager.borrow_mut();
     gsm.is_server = true;
+    gsm.lock = true;
+    let players = client.get_module::<GraphwarPlayerManager>();
+    let teams = client.get_module::<TeamTable>();
+    let colors = client.get_module::<GraphwarColorManager>();
+    client.event_queue.borrow_mut().clear();
     let ids = IdProbe::install(1);
-    gsm.lock = true; // 三平台确认：request_new_player 不检查 lock，只查 state == Setup 与 len < 10
-    let mut players = GraphwarPlayerManager::default();
-    let mut teams = TeamTable::default();
-    let mut colors = GraphwarColorManager::default();
-    let mut rng = SeqRng::default();
-
-    // 1) 非 Setup 状态全部拒绝且零副作用（不消耗 id、不写表、不发事件）
-    for non_setup in [
-        GameState::Connecting,
-        GameState::WaitingForFunctions,
-        GameState::CalculatingResults,
-        GameState::SynchronizingResults,
-        GameState::ExecutingResults,
-        GameState::EndingGame,
-    ] {
-        let res = gsm.request_new_player(
-            non_setup,
-            &mut players,
-            &mut teams,
-            &mut colors,
-            10,
-            &mut rng,
-        );
-        assert!(res.is_none(), "non-Setup state {non_setup:?} must be rejected");
-        assert_eq!(Some(ids.cursor()), Some(1));
-        assert!(players.is_empty());
-        assert!(gsm.take_outbox().is_empty());
+    for state in GameState::VARIANTS {
+        if state != GameState::Setup {
+            gsm.state = state;
+            assert_eq!(gsm.request_new_player(10), None);
+            assert_eq!(ids.cursor(), 1);
+            assert!(client.event_queue.borrow().is_empty());
+        }
     }
-
-    // 2) Setup 下即使 lock == true 也允许创建，且 id 从 1 递增至 10，队伍按 get_most_empty_team 交替
+    gsm.state = GameState::Setup;
     for idx in 0..MAX_PLAYERS {
         let conn = 100 + idx as u32;
-        let plan = gsm
-            .request_new_player(
-                GameState::Setup,
-                &mut players,
-                &mut teams,
-                &mut colors,
-                conn,
-                &mut rng,
-            )
-            .expect("player under 10-player cap must succeed");
-
-        let expected_id = (idx + 1) as u32;
-        let expected_team = if idx % 2 == 0 {
-            GraphwarTeam::Team1
-        } else {
-            GraphwarTeam::Team2
-        };
-        assert_eq!(plan.player_id, expected_id);
-        assert_eq!(plan.connection_id, conn);
-        assert_eq!(plan.team, expected_team);
-        assert_eq!(
-            plan.events,
-            vec![Event::PlayerInfo, Event::TeamInfo, Event::ColorInfo]
-        );
-        assert_eq!(players.take_outbox(), vec![Event::PlayerInfo]);
-        assert_eq!(teams.take_outbox(), vec![Event::TeamInfo.wire_tag()]);
-        assert_eq!(colors.take_outbox(), vec![Event::ColorInfo]);
-        assert!(gsm.take_outbox().is_empty());
-        assert_eq!(players.get_player_connection_id(expected_id), Some(conn));
-        assert_eq!(teams.get_team(expected_id), Some(expected_team));
-        assert_eq!(colors.get_color(expected_id).copied(), Some(plan.color.color));
+        let id = (idx + 1) as u32;
+        let team = if idx % 2 == 0 { GraphwarTeam::Team1 } else { GraphwarTeam::Team2 };
+        assert_eq!(gsm.request_new_player(conn), Some(id));
+        assert_eq!(client.event_queue.borrow_mut().drain_tags(),
+                   [Event::PlayerInfo, Event::TeamInfo, Event::ColorInfo]);
+        assert_eq!(players.borrow().get_player_connection_id(id), Some(conn));
+        assert_eq!(teams.borrow().get_team(id), Some(team));
+        let color = *colors.borrow().get_color(id).unwrap();
+        assert!(colors.borrow().pool(team).unwrap().contains(&color));
     }
+    // 0x473a38。满员时只读玩家数，不借队伍或颜色表，也不分配 ID。
+    let players = players.borrow();
+    let _teams = teams.borrow_mut();
+    let _colors = colors.borrow_mut();
+    assert_eq!(gsm.request_new_player(999), None);
     assert_eq!(players.len(), MAX_PLAYERS);
-    assert_eq!(Some(ids.cursor()), Some((MAX_PLAYERS + 1) as u32));
-
-    // 3) 满 10 人后拒绝第 11 人：不分配 id、不写表、零事件
-    let overflow = gsm.request_new_player(
-        GameState::Setup,
-        &mut players,
-        &mut teams,
-        &mut colors,
-        999,
-        &mut rng,
-    );
-    assert!(overflow.is_none(), "11th player must be rejected at MAX_PLAYERS=10");
-    assert_eq!(players.len(), MAX_PLAYERS);
-    assert_eq!(Some(ids.cursor()), Some((MAX_PLAYERS + 1) as u32));
-    assert!(gsm.take_outbox().is_empty());
+    assert_eq!(ids.cursor(), (MAX_PLAYERS + 1) as u32);
+    assert!(client.event_queue.borrow().is_empty());
 }
 
 // ===========================================================================

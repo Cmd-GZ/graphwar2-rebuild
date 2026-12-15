@@ -486,7 +486,13 @@ impl GraphwarColorManager {
     }
 
     /// Linux 0x464d10。先查池子，选色期间本人的旧色仍参与判重。
-    pub fn add_team_color<R: ColorRng>(
+    pub fn add_team_color(&mut self, entity_id: u32, team: GraphwarTeam) {
+        let rng = crate::_scaffold::server_scope::generator(&self.event_queue);
+        self.add_team_color_with_rng(entity_id, team, &mut *rng.borrow_mut());
+    }
+
+    /// 为选色和耗字对拍提供指定的随机序列，游戏请求走上面的入口。
+    pub fn add_team_color_with_rng<R: ColorRng>(
         &mut self,
         entity_id: u32,
         team: GraphwarTeam,
@@ -658,7 +664,7 @@ mod inline_tests {
         assert_eq!(m.outbox_len(), 1);
         assert_eq!(m.take_outbox(), vec![crate::events::Event::ColorInfo]);
         // `add_team_color` 走同一条 `set_color` ⇒ 同样一条
-        m.add_team_color(2, TEAM1_KEY, &mut rng);
+        m.add_team_color_with_rng(2, TEAM1_KEY, &mut rng);
         assert_eq!(m.get_color(2), Some(&TEAM1_COLORS[0]));
         assert_eq!(m.outbox_len(), 1);
         // 整表重播：两行 ⇒ 两条

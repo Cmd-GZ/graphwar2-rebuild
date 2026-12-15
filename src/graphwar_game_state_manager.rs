@@ -30,7 +30,7 @@ use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::weak_caller::WeakCaller;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
-use crate::graphwar_color_manager::{ColorInfo, ColorRng, GraphwarColorManager};
+use crate::graphwar_color_manager::GraphwarColorManager;
 use crate::graphwar_effect_manager::{EffectInfo, EffectType, GraphwarEffectManager};
 use crate::graphwar_entity_effect_manager::{
     GraphwarEntityEffectManager, BOT_SKIN_PREFIX,
@@ -46,7 +46,7 @@ use crate::graphwar_shot_calculator::{GraphwarShotCalculator, ShotConfig};
 use std::sync::{Arc, Mutex};
 use crate::graphwar_soldier_manager::SoldierTable;
 use crate::graphwar_target_manager::GraphwarTargetManager;
-use crate::graphwar_team_manager::{GraphwarTeam, TeamEvent, TeamTable};
+use crate::graphwar_team_manager::{GraphwarTeam, TeamTable};
 use crate::graphwar_turn_manager::{TurnManager, TurnMode};
 use std::collections::HashMap;
 
@@ -1634,43 +1634,26 @@ impl GraphwarGameStateManager {
     /// 证据档：**逐位**（闸门 `1`、tag word `…0048`/`…000e`、两个载荷偏移 `+0x18`/`+0x1c`、
     /// `+0x49`/`+0xf` 两个加数、`+0x90` 三格）+ **观测**（"最小值 = leader"由
     /// `0x47572c cmovb` 的 min 扫描 + `BanConnectionRequest` 的线上字段名 `leader_connection_id` 两条独立对上）。
-    pub fn request_remove_player(
-        &mut self,
-        state: GameState,
-        players: &GraphwarPlayerManager,
-        player_id: u32,
-    ) -> RemovePlayerRequest {
-        let mut events = Vec::new();
-        let mut ban = None;
-        // ① 闸门
-        if state != GameState::Setup {
-            return RemovePlayerRequest { ban, events };
+    pub fn request_remove_player(&mut self, player_id: u32) {
+        if self.state != GameState::Setup {
+            return;
         }
-        // ② 表为空 ⇒ 跳过 ③④（原版 `0x4755f7 je 0x47569e`），但仍会做 ⑤⑥。
-        if !players.players.is_empty() {
-            // ③ 命中标志 + 该玩家的连接 id
-            let found = players.get_player_connection_id(player_id);
-            // ④ 全表 value 的最小值（`0x47572c cmovb` 的 min 扫描）
-            let min_conn = players.get_leader_connection_id();
-            if let (Some(conn), Some(min)) = (found, min_conn) {
-                // `test dl, cl` ⇒ "找到" ∧ "conn != min" 才发
-                if conn != min {
-                    self.emit(GraphwarEvent::BanConnectionRequest(ge::BanConnectionRequestEvent {
-                        player_connection_id: conn,
-                        leader_connection_id: min,
-                    }));
-                    ban = Some((conn, min));
-                    events.push(Event::BanConnectionRequest);
-                }
+        let players = self.get_module::<GraphwarPlayerManager>();
+        let owner = players.borrow().get_player_connection_id(player_id);
+        let leader = players.borrow().get_leader_connection_id();
+        if let (Some(conn), Some(min)) = (owner, leader) {
+            if conn != min {
+                self.emit(GraphwarEvent::BanConnectionRequest(ge::BanConnectionRequestEvent {
+                    player_connection_id: conn,
+                    leader_connection_id: min,
+                }));
             }
         }
-        // ⑤ 无条件推进 `self+0x90`；⑥ 无条件发 14。
+        // 0x4757a8。表为空、ID 缺失或属于房主都仍需排入待移除列表。
         self.removed_entities.push(player_id);
         self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
             entity_id: player_id,
         }));
-        events.push(Event::EntityRemoved);
-        RemovePlayerRequest { ban, events }
     }
 
     /// Linux 0x4754c0 / Android 0x4ab6c8。等待输入时，从原表摘掉这个玩家的士兵。
@@ -1812,130 +1795,45 @@ impl GraphwarGameStateManager {
     ///                                          ;    → 每人一条 24 TeamInfo
     /// ```
     ///
-    /// ⇒ 语义 = **玩家翻面 + 换队色 + 名下所有士兵跟着翻面**（三条都要，缺一条就不是原版）。
-    /// 事件顺序也钉死了：`24(玩家) → 61(玩家) → 24(士兵) × N`。
-    ///
-    /// 证据档：**逐位**（闸门立即数 `1`、`cmp al,2` 的缺失队字节、`xor al,1` 的翻面、
-    /// 四个被调者地址 0x46e7a0/0x46dd00/0x46e580 与 0x3c2120/0x3c17d0/0x464d10/0x3bf230、
-    /// 事件 tag 24/61 各自的发出点）+ **观测**（"2 ⇒ 什么都不做"由 `je 0x47405e` 直接跳到
-    /// 收尾那一段钉住；"士兵跟着换"由 ⑪ 的循环形状钉住）。
-    ///
-    /// ⚠️ 三处**架构差异**（不是证据缺口，登记在此）：
-    /// * ②⑦⑨ 的三个 `get_module_wk` 在这里变成三个入参（`&mut TeamTable` /
-    ///   `&mut GraphwarColorManager` / `&SoldierTable`），与 T94/T111/T114 同手法；
-    /// * ⑧ 的配色需要随机源 ⇒ 以 `rng: &mut R` 传入（原版从全局 `rand` 取，
-    ///   `graphwar_color_manager::ColorRng` 就是为这件事建的抽象）；
-    /// * ⑩ 与开局共用 0x3bf230，保留桶序。哈希键不同仍会改变同一批事件的先后。
-    pub fn request_change_team<R: ColorRng>(
-        &mut self,
-        state: GameState,
-        teams: &mut TeamTable,
-        colors: &mut GraphwarColorManager,
-        soldiers: &SoldierTable,
-        player_id: u32,
-        rng: &mut R,
-    ) -> ChangeTeamPlan {
-        // ① 闸门
-        if state != GameState::Setup {
-            return ChangeTeamPlan::default();
+    /// 〔观测〕0x473e9c 取队伍时也是独占借用。0x474030 在循环结束后才释放
+    /// 对士兵表的共享借用。原版逐次借用和发布顺序见 tools/roster_requests.py。
+    pub fn request_change_team(&mut self, player_id: u32) {
+        if self.state != GameState::Setup {
+            return;
         }
-        // ③④ 取不到队 / 队字节是 2（没分队）⇒ 原版 `cmp al,2 / je` 直接收尾。
-        let Some(from) = teams.get_team(player_id) else {
-            return ChangeTeamPlan::default();
+        let teams = self.get_module::<TeamTable>();
+        let Some(team) = teams.borrow_mut().get_team(player_id) else {
+            return;
         };
-        // ⑤ 翻面（`xor al,1` + `and ebp,1`）
-        let to = from.other();
-        // ⑥ 玩家本人进新队 → 24 TeamInfo
-        let mut events = Vec::new();
-        teams.add_to_team(player_id, to);
-        let team_events = vec![TeamEvent::TeamInfo { player_id, team: to }];
-        events.push(Event::TeamInfo);
-        // ⑧ 换队色 → 61 ColorInfo
-        colors.add_team_color(player_id, to, rng);
-        let color = ColorInfo { entity_id: player_id, color: colors.used[&player_id] };
-        events.push(Event::ColorInfo);
-        // ⑩⑪ 名下士兵逐个跟到新队 → 每人一条 24 TeamInfo
-        let owned = soldiers.get_soldiers_from_owner(player_id);
-        let mut soldier_events = Vec::new();
-        for &soldier_id in &owned {
-            teams.add_to_team(soldier_id, to);
-            events.push(Event::TeamInfo);
-            soldier_events.push(TeamEvent::TeamInfo { player_id: soldier_id, team: to });
-        }
-        ChangeTeamPlan {
-            from: Some(from),
-            to: Some(to),
-            team_events,
-            color: Some(color),
-            soldier_events,
-            events,
-            soldiers: owned,
+        let to = team.other();
+        teams.borrow_mut().add_to_team(player_id, to);
+        let colors = self.get_module::<GraphwarColorManager>();
+        colors.borrow_mut().add_team_color(player_id, to);
+        let soldiers = self.get_module::<SoldierTable>();
+        for id in soldiers.borrow().get_soldiers_from_owner(player_id) {
+            teams.borrow_mut().add_to_team(id, to);
         }
     }
 
-    /// 原版 `GraphwarGameStateManager::request_new_player`（Linux / Android arm64 / Windows 2.0.60
-    /// 三平台逐指令核验，证据档：**逐位**）。
-    ///
-    /// 逐条规则：
-    /// 1. 仅在 `state == GameState::Setup` 时执行，否则返回 `None`（不检查 `self.lock`，房间锁只在
-    ///    `handle_new_connection_event` 中生效）；
-    /// 2. 仅当当前玩家总数 `players.get_num_players() < MAX_PLAYERS`（10）时执行，否则不分配 id、不发事件并返回 `None`；
-    /// 3. 从全局实体计数器分配新 `player_id`（初值 1，递增 1）；
-    /// 4. 依次写入 `GraphwarPlayerManager::add_player`（发 tag 13 `PlayerInfo`）、
-    ///    `TeamTable::get_most_empty_team` + `add_to_team`（发 tag 24 `TeamInfo`）、
-    ///    `GraphwarColorManager::add_team_color`（发 tag 61 `ColorInfo`）；
-    /// 5. 返回包含分配结果与事件序列的 [`NewPlayerPlan`]。
-    #[allow(clippy::too_many_arguments)]
-    pub fn request_new_player<R: ColorRng>(
-        &mut self,
-        state: GameState,
-        players: &mut GraphwarPlayerManager,
-        teams: &mut TeamTable,
-        colors: &mut GraphwarColorManager,
-        connection_id: u32,
-        rng: &mut R,
-    ) -> Option<NewPlayerPlan> {
-        self.request_new_player_with_id(state, players, teams, colors, connection_id, None, rng)
-    }
-
-    /// 带可选外部指定 `forced_player_id` 的 [`Self::request_new_player`] 变体（供测试预设 id 或
-    /// 外部同步分配器复用同一份真实创建流程；传 `None` 时走全局递增分配器）。
-    #[allow(clippy::too_many_arguments)]
-    pub fn request_new_player_with_id<R: ColorRng>(
-        &mut self,
-        state: GameState,
-        players: &mut GraphwarPlayerManager,
-        teams: &mut TeamTable,
-        colors: &mut GraphwarColorManager,
-        connection_id: u32,
-        forced_player_id: Option<u32>,
-        rng: &mut R,
-    ) -> Option<NewPlayerPlan> {
-        if state != GameState::Setup {
+    /// Linux 0x4739c0。只在准备阶段查玩家数，0x473a34 检查十人上限。
+    /// 满员不分配 ID。房间锁由新连接回调另查，同一连接可添加多名玩家。
+    /// 0x473a9e、0x473b0c、0x473b4c 依次发布玩家、队伍和颜色。
+    /// 0x473b87..0x473baa 用 eax 和 edx 返回是否分配成功和玩家 ID。
+    pub fn request_new_player(&mut self, connection_id: u32) -> Option<u32> {
+        if self.state != GameState::Setup {
             return None;
         }
-        if players.get_num_players() >= MAX_PLAYERS as u32 {
+        let players = self.get_module::<GraphwarPlayerManager>();
+        if players.borrow().get_num_players() >= MAX_PLAYERS as u32 {
             return None;
         }
-        let player_id = match forced_player_id {
-            Some(id) => {
-                players.add_player(id, connection_id);
-                id
-            }
-            None => players.add_new_player(connection_id),
-        };
-        let team = teams.get_most_empty_team();
-        teams.add_to_team(player_id, team);
-        colors.add_team_color(player_id, team, rng);
-        let color = ColorInfo { entity_id: player_id, color: colors.used[&player_id] };
-        let events = vec![Event::PlayerInfo, Event::TeamInfo, Event::ColorInfo];
-        Some(NewPlayerPlan {
-            player_id,
-            connection_id,
-            team,
-            color,
-            events,
-        })
+        let id = players.borrow_mut().add_new_player(connection_id);
+        let teams = self.get_module::<TeamTable>();
+        let team = teams.borrow().get_most_empty_team();
+        teams.borrow_mut().add_to_team(id, team);
+        let colors = self.get_module::<GraphwarColorManager>();
+        colors.borrow_mut().add_team_color(id, team);
+        Some(id)
     }
 
     /// Windows 0x59210 → 0x59b60。初始配兵和房主点加号都经过此入口。
@@ -2353,16 +2251,6 @@ impl GraphwarGameStateManager {
     }
 }
 
-/// [`GraphwarGameStateManager::request_new_player`] 的执行回执。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NewPlayerPlan {
-    pub player_id: u32,
-    pub connection_id: u32,
-    pub team: GraphwarTeam,
-    pub color: ColorInfo,
-    pub events: Vec<Event>,
-}
-
 /// [`GraphwarGameStateManager::add_soldier_to_player`] 的执行回执。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddSoldierPlan {
@@ -2425,29 +2313,6 @@ pub struct FireFunctionsPlan {
     pub executed_immediately: Option<ExecuteResultsPlan>,
 }
 
-/// `request_change_team`（`0x473e50`）的判决 + 发出去的东西。
-///
-/// 字段全部来自反汇编：`from` = `0x473eae` 的返回值（`None` = 队字节 2，原版直接返回）；
-/// `to` = `0x473ecf xor al,1`；`team_events` / `soldier_events` = ⑩⑪ 两次 `add_to_team`
-/// 各自的载荷；`color` = ⑧ 的 `ColorInfo`；`events` = 进队列的判别值序列（24 → 61 → 24×N）。
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct ChangeTeamPlan {
-    /// 换边前所在的队（`0x473eae` 的返回值）。
-    pub from: Option<GraphwarTeam>,
-    /// 换边后所在的队（`0x473ecf xor al,1` 的翻面结果）。`from == None` 时本字段无意义（= `None`）。
-    pub to: Option<GraphwarTeam>,
-    /// 玩家本人那一发 `add_to_team` 的载荷（`24 TeamInfo`）。
-    pub team_events: Vec<TeamEvent>,
-    /// `add_team_color` 的产物（`61 ColorInfo`）。
-    pub color: Option<ColorInfo>,
-    /// 跟着换队的士兵 id（⑩ 收集到的那一列，按桶序）。
-    pub soldiers: Vec<u32>,
-    /// 每个士兵各一发 `add_to_team` 的载荷（`24 TeamInfo` × N）。
-    pub soldier_events: Vec<TeamEvent>,
-    /// 进事件队列的判别值序列：`24(玩家) → 61(玩家) → 24(士兵) × N`。
-    pub events: Vec<Event>,
-}
-
 /// `set_player_num_soldiers`（`0x476320`）的判决 + 执行结果。
 ///
 /// 三个数都是**反汇编读出来的**：`have` = `0x4763d6 [rsp+0x20]`（收集结果 len），
@@ -2461,17 +2326,6 @@ pub struct SoldierCountPlan {
     /// 要**删**几个（`0x476421`–`0x47643f` 的循环次数）。本函数**已经执行**了。
     pub remove: u32,
     /// 两个循环发布的事件，按入队顺序记录。
-    pub events: Vec<Event>,
-}
-
-/// `request_remove_player`（`0x475590`）的判决 + 载荷。
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct RemovePlayerRequest {
-    /// tag 72 的载荷 `(player_connection_id, leader_connection_id)`
-    /// （原版 `0x475786 [rsp+0x18]` / `0x47578a [rsp+0x1c]`，**两个 u32**）。
-    /// `None` = 这一步没发（闸门没过 / 表空 / 找不到该玩家 / 它就是 leader）。
-    pub ban: Option<(u32, u32)>,
-    /// 发出去的报文判别值（顺序 = 原版 `add_event` 顺序：条件性的 72 在前，14 在后）。
     pub events: Vec<Event>,
 }
 
@@ -3642,83 +3496,52 @@ mod gap_f3_tests {
     /// * `0x473fb6` 收的 key 是 `&player_id`（`[rsp+0x2c] = r14d`）⇒ 只有**该玩家名下**的士兵。
     #[test]
     fn request_change_team_flips_the_player_colors_him_and_flips_his_soldiers() {
-        use crate::graphwar_color_manager::SeqRng;
-        use crate::graphwar_team_manager::{GraphwarTeam, TeamTable};
-
-        let mut soldiers = SoldierTable::default();
-        soldiers.set_silent(1, 10); // 玩家 10 的兵
-        soldiers.set_silent(2, 10);
-        soldiers.set_silent(3, 11); // 玩家 11 的兵
-
-        let mut teams = TeamTable::default();
-        teams.add_to_team(10, GraphwarTeam::Team1); // 存进去的字节 = 0
-        teams.add_to_team(11, GraphwarTeam::Team2); // = 1
-        teams.take_outbox();
-        let mut colors = GraphwarColorManager::default();
-        let mut rng = SeqRng::new(vec![0], vec![10, 20, 30]);
-        let mut m = match_with("gw2");
-
-        // ① 闸门：不是 Setup ⇒ 一格不改、一条不发、`from`/`to` 都是 None
-        for st in [GameState::WaitingForFunctions, GameState::EndingGame] {
-            let plan = m.request_change_team(st, &mut teams, &mut colors, &soldiers, 10, &mut rng);
-            assert_eq!(plan, ChangeTeamPlan::default(), "{st:?}");
+        let client = crate::graphwar_game_client::GraphwarGameClient::new(None, None);
+        let gsm = client.get_module::<GraphwarGameStateManager>();
+        let teams = client.get_module::<TeamTable>();
+        let soldiers = client.get_module::<SoldierTable>();
+        let colors = client.get_module::<GraphwarColorManager>();
+        soldiers.borrow_mut().set_silent(1, 10);
+        soldiers.borrow_mut().set_silent(2, 10);
+        soldiers.borrow_mut().set_silent(3, 11);
+        teams.borrow_mut().add_to_team(10, GraphwarTeam::Team1);
+        teams.borrow_mut().add_to_team(11, GraphwarTeam::Team2);
+        client.event_queue.borrow_mut().clear();
+        let mut m = gsm.borrow_mut();
+        for state in [GameState::WaitingForFunctions, GameState::EndingGame] {
+            m.state = state;
+            m.request_change_team(10);
+            assert_eq!(teams.borrow().get_team(10), Some(GraphwarTeam::Team1));
+            assert!(colors.borrow().is_empty());
+            assert!(client.event_queue.borrow().is_empty());
         }
-        assert_eq!(teams.get_team(10), Some(GraphwarTeam::Team1), "闸门没过 ⇒ 队没变");
-
-        // ② 正常路径：玩家 10 从 Team1(0) 翻到 Team2(1)，两名士兵跟着翻，别人不动
-        let plan = m.request_change_team(
-            GameState::Setup,
-            &mut teams,
-            &mut colors,
-            &soldiers,
-            10,
-            &mut rng,
-        );
-        assert_eq!(plan.from, Some(GraphwarTeam::Team1));
-        assert_eq!(plan.to, Some(GraphwarTeam::Team2));
-        assert_eq!(plan.soldiers, soldiers.get_soldiers_from_owner(10));
-        assert_eq!(plan.soldiers.len(), 2);
-        assert_eq!(
-            plan.events,
-            vec![Event::TeamInfo, Event::ColorInfo, Event::TeamInfo, Event::TeamInfo],
-            "顺序 = 24(玩家) → 61(玩家) → 24(士兵)×2"
-        );
-        assert_eq!(teams.take_outbox(), vec![Event::TeamInfo.wire_tag(); 3]);
-        assert_eq!(colors.take_outbox(), vec![Event::ColorInfo]);
-        assert!(m.take_outbox().is_empty());
-        assert_eq!(teams.get_team(10), Some(GraphwarTeam::Team2));
-        assert_eq!(teams.get_team(1), Some(GraphwarTeam::Team2));
-        assert_eq!(teams.get_team(2), Some(GraphwarTeam::Team2));
-        assert_eq!(teams.get_team(3), None, "别人名下的士兵一格都不许动");
-        assert_eq!(teams.get_team(11), Some(GraphwarTeam::Team2), "别的玩家本人也不动");
-
-        // ③ 反面对照：再换一次 ⇒ 翻转回 Team1（`xor al,1` 是自反的）
-        let plan = m.request_change_team(
-            GameState::Setup,
-            &mut teams,
-            &mut colors,
-            &soldiers,
-            10,
-            &mut rng,
-        );
-        assert_eq!(plan.from, Some(GraphwarTeam::Team2));
-        assert_eq!(plan.to, Some(GraphwarTeam::Team1));
-        assert_eq!(teams.get_team(10), Some(GraphwarTeam::Team1));
-        assert_eq!(teams.get_team(1), Some(GraphwarTeam::Team1));
-
-        // ④ 队字节 = 2（没分队 / 查不到）⇒ 什么都不做（`cmp al,2 / je`）
-        let n = m.event_queue.borrow().len();
-        let plan = m.request_change_team(
-            GameState::Setup,
-            &mut teams,
-            &mut colors,
-            &soldiers,
-            999,
-            &mut rng,
-        );
-        assert_eq!(plan, ChangeTeamPlan::default());
-        assert_eq!(m.event_queue.borrow().len(), n, "一条事件都不发");
-        assert_eq!(teams.get_team(999), None, "也不许顺手把 999 写进表");
+        m.state = GameState::Setup;
+        // 0x473eb9 找不到队伍时，连颜色和士兵管理器也没有借用。
+        {
+            let _colors = colors.borrow_mut();
+            let _soldiers = soldiers.borrow_mut();
+            m.request_change_team(999);
+            assert!(client.event_queue.borrow().is_empty());
+        }
+        for to in [GraphwarTeam::Team2, GraphwarTeam::Team1] {
+            m.request_change_team(10);
+            let entries = client.event_queue.borrow_mut().drain_entries();
+            let owned = soldiers.borrow().get_soldiers_from_owner(10);
+            assert_eq!(owned.len(), 2);
+            assert_eq!(entries.len(), 4);
+            for (slot, id) in [(0, 10), (2, owned[0]), (3, owned[1])] {
+                assert_eq!(teams.borrow().get_team(id), Some(to));
+                assert_eq!(
+                    entries[slot],
+                    GraphwarEvent::TeamInfo(ge::TeamInfoEvent { entity_id: id, team: to })
+                );
+            }
+            let color = *colors.borrow().get_color(10).unwrap();
+            assert!(colors.borrow().pool(to).unwrap().contains(&color));
+            assert_eq!(entries[1], GraphwarEvent::ColorInfo(ge::ColorInfoEvent { entity_id: 10, color }));
+            assert_eq!(teams.borrow().get_team(11), Some(GraphwarTeam::Team2));
+            assert_eq!(teams.borrow().get_team(3), None);
+        }
     }
 
     /// 换档表本身钉死（`0x02010003` / `0x0504030201` 两个立即数的**逐字节展开**）。
@@ -3867,44 +3690,35 @@ mod f3_boundary_tests {
     /// * `0x4757f8 add r12,0xf` ⇒ 14 且这条在 `0x4757a8` 之后**无条件**执行。
     #[test]
     fn request_remove_player_bans_only_non_leaders_and_always_announces() {
-        let mut m = match_new();
-        let mut pm = GraphwarPlayerManager::default();
-        pm.add_player(1, 100);
-        pm.add_player(2, 50); // ← 连接 id 最小 ⇒ leader
-        pm.add_player(3, 200);
-        let _ = pm.take_outbox();
-
-        // 玩家 1（conn 100，leader 是 50）⇒ 发 72 再从发 14
-        let r = m.request_remove_player(GameState::Setup, &pm, 1);
-        assert_eq!(r.ban, Some((100, 50)));
-        assert_eq!(r.events, vec![Event::BanConnectionRequest, Event::EntityRemoved]);
-        assert_eq!(m.removed_entities, vec![1]);
-
-        // 玩家 2 自己就是 leader（conn = min）⇒ **不发** 72，但仍发 14
-        let r = m.request_remove_player(GameState::Setup, &pm, 2);
-        assert_eq!(r.ban, None);
-        assert_eq!(r.events, vec![Event::EntityRemoved]);
-        assert_eq!(m.removed_entities, vec![1, 2]);
-
-        // 表里没有这个玩家 ⇒ 不发 72，仍发 14（`0x4757a8` 在条件块之后）
-        let r = m.request_remove_player(GameState::Setup, &pm, 99);
-        assert_eq!(r.ban, None);
-        assert_eq!(r.events, vec![Event::EntityRemoved]);
-        assert_eq!(m.removed_entities, vec![1, 2, 99]);
-
-        // 空表 ⇒ 跳过 ③④（`0x4755f7 je 0x47569e`），但 ⑤⑥ 照做
-        let empty = GraphwarPlayerManager::default();
-        let r = m.request_remove_player(GameState::Setup, &empty, 5);
-        assert_eq!(r.ban, None);
-        assert_eq!(r.events, vec![Event::EntityRemoved]);
-        assert_eq!(m.removed_entities, vec![1, 2, 99, 5]);
-
-        // 闸门（`0x47559e cmpb $0x1`）：非 Setup ⇒ 一条都不发、表也不推进
-        let mut m2 = match_new();
-        let r = m2.request_remove_player(GameState::WaitingForFunctions, &pm, 1);
-        assert_eq!(r, RemovePlayerRequest::default());
-        assert!(m2.removed_entities.is_empty());
-        assert!(m2.take_outbox().is_empty());
+        let client = room_with_players(0);
+        let gsm = client.get_module::<GraphwarGameStateManager>();
+        let pm = client.get_module::<GraphwarPlayerManager>();
+        let mut m = gsm.borrow_mut();
+        m.request_remove_player(5);
+        assert_eq!(client.event_queue.borrow_mut().drain_tags(), [Event::EntityRemoved]);
+        for (id, conn) in [(1, 100), (2, 50), (3, 200)] {
+            pm.borrow_mut().add_player(id, conn);
+        }
+        client.event_queue.borrow_mut().clear();
+        m.request_remove_player(1);
+        let events = client.event_queue.borrow_mut().drain_entries();
+        assert_eq!(events, [
+            GraphwarEvent::BanConnectionRequest(ge::BanConnectionRequestEvent {
+                player_connection_id: 100,
+                leader_connection_id: 50,
+            }),
+            GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 1 }),
+        ]);
+        for player in [2, 99, 99] {
+            m.request_remove_player(player);
+            assert_eq!(client.event_queue.borrow_mut().drain_tags(), [Event::EntityRemoved]);
+        }
+        assert_eq!(pm.borrow().get_num_players(), 3);
+        assert_eq!(m.removed_entities, [5, 1, 2, 99, 99]);
+        m.state = GameState::WaitingForFunctions;
+        m.request_remove_player(1);
+        assert!(client.event_queue.borrow().is_empty());
+        assert_eq!(m.removed_entities, [5, 1, 2, 99, 99]);
     }
 
     /// `handle_new_connection_event`（`0x477140`）的三条分支 + 10 人闸门。

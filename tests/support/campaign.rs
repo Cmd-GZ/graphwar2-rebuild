@@ -24,6 +24,7 @@ pub fn number(v: &Value) -> u32 {
 pub struct Room {
     pub data: GameServerData,
     pub listener: Listener,
+    #[allow(dead_code)] // Only campaign_open_truth inspects the next word.
     pub rng: Rc<RefCell<ChaCha12>>,
     pub ids: IdProbe,
     scope: ServerScope,
@@ -138,14 +139,15 @@ impl Room {
     }
 
     pub fn setup(&mut self, key: &str, owner: u32) -> bool {
-        GraphwarLevelManager::setup_level(
-            key,
-            owner,
-            &self.data.modules,
-            &self.data.event_queue,
-            &mut self.data.event_handler,
-            &mut self.rng.borrow_mut(),
-        )
+        self.scope.during(|| {
+            GraphwarLevelManager::setup_level(
+                key,
+                owner,
+                &self.data.modules,
+                &self.data.event_queue,
+                &mut self.data.event_handler,
+            )
+        })
     }
 
     pub fn written(&self) -> Vec<Value> {

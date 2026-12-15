@@ -1569,7 +1569,7 @@ impl RootWiring {
         if let Some(color) = self.color_manager() {
             let mut m = color.borrow_mut();
             let mut rng = crate::graphwar_color_manager::SeqRng::new(vec![0], vec![0]);
-            m.add_team_color(9041, crate::graphwar_color_manager::TEAM1_KEY, &mut rng);
+            m.add_team_color_with_rng(9041, crate::graphwar_color_manager::TEAM1_KEY, &mut rng);
             let rgb = |c: crate::graphwar_color_manager::GraphwarColor| format!("{},{},{}", c.r, c.g, c.b);
             out.push(("color.rgb", rgb(m.used[&9041])));
             out.push((

@@ -281,7 +281,7 @@ fn team_color_grid_and_random_stream_position() {
             if mask.is_none() {
                 mgr.pools.remove(&team);
             }
-            mgr.add_team_color(0, team, &mut rng);
+            mgr.add_team_color_with_rng(0, team, &mut rng);
             assert_eq!(rng.pos, usize::from(words));
             assert_eq!(mgr.used, table);
             assert_eq!(
@@ -311,7 +311,7 @@ fn present_but_empty_pool_reaches_remainder_by_zero_after_start_draw() {
         pos: 0,
     };
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        mgr.add_team_color(0, TEAM1_KEY, &mut rng);
+        mgr.add_team_color_with_rng(0, TEAM1_KEY, &mut rng);
     }));
     assert!(outcome.is_err());
     assert_eq!(rng.pos, 2);

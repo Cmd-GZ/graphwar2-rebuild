@@ -14,41 +14,41 @@ src/graphwar_lan_vbox.rs:1560	0x4dec00	graphwar_lan_vbox.rs	GraphwarLanVBox::upd
 src/graphwar_lan_vbox.rs:1560	0x4f01c0	graphwar_lan_vbox.rs	GraphwarLanVBox::update_game_list	fn-mut	0x9601e8,0x960210	fixtures/room_entries.jsonl	—
 src/graphwar_lan_vbox.rs:1560	0x500070	graphwar_lan_vbox.rs	GraphwarLanVBox::update_game_list	fn-once	0x9601e8,0x960210	fixtures/room_entries.jsonl	—
 src/graphwar_lan_vbox.rs:1560	0x5005b0	graphwar_lan_vbox.rs	GraphwarLanVBox::update_game_list	registration	PlayerShowcase 的 on_text_change 注册	fixtures/room_entries.jsonl	C-23
-src/graphwar_level_manager.rs:1042	0x49eb90	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_2	closure	layout @ 2	fixtures/campaign_callbacks.tsv	—
-src/graphwar_level_manager.rs:1042	0x49f1c0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_2	closure	terrain @ 2	fixtures/campaign_callbacks.tsv	—
-src/graphwar_level_manager.rs:1138	0x49f510	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_4	method	0x49f9f3	fixtures/level_setup_anchors.tsv	—
-src/graphwar_level_manager.rs:1138	0x49fea0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_4	closure	layout @ 4	fixtures/campaign_callbacks.tsv	—
-src/graphwar_level_manager.rs:1186	0x4a04d0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_5	method	0x4a09eb	fixtures/level_setup_anchors.tsv	—
-src/graphwar_level_manager.rs:1186	0x4a0db0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_5	closure	layout @ 5	fixtures/campaign_callbacks.tsv	—
-src/graphwar_level_manager.rs:1228	0x4a1310	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_6	method	0x4a1835	fixtures/level_setup_anchors.tsv	—
-src/graphwar_level_manager.rs:1228	0x4a1cd0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_6	closure	layout @ 6	fixtures/campaign_callbacks.tsv	—
-src/graphwar_level_manager.rs:1276	0x4a2430	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_7	method	0x4a2913	fixtures/level_setup_anchors.tsv	—
-src/graphwar_level_manager.rs:1276	0x4a2dc0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_7	closure	layout @ 7	fixtures/campaign_callbacks.tsv	—
-src/graphwar_level_manager.rs:1324	0x4a33f0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_8	method	0x4a3940	fixtures/level_setup_anchors.tsv	—
-src/graphwar_level_manager.rs:1324	0x4a3df0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_8	closure	layout @ 8	fixtures/campaign_callbacks.tsv	—
-src/graphwar_level_manager.rs:1372	0x4a43a0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_9	method	0x4a48bb	fixtures/level_setup_anchors.tsv	—
-src/graphwar_level_manager.rs:1372	0x4a4c80	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_9	closure	layout @ 9	fixtures/campaign_callbacks.tsv	—
-src/graphwar_level_manager.rs:1525	0x4a5e80	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_12	closure	terrain @ 12	fixtures/campaign_callbacks.tsv	—
-src/graphwar_level_manager.rs:1525	0x4a6020	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_12	closure	layout @ 12	fixtures/campaign_callbacks.tsv	—
-src/graphwar_level_manager.rs:1631	0x4a6980	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_14	method	0x4a6f59	fixtures/level_setup_anchors.tsv	—
-src/graphwar_level_manager.rs:1631	0x4a73b0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_14	closure	layout @ 14	fixtures/campaign_callbacks.tsv	—
-src/graphwar_level_manager.rs:1679	0x4a78f0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_15	method	0x4a7ec6	fixtures/level_setup_anchors.tsv	—
-src/graphwar_level_manager.rs:1679	0x4a8320	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_15	closure	layout @ 15	fixtures/campaign_callbacks.tsv	—
-src/graphwar_level_manager.rs:1727	0x4a8860	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_16	method	0x4a8d30	fixtures/level_setup_anchors.tsv	—
-src/graphwar_level_manager.rs:1727	0x4a91b0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_16	closure	layout @ 16	fixtures/campaign_callbacks.tsv	—
-src/graphwar_level_manager.rs:1727	0x4a93e0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_16	closure	terrain @ 16	fixtures/campaign_callbacks.tsv	—
-src/graphwar_level_manager.rs:1772	0x4a94c0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_17	method	0x4a9a3f	fixtures/level_setup_anchors.tsv	—
-src/graphwar_level_manager.rs:1772	0x4a9f00	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_17	closure	layout @ 17	fixtures/campaign_callbacks.tsv	—
-src/graphwar_level_manager.rs:1823	0x4aa640	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_18	method	0x4aabcc	fixtures/level_setup_anchors.tsv	—
-src/graphwar_level_manager.rs:1823	0x4aafc0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_18	closure	layout @ 18	fixtures/campaign_callbacks.tsv	—
-src/graphwar_level_manager.rs:1868	0x4ab500	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_19	method	0x4abaea	fixtures/level_setup_anchors.tsv	—
-src/graphwar_level_manager.rs:1868	0x4abf00	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_19	closure	layout @ 19	fixtures/campaign_callbacks.tsv	—
-src/graphwar_level_manager.rs:1916	0x4ac440	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_20	method	0x4aca2a	fixtures/level_setup_anchors.tsv	—
-src/graphwar_level_manager.rs:1916	0x4ace40	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_20	closure	layout @ 20	fixtures/campaign_callbacks.tsv	—
-src/graphwar_level_manager.rs:947	0x49e570	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_0	closure	terrain @ 0	fixtures/campaign_callbacks.tsv	—
-src/graphwar_level_manager.rs:947	0x49e650	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_0	closure	layout @ 0	fixtures/campaign_callbacks.tsv	—
-src/graphwar_level_manager.rs:993	0x49e880	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_1	closure	layout @ 1	fixtures/campaign_callbacks.tsv	—
-src/graphwar_level_manager.rs:993	0x49eab0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_1	closure	terrain @ 1	fixtures/campaign_callbacks.tsv	—
+src/graphwar_level_manager.rs:1028	0x49eb90	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_2	closure	layout @ 2	fixtures/campaign_callbacks.tsv	—
+src/graphwar_level_manager.rs:1028	0x49f1c0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_2	closure	terrain @ 2	fixtures/campaign_callbacks.tsv	—
+src/graphwar_level_manager.rs:1124	0x49f510	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_4	method	0x49f9f3	fixtures/level_setup_anchors.tsv	—
+src/graphwar_level_manager.rs:1124	0x49fea0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_4	closure	layout @ 4	fixtures/campaign_callbacks.tsv	—
+src/graphwar_level_manager.rs:1172	0x4a04d0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_5	method	0x4a09eb	fixtures/level_setup_anchors.tsv	—
+src/graphwar_level_manager.rs:1172	0x4a0db0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_5	closure	layout @ 5	fixtures/campaign_callbacks.tsv	—
+src/graphwar_level_manager.rs:1214	0x4a1310	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_6	method	0x4a1835	fixtures/level_setup_anchors.tsv	—
+src/graphwar_level_manager.rs:1214	0x4a1cd0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_6	closure	layout @ 6	fixtures/campaign_callbacks.tsv	—
+src/graphwar_level_manager.rs:1262	0x4a2430	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_7	method	0x4a2913	fixtures/level_setup_anchors.tsv	—
+src/graphwar_level_manager.rs:1262	0x4a2dc0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_7	closure	layout @ 7	fixtures/campaign_callbacks.tsv	—
+src/graphwar_level_manager.rs:1310	0x4a33f0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_8	method	0x4a3940	fixtures/level_setup_anchors.tsv	—
+src/graphwar_level_manager.rs:1310	0x4a3df0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_8	closure	layout @ 8	fixtures/campaign_callbacks.tsv	—
+src/graphwar_level_manager.rs:1358	0x4a43a0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_9	method	0x4a48bb	fixtures/level_setup_anchors.tsv	—
+src/graphwar_level_manager.rs:1358	0x4a4c80	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_9	closure	layout @ 9	fixtures/campaign_callbacks.tsv	—
+src/graphwar_level_manager.rs:1511	0x4a5e80	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_12	closure	terrain @ 12	fixtures/campaign_callbacks.tsv	—
+src/graphwar_level_manager.rs:1511	0x4a6020	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_12	closure	layout @ 12	fixtures/campaign_callbacks.tsv	—
+src/graphwar_level_manager.rs:1617	0x4a6980	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_14	method	0x4a6f59	fixtures/level_setup_anchors.tsv	—
+src/graphwar_level_manager.rs:1617	0x4a73b0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_14	closure	layout @ 14	fixtures/campaign_callbacks.tsv	—
+src/graphwar_level_manager.rs:1665	0x4a78f0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_15	method	0x4a7ec6	fixtures/level_setup_anchors.tsv	—
+src/graphwar_level_manager.rs:1665	0x4a8320	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_15	closure	layout @ 15	fixtures/campaign_callbacks.tsv	—
+src/graphwar_level_manager.rs:1713	0x4a8860	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_16	method	0x4a8d30	fixtures/level_setup_anchors.tsv	—
+src/graphwar_level_manager.rs:1713	0x4a91b0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_16	closure	layout @ 16	fixtures/campaign_callbacks.tsv	—
+src/graphwar_level_manager.rs:1713	0x4a93e0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_16	closure	terrain @ 16	fixtures/campaign_callbacks.tsv	—
+src/graphwar_level_manager.rs:1758	0x4a94c0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_17	method	0x4a9a3f	fixtures/level_setup_anchors.tsv	—
+src/graphwar_level_manager.rs:1758	0x4a9f00	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_17	closure	layout @ 17	fixtures/campaign_callbacks.tsv	—
+src/graphwar_level_manager.rs:1809	0x4aa640	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_18	method	0x4aabcc	fixtures/level_setup_anchors.tsv	—
+src/graphwar_level_manager.rs:1809	0x4aafc0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_18	closure	layout @ 18	fixtures/campaign_callbacks.tsv	—
+src/graphwar_level_manager.rs:1854	0x4ab500	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_19	method	0x4abaea	fixtures/level_setup_anchors.tsv	—
+src/graphwar_level_manager.rs:1854	0x4abf00	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_19	closure	layout @ 19	fixtures/campaign_callbacks.tsv	—
+src/graphwar_level_manager.rs:1902	0x4ac440	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_20	method	0x4aca2a	fixtures/level_setup_anchors.tsv	—
+src/graphwar_level_manager.rs:1902	0x4ace40	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_20	closure	layout @ 20	fixtures/campaign_callbacks.tsv	—
+src/graphwar_level_manager.rs:933	0x49e570	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_0	closure	terrain @ 0	fixtures/campaign_callbacks.tsv	—
+src/graphwar_level_manager.rs:933	0x49e650	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_0	closure	layout @ 0	fixtures/campaign_callbacks.tsv	—
+src/graphwar_level_manager.rs:979	0x49e880	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_1	closure	layout @ 1	fixtures/campaign_callbacks.tsv	—
+src/graphwar_level_manager.rs:979	0x49eab0	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_1	closure	terrain @ 1	fixtures/campaign_callbacks.tsv	—
 src/graphwar_module_container.rs:609	0x46c5a0	graphwar_module_container.rs	GraphwarModuleContainer::get_module_wk	generic	GraphwarComputerPlayerManager	fixtures/gap_modcontainer.tsv	—
 src/graphwar_module_container.rs:609	0x46c7c0	graphwar_module_container.rs	GraphwarModuleContainer::get_module_wk	generic	GraphwarGameStateManager	fixtures/gap_modcontainer.tsv	—
 src/graphwar_module_container.rs:609	0x46c9e0	graphwar_module_container.rs	GraphwarModuleContainer::get_module_wk	generic	GraphwarPlanePosManager	fixtures/gap_modcontainer.tsv	—
