@@ -22,6 +22,7 @@ from setup_request_oracle import Requests
 OUT = ROOT / 'fixtures/button_callbacks.tsv'
 NODE = 'graphwar_root_node', 'GraphwarRootNode', 'ready'
 GENERAL = 'button_manager', 'ButtonManager', 'new'
+REPLAY = 'graphwar_replay_control', 'GraphwarReplayScreenControl', 'update_replay_list'
 KEYPAD = 'function_button_manager', 'FunctionButtonManager', 'new'
 SETUP = 'graphwar_setup_control', 'GraphwarSetupControl', 'ready'
 ENTRY = 'graphwar_setup_control', 'GraphwarSetupControl', 'connect_entry_buttons'
@@ -141,6 +142,9 @@ def mac_tables(m, rows, *, events=False):
     locations = {}
     for key in dict.fromkeys(r[0] for r in rows):
         outer = method_name(key)
+        if key == REPLAY:
+            # update_replay_list is inlined into process in the supplied images.
+            outer = method_name((*key[:2], 'process'))
         if key == GENERAL and outer not in m.names:
             outer = method_name(NODE)
         pc = m.one(outer)

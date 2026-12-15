@@ -35,6 +35,7 @@ pub trait ReplayScreenHost: ReplayFiles {
     fn instantiate_replay_row(
         &mut self,
         container: &mut Self::Container,
+        file_name: &str,
         selection: ReplaySelection,
     ) -> Self::Node;
     fn set_replay_name(&mut self, row: &Self::Node, text: &str);
@@ -167,7 +168,8 @@ pub mod godot_host {
         fn instantiate_replay_row(
             &mut self,
             container: &mut Self::Container,
-            selection: ReplaySelection,
+            file_name: &str,
+            mut selection: ReplaySelection,
         ) -> Self::Node {
             let mut row = ResourceLoader::singleton()
                 .load(ENTRY_SCENE)
@@ -176,21 +178,21 @@ pub mod godot_host {
                 .instantiate()
                 .expect("instantiate replay_entry");
             let mut directory = self.directory.clone();
-            let full_path = directory.path(&selection.file_name);
+            let full_path = directory.path(file_name);
             row.set_meta(
                 "replay_path",
                 &GString::from(full_path.as_str()).to_variant(),
             );
             row.set_meta(
                 "replay_file",
-                &GString::from(selection.file_name.as_str()).to_variant(),
+                &GString::from(file_name).to_variant(),
             );
             container.add_child(&row);
             let path_tx = self.selected_path_tx.clone();
             child::<GraphwarButton>(&row, PLAY_REPLAY_BUTTON)
                 .bind_mut()
                 .push_subscriber(Box::new(move |_text| {
-                    if selection.play_replay_clicked(&mut directory) {
+                    if selection(&mut directory) {
                         let _ = path_tx.send(full_path.clone());
                     }
                 }));

@@ -103,6 +103,7 @@ COV = os.path.join(ROOT, "fixtures", "function_coverage.tsv")
 FULL_NA = os.path.join(ROOT, "fixtures", "na_ledger_full.tsv")
 ENTRIES = os.path.join(ROOT, "fixtures", "global_triage_entries.tsv")
 QUERIES = os.path.join(ROOT, "fixtures", "owner_queries.tsv")
+REPLAY_CALLBACK = os.path.join(ROOT, "fixtures", "replay_callback.tsv")
 
 # ---------------------------------------------------------------------------
 # 预注册常量（写死；改这里必须同时改 fixtures/global_triage_plan.txt）
@@ -853,7 +854,7 @@ def observed_entries(ctx, starts, cov):
     for row in read_tsv(DENOM_TSV):
         android[row["android_addr"]].append(row)
     entries = read_tsv(ENTRIES, False)
-    if len(entries) != 70 or len({r["android"] for r in entries}) != len(entries):
+    if len(entries) != 72 or len({r["android"] for r in entries}) != len(entries):
         raise ValueError("直接调用输入表缺项或重复，新增入口须同步登记执行证据")
     drawers = fc.drawer_callbacks()
     out, files = {}, {}
@@ -945,6 +946,10 @@ def observed_entries(ctx, starts, cov):
     if set(events).intersection(out):
         raise ValueError("绘制回调与其它 L6 证据重叠")
     out.update(events)
+    replay = replay_entries(ctx, starts, cov, android, read_tsv(REPLAY_CALLBACK, False))
+    if set(replay).intersection(out):
+        raise ValueError("回放按钮与其它 L6 证据重叠")
+    out.update(replay)
     query = ownership_collector(ctx, read_tsv(QUERIES))
     if 0x3bf230 in out or 0x3bf230 not in starts or 0x3bf230 in cov or 0x455660 not in out:
         raise ValueError("归属表查询与现有入口冲突")
@@ -1044,6 +1049,35 @@ def drawer_entries(ctx, starts, cov, android, entries):
                            evid="观测 见 fixtures/drawer_callbacks.tsv，" + info)
     if set(out) != {0x4b8210, 0x4b8010, 0x4d8e30, 0x4d94f0, 0x500470, 0x4fffb0}:
         raise ValueError("绘制回调表外入口集合不符")
+    return out
+
+
+def replay_entries(ctx, starts, cov, android, entries):
+    """update_replay_list is nested in the process range. Its button has two distinct code slots."""
+    if len(entries) != 1:
+        raise ValueError("回放按钮表应只有一行")
+    item = entries[0]
+    calls, rips, _ = ctx.index()
+    parent, caller, vt, once, body, sites, pairs = callback_slots(ctx, rips, android, item)
+    process = "graphwar_replay_control::GraphwarReplayScreenControl::process"
+    outer = android.get(item["android_caller"], [])
+    if (len(outer) != 1 or outer[0]["form"] != "business" or outer[0]["src_fn_group"] != process
+            or cov.get(caller, {}).get("name", "").replace(".rs::", "::") != process
+            or parent != process.removesuffix("process") + "update_replay_list"
+            or (item["consumer"], item["ordinal"]) != ("PlayReplayButton", "0")
+            or pairs != ["—(L空)"] or vt != 0x95f150 or sorted(sites) != [0x4c7cce, 0x4c8ebc]
+            or set(calls.get(body, ())) != {0x4d9147}
+            or ctx.fde_extent(0x4d9147)[0] != once):
+        raise ValueError("回放列表闭包、安装点或消费入口不符")
+    out = {}
+    for pc, sub in ((body, "closure-in-fn"), (once, "vtable-shim")):
+        if pc not in starts or pc in cov or pc in T93_MANUAL_NA:
+            raise ValueError(f"{pc:#x} 回放入口与既有分类冲突")
+        name = parent + "::{{closure}}" + ("::call_once::{shim:vtable#0}" if pc == once else "")
+        out[pc] = dict(cls=CLS_OTHER, sub=sub, layer="L6-replay", name=name,
+                       module="src/" + item["module"] + ".rs", attributed="callback",
+                       evid="观测 0x4c7cce 安装 0x95f150，+24 消费入口 0x4d9140，"
+                            "+32 点击体 0x4c69a0。见 fixtures/replay_callback.tsv")
     return out
 
 
@@ -1361,6 +1395,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。\n")
         fh.write("# L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。\n")
         fh.write("# L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。\n")
+        fh.write("# L6-replay 为回放点击体和消费入口，见 replay_callback.tsv。\n")
         fh.write("# L6-drawer 为绘制事件的闭包体和消费适配入口，见 drawer_callbacks.tsv。\n")
         fh.write("# L6-once 为实测闭包表的消费入口，见 button_callbacks.tsv，按编译器适配入口单列。\n")
         fh.write("# L6-callback 为原版调用实参确认的表外闭包，归入父方法，见 campaign_callbacks.tsv。\n")
@@ -3312,6 +3347,9 @@ def cmd_write_diff(old_path, path=None):
             add("vtable-shim", a, n["evid"], "fixtures/button_callbacks.tsv")
         elif n["layer"] == "L6-collect":
             add("std-mono", a, n["evid"], "fixtures/owner_queries.tsv")
+        elif n["layer"] == "L6-replay":
+            add("callback" if n["sub"] == "closure-in-fn" else "vtable-shim",
+                a, n["evid"], "fixtures/replay_callback.tsv")
         elif n["layer"] == "L6-drawer":
             add("callback" if n["sub"] == "closure-in-fn" else "vtable-shim",
                 a, n["evid"], "fixtures/drawer_callbacks.tsv")

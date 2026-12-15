@@ -11,9 +11,9 @@
 //! |---|---|---|
 //! | `four_mode_buttons` | 四个按钮名 | **逐位**（`.rodata` 相邻字面量） |
 //! | `entry_scene_and_label` | `res://replay_entry.tscn` / `ReplayName` / `GameName` / `PlayReplayButton` / `ReplaysContainer` | **逐位** |
-//! | `update_clears_rows_and_queues_reversed_order` | `update` 释放旧行、清空并按 `games.iter().rev()` 压入 `VecDeque` | **逐位**（Linux `0x4c6cc0` / Win `0x180175f30` / arm64 `0x4caeec`） |
-//! | `play_replay_callback_reloads_and_sends_events` | `PlayReplayButton` 回调重读并发送到通道 | **逐位**（Linux `0x4c69a0` / Win `0x180175c20` / arm64 `0x4cac88`） |
-//! | `process_pops_one_replay_per_frame_on_main_thread` | `process` 主线程每帧只弹 1 份回放 | **逐位**（Linux `0x4c6f40` / Win `0x180176190` / arm64 `0x4cb138`） |
+//! | `update_clears_rows_and_queues_reversed_order` | `update` 释放旧行、清空并按 `games.iter().rev()` 压入 `VecDeque` | **观测**（Linux `0x4c6cc0` / Win `0x180175f30` / arm64 `0x4caeec`） |
+//! | `play_replay_callback_reloads_and_sends_events` | `PlayReplayButton` 回调重读并发送到通道 | **观测**（Linux `0x4c69a0` / Win `0x180175c20` / arm64 `0x4cac88`） |
+//! | `process_pops_one_replay_per_frame_on_main_thread` | `process` 主线程每帧只弹 1 份回放 | **观测**（Linux `0x4c6f40` / Win `0x180176190` / arm64 `0x4cb138`） |
 #![allow(dead_code)]
 
 use std::collections::HashMap;
@@ -70,11 +70,12 @@ impl ReplayScreenHost for MiniReplayHost {
     fn instantiate_replay_row(
         &mut self,
         container: &mut ReplayRowId,
+        file_name: &str,
         selection: ReplaySelection,
     ) -> ReplayRowId {
         assert_eq!(*container, [3, 4]);
         let row_id = [self.callbacks.len() as u64 + 10, 11];
-        let file_name = selection.file_name.clone();
+        let file_name = file_name.to_owned();
         self.callbacks.insert(file_name.clone(), selection);
         self.instantiated.push((row_id, file_name));
         row_id
@@ -177,9 +178,9 @@ fn play_replay_callback_reloads_and_sends_events() {
         ReplayProcessStep::Added { .. }
     ));
 
-    let tx = host.callbacks.get("1782642754").unwrap().clone();
+    let mut click = host.callbacks.remove("1782642754").unwrap();
     let loads_before = host.load_games_calls;
-    assert!(tx.play_replay_clicked(&mut host));
+    assert!(click(&mut host));
     assert_eq!(host.load_games_calls, loads_before + 1);
 
     let received = rx.try_recv().expect("PlayReplayButton 回调应发送事件流");

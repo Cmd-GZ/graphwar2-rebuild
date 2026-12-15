@@ -169,7 +169,8 @@ class Screen(ClientRuntime):
     def release(self, uc):
         assert self.rq(self.button + 72) == 1
         closure, vtable = struct.unpack('<2Q', self.rd(self.rq(self.button + 64), 16))
-        assert self.rq(vtable + 8) == 40
+        assert vtable == 0x95f150 and self.rq(vtable + 8) == 40
+        assert self.rq(vtable + 24) == 0x4d9140
         assert self.rq(vtable + 32) == 0x4c69a0
         assert self.rd(closure, 16) == self.rd(self.ctrl, 16)
         self.buttons[self.string(closure + 16)] = closure

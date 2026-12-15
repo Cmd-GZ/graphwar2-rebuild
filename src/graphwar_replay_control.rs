@@ -3,10 +3,10 @@
 //! 证据分级沿用仓库约定：**逐位** / **观测** / **推断** / **未知**。
 //! 地址一律写 **vaddr**（Ghidra = vaddr + `0x100000`）。
 //!
-//! ## 0. 对旧文档假说的否证（逐位，Linux + Windows 2.0.60 + arm64 三侧一致）
+//! ## 0. 回放列表控制流（观测，Linux、Windows、Android 2.0.60）
 //!
 //! 本模块早期曾推断「`update_replay_list` 是后台线程解析、`process` 按 60 tick/s 推进播放游标」。
-//! 三平台逐指令反汇编**彻底否证**了这两条假说：
+//! 三平台反汇编显示以下调用顺序。
 //!
 //! 1. **没有后台线程**：回放目录扫描与单份解析全部在**主线程**完成——`update` 把目录文件名
 //!    按**逆序**塞进 `pending_replays: VecDeque<String>`，`process` 每帧只 `pop_front()` **1 份**
@@ -17,14 +17,14 @@
 //!    每次点击时新建 `GraphwarReplayReader`、调用 `load_games()` + `load_game(file_name)`，再通过
 //!    `mpmc::Sender<Vec<EventInfo>>::send` 送回根节点。
 //!
-//! ## 1. 函数清单（4 个，逐位）
+//! ## 1. 入口清单（4 个，按控制流标注）
 //!
 //! | 函数 | arm64 vaddr / 字节 | x86 vaddr / 字节 | 职责 | 等级 |
 //! |---|---|---|---|---|
-//! | `new` | `0x4cadfc` / 240 | `0x4c6b40` / 373 + `Rc::new_cyclic_in` | 建 `mpmc` 通道、找 `ReplaysContainer`、返回 `(Rc<RefCell<Self>>, Receiver)` | 逐位 |
-//! | `update` | `0x4caeec` / 588 | `0x4c6cc0` | 对旧行 `queue_free` 并清空 `entries` → `load_games()` → 清空并**逆序**压入 `pending_replays` | 逐位 |
-//! | `update_replay_list::{{closure}}` | `0x4cac88` / 372 | `0x4c69a0` | `PlayReplayButton` 回调：重读该回放并 `send(Vec<EventInfo>)` | 逐位 |
-//! | `process` | `0x4cb138` / 6760 | `0x4c6f40` / 8784 | 主线程每帧弹 1 份回放 → 解析时间戳与 6 类元数据事件 → 建行并填 UI | 逐位 |
+//! | `new` | `0x4cadfc` / 240 | `0x4c6b40` / 373 + `Rc::new_cyclic_in` | 建 `mpmc` 通道、找 `ReplaysContainer`、返回 `(Rc<RefCell<Self>>, Receiver)` | 观测 |
+//! | `update` | `0x4caeec` / 588 | `0x4c6cc0` | 对旧行 `queue_free` 并清空 `entries` → `load_games()` → 清空并**逆序**压入 `pending_replays` | 观测 |
+//! | `update_replay_list::{{closure}}` | `0x4cac88` / 372 | `0x4c69a0` | `PlayReplayButton` 回调：重读该回放并 `send(Vec<EventInfo>)` | 观测 |
+//! | `process` | `0x4cb138` / 6760 | `0x4c6f40` / 8779 | 主线程每帧弹 1 份回放 → 解析时间戳与 6 类元数据事件 → 建行并填 UI | 观测 |
 //!
 //! ## 2. 发布版结构体布局（观测，`RcInner = 0xb8`，结构体本体 = `0xa0`）
 //!
@@ -211,24 +211,14 @@ fn replay_entry(file_name: String, events: impl IntoIterator<Item = EventInfo>) 
     info
 }
 
-/// 〔观测〕0x4c7c63 分配 40 字节，0x4c7cce 安装 vtable 0x95f150，
-/// +32 指向 0x4c69a0。显式命名原版匿名闭包捕获的两个字段。
-#[derive(Clone, Debug)]
-#[repr(C)]
-pub struct ReplaySelection {
-    replay_tx: Sender<LoadedGame>,
-    pub file_name: String,
-}
+/// 0x4c7c63 分配 40 字节，0x4c7cce 安装 vtable 0x95f150。
+/// 只捕获发送端和文件名。目录由场景边界传入，返回值供路径跟踪使用。
+pub type ReplaySelection = Box<dyn FnMut(&mut dyn ReplayFiles) -> bool>;
 
-impl ReplaySelection {
-    /// 0x4c69a0。每次都重新读目录和文件，即使目录里已无该名字仍打开并发送。
-    /// 0x4c6a01 的 send 失败分支直接释放返回的向量。
-    pub fn play_replay_clicked(&self, files: &mut impl ReplayFiles) -> bool {
-        let mut reader = GraphwarReplayReader::default();
-        reader.load_games(files.load_games());
-        let events = files.load_game(&reader, &self.file_name);
-        self.replay_tx.send(events).is_ok()
-    }
+#[repr(C)]
+struct ReplayCapture {
+    replay_tx: Sender<LoadedGame>,
+    file_name: String,
 }
 
 /// Linux 0x4c6b40 构造，0x4c6c50 调用 Rc::new_cyclic_in 单态化实例
@@ -259,8 +249,8 @@ const _: () = {
     assert!(offset_of!(Controller, root_node) == 128);
     assert!(offset_of!(Controller, replays_container) == 144);
     assert!(size_of::<(String, ReplayRowId)>() == 40);
-    assert!(size_of::<ReplaySelection>() == 40);
-    assert!(offset_of!(ReplaySelection, file_name) == 16);
+    assert!(size_of::<ReplayCapture>() == 40);
+    assert!(offset_of!(ReplayCapture, file_name) == 16);
     assert!(size_of::<ReplayEntryInfo>() == ENTRY_INFO_SIZE);
     assert!(offset_of!(ReplayEntryInfo, file_name) == 0);
     assert!(offset_of!(ReplayEntryInfo, replay_name) == 24);
@@ -334,6 +324,16 @@ impl<N: Clone, C> GraphwarReplayScreenControl<N, C> {
         let Some(file_name) = self.pending_replays.pop_front() else {
             return ReplayProcessStep::Idle;
         };
+        self.update_replay_list(host, file_name)
+    }
+
+    /// 〔观测〕Mac 八个切片的 update_replay_list::{closure#0} 和 Android
+    /// 0x4cac88 具名。Linux 的 0x4c6f40 已内联父方法，分界在取名后为推断。
+    fn update_replay_list(
+        &mut self,
+        host: &mut impl ReplayScreenHost<Node = N, Container = C>,
+        file_name: String,
+    ) -> ReplayProcessStep<N> {
         let events = host.load_game(&self.replay_reader, &file_name);
         let info = replay_entry(file_name.clone(), events);
         if info.game_name.is_empty() {
@@ -343,13 +343,20 @@ impl<N: Clone, C> GraphwarReplayScreenControl<N, C> {
             return ReplayProcessStep::SkippedDuplicate { file_name };
         }
 
-        let row = host.instantiate_replay_row(
-            &mut self.replays_container,
-            ReplaySelection {
-                replay_tx: self.replay_tx.clone(),
-                file_name: file_name.clone(),
-            },
-        );
+        let capture = ReplayCapture {
+            replay_tx: self.replay_tx.clone(),
+            file_name: file_name.clone(),
+        };
+        // 0x4c69a0。每次都重新读目录和文件，即使目录里已无该名字仍打开并发送。
+        // 0x4c6a01 的 send 失败分支直接释放返回的向量。
+        let selection: ReplaySelection = Box::new(move |files| {
+            let ReplayCapture { replay_tx, file_name } = &capture;
+            let mut reader = GraphwarReplayReader::default();
+            reader.load_games(files.load_games());
+            let events = files.load_game(&reader, file_name);
+            replay_tx.send(events).is_ok()
+        });
+        let row = host.instantiate_replay_row(&mut self.replays_container, &file_name, selection);
         self.entries.insert(file_name, row.clone());
         host.set_replay_name(&row, &info.replay_name);
         host.set_game_name(&row, &info.game_name);

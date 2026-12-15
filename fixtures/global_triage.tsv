@@ -5,6 +5,7 @@
 # L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。
 # L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。
 # L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。
+# L6-replay 为回放点击体和消费入口，见 replay_callback.tsv。
 # L6-drawer 为绘制事件的闭包体和消费适配入口，见 drawer_callbacks.tsv。
 # L6-once 为实测闭包表的消费入口，见 button_callbacks.tsv，按编译器适配入口单列。
 # L6-callback 为原版调用实参确认的表外闭包，归入父方法，见 campaign_callbacks.tsv。
@@ -2089,9 +2090,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4c5e60	graphwar_crash_reporter.rs::GraphwarCrashReporter::clear_report	0x140	0x132	src/graphwar_crash_reporter.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x4c5e60..0x4c5f92，Android 0x4ca340 GraphwarCrashReporter::clear_report，计于 0x4c5e60，执行见 tools/crash_report_oracle.py
 0x4c5fa0	graphwar_crash_reporter.rs::GraphwarCrashReporter::send_pending_report	0x580	0x575	src/graphwar_crash_reporter.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x4c5fa0..0x4c6515，Android 0x4ca444 GraphwarCrashReporter::send_pending_report，计于 0x4c5fa0，执行见 tools/crash_report_oracle.py
 0x4c6520	graphwar_crash_reporter.rs::GraphwarCrashReporter::resolve_default_address	0x480	0x480	src/graphwar_crash_reporter.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x4c6520..0x4c69a0，Android 0x4ca8b4 GraphwarCrashReporter::resolve_default_address，计于 0x4c6520，执行见 tools/crash_report_oracle.py
-0x4c69a0		0x1a0	0x197	—	—	na:gdext-glue	prop:gdext	L4-prop	1	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
-0x4c6b40		0x180	0x175	—	—	na:std-mono	prop:std	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
-0x4c6cc0		0x280	0x277	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem）⇒ gdext 侧产物
+0x4c69a0	graphwar_replay_control::GraphwarReplayScreenControl::update_replay_list::{{closure}}	0x1a0	0x197	src/graphwar_replay_control.rs	callback	na:other	closure-in-fn	L6-replay	1	1	观测 0x4c7cce 安装 0x95f150，+24 消费入口 0x4d9140，+32 点击体 0x4c69a0。见 fixtures/replay_callback.tsv
+0x4c6b40	graphwar_replay_control.rs::GraphwarReplayScreenControl::new	0x180	0x175	src/graphwar_replay_control.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x4c6b40..0x4c6cb5，Android 0x4cadfc GraphwarReplayScreenControl::new，计于 0x4c6b40，执行见 tools/replay_control_oracle.py
+0x4c6cc0	graphwar_replay_control.rs::GraphwarReplayScreenControl::update	0x280	0x277	src/graphwar_replay_control.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x4c6cc0..0x4c6f37，Android 0x4caeec GraphwarReplayScreenControl::update，计于 0x4c6cc0，执行见 tools/replay_control_oracle.py
 0x4c6f40	graphwar_replay_control.rs::GraphwarReplayScreenControl::process	0x2250	0x224b	src/graphwar_replay_control.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4c9190		0x6130	0x6122	—	—	real-missing	str-game	L3-str	1	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：res://unlock.svg
 0x4cf2c0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（GraphwarSetupControlreadyEntityDrawerprocessUpcast faile；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
@@ -2132,7 +2133,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4d8e30	graphwar_plane::GraphwarPlane::ready::{{closure}}::call_once::{shim:vtable#0}	0x1c0	0x1bf	src/graphwar_plane.rs	callback	na:other	vtable-shim	L6-drawer	0	2	观测 见 fixtures/drawer_callbacks.tsv，0x4b7a70 add_obstacle_event 引用 0x95e558，+24 消费入口 0x4d8e30，+32 闭包体 0x4b8210；0x4b7a70 destroy_obstacle_event 引用 0x95e580，+24 消费入口 0x4d8e30，+32 闭包体 0x4b8210
 0x4d8ff0	graphwar_setup_control::GraphwarSetupControl::ready::{{closure}}	0xef	0xf0	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4d90df		0x61	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4d9140		0x50	0x4c	—	—	na:gdext-glue	prop:gdext	L4-prop	0	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x4d9140	graphwar_replay_control::GraphwarReplayScreenControl::update_replay_list::{{closure}}::call_once::{shim:vtable#0}	0x50	0x4c	src/graphwar_replay_control.rs	callback	na:other	vtable-shim	L6-replay	0	1	观测 0x4c7cce 安装 0x95f150，+24 消费入口 0x4d9140，+32 点击体 0x4c69a0。见 fixtures/replay_callback.tsv
 0x4d9190		0x22	0x6c	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4d91b2		0x4e	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4d9200		0x6	0x6c	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了

@@ -89,6 +89,7 @@ struct FakeSetupHost {
     backend: Rc<RefCell<GraphwarBackend>>,
     requests: Vec<(&'static str, SetupButtonCallback)>,
     chat_line_clears: usize,
+    active_entries: Vec<(Team, u32)>,
     instantiated_entries: Vec<(Team, String, u32)>,
     freed_entries: Vec<(Team, u32)>,
     bound_entry_buttons: Vec<(Team, u32, EntryButtonKind)>,
@@ -144,6 +145,7 @@ impl Default for FakeSetupHost {
             backend: Rc::default(),
             requests: Vec::new(),
             chat_line_clears: 0,
+            active_entries: Vec::new(),
             instantiated_entries: Vec::new(),
             freed_entries: Vec::new(),
             bound_entry_buttons: Vec::new(),
@@ -255,11 +257,22 @@ impl SetupControlHost for FakeSetupHost {
         self.connection_addr
     }
     fn instantiate_entry(&mut self, team: Team, scene_path: &str, player_id: u32) {
+        assert!(!self.has_entry(team, player_id));
+        self.active_entries.push((team, player_id));
         self.instantiated_entries
             .push((team, scene_path.to_owned(), player_id));
     }
-    fn queue_free_entry(&mut self, team: Team, player_id: u32) {
-        self.freed_entries.push((team, player_id));
+    fn retain_entries(&mut self, team: Team, mut keep: impl FnMut(u32) -> bool) {
+        self.active_entries.retain(|&(entry_team, id)| {
+            if team != entry_team || keep(id) {
+                return true;
+            }
+            self.freed_entries.push((team, id));
+            false
+        });
+    }
+    fn has_entry(&self, team: Team, player_id: u32) -> bool {
+        self.active_entries.contains(&(team, player_id))
     }
     fn entry_soldier_slot_count(&self, _team: Team, _player_id: u32) -> usize {
         5

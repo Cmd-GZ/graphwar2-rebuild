@@ -8,6 +8,8 @@ refresh. Stop at the first leader query, outside the row loop.
 """
 import struct
 
+from unicorn import x86_const as x86
+
 from linux_oracle import ROOT, fixture_mode, jsonl
 from setup_control_oracle import Setup, DI, SI, DX, CX, R8
 
@@ -190,9 +192,81 @@ class RowsComplete(Exception):
     pass
 
 
+class RetainRows(Rows):
+    """Check both per-team retain closures, including PM misses, before repopulation."""
+    def __init__(self):
+        super().__init__()
+        registry = {self.types[add][0]: rc for _, add, _, rc in self.registry}
+        self.players = registry['GraphwarPlayerManager']
+        self.teams = registry['GraphwarTeamManager']
+        for pc in (0x4d33a8, 0x4d3419, 0x4d3538, 0x4d3739, 0x4d35ea, 0x4d37fa,
+                   0x4d35ef, 0x4d37ff, 0x4d3929, 0x4d3983, 0x4d3acd):
+            self.trace(pc, self.visit)
+
+    def visit(self, uc, pc):
+        refs = self.rq(self.players + 16), self.rq(self.teams + 16)
+        if pc in (0x4d33a8, 0x4d3929):
+            assert refs == (0, 0)
+            self.seen.append(pc)
+            if pc == 0x4d33a8:
+                self.ids = [self.u32(a) for a in self.buckets(self.players + 48, 8)]
+                self.old = [(team, self.u32(p)) for team, offset in enumerate((0x170, 0x1a0))
+                            for p in self.buckets(self.scene + offset, 24)]
+            else:
+                assert self.probed == self.old
+                assert self.queried == [key for key in self.old if key[1] in self.ids]
+                assert self.changes == self.expected_frees
+            return
+        if pc in (0x4d3419, 0x4d3983):
+            assert refs == (1, 0)
+            self.seen.append(pc)
+            return
+        assert refs == (1, 1)
+        if pc == 0x4d3acd:
+            self.scanned.append(uc.reg_read(x86.UC_X86_REG_ESI))
+            return
+        team = int(pc in (0x4d3739, 0x4d37fa, 0x4d37ff))
+        pid = uc.reg_read(x86.UC_X86_REG_EBX)
+        if pc in (0x4d3538, 0x4d3739):
+            self.probed.append((team, pid))
+            if pid not in self.ids:
+                self.expected_frees.append(['free', team, pid])
+        elif pc in (0x4d35ea, 0x4d37fa):
+            assert pid == uc.reg_read(x86.UC_X86_REG_ESI)
+            self.queried.append((team, pid))
+        elif uc.reg_read(x86.UC_X86_REG_AL) != team:
+            self.expected_frees.append(['free', team, pid])
+
+    def step(self, *events):
+        self.seen, self.probed, self.queried, self.expected_frees, self.scanned = [], [], [], [], []
+        row = super().step(*events)
+        assert self.seen == [0x4d33a8, 0x4d3419, 0x4d3929, 0x4d3983]
+        assert self.scanned == self.ids
+        return row
+
+
+def mixed_rows():
+    # More than one row in both maps. Check cross-team moves, a missing key in
+    # each map and a player whose TeamInfo arrives a frame later.
+    g = RetainRows()
+    def player(pid):
+        return {'PlayerInfo': dict(player_id=pid, connection_id=pid + 17)}
+
+    def team(pid, index):
+        return {'TeamInfo': dict(entity_id=pid, team=f'Team{index + 1}')}
+
+    g.step(*(e for i in range(1, 7) for e in (player(i), team(i, i % 2))))
+    g.step(team(1, 0), team(2, 1), {'EntityRemoved': dict(entity_id=3)},
+           {'EntityRemoved': dict(entity_id=4)}, player(7))
+    assert set(g.rows.values()) == {(0, 1), (1, 2), (1, 5), (0, 6)}
+    assert len(g.expected_frees) == 4 and len(g.queried) == 4
+    assert g.step(team(7, 1))['changes'] == [['add', 1, 7]]
+    assert g.step()['changes'] == []
+
+
 def frames():
     p, b = 72304, 72314
-    x = Rows()
+    x = RetainRows()
     yield x.step({'PlayerInfo': dict(player_id=p, connection_id=32)})
     yield x.step({'TeamInfo': dict(entity_id=p, team='Team2')})
     yield x.step(*[{'SoldierInfo': dict(soldier_id=p + i, player_id=p)} for i in (1, 2)])
@@ -224,6 +298,7 @@ def frames():
 
 def main():
     write = fixture_mode(__doc__)
+    mixed_rows()
     rows = list(frames())
     jsonl(ROOT / 'fixtures/setup_rows_truth.jsonl', rows, write)
 

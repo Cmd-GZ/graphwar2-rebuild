@@ -186,3 +186,25 @@ python3 tools/test_macos_history.py
 .reference/venv/bin/python tools/soldier_manager_oracle.py --check
 .reference/venv/bin/python tools/client_connection_oracle.py --check
 ```
+
+## 8. 从闭包实参找父方法
+
+〔观测〕在四版、八个 Mach-O 切片的全部 Rust v0 路径中检索完整的 `<graphwarrust::模块::类型>::方法::{closure#序号}`。例如准备页清理旧玩家的两个闭包都作为 `HashMap<u32, Gd<Control>>::retain` 的类型实参出现。只看以本项目开头的路径会漏掉它们。
+
+[闭包父方法表](../fixtures/macos_closure_parents.tsv)按模块、类型、方法去重。2.0.53、54、57、60 双架构各有 112、112、117、117 个键。四版并集为 123 个键、185 个带序号的组合，涉及 391 条不同的规范化外层路径。
+
+| 最直接的证据 | 父方法键数 | 可以读到什么 |
+|---|---:|---|
+| `method` | 69 | 至少一个切片另有对应的方法路径 |
+| `closure` | 36 | 闭包本身具名，未检出完整方法入口 |
+| `nested` | 18 | 只在其他符号里看到闭包所属方法 |
+
+表格各列用 `序号:地址` 记录**含该引用的外层符号**。一个地址可以有多个别名，一个闭包也能进多个实例。它不能直接用作父方法的断点。索引没有穷尽 trait 实现、自由函数或带额外泛型路径段的闭包。此表与 §6–7 的项目路径表、Android 源码组和 Linux 起点表分别计数。`--source` 仅检查对应文件有无同类型、同名、带函数体的定义，结果随工作树变化。
+
+[调用点表](../fixtures/macos_retain.tsv)另从 32 个 `process` 入口逐段解码，核对 84 个直接 `call` / `bl` 的目标、容器类型、父方法和序号。按地址顺序列出可能分属不同分支的调用。ARM64 未检出 `EffectDrawer::remove_expired_effects` 对应的独立 `retain` 直接调用，不能据此判断运行时缺少清理。准备页和回放点击的 Linux 行为见[验证 §75](06-verification.md#75-清理旧玩家行与回放列表点击)。
+
+```bash
+python3 tools/macos_closures.py --check --source
+python3 tools/test_macos_closures.py
+.reference/venv/bin/python tools/macos_retain.py --check
+```

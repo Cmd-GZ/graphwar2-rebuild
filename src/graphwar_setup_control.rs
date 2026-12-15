@@ -1940,6 +1940,36 @@ pub fn soldier_slot_visibility(
 pub use SetupControlCore as GraphwarSetupControl;
 
 impl GraphwarSetupControl {
+    /// 两个 HashMap<u32, Gd<Control>>::retain 闭包名见 macos_closure_parents.tsv。
+    /// Linux 0x4d33a8..0x4d38d7 先检查玩家是否还在，命中后才查其队伍。
+    fn remove_old_players<H: SetupControlHost>(host: &mut H) {
+        use crate::graphwar_player_manager::GraphwarPlayerManager;
+        use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
+
+        let backend = host.setup_backend().clone();
+        let backend = backend.borrow();
+        let Some(client) = &backend.client else {
+            // 仅供无客户端的离线视图使用。
+            let active: std::collections::HashMap<_, _> = host.all_players().into_iter()
+                .filter_map(|(id, _)| host.player_team(id).map(|team| (id, team)))
+                .collect();
+            for team in [Team::One, Team::Two] {
+                host.retain_entries(team, |id| active.get(&id) == Some(&team));
+            }
+            return;
+        };
+        let players = client.get_module::<GraphwarPlayerManager>();
+        let players = players.borrow();
+        let teams = client.get_module::<GraphwarTeamManager>();
+        let teams = teams.borrow();
+        host.retain_entries(Team::One, |id| {
+            players.players.contains_key(&id) && teams.get_team(id) == Some(GraphwarTeam::Team1)
+        });
+        host.retain_entries(Team::Two, |id| {
+            players.players.contains_key(&id) && teams.get_team(id) == Some(GraphwarTeam::Team2)
+        });
+    }
+
     /// Linux 0x4c2b90。参数为游戏客户端，+0x40 是模块容器。准备页在更新
     /// 列表按钮和房名输入框时各调用一次（0x4d449d / 0x4d4d30）。
     pub fn is_leader_local(client: &crate::graphwar_game_client::GraphwarGameClient) -> bool {
@@ -2126,8 +2156,9 @@ pub trait SetupControlHost {
     /// 实例化玩家行并加入对应队伍容器（`Team1Container` / `Team2Container`）。
     fn instantiate_entry(&mut self, team: Team, scene_path: &str, player_id: u32);
 
-    /// 对过期或换队的玩家行调用 `Node::queue_free()`。
-    fn queue_free_entry(&mut self, team: Team, player_id: u32);
+    /// 遍历此队的实际行表。不保留的行在移除前调用 queue_free。
+    fn retain_entries(&mut self, team: Team, keep: impl FnMut(u32) -> bool);
+    fn has_entry(&self, team: Team, player_id: u32) -> bool;
 
     /// 玩家行内 `SoldierIconContainer.get_children().len()`。
     fn entry_soldier_slot_count(&self, team: Team, player_id: u32) -> usize;
@@ -2231,8 +2262,6 @@ pub trait SetupControlHost {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetupControlCore {
     pub bound_nodes: SetupBoundNodes,
-    pub team1_entries: std::collections::BTreeSet<u32>,
-    pub team2_entries: std::collections::BTreeSet<u32>,
     pub chat_messages: Vec<ChatMessageEntry>,
     pub prev_axis_mode: AxisMode,
     pub prev_function_mode: FunctionMode,
@@ -2256,8 +2285,6 @@ impl SetupControlCore {
     pub fn new() -> Self {
         Self {
             bound_nodes: SetupBoundNodes::default(),
-            team1_entries: std::collections::BTreeSet::new(),
-            team2_entries: std::collections::BTreeSet::new(),
             chat_messages: Vec::new(),
             prev_axis_mode: AxisMode::EveryUnit,
             prev_function_mode: FunctionMode::NormalFunction,
@@ -2569,40 +2596,15 @@ impl SetupControlCore {
     pub fn process<H: SetupControlHost>(&mut self, host: &mut H) {
         if host.has_game_client() {
             if host.is_visible_in_tree() {
-                let players = host.all_players();
-                let active_ids: std::collections::BTreeSet<u32> =
-                    players.iter().map(|&(pid, _)| pid).collect();
-
-                // 1. 清理过期或换队的 Team1 / Team2 玩家行
-                let stale_t1: Vec<u32> = self
-                    .team1_entries
-                    .iter()
-                    .copied()
-                    .filter(|&pid| !active_ids.contains(&pid) || host.player_team(pid) != Some(Team::One))
-                    .collect();
-                for pid in stale_t1 {
-                    host.queue_free_entry(Team::One, pid);
-                    self.team1_entries.remove(&pid);
-                }
-
-                let stale_t2: Vec<u32> = self
-                    .team2_entries
-                    .iter()
-                    .copied()
-                    .filter(|&pid| !active_ids.contains(&pid) || host.player_team(pid) != Some(Team::Two))
-                    .collect();
-                for pid in stale_t2 {
-                    host.queue_free_entry(Team::Two, pid);
-                    self.team2_entries.remove(&pid);
-                }
+                // 1. 两队旧行全部处理完，再重新读取玩家表。
+                GraphwarSetupControl::remove_old_players(host);
 
                 // 2. 同步或新建两队玩家行
-                for &(pid, _conn) in &players {
+                for (pid, _) in host.all_players() {
                     match host.player_team(pid) {
                         Some(Team::One) => {
-                            if !self.team1_entries.contains(&pid) {
+                            if !host.has_entry(Team::One, pid) {
                                 host.instantiate_entry(Team::One, TEAM1_ENTRY_SCENE_PATH, pid);
-                                self.team1_entries.insert(pid);
                                 self.connect_entry_buttons(host, Team::One, pid);
                             }
                             self.update_soldiers(host, Team::One, pid);
@@ -2610,9 +2612,8 @@ impl SetupControlCore {
                             self.update_rank(host, Team::One, pid);
                         }
                         Some(Team::Two) => {
-                            if !self.team2_entries.contains(&pid) {
+                            if !host.has_entry(Team::Two, pid) {
                                 host.instantiate_entry(Team::Two, TEAM2_ENTRY_SCENE_PATH, pid);
-                                self.team2_entries.insert(pid);
                                 self.connect_entry_buttons(host, Team::Two, pid);
                             }
                             self.update_soldiers(host, Team::Two, pid);
@@ -3792,7 +3793,7 @@ pub mod godot_host {
         BaseButton, Button, CanvasItem, Control, FileAccess, Label, LineEdit, Node, PackedScene,
         HBoxContainer, ResourceLoader, RichTextLabel, Texture2D, TextureRect, VBoxContainer,
     };
-    use godot::obj::{Gd, NewAlloc, Singleton};
+    use godot::obj::{Gd, Singleton};
     use godot::prelude::ToGodot;
 
     use super::{
@@ -4031,15 +4032,15 @@ pub mod godot_host {
         Ok(IpAddr::V4(Ipv4Addr::LOCALHOST))
     }
 
-    fn find_typed<T>(root: &Gd<Node>, name: &str) -> Option<Gd<T>>
+    fn find_typed<T>(root: &Gd<impl godot::obj::Inherits<Node>>, name: &str) -> Option<Gd<T>>
     where
         T: godot::obj::Inherits<Node>,
     {
-        GraphwarNodes::get_node_by_name_rec::<T>(root.clone(), name)
+        GraphwarNodes::get_node_by_name_rec::<T>(root.clone().upcast::<Node>(), name)
     }
 
     // 0x3acb00 查找图标时先获取 Control，然后由贴图操作要求 TextureRect。
-    fn find_icon(root: &Gd<Node>, name: &str) -> Option<Gd<TextureRect>> {
+    fn find_icon(root: &Gd<impl godot::obj::Inherits<Node>>, name: &str) -> Option<Gd<TextureRect>> {
         find_typed::<Control>(root, name)?.try_cast().ok()
     }
 
@@ -4088,8 +4089,8 @@ pub mod godot_host {
         nodes: &'a mut GodotSetupSceneNodes,
         setup_node: &'a Gd<GraphwarSetupControl>,
         texture_loader: &'a Rc<RefCell<GodotTextureLoader>>,
-        team1_rows: &'a mut HashMap<u32, Gd<Node>>,
-        team2_rows: &'a mut HashMap<u32, Gd<Node>>,
+        team1_rows: &'a mut HashMap<u32, Gd<Control>>,
+        team2_rows: &'a mut HashMap<u32, Gd<Control>>,
     }
 
     struct LiveSetupState {
@@ -4111,14 +4112,14 @@ pub mod godot_host {
     }
 
     impl LiveSetupAdapter<'_> {
-        fn row_map(&self, team: Team) -> &HashMap<u32, Gd<Node>> {
+        fn row_map(&self, team: Team) -> &HashMap<u32, Gd<Control>> {
             match team {
                 Team::One => self.team1_rows,
                 Team::Two => self.team2_rows,
             }
         }
 
-        fn row_map_mut(&mut self, team: Team) -> &mut HashMap<u32, Gd<Node>> {
+        fn row_map_mut(&mut self, team: Team) -> &mut HashMap<u32, Gd<Control>> {
             match team {
                 Team::One => self.team1_rows,
                 Team::Two => self.team2_rows,
@@ -4237,6 +4238,10 @@ pub mod godot_host {
         }
 
         fn all_players(&self) -> Vec<(u32, u32)> {
+            if let Some(client) = self.backend.borrow().client.as_ref() {
+                let players = client.get_module::<crate::graphwar_player_manager::GraphwarPlayerManager>();
+                return players.borrow().players.iter().map(|(&id, &conn)| (id, conn)).collect();
+            }
             self.state
                 .players
                 .iter()
@@ -4358,7 +4363,8 @@ pub mod godot_host {
                 .load(&GString::from(scene_path))
                 .and_then(|res| res.try_cast::<PackedScene>().ok())
                 .and_then(|scene| scene.instantiate())
-                .unwrap_or_else(|| Control::new_alloc().upcast::<Node>());
+                .expect("missing player entry scene")
+                .cast::<Control>();
             let container = match team {
                 Team::One => self.nodes.team1_container.as_mut(),
                 Team::Two => self.nodes.team2_container.as_mut(),
@@ -4369,10 +4375,18 @@ pub mod godot_host {
             self.row_map_mut(team).insert(player_id, row);
         }
 
-        fn queue_free_entry(&mut self, team: Team, player_id: u32) {
-            if let Some(mut row) = self.row_map_mut(team).remove(&player_id) {
-                row.queue_free();
-            }
+        fn retain_entries(&mut self, team: Team, mut keep: impl FnMut(u32) -> bool) {
+            self.row_map_mut(team).retain(|&id, row| {
+                let kept = keep(id);
+                if !kept {
+                    row.queue_free();
+                }
+                kept
+            });
+        }
+
+        fn has_entry(&self, team: Team, player_id: u32) -> bool {
+            self.row_map(team).contains_key(&player_id)
         }
 
         fn entry_soldier_slot_count(&self, team: Team, player_id: u32) -> usize {
@@ -4585,8 +4599,8 @@ pub mod godot_host {
         setup_node: Gd<GraphwarSetupControl>,
         texture_loader: Rc<RefCell<GodotTextureLoader>>,
         player_config: Rc<RefCell<GraphwarPlayerConfig>>,
-        team1_rows: HashMap<u32, Gd<Node>>,
-        team2_rows: HashMap<u32, Gd<Node>>,
+        team1_rows: HashMap<u32, Gd<Control>>,
+        team2_rows: HashMap<u32, Gd<Control>>,
         state: LiveSetupState,
     }
 
@@ -4816,8 +4830,6 @@ pub mod godot_host {
             }
             let mut node = self.setup_node.bind_mut();
             let core = node.core_mut();
-            core.team1_entries.clear();
-            core.team2_entries.clear();
             core.prev_is_leader_local = None;
         }
 

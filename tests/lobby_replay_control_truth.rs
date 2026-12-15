@@ -661,12 +661,13 @@ impl ReplayScreenHost for RecordingReplayHost {
     fn instantiate_replay_row(
         &mut self,
         container: &mut ReplayRowId,
+        file_name: &str,
         selection: ReplaySelection,
     ) -> ReplayRowId {
         assert_eq!(*container, [3, 4]);
         let row_id = [self.callbacks.len() as u64 + 10, 11];
-        let file_name = selection.file_name.clone();
-        self.callbacks.insert(file_name.clone(), selection);
+        assert_eq!(std::mem::size_of_val(&*selection), 40);
+        self.callbacks.insert(file_name.to_owned(), selection);
         self.rows.insert(
             row_id,
             RecordedReplayRow {
@@ -1093,9 +1094,9 @@ fn replay_control_time_mode_button_and_turn_limit_override_and_play_callback() {
     assert_eq!(preset_host.rows[&row_preset].time_mode_text, "PRESET");
 
     // 子用例：点击 PlayReplayButton 回调
-    let tx = host.callbacks.get("1782640433").unwrap().clone();
+    let mut tx = host.callbacks.remove("1782640433").unwrap();
     let lg_before = host.load_games_calls;
-    assert!(tx.play_replay_clicked(&mut host));
+    assert!(tx(&mut host));
     assert_eq!(host.load_games_calls, lg_before + 1);
     let sent = rx.try_recv().expect("通道应收到完整的 Vec<EventInfo>");
     assert_eq!(sent.len(), 3);
@@ -1318,7 +1319,7 @@ fn replay_list_and_clicks_match_supplied_controller() {
         assert_eq!(c.process(&mut host), ReplayProcessStep::Idle);
         assert!(host.load_game_calls.iter().eq(sample.names.iter().rev()));
         if let Some(name) = sample.clicked {
-            let action = host.callbacks[&name].clone();
+            let mut action = host.callbacks.remove(&name).unwrap();
             let selections = sample.replacements.unwrap();
             host.games = vec!["other".into()];
             for input in &selections {
@@ -1328,7 +1329,7 @@ fn replay_list_and_clicks_match_supplied_controller() {
                     host.files.remove(&name);
                 }
                 let before = host.load_games_calls;
-                assert!(action.play_replay_clicked(&mut host));
+                assert!(action(&mut host));
                 assert_eq!(host.load_games_calls, before + 1);
                 assert_eq!(host.load_game_calls.last(), Some(&name));
                 assert_eq!(c.reader().games, sample.names);
@@ -1341,7 +1342,7 @@ fn replay_list_and_clicks_match_supplied_controller() {
             }
             assert!(rx.try_recv().is_err());
             drop(rx);
-            assert!(!action.play_replay_clicked(&mut host));
+            assert!(!action(&mut host));
         }
 
         host.games.clear();

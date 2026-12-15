@@ -91,6 +91,18 @@ class GlobalEntryChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gt.ownership_collector(self.ctx, altered)
 
+    def test_replay_click(self):
+        rows = {pc: r for pc, r in self.rows.items() if r["layer"] == "L6-replay"}
+        self.assertEqual({pc: row["sub"] for pc, row in rows.items()},
+                         {0x4c69a0: "closure-in-fn", 0x4d9140: "vtable-shim"})
+        entry, = gt.read_tsv(gt.REPLAY_CALLBACK, False)
+        android = {r["android_addr"]: [r] for r in gt.read_tsv(gt.DENOM_TSV)}
+        for key, value in (("method", "process"), ("android_caller", "0x4cadfc"),
+                           ("linux_vt", "0x95f148"), ("linux_body", "0x4d9140"),
+                           ("capture_bytes", "48"), ("ordinal", "1")):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                gt.replay_entries(self.ctx, self.starts, self.cov, android, [{**entry, key: value}])
+
     def test_drawer_tables(self):
         rows = {pc: r for pc, r in self.rows.items() if r["layer"] == "L6-drawer"}
         self.assertEqual(set(rows), {0x4b8210, 0x4b8010, 0x4d8e30, 0x4d94f0, 0x500470, 0x4fffb0})

@@ -2130,3 +2130,22 @@ cargo test --offline --test setup_control_truth --test setup_rows_truth
 # 先导入 client 并部署扩展。此处用 Linux 临时网络命名空间限制自动发现。
 unshare --user --map-root-user --net sh -c 'ip link set lo up && python3 tools/setup_room_live.py --check'
 ```
+
+## 75. 清理旧玩家行与回放列表点击
+
+〔观测〕四版 Mac 双架构的准备页 `process` 都调用两个 `HashMap<u32, Gd<Control>>::retain` 实例，闭包所属方法为 `GraphwarSetupControl::remove_old_players`。2.0.60 x86_64 调用点 `0x155c44 / 0x155e45`，arm64 为 `0x131270 / 0x1313fc`。见[实参和定位限制](19-android.md#8-从闭包实参找父方法)。
+
+Linux `0x4d3180` 在 `0x4d33a8 / 0x4d3419` 获取玩家与队伍管理器。先扫描 `+0x170` 的 Team1 行，再扫描 `+0x1a0` 的 Team2 行。玩家存在才查询队伍（`0x4d35ea / 0x4d37fa`），队伍不匹配或玩家已离开就 `queue_free`。两次共享借用均在 `0x4d3929` 前释放。此处再获取管理器，`0x4d3acd` 按玩家表当前桶序查询队伍。复跑 24 帧夹具并另放六人，单帧两人互换队伍、两人离开、一人只收到玩家信息。先释放四行，换队者创建新行，迟到的队伍消息使新玩家在下一帧出现。只核对同一张表的相对顺序，不固定跨进程的哈希遍历顺序。
+
+〔观测〕Linux 回放页 `process` 的展开信息覆盖 `[0x4c6f40,0x4c918b)`，共 8779 字节。`0x4c7c63` 分配 40 字节，`0x4c7cce` 安装 `0x95f150`。按钮实际收到表的 `+24` 消费入口 `0x4d9140`，`0x4d9147` 转调 `+32` 点击体 `0x4c69a0`。每次点击都重读目录和文件，`0x4c6a01` 发送事件向量。Android `0x4cac88` 与 Mac 具名点击体均指向 `GraphwarReplayScreenControl::update_replay_list` 的闭包。〔推断〕复原端把弹出文件名后的建行步骤放入这个父方法。未能从已内联的调用区间确定原始源文件中的精确起止行。
+
+[槽表](../fixtures/replay_callback.tsv)固定 2.0.60。两种 Mac 架构上，2.0.53、54 的点击体捕获区 48 字节，重读后借用根节点并调用 `process_replay_button_pressed`。2.0.57、60 捕获区 40 字节，改为 `Sender::send`。历史版本只用于辨别差异。
+
+Linux 在 527 表外补记 `new` 和 `update` 的入口 `0x4c6b40 / 0x4c6cc0`。另将点击体和消费入口由邻居传播改为闭包及适配入口，两者不计入实现入口数。F1 与 Android 源码组分母均不变。
+
+```bash
+.reference/venv/bin/python tools/setup_rows_oracle.py --check
+.reference/venv/bin/python tools/replay_control_oracle.py --check
+.reference/venv/bin/python tools/replay_callback.py --history --check
+.reference/venv/bin/python tools/test_global_triage.py
+```
