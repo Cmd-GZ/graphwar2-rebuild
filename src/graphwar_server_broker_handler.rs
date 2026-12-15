@@ -111,28 +111,68 @@ pub(crate) enum BrokerEndpoint {
 }
 
 impl BrokerEndpoint {
-    fn resolve(&self) -> Result<SocketAddr, String> {
+    fn resolve(&self, _diagnostics: &OnceLock<String>) -> Option<SocketAddr> {
         match self {
-            Self::Direct(addr) => Ok(*addr),
+            Self::Direct(addr) => Some(*addr),
             #[cfg(feature = "gdext-bindings")]
-            Self::Directory(url) => get_global_server_address(url),
+            Self::Directory(url) => get_global_server_address(url, _diagnostics),
         }
     }
 }
 
+// 原版 _print 的四个调用点。网络库错误仅留给复原端的本地测试接口。
+enum BrokerFailure<'a> {
+    Connect(&'a SocketAddr),
+    #[cfg(any(feature = "gdext-bindings", test))]
+    Parse(&'a str),
+    #[cfg(any(feature = "gdext-bindings", test))]
+    Text,
+    #[cfg(any(feature = "gdext-bindings", test))]
+    Get,
+}
+
+impl BrokerFailure<'_> {
+    fn format_line(self, utc: &str) -> String {
+        let (source, message) = match self {
+            Self::Connect(addr) => (62, format!("Failed to connect to broker at {addr}.")),
+            #[cfg(any(feature = "gdext-bindings", test))]
+            Self::Parse(text) => (73, format!("Failed to parse global server address: {text}.")),
+            #[cfg(any(feature = "gdext-bindings", test))]
+            Self::Text => (78, crate::graphwar_backend::MSG_NO_GLOBAL_ADDR.to_owned()),
+            #[cfg(any(feature = "gdext-bindings", test))]
+            Self::Get => (83, crate::graphwar_backend::MSG_NO_GLOBAL_ADDR.to_owned()),
+        };
+        format!("[{utc}] src/graphwar_server_broker_handler.rs:{source} - {message}")
+    }
+
+    fn report(self, diagnostics: &OnceLock<String>, detail: String) {
+        println!("{}", self.format_line(&chrono::Utc::now().to_string()));
+        let _ = diagnostics.set(detail);
+    }
+}
+
 /// Linux 0x4581d0..0x4585d8，Android 0x48e178 / 0x48e258，Windows 0x180185135 / 0x180185254。
-/// 无独立 Android 符号，名称据用途推断。在原版连接线程内先取文本，再解析整个 trim 后的值。
+/// 名称按用途推断。Linux 0x437d04 检查返回的地址，判别值 2 时线程结束。
+/// URL 覆盖和额外的错误详情供测试使用。原版使用常量 DEFAULT_BROKER_URL。
 #[cfg(feature = "gdext-bindings")]
-fn get_global_server_address(url: &str) -> Result<SocketAddr, String> {
-    let text = reqwest::blocking::get(url)
-        .and_then(reqwest::blocking::Response::text)
-        .map_err(|e| format!("{} {e}", crate::graphwar_backend::MSG_NO_GLOBAL_ADDR))?;
-    parse_global_server_address(&text)
+fn get_global_server_address(url: &str, diagnostics: &OnceLock<String>) -> Option<SocketAddr> {
+    let fetch_error = |source: BrokerFailure, err| {
+        source.report(diagnostics, format!("{} {err}", crate::graphwar_backend::MSG_NO_GLOBAL_ADDR));
+    };
+    let response = reqwest::blocking::get(url).map_err(|e| fetch_error(BrokerFailure::Get, e)).ok()?;
+    let text = response.text().map_err(|e| fetch_error(BrokerFailure::Text, e)).ok()?;
+    // 0x4583e5 → 0x502700，0x4583f0 → 0x92eaf0。报错保留 trim 之前的全文。
+    match parse_global_server_address(&text) {
+        Ok(addr) => Some(addr),
+        Err(err) => {
+            BrokerFailure::Parse(&text).report(diagnostics, err);
+            None
+        }
+    }
 }
 
 #[cfg(any(feature = "gdext-bindings", test))]
 fn parse_global_server_address(text: &str) -> Result<SocketAddr, String> {
-    // 0x4583e5 -> 0x502700，0x4583f0 -> 0x92eaf0。格式错误不会转去连接本机。
     text.trim()
         .parse()
         .map_err(|e| format!("Failed to parse global server address: {e}."))
@@ -237,17 +277,14 @@ impl GraphwarServerBrokerHandler {
     ) -> std::io::Result<()> {
         let connection = Arc::clone(&self.connection);
         let worker = std::thread::Builder::new().spawn(move || {
-            let target = match endpoint.resolve() {
-                Ok(addr) => addr,
-                Err(message) => {
-                    let _ = error.set(message);
-                    return;
-                }
+            let Some(target) = endpoint.resolve(&error) else {
+                return;
             };
             let mut client = match ServerBrokerRequestConnectionClient::new(target, timeout) {
                 Ok(client) => client,
                 Err(e) => {
-                    let _ = error.set(format!("Failed to connect to broker at {target}: {e}"));
+                    BrokerFailure::Connect(&target)
+                        .report(&error, format!("Failed to connect to broker at {target}: {e}"));
                     return;
                 }
             };
@@ -396,7 +433,7 @@ mod tests {
             let sample: serde_json::Value = serde_json::from_str(line).unwrap();
             let target = if let Some(direct) = sample["override"].as_str() {
                 assert_eq!(sample["calls"], serde_json::json!(["connect"]));
-                BrokerEndpoint::Direct(addr(direct)).resolve().ok()
+                BrokerEndpoint::Direct(addr(direct)).resolve(&OnceLock::new())
             } else {
                 assert_eq!(sample["url"], DEFAULT_BROKER_URL);
                 if sample.get("error").is_some() {
@@ -415,6 +452,27 @@ mod tests {
                 assert_eq!(sample["seconds"], BROKER_CONNECT_TIMEOUT_SECS);
                 assert_eq!(sample["nanos"], 0);
             }
+        }
+    }
+
+    #[test]
+    fn broker_failures_match_both_original_streams() {
+        for line in include_str!("../fixtures/broker_output_truth.jsonl").lines() {
+            let row: serde_json::Value = serde_json::from_str(line).unwrap();
+            let sample = &row["case"];
+            let target;
+            let failure = match sample["error"].as_str() {
+                Some("get") => BrokerFailure::Get,
+                Some("text") => BrokerFailure::Text,
+                None if sample["target"].is_string() => {
+                    target = addr(sample["target"].as_str().unwrap());
+                    BrokerFailure::Connect(&target)
+                }
+                None => BrokerFailure::Parse(sample["body"].as_str().unwrap()),
+                Some(other) => panic!("unexpected phase {other}"),
+            };
+            let actual = failure.format_line("2026-01-01 00:00:00.123 UTC");
+            assert_eq!(format!("{actual}\n"), row["line"]);
         }
     }
 

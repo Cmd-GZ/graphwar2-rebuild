@@ -160,6 +160,8 @@
 
 〔观测〕取址失败时 `0x437d04..0x437d0a` 跳到 `0x43802a` 结束线程。`127.0.0.1:8080` 的两个 Android 解析点 `0x487fe8`、`0x4880e0` 属于 `GraphwarEventHandler::subscribe_to_event`（`0x486bc8`）的示例事件。`user://local_ip.config` 记录[本机 IP 探测是否异常退出](10-campaign.md#23-userlocal_ipconfig)。两者都没有参与这里的重试。
 
+〔观测〕失败消息写到标准输出。源码行 83 表示请求失败，78 表示响应正文读取失败，两者都打印 `Failed to get global server address.`。行 73 表示解析失败，输出保留未裁切的响应原文，可能包含换行。行 62 的建连失败只打印目标地址。两端实测中这些消息未写入 `/log`。详见[验证 §100](06-verification.md#100-目录取址和启动参数)。
+
 〔逐位〕Linux 首帧为 `00 35` 和 53 字节 `{"VersionInfo":{"version":"2.0.60","system":"linux"}}`。〔观测〕Linux `0x437ef8` 写帧后把连接交给共享槽，Windows `0x180185667..0x18018566e` 写入的是 `windows`。连接线程到此结束，后续由大厅驱动非阻塞读取。
 
 〔观测〕`GameInfo` 只有处于 `Setup` 时才按 `GameInfo.address` 插入或覆盖。其余七种状态和 `GameRemoved` 都按地址移除。断线清表。Android `0x48a3f4`、Windows `0x18017ff24` 检查状态，`0x48a1f8`、`0x18017fbf5` 处理连接失败。Linux 原版执行了全部八种状态。未观测到客户端按房间年龄淘汰 Global 记录。

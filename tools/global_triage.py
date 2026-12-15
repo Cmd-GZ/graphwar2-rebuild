@@ -97,6 +97,7 @@ import server_table_sites  # noqa: E402
 import media_drop_sites  # noqa: E402
 import classdb_sites  # noqa: E402
 import diagnostic_sites  # noqa: E402
+import startup_sites  # noqa: E402
 import parser_sites  # noqa: E402
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64  # noqa: E402
 from capstone.x86 import (  # noqa: E402
@@ -1051,6 +1052,13 @@ def observed_entries(ctx, starts, cov):
     out.update(classdb_entries(ctx, starts, cov, out))
     out.update(rng_entries(ctx, starts, cov, out))
     out.update(diagnostic_entries(ctx, starts, cov, out))
+    for pc, (sub, name, note) in startup_sites.entries(ctx).items():
+        if pc not in starts or pc in cov or pc in out:
+            raise ValueError(f'{pc:#x}: startup entry collision')
+        module = "src/graphwar_root_node.rs" if sub == "macro-derive" else "—"
+        out[pc] = dict(cls=CLS_STD if sub == "spec-trim" else CLS_OTHER, sub=sub,
+                       layer="L6-startup", module=module, name=name, attributed="entry",
+                       evid=f"观测 {note}。见 tools/startup_sites.py")
     return out
 
 
@@ -1849,6 +1857,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）\n")
         fh.write("# L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。\n")
         fh.write("# L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。\n")
+        fh.write("# L6-startup 为 clap 派生、目录取址共用的 reqwest 和空白裁切，见 tools/startup_sites.py。\n")
         fh.write("# L6-diagnostic 为错误接口与原版诊断输出使用的格式化器，见 tools/diagnostic_sites.py。\n")
         fh.write("# L6-rng 为线程随机源的 u32、u64 取数入口，见 tools/random_stream_oracle.py。\n")
         fh.write("# L6-classdb 为方法注册、虚方法包装、占位实例报错及切段，见 classdb_bindings.tsv。\n")
@@ -3849,6 +3858,9 @@ def cmd_write_diff(old_path, path=None):
         elif n["layer"] == "L6-drawer":
             add("callback" if n["sub"] == "closure-in-fn" else "vtable-shim",
                 a, n["evid"], "fixtures/drawer_callbacks.tsv")
+        elif n["layer"] == "L6-startup":
+            add("std-mono" if n["cls"] == CLS_STD else n["sub"],
+                a, n["evid"], "tools/startup_sites.py")
         elif n["layer"] == "L6-diagnostic":
             add("std-mono" if n["cls"] == CLS_STD else n["sub"],
                 a, n["evid"], "tools/diagnostic_sites.py")

@@ -2788,3 +2788,26 @@ cargo test --offline --features gdext-bindings --test wave4_slice3a_truth live_s
 cargo test --offline --test remote_output_truth
 unshare --user --map-root-user --net bash -ec 'ip link set lo up && python3 tools/remote_output_scene.py --check'
 ```
+
+## 100. 目录取址和启动参数
+
+〔观测〕在仅有回环接口的网络命名空间内，分别从 Linux 发行版和复原端的桌面主菜单进入 Battle。无参数、分隔符前传参、端口参数重复、地址无效四种启动方式均向不转发的本机代理发出 `CONNECT graphwar.com:443 HTTP/1.1`。分隔符后传入有效地址（分离、等号、下划线别名）均直达本机 Broker。七组的 LAN 端口都经历空闲、绑定和退出后释放。另测 `-h`、`--help`、`-V`、`--version`。未访问公共目录或外部房间。
+
+〔逐位〕原版和复原端在相同 Godot 工程中发出的 Linux `VersionInfo` 首帧均为 55 字节。〔观测〕两边各读十个 Global 房间列表状态。只给首个长度字节不建行，补完才出现。按地址更新名称、人数、锁标，加入 IPv6 房间，重复点击保留原行，切到 Local 再返回时重建行。随后依次发送 `GameRemoved`、已开局、重新进入 Setup 和断线，列表最终为空。比较前按房名排序，未验原始行顺序。无头模式下复原端默认禁用自动取址，代理用例显式指定原版 URL。复原端另以本机 HTTP 目录返回带空白的有效地址，重现直连的十个状态。
+
+〔逐位〕`broker_output_oracle.py` 将 15 份连接和取址输入交给 Linux `0x437ce0` 与 Android `0x48e130`。替代传输、时钟和输出等边界，执行原版格式化，固定 UTC 后两侧标准输出整行相同。取址函数在 Linux `0x4581d0..0x4585d8`，返回地址的前两字节为 0 或 1 时，传给建连的 32 字节与返回槽相同。判别值 2 结束线程。〔观测〕连接关闭和目录请求失败在两边场景分别印出源码行 62 和 83，复原端本地目录另触发行 73、78。忽略时钟的控制台文本见[网络文档的 Global Broker 小节](09-network.md#42-global-broker-graphwar_server_broker_handler--server_broker_request_connection)。这些输出未出现在 `/log`。
+
+〔逐位〕Linux 两轮调用中保留 23 组的第一轮原始参数字段或错误类别。用相同的 `Vec<String>` 输入 Android `0x3a1854`、Windows `0x1801cb910`、macOS x86_64 `0x119e60` 和 arm64 `0x15e46c`。八组成功的字符串内容、可选值和端口以及十五组错误类别字节均一致。只比较初始化字段，macOS 的字符串缺省标记与错误标记分别为 `u64::MAX` 和 `u64::MAX-1`，其余三端分别为 `1<<63` 和 `(1<<63)+1`。显式传入空串仍保留长度零。未据此推断各平台的系统参数采集或终端输出。
+
+〔观测〕Linux `0x3aab20`、`0x3c1100`、`0x3bb8b0`、`0x3c0d00` 依次执行解析、建命令、追加参数、取匹配结果，各 41 次。五次帮助或版本请求提前退出，其余十八组走第二轮，成功取字段 `0x3bd640` 共 16 次。另在 Linux 与 Android 的 `reqwest::blocking::get` 替代客户端构建与发送，执行中间的 URL 和请求构造，核对正常、无效 URL、构建失败三条路径。Linux、Android、Windows 对 72 组 UTF-8 输入的 `trim_matches` 起始偏移及内容相同，覆盖全部 25 个 Unicode White_Space 字符和零宽空格等反例。
+
+〔推断〕按五个映像的证据，将 Linux 三个 clap 入口、两个 reqwest 入口和一个标准库入口列入 `L6-startup`，四个来自候选，两个来自未知。手写实现入口计数不变。`0x4581d0` 仍保留为字符串线索，函数名 `get_global_server_address` 按用途暂定。〔未知〕公共 Broker 此刻是否可达、实际公网列表内容及其顺序。
+
+```bash
+.reference/venv/bin/python tools/root_args_oracle.py --check
+.reference/venv/bin/python tools/startup_sites.py --check
+.reference/venv/bin/python tools/broker_output_oracle.py --check
+cargo test --offline --test root_args_truth
+cargo test --offline --lib graphwar_server_broker_handler::tests::broker_
+unshare --user --map-root-user --net bash -ec 'ip link set lo up && python3 tools/broker_scene.py --check && python3 tools/broker_cli_probe.py --display-num 169'
+```

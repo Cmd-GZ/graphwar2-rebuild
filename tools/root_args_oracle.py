@@ -48,6 +48,27 @@ CASES = {
 }
 
 
+def raw_args(vm, ptr, *, mac=False):
+    """Read initialized fields only, before Root tries either SocketAddr."""
+    empty = (1 << 64) - 1 if mac else 1 << 63
+    error = empty - 1 if mac else ERROR
+    if vm.rq(ptr) == error:
+        return vm.rd(vm.rq(ptr + 8) + 0xdd, 1)[0], None
+
+    def string(offset):
+        cap, p, n = struct.unpack("<3Q", vm.rd(ptr + offset, 24))
+        if cap == empty:
+            return None
+        assert n <= cap < 4096
+        return vm.rd(p, n).decode() if n else ""
+
+    has_port, server, broadcast, logger = struct.unpack("<4H", vm.rd(ptr + 48, 8))
+    assert has_port in (0, 1)
+    return None, dict(broker_address=string(0), crash_report_address=string(24),
+                      server_port=server if has_port else None,
+                      broadcast_port=broadcast, logger_port=logger)
+
+
 class EarlyExit(Exception):
     """The guest called _exit."""
 
@@ -116,7 +137,7 @@ class Arguments(LinuxOracle):
 
     def parsed(self, uc, _):
         p = uc.reg_read(SP) + 0x20
-        self.row["kind"] = self.rd(self.rq(p + 8) + 0xdd, 1)[0] if self.rq(p) == ERROR else None
+        self.row["kind"], self.row["raw_args"] = raw_args(self, p)
 
     def log(self, uc):
         assert uc.reg_read(DI) in (0x1b327d, 0x1a6afd, 0x1aa186)

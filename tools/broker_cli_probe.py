@@ -95,7 +95,7 @@ def lan_port(port, occupied=False):
         return udp.getsockname()[1]
 
 
-DEFAULT_PORT = {"before", "repeated"}
+DEFAULT_PORT = {"default", "before", "repeated"}
 DIRECTORY = DEFAULT_PORT | {"bad_address"}
 
 
@@ -105,7 +105,9 @@ def probe(side, style, display, home):
         custom = lan_port(0)
         port = 42968 if style in DEFAULT_PORT else custom
         args = ["--broker-address", address, "--broadcast-port", str(custom)]
-        if style == "equals":
+        if style == "default":
+            args = []
+        elif style == "equals":
             args = ["--broker-address=" + address, f"--broadcast-port={custom}"]
         elif style == "aliases":
             args = ["--broker_address=" + address, "--broadcast_port", str(custom)]
@@ -113,7 +115,7 @@ def probe(side, style, display, home):
             args.append(f"--broadcast_port={custom}")
         elif style == "bad_address":
             args[1] = "invalid"
-        if style != "before":
+        if style not in ("default", "before"):
             args.insert(0, "--")
         proxy_url = "http://127.0.0.1:%d" % proxy.getsockname()[1]
         env = {name: proxy_url for name in (
@@ -137,6 +139,13 @@ def probe(side, style, display, home):
             frames.click(child_env, frames.MENU_PLAY, 0.15)
             try:
                 result = observe(broker, proxy)
+                if style in DIRECTORY:
+                    marker = b'src/graphwar_server_broker_handler.rs:83 - Failed to get global server address.\n'
+                    end = time.monotonic() + 5
+                    while marker not in log.read_bytes():
+                        if proc.poll() is not None or time.monotonic() >= end:
+                            raise RuntimeError('missing directory failure after local proxy closed')
+                        time.sleep(0.02)
                 lan_port(port, occupied=True)
             except (RuntimeError, OSError) as exc:
                 raise RuntimeError(f"{side} {style}: {exc}\n{log.read_text(errors='replace')[-800:]}") from exc
@@ -161,7 +170,7 @@ def main():
         try:
             if not frames.wait_display(display, env):
                 raise RuntimeError("private Xvfb not ready")
-            for style in ("separate", "equals", "before", "aliases", "repeated", "bad_address"):
+            for style in ("default", "separate", "equals", "before", "aliases", "repeated", "bad_address"):
                 orig = probe("original", style, display, home)
                 rebuilt = probe("ours", style, display, home)
                 want = (("proxy", b"CONNECT graphwar.com:443 HTTP/1.1\r\n") if style in DIRECTORY

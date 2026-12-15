@@ -63,6 +63,36 @@ def request(port, method, path):
         client.close()
 
 
+def observe_output(home, program, script, env, title, args):
+    """Capture console and HTTP output separately after an isolated paired scene is ready."""
+    finish = home / 'done'
+    env['GW2_LOG_FINISH'] = str(finish)
+    command = [*program, '--headless', '--script', script, '--max-fps', '100', '--',
+               '--logger-port=46721', '--crash-report-address=127.0.0.1:9', *args]
+    log = home / 'godot.log'
+    with log.open('wb') as stream:
+        proc = subprocess.Popen(command, cwd=home, env=env, stdout=stream, stderr=subprocess.STDOUT)
+    try:
+        deadline = time.monotonic() + 15
+        while f'{title.upper()}_DONE'.encode() not in log.read_bytes():
+            if proc.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError(f'{home.name}\n{log.read_text()[-1800:]}')
+            time.sleep(0.025)
+        status, _, body = request(46721, 'GET', '/log')
+        assert status == 200 and f'{title} test completed'.encode() in body
+    finally:
+        finish.touch()
+        try:
+            proc.wait(4)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+    raw = log.read_bytes()
+    if proc.returncode or b'ERROR:' in raw or b'panicked at' in raw:
+        raise RuntimeError(raw[-1450:])
+    return STAMP.sub(b'[UTC] ', raw).decode().splitlines(), body
+
+
 def run(directory, cmd, script, port):
     env = isolated_home(directory)
     env.update(GW2_LOG_FINISH=str(directory / 'done'), GW2_LOG_SECOND='yes' if port is not None else 'no')

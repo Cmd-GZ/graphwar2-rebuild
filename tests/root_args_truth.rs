@@ -11,7 +11,18 @@ fn both_argument_passes_match_linux() {
         let argv: Vec<String> = serde_json::from_value(row["argv"].clone()).unwrap();
         let args = user_args_from(argv);
         assert_eq!(json!(args), row["user_args"], "{case}");
-        let error = Args::try_parse_from(&args).err();
+        let parsed = Args::try_parse_from(&args);
+        let raw = parsed.as_ref().ok().map(|args| {
+            json!({
+                "broker_address": args.broker_address,
+                "crash_report_address": args.crash_report_address,
+                "server_port": args.server_port,
+                "broadcast_port": args.broadcast_port,
+                "logger_port": args.logger_port,
+            })
+        });
+        assert_eq!(json!(raw), row["raw_args"], "{case}");
+        let error = parsed.err();
         let kind = error.as_ref().map(|e| e.kind() as u8);
         assert_eq!(json!(kind), row["kind"], "{case}");
         let early = error.as_ref().filter(|error| {

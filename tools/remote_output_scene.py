@@ -4,11 +4,9 @@ import argparse
 import gzip
 import json
 from pathlib import Path
-import subprocess
-import time
 
 from godot_pair import ROOT, isolated_home, pair
-from logger_scene import STAMP, request
+from logger_scene import STAMP, observe_output
 
 COMMON = r'''extends SceneTree
 
@@ -124,33 +122,9 @@ def run(directory, cmd, script, reason, replay=False):
     env = isolated_home(directory)
     if replay:
         env['GW2_REPLAY'] = str(synthetic_game(directory))
-    finish = directory / 'done'
-    env.update(GW2_LOG_FINISH=str(finish), GW2_TEST_REASON=json.dumps(reason, ensure_ascii=False))
-    cmd = [*cmd, '--headless', '--script', str(script), '--max-fps', '100', '--',
-           '--logger-port=46721', '--broker-address=127.0.0.1:9', '--crash-report-address=127.0.0.1:9']
-    log = directory / 'godot.log'
-    with log.open('wb') as stream:
-        proc = subprocess.Popen(cmd, cwd=directory, env=env, stdout=stream, stderr=subprocess.STDOUT)
-    try:
-        deadline = time.monotonic() + 12
-        while b'REMOTE_DONE' not in log.read_bytes():
-            if proc.poll() is not None or time.monotonic() > deadline:
-                raise RuntimeError(log.read_text()[-1450:])
-            time.sleep(0.025)
-        status, _, body = request(46721, 'GET', '/log')
-        assert status == 200 and b'remote test completed' in body
-        assert b'graphwar_remote_event_handler.rs:' not in body
-    finally:
-        finish.touch()
-        try:
-            proc.wait(4)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
-    raw = log.read_bytes()
-    if proc.returncode or b'ERROR:' in raw or b'panicked at' in raw:
-        raise RuntimeError(raw[-1450:])
-    lines = STAMP.sub(b'[UTC] ', raw).decode().splitlines()
+    env['GW2_TEST_REASON'] = json.dumps(reason, ensure_ascii=False)
+    lines, body = observe_output(directory, cmd, script, env, 'remote', ['--broker-address=127.0.0.1:9'])
+    assert b'graphwar_remote_event_handler.rs:' not in body
     popup = None
     if not replay:
         popup, = [json.loads(s[6:]) for s in lines if s.startswith('POPUP ')]

@@ -4,6 +4,7 @@
 # 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）
 # L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。
 # L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。
+# L6-startup 为 clap 派生、目录取址共用的 reqwest 和空白裁切，见 tools/startup_sites.py。
 # L6-diagnostic 为错误接口与原版诊断输出使用的格式化器，见 tools/diagnostic_sites.py。
 # L6-rng 为线程随机源的 u32、u64 取数入口，见 tools/random_stream_oracle.py。
 # L6-classdb 为方法注册、虚方法包装、占位实例报错及切段，见 classdb_bindings.tsv。
@@ -188,7 +189,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3aa820	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/graphwar_root_node.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x3aa9a0	GraphwarRootNode::process [virtual]	0xc0	0xb6	src/graphwar_root_node.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x3aa9a0..0x3aaa56，GraphwarRootNode::process [virtual]，派发 0x42a8a0。见 tools/classdb_sites.py
 0x3aaa60	GraphwarRootNode::ready [virtual]	0xc0	0xb6	src/graphwar_root_node.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x3aaa60..0x3aab16，GraphwarRootNode::ready [virtual]，派发 0x42fdf0。见 tools/classdb_sites.py
-0x3aab20		0x180	0x172	—	—	real-missing	str-game	L3-str	2	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：Graphwar II0.1.0The following required argument was not provided
+0x3aab20	clap_builder::derive::Parser::try_parse_from	0x180	0x172	—	entry	na:other	third-party	L6-startup	2	0	观测 帮助预检、Root 初始化分别调用。Windows COFF、Android、Mach-O 同路径。见 tools/startup_sites.py
 0x3aaca0		0x1c0	0x1b4	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（upcast_refUpcast failed. This is a bug; please report it）⇒ gdext 侧产物
 0x3aae60	button_manager::ButtonManager::new::{{closure}}	0x40	0x3d	src/button_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3aaea0	graphwar_nodes::GraphwarNodes::get_node_by_name	0x100	0xf9	src/graphwar_nodes.rs	hard	na:other	F3	L1-ledger	9	0	F3，na_ledger_full.tsv 核准 na:other
@@ -305,7 +306,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3bb790		0x80	0x80	—	—	unknown	no-evidence	L-none	3	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3bb810		0x40	0x40	—	—	na:gdext-glue	loc-gdext	L1-location	8	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/obj/gd.rs
 0x3bb850		0x60	0x54	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x3bb8b0		0x1d90	0x1d83	—	—	real-missing	str-game	L3-str	0	1	引用**强**游戏侧串（res:// / 类名 / 场景文件）：crash_report_addressBROKER_ADDRESSAddress of the broker server t
+0x3bb8b0	<Args as clap_builder::derive::Args>::augment_args	0x1d90	0x1d83	src/graphwar_root_node.rs	entry	na:other	macro-derive	L6-startup	0	1	观测 GOT 0x9ba9f8，五个字段。四平台具名入口和触发次数。见 tools/startup_sites.py
 0x3bd640		0x400	0x3f9	—	—	na:other	third-party	L1-location	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/parser/error.rs
 0x3bda40		0x50	0x29	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（TryFromIntErrorErrorinternal error: entered unreachable ）⇒ gdext 侧产物
 0x3bda90		0x110	0x10e	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -333,7 +334,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3c0b00		0xe0	0xd6	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3c0be0		0x120	0x113	—	—	real-missing	prop:game	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3c0d00		0x400	0x3f5	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x3c1100		0x1c0	0x1c0	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x3c1100	clap_builder::builder::command::Command::new	0x1c0	0x1c0	—	entry	na:other	third-party	L6-startup	2	0	观测 0x3aab43、0x3aabfa 构造 Graphwar II，Android 0x3a1884、0x3a192c。见 tools/startup_sites.py
 0x3c12c0		0x510	0x50f	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3c17d0	graphwar_team_manager.rs::GraphwarTeamManager::add_to_team	0x1b0	0x1a4	src/graphwar_team_manager.rs	hard	implemented	F1	L1-location	35	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3c1980	graphwar_team_manager.rs::GraphwarTeamManager::remove_from_team	0x1c0	0x1bd	src/graphwar_team_manager.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -1479,7 +1480,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x461430		0x40	0x11	—	—	na:gdext-glue	str-godot	L3-str	1	1	引用 Godot 引擎/gdext 字符串（GdFromGodotFromFfiFromVariantCustomConvertErrorvalueNull）⇒ gdext 侧产物
 0x461470		0x140	0x133	—	—	na:other	third-party	L1-location	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/git/checkouts/minimp4.rs-616d373683659874/f528d5d/packages/minimp4/src/lib.rs
 0x4615b0		0xd0	0xc2	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x461680		0xf0	0xe3	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x461680	reqwest::blocking::get	0xf0	0xe3	—	entry	na:other	third-party	L6-startup	2	0	观测 目录和崩溃报告取址共用，构建、GET、send 顺序同 Android 0x460c1c。见 tools/startup_sites.py
 0x461770		0xc0	0xbd	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（FromGodotFromFfiFromVariantCustomConvertErrorvalueNullRa）⇒ gdext 侧产物
 0x461830		0x60	0x60	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（ConvertErrorvalueNullRawGdWrongObjectTypeI8U8I16U16I32U3）⇒ gdext 侧产物
 0x461890		0x210	0x20a	—	—	na:other	third-party	L1-location	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tiny_http-0.12.0/src/request.rs
@@ -1981,7 +1982,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4af7e0		0x100	0x2f	—	—	real-missing	region:game	L5-region	3	0	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x4af8e0		0x48	0x48	—	—	real-missing	region:game	L5-region	21	0	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x4af928		0x38	0x33	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af960		0x2b0	0x2a6	—	—	real-missing	region:game	L5-region	1	0	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x4af960	reqwest::blocking::client::Client::get	0x2b0	0x2a6	—	entry	na:other	third-party	L6-startup	1	0	观测 0x4616fe，URL、HeaderMap、RequestBuilder 三槽同 Android 0x40668c。见 tools/startup_sites.py
 0x4afc10		0x7b0	0x7a6	—	—	na:other	third-party	L1-location	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/openh264-0.6.1/src/formats/rgb.rs, /home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/openh264-0.6.1/src/formats/yuv.rs
 0x4b03c0		0x780	0x773	—	—	na:other	third-party	L1-location	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/openh264-0.6.1/src/formats/rgb.rs, /home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/openh264-0.6.1/src/formats/yuv.rs
 0x4b0b40		0x30	0x2f	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -2562,7 +2563,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x502520		0xef	0xd1	—	—	na:gdext-glue	prop:gdext	L4-prop	17	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x50260f		0x31	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x502640		0xc0	0xbf	—	—	na:gdext-glue	prop:gdext	L4-prop	16	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
-0x502700		0x2a0	0x297	—	—	unknown	no-evidence	L-none	5	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x502700	core::str::trim_matches	0x2a0	0x297	—	entry	na:std-mono	spec-trim	L6-startup	5	0	观测 五处直接调用。比对 Android 0x3eb428 和 Windows 具名入口的 Unicode 空白裁切。见 tools/startup_sites.py
 0x5029a0		0x180	0x180	—	—	na:other	third-party	L1-location	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rand-0.8.5/src/rng.rs
 0x502b20		0x170	0x16c	—	—	unknown	no-evidence	L-none	3	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x502c90		0x90	0x8c	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（ErrorGraphwarButtonreadyPlayerShowcaseGraphwarLanVBoxAud；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
