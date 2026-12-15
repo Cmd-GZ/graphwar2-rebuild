@@ -52,9 +52,16 @@ class AndroidOracle(A64):
 
 
 def check(arch, emu):
-    table = list(targets(arch))
+    wrappers = {'GraphwarTickHandler': 0x516450, 'GraphwarGameRecorder': 0x5164b0} if arch == 'x86' else {}
+    return exercise(arch, emu, list(targets(arch)), wrappers)
+
+
+def exercise(arch, emu, table, wrappers):
     assert [len({row[i] for row in table if row[i]}) for i in (2, 3, 4)] == [25, 23, 20]
     rc = emu.module_container()
+    client = emu.alloc(72)
+    emu.wq(client + 64, rc)
+    assert set(wrappers).issubset(name for name, *_ in table)
     weak = emu.alloc(8)
     emu.wq(weak, rc)
     dead = emu.rc(48)
@@ -70,9 +77,11 @@ def check(arch, emu):
         if wk:
             for h in (weak, expired, sentinel):
                 assert emu.invoke(wk, h) == 0
-        first = emu.rc(size)
+        # Mach-O supplies names and entry addresses independently. Read actual
+        # sizes from installed vtables below, reserving unused payload space here.
+        first = emu.rc(size or 4096)
         emu.add_module(rc, add, first)
-        value = pointers[name] = emu.rc(size)
+        value = pointers[name] = emu.rc(size or 4096)
         emu.add_module(rc, add, value)
         replaced[name] = emu.rq(first) - 9
         assert replaced[name] == -1 and emu.rq(first + 8) == 1, name
@@ -87,10 +96,13 @@ def check(arch, emu):
     rows = []
     for i, (name, size, add, get, wk) in enumerate(table):
         value = pointers[name]
-        assert emu.rq(vtables[name] + 8) == size + 8, name
+        observed = emu.rq(vtables[name] + 8) - 8
+        if size is not None:
+            assert observed == size, name
+        assert 0 < observed <= 4096
         other = vtables[table[i - 1][0]]
         field = slots[value] + 24
-        row = dict(module=name, size=size, replaced_delta=replaced[name])
+        row = dict(module=name, size=observed, replaced_delta=replaced[name])
         for key, entry, arg in [('get', get, rc + 24), ('wk', wk, weak)]:
             if not entry:
                 continue
@@ -103,6 +115,16 @@ def check(arch, emu):
             assert [emu.rq(rc + j) for j in (0, 8, 16)] == [8, 1, 0]
             emu.wq(value, 9)  # release returned Rc
             row[key] = counts
+        if name in wrappers:
+            # A client returns the very same handle and releases the container
+            # borrow before returning, even with an existing shared borrow.
+            for borrowed in (0, 2):
+                emu.wq(rc + 16, borrowed)
+                assert emu.invoke(wrappers[name], client) == value, name
+                assert [emu.rq(value + j) for j in (0, 8, 16)] == [10, 1, 0]
+                assert [emu.rq(rc + j) for j in (0, 8, 16)] == [8, 1, borrowed]
+                emu.wq(value, 9)
+            emu.wq(rc + 16, 0)
         rows.append(row)
     print(arch, '25 add/replace, 23 get, 20 wk: hits, misses and wrong downcasts passed')
     return rows

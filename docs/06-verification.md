@@ -1915,3 +1915,22 @@ cargo test --offline --test input_delivery_truth --test function_button_truth
 python3 tools/function_button_live.py
 bash client/run.sh selftest
 ```
+
+## 68. 按类型读取模块和请求添加电脑玩家
+
+〔观测〕Linux 客户端 `0x516450 / 0x5164b0` 从 +0x40 取容器，分别在 `0x516473 / 0x5164d3` 调用 `0x46aa50 / 0x46aea0`。两者共享 `152:22` 的借用和 `152:49` 的解包位置。第一条从根节点 `0x3b1c93` 取时钟用于片段终点，第二条从 `0x3a707a / 0x3b3f6c` 取录像器用于保存。macOS 2.0.60 的 Intel 和 ARM 切片保留完整名 `GraphwarGameClient::get_module::<GraphwarTickHandler>`（`0x86d20 / 0xb2bbc`）及 `::<GraphwarGameRecorder>`（`0x86d90 / 0xb2c34`）。复原端合并为一个泛型方法，去掉原先按值取走测试替身的两个方法。
+
+〔观测〕`tools/module_container_oracle.py` 先用登记的入口在 Linux 和 Android 执行原版模块容器。`tools/macos_module_check.py` 独立按 Mac 符号选入口，提供有空位的表和未到末次释放的引用。四个版本、各两个架构分别核对 25 个添加与替换、23 个直接查找和 20 个弱引用查找。包含缺项、错误类型、过期及空弱引用。按模块名对齐后，虚表反推的值大小、替换时旧对象强计数减一和命中时强计数加一均与两版 ELF 一致。Linux 和 Mac 的两个客户端外层入口再验证指针身份，容器已有 0 或 2 个共享借用时均归还到调用前的值。这里没有执行引用计数归零的析构。Mac 历史版本只提供各自样本。
+
+〔推断〕Linux 归属表里 `get_module_wk` 的 20 个入口对应一个源码方法，客户端两个 `get_module` 入口对应另一个方法。依据是各实例共享的源码位置、具名类型实参和原版对象行为。编译前的泛型参数名和可见性未知。Linux 的旧混合匹配来源仍留在表中，新的核对记录见 `fixtures/impl_mismatch.tsv`。
+
+〔逐位〕`tools/add_bot_oracle.py` 从 Linux 六处调用读出等级 3、10、25、100、250、1000，另试 0 和最大 u32。给连接处理器与本地玩家表分别设置不同编号和连接标记。在 64 组输入中，Linux `0x516970`、Android `0x408e7c` 和四版 Mac 的八个切片对是否入队及 16 个有效字节一致。只认连接处理器（Linux `0x5169aa → 0x46b180`），包括已连接且编号为 0 的情况。给队列预留一条记录在末槽，新记录从头部环绕写入。复原端逐项比较 tag 9、两字段的位型和 Linux 原版序列化字节。只测试 0/1 连接标志。非菜单等级不代表服务器支持的难度。
+
+```bash
+PY=.reference/venv/bin/python
+$PY tools/module_container_oracle.py --check
+$PY tools/macos_module_check.py --history
+$PY tools/add_bot_oracle.py --history --check
+cargo test --offline --lib f3_landing_tests
+cargo test --offline --test graphwar_game_client --test game_client_truth
+```

@@ -3753,7 +3753,10 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
         if summary {
             backend.replay.as_ref()?.clip_checkpoints.last().copied()
         } else {
-            backend.get_next_clip_checkpoint(self.live_client?.current_tick())
+            // Linux 0x3b1c93 通过客户端的泛型方法取时钟，再读 +0x58。
+            let clock = backend.client.as_ref()?.get_module::<crate::graphwar_tick_handler::GraphwarTickHandler>();
+            let tick = clock.borrow().current_tick();
+            backend.get_next_clip_checkpoint(tick)
         }
     }
 

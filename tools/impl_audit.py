@@ -288,11 +288,11 @@ MANUAL = {
 
     "0x4ebbe0": ("keep", "ok", "同名 `MathFunction::simplify_recursive`；T_orig=我方 impl ⇒ 类型对", "—"),
     "0x516450": ("keep", "ok",
-                 "原版是 `GraphwarGameClient::get_module::<T>` 的 **TickHandler 单态化**；"
-                 "我方 `impl GraphwarGameClient :: get_module_tick_handler` ⇒ **类型对**"
-                 "（名字差是泛型实例命名问题，不是类型问题）", "—"),
+                 "GraphwarGameClient::get_module::<GraphwarTickHandler>。两个泛型实例共用同一方法。"
+                 "Linux 调 0x46aa50，原版句柄与 Mac 具名实例见 docs/06 §68", "—"),
     "0x5164b0": ("keep", "ok",
-                 "同 0x516450（`GameRecorder` 单态化 + `impl GraphwarGameClient` ⇒ 类型对）", "—"),
+                 "GraphwarGameClient::get_module::<GraphwarGameRecorder>。Linux 调 0x46aea0，"
+                 "原版句柄与 Mac 具名实例见 docs/06 §68", "—"),
     "0x5175b0": ("keep", "ok", "同名 `GraphwarGameClient::request_game_name_change` ⇒ 类型对", "—"),
     "0x519840": ("keep", "ok", "同名 `GraphwarTickHandler::tick` ⇒ 类型对", "—"),
 }

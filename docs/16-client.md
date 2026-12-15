@@ -347,7 +347,7 @@
 
 ### 17.3 分类：8 类（每类一句话 + 证据）
 
-- ① 构造 `{tag=0x8000…|判别值, +0x8=i32}` 的 0x48 字节 `Event` 并 push 进 `[[self]+0x1f8]` 的 `Vec`（`+0x18`）；② `0x515590`/`0x5175b0` 构造 `Event` **#22 `game_name_request_event`**，`0x515590`/`0x5159a0` 直调 `graphwar_backend.rs`；③ 状态查询一律「取 `+0x40` 句柄 → `incq 0x10` → 调内层一次 → `decq`」，内层 `0x46aa50`/`0x46aea0`/`0x46b180`；④ [输入请求](#101-编辑与提交的生效时机)的 `0x516510`（提交时先更新、再选玩家）、`0x516ad0`（更新文本）、`0x516fd0`（等待本连接的玩家入表）；⑤ `0x516970` 取本地连接号和 `add_bot_N` 传来的等级发 9，`0x5172d0`/`0x517490` 的槽只被 `graphwar_setup_control` 读；⑥ `0x3d6080`/`0x3d7380`/`0x3d7630` 体内同时引用本模块与 `graphwar_replay_player.rs` 的 Location（`0x3d7380` 还直调 `graphwar_remote_event_handler.rs` 两次）。
+- ① 构造 `{tag=0x8000…|判别值, +0x8=i32}` 的 0x48 字节 `Event` 并 push 进 `[[self]+0x1f8]` 的 `Vec`（`+0x18`）；② `0x515590`/`0x5175b0` 构造 `Event` **#22 `game_name_request_event`**，`0x515590`/`0x5159a0` 直调 `graphwar_backend.rs`；③ 状态查询一律「取 `+0x40` 句柄 → `incq 0x10` → 调内层一次 → `decq`」，内层 `0x46aa50`/`0x46aea0`/`0x46b180`；④ [输入请求](#101-编辑与提交的生效时机)的 `0x516510`（提交时先更新、再选玩家）、`0x516ad0`（更新文本）、`0x516fd0`（等待本连接的玩家入表）；⑤ `0x516970` 从[连接处理器](06-verification.md#68-按类型读取模块和请求添加电脑玩家)取连接号，与 `add_bot_N` 的等级一起发 9，`0x5172d0`/`0x517490` 的槽只被 `graphwar_setup_control` 读；⑥ `0x3d6080`/`0x3d7380`/`0x3d7630` 体内同时引用本模块与 `graphwar_replay_player.rs` 的 Location（`0x3d7380` 还直调 `graphwar_remote_event_handler.rs` 两次）。
 
 ### 17.4 `0x514a10`：命令入口（观测，逐条立即数）
 
