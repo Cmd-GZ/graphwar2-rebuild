@@ -8,9 +8,15 @@
 //! 2. `fixtures/remote_dispatch_entries.tsv` — 由 `tools/remote_dispatch_audit.py` 解码原版跳表并执行
 //!    入口前缀产生（验证 25 显式 / 49 默认集合）。
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
-use gw2_rebuild::events::Event;
+#[path = "support/event_sample.rs"]
+mod event_sample;
+use event_sample::event_sample;
+
+use gw2_rebuild::graphwar_event as ge;
 use gw2_rebuild::game::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_ban_list::{BanTarget, GraphwarBanList};
 use gw2_rebuild::graphwar_event::*;
@@ -21,7 +27,7 @@ use gw2_rebuild::graphwar_name_manager::GraphwarNameManager;
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
 use gw2_rebuild::graphwar_rank_manager::GraphwarRankManager;
 use gw2_rebuild::graphwar_remote_event_handler::{
-    truncate_game_name, ClientRemoteEvent, ClientRemoteHost,
+    truncate_game_name, ClientRemoteHost,
     ClientRemoteLog, GraphwarRemoteEventHandler, ModuleContainerClientRemoteHost,
     EXPLICIT_CLIENT_TAGS, REASON_INCOMPATIBLE_VERSION, REASON_KICKED, REQUIRED_MAJOR_VERSION,
 };
@@ -79,95 +85,81 @@ fn game_state_from_u8(v: u8) -> GameState {
     GameState::VARIANTS[v as usize]
 }
 
-fn build_client_event(case: &OracleDispatchCase) -> ClientRemoteEvent {
+fn build_client_event(case: &OracleDispatchCase) -> GraphwarEvent {
     let p = &case.payload;
     let u32_of = |k: &str| p[k].as_u64().unwrap() as u32;
     let str_of = |k: &str| p[k].as_str().unwrap().to_string();
     match case.tag {
-        1 => ClientRemoteEvent::TickRequest,
-        4 => ClientRemoteEvent::NewConnectionRequest {
+        1 => GraphwarEvent::TickRequest(ge::TickRequestEvent {}),
+        4 => GraphwarEvent::NewConnectionRequest(ge::NewConnectionRequestEvent {
             major_version: str_of("major_version"),
             minor_version: str_of("minor_version"),
-        },
-        6 => ClientRemoteEvent::ConnectionRemoved {
+        }),
+        6 => GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
             connection_id: u32_of("connection_id"),
             reason: p["reason"].as_str().map(str::to_string),
-        },
-        8 => ClientRemoteEvent::NewPlayerRequest {
+        }),
+        8 => GraphwarEvent::NewPlayerRequest(ge::NewPlayerRequestEvent {
             connection_id: u32_of("connection_id"),
-        },
-        9 => ClientRemoteEvent::NewBotRequest {
+        }),
+        9 => GraphwarEvent::NewBotRequest(ge::NewBotRequestEvent {
             connection_id: u32_of("connection_id"),
             level: u32_of("level"),
-        },
-        11 => ClientRemoteEvent::ChangeTeamRequest {
+        }),
+        11 => GraphwarEvent::ChangeTeamRequest(ge::ChangeTeamRequestEvent { player_id: u32_of("player_id") }),
+        12 => GraphwarEvent::RemovePlayerRequest(ge::RemovePlayerRequestEvent {
             player_id: u32_of("player_id"),
-        },
-        12 => ClientRemoteEvent::RemovePlayerRequest {
+        }),
+        16 => GraphwarEvent::AddSoldierRequest(ge::AddSoldierRequestEvent { player_id: u32_of("player_id") }),
+        17 => GraphwarEvent::RemoveSoldierRequest(ge::RemoveSoldierRequestEvent {
             player_id: u32_of("player_id"),
-        },
-        16 => ClientRemoteEvent::AddSoldierRequest {
+        }),
+        18 => GraphwarEvent::AxisModeChangeRequest(ge::AxisModeChangeRequestEvent {}),
+        19 => GraphwarEvent::FunctionModeChangeRequest(ge::FunctionModeChangeRequestEvent {}),
+        20 => GraphwarEvent::TurnModeChangeRequest(ge::TurnModeChangeRequestEvent {}),
+        21 => GraphwarEvent::TimeModeChangeRequest(ge::TimeModeChangeRequestEvent {}),
+        22 => GraphwarEvent::GameNameRequest(ge::GameNameRequestEvent { game_name: str_of("game_name") }),
+        31 => GraphwarEvent::GameStartRequest(ge::GameStartRequestEvent {}),
+        32 => GraphwarEvent::FunctionFireRequest(ge::FunctionFireRequestEvent {
             player_id: u32_of("player_id"),
-        },
-        17 => ClientRemoteEvent::RemoveSoldierRequest {
-            player_id: u32_of("player_id"),
-        },
-        18 => ClientRemoteEvent::AxisModeChangeRequest,
-        19 => ClientRemoteEvent::FunctionModeChangeRequest,
-        20 => ClientRemoteEvent::TurnModeChangeRequest,
-        21 => ClientRemoteEvent::TimeModeChangeRequest,
-        22 => ClientRemoteEvent::GameNameRequest {
-            game_name: str_of("game_name"),
-        },
-        31 => ClientRemoteEvent::GameStartRequest,
-        32 => ClientRemoteEvent::FunctionFireRequest {
-            player_id: u32_of("player_id"),
-        },
-        34 => ClientRemoteEvent::FunctionUpdateRequest {
+        }),
+        34 => GraphwarEvent::FunctionUpdateRequest(ge::FunctionUpdateRequestEvent {
             player_id: u32_of("player_id"),
             function: str_of("function"),
-        },
-        38 => ClientRemoteEvent::FunctionsCalculated,
-        50 => ClientRemoteEvent::SkinGraphicsRequest {
+        }),
+        38 => GraphwarEvent::FunctionsCalculated(ge::FunctionsCalculatedEvent {}),
+        50 => GraphwarEvent::SkinGraphicsRequest(ge::SkinGraphicsRequestEvent {
             entity_id: u32_of("entity_id"),
             graphics_str: str_of("graphics_str"),
-        },
-        52 => ClientRemoteEvent::FaceGraphicsRequest {
+        }),
+        52 => GraphwarEvent::FaceGraphicsRequest(ge::FaceGraphicsRequestEvent {
             entity_id: u32_of("entity_id"),
             graphics_str: str_of("graphics_str"),
-        },
-        54 => ClientRemoteEvent::HatGraphicsRequest {
+        }),
+        54 => GraphwarEvent::HatGraphicsRequest(ge::HatGraphicsRequestEvent {
             entity_id: u32_of("entity_id"),
             graphics_str: str_of("graphics_str"),
-        },
-        59 => ClientRemoteEvent::NameRequest {
+        }),
+        59 => GraphwarEvent::NameRequest(ge::NameRequestEvent {
             entity_id: u32_of("entity_id"),
             name: str_of("name"),
-        },
-        66 => ClientRemoteEvent::RankRequest {
+        }),
+        66 => GraphwarEvent::RankRequest(ge::RankRequestEvent {
             entity_id: u32_of("entity_id"),
             rank: p["rank"].as_u64().map(|v| v as u32),
-        },
-        68 => ClientRemoteEvent::LockRequest {
-            lock: p["lock"].as_bool().unwrap(),
-        },
-        70 => ClientRemoteEvent::ChatMessageRequest {
+        }),
+        68 => GraphwarEvent::LockRequest(ge::LockRequestEvent { lock: p["lock"].as_bool().unwrap() }),
+        70 => GraphwarEvent::ChatMessageRequest(ge::ChatMessageRequestEvent {
             entity_id: u32_of("entity_id"),
             message: str_of("message"),
-        },
-        other => {
-            let ev = gw2_rebuild::events::ALL_VARIANTS
-                .iter()
-                .copied()
-                .find(|e| e.wire_tag() == other)
-                .unwrap_or_else(|| panic!("unknown wire tag {other}"));
-            ClientRemoteEvent::Unhandled(ev)
-        }
+        }),
+        other => event_sample(other),
     }
 }
 
 struct RecorderClientHost {
-    players: GraphwarPlayerManager,
+    modules: Rc<RefCell<GraphwarModuleContainer>>,
+    players: Rc<RefCell<GraphwarPlayerManager>>,
     game_state: GameState,
     current_tick: u32,
     is_banned: bool,
@@ -194,6 +186,9 @@ impl RecorderClientHost {
             }
             let _ = players.take_outbox();
         }
+        let players = Rc::new(RefCell::new(players));
+        let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+        modules.borrow_mut().add_module(players.clone());
         let owned_soldiers = setup["owned_soldiers"]
             .as_array()
             .map(|a| a.iter().map(|v| v.as_u64().unwrap() as u32).collect())
@@ -203,6 +198,7 @@ impl RecorderClientHost {
             .map(|a| a.iter().map(|v| v.as_u64().unwrap() as u32).collect())
             .unwrap_or_default();
         Self {
+            modules,
             players,
             game_state: game_state_from_u8(setup["game_state"].as_u64().unwrap_or(1) as u8),
             current_tick: setup["current_tick"].as_u64().unwrap_or(100) as u32,
@@ -247,21 +243,14 @@ impl ClientRemoteHost for RecorderClientHost {
                     json!({ "connection_id": connection_id }),
                 ));
             }
-            GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
-                connection_id,
-                reason,
-            }) => {
+            GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent { connection_id, reason }) => {
                 self.direct_queue.push((
                     6,
                     "ConnectionRemoved".into(),
                     json!({ "connection_id": connection_id, "reason": reason }),
                 ));
             }
-            GraphwarEvent::BotAdded(BotAddedEvent {
-                connection_id,
-                player_id,
-                level,
-            }) => {
+            GraphwarEvent::BotAdded(BotAddedEvent { connection_id, player_id, level }) => {
                 self.direct_queue.push((
                     10,
                     "BotAdded".into(),
@@ -305,7 +294,7 @@ impl ClientRemoteHost for RecorderClientHost {
     }
 
     fn is_leader(&mut self, connection_id: u32) -> bool {
-        GraphwarRemoteEventHandler.is_leader(&self.players, connection_id)
+        GraphwarRemoteEventHandler::is_leader(&Rc::downgrade(&self.modules), connection_id)
     }
 
     fn tick_handler_get_current_tick(&mut self) -> u32 {
@@ -321,7 +310,7 @@ impl ClientRemoteHost for RecorderClientHost {
     }
 
     fn player_get_connection(&mut self, player_id: u32) -> Option<u32> {
-        self.players.connection_of(player_id)
+        self.players.borrow().connection_of(player_id)
     }
 
     fn soldier_get_by_owner(&mut self, owner_id: u32) -> Vec<u32> {
@@ -501,27 +490,52 @@ fn all_177_machine_code_oracle_cases_match_is_leader_and_handle_client_remote_ev
             "is_leader" => {
                 let case: OracleIsLeaderCase = serde_json::from_value(raw).unwrap();
                 is_leader_count += 1;
-                let mut pm = GraphwarPlayerManager::default();
-                for [pid, cid] in &case.players {
-                    let _ = pm.add_player(*pid, *cid);
+                // No GSM or stream data is available to the non-leader LockRequest.
+                // Match tools/remote_platforms.py by going through both real dispatchers.
+                let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+                let weak = Rc::downgrade(&modules);
+                let queue =
+                    Rc::new(RefCell::new(gw2_rebuild::graphwar_event_queue::GraphwarEventQueue::new()));
+                let mut handler =
+                    gw2_rebuild::graphwar_event_handler::GraphwarEventHandler::new(Rc::clone(&queue));
+                let players = GraphwarPlayerManager::new(&mut handler, queue.clone(), weak.clone());
+                modules.borrow_mut().add_module(players.clone());
+                for &[player_id, connection_id] in &case.players {
+                    GraphwarRemoteEventHandler::handle_server_remote_event(
+                        GraphwarEvent::PlayerInfo(PlayerInfoEvent { player_id, connection_id }),
+                        &queue,
+                        &weak,
+                    );
                 }
-                let _ = pm.take_outbox();
-                let got = GraphwarRemoteEventHandler.is_leader(&pm, case.connection_id);
-                assert_eq!(got, case.is_leader, "is_leader mismatch on {}", case.label);
+                for shared in [false, true] {
+                    let _held = shared.then(|| players.borrow());
+                    let got = GraphwarRemoteEventHandler::is_leader(&weak, case.connection_id);
+                    assert_eq!(got, case.is_leader, "is_leader mismatch on {}", case.label);
+                }
+                assert!(players.try_borrow_mut().is_ok());
+                if !case.is_leader {
+                    use gw2_rebuild::graphwar_stream_buffer::GraphwarStreamBuffer;
+                    let mut written = Vec::new();
+                    GraphwarRemoteEventHandler::handle_client_remote_event(
+                        case.connection_id,
+                        GraphwarEvent::LockRequest(LockRequestEvent { lock: true }),
+                        &mut GraphwarStreamBuffer::new(&mut written),
+                        &queue,
+                        &weak,
+                    );
+                    assert!(written.is_empty());
+                }
+                assert_eq!(queue.borrow_mut().drain_entries().len(), case.players.len());
             }
             "handle_client_remote_event" => {
                 let case: OracleDispatchCase = serde_json::from_value(raw).unwrap();
                 dispatch_count += 1;
 
                 let ev = build_client_event(&case);
-                assert_eq!(ev.tag(), case.tag, "tag mismatch on {}", case.label);
+                assert_eq!(ev.wire_tag(), case.tag, "tag mismatch on {}", case.label);
 
                 let mut host = RecorderClientHost::from_setup(case.tag, &case.setup);
-                GraphwarRemoteEventHandler::dispatch_client_request(
-                    case.connection_id,
-                    ev,
-                    &mut host,
-                );
+                GraphwarRemoteEventHandler::dispatch_client_request(case.connection_id, ev, &mut host);
                 host.finalize();
 
                 // Filter out the synthetic `drop_in_place<io::Error>` hook record from the
@@ -611,86 +625,25 @@ fn routing_ledger_explicit_client_tags_match_const() {
 }
 
 #[test]
-fn client_remote_event_from_graphwar_event_covers_all_25_explicit_and_unhandled() {
-    let explicit_events = vec![
-        GraphwarEvent::TickRequest(TickRequestEvent {}),
-        GraphwarEvent::NewConnectionRequest(NewConnectionRequestEvent {
-            major_version: REQUIRED_MAJOR_VERSION.into(),
-            minor_version: "60".into(),
-        }),
-        GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
-            connection_id: 7,
-            reason: Some("bye".into()),
-        }),
-        GraphwarEvent::NewPlayerRequest(NewPlayerRequestEvent { connection_id: 7 }),
-        GraphwarEvent::NewBotRequest(NewBotRequestEvent {
-            connection_id: 7,
-            level: 3,
-        }),
-        GraphwarEvent::ChangeTeamRequest(ChangeTeamRequestEvent { player_id: 101 }),
-        GraphwarEvent::RemovePlayerRequest(RemovePlayerRequestEvent { player_id: 101 }),
-        GraphwarEvent::AddSoldierRequest(AddSoldierRequestEvent { player_id: 101 }),
-        GraphwarEvent::RemoveSoldierRequest(RemoveSoldierRequestEvent { player_id: 101 }),
-        GraphwarEvent::AxisModeChangeRequest(AxisModeChangeRequestEvent {}),
-        GraphwarEvent::FunctionModeChangeRequest(FunctionModeChangeRequestEvent {}),
-        GraphwarEvent::TurnModeChangeRequest(TurnModeChangeRequestEvent {}),
-        GraphwarEvent::TimeModeChangeRequest(TimeModeChangeRequestEvent {}),
-        GraphwarEvent::GameNameRequest(GameNameRequestEvent {
-            game_name: "Arena".into(),
-        }),
-        GraphwarEvent::GameStartRequest(GameStartRequestEvent {}),
-        GraphwarEvent::FunctionFireRequest(FunctionFireRequestEvent { player_id: 101 }),
-        GraphwarEvent::FunctionUpdateRequest(FunctionUpdateRequestEvent {
-            player_id: 101,
-            function: "x".into(),
-        }),
-        GraphwarEvent::FunctionsCalculated(FunctionsCalculatedEvent {}),
-        GraphwarEvent::SkinGraphicsRequest(SkinGraphicsRequestEvent {
-            entity_id: 101,
-            graphics_str: "bot_1".into(),
-        }),
-        GraphwarEvent::FaceGraphicsRequest(FaceGraphicsRequestEvent {
-            entity_id: 101,
-            graphics_str: "asian".into(),
-        }),
-        GraphwarEvent::HatGraphicsRequest(HatGraphicsRequestEvent {
-            entity_id: 101,
-            graphics_str: "crown".into(),
-        }),
-        GraphwarEvent::NameRequest(NameRequestEvent {
-            entity_id: 101,
-            name: "Alice".into(),
-        }),
-        GraphwarEvent::RankRequest(RankRequestEvent {
-            entity_id: 101,
-            rank: Some(1500),
-        }),
-        GraphwarEvent::LockRequest(LockRequestEvent { lock: true }),
-        GraphwarEvent::ChatMessageRequest(ChatMessageRequestEvent {
-            entity_id: 7,
-            message: "gg".into(),
-        }),
-    ];
-
-    let mut seen_tags = Vec::new();
-    for ev in explicit_events {
-        let typed = ClientRemoteEvent::from(ev);
-        assert!(!matches!(typed, ClientRemoteEvent::Unhandled(_)));
-        seen_tags.push(typed.tag());
+fn decoded_requests_reach_all_25_explicit_arms_and_49_defaults() {
+    let mut explicit = Vec::new();
+    for tag in 0..74 {
+        let mut host = RecorderClientHost::from_setup(tag, &Value::Null);
+        GraphwarRemoteEventHandler::dispatch_client_request(7, event_sample(tag), &mut host);
+        if EXPLICIT_CLIENT_TAGS.contains(&tag) {
+            assert!(!host.logs.iter().any(|(kind, _)| kind.starts_with("default_unhandled")));
+            explicit.push(tag);
+        } else {
+            assert_eq!(host.logs.len(), 1);
+            assert_eq!(host.logs[0].0, format!("default_unhandled:{tag}"));
+            assert!(host.calls.is_empty() && host.inline_writes.is_empty());
+            assert!(host.direct_queue.is_empty() && host.stream_writes.is_empty());
+        }
     }
-    assert_eq!(seen_tags, EXPLICIT_CLIENT_TAGS);
-
-    // Non-C2S events become Unhandled with their exact Event variant
-    let unhandled = ClientRemoteEvent::from(GraphwarEvent::TickReply(
-        TickReplyEvent { current_tick: 12 },
-    ));
-    assert_eq!(unhandled, ClientRemoteEvent::Unhandled(Event::TickReply));
-    assert_eq!(unhandled.tag(), 2);
+    assert_eq!(explicit, EXPLICIT_CLIENT_TAGS);
 
     // Out-of-range IDs are rejected before dispatch by the wire decoder.
-    assert!(GraphwarEvent::deserialize(
-        br#"{"NewPlayerRequest":{"connection_id":-1}}"#
-    ).is_err());
+    assert!(GraphwarEvent::deserialize(br#"{"NewPlayerRequest":{"connection_id":-1}}"#).is_err());
 
     // Verify truncate_game_name directly
     assert_eq!(truncate_game_name("123456789012345"), "123456789012");
@@ -806,15 +759,11 @@ fn module_container_client_remote_host_wires_real_server_managers() {
     // 3. GameNameRequest: non-leader ignored, leader truncates to 12 chars
     host.dispatch_graphwar_event(
         20,
-        GraphwarEvent::GameNameRequest(GameNameRequestEvent {
-            game_name: "NotLeaderName".into(),
-        }),
+        GraphwarEvent::GameNameRequest(GameNameRequestEvent { game_name: "NotLeaderName".into() }),
     );
     host.dispatch_graphwar_event(
         10,
-        GraphwarEvent::GameNameRequest(GameNameRequestEvent {
-            game_name: "Graphwar Arena Deluxe".into(),
-        }),
+        GraphwarEvent::GameNameRequest(GameNameRequestEvent { game_name: "Graphwar Arena Deluxe".into() }),
     );
     {
         let gsm = GraphwarModuleContainer::get_module_wk::<GraphwarGameStateManager>(host.modules())
@@ -826,22 +775,13 @@ fn module_container_client_remote_host_wires_real_server_managers() {
     host.dispatch_graphwar_event(10, GraphwarEvent::LockRequest(LockRequestEvent { lock: true }));
     assert!(host.game_state_manager().borrow().lock);
 
-    host.dispatch_graphwar_event(
-        10,
-        GraphwarEvent::AxisModeChangeRequest(AxisModeChangeRequestEvent {}),
-    );
+    host.dispatch_graphwar_event(10, GraphwarEvent::AxisModeChangeRequest(AxisModeChangeRequestEvent {}));
     host.dispatch_graphwar_event(
         10,
         GraphwarEvent::FunctionModeChangeRequest(FunctionModeChangeRequestEvent {}),
     );
-    host.dispatch_graphwar_event(
-        10,
-        GraphwarEvent::TimeModeChangeRequest(TimeModeChangeRequestEvent {}),
-    );
-    host.dispatch_graphwar_event(
-        10,
-        GraphwarEvent::TurnModeChangeRequest(TurnModeChangeRequestEvent {}),
-    );
+    host.dispatch_graphwar_event(10, GraphwarEvent::TimeModeChangeRequest(TimeModeChangeRequestEvent {}));
+    host.dispatch_graphwar_event(10, GraphwarEvent::TurnModeChangeRequest(TurnModeChangeRequestEvent {}));
     {
         let mm = GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(host.modules())
             .unwrap();
@@ -871,10 +811,7 @@ fn module_container_client_remote_host_wires_real_server_managers() {
     );
     host.dispatch_graphwar_event(
         20,
-        GraphwarEvent::RankRequest(RankRequestEvent {
-            entity_id: 102,
-            rank: Some(1450),
-        }),
+        GraphwarEvent::RankRequest(RankRequestEvent { entity_id: 102, rank: Some(1450) }),
     );
     {
         let gm = GraphwarModuleContainer::get_module_wk::<GraphwarGraphicsManager>(host.modules())
@@ -901,20 +838,13 @@ fn module_container_client_remote_host_wires_real_server_managers() {
     host.set_next_new_player_id(Some(301));
     host.dispatch_graphwar_event(
         10,
-        GraphwarEvent::NewBotRequest(NewBotRequestEvent {
-            connection_id: 10,
-            level: 4,
-        }),
+        GraphwarEvent::NewBotRequest(NewBotRequestEvent { connection_id: 10, level: 4 }),
     );
     assert_eq!(host.pending_new_player_requests, vec![10]);
     assert_eq!(host.pending_add_soldier_requests, vec![301, 301]);
     assert_eq!(
         host.pushed_client_events.last(),
-        Some(&GraphwarEvent::BotAdded(BotAddedEvent {
-            connection_id: 10,
-            player_id: 301,
-            level: 4,
-        }))
+        Some(&GraphwarEvent::BotAdded(BotAddedEvent { connection_id: 10, player_id: 301, level: 4 }))
     );
 
     // 8. FunctionFireRequest in WaitingForFunctions + FunctionsCalculated in SynchronizingResults
@@ -950,17 +880,11 @@ fn module_container_client_remote_host_wires_real_server_managers() {
     let _ = host.event_queue().borrow_mut().drain_entries();
     host.dispatch_graphwar_event(
         20,
-        GraphwarEvent::ChatMessageRequest(ChatMessageRequestEvent {
-            entity_id: 20,
-            message: "-skip".into(),
-        }),
+        GraphwarEvent::ChatMessageRequest(ChatMessageRequestEvent { entity_id: 20, message: "-skip".into() }),
     );
     let drained = host.event_queue().borrow_mut().drain_entries();
     assert_eq!(
         drained,
-        vec![GraphwarEvent::ChatMessage(ChatMessageEvent {
-            entity_id: 20,
-            message: "-skip".into(),
-        })]
+        vec![GraphwarEvent::ChatMessage(ChatMessageEvent { entity_id: 20, message: "-skip".into() })]
     );
 }

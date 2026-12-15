@@ -1878,7 +1878,7 @@ impl RootWiring {
 }
 
 // ---------------------------------------------------------------------------
-// 5b. 事件通道（任务 42）：`GraphwarEventHandler` 的替身 + 那条唯一的队列
+// 5b. 调试通道。使用同一份 GraphwarEventHandler 与共享队列。
 // ---------------------------------------------------------------------------
 //
 // # 原版是什么（逐环节地址见 `docs/16-client.md` §46）
@@ -1976,11 +1976,8 @@ impl KernelBus {
         self.handler.subscribers()
     }
 
-    /// **把出站队列里的事件投递给本地订阅者** —— **薄转发**到
-    /// [`GraphwarEventHandler::process_events`]（原版 `0x3d3630`；T49 搬回原版模块）。
-    ///
-    /// 返回值 = 这一次真正投递出去的事件（按队列顺序）。只有**有人订阅**的事件才会被记下来，
-    /// 没订阅的照原版口径丢掉。
+    /// 复用投递循环的单步操作，按出队顺序收集有订阅者的事件编号。
+    /// 原版 `process_events` 不返回该列表。
     pub fn pump(&mut self) -> Vec<Event> {
         self.pumps += 1;
         let delivered = self.handler.process_observed();

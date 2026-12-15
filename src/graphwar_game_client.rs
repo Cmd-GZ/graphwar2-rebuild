@@ -1136,13 +1136,11 @@ impl GraphwarGameClient {
     /// Windows RVA `0x130fc0`。0x131011 传 72 字节事件、队列地址与临时模块弱引用。
     /// 只分派这一条，回放播放器决定何时处理队列。
     pub fn inject_event(&self, event: GraphwarEvent) {
-        use crate::graphwar_remote_event_handler::{GraphwarRemoteEventHandler, ModuleContainerRemoteHost};
-        let mut host = ModuleContainerRemoteHost::new(
-            Rc::clone(&self.event_queue),
-            Rc::downgrade(&self.modules),
-        )
-        .with_diagnostic_output(|line| println!("{line}"));
-        GraphwarRemoteEventHandler::handle_server_remote_event(event.into(), &mut host);
+        crate::graphwar_remote_event_handler::GraphwarRemoteEventHandler::handle_server_remote_event(
+            event,
+            &self.event_queue,
+            &Rc::downgrade(&self.modules),
+        );
     }
 
     /// Windows RVA `0x1314c0` → `0x134690`，处理器内联在 +8。
@@ -2037,10 +2035,7 @@ pub mod live_runtime {
     use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
     use crate::graphwar_player_manager::GraphwarPlayerManager;
     use crate::graphwar_rank_manager::GraphwarRankManager;
-    use crate::graphwar_remote_event_handler::{
-        graphwar_event_to_event,
-        ModuleContainerRemoteHost,
-    };
+    use crate::graphwar_remote_event_handler::ModuleContainerRemoteHost;
     use crate::graphwar_game_recorder::EventInfo;
     use crate::graphwar_replay_player::{GraphwarReplayPlayer, ReplayInjectTarget};
     use crate::graphwar_soldier_manager::SoldierTable;
@@ -2121,7 +2116,7 @@ pub mod live_runtime {
 
     impl ReceiveSummary {
         fn observe(&mut self, event: &GraphwarEvent) {
-            self.tags.push(graphwar_event_to_event(event));
+            self.tags.push(event.event());
             match event {
                 GraphwarEvent::FunctionInfo(info) => {
                     if !info.function.is_empty() || info.corrected_function.is_some() {

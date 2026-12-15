@@ -8,6 +8,10 @@
 
 use std::collections::BTreeMap;
 
+#[path = "support/event_sample.rs"]
+mod event_sample;
+use event_sample::event_sample;
+
 use gw2_rebuild::events::Event;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_color_manager::GraphwarColor;
@@ -16,7 +20,7 @@ use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use gw2_rebuild::graphwar_remote_event_handler::{
     parse_axis_mode, parse_effect_type, parse_function_mode, parse_game_state, parse_team,
     parse_time_mode, parse_turn_mode, GraphwarRemoteEventHandler,
-    ServerRemoteEvent, ServerRemoteHost, EXPLICIT_SERVER_TAGS, FUNCTION_POINTS_STEP,
+    ServerRemoteHost, EXPLICIT_SERVER_TAGS, FUNCTION_POINTS_STEP,
 };
 use gw2_rebuild::graphwar_team_manager::GraphwarTeam;
 use gw2_rebuild::graphwar_turn_manager::TurnMode;
@@ -160,156 +164,155 @@ fn team_u8(t: GraphwarTeam) -> u8 {
     }
 }
 
-fn build_server_event(case: &OracleCase) -> ServerRemoteEvent {
+fn build_server_event(case: &OracleCase) -> GraphwarEvent {
     let p = &case.payload;
     let u32_of = |k: &str| p[k].as_u64().unwrap() as u32;
     let u8_of = |k: &str| p[k].as_u64().unwrap() as u8;
     let f64_of = |k: &str| p[k].as_f64().unwrap();
     let str_of = |k: &str| p[k].as_str().unwrap().to_string();
     match case.tag {
-        2 => ServerRemoteEvent::TickReply { current_tick: u32_of("current_tick") },
-        5 => ServerRemoteEvent::NewConnection { connection_id: u32_of("connection_id") },
-        6 => ServerRemoteEvent::ConnectionRemoved {
+        2 => GraphwarEvent::TickReply(ge::TickReplyEvent { current_tick: u32_of("current_tick") }),
+        5 => GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: u32_of("connection_id") }),
+        6 => GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
             connection_id: u32_of("connection_id"),
             reason: p["reason"].as_str().map(str::to_string),
-        },
-        10 => ServerRemoteEvent::BotAdded {
+        }),
+        10 => GraphwarEvent::BotAdded(ge::BotAddedEvent {
             connection_id: u32_of("connection_id"),
             player_id: u32_of("player_id"),
             level: u32_of("level"),
-        },
-        13 => ServerRemoteEvent::PlayerInfo {
+        }),
+        13 => GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent {
             player_id: u32_of("player_id"),
             connection_id: u32_of("connection_id"),
-        },
-        14 => ServerRemoteEvent::EntityRemoved { entity_id: u32_of("entity_id") },
-        15 => ServerRemoteEvent::SoldierInfo {
+        }),
+        14 => GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: u32_of("entity_id") }),
+        15 => GraphwarEvent::SoldierInfo(ge::SoldierInfoEvent {
             soldier_id: u32_of("soldier_id"),
             player_id: u32_of("player_id"),
-        },
-        23 => ServerRemoteEvent::TargetInfo { target_id: u32_of("target_id") },
-        24 => ServerRemoteEvent::TeamInfo {
+        }),
+        23 => GraphwarEvent::TargetInfo(ge::TargetInfoEvent { target_id: u32_of("target_id") }),
+        24 => GraphwarEvent::TeamInfo(ge::TeamInfoEvent {
             entity_id: u32_of("entity_id"),
             team: team_from_u8(u8_of("team")),
-        },
-        25 => ServerRemoteEvent::RemoveTeam { entity_id: u32_of("entity_id") },
-        26 => ServerRemoteEvent::PosInfo {
+        }),
+        25 => GraphwarEvent::RemoveTeam(ge::RemoveTeamEvent { entity_id: u32_of("entity_id") }),
+        26 => GraphwarEvent::PosInfo(ge::PosInfoEvent {
             entity_id: u32_of("entity_id"),
             pos_x: f64_of("pos_x"),
             pos_y: f64_of("pos_y"),
             radius: f64_of("radius"),
-        },
-        27 => ServerRemoteEvent::LifeInfo {
+        }),
+        27 => GraphwarEvent::LifeInfo(ge::LifeInfoEvent {
             entity_id: u32_of("entity_id"),
             alive: p["alive"].as_bool().unwrap(),
-        },
-        28 => ServerRemoteEvent::LifeQueuedDeath {
+        }),
+        28 => GraphwarEvent::LifeQueuedDeath(ge::LifeQueuedDeathEvent {
             entity_id: u32_of("entity_id"),
             tick: u32_of("tick"),
-        },
-        29 => ServerRemoteEvent::GameNameInfo { game_name: str_of("game_name") },
-        30 => ServerRemoteEvent::GameStateInfo {
+        }),
+        29 => GraphwarEvent::GameNameInfo(ge::GameNameInfoEvent { game_name: str_of("game_name") }),
+        30 => GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent {
             game_state: game_state_from_u8(u8_of("game_state")),
-        },
-        33 => ServerRemoteEvent::FunctionFire { soldier_id: u32_of("soldier_id") },
-        35 => ServerRemoteEvent::FunctionInfo {
+        }),
+        33 => GraphwarEvent::FunctionFire(ge::FunctionFireEvent { soldier_id: u32_of("soldier_id") }),
+        35 => GraphwarEvent::FunctionInfo(ge::FunctionInfoEvent {
             owner_id: u32_of("owner_id"),
             function: str_of("function"),
             corrected_function: p["corrected_function"].as_str().map(str::to_string),
-        },
-        36 => ServerRemoteEvent::FunctionActive {
+        }),
+        36 => GraphwarEvent::FunctionActive(ge::FunctionActiveEvent {
             owner_id: u32_of("owner_id"),
             active_tick: u32_of("active_tick"),
-        },
-        37 => ServerRemoteEvent::FunctionPoints {
+        }),
+        37 => GraphwarEvent::FunctionPoints(ge::FunctionPointsEvent {
             owner_id: u32_of("owner_id"),
             start_x: f64_of("start_x"),
             start_y: f64_of("start_y"),
             end_x: f64_of("end_x"),
-        },
-        39 => ServerRemoteEvent::ClearObstacles,
-        40 => ServerRemoteEvent::AddObstacle {
+        }),
+        39 => GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {}),
+        40 => GraphwarEvent::AddObstacle(ge::AddObstacleEvent {
             pos_x: f64_of("pos_x"),
             pos_y: f64_of("pos_y"),
             radius: f64_of("radius"),
-        },
-        41 => ServerRemoteEvent::DestroyObstacle {
+        }),
+        41 => GraphwarEvent::DestroyObstacle(ge::DestroyObstacleEvent {
             pos_x: f64_of("pos_x"),
             pos_y: f64_of("pos_y"),
             radius: f64_of("radius"),
-        },
-        42 => ServerRemoteEvent::QueueDestroyObstacle {
+        }),
+        42 => GraphwarEvent::QueueDestroyObstacle(ge::QueueDestroyObstacleEvent {
             pos_x: f64_of("pos_x"),
             pos_y: f64_of("pos_y"),
             radius: f64_of("radius"),
             tick: u32_of("tick"),
-        },
-        43 => ServerRemoteEvent::TurnInfo {
+        }),
+        43 => GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
             player_id: u32_of("player_id"),
             soldier_id: u32_of("soldier_id"),
-        },
-        44 => ServerRemoteEvent::EffectInfo {
+        }),
+        44 => GraphwarEvent::EffectInfo(ge::EffectInfoEvent {
             effect_id: u32_of("effect_id"),
             pos_x: f64_of("pos_x"),
             pos_y: f64_of("pos_y"),
             effect_type: effect_type_from_u8(u8_of("effect_type")),
             start_tick: u32_of("start_tick"),
-        },
-        45 => ServerRemoteEvent::AxisModeInfo { axis_mode: axis_mode_from_u8(u8_of("axis_mode")) },
-        46 => ServerRemoteEvent::FunctionModeInfo {
+        }),
+        45 => GraphwarEvent::AxisModeInfo(ge::AxisModeInfoEvent {
+            axis_mode: axis_mode_from_u8(u8_of("axis_mode")),
+        }),
+        46 => GraphwarEvent::FunctionModeInfo(ge::FunctionModeInfoEvent {
             function_mode: function_mode_from_u8(u8_of("function_mode")),
-        },
-        47 => ServerRemoteEvent::TurnModeInfo { turn_mode: turn_mode_from_u8(u8_of("turn_mode")) },
-        48 => ServerRemoteEvent::TimeModeInfo { time_mode: time_mode_from_u8(u8_of("time_mode")) },
-        49 => ServerRemoteEvent::EndOfTurnInfo {
+        }),
+        47 => GraphwarEvent::TurnModeInfo(ge::TurnModeInfoEvent {
+            turn_mode: turn_mode_from_u8(u8_of("turn_mode")),
+        }),
+        48 => GraphwarEvent::TimeModeInfo(ge::TimeModeInfoEvent {
+            time_mode: time_mode_from_u8(u8_of("time_mode")),
+        }),
+        49 => GraphwarEvent::EndOfTurnInfo(ge::EndOfTurnInfoEvent {
             end_of_turn_tick: u32_of("end_of_turn_tick"),
             time_mode: time_mode_from_u8(u8_of("time_mode")),
-        },
-        51 => ServerRemoteEvent::SkinGraphicsInfo {
+        }),
+        51 => GraphwarEvent::SkinGraphicsInfo(ge::SkinGraphicsInfoEvent {
             entity_id: u32_of("entity_id"),
             graphics_str: str_of("graphics_str"),
-        },
-        53 => ServerRemoteEvent::FaceGraphicsInfo {
+        }),
+        53 => GraphwarEvent::FaceGraphicsInfo(ge::FaceGraphicsInfoEvent {
             entity_id: u32_of("entity_id"),
             graphics_str: str_of("graphics_str"),
-        },
-        55 => ServerRemoteEvent::HatGraphicsInfo {
+        }),
+        55 => GraphwarEvent::HatGraphicsInfo(ge::HatGraphicsInfoEvent {
             entity_id: u32_of("entity_id"),
             graphics_str: str_of("graphics_str"),
-        },
-        56 => ServerRemoteEvent::EntityEffectInfo {
+        }),
+        56 => GraphwarEvent::EntityEffectInfo(ge::EntityEffectInfoEvent {
             entity_id: u32_of("entity_id"),
             effect_type: effect_type_from_u8(u8_of("effect_type")),
-        },
-        57 => ServerRemoteEvent::TurnLimitInfo {
+        }),
+        57 => GraphwarEvent::TurnLimitInfo(ge::TurnLimitInfoEvent {
             turn_limit: p["turn_limit"].as_u64().map(|v| v as u32),
-        },
-        58 => ServerRemoteEvent::TurnCountInfo { turn_count: u32_of("turn_count") },
-        60 => ServerRemoteEvent::NameInfo {
+        }),
+        58 => GraphwarEvent::TurnCountInfo(ge::TurnCountInfoEvent { turn_count: u32_of("turn_count") }),
+        60 => GraphwarEvent::NameInfo(ge::NameInfoEvent {
             entity_id: u32_of("entity_id"),
             name: str_of("name"),
-        },
-        61 => ServerRemoteEvent::ColorInfo {
+        }),
+        61 => GraphwarEvent::ColorInfo(ge::ColorInfoEvent {
             entity_id: u32_of("entity_id"),
             color: GraphwarColor::new(u8_of("r"), u8_of("g"), u8_of("b")),
-        },
-        67 => ServerRemoteEvent::RankInfo {
+        }),
+        67 => GraphwarEvent::RankInfo(ge::RankInfoEvent {
             entity_id: u32_of("entity_id"),
             rank: p["rank"].as_u64().map(|v| v as u32),
-        },
-        69 => ServerRemoteEvent::LockInfo { lock: p["lock"].as_bool().unwrap() },
-        71 => ServerRemoteEvent::ChatMessage {
+        }),
+        69 => GraphwarEvent::LockInfo(ge::LockInfoEvent { lock: p["lock"].as_bool().unwrap() }),
+        71 => GraphwarEvent::ChatMessage(ge::ChatMessageEvent {
             entity_id: u32_of("entity_id"),
             message: str_of("message"),
-        },
-        other => {
-            let ev = gw2_rebuild::events::ALL_VARIANTS
-                .iter()
-                .copied()
-                .find(|e| e.wire_tag() == other)
-                .unwrap_or_else(|| panic!("unknown wire tag {other}"));
-            ServerRemoteEvent::Unhandled(ev)
-        }
+        }),
+        other => event_sample(other),
     }
 }
 
@@ -395,18 +398,10 @@ impl ServerRemoteHost for RecorderHost {
     fn push_event(&mut self, event: GraphwarEvent) {
         match event {
             GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent { connection_id }) => {
-                self.direct_queue.push((
-                    7,
-                    "ConnectedToServer".into(),
-                    json!({ "u32_0": connection_id }),
-                ));
+                self.direct_queue.push((7, "ConnectedToServer".into(), json!({ "u32_0": connection_id })));
             }
             GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) => {
-                self.direct_queue.push((
-                    14,
-                    "EntityRemoved".into(),
-                    json!({ "u32_0": entity_id }),
-                ));
+                self.direct_queue.push((14, "EntityRemoved".into(), json!({ "u32_0": entity_id })));
             }
             GraphwarEvent::ChatMessage(ge::ChatMessageEvent { entity_id, message }) => {
                 self.direct_queue.push((
@@ -821,10 +816,10 @@ fn all_133_machine_code_oracle_cases_match_handle_server_remote_event() {
         count += 1;
 
         let ev = build_server_event(&case);
-        assert_eq!(ev.tag(), case.tag, "tag mismatch on {}", case.label);
+        assert_eq!(ev.wire_tag(), case.tag, "tag mismatch on {}", case.label);
 
         let mut host = RecorderHost::from_setup(&case.setup);
-        GraphwarRemoteEventHandler::handle_server_remote_event(ev, &mut host);
+        GraphwarRemoteEventHandler::dispatch_server_response(ev, &mut host);
 
         // Compare calls (for EndOfTurnInfo TimerInf, original passes undefined/payload tick in edx
         // while timer_on == 0 ignores tick inside set_end_of_turn_tick).
@@ -970,13 +965,13 @@ fn function_points_uses_real_shot_calculator_and_directional_clip() {
         team: GraphwarTeam::Team1,
         saved: None,
     };
-    GraphwarRemoteEventHandler::handle_server_remote_event(
-        ServerRemoteEvent::FunctionPoints {
+    GraphwarRemoteEventHandler::dispatch_server_response(
+        GraphwarEvent::FunctionPoints(ge::FunctionPointsEvent {
             owner_id: 230,
             start_x: -2.0,
             start_y: 0.0,
             end_x: 1.0,
-        },
+        }),
         &mut h1,
     );
     let (id1, pts1) = h1.saved.expect("Team1 points saved");
@@ -990,13 +985,13 @@ fn function_points_uses_real_shot_calculator_and_directional_clip() {
         team: GraphwarTeam::Team2,
         saved: None,
     };
-    GraphwarRemoteEventHandler::handle_server_remote_event(
-        ServerRemoteEvent::FunctionPoints {
+    GraphwarRemoteEventHandler::dispatch_server_response(
+        GraphwarEvent::FunctionPoints(ge::FunctionPointsEvent {
             owner_id: 231,
             start_x: 2.0,
             start_y: 0.0,
             end_x: -1.0,
-        },
+        }),
         &mut h2,
     );
     let (id2, pts2) = h2.saved.expect("Team2 points saved");
@@ -1061,18 +1056,15 @@ fn function_points_preserve_original_clip_bits_in_both_directions() {
         let case: Clip = serde_json::from_str(line).unwrap();
         for (team, start, end) in [(0, case.lo, case.hi), (1, case.hi, case.lo)] {
             let mut host = RecorderHost::from_setup(&json!({"get_team_return": team}));
-            host.calc_points = case
-                .points
-                .iter()
-                .map(|&[x, y]| (f64::from_bits(x), f64::from_bits(y)))
-                .collect();
-            GraphwarRemoteEventHandler::handle_server_remote_event(
-                ServerRemoteEvent::FunctionPoints {
+            host.calc_points =
+                case.points.iter().map(|&[x, y]| (f64::from_bits(x), f64::from_bits(y))).collect();
+            GraphwarRemoteEventHandler::dispatch_server_response(
+                GraphwarEvent::FunctionPoints(ge::FunctionPointsEvent {
                     owner_id: 107,
                     start_x: f64::from_bits(start),
                     start_y: 0.0,
                     end_x: f64::from_bits(end),
-                },
+                }),
                 &mut host,
             );
             assert_eq!(host.saved_bits.as_ref(), Some(&case.saved), "case {i}, team {team}");

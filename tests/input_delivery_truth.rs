@@ -1,16 +1,12 @@
 //! Slot captures and game-client requests from tools/input_delivery_oracle.py.
 //! No sockets or game loop. Read each new event at the return of the callback.
-use gw2_rebuild::graphwar_event as ge;
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_backend::{BackendButtonAction, GraphwarBackend};
 use gw2_rebuild::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_local_player_manager::GraphwarLocalPlayerManager;
-use gw2_rebuild::graphwar_remote_event_handler::{
-    GraphwarRemoteEventHandler, ModuleContainerRemoteHost, ServerRemoteEvent as E,
-};
 use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnManager, TurnMode};
 use serde_json::{Value, json};
-use std::rc::Rc;
 
 fn cases() -> impl Iterator<Item = Value> {
     include_str!("../fixtures/input_delivery.jsonl")
@@ -26,36 +22,29 @@ fn prepare(backend: &mut GraphwarBackend, state: &Value) -> Vec<u32> {
     let client = backend
         .client
         .insert(GraphwarGameClient::new(None, None));
-    let mut remote = ModuleContainerRemoteHost::new(
-        Rc::clone(&client.event_queue),
-        Rc::downgrade(&client.modules),
-    );
     let mut feed = |e| {
-        GraphwarRemoteEventHandler::handle_server_remote_event(e, &mut remote);
-        while client.event_handler.process_next_event().is_some() {}
+        client.inject_event(e);
+        client.process_events();
     };
-    feed(E::NewConnection { connection_id: 18 });
+    feed(GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 18 }));
     let turn_mode = match state["mode"].as_str().unwrap() {
         "SequentialTurns" => TurnMode::SequentialTurns,
         "SimultaneousTurns" => TurnMode::SimultaneousTurns,
         other => panic!("unknown mode {other}"),
     };
-    feed(E::TurnModeInfo { turn_mode });
+    feed(GraphwarEvent::TurnModeInfo(ge::TurnModeInfoEvent { turn_mode }));
     for p in state["players"].as_array().unwrap() {
-        feed(E::PlayerInfo {
+        feed(GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent {
             player_id: id(&p[0]),
             connection_id: id(&p[1]),
-        });
+        }));
     }
     for t in state["turns"].as_array().unwrap() {
-        feed(E::TurnInfo {
-            player_id: id(&t[0]),
-            soldier_id: id(&t[1]),
-        });
+        feed(GraphwarEvent::TurnInfo(ge::TurnInfoEvent { player_id: id(&t[0]), soldier_id: id(&t[1]) }));
     }
     if !state["game_state"].is_null() {
         let game_state = serde_json::from_value(state["game_state"].clone()).unwrap();
-        feed(E::GameStateInfo { game_state });
+        feed(GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state }));
     }
     let modules = client.modules.borrow();
     let local = modules.get_module::<GraphwarLocalPlayerManager>().unwrap();
@@ -187,12 +176,10 @@ fn simultaneous_clients_follow_their_actual_bucket_order_skipping_remote_and_bot
         {}
         exercise(&mut backend, &variant["callbacks"]);
         for pid in variant["bots"].as_array().unwrap().iter().map(id) {
-            use gw2_rebuild::graphwar_event::GraphwarEvent;
             assert!(bots.borrow().is_computer_player(pid));
-            bots.borrow_mut()
-                .handle_entity_removed_event(&GraphwarEvent::EntityRemoved(
-                    ge::EntityRemovedEvent { entity_id: pid },
-                ));
+            bots.borrow_mut().handle_entity_removed_event(&GraphwarEvent::EntityRemoved(
+                ge::EntityRemovedEvent { entity_id: pid },
+            ));
             assert!(!bots.borrow().is_computer_player(pid));
         }
     }

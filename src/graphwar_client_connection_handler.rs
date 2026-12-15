@@ -534,7 +534,9 @@ use std::time::Duration;
 
 use crate::game::GraphwarGameStateManager;
 use crate::graphwar_event::{self as ge, ConnectionRemovedEvent, GraphwarEvent};
+#[cfg(test)]
 use crate::graphwar_remote_event_handler::ModuleContainerRemoteHost;
+use crate::graphwar_remote_event_handler::GraphwarRemoteEventHandler;
 use crate::weak_caller::WeakCaller;
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
@@ -893,9 +895,11 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
 
     fn dispatch(&self, event: GraphwarEvent) {
         crate::_scaffold::receive_probe::record(&self.event_queue, &event);
-        let mut host = ModuleContainerRemoteHost::new(self.event_queue.clone(), self.modules.clone())
-            .with_diagnostic_output(|line| println!("{line}"));
-        host.dispatch_graphwar_event(event);
+        GraphwarRemoteEventHandler::handle_server_remote_event(
+            event,
+            &self.event_queue,
+            &self.modules,
+        );
     }
 
     /// `tick` 的两处 `.expect("Failed to join connection thread.")` 是**同一个** `Location`

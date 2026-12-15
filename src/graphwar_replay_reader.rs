@@ -169,11 +169,10 @@ pub fn last_tick(events: &[EventInfo]) -> Option<u32> {
 
 pub fn event_names(events: &[EventInfo]) -> Vec<&'static str> {
     use crate::_scaffold::protocol::WIRE_SPEC;
-    use crate::graphwar_remote_event_handler::graphwar_event_to_event;
     events
         .iter()
         .map(|e| {
-            let tag = graphwar_event_to_event(&e.event).wire_tag();
+            let tag = e.event.wire_tag();
             WIRE_SPEC
                 .iter()
                 .find(|w| w.tag == Some(tag))

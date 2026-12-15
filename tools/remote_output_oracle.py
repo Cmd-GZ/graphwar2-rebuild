@@ -16,13 +16,14 @@ OUT = ROOT / 'fixtures/remote_output_truth.jsonl'
 
 
 class Output(LinuxOracle):
-    def __init__(self):
+    def __init__(self, *, synthetic=True):
         super().__init__()
         clock, = [k for k, name in self.imports.items() if name == 'clock_gettime']
         del self.imports[clock]
         self.hook(clock, self.clock)
         self.hook(0x906630, self.capture)
-        self.hook(0x3e6830, lambda _: None)  # synthetic events only contain the tag
+        if synthetic:
+            self.hook(0x3e6830, lambda _: None)  # synthetic events only contain the tag
         self.box = self.rc(512)
         self.wq(self.box + 0xc0, BASE)
         self.hook(0x46c7c0, self.get_gsm)

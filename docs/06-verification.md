@@ -3192,3 +3192,43 @@ $P tools/manager_callbacks.py --check
 cargo test --offline --test events
 cargo test --offline --lib graphwar_event_handler
 ```
+
+## 110. 远端事件与房主判定
+
+### 110.1 上下行入口
+
+〔观测〕`tools/remote_platforms.py` 复查 Linux 的调用点与 FDE 范围，以 `0x9bac98 → 0x3c2530` 和 `0x3c30c1` 验证重定位槽扫描。`0x45b480`、`0x45b4fd` 传连接号、完整事件、当前流、队列和模块弱引用给上行入口。下行入口在回放处被调用三次（`0x3d634d`、`0x3d74be`、`0x3d7568`），另有连接处理器的 `0x459735`、`0x45a13f`、`0x45a19c`。按静态调用点计数。六处都交付事件、队列和模块弱引用。Windows `GraphwarGameClient::inject_event` 的临时弱引用见[§106](#106-回放控制和录制器替换)。
+
+| 2.0.60 | 上行 `handle_client_remote_event` | 下行 `handle_server_remote_event` | `is_leader` | `get_module_wk` 玩家管理器 |
+|---|---|---|---|---|
+| Linux x86_64 | `0x3dee00` | `0x3e2830` | `0x3e5910` | `0x46d8c0` |
+| Windows x86_64，DLL RVA | `0x197680` | `0x19b180` | `0x19def0` | `0x52cb0` |
+| Android arm64 | `0x3e3ad0` | `0x3e6df0` | `0x3e995c` | `0x4a3c50` |
+| macOS x86_64 | `0x188e20` | `0x18c970` | `0x190910` | `0x72660` |
+| macOS arm64 | `0x8eb50` | `0x91bbc` | `0x95008` | `0x26a70` |
+
+〔逐位〕从 `remote_dispatch_entries.tsv` 取上行 49 个、下行 33 个默认分支。以 `event_layout_truth.jsonl` 的完整 JSON 交给各端原版解码器，含非负首字的 `GameInfo`。Linux 时钟固定在 2026-01-01 00:00:00.123 UTC，其他库的 `Utc::now` 入口使用该次 Linux 生成的 12 字节时间。各端自己构造内层诊断。在标准输出入口复制参数，函数返回后用同一份库的 `format_inner` 格式化整行。82 行各自与 `remote_output_truth.jsonl` 对应行逐字节一致，含行号和换行。每份镜像单独复跑，macOS 2.0.53、2.0.54、2.0.57 六个额外切片只作历史对照。
+
+〔观测〕每次标准输出后都在事件析构入口看到解码器的原缓冲地址与首字，恰好一次。Linux 落在 `0x3e6830`，Windows `0x1a2620`，Android `0x3eac9c`。macOS 从两侧共同调用的具名函数中取该实例。Windows 和 macOS 在解码前与分派结束后核对分配表，探针尚未重新格式化输出时已回到原集合。此处只检验这批有效事件。[§99](#99-网络诊断与格式化入口)中单独构造的首字探针仍跳过析构。
+
+### 110.2 房主由哪个字段决定
+
+〔观测〕按 `client_remote_dispatch_truth.jsonl` 中的 16 个房主场景构造空容器、队列和玩家管理器。通过原版 `add_module` 装入管理器，通过下行 13 号 `PlayerInfo` 写入共 33 条玩家记录。Linux 对应 `0x469f90` 和 `0x46d8c0`。Windows 由 `0x132a20` 调用玩家管理器构造器，`0x132a2b` 紧接着调 `0x4f370` 注册，`0x19defb` 查找。macOS 两个泛型入口都有类型名。
+
+〔逐位〕每份镜像分别在无借用与已有一次共享借用时执行 16 次 `is_leader`。32 次返回值均与 Linux 夹具一致。每次比较调用前后的管理器和容器，包括强弱计数、借用字与表头。空表返回假，非空表取 `player_id → connection_id` 的最小无符号连接号。含多个玩家共用连接、玩家号与连接号混淆、零与 `u32::MAX` 的样本。Linux `0x3e59a8` 取桶内第二个 u32，`0x3e59dd` 作无符号比较。
+
+〔观测〕上行有 12 个静态调用点通向 `is_leader`。另外独立复跑上面 16 个场景中 12 个结果为假的连接，每个各发一条 `LockRequest`。在只有玩家管理器的容器中，无须连接流或状态管理器即返回，队列长度不变。上行最后一个参数、`is_leader` 首参、玩家管理器 `get_module_wk` 首参的地址相同。两组 12 的统计单位不同。
+
+〔观测〕空弱引用、无玩家管理器的容器、失效弱引用均在 `graphwar_remote_event_handler.rs:135:103` 进入 `unwrap_failed`。管理器已有写借用或共享借用计数达到上限，均在 `136:40` 进入 `panic_already_mutably_borrowed`。Linux `0x3e592d` 读取的 `RcInner +0x10` 是 `RefCell` 借用字。探针在 panic 入口停止，未比较展开过程。
+
+〔推断〕这三个方法在 Rust 中用关联函数表达。实参形态仍允许其他等价源码写法，无法据此确定 `GraphwarRemoteEventHandler` 存在独立 8 字节实例。实时路径直接匹配 `GraphwarEvent` 并借用队列与模块弱引用。离线宿主移入 `src/_scaffold/remote.rs`，逻辑编号映射位于 `src/_scaffold/protocol.rs`。上行 25 种、下行 41 种专用处理的 Linux 证据范围分别见两份分派夹具。跨端对照未遍历每种专用处理的全部输入和管理器内部状态。
+
+```bash
+P=.reference/venv/bin/python
+for t in remote_dispatch_audit remote_dispatch_oracle client_remote_dispatch_oracle remote_output_oracle module_container_oracle; do
+    $P "tools/$t.py" --check
+done
+$P tools/remote_platforms.py --check --history
+cargo test --offline --test remote_dispatch_truth --test client_remote_dispatch_truth --test remote_output_truth --test remote_manager_wiring --test input_delivery_truth
+cargo test --offline --lib leader_tests
+```

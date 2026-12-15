@@ -74,6 +74,7 @@ pub struct GraphwarModuleContainer {
 
 | 仓库文件 | 实际涵盖的原版模块 / 内容 | 当前状态与说明 |
 |---|---|---|
+| `src/graphwar_remote_event_handler.rs` | 上下行专用分派与诊断、房主判定 | 观测接口和测试容器已归 `src/_scaffold/remote.rs`，按字段构造的旧 `WireEvent` 仍供演示探针使用。见[验证 §110](06-verification.md#110-远端事件与房主判定)。 |
 | `src/events.rs` | `graphwar_event.rs` 的事件名和逻辑编号对照 | 74 个类型化变体和收发方法在 `src/graphwar_event.rs`。九字段 `GameInfo` 已归入 `src/graphwar_game_info.rs`，此处保留旧导入路径。`src/graphwar_event_handler.rs` 按事件本身的判别值派发，见[验证 §109](06-verification.md#109-订阅键与回调投递)。 |
 | `src/game.rs` & `src/turnstate.rs` | `graphwar_game_state_manager.rs` 与 `graphwar_function_manager.rs` | 同名文件保存实时 296 B 管理器、七个订阅、结算、`ShotLifecycle` 与 `LevelRules`。`game.rs` 的 `OfflineMatch` 供离线驱动使用，事件计数器在 `_scaffold/offline_events.rs`。阶段和纯判据仍在 `turnstate.rs`。 |
 | `src/plane.rs` | `graphwar_obstacle_manager.rs` 的位图掩膜逻辑 | 像素变换已迁入 `src/graphwar_plane.rs`，布局类型已建独立文件，掩膜实现暂留 `plane.rs`。 |

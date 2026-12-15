@@ -72,10 +72,9 @@ pub use crate::_scaffold::replay::*;
 // 空文件、from 越界、遇到上界及 EOF 都经过这条尾段，不钳制到最后事件。
 //
 // 参数和时钟补充（观测）：
-//   1. `handle_server_remote_event` 的三个实参的**类型**：x86 传 `rdi=&事件副本`、
-//      `rsi=client`、`rdx=&Weak<RefCell<…>>`（arm64 `0x3d8eb8 ldr x9,[x26,8]; adds x8,x9,1;
-//      str x8,[x26,8]` = 弱引用 +1，调用后 `0x3d8ef4` 起再 -1 并在 0 上 `__rust_dealloc(0x48,8)`）
-//      ⇒ 原版是**静态方法**（没有 `&self`），本文件用 [`ReplayInjectTarget`] 把这一步抽出来。
+//   1. `handle_server_remote_event` 接收事件副本、队列 Rc 的地址和模块弱引用的地址。
+//      这里 rsi 恰指向 client 首字段。Windows 0x131011 也传队列地址。
+//      arm64 0x3d8eb8 增加弱计数，0x3d8ef4 起归还。见 docs/06-verification.md §106、§110。
 //   2. 时钟分支按 GameStateManager 的状态字节（RcInner +0x138）判断。
 //      Connecting、Setup 直接设 tick，其余状态逐步补 tick，具体调用见下文。
 //

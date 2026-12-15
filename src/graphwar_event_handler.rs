@@ -6,7 +6,7 @@
 //! # 1. 为什么这个文件存在（边界证据）
 //!
 //! 本模块此前**没有同名文件**，内容混在 `src/events.rs`（`enum Event` + 本文件那张表 + `GameInfo`）。
-//! T24 的逐函数边界审计（[`docs/06-verification.md`](../../docs/06-verification.md) (6-74)、
+//! T24 的逐函数边界审计（[`docs/06-verification.md`](../docs/06-verification.md) (6-74)、
 //! `fixtures/boundary_audit.tsv`）按 `panic::Location` 硬归属，判出两条 `mismatch`：
 //!
 //! | 地址 | 符号名（`fixtures/name_to_addr_v2.tsv` 三向匹配的真名） | `panic::Location` 主文件 | 锚点（原版行号） |
@@ -17,12 +17,10 @@
 //! 单模块、一边倒 ⇒ `AGENTS.md` §1.4「**文件名就是证据**」：原版有这个模块，我们就要有这个同名
 //! `.rs`。本文件即按该证据从 `src/events.rs` 切出来的落点（T30 / `task-27`，2026-11-26）。
 //!
-//! # 2. 我方在这两个函数上有什么、没有什么
+//! # 2. 原版入口
 //!
-//! | 原版函数 | 我方状态 | 落在哪 |
-//! |---|---|---|
-//! | `0x3d38f0` `subscribe_to_event`（名字 → 判别值） | **有**（表 + 查表端 + 登记面） | 本文件：`DISPATCH_NAME_TAGS` / `Event::from_dispatch_name` / `NAMED_VARIANT_COUNT` / [`GraphwarEventHandler::subscribe_to_event`] |
-//! | `0x3d3630` `process_events`（把发件箱里的事件投给订阅者） | **有落点**（T49 从 `_scaffold` 搬回） | 本文件：[`GraphwarEventHandler::process_events`]；抽象声明是 `src/graphwar_game_client.rs` 的 `EventHost::process_events`（那是 game_client 的 trait） |
+//! `new` 接管队列，`subscribe_to_event` 注册回调，`process_events` 投递到主队列为空。
+//! 逻辑编号和订阅名查询只供观察。`process_observed` 在 `_scaffold/protocol.rs` 里。
 //!
 //! # 2b. `GraphwarEventHandler` 的订阅表（T49 搬回来的那部分）
 //!
@@ -326,7 +324,7 @@ subscription_names! {
 /// **有派发名字**（`*_event`，即 `0x3d38f0` 那张表里出现过的）的变体数 = 72。
 ///
 /// ⚠️ 与 [`crate::events::VARIANT_COUNT`] 不同：`GameHeartbeat`(63) 与 `VersionInfo`(65) **没有**
-/// `*_event` 名字、也不进名字分派表（它们只被序列化上线），所以枚举有 74 个、具名派发的只有 72 个。
+/// `*_event` 名字、也不进名字分派表。队列能容纳全部 74 种，具名派发的只有 72 种。
 pub const NAMED_VARIANT_COUNT: usize = 72;
 
 /// `Event` 的**派发名查表端** —— `0x3d38f0` 里那一长串「比名字、命中就 `mov $N,%ebx`」的重建。

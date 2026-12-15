@@ -1280,14 +1280,11 @@
 
 ## 71. 客户端收到线上事件之后干什么：`GraphwarRemoteEventHandler` 是原版那一层
 
-- **结论**：原版收到服务端下行事件后的分发层是关联函数 **`GraphwarRemoteEventHandler::handle_server_remote_event`**（签名 `(event: GraphwarEvent, event_queue: &Rc<RefCell<GraphwarEventQueue>>, modules: &Weak<RefCell<GraphwarModuleContainer>>)`，6 处调用方位于 `ReplayPlayer` 与 `ClientConnectionHandler`），按 `tag - 2` 跳表分派到 41 条显式分支（3 条直接入队：`5 NewConnection -> 7 ConnectedToServer`、`14 EntityRemoved`、`71 ChatMessage`；8 条带守卫/复合分支：`2/6/10/27/33/37/41/49`；30 条管理器直写）与 33 条默认诊断日志分支（74/74 闭合，0 未知）。原版不存在 `GraphwarRemoteEventHandler::process` 符号。
-- **证据与地址勘误**：早期记录将 Linux 与 Android 地址写反。跨三平台实核如下：
-  - **Linux x86-64**：`handle_server_remote_event` = **`0x3e2830..0x3e5909`**（12,505 B），`handle_client_remote_event` = `0x3dee00..0x3e2824`，`is_leader` = `0x3e5910..0x3e5a35`（Linux `0x3e6df0..0x3e6fcb` 为无关的 475 B 函数）；
-  - **Android arm64 2.0.60（`.symtab`）**：`handle_server_remote_event` = **`0x3e6df0..0x3e995c`**（11,116 B），`handle_client_remote_event` = `0x3e3ad0`，`is_leader` = `0x3e995c`（arm64 `0x3e2830` 落在 `GraphwarPlayScreenControl::process + 0x990`）；
-  - **Windows 2.0.60 DLL（COFF）**：`handle_server_remote_event` = RVA **`0x19b180..0x19def0`**（11,632 B），`handle_client_remote_event` = `0x197680`，`is_leader` = `0x19def0`。
-  - **机器码对拍复跑**：`.reference/venv/bin/python tools/remote_dispatch_oracle.py --check`（**133 条** Linux `0x3e2830` 机器码场景匹配 `fixtures/remote_dispatch_truth.jsonl`）、`cargo test --offline --test remote_dispatch_truth` 与 `.reference/venv/bin/python tools/remote_dispatch_audit.py --check`（入口矩阵 `client_to_server 25/74`、`server_to_client 41/74`）。`src/graphwar_remote_event_handler.rs` 已复原完整 `handle_server_remote_event`（`0x3e2830` 由 F3 升至 F1），同时暂保留旧 `dispatch(&WireEvent)` 供 `src/_scaffold/net_events_class.rs` 过渡，待 Wave 2 补齐下游管理器签名缺口后统一替换。
-- **档位**：逐位（`handle_server_remote_event` 74/74 判别值、守卫条件与派发序列）/ 观测（跨三平台入口地址与 6 处调用方）。
-- **改了像素的一处**：`session.gd` 的实体模型修正（id/队伍/存活判断的建法）。
+〔观测〕Linux 下行处理器 `GraphwarRemoteEventHandler::handle_server_remote_event` 的六个调用点分别来自回放注入、播放、客户端连接转发和连接循环。它按 `tag - 2` 分派，41 种专用处理和 33 种默认诊断覆盖全部 74 个入口。5 号 `NewConnection` 产生 7 号 `ConnectedToServer`，14 号 `EntityRemoved` 与 71 号 `ChatMessage` 直接进入共享队列。其他分支涉及管理器调用、状态与守卫，参见[联机架构 §3.3](09-network.md#33-两个远端处理器的方向与分派边界)。
+
+〔观测〕Linux 的 FDE 范围按左闭右开计。下行为 `0x3e2830..0x3e5909`，上行为 `0x3dee00..0x3e2824`，`is_leader` 为 `0x3e5910..0x3e5a78`。旧记录在 `0x3e5a35` 的正常返回处截断了两个 panic 分支。Android 下行为 `0x3e6df0..0x3e995c`，Windows DLL 下行为 RVA `0x19b180..0x19def0`。四端入口与复跑命令见[验证 §110](06-verification.md#110-远端事件与房主判定)。
+
+〔逐位〕完整 JSON 解码后，上行 49 个与下行 33 个默认分支在固定时刻输出的整行字节一致。专用处理的 Linux 场景见 [133 条下行记录](../fixtures/remote_dispatch_truth.jsonl)和[含房主判定的 177 条上行记录](../fixtures/client_remote_dispatch_truth.jsonl)。`net_events_class.rs` 和 `session.gd` 只属于旧客户端阶段。联机和回放均通过 Rust 事件入口。
 
 ## 72. 剩余 13 屏第一次有像素真值：四个小弹窗几乎逐像素相同
 

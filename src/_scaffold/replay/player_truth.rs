@@ -7,7 +7,6 @@ use crate::graphwar_game_client::live_runtime::LiveGameClient;
 use crate::graphwar_game_recorder::EventInfo;
 use crate::graphwar_game_state_manager::GraphwarGameStateManager;
 use crate::graphwar_name_manager::GraphwarNameManager;
-use crate::graphwar_remote_event_handler::graphwar_event_to_event;
 use crate::graphwar_replay_player::{GraphwarReplayPlayer, ReplayInjectTarget};
 use crate::graphwar_replay_reader::load_game;
 use crate::graphwar_tick_handler::GraphwarTickHandler;
@@ -30,7 +29,7 @@ pub(crate) fn read_clock() -> Instant {
 pub(crate) fn observe(player: &GraphwarReplayPlayer, target: &impl ReplayInjectTarget) {
     if NOW.get().is_some() {
         let index = player.cursor.unwrap();
-        let tag = graphwar_event_to_event(&player.events[index].event).wire_tag();
+        let tag = player.events[index].event.wire_tag();
         DELIVERIES.with_borrow_mut(|events| {
             events.push((index, tag, target.tick_handler_tick(), player.tick));
         });
@@ -191,7 +190,7 @@ fn run(session: Session, through_backend: bool) -> bool {
             "{context} dispatch order and clocks"
         );
         for (i, tag, _, _) in s.events {
-            let event = graphwar_event_to_event(&player.events[i].event);
+            let event = player.events[i].event.event();
             assert_eq!(event.wire_tag(), tag, "{context}");
             *dispatched.entry(format!("{event:?}")).or_default() += 1;
         }

@@ -15,7 +15,6 @@ use gw2_rebuild::graphwar_client_connection_handler::{
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
-use gw2_rebuild::graphwar_remote_event_handler::graphwar_event_to_event;
 use gw2_rebuild::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead};
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use serde_json::{json, Value};
@@ -159,7 +158,7 @@ fn check_reads(input: &Socket, row: &Value, label: &str) {
     let mut tags = Vec::new();
     loop {
         match buffer.read_event() {
-            Ok(Some(event)) => tags.push(graphwar_event_to_event(&event).wire_tag()),
+            Ok(Some(event)) => tags.push(event.wire_tag()),
             Ok(None) => {
                 tags.push(74);
                 break;

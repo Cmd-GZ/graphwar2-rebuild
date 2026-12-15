@@ -3,7 +3,6 @@
 //! Regenerate with `tools/event_layout_oracle.py --write`.
 
 use gw2_rebuild::graphwar_event::{GraphwarEvent, EVENT_BYTES, TAG_BASE};
-use gw2_rebuild::graphwar_remote_event_handler::graphwar_event_to_event;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -132,7 +131,7 @@ fn typed_payload_locations_and_serialized_order() {
     for (i, p) in probes().enumerate() {
         assert_eq!(usize::from(p.tag), i);
         let event = GraphwarEvent::deserialize(p.event.as_bytes()).expect("valid native event");
-        assert_eq!(graphwar_event_to_event(&event).wire_tag(), p.tag);
+        assert_eq!(event.wire_tag(), p.tag);
         assert_eq!(
             event.serialize().unwrap(),
             p.event.as_bytes(),
@@ -169,7 +168,7 @@ fn original_bounds_options_enums_addresses_and_container_forms() {
                 Expected::Reencoded(ref json) => json.as_bytes(),
             };
             let event = decoded.unwrap_or_else(|_| panic!("native decoder accepted {input}"));
-            assert_eq!(graphwar_event_to_event(&event).wire_tag(), p.tag);
+            assert_eq!(event.wire_tag(), p.tag);
             assert_eq!(event.serialize().unwrap(), want, "{input}");
         }
     }
