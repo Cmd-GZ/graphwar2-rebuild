@@ -227,7 +227,7 @@ Setup
 
 **关键边界事实**：
 - **视图切换 5 控件**：`LeftButtonGrid`、`RightButtonGrid`、`FireContainer`（对局视图开启）与 `LeftReplaysButtonsGrid`、`RightReplaysButtonsGrid`（回放视图开启），通过 `*0x9ba978`（addend `0x8ab200`，强推断 `CanvasItem::set_visible`）设置布尔值〔观测〕。
-- **不负责弹道清除**：本模块 10 个函数均不引用 `function_active_event` 或 `function_points_event`。事件到达时的部分 UI 反应被内联进了 `graphwar_remote_event_handler`（`0x3dee00` 含 11 条本模块行号锚点），对 `state == 6` 的界面触发则在 `graphwar_root_node`（`0x3a5760` / `0x3afcf0`）内完成〔观测〕。
+- **不负责弹道清除**：本模块 10 个函数均不引用 `function_active_event` 或 `function_points_event`。事件到达时的部分 UI 反应被内联进了 `graphwar_remote_event_handler`（`0x3dee00` 含 11 条本模块行号锚点），结算弹窗由 `graphwar_root_node` 的 `0x3a5760` 触发。`0x3afcf0` 则在战役退出或返回 `Setup` 时检查上一帧是否处于结算状态，详见[验证 §103](06-verification.md#103-战役胜利后的存档时机)〔观测〕。
 
 ---
 

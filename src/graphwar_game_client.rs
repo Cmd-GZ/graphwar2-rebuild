@@ -2482,9 +2482,10 @@ pub mod live_runtime {
                 .get_end_of_turn_tick()
         }
 
+        /// 0x3da29e..0x3da2e9。胜负提示取结算时存下的同一个字节。后续回到 Setup
+        /// 时实体表可已变动，战役存档 0x3afd95 仍从管理器读先前的胜方。
         pub fn winner_byte(&self) -> u8 {
-            let (t1, t2) = self.alive_teams();
-            crate::turnstate::winner_byte(t1, t2, self.turn_limit().is_some())
+            self.module::<GraphwarGameStateManager>().borrow().winner
         }
 
         pub fn local_player_ids(&self) -> std::cell::Ref<'_, [u32]> {

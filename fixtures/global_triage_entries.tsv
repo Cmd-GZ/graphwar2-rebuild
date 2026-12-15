@@ -25,6 +25,9 @@ linux	end	android	module	owner	method	hard	probe
 0x417c70	0x417d42	0x392a38	graphwar_player_config	GraphwarPlayerConfig	set_hat	—	tools/player_config_oracle.py
 0x417d50	0x417e1c	0x392b10	graphwar_player_config	GraphwarPlayerConfig	set_face	—	tools/player_config_oracle.py
 0x417e20	0x417ee9	0x392be8	graphwar_player_config	GraphwarPlayerConfig	set_skin	—	tools/player_config_oracle.py
+0x417ef0	0x418162	0x392cc0	graphwar_campaign_control	GraphwarCampaignControl	get_level_as_int	—	tools/campaign_control_oracle.py
+0x418170	0x4183a3	0x392f18	graphwar_campaign_control	GraphwarCampaignControl	get_current_level	—	tools/campaign_control_oracle.py
+0x4183b0	0x418816	0x393128	graphwar_campaign_control	GraphwarCampaignControl	save_current_level	—	tools/campaign_control_oracle.py
 0x44dcf0	0x44dd54	0x45bc5c	graphwar_logger	GraphwarLogger	log	—	tools/logger_oracle.py
 0x44e390	0x44e6e9	0x45c208	graphwar_logger	GraphwarLogger	process	—	tools/logger_oracle.py
 0x44e6f0	0x44e811	0x3913e4	graphwar_version	_	graphwar_version_get_full_version	—	tools/panic_hook_oracle.py

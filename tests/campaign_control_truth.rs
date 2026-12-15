@@ -379,3 +379,112 @@ fn popup_turn_limit_and_time_button_match_linux_and_windows_level_data() {
     assert_eq!(LEVEL_INFO[10].turn_limit, Some(6));
     assert_eq!(LEVEL_INFO[10].popup_turn_limit(), Some(4));
 }
+
+mod check_save_level {
+    use super::*;
+    use gw2_rebuild::graphwar_backend::GraphwarBackend;
+    use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
+    use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
+    use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
+    use gw2_rebuild::graphwar_root_node::{GraphwarGameState, GraphwarRootNode, RootControlState};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[derive(Deserialize, Debug)]
+    struct GateCase {
+        previous: u8,
+        winner: u8,
+        key: Option<String>,
+        client: bool,
+        controller: bool,
+        old: Option<String>,
+        writable: bool,
+        steps: Vec<String>,
+        opens: Vec<(u32, bool)>,
+        closes: usize,
+        writes: Vec<String>,
+        limits: Vec<u32>,
+    }
+
+    #[test]
+    fn original_save_gate_file_calls_and_buttons() {
+        // Linux 0x3afcf0 → 0x46be70 → 0x4183b0。客户端按正式路径注册模块。
+        let lines = include_str!("../fixtures/check_save_level_truth.jsonl");
+        for line in lines.lines() {
+            let case: GateCase = serde_json::from_str(line).unwrap();
+            let mut root = RootControlState::new();
+            root.previous_game_state = GraphwarGameState::from_u8(case.previous);
+            root.selected_level = case.key;
+            let mut backend = GraphwarBackend::default();
+            let client = GraphwarGameClient::new(None, None);
+            let manager = client.get_module::<GraphwarGameStateManager>();
+            manager.borrow_mut().winner = case.winner;
+            if case.client {
+                backend.client = Some(client);
+            }
+            let refs = Rc::strong_count(&manager);
+            let backend = RefCell::new(backend);
+            let ctrl = RefCell::new(GraphwarCampaignControl::new(MockNodes::default()));
+            let mut file = MockFile::new(case.old, case.writable);
+            // Block every unvisited borrow. Reading a later field early must fail.
+            let _state = case.steps.is_empty().then(|| manager.borrow_mut());
+            let _campaign = (!case.steps.iter().any(|s| s == "save")).then(|| ctrl.borrow());
+            GraphwarRootNode::check_save_level(
+                &root, &backend, case.controller.then_some(&ctrl), &mut file,
+            );
+            assert_eq!(file.opens, case.opens, "{line}");
+            assert_eq!(file.writes, case.writes, "{line}");
+            assert_eq!(file.closes, case.closes, "{line}");
+            let visibility: Vec<_> = case.limits.into_iter().flat_map(expected_visibility).collect();
+            assert_eq!(ctrl.borrow().root_node.visibility, visibility, "{line}");
+            assert_eq!(Rc::strong_count(&manager), refs, "{line}");
+        }
+    }
+
+    #[test]
+    fn save_checks_key_then_previous_state_before_backend() {
+        let mut root = RootControlState::new();
+        let backend = RefCell::new(GraphwarBackend::default());
+        let _lock = backend.borrow_mut();
+        let ctrl = RefCell::new(GraphwarCampaignControl::new(MockNodes::default()));
+        let mut file = MockFile::new(None, true);
+        root.previous_game_state = Some(GraphwarGameState::EndingGame);
+        GraphwarRootNode::check_save_level(&root, &backend, Some(&ctrl), &mut file);
+        root.previous_game_state = Some(GraphwarGameState::Setup);
+        root.selected_level = Some("level_0".into());
+        GraphwarRootNode::check_save_level(&root, &backend, Some(&ctrl), &mut file);
+        assert!(file.opens.is_empty());
+    }
+
+    #[test]
+    fn five_original_panic_boundaries() {
+        // tools/check_save_level_oracle.py 捕获原版 root:656、client:152 两处、
+        // root:661、root:676。缺模块与借用冲突同时检验。
+        let mut root = RootControlState::new();
+        root.previous_game_state = Some(GraphwarGameState::EndingGame);
+        root.selected_level = Some("level_1".into());
+        for lock in ["backend", "modules", "missing", "state", "campaign"] {
+            let mut backend = GraphwarBackend::default();
+            let mut client = GraphwarGameClient::new(None, None);
+            let manager = client.get_module::<GraphwarGameStateManager>();
+            manager.borrow_mut().winner = 0;
+            if lock == "missing" {
+                client.modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+            }
+            let modules = client.modules.clone();
+            backend.client = Some(client);
+            let backend = RefCell::new(backend);
+            let ctrl = RefCell::new(GraphwarCampaignControl::new(MockNodes::default()));
+            let mut file = MockFile::new(None, true);
+            let _backend = (lock == "backend").then(|| backend.borrow_mut());
+            let _modules = (lock == "modules").then(|| modules.borrow_mut());
+            let _state = (lock == "state").then(|| manager.borrow_mut());
+            let _campaign = (lock == "campaign").then(|| ctrl.borrow_mut());
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                GraphwarRootNode::check_save_level(&root, &backend, Some(&ctrl), &mut file);
+            }));
+            assert!(result.is_err(), "{lock}");
+            assert!(file.opens.is_empty(), "{lock}");
+        }
+    }
+}

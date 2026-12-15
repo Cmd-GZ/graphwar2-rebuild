@@ -101,8 +101,9 @@ func probe():
         values.append([key, fired, play.visible, holder.calls.duplicate()])
         holder.calls.clear()
     save_result(values)
-    for i in 6:
-        await process_frame
+    # Exit can start unpop.mp3 (0.792 s) on the supplied Linux build.
+    # Keep the tree alive for the sound to drain, after recording the result.
+    await create_timer(1.0).timeout
     node.queue_free()
     for i in 4:
         await process_frame

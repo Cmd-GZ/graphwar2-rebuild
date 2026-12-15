@@ -1119,7 +1119,7 @@ impl Default for RootControlState {
 pub trait GameStateTransitionHost {
     fn on_show_screen(&mut self, screen: Screen);
     fn on_show_pop_up(&mut self, popup: Screen);
-    fn on_check_save_level(&mut self) {}
+    fn on_check_save_level(&mut self, _state: &RootControlState) {}
     fn on_stop_client(&mut self) {}
     fn on_stop_server(&mut self) {}
     fn on_stop_lan_broadcaster(&mut self) {}
@@ -1152,7 +1152,7 @@ pub fn process_game_state_transition<H: GameStateTransitionHost + ?Sized>(
         Some(GraphwarGameState::Setup) => {
             match state.app_mode {
                 AppMode::Campaign => {
-                    host.on_check_save_level();
+                    host.on_check_save_level(state);
                     if prev == Some(GraphwarGameState::EndingGame) {
                         host.on_stop_client();
                         host.on_stop_server();
@@ -1372,7 +1372,7 @@ pub trait CommandBusHost {
     fn on_start_client_to_remote_server(&mut self, _addr: std::net::SocketAddr) {}
     fn on_stop_client(&mut self) {}
     fn on_setup_level(&mut self, _level_key: &str) {}
-    fn on_check_save_level(&mut self) {}
+    fn on_check_save_level(&mut self, _state: &RootControlState) {}
     fn on_save_game(&mut self) {}
     fn on_start_lan_broadcaster(&mut self) {}
     fn on_stop_lan_broadcaster(&mut self) {}
@@ -1488,7 +1488,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
         ButtonCommand::ExitPlay => {
             match state.app_mode {
                 AppMode::Campaign => {
-                    host.on_check_save_level();
+                    host.on_check_save_level(state);
                     host.on_show_screen(Screen::Campaign);
                 }
                 AppMode::Multiplayer => {
@@ -1695,16 +1695,13 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
 //    在 `graphwar_root_node.rs` 归属的函数内**共 6 条**（脚本：`python3` 逐条 capstone 解 `.text`
 //    152 万条指令，按 `.eh_frame` FDE 归属；正对照命中已知的 `0x3b50d4`）：
 //    * `0x3a2ae9 mov qword [r15+0xb0], rbp` —— 在构造器 [`FN_CONSTRUCT`]（`0x3a22f0`）里 ⇒ **初值**；
-//    * `0x3b2e1d mov qword [rbx+0xb0], r14` —— `r14` 由 `0x3b2df0 movabs r14,0x8000000000000000`
-//      给出 ⇒ **就是哨兵**（= [`save_level::LEVEL_KEY_SENTINEL`]）；且 `0x3b2dfa..0x3b2e17` 是
-//      「旧值是哨兵就不 dealloc」的闸（`0x3b2e01 mov rax,rsi; neg rax; jo 0x3b2e1d`）
-//      ⇒ 哨兵语义 = **"还没有关卡标识"**，不再需要额外证据；
-//    * `0x3b0dc7` / `0x3b2db2` / `0x3b401a` / `0x3b418d` —— 写新值的 ptr，紧跟一条
-//      `mov qword [rbx+0xb8], …` ⇒ `+0xb0` 是一个 **16 字节 `String`**（`+0xb0` ptr、`+0xb8` cap/len），
-//      不是裸 8 字节字。
-//    前五条全部落在 [`FN_COMMAND_BUS`]（`0x3b0830` = `process_button_pressed`）里 ⇒
-//    **关卡标识只由「命令总线」写**（`check_save_level` 只读不写：全 `.text` 只有 `0x3afd0a cmp`）。
-//    ⚠️ 仍未证：那 5 处写的是**哪个**键（要靠运行时观测 `[+0xb0]` 的字节内容）。
+//    * `0x3b0dc7..0x3b0dd5` 依次写入 r15、r14、r15。取关卡时
+//      `0x3b2bac..0x3b2bb3` 读后两字作为指针和长度。释放时如 `0x3b2dfa..0x3b2e17`
+//      首字进 rsi，第二字进 rdi。〔推断〕这里是 24 字节的 Option<String>，
+//      +0xb0 容量或空值哨兵、+0xb8 指针、+0xc0 长度。空串也能进入 0x4183b0。
+//    * 另四处均只写首字清空选关。`0x3b2d85/0x3b2df0/0x3b3fed/0x3b4160`
+//      装入 1<<63，分别在 `0x3b2db2/0x3b2e1d/0x3b401a/0x3b418d` 写入。
+//      `check_save_level` 只读。见 tools/check_save_level_oracle.py 和 tools/campaign_scene.py。
 // 4b. `0x3afd43` 读取 backend RcInner +0x1f8，即 GraphwarBackend +0x1e0。
 //     `tools/root_init_oracle.py` 核对这一槽在构造时为空，参见 BackendField::CLIENT。
 // 4c. 【T97】**`GATE_B`（`+0x1703`）写点已闭合**：全 `.text` 写 3 条 ——
@@ -1718,22 +1715,8 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
 
 // ---------------------------------------------------------------------------
 // 8. `check_save_level`（`0x3afcf0`）与 `request_permissions_result`（`0x3b4ec0`）
-//    —— 2026-11-27（T71）按指令落码；本节的**纯逻辑**放在这里（不带 gdext 也能编），
-//    两个方法体挂在该文件末尾的 `impl GraphwarRootNode` 上（那个 impl 在
-//    `#[cfg(feature = "gdext-bindings")] mod node_class` 里，见该模块头注）。
+//    Linux root 的行号锚分别是 656、661、676 和 861。
 // ---------------------------------------------------------------------------
-//
-// 两条都是 `GraphwarRootNode` 的 **v2 真名**方法（`fixtures/boundary_audit.tsv` 的
-// `v2唯一锚`；`docs/02-module-map.md` §18.3 给了 `x86 地址 → 原版源行`：
-// `check_save_level` = `0x3afcf0` ↔ `graphwar_root_node.rs:656`、
-// `request_permissions_result` = `0x3b4ec0` ↔ `:861`）。本轮之前**只有地址、没有函数体**
-// （`fixtures/function_coverage.tsv` 判 F3 `register-only` / `named-miss`）。
-// 逐条反汇编、判决与门槛读数见 `docs/06-verification.md` (6-120)；台账见 `fixtures/f3_heavy_anchors.tsv`。
-//
-// 落码口径：本文件**不调 Godot**（见文件头「本文件不做什么」），所以这里落的是
-// **纯逻辑 + 显式输入**：原版从 `self` 的固定偏移读字段、从 `Rc<RefCell<_>>` 里取对象，
-// 这里把这些都变成入参，由调用方（节点层或测试）负责喂。字段偏移一律保留，
-// 因为**偏移本身就是证据**（每一条都能指到一条 `mov/cmp [reg+off]`）。
 
 /// `check_save_level` 用到的 `GraphwarRootNode` 字段偏移与判据常数。
 /// 档位：**观测**（每条都给了指令地址；地址口径 ELF vaddr）。
@@ -1748,20 +1731,19 @@ pub mod save_level {
     /// 载荷 `+0x220`（= 单元 `+0x238`）= 模块容器 `Rc<RefCell<>>`（`docs/16` §41）。
     /// 判据：`0x3afd51` `mov r12,[r14+0x238]`。
     pub const MODULE_CONTAINER: usize = 0x238;
-    /// `get_module::<T>()` 返回对象 `+0x137` 的 bool：**非 0 就不写存档**。
+    /// GameStateManager 的胜方字节在载荷 +0x11f，RcInner +0x137。只在 0 时继续。
     /// 判据：`0x3afd95` `movzx ebp, byte [rax+0x137]` + `0x3afdb0 test bpl,bpl`。
-    /// 哪个 manager、哪一位**未知**（缺：`0x46be70` 的 `TypeId`）。
+    /// `tools/check_save_level_oracle.py` 复核 0x46be70 返回的正是该注册对象。
     pub const MODULE_FLAG: usize = 0x137;
     /// `self+0x16d0` = 战役控制器（`None` ⇒ 不写）。判据：`0x3afdb5` `mov r14,[rbx+0x16d0]`。
     /// ⚠️ 与 [`super::field::OTHER_CONTROL`]（`0x16c8`）**不是**同一个字段（旧注释未区分）。
     pub const CAMPAIGN_CONTROL: usize = 0x16d0;
-    /// `self+0xb0`：它同时是「关卡标识」那个 `&String` 实参（`0x3afddb mov rsi,rbx`，
-    /// `rbx = self+0xb0`，随后 `call 0x4183b0` 的第 2 实参），又是一个 8 字节字。
-    /// 那 8 字节位**未知**（候选：`Option`/`GString` 的 niche 哨兵、或"未初始化"标记）。
+    /// `0x3afddb mov rsi,rbx` 传 self+0xb0 给 0x4183b0。首字在 0x3afd0a
+    /// 与空值哨兵比较，空串与未选关不同。〔推断〕源码为 Option<String>。
     pub const LEVEL_KEY: usize = 0xb0;
     /// `[+0x1705]`（[`super::field::GAME_STATE`]）必须等于这个值才继续。
     /// 判据：`0x3afd1a` `cmp byte [rdi+0x1705], 6` / `0x3afd21 jne`。
-    /// `Some(GraphwarGameState::GameFinished)`，见 C-09。
+    /// `Some(GraphwarGameState::EndingGame)`，见 C-09。
     pub const REQUIRED_GAME_STATE: u8 = 6;
     /// `[self+0xb0]` 与之相等就直接返回。判据：`0x3afcfc` `movabs r15,0x7fff…ff`、
     /// `0x3afd06` `lea rax,[r15+1]`、`0x3afd0a` `cmp [rdi+0xb0],rax` ⇒ `i64::MAX as u64 + 1`。
@@ -1771,48 +1753,33 @@ pub mod save_level {
     pub const SAVE_WRITER: u64 = 0x41_83b0;
 }
 
-/// `check_save_level` 的判定结果。档位：**观测**（每个变体 = 一条返回指令）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SaveLevelDecision {
-    /// `0x3afd11` / `0x3afd21` / `0x3afd4b` / `0x3afdb3` / `0x3afdbf`：直接返回。
-    NotNow(SaveLevelSkip),
-    /// `0x3afdde`：调 `0x4183b0`（`campaign.save` 的写者），实参 = (战役控制器载荷, `&self+0xb0`)。
-    SaveCurrentLevel,
-}
-
-/// `SaveLevelDecision::NotNow` 的五个早退点（顺序 = 指令顺序）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SaveLevelSkip {
-    /// `0x3afd11`：`[self+0xb0] == 0x8000_0000_0000_0000`。
-    LevelKeySentinel,
-    /// `0x3afd21`：`[self+0x1705] != 6`。
-    GameStateNotRequired,
-    /// `0x3afd4b`：对局控制器载荷 `+0x1e0`（单元 `+0x1f8`）为 0。
-    PlayControlGate,
-    /// `0x3afdb3`：`get_module::<T>()` 对象的 `+0x137` 非 0。
-    ModuleFlagSet,
-    /// `0x3afdbf`：`self+0x16d0`（战役控制器）为 `None`。
-    NoCampaignControl,
-}
-
-/// `check_save_level` 的输入（= 原版从 `self` 与两个 `Rc<RefCell<_>>` 里读到的全部东西）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SaveLevelInputs {
-    /// `[self+0xb0]` 那 8 字节（原样，不解释；见 [`save_level::LEVEL_KEY`]）。
-    pub level_key_word: u64,
-    /// `[self+0x1705]`。
-    pub game_state: u8,
-    /// 对局控制器 `[载荷+0x1e0]` 是否非 0（原版 `[单元+0x1f8] != 0`）。
-    pub play_control_gate: bool,
-    /// `get_module::<T>()` 对象的 `[+0x137] != 0`。
-    ///
-    /// 原版这一跳是 `ModuleContainer::get_module::<T>().unwrap()`：`0x3afd73` 取 `Option`、
-    /// `0x3afd78` 为 `None` 时走 `0x3afe16` 的 panic（panic 的 `Location` 指向
-    /// **`src/graphwar_game_client.rs:152:22`**，说明那个 `.unwrap()` 写在该文件、被内联进本函数）。
-    /// 本模型把"模块在不在"也当输入：`None` ⇒ 原版**会 panic**，这里也用 panic（不静默返回）。
-    pub module_flag: Option<bool>,
-    /// 战役控制器在不在（`self+0x16d0` 是否 `Some`）。
-    pub campaign_control: bool,
+impl GraphwarRootNode {
+    /// Linux 0x3afcf0。0x3a7cd3 发生在 Setup 分支改写上一状态之前，
+    /// 0x3b385f 发生在 exit_play 清掉关卡和客户端之前。两个调用方均已判断战役模式。
+    /// 读出胜方后先释放后端和模块的共享借用，再借用战役控制器写入。
+    pub fn check_save_level<N: crate::graphwar_campaign_control::CampaignLevelNodes>(
+        state: &RootControlState,
+        backend: &std::cell::RefCell<crate::graphwar_backend::GraphwarBackend>,
+        campaign: Option<&std::cell::RefCell<crate::graphwar_campaign_control::GraphwarCampaignControl<N>>>,
+        file: &mut impl crate::graphwar_campaign_control::CampaignFileAccess,
+    ) {
+        use crate::graphwar_game_state_manager::GraphwarGameStateManager;
+        let Some(level) = state.selected_level.as_deref() else { return };
+        if state.previous_game_state != Some(GraphwarGameState::EndingGame) {
+            return;
+        }
+        {
+            let backend = backend.borrow(); // 0x3afd27..0x3afdac
+            let Some(client) = backend.client.as_ref() else { return };
+            let manager = client.get_module::<GraphwarGameStateManager>(); // 0x3afd73
+            if manager.borrow().winner != 0 { // 0x3afd95
+                return;
+            }
+        }
+        if let Some(ctrl) = campaign {
+            ctrl.borrow_mut().save_current_level(level, file); // 0x3afdde
+        }
+    }
 }
 
 /// `request_permissions_result`（`0x3b4ec0`）用的偏移与字面量。档位：**观测**。
@@ -2744,22 +2711,11 @@ mod tests {
 // ---------------------------------------------------------------------------
 // T71：`check_save_level`（0x3afcf0）/ `request_permissions_result`（0x3b4ec0）
 // 期望值**全部来自反汇编立即数**，不是本实现的输出（`AGENTS.md` §0 第 2 条）。
-// ⚠️ 必须 `feature = "gdext-bindings"`：被调的 `GraphwarRootNode` 在本仓挂在
-// `#[cfg(feature = "gdext-bindings")] mod node_class`（原版不需要 cfg，见该模块头注）。
+// 真正的存档调用与借用冲突另由 tests/campaign_control_truth.rs 对拍。
 // ---------------------------------------------------------------------------
-#[cfg(all(test, feature = "gdext-bindings"))]
+#[cfg(test)]
 mod t71_tests {
     use crate::graphwar_root_node::*;
-
-    fn ok_inputs() -> SaveLevelInputs {
-        SaveLevelInputs {
-            level_key_word: 0x1234, // 任意非哨兵值
-            game_state: save_level::REQUIRED_GAME_STATE,
-            play_control_gate: true,
-            module_flag: Some(false),
-            campaign_control: true,
-        }
-    }
 
     /// 哨兵 = `0x3afd06 lea rax,[r15+1]`（r15 = `0x3afcfc movabs 0x7fffffffffffffff`）。
     #[test]
@@ -2784,61 +2740,6 @@ mod t71_tests {
         assert_eq!(permissions_result::GATE_B, field::GATE_B);
         assert_eq!(permissions_result::LOG_BUFFER, 0x16b0);   // 0x3b4ff2 mov r12,[r15+0x16b0]
         assert_eq!(permissions_result::MESSAGE_PREFIX.len(), 0x1e); // 0x1a95d0 首字节 0x1e
-    }
-
-    /// 每个提前返回点都**单独**可触发（顺序 = 指令顺序，前者优先）。
-    #[test]
-    fn each_skip_point_is_reachable() {
-        let i = ok_inputs();
-        assert_eq!(GraphwarRootNode::check_save_level(&i), SaveLevelDecision::SaveCurrentLevel);
-
-        let mut i = ok_inputs();
-        i.level_key_word = save_level::LEVEL_KEY_SENTINEL;
-        assert_eq!(GraphwarRootNode::check_save_level(&i),
-                   SaveLevelDecision::NotNow(SaveLevelSkip::LevelKeySentinel));
-
-        let mut i = ok_inputs();
-        i.game_state = 8; // 0x3afd1a 只认 6；8 是 GAME_STATE 的另一已知值（field::GAME_STATE 的注）
-        assert_eq!(GraphwarRootNode::check_save_level(&i),
-                   SaveLevelDecision::NotNow(SaveLevelSkip::GameStateNotRequired));
-
-        let mut i = ok_inputs();
-        i.play_control_gate = false;
-        assert_eq!(GraphwarRootNode::check_save_level(&i),
-                   SaveLevelDecision::NotNow(SaveLevelSkip::PlayControlGate));
-
-        let mut i = ok_inputs();
-        i.module_flag = Some(true);
-        assert_eq!(GraphwarRootNode::check_save_level(&i),
-                   SaveLevelDecision::NotNow(SaveLevelSkip::ModuleFlagSet));
-
-        let mut i = ok_inputs();
-        i.campaign_control = false;
-        assert_eq!(GraphwarRootNode::check_save_level(&i),
-                   SaveLevelDecision::NotNow(SaveLevelSkip::NoCampaignControl));
-    }
-
-    /// 优先级：哨兵先于 game_state（`0x3afd11` 在 `0x3afd1a` 之前）。
-    #[test]
-    fn skip_points_are_ordered_like_the_instructions() {
-        let i = SaveLevelInputs {
-            level_key_word: save_level::LEVEL_KEY_SENTINEL,
-            game_state: 0,
-            play_control_gate: false,
-            module_flag: Some(true),
-            campaign_control: false,
-        };
-        assert_eq!(GraphwarRootNode::check_save_level(&i),
-                   SaveLevelDecision::NotNow(SaveLevelSkip::LevelKeySentinel));
-    }
-
-    /// `get_module::<T>()` 为 `None` 时原版**panic**（`0x3afd78 je 0x3afe16`）⇒ 本模型也 panic。
-    #[test]
-    #[should_panic(expected = "0x3afd78")]
-    fn missing_module_panics_like_the_original() {
-        let mut i = ok_inputs();
-        i.module_flag = None;
-        let _ = GraphwarRootNode::check_save_level(&i);
     }
 
     #[test]
@@ -2951,7 +2852,7 @@ use crate::graphwar_audio_control::{
 };
 use crate::graphwar_backend::{BackendButtonAction, BackendProcessHost, GraphwarBackend};
 use crate::graphwar_campaign_control::{
-    CampaignLevelNodes, GraphwarCampaignControl, LiveCampaignControl,
+    CampaignLevelNodes, GodotCampaignFileAccess, GraphwarCampaignControl, LiveCampaignControl,
     CAMPAIGN_LEVEL_COUNT,
 };
 use crate::graphwar_function_input::GraphwarFunctionInput;
@@ -2996,12 +2897,7 @@ use crate::entity_drawer::EntityDrawer;
 use crate::graphwar_ad_switch::GraphwarAdSwitch;
 use crate::graphwar_plane::GraphwarPlane;
 use crate::_scaffold::root_wiring::{RootWiring, DEMO_SOLDIERS};
-// T71：`check_save_level` / `request_permissions_result` 的纯逻辑写在本文件的第 8 节
-// （`mod node_class` 之外，这样不带 `gdext-bindings` 也能编），这里把它们抬进来。
-use crate::graphwar_root_node::{
-    save_level, MediaCaptureHost, MediaPathHost, AD_VIEW_METHODS,
-    PermissionsResult, SaveLevelDecision, SaveLevelInputs, SaveLevelSkip,
-};
+use crate::graphwar_root_node::{MediaCaptureHost, MediaPathHost, AD_VIEW_METHODS, PermissionsResult};
 
 /// `_ready` 里三个 holder 的节点名（[`READY_NODES`]，**观测**）。
 ///
@@ -3078,7 +2974,6 @@ enum RootRuntimeOp {
     PlaneQueueRedraw,
     PlaneUpdateEntities,
     SetHiddenMuted(bool),
-    CheckSaveLevel,
     SaveGame,
     StartGame,
     FireFunction,
@@ -3110,11 +3005,10 @@ impl BackendProcessHost for LiveRootBackendHost<'_> {
 
 /// 在 `process_game_state_transition` 期间收集延迟落地动作，避免同时可变借用多个子系统。
 #[derive(Default)]
-struct TransitionCollector {
+struct TransitionActions {
     disconnect_reason: Option<String>,
     show_screens: Vec<Screen>,
     show_popups: Vec<Screen>,
-    check_save_level: bool,
     save_game: bool,
     stop_session: bool,
     stop_lan_and_broker: bool,
@@ -3123,57 +3017,65 @@ struct TransitionCollector {
     disconnected_label: Option<String>,
 }
 
-impl GameStateTransitionHost for TransitionCollector {
+struct TransitionCollector<'a> {
+    actions: &'a mut TransitionActions,
+    backend: &'a RefCell<GraphwarBackend>,
+    campaign_control: Option<&'a RefCell<LiveCampaignControl>>,
+}
+
+impl GameStateTransitionHost for TransitionCollector<'_> {
     fn on_show_screen(&mut self, screen: Screen) {
-        self.show_screens.push(screen);
+        self.actions.show_screens.push(screen);
     }
 
     fn on_show_pop_up(&mut self, popup: Screen) {
-        self.show_popups.push(popup);
+        self.actions.show_popups.push(popup);
     }
 
-    fn on_check_save_level(&mut self) {
-        self.check_save_level = true;
+    fn on_check_save_level(&mut self, state: &RootControlState) {
+        GraphwarRootNode::check_save_level(
+            state, self.backend, self.campaign_control, &mut GodotCampaignFileAccess::new(),
+        );
     }
 
     fn on_stop_client(&mut self) {
-        self.stop_session = true;
+        self.actions.stop_session = true;
     }
 
     fn on_stop_server(&mut self) {
-        self.stop_session = true;
+        self.actions.stop_session = true;
     }
 
     fn on_stop_lan_broadcaster(&mut self) {
-        self.stop_lan_and_broker = true;
+        self.actions.stop_lan_and_broker = true;
     }
 
     fn on_stop_server_broker_handler(&mut self) {
-        self.stop_lan_and_broker = true;
+        self.actions.stop_lan_and_broker = true;
     }
 
     fn on_drop_replay_player(&mut self) {
-        self.stop_session = true;
+        self.actions.stop_session = true;
     }
 
     fn on_plane_clear_state(&mut self) {
-        self.plane_clear_state = true;
+        self.actions.plane_clear_state = true;
     }
 
     fn on_update_end_game_pop_up(&mut self) {
-        self.update_endgame_popup = true;
+        self.actions.update_endgame_popup = true;
     }
 
     fn on_save_game(&mut self) {
-        self.save_game = true;
+        self.actions.save_game = true;
     }
 
     fn on_disconnect_reason(&self) -> Option<String> {
-        self.disconnect_reason.clone()
+        self.actions.disconnect_reason.clone()
     }
 
     fn on_set_disconnected_label(&mut self, text: &str) {
-        self.disconnected_label = Some(text.to_owned());
+        self.actions.disconnected_label = Some(text.to_owned());
     }
 }
 
@@ -3374,6 +3276,7 @@ struct LiveCommandBusHost<'a> {
     level_manager: &'a GraphwarLevelManager,
     player_config: &'a Rc<RefCell<GraphwarPlayerConfig>>,
     backend: &'a Rc<RefCell<GraphwarBackend>>,
+    campaign_control: Option<&'a RefCell<LiveCampaignControl>>,
     lobby_control: Option<&'a Rc<RefCell<LiveLobbyControl>>>,
     replay_screen_control: Option<&'a mut LiveReplayScreenControl>,
     setup_control: Option<&'a Rc<RefCell<LiveSetupControl>>>,
@@ -3814,8 +3717,10 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
         self.runtime_ops.push(RootRuntimeOp::SaveGame);
     }
 
-    fn on_check_save_level(&mut self) {
-        self.runtime_ops.push(RootRuntimeOp::CheckSaveLevel);
+    fn on_check_save_level(&mut self, state: &RootControlState) {
+        GraphwarRootNode::check_save_level(
+            state, self.backend, self.campaign_control, &mut GodotCampaignFileAccess::new(),
+        );
     }
 
     fn on_enable_play_chat_button(&mut self, enabled: bool) {
@@ -4425,6 +4330,7 @@ impl GraphwarRootNode {
                 level_manager: &self.level_manager,
                 player_config: &self.player_config,
                 backend: &self.backend,
+                campaign_control: self.campaign_control.as_deref(),
                 lobby_control: self.lobby_control.as_ref(),
                 replay_screen_control: self.replay_screen_control.as_mut(),
                 setup_control: self.setup_control.as_ref(),
@@ -4963,9 +4869,6 @@ impl GraphwarRootNode {
                         client.save_game();
                     }
                 }
-                RootRuntimeOp::CheckSaveLevel => {
-                    self.check_and_save_live_campaign_level();
-                }
                 RootRuntimeOp::StartGame => {
                     let can_start_local = self.backend.borrow().server.is_some()
                         && self.live_client.as_ref().is_some_and(|c| {
@@ -4996,32 +4899,6 @@ impl GraphwarRootNode {
             let _ = self.start_live_campaign_level(&level_key);
         } else if wants_start_server && wants_connect_local {
             let _ = self.start_live_host_session();
-        }
-    }
-
-    fn check_and_save_live_campaign_level(&mut self) {
-        if self.control_state.app_mode != AppMode::Campaign {
-            return;
-        }
-        let Some(level_key) = self.control_state.selected_level.clone() else {
-            return;
-        };
-        let Some(client) = &self.live_client else {
-            return;
-        };
-        let winner = client.winner_byte();
-        let state_byte = client.game_state_byte();
-        let inputs = SaveLevelInputs {
-            level_key_word: 0,
-            game_state: state_byte,
-            play_control_gate: true,
-            module_flag: Some(winner != 0),
-            campaign_control: self.campaign_control.is_some(),
-        };
-        if Self::check_save_level(&inputs) == SaveLevelDecision::SaveCurrentLevel {
-            if let Some(ctrl) = &self.campaign_control {
-                ctrl.borrow_mut().save_current_level_to_disk(&level_key);
-            }
         }
     }
 
@@ -5216,16 +5093,20 @@ impl GraphwarRootNode {
             .live_client
             .as_ref()
             .and_then(|c| GraphwarGameState::from_u8(c.game_state_byte()));
-        let mut collector = TransitionCollector {
+        let mut collector = TransitionActions {
             disconnect_reason: self
                 .live_client
                 .as_ref()
                 .and_then(|c| c.disconnect_reason()),
-            ..TransitionCollector::default()
+            ..TransitionActions::default()
         };
         let transitioned = process_game_state_transition(
             &mut self.control_state,
-            &mut collector,
+            &mut TransitionCollector {
+                actions: &mut collector,
+                backend: &self.backend,
+                campaign_control: self.campaign_control.as_deref(),
+            },
             current_state,
         );
         if transitioned {
@@ -5234,15 +5115,11 @@ impl GraphwarRootNode {
             }
             if collector.update_endgame_popup {
                 self.populate_live_endgame_popup();
-                self.check_and_save_live_campaign_level();
             }
             if collector.save_game {
                 if let Some(client) = &self.live_client {
                     client.save_game();
                 }
-            }
-            if collector.check_save_level {
-                self.check_and_save_live_campaign_level();
             }
             if let Some(reason) = collector.disconnected_label {
                 self.set_disconnected_label_text(&reason);
@@ -5417,78 +5294,6 @@ impl GraphwarRootNode {
     fn child_slot_count(&self) -> i64 {
         self.base().get_child_count() as i64
     }
-
-    // =======================================================================
-    // T71 落码的两个原版方法（**关联函数**形态：本仓节点不持有 `+0xb0`/`+0x1705`
-    // 这批原始字节，状态由 [`SaveLevelInputs`] / [`PermissionsResult`] 显式喂进来；
-    // 偏移证据保留在 `save_level` / `permissions_result` 两个常量模块里）
-    // =======================================================================
-
-    /// `GraphwarRootNode::check_save_level` —— **x86 `0x3afcf0`**
-    /// （FDE `0x3afcf0..0x3afe8d`，`0x19d` = 413 字节）。
-    ///
-    /// 逐步指令（3 个 panic 出口 + 1 个真调用）：
-    /// ```text
-    /// 3afcfc movabs r15,0x7fffffffffffffff
-    /// 3afd06 lea    rax,[r15+1]              ; = 0x8000000000000000
-    /// 3afd0a cmp    qword [rdi+0xb0], rax    ; 关卡标识哨兵？
-    /// 3afd11 je     0x3afded                 ; ⇒ 直接返回
-    /// 3afd1a cmp    byte [rdi+0x1705], 6     ; GAME_STATE == 6 ?
-    /// 3afd21 jne    0x3afded                 ; ⇒ 直接返回
-    /// 3afd27 mov    r14,[rbx+0x1668]         ; 对局控制器（Rc<RefCell<_>> 的 RcBox 指针）
-    /// 3afd2e…3afd3f                          ; RefCell::borrow()（计数 +1，溢出 panic @0x3afdfa）
-    /// 3afd43 cmp    qword [r14+0x1f8], 0     ; 载荷 +0x1e0
-    /// 3afd4b je     0x3afde9                 ; ⇒ 撤销 borrow 后返回
-    /// 3afd51 mov    r12,[r14+0x238]          ; 模块容器
-    /// 3afd58…3afd69                          ; RefCell::borrow()（溢出 panic @0x3afe07）
-    /// 3afd73 call   0x46be70                 ; get_module::<T>(&容器) → Option
-    /// 3afd78 je     0x3afe16                 ; None ⇒ panic（Location = game_client.rs:152:22）
-    /// 3afd95 movzx  ebp, byte [rax+0x137]    ; 该 manager 的 bool
-    /// 3afdac dec    [r14+0x10]               ; 释放第一次 borrow
-    /// 3afdb0 test   bpl,bpl / jne 0x3afded   ; 非 0 ⇒ 直接返回
-    /// 3afdb5 mov    r14,[rbx+0x16d0]         ; 战役控制器
-    /// 3afdc1 cmp    qword [r14+0x10],0 / jne ; 已借用 ⇒ panic @0x3afe34
-    /// 3afdcf mov    qword [r14+0x10],-1      ; RefCell::borrow_mut
-    /// 3afddb mov    rsi,rbx                  ; 第 2 实参 = &self+0xb0
-    /// 3afdde call   0x4183b0                 ; **写存档**（campaign.save 的写者，全 .text 唯一调用点）
-    /// 3afde3 inc    qword [r14+0x10]         ; 释放 borrow_mut
-    /// 3afded … ret
-    /// ```
-    ///
-    /// 档位：**观测**（控制流、每个字段偏移、唯一被调者都对到指令）。
-    /// ⚠️ **推断**（缺什么写在 [`SaveLevelInputs`] 各字段上）：三个未知位的**语义**
-    /// （`+0xb0` 的哨兵、`+0x1f8` 的闸门、`+0x137` 的 manager flag）。旧文档
-    /// （`docs/16` §15.1）按调用点把它记成「进屏前的当前是否对局中判定」；本轮读下来
-    /// 它的**效果**明确是「满足 5 个条件时把当前关卡进度写进 `campaign.save`」。
-    pub fn check_save_level(inputs: &SaveLevelInputs) -> SaveLevelDecision {
-        // 0x3afd0a / 0x3afd11
-        if inputs.level_key_word == save_level::LEVEL_KEY_SENTINEL {
-            return SaveLevelDecision::NotNow(SaveLevelSkip::LevelKeySentinel);
-        }
-        // 0x3afd1a / 0x3afd21
-        if inputs.game_state != save_level::REQUIRED_GAME_STATE {
-            return SaveLevelDecision::NotNow(SaveLevelSkip::GameStateNotRequired);
-        }
-        // 0x3afd43 / 0x3afd4b
-        if !inputs.play_control_gate {
-            return SaveLevelDecision::NotNow(SaveLevelSkip::PlayControlGate);
-        }
-        // 0x3afd73 → 0x3afd78：原版是 `.unwrap()`（None ⇒ panic）⇒ 本模型也不静默返回。
-        let module_flag = inputs
-            .module_flag
-            .expect("原版 0x3afd78 在 get_module::<T>() 为 None 时 panic（Location: game_client.rs:152:22）");
-        // 0x3afd95 / 0x3afdb0
-        if module_flag {
-            return SaveLevelDecision::NotNow(SaveLevelSkip::ModuleFlagSet);
-        }
-        // 0x3afdb5 / 0x3afdbf
-        if !inputs.campaign_control {
-            return SaveLevelDecision::NotNow(SaveLevelSkip::NoCampaignControl);
-        }
-        // 0x3afdde：call 0x4183b0(&mut 战役控制器载荷, &self+0xb0)
-        SaveLevelDecision::SaveCurrentLevel
-    }
-
 
 }
 

@@ -187,7 +187,8 @@ fn game_state_transitions_match_eight_arm_process_table() {
         fn on_show_pop_up(&mut self, p: Screen) {
             self.ops.push(format!("popup:{}", p.name()));
         }
-        fn on_check_save_level(&mut self) {
+        fn on_check_save_level(&mut self, state: &RootControlState) {
+            assert_eq!(state.previous_game_state, Some(GraphwarGameState::EndingGame));
             self.ops.push("check_save_level".into());
         }
         fn on_stop_client(&mut self) {
@@ -351,7 +352,8 @@ impl CommandBusHost for BusRecorder {
     fn on_setup_level(&mut self, level_key: &str) {
         self.ops.push(format!("setup_level:{level_key}"));
     }
-    fn on_check_save_level(&mut self) {
+    fn on_check_save_level(&mut self, state: &RootControlState) {
+        assert_eq!(state.selected_level.as_deref(), Some("level_2"));
         self.ops.push("check_save_level".into());
     }
     fn on_save_game(&mut self) {
@@ -620,6 +622,7 @@ fn command_bus_executes_key_branches_and_edge_cases() {
     );
 
     st.app_mode = AppMode::Campaign;
+    st.selected_level = Some("level_2".into());
     rec.ops.clear();
     process_button_pressed(&mut st, &mut rec, "exit_play");
     assert_eq!(

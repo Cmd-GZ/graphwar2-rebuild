@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Play short campaign rounds and record the progress file at observable scene boundaries."""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+
+from godot_pair import ROOT, isolated_home, pair
+
+SCRIPT = r'''extends SceneTree
+const SAVE := "user://campaign.save"
+var node
+var play
+var popup
+var campaign
+var next_key
+
+func _initialize():
+    run.call_deferred()
+
+func track(event):
+    var next = campaign.find_child(next_key, true, false)
+    var file = FileAccess.get_file_as_bytes(SAVE).hex_encode() if FileAccess.file_exists(SAVE) else null
+    var own = popup.find_child("SelfVictoryLabel", true, false)
+    var team = popup.find_child("TeamVictoryLabel", true, false)
+    var result = [own.text, team.text] if popup.visible else []
+    var row = [event, play.visible, popup.visible, campaign.visible, next.visible, file, result]
+    print("STEP ", JSON.stringify(row))
+
+func press(parent, cmd):
+    for b in parent.find_children("*", "GraphwarButton", true, false):
+        if b.get("input_text") == cmd:
+            b.emit_signal("pressed")
+            return
+    push_error("missing button " + cmd)
+
+func run():
+    var opts = JSON.parse_string(OS.get_environment("CASE"))
+    next_key = "level_%d" % (int(opts[1].trim_prefix("level_")) + 1)
+    if opts[0] != null:
+        var f = FileAccess.open(SAVE, FileAccess.WRITE)
+        f.store_string(opts[0])
+        f.close()
+    var path := "res://main.tscn" if FileAccess.file_exists("res://Graphwar.gdextension") else "res://scenes/main.tscn"
+    node = load(path).instantiate()
+    root.add_child(node)
+    play = node.find_child("PlayScreen", true, false)
+    popup = node.find_child("EndGamePopUp", true, false)
+    campaign = node.find_child("Campaign", true, false)
+    for i in 5:
+        await process_frame
+    track("boot")
+    for key in ["campaign", opts[1], "start_level"]:
+        press(node, key)
+        for i in 240:
+            await process_frame
+            if i >= 4 and (key != "start_level" or play.visible):
+                break
+        track(key)
+    for i in 75:
+        await process_frame
+    var field = play.find_child("GraphwarFunctionInput", true, false)
+    var board = play.find_child("GraphwarPlane", true, false)
+    var positions = []
+    for spr in board.find_children("*", "Sprite2D", true, false):
+        if spr.visible and spr.get_parent().is_class("EntityDrawer") and not positions.has(spr.position):
+            positions.append(spr.position)
+    assert(positions.size() == 2)
+    var delta: Vector2 = positions[1] - positions[0]
+    assert(abs(delta.x) > 0)
+    var slope := -delta.y / delta.x
+    var miss := "-20*x" if slope >= 0.0 else "20*x"
+    field.text = "%.7f*x" % slope if opts[2] == "hit" else miss
+    field.emit_signal("text_changed", field.text)
+    for i in 5:
+        await process_frame
+    field.emit_signal("text_submitted", field.text)
+    track("fire")
+    for i in 510:
+        await process_frame
+        if popup.visible:
+            break
+    track("result")
+    for i in 5:
+        await process_frame
+    track("reading")
+    if opts[3] == "exit":
+        press(popup, "exit_play")
+    for i in 600:
+        await process_frame
+        if campaign.visible and not play.visible:
+            break
+        if FileAccess.file_exists(SAVE) != (opts[0] != null):
+            push_error("progress changed before return")
+            break
+    for i in 4:
+        await process_frame
+    track("campaign")
+    node.queue_free()
+    for i in 5:
+        await process_frame
+    quit()
+'''
+
+
+def run(work, program, label, case):
+    directory = work / label
+    env = isolated_home(directory)
+    env['CASE'] = json.dumps(case)
+    proc = subprocess.run([*program, '--headless', '--disable-crash-handler', '--script',
+                           work / 'campaign.gd', '--max-fps', '60'],
+                          cwd=directory, env=env, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, timeout=42, text=True)
+    rows = [json.loads(r[5:]) for r in proc.stdout.splitlines() if r.startswith('STEP ')]
+    for row in rows:
+        if row[5] is not None:
+            row[5] = bytes.fromhex(row[5]).decode('utf-8')
+    # Both builds can emit Godot's polygon diagnostic on a generated board.
+    # Report it separately. Only progress, screen state and result text are compared.
+    polygon = 'ERROR: Invalid polygon data, triangulation failed.'
+    if polygon in proc.stdout:
+        print(f'{label}: {proc.stdout.count(polygon)} polygon diagnostics', flush=True)
+    errors = [line for line in proc.stdout.splitlines() if 'ERROR:' in line and line != polygon]
+    if proc.returncode or errors or len(rows) != 8:
+        raise RuntimeError(f'{label}: {proc.stdout[-2800:]}')
+    return rows
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--check', action='store_true', required=True)
+    parser.add_argument('--client', type=Path, default=ROOT / 'client')
+    args = parser.parse_args()
+    with pair(args.client) as (work, original, player):
+        (work / 'campaign.gd').write_text(SCRIPT)
+        for i, case in enumerate([
+            (None, 'level_0', 'hit', 'exit'),
+            (None, 'level_0', 'hit', 'auto'),
+            ('level_3', 'level_0', 'hit', 'exit'),
+            ('level_6', 'level_7', 'miss', 'auto'),
+        ]):
+            a = run(work, original, f'original-{i}', case)
+            b = run(work, player, f'player-{i}', case)
+            print(case, a[-3], a[-1], flush=True)
+            assert a == b, (case, a, b)
+            old, level, aim, _ = case
+            won = aim == 'hit'
+            assert a[-3][0:3] == ['result', True, True] and a[-3][4] == (old == 'level_3'), a
+            labels = ['YOU WON', 'Team 1 Victory!'] if won else ['YOU lOST', 'Team 2 Victory!']
+            assert a[-3][6] == labels, a
+            assert a[-3][1:] == a[-2][1:] and all(r[5] == old for r in a[:-1]), a
+            assert a[-1] == ['campaign', False, False, True, won, old or level, []], a
+
+
+if __name__ == '__main__':
+    main()

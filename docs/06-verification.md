@@ -2906,3 +2906,38 @@ python3 tools/resource_scene.py --check
 python3 tools/classdb_scene.py --check
 python3 tools/logger_scene.py --check
 ```
+
+## 103. 战役胜利后的存档时机
+
+### 103.1 从根节点读到结算胜方
+
+〔观测〕Linux 2.0.60 战役路径有两处直接调用 `GraphwarRootNode::check_save_level`（`0x3afcf0`）。自动返回 `Setup` 时 `0x3a7cd3` 先调用，`0x3a7cd8` 再检查旧状态决定是否停服并回到选关页。`0x3a8a09` 才写根节点的新状态。主动点 `exit_play` 时 `0x3b385f` 先调用，再切屏、清掉选关并停客户端。单独进入 `EndingGame` 只更新胜负弹窗，不提前存档。
+
+| 原版读点 | 继续执行所需条件 |
+|---|---|
+| `0x3afd0a` | 根节点 `+0xb0` 首字不等于 `1 << 63`。空串仍能通过。 |
+| `0x3afd1a` | 根节点 `+0x1705` 上一帧观察到 `EndingGame`（6）。 |
+| `0x3afd43` | 根节点 `+0x1668` 所指后端的载荷 `+0x1e0` 有客户端。 |
+| `0x3afd51..0x3afdb0` | 从客户端容器调 `0x46be70` 取得 `GraphwarGameStateManager`。`RcInner +0x137` 即值内 `+0x11f` 的胜方字节必须为 0（第一队胜）。 |
+| `0x3afdb5..0x3afdde` | 根节点 `+0x16d0` 有战役控制器。此时后端和管理器已解除借用，独占借用控制器，传 `self+0xb0` 给 `0x4183b0`。 |
+
+〔观测〕胜负弹窗自身也在 `0x3da29e` 调 `0x46be70` 并在 `0x3da2e9` 读同一字节。两处都用结算留下的值。旧实时端到显示弹窗时就保存，并根据当下存活队伍重新判胜。这会过早写入，且有机会在清场后拿错胜方。现已共用原版的模块读取路径。Rust 测试接口去掉早期模拟用的 `SaveLevelInputs`、`SaveLevelDecision` 与 `SaveLevelSkip`，两个 `on_check_save_level` 回调接收尚未清空的 `&RootControlState`。
+
+〔观测〕`0x3b0dc7..0x3b0dd5` 写三个字，后两字在 `0x3b2bac..0x3b2bb3` 作为指针、长度取出。销毁时 `0x3b2dfa..0x3b2e17` 用第二字和首字释放内存。`0x3b2db2/0x3b2e1d/0x3b401a/0x3b418d` 只写空值哨兵。〔推断〕关卡键的源码类型是占 24 字节的 `Option<String>`。
+
+### 103.2 原版机器码与实际场景
+
+〔逐位〕`tools/check_save_level_oracle.py` 执行 Linux 后端构造、客户端注册、存档条件和嵌套存档方法。65 条记录覆盖 9 个旧状态字节与 4 个胜方字节的组合、空槽、异常键、已有进度与写入失败。比较开关文件、模式、写入文本与按钮可见性。文件和节点在引擎边界替代。另在五份独立实例中捕获原版 panic 位置，分别是根节点 `656:54` 后端借用、客户端 `152:22` 容器借用和 `152:49` 缺模块、根节点 `661:47` 状态借用和 `676:42` 战役控制器借用。`tools/campaign_control_oracle.py` 独立复验控制器 91 例。
+
+〔观测〕`tools/campaign_scene.py` 在同一 Godot 版本中启动 Linux 原版与复原端，隔离用户目录，按实际生成的位置计算直线并提交。每局对照八个时点的屏幕显隐、胜负文案、下一关按钮和文件字节。首关无存档时分别点退出、等待自动返回，两边都在返回选关页时首次读到 `level_0`（7 字节）。已有 `level_3` 重玩首关保留进度。已有 `level_6` 时故意打偏第八关，第二队胜且未解锁第九关。原版曾报多边形三角剖分失败，脚本单列此条引擎诊断。各局独立生成，不比较随机地图、像素或墙钟耗时。
+
+〔观测〕Linux `0x417ef0/0x418170/0x4183b0` 分别是解析、读取和保存方法。先前因字符串或标准库行号被归入引擎和标准库。补记这三个表外入口后，Linux 全局表有 517 个实现入口（426 + 89 + 2），待查线索仍为 329 条。F1 与 Android 源码组数均未变。
+
+在只有回环网卡的网络命名空间中运行场景检查。玩家构建可追加 `--client .gw2-build/client`。
+
+```bash
+.reference/venv/bin/python tools/check_save_level_oracle.py --check
+.reference/venv/bin/python tools/campaign_control_oracle.py --check
+cargo test --offline --test campaign_control_truth --test root_foundation_truth
+python3 tools/campaign_scene.py --check
+```
