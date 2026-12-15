@@ -3,19 +3,9 @@
 `libgraphwarrust.so` 用 unicorn 直接跑起来，与既有 x86-64 那套（`analysis/gwemu.py`，
 `docs/06` 里 88 条「逐位」结论用的就是它）**同输入、同 libm、同比较口径**。
 
-为什么要另写一路：
-  * 我方全部复原证据来自 **Linux x86-64** 那份 `.so`；「arm64 构建数值上是否相同」
-    在 `docs/00` §3 / `docs/19` §6 一直是**未验证**。本轮要把它变成有数的结论。
-  * 本机没有 qemu、没有 arm64 真机 ⇒ 只能静态模拟。`unicorn` 解码的是**真机器码**，
-    所以这是「在模拟器下执行真二进制」，不是"照伪代码重写一遍"。
-
-从 `tools/posy_unicorn.py` 与 `analysis/emu.py` 抄来的、**必须照抄**的坑（照抄才可比）：
-  1. **libm 必须与 x86 那一路用同一份**。`analysis/gwemu.py` 默认把 `sin/cos/exp/ln…`
-     映射到 python `math`；而 `tools/eval_oracle.py::load_oracle()` 已经证明必须换成
-     **真 glibc `libm.so.6`**（§30：python 对定义域外入参抛异常，真 libm 返回值）。
-     跨架构对照默认两路都用 `libm()` 同一份实现 —— 因此"逐位相同"只证明**代码路径与
-     算术相同**，不证明 bionic 的 libm 与 glibc 的 libm 相同（后者的边界见
-     `docs/19-android.md` §7）。`libm_sensitivity()` 专门量这条的**影响面**。
+执行口径（docs/19 §4）：
+  1. 原始对照两路共用宿主 glibc libm，pow 都沿用 gwemu 的单独分支。
+     libm_perturb 只测有向扰动的敏感度。独立 Android 数学库试验另行指定导入。
   2. arm64 的**结构体返回走 `x8`（indirect result register）**，不是"隐藏第一个参数"；
      x86-64 SysV 对应的 `sret` 是 `rdi`。⇒ 同一份 Rust 签名在两路的调用形态是
      `[x8=out] + x0..` vs `[rdi=out] + rsi..`。
@@ -31,6 +21,7 @@
 """
 
 import ctypes
+import math
 import os
 import struct
 import sys
@@ -63,6 +54,9 @@ _MATH_NAMES = ('sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'sinh', 'cosh', 'tan
                'round', 'trunc')
 
 
+MATH_IMPORTS = frozenset(_MATH_NAMES) | {'sincos', 'pow', 'expf', 'logf', 'log2f'}
+
+
 def libm():
     """跨架构控制实验共用宿主 glibc 默认入口。Linux 独立真值另按 ELF 符号版本解析。
 
@@ -84,55 +78,25 @@ def libm():
     return _LIBM
 
 
-def libm_py():
-    """第二份"另一个 libm"：python `math`（CPython 的 `math` 走它自己的 `_math`，
-    对 sin/cos 用平台 libm，但 `log(0)` 抛异常、`exp(1000)` 抛 OverflowError）。
-
-    只用于 `libm_sensitivity()`：**换一份 libm 实现，看输出动不动**。它不是 bionic。
-    """
-    import math
-
-    def safe(fn):
-        def w(v):
-            try:
-                return float(fn(ctypes.c_double(v).value))
-            except (ValueError, OverflowError, ZeroDivisionError):
-                return float('nan')
-        return w
-    return {n: safe(getattr(math, n)) for n in _MATH_NAMES if hasattr(math, n)}
-
-
 TRANSCENDENTAL = ('sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'sinh', 'cosh',
                    'tanh', 'exp', 'log', 'log10', 'log2')
 
 
 def libm_perturb(k):
-    """第二份"libm"：**把每个超越函数的结果整体挪 k 个 ulp**（k=0 就是原样）。
-
-    这不是另一个 libm 实现，而是一个**上界探针**：
-    「假如 bionic 的 sin/cos/exp/ln 与 glibc 差了 1 ulp，这条链的输出会不会变、变多少」。
-    docs/19 §6.1 把"不同 libm 的 ULP 差异不会被我们控制"列为未验证项；
-    本机**没有 bionic 的 libm 二进制**（NDK sysroot 里的 `libm.so` 是链接桩，不含代码），
-    所以只能这样把风险**量化**成"敏感 / 不敏感"，而不是假装测过。
+    """将选定的一元函数的有限结果沿数轴统一移动 k 个可表示数。
+    正负零有不同的位型，向任一方向离开零时必须落到该侧的最小次正规数。
+    只测试这两种扰动，不能界定其他数学库的最大误差。
     """
-    base = libm()
-    out = dict(base)
+    def nudge(value):
+        if math.isfinite(value):
+            for _ in range(abs(k)):
+                value = math.nextafter(value, math.inf if k > 0 else -math.inf)
+        return value
 
-    def nudge(v, kk=k):
-        if kk == 0 or v != v or v in (float('inf'), float('-inf')):
-            return v
-        u, = struct.unpack('<q', struct.pack('<d', v))
-        if v < 0:
-            u -= kk
-        else:
-            u += kk
-        return struct.unpack('<d', struct.pack('<q', u))[0]
-
+    out = dict(libm())
     for name in TRANSCENDENTAL:
-        if name in base:
-            out[name] = (lambda f, nm=name: (lambda v: nudge(f(v))))(base[name])
-    if 'sin' in out and 'cos' in out:
-        pass
+        if name in out:
+            out[name] = lambda v, fn=out[name]: nudge(fn(v))
     return out
 
 
@@ -192,6 +156,16 @@ def elf_sections(d):
         s['name'] = d[b:d.index(b'\0', b)].decode()
     return secs
 
+
+def elf_dynsyms(d, secmap):
+    ds, dstr = secmap['.dynsym'], secmap['.dynstr']
+    out = []
+    for i in range(ds['size'] // 24):
+        o = ds['off'] + i * 24
+        nm, info, oth, shn, val, sz = struct.unpack_from('<IBBHQQ', d, o)
+        b = dstr['off'] + nm
+        out.append((d[b:d.index(b'\0', b)].decode(), info, shn, val, sz))
+    return out
 
 # --------------------------------------------------------------------------- x86-64
 class X86:
@@ -318,7 +292,8 @@ class A64:
 
     def __init__(self, so=SO_ANDROID, libm_impl=None):
         self.so = so
-        self.data = d = open(so, 'rb').read()
+        with open(so, 'rb') as fp:
+            self.data = d = fp.read()
         self.phdrs = [p for p in elf_phdrs(d) if p['type'] == 1]
         self.secs = elf_sections(d)
         self.secmap = {s['name']: s for s in self.secs}
@@ -342,23 +317,14 @@ class A64:
         self.imports = {}          # trap addr -> symbol name
         self.call_counts = {}      # symbol name -> 调用次数（判"这条路上用了哪些 libm"）
         self.libm_impl = libm_impl or libm()
+        self.native_imports = {}  # 同一 CPU 上执行的外部入口，保留寄存器及原始 LR
         self.tls = {}
         self._apply_relocs()
 
     # ---- 重定位：RELATIVE / ABS64 写原值；GLOB_DAT / JUMP_SLOT 写陷阱地址 ----
-    def _dynsyms(self):
-        ds, dstr, d = self.secmap['.dynsym'], self.secmap['.dynstr'], self.data
-        out = []
-        for i in range(ds['size'] // 24):
-            o = ds['off'] + i * 24
-            nm, info, oth, shn, val, sz = struct.unpack_from('<IBBHQQ', d, o)
-            b = dstr['off'] + nm
-            out.append((d[b:d.index(b'\0', b)].decode(), info, shn, val, sz))
-        return out
-
     def _apply_relocs(self):
         d = self.data
-        syms = self._dynsyms()
+        syms = elf_dynsyms(d, self.secmap)
         slot = 0
         for relname in ('.rela.dyn', '.rela.plt'):
             r = self.secmap.get(relname)
@@ -417,22 +383,20 @@ class A64:
         uc = self.uc
         self.call_counts[name] = self.call_counts.get(name, 0) + 1
         impl = self.libm_impl
-        if name in impl:
-            self.dset(0, impl[name](self.dget(0)))
-            return None
         if name == 'pow':
             self.dset(0, pow_libm(self.dget(0), self.dget(1)))
             return None
         if name == 'sincos':                     # sincos(x, *s, *c)
             x = self.dget(0)
-            sp = uc.reg_read(a64c.UC_ARM64_REG_X1)
-            cp = uc.reg_read(a64c.UC_ARM64_REG_X2)
-            self.wr_f64(sp, impl['sin'](x))
-            self.wr_f64(cp, impl['cos'](x))
+            # AAPCS64 使用独立的浮点和整数参数寄存器。x 放 d0，输出指针放 x0/x1。
+            self.wr_f64(uc.reg_read(a64c.UC_ARM64_REG_X0), impl['sin'](x))
+            self.wr_f64(uc.reg_read(a64c.UC_ARM64_REG_X1), impl['cos'](x))
             return None
-        if name in ('expf', 'logf', 'log2f'):    # f32 变体：本轮的用例不会走到，走到就报
-            fn = impl[name.rstrip('f')]
+        if name in impl:
+            self.dset(0, impl[name](self.dget(0)))
             return None
+        if name in ('expf', 'logf', 'log2f'):
+            raise RuntimeError('unsupported f32 import: ' + name)
         x0 = uc.reg_read(a64c.UC_ARM64_REG_X0)
         x1 = uc.reg_read(a64c.UC_ARM64_REG_X1)
         x2 = uc.reg_read(a64c.UC_ARM64_REG_X2)
@@ -539,6 +503,10 @@ class A64:
         def hook(uc_, address, size, data):
             if address in self.imports:
                 name = self.imports[address]
+                if name in self.native_imports:
+                    self.call_counts[name] = self.call_counts.get(name, 0) + 1
+                    uc_.reg_write(a64c.UC_ARM64_REG_PC, self.native_imports[name])
+                    return
                 lr = uc_.reg_read(a64c.UC_ARM64_REG_X30)
                 ret = self._do_import(name)
                 uc_.reg_write(a64c.UC_ARM64_REG_X30, lr)
@@ -546,9 +514,12 @@ class A64:
                 if ret is not None:
                     uc_.reg_write(a64c.UC_ARM64_REG_X0, ret)
 
-        h = uc.hook_add(UC_HOOK_CODE, hook)
+        h = uc.hook_add(UC_HOOK_CODE, hook, begin=TRAP, end=TRAP + TRAP_SZ - 1)
         try:
             uc.emu_start(addr, MAGIC, 0, max_steps)
+            if uc.reg_read(a64c.UC_ARM64_REG_PC) != MAGIC:
+                raise RuntimeError('unicorn: instruction limit reached at %#x' %
+                                   uc.reg_read(a64c.UC_ARM64_REG_PC))
         except UcError as e:
             raise RuntimeError('unicorn: %s' % e)
         finally:
@@ -601,7 +572,7 @@ class A64:
         reps = [_norm_sret(self, o) for o in outs]
         return dict(out='||'.join(r[0] for r in reps), extra='sret',
                     plausible=all(r[1] for r in reps),
-                    libm=sorted(set(k for k in self.call_counts if k in self.libm_impl)))
+                    libm=sorted(set(k for k in self.call_counts if k in MATH_IMPORTS)))
 
     def _plausible(self, raw):
         return _plausible(self, raw)

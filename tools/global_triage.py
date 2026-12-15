@@ -94,6 +94,7 @@ import contact_sites  # noqa: E402
 import turn_sites  # noqa: E402
 import value_sites  # noqa: E402
 import server_table_sites  # noqa: E402
+import media_drop_sites  # noqa: E402
 import parser_sites  # noqa: E402
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64  # noqa: E402
 from capstone.x86 import (  # noqa: E402
@@ -1019,6 +1020,13 @@ def observed_entries(ctx, starts, cov):
             name=name, attributed="entry",
             evid=(f"观测 Linux 调用点 {', '.join(hex(pc) for pc in sites)}。"
                   "八份 Mac 特化名、Android BL 与 Linux 服务端读写见 tools/server_tick_oracle.py"))
+    for addr, (role, name, evidence) in media_drop_sites.validate(ctx, starts).items():
+        if addr not in starts or addr in out or addr in cov:
+            raise ValueError(f"{addr:#x} 根节点析构入口冲突")
+        out[addr] = dict(
+            cls=CLS_STD if role == "spec-rc" else CLS_OTHER, sub=role, layer="L6-media",
+            module="—", name=name, attributed="entry" if name else "fragment",
+            evid=evidence + "，见 tools/media_drop_sites.py")
     parser = parser_entries(ctx, starts, cov)
     if set(parser).intersection(out):
         raise ValueError("正则分词与其它 L6 证据重叠")
@@ -1751,6 +1759,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L6-panic 为已安装的 panic 回调和按值调用入口，见 tools/panic_hook_oracle.py。\n")
         fh.write("# L6-parser 为正则分词时的收集、迭代与释放，见 tools/macos_parser.py。\n")
         fh.write("# L6-turn 为玩家表取键和 TurnHolder 的哈希表操作，见 turn_sites.tsv。\n")
+        fh.write("# L6-media 为根节点、视频写入器析构、Rc 特化与 FDE 内切段，见 tools/media_drop_sites.py。\n")
         fh.write("# L6-socket 为连接、封禁及共用 u32 映射的哈希表特化，见 tools/server_table_sites.py。\n")
         fh.write("# L6-value 为位置、效果、队伍、生命表的共用或独立特化，见 tools/value_sites.py。\n")
         fh.write("# L6-subscriber 为服务端、房间来源按钮和玩家外观按钮中的 11 个闭包，见 subscriber_slots.tsv。\n")
@@ -3723,6 +3732,9 @@ def cmd_write_diff(old_path, path=None):
         elif n["layer"] == "L6-parser":
             add("std-mono" if n["cls"] == CLS_STD else "drop-glue",
                 a, n["evid"], "tools/macos_parser.py")
+        elif n["layer"] == "L6-media":
+            add("std-mono" if n["cls"] == CLS_STD else "drop-glue",
+                a, n["evid"], "tools/media_drop_sites.py")
         elif n["layer"] == "L6-socket":
             add("std-mono", a, n["evid"], "tools/server_table_sites.py")
         elif n["layer"] == "L6-value":

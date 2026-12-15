@@ -11,6 +11,7 @@
 # L6-panic 为已安装的 panic 回调和按值调用入口，见 tools/panic_hook_oracle.py。
 # L6-parser 为正则分词时的收集、迭代与释放，见 tools/macos_parser.py。
 # L6-turn 为玩家表取键和 TurnHolder 的哈希表操作，见 turn_sites.tsv。
+# L6-media 为根节点、视频写入器析构、Rc 特化与 FDE 内切段，见 tools/media_drop_sites.py。
 # L6-socket 为连接、封禁及共用 u32 映射的哈希表特化，见 tools/server_table_sites.py。
 # L6-value 为位置、效果、队伍、生命表的共用或独立特化，见 tools/value_sites.py。
 # L6-subscriber 为服务端、房间来源按钮和玩家外观按钮中的 11 个闭包，见 subscriber_slots.tsv。
@@ -268,7 +269,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3b7550		0x170	0x167	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3b76c0		0x190	0x18e	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3b7850		0x10	0x1	—	—	unknown	no-evidence	L-none	0	3	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x3b7860		0xc0	0xc0	—	—	real-missing	prop:game	L4-prop	10	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x3b7860	core::ptr::drop_in_place<core::option::Option<graphwarrust::graphwar_video_writer::GraphwarVideoWriter>>	0xc0	0xc0	—	entry	na:other	drop-glue	L6-media	10	0	观测 0x3ba4c0 的 +0xc8 析构，Some 依次释放编码器和两个字节缓冲，见 tools/media_drop_sites.py
 0x3b7920		0x160	0x156	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3b7a80		0x40	0x37	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3b7ac0		0x730	0x157	—	—	real-missing	prop:game	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
@@ -290,7 +291,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3ba1a0		0x130	0x121	—	—	unknown	no-evidence	L-none	1	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3ba2d0		0x110	0x107	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3ba3e0		0xe0	0xdc	—	—	na:gdext-glue	prop:gdext	L4-prop	1	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
-0x3ba4c0		0x570	0x570	—	—	unknown	no-evidence	L-none	1	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x3ba4c0	core::ptr::drop_in_place<graphwarrust::graphwar_root_node::GraphwarRootNode>	0x570	0x570	—	entry	na:other	drop-glue	L6-media	1	1	观测 根节点析构，Rc 顺序一致，+0xc8 经 0x3ba77e 调用 0x3b7860，见 tools/media_drop_sites.py
 0x3baa30		0x1f0	0x1eb	—	—	na:gdext-glue	prop:gdext	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x3bac20		0x1d0	0x99	—	—	real-missing	prop:game	L4-prop	5	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3badf0		0x3d0	0x2e7	—	—	na:gdext-glue	prop:gdext	L4-prop	2	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
@@ -863,7 +864,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x418b00		0x10	0x9	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x418b10		0x70	0x66	—	—	na:gdext-glue	prop:gdext	L4-prop	7	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x418b80		0x70	0x6c	—	—	na:gdext-glue	prop:gdext	L4-prop	12	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
-0x418bf0		0xc0	0xc0	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x418bf0	core::ptr::drop_in_place<core::option::Option<graphwarrust::graphwar_video_writer::GraphwarVideoWriter>>	0xc0	0xc0	—	entry	na:other	drop-glue	L6-media	2	0	观测 0x419fa0 的 +0xc8 析构，Some 依次释放编码器和两个字节缓冲，见 tools/media_drop_sites.py
 0x418cb0		0x60	0x5f	—	—	na:std-mono	prop:std	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
 0x418d10		0x70	0x66	—	—	na:gdext-glue	prop:gdext	L4-prop	17	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x418d80		0x6b0	0x65	—	—	na:gdext-glue	prop:gdext	L4-prop	28	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
@@ -877,7 +878,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x419d00		0x110	0x107	—	—	na:gdext-glue	prop:gdext	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x419e10		0xe0	0xdc	—	—	na:gdext-glue	prop:gdext	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x419ef0		0xb0	0xa8	—	—	na:std-mono	prop:std	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
-0x419fa0		0x630	0x568	—	—	na:gdext-glue	prop:gdext	L4-prop	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x419fa0	core::ptr::drop_in_place<graphwarrust::graphwar_root_node::GraphwarRootNode>	0x630	0x568	—	entry	na:other	drop-glue	L6-media	4	0	观测 根节点析构，Rc 顺序一致，+0xc8 经 0x41a25b 调用 0x418bf0，见 tools/media_drop_sites.py
 0x41a5d0		0x2f0	0x2e7	—	—	na:gdext-glue	prop:gdext	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x41a8c0		0x110	0x101	—	—	na:gdext-glue	prop:gdext	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x41a9d0	—	0x170	0x164	src/graphwar_function_evolutionator.rs	hard	na:std-mono	F3	L1-ledger	2	0	F3，na_ledger_full.tsv 核准 na:std-mono
@@ -2161,7 +2162,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4d98d0		0x230	0x22c	—	—	na:gdext-glue	prop:gdext	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x4d9b00		0xa0	0xa0	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（on_resizedupcast_refresizedpos_info_eventlife_info_event）⇒ gdext 侧产物
 0x4d9ba0		0xf0	0xe9	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4d9c90		0xc0	0xc0	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4d9c90	core::ptr::drop_in_place<core::option::Option<graphwarrust::graphwar_video_writer::GraphwarVideoWriter>>	0xc0	0xc0	—	entry	na:other	drop-glue	L6-media	2	0	观测 0x4db3c0 的 +0xc8 析构，Some 依次释放编码器和两个字节缓冲，见 tools/media_drop_sites.py
 0x4d9d50		0x10	0x1	—	—	unknown	no-evidence	L-none	0	13	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4d9d60		0x480	0x2fb	—	—	real-missing	prop:game	L4-prop	5	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x4da1e0		0xb0	0x41	—	—	na:gdext-glue	prop:gdext	L4-prop	15	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
@@ -2187,8 +2188,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4db0a0		0x130	0x121	—	—	na:gdext-glue	prop:gdext	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x4db1d0		0x110	0x107	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4db2e0		0xe0	0xdc	—	—	na:gdext-glue	prop:gdext	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
-0x4db3c0		0x18	0x568	—	—	na:gdext-glue	prop:gdext	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
-0x4db3d8		0x558	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4db3c0	core::ptr::drop_in_place<graphwarrust::graphwar_root_node::GraphwarRootNode>	0x18	0x568	—	entry	na:other	drop-glue	L6-media	2	0	观测 根节点析构，Rc 顺序一致，+0xc8 经 0x4db67b 调用 0x4d9c90，见 tools/media_drop_sites.py
+0x4db3d8		0x558	—	—	fragment	na:other	dup:ghidra-split	L6-media	0	0	观测 FDE 0x4db3c0..0x4db928 内的 0x4db3d8 jne +0，见 tools/media_drop_sites.py
 0x4db930		0x40	0x37	—	—	na:gdext-glue	str-godot	L3-str	7	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem）⇒ gdext 侧产物
 0x4db970		0x50	0x4e	—	—	unknown	no-evidence	L-none	3	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4db9c0		0x60	0x5d	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -2972,19 +2973,19 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x52475a		0xf6	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x524850		0x50	0x41	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x5248a0		0x60	0x51	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x524900		0x6	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x524906		0x1a	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x524900	<alloc::rc::Rc<core::cell::RefCell<graphwarrust::graphwar_campaign_control::GraphwarCampaignControl>>>::drop_slow	0x6	0x20	—	entry	na:std-mono	spec-rc	L6-media	0	1	观测 三处根节点析构的 +0x16d0 强计数归零分支。具体类型按八份 Mac 顺序推断，见 tools/media_drop_sites.py
+0x524906		0x1a	—	—	fragment	na:other	dup:ghidra-split	L6-media	0	0	观测 FDE 0x524900..0x524920 内的 0x524903 cmp +3，见 tools/media_drop_sites.py
 0x524920		0x14c	0x375	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x524a6c		0x234	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x524ca0		0x1c	0x2c7	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x524cbc		0x2b4	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x524f70		0xd	0xba	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x524f7d		0xb3	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x525030		0x20	0x20	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x524ca0	<alloc::rc::Rc<core::cell::RefCell<graphwarrust::graphwar_replay_control::GraphwarReplayScreenControl>>>::drop_slow	0x1c	0x2c7	—	entry	na:std-mono	spec-rc	L6-media	0	1	观测 三处根节点析构的 +0x16e8 强计数归零分支。具体类型按八份 Mac 顺序推断，见 tools/media_drop_sites.py
+0x524cbc		0x2b4	—	—	fragment	na:other	dup:ghidra-split	L6-media	0	0	观测 FDE 0x524ca0..0x524f67 内的 0x524cbb dec +1，见 tools/media_drop_sites.py
+0x524f70	<alloc::rc::Rc<core::cell::RefCell<graphwarrust::button_manager::ButtonManager>>>::drop_slow	0xd	0xba	—	entry	na:std-mono	spec-rc	L6-media	0	1	观测 三处根节点析构的 +0x16b8 强计数归零分支。具体类型按八份 Mac 顺序推断，见 tools/media_drop_sites.py
+0x524f7d		0xb3	—	—	fragment	na:other	dup:ghidra-split	L6-media	0	0	观测 FDE 0x524f70..0x52502a 内的 0x524f7b mov +2，见 tools/media_drop_sites.py
+0x525030	<alloc::rc::Rc<core::cell::Cell<godot_core::obj::base_init::InitState>>>::drop_slow	0x20	0x20	—	entry	na:std-mono	spec-rc	L6-media	0	1	观测 三处根节点析构的 +0x1620 强计数归零分支。具体类型按八份 Mac 顺序推断，见 tools/media_drop_sites.py
 0x525050		0x1b0	0x1a7	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x525200		0x63	0x145	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x525263		0xed	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x525350		0xc0	0xba	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x525200	<alloc::rc::Rc<core::cell::RefCell<graphwarrust::graphwar_logger::GraphwarLogger>>>::drop_slow	0x63	0x145	—	entry	na:std-mono	spec-rc	L6-media	0	1	观测 三处根节点析构的 +0x16b0 强计数归零分支。具体类型按八份 Mac 顺序推断，见 tools/media_drop_sites.py
+0x525263		0xed	—	—	fragment	na:other	dup:ghidra-split	L6-media	0	0	观测 FDE 0x525200..0x525345 内的 0x525263 nop +0，见 tools/media_drop_sites.py
+0x525350	<alloc::rc::Rc<core::cell::RefCell<graphwarrust::function_button_manager::FunctionButtonManager>>>::drop_slow	0xc0	0xba	—	entry	na:std-mono	spec-rc	L6-media	0	1	观测 三处根节点析构的 +0x16c0 强计数归零分支。具体类型按八份 Mac 顺序推断，见 tools/media_drop_sites.py
 0x525410		0x40	0x117	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x525450		0x4d	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x52549d		0x93	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -2997,14 +2998,14 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x525853		0x1dd	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x525a30		0x15	0x198	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x525a45		0x18b	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x525bd0		0xe0	0xdd	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x525bd0	<alloc::rc::Rc<core::cell::RefCell<graphwarrust::graphwar_player_config::GraphwarPlayerConfig>>>::drop_slow	0xe0	0xdd	—	entry	na:std-mono	spec-rc	L6-media	0	1	观测 三处根节点析构的 +0x16a8 强计数归零分支。具体类型按八份 Mac 顺序推断，见 tools/media_drop_sites.py
 0x525cb0		0x67	0x86	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x525d17		0x29	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x525d40		0x12	0xee	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x525d52		0xde	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x525e30		0x3	0x126	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x525e33		0x12d	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x525f60		0x370	0x370	—	—	real-missing	prop:game	L4-prop	0	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x525f60	<alloc::rc::Rc<core::cell::RefCell<graphwarrust::graphwar_backend::GraphwarBackend>>>::drop_slow	0x370	0x370	—	entry	na:std-mono	spec-rc	L6-media	0	1	观测 三处根节点析构的 +0x1668 强计数归零分支。具体类型按八份 Mac 顺序推断，见 tools/media_drop_sites.py
 0x5262d0		0xc0	0xb7	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x526390		0x77	0x1ae	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x526407		0x139	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -3013,22 +3014,22 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x5265fe		0x15	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x526613		0x25d	—	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x526870		0xac	0x51	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x52691c		0x7f	—	—	—	na:gdext-glue	str-godot	L3-str	0	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem）⇒ gdext 侧产物
-0x52699b		0x355	—	—	—	na:gdext-glue	prop:gdext	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x52691c		0x7f	—	—	fragment	na:other	dup:ghidra-split	L6-media	0	0	观测 FDE 0x5268d0..0x526cee 内的 0x52691a dec +2，见 tools/media_drop_sites.py
+0x52699b		0x355	—	—	fragment	na:other	dup:ghidra-split	L6-media	0	0	观测 FDE 0x5268d0..0x526cee 内的 0x526999 mov +2，见 tools/media_drop_sites.py
 0x526cf0		0x90	0x83	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x526d80		0x121	0x470	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x526ea1		0x34f	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x526d80	<alloc::rc::Rc<core::cell::RefCell<graphwarrust::graphwar_texture_loader::GraphwarTextureLoader>>>::drop_slow	0x121	0x470	—	entry	na:std-mono	spec-rc	L6-media	0	1	观测 三处根节点析构的 +0x16a0 强计数归零分支。具体类型按八份 Mac 顺序推断，见 tools/media_drop_sites.py
+0x526ea1		0x34f	—	—	fragment	na:other	dup:ghidra-split	L6-media	0	0	观测 FDE 0x526d80..0x5271f0 内的 0x526ea0 mov +1，见 tools/media_drop_sites.py
 0x5271f0		0xc0	0xb9	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x5272b0		0xf0	0xe8	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x5273a0		0x6a	0x4e	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x5273a0	<alloc::rc::Rc<core::cell::RefCell<graphwarrust::graphwar_lobby_control::GraphwarLobbyControl>>>::drop_slow	0x6a	0x4e	—	entry	na:std-mono	spec-rc	L6-media	0	1	观测 三处根节点析构的 +0x16d8 强计数归零分支。具体类型按八份 Mac 顺序推断，见 tools/media_drop_sites.py
 0x52740a		0x1e	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x527428		0x17a	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x5275a2		0xae	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x527650		0xf0	0xe7	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x527740		0x41	0x86	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x527781		0x4f	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x527740	<alloc::rc::Rc<core::cell::RefCell<graphwarrust::graphwar_play_screen_control::GraphwarPlayScreenControl>>>::drop_slow	0x41	0x86	—	entry	na:std-mono	spec-rc	L6-media	0	1	观测 三处根节点析构的 +0x16c8 强计数归零分支。具体类型按八份 Mac 顺序推断，见 tools/media_drop_sites.py
+0x527781		0x4f	—	—	fragment	na:other	dup:ghidra-split	L6-media	0	0	观测 FDE 0x527740..0x5277c6 内的 0x527780 dec +1，见 tools/media_drop_sites.py
 0x5277d0		0xf0	0xee	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x5278c0		0x70	0x61	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x5278c0	<alloc::rc::Rc<core::cell::RefCell<graphwarrust::graphwar_player_screen_control::GraphwarPlayerScreenControl>>>::drop_slow	0x70	0x61	—	entry	na:std-mono	spec-rc	L6-media	0	1	观测 三处根节点析构的 +0x16e0 强计数归零分支。具体类型按八份 Mac 顺序推断，见 tools/media_drop_sites.py
 0x527930		0x80	0x1cc	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x5279b0		0x25	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x5279d5		0xde	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了

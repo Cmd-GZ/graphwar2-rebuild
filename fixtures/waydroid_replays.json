@@ -1,0 +1,368 @@
+{
+  "game": "8a612e954a030f86184667e88ec25797c9af538c2ab28b63549fe2b46b9554df",
+  "libm": "d5348e97648de62112f1625a70e87a93771ba641d1ee0c3f61f47e0858dec1e8",
+  "trials": [
+    {
+      "batch": 0,
+      "control": {
+        "calls": {
+          "cos": 45916,
+          "exp": 45916
+        },
+        "count": 4816,
+        "decoded": [
+          "-0x1.8fea604f738aep+4",
+          "0x1.518794f241c42p+3"
+        ],
+        "end_match": true,
+        "endpoint": [
+          "-0x1.8fea604f738aep+4",
+          "0x1.518794f241c43p+3"
+        ],
+        "impact_xy": [
+          true,
+          true
+        ],
+        "receiver_count": 4814,
+        "receiver_x": "-0x1.8fd16d1c40578p+4",
+        "sha256": "e39861ad8ecb37deb7bce59dfca5e5783e0dab4630bedde615296a48836e23bc"
+      },
+      "difference": "identical",
+      "file": "1783255136",
+      "linux_sha256": "e39861ad8ecb37deb7bce59dfca5e5783e0dab4630bedde615296a48836e23bc",
+      "max_abs_xy": [
+        0.0,
+        0.0
+      ],
+      "start": [
+        "0x1.db09ec2de5934p+3",
+        "0x1.0115ee43e03e4p+2"
+      ],
+      "waydroid": {
+        "calls": {
+          "cos": 45916,
+          "exp": 45916
+        },
+        "count": 4816,
+        "decoded": [
+          "-0x1.8fea604f738aep+4",
+          "0x1.518794f241c42p+3"
+        ],
+        "end_match": true,
+        "endpoint": [
+          "-0x1.8fea604f738aep+4",
+          "0x1.518794f241c43p+3"
+        ],
+        "impact_xy": [
+          true,
+          true
+        ],
+        "receiver_count": 4814,
+        "receiver_x": "-0x1.8fd16d1c40578p+4",
+        "sha256": "e39861ad8ecb37deb7bce59dfca5e5783e0dab4630bedde615296a48836e23bc"
+      }
+    },
+    {
+      "batch": 4,
+      "control": {
+        "calls": {
+          "pow": 49295,
+          "tan": 49295
+        },
+        "count": 3794,
+        "decoded": [
+          "0x1.8f18105f3eef5p+4",
+          "0x1.dfdcbc1db8ca1p+3"
+        ],
+        "end_match": true,
+        "endpoint": [
+          "0x1.8f18105f3eef6p+4",
+          "0x1.dfdcbc1db8ca1p+3"
+        ],
+        "impact_xy": [
+          true,
+          true
+        ],
+        "receiver_count": 3793,
+        "receiver_x": "0x1.8ef43955017ecp+4",
+        "sha256": "d601916854bc2e7fefaaba870ab212b0e79de96d83d16b33777e895b7b6e6bdd"
+      },
+      "difference": "identical",
+      "file": "1783264425",
+      "linux_sha256": "d601916854bc2e7fefaaba870ab212b0e79de96d83d16b33777e895b7b6e6bdd",
+      "max_abs_xy": [
+        0.0,
+        0.0
+      ],
+      "start": [
+        "-0x1.f9b7be8303de0p+2",
+        "0x1.5b2883b7a3e70p+3"
+      ],
+      "waydroid": {
+        "calls": {
+          "pow": 49295,
+          "tan": 49295
+        },
+        "count": 3794,
+        "decoded": [
+          "0x1.8f18105f3eef5p+4",
+          "0x1.dfdcbc1db8ca1p+3"
+        ],
+        "end_match": true,
+        "endpoint": [
+          "0x1.8f18105f3eef6p+4",
+          "0x1.dfdcbc1db8ca1p+3"
+        ],
+        "impact_xy": [
+          true,
+          true
+        ],
+        "receiver_count": 3793,
+        "receiver_x": "0x1.8ef43955017ecp+4",
+        "sha256": "d601916854bc2e7fefaaba870ab212b0e79de96d83d16b33777e895b7b6e6bdd"
+      }
+    },
+    {
+      "batch": 0,
+      "control": {
+        "calls": {
+          "sin": 291082,
+          "tan": 291082
+        },
+        "count": 16063,
+        "decoded": [
+          "0x1.8fdc8438120bcp+4",
+          "0x1.bfee4c9ab6318p+0"
+        ],
+        "end_match": true,
+        "endpoint": [
+          "0x1.8fdc8438120bcp+4",
+          "0x1.bfee4c9ab6318p+0"
+        ],
+        "impact_xy": [
+          true,
+          true
+        ],
+        "receiver_count": 16063,
+        "receiver_x": "0x1.8fdc8438120bcp+4",
+        "sha256": "394c3726b9a10152203e7477e0d0c430d1d710c4ffffd20cf27b46e1ead03001"
+      },
+      "difference": "15769/32126 个分量差，最大 4329728 ulp",
+      "file": "1783266262",
+      "linux_sha256": "394c3726b9a10152203e7477e0d0c430d1d710c4ffffd20cf27b46e1ead03001",
+      "max_abs_xy": [
+        0.0,
+        2.469136006766348e-13
+      ],
+      "start": [
+        "-0x1.4511b98a7d440p+4",
+        "0x1.29c9a471d4750p+1"
+      ],
+      "waydroid": {
+        "calls": {
+          "sin": 291082,
+          "tan": 291082
+        },
+        "count": 16063,
+        "decoded": [
+          "0x1.8fdc8438120bcp+4",
+          "0x1.bfee4c9ab5ec0p+0"
+        ],
+        "end_match": true,
+        "endpoint": [
+          "0x1.8fdc8438120bcp+4",
+          "0x1.bfee4c9ab5ec0p+0"
+        ],
+        "impact_xy": [
+          true,
+          false
+        ],
+        "receiver_count": 16063,
+        "receiver_x": "0x1.8fdc8438120bcp+4",
+        "sha256": "b7f340157256fb9d4c75ba30450ea57adb038a41514d6895ddd8867aae48ff47"
+      }
+    },
+    {
+      "batch": 2,
+      "control": {
+        "calls": {
+          "cos": 30558,
+          "exp": 30558,
+          "sin": 30558
+        },
+        "count": 4080,
+        "decoded": [
+          "-0x1.8ffd7695b652ap+4",
+          "0x1.a38e16bee5ce0p+3"
+        ],
+        "end_match": false,
+        "endpoint": [
+          "-0x1.8ffd7695b652ap+4",
+          "0x1.a38e16bee5ce0p+3"
+        ],
+        "impact_xy": [
+          false,
+          false
+        ],
+        "receiver_count": 4080,
+        "receiver_x": "-0x1.8ffd7695b652ap+4",
+        "sha256": "bdd3b537266edff67d7ad4718c759f697cc79bc32acae04a195f44bc297113a4"
+      },
+      "difference": "3/8160 个分量差，最大 1 ulp",
+      "file": "1783428287",
+      "linux_sha256": "bdd3b537266edff67d7ad4718c759f697cc79bc32acae04a195f44bc297113a4",
+      "max_abs_xy": [
+        0.0,
+        3.469446951953614e-18
+      ],
+      "start": [
+        "0x1.93b31b6bb617cp+2",
+        "-0x1.b73ec5144f108p+3"
+      ],
+      "waydroid": {
+        "calls": {
+          "cos": 30558,
+          "exp": 30558,
+          "sin": 30558
+        },
+        "count": 4080,
+        "decoded": [
+          "-0x1.8ffd7695b652ap+4",
+          "0x1.a38e16bee5ce0p+3"
+        ],
+        "end_match": false,
+        "endpoint": [
+          "-0x1.8ffd7695b652ap+4",
+          "0x1.a38e16bee5ce0p+3"
+        ],
+        "impact_xy": [
+          false,
+          false
+        ],
+        "receiver_count": 4080,
+        "receiver_x": "-0x1.8ffd7695b652ap+4",
+        "sha256": "7f29496c353e820e8d76954250fae7452bfa869e637b8e34e3434459e95c51c0"
+      }
+    },
+    {
+      "batch": 0,
+      "control": {
+        "calls": {
+          "exp": 43733,
+          "sin": 43733
+        },
+        "count": 3884,
+        "decoded": [
+          "-0x1.8fe35fe3070b5p+4",
+          "0x1.886aff5572763p+3"
+        ],
+        "end_match": true,
+        "endpoint": [
+          "-0x1.8fe35fe3070b6p+4",
+          "0x1.886aff5572763p+3"
+        ],
+        "impact_xy": [
+          true,
+          false
+        ],
+        "receiver_count": 3883,
+        "receiver_x": "-0x1.8fbf88d8c99acp+4",
+        "sha256": "415470798d748055310944b4660b6e9d086135a9824ecbc90f9315f95396ac2a"
+      },
+      "difference": "identical",
+      "file": "1783428358",
+      "linux_sha256": "415470798d748055310944b4660b6e9d086135a9824ecbc90f9315f95396ac2a",
+      "max_abs_xy": [
+        0.0,
+        0.0
+      ],
+      "start": [
+        "0x1.283821819fd52p+3",
+        "0x1.48555a9abc82cp+3"
+      ],
+      "waydroid": {
+        "calls": {
+          "exp": 43733,
+          "sin": 43733
+        },
+        "count": 3884,
+        "decoded": [
+          "-0x1.8fe35fe3070b5p+4",
+          "0x1.886aff5572763p+3"
+        ],
+        "end_match": true,
+        "endpoint": [
+          "-0x1.8fe35fe3070b6p+4",
+          "0x1.886aff5572763p+3"
+        ],
+        "impact_xy": [
+          true,
+          false
+        ],
+        "receiver_count": 3883,
+        "receiver_x": "-0x1.8fbf88d8c99acp+4",
+        "sha256": "415470798d748055310944b4660b6e9d086135a9824ecbc90f9315f95396ac2a"
+      }
+    },
+    {
+      "batch": 0,
+      "control": {
+        "calls": {
+          "exp": 43733,
+          "sin": 43733
+        },
+        "count": 3884,
+        "decoded": [
+          "-0x1.8fe35fe3070b5p+4",
+          "0x1.886aff5572763p+3"
+        ],
+        "end_match": true,
+        "endpoint": [
+          "-0x1.8fe35fe3070b6p+4",
+          "0x1.886aff5572763p+3"
+        ],
+        "impact_xy": [
+          true,
+          false
+        ],
+        "receiver_count": 3883,
+        "receiver_x": "-0x1.8fbf88d8c99acp+4",
+        "sha256": "ce3c9ccca93e3b089095e744cdf575b097f9a16477a04a237cdd0626ee45bae4"
+      },
+      "difference": "identical",
+      "file": "1783428358",
+      "linux_sha256": "ce3c9ccca93e3b089095e744cdf575b097f9a16477a04a237cdd0626ee45bae4",
+      "max_abs_xy": [
+        0.0,
+        0.0
+      ],
+      "start": [
+        "0x1.283821819fd53p+3",
+        "0x1.48555a9abc82cp+3"
+      ],
+      "waydroid": {
+        "calls": {
+          "exp": 43733,
+          "sin": 43733
+        },
+        "count": 3884,
+        "decoded": [
+          "-0x1.8fe35fe3070b5p+4",
+          "0x1.886aff5572763p+3"
+        ],
+        "end_match": true,
+        "endpoint": [
+          "-0x1.8fe35fe3070b6p+4",
+          "0x1.886aff5572763p+3"
+        ],
+        "impact_xy": [
+          true,
+          false
+        ],
+        "receiver_count": 3883,
+        "receiver_x": "-0x1.8fbf88d8c99acp+4",
+        "sha256": "ce3c9ccca93e3b089095e744cdf575b097f9a16477a04a237cdd0626ee45bae4"
+      }
+    }
+  ]
+}

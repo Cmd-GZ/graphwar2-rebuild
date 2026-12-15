@@ -1862,6 +1862,12 @@ LD_PRELOAD="$M" "$B/placement_envelope" --dir "$R" --json "$D/e231" --jobs 8
 "$P" tools/recording_math.py --libm231 "$M" --json "$D/p231" --envelope "$D/e231" --check
 ```
 
+### 65.4. 五发录像换用 Android ARM64 数学库
+
+〔观测〕沿用 §65.3 预先选定的五发和全部六组开局候选。`tools/waydroid_libm.py --replays --check` 用 Android 2.0.60 解析原提交文本、以 0.01 步长运行 `0x3b5374` 到边界。开局候选用 Linux 原版编解码求得。点数组末点通过同一个 Linux 编解码器交给 Linux 接收端，并分别比对爆炸坐标和录像横坐标。实验保留独立采样条件，没有模拟整场碰撞，也没有按已知结果剔除候选。
+
+〔逐位〕共用宿主函数的 Android 控制组与本机原生 Linux 客户端的六条完整点数组相同。换用[指定的 ARM64 libm](19-android.md#44-waydroid-的-arm64-数学库样本) 后，所有点数和横坐标不变。`1783266262 / 0` 的 16,063 点中有 15,769 个纵坐标不同，最大绝对差约 2.47×10⁻¹³，爆炸纵坐标不再吻合。`1783428287 / 2` 只变了三个中间纵坐标，末点不变。`1783428358 / 0` 的两个候选都没变化。后两发仍找不到同时匹配爆炸坐标和录像末点的候选。原始数字见[六组明细](../fixtures/waydroid_replays.json)。〔未知〕录像的实际平台与数学库，C-13 仍开放。
+
 ## 66. 准备页请求与按钮闭包入口
 
 ### 66.1. 从注册表区分闭包和消费入口
@@ -2578,4 +2584,45 @@ done
 .reference/venv/bin/python tools/global_triage.py --denom-outside --check-ledger
 cargo test --offline --lib server_connection_slots_capture_one_weak_each
 cargo test --offline --test server_connection_truth --test client_remote_dispatch_truth --test campaign_open_truth --test campaign_cycle_truth
+```
+
+## 94. 相册调用和根节点析构
+
+### 94.1. 截图、片段和摘要
+
+〔观测〕Linux 2.0.60 的根节点在 `0x3b0830` 接按钮、`0x3a5760` 逐帧处理。`get_media_storage_path` 读取一次系统名，iOS 使用全局化的 `user://graphwar_media/`。文件写完并记录返回值后又独立读取两次系统名，先比较 `iOS`，再比较 `Android`。命中时通过 `0x3acb00` 递归找 Control，找到才传完整路径到 `0x39fe10`。节点缺失时继续收尾。日志行号均为原版 `graphwar_root_node.rs`。
+
+| 命令 | 日志行 | iOS 查找 | Android 查找 | 方法 |
+|---|---:|---|---|---|
+| `save_screenshot` | 939 | `0x3a8e31` | `0x3a8f5a` | `publish_image_to_album` |
+| `save_clip` | 1096 | `0x3a824c` | `0x3a833d` | `publish_video_to_album` |
+| `save_summary` | 1022 | `0x3a8bdb` | `0x3a8d06` | `publish_video_to_album` |
+
+〔观测〕[24 条原版执行](../fixtures/album_truth.jsonl)使用替代的时钟、Godot、编码器和文件系统。每条命令覆盖两种系统名、成功、错误码 13、缺节点、大小写，以及人造的连续系统名变化。最后一组在一轮中依次调用两个节点，证明两次比较相互独立。即使保存返回错误也会先尝试发布，再显示错误。原版视频分支在发布后释放写入器。Android `0x39c8a0` 和八份 macOS 架构样本的根节点 `process` 均有 3 次目录调用、6 次 Control 查找、各 2 次加帧、写视频与写入器 Option 析构。移动脚本和公开插件接口见[移动端 §9](19-android.md#9-移动平台相册桥与版本线索)。
+
+〔观测〕复原端 Linux 窗口检查 45 项，临时构建分别模拟 iOS 与 Android 时各 48 项，实际解码片段 5 帧、摘要 90 帧。两份回收脚本均可同步回调根节点的日志方法。真实插件由测试对象替代。复原端持有 `base_mut` 到脚本调用结束以支持重入。原版可见的 `0x47fb90` 在查找后已经返回。〔未知〕这处借用边界的原始写法和真机发布结果。
+
+### 94.2. 写入器字段与引用计数
+
+〔观测〕Linux 根节点虚表 `0x951128` 记录析构 `0x3ba4c0`、大小 `0x1708` 与对齐 8。另有两份同形实例。三处都按根对象 `+0xc8` 传入写入器，第一字为 `1 << 63` 时略过。存在时先传字段 `+0x40`、`+0x58` 给两个编码器清理入口，再依次释放 `+0x00`、`+0x18` 的字节缓冲。`0x3b1b35` 等处复制长度为 `0x1500`。结合 §59 合成帧与 `0x4f0bb0` 写入，可定位 Annex-B、YUV、编码器及尾部的时间和尺寸字段。当前 Linux x86-64 调试构建的 DWARF 显示 `GraphwarVideoWriter` 大小 `0x1500`，字段偏移与该样本一致。Rust 字段声明按释放顺序排列，未强设内存布局。
+
+| Linux 根析构 → 写入器 Option | Android 根析构 → 写入器 Option |
+|---|---|
+| `0x3ba4c0 → 0x3b7860` | `0x395550 → 0x393c88` |
+| `0x419fa0 → 0x418bf0` | `0x3af898 → 0x3ad2f4` |
+| `0x4db3c0 → 0x4d9c90` | `0x4d7f34 → 0x4d679c` |
+
+〔观测〕以三组 Linux 入口、两种写入器状态和两档强引用计数做 12 次执行。真实析构执行到每个释放边界，模拟最后的外部资源回收。13 个 Rc 槽各减一次，原计数为 2 时不走 `drop_slow`。原计数为 1 时最后一项以尾跳转释放，单看 call 会漏。Android 三组入口与 Mac 八份切片的调用次序相符。〔推断〕按 Mac 类型顺序，第 13 个为 `Rc<RefCell<GraphwarLogger>>`，Linux 槽 `+0x16b0`。完整映射见[核查脚本](../tools/media_drop_sites.py)。
+
+〔观测〕`L6-media` 在 Linux 全局台账登记 6 个析构入口、12 个 Rc 特化入口和 9 个 FDE 内切段。7 段从指令中间开始，另两段落在 `jne` 与 `nop`。`0x5268d0` 仅有两个内部切段入表，不另加起点。旧的两条邻居传播候选 `0x3b7860`、`0x525f60` 分别是写入器清理和后端强引用清理。实现入口计数不变。
+
+```bash
+P=$PWD/.reference/venv/bin/python
+"$P" tools/album_oracle.py --check
+"$P" tools/media_drop_sites.py --check
+"$P" tools/video_writer_oracle.py --check
+python3 tools/album_plugins.py --check
+python3 tools/album_scene.py
+bash client/tools/media_capture_check.sh
+cargo test --offline --test media_capture_truth
 ```

@@ -249,7 +249,7 @@
 
 ### 15.7 `0x3a5760`：状态机骨架 + 三条外部接线（部分观测）
 
-入口依次检查 `+0x1702`、`+0x15c8`、`+0x15cc`、`+0x1703`、`+0x1650`，查 `screens["PlayScreen"]`。`0x3a5e18` 取 `OS` 单例比较 `"iOS"`/`"Android"` 分派至相册导出路径（推断）。调用 `play_screen_control`：`0x3dcbb0`、`0x3b0830`、`0x3da130`（胜负横幅）、`0x3d9b50`（回放视图）；不直接调用 `lan_vbox`。
+入口依次检查 `+0x1702`、`+0x15c8`、`+0x15cc`、`+0x1703`、`+0x1650`，查 `screens["PlayScreen"]`。截图和两种视频的 OS 比较、相册调用见[验证 §94](06-verification.md#94-相册调用和根节点析构)（观测）。调用 `play_screen_control`：`0x3dcbb0`、`0x3b0830`、`0x3da130`（胜负横幅）、`0x3d9b50`（回放视图）。该入口不直接调用 `lan_vbox`。
 
 ### 15.9 本节没解出来的
 
@@ -1630,13 +1630,15 @@
 
 ## 96. 回放截图与函数显示
 
-〔观测〕`save_screenshot` 让回放控件退出画面并请求重绘，经过一帧等待后读取 `PlayScreen` 的整个视口。等待权限时延后取图。`SceneTree.on_request_permissions_result` 连接到 `GraphwarRootNode::request_permissions_result`，两种结果都会结束等待。成功与错误信息都使用 `ViewFunctionsLabel`。截图目录、到期比较和原版调用见[验证 §58](06-verification.md#58-函数面板和回放截图)。
+〔观测〕`save_screenshot` 让回放控件退出画面并请求重绘，经过一帧等待后读取 `PlayScreen` 的整个视口。等待权限时延后取图。`SceneTree.on_request_permissions_result` 连接到 `GraphwarRootNode::request_permissions_result`，两种结果都会结束等待。成功与错误信息都使用 `ViewFunctionsLabel`。截图目录、到期比较和原版调用见[验证 §58](06-verification.md#58-函数面板和回放截图)。移动系统名命中时还会尝试发布图片。写文件的返回值和相册是否接收是两件独立的事。
 
 〔逐位〕当前回合与历史列表均通过 `GraphwarPlayScreenControl::append_function_entry` 写入。`+ - * / ^ ( )` 各自前后都有 U+200B。这个差异会改变可换行的位置。未改函数解析、发送内容或回放存档。
 
 ## 97. 回放视频导出
 
 〔观测〕`RightReplaysButtonsGrid` 的 `GraphwarButton4` 发 `save_clip`，`GraphwarButton3` 发 `save_summary`。根节点按[原版按钮和逐帧记录](06-verification.md#59-回放视频和剪辑检查点) 控制按钮、取图和时间推进，复用现有播放器。`GraphwarVideoWriter` 接收视口 RGB8 或 RGBA8 像素，生成 H.264，封成单视频轨 MP4，最后用 Godot `FileAccess` 写入。未增加音轨或编码尺寸缩放。
+
+〔观测〕片段和摘要写完后都按 iOS、Android 的顺序判断是否调用[相册脚本](19-android.md#9-移动平台相册桥与版本线索)，再释放写入器和显示结果。即使写入报错仍会查找节点并向存在的节点传路径。`python3 tools/album_scene.py` 在 Linux 临时构建中替换媒体路径所见的系统名，使用原脚本和测试用单例对象。〔未知〕真实系统的相册权限和发布结果。
 
 〔观测〕[窗口测试](../client/tools/media_capture_check.gd) 加载一份合成回放，设置普通检查点 23、27、30 和剪辑点 8、26、30。从 tick 22 开始录制，片段含 22–26 的 5 帧，摘要含 3 张各持续 30 帧的画面。实际读出并解码的两路视频都是 H.264、60 fps。Linux Godot 4.7.2 开发库与一键构建发布库在 Xvfb 下各得到 640×480。Windows x64 发布 DLL 经 Wine 运行 Windows Godot，得到 640×454。分辨率来自各自视口。没有据此比较两端整帧像素。
 

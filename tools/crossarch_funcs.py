@@ -15,7 +15,7 @@
     `.symtab`（例：`GraphwarShotCalculator::calculate_function` @`0x3b5374`）。
   * 两路的**导入函数（libm/内存）用同一份实现** ⇒ 输出逐位相同证明的是
     **「代码路径 + 算术」同**；**不**证明 bionic 的 libm 与 glibc 的 libm 同。
-    后者的影响面由 `--libm-probe` 单独量（换第二份 libm 实现，看输出是否动）。
+    `--libm-probe` 只测指定一元函数统一向上、向下扰动的敏感度。
 
 判据（预注册）：`bit-identical`。
   * eval  ：返回 f64 的 64 位 + 消耗 token 数，都相同；
@@ -25,7 +25,7 @@
   差 1 ulp = **不同**。跑不起来 = `blocked` + 原因，**不许**记成相同。
 
 用法：
-    .reference/venv/bin/python tools/crossarch_funcs.py                  # 全跑
+    .reference/venv/bin/python tools/crossarch_funcs.py --check           # 完整复核已提交台账
     .reference/venv/bin/python tools/crossarch_funcs.py --only F6 F7     # 只跑几个
     .reference/venv/bin/python tools/crossarch_funcs.py --libm-probe     # 追加 libm 敏感度
     .reference/venv/bin/python tools/crossarch_funcs.py --controls       # 只跑对照 C4/C5/C6
@@ -33,6 +33,9 @@
 
 import argparse
 import hashlib
+import math
+from pathlib import Path
+import tempfile
 import os
 import shutil
 import struct
@@ -69,7 +72,7 @@ def load_inputs():
     """从预注册件读 `[in.F*]`。字段含义由该函数的 kind 决定。"""
     heads = {}
     cur = None
-    for raw in open(PLAN, encoding='utf-8'):
+    for raw in Path(PLAN).read_text(encoding='utf-8').splitlines():
         line = raw.rstrip('\n')
         if not line.strip() or line.lstrip().startswith('#'):
             continue
@@ -134,7 +137,7 @@ def classify(xs, as_):
 
 def compact(out, limit=160):
     """TSV 里不塞整条点数组（一组 0.001 步长的采样有 5 万个点、几十万字符）。
-    改成 **长度 + sha256 + 首末项** —— 判据一点没松：长度相同且 sha256 相同 ⇔ 字节全同。
+    改成 **长度 + sha256 + 首末项** —— 判据一点没松：判据直接比较原始输出，摘要只用来展示。
     """
     if len(out) <= limit:
         return out
@@ -179,18 +182,18 @@ def run_case_a64(a, kind, row):
         cid, toks, xb, yb, dyb = row
         val, nidx = a.eval_tokens(parse_tokens(toks), ce.unhexb(xb), ce.unhexb(yb), ce.unhexb(dyb))
         return dict(kind=kind, out=val, extra='ntok=%d' % nidx,
-                    libm=sorted(k for k in a.call_counts if k in ce.libm()))
+                    libm=sorted(k for k in a.call_counts if k in ce.MATH_IMPORTS))
     if kind == 'path':
         cid, toks, xb, yb, sb, flip, mode = row
         pts = a.path(parse_tokens(toks), ce.unhexb(xb), ce.unhexb(yb), ce.unhexb(sb),
                      int(flip), int(mode))
         return dict(kind=kind, out=points_bytes(pts), extra='n=%d' % len(pts),
-                    libm=sorted(k for k in a.call_counts if k in ce.libm()))
+                    libm=sorted(k for k in a.call_counts if k in ce.MATH_IMPORTS))
     if kind == 'parse':
         cid, text = row
         toks = a.parse(text)
         return dict(kind=kind, out=tokens_bytes(toks), extra='ntok=%d' % len(toks),
-                    libm=sorted(k for k in a.call_counts if k in ce.libm()))
+                    libm=sorted(k for k in a.call_counts if k in ce.MATH_IMPORTS))
     if kind == 'textpt':
         cid, text, xb, yb, flag = row
         return a.textpt(text, ce.unhexb(xb), ce.unhexb(yb), int(flag))
@@ -200,18 +203,25 @@ def run_case_a64(a, kind, row):
 # --------------------------------------------------------------------------- 主流程
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--only', nargs='*')
+    ap.add_argument('--only', nargs='+', help='只读，指定一组或多组函数编号')
     ap.add_argument('--libm-probe', action='store_true')
     ap.add_argument('--controls', action='store_true')
     ap.add_argument('--no-write', action='store_true')
+    ap.add_argument('--check', action='store_true', help='复算完整台账，含 libm 探针')
     a = ap.parse_args()
+    if a.check and (a.controls or a.only or a.no_write):
+        ap.error('--check requires a complete run')
 
     bins_raw, tables, funcs, ctrls = ct.parse_plan()
     inputs = load_inputs()
 
     if a.controls:
-        do_controls()
+        verify_controls(do_controls())
         return
+    if a.only:
+        if set(a.only) - {f['id'] for f in funcs}:
+            ap.error('unknown function ID')
+        funcs = [f for f in funcs if f['id'] in a.only]
 
     x86 = ce.X86()
     a64 = ce.A64()
@@ -220,8 +230,6 @@ def main():
     func_status = {}
     for f in funcs:
         fid = f['id']
-        if a.only and fid not in a.only:
-            continue
         cases = inputs.get(fid, [])
         libm_hit = set()
         n_ok = n_bad = n_blk = 0
@@ -263,15 +271,14 @@ def main():
                 if not extra_same and cls == 'bit-identical':
                     cls = 'DIFF:token-count'
                 ok = (cls == 'bit-identical')
-                n_ok += 1 if ok else 0
-                n_bad += 0 if ok else 1
                 if 'plausible' in rx and not (rx['plausible'] and ra['plausible']):
                     n_blk += 1
                     rows.append(dict(fid=fid, kind=f['kind'], cid=cid, status='blocked',
                                      cls='blocked:sret-not-plausible', x86=rx['out'], a64=ra['out'],
                                      note='sret 结构体读不出可信 String（字段语义未知）', libm=''))
-                    n_ok -= 0
                 else:
+                    n_ok += int(ok)
+                    n_bad += int(not ok)
                     rows.append(dict(fid=fid, kind=f['kind'], cid=cid,
                                      status='bit-identical' if ok else 'DIFF', cls=cls,
                                      x86=rx['out'], a64=ra['out'],
@@ -282,10 +289,27 @@ def main():
         sys.stderr.write('%s %-28s ok=%d diff=%d blocked=%d libm=%s\n'
                          % (fid, f['name'][:28], n_ok, n_bad, n_blk, sorted(libm_hit)))
 
-    if not a.no_write:
-        probe = run_libm_probe(funcs, inputs) if a.libm_probe else None
+    # 只允许完整结果更新台账，以免一次局部试跑抹掉其余行或探针。
+    full = not (a.no_write or a.only)
+    if full or a.libm_probe:
+        probe = run_libm_probe(funcs, inputs)
+        for f in funcs:
+            part = [r for r in probe if r['fid'] == f['id']]
+            print('%s 统一扰动后输出改变 %d/%d' %
+                  (f['id'], sum(r['sensitive'] == 'YES' for r in part), len(part)))
+        if any(r['sensitive'] == 'ERR' for r in probe):
+            raise SystemExit('libm probe blocked: ' + str(next(r for r in probe if r['sensitive'] == 'ERR')))
+    if full:
         ctl = do_controls(quiet=True)
-        write_tsv(bins_raw, funcs, rows, func_status, libm_probe=probe, ctl_lines=ctl)
+        verify_controls(ctl)
+        content = render_tsv(bins_raw, funcs, rows, func_status, libm_probe=probe, ctl_lines=ctl)
+        if a.check:
+            if Path(OUT).read_bytes() != content.encode():
+                raise SystemExit('stale: ' + OUT)
+            print('OK ' + OUT)
+        else:
+            Path(OUT).write_bytes(content.encode())
+            print('写 ' + OUT)
         for line in ctl:
             print(line)
     bad = [r for r in rows if r['status'] == 'DIFF']
@@ -299,7 +323,7 @@ def main():
             print('  BLOCKED %s/%s  %s' % (r['fid'], r['cid'], r['note']))
 
 
-def write_tsv(bins_raw, funcs, rows, func_status, libm_probe=None, ctl_lines=None):
+def render_tsv(bins_raw, funcs, rows, func_status, libm_probe=None, ctl_lines=None):
     L = []
     L.append('# 由 tools/crossarch_funcs.py 生成，不要手改（重跑会覆盖）。')
     L.append('# 输入 = fixtures/crossarch_plan.txt（**预注册件**）sha256 %s' % ct.plan_sha256())
@@ -308,7 +332,7 @@ def write_tsv(bins_raw, funcs, rows, func_status, libm_probe=None, ctl_lines=Non
     L.append('# 证据等级：**逐位**（在模拟器下执行真机器码 + 逐位比较；不是 cargo test）')
     L.append('# 判据：bit-identical；差 1 ulp = 不同；跑不起来 = blocked（绝不记成相同）')
     L.append('# 输出列里超过 160 字符的（整条点数组）写成 `n=点数 sha256=前16位 head=首项 tail=末项`：'
-             '长度+内容摘要相同 ⇔ 逐字节相同，判据没松，只是不把几十万字符塞进 fixture。')
+             '判据直接比较完整输出，截断摘要仅展示。')
     L.append('#')
     L.append('# 列：func_id / kind / case_id / status / cls / x86_out / a64_out / note / libm_syms')
     L.append('# cls：bit-identical / DIFF:value（真数值差异）/ DIFF:nan-only（两边都是 NaN，'
@@ -337,81 +361,82 @@ def write_tsv(bins_raw, funcs, rows, func_status, libm_probe=None, ctl_lines=Non
                             (','.join(st['libm']) if st['libm'] else '-')]))
     if libm_probe:
         L.append('#')
-        L.append('# --- libm 风险量化（**只把 arm64 一侧**的超越函数 ±1 ulp，模拟 bionic≠glibc）---')
-        L.append('# 基线 = 两路都用 glibc libm。探针 = a64 一侧 sin/cos/tan/exp/log/log10 的结果整体 ±1 ulp，')
-        L.append('# x86 侧保持 glibc ⇒ "两路差多少" 就是"bionic 与 glibc 差 1 ulp"时的漂移上界。')
-        L.append('# func_id\tcase_id\t基线(两路)\ta64+1ulp vs x86\ta64-1ulp vs x86\t对 libm 敏感?')
+        L.append('# --- arm64 有向扰动实验。基线列对比 x86 与 arm64，扰动两列只和 arm64 自身基线比。')
+        L.append('# 将 %s 的有限返回值统一挪至相邻浮点数，pow 和 sqrt 不变。' % ','.join(ce.TRANSCENDENTAL))
+        L.append('# 只测这两种方向，不能推出其他 libm 上的误差上界。')
+        L.append('# func_id\tcase_id\t基线(两路)\ta64+1 vs a64\ta64-1 vs a64\t扰动改变输出?')
         for r in libm_probe:
             L.append('\t'.join([r['fid'], r['cid'], compact(r['base']), compact(r['plus1']),
                                 compact(r['minus1']), r['sensitive']]))
         sens = [r for r in libm_probe if r['sensitive'] == 'YES']
-        L.append('# 对 libm 1 ulp 漂移敏感：%d / %d 组' % (len(sens), len(libm_probe)))
+        L.append('# 统一扰动后输出改变：%d / %d 组' % (len(sens), len(libm_probe)))
         for fid in sorted(set(r['fid'] for r in libm_probe)):
             tot = [r for r in libm_probe if r['fid'] == fid]
             ss = [r for r in tot if r['sensitive'] == 'YES']
             L.append('#   %s: %d/%d 敏感' % (fid, len(ss), len(tot)))
     L.append('#')
-    L.append('# --- 对照（AGENTS.md 合并纪律 A.4）---')
-    L.append('# C4 x86 同输入跑两遍 → 100%% 相同（执行体确定性）；')
+    L.append('# --- 对照（fixtures/crossarch_plan.txt）---')
+    L.append('# C4 x86 同输入跑两遍 → 100% 相同（执行体确定性）；')
     L.append('# C5 输入一端改 1 ulp → 必须报不同（比较器不是空判）；')
     L.append('# C6 把 A 拷贝里 Vector2D::length 的 fsqrt 改成 fneg（4 字节）→ 采样器用例必须成批报差异')
     L.append('#    （证明 arm64 这一路跑的是**真机器码**，不是"照符号名假装算了一遍"）。')
     for line in (ctl_lines or []):
         L.append('#   ' + line)
-    open(OUT, 'w', encoding='utf-8').write('\n'.join(L) + '\n')
-    print('写 %s' % OUT)
+    return '\n'.join(L) + '\n'
 
 
-# --------------------------------------------------------------------------- libm 风险量化
+# --------------------------------------------------------------------------- libm 有向扰动
 def ulp_span(a_hex, b_hex):
-    """两个 f64 位模式差多少 ulp（同号按整数差；跨零/NaN 就按位差给个大数）。"""
-    ia = int(a_hex, 16)
-    ib = int(b_hex, 16)
-    sa = ia >> 63
-    sb = ib >> 63
-    if sa != sb:
-        return None
-    return abs(ia - ib)
+    """有限 f64 之间需要多少个 nextafter 步，两种零在数轴上同位。"""
+    def rank(field):
+        if len(field) != 16 or ':' in field:
+            return None
+        bits = int(field, 16)
+        magnitude = bits & ((1 << 63) - 1)
+        if magnitude >= 0x7ff0000000000000:
+            return None
+        return -magnitude if bits >> 63 else magnitude
+
+    a, b = rank(a_hex), rank(b_hex)
+    return None if a is None or b is None else abs(a - b)
 
 
-def describe_divergence(xref, aalt, big):
-    """`aalt` 与 `xref` 的差距（点数组按分量逐个比）——返回人类可读的一行。"""
-    if xref == aalt:
+def describe_divergence(reference, alternative):
+    """先比较位型，再量化可比较分量的数轴距离。"""
+    if reference == alternative:
         return 'identical'
-    px, pa = xref.split(';'), aalt.split(';')
+    if 'HEAPPTR' in reference or 'HEAPPTR' in alternative:
+        return 'normalized sret differs'
+    px = reference.split(';') if reference else []
+    pa = alternative.split(';') if alternative else []
     if len(px) != len(pa):
         return 'point-count %d vs %d' % (len(px), len(pa))
-    ndiff = 0
-    worst = 0
+    total = ndiff = worst = 0
     for u, v in zip(px, pa):
         fu, fv = u.split(','), v.split(',')
+        if len(fu) != len(fv):
+            return 'field-count %d vs %d' % (len(fu), len(fv))
+        total += len(fu)
         for a, b in zip(fu, fv):
-            if a == b:
-                continue
-            ndiff += 1
-            sp = ulp_span(a, b)
-            if sp is not None and sp < 1 << 30:
-                worst = max(worst, sp)
-            else:
-                worst = None
-    if ndiff == 0:
-        return 'identical'
-    return ('%d/%d 个分量差' % (ndiff, sum(len(p.split(',')) for p in px))) +            ('，最大 %d ulp' % worst if worst else '，含不可比的位模式')
+            if a != b:
+                ndiff += 1
+                span = ulp_span(a, b)
+                worst = None if worst is None or span is None else max(worst, span)
+    suffix = '含不可比的位模式' if worst is None else '最大 %d ulp' % worst
+    return '%d/%d 个分量差，%s' % (ndiff, total, suffix)
+
+
+def compare_outputs(ref, alt):
+    if not (ref.get('plausible', True) and alt.get('plausible', True)):
+        raise ValueError('invalid sret')
+    diff = describe_divergence(ref['out'], alt['out'])
+    if ref['extra'] != alt['extra']:
+        diff += f" ({ref['extra']} vs {alt['extra']})"
+    return diff
 
 
 def run_libm_probe(funcs, inputs):
-    """**这是本轮最重要的一条边界量化**：docs/19 §6.1 只说"不同 libm 的 ULP 差异不可控"，
-    本机又拿不到 bionic 的 libm 二进制（NDK sysroot 的 `libm.so` 只是链接桩、不含代码）。
-    那就不假装测过，改成把风险**量出来**：
-
-      基线：两路都用 glibc libm（两路相同的那些用例，证明的是"代码路径 + 算术"同）；
-      探针：**只把 arm64 一侧**的每一个超越函数结果整体 ±1 ulp（模拟"bionic 与 glibc
-            差 1 ulp"这个最坏情形），x86 一侧保持 glibc —— 然后量"两路输出差多少"。
-
-    读到 `identical` ⇒ **就算 bionic 的 sin/cos/exp/ln/pow 与 glibc 差 1 ulp，这条链
-    在这组输入上的输出仍然逐位相同**（结论对 libm 不敏感，是强结论）；
-    读到 `…个分量差，最大 k ulp` ⇒ 结论降级成"在 glibc libm 下相同"，k 就是漂移上界。
-    """
+    """基线报告跨架构差异，扰动只与同一 arm64 执行体的未扰动结果比较。"""
     x86 = ce.X86()
     a64 = ce.A64()
     a64p = ce.A64(libm_impl=ce.libm_perturb(+1))
@@ -421,11 +446,11 @@ def run_libm_probe(funcs, inputs):
         for row in inputs.get(f['id'], []):
             cid = row[0]
             try:
-                ref_x = run_case_x86(x86, f['kind'], row)['out']
-                ref_a = run_case_a64(a64, f['kind'], row)['out']
-                dp = describe_divergence(ref_x, run_case_a64(a64p, f['kind'], row)['out'], 1)
-                dm = describe_divergence(ref_x, run_case_a64(a64m, f['kind'], row)['out'], -1)
-                base = describe_divergence(ref_x, ref_a, 0)
+                ref_x = run_case_x86(x86, f['kind'], row)
+                ref_a = run_case_a64(a64, f['kind'], row)
+                dp = compare_outputs(ref_a, run_case_a64(a64p, f['kind'], row))
+                dm = compare_outputs(ref_a, run_case_a64(a64m, f['kind'], row))
+                base = compare_outputs(ref_x, ref_a)
                 sensitive = 'no' if (dp == 'identical' and dm == 'identical') else 'YES'
                 out.append(dict(fid=f['id'], cid=cid, base=base, plus1=dp, minus1=dm,
                                 sensitive=sensitive))
@@ -436,6 +461,11 @@ def run_libm_probe(funcs, inputs):
 
 
 # --------------------------------------------------------------------------- 对照
+def verify_controls(lines):
+    if len(lines) != 3 or any('FAIL' in line for line in lines):
+        raise SystemExit('control failed: ' + repr(lines))
+
+
 def do_controls(quiet=False):
     res = []
     def emit(line):
@@ -445,8 +475,6 @@ def do_controls(quiet=False):
     bins_raw, tables, funcs, ctrls = ct.parse_plan()
     inputs = load_inputs()
     x86 = ce.X86()
-    a64 = ce.A64()
-
     # C4：x86 同输入跑两遍
     f, row = [x for x in funcs if x['id'] == 'F1'][0], inputs['F1'][0]
     r1 = run_case_x86(x86, f['kind'], row)['out']
@@ -459,7 +487,7 @@ def do_controls(quiet=False):
     detail = []
     for k, name in ((2, 'x0'), (3, 'y0'), (4, 'step')):
         r2 = list(row)
-        r2[k] = '%016x' % (int(row[k], 16) + 1)
+        r2[k] = ce.hexb(math.nextafter(ce.unhexb(row[k]), math.inf))
         p2 = run_case_x86(x86, f['kind'], r2)['out']
         detail.append('%s+1ulp=%s' % (name, 'DIFF' if p1 != p2 else '同'))
         if name != 'step' and p1 == p2:
@@ -469,10 +497,6 @@ def do_controls(quiet=False):
          % ', '.join(detail))
 
     # C6：把 A 拷贝里 Vector2D::length 的 fsqrt 改成 fneg（4 字节），采样器用例必须成批报差异
-    tmpdir = os.path.join(MAIN, '.agent-work', 'cg', 'wt-t9', '.agent-work', 'ctrl')
-    os.makedirs(tmpdir, exist_ok=True)
-    apath = os.path.join(tmpdir, 'libgraphwarrust.fneg.so')
-    shutil.copyfile(ce.SO_ANDROID, apath)
     # 找 Vector2D<f64>::length 里的 fsqrt d0,d0（编码 0x1E61C000），改成 fneg d0,d0（0x1E614000）
     from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
     a64ref = ce.A64()
@@ -498,10 +522,13 @@ def do_controls(quiet=False):
             off2 = s['off'] + (hit - s['va'])
             break
     enc, = struct.unpack_from('<I', body, off2)
-    with open(apath, 'r+b') as fh:
-        fh.seek(off2)
-        fh.write(struct.pack('<I', 0x1E614000))
-    mut = ce.A64(so=apath)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        apath = os.path.join(tmpdir, 'libgraphwarrust.fneg.so')
+        shutil.copyfile(ce.SO_ANDROID, apath)
+        with open(apath, 'r+b') as fh:
+            fh.seek(off2)
+            fh.write(struct.pack('<I', 0x1E614000))
+        mut = ce.A64(so=apath)
     f, rows = [x for x in funcs if x['id'] == 'F6'][0], inputs['F6']
     diffs = 0
     for row in rows:
@@ -510,8 +537,9 @@ def do_controls(quiet=False):
             alt = run_case_a64(mut, f['kind'], row)['out']
             if base != alt:
                 diffs += 1
-        except Exception:
-            pass
+        except Exception as err:
+            emit('C6  FAIL：%s 执行失败 %s' % (row[0], err))
+            return res
     emit('C6  %s@0x%x fsqrt→fneg（原编码 0x%08x）：%d/%d 个采样器用例变了  %s'
          % ('Vector2D::length', hit, enc, diffs, len(rows), 'OK' if diffs > 0 else 'FAIL'))
     return res

@@ -23,7 +23,7 @@ CASES = [("1783255136", 0), ("1783264425", 4), ("1783266262", 0),
          ("1783428287", 2), ("1783428358", 0)]
 
 
-def probe(images, file, batch):
+def shot_inputs(file, batch):
     events = list(read(REPLAYS / file))
     start, stop, _ = list(windows(events))[batch]
     (projection,) = (r for r in projections(REPLAYS / file) if start <= r[3][0] < stop)
@@ -43,6 +43,12 @@ def probe(images, file, batch):
     setup = pos["pos_x"], pos["pos_y"]
     assert setup == tuple(events[points[0]][2][k] for k in ("start_x", "start_y"))
     far = -25. if json.loads(team[1])["TeamInfo"]["team"] == "Team2" else 25.
+    return args, setup, far, submission["function"], explosion, end
+
+
+def probe(images, file, batch):
+    args, setup, far, _, explosion, end = shot_inputs(file, batch)
+    sid = args[-1]
     host = images["host"]
     cases = []
     for x, y in itertools.product(host.candidates(setup[0], False), host.candidates(setup[1], True)):

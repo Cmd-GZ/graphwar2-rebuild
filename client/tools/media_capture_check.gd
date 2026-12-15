@@ -2,6 +2,21 @@ extends SceneTree
 ## Use an isolated HOME and XDG picture directory for the rendered test.
 ## Headless checks the same button and cleanup but has no image to save.
 
+# Recovered holders call through to these stand-ins. No native albums are written.
+class Gallery:
+	var calls := []
+	func publishImageToGallery(path: String) -> void:
+		calls.append(["Android", "image", path])
+	func publishVideoToGallery(path: String) -> void:
+		calls.append(["Android", "video", path])
+	func publish_image_to_album(path: String) -> void:
+		calls.append(["iOS", "image", path])
+	func publish_video_to_album(path: String) -> void:
+		calls.append(["iOS", "video", path])
+
+
+var album := OS.get_environment("GW2_ALBUM_TEST_OS")
+var gallery := Gallery.new()
 var failures := 0
 var checks := 0
 
@@ -23,6 +38,25 @@ func finish() -> void:
 	quit(1 if failures else 0)
 
 
+func media_directory(pictures: String) -> String:
+	if album == "iOS":
+		return ProjectSettings.globalize_path("user://graphwar_media/")
+	return pictures + "/Graphwar"
+
+
+func check_album(logs: PackedStringArray, kind: String, path: String) -> PackedStringArray:
+	if album in ["iOS", "Android"]:
+		check(gallery.calls == [[album, kind, path]], "holder delivery %s" % [gallery.calls])
+		check(not logs.is_empty() and logs[-1] == "publishing %s: %s" % [kind, path],
+				"holder reentered root.log, got %s" % [logs])
+		if not logs.is_empty():
+			logs.remove_at(logs.size() - 1)
+	else:
+		check(gallery.calls.is_empty(), "unexpected album call %s" % [gallery.calls])
+	gallery.calls.clear()
+	return logs
+
+
 func run() -> void:
 	var rendered := DisplayServer.get_name() != "headless"
 	var pictures := OS.get_system_dir(OS.SYSTEM_DIR_PICTURES, false)
@@ -32,7 +66,7 @@ func run() -> void:
 				"Use a dedicated GW2_CAPTURE_TEST_DIR equal to the test OS pictures directory"):
 			finish()
 			return
-		if not check(not DirAccess.dir_exists_absolute(pictures + "/Graphwar"),
+		if not check(not DirAccess.dir_exists_absolute(media_directory(pictures)),
 				"Use a clean directory so this test cannot replace an existing capture"):
 			finish()
 			return
@@ -40,6 +74,8 @@ func run() -> void:
 	root.add_child(main)
 	await process_frame
 	await process_frame
+	main.get_node("Android_mediastore_holder").set("android_mediastore", gallery)
+	main.get_node("IOS_album_holder").set("album_ios", gallery)
 	var rows := PackedStringArray()
 	var event := func(tick: int, state: String):
 		rows.append(JSON.stringify({"tick": tick, "event": {"GameStateInfo": {"game_state": state}}}))
@@ -78,7 +114,7 @@ func run() -> void:
 	check(grid.visible, "restore replay controls after capture")
 	if rendered:
 		var path := label.get_parsed_text().strip_edges()
-		var prefix := pictures + "/Graphwar/graphwar_"
+		var prefix := media_directory(pictures) + "/graphwar_"
 		if check(path.begins_with(prefix) and path.ends_with(".png") and FileAccess.file_exists(path),
 				"feedback should name the saved file, got %s" % path):
 			check(path.trim_prefix(prefix).trim_suffix(".png").is_valid_int(), "Unix timestamp")
@@ -87,7 +123,7 @@ func run() -> void:
 					"PNG has viewport dimensions")
 			if image != null:
 				print("MEDIA_PNG path=%s size=%s" % [path, image.get_size()])
-			logs = main.call("log_take")
+			logs = check_album(main.call("log_take"), "image", path)
 			check(logs.size() == 2 and logs[0].ends_with("save_path = %s." % pictures)
 					and logs[1].ends_with("saving %s = OK." % path), "capture log lines")
 			await create_timer(3.1).timeout
@@ -106,7 +142,7 @@ func run() -> void:
 		check(grid.visible and not main.call("audio_is_hidden_muted"), "no remaining clip")
 		check((main.call("live_state_snapshot") as Dictionary).get("paused", false),
 				"no remaining clip still pauses")
-		check(DirAccess.get_files_at(pictures + "/Graphwar").size() == 1,
+		check(DirAccess.get_files_at(media_directory(pictures)).size() == 1,
 				"no extra file at the last clip endpoint")
 	main.queue_free()
 	await process_frame
@@ -147,12 +183,13 @@ func capture_video(main: Node, grid: Control, label: RichTextLabel, command: Str
 	if not summary:
 		check(not main.call("audio_is_hidden_muted"), "clip restores user mute")
 	var path := label.get_parsed_text().strip_edges()
-	var prefix := pictures + "/Graphwar/graphwar_"
+	var prefix := media_directory(pictures) + "/graphwar_"
 	if not check(path.begins_with(prefix) and path.ends_with(".mp4") and FileAccess.file_exists(path),
 			"%s path, got %s" % [command, path]):
 		return
 	check(path.trim_prefix(prefix).trim_suffix(".mp4").is_valid_int(), "video Unix timestamp")
 	var logs: PackedStringArray = main.call("log_take")
+	logs = check_album(logs, "video", path)
 	var line := 1022 if summary else 1096
 	check(logs.size() >= 2 and logs[-1].ends_with(
 			"src/graphwar_root_node.rs:%s - saving %s = Ok(())." % [line, path]),

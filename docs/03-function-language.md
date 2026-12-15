@@ -164,7 +164,7 @@ cargo test --offline --lib native_parser_stages_and_eval_positions
 
 `tools/math_function_native.py` 校验 ELF 的 SHA-256，从导出符号 `gdext_rust_init` 确定基址。用原版分配器构造字符串，直接调用 `0x4ed670` 和 `0x4eb9d0`，最后用原版释放入口回收向量。比较两套程序从同一原文独立得到的词元、常量和每个求值结果的 64 位。原版的非恒定词元只比较 tag。无需运行 Godot。
 
-**[观测]** 原版 ELF 导入 `log`、`exp` 和 `pow` 的版本都是 `GLIBC_2.2.5`。本机编译器默认导入 `GLIBC_2.29`。`src/_scaffold/elf_math.rs` 在 Linux x86-64 glibc 上选择原版符号版本，模拟器通过 `dlvsym` 解析同一组入口。其他平台沿用各自的数学库。Android 的跨架构实验使用相同宿主数学库作为控制条件，不能推出 bionic 的结果。
+**[观测]** 原版 ELF 导入 `log`、`exp` 和 `pow` 的版本都是 `GLIBC_2.2.5`。本机编译器默认导入 `GLIBC_2.29`。`src/_scaffold/elf_math.rs` 在 Linux x86-64 glibc 上选择原版符号版本，模拟器通过 `dlvsym` 解析同一组入口。其他平台沿用各自的数学库。Android 的跨架构控制组共用宿主数学库，另有[一份 ARM64 数学库的独立对照](19-android.md#44-waydroid-的-arm64-数学库样本)。结果只适用于这份样本。
 
 **[逐位]** 在本机 glibc 2.44，`ln(-2.5)` 对应的 `log@GLIBC_2.2.5` 返回 `7ff8000000000000`，默认入口返回 `fff8000000000000`。修正前，原版 CPU 与重建程序在构造矩阵有 108 条公式共 177 个差异，冻结语料有 43 条共 135 个差异，全部只差 NaN 符号位且含 `ln`。用原版重新生成的单项夹具中，`eval.tsv` 的 `ln(-2)` 与 `simplify_truth.tsv` 的 H09 同样发生符号翻转。另把一元负号样本的旧标签 `abs` 改为 `neg`，输入 tag 仍为 5。
 

@@ -1899,6 +1899,7 @@ pub mod media_path {
 }
 
 pub trait MediaPathHost {
+    fn media_logger(&mut self) -> &mut crate::graphwar_logger::GraphwarLogger;
     fn system_dir(&mut self, dir: i32, shared_storage: bool) -> String;
     fn utc_now_text(&mut self) -> String;
     fn os_name(&mut self) -> String;
@@ -1912,14 +1913,11 @@ pub struct GraphwarRootNode;
 impl GraphwarRootNode {
     /// Linux 0x3b00d0，Android 0x3a670c。三个调用点在 0x3a59d8、0x3a6ec3、0x3a7c2a。
     /// 0x3b0197 完成第一条日志，0x3b0516..0x3b051f 才写返回的目录。
-    pub fn get_media_storage_path<H: MediaPathHost + ?Sized>(
-        host: &mut H,
-        log: &mut crate::graphwar_logger::GraphwarLogger,
-    ) -> String {
+    pub fn get_media_storage_path<H: MediaPathHost + ?Sized>(host: &mut H) -> String {
         let mut dir = host.system_dir(media_path::SYSTEM_DIR, media_path::SHARED_STORAGE);
-        log.log(format!(
-            "[{}] src/graphwar_root_node.rs:904 - save_path = {dir}.",
-            host.utc_now_text()
+        let stamp = host.utc_now_text();
+        host.media_logger().log(format!(
+            "[{stamp}] src/graphwar_root_node.rs:904 - save_path = {dir}."
         ));
         if host.os_name() == media_path::IOS {
             host.globalize_media_dir(media_path::MEDIA_DIR)
@@ -1932,6 +1930,8 @@ impl GraphwarRootNode {
 
 pub trait MediaCaptureHost: MediaPathHost {
     type Image;
+    fn capture_state(&mut self) -> &mut RootControlState;
+    fn call_album_holder(&mut self, holder: &str, method: &str, path: &str);
     fn viewport_image(&mut self) -> Option<Self::Image>;
     fn make_directory(&mut self, dir: &str);
     fn unix_seconds(&mut self) -> u64;
@@ -1966,60 +1966,70 @@ impl RootControlState {
         ));
         self.waiting_for_permissions = false;
     }
+}
+
+impl GraphwarRootNode {
+    /// Linux 0x3a5d80、0x3a5e73 对系统名做两次独立查询。写入返回错误时仍传原路径。
+    /// 普通片段和摘要使用同样的两处分支和同一个视频方法名。
+    fn publish_media(host: &mut impl MediaCaptureHost, method: &str, path: &str) {
+        if host.os_name() == media_path::IOS {
+            host.call_album_holder("IOS_album_holder", method, path);
+        }
+        if host.os_name() == "Android" {
+            host.call_album_holder("Android_mediastore_holder", method, path);
+        }
+    }
 
     /// 帧开始时处理截图，先等待一次绘制，再等待权限回调。
     /// 视频摘要也用捕获标志，但 0x3a5774 将它分派到另一个循环。
-    pub fn process_capture(
-        &mut self,
-        host: &mut impl MediaCaptureHost,
-        log: &mut crate::graphwar_logger::GraphwarLogger,
-    ) {
-        if !self.is_saving_summary && self.capture_active {
-            if self.capture_countdown != 0 {
-                self.capture_countdown -= 1;
-            } else if !self.waiting_for_permissions {
+    pub fn process_capture(host: &mut impl MediaCaptureHost) {
+        let state = host.capture_state();
+        if !state.is_saving_summary && state.capture_active {
+            if state.capture_countdown != 0 {
+                state.capture_countdown -= 1;
+            } else if !state.waiting_for_permissions {
                 if let Some(image) = host.viewport_image() {
-                    let dir = GraphwarRootNode::get_media_storage_path(host, log);
+                    let dir = Self::get_media_storage_path(host);
                     host.make_directory(&dir);
                     let path = format!("{dir}/graphwar_{}.png", host.unix_seconds());
                     let result = host.save_png(&image, &path);
-                    log.log(format!(
-                        "[{}] src/graphwar_root_node.rs:939 - saving {path} = {result}.",
-                        host.utc_now_text()
+                    let stamp = host.utc_now_text();
+                    host.media_logger().log(format!(
+                        "[{stamp}] src/graphwar_root_node.rs:939 - saving {path} = {result}."
                     ));
+                    Self::publish_media(host, "publish_image_to_album", &path);
                     host.show_save_result(if result == "OK" {
                         path
                     } else {
                         format!("Error saving image {result}")
                     });
                 }
-                self.finish_capture(host);
+                Self::finish_capture(host);
             }
         }
 
         // 0x3a6117..0x3a612f 是严格大于。等于截止时刻的这一帧仍显示提示。
-        if self.clear_media_message_at.is_some_and(|end| host.now() > end) {
+        let expires = host.capture_state().clear_media_message_at;
+        if expires.is_some_and(|end| host.now() > end) {
             host.clear_message();
-            self.clear_media_message_at = None;
+            host.capture_state().clear_media_message_at = None;
         }
     }
 
     /// 0x3a619c..0x3a6a16。在按钮收件箱和后端 process 之前，截取上一帧的视口。
-    pub fn process_video_capture(
-        &mut self,
-        host: &mut impl VideoCaptureHost,
-        log: &mut crate::graphwar_logger::GraphwarLogger,
-    ) {
-        let Some(end) = self.video_end_tick else { return };
-        if self.is_saving_summary {
-            if !self.capture_active {
+    pub fn process_video_capture(host: &mut impl VideoCaptureHost) {
+        let state = host.capture_state();
+        let Some(end) = state.video_end_tick else { return };
+        let summary = state.is_saving_summary;
+        if summary {
+            if !state.capture_active {
                 return;
             }
-            if self.capture_countdown != 0 {
-                self.capture_countdown -= 1;
+            if state.capture_countdown != 0 {
+                state.capture_countdown -= 1;
                 return;
             }
-            if self.waiting_for_permissions {
+            if state.waiting_for_permissions {
                 return;
             }
         }
@@ -2027,15 +2037,15 @@ impl RootControlState {
         if let Some(image) = host.viewport_image() {
             if let Err(err) = host.add_video_frame(&image) {
                 // 窗口在录制中途变更尺寸时，避免向编码器传入错误的行长。
-                self.finish_video(host, format!("Error saving clip {err}."));
+                Self::finish_video(host, format!("Error saving clip {err}."));
                 return;
             }
         }
         if host.current_tick() < end {
-            if self.is_saving_summary {
+            if summary {
                 // 0x3a65d0、0x3a65ea，跳到下一个检查点后等待一帧绘制。
                 host.next_checkpoint();
-                self.capture_countdown = 1;
+                host.capture_state().capture_countdown = 1;
             } else {
                 // 0x3a69ef..0x3a6a06 取 player.tick + 1，与上方的客户端时钟分开。
                 host.next_tick();
@@ -2043,37 +2053,38 @@ impl RootControlState {
             return;
         }
 
-        let dir = GraphwarRootNode::get_media_storage_path(host, log);
+        let dir = Self::get_media_storage_path(host);
         host.make_directory(&dir);
         let path = format!("{dir}/graphwar_{}.mp4", host.unix_seconds());
         let result = host.write_video(&path);
-        let line = if self.is_saving_summary { 1022 } else { 1096 };
-        log.log(format!(
-            "[{}] src/graphwar_root_node.rs:{line} - saving {path} = {result:?}.",
-            host.utc_now_text()
+        let line = if summary { 1022 } else { 1096 };
+        let stamp = host.utc_now_text();
+        host.media_logger().log(format!(
+            "[{stamp}] src/graphwar_root_node.rs:{line} - saving {path} = {result:?}."
         ));
-        self.finish_video(host, if result.is_ok() {
+        Self::publish_media(host, "publish_video_to_album", &path);
+        Self::finish_video(host, if result.is_ok() {
             path
         } else {
             format!("Error saving clip {result:?}.")
         });
     }
 
-    fn finish_video(&mut self, host: &mut impl VideoCaptureHost, message: String) {
-        self.video_end_tick = None;
+    fn finish_video(host: &mut impl VideoCaptureHost, message: String) {
+        host.capture_state().video_end_tick = None;
         host.drop_writer();
         host.show_save_result(message);
-        self.finish_capture(host);
-        if !self.is_saving_summary {
+        Self::finish_capture(host);
+        if !host.capture_state().is_saving_summary {
             host.set_hidden_muted(false);
         }
-        self.is_saving_summary = false;
+        host.capture_state().is_saving_summary = false;
     }
 
-    fn finish_capture(&mut self, host: &mut impl MediaCaptureHost) {
-        self.clear_media_message_at = Some(host.now() + std::time::Duration::from_secs(3));
+    fn finish_capture(host: &mut impl MediaCaptureHost) {
+        host.capture_state().clear_media_message_at = Some(host.now() + std::time::Duration::from_secs(3));
         host.enable_replay_buttons();
-        self.capture_active = false;
+        host.capture_state().capture_active = false;
     }
 }
 
@@ -2084,6 +2095,7 @@ mod media_path_tests {
 
     /// 一个只会照抄给定输入、并记录调用序的宿主。
     struct FakeHost {
+        log: GraphwarLogger,
         dirs: Vec<(i32, bool)>,
         stamp: String,
         os: String,
@@ -2092,6 +2104,9 @@ mod media_path_tests {
     }
 
     impl MediaPathHost for FakeHost {
+        fn media_logger(&mut self) -> &mut GraphwarLogger {
+            &mut self.log
+        }
         fn system_dir(&mut self, dir: i32, shared_storage: bool) -> String {
             self.dirs.push((dir, shared_storage));
             self.dir_text.clone()
@@ -2110,6 +2125,7 @@ mod media_path_tests {
 
     fn host(os: &str) -> FakeHost {
         FakeHost {
+            log: GraphwarLogger::default(),
             dirs: Vec::new(),
             stamp: "S".to_string(),
             os: os.to_string(),
@@ -2124,8 +2140,7 @@ mod media_path_tests {
         assert_eq!(media_path::SYSTEM_DIR, 6);
         assert!(!media_path::SHARED_STORAGE);
         let mut h = host("Android");
-        let mut log = GraphwarLogger::default();
-        let _ = GraphwarRootNode::get_media_storage_path(&mut h, &mut log);
+        let _ = GraphwarRootNode::get_media_storage_path(&mut h);
         assert_eq!(h.dirs, vec![(6, false)], "0x3b0119/0x3b011e 的实参");
     }
 
@@ -2192,23 +2207,21 @@ mod media_path_tests {
     #[test]
     fn non_ios_uses_the_system_dir_and_never_globalizes() {
         let mut h = host("Android");
-        let mut log = GraphwarLogger::default();
-        let p = GraphwarRootNode::get_media_storage_path(&mut h, &mut log);
+        let p = GraphwarRootNode::get_media_storage_path(&mut h);
         assert_eq!(p, "DIR/Graphwar");
         assert!(h.globalized.is_empty(), "非 iOS 不该走 0x3b0463/0x3b049a");
-        assert_eq!(log.process(), ["[S] src/graphwar_root_node.rs:904 - save_path = DIR."]);
+        assert_eq!(h.log.process(), ["[S] src/graphwar_root_node.rs:904 - save_path = DIR."]);
     }
 
     /// iOS：目录 = `ProjectSettings::globalize_path("user://graphwar_media")`（`0x3b049a`）。
     #[test]
     fn ios_uses_globalize_path_of_the_media_dir() {
         let mut h = host("iOS");
-        let mut log = GraphwarLogger::default();
-        let p = GraphwarRootNode::get_media_storage_path(&mut h, &mut log);
+        let p = GraphwarRootNode::get_media_storage_path(&mut h);
         assert_eq!(h.globalized, vec!["user://graphwar_media/".to_string()],
             "0x3b0495 edx=0x16 ⇒ 只传前缀 22 字节");
         assert_eq!(p, "/abs/user://graphwar_media/", "iOS 分支不追加 /Graphwar");
-        assert_eq!(log.process(), ["[S] src/graphwar_root_node.rs:904 - save_path = DIR."]);
+        assert_eq!(h.log.process(), ["[S] src/graphwar_root_node.rs:904 - save_path = DIR."]);
     }
 
     /// 平台名不是逐字节 `"iOS"`（大小写/长度不同）都走非 iOS 分支。
@@ -2216,8 +2229,7 @@ mod media_path_tests {
     fn ios_branch_needs_the_exact_three_bytes() {
         for os in ["ios", "IOS", "iOs", "iOSX", "iO"] {
             let mut h = host(os);
-            let mut log = GraphwarLogger::default();
-            let _ = GraphwarRootNode::get_media_storage_path(&mut h, &mut log);
+            let _ = GraphwarRootNode::get_media_storage_path(&mut h);
             assert!(h.globalized.is_empty(), "{os} 不该命中 0x3b0305..0x3b031f 的比较");
         }
     }
@@ -2225,11 +2237,10 @@ mod media_path_tests {
     #[test]
     fn directory_lookup_appends_a_log_line_without_replacing_previous_entries() {
         let mut h = host("Android");
-        let mut log = GraphwarLogger::default();
-        log.log("previous");
-        let path = GraphwarRootNode::get_media_storage_path(&mut h, &mut log);
+        h.log.log("previous");
+        let path = GraphwarRootNode::get_media_storage_path(&mut h);
         assert_eq!(path, "DIR/Graphwar");
-        assert_eq!(log.process(), ["previous", "[S] src/graphwar_root_node.rs:904 - save_path = DIR."]);
+        assert_eq!(h.log.process(), ["previous", "[S] src/graphwar_root_node.rs:904 - save_path = DIR."]);
     }
 }
 
@@ -3557,18 +3568,11 @@ impl LiveCommandBusHost<'_> {
 #[cfg(feature = "video-codecs")]
 use crate::graphwar_video_writer::{FrameFormat, GraphwarVideoWriter};
 
-struct GodotMediaHost<'a> {
-    #[cfg(feature = "video-codecs")]
-    writer: &'a mut Option<Box<GraphwarVideoWriter>>,
-    #[cfg(feature = "video-codecs")]
-    client: Option<&'a mut LiveGameClient>,
-    #[cfg(feature = "video-codecs")]
-    audio: Option<&'a Rc<RefCell<GodotAudioControl>>>,
-    screen: Option<&'a Gd<Control>>,
-    panel: Option<&'a Rc<RefCell<GodotPlayScreenHost>>>,
-}
+impl MediaPathHost for GraphwarRootNode {
+    fn media_logger(&mut self) -> &mut GraphwarLogger {
+        &mut self.logger
+    }
 
-impl MediaPathHost for GodotMediaHost<'_> {
     fn system_dir(&mut self, dir: i32, shared_storage: bool) -> String {
         let pictures = godot::classes::os::SystemDir::PICTURES;
         debug_assert_eq!(pictures.ord(), dir);
@@ -3591,15 +3595,28 @@ impl MediaPathHost for GodotMediaHost<'_> {
     }
 }
 
-impl MediaCaptureHost for GodotMediaHost<'_> {
+impl MediaCaptureHost for GraphwarRootNode {
     type Image = Gd<Image>;
+
+    fn capture_state(&mut self) -> &mut RootControlState {
+        &mut self.control_state
+    }
+
+    fn call_album_holder(&mut self, holder: &str, method: &str, path: &str) {
+        // 这两个回收脚本先同步回调 root.log。调用期间允许重入，且不持有字段借用。
+        let root = self.to_gd().upcast::<Node>();
+        let _guard = self.base_mut();
+        if let Some(mut node) = GraphwarNodes::get_node_by_name::<Control>(root, holder) {
+            node.call(method, &[path.to_variant()]);
+        }
+    }
 
     fn viewport_image(&mut self) -> Option<Self::Image> {
         // 无渲染设备的检查进程没有可读纹理，沿用缺少 PlayScreen 的收尾路径。
         if DisplayServer::singleton().get_name() == "headless" {
             return None;
         }
-        self.screen?.get_viewport()?.get_texture()?.get_image()
+        self.screens.get(Screen::PlayScreen.name())?.get_viewport()?.get_texture()?.get_image()
     }
 
     fn make_directory(&mut self, dir: &str) {
@@ -3618,7 +3635,7 @@ impl MediaCaptureHost for GodotMediaHost<'_> {
     }
 
     fn show_save_result(&mut self, message: String) {
-        if let Some(panel) = self.panel {
+        if let Some(panel) = self.play_screen_control.as_ref() {
             let mut panel = panel.borrow_mut();
             panel.clear_view_functions_label();
             panel.append_debug_text(message);
@@ -3626,13 +3643,13 @@ impl MediaCaptureHost for GodotMediaHost<'_> {
     }
 
     fn enable_replay_buttons(&mut self) {
-        if let Some(panel) = self.panel {
+        if let Some(panel) = self.play_screen_control.as_ref() {
             panel.borrow_mut().set_replay_buttons(true);
         }
     }
 
     fn clear_message(&mut self) {
-        if let Some(panel) = self.panel {
+        if let Some(panel) = self.play_screen_control.as_ref() {
             panel.borrow_mut().clear_view_functions_label();
         }
     }
@@ -3642,13 +3659,13 @@ impl MediaCaptureHost for GodotMediaHost<'_> {
     }
 }
 
-impl GodotMediaHost<'_> {
+impl GraphwarRootNode {
     #[cfg(feature = "video-codecs")]
     fn start_video(&mut self, summary: bool) -> Result<(), &'static str> {
         let image = self.viewport_image().ok_or("No viewport image")?;
         let writer = GraphwarVideoWriter::new(image.get_width(), image.get_height(), summary)
             .map_err(|_| "Could not initialize video encoder")?;
-        *self.writer = Some(Box::new(writer));
+        self.video_writer = Some(writer);
         Ok(())
     }
 
@@ -3659,12 +3676,12 @@ impl GodotMediaHost<'_> {
 }
 
 #[cfg(feature = "video-codecs")]
-impl super::VideoCaptureHost for GodotMediaHost<'_> {
+impl super::VideoCaptureHost for GraphwarRootNode {
     fn add_video_frame(&mut self, image: &Self::Image) -> std::io::Result<()> {
         let Some(format) = FrameFormat::from_godot(image.get_format().ord()) else {
             return Ok(());
         };
-        let writer = self.writer.as_mut().ok_or_else(|| std::io::Error::other("No video writer"))?;
+        let writer = self.video_writer.as_mut().ok_or_else(|| std::io::Error::other("No video writer"))?;
         writer
             .add_frame(
                 format,
@@ -3676,24 +3693,24 @@ impl super::VideoCaptureHost for GodotMediaHost<'_> {
     }
 
     fn current_tick(&self) -> u32 {
-        self.client.as_ref().map_or(0, |c| c.current_tick())
+        self.live_client.as_ref().map_or(0, |c| c.current_tick())
     }
 
     fn next_checkpoint(&mut self) {
-        if let Some(client) = self.client.as_mut() {
+        if let Some(client) = self.live_client.as_mut() {
             client.replay_next_checkpoint();
         }
     }
 
     fn next_tick(&mut self) {
-        if let Some(client) = self.client.as_mut() {
+        if let Some(client) = self.live_client.as_mut() {
             client.replay_next_tick();
         }
     }
 
     fn write_video(&mut self, path: &str) -> std::io::Result<()> {
         use godot::classes::{file_access::ModeFlags, FileAccess};
-        let writer = self.writer.as_ref().ok_or_else(|| std::io::Error::other("No video writer"))?;
+        let writer = self.video_writer.as_ref().ok_or_else(|| std::io::Error::other("No video writer"))?;
         writer.write_video(path, |path, bytes| {
             if let Some(mut file) = FileAccess::open(path, ModeFlags::WRITE) {
                 let _ = file.store_buffer(&PackedByteArray::from(bytes));
@@ -3712,11 +3729,11 @@ impl super::VideoCaptureHost for GodotMediaHost<'_> {
     }
 
     fn drop_writer(&mut self) {
-        *self.writer = None;
+        self.video_writer = None;
     }
 
     fn set_hidden_muted(&mut self, hidden: bool) {
-        if let Some(audio) = self.audio {
+        if let Some(audio) = self.audio_control.as_ref() {
             audio.borrow_mut().set_hidden_muted(hidden);
         }
     }
@@ -4199,7 +4216,8 @@ pub struct GraphwarRootNode {
     /// 控制面状态（`AppMode`、`previous_game_state`、`selected_level` 与捕获闸门）。
     control_state: RootControlState,
     #[cfg(feature = "video-codecs")]
-    video_writer: Option<Box<GraphwarVideoWriter>>,
+    // Linux +0xc8。八份 Mac 均具名 drop_glue::<Option<GraphwarVideoWriter>>。
+    video_writer: Option<GraphwarVideoWriter>,
 
     /// `Ad_holder` 子对象（`GraphwarAdSwitch`，基类为 `Control`，C-18 已定案）。
     ad_holder: Option<Gd<GraphwarAdSwitch>>,
@@ -4698,20 +4716,6 @@ impl GraphwarRootNode {
         }
     }
 
-    fn media_parts(&mut self) -> (&mut RootControlState, &mut GraphwarLogger, GodotMediaHost<'_>) {
-        let host = GodotMediaHost {
-            screen: self.screens.get(Screen::PlayScreen.name()),
-            panel: self.play_screen_control.as_ref(),
-            #[cfg(feature = "video-codecs")]
-            writer: &mut self.video_writer,
-            #[cfg(feature = "video-codecs")]
-            client: self.live_client.as_mut(),
-            #[cfg(feature = "video-codecs")]
-            audio: self.audio_control.as_ref(),
-        };
-        (&mut self.control_state, &mut self.logger, host)
-    }
-
     fn discard_video(&mut self) {
         #[cfg(feature = "video-codecs")]
         {
@@ -5063,13 +5067,12 @@ impl GraphwarRootNode {
                     }
                 }
                 RootRuntimeOp::StartVideo { summary } => {
-                    let (state, _, mut host) = self.media_parts();
-                    if let Err(reason) = host.start_video(summary) {
+                    if let Err(reason) = self.start_video(summary) {
                         // 无渲染设备、便携版未编编码器或初始化失败。不要继续隐藏控件或跳转。
-                        state.video_end_tick = None;
-                        state.is_saving_summary = false;
-                        host.show_save_result(reason.to_owned());
-                        state.finish_capture(&mut host);
+                        self.control_state.video_end_tick = None;
+                        self.control_state.is_saving_summary = false;
+                        self.show_save_result(reason.to_owned());
+                        Self::finish_capture(self);
                         return;
                     }
                 }
@@ -5884,10 +5887,9 @@ impl INode for GraphwarRootNode {
             || self.control_state.video_end_tick.is_some()
             || self.control_state.clear_media_message_at.is_some()
         {
-            let (state, log, mut host) = self.media_parts();
-            state.process_capture(&mut host, log);
+            Self::process_capture(self);
             #[cfg(feature = "video-codecs")]
-            state.process_video_capture(&mut host, log);
+            Self::process_video_capture(self);
         }
 
         // 0x3a6d7d 取普通命令，0x3b2266 再转发给后端。长按 fire 的直接回调已在

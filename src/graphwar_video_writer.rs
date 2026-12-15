@@ -51,10 +51,11 @@ pub enum FrameError {
 }
 
 pub struct GraphwarVideoWriter {
-    // +0x00 是 Annex-B 字节流。只保留一张 YUV 图。
+    // 〔观测〕Linux 0x3b7860 先关闭编码器，再释放 Annex-B 与 YUV。
+    // Rust 按字段声明顺序析构。原版三个字段的物理偏移依次为 +0x40、+0、+0x18。
+    encoder: Encoder,
     stream: Vec<u8>,
     yuv: YUVBuffer,
-    encoder: Encoder,
     duration: Duration,
     timestamp: Timestamp,
     width: i32,
@@ -77,9 +78,9 @@ impl GraphwarVideoWriter {
         }
         let encoder = Encoder::new().map_err(|_| FrameError::Encoder)?;
         Ok(Self {
+            encoder,
             stream: Vec::new(),
             yuv: YUVBuffer::new(frame_width as usize, frame_height as usize),
-            encoder,
             duration: if summary {
                 Duration::from_millis(500)
             } else {

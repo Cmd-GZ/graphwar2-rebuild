@@ -11,6 +11,9 @@ use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
 struct Host<'a> {
+    state: RootControlState,
+    log: GraphwarLogger,
+    os_index: usize,
     row: &'a Value,
     index: usize,
     ops: Vec<Value>,
@@ -18,6 +21,10 @@ struct Host<'a> {
 }
 
 impl MediaPathHost for Host<'_> {
+    fn media_logger(&mut self) -> &mut GraphwarLogger {
+        &mut self.log
+    }
+
     fn system_dir(&mut self, dir: i32, shared: bool) -> String {
         self.ops.push(json!(["system_dir", dir, u8::from(shared)]));
         self.row["pictures"].as_str().unwrap().into()
@@ -30,7 +37,14 @@ impl MediaPathHost for Host<'_> {
     }
 
     fn os_name(&mut self) -> String {
-        self.row["platform"].as_str().unwrap().into()
+        if let Some(sequence) = self.row["platforms"].as_array() {
+            let name = &sequence[self.os_index];
+            self.os_index += 1;
+            self.ops.push(json!(["os", name]));
+            name.as_str().unwrap().to_owned()
+        } else {
+            self.row["platform"].as_str().unwrap().into()
+        }
     }
 
     fn globalize_media_dir(&mut self, path: &str) -> String {
@@ -41,6 +55,16 @@ impl MediaPathHost for Host<'_> {
 
 impl MediaCaptureHost for Host<'_> {
     type Image = ();
+
+    fn capture_state(&mut self) -> &mut RootControlState {
+        &mut self.state
+    }
+    fn call_album_holder(&mut self, holder: &str, method: &str, path: &str) {
+        self.ops.push(json!(["lookup", holder]));
+        if self.row["present"] == true {
+            self.ops.push(json!(["call", method, path]));
+        }
+    }
 
     fn viewport_image(&mut self) -> Option<()> {
         if self.row["missing"].as_bool().unwrap() {
@@ -86,47 +110,49 @@ fn directory_permissions_and_png_capture_against_linux() {
     assert_eq!(fixture.lines().count(), 9);
     for line in fixture.lines() {
         let row: Value = serde_json::from_str(line).unwrap();
-        let mut log = GraphwarLogger::default();
-        let mut state = RootControlState::new();
         let start = Instant::now();
         let mut host = Host {
+            log: GraphwarLogger::default(),
+            state: RootControlState::new(),
+            os_index: 0,
             row: &row,
             index: 0,
             ops: Vec::new(),
             now: start,
         };
         if let Some(permission) = row["permission"].as_str() {
-            state.waiting_for_permissions = true;
-            state.finish_permissions_request(
-                &mut log,
-                &host.utc_now_text(),
+            host.state.waiting_for_permissions = true;
+            let stamp = host.utc_now_text();
+            host.state.finish_permissions_request(
+                &mut host.log,
+                &stamp,
                 &PermissionsResult {
                     permission: permission.into(),
                     granted: row["granted"].as_bool().unwrap(),
                 },
             );
-            assert_eq!(row["waiting"], state.waiting_for_permissions);
+            assert_eq!(row["waiting"], host.state.waiting_for_permissions);
         } else if let Some(directory) = row["directory"].as_str() {
             assert_eq!(
-                GraphwarRootNode::get_media_storage_path(&mut host, &mut log),
+                GraphwarRootNode::get_media_storage_path(&mut host),
                 directory
             );
             assert_eq!(json!(host.ops), row["ops"]);
         } else {
-            state.capture_active = true;
-            state.capture_countdown = 1;
+            host.state.capture_active = true;
+            host.state.capture_countdown = 1;
             for frame in row["frames"].as_array().unwrap() {
                 let t = &frame["instant"];
                 host.now =
                     start + Duration::new(t[0].as_u64().unwrap(), t[1].as_u64().unwrap() as u32);
-                state.waiting_for_permissions = frame["waiting"].as_bool().unwrap();
+                host.state.waiting_for_permissions = frame["waiting"].as_bool().unwrap();
                 host.ops.clear();
-                state.process_capture(&mut host, &mut log);
+                GraphwarRootNode::process_capture(&mut host);
                 assert_eq!(frame["ops"], json!(host.ops), "{frame}");
-                assert_eq!(frame["active"], u8::from(state.capture_active));
-                assert_eq!(frame["countdown"], state.capture_countdown);
+                assert_eq!(frame["active"], u8::from(host.state.capture_active));
+                assert_eq!(frame["countdown"], host.state.capture_countdown);
                 let expiry = &frame["expires"];
-                if let Some(at) = state.clear_media_message_at {
+                if let Some(at) = host.state.clear_media_message_at {
                     let d = at.duration_since(start);
                     assert_eq!(expiry, &json!([d.as_secs(), d.subsec_nanos()]));
                 } else {
@@ -135,7 +161,7 @@ fn directory_permissions_and_png_capture_against_linux() {
                 }
             }
         }
-        assert_eq!(row["logs"], json!(log.process()));
+        assert_eq!(row["logs"], json!(host.log.process()));
     }
 }
 
@@ -209,7 +235,7 @@ impl VideoCaptureHost for Host<'_> {
     }
     fn write_video(&mut self, path: &str) -> std::io::Result<()> {
         self.ops.push(json!(["save", path]));
-        if self.row["error"] == true {
+        if self.row["error"] == true || self.row["error"] == 13 {
             return Err(std::io::Error::other("ERR_FILE_CANT_WRITE"));
         }
         Ok(())
@@ -247,35 +273,41 @@ fn assert_video(row: &Value, state: &RootControlState, ops: &[Value]) {
 #[test]
 fn replay_buttons_and_capture_loop_against_linux() {
     let fixture = include_str!("../fixtures/replay_capture_truth.jsonl");
+    let album = include_str!("../fixtures/album_truth.jsonl");
     assert_eq!(fixture.lines().count(), 6);
-    for line in fixture.lines() {
+    assert_eq!(album.lines().count(), 24);
+    for line in fixture.lines().chain(album.lines()) {
         let row: Value = serde_json::from_str(line).unwrap();
-        let mut log = GraphwarLogger::default();
-        let mut state = RootControlState::new();
         let start = Instant::now();
         let mut host = Host {
+            log: GraphwarLogger::default(),
+            state: RootControlState::new(),
+            os_index: 0,
             row: &row,
             index: 0,
             ops: vec![],
             now: start,
         };
+        let mut state = RootControlState::new();
         process_button_pressed(&mut state, &mut host, row["name"].as_str().unwrap());
-        assert_video(&row["button"], &state, &host.ops);
+        host.state = state;
+        assert_video(&row["button"], &host.state, &host.ops);
         for (i, frame) in row["frames"].as_array().unwrap().iter().enumerate() {
             host.ops.clear();
             host.index = i;
             host.now = start + Duration::new(100, i as u32);
-            state.waiting_for_permissions = frame["waiting"].as_bool().unwrap();
-            state.process_capture(&mut host, &mut log);
-            state.process_video_capture(&mut host, &mut log);
-            assert_video(frame, &state, &host.ops);
-            if let Some(at) = state.clear_media_message_at {
+            host.state.waiting_for_permissions = frame["waiting"].as_bool().unwrap();
+            GraphwarRootNode::process_capture(&mut host);
+            GraphwarRootNode::process_video_capture(&mut host);
+            assert_video(frame, &host.state, &host.ops);
+            if let Some(at) = host.state.clear_media_message_at {
                 let d = at.duration_since(start);
                 assert_eq!(frame["expires"], json!([d.as_secs(), d.subsec_nanos()]));
             } else {
                 assert_eq!(frame["expires"][1], 1_000_000_000);
             }
         }
-        assert_eq!(row["logs"], json!(log.process()));
+        assert_eq!(host.os_index, row["platforms"].as_array().map_or(0, Vec::len));
+        assert_eq!(row["logs"], json!(host.log.process()));
     }
 }

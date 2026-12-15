@@ -1,9 +1,9 @@
 # 19 · Linux、Android、Windows 与 macOS 跨平台对照
 
-§1–5 记录官方三平台包（Linux x86-64 / Android arm64 / Windows x86-64）的二进制结构与资产比对、广告与内购（AdMob / IAP）的真实调用链、跨架构数学核心的逐位验证结果，以及 Windows 2.0.60 PE 的独立指令核对成果。§6 增补 itch.io 发行包和 macOS 双架构证据。前文的三平台结论均限于原来的样本。
+§1–5 记录官方三平台包（Linux x86-64 / Android arm64 / Windows x86-64）的二进制结构与资产比对、广告与内购（AdMob / IAP）的真实调用链、跨架构数学核心的逐位验证结果，以及 Windows 2.0.60 PE 的独立指令核对成果。§6 增补 itch.io 发行包和 macOS 双架构证据。§7–8 记录历史版本和闭包边界，§9 记录移动平台相册桥。平台结论限于各节所列样本。
 
 - 跨平台交叉编译方法见 [`18-build.md`](18-build.md) §4
-- 跨版本/跨平台尚未闭合的行为冲突见 [`CONFLICTS.md`](CONFLICTS.md)（C-12；C-01、C-02、C-03、C-04、C-05、C-07、C-11 已三平台逐位关闭）
+- 跨版本/跨平台尚未闭合的行为冲突见 [`CONFLICTS.md`](CONFLICTS.md)，尤其是 C-12、C-13。已关闭条目的证据等级与适用平台按各行记载。
 
 ---
 
@@ -65,7 +65,7 @@
 
 ## 4. 跨架构逐位验证（Linux x86-64 vs Android arm64）
 
-通过 `tools/crossarch_tables.py` 与 `tools/crossarch_funcs.py`（unicorn 双架构执行真实机器码，共用同一份 glibc `libm.so.6`）对预注册清单（`fixtures/crossarch_plan.txt`）完成对拍〔逐位〕：
+通过 `tools/crossarch_tables.py` 与 `tools/crossarch_funcs.py`（Unicorn 双架构执行真实机器码，控制组共用宿主 glibc 的一元函数，`pow` 共用 gwemu 的幂运算约定）对预注册清单（`fixtures/crossarch_plan.txt`）完成对拍〔逐位〕：
 
 ### 4.1 数据表对比（`fixtures/crossarch_tables.tsv`）
 
@@ -84,7 +84,35 @@
 | **合计** | | **175** | **168** | **7** |
 
 - **唯一差异**：invalid 运算新生成的 quiet NaN 符号位（x86 为 `0xFFF8_0000_0000_0000`，arm64 为 `0x7FF8_0000_0000_0000`）；NaN 传播路径两端逐位一致。
-- **libm ULP 敏感度测试**：若在 arm64 超越函数结果上人为注入 ±1 ulp 偏移（模拟 bionic vs glibc 差异），139/175 用例不变；Normal 采样器最坏仅 y 坐标差 1 ulp、点数不变；但 ODE/RK4 4/18 用例变化（其中 2 组点数显著改变）。真机 bionic libm 尚未实测〔未知〕。
+
+### 4.3 有向扰动与有符号零
+
+〔观测〕`tools/crossarch_funcs.py --libm-probe` 在 Android 机器码执行时，把 `crossarch_emu.TRANSCENDENTAL` 中各一元函数的有限结果全部向正无穷、全部向负无穷各移动一格。`pow` 和 `sqrt` 保持原样。两轮都与 **同一 arm64 执行体未扰动的输出** 比，跨架构原有的 7 组 NaN 符号差单列。145/175 组在两个方向下均不变。变化的 30 组来自 F3 的 21 组、F6 和 F7 各 4 组，以及 F9 的 `c_tan`。后者正向扰动时修正文本从 `tan(x) + 0.000` 变为 `tan(x) - 0.000`。36 组采样器输入点数均不变。F6、F7 样本中坐标最大距离分别为 1、30 个相邻浮点数间隔。实验不涵盖各次调用采用不同方向的扰动，不能推出误差上界。
+
+〔逐位〕旧探针将 `sin(+0)` 的有符号位型减一，结果为 `ffffffffffffffff`（NaN）。`sin(-0)` 负向溢出，正向走错方向。现在两个零向负、正方向分别得到 `8000000000000001`、`0000000000000001`。在旧探针只修正 `sin(+0)` 的负向结果，F7 的 `sinx_times_y`、`y_plus_sinx` 就从各 1 点恢复到 239、64 点，18 组完整点数组和 `math.nextafter` 负向探针对拍一致。撤回旧版“2 组点数显著改变”的结论。除这两发，零附近的显示符号也需核对，见上面的 `c_tan`。
+
+### 4.4 Waydroid 的 ARM64 数学库样本
+
+〔观测〕独立取自 `/var/lib/waydroid/overlay/system/lib64/arm64/libm.so`，本地保留 `.reference/waydroid/arm64/libm.so`。225,176 字节，SHA-256 `d5348e97648de62112f1625a70e87a93771ba641d1ee0c3f61f47e0858dec1e8`，Android 标记 33。`exp` 入口 `0x327cc` 的第三条指令跳到 `0x327d8`。在同一个 Unicorn CPU 中加载 §1 的 A 与这份库，处理 27 个 RELR、一个 `signgam` 重定位。数学调用保留游戏的参数寄存器与返回地址，库内的五个外部 PLT 目标设为未映射，若触发则该次运行失败。`sincos` 的输入在 d0、输出指针在 x0/x1，另用负零核对接口。
+
+〔逐位〕保持 Android 游戏代码和输入不变，与 §4.2 的 arm64 宿主控制组比较。[175 组逐项台账](../fixtures/waydroid_libm.tsv)记录 127,462 次数学调用，实际涉及 `sin cos tan exp log log10 pow`。170 组输出一致。`ln_neg1` 只有 NaN 符号差（宿主 `fff8000000000000`，样本 `7ff8000000000000`）。其余四组如下。点数组比较全部坐标，F9 只比较去掉指针后的返回结构与字符串。
+
+| 输入 | 两边点数 | 不同坐标分量 / 全部分量 | 最大距离（ulp） |
+|---|---:|---:|---:|
+| F6 `sinx_s001` | 3,083 | 93 / 6,166 | 1 |
+| F6 `tanx_s025` | 62 | 1 / 124 | 1 |
+| F6 `sinx_s0001` | 50,000 | 1,588 / 100,000 | 1 |
+| F7 `sinx_times_y` | 239 | 15 / 478 | 2 |
+
+〔未知〕本实验没有启动游戏进程或运行 Android 链接器。不能据此识别 Waydroid 会话的运行时选库、具体手机结果或录像生成平台。冻结录像的五发独立对照见[验证 §65](06-verification.md#65-房间终点与录像终点)。重算时可用 `--libm` 指向相同指纹的样本。
+
+```bash
+P=$PWD/.reference/venv/bin/python
+"$P" tools/test_crossarch_libm.py
+"$P" tools/crossarch_funcs.py --check
+"$P" tools/waydroid_libm.py --check
+"$P" tools/waydroid_libm.py --replays --check
+```
 
 ---
 
@@ -208,3 +236,15 @@ python3 tools/macos_closures.py --check --source
 python3 tools/test_macos_closures.py
 .reference/venv/bin/python tools/macos_retain.py --check
 ```
+
+## 9. 移动平台相册桥与版本线索
+
+〔观测〕回收场景 [main.tscn](../recovered-src/main.tscn) 第 132、140 行各挂一个隐藏的 Control。根节点先按 OS 找节点，再给 `publish_image_to_album` 或 `publish_video_to_album` 传完整路径。两份脚本在 `_ready` 查询单例，发布时先记日志，只有单例存在才转发。原版六条调用路径与实测边界见[验证 §94](06-verification.md#94-相册调用和根节点析构)。
+
+- 〔观测〕[Android 脚本](../recovered-src/Android_mediastore_holder.gd) 查询 `GodotAndroidMediaStorePlugin`。[作者 2024-11-03 的 Gradle 定义](https://github.com/catabriga/Godot-Android-MediaStore-Plugin/blob/40da25b0e4150be2c15ce97b303f4da4501d7fbb/plugin/build.gradle.kts#L8-L25) 设置同名单例。[Kotlin 第 20–94 行](https://github.com/catabriga/Godot-Android-MediaStore-Plugin/blob/40da25b0e4150be2c15ce97b303f4da4501d7fbb/plugin/src/main/java/org/godotengine/plugin/android/mediastore/GodotAndroidPlugin.kt#L20-L94) 公开 `publishImageToGallery` 和 `publishVideoToGallery`，源文件不存在时返回。Android 10 起用 MediaStore 写入图片和视频，旧分支分别复制到 Pictures 和 Movies，再发送媒体扫描广播。
+- 〔观测〕[iOS 脚本](../recovered-src/IOS_album_holder.gd) 查询 `AlbumIOS`。[作者 album_plugin 分支固定提交的模块](https://github.com/catabriga/godot-ios-plugins/blob/f386a0b4b735d1d2b2201b3dfcf4f8f8903fffc8/plugins/album/album_ios_module.cpp#L45-L48) 注册同名单例。[Objective-C++ 绑定](https://github.com/catabriga/godot-ios-plugins/blob/f386a0b4b735d1d2b2201b3dfcf4f8f8903fffc8/plugins/album/album_ios.mm#L39-L61) 暴露与上层同名的两个下划线方法，分别调用 `UIImageWriteToSavedPhotosAlbum` 和 `UISaveVideoAtPathToSavedPhotosAlbum`。
+- 〔未知〕接口与公开源码一致。未确认发行包所用的具体提交、插件二进制、真机权限或相册结果。将上述四个原始文件按原文件名放在 `.reference/plugins/<完整提交哈希>/`，以 `python3 tools/album_plugins.py --check` 离线核对内容指纹、场景绑定、单例名和四个方法。
+
+〔观测〕[App Store 版本记录](https://apps.apple.com/us/app/graphwar-ii/id6517357575) 中，2.0.42 修正移除玩家或士兵后迅速开局的问题，2.0.51 修正回放导出，2.0.54 列有屏幕旋转、特定输入及从右向左显示的改动。Linux 2.0.60 的 `setup_and_start_game` 在 `0x474797` 检查移除队列，非空时 `0x47479f` 跳到 `0x4748bd` 返回，参见[验证 §23](06-verification.md#231-角色字段和订阅)。〔推断〕这道检查可能与 2.0.42 有关。需比对 2.0.41 和 2.0.42 才能定引入版本。Android 插件改动与 iOS 2.0.51 日期相近也不能证明修复原因。
+
+〔观测〕作者的 [AdMob 改动](https://github.com/catabriga/godot-admob-android/commit/36fcbc71f865ce405b7765d105c59fac5d72fbb1) 为 Banner 尺寸未初始化的读取增加了保护。〔未知〕发行包是否包含这一提交。视频封装依赖沿用 Android 路径中的 `f528d5d` 与 [Cargo.lock](../Cargo.lock) 固定的 `darkskygit/minimp4.rs` 提交 `f528d5dba523f926b575c1f1f60274233890d0c7`。作者的同名分支目前只作线索。
