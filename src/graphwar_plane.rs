@@ -1432,7 +1432,7 @@ mod node_class {
 //! tools/plane_init_oracle.py，控件测试的读写入口在 _scaffold/plane_probes.rs。
 
 use godot::classes::{Control, IControl};
-use crate::_scaffold::gdext_mod::AxisDrawer;
+use crate::axis_drawer::AxisDrawer;
 use crate::_scaffold::plane_probes::PlaneProbes;
 use crate::entity_drawer::EntityDrawer;
 use crate::effect_drawer::EffectDrawer;
@@ -1734,7 +1734,7 @@ pub struct GraphwarPlane {
     ///
     /// **默认关**的理由：原版这块底不是平面画的，而我们别的验收脚本按
     /// “每次 `_draw` 发 1 条 `draw_rect`”断言（`draw_classes_check.gd` / `assemble_check.gd`）；
-    /// 打开会变成 2 条。⇒ 做成显式开关，播放屏要白底时置真。
+    /// 仅用于诊断父节点的 draw_rect 计数。正常对局由子节点 AxisDrawer 绘制白底。
     #[export]
     board_fill: bool,
 
@@ -1978,12 +1978,7 @@ impl IControl for GraphwarPlane {
                     .done();
             }
 
-            // 【**我方接线**，默认关】棋盘内部的白底：原版由 `AxisDrawer::draw` 画
-            // （它是**子节点**，引擎按"父自绘 → 子自绘"的顺序 ⇒ 白底会盖住黑框靠内的那一半；
-            // 这里照同一个顺序，不额外调 z_index）
-            // （`0x4e069f`–`0x4e06ca`，filled=true / Color(1,1,1,1) / width=-1 / aa=false）。
-            // `AxisDrawer` 节点还没有 `draw`（`src/_scaffold/axis_drawer_class.rs` 明写“没接管
-            // `draw`”）⇒ 播放屏要“不再是工程底色”时把 `board_fill` 置真。
+            // 诊断开关。正常对局下父节点只画边框，白底由 AxisDrawer::draw 绘制。
             if draw_fill {
                 let fill = Rect2::new(
                     Vector2::new(gp::BOARD_RECT.0, gp::BOARD_RECT.1),
@@ -2101,8 +2096,7 @@ impl GraphwarPlane {
     /// 切换网格档位并请求重绘。
     #[func]
     pub fn set_axis_mode(&mut self, mode: i64) {
-        let clamped = mode.clamp(0, 3) as i32;
-        self.axis_drawer.set("axis_mode", &clamped.to_variant());
+        self.axis_drawer.bind_mut().axis_mode = mode.clamp(0, 255) as u8;
         self.axis_drawer.queue_redraw();
     }
 

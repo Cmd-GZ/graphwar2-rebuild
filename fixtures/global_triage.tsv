@@ -2248,7 +2248,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4e01f0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（AxisDrawerprocessupcast_refEffectDrawerGraphwarSetupCont；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4e02b0	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/effect_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4e0430	axis_drawer::AxisDrawer::__register_methods	0x180	0x179	src/effect_drawer.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
-0x4e05b0		0x670	0x668	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（upcast_refEffectDrawerGraphwarSetupControlGraphwarFuncti；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
+0x4e05b0	axis_drawer.rs::AxisDrawer::draw	0x670	0x668	src/axis_drawer.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x4e05b0..0x4e0c18，Android 0x43b400 AxisDrawer::draw，计于 0x4e05b0，执行见 tools/axis_drawer_oracle.py
 0x4e0c20		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyPlayerShowcaseGraphwarLanVBoxAudioServerget_bus_ind；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4e0ce0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（processupcast_refEffectDrawerGraphwarSetupControlGraphwa；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4e0da0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（EffectDrawerGraphwarSetupControlGraphwarFunctionInputUpc；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物

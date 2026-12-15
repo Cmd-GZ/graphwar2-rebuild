@@ -386,6 +386,22 @@ func _initialize() -> void:
 		ok(vp.has_point(p0) and vp.has_point(p1),
 			"整条曲线落在可见视口内（首 %s / 末 %s）" % [str(p0), str(p1)])
 
+	# 从平面切档，检查子节点实际发出的 draw_line，避免只测枚举与计数公式。
+	var axis := plane.call("axis_drawer") as Control
+	var old_mode := int(axis.get("axis_mode"))
+	for mode in [0, 1, 2, 3, 4, 255]:
+		var calls_before := int(axis.call("draw_call_count"))
+		var lines_before := int(axis.call("drawn_line_total"))
+		plane.call("set_axis_mode", mode)
+		await process_frame
+		await process_frame
+		var draw_delta := int(axis.call("draw_call_count")) - calls_before
+		var line_delta := int(axis.call("drawn_line_total")) - lines_before
+		var per_draw := int({0: 0, 1: 2, 2: 20, 3: 102, 4: 20, 255: 20}[mode])
+		ok(draw_delta > 0 and line_delta == per_draw * draw_delta,
+			"AxisDrawer mode=%d 真实绘制 %d 次，共 %d 条线" % [mode, draw_delta, line_delta])
+	plane.call("set_axis_mode", old_mode)
+
 	# 8b) `board_fill = true` ⇒ 每次 `_draw` 多一条**白底** `draw_rect`（原版在 AxisDrawer）
 	var rects_before := int(plane.call("drawn_rect_total"))
 	var draws_now := int(plane.call("draw_call_count"))

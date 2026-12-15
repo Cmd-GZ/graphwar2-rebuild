@@ -1,6 +1,6 @@
-# 19 · 跨平台对照：Android (arm64)、Windows (x86-64) 与广告/内购
+# 19 · Linux、Android、Windows 与 macOS 跨平台对照
 
-本篇记录官方三平台包（Linux x86-64 / Android arm64 / Windows x86-64）的二进制结构与资产比对、广告与内购（AdMob / IAP）的真实调用链、跨架构数学核心的逐位验证结果，以及 Windows 2.0.60 PE 的独立指令核对成果。
+§1–5 记录官方三平台包（Linux x86-64 / Android arm64 / Windows x86-64）的二进制结构与资产比对、广告与内购（AdMob / IAP）的真实调用链、跨架构数学核心的逐位验证结果，以及 Windows 2.0.60 PE 的独立指令核对成果。§6 增补 itch.io 发行包和 macOS 双架构证据。前文的三平台结论均限于原来的样本。
 
 - 跨平台交叉编译方法见 [`18-build.md`](18-build.md) §4
 - 跨版本/跨平台尚未闭合的行为冲突见 [`CONFLICTS.md`](CONFLICTS.md)（C-12；C-01、C-02、C-03、C-04、C-05、C-07、C-11 已三平台逐位关闭）
@@ -108,3 +108,39 @@
   - 字体恢复：可经 Godot `FontFile.data` 提取 `EraserRegular`（128,312 B）与 `ComicRelief-Bold`（80,704 B）两套 TTF。
 
 跨平台未闭合项（如 C-12 Windows `msvcrt.dll` 超越函数与真机加载等；C-01/C-02/C-03/C-04/C-05/C-07/C-11 已三平台逐位关闭）统一登记在 [`CONFLICTS.md`](CONFLICTS.md)。
+
+## 6. itch.io 发行包与 macOS 符号
+
+〔观测〕2026-12-15 核对玩家提供的三份 itch.io ZIP。归档和解压后各文件的长度、SHA-256 见 [itch_reference.tsv](../fixtures/itch_reference.tsv)。下表只比较这些具体样本。原包、解包目录、薄库均保留在本机，不入库。
+
+| 发行包 | 比较对象 | 结果 |
+|---|---|---|
+| `Graphwar_II_linux.zip` | `.reference/game` | 〔逐位〕4 份文件全部相同，可沿用现有 ELF 地址 |
+| `Graphwar_II_windows.zip` | 较早的 `GraphwarII-Win.zip` 及 `.reference/windows/graphwarrust-2.0.60.dll` | 〔逐位〕两个 ZIP 的 SHA-256 不同，5 个非目录成员按路径解压后均相同，Rust DLL 与本地参考件相同 |
+| `Graphwar_II_macos.zip` | 包内 `Info.plist`、动态库、资源包 | 〔观测〕`com.graphwar`，两个版本字段均为 `2.0.60`。通用库含 x86_64 与 arm64 切片 |
+
+〔逐位〕Windows 内嵌包与 Linux 独立 PCK 的 692 份文件按路径全部相同。macOS 的路径集合相同，629 份内容相同，含 `project.binary`。其余 63 份均为 `RSRC`，含 31 个场景、22 个 `.res`、6 个 `.mp3str`、3 个 `.sample` 和 1 个 `.oggvorbisstr`。偏移 12 处三个小端整数为 `(4,2,5)` 和 `(4,7,6)`，依次是引擎主版本、次版本和资源格式版本。
+
+〔逐位〕按客户端提取流程比较，10 份音频的解包结果相同。148 份图形及字体输入中 147 份相同。`button_font.res` 的容器不同，内嵌的 80,704 字节 TrueType 数据相同。〔未知〕未验证全部字形缓存或 31 份场景的运行效果。macOS 用于独立取证，客户端构建沿用 Linux 和 Windows 的清单校验。
+
+### 6.1. 地址和计数
+
+〔观测〕`.reference/macos/Graphwar.app/Contents/Frameworks/libgraphwarrust.dylib` 长 23,772,128 字节。下表地址为各切片自身的未滑移虚拟地址，两个 `__TEXT` 的基址和切片内文件偏移均为 0。查通用库原始文件时再加切片偏移。
+
+| 架构 | 通用库内偏移 | `LC_FUNCTION_STARTS` 起点 | 含 `graphwarrust` 的 Rust 文本符号 | 归一化项目路径 | 项目路径的不同起点 |
+|---|---:|---:|---:|---:|---:|
+| x86_64 | `0x8000` | 12,717 | 3,486 | 795 | 881 |
+| arm64 | `0xba8000` | 12,583 | 3,473 | 795 | 881 |
+
+〔观测〕[macos_symbols.tsv](../fixtures/macos_symbols.tsv) 只列解码后以 `graphwarrust::` 或 `<graphwarrust::` 开头的路径。去掉 crate 消歧哈希，保留泛型、闭包编号和同名多地址，两个架构合并有 800 条路径，其中 790 条共有。包含绑定、特化及可能共用代码的别名，不能按行数计算源码函数。相邻起点的距离仅用作读取上界。`--find` 也查外层为标准库的泛型符号，可用来识别传给线程或集合的闭包。Linux 归属另查 Linux 调用者和被调者。
+
+### 6.2. 复核
+
+将三个原包放在 `~/Downloads`，或用 `--dir` 指定目录。较早的 Windows 包可选。保留 macOS 解压时的 `Graphwar.app` 目录结构，放在 `.reference/macos/`。解析器依赖支持 Rust v0 的 GNU `c++filt`，独立核对另需 `llvm-objdump` 和 `llvm-nm`。无需运行游戏或启动脚本。
+
+```bash
+python3 tools/itch_reference.py --previous-windows "$HOME/Downloads/GraphwarII-Win.zip"
+python3 tools/macos_symbols.py --check
+python3 tools/macos_symbols.py --find 'AxisDrawer.*::draw|GraphwarSoldierManager>::handle_entity_removed_event'
+python3 tools/test_macos_symbols.py
+```

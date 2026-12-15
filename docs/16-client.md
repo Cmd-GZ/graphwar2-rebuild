@@ -367,7 +367,7 @@
 
 - 〔观测〕`AxisDrawer::draw` 在 `0x4e05b0`。`EffectDrawer` 的入口为 `draw 0x4e1520`、`ready 0x4e25b0`、两个闭包 `tick_event 0x4e2a30` 和 `effect_info_event 0x4e2d50`、`process 0x4e2f80`，组的步进在 `0x4eb450`。`EffectData::new` 在 Linux 为 `0x4ea690`，由 `0x3cb184` 调用，对应 Android `0x44486c`。
 - **结论**：`AxisDrawer::draw` 先 `draw_set_transform(pos = size×0.5, rot 0, scale (W/50, −W/50))`（`0x4e0630..0x4e0667`，槽 `0x9bc018`），再 `draw_rect((-25,-15,50,30), 白, filled, width −1, aa false)`（`0x4e069f..0x4e06ca`，槽 `0x9bc028`）；网格自 `mov $0xffffffe8`/`$0xfffffff2` 起的边界画出（上/右无边界），主轴**先竖后横**（`0x4e0b02` → `0x4e0b62`）。
-- **证据**：`fixtures/name_to_addr.tsv`（arm64 名字 + 大小比例 1.02–1.29 作指纹）。
+- 〔逐位〕Linux、Android 和 macOS 双架构的回调在 8 组输入上给出相同的画布指令和浮点位串，含宽度为零时的负零纵向缩放。原始入口和运行时检查见[验证 §57](06-verification.md#57-四份坐标轴实现)。
 - 〔观测〕原版 `0x4eb450` 到共同出口 `0x4eb81c` 之间含两条积分路径。跳表分支属于同一个函数。组和粒子的已知字段对照见 [06-verification.md](06-verification.md) §34。
 
 ### 18.1 粒子组在场景中的时序

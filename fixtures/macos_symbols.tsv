@@ -1,0 +1,801 @@
+x86_64	arm64	symbol
+0x56bc0	0xf88a0	<graphwarrust::axis_drawer::AxisDrawer as core::any::Any>::type_id
+0x128650	0x16ab6c	<graphwarrust::axis_drawer::AxisDrawer as godot_core::gen::classes::control::re_export::IControl>::draw
+0x1275d0	0x169bc0	<graphwarrust::axis_drawer::AxisDrawer as godot_core::obj::traits::GodotClass>::class_id
+0x123b70	0x16778c	<graphwarrust::axis_drawer::AxisDrawer as godot_core::obj::traits::UserClass>::__default_virtual_call::virtual_fn
+0x132fc0	0x1738f0	<graphwarrust::axis_drawer::AxisDrawer as godot_core::obj::traits::WithBaseField>::base_mut
+0x127ad0	0x16a0c4	<graphwarrust::axis_drawer::AxisDrawer as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_constants
+0x127970	0x169f68	<graphwarrust::axis_drawer::AxisDrawer as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_methods
+0x123f30,0x123fd0,0x124070	0x167aec,0x167b7c,0x167c0c	<graphwarrust::axis_drawer::AxisDrawer as godot_core::obj::traits::cap::ImplementsGodotVirtual>::__virtual_call::virtual_fn
+0x132c40	0x1732ac	<graphwarrust::axis_drawer::_::__init::__inner_init::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+0x4ba80	0xed6bc	<graphwarrust::backtracer::Backtracer>::install_panic_log_hook
+0x4ad50	0xec914	<graphwarrust::backtracer::Backtracer>::install_panic_log_hook::{closure#0}
+0x4be50	0x4b8d8	<graphwarrust::button_manager::ButtonManager>::find_buttons
+0x4c000	0x4ba98	<graphwarrust::button_manager::ButtonManager>::new
+0x4b200	0x4a6b0	<graphwarrust::button_manager::ButtonManager>::new::{closure#0}
+0x13dd50	0x11d734	<graphwarrust::effect_drawer::EffectData>::new
+0x56bf0	0xf88b4	<graphwarrust::effect_drawer::EffectDrawer as core::any::Any>::type_id
+0x1593e0	0x134378	<graphwarrust::effect_drawer::EffectDrawer as godot_core::gen::classes::control::re_export::IControl>::draw
+0x15a9b0	0x135544	<graphwarrust::effect_drawer::EffectDrawer as godot_core::gen::classes::control::re_export::IControl>::process
+0x15a510	0x1350b4	<graphwarrust::effect_drawer::EffectDrawer as godot_core::gen::classes::control::re_export::IControl>::ready
+0x1395e0	0x116830	<graphwarrust::effect_drawer::EffectDrawer as godot_core::gen::classes::control::re_export::IControl>::ready::{closure#0}
+0x139810	0x116a18	<graphwarrust::effect_drawer::EffectDrawer as godot_core::gen::classes::control::re_export::IControl>::ready::{closure#1}
+0x14be80	0x128bdc	<graphwarrust::effect_drawer::EffectDrawer as godot_core::obj::traits::GodotClass>::class_id
+0x14b250	0x128220	<graphwarrust::effect_drawer::EffectDrawer as godot_core::obj::traits::UserClass>::__default_virtual_call::virtual_fn
+0x160900	0x13a860	<graphwarrust::effect_drawer::EffectDrawer as godot_core::obj::traits::WithBaseField>::base_mut
+0x14d0d0	0x129d3c	<graphwarrust::effect_drawer::EffectDrawer as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_constants
+0x14cf70	0x129be0	<graphwarrust::effect_drawer::EffectDrawer as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_methods
+0x14b890,0x14b930,0x14b9d0	0x1287c0,0x128850,0x1288e0	<graphwarrust::effect_drawer::EffectDrawer as godot_core::obj::traits::cap::ImplementsGodotVirtual>::__virtual_call::virtual_fn
+0x147c50	0x125340	<graphwarrust::effect_drawer::EffectDrawer>::step_effect
+0x160550	0x13a584	<graphwarrust::effect_drawer::_::__init::__inner_init::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+0x56c20	0xf88c8	<graphwarrust::entity_drawer::EntityDrawer as core::any::Any>::type_id
+0x14d4f0	0x12a150	<graphwarrust::entity_drawer::EntityDrawer as godot_core::gen::classes::control::re_export::IControl>::draw
+0x14eb00	0x12b62c	<graphwarrust::entity_drawer::EntityDrawer as godot_core::gen::classes::control::re_export::IControl>::init
+0x14f4e0	0x12bf7c	<graphwarrust::entity_drawer::EntityDrawer as godot_core::gen::classes::control::re_export::IControl>::process
+0x14ec90	0x12b748	<graphwarrust::entity_drawer::EntityDrawer as godot_core::gen::classes::control::re_export::IControl>::ready
+0x137ac0	0x115010	<graphwarrust::entity_drawer::EntityDrawer as godot_core::gen::classes::control::re_export::IControl>::ready::{closure#0}
+0x14c3e0	0x129100	<graphwarrust::entity_drawer::EntityDrawer as godot_core::obj::traits::GodotClass>::class_id
+0x14b070	0x128070	<graphwarrust::entity_drawer::EntityDrawer as godot_core::obj::traits::UserClass>::__default_virtual_call::virtual_fn
+0x160aa0	0x13aa28	<graphwarrust::entity_drawer::EntityDrawer as godot_core::obj::traits::WithBaseField>::base_mut
+0x14c840	0x1294c8	<graphwarrust::entity_drawer::EntityDrawer as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_constants
+0x14c6e0	0x12936c	<graphwarrust::entity_drawer::EntityDrawer as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_methods
+0x14b390,0x14b430,0x14b4d0	0x128340,0x1283d0,0x128460	<graphwarrust::entity_drawer::EntityDrawer as godot_core::obj::traits::cap::ImplementsGodotVirtual>::__virtual_call::virtual_fn
+0x1418d0	0x11fde0	<graphwarrust::entity_drawer::EntityDrawer>::draw_offset_triangle
+0x142e90	0x1210d8	<graphwarrust::entity_drawer::EntityDrawer>::get_entity_face_sprite
+0x141cb0	0x120108	<graphwarrust::entity_drawer::EntityDrawer>::get_entity_hat_sprite
+0x142290	0x1205c0	<graphwarrust::entity_drawer::EntityDrawer>::get_entity_name_label
+0x143460	0x121590	<graphwarrust::entity_drawer::EntityDrawer>::get_entity_skin_sprite
+0x1416a0	0x11fbf0	<graphwarrust::entity_drawer::EntityDrawer>::update_name_label
+0x1413d0	0x11f978	<graphwarrust::entity_drawer::EntityDrawer>::update_sprite
+0x160560	0x13a588	<graphwarrust::entity_drawer::_::__init::__inner_init::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+0x63dc0	0x4ca70	<graphwarrust::function_button_manager::FunctionButtonManager>::find_buttons
+0x63f70	0x4cc30	<graphwarrust::function_button_manager::FunctionButtonManager>::new
+0x62790	0x4a768	<graphwarrust::function_button_manager::FunctionButtonManager>::new::{closure#0}
+0x169860	0x15f2c8	<graphwarrust::function_drawer::FunctionDrawer>::draw
+0x169030	0x15eb38	<graphwarrust::function_drawer::FunctionDrawer>::remove_function
+0x169130	0x15ec4c	<graphwarrust::function_drawer::FunctionDrawer>::update_function
+0x169750	0x15f1b4	<graphwarrust::function_drawer::FunctionDrawer>::update_function_fade
+0x169500	0x15efa4	<graphwarrust::function_drawer::FunctionDrawer>::update_transform
+0x17f530	0x86154	<graphwarrust::function_history_recorder::FunctionHistoryRecorder>::handle_function_fire_event
+0x17f770	0x863a4	<graphwarrust::function_history_recorder::FunctionHistoryRecorder>::new
+0x17bb80	0x82630	<graphwarrust::function_history_recorder::FunctionHistoryRecorder>::subscribe_to_events_event_handler::{closure#0}
+0xde4c0	0xb85b8	<graphwarrust::function_token::FunctionToken>::new
+0x56d10	0xf892c	<graphwarrust::graphwar_ad_switch::GraphwarAdSwitch as core::any::Any>::type_id
+0xa07a0	0xc79b8	<graphwarrust::graphwar_ad_switch::GraphwarAdSwitch as godot_core::obj::traits::UserClass>::__default_virtual_call::virtual_fn
+0xa1550	0xc8890	<graphwarrust::graphwar_ad_switch::GraphwarAdSwitch as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_constants
+0xa13f0	0xc8734	<graphwarrust::graphwar_ad_switch::GraphwarAdSwitch as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_methods
+0xa0980	0xc7b68	<graphwarrust::graphwar_ad_switch::GraphwarAdSwitch as godot_core::obj::traits::cap::ImplementsGodotVirtual>::__virtual_call::virtual_fn
+0xa4d90	0xcba8c	<graphwarrust::graphwar_ad_switch::_::__init::__inner_init::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+0x54040	0xf66c0	<graphwarrust::graphwar_audio_control::EffectAudioData>::new
+0x54490	0xf6ae8	<graphwarrust::graphwar_audio_control::GraphwarAudioControl>::effect_info_event
+0x54830	0xf6e88	<graphwarrust::graphwar_audio_control::GraphwarAudioControl>::entity_removed_event
+0x54330	0xf6984	<graphwarrust::graphwar_audio_control::GraphwarAudioControl>::game_state_event
+0x54900	0xf6f60	<graphwarrust::graphwar_audio_control::GraphwarAudioControl>::new
+0x55140	0xf760c	<graphwarrust::graphwar_audio_control::GraphwarAudioControl>::process
+0x54400	0xf6a58	<graphwarrust::graphwar_audio_control::GraphwarAudioControl>::set_hidden_muted
+0x563f0	0xf8668	<graphwarrust::graphwar_audio_control::GraphwarAudioControl>::set_muted
+0x54760	0xf6db0	<graphwarrust::graphwar_audio_control::GraphwarAudioControl>::soldier_info_event
+0x4b3a0	0xece5c	<graphwarrust::graphwar_audio_control::GraphwarAudioControl>::subscribe_to_events::{closure#0}
+0x4b430	0xeceec	<graphwarrust::graphwar_audio_control::GraphwarAudioControl>::subscribe_to_events::{closure#1}
+0x4b3d0	0xece8c	<graphwarrust::graphwar_audio_control::GraphwarAudioControl>::subscribe_to_events::{closure#2}
+0x4b400	0xecebc	<graphwarrust::graphwar_audio_control::GraphwarAudioControl>::subscribe_to_events::{closure#3}
+0x30810	0x148cac	<graphwarrust::graphwar_backend::GraphwarBackend>::button_pressed
+0x30e70	0x149398	<graphwarrust::graphwar_backend::GraphwarBackend>::get_next_clip_checkpoint
+0x316b0	0x149ad0	<graphwarrust::graphwar_backend::GraphwarBackend>::new
+0x31940	0x149cbc	<graphwarrust::graphwar_backend::GraphwarBackend>::process
+0x30b60	0x149054	<graphwarrust::graphwar_backend::GraphwarBackend>::resubscribe_to_events
+0x305c0	0x148a34	<graphwarrust::graphwar_backend::GraphwarBackend>::setup_level
+0x311c0	0x149628	<graphwarrust::graphwar_backend::GraphwarBackend>::start_client_to_local_server
+0x31590	0x149968	<graphwarrust::graphwar_backend::GraphwarBackend>::start_client_to_remote_server
+0x30cf0	0x1491ec	<graphwarrust::graphwar_backend::GraphwarBackend>::start_client_to_replay
+0x30c80	0x149160	<graphwarrust::graphwar_backend::GraphwarBackend>::start_lan_broadcaster
+0x30760	0x148bd4	<graphwarrust::graphwar_backend::GraphwarBackend>::start_server
+0x31120	0x1495ac	<graphwarrust::graphwar_backend::GraphwarBackend>::start_server_broker_handler
+0x306a0	0x148b14	<graphwarrust::graphwar_backend::GraphwarBackend>::stop_client
+0x30b10	0x148fb0	<graphwarrust::graphwar_backend::GraphwarBackend>::stop_lan_broadcaster
+0x30710	0x148b7c	<graphwarrust::graphwar_backend::GraphwarBackend>::stop_server
+0x30ef0	0x149438	<graphwarrust::graphwar_backend::GraphwarBackend>::stop_server_broker_handler
+0x30930	0x148dd4	<graphwarrust::graphwar_backend::GraphwarBackend>::subscribe_to_event
+0x31050	0x1494bc	<graphwarrust::graphwar_backend::GraphwarBackend>::subscribe_to_event_with_id
+0x2ec30	0x147048	<graphwarrust::graphwar_backend::GraphwarBackend>::subscribe_to_event_with_id::{closure#0}
+0x169c10	0x642e8	<graphwarrust::graphwar_ban_list::GraphwarBanList>::is_connection_banned
+0x169ce0	0x64528	<graphwarrust::graphwar_ban_list::GraphwarBanList>::new
+0x56c80	0xf88f0	<graphwarrust::graphwar_button::GraphwarButton as core::any::Any>::type_id
+0xa40e0	0xcaec0	<graphwarrust::graphwar_button::GraphwarButton as godot_core::gen::classes::button::re_export::IButton>::init
+0xa4590	0xcb338	<graphwarrust::graphwar_button::GraphwarButton as godot_core::gen::classes::button::re_export::IButton>::process
+0xa4210	0xcafd4	<graphwarrust::graphwar_button::GraphwarButton as godot_core::gen::classes::button::re_export::IButton>::ready
+0xa1390	0xc86b4	<graphwarrust::graphwar_button::GraphwarButton as godot_core::obj::traits::GodotClass>::class_id
+0x8c5f0	—	<graphwarrust::graphwar_button::GraphwarButton as godot_core::obj::traits::GodotClass>::inherits::<godot_core::gen::classes::node::re_export::Node>
+0xa0840	0xc7a48	<graphwarrust::graphwar_button::GraphwarButton as godot_core::obj::traits::UserClass>::__default_virtual_call::virtual_fn
+0xa5100	0xcbd50	<graphwarrust::graphwar_button::GraphwarButton as godot_core::obj::traits::WithBaseField>::base_mut
+0xa1ad0	0xc8e00	<graphwarrust::graphwar_button::GraphwarButton as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_constants
+0xa1970	0xc8ca4	<graphwarrust::graphwar_button::GraphwarButton as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_methods
+0xa0ea0	0xc8268	<graphwarrust::graphwar_button::GraphwarButton as godot_core::obj::traits::cap::ImplementsGodotExports>::__register_exports
+0xa01a0,0xa0320,0xa04a0,0xa0620	0xc74a8,0xc75e8,0xc7730,0xc7878	<graphwarrust::graphwar_button::GraphwarButton as godot_core::obj::traits::cap::ImplementsGodotExports>::__register_exports::ptrcall_fn
+0xa0240,0xa03c0,0xa0540,0xa06c0	0xc7534,0xc7678,0xc77c0,0xc7904	<graphwarrust::graphwar_button::GraphwarButton as godot_core::obj::traits::cap::ImplementsGodotExports>::__register_exports::varcall_fn
+0xa0c00,0xa0ca0	0xc7da8,0xc7e38	<graphwarrust::graphwar_button::GraphwarButton as godot_core::obj::traits::cap::ImplementsGodotVirtual>::__virtual_call::virtual_fn
+0x9d860	0xc500c	<graphwarrust::graphwar_button::GraphwarButton>::button_down
+0x9db70	0xc52f4	<graphwarrust::graphwar_button::GraphwarButton>::button_up
+0x9da40	0xc51c8	<graphwarrust::graphwar_button::GraphwarButton>::pressed
+0xa4bd0	0xcb934	<graphwarrust::graphwar_button::_::__init::__inner_init::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+0xa4d80	0xcba88	<graphwarrust::graphwar_button::_::__init::__inner_init::{closure#1} as core::ops::function::FnOnce<()>>::call_once
+0x34ec0	0x14b600	<graphwarrust::graphwar_campaign_control::GraphwarCampaignControl>::get_current_level
+0x34c50	0x14b3c0	<graphwarrust::graphwar_campaign_control::GraphwarCampaignControl>::get_level_as_int
+0x350e0	0x14b810	<graphwarrust::graphwar_campaign_control::GraphwarCampaignControl>::save_current_level
+0x35560	0x14bc50	<graphwarrust::graphwar_campaign_control::GraphwarCampaignControl>::show_hide_campaign_levels
+0x377e0	0x14da58	<graphwarrust::graphwar_client_connection_handler::GraphwarClientConnectionHandler>::connect
+0x36760	0x14cb70	<graphwarrust::graphwar_client_connection_handler::GraphwarClientConnectionHandler>::disconnect
+0x36b00	0x14ced0	<graphwarrust::graphwar_client_connection_handler::GraphwarClientConnectionHandler>::forward_event
+0x36cc0	0x14d08c	<graphwarrust::graphwar_client_connection_handler::GraphwarClientConnectionHandler>::get_connection_state
+0x36db0	0x14d1b8	<graphwarrust::graphwar_client_connection_handler::GraphwarClientConnectionHandler>::handle_connected_to_server
+0x36df0	0x14d1f8	<graphwarrust::graphwar_client_connection_handler::GraphwarClientConnectionHandler>::new
+0x2ed40	0x14719c	<graphwarrust::graphwar_client_connection_handler::GraphwarClientConnectionHandler>::subscribe_to_events_event_handler::{closure#0}
+0x2eda0	0x1471fc	<graphwarrust::graphwar_client_connection_handler::GraphwarClientConnectionHandler>::subscribe_to_events_event_handler::{closure#1}
+0x2ed70	0x1471cc	<graphwarrust::graphwar_client_connection_handler::GraphwarClientConnectionHandler>::subscribe_to_events_event_handler::{closure#2}
+0x372f0	0x14d5f4	<graphwarrust::graphwar_client_connection_handler::GraphwarClientConnectionHandler>::tick
+0x17a980	0x80d38	<graphwarrust::graphwar_color_manager::GraphwarColor as serde::ser::Serialize>::serialize::<&mut serde_json::ser::Serializer<&mut alloc::vec::Vec<u8>>>
+0x17d700	0x842f4	<graphwarrust::graphwar_color_manager::GraphwarColorManager>::add_team_color
+0x17df60	0x84be8	<graphwarrust::graphwar_color_manager::GraphwarColorManager>::handle_entity_removed_event
+0x17da60	0x84730	<graphwarrust::graphwar_color_manager::GraphwarColorManager>::init_team_colors
+0x17dfd0	0x84c60	<graphwarrust::graphwar_color_manager::GraphwarColorManager>::new
+0x17de50	0x84ae4	<graphwarrust::graphwar_color_manager::GraphwarColorManager>::send_all_info_events
+0x17b040	0x81d14	<graphwarrust::graphwar_color_manager::GraphwarColorManager>::subscribe_to_events_event_handler::{closure#0}
+0x17b070	0x81d40	<graphwarrust::graphwar_color_manager::GraphwarColorManager>::subscribe_to_events_event_handler::{closure#1}
+0x1920f0	0x9649c	<graphwarrust::graphwar_computer_player_manager::GraphwarComputerPlayerManager>::computer_function_thread
+0x1922c0	0x96640	<graphwarrust::graphwar_computer_player_manager::GraphwarComputerPlayerManager>::handle_entity_removed_event
+0x190a80	0x95178	<graphwarrust::graphwar_computer_player_manager::GraphwarComputerPlayerManager>::handle_tick
+0x1913d0	0x958d8	<graphwarrust::graphwar_computer_player_manager::GraphwarComputerPlayerManager>::handle_turn_info_event
+0x192450	0x967bc	<graphwarrust::graphwar_computer_player_manager::GraphwarComputerPlayerManager>::new
+0x17c2c0	0x82d00	<graphwarrust::graphwar_computer_player_manager::GraphwarComputerPlayerManager>::subscribe_to_events_event_handler::{closure#0}
+0x17c320	0x82d60	<graphwarrust::graphwar_computer_player_manager::GraphwarComputerPlayerManager>::subscribe_to_events_event_handler::{closure#1}
+0x17c2f0	0x82d30	<graphwarrust::graphwar_computer_player_manager::GraphwarComputerPlayerManager>::subscribe_to_events_event_handler::{closure#2}
+0x34720	0x14afe8	<graphwarrust::graphwar_crash_reporter::GraphwarCrashReporter>::send_pending_report
+0x13b030	0x11893c	<graphwarrust::graphwar_draw_util::GraphwarDrawUtil>::get_team_overview
+0x2e660	0x1469f0	<graphwarrust::graphwar_effect_manager::EffectType as serde::de::Deserialize>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::StrRead>>
+0x38580	0x14e848	<graphwarrust::graphwar_effect_manager::GraphwarEffectManager>::new
+0x2f6c0	0x147b3c	<graphwarrust::graphwar_effect_manager::GraphwarEffectManager>::subscribe_to_events_event_handler::{closure#0}
+0x38670	0x14e96c	<graphwarrust::graphwar_effect_manager::GraphwarEffectManager>::tick
+0x831c0	0x337cc	<graphwarrust::graphwar_entity_effect_manager::GraphwarEntityEffectManager>::new
+0x7af40	0x309e4	<graphwarrust::graphwar_entity_effect_manager::GraphwarEntityEffectManager>::subscribe_to_events_event_handler::{closure#0}
+0x7b130	0x30bf0	<graphwarrust::graphwar_entity_effect_manager::GraphwarEntityEffectManager>::subscribe_to_events_event_handler::{closure#1}
+0x57a00	0xfa8cc	<graphwarrust::graphwar_event::FunctionInfoEvent as core::clone::Clone>::clone
+0x56f30	0xf9fa0	<graphwarrust::graphwar_event::GraphwarEvent as core::clone::Clone>::clone
+0xc8b60	0xfe1b8	<graphwarrust::graphwar_event::GraphwarEvent as serde::de::Deserialize>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::StrRead>>
+0xc84f0	0xfdd00	<graphwarrust::graphwar_event::GraphwarEvent as serde::ser::Serialize>::serialize::<&mut serde_json::ser::Serializer<&mut alloc::vec::Vec<u8>>>
+0xd6b80	0x10c7b0	<graphwarrust::graphwar_event::GraphwarEvent>::deserialize
+0xd6dc0	0x10c9a4	<graphwarrust::graphwar_event::GraphwarEvent>::make_new_connection_request_event
+0xd6e90	0x10ca60	<graphwarrust::graphwar_event::GraphwarEvent>::serialize
+0x57ab0	0xfa9a0	<graphwarrust::graphwar_event::VersionInfoEvent as core::clone::Clone>::clone
+0x32d60	0xedc30	<graphwarrust::graphwar_event_handler::GraphwarEventHandler>::process_events
+0x33040	0xede7c	<graphwarrust::graphwar_event_handler::GraphwarEventHandler>::subscribe_to_event
+0x4c520	0xedb20	<graphwarrust::graphwar_event_queue::GraphwarEventQueue>::add_event
+0x4c420	0xeda18	<graphwarrust::graphwar_event_queue::GraphwarEventQueue>::send_buffer
+0xb3ab0	0xd2428	<graphwarrust::graphwar_function_evolutionator::GraphwarFunctionEvolutionator>::calculate_functions
+0xb5610	0xd3958	<graphwarrust::graphwar_function_evolutionator::GraphwarFunctionEvolutionator>::calculate_functions_old
+0xb7020	0xd4cc0	<graphwarrust::graphwar_function_evolutionator::GraphwarFunctionEvolutionator>::new
+0xb2ee0	0xd19e0	<graphwarrust::graphwar_function_evolutionator::GraphwarFunctionEvolutionator>::score_function
+0x56da0	0xf8968	<graphwarrust::graphwar_function_input::GraphwarFunctionInput as core::any::Any>::type_id
+0xa37c0	0xca944	<graphwarrust::graphwar_function_input::GraphwarFunctionInput as godot_core::gen::classes::line_edit::re_export::ILineEdit>::gui_input
+0xa1f00	0xc921c	<graphwarrust::graphwar_function_input::GraphwarFunctionInput as godot_core::gen::classes::line_edit::re_export::ILineEdit>::process
+0xa1c30	0xc8f5c	<graphwarrust::graphwar_function_input::GraphwarFunctionInput as godot_core::gen::classes::line_edit::re_export::ILineEdit>::ready
+0xa13c0	0xc86f4	<graphwarrust::graphwar_function_input::GraphwarFunctionInput as godot_core::obj::traits::GodotClass>::class_id
+0xa08e0	0xc7ad8	<graphwarrust::graphwar_function_input::GraphwarFunctionInput as godot_core::obj::traits::UserClass>::__default_virtual_call::virtual_fn
+0xa52b0	0xcbf18	<graphwarrust::graphwar_function_input::GraphwarFunctionInput as godot_core::obj::traits::WithBaseField>::base_mut
+0xa1810	0xc8b48	<graphwarrust::graphwar_function_input::GraphwarFunctionInput as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_constants
+0xa16b0	0xc89ec	<graphwarrust::graphwar_function_input::GraphwarFunctionInput as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_methods
+0xa0a20,0xa0ac0,0xa0b60	0xc7bf8,0xc7c88,0xc7d18	<graphwarrust::graphwar_function_input::GraphwarFunctionInput as godot_core::obj::traits::cap::ImplementsGodotVirtual>::__virtual_call::virtual_fn
+0x95330	0xbd81c	<graphwarrust::graphwar_function_input::GraphwarFunctionInput>::clear
+0x94440	0xbc78c	<graphwarrust::graphwar_function_input::GraphwarFunctionInput>::delete_chars_at_caret
+0x949c0	0xbcee4	<graphwarrust::graphwar_function_input::GraphwarFunctionInput>::delete_token_after_caret
+0x944f0	0xbc988	<graphwarrust::graphwar_function_input::GraphwarFunctionInput>::delete_token_at_caret
+0x9c8b0	0xc4214	<graphwarrust::graphwar_function_input::GraphwarFunctionInput>::force_update_cb
+0x94000	0xbc6a0	<graphwarrust::graphwar_function_input::GraphwarFunctionInput>::insert_text_at_caret
+0x92e90	0xbb4a8	<graphwarrust::graphwar_function_input::GraphwarFunctionInput>::move_caret_end
+0x93060	0xbb678	<graphwarrust::graphwar_function_input::GraphwarFunctionInput>::move_caret_home
+0x930c0	0xbb6e8	<graphwarrust::graphwar_function_input::GraphwarFunctionInput>::move_caret_left
+0x936f0	0xbbd90	<graphwarrust::graphwar_function_input::GraphwarFunctionInput>::move_caret_right
+0x9d790	0xc4f18	<graphwarrust::graphwar_function_input::GraphwarFunctionInput>::on_text_submitted
+0x953b0	0xbd8a8	<graphwarrust::graphwar_function_input::GraphwarFunctionInput>::substr
+0x92820	0xbb240	<graphwarrust::graphwar_function_input::GraphwarFunctionInput>::update_sizes
+0xa4ec0	0xcbb7c	<graphwarrust::graphwar_function_input::_::__init::__inner_init::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+0x141050	0xa1a24	<graphwarrust::graphwar_function_manager::GraphwarFunctionData>::get_function
+0x1412c0	0xa1c58	<graphwarrust::graphwar_function_manager::GraphwarFunctionData>::get_function_fade_on_tick
+0x1411c0	0xa1b98	<graphwarrust::graphwar_function_manager::GraphwarFunctionData>::set_function
+—	0xa12e4	<graphwarrust::graphwar_function_manager::GraphwarFunctionManager>::get_active_functions_on_tick
+0x13f9e0	0xa1610	<graphwarrust::graphwar_function_manager::GraphwarFunctionManager>::get_active_functions_on_tick_no_fade
+0x13e8f0	0xa04d4	<graphwarrust::graphwar_function_manager::GraphwarFunctionManager>::get_function
+0x13f240	0xa0b8c	<graphwarrust::graphwar_function_manager::GraphwarFunctionManager>::get_function_text
+0x13ebb0	0xa0608	<graphwarrust::graphwar_function_manager::GraphwarFunctionManager>::set_function
+0x13f780	0xa1098	<graphwarrust::graphwar_function_manager::GraphwarFunctionManager>::set_function_active_tick
+0x13f430	0xa0d80	<graphwarrust::graphwar_function_manager::GraphwarFunctionManager>::set_function_points
+0x91940	0xba854	<graphwarrust::graphwar_game_client::GraphwarGameClient>::connect
+0x8fc40	0xb8824	<graphwarrust::graphwar_game_client::GraphwarGameClient>::disconnect
+0x8fd20	0xb893c	<graphwarrust::graphwar_game_client::GraphwarGameClient>::fire_function
+0x86d90	0xb2c34	<graphwarrust::graphwar_game_client::GraphwarGameClient>::get_module::<graphwarrust::graphwar_game_recorder::GraphwarGameRecorder>
+0x86d20	0xb2bbc	<graphwarrust::graphwar_game_client::GraphwarGameClient>::get_module::<graphwarrust::graphwar_tick_handler::GraphwarTickHandler>
+0x90e80	0xb9bb4	<graphwarrust::graphwar_game_client::GraphwarGameClient>::new
+0x91a20	0xba96c	<graphwarrust::graphwar_game_client::GraphwarGameClient>::process
+0x90190	0xb8dbc	<graphwarrust::graphwar_game_client::GraphwarGameClient>::request_add_bot
+0x90db0	0xb9ad8	<graphwarrust::graphwar_game_client::GraphwarGameClient>::request_game_name_change
+0x90c90	0xb9988	<graphwarrust::graphwar_game_client::GraphwarGameClient>::request_lock_change
+0x90ad0	0xb976c	<graphwarrust::graphwar_game_client::GraphwarGameClient>::send_chat_message
+0x91860	0xba738	<graphwarrust::graphwar_game_client::GraphwarGameClient>::tick
+0x902e0	0xb8f5c	<graphwarrust::graphwar_game_client::GraphwarGameClient>::update_function
+0x90800	0xb9440	<graphwarrust::graphwar_game_client::GraphwarGameClient>::wait_for_players
+0xca800	0x80924	<graphwarrust::graphwar_game_info::GameInfo as serde::ser::Serialize>::serialize::<&mut serde_json::ser::Serializer<&mut alloc::vec::Vec<u8>>>
+0x4c760	0xef8c4	<graphwarrust::graphwar_game_recorder::GraphwarGameRecorder>::new
+0x4c5f0	0xef710	<graphwarrust::graphwar_game_recorder::GraphwarGameRecorder>::save_event
+0x4cc00	0xefc0c	<graphwarrust::graphwar_game_recorder::GraphwarGameRecorder>::save_game
+0x4b250	0xecd10	<graphwarrust::graphwar_game_recorder::GraphwarGameRecorder>::subscribe_to_events::{closure#0}
+0x2edd0	0x147228	<graphwarrust::graphwar_game_server::GameServerData>::subscribe_to_room_info_updates::{closure#0}
+0x31ea0	0x14a228	<graphwarrust::graphwar_game_server::GraphwarGameServer>::get_server_port
+0x32160	0x14a460	<graphwarrust::graphwar_game_server::GraphwarGameServer>::new
+0x32660	0x14a84c	<graphwarrust::graphwar_game_server::GraphwarGameServer>::start
+0x32400	0x14a644	<graphwarrust::graphwar_game_server::GraphwarGameServer>::stop
+0x17ab60	0x80f80	<graphwarrust::graphwar_game_state_manager::GraphwarGameState as serde::de::Deserialize>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::StrRead>>
+0x17aa90	0x80e70	<graphwarrust::graphwar_game_state_manager::GraphwarGameState as serde::ser::Serialize>::serialize::<&mut serde_json::ser::Serializer<&mut alloc::vec::Vec<u8>>>
+0x185290	0x8b8c8	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::add_soldier_to_player
+0x17fc60	0x8674c	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::add_target
+0x182d50	0x89448	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::execute_results
+0x181790	0x880d8	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::fire_functions
+0x183db0	0x8a27c	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::get_alive_teams
+0x184590	0x8ab18	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::handle_chat_message
+0x187850	0x8df54	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::handle_connection_removed_event
+0x186d10	0x8d450	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::handle_entity_removed_event
+0x186180	0x8c7d0	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::handle_function_points
+0x184a30	0x8b03c	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::handle_graphics_info
+0x187450	0x8dafc	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::handle_new_connection_event
+0x181150	0x87a54	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::handle_tick
+0x187de0	0x8e458	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::new
+0x17bbb0	0x82660	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::queue_end_turn_trigger::{closure#0}
+0x184020	0x8a520	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::remove_all_players
+0x186b20	0x8d250	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::remove_soldier_from_player
+0x1867e0	0x8ce4c	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::request_axis_mode_change
+0x1846e0	0x8ac94	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::request_change_team
+0x185d90	0x8c3d0	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::request_fire_function
+0x187740	0x8ddf4	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::request_function_mode_change
+0x184250	0x8a730	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::request_new_player
+0x185e50	0x8c49c	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::request_remove_player
+0x186900	0x8cfb8	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::request_time_mode_change
+0x186a30	0x8d128	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::request_turn_mode_change
+0x1862c0	0x8c8f0	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::request_update_function
+0x181460	0x87d5c	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::set_all_alive
+0x188190	0x8e844	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::set_name
+0x186650	0x8cc98	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::set_player_num_soldiers
+0x188250	0x8e904	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::set_state
+0x182ce0	0x893cc	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::set_turn_limit
+0x184d30	0x8b34c	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::setup_and_start_game
+0x180000	0x86b50	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::start_game
+0x17c0e0	0x82bb0	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::subscribe_to_events_event_handler::{closure#0}
+0x17c200	0x82cd0	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::subscribe_to_events_event_handler::{closure#1}
+0x17c110	0x82be0	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::subscribe_to_events_event_handler::{closure#2}
+0x17c140	0x82c10	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::subscribe_to_events_event_handler::{closure#3}
+0x17c170	0x82c40	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::subscribe_to_events_event_handler::{closure#4}
+0x17c1a0	0x82c70	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::subscribe_to_events_event_handler::{closure#5}
+0x17c1d0	0x82ca0	<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::subscribe_to_events_event_handler::{closure#6}
+0x82f30	0x32bfc	<graphwarrust::graphwar_graphics_manager::GraphwarGraphicsManager>::new
+0x82d10	0x329dc	<graphwarrust::graphwar_graphics_manager::GraphwarGraphicsManager>::set_face_graphics
+0x82c00	0x328cc	<graphwarrust::graphwar_graphics_manager::GraphwarGraphicsManager>::set_hat_graphics
+0x82e20	0x32aec	<graphwarrust::graphwar_graphics_manager::GraphwarGraphicsManager>::set_skin_graphics
+0x7a7c0	0x30274	<graphwarrust::graphwar_graphics_manager::GraphwarGraphicsManager>::subscribe_to_events_event_handler::{closure#0}
+0x7ad50	0x30750	<graphwarrust::graphwar_graphics_manager::GraphwarGraphicsManager>::subscribe_to_events_event_handler::{closure#1}
+0x50a20	0xf35d0	<graphwarrust::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6>::get_game_info
+0x50d70	0xf3954	<graphwarrust::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6>::new
+0x510e0	0xf3c58	<graphwarrust::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6>::process
+0x50bc0	0xf37a4	<graphwarrust::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6>::set_room_info
+0x50f30	0xf3aac	<graphwarrust::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6>::start
+0x56ce0	0xf8918	<graphwarrust::graphwar_lan_vbox::GraphwarLanVBox as core::any::Any>::type_id
+0x15b4d0	0x136110	<graphwarrust::graphwar_lan_vbox::GraphwarLanVBox as godot_core::gen::classes::v_box_container::re_export::IVBoxContainer>::init
+0x15b720	0x1362b4	<graphwarrust::graphwar_lan_vbox::GraphwarLanVBox as godot_core::gen::classes::v_box_container::re_export::IVBoxContainer>::process
+0x14beb0	0x128c14	<graphwarrust::graphwar_lan_vbox::GraphwarLanVBox as godot_core::obj::traits::GodotClass>::class_id
+0x14b2f0	0x1282b0	<graphwarrust::graphwar_lan_vbox::GraphwarLanVBox as godot_core::obj::traits::UserClass>::__default_virtual_call::virtual_fn
+0x160de0	0x13adb8	<graphwarrust::graphwar_lan_vbox::GraphwarLanVBox as godot_core::obj::traits::WithBaseField>::base_mut
+0x14d390	0x129ff4	<graphwarrust::graphwar_lan_vbox::GraphwarLanVBox as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_constants
+0x14d230	0x129e98	<graphwarrust::graphwar_lan_vbox::GraphwarLanVBox as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_methods
+0x14ba70,0x14bb10	0x128970,0x128a00	<graphwarrust::graphwar_lan_vbox::GraphwarLanVBox as godot_core::obj::traits::cap::ImplementsGodotVirtual>::__virtual_call::virtual_fn
+0x137560	0x1149c0	<graphwarrust::graphwar_lan_vbox::GraphwarLanVBox>::update_game_list::<std::collections::hash::map::Iter<core::net::socket_addr::SocketAddr, graphwarrust::graphwar_game_info::GameInfo>>::{closure#0}::{closure#0}
+0x17b100	0x81d70	<graphwarrust::graphwar_level_generator::GraphwarLevelGenerator>::generate_level::{closure#0}
+0x17b130	0x81d9c	<graphwarrust::graphwar_level_generator::GraphwarLevelGenerator>::generate_level::{closure#1}
+0x17edd0	0x85a28	<graphwarrust::graphwar_level_generator::GraphwarLevelGenerator>::generate_level_custom
+0x17eab0	0x855c4	<graphwarrust::graphwar_level_generator::GraphwarLevelGenerator>::generate_terrain
+0x17e3d0	0x84dec	<graphwarrust::graphwar_level_generator::GraphwarLevelGenerator>::place_entity
+0x172570	0x6d38c	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::get_level_data
+0x176ac0	0x71e90	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::new
+0x16a010	0x64620	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level
+0x162130	0x5d9ec	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_0::{closure#0}
+0x162200	0x5db08	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_0::{closure#1}
+0x165420	0x60c20	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_10::{closure#1}
+0x165990	0x6116c	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_11::{closure#1}
+0x165eb0	0x615d4	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_12::{closure#0}
+0x166040	0x61830	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_12::{closure#1}
+0x166400	0x61bf8	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_13::{closure#1}
+0x172730	0x6d550	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_14
+0x166970	0x62144	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_14::{closure#1}
+0x173110	0x6e018	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_15
+0x166e90	0x625ac	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_15::{closure#1}
+0x173af0	0x6eadc	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_16
+0x1673b0	0x62a14	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_16::{closure#0}
+0x167480	0x62b30	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_16::{closure#1}
+0x174420	0x6f4e0	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_17
+0x1676b0	0x62d94	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_17::{closure#1}
+0x174e30	0x6ffc4	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_18
+0x167dd0	0x633d8	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_18::{closure#1}
+0x175760	0x709b4	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_19
+0x1682f0	0x63840	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_19::{closure#1}
+0x162430	0x5dd6c	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_1::{closure#0}
+0x162500	0x5de88	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_1::{closure#1}
+0x176110	0x71424	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_20
+0x168810	0x63ca8	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_20::{closure#1}
+0x162730	0x5e0ec	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_2::{closure#0}
+0x1628c0	0x5e348	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_2::{closure#1}
+0x162ed0	0x5e90c	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_3::{closure#0}
+0x163060	0x5eb68	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_3::{closure#1}
+0x16edb0	0x69784	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_4
+0x163070	0x5eb70	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_4::{closure#0}
+0x163090	0x5eb94	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_4::{closure#1}
+0x16f720	0x6a190	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_5
+0x1636c0	0x5f174	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_5::{closure#0}
+0x1636e0	0x5f198	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_5::{closure#1}
+0x16ffb0	0x6ab04	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_6
+0x163c00	0x5f600	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_6::{closure#0}
+0x163c20	0x5f624	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_6::{closure#1}
+0x170970	0x6b56c	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_7
+0x164340	0x5fc68	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_7::{closure#0}
+0x164360	0x5fc8c	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_7::{closure#1}
+0x1712e0	0x6bf74	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_8
+0x164990	0x6026c	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_8::{closure#1}
+0x171ce0	0x6ca18	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_9
+0x164f00	0x607b8	<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::setup_level_9::{closure#1}
+0x86010	0x36de4	<graphwarrust::graphwar_life_manager::GraphwarLifeManager>::get_alive
+0x85480	0x36338	<graphwarrust::graphwar_life_manager::GraphwarLifeManager>::get_all_entities
+0x852a0	0x3616c	<graphwarrust::graphwar_life_manager::GraphwarLifeManager>::get_death_tick
+0x85930	0x367d0	<graphwarrust::graphwar_life_manager::GraphwarLifeManager>::handle_entity_removed_event
+0x85830	0x366d8	<graphwarrust::graphwar_life_manager::GraphwarLifeManager>::handle_tick_event
+0x85be0	0x36a38	<graphwarrust::graphwar_life_manager::GraphwarLifeManager>::new
+0x861d0	0x36fa8	<graphwarrust::graphwar_life_manager::GraphwarLifeManager>::set_alive
+0x855f0	0x36498	<graphwarrust::graphwar_life_manager::GraphwarLifeManager>::set_queued_death
+0x7b270	0x30d5c	<graphwarrust::graphwar_life_manager::GraphwarLifeManager>::subscribe_to_events_event_handler::{closure#0}
+0x7b6b0	0x31114	<graphwarrust::graphwar_life_manager::GraphwarLifeManager>::subscribe_to_events_event_handler::{closure#1}
+0x7b680	0x310e4	<graphwarrust::graphwar_life_manager::GraphwarLifeManager>::subscribe_to_events_event_handler::{closure#2}
+0x63680	0x4c418	<graphwarrust::graphwar_lobby_control::GraphwarLobbyControl>::new
+0x62760	0x4a73c	<graphwarrust::graphwar_lobby_control::GraphwarLobbyControl>::new::{closure#1}
+0x62730	0x4a710	<graphwarrust::graphwar_lobby_control::GraphwarLobbyControl>::new::{closure#2}
+0x634a0	0x4c114	<graphwarrust::graphwar_lobby_control::GraphwarLobbyControl>::show_global_button
+0x632c0	0x4be14	<graphwarrust::graphwar_lobby_control::GraphwarLobbyControl>::show_local_button
+0x188a90	0x33460	<graphwarrust::graphwar_local_player_manager::GraphwarLocalPlayerManager>::handle_connected_to_server
+0x188b30	0x33514	<graphwarrust::graphwar_local_player_manager::GraphwarLocalPlayerManager>::handle_entity_removed_event
+0x188470	0x32e50	<graphwarrust::graphwar_local_player_manager::GraphwarLocalPlayerManager>::handle_player_info
+0x188c10	0x335c0	<graphwarrust::graphwar_local_player_manager::GraphwarLocalPlayerManager>::new
+0x17c230	0x30954	<graphwarrust::graphwar_local_player_manager::GraphwarLocalPlayerManager>::subscribe_to_events_event_handler::{closure#0}
+0x17c290	0x309b4	<graphwarrust::graphwar_local_player_manager::GraphwarLocalPlayerManager>::subscribe_to_events_event_handler::{closure#1}
+0x17c260	0x30984	<graphwarrust::graphwar_local_player_manager::GraphwarLocalPlayerManager>::subscribe_to_events_event_handler::{closure#2}
+0x132c10	0x173240	<graphwarrust::graphwar_logger::GLOBAL_LOGGER::{K#0}::{closure#0} as core::ops::function::FnOnce<(core::option::Option<&mut core::option::Option<core::cell::RefCell<core::option::Option<alloc::rc::Rc<core::cell::RefCell<graphwarrust::graphwar_logger::GraphwarLogger>>>>>>,)>>::call_once
+0x11aec0	0x15f604	<graphwarrust::graphwar_logger::GraphwarLogger>::log
+0x56dd0	0xf897c	<graphwarrust::graphwar_long_press_animation::GraphwarLongPressAnimation as core::any::Any>::type_id
+0x1281b0	0x16a790	<graphwarrust::graphwar_long_press_animation::GraphwarLongPressAnimation as godot_core::gen::classes::control::re_export::IControl>::draw
+0x124430	0x167f6c	<graphwarrust::graphwar_long_press_animation::GraphwarLongPressAnimation as godot_core::obj::traits::GodotClass>::class_id
+0x123ad0	0x1676fc	<graphwarrust::graphwar_long_press_animation::GraphwarLongPressAnimation as godot_core::obj::traits::UserClass>::__default_virtual_call::virtual_fn
+0x133540	0x173e80	<graphwarrust::graphwar_long_press_animation::GraphwarLongPressAnimation as godot_core::obj::traits::WithBaseField>::base_mut
+0x127810	0x169e0c	<graphwarrust::graphwar_long_press_animation::GraphwarLongPressAnimation as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_constants
+0x1276b0	0x169cb0	<graphwarrust::graphwar_long_press_animation::GraphwarLongPressAnimation as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_methods
+0x123d50,0x123df0,0x123e90	0x16793c,0x1679cc,0x167a5c	<graphwarrust::graphwar_long_press_animation::GraphwarLongPressAnimation as godot_core::obj::traits::cap::ImplementsGodotVirtual>::__virtual_call::virtual_fn
+0x161cf0	0x146500	<graphwarrust::graphwar_mode_manager::AxisMode as serde::de::Deserialize>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::StrRead>>
+0x1617d0	0x145f14	<graphwarrust::graphwar_mode_manager::FunctionMode as serde::de::Deserialize>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::StrRead>>
+0x169ee0	0x14aeb0	<graphwarrust::graphwar_mode_manager::GraphwarModeManager>::new
+0x169de0	0x14ad88	<graphwarrust::graphwar_mode_manager::GraphwarModeManager>::send_all_info_events
+—	0x14ad0c	<graphwarrust::graphwar_mode_manager::GraphwarModeManager>::set_time_mode
+0x162100	0x147170	<graphwarrust::graphwar_mode_manager::GraphwarModeManager>::subscribe_to_events_event_handler::{closure#0}
+0x161a90	0x14626c	<graphwarrust::graphwar_mode_manager::TimeMode as serde::de::Deserialize>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::StrRead>>
+0x1619f0	0x146180	<graphwarrust::graphwar_mode_manager::TimeMode as serde::ser::Serialize>::serialize::<&mut serde_json::ser::Serializer<&mut alloc::vec::Vec<u8>>>
+0x6ec80	0x222a4	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::function_history_recorder::FunctionHistoryRecorder>
+0x6e3c0	0x21828	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_ban_list::GraphwarBanList>
+0x6f220	0x22964	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_client_connection_handler::GraphwarClientConnectionHandler>
+0x6e8c0	0x21e24	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_color_manager::GraphwarColorManager>
+0x6f180	0x228a4	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_computer_player_manager::GraphwarComputerPlayerManager>
+0x6ea00	0x21fa4	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_effect_manager::GraphwarEffectManager>
+0x6f0e0	0x227e4	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_entity_effect_manager::GraphwarEntityEffectManager>
+0x6ed20	0x22364	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_function_manager::GraphwarFunctionManager>
+0x6e960	0x21ee4	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_game_recorder::GraphwarGameRecorder>
+0x6efa0	0x22664	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>
+0x6edc0	0x22424	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_graphics_manager::GraphwarGraphicsManager>
+0x6e460	0x218e4	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_life_manager::GraphwarLifeManager>
+0x6f040	0x22724	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_local_player_manager::GraphwarLocalPlayerManager>
+0x6e500	0x219a4	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_mode_manager::GraphwarModeManager>
+0x6e5a0	0x21a64	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_name_manager::GraphwarNameManager>
+0x6ee60	0x224e4	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_obstacle_manager::GraphwarObstacleManager>
+0x6ef00	0x225a4	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_plane_pos_manager::GraphwarPlanePosManager>
+0x6eaa0	0x22064	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_player_manager::GraphwarPlayerManager>
+0x6e640	0x21b24	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_rank_manager::GraphwarRankManager>
+0x6f2c0	0x22a24	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_server_connection_handler::GraphwarServerConnectionHandler>
+0x6ebe0	0x221e4	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_soldier_manager::GraphwarSoldierManager>
+0x6eb40	0x22124	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_target_manager::GraphwarTargetManager>
+0x6e6e0	0x21be4	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_team_manager::GraphwarTeamManager>
+0x6e780	0x21ca4	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_tick_handler::GraphwarTickHandler>
+0x6e820	0x21d64	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::add_module::<graphwarrust::graphwar_turn_manager::GraphwarTurnManager>
+0x70540	0x24108	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module::<graphwarrust::function_history_recorder::FunctionHistoryRecorder>
+0x71040	0x24ea8	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module::<graphwarrust::graphwar_client_connection_handler::GraphwarClientConnectionHandler>
+0x6fd00	0x236d0	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module::<graphwarrust::graphwar_color_manager::GraphwarColorManager>
+0x70ee0	0x24cf4	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module::<graphwarrust::graphwar_computer_player_manager::GraphwarComputerPlayerManager>
+0x6ffc0	0x23a38	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module::<graphwarrust::graphwar_effect_manager::GraphwarEffectManager>
+0x706a0	0x242bc	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module::<graphwarrust::graphwar_function_manager::GraphwarFunctionManager>
+0x6fe60	0x23884	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module::<graphwarrust::graphwar_game_recorder::GraphwarGameRecorder>
+0x70c20	0x2498c	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module::<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>
+0x70800	0x24470	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module::<graphwarrust::graphwar_graphics_manager::GraphwarGraphicsManager>
+0x6f360	0x22ae4	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module::<graphwarrust::graphwar_life_manager::GraphwarLifeManager>
+0x70d80	0x24b40	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module::<graphwarrust::graphwar_local_player_manager::GraphwarLocalPlayerManager>
+0x6f4c0	0x22c98	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module::<graphwarrust::graphwar_mode_manager::GraphwarModeManager>
+0x6f620	0x22e4c	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module::<graphwarrust::graphwar_name_manager::GraphwarNameManager>
+0x70960	0x24624	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module::<graphwarrust::graphwar_obstacle_manager::GraphwarObstacleManager>
+0x70ac0	0x247d8	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module::<graphwarrust::graphwar_plane_pos_manager::GraphwarPlanePosManager>
+0x70120	0x23bec	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module::<graphwarrust::graphwar_player_manager::GraphwarPlayerManager>
+0x6f780	0x23000	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module::<graphwarrust::graphwar_rank_manager::GraphwarRankManager>
+0x711a0	0x2505c	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module::<graphwarrust::graphwar_server_connection_handler::GraphwarServerConnectionHandler>
+0x703e0	0x23f54	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module::<graphwarrust::graphwar_soldier_manager::GraphwarSoldierManager>
+0x70280	0x23da0	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module::<graphwarrust::graphwar_target_manager::GraphwarTargetManager>
+0x6f8e0	0x231b4	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module::<graphwarrust::graphwar_team_manager::GraphwarTeamManager>
+0x6fa40	0x23368	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module::<graphwarrust::graphwar_tick_handler::GraphwarTickHandler>
+0x6fba0	0x2351c	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module::<graphwarrust::graphwar_turn_manager::GraphwarTurnManager>
+0x71300	0x25210	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module_wk::<graphwarrust::graphwar_ban_list::GraphwarBanList>
+0x72280	0x26590	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module_wk::<graphwarrust::graphwar_color_manager::GraphwarColorManager>
+0x737d0	0x28060	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module_wk::<graphwarrust::graphwar_computer_player_manager::GraphwarComputerPlayerManager>
+0x72470	0x26800	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module_wk::<graphwarrust::graphwar_effect_manager::GraphwarEffectManager>
+0x735e0	0x27df0	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module_wk::<graphwarrust::graphwar_entity_effect_manager::GraphwarEntityEffectManager>
+0x72c30	0x271c0	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module_wk::<graphwarrust::graphwar_function_manager::GraphwarFunctionManager>
+0x733f0	0x27b80	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module_wk::<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>
+0x72e20	0x27430	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module_wk::<graphwarrust::graphwar_graphics_manager::GraphwarGraphicsManager>
+0x714f0	0x25480	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module_wk::<graphwarrust::graphwar_life_manager::GraphwarLifeManager>
+0x716e0	0x256f0	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module_wk::<graphwarrust::graphwar_mode_manager::GraphwarModeManager>
+0x718d0	0x25960	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module_wk::<graphwarrust::graphwar_name_manager::GraphwarNameManager>
+0x73010	0x276a0	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module_wk::<graphwarrust::graphwar_obstacle_manager::GraphwarObstacleManager>
+0x73200	0x27910	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module_wk::<graphwarrust::graphwar_plane_pos_manager::GraphwarPlanePosManager>
+0x72660	0x26a70	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module_wk::<graphwarrust::graphwar_player_manager::GraphwarPlayerManager>
+0x71ac0	0x25bd0	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module_wk::<graphwarrust::graphwar_rank_manager::GraphwarRankManager>
+0x72a40	0x26f50	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module_wk::<graphwarrust::graphwar_soldier_manager::GraphwarSoldierManager>
+0x72850	0x26ce0	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module_wk::<graphwarrust::graphwar_target_manager::GraphwarTargetManager>
+0x71cb0	0x25e40	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module_wk::<graphwarrust::graphwar_team_manager::GraphwarTeamManager>
+0x71ea0	0x260b0	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module_wk::<graphwarrust::graphwar_tick_handler::GraphwarTickHandler>
+0x72090	0x26320	<graphwarrust::graphwar_module_container::GraphwarModuleContainer>::get_module_wk::<graphwarrust::graphwar_turn_manager::GraphwarTurnManager>
+0x7bca0	0x31b6c	<graphwarrust::graphwar_name_manager::GraphwarNameManager>::new
+0x7bee0	0x31da8	<graphwarrust::graphwar_name_manager::GraphwarNameManager>::set_name
+0x799a0	0x2efe4	<graphwarrust::graphwar_name_manager::GraphwarNameManager>::subscribe_to_events_event_handler::{closure#0}
+0x79bc0	0x2f214	<graphwarrust::graphwar_name_manager::GraphwarNameManager>::subscribe_to_events_event_handler::{closure#1}
+0x111620	0x1548c4	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name::<godot_core::gen::classes::button::re_export::Button>
+0x111720	0x1549a8	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name::<godot_core::gen::classes::control::re_export::Control>
+0x111220	0x154534	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name::<godot_core::gen::classes::h_box_container::re_export::HBoxContainer>
+0x111520	0x1547e0	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name::<godot_core::gen::classes::label::re_export::Label>
+0x111820	0x154a8c	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name::<godot_core::gen::classes::line_edit::re_export::LineEdit>
+0x111320	0x154618	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name::<godot_core::gen::classes::rich_text_label::re_export::RichTextLabel>
+0x111420	0x1546fc	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name::<godot_core::gen::classes::v_box_container::re_export::VBoxContainer>
+0x110e40	0x1541bc	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name::<graphwarrust::graphwar_button::GraphwarButton>
+0x110f40	0x1542a0	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name::<graphwarrust::graphwar_lan_vbox::GraphwarLanVBox>
+0x111040	0x154384	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name::<graphwarrust::graphwar_root_node::GraphwarRootNode>
+0x111140	0x154468	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name::<graphwarrust::graphwar_setup_control::GraphwarSetupControl>
+0x1144e0	0x1573c4	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name_rec::<godot_core::gen::classes::button::re_export::Button>
+0x113050	0x15615c	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name_rec::<godot_core::gen::classes::color_rect::re_export::ColorRect>
+0x114860	0x1576d8	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name_rec::<godot_core::gen::classes::control::re_export::Control>
+0x1133d0	0x156470	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name_rec::<godot_core::gen::classes::h_box_container::re_export::HBoxContainer>
+0x114160	0x1570b0	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name_rec::<godot_core::gen::classes::label::re_export::Label>
+0x114be0	0x1579ec	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name_rec::<godot_core::gen::classes::line_edit::re_export::LineEdit>
+0x113e50	0x156dac	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name_rec::<godot_core::gen::classes::node::re_export::Node>
+0x113750	0x156784	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name_rec::<godot_core::gen::classes::rich_text_label::re_export::RichTextLabel>
+0x114f60	0x157d00	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name_rec::<godot_core::gen::classes::text_edit::re_export::TextEdit>
+0x113ad0	0x156a98	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name_rec::<godot_core::gen::classes::v_box_container::re_export::VBoxContainer>
+0x112350	0x1554cc	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name_rec::<graphwarrust::graphwar_ad_switch::GraphwarAdSwitch>
+0x111c50	0x154e8c	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name_rec::<graphwarrust::graphwar_button::GraphwarButton>
+0x112d20	0x155e2c	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name_rec::<graphwarrust::graphwar_function_input::GraphwarFunctionInput>
+0x111fd0	0x1551ac	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name_rec::<graphwarrust::graphwar_lan_vbox::GraphwarLanVBox>
+0x111920	0x154b70	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name_rec::<graphwarrust::graphwar_plane::GraphwarPlane>
+0x112670	0x1557e4	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name_rec::<graphwarrust::graphwar_root_node::GraphwarRootNode>
+0x1129f0	0x155b04	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_name_rec::<graphwarrust::graphwar_setup_control::GraphwarSetupControl>
+0x115270	0x15801c	<graphwarrust::graphwar_nodes::GraphwarNodes>::get_node_by_type_rec::<godot_core::gen::classes::button::re_export::Button>
+0x17f8b0	0x864dc	<graphwarrust::graphwar_obstacle_manager::GraphwarObstacleData>::draw_circle
+0x195010	0x98ab0	<graphwarrust::graphwar_obstacle_manager::GraphwarObstacleManager>::add_obstacle
+0x1951d0	0x98c64	<graphwarrust::graphwar_obstacle_manager::GraphwarObstacleManager>::clear_obstacles
+0x195360	0x98df4	<graphwarrust::graphwar_obstacle_manager::GraphwarObstacleManager>::destroy_obstacle
+0x1959e0	0x99428	<graphwarrust::graphwar_obstacle_manager::GraphwarObstacleManager>::get_image
+0x195540	0x98fa8	<graphwarrust::graphwar_obstacle_manager::GraphwarObstacleManager>::handle_tick_event
+0x194e30	0x988e8	<graphwarrust::graphwar_obstacle_manager::GraphwarObstacleManager>::is_obstacle
+0x1958e0	0x9930c	<graphwarrust::graphwar_obstacle_manager::GraphwarObstacleManager>::new
+0x17c410	0x82e48	<graphwarrust::graphwar_obstacle_manager::GraphwarObstacleManager>::new::{closure#1}
+0x195640	0x990a8	<graphwarrust::graphwar_obstacle_manager::GraphwarObstacleManager>::queue_destroy_obstacle
+0x13fb60	0x11e8a0	<graphwarrust::graphwar_path_calculator::GraphwarPathCalculator>::calculate_paths
+0x56c50	0xf88dc	<graphwarrust::graphwar_plane::GraphwarPlane as core::any::Any>::type_id
+0x150560	0x12cdf8	<graphwarrust::graphwar_plane::GraphwarPlane as godot_core::gen::classes::control::re_export::IControl>::draw
+0x151b90	0x12dfb8	<graphwarrust::graphwar_plane::GraphwarPlane as godot_core::gen::classes::control::re_export::IControl>::init
+0x152840	0x12ea8c	<graphwarrust::graphwar_plane::GraphwarPlane as godot_core::gen::classes::control::re_export::IControl>::process
+0x1522a0	0x12e514	<graphwarrust::graphwar_plane::GraphwarPlane as godot_core::gen::classes::control::re_export::IControl>::ready
+0x137ca0	0x1151a0	<graphwarrust::graphwar_plane::GraphwarPlane as godot_core::gen::classes::control::re_export::IControl>::ready::{closure#0}
+0x137e90	0x115334	<graphwarrust::graphwar_plane::GraphwarPlane as godot_core::gen::classes::control::re_export::IControl>::ready::{closure#2}
+0x14c410	0x129138	<graphwarrust::graphwar_plane::GraphwarPlane as godot_core::obj::traits::GodotClass>::class_id
+0x14b110	0x128100	<graphwarrust::graphwar_plane::GraphwarPlane as godot_core::obj::traits::UserClass>::__default_virtual_call::virtual_fn
+0x160c40	0x13abf0	<graphwarrust::graphwar_plane::GraphwarPlane as godot_core::obj::traits::WithBaseField>::base_mut
+0x14cb00	0x129780	<graphwarrust::graphwar_plane::GraphwarPlane as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_constants
+0x14c9a0	0x129624	<graphwarrust::graphwar_plane::GraphwarPlane as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_methods
+0x14b570,0x14b610,0x14b6b0	0x1284f0,0x128580,0x128610	<graphwarrust::graphwar_plane::GraphwarPlane as godot_core::obj::traits::cap::ImplementsGodotVirtual>::__virtual_call::virtual_fn
+0x13a950	0x11844c	<graphwarrust::graphwar_plane::GraphwarPlane>::clear_state
+0x143b50	0x121b48	<graphwarrust::graphwar_plane::GraphwarPlane>::obstacle_partial_update_event
+0x143a30	0x121a48	<graphwarrust::graphwar_plane::GraphwarPlane>::on_resized
+0x13aed0	0x1187f0	<graphwarrust::graphwar_plane::GraphwarPlane>::update_entities
+0x160610	0x13a614	<graphwarrust::graphwar_plane::_::__init::__inner_init::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+0x1929d0	0x96d48	<graphwarrust::graphwar_plane_pos_manager::GraphwarPlanePosManager>::get_all_positions
+0x192610	0x969b0	<graphwarrust::graphwar_plane_pos_manager::GraphwarPlanePosManager>::get_position
+0x192c90	0x96fe0	<graphwarrust::graphwar_plane_pos_manager::GraphwarPlanePosManager>::handle_entity_removed_event
+0x192e10	0x97158	<graphwarrust::graphwar_plane_pos_manager::GraphwarPlanePosManager>::new
+0x192b40	0x96ea8	<graphwarrust::graphwar_plane_pos_manager::GraphwarPlanePosManager>::send_all_info_events
+0x192800	0x96b88	<graphwarrust::graphwar_plane_pos_manager::GraphwarPlanePosManager>::set_position
+0x17c350	0x82d90	<graphwarrust::graphwar_plane_pos_manager::GraphwarPlanePosManager>::subscribe_to_events_event_handler::{closure#0}
+0x17c380	0x82dbc	<graphwarrust::graphwar_plane_pos_manager::GraphwarPlanePosManager>::subscribe_to_events_event_handler::{closure#1}
+0x97ee0	0xc0068	<graphwarrust::graphwar_play_screen_control::GraphwarPlayScreenControl>::add_player_victory_icon
+0x95b30	0xbe014	<graphwarrust::graphwar_play_screen_control::GraphwarPlayScreenControl>::add_tie_icon
+0x95ef0	0xbe3a0	<graphwarrust::graphwar_play_screen_control::GraphwarPlayScreenControl>::append_debug_text
+0x960c0	0xbe554	<graphwarrust::graphwar_play_screen_control::GraphwarPlayScreenControl>::append_function_entry
+0x95b00	0xbdfe0	<graphwarrust::graphwar_play_screen_control::GraphwarPlayScreenControl>::clear_state
+0x969e0	0xbedec	<graphwarrust::graphwar_play_screen_control::GraphwarPlayScreenControl>::disable_replay_buttons
+0x966e0	0xbeb1c	<graphwarrust::graphwar_play_screen_control::GraphwarPlayScreenControl>::enable_replay_buttons
+0x99220	0xc0f74	<graphwarrust::graphwar_play_screen_control::GraphwarPlayScreenControl>::new
+0x8cce0	0xb61f4	<graphwarrust::graphwar_play_screen_control::GraphwarPlayScreenControl>::new::{closure#2}
+0x995b0	0xc1350	<graphwarrust::graphwar_play_screen_control::GraphwarPlayScreenControl>::process
+0x96ce0	0xbf0bc	<graphwarrust::graphwar_play_screen_control::GraphwarPlayScreenControl>::update_end_game_pop_up
+0x98ea0	0xc0c14	<graphwarrust::graphwar_play_screen_control::GraphwarPlayScreenControl>::update_names_button_texture
+0x99060	0xc0dc4	<graphwarrust::graphwar_play_screen_control::GraphwarPlayScreenControl>::update_view_function_button_texture
+0x4dd60	0xf0a14	<graphwarrust::graphwar_player_config::GraphwarPlayerConfig>::load
+0x4e970	0xf1454	<graphwarrust::graphwar_player_config::GraphwarPlayerConfig>::lock
+0x4da10	0xf0734	<graphwarrust::graphwar_player_config::GraphwarPlayerConfig>::new
+0x4eae0	0xf1594	<graphwarrust::graphwar_player_config::GraphwarPlayerConfig>::save
+0x4f2c0	0xf1d1c	<graphwarrust::graphwar_player_config::GraphwarPlayerConfig>::set_face
+0x4f1d0	0xf1c44	<graphwarrust::graphwar_player_config::GraphwarPlayerConfig>::set_hat
+0x4f3a0	0xf1df4	<graphwarrust::graphwar_player_config::GraphwarPlayerConfig>::set_skin
+0x4f0e0	0xf1b70	<graphwarrust::graphwar_player_config::GraphwarPlayerConfig>::unlock
+0x7c2f0	0x321bc	<graphwarrust::graphwar_player_manager::GraphwarPlayerManager>::new
+0x7a060	0x2f728	<graphwarrust::graphwar_player_manager::GraphwarPlayerManager>::subscribe_to_events_event_handler::{closure#0}
+0x7a250	0x2f92c	<graphwarrust::graphwar_player_manager::GraphwarPlayerManager>::subscribe_to_events_event_handler::{closure#1}
+0x66420	0x11c4a8	<graphwarrust::graphwar_player_screen_control::GraphwarPlayerScreenControl>::face_button_pressed
+0x66350	0x11c3d4	<graphwarrust::graphwar_player_screen_control::GraphwarPlayerScreenControl>::hat_button_pressed
+0x66770	0x11c808	<graphwarrust::graphwar_player_screen_control::GraphwarPlayerScreenControl>::insert_button_in_vbox
+0x62fb0	0x114c24	<graphwarrust::graphwar_player_screen_control::GraphwarPlayerScreenControl>::load_faces::{closure#0}
+0x63010	0x114c8c	<graphwarrust::graphwar_player_screen_control::GraphwarPlayerScreenControl>::load_hats::{closure#0}
+0x643b0	0x11ad00	<graphwarrust::graphwar_player_screen_control::GraphwarPlayerScreenControl>::load_items
+0x62fe0	0x114c58	<graphwarrust::graphwar_player_screen_control::GraphwarPlayerScreenControl>::load_skins::{closure#0}
+0x67850	0x11d368	<graphwarrust::graphwar_player_screen_control::GraphwarPlayerScreenControl>::lock
+0x67770	0x11d270	<graphwarrust::graphwar_player_screen_control::GraphwarPlayerScreenControl>::new
+0x67ae0	0x11d5f0	<graphwarrust::graphwar_player_screen_control::GraphwarPlayerScreenControl>::pending
+0x664f0	0x11c57c	<graphwarrust::graphwar_player_screen_control::GraphwarPlayerScreenControl>::skin_button_pressed
+0x67990	0x11d4ac	<graphwarrust::graphwar_player_screen_control::GraphwarPlayerScreenControl>::unlock
+0x66d70	0x11cbfc	<graphwarrust::graphwar_player_screen_control::GraphwarPlayerScreenControl>::update_buttons_background
+0x67140	0x11cde0	<graphwarrust::graphwar_player_screen_control::GraphwarPlayerScreenControl>::update_buttons_background_in_vbox
+0x7bfe0	0x31eac	<graphwarrust::graphwar_rank_manager::GraphwarRankManager>::new
+0x7c220	0x320e8	<graphwarrust::graphwar_rank_manager::GraphwarRankManager>::set_rank
+0x79d20	0x2f3a0	<graphwarrust::graphwar_rank_manager::GraphwarRankManager>::subscribe_to_events_event_handler::{closure#0}
+0x79f20	0x2f5b8	<graphwarrust::graphwar_rank_manager::GraphwarRankManager>::subscribe_to_events_event_handler::{closure#1}
+0x188e20	0x8eb50	<graphwarrust::graphwar_remote_event_handler::GraphwarRemoteEventHandler>::handle_client_remote_event
+0x18c970	0x91bbc	<graphwarrust::graphwar_remote_event_handler::GraphwarRemoteEventHandler>::handle_server_remote_event
+0x190910	0x95008	<graphwarrust::graphwar_remote_event_handler::GraphwarRemoteEventHandler>::is_leader
+0x13b670	0x118f7c	<graphwarrust::graphwar_replay_control::GraphwarReplayScreenControl>::new
+0x13ba60	0x1192b8	<graphwarrust::graphwar_replay_control::GraphwarReplayScreenControl>::process
+0x13b7e0	0x11906c	<graphwarrust::graphwar_replay_control::GraphwarReplayScreenControl>::update
+0x137670	0x114ab4	<graphwarrust::graphwar_replay_control::GraphwarReplayScreenControl>::update_replay_list::{closure#0}
+0x4fe30	0xf2944	<graphwarrust::graphwar_replay_player::GraphwarReplayPlayer>::go_to_first_checkpoint
+0x4fc80	0xf2730	<graphwarrust::graphwar_replay_player::GraphwarReplayPlayer>::go_to_next_checkpoint
+0x4ffa0	0xf2b00	<graphwarrust::graphwar_replay_player::GraphwarReplayPlayer>::go_to_previous_checkpoint
+0x4f5b0	0xf202c	<graphwarrust::graphwar_replay_player::GraphwarReplayPlayer>::inject_events
+0x50960	0xf34dc	<graphwarrust::graphwar_replay_player::GraphwarReplayPlayer>::is_paused
+0x50180	0xf2d3c	<graphwarrust::graphwar_replay_player::GraphwarReplayPlayer>::new
+0x50660	0xf3178	<graphwarrust::graphwar_replay_player::GraphwarReplayPlayer>::pause
+0x50790	0xf32e4	<graphwarrust::graphwar_replay_player::GraphwarReplayPlayer>::process
+0x4f480	0xf1ecc	<graphwarrust::graphwar_replay_player::GraphwarReplayPlayer>::toggle_pause
+0x92120	0xbaccc	<graphwarrust::graphwar_replay_reader::GraphwarReplayReader>::load_game
+0x91b40	0xbaaa8	<graphwarrust::graphwar_replay_reader::GraphwarReplayReader>::load_games
+0x1251d0	0x168318	<graphwarrust::graphwar_root_node::Args as clap_builder::derive::Args>::augment_args
+0x124da0	0x167fac	<graphwarrust::graphwar_root_node::Args as clap_builder::derive::FromArgMatches>::from_arg_matches_mut
+0x119e60	0x15e46c	<graphwarrust::graphwar_root_node::Args as clap_builder::derive::Parser>::try_parse_from::<alloc::vec::Vec<alloc::string::String>, alloc::string::String>
+0x56d40	0xf8940	<graphwarrust::graphwar_root_node::GraphwarRootNode as core::any::Any>::type_id
+0x12a300	0x16c244	<graphwarrust::graphwar_root_node::GraphwarRootNode as godot_core::gen::classes::node::re_export::INode>::init
+0x12d510	0x16e944	<graphwarrust::graphwar_root_node::GraphwarRootNode as godot_core::gen::classes::node::re_export::INode>::process
+0x12b240	0x16cde4	<graphwarrust::graphwar_root_node::GraphwarRootNode as godot_core::gen::classes::node::re_export::INode>::ready
+0x11a970	0x15e56c	<graphwarrust::graphwar_root_node::GraphwarRootNode as godot_core::gen::classes::node::re_export::INode>::ready::{closure#0}
+0x11abc0	0x15e7c0	<graphwarrust::graphwar_root_node::GraphwarRootNode as godot_core::gen::classes::node::re_export::INode>::ready::{closure#1}
+0x11aa70	0x15e660	<graphwarrust::graphwar_root_node::GraphwarRootNode as godot_core::gen::classes::node::re_export::INode>::ready::{closure#2}
+0x11ab70	0x15e764	<graphwarrust::graphwar_root_node::GraphwarRootNode as godot_core::gen::classes::node::re_export::INode>::ready::{closure#3}
+0x127300	0x1698e4	<graphwarrust::graphwar_root_node::GraphwarRootNode as godot_core::obj::traits::GodotClass>::class_id
+0x123cb0	0x1678ac	<graphwarrust::graphwar_root_node::GraphwarRootNode as godot_core::obj::traits::UserClass>::__default_virtual_call::virtual_fn
+0x133300	0x173c88	<graphwarrust::graphwar_root_node::GraphwarRootNode as godot_core::obj::traits::WithBaseField>::base_mut
+0x128050	0x16a634	<graphwarrust::graphwar_root_node::GraphwarRootNode as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_constants
+0x127ef0	0x16a4d8	<graphwarrust::graphwar_root_node::GraphwarRootNode as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_methods
+0x1242f0,0x124390	0x167e4c,0x167edc	<graphwarrust::graphwar_root_node::GraphwarRootNode as godot_core::obj::traits::cap::ImplementsGodotVirtual>::__virtual_call::virtual_fn
+0x11ba70	0x15ff3c	<graphwarrust::graphwar_root_node::GraphwarRootNode>::check_save_level
+0x11be50	0x160334	<graphwarrust::graphwar_root_node::GraphwarRootNode>::get_media_storage_path
+0x120f10	0x165060	<graphwarrust::graphwar_root_node::GraphwarRootNode>::print_help_and_exit_if_requested
+0x11c570	0x160970	<graphwarrust::graphwar_root_node::GraphwarRootNode>::process_button_pressed
+0x11bc10	0x16010c	<graphwarrust::graphwar_root_node::GraphwarRootNode>::purchase_confirmed
+0x11b880	0x15fd5c	<graphwarrust::graphwar_root_node::GraphwarRootNode>::purchase_denied
+0x120b60	0x164d40	<graphwarrust::graphwar_root_node::GraphwarRootNode>::request_permissions_result
+0x11b460	0x15f9b4	<graphwarrust::graphwar_root_node::GraphwarRootNode>::show_pop_up
+0x11b5a0	0x15fafc	<graphwarrust::graphwar_root_node::GraphwarRootNode>::show_screen
+0x120ff0	0x16515c	<graphwarrust::graphwar_root_node::GraphwarRootNode>::user_args
+0x132d00	0x17347c	<graphwarrust::graphwar_root_node::_::__init::__inner_init::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+0x35810	0x14bed4	<graphwarrust::graphwar_server_broker_handler::GraphwarServerBrokerHandler>::get_game_info
+0x359b0	0x14c0a8	<graphwarrust::graphwar_server_broker_handler::GraphwarServerBrokerHandler>::new
+0x35cb0	0x14c3b8	<graphwarrust::graphwar_server_broker_handler::GraphwarServerBrokerHandler>::process
+0x35bd0	0x14c2f0	<graphwarrust::graphwar_server_broker_handler::GraphwarServerBrokerHandler>::start
+0x35ad0	0x14c1d8	<graphwarrust::graphwar_server_broker_handler::GraphwarServerBrokerHandler>::stop
+0x52300	0xf4ca8	<graphwarrust::graphwar_server_connection_handler::GraphwarServerConnectionHandler>::forward_connection_specific_event
+0x51c80	0xf4650	<graphwarrust::graphwar_server_connection_handler::GraphwarServerConnectionHandler>::forward_event
+0x52590	0xf4f74	<graphwarrust::graphwar_server_connection_handler::GraphwarServerConnectionHandler>::handle_ban_connection_request_event
+0x51ef0	0xf4898	<graphwarrust::graphwar_server_connection_handler::GraphwarServerConnectionHandler>::handle_clear_bans_request_event
+0x51fe0	0xf4990	<graphwarrust::graphwar_server_connection_handler::GraphwarServerConnectionHandler>::handle_connection_removed_event
+0x52860	0xf5290	<graphwarrust::graphwar_server_connection_handler::GraphwarServerConnectionHandler>::new
+0x4b280	0xecd40	<graphwarrust::graphwar_server_connection_handler::GraphwarServerConnectionHandler>::subscribe_to_events_event_handler::{closure#0}
+0x4b370	0xece2c	<graphwarrust::graphwar_server_connection_handler::GraphwarServerConnectionHandler>::subscribe_to_events_event_handler::{closure#1}
+0x4b2b0	0xecd6c	<graphwarrust::graphwar_server_connection_handler::GraphwarServerConnectionHandler>::subscribe_to_events_event_handler::{closure#2}
+0x4b2e0	0xecd9c	<graphwarrust::graphwar_server_connection_handler::GraphwarServerConnectionHandler>::subscribe_to_events_event_handler::{closure#3}
+0x4b310	0xecdcc	<graphwarrust::graphwar_server_connection_handler::GraphwarServerConnectionHandler>::subscribe_to_events_event_handler::{closure#4}
+0x4b340	0xecdfc	<graphwarrust::graphwar_server_connection_handler::GraphwarServerConnectionHandler>::subscribe_to_events_event_handler::{closure#6}
+0x53420	0xf5c58	<graphwarrust::graphwar_server_connection_handler::GraphwarServerConnectionHandler>::tick
+0x56d70	0xf8954	<graphwarrust::graphwar_setup_control::GraphwarSetupControl as core::any::Any>::type_id
+0x152c70	0x12ee48	<graphwarrust::graphwar_setup_control::GraphwarSetupControl as godot_core::gen::classes::control::re_export::IControl>::init
+0x155750	0x130e80	<graphwarrust::graphwar_setup_control::GraphwarSetupControl as godot_core::gen::classes::control::re_export::IControl>::process
+0x152ed0	0x12efe4	<graphwarrust::graphwar_setup_control::GraphwarSetupControl as godot_core::gen::classes::control::re_export::IControl>::ready
+0x138090	0x1154e8	<graphwarrust::graphwar_setup_control::GraphwarSetupControl as godot_core::gen::classes::control::re_export::IControl>::ready::{closure#0}
+0x139530	0x116764	<graphwarrust::graphwar_setup_control::GraphwarSetupControl as godot_core::gen::classes::control::re_export::IControl>::ready::{closure#1}
+0x138140	0x1155b4	<graphwarrust::graphwar_setup_control::GraphwarSetupControl as godot_core::gen::classes::control::re_export::IControl>::ready::{closure#2}
+0x1381f0	0x115680	<graphwarrust::graphwar_setup_control::GraphwarSetupControl as godot_core::gen::classes::control::re_export::IControl>::ready::{closure#3}
+0x1382a0	0x11574c	<graphwarrust::graphwar_setup_control::GraphwarSetupControl as godot_core::gen::classes::control::re_export::IControl>::ready::{closure#4}
+0x138300	0x1157b0	<graphwarrust::graphwar_setup_control::GraphwarSetupControl as godot_core::gen::classes::control::re_export::IControl>::ready::{closure#5}
+0x138960	0x115d40	<graphwarrust::graphwar_setup_control::GraphwarSetupControl as godot_core::gen::classes::control::re_export::IControl>::ready::{closure#6}
+0x138b70	0x115f08	<graphwarrust::graphwar_setup_control::GraphwarSetupControl as godot_core::gen::classes::control::re_export::IControl>::ready::{closure#7}
+0x14c440	0x129170	<graphwarrust::graphwar_setup_control::GraphwarSetupControl as godot_core::obj::traits::GodotClass>::class_id
+0x14b1b0	0x128190	<graphwarrust::graphwar_setup_control::GraphwarSetupControl as godot_core::obj::traits::UserClass>::__default_virtual_call::virtual_fn
+0x160f80	0x13af80	<graphwarrust::graphwar_setup_control::GraphwarSetupControl as godot_core::obj::traits::WithBaseField>::base_mut
+0x14cdc0	0x129a38	<graphwarrust::graphwar_setup_control::GraphwarSetupControl as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_constants
+0x14cc60	0x1298dc	<graphwarrust::graphwar_setup_control::GraphwarSetupControl as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_methods
+0x14b750,0x14b7f0	0x1286a0,0x128730	<graphwarrust::graphwar_setup_control::GraphwarSetupControl as godot_core::obj::traits::cap::ImplementsGodotVirtual>::__virtual_call::virtual_fn
+0x143c90	0x121c4c	<graphwarrust::graphwar_setup_control::GraphwarSetupControl>::clear_state
+0x146c70	0x124610	<graphwarrust::graphwar_setup_control::GraphwarSetupControl>::connect_entry_buttons
+0x137800	0x114cc0	<graphwarrust::graphwar_setup_control::GraphwarSetupControl>::connect_entry_buttons::{closure#0}
+0x137a10	0x114f3c	<graphwarrust::graphwar_setup_control::GraphwarSetupControl>::connect_entry_buttons::{closure#1}
+0x1378b0	0x114d94	<graphwarrust::graphwar_setup_control::GraphwarSetupControl>::connect_entry_buttons::{closure#2}
+0x137960	0x114e68	<graphwarrust::graphwar_setup_control::GraphwarSetupControl>::connect_entry_buttons::{closure#3}
+0x147c10	0x1252f4	<graphwarrust::graphwar_setup_control::GraphwarSetupControl>::enable_play_chat_button
+0x1468a0	0x124204	<graphwarrust::graphwar_setup_control::GraphwarSetupControl>::force_title_update
+0x144cd0	0x122bfc	<graphwarrust::graphwar_setup_control::GraphwarSetupControl>::is_leader_local
+0x146510	0x123e9c	<graphwarrust::graphwar_setup_control::GraphwarSetupControl>::on_chat_submitted
+0x144930	0x122898	<graphwarrust::graphwar_setup_control::GraphwarSetupControl>::on_text_change
+0x146bf0	0x124584	<graphwarrust::graphwar_setup_control::GraphwarSetupControl>::on_visibility_change
+0x143fd0	0x121f70	<graphwarrust::graphwar_setup_control::GraphwarSetupControl>::update_name
+0x1442b0	0x122270	<graphwarrust::graphwar_setup_control::GraphwarSetupControl>::update_rank
+0x145000	0x122fc0	<graphwarrust::graphwar_setup_control::GraphwarSetupControl>::update_soldiers
+0x1606c0	0x13a6a0	<graphwarrust::graphwar_setup_control::_::__init::__inner_init::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+0xe1cf0	0x9fd54	<graphwarrust::graphwar_shot_calculator::GraphwarShotCalculator>::calculate_corrected_function
+0xde810	0x9d7e4	<graphwarrust::graphwar_shot_calculator::GraphwarShotCalculator>::calculate_function
+0xe1fd0	0x9fffc	<graphwarrust::graphwar_shot_calculator::GraphwarShotCalculator>::calculate_function_offset_str
+0xdeea0	0x9dc00	<graphwarrust::graphwar_shot_calculator::GraphwarShotCalculator>::calculate_shot_results
+0x82960	0x32634	<graphwarrust::graphwar_soldier_manager::GraphwarSoldierManager>::get_soldiers_from_owner
+0x829c0	0x32690	<graphwarrust::graphwar_soldier_manager::GraphwarSoldierManager>::new
+0x7a4a0	0x2ff0c	<graphwarrust::graphwar_soldier_manager::GraphwarSoldierManager>::subscribe_to_events_event_handler::{closure#0}
+0x7a690	0x3010c	<graphwarrust::graphwar_soldier_manager::GraphwarSoldierManager>::subscribe_to_events_event_handler::{closure#1}
+0x1089c0	0xaa97c	<graphwarrust::graphwar_stream_buffer::GraphwarStreamBuffer>::read_event
+0x108bb0	0xaab78	<graphwarrust::graphwar_stream_buffer::GraphwarStreamBuffer>::write_event
+0x17e210	—	<graphwarrust::graphwar_target_manager::GraphwarTargetManager>::handle_entity_removed_event
+0x17e280	0x323f8	<graphwarrust::graphwar_target_manager::GraphwarTargetManager>::new
+0x17e120	—	<graphwarrust::graphwar_target_manager::GraphwarTargetManager>::send_all_info_events
+0x17b0a0	0x2fb98	<graphwarrust::graphwar_target_manager::GraphwarTargetManager>::subscribe_to_events_event_handler::{closure#0}
+0x17b0d0	0x2fda0	<graphwarrust::graphwar_target_manager::GraphwarTargetManager>::subscribe_to_events_event_handler::{closure#1}
+0x2e440	0x146784	<graphwarrust::graphwar_team_manager::GraphwarTeam as serde::de::Deserialize>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::StrRead>>
+0x37b10	0x14ddc4	<graphwarrust::graphwar_team_manager::GraphwarTeamManager>::add_to_team
+0x37e60	0x14e120	<graphwarrust::graphwar_team_manager::GraphwarTeamManager>::get_most_empty_team
+0x383c0	0x14e684	<graphwarrust::graphwar_team_manager::GraphwarTeamManager>::get_team
+0x38230	0x14e4bc	<graphwarrust::graphwar_team_manager::GraphwarTeamManager>::handle_entity_removed_event
+0x38270	0x14e4f8	<graphwarrust::graphwar_team_manager::GraphwarTeamManager>::new
+0x37ca0	0x14df6c	<graphwarrust::graphwar_team_manager::GraphwarTeamManager>::remove_from_team
+0x37ff0	0x14e2b4	<graphwarrust::graphwar_team_manager::GraphwarTeamManager>::send_all_info_events
+0x2f660	0x147adc	<graphwarrust::graphwar_team_manager::GraphwarTeamManager>::subscribe_to_events_event_handler::{closure#0}
+0x2f690	0x147b0c	<graphwarrust::graphwar_team_manager::GraphwarTeamManager>::subscribe_to_events_event_handler::{closure#1}
+—	0x73b10	<graphwarrust::graphwar_texture_loader::GraphwarTextureLoader>::get_face_texture
+—	0x739e8	<graphwarrust::graphwar_texture_loader::GraphwarTextureLoader>::get_hat_texture
+—	0x73c38	<graphwarrust::graphwar_texture_loader::GraphwarTextureLoader>::get_skin_texture
+0x7c530	0x73d60	<graphwarrust::graphwar_texture_loader::GraphwarTextureLoader>::new
+0x17d000	0x83ba8	<graphwarrust::graphwar_tick_handler::GraphwarTickHandler>::get_fractional_tick
+0x17cf20	0x83aa4	<graphwarrust::graphwar_tick_handler::GraphwarTickHandler>::get_time_to_tick
+0x17d100	0x83cc0	<graphwarrust::graphwar_tick_handler::GraphwarTickHandler>::handle_connected_to_server_event
+0x17d160	0x83d30	<graphwarrust::graphwar_tick_handler::GraphwarTickHandler>::new
+0x17b010	0x81ce4	<graphwarrust::graphwar_tick_handler::GraphwarTickHandler>::new::{closure#1}
+0x17d260	0x83e48	<graphwarrust::graphwar_tick_handler::GraphwarTickHandler>::tick
+0x17d380	0x83f8c	<graphwarrust::graphwar_turn_manager::GraphwarTurnData>::get_current_turn_players
+0x17d4a0	0x8408c	<graphwarrust::graphwar_turn_manager::GraphwarTurnData>::get_current_turn_soldiers
+0x193d90	0x9791c	<graphwarrust::graphwar_turn_manager::GraphwarTurnManager>::get_current_turn_players
+0x193eb0	0x97a48	<graphwarrust::graphwar_turn_manager::GraphwarTurnManager>::get_current_turn_soldiers
+0x193b10	0x97660	<graphwarrust::graphwar_turn_manager::GraphwarTurnManager>::get_end_of_turn_tick
+0x1938a0	0x973a4	<graphwarrust::graphwar_turn_manager::GraphwarTurnManager>::get_turn_mode
+0x193fd0	0x97b74	<graphwarrust::graphwar_turn_manager::GraphwarTurnManager>::handle_entity_removed_event
+0x1937e0	0x972e0	<graphwarrust::graphwar_turn_manager::GraphwarTurnManager>::is_on_turn
+0x194170	0x97d04	<graphwarrust::graphwar_turn_manager::GraphwarTurnManager>::new
+0x1942c0	0x97e90	<graphwarrust::graphwar_turn_manager::GraphwarTurnManager>::next_turn
+0x193c10	0x97790	<graphwarrust::graphwar_turn_manager::GraphwarTurnManager>::send_all_info_events
+0x193990	0x974d0	<graphwarrust::graphwar_turn_manager::GraphwarTurnManager>::set_turn_mode
+0x17c3b0	0x82dec	<graphwarrust::graphwar_turn_manager::GraphwarTurnManager>::subscribe_to_events_event_handler::{closure#0}
+0x17c3e0	0x82e18	<graphwarrust::graphwar_turn_manager::GraphwarTurnManager>::subscribe_to_events_event_handler::{closure#1}
+0x17a760	0x80acc	<graphwarrust::graphwar_turn_manager::TurnMode as serde::de::Deserialize>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::StrRead>>
+0xd78e0	0x10d2a0	<graphwarrust::graphwar_video_writer::GraphwarVideoWriter>::add_frame
+0xd7630	0x10d094	<graphwarrust::graphwar_video_writer::GraphwarVideoWriter>::new
+0xd6f80	0x10cb34	<graphwarrust::graphwar_video_writer::GraphwarVideoWriter>::write_video
+0x9b650	0xc3158	<graphwarrust::math_function::FunctionRandomizer>::adjust_tokens
+0x9c550	0xc3ef0	<graphwarrust::math_function::FunctionRandomizer>::create_random_region
+0x9bc80	0xc3680	<graphwarrust::math_function::FunctionRandomizer>::mutate_fine_tune
+0x9b900	0xc33d4	<graphwarrust::math_function::FunctionRandomizer>::mutate_function
+0x8d4e0	0xb6544	<graphwarrust::math_function::MathFunction>::evaluate_recursive
+0x8d3f0	0xb647c	<graphwarrust::math_function::MathFunction>::evaluate_token
+0x8f200	0xb7e28	<graphwarrust::math_function::MathFunction>::new
+0x8d300	0xb637c	<graphwarrust::math_function::MathFunction>::remove_offset
+0x8d730	0xb679c	<graphwarrust::math_function::MathFunction>::simplify_recursive
+0x8dc60	0xb6c34	<graphwarrust::math_function::MathFunction>::to_string_recursive
+0xb2470	0xd10d8	<graphwarrust::obstacle_drawer::ObstacleDrawer>::update
+0x56cb0	0xf8904	<graphwarrust::player_showcase::PlayerShowcase as core::any::Any>::type_id
+0x128c40	0x16b140	<graphwarrust::player_showcase::PlayerShowcase as godot_core::gen::classes::control::re_export::IControl>::draw
+0x12a030	0x16bfb8	<graphwarrust::player_showcase::PlayerShowcase as godot_core::gen::classes::control::re_export::IControl>::process
+0x129bb0	0x16bb74	<graphwarrust::player_showcase::PlayerShowcase as godot_core::gen::classes::control::re_export::IControl>::ready
+0x127600	0x169c00	<graphwarrust::player_showcase::PlayerShowcase as godot_core::obj::traits::GodotClass>::class_id
+0x123c10	0x16781c	<graphwarrust::player_showcase::PlayerShowcase as godot_core::obj::traits::UserClass>::__default_virtual_call::virtual_fn
+0x133160	0x173abc	<graphwarrust::player_showcase::PlayerShowcase as godot_core::obj::traits::WithBaseField>::base_mut
+0x127d90	0x16a37c	<graphwarrust::player_showcase::PlayerShowcase as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_constants
+0x127c30	0x16a220	<graphwarrust::player_showcase::PlayerShowcase as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_methods
+0x124110,0x1241b0,0x124250	0x167c9c,0x167d2c,0x167dbc	<graphwarrust::player_showcase::PlayerShowcase as godot_core::obj::traits::cap::ImplementsGodotVirtual>::__virtual_call::virtual_fn
+0x11b1b0	0x15f700	<graphwarrust::player_showcase::PlayerShowcase>::on_text_change
+0x132c50	0x1732b0	<graphwarrust::player_showcase::_::__init::__inner_init::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+0x957b0	0xbdcbc	<graphwarrust::polish_notation_converter::PolishNotationConverter>::reorder_recursive
+0xd8250	0x10da5c	<graphwarrust::server_broker_request_connection::ServerBrokerRequestConnectionClient>::process
+0x6d540	0x20598	<graphwarrust::weak_caller::WeakCaller>::call::<graphwarrust::function_history_recorder::FunctionHistoryRecorder, &graphwarrust::graphwar_event::GraphwarEvent>
+0x6d200	0x20244	<graphwarrust::weak_caller::WeakCaller>::call::<graphwarrust::graphwar_audio_control::GraphwarAudioControl, &graphwarrust::graphwar_event::GraphwarEvent>
+0x6dae0	0x20d58	<graphwarrust::weak_caller::WeakCaller>::call::<graphwarrust::graphwar_client_connection_handler::GraphwarClientConnectionHandler, &graphwarrust::graphwar_event::GraphwarEvent>
+0x6d2d0	0x20360	<graphwarrust::weak_caller::WeakCaller>::call::<graphwarrust::graphwar_color_manager::GraphwarColorManager, &graphwarrust::graphwar_event::GraphwarEvent>
+0x6da10	0x20c3c	<graphwarrust::weak_caller::WeakCaller>::call::<graphwarrust::graphwar_computer_player_manager::GraphwarComputerPlayerManager, &graphwarrust::graphwar_event::GraphwarEvent>
+0x6d3a0	0x2047c	<graphwarrust::weak_caller::WeakCaller>::call::<graphwarrust::graphwar_game_recorder::GraphwarGameRecorder, &graphwarrust::graphwar_event::GraphwarEvent>
+0x6d7b0	0x208ec	<graphwarrust::weak_caller::WeakCaller>::call::<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager, &graphwarrust::graphwar_event::GraphwarEvent>
+0x6cec0	0x1fdd4	<graphwarrust::weak_caller::WeakCaller>::call::<graphwarrust::graphwar_life_manager::GraphwarLifeManager, &graphwarrust::graphwar_event::GraphwarEvent>
+0x6d880	0x20a08	<graphwarrust::weak_caller::WeakCaller>::call::<graphwarrust::graphwar_local_player_manager::GraphwarLocalPlayerManager, &graphwarrust::graphwar_event::GraphwarEvent>
+0x6d610	0x206b4	<graphwarrust::weak_caller::WeakCaller>::call::<graphwarrust::graphwar_obstacle_manager::GraphwarObstacleManager, &graphwarrust::graphwar_event::GraphwarEvent>
+0x6d6e0	0x207d0	<graphwarrust::weak_caller::WeakCaller>::call::<graphwarrust::graphwar_plane_pos_manager::GraphwarPlanePosManager, &graphwarrust::graphwar_event::GraphwarEvent>
+0x6d950	0x20b24	<graphwarrust::weak_caller::WeakCaller>::call::<graphwarrust::graphwar_player_screen_control::GraphwarPlayerScreenControl, &str>
+0x6dbb0	0x20e74	<graphwarrust::weak_caller::WeakCaller>::call::<graphwarrust::graphwar_server_connection_handler::GraphwarServerConnectionHandler, &graphwarrust::graphwar_event::GraphwarEvent>
+0x6d470	—	<graphwarrust::weak_caller::WeakCaller>::call::<graphwarrust::graphwar_target_manager::GraphwarTargetManager, &graphwarrust::graphwar_event::GraphwarEvent>
+0x6cf90	0x1fef0	<graphwarrust::weak_caller::WeakCaller>::call::<graphwarrust::graphwar_team_manager::GraphwarTeamManager, &graphwarrust::graphwar_event::GraphwarEvent>
+0x6d060	0x2000c	<graphwarrust::weak_caller::WeakCaller>::call::<graphwarrust::graphwar_tick_handler::GraphwarTickHandler, &graphwarrust::graphwar_event::GraphwarEvent>
+0x6d130	0x20128	<graphwarrust::weak_caller::WeakCaller>::call::<graphwarrust::graphwar_turn_manager::GraphwarTurnManager, &graphwarrust::graphwar_event::GraphwarEvent>
+0x6e220	0x21600	<graphwarrust::weak_caller::WeakCaller>::call_0::<graphwarrust::graphwar_client_connection_handler::GraphwarClientConnectionHandler>
+0x6de20	0x211b8	<graphwarrust::weak_caller::WeakCaller>::call_0::<graphwarrust::graphwar_color_manager::GraphwarColorManager>
+0x6dfb0	0x213d8	<graphwarrust::weak_caller::WeakCaller>::call_0::<graphwarrust::graphwar_effect_manager::GraphwarEffectManager>
+0x6def0	0x212cc	<graphwarrust::weak_caller::WeakCaller>::call_0::<graphwarrust::graphwar_lobby_control::GraphwarLobbyControl>
+0x6dc80	0x20f90	<graphwarrust::weak_caller::WeakCaller>::call_0::<graphwarrust::graphwar_mode_manager::GraphwarModeManager>
+0x6e150	0x214ec	<graphwarrust::weak_caller::WeakCaller>::call_0::<graphwarrust::graphwar_plane_pos_manager::GraphwarPlanePosManager>
+0x6e2f0	0x21714	<graphwarrust::weak_caller::WeakCaller>::call_0::<graphwarrust::graphwar_server_connection_handler::GraphwarServerConnectionHandler>
+0x6e080	—	<graphwarrust::weak_caller::WeakCaller>::call_0::<graphwarrust::graphwar_target_manager::GraphwarTargetManager>
+0x6dd50	0x210a4	<graphwarrust::weak_caller::WeakCaller>::call_0::<graphwarrust::graphwar_turn_manager::GraphwarTurnManager>
+0x121b90,0x121dc0,0x121f60,0x1221d0	0x165b9c,0x165d74,0x165f00,0x1660e0	graphwarrust::axis_drawer::_::__init::__inner_init
+0x148960,0x148b90,0x148d30,0x148fa0	0x125eb0,0x126080,0x126204,0x1263dc	graphwarrust::effect_drawer::_::__init::__inner_init
+0x149130,0x149360,0x149500,0x149770	0x126570,0x126740,0x1268c4,0x126a9c	graphwarrust::entity_drawer::_::__init::__inner_init
+0x1480c0	0x125708	graphwarrust::entity_drawer::_::__init::__inner_init::{closure#0}::ptrcall_fn
+0x148160	0x125798	graphwarrust::entity_drawer::_::__init::__inner_init::{closure#0}::varcall_fn
+0x9f260,0x9f480,0x9f610,0x9f870	0xc66f8,0xc68d0,0xc6a5c,0xc6c3c	graphwarrust::graphwar_ad_switch::_::__init::__inner_init
+0x9e1c0,0x9e340	0xc5870,0xc59b8	graphwarrust::graphwar_ad_switch::_::__init::__inner_init::{closure#0}::ptrcall_fn
+0x9e260,0x9e3e0	0xc5900,0xc5a48	graphwarrust::graphwar_ad_switch::_::__init::__inner_init::{closure#0}::varcall_fn
+0x9eac0,0x9ece0,0x9ee70,0x9f0d0	0xc6020,0xc61f8,0xc6384,0xc6564	graphwarrust::graphwar_button::_::__init::__inner_init
+0x9dd40,0x9dec0,0x9e040	0xc5498,0xc55e0,0xc5728	graphwarrust::graphwar_button::_::__init::__inner_init::{closure#0}::ptrcall_fn
+0x9dde0,0x9df60,0x9e0e0	0xc5528,0xc5670,0xc57b8	graphwarrust::graphwar_button::_::__init::__inner_init::{closure#0}::varcall_fn
+0x9fa00,0x9fc20,0x9fdb0,0xa0010	0xc6dd0,0xc6fa8,0xc7134,0xc7314	graphwarrust::graphwar_function_input::_::__init::__inner_init
+0x9e4c0,0x9e640,0x9e7c0,0x9e940	0xc5b00,0xc5c48,0xc5d90,0xc5ed8	graphwarrust::graphwar_function_input::_::__init::__inner_init::{closure#0}::ptrcall_fn
+0x9e560,0x9e6e0,0x9e860,0x9e9e0	0xc5b90,0xc5cd8,0xc5e20,0xc5f68	graphwarrust::graphwar_function_input::_::__init::__inner_init::{closure#0}::varcall_fn
+0x39830	0x14fa14	graphwarrust::graphwar_game_server::game_server_thread
+0x14a0d0,0x14a300,0x14a4a0,0x14a710	0x1272f0,0x1274c0,0x127644,0x12781c	graphwarrust::graphwar_lan_vbox::_::__init::__inner_init
+0x123300,0x123530,0x1236d0,0x123940	0x167024,0x1671fc,0x167388,0x167568	graphwarrust::graphwar_long_press_animation::_::__init::__inner_init
+0x149900,0x149b30,0x149cd0,0x149f40	0x126c30,0x126e00,0x126f84,0x12715c	graphwarrust::graphwar_plane::_::__init::__inner_init
+0x148230	0x125850	graphwarrust::graphwar_plane::_::__init::__inner_init::{closure#0}::ptrcall_fn
+0x1482d0	0x1258e0	graphwarrust::graphwar_plane::_::__init::__inner_init::{closure#0}::varcall_fn
+0x122b30,0x122d60,0x122f00,0x123170	0x16694c,0x166b24,0x166cb0,0x166e90	graphwarrust::graphwar_root_node::_::__init::__inner_init
+0x121460,0x1215d0,0x121740,0x1218b0,0x121a20	0x16553c,0x165684,0x1657c4,0x16590c,0x165a54	graphwarrust::graphwar_root_node::_::__init::__inner_init::{closure#0}::ptrcall_fn
+0x121500,0x121670,0x1217e0,0x121950,0x121ac0	0x1655cc,0x165710,0x165854,0x16599c,0x165ae4	graphwarrust::graphwar_root_node::_::__init::__inner_init::{closure#0}::varcall_fn
+0x14a8a0,0x14aad0,0x14ac70,0x14aee0	0x1279b0,0x127b80,0x127d04,0x127edc	graphwarrust::graphwar_setup_control::_::__init::__inner_init
+0x1483a0,0x148510,0x148680,0x1487f0	0x125998,0x125ae0,0x125c28,0x125d70	graphwarrust::graphwar_setup_control::_::__init::__inner_init::{closure#0}::ptrcall_fn
+0x148440,0x1485b0,0x148720,0x148890	0x125a28,0x125b70,0x125cb8,0x125dfc	graphwarrust::graphwar_setup_control::_::__init::__inner_init::{closure#0}::varcall_fn
+0x583cf0	0x4c95f0	graphwarrust::graphwar_version::graphwar_version_get_full_version
+0x122360,0x122590,0x122730,0x1229a0	0x166274,0x16644c,0x1665d8,0x1667b8	graphwarrust::player_showcase::_::__init::__inner_init
+0x1212f0	0x1653fc	graphwarrust::player_showcase::_::__init::__inner_init::{closure#0}::ptrcall_fn
+0x121390	0x165488	graphwarrust::player_showcase::_::__init::__inner_init::{closure#0}::varcall_fn

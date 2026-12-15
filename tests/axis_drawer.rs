@@ -289,3 +289,49 @@ fn axis_mode_discriminants_and_predicates() {
     // 越界值按原版行为退化成"画轴 + 粗网格"
     assert_eq!(AxisMode::from_raw(9), AxisMode::EveryFive);
 }
+
+#[test]
+fn canvas_arguments_match_all_four_native_entries() {
+    use gw2_rebuild::axis_drawer::{AxisDrawerCore, AxisDrawerHost};
+    use serde_json::{json, Value};
+
+    #[derive(Default)]
+    struct Canvas(Vec<Value>);
+
+    impl AxisDrawerHost for Canvas {
+        fn draw_set_transform(&mut self, p: Vec2, rotation: f32, scale: Vec2) {
+            self.0.push(json!(["transform", p.x.to_bits(), p.y.to_bits(), rotation.to_bits(),
+                scale.x.to_bits(), scale.y.to_bits()]));
+        }
+
+        fn draw_rect(&mut self, r: Rect2, c: Color, fill: bool, w: f32, aa: bool) {
+            self.0.push(json!(["rect", r.pos.x.to_bits(), r.pos.y.to_bits(),
+                r.size.x.to_bits(), r.size.y.to_bits(), c.r.to_bits(), c.g.to_bits(),
+                c.b.to_bits(), c.a.to_bits(), fill as u8, w.to_bits(), aa as u8]));
+        }
+
+        fn draw_line(&mut self, from: Vec2, to: Vec2, c: Color, w: f32, aa: bool) {
+            self.0.push(json!(["line", from.x.to_bits(), from.y.to_bits(), to.x.to_bits(),
+                to.y.to_bits(), c.r.to_bits(), c.g.to_bits(), c.b.to_bits(), c.a.to_bits(),
+                w.to_bits(), aa as u8]));
+        }
+    }
+
+    let truth = include_str!("../fixtures/axis_drawer_truth.jsonl");
+    assert_eq!(truth.lines().count(), 8);
+    for line in truth.lines() {
+        let case: Value = serde_json::from_str(line).unwrap();
+        let raw: u8 = serde_json::from_value(case["mode"].clone()).unwrap();
+        let [x, y]: [f32; 2] = serde_json::from_value(case["size"].clone()).unwrap();
+        let mut canvas = Canvas::default();
+        let drawer = AxisDrawerCore {
+            axis_mode: AxisMode::from_raw(raw),
+        };
+        drawer.draw(Vec2::new(x, y), &mut canvas);
+        let expected = case["ops"].as_array().unwrap();
+        assert_eq!(canvas.0.len(), expected.len());
+        for (i, (actual, native)) in canvas.0.iter().zip(expected).enumerate() {
+            assert_eq!(actual, native, "mode={raw} size=({x},{y}) op={i}");
+        }
+    }
+}

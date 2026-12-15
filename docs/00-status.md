@@ -41,9 +41,9 @@ python3 tools/function_coverage.py --stats
 | Android `fixtures/denom_outside.tsv`，194 个无项目行号的机器码入口归并为 132 个源码组 | T105 含人工裁决，`real-missing` 为 `0/132`。131 组本模块同名，0 组跨模块同名，1 组分层锚点 | 〔观测〕`verdict` 记录检索结果。按模块、类型、方法归组后，同名检索仍能命中不同类型或自由函数。〔推断〕仅凭 Android 缺项目行号，无法逐一确定 Linux 情况。 |
 | Linux `fixtures/global_triage.tsv`，13,263 个 `.text` 起点 | `423` 条候选，区域推断 191、邻居传播 193、字符串线索 39 | 〔推断〕可能属于游戏逻辑的起点。尚需排除泛型副本、内部切段等，不能据此认定缺少 423 个源码函数。 |
 
-**Android 类型复核**　〔观测〕`subclass` 把 132 组分为 122 组同类型方法、1 组自由函数、1 组分层锚点、8 组待核查。`ours_src` 只指向本模块唯一匹配的定义或人工核验的分层标记，待核查行显示 `—`。同类型同名仍需核对调用关系和行为。原来跨模块误配的构造函数已由双端执行确认，见 [C-22](CONFLICTS.md)。
+**Android 类型复核**　〔观测〕`subclass` 把 132 组分为 123 组同类型方法、1 组自由函数、1 组分层锚点、7 组待核查。`ours_src` 只指向本模块唯一匹配的定义或人工核验的分层标记，待核查行显示 `—`。同类型同名仍需核对调用关系和行为。原来跨模块误配的构造函数已由双端执行确认，见 [C-22](CONFLICTS.md)。
 
-Linux 全局表的 `implemented = 476` 由 426 条 F1、48 个 `entry:no-loc` 和 2 个 `entry:split-loc` 组成。后两类记录独立入口，后者的行号在另一个切段里。它们不进 F1，也不能与 Android 的源码组数相加。对照[关卡入口核算](06-verification.md#56-安卓源码组归属与关卡预览表)。可用 `python3 tools/check_status.py` 从台账复核。
+Linux 全局表的 `implemented = 477` 由 426 条 F1、49 个 `entry:no-loc` 和 2 个 `entry:split-loc` 组成。后两类记录独立入口，后者的行号在另一个切段里。它们不进 F1，也不能与 Android 的源码组数相加。对照[关卡入口核算](06-verification.md#56-安卓源码组归属与关卡预览表)和[绘制回调](06-verification.md#57-四份坐标轴实现)。可用 `python3 tools/check_status.py` 从台账复核。
 
 #### 指认与调用证据
 
@@ -144,7 +144,7 @@ python3 tools/bit_exact_attrib.py --json c.jsonl --axis batch_conv --check-basel
 | 527 之外的 12,736 个起点 | 包含独立入口、重复分段和其他库代码。项目行号可能只出现在另一个分段，身份与边界须结合调用和符号逐一确认。 | [02-module-map.md](02-module-map.md) |
 | 官方远程服务端（撮合 / Broker）逻辑 | 不在客户端二进制内（注：玩家「段位」并非远程服务端算法，已逐位证实由本地 `GraphwarLocalPlayerManager::handle_player_info` `0x51a408..0x51a451` 调 `0x418170` 读 `user://campaign.save` 发出 `RankRequest`(66) = `Some(level.unwrap_or(0))`，服务端 `0x3dee00` 仅校验归属后广播 `RankInfo`(67)，`GraphwarSetupControl::update_rank` `0x4c2140` 渲染 `res://ranks/rank_<n>.svg`）。 | [09-network.md](09-network.md)、[10-campaign.md](10-campaign.md) |
 | 美术 `.svg` / `.ttf` 原始工程文件 | `.pck` 内仅含导出产物（167 `.ctex`、7 `.fontdata` 等；Windows 侧可从 `FontFile.data` 提取两份 TTF 字节）。 | [17-resources.md](17-resources.md)、[19-android.md](19-android.md) |
-| 跨平台真机完整运行验证 | 数值核心已跨架构验证（175 组中 168 组逐位相等，7 组仅差 NaN 符号位）；Windows/Android 真机完整流程尚未全部验收。 | [19-android.md](19-android.md) |
+| 跨平台真机完整运行验证 | 数值核心已跨架构验证（175 组中 168 组逐位相等，7 组仅差 NaN 符号位）；Windows/Android 真机完整流程尚未全部验收。macOS 已核对两种架构的符号和部分函数，未在 macOS 上运行整端。 | [19-android.md](19-android.md) |
 
 ## 6. 交付侧剩余工作
 

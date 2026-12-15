@@ -1481,15 +1481,15 @@ cargo test --offline --test graphwar_lobby_control --test lobby_replay_control_t
 
 - `0x44486c` 对应 `EffectData::new`。旧落点是 `Vec2D::new`，新落点为生成粒子的固有方法。Linux 入口 `0x4ea690` 的证据见 `tests/effect_drawer_truth.rs`。
 - `GraphwarFunctionInput::insert_text_at_caret` 和 `move_caret_end` 有同类型同名的 trait 转发方法。按原符号选择固有方法。反过来，`GraphwarButton::process` 对应 `IButton` 的实现。
-- 关卡表的两个入口按下节补回后，122 组方法包括 111 组固有方法、8 组 trait 方法和 3 组另有人工锚点的 `GraphwarEvent` 方法。另有 1 组自由函数、1 组分层锚点和 8 组待核查。`real-missing = 0/132` 只说明 T105 含人工裁决的检索均有命中。
+- 在 `5fe1762` 补回关卡表的两个入口后，122 组方法包括 111 组固有方法、8 组 trait 方法和 3 组另有人工锚点的 `GraphwarEvent` 方法。另有 1 组自由函数、1 组分层锚点和 8 组待核查。`real-missing = 0/132` 只说明 T105 含人工裁决的检索均有命中。
 
-〔未知〕以下 8 组尚未确认原版方法边界和实际调用是否一致。七组在同模块可见同名自由函数，绘制的一组另有桥接。均不直接判为缺实现。
+〔未知〕在 `5fe1762`，以下 8 组尚未确认原版方法边界和实际调用是否一致。七组在同模块可见同名自由函数，绘制的一组另有桥接。均不直接判为缺实现。
 
 | Android 入口 | 源码组 | 待查边界 |
 |---|---|---|
 | `0x3ab19c`、`0x3ab2bc` | `GraphwarRootNode` 的 `print_help_and_exit_if_requested`、`user_args` | 启动参数与退出路径 |
 | `0x3deec8`、`0x3df07c` | `GraphwarPlayScreenControl` 的 `append_debug_text`、`append_function_entry` | 面板写入与辅助函数 |
-| `0x43b400` | `AxisDrawer` 的 `IControl::draw` | `AxisDrawerCore` 与 `_scaffold/gdext_mod.rs` 里的节点回调 |
+| `0x43b400` | `AxisDrawer` 的 `IControl::draw` | `AxisDrawerCore` 与 `_scaffold/gdext_mod.rs` 里的节点回调，后续见 §57 |
 | `0x450020` | `GraphwarPlayerScreenControl::update_buttons_background_in_vbox` | 自由函数与 `LivePlayerScreenControl` 的节点操作 |
 | `0x4afef0` | `GraphwarComputerPlayerManager::computer_function_thread` | 线程入口与计算循环 |
 | `0x4ca8b4` | `GraphwarCrashReporter::resolve_default_address` | 地址解析与调用者 |
@@ -1512,4 +1512,20 @@ python3 tools/function_coverage.py --stats
 python3 tools/check_status.py
 cargo test --offline --test denom_rest_p4 --test campaign_control_truth --test campaign_data
 bash client/run.sh selftest
+```
+
+## 57. 四份坐标轴实现
+
+〔观测〕`AxisDrawer` 的 `IControl::draw` 在 Linux 为 `0x4e05b0..0x4e0c18`，Android 为 `0x43b400`，macOS x86_64 和 arm64 分别为 `0x128650`、`0x16ab6c`。后两者取自[双架构库](19-android.md#6-itchio-发行包与-macos-符号)的具名符号。`tools/axis_drawer_oracle.py` 用 Unicorn 分别执行四份机器码，在绑定层接管借用、转换和释放，注入控件尺寸，记录画布操作。未启动 macOS 应用。
+
+〔逐位〕四份代码对 [8 组输入](../fixtures/axis_drawer_truth.jsonl) 的变换、矩形和线段序列一致，逐个比较坐标、宽度、颜色的 f32 位串及布尔标志。在 `1702 × 914` 下，常规档 `0/1/2/3` 依次画 `0/2/20/102` 条线。额外注入的字节 `4/255` 均画 20 条，未发现游戏提供这两档设置。另测第一档主轴的小数尺寸 `781.25 × 612.5` 和关闭网格的零尺寸。后者纵向缩放为负零，`0.0 - unit` 在此会得到正零，已改成 `-unit`。
+
+〔观测〕节点从 `_scaffold/gdext_mod.rs` 移到 `axis_drawer.rs`，与 Rust 对拍共用逐条发出图元的路径。`client/tools/plane_on_screen_check.gd` 通过棋盘切换六种输入并跨帧观察实际回调中的画线次数。计数测试用于检查接线，未验证 GPU 光栅化。
+
+〔观测〕对照 `5fe1762`，仅 `0x4e05b0` 从 `na:gdext-glue` 改为 `entry:no-loc`。全局 477 个实现入口含 426 条 F1、49 个无位置入口及 2 个拆段入口。§56 的 Android 待查项由 8 组降到 7 组。其余 123 组同类型方法包括 111 组固有方法、9 组 trait 方法、3 组人工锚点。另有 1 组自由函数和 1 组分层锚点。
+
+```bash
+.reference/venv/bin/python tools/axis_drawer_oracle.py --check
+cargo test --offline --test axis_drawer
+.reference/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --path client --script res://tools/plane_on_screen_check.gd
 ```

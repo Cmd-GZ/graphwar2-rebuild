@@ -1,16 +1,7 @@
 //! **不是原版的东西**：用**官方 gdext**（`godot` crate 0.5）重写的 GDExtension 绑定层。
 //!
-//! # 为什么会有这一份
-//!
-//! 原版 `libgraphwarrust.so` **自己就是 gdext 编出来的**：`.rodata` 里能找到
-//! `/home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/registry/class.rs`
-//! 这条路，所以 `IControl` / `GodotClass` / `ImplementsGodotVirtual` 这些都是 gdext 宏产物
-//! （`docs/18-build.md` §10.1）。而我们现在那 576 行手写绑定（`gdext.rs` +
-//! `gdext_class.rs` + `axis_drawer_class.rs` + `capi.rs`）只是**等价物**，不是原版形态。
-//!
-//! 本文件是"绑定层换回官方 gdext"这条路的最小可用骨架：类名、方法名、返回契约
-//! **与手写层逐字一致**，所以 `client/` 一行都不用改
-//! （`client/src/core/core_bridge.gd` 走的还是 `ClassDB.instantiate("GW2Rebuild")`）。
+//! 战役、棋盘等控制器由相应的原版模块实现。这里保留扩展入口、
+//! GW2Rebuild 诊断接口。AxisDrawer 自检方法见 axis_drawer_diagnostics.rs。
 //!
 //! # 怎么打开
 //!
@@ -18,7 +9,7 @@
 //! cargo build --release --features gdext-bindings
 //! ```
 //!
-//! 默认**关闭**：关闭时本 crate 仍然零依赖，`gdext_mod` 整个模块不参与编译。
+//! 默认**关闭**，`gdext_mod` 整个模块不参与编译。
 //! 打开后手写入口 `_scaffold::gdext` 被 `#[cfg(not(feature = "gdext-bindings"))]` 关掉，
 //! 因为两份入口都导出符号 `gdext_rust_init`，一个 `.so` 里只能有一个。
 //!
@@ -29,16 +20,13 @@
 //! 结果整形复用同一组 `*_pairs()`。本文件只做 **Godot 类型 ↔ Rust 类型** 的搬运，
 //! 与手写 FFI 层搬的是同一批数。
 
-use godot::classes::{Control, IControl, IRefCounted, RefCounted};
+use godot::classes::{IRefCounted, RefCounted};
 use godot::prelude::*;
 
-use crate::axis_drawer::{self, AxisMode, Primitive};
 
 // T72 归一：本文件原来有一份与 `api.rs` 逐字符相同的 `triples`（台账 C 档）。
 // 入参形状检查只该有一处 ⇒ 直接用 `api::triples`。
 use super::api::{self, hit_result_pairs, obstacle_pairs, result_pairs, triples, ApiValue};
-// T72 归一：`line_primitive_count` 的规则本体在 `axis_drawer_class`（与本文件原来那份同规则）。
-use super::axis_drawer_class::line_primitive_count;
 
 // ---------------------------------------------------------------------------
 // 1. 类型搬运（Rust 域 → Godot 域）
@@ -214,159 +202,7 @@ fn bad_hit(code: &'static str) -> api::HitOutcome {
 }
 
 // ---------------------------------------------------------------------------
-// 3. `AxisDrawer`：真节点类（父类 `Control`），带 `_draw` 虚方法
-// ---------------------------------------------------------------------------
-//
-// 手写层（`axis_drawer_class.rs`，800 行）只注册了类 + 属性 + 4 个方法，
-// **虚方法表一个都没接**——它不会画。这里换成 gdext 之后 `_draw` 只是一段
-// 普通的方法覆写，虚方法派发由 gdext 的 `get_virtual_func` 表接管。
-//
-// 画什么仍然只有一份：`crate::axis_drawer::{AxisMode, axis_primitives}`（`AxisDrawer::draw`
-// = vaddr 0x4e05b0 的图元级复原，`docs/16` §18）。本类只负责把 `Primitive` 翻译成
-// `CanvasItem::draw_*` 调用。
-
-/// 坐标轴 / 网格节点。
-///
-/// | 成员 | 类型 | 与手写层的对应 |
-/// |---|---|---|
-/// | 属性 `axis_mode` | `int` | 同名属性（`u8` 判别值收窄成 `i32` 存，见 [`clamp_mode`]） |
-/// | `set_axis_mode` / `get_axis_mode` | 方法 | 同名方法（`#[export]` 自动生成的属性读写器） |
-/// | `axis_line_count` | `() -> int` | 同名方法：跑 `axis_primitives` 数 `Line` 条数 |
-/// | `axis_line_count_formula` | `() -> int` | 同名方法：闭式公式 `line_count` |
-/// | `draw_call_count` / `drawn_line_total` | `() -> int` | **新增**：`_draw` 真被引擎调了几次、画了几条线 |
-///
-/// 最后两个是 gdext 才有的观测点：手写层没有虚方法表，也就没有"_draw 被调过"这件事。
-#[derive(GodotClass)]
-#[class(base = Control)]
-pub struct AxisDrawer {
-    base: Base<Control>,
-    /// `self + 0x18` 那个 `u8` 判别值的宿主（越界值按原版分支处理，见 [`AxisMode::from_raw`]）。
-    #[export]
-    axis_mode: i32,
-    /// `_draw` 被引擎调用过几次。
-    draw_call_count: i64,
-    /// 最近一次 `_draw` 里发出的 `draw_line` 条数（累加到 `drawn_line_total`）。
-    drawn_line_total: i64,
-}
-
-/// 棋盘尺寸（`BOARD_RECT.size`）：只影响 `axis_primitives` 里的像素换算，
-/// **不影响线的条数**，所以没有 `Control::get_size` 也能数线。
-// T72 归一：`BOARD_SIZE` 不再在这里定义 —— 它随 `line_primitive_count` 一起收进
-// `_scaffold/axis_drawer_class.rs`（`graphwar_plane::BOARD_RECT` 的宽高 50 × 30），
-// 两个入口层共用那一份。
-
-/// 把任意 `i32` 收成判别值 `u8`：负数当 0，大于 255 当 255。
-///
-/// 与 `axis_drawer_class.rs::clamp_mode` **同一条规则**（原版判别值是 `u8` 且只比较
-/// `==3` / `>=2` / `!=0`，所以收窄后语义不变；越界值在原版里**有行为**，不能拒绝）。
-/// `#[func]` 收到的 `i32` → 模式判别值。**薄转发**（T72 归一，台账 C 档 `clamp_mode`）：
-/// 规则本体在 [`super::axis_drawer_class::clamp_mode`]（i64 版，C ABI 从 `variant` 取的就是 i64）。
-/// `i32 → i64` 无损，`clamp(0, 255)` 的结果与原来那份按 `i32` 收窄的实现**逐值相同**。
-fn clamp_mode(value: i32) -> u8 {
-    super::axis_drawer_class::clamp_mode(value as i64)
-}
-
-/// 某判别值下 `draw_line` 的条数（跑 `axis_primitives` 数 `Line`）。
-
-
-/// `axis_drawer::Vec2` → Godot `Vector2`。
-fn vec2_of(v: axis_drawer::Vec2) -> Vector2 {
-    Vector2::new(v.x, v.y)
-}
-
-/// `axis_drawer::Color` → Godot `Color`。
-fn color_of(c: axis_drawer::Color) -> Color {
-    Color::from_rgba(c.r, c.g, c.b, c.a)
-}
-
-#[godot_api]
-impl IControl for AxisDrawer {
-    fn init(base: Base<Control>) -> Self {
-        Self {
-            base,
-            axis_mode: AxisMode::NoAxis as i32,
-            draw_call_count: 0,
-            drawn_line_total: 0,
-        }
-    }
-
-    /// `_draw`（原版 `AxisDrawer::draw` = vaddr `0x4e05b0`）：`draw_set_transform` 一次、
-    /// `draw_rect` 一次、`draw_line` 0/2/20/102 次，顺序与二进制一致。
-    fn draw(&mut self) {
-        self.draw_call_count += 1;
-        let lines = line_primitive_count(clamp_mode(self.axis_mode)) as i64;
-        self.drawn_line_total += lines;
-
-        // 原版用的是 `Control::get_size()`（`0x4e1743` 附近的 `divss`，除数 50）。
-        let size = self.base().get_size();
-        let primitives = axis_drawer::axis_primitives(
-            AxisMode::from_raw(clamp_mode(self.axis_mode)),
-            axis_drawer::Vec2::new(size.x, size.y),
-        );
-
-        let mut base = self.base_mut();
-        for prim in &primitives {
-            match *prim {
-                Primitive::SetTransform { position, rotation, scale } => {
-                    // Godot 4 的三个参数里后两个有默认值 ⇒ gdext 生成
-                    // `draw_set_transform(pos)` + `draw_set_transform_ex(pos).rotation(..).scale(..)`
-                    // 的 builder（`godot-codegen/src/generator/default_parameters.rs`）。
-                    base.draw_set_transform_ex(vec2_of(position))
-                        .rotation(rotation)
-                        .scale(vec2_of(scale))
-                        .done();
-                }
-                Primitive::Rect { rect, color, filled, width, antialiased } => {
-                    base.draw_rect_ex(
-                        Rect2::new(vec2_of(rect.pos), vec2_of(rect.size)),
-                        color_of(color),
-                    )
-                    .filled(filled)
-                    .width(width)
-                    .antialiased(antialiased)
-                    .done();
-                }
-                Primitive::Line { from, to, color, width, antialiased } => {
-                    base.draw_line_ex(vec2_of(from), vec2_of(to), color_of(color))
-                        .width(width)
-                        .antialiased(antialiased)
-                        .done();
-                }
-            }
-        }
-        // `draw_string` 一次都没有 —— 原版这个类不画文字（`docs/16` §18）。
-    }
-}
-
-#[godot_api]
-impl AxisDrawer {
-    /// 枚举法数线：跑一遍 `axis_primitives`（与 `_draw` 用的是同一个函数）。
-    #[func]
-    fn axis_line_count(&self) -> i64 {
-        line_primitive_count(clamp_mode(self.axis_mode)) as i64
-    }
-
-    /// 公式法数线：`axis_drawer::line_count`（闭式公式，用来对拍枚举法）。
-    #[func]
-    fn axis_line_count_formula(&self) -> i64 {
-        axis_drawer::line_count(AxisMode::from_raw(clamp_mode(self.axis_mode))) as i64
-    }
-
-    /// `_draw` 被引擎调用过几次。
-    #[func]
-    fn draw_call_count(&self) -> i64 {
-        self.draw_call_count
-    }
-
-    /// 累计发出了多少条 `draw_line`。
-    #[func]
-    fn drawn_line_total(&self) -> i64 {
-        self.drawn_line_total
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 4. 入口
+// 3. 入口
 // ---------------------------------------------------------------------------
 //
 // 只写这几行就够 —— `gdext_rust_init` / 类注册 / 虚方法表 / 属性 / 方法的样板
@@ -390,12 +226,14 @@ unsafe impl ExtensionLibrary for Gw2RebuildExtension {
 }
 
 // ---------------------------------------------------------------------------
-// 5. 单测（**不碰引擎**：只测纯逻辑与契约键名）
+// 4. 单测（**不碰引擎**：只测纯逻辑与契约键名）
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::_scaffold::axis_drawer_class::{clamp_mode, line_primitive_count};
+    use crate::axis_drawer::{self, AxisMode};
     use crate::_scaffold::api::{HIT_KEYS, OBSTACLE_KEYS, RESULT_KEYS};
 
     /// 判别值收窄：与 `axis_drawer_class.rs` 的同名规则一致（负数→0，>255→255）。

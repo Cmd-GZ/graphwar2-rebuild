@@ -46,7 +46,7 @@
 | [161-manager-gaps.md](161-manager-gaps.md) | `GraphwarGameClient` 22 个管理器槽位的接线状态、订阅/发布指令证据与剩余缺口 |
 | [17-resources.md](17-resources.md) | `Graphwar.pck` v4 解包规范、资源组成与音频映射/播放链路 |
 | [18-build.md](18-build.md) | GDExtension 构建流程、Godot 4.7.2 加载验证与环境配置 |
-| [19-android.md](19-android.md) | 跨平台构建与分析（Android arm64 与 Windows x86-64）：平台差异、广告/内购与跨架构数值对拍 |
+| [19-android.md](19-android.md) | Linux、Android、Windows 和 macOS 的发行包、广告与内购、跨架构对拍、Mach-O 符号索引 |
 | [20-source-recovery.md](20-source-recovery.md) | 从 `.pck` 回收原始 `.gd`/`.tscn`/`.tres` 文件的方法与 `.gdc` 字节码分析 |
 | [149-coverage-matrix.md](149-coverage-matrix.md) | 自动生成的模块级覆盖率矩阵（由 `tools/coverage_matrix.py` 维护，勿手动编辑） |
 | [21-guide-manual.md](21-guide-manual.md) | 攻略手册元文档：证据溯源、覆盖边界与 GW1/GW2 机制对账 |

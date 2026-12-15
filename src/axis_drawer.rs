@@ -1,7 +1,7 @@
 //! `axis_drawer.rs` — 原版坐标轴 / 网格绘制（`AxisDrawer::draw`）的**图元级**复原。
 //!
-//! 复原对象：`AxisDrawer::draw` = **x86 vaddr `0x4e05b0`**（体 `0x4e05b0..=0x4e0c1f`，
-//! 长 `0x670`；`0x4e0c20` 起是下一个函数）。
+//! 复原对象：`AxisDrawer::draw` = **x86 vaddr `0x4e05b0`**（FDE `0x4e05b0..0x4e0c18`，
+//! 到下一函数 `0x4e0c20` 间距 `0x670`，含 8 字节填充）。
 //!
 //! # 这个函数是怎么钉死的（三条独立证据）
 //!
@@ -36,7 +36,7 @@
 
 /// `AxisDrawer::draw` 的 x86-64 虚地址（`objdump` 口径）。Ghidra/REA 地址 = `0x5e05b0`。
 pub const DRAW_VADDR: u64 = 0x4e05b0;
-/// 函数体长度（下一个函数 `0x4e0c20` 起）。
+/// 到下一函数 `0x4e0c20` 的间距，含对齐填充。
 pub const DRAW_LEN: u64 = 0x670;
 /// 同一个函数在 arm64 2.0.60 里的地址（`.symtab` 有名字，见模块文档）。
 pub const DRAW_ARM64_VADDR: u64 = 0x43b400;
@@ -217,10 +217,8 @@ impl AxisMode {
         AxisMode::EveryUnit,
     ];
 
-    /// 判别值 → 变体。**推断**：越界判别值（u8 只可能是 4..=255）在原版里
-    /// 会一路落到"`!= 0` 的轴分支"（因为三个判断是 `==3` / `>=2` / `!=0`），
-    /// 也就是**画两条轴但不画网格**。这里用 `None` 表达"不是已知变体"，
-    /// 由调用方决定怎么处理；[`axis_primitives`] 按原版行为处理越界值。
+    /// 仅接受四种已知枚举值。绘制时按 [`Self::from_raw`] 保留越界分支，
+    /// 例如原版传 4 或 255 均为 20 条线（四个入口的调用记录见 axis_drawer_truth.jsonl）。
     pub fn from_discriminant(v: u8) -> Option<AxisMode> {
         AxisMode::ALL.iter().copied().find(|m| *m as u8 == v)
     }
@@ -240,7 +238,7 @@ impl AxisMode {
         (self as u8) != 0
     }
 
-    /// 从 u8 还原并按原版行为绘制（越界值 = 画轴、不画网格）。
+    /// 从 u8 还原并按原版行为绘制（越界值画粗网格及主轴）。
     pub fn from_raw(v: u8) -> AxisMode {
         match AxisMode::from_discriminant(v) {
             Some(m) => m,
@@ -271,18 +269,24 @@ pub fn unit_px(size: Vec2) -> f32 {
 ///    + 水平 `y = -10..=15` 6 条（= 20 条）——`>= EveryFive`
 /// 5. 主轴：`x=0` 竖线 + `y=0` 横线——`!= NoAxis`
 pub fn axis_primitives(mode: AxisMode, size: Vec2) -> Vec<Primitive> {
+    let mut out = Vec::with_capacity(2 + line_count(mode));
+    emit_primitives(mode, size, |primitive| out.push(primitive));
+    out
+}
+
+// 原版在循环内直接向 CanvasItem 发出调用。仅静态查询需要物化 Vec。
+fn emit_primitives(mode: AxisMode, size: Vec2, mut emit: impl FnMut(Primitive)) {
     let unit = unit_px(size);
-    let mut out = Vec::new();
 
     // ① 变换：原点搬到画布中心；scale = (W/50, -W/50) ⇒ 棋盘坐标直接当世界坐标用。
-    out.push(Primitive::SetTransform {
+    emit(Primitive::SetTransform {
         position: Vec2::new(size.x * HALF, size.y * HALF),
         rotation: ROTATION,
-        scale: Vec2::new(unit, Y_FLIP - unit),
+        scale: Vec2::new(unit, -unit),
     });
 
     // ② 白底。
-    out.push(Primitive::Rect {
+    emit(Primitive::Rect {
         rect: BOARD_RECT,
         color: BOARD_COLOR,
         filled: true,
@@ -294,12 +298,12 @@ pub fn axis_primitives(mode: AxisMode, size: Vec2) -> Vec<Primitive> {
     if mode.draws_minor_grid() {
         let mut x = X_MIN as i32;
         while x <= X_MAX as i32 {
-            out.push(vline(x as f32, MINOR_COLOR, GRID_WIDTH));
+            emit(vline(x as f32, MINOR_COLOR, GRID_WIDTH));
             x += MINOR_STEP;
         }
         let mut y = Y_MIN as i32;
         while y <= Y_MAX as i32 {
-            out.push(hline(y as f32, MINOR_COLOR, GRID_WIDTH));
+            emit(hline(y as f32, MINOR_COLOR, GRID_WIDTH));
             y += MINOR_STEP;
         }
     }
@@ -307,16 +311,16 @@ pub fn axis_primitives(mode: AxisMode, size: Vec2) -> Vec<Primitive> {
     // ④ 粗网格。原版把**左边界**和**下边界**单独画一次（`0x4e089f`、`0x4e09c6`），
     //    循环起点是 -20 / -10（`mov $0xffffffe8` / `mov $0xfffffff2`，再 `lea ebx,[rax+4]`）。
     if mode.draws_major_grid() {
-        out.push(vline(X_MIN, MAJOR_COLOR, GRID_WIDTH)); // 0x4e089f
+        emit(vline(X_MIN, MAJOR_COLOR, GRID_WIDTH)); // 0x4e089f
         let mut x = X_MIN as i32 + MAJOR_STEP;
         while x <= X_MAX as i32 {
-            out.push(vline(x as f32, MAJOR_COLOR, GRID_WIDTH));
+            emit(vline(x as f32, MAJOR_COLOR, GRID_WIDTH));
             x += MAJOR_STEP;
         }
-        out.push(hline(Y_MIN, MAJOR_COLOR, GRID_WIDTH)); // 0x4e09c6
+        emit(hline(Y_MIN, MAJOR_COLOR, GRID_WIDTH)); // 0x4e09c6
         let mut y = Y_MIN as i32 + MAJOR_STEP;
         while y <= Y_MAX as i32 {
-            out.push(hline(y as f32, MAJOR_COLOR, GRID_WIDTH));
+            emit(hline(y as f32, MAJOR_COLOR, GRID_WIDTH));
             y += MAJOR_STEP;
         }
     }
@@ -324,7 +328,7 @@ pub fn axis_primitives(mode: AxisMode, size: Vec2) -> Vec<Primitive> {
     // ⑤ 两条主轴，线更粗、色更深。
     if mode.draws_main_axis() {
         // 纵轴 x=0：`xmm1=-15, xmm3=+15, xmm0=xmm2=0` @ 0x4e0ada..0x4e0b02
-        out.push(Primitive::Line {
+        emit(Primitive::Line {
             from: Vec2::new(0.0, Y_MIN),
             to: Vec2::new(0.0, Y_MAX),
             color: AXIS_COLOR,
@@ -332,7 +336,7 @@ pub fn axis_primitives(mode: AxisMode, size: Vec2) -> Vec<Primitive> {
             antialiased: ANTIALIASED,
         });
         // 横轴 y=0：`xmm0=-25, xmm2=+25, xmm1=xmm3=0` @ 0x4e0b3a..0x4e0b62
-        out.push(Primitive::Line {
+        emit(Primitive::Line {
             from: Vec2::new(X_MIN, 0.0),
             to: Vec2::new(X_MAX, 0.0),
             color: AXIS_COLOR,
@@ -340,8 +344,6 @@ pub fn axis_primitives(mode: AxisMode, size: Vec2) -> Vec<Primitive> {
             antialiased: ANTIALIASED,
         });
     }
-
-    out
 }
 
 /// 竖直网格线 `x = x`，`y` 走满 `[Y_MIN, Y_MAX]`（`xmm1 = -15`、`xmm3 = +15`）。
@@ -448,29 +450,27 @@ impl AxisDrawerCore {
 
     /// 执行一次 `AxisDrawer::draw`，按原版顺序向宿主发出全部图元。
     pub fn draw(&self, size: Vec2, host: &mut dyn AxisDrawerHost) {
-        for prim in self.draw_primitives(size) {
-            match prim {
-                Primitive::SetTransform {
-                    position,
-                    rotation,
-                    scale,
-                } => host.draw_set_transform(position, rotation, scale),
-                Primitive::Rect {
-                    rect,
-                    color,
-                    filled,
-                    width,
-                    antialiased,
-                } => host.draw_rect(rect, color, filled, width, antialiased),
-                Primitive::Line {
-                    from,
-                    to,
-                    color,
-                    width,
-                    antialiased,
-                } => host.draw_line(from, to, color, width, antialiased),
-            }
-        }
+        emit_primitives(self.axis_mode, size, |prim| match prim {
+            Primitive::SetTransform {
+                position,
+                rotation,
+                scale,
+            } => host.draw_set_transform(position, rotation, scale),
+            Primitive::Rect {
+                rect,
+                color,
+                filled,
+                width,
+                antialiased,
+            } => host.draw_rect(rect, color, filled, width, antialiased),
+            Primitive::Line {
+                from,
+                to,
+                color,
+                width,
+                antialiased,
+            } => host.draw_line(from, to, color, width, antialiased),
+        });
     }
 }
 
@@ -617,4 +617,88 @@ mod axis_mode_convergence_tests {
     fn axis_mode_default_comes_from_the_canonical_side() {
         assert_eq!(AxisMode::default(), AxisMode::NoAxis);
     }
+}
+
+// 节点类和 IControl 回调归属 axis_drawer。GDScript 诊断方法留在 _scaffold。
+#[cfg(feature = "gdext-bindings")]
+pub use node_class::AxisDrawer;
+
+#[cfg(feature = "gdext-bindings")]
+mod node_class {
+    use super::{AxisDrawerCore, AxisDrawerHost, AxisMode, Color, Rect2, Vec2};
+    use godot::classes::{Control, IControl};
+    use godot::obj::WithBaseField;
+    use godot::prelude::{godot_api, Base, GodotClass, Vector2};
+
+    #[derive(GodotClass)]
+    #[class(base = Control)]
+    pub struct AxisDrawer {
+        base: Base<Control>,
+        #[export]
+        pub(crate) axis_mode: u8,
+        // 仅供客户端自检。累计实际发出的调用，避免为计数再生成一遍图元。
+        draw_call_count: i64,
+        drawn_line_total: i64,
+    }
+
+    #[godot_api]
+    impl IControl for AxisDrawer {
+        fn init(base: Base<Control>) -> Self {
+            Self {
+                base,
+                axis_mode: AxisMode::NoAxis as u8,
+                draw_call_count: 0,
+                drawn_line_total: 0,
+            }
+        }
+
+        /// Linux 0x4e05b0 / Android 0x43b400 / macOS x86_64 0x128650、arm64 0x16ab6c。
+        fn draw(&mut self) {
+            self.draw_call_count += 1;
+            let size = self.base().get_size();
+            let core = AxisDrawerCore {
+                axis_mode: AxisMode::from_raw(self.axis_mode),
+            };
+            core.draw(Vec2::new(size.x, size.y), self);
+        }
+    }
+
+    fn point(p: Vec2) -> Vector2 {
+        Vector2::new(p.x, p.y)
+    }
+
+    fn rgba(c: Color) -> godot::builtin::Color {
+        godot::builtin::Color::from_rgba(c.r, c.g, c.b, c.a)
+    }
+
+    impl AxisDrawerHost for AxisDrawer {
+        fn draw_set_transform(&mut self, position: Vec2, rotation: f32, scale: Vec2) {
+            self.base_mut()
+                .draw_set_transform_ex(point(position))
+                .rotation(rotation)
+                .scale(point(scale))
+                .done();
+        }
+
+        fn draw_rect(&mut self, rect: Rect2, color: Color, filled: bool, width: f32, aa: bool) {
+            let area = godot::builtin::Rect2::new(point(rect.pos), point(rect.size));
+            self.base_mut()
+                .draw_rect_ex(area, rgba(color))
+                .filled(filled)
+                .width(width)
+                .antialiased(aa)
+                .done();
+        }
+
+        fn draw_line(&mut self, from: Vec2, to: Vec2, color: Color, width: f32, aa: bool) {
+            self.base_mut()
+                .draw_line_ex(point(from), point(to), rgba(color))
+                .width(width)
+                .antialiased(aa)
+                .done();
+            self.drawn_line_total += 1;
+        }
+    }
+
+    include!("_scaffold/axis_drawer_diagnostics.rs");
 }
