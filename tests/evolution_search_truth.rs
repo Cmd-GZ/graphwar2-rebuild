@@ -342,7 +342,7 @@ impl Case {
                 .set_function(101, MathFunction::from_tokens(input(initial)));
         }
         for (soldier, team) in [(101, self.flip), (102, !self.flip)] {
-            teams.lock().unwrap().insert(
+            teams.lock().unwrap().teams.insert(
                 soldier,
                 if team {
                     GraphwarTeam::Team2

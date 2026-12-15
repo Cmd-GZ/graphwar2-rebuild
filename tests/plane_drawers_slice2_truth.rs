@@ -1225,11 +1225,12 @@ fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
     assert!(ed.dirty);
 
     // 首次 process_live（dirty=true）：为 3 个存活实体各建 3 个 Sprite2D + 1 个 RichTextLabel
+    let positions = pos_mgr.borrow();
     let pctx = EntityProcessContext {
         size: EntVec2::new(1000.0, 600.0),
         team_overview: 0,
         show_names: true,
-        pos_mgr: &pos_mgr.borrow(),
+        pos_mgr: &positions,
         life: &life,
         graphics: &graphics,
         names: &names,
@@ -1268,7 +1269,7 @@ fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
         size: EntVec2::new(1000.0, 600.0),
         team_overview: 0,
         show_names: true,
-        pos_mgr: &pos_mgr.borrow(),
+        pos_mgr: &positions,
         life: &life,
         graphics: &graphics,
         names: &names,
@@ -1287,7 +1288,7 @@ fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
         size: EntVec2::new(1000.0, 600.0),
         team_overview: 0,
         show_names: true,
-        pos_mgr: &pos_mgr.borrow(),
+        pos_mgr: &positions,
         life: &life,
         graphics: &graphics,
         names: &names,
@@ -1307,7 +1308,7 @@ fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
         size: EntVec2::new(1000.0, 600.0),
         team_overview: 0,
         show_names: true,
-        pos_mgr: &pos_mgr.borrow(),
+        pos_mgr: &positions,
         life: &life,
         graphics: &graphics,
         names: &names,
@@ -1323,7 +1324,7 @@ fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
     let dctx = EntityDrawContext {
         size: EntVec2::new(1000.0, 600.0),
         team_overview: 0,
-        pos_mgr: &pos_mgr.borrow(),
+        pos_mgr: &positions,
         life: &life,
         turns: &turns,
         soldiers: &soldiers,
@@ -1339,9 +1340,12 @@ fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
     assert_eq!(host.arcs.len(), 6, "101 与 201 共 6 段弧");
     assert!(ed.turn_start_tick(101).is_some());
 
+    drop(positions);
     // 移除实体 301：4 个子节点（3 sprite + 1 name label）必须被 queue_free
     let freed_before = host.freed.len();
-    pos_mgr.borrow().handle_entity_removed_event(14, 301).unwrap();
+    pos_mgr.borrow_mut().handle_entity_removed_event(
+        &gw2_rebuild::graphwar_event_queue::QueuedEvent::EntityRemoved { entity_id: 301 },
+    );
     let pctx_rem = EntityProcessContext {
         size: EntVec2::new(1000.0, 600.0),
         team_overview: 0,

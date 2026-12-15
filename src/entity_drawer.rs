@@ -1317,7 +1317,7 @@ use crate::graphwar_life_manager::{
     is_drawable_alive_byte, LifeState, MISSING_STATE,
 };
 use crate::graphwar_plane_pos_manager::{
-    GraphwarPlanePosManager, PlanePos, ENTITY_REMOVED_EVENT_TAG,
+    GraphwarPlanePosManager, PlanePos,
 };
 use crate::graphwar_texture_loader::{GodotTextureLoader, GraphwarTextureLoader, TextureKind};
 use crate::graphwar_game_client::GraphwarGameClient;
@@ -2628,11 +2628,10 @@ impl EntityDrawer {
         let Ok(id) = u32::try_from(id) else {
             return false;
         };
-        let removed = self
-            .pos_manager
-            .borrow()
-            .handle_entity_removed_event(ENTITY_REMOVED_EVENT_TAG, id)
-            .unwrap_or(false);
+        let removed = self.pos_manager.borrow().get_position(id).is_some();
+        self.pos_manager.borrow_mut().handle_entity_removed_event(
+            &crate::graphwar_event_queue::QueuedEvent::EntityRemoved { entity_id: id },
+        );
         if removed {
             self.base_mut().queue_redraw();
         }

@@ -104,8 +104,8 @@ src/graphwar_setup_control.rs:3316	0x4d8a00	graphwar_game_client.rs	GraphwarSetu
 src/graphwar_setup_control.rs:3316	0x4d8d30	graphwar_game_client.rs	GraphwarSetupControl::connect_entry_buttons	fn-once	ChangeTeamButton @ 0x95efd8	fixtures/button_callbacks.tsv	—
 src/graphwar_setup_control.rs:3316	0x4d9270	graphwar_game_client.rs	GraphwarSetupControl::connect_entry_buttons	fn-once	AddSoldierButton @ 0x95f058	fixtures/button_callbacks.tsv	—
 src/graphwar_setup_control.rs:3316	0x4d9370	graphwar_game_client.rs	GraphwarSetupControl::connect_entry_buttons	fn-once	RemovePlayerButton @ 0x95f018	fixtures/button_callbacks.tsv	—
-src/graphwar_soldier_manager.rs:346	0x444fd0	graphwar_soldier_manager.rs	GraphwarSoldierManager::handle_entity_removed_event	retain	0x4556f4 -> retain	tools/soldier_manager_oracle.py	—
-src/graphwar_soldier_manager.rs:346	0x4556d0	graphwar_soldier_manager.rs	GraphwarSoldierManager::handle_entity_removed_event	method	event 14	tools/soldier_manager_oracle.py	—
+src/graphwar_soldier_manager.rs:303	0x444fd0	graphwar_soldier_manager.rs	GraphwarSoldierManager::handle_entity_removed_event	retain	0x4556f4 -> retain	tools/soldier_manager_oracle.py	—
+src/graphwar_soldier_manager.rs:303	0x4556d0	graphwar_soldier_manager.rs	GraphwarSoldierManager::handle_entity_removed_event	method	event 14	tools/soldier_manager_oracle.py	—
 src/weak_caller.rs:15	0x3d10e0	weak_caller.rs	WeakCaller::call	generic	GraphwarPlayerScreenControl, &str	fixtures/weak_specializations.tsv	—
 src/weak_caller.rs:15	0x3d11d0	weak_caller.rs	WeakCaller::call	generic	GraphwarTargetManager, &GraphwarEvent	fixtures/weak_specializations.tsv	—
 src/weak_caller.rs:15	0x3d12c0	weak_caller.rs	WeakCaller::call	generic	GraphwarColorManager, &GraphwarEvent	fixtures/weak_specializations.tsv	—

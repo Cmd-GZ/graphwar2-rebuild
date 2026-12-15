@@ -8,7 +8,7 @@ use gw2_rebuild::graphwar_function_manager::GraphwarFunctionData;
 use gw2_rebuild::graphwar_life_manager::{GraphwarLifeData, Status};
 use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosData;
 use gw2_rebuild::graphwar_shot_calculator::{GraphwarShotCalculator, GraphwarShotResult};
-use gw2_rebuild::graphwar_team_manager::GraphwarTeam;
+use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamData};
 use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnData, TurnHolder, TurnMode};
 use gw2_rebuild::math_function::MathFunction;
 use gw2_rebuild::{Function, Token};
@@ -133,7 +133,7 @@ impl Case {
         let life = Arc::new(Mutex::new(life));
         let turn = Arc::new(Mutex::new(turn));
         let functions = Arc::new(Mutex::new(functions));
-        let teams = Arc::new(Mutex::new(teams));
+        let teams = Arc::new(Mutex::new(GraphwarTeamData { teams }));
 
         let mut ai = GraphwarFunctionEvolutionator::new(
             mask,
@@ -163,7 +163,7 @@ impl Case {
         pos.lock().unwrap().positions.clear();
         turn.lock().unwrap().players.clear();
         life.lock().unwrap().alive.clear();
-        teams.lock().unwrap().clear();
+        teams.lock().unwrap().teams.clear();
         functions.lock().unwrap().clear_functions();
         if let Some(want) = &self.evaluation {
             let prepared = MathFunction::from_tokens(tokens);

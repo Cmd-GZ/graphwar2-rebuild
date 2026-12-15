@@ -15,7 +15,7 @@
 
 use gw2_rebuild::events;
 
-use gw2_rebuild::graphwar_event_handler;
+use gw2_rebuild::graphwar_event_queue::QueuedEvent;
 use gw2_rebuild::graphwar_player_manager;
 
 use graphwar_player_manager::*;
@@ -28,13 +28,12 @@ use graphwar_player_manager::*;
 fn four_methods_not_three() {
     // 四个方法都在这里被点名（编译期即证明它们存在）。
     let mut m = GraphwarPlayerManager::default();
-    let e = m.add_player(1, 2);
-    let all = m.send_all_info_events();
-    assert_eq!(all.len(), 1);
-    let casc = m.handle_entity_removed_event(1);
-    assert_eq!(e.player_id, 1);
-    assert_eq!(m.send_all_info_events().len(), 0, "删完再广播就是 0 条");
-    assert_eq!(casc, Some(ConnectionRemoved { connection_id: 2 }));
+    m.add_player(1, 2);
+    m.send_all_info_events();
+    assert_eq!(m.take_outbox(), [events::Event::PlayerInfo; 2]);
+    m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 1 });
+    m.send_all_info_events();
+    assert_eq!(m.take_outbox(), [events::Event::ConnectionRemoved]);
 }
 
 /// 两条订阅，处理方法分别是"全量重播"与"删实体"。
@@ -66,12 +65,10 @@ fn player_info_is_two_u32() {
 #[test]
 fn add_player_writes_the_table() {
     let mut m = GraphwarPlayerManager::default();
-    let e = m.add_player(7, 100);
-    assert_eq!((e.player_id, e.connection_id), (7, 100));
+    m.add_player(7, 100);
     assert_eq!(m.connection_of(7), Some(100));
-
-    let all = m.send_all_info_events();
-    assert_eq!(all, vec![PlayerInfo { player_id: 7, connection_id: 100 }]);
+    m.send_all_info_events();
+    assert_eq!(m.take_outbox(), [events::Event::PlayerInfo; 2]);
 }
 
 /// 级联：**该连接的最后一个人**被删掉时才发 `ConnectionRemoved`(6)。
@@ -85,14 +82,11 @@ fn cascade_only_when_connection_is_empty() {
     let mut owned = m.get_players_from_connection(100);
     owned.sort_unstable();
     assert_eq!(owned, [1, 2]);
-    assert_eq!(m.handle_entity_removed_event(1), None, "同连接还有人 ⇒ 不级联");
-    assert_eq!(
-        m.handle_entity_removed_event(2),
-        Some(ConnectionRemoved { connection_id: 100 }),
-        "最后一人 ⇒ 级联"
-    );
-    assert_eq!(m.handle_entity_removed_event(3), Some(ConnectionRemoved { connection_id: 200 }));
-    assert_eq!(m.handle_entity_removed_event(3), None, "已经没了 ⇒ 什么都不发");
+    m.take_outbox();
+    for (entity_id, count) in [(1, 0), (2, 1), (3, 1), (3, 0)] {
+        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id });
+        assert_eq!(m.take_outbox(), vec![events::Event::ConnectionRemoved; count]);
+    }
 }
 
 /// 判别值与项目事件表逐条一致；级联事件是 (6)。

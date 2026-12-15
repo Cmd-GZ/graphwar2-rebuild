@@ -3,6 +3,13 @@
 //! 表的真实操作见 `fixtures/soldier_manager_truth.jsonl`。删除判定同时检查键和值，
 //! 在 owner 命中时发出以 soldier_id 为载荷的 14 号事件。
 use gw2_rebuild::graphwar_soldier_manager::*;
+use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+
+fn remove(table: &mut SoldierTable, entity_id: u32) -> Vec<SoldierEvent> {
+    assert_eq!(table.outbox_len(), 0);
+    table.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id });
+    table.take_outbox()
+}
 
 /// 一条士兵一行（键=士兵、值=主人），一个主人可以有多条。
 #[test]
@@ -27,7 +34,7 @@ fn owner_removed_cascades_entity_removed() {
     table.set_silent(10, 1);
     table.set_silent(11, 1);
     table.set_silent(20, 2);
-    let mut events = table.handle_entity_removed_event(1);
+    let mut events = remove(&mut table, 1);
     events.sort_by_key(|e| match e {
         SoldierEvent::EntityRemoved { entity_id } => *entity_id,
         _ => 0,
@@ -58,15 +65,15 @@ fn cascade_cannot_self_ignite() {
         t
     };
     // 拿士兵号当输入：没有谁的主人是 10 ⇒ 什么都不发
-    assert!(table.handle_entity_removed_event(10).is_empty());
+    assert!(remove(&mut table, 10).is_empty());
     assert!(table.is_empty());
     table.set_silent(10, 1);
     // 取主人号会再次发出士兵号，重入时原行已删除。
-    let first = table.handle_entity_removed_event(1);
+    let first = remove(&mut table, 1);
     assert_eq!(first.len(), 1);
     match first[0] {
         SoldierEvent::EntityRemoved { entity_id } => {
-            assert!(table.handle_entity_removed_event(entity_id).is_empty());
+            assert!(remove(&mut table, entity_id).is_empty());
         }
         _ => panic!("级联只能发 entity_removed"),
     }
@@ -77,7 +84,7 @@ fn cascade_cannot_self_ignite() {
 fn cascade_erases_rows() {
     let mut table = SoldierTable::default();
     table.set_silent(10, 1);
-    let _ = table.handle_entity_removed_event(1);
+    let _ = remove(&mut table, 1);
     assert!(table.is_empty());
     assert_eq!(table.owner_of(10), None);
 }
@@ -88,7 +95,8 @@ fn soldier_info_is_the_raw_bucket() {
     let mut table = SoldierTable::default();
     table.set_silent(5, 1);
     table.set_silent(6, 2);
-    let events = table.send_all_info_events();
+    table.send_all_info_events();
+    let events = table.take_outbox();
     assert_eq!(events.len(), 2);
     for event in &events {
         assert_eq!(event.tag(), TAG_SOLDIER_INFO);
@@ -139,9 +147,10 @@ struct Snapshot {
     query: Vec<(u32, Vec<u32>)>,
 }
 
-fn verify_snapshot(table: &SoldierTable, state: &Snapshot) {
+fn verify_snapshot(table: &mut SoldierTable, state: &Snapshot) {
+    table.send_all_info_events();
     let mut rows: Vec<_> = table
-        .send_all_info_events()
+        .take_outbox()
         .into_iter()
         .map(|event| match event {
             SoldierEvent::SoldierInfo { first, second } => (first, second),
@@ -176,19 +185,19 @@ fn soldier_table_matches_both_original_libraries() {
         for run in [case.linux, case.android] {
             let mut table = SoldierTable::default();
             for &(sid, pid) in &case.add {
+                table.add_soldier(sid, pid);
                 assert_eq!(
-                    table.add_soldier(sid, pid),
+                    table.take_outbox(),
                     [SoldierEvent::SoldierInfo {
                         first: sid,
                         second: pid
                     }]
                 );
             }
-            verify_snapshot(&table, &run.initial);
+            verify_snapshot(&mut table, &run.initial);
             for mut step in run.steps {
                 let order = table.get_soldiers_from_owner(step.entity);
-                let mut actual: Vec<_> = table
-                    .handle_entity_removed_event(step.entity)
+                let mut actual: Vec<_> = remove(&mut table, step.entity)
                     .into_iter()
                     .map(|e| match e {
                         SoldierEvent::EntityRemoved { entity_id } => (14, entity_id),
@@ -199,7 +208,7 @@ fn soldier_table_matches_both_original_libraries() {
                 actual.sort_unstable();
                 step.events.sort_unstable();
                 assert_eq!(actual, step.events);
-                verify_snapshot(&table, &step.after);
+                verify_snapshot(&mut table, &step.after);
             }
         }
     }

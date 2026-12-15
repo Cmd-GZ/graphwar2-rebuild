@@ -86,7 +86,7 @@ use crate::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
 use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
 use crate::graphwar_graphics_manager::{GraphicsKind, GraphwarGraphicsManager};
 use crate::graphwar_life_manager::{
-    LifeState, ENTITY_REMOVED_EVENT_TAG,
+    LifeState,
 };
 use crate::graphwar_local_player_manager::{
     GraphwarLocalPlayerManager, LocalPlayerProfile, MetadataRequest,
@@ -111,8 +111,6 @@ use std::net::TcpStream;
 // 任务 36：24 B 布局 + 位置表行为（`src/graphwar_plane_pos_manager.rs`，`docs/16` §44）
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
-// `ENTITY_REMOVED_EVENT_TAG`（= 14）本文件已经从 `graphwar_life_manager` 引进来了，
-// 本模块的同名常量与它同值（`graphwar_plane_pos_manager::tests` 里有一条断言钉住这一点）。
 use crate::graphwar_plane_pos_manager::{GraphwarPlanePosManager, POS_INFO_EVENT_TAG, SUBSCRIBED};
 
 // ---------------------------------------------------------------------------
@@ -1302,13 +1300,13 @@ impl RootWiring {
                     .to_string(),
             ));
             // 整表重播：演示数据 2 人 + 这一条 = 3 条
-            let replayed = player.handle_new_connection_event().len();
+            let before = player.outbox_len();
+            player.send_all_info_events();
+            let replayed = player.outbox_len() - before;
             out.push(("player.replayed", replayed.to_string()));
-            // 该连接只有它一个人 ⇒ 删它要级联
-            out.push((
-                "player.cascade",
-                player.handle_entity_removed_event(9024).is_some().to_string(),
-            ));
+            let before = player.outbox_len();
+            player.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9024 });
+            out.push(("player.cascade", (player.outbox_len() > before).to_string()));
             out.push(("player.outbox", player.outbox_len().to_string()));
             let _ = player.take_outbox();
         }
@@ -1338,9 +1336,13 @@ impl RootWiring {
                 },
             ));
             out.push(("team.subs", crate::graphwar_team_manager::SUBSCRIBED_EVENTS.len().to_string()));
-            let replayed = team.send_all_info_events().len();
+            let before = team.event_queue.borrow().len();
+            team.send_all_info_events(&QueuedEvent::NewConnection { connection_id: 0 });
+            let replayed = team.event_queue.borrow().len() - before;
             out.push(("team.replayed", replayed.to_string()));
-            out.push(("team.removed", team.remove_from_team(9026).len().to_string()));
+            let before = team.event_queue.borrow().len();
+            team.remove_from_team(9026);
+            out.push(("team.removed", (team.event_queue.borrow().len() - before).to_string()));
             out.push(("team.outbox", team.event_queue.borrow().len().to_string()));
             let _ = team.take_outbox();
         }
@@ -1422,7 +1424,7 @@ impl RootWiring {
         // 值是 24 字节；发的事件是 `PosInfo`(26)，认的是 `EntityRemoved`(14)。
         // 逐指令证据见 `src/graphwar_plane_pos_manager.rs` 文件头（`docs/16` §44）。
         if let Some(slot) = self.plane_pos_manager() {
-            let manager = slot.borrow();
+            let mut manager = slot.borrow_mut();
             let queue = Rc::clone(&manager.event_queue);
             // 干净起点（上一次调用末尾也清过 ⇒ 连调两次返回同一串）
             let _ = queue.borrow_mut().drain_tags();
@@ -1443,14 +1445,11 @@ impl RootWiring {
             ));
             out.push(("plane_pos.emitted", drained.len().to_string()));
             out.push(("plane_pos.all", manager.get_all_positions().len().to_string()));
-            out.push(("plane_pos.replayed", manager.send_all_info_events().to_string()));
-            out.push((
-                "plane_pos.removed",
-                manager
-                    .handle_entity_removed_event(ENTITY_REMOVED_EVENT_TAG, 9029)
-                    .unwrap_or(false)
-                    .to_string(),
-            ));
+            manager.send_all_info_events();
+            out.push(("plane_pos.replayed", queue.borrow().len().to_string()));
+            let was_present = manager.get_position(9029).is_some();
+            manager.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9029 });
+            out.push(("plane_pos.removed", (was_present && manager.get_position(9029).is_none()).to_string()));
             out.push(("plane_pos.after", manager.get_position(9029).is_none().to_string()));
             out.push(("plane_pos.subs", SUBSCRIBED.len().to_string()));
             let _ = queue.borrow_mut().drain_tags();
@@ -1606,8 +1605,8 @@ impl RootWiring {
             out.push(("soldier.emitted_add", m.outbox_len().to_string()));
             out.push(("soldier.rows", m.len().to_string()));
             let _ = m.take_outbox();
-            let cascaded = m.handle_entity_removed_event(9043);
-            out.push(("soldier.cascade", cascaded.len().to_string()));
+            m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9043 });
+            out.push(("soldier.cascade", m.outbox_len().to_string()));
             out.push((
                 "soldier.cascade_tag",
                 m.take_outbox()
@@ -1616,8 +1615,8 @@ impl RootWiring {
                     .unwrap_or(u16::MAX)
                     .to_string(),
             ));
-            let replayed = m.handle_new_connection_event();
-            out.push(("soldier.replayed", replayed.len().to_string()));
+            m.send_all_info_events();
+            out.push(("soldier.replayed", m.outbox_len().to_string()));
             out.push((
                 "soldier.subs",
                 crate::graphwar_soldier_manager::SUBSCRIBED_EVENTS
@@ -2758,7 +2757,7 @@ mod tests {
     fn the_plane_pos_slot_holds_the_real_type_and_tracks_writes() {
         let wiring = RootWiring::assemble_demo();
         let slot = wiring.plane_pos_manager().expect("PlanePosManager 取不回来");
-        let m = slot.borrow();
+        let mut m = slot.borrow_mut();
         // 布局：3 个字段的偏移就是原版那三个（`src/graphwar_plane_pos_manager.rs` 的硬闸已断，
         // 这里再从"容器里那一份"断一次尺寸）
         assert_eq!(std::mem::size_of_val(&*m), 24, "原版 24 字节");
@@ -2772,15 +2771,14 @@ mod tests {
         assert_eq!(ids, vec![9101, 9102]);
         // 全量重播 = 表里有几格就发几条（顺序是散列序，不比顺序）
         let _ = m.event_queue.borrow_mut().drain_tags();
-        assert_eq!(m.send_all_info_events(), 2);
+        m.send_all_info_events();
         assert_eq!(m.event_queue.borrow().len(), 2);
         // 删除：只认 tag 14
-        assert!(m.handle_entity_removed_event(POS_INFO_EVENT_TAG, 9101).is_err());
-        assert!(m.handle_entity_removed_event(ENTITY_REMOVED_EVENT_TAG, 9101).unwrap());
+        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9101 });
         assert_eq!(m.get_position(9101), None);
         assert_eq!(m.get_position(9102), Some([7.0, 8.0, 9.0]));
         let _ = m.event_queue.borrow_mut().drain_tags();
-        m.handle_entity_removed_event(ENTITY_REMOVED_EVENT_TAG, 9102).unwrap();
+        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9102 });
         assert!(m.get_all_positions().is_empty());
     }
 
@@ -2947,7 +2945,7 @@ mod tests {
             let _ = p.take_outbox();
             p.add_player(9104, 9105);
             assert_eq!(p.take_outbox(), vec![Event::PlayerInfo]);
-            assert_eq!(p.handle_entity_removed_event(9104).map(|c| c.connection_id), Some(9105));
+            p.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9104 });
             assert_eq!(p.take_outbox().last(), Some(&Event::ConnectionRemoved), "级联发 (6)");
         }
         {

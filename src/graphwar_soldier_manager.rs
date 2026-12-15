@@ -242,28 +242,13 @@ impl GraphwarSoldierManager {
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         let replay = self.self_weak.clone();
-        assert!(
-            handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0].0, move |_| {
-                WeakCaller::call_0(replay.clone(), |m| {
-                    m.send_all_info_events();
-                });
-            })
-        );
+        assert!(handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0].0, move |_| {
+            WeakCaller::call_0(replay.clone(), Self::send_all_info_events);
+        }));
         let removed = self.self_weak.clone();
-        assert!(
-            handler.subscribe_to_payload(SUBSCRIBED_EVENTS[1].0, move |event| {
-                WeakCaller::call(
-                    removed.clone(),
-                    |m, event| {
-                        let &QueuedEvent::EntityRemoved { entity_id } = event else {
-                            panic!()
-                        };
-                        m.handle_entity_removed_event(entity_id);
-                    },
-                    event,
-                );
-            })
-        );
+        assert!(handler.subscribe_to_payload(SUBSCRIBED_EVENTS[1].0, move |event| {
+            WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
+        }));
     }
 
     /// `add_soldier`：写一行并**发一条 `SoldierInfo`(15)**。
@@ -272,19 +257,9 @@ impl GraphwarSoldierManager {
     /// `GraphwarGameStateManager::add_soldier_to_player`（`0x474a10`）的
     /// `0x474b38`–`0x474bab`：写表 `0x474b65`、发 (15) `0x474b8d`+`0x474b97` → `0x474ba5`。
     /// 载荷就是 `(新兵 id, owner)` 这一对（`+0x08` / `+0x0c`）。
-    pub fn add_soldier(&mut self, soldier_id: u32, owner_id: u32) -> Vec<SoldierEvent> {
-        self.owners.insert(soldier_id, owner_id);
-        let event = SoldierEvent::SoldierInfo {
-            first: soldier_id,
-            second: owner_id,
-        };
-        self.event_queue
-            .borrow_mut()
-            .add_event(QueuedEvent::SoldierInfo {
-                soldier_id,
-                player_id: owner_id,
-            });
-        vec![event]
+    pub fn add_soldier(&mut self, soldier_id: u32, player_id: u32) {
+        self.owners.insert(soldier_id, player_id);
+        self.event_queue.borrow_mut().add_event(QueuedEvent::SoldierInfo { soldier_id, player_id });
     }
 
     /// 静默写一行（不给事件）——给"照抄表内容"的调用方用。
@@ -317,44 +292,24 @@ impl GraphwarSoldierManager {
         self.owners.iter().map(|(&id, &owner)| (id, owner))
     }
 
-    /// `send_all_info_events`（`0x455570`）：整表重发，**不重新分配**。
-    ///
-    /// ⚠️ 顺序来自 `RandomState`，不要按序断言。
-    pub fn send_all_info_events(&self) -> Vec<SoldierEvent> {
-        self.pairs()
-            .map(|(first, second)| {
-                self.event_queue
-                    .borrow_mut()
-                    .add_event(QueuedEvent::SoldierInfo {
-                        soldier_id: first,
-                        player_id: second,
-                    });
-                SoldierEvent::SoldierInfo { first, second }
-            })
-            .collect()
+    /// 0x455570。按桶序逐个发布士兵和所属玩家。
+    pub fn send_all_info_events(&mut self) {
+        for (&soldier_id, &player_id) in &self.owners {
+            self.event_queue.borrow_mut().add_event(QueuedEvent::SoldierInfo { soldier_id, player_id });
+        }
     }
 
-    /// `new_connection_event` 的处理（闭包槽 `0x956980` → `0x455740` → `0x455570`）：整表重播。
-    ///
-    /// 原版每遍历到一行就 `add_event` 一条 (15)（`0x455600`/`0x455616`）；本实现把
-    /// 同样条数记进发件箱并返回载荷。
-    pub fn handle_new_connection_event(&mut self) -> Vec<SoldierEvent> {
-        self.send_all_info_events()
-    }
-
-    /// 0x4556d0 → 0x444fd0。遍历到所属单位时发 14，键或值匹配均删除该行。
-    pub fn handle_entity_removed_event(&mut self, entity_id: u32) -> Vec<SoldierEvent> {
-        let mut out = Vec::new();
+    /// 0x4556d0 → 0x444fd0。匹配键或主人都删除，只有主人匹配才级联发 14。
+    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
+        let &QueuedEvent::EntityRemoved { entity_id } = event else {
+            panic!()
+        };
         self.owners.retain(|&soldier, owner| {
             if *owner == entity_id {
-                self.event_queue
-                    .borrow_mut()
-                    .add_event(QueuedEvent::EntityRemoved { entity_id: soldier });
-                out.push(SoldierEvent::EntityRemoved { entity_id: soldier });
+                self.event_queue.borrow_mut().add_event(QueuedEvent::EntityRemoved { entity_id: soldier });
             }
             *owner != entity_id && soldier != entity_id
         });
-        out
     }
 
     /// 仅用于脱离共享队列的独立探针。
@@ -428,9 +383,11 @@ mod tests {
             .into_iter()
             .map(|entity_id| SoldierEvent::EntityRemoved { entity_id })
             .collect();
-        assert_eq!(table.handle_entity_removed_event(1), expected);
+        table.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 1 });
+        assert_eq!(table.take_outbox(), expected);
         // 拿一个士兵号当输入：没有谁的主人是它 ⇒ 不发（⇒ 不会自激）
-        assert!(table.handle_entity_removed_event(100).is_empty());
+        table.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 100 });
+        assert!(table.take_outbox().is_empty());
         assert_eq!(table.len(), 1);
         assert_eq!(table.owner_of(200), Some(2));
     }
@@ -441,7 +398,8 @@ mod tests {
         let mut table = SoldierTable::default();
         table.set_silent(5, 1);
         table.set_silent(6, 1);
-        let events = table.send_all_info_events();
+        table.send_all_info_events();
+        let events = table.take_outbox();
         assert_eq!(events.len(), 2);
         assert!(events.iter().all(|e| e.tag() == TAG_SOLDIER_INFO));
         assert_eq!(TAG_SOLDIER_INFO & 0xff, EVENT_SOLDIER_INFO as u64);
@@ -512,17 +470,19 @@ mod tests {
         table.set_silent(200, 2);
         assert!(table.outbox_len() == 0, "set_silent 不发事件");
         // 整表重播：三行 ⇒ 三条 (15)
-        assert_eq!(table.handle_new_connection_event().len(), 3);
+        table.send_all_info_events();
         assert_eq!(table.outbox_len(), 3);
         let _ = table.take_outbox();
         // 级联：玩家 1 名下有 100/101 ⇒ 两条 (14)
-        let cascaded = table.handle_entity_removed_event(1);
+        table.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 1 });
+        let cascaded = table.take_outbox();
         assert_eq!(cascaded.len(), 2);
-        assert_eq!(table.take_outbox(), cascaded);
+        assert!(cascaded.iter().all(|e| e.tag() == TAG_ENTITY_REMOVED));
         assert_eq!(table.len(), 1);
         // 拿士兵号当输入 ⇒ 没有谁的主人是它 ⇒ 一条都不发
         let _ = table.take_outbox();
-        assert!(table.handle_entity_removed_event(100).is_empty());
+        table.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 100 });
+        assert!(table.take_outbox().is_empty());
         assert_eq!(table.outbox_len(), 0);
     }
 }

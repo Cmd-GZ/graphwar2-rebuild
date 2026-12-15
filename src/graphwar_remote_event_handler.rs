@@ -3297,10 +3297,9 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
         WireEvent::EntityRemoved { entity_id } => {
             let Ok(id) = u32::try_from(entity_id) else { return calls };
             let removed = crate::graphwar_event_queue::QueuedEvent::EntityRemoved { entity_id: id };
-            let tag = Event::EntityRemoved.wire_tag();
             // 每个 manager 自己都订了 `entity_removed_event`（逐 manager 证据见文件头表）。
             if let Some(slot) = manager(&bus, |w| w.plane_pos_manager()) {
-                let _ = slot.borrow().handle_entity_removed_event(tag, id);
+                slot.borrow_mut().handle_entity_removed_event(&removed);
                 calls.push("plane_pos_manager::handle_entity_removed_event");
             }
             if let Some(m) = manager(&bus, |w| w.name_manager()) {
@@ -3690,7 +3689,7 @@ mod leader_tests {
     #[test]
     fn a_single_player_is_the_leader() {
         let mut mgr = GraphwarPlayerManager::default();
-        let _ = mgr.add_player(233, 7042);
+        mgr.add_player(233, 7042);
         assert!(GraphwarRemoteEventHandler.is_leader(&mgr, 7042));
         assert!(!GraphwarRemoteEventHandler.is_leader(&mgr, 7041));
         assert!(!GraphwarRemoteEventHandler.is_leader(&mgr, 7043));
@@ -3705,7 +3704,7 @@ mod leader_tests {
     #[test]
     fn only_the_smallest_connection_id_is_the_leader() {
         let mut mgr = GraphwarPlayerManager::default();
-        let _ = mgr.add_player(233, 704); // player 233 → conn 704
+        mgr.add_player(233, 704); // player 233 → conn 704
         mgr.add_player(11, 5);
         mgr.add_player(7, 900);
         let _ = mgr.take_outbox();
@@ -3716,7 +3715,7 @@ mod leader_tests {
             assert!(!GraphwarRemoteEventHandler.is_leader(&mgr, conn), "conn = {conn}");
         }
         // 反面对照：把 player_id 当入参也不行（704 是 conn 但也可能是别人的 player id 量级）
-        let _ = mgr.add_player(704, 3); // 现在最小 conn = 3
+        mgr.add_player(704, 3); // 现在最小 conn = 3
         let _ = mgr.take_outbox();
         assert!(GraphwarRemoteEventHandler.is_leader(&mgr, 3));
         assert!(!GraphwarRemoteEventHandler.is_leader(&mgr, 5), "被 3 顶掉了");
@@ -3734,9 +3733,9 @@ mod leader_tests {
         use crate::game::GraphwarGameStateManager;
         use crate::turnstate::GameState;
         let mut mgr = GraphwarPlayerManager::default();
-        let _ = mgr.add_player(1, 10); // player 1 → conn 10
-        let _ = mgr.add_player(2, 20);
-        let _ = mgr.add_player(3, 30);
+        mgr.add_player(1, 10); // player 1 → conn 10
+        mgr.add_player(2, 20);
+        mgr.add_player(3, 30);
         let _ = mgr.take_outbox();
         let min_conn = *mgr.players.values().min().unwrap();
         assert_eq!(min_conn, 10, "最小值 10 落在连接 10 上");

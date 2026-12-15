@@ -721,7 +721,9 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
         .pop()
         .unwrap();
     assert_eq!(Some(&removed_sid), candidates.last());
-    assert!(soldiers.borrow_mut().handle_entity_removed_event(removed_sid).is_empty());
+    let before = soldiers.borrow().outbox_len();
+    soldiers.borrow_mut().handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: removed_sid });
+    assert_eq!(soldiers.borrow().outbox_len(), before);
     assert_eq!(soldiers.borrow().owner_of(removed_sid), None);
     server
         .dispatch_graphwar_event(
@@ -766,9 +768,12 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     );
     {
         let pm = get_mod::<GraphwarPlayerManager>(server.modules());
-        let _ = pm.borrow_mut().handle_entity_removed_event(11);
+        let removed = QueuedEvent::EntityRemoved { entity_id: 11 };
+        pm.borrow_mut().handle_entity_removed_event(&removed);
         // Simulate the server-side EntityRemoved cascade for the temporary bot.
-        assert_eq!(soldiers.borrow_mut().handle_entity_removed_event(11).len(), 2);
+        let before = soldiers.borrow().outbox_len();
+        soldiers.borrow_mut().handle_entity_removed_event(&removed);
+        assert_eq!(soldiers.borrow().outbox_len(), before + 2);
         assert!(soldiers.borrow().get_soldiers_from_owner(11).is_empty());
     }
 

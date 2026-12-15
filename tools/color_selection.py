@@ -8,23 +8,12 @@ from linux_oracle import LinuxOracle, ROOT, fixture_mode, jsonl
 from macos_closures import direct_calls
 from macos_history import load, require
 from macos_machine import MachMachine, mac_imports
-from manager_callbacks import seed_map
+from manager_callbacks import create_pair, seed_map
 from manager_constructor_oracle import ArmClient
 
 OUT = ROOT / 'fixtures/color_selection_truth.jsonl'
 LINUX = (0x465620, 0x464d10, 0x750180, False)
 ANDROID = (0x49cbe8, 0x49c244, 0x6c7ff8, True)
-
-
-def create(vm, new):
-    queue, handler, container, ctrl = [vm.alloc(n) for n in (88, 56, 72, 32)]
-    vm.wr(ctrl, b'\xff' * 32)
-    vm.wr(queue, struct.pack('<11Q', 2, 1, 0, 16, vm.alloc(16 * 72), 15, 0, 0, 8, 0, 0))
-    vm.wr(container, struct.pack('<9Q', 1, 2, 0, ctrl, 0, 0, 0, 12, 22))
-    vm.wr(handler, struct.pack('<7Q', queue, ctrl, 0, 0, 0, 13, 22))
-    rc = vm.invoke(new, handler, queue, container)
-    require(vm.rq(rc) == 1 and vm.rq(rc + 32) == queue and vm.rq(handler + 32) == 2, 'constructor')
-    return rc + 24, queue
 
 
 def rng(vm, get_state, aarch64):
@@ -74,7 +63,7 @@ def traced_constructor(vm, new, image, aarch64):
         entries = image.names.get(method_name(('graphwar_color_manager', COLOR, 'init_team_colors')))
         if not entries:
             # 2.0.53/54 have inlined pushes in new.
-            return create(vm, new)
+            return create_pair(vm, new)
         init, = entries
     else:
         init = 0x49c660 if aarch64 else 0x465070
@@ -88,7 +77,7 @@ def traced_constructor(vm, new, image, aarch64):
 
     hook = vm.uc.hook_add(UC_HOOK_CODE, visit, begin=init, end=init)
     try:
-        ret = create(vm, new)
+        ret = create_pair(vm, new)
     finally:
         vm.uc.hook_del(hook)
     if image:

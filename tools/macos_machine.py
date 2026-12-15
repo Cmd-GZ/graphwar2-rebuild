@@ -68,12 +68,13 @@ class MachMachine:
         return uc.reg_read(self.result)
 
 
-def mac_imports(e, *, random_bytes=None):
+def mac_imports(e, *, random_bytes=None, mutexes=None):
     """Resolve memory stubs by symbol. Opt in to one thread's TLS and fixed entropy."""
     stubs = subprocess.check_output(['llvm-objdump', '--macho', '--indirect-symbols', '-'],
                                     input=e.image.data).decode()
     stubs = stubs.split('(__TEXT,__stubs)')[1].split('Indirect symbols')[0]
     allocated = {}
+    attrs = set()
 
     def alloc(n):
         assert 0 < n <= STACK - HEAP
@@ -84,7 +85,28 @@ def mac_imports(e, *, random_bytes=None):
     def library(uc, addr, size, symbol):
         a, b, c = [uc.reg_read(r) for r in e.args[:3]]
         result = 0
-        if symbol == '_malloc':
+        if mutexes is not None and symbol.startswith('_pthread_mutex'):
+            # Single simulated thread. No contention, recursive entry or unlocking
+            # a free mutex is allowed. Preserve Darwin's lazy allocation path.
+            if symbol == '_pthread_mutexattr_init':
+                assert a not in attrs
+                attrs.add(a)
+            elif symbol == '_pthread_mutexattr_settype':
+                assert a in attrs and b == 0
+            elif symbol == '_pthread_mutex_init':
+                assert b in attrs and a not in mutexes and a in allocated
+                mutexes[a] = False
+            elif symbol == '_pthread_mutexattr_destroy':
+                attrs.remove(a)
+            elif symbol == '_pthread_mutex_lock':
+                assert not mutexes[a]
+                mutexes[a] = True
+            elif symbol == '_pthread_mutex_unlock':
+                assert mutexes[a]
+                mutexes[a] = False
+            else:
+                raise ValueError(f'unsupported mutex import {symbol}')
+        elif symbol == '_malloc':
             result = alloc(a)
         elif symbol == '_calloc':
             result = alloc(a * b)

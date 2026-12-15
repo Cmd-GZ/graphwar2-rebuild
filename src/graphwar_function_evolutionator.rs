@@ -14,7 +14,7 @@ use crate::graphwar_function_manager::GraphwarFunctionData;
 use crate::graphwar_life_manager::{GraphwarLifeData, Status};
 use crate::graphwar_plane_pos_manager::GraphwarPlanePosData;
 use crate::graphwar_shot_calculator::{GraphwarShotCalculator, GraphwarShotResult, ShotConfig};
-use crate::graphwar_team_manager::GraphwarTeam;
+use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamData};
 use crate::graphwar_turn_manager::{GraphwarTurnData, TurnHolder};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -1000,7 +1000,7 @@ pub fn initial_population(p: &Params, mode: VarMode, next: &mut dyn FnMut() -> u
 #[derive(Debug)]
 pub struct GraphwarFunctionEvolutionator {
     pub functions: Arc<Mutex<GraphwarFunctionData>>,
-    pub teams: Arc<Mutex<HashMap<u32, GraphwarTeam>>>,
+    pub teams: Arc<Mutex<GraphwarTeamData>>,
     pub positions: Arc<Mutex<GraphwarPlanePosData>>,
     pub config: ShotConfig,
     pub limit: u32,
@@ -1018,7 +1018,7 @@ impl GraphwarFunctionEvolutionator {
         life: Arc<Mutex<GraphwarLifeData>>,
         turn: Arc<Mutex<GraphwarTurnData>>,
         functions: Arc<Mutex<GraphwarFunctionData>>,
-        teams: Arc<Mutex<HashMap<u32, GraphwarTeam>>>,
+        teams: Arc<Mutex<GraphwarTeamData>>,
         mode: VarMode,
         limit: u32,
         through_obstacles: bool,
@@ -1079,7 +1079,7 @@ impl GraphwarFunctionEvolutionator {
             Arc::new(Mutex::new(life)),
             Arc::new(Mutex::new(turn)),
             Arc::default(),
-            Arc::new(Mutex::new(teams)),
+            Arc::new(Mutex::new(GraphwarTeamData { teams })),
             mode,
             ctx.limit,
             through,
@@ -1104,7 +1104,7 @@ impl GraphwarFunctionEvolutionator {
         self.config.step = step;
         let events = GraphwarShotCalculator::calculate_shot_results(&self.config);
         let teams = self.teams.lock().unwrap();
-        let team = |id: u32| teams.get(&id).map(|team| team.as_byte()).unwrap_or(TEAM_UNKNOWN);
+        let team = |id: u32| teams.get_team(id).map(|team| team.as_byte()).unwrap_or(TEAM_UNKNOWN);
         let shooter = team(owner);
         let mut enemies = 0u32;
         let mut allies = 0u32;
@@ -1135,7 +1135,7 @@ impl GraphwarFunctionEvolutionator {
 
     pub(crate) fn shooter_origin(&self, owner: u32) -> ((f64, f64), bool) {
         let pos = self.positions.lock().unwrap().positions.get(&owner).copied().unwrap_or_default();
-        let flip = self.teams.lock().unwrap().get(&owner) == Some(&GraphwarTeam::Team2);
+        let flip = self.teams.lock().unwrap().get_team(owner) == Some(GraphwarTeam::Team2);
         ((pos[0], pos[1]), flip)
     }
 

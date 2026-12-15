@@ -12,6 +12,7 @@
 //! | `events_match_the_project_event_table` | 三条事件判别值与 `src/events.rs` 逐条吻合 | **观测** |
 //! | `miss_is_two_not_a_third_team` | 查不到返回 2（`Option` 的 niche） | **观测**（`0x3c2120`） |
 use gw2_rebuild::graphwar_team_manager::*;
+use gw2_rebuild::graphwar_event_queue::QueuedEvent;
 
 /// `0x3c1b40` 的两条累加 = "少数派优先，平手 Team1"。
 ///
@@ -58,12 +59,13 @@ fn first_player_is_team1() {
 fn remove_only_broadcasts_when_it_removed() {
     let mut table = TeamTable::default();
     table.add_to_team(9, GraphwarTeam::Team2);
-    assert_eq!(
-        table.remove_from_team(9),
-        vec![TeamEvent::RemoveTeam { player_id: 9 }]
-    );
-    assert!(table.remove_from_team(9).is_empty());
-    assert!(table.remove_from_team(404).is_empty());
+    table.take_outbox();
+    table.remove_from_team(9);
+    table.remove_from_team(9);
+    table.remove_from_team(404);
+    assert_eq!(table.event_queue.borrow_mut().drain_entries(), [
+        QueuedEvent::RemoveTeam { entity_id: 9 },
+    ]);
 }
 
 /// `entity_removed_event` 就是"该玩家退出队伍"。
@@ -71,10 +73,11 @@ fn remove_only_broadcasts_when_it_removed() {
 fn entity_removed_is_remove_from_team() {
     let mut table = TeamTable::default();
     table.add_to_team(3, GraphwarTeam::Team1);
-    assert_eq!(
-        table.remove_from_team(3),
-        vec![TeamEvent::RemoveTeam { player_id: 3 }]
-    );
+    table.take_outbox();
+    table.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 3 });
+    assert_eq!(table.event_queue.borrow_mut().drain_entries(), [
+        QueuedEvent::RemoveTeam { entity_id: 3 },
+    ]);
     assert_eq!(table.get_team(3), None);
     assert_eq!(table.len(), 0);
 }
@@ -111,8 +114,11 @@ fn new_connection_replays_but_does_not_reassign() {
     let mut table = TeamTable::default();
     table.add_to_team(1, GraphwarTeam::Team1);
     table.add_to_team(2, GraphwarTeam::Team2);
-    let before = table.send_all_info_events();
-    let after = table.send_all_info_events();
+    table.take_outbox();
+    table.send_all_info_events(&QueuedEvent::NewConnection { connection_id: 7 });
+    let before = table.event_queue.borrow_mut().drain_entries();
+    table.send_all_info_events(&QueuedEvent::NewConnection { connection_id: 8 });
+    let after = table.event_queue.borrow_mut().drain_entries();
     assert_eq!(before.len(), 2);
     assert_eq!(before, after, "两次重发内容相同 ⇒ 没有重新分配");
     assert_eq!(table.counts(), (1, 1));

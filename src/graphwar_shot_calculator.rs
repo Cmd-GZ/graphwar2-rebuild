@@ -867,9 +867,9 @@ mod denom_truth_tests {
 use crate::graphwar_function_manager::GraphwarFunctionData;
 use crate::graphwar_life_manager::{GraphwarLifeData, Status};
 use crate::graphwar_plane_pos_manager::{GraphwarPlanePosData, PlanePos};
-use crate::graphwar_team_manager::GraphwarTeam;
+use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamData};
 use crate::graphwar_turn_manager::GraphwarTurnData;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 /// Linux `0x3c2bc0` 的第二参数，64 字节。真开火在 `0x4717ef..0x471825`
@@ -883,7 +883,7 @@ pub struct ShotConfig {
     pub life: Arc<Mutex<GraphwarLifeData>>,
     pub turn: Arc<Mutex<GraphwarTurnData>>,
     pub functions: Arc<Mutex<GraphwarFunctionData>>,
-    pub teams: Arc<Mutex<HashMap<u32, GraphwarTeam>>>,
+    pub teams: Arc<Mutex<GraphwarTeamData>>,
     pub rasterize_obstacles: bool,
     pub function_mode: FunctionMode,
     pub enabled: bool,
@@ -1046,7 +1046,7 @@ impl GraphwarShotCalculator {
         for owner in active {
             let Some(function) = cfg.functions.lock().unwrap().get_function(owner) else { continue };
             let Some([x, y, _]) = cfg.positions.lock().unwrap().positions.get(&owner).copied() else { continue };
-            let Some(team) = cfg.teams.lock().unwrap().get(&owner).copied() else { continue };
+            let Some(team) = cfg.teams.lock().unwrap().get_team(owner) else { continue };
             let flip = team == GraphwarTeam::Team2;
             let points = Self::calculate_function(&function, flip, mode, x, y, cfg.step);
             paths.push(ShotPath { points, owner, flip });

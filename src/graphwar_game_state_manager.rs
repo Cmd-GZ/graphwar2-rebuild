@@ -1915,8 +1915,9 @@ impl GraphwarGameStateManager {
         let to = from.other();
         // ⑥ 玩家本人进新队 → 24 TeamInfo
         let mut events = Vec::new();
-        let mut team_events = teams.add_to_team(player_id, to);
-        events.extend(team_events.iter().map(|_| Event::TeamInfo));
+        teams.add_to_team(player_id, to);
+        let team_events = vec![TeamEvent::TeamInfo { player_id, team: to }];
+        events.push(Event::TeamInfo);
         // ⑧ 换队色 → 61 ColorInfo
         colors.add_team_color(player_id, to, rng);
         let color = ColorInfo { entity_id: player_id, color: colors.used[&player_id] };
@@ -1925,11 +1926,10 @@ impl GraphwarGameStateManager {
         let owned = soldiers.get_soldiers_from_owner(player_id);
         let mut soldier_events = Vec::new();
         for &soldier_id in &owned {
-            let mut ev = teams.add_to_team(soldier_id, to);
-            events.extend(ev.iter().map(|_| Event::TeamInfo));
-            soldier_events.append(&mut ev);
+            teams.add_to_team(soldier_id, to);
+            events.push(Event::TeamInfo);
+            soldier_events.push(TeamEvent::TeamInfo { player_id: soldier_id, team: to });
         }
-        team_events.shrink_to_fit();
         ChangeTeamPlan {
             from: Some(from),
             to: Some(to),
@@ -1987,9 +1987,9 @@ impl GraphwarGameStateManager {
         }
         let player_id = forced_player_id
             .unwrap_or_else(|| crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id());
-        let _ = players.add_player(player_id, connection_id);
+        players.add_player(player_id, connection_id);
         let team = teams.get_most_empty_team();
-        let _ = teams.add_to_team(player_id, team);
+        teams.add_to_team(player_id, team);
         colors.add_team_color(player_id, team, rng);
         let color = ColorInfo { entity_id: player_id, color: colors.used[&player_id] };
         let events = vec![Event::PlayerInfo, Event::TeamInfo, Event::ColorInfo];
@@ -2041,12 +2041,12 @@ impl GraphwarGameStateManager {
         let soldier_id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
         let mut events = Vec::with_capacity(6);
 
-        let _ = soldiers.add_soldier(soldier_id, player_id);
+        soldiers.add_soldier(soldier_id, player_id);
         events.push(Event::SoldierInfo);
 
         let team = teams.get_team(player_id);
         if let Some(t) = team {
-            let _ = teams.add_to_team(soldier_id, t);
+            teams.add_to_team(soldier_id, t);
             events.push(Event::TeamInfo);
         }
 
@@ -3881,8 +3881,8 @@ mod gap_f3_tests {
         soldiers.set_silent(3, 11); // 玩家 11 的兵
 
         let mut teams = TeamTable::default();
-        let _ = teams.add_to_team(10, GraphwarTeam::Team1); // 存进去的字节 = 0
-        let _ = teams.add_to_team(11, GraphwarTeam::Team2); // = 1
+        teams.add_to_team(10, GraphwarTeam::Team1); // 存进去的字节 = 0
+        teams.add_to_team(11, GraphwarTeam::Team2); // = 1
         teams.take_outbox();
         let mut colors = GraphwarColorManager::default();
         let mut rng = SeqRng::new(vec![0], vec![10, 20, 30]);

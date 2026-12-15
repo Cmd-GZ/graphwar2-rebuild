@@ -1367,7 +1367,9 @@ impl InputRoster {
             "EntityRemoved" => {
                 if let Some(entity) = id("entity_id") {
                     self.bot_skins.remove(&entity);
-                    self.soldiers.handle_entity_removed_event(entity);
+                    self.soldiers.handle_entity_removed_event(
+                        &crate::graphwar_event_queue::QueuedEvent::EntityRemoved { entity_id: entity },
+                    );
                     // 子实体的移除在回放中另有独立记录。
                     self.soldiers.take_outbox();
                     emit(ReplayInput::Removed(entity));

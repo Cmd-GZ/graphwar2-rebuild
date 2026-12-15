@@ -115,6 +115,32 @@ def mac_rows(vm, image, rows):
         yield local, trace, name
 
 
+def create_pair(vm, new):
+    """Create a manager with two subscriptions in a fresh real handler."""
+    queue, handler, container, ctrl = [vm.alloc(n) for n in (88, 56, 72, 32)]
+    vm.wr(ctrl, b'\xff' * 32)
+    vm.wr(queue, struct.pack('<11Q', 2, 1, 0, 16, vm.alloc(16 * 72), 15, 0, 0, 8, 0, 0))
+    vm.wr(container, struct.pack('<9Q', 1, 2, 0, ctrl, 0, 0, 0, 12, 22))
+    vm.wr(handler, struct.pack('<7Q', queue, ctrl, 0, 0, 0, 13, 22))
+    rc = vm.invoke(new, handler, queue, container)
+    require(vm.rq(rc) == 1 and vm.rq(rc + 32) == queue and vm.rq(handler + 32) == 2, 'constructor')
+    return rc + 24, queue
+
+
+def sync_pair(owner, arch, image=None):
+    rows = [r for r in tsv('manager_callbacks.tsv') if r['owner'] == owner]
+    require([r['consumer'] for r in rows] == ['new_connection_event', 'entity_removed_event'], owner)
+    module = rows[0]['module']
+    if image is not None:
+        key = module, owner, rows[0]['method']
+        spec = [(key, int(r['ordinal']), r['consumer'], 8) for r in rows]
+        records = mac_tables(image, spec, events=True, callers={key: (module, owner, 'new')})
+        entries = [loc[-1] for loc in records]
+    else:
+        entries = [int(r[arch + '_body'], 16) for r in rows]
+    return dict(zip(('send', 'remove'), entries, strict=True))
+
+
 def seed_map(linux, vm, table, width, entries):
     # Supply one legal hashbrown layout. Hash u32 keys with the original
     # Linux routine. Mirrored control bytes allow 8- and 16-byte probes.

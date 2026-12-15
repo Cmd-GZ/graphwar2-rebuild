@@ -6,11 +6,11 @@ string capacities are compared locally, never serialized as input data.
 """
 import struct
 
-from button_callbacks import mac_tables, method_name
+from button_callbacks import method_name
 from linux_oracle import ROOT, LinuxOracle, fixture_mode, jsonl
 from macos_history import load, require, tsv
 from macos_machine import MachMachine, mac_imports
-from manager_callbacks import check_wrong_tag, seed_map
+from manager_callbacks import check_wrong_tag, seed_map, sync_pair
 from module_container_oracle import AndroidOracle
 
 OUT = ROOT / 'fixtures/appearance_sync_truth.jsonl'
@@ -143,18 +143,11 @@ class Probe:
 
 
 def bindings(owner, arch, image=None):
-    rows = [r for r in tsv('manager_callbacks.tsv') if r['owner'] == owner]
-    require([r['consumer'] for r in rows] == ['new_connection_event', 'entity_removed_event'], owner)
-    module = rows[0]['module']
+    module = next(r['module'] for r in tsv('manager_callbacks.tsv') if r['owner'] == owner)
     if image is not None:
-        key = module, owner, rows[0]['method']
-        spec = [(key, int(r['ordinal']), r['consumer'], 8) for r in rows]
-        records = mac_tables(image, spec, events=True, callers={key: (module, owner, 'new')})
-        entries = [loc[-1] for loc in records]
         setters = {method: image.one(method_name((module, owner, method))) for method in SETTERS
                    if (owner == GRAPHICS and method.endswith('_graphics')) or (owner == RANK and method == 'set_rank')}
     else:
-        entries = [int(r[arch + '_body'], 16) for r in rows]
         setters = SETTERS if arch == 'linux' else {
             r['method']: int(r['android_addr'], 16) for r in tsv('denom_outside.tsv')
             if r['owner'] == owner and r['form'] == 'business' and r['method'] in SETTERS}
@@ -163,7 +156,7 @@ def bindings(owner, arch, image=None):
             setters['set_color'] = 0x49cd74
         elif image and method_name((module, owner, 'set_color')) in image.names:
             setters['set_color'] = image.one(method_name((module, owner, 'set_color')))
-    return dict(zip(('send', 'remove'), entries, strict=True)), setters
+    return sync_pair(owner, arch, image), setters
 
 
 def sample(linux, vm, arch, image=None):

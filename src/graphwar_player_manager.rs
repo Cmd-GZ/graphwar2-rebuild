@@ -22,6 +22,9 @@
 //! 见 tools/client_wait_oracle.py。Linux 的 `0x3bf230` 同时接收玩家表和士兵表，
 //! 不能把整个入口独占归给本模块。实际调用点见 fixtures/owner_queries.tsv。
 //!
+//! 〔观测〕tools/owner_sync.py 在十份映像直接执行重发和移除回调。6 号事件的
+//! 断开原因均为 None，空值的首字在两个 ELF 中是 1<<63，在 Mac 是 u64::MAX。
+//!
 //! ## 2. 数据形状（逐位）
 //!
 //! 一张表，在 `self + 0x18`，hashbrown 步长 8 ⇒ `HashMap<u32, u32>`：
@@ -230,76 +233,42 @@ impl GraphwarPlayerManager {
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         let replay = self.self_weak.clone();
-        assert!(
-            handler.subscribe_to_payload(SUBSCRIPTIONS[0].name, move |_| {
-                WeakCaller::call_0(replay.clone(), |m| {
-                    m.send_all_info_events();
-                });
-            })
-        );
+        assert!(handler.subscribe_to_payload(SUBSCRIPTIONS[0].name, move |_| {
+            WeakCaller::call_0(replay.clone(), Self::send_all_info_events);
+        }));
         let removed = self.self_weak.clone();
-        assert!(
-            handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
-                WeakCaller::call(
-                    removed.clone(),
-                    |m, event| {
-                        let &QueuedEvent::EntityRemoved { entity_id } = event else {
-                            panic!()
-                        };
-                        m.handle_entity_removed_event(entity_id);
-                    },
-                    event,
-                );
-            })
-        );
+        assert!(handler.subscribe_to_payload(SUBSCRIPTIONS[1].name, move |event| {
+            WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
+        }));
     }
 
     /// `add_player(player_id, connection_id)`：写表 + 发一条 (13)。
-    pub fn add_player(&mut self, player_id: u32, connection_id: u32) -> PlayerInfo {
+    pub fn add_player(&mut self, player_id: u32, connection_id: u32) {
         self.players.insert(player_id, connection_id);
         self.event_queue.borrow_mut().add_event(QueuedEvent::PlayerInfo { player_id, connection_id });
-        PlayerInfo { player_id, connection_id }
     }
 
-    /// `new_connection_event` 的处理（跳板 `0x4553d0` → `0x455160`，见类型文档）：整表重播。
-    ///
-    /// 返回值 = 重播出去的载荷（顺序 = 原版 `HashMap` 迭代序，依赖进程的哈希键）。
-    pub fn handle_new_connection_event(&mut self) -> Vec<PlayerInfo> {
-        self.send_all_info_events()
+    /// 0x455160。按表的迭代顺序逐个入队。
+    pub fn send_all_info_events(&mut self) {
+        for (&player_id, &connection_id) in &self.players {
+            self.event_queue.borrow_mut().add_event(QueuedEvent::PlayerInfo { player_id, connection_id });
+        }
     }
 
-
-    /// `send_all_info_events`：整表逐条发 (13)。
-    ///
-    /// 原版顺序由 `HashMap` 的 `RandomState` 决定 ⇒ 不可复现；这里只保证内容。
-    pub fn send_all_info_events(&self) -> Vec<PlayerInfo> {
-        self.players
-            .iter()
-            .map(|(&player_id, &connection_id)| {
-                self.event_queue
-                    .borrow_mut()
-                    .add_event(QueuedEvent::PlayerInfo {
-                        player_id,
-                        connection_id,
-                    });
-                PlayerInfo {
-                    player_id,
-                    connection_id,
-                }
-            })
-            .collect()
-    }
-
-    /// `handle_entity_removed_event(entity_id)`：删一条；若**该连接已无人**，返回要级联的 (6)。
-    pub fn handle_entity_removed_event(&mut self, entity_id: u32) -> Option<ConnectionRemoved> {
-        let conn = self.players.remove(&entity_id)?;
-        // 0x455306 收集全部剩余玩家，0x45530b 检查 Vec 的长度。
-        let remaining = self.get_players_from_connection(conn);
-        if !remaining.is_empty() {
-            None
-        } else {
-            self.event_queue.borrow_mut().add_event(QueuedEvent::ConnectionRemoved { connection_id: conn, reason: None });
-            Some(ConnectionRemoved { connection_id: conn })
+    /// 0x455250。删除后只有该连接已无人时才入队 6。标签不符在 0x455389 panic。
+    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
+        let QueuedEvent::EntityRemoved { entity_id } = event else {
+            panic!()
+        };
+        let Some(connection_id) = self.players.remove(entity_id) else {
+            return;
+        };
+        // 0x455306 收集该连接剩余玩家，0x45530b 检查 Vec 的长度。
+        if self.get_players_from_connection(connection_id).is_empty() {
+            self.event_queue.borrow_mut().add_event(QueuedEvent::ConnectionRemoved {
+                connection_id,
+                reason: None,
+            });
         }
     }
 
@@ -365,15 +334,20 @@ mod inline_tests {
         let mut players = m.get_players_from_connection(100);
         players.sort_unstable();
         assert_eq!(players, [1, 2]);
+        m.take_outbox();
         // 同连接还有一个人 ⇒ 不级联。
-        assert_eq!(m.handle_entity_removed_event(1), None);
+        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 1 });
+        assert_eq!(m.outbox_len(), 0);
         // 最后一个 ⇒ 级联一条 (6)。
-        assert_eq!(
-            m.handle_entity_removed_event(2),
-            Some(ConnectionRemoved { connection_id: 100 })
-        );
+        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 2 });
+        assert_eq!(m.outbox_len(), 1);
+        assert_eq!(m.event_queue.borrow_mut().pop_entry(), Some(QueuedEvent::ConnectionRemoved {
+            connection_id: 100,
+            reason: None,
+        }));
         // 不存在的 id ⇒ 什么也不发。
-        assert_eq!(m.handle_entity_removed_event(9), None);
+        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9 });
+        assert_eq!(m.outbox_len(), 0);
     }
 
     // ---- 任务 40：事件流（订阅方向 + 发方向）----
@@ -423,18 +397,16 @@ mod inline_tests {
         // 同连接还有一个人 ⇒ 删掉一个**不**级联 ⇒ 不发件箱
         m.add_player(2, 100);
         let _ = m.take_outbox();
-        assert_eq!(m.handle_entity_removed_event(1), None);
+        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 1 });
         assert_eq!(m.outbox_len(), 0, "不级联就一条都不发");
         // 最后一个 ⇒ 发一条 (6)
-        assert_eq!(
-            m.handle_entity_removed_event(2),
-            Some(ConnectionRemoved { connection_id: 100 })
-        );
+        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 2 });
+        assert_eq!(m.outbox_len(), 1);
         let events = m.take_outbox();
         assert_eq!(events, vec![Event::ConnectionRemoved]);
         assert_eq!(events[0].wire_tag(), EVENT_CONNECTION_REMOVED);
         // 不存在的 id ⇒ 不发
-        assert_eq!(m.handle_entity_removed_event(9), None);
+        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9 });
         assert_eq!(m.outbox_len(), 0);
     }
 
@@ -445,17 +417,12 @@ mod inline_tests {
         m.add_player(1, 100);
         m.add_player(2, 100);
         let _ = m.take_outbox();
-        let mut replayed = m.handle_new_connection_event();
-        replayed.sort_by_key(|p| p.player_id);
-        assert_eq!(replayed.len(), 2);
-        assert_eq!(replayed[1], PlayerInfo { player_id: 2, connection_id: 100 });
-        assert_eq!(replayed[0], PlayerInfo { player_id: 1, connection_id: 100 });
-        assert_eq!(m.outbox_len(), 2, "重播也要进发件箱");
-        assert!(
-            m.take_outbox()
-                .iter()
-                .all(|e| e.wire_tag() == EVENT_PLAYER_INFO)
-        );
+        m.send_all_info_events();
+        assert_eq!(m.outbox_len(), 2);
+        let events = m.event_queue.borrow_mut().drain_entries();
+        for player_id in 1..=2 {
+            assert!(events.contains(&QueuedEvent::PlayerInfo { player_id, connection_id: 100 }));
+        }
         assert_eq!(m.connection_of(1), Some(100), "重播不改表");
     }
 }

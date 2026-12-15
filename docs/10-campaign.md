@@ -192,7 +192,7 @@
 
 ### 6.1 分队规则（`graphwar_team_manager`）
 
-〔观测〕`0x3c1fc0` 构造 32 B 的 `GraphwarTeamManager`。`+0x18` 的 `Arc<Mutex<HashMap<u32, GraphwarTeam>>>` 以实体 ID 为键，每桶 8 B。玩家、士兵和靶子都可在表中。`0x3c2120` 查不到返回 2。`0x3c17d0` 覆盖旧值也发 24，`0x3c1980` 只在实际删到时发 25。重连 `0x3c1cf0` 持锁重发全表。`0x3c1f40` 处理移除消息。
+〔观测〕`0x3c1fc0` 构造 32 B 的 `GraphwarTeamManager`。`+0x18` 的 `Arc<Mutex<GraphwarTeamData>>` 共享一张以实体 ID 为键的表（数据方法与锁范围见 [06-verification.md](06-verification.md) §87），每桶 8 B。玩家、士兵和靶子都可在表中。`0x3c2120` 查不到返回 2。`0x3c17d0` 覆盖旧值也发 24，`0x3c1980` 只在实际删到时发 25。重连 `0x3c1cf0` 持锁重发全表。`0x3c1f40` 处理移除消息。
 
 〔逐位〕Linux 字段序列化器 `0x3cbe80` 直接写出 `0 → "Team1"`、`1 → "Team2"`。`0x3c1b40` 遍历整张表，用两个 32 位累加器统计两队条目数。`0x3c1c1c` 的有符号比较只在 Team2 较少时选择 Team2，平手进 Team1。复算见 [06-verification.md](06-verification.md) §18。
 

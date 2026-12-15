@@ -167,7 +167,7 @@
 //! |---|---|---|---|
 //! | 24 B / 3 字段布局 | 上表 | [`GraphwarPlanePosManager`]，`const` 硬闸 + 逐字段单测 | **观测**（三构建一致） |
 //! | 内层 48 B | 一张 `HashMap<u32, [f64;3]>` | [`GraphwarPlanePosData`]（单字段包一层，尺寸不变） | **观测** |
-//! | `get_position` / `get_all_positions` / `set_position` / `handle_entity_removed_event` | 见 §一 | 同名方法，语义逐条对上（锁 → 表操作 → 解锁 → 发事件） | **观测** |
+//! | `get_position` / `get_all_positions` / `set_position` / `handle_entity_removed_event` | 见 §一 | 数据读写时持锁，只有 `set_position` 解锁后发 26，删除不发事件 | **观测** |
 //! | `send_all_info_events` | 遍历所有键，逐个 `get_position` 后发 `PosInfo` | 同（顺序 = `HashMap` 迭代序，**不可依赖**） | **观测** |
 //! | **读表接口**（任务 41） | 原版没有；消费方直接用 `get_all_positions` 的散列序 | [`GraphwarPlanePosManager::get_all_positions_sorted`] / [`GraphwarPlanePosManager::positions_sorted`]（先调原版同名方法再按 id 排序，§八） | 我方补充（顺序口径差异） |
 //! | 发事件 | `PosInfo`(26)，载荷 `{pos, id}` | 解锁后向 [`GraphwarEventQueue`] 追加当时三个 f64 和实体 ID | **观测** |
@@ -363,23 +363,11 @@ impl GraphwarPlanePosManager {
     ) {
         let replay = self.self_weak.clone();
         assert!(handler.subscribe_to_payload(SUBSCRIBED[0], move |_| {
-            crate::weak_caller::WeakCaller::call_0(replay.clone(), |m| {
-                m.send_all_info_events();
-            });
+            crate::weak_caller::WeakCaller::call_0(replay.clone(), Self::send_all_info_events);
         }));
         let removed = self.self_weak.clone();
         assert!(handler.subscribe_to_payload(SUBSCRIBED[1], move |event| {
-            crate::weak_caller::WeakCaller::call(
-                removed.clone(),
-                |m, event| {
-                    let &QueuedEvent::EntityRemoved { entity_id } = event else {
-                        panic!()
-                    };
-                    m.handle_entity_removed_event(ENTITY_REMOVED_EVENT_TAG, entity_id)
-                        .unwrap();
-                },
-                event,
-            );
+            crate::weak_caller::WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
         }));
     }
 
@@ -406,7 +394,7 @@ impl GraphwarPlanePosManager {
     /// 原版是 `lock().unwrap()`：中毒时 `core::result::unwrap_failed`（arm64 `0x3b8140`，
     /// 消息 = `called \`Result::unwrap()\` on an \`Err\` value`）。
     fn lock(&self) -> MutexGuard<'_, GraphwarPlanePosData> {
-        self.data.lock().expect("GraphwarPlanePosData: Mutex 中毒（原版是 unwrap 后 panic）")
+        self.data.lock().unwrap()
     }
 
     /// 原版 `Arc<Mutex<Data>>` 的地址（**我方探针**，原版没有这个方法；用它证明"那一格确实是
@@ -462,36 +450,22 @@ impl GraphwarPlanePosManager {
             .collect()
     }
 
-    /// `send_all_info_events`（arm64 `0x3b8660` / x86 `0x3c6a10`）：把**当前全表**逐条重发一遍。
-    ///
-    /// 原版逐指令：`0x3b8688` `bl get_all_positions` → 对每个 id `0x3b86d0` `bl get_position`
-    /// → 非 `None` 才 `0x3b870c` `add_event(PosInfo)`。返回值我方给"发了几条"（原版返回 `()`，
-    /// 但**发射条数**是原版行为的确定量，探针需要它；语义未改）。
-    pub fn send_all_info_events(&self) -> usize {
-        let mut emitted = 0;
+    /// 0x3c6a10。先取键、释放锁，然后逐项重查。期间已删除的键不再发位置。
+    /// 见 tools/owner_sync.py 中在 0x3c62b0 入口替换整表的实验。
+    pub fn send_all_info_events(&mut self) {
         for id in self.get_all_positions() {
-            // 原版这里也是"再查一次"，`None` 就跳过（`0x3b86dc b.ne`）。
             if let Some(pos) = self.get_position(id) {
                 self.emit_pos_info(id, pos);
-                emitted += 1;
             }
         }
-        emitted
     }
 
-    /// `handle_entity_removed_event`（arm64 `0x3b8798` / x86 `0x3c6b40`）：
-    /// **只认 tag 14**，命中后把该 id 从表里删掉（**不发事件**）。
-    ///
-    /// 原版 tag 不符时 `panic!("explicit panic")`（arm64 `0x3b8878` `bl core::panicking::panic`，
-    /// 字符串 = `0x19b29e` 的 `explicit panic`，14 B）；本实现返回 `Err` 交给调用方，
-    /// **不 panic**（gdext FFI 里 panic = abort，我方口径同 `_scaffold` 其它 manager）。
-    ///
-    /// 返回 `Ok(true)` = 原来有、删掉了；`Ok(false)` = 表里本来没有。
-    pub fn handle_entity_removed_event(&self, tag: u16, id: u32) -> Result<bool, &'static str> {
-        if tag != ENTITY_REMOVED_EVENT_TAG {
-            return Err("GraphwarPlanePosManager::handle_entity_removed_event 只认 tag 14（EntityRemoved）");
-        }
-        Ok(self.lock().positions.remove(&id).is_some())
+    /// 0x3c6b40。标签不符在 0x3c6c1f 显式 panic。删表不再发事件。
+    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
+        let QueuedEvent::EntityRemoved { entity_id } = event else {
+            panic!()
+        };
+        self.lock().positions.remove(entity_id);
     }
 
     /// 0x3c65ad。每个事件保存写入当时的坐标，稍后同一实体被覆盖也不影响先前事件。
@@ -566,7 +540,7 @@ mod tests {
     fn position_table_reads_back_what_was_written() {
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
         let manager = GraphwarPlanePosManager::with_queue(Rc::clone(&queue));
-        let m = manager.borrow();
+        let mut m = manager.borrow_mut();
 
         assert_eq!(m.get_position(7), None);
         assert!(m.get_all_positions().is_empty());
@@ -588,17 +562,19 @@ mod tests {
             QueuedEvent::PosInfo { entity_id: 7, pos_x: 0.0, pos_y: 1.0, radius: 2.0 },
         ]);
         // 全量重播：表里 1 格 ⇒ 1 条
-        assert_eq!(m.send_all_info_events(), 1);
+        m.send_all_info_events();
         assert_eq!(queue.borrow().len(), 1);
-
-        // 删除：tag 不符报错（原版 panic），tag 14 删掉且不发事件
-        assert!(m.handle_entity_removed_event(26, 7).is_err());
-        assert_eq!(queue.borrow().len(), 1, "报错那次一条都不发");
-        let _ = queue.borrow_mut().drain_tags();
-        assert_eq!(m.handle_entity_removed_event(ENTITY_REMOVED_EVENT_TAG, 7), Ok(true));
-        assert_eq!(m.get_position(7), None);
-        assert!(queue.borrow().is_empty(), "handle_entity_removed_event 不发事件");
-        assert_eq!(m.handle_entity_removed_event(ENTITY_REMOVED_EVENT_TAG, 7), Ok(false));
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            m.handle_entity_removed_event(&QueuedEvent::NewConnection { connection_id: 7 });
+        })).is_err());
+        assert_eq!(queue.borrow().len(), 1);
+        assert!(m.get_position(7).is_some());
+        queue.borrow_mut().drain_tags();
+        for _ in 0..2 {
+            m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 7 });
+            assert_eq!(m.get_position(7), None);
+            assert!(queue.borrow().is_empty());
+        }
     }
 
     /// **两顺序插入 → 排序后的读法一致**（任务 41 的核心断言，见 §8.2）。

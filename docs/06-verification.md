@@ -2420,3 +2420,23 @@ cargo test --offline --test appearance_sync_truth --test graphwar_color_manager 
 〔观测〕Linux `0x5241e9`、Android `0x419148` 实际调用初始化。另执行 `0x465070`、`0x49c660` 和 Mac 2.0.57、60 的四个具名入口，六处返回表与十个构造器的队伍、颜色、长度及容量一致。四版 Mac 均保留 `HashMap<GraphwarTeam, Vec<GraphwarColor>, RandomState>` 的插入实例，2.0.60 arm64 `0x843c0` 使用 `rand::random::<usize>`。复原端仍显式注入随机源，未恢复原版线程局部状态的所有调用关系。
 
 相对 `f101f47`，只有 `0x465070..0x46545e` 从未知转为有执行证据的表外入口。S4 对照差 237 行。Linux 实现入口 498 条（426 + 70 + 2），待查线索 381 条。新增项已包含在 Android 132 组中。
+
+## 87. 队伍数据与四类管理器的重发和移除
+
+```bash
+.reference/venv/bin/python tools/owner_sync.py --check
+.reference/venv/bin/python tools/manager_callbacks.py --check
+cargo test --offline --test owner_sync_truth --test graphwar_team_manager --test graphwar_player_manager --test graphwar_soldier_manager --test plane_drawers_slice2_truth
+```
+
+〔观测〕沿用 §84 的虚表，分别在 Linux、Android 和四版 Mac 双架构执行玩家、士兵、队伍、位置的原版构造器。用构造出的对象合成 Weak 环境、填入已知桶和从槽 15 开始的 16 槽环形队列，调用实际 `FnMut` 入口。`fixtures/owner_sync_truth.jsonl` 中的四组重发和移除共 54 步、90 条出队事件，十份映像一致。另四组写入、覆盖和重发共 27 步、42 条事件。队伍与坐标的写入在十份映像执行，玩家与士兵的独立写入只在 Android 和 2.0.53、54 的四份 Mac 映像执行。每步只收集本次入队的事件，未递归派发。
+
+〔逐位〕对照状态表、重发顺序和各载荷的有效字段，包括坐标的正负零和 NaN 载荷。Linux 玩家回调 `0x455250` 只在同连接最后一名玩家离开时发 `ConnectionRemoved`。原因缺省时 ELF 和 Mac 的首字分别为 `1 << 63` 和 `u64::MAX`，先分别校验再按 `None` 比较。士兵回调 `0x4556d0 → 0x444fd0` 删掉键或所属玩家等于目标的行，对所属玩家命中项再发移除，包括合成的键值相同项。
+
+〔观测〕四个移除回调都接收事件并自行核对变体。错误标签在 Linux 分别到达 `0x455389`、`0x45570e`、`0x3c1f6b`、`0x3c6c1f` 的失败分支。队伍重发 `0x3c1fa0 → 0x3c1cf0` 传入事件但未读其内容。玩家 `0x455160`、士兵 `0x455570` 和位置 `0x3c6a10` 重发使用零事件参数。
+
+〔观测〕在 `add_event` 入口读取锁状态。队伍事件 24、25 仍持锁，坐标事件 26 已解锁。ELF 从 Arc 分配起点 +24 读表，Darwin 为 +32，后者在单线程下跟踪 pthread 互斥量调用。另在 Linux `0x3c6a29 → 0x3c66a0` 取键后、`0x3c6a77 → 0x3c62b0` 首次查值前，把键集从 `{0,7,9,u32::MAX}` 置换为 `{7,12}`。四个旧键各查一次，只发 7 的新坐标，三项位型为 `[88,99,1 << 63]`。此实验只检验取键和取值的顺序，未模拟系统线程竞争。
+
+〔观测〕八份 Mac 映像的符号均含 `Mutex<GraphwarTeamData>` 与 `Mutex<GraphwarPlanePosData>`。Windows 2.0.60 COFF 中两种数据的 `new` 共用 PE VA `0x1800cd770`，`GraphwarTeamData::get_team` 独立于管理器，位于 `0x1800cd7d0`。按 DLL 指纹装载，模拟 `0x1800e2700` 的 TLS 访问，在预填 `0xa5` 的 48 B 区域执行构造并检查空表、散列种子和初始缺项。
+
+〔逐位〕Windows 数据查询在 19 个表状态各查 7 个键，133 个低字节与 Linux `0x3c2120`、Android `0x499798` 及八份 Mac 的管理器查询一致，两个队伍为 0、1，缺项为 2。Windows 仅在模拟器中执行上述数据方法。〔推断〕单表字段暂名 `teams`，由 32 B 管理器和计算线程共享。本次恢复数据类型及方法边界，没有据此增列 Linux 独立函数。

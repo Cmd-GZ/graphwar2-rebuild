@@ -26,7 +26,7 @@ use crate::graphwar_mode_manager::{FunctionMode, GraphwarModeManager};
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
 use crate::graphwar_plane_pos_manager::{GraphwarPlanePosData, GraphwarPlanePosManager};
-use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
+use crate::graphwar_team_manager::{GraphwarTeamData, GraphwarTeamManager};
 use crate::graphwar_turn_manager::{GraphwarTurnData, GraphwarTurnManager};
 use crate::weak_caller::WeakCaller;
 use std::cell::RefCell;
@@ -523,7 +523,7 @@ pub struct ComputerFunctionThread {
     life: Arc<Mutex<GraphwarLifeData>>,
     turn_data: Arc<Mutex<GraphwarTurnData>>,
     functions: Arc<Mutex<GraphwarFunctionData>>,
-    teams: Arc<Mutex<HashMap<u32, GraphwarTeam>>>,
+    teams: Arc<Mutex<GraphwarTeamData>>,
     pub turn: TurnInfo,
     pub params: BotParams,
     pub mode: VarMode,
@@ -1006,6 +1006,7 @@ mod tests {
             ..Default::default()
         };
         let life = bots.module::<LifeState>();
+        use crate::graphwar_team_manager::GraphwarTeam;
         let teams = bots.module::<GraphwarTeamManager>();
         bots.add_with_name_word(NewBot::from_level(7, 3), 0);
         let saved = Rc::new(RefCell::new(None));
@@ -1031,7 +1032,7 @@ mod tests {
         let snapshot = ai.config.life.lock().unwrap();
         assert_eq!(snapshot.status(11), Some(Status::Dead));
         assert_eq!(snapshot.actual_death_tick.get(&11), Some(&23));
-        assert_eq!(ai.teams.lock().unwrap().get(&11), Some(&GraphwarTeam::Team2));
+        assert_eq!(ai.teams.lock().unwrap().get_team(11), Some(GraphwarTeam::Team2));
     }
 
 

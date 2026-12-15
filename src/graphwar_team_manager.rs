@@ -16,7 +16,7 @@
 //! |---|---|---|---|---|
 //! | `add_to_team` | `0x3c17d0` | `0x498f8c` / 456 B | 上锁、写表、广播 `TeamInfo` | 观测 |
 //! | `remove_from_team` | `0x3c1980` | `0x499154` / 488 B | 上锁、删表、**删到了才**广播 `RemoveTeam` | 观测 |
-//! | `（分队判定）` | `0x3c1b40` | **arm64 里被内联，无符号** | 数两队人数，返回新玩家该进哪队 | 观测 |
+//! | `get_most_empty_team` | `0x3c1b40` | **arm64 里被内联，无符号** | 数两队人数，返回新玩家该进哪队 | 观测 |
 //! | `send_all_info_events` | `0x3c1cf0` | `0x49933c` / 564 B | 遍历整表逐条广播 `TeamInfo` | 观测 |
 //! | `handle_entity_removed_event` | `0x3c1f40` | `0x499570` / 60 B | 断言 tag=14，转 `remove_from_team` | 观测 |
 //! | `new` | `0x3c1fc0` | `0x49960c` / 396 B | 订阅 `new_connection_event` / `entity_removed_event` | 观测 |
@@ -28,7 +28,12 @@
 //! `:96:41`），`get_team` 在 `:103:26`。**四对**双向唯一锚落在同一个文件，
 //! 所以这张表的地址与名字都不是猜的。
 //!
-//! ## 2. 数据结构：`Mutex<HashMap<u32, GraphwarTeam>>`（观测）
+//! ## 2. 数据结构 `Arc<Mutex<GraphwarTeamData>>`（观测）
+//!
+//! 四版 Mac 双架构均保留 `Mutex<GraphwarTeamData>` 的析构相关符号。
+//! Windows 2.0.60 `GraphwarTeamData::new` 与 `GraphwarPlanePosData::new` 合并到
+//! `0x1800cd770`，`get_team` 在 `0x1800cd7d0`。后者读内层表，不再次加锁。
+//! 下列偏移适用于 Linux 与 Android。Mac 的表相对 Arc 分配基址为 +0x20。
 //!
 //! 反编译里所有入口的第一段都是同一套：
 //!
@@ -45,9 +50,7 @@
 //! （`get_team` 里 `-8 - 8i` 取键、`-4 - 8i` 取值，`0x3c2190` 一带）。
 //! ⇒ `HashMap<u32, GraphwarTeam>` 而 `GraphwarTeam` **占 1 字节**。
 //!
-//! 表用 `RandomState` 做哈希 ⇒ **遍历顺序每进程随机**。这解释了为什么
-//! `send_all_info_events` 发出的 `TeamInfo` 顺序不可复现（与 `docs/10` §5.4
-//! "颜色不可由种子复现"同源），也提醒任何"按遍历序复刻"的写法都是错的。
+//! 表按桶序遍历。原版重发没有排序，`RandomState` 的种子会改变键的相对次序。
 //!
 //! ## 3. `GraphwarTeam` 字节与名称
 //!
@@ -209,6 +212,24 @@ impl TeamEvent {
     }
 }
 
+/// 〔观测〕Windows COFF 与 Mac 类型名约束了数据层边界。字段名为推断。
+#[derive(Debug, Default, Clone)]
+pub struct GraphwarTeamData {
+    pub teams: HashMap<u32, GraphwarTeam>,
+}
+
+impl GraphwarTeamData {
+    /// Windows `0x1800cd770` 返回单张空表。
+    pub fn new() -> Self {
+        Self { teams: HashMap::new() }
+    }
+
+    /// Windows `0x1800cd7d0`。低字节只取 0、1，查不到返回 2。
+    pub fn get_team(&self, entity_id: u32) -> Option<GraphwarTeam> {
+        self.teams.get(&entity_id).copied()
+    }
+}
+
 /// Linux `0x3c1fc0`。事件线程持有 32 B 管理器，计算线程共享 +24 的表。
 ///
 /// # 事件流（任务 40 补，`wired` 的第二件）
@@ -232,10 +253,11 @@ pub struct GraphwarTeamManager {
     pub self_weak: Weak<RefCell<Self>>,
     pub event_queue: Rc<RefCell<GraphwarEventQueue>>,
     pub container: Weak<RefCell<GraphwarModuleContainer>>,
-    pub data: Arc<Mutex<HashMap<u32, GraphwarTeam>>>,
+    pub data: Arc<Mutex<GraphwarTeamData>>,
 }
 
 const _: () = {
+    assert!(std::mem::size_of::<GraphwarTeamData>() == 48);
     assert!(std::mem::size_of::<GraphwarTeamManager>() == 32);
     assert!(std::mem::offset_of!(GraphwarTeamManager, container) == 0x10);
     assert!(std::mem::offset_of!(GraphwarTeamManager, data) == 0x18);
@@ -254,7 +276,7 @@ impl GraphwarTeamManager {
                 self_weak: weak.clone(),
                 event_queue,
                 container,
-                data: Arc::default(),
+                data: Arc::new(Mutex::new(GraphwarTeamData::new())),
             })
         });
         manager.borrow_mut().subscribe_to_events_event_handler(handler);
@@ -265,14 +287,7 @@ impl GraphwarTeamManager {
         let replay = self.self_weak.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIBED_EVENTS[0].0, move |event| {
-                // 0x3c1fa0 仍转交事件，0x3c1cf0 重播整张表。
-                WeakCaller::call(
-                    replay.clone(),
-                    |manager, _| {
-                        manager.send_all_info_events();
-                    },
-                    event,
-                );
+                WeakCaller::call(replay.clone(), Self::send_all_info_events, event);
             })
         );
         let removed = self.self_weak.clone();
@@ -307,49 +322,31 @@ impl GraphwarTeamManager {
     ///
     /// 反编译顺序是**先 insert 后广播**（`FUN_0053f9b0` 写完才 `FUN_004d3530`），
     /// 所以广播时表里已经有这条了。同名玩家重复调用是**覆盖**（`HashMap::insert`）。
-    pub fn add_to_team(&mut self, player_id: u32, team: GraphwarTeam) -> Vec<TeamEvent> {
+    pub fn add_to_team(&mut self, entity_id: u32, team: GraphwarTeam) {
         let mut data = self.data.lock().unwrap();
-        data.insert(player_id, team);
-        self.emit_team(player_id, team);
-        vec![TeamEvent::TeamInfo { player_id, team }]
+        data.teams.insert(entity_id, team);
+        self.emit_team(entity_id, team);
     }
 
-    /// `remove_from_team`（`0x3c1980`）：删表，**只有真删掉了才广播** `RemoveTeam`。
-    ///
-    /// 这一条是逐位观测：反编译里 `HashMap::remove` 的返回值与 `2` 比较
-    /// （`cmp %dl,0x2` / `je`，`0x3c1a08`），`None` 那支直接跳到解锁返回。
-    pub fn remove_from_team(&mut self, player_id: u32) -> Vec<TeamEvent> {
-        match self.data.lock().unwrap().remove(&player_id) {
-            Some(_) => {
-                self.event_queue
-                    .borrow_mut()
-                    .add_event(QueuedEvent::RemoveTeam {
-                        entity_id: player_id,
-                    });
-                vec![TeamEvent::RemoveTeam { player_id }]
-            }
-            None => Vec::new(),
+    /// Linux 0x3c1980。只在删到实体时发 25，持锁到发布结束。
+    pub fn remove_from_team(&mut self, entity_id: u32) {
+        let mut data = self.data.lock().unwrap();
+        if data.teams.remove(&entity_id).is_some() {
+            self.event_queue.borrow_mut().add_event(QueuedEvent::RemoveTeam { entity_id });
         }
     }
 
-    /// `get_team`（`0x3c2120`）：查表；查不到是 `None`（二进制里返回 `2`）。
-    pub fn get_team(&self, player_id: u32) -> Option<GraphwarTeam> {
-        self.data.lock().unwrap().get(&player_id).copied()
+    /// Linux 0x3c2120。由管理器负责锁定共享数据。
+    pub fn get_team(&self, entity_id: u32) -> Option<GraphwarTeam> {
+        self.data.lock().unwrap().get_team(entity_id)
     }
 
-    /// `send_all_info_events`（`0x3c1cf0`）：整表重发，**不重新分配**。
-    ///
-    /// ⚠️ 顺序来自 `RandomState` 哈希 ⇒ **每进程不同**，不要按序断言。
-    pub fn send_all_info_events(&self) -> Vec<TeamEvent> {
-        self.data
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(&player_id, &team)| {
-                self.emit_team(player_id, team);
-                TeamEvent::TeamInfo { player_id, team }
-            })
-            .collect()
+    /// 0x3c1fa0 经 WeakCaller::call 转交事件。0x3c1cf0 本身不读取载荷。
+    pub fn send_all_info_events(&mut self, _event: &QueuedEvent) {
+        let data = self.data.lock().unwrap();
+        for (&entity_id, &team) in &data.teams {
+            self.emit_team(entity_id, team);
+        }
     }
 
     /// Linux `0x3c1f40` 要求 tag 14，再调用 `0x3c1980`。
@@ -371,7 +368,7 @@ impl GraphwarTeamManager {
     /// 在 `team ∈ {0,1}` 上 `sum = #Team2`、`flipped = #Team1`，于是
     /// **Team2 条目严格少于 Team1 时才进 Team2，否则进 Team1**（平手 → Team1）。
     pub fn get_most_empty_team(&self) -> GraphwarTeam {
-        Self::pick_team_from(self.data.lock().unwrap().values().map(|t| t.as_byte()))
+        Self::pick_team_from(self.data.lock().unwrap().teams.values().map(|t| t.as_byte()))
     }
 
     /// [`Self::get_most_empty_team`] 的内核，直接吃字节流（便于逐值测试）。
@@ -393,7 +390,7 @@ impl GraphwarTeamManager {
     /// 两队实体数 `(Team1, Team2)`——攻略用的读数，二进制里没有这个函数。
     pub fn counts(&self) -> (u32, u32) {
         let mut c = (0u32, 0u32);
-        for team in self.data.lock().unwrap().values() {
+        for team in self.data.lock().unwrap().teams.values() {
             match team {
                 GraphwarTeam::Team1 => c.0 += 1,
                 GraphwarTeam::Team2 => c.1 += 1,
@@ -402,14 +399,14 @@ impl GraphwarTeamManager {
         c
     }
 
-    /// 表长（= 已在队伍里的玩家数）。
+    /// 表长（所有已分队实体）。
     pub fn len(&self) -> usize {
-        self.data.lock().unwrap().len()
+        self.data.lock().unwrap().teams.len()
     }
 
     /// 表是否为空。
     pub fn is_empty(&self) -> bool {
-        self.data.lock().unwrap().is_empty()
+        self.data.lock().unwrap().teams.is_empty()
     }
 }
 
@@ -451,21 +448,17 @@ mod tests {
     #[test]
     fn add_and_remove_broadcast_shapes() {
         let mut table = GraphwarTeamManager::default();
-        assert_eq!(
-            table.add_to_team(7, GraphwarTeam::Team1),
-            vec![TeamEvent::TeamInfo {
-                player_id: 7,
-                team: GraphwarTeam::Team1
-            }]
-        );
+        table.add_to_team(7, GraphwarTeam::Team1);
+        assert_eq!(table.event_queue.borrow_mut().pop_entry(), Some(QueuedEvent::TeamInfo {
+            entity_id: 7,
+            team: GraphwarTeam::Team1,
+        }));
         assert_eq!(table.get_team(7), Some(GraphwarTeam::Team1));
-        assert_eq!(
-            table.remove_from_team(7),
-            vec![TeamEvent::RemoveTeam { player_id: 7 }]
-        );
+        table.remove_from_team(7);
+        assert_eq!(table.event_queue.borrow_mut().pop_entry(), Some(QueuedEvent::RemoveTeam { entity_id: 7 }));
         assert_eq!(table.get_team(7), None);
-        // 再删一次：二进制里 remove 返回 None，什么都不发（`0x3c1a08` 的 `cmp dl,2`）
-        assert!(table.remove_from_team(7).is_empty());
+        table.remove_from_team(7);
+        assert!(table.take_outbox().is_empty());
     }
 
     /// `entity_removed_event` 就是 `remove_from_team`；查不到时返回 `None` 而非 2。
@@ -473,11 +466,9 @@ mod tests {
     fn entity_removed_drops_the_team_row() {
         let mut table = GraphwarTeamManager::default();
         table.add_to_team(3, GraphwarTeam::Team2);
-        assert_eq!(
-            table.remove_from_team(3),
-            vec![TeamEvent::RemoveTeam { player_id: 3 }]
-        );
-        assert!(table.remove_from_team(3).is_empty());
+        table.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 3 });
+        table.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 3 });
+        assert_eq!(table.take_outbox(), [24, 25]);
         assert_eq!(
             MISSING_TEAM_BYTE, 2,
             "二进制查不到时返回 2（niche），不是第三个队"
@@ -512,9 +503,9 @@ mod tests {
         let mut table = GraphwarTeamManager::default();
         table.add_to_team(1, GraphwarTeam::Team1);
         table.add_to_team(2, GraphwarTeam::Team2);
-        let events = table.send_all_info_events();
-        assert_eq!(events.len(), 2);
-        assert!(events.iter().all(|e| e.tag() == TAG_TEAM_INFO));
+        table.take_outbox();
+        table.send_all_info_events(&QueuedEvent::NewConnection { connection_id: 1 });
+        assert_eq!(table.take_outbox(), [24, 24]);
         assert_eq!(TeamEvent::RemoveTeam { player_id: 0 }.payload_len(), 4);
         assert_eq!(TAG_TEAM_INFO & 0xff, EVENT_TEAM_INFO as u64);
         assert_eq!(TAG_REMOVE_TEAM & 0xff, EVENT_REMOVE_TEAM as u64);
@@ -546,8 +537,8 @@ mod tests {
     fn outbox_tracks_the_two_emitters() {
         let mut table = GraphwarTeamManager::default();
         table.add_to_team(7, GraphwarTeam::Team1);
-        assert_eq!(table.remove_from_team(7).len(), 1);
-        assert!(table.remove_from_team(7).is_empty());
+        table.remove_from_team(7);
+        table.remove_from_team(7);
         assert_eq!(table.take_outbox(), [24, 25]);
         assert!(table.event_queue.borrow().is_empty());
     }
@@ -559,12 +550,9 @@ mod tests {
         table.add_to_team(1, GraphwarTeam::Team1);
         table.add_to_team(2, GraphwarTeam::Team2);
         let _ = table.take_outbox();
-        let replayed = table.send_all_info_events();
-        assert_eq!(replayed.len(), 2, "两个人 ⇒ 重播两条");
-        assert!(replayed
-            .iter()
-            .all(|e| e.discriminant_low() == EVENT_TEAM_INFO));
-        assert_eq!(table.event_queue.borrow().len(), 2, "重播也要进发件箱");
+        table.send_all_info_events(&QueuedEvent::NewConnection { connection_id: 1 });
+        assert_eq!(table.event_queue.borrow().len(), 2);
+        assert_eq!(table.take_outbox(), [u16::from(EVENT_TEAM_INFO); 2]);
         // 重播不改表
         assert_eq!(table.get_team(1), Some(GraphwarTeam::Team1));
         assert_eq!(table.counts(), (1, 1));
