@@ -1,0 +1,12 @@
+{"button":"multiplayer","states":[[["LanLobby"],[[],[]]]]}
+{"button":"create_game","states":[[["LanLobby","ConnectingPopUp"],[[],[]]],[["GameSetup"],[[],[]]],[["GameSetup"],[[false],[]]],[["GameSetup"],[[true],[]]]]}
+{"button":"start_game","states":[[["GameSetup"],[[true],[]]]]}
+{"button":"add_bot","states":[[["GameSetup","AddBotPopUp"],[[true],[]]]]}
+{"button":"add_bot_2","states":[[["GameSetup"],[[true],[]]],[["GameSetup"],[[true],[false]]],[["GameSetup"],[[true],[true]]]]}
+{"button":"start_game","states":[[["GameSetup"],[[true],[true]]],[["PlayScreen"],[[true],[true]]]]}
+{"button":"ask_exit_play","states":[[["PlayScreen","ConfirmPlayExitPopUp"],[[true],[true]]]]}
+{"button":"exit_play","states":[[["LanLobby"],[[true],[true]]]]}
+{"button":"create_game","states":[[["LanLobby","ConnectingPopUp"],[[true],[true]]],[["GameSetup"],[[],[]]],[["GameSetup"],[[false],[]]],[["GameSetup"],[[true],[]]]]}
+{"button":"exit_game_setup","states":[[["LanLobby"],[[true],[]]]]}
+{"button":"create_game","states":[[["LanLobby","ConnectingPopUp"],[[true],[]]],[["GameSetup"],[[],[]]],[["GameSetup"],[[false],[]]],[["GameSetup"],[[true],[]]]]}
+{"button":"exit_game_setup","states":[[["LanLobby"],[[true],[]]]]}

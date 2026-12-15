@@ -2,6 +2,8 @@ extends SceneTree
 ## Drive the same server slot via the lobby and the campaign. With a nonzero
 ## --server-port, first hold the port open to test a failed start and retry.
 
+const HOST_ROOM := preload("res://tools/host_room.gd")
+
 var main: Node
 var checks := 0
 var failures := 0
@@ -63,6 +65,8 @@ func exercise(requested: int) -> void:
 		check(main.call("live_server_port") == 0, "no false port after conflict")
 		busy.stop()
 	await press("LanLobby", "CreateButton")
+	if not check(await HOST_ROOM.wait_for_roster(main, 1), "host roster after handshake"):
+		return
 	var host := active(requested, "Setup")
 	check(main.call("lan_has_local_room"), "LAN room registered")
 	await press("GameSetup", "LongPressButton")

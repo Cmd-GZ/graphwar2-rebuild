@@ -2850,7 +2850,7 @@ use crate::graphwar_audio_control::{
     godot_host::{ActiveFunctionSnapshot, AudioPlayedRecord, GodotAudioControl},
     MUTE_BUTTON_NODE,
 };
-use crate::graphwar_backend::{BackendButtonAction, BackendProcessHost, GraphwarBackend};
+use crate::graphwar_backend::{BackendProcessHost, GraphwarBackend};
 use crate::graphwar_campaign_control::{
     CampaignLevelNodes, GodotCampaignFileAccess, GraphwarCampaignControl, LiveCampaignControl,
     CAMPAIGN_LEVEL_COUNT,
@@ -2959,7 +2959,6 @@ enum RootRuntimeOp {
     SetupLevel(String),
     ConnectRemote(std::net::SocketAddr),
     StopSession,
-    AddBot(u32),
     ReplayNextCheckpoint,
     ReplayPrevCheckpoint,
     ReplayFirstCheckpoint,
@@ -2975,8 +2974,6 @@ enum RootRuntimeOp {
     PlaneUpdateEntities,
     SetHiddenMuted(bool),
     SaveGame,
-    StartGame,
-    FireFunction,
 }
 
 /// 将回放和客户端事件泵接到后端。房间信息由后端在处理完本帧事件后直接读取。
@@ -3615,11 +3612,8 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_request_add_bot(&mut self, strength: u32) {
-        if self.live_client.is_some() {
-            self.runtime_ops.push(RootRuntimeOp::AddBot(strength));
-        } else if let Some(setup) = self.setup_control {
-            let _ = setup.borrow_mut().add_bot_with_strength(strength);
-        }
+        // Linux 0x3b397a → 0x516970。排入请求，玩家行由后续下行事件建立。
+        self.backend.borrow_mut().request_add_bot(strength);
         self.actions.push(AppBridgeAction::AddBot(strength));
         self.actions.push(AppBridgeAction::SyncSetupState);
     }
@@ -3771,11 +3765,9 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
             return;
         }
         match cmd {
-            "start_game" => {
-                self.runtime_ops.push(RootRuntimeOp::StartGame);
-            }
-            "fire" => {
-                self.runtime_ops.push(RootRuntimeOp::FireFunction);
+            "start_game" | "fire" => {
+                // 0x3b2266 → 0x514a10，调用后直接归还后端借用。
+                self.backend.borrow_mut().button_pressed(cmd);
             }
             _ => {
                 self.actions
@@ -4553,45 +4545,6 @@ impl GraphwarRootNode {
         true
     }
 
-    fn settle_local_loopback<F>(&mut self, ready: F)
-    where
-        F: Fn(&LiveGameClient) -> bool,
-    {
-        if self.backend.borrow().server.is_none() {
-            return;
-        }
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
-        while std::time::Instant::now() < deadline {
-            let done = match self.live_client.as_mut() {
-                Some(c) => {
-                    let _ = c.process();
-                    ready(c)
-                }
-                None => true,
-            };
-            if done {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-    }
-
-    fn sync_setup_control_now(&mut self) {
-        let Some(setup_ctrl) = &self.setup_control else {
-            return;
-        };
-        let local_port = self.backend.borrow().local_server_port();
-        if let Some(client) = self.live_client.as_mut() {
-            client.setup_state_dirty = false;
-            setup_ctrl.borrow_mut().sync_from_live_client(
-                client,
-                local_port.is_some(),
-                local_port.unwrap_or_default(),
-            );
-        }
-        let _ = setup_ctrl.borrow_mut().process();
-    }
-
     fn start_live_host_session(&mut self) -> bool {
         self.ensure_scene_graph();
         self.mount_play_screen_control_if_present();
@@ -4625,14 +4578,8 @@ impl GraphwarRootNode {
         }
 
         self.live_client = Some(client);
-        self.control_state.previous_game_state = Some(GraphwarGameState::Setup);
-        self.settle_local_loopback(|c| {
-            c.game_state() == GameState::Setup
-                && !c.local_player_ids().is_empty()
-                && !c.rank_map().is_empty()
-        });
-        self.sync_setup_control_now();
-        self.switch_to(Screen::GameSetup.name());
+        // 0x3b3612 / 0x3b363a 后经 0x3b226c 返回。与远端连接共用每帧的
+        // Connecting → Setup 迁移，等 GameStateInfo 决定何时显示准备页。
         true
     }
 
@@ -4760,21 +4707,6 @@ impl GraphwarRootNode {
                 RootRuntimeOp::StopSession => {
                     self.stop_live_session();
                 }
-                RootRuntimeOp::AddBot(strength) => {
-                    let prev_players = self
-                        .live_client
-                        .as_ref()
-                        .map(|c| c.players_snapshot().len())
-                        .unwrap_or(0);
-                    let sent = self
-                        .live_client
-                        .as_mut()
-                        .is_some_and(|c| c.send_add_bot(strength));
-                    if sent && self.backend.borrow().server.is_some() {
-                        self.settle_local_loopback(|c| c.players_snapshot().len() > prev_players);
-                        self.sync_setup_control_now();
-                    }
-                }
                 RootRuntimeOp::StartVideo { summary } => {
                     if let Err(reason) = self.start_video(summary) {
                         // 无渲染设备、便携版未编编码器或初始化失败。不要继续隐藏控件或跳转。
@@ -4859,29 +4791,6 @@ impl GraphwarRootNode {
                     if let Some(client) = &self.live_client {
                         client.save_game();
                     }
-                }
-                RootRuntimeOp::StartGame => {
-                    let can_start_local = self.backend.borrow().server.is_some()
-                        && self.live_client.as_ref().is_some_and(|c| {
-                            use crate::graphwar_team_manager::GraphwarTeam;
-                            let players = c.players_snapshot();
-                            let has_t1 = players.iter().any(|p| p.team == Some(GraphwarTeam::Team1));
-                            let has_t2 = players.iter().any(|p| p.team == Some(GraphwarTeam::Team2));
-                            has_t1 && has_t2
-                        });
-                    let sent = matches!(
-                        self.backend.borrow_mut().button_pressed("start_game"),
-                        BackendButtonAction::GameStartRequest
-                    );
-                    if sent && can_start_local {
-                        self.settle_local_loopback(|c| {
-                            c.game_state() == GameState::WaitingForFunctions
-                                && !c.entities_snapshot().is_empty()
-                        });
-                    }
-                }
-                RootRuntimeOp::FireFunction => {
-                    self.backend.borrow_mut().button_pressed("fire");
                 }
             }
         }

@@ -20,6 +20,7 @@ renderer=()
 if [[ -n "${GW2_SHOTS_METHOD:-}" ]]; then
     renderer=(--rendering-method "$GW2_SHOTS_METHOD")
 fi
-xvfb-run -a "$godot" --path "$client" --display-driver x11 "${renderer[@]}" --audio-driver Dummy --resolution 1280x720 \
+# 原版 MarginContainer 按显示器安全区域收缩内容，窗口和虚拟屏幕必须同时设定。
+xvfb-run -a -s "-screen 0 1280x720x24" "$godot" --path "$client" --display-driver x11 "${renderer[@]}" --audio-driver Dummy --resolution 1280x720 \
     --script res://tools/selftest_runner.gd -- --shots="$(cd "$out" && pwd)" 2>&1 | grep -v "^$" | tail -20
 echo "screenshots in $out"

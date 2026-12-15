@@ -8,6 +8,8 @@ extends Node
 
 ## 联机大厅 Global 页不再伪造任何占位行（原版仅在连上真实/模拟 Broker 且房间为 Setup 时显示行）。
 
+const HOST_ROOM := preload("res://tools/host_room.gd")
+
 var _checks := 0
 var _failures: Array[String] = []
 var _skipped: Array[String] = []
@@ -477,7 +479,7 @@ const GROUP_EXPECT := {
 	"lan_lobby": 9,
 	"ui_text_and_measured_geometry": 10,
 	"tab_fix": 13,
-	"game_setup": 42,
+	"game_setup": 44,
 	"pixel_truth_geometry": 28,
 	"play_screen": 34,
 	"endgame": 13,
@@ -486,9 +488,9 @@ const GROUP_EXPECT := {
 	"geometry_and_campaign_save": 48,
 	"core_path_mode": 18,
 	"audio": 37,
-	"level_rules": 55,
+	"level_rules": 57,
 	"fire_fx": 67,
-	"play_flow": 38,
+	"play_flow": 40,
 	"replay_player": 49,
 	"replay_ode": 17,
 	"net_framing": 30,
@@ -501,7 +503,7 @@ const GROUP_EXPECT := {
 	"net_real_server": 33,
 	"play_online_real_server": 28,
 	"play_online_lifeinfo_fake_server": 11,
-	"lobby_fixes": 25,
+	"lobby_fixes": 28,
 	"controller_migration": 22,
 }
 
@@ -1333,13 +1335,18 @@ func _wait_for_setup(name: String, read_value: Callable, expected: Variant) -> V
 	return value
 
 
+func _wait_host_roster(count: int) -> void:
+	var ready := await HOST_ROOM.wait_for_roster(_net_root(), count)
+	_expect(ready, "本地准备页收到 %d 名玩家的完整信息和本地段位" % count)
+
+
 func _test_game_setup() -> void:
 	_command("exit_campaign")
 	await _frames(2)
 	_command("multiplayer")
 	await _frames(2)
 	_command("create_game")
-	await _frames(3)
+	await _wait_host_roster(1)
 	var screen := _screen("GameSetup")
 	if screen == null:
 		_expect(false, "GameSetup 存在")
@@ -1499,7 +1506,7 @@ func _test_game_setup() -> void:
 		axis_end = int(await _wait_for_setup("axis x3", read_axis, axis_start))
 	_expect(axis_changed and axis_end == axis_start, "Axis 4 档切换后回到初值（docs/92 §6）")
 
-	# 没有对手时 Start 不开始（原版静默；我们额外给提示）
+	# 只有一个队伍时，请求仍进后端，准备页保持可见。
 	_command("start_game")
 	await _frames(2)
 	_expect(not _screen("PlayScreen").visible, "无 Bot 时 Start 不开始（原版行为）")
@@ -1527,7 +1534,7 @@ func _test_game_setup() -> void:
 			break
 	if tier2 != null:
 		tier2.emit_signal("pressed")
-		await _frames(2)
+		await _wait_host_roster(2)
 	var snap_bot: Dictionary = native_root.call("setup_state_snapshot")
 	var players_bot: Array = Array(snap_bot.get("players", []))
 	_expect(players_bot.size() == 2, "加 Bot 后玩家表 2 人（实际 %d）" % players_bot.size())
@@ -2767,10 +2774,10 @@ func _test_level_rules() -> void:
 	# ---------------- 5. ③ 实时对战房（Embedded Server + Human + Bot） ----------------
 	var host_port := int(native_root.call("live_create_host"))
 	_expect(host_port > 0, "③ live_create_host 启动实时嵌入式服务端（port=%d）" % host_port)
-	await _frames(2)
+	await _wait_host_roster(1)
 	# live_send_add_bot 直接发送代数。原版 add_bot_0 对应 3，传 0 会返回空种群。
 	_expect(bool(native_root.call("live_send_add_bot", 3)), "③ 向嵌入式服务端添加最低档 Bot")
-	await _wait_until(func(): return Array((native_root.call("live_state_snapshot") as Dictionary).get("players", [])).size() >= 2, 60)
+	await _wait_host_roster(2)
 	_command("start_game")
 	var vs_ready := await _wait_until(
 		func(): return String((native_root.call("live_state_snapshot") as Dictionary).get("game_state", "")) == "WaitingForFunctions",
@@ -5278,9 +5285,9 @@ func _test_play_flow() -> void:
 	# ---------------- 6. AI 的回合：活体 Rust Bot 线程自己算并自动开火 ----------------
 	var vs_port := int(native_root_pf.call("live_create_host"))
 	_expect(vs_port > 0, "⑥ 起活体房主对战局测试 Rust C-03 Bot 自动开火")
-	await _frames(2)
+	await _wait_host_roster(1)
 	_command("add_bot_0")
-	await _wait_until(func(): return Array((native_root_pf.call("live_state_snapshot") as Dictionary).get("players", [])).size() >= 2, 60)
+	await _wait_host_roster(2)
 	_command("start_game")
 	await _wait_until(func(): return String((native_root_pf.call("live_state_snapshot") as Dictionary).get("game_state", "")) == "WaitingForFunctions", 120)
 	await _frames(2)
@@ -5506,7 +5513,7 @@ func _test_lobby_fixes() -> void:
 	# --- bug 1（a）：create_game 启动本机广播元数据，退出大厅时清理 ---
 	native_root.call("lan_listen", 0)
 	_command("create_game")
-	await _frames(3)
+	await _wait_host_roster(1)
 	_expect(bool(native_root.call("lan_has_local_room")),
 		"开房：create_game 之后实时 Rust LAN 广播器写入本机房间信息")
 	_command("multiplayer")
@@ -5530,9 +5537,9 @@ func _test_lobby_fixes() -> void:
 	await _frames(2)
 	native_root.call("lan_listen", 0)
 	_command("create_game")
-	await _frames(3)
+	await _wait_host_roster(1)
 	_command("add_bot_0")
-	await _frames(2)
+	await _wait_host_roster(2)
 	_command("start_game")
 	await _wait_until(func(): return _screen("PlayScreen").visible, 120)
 	await _frames(2)

@@ -4,6 +4,8 @@ extends Node
 ## 用途：肉眼核对布局（字号缩放、按钮尺寸、战场比例）。**只用于开发/验收**，不参与运行时逻辑。
 ## 输出文件名 = 界面名。headless（dummy 渲染）拿不到画面，必须给真实渲染后端（Xvfb + OpenGL）。
 
+const SHOT_SIZE := Vector2i(1280, 720)
+const HOST_ROOM := preload("res://tools/host_room.gd")
 const POPUPS := [
 	"ChatPopUp", "JoinIpPopUp", "ConnectingPopUp", "DisconnectedPopUp",
 	"JoinLevelPopUp", "AddBotPopUp", "EndGamePopUp", "ConfirmPlayExitPopUp",
@@ -44,12 +46,18 @@ func run(main_root: Node, out_dir: String) -> int:
 	if root_node == null:
 		return 2
 	await _frames(3)
+	var stack := root_node.get_node("VBoxContainer") as Control
+	var safe := DisplayServer.get_display_safe_area().size
+	if not stack.size.is_equal_approx(Vector2(SHOT_SIZE)) or safe.x < SHOT_SIZE.x or safe.y < SHOT_SIZE.y:
+		push_error("Unexpected main scene size %s or display area %s" % [stack.size, safe])
+		return 2
 	for t in TARGETS:
 		_close_all_popups(root_node)
 		var name := String(t.name)
 		var after := String(t.get("after", ""))
-		if after != "":
-			await _prepare(root_node, after)
+		if after != "" and not await _prepare(root_node, after):
+			push_error("Failed to prepare " + name)
+			return 2
 		var target := String(t.get("target", name))
 		if String(t.kind) == "screen":
 			root_node.call("show_screen", target)
@@ -67,6 +75,9 @@ func run(main_root: Node, out_dir: String) -> int:
 			_print_geometry(root_node, name)
 		await RenderingServer.frame_post_draw
 		var img := get_viewport().get_texture().get_image()
+		if img == null or img.get_size() != SHOT_SIZE:
+			push_error("Unexpected screenshot size for " + name)
+			return 2
 		var path := out_dir.path_join(name + ".png")
 		var err := img.save_png(path)
 		print("shot %s -> %s (%d)" % [name, path, err])
@@ -84,14 +95,19 @@ func _press_buttons(root: Node, commands: Array) -> void:
 	await _frames(2)
 
 ## 把状态铺到"看得出内容"的样子（全部走原生 Rust /root/GraphwarRootNode 运行时）。
-func _prepare(root: Node, screen: String) -> void:
+func _prepare(root: Node, screen: String) -> bool:
 	if screen == "PlayScreen":
-		root.call("live_create_host")
-		await _frames(6)
-		root.call("live_send_add_bot", 25)
-		await _frames(6)
-		root.call("live_send_start_game")
-		await _frames(10)
+		if int(root.call("live_create_host")) <= 0 or not await HOST_ROOM.wait_for_roster(root, 1):
+			return false
+		if not root.call("live_send_add_bot", 25) or not await HOST_ROOM.wait_for_roster(root, 2):
+			return false
+		if not root.call("live_send_start_game"):
+			return false
+		var deadline := Time.get_ticks_msec() + 5000
+		while not _screen(root, "PlayScreen").is_visible_in_tree():
+			if Time.get_ticks_msec() >= deadline:
+				return false
+			await get_tree().process_frame
 		await _press_buttons(root, ["sin(", "x", ")"])
 	elif screen == "PlayScreenCampaign":
 		root.call("live_start_campaign", 0)
@@ -105,10 +121,12 @@ func _prepare(root: Node, screen: String) -> void:
 	elif screen == "GameSetup":
 		root.call("dispatch_button_command", "multiplayer")
 		root.call("dispatch_button_command", "create_game")
-		await _frames(6)
+		if not await HOST_ROOM.wait_for_roster(root, 1):
+			return false
 		root.call("dispatch_button_command", "add_bot_2")
 		root.call("dispatch_button_command", "add_bot_4")
-		await _frames(6)
+		return await HOST_ROOM.wait_for_roster(root, 3)
+	return true
 
 ## 打印控件几何：`GEOM|snapshot|class|path|visible|x|y|w|h`。
 func _print_geometry(root_node: Node, snapshot: String) -> void:

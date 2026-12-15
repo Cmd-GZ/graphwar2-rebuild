@@ -3269,3 +3269,28 @@ $P tools/client_function_oracle.py --check
 cargo test --offline --test event_layout_truth --test remote_dispatch_truth
 cargo test --offline --features gdext-bindings --lib decoded_events_use_the_live_sampling
 ```
+
+## 112. 本地开房与按帧收包
+
+〔观测〕[按钮试验](../tools/host_buttons.py)从 Linux `GraphwarRootNode::process_button_pressed`（`0x3b0830`）进入。替代服务端启动、本机连接、切屏调用和 `fire_function` 的函数体，保留命令匹配、后端检查、连接处理器查找、入队和序列化。每次返回后复查后端、队列、模块容器和连接处理器的计数与借用字。31 次按钮处理均未进入 `GraphwarBackend::process`（`0x515dc0`）。
+
+- 〔观测〕`create_game` 在 `0x3b1723` 跳至 `0x3b35e7`。`0x3b3612 → 0x5148a0` 收到端口，归还后端写借用后重新借用，`0x3b363a → 0x515590` 启动本机客户端。随后跳至 `0x3b226c` 再到 `0x3b425c` 收尾。未指定、显式 0、35245 和 65535 各一次。战役另有 `0x3b2bba` 等待玩家，见[战役的连接等待](16-client.md#106-战役的连接等待)。
+- 〔逐位〕对没有客户端、有客户端但无连接号、已分配连接号 74 三种状态各跑六档 `add_bot_0` 至 `add_bot_5`。六个调用点见[等级与连接归属探针](../tools/add_bot_oracle.py)。只有最后一组写出 `NewBotRequest`，等级依次为 3、10、25、100、250、1000。三组都在归还后端借用后通过 `0x3b4257` 切到 `GameSetup`。`add_bot_6` 三次均落入 `0x514a10`，无切屏或入队。
+- 〔观测〕`start_game` 与 `fire` 各跑上述三种状态。客户端存在即可在 `0x514a84` 入队 `GameStartRequest`，或在 `0x514acd` 转交函数文本副本。按钮处理不检查两队是否都有玩家。这里共核对六条加人和两条开局请求的完整 JSON。是否允许开局由服务端另行判断。
+
+〔观测〕[双端场景对照](../tools/host_scene.py)使用隔离回环、真实服务端和 Godot 4.7.2 的 `GraphwarButton`。原版[12 次按键](../fixtures/host_scene_truth.jsonl)各记录信号发出后的第一帧和之后每次可见屏或玩家名单变化。状态的两部分为可见控件名、两队逐行的姓名是否非空。名单包含隐藏页面上的节点。单人点击开始后在 550 ms 的观测窗口内仍处于准备页。其余正向等待最长 5 秒。开发版和 Linux 一键构建玩家版均复现了 24 个状态。没有比较随机人名、端口或等待帧数，网络调度可能合并同帧抵达的更新。
+
+〔观测〕旧复原端在三个按钮分支内额外轮询客户端，最多等待 250 ms。一次对照中原版开房首帧同时显示大厅和连接弹窗，旧版约 253 ms 后直接显示已填好姓名的准备页。现由普通帧处理，三次建房均先显示连接弹窗。加机器人时先关闭弹窗，再显示空白行，随后填名。确认退出对局与直接离开准备页都保留隐藏的行，下一次准备页显示时清掉。检查截图时要让显示器安全区域能容纳窗口，详见[本地房间的按钮与截图](16-client.md#113-本地房间的按钮与截图)。
+
+```bash
+P=.reference/venv/bin/python
+$P tools/host_buttons.py --check
+$P tools/add_bot_oracle.py --check --history
+$P tools/screen_map_oracle.py --check
+$P tools/server_lifetime_oracle.py --check
+unshare --user --map-root-user --net bash -ec '
+    ip link set lo up
+    python3 tools/host_scene.py --check
+    python3 tools/host_scene.py --check --client .gw2-build/client
+'
+```

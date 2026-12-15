@@ -3502,7 +3502,6 @@ pub mod godot_host {
     use crate::graphwar_button::GraphwarButton;
     use crate::graphwar_campaign_control::LiveCampaignControl;
     use crate::graphwar_nodes::GraphwarNodes;
-    use crate::graphwar_computer_player_manager::{self, BOT_FACE, BOT_HAT, SKIN_PER_TIER};
     use crate::graphwar_local_player_manager::{
         GraphwarLocalPlayerManager, LocalPlayerProfile,
     };
@@ -3804,8 +3803,6 @@ pub mod godot_host {
         active_client: bool,
         has_local_server: bool,
         connection_addr: Option<SocketAddr>,
-        next_player_id: u32,
-        bot_name_counter: u64,
         last_game_ip_text: String,
         last_rank_requests_sent: u64,
         last_rank_value: Option<u32>,
@@ -4331,8 +4328,6 @@ pub mod godot_host {
                     active_client: false,
                     has_local_server: false,
                     connection_addr: None,
-                    next_player_id: 1,
-                    bot_name_counter: 0,
                     last_game_ip_text: String::new(),
                     last_rank_requests_sent: 0,
                     last_rank_value: None,
@@ -4424,8 +4419,6 @@ pub mod godot_host {
                 IpAddr::V6(Ipv6Addr::LOCALHOST),
                 server_port,
             ));
-            self.state.next_player_id = 2;
-            self.state.bot_name_counter = 0;
             self.state.last_rank_requests_sent = rank_reqs;
             self.state.last_rank_value = applied_rank;
             self.state.app_sync_dirty = true;
@@ -4438,9 +4431,9 @@ pub mod godot_host {
             self.force_title_update();
         }
 
-        /// 结束当前房间会话并释放全部玩家行。
+        /// 结束会话。退出和下次连接期间仍保留隐藏的玩家行。
+        /// 准备页可见后 process 才调用 remove_old_players（见 tools/host_scene.py）。
         pub fn stop_session(&mut self) {
-            self.free_all_entry_rows();
             self.state.players.clear();
             self.state.active_client = false;
             self.state.has_local_server = false;
@@ -4517,42 +4510,6 @@ pub mod godot_host {
             let mut node = self.setup_node.bind_mut();
             let core = node.core_mut();
             core.prev_is_leader_local = None;
-        }
-
-        /// 添加一名 AI 机器人（按原版 `GraphwarComputerPlayerManager` 强度分档与外观规则；
-        /// Bot 不写入 `GraphwarRankManager`，其 `RankIcon` 回退到 `res://hats//no_hat.svg`）。
-        pub fn add_bot_with_strength(&mut self, strength: u32) -> bool {
-            if self.state.players.len() >= 16 {
-                return false;
-            }
-            let tier = graphwar_computer_player_manager::tier_for_level(strength);
-            let name_idx = self.state.bot_name_counter;
-            self.state.bot_name_counter = self.state.bot_name_counter.wrapping_add(1);
-            let bot_display_name = graphwar_computer_player_manager::bot_name(name_idx);
-            let team = if self.state.players.len() % 2 == 1 {
-                GraphwarTeam::Team2
-            } else {
-                GraphwarTeam::Team1
-            };
-            let team_existing = self.state.players.iter().filter(|p| p.team == Some(team)).count();
-            let pid = self.state.next_player_id;
-            self.state.next_player_id = self.state.next_player_id.saturating_add(1);
-            self.state.players.push(LiveSetupPlayer {
-                player_id: pid,
-                connection_id: 1,
-                name: Some(bot_display_name.to_owned()),
-                team: Some(team),
-                soldiers: INITIAL_PLAYER_SOLDIERS as u8,
-                is_bot: true,
-                bot_tier: i32::from(tier),
-                skin: Some(SKIN_PER_TIER[usize::from(tier)].to_owned()),
-                face: Some(BOT_FACE.to_owned()),
-                hat: Some(BOT_HAT.to_owned()),
-                color: Some(team_color_for(team, team_existing)),
-                rank: None,
-            });
-            self.state.app_sync_dirty = true;
-            true
         }
 
         /// 对应 `GraphwarSetupControl::force_title_update`。

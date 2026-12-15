@@ -220,7 +220,7 @@
 
 ## 15. `graphwar_root_node.rs` 规格（屏表 / 命令总线 / 状态分派）
 
-12 个 GDExtension 类中最大的一个；`fixtures/module_funcs.tsv` 记 23 个可归属函数（`docs/149-coverage-matrix.md`），7 个主干已解：构造 `0x3a22f0`（`0xb20`，无 panic 锚）/ `_ready` `0x3a2e10`（`0x26d0`）/ 状态机 `0x3a5760`（`0x4f40`，20 288 B / 339 比较 / 64 直接调用，`INode::process`，含内联分支）/ 独占切屏与广告闸门 `show_screen 0x3af850`（`0x2b0`）/ 战役进度保存条件 `check_save_level 0x3afcf0`（`0x1a0`）/ 命令总线 `process_button_pressed 0x3b0830`（`0x4690`，39+2 条命令全解，已升至 F1）/ 叠加弹窗 **`show_pop_up 0x3af700`**（仅将目标弹窗设可见，不隐藏底层屏）。Linux 中 `0x3a5ea8`/`0x3a6038`/`0x3a60dc` 均非函数入口。Android 中 `0x3a5ea8` 是 `show_screen`，后两处是其中的延后调用点。Linux 广告控制链为命令总线/状态机 → `0x3af850` → `call_deferred("create_ad_view"|"destroy_ad_view")`。（观测；`0x3a5760` 完整源码形状仍为部分观测）
+〔观测〕以下列出根节点的七条主要路径，包含有项目行号与无项目行号两类入口。构造 `0x3a22f0`（`0xb20`，无 panic 锚）/ `_ready` `0x3a2e10`（`0x26d0`）/ 状态机 `0x3a5760`（`0x4f40`，20 288 B / 339 比较 / 64 直接调用，`INode::process`，含内联分支）/ 独占切屏与广告闸门 `show_screen 0x3af850`（`0x2b0`）/ 战役进度保存条件 `check_save_level 0x3afcf0`（`0x1a0`）/ 命令总线 `process_button_pressed 0x3b0830`（`0x4690`，38 个固定键和一处子串匹配，F1）/ 叠加弹窗 **`show_pop_up 0x3af700`**（仅将目标弹窗设可见，不隐藏底层屏）。Linux 中 `0x3a5ea8`/`0x3a6038`/`0x3a60dc` 均非函数入口。Android 中 `0x3a5ea8` 是 `show_screen`，后两处是其中的延后调用点。Linux 广告控制链为命令总线/状态机 → `0x3af850` → `call_deferred("create_ad_view"|"destroy_ad_view")`。（观测；`0x3a5760` 完整源码形状仍为部分观测）
 
 ### 15.1 模块函数清单（`fixtures/module_funcs.tsv`，23 条 vaddr）
 
@@ -243,9 +243,11 @@
 
 〔观测〕`[rdi+0x18]` 是屏表长度，空表时返回。先检查名字长度，再通过 `0x9baa10` 调 `bcmp`。`background` 与 `PlayScreen` 有专门分支。进入原先不可见的 `PlayScreen` 时延后调用 `destroy_ad_view`，离开可见的 `PlayScreen` 时延后调用 `create_ad_view`。两个分支都检查第 4 个参数是否带有 `Ad_holder`，随后通过 `0x9ba978` 更新可见性。确认购买时另有 `0x3aff82` 延后调用 `destroy_ad_view`。`0x3af700` 只显示指定弹窗，保留底层屏。两条路径共用屏名哈希表，切屏按实占桶遍历，弹窗直接查键。原版三端机器码试验见[玩家构建与屏表](06-verification.md#101-玩家构建与屏表)。另见[公开方法与平台回调](06-verification.md#96-公开方法与平台回调)。
 
-### 15.6 `0x3b0830` 命令总线（逐位 / 观测：39+2 条命令全解）
+### 15.6 `0x3b0830` 命令分派
 
-唯一入口 `0x3a6d7d`（`0x3a5760` 循环内）。已穷举全部 39 条精确命令与 2 条前缀/子串命令（`level_*`、`add_bot_*`），并在 `src/graphwar_root_node.rs` 复原为 `GraphwarRootNode::process_button_pressed`（`ButtonCommand` / `classify_button_command` / `CommandBusHost`，`0x3b0830` 已由 F3 升至 F1，见 `tests/root_foundation_truth.rs`）。副作用涵盖 `+0x1704`/`+0x1702`/`+0x1703`、32 处屏表查找、`show_screen 0x3af850` 与 `show_pop_up 0x3af700`、`0x3afcf0`、`PlayerScreen` 图标更新与事件名池分派；旧 12 变体 `Command` 暂保留以兼容 `src/_scaffold/root_node_class.rs`。
+〔观测〕Linux `0x3a5760` 循环中的 `0x3a6d7d` 调用 `GraphwarRootNode::process_button_pressed`。根节点匹配 38 个固定键和一处 `level_` 子串。未命中时 `0x3b2266` 把完整字符串交给 `GraphwarBackend::button_pressed`，后者另认 `start_game` 和 `fire`。`add_bot_0` 到 `add_bot_5` 是六个固定键。`add_bot_6` 进入后端后返回，未触发加人或切屏。详见[验证 §112](06-verification.md#112-本地开房与按帧收包)。
+
+〔观测〕`src/graphwar_root_node.rs` 中的 `ButtonCommand` 与 `classify_button_command` 表达分派，`CommandBusHost` 表达对其他模块的调用。`Command` 的旧 12 项表仍供 `src/_scaffold/root_node_class.rs` 使用。`tests/root_foundation_truth.rs` 回归覆盖命令名与控制器操作，未逐项比较全部分支在 Godot 的副作用。
 
 ### 15.7 `0x3a5760`：状态机骨架 + 三条外部接线（部分观测）
 
@@ -257,7 +259,7 @@
 
 ### 15.10 实现侧（落码清单）
 
-`src/graphwar_root_node.rs` 已落入 `FN_CONSTRUCT`、`FN_READY`、`FN_SHOW_SCREEN`、`show_pop_up`（`0x3af700`）、`GraphwarRootNode::process_button_pressed`（`0x3b0830` 39+2 命令总线，F1）、`AppMode`/`Option<GraphwarGameState>`（C-09）、`FN_CHECK_SAVE_LEVEL`、`FN_STATE_MACHINE`，以及节点类 `node_class::GraphwarRootNode` 的动态 `ScreensControl` 表与 `Rc<RefCell<GodotTextureLoader>>`（118/118 纹理）。
+`src/graphwar_root_node.rs` 已落入 `FN_CONSTRUCT`、`FN_READY`、`FN_SHOW_SCREEN`、`show_pop_up`（`0x3af700`）、`GraphwarRootNode::process_button_pressed`（`0x3b0830`，F1）、`AppMode`/`Option<GraphwarGameState>`（C-09）、`FN_CHECK_SAVE_LEVEL`、`FN_STATE_MACHINE`，以及节点类 `node_class::GraphwarRootNode` 的动态 `ScreensControl` 表与 `Rc<RefCell<GodotTextureLoader>>`（118/118 纹理）。
 
 - **〔Wave 3 Batch 3A 已完成：MainMenu / Campaign / JoinLevelPopUp / 小弹窗整屏切换〕**：`GraphwarRootNode::ready` 按原版序挂载活体 `GraphwarCampaignControl`（`GodotCampaignFileAccess` 读写 `user://campaign.save` 无尾换行且开机不自动建文件；`GodotCampaignLevelNodes` 仅调用 `CanvasItem::set_visible`）与 `ButtonManager`（DFS 前序 `find_buttons` + `+0x40` 原生闭包推入 `mpsc` 通道，由 `GraphwarRootNode::process` 排空并分派 39+2 命令总线；`0x3aae60`/`0x3b70b0` 升至 F1），直接填充 `VersionLabel`（`"2.0.60"`）与 `JoinLevelPopUp`（含 `level_10` 弹窗 `Some(4)` 清图标特异点），经可重入安全的 `AppBridgeAction` 桥接尚未迁移的屏。已删除 10 个仿制 GDScript 文件共 **599 行**（`campaign.gd`、`join_level_pop_up.gd`、`app/campaign.gd`、`main_menu.gd`、`add_bot_pop_up.gd`、`confirm_exit_pop_up.gd`、`connect_popups.gd`、`connecting_pop_up.gd`、`disconnected_pop_up.gd`、`join_ip_pop_up.gd`），并从 `store.gd` 退役 `[campaign]`/`campaign.save` 与从 `app.gd` 退役命令分发。Xvfb 1920×1160 实测 `MainMenu` / `Campaign`（空档与 `level_9` 预置）/ `JoinLevelPopUp`（`level_0` 与 `level_10`）全屏 `tol>32: 0 px`，`JoinIpPopUp`/`ConnectingPopUp`/`DisconnectedPopUp`/`AddBotPopUp` 弹窗面板内 `tol>32: 0 px`，`user://campaign.save` 与原版 2.0.60 逐字节一致（验收见 `tests/campaign_cutover_truth.rs`）。
 - **〔Wave 3 Batch 3C 已完成：LanLobby / ReplayLobby / GameSetup / ChatPopUp + LAN UDP / Broker TCP 整屏切换〕**：已迁入纯文本 `recovered-src/{game_room_entry,team1_entry,team2_entry}.tscn` 与 `SoldierIconMarginContainer.gd`（及 `.remap`/`.svg.import`），删除 **13 个文件共 1,852 行**（`lan_lobby.gd 358`、`replay_lobby.gd 205`、`game_setup.gd 392`、`chat_pop_up.gd 75`、`net/discovery.gd 165`、`net/broker.gd 165`、`app/replay_index.gd 50`、`src/_scaffold/lan_v6_class.rs 437` 及 5 份 `.uid`；`src/_scaffold/replay_meta_class.rs` 因 Wave 4 `replay_file.gd:194` 暂留）；在 `GraphwarRootNode` 上挂载活体 `LiveLobbyControl` + `GraphwarLanVBox`（`res://game_room_entry.tscn`、`"  {n}  "` 计数、原生 `JoinButton` `+0x40` 闭包、`GraphwarBackend` 活体 UDP `42968` + Broker TCP `Setup` 过滤）、`LiveReplayScreenControl`（主线程每帧 1 条 `res://replay_entry.tscn` 加载器）与 `LiveSetupControl`（`team1_entry`/`team2_entry`、4 条目按钮闭包、3 信号、7 设置按钮、3 态聊天图标 + 逆序 `ChatBox`、`user://local_ip.config` 金丝雀、`RankRequest(66)->RankInfo(67)->res://ranks/rank_<n>.svg` / `res://hats//no_hat.svg`），并将 `GwThemeFactory.build()` 从 `Main` 移回 toast/debug 标签对齐 `recovered-src/main.tscn`（验收见 `tests/wave3c_cutover_truth.rs`）。Xvfb 1920×1160 对原版 Linux 2.0.60（`--rendering-driver opengl3`）实测：
@@ -276,7 +278,11 @@
 
 #### 15.10.1 落码清单（与原版分母对照）
 
-23 条可归属中已落 7 条（分布在 `src/_scaffold/root_node_class.rs` 与 `src/graphwar_root_node.rs`）；最新分母与覆盖数以 `python3 tools/function_coverage.py` 为准。
+〔观测〕`fixtures/function_coverage.tsv` 第四列为 `graphwar_root_node.rs` 的 23 条 Linux 行号记录中，第七列 15 条 F1、8 条 F3。F3 含 3 条混合归属、2 条宏生成、2 条无名、1 条扩展胶水。§15 开头的七条主路径中，构造、切屏和弹窗没有上述行号记录。分母与判据见[现行统计口径](00-status.md#21-函数级进度)。
+
+```bash
+awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) print k,count[k]}' fixtures/function_coverage.tsv
+```
 
 ## 16. `graphwar_setup_control.rs` 规格（37 个锚函数 / 四格模式 / 时间档 / 玩家条目）
 
@@ -1794,3 +1800,11 @@ python3 tools/frame_capture.py --side ours --flow player-edit --display-num 86 -
 python3 tools/frame_diff.py --orig "$D/original" --mine "$D/ours" --screens before_edit,skin_pink,face_blue_eyes,hat_mohawk,after_edit --out "$D/compare.tsv"
 cmp "$(find "$D/original/home" -name player.config)" "$(find "$D/ours/home" -name player.config)"
 ```
+
+## 113. 本地房间的按钮与截图
+
+〔观测〕创建本地房间后，根节点在正常帧中处理 `Connecting` 和 `Setup`。`add_bot_0` 到 `add_bot_5` 交给后端的 `request_add_bot`。客户端不存在或连接号尚未确定时，准备页不会自行编造机器人。单人点开始仍提交请求。离开房间时释放客户端与服务端，隐藏的玩家行留到下次准备页可见时，由 `remove_old_players` 对照新房间处理。原版指令、按钮输入和三次开房的屏幕顺序见[验证 §112](06-verification.md#112-本地开房与按帧收包)。
+
+〔观测〕[开发检查](../client/tools/host_room.gd)等到本地段位、队伍、姓名、士兵和行数就绪才继续操作，超时向调用者报告失败。等待仅用于测试。`server_lifetime_check.gd` 对系统分配端口以及先占用 35245 再放开重试的情形分别检查握手、房间广播、退出释放和战役重用。
+
+〔观测〕本机 `xvfb-run` 默认创建 640×480 屏幕。原版视图脚本 `MarginContainer.gd` 会根据 `DisplayServer.get_display_safe_area()` 设置四边留白。仅扩大游戏窗口，得到的 PNG 可能足够大，准备页左侧和下半部仍受裁切。[截图脚本](../client/tools/shots.sh)将 Xvfb 和窗口同时设为 1280×720，逐张检查尺寸并核对主容器和显示器安全区域。此设置只作用于开发截图，未改玩家项目的窗口与渲染器配置。

@@ -775,8 +775,8 @@ mod("graphwar_replay_control.rs", "graphwar", ("src/graphwar_replay_control.rs",
 mod("graphwar_replay_player.rs", "graphwar", ("src/graphwar_replay_player.rs",), "观测",
     "0x3d6d70 接管 Vec<EventInfo>，0x515dc0 每帧先 0x3d7380 再 0x518400。普通播放 <=，0x3d61a0 跳转用 <。离线时钟与 C ABI 已分离")
 mod("graphwar_root_node.rs", "graphwar", ("src/graphwar_root_node.rs",), "观测",
-    "Screen×15 + Command×12 + 0x3af850 切屏决策表 + 构造初值（docs/16 §15.10）；"
-    "0x3a5760 主体 20288B 刻意未猜")
+    "15 屏，0x3b0830 根节点 38 个固定键和 level_ 子串、0x514a10 后端 2 键。"
+    "0x3a5760 按帧处理后端、状态迁移与日志，局部控制流见 docs/16 §15、§113。")
 mod("graphwar_server_broker_handler.rs", "graphwar", ("src/graphwar_server_broker_handler.rs",), "观测",
     "0x4585e0 构造 Arc 与房间表，0x4587f0 启动 0x437ce0，0x4588d0 收包，0x458030 按地址查 104 字节桶，0x4586d0 关流（docs/09 §4.2）")
 mod("graphwar_server_connection_handler.rs", "graphwar", ("src/graphwar_server_connection_handler.rs",), "逐位",
