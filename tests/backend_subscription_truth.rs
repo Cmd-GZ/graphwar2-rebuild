@@ -9,7 +9,7 @@ use gw2_rebuild::_scaffold::id_probe::IdProbe;
 use gw2_rebuild::graphwar_backend::GraphwarBackend;
 use gw2_rebuild::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
 use gw2_rebuild::graphwar_effect_manager::EffectType;
-use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_game_recorder::GraphwarGameRecorder;
 use gw2_rebuild::graphwar_replay_player::NoInjectTarget;
 use serde::Deserialize;
@@ -46,8 +46,8 @@ fn linux_backend_registration_delivery_and_replacement() {
                 tokens.insert(ids.cursor(), arg);
                 let installed = backend.subscribe_to_event(name, move |ev| {
                     let (tag, value) = match ev {
-                        QueuedEvent::TickEvent { current_tick } => (0, *current_tick),
-                        QueuedEvent::EffectInfo { effect_id, .. } => (44, *effect_id),
+                        GraphwarEvent::Tick(ge::TickEvent { current_tick }) => (0, *current_tick),
+                        GraphwarEvent::EffectInfo(ge::EffectInfoEvent { effect_id, .. }) => (44, *effect_id),
                         other => panic!("unexpected payload {other:?}"),
                     };
                     log.borrow_mut().push((arg, tag, value));
@@ -84,13 +84,13 @@ fn linux_backend_registration_delivery_and_replacement() {
                     client
                         .event_queue
                         .borrow_mut()
-                        .add_payload_event(QueuedEvent::EffectInfo {
+                        .add_event(GraphwarEvent::EffectInfo(ge::EffectInfoEvent {
                             effect_id: arg,
                             effect_type: EffectType::Explosion,
                             start_tick: 9,
                             pos_x: -2.5,
                             pos_y: 4.0,
-                        });
+                        }));
                 }
                 client.event_handler.process_events();
             }
@@ -196,8 +196,8 @@ fn linux_ctor_guards_replacement_and_network_routes() {
             for ev in core.event_queue.borrow_mut().drain_entries() {
                 queued.push(ev.wire_tag());
                 match ev {
-                    QueuedEvent::GameNameRequest { game_name } => assert_eq!(game_name, row.room),
-                    QueuedEvent::GameStateInfo { game_state } => {
+                    GraphwarEvent::GameNameRequest(ge::GameNameRequestEvent { game_name }) => assert_eq!(game_name, row.room),
+                    GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state }) => {
                         assert_eq!(game_state, gw2_rebuild::turnstate::GameState::Connecting)
                     }
                     _ => panic!("{ev:?}"),
@@ -285,7 +285,7 @@ fn client_injects_before_it_pumps_the_event_handler() {
     let seen = Rc::new(RefCell::new(Vec::new()));
     let cb = seen.clone();
     client.subscribe_to_event("team_info_event", move |e| {
-        if let QueuedEvent::TeamInfo { entity_id, .. } = e {
+        if let GraphwarEvent::TeamInfo(ge::TeamInfoEvent { entity_id, .. }) = e {
             cb.borrow_mut().push(*entity_id);
         }
     });
@@ -373,12 +373,12 @@ fn setup_requests_use_the_attached_client_and_respect_buffering() {
                 q.send_buffer();
                 assert!(q.is_buffering());
             }
-            assert_eq!(q.get_event(), Some(QueuedEvent::GameNameRequest { game_name: "一 二".into() }));
+            assert_eq!(q.get_event(), Some(GraphwarEvent::GameNameRequest(ge::GameNameRequestEvent { game_name: "一 二".into() })));
             assert_eq!(q.get_event().unwrap().event(), Event::LockRequest);
-            assert_eq!(q.get_event(), Some(QueuedEvent::ChangeTeamRequest { player_id: 0 }));
-            assert_eq!(q.get_event(), Some(QueuedEvent::RemovePlayerRequest { player_id: 12 }));
-            assert_eq!(q.get_event(), Some(QueuedEvent::AddSoldierRequest { player_id: 0x12345678 }));
-            assert_eq!(q.get_event(), Some(QueuedEvent::RemoveSoldierRequest { player_id: u32::MAX }));
+            assert_eq!(q.get_event(), Some(GraphwarEvent::ChangeTeamRequest(ge::ChangeTeamRequestEvent { player_id: 0 })));
+            assert_eq!(q.get_event(), Some(GraphwarEvent::RemovePlayerRequest(ge::RemovePlayerRequestEvent { player_id: 12 })));
+            assert_eq!(q.get_event(), Some(GraphwarEvent::AddSoldierRequest(ge::AddSoldierRequestEvent { player_id: 0x12345678 })));
+            assert_eq!(q.get_event(), Some(GraphwarEvent::RemoveSoldierRequest(ge::RemoveSoldierRequestEvent { player_id: u32::MAX })));
             assert_eq!(q.drain_tags(), [
                 Event::AxisModeChangeRequest,
                 Event::FunctionModeChangeRequest,

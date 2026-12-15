@@ -70,6 +70,7 @@
 // ---------------------------------------------------------------------------
 
 /// 类名（`docs/02` §16.2 的三份 12 元清单；`downcast` / `cast` 用的字面量长 **13**）。
+use crate::graphwar_event as ge;
 pub const CLASS_NAME: &str = "GraphwarPlane";
 
 /// 类名列表字面量槽（`.rodata`；`graphwarrust::graphwar_plane::GraphwarPlane` 长 43 的那条在 `0x1c1b89`）。
@@ -358,10 +359,10 @@ pub fn obstacle_partial_update_event(
 }
 
 /// 0x4b829b 把整个事件交给 0x4be3e0。其余变体走原版第 174 行的 panic。
-pub fn queued_obstacle_rect(event: &crate::graphwar_event_queue::QueuedEvent) -> PixelRect {
-    use crate::graphwar_event_queue::QueuedEvent::{AddObstacle, DestroyObstacle};
+pub fn queued_obstacle_rect(event: &crate::graphwar_event::GraphwarEvent) -> PixelRect {
+    use crate::graphwar_event::GraphwarEvent::{AddObstacle, DestroyObstacle};
     match *event {
-        AddObstacle { pos_x, pos_y, radius } | DestroyObstacle { pos_x, pos_y, radius } => {
+        AddObstacle(ge::AddObstacleEvent { pos_x, pos_y, radius }) | DestroyObstacle(ge::DestroyObstacleEvent { pos_x, pos_y, radius }) => {
             obstacle_partial_update_rect(pos_x, pos_y, radius)
         }
         _ => panic!(),
@@ -2045,7 +2046,7 @@ impl IControl for GraphwarPlane {
 
 impl GraphwarPlane {
     /// Linux 0x4be3e0，0x4b829b 从加圆与挖洞的同一回调传入完整事件。
-    fn obstacle_partial_update_event(&mut self, event: &crate::graphwar_event_queue::QueuedEvent) {
+    fn obstacle_partial_update_event(&mut self, event: &crate::graphwar_event::GraphwarEvent) {
         self.plane.partial_updates.push(gp::queued_obstacle_rect(event));
     }
 

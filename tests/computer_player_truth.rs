@@ -7,13 +7,12 @@ use gw2_rebuild::graphwar_computer_player_manager::{
     BotParams, ComputerFunctionThread, ComputerPlayers, NewBot, SUBSCRIBED_EVENTS,
 };
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
-use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
+use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::graphwar_function_evolutionator::Individual;
 use gw2_rebuild::graphwar_mode_manager::{FunctionMode, GraphwarModeManager};
 use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
-use gw2_rebuild::graphwar_remote_event_handler::{
-    assemble_remote_modules, queued_event_to_graphwar_event,
-};
+use gw2_rebuild::graphwar_remote_event_handler::assemble_remote_modules;
 use gw2_rebuild::Token;
 use serde_json::{json, Value};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
@@ -65,37 +64,36 @@ fn snapshot(bots: &ComputerPlayers) -> Vec<Value> {
     entries
 }
 
-fn request(event: &QueuedEvent) -> Value {
-    use QueuedEvent::*;
+fn request(event: &GraphwarEvent) -> Value {
+    use GraphwarEvent::*;
     let tag = event.wire_tag();
-    let wire = queued_event_to_graphwar_event(event).unwrap();
-    let encoded: Value = serde_json::from_slice(&wire.serialize().unwrap()).unwrap();
+    let encoded: Value = serde_json::from_slice(&event.serialize().unwrap()).unwrap();
     match event {
-        NameRequest { entity_id, name } => json!([tag, entity_id, name]),
-        SkinGraphicsRequest {
+        NameRequest(ge::NameRequestEvent { entity_id, name }) => json!([tag, entity_id, name]),
+        SkinGraphicsRequest(ge::SkinGraphicsRequestEvent {
             entity_id,
             graphics_str,
-        }
-        | FaceGraphicsRequest {
+        })
+        | FaceGraphicsRequest(ge::FaceGraphicsRequestEvent {
             entity_id,
             graphics_str,
-        }
-        | HatGraphicsRequest {
+        })
+        | HatGraphicsRequest(ge::HatGraphicsRequestEvent {
             entity_id,
             graphics_str,
-        } => json!([tag, entity_id, graphics_str]),
-        RankRequest { entity_id, rank } => json!([tag, entity_id, rank]),
-        FunctionUpdateRequest {
+        }) => json!([tag, entity_id, graphics_str]),
+        RankRequest(ge::RankRequestEvent { entity_id, rank }) => json!([tag, entity_id, rank]),
+        FunctionUpdateRequest(ge::FunctionUpdateRequestEvent {
             player_id,
             function,
-        } => {
+        }) => {
             assert_eq!(
                 encoded,
                 json!({"FunctionUpdateRequest":{"player_id":player_id,"function":function}})
             );
             json!([tag, player_id, function])
         }
-        FunctionFireRequest { player_id } => {
+        FunctionFireRequest(ge::FunctionFireRequestEvent { player_id }) => {
             assert_eq!(
                 encoded,
                 json!({"FunctionFireRequest":{"player_id":player_id}})
@@ -199,17 +197,17 @@ fn callbacks_and_channel_match_linux() {
                     1 => FunctionMode::DiffEqFunction,
                     _ => unreachable!(),
                 };
-                queue.borrow_mut().add_event(QueuedEvent::TurnInfo {
+                queue.borrow_mut().add_event(GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
                     player_id: arg(1),
                     soldier_id: arg(2),
-                });
+                }));
             }
-            "tick" => queue.borrow_mut().add_event(QueuedEvent::TickEvent {
+            "tick" => queue.borrow_mut().add_event(GraphwarEvent::Tick(ge::TickEvent {
                 current_tick: arg(1),
-            }),
+            })),
             "remove" => queue
                 .borrow_mut()
-                .add_event(QueuedEvent::EntityRemoved { entity_id: arg(1) }),
+                .add_event(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: arg(1) })),
             "send" => {
                 let tx = pending.borrow_mut().remove(&arg(1)).unwrap();
                 let first = Individual {
@@ -280,7 +278,7 @@ fn zero_generation_empty_result_follows_linux_first_unwrap() {
         sender.send(old).unwrap();
         None
     }));
-    bots.handle_tick(&QueuedEvent::TickEvent { current_tick: 1 });
+    bots.handle_tick(&GraphwarEvent::Tick(ge::TickEvent { current_tick: 1 }));
 }
 
 #[test]
@@ -300,18 +298,18 @@ fn idle_bots_follow_all_three_callbacks_in_ten_images() {
         let value = row["value"].as_u64().unwrap() as u32;
         match (row["callback"].as_str().unwrap(), row["tag"].as_u64().unwrap()) {
             // The original tick callback accepts even an unrelated tag when called directly.
-            ("tick", 5) => bots.borrow_mut().handle_tick(&QueuedEvent::NewConnection {
+            ("tick", 5) => bots.borrow_mut().handle_tick(&GraphwarEvent::NewConnection(ge::NewConnectionEvent {
                 connection_id: value,
-            }),
-            ("tick", 0) => queue.borrow_mut().add_event(QueuedEvent::TickEvent {
+            })),
+            ("tick", 0) => queue.borrow_mut().add_event(GraphwarEvent::Tick(ge::TickEvent {
                 current_tick: value,
-            }),
-            ("turn", 43) => queue.borrow_mut().add_event(QueuedEvent::TurnInfo {
+            })),
+            ("turn", 43) => queue.borrow_mut().add_event(GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
                 player_id: value, soldier_id: 0,
-            }),
-            ("remove", 14) => queue.borrow_mut().add_event(QueuedEvent::EntityRemoved {
+            })),
+            ("remove", 14) => queue.borrow_mut().add_event(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
                 entity_id: value,
-            }),
+            })),
             _ => panic!("{row}"),
         }
         handler.process_events();
@@ -325,7 +323,7 @@ fn idle_bots_follow_all_three_callbacks_in_ten_images() {
 #[test]
 #[should_panic(expected = "explicit panic")]
 fn removal_checks_the_event_before_looking_at_an_empty_table() {
-    ComputerPlayers::default().handle_entity_removed_event(&QueuedEvent::NewConnection {
-        connection_id: 42,
-    });
+    ComputerPlayers::default().handle_entity_removed_event(&GraphwarEvent::NewConnection(
+        ge::NewConnectionEvent { connection_id: 42 },
+    ));
 }

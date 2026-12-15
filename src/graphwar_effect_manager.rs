@@ -201,7 +201,8 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::weak_caller::WeakCaller;
 
@@ -285,13 +286,13 @@ impl GraphwarEffectManager {
         );
         self.event_queue
             .borrow_mut()
-            .add_event(QueuedEvent::EffectInfo {
+            .add_event(GraphwarEvent::EffectInfo(ge::EffectInfoEvent {
                 effect_id,
                 pos_x: pos.0,
                 pos_y: pos.1,
                 effect_type,
                 start_tick,
-            });
+            }));
     }
 
     /// 最近一次广播的 `EffectInfo` 载荷（测试与上层装配用；原版没有这个函数）。
@@ -322,8 +323,12 @@ impl GraphwarEffectManager {
 
     /// 仅供独立测试取走私有队列。
     pub fn take_outbox(&mut self) -> Vec<Event> {
+        self.local_outbox().drain_tags()
+    }
+
+    pub(crate) fn local_outbox(&self) -> std::cell::RefMut<'_, GraphwarEventQueue> {
         assert_eq!(self.self_weak.strong_count(), 0);
-        self.event_queue.borrow_mut().drain_tags()
+        self.event_queue.borrow_mut()
     }
 
     /// 队列长度。
@@ -368,7 +373,7 @@ mod event_flow_tests {
         drop(m);
         for (now, payload, remains) in [(3699, u32::MAX, true), (3700, 0, false)] {
             clock.borrow_mut().current_tick = now;
-            queue.borrow_mut().add_event(QueuedEvent::TickEvent { current_tick: payload });
+            queue.borrow_mut().add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick: payload }));
             assert_eq!(handler.process_events(), vec![Event::TickEvent]);
             assert_eq!(manager.borrow().get(9006).is_some(), remains);
             assert!(queue.borrow().is_empty());

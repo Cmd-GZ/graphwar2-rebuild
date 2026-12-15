@@ -107,7 +107,8 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_soldier_manager::SoldierTable;
 use crate::weak_caller::WeakCaller;
@@ -265,8 +266,13 @@ impl FunctionHistoryRecorder {
 
     /// 原版方法名来自 arm64 0x49d71c。Linux 0x3f0e40 实际匹配 FunctionInfo。
     /// 错误变体在 0x3f0fee 进入 panic；None 在 0x3f0e72 提前返回，不查模块。
-    fn handle_function_fire_event(&mut self, event: &QueuedEvent) {
-        let QueuedEvent::FunctionInfo { owner_id, corrected_function, .. } = event else {
+    fn handle_function_fire_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::FunctionInfo(ge::FunctionInfoEvent {
+            owner_id,
+            corrected_function,
+            ..
+        }) = event
+        else {
             panic!("FunctionHistoryRecorder expected FunctionInfo");
         };
         let Some(text) = corrected_function else {
@@ -343,9 +349,9 @@ mod inline_tests {
         let mut handler = GraphwarEventHandler::with_queue(Rc::clone(&queue));
         let recorder = FunctionHistoryRecorder::new(&mut handler, Rc::clone(&queue), Weak::new());
         let weak = Rc::downgrade(&recorder);
-        let event = |corrected_function| QueuedEvent::FunctionInfo {
+        let event = |corrected_function| GraphwarEvent::FunctionInfo(ge::FunctionInfoEvent {
             owner_id: 5, function: "x".to_owned(), corrected_function,
-        };
+        });
         queue.borrow_mut().add_event(event(None));
         handler.process_events();
         assert!(recorder.borrow().entries().is_empty());
@@ -362,7 +368,11 @@ mod inline_tests {
         let mut handler = GraphwarEventHandler::new();
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
         let recorder = FunctionHistoryRecorder::new(&mut handler, queue, Weak::new());
-        recorder.borrow_mut().handle_function_fire_event(&QueuedEvent::FunctionFire { soldier_id: 5 });
+        recorder
+            .borrow_mut()
+            .handle_function_fire_event(&GraphwarEvent::FunctionFire(ge::FunctionFireEvent {
+                soldier_id: 5,
+            }));
     }
 
     /// `new` 里那一条订阅在（`wired` 第一件）；发件箱恒空是**正面证据**（0x3f0e40 无 add_event）。

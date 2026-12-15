@@ -12,7 +12,8 @@
 //! | `bot_is_created_only_by_bot_added` | 建档入口唯一；**没有**掉线/超时接管 | **观测**（订阅表 + `0x3e2830` 的 `case 10`） |
 //! | `turn_info_needs_state_three` | 三道门：tag=43 / 表非空 / `state == 3` | **观测** |
 use gw2_rebuild::graphwar_computer_player_manager::*;
-use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
+
 
 /// `level` 的六个区间，逐个边界钉。
 #[test]
@@ -166,7 +167,7 @@ fn turn_info_needs_state_three() {
         None
     }));
     assert!(!bots.start_turn(turn, |_, _, _, _| unreachable!()));
-    bots.handle_tick(&QueuedEvent::TickEvent { current_tick: 1 });
+    bots.handle_tick(&GraphwarEvent::Tick(ge::TickEvent { current_tick: 1 }));
     assert_eq!(bots.get(4).unwrap().state(), BOT_STATE_RUNNING);
 }
 
@@ -176,7 +177,7 @@ fn entity_removed_erases_the_bot() {
     let mut bots = ComputerPlayers::default();
     bots.add_with_name_word(NewBot::from_level(40, 0), 0);
     assert_eq!(bots.ready_count(), 1);
-    let removed = QueuedEvent::EntityRemoved { entity_id: 40 };
+    let removed = GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 40 });
     bots.handle_entity_removed_event(&removed);
     assert_eq!(bots.len(), 0);
     bots.handle_entity_removed_event(&removed);

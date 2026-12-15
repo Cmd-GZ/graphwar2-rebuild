@@ -85,6 +85,7 @@
 //! `graphwar_event.rs`（留在 `events.rs`）与 `graphwar_event_handler.rs`（T30 同日切出）。
 
 /// 原版模块名（arm64 `.symtab` 里的 `graphwarrust::graphwar_remote_event_handler`）。
+use crate::graphwar_event::{self as ge, GraphwarEvent};
 pub const MODULE: &str = "graphwar_remote_event_handler";
 
 /// `panic::Location` 里逐字节出现的源文件名 —— 与上面 `MODULE` 同名，这就是
@@ -235,7 +236,9 @@ impl GraphwarRemoteEventHandler {
                 }
             }
             ServerRemoteEvent::NewConnection { connection_id } => {
-                host.push_event(QueuedRemoteEvent::ConnectedToServer { connection_id });
+                host.push_event(GraphwarEvent::ConnectedToServer(
+                    ge::ConnectedToServerEvent { connection_id },
+                ));
             }
             ServerRemoteEvent::ConnectionRemoved { connection_id: _, reason } => {
                 host.gsm_set_state(GameState::Disconnected);
@@ -250,7 +253,7 @@ impl GraphwarRemoteEventHandler {
                 host.player_add(player_id, connection_id);
             }
             ServerRemoteEvent::EntityRemoved { entity_id } => {
-                host.push_event(QueuedRemoteEvent::EntityRemoved { entity_id });
+                host.push_event(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }));
             }
             ServerRemoteEvent::SoldierInfo { soldier_id, player_id } => {
                 host.soldier_add(soldier_id, player_id);
@@ -373,7 +376,7 @@ impl GraphwarRemoteEventHandler {
                 host.gsm_set_lock(lock);
             }
             ServerRemoteEvent::ChatMessage { entity_id, message } => {
-                host.push_event(QueuedRemoteEvent::ChatMessage { entity_id, message });
+                host.push_event(GraphwarEvent::ChatMessage(ge::ChatMessageEvent { entity_id, message }));
             }
             ServerRemoteEvent::Unhandled(ev) => {
                 host.log_unhandled_event(ev);
@@ -462,7 +465,7 @@ impl GraphwarRemoteEventHandler {
     /// +104 / +112 的两个引用。直接写回不占用队列，流与容器引用只在本次调用有效。
     pub fn handle_client_remote_event<S: std::io::Write>(
         connection_id: u32,
-        event: crate::graphwar_event::GraphwarEvent,
+        event: GraphwarEvent,
         stream: &mut crate::graphwar_stream_buffer::GraphwarStreamBuffer<S>,
         event_queue: &Rc<RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
         modules: &std::rc::Weak<RefCell<crate::graphwar_module_container::GraphwarModuleContainer>>,
@@ -488,27 +491,27 @@ impl GraphwarRemoteEventHandler {
             } => {
                 if major_version != REQUIRED_MAJOR_VERSION {
                     host.log_diagnostic(ClientRemoteLog::IncompatibleVersion);
-                    host.push_event(ClientQueuedRemoteEvent::ConnectionRemoved {
+                    host.push_event(GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
                         connection_id,
                         reason: Some(REASON_INCOMPATIBLE_VERSION.to_string()),
-                    });
+                    }));
                 } else if host.ban_list_is_connection_banned(connection_id) {
-                    host.push_event(ClientQueuedRemoteEvent::ConnectionRemoved {
+                    host.push_event(GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
                         connection_id,
                         reason: Some(REASON_KICKED.to_string()),
-                    });
+                    }));
                 } else {
-                    host.push_event(ClientQueuedRemoteEvent::NewConnection { connection_id });
+                    host.push_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id }));
                 }
             }
             ClientRemoteEvent::ConnectionRemoved {
                 connection_id: _,
                 reason: _,
             } => {
-                host.push_event(ClientQueuedRemoteEvent::ConnectionRemoved {
+                host.push_event(GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
                     connection_id,
                     reason: None,
-                });
+                }));
             }
             ClientRemoteEvent::NewPlayerRequest {
                 connection_id: requested_id,
@@ -544,11 +547,11 @@ impl GraphwarRemoteEventHandler {
                                 host.gsm_add_soldier_to_player(player_id);
                             }
                         }
-                        host.push_event(ClientQueuedRemoteEvent::BotAdded {
+                        host.push_event(GraphwarEvent::BotAdded(ge::BotAddedEvent {
                             connection_id,
                             player_id,
                             level,
-                        });
+                        }));
                     }
                 }
             }
@@ -730,10 +733,10 @@ impl GraphwarRemoteEventHandler {
                         requested_id: entity_id,
                     });
                 } else {
-                    host.push_event(ClientQueuedRemoteEvent::ChatMessage {
+                    host.push_event(GraphwarEvent::ChatMessage(ge::ChatMessageEvent {
                         entity_id: connection_id,
                         message,
-                    });
+                    }));
                 }
             }
             ClientRemoteEvent::Unhandled(ev) => {
@@ -813,78 +816,6 @@ pub const fn bot_difficulty_params(level: u32) -> (u32, u32, u32) {
         crate::graphwar_computer_player_manager::PER_SLOT_INDIVIDUALS,
         crate::graphwar_computer_player_manager::limit_for_level(level),
     )
-}
-
-/// `handle_server_remote_event` 直接推入本地 `GraphwarEventQueue` 的三条事件。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum QueuedRemoteEvent {
-    /// tag 7：由下行 `NewConnection`(5) 转换生成。
-    ConnectedToServer { connection_id: u32 },
-    /// tag 14：原样转发，由订阅该事件的各 manager 在 `process_events` 消费。
-    EntityRemoved { entity_id: u32 },
-    /// tag 71：原样转发，供 `GraphwarGameStateManager::handle_chat_message` 与界面消费。
-    ChatMessage { entity_id: u32, message: String },
-}
-
-impl QueuedRemoteEvent {
-    /// 对应 `GraphwarEvent` 判别值。
-    pub const fn tag(&self) -> u16 {
-        match self {
-            QueuedRemoteEvent::ConnectedToServer { .. } => 7,
-            QueuedRemoteEvent::EntityRemoved { .. } => 14,
-            QueuedRemoteEvent::ChatMessage { .. } => 71,
-        }
-    }
-
-    /// 对应 `Event` 枚举值。
-    pub const fn event(&self) -> Event {
-        match self {
-            QueuedRemoteEvent::ConnectedToServer { .. } => Event::ConnectedToServer,
-            QueuedRemoteEvent::EntityRemoved { .. } => Event::EntityRemoved,
-            QueuedRemoteEvent::ChatMessage { .. } => Event::ChatMessage,
-        }
-    }
-
-    /// 转换为队列载荷事件 [`crate::graphwar_event_queue::QueuedEvent`]。
-    pub fn into_queued_event(self) -> crate::graphwar_event_queue::QueuedEvent {
-        use crate::graphwar_event_queue::QueuedEvent;
-        match self {
-            QueuedRemoteEvent::ConnectedToServer { connection_id } => {
-                QueuedEvent::ConnectedToServer { connection_id }
-            }
-            QueuedRemoteEvent::EntityRemoved { entity_id } => {
-                QueuedEvent::EntityRemoved { entity_id }
-            }
-            QueuedRemoteEvent::ChatMessage { entity_id, message } => {
-                QueuedEvent::ChatMessage { entity_id, message }
-            }
-        }
-    }
-
-    /// 转换为携带完整载荷的 [`crate::graphwar_event::GraphwarEvent`]。
-    pub fn into_graphwar_event(self) -> crate::graphwar_event::GraphwarEvent {
-        use crate::graphwar_event::{
-            ChatMessageEvent, ConnectedToServerEvent, EntityRemovedEvent, GraphwarEvent,
-        };
-        match self {
-            QueuedRemoteEvent::ConnectedToServer { connection_id } => {
-                GraphwarEvent::ConnectedToServer(ConnectedToServerEvent {
-                    connection_id,
-                })
-            }
-            QueuedRemoteEvent::EntityRemoved { entity_id } => {
-                GraphwarEvent::EntityRemoved(EntityRemovedEvent {
-                    entity_id,
-                })
-            }
-            QueuedRemoteEvent::ChatMessage { entity_id, message } => {
-                GraphwarEvent::ChatMessage(ChatMessageEvent {
-                    entity_id,
-                    message,
-                })
-            }
-        }
-    }
 }
 
 /// 原版 `GraphwarRemoteEventHandler::handle_server_remote_event` 的完整类型化下行事件入参。
@@ -1039,12 +970,11 @@ impl ServerRemoteEvent {
     }
 }
 
-impl From<crate::graphwar_event::GraphwarEvent> for ServerRemoteEvent {
-    /// 将完整线格式 [`crate::graphwar_event::GraphwarEvent`] 解包为类型化的下行 [`ServerRemoteEvent`]。
+impl From<GraphwarEvent> for ServerRemoteEvent {
+    /// 将完整线格式 [`GraphwarEvent`] 解包为类型化的下行 [`ServerRemoteEvent`]。
     ///
     /// 41 个显式下行判别值转换为对应变体；其余 33 个判别值转换为 `ServerRemoteEvent::Unhandled`。
-    fn from(event: crate::graphwar_event::GraphwarEvent) -> Self {
-        use crate::graphwar_event::GraphwarEvent;
+    fn from(event: GraphwarEvent) -> Self {
 
         match event {
             GraphwarEvent::TickReply(e) => ServerRemoteEvent::TickReply {
@@ -1209,9 +1139,8 @@ impl From<crate::graphwar_event::GraphwarEvent> for ServerRemoteEvent {
     }
 }
 
-/// 将完整 74 变体 [`crate::graphwar_event::GraphwarEvent`] 映射为判别值 [`Event`]。
-pub const fn graphwar_event_to_event(event: &crate::graphwar_event::GraphwarEvent) -> Event {
-    use crate::graphwar_event::GraphwarEvent;
+/// 将完整 74 变体 [`GraphwarEvent`] 映射为判别值 [`Event`]。
+pub const fn graphwar_event_to_event(event: &GraphwarEvent) -> Event {
     match event {
         GraphwarEvent::Tick(_) => Event::TickEvent,
         GraphwarEvent::TickRequest(_) => Event::TickRequest,
@@ -1290,396 +1219,12 @@ pub const fn graphwar_event_to_event(event: &crate::graphwar_event::GraphwarEven
     }
 }
 
-/// 将队列中的 [`crate::graphwar_event_queue::QueuedEvent`] 转换为完整线格式 [`crate::graphwar_event::GraphwarEvent`]。
-///
-/// 仅当输入为 [`crate::graphwar_event_queue::QueuedEvent::TagOnly`] 时返回 `None`。
-pub fn queued_event_to_graphwar_event(
-    event: &crate::graphwar_event_queue::QueuedEvent,
-) -> Option<crate::graphwar_event::GraphwarEvent> {
-    use crate::graphwar_event::*;
-    use crate::graphwar_event_queue::QueuedEvent;
-
-    Some(match event {
-        QueuedEvent::TagOnly(_) => return None,
-        QueuedEvent::TickEvent { current_tick } => GraphwarEvent::Tick(TickEvent {
-            current_tick: *current_tick,
-        }),
-        QueuedEvent::TickRequest => GraphwarEvent::TickRequest(TickRequestEvent {}),
-        QueuedEvent::NewBotRequest {
-            connection_id,
-            level,
-        } => GraphwarEvent::NewBotRequest(NewBotRequestEvent {
-            connection_id: *connection_id,
-            level: *level,
-        }),
-        QueuedEvent::ChangeTeamRequest { player_id } => {
-            GraphwarEvent::ChangeTeamRequest(ChangeTeamRequestEvent {
-                player_id: *player_id,
-            })
-        }
-        QueuedEvent::RemovePlayerRequest { player_id } => {
-            GraphwarEvent::RemovePlayerRequest(RemovePlayerRequestEvent {
-                player_id: *player_id,
-            })
-        }
-        QueuedEvent::AddSoldierRequest { player_id } => {
-            GraphwarEvent::AddSoldierRequest(AddSoldierRequestEvent {
-                player_id: *player_id,
-            })
-        }
-        QueuedEvent::RemoveSoldierRequest { player_id } => {
-            GraphwarEvent::RemoveSoldierRequest(RemoveSoldierRequestEvent {
-                player_id: *player_id,
-            })
-        }
-        QueuedEvent::AxisModeChangeRequest => {
-            GraphwarEvent::AxisModeChangeRequest(AxisModeChangeRequestEvent {})
-        }
-        QueuedEvent::FunctionModeChangeRequest => {
-            GraphwarEvent::FunctionModeChangeRequest(FunctionModeChangeRequestEvent {})
-        }
-        QueuedEvent::TurnModeChangeRequest => {
-            GraphwarEvent::TurnModeChangeRequest(TurnModeChangeRequestEvent {})
-        }
-        QueuedEvent::TimeModeChangeRequest => {
-            GraphwarEvent::TimeModeChangeRequest(TimeModeChangeRequestEvent {})
-        }
-        QueuedEvent::GameStartRequest => GraphwarEvent::GameStartRequest(GameStartRequestEvent {}),
-        QueuedEvent::GameNameRequest { game_name } => {
-            GraphwarEvent::GameNameRequest(GameNameRequestEvent {
-                game_name: game_name.clone(),
-            })
-        }
-        QueuedEvent::LockRequest { lock } => {
-            GraphwarEvent::LockRequest(LockRequestEvent { lock: *lock })
-        }
-        QueuedEvent::ChatMessageRequest { entity_id, message } => {
-            GraphwarEvent::ChatMessageRequest(ChatMessageRequestEvent {
-                entity_id: *entity_id,
-                message: message.clone(),
-            })
-        }
-        QueuedEvent::NewConnectionRequest => GraphwarEvent::make_new_connection_request_event(),
-        QueuedEvent::NewPlayerRequest { connection_id } => {
-            GraphwarEvent::NewPlayerRequest(NewPlayerRequestEvent {
-                connection_id: *connection_id,
-            })
-        }
-        QueuedEvent::NewConnection { connection_id } => {
-            GraphwarEvent::NewConnection(NewConnectionEvent {
-                connection_id: *connection_id,
-            })
-        }
-        QueuedEvent::ConnectionRemoved {
-            connection_id,
-            reason,
-        } => GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
-            connection_id: *connection_id,
-            reason: reason.clone(),
-        }),
-        QueuedEvent::ConnectedToServer { connection_id } => {
-            GraphwarEvent::ConnectedToServer(ConnectedToServerEvent {
-                connection_id: *connection_id,
-            })
-        }
-        QueuedEvent::BotAdded {
-            connection_id,
-            player_id,
-            level,
-        } => GraphwarEvent::BotAdded(BotAddedEvent {
-            connection_id: *connection_id,
-            player_id: *player_id,
-            level: *level,
-        }),
-        QueuedEvent::PlayerInfo {
-            player_id,
-            connection_id,
-        } => GraphwarEvent::PlayerInfo(PlayerInfoEvent {
-            player_id: *player_id,
-            connection_id: *connection_id,
-        }),
-        QueuedEvent::EntityRemoved { entity_id } => {
-            GraphwarEvent::EntityRemoved(EntityRemovedEvent {
-                entity_id: *entity_id,
-            })
-        }
-        QueuedEvent::SoldierInfo {
-            soldier_id,
-            player_id,
-        } => GraphwarEvent::SoldierInfo(SoldierInfoEvent {
-            soldier_id: *soldier_id,
-            player_id: *player_id,
-        }),
-        QueuedEvent::TargetInfo { target_id } => GraphwarEvent::TargetInfo(TargetInfoEvent {
-            target_id: *target_id,
-        }),
-        QueuedEvent::TeamInfo { entity_id, team } => GraphwarEvent::TeamInfo(TeamInfoEvent {
-            entity_id: *entity_id,
-            team: *team,
-        }),
-        QueuedEvent::RemoveTeam { entity_id } => GraphwarEvent::RemoveTeam(RemoveTeamEvent {
-            entity_id: *entity_id,
-        }),
-        QueuedEvent::PosInfo {
-            entity_id,
-            pos_x,
-            pos_y,
-            radius,
-        } => GraphwarEvent::PosInfo(PosInfoEvent {
-            entity_id: *entity_id,
-            pos_x: *pos_x,
-            pos_y: *pos_y,
-            radius: *radius,
-        }),
-        QueuedEvent::LifeInfo { entity_id, alive } => GraphwarEvent::LifeInfo(LifeInfoEvent {
-            entity_id: *entity_id,
-            alive: *alive,
-        }),
-        QueuedEvent::LifeQueuedDeath { entity_id, tick } => {
-            GraphwarEvent::LifeQueuedDeath(LifeQueuedDeathEvent {
-                entity_id: *entity_id,
-                tick: *tick,
-            })
-        }
-        QueuedEvent::GameNameInfo { game_name } => GraphwarEvent::GameNameInfo(GameNameInfoEvent {
-            game_name: game_name.clone(),
-        }),
-        QueuedEvent::GameStateInfo { game_state } => {
-            GraphwarEvent::GameStateInfo(GameStateInfoEvent {
-                game_state: *game_state,
-            })
-        }
-        QueuedEvent::FunctionFireRequest { player_id } => {
-            GraphwarEvent::FunctionFireRequest(FunctionFireRequestEvent {
-                player_id: *player_id,
-            })
-        }
-        QueuedEvent::FunctionUpdateRequest {
-            player_id,
-            function,
-        } => GraphwarEvent::FunctionUpdateRequest(FunctionUpdateRequestEvent {
-            player_id: *player_id,
-            function: function.clone(),
-        }),
-
-        QueuedEvent::FunctionFire { soldier_id } => {
-            GraphwarEvent::FunctionFire(FunctionFireEvent {
-                soldier_id: *soldier_id,
-            })
-        }
-        QueuedEvent::FunctionInfo {
-            owner_id,
-            function,
-            corrected_function,
-        } => GraphwarEvent::FunctionInfo(FunctionInfoEvent {
-            owner_id: *owner_id,
-            function: function.clone(),
-            corrected_function: corrected_function.clone(),
-        }),
-        QueuedEvent::FunctionActive {
-            owner_id,
-            active_tick,
-        } => GraphwarEvent::FunctionActive(FunctionActiveEvent {
-            owner_id: *owner_id,
-            active_tick: *active_tick,
-        }),
-        QueuedEvent::FunctionPoints {
-            owner_id,
-            start_x,
-            start_y,
-            end_x,
-        } => GraphwarEvent::FunctionPoints(FunctionPointsEvent {
-            owner_id: *owner_id,
-            start_x: *start_x,
-            start_y: *start_y,
-            end_x: *end_x,
-        }),
-        QueuedEvent::FunctionsCalculated => {
-            GraphwarEvent::FunctionsCalculated(FunctionsCalculatedEvent {})
-        }
-        QueuedEvent::ClearObstacles => GraphwarEvent::ClearObstacles(ClearObstaclesEvent {}),
-        QueuedEvent::AddObstacle {
-            pos_x,
-            pos_y,
-            radius,
-        } => GraphwarEvent::AddObstacle(AddObstacleEvent {
-            pos_x: *pos_x,
-            pos_y: *pos_y,
-            radius: *radius,
-        }),
-        QueuedEvent::DestroyObstacle {
-            pos_x,
-            pos_y,
-            radius,
-        } => GraphwarEvent::DestroyObstacle(DestroyObstacleEvent {
-            pos_x: *pos_x,
-            pos_y: *pos_y,
-            radius: *radius,
-        }),
-        QueuedEvent::QueueDestroyObstacle {
-            pos_x,
-            pos_y,
-            radius,
-            tick,
-        } => GraphwarEvent::QueueDestroyObstacle(QueueDestroyObstacleEvent {
-            pos_x: *pos_x,
-            pos_y: *pos_y,
-            radius: *radius,
-            tick: *tick,
-        }),
-        QueuedEvent::TurnInfo {
-            player_id,
-            soldier_id,
-        } => GraphwarEvent::TurnInfo(TurnInfoEvent {
-            player_id: *player_id,
-            soldier_id: *soldier_id,
-        }),
-        QueuedEvent::EffectInfo {
-            effect_id,
-            pos_x,
-            pos_y,
-            effect_type,
-            start_tick,
-        } => GraphwarEvent::EffectInfo(EffectInfoEvent {
-            effect_id: *effect_id,
-            pos_x: *pos_x,
-            pos_y: *pos_y,
-            effect_type: *effect_type,
-            start_tick: *start_tick,
-        }),
-        QueuedEvent::AxisModeInfo { axis_mode } => GraphwarEvent::AxisModeInfo(AxisModeInfoEvent {
-            axis_mode: *axis_mode,
-        }),
-        QueuedEvent::FunctionModeInfo { function_mode } => {
-            GraphwarEvent::FunctionModeInfo(FunctionModeInfoEvent {
-                function_mode: *function_mode,
-            })
-        }
-        QueuedEvent::TurnModeInfo { turn_mode } => GraphwarEvent::TurnModeInfo(TurnModeInfoEvent {
-            turn_mode: *turn_mode,
-        }),
-        QueuedEvent::TimeModeInfo { time_mode } => GraphwarEvent::TimeModeInfo(TimeModeInfoEvent {
-            time_mode: *time_mode,
-        }),
-        QueuedEvent::EndOfTurnInfo {
-            end_of_turn_tick,
-            time_mode,
-        } => GraphwarEvent::EndOfTurnInfo(EndOfTurnInfoEvent {
-            end_of_turn_tick: *end_of_turn_tick,
-            time_mode: *time_mode,
-        }),
-        QueuedEvent::SkinGraphicsRequest {
-            entity_id,
-            graphics_str,
-        } => GraphwarEvent::SkinGraphicsRequest(SkinGraphicsRequestEvent {
-            entity_id: *entity_id,
-            graphics_str: graphics_str.clone(),
-        }),
-        QueuedEvent::SkinGraphicsInfo {
-            entity_id,
-            graphics_str,
-        } => GraphwarEvent::SkinGraphicsInfo(SkinGraphicsInfoEvent {
-            entity_id: *entity_id,
-            graphics_str: graphics_str.clone(),
-        }),
-        QueuedEvent::FaceGraphicsRequest {
-            entity_id,
-            graphics_str,
-        } => GraphwarEvent::FaceGraphicsRequest(FaceGraphicsRequestEvent {
-            entity_id: *entity_id,
-            graphics_str: graphics_str.clone(),
-        }),
-        QueuedEvent::FaceGraphicsInfo {
-            entity_id,
-            graphics_str,
-        } => GraphwarEvent::FaceGraphicsInfo(FaceGraphicsInfoEvent {
-            entity_id: *entity_id,
-            graphics_str: graphics_str.clone(),
-        }),
-        QueuedEvent::HatGraphicsRequest {
-            entity_id,
-            graphics_str,
-        } => GraphwarEvent::HatGraphicsRequest(HatGraphicsRequestEvent {
-            entity_id: *entity_id,
-            graphics_str: graphics_str.clone(),
-        }),
-        QueuedEvent::HatGraphicsInfo {
-            entity_id,
-            graphics_str,
-        } => GraphwarEvent::HatGraphicsInfo(HatGraphicsInfoEvent {
-            entity_id: *entity_id,
-            graphics_str: graphics_str.clone(),
-        }),
-        QueuedEvent::EntityEffectInfo {
-            entity_id,
-            effect_type,
-        } => GraphwarEvent::EntityEffectInfo(EntityEffectInfoEvent {
-            entity_id: *entity_id,
-            effect_type: *effect_type,
-        }),
-        QueuedEvent::TurnLimitInfo { turn_limit } => {
-            GraphwarEvent::TurnLimitInfo(TurnLimitInfoEvent {
-                turn_limit: *turn_limit,
-            })
-        }
-        QueuedEvent::TurnCountInfo { turn_count } => {
-            GraphwarEvent::TurnCountInfo(TurnCountInfoEvent {
-                turn_count: *turn_count,
-            })
-        }
-        QueuedEvent::NameRequest { entity_id, name } => {
-            GraphwarEvent::NameRequest(NameRequestEvent {
-                entity_id: *entity_id,
-                name: name.clone(),
-            })
-        }
-        QueuedEvent::NameInfo { entity_id, name } => GraphwarEvent::NameInfo(NameInfoEvent {
-            entity_id: *entity_id,
-            name: name.clone(),
-        }),
-        QueuedEvent::ColorInfo { entity_id, r, g, b } => GraphwarEvent::ColorInfo(ColorInfoEvent {
-            entity_id: *entity_id,
-            color: crate::graphwar_event::GraphwarColor {
-                r: *r,
-                g: *g,
-                b: *b,
-            },
-        }),
-        QueuedEvent::RankRequest { entity_id, rank } => {
-            GraphwarEvent::RankRequest(RankRequestEvent {
-                entity_id: *entity_id,
-                rank: *rank,
-            })
-        }
-        QueuedEvent::RankInfo { entity_id, rank } => GraphwarEvent::RankInfo(RankInfoEvent {
-            entity_id: *entity_id,
-            rank: *rank,
-        }),
-        QueuedEvent::LockInfo { lock } => GraphwarEvent::LockInfo(LockInfoEvent { lock: *lock }),
-        QueuedEvent::BanConnectionRequest {
-            player_connection_id,
-            leader_connection_id,
-        } => GraphwarEvent::BanConnectionRequest(BanConnectionRequestEvent {
-            player_connection_id: *player_connection_id,
-            leader_connection_id: *leader_connection_id,
-        }),
-        QueuedEvent::ClearBansRequest => GraphwarEvent::ClearBansRequest(ClearBansRequestEvent {}),
-
-        QueuedEvent::ChatMessage { entity_id, message } => {
-            GraphwarEvent::ChatMessage(ChatMessageEvent {
-                entity_id: *entity_id,
-                message: message.clone(),
-            })
-        }
-    })
-}
-
 /// `GraphwarRemoteEventHandler::handle_server_remote_event` 所需的模块容器与事件队列接缝。
 ///
 /// 每个方法严格对应原版 `handle_server_remote_event` 中通过 `get_module_wk::<M>()` 或
 /// `GraphwarEventQueue` 参数调用的一个操作（不引入原版不存在的旁路）。
 pub trait ServerRemoteHost {
-    fn push_event(&mut self, event: QueuedRemoteEvent);
+    fn push_event(&mut self, event: GraphwarEvent);
     fn log_connection_removed(&mut self, reason: Option<&str>);
     fn log_unhandled_event(&mut self, event: Event);
 
@@ -1813,7 +1358,7 @@ fn assemble_dispatch_modules(
 /// [`crate::graphwar_event_queue::GraphwarEventQueue`] 的 [`ServerRemoteHost`] 实现。
 ///
 /// 每次分派都通过 `GraphwarModuleContainer::get_module_wk::<M>(&self.modules)` 查找真实管理器，
-/// 并把所有直接事件与管理器广播事件以完整 [`crate::graphwar_event::GraphwarEvent`] 载荷写入共享事件队列。
+/// 并把所有直接事件与管理器广播事件以完整 [`GraphwarEvent`] 载荷写入共享事件队列。
 pub struct ModuleContainerRemoteHost {
     event_queue: std::rc::Rc<std::cell::RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
     modules: std::rc::Weak<std::cell::RefCell<crate::graphwar_module_container::GraphwarModuleContainer>>,
@@ -1893,11 +1438,11 @@ impl ModuleContainerRemoteHost {
         self.bot_name_index = Some(index);
     }
 
-    /// 直接把线格式 [`crate::graphwar_event::GraphwarEvent`] 解包并交给
+    /// 直接把线格式 [`GraphwarEvent`] 解包并交给
     /// [`GraphwarRemoteEventHandler::handle_server_remote_event`] 处理。
     pub fn dispatch_graphwar_event(
         &mut self,
-        event: crate::graphwar_event::GraphwarEvent,
+        event: GraphwarEvent,
     ) {
         GraphwarRemoteEventHandler::handle_server_remote_event(event.into(), self);
     }
@@ -1906,15 +1451,11 @@ impl ModuleContainerRemoteHost {
         crate::graphwar_module_container::GraphwarModuleContainer::get_module_wk::<M>(&self.modules)
             .expect("required manager module missing from GraphwarModuleContainer")
     }
-
-    fn emit(&self, event: crate::graphwar_event_queue::QueuedEvent) {
-        self.event_queue.borrow_mut().add_payload_event(event);
-    }
 }
 
 impl ServerRemoteHost for ModuleContainerRemoteHost {
-    fn push_event(&mut self, event: QueuedRemoteEvent) {
-        self.emit(event.into_queued_event());
+    fn push_event(&mut self, event: GraphwarEvent) {
+        self.event_queue.borrow_mut().add_event(event);
     }
 
     fn log_connection_removed(&mut self, reason: Option<&str>) {
@@ -2201,117 +1742,6 @@ impl ServerRemoteHost for ModuleContainerRemoteHost {
 // 4.9 客户端 → 服务端上行远端事件类型、宿主 trait 与容器接线
 // ---------------------------------------------------------------------------
 
-/// `handle_client_remote_event` 直接推入服务端 `GraphwarEventQueue` 的四条事件。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ClientQueuedRemoteEvent {
-    /// tag 5：由 `NewConnectionRequest`(4) 通过版本与封禁校验后生成。
-    NewConnection { connection_id: u32 },
-    /// tag 6：由 `NewConnectionRequest`(4) 拒绝路径或 `ConnectionRemoved`(6)（强制 `reason = None`）生成。
-    ConnectionRemoved { connection_id: u32, reason: Option<String> },
-    /// tag 10：由 `NewBotRequest`(9) 在 `request_new_player` 返回 `Some(player_id)` 后生成。
-    BotAdded { connection_id: u32, player_id: u32, level: u32 },
-    /// tag 71：由 `ChatMessageRequest`(70) 在 `entity_id == connection_id` 通过后生成。
-    ChatMessage { entity_id: u32, message: String },
-}
-
-impl ClientQueuedRemoteEvent {
-    /// 对应 `GraphwarEvent` 判别值。
-    pub const fn tag(&self) -> u16 {
-        match self {
-            ClientQueuedRemoteEvent::NewConnection { .. } => 5,
-            ClientQueuedRemoteEvent::ConnectionRemoved { .. } => 6,
-            ClientQueuedRemoteEvent::BotAdded { .. } => 10,
-            ClientQueuedRemoteEvent::ChatMessage { .. } => 71,
-        }
-    }
-
-    /// 对应 `Event` 枚举值。
-    pub const fn event(&self) -> Event {
-        match self {
-            ClientQueuedRemoteEvent::NewConnection { .. } => Event::NewConnection,
-            ClientQueuedRemoteEvent::ConnectionRemoved { .. } => Event::ConnectionRemoved,
-            ClientQueuedRemoteEvent::BotAdded { .. } => Event::BotAdded,
-            ClientQueuedRemoteEvent::ChatMessage { .. } => Event::ChatMessage,
-        }
-    }
-
-    /// 转换为携带完整载荷的队列事件 [`crate::graphwar_event_queue::QueuedEvent`]（覆盖全部 4 类：
-    /// tag 5 `NewConnection`、tag 6 `ConnectionRemoved`、tag 10 `BotAdded`、tag 71 `ChatMessage`）。
-    pub fn to_queued_event(&self) -> crate::graphwar_event_queue::QueuedEvent {
-        self.clone().into_queued_event()
-    }
-
-    fn into_queued_event(self) -> crate::graphwar_event_queue::QueuedEvent {
-        use crate::graphwar_event_queue::QueuedEvent;
-        match self {
-            ClientQueuedRemoteEvent::NewConnection { connection_id } => {
-                QueuedEvent::NewConnection {
-                    connection_id,
-                }
-            }
-            ClientQueuedRemoteEvent::ConnectionRemoved {
-                connection_id,
-                reason,
-            } => QueuedEvent::ConnectionRemoved {
-                connection_id,
-                reason,
-            },
-            ClientQueuedRemoteEvent::BotAdded {
-                connection_id,
-                player_id,
-                level,
-            } => QueuedEvent::BotAdded {
-                connection_id,
-                player_id,
-                level,
-            },
-            ClientQueuedRemoteEvent::ChatMessage { entity_id, message } => {
-                QueuedEvent::ChatMessage {
-                    entity_id,
-                    message,
-                }
-            }
-        }
-    }
-
-    /// 转换为携带完整载荷的 [`crate::graphwar_event::GraphwarEvent`]。
-    pub fn into_graphwar_event(self) -> crate::graphwar_event::GraphwarEvent {
-        use crate::graphwar_event::{
-            BotAddedEvent, ChatMessageEvent, ConnectionRemovedEvent, GraphwarEvent,
-            NewConnectionEvent,
-        };
-        match self {
-            ClientQueuedRemoteEvent::NewConnection { connection_id } => {
-                GraphwarEvent::NewConnection(NewConnectionEvent {
-                    connection_id,
-                })
-            }
-            ClientQueuedRemoteEvent::ConnectionRemoved {
-                connection_id,
-                reason,
-            } => GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
-                connection_id,
-                reason,
-            }),
-            ClientQueuedRemoteEvent::BotAdded {
-                connection_id,
-                player_id,
-                level,
-            } => GraphwarEvent::BotAdded(BotAddedEvent {
-                connection_id,
-                player_id,
-                level,
-            }),
-            ClientQueuedRemoteEvent::ChatMessage { entity_id, message } => {
-                GraphwarEvent::ChatMessage(ChatMessageEvent {
-                    entity_id,
-                    message,
-                })
-            }
-        }
-    }
-}
-
 /// 下行 `0x3e3a9e`、`0x3e42f7` 的两个 _print 调用。见 tools/remote_output_oracle.py。
 pub enum ServerRemoteLog<'a> {
     ConnectionRemoved(Option<&'a str>),
@@ -2511,12 +1941,11 @@ impl ClientRemoteEvent {
     }
 }
 
-impl From<crate::graphwar_event::GraphwarEvent> for ClientRemoteEvent {
-    /// 将完整线格式 [`crate::graphwar_event::GraphwarEvent`] 解包为类型化的上行 [`ClientRemoteEvent`]。
+impl From<GraphwarEvent> for ClientRemoteEvent {
+    /// 将完整线格式 [`GraphwarEvent`] 解包为类型化的上行 [`ClientRemoteEvent`]。
     ///
     /// 25 个显式上行判别值转换为对应变体；其余 49 个判别值转换为 `ClientRemoteEvent::Unhandled`。
-    fn from(event: crate::graphwar_event::GraphwarEvent) -> Self {
-        use crate::graphwar_event::GraphwarEvent;
+    fn from(event: GraphwarEvent) -> Self {
 
         match event {
             GraphwarEvent::TickRequest(_) => ClientRemoteEvent::TickRequest,
@@ -2601,7 +2030,7 @@ impl From<crate::graphwar_event::GraphwarEvent> for ClientRemoteEvent {
 /// `GraphwarEventQueue` 或 `get_module_wk::<M>()` 调用的一个操作（不引入原版不存在的旁路）。
 pub trait ClientRemoteHost {
     fn stream_write_tick_reply(&mut self, current_tick: u32);
-    fn push_event(&mut self, event: ClientQueuedRemoteEvent);
+    fn push_event(&mut self, event: GraphwarEvent);
     fn log_diagnostic(&mut self, log: ClientRemoteLog);
 
     fn is_leader(&mut self, connection_id: u32) -> bool;
@@ -2667,7 +2096,7 @@ pub struct ModuleContainerClientRemoteHost {
     /// 由 `TickRequest` 直接写回发送方流的 `TickReply.current_tick` 记录。
     pub stream_tick_replies: Vec<u32>,
     /// 直接推入服务端队列的 4 类事件（完整载荷拷贝）。
-    pub pushed_client_events: Vec<ClientQueuedRemoteEvent>,
+    pub pushed_client_events: Vec<GraphwarEvent>,
     /// 触发的诊断日志记录。
     pub diagnostics: Vec<ClientRemoteLog>,
     /// `request_new_player(connection_id)` 调用记录（同时已直接执行真实 GSM 创建流程）。
@@ -2788,12 +2217,12 @@ impl ModuleContainerClientRemoteHost {
         self.next_new_player_id = next_id;
     }
 
-    /// 直接把线格式 [`crate::graphwar_event::GraphwarEvent`] 解包并交给
+    /// 直接把线格式 [`GraphwarEvent`] 解包并交给
     /// [`GraphwarRemoteEventHandler::dispatch_client_request`] 处理。
     pub fn dispatch_graphwar_event(
         &mut self,
         connection_id: u32,
-        event: crate::graphwar_event::GraphwarEvent,
+        event: GraphwarEvent,
     ) {
         GraphwarRemoteEventHandler::dispatch_client_request(connection_id, event.into(), self);
     }
@@ -2870,7 +2299,7 @@ impl<S: std::io::Write> ClientRequestContext for StreamRequest<'_, S> {
     }
 
     fn reply(&mut self, current_tick: u32) {
-        use crate::graphwar_event::{GraphwarEvent, TickReplyEvent};
+        use crate::graphwar_event::TickReplyEvent;
         let _ = self.stream.write_event(&GraphwarEvent::TickReply(TickReplyEvent { current_tick }));
     }
 }
@@ -2902,11 +2331,11 @@ impl<H: ClientRequestContext> ClientRemoteHost for H {
         self.reply(current_tick);
     }
 
-    fn push_event(&mut self, event: ClientQueuedRemoteEvent) {
+    fn push_event(&mut self, event: GraphwarEvent) {
         if let Some(trace) = self.trace() {
             trace.pushed_client_events.push(event.clone());
         }
-        self.queue().borrow_mut().add_payload_event(event.into_queued_event());
+        self.queue().borrow_mut().add_event(event);
     }
 
     fn log_diagnostic(&mut self, log: ClientRemoteLog) {
@@ -3337,7 +2766,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
             if let (Ok(pid), Ok(cid)) = (u32::try_from(player_id), u32::try_from(connection_id)) {
                 if let Some(m) = manager(&bus, |w| w.player_manager()) {
                     m.borrow_mut().add_player(pid, cid);
-                    drain(&bus, m.borrow_mut().take_outbox());
+                    drain(&bus, m.borrow().local_outbox().drain_entries());
                     calls.push("player_manager::add_player");
                 }
             }
@@ -3376,7 +2805,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
         }
         WireEvent::EntityRemoved { entity_id } => {
             let Ok(id) = u32::try_from(entity_id) else { return calls };
-            let removed = crate::graphwar_event_queue::QueuedEvent::EntityRemoved { entity_id: id };
+            let removed = GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: id });
             // 每个 manager 自己都订了 `entity_removed_event`（逐 manager 证据见文件头表）。
             if let Some(slot) = manager(&bus, |w| w.plane_pos_manager()) {
                 slot.borrow_mut().handle_entity_removed_event(&removed);
@@ -3384,12 +2813,12 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
             }
             if let Some(m) = manager(&bus, |w| w.name_manager()) {
                 m.borrow_mut().handle_entity_removed_event(&removed);
-                drain(&bus, m.borrow_mut().take_outbox());
+                drain(&bus, m.borrow().local_outbox().drain_entries());
                 calls.push("name_manager::handle_entity_removed_event");
             }
             if let Some(m) = manager(&bus, |w| w.graphics_manager()) {
                 m.borrow_mut().handle_entity_removed_event(&removed);
-                drain(&bus, m.borrow_mut().take_outbox());
+                drain(&bus, m.borrow().local_outbox().drain_entries());
                 calls.push("graphics_manager::handle_entity_removed_event");
             }
             if let Some(m) = manager(&bus, |w| w.target_manager()) {
@@ -3398,17 +2827,17 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
             }
             if let Some(m) = manager(&bus, |w| w.entity_effect_manager()) {
                 m.borrow_mut().handle_entity_removed_event(&removed);
-                drain(&bus, m.borrow_mut().take_outbox());
+                drain(&bus, m.borrow().local_outbox().drain_entries());
                 calls.push("entity_effect_manager::handle_entity_removed_event");
             }
             if let Some(m) = manager(&bus, |w| w.life_manager()) {
                 m.borrow_mut().handle_entity_removed_event(&removed);
-                drain(&bus, m.borrow_mut().take_outbox());
+                drain(&bus, m.borrow().local_outbox().drain_entries());
                 calls.push("life_manager::handle_entity_removed_event");
             }
             if let Some(m) = manager(&bus, |w| w.color_manager()) {
                 m.borrow_mut().handle_entity_removed_event(&removed);
-                drain(&bus, m.borrow_mut().take_outbox());
+                drain(&bus, m.borrow().local_outbox().drain_entries());
                 calls.push("color_manager::handle_entity_removed_event");
             }
             if let Some(m) = manager(&bus, |w| w.team_manager()) {
@@ -3417,7 +2846,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
             }
             if let Some(m) = manager(&bus, |w| w.turn_manager()) {
                 m.borrow_mut().handle_entity_removed_event(i64::from(id));
-                drain(&bus, m.borrow_mut().take_outbox());
+                drain(&bus, m.borrow_mut().take_local_events());
                 calls.push("turn_manager::handle_entity_removed_event");
             }
         }
@@ -3435,7 +2864,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
                     // 原版守卫：实体已在待死亡表时跳过（见 `handle_server_remote_event`）。
                     if !m.borrow().has_pending_entity(id) {
                         m.borrow_mut().set_alive(id, alive, None);
-                        drain(&bus, m.borrow_mut().take_outbox());
+                        drain(&bus, m.borrow().local_outbox().drain_entries());
                         calls.push("life_manager::set_alive");
                     }
                 }
@@ -3445,7 +2874,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
             if let Ok(id) = u32::try_from(entity_id) {
                 if let Some(m) = manager(&bus, |w| w.life_manager()) {
                     m.borrow_mut().set_queued_death(id, tick);
-                    drain(&bus, m.borrow_mut().take_outbox());
+                    drain(&bus, m.borrow().local_outbox().drain_entries());
                     calls.push("life_manager::set_queued_death");
                 }
             }
@@ -3474,7 +2903,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
         WireEvent::TurnInfo { player_id, soldier_id } => {
             if let Some(m) = manager(&bus, |w| w.turn_manager()) {
                 m.borrow_mut().set_turn(player_id, soldier_id);
-                drain(&bus, m.borrow_mut().take_outbox());
+                drain(&bus, m.borrow_mut().take_local_events());
                 calls.push("turn_manager::set_turn");
             }
         }
@@ -3482,7 +2911,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
             if let Some(mode) = parse_turn_mode(turn_mode) {
                 if let Some(m) = manager(&bus, |w| w.turn_manager()) {
                     m.borrow_mut().set_turn_mode(mode);
-                    drain(&bus, m.borrow_mut().take_outbox());
+                    drain(&bus, m.borrow_mut().take_local_events());
                     calls.push("turn_manager::set_turn_mode");
                 }
             }
@@ -3491,7 +2920,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
             if let Some(mode) = parse_axis_mode(axis_mode) {
                 if let Some(m) = manager(&bus, |w| w.mode_manager()) {
                     m.borrow_mut().set_axis_mode(mode);
-                    drain(&bus, m.borrow().event_queue.borrow_mut().drain_tags());
+                    drain(&bus, m.borrow().event_queue.borrow_mut().drain_entries());
                     calls.push("mode_manager::set_axis_mode");
                 }
             }
@@ -3500,7 +2929,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
             if let Some(mode) = parse_function_mode(function_mode) {
                 if let Some(m) = manager(&bus, |w| w.mode_manager()) {
                     m.borrow_mut().set_function_mode(mode);
-                    drain(&bus, m.borrow().event_queue.borrow_mut().drain_tags());
+                    drain(&bus, m.borrow().event_queue.borrow_mut().drain_entries());
                     calls.push("mode_manager::set_function_mode");
                 }
             }
@@ -3509,7 +2938,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
             if let Some(mode) = parse_time_mode(time_mode) {
                 if let Some(m) = manager(&bus, |w| w.mode_manager()) {
                     m.borrow_mut().set_time_mode(mode);
-                    drain(&bus, m.borrow().event_queue.borrow_mut().drain_tags());
+                    drain(&bus, m.borrow().event_queue.borrow_mut().drain_entries());
                     calls.push("mode_manager::set_time_mode");
                 }
             }
@@ -3525,7 +2954,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
                     (u32::try_from(entity_id), manager(&bus, |w| w.entity_effect_manager()))
                 {
                     m.borrow_mut().set_entity_effect(id, EffectType::Ash);
-                    drain(&bus, m.borrow_mut().take_outbox());
+                    drain(&bus, m.borrow().local_outbox().drain_entries());
                     calls.push("entity_effect_manager::set_entity_effect(Ash)");
                 }
             }
@@ -3545,7 +2974,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
             {
                 if let Some(m) = manager(&bus, |w| w.entity_effect_manager()) {
                     m.borrow_mut().set_entity_effect(id, kind);
-                    drain(&bus, m.borrow_mut().take_outbox());
+                    drain(&bus, m.borrow().local_outbox().drain_entries());
                     calls.push("entity_effect_manager::set_entity_effect");
                 }
             }
@@ -3554,7 +2983,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
             if let Ok(id) = u32::try_from(entity_id) {
                 if let Some(m) = manager(&bus, |w| w.name_manager()) {
                     m.borrow_mut().set_name(id, name.to_owned());
-                    drain(&bus, m.borrow_mut().take_outbox());
+                    drain(&bus, m.borrow().local_outbox().drain_entries());
                     calls.push("name_manager::set_name");
                 }
             }
@@ -3563,7 +2992,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
             if let Ok(id) = u32::try_from(entity_id) {
                 if let Some(m) = manager(&bus, |w| w.color_manager()) {
                     m.borrow_mut().set_color(id, GraphwarColor::new(r, g, b));
-                    drain(&bus, m.borrow_mut().take_outbox());
+                    drain(&bus, m.borrow().local_outbox().drain_entries());
                     calls.push("color_manager::set_color");
                 }
             }
@@ -3603,7 +3032,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
             ) {
                 if let Some(m) = manager(&bus, |w| w.effect_manager()) {
                     m.borrow_mut().add_effect(eid, (x, y), kind, tick);
-                    drain(&bus, m.borrow_mut().take_outbox());
+                    drain(&bus, m.borrow().local_outbox().drain_entries());
                     calls.push("effect_manager::add_effect");
                 }
             }
@@ -3724,7 +3153,7 @@ where
 
 /// 把 manager 发出的事件搬进那条**共享队列**（原版 manager 拿到的就是同一个 `Rc`）。
 #[cfg(feature = "gdext-bindings")]
-fn drain(bus: &Rc<RefCell<KernelBus>>, events: Vec<Event>) {
+fn drain(bus: &Rc<RefCell<KernelBus>>, events: Vec<GraphwarEvent>) {
     if events.is_empty() {
         return;
     }

@@ -48,7 +48,8 @@
 //! 同一个函数体）——链接器把三个枚举的同形小函数合并了，别误读成"只有一个枚举"。
 
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::weak_caller::WeakCaller;
 use std::cell::RefCell;
@@ -315,20 +316,32 @@ impl GraphwarModeManager {
     /// Android 0x497dc8，写入后发 45。
     pub fn set_axis_mode(&mut self, axis_mode: AxisMode) {
         self.axis_mode = axis_mode;
-        self.event_queue.borrow_mut().add_event(QueuedEvent::AxisModeInfo { axis_mode });
+        self.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::AxisModeInfo(ge::AxisModeInfoEvent {
+                axis_mode,
+            }));
     }
 
     /// Android 0x497ec0，写入后发 46。
     pub fn set_function_mode(&mut self, function_mode: FunctionMode) {
         self.function_mode = function_mode;
-        self.event_queue.borrow_mut().add_event(QueuedEvent::FunctionModeInfo { function_mode });
+        self.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::FunctionModeInfo(ge::FunctionModeInfoEvent {
+                function_mode,
+            }));
     }
 
     /// Linux 0x518530，0x49be4d 经 0x9bbfc8 调用。+0x18 写入后在 0x518569 发 48。
     /// arm64 0x497e44 具有相同 Location :113，见 tools/turn_manager_oracle.py。
     pub fn set_time_mode(&mut self, time_mode: TimeMode) {
         self.time_mode = time_mode;
-        self.event_queue.borrow_mut().add_event(QueuedEvent::TimeModeInfo { time_mode });
+        self.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::TimeModeInfo(ge::TimeModeInfoEvent {
+                time_mode,
+            }));
     }
 
     pub const fn get_axis_mode(&self) -> AxisMode {
@@ -348,15 +361,15 @@ impl GraphwarModeManager {
     /// 对应 `0x497f3c`：三个事件按 `45 / 46 / 48` 顺序全量广播。
     /// 0x5185e5、0x518611、0x51863c 各借用队列一次。turn_mode 在另一管理器中。
     pub fn send_all_info_events(&mut self) {
-        self.event_queue.borrow_mut().add_event(QueuedEvent::AxisModeInfo {
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::AxisModeInfo(ge::AxisModeInfoEvent {
             axis_mode: self.axis_mode,
-        });
-        self.event_queue.borrow_mut().add_event(QueuedEvent::FunctionModeInfo {
+        }));
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::FunctionModeInfo(ge::FunctionModeInfoEvent {
             function_mode: self.function_mode,
-        });
-        self.event_queue.borrow_mut().add_event(QueuedEvent::TimeModeInfo {
+        }));
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::TimeModeInfo(ge::TimeModeInfoEvent {
             time_mode: self.time_mode,
-        });
+        }));
     }
 }
 
@@ -386,7 +399,7 @@ mod tests {
 
         queue
             .borrow_mut()
-            .add_event(QueuedEvent::NewConnection { connection_id: 8 });
+            .add_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 8 }));
         assert_eq!(
             handler.process_events(),
             [
@@ -399,7 +412,7 @@ mod tests {
         drop(m);
         queue
             .borrow_mut()
-            .add_event(QueuedEvent::NewConnection { connection_id: 9 });
+            .add_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 9 }));
         assert_eq!(handler.process_events(), [Event::NewConnection]);
     }
 
@@ -444,11 +457,20 @@ mod tests {
             TimeMode::TimerInf,
         );
         m.send_all_info_events();
-        assert_eq!(m.event_queue.borrow_mut().drain_entries(), [
-            QueuedEvent::AxisModeInfo { axis_mode: AxisMode::OnlyMain },
-            QueuedEvent::FunctionModeInfo { function_mode: FunctionMode::NormalFunction },
-            QueuedEvent::TimeModeInfo { time_mode: TimeMode::TimerInf },
-        ]);
+        assert_eq!(
+            m.event_queue.borrow_mut().drain_entries(),
+            [
+                GraphwarEvent::AxisModeInfo(ge::AxisModeInfoEvent {
+                    axis_mode: AxisMode::OnlyMain
+                }),
+                GraphwarEvent::FunctionModeInfo(ge::FunctionModeInfoEvent {
+                    function_mode: FunctionMode::NormalFunction
+                }),
+                GraphwarEvent::TimeModeInfo(ge::TimeModeInfoEvent {
+                    time_mode: TimeMode::TimerInf
+                }),
+            ]
+        );
         assert_eq!(m.axis_mode, AxisMode::OnlyMain, "重播不改表");
     }
 }

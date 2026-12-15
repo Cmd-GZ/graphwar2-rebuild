@@ -248,7 +248,9 @@ use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::events::Event;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
+
 
 // ---------------------------------------------------------------------------
 // 常量：尺寸 / 事件 tag / 订阅名（全部有地址证据，见模块文档 §二–§四）
@@ -475,8 +477,8 @@ impl GraphwarPlanePosManager {
     }
 
     /// 0x3c6b40。标签不符在 0x3c6c1f 显式 panic。删表不再发事件。
-    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
-        let QueuedEvent::EntityRemoved { entity_id } = event else {
+    pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
         };
         self.lock().positions.remove(entity_id);
@@ -484,12 +486,12 @@ impl GraphwarPlanePosManager {
 
     /// 0x3c65ad。每个事件保存写入当时的坐标，稍后同一实体被覆盖也不影响先前事件。
     fn emit_pos_info(&self, entity_id: u32, PosDef { pos_x, pos_y, radius }: PosDef) {
-        self.event_queue.borrow_mut().add_event(QueuedEvent::PosInfo {
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::PosInfo(ge::PosInfoEvent {
             entity_id,
             pos_x,
             pos_y,
             radius,
-        });
+        }));
     }
 }
 
@@ -571,21 +573,39 @@ mod tests {
         assert_eq!(m.get_all_positions().len(), 1);
         assert_eq!(queue.borrow().len(), 2);
 
-        assert_eq!(queue.borrow_mut().drain_entries(), [
-            QueuedEvent::PosInfo { entity_id: 7, pos_x: 1.5, pos_y: -2.5, radius: 0.5 },
-            QueuedEvent::PosInfo { entity_id: 7, pos_x: 0.0, pos_y: 1.0, radius: 2.0 },
-        ]);
+        assert_eq!(
+            queue.borrow_mut().drain_entries(),
+            [
+                GraphwarEvent::PosInfo(ge::PosInfoEvent {
+                    entity_id: 7,
+                    pos_x: 1.5,
+                    pos_y: -2.5,
+                    radius: 0.5
+                }),
+                GraphwarEvent::PosInfo(ge::PosInfoEvent {
+                    entity_id: 7,
+                    pos_x: 0.0,
+                    pos_y: 1.0,
+                    radius: 2.0
+                }),
+            ]
+        );
         // 全量重播：表里 1 格 ⇒ 1 条
         m.send_all_info_events();
         assert_eq!(queue.borrow().len(), 1);
         assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            m.handle_entity_removed_event(&QueuedEvent::NewConnection { connection_id: 7 });
-        })).is_err());
+            m.handle_entity_removed_event(&GraphwarEvent::NewConnection(ge::NewConnectionEvent {
+                connection_id: 7,
+            }));
+        }))
+        .is_err());
         assert_eq!(queue.borrow().len(), 1);
         assert!(m.get_position(7).is_some());
         queue.borrow_mut().drain_tags();
         for _ in 0..2 {
-            m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 7 });
+            m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+                entity_id: 7,
+            }));
             assert_eq!(m.get_position(7), None);
             assert!(queue.borrow().is_empty());
         }

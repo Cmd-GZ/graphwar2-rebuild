@@ -182,8 +182,11 @@ fn event_handler_subscribes_by_name_and_drops_unsubscribed() {
     assert_eq!(h.subscriber_count("tick_event"), 2);
     assert_eq!(h.subscriber_count("pos_info_event"), 0);
 
-    queue.borrow_mut().add_event(Event::TickEvent);
-    queue.borrow_mut().add_event(Event::PosInfo);
+    use gw2_rebuild::graphwar_event::{GraphwarEvent, PosInfoEvent, TickEvent};
+    queue.borrow_mut().add_event(GraphwarEvent::Tick(TickEvent { current_tick: 1 }));
+    queue.borrow_mut().add_event(GraphwarEvent::PosInfo(PosInfoEvent {
+        entity_id: 4, pos_x: 1.0, pos_y: 2.0, radius: 3.0,
+    }));
     let delivered = h.process_events();
     assert_eq!(delivered, vec![Event::TickEvent], "没人订阅的 PosInfo 被丢掉");
     assert!(queue.borrow().is_empty());

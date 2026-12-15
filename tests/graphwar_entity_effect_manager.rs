@@ -18,7 +18,8 @@
 #![allow(dead_code)]
 
 use gw2_rebuild::events;
-use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
+use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -92,15 +93,15 @@ fn removal_clears_the_registration() {
 
     // 判别值不是 14 ⇒ 原版 `panic!()`
     assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        m.handle_entity_removed_event(&QueuedEvent::EntityEffectInfo {
+        m.handle_entity_removed_event(&GraphwarEvent::EntityEffectInfo(ge::EntityEffectInfoEvent {
             entity_id: 7,
             effect_type: EffectType::Ash,
-        });
+        }));
     }))
     .is_err());
     assert_eq!(m.death_effect_of(7), Some(EffectType::Ash));
 
-    m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 7 });
+    m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 7 }));
     assert_eq!(m.death_effect_of(7), None);
     assert_eq!(m.len(), 0);
 }
@@ -123,10 +124,10 @@ fn rebroadcast_one_per_entity() {
         .drain_entries()
         .into_iter()
         .map(|entry| {
-            let QueuedEvent::EntityEffectInfo {
+            let GraphwarEvent::EntityEffectInfo(ge::EntityEffectInfoEvent {
                 entity_id,
                 effect_type,
-            } = entry
+            }) = entry
             else {
                 panic!()
             };

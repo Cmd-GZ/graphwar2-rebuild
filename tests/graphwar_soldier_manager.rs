@@ -3,11 +3,12 @@
 //! 表的真实操作见 `fixtures/soldier_manager_truth.jsonl`。删除判定同时检查键和值，
 //! 在 owner 命中时发出以 soldier_id 为载荷的 14 号事件。
 use gw2_rebuild::graphwar_soldier_manager::*;
-use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
+
 
 fn remove(table: &mut SoldierTable, entity_id: u32) -> Vec<SoldierEvent> {
     assert_eq!(table.outbox_len(), 0);
-    table.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id });
+    table.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }));
     table.take_outbox()
 }
 

@@ -15,7 +15,7 @@
 
 use gw2_rebuild::events;
 
-use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_player_manager;
 
 use graphwar_player_manager::*;
@@ -31,7 +31,7 @@ fn four_methods_not_three() {
     m.add_player(1, 2);
     m.send_all_info_events();
     assert_eq!(m.take_outbox(), [events::Event::PlayerInfo; 2]);
-    m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 1 });
+    m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 1 }));
     m.send_all_info_events();
     assert_eq!(m.take_outbox(), [events::Event::ConnectionRemoved]);
 }
@@ -84,7 +84,7 @@ fn cascade_only_when_connection_is_empty() {
     assert_eq!(owned, [1, 2]);
     m.take_outbox();
     for (entity_id, count) in [(1, 0), (2, 1), (3, 1), (3, 0)] {
-        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id });
+        m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }));
         assert_eq!(m.take_outbox(), vec![events::Event::ConnectionRemoved; count]);
     }
 }

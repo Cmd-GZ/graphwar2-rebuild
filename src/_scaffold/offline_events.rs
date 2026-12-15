@@ -2,7 +2,7 @@
 
 use crate::events::Event;
 use crate::game::OfflineMatch;
-use crate::graphwar_event_queue::QueuedEvent;
+use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_game_state_manager::SUBSCRIBED_EVENTS;
 use crate::graphwar_life_manager::LifeState;
 use crate::graphwar_shot_calculator::settle::Target;
@@ -11,7 +11,7 @@ use crate::graphwar_shot_calculator::settle::Target;
 /// 原始回放已包含玩家移除后 0x4556d0 产生的各士兵 ID，逐条消费，避免重复派发。
 pub(super) fn remove_from_field(soldiers: &mut Vec<Target>, life: &mut LifeState, entity_id: u32) {
     soldiers.retain(|target| target.id != i64::from(entity_id));
-    life.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id });
+    life.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }));
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,9 +96,10 @@ impl OfflineMatch {
             self.turns.handle_entity_removed_event(id);
             self.teams.remove(&id);
             self.targets.remove(&id);
-            self.entity_effects.handle_entity_removed_event(&QueuedEvent::EntityRemoved {
-                entity_id: eid,
-            });
+            self.entity_effects
+                .handle_entity_removed_event(&GraphwarEvent::EntityRemoved(
+                    ge::EntityRemovedEvent { entity_id: eid },
+                ));
         }
     }
 

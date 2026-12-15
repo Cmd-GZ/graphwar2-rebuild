@@ -23,7 +23,9 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::weak_caller::WeakCaller;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
+
 
 /// 一秒多少个 tick（实测）。
 pub const TICKS_PER_SECOND: i64 = 60;
@@ -425,9 +427,13 @@ impl GraphwarTickHandler {
     pub fn tick(&mut self) -> u32 {
         self.elapsed = self.elapsed.checked_add(TICK).expect("overflow when adding durations");
         self.current_tick = self.current_tick.wrapping_add(1);
-        self.queue.borrow_mut().add_event(QueuedEvent::TickEvent { current_tick: self.current_tick });
+        self.queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::Tick(ge::TickEvent {
+                current_tick: self.current_tick,
+            }));
         if self.current_tick % TICKS_PER_REQUEST == 0 {
-            self.queue.borrow_mut().add_event(QueuedEvent::TickRequest);
+            self.queue.borrow_mut().add_event(GraphwarEvent::TickRequest(ge::TickRequestEvent {}));
         }
         self.current_tick
     }
@@ -464,7 +470,7 @@ impl GraphwarTickHandler {
 
     /// Linux `0x519630`。
     pub fn handle_connected_to_server_event(&mut self) {
-        self.queue.borrow_mut().add_event(QueuedEvent::TickRequest);
+        self.queue.borrow_mut().add_event(GraphwarEvent::TickRequest(ge::TickRequestEvent {}));
     }
 
     pub fn elapsed_tick_units(&self) -> f64 {
@@ -861,7 +867,9 @@ mod handler_tests {
         assert!(lock.is_empty());
         drop(lock);
         drop(h);
-        q.borrow_mut().add_event(QueuedEvent::ConnectedToServer { connection_id: 13 });
+        q.borrow_mut().add_event(GraphwarEvent::ConnectedToServer(
+            ge::ConnectedToServerEvent { connection_id: 13 },
+        ));
         handler.process_events();
         assert_eq!(Rc::strong_count(&q), 2);
     }

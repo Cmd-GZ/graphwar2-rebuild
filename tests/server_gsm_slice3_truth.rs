@@ -22,7 +22,8 @@ use gw2_rebuild::graphwar_client_connection_handler::{
 use gw2_rebuild::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
 use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
-use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
+use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::graphwar_game_info::GameInfo;
 use gw2_rebuild::graphwar_game_server::{
     game_server_thread, GraphwarGameServer, ServerThreadChannels,
@@ -164,9 +165,9 @@ fn gsm_handle_graphics_info_emits_tag56_ash_only_for_bot_prefix_and_owned_soldie
     let effects = client.get_module::<GraphwarEntityEffectManager>();
     client.event_queue.borrow_mut().drain_entries();
     let mut gsm = state.borrow_mut();
-    let skin = |name: &str| QueuedEvent::SkinGraphicsInfo {
+    let skin = |name: &str| GraphwarEvent::SkinGraphicsInfo(ge::SkinGraphicsInfoEvent {
         entity_id: 10, graphics_str: name.to_owned(),
-    };
+    });
     for name in ["", "bot", "human_0", "target", "BOT_0"] {
         // Neither module is borrowed until the prefix matches.
         let _soldiers = soldiers.borrow_mut();
@@ -176,9 +177,9 @@ fn gsm_handle_graphics_info_emits_tag56_ash_only_for_bot_prefix_and_owned_soldie
     }
     gsm.handle_graphics_info(&skin("bot_0"));
     let ids = soldiers.borrow().get_soldiers_from_owner(10);
-    let expected: Vec<_> = ids.into_iter().map(|entity_id| QueuedEvent::EntityEffectInfo {
+    let expected: Vec<_> = ids.into_iter().map(|entity_id| GraphwarEvent::EntityEffectInfo(ge::EntityEffectInfoEvent {
         entity_id, effect_type: EffectType::Ash,
-    }).collect();
+    })).collect();
     assert_eq!(expected.len(), 2);
     assert_eq!(client.event_queue.borrow_mut().drain_entries(), expected);
     assert_eq!(Event::EntityEffectInfo.wire_tag(), 56);
@@ -216,13 +217,13 @@ fn gsm_handle_entity_removed_event_emits_tag44_for_alive_positioned_soldiers_and
     let effects = client.get_module::<GraphwarEffectManager>();
     client.event_queue.borrow_mut().drain_entries();
     let ids = IdProbe::install(500);
-    gsm.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 10 });
+    gsm.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 10 }));
     assert_eq!(gsm.removed_entities, [99]);
     assert!(gsm.pending_fire.is_empty());
     let posted = client.event_queue.borrow_mut().drain_entries();
-    assert_eq!(posted.first(), Some(&QueuedEvent::EffectInfo {
+    assert_eq!(posted.first(), Some(&GraphwarEvent::EffectInfo(ge::EffectInfoEvent {
         effect_id: 500, pos_x: -5.5, pos_y: 2.25, start_tick: 777, effect_type: EffectType::Death,
-    }));
+    })));
     // The actual auto-fire branch runs after releasing the per-soldier borrows.
     assert!(posted.iter().skip(1).any(|e| e.event() == Event::GameStateInfo), "{posted:?}");
     assert_ne!(gsm.state, GameState::WaitingForFunctions);
@@ -263,10 +264,10 @@ fn gsm_tick_runs_end_turn_in_the_live_container_before_deadlines() {
     let drain = || client.event_queue.borrow_mut().drain_tags();
     drain();
     gsm.queue_end_turn_trigger(500);
-    gsm.handle_tick(&QueuedEvent::TickEvent { current_tick: 499 });
+    gsm.handle_tick(&GraphwarEvent::Tick(ge::TickEvent { current_tick: 499 }));
     assert!(drain().is_empty());
     assert_eq!(gsm.pending_tick_triggers[&500].len(), 1);
-    gsm.handle_tick(&QueuedEvent::TickEvent { current_tick: 500 });
+    gsm.handle_tick(&GraphwarEvent::Tick(ge::TickEvent { current_tick: 500 }));
     assert!(gsm.pending_tick_triggers.is_empty());
     assert_eq!(gsm.turn_count, 1);
     assert_eq!(gsm.state, GameState::WaitingForFunctions);
@@ -287,12 +288,12 @@ fn gsm_tick_runs_end_turn_in_the_live_container_before_deadlines() {
 
     turns.borrow_mut().set_end_of_turn_tick(1, 1000);
     drain();
-    gsm.handle_tick(&QueuedEvent::TickEvent { current_tick: 999 });
+    gsm.handle_tick(&GraphwarEvent::Tick(ge::TickEvent { current_tick: 999 }));
     gsm.is_server = false;
-    gsm.handle_tick(&QueuedEvent::TickEvent { current_tick: 1000 });
+    gsm.handle_tick(&GraphwarEvent::Tick(ge::TickEvent { current_tick: 1000 }));
     assert!(drain().is_empty());
     gsm.is_server = true;
-    gsm.handle_tick(&QueuedEvent::TickEvent { current_tick: 1000 });
+    gsm.handle_tick(&GraphwarEvent::Tick(ge::TickEvent { current_tick: 1000 }));
     assert!(drain().contains(&Event::FunctionFire));
 
     for id in [301, 302] {
@@ -301,7 +302,7 @@ fn gsm_tick_runs_end_turn_in_the_live_container_before_deadlines() {
     clock.borrow_mut().set_tick(1200);
     drain();
     gsm.queue_end_turn_trigger(1201);
-    gsm.handle_tick(&QueuedEvent::TickEvent { current_tick: 1201 });
+    gsm.handle_tick(&GraphwarEvent::Tick(ge::TickEvent { current_tick: 1201 }));
     assert_eq!(gsm.turn_count, 2);
     assert_eq!(gsm.winner, 0);
     assert_eq!(
@@ -311,14 +312,14 @@ fn gsm_tick_runs_end_turn_in_the_live_container_before_deadlines() {
     assert_eq!(life.borrow().get_alive(301), Some(false));
     assert_eq!(drain(), [Event::TurnCountInfo, Event::GameStateInfo]);
 
-    gsm.handle_tick(&QueuedEvent::TickEvent { current_tick: 1500 });
+    gsm.handle_tick(&GraphwarEvent::Tick(ge::TickEvent { current_tick: 1500 }));
     assert_eq!(gsm.state, GameState::EndingGame);
     gsm.is_server = false;
-    gsm.handle_tick(&QueuedEvent::TickEvent { current_tick: 1501 });
+    gsm.handle_tick(&GraphwarEvent::Tick(ge::TickEvent { current_tick: 1501 }));
     assert_eq!(gsm.return_to_setup_tick, Some(1500));
     assert!(drain().is_empty());
     gsm.is_server = true;
-    gsm.handle_tick(&QueuedEvent::TickEvent { current_tick: 1501 });
+    gsm.handle_tick(&GraphwarEvent::Tick(ge::TickEvent { current_tick: 1501 }));
     assert_eq!(drain(), [Event::GameStateInfo]);
     assert_eq!(gsm.state, GameState::Setup);
     assert_eq!(gsm.return_to_setup_tick, None);
@@ -457,7 +458,7 @@ fn embedded_game_server_and_client_connection_handler_complete_loopback_tcp_hand
     let port = handle.get_server_port().expect("embedded server port");
     assert_eq!(handle.get_server_port().expect("cached port"), port);
 
-    use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+    use gw2_rebuild::graphwar_event::GraphwarEvent;
     use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 
     let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
@@ -495,8 +496,8 @@ fn embedded_game_server_and_client_connection_handler_complete_loopback_tcp_hand
         client.tick();
         while let Some((event, _)) = client.event_handler.process_next_event() {
             match event {
-                QueuedEvent::NewConnectionRequest => requests += 1,
-                QueuedEvent::ConnectedToServer { connection_id } => ids.push(connection_id),
+                GraphwarEvent::NewConnectionRequest(_) => requests += 1,
+                GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent { connection_id }) => ids.push(connection_id),
                 _ => {}
             }
         }

@@ -23,7 +23,8 @@ use crate::events::Event;
 #[cfg(test)]
 use crate::game::Match;
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::weak_caller::WeakCaller;
@@ -492,8 +493,8 @@ impl GraphwarGameStateManager {
 
     /// 0x470840。精确取出本 tick 的闭包。回调可再次排程或切换状态，
     /// 后续两段分别在执行时读取回合截止时刻和回大厅截止时刻。
-    pub fn handle_tick(&mut self, event: &QueuedEvent) {
-        let &QueuedEvent::TickEvent { current_tick } = event else {
+    pub fn handle_tick(&mut self, event: &GraphwarEvent) {
+        let &GraphwarEvent::Tick(ge::TickEvent { current_tick }) = event else {
             panic!()
         };
         if let Some(callbacks) = self.pending_tick_triggers.remove(&current_tick) {
@@ -549,13 +550,13 @@ impl GraphwarGameStateManager {
     /// 重建士兵列表并推进首回合，释放后才由 set_state 查询待提交名单。
     pub fn start_game(&mut self, rng: &mut crate::_scaffold::rng::ChaCha12) -> StartGamePlan {
         let sync_connection_id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
-        self.emit(QueuedEvent::NewConnection {
+        self.emit(GraphwarEvent::NewConnection(ge::NewConnectionEvent {
             connection_id: sync_connection_id,
-        });
-        self.emit(QueuedEvent::ConnectionRemoved {
+        }));
+        self.emit(GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
             connection_id: sync_connection_id,
             reason: None,
-        });
+        }));
 
         self.skip_votes.clear();
         self.winner = 3;
@@ -577,9 +578,9 @@ impl GraphwarGameStateManager {
 
         let _ = self.set_turn_count(0);
         let game_name = self.game_name.clone();
-        self.emit(QueuedEvent::GameNameInfo {
+        self.emit(GraphwarEvent::GameNameInfo(ge::GameNameInfoEvent {
             game_name: game_name.clone(),
-        });
+        }));
 
         let turns = self.get_module::<TurnManager>();
         {
@@ -646,7 +647,7 @@ impl GraphwarGameStateManager {
             .expect("missing game-state dependency")
     }
 
-    fn emit(&self, event: QueuedEvent) {
+    fn emit(&self, event: GraphwarEvent) {
         self.event_queue.borrow_mut().add_event(event);
     }
 
@@ -724,9 +725,9 @@ impl GraphwarGameStateManager {
     /// 计算结果的调用者已持有当轮名单。开局在释放可变借用后重新读取。
     fn set_state_with_turns(&mut self, state: GameState, turns: Option<&[u32]>) -> Vec<Event> {
         self.state = state;
-        self.emit(QueuedEvent::GameStateInfo {
+        self.emit(GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent {
             game_state: state,
-        });
+        }));
         match state {
             GameState::WaitingForFunctions | GameState::SynchronizingResults => {
                 let current;
@@ -765,7 +766,7 @@ impl GraphwarGameStateManager {
     /// `0x472433..0x472447` 发布 tag 57。None 和 Some(0) 产生不同的载荷。
     pub fn set_turn_limit(&mut self, limit: Option<u32>) -> Vec<Event> {
         self.turn_limit = limit;
-        self.emit(QueuedEvent::TurnLimitInfo { turn_limit: limit });
+        self.emit(GraphwarEvent::TurnLimitInfo(ge::TurnLimitInfoEvent { turn_limit: limit }));
         vec![Event::TurnLimitInfo]
     }
 
@@ -778,7 +779,7 @@ impl GraphwarGameStateManager {
     /// 写入当前回合计数并向事件发件箱推送 `TurnCountInfo`。
     pub fn set_turn_count(&mut self, count: u32) -> Vec<Event> {
         self.turn_count = count;
-        self.emit(QueuedEvent::TurnCountInfo { turn_count: count });
+        self.emit(GraphwarEvent::TurnCountInfo(ge::TurnCountInfoEvent { turn_count: count }));
         vec![Event::TurnCountInfo]
     }
 
@@ -802,7 +803,7 @@ impl GraphwarGameStateManager {
     /// 写入锁定位，向共享队列发布 `LockInfo`。返回值供调用方记录事件类型。
     pub fn set_lock(&mut self, lock: bool) -> Vec<Event> {
         self.lock = lock;
-        self.emit(QueuedEvent::LockInfo { lock });
+        self.emit(GraphwarEvent::LockInfo(ge::LockInfoEvent { lock }));
         vec![Event::LockInfo]
     }
 
@@ -820,9 +821,9 @@ impl GraphwarGameStateManager {
     /// 更新 +0 的游戏名，向共享队列发布 `GameNameInfo`。
     pub fn set_name(&mut self, name: &str) -> Vec<Event> {
         self.game_name = name.to_string();
-        self.emit(QueuedEvent::GameNameInfo {
+        self.emit(GraphwarEvent::GameNameInfo(ge::GameNameInfoEvent {
             game_name: self.game_name.clone(),
-        });
+        }));
         vec![Event::GameNameInfo]
     }
 
@@ -831,8 +832,12 @@ impl GraphwarGameStateManager {
     ///
     /// 0x4741a0 先查前缀。士兵借用跨循环，每个实体单独借用特效管理器。
     /// 0x474312 先将 56 入队，0x474328 再写表。
-    pub fn handle_graphics_info(&mut self, event: &QueuedEvent) {
-        let QueuedEvent::SkinGraphicsInfo { entity_id, graphics_str } = event else {
+    pub fn handle_graphics_info(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::SkinGraphicsInfo(ge::SkinGraphicsInfoEvent {
+            entity_id,
+            graphics_str,
+        }) = event
+        else {
             panic!()
         };
         if !graphics_str.starts_with(BOT_SKIN_PREFIX) {
@@ -857,8 +862,8 @@ impl GraphwarGameStateManager {
     ///    `GraphwarEffectManager` 并广播 `EffectInfo`（判别值 44，`EffectType::Death`，`start_tick = current_tick`）；
     /// 4. 从 `self.pending_fire` 中摘除 `entity_id`；若表变空且处于服务端 `WaitingForFunctions`，
     ///    直接调用 `fire_functions`。此时 0x476d6f 后的士兵借用已释放。
-    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
-        let &QueuedEvent::EntityRemoved { entity_id } = event else {
+    pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
+        let &GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
         };
         self.removed_entities.retain(|&id| id != entity_id);
@@ -1000,20 +1005,29 @@ impl GraphwarGameStateManager {
     ///
     /// 〔逐位〕`tools/state_callbacks_oracle.py` 覆盖锁定、9/10 名玩家和八种状态。
     /// `players` 记的是连接号。对应的玩家实体号由第 4 项的映射查得。
-    pub fn handle_new_connection_event(&mut self, event: &QueuedEvent) {
-        let &QueuedEvent::NewConnection { connection_id } = event else {
+    pub fn handle_new_connection_event(&mut self, event: &GraphwarEvent) {
+        let &GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id }) = event else {
             panic!()
         };
         if self.state != GameState::Setup || self.lock {
-            self.emit(QueuedEvent::ConnectionRemoved { connection_id, reason: None });
+            self.emit(GraphwarEvent::ConnectionRemoved(
+                ge::ConnectionRemovedEvent {
+                    connection_id,
+                    reason: None,
+                },
+            ));
             return;
         }
         let players = self.get_module::<GraphwarPlayerManager>();
         if players.borrow().len() >= 10 {
             return;
         }
-        self.emit(QueuedEvent::GameStateInfo { game_state: self.state });
-        self.emit(QueuedEvent::GameNameInfo { game_name: self.game_name.clone() });
+        self.emit(GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent {
+            game_state: self.state,
+        }));
+        self.emit(GraphwarEvent::GameNameInfo(ge::GameNameInfoEvent {
+            game_name: self.game_name.clone(),
+        }));
         self.players.push(connection_id);
     }
 
@@ -1063,8 +1077,10 @@ impl GraphwarGameStateManager {
     /// 仅服务端且处于 `SynchronizingResults` 时同步清除 +96 的等待项，
     /// 摘空就先执行 `0x472470`。移除前玩家表非空且此连接号最小时，最后发 73。
     /// 〔逐位〕事件载荷和字段变化由 `tools/state_callbacks_oracle.py` 复核。
-    pub fn handle_connection_removed_event(&mut self, event: &QueuedEvent) {
-        let &QueuedEvent::ConnectionRemoved { connection_id, .. } = event else {
+    pub fn handle_connection_removed_event(&mut self, event: &GraphwarEvent) {
+        let &GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent { connection_id, .. }) =
+            event
+        else {
             panic!()
         };
         // 0x477579 和 0x477671 两次取模块。两处只读借用都在入队前结束。
@@ -1074,7 +1090,7 @@ impl GraphwarGameStateManager {
         let ids = owners.borrow().get_players_from_connection(connection_id);
         for player_id in ids {
             self.removed_entities.push(player_id);
-            self.emit(QueuedEvent::EntityRemoved { entity_id: player_id });
+            self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: player_id }));
         }
         self.players.retain(|&id| id != connection_id);
         if self.is_server && self.state == GameState::SynchronizingResults {
@@ -1084,7 +1100,7 @@ impl GraphwarGameStateManager {
             }
         }
         if min_id == Some(connection_id) {
-            self.emit(QueuedEvent::ClearBansRequest);
+            self.emit(GraphwarEvent::ClearBansRequest(ge::ClearBansRequestEvent {}));
         }
     }
 
@@ -1287,8 +1303,8 @@ impl GraphwarGameStateManager {
     /// `-skip` 时才开局**；战役关卡靠 `setup_and_start_game` 走自己那条路。
     ///
     /// 0x473d40 检查构造时写入的服务端角色，0x473e22 尾调 0x474490。
-    pub fn handle_chat_message(&mut self, event: &QueuedEvent) {
-        let QueuedEvent::ChatMessage { entity_id, message } = event else {
+    pub fn handle_chat_message(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::ChatMessage(ge::ChatMessageEvent { entity_id, message }) = event else {
             panic!()
         };
         if self.register_skip_vote(*entity_id, message) == SkipVote::AllVoted {
@@ -1372,7 +1388,7 @@ impl GraphwarGameStateManager {
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
             self.removed_entities.push(id);
-            self.emit(QueuedEvent::EntityRemoved { entity_id: id });
+            self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: id }));
             out.push(Event::EntityRemoved);
         }
         out
@@ -1413,7 +1429,7 @@ impl GraphwarGameStateManager {
             return Vec::new();
         };
         self.removed_entities.push(last);
-        self.emit(QueuedEvent::EntityRemoved { entity_id: last });
+        self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: last }));
         vec![Event::EntityRemoved]
     }
 
@@ -1509,10 +1525,10 @@ impl GraphwarGameStateManager {
             if let (Some(conn), Some(min)) = (found, min_conn) {
                 // `test dl, cl` ⇒ "找到" ∧ "conn != min" 才发
                 if conn != min {
-                    self.emit(QueuedEvent::BanConnectionRequest {
+                    self.emit(GraphwarEvent::BanConnectionRequest(ge::BanConnectionRequestEvent {
                         player_connection_id: conn,
                         leader_connection_id: min,
-                    });
+                    }));
                     ban = Some((conn, min));
                     events.push(Event::BanConnectionRequest);
                 }
@@ -1520,9 +1536,9 @@ impl GraphwarGameStateManager {
         }
         // ⑤ 无条件推进 `self+0x90`；⑥ 无条件发 14。
         self.removed_entities.push(player_id);
-        self.emit(QueuedEvent::EntityRemoved {
+        self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
             entity_id: player_id,
-        });
+        }));
         events.push(Event::EntityRemoved);
         RemovePlayerRequest { ban, events }
     }
@@ -1544,7 +1560,7 @@ impl GraphwarGameStateManager {
             }
             self.event_queue
                 .borrow_mut()
-                .add_event(QueuedEvent::FunctionFire { soldier_id });
+                .add_event(GraphwarEvent::FunctionFire(ge::FunctionFireEvent { soldier_id }));
             false
         });
 
@@ -1662,14 +1678,14 @@ impl GraphwarGameStateManager {
     /// 〔逐位〕Linux 0x4758f0..0x47593d 与 arm64 的压实循环相符。
     /// 含重复 owner 的输入见 `tools/state_callbacks_oracle.py`。
     /// 0x4758b5 由处理器本身检查标签，在状态检查之前。
-    pub fn handle_function_points(&mut self, event: &QueuedEvent) {
-        let &QueuedEvent::FunctionPoints { owner_id, .. } = event else {
+    pub fn handle_function_points(&mut self, event: &GraphwarEvent) {
+        let &GraphwarEvent::FunctionPoints(ge::FunctionPointsEvent { owner_id, .. }) = event else {
             panic!()
         };
         if matches!(self.state, GameState::CalculatingResults | GameState::SynchronizingResults) {
             self.pending_fire.retain(|&id| id != owner_id);
             if self.pending_fire.is_empty() {
-                self.emit(QueuedEvent::FunctionsCalculated);
+                self.emit(GraphwarEvent::FunctionsCalculated(ge::FunctionsCalculatedEvent {}));
             }
         }
     }
@@ -1704,7 +1720,7 @@ impl GraphwarGameStateManager {
         //      压实移除全部等于 `soldier_id` 的元素。
         self.pending_fire.retain(|&x| x != soldier_id);
         // ④ 无条件发一条 33（载荷 = 士兵 id）
-        self.emit(QueuedEvent::FunctionFire { soldier_id });
+        self.emit(GraphwarEvent::FunctionFire(ge::FunctionFireEvent { soldier_id }));
         vec![Event::FunctionFire]
     }
 
@@ -2185,7 +2201,7 @@ impl GraphwarGameStateManager {
 
         // 0x470f1f..0x470fa8 逐项广播，然后只清 len，保留原分配。
         for &soldier_id in &self.pending_fire {
-            self.emit(QueuedEvent::FunctionFire { soldier_id });
+            self.emit(GraphwarEvent::FunctionFire(ge::FunctionFireEvent { soldier_id }));
         }
         self.pending_fire.clear();
 
@@ -3524,15 +3540,15 @@ mod gap_f3_tests {
         assert_eq!(
             client.event_queue.borrow_mut().drain_entries(),
             vec![
-                QueuedEvent::FunctionFire { soldier_id: 1 },
-                QueuedEvent::FunctionFire { soldier_id: 2 },
+                GraphwarEvent::FunctionFire(ge::FunctionFireEvent { soldier_id: 1 }),
+                GraphwarEvent::FunctionFire(ge::FunctionFireEvent { soldier_id: 2 }),
             ]
         );
         assert!(!m.request_fire_function(11));
         assert_eq!(m.pending_fire, vec![4]);
         assert_eq!(
             client.event_queue.borrow_mut().drain_entries(),
-            vec![QueuedEvent::FunctionFire { soldier_id: 3 }]
+            vec![GraphwarEvent::FunctionFire(ge::FunctionFireEvent { soldier_id: 3 })]
         );
         assert!(!m.request_fire_function(11));
         assert_eq!(m.pending_fire, vec![4]);
@@ -3628,9 +3644,9 @@ mod gap_f3_tests {
         assert_eq!(Event::FunctionPoints.wire_tag(), 37);
         assert_eq!(Event::FunctionsCalculated.wire_tag(), 38);
         let mut m = match_with("gw2");
-        let points = |owner_id| QueuedEvent::FunctionPoints {
+        let points = |owner_id| GraphwarEvent::FunctionPoints(ge::FunctionPointsEvent {
             owner_id, start_x: -1., start_y: 0., end_x: 1.,
-        };
+        });
         for state in GameState::VARIANTS {
             m.state = state;
             m.pending_fire = vec![5, 6];
@@ -3996,8 +4012,13 @@ mod f3_boundary_tests {
         let client = room_with_players(3);
         let manager = client.get_module::<GraphwarGameStateManager>();
         let mut m = manager.borrow_mut();
-        m.handle_new_connection_event(&QueuedEvent::NewConnection { connection_id: 7 });
-        assert_eq!(client.event_queue.borrow_mut().drain_tags(), [Event::GameStateInfo, Event::GameNameInfo]);
+        m.handle_new_connection_event(&GraphwarEvent::NewConnection(ge::NewConnectionEvent {
+            connection_id: 7,
+        }));
+        assert_eq!(
+            client.event_queue.borrow_mut().drain_tags(),
+            [Event::GameStateInfo, Event::GameNameInfo]
+        );
         assert_eq!(m.players, [7]);
     }
 
@@ -4007,7 +4028,9 @@ mod f3_boundary_tests {
         let mut m = match_new();
         m.state = GameState::Setup;
         m.lock = true;
-        m.handle_new_connection_event(&QueuedEvent::NewConnection { connection_id: 9 });
+        m.handle_new_connection_event(&GraphwarEvent::NewConnection(ge::NewConnectionEvent {
+            connection_id: 9,
+        }));
         assert_eq!(m.take_outbox(), [Event::ConnectionRemoved]);
         assert!(m.players.is_empty());
     }
@@ -4020,7 +4043,9 @@ mod f3_boundary_tests {
             }
             let mut m = match_new();
             m.state = state;
-            m.handle_new_connection_event(&QueuedEvent::NewConnection { connection_id: 1 });
+            m.handle_new_connection_event(&GraphwarEvent::NewConnection(ge::NewConnectionEvent {
+                connection_id: 1,
+            }));
             assert_eq!(m.take_outbox(), [Event::ConnectionRemoved], "{state:?}");
             assert!(m.players.is_empty(), "{state:?}");
         }
@@ -4032,7 +4057,9 @@ mod f3_boundary_tests {
             let client = room_with_players(n);
             let manager = client.get_module::<GraphwarGameStateManager>();
             let mut m = manager.borrow_mut();
-            m.handle_new_connection_event(&QueuedEvent::NewConnection { connection_id: 22 });
+            m.handle_new_connection_event(&GraphwarEvent::NewConnection(ge::NewConnectionEvent {
+                connection_id: 22,
+            }));
             let events = client.event_queue.borrow_mut().drain_tags();
             if n == 9 {
                 assert_eq!(events, [Event::GameStateInfo, Event::GameNameInfo]);
@@ -4058,9 +4085,9 @@ mod f3_boundary_tests {
         m.players = vec![7, 9];
         m.sync_waiting = vec![7, 9];
         m.state = GameState::SynchronizingResults;
-        let disconnect = |connection_id| QueuedEvent::ConnectionRemoved {
+        let disconnect = |connection_id| GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
             connection_id, reason: None,
-        };
+        });
         m.handle_connection_removed_event(&disconnect(7));
         assert_eq!(drain(), [Event::EntityRemoved, Event::EntityRemoved, Event::ClearBansRequest]);
         let mut expected = pm.borrow().get_players_from_connection(7);
@@ -4084,9 +4111,9 @@ mod f3_boundary_tests {
         let mut m = manager.borrow_mut();
         m.players = vec![4];
         m.state = GameState::SynchronizingResults;
-        m.handle_connection_removed_event(&QueuedEvent::ConnectionRemoved {
+        m.handle_connection_removed_event(&GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
             connection_id: 4, reason: None,
-        });
+        }));
         assert_eq!(client.event_queue.borrow_mut().drain_tags(), [Event::GameStateInfo]);
         assert!(m.players.is_empty());
         assert!(m.sync_waiting.is_empty());

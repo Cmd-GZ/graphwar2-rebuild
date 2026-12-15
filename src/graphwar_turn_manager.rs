@@ -13,7 +13,8 @@ use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
 
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_life_manager::LifeState;
 use crate::graphwar_mode_manager::{GraphwarModeManager, TimeMode};
 use crate::graphwar_module_container::GraphwarModuleContainer;
@@ -292,8 +293,8 @@ impl GraphwarTurnManager {
     }
 
     /// Linux 0x463580。移除玩家表中的一项，出场序表和其他玩家的士兵表不变。
-    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
-        let QueuedEvent::EntityRemoved { entity_id } = event else {
+    pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
         };
         self.data.lock().unwrap().players.remove(entity_id);
@@ -304,9 +305,9 @@ impl GraphwarTurnManager {
         let data = self.data.lock().unwrap();
         self.event_queue
             .borrow_mut()
-            .add_event(QueuedEvent::TurnModeInfo {
+            .add_event(GraphwarEvent::TurnModeInfo(ge::TurnModeInfoEvent {
                 turn_mode: data.mode,
-            });
+            }));
     }
 
     /// 0x462c10。
@@ -320,9 +321,9 @@ impl GraphwarTurnManager {
         data.mode = mode;
         self.event_queue
             .borrow_mut()
-            .add_event(QueuedEvent::TurnModeInfo {
+            .add_event(GraphwarEvent::TurnModeInfo(ge::TurnModeInfoEvent {
                 turn_mode: data.mode,
-            });
+            }));
     }
 
     /// 0x4638f0。收到 TurnInfo 后把玩家和士兵游标指到公告位置。
@@ -331,10 +332,10 @@ impl GraphwarTurnManager {
         data.announce(player_id, soldier_id);
         self.event_queue
             .borrow_mut()
-            .add_event(QueuedEvent::TurnInfo {
+            .add_event(GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
                 player_id,
                 soldier_id,
-            });
+            }));
     }
 
     /// 0x463340。
@@ -365,10 +366,10 @@ impl GraphwarTurnManager {
         };
         self.event_queue
             .borrow_mut()
-            .add_event(QueuedEvent::EndOfTurnInfo {
+            .add_event(GraphwarEvent::EndOfTurnInfo(ge::EndOfTurnInfoEvent {
                 end_of_turn_tick: if timer_on as u8 == 0 { 0 } else { tick },
                 time_mode: time,
-            });
+            }));
     }
 
     /// 0x462ec0 原样返回两个字。普通 Option 输入仅有 0 和 1。
@@ -464,10 +465,10 @@ impl GraphwarTurnManager {
             |player_id, soldier_id| {
                 self.event_queue
                     .borrow_mut()
-                    .add_event(QueuedEvent::TurnInfo {
+                    .add_event(GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
                         player_id,
                         soldier_id,
-                    });
+                    }));
             },
         );
         drop(life);
@@ -481,10 +482,10 @@ impl GraphwarTurnManager {
         let deadline = data.start_timer(now, mode);
         self.event_queue
             .borrow_mut()
-            .add_event(QueuedEvent::EndOfTurnInfo {
+            .add_event(GraphwarEvent::EndOfTurnInfo(ge::EndOfTurnInfoEvent {
                 end_of_turn_tick: deadline.unwrap_or(0),
                 time_mode: mode,
-            });
+            }));
     }
 }
 
@@ -514,9 +515,9 @@ mod event_flow_tests {
         tm.send_all_info_events();
         assert_eq!(
             tm.event_queue.borrow_mut().drain_entries(),
-            [QueuedEvent::TurnModeInfo {
+            [GraphwarEvent::TurnModeInfo(ge::TurnModeInfoEvent {
                 turn_mode: TurnMode::SequentialTurns,
-            }]
+            })]
         );
     }
 

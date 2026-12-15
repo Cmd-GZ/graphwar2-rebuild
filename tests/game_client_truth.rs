@@ -1,7 +1,7 @@
 //! Full constructor and event runs from tools/game_client_oracle.py.
 use gw2_rebuild::events::Event;
 use gw2_rebuild::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
-use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_game_client::{GraphwarGameClient, WIRED_MANAGERS};
 use gw2_rebuild::graphwar_local_player_manager::GraphwarLocalPlayerManager;
 use gw2_rebuild::graphwar_module_container::MODULES;
@@ -144,28 +144,28 @@ fn constructor_slots_match_the_original_add_monomorphizations() {
     assert_eq!(Rc::strong_count(&c.modules), 1);
 }
 
-fn observe(event: &QueuedEvent) -> Value {
+fn observe(event: &GraphwarEvent) -> Value {
     let tag = event.wire_tag();
     match event {
-        QueuedEvent::TickEvent { current_tick } => json!([tag, current_tick]),
-        QueuedEvent::TickRequest => json!([tag]),
-        QueuedEvent::NewPlayerRequest { connection_id } => json!([tag, connection_id]),
-        QueuedEvent::NameRequest { entity_id, name } => json!([tag, entity_id, name]),
-        QueuedEvent::SkinGraphicsRequest {
+        GraphwarEvent::Tick(ge::TickEvent { current_tick }) => json!([tag, current_tick]),
+        GraphwarEvent::TickRequest(ge::TickRequestEvent {}) => json!([tag]),
+        GraphwarEvent::NewPlayerRequest(ge::NewPlayerRequestEvent { connection_id }) => json!([tag, connection_id]),
+        GraphwarEvent::NameRequest(ge::NameRequestEvent { entity_id, name }) => json!([tag, entity_id, name]),
+        GraphwarEvent::SkinGraphicsRequest(ge::SkinGraphicsRequestEvent {
             entity_id,
             graphics_str,
-        }
-        | QueuedEvent::FaceGraphicsRequest {
+        })
+        | GraphwarEvent::FaceGraphicsRequest(ge::FaceGraphicsRequestEvent {
             entity_id,
             graphics_str,
-        }
-        | QueuedEvent::HatGraphicsRequest {
+        })
+        | GraphwarEvent::HatGraphicsRequest(ge::HatGraphicsRequestEvent {
             entity_id,
             graphics_str,
-        } => {
+        }) => {
             json!([tag, entity_id, graphics_str])
         }
-        QueuedEvent::RankRequest { entity_id, rank } => json!([tag, entity_id, rank]),
+        GraphwarEvent::RankRequest(ge::RankRequestEvent { entity_id, rank }) => json!([tag, entity_id, rank]),
         _ => panic!("unexpected callback {event:?}"),
     }
 }
@@ -253,12 +253,12 @@ fn client_clock_and_local_player_events_match_the_linux_queue() {
             _ => {
                 let arg = u32_of(&args[0]);
                 let event = match op {
-                    "connected" => QueuedEvent::ConnectedToServer { connection_id: arg },
-                    "player" => QueuedEvent::PlayerInfo {
+                    "connected" => GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent { connection_id: arg }),
+                    "player" => GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent {
                         player_id: arg,
                         connection_id: u32_of(&args[1]),
-                    },
-                    "remove" => QueuedEvent::EntityRemoved { entity_id: arg },
+                    }),
+                    "remove" => GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: arg }),
                     _ => panic!("{row}"),
                 };
                 c.event_queue.borrow_mut().add_event(event);
@@ -325,57 +325,57 @@ impl gw2_rebuild::graphwar_client_connection_handler::Transport for Capture {
     }
 }
 
-fn request(tag: u32, n: u32, text: String) -> QueuedEvent {
-    use QueuedEvent::*;
+fn request(tag: u32, n: u32, text: String) -> GraphwarEvent {
+    use GraphwarEvent::*;
     match tag {
-        1 => TickRequest,
-        4 => NewConnectionRequest,
-        8 => NewPlayerRequest { connection_id: n },
-        9 => NewBotRequest {
+        1 => TickRequest(ge::TickRequestEvent {}),
+        4 => GraphwarEvent::make_new_connection_request_event(),
+        8 => NewPlayerRequest(ge::NewPlayerRequestEvent { connection_id: n }),
+        9 => NewBotRequest(ge::NewBotRequestEvent {
             connection_id: n,
             level: !n,
-        },
-        11 => ChangeTeamRequest { player_id: n },
-        12 => RemovePlayerRequest { player_id: n },
-        16 => AddSoldierRequest { player_id: n },
-        17 => RemoveSoldierRequest { player_id: n },
-        18 => AxisModeChangeRequest,
-        19 => FunctionModeChangeRequest,
-        20 => TurnModeChangeRequest,
-        21 => TimeModeChangeRequest,
-        22 => GameNameRequest { game_name: text },
-        31 => GameStartRequest,
-        32 => FunctionFireRequest { player_id: n },
-        34 => FunctionUpdateRequest {
+        }),
+        11 => ChangeTeamRequest(ge::ChangeTeamRequestEvent { player_id: n }),
+        12 => RemovePlayerRequest(ge::RemovePlayerRequestEvent { player_id: n }),
+        16 => AddSoldierRequest(ge::AddSoldierRequestEvent { player_id: n }),
+        17 => RemoveSoldierRequest(ge::RemoveSoldierRequestEvent { player_id: n }),
+        18 => AxisModeChangeRequest(ge::AxisModeChangeRequestEvent {}),
+        19 => FunctionModeChangeRequest(ge::FunctionModeChangeRequestEvent {}),
+        20 => TurnModeChangeRequest(ge::TurnModeChangeRequestEvent {}),
+        21 => TimeModeChangeRequest(ge::TimeModeChangeRequestEvent {}),
+        22 => GameNameRequest(ge::GameNameRequestEvent { game_name: text }),
+        31 => GameStartRequest(ge::GameStartRequestEvent {}),
+        32 => FunctionFireRequest(ge::FunctionFireRequestEvent { player_id: n }),
+        34 => FunctionUpdateRequest(ge::FunctionUpdateRequestEvent {
             player_id: n,
             function: text,
-        },
-        38 => FunctionsCalculated,
-        50 => SkinGraphicsRequest {
+        }),
+        38 => FunctionsCalculated(ge::FunctionsCalculatedEvent {}),
+        50 => SkinGraphicsRequest(ge::SkinGraphicsRequestEvent {
             entity_id: n,
             graphics_str: text,
-        },
-        52 => FaceGraphicsRequest {
+        }),
+        52 => FaceGraphicsRequest(ge::FaceGraphicsRequestEvent {
             entity_id: n,
             graphics_str: text,
-        },
-        54 => HatGraphicsRequest {
+        }),
+        54 => HatGraphicsRequest(ge::HatGraphicsRequestEvent {
             entity_id: n,
             graphics_str: text,
-        },
-        59 => NameRequest {
+        }),
+        59 => NameRequest(ge::NameRequestEvent {
             entity_id: n,
             name: text,
-        },
-        66 => RankRequest {
+        }),
+        66 => RankRequest(ge::RankRequestEvent {
             entity_id: n,
             rank: (n & 1 == 1).then_some(!n),
-        },
-        68 => LockRequest { lock: n & 1 == 1 },
-        70 => ChatMessageRequest {
+        }),
+        68 => LockRequest(ge::LockRequestEvent { lock: n & 1 == 1 }),
+        70 => ChatMessageRequest(ge::ChatMessageRequestEvent {
             entity_id: n,
             message: text,
-        },
+        }),
         _ => panic!("unhandled request {tag}"),
     }
 }
@@ -415,9 +415,9 @@ fn all_connection_subscriptions_write_the_original_framed_bytes() {
         };
         *conn.borrow().stream.lock().unwrap() = Some(GraphwarStreamBuffer::new(sink));
         if tag == 6 {
-            q.borrow_mut().add_event(QueuedEvent::ConnectedToServer {
+            q.borrow_mut().add_event(GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent {
                 connection_id: number,
-            });
+            }));
             h.process_events();
             assert_eq!(conn.borrow().connection_id, Some(number));
             conn.borrow_mut().disconnect();
@@ -437,7 +437,7 @@ fn all_connection_subscriptions_write_the_original_framed_bytes() {
     }
     assert_eq!(seen.len(), 24);
     drop(conn);
-    q.borrow_mut().add_event(QueuedEvent::TickRequest);
+    q.borrow_mut().add_event(GraphwarEvent::TickRequest(ge::TickRequestEvent {}));
     h.process_events();
     assert!(bytes.lock().unwrap().is_empty());
 }

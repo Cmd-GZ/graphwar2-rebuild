@@ -14,7 +14,6 @@ use gw2_rebuild::events::Event;
 use gw2_rebuild::game::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_ban_list::{BanTarget, GraphwarBanList};
 use gw2_rebuild::graphwar_event::*;
-use gw2_rebuild::graphwar_event_queue::QueuedEvent;
 use gw2_rebuild::graphwar_graphics_manager::GraphwarGraphicsManager;
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
@@ -22,7 +21,7 @@ use gw2_rebuild::graphwar_name_manager::GraphwarNameManager;
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
 use gw2_rebuild::graphwar_rank_manager::GraphwarRankManager;
 use gw2_rebuild::graphwar_remote_event_handler::{
-    truncate_game_name, ClientQueuedRemoteEvent, ClientRemoteEvent, ClientRemoteHost,
+    truncate_game_name, ClientRemoteEvent, ClientRemoteHost,
     ClientRemoteLog, GraphwarRemoteEventHandler, ModuleContainerClientRemoteHost,
     EXPLICIT_CLIENT_TAGS, REASON_INCOMPATIBLE_VERSION, REASON_KICKED, REQUIRED_MAJOR_VERSION,
 };
@@ -239,30 +238,30 @@ impl ClientRemoteHost for RecorderClientHost {
         ));
     }
 
-    fn push_event(&mut self, event: ClientQueuedRemoteEvent) {
+    fn push_event(&mut self, event: GraphwarEvent) {
         match event {
-            ClientQueuedRemoteEvent::NewConnection { connection_id } => {
+            GraphwarEvent::NewConnection(NewConnectionEvent { connection_id }) => {
                 self.direct_queue.push((
                     5,
                     "NewConnection".into(),
                     json!({ "connection_id": connection_id }),
                 ));
             }
-            ClientQueuedRemoteEvent::ConnectionRemoved {
+            GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
                 connection_id,
                 reason,
-            } => {
+            }) => {
                 self.direct_queue.push((
                     6,
                     "ConnectionRemoved".into(),
                     json!({ "connection_id": connection_id, "reason": reason }),
                 ));
             }
-            ClientQueuedRemoteEvent::BotAdded {
+            GraphwarEvent::BotAdded(BotAddedEvent {
                 connection_id,
                 player_id,
                 level,
-            } => {
+            }) => {
                 self.direct_queue.push((
                     10,
                     "BotAdded".into(),
@@ -273,13 +272,14 @@ impl ClientRemoteHost for RecorderClientHost {
                     }),
                 ));
             }
-            ClientQueuedRemoteEvent::ChatMessage { entity_id, message } => {
+            GraphwarEvent::ChatMessage(ChatMessageEvent { entity_id, message }) => {
                 self.direct_queue.push((
                     71,
                     "ChatMessage".into(),
                     json!({ "entity_id": entity_id, "message": message }),
                 ));
             }
+            other => panic!("unexpected directly queued event {other:?}"),
         }
     }
 
@@ -790,15 +790,15 @@ fn module_container_client_remote_host_wires_real_server_managers() {
     assert_eq!(
         host.pushed_client_events,
         vec![
-            ClientQueuedRemoteEvent::ConnectionRemoved {
+            GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
                 connection_id: 55,
                 reason: Some(REASON_INCOMPATIBLE_VERSION.into()),
-            },
-            ClientQueuedRemoteEvent::ConnectionRemoved {
+            }),
+            GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
                 connection_id: 88,
                 reason: Some(REASON_KICKED.into()),
-            },
-            ClientQueuedRemoteEvent::NewConnection { connection_id: 56 },
+            }),
+            GraphwarEvent::NewConnection(NewConnectionEvent { connection_id: 56 }),
         ]
     );
     assert_eq!(host.diagnostics, vec![ClientRemoteLog::IncompatibleVersion]);
@@ -910,11 +910,11 @@ fn module_container_client_remote_host_wires_real_server_managers() {
     assert_eq!(host.pending_add_soldier_requests, vec![301, 301]);
     assert_eq!(
         host.pushed_client_events.last(),
-        Some(&ClientQueuedRemoteEvent::BotAdded {
+        Some(&GraphwarEvent::BotAdded(BotAddedEvent {
             connection_id: 10,
             player_id: 301,
             level: 4,
-        })
+        }))
     );
 
     // 8. FunctionFireRequest in WaitingForFunctions + FunctionsCalculated in SynchronizingResults
@@ -946,8 +946,8 @@ fn module_container_client_remote_host_wires_real_server_managers() {
     assert!(host.game_state_manager().borrow().sync_waiting.is_empty());
     assert_eq!(host.execute_results_triggers, 1);
 
-    // 9. ChatMessageRequest pushes payloaded QueuedEvent::ChatMessage directly
-    let _ = host.event_queue().borrow_mut().drain_payload_events();
+    // 9. ChatMessageRequest pushes payloaded GraphwarEvent::ChatMessage directly
+    let _ = host.event_queue().borrow_mut().drain_entries();
     host.dispatch_graphwar_event(
         20,
         GraphwarEvent::ChatMessageRequest(ChatMessageRequestEvent {
@@ -955,12 +955,12 @@ fn module_container_client_remote_host_wires_real_server_managers() {
             message: "-skip".into(),
         }),
     );
-    let drained = host.event_queue().borrow_mut().drain_payload_events();
+    let drained = host.event_queue().borrow_mut().drain_entries();
     assert_eq!(
         drained,
-        vec![QueuedEvent::ChatMessage {
+        vec![GraphwarEvent::ChatMessage(ChatMessageEvent {
             entity_id: 20,
             message: "-skip".into(),
-        }]
+        })]
     );
 }

@@ -1,7 +1,8 @@
 //! tools/owner_sync.py. Keep rows and event payloads distinct, including f64 bits.
 use gw2_rebuild::{
     graphwar_event_handler::GraphwarEventHandler,
-    graphwar_event_queue::{GraphwarEventQueue, QueuedEvent},
+    graphwar_event::{self as ge, GraphwarEvent},
+    graphwar_event_queue::GraphwarEventQueue,
     graphwar_plane_pos_manager::GraphwarPlanePosManager,
     graphwar_player_manager::GraphwarPlayerManager,
     graphwar_soldier_manager::GraphwarSoldierManager,
@@ -32,36 +33,36 @@ struct Step {
     lookup: Vec<u8>,
 }
 
-fn fields(event: QueuedEvent) -> Vec<u64> {
-    use QueuedEvent::*;
+fn fields(event: GraphwarEvent) -> Vec<u64> {
+    use GraphwarEvent::*;
     let tag = u64::from(event.wire_tag());
     match event {
-        PlayerInfo {
+        PlayerInfo(ge::PlayerInfoEvent {
             player_id,
             connection_id,
-        } => vec![tag, player_id.into(), connection_id.into()],
-        SoldierInfo {
+        }) => vec![tag, player_id.into(), connection_id.into()],
+        SoldierInfo(ge::SoldierInfoEvent {
             soldier_id,
             player_id,
-        } => vec![tag, soldier_id.into(), player_id.into()],
-        EntityRemoved { entity_id } | RemoveTeam { entity_id } => vec![tag, entity_id.into()],
-        TeamInfo { entity_id, team } => vec![tag, entity_id.into(), team.as_byte().into()],
-        PosInfo {
+        }) => vec![tag, soldier_id.into(), player_id.into()],
+        EntityRemoved(ge::EntityRemovedEvent { entity_id }) | RemoveTeam(ge::RemoveTeamEvent { entity_id }) => vec![tag, entity_id.into()],
+        TeamInfo(ge::TeamInfoEvent { entity_id, team }) => vec![tag, entity_id.into(), team.as_byte().into()],
+        PosInfo(ge::PosInfoEvent {
             entity_id,
             pos_x,
             pos_y,
             radius,
-        } => vec![
+        }) => vec![
             tag,
             entity_id.into(),
             pos_x.to_bits(),
             pos_y.to_bits(),
             radius.to_bits(),
         ],
-        ConnectionRemoved {
+        ConnectionRemoved(ge::ConnectionRemovedEvent {
             connection_id,
             reason: None,
-        } => vec![tag, connection_id.into()],
+        }) => vec![tag, connection_id.into()],
         _ => panic!("unexpected event {event:?}"),
     }
 }
@@ -110,9 +111,9 @@ fn owner_snapshots_and_notifications() {
                 "add" => update(key, &args),
                 "remove" | "send" => {
                     let input = if op == "remove" {
-                        QueuedEvent::EntityRemoved { entity_id: key }
+                        GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: key })
                     } else {
-                        QueuedEvent::NewConnection { connection_id: key }
+                        GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: key })
                     };
                     q.borrow_mut().add_event(input.clone());
                     assert_eq!(handler.process_next_event(), Some((input, true)));
@@ -191,7 +192,7 @@ fn team_lock_covers_publication_but_position_lock_ends_before_it() {
 
 #[test]
 fn checked_removal_methods_reject_other_events() {
-    const WRONG: QueuedEvent = QueuedEvent::NewConnection { connection_id: 0 };
+    const WRONG: GraphwarEvent = GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 0 });
     for f in [
         (|| GraphwarPlayerManager::default().handle_entity_removed_event(&WRONG)) as fn(),
         || GraphwarSoldierManager::default().handle_entity_removed_event(&WRONG),

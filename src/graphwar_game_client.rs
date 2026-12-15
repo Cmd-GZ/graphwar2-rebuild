@@ -154,6 +154,7 @@
 use crate::events::Event;
 use crate::graphwar_backend::GraphwarBackend;
 use crate::graphwar_event_handler::GraphwarEventHandler;
+use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_player_config::GraphwarPlayerConfig;
@@ -449,63 +450,63 @@ impl GraphwarGameClient {
     /// Windows RVA `0x131f10`。Linux 在后端 `0x514a73` 内联，入队编号 31。
     pub fn request_start_game(&mut self) {
         self.event_queue.borrow_mut().add_event(
-            crate::graphwar_event_queue::QueuedEvent::GameStartRequest,
+            GraphwarEvent::GameStartRequest(ge::GameStartRequestEvent {}),
         );
     }
 
     /// 原版客户端 190:26（Linux 内联）。Windows COFF RVA `0x131fe0`。
     pub fn request_change_team(&mut self, player_id: u32) {
         self.event_queue.borrow_mut().add_event(
-            crate::graphwar_event_queue::QueuedEvent::ChangeTeamRequest { player_id },
+            GraphwarEvent::ChangeTeamRequest(ge::ChangeTeamRequestEvent { player_id }),
         );
     }
 
     /// 原版客户端 194:26（Linux 内联）。Windows COFF RVA `0x1322b0`。
     pub fn request_remove_player(&mut self, player_id: u32) {
         self.event_queue.borrow_mut().add_event(
-            crate::graphwar_event_queue::QueuedEvent::RemovePlayerRequest { player_id },
+            GraphwarEvent::RemovePlayerRequest(ge::RemovePlayerRequestEvent { player_id }),
         );
     }
 
     /// 原版客户端 198:26（Linux 内联）。Windows COFF RVA `0x131f80`。
     pub fn request_add_soldier(&mut self, player_id: u32) {
         self.event_queue.borrow_mut().add_event(
-            crate::graphwar_event_queue::QueuedEvent::AddSoldierRequest { player_id },
+            GraphwarEvent::AddSoldierRequest(ge::AddSoldierRequestEvent { player_id }),
         );
     }
 
     /// 原版客户端 202:26（Linux 内联）。Windows COFF RVA `0x132310`。
     pub fn request_remove_soldier(&mut self, player_id: u32) {
         self.event_queue.borrow_mut().add_event(
-            crate::graphwar_event_queue::QueuedEvent::RemoveSoldierRequest { player_id },
+            GraphwarEvent::RemoveSoldierRequest(ge::RemoveSoldierRequestEvent { player_id }),
         );
     }
 
     /// 原版客户端 206:26（Linux 内联）。Windows COFF RVA `0x132370`。
     pub fn request_axis_mode_change(&mut self) {
         self.event_queue.borrow_mut().add_event(
-            crate::graphwar_event_queue::QueuedEvent::AxisModeChangeRequest,
+            GraphwarEvent::AxisModeChangeRequest(ge::AxisModeChangeRequestEvent {}),
         );
     }
 
     /// 原版客户端 210:26（Linux 内联）。Windows COFF RVA `0x132570`。
     pub fn request_function_mode_change(&mut self) {
         self.event_queue.borrow_mut().add_event(
-            crate::graphwar_event_queue::QueuedEvent::FunctionModeChangeRequest,
+            GraphwarEvent::FunctionModeChangeRequest(ge::FunctionModeChangeRequestEvent {}),
         );
     }
 
     /// 原版客户端 214:26（Linux 内联）。Windows COFF RVA `0x132510`。
     pub fn request_turn_mode_change(&mut self) {
         self.event_queue.borrow_mut().add_event(
-            crate::graphwar_event_queue::QueuedEvent::TurnModeChangeRequest,
+            GraphwarEvent::TurnModeChangeRequest(ge::TurnModeChangeRequestEvent {}),
         );
     }
 
     /// 原版客户端 218:26（Linux 内联）。Windows COFF RVA `0x1324b0`。
     pub fn request_time_mode_change(&mut self) {
         self.event_queue.borrow_mut().add_event(
-            crate::graphwar_event_queue::QueuedEvent::TimeModeChangeRequest,
+            GraphwarEvent::TimeModeChangeRequest(ge::TimeModeChangeRequestEvent {}),
         );
     }
 }
@@ -1134,7 +1135,7 @@ impl GraphwarGameClient {
 
     /// Windows RVA `0x130fc0`。0x131011 传 72 字节事件、队列地址与临时模块弱引用。
     /// 只分派这一条，回放播放器决定何时处理队列。
-    pub fn inject_event(&self, event: crate::graphwar_event::GraphwarEvent) {
+    pub fn inject_event(&self, event: GraphwarEvent) {
         use crate::graphwar_remote_event_handler::{GraphwarRemoteEventHandler, ModuleContainerRemoteHost};
         let mut host = ModuleContainerRemoteHost::new(
             Rc::clone(&self.event_queue),
@@ -1153,7 +1154,7 @@ impl GraphwarGameClient {
     pub fn subscribe_to_event(
         &mut self,
         name: &str,
-        callback: impl FnMut(&crate::graphwar_event_queue::QueuedEvent) + 'static,
+        callback: impl FnMut(&GraphwarEvent) + 'static,
     ) {
         if !self.event_handler.subscribe_to_payload(name, callback) {
             panic!();
@@ -1511,10 +1512,10 @@ impl GraphwarGameClient {
         let handler = handler.borrow_mut();
         let Some(connection_id) = handler.connection_id else { return false };
         self.event_queue.borrow_mut().add_event(
-            crate::graphwar_event_queue::QueuedEvent::NewBotRequest {
+            GraphwarEvent::NewBotRequest(ge::NewBotRequestEvent {
                 connection_id,
                 level,
-            },
+            }),
         );
         true
     }
@@ -1538,9 +1539,9 @@ impl GraphwarGameClient {
     /// 线格式 `{"GameNameRequest":{"game_name":"…"}}` 与 `WIRE_SPEC` 一致（`docs/07` §3.3，tag 22）。
     pub fn request_game_name_change(&mut self, game_name: &str) {
         self.event_queue.borrow_mut().add_event(
-            crate::graphwar_event_queue::QueuedEvent::GameNameRequest {
+            GraphwarEvent::GameNameRequest(ge::GameNameRequestEvent {
                 game_name: game_name.to_owned(),
-            },
+            }),
         );
     }
 
@@ -1570,7 +1571,7 @@ impl GraphwarGameClient {
         // 0x5174de checks exclusive access; 0x5174f0 reads +0x11e in the value.
         let state = state.borrow_mut();
         self.event_queue.borrow_mut().add_event(
-            crate::graphwar_event_queue::QueuedEvent::LockRequest { lock: !state.lock },
+            GraphwarEvent::LockRequest(ge::LockRequestEvent { lock: !state.lock }),
         );
     }
 
@@ -1597,10 +1598,10 @@ impl GraphwarGameClient {
         let handler = handler.borrow_mut();
         let Some(connection_id) = handler.connection_id else { return false };
         self.event_queue.borrow_mut().add_event(
-            crate::graphwar_event_queue::QueuedEvent::ChatMessageRequest {
+            GraphwarEvent::ChatMessageRequest(ge::ChatMessageRequestEvent {
                 entity_id: connection_id,
                 message,
-            },
+            }),
         );
         true
     }
@@ -1609,7 +1610,6 @@ impl GraphwarGameClient {
     /// 返回值只供宿主判断是否入队。标签和文本字节见 fixtures/input_delivery.jsonl。
     pub fn update_function(&mut self, function: &str) -> bool {
         use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
-        use crate::graphwar_event_queue::QueuedEvent;
         use crate::graphwar_turn_manager::GraphwarTurnManager;
         let turns = self.get_module::<GraphwarTurnManager>();
         let local = self.get_module::<GraphwarLocalPlayerManager>();
@@ -1619,10 +1619,14 @@ impl GraphwarGameClient {
             if !local.borrow().player_ids.contains(&player_id) || bots.borrow().is_computer_player(player_id) {
                 continue;
             }
-            self.event_queue.borrow_mut().add_event(QueuedEvent::FunctionUpdateRequest {
-                player_id,
-                function: function.to_owned(),
-            });
+            self.event_queue
+                .borrow_mut()
+                .add_event(GraphwarEvent::FunctionUpdateRequest(
+                    ge::FunctionUpdateRequestEvent {
+                        player_id,
+                        function: function.to_owned(),
+                    },
+                ));
             return true;
         }
         false
@@ -1632,7 +1636,6 @@ impl GraphwarGameClient {
     /// 0x5167b8 只排入第一个符合条件的 FunctionFireRequest，返回值供宿主计数。
     pub fn fire_function(&mut self, function: &str) -> bool {
         use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
-        use crate::graphwar_event_queue::QueuedEvent;
         use crate::graphwar_turn_manager::GraphwarTurnManager;
         self.update_function(function);
         let turns = self.get_module::<GraphwarTurnManager>();
@@ -1643,7 +1646,11 @@ impl GraphwarGameClient {
             if !local.borrow().player_ids.contains(&player_id) || bots.borrow().is_computer_player(player_id) {
                 continue;
             }
-            self.event_queue.borrow_mut().add_event(QueuedEvent::FunctionFireRequest { player_id });
+            self.event_queue
+                .borrow_mut()
+                .add_event(GraphwarEvent::FunctionFireRequest(
+                    ge::FunctionFireRequestEvent { player_id },
+                ));
             return true;
         }
         false
@@ -1706,7 +1713,7 @@ mod f3_landing_tests {
 
     #[test]
     fn setup_requests_use_the_shared_queue_and_preserve_player_bits() {
-        use crate::graphwar_event_queue::QueuedEvent::*;
+        use GraphwarEvent::*;
         let mut client = after_initial_state();
         let player_id = 0xfedcba98;
         client.request_change_team(player_id);
@@ -1719,12 +1726,23 @@ mod f3_landing_tests {
         client.request_time_mode_change();
         let mut queue = client.event_queue.borrow_mut();
         for (index, event) in [
-            ChangeTeamRequest { player_id }, RemovePlayerRequest { player_id },
-            AddSoldierRequest { player_id }, RemoveSoldierRequest { player_id },
-            AxisModeChangeRequest, FunctionModeChangeRequest, TurnModeChangeRequest, TimeModeChangeRequest,
-        ].into_iter().enumerate() {
-            assert_eq!(event.wire_tag(), REQUEST_CONSTRUCTORS[index].kind.event().wire_tag());
-            assert_eq!(queue.pop_entry(), Some(event));
+            ChangeTeamRequest(ge::ChangeTeamRequestEvent { player_id }),
+            RemovePlayerRequest(ge::RemovePlayerRequestEvent { player_id }),
+            AddSoldierRequest(ge::AddSoldierRequestEvent { player_id }),
+            RemoveSoldierRequest(ge::RemoveSoldierRequestEvent { player_id }),
+            AxisModeChangeRequest(ge::AxisModeChangeRequestEvent {}),
+            FunctionModeChangeRequest(ge::FunctionModeChangeRequestEvent {}),
+            TurnModeChangeRequest(ge::TurnModeChangeRequestEvent {}),
+            TimeModeChangeRequest(ge::TimeModeChangeRequestEvent {}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(
+                event.wire_tag(),
+                REQUEST_CONSTRUCTORS[index].kind.event().wire_tag()
+            );
+            assert_eq!(queue.get_event(), Some(event));
         }
         assert!(queue.is_empty());
     }
@@ -1759,8 +1777,6 @@ mod f3_landing_tests {
 
     #[test]
     fn bot_request_uses_the_connection_handler_even_when_local_ids_disagree() {
-        use crate::graphwar_event_queue::QueuedEvent;
-        use crate::graphwar_remote_event_handler::queued_event_to_graphwar_event;
         let mut client = after_initial_state();
         let handler = client.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
         let local = client.get_module::<GraphwarLocalPlayerManager>();
@@ -1774,13 +1790,27 @@ mod f3_landing_tests {
                 .then_some(row["connection_id"].as_u64().unwrap() as u32);
             local.borrow_mut().connection_id = row["local"].as_bool().unwrap()
                 .then_some(row["local_id"].as_u64().unwrap() as u32);
-            client.event_queue.borrow_mut().add_event(QueuedEvent::GameStartRequest);
+            client
+                .event_queue
+                .borrow_mut()
+                .add_event(GraphwarEvent::GameStartRequest(
+                    ge::GameStartRequestEvent {},
+                ));
             assert_eq!(client.request_add_bot(level), !row["record"].is_null());
             let mut queue = client.event_queue.borrow_mut();
-            assert_eq!(queue.pop_entry(), Some(QueuedEvent::GameStartRequest));
+            assert_eq!(
+                queue.get_event(),
+                Some(GraphwarEvent::GameStartRequest(
+                    ge::GameStartRequestEvent {}
+                ))
+            );
             if !row["record"].is_null() {
-                let event = queue.pop_entry().unwrap();
-                let QueuedEvent::NewBotRequest { connection_id, level } = event else {
+                let event = queue.get_event().unwrap();
+                let GraphwarEvent::NewBotRequest(ge::NewBotRequestEvent {
+                    connection_id,
+                    level,
+                }) = event
+                else {
                     panic!("unexpected request: {event:?}");
                 };
                 let mut record = (EVENT_TAG_BASE | u64::from(event.wire_tag())).to_le_bytes().to_vec();
@@ -1788,7 +1818,7 @@ mod f3_landing_tests {
                 record.extend(level.to_le_bytes());
                 let hex: String = record.iter().map(|v| format!("{v:02x}")).collect();
                 assert_eq!(hex, row["record"]);
-                let wire = queued_event_to_graphwar_event(&event).unwrap().serialize().unwrap();
+                let wire = event.serialize().unwrap();
                 assert_eq!(wire, row["wire"].as_str().unwrap().as_bytes());
             }
             assert!(queue.is_empty());
@@ -1797,7 +1827,7 @@ mod f3_landing_tests {
 
     fn after_initial_state() -> GraphwarGameClient {
         let client = GraphwarGameClient::new(None, None);
-        let initial = client.event_queue.borrow_mut().pop_entry().unwrap();
+        let initial = client.event_queue.borrow_mut().get_event().unwrap();
         assert_eq!(initial.wire_tag(), 30);
         assert!(client.event_queue.borrow().is_empty());
         client
@@ -1810,11 +1840,11 @@ mod f3_landing_tests {
     fn game_name_request_carries_the_name_and_tag_22() {
         let mut client = after_initial_state();
         client.request_game_name_change("US Room 1");
-        let item = client.event_queue.borrow_mut().pop_entry().unwrap();
+        let item = client.event_queue.borrow_mut().get_event().unwrap();
         assert_eq!(item.wire_tag(), 22);
-        assert_eq!(item, crate::graphwar_event_queue::QueuedEvent::GameNameRequest {
+        assert_eq!(item, GraphwarEvent::GameNameRequest(ge::GameNameRequestEvent {
             game_name: "US Room 1".to_owned(),
-        });
+        }));
         assert!(client.event_queue.borrow().is_empty());
     }
 
@@ -1826,9 +1856,9 @@ mod f3_landing_tests {
         for flag in [false, true] {
             state.borrow_mut().lock = flag;
             client.request_lock_change();
-            let item = client.event_queue.borrow_mut().pop_entry().unwrap();
+            let item = client.event_queue.borrow_mut().get_event().unwrap();
             assert_eq!(item.wire_tag(), 68);
-            assert_eq!(item, crate::graphwar_event_queue::QueuedEvent::LockRequest { lock: !flag });
+            assert_eq!(item, GraphwarEvent::LockRequest(ge::LockRequestEvent { lock: !flag }));
             assert_eq!(state.borrow().lock, flag);
         }
         assert!(client.event_queue.borrow().is_empty());
@@ -1841,12 +1871,12 @@ mod f3_landing_tests {
             .get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>().unwrap();
         handler.borrow_mut().connection_id = Some(232);
         assert!(client.send_chat_message("hi".into()));
-        let item = client.event_queue.borrow_mut().pop_entry().unwrap();
+        let item = client.event_queue.borrow_mut().get_event().unwrap();
         assert_eq!(item.wire_tag(), 70);
-        assert_eq!(item, crate::graphwar_event_queue::QueuedEvent::ChatMessageRequest {
+        assert_eq!(item, GraphwarEvent::ChatMessageRequest(ge::ChatMessageRequestEvent {
             entity_id: 232,
             message: "hi".into(),
-        });
+        }));
         assert!(client.event_queue.borrow().is_empty());
     }
 
@@ -1997,8 +2027,7 @@ pub mod live_runtime {
     use crate::graphwar_color_manager::{GraphwarColor, GraphwarColorManager};
     use crate::graphwar_computer_player_manager::ComputerPlayers;
     use crate::graphwar_effect_manager::EffectType;
-    use crate::graphwar_event::GraphwarEvent;
-    use crate::graphwar_event_queue::QueuedEvent;
+    use crate::graphwar_event::{self as ge, GraphwarEvent};
     use crate::graphwar_function_manager::GraphwarFunctionManager;
     use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
     use crate::graphwar_life_manager::LifeState;
@@ -2736,7 +2765,10 @@ pub mod live_runtime {
             if self.is_replay() || self.conn_handler.is_none() {
                 return false;
             }
-            self.remote_host.event_queue().borrow_mut().add_event(QueuedEvent::LockRequest { lock });
+            self.remote_host
+                .event_queue()
+                .borrow_mut()
+                .add_event(GraphwarEvent::LockRequest(ge::LockRequestEvent { lock }));
             true
         }
 
@@ -2858,11 +2890,11 @@ pub mod live_runtime {
             // 旁观探针可关闭 8 号建人请求。战役和普通房间都由同一事件泵派发。
             let request = self.request_player_on_connect;
             while let Some((entry, _)) = core.event_handler.process_next_event_if(|event| {
-                request || !matches!(event, QueuedEvent::NewPlayerRequest { .. })
+                request || !matches!(event, GraphwarEvent::NewPlayerRequest(_))
             }) {
                 match entry {
                     // 只记录生命管理器真正提交的变更，排队仍在时入站 LifeInfo 可能被过滤。
-                    QueuedEvent::LifeInfo { entity_id, alive } => {
+                    GraphwarEvent::LifeInfo(ge::LifeInfoEvent { entity_id, alive }) => {
                         if alive {
                             self.dead_since_tick.remove(&entity_id);
                         } else {
@@ -2871,46 +2903,48 @@ pub mod live_runtime {
                             self.dead_since_tick.entry(entity_id).or_insert(tick);
                         }
                     }
-                    QueuedEvent::GameStateInfo { game_state } if !is_replay && game_state == crate::turnstate::GameState::Setup => {
+                    GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state })
+                        if !is_replay && game_state == crate::turnstate::GameState::Setup =>
+                    {
                         // Linux 客户端收到 Setup 后仍保留函数表。这里只处理界面与宿主工作线程。
                         self.module::<ComputerPlayers>().borrow_mut().cancel_pending();
                         self.setup_state_dirty = true;
                     }
-                    QueuedEvent::NewConnectionRequest if !is_replay => {
+                    GraphwarEvent::NewConnectionRequest(_) if !is_replay => {
                         self.handshake_sent = true;
                         self.frames_sent = self.frames_sent.wrapping_add(1);
                     }
-                    QueuedEvent::ConnectedToServer { connection_id } => {
+                    GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent { connection_id }) => {
                         self.local_connection_id = Some(connection_id);
                         self.setup_state_dirty = true;
                     }
-                    QueuedEvent::PlayerInfo { .. } => {
+                    GraphwarEvent::PlayerInfo(_) => {
                         self.setup_state_dirty = true;
                     }
-                    QueuedEvent::SoldierInfo { .. } => {
+                    GraphwarEvent::SoldierInfo(_) => {
                         self.setup_state_dirty = true;
                     }
-                    QueuedEvent::EntityRemoved { entity_id } => {
+                    GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) => {
                         self.setup_state_dirty = true;
                         self.dead_since_tick.remove(&entity_id);
                     }
-                    QueuedEvent::ClearObstacles => {
+                    GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {}) => {
                         self.current_obstacles.clear();
                     }
-                    QueuedEvent::AddObstacle {
+                    GraphwarEvent::AddObstacle(ge::AddObstacleEvent {
                         pos_x,
                         pos_y,
                         radius,
-                    } => {
+                    }) => {
                         self.current_obstacles.push((pos_x, pos_y, radius));
                     }
-                    QueuedEvent::EffectInfo {
+                    GraphwarEvent::EffectInfo(ge::EffectInfoEvent {
                         effect_id,
                         pos_x,
                         pos_y,
                         effect_type,
                         start_tick,
-                    } => {
+                    }) => {
                         *self
                             .effect_spawn_counts
                             .entry(effect_type.name().to_owned())
@@ -2924,23 +2958,23 @@ pub mod live_runtime {
                             start_tick,
                         });
                     }
-                    QueuedEvent::ChatMessage { entity_id, message } => {
+                    GraphwarEvent::ChatMessage(ge::ChatMessageEvent { entity_id, message }) => {
                         self.pending_chat_messages.push((entity_id, message));
                     }
-                    QueuedEvent::TeamInfo { .. }
-                    | QueuedEvent::RemoveTeam { .. }
-                    | QueuedEvent::NameInfo { .. }
-                    | QueuedEvent::ColorInfo { .. }
-                    | QueuedEvent::SkinGraphicsInfo { .. }
-                    | QueuedEvent::FaceGraphicsInfo { .. }
-                    | QueuedEvent::HatGraphicsInfo { .. }
-                    | QueuedEvent::RankInfo { .. }
-                    | QueuedEvent::GameNameInfo { .. }
-                    | QueuedEvent::LockInfo { .. }
-                    | QueuedEvent::AxisModeInfo { .. }
-                    | QueuedEvent::FunctionModeInfo { .. }
-                    | QueuedEvent::TurnModeInfo { .. }
-                    | QueuedEvent::TimeModeInfo { .. } => {
+                    GraphwarEvent::TeamInfo(_)
+                    | GraphwarEvent::RemoveTeam(_)
+                    | GraphwarEvent::NameInfo(_)
+                    | GraphwarEvent::ColorInfo(_)
+                    | GraphwarEvent::SkinGraphicsInfo(_)
+                    | GraphwarEvent::FaceGraphicsInfo(_)
+                    | GraphwarEvent::HatGraphicsInfo(_)
+                    | GraphwarEvent::RankInfo(_)
+                    | GraphwarEvent::GameNameInfo(_)
+                    | GraphwarEvent::LockInfo(_)
+                    | GraphwarEvent::AxisModeInfo(_)
+                    | GraphwarEvent::FunctionModeInfo(_)
+                    | GraphwarEvent::TurnModeInfo(_)
+                    | GraphwarEvent::TimeModeInfo(_) => {
                         self.setup_state_dirty = true;
                     }
                     // 实际发送由连接处理器的弱回调完成，宿主只累计观测计数。
@@ -3292,7 +3326,7 @@ pub mod live_runtime {
         }
 
         /// 仅无场景探针保留副本。Godot 的三个订阅直接更改棋盘刷新范围。
-        pub fn take_plane_events(&self) -> Vec<QueuedEvent> {
+        pub fn take_plane_events(&self) -> Vec<GraphwarEvent> {
             self.plane_events.as_ref().map(PlaneEvents::take).unwrap_or_default()
         }
 

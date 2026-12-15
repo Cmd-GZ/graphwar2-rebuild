@@ -1,4 +1,5 @@
 // 开发版 Godot 自测接口。通过 include! 与节点共用模块和私有字段。
+use crate::graphwar_event as ge;
 use crate::graphwar_life_manager::MISSING_STATE;
 use crate::graphwar_plane_pos_manager::PosDef;
 use crate::graphwar_turn_manager::{Team, TurnMode};
@@ -146,7 +147,7 @@ impl EntityDrawer {
         };
         let removed = self.pos_manager.borrow().get_position(id).is_some();
         self.pos_manager.borrow_mut().handle_entity_removed_event(
-            &crate::graphwar_event_queue::QueuedEvent::EntityRemoved { entity_id: id },
+            &crate::graphwar_event::GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: id }),
         );
         if removed {
             self.base_mut().queue_redraw();

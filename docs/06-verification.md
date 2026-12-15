@@ -786,7 +786,7 @@ python3 tools/live_replay_check.py
 
 〔逐位〕[订阅轨迹](../fixtures/backend_subscription_truth.jsonl) 的 34 步核对下一编号、持久登记、订阅编号集合、载荷与重复投递次数。先登记 tick 和特效，回放客户端内部占用 69 个编号，两个转发器得到 72、73。重订阅后每次投递可产生多次回调。强制将计数器设回 1，再用特效回调覆盖原 tick 的登记，旧 tick 转发器会调用新回调。另从 `u32::MAX` 取号，下一条得到 0。覆盖试验使用通用探针，不据此推断游戏的特定回调接受错误类型。
 
-〔观测〕探针只替换表中回调的最终消费者。原版注册器、散列表、客户端、队列与转发器照常运行。登记后清空调用方的名字缓冲区以验证复制。Rust 与原版的散列种子不同，逐项核对同一事件的投递多重集及编号集合，不要求不同登记在同一轮取号的顺序相同。〔推断〕桶内值用 `(String, Box<dyn FnMut(&QueuedEvent)>)` 表达。原始字段名和类型别名未知。
+〔观测〕探针只替换表中回调的最终消费者。原版注册器、散列表、客户端、队列与转发器照常运行。登记后清空调用方的名字缓冲区以验证复制。Rust 与原版的散列种子不同，逐项核对同一事件的投递多重集及编号集合，不要求不同登记在同一轮取号的顺序相同。〔推断〕桶内值用 `(String, Box<dyn FnMut(&GraphwarEvent)>)` 表达，队列载荷的复核见 §108。原始字段名和类型别名未知。
 
 ### 33.2 装槽顺序与切换边界
 
@@ -1983,7 +1983,7 @@ cargo test --offline --test room_cycle_truth --test plane_drawers_slice2_truth
 
 〔观测〕有效对象从强、弱和借用计数 `1/3/0` 进入，替身回调中为 `2/3/−1`，返回为 `1/2/0`。无参、事件引用和字符串切片分别转发零、一、两个机器字。对局页的特例在实例内直接把对象 `+139` 置 1，另经[真实事件泵](16-client.md#103-对局页的函数事件订阅)复验。借用冲突指向 `src/weak_caller.rs` 的 `11:28` 和 `17:28`。
 
-〔推断〕据此恢复两个静态泛型方法，按值接收 `Weak<RefCell<T>>` 和普通函数指针。可见性、原始类型别名与参数拼写未知。复原端的事件引用目前指向 `QueuedEvent`，网络观测、服务端适配器和关卡读取器仍会携带额外上下文。这里验证的是原版实例的归属与所列分支，未证明复原端生成相同的所有单态化入口或完整对象布局。
+〔推断〕据此恢复两个静态泛型方法，按值接收 `Weak<RefCell<T>>` 和普通函数指针。可见性、原始类型别名与参数拼写未知。复原端的事件引用在 §108 统一为 `&GraphwarEvent`，网络观测、服务端适配器和关卡读取器仍会携带额外上下文。这里验证的是原版实例的归属与所列分支，未证明复原端生成相同的所有单态化入口或完整对象布局。
 
 ```bash
 .reference/venv/bin/python tools/weak_caller_oracle.py --check
@@ -3118,7 +3118,7 @@ python3 tools/replay_scene.py --check
 
 〔观测〕Windows `set_game_name` 在 `0x12e6b0` 接管房间名（后端 `+0xf8`），有客户端时把已存的字节切片交给 `0x1323d0`。`function_text_update` 在 `0x12ebc0` 给输入原文另存副本（`+0xe0`），有客户端时把原输入交给 `0x131620`。`fire` 分支在 `0x12e7c7` 再复制缓存，随后才判断客户端是否存在。Linux 对应复制点为 `0x514aa6`。六组输入含空串、多字节字符、内嵌零和无客户端的情况，检查数据指针、长度、房间名容量以及释放。后端的 bool 返回值供测试记录转发，原始返回类型和可见性未知。
 
-〔观测〕本次将 Linux `send_buffer` `0x3d3410` 和 `add_event` `0x3d3530` 从邻居传播线索改列为直接执行的入口。全局表至此 538 个实现入口（426 + 110 + 2），待查线索 325 条。原版每个队列条目占 72 字节。此批次的复原端已有同尺寸的 `GraphwarEvent`，但队列中仍放 56 字节的 `QueuedEvent`，通过转换接入网络与录像。指认这两个入口不能证明元素布局已经对齐。
+〔观测〕本次将 Linux `send_buffer` `0x3d3410` 和 `add_event` `0x3d3530` 从邻居传播线索改列为直接执行的入口。全局表至此 538 个实现入口（426 + 110 + 2），待查线索 325 条。原版每个队列条目占 72 字节。此批次的复原端已有同尺寸的 `GraphwarEvent`，但队列中仍放 56 字节的 `QueuedEvent`，通过转换接入网络与录像。指认这两个入口不能证明元素布局已经对齐。后续对照见 §108。
 
 场景命令使用独立回环网络，开发版与玩家版分别运行，后者加 `--client .gw2-build/client`。
 
@@ -3130,4 +3130,29 @@ for t in setup_request setup_control setup_rows setup_chat setup_messages input_
 done
 python3 tools/input_room_live.py --check
 python3 tools/setup_room_live.py --check
+```
+
+## 108. 共享事件队列与原样转发
+
+### 108.1 两个容器使用相同的元素
+
+〔观测〕Linux 2.0.60 的 `GraphwarEventQueue` 占 64 字节。`0x3d3530` 按 `+0x38` 的开关把一条事件移入 `+0x00` 的主队列或 `+0x20` 的暂存区，两边步长均为 72 字节。`0x3d3410` 依次克隆暂存事件到主队尾，清空暂存长度，保留分配和开关。见 §29 的事件布局和 §107 的入口归属。
+
+〔逐位〕`tools/event_queue_oracle.py` 用原版 `0x5041b0` 解码 §29 的 74 份样本，检查首字，再用原版 `0x504500` 读取实际队列槽。主队列预留 96 格，从下标 58 开始，写入跨越环形末端。直接入队 74 次和暂存 74 次均能还原输入字节。另一次从已有 72、73 两条事件的主队列开始，提交暂存区后依次读出这两条和 0 至 73，再提交一次仍是原顺序的 76 条。两次读回的全部重编码均与输入逐字节相同。〔观测〕第 4 号事件的两个非空版本串在提交后各有新地址。
+
+### 108.2 转发器借用了哪一个事件
+
+〔观测〕同一探针保留 Linux 客户端的订阅表，连接线程按脚本执行，套接字读写经内存替身。主队列和暂存区各跑一轮。每轮投递 26 条，`process_events` 在 `0x3d3841` 的出队副本位于 `rsp+0x50`。24 次 `forward_event`（`0x459690`）的第二实参均指向当前这份副本。两条对照为 `BanConnectionRequest`、`ClearBansRequest`，都出队，均未进入该转发器。
+
+〔逐位〕每轮写出 24 帧共 1,302 字节，包含大端长度前缀。第 4 号 `NewConnectionRequest` 特意传入非默认版本文本。两个字符串完全保留。正常握手的 `2.0` 和 `60` 由连接处理器入队前构造，不能等到写流才补齐。
+
+〔观测〕复原端移除了 56 字节的 `QueuedEvent`、纯判别值条目和两种远端入队包装。主队列、暂存区、管理器、录制和网络发送共用 `GraphwarEvent`，录制器在取得时钟后克隆事件。编号列表仅供离线检查。原版样本的字节对照不涵盖未初始化填充、绝对指针、真实网络调度或全部原始源码签名。上行与下行处理器的输入仍有各自的适配类型。
+
+```bash
+P=.reference/venv/bin/python
+for t in event_layout event_queue client_connection server_connection game_recorder manager_sync game_client room_cycle function_manager backend_subscription replay_player server_loop; do
+    $P "tools/${t}_oracle.py" --check
+done
+cargo test --offline --test event_layout_truth
+cargo test --offline --lib shared_queue_forwards_original_bodies
 ```

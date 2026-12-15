@@ -2,7 +2,8 @@
 use gw2_rebuild::{
     graphwar_color_manager::{GraphwarColor, GraphwarColorManager},
     graphwar_event_handler::GraphwarEventHandler,
-    graphwar_event_queue::{GraphwarEventQueue, QueuedEvent},
+    graphwar_event::{self as ge, GraphwarEvent},
+    graphwar_event_queue::GraphwarEventQueue,
     graphwar_graphics_manager::{GraphicsKind, GraphwarGraphicsManager},
     graphwar_rank_manager::GraphwarRankManager,
 };
@@ -26,22 +27,22 @@ struct Step {
     sizes: Vec<usize>,
 }
 
-fn payload(ev: QueuedEvent, graphics: &GraphwarGraphicsManager) -> Value {
-    use QueuedEvent::*;
+fn payload(ev: GraphwarEvent, graphics: &GraphwarGraphicsManager) -> Value {
+    use GraphwarEvent::*;
     let tag = ev.wire_tag();
     match ev {
-        SkinGraphicsInfo {
+        SkinGraphicsInfo(ge::SkinGraphicsInfoEvent {
             entity_id,
             graphics_str,
-        }
-        | FaceGraphicsInfo {
+        })
+        | FaceGraphicsInfo(ge::FaceGraphicsInfoEvent {
             entity_id,
             graphics_str,
-        }
-        | HatGraphicsInfo {
+        })
+        | HatGraphicsInfo(ge::HatGraphicsInfoEvent {
             entity_id,
             graphics_str,
-        } => {
+        }) => {
             let kind = GraphicsKind::ALL[usize::from((tag - 51) / 2)];
             let stored = &graphics.table(kind)[&entity_id];
             assert_eq!(stored, &graphics_str);
@@ -51,8 +52,11 @@ fn payload(ev: QueuedEvent, graphics: &GraphwarGraphicsManager) -> Value {
             }
             json!([tag, entity_id, graphics_str])
         }
-        RankInfo { entity_id, rank } => json!([tag, entity_id, rank]),
-        ColorInfo { entity_id, r, g, b } => json!([tag, entity_id, r, g, b]),
+        RankInfo(ge::RankInfoEvent { entity_id, rank }) => json!([tag, entity_id, rank]),
+        ColorInfo(ge::ColorInfoEvent {
+            entity_id,
+            color: ge::GraphwarColor { r, g, b },
+        }) => json!([tag, entity_id, r, g, b]),
         _ => panic!("unexpected event {ev:?}"),
     }
 }
@@ -116,9 +120,9 @@ fn setters_and_two_weak_subscriptions_per_manager() {
                     .set_rank(key, serde_json::from_value(value).unwrap()),
                 "send" | "remove" => {
                     let event = if op == "send" {
-                        QueuedEvent::NewConnection { connection_id: key }
+                        GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: key })
                     } else {
-                        QueuedEvent::EntityRemoved { entity_id: key }
+                        GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: key })
                     };
                     queue.borrow_mut().add_event(event);
                     assert!(handler.process_next_event().unwrap().1, "{label}");
@@ -157,7 +161,7 @@ fn setters_and_two_weak_subscriptions_per_manager() {
 
 #[test]
 fn removal_is_a_checked_event_at_the_method_boundary() {
-    const WRONG: QueuedEvent = QueuedEvent::NewConnection { connection_id: 0 };
+    const WRONG: GraphwarEvent = GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 0 });
     for invoke in [
         (|| GraphwarGraphicsManager::default().handle_entity_removed_event(&WRONG)) as fn(),
         || GraphwarRankManager::default().handle_entity_removed_event(&WRONG),
@@ -225,12 +229,10 @@ fn team_color_grid_and_random_stream_position() {
             assert_eq!(mgr.used, table);
             assert_eq!(
                 queue.borrow_mut().drain_entries(),
-                [QueuedEvent::ColorInfo {
+                [GraphwarEvent::ColorInfo(ge::ColorInfoEvent {
                     entity_id: 0,
-                    r,
-                    g,
-                    b
-                }]
+                    color: ge::GraphwarColor { r, g, b },
+                })]
             );
         };
         for (mask, results) in palette.grid.iter().enumerate() {

@@ -81,7 +81,8 @@ use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
 
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_plane::to_pixel;
 use crate::weak_caller::WeakCaller;
@@ -260,11 +261,11 @@ impl GraphwarObstacleManager {
         self.data.lock().unwrap().add_obstacle([x, y], radius);
         self.event_queue
             .borrow_mut()
-            .add_event(QueuedEvent::AddObstacle {
+            .add_event(GraphwarEvent::AddObstacle(ge::AddObstacleEvent {
                 pos_x: x,
                 pos_y: y,
                 radius,
-            });
+            }));
     }
 
     /// Linux 0x3f19a0。只清空现有网格，待销毁记录保留，`0x3f1a35` 时锁还在。
@@ -273,7 +274,7 @@ impl GraphwarObstacleManager {
         data.cells.fill(CELL_EMPTY);
         self.event_queue
             .borrow_mut()
-            .add_event(QueuedEvent::ClearObstacles);
+            .add_event(GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {}));
     }
 
     /// Linux 0x3f1b30，`0x3f1c17` 发布此次挖洞的实际半径。
@@ -281,11 +282,11 @@ impl GraphwarObstacleManager {
         self.data.lock().unwrap().destroy_obstacle([x, y], radius);
         self.event_queue
             .borrow_mut()
-            .add_event(QueuedEvent::DestroyObstacle {
+            .add_event(GraphwarEvent::DestroyObstacle(ge::DestroyObstacleEvent {
                 pos_x: x,
                 pos_y: y,
                 radius,
-            });
+            }));
     }
 
     /// Linux 0x3f1e50，arm64 0x425d30。先清图，再按随机流逐个生成并发布。
@@ -321,17 +322,17 @@ impl GraphwarObstacleManager {
             .push([x, y, radius]);
         self.event_queue
             .borrow_mut()
-            .add_event(QueuedEvent::QueueDestroyObstacle {
+            .add_event(GraphwarEvent::QueueDestroyObstacle(ge::QueueDestroyObstacleEvent {
                 pos_x: x,
                 pos_y: y,
                 radius,
                 tick,
-            });
+            }));
     }
 
     /// Linux 0x3f1d30。0x3f1d80 按键移出整桶，0x3f1dc4 从每个元素 +16 取半径。
-    pub fn handle_tick_event(&mut self, event: &QueuedEvent) {
-        let QueuedEvent::TickEvent { current_tick } = event else {
+    pub fn handle_tick_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::Tick(ge::TickEvent { current_tick }) = event else {
             panic!("GraphwarObstacleManager expected TickEvent");
         };
         if let Some(circles) = self.pending_destroy.remove(current_tick) {
@@ -401,7 +402,7 @@ mod tests {
         assert!(weak.upgrade().is_none());
         queue
             .borrow_mut()
-            .add_event(QueuedEvent::TickEvent { current_tick: 12 });
+            .add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick: 12 }));
         assert_eq!(
             handler.process_events(),
             vec![crate::events::Event::TickEvent]
@@ -414,6 +415,6 @@ mod tests {
     fn bad_dispatch_matches_explicit_panic_at_line_295() {
         let mut handler = GraphwarEventHandler::new();
         let m = GraphwarObstacleManager::new(&mut handler, Rc::default(), Weak::new());
-        m.borrow_mut().handle_tick_event(&QueuedEvent::TickRequest);
+        m.borrow_mut().handle_tick_event(&GraphwarEvent::TickRequest(ge::TickRequestEvent {}));
     }
 }

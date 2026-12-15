@@ -15,6 +15,7 @@
 //! | `death_effect_type_comes_from_the_registration` | 死亡特效类型**照抄出生登记**（`bot_*` ⇒ Ash） | **逐位**（`0x4a8c50`/`0x4a8cbc`）+ 数据侧 899/953 |
 //! | `unregistered_entity_emits_no_death_effect` | 查不到就**一条都不发**（不是默认 Death） | **逐位**（`0x4a8c38`） |
 //! | `target_birth_registers_spark` | 靶子出生登记 `SparkEffect` | **逐位**（`0x4a58d0`） |
+use gw2_rebuild::graphwar_event as ge;
 use gw2_rebuild::game::{Match, Submission};
 use gw2_rebuild::_scaffold::protocol::parse_message;
 use gw2_rebuild::server::RoomState;
@@ -781,7 +782,9 @@ fn unregistered_entity_emits_no_death_effect() {
     let mut m = field(vec![tgt(10, 0.0, 0.0), tgt(7, 5.0, 0.0)], vec![]);
     assert_eq!(m.entity_effect_of(7), Some(gw2_rebuild::graphwar_effect_manager::EffectType::Death));
     m.entity_effects.handle_entity_removed_event(
-        &gw2_rebuild::graphwar_event_queue::QueuedEvent::EntityRemoved { entity_id: 7 },
+        &gw2_rebuild::graphwar_event::GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+            entity_id: 7,
+        }),
     );
     assert_eq!(m.entity_effect_of(7), None, "删号后表里不该还有它");
 

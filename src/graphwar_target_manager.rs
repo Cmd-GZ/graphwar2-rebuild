@@ -132,7 +132,8 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::weak_caller::WeakCaller;
 
@@ -191,7 +192,7 @@ impl GraphwarTargetManager {
         // 0x46f3ad..0x46f3d1，重复收到同 id 时也发 23。
         self.event_queue
             .borrow_mut()
-            .add_event(QueuedEvent::TargetInfo { target_id });
+            .add_event(GraphwarEvent::TargetInfo(ge::TargetInfoEvent { target_id }));
     }
 
     /// 集合内容（迭代序不可复现，原版同样如此）。
@@ -216,13 +217,13 @@ impl GraphwarTargetManager {
         for &target_id in &self.targets {
             self.event_queue
                 .borrow_mut()
-                .add_event(QueuedEvent::TargetInfo { target_id });
+                .add_event(GraphwarEvent::TargetInfo(ge::TargetInfoEvent { target_id }));
         }
     }
 
     /// Linux 0x465870，Android 0x3daca0 内联。标签不符在 0x4658c8 进入 panic。
-    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
-        let QueuedEvent::EntityRemoved { entity_id } = event else {
+    pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
         };
         self.targets.remove(entity_id);

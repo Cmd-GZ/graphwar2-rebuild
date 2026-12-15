@@ -5,7 +5,7 @@
 //!   ephemeral port synchronization, and `has_room_info` / `room_info` inspection
 //! - Live `GraphwarBackend` LAN / Broker inspection helpers on loopback sockets
 //! - End-to-end `RankIcon` chain: `GraphwarLocalPlayerManager::handle_player_info`
-//!   feeding `campaign_level` -> `QueuedEvent::RankRequest(66)` ->
+//!   feeding `campaign_level` -> `GraphwarEvent::RankRequest(66)` ->
 //!   `GraphwarRankManager::set_rank(67)` -> `resolve_rank_icon`
 //!   (`res://ranks/rank_<n>.svg` for humans vs `res://hats//no_hat.svg` for bots)
 //! - Cutover retirement & recovered scene/remap/view-script integrity
@@ -26,7 +26,7 @@ use gw2_rebuild::graphwar_local_player_manager::{
 };
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use gw2_rebuild::graphwar_rank_manager::GraphwarRankManager;
-use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_setup_control::{
     resolve_rank_icon, EMPTY_RANK_FALLBACK_ICON_PATH,
 };
@@ -164,12 +164,14 @@ fn rank_icon_chain_maps_campaign_level_through_local_player_and_rank_manager() {
         face: "happy".to_string(),
         hat: "no_hat".to_string(),
     });
-    local_mgr.handle_connected_to_server(&QueuedEvent::ConnectedToServer { connection_id: 1 });
+    local_mgr.handle_connected_to_server(&GraphwarEvent::ConnectedToServer(
+        ge::ConnectedToServerEvent { connection_id: 1 },
+    ));
     local_mgr.standalone_player_info(
-        &QueuedEvent::PlayerInfo { player_id: 10, connection_id: 1 }, || Some(7),
+        &GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent { player_id: 10, connection_id: 1 }), || Some(7),
     );
     let rank_req = local_mgr.take_requests().into_iter().find_map(|r| match r {
-        QueuedEvent::RankRequest { rank, entity_id } => Some((entity_id, rank)),
+        GraphwarEvent::RankRequest(ge::RankRequestEvent { rank, entity_id }) => Some((entity_id, rank)),
         _ => None,
     }).expect("missing RankRequest");
     assert_eq!(EVENT_RANK_REQUEST, 66);

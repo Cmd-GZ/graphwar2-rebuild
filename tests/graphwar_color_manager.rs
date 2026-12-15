@@ -17,7 +17,7 @@
 
 use gw2_rebuild::events;
 
-use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_color_manager;
 
 use graphwar_color_manager::*;
@@ -158,7 +158,9 @@ fn set_color_overrides_and_broadcasts() {
     m.send_all_info_events();
     assert_eq!(m.take_outbox(), [events::Event::ColorInfo]);
     for _ in 0..2 {
-        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 5 });
+        m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+            entity_id: 5,
+        }));
     }
     assert_eq!(m.outbox_len(), 0);
     assert!(m.is_empty());

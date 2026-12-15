@@ -336,7 +336,8 @@ pub struct LocalPlayerProfile {
 
 use crate::graphwar_computer_player_manager::ComputerPlayers;
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_player_config::GraphwarPlayerConfig;
 use crate::weak_caller::WeakCaller;
@@ -500,19 +501,19 @@ impl GraphwarLocalPlayerManager {
     }
 
     /// Linux `0x51a570`。先写两个 u32，再请求玩家，最后清除旧 ID。
-    pub fn handle_connected_to_server(&mut self, event: &QueuedEvent) {
-        let &QueuedEvent::ConnectedToServer { connection_id } = event else {
+    pub fn handle_connected_to_server(&mut self, event: &GraphwarEvent) {
+        let &GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent { connection_id }) = event else {
             panic!("expected ConnectedToServer");
         };
         self.connection_id = Some(connection_id);
         self.queue
             .borrow_mut()
-            .add_event(QueuedEvent::NewPlayerRequest { connection_id });
+            .add_event(GraphwarEvent::NewPlayerRequest(ge::NewPlayerRequestEvent { connection_id }));
         self.player_ids.clear();
     }
 
     /// Linux `0x519f40`。在前四条请求已入队、尚未借用队列发送第五条时读当前关卡。
-    pub fn handle_player_info(&mut self, event: &QueuedEvent) {
+    pub fn handle_player_info(&mut self, event: &GraphwarEvent) {
         #[cfg(feature = "gdext-bindings")]
         self.player_info(
             event,
@@ -522,7 +523,7 @@ impl GraphwarLocalPlayerManager {
         self.player_info(event, || None);
     }
 
-    fn player_info(&mut self, event: &QueuedEvent, read: impl FnOnce() -> Option<u32>) {
+    fn player_info(&mut self, event: &GraphwarEvent, read: impl FnOnce() -> Option<u32>) {
         let Some(player_id) = self.record_player(event) else {
             return;
         };
@@ -536,11 +537,11 @@ impl GraphwarLocalPlayerManager {
         self.request_profile(player_id, read);
     }
 
-    fn record_player(&mut self, event: &QueuedEvent) -> Option<u32> {
-        let &QueuedEvent::PlayerInfo {
+    fn record_player(&mut self, event: &GraphwarEvent) -> Option<u32> {
+        let &GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent {
             player_id,
             connection_id,
-        } = event
+        }) = event
         else {
             panic!("expected PlayerInfo");
         };
@@ -555,38 +556,38 @@ impl GraphwarLocalPlayerManager {
     fn request_profile(&self, entity_id: u32, read: impl FnOnce() -> Option<u32>) {
         let Some(config) = &self.config else { return };
         // 十份原版均按 queue.borrow_mut → config.borrow 的次序逐条发送，见 §88。
-        self.queue.borrow_mut().add_event(QueuedEvent::NameRequest {
+        self.queue.borrow_mut().add_event(GraphwarEvent::NameRequest(ge::NameRequestEvent {
             entity_id,
             name: config.borrow().name.clone(),
-        });
+        }));
         self.queue
             .borrow_mut()
-            .add_event(QueuedEvent::SkinGraphicsRequest {
+            .add_event(GraphwarEvent::SkinGraphicsRequest(ge::SkinGraphicsRequestEvent {
                 entity_id,
                 graphics_str: config.borrow().saved_skin.clone(),
-            });
+            }));
         self.queue
             .borrow_mut()
-            .add_event(QueuedEvent::FaceGraphicsRequest {
+            .add_event(GraphwarEvent::FaceGraphicsRequest(ge::FaceGraphicsRequestEvent {
                 entity_id,
                 graphics_str: config.borrow().saved_face.clone(),
-            });
+            }));
         self.queue
             .borrow_mut()
-            .add_event(QueuedEvent::HatGraphicsRequest {
+            .add_event(GraphwarEvent::HatGraphicsRequest(ge::HatGraphicsRequestEvent {
                 entity_id,
                 graphics_str: config.borrow().saved_hat.clone(),
-            });
+            }));
         let level = read().unwrap_or(0);
-        self.queue.borrow_mut().add_event(QueuedEvent::RankRequest {
+        self.queue.borrow_mut().add_event(GraphwarEvent::RankRequest(ge::RankRequestEvent {
             entity_id,
             rank: Some(level),
-        });
+        }));
     }
 
     /// Linux `0x51a610`、Android `0x411c9c`。删除全部同 ID 项。
-    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
-        let &QueuedEvent::EntityRemoved { entity_id } = event else {
+    pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
+        let &GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!("expected EntityRemoved");
         };
         self.player_ids.retain(|id| *id != entity_id);
@@ -595,7 +596,7 @@ impl GraphwarLocalPlayerManager {
     /// 界面探针用的独立配置没有模块容器和机器人。
     pub fn standalone_player_info(
         &mut self,
-        event: &QueuedEvent,
+        event: &GraphwarEvent,
         read: impl FnOnce() -> Option<u32>,
     ) {
         assert!(self.weak_self.ptr_eq(&Weak::new()), "registered player");
@@ -604,7 +605,7 @@ impl GraphwarLocalPlayerManager {
         }
     }
 
-    pub fn take_requests(&mut self) -> Vec<QueuedEvent> {
+    pub fn take_requests(&mut self) -> Vec<GraphwarEvent> {
         assert!(self.weak_self.ptr_eq(&Weak::new()), "shared player queue");
         self.queue.borrow_mut().drain_entries()
     }
@@ -657,7 +658,7 @@ mod inline_tests {
             let mut m = GraphwarLocalPlayerManager::default();
             assert!(catch_unwind(AssertUnwindSafe(|| callback(
                 &mut m,
-                &QueuedEvent::TickRequest
+                &GraphwarEvent::TickRequest(ge::TickRequestEvent {})
             )))
             .is_err());
             assert!(m.player_ids.is_empty());

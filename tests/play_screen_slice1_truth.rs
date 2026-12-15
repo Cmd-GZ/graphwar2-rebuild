@@ -7,6 +7,7 @@
 //! 所有期望值均来自 Linux `libgraphwarrust.so`、Android arm64 `.symtab` 与 Windows 2.0.60 DLL
 //! 的跨平台反汇编观测/逐位模板（详见板帖 #12 与两模块文档）。
 
+use gw2_rebuild::graphwar_event as ge;
 use std::collections::BTreeMap;
 
 use gw2_rebuild::function_history_recorder::FunctionData;
@@ -393,8 +394,7 @@ impl ButtonIconSink for MockButtonSink {
 fn play_screen_receives_function_events_across_replacement() {
     use gw2_rebuild::_scaffold::id_probe::IdProbe;
     use gw2_rebuild::graphwar_backend::GraphwarBackend;
-    use gw2_rebuild::graphwar_event_queue::QueuedEvent;
-    use gw2_rebuild::graphwar_remote_event_handler::queued_event_to_graphwar_event;
+    use gw2_rebuild::graphwar_event::GraphwarEvent;
     use gw2_rebuild::graphwar_replay_player::NoInjectTarget;
     use serde_json::{json, Value};
     use std::rc::Rc;
@@ -445,15 +445,22 @@ fn play_screen_receives_function_events_across_replacement() {
                     screen.as_ref().unwrap().borrow_mut().function_event_dirty = false;
                 }
                 let event = match row["tag"].as_u64().unwrap() {
-                    43 => QueuedEvent::TurnInfo { player_id: 50, soldier_id: 51 },
-                    35 => QueuedEvent::FunctionInfo { owner_id: 51, function: "x".into(), corrected_function: None },
-                    33 => QueuedEvent::FunctionFire { soldier_id: 51 },
+                    43 => GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
+                        player_id: 50,
+                        soldier_id: 51,
+                    }),
+                    35 => GraphwarEvent::FunctionInfo(ge::FunctionInfoEvent {
+                        owner_id: 51,
+                        function: "x".into(),
+                        corrected_function: None,
+                    }),
+                    33 => GraphwarEvent::FunctionFire(ge::FunctionFireEvent { soldier_id: 51 }),
                     tag => panic!("unexpected {tag}"),
                 };
-                let raw = queued_event_to_graphwar_event(&event).unwrap().serialize().unwrap();
+                let raw = event.serialize().unwrap();
                 assert_eq!(serde_json::from_slice::<Value>(&raw).unwrap(), row["event"]);
                 let client = backend.client.as_mut().unwrap();
-                client.event_queue.borrow_mut().add_payload_event(event);
+                client.event_queue.borrow_mut().add_event(event);
                 client.event_handler.process_events();
                 if let Some(control) = &screen {
                     assert_eq!(row["dirty"], control.borrow().function_event_dirty);

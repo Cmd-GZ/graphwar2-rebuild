@@ -34,6 +34,8 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use tables::{ZIG_NORM_F, ZIG_NORM_X};
+#[cfg(test)]
+use crate::graphwar_event as ge;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_soldier_manager::SoldierTable;
@@ -829,16 +831,16 @@ mod generation_flow_tests {
         let mut queue = manager.event_queue.borrow_mut();
         assert!(!queue.is_buffering());
         assert_eq!(queue.staged_len(), 0);
-        use crate::graphwar_event_queue::QueuedEvent;
-        assert_eq!(queue.pop_entry(), Some(QueuedEvent::PosInfo {
+        use crate::graphwar_event::GraphwarEvent;
+        assert_eq!(queue.get_event(), Some(GraphwarEvent::PosInfo(ge::PosInfoEvent {
             entity_id: 99, pos_x: 0.0, pos_y: 0.0, radius: 0.5,
-        }));
-        assert_eq!(queue.pop_entry(), Some(QueuedEvent::ClearObstacles));
+        })));
+        assert_eq!(queue.get_event(), Some(GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {})));
         for entity_id in [1, 2] {
             let [pos_x, pos_y, radius] = <[_; 3]>::from(manager.get_position(entity_id).unwrap());
-            assert_eq!(queue.pop_entry(), Some(QueuedEvent::PosInfo {
+            assert_eq!(queue.get_event(), Some(GraphwarEvent::PosInfo(ge::PosInfoEvent {
                 entity_id, pos_x, pos_y, radius,
-            }));
+            })));
         }
         assert!(queue.is_empty());
     }
@@ -868,12 +870,12 @@ mod generation_flow_tests {
         // 原版同一地形内不清失败布局的缓冲。
         let manager = p.borrow();
         let mut queue = manager.event_queue.borrow_mut();
-        use crate::graphwar_event_queue::QueuedEvent;
-        assert_eq!(queue.pop_entry(), Some(QueuedEvent::ClearObstacles));
+        use crate::graphwar_event::GraphwarEvent;
+        assert_eq!(queue.get_event(), Some(GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {})));
         for [pos_x, pos_y, radius] in candidates {
-            assert_eq!(queue.pop_entry(), Some(QueuedEvent::PosInfo {
+            assert_eq!(queue.get_event(), Some(GraphwarEvent::PosInfo(ge::PosInfoEvent {
                 entity_id: 1, pos_x, pos_y, radius,
-            }));
+            })));
         }
         assert!(queue.is_empty());
     }
@@ -1079,16 +1081,16 @@ mod tests {
 
     /// 真实随机流 → 真实障碍，必须逐位一致（T59 已补 sha256 出处与统计真值）。
     fn terrain_events(next: &mut dyn FnMut() -> u64, min_count: i32) -> Vec<Obstacle> {
-        use crate::graphwar_event_queue::QueuedEvent;
+        use crate::graphwar_event::GraphwarEvent;
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
         let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(queue.clone());
         let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
         modules.borrow_mut().add_module(probe.manager.clone());
         GraphwarLevelGenerator::generate_terrain(Rc::downgrade(&modules), min_count, next);
         let mut events = queue.borrow_mut().drain_entries().into_iter();
-        assert!(matches!(events.next(), Some(QueuedEvent::ClearObstacles)));
+        assert!(matches!(events.next(), Some(GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {}))));
         events.map(|event| match event {
-            QueuedEvent::AddObstacle { pos_x, pos_y, radius } => {
+            GraphwarEvent::AddObstacle(ge::AddObstacleEvent { pos_x, pos_y, radius }) => {
                 Obstacle { x: pos_x, y: pos_y, r: radius }
             }
             _ => panic!("unexpected terrain payload"),
@@ -1783,7 +1785,7 @@ mod place_entity_tests {
 
     #[test]
     fn original_placement_bits_probe_order_and_retries() {
-        use crate::graphwar_event_queue::QueuedEvent;
+        use crate::graphwar_event::GraphwarEvent;
 
         #[derive(serde::Deserialize)]
         struct Scenario {
@@ -1838,7 +1840,13 @@ mod place_entity_tests {
             assert_eq!(draws.len(), 0, "unconsumed draws in {name}");
             let mut events = Vec::new();
             for ev in queue.borrow_mut().drain_entries() {
-                let QueuedEvent::PosInfo { entity_id, pos_x, pos_y, radius } = ev else {
+                let GraphwarEvent::PosInfo(ge::PosInfoEvent {
+                    entity_id,
+                    pos_x,
+                    pos_y,
+                    radius,
+                }) = ev
+                else {
                     panic!("unexpected event in {name}")
                 };
                 events.push(vec![26, u64::from(entity_id), pos_x.to_bits(), pos_y.to_bits(), radius.to_bits()]);

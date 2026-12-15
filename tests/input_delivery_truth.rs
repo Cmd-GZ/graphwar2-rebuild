@@ -1,12 +1,12 @@
 //! Slot captures and game-client requests from tools/input_delivery_oracle.py.
 //! No sockets or game loop. Read each new event at the return of the callback.
+use gw2_rebuild::graphwar_event as ge;
 use gw2_rebuild::graphwar_backend::{BackendButtonAction, GraphwarBackend};
 use gw2_rebuild::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_local_player_manager::GraphwarLocalPlayerManager;
 use gw2_rebuild::graphwar_remote_event_handler::{
     GraphwarRemoteEventHandler, ModuleContainerRemoteHost, ServerRemoteEvent as E,
-    queued_event_to_graphwar_event,
 };
 use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnManager, TurnMode};
 use serde_json::{Value, json};
@@ -93,11 +93,8 @@ fn exercise(backend: &mut GraphwarBackend, steps: &Value) {
         let mut added = Vec::new();
         if let Some(client) = backend.client.as_ref() {
             let mut queue = client.event_queue.borrow_mut();
-            while let Some(e) = queue.pop_entry() {
-                let wire = queued_event_to_graphwar_event(&e)
-                    .unwrap()
-                    .serialize()
-                    .unwrap();
+            while let Some(e) = queue.get_event() {
+                let wire = e.serialize().unwrap();
                 added.push(json!([e.wire_tag(), String::from_utf8(wire).unwrap()]));
             }
         }
@@ -185,16 +182,17 @@ fn simultaneous_clients_follow_their_actual_bucket_order_skipping_remote_and_bot
             .unwrap()
             .event_queue
             .borrow_mut()
-            .pop_entry()
+            .get_event()
             .is_some()
         {}
         exercise(&mut backend, &variant["callbacks"]);
         for pid in variant["bots"].as_array().unwrap().iter().map(id) {
-            use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+            use gw2_rebuild::graphwar_event::GraphwarEvent;
             assert!(bots.borrow().is_computer_player(pid));
-            bots.borrow_mut().handle_entity_removed_event(&QueuedEvent::EntityRemoved {
-                entity_id: pid,
-            });
+            bots.borrow_mut()
+                .handle_entity_removed_event(&GraphwarEvent::EntityRemoved(
+                    ge::EntityRemovedEvent { entity_id: pid },
+                ));
             assert!(!bots.borrow().is_computer_player(pid));
         }
     }

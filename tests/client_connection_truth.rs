@@ -12,13 +12,10 @@ use gw2_rebuild::game::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_client_connection_handler::{
     ConnectThreadEnv, GraphwarClientConnectionHandler, Transport,
 };
-use gw2_rebuild::graphwar_event::GraphwarEvent;
-use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
-use gw2_rebuild::graphwar_remote_event_handler::{
-    graphwar_event_to_event, queued_event_to_graphwar_event,
-};
+use gw2_rebuild::graphwar_remote_event_handler::graphwar_event_to_event;
 use gw2_rebuild::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead};
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use serde_json::{json, Value};
@@ -272,12 +269,12 @@ fn run(case: &Value) {
                     client
                         .event_queue
                         .borrow_mut()
-                        .add_event(QueuedEvent::TickRequest);
+                        .add_event(GraphwarEvent::TickRequest(ge::TickRequestEvent {}));
                 }
                 while let Some((event, _)) =
                     probe.during(|| client.event_handler.process_next_event())
                 {
-                    events.push(as_value(&queued_event_to_graphwar_event(&event).unwrap()));
+                    events.push(as_value(&event));
                 }
             }
             _ => panic!("{label}"),
@@ -392,7 +389,7 @@ fn linux_function_packets_to_history_samples_and_windows() {
         client.tick();
         let mut events = Vec::new();
         while let Some((event, _)) = probe.during(|| client.event_handler.process_next_event()) {
-            events.push(as_value(&queued_event_to_graphwar_event(&event).unwrap()));
+            events.push(as_value(&event));
         }
         assert_eq!(
             json!(socket.lock().unwrap().remote),
@@ -635,13 +632,13 @@ fn handshake_id_survives_transport_teardown_in_the_original_slots() {
                 c.borrow_mut().disconnect();
                 None
             }
-            "tick" => Some(QueuedEvent::TickEvent {
+            "tick" => Some(GraphwarEvent::Tick(ge::TickEvent {
                 current_tick: value,
-            }),
-            "ack" => Some(QueuedEvent::ConnectedToServer {
+            })),
+            "ack" => Some(GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent {
                 connection_id: value,
-            }),
-            "forward" => Some(QueuedEvent::TickRequest),
+            })),
+            "forward" => Some(GraphwarEvent::TickRequest(ge::TickRequestEvent {})),
             op => panic!("unexpected {op}"),
         };
         if let Some(event) = input {
@@ -650,7 +647,7 @@ fn handshake_id_survives_transport_teardown_in_the_original_slots() {
         }
         let guard = c.borrow();
         let events = q.borrow_mut().drain_entries();
-        let tags: Vec<_> = events.iter().map(QueuedEvent::wire_tag).collect();
+        let tags: Vec<_> = events.iter().map(GraphwarEvent::wire_tag).collect();
         assert_eq!(json!(tags), row["out"], "{row}");
         assert_eq!(json!(guard.connection_id), row["connection"], "{row}");
         assert_eq!(u8::from(guard.latched), row["latch"], "{row}");

@@ -2,6 +2,7 @@
 //! Real client and server containers register GraphwarTurnManager directly.
 
 use crate::events::Event;
+use crate::graphwar_event::{GraphwarEvent, TurnInfoEvent, TurnModeInfoEvent};
 use crate::graphwar_life_manager::{is_alive_byte, LifeState, MISSING_STATE};
 use crate::graphwar_turn_manager::{TurnMode, SUBSCRIBED_EVENTS};
 use std::collections::BTreeMap;
@@ -292,7 +293,7 @@ pub struct PlayerEntry {
     pub turns: PlayerTurns,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TurnProbe {
     pub(crate) players: BTreeMap<i64, PlayerEntry>,
     order: Vec<i64>,
@@ -301,7 +302,7 @@ pub struct TurnProbe {
     sequential_fallback: bool,
     empty_roster: EmptyRoster,
     pub subscribed: Vec<&'static str>,
-    pub outbox: Vec<Event>,
+    outbox: Vec<GraphwarEvent>,
 }
 
 impl Default for TurnProbe {
@@ -329,7 +330,21 @@ impl TurnProbe {
     }
 
     pub fn take_outbox(&mut self) -> Vec<Event> {
+        self.outbox.drain(..).map(|event| event.event()).collect()
+    }
+
+    #[cfg(feature = "gdext-bindings")]
+    pub(crate) fn take_local_events(&mut self) -> Vec<GraphwarEvent> {
         std::mem::take(&mut self.outbox)
+    }
+
+    fn announce(&mut self, player_id: i64, soldier_id: i64) {
+        if let (Ok(player_id), Ok(soldier_id)) = (u32::try_from(player_id), u32::try_from(soldier_id)) {
+            self.outbox.push(GraphwarEvent::TurnInfo(TurnInfoEvent {
+                player_id,
+                soldier_id,
+            }));
+        }
     }
 
     pub fn outbox_len(&self) -> usize {
@@ -374,7 +389,7 @@ impl TurnProbe {
 
     pub fn set_turn_mode(&mut self, mode: TurnMode) {
         self.mode = mode;
-        self.outbox.push(Event::TurnModeInfo);
+        self.outbox.push(GraphwarEvent::TurnModeInfo(TurnModeInfoEvent { turn_mode: mode }));
     }
 
     pub fn turn_order(&self) -> &[i64] {
@@ -424,7 +439,7 @@ impl TurnProbe {
                 });
             entry.turns.announce(soldier_id);
         }
-        self.outbox.push(Event::TurnInfo);
+        self.announce(player_id, soldier_id);
     }
 
     pub fn get_current_turn_players(&self) -> Vec<i64> {
@@ -509,7 +524,7 @@ impl TurnProbe {
         }
         match entry.turns.next_shooter_by_state(state) {
             Some(soldier_id) => {
-                self.outbox.push(Event::TurnInfo);
+                self.announce(player_id, soldier_id);
                 TurnDecision::Announce {
                     player_id,
                     soldier_id,
@@ -518,7 +533,7 @@ impl TurnProbe {
             }
             None => match policy {
                 EmptyRoster::AnnounceZero => {
-                    self.outbox.push(Event::TurnInfo);
+                    self.announce(player_id, SOLDIER_ID_NONE);
                     TurnDecision::Announce {
                         player_id,
                         soldier_id: SOLDIER_ID_NONE,
@@ -1743,10 +1758,9 @@ mod event_flow_tests {
                 flip: false
             }
         );
-        assert_eq!(tm.outbox, vec![Event::TurnInfo]);
+        assert_eq!(tm.take_outbox(), vec![Event::TurnInfo]);
         assert_eq!(Event::TurnInfo.wire_tag(), 43);
         // 超时 ⇒ Skip，不发
-        let _ = tm.take_outbox();
         let skipped = tm.begin_turn(1, alive, true);
         assert_eq!(skipped.skip_reason(), Some(SkipReason::TurnTimeout));
         assert_eq!(tm.outbox_len(), 0, "超时跳过不发 TurnInfo");
@@ -1770,7 +1784,7 @@ mod event_flow_tests {
                 flip: true
             }
         );
-        assert_eq!(tm.outbox, vec![Event::TurnInfo]);
+        assert_eq!(tm.take_outbox(), vec![Event::TurnInfo]);
     }
 
     /// `entity_removed_event`（`0x463580`）：整条玩家记录被删，**不发**事件。

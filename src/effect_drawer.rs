@@ -1755,7 +1755,7 @@ pub mod runtime {
     use super::{EffectData, EffectDrawer, Vec2D, SUBSCRIBED_EVENTS, TICKS_PER_SECOND, TICK_DELTA_SECONDS};
     use crate::graphwar_backend::GraphwarBackend;
     use crate::graphwar_effect_manager::GraphwarEffectManager;
-    use crate::graphwar_event_queue::QueuedEvent;
+    use crate::graphwar_event::{self as ge, GraphwarEvent};
     use crate::graphwar_game_client::GraphwarGameClient;
     use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
     use crate::graphwar_tick_handler::GraphwarTickHandler;
@@ -1779,8 +1779,8 @@ pub mod runtime {
         pub fn subscribe(
             &mut self,
             backend: &mut GraphwarBackend,
-            info: impl FnMut(&QueuedEvent) + 'static,
-            tick: impl FnMut(&QueuedEvent) + 'static,
+            info: impl FnMut(&GraphwarEvent) + 'static,
+            tick: impl FnMut(&GraphwarEvent) + 'static,
         ) {
             if let Some(client) = &backend.client {
                 self.refresh(client);
@@ -1789,8 +1789,8 @@ pub mod runtime {
             backend.subscribe_to_event(SUBSCRIBED_EVENTS[1], tick);
         }
 
-        pub fn effect_id(event: &QueuedEvent) -> u32 {
-            let QueuedEvent::EffectInfo { effect_id, .. } = event else {
+        pub fn effect_id(event: &GraphwarEvent) -> u32 {
+            let GraphwarEvent::EffectInfo(ge::EffectInfoEvent { effect_id, .. }) = event else {
                 panic!()
             };
             *effect_id

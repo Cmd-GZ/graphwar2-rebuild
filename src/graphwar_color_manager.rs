@@ -401,7 +401,8 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_team_manager::GraphwarTeam;
 use crate::weak_caller::WeakCaller;
@@ -517,12 +518,10 @@ impl GraphwarColorManager {
     fn emit(&self, entity_id: u32, color: GraphwarColor) {
         self.event_queue
             .borrow_mut()
-            .add_event(QueuedEvent::ColorInfo {
+            .add_event(GraphwarEvent::ColorInfo(ge::ColorInfoEvent {
                 entity_id,
-                r: color.r,
-                g: color.g,
-                b: color.b,
-            });
+                color,
+            }));
     }
 
     /// `set_color(entity_id, color)`：发 (61) + 写占用表（不查池子、不判重）。
@@ -542,8 +541,8 @@ impl GraphwarColorManager {
     }
 
     /// 0x465570。只删占用表。标签不符在 0x4655d0 显式 panic。
-    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
-        let QueuedEvent::EntityRemoved { entity_id } = event else {
+    pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
         };
         self.used.remove(entity_id);
@@ -551,8 +550,12 @@ impl GraphwarColorManager {
 
     /// 仅供独立测试取走私有队列。
     pub fn take_outbox(&mut self) -> Vec<crate::events::Event> {
+        self.local_outbox().drain_tags()
+    }
+
+    pub(crate) fn local_outbox(&self) -> std::cell::RefMut<'_, GraphwarEventQueue> {
         assert_eq!(self.self_weak.strong_count(), 0);
-        self.event_queue.borrow_mut().drain_tags()
+        self.event_queue.borrow_mut()
     }
 
     /// 队列长度。
@@ -662,7 +665,9 @@ mod inline_tests {
         m.send_all_info_events();
         assert_eq!(m.outbox_len(), 3);
         // 删一条不发事件
-        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 2 });
+        m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+            entity_id: 2,
+        }));
         assert_eq!(m.outbox_len(), 3, "0x465570 体内零 add_event");
         assert!(m.color_of(2).is_none(), "删掉之后颜色回到池子");
     }

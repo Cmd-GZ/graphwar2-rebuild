@@ -56,7 +56,8 @@ use crate::_scaffold::rng::ChaCha12;
 use crate::graphwar_color_manager::GraphwarColorManager;
 use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_game_state_manager::GraphwarGameStateManager;
 use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
 use crate::graphwar_level_generator::{self, GraphwarLevelGenerator, Obstacle};
@@ -814,11 +815,11 @@ impl CampaignSetup<'_> {
         self.handler.process_events();
         teams.borrow_mut().add_to_team(bot, GraphwarTeam::Team2);
         self.handler.process_events();
-        self.queue.borrow_mut().add_event(QueuedEvent::BotAdded {
+        self.queue.borrow_mut().add_event(GraphwarEvent::BotAdded(ge::BotAddedEvent {
             connection_id: self.connection_id,
             player_id: bot,
             level: config.bot.expect("bot level"),
-        });
+        }));
         self.handler.process_events();
         gsm.borrow_mut()
             .set_player_num_soldiers(bot, config.soldiers);

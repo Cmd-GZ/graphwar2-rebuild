@@ -12,7 +12,6 @@ use gw2_rebuild::graphwar_event_handler::DISPATCH_NAME_TAGS;
 use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_life_manager::LifeState;
 use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
-use gw2_rebuild::graphwar_remote_event_handler::queued_event_to_graphwar_event;
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_target_manager::GraphwarTargetManager;
 use serde_json::{Value, json};
@@ -54,10 +53,7 @@ fn observe(room: &mut Room) -> Rc<RefCell<Vec<Value>>> {
             .data
             .event_handler
             .subscribe_to_payload(name, move |event| {
-                let msg = queued_event_to_graphwar_event(event)
-                    .unwrap()
-                    .serialize()
-                    .unwrap();
+                let msg = event.serialize().unwrap();
                 seen.borrow_mut()
                     .push(serde_json::from_slice(&msg).unwrap());
             }));

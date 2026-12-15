@@ -6,7 +6,8 @@ use std::process::Command;
 use std::rc::{Rc, Weak};
 
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
-use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
+use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::graphwar_level_generator::GraphwarLevelGenerator;
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_obstacle_manager::{GraphwarObstacleData, GraphwarObstacleManager};
@@ -14,29 +15,29 @@ use serde_json::{json, Value};
 
 const ROWS: &str = include_str!("../fixtures/obstacle_manager_truth.jsonl");
 
-fn payload(event: &QueuedEvent) -> Value {
+fn payload(event: &GraphwarEvent) -> Value {
     let tag = event.wire_tag();
     match event {
-        QueuedEvent::TickEvent { current_tick } => json!([tag, current_tick]),
-        QueuedEvent::ClearObstacles => json!([tag]),
-        QueuedEvent::AddObstacle {
+        GraphwarEvent::Tick(ge::TickEvent { current_tick }) => json!([tag, current_tick]),
+        GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {}) => json!([tag]),
+        GraphwarEvent::AddObstacle(ge::AddObstacleEvent {
             pos_x,
             pos_y,
             radius,
-        }
-        | QueuedEvent::DestroyObstacle {
+        })
+        | GraphwarEvent::DestroyObstacle(ge::DestroyObstacleEvent {
             pos_x,
             pos_y,
             radius,
-        } => {
+        }) => {
             json!([tag, pos_x.to_bits(), pos_y.to_bits(), radius.to_bits()])
         }
-        QueuedEvent::QueueDestroyObstacle {
+        GraphwarEvent::QueueDestroyObstacle(ge::QueueDestroyObstacleEvent {
             pos_x,
             pos_y,
             radius,
             tick,
-        } => {
+        }) => {
             json!([
                 tag,
                 pos_x.to_bits(),
@@ -113,9 +114,9 @@ fn linux_grid_pending_buckets_and_event_stream() {
                 );
                 assert!(m.borrow().is_destruction_queued(pos(), radius()));
             }
-            "tick" => queue.borrow_mut().add_event(QueuedEvent::TickEvent {
+            "tick" => queue.borrow_mut().add_event(GraphwarEvent::Tick(ge::TickEvent {
                 current_tick: op[1].as_u64().unwrap() as u32,
-            }),
+            })),
             "query" => assert_eq!(m.borrow().is_obstacle(pos()), row["hit"], "{op}"),
             "generate" => {
                 let mut words = op[2]

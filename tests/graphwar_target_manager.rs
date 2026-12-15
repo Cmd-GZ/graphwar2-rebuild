@@ -19,7 +19,8 @@
 #![allow(dead_code)]
 
 use gw2_rebuild::events;
-use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
+use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -79,7 +80,7 @@ fn register_then_rebroadcast() {
         .drain_entries()
         .into_iter()
         .map(|entry| {
-            let QueuedEvent::TargetInfo { target_id } = entry else {
+            let GraphwarEvent::TargetInfo(ge::TargetInfoEvent { target_id }) = entry else {
                 panic!()
             };
             target_id
@@ -96,15 +97,19 @@ fn removal_needs_tag_14() {
 
     // 判别值不是 14 ⇒ 原版走 `panic!()`（串 `0x19be09` = `explicit panic`，长度 14）。
     assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        mgr.handle_entity_removed_event(&QueuedEvent::TargetInfo { target_id: 7 });
+        mgr.handle_entity_removed_event(&GraphwarEvent::TargetInfo(ge::TargetInfoEvent { target_id: 7 }));
     }))
     .is_err());
     assert!(mgr.contains(7), "判别值不符时不该动表");
 
-    mgr.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 7 });
+    mgr.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+        entity_id: 7,
+    }));
     assert!(!mgr.contains(7));
     // 删不存在的号不报错（`remove_entry` 找不到就不动）。
-    mgr.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 7 });
+    mgr.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+        entity_id: 7,
+    }));
 }
 
 #[test]
@@ -113,7 +118,9 @@ fn removed_target_is_not_rebroadcast() {
     mgr.add_target(1);
     mgr.add_target(2);
     mgr.take_outbox();
-    mgr.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 1 });
+    mgr.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+        entity_id: 1,
+    }));
     mgr.send_all_info_events();
     assert_eq!(mgr.targets().collect::<Vec<_>>(), vec![2]);
     assert_eq!(mgr.take_outbox(), vec![Event::TargetInfo]);

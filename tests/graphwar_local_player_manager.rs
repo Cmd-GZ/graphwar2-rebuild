@@ -16,7 +16,8 @@
 use gw2_rebuild::events;
 use gw2_rebuild::graphwar_computer_player_manager::{ComputerPlayers, NewBot};
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
-use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent as Q};
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
+use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_player_config::GraphwarPlayerConfig;
 use serde_json::{json, Value};
@@ -37,9 +38,9 @@ fn mgr() -> GraphwarLocalPlayerManager {
 }
 
 fn connected(m: &mut GraphwarLocalPlayerManager, connection_id: u32) {
-    m.handle_connected_to_server(&Q::ConnectedToServer { connection_id });
+    m.handle_connected_to_server(&GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent { connection_id }));
     assert!(
-        matches!(m.take_requests().as_slice(), [Q::NewPlayerRequest { connection_id: id }] if *id == connection_id)
+        matches!(m.take_requests().as_slice(), [GraphwarEvent::NewPlayerRequest(ge::NewPlayerRequestEvent { connection_id: id })] if *id == connection_id)
     );
 }
 
@@ -48,35 +49,35 @@ fn info(
     player_id: u32,
     connection_id: u32,
     level: Option<u32>,
-) -> Vec<Q> {
+) -> Vec<GraphwarEvent> {
     m.standalone_player_info(
-        &Q::PlayerInfo {
+        &GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent {
             player_id,
             connection_id,
-        },
+        }),
         || level,
     );
     m.take_requests()
 }
 
-fn payload(e: &Q) -> Value {
+fn payload(e: &GraphwarEvent) -> Value {
     let tag = e.wire_tag();
     match e {
-        Q::NewPlayerRequest { connection_id } => json!([tag, connection_id]),
-        Q::NameRequest { entity_id, name } => json!([tag, entity_id, name]),
-        Q::SkinGraphicsRequest {
+        GraphwarEvent::NewPlayerRequest(ge::NewPlayerRequestEvent { connection_id }) => json!([tag, connection_id]),
+        GraphwarEvent::NameRequest(ge::NameRequestEvent { entity_id, name }) => json!([tag, entity_id, name]),
+        GraphwarEvent::SkinGraphicsRequest(ge::SkinGraphicsRequestEvent {
             entity_id,
             graphics_str,
-        }
-        | Q::FaceGraphicsRequest {
+        })
+        | GraphwarEvent::FaceGraphicsRequest(ge::FaceGraphicsRequestEvent {
             entity_id,
             graphics_str,
-        }
-        | Q::HatGraphicsRequest {
+        })
+        | GraphwarEvent::HatGraphicsRequest(ge::HatGraphicsRequestEvent {
             entity_id,
             graphics_str,
-        } => json!([tag, entity_id, graphics_str]),
-        Q::RankRequest { entity_id, rank } => json!([tag, entity_id, rank]),
+        }) => json!([tag, entity_id, graphics_str]),
+        GraphwarEvent::RankRequest(ge::RankRequestEvent { entity_id, rank }) => json!([tag, entity_id, rank]),
         _ => panic!("unexpected request {e:?}"),
     }
 }
@@ -181,7 +182,7 @@ fn entity_removed_retains() {
     connected(&mut m, 7);
     m.player_ids.extend_from_slice(&[5, 6, 5]);
     for _ in 0..2 {
-        m.handle_entity_removed_event(&Q::EntityRemoved { entity_id: 5 });
+        m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 5 }));
         assert_eq!(m.player_ids, vec![6]);
         assert!(m.take_requests().is_empty());
     }
@@ -292,12 +293,12 @@ fn all_callbacks_match_wrapped_queues_and_first_player_gates() {
             let action: Vec<Option<u32>> = serde_json::from_value(step["action"].clone()).unwrap();
             let key = action[1].unwrap();
             let event = match action[0].unwrap() {
-                7 => Q::ConnectedToServer { connection_id: key },
-                13 => Q::PlayerInfo {
+                7 => GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent { connection_id: key }),
+                13 => GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent {
                     player_id: key,
                     connection_id: action[2].unwrap(),
-                },
-                14 => Q::EntityRemoved { entity_id: key },
+                }),
+                14 => GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: key }),
                 _ => unreachable!(),
             };
             let trace = step["trace"].as_array().unwrap();
@@ -344,7 +345,7 @@ fn normal_callbacks_keep_their_original_borrow_order() {
     let hold = queue.borrow_mut();
     assert!(catch_unwind(AssertUnwindSafe(|| {
         m.borrow_mut()
-            .handle_connected_to_server(&Q::ConnectedToServer { connection_id: 17 });
+            .handle_connected_to_server(&GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent { connection_id: 17 }));
     }))
     .is_err());
     assert_eq!(m.borrow().connection_id, Some(17));
@@ -352,28 +353,28 @@ fn normal_callbacks_keep_their_original_borrow_order() {
     drop(hold);
     queue
         .borrow_mut()
-        .add_event(Q::ConnectedToServer { connection_id: 17 });
+        .add_event(GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent { connection_id: 17 }));
     assert!(handler.process_next_event().unwrap().1);
     assert!(m.borrow().player_ids.is_empty());
     queue.borrow_mut().drain_entries();
 
     let _blocked = bots.borrow_mut();
-    queue.borrow_mut().add_event(Q::PlayerInfo {
+    queue.borrow_mut().add_event(GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent {
         player_id: 8,
         connection_id: 17,
-    });
+    }));
     assert!(catch_unwind(AssertUnwindSafe(|| handler.process_next_event())).is_err());
     assert_eq!(m.borrow().player_ids, vec![8]);
     assert_eq!(queue.borrow().len(), 0);
-    queue.borrow_mut().add_event(Q::PlayerInfo {
+    queue.borrow_mut().add_event(GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent {
         player_id: 9,
         connection_id: 17,
-    });
+    }));
     assert!(handler.process_next_event().unwrap().1);
     assert_eq!(m.borrow().player_ids, vec![8, 9]);
     queue
         .borrow_mut()
-        .add_event(Q::EntityRemoved { entity_id: 8 });
+        .add_event(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 8 }));
     assert!(handler.process_next_event().unwrap().1);
     assert_eq!(m.borrow().player_ids, vec![9]);
 }

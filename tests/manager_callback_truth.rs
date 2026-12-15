@@ -3,7 +3,8 @@
 use gw2_rebuild::graphwar_effect_manager::EffectType;
 use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
-use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
+use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::graphwar_target_manager::GraphwarTargetManager;
 use serde::Deserialize;
 use std::cell::RefCell;
@@ -54,12 +55,12 @@ fn resend_and_removal_preserve_every_defined_event_field() {
                 }
             } else {
                 queue.borrow_mut().add_event(match step.tag {
-                    5 => QueuedEvent::NewConnection {
+                    5 => GraphwarEvent::NewConnection(ge::NewConnectionEvent {
                         connection_id: step.entity,
-                    },
-                    14 => QueuedEvent::EntityRemoved {
+                    }),
+                    14 => GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
                         entity_id: step.entity,
-                    },
+                    }),
                     tag => panic!("unexpected tag {tag}"),
                 });
                 assert!(handler.process_next_event().unwrap().1);
@@ -70,11 +71,11 @@ fn resend_and_removal_preserve_every_defined_event_field() {
                 .drain_entries()
                 .into_iter()
                 .map(|entry| match entry {
-                    QueuedEvent::TargetInfo { target_id } => vec![23, target_id],
-                    QueuedEvent::EntityEffectInfo {
+                    GraphwarEvent::TargetInfo(ge::TargetInfoEvent { target_id }) => vec![23, target_id],
+                    GraphwarEvent::EntityEffectInfo(ge::EntityEffectInfoEvent {
                         entity_id,
                         effect_type,
-                    } => vec![56, entity_id, u32::from(effect_type.code())],
+                    }) => vec![56, entity_id, u32::from(effect_type.code())],
                     other => panic!("unexpected payload {other:?}"),
                 })
                 .collect();

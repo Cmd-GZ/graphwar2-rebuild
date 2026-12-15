@@ -16,7 +16,7 @@
 
 use gw2_rebuild::events;
 
-use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_graphics_manager;
 
 use graphwar_graphics_manager::*;
@@ -149,12 +149,12 @@ fn entity_removed_clears_all_three() {
     g.set_hat_graphics(9, "h".to_owned());
     g.set_skin_graphics(10, "s10".to_owned());
 
-    g.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9 });
+    g.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9 }));
     assert_eq!(g.graphics_of(9), [None, None, None]);
     assert_eq!(g.skins.len(), 1);
-    g.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9 });
+    g.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9 }));
     assert_eq!(g.skins.len(), 1);
-    g.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 10 });
+    g.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 10 }));
     assert!(g.skins.is_empty());
 }
 

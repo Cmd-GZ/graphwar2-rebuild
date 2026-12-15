@@ -1,9 +1,8 @@
 //! Native 0x3dee00 → 0x470eb0 → 0x3c2bc0 → 0x472470, followed through
 //! the real 0x3d3630 subscriber queue. See tools/room_cycle_oracle.py.
 use gw2_rebuild::_scaffold::id_probe::IdProbe;
-use gw2_rebuild::graphwar_event::GraphwarEvent;
 use gw2_rebuild::graphwar_event_handler::DISPATCH_NAME_TAGS;
-use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_game_recorder::{compress_replay, GraphwarGameRecorder};
 use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
@@ -12,7 +11,7 @@ use gw2_rebuild::graphwar_mode_manager::{FunctionMode, GraphwarModeManager};
 use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
 use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use gw2_rebuild::graphwar_remote_event_handler::{
-    queued_event_to_graphwar_event, ModuleContainerClientRemoteHost, ModuleContainerRemoteHost,
+    ModuleContainerClientRemoteHost, ModuleContainerRemoteHost,
 };
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use gw2_rebuild::graphwar_turn_manager::{TurnManager, TurnMode};
@@ -57,8 +56,7 @@ fn prepare(case: &Value) -> Room {
     for &(name, _) in DISPATCH_NAME_TAGS {
         let seen = seen.clone();
         assert!(client.event_handler.subscribe_to_payload(name, move |ev| {
-            let event = queued_event_to_graphwar_event(ev).unwrap();
-            seen.borrow_mut().push(event.serialize().unwrap());
+            seen.borrow_mut().push(ev.serialize().unwrap());
         }));
     }
 
@@ -70,7 +68,7 @@ fn prepare(case: &Value) -> Room {
         client
             .event_queue
             .borrow_mut()
-            .add_event(QueuedEvent::NewConnection { connection_id });
+            .add_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id }));
         client.event_handler.process_events();
         let request = wire(&json!({"NewPlayerRequest": {"connection_id":connection_id}}));
         host.dispatch_graphwar_event(connection_id, request);
@@ -159,7 +157,7 @@ fn run(case: &Value, variants: &[Value]) {
             client
                 .event_queue
                 .borrow_mut()
-                .add_event(QueuedEvent::TickEvent { current_tick });
+                .add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick }));
         } else {
             panic!("unexpected local event {context}");
         }

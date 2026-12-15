@@ -16,7 +16,7 @@
 
 use gw2_rebuild::events;
 
-use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_rank_manager;
 
 use graphwar_rank_manager::*;
@@ -108,7 +108,9 @@ fn entity_removed_drops_one() {
     let mut m = GraphwarRankManager::default();
     m.set_rank(7, Some(3));
     for _ in 0..2 {
-        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 7 });
+        m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+            entity_id: 7,
+        }));
         assert_eq!(m.outbox_len(), 1);
     }
     assert!(m.is_empty());

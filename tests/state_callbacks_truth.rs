@@ -1,12 +1,11 @@
 //! 0x477bc0 and the seven real 0x3d3630 callback paths. See tools/state_callbacks_oracle.py.
 use gw2_rebuild::events::Event;
-use gw2_rebuild::graphwar_event::GraphwarEvent;
 use gw2_rebuild::graphwar_event_handler::{DISPATCH_NAME_TAGS, GraphwarEventHandler};
-use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
+use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
-use gw2_rebuild::graphwar_remote_event_handler::queued_event_to_graphwar_event;
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use gw2_rebuild::graphwar_turn_manager::TurnManager;
@@ -40,9 +39,8 @@ fn snapshot(g: &GraphwarGameStateManager) -> Value {
     })
 }
 
-fn serialized(ev: &QueuedEvent) -> Value {
-    let wire = queued_event_to_graphwar_event(ev).unwrap();
-    serde_json::from_slice(&wire.serialize().unwrap()).unwrap()
+fn serialized(ev: &GraphwarEvent) -> Value {
+    serde_json::from_slice(&ev.serialize().unwrap()).unwrap()
 }
 
 #[test]
@@ -67,36 +65,36 @@ fn initial_state_and_first_notification_for_each_role() {
     assert_eq!(roles, [false, true]);
 }
 
-fn local(value: &Value) -> QueuedEvent {
+fn local(value: &Value) -> GraphwarEvent {
     let event = GraphwarEvent::deserialize(value.to_string().as_bytes()).unwrap();
     match event {
-        GraphwarEvent::Tick(t) => QueuedEvent::TickEvent {
+        GraphwarEvent::Tick(t) => GraphwarEvent::Tick(ge::TickEvent {
             current_tick: t.current_tick as u32,
-        },
-        GraphwarEvent::NewConnection(c) => QueuedEvent::NewConnection {
+        }),
+        GraphwarEvent::NewConnection(c) => GraphwarEvent::NewConnection(ge::NewConnectionEvent {
             connection_id: c.connection_id as u32,
-        },
-        GraphwarEvent::ConnectionRemoved(c) => QueuedEvent::ConnectionRemoved {
+        }),
+        GraphwarEvent::ConnectionRemoved(c) => GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
             connection_id: c.connection_id as u32,
             reason: c.reason,
-        },
-        GraphwarEvent::EntityRemoved(e) => QueuedEvent::EntityRemoved {
+        }),
+        GraphwarEvent::EntityRemoved(e) => GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
             entity_id: e.entity_id as u32,
-        },
-        GraphwarEvent::FunctionPoints(f) => QueuedEvent::FunctionPoints {
+        }),
+        GraphwarEvent::FunctionPoints(f) => GraphwarEvent::FunctionPoints(ge::FunctionPointsEvent {
             owner_id: f.owner_id as u32,
             start_x: f.start_x,
             start_y: f.start_y,
             end_x: f.end_x,
-        },
-        GraphwarEvent::SkinGraphicsInfo(s) => QueuedEvent::SkinGraphicsInfo {
+        }),
+        GraphwarEvent::SkinGraphicsInfo(s) => GraphwarEvent::SkinGraphicsInfo(ge::SkinGraphicsInfoEvent {
             entity_id: s.entity_id as u32,
             graphics_str: s.graphics_str,
-        },
-        GraphwarEvent::ChatMessage(m) => QueuedEvent::ChatMessage {
+        }),
+        GraphwarEvent::ChatMessage(m) => GraphwarEvent::ChatMessage(ge::ChatMessageEvent {
             entity_id: m.entity_id as u32,
             message: m.message,
-        },
+        }),
         _ => panic!("unexpected input {value}"),
     }
 }
@@ -353,7 +351,7 @@ fn spectator_vote_generates_the_native_terrain_and_first_turn_only_when_eligible
         gsm.borrow_mut().set_state(GameState::Setup);
         c.event_queue
             .borrow_mut()
-            .add_event(QueuedEvent::NewConnection { connection_id: 11 });
+            .add_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 11 }));
         modules
             .get_module::<GraphwarPlayerManager>()
             .unwrap()
@@ -369,7 +367,7 @@ fn spectator_vote_generates_the_native_terrain_and_first_turn_only_when_eligible
         }
         c.event_queue
             .borrow_mut()
-            .add_event(QueuedEvent::NewConnection { connection_id: 12 });
+            .add_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 12 }));
         modules
             .get_module::<GraphwarTargetManager>()
             .unwrap()
@@ -424,28 +422,28 @@ fn spectator_vote_generates_the_native_terrain_and_first_turn_only_when_eligible
     assert_eq!(count, 12);
 }
 
-fn slot_payload(event: &QueuedEvent) -> Value {
+fn slot_payload(event: &GraphwarEvent) -> Value {
     match event {
-        QueuedEvent::EffectInfo {
+        GraphwarEvent::EffectInfo(ge::EffectInfoEvent {
             pos_x,
             pos_y,
             start_tick,
             effect_type,
             ..
-        } => json!([44, pos_x, pos_y, start_tick, effect_type.code()]),
-        QueuedEvent::EntityEffectInfo {
+        }) => json!([44, pos_x, pos_y, start_tick, effect_type.code()]),
+        GraphwarEvent::EntityEffectInfo(ge::EntityEffectInfoEvent {
             entity_id,
             effect_type,
-        } => json!([56, entity_id, effect_type.code()]),
-        QueuedEvent::GameStateInfo { game_state } => json!([30, game_state.index()]),
-        QueuedEvent::GameNameInfo { game_name } => json!([29, game_name]),
-        QueuedEvent::ConnectionRemoved {
+        }) => json!([56, entity_id, effect_type.code()]),
+        GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state }) => json!([30, game_state.index()]),
+        GraphwarEvent::GameNameInfo(ge::GameNameInfoEvent { game_name }) => json!([29, game_name]),
+        GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
             connection_id,
             reason: None,
-        } => json!([6, connection_id]),
-        QueuedEvent::EntityRemoved { entity_id } => json!([14, entity_id]),
-        QueuedEvent::FunctionsCalculated => json!([38]),
-        QueuedEvent::ClearBansRequest => json!([73]),
+        }) => json!([6, connection_id]),
+        GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) => json!([14, entity_id]),
+        GraphwarEvent::FunctionsCalculated(ge::FunctionsCalculatedEvent {}) => json!([38]),
+        GraphwarEvent::ClearBansRequest(ge::ClearBansRequestEvent {}) => json!([73]),
         _ => panic!("unexpected slot output {event:?}"),
     }
 }
@@ -509,31 +507,31 @@ fn installed_slots_match_the_ten_image_trace() {
         let text = || args["text"].as_str().unwrap().to_owned();
         let tag = row["tag"].as_u64().unwrap();
         match tag {
-            0 => g.handle_tick(&QueuedEvent::TickEvent {
+            0 => g.handle_tick(&GraphwarEvent::Tick(ge::TickEvent {
                 current_tick: value,
-            }),
-            5 => g.handle_new_connection_event(&QueuedEvent::NewConnection {
+            })),
+            5 => g.handle_new_connection_event(&GraphwarEvent::NewConnection(ge::NewConnectionEvent {
                 connection_id: value,
-            }),
-            6 => g.handle_connection_removed_event(&QueuedEvent::ConnectionRemoved {
+            })),
+            6 => g.handle_connection_removed_event(&GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
                 connection_id: value,
                 reason: None,
-            }),
-            14 => g.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: value }),
-            37 => g.handle_function_points(&QueuedEvent::FunctionPoints {
+            })),
+            14 => g.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: value })),
+            37 => g.handle_function_points(&GraphwarEvent::FunctionPoints(ge::FunctionPointsEvent {
                 owner_id: value,
                 start_x: 0.25,
                 start_y: -1.,
                 end_x: 0.,
-            }),
-            51 => g.handle_graphics_info(&QueuedEvent::SkinGraphicsInfo {
+            })),
+            51 => g.handle_graphics_info(&GraphwarEvent::SkinGraphicsInfo(ge::SkinGraphicsInfoEvent {
                 entity_id: value,
                 graphics_str: text(),
-            }),
-            71 => g.handle_chat_message(&QueuedEvent::ChatMessage {
+            })),
+            71 => g.handle_chat_message(&GraphwarEvent::ChatMessage(ge::ChatMessageEvent {
                 entity_id: value,
                 message: text(),
-            }),
+            })),
             _ => panic!("{line}"),
         }
         let mut events = c.event_queue.borrow_mut().drain_entries();
@@ -566,7 +564,7 @@ fn installed_slots_match_the_ten_image_trace() {
                     let removed: Vec<_> = events
                         .iter()
                         .filter_map(|e| match e {
-                            QueuedEvent::EntityRemoved { entity_id } => Some(*entity_id),
+                            GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) => Some(*entity_id),
                             _ => None,
                         })
                         .collect();
@@ -634,13 +632,13 @@ fn mode_and_turn_announcements_are_independent_for_every_combination() {
     let mut handler = GraphwarEventHandler::with_queue(queue.clone());
     let modes = GraphwarModeManager::new(&mut handler, queue.clone(), Weak::new());
     let turns = TurnManager::new(&mut handler, queue.clone(), Weak::new());
-    let pair = |event: QueuedEvent| {
+    let pair = |event: GraphwarEvent| {
         let tag = event.wire_tag();
         let arg = match event {
-            QueuedEvent::AxisModeInfo { axis_mode } => axis_mode as u8,
-            QueuedEvent::FunctionModeInfo { function_mode } => function_mode as u8,
-            QueuedEvent::TimeModeInfo { time_mode } => time_mode as u8,
-            QueuedEvent::TurnModeInfo { turn_mode } => turn_mode.byte(),
+            GraphwarEvent::AxisModeInfo(ge::AxisModeInfoEvent { axis_mode }) => axis_mode as u8,
+            GraphwarEvent::FunctionModeInfo(ge::FunctionModeInfoEvent { function_mode }) => function_mode as u8,
+            GraphwarEvent::TimeModeInfo(ge::TimeModeInfoEvent { time_mode }) => time_mode as u8,
+            GraphwarEvent::TurnModeInfo(ge::TurnModeInfoEvent { turn_mode }) => turn_mode.byte(),
             _ => panic!("{event:?}"),
         };
         json!([tag, arg])
@@ -690,7 +688,7 @@ fn mode_and_turn_announcements_are_independent_for_every_combination() {
         );
         queue
             .borrow_mut()
-            .add_event(QueuedEvent::NewConnection { connection_id: 42 });
+            .add_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 42 }));
         assert!(handler.process_next_event().unwrap().1);
         let mut replay: Vec<_> = queue
             .borrow_mut()

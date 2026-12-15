@@ -223,7 +223,8 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::weak_caller::WeakCaller;
 
@@ -274,25 +275,25 @@ impl GraphwarNameManager {
     /// 0x51936a 克隆入表，0x5193c5..0x5193e8 将调用者的 String 移进事件。
     pub fn set_name(&mut self, player_id: u32, name: String) {
         self.names.insert(player_id, name.clone());
-        self.event_queue.borrow_mut().add_event(QueuedEvent::NameInfo {
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::NameInfo(ge::NameInfoEvent {
             entity_id: player_id,
             name,
-        });
+        }));
     }
 
     /// 0x518f10 依桶序重播。每条单独借用队列，只为事件克隆一次表内字符串。
     pub fn send_all_info_events(&mut self) {
         for (&entity_id, name) in &self.names {
-            self.event_queue.borrow_mut().add_event(QueuedEvent::NameInfo {
+            self.event_queue.borrow_mut().add_event(GraphwarEvent::NameInfo(ge::NameInfoEvent {
                 entity_id,
                 name: name.clone(),
-            });
+            }));
         }
     }
 
     /// 0x519047 检查 tag 14。删除缺失的键也不发事件。
-    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
-        let QueuedEvent::EntityRemoved { entity_id } = event else {
+    pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!("expected EntityRemoved");
         };
         self.names.remove(entity_id);
@@ -300,8 +301,12 @@ impl GraphwarNameManager {
 
     /// 仅供独立测试取走私有队列。
     pub fn take_outbox(&mut self) -> Vec<Event> {
+        self.local_outbox().drain_tags()
+    }
+
+    pub(crate) fn local_outbox(&self) -> std::cell::RefMut<'_, GraphwarEventQueue> {
         assert_eq!(self.self_weak.strong_count(), 0);
-        self.event_queue.borrow_mut().drain_tags()
+        self.event_queue.borrow_mut()
     }
 
     /// 队列长度。
@@ -342,7 +347,7 @@ mod inline_tests {
         let mut m = GraphwarNameManager::default();
         m.set_name(7, "Ann".into());
         assert_eq!(m.name_of(7), Some("Ann"));
-        let removed = QueuedEvent::EntityRemoved { entity_id: 7 };
+        let removed = GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 7 });
         m.handle_entity_removed_event(&removed);
         m.handle_entity_removed_event(&removed);
         assert_eq!(m.name_of(7), None);
@@ -384,9 +389,11 @@ mod inline_tests {
         m.send_all_info_events();
         assert!(matches!(
             m.event_queue.borrow_mut().get_event(),
-            Some(QueuedEvent::NameInfo { entity_id: 7, name }) if name == "Ann"
+            Some(GraphwarEvent::NameInfo(ge::NameInfoEvent { entity_id: 7, name })) if name == "Ann"
         ));
-        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 7 });
+        m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+            entity_id: 7,
+        }));
         assert_eq!(m.outbox_len(), 0);
     }
 }

@@ -2,7 +2,7 @@
 
 use gw2_rebuild::graphwar_computer_player_manager::ComputerPlayers;
 use gw2_rebuild::graphwar_draw_util::GraphwarDrawUtil;
-use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_game_client::{live_runtime::LiveGameClient, GraphwarGameClient};
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_local_player_manager::GraphwarLocalPlayerManager;
@@ -154,7 +154,7 @@ fn obstacle_callbacks_match_native_order_and_per_frame_uploads() {
         let row: Row = serde_json::from_str(line).unwrap();
         let mut c = row.roster.client();
         let manager = c.module::<GraphwarObstacleManager>();
-        assert_eq!(c.take_plane_events(), [QueuedEvent::ClearObstacles]);
+        assert_eq!(c.take_plane_events(), [GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {})]);
         let mut plane = gp::PlaneIntent::new();
         let ((signal, method), events) = plane.ready_plan();
         assert_eq!(row.hooks[0], method);
@@ -186,10 +186,10 @@ fn obstacle_callbacks_match_native_order_and_per_frame_uploads() {
             }
             c.drain_client_events();
             let received = c.take_plane_events();
-            let tags: Vec<_> = received.iter().map(QueuedEvent::wire_tag).collect();
+            let tags: Vec<_> = received.iter().map(GraphwarEvent::wire_tag).collect();
             assert_eq!(tags, frame.tags, "{case}");
             for event in &received {
-                if matches!(event, QueuedEvent::ClearObstacles) {
+                if matches!(event, GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {})) {
                     gp::reset_partial_updates(rects);
                 } else {
                     rects.push(gp::queued_obstacle_rect(event));

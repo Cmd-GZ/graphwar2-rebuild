@@ -16,7 +16,8 @@
 
 use rand::RngCore;
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_function_evolutionator::{
     GraphwarFunctionEvolutionator, Individual, Params, VarMode,
 };
@@ -314,38 +315,38 @@ pub fn add_computer_player_events(player_id: u32, profile: &BotProfile) -> Vec<B
     ]
 }
 
-impl From<BotEvent> for QueuedEvent {
+impl From<BotEvent> for GraphwarEvent {
     fn from(ev: BotEvent) -> Self {
         match ev {
-            BotEvent::NameRequest { player_id, name } => QueuedEvent::NameRequest {
+            BotEvent::NameRequest { player_id, name } => GraphwarEvent::NameRequest(ge::NameRequestEvent {
                 entity_id: player_id,
                 name: name.to_string(),
-            },
+            }),
             BotEvent::SkinGraphicsRequest {
                 player_id,
                 graphics,
-            } => QueuedEvent::SkinGraphicsRequest {
+            } => GraphwarEvent::SkinGraphicsRequest(ge::SkinGraphicsRequestEvent {
                 entity_id: player_id,
                 graphics_str: graphics.to_string(),
-            },
+            }),
             BotEvent::FaceGraphicsRequest {
                 player_id,
                 graphics,
-            } => QueuedEvent::FaceGraphicsRequest {
+            } => GraphwarEvent::FaceGraphicsRequest(ge::FaceGraphicsRequestEvent {
                 entity_id: player_id,
                 graphics_str: graphics.to_string(),
-            },
+            }),
             BotEvent::HatGraphicsRequest {
                 player_id,
                 graphics,
-            } => QueuedEvent::HatGraphicsRequest {
+            } => GraphwarEvent::HatGraphicsRequest(ge::HatGraphicsRequestEvent {
                 entity_id: player_id,
                 graphics_str: graphics.to_string(),
-            },
-            BotEvent::RankRequest { player_id } => QueuedEvent::RankRequest {
+            }),
+            BotEvent::RankRequest { player_id } => GraphwarEvent::RankRequest(ge::RankRequestEvent {
                 entity_id: player_id,
                 rank: None,
-            },
+            }),
         }
     }
 }
@@ -588,7 +589,7 @@ impl GraphwarComputerPlayerManager {
         handler: &mut GraphwarEventHandler,
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
         container: Weak<RefCell<GraphwarModuleContainer>>,
-        on_turn: impl FnMut(Weak<RefCell<Self>>, &QueuedEvent) + 'static,
+        on_turn: impl FnMut(Weak<RefCell<Self>>, &GraphwarEvent) + 'static,
     ) -> Rc<RefCell<Self>> {
         let manager = Rc::new_cyclic(|weak| {
             RefCell::new(Self {
@@ -605,7 +606,7 @@ impl GraphwarComputerPlayerManager {
     fn subscribe_to_events_event_handler(
         &mut self,
         handler: &mut GraphwarEventHandler,
-        mut on_turn: impl FnMut(Weak<RefCell<Self>>, &QueuedEvent) + 'static,
+        mut on_turn: impl FnMut(Weak<RefCell<Self>>, &GraphwarEvent) + 'static,
     ) {
         let tick = self.self_weak.clone();
         assert!(
@@ -650,7 +651,7 @@ impl GraphwarComputerPlayerManager {
     fn publish_profile(&self, player: u32, profile: BotProfile) {
         let mut queue = self.event_queue.borrow_mut();
         for event in add_computer_player_events(player, &profile) {
-            queue.add_event(QueuedEvent::from(event));
+            queue.add_event(GraphwarEvent::from(event));
         }
     }
 
@@ -659,8 +660,8 @@ impl GraphwarComputerPlayerManager {
     }
 
     /// 0x47a52e 检查 tag 14。0x47a5f8 对每个占用桶比较键，删除后继续扫描。
-    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
-        let QueuedEvent::EntityRemoved { entity_id } = event else {
+    pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
         };
         self.bots.retain(|id, _| id != entity_id);
@@ -687,7 +688,7 @@ impl GraphwarComputerPlayerManager {
     }
 
     /// `0x479520`。其他玩家可以同时运算，同一玩家只有一个接收端。
-    fn handle_turn_info_event(&mut self, event: &QueuedEvent) {
+    fn handle_turn_info_event(&mut self, event: &GraphwarEvent) {
         self.turn_with_worker(event, &mut |job| {
             Some(std::thread::spawn(move || {
                 let mut rng = rand::thread_rng();
@@ -698,13 +699,13 @@ impl GraphwarComputerPlayerManager {
 
     fn turn_with_worker(
         &mut self,
-        event: &QueuedEvent,
+        event: &GraphwarEvent,
         launch: &mut dyn FnMut(ComputerFunctionThread) -> Option<JoinHandle<()>>,
     ) {
-        let QueuedEvent::TurnInfo {
+        let GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
             player_id,
             soldier_id,
-        } = *event
+        }) = *event
         else {
             panic!()
         };
@@ -822,7 +823,7 @@ impl GraphwarComputerPlayerManager {
     }
 
     /// `0x4785f0`。try_recv 返回 Err 时保留任务。成功时第一个体直接决定发送文本。
-    pub fn handle_tick(&mut self, _event: &QueuedEvent) {
+    pub fn handle_tick(&mut self, _event: &GraphwarEvent) {
         for (&player_id, bot) in &mut self.bots {
             let Some(thread) = bot.thread.as_ref() else {
                 continue;
@@ -837,11 +838,15 @@ impl GraphwarComputerPlayerManager {
             bot.remember(soldier, population);
             {
                 let mut queue = self.event_queue.borrow_mut();
-                queue.add_event(QueuedEvent::FunctionUpdateRequest {
-                    player_id,
-                    function,
-                });
-                queue.add_event(QueuedEvent::FunctionFireRequest { player_id });
+                queue.add_event(GraphwarEvent::FunctionUpdateRequest(
+                    ge::FunctionUpdateRequestEvent {
+                        player_id,
+                        function,
+                    },
+                ));
+                queue.add_event(GraphwarEvent::FunctionFireRequest(
+                    ge::FunctionFireRequestEvent { player_id },
+                ));
             }
             if let Some(handle) = bot.thread.take().unwrap().handle.take() {
                 handle.join().unwrap();
@@ -990,9 +995,9 @@ mod tests {
             out.replace(Some(job));
             None
         });
-        bots.turn_with_worker(&QueuedEvent::TurnInfo {
+        bots.turn_with_worker(&GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
             player_id: 7, soldier_id: 11,
-        }, &mut launch);
+        }), &mut launch);
         let job = saved.take().unwrap();
         assert!(Arc::ptr_eq(&job.life, &life.borrow().data));
         assert!(Arc::ptr_eq(&job.teams, &teams.borrow().data));
@@ -1029,7 +1034,7 @@ mod tests {
             None
         }));
         assert_eq!(bots.get(232).unwrap().state(), BOT_STATE_RUNNING);
-        let tick = QueuedEvent::TickEvent { current_tick: 1 };
+        let tick = GraphwarEvent::Tick(ge::TickEvent { current_tick: 1 });
         bots.handle_tick(&tick);
         assert!(!bots.start_turn(turn, |_, _, _, _| unreachable!()));
         result
@@ -1055,7 +1060,7 @@ mod tests {
         let mut bots = ComputerPlayers::default();
         bots.add_with_name_word(NewBot::from_level(7, 4), 0);
         assert_eq!(bots.len(), 1);
-        let removed = QueuedEvent::EntityRemoved { entity_id: 7 };
+        let removed = GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 7 });
         bots.handle_entity_removed_event(&removed);
         assert!(bots.is_empty());
         bots.handle_entity_removed_event(&removed);

@@ -368,7 +368,8 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::weak_caller::WeakCaller;
 
@@ -422,8 +423,12 @@ impl GraphwarGraphicsManager {
 
     /// 仅供独立测试取走私有队列。
     pub fn take_outbox(&mut self) -> Vec<crate::events::Event> {
+        self.local_outbox().drain_tags()
+    }
+
+    pub(crate) fn local_outbox(&self) -> std::cell::RefMut<'_, GraphwarEventQueue> {
         assert_eq!(self.self_weak.strong_count(), 0);
-        self.event_queue.borrow_mut().drain_tags()
+        self.event_queue.borrow_mut()
     }
 
     /// 队列长度。
@@ -435,18 +440,18 @@ impl GraphwarGraphicsManager {
         let mut queue = self.event_queue.borrow_mut();
         let graphics_str = name.to_owned();
         let event = match kind {
-            GraphicsKind::Skin => QueuedEvent::SkinGraphicsInfo {
+            GraphicsKind::Skin => GraphwarEvent::SkinGraphicsInfo(ge::SkinGraphicsInfoEvent {
                 entity_id,
                 graphics_str,
-            },
-            GraphicsKind::Face => QueuedEvent::FaceGraphicsInfo {
+            }),
+            GraphicsKind::Face => GraphwarEvent::FaceGraphicsInfo(ge::FaceGraphicsInfoEvent {
                 entity_id,
                 graphics_str,
-            },
-            GraphicsKind::Hat => QueuedEvent::HatGraphicsInfo {
+            }),
+            GraphicsKind::Hat => GraphwarEvent::HatGraphicsInfo(ge::HatGraphicsInfoEvent {
                 entity_id,
                 graphics_str,
-            },
+            }),
         };
         queue.add_event(event);
     }
@@ -497,8 +502,8 @@ impl GraphwarGraphicsManager {
     }
 
     /// 0x469220。按顺序删三张表，某一张缺项也继续。标签不符在 0x469347 显式 panic。
-    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
-        let QueuedEvent::EntityRemoved { entity_id } = event else {
+    pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
         };
         for kind in GraphicsKind::ALL {
@@ -667,7 +672,9 @@ mod inline_tests {
         );
         // 删一条：三张表各删一次，**一条事件都不发**（0x469220 体内零 add_event）
         let _ = g.take_outbox();
-        g.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 1 });
+        g.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+            entity_id: 1,
+        }));
         assert_eq!(g.outbox_len(), 0);
         assert_eq!(g.graphics_of(1), [None, None, None]);
     }

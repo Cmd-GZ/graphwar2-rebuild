@@ -13,8 +13,7 @@ use gw2_rebuild::graphwar_backend::GraphwarBackend;
 use gw2_rebuild::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
-use gw2_rebuild::graphwar_remote_event_handler::queued_event_to_graphwar_event;
-use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_level_manager::{AxisMode, FunctionMode, TurnMode};
 use gw2_rebuild::graphwar_setup_control::{
     chat_font_size_for_width, is_leader_local_from_players, lock_option_icon_path,
@@ -433,13 +432,15 @@ fn all_four_entry_button_closures_match_oracle_tags_payloads_and_refcell_guards(
 
             let mut pending = queue.borrow_mut();
             assert_eq!(pending.len(), usize::from(c[5] != "-"), "{kind:?} / {line}");
-            if let Some(ev) = pending.pop_entry() {
+            if let Some(ev) = pending.get_event() {
                 assert_eq!((1_u64 << 63) | u64::from(ev.wire_tag()), expected_tag_word);
                 let id = match ev {
-                    QueuedEvent::ChangeTeamRequest { player_id }
-                    | QueuedEvent::RemovePlayerRequest { player_id }
-                    | QueuedEvent::AddSoldierRequest { player_id }
-                    | QueuedEvent::RemoveSoldierRequest { player_id } => player_id,
+                    GraphwarEvent::ChangeTeamRequest(ge::ChangeTeamRequestEvent { player_id })
+                    | GraphwarEvent::RemovePlayerRequest(ge::RemovePlayerRequestEvent { player_id })
+                    | GraphwarEvent::AddSoldierRequest(ge::AddSoldierRequestEvent { player_id })
+                    | GraphwarEvent::RemoveSoldierRequest(ge::RemoveSoldierRequestEvent {
+                        player_id,
+                    }) => player_id,
                     other => panic!("unexpected request {other:?}"),
                 };
                 assert_eq!(id, player_id);
@@ -546,11 +547,13 @@ fn mode_and_lock_button_closures_enforce_unit_payloads_and_refcell_guards() {
         callback("unused");
     }
     for expected in [
-        QueuedEvent::AxisModeChangeRequest, QueuedEvent::FunctionModeChangeRequest,
-        QueuedEvent::TurnModeChangeRequest, QueuedEvent::TimeModeChangeRequest,
-        QueuedEvent::LockRequest { lock: true },
+        GraphwarEvent::AxisModeChangeRequest(ge::AxisModeChangeRequestEvent {}),
+        GraphwarEvent::FunctionModeChangeRequest(ge::FunctionModeChangeRequestEvent {}),
+        GraphwarEvent::TurnModeChangeRequest(ge::TurnModeChangeRequestEvent {}),
+        GraphwarEvent::TimeModeChangeRequest(ge::TimeModeChangeRequestEvent {}),
+        GraphwarEvent::LockRequest(ge::LockRequestEvent { lock: true }),
     ] {
-        assert_eq!(queue.borrow_mut().pop_entry(), Some(expected));
+        assert_eq!(queue.borrow_mut().get_event(), Some(expected));
     }
     assert!(queue.borrow().is_empty());
     for (_, callback) in &mut host.requests {
@@ -1242,7 +1245,7 @@ impl FakeSetupHost {
         self.has_game_client = present;
         self.backend.borrow_mut().client = present.then(|| {
             let client = GraphwarGameClient::new(None, None);
-            let initial = client.event_queue.borrow_mut().pop_entry().unwrap();
+            let initial = client.event_queue.borrow_mut().get_event().unwrap();
             assert_eq!(initial.wire_tag(), 30);
             client
         });
@@ -1261,8 +1264,8 @@ impl FakeSetupHost {
     fn requests_on_wire(&self) -> serde_json::Value {
         let mut result = vec![];
         if let Some(client) = &self.backend.borrow().client {
-            while let Some(event) = client.event_queue.borrow_mut().pop_entry() {
-                let wire = queued_event_to_graphwar_event(&event).unwrap().serialize().unwrap();
+            while let Some(event) = client.event_queue.borrow_mut().get_event() {
+                let wire = event.serialize().unwrap();
                 result.push((event.wire_tag(), String::from_utf8(wire).unwrap()));
             }
         }
@@ -1402,7 +1405,7 @@ fn setup_messages_match_client_tables_cache_and_rich_text_ops() {
                 let next = host.backend.borrow_mut().client.as_mut().unwrap()
                     .event_handler.process_next_event();
                 let Some((event, _)) = next else { break };
-                if let QueuedEvent::ChatMessage { entity_id, message } = event {
+                if let GraphwarEvent::ChatMessage(ge::ChatMessageEvent { entity_id, message }) = event {
                     core.on_chat_message_event(&mut host, Event::ChatMessage, entity_id, message);
                 }
             }

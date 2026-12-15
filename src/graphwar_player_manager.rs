@@ -180,7 +180,8 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::weak_caller::WeakCaller;
 
@@ -245,19 +246,29 @@ impl GraphwarPlayerManager {
     /// `add_player(player_id, connection_id)`：写表 + 发一条 (13)。
     pub fn add_player(&mut self, player_id: u32, connection_id: u32) {
         self.players.insert(player_id, connection_id);
-        self.event_queue.borrow_mut().add_event(QueuedEvent::PlayerInfo { player_id, connection_id });
+        self.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent {
+                player_id,
+                connection_id,
+            }));
     }
 
     /// 0x455160。按表的迭代顺序逐个入队。
     pub fn send_all_info_events(&mut self) {
         for (&player_id, &connection_id) in &self.players {
-            self.event_queue.borrow_mut().add_event(QueuedEvent::PlayerInfo { player_id, connection_id });
+            self.event_queue
+                .borrow_mut()
+                .add_event(GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent {
+                    player_id,
+                    connection_id,
+                }));
         }
     }
 
     /// 0x455250。删除后只有该连接已无人时才入队 6。标签不符在 0x455389 panic。
-    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
-        let QueuedEvent::EntityRemoved { entity_id } = event else {
+    pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
         };
         let Some(connection_id) = self.players.remove(entity_id) else {
@@ -265,17 +276,25 @@ impl GraphwarPlayerManager {
         };
         // 0x455306 收集该连接剩余玩家，0x45530b 检查 Vec 的长度。
         if self.get_players_from_connection(connection_id).is_empty() {
-            self.event_queue.borrow_mut().add_event(QueuedEvent::ConnectionRemoved {
-                connection_id,
-                reason: None,
-            });
+            self.event_queue
+                .borrow_mut()
+                .add_event(GraphwarEvent::ConnectionRemoved(
+                    ge::ConnectionRemovedEvent {
+                        connection_id,
+                        reason: None,
+                    },
+                ));
         }
     }
 
     /// 取走发件箱。
     pub fn take_outbox(&mut self) -> Vec<Event> {
+        self.local_outbox().drain_tags()
+    }
+
+    pub(crate) fn local_outbox(&self) -> std::cell::RefMut<'_, GraphwarEventQueue> {
         assert_eq!(self.self_weak.strong_count(), 0);
-        self.event_queue.borrow_mut().drain_tags()
+        self.event_queue.borrow_mut()
     }
 
     /// 发件箱里有几条。
@@ -336,17 +355,28 @@ mod inline_tests {
         assert_eq!(players, [1, 2]);
         m.take_outbox();
         // 同连接还有一个人 ⇒ 不级联。
-        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 1 });
+        m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+            entity_id: 1,
+        }));
         assert_eq!(m.outbox_len(), 0);
         // 最后一个 ⇒ 级联一条 (6)。
-        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 2 });
-        assert_eq!(m.outbox_len(), 1);
-        assert_eq!(m.event_queue.borrow_mut().pop_entry(), Some(QueuedEvent::ConnectionRemoved {
-            connection_id: 100,
-            reason: None,
+        m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+            entity_id: 2,
         }));
+        assert_eq!(m.outbox_len(), 1);
+        assert_eq!(
+            m.event_queue.borrow_mut().get_event(),
+            Some(GraphwarEvent::ConnectionRemoved(
+                ge::ConnectionRemovedEvent {
+                    connection_id: 100,
+                    reason: None,
+                }
+            ))
+        );
         // 不存在的 id ⇒ 什么也不发。
-        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9 });
+        m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+            entity_id: 9,
+        }));
         assert_eq!(m.outbox_len(), 0);
     }
 
@@ -363,25 +393,25 @@ mod inline_tests {
         assert_eq!(m.borrow().outbox_len(), 0);
         m.borrow_mut().add_player(91, 400);
         q.borrow_mut()
-            .add_event(QueuedEvent::EntityRemoved { entity_id: 91 });
+            .add_event(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 91 }));
         assert_eq!(
-            q.borrow_mut().pop_entry(),
-            Some(QueuedEvent::PlayerInfo {
+            q.borrow_mut().get_event(),
+            Some(GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent {
                 player_id: 91,
                 connection_id: 400
-            })
+            }))
         );
         h.process_next_event().unwrap();
         assert_eq!(
-            q.borrow_mut().pop_entry(),
-            Some(QueuedEvent::ConnectionRemoved {
+            q.borrow_mut().get_event(),
+            Some(GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
                 connection_id: 400,
                 reason: None
-            })
+            }))
         );
         drop(m);
         q.borrow_mut()
-            .add_event(QueuedEvent::NewConnection { connection_id: 15 });
+            .add_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 15 }));
         h.process_events();
         assert!(q.borrow().is_empty());
     }
@@ -397,16 +427,22 @@ mod inline_tests {
         // 同连接还有一个人 ⇒ 删掉一个**不**级联 ⇒ 不发件箱
         m.add_player(2, 100);
         let _ = m.take_outbox();
-        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 1 });
+        m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+            entity_id: 1,
+        }));
         assert_eq!(m.outbox_len(), 0, "不级联就一条都不发");
         // 最后一个 ⇒ 发一条 (6)
-        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 2 });
+        m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+            entity_id: 2,
+        }));
         assert_eq!(m.outbox_len(), 1);
         let events = m.take_outbox();
         assert_eq!(events, vec![Event::ConnectionRemoved]);
         assert_eq!(events[0].wire_tag(), EVENT_CONNECTION_REMOVED);
         // 不存在的 id ⇒ 不发
-        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9 });
+        m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+            entity_id: 9,
+        }));
         assert_eq!(m.outbox_len(), 0);
     }
 
@@ -421,7 +457,12 @@ mod inline_tests {
         assert_eq!(m.outbox_len(), 2);
         let events = m.event_queue.borrow_mut().drain_entries();
         for player_id in 1..=2 {
-            assert!(events.contains(&QueuedEvent::PlayerInfo { player_id, connection_id: 100 }));
+            assert!(
+                events.contains(&GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent {
+                    player_id,
+                    connection_id: 100
+                }))
+            );
         }
         assert_eq!(m.connection_of(1), Some(100), "重播不改表");
     }

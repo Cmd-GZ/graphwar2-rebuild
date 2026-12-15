@@ -174,3 +174,42 @@ fn original_bounds_options_enums_addresses_and_container_forms() {
         }
     }
 }
+
+
+// Linux 0x3d3530 / 0x3d3410. tools/event_queue_oracle.py runs the same
+// corpus through the original queue, including two existing entries.
+#[test]
+fn direct_and_staged_queues_preserve_all_74_wire_bodies() {
+    use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
+
+    let rows: Vec<_> = probes().collect();
+    let decode = |row: &Probe| GraphwarEvent::deserialize(row.event.as_bytes()).unwrap();
+    for buffered in [false, true] {
+        let mut queue = GraphwarEventQueue::new();
+        let prefix = if buffered { &rows[72..] } else { &rows[74..] };
+        for row in prefix {
+            queue.add_event(decode(row));
+        }
+        queue.set_buffering(buffered);
+        for row in &rows {
+            queue.add_event(decode(row));
+        }
+        if buffered {
+            assert_eq!(queue.len(), 2);
+            assert_eq!(queue.staged_len(), 74);
+            for _ in 0..2 {
+                queue.send_buffer();
+                assert_eq!(queue.len(), 76);
+                assert_eq!(queue.staged_len(), 0);
+                assert!(queue.is_buffering());
+            }
+        }
+        assert_eq!(queue.len(), prefix.len() + rows.len());
+        for row in prefix.iter().chain(&rows) {
+            let entry = queue.get_event().unwrap();
+            assert_eq!(entry.wire_tag(), row.tag);
+            assert_eq!(entry.serialize().unwrap(), row.event.as_bytes());
+        }
+        assert!(queue.get_event().is_none());
+    }
+}

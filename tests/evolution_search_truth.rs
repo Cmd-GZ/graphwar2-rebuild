@@ -6,7 +6,8 @@ use gw2_rebuild::graphwar_computer_player_manager::{
     BotParams, ComputerFunctionThread, GraphwarComputerPlayerManager as Bots, NewBot,
 };
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
-use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
+use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::graphwar_function_evolutionator::{
     Evaluation, GraphwarFunctionEvolutionator as AI, Individual, Phase, ScoringContext, VarMode,
 };
@@ -307,10 +308,10 @@ impl Case {
             .data
             .clone();
         drop(m);
-        queue.borrow_mut().add_event(QueuedEvent::TurnInfo {
+        queue.borrow_mut().add_event(GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
             player_id: 7,
             soldier_id: 101,
-        });
+        }));
         handler.process_events();
         let mut job = capture.take().expect("TurnInfo should enqueue a job");
         // The mask is captured at spawn. Managers are copied later, at worker entry.
@@ -356,7 +357,7 @@ impl Case {
         if let Some(id) = delivery.remove {
             queue
                 .borrow_mut()
-                .add_event(QueuedEvent::EntityRemoved { entity_id: id });
+                .add_event(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: id }));
             handler.process_events();
         }
         // Only normal samples tee the outgoing vector. Removal samples use the
@@ -405,11 +406,13 @@ impl Case {
             let sink = posted.clone();
             assert!(handler.subscribe_to_payload(event, move |req| {
                 sink.borrow_mut().push(match req {
-                    QueuedEvent::FunctionUpdateRequest {
+                    GraphwarEvent::FunctionUpdateRequest(ge::FunctionUpdateRequestEvent {
                         player_id,
                         function,
-                    } => json!([34, player_id, function]),
-                    QueuedEvent::FunctionFireRequest { player_id } => json!([32, player_id]),
+                    }) => json!([34, player_id, function]),
+                    GraphwarEvent::FunctionFireRequest(ge::FunctionFireRequestEvent {
+                        player_id,
+                    }) => json!([32, player_id]),
                     _ => unreachable!(),
                 });
             }));
@@ -417,7 +420,7 @@ impl Case {
         for tick in [1, 2] {
             queue
                 .borrow_mut()
-                .add_event(QueuedEvent::TickEvent { current_tick: tick });
+                .add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick: tick }));
             handler.process_events();
             assert_eq!(
                 json!(*posted.borrow()),

@@ -205,7 +205,8 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::weak_caller::WeakCaller;
 
@@ -260,25 +261,25 @@ impl GraphwarRankManager {
         } else {
             self.ranks.remove(&player_id);
         }
-        self.event_queue.borrow_mut().add_event(QueuedEvent::RankInfo {
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::RankInfo(ge::RankInfoEvent {
             entity_id: player_id,
             rank,
-        });
+        }));
     }
 
     /// 0x454d80。新连接收到的 67 全是 Some，按原表桶序逐项发布。
     pub fn send_all_info_events(&mut self) {
         for (&entity_id, &rank) in &self.ranks {
-            self.event_queue.borrow_mut().add_event(QueuedEvent::RankInfo {
+            self.event_queue.borrow_mut().add_event(GraphwarEvent::RankInfo(ge::RankInfoEvent {
                 entity_id,
                 rank: Some(rank),
-            });
+            }));
         }
     }
 
     /// 0x454e80。实体移除只删表，不发送撤销。标签不符在 0x454ee0 显式 panic。
-    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
-        let QueuedEvent::EntityRemoved { entity_id } = event else {
+    pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
         };
         self.ranks.remove(entity_id);
@@ -329,10 +330,22 @@ mod inline_tests {
     fn set_then_remove() {
         let mut m = GraphwarRankManager::default();
         m.set_rank(7, Some(3));
-        assert_eq!(m.event_queue.borrow_mut().pop_entry(), Some(QueuedEvent::RankInfo { entity_id: 7, rank: Some(3) }));
+        assert_eq!(
+            m.event_queue.borrow_mut().get_event(),
+            Some(GraphwarEvent::RankInfo(ge::RankInfoEvent {
+                entity_id: 7,
+                rank: Some(3)
+            }))
+        );
         assert_eq!(m.rank_of(7), Some(3));
         m.set_rank(7, None);
-        assert_eq!(m.event_queue.borrow_mut().pop_entry(), Some(QueuedEvent::RankInfo { entity_id: 7, rank: None }));
+        assert_eq!(
+            m.event_queue.borrow_mut().get_event(),
+            Some(GraphwarEvent::RankInfo(ge::RankInfoEvent {
+                entity_id: 7,
+                rank: None
+            }))
+        );
         assert_eq!(m.rank_of(7), None);
     }
 
@@ -360,9 +373,11 @@ mod inline_tests {
         m.send_all_info_events();
         assert_eq!(
             m.event_queue.borrow_mut().drain_entries(),
-            vec![QueuedEvent::RankInfo { entity_id: 7, rank: Some(3) }]
+            vec![GraphwarEvent::RankInfo(ge::RankInfoEvent { entity_id: 7, rank: Some(3) })]
         );
-        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 7 });
+        m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+            entity_id: 7,
+        }));
         assert!(
             m.outbox_len() == 0,
             "删一条不发事件（0x454e80 无 add_event）"

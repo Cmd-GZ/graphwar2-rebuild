@@ -9,12 +9,13 @@
 use std::collections::BTreeMap;
 
 use gw2_rebuild::events::Event;
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_color_manager::GraphwarColor;
 use gw2_rebuild::graphwar_effect_manager::EffectType;
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use gw2_rebuild::graphwar_remote_event_handler::{
     parse_axis_mode, parse_effect_type, parse_function_mode, parse_game_state, parse_team,
-    parse_time_mode, parse_turn_mode, GraphwarRemoteEventHandler, QueuedRemoteEvent,
+    parse_time_mode, parse_turn_mode, GraphwarRemoteEventHandler,
     ServerRemoteEvent, ServerRemoteHost, EXPLICIT_SERVER_TAGS, FUNCTION_POINTS_STEP,
 };
 use gw2_rebuild::graphwar_team_manager::GraphwarTeam;
@@ -391,29 +392,30 @@ impl RecorderHost {
 }
 
 impl ServerRemoteHost for RecorderHost {
-    fn push_event(&mut self, event: QueuedRemoteEvent) {
+    fn push_event(&mut self, event: GraphwarEvent) {
         match event {
-            QueuedRemoteEvent::ConnectedToServer { connection_id } => {
+            GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent { connection_id }) => {
                 self.direct_queue.push((
                     7,
                     "ConnectedToServer".into(),
                     json!({ "u32_0": connection_id }),
                 ));
             }
-            QueuedRemoteEvent::EntityRemoved { entity_id } => {
+            GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) => {
                 self.direct_queue.push((
                     14,
                     "EntityRemoved".into(),
                     json!({ "u32_0": entity_id }),
                 ));
             }
-            QueuedRemoteEvent::ChatMessage { entity_id, message } => {
+            GraphwarEvent::ChatMessage(ge::ChatMessageEvent { entity_id, message }) => {
                 self.direct_queue.push((
                     71,
                     "ChatMessage".into(),
                     json!({ "entity_id": entity_id, "message": message }),
                 ));
             }
+            other => panic!("unexpected directly queued event {other:?}"),
         }
     }
 
@@ -909,7 +911,7 @@ fn function_points_uses_real_shot_calculator_and_directional_clip() {
         saved: Option<(u32, Vec<(f64, f64)>)>,
     }
     impl ServerRemoteHost for RealCalcHost {
-        fn push_event(&mut self, _: QueuedRemoteEvent) {}
+        fn push_event(&mut self, _: GraphwarEvent) {}
         fn log_connection_removed(&mut self, _: Option<&str>) {}
         fn log_unhandled_event(&mut self, _: Event) {}
         fn tick_handler_get_current_tick(&mut self) -> u32 { 0 }

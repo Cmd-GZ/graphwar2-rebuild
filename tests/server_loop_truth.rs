@@ -11,7 +11,6 @@ use gw2_rebuild::graphwar_game_server::{
 };
 use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
-use gw2_rebuild::graphwar_remote_event_handler::queued_event_to_graphwar_event;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use serde_json::{json, Value};
 use server_io::Listener;
@@ -45,8 +44,7 @@ impl Clock {
         for &(name, _) in DISPATCH_NAME_TAGS {
             let events = self.events.clone();
             assert!(data.event_handler.subscribe_to_payload(name, move |e| {
-                let v = queued_event_to_graphwar_event(e).unwrap();
-                events.borrow_mut().push(serde_json::to_value(v).unwrap());
+                events.borrow_mut().push(serde_json::to_value(e).unwrap());
             }));
         }
         self.ids.take();

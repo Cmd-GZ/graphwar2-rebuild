@@ -2,7 +2,6 @@
 //! 0x475f50. The AArch64 fire path checks the same pending IDs up to 0x4a7160.
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
-use gw2_rebuild::graphwar_remote_event_handler::queued_event_to_graphwar_event;
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_turn_manager::{TurnManager, TurnMode};
 use gw2_rebuild::turnstate::GameState;
@@ -94,8 +93,7 @@ fn compare(
         .drain_entries()
         .iter()
         .map(|e| {
-            let event = queued_event_to_graphwar_event(e).unwrap();
-            serde_json::from_slice(&event.serialize().unwrap()).unwrap()
+            serde_json::from_slice(&e.serialize().unwrap()).unwrap()
         })
         .collect();
     // Only the order between simultaneous players depends on RandomState.

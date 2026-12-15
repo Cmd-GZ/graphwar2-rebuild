@@ -533,11 +533,11 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::game::GraphwarGameStateManager;
-use crate::graphwar_event::{ConnectionRemovedEvent, GraphwarEvent};
-use crate::graphwar_remote_event_handler::{queued_event_to_graphwar_event, ModuleContainerRemoteHost};
+use crate::graphwar_event::{self as ge, ConnectionRemovedEvent, GraphwarEvent};
+use crate::graphwar_remote_event_handler::ModuleContainerRemoteHost;
 use crate::weak_caller::WeakCaller;
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead, ReadError};
 use crate::turnstate::GameState;
@@ -768,11 +768,10 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     /// `GraphwarClientConnectionHandler::forward_event` —— **x86 `0x459690`**
     /// （FDE `0x459690..0x459834`，`0x1a4` 字节；唯一 Location `255:67`）。
     ///
-    fn forward_event(&mut self, event: &QueuedEvent) {
+    fn forward_event(&mut self, event: &GraphwarEvent) {
         let mut guard = self.stream.lock().unwrap(); // 255:67
         let Some(buffer) = guard.as_mut() else { return };
-        let event = queued_event_to_graphwar_event(event).expect("forwarded request");
-        if buffer.write_event(&event).is_err() {
+        if buffer.write_event(event).is_err() {
             if let Some(connection_id) = self.connection_id {
                 self.dispatch(Self::connection_removed(connection_id)); // 0x459735
             }
@@ -810,8 +809,8 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     /// 45996c …lea rdi @0x1c0ee1 'explicit panic', esi=0xe, Location 249:18, ud2
     /// ```
     ///
-    pub fn handle_connected_to_server(&mut self, event: &QueuedEvent) {
-        let QueuedEvent::ConnectedToServer { connection_id } = *event else {
+    pub fn handle_connected_to_server(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent { connection_id }) = *event else {
             panic!("explicit panic"); // 249:18
         };
         self.connection_id = Some(connection_id); // 0x459962 / 0x459968
@@ -860,7 +859,7 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
                     self.join_thread();
                     self.event_queue
                         .borrow_mut()
-                        .add_event(QueuedEvent::NewConnectionRequest);
+                        .add_event(GraphwarEvent::make_new_connection_request_event());
                 }
                 ConnectionState::Failed => {
                     self.latched = true;
@@ -1022,13 +1021,13 @@ mod function_bodies_tests {
     fn handle_connected_to_server_writes_two_u32_on_tag7_only() {
         let tx: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
         let mut h = handler(&tx, false, ConnectionState::Connecting, 0);
-        h.handle_connected_to_server(&QueuedEvent::ConnectedToServer {
+        h.handle_connected_to_server(&GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent {
             connection_id: 0x1234,
-        });
+        }));
         assert_eq!(h.connection_id, Some(0x1234));
         // 证据：边界审计的 `Location` 行 249 是 `panic!`，所以非 7 一定 panic
         assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            h.handle_connected_to_server(&QueuedEvent::TickRequest);
+            h.handle_connected_to_server(&GraphwarEvent::TickRequest(ge::TickRequestEvent {}));
         }))
         .is_err());
         // 失败那次不许改字段（panic 在写之前：0x45995d 跳走）
@@ -1073,6 +1072,51 @@ mod function_bodies_tests {
         assert_eq!(*state.lock().unwrap(), ConnectionState::Connected);
         assert!(stream.lock().unwrap().is_some());
         CONNECT_OK.store(false, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn shared_queue_forwards_original_bodies_with_both_version_strings() {
+        // tools/event_queue_oracle.py pumps these 26 events through 0x3d3630.
+        // The last two reach the pump but have no forwarding subscription.
+        let tags = [
+            1, 4, 8, 9, 11, 12, 16, 17, 18, 19, 20, 21, 22, 31, 32, 34, 38, 50, 52, 54, 59, 66,
+            68, 70, 72, 73,
+        ];
+        let rows: Vec<serde_json::Value> = include_str!("../fixtures/event_layout_truth.jsonl")
+            .lines()
+            .map(|row| serde_json::from_str(row).unwrap())
+            .collect();
+        for buffered in [false, true] {
+            let tx = Arc::new(Mutex::new(Vec::new()));
+            let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+            let mut handler = GraphwarEventHandler::with_queue(queue.clone());
+            let conn = GraphwarClientConnectionHandler::<FakeSock>::new(
+                &mut handler, queue.clone(), Weak::new(), addr(),
+            );
+            *conn.borrow().stream.lock().unwrap() = Some(sock_with_tx(&tx, false));
+            queue.borrow_mut().set_buffering(buffered);
+
+            let mut expected = Vec::new();
+            for tag in tags {
+                let raw = rows[tag]["event"].as_str().unwrap().as_bytes();
+                let event = GraphwarEvent::deserialize(raw).unwrap();
+                assert_eq!(usize::from(event.wire_tag()), tag);
+                assert_eq!(event.is_client_request(), tag < 72);
+                queue.borrow_mut().add_event(event);
+                if tag < 72 {
+                    expected.extend((raw.len() as u16).to_be_bytes());
+                    expected.extend(raw);
+                }
+            }
+            if buffered {
+                assert!(handler.process_events().is_empty());
+                assert!(tx.lock().unwrap().is_empty());
+                queue.borrow_mut().send_buffer();
+            }
+            assert_eq!(handler.process_events().len(), 24);
+            assert!(queue.borrow().is_empty());
+            assert_eq!(*tx.lock().unwrap(), expected);
+        }
     }
 
     /// `0x4592eb cmp dword [rdi],1` 决定要不要发事件；`0x45944c` 无条件写 0；
@@ -1122,7 +1166,7 @@ mod function_bodies_tests {
                     if e.connection_id == 7 && e.reason.is_none()));
                 assert!(!traced.replace(true));
             });
-            probe.during(|| h.forward_event(&QueuedEvent::TickRequest));
+            probe.during(|| h.forward_event(&GraphwarEvent::TickRequest(ge::TickRequestEvent {})));
             assert_eq!(seen.get(), removed);
         }
         assert_eq!(
@@ -1214,8 +1258,10 @@ mod function_bodies_tests {
         h.tick();
         let mut q = h.event_queue.borrow_mut();
         for expected in [1, 2] {
-            assert!(matches!(q.pop_entry(), Some(QueuedEvent::ConnectedToServer { connection_id }) if connection_id == expected));
+            assert!(
+                matches!(q.get_event(), Some(GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent { connection_id })) if connection_id == expected)
+            );
         }
-        assert!(q.pop_entry().is_none());
+        assert!(q.get_event().is_none());
     }
 }

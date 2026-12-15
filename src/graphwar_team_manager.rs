@@ -105,7 +105,8 @@ use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
 
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::weak_caller::WeakCaller;
 
@@ -301,10 +302,10 @@ impl GraphwarTeamManager {
     fn emit_team(&self, entity_id: u32, team: GraphwarTeam) {
         self.event_queue
             .borrow_mut()
-            .add_event(QueuedEvent::TeamInfo {
+            .add_event(GraphwarEvent::TeamInfo(ge::TeamInfoEvent {
                 entity_id,
                 team,
-            });
+            }));
     }
 
     /// 仅供探针的私有队列，不能在接入事件泵后抽走其他管理器的事件。
@@ -332,7 +333,9 @@ impl GraphwarTeamManager {
     pub fn remove_from_team(&mut self, entity_id: u32) {
         let mut data = self.data.lock().unwrap();
         if data.teams.remove(&entity_id).is_some() {
-            self.event_queue.borrow_mut().add_event(QueuedEvent::RemoveTeam { entity_id });
+            self.event_queue
+                .borrow_mut()
+                .add_event(GraphwarEvent::RemoveTeam(ge::RemoveTeamEvent { entity_id }));
         }
     }
 
@@ -342,7 +345,7 @@ impl GraphwarTeamManager {
     }
 
     /// 0x3c1fa0 经 WeakCaller::call 转交事件。0x3c1cf0 本身不读取载荷。
-    pub fn send_all_info_events(&mut self, _event: &QueuedEvent) {
+    pub fn send_all_info_events(&mut self, _event: &GraphwarEvent) {
         let data = self.data.lock().unwrap();
         for (&entity_id, &team) in &data.teams {
             self.emit_team(entity_id, team);
@@ -350,8 +353,8 @@ impl GraphwarTeamManager {
     }
 
     /// Linux `0x3c1f40` 要求 tag 14，再调用 `0x3c1980`。
-    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
-        let QueuedEvent::EntityRemoved { entity_id } = event else {
+    pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
         };
         self.remove_from_team(*entity_id);
@@ -449,13 +452,21 @@ mod tests {
     fn add_and_remove_broadcast_shapes() {
         let mut table = GraphwarTeamManager::default();
         table.add_to_team(7, GraphwarTeam::Team1);
-        assert_eq!(table.event_queue.borrow_mut().pop_entry(), Some(QueuedEvent::TeamInfo {
-            entity_id: 7,
-            team: GraphwarTeam::Team1,
-        }));
+        assert_eq!(
+            table.event_queue.borrow_mut().get_event(),
+            Some(GraphwarEvent::TeamInfo(ge::TeamInfoEvent {
+                entity_id: 7,
+                team: GraphwarTeam::Team1,
+            }))
+        );
         assert_eq!(table.get_team(7), Some(GraphwarTeam::Team1));
         table.remove_from_team(7);
-        assert_eq!(table.event_queue.borrow_mut().pop_entry(), Some(QueuedEvent::RemoveTeam { entity_id: 7 }));
+        assert_eq!(
+            table.event_queue.borrow_mut().get_event(),
+            Some(GraphwarEvent::RemoveTeam(ge::RemoveTeamEvent {
+                entity_id: 7
+            }))
+        );
         assert_eq!(table.get_team(7), None);
         table.remove_from_team(7);
         assert!(table.take_outbox().is_empty());
@@ -466,8 +477,12 @@ mod tests {
     fn entity_removed_drops_the_team_row() {
         let mut table = GraphwarTeamManager::default();
         table.add_to_team(3, GraphwarTeam::Team2);
-        table.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 3 });
-        table.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 3 });
+        table.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+            entity_id: 3,
+        }));
+        table.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+            entity_id: 3,
+        }));
         assert_eq!(table.take_outbox(), [24, 25]);
         assert_eq!(
             MISSING_TEAM_BYTE, 2,
@@ -504,7 +519,9 @@ mod tests {
         table.add_to_team(1, GraphwarTeam::Team1);
         table.add_to_team(2, GraphwarTeam::Team2);
         table.take_outbox();
-        table.send_all_info_events(&QueuedEvent::NewConnection { connection_id: 1 });
+        table.send_all_info_events(&GraphwarEvent::NewConnection(ge::NewConnectionEvent {
+            connection_id: 1,
+        }));
         assert_eq!(table.take_outbox(), [24, 24]);
         assert_eq!(TeamEvent::RemoveTeam { player_id: 0 }.payload_len(), 4);
         assert_eq!(TAG_TEAM_INFO & 0xff, EVENT_TEAM_INFO as u64);
@@ -550,7 +567,9 @@ mod tests {
         table.add_to_team(1, GraphwarTeam::Team1);
         table.add_to_team(2, GraphwarTeam::Team2);
         let _ = table.take_outbox();
-        table.send_all_info_events(&QueuedEvent::NewConnection { connection_id: 1 });
+        table.send_all_info_events(&GraphwarEvent::NewConnection(ge::NewConnectionEvent {
+            connection_id: 1,
+        }));
         assert_eq!(table.event_queue.borrow().len(), 2);
         assert_eq!(table.take_outbox(), [u16::from(EVENT_TEAM_INFO); 2]);
         // 重播不改表

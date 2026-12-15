@@ -21,7 +21,8 @@ use std::sync::{Arc, Mutex};
 
 use crate::events::Event;
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::weak_caller::WeakCaller;
 
 /// Linux `0x4547f9 / 0x45484e / 0x45489f` 依次登记三个不同的回调。
@@ -191,7 +192,7 @@ impl GraphwarLifeManager {
         self.set(entity_id, alive, death_tick);
         self.event_queue
             .borrow_mut()
-            .add_event(QueuedEvent::LifeInfo { entity_id, alive });
+            .add_event(GraphwarEvent::LifeInfo(ge::LifeInfoEvent { entity_id, alive }));
     }
 
     /// 只追加 pending[death_tick] 并发 LifeQueuedDeath；不提前写 alive 或实际记录。
@@ -203,10 +204,10 @@ impl GraphwarLifeManager {
             .push(soldier_id);
         self.event_queue
             .borrow_mut()
-            .add_event(QueuedEvent::LifeQueuedDeath {
+            .add_event(GraphwarEvent::LifeQueuedDeath(ge::LifeQueuedDeathEvent {
                 entity_id: soldier_id,
                 tick: death_tick,
-            });
+            }));
     }
 
     /// Windows RVA 0x11b575：只移除本 TickEvent 的精确 bucket。
@@ -236,8 +237,8 @@ impl GraphwarLifeManager {
     }
 
     /// Linux `0x454420`。0x4544fe 解锁后遍历所有桶，空桶等对应 Tick 再回收。
-    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
-        let QueuedEvent::EntityRemoved { entity_id } = event else {
+    pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
         };
         {
@@ -251,8 +252,8 @@ impl GraphwarLifeManager {
     }
 
     /// Linux `0x454020` 只取本次 tick 的桶，按原追加顺序逐条提交。
-    pub fn handle_tick_event(&mut self, event: &QueuedEvent) {
-        let QueuedEvent::TickEvent { current_tick } = event else {
+    pub fn handle_tick_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::Tick(ge::TickEvent { current_tick }) = event else {
             panic!()
         };
         self.handle_tick(*current_tick);
@@ -264,17 +265,21 @@ impl GraphwarLifeManager {
         for (&entity_id, &alive) in &data.alive {
             self.event_queue
                 .borrow_mut()
-                .add_event(QueuedEvent::LifeInfo {
+                .add_event(GraphwarEvent::LifeInfo(ge::LifeInfoEvent {
                     entity_id,
                     alive,
-                });
+                }));
         }
     }
 
     /// 仅供未挂接事件泵的独立对局与探针，不能抽空其他模块共用的队列。
     pub fn take_outbox(&mut self) -> Vec<Event> {
+        self.local_outbox().drain_tags()
+    }
+
+    pub(crate) fn local_outbox(&self) -> std::cell::RefMut<'_, GraphwarEventQueue> {
         assert_eq!(self.self_weak.strong_count(), 0);
-        self.event_queue.borrow_mut().drain_tags()
+        self.event_queue.borrow_mut()
     }
 }
 
@@ -491,8 +496,8 @@ mod wiring_tests {
     fn wrong_tags_are_rejected() {
         let mut life = LifeState::default();
         life.set_alive(9, true, None);
-        let removed = QueuedEvent::EntityRemoved { entity_id: 9 };
-        let tick = QueuedEvent::TickEvent { current_tick: 9 };
+        let removed = GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9 });
+        let tick = GraphwarEvent::Tick(ge::TickEvent { current_tick: 9 });
         use std::panic::{catch_unwind, AssertUnwindSafe};
         assert!(catch_unwind(AssertUnwindSafe(|| life.handle_tick_event(&removed))).is_err());
         assert!(

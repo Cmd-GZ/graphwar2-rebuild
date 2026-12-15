@@ -126,6 +126,7 @@
 //! * `tear.mp3` / `humm_2` / `humm_b` / `shepard_2` 依旧没有任何引用（`docs/111` §5.2 的负结果仍成立）。
 
 /// `res://sounds/explosion.mp3`（`.rodata` 里无 NUL，长度 26）。
+use crate::graphwar_event as ge;
 pub const SFX_EXPLOSION: &str = "res://sounds/explosion.mp3";
 /// `res://sounds/squash.mp3`（长度 23）。
 pub const SFX_SQUASH: &str = "res://sounds/squash.mp3";
@@ -609,20 +610,23 @@ impl<P: 'static, R: AudioOutput<P> + 'static> GraphwarAudioControl<P, R> {
         });
     }
 
-    fn dispatch_effect_info(&mut self, event: &crate::graphwar_event_queue::QueuedEvent) {
-        let crate::graphwar_event_queue::QueuedEvent::EffectInfo {
+    fn dispatch_effect_info(&mut self, event: &crate::graphwar_event::GraphwarEvent) {
+        let crate::graphwar_event::GraphwarEvent::EffectInfo(ge::EffectInfoEvent {
             effect_type,
             start_tick,
             ..
-        } = event
+        }) = event
         else {
             panic!()
         };
         self.effect_info_event(effect_type.code(), *start_tick);
     }
 
-    fn on_game_state(&mut self, event: &crate::graphwar_event_queue::QueuedEvent) {
-        let crate::graphwar_event_queue::QueuedEvent::GameStateInfo { game_state } = event else {
+    fn on_game_state(&mut self, event: &crate::graphwar_event::GraphwarEvent) {
+        let crate::graphwar_event::GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent {
+            game_state,
+        }) = event
+        else {
             panic!()
         };
         self.game_state_event(game_state.index());

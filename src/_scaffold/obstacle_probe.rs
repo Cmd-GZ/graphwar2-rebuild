@@ -6,7 +6,8 @@ use std::rc::{Rc, Weak};
 
 use crate::events::Event;
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
 
 pub struct ObstacleTable {
@@ -91,13 +92,15 @@ impl ObstacleTable {
         let queue = self.manager.borrow().event_queue.clone();
         queue
             .borrow_mut()
-            .add_event(QueuedEvent::TickEvent { current_tick: tick });
+            .add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick: tick }));
         let mut seen_tick = false;
         let mut points = Vec::new();
         while let Some((entry, _)) = self.handler.process_next_event() {
             match entry {
-                QueuedEvent::TickEvent { .. } => seen_tick = true,
-                QueuedEvent::DestroyObstacle { pos_x, pos_y, .. } if seen_tick => {
+                GraphwarEvent::Tick(_) => seen_tick = true,
+                GraphwarEvent::DestroyObstacle(ge::DestroyObstacleEvent {
+                    pos_x, pos_y, ..
+                }) if seen_tick => {
                     points.push((pos_x, pos_y));
                 }
                 _ => {}

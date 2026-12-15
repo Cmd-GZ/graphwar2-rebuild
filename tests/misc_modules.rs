@@ -462,7 +462,7 @@ mod mode_manager_tests {
 
     #[test]
     fn setters_update_then_publish() {
-        use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+        use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
         let mut m = GraphwarModeManager::default();
         m.set_axis_mode(AxisMode::EveryUnit);
         m.set_function_mode(FunctionMode::DiffEqFunction);
@@ -471,31 +471,40 @@ mod mode_manager_tests {
         assert_eq!(m.function_mode, FunctionMode::DiffEqFunction);
         assert_eq!(m.time_mode, TimeMode::Timer3m);
         assert_eq!(m.event_queue.borrow_mut().drain_entries(), [
-            QueuedEvent::AxisModeInfo { axis_mode: m.axis_mode },
-            QueuedEvent::FunctionModeInfo { function_mode: m.function_mode },
-            QueuedEvent::TimeModeInfo { time_mode: m.time_mode },
+            GraphwarEvent::AxisModeInfo(ge::AxisModeInfoEvent { axis_mode: m.axis_mode }),
+            GraphwarEvent::FunctionModeInfo(ge::FunctionModeInfoEvent { function_mode: m.function_mode }),
+            GraphwarEvent::TimeModeInfo(ge::TimeModeInfoEvent { time_mode: m.time_mode }),
         ]);
     }
 
     #[test]
     fn send_all_info_events_is_three_and_in_order() {
-        use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+        use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
         let mut m = GraphwarModeManager::with_modes(
             AxisMode::OnlyMain, FunctionMode::NormalFunction, TimeMode::Timer2m,
         );
         m.send_all_info_events();
-        assert_eq!(m.event_queue.borrow_mut().drain_entries(), [
-            QueuedEvent::AxisModeInfo { axis_mode: AxisMode::OnlyMain },
-            QueuedEvent::FunctionModeInfo { function_mode: FunctionMode::NormalFunction },
-            QueuedEvent::TimeModeInfo { time_mode: TimeMode::Timer2m },
-        ]);
+        assert_eq!(
+            m.event_queue.borrow_mut().drain_entries(),
+            [
+                GraphwarEvent::AxisModeInfo(ge::AxisModeInfoEvent {
+                    axis_mode: AxisMode::OnlyMain
+                }),
+                GraphwarEvent::FunctionModeInfo(ge::FunctionModeInfoEvent {
+                    function_mode: FunctionMode::NormalFunction
+                }),
+                GraphwarEvent::TimeModeInfo(ge::TimeModeInfoEvent {
+                    time_mode: TimeMode::Timer2m
+                }),
+            ]
+        );
     }
 }
 
 // ===========================================================================
 // §33.3 event_queue
 // ===========================================================================
-/// 纯 tag 探针验证 FIFO。Linux `add_event`（0x3d3530）及 `send_buffer`（0x3d3410）
+/// 完整事件入队后检查判别值的 FIFO 顺序。Linux `add_event`（0x3d3530）及 `send_buffer`（0x3d3410）
 /// 的完整载荷与暂存语义由 `tools/function_manager_oracle.py` 独立复核。
 mod event_queue_tests {
     use super::events::Event;
@@ -505,8 +514,9 @@ mod event_queue_tests {
     fn add_then_drain_is_fifo() {
         let mut q = GraphwarEventQueue::new();
         assert!(q.is_empty());
-        q.add_event(Event::TickEvent);
-        q.add_event(Event::TickRequest);
+        use gw2_rebuild::graphwar_event::{GraphwarEvent, TickEvent, TickRequestEvent};
+        q.add_event(GraphwarEvent::Tick(TickEvent { current_tick: 1 }));
+        q.add_event(GraphwarEvent::TickRequest(TickRequestEvent {}));
         assert_eq!(q.len(), 2);
         let batch = q.drain_tags();
         assert_eq!(batch, vec![Event::TickEvent, Event::TickRequest]);

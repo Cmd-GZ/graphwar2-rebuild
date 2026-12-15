@@ -8,9 +8,7 @@ use gw2_rebuild::_scaffold::id_probe::IdProbe;
 use gw2_rebuild::graphwar_graphics_manager::GraphwarGraphicsManager;
 use gw2_rebuild::graphwar_id_maker::GraphwarIdMaker;
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
-use gw2_rebuild::graphwar_remote_event_handler::{
-    ModuleContainerClientRemoteHost, queued_event_to_graphwar_event,
-};
+use gw2_rebuild::graphwar_remote_event_handler::ModuleContainerClientRemoteHost;
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_target_manager::GraphwarTargetManager;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, TeamTable};
@@ -108,8 +106,7 @@ fn process_counter_and_linux_creation_sequence() {
                 .iter()
                 .take(if start { 2 } else { usize::MAX })
                 .map(|entry| {
-                    let wire = queued_event_to_graphwar_event(entry).unwrap();
-                    serde_json::from_slice(&wire.serialize().unwrap()).unwrap()
+                    serde_json::from_slice(&entry.serialize().unwrap()).unwrap()
                 })
                 .collect();
             let mut expected = row["stream"].as_array().unwrap().clone();

@@ -26,6 +26,7 @@ use gw2_rebuild::function_drawer::{
 };
 use gw2_rebuild::graphwar_color_manager::{GraphwarColor, GraphwarColorManager};
 use gw2_rebuild::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
+use gw2_rebuild::graphwar_event as ge;
 use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::graphwar_function_input::{
     self, format_offset_label, gui_input_key_action, FunctionInputCore,
@@ -1344,7 +1345,9 @@ fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
     // 移除实体 301：4 个子节点（3 sprite + 1 name label）必须被 queue_free
     let freed_before = host.freed.len();
     pos_mgr.borrow_mut().handle_entity_removed_event(
-        &gw2_rebuild::graphwar_event_queue::QueuedEvent::EntityRemoved { entity_id: 301 },
+        &gw2_rebuild::graphwar_event::GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+            entity_id: 301,
+        }),
     );
     let pctx_rem = EntityProcessContext {
         size: EntVec2::new(1000.0, 600.0),

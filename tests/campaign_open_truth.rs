@@ -10,13 +10,12 @@ mod campaign;
 use campaign::{number, rows, Room};
 use gw2_rebuild::graphwar_effect_manager::EffectType;
 use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
-use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+use gw2_rebuild::graphwar_event::GraphwarEvent;
 use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_level_manager::{SETUPS, LEVELS};
 use gw2_rebuild::graphwar_life_manager::LifeState;
 use gw2_rebuild::graphwar_mode_manager::{GraphwarModeManager, TimeMode};
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
-use gw2_rebuild::graphwar_remote_event_handler::queued_event_to_graphwar_event;
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_target_manager::GraphwarTargetManager;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, TeamTable};
@@ -92,11 +91,8 @@ fn check_room(room: &Room, row: &Value, index: usize) -> HashMap<u32, u32> {
     map
 }
 
-fn payload(entry: &QueuedEvent, map: &HashMap<u32, u32>) -> Value {
-    let bytes = queued_event_to_graphwar_event(entry)
-        .unwrap()
-        .serialize()
-        .unwrap();
+fn payload(entry: &GraphwarEvent, map: &HashMap<u32, u32>) -> Value {
+    let bytes = entry.serialize().unwrap();
     let mut v: Value = serde_json::from_slice(&bytes).unwrap();
     for (tag, key) in [
         ("PosInfo", "entity_id"),

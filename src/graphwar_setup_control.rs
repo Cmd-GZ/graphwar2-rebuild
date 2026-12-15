@@ -2875,6 +2875,7 @@ mod node_class {
 //! 3. **`SetupAction::SilentNoOp` 是原版**：没对手时 Start **什么都不做、也不提示**
 //!    （`docs/16` §2.1.5 观测）。本类的 `start()` 就返回 `false` 且**不**发信号。
 
+use crate::graphwar_event::{self as ge, GraphwarEvent};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -3170,9 +3171,9 @@ impl GraphwarSetupControl {
     /// Linux 0x4d2600。原版在后端派发时复制消息，第一次未读才改两个图标。
     pub(super) fn on_chat_message_event(
         &mut self,
-        event: &crate::graphwar_event_queue::QueuedEvent,
+        event: &crate::graphwar_event::GraphwarEvent,
     ) {
-        let crate::graphwar_event_queue::QueuedEvent::ChatMessage { entity_id, message } = event
+        let GraphwarEvent::ChatMessage(ge::ChatMessageEvent { entity_id, message }) = event
         else {
             panic!()
         };
@@ -3189,9 +3190,9 @@ impl GraphwarSetupControl {
     /// Linux 0x4d2f70。检查变体，只有收到 Setup 才标记 IP 待刷新。
     pub(super) fn on_game_state_info_event(
         &mut self,
-        event: &crate::graphwar_event_queue::QueuedEvent,
+        event: &crate::graphwar_event::GraphwarEvent,
     ) {
-        let crate::graphwar_event_queue::QueuedEvent::GameStateInfo { game_state } = event else {
+        let GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state }) = event else {
             panic!()
         };
         self.core
@@ -3507,7 +3508,7 @@ pub mod godot_host {
     };
     use crate::graphwar_player_config::GraphwarPlayerConfig;
     use crate::graphwar_rank_manager::GraphwarRankManager;
-    use crate::graphwar_event_queue::QueuedEvent;
+    use crate::graphwar_event::{self as ge, GraphwarEvent};
     use crate::graphwar_remote_event_handler::INITIAL_PLAYER_SOLDIERS;
     use crate::graphwar_texture_loader::{
         load_texture_resource, GodotTextureLoader, DEFAULT_ASSETS_ROOT, FACES, HATS, SKINS,
@@ -4380,16 +4381,18 @@ pub mod godot_host {
                 }
             };
             let mut local_mgr = GraphwarLocalPlayerManager::standalone(profile.clone());
-            local_mgr.handle_connected_to_server(&QueuedEvent::ConnectedToServer { connection_id: 1 });
+            local_mgr.handle_connected_to_server(&GraphwarEvent::ConnectedToServer(
+                ge::ConnectedToServerEvent { connection_id: 1 },
+            ));
             let mut rank_mgr = GraphwarRankManager::default();
             let pid = 1u32;
             local_mgr.standalone_player_info(
-                &QueuedEvent::PlayerInfo { player_id: pid, connection_id: 1 },
+                &GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent { player_id: pid, connection_id: 1 }),
                 LiveCampaignControl::get_current_level_from_disk,
             );
             let mut rank_reqs: u64 = 0;
             for req in local_mgr.take_requests() {
-                if let QueuedEvent::RankRequest { entity_id, rank } = req {
+                if let GraphwarEvent::RankRequest(ge::RankRequestEvent { entity_id, rank }) = req {
                     rank_reqs += 1;
                     rank_mgr.set_rank(entity_id, rank);
                 }

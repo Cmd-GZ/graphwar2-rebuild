@@ -2,7 +2,8 @@
 
 use gw2_rebuild::events;
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
-use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
+use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::graphwar_name_manager::*;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -77,8 +78,8 @@ fn name_changes_and_callbacks_match_both_clients() {
             }
             op => {
                 let event = match op {
-                    "remove" => QueuedEvent::EntityRemoved { entity_id: id() },
-                    "replay" => QueuedEvent::NewConnection { connection_id: 88 },
+                    "remove" => GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: id() }),
+                    "replay" => GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 88 }),
                     _ => panic!("unknown operation {op}"),
                 };
                 queue.borrow_mut().add_event(event);
@@ -94,7 +95,7 @@ fn name_changes_and_callbacks_match_both_clients() {
             .collect();
         let mut queued = Vec::new();
         for event in queue.borrow_mut().drain_entries() {
-            let QueuedEvent::NameInfo { entity_id, name } = event else {
+            let GraphwarEvent::NameInfo(ge::NameInfoEvent { entity_id, name }) = event else {
                 panic!("step {i} emitted an unexpected event");
             };
             if let Some(original) = moved {
@@ -120,8 +121,9 @@ fn name_changes_and_callbacks_match_both_clients() {
 #[test]
 #[should_panic(expected = "expected EntityRemoved")]
 fn remove_checks_the_variant() {
-    GraphwarNameManager::default()
-        .handle_entity_removed_event(&QueuedEvent::NewConnection { connection_id: 0 });
+    GraphwarNameManager::default().handle_entity_removed_event(&GraphwarEvent::NewConnection(
+        ge::NewConnectionEvent { connection_id: 0 },
+    ));
 }
 
 /// **名字的权威源是本模块，不是 `graphics_manager` 那三张表。**

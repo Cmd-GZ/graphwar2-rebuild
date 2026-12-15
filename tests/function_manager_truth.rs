@@ -6,7 +6,8 @@ use std::rc::Rc;
 
 use gw2_rebuild::function_history_recorder::{FunctionHistoryRecorder, SUBSCRIPTION_NAME};
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
-use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
+use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
 use gw2_rebuild::graphwar_remote_event_handler::assemble_remote_modules;
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
@@ -16,24 +17,24 @@ use serde_json::{json, Value};
 
 const TRACE: &str = include_str!("../fixtures/function_manager_truth.jsonl");
 
-fn event_fields(event: &QueuedEvent) -> Value {
+fn event_fields(event: &GraphwarEvent) -> Value {
     match event {
-        QueuedEvent::FunctionInfo {
+        GraphwarEvent::FunctionInfo(ge::FunctionInfoEvent {
             owner_id,
             function,
             corrected_function,
-        } => json!([35, owner_id, function, corrected_function]),
-        QueuedEvent::FunctionPoints {
+        }) => json!([35, owner_id, function, corrected_function]),
+        GraphwarEvent::FunctionPoints(ge::FunctionPointsEvent {
             owner_id,
             start_x,
             start_y,
             end_x,
-        } => json!([37, owner_id, start_x, start_y, end_x]),
-        QueuedEvent::FunctionActive {
+        }) => json!([37, owner_id, start_x, start_y, end_x]),
+        GraphwarEvent::FunctionActive(ge::FunctionActiveEvent {
             owner_id,
             active_tick,
-        } => json!([36, owner_id, active_tick]),
-        QueuedEvent::FunctionFire { soldier_id } => json!([33, soldier_id]),
+        }) => json!([36, owner_id, active_tick]),
+        GraphwarEvent::FunctionFire(ge::FunctionFireEvent { soldier_id }) => json!([33, soldier_id]),
         _ => panic!("unexpected event {event:?}"),
     }
 }
@@ -160,7 +161,7 @@ fn linux_function_manager_and_history_trace() {
             }
             "fire" => queue
                 .borrow_mut()
-                .add_payload_event(QueuedEvent::FunctionFire { soldier_id: sid }),
+                .add_event(GraphwarEvent::FunctionFire(ge::FunctionFireEvent { soldier_id: sid })),
             "sample" => {
                 let tick = u32_arg(2);
                 let mut visible = fm.get_active_functions_on_tick(tick);

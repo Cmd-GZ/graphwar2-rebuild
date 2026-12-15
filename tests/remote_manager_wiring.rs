@@ -13,8 +13,7 @@ use gw2_rebuild::graphwar_computer_player_manager::{
 };
 use gw2_rebuild::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
 use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
-use gw2_rebuild::graphwar_event::GraphwarEvent;
-use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
 use gw2_rebuild::graphwar_graphics_manager::{GraphwarGraphicsManager, GraphicsKind};
 use gw2_rebuild::graphwar_life_manager::LifeState;
@@ -28,7 +27,6 @@ use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
 use gw2_rebuild::graphwar_rank_manager::GraphwarRankManager;
 use gw2_rebuild::graphwar_remote_event_handler::{
     EXPLICIT_SERVER_TAGS, GraphwarRemoteEventHandler, ModuleContainerRemoteHost, ServerRemoteEvent,
-    queued_event_to_graphwar_event,
 };
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_target_manager::GraphwarTargetManager;
@@ -57,10 +55,15 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
     // 1) tag 5 NewConnection -> remaps to tag 7 ConnectedToServer on GraphwarEventQueue
     dispatch(&mut host, ServerRemoteEvent::NewConnection { connection_id: 228 }, &mut covered);
     let ev_conn = host.event_queue().borrow_mut().get_event();
-    assert_eq!(ev_conn, Some(QueuedEvent::ConnectedToServer { connection_id: 228 }));
+    assert_eq!(
+        ev_conn,
+        Some(GraphwarEvent::ConnectedToServer(
+            ge::ConnectedToServerEvent { connection_id: 228 }
+        ))
+    );
     // Also verify lossless conversion to full wire GraphwarEvent
     assert!(matches!(
-        queued_event_to_graphwar_event(ev_conn.as_ref().unwrap()),
+        ev_conn,
         Some(GraphwarEvent::ConnectedToServer(e)) if e.connection_id == 228
     ));
 
@@ -83,11 +86,11 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
     }
     assert!(host.game_state_manager().borrow().lock);
     assert_eq!(
-        host.event_queue().borrow_mut().drain_payload_events(),
+        host.event_queue().borrow_mut().drain_entries(),
         vec![
-            QueuedEvent::GameNameInfo { game_name: "gw2-live".into() },
-            QueuedEvent::GameStateInfo { game_state: GameState::Setup },
-            QueuedEvent::LockInfo { lock: true },
+            GraphwarEvent::GameNameInfo(ge::GameNameInfoEvent { game_name: "gw2-live".into() }),
+            GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state: GameState::Setup }),
+            GraphwarEvent::LockInfo(ge::LockInfoEvent { lock: true }),
         ]
     );
 
@@ -117,25 +120,25 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
         assert_eq!(data.params.per_slot_individuals, 5);
         assert_eq!(data.params.limit, 15);
     }
-    let bot_events = host.event_queue().borrow_mut().drain_payload_events();
+    let bot_events = host.event_queue().borrow_mut().drain_entries();
     assert_eq!(bot_events.len(), 5);
     assert_eq!(
         bot_events[0],
-        QueuedEvent::NameRequest {
+        GraphwarEvent::NameRequest(ge::NameRequestEvent {
             entity_id: 232,
             name: BOT_NAMES[4].into(),
-        }
+        })
     );
     assert_eq!(
         bot_events[1],
-        QueuedEvent::SkinGraphicsRequest {
+        GraphwarEvent::SkinGraphicsRequest(ge::SkinGraphicsRequestEvent {
             entity_id: 232,
             graphics_str: "bot_3".into(),
-        }
+        })
     );
     assert_eq!(
         bot_events[4],
-        QueuedEvent::RankRequest { entity_id: 232, rank: None }
+        GraphwarEvent::RankRequest(ge::RankRequestEvent { entity_id: 232, rank: None })
     );
 
     // 5) tag 13 PlayerInfo + tag 15 SoldierInfo + tag 23 TargetInfo + tag 24 TeamInfo + tag 25 RemoveTeam
@@ -178,7 +181,7 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
     }
     let _ = host.event_queue().borrow_mut().drain_entries();
 
-    // 6) tag 26 PosInfo -> GraphwarPlanePosManager + upgraded full-payload QueuedEvent::PosInfo
+    // 6) tag 26 PosInfo -> GraphwarPlanePosManager + queued GraphwarEvent::PosInfo
     dispatch(
         &mut host,
         ServerRemoteEvent::PosInfo { entity_id: 230, pos_x: -5.25, pos_y: -2.5, radius: 0.5 },
@@ -188,23 +191,23 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
         let pos = container.borrow().get_module::<GraphwarPlanePosManager>().unwrap();
         assert_eq!(pos.borrow().get_position(230), Some([-5.25, -2.5, 0.5].into()));
     }
-    let pos_events = host.event_queue().borrow_mut().drain_payload_events();
+    let pos_events = host.event_queue().borrow_mut().drain_entries();
     assert_eq!(
         pos_events,
-        vec![QueuedEvent::PosInfo {
+        vec![GraphwarEvent::PosInfo(ge::PosInfoEvent {
             entity_id: 230,
             pos_x: -5.25,
             pos_y: -2.5,
             radius: 0.5,
-        }]
+        })]
     );
     assert!(
         host.event_queue().borrow().is_empty(),
-        "no orphan TagOnly(PosInfo) may remain in GraphwarEventQueue"
+        "exactly one PosInfo per update"
     );
     assert!(matches!(
-        queued_event_to_graphwar_event(&pos_events[0]),
-        Some(GraphwarEvent::PosInfo(e))
+        &pos_events[0],
+        GraphwarEvent::PosInfo(e)
             if e.entity_id == 230 && e.pos_x == -5.25 && e.pos_y == -2.5 && e.radius == 0.5
     ));
 
@@ -285,8 +288,8 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
     dispatch(&mut host, ServerRemoteEvent::FunctionFire { soldier_id: 230 }, &mut covered);
     assert_eq!(host.game_state_manager().borrow().pending_fire, vec![231]);
     assert_eq!(
-        host.event_queue().borrow_mut().drain_payload_events(),
-        vec![QueuedEvent::FunctionFire { soldier_id: 230 }]
+        host.event_queue().borrow_mut().drain_entries(),
+        vec![GraphwarEvent::FunctionFire(ge::FunctionFireEvent { soldier_id: 230 })]
     );
 
     dispatch(
@@ -327,26 +330,26 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
         assert_eq!(fm.get_active_functions_on_tick_no_fade(1211), vec![230]);
         assert_eq!(fm.get_function_fade_on_tick(230, 1211), 1.0);
     }
-    let fn_events = host.event_queue().borrow_mut().drain_payload_events();
+    let fn_events = host.event_queue().borrow_mut().drain_entries();
     assert_eq!(fn_events.len(), 3);
     assert_eq!(
         fn_events[0],
-        QueuedEvent::FunctionInfo {
+        GraphwarEvent::FunctionInfo(ge::FunctionInfoEvent {
             owner_id: 230,
             function: "0".into(),
             corrected_function: Some("0".into()),
-        }
+        })
     );
     assert!(matches!(
         fn_events[1],
-        QueuedEvent::FunctionPoints { owner_id: 230, .. }
+        GraphwarEvent::FunctionPoints(ge::FunctionPointsEvent { owner_id: 230, .. })
     ));
     assert_eq!(
         fn_events[2],
-        QueuedEvent::FunctionActive {
+        GraphwarEvent::FunctionActive(ge::FunctionActiveEvent {
             owner_id: 230,
             active_tick: 1210,
-        }
+        })
     );
 
     // 10) tag 39 ClearObstacles, tag 40 AddObstacle, tag 41 DestroyObstacle, tag 42 QueueDestroyObstacle
@@ -442,10 +445,10 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
         assert_eq!(gsm.borrow().turn_count_u32(), 3);
     }
     assert_eq!(
-        host.event_queue().borrow_mut().drain_payload_events(),
+        host.event_queue().borrow_mut().drain_entries(),
         vec![
-            QueuedEvent::TurnLimitInfo { turn_limit: Some(10) },
-            QueuedEvent::TurnCountInfo { turn_count: 3 },
+            GraphwarEvent::TurnLimitInfo(ge::TurnLimitInfoEvent { turn_limit: Some(10) }),
+            GraphwarEvent::TurnCountInfo(ge::TurnCountInfoEvent { turn_count: 3 }),
         ]
     );
 
@@ -481,13 +484,13 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
         &mut covered,
     );
     assert_eq!(
-        host.event_queue().borrow_mut().drain_payload_events(),
+        host.event_queue().borrow_mut().drain_entries(),
         vec![
-            QueuedEvent::EntityRemoved { entity_id: 235 },
-            QueuedEvent::ChatMessage {
+            GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 235 }),
+            GraphwarEvent::ChatMessage(ge::ChatMessageEvent {
                 entity_id: 229,
                 message: "-skip".into(),
-            },
+            }),
         ]
     );
     // EntityRemoved is NOT fanned out directly inside handle_server_remote_event
@@ -772,14 +775,14 @@ fn wire_json_round_trip_and_all_33_unhandled_tags() {
         333
     );
     assert_eq!(
-        host.event_queue().borrow_mut().drain_payload_events(),
+        host.event_queue().borrow_mut().drain_entries(),
         vec![
-            QueuedEvent::ConnectedToServer { connection_id: 42 },
-            QueuedEvent::GameStateInfo { game_state: GameState::Setup },
-            QueuedEvent::ChatMessage {
+            GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent { connection_id: 42 }),
+            GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state: GameState::Setup }),
+            GraphwarEvent::ChatMessage(ge::ChatMessageEvent {
                 entity_id: 42,
                 message: "hello".into(),
-            },
+            }),
         ]
     );
 

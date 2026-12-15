@@ -1400,7 +1400,7 @@ mod tests {
 
     #[test]
     fn replacing_a_match_isolates_callbacks_and_queued_payloads_even_if_old_handles_survive() {
-        use crate::graphwar_event_queue::QueuedEvent;
+        use crate::graphwar_event::{self as ge, GraphwarEvent};
         use std::rc::Rc;
 
         let bus = fresh_bus();
@@ -1464,13 +1464,13 @@ mod tests {
         wiring
             .session_queue()
             .borrow_mut()
-            .add_event(QueuedEvent::ConnectedToServer { connection_id: 98 });
+            .add_event(GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent { connection_id: 98 }));
         wiring.tick_handler().unwrap().borrow_mut().tick();
         let events = wiring.pump_session();
         assert_eq!(
             events
                 .iter()
-                .filter(|e| matches!(e, QueuedEvent::TickRequest))
+                .filter(|e| matches!(e, GraphwarEvent::TickRequest(ge::TickRequestEvent {})))
                 .count(),
             1
         );
@@ -1485,7 +1485,7 @@ mod tests {
 
     #[test]
     fn demo_wire_dispatch_uses_the_client_sampling_and_obstacle_guards() {
-        use crate::graphwar_event_queue::QueuedEvent;
+        use crate::graphwar_event::{self as ge, GraphwarEvent};
         use crate::graphwar_remote_event_handler::{dispatch, WireEvent::*};
 
         let bus = fresh_bus();
@@ -1533,12 +1533,12 @@ mod tests {
         let events = queue.borrow_mut().drain_entries();
         assert!(events
             .iter()
-            .any(|e| matches!(e, QueuedEvent::FunctionFire { soldier_id: 75 })));
+            .any(|e| matches!(e, GraphwarEvent::FunctionFire(ge::FunctionFireEvent { soldier_id: 75 }))));
         assert!(events
             .iter()
-            .any(|e| matches!(e, QueuedEvent::FunctionPoints {
+            .any(|e| matches!(e, GraphwarEvent::FunctionPoints(ge::FunctionPointsEvent {
             owner_id: 75, start_x: -1.0, start_y: 0.0, end_x
-        } if *end_x == samples.last().unwrap().0)));
+        }) if *end_x == samples.last().unwrap().0)));
         drop(f);
 
         dispatch(&AddObstacle {
@@ -1563,12 +1563,12 @@ mod tests {
             wiring
                 .session_queue()
                 .borrow_mut()
-                .add_event(QueuedEvent::TickEvent { current_tick });
+                .add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick }));
             let events = wiring.pump_session();
             assert_eq!(
                 events
                     .iter()
-                    .any(|e| matches!(e, QueuedEvent::DestroyObstacle { .. })),
+                    .any(|e| matches!(e, GraphwarEvent::DestroyObstacle(_))),
                 current_tick == 2
             );
             assert_eq!(

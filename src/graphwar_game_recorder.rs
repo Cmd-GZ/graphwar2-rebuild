@@ -73,8 +73,6 @@ use std::rc::{Rc, Weak};
 use std::io::Write;
 use crate::_scaffold::replay_store::{GameFiles, ReplayStorage};
 pub use crate::graphwar_event::GraphwarEvent;
-use crate::graphwar_event_queue::QueuedEvent;
-use crate::graphwar_remote_event_handler::queued_event_to_graphwar_event;
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::weak_caller::WeakCaller;
 use crate::graphwar_event_handler::GraphwarEventHandler;
@@ -232,7 +230,7 @@ impl GraphwarGameRecorder {
         event_handler: &mut GraphwarEventHandler,
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
         module_container: Weak<RefCell<GraphwarModuleContainer>>,
-        record: impl Fn(Weak<RefCell<Self>>, &QueuedEvent) + Clone + 'static,
+        record: impl Fn(Weak<RefCell<Self>>, &GraphwarEvent) + Clone + 'static,
     ) -> Rc<RefCell<Self>> {
         let this = Rc::new_cyclic(|weak| {
             RefCell::new(Self {
@@ -250,7 +248,7 @@ impl GraphwarGameRecorder {
     fn subscribe_to_events(
         &mut self,
         handler: &mut GraphwarEventHandler,
-        record: impl Fn(Weak<RefCell<Self>>, &QueuedEvent) + Clone + 'static,
+        record: impl Fn(Weak<RefCell<Self>>, &GraphwarEvent) + Clone + 'static,
     ) {
         for name in SUBSCRIPTIONS {
             let weak = self.self_weak.clone();
@@ -259,17 +257,12 @@ impl GraphwarGameRecorder {
         }
     }
 
-    fn record_received(&mut self, event: &QueuedEvent, storage: &impl ReplayStorage) {
-        // 仅离线测试投递无正文的标签。
-        if matches!(event, QueuedEvent::TagOnly(_)) {
-            return;
-        }
+    fn record_received(&mut self, event: &GraphwarEvent, storage: &impl ReplayStorage) {
         // 0x3d500e..0x3d5038。升级成功后才读第 1 槽的时钟。
         let clock = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.module_container)
             .expect("recorder requires GraphwarTickHandler");
         let tick = clock.borrow().current_tick;
-        let owned = queued_event_to_graphwar_event(event).expect("typed event");
-        self.record_with_storage(tick, owned, storage);
+        self.record_with_storage(tick, event.clone(), storage);
     }
 
     /// Standalone buffer for inspecting a decoded event sequence.
@@ -453,11 +446,11 @@ mod layout_pins {
         assert_eq!(handler.subscribers().len(), SUBSCRIPTIONS.len());
     }
 
-    fn turn() -> QueuedEvent {
-        QueuedEvent::TurnInfo {
+    fn turn() -> GraphwarEvent {
+        GraphwarEvent::TurnInfo(crate::graphwar_event::TurnInfoEvent {
             player_id: 3,
             soldier_id: 7,
-        }
+        })
     }
 
     #[test]

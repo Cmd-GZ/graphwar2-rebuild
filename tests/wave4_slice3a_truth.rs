@@ -7,6 +7,7 @@
 //! 4. 已退役 `_scaffold` 桥接类（`net_events_class` / `flow_clock_class`）对应核心规则回归；
 //! 5. 仿制 GDScript 与闲置脚手架退役不变量。
 
+use gw2_rebuild::graphwar_event as ge;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -357,7 +358,7 @@ fn connection_id_and_bot_worker_belong_to_the_target_peer() {
 }
 
 fn multiplayer_terrain(seed: Option<[u8; 32]>) -> [Vec<[u64; 3]>; 2] {
-    use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+    use gw2_rebuild::graphwar_event::GraphwarEvent;
 
     let mut server = start_server(ServerThreadConfig {
         seed,
@@ -397,8 +398,8 @@ fn multiplayer_terrain(seed: Option<[u8; 32]>) -> [Vec<[u64; 3]>; 2] {
             for (client, terrain) in cs.iter().zip(&mut received) {
                 for e in client.take_plane_events() {
                     match e {
-                        QueuedEvent::ClearObstacles => terrain.clear(),
-                        QueuedEvent::AddObstacle { pos_x, pos_y, radius } => {
+                        GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {}) => terrain.clear(),
+                        GraphwarEvent::AddObstacle(ge::AddObstacleEvent { pos_x, pos_y, radius }) => {
                             terrain.push([pos_x.to_bits(), pos_y.to_bits(), radius.to_bits()]);
                         }
                         _ => {}
@@ -608,7 +609,6 @@ fn replay_tick_consumes_the_queued_radius_once() {
     use gw2_rebuild::graphwar_event::{
         AddObstacleEvent, DestroyObstacleEvent, GraphwarEvent, QueueDestroyObstacleEvent,
     };
-    use gw2_rebuild::graphwar_event_queue::QueuedEvent;
     use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
 
     let mut client = LiveGameClient::from_replay(Vec::new(), None, test_profile("Viewer"));
@@ -625,8 +625,8 @@ fn replay_tick_consumes_the_queued_radius_once() {
     }));
     client.drain_client_events();
     assert_eq!(client.take_plane_events(), [
-        QueuedEvent::ClearObstacles,
-        QueuedEvent::AddObstacle { pos_x: 0.0, pos_y: 0.0, radius: 2.0 },
+        GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {}),
+        GraphwarEvent::AddObstacle(ge::AddObstacleEvent { pos_x: 0.0, pos_y: 0.0, radius: 2.0 }),
     ]);
     assert_eq!(client.replay_advance_ticks(1), 1);
     assert!(manager.borrow().is_obstacle([0.75, 0.0]));
@@ -636,7 +636,7 @@ fn replay_tick_consumes_the_queued_radius_once() {
     assert!(manager.borrow().is_obstacle([1.0, 0.0]));
     assert!(manager.borrow().pending_destroy.is_empty());
     assert_eq!(client.take_plane_events(), [
-        QueuedEvent::DestroyObstacle { pos_x: 0.0, pos_y: 0.0, radius: 0.875 },
+        GraphwarEvent::DestroyObstacle(ge::DestroyObstacleEvent { pos_x: 0.0, pos_y: 0.0, radius: 0.875 }),
     ]);
 }
 

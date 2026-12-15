@@ -10,7 +10,6 @@ use gw2_rebuild::effect_drawer::runtime::EffectRuntime;
 use gw2_rebuild::graphwar_backend::GraphwarBackend;
 use gw2_rebuild::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
 use gw2_rebuild::graphwar_event::{EffectInfoEvent, GraphwarEvent};
-use gw2_rebuild::graphwar_event_queue::QueuedEvent;
 use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
 use gw2_rebuild::graphwar_remote_event_handler::ModuleContainerRemoteHost;
 use gw2_rebuild::graphwar_replay_player::NoInjectTarget;
@@ -166,13 +165,13 @@ fn linux_backend_callbacks_cache_expiry_and_all_particles() {
                         client
                             .event_queue
                             .borrow_mut()
-                            .add_event(QueuedEvent::EffectInfo {
+                            .add_event(GraphwarEvent::EffectInfo(EffectInfoEvent {
                                 effect_id: s.arg,
                                 effect_type: EffectType::Explosion,
                                 start_tick: 9,
                                 pos_x: -2.5,
                                 pos_y: 4.0,
-                            });
+                            }));
                         client.event_handler.process_events();
                     }
                     "wall" => {

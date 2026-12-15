@@ -1,14 +1,14 @@
 //! Wave 4 Slice 3 C2S-to-GSM Full Server Wiring 端到端与三平台二进制真值验收测试。
 //!
 //! 覆盖范围：
-//! 1. `QueuedEvent::{NewConnection, ConnectionRemoved, BotAdded}` 完整载荷入队与 `GraphwarEvent` 无损转换（`逐位`）；
+//! 1. `GraphwarEvent::{NewConnection, ConnectionRemoved, BotAdded}` 完整载荷直接入队；
 //! 2. `GraphwarGameStateManager::{request_new_player, add_soldier_to_player, request_update_function,
 //!    execute_results_on_container, start_game, fire_functions_on_container}` 逐指令语义对拍
 //!    （Linux / Android arm64 / Windows 2.0.60 三向反汇编，`逐位`）；
 //! 3. 完整 `Setup -> Join -> AddBot -> Customize -> StartGame -> UpdateFunction -> Fire ->
 //!    FunctionsCalculated -> ExecuteResults -> Chat -> Disconnect` 闭环：
 //!    `handle_client_remote_event` + `ModuleContainerClientRemoteHost` -> `GraphwarEventQueue` ->
-//!    `queued_event_to_graphwar_event` -> `handle_server_remote_event` + `ModuleContainerRemoteHost`。
+//!    `handle_server_remote_event` + `ModuleContainerRemoteHost`。
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -20,7 +20,7 @@ use gw2_rebuild::graphwar_computer_player_manager::ComputerPlayers;
 use gw2_rebuild::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
 use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
 use gw2_rebuild::graphwar_event::*;
-use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
 use gw2_rebuild::graphwar_game_state_manager::{
     time_mode_turn_ticks, ShotResult, SkipVote,
@@ -37,7 +37,7 @@ use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
 use gw2_rebuild::graphwar_rank_manager::GraphwarRankManager;
 use gw2_rebuild::graphwar_remote_event_handler::{
-    queued_event_to_graphwar_event, ClientQueuedRemoteEvent, ModuleContainerClientRemoteHost,
+    ModuleContainerClientRemoteHost,
     ModuleContainerRemoteHost, REQUIRED_MAJOR_VERSION,
 };
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
@@ -62,28 +62,18 @@ fn get_mod<M: 'static>(
 }
 
 // ===========================================================================
-// 1. QueuedEvent 完整载荷（tag 5 / 6 / 10）与 GraphwarEvent 无损往返
+// 1. 上行处理产生的本地事件（tag 5 / 6 / 10）
 // ===========================================================================
 
 #[test]
-fn queued_event_c2s_payloads_round_trip_to_graphwar_event() {
+fn c2s_connection_events_keep_payloads_in_fifo_order() {
     let cases = vec![
         (
-            ClientQueuedRemoteEvent::NewConnection { connection_id: 42 },
-            QueuedEvent::NewConnection { connection_id: 42 },
             GraphwarEvent::NewConnection(NewConnectionEvent { connection_id: 42 }),
             Event::NewConnection,
             5u16,
         ),
         (
-            ClientQueuedRemoteEvent::ConnectionRemoved {
-                connection_id: 43,
-                reason: Some("Kicked".to_string()),
-            },
-            QueuedEvent::ConnectionRemoved {
-                connection_id: 43,
-                reason: Some("Kicked".to_string()),
-            },
             GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
                 connection_id: 43,
                 reason: Some("Kicked".to_string()),
@@ -92,14 +82,6 @@ fn queued_event_c2s_payloads_round_trip_to_graphwar_event() {
             6u16,
         ),
         (
-            ClientQueuedRemoteEvent::ConnectionRemoved {
-                connection_id: 44,
-                reason: None,
-            },
-            QueuedEvent::ConnectionRemoved {
-                connection_id: 44,
-                reason: None,
-            },
             GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
                 connection_id: 44,
                 reason: None,
@@ -108,16 +90,6 @@ fn queued_event_c2s_payloads_round_trip_to_graphwar_event() {
             6u16,
         ),
         (
-            ClientQueuedRemoteEvent::BotAdded {
-                connection_id: 10,
-                player_id: 77,
-                level: 3,
-            },
-            QueuedEvent::BotAdded {
-                connection_id: 10,
-                player_id: 77,
-                level: 3,
-            },
             GraphwarEvent::BotAdded(BotAddedEvent {
                 connection_id: 10,
                 player_id: 77,
@@ -129,21 +101,16 @@ fn queued_event_c2s_payloads_round_trip_to_graphwar_event() {
     ];
 
     let mut queue = GraphwarEventQueue::new();
-    for (client_ev, expected_queued, expected_wire, expected_disc, expected_tag) in cases {
-        let queued = client_ev.to_queued_event();
-        assert_eq!(queued, expected_queued);
-        assert!(queued.has_payload(), "must emit full payload, never TagOnly");
-        assert_eq!(queued.event(), expected_disc);
-        assert_eq!(queued.wire_tag(), expected_tag);
-
-        let converted = queued_event_to_graphwar_event(&queued)
-            .expect("structured QueuedEvent must convert to GraphwarEvent");
-        assert_eq!(converted, expected_wire);
-
-        queue.add_payload_event(queued);
+    for (event, _, _) in &cases {
+        queue.add_event(event.clone());
     }
-    assert_eq!(queue.payload_len(), 4);
     assert_eq!(queue.len(), 4);
+    for (expected, disc, tag) in cases {
+        let queued = queue.get_event().unwrap();
+        assert_eq!(queued.event(), disc);
+        assert_eq!(queued.wire_tag(), tag);
+        assert_eq!(queued, expected);
+    }
 }
 
 // ===========================================================================
@@ -423,14 +390,14 @@ fn gsm_request_update_function_matches_three_platform_binary_truth() {
     assert_eq!(func_mgr.borrow().get_function_text(203), None);
     assert_eq!(func_mgr.borrow().get_function_update_tick(201), Some(420));
 
-    let emitted = queue.borrow_mut().drain_payload_events();
+    let emitted = queue.borrow_mut().drain_entries();
     assert_eq!(
         emitted,
-        vec![QueuedEvent::FunctionInfo {
+        vec![GraphwarEvent::FunctionInfo(FunctionInfoEvent {
             owner_id: 201,
             function: "0.25*sin(x".to_string(),
             corrected_function: None,
-        }]
+        })]
     );
 }
 
@@ -576,26 +543,20 @@ fn gsm_execute_results_matches_three_platform_binary_truth() {
 fn pump_server_to_clients(
     server: &mut ModuleContainerClientRemoteHost,
     clients: &mut [&mut ModuleContainerRemoteHost],
-) -> Vec<QueuedEvent> {
+) -> Vec<GraphwarEvent> {
     let mut forwarded = Vec::new();
     let entries = server.event_queue().borrow_mut().drain_entries();
     for entry in entries {
-        assert!(
-            entry.has_payload(),
-            "unexpected orphan TagOnly event left in server queue: {entry:?}"
-        );
-        let wire = queued_event_to_graphwar_event(&entry)
-            .expect("all payloaded QueuedEvents must convert to GraphwarEvent");
         for client in clients.iter_mut() {
             // Skip synthetic start_game dummy NewConnection/ConnectionRemoved from disconnecting clients
             if matches!(
                 entry,
-                QueuedEvent::NewConnection { .. } | QueuedEvent::ConnectionRemoved { .. }
+                GraphwarEvent::NewConnection(_) | GraphwarEvent::ConnectionRemoved(_)
             ) {
                 continue;
             }
             client
-                .dispatch_graphwar_event(wire.clone());
+                .dispatch_graphwar_event(entry.clone());
         }
         forwarded.push(entry);
     }
@@ -635,8 +596,8 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     assert_eq!(
         join_events,
         vec![
-            QueuedEvent::NewConnection { connection_id: 10 },
-            QueuedEvent::NewConnection { connection_id: 20 },
+            GraphwarEvent::NewConnection(NewConnectionEvent { connection_id: 10 }),
+            GraphwarEvent::NewConnection(NewConnectionEvent { connection_id: 20 }),
         ]
     );
     // Deliver NewConnection to server GSM (admits both connections and populates gsm_gsm.players)
@@ -647,19 +608,19 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     assert_eq!(server.game_state_manager().borrow().players, vec![10, 20]);
 
     client1
-        .dispatch_graphwar_event(queued_event_to_graphwar_event(&join_events[0]).unwrap());
+        .dispatch_graphwar_event(join_events[0].clone());
     client2
-        .dispatch_graphwar_event(queued_event_to_graphwar_event(&join_events[1]).unwrap());
+        .dispatch_graphwar_event(join_events[1].clone());
     assert_eq!(
-        client1.event_queue().borrow_mut().drain_payload_events(),
-        vec![QueuedEvent::ConnectedToServer { connection_id: 10 }]
+        client1.event_queue().borrow_mut().drain_entries(),
+        vec![GraphwarEvent::ConnectedToServer(ConnectedToServerEvent { connection_id: 10 })]
     );
     assert_eq!(
-        client2.event_queue().borrow_mut().drain_payload_events(),
-        vec![QueuedEvent::ConnectedToServer { connection_id: 20 }]
+        client2.event_queue().borrow_mut().drain_entries(),
+        vec![GraphwarEvent::ConnectedToServer(ConnectedToServerEvent { connection_id: 20 })]
     );
     let joined = pump_server_to_clients(&mut server, &mut [&mut client1, &mut client2]);
-    assert_eq!(joined.iter().map(QueuedEvent::event).collect::<Vec<_>>(), [
+    assert_eq!(joined.iter().map(GraphwarEvent::event).collect::<Vec<_>>(), [
         Event::GameStateInfo, Event::GameNameInfo, Event::GameStateInfo, Event::GameNameInfo,
     ]);
     assert_eq!(
@@ -720,7 +681,11 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
         .unwrap();
     assert_eq!(Some(&removed_sid), candidates.last());
     let before = soldiers.borrow().outbox_len();
-    soldiers.borrow_mut().handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: removed_sid });
+    soldiers
+        .borrow_mut()
+        .handle_entity_removed_event(&GraphwarEvent::EntityRemoved(EntityRemovedEvent {
+            entity_id: removed_sid,
+        }));
     assert_eq!(soldiers.borrow().outbox_len(), before);
     assert_eq!(soldiers.borrow().owner_of(removed_sid), None);
     server
@@ -766,7 +731,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     );
     {
         let pm = get_mod::<GraphwarPlayerManager>(server.modules());
-        let removed = QueuedEvent::EntityRemoved { entity_id: 11 };
+        let removed = GraphwarEvent::EntityRemoved(EntityRemovedEvent { entity_id: 11 });
         pm.borrow_mut().handle_entity_removed_event(&removed);
         // Simulate the server-side EntityRemoved cascade for the temporary bot.
         let before = soldiers.borrow().outbox_len();
@@ -778,18 +743,26 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     let lobby_events = pump_server_to_clients(&mut server, &mut [&mut client1, &mut client2]);
     // Verify full-payload BotAdded was queued and delivered
     let bot_added = lobby_events.iter().find_map(|ev| match ev {
-        QueuedEvent::BotAdded {
+        GraphwarEvent::BotAdded(BotAddedEvent {
             connection_id,
             player_id,
             level,
-        } if *player_id == 8 => Some((*connection_id, *player_id, *level)),
+        }) if *player_id == 8 => Some((*connection_id, *player_id, *level)),
         _ => None,
     });
     let (bot_conn, bot_player_id, bot_level) = bot_added.expect("BotAdded event must be emitted");
     assert_eq!((bot_conn, bot_level), (10, 3));
     assert_eq!(bot_player_id, 8);
-    assert!(lobby_events.contains(&QueuedEvent::EntityRemoved { entity_id: removed_sid }));
-    assert!(lobby_events.contains(&QueuedEvent::EntityRemoved { entity_id: 11 }));
+    assert!(
+        lobby_events.contains(&GraphwarEvent::EntityRemoved(EntityRemovedEvent {
+            entity_id: removed_sid
+        }))
+    );
+    assert!(
+        lobby_events.contains(&GraphwarEvent::EntityRemoved(EntityRemovedEvent {
+            entity_id: 11
+        }))
+    );
     for (pid, expected) in [(p2, [5, 6]), (bot_player_id, [9, 10])] {
         let mut owned = soldiers.borrow().get_soldiers_from_owner(pid);
         owned.sort_unstable();
@@ -888,13 +861,13 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
             }),
         );
     // Server GSM skin_graphics_info subscription upgrades bot soldiers (9, 10) to AshEffect
-    server.game_state_manager().borrow_mut().handle_graphics_info(&QueuedEvent::SkinGraphicsInfo {
+    server.game_state_manager().borrow_mut().handle_graphics_info(&GraphwarEvent::SkinGraphicsInfo(SkinGraphicsInfoEvent {
         entity_id: bot_player_id,
         graphics_str: "bot_3".into(),
-    });
+    }));
     let updates = pump_server_to_clients(&mut server, &mut [&mut client1, &mut client2]);
     let ash_emitted: Vec<_> = updates.iter().filter_map(|e| match e {
-        QueuedEvent::EntityEffectInfo { effect_type, .. } => Some(*effect_type),
+        GraphwarEvent::EntityEffectInfo(EntityEffectInfoEvent { effect_type, .. }) => Some(*effect_type),
         _ => None,
     }).collect();
     assert_eq!(ash_emitted, [EffectType::Ash; 2]);
@@ -937,14 +910,26 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     );
 
     let start_events = pump_server_to_clients(&mut server, &mut [&mut client1, &mut client2]);
-    assert!(start_events.iter().any(|e| matches!(e, QueuedEvent::ClearObstacles)));
-    assert!(start_events.iter().any(|e| matches!(e, QueuedEvent::AddObstacle { .. })));
-    assert!(start_events.iter().any(|e| matches!(e, QueuedEvent::PosInfo { entity_id: 5, .. })));
-    assert!(start_events.iter().any(|e| matches!(e, QueuedEvent::LifeInfo { entity_id: 5, alive: true })));
+    assert!(start_events
+        .iter()
+        .any(|e| matches!(e, GraphwarEvent::ClearObstacles(ClearObstaclesEvent {}))));
+    assert!(start_events
+        .iter()
+        .any(|e| matches!(e, GraphwarEvent::AddObstacle(_))));
+    assert!(start_events
+        .iter()
+        .any(|e| matches!(e, GraphwarEvent::PosInfo(PosInfoEvent { entity_id: 5, .. }))));
+    assert!(start_events.iter().any(|e| matches!(
+        e,
+        GraphwarEvent::LifeInfo(LifeInfoEvent {
+            entity_id: 5,
+            alive: true
+        })
+    )));
     let expected_deadline = 500 + time_mode_turn_ticks(TimeMode::Timer2m).unwrap();
     assert!(start_events.iter().any(|e| matches!(
         e,
-        QueuedEvent::EndOfTurnInfo { end_of_turn_tick, time_mode }
+        GraphwarEvent::EndOfTurnInfo(EndOfTurnInfoEvent { end_of_turn_tick, time_mode })
             if *end_of_turn_tick == expected_deadline && *time_mode == TimeMode::Timer2m
     )));
     assert_eq!(
@@ -1000,11 +985,11 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     let update_events = pump_server_to_clients(&mut server, &mut [&mut client1, &mut client2]);
     assert_eq!(
         update_events,
-        vec![QueuedEvent::FunctionInfo {
+        vec![GraphwarEvent::FunctionInfo(FunctionInfoEvent {
             owner_id: active_soldier,
             function: "0.2*sin(x)".to_string(),
             corrected_function: None,
-        }]
+        })]
     );
     assert_eq!(
         get_mod::<GraphwarFunctionManager>(client1.modules())
@@ -1038,26 +1023,26 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     let fire_events = pump_server_to_clients(&mut server, &mut [&mut client1, &mut client2]);
     assert!(fire_events.iter().any(|e| matches!(
         e,
-        QueuedEvent::FunctionFire { soldier_id } if *soldier_id == active_soldier
+        GraphwarEvent::FunctionFire(FunctionFireEvent { soldier_id }) if *soldier_id == active_soldier
     )));
     assert!(fire_events.iter().any(|e| matches!(
         e,
-        QueuedEvent::GameStateInfo { game_state } if *game_state == GameState::CalculatingResults
+        GraphwarEvent::GameStateInfo(GameStateInfoEvent { game_state }) if *game_state == GameState::CalculatingResults
     )));
     assert!(fire_events.iter().any(|e| matches!(
         e,
-        QueuedEvent::FunctionInfo { owner_id, corrected_function: Some(_), .. }
+        GraphwarEvent::FunctionInfo(FunctionInfoEvent { owner_id, corrected_function: Some(_), .. })
             if *owner_id == active_soldier
     )));
     assert!(fire_events.iter().any(|e| matches!(
         e,
-        QueuedEvent::FunctionPoints { owner_id, .. } if *owner_id == active_soldier
+        GraphwarEvent::FunctionPoints(FunctionPointsEvent { owner_id, .. }) if *owner_id == active_soldier
     )));
     assert_eq!(
         fire_events.last(),
-        Some(&QueuedEvent::GameStateInfo {
+        Some(&GraphwarEvent::GameStateInfo(GameStateInfoEvent {
             game_state: GameState::SynchronizingResults,
-        })
+        }))
     );
 
     // Clients reconstruct trajectory points bit-identically with server's cached points
@@ -1078,7 +1063,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     // Stage 6: Both clients reply FunctionsCalculated -> Server ExecuteResults
     // -----------------------------------------------------------------------
     let points = fire_events.iter().find(|event| matches!(
-        event, QueuedEvent::FunctionPoints { owner_id, .. } if *owner_id == active_soldier
+        event, GraphwarEvent::FunctionPoints(FunctionPointsEvent { owner_id, .. }) if *owner_id == active_soldier
     )).unwrap();
     let gsm_rc = get_mod::<GraphwarGameStateManager>(client1.modules());
     let before = client1.event_queue().borrow().len();
@@ -1124,20 +1109,20 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     let exec_events = pump_server_to_clients(&mut server, &mut [&mut client1, &mut client2]);
     assert!(exec_events.iter().any(|e| matches!(
         e,
-        QueuedEvent::FunctionActive { owner_id, active_tick }
+        GraphwarEvent::FunctionActive(FunctionActiveEvent { owner_id, active_tick })
             if *owner_id == active_soldier && *active_tick == 600 + EXECUTION_LEAD_IN_TICKS
     )));
     assert!(exec_events.iter().any(|e| matches!(
         e,
-        QueuedEvent::EffectInfo { effect_type, start_tick, .. }
+        GraphwarEvent::EffectInfo(EffectInfoEvent { effect_type, start_tick, .. })
             if *effect_type == EffectType::Explosion
                 && *start_tick == 600 + EXECUTION_LEAD_IN_TICKS + (srv_pts.len() as u32) / 30
     )));
     assert_eq!(
         exec_events.last(),
-        Some(&QueuedEvent::GameStateInfo {
+        Some(&GraphwarEvent::GameStateInfo(GameStateInfoEvent {
             game_state: GameState::ExecutingResults,
-        })
+        }))
     );
     assert_eq!(
         get_mod::<GraphwarFunctionManager>(client1.modules())
@@ -1166,17 +1151,17 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     let chat_events = pump_server_to_clients(&mut server, &mut [&mut client1, &mut client2]);
     assert_eq!(
         chat_events,
-        vec![QueuedEvent::ChatMessage {
+        vec![GraphwarEvent::ChatMessage(ChatMessageEvent {
             entity_id: 10,
             message: "gg!".to_string(),
-        }]
+        })]
     );
     assert_eq!(
         server.handle_server_chat_message(10, "-skip"),
         SkipVote::Recorded
     );
 
-    // Client 2 disconnects (C2S ConnectionRemoved -> full-payload QueuedEvent::ConnectionRemoved)
+    // Client 2 disconnects (C2S ConnectionRemoved -> full-payload GraphwarEvent::ConnectionRemoved)
     server
         .dispatch_graphwar_event(
             20,
@@ -1188,20 +1173,20 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     let dc_queued = server.event_queue().borrow_mut().drain_entries();
     assert_eq!(
         dc_queued,
-        vec![QueuedEvent::ConnectionRemoved {
+        vec![GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
             connection_id: 20,
             reason: None,
-        }]
+        })]
     );
 
     server.game_state_manager().borrow_mut().handle_connection_removed_event(&dc_queued[0]);
     assert_eq!(server.game_state_manager().borrow().players, vec![10]);
     let dc_broadcasts = pump_server_to_clients(&mut server, &mut [&mut client1]);
-    assert_eq!(dc_broadcasts, vec![QueuedEvent::EntityRemoved { entity_id: p2 }]);
+    assert_eq!(dc_broadcasts, vec![GraphwarEvent::EntityRemoved(EntityRemovedEvent { entity_id: p2 })]);
 
     // Deliver disconnect event to client2 -> transitions client2 to Disconnected
     client2
-        .dispatch_graphwar_event(queued_event_to_graphwar_event(&dc_queued[0]).unwrap());
+        .dispatch_graphwar_event(dc_queued[0].clone());
     assert_eq!(
         get_mod::<GraphwarGameStateManager>(client2.modules())
             .borrow()

@@ -3,8 +3,7 @@
 //! replaced on the Rust side. The ordinary game queue delivers the events.
 use gw2_rebuild::_scaffold::{replay_store::ReplayStorage, replaydiff::gz::crc32};
 use gw2_rebuild::events::Event;
-use gw2_rebuild::graphwar_event::GraphwarEvent as G;
-use gw2_rebuild::graphwar_event_queue::QueuedEvent as Q;
+use gw2_rebuild::graphwar_event::GraphwarEvent;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_game_recorder::{GraphwarGameRecorder, SUBSCRIPTIONS};
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
@@ -75,41 +74,8 @@ struct Step {
 
 // The oracle injects the decoded value straight into the queue. Avoid
 // remote-handler policy here, which can discard, combine or modify events.
-fn entry(input: &str) -> Q {
-    let event = G::deserialize(input.as_bytes()).unwrap();
-    macro_rules! convert {
-        ($($kind:ident { $($key:ident),+ }),+ $(,)?) => {
-            match event {
-                $(G::$kind(e) => Q::$kind { $($key: e.$key),+ },)+
-                G::ClearObstacles(_) => Q::ClearObstacles,
-                G::FunctionsCalculated(_) => Q::FunctionsCalculated,
-                G::ColorInfo(e) => Q::ColorInfo {
-                    entity_id: e.entity_id, r: e.color.r, g: e.color.g, b: e.color.b,
-                },
-                other => panic!("unhandled fixture {other:?}"),
-            }
-        };
-    }
-    convert! {
-        PlayerInfo { player_id, connection_id }, EntityRemoved { entity_id },
-        SoldierInfo { soldier_id, player_id }, TargetInfo { target_id },
-        TeamInfo { entity_id, team }, RemoveTeam { entity_id },
-        PosInfo { entity_id, pos_x, pos_y, radius }, LifeInfo { entity_id, alive },
-        GameStateInfo { game_state }, FunctionFire { soldier_id },
-        FunctionInfo { owner_id, function, corrected_function },
-        FunctionActive { owner_id, active_tick },
-        FunctionPoints { owner_id, start_x, start_y, end_x },
-        AddObstacle { pos_x, pos_y, radius }, DestroyObstacle { pos_x, pos_y, radius },
-        TurnInfo { player_id, soldier_id },
-        EffectInfo { effect_id, pos_x, pos_y, effect_type, start_tick },
-        AxisModeInfo { axis_mode }, FunctionModeInfo { function_mode },
-        TurnModeInfo { turn_mode }, TimeModeInfo { time_mode },
-        EndOfTurnInfo { end_of_turn_tick, time_mode }, GameNameInfo { game_name },
-        SkinGraphicsInfo { entity_id, graphics_str }, FaceGraphicsInfo { entity_id, graphics_str },
-        HatGraphicsInfo { entity_id, graphics_str }, EntityEffectInfo { entity_id, effect_type },
-        TurnLimitInfo { turn_limit }, TurnCountInfo { turn_count }, NameInfo { entity_id, name },
-        RankInfo { entity_id, rank }, ChatMessage { entity_id, message },
-    }
+fn entry(input: &str) -> GraphwarEvent {
+    GraphwarEvent::deserialize(input.as_bytes()).unwrap()
 }
 
 #[test]

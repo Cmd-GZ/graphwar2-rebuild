@@ -193,7 +193,8 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::weak_caller::WeakCaller;
 
@@ -259,7 +260,12 @@ impl GraphwarSoldierManager {
     /// 载荷就是 `(新兵 id, owner)` 这一对（`+0x08` / `+0x0c`）。
     pub fn add_soldier(&mut self, soldier_id: u32, player_id: u32) {
         self.owners.insert(soldier_id, player_id);
-        self.event_queue.borrow_mut().add_event(QueuedEvent::SoldierInfo { soldier_id, player_id });
+        self.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::SoldierInfo(ge::SoldierInfoEvent {
+                soldier_id,
+                player_id,
+            }));
     }
 
     /// 静默写一行（不给事件）——给"照抄表内容"的调用方用。
@@ -295,18 +301,27 @@ impl GraphwarSoldierManager {
     /// 0x455570。按桶序逐个发布士兵和所属玩家。
     pub fn send_all_info_events(&mut self) {
         for (&soldier_id, &player_id) in &self.owners {
-            self.event_queue.borrow_mut().add_event(QueuedEvent::SoldierInfo { soldier_id, player_id });
+            self.event_queue
+                .borrow_mut()
+                .add_event(GraphwarEvent::SoldierInfo(ge::SoldierInfoEvent {
+                    soldier_id,
+                    player_id,
+                }));
         }
     }
 
     /// 0x4556d0 → 0x444fd0。匹配键或主人都删除，只有主人匹配才级联发 14。
-    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
-        let &QueuedEvent::EntityRemoved { entity_id } = event else {
+    pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
+        let &GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
         };
         self.owners.retain(|&soldier, owner| {
             if *owner == entity_id {
-                self.event_queue.borrow_mut().add_event(QueuedEvent::EntityRemoved { entity_id: soldier });
+                self.event_queue
+                    .borrow_mut()
+                    .add_event(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+                        entity_id: soldier,
+                    }));
             }
             *owner != entity_id && soldier != entity_id
         });
@@ -320,14 +335,14 @@ impl GraphwarSoldierManager {
             .drain_entries()
             .into_iter()
             .map(|event| match event {
-                QueuedEvent::SoldierInfo {
+                GraphwarEvent::SoldierInfo(ge::SoldierInfoEvent {
                     soldier_id,
                     player_id,
-                } => SoldierEvent::SoldierInfo {
+                }) => SoldierEvent::SoldierInfo {
                     first: soldier_id,
                     second: player_id,
                 },
-                QueuedEvent::EntityRemoved { entity_id } => {
+                GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) => {
                     SoldierEvent::EntityRemoved { entity_id }
                 }
                 _ => unreachable!(),
@@ -383,10 +398,14 @@ mod tests {
             .into_iter()
             .map(|entity_id| SoldierEvent::EntityRemoved { entity_id })
             .collect();
-        table.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 1 });
+        table.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+            entity_id: 1,
+        }));
         assert_eq!(table.take_outbox(), expected);
         // 拿一个士兵号当输入：没有谁的主人是它 ⇒ 不发（⇒ 不会自激）
-        table.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 100 });
+        table.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+            entity_id: 100,
+        }));
         assert!(table.take_outbox().is_empty());
         assert_eq!(table.len(), 1);
         assert_eq!(table.owner_of(200), Some(2));
@@ -436,21 +455,21 @@ mod tests {
         }
         table.borrow_mut().set_silent(2001, 350);
         q.borrow_mut()
-            .add_event(QueuedEvent::NewConnection { connection_id: 17 });
+            .add_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 17 }));
         h.process_next_event().unwrap();
         assert_eq!(
-            q.borrow_mut().pop_entry(),
-            Some(QueuedEvent::SoldierInfo {
+            q.borrow_mut().get_event(),
+            Some(GraphwarEvent::SoldierInfo(ge::SoldierInfoEvent {
                 soldier_id: 2001,
                 player_id: 350
-            })
+            }))
         );
         q.borrow_mut()
-            .add_event(QueuedEvent::EntityRemoved { entity_id: 350 });
+            .add_event(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 350 }));
         h.process_next_event().unwrap();
         assert_eq!(
-            q.borrow_mut().pop_entry(),
-            Some(QueuedEvent::EntityRemoved { entity_id: 2001 })
+            q.borrow_mut().get_event(),
+            Some(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 2001 }))
         );
         assert!(table.borrow().is_empty());
     }
@@ -474,14 +493,18 @@ mod tests {
         assert_eq!(table.outbox_len(), 3);
         let _ = table.take_outbox();
         // 级联：玩家 1 名下有 100/101 ⇒ 两条 (14)
-        table.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 1 });
+        table.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+            entity_id: 1,
+        }));
         let cascaded = table.take_outbox();
         assert_eq!(cascaded.len(), 2);
         assert!(cascaded.iter().all(|e| e.tag() == TAG_ENTITY_REMOVED));
         assert_eq!(table.len(), 1);
         // 拿士兵号当输入 ⇒ 没有谁的主人是它 ⇒ 一条都不发
         let _ = table.take_outbox();
-        table.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 100 });
+        table.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+            entity_id: 100,
+        }));
         assert!(table.take_outbox().is_empty());
         assert_eq!(table.outbox_len(), 0);
     }

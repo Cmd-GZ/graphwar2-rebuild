@@ -1,7 +1,8 @@
 //! Linux 0x454790 / 0x3c1fc0, via the real 0x3d3630 event pump.
 //! Rebuild the trace with tools/life_team_oracle.py --write.
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
-use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
+use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::graphwar_life_manager::GraphwarLifeManager;
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager, MISSING_TEAM_BYTE};
@@ -21,13 +22,13 @@ struct Step {
     pick: u8,
 }
 
-fn output(event: &QueuedEvent) -> Vec<u32> {
-    use QueuedEvent::*;
+fn output(event: &GraphwarEvent) -> Vec<u32> {
+    use GraphwarEvent::*;
     match *event {
-        TeamInfo { entity_id, team } => vec![24, entity_id, u32::from(team.as_byte())],
-        RemoveTeam { entity_id } => vec![25, entity_id],
-        LifeInfo { entity_id, alive } => vec![27, entity_id, u32::from(alive)],
-        LifeQueuedDeath { entity_id, tick } => vec![28, entity_id, tick],
+        TeamInfo(ge::TeamInfoEvent { entity_id, team }) => vec![24, entity_id, u32::from(team.as_byte())],
+        RemoveTeam(ge::RemoveTeamEvent { entity_id }) => vec![25, entity_id],
+        LifeInfo(ge::LifeInfoEvent { entity_id, alive }) => vec![27, entity_id, u32::from(alive)],
+        LifeQueuedDeath(ge::LifeQueuedDeathEvent { entity_id, tick }) => vec![28, entity_id, tick],
         _ => panic!("{event:?}"),
     }
 }
@@ -65,13 +66,13 @@ fn typed_manager_subscriptions_match_linux_per_operation() {
             match step.op.as_str() {
                 "connect" => queue
                     .borrow_mut()
-                    .add_event(QueuedEvent::NewConnection { connection_id: id }),
+                    .add_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: id })),
                 "remove" => queue
                     .borrow_mut()
-                    .add_event(QueuedEvent::EntityRemoved { entity_id: id }),
+                    .add_event(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: id })),
                 "tick" => queue
                     .borrow_mut()
-                    .add_event(QueuedEvent::TickEvent { current_tick: id }),
+                    .add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick: id })),
                 "team" => {
                     teams
                         .borrow_mut()
@@ -133,7 +134,7 @@ fn typed_manager_subscriptions_match_linux_per_operation() {
         assert!(weak_team.upgrade().is_none() && weak_life.upgrade().is_none());
         queue
             .borrow_mut()
-            .add_event(QueuedEvent::NewConnection { connection_id: 0 });
+            .add_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 0 }));
         handler.process_events();
         assert!(emitted.borrow().is_empty());
     }

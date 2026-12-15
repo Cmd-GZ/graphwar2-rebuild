@@ -110,7 +110,8 @@ use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
 use std::net::TcpStream;
 // 任务 36：24 B 布局 + 位置表行为（`src/graphwar_plane_pos_manager.rs`，`docs/16` §44）
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_plane_pos_manager::{GraphwarPlanePosManager, POS_INFO_EVENT_TAG, SUBSCRIBED};
 
 // ---------------------------------------------------------------------------
@@ -709,7 +710,7 @@ impl RootWiring {
     }
 
     /// 将内部队列的事件交给真实订阅者，保留出队载荷供 KernelBus 观察。
-    pub(crate) fn pump_session(&self) -> Vec<QueuedEvent> {
+    pub(crate) fn pump_session(&self) -> Vec<GraphwarEvent> {
         let mut entries = Vec::new();
         let mut session = self.session.borrow_mut();
         while let Some((entry, _)) = session.handler.process_next_event() {
@@ -1101,7 +1102,7 @@ impl RootWiring {
             let before = target.outbox_len();
             target.send_all_info_events();
             out.push(("target.replayed", (target.outbox_len() - before).to_string()));
-            target.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9002 });
+            target.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9002 }));
             let removed = !target.contains(9002);
             out.push(("target.removed", removed.to_string()));
             out.push(("target.contains_after", target.contains(9002).to_string()));
@@ -1138,11 +1139,11 @@ impl RootWiring {
             for (key, current_tick) in [("obstacle.due_164", 164), ("obstacle.due_165", 165)] {
                 self.session_queue()
                     .borrow_mut()
-                    .add_event(QueuedEvent::TickEvent { current_tick });
+                    .add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick }));
                 let due = self
                     .pump_session()
                     .into_iter()
-                    .filter(|e| matches!(e, QueuedEvent::DestroyObstacle { .. }))
+                    .filter(|e| matches!(e, GraphwarEvent::DestroyObstacle(_)))
                     .count();
                 out.push((key, due.to_string()));
             }
@@ -1226,17 +1227,17 @@ impl RootWiring {
             for (key, current_tick) in [("connection.first", 1), ("connection.repeat", 2)] {
                 self.session_queue()
                     .borrow_mut()
-                    .add_event(QueuedEvent::TickEvent { current_tick });
+                    .add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick }));
                 let sent = self
                     .pump_session()
                     .iter()
-                    .filter(|e| matches!(e, QueuedEvent::NewConnectionRequest))
+                    .filter(|e| matches!(e, GraphwarEvent::NewConnectionRequest(_)))
                     .count();
                 out.push((key, sent.to_string()));
             }
             self.session_queue()
                 .borrow_mut()
-                .add_event(QueuedEvent::ConnectedToServer { connection_id: 92 });
+                .add_event(GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent { connection_id: 92 }));
             let events = self.pump_session();
             let mut c = connection.borrow_mut();
             out.push(("connection.id", c.connection_id.unwrap().to_string()));
@@ -1244,7 +1245,7 @@ impl RootWiring {
                 "connection.sync",
                 events
                     .iter()
-                    .any(|e| matches!(e, QueuedEvent::TickRequest))
+                    .any(|e| matches!(e, GraphwarEvent::TickRequest(ge::TickRequestEvent {})))
                     .to_string(),
             ));
             c.disconnect();
@@ -1309,7 +1310,7 @@ impl RootWiring {
             let replayed = player.outbox_len() - before;
             out.push(("player.replayed", replayed.to_string()));
             let before = player.outbox_len();
-            player.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9024 });
+            player.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9024 }));
             out.push(("player.cascade", (player.outbox_len() > before).to_string()));
             out.push(("player.outbox", player.outbox_len().to_string()));
             let _ = player.take_outbox();
@@ -1341,7 +1342,7 @@ impl RootWiring {
             ));
             out.push(("team.subs", crate::graphwar_team_manager::SUBSCRIBED_EVENTS.len().to_string()));
             let before = team.event_queue.borrow().len();
-            team.send_all_info_events(&QueuedEvent::NewConnection { connection_id: 0 });
+            team.send_all_info_events(&GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 0 }));
             let replayed = team.event_queue.borrow().len() - before;
             out.push(("team.replayed", replayed.to_string()));
             let before = team.event_queue.borrow().len();
@@ -1387,7 +1388,7 @@ impl RootWiring {
             let before = e.outbox_len();
             e.send_all_info_events();
             out.push(("entity_effect.replayed", (e.outbox_len() - before).to_string()));
-            e.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9027 });
+            e.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9027 }));
             let removed = e.get(9027).is_none();
             out.push(("entity_effect.removed", removed.to_string()));
             out.push(("entity_effect.after", e.get(9027).is_none().to_string()));
@@ -1452,7 +1453,7 @@ impl RootWiring {
             manager.send_all_info_events();
             out.push(("plane_pos.replayed", queue.borrow().len().to_string()));
             let was_present = manager.get_position(9029).is_some();
-            manager.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9029 });
+            manager.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9029 }));
             out.push(("plane_pos.removed", (was_present && manager.get_position(9029).is_none()).to_string()));
             out.push(("plane_pos.after", manager.get_position(9029).is_none().to_string()));
             out.push(("plane_pos.subs", SUBSCRIBED.len().to_string()));
@@ -1474,17 +1475,17 @@ impl RootWiring {
             let before = m.outbox_len();
             m.send_all_info_events();
             let entries = m.event_queue.borrow_mut().drain_entries();
-            if let Some(QueuedEvent::RankInfo { entity_id, rank }) = entries.first() {
+            if let Some(GraphwarEvent::RankInfo(ge::RankInfoEvent { entity_id, rank })) = entries.first() {
                 out.push(("rank.triple", format!("{},{},{}", u8::from(rank.is_some()), rank.unwrap_or_default(), entity_id)));
             }
             out.push(("rank.emitted", before.to_string()));
             out.push(("rank.replayed", (entries.len() - before).to_string()));
-            if let Some(QueuedEvent::RankInfo { rank, .. }) = entries.get(before) {
+            if let Some(GraphwarEvent::RankInfo(ge::RankInfoEvent { rank, .. })) = entries.get(before) {
                 out.push(("rank.replay_flag", u8::from(rank.is_some()).to_string()));
             }
             out.push(("rank.outbox_after_replay", entries.len().to_string()));
             let present = m.rank_of(9011).is_some();
-            m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9011 });
+            m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9011 }));
             out.push(("rank.removed", (present && m.rank_of(9011).is_none()).to_string()));
             out.push(("rank.present_after", m.rank_of(9011).is_some().to_string()));
             out.push(("rank.subs", crate::graphwar_rank_manager::SUBSCRIPTIONS.len().to_string()));
@@ -1506,7 +1507,7 @@ impl RootWiring {
             let emitted = m.outbox_len();
             m.send_all_info_events();
             let after = m.outbox_len();
-            let Some(QueuedEvent::NameInfo { entity_id, name }) = m.event_queue.borrow_mut().pop_entry() else {
+            let Some(GraphwarEvent::NameInfo(ge::NameInfoEvent { entity_id, name })) = m.event_queue.borrow_mut().get_event() else {
                 panic!("expected queued NameInfo");
             };
             out.push(("name.event", format!("{name},{entity_id}")));
@@ -1514,7 +1515,7 @@ impl RootWiring {
             out.push(("name.replayed", (after - emitted).to_string()));
             out.push(("name.outbox_after_replay", after.to_string()));
             let present = m.name_of(9012).is_some();
-            m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9012 });
+            m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9012 }));
             out.push(("name.removed", (present && m.name_of(9012).is_none()).to_string()));
             out.push(("name.present_after", m.name_of(9012).is_some().to_string()));
             out.push(("name.subs", crate::graphwar_name_manager::SUBSCRIPTIONS.len().to_string()));
@@ -1529,10 +1530,10 @@ impl RootWiring {
         // 原版没有这个操作，这是探针的幂等口（`docs/16` §54.5 记了这条差异）。
         if let Some(local) = self.local_player_manager() {
             let mut m = local.borrow_mut();
-            let info = |player_id| QueuedEvent::PlayerInfo { player_id, connection_id: 9030 };
+            let info = |player_id| GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent { player_id, connection_id: 9030 });
             m.standalone_player_info(&info(9013), || None);
             out.push(("local_player.before_connect", m.outbox_len().to_string()));
-            m.handle_connected_to_server(&QueuedEvent::ConnectedToServer { connection_id: 9030 });
+            m.handle_connected_to_server(&GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent { connection_id: 9030 }));
             out.push(("local_player.connected", m.is_connected().to_string()));
             out.push(("local_player.conn", m.connection_id.unwrap().to_string()));
             out.push(("local_player.emitted_connect", m.outbox_len().to_string()));
@@ -1543,7 +1544,7 @@ impl RootWiring {
             out.push((
                 "local_player.rank_req",
                 match requests.last() {
-                    Some(QueuedEvent::RankRequest { entity_id, rank: Some(level) }) =>
+                    Some(GraphwarEvent::RankRequest(ge::RankRequestEvent { entity_id, rank: Some(level) })) =>
                         format!("1,{level},{entity_id}"),
                     _ => "none".to_string(),
                 },
@@ -1553,7 +1554,7 @@ impl RootWiring {
             out.push(("local_player.second", m.outbox_len().to_string()));
             out.push(("local_player.ids", m.player_ids.len().to_string()));
             let before = m.player_ids.len();
-            m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9013 });
+            m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9013 }));
             out.push(("local_player.removed", (before - m.player_ids.len()).to_string()));
             out.push(("local_player.ids_after", m.player_ids.len().to_string()));
             out.push(("local_player.subs", crate::graphwar_local_player_manager::SUBSCRIPTIONS.len().to_string()));
@@ -1587,7 +1588,7 @@ impl RootWiring {
             out.push(("color.replayed", (m.outbox_len() - before).to_string()));
             out.push(("color.outbox_after_replay", m.outbox_len().to_string()));
             let present = m.color_of(9041).is_some();
-            m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9041 });
+            m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9041 }));
             out.push(("color.removed", (present && m.color_of(9041).is_none()).to_string()));
             out.push(("color.present_after", m.color_of(9041).is_some().to_string()));
             out.push(("color.subs", crate::graphwar_color_manager::SUBSCRIPTIONS.len().to_string()));
@@ -1613,7 +1614,7 @@ impl RootWiring {
             out.push(("soldier.emitted_add", m.outbox_len().to_string()));
             out.push(("soldier.rows", m.len().to_string()));
             let _ = m.take_outbox();
-            m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9043 });
+            m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9043 }));
             out.push(("soldier.cascade", m.outbox_len().to_string()));
             out.push((
                 "soldier.cascade_tag",
@@ -1660,7 +1661,7 @@ impl RootWiring {
             out.push(("graphics.outbox_after_replay", after.to_string()));
             let count = |m: &GraphwarGraphicsManager| m.skins.len() + m.faces.len() + m.hats.len();
             let n = count(&m);
-            m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9044 });
+            m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9044 }));
             out.push(("graphics.removed", (n - count(&m)).to_string()));
             out.push((
                 "graphics.present_after",
@@ -1783,25 +1784,25 @@ impl RootWiring {
                 (!m.start_turn(turn, |_,_,_,_| unreachable!())).to_string(),
             ));
             let before = m.ready_count();
-            m.handle_tick(&QueuedEvent::TickEvent { current_tick: 1 });
+            m.handle_tick(&GraphwarEvent::Tick(ge::TickEvent { current_tick: 1 }));
             out.push(("computer.reset", (m.ready_count() - before).to_string()));
             out.push((
                 "computer.state_after_tick",
                 m.get(9046).map(|b| b.state()).unwrap_or(-1).to_string(),
             ));
             let present = m.is_computer_player(9046);
-            m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9046 });
+            m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9046 }));
             out.push(("computer.removed", (present && !m.is_computer_player(9046)).to_string()));
         }
 
         // 与客户端共用构造器。只向第 7 槽的演示队列投递空闲 tick。
         if let Some(game) = self.game_state() {
-            use crate::graphwar_event_queue::QueuedEvent;
+            use crate::graphwar_event::GraphwarEvent;
             let DemoSession { handler, queue } = &mut *self.session.borrow_mut();
             out.push(("game_state.subs", (Rc::weak_count(&game) - 1).to_string()));
             queue
                 .borrow_mut()
-                .add_event(QueuedEvent::TickEvent { current_tick: 0 });
+                .add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick: 0 }));
             let delivered = handler.process_events();
             out.push((
                 "game_state.due",
@@ -1836,17 +1837,17 @@ impl RootWiring {
             let drain = || client.event_queue.borrow_mut().drain_tags();
             drain();
             g.state = GameState::Setup;
-            g.handle_new_connection_event(&QueuedEvent::NewConnection { connection_id: 5 });
+            g.handle_new_connection_event(&GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 5 }));
             out.push(("game_state.new_connection", tags(&drain())));
             g.lock = true;
-            g.handle_new_connection_event(&QueuedEvent::NewConnection { connection_id: 6 });
+            g.handle_new_connection_event(&GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 6 }));
             out.push(("game_state.new_connection_locked", tags(&drain())));
             g.lock = false;
             g.pending_fire = vec![9046];
             g.state = GameState::CalculatingResults;
-            g.handle_function_points(&QueuedEvent::FunctionPoints {
+            g.handle_function_points(&GraphwarEvent::FunctionPoints(ge::FunctionPointsEvent {
                 owner_id: 9046, start_x: 0., start_y: 0., end_x: 0.,
-            });
+            }));
             out.push(("game_state.function_points", tags(&drain())));
             g.state = GameState::WaitingForFunctions;
             g.is_server = true;
@@ -1857,9 +1858,9 @@ impl RootWiring {
             pm.borrow_mut().add_player(2, 7);
             drain();
             g.state = GameState::SynchronizingResults;
-            g.handle_connection_removed_event(&QueuedEvent::ConnectionRemoved {
+            g.handle_connection_removed_event(&GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
                 connection_id: 5, reason: None,
-            });
+            }));
             let events = drain();
             out.push((
                 "game_state.connection_removed",
@@ -2024,7 +2025,7 @@ impl KernelBus {
         };
         let mut manager = graphics.borrow_mut();
         manager.set_graphics(kind, id, name.to_owned());
-        let outbox = manager.take_outbox();
+        let outbox = manager.local_outbox().drain_entries();
         drop(manager);
         let mut queue = self.queue.borrow_mut();
         for ev in outbox {
@@ -2788,11 +2789,11 @@ mod tests {
         m.send_all_info_events();
         assert_eq!(m.event_queue.borrow().len(), 2);
         // 删除：只认 tag 14
-        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9101 });
+        m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9101 }));
         assert_eq!(m.get_position(9101), None);
         assert_eq!(m.get_position(9102), Some([7.0, 8.0, 9.0].into()));
         let _ = m.event_queue.borrow_mut().drain_tags();
-        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9102 });
+        m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9102 }));
         assert!(m.get_all_positions().is_empty());
     }
 
@@ -2850,7 +2851,7 @@ mod tests {
             t.add_target(9013);
             assert_eq!(t.len(), 2);
             assert!(t.contains(9012) && t.contains(9013));
-            t.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9012 });
+            t.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9012 }));
             assert!(!t.contains(9012) && t.contains(9013));
         }
 
@@ -2885,7 +2886,7 @@ mod tests {
             wiring
                 .pump_session()
                 .iter()
-                .map(QueuedEvent::wire_tag)
+                .map(GraphwarEvent::wire_tag)
                 .collect::<Vec<_>>(),
             [35, 36, 37]
         );
@@ -2945,9 +2946,16 @@ mod tests {
             let _ = t.take_outbox();
             t.add_player(9101, Team::One, vec![9102, 9103]);
             let _ = t.begin_turn(9101, |_| 1u8, false);
-            assert_eq!(t.outbox, vec![Event::TurnInfo], "begin_turn 发 TurnInfo(43)");
+            assert_eq!(t.outbox_len(), 1, "begin_turn 发 TurnInfo(43)");
             assert!(t.handle_entity_removed_event(9101));
-            assert_eq!(t.outbox_len(), 1, "0x463580 不发事件");
+            assert_eq!(
+                t.take_local_events(),
+                [GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
+                    player_id: 9101,
+                    soldier_id: 9103,
+                })],
+                "0x463580 保留待发的 TurnInfo，未追加事件"
+            );
         }
         {
             let player = wiring.player_manager().unwrap();
@@ -2959,7 +2967,7 @@ mod tests {
             let _ = p.take_outbox();
             p.add_player(9104, 9105);
             assert_eq!(p.take_outbox(), vec![Event::PlayerInfo]);
-            p.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9104 });
+            p.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9104 }));
             assert_eq!(p.take_outbox().last(), Some(&Event::ConnectionRemoved), "级联发 (6)");
         }
         {
@@ -2995,7 +3003,7 @@ mod tests {
             wiring.pump_session();
             f.add_effect(9108, (0.0, 0.0), EffectType::Spark, 0);
             let entries = wiring.pump_session();
-            assert!(matches!(entries.as_slice(), [QueuedEvent::EffectInfo { effect_id: 9108, .. }]));
+            assert!(matches!(entries.as_slice(), [GraphwarEvent::EffectInfo(ge::EffectInfoEvent { effect_id: 9108, .. })]));
             wiring.tick_handler().unwrap().borrow_mut().current_tick = 3600;
             f.tick();
             assert!(f.get(9108).is_none());

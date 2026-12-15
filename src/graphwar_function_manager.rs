@@ -145,7 +145,8 @@ use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
 
 use crate::events::Event;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::math_function::{self, MathFunction};
@@ -464,11 +465,11 @@ impl GraphwarFunctionManager {
         data.functions.insert(owner_id, state);
         self.event_queue
             .borrow_mut()
-            .add_event(QueuedEvent::FunctionInfo {
+            .add_event(GraphwarEvent::FunctionInfo(ge::FunctionInfoEvent {
                 owner_id,
                 function: function.to_owned(),
                 corrected_function: corrected_function.map(str::to_owned),
-            });
+            }));
     }
 
     /// 对应原版 `GraphwarFunctionManager::get_function`。
@@ -538,12 +539,12 @@ impl GraphwarFunctionManager {
             if let (Some(&(start_x, start_y)), Some(&(end_x, _))) = (pts.first(), pts.last()) {
                 self.event_queue
                     .borrow_mut()
-                    .add_event(QueuedEvent::FunctionPoints {
+                    .add_event(GraphwarEvent::FunctionPoints(ge::FunctionPointsEvent {
                         owner_id,
                         start_x,
                         start_y,
                         end_x,
-                    });
+                    }));
             }
         }
         entry.points = points;
@@ -567,10 +568,10 @@ impl GraphwarFunctionManager {
         if let Some(tick) = active_tick {
             self.event_queue
                 .borrow_mut()
-                .add_event(QueuedEvent::FunctionActive {
+                .add_event(GraphwarEvent::FunctionActive(ge::FunctionActiveEvent {
                     owner_id,
                     active_tick: tick,
-                });
+                }));
         }
     }
 

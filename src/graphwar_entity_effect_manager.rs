@@ -230,7 +230,8 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::weak_caller::WeakCaller;
 
@@ -285,10 +286,10 @@ impl GraphwarEntityEffectManager {
     fn emit(&self, entity_id: u32, effect_type: EffectType) {
         self.event_queue
             .borrow_mut()
-            .add_event(QueuedEvent::EntityEffectInfo {
+            .add_event(GraphwarEvent::EntityEffectInfo(ge::EntityEffectInfoEvent {
                 entity_id,
                 effect_type,
-            });
+            }));
     }
 
     /// 登记一个实体的特效（原版符号 `GraphwarEntityEffectManager::set_entity_effect`）：
@@ -347,8 +348,8 @@ impl GraphwarEntityEffectManager {
     }
 
     /// Linux 0x4783f0，Android 0x3e9ac4 内联。标签不符在 0x478448 进入 panic。
-    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
-        let QueuedEvent::EntityRemoved { entity_id } = event else {
+    pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
         };
         self.effects.remove(entity_id);
@@ -371,8 +372,12 @@ impl GraphwarEntityEffectManager {
 
     /// 仅供独立测试取走私有队列。
     pub fn take_outbox(&mut self) -> Vec<Event> {
+        self.local_outbox().drain_tags()
+    }
+
+    pub(crate) fn local_outbox(&self) -> std::cell::RefMut<'_, GraphwarEventQueue> {
         assert_eq!(self.self_weak.strong_count(), 0);
-        self.event_queue.borrow_mut().drain_tags()
+        self.event_queue.borrow_mut()
     }
 
     /// 队列长度。
@@ -414,7 +419,9 @@ mod event_flow_tests {
         // 后到的 bot_ 皮肤会把登记改写成 AshEffect
         assert!(m.apply_skin_graphics(9007, "bot_2"));
         assert_eq!(m.death_effect_of(9007), Some(EffectType::Ash));
-        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9007 });
+        m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+            entity_id: 9007,
+        }));
         assert_eq!(m.death_effect_of(9007), None);
         // 删表不发事件，只有第二次皮肤改写的消息
         assert_eq!(m.take_outbox(), vec![Event::EntityEffectInfo]);
@@ -429,11 +436,11 @@ mod event_flow_tests {
         let _ = m.take_outbox();
         m.send_all_info_events();
         assert!(matches!(
-            m.event_queue.borrow_mut().pop_entry(),
-            Some(QueuedEvent::EntityEffectInfo {
+            m.event_queue.borrow_mut().get_event(),
+            Some(GraphwarEvent::EntityEffectInfo(ge::EntityEffectInfoEvent {
                 entity_id: 9008,
                 effect_type: EffectType::Spark
-            })
+            }))
         ));
         assert_eq!(m.outbox_len(), 0, "只重发一次");
         assert_eq!(m.get(9008), Some(EffectType::Spark), "重播不改表");

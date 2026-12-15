@@ -13,13 +13,11 @@ use std::rc::{Rc, Weak};
 
 use crate::events::Event;
 use crate::graphwar_ban_list::GraphwarBanList;
-use crate::graphwar_event::{ConnectionRemovedEvent, GraphwarEvent};
+use crate::graphwar_event::{self as ge, ConnectionRemovedEvent, GraphwarEvent};
 use crate::graphwar_event_handler::{GraphwarEventHandler, dispatch_name};
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
-use crate::graphwar_remote_event_handler::{
-    GraphwarRemoteEventHandler, queued_event_to_graphwar_event,
-};
+use crate::graphwar_remote_event_handler::GraphwarRemoteEventHandler;
 use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead, ReadError};
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::weak_caller::WeakCaller;
@@ -296,50 +294,47 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
     fn queue_removal(&self, connection_id: u32) {
         self.event_queue
             .borrow_mut()
-            .add_event(QueuedEvent::ConnectionRemoved {
+            .add_event(GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
                 connection_id,
                 reason: None,
-            });
+            }));
     }
 
     /// 0x45a560。每个流都尝试写一次。失败只向同一队列追加 6，不在遍历中删表。
-    pub fn forward_event(&mut self, event: &QueuedEvent) {
-        let Some(wire) = queued_event_to_graphwar_event(event) else {
-            return;
-        };
+    pub fn forward_event(&mut self, event: &GraphwarEvent) {
         for (&connection_id, info) in &mut self.connections {
-            if !Self::send(&mut info.stream, &wire) {
+            if !Self::send(&mut info.stream, event) {
                 self.event_queue
                     .borrow_mut()
-                    .add_event(QueuedEvent::ConnectionRemoved {
+                    .add_event(GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
                         connection_id,
                         reason: None,
-                    });
+                    }));
             }
         }
     }
 
     /// 0x45aab0。5 / 10 取事件 +8 的连接号，6 取 +32。查不到时不写也不排入断线。
-    pub fn forward_connection_specific_event(&mut self, event: &QueuedEvent) {
+    pub fn forward_connection_specific_event(&mut self, event: &GraphwarEvent) {
         let id = match *event {
-            QueuedEvent::NewConnection { connection_id }
-            | QueuedEvent::BotAdded { connection_id, .. }
-            | QueuedEvent::ConnectionRemoved { connection_id, .. } => connection_id,
+            GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id })
+            | GraphwarEvent::BotAdded(ge::BotAddedEvent { connection_id, .. })
+            | GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent { connection_id, .. }) => connection_id,
             _ => panic!("explicit panic"),
         };
         let Some(info) = self.connections.get_mut(&id) else {
             return;
         };
-        if !Self::send(&mut info.stream, &queued_event_to_graphwar_event(event).unwrap()) {
+        if !Self::send(&mut info.stream, event) {
             self.queue_removal(id);
         }
     }
 
     /// 0x45a7b0。先发带原始原因的 6，再关闭流，删除时间和地址记录。地址封禁保留。
-    pub fn handle_connection_removed_event(&mut self, event: &QueuedEvent) {
-        let QueuedEvent::ConnectionRemoved {
+    pub fn handle_connection_removed_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
             connection_id: id, ..
-        } = *event
+        }) = *event
         else {
             panic!("explicit panic")
         };
@@ -353,16 +348,16 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
 
     /// 0x45a6b0。只清地址集合，保留连接到地址的映射。
     /// 0x45ad10 经 0x3d21b0 传入事件。此方法不读载荷，也不校验标签。
-    pub fn handle_clear_bans_request_event(&mut self, _event: &QueuedEvent) {
+    pub fn handle_clear_bans_request_event(&mut self, _event: &GraphwarEvent) {
         self.ban_list().borrow_mut().banned.clear();
     }
 
     /// 0x45ad30。两枚 u32 都是连接号。先查玩家，再查房主。缺少房主时仍插入。
-    pub fn handle_ban_connection_request_event(&mut self, event: &QueuedEvent) {
-        let QueuedEvent::BanConnectionRequest {
+    pub fn handle_ban_connection_request_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::BanConnectionRequest(ge::BanConnectionRequestEvent {
             player_connection_id,
             leader_connection_id,
-        } = event
+        }) = event
         else {
             panic!("explicit panic")
         };

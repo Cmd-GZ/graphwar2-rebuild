@@ -426,7 +426,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::graphwar_event_queue::QueuedEvent;
+use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_game_client::{CommandAction, GraphwarGameClient};
 use crate::graphwar_game_server::{GraphwarGameServer, ServerThreadConfig};
 use crate::graphwar_player_config::GraphwarPlayerConfig;
@@ -441,7 +441,7 @@ use crate::graphwar_server_broker_handler::{
 
 /// 〔观测〕0x514bf2..0x514c23、0x514e18..0x514e52 和 0x5154bb..0x5154c9。
 /// 48 字节桶，键 +0、拥有的名字 +8、回调的环境指针和虚表 +32/+40。
-type Subscription = (String, Box<dyn FnMut(&QueuedEvent)>);
+type Subscription = (String, Box<dyn FnMut(&GraphwarEvent)>);
 type Subscriptions = Rc<RefCell<HashMap<u32, Subscription>>>;
 
 /// Linux 0x515b6b 和四条启停路径所见的内联槽。宿主诊断追加在 +0x260 起，
@@ -655,7 +655,7 @@ impl GraphwarBackend {
     pub fn subscribe_to_event(
         &mut self,
         name: &str,
-        callback: impl FnMut(&QueuedEvent) + 'static,
+        callback: impl FnMut(&GraphwarEvent) + 'static,
     ) -> bool {
         let id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
         self.subscriptions
@@ -1337,9 +1337,9 @@ impl GraphwarBackend {
             .unwrap()
             .event_queue
             .borrow_mut()
-            .add_payload_event(QueuedEvent::GameNameRequest {
+            .add_event(GraphwarEvent::GameNameRequest(ge::GameNameRequestEvent {
                 game_name: self.room_name.clone(),
-            });
+            }));
         steps.push(LocalClientStartStep::QueueGameNameRequest);
         steps
     }

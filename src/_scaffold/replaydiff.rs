@@ -21,6 +21,7 @@
 /// gzip 解压。支持**多成员**（一个文件里串多个 gzip 流），校验 CRC32 + ISIZE。
 ///
 /// 这里保留多成员解码，实时回放读取器另用单成员 flate2。
+use crate::graphwar_event as ge;
 pub mod gz {
     /// 单个成员解压后的上限（防止畸形流把内存吃光）。真实回放解压后约 160 KB。
     pub const MAX_MEMBER_BYTES: usize = 64 << 20;
@@ -1368,7 +1369,9 @@ impl InputRoster {
                 if let Some(entity) = id("entity_id") {
                     self.bot_skins.remove(&entity);
                     self.soldiers.handle_entity_removed_event(
-                        &crate::graphwar_event_queue::QueuedEvent::EntityRemoved { entity_id: entity },
+                        &crate::graphwar_event::GraphwarEvent::EntityRemoved(
+                            ge::EntityRemovedEvent { entity_id: entity },
+                        ),
                     );
                     // 子实体的移除在回放中另有独立记录。
                     self.soldiers.take_outbox();

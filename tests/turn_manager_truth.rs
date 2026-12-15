@@ -1,7 +1,8 @@
 //! Observations from the native Linux managers. Regenerate via tools/turn_manager_oracle.py.
 
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
-use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
+use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::graphwar_life_manager::LifeState;
 use gw2_rebuild::graphwar_mode_manager::{GraphwarModeManager, TimeMode};
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
@@ -98,23 +99,23 @@ struct Opening {
     steps: Vec<Step>,
 }
 
-fn payload(e: &QueuedEvent) -> Vec<u32> {
-    use QueuedEvent::*;
+fn payload(e: &GraphwarEvent) -> Vec<u32> {
+    use GraphwarEvent::*;
     match e {
-        TurnInfo {
+        TurnInfo(ge::TurnInfoEvent {
             player_id,
             soldier_id,
-        } => vec![43, *player_id, *soldier_id],
-        AxisModeInfo { axis_mode } => vec![45, *axis_mode as u32],
-        FunctionModeInfo { function_mode } => {
+        }) => vec![43, *player_id, *soldier_id],
+        AxisModeInfo(ge::AxisModeInfoEvent { axis_mode }) => vec![45, *axis_mode as u32],
+        FunctionModeInfo(ge::FunctionModeInfoEvent { function_mode }) => {
             vec![46, *function_mode as u32]
         }
-        TurnModeInfo { turn_mode } => vec![47, *turn_mode as u32],
-        TimeModeInfo { time_mode } => vec![48, *time_mode as u32],
-        EndOfTurnInfo {
+        TurnModeInfo(ge::TurnModeInfoEvent { turn_mode }) => vec![47, *turn_mode as u32],
+        TimeModeInfo(ge::TimeModeInfoEvent { time_mode }) => vec![48, *time_mode as u32],
+        EndOfTurnInfo(ge::EndOfTurnInfoEvent {
             end_of_turn_tick,
             time_mode,
-        } => vec![
+        }) => vec![
             49,
             *end_of_turn_tick,
             *time_mode as u32,
@@ -186,7 +187,7 @@ impl Rig {
         }
         self.queue
             .borrow_mut()
-            .add_event(QueuedEvent::NewConnection { connection_id: 501 });
+            .add_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 501 }));
         self.handler.process_events();
         Rc::unwrap_or_clone(seen).into_inner()
     }
@@ -316,12 +317,12 @@ fn linux_turn_events_and_timer_words() {
                     // The same event reaches LifeManager in the original container. Removing a
                     // soldier clears its life entry without erasing that id from the rotation.
                     rig.life.borrow_mut().handle_entity_removed_event(
-                        &QueuedEvent::EntityRemoved { entity_id },
+                        &GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }),
                     );
 
                     rig.queue
                         .borrow_mut()
-                        .add_event(QueuedEvent::EntityRemoved { entity_id });
+                        .add_event(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }));
                     rig.handler.process_events();
                 }
                 // Subscription maps use a per-process key. Ignore only inter-manager order and
@@ -511,7 +512,7 @@ fn server_start_publishes_native_prefix_once_without_flushing_the_callers_buffer
         let staged = i == 1;
         q.borrow_mut().set_buffering(staged);
         if staged {
-            q.borrow_mut().add_event(QueuedEvent::ClearObstacles);
+            q.borrow_mut().add_event(GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {}));
         }
         let plan = host.execute_start_game();
         assert_eq!(plan.pending_fire, step.current[1]);
@@ -528,7 +529,7 @@ fn server_start_publishes_native_prefix_once_without_flushing_the_callers_buffer
             q.borrow_mut().send_buffer();
             assert_eq!(
                 q.borrow_mut().get_event(),
-                Some(QueuedEvent::ClearObstacles)
+                Some(GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {}))
             );
         }
         let events = q.borrow_mut().drain_entries();
@@ -536,6 +537,6 @@ fn server_start_publishes_native_prefix_once_without_flushing_the_callers_buffer
             events.iter().map(payload).collect::<Events>(),
             step.events[..=end]
         );
-        assert!(events.iter().all(QueuedEvent::has_payload));
+        assert!(events.iter().all(|event| event.serialize().is_ok()));
     }
 }

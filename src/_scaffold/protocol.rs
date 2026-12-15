@@ -19,6 +19,24 @@
 //! 全部是单键对象 `{"TypeName":{...字段...}}`，字段要么是字符串、要么是整数、
 //! 要么是嵌套的小对象（如 `color` 的 `{r,g,b}`）。没有数组、没有转义字符串的实际样本。
 
+// 队列、录制器、网络发送共用同一份 GraphwarEvent。判别值只作索引或观测。
+impl crate::graphwar_event::GraphwarEvent {
+    pub const fn event(&self) -> crate::events::Event {
+        crate::graphwar_remote_event_handler::graphwar_event_to_event(self)
+    }
+
+    pub const fn wire_tag(&self) -> u16 {
+        self.event().wire_tag()
+    }
+
+    /// 客户端连接处理器在共享事件总线上转发的 24 种请求。
+    pub fn is_client_request(&self) -> bool {
+        crate::graphwar_event_handler::dispatch_name(self.event()).is_some_and(|name| {
+            crate::graphwar_client_connection_handler::FORWARDED_REQUEST_EVENTS.contains(&name)
+        })
+    }
+}
+
 /// 一帧：长度前缀 + JSON 负载。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {

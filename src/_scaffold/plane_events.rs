@@ -5,11 +5,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::graphwar_backend::GraphwarBackend;
-use crate::graphwar_event_queue::QueuedEvent;
+use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_plane::PLANE_READY_EVENTS;
 
 #[derive(Clone, Default)]
-pub(crate) struct PlaneEvents(Rc<RefCell<Vec<QueuedEvent>>>);
+pub(crate) struct PlaneEvents(Rc<RefCell<Vec<GraphwarEvent>>>);
 
 impl PlaneEvents {
     pub(crate) fn subscribe(backend: &mut GraphwarBackend) -> Self {
@@ -26,10 +26,10 @@ impl PlaneEvents {
     pub(crate) fn reset(&self) {
         let mut pending = self.0.borrow_mut();
         pending.clear();
-        pending.push(QueuedEvent::ClearObstacles);
+        pending.push(GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {}));
     }
 
-    pub(crate) fn take(&self) -> Vec<QueuedEvent> {
+    pub(crate) fn take(&self) -> Vec<GraphwarEvent> {
         self.0.take()
     }
 }

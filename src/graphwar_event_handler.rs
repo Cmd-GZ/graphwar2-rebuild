@@ -41,7 +41,7 @@
 //! **推断**：用 u64 表示外键的 8 字节判别值。原源码可能写作
 //! `std::mem::Discriminant<GraphwarEvent>`。仅由 x86 的 lock xadd 无法反推 Rust
 //! 的 Ordering。使用同一事件的多个回调按散列表桶序运行，不保证注册顺序。
-//! **差异**：纯 tag 探针与尚未迁到闭包的消费者注册空操作。完整事件才进入载荷回调。
+//! **差异**：只观测判别值的探针仍可注册空操作。所有回调都收同一份完整事件的引用。
 //! 客户端与服务端仍在取出单条事件后显式处理未迁移的消费者。
 //!
 //! # 3. 判别值从哪来（`0x3d38f0` 的四道自校验）
@@ -75,7 +75,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::events::Event;
-use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+#[cfg(test)]
+use crate::graphwar_event as ge;
+use crate::graphwar_event_queue::GraphwarEventQueue;
+use crate::graphwar_event::GraphwarEvent;
 
 /// `0x3d38f0` 里被比较的**名字**与判别值的对照（`docs/07` §7）。
 ///
@@ -184,7 +187,7 @@ impl Event {
 // 6. `GraphwarEventHandler` 本体（T49：订阅表 + 投递泵，从 `_scaffold/root_wiring.rs` 搬回）
 // ---------------------------------------------------------------------------
 
-type PayloadCallback = Box<dyn FnMut(&QueuedEvent)>;
+type PayloadCallback = Box<dyn FnMut(&GraphwarEvent)>;
 type Subscribers = HashMap<u32, PayloadCallback>;
 
 /// 队列 Rc 和按事件判别值、订阅编号索引的两层散列表。见模块文档 §2b。
@@ -222,7 +225,7 @@ impl GraphwarEventHandler {
     pub fn subscribe_to_payload(
         &mut self,
         name: &str,
-        callback: impl FnMut(&QueuedEvent) + 'static,
+        callback: impl FnMut(&GraphwarEvent) + 'static,
     ) -> bool {
         let Some(event) = Event::from_dispatch_name(name) else {
             return false;
@@ -235,17 +238,17 @@ impl GraphwarEventHandler {
 
     /// 0x3d3770..0x3d38a4 的单次迭代。先结束队列的写借用，回调可以向同一队列追加。
     /// 将已派发的事件一并交给仍显式消费事件的客户端或服务端。
-    pub fn process_next_event(&mut self) -> Option<(QueuedEvent, bool)> {
+    pub fn process_next_event(&mut self) -> Option<(GraphwarEvent, bool)> {
         self.process_next_event_if(|_| true)
     }
 
     /// 观测宿主在派发前可略过建人请求。默认路径接受每条事件。
     pub(crate) fn process_next_event_if(
         &mut self,
-        accept: impl Fn(&QueuedEvent) -> bool,
-    ) -> Option<(QueuedEvent, bool)> {
+        accept: impl Fn(&GraphwarEvent) -> bool,
+    ) -> Option<(GraphwarEvent, bool)> {
         loop {
-            let entry = self.queue.borrow_mut().pop_entry()?;
+            let entry = self.queue.borrow_mut().get_event()?;
             if accept(&entry) {
                 let subscribed = self.dispatch(&entry);
                 return Some((entry, subscribed));
@@ -254,14 +257,12 @@ impl GraphwarEventHandler {
     }
 
     /// 处理已经出队的条目。回调可继续向同一队列追加新事件。
-    pub(crate) fn dispatch(&mut self, entry: &QueuedEvent) -> bool {
+    pub(crate) fn dispatch(&mut self, entry: &GraphwarEvent) -> bool {
         let Some(callbacks) = self.subscribers.get_mut(&u64::from(entry.wire_tag())) else {
             return false;
         };
-        if entry.has_payload() {
-            for callback in callbacks.values_mut() {
-                callback(entry);
-            }
+        for callback in callbacks.values_mut() {
+            callback(entry);
         }
         true
     }
@@ -387,23 +388,23 @@ mod tests {
             let log = Rc::clone(log);
             let queue = Rc::clone(&queue);
             assert!(handler.subscribe_to_payload("tick_event", move |entry| {
-                let QueuedEvent::TickEvent { current_tick } = *entry else {
-                    panic!("wrong tag or no payload");
+                let GraphwarEvent::Tick(ge::TickEvent { current_tick }) = *entry else {
+                    panic!("wrong tag");
                 };
                 log.borrow_mut().push(current_tick);
                 if index == 0 && current_tick == 1 {
-                    queue.borrow_mut().add_payload_event(QueuedEvent::TickEvent { current_tick: 3 });
+                    queue.borrow_mut().add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick: 3 }));
                 }
             }));
         }
         for current_tick in [1, 2] {
-            queue.borrow_mut().add_payload_event(QueuedEvent::TickEvent { current_tick });
+            queue.borrow_mut().add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick }));
         }
-        queue.borrow_mut().add_event(Event::TickEvent);
-        queue.borrow_mut().add_payload_event(QueuedEvent::TickRequest);
+        queue.borrow_mut().add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick: 4 }));
+        queue.borrow_mut().add_event(GraphwarEvent::TickRequest(ge::TickRequestEvent {}));
         assert_eq!(handler.process_events(), [Event::TickEvent; 4]);
         for log in logs {
-            assert_eq!(*log.borrow(), [1, 2, 3]);
+            assert_eq!(*log.borrow(), [1, 2, 4, 3]);
         }
         assert!(queue.borrow().is_empty());
     }

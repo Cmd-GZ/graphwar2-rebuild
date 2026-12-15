@@ -1,7 +1,7 @@
 //! A real room with a scripted stream and the deterministic ELF seed.
 use super::server_io::Listener;
 use gw2_rebuild::_scaffold::{id_probe::IdProbe, rng::ChaCha12, server_scope::ServerScope};
-use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_game_server::GameServerData;
 use gw2_rebuild::graphwar_level_manager::{GraphwarLevelManager, SETUPS};
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
@@ -116,7 +116,7 @@ impl Room {
         self.data
             .event_queue
             .borrow_mut()
-            .add_event(QueuedEvent::TickEvent { current_tick });
+            .add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick }));
         self.scope.during(|| self.data.event_handler.process_events());
     }
 

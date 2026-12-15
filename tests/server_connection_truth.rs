@@ -6,18 +6,14 @@ mod server_io;
 use gw2_rebuild::_scaffold::{id_probe::IdProbe, rng::ChaCha12, server_scope::ServerScope};
 use gw2_rebuild::events::Event;
 use gw2_rebuild::graphwar_ban_list::GraphwarBanList;
-use gw2_rebuild::graphwar_event::GraphwarEvent;
 use gw2_rebuild::graphwar_event_handler::dispatch_name;
-use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_game_server::{GameServerData, SERVER_MANAGER_NAMES, ROOM_INFO_UPDATE_EVENTS};
 use gw2_rebuild::graphwar_local_player_manager::GraphwarLocalPlayerManager;
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
-use gw2_rebuild::graphwar_remote_event_handler::{
-    ModuleContainerRemoteHost, queued_event_to_graphwar_event,
-};
+use gw2_rebuild::graphwar_remote_event_handler::ModuleContainerRemoteHost;
 use gw2_rebuild::graphwar_server_connection_handler::{ConnectionInfo, GraphwarServerConnectionHandler, SUBSCRIPTIONS};
-use gw2_rebuild::graphwar_team_manager::GraphwarTeam;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use serde_json::{Value, json};
 use server_io::Listener;
@@ -184,7 +180,9 @@ fn clearing_bans_ignores_the_payload_and_preserves_connected_addresses() {
     list.borrow_mut().banned.insert(ip);
     module::<Handler>(&server)
         .borrow_mut()
-        .handle_clear_bans_request_event(&QueuedEvent::NewConnection { connection_id: 89 });
+        .handle_clear_bans_request_event(&GraphwarEvent::NewConnection(ge::NewConnectionEvent {
+            connection_id: 89,
+        }));
     assert!(list.borrow().banned.is_empty());
     assert_eq!(list.borrow().by_connection.get(&89), Some(&ip));
 }
@@ -210,27 +208,27 @@ fn server_routes_only_to_the_elf_selected_connection() {
                 });
         }
         let event = match number(&row["tag"]) {
-            5 => QueuedEvent::NewConnection {
+            5 => GraphwarEvent::NewConnection(ge::NewConnectionEvent {
                 connection_id: target,
-            },
-            10 => QueuedEvent::BotAdded {
+            }),
+            10 => GraphwarEvent::BotAdded(ge::BotAddedEvent {
                 connection_id: target,
                 player_id: 99,
                 level: 5,
-            },
+            }),
             _ => unreachable!(),
         };
         h.borrow_mut().forward_connection_specific_event(&event);
         let removed = server
             .event_queue
             .borrow_mut()
-            .drain_payload_events()
+            .drain_entries()
             .into_iter()
             .map(|event| {
-                let QueuedEvent::ConnectionRemoved {
+                let GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
                     connection_id,
                     reason: None,
-                } = event
+                }) = event
                 else {
                     panic!("{event:?}")
                 };
@@ -242,196 +240,15 @@ fn server_routes_only_to_the_elf_selected_connection() {
         let mut tried = io.errors.clone();
         for (&fd, frame) in &io.output {
             tried.push(fd);
-            let wire = queued_event_to_graphwar_event(&event)
-                .unwrap()
-                .serialize()
-                .unwrap();
+            let wire = event.serialize().unwrap();
             assert_eq!(frame[2..], wire);
         }
         assert_eq!(json!(tried), row["attempts"]);
     }
 }
 
-// Only the local event type conversions live here. Check round-trip against
-// the original serialized payload before letting it enter any subscriber.
-fn local(v: &Value) -> QueuedEvent {
-    use QueuedEvent::*;
-    let (name, e) = v.as_object().unwrap().iter().next().unwrap();
-    let u = |key: &str| number(&e[key]);
-    let s = |key: &str| e[key].as_str().unwrap().to_owned();
-    let f = |key: &str| e[key].as_f64().unwrap();
-    match name.as_str() {
-        "ConnectionRemoved" => ConnectionRemoved {
-            connection_id: u("connection_id"),
-            reason: e["reason"].as_str().map(String::from),
-        },
-        "BotAdded" => BotAdded {
-            connection_id: u("connection_id"),
-            player_id: u("player_id"),
-            level: u("level"),
-        },
-        "PlayerInfo" => PlayerInfo {
-            connection_id: u("connection_id"),
-            player_id: u("player_id"),
-        },
-        "EntityRemoved" => EntityRemoved {
-            entity_id: u("entity_id"),
-        },
-        "SoldierInfo" => SoldierInfo {
-            soldier_id: u("soldier_id"),
-            player_id: u("player_id"),
-        },
-        "TargetInfo" => TargetInfo {
-            target_id: u("target_id"),
-        },
-        "TeamInfo" => TeamInfo {
-            entity_id: u("entity_id"),
-            team: GraphwarTeam::Team1,
-        },
-        "RemoveTeam" => RemoveTeam {
-            entity_id: u("entity_id"),
-        },
-        "PosInfo" => PosInfo {
-            entity_id: u("entity_id"),
-            pos_x: f("pos_x"),
-            pos_y: f("pos_y"),
-            radius: f("radius"),
-        },
-        "LifeInfo" => LifeInfo {
-            entity_id: u("entity_id"),
-            alive: e["alive"].as_bool().unwrap(),
-        },
-        "LifeQueuedDeath" => LifeQueuedDeath {
-            entity_id: u("entity_id"),
-            tick: u("tick"),
-        },
-        "GameStateInfo" => GameStateInfo {
-            game_state: serde_json::from_value(e["game_state"].clone()).unwrap(),
-        },
-        "FunctionFire" => FunctionFire {
-            soldier_id: u("soldier_id"),
-        },
-        "FunctionInfo" => FunctionInfo {
-            owner_id: u("owner_id"),
-            function: s("function"),
-            corrected_function: e["corrected_function"].as_str().map(String::from),
-        },
-        "FunctionActive" => FunctionActive {
-            owner_id: u("owner_id"),
-            active_tick: u("active_tick"),
-        },
-        "FunctionPoints" => FunctionPoints {
-            owner_id: u("owner_id"),
-            start_x: f("start_x"),
-            start_y: f("start_y"),
-            end_x: f("end_x"),
-        },
-        "ClearObstacles" => ClearObstacles,
-        "AddObstacle" => AddObstacle {
-            pos_x: f("pos_x"),
-            pos_y: f("pos_y"),
-            radius: f("radius"),
-        },
-        "DestroyObstacle" => DestroyObstacle {
-            pos_x: f("pos_x"),
-            pos_y: f("pos_y"),
-            radius: f("radius"),
-        },
-        "QueueDestroyObstacle" => QueueDestroyObstacle {
-            pos_x: f("pos_x"),
-            pos_y: f("pos_y"),
-            radius: f("radius"),
-            tick: u("tick"),
-        },
-        "TurnInfo" => TurnInfo {
-            player_id: u("player_id"),
-            soldier_id: u("soldier_id"),
-        },
-        "EffectInfo" => EffectInfo {
-            effect_id: u("effect_id"),
-            pos_x: f("pos_x"),
-            pos_y: f("pos_y"),
-            effect_type: serde_json::from_value(e["effect_type"].clone()).unwrap(),
-            start_tick: u("start_tick"),
-        },
-        "AxisModeInfo" => AxisModeInfo {
-            axis_mode: serde_json::from_value(e["axis_mode"].clone()).unwrap(),
-        },
-        "FunctionModeInfo" => FunctionModeInfo {
-            function_mode: serde_json::from_value(e["function_mode"].clone()).unwrap(),
-        },
-        "TurnModeInfo" => TurnModeInfo {
-            turn_mode: serde_json::from_value(e["turn_mode"].clone()).unwrap(),
-        },
-        "TimeModeInfo" => TimeModeInfo {
-            time_mode: serde_json::from_value(e["time_mode"].clone()).unwrap(),
-        },
-        "EndOfTurnInfo" => EndOfTurnInfo {
-            end_of_turn_tick: u("end_of_turn_tick"),
-            time_mode: serde_json::from_value(e["time_mode"].clone()).unwrap(),
-        },
-        "GameNameInfo" => GameNameInfo {
-            game_name: s("game_name"),
-        },
-        "SkinGraphicsInfo" => SkinGraphicsInfo {
-            entity_id: u("entity_id"),
-            graphics_str: s("graphics_str"),
-        },
-        "FaceGraphicsInfo" => FaceGraphicsInfo {
-            entity_id: u("entity_id"),
-            graphics_str: s("graphics_str"),
-        },
-        "HatGraphicsInfo" => HatGraphicsInfo {
-            entity_id: u("entity_id"),
-            graphics_str: s("graphics_str"),
-        },
-        "EntityEffectInfo" => EntityEffectInfo {
-            entity_id: u("entity_id"),
-            effect_type: serde_json::from_value(e["effect_type"].clone()).unwrap(),
-        },
-        "TurnLimitInfo" => TurnLimitInfo { turn_limit: None },
-        "TurnCountInfo" => TurnCountInfo {
-            turn_count: u("turn_count"),
-        },
-        "NameInfo" => NameInfo {
-            entity_id: u("entity_id"),
-            name: s("name"),
-        },
-        "ColorInfo" => ColorInfo {
-            entity_id: u("entity_id"),
-            r: number(&e["color"]["r"]) as u8,
-            g: number(&e["color"]["g"]) as u8,
-            b: number(&e["color"]["b"]) as u8,
-        },
-        "RankInfo" => RankInfo {
-            entity_id: u("entity_id"),
-            rank: None,
-        },
-        "LockInfo" => LockInfo {
-            lock: e["lock"].as_bool().unwrap(),
-        },
-        "ChatMessage" => ChatMessage {
-            entity_id: u("entity_id"),
-            message: s("message"),
-        },
-        "FunctionsCalculated" => FunctionsCalculated,
-        "BanConnectionRequest" => BanConnectionRequest {
-            player_connection_id: u("player_connection_id"),
-            leader_connection_id: u("leader_connection_id"),
-        },
-        "ClearBansRequest" => ClearBansRequest,
-        _ => panic!("{name}"),
-    }
-}
-
-fn payload(event: &QueuedEvent) -> Value {
-    serde_json::from_slice(
-        &queued_event_to_graphwar_event(event)
-            .unwrap()
-            .serialize()
-            .unwrap(),
-    )
-    .unwrap()
+fn payload(event: &GraphwarEvent) -> Value {
+    serde_json::from_slice(&event.serialize().unwrap()).unwrap()
 }
 
 fn frames(mut bytes: &[u8]) -> Vec<Vec<u8>> {
@@ -564,10 +381,10 @@ fn compare_step(
         server
             .event_queue
             .borrow_mut()
-            .add_event(QueuedEvent::TickEvent { current_tick });
+            .add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick }));
     }
     if !row["local"].is_null() {
-        let ev = local(&row["local"]);
+        let ev = GraphwarEvent::deserialize(&serde_json::to_vec(&row["local"]).unwrap()).unwrap();
         assert_eq!(payload(&ev), row["local"], "{label} input");
         server.event_queue.borrow_mut().add_event(ev);
     }
@@ -780,7 +597,7 @@ fn connection_time_is_sampled_before_peek_but_direct_replies_read_the_fresh_cloc
             }
         }));
         drop(io);
-        server.event_queue.borrow_mut().add_event(QueuedEvent::TickEvent { current_tick });
+        server.event_queue.borrow_mut().add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick }));
         server.event_handler.process_events();
         assert_eq!(Rc::strong_count(&clock), 2);
         assert_eq!(*seen.borrow(), advances.len());

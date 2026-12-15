@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
-use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
+use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::graphwar_level_generator::GraphwarLevelGenerator;
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
@@ -26,23 +27,23 @@ struct Flow {
     events: Vec<Vec<u64>>,
 }
 
-fn payload(event: QueuedEvent) -> Vec<u64> {
+fn payload(event: GraphwarEvent) -> Vec<u64> {
     let tag = u64::from(event.wire_tag());
     match event {
-        QueuedEvent::ClearObstacles => vec![tag],
-        QueuedEvent::AddObstacle {
+        GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {}) => vec![tag],
+        GraphwarEvent::AddObstacle(ge::AddObstacleEvent {
             pos_x,
             pos_y,
             radius,
-        } => {
+        }) => {
             vec![tag, pos_x.to_bits(), pos_y.to_bits(), radius.to_bits()]
         }
-        QueuedEvent::PosInfo {
+        GraphwarEvent::PosInfo(ge::PosInfoEvent {
             entity_id,
             pos_x,
             pos_y,
             radius,
-        } => {
+        }) => {
             vec![
                 tag,
                 entity_id.into(),
