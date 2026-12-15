@@ -321,10 +321,6 @@ impl ClientRemoteHost for RecorderClientHost {
         self.owned_soldiers.clone()
     }
 
-    fn gsm_get_state(&mut self) -> GameState {
-        self.game_state
-    }
-
     fn gsm_request_new_player(&mut self, connection_id: u32) -> Option<u32> {
         self.calls.push((
             "GraphwarGameStateManager::request_new_player".into(),
@@ -333,7 +329,11 @@ impl ClientRemoteHost for RecorderClientHost {
         self.new_player_id
     }
 
-    fn gsm_add_soldier_to_player(&mut self, player_id: u32) {
+    fn gsm_request_add_soldier(&mut self, player_id: u32) {
+        // The Linux trace stops at the target of the inlined state check.
+        if self.game_state != GameState::Setup {
+            return;
+        }
         self.calls.push((
             "GraphwarGameStateManager::add_soldier_to_player".into(),
             json!({ "player_id": player_id }),
@@ -354,7 +354,11 @@ impl ClientRemoteHost for RecorderClientHost {
         ));
     }
 
-    fn gsm_remove_soldier_from_player(&mut self, player_id: u32) {
+    fn gsm_request_remove_soldier(&mut self, player_id: u32) {
+        // The Linux trace stops at the target of the inlined state check.
+        if self.game_state != GameState::Setup {
+            return;
+        }
         self.calls.push((
             "GraphwarGameStateManager::remove_soldier_from_player".into(),
             json!({ "player_id": player_id }),
@@ -396,7 +400,11 @@ impl ClientRemoteHost for RecorderClientHost {
         ));
     }
 
-    fn gsm_setup_and_start_game(&mut self) {
+    fn gsm_request_start_game(&mut self) {
+        // The Linux trace stops at the target of the inlined state check.
+        if self.game_state != GameState::Setup {
+            return;
+        }
         self.calls.push((
             "GraphwarGameStateManager::setup_and_start_game".into(),
             json!({}),

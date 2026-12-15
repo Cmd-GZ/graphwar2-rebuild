@@ -657,9 +657,10 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 〔观测〕Linux `add_event 0x3d3530` 依据 `+0x38` 将事件写入主队列或暂存区。`send_buffer 0x3d3410` 按先后顺序克隆到主队尾，再清空暂存区并保留容量，开关保持原值。`generate_level_custom 0x466d20` 的调用点 `0x4671e1` 经 `0x9baee0` 执行上述操作，在 `0x4671f1` 关闭暂存。重新生成地形时丢弃未提交的事件，重试布点保留本轮地形。`process_events 0x3d3630` 只消费主队列，取出一条即解除写借用，然后调用订阅者。
 
-### 30.6 `graphwar_mode_manager` —— 3 套模式，不是 4 套
+### 30.6 准备页四种模式的归属
 
-- 坐标轴 / 函数 / 回合三套模式由它管；**否证**旧记的"4 套"（问题 d 的答案）。
+- 〔观测〕`GraphwarModeManager` 持有计时、坐标轴、函数模式。`GraphwarTurnManager` 持有回合模式。Linux `0x476744` 取回合管理器，其余三项通过 `0x46e140` 取模式管理器。
+- 〔逐位〕准备阶段一次只更新对应档位。事件 45、46、47、48 分别携带坐标轴、函数、回合、时间的新值。见[准备页请求对拍](06-verification.md#124-准备页请求的状态检查与模式切换)。
 
 ### 30.7 剩下 5 个：logger / draw_util / player_config / campaign_control / game_info
 

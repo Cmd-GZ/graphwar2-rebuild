@@ -320,18 +320,17 @@ pub trait ClientRemoteHost {
     fn player_get_connection(&mut self, player_id: u32) -> Option<u32>;
     fn soldier_get_by_owner(&mut self, owner_id: u32) -> Vec<u32>;
 
-    fn gsm_get_state(&mut self) -> GameState;
     fn gsm_request_new_player(&mut self, connection_id: u32) -> Option<u32>;
-    fn gsm_add_soldier_to_player(&mut self, player_id: u32);
+    fn gsm_request_add_soldier(&mut self, player_id: u32);
     fn gsm_request_change_team(&mut self, player_id: u32);
     fn gsm_request_remove_player(&mut self, player_id: u32);
-    fn gsm_remove_soldier_from_player(&mut self, player_id: u32);
+    fn gsm_request_remove_soldier(&mut self, player_id: u32);
     fn gsm_request_axis_mode_change(&mut self);
     fn gsm_request_function_mode_change(&mut self);
     fn gsm_request_turn_mode_change(&mut self);
     fn gsm_request_time_mode_change(&mut self);
     fn gsm_set_name(&mut self, game_name: String);
-    fn gsm_setup_and_start_game(&mut self);
+    fn gsm_request_start_game(&mut self);
     fn gsm_request_fire_function(&mut self, player_id: u32);
     fn gsm_request_update_function(&mut self, player_id: u32, function: &str);
     fn gsm_set_function_calculated(&mut self, connection_id: u32);
@@ -479,6 +478,21 @@ impl ModuleContainerClientRemoteHost {
         GraphwarRemoteEventHandler::dispatch_client_request(connection_id, event, self);
     }
 
+    /// 对拍宿主记录通过请求检查后的开局条件。完整演练沿用指定的随机流。
+    pub(crate) fn trace_start_request(&mut self, manager: &mut crate::game::GraphwarGameStateManager) {
+        if manager.game_state() != GameState::Setup {
+            return;
+        }
+        self.setup_and_start_results.push(manager.can_start());
+        if self.live_lifecycle {
+            let scope = crate::_scaffold::server_scope::ServerScope::new(
+                &self.event_queue,
+                self.level_rng.clone(),
+            );
+            scope.during(|| manager.request_start_game());
+        }
+    }
+
     /// 服务端消费一条 `ChatMessage(entity_id, message)` 事件并驱动 `-skip` 计票。
     /// 若全员投票通过且启用 `live_lifecycle`，立即重新生成关卡并开局。
     pub fn handle_server_chat_message(
@@ -491,7 +505,10 @@ impl ModuleContainerClientRemoteHost {
             .borrow_mut()
             .register_skip_vote(entity_id, message);
         if vote == crate::graphwar_game_state_manager::SkipVote::AllVoted && self.live_lifecycle {
-            self.gsm_setup_and_start_game();
+            let ok = self.game_state_manager().borrow_mut()
+                .setup_and_start_game(&mut self.level_rng.borrow_mut())
+                .is_some();
+            self.setup_and_start_results.push(ok);
         }
         vote
     }

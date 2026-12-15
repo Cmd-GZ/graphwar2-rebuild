@@ -31,7 +31,7 @@ RESET = {
 }
 
 
-def platforms(history):
+def platforms(history, *, lse=False):
     linux = LinuxOracle()
     assert linux.rq(0x9bac80) == 0x3d3530 and linux.rq(0x9ba5a0) == 0x528070
     yield ('Linux', linux, 0x4780c0, (0x46f761, x86.UC_X86_REG_R12, 9),
@@ -60,7 +60,7 @@ def platforms(history):
             assert alive == image.one(NAME + 'get_alive_teams')
             assert push == image.one('<graphwarrust::graphwar_event_queue::GraphwarEventQueue>::add_event')
             assert turn == image.one('<graphwarrust::graphwar_turn_manager::GraphwarTurnManager>::get_current_turn_soldiers')
-            yield (f'macOS {image.arch} {version}', MachMachine(image), entry,
+            yield (f'macOS {image.arch} {version}', MachMachine(image, lse=lse), entry,
                    (reset, reg, 9 if reg == x86.UC_X86_REG_R12 else 8), (push, alive, get, turn, free))
 
 
@@ -153,6 +153,40 @@ def run(name, vm, entry, reset, sites, cases):
     print(name, hex(entry), 'reset', hex(none), f'{len(cases)} × 8 state writes and publications')
 
 
+def windows_setup_requests():
+    """Intercept only the three tail targets. Check argument and stack forwarding."""
+    vm = WindowsMachine()
+    root = vm.alloc(0x200)
+    routes = (
+        ('request_start_game', 0x590b0, 'setup_and_start_game', 0x59730),
+        ('request_add_soldier', 0x59210, 'add_soldier_to_player', 0x59b60),
+        ('request_remove_soldier', 0x5b140, 'remove_soldier_from_player', 0x5bad0),
+    )
+    calls, entries = [], []
+    for name, addr, dest, target in routes:
+        entries.append((vm.method(GSM, name, addr), dest))
+
+        def record(manager, player, *_, label=dest):
+            sp = vm.uc.reg_read(x86.UC_X86_REG_RSP)
+            assert sp == vm.SP and vm.rq(sp) == vm.END
+            calls.append((label, manager, player & 0xffffffff))
+
+        vm.hook(vm.method(GSM, dest, target), record)
+    total = forwarded = 0
+    for entry, dest in entries:
+        for state in range(8):
+            data = b'\xa5' * 0x120 + bytes([state]) + b'\x5a' * 0xdf
+            vm.wr(root, data)
+            for player in ((0,) if dest == 'setup_and_start_game' else (0, 35, 0xffffffff)):
+                calls.clear()
+                vm.invoke(entry, root, player)
+                assert calls == ([(dest, root, player)] if state == 1 else [])
+                assert vm.rd(root, len(data)) == data
+                total += 1
+                forwarded += len(calls)
+    print(f'Windows: {total} requests, {forwarded} tail transfers in Setup')
+
+
 def linux_labels():
     """Stop before resetting slots, or let None release its borrow and return."""
     vm = LinuxOracle()
@@ -207,6 +241,7 @@ def main():
     rows = (ROOT / 'fixtures/state_callbacks_truth.jsonl').read_text().splitlines()
     cases = [row for line in rows if 'alive' in (row := json.loads(line))]
     assert len(cases) == 16
+    windows_setup_requests()
     for platform in platforms(args.history):
         run(*platform, cases)
     jsonl(ROOT / 'fixtures/game_result_labels.jsonl', linux_labels(), args.write)

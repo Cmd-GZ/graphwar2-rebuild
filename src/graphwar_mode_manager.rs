@@ -1,41 +1,18 @@
-//! 原版 `src/graphwar_mode_manager.rs` —— **三套"模式"的持有者**。
+//! `GraphwarModeManager` 保存计时、坐标轴、函数三种模式。回合模式存放在
+//! `GraphwarTurnManager`。界面上的四个按钮见 `docs/16-client.md` §16、§30.6。
 //!
-//! ## 一句话结论（2026-11-07，`docs/16-client.md` §30.4）
+//! 〔观测〕准备页通过 `GraphwarBackend` 和 `GraphwarGameClient` 请求改档。
+//! 服务端检查房主身份，`GraphwarGameStateManager` 在 Setup 下读取当前值再写回。
+//! 客户端收到 45/46/47/48 后更新各自的管理器。见 `tools/backend_requests.py`、
+//! `tools/client_remote_dispatch_oracle.py`、`tools/mode_requests.py`。
 //!
-//! `GraphwarModeManager` 拿的是 **`AxisMode` / `FunctionMode` / `TimeMode` 三套**，
-//! **`TurnMode` 不在这个模块里** —— 它在 `graphwar_turn_manager`
-//! （arm64 符号 `graphwar_turn_manager::GraphwarTurnManager::set_turn_mode`；
-//! 它的 `TurnMode` 序列化臂在 x86 目标 `0x479310`，`docs/07` §5.3.3）。
-//! 所以「四套模式一个主人」是**错的**：
-//! 3 + 1 两个主人，`docs/16-client.md` §16 那张"四格模式"表指的是**界面上的四个按钮**，
-//! 不是同一个 Rust 结构体。
+//! 〔逐位〕Linux 0x47651b、0x477470、0x476661 分别写入分配起点 +0x31、
+//! +0x32、+0x30。回合模式由 0x47679b 调 0x462d20。每次改档发一条对应事件。
+//! 新连接的重播另由两处订阅触发，见 `tools/mode_publish.py`。
 //!
-//! ## 谁写它（arm64 2.0.60 符号表 + `bl` 图，`观测`）
-//!
-//! | 方法 | 唯一的直接调用者 |
-//! |---|---|
-//! | `set_axis_mode` | `GraphwarRemoteEventHandler::handle_server_remote_event` |
-//! | `set_function_mode` | `GraphwarRemoteEventHandler::handle_server_remote_event` |
-//! | `set_time_mode` | `GraphwarLevelManager::setup_level`、`GraphwarRemoteEventHandler::handle_server_remote_event` |
-//!
-//! 三个 setter 的**函数体是同一个形状**（各 124 字节）：
-//! `borrow_mut → 写 1 个字节 → GraphwarEventQueue::add_event ×1`。
-//! 也就是说 setter **只负责落值和广播**，没有任何校验、没有 `TurnMode`、没有"重算"。
-//!
-//! ## 它是不是"当前模式的唯一真相"？——**不是**
-//!
-//! 三条否证（都是 `观测`）：
-//!
-//! 1. **写入者是"服务器遥控"**：`handle_server_remote_event` 是**收到服务器事件**才写，
-//!    客户端的 UI 按钮不直接写这里——它走
-//!    `GraphwarGameStateManager::request_{axis,function,turn,time}_mode_change`
-//!    → 发 `AxisModeChangeRequest`(18)/`FunctionModeChangeRequest`(19)/
-//!    `TurnModeChangeRequest`(20)/`TimeModeChangeRequest`(21)（`docs/07` §4）→
-//!    **服务器**回 `AxisModeInfo`(45) 等才落值。所以权威在服务器，本模块是**副本**。
-//! 2. **同一个值还有第二个副本**：`GraphwarSetupControl` 的按钮图标
-//!    （`AxisModeButton`/`TimeModeButton` …）由 `GraphwarTextureLoader::get_time_mode_texture`
-//!    按模式挑 `res://turn_30s.svg` 这一类贴图（`docs/16-client.md` §28）。
-//! 3. **第 4 套模式在主人在别处**，见上。
+//! 〔观测〕Android 2.0.60 的 `handle_server_remote_event` 调用三个具名 setter，
+//! `GraphwarLevelManager::setup_level` 也调 `set_time_mode`。服务端的改档路径
+//! 内联写表和入队，直接调用图只覆盖部分写入点。
 //!
 //! ## 原版函数清单（arm64 符号，`观测`）
 //!

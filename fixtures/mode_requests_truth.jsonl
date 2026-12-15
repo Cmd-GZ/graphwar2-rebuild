@@ -1,0 +1,14 @@
+{"tag":45,"prior":0,"initial":{"AxisModeInfo":{"axis_mode":"NoAxis"}},"phases":[[0,[]],[3,[{"AxisModeInfo":{"axis_mode":"EveryUnit"}}]],[0,[]],[0,[]],[0,[]],[0,[]],[0,[]],[0,[]]]}
+{"tag":45,"prior":1,"initial":{"AxisModeInfo":{"axis_mode":"OnlyMain"}},"phases":[[1,[]],[0,[{"AxisModeInfo":{"axis_mode":"NoAxis"}}]],[1,[]],[1,[]],[1,[]],[1,[]],[1,[]],[1,[]]]}
+{"tag":45,"prior":2,"initial":{"AxisModeInfo":{"axis_mode":"EveryFive"}},"phases":[[2,[]],[1,[{"AxisModeInfo":{"axis_mode":"OnlyMain"}}]],[2,[]],[2,[]],[2,[]],[2,[]],[2,[]],[2,[]]]}
+{"tag":45,"prior":3,"initial":{"AxisModeInfo":{"axis_mode":"EveryUnit"}},"phases":[[3,[]],[2,[{"AxisModeInfo":{"axis_mode":"EveryFive"}}]],[3,[]],[3,[]],[3,[]],[3,[]],[3,[]],[3,[]]]}
+{"tag":46,"prior":0,"initial":{"FunctionModeInfo":{"function_mode":"NormalFunction"}},"phases":[[0,[]],[1,[{"FunctionModeInfo":{"function_mode":"DiffEqFunction"}}]],[0,[]],[0,[]],[0,[]],[0,[]],[0,[]],[0,[]]]}
+{"tag":46,"prior":1,"initial":{"FunctionModeInfo":{"function_mode":"DiffEqFunction"}},"phases":[[1,[]],[0,[{"FunctionModeInfo":{"function_mode":"NormalFunction"}}]],[1,[]],[1,[]],[1,[]],[1,[]],[1,[]],[1,[]]]}
+{"tag":47,"prior":0,"initial":{"TurnModeInfo":{"turn_mode":"SequentialTurns"}},"phases":[[0,[]],[1,[{"TurnModeInfo":{"turn_mode":"SimultaneousTurns"}}]],[0,[]],[0,[]],[0,[]],[0,[]],[0,[]],[0,[]]]}
+{"tag":47,"prior":1,"initial":{"TurnModeInfo":{"turn_mode":"SimultaneousTurns"}},"phases":[[1,[]],[0,[{"TurnModeInfo":{"turn_mode":"SequentialTurns"}}]],[1,[]],[1,[]],[1,[]],[1,[]],[1,[]],[1,[]]]}
+{"tag":48,"prior":0,"initial":{"TimeModeInfo":{"time_mode":"Timer30s"}},"phases":[[0,[]],[1,[{"TimeModeInfo":{"time_mode":"Timer1m"}}]],[0,[]],[0,[]],[0,[]],[0,[]],[0,[]],[0,[]]]}
+{"tag":48,"prior":1,"initial":{"TimeModeInfo":{"time_mode":"Timer1m"}},"phases":[[1,[]],[2,[{"TimeModeInfo":{"time_mode":"Timer2m"}}]],[1,[]],[1,[]],[1,[]],[1,[]],[1,[]],[1,[]]]}
+{"tag":48,"prior":2,"initial":{"TimeModeInfo":{"time_mode":"Timer2m"}},"phases":[[2,[]],[3,[{"TimeModeInfo":{"time_mode":"Timer3m"}}]],[2,[]],[2,[]],[2,[]],[2,[]],[2,[]],[2,[]]]}
+{"tag":48,"prior":3,"initial":{"TimeModeInfo":{"time_mode":"Timer3m"}},"phases":[[3,[]],[4,[{"TimeModeInfo":{"time_mode":"Timer5m"}}]],[3,[]],[3,[]],[3,[]],[3,[]],[3,[]],[3,[]]]}
+{"tag":48,"prior":4,"initial":{"TimeModeInfo":{"time_mode":"Timer5m"}},"phases":[[4,[]],[5,[{"TimeModeInfo":{"time_mode":"TimerInf"}}]],[4,[]],[4,[]],[4,[]],[4,[]],[4,[]],[4,[]]]}
+{"tag":48,"prior":5,"initial":{"TimeModeInfo":{"time_mode":"TimerInf"}},"phases":[[5,[]],[0,[{"TimeModeInfo":{"time_mode":"Timer30s"}}]],[5,[]],[5,[]],[5,[]],[5,[]],[5,[]],[5,[]]]}

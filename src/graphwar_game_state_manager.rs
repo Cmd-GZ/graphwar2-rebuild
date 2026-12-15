@@ -626,6 +626,15 @@ impl GraphwarGameStateManager {
         }
     }
 
+    /// Windows 0x590b0。准备页的请求只在 Setup 转交给 0x59730。
+    /// 全员投票重新生成关卡则直接进入 setup_and_start_game。
+    pub fn request_start_game(&mut self) {
+        if self.state == GameState::Setup {
+            let rng = crate::_scaffold::server_scope::generator(&self.event_queue);
+            self.setup_and_start_game(&mut rng.borrow_mut());
+        }
+    }
+
     pub(crate) fn can_start(&self) -> bool {
         let soldiers = self.get_module::<SoldierTable>();
         let targets = self.get_module::<GraphwarTargetManager>();
@@ -1307,6 +1316,7 @@ impl GraphwarGameStateManager {
         true
     }
 
+    /// 四个请求入口的状态、模块查找、写入、事件核对见 tools/mode_requests.py。
     /// 原版 `GraphwarGameStateManager::request_axis_mode_change`（**`0x4764b0`**，`0x140` 字节）。
     ///
     /// ```text
@@ -1321,16 +1331,13 @@ impl GraphwarGameStateManager {
     ///
     /// ⇒ 轴档存在 **`GraphwarModeManager` 的数据 `+0x19`**（对象 `+0x31`）里，
     /// 与 `docs/02` §22.3 记的 `+0x18` 那一字（`word 0x0301` = `time_mode`/`axis_mode` 两个字节）**对得上**。
-    pub fn request_axis_mode_change(
-        &mut self,
-        state: GameState,
-        modes: &mut GraphwarModeManager,
-    ) -> Vec<Event> {
-        if state != GameState::Setup {
-            return Vec::new();
+    pub fn request_axis_mode_change(&mut self) {
+        if self.state != GameState::Setup {
+            return;
         }
-        modes.set_axis_mode(AXIS_MODE_CHANGE[modes.axis_mode as usize]);
-        vec![Event::AxisModeInfo]
+        let modes = self.get_module::<GraphwarModeManager>();
+        let next = AXIS_MODE_CHANGE[modes.borrow().get_axis_mode() as usize];
+        modes.borrow_mut().set_axis_mode(next);
     }
 
     /// 原版 `GraphwarGameStateManager::request_time_mode_change`（**`0x4765f0`**，`0x140` 字节）。
@@ -1344,36 +1351,27 @@ impl GraphwarGameStateManager {
     /// ```
     ///
     /// ⇒ 时间档在 `GraphwarModeManager` 的数据 **`+0x18`**（对象 `+0x30`）。
-    pub fn request_time_mode_change(
-        &mut self,
-        state: GameState,
-        modes: &mut GraphwarModeManager,
-    ) -> Vec<Event> {
-        if state != GameState::Setup {
-            return Vec::new();
+    pub fn request_time_mode_change(&mut self) {
+        if self.state != GameState::Setup {
+            return;
         }
-        modes.set_time_mode(TIME_MODE_CHANGE[modes.time_mode as usize]);
-        vec![Event::TimeModeInfo]
+        let modes = self.get_module::<GraphwarModeManager>();
+        let next = TIME_MODE_CHANGE[modes.borrow().get_time_mode() as usize];
+        modes.borrow_mut().set_time_mode(next);
     }
 
     /// **观测**（x86 `0x476730`）：`0x476734` 限定 Setup，`0x476744` 取 TurnManager，
     /// `0x476776` 读回合模式，`0x47678a` 异或 1，`0x47679b` 写回。
-    pub fn request_turn_mode_change(
-        &mut self,
-        state: GameState,
-        turns: &mut TurnManager,
-    ) -> Vec<Event> {
-        if state != GameState::Setup {
-            return Vec::new();
+    pub fn request_turn_mode_change(&mut self) {
+        if self.state != GameState::Setup {
+            return;
         }
-        let next = match turns.get_turn_mode() {
+        let turns = self.get_module::<TurnManager>();
+        let next = match turns.borrow().get_turn_mode() {
             TurnMode::SequentialTurns => TurnMode::SimultaneousTurns,
             TurnMode::SimultaneousTurns => TurnMode::SequentialTurns,
         };
-        // 原版由 set_turn_mode 发出 tag 47。我方 setter 写入 TurnManager 发件箱，
-        // 返回值供调用者查看本次产生的事件。
-        turns.set_turn_mode(next);
-        vec![Event::TurnModeInfo]
+        turns.borrow_mut().set_turn_mode(next);
     }
 
     /// 原版 `GraphwarGameStateManager::request_function_mode_change`（**`0x477410`**，`0x130` 字节）。
@@ -1390,19 +1388,16 @@ impl GraphwarGameStateManager {
     ///
     /// ⇒ `NormalFunction ⇄ DiffEqFunction`。注意它比另两条多一道
     /// `0x477458 test rcx,rcx / jne panic`：先把借用标记当"必须空闲"检查（`try_borrow`）。
-    pub fn request_function_mode_change(
-        &mut self,
-        state: GameState,
-        modes: &mut GraphwarModeManager,
-    ) -> Vec<Event> {
-        if state != GameState::Setup {
-            return Vec::new();
+    pub fn request_function_mode_change(&mut self) {
+        if self.state != GameState::Setup {
+            return;
         }
-        modes.set_function_mode(match modes.function_mode {
+        let modes = self.get_module::<GraphwarModeManager>();
+        let next = match modes.borrow().get_function_mode() {
             FunctionMode::NormalFunction => FunctionMode::DiffEqFunction,
             FunctionMode::DiffEqFunction => FunctionMode::NormalFunction,
-        });
-        vec![Event::FunctionModeInfo]
+        };
+        modes.borrow_mut().set_function_mode(next);
     }
 
     /// 原版 `GraphwarGameStateManager::handle_chat_message`（**`0x473d00`**，`0x150` 字节）——
@@ -1519,6 +1514,14 @@ impl GraphwarGameStateManager {
             out.push(Event::EntityRemoved);
         }
         out
+    }
+
+    /// Windows 0x5b140 → 0x5bad0。先检查状态，再读取士兵表。
+    pub fn request_remove_soldier(&mut self, player_id: u32) {
+        if self.state == GameState::Setup {
+            let soldiers = self.get_module::<SoldierTable>();
+            self.remove_soldier_from_player(&soldiers.borrow(), player_id);
+        }
     }
 
     /// 原版 `GraphwarGameStateManager::remove_soldier_from_player`（**`0x476830`**，487 B）。
@@ -1933,6 +1936,13 @@ impl GraphwarGameStateManager {
             color,
             events,
         })
+    }
+
+    /// Windows 0x59210 → 0x59b60。初始配兵和房主点加号都经过此入口。
+    pub fn request_add_soldier(&mut self, player_id: u32) {
+        if self.state == GameState::Setup {
+            self.add_soldier_to_player(player_id);
+        }
     }
 
     /// 原版 `GraphwarGameStateManager::add_soldier_to_player`（Linux / Android arm64 / Windows 2.0.60
@@ -3310,124 +3320,6 @@ mod gap_f3_tests {
         assert_eq!(out, vec![Event::GameNameInfo]);
         assert_eq!(m.game_name, "Level 3");
         assert_eq!(m.take_outbox(), vec![Event::GameNameInfo]);
-    }
-
-    /// `request_axis_mode_change`（`0x4764b0`）：换档表 `[3,0,1,2]`（旧值 − 1 mod 4），
-    /// 且**只在 `GameState::Setup`（判别值 1）里生效**。
-    ///
-    /// 期望值来源：`0x4764ff mov edx,0x2010003` + `0x476504 shr edx,cl`（cl = 8·旧值）
-    /// ⇒ `(0x0201_0003 >> 8k) & 0xff` 依次是 `3,0,1,2`；闸门 `0x4764b7 cmpb $0x1,[rdi+0x120]`
-    /// 而 `[+0x120]` 的判别值 = `turnstate::GameState::index()`（`Connecting=0, Setup=1, …`）。
-    #[test]
-    fn request_axis_mode_change_is_the_decrement_table_and_is_gated_on_setup() {
-        let mut m = match_with("gw2");
-        let mut modes = GraphwarModeManager::default(); // axis = NoAxis(0)
-        // 0 → 3（EveryUnit）
-        assert_eq!(
-            m.request_axis_mode_change(GameState::Setup, &mut modes),
-            vec![Event::AxisModeInfo]
-        );
-        assert_eq!(modes.axis_mode, AxisMode::EveryUnit);
-        // 3 → 2（EveryFive）
-        m.request_axis_mode_change(GameState::Setup, &mut modes);
-        assert_eq!(modes.axis_mode, AxisMode::EveryFive);
-        // 2 → 1（OnlyMain）
-        m.request_axis_mode_change(GameState::Setup, &mut modes);
-        assert_eq!(modes.axis_mode, AxisMode::OnlyMain);
-        // 1 → 0（NoAxis）—— 一圈回到起点
-        m.request_axis_mode_change(GameState::Setup, &mut modes);
-        assert_eq!(modes.axis_mode, AxisMode::NoAxis);
-        // 闸门：非 Setup 一个字节都不改、一条都不发
-        let before = modes.axis_mode;
-        let n = m.event_queue.borrow().len();
-        for st in [GameState::WaitingForFunctions, GameState::EndingGame, GameState::Connecting] {
-            assert!(m.request_axis_mode_change(st, &mut modes).is_empty());
-        }
-        assert_eq!(modes.axis_mode, before);
-        assert_eq!(m.event_queue.borrow().len(), n);
-    }
-
-    /// `request_time_mode_change`（`0x4765f0`）：换档表 `[1,2,3,4,5]`（+1 mod 6），闸门同上。
-    ///
-    /// 期望值来源：`0x47663f movabs rdx,0x504030201` + `0x476649 shr rdx,cl`
-    /// ⇒ `(0x0504_0302_01 >> 8k) & 0xff` = `1,2,3,4,5`，k=5 时那一位读出来是 0。
-    #[test]
-    fn request_time_mode_change_is_the_increment_table_and_wraps_to_the_first() {
-        let mut m = match_with("gw2");
-        let mut modes = GraphwarModeManager::default(); // Timer30s(0)
-        let expect = [
-            TimeMode::Timer1m,
-            TimeMode::Timer2m,
-            TimeMode::Timer3m,
-            TimeMode::Timer5m,
-            TimeMode::TimerInf,
-            TimeMode::Timer30s, // 5 → 0（表末尾读出来的 0 字节）
-        ];
-        for (i, want) in expect.iter().enumerate() {
-            assert_eq!(
-                m.request_time_mode_change(GameState::Setup, &mut modes),
-                vec![Event::TimeModeInfo],
-                "第 {i} 次换档"
-            );
-            assert_eq!(modes.time_mode, *want, "第 {i} 次换档");
-        }
-        let n = m.event_queue.borrow().len();
-        assert!(m.request_time_mode_change(GameState::WaitingForFunctions, &mut modes).is_empty());
-        assert_eq!(m.event_queue.borrow().len(), n);
-    }
-
-    #[test]
-    fn request_turn_mode_change_toggles_and_emits_in_setup() {
-        let mut m = match_with("gw2");
-        let mut turns = TurnManager::default();
-        let outbox_len = m.event_queue.borrow().len();
-        assert_eq!(turns.get_turn_mode(), TurnMode::SequentialTurns);
-        for next in [TurnMode::SimultaneousTurns, TurnMode::SequentialTurns] {
-            assert_eq!(
-                m.request_turn_mode_change(GameState::Setup, &mut turns),
-                vec![Event::TurnModeInfo]
-            );
-            assert_eq!(turns.get_turn_mode(), next);
-            assert_eq!(turns.event_queue.borrow_mut().drain_tags(), vec![Event::TurnModeInfo]);
-        }
-        assert_eq!(m.event_queue.borrow().len(), outbox_len);
-    }
-
-    #[test]
-    fn request_turn_mode_change_leaves_mode_and_outboxes_alone_outside_setup() {
-        let mut m = match_with("gw2");
-        let mut turns = TurnManager::default();
-        turns.set_turn_mode(TurnMode::SimultaneousTurns);
-        let outbox_len = m.event_queue.borrow().len();
-        for state in GameState::VARIANTS.into_iter().filter(|&state| state != GameState::Setup) {
-            assert!(m.request_turn_mode_change(state, &mut turns).is_empty());
-            assert_eq!(turns.get_turn_mode(), TurnMode::SimultaneousTurns);
-            assert_eq!(turns.event_queue.borrow().len(), 1);
-            assert_eq!(m.event_queue.borrow().len(), outbox_len);
-        }
-        assert_eq!(turns.event_queue.borrow_mut().drain_tags(), vec![Event::TurnModeInfo]);
-    }
-
-    /// `request_function_mode_change`（`0x477410`）：**异或 1** 的 2 态互翻（不是查表）。
-    ///
-    /// 期望值来源：`0x477465 xor cl,1`（+ `0x477461 movzx ecx,byte [rbx+0x32]`），
-    /// 判别值 46 来自 `0x47748e add rax,0x2f`（rax = `0x7fff…ff`）。
-    #[test]
-    fn request_function_mode_change_toggles_the_two_state_byte() {
-        let mut m = match_with("gw2");
-        let mut modes = GraphwarModeManager::default(); // NormalFunction(0)
-        m.request_function_mode_change(GameState::Setup, &mut modes);
-        assert_eq!(modes.function_mode, FunctionMode::DiffEqFunction);
-        m.request_function_mode_change(GameState::Setup, &mut modes);
-        assert_eq!(modes.function_mode, FunctionMode::NormalFunction);
-        assert_eq!(
-            modes.event_queue.borrow_mut().drain_tags(),
-            [Event::FunctionModeInfo; 2]
-        );
-        // 闸门
-        let n = m.event_queue.borrow().len();
-        assert!(m.request_function_mode_change(GameState::EndingGame, &mut modes).is_empty());
-        assert_eq!(m.event_queue.borrow().len(), n);
     }
 
     /// `handle_chat_message`（`0x473d00`）：`-skip` 全员投票 ⇒ 尾跳 `setup_and_start_game`。

@@ -391,16 +391,16 @@ impl GraphwarRemoteEventHandler {
     /// 3. `ConnectionRemoved`(6)：忽略报文里的 `connection_id` 与 `reason`，强制使用真实发送方连接号且
     ///    `reason = None` 推入队列（防客户端伪造他人断线或原因）；
     /// 4. `NewPlayerRequest`(8)：校验报文 `connection_id == 发送方连接号`（不符则打 `incorrect id` 日志）；
-    ///    相符则调 `GSM::request_new_player(connection_id)`，返回 `Some(player_id)` 时循环 2 次在
-    ///    `GameState::Setup` 守卫下调 `GSM::add_soldier_to_player(player_id)`；
+    ///    相符则调 `GSM::request_new_player(connection_id)`，返回 `Some(player_id)` 时
+    ///    连续调用两次 `GSM::request_add_soldier(player_id)`。
     /// 5. `NewBotRequest`(9)：先验 `is_leader`（非房主静默忽略，即使 id 不符也不打日志），再验报文
     ///    `connection_id == 发送方连接号`（不符则打 `incorrect id` 日志）；相符则调 `request_new_player`，
-    ///    返回 `Some(player_id)` 时循环 2 次在 `Setup` 守卫下 `add_soldier_to_player`，随后无条件向队列推入
+    ///    返回 `Some(player_id)` 时调用两次 `request_add_soldier`，随后向队列推入
     ///    `BotAdded{connection_id, player_id, level}`；
-    /// 6. 10 条纯房主门控臂：`ChangeTeamRequest`(11)、`RemovePlayerRequest`(12)、
-    ///    `Axis/Function/Turn/TimeModeChangeRequest`(18..=21)、`LockRequest`(68) 仅验 `is_leader` 后直调 GSM；
-    ///    `AddSoldierRequest`(16)、`RemoveSoldierRequest`(17)、`GameStartRequest`(31) 额外内联检查
-    ///    `game_state == GameState::Setup`；
+    /// 6. `ChangeTeamRequest`(11)、`RemovePlayerRequest`(12)、`AddSoldierRequest`(16)、
+    ///    `RemoveSoldierRequest`(17)、四种模式(18..=21)、`GameStartRequest`(31) 和
+    ///    `LockRequest`(68) 在此检查房主权限。增减士兵与开局的 Setup 检查在
+    ///    Linux 这三处内联，Windows 保留状态管理器的三个 `request_*` 入口。
     /// 7. `GameNameRequest`(22)：验 `is_leader` 后按 Unicode 标量值（`char_indices().nth(12)`）截断至最多
     ///    12 个字符，再调 `GSM::set_name`；
     /// 8. 7 条玩家归属门控臂：`FunctionFireRequest`(32)、`FunctionUpdateRequest`(34)、`NameRequest`(59)、
@@ -472,9 +472,7 @@ impl GraphwarRemoteEventHandler {
                     });
                 } else if let Some(player_id) = host.gsm_request_new_player(connection_id) {
                     for _ in 0..INITIAL_PLAYER_SOLDIERS {
-                        if host.gsm_get_state() == GameState::Setup {
-                            host.gsm_add_soldier_to_player(player_id);
-                        }
+                        host.gsm_request_add_soldier(player_id);
                     }
                 }
             }
@@ -488,9 +486,7 @@ impl GraphwarRemoteEventHandler {
                         });
                     } else if let Some(player_id) = host.gsm_request_new_player(connection_id) {
                         for _ in 0..INITIAL_PLAYER_SOLDIERS {
-                            if host.gsm_get_state() == GameState::Setup {
-                                host.gsm_add_soldier_to_player(player_id);
-                            }
+                            host.gsm_request_add_soldier(player_id);
                         }
                         host.push_event(GraphwarEvent::BotAdded(ge::BotAddedEvent {
                             connection_id,
@@ -511,13 +507,13 @@ impl GraphwarRemoteEventHandler {
                 }
             }
             GraphwarEvent::AddSoldierRequest(ge::AddSoldierRequestEvent { player_id }) => {
-                if host.is_leader(connection_id) && host.gsm_get_state() == GameState::Setup {
-                    host.gsm_add_soldier_to_player(player_id);
+                if host.is_leader(connection_id) {
+                    host.gsm_request_add_soldier(player_id);
                 }
             }
             GraphwarEvent::RemoveSoldierRequest(ge::RemoveSoldierRequestEvent { player_id }) => {
-                if host.is_leader(connection_id) && host.gsm_get_state() == GameState::Setup {
-                    host.gsm_remove_soldier_from_player(player_id);
+                if host.is_leader(connection_id) {
+                    host.gsm_request_remove_soldier(player_id);
                 }
             }
             GraphwarEvent::AxisModeChangeRequest(ge::AxisModeChangeRequestEvent {}) => {
@@ -546,8 +542,8 @@ impl GraphwarRemoteEventHandler {
                 }
             }
             GraphwarEvent::GameStartRequest(ge::GameStartRequestEvent {}) => {
-                if host.is_leader(connection_id) && host.gsm_get_state() == GameState::Setup {
-                    host.gsm_setup_and_start_game();
+                if host.is_leader(connection_id) {
+                    host.gsm_request_start_game();
                 }
             }
             GraphwarEvent::FunctionFireRequest(ge::FunctionFireRequestEvent { player_id }) => {
@@ -1164,19 +1160,13 @@ impl<H: ClientRequestContext> ClientRemoteHost for H {
         owned
     }
 
-    fn gsm_get_state(&mut self) -> GameState {
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        let state = gsm.borrow().game_state();
-        state
-    }
-
     fn gsm_request_new_player(&mut self, connection_id: u32) -> Option<u32> {
         let forced_id = self.trace().and_then(|trace| {
             trace.pending_new_player_requests.push(connection_id);
             trace.next_new_player_id.take()
         });
-        let state = self.gsm_get_state();
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
+        let gsm = self.game_state_manager();
+        let state = gsm.borrow().game_state();
         let pm = self.get_module::<crate::graphwar_player_manager::GraphwarPlayerManager>();
         let tm = self.get_module::<crate::graphwar_team_manager::GraphwarTeamManager>();
         let cm = self.get_module::<crate::graphwar_color_manager::GraphwarColorManager>();
@@ -1199,18 +1189,19 @@ impl<H: ClientRequestContext> ClientRemoteHost for H {
         plan.map(|plan| plan.player_id)
     }
 
-    fn gsm_add_soldier_to_player(&mut self, player_id: u32) {
+    fn gsm_request_add_soldier(&mut self, player_id: u32) {
+        let manager = self.game_state_manager();
         if let Some(trace) = self.trace() {
-            trace.pending_add_soldier_requests.push(player_id);
+            if manager.borrow().game_state() == GameState::Setup {
+                trace.pending_add_soldier_requests.push(player_id);
+            }
         }
-        self.game_state_manager()
-            .borrow_mut()
-            .add_soldier_to_player(player_id);
+        manager.borrow_mut().request_add_soldier(player_id);
     }
 
     fn gsm_request_change_team(&mut self, player_id: u32) {
-        let state = self.gsm_get_state();
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
+        let gsm = self.game_state_manager();
+        let state = gsm.borrow().game_state();
         let tm = self.get_module::<crate::graphwar_team_manager::GraphwarTeamManager>();
         let cm = self.get_module::<crate::graphwar_color_manager::GraphwarColorManager>();
         let sm = self.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
@@ -1221,67 +1212,44 @@ impl<H: ClientRequestContext> ClientRemoteHost for H {
 
     fn gsm_request_remove_player(&mut self, player_id: u32) {
         let players = self.get_module::<crate::graphwar_player_manager::GraphwarPlayerManager>();
-        let state = self.gsm_get_state();
-        self.game_state_manager()
-            .borrow_mut()
+        let gsm = self.game_state_manager();
+        let state = gsm.borrow().game_state();
+        gsm.borrow_mut()
             .request_remove_player(state, &players.borrow(), player_id);
     }
 
-    fn gsm_remove_soldier_from_player(&mut self, player_id: u32) {
-        let soldiers = self.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
+    fn gsm_request_remove_soldier(&mut self, player_id: u32) {
         self.game_state_manager()
             .borrow_mut()
-            .remove_soldier_from_player(&soldiers.borrow(), player_id);
+            .request_remove_soldier(player_id);
     }
 
     fn gsm_request_axis_mode_change(&mut self) {
-        let state = self.gsm_get_state();
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        let modes = self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>();
-        let mut gsm = gsm.borrow_mut();
-        gsm.request_axis_mode_change(state, &mut modes.borrow_mut());
+        self.game_state_manager().borrow_mut().request_axis_mode_change();
     }
 
     fn gsm_request_function_mode_change(&mut self) {
-        let state = self.gsm_get_state();
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        let modes = self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>();
-        let mut gsm = gsm.borrow_mut();
-        gsm.request_function_mode_change(state, &mut modes.borrow_mut());
+        self.game_state_manager().borrow_mut().request_function_mode_change();
     }
 
     fn gsm_request_turn_mode_change(&mut self) {
-        let state = self.gsm_get_state();
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        let modes = self.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>();
-        let mut gsm = gsm.borrow_mut();
-        gsm.request_turn_mode_change(state, &mut modes.borrow_mut());
+        self.game_state_manager().borrow_mut().request_turn_mode_change();
     }
 
     fn gsm_request_time_mode_change(&mut self) {
-        let state = self.gsm_get_state();
-        let gsm = self.get_module::<crate::game::GraphwarGameStateManager>();
-        let modes = self.get_module::<crate::graphwar_mode_manager::GraphwarModeManager>();
-        let mut gsm = gsm.borrow_mut();
-        gsm.request_time_mode_change(state, &mut modes.borrow_mut());
+        self.game_state_manager().borrow_mut().request_time_mode_change();
     }
 
     fn gsm_set_name(&mut self, game_name: String) {
         self.game_state_manager().borrow_mut().set_name(&game_name);
     }
 
-    fn gsm_setup_and_start_game(&mut self) {
+    fn gsm_request_start_game(&mut self) {
         let manager = self.game_state_manager();
-        let ok = if self.trace().is_none_or(|trace| trace.live_lifecycle) {
-            manager
-                .borrow_mut()
-                .setup_and_start_game(&mut self.generator().borrow_mut())
-                .is_some()
-        } else {
-            manager.borrow().can_start()
-        };
-        if let Some(trace) = self.trace() {
-            trace.setup_and_start_results.push(ok);
+        let mut manager = manager.borrow_mut();
+        match self.trace() {
+            Some(trace) => trace.trace_start_request(&mut manager),
+            None => manager.request_start_game(),
         }
     }
 

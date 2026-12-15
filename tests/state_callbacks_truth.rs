@@ -706,3 +706,114 @@ fn mode_and_turn_announcements_are_independent_for_every_combination() {
         assert_eq!(json!(replay), row["Mode"], "{line}");
     }
 }
+
+#[test]
+fn setup_requests_check_state_before_accessing_any_other_manager() {
+    // 0x590b0, 0x59210 and 0x5b140. No modules or server RNG are installed.
+    for phase in GameState::VARIANTS {
+        if phase == GameState::Setup {
+            continue;
+        }
+        let mut gsm = GraphwarGameStateManager::default();
+        gsm.state = phase;
+        let before = snapshot(&gsm);
+        gsm.request_start_game();
+        gsm.request_axis_mode_change();
+        gsm.request_function_mode_change();
+        gsm.request_turn_mode_change();
+        gsm.request_time_mode_change();
+        for player in [0, 35, u32::MAX] {
+            gsm.request_add_soldier(player);
+            gsm.request_remove_soldier(player);
+        }
+        assert_eq!(snapshot(&gsm), before);
+    }
+}
+
+#[test]
+fn setup_requests_keep_the_owners_id_and_defer_removal() {
+    use gw2_rebuild::_scaffold::id_probe::IdProbe;
+    use gw2_rebuild::graphwar_remote_event_handler::ModuleContainerClientRemoteHost;
+
+    for player in [0, 35, u32::MAX] {
+        let (modules, host) = ModuleContainerClientRemoteHost::with_live_server_modules();
+        let soldiers = modules.borrow().get_module::<SoldierTable>().unwrap();
+        let manager = host.game_state_manager();
+        let mut gsm = manager.borrow_mut();
+        gsm.state = GameState::Setup;
+        host.event_queue().borrow_mut().clear();
+        let ids = IdProbe::install(123);
+        gsm.request_add_soldier(player);
+        assert_eq!(ids.cursor(), 124);
+        assert_eq!(soldiers.borrow().get_soldier_owner(123), Some(player));
+        assert_eq!(
+            host.event_queue().borrow_mut().drain_tags(),
+            [Event::SoldierInfo, Event::EntityEffectInfo]
+        );
+        gsm.request_remove_soldier(player);
+        assert_eq!(gsm.removed_entities, [123]);
+        assert_eq!(soldiers.borrow().get_soldier_owner(123), Some(player));
+        assert_eq!(host.event_queue().borrow_mut().drain_tags(), [Event::EntityRemoved]);
+        gsm.request_start_game();
+        assert_eq!(gsm.game_state(), GameState::Setup);
+        assert!(host.event_queue().borrow().is_empty());
+        assert_eq!(ids.cursor(), 124);
+    }
+}
+
+/// Linux 0x4764b0, 0x477410, 0x476730, 0x4765f0. See tools/mode_requests.py.
+#[test]
+fn mode_requests_read_live_state_and_forward_only_in_setup() {
+    use gw2_rebuild::graphwar_mode_manager::GraphwarModeManager;
+
+    let client = GraphwarGameClient::new(None, None);
+    let gsm = client.get_module::<GraphwarGameStateManager>();
+    let modes = client.get_module::<GraphwarModeManager>();
+    let turns = client.get_module::<TurnManager>();
+    let values = || {
+        let modes = modes.borrow();
+        [
+            modes.get_axis_mode() as u8,
+            modes.get_function_mode() as u8,
+            turns.borrow().get_turn_mode() as u8,
+            modes.get_time_mode() as u8,
+        ]
+    };
+    let rows = include_str!("../fixtures/mode_requests_truth.jsonl").lines();
+    let mut cases = 0;
+    for line in rows {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let tag = row["tag"].as_u64().unwrap() as usize;
+        let mut manager = gsm.borrow_mut();
+        for phase in GameState::VARIANTS {
+            manager.state = phase;
+            match serde_json::from_value(row["initial"].clone()).unwrap() {
+                GraphwarEvent::AxisModeInfo(e) => modes.borrow_mut().set_axis_mode(e.axis_mode),
+                GraphwarEvent::FunctionModeInfo(e) => {
+                    modes.borrow_mut().set_function_mode(e.function_mode)
+                }
+                GraphwarEvent::TurnModeInfo(e) => turns.borrow_mut().set_turn_mode(e.turn_mode),
+                GraphwarEvent::TimeModeInfo(e) => modes.borrow_mut().set_time_mode(e.time_mode),
+                other => panic!("unexpected initial mode {other:?}"),
+            }
+            client.event_queue.borrow_mut().clear();
+            let mut expected = values();
+            assert_eq!(row["prior"], expected[tag - 45]);
+            match tag {
+                45 => manager.request_axis_mode_change(),
+                46 => manager.request_function_mode_change(),
+                47 => manager.request_turn_mode_change(),
+                48 => manager.request_time_mode_change(),
+                _ => unreachable!(),
+            }
+            let want = &row["phases"][phase.as_u8() as usize];
+            expected[tag - 45] = want[0].as_u64().unwrap() as u8;
+            assert_eq!(values(), expected);
+            assert_eq!(manager.game_state(), phase);
+            let events = client.event_queue.borrow_mut().drain_entries();
+            assert_eq!(Value::Array(events.iter().map(serialized).collect()), want[1]);
+            cases += 1;
+        }
+    }
+    assert_eq!(cases, 112);
+}

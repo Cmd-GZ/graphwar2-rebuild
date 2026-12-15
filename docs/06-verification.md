@@ -3610,3 +3610,37 @@ $PY tools/turn_initialization_oracle.py --check
 $PY tools/owner_sync.py --check
 cargo test --offline --test manager_identity_truth --test id_maker_truth --test owner_sync_truth
 ```
+
+## 124. 准备页请求的状态检查与模式切换
+
+〔观测〕连接权限由消息分派判断。通过后，状态管理器从自身 `+0x120` 读状态。Windows 下列三个入口仅在值为 1（Setup）时尾跳。Linux 和 Android 的分派里直接从 `Rc` 分配的 `+0x138` 读取。表内地址分别列出检查和后续调用点，Windows 列的第二个地址是目标方法。
+
+| 请求 | Windows RVA | Linux | Android |
+|---|---|---|---|
+| `request_start_game` | `0x590b0 → 0x59730` | `0x3dfc1b → 0x3dfc30` | `0x3e45d4 → 0x3e45ec` |
+| `request_add_soldier` | `0x59210 → 0x59b60` | `0x3dfba7 → 0x3dfbbf` | `0x3e4578 → 0x3e4594` |
+| `request_remove_soldier` | `0x5b140 → 0x5bad0` | `0x3dfe0e → 0x3dfe26` | `0x3e476c → 0x3e4788` |
+
+〔观测〕Windows 遍历八个状态，增减各试玩家号 0、35、`u32::MAX`，56 次请求中 7 次到达目标。核对栈、管理器及转交的玩家号后停止。进入 `setup_and_start_game` 仍需检查两队和待移除表。全员 `-skip` 另走 Linux `0x473df8` 的状态 2 检查，`0x473e22` 直接跳到 `0x474490`。新玩家和电脑各两次初始配兵也检查 Setup，Linux 另四处调用为 `0x3df421`、`0x3df864`、`0x3e1362`、`0x3e1425`。〔推断〕这四处复用同一请求方法，内联后的 ELF 无法恢复原调用语句。
+
+〔逐位〕[模式请求记录](../fixtures/mode_requests_truth.jsonl)包含 14 个合法初值各自对应的八个状态。每份映像执行 112 次。Linux 使用原版注册表、查找、读写、事件队列和序列化。Android、Windows、四版 Mac 的八个切片在模块查找和入队处使用替身，对照写入值、事件编号和模式字节。Mac 采用 pthread 互斥量替身，arm64 选择支持 `ldapur` 的 CPU 模型。未测试锁竞争。
+
+| 档位 | Linux | Android | Windows RVA | Setup 下按原枚举序号列出新值 | 事件 |
+|---|---|---|---|---|---|
+| 坐标轴 | `0x4764b0` | `0x4ac6ec` | `0x5b750` | 3、0、1、2 | 45 |
+| 函数 | `0x477410` | `0x4ad698` | `0x5c520` | 1、0 | 46 |
+| 回合 | `0x476730` | `0x4ac9e8` | `0x5b9d0` | 1、0 | 47 |
+| 计时 | `0x4765f0` | `0x4ac868` | `0x5b890` | 1、2、3、4、5、0 | 48 |
+
+〔观测〕其余七种状态均在查找目标管理器前返回。Linux `0x476776` 调回合模式 getter 时为共享借用，`0x47679b` 调 setter 时为独占借用。发 47 时仍持有回合锁。其他三项写在模式管理器内，四个请求都只发一条对应的事件。
+
+```bash
+PY=.reference/venv/bin/python
+$PY tools/game_state_platforms.py --history --check
+$PY tools/mode_requests.py --check
+$PY tools/mode_publish.py --check
+$PY tools/client_remote_dispatch_oracle.py --check
+$PY tools/state_callbacks_oracle.py --check
+$PY tools/backend_requests.py --check
+cargo test --offline --test state_callbacks_truth --test client_remote_dispatch_truth --test gsm_c2s_e2e_truth
+```
