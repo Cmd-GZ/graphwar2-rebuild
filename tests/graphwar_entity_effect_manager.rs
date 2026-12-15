@@ -18,10 +18,13 @@
 #![allow(dead_code)]
 
 use gw2_rebuild::events;
+use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use std::cell::RefCell;
+use std::rc::Rc;
 
-use gw2_rebuild::graphwar_event_handler;
 use gw2_rebuild::graphwar_effect_manager;
 use gw2_rebuild::graphwar_entity_effect_manager;
+use gw2_rebuild::graphwar_event_handler;
 
 use events::Event;
 use graphwar_effect_manager::EffectType;
@@ -54,17 +57,17 @@ fn two_subscriptions_and_their_tags() {
 #[test]
 fn ash_in_death_out() {
     let mut m = GraphwarEntityEffectManager::default();
-    m.add_entity_effect(1099, EffectType::Ash);
+    m.set_entity_effect(1099, EffectType::Ash);
     assert_eq!(m.death_effect_of(1099), Some(EffectType::Ash));
 
-    m.add_entity_effect(1100, EffectType::Death);
+    m.set_entity_effect(1100, EffectType::Death);
     assert_eq!(m.death_effect_of(1100), Some(EffectType::Death));
 
-    m.add_entity_effect(1101, EffectType::Spark);
+    m.set_entity_effect(1101, EffectType::Spark);
     assert_eq!(m.death_effect_of(1101), Some(EffectType::Spark));
 
     // 后登记的覆盖先登记的（`HashMap::insert`）。
-    m.add_entity_effect(1099, EffectType::Death);
+    m.set_entity_effect(1099, EffectType::Death);
     assert_eq!(m.death_effect_of(1099), Some(EffectType::Death));
 }
 
@@ -73,7 +76,7 @@ fn ash_in_death_out() {
 #[test]
 fn unregistered_entity_emits_nothing() {
     let mut m = GraphwarEntityEffectManager::default();
-    m.add_entity_effect(1, EffectType::Death);
+    m.set_entity_effect(1, EffectType::Death);
     assert_eq!(m.death_effect_of(2), None);
     let before = m.outbox_len();
     // 死亡结算只查表、不写表 ⇒ 不会产生任何事件。
@@ -84,34 +87,56 @@ fn unregistered_entity_emits_nothing() {
 #[test]
 fn removal_clears_the_registration() {
     let mut m = GraphwarEntityEffectManager::default();
-    m.add_entity_effect(7, EffectType::Ash);
+    m.set_entity_effect(7, EffectType::Ash);
     assert_eq!(m.death_effect_of(7), Some(EffectType::Ash));
 
     // 判别值不是 14 ⇒ 原版 `panic!()`
-    assert_eq!(m.handle_entity_removed_event(56, 7), Err(()));
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        m.handle_entity_removed_event(&QueuedEvent::EntityEffectInfo {
+            entity_id: 7,
+            effect_type: EffectType::Ash,
+        });
+    }))
+    .is_err());
     assert_eq!(m.death_effect_of(7), Some(EffectType::Ash));
 
-    assert_eq!(m.handle_entity_removed_event(14, 7), Ok(()));
+    m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 7 });
     assert_eq!(m.death_effect_of(7), None);
     assert_eq!(m.len(), 0);
 }
 
 #[test]
 fn rebroadcast_one_per_entity() {
-    let mut m = GraphwarEntityEffectManager::default();
-    m.add_entity_effect(11, EffectType::Spark);
-    m.add_entity_effect(12, EffectType::Ash);
-    let outbox_before = m.outbox_len();
-
-    let sent = m.send_all_info_events();
-    assert_eq!(sent.len(), 2);
-    assert_eq!(m.outbox_len(), outbox_before + 2);
-    assert!(
-        m.take_outbox()
-            .iter()
-            .all(|e| *e == Event::EntityEffectInfo)
+    let mut handler = graphwar_event_handler::GraphwarEventHandler::new();
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let owner = GraphwarEntityEffectManager::new(&mut handler, queue.clone(), Default::default());
+    let mut m = owner.borrow_mut();
+    m.set_entity_effect(11, EffectType::Spark);
+    m.set_entity_effect(12, EffectType::Ash);
+    assert_eq!(
+        queue.borrow_mut().drain_tags(),
+        [Event::EntityEffectInfo; 2]
     );
-
+    m.send_all_info_events();
+    let sent: Vec<_> = queue
+        .borrow_mut()
+        .drain_entries()
+        .into_iter()
+        .map(|entry| {
+            let QueuedEvent::EntityEffectInfo {
+                entity_id,
+                effect_type,
+            } = entry
+            else {
+                panic!()
+            };
+            EntityEffectInfo {
+                entity_id,
+                effect_type,
+            }
+        })
+        .collect();
+    assert_eq!(sent.len(), 2);
     let mut ids: Vec<u32> = sent.iter().map(|e| e.entity_id).collect();
     ids.sort_unstable();
     assert_eq!(ids, vec![11, 12]);
@@ -134,8 +159,8 @@ fn table_entry_is_eight_bytes() {
 
     // 同一实体重复登记不涨长度（键唯一）。
     let mut m = GraphwarEntityEffectManager::default();
-    m.add_entity_effect(1, EffectType::Death);
-    m.add_entity_effect(1, EffectType::Ash);
+    m.set_entity_effect(1, EffectType::Death);
+    m.set_entity_effect(1, EffectType::Ash);
     assert_eq!(m.len(), 1);
 }
 
@@ -161,9 +186,21 @@ fn soldier_birth_registers_by_skin_prefix() {
     m.register_soldier(5, Some("bot_0"));
     m.register_soldier(6, Some("bot_5"));
 
-    assert_eq!(m.death_effect_of(1), Some(EffectType::Death), "没有皮肤信息 ⇒ Death");
-    assert_eq!(m.death_effect_of(2), Some(EffectType::Death), "空串 ⇒ Death");
-    assert_eq!(m.death_effect_of(3), Some(EffectType::Death), "人类皮肤 ⇒ Death");
+    assert_eq!(
+        m.death_effect_of(1),
+        Some(EffectType::Death),
+        "没有皮肤信息 ⇒ Death"
+    );
+    assert_eq!(
+        m.death_effect_of(2),
+        Some(EffectType::Death),
+        "空串 ⇒ Death"
+    );
+    assert_eq!(
+        m.death_effect_of(3),
+        Some(EffectType::Death),
+        "人类皮肤 ⇒ Death"
+    );
     // 长度闸是 `cmp x8,#0x3 / b.hi`：**恰好 4 字节**就算过；"bot_" 本身已满足前缀。
     assert_eq!(m.death_effect_of(4), Some(EffectType::Ash));
     assert_eq!(m.death_effect_of(5), Some(EffectType::Ash));
@@ -190,7 +227,10 @@ fn late_skin_only_rewrites_on_the_bot_prefix() {
 
     assert!(!m.apply_skin_graphics(880, "yellow"), "人类皮肤不该改写");
     assert!(!m.apply_skin_graphics(880, "target"), "靶子皮肤不该改写");
-    assert!(!m.apply_skin_graphics(880, "bot"), "短于 4 字节不该改写（`cmp x8,#0x3`）");
+    assert!(
+        !m.apply_skin_graphics(880, "bot"),
+        "短于 4 字节不该改写（`cmp x8,#0x3`）"
+    );
     assert_eq!(m.death_effect_of(880), Some(EffectType::Death));
 
     assert!(m.apply_skin_graphics(880, "bot_0"), "bot_0 必须改写");

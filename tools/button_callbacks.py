@@ -135,7 +135,7 @@ def method_name(key):
     return f'<{name}>::{method}'
 
 
-def mac_tables(m, rows, *, events=False):
+def mac_tables(m, rows, *, events=False, callers=None):
     def read(a, size):
         return m.data[a:a + size]
 
@@ -149,6 +149,8 @@ def mac_tables(m, rows, *, events=False):
             outer = method_name((*key[:2], 'new'))
         if key == GENERAL and outer not in m.names:
             outer = method_name(NODE)
+        if callers is not None:
+            outer = method_name(callers[key])
         pc = m.one(outer)
         locations[key] = (pc, refs(m.arch == 'arm64', pc, m.span(pc)))
     used = set()
@@ -166,7 +168,7 @@ def mac_tables(m, rows, *, events=False):
         once, body = m.one(shim), m.one(body_name)
         candidates = [v for v in local if 0 < v <= len(m.data) - 40 and v % 8 == 0
                       and struct.unpack_from('<Q', m.data, v + 32)[0] == body and v not in used]
-        count = 6 - n if dirty else (2 if events and label == 'add_obstacle_event' else 1)
+        count = 6 - n if dirty else (2 if events and key[1] == 'GraphwarPlane' and label == 'add_obstacle_event' else 1)
         require(len(candidates) == count, f'{m.arch} {label}: unexpected tables {candidates}')
         vt = candidates[0]
         used.add(vt)

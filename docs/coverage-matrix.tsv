@@ -10,14 +10,14 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: df15c9e0e1543091a67ab6216196eaf8b60505bb67e5452d4c7c98ba3ee6a12b
+# src_tree_sha256: f33e23c3a8a818332c33a6aa9b23a6bd6820f0257b637163c51f873ed9fecdeb
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
 # src_files: 143
-# src_fns: 6470
+# src_fns: 6466
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	46	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
@@ -32,7 +32,7 @@ graphwar_computer_player_manager.rs	graphwar	5	0	27	src/graphwar_computer_player
 graphwar_crash_reporter.rs	graphwar	0	0	0	src/graphwar_crash_reporter.rs	25	观测	崩溃日志的**上报端**（与落盘端 backtracer 是两个模块），**不抓栈**。端口 42972（mov w8,#0xa7dc ×2），三级回退：CLI/env --crash_report_address -> 全局地址+42972 -> pending。钩子在 GraphwarRootNode::ready +0x30/+0x44 => 每次进主场景装一次。2024 版 0 符号 0 串 => 后加功能（docs/16 §33）	3
 graphwar_draw_util.rs	graphwar	1	1	4	src/graphwar_draw_util.rs	4	观测	get_team_overview(0x4be6e0) 从本地、电脑、队伍和回合四个模块计算视角。170 组输入的四字节结果逐位核对，见 docs/16 §23.3	1
 graphwar_effect_manager.rs	graphwar	1	0	3	src/graphwar_effect_manager.rs	17	观测	5（含 EffectType::deserialize）：EffectType 4 个取值已穷举（ExplosionEffect/DeathEffect/SparkEffect/AshEffect）（docs/16 §32）	5
-graphwar_entity_effect_manager.rs	graphwar	3	0	4	src/graphwar_entity_effect_manager.rs	21	观测	3 + 内联 add_entity_effect。登记表 = u32->u8 的 entity_effect_map（全库唯一，桶距 8）；**死亡特效照抄出生登记**：execute_results 用 effect_type=map[entity_id]，查不到就一条都不发（0x4a8c38）=> Ash/Death 的分界在出生登记处，正是 docs/141 那 19 例的成因（docs/16 §32）	3
+graphwar_entity_effect_manager.rs	graphwar	3	0	4	src/graphwar_entity_effect_manager.rs	19	观测	3 + 内联 set_entity_effect。登记表 = u32->u8 的 entity_effect_map（全库唯一，桶距 8）；**死亡特效照抄出生登记**：execute_results 用 effect_type=map[entity_id]，查不到就一条都不发（0x4a8c38）=> Ash/Death 的分界在出生登记处，正是 docs/141 那 19 例的成因（docs/16 §32）	3
 graphwar_event.rs	graphwar	0	0	0	src/graphwar_event.rs+src/events.rs	10	观测	0x5041b0 → 0x504500。74 个变体、124 个字段偏移和 72 B 事件，见 docs/06 §28–29。GameInfo 首字为字符串容量，其他变体首字为高位加编号。	5
 graphwar_event_handler.rs	graphwar	2	0	4	src/graphwar_event_handler.rs	18	观测	0x3d38f0 解析订阅名，0x3d4e15 分配 ID。0x3d3630 经两层哈希桶派发 FnMut(&GraphwarEvent)，回调时主队列借用已归还。历史订阅已接入，其他管理器仍有手动分派，见 docs/06 §10	2
 graphwar_event_queue.rs	graphwar	0	0	0	src/graphwar_event_queue.rs	29	观测	0x3d3530 按 +0x38 分流。0x3d3410 克隆暂存事件到主队尾，清暂存且保留开关。0x4671e1 经重定位槽调用，见 docs/16 §30.5	2
@@ -79,7 +79,7 @@ graphwar_setup_control.rs	graphwar	21	8	70	src/graphwar_setup_control.rs	375	观
 graphwar_shot_calculator.rs	graphwar	1	1	12	src/graphwar_shot_calculator.rs+src/graphwar_shot_calculator/settle.rs	93	逐位	0x3c2530 采样和 0x3c5c50、0x3c5f70 修正函数双平台对拍见 docs/06 §39。Windows RVA 0x120410 calculate_function_offset 及 0x11d000 采样逐点对拍见 §41。docs/86 §14：82 发并集 152/152、漏报 0、时刻判决 38:0；docs/122 按 id 排除射手是指令级。0x3c2bc0 与 0x51a750 联跑，直接比较命中、未命中距离、阻挡、穿障计数和路径摘要。范围见 docs/13-ai.md	4
 graphwar_soldier_manager.rs	graphwar	4	0	5	src/graphwar_soldier_manager.rs	23	观测	0x455660 / arm64 0x49d478 返回桶序 Vec<u32>。0x444fd0 / 0x468224 在键或值命中时删除该行，值命中另发 14。两端原版操作见 tools/soldier_manager_oracle.py	7
 graphwar_stream_buffer.rs	graphwar	0	0	0	src/graphwar_stream_buffer.rs	26	观测	2/2：**不是 TCP 拆包队列**——内部无字节队列，靠 TcpStream::peek 前瞻：写侧 u16 大端(len)+两段 write_all（限 0xffff）；读侧 peek 2 -> 校验 <=0x1000 -> peek(len+2) 不足即 Ok(None) **一个字节都不消费** -> read_exact 整帧取走。顺带结掉 docs/09 §11.7#4：0x…4a 是「整帧未到」，不是 EOF（docs/09 §12）	2
-graphwar_target_manager.rs	graphwar	3	0	4	src/graphwar_target_manager.rs	13	观测	3 + 内联 add_target。**只是 HashSet<u32>：无 alive 字段、唯一写操作是 remove**。「打不全就全部复原」的判定点**不在这里**（见 game_state_manager 那条）（docs/16 §32）	3
+graphwar_target_manager.rs	graphwar	3	0	4	src/graphwar_target_manager.rs	12	观测	3 + 内联 add_target。**只是 HashSet<u32>：无 alive 字段、唯一写操作是 remove**。「打不全就全部复原」的判定点**不在这里**（见 game_state_manager 那条）（docs/16 §32）	3
 graphwar_team_manager.rs	graphwar	7	0	10	src/graphwar_team_manager.rs	31	观测	Linux 0x3c1fc0 的 32 B 管理器与两份弱订阅，0x3c1b40 平手进 Team1。0x3cbe80 直接写出 0→Team1、1→Team2。见 tools/life_team_oracle.py、docs/10 §6	9
 graphwar_texture_loader.rs	graphwar	1	0	1	src/graphwar_texture_loader.rs	41	观测	**4，不是 1**（旧记 1 是 Location 口径下限：三个 getter 从不 panic）。三张 HashMap<String,_> @ +0x150/+0x180/+0x1b0（步长 0x30、表项 0x28），按名字 memcmp，21KB 饿汉加载；唯一构造点 0x39a328 在 GraphwarRootNode 的 INode impl 里（docs/16 §31/§32）	4
 graphwar_tick_handler.rs	graphwar	2	0	3	src/graphwar_tick_handler.rs	59	逐位	docs/35：113 个真实样本，TickReply 逐字节一致	6

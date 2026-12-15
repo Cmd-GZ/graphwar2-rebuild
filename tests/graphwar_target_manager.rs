@@ -19,6 +19,9 @@
 #![allow(dead_code)]
 
 use gw2_rebuild::events;
+use gw2_rebuild::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use gw2_rebuild::graphwar_event_handler;
 use gw2_rebuild::graphwar_target_manager;
@@ -59,20 +62,29 @@ fn tags_match_the_event_table() {
 
 #[test]
 fn register_then_rebroadcast() {
-    let mut mgr = GraphwarTargetManager::default();
+    let mut handler = graphwar_event_handler::GraphwarEventHandler::new();
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let owner = GraphwarTargetManager::new(&mut handler, queue.clone(), Default::default());
+    let mut mgr = owner.borrow_mut();
     for id in [1099u32, 1100, 1101] {
         mgr.add_target(id);
     }
     assert_eq!(mgr.len(), 3);
-    assert_eq!(mgr.take_outbox(), [Event::TargetInfo; 3]);
+    assert_eq!(queue.borrow_mut().drain_tags(), [Event::TargetInfo; 3]);
 
-    let sent = mgr.send_all_info_events();
-    assert_eq!(sent.len(), 3);
-    // 每个 id 一条 `TargetInfo`（判别值 23）。
+    mgr.send_all_info_events();
     assert_eq!(mgr.outbox_len(), 3);
-    assert!(mgr.take_outbox().iter().all(|e| *e == Event::TargetInfo));
-
-    let mut got = sent;
+    let mut got: Vec<_> = queue
+        .borrow_mut()
+        .drain_entries()
+        .into_iter()
+        .map(|entry| {
+            let QueuedEvent::TargetInfo { target_id } = entry else {
+                panic!()
+            };
+            target_id
+        })
+        .collect();
     got.sort_unstable();
     assert_eq!(got, vec![1099, 1100, 1101]);
 }
@@ -83,13 +95,16 @@ fn removal_needs_tag_14() {
     mgr.add_target(7);
 
     // 判别值不是 14 ⇒ 原版走 `panic!()`（串 `0x19be09` = `explicit panic`，长度 14）。
-    assert_eq!(mgr.handle_entity_removed_event(23, 7), Err(()));
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        mgr.handle_entity_removed_event(&QueuedEvent::TargetInfo { target_id: 7 });
+    }))
+    .is_err());
     assert!(mgr.contains(7), "判别值不符时不该动表");
 
-    assert_eq!(mgr.handle_entity_removed_event(14, 7), Ok(()));
+    mgr.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 7 });
     assert!(!mgr.contains(7));
     // 删不存在的号不报错（`remove_entry` 找不到就不动）。
-    assert_eq!(mgr.handle_entity_removed_event(14, 7), Ok(()));
+    mgr.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 7 });
 }
 
 #[test]
@@ -97,9 +112,11 @@ fn removed_target_is_not_rebroadcast() {
     let mut mgr = GraphwarTargetManager::default();
     mgr.add_target(1);
     mgr.add_target(2);
-    let _ = mgr.handle_entity_removed_event(14, 1);
-    let sent = mgr.send_all_info_events();
-    assert_eq!(sent, vec![2]);
+    mgr.take_outbox();
+    mgr.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 1 });
+    mgr.send_all_info_events();
+    assert_eq!(mgr.targets().collect::<Vec<_>>(), vec![2]);
+    assert_eq!(mgr.take_outbox(), vec![Event::TargetInfo]);
 }
 
 /// 本模块**没有** alive 概念：`add_target` 只写 id，`send_all_info_events` 只读 id。

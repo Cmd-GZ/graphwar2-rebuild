@@ -3296,6 +3296,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
         }
         WireEvent::EntityRemoved { entity_id } => {
             let Ok(id) = u32::try_from(entity_id) else { return calls };
+            let removed = crate::graphwar_event_queue::QueuedEvent::EntityRemoved { entity_id: id };
             let tag = Event::EntityRemoved.wire_tag();
             // 每个 manager 自己都订了 `entity_removed_event`（逐 manager 证据见文件头表）。
             if let Some(slot) = manager(&bus, |w| w.plane_pos_manager()) {
@@ -3303,8 +3304,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
                 calls.push("plane_pos_manager::handle_entity_removed_event");
             }
             if let Some(m) = manager(&bus, |w| w.name_manager()) {
-                use crate::graphwar_event_queue::QueuedEvent;
-                m.borrow_mut().handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: id });
+                m.borrow_mut().handle_entity_removed_event(&removed);
                 drain(&bus, m.borrow_mut().take_outbox());
                 calls.push("name_manager::handle_entity_removed_event");
             }
@@ -3314,18 +3314,16 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
                 calls.push("graphics_manager::handle_entity_removed_event");
             }
             if let Some(m) = manager(&bus, |w| w.target_manager()) {
-                let _ = m.borrow_mut().handle_entity_removed_event(tag, id);
+                m.borrow_mut().handle_entity_removed_event(&removed);
                 calls.push("target_manager::handle_entity_removed_event");
             }
             if let Some(m) = manager(&bus, |w| w.entity_effect_manager()) {
-                let _ = m.borrow_mut().handle_entity_removed_event(tag, id);
+                m.borrow_mut().handle_entity_removed_event(&removed);
                 drain(&bus, m.borrow_mut().take_outbox());
                 calls.push("entity_effect_manager::handle_entity_removed_event");
             }
             if let Some(m) = manager(&bus, |w| w.life_manager()) {
-                m.borrow_mut().handle_entity_removed_event(
-                    &crate::graphwar_event_queue::QueuedEvent::EntityRemoved { entity_id: id },
-                );
+                m.borrow_mut().handle_entity_removed_event(&removed);
                 drain(&bus, m.borrow_mut().take_outbox());
                 calls.push("life_manager::handle_entity_removed_event");
             }
@@ -3335,9 +3333,7 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
                 calls.push("color_manager::handle_entity_removed_event");
             }
             if let Some(m) = manager(&bus, |w| w.team_manager()) {
-                m.borrow_mut().handle_entity_removed_event(
-                    &crate::graphwar_event_queue::QueuedEvent::EntityRemoved { entity_id: id },
-                );
+                m.borrow_mut().handle_entity_removed_event(&removed);
                 calls.push("team_manager::handle_entity_removed_event");
             }
             if let Some(m) = manager(&bus, |w| w.turn_manager()) {
@@ -3449,9 +3445,9 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
                 if let (Ok(id), Some(m)) =
                     (u32::try_from(entity_id), manager(&bus, |w| w.entity_effect_manager()))
                 {
-                    m.borrow_mut().add_entity_effect(id, EffectType::Ash);
+                    m.borrow_mut().set_entity_effect(id, EffectType::Ash);
                     drain(&bus, m.borrow_mut().take_outbox());
-                    calls.push("entity_effect_manager::add_entity_effect(Ash)");
+                    calls.push("entity_effect_manager::set_entity_effect(Ash)");
                 }
             }
         }
@@ -3469,9 +3465,9 @@ pub fn dispatch(ev: &WireEvent<'_>) -> Calls {
             if let (Ok(id), Some(kind)) = (u32::try_from(entity_id), parse_effect_type(effect_type))
             {
                 if let Some(m) = manager(&bus, |w| w.entity_effect_manager()) {
-                    m.borrow_mut().add_entity_effect(id, kind);
+                    m.borrow_mut().set_entity_effect(id, kind);
                     drain(&bus, m.borrow_mut().take_outbox());
-                    calls.push("entity_effect_manager::add_entity_effect");
+                    calls.push("entity_effect_manager::set_entity_effect");
                 }
             }
         }

@@ -249,11 +249,11 @@ MANUAL = {
                  "Linux 0x4556f4 和 Android 0x49d50c 传入 +24 的归属表、实体编号和 +8 队列槽。"
                  "见 tools/soldier_manager_oracle.py", "—"),
     "0x465870": ("keep", "ok",
-                 "原版是 `subscribe_to_events_event_handler::{{closure}}`（闭包，匿名类型）；"
-                 "T_orig=`GraphwarTargetManager` = 我方 impl ⇒ 类型本来就对", "—"),
+                 "GraphwarTargetManager::handle_entity_removed_event。0x4658d0 传给 WeakCaller 的方法，"
+                 "见 tools/manager_callbacks.py", "—"),
     "0x4782f0": ("keep", "ok",
-                 "原版是 `subscribe_to_events_event_handler::{{closure}}`；"
-                 "T_orig=`GraphwarEntityEffectManager` = 我方 impl ⇒ 类型本来就对", "—"),
+                 "GraphwarEntityEffectManager::send_all_info_events。0x478470 传给 WeakCaller 的方法，"
+                 "见 tools/manager_callbacks.py", "—"),
     "0x49e570": ("keep", "ok", "同名 `GraphwarLevelManager::setup_level_0`；T_orig=我方 impl ⇒ 类型对", "—"),
     "0x49e650": ("keep", "ok",
                  "`setup_level_0` 的**第二闭包**，与 0x49e570 落同一个我方 fn（1:N：一条 fn 顶两个 FDE）；"

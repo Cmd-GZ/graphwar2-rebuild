@@ -1321,7 +1321,7 @@ impl OfflineMatch {
 
     // ─────────────────────────────────────────────────────────────────────
     // 原版边界：`handle_graphics_info`（`0x4aa304`，784 字节；订阅表里的处理器入口
-    // `0x4741a0`）里那次 `add_entity_effect(_, AshEffect)` 循环（`0x4aa410`–`0x4aa47c`）。
+    // `0x4741a0`）里那次 `set_entity_effect(_, AshEffect)` 循环（`0x4aa410`–`0x4aa47c`）。
     // 实时入口在 graphwar_game_state_manager，按所有者查找士兵后发布 tag 56。
     // 离线入口 _scaffold/offline_events.rs::note_skin_graphics 只接收单个士兵 ID。
     // ─────────────────────────────────────────────────────────────────────

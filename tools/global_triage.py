@@ -959,6 +959,10 @@ def observed_entries(ctx, starts, cov):
     if set(weak).intersection(out):
         raise ValueError("弱引用回调与其它 L6 证据重叠")
     out.update(weak)
+    managers = manager_entries(ctx, starts, cov, android, fc.manager_callbacks())
+    if set(managers).intersection(out):
+        raise ValueError("管理器回调与其它 L6 证据重叠")
+    out.update(managers)
     replay = replay_entries(ctx, starts, cov, android, read_tsv(REPLAY_CALLBACK, False))
     if set(replay).intersection(out):
         raise ValueError("回放按钮与其它 L6 证据重叠")
@@ -1200,6 +1204,50 @@ def drawer_entries(ctx, starts, cov, android, entries):
                            evid="观测 见 fixtures/drawer_callbacks.tsv，" + info)
     if set(out) != {0x4b8210, 0x4b8010, 0x4d8e30, 0x4d94f0, 0x500470, 0x4fffb0, 0x4b4990, 0x4d8b00}:
         raise ValueError("绘制回调表外入口集合不符")
+    return out
+
+
+def manager_entries(ctx, starts, cov, android, entries):
+    """Resolve the dispatcher's method operand separately from the two vtable slots."""
+    import function_coverage as fc
+    fc.validate_manager_callbacks(entries)
+    _, rips, _ = ctx.index()
+    out = {}
+    start_set = set(starts)
+    for item in entries:
+        parent, caller, vt, once, body, sites, _ = callback_slots(ctx, rips, android, item)
+        pc, weak = (int(item[k], 16) for k in ("linux_target", "linux_weak"))
+        name = "::".join(item[k] for k in ("module", "owner", "target"))
+        if (len(sites) != (2 if vt == 0x956d50 else 1) or pc not in cov
+                or cov[pc]["name"].replace(".rs::", "::") != name):
+            raise ValueError(f"{vt:#x} 订阅父函数或目标名冲突")
+        # Linux closure forwards rsi via rdx for call, drops it for call_0.
+        event = ctx.read(body, 3) == b"\x48\x89\xf2"
+        p = body + (18 if event else 15)
+        op, disp, jmp, tail = struct.unpack("<3siBi", ctx.read(p, 12))
+        arg = p + 7 + disp
+        if op == b"\x48\x8b\x35":
+            arg = ctx.rel.get(arg)
+        if (op not in (b"\x48\x8d\x35", b"\x48\x8b\x35") or jmp != 0xe9 or arg != pc
+                or p + 12 + tail != weak or event != bool(int(item["takes_event"]))):
+            raise ValueError(f"{body:#x} WeakCaller 目标或实参不符")
+        for slot, role in ((body, "closure-in-fn"), (once, "vtable-shim")):
+            lo, hi = ctx.fde_extent(slot)
+            if (slot in start_set) != (slot == body or slot == 0x520020) or any(
+                    addr in start_set for addr in range(lo + 1, hi)):
+                raise ValueError(f"{slot:#x} 管理器回调的 Ghidra 边界变化")
+            if slot not in start_set:
+                continue
+            if slot in cov or slot in out:
+                raise ValueError(f"{slot:#x} 管理器回调与已知地址冲突")
+            label = parent + "::" + "{closure#" + item["ordinal"] + "}"
+            if slot == once:
+                label += "::call_once::{shim:vtable#0}"
+            out[slot] = dict(
+                cls=CLS_OTHER, sub=role, layer="L6-manager", name=label,
+                module="src/" + item["module"] + ".rs", attributed="callback",
+                evid=(f"观测 表 {vt:#x}，注册 {caller:#x}，{role}，WeakCaller {weak:#x}，"
+                      f"实参 {pc:#x} {item['target']}，见 fixtures/manager_callbacks.tsv"))
     return out
 
 
@@ -1584,6 +1632,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L6-panic 为已安装的 panic 回调和按值调用入口，见 tools/panic_hook_oracle.py。\n")
         fh.write("# L6-parser 为正则分词时的收集、迭代与释放，见 tools/macos_parser.py。\n")
         fh.write("# L6-turn 为玩家表取键和 TurnHolder 的哈希表操作，见 turn_sites.tsv。\n")
+        fh.write("# L6-manager 为管理器的 46 条闭包体和 1 条消费入口，见 manager_callbacks.tsv。\n")
         fh.write("# L6-weak 为音频订阅的闭包、消费入口和内部分段，见 weak_callbacks.tsv。\n")
         fh.write("# L6-replay 为回放点击体和消费入口，见 replay_callback.tsv。\n")
         fh.write("# L6-drawer 为绘制事件的闭包体和消费适配入口，见 drawer_callbacks.tsv。\n")
@@ -3535,6 +3584,8 @@ def cmd_write_diff(old_path, path=None):
             continue
         if n["layer"] == "L6-once":
             add("vtable-shim", a, n["evid"], "fixtures/button_callbacks.tsv")
+        elif n["layer"] == "L6-manager":
+            add(n["sub"], a, n["evid"], "fixtures/manager_callbacks.tsv")
         elif n["layer"] == "L6-weak":
             add(n["sub"], a, n["evid"], "fixtures/weak_callbacks.tsv")
         elif n["layer"] == "L6-retain":

@@ -15,15 +15,17 @@
 //! | 函数 | arm64 vaddr / 字节 | x86 vaddr / 字节 | 源码行 | 职责 | 等级 |
 //! |---|---|---|---|---|---|
 //! | `new` | `0x3dae34` / 396 | `0x465910` / 352 | `:35:24` | 建集合 + 订阅 2 个事件 | 逐位 |
-//! | 闭包（新连接） | `0x3da9bc` / 740 | `0x465780` / 240 | `:74:30` | 遍历集合逐条广播 `TargetInfo` | 逐位 |
-//! | 闭包（实体移除） | `0x3daca0` / 404 | `0x465870` / 96 | `:84:18` | 断言判别值 14，删号 | 逐位 |
+//! | `send_all_info_events` | `0x3da9bc` / 740 | `0x465780` / 240 | `:74:30` | 遍历集合逐条广播 `TargetInfo` | 逐位 |
+//! | `handle_entity_removed_event` | `0x3daca0` / 404 | `0x465870` / 96 | `:84:18` | 断言判别值 14，删号 | 逐位 |
 //! | `add_target` | **内联**（无符号） | 内联进 `0x46f310`（`:65:26`） | `:65:26` | 登记一个靶子 id | 观测 |
 //!
+//! Linux 的重播和移除地址是 `WeakCaller::call_0` / `call` 的目标方法。Android 列给出
+//! 内联这些方法的订阅闭包，见 `tools/manager_callbacks.py` 与 `docs/06-verification.md` §84。
 //! x86 的 4 枚锚与 arm64 的 4 枚锚**逐枚对上**（`:35:24` `:65:26` `:74:30` `:84:18`）。
 //! ⚠️ **`docs/123` §2.2 把 `0x46f310` 记成「造一个目标」的函数，它其实是关卡开场里
 //! 「生一个靶子实体」的整段代码**：`graphwar_target_manager.rs:65`、
 //! `graphwar_entity_effect_manager.rs:57`、`graphwar_game_state_manager.rs` 三枚
-//! `panic::Location` 同时出现在它体内 ⇒ `add_target` / `add_entity_effect` 在那里是
+//! `panic::Location` 同时出现在它体内 ⇒ `add_target` / `set_entity_effect` 在那里是
 //! **内联副本**。所以「13 个调用点全部落在关卡开场」的结论不变，但它的身份不是
 //! 「target_manager 的成员函数」，而是**调用方**。
 //!
@@ -163,31 +165,21 @@ impl GraphwarTargetManager {
                 targets: Default::default(),
             })
         });
-        manager.borrow_mut().subscribe_to_events_event_handler(handler);
+        manager
+            .borrow_mut()
+            .subscribe_to_events_event_handler(handler);
         manager
     }
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         let replay = self.self_weak.clone();
         assert!(handler.subscribe_to_payload(SUBSCRIPTIONS[0], move |_| {
-            WeakCaller::call_0(replay.clone(), |m| {
-                m.send_all_info_events();
-            });
+            WeakCaller::call_0(replay.clone(), Self::send_all_info_events);
         }));
         let removed = self.self_weak.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIPTIONS[1], move |event| {
-                WeakCaller::call(
-                    removed.clone(),
-                    |m, event| {
-                        let &QueuedEvent::EntityRemoved { entity_id } = event else {
-                            panic!()
-                        };
-                        m.handle_entity_removed_event(ENTITY_REMOVED_TAG, entity_id)
-                            .unwrap();
-                    },
-                    event,
-                );
+                WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
             })
         );
     }
@@ -219,43 +211,21 @@ impl GraphwarTargetManager {
         self.targets.contains(&target_id)
     }
 
-    /// `new_connection_event` 的处理（arm64 `0x3da9bc` / x86 `0x465780`，`:74:30`）：
-    /// 遍历集合，每个 id 发一条 `TargetInfo`。
-    pub fn send_all_info_events(&mut self) -> Vec<u32> {
-        let mut out = Vec::with_capacity(self.targets.len());
-        for &id in self.targets.iter() {
+    /// Linux 0x465780，Android 0x3da9bc 内联。新连接走 call_0，只读 ID 和事件队列。
+    pub fn send_all_info_events(&mut self) {
+        for &target_id in &self.targets {
             self.event_queue
                 .borrow_mut()
-                .add_event(QueuedEvent::TargetInfo { target_id: id });
-            out.push(id);
+                .add_event(QueuedEvent::TargetInfo { target_id });
         }
-        out
     }
 
-    /// `entity_removed_event` 的处理（arm64 `0x3daca0` / x86 `0x465870`，`:84:18`）。
-    ///
-    /// 判别值必须是 14，否则原版走 `panic!()`（串 `0x19be09` = `explicit panic`，长度 14）。
-    pub fn handle_entity_removed_event(&mut self, tag: u16, entity_id: u32) -> Result<(), ()> {
-        if tag != ENTITY_REMOVED_TAG {
-            return Err(());
-        }
-        self.targets.remove(&entity_id);
-        Ok(())
-    }
-
-    // ---- 接线层（2026-11 任务 19）：两条订阅各自的入口 + 发件箱 ----
-
-    /// `new_connection_event` 的入口：先按判别值 **5** 过闸，再走
-    /// [`GraphwarTargetManager::send_all_info_events`]。
-    ///
-    /// 闭包本身**没有**在 `new_connection_event` 上做判别值断言（只有
-    /// `entity_removed_event` 那条断言了 14，见模块文档 §4），这里按同一形态补一道闸：
-    /// 名字→判别值的对应来自 `docs/07` §7 的表，**不是我方发明的**。
-    pub fn handle_new_connection_event(&mut self, tag: u16) -> Result<Vec<u32>, ()> {
-        if tag != NEW_CONNECTION_EVENT_TAG {
-            return Err(());
-        }
-        Ok(self.send_all_info_events())
+    /// Linux 0x465870，Android 0x3daca0 内联。标签不符在 0x4658c8 进入 panic。
+    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
+        let QueuedEvent::EntityRemoved { entity_id } = event else {
+            panic!()
+        };
+        self.targets.remove(entity_id);
     }
 
     /// 仅供独立测试取走私有队列。

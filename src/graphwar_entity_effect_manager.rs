@@ -10,21 +10,21 @@
 //! 2.0.60 `libgraphwarrust.so` 的 `.symtab`；x86 侧来自 `.eh_frame` FDE +
 //! `panic::Location` 锚（两侧以**同一枚 `file:line:col`** 对名）。
 //!
-//! ## 1. 函数清单（3 个，全部已定位）
+//! ## 1. Linux 函数与 Android 闭包
 //!
 //! | 函数 | arm64 vaddr / 字节 | x86 vaddr / 字节 | 源码行 | 职责 | 等级 |
 //! |---|---|---|---|---|---|
 //! | `new` | `0x3e9f40` / 396 | `0x478490` / 352 | `:35:31` | 建表 + 订阅 2 个事件 | 逐位 |
-//! | `subscribe` 闭包（新连接） | `0x3e9c58` / 744 | `0x4782f0` / 256 | `:67:30` | 遍历整表逐条广播 `EntityEffectInfo` | 逐位 |
-//! | `subscribe` 闭包（实体移除） | `0x3e9ac4` / 404 | `0x4783f0` / 96 | `:77:18` | 断言判别值 14，删表项 | 逐位 |
+//! | `send_all_info_events` | `0x3e9c58` / 744 | `0x4782f0` / 256 | `:67:30` | 遍历整表逐条广播 `EntityEffectInfo` | 逐位 |
+//! | `handle_entity_removed_event` | `0x3e9ac4` / 404 | `0x4783f0` / 96 | `:77:18` | 断言判别值 14，删表项 | 逐位 |
 //!
-//! `new` / 两个闭包在 x86 上都是**同一枚 Location** 唯一命中（`:35:31` / `:67:30` /
-//! `:77:18`），所以三个名字都不是猜的。两个闭包的尺寸比（x86 ÷ arm64 = 0.34 / 0.24）
-//! **落在闸外**：x86 把「升级 Weak + 借 RefCell + 解引用」都内联进了别处，
-//! 只有循环体留在原地——**尺寸闸对闭包不适用**，这里改用 Location 判等。
+//! Linux 构造器注册的闭包经 `WeakCaller::call_0` / `call` 传入上表两枚方法指针，
+//! Android 则将方法内联进闭包。两个地址分别命中 `:67:30` / `:77:18`，不能按函数长度
+//! 比较。Mac 2.0.53/54 两架构的具名符号还给出了 `set_entity_effect` 这一名称。
+//! 见 `tools/manager_callbacks.py` 与 `docs/06-verification.md` §84。
 //!
-//! 另有一枚锚 `graphwar_entity_effect_manager.rs:57:26`，在 arm64 上**没有任何函数引用它**
-//! ⇒ 那个函数（`add_entity_effect`）在本构建里**被内联掉了**。它在 x86 有四份内联副本
+//! `graphwar_entity_effect_manager.rs:57:26` 所属的 `set_entity_effect` 在 Android
+//! 没有独立函数体。Linux 有四份内联副本
 //! （`0x4741a0` / `0x474a10` / `0x46f310` / `0x3e2830`），见 §5。
 //! **2026-11-07 补**：arm64 侧的内联副本一共 **6 处**、分布在 **4 个**宿主函数里，
 //! 逐个实参都解出来了（§6）——其中 3 处在 `add_soldier_to_player`。arm64 的 6 处
@@ -124,7 +124,7 @@
 //! | 5 | `GraphwarGameStateManager::handle_graphics_info`（`0x4aa304`） | `0x4aa464` | **3 `AshEffect`**（循环，逐 id） | 收到 `SkinGraphicsInfo{bot_*}` |
 //! | 6 | `GraphwarRemoteEventHandler::handle_server_remote_event`（`0x3e6df0`） | `0x3e8554` | 照抄收到的 `EntityEffectInfo` 载荷 | 收到远端的 `EntityEffectInfo` |
 //!
-//! `add_entity_effect` 的**独立函数体不存在**（arm64 上 `graphwar_entity_effect_manager.rs:57:26`
+//! `set_entity_effect` 的**独立函数体不存在**（arm64 上 `graphwar_entity_effect_manager.rs:57:26`
 //! 那枚 `panic::Location` 没有任何函数引用它 ⇒ 全部内联）：6 个写入点各自把
 //! 「写表 + 组 56 号事件 + `add_event`」整段展开，三次在 `add_soldier_to_player` 里、
 //! 一次在 `add_target` 里、一次在 `handle_graphics_info` 里、一次在远端处理器里。
@@ -171,7 +171,7 @@
 //! （`mov x20, #0x33; movk x20, #0x8000, lsl #48`），且载荷里的 `graphics_str`
 //! **长度 ≥ 4 且前 4 字节 = `bot_`**（`0x4aa338`–`0x4aa358`，与 6.1 同一对立即数），
 //! 否则整个函数什么都不做。命中后对**一批 entity id** 逐个
-//! `add_entity_effect(id, 3)`（`0x4aa458` 起是循环体，表值 `mov w2, #0x3`）。
+//! `set_entity_effect(id, 3)`（`0x4aa458` 起是循环体，表值 `mov w2, #0x3`）。
 //!
 //! ⇒ 一个玩家如果开局时还没选皮肤（此时登记 `DeathEffect`），等 `bot_0` 的
 //! `SkinGraphicsInfo` 到了，他名下实体的登记会被**改写**成 `AshEffect`。
@@ -265,31 +265,21 @@ impl GraphwarEntityEffectManager {
                 effects: Default::default(),
             })
         });
-        manager.borrow_mut().subscribe_to_events_event_handler(handler);
+        manager
+            .borrow_mut()
+            .subscribe_to_events_event_handler(handler);
         manager
     }
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         let replay = self.self_weak.clone();
         assert!(handler.subscribe_to_payload(SUBSCRIPTIONS[0], move |_| {
-            WeakCaller::call_0(replay.clone(), |m| {
-                m.send_all_info_events();
-            });
+            WeakCaller::call_0(replay.clone(), Self::send_all_info_events);
         }));
         let removed = self.self_weak.clone();
         assert!(
             handler.subscribe_to_payload(SUBSCRIPTIONS[1], move |event| {
-                WeakCaller::call(
-                    removed.clone(),
-                    |m, event| {
-                        let &QueuedEvent::EntityRemoved { entity_id } = event else {
-                            panic!()
-                        };
-                        m.handle_entity_removed_event(ENTITY_REMOVED_TAG, entity_id)
-                            .unwrap();
-                    },
-                    event,
-                );
+                WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
             })
         );
     }
@@ -308,12 +298,6 @@ impl GraphwarEntityEffectManager {
     pub fn set_entity_effect(&mut self, entity_id: u32, effect_type: EffectType) {
         self.effects.insert(entity_id, effect_type);
         self.emit(entity_id, effect_type);
-    }
-
-    /// 历史兼容别名，等价于 [`Self::set_entity_effect`]（原版 `add_entity_effect` 旧称，
-    /// x86 内联副本见模块文档 §6）。
-    pub fn add_entity_effect(&mut self, entity_id: u32, effect_type: EffectType) {
-        self.set_entity_effect(entity_id, effect_type);
     }
 
     /// 对应原版符号 `GraphwarEntityEffectManager::get_entity_effect`。
@@ -336,12 +320,12 @@ impl GraphwarEntityEffectManager {
             Some(s) if s.starts_with(BOT_SKIN_PREFIX) => EffectType::Ash,
             _ => EffectType::Death,
         };
-        self.add_entity_effect(entity_id, ty);
+        self.set_entity_effect(entity_id, ty);
     }
 
     /// 靶子出生登记（`add_target`，§6.2）：恒 `SparkEffect`（立即数 `mov w2, #0x2`）。
     pub fn register_target(&mut self, entity_id: u32) {
-        self.add_entity_effect(entity_id, EffectType::Spark);
+        self.set_entity_effect(entity_id, EffectType::Spark);
     }
 
     /// 迟到的皮肤信息（`handle_graphics_info`，§6.3）：**只有** `bot_` 前缀会改写登记，
@@ -352,7 +336,7 @@ impl GraphwarEntityEffectManager {
         if !graphics_str.starts_with(BOT_SKIN_PREFIX) {
             return false;
         }
-        self.add_entity_effect(entity_id, EffectType::Ash);
+        self.set_entity_effect(entity_id, EffectType::Ash);
         true
     }
 
@@ -364,31 +348,19 @@ impl GraphwarEntityEffectManager {
         self.effects.is_empty()
     }
 
-    /// `entity_removed_event` 的处理（arm64 `0x3e9ac4` / x86 `0x4783f0`，`:77:18`）。
-    ///
-    /// 判别值必须是 14，否则原版 `panic!()`（`explicit panic`，`0x19be09`）。
-    pub fn handle_entity_removed_event(&mut self, tag: u16, entity_id: u32) -> Result<(), ()> {
-        if tag != ENTITY_REMOVED_TAG {
-            return Err(());
-        }
-        self.effects.remove(&entity_id);
-        Ok(())
+    /// Linux 0x4783f0，Android 0x3e9ac4 内联。标签不符在 0x478448 进入 panic。
+    pub fn handle_entity_removed_event(&mut self, event: &QueuedEvent) {
+        let QueuedEvent::EntityRemoved { entity_id } = event else {
+            panic!()
+        };
+        self.effects.remove(entity_id);
     }
 
-    /// `new_connection_event` 的处理（arm64 `0x3e9c58` / x86 `0x4782f0`，`:67:30`）：
-    /// 遍历整表，逐条把 `EntityEffectInfo` 推出去。
-    ///
-    /// 返回推出去的载荷（顺序 = `HashMap` 迭代序，**不可复现**，原版同样如此）。
-    pub fn send_all_info_events(&mut self) -> Vec<EntityEffectInfo> {
-        let mut out = Vec::with_capacity(self.effects.len());
-        for (&entity_id, &effect_type) in self.effects.iter() {
+    /// Linux 0x4782f0，Android 0x3e9c58 内联。按桶序逐项发布，不再生成第二张列表。
+    pub fn send_all_info_events(&mut self) {
+        for (&entity_id, &effect_type) in &self.effects {
             self.emit(entity_id, effect_type);
-            out.push(EntityEffectInfo {
-                entity_id,
-                effect_type,
-            });
         }
-        out
     }
 
     /// **死亡结算的投影**：`execute_results` 对某个死者的判定（§5）。
@@ -397,15 +369,6 @@ impl GraphwarEntityEffectManager {
     /// 分支的字面行为。**没有默认值**：`unwrap_or(DeathEffect)` 是错的。
     pub fn death_effect_of(&self, entity_id: u32) -> Option<EffectType> {
         self.get(entity_id)
-    }
-
-    /// `new_connection_event` 的处理（跳板/闭包 `0x4782f0`，`观测`——见模块文档 §3 的
-    /// "遍历整表逐条广播 `EntityEffectInfo`"那一行）：整表重播。
-    ///
-    /// 与 [`Self::send_all_info_events`] 是同一件事；这个名字只是为了与其它四个 manager
-    /// 的接线口同名（容器层 `interaction_selftest` 按同一套形状调）。
-    pub fn handle_new_connection_event(&mut self) -> Vec<EntityEffectInfo> {
-        self.send_all_info_events()
     }
 
     /// 仅供独立测试取走私有队列。
@@ -453,25 +416,28 @@ mod event_flow_tests {
         // 后到的 bot_ 皮肤会把登记改写成 AshEffect
         assert!(m.apply_skin_graphics(9007, "bot_2"));
         assert_eq!(m.death_effect_of(9007), Some(EffectType::Ash));
-        // entity_removed（tag 14）删表项；判别值不对 ⇒ Err
-        assert_eq!(m.handle_entity_removed_event(13, 9007), Err(()));
-        assert_eq!(m.handle_entity_removed_event(ENTITY_REMOVED_TAG, 9007), Ok(()));
+        m.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9007 });
         assert_eq!(m.death_effect_of(9007), None);
         // 删表不发事件，只有第二次皮肤改写的消息
         assert_eq!(m.take_outbox(), vec![Event::EntityEffectInfo]);
         assert_eq!(m.outbox_len(), 0);
     }
 
-    /// `new_connection_event` = 整表重播（闭包 `0x4782f0`）。
+    /// `new_connection_event` = 整表重播（方法 `0x4782f0`）。
     #[test]
     fn new_connection_replays_the_whole_table() {
         let mut m = GraphwarEntityEffectManager::default();
         m.register_target(9008);
         let _ = m.take_outbox();
-        let replayed = m.handle_new_connection_event();
-        assert_eq!(replayed.len(), 1);
-        assert_eq!(replayed[0], EntityEffectInfo { entity_id: 9008, effect_type: EffectType::Spark });
-        assert_eq!(m.outbox_len(), 1, "重播也要进发件箱");
+        m.send_all_info_events();
+        assert!(matches!(
+            m.event_queue.borrow_mut().pop_entry(),
+            Some(QueuedEvent::EntityEffectInfo {
+                entity_id: 9008,
+                effect_type: EffectType::Spark
+            })
+        ));
+        assert_eq!(m.outbox_len(), 0, "只重发一次");
         assert_eq!(m.get(9008), Some(EffectType::Spark), "重播不改表");
     }
 }

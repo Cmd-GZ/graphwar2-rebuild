@@ -31,7 +31,7 @@ ConnectionRemoved	6	否	无	—（服务器侧事件（客户端不该收到）�
 DestroyObstacle	41	否	有	`ObstacleTable::destroy_obstacle`【观测】	做了（本轮起喂 manager）	obstacle_manager::destroy_obstacle
 EffectInfo	44	是	无	登记特效：`GraphwarEffectManager::add_effect`（登记一条 + 广播 `EffectInfo`；产生者是 `0x472470`/`0x476a20` 内联）（`graphwar_effect_manager` §1）【观测】	做了（本轮新增）	effect_manager::add_effect
 EndOfTurnInfo	49	是	有	回合截止 tick：界面倒计时用；我方不发 `TickRequest` ⇒ 只记账（`docs/139` §7 未做）	不用做（界面层自己用）	—（session.room 记账）
-EntityEffectInfo	56	是	无	登记实体特效：`GraphwarEntityEffectManager::add_entity_effect`，调用点 `0x3e8554` 照抄载荷（`graphwar_entity_effect_manager` §5 第 6 行）【观测】	做了（本轮新增）	entity_effect_manager::add_entity_effect
+EntityEffectInfo	56	是	无	登记实体特效：`GraphwarEntityEffectManager::set_entity_effect`，调用点 `0x3e8554` 照抄载荷（`graphwar_entity_effect_manager` §5 第 6 行）【观测】	做了（本轮新增）	entity_effect_manager::set_entity_effect
 EntityRemoved	14	是	无	每个 manager 自己都订了 `entity_removed_event`：`name_manager::handle_entity_removed_event`、`target_manager` 闭包 `0x3daca0`（断言判别值 14 再删号）、`team_manager::handle_entity_removed_event`（`0x3c1f40`→`remove_from_team` `0x3c1980`）、`graphics_manager`（`0x3e9c58` 一带）、`color_manager`、`entity_effect_manager`、`plane_pos_manager`、`turn_manager`、`life_manager`（逐模块文档）【观测】	做了（本轮新增，扇出 9 个 manager）	plane_pos/name/graphics/target/entity_effect/life/color/team/turn 各自的 handle_entity_removed_event
 FaceGraphicsInfo	53	是	无	写脸表：`set_face_graphics`（`0x3e794c`）（`graphwar_graphics_manager` §4）【观测】	做了（本轮新增）	graphics_manager::set_face_graphics
 FaceGraphicsRequest	52	否	有	—（上行请求（客户端→服务端），客户端不发这条）	不用做	—
@@ -71,7 +71,7 @@ RankRequest	66	否	无	—（服务器侧事件（客户端不该收到））	�
 RemovePlayerRequest	12	否	有	—（上行请求（客户端→服务端），客户端不发这条）	不用做	—
 RemoveSoldierRequest	17	否	有	—（上行请求（客户端→服务端），客户端不发这条）	不用做	—
 RemoveTeam	25	是	无	删队伍那一格：`TeamTable::remove_from_team`（`0x3c1980`）——该函数"**删到了才**广播 `RemoveTeam`"（`graphwar_team_manager` §1）⇒ 收到同一条要在本地删同一格【观测】	做了（本轮新增）	team_manager::remove_from_team
-SkinGraphicsInfo	51	是	无	写皮肤表：`GraphwarGraphicsManager::set_skin_graphics`（`0x3e6f34`）；副作用 = `GraphwarGameStateManager::handle_graphics_info`（`0x4741a0`）对 `bot_*` 皮肤登记 `AshEffect`（`0x4aa464`）（`graphwar_graphics_manager` §4 / `graphwar_game_state_manager` §1 第 6 条）【观测】	做了（本轮新增）	graphics_manager::set_skin_graphics (+ entity_effect_manager::add_entity_effect(Ash) 当 `bot_*`)
+SkinGraphicsInfo	51	是	无	写皮肤表：`GraphwarGraphicsManager::set_skin_graphics`（`0x3e6f34`）；副作用 = `GraphwarGameStateManager::handle_graphics_info`（`0x4741a0`）对 `bot_*` 皮肤登记 `AshEffect`（`0x4aa464`）（`graphwar_graphics_manager` §4 / `graphwar_game_state_manager` §1 第 6 条）【观测】	做了（本轮新增）	graphics_manager::set_skin_graphics (+ entity_effect_manager::set_entity_effect(Ash) 当 `bot_*`)
 SkinGraphicsRequest	50	否	有	—（上行请求（客户端→服务端），客户端不发这条）	不用做	—
 SoldierInfo	15	是	有	归属表：`SoldierTable::add_soldier`（内联块 `0x474a10`）（`graphwar_soldier_manager`）【观测】	做了（本轮起喂 manager）	soldier_manager::add_soldier
 Subscribe	3	否	无	—（服务器侧事件（客户端不该收到））	不用做	—

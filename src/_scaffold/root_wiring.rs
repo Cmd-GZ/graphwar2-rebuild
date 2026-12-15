@@ -1095,9 +1095,11 @@ impl RootWiring {
             let mut target = target.borrow_mut();
             target.add_target(9002);
             out.push(("target.contains", target.contains(9002).to_string()));
-            let replayed = target.handle_new_connection_event(5).map(|v| v.len()).unwrap_or(0);
-            out.push(("target.replayed", replayed.to_string()));
-            let removed = target.handle_entity_removed_event(ENTITY_REMOVED_EVENT_TAG, 9002).is_ok();
+            let before = target.outbox_len();
+            target.send_all_info_events();
+            out.push(("target.replayed", (target.outbox_len() - before).to_string()));
+            target.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9002 });
+            let removed = !target.contains(9002);
             out.push(("target.removed", removed.to_string()));
             out.push(("target.contains_after", target.contains(9002).to_string()));
             out.push(("target.subs", crate::graphwar_target_manager::SUBSCRIPTIONS.len().to_string()));
@@ -1374,11 +1376,11 @@ impl RootWiring {
             ));
             out.push(("entity_effect.emitted", e.outbox_len().to_string()));
             out.push(("entity_effect.subs", crate::graphwar_entity_effect_manager::SUBSCRIPTIONS.len().to_string()));
-            let replayed = e.handle_new_connection_event().len();
-            out.push(("entity_effect.replayed", replayed.to_string()));
-            let removed = e
-                .handle_entity_removed_event(Event::EntityRemoved.wire_tag(), 9027)
-                .is_ok();
+            let before = e.outbox_len();
+            e.send_all_info_events();
+            out.push(("entity_effect.replayed", (e.outbox_len() - before).to_string()));
+            e.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9027 });
+            let removed = e.get(9027).is_none();
             out.push(("entity_effect.removed", removed.to_string()));
             out.push(("entity_effect.after", e.get(9027).is_none().to_string()));
             out.push(("entity_effect.outbox", e.outbox_len().to_string()));
@@ -2824,7 +2826,7 @@ mod tests {
             t.add_target(9013);
             assert_eq!(t.len(), 2);
             assert!(t.contains(9012) && t.contains(9013));
-            assert_eq!(t.handle_entity_removed_event(life_manager_entity_removed_tag(), 9012), Ok(()));
+            t.handle_entity_removed_event(&QueuedEvent::EntityRemoved { entity_id: 9012 });
             assert!(!t.contains(9012) && t.contains(9013));
         }
 
@@ -2874,11 +2876,6 @@ mod tests {
             assert_eq!((a, b, c), (base + 1, base + 2, base + 3));
             assert_eq!(t.outbox_len(), 3);
         }
-    }
-
-    /// `entity_removed_event` 的判别值（14）——测试里直接写字面量会被抄错，这里从 life 那边取。
-    fn life_manager_entity_removed_tag() -> u16 {
-        ENTITY_REMOVED_EVENT_TAG
     }
 
     // ---- 任务 40：第二批 6 个 manager（容器 + 事件流 + 最小交互）----

@@ -699,7 +699,7 @@ mod("graphwar_draw_util.rs", "graphwar", ("src/graphwar_draw_util.rs",), "观测
 mod("graphwar_effect_manager.rs", "graphwar", ("src/graphwar_effect_manager.rs",), "观测",
     "5（含 EffectType::deserialize）：EffectType 4 个取值已穷举（ExplosionEffect/DeathEffect/SparkEffect/AshEffect）（docs/16 §32）")
 mod("graphwar_entity_effect_manager.rs", "graphwar", ("src/graphwar_entity_effect_manager.rs",), "观测",
-    "3 + 内联 add_entity_effect。登记表 = u32->u8 的 entity_effect_map（全库唯一，桶距 8）；**死亡特效照抄出生登记**：execute_results 用 effect_type=map[entity_id]，查不到就一条都不发（0x4a8c38）=> Ash/Death 的分界在出生登记处，正是 docs/141 那 19 例的成因（docs/16 §32）")
+    "3 + 内联 set_entity_effect。登记表 = u32->u8 的 entity_effect_map（全库唯一，桶距 8）；**死亡特效照抄出生登记**：execute_results 用 effect_type=map[entity_id]，查不到就一条都不发（0x4a8c38）=> Ash/Death 的分界在出生登记处，正是 docs/141 那 19 例的成因（docs/16 §32）")
 mod("graphwar_event_handler.rs", "graphwar", ("src/graphwar_event_handler.rs",), "观测",
     "0x3d38f0 解析订阅名，0x3d4e15 分配 ID。0x3d3630 经两层哈希桶派发 FnMut(&GraphwarEvent)，回调时主队列借用已归还。历史订阅已接入，其他管理器仍有手动分派，见 docs/06 §10")
 mod("graphwar_event.rs", "graphwar", ("src/graphwar_event.rs", "src/events.rs"), "观测",

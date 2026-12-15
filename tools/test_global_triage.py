@@ -166,6 +166,30 @@ class GlobalEntryChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gt.contact_entries(self.ctx, self.starts, self.cov, entries)
 
+    def test_manager_callbacks(self):
+        entries = fc.manager_callbacks()
+        android = {r["android_addr"]: [r] for r in gt.read_tsv(gt.DENOM_TSV)}
+        actual = gt.manager_entries(self.ctx, self.starts, self.cov, android, entries)
+        self.assertEqual({pc for pc, r in self.rows.items() if r["layer"] == "L6-manager"}, set(actual))
+        self.assertEqual({pc for pc, r in actual.items() if r["sub"] == "vtable-shim"}, {0x520020})
+        self.assertEqual(len(actual), 47)
+        for p, method in ((0x465870, "handle_entity_removed_event"), (0x4782f0, "send_all_info_events"),
+                          (0x4783f0, "handle_entity_removed_event")):
+            self.assertEqual(self.cov[p]["name_src"], fc.MANAGER_SRC)
+            self.assertEqual(self.cov[p]["name"].split("::")[-1], method)
+        for key in ("linux_vt", "linux_body", "linux_once", "linux_weak", "linux_target", "target",
+                    "consumer", "ordinal", "takes_event", "android_body"):
+            changed = {**entries[0], key: entries[1 if key == "ordinal" else 2][key]}
+            self.assertNotEqual(changed, entries[0], key)
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                gt.manager_entries(self.ctx, self.starts, self.cov, android, [changed, *entries[1:]])
+        # A table swap leaves the number of unique vtables unchanged.
+        swapped = copy.deepcopy(entries)
+        a, b = swapped[:2]
+        a["linux_vt"], b["linux_vt"] = b["linux_vt"], a["linux_vt"]
+        with self.assertRaises(ValueError):
+            gt.manager_entries(self.ctx, self.starts, self.cov, android, swapped)
+
     def test_weak_callbacks(self):
         entries = gt.read_tsv(gt.WEAK_CALLBACKS, False)
         android = {r["android_addr"]: [r] for r in gt.read_tsv(gt.DENOM_TSV)}

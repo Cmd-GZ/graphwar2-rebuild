@@ -2334,3 +2334,38 @@ cargo test --offline --test panic_hook_truth --test crash_report_truth
 〔逐位〕另对四版 Mac 双架构和两份 ELF 直接执行 `graphwar_version_get_full_version`。各自得到对应包版本，长度 6、容量 8。2.0.53、54 只参与版本核验。Linux 在 `0x3a4723..0x3a47f9` 用相同的三段字面量构造 `VersionLabel` 文本，截获 `set_text` 输入为 `2.0.60`。复原端 `client/tools/server_lifetime_check.gd` 在进树前临时覆盖项目版本，确认标签不变。〔推断〕内联段出自同一自由函数，原始字符串拼接语法未知。
 
 〔观测〕相对 `b40cec8`，Linux 新增安装和版本两个独立入口。`L6-panic` 的闭包、按值调用入口与它的内部分段均单列。因而字符串线索减少一条。Android 最后一组分层锚点改为同类型方法。四版 Mac 的 123 个闭包父方法键均能在本模块同类型下查到，检索结果仅用于定位。
+
+## 84. 管理器回调与实际方法参数
+
+```bash
+.reference/venv/bin/python tools/manager_constructor_oracle.py --check
+.reference/venv/bin/python tools/manager_callbacks.py --check
+.reference/venv/bin/python tools/manager_sync_oracle.py --check
+.reference/venv/bin/python tools/test_global_triage.py
+cargo test --offline --test manager_callback_truth --test manager_sync_truth
+```
+
+〔观测〕在两端 ELF 完整构造客户端，从 21 个管理器的 69 条订读取出 46 张回调表。转发 24 种请求共用一张。按表的 `+24` 消费入口和 `+32` 闭包体分别执行。强引用已耗尽时，两条路径在弱引用数为 3 时进入，消费入口返回后剩 2，闭包体返回后仍为 3。另用活对象记录 Linux 的实际方法参数与借用状态。32 个闭包传事件，14 个走 `call_0`。详见 [46 对槽](../fixtures/manager_callbacks.tsv)。
+
+〔观测〕Mac 四版均按构造器取表，核对闭包序号、捕获大小、两槽具名符号和运行时参数。下表为直接进入具名 `WeakCaller` 并读到目标指针的组数，分母均为 46。未进入的格子在台账中留 `-`。2.0.53 的两架构给出全部名称，其余能读到的方法名均相符。旧版名称只用作定位依据。
+
+| 构建 | x86_64 | arm64 |
+|---|---:|---:|
+| Mac 2.0.53 | 46 | 46 |
+| Mac 2.0.54 | 44 | 42 |
+| Mac 2.0.57 | 33 | 33 |
+| Mac 2.0.60 | 33 | 31 |
+| Linux / Android 2.0.60 | 46 | 42 |
+
+〔观测〕Android 将下列四个方法内联进闭包。Linux 对应的 `panic::Location` 落在独立方法内，方法指针可以与回调表区分。相对 `e2d0f78`，首行名称保留，第二、三行纠正了原闭包归属，末行去掉误配的 `panic_cold_explicit` 后缀。覆盖表仅为这三处启用 `manager_callback` 来源。
+
+| 管理器 | 方法 | Linux 表 | Linux 闭包体 | Linux 方法 | Android 闭包体 |
+|---|---|---|---|---|---|
+| Target | `send_all_info_events` | `0x957e88` | `0x4658f0` | `0x465780` | `0x3da9bc` |
+| Target | `handle_entity_removed_event` | `0x957eb0` | `0x4658d0` | `0x465870` | `0x3daca0` |
+| EntityEffect | `send_all_info_events` | `0x959c10` | `0x478470` | `0x4782f0` | `0x3e9c58` |
+| EntityEffect | `handle_entity_removed_event` | `0x959c38` | `0x478450` | `0x4783f0` | `0x3e9ac4` |
+
+〔逐位〕在上述十份镜像中按同一合法桶布局、队列初值和输入执行[六组活对象样本](../fixtures/manager_callback_truth.jsonl)。26 步的表长和出队的标签、ID、特效类型及顺序一致，含队列绕回、空表、重复删除、`0` 和 `u32::MAX`。只比较已定义字段。复原端使用随机哈希种子，Rust 回归按多重集核对载荷。〔观测〕直接把事件 14 送到重发槽，仍重发整表。反向把事件 5 送到移除方法，Linux 在 `0x4658c8` 和 `0x478448` 进入显式 panic。正常总线没有这样路由。
+
+〔观测〕92 个 Linux 槽入口各有独立 FDE。其中 46 个闭包体和一个消费入口 `0x520020` 是 Ghidra 起点，归入 `L6-manager`。其余 45 个仅随表登记。相对 `e2d0f78`，原未知 26 条、区域推断 20 条、邻居传播 1 条转到回调类，F1 和独立实现入口数均不变。〔未知〕优化前的完整形参名和源代码写法。

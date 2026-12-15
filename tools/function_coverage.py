@@ -71,7 +71,7 @@ T85 接进计分的那份台账（`fixtures/f3_triage.tsv`，T82 人工裁决）
 三层机判：
   S0 ours 文件不存在 / 空                     -> F4
   S1 ours 文件没有任何**实现函数**（非 #[cfg(test)]）-> F3 子类 skel
-  P1 NAME 原版真名（v2*、naming_android、campaign_callback、button_callback）的函数段在我方同名实现函数里命中 -> pin=name
+  P1 NAME 原版真名（v2*、naming_android、campaign_callback、button_callback、drawer_callback、manager_callback）的函数段在我方同名实现函数里命中 -> pin=name
   P2 ADDR 原版地址出现在我方注释里且能贴到一个 fn 上                 -> pin=addr
   P3 HYB  只有结构指纹预测名（name_src=hyb:*）命中                  -> pin=hyb（只能到 F2）
   定档：pin∈{name,addr} 且 grade≠推断 -> F1；pin∈{hyb,scaffold} 或 grade=推断 -> F2；
@@ -260,7 +260,7 @@ ADDR_MANUAL = {
                  "原版 0x418820 的写入效果（改按钮什么属性）**未证** ⇒ 部分实现"),
     "0x4741a0": ("F2", "addr-neighbor",
                  "game.rs:1254 贴到的 `entity_effect_of` 是**测试投影**；注释里的 0x4741a0 是"
-                 "`add_entity_effect(_, AshEffect)` 那条循环的出处，不是这个投影 ⇒ 指认不到实现"),
+                 "`set_entity_effect(_, AshEffect)` 那条循环的出处，不是这个投影 ⇒ 指认不到实现"),
     "0x4f44c0": ("F3", "register-only",
                  "贴到 function_input.rs:705 `delete_chars_at_caret_plan`，但注释说 "
                  "`delete_token_at_caret` **调**它（是**被调用者**）；该原版函数体不存在"),
@@ -324,7 +324,7 @@ NA_CONTROL_NEG = {
     "0x46d8c0": "GraphwarModuleContainer::get_module_wk（同上）",
     "0x4c5c00": "GraphwarSetupControl::connect_entry_buttons::{{closure}}（闭包有源码作者）",
     "0x5153f0": "GraphwarBackend::subscribe_to_event_with_id::{{closure}}（同上）",
-    "0x465870": "GraphwarTargetManager::subscribe_...（手写业务函数）",
+    "0x465870": "GraphwarTargetManager::handle_entity_removed_event（0x4658d0 传给 WeakCaller 的方法）",
 }
 
 
@@ -731,6 +731,64 @@ ANDROID_SRC = "naming_android"
 CAMPAIGN_SRC = "campaign_callback"
 BUTTON_SRC = "button_callback"
 DRAWER_SRC = "drawer_callback"
+MANAGER_SRC = "manager_callback"
+
+
+def manager_callbacks():
+    header, *raw = read_rows("fixtures/manager_callbacks.tsv")
+    rows = [dict(zip(header, r, strict=True)) for r in raw]
+    return validate_manager_callbacks(rows)
+
+
+def validate_manager_callbacks(rows):
+    with open(os.path.join(ROOT, "fixtures/manager_constructor_truth.jsonl"), encoding="utf-8") as f:
+        constructors = list(map(json.loads, f))
+    expected = []
+    for r in constructors:
+        groups = {}
+        for (_, label), trace, peer in zip(r["subscriptions"], r["linux"]["callbacks"],
+                                           r["arm64"]["callbacks"], strict=True):
+            groups.setdefault((*trace, peer), []).append(label)
+        for n, (trace, labels) in enumerate(groups.items(), start=int(r["registered_by"] == "new")):
+            body, weak, target, event, peer = trace
+            x = (r["linux"]["ctor"] or (None, 0x517690))[1]
+            a = (r["arm64"]["ctor"] or (None, 0x409c70))[1]
+            expected.append((r["name"], r["registered_by"], str(n), ",".join(labels), "8",
+                             hex(x), hex(body), hex(weak), hex(target), str(int(event)), hex(a), hex(peer)))
+    keys = ("owner", "method", "ordinal", "consumer", "capture_bytes", "linux_caller",
+            "linux_body", "linux_weak", "linux_target", "takes_event", "android_caller", "android_body")
+    if len(expected) != 46 or [tuple(r[k] for k in keys) for r in rows] != expected:
+        raise ValueError("管理器回调与原版构造轨迹不符")
+    for arch in ("linux", "android", "mac_x86_64", "mac_arm64"):
+        if (len({int(r[arch + "_vt"], 16) for r in rows}) != len(rows)
+                or len({int(r[arch + k], 16) for r in rows for k in ("_body", "_once")}) != 2 * len(rows)):
+            raise ValueError(f"{arch} 管理器回调与消费入口重复")
+    if any(r[k] == "-" for r in rows for k in ("2.0.53_x86_64", "2.0.53_arm64")):
+        raise ValueError("缺少具名方法参数")
+    return rows
+
+
+def overlay_managers(rows):
+    """同一 Location 覆盖方法和内联它的闭包。用方法指针限定三处更名。"""
+    index = {r["addr"]: r for r in rows}
+    old = {
+        "0x465870": "subscribe_to_events_event_handler::{{closure}}",
+        "0x4782f0": "subscribe_to_events_event_handler::{{closure}}",
+        "0x4783f0": "handle_entity_removed_event::panic_cold_explicit",
+    }
+    changed = set()
+    for item in manager_callbacks():
+        addr = item["linux_target"]
+        row = index[addr]
+        prefix = item["module"] + "::" + item["owner"] + "::"
+        name = row["name"].replace(".rs::", "::")
+        if name != prefix + old.get(addr, item["target"]):
+            raise ValueError(f"{addr} 管理器方法与原始台账不符")
+        if addr in old:
+            row.update(name=prefix + item["target"], name_src=MANAGER_SRC)
+            changed.add(addr)
+    if changed != set(old):
+        raise ValueError("管理器原名冲突范围变化")
 
 
 def drawer_callbacks():
@@ -1255,7 +1313,7 @@ def judge(row, matrix, idx, na=None):
     cands, kind, note = name_candidates(row["name"], row["name_src"])
     v2 = row["name_src"].startswith("v2")
     # T87：`naming_android` 与 `v2*` **同级**（都是真名来源，预注册 §6）⇒ 一起走 P1
-    true_name = v2 or row["name_src"] in (ANDROID_SRC, CAMPAIGN_SRC, BUTTON_SRC, DRAWER_SRC)
+    true_name = v2 or row["name_src"] in (ANDROID_SRC, CAMPAIGN_SRC, BUTTON_SRC, DRAWER_SRC, MANAGER_SRC)
     hyb = row["name_src"].startswith("hyb")
 
     hit = None
@@ -1516,7 +1574,7 @@ def build(ledger=None, android_names=None):
     """ledger=None ⇒ 旧行为（--no-na）；ledger=dict ⇒ na 口径 + P2 负向排除（T85 默认）。
 
     `android_names` = T87 的跨构建真名叠加表 `{addr: (name, basis)}`；None/{} ⇒ 不叠加（旧行为）。
-    启用跨构建映射时，另按关卡实参和具名闭包核对父方法，保留 v2 真名。
+    启用跨构建映射时，另核对具名闭包与实际方法参数。三处 v2 冲突见 overlay_managers。
     叠加规则（预注册 `fixtures/naming_android_plan.txt` §6）：**同 v2 的优先级之下**，
     只在原有名字不是 `v2*`（即还不是真名）时才换，`name_src` 记 `naming_android`。
 
@@ -1551,6 +1609,7 @@ def build(ledger=None, android_names=None):
         overlay_campaign(rows)
         overlay_buttons(rows)
         overlay_drawers(rows)
+        overlay_managers(rows)
     matrix = load_matrix()
     idx = SrcIndex()
     out = []

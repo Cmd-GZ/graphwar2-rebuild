@@ -302,10 +302,7 @@ def arm_sources(client):
         yield next(iter(origins), None)
 
 
-def main():
-    write = fixture_mode(__doc__)
-    linux = Constructors(X86Client())
-    arm = Constructors(ArmClient())
+def constructor_rows(linux, arm):
     existing = OUT.with_name('game_client_truth.jsonl').read_text().splitlines()
     assert linux.layout == [r for r in map(json.loads, existing) if r['op'] == 'add']
     rows = []
@@ -319,6 +316,14 @@ def main():
         xcode['callbacks'] = trace  # closure, WeakCaller, method, receives event
         assert all(flag == (0 if method == 'new' else -1) for _, flag in x['refs'])
         rows.append(dict(**x, registered_by=method, linux=xcode, arm64=acode))
+    return rows
+
+
+def main():
+    write = fixture_mode(__doc__)
+    linux = Constructors(X86Client())
+    arm = Constructors(ArmClient())
+    rows = constructor_rows(linux, arm)
     names = list(name_rows(linux))
     assert names == list(name_rows(arm))
     jsonl(OUT, rows, write)

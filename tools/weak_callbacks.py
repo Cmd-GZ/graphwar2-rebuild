@@ -25,7 +25,13 @@ AUDIO = ('graphwar_audio_control', 'GraphwarAudioControl', 'subscribe_to_events'
 METHODS = ('effect_info_event', 'soldier_info_event', 'entity_removed_event', 'game_state_event')
 
 
-def execute(vm, weak, once, body, callback, *, arm=False):
+def observe_weak(vm, weak_entries, once, body, *, arm=False):
+    """Exercise a weak capture with no strong owners. Do not replace the dispatcher.
+
+    Return (dispatcher, method, forwarded_event) or None if no entry was
+    observed. A sentinel occupies the argument register after the event
+    so unrelated leftovers need not be interpreted as a forwarded value.
+    """
     env, ptr, event = vm.alloc(8), vm.alloc(24), vm.alloc(72)
     vm.wr(env, struct.pack('<Q', ptr))
     vm.wr(event, bytes(72))
@@ -33,19 +39,31 @@ def execute(vm, weak, once, body, callback, *, arm=False):
         UC_X86_REG_RDI, UC_X86_REG_RSI, UC_X86_REG_RDX]
     seen = []
 
-    def observe(u, _pc, _length, _):
-        seen.append((*[u.reg_read(r) for r in args], vm.rq(ptr + 8)))
+    def observe(u, pc, _length, _):
+        owner, method, arg = (u.reg_read(r) for r in args)
+        require(owner == ptr and vm.rq(ptr + 8) == 4, f'{pc:#x} missing weak clone')
+        seen.append((pc, method, arg == event))
 
-    hook = vm.uc.hook_add(UC_HOOK_CODE, observe, begin=weak, end=weak)
+    hooks = [vm.uc.hook_add(UC_HOOK_CODE, observe, begin=p, end=p) for p in weak_entries]
     try:
+        outcomes = []
         for pc, count in [(body, 3), (once, 2)]:
             seen.clear()
             vm.wr(ptr, struct.pack('<3Q', 0, 3, 0))
-            vm.invoke(pc, env, event)
-            require(seen == [(ptr, callback, event, 4)], f'{pc:#x} unexpected WeakCaller args {seen}')
+            vm.invoke(pc, env, event, 0x12345)
+            require(len(seen) <= 1, f'{pc:#x} unexpected dispatches {seen}')
             require(vm.rd(ptr, 24) == struct.pack('<3Q', 0, count, 0), f'{pc:#x} weak count')
+            outcomes.append(seen[0] if seen else None)
+        require(outcomes[0] == outcomes[1], f'{body:#x} call/once disagree: {outcomes}')
+        return outcomes[0]
     finally:
-        vm.uc.hook_del(hook)
+        for hook in hooks:
+            vm.uc.hook_del(hook)
+
+
+def execute(vm, weak, once, body, callback, *, arm=False):
+    observed = observe_weak(vm, [weak], once, body, arm=arm)
+    require(observed == (weak, callback, True), f'{body:#x} unexpected WeakCaller args {observed}')
 
 
 def elf_tables():

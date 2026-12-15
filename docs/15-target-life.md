@@ -75,6 +75,8 @@
 2. **新连接补发**（`0x465780`）：使用 hashbrown `RawIter` 遍历 `HashSet<u32>`，逐个压入 `TargetInfo`(23)（早期文档误读的“SIMD 像素扫描”已推翻）；
 3. **实体移除**（`0x465870`）：断言事件 tag == 14，从 `HashSet<u32>` 删除对应 ID。
 
+〔观测〕第 2、3 项分别是 `send_all_info_events` 与 `handle_entity_removed_event` 的方法体。订阅闭包另在 `0x4658f0`、`0x4658d0`。重发只对当前集合发 `TargetInfo`。实体是否存活由生命表另行同步，不能以重新收到靶子 ID 判定复活。两表的入口和跨平台样本见[验证 §84](06-verification.md#84-管理器回调与实际方法参数)。
+
 ---
 
 ## 4. 胜负判定与单发靶子复位（原版统一规则）

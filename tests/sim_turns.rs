@@ -781,9 +781,8 @@ fn unregistered_entity_emits_no_death_effect() {
     let mut m = field(vec![tgt(10, 0.0, 0.0), tgt(7, 5.0, 0.0)], vec![]);
     assert_eq!(m.entity_effect_of(7), Some(gw2_rebuild::graphwar_effect_manager::EffectType::Death));
     m.entity_effects.handle_entity_removed_event(
-        gw2_rebuild::graphwar_entity_effect_manager::ENTITY_REMOVED_TAG,
-        7,
-    ).unwrap();
+        &gw2_rebuild::graphwar_event_queue::QueuedEvent::EntityRemoved { entity_id: 7 },
+    );
     assert_eq!(m.entity_effect_of(7), None, "删号后表里不该还有它");
 
     let msgs = m.fire(10, "0.00", 0.0, 0.0, false, 0);

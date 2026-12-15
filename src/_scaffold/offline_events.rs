@@ -96,10 +96,9 @@ impl OfflineMatch {
             self.turns.handle_entity_removed_event(id);
             self.teams.remove(&id);
             self.targets.remove(&id);
-            let _ = self.entity_effects.handle_entity_removed_event(
-                crate::graphwar_entity_effect_manager::ENTITY_REMOVED_TAG,
-                eid,
-            );
+            self.entity_effects.handle_entity_removed_event(&QueuedEvent::EntityRemoved {
+                entity_id: eid,
+            });
         }
     }
 
