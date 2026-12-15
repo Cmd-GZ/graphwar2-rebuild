@@ -42,6 +42,8 @@ clap = { version = "=4.5.11", features = ["derive"] }
 # 帮助/版本分支，Linux 0x3b5368、0x3b5370。
 libc = "0.2"
 chrono = "0.4.45"
+# Linux 2.0.60 日志服务使用 tiny_http 0.12.0，导入路径还保留 httpdate 1.0.3。
+tiny_http = { version = "=0.12.0", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 # Linux 0x5041b0 → 0x504500 对 1717 条官服帧有 24 条重写。原版收包使用
 # serde_json 的默认浮点路径，启用 float_roundtrip 会改变 FunctionPoints 的裁剪结果。

@@ -1433,6 +1433,7 @@ pub trait CommandBusHost {
     fn on_start_video_clip(&mut self) {}
     fn on_start_video_summary(&mut self) {}
     fn on_drop_video_writer(&mut self) {}
+    fn on_log(&mut self, _line: u32, _message: &str) {}
     fn on_iap_unlock_skins(&mut self) {}
     fn on_backend_button_pressed(&mut self, _cmd: &str) {}
 }
@@ -1597,6 +1598,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             state.capture_countdown = 1;
             state.is_saving_summary = true;
             if !host.on_request_permissions() {
+                host.on_log(532, "Waiting for permissions.");
                 state.waiting_for_permissions = true;
             }
             host.on_start_video_summary();
@@ -1614,6 +1616,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             }
         }
         ButtonCommand::UnlockSkins => {
+            host.on_log(613, "unlock_skins");
             host.on_iap_unlock_skins();
         }
         ButtonCommand::ExitCampaign => {
@@ -1664,6 +1667,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             state.capture_active = true;
             state.capture_countdown = 1;
             if !host.on_request_permissions() {
+                host.on_log(513, "Waiting for permissions.");
                 state.waiting_for_permissions = true;
             }
             host.on_disable_replay_buttons();
@@ -1899,7 +1903,7 @@ pub mod media_path {
 }
 
 pub trait MediaPathHost {
-    fn media_logger(&mut self) -> &mut crate::graphwar_logger::GraphwarLogger;
+    fn media_log(&mut self, line: String);
     fn system_dir(&mut self, dir: i32, shared_storage: bool) -> String;
     fn utc_now_text(&mut self) -> String;
     fn os_name(&mut self) -> String;
@@ -1916,7 +1920,7 @@ impl GraphwarRootNode {
     pub fn get_media_storage_path<H: MediaPathHost + ?Sized>(host: &mut H) -> String {
         let mut dir = host.system_dir(media_path::SYSTEM_DIR, media_path::SHARED_STORAGE);
         let stamp = host.utc_now_text();
-        host.media_logger().log(format!(
+        host.media_log(format!(
             "[{stamp}] src/graphwar_root_node.rs:904 - save_path = {dir}."
         ));
         if host.os_name() == media_path::IOS {
@@ -1956,11 +1960,11 @@ impl RootControlState {
     /// 0x3b4ec0。授权和拒绝都在 0x3b50d4 清零等待标志。
     pub fn finish_permissions_request(
         &mut self,
-        log: &mut crate::graphwar_logger::GraphwarLogger,
+        log: impl FnOnce(String),
         stamp: &str,
         result: &PermissionsResult,
     ) {
-        log.log(format!(
+        log(format!(
             "[{stamp}] src/graphwar_root_node.rs:861 - {}{} = {}.",
             permissions_result::MESSAGE_PREFIX, result.permission, result.granted
         ));
@@ -1994,7 +1998,7 @@ impl GraphwarRootNode {
                     let path = format!("{dir}/graphwar_{}.png", host.unix_seconds());
                     let result = host.save_png(&image, &path);
                     let stamp = host.utc_now_text();
-                    host.media_logger().log(format!(
+                    host.media_log(format!(
                         "[{stamp}] src/graphwar_root_node.rs:939 - saving {path} = {result}."
                     ));
                     Self::publish_media(host, "publish_image_to_album", &path);
@@ -2059,7 +2063,7 @@ impl GraphwarRootNode {
         let result = host.write_video(&path);
         let line = if summary { 1022 } else { 1096 };
         let stamp = host.utc_now_text();
-        host.media_logger().log(format!(
+        host.media_log(format!(
             "[{stamp}] src/graphwar_root_node.rs:{line} - saving {path} = {result:?}."
         ));
         Self::publish_media(host, "publish_video_to_album", &path);
@@ -2091,11 +2095,10 @@ impl GraphwarRootNode {
 #[cfg(test)]
 mod media_path_tests {
     use super::*;
-    use crate::graphwar_logger::GraphwarLogger;
 
     /// 一个只会照抄给定输入、并记录调用序的宿主。
     struct FakeHost {
-        log: GraphwarLogger,
+        log: Vec<String>,
         dirs: Vec<(i32, bool)>,
         stamp: String,
         os: String,
@@ -2104,8 +2107,8 @@ mod media_path_tests {
     }
 
     impl MediaPathHost for FakeHost {
-        fn media_logger(&mut self) -> &mut GraphwarLogger {
-            &mut self.log
+        fn media_log(&mut self, line: String) {
+            self.log.push(line);
         }
         fn system_dir(&mut self, dir: i32, shared_storage: bool) -> String {
             self.dirs.push((dir, shared_storage));
@@ -2125,7 +2128,7 @@ mod media_path_tests {
 
     fn host(os: &str) -> FakeHost {
         FakeHost {
-            log: GraphwarLogger::default(),
+            log: Vec::new(),
             dirs: Vec::new(),
             stamp: "S".to_string(),
             os: os.to_string(),
@@ -2210,7 +2213,7 @@ mod media_path_tests {
         let p = GraphwarRootNode::get_media_storage_path(&mut h);
         assert_eq!(p, "DIR/Graphwar");
         assert!(h.globalized.is_empty(), "非 iOS 不该走 0x3b0463/0x3b049a");
-        assert_eq!(h.log.process(), ["[S] src/graphwar_root_node.rs:904 - save_path = DIR."]);
+        assert_eq!(h.log, ["[S] src/graphwar_root_node.rs:904 - save_path = DIR."]);
     }
 
     /// iOS：目录 = `ProjectSettings::globalize_path("user://graphwar_media")`（`0x3b049a`）。
@@ -2221,7 +2224,7 @@ mod media_path_tests {
         assert_eq!(h.globalized, vec!["user://graphwar_media/".to_string()],
             "0x3b0495 edx=0x16 ⇒ 只传前缀 22 字节");
         assert_eq!(p, "/abs/user://graphwar_media/", "iOS 分支不追加 /Graphwar");
-        assert_eq!(h.log.process(), ["[S] src/graphwar_root_node.rs:904 - save_path = DIR."]);
+        assert_eq!(h.log, ["[S] src/graphwar_root_node.rs:904 - save_path = DIR."]);
     }
 
     /// 平台名不是逐字节 `"iOS"`（大小写/长度不同）都走非 iOS 分支。
@@ -2237,10 +2240,10 @@ mod media_path_tests {
     #[test]
     fn directory_lookup_appends_a_log_line_without_replacing_previous_entries() {
         let mut h = host("Android");
-        h.log.log("previous");
+        h.log.push("previous".into());
         let path = GraphwarRootNode::get_media_storage_path(&mut h);
         assert_eq!(path, "DIR/Graphwar");
-        assert_eq!(h.log.process(), ["previous", "[S] src/graphwar_root_node.rs:904 - save_path = DIR."]);
+        assert_eq!(h.log, ["previous", "[S] src/graphwar_root_node.rs:904 - save_path = DIR."]);
     }
 }
 
@@ -2872,15 +2875,15 @@ mod t71_tests {
 
     #[test]
     fn permissions_result_logs_and_clears_gate_b() {
-        let mut log = crate::graphwar_logger::GraphwarLogger::default();
+        let mut log = Vec::new();
         let mut state = RootControlState::new();
         state.waiting_for_permissions = true;
-        state.finish_permissions_request(&mut log, "S", &PermissionsResult {
+        state.finish_permissions_request(|line| log.push(line), "S", &PermissionsResult {
             permission: "WRITE".to_string(),
             granted: true,
         });
         assert!(!state.waiting_for_permissions);
-        assert_eq!(log.process(), ["[S] src/graphwar_root_node.rs:861 - Request permissions returned. WRITE = true."]);
+        assert_eq!(log, ["[S] src/graphwar_root_node.rs:861 - Request permissions returned. WRITE = true."]);
     }
 }
 
@@ -3065,7 +3068,7 @@ use crate::graphwar_lan_broadcaster_v6::local_broadcast_address;
 use crate::graphwar_lan_vbox::RoomSnapshot;
 use crate::graphwar_level_manager::GraphwarLevelManager;
 use crate::graphwar_lobby_control::godot_host::LiveLobbyControl;
-use crate::graphwar_logger::GraphwarLogger;
+use crate::graphwar_logger::{self, GraphwarLogger};
 use crate::graphwar_server_broker_handler::{BrokerEndpoint, DEFAULT_BROKER_URL};
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_module_container::{self, MODULES};
@@ -3552,7 +3555,7 @@ struct LiveCommandBusHost<'a> {
     from_button_channel: bool,
     live_client: Option<&'a LiveGameClient>,
     live_replay_paused: bool,
-    logger: &'a mut GraphwarLogger,
+    logger: &'a RefCell<GraphwarLogger>,
     actions: Vec<AppBridgeAction>,
     runtime_ops: Vec<RootRuntimeOp>,
 }
@@ -3569,8 +3572,8 @@ impl LiveCommandBusHost<'_> {
 use crate::graphwar_video_writer::{FrameFormat, GraphwarVideoWriter};
 
 impl MediaPathHost for GraphwarRootNode {
-    fn media_logger(&mut self) -> &mut GraphwarLogger {
-        &mut self.logger
+    fn media_log(&mut self, line: String) {
+        self.logger.borrow_mut().log(line);
     }
 
     fn system_dir(&mut self, dir: i32, shared_storage: bool) -> String {
@@ -3603,9 +3606,8 @@ impl MediaCaptureHost for GraphwarRootNode {
     }
 
     fn call_album_holder(&mut self, holder: &str, method: &str, path: &str) {
-        // 这两个回收脚本先同步回调 root.log。调用期间允许重入，且不持有字段借用。
+        // 两份回收脚本会同步回调 log。目标版本的 log 只查线程本地槽。
         let root = self.to_gd().upcast::<Node>();
-        let _guard = self.base_mut();
         if let Some(mut node) = GraphwarNodes::get_node_by_name::<Control>(root, holder) {
             node.call(method, &[path.to_variant()]);
         }
@@ -4026,8 +4028,14 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
         }
     }
 
+    fn on_log(&mut self, line: u32, message: &str) {
+        // Linux 0x3b1e5d、0x3b2111、0x3b3ab5。脚本回调前释放 RefMut。
+        self.logger.borrow_mut().log(format!(
+            "[{}] src/graphwar_root_node.rs:{line} - {message}", chrono::Utc::now()
+        ));
+    }
+
     fn on_iap_unlock_skins(&mut self) {
-        self.logger.log("unlock_skins".to_owned());
         if let Some(mut iap) =
             GraphwarNodes::get_node_by_name_rec::<Node>(self.self_node.clone(), HOLDER_NAMES[1])
         {
@@ -4250,27 +4258,10 @@ pub struct GraphwarRootNode {
     process_calls: i64,
     /// 累计 `set_visible` 写成功多少次（观测点）。
     visibility_writes: i64,
-    /// 【2026-11-26 新增，task-30】`log(String)` 的落点：`graphwar_logger::GraphwarLogger`。
-    ///
-    /// 原版 `/root/GraphwarRootNode` 上有一个 **1 个参数**的注册方法 `log`，它是 5 份
-    /// 原版平台桥 `.gd`（`android_iap` / `IAP_IOS` / `IAP_holder` 的子节点 /
-    /// `IOS_album_holder` / `Android_mediastore_holder`）在**桌面上唯一会执行**的那一行。
-    ///
-    /// * **观测（二进制）**：注册点 `0x3b7328` 附近 `lea 0x1bdb95("log"), len=3` 与
-    ///   `lea 0x19e490("GraphwarRootNode"), len=0x10` 同块，随后
-    ///   `classdb_register_extension_class_method` 收到 `prtcalls`/`call_func`
-    ///   两个回调 `0x3b6010`（ptrcall，`mov $1,%r8d` + `push $1` ⇒ **1 个参数**）与
-    ///   `0x3b6340`（call_func）、flags 槽 `0x9524f0`。另两处同形注册块在
-    ///   `0x3b604a` / `0x3b6387`；
-    /// * **观测（原版字节）**：5 份 `.gd` 共 20 处 `root.log("…")`；
-    /// * **推断**：落点是 `GraphwarLogger::log`（`log` 与 `GraphwarLogger` 的
-    ///   `Rc<RefCell<_>>` 都在 `<GraphwarRootNode as INode>::init` 里建起来，
-    ///   `docs/16` §30.5 记了 `log` ← `RootNode::process_button_pressed` 一条）。缺的
-    ///   证据：x86 侧没有把 `GraphwarRootNode::log` 的 body 与 `0x45bc5c` 对上（我只拿到
-    ///   注册回调，没拿到 body 归属）⇒ **落点这一跳是推断，不是逐位**。
-    /// * **未知**：日志的出口（原版是 `tiny_http` 端点；HTTP 报文格式未读出）。
-    ///   这里**不猜**：只做数据面（一行进缓冲），不打印、不开端口。
-    logger: GraphwarLogger,
+    /// Linux +0x16b0。0x3a2854 复制强引用供 GLOBAL_LOGGER 持有。
+    logger: Rc<RefCell<GraphwarLogger>>,
+    /// 复原端 log_take 的观察位置。HTTP 请求始终能读到全部消息。
+    inspected_logs: usize,
     /// 最近一次 [`GraphwarRootNode::show_screen`] 的屏名。
     last_queried: GString,
 
@@ -4632,7 +4623,7 @@ impl GraphwarRootNode {
                 from_button_channel,
                 live_client: self.live_client.as_ref(),
                 live_replay_paused,
-                logger: &mut self.logger,
+                logger: &self.logger,
                 actions: Vec::new(),
                 runtime_ops: Vec::new(),
             };
@@ -5725,6 +5716,9 @@ impl INode for GraphwarRootNode {
         )));
         let (button_tx, button_rx) = mpsc::channel();
         let (options, diagnostic) = initial_options(Self::user_args());
+        // Linux 0x3a27d0..0x3a2868。线程本地槽与节点持有同一个日志器。
+        let logger = Rc::new(RefCell::new(GraphwarLogger::new(options.logger_port)));
+        graphwar_logger::set_global_logger(Rc::clone(&logger));
         let broker_endpoint = initial_broker_endpoint(
             options.broker_address,
             std::env::var("GW2_BROKER_ADDR").ok().as_deref(),
@@ -5780,7 +5774,8 @@ impl INode for GraphwarRootNode {
             ready_calls: 0,
             process_calls: 0,
             visibility_writes: 0,
-            logger: GraphwarLogger::new(options.logger_port),
+            logger,
+            inspected_logs: 0,
             last_queried: GString::new(),
             last_command: GString::new(),
         }
@@ -5811,6 +5806,10 @@ impl INode for GraphwarRootNode {
             ProjectSettings::singleton().globalize_path(crate::backtracer::USER_LOG_PATH).to_string(),
             Os::singleton().get_name().to_string(),
         );
+        // Linux 0x3a2ea8。回收子节点的 _ready 可在此之前调用 log。
+        self.logger.borrow_mut().log(format!(
+            "[{}] src/graphwar_root_node.rs:1302 - Root node ready", chrono::Utc::now()
+        ));
         {
             let mut tree = self.base().get_tree();
             let callback = self.to_gd().callable("request_permissions_result");
@@ -5916,6 +5915,8 @@ impl INode for GraphwarRootNode {
         if self.wiring.is_none() {
             let _ = self.pump_live_backend_frame();
         }
+        // Linux 0x3a8a10..0x3a8a33。正常帧末处理本帧已到达的请求。
+        self.logger.borrow_mut().process();
     }
 }
 
@@ -5926,7 +5927,7 @@ impl GraphwarRootNode {
     #[func]
     pub fn request_permissions_result(&mut self, permission: GString, granted: bool) {
         self.control_state.finish_permissions_request(
-            &mut self.logger,
+            |line| self.logger.borrow_mut().log(line),
             &chrono::Utc::now().to_string(),
             &PermissionsResult { permission: permission.to_string(), granted },
         );
@@ -6535,37 +6536,27 @@ impl GraphwarRootNode {
         out
     }
 
-    /// `GraphwarRootNode.log(String)` —— 原版 5 份平台桥 `.gd` 在**桌面分支**上调用的唯一一行。
-    ///
-    /// 档位：**观测**（方法存在 + 1 个参数）：注册块在 `0x3b7328`
-    /// （`lea 0x1bdb95("log"), len=3` 与 `lea 0x19e490("GraphwarRootNode"), len=0x10` 同块，
-    /// `mov $1,%r8d` + `push $1` ⇒ 1 个参数），ptrcall `0x3b6010` / call_func `0x3b6340`；
-    /// 原版 `.gd` 侧共 **20 处** `root.log("…")`（5 份文件）。
-    ///
-    /// 方法体 = **推断**：落点是 [`GraphwarLogger::log`]（`GraphwarLogger` 的
-    /// `Rc<RefCell<_>>` 在 `<GraphwarRootNode as INode>::init` 里建，`docs/16` §30.5）。
-    /// 缺的证据：x86 侧没把 body 与 arm64 `0x45bc5c` 对上（只拿到注册回调）。
-    /// 出口（原版 `tiny_http` 端点 + 报文格式）= **未知** ⇒ 这里**不猜**：不打印、不开端口。
-    #[func]
-    fn log(&mut self, message: GString) {
-        // 原版 `GraphwarLogger::log` 收 `OsString`（arm64 `0x45bc5c` 的
-        // `RawVec<OsString>::grow_one`）；Godot 侧一律 String，按"一行一条"落缓冲。
-        self.logger.log(message.to_string());
+    /// Linux 0x3b7328 的实例方法。两个入口都复制对象句柄，然后走 0x3b6b20。
+    /// gd_self 允许持有根节点的回调直接记日志，无需再次借用根节点。
+    #[func(gd_self)]
+    fn log(_this: Gd<Self>, message: String) {
+        graphwar_logger::log_global(&message);
     }
 
-    /// `log()` 收到几行（观测点。出口未知 ⇒ 只能从缓冲读）。
+    /// 以下两个接口供复原端场景检查使用，不改变原版服务的日志内容。
     #[func]
     fn log_count(&self) -> i64 {
-        self.logger.pending() as i64
+        (self.logger.borrow().lines().len() - self.inspected_logs) as i64
     }
 
-    /// 取走日志缓冲（`GraphwarLogger::process` 的"取走并清空"那一半语义）。
     #[func]
     fn log_take(&mut self) -> PackedStringArray {
         let mut out = PackedStringArray::new();
-        for line in self.logger.process() {
+        let log = self.logger.borrow();
+        for line in &log.lines()[self.inspected_logs..] {
             out.push(&GString::from(line.as_str()));
         }
+        self.inspected_logs = log.lines().len();
         out
     }
 

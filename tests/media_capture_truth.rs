@@ -1,7 +1,6 @@
 //! Linux 0x3a5760, 0x3b0830, 0x3b00d0, 0x3b4ec0. Video cases observe the root
 //! at the Godot, replay and encoder boundaries. The encoder has its own byte comparison.
 use gw2_rebuild::graphwar_backend::GraphwarBackend;
-use gw2_rebuild::graphwar_logger::GraphwarLogger;
 use gw2_rebuild::graphwar_replay_player::GraphwarReplayPlayer;
 use gw2_rebuild::graphwar_root_node::{
     process_button_pressed, CommandBusHost, GraphwarRootNode, MediaCaptureHost, MediaPathHost,
@@ -12,7 +11,7 @@ use std::time::{Duration, Instant};
 
 struct Host<'a> {
     state: RootControlState,
-    log: GraphwarLogger,
+    log: Vec<String>,
     os_index: usize,
     row: &'a Value,
     index: usize,
@@ -21,8 +20,8 @@ struct Host<'a> {
 }
 
 impl MediaPathHost for Host<'_> {
-    fn media_logger(&mut self) -> &mut GraphwarLogger {
-        &mut self.log
+    fn media_log(&mut self, line: String) {
+        self.log.push(line);
     }
 
     fn system_dir(&mut self, dir: i32, shared: bool) -> String {
@@ -112,7 +111,7 @@ fn directory_permissions_and_png_capture_against_linux() {
         let row: Value = serde_json::from_str(line).unwrap();
         let start = Instant::now();
         let mut host = Host {
-            log: GraphwarLogger::default(),
+            log: Vec::new(),
             state: RootControlState::new(),
             os_index: 0,
             row: &row,
@@ -124,7 +123,7 @@ fn directory_permissions_and_png_capture_against_linux() {
             host.state.waiting_for_permissions = true;
             let stamp = host.utc_now_text();
             host.state.finish_permissions_request(
-                &mut host.log,
+                |line| host.log.push(line),
                 &stamp,
                 &PermissionsResult {
                     permission: permission.into(),
@@ -161,7 +160,7 @@ fn directory_permissions_and_png_capture_against_linux() {
                 }
             }
         }
-        assert_eq!(row["logs"], json!(host.log.process()));
+        assert_eq!(row["logs"], json!(host.log));
     }
 }
 
@@ -280,7 +279,7 @@ fn replay_buttons_and_capture_loop_against_linux() {
         let row: Value = serde_json::from_str(line).unwrap();
         let start = Instant::now();
         let mut host = Host {
-            log: GraphwarLogger::default(),
+            log: Vec::new(),
             state: RootControlState::new(),
             os_index: 0,
             row: &row,
@@ -308,6 +307,6 @@ fn replay_buttons_and_capture_loop_against_linux() {
             }
         }
         assert_eq!(host.os_index, row["platforms"].as_array().map_or(0, Vec::len));
-        assert_eq!(row["logs"], json!(host.log.process()));
+        assert_eq!(row["logs"], json!(host.log));
     }
 }

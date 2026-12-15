@@ -47,7 +47,7 @@ func media_directory(pictures: String) -> String:
 func check_album(logs: PackedStringArray, kind: String, path: String) -> PackedStringArray:
 	if album in ["iOS", "Android"]:
 		check(gallery.calls == [[album, kind, path]], "holder delivery %s" % [gallery.calls])
-		check(not logs.is_empty() and logs[-1] == "publishing %s: %s" % [kind, path],
+		check(not logs.is_empty() and logs[-1].ends_with(" UTC] publishing %s: %s" % [kind, path]),
 				"holder reentered root.log, got %s" % [logs])
 		if not logs.is_empty():
 			logs.remove_at(logs.size() - 1)

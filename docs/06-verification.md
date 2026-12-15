@@ -2600,7 +2600,7 @@ cargo test --offline --test server_connection_truth --test client_remote_dispatc
 
 〔观测〕[24 条原版执行](../fixtures/album_truth.jsonl)使用替代的时钟、Godot、编码器和文件系统。每条命令覆盖两种系统名、成功、错误码 13、缺节点、大小写，以及人造的连续系统名变化。最后一组在一轮中依次调用两个节点，证明两次比较相互独立。即使保存返回错误也会先尝试发布，再显示错误。原版视频分支在发布后释放写入器。Android `0x39c8a0` 和八份 macOS 架构样本的根节点 `process` 均有 3 次目录调用、6 次 Control 查找、各 2 次加帧、写视频与写入器 Option 析构。移动脚本和公开插件接口见[移动端 §9](19-android.md#9-移动平台相册桥与版本线索)。
 
-〔观测〕复原端 Linux 窗口检查 45 项，临时构建分别模拟 iOS 与 Android 时各 48 项，实际解码片段 5 帧、摘要 90 帧。两份回收脚本均可同步回调根节点的日志方法。真实插件由测试对象替代。复原端持有 `base_mut` 到脚本调用结束以支持重入。原版可见的 `0x47fb90` 在查找后已经返回。〔未知〕这处借用边界的原始写法和真机发布结果。
+〔观测〕复原端 Linux 窗口检查 45 项，临时构建分别模拟 iOS 与 Android 时各 48 项，实际解码片段 5 帧、摘要 90 帧。两份回收脚本均可同步回调根节点的日志方法。真实插件由测试对象替代。原版在查找后已从 `0x47fb90` 返回。早期复原端延长 `base_mut` 借用以支持重入。查明日志走线程本地槽后已取消该借用，并复验三组窗口检查，见 §95。〔未知〕真机发布结果。
 
 ### 94.2. 写入器字段与引用计数
 
@@ -2625,4 +2625,37 @@ python3 tools/album_plugins.py --check
 python3 tools/album_scene.py
 bash client/tools/media_capture_check.sh
 cargo test --offline --test media_capture_truth
+```
+
+## 95. 调试日志和线程本地槽
+
+### 95.1. 监听与逐帧读取
+
+〔观测〕Linux 2.0.60 根节点在 `0x3a27d0` 建日志器，在 `0x3a2ea8` 写入 `Root node ready`，在普通帧末 `0x3a8a10..0x3a8a33` 处理请求。默认监听所有 IPv4 接口的 TCP 46868。首选监听失败后再试 `0.0.0.0:0`。显式传入 `--logger-port 0` 也会请求系统分配端口。未见请求鉴权。截图等日志可能包含本机路径。能否从其他设备访问还取决于网络和防火墙。崩溃报告另走 [§60](#60-启动参数与崩溃报告)。
+
+| 原版入口 | Linux x86_64 | Android arm64 | 观测 |
+|---|---|---|---|
+| `GraphwarLogger::new` | `0x44dd60` | `0x45bce0` | 前三字是空 Vec，后接 tiny_http 服务 |
+| `log` | `0x44dcf0` | `0x45bc5c` | 尾部追加三字长元素，保留原文 |
+| `process` | `0x44e390` | `0x45c208` | 逐条 try_recv，发送失败继续，取请求失败结束本轮 |
+
+〔逐位〕[原版指令执行记录](../fixtures/logger_truth.jsonl)中，前六条替代解析、收集与监听，保留地址格式化和重试分支。随后七条替代收发，保留 Vec 增长、URL 比较、响应构造和拼接。两架构的地址、状态码、正文、Content-Type、保留的日志和调用次数相同。只有精确的 `/log` 返回 200，每条消息后追加 LF，重复读取保留旧行。其余样本返回 400 和空正文。〔推断〕复原端用 `Vec<String>`。Android 扩容目标的 `OsString` 名称可能来自等布局实例合并，原始泛型尚未确定。
+
+〔观测〕在独立网络命名空间分别加载原版和复原端 Linux 库，Godot 4.7.2 用临时用户目录启动。默认端口和显式 46721 各跑一次，每次六个请求。GET 与 POST 都能取得相同内容。大小写变化、尾斜杠和查询串均返回 400。两端比较状态、类型、正文长度与实际字节数的关系，正文仅归一化 UTC 时间戳。没有对外提供测试服务。〔未知〕其他方法、超大响应、两个端口都绑定失败后的完整错误路径。
+
+### 95.2. 脚本调用与实例字段
+
+〔观测〕Linux 类注册 `0x3b7328` 的两个入口 `0x3b6340 → 0x422790`、`0x3b6010 → 0x42b180` 均复制对象句柄，然后在 `0x42298f`、`0x42b396` 调 `0x3b6b20`。类表给出实例方法 `log(message: String)`。线程本地键 `0x955d98` 在 `0x3a2854..0x3a2868` 收到一份强引用。Mac 2.0.60 的 v0 符号同时给出 `LocalKey<RefCell<Option<Rc<RefCell<GraphwarLogger>>>>>` 以及 `log_global`、`set_global_logger` 两个闭包的路径。x86_64 对应 `0x3e7f0`、`0x3e940`，arm64 对应 `0x381f4`、`0x3833c`。Mac 2.0.53 x86_64 的独立 `GraphwarRootNode::log` 在 `0x145e5c` 读取实例字段，不能把旧版实现套到目标版本。
+
+〔观测〕Linux `0x3b6b20` 和 `0x3b6c70` 仅替换时钟和线程本地访问器。空槽、外层写借用、内层读写借用时跳过消息。外层已有读借用时仍可追加。替换槽释放旧引用。脚本消息只带时间戳，实例日志另带文件和行号。另八条按钮记录覆盖截图、摘要、片段和解锁的权限分支，权限接口返回固定值。没有发起购买。
+
+〔观测〕双实例实测中，创建第二个根节点后，通过第一个节点调用 `log` 的消息不再出现在第一个端口。释放第二个节点后仍然如此。第一个节点的权限回调仍写回第一个端口。复原端检查接口 `log_take` 只移动检查游标。〔推断〕用 `#[func(gd_self)]` 复现无根节点借用的入口，原版宏写法未知。两条 LocalKey 特化在全局表保留标准库归类。新增的是 `log` 和 `process` 两个无项目行号的实现入口，Linux 合计 500 个（426 + 72 + 2）。这两处原先归入绑定胶水，待查线索仍为 372 条。
+
+在已部署扩展的 Linux 工作区复跑，命令中的 `unshare` 仅启用回环接口。
+
+```bash
+.reference/venv/bin/python tools/logger_oracle.py --check
+.reference/venv/bin/python tools/macos_symbols.py --find '::with::<graphwarrust::graphwar_logger::'
+unshare --user --map-root-user --net sh -c 'ip link set lo up && python3 tools/logger_scene.py --check'
+unshare --user --map-root-user --net sh -c 'ip link set lo up && cargo test --offline --test logger_truth && cargo test --offline --lib graphwar_logger'
 ```

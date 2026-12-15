@@ -1277,9 +1277,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x44d540		0x130	0x12a	—	—	na:gdext-glue	str-godot	L3-str	4	0	引用 Godot 引擎/gdext 字符串（godot_core::builtin::strings::gstring::GStringgodot_core）⇒ gdext 侧产物
 0x44d670		0x560	0x553	—	—	na:gdext-glue	region:gdext	L5-region	6	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x44dbd0		0x120	0x116	—	—	na:gdext-glue	region:gdext	L5-region	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
-0x44dcf0		0x70	0x64	—	—	na:gdext-glue	region:gdext	L5-region	3	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
+0x44dcf0	graphwar_logger.rs::GraphwarLogger::log	0x70	0x64	src/graphwar_logger.rs	entry	implemented	entry:no-loc	L6-entry	3	0	观测 FDE 0x44dcf0..0x44dd54，Android 0x45bc5c GraphwarLogger::log，计于 0x44dcf0，执行见 tools/logger_oracle.py
 0x44dd60	graphwar_logger.rs::GraphwarLogger::new	0x630	0x62d	src/graphwar_logger.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x44e390		0x360	0x359	—	—	na:gdext-glue	region:gdext	L5-region	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
+0x44e390	graphwar_logger.rs::GraphwarLogger::process	0x360	0x359	src/graphwar_logger.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x44e390..0x44e6e9，Android 0x45c208 GraphwarLogger::process，计于 0x44e390，执行见 tools/logger_oracle.py
 0x44e6f0	graphwar_version.rs::_::graphwar_version_get_full_version	0x130	0x121	src/graphwar_version.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x44e6f0..0x44e811，Android 0x3913e4 _::graphwar_version_get_full_version，计于 0x44e6f0，执行见 tools/panic_hook_oracle.py
 0x44e820		0xd0	0xc8	—	—	na:gdext-glue	region:gdext	L5-region	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x44e8f0	graphwar_game_server.rs::GameServerData::subscribe_to_room_info_updates::{{closure}}	0x900	0x8f9	src/graphwar_game_server.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）

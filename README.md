@@ -7,6 +7,8 @@
 
 **[试玩与一键构建](client/README.md)**　Windows x64 双击 `build.cmd`，选择自己的 2.0.60 `Graphwar.exe` 或原版 ZIP。以后双击 `play.cmd`。Linux x86_64 可运行 `./build.sh "/path/to/Graphwar.pck"`。需要[导出回放视频](client/README.md#保存回放视频)时可加 `--video-codecs`，另需本机 C++ 和 libclang。
 
+> **试玩前请留意日志隐私。** 原版与复原端默认在所有 IPv4 网卡监听 TCP 46868。能连到该端口的人无需登录就能读取 `/log`，其中可能有截图路径和本机用户名。端口被占或传入 `--logger-port 0` 时会换用系统分配的端口，服务仍在运行。请限制游戏进程的入站访问，避免把调试端口映射到公网。
+
 ## 项目边界与进度说明
 
 在阅读进度数字之前，有两条核心前提需要明确：
@@ -39,7 +41,7 @@ python3 tools/coverage_matrix.py --check
 | **函数缺口分档** | `F1 = 426` / `F2 = 0` / `F3 = 101` / `F4 = 0`，`na = 101` | 旧规则的 F1 和类型检查均含两条已证伪的注册器误配，见 [C-23](docs/CONFLICTS.md)。F3 的 101 条均已排除。按名入口 11 个均有类型与原版调用证据，旧台账排除其中 7 个，见 [C-20](docs/CONFLICTS.md)。[验证方法](docs/06-verification.md) 记录证据范围。 |
 | **模块级覆盖** | 模块粒度 `82/82`（66 `scope=graphwar` + 16 `other`） | `graphwar_id_maker`（逐位）与 `time_probe`（观测）在原版 `.symtab` 中 `FUNC = 0`，对 527 函数分母贡献为 0 行；527 个可归属函数占 Ghidra 全部 13,263 个 `.text` 函数的 4.0%。 |
 | **管理器接线** | 客户端 22 槽、69/69 条订阅。演示装配单列，其中 20 槽直接使用复原类型，回合与历史使用独立探针。 | 见[管理器接线台账](docs/161-manager-gaps.md)。 |
-| **表外入口与候选** | Linux 全局表记录 498 个实现入口（426 + 70 + 2），另有 372 条待查线索。Android 有 132 个无项目行号的源码组，含 131 组同类型方法、1 组自由函数、0 组分层锚点、0 组待核查。 | 两平台统计单位不同，不能相加。见[三种 `real-missing`](docs/00-status.md#三张表中的-real-missing)、[类型复核](docs/06-verification.md#56-安卓源码组归属与关卡预览表)和[后续核对](docs/06-verification.md#94-相册调用和根节点析构)。 |
+| **表外入口与候选** | Linux 全局表记录 500 个实现入口（426 + 72 + 2），另有 372 条待查线索。Android 有 132 个无项目行号的源码组，含 131 组同类型方法、1 组自由函数、0 组分层锚点、0 组待核查。 | 两平台统计单位不同，不能相加。见[三种 `real-missing`](docs/00-status.md#三张表中的-real-missing)、[类型复核](docs/06-verification.md#56-安卓源码组归属与关卡预览表)和[后续核对](docs/06-verification.md#95-调试日志和线程本地槽)。 |
 | **符号命名** | 在 527 个起点中，312 条采用 v2 锚定，52 条采用 Android 位置键补名。 | 按 `fixtures/function_coverage.tsv` 的名称来源统计。符号来源与实现指认独立，见[模块地图](docs/02-module-map.md)。 |
 | **网络协议** | `74 / 74` 事件字段、74 条判别值、7 个线上枚举全集已闭合 | 详见 [docs/07-protocol.md](docs/07-protocol.md)。 |
 | **回放三轴对拍** | 内容命中 `fire` 652 / `batch` 652 / `batch_conv` 652（各 1080 批），事件种类序列均为 1080/1080。延迟死亡 `fire` 和 `batch` 各 368/380，`batch_conv` 348/380。挖洞点各 207/294。 | 401 份冻结回放中有 282 份含发射。三轴独立核对 874 条死亡排期，范围与差异见[验证 §64](docs/06-verification.md#64-实体移除与死亡排期)。 |

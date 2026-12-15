@@ -1,6 +1,6 @@
 //! 最后一批杂项小模块的验收（`docs/16-client.md` §33）。
 //!
-//! function_token、polish_notation_converter、draw_util、mode_manager、event_queue 与 campaign_control 从实际库引入，其余保留独立编译的历史用例。
+//! function_token、polish_notation_converter、draw_util、logger、mode_manager、event_queue 与 campaign_control 从实际库引入，其余保留独立编译的历史用例。
 
 //! ⚠️ 按 `AGENTS.md` §0 第 2 条：这些断言是**回归保护**，不是复原证据。
 //! 复原证据是 `docs/16-client.md` §33 里逐条标的地址与字节。
@@ -19,8 +19,7 @@ pub use gw2_rebuild::graphwar_event_queue;
 #[path = "../src/graphwar_crash_reporter.rs"]
 pub mod graphwar_crash_reporter;
 pub use gw2_rebuild::backtracer;
-#[path = "../src/graphwar_logger.rs"]
-pub mod graphwar_logger;
+pub use gw2_rebuild::graphwar_logger;
 pub use gw2_rebuild::graphwar_draw_util;
 #[path = "../src/graphwar_player_config.rs"]
 pub mod graphwar_player_config;
@@ -638,14 +637,13 @@ mod logger_draw_tests {
     use super::graphwar_logger::GraphwarLogger;
 
     #[test]
-    fn logger_queues_then_serves() {
-        let mut l = GraphwarLogger::new(0);
-        assert_eq!(l.pending(), 0);
-        l.log("a");
-        l.log("b");
-        assert_eq!(l.pending(), 2);
-        assert_eq!(l.process(), vec!["a".to_string(), "b".to_string()]);
-        assert_eq!(l.pending(), 0);
+    fn no_request_leaves_the_entire_log_available() {
+        let mut logger = GraphwarLogger::new(0);
+        assert!(logger.lines().is_empty());
+        logger.log("a".into());
+        logger.log("b".into());
+        logger.process();
+        assert_eq!(logger.lines(), ["a", "b"]);
     }
 
     #[test]

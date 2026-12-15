@@ -1,86 +1,149 @@
-//! 原版 `src/graphwar_logger.rs` —— **进程内的调试日志 HTTP 端点**（不是 `log` crate 的宏）。
+//! 调试日志服务。原版 Linux 2.0.60 与 Android 2.0.60 的入口分别为
+//! `new` 0x44dd60 / 0x45bce0、`log` 0x44dcf0 / 0x45bc5c、`process` 0x44e390 / 0x45c208。
 //!
-//! ## 定性（2026-11-07，`docs/16-client.md` §30.5，`观测`）
+//! 〔观测〕前 24 字节是三字长元素的 Vec，+24 是 tiny_http::Server。
+//! 0x44e4f5..0x44e612 顺序拼接字符串，每个元素后写一个 LF，未修改原 Vec。
+//! 〔推断〕元素取 String。Android 的 RawVec<OsString>::grow_one 同时可供
+//! 等布局实例共用，单凭扩容入口无法确认泛型。见 tools/logger_oracle.py。
 //!
-//! arm64 2.0.60 的符号表给出三个方法 + 一个静态量：
-//!
-//! | 符号 | arm64 | 字节 | 判据 |
-//! |---|---|---|---|
-//! | `GraphwarLogger::new` | `0x45bce0` | 1320 | `bl` 到 **`tiny_http::Server::new` ×2**、`ToSocketAddrs::to_socket_addrs` ×2、`String` 迭代收集 ×2 |
-//! | `GraphwarLogger::log` | `0x45bc5c` | 132 | `bl` 到 `<RawVec<OsString>>::grow_one` ⇒ 往一个 `Vec<OsString>` 里塞一行 |
-//! | `GraphwarLogger::process` | `0x45c208` | 788 | 每帧/每 tick 的驱动（`process` 是 Godot 虚函数名） |
-//! | `GLOBAL_LOGGER` | `0x8b4268` | 16 | `__RUST_STD_INTERNAL_VAL` 壳 |
-//!
-//! **`tiny_http::Server::new` 出现两次**是这个模块最硬的指纹：它说明
-//! `GraphwarLogger` 起的不是一个玩具 socket，而是一个真的 HTTP 服务器
-//! （`tiny_http` 是纯 Rust 的单线程 HTTP server crate）。
-//! 端口来自 clap 选项 **`LOGGER_PORT` / `logger_port` / `logger-port`**
-//! （`.rodata` clap 帮助：*"Port used for the debug logger"*）。
-//!
-//! ## 谁在用它
-//!
-//! * `GraphwarLogger::new` ← `<GraphwarRootNode as INode>::init`（一次性，`观测`）
-//! * `GraphwarLogger::log` ← `GraphwarRootNode::process_button_pressed`（`观测`）
-//! * 其余 `log` 调用点大概率被内联进各 manager（`推断`：`bl` 图只看到 1 个）
-//!
-//! `GLOBAL_LOGGER` 是 `Rc<RefCell<GraphwarLogger>>` 的全局壳
-//! （`drop_in_place<alloc::rc::RcInner<RefCell<GraphwarLogger>>>` 在
-//! `GraphwarRootNode::init` 的清理段里），所以各模块拿的是这把 `Rc` 的克隆。
-//!
-//! ## 为什么它不是"通用日志"
-//!
-//! `log()` 收的是 **`OsString`**（不是 `String`）——那是
-//! `std::env::args_os` 的产物类型，说明它记录的原始用途是**把启动参数与
-//! 玩家操作序列落进环形缓冲**，然后由 `process` 通过 HTTP 吐给外部调试工具
-//! （这个项目的作者显然在开发期用一个浏览器页面读这些日志）。
-//!
-//! HTTP 的**报文格式**本轮未读出（响应头/正文模板都在 `process` 里，
-//! 需要逐条解 `tiny_http::Response` 的构造），标 `未知`。
+//! 〔观测〕原版监听全部 IPv4 接口。/log 可能包含用户本机路径，未见鉴权。
 
-/// Linux 0x3a24c8，帮助文本与无参数分支均为 46868。
+use std::cell::RefCell;
+use std::rc::Rc;
+use tiny_http::{Response, Server};
+
 pub const DEFAULT_LOGGER_PORT: u16 = 46868;
-
-/// clap 里的端口选项名（`逐位`：`.rodata` 的 clap 定义块）。
 pub const CLI_ARG_SNAKE: &str = "logger_port";
-/// 命令行帮助中的值占位符。
 pub const CLI_VALUE_NAME: &str = "LOGGER_PORT";
-/// 命令行风格写法（同块）。
 pub const CLI_ARG_KEBAB: &str = "logger-port";
-/// clap 帮助原文（`逐位`）。
 pub const CLI_HELP: &str = "Port used for the debug logger";
 
-/// 日志端点。原版持有 `Rc<RefCell<GraphwarLogger>>`（全局 `GLOBAL_LOGGER`），
-/// 本 crate 只还原**数据面**（`log` 塞一行 / `process` 取走），
-/// 调试用 HTTP 服务未接入。
-///
-/// `逐位`：`log` 的目标是 `Vec<OsString>`（`RawVec<OsString>::grow_one`）。
-/// 这里用 `Vec<String>`：语义相同（一行一条），类型差一档并已在文档标注。
-#[derive(Debug, Default)]
+thread_local! {
+    /// Linux 0x3a2854..0x3a2868 复制强引用。Mac v0 给出 LocalKey 的完整类型。
+    static GLOBAL_LOGGER: RefCell<Option<Rc<RefCell<GraphwarLogger>>>> = RefCell::new(None);
+}
+
+/// 2.0.60 Mac v0 标明 set_global_logger::{closure#0}，Linux 0x3b6c70。
+pub fn set_global_logger(logger: Rc<RefCell<GraphwarLogger>>) {
+    GLOBAL_LOGGER.with(|slot| *slot.borrow_mut() = Some(logger));
+}
+
+/// Linux 0x3b6b20。外层读取和内层写入分别检查，借用冲突不排队重试。
+pub fn log_global(message: &str) {
+    GLOBAL_LOGGER.with(|slot| {
+        let Ok(borrow) = slot.try_borrow() else {
+            return;
+        };
+        let Some(logger) = borrow.as_ref() else {
+            return;
+        };
+        let Ok(mut log) = logger.try_borrow_mut() else {
+            return;
+        };
+        log.log(format!("[{}] {message}", chrono::Utc::now()));
+    });
+}
+
 pub struct GraphwarLogger {
-    pending: Vec<String>,
-    /// clap 的 `logger_port`，省略时使用 [`DEFAULT_LOGGER_PORT`]。
-    pub port: u16,
+    lines: Vec<String>,
+    server: Server,
 }
 
 impl GraphwarLogger {
+    /// 0x44dd98、0x44dfab。端口为 0 或首选端口占用时由系统分配。
     pub fn new(port: u16) -> Self {
-        Self { pending: Vec::new(), port }
+        let server = Server::http(format!("0.0.0.0:{port}"))
+            .or_else(|_| Server::http("0.0.0.0:0"))
+            .unwrap();
+        Self {
+            lines: Vec::new(),
+            server,
+        }
     }
 
-    /// 对应 `0x45bc5c`：**只入队，不发送**。原版没有任何过滤/分级 ——
-    /// 没有 `log::Level`，没有 `env_logger`，就是一行一行塞进去。
-    pub fn log(&mut self, line: impl Into<String>) {
-        self.pending.push(line.into());
+    /// 调用方决定时间戳、文件和行号。这里原样保存一条消息。
+    pub fn log(&mut self, line: String) {
+        self.lines.push(line);
     }
 
-    /// 对应 `0x45c208`：把积压交给 HTTP 端点。原版在这里做 `tiny_http` 的
-    /// `recv`/`respond`；本 crate 只保证"取走并清空"这一半语义
-    /// （报文格式未知，见模块文档末段）。
-    pub fn process(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.pending)
+    /// 0x44e3b5、0x44e406 两个 try_recv。发送出错仍继续取请求。
+    pub fn process(&mut self) {
+        while let Ok(Some(request)) = self.server.try_recv() {
+            if request.url() == "/log" {
+                let mut body = String::new();
+                for line in &self.lines {
+                    body.push_str(line);
+                    body.push('\n');
+                }
+                let _ = request.respond(Response::from_string(body));
+            } else {
+                let _ = request.respond(Response::empty(400));
+            }
+        }
     }
 
-    pub fn pending(&self) -> usize {
-        self.pending.len()
+    /// 复原端检查用。HTTP 读取不会清空或移动这些行。
+    pub fn lines(&self) -> &[String] {
+        &self.lines
+    }
+
+    pub fn local_addr(&self) -> std::net::SocketAddr {
+        self.server.server_addr().to_ip().expect("IPv4 logger")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thread_slot_conflicts_and_replacement() {
+        // The Linux trace supplies both borrow flags. An instance-only test
+        // would miss the outer slot and the thread-local strong reference.
+        log_global("before init");
+        let old = Rc::new(RefCell::new(GraphwarLogger::new(0)));
+        set_global_logger(Rc::clone(&old));
+        std::thread::spawn(|| log_global("other thread"))
+            .join()
+            .unwrap();
+        let actual = |logger: &RefCell<GraphwarLogger>| {
+            logger
+                .borrow()
+                .lines()
+                .iter()
+                .map(|line| {
+                    let (stamp, message) = line.split_once(" UTC] ").unwrap();
+                    assert!(stamp.starts_with('['));
+                    format!("[2025-01-01 00:00:00.456 UTC] {message}")
+                })
+                .collect::<Vec<_>>()
+        };
+        for line in include_str!("../fixtures/logger_truth.jsonl").lines() {
+            let row: serde_json::Value = serde_json::from_str(line).unwrap();
+            match row["kind"].as_str().unwrap() {
+                "global" => {
+                    GLOBAL_LOGGER.with(|slot| {
+                        let _read = (row["outer"] == 1).then(|| slot.borrow());
+                        let _write = (row["outer"] == -1).then(|| slot.borrow_mut());
+                        let _inner_read = (row["inner"] == 1).then(|| old.borrow());
+                        let _inner_write = (row["inner"] == -1).then(|| old.borrow_mut());
+                        log_global("中文\nA");
+                    });
+                    assert_eq!(row["kept"], serde_json::json!(actual(&old)));
+                }
+                "replace" => {
+                    let new = Rc::new(RefCell::new(GraphwarLogger::new(0)));
+                    set_global_logger(Rc::clone(&new));
+                    log_global("中文\nA");
+                    assert_eq!(
+                        row["references"],
+                        serde_json::json!([Rc::strong_count(&old), Rc::strong_count(&new)])
+                    );
+                    assert_eq!(row["previous"], serde_json::json!(actual(&old)));
+                    assert_eq!(row["current"], serde_json::json!(actual(&new)));
+                }
+                _ => {}
+            }
+        }
     }
 }

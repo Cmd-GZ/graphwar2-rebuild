@@ -1,0 +1,27 @@
+{"kind":"new","port":0,"busy":false,"addresses":["0.0.0.0:0"]}
+{"kind":"new","port":0,"busy":true,"addresses":["0.0.0.0:0","0.0.0.0:0"]}
+{"kind":"new","port":46868,"busy":false,"addresses":["0.0.0.0:46868"]}
+{"kind":"new","port":46868,"busy":true,"addresses":["0.0.0.0:46868","0.0.0.0:0"]}
+{"kind":"new","port":65535,"busy":false,"addresses":["0.0.0.0:65535"]}
+{"kind":"new","port":65535,"busy":true,"addresses":["0.0.0.0:65535","0.0.0.0:0"]}
+{"kind":"process","append":[],"paths":["/log","/"],"send_error":0,"responses":[[200,"text/plain; charset=UTF-8",""],[400,null,""]],"polls":3,"errors":0,"queued":0,"kept":[]}
+{"kind":"process","append":["first","中文","a\nb","","tail\n"],"paths":[],"send_error":0,"responses":[],"polls":1,"errors":0,"queued":0,"kept":["first","中文","a\nb","","tail\n"]}
+{"kind":"process","append":[],"paths":["/log","/LOG","/log/","/log?x","/log"],"send_error":0,"responses":[[200,"text/plain; charset=UTF-8","first\n中文\na\nb\n\ntail\n\n"],[400,null,""],[400,null,""],[400,null,""],[200,"text/plain; charset=UTF-8","first\n中文\na\nb\n\ntail\n\n"]],"polls":6,"errors":0,"queued":0,"kept":["first","中文","a\nb","","tail\n"]}
+{"kind":"process","append":["last"],"paths":["/log","/bad","/log"],"send_error":1,"responses":[[200,"text/plain; charset=UTF-8","first\n中文\na\nb\n\ntail\n\nlast\n"],[400,null,""],[200,"text/plain; charset=UTF-8","first\n中文\na\nb\n\ntail\n\nlast\n"]],"polls":4,"errors":1,"queued":0,"kept":["first","中文","a\nb","","tail\n","last"]}
+{"kind":"process","append":[],"paths":["/bad","/log"],"send_error":1,"responses":[[400,null,""],[200,"text/plain; charset=UTF-8","first\n中文\na\nb\n\ntail\n\nlast\n"]],"polls":3,"errors":1,"queued":0,"kept":["first","中文","a\nb","","tail\n","last"]}
+{"kind":"process","append":[],"paths":[null,"/log"],"send_error":0,"responses":[],"polls":1,"errors":1,"queued":1,"kept":["first","中文","a\nb","","tail\n","last"]}
+{"kind":"process","append":[],"paths":[],"send_error":0,"responses":[[200,"text/plain; charset=UTF-8","first\n中文\na\nb\n\ntail\n\nlast\n"]],"polls":2,"errors":0,"queued":0,"kept":["first","中文","a\nb","","tail\n","last"]}
+{"kind":"global","outer":0,"inner":0,"kept":["[2025-01-01 00:00:00.456 UTC] 中文\nA"]}
+{"kind":"global","outer":-1,"inner":0,"kept":["[2025-01-01 00:00:00.456 UTC] 中文\nA"]}
+{"kind":"global","outer":0,"inner":1,"kept":["[2025-01-01 00:00:00.456 UTC] 中文\nA"]}
+{"kind":"global","outer":0,"inner":-1,"kept":["[2025-01-01 00:00:00.456 UTC] 中文\nA"]}
+{"kind":"global","outer":1,"inner":0,"kept":["[2025-01-01 00:00:00.456 UTC] 中文\nA","[2025-01-01 00:00:00.456 UTC] 中文\nA"]}
+{"kind":"replace","references":[1,2],"previous":["[2025-01-01 00:00:00.456 UTC] 中文\nA","[2025-01-01 00:00:00.456 UTC] 中文\nA"],"current":["[2025-01-01 00:00:00.456 UTC] 中文\nA"]}
+{"kind":"button","command":"save_screenshot","permitted":true,"logs":[],"waiting":false}
+{"kind":"button","command":"save_screenshot","permitted":false,"logs":["[2025-01-01 00:00:00.456 UTC] src/graphwar_root_node.rs:513 - Waiting for permissions."],"waiting":true}
+{"kind":"button","command":"save_summary","permitted":true,"logs":[],"waiting":false}
+{"kind":"button","command":"save_summary","permitted":false,"logs":["[2025-01-01 00:00:00.456 UTC] src/graphwar_root_node.rs:532 - Waiting for permissions."],"waiting":true}
+{"kind":"button","command":"save_clip","permitted":true,"logs":[],"waiting":false}
+{"kind":"button","command":"save_clip","permitted":false,"logs":[],"waiting":false}
+{"kind":"button","command":"unlock_skins","permitted":true,"logs":["[2025-01-01 00:00:00.456 UTC] src/graphwar_root_node.rs:613 - unlock_skins"],"waiting":false}
+{"kind":"button","command":"unlock_skins","permitted":false,"logs":["[2025-01-01 00:00:00.456 UTC] src/graphwar_root_node.rs:613 - unlock_skins"],"waiting":false}

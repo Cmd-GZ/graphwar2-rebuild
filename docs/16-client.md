@@ -1361,10 +1361,10 @@
 ## 78. 主场景根换成原版 `GraphwarRootNode` 类 + 平台桥 5 份原版 `.gd`
 
 - **结论**：`/root/GraphwarRootNode` 这条路成立（主场景根 = 原版类）；5 份平台桥 `.gd` 的 `_ready` 第一行就是**绝对路径** `/root/GraphwarRootNode/...`，所以必须先动根节点。
-- **结论**：`GraphwarRootNode.log(String)` 的**方法名有指令级证据**：类注册块 `0x3b7328` 里 `lea 0x1bdb95("log"), len=3` 与 `lea 0x19e490("GraphwarRootNode"), len=0x10` 同块，随后 `classdb_register…`；**方法体只有推断**（落点 = `graphwar_logger::GraphwarLogger::log`，`Rc<RefCell<_>>` 在 `<GraphwarRootNode as INode>::init` 里建）。
+- 〔观测〕`GraphwarRootNode.log(message: String)` 的类注册块在 `0x3b7328`。2.0.60 两个入口都从线程本地槽取日志器，写入时间戳和原文。根节点自己的权限与媒体日志仍通过实例字段写入。
 - **结论**：`GwViews.attach()` 在"已经进树的父节点"下要四步化（否则 Godot 静默不挂）；`replay_lobby` 改由原版 `GameNameContainer.gd` 接管关卡名（删掉我方 29 行）。
 - **证据**：`0x3b7328` / `0x1bdb95` / `0x19e490`；`client/tools/*_check.gd`。
-- **档位**：观测（方法名存在 + 1 个参数）/ 推断（方法体落点）/ **未知**（`log` 的出口：原版是 `tiny_http` 端点，arm64 `0x45bce0` 的 `new` 里 2 次 `Server::new`，HTTP 报文格式未读出）。
+- 〔观测〕原版默认提供无鉴权的 `/log`。服务、调用链和未知的源码细节见[调试日志](06-verification.md#95-调试日志和线程本地槽)。
 
 ### 78.1 为什么先动根节点：5 份 `.gd` 的 `_ready` 第一行就是绝对路径
 
@@ -1657,7 +1657,7 @@ GW2_MEDIA_CLIENT="$PWD/.gw2-build/client" bash client/tools/media_capture_check.
 
 〔观测〕五个选项支持空格、等号和下划线别名。比如 `--server-port=0` 和 `--server_port 0` 都显式请求 0，两者同时使用算重复。参数未知、缺值、端口越界或重复会打印错误，保留游戏启动并重置整组参数。地址在下一步分别解析。地址无效只丢弃该地址，仍使用其他选项。IPv6 地址需加方括号，命令行地址不去首尾空白。目录文本的处理见[网络章节](09-network.md#42-global-broker-graphwar_server_broker_handler--server_broker_request_connection)。
 
-〔观测〕复原端保留了分析环境的 `GW2_BROKER_ADDR`、`GW2_BROKER_URL`、无窗口默认离线和自测参数。正常桌面缺少有效显式地址时走目录。`--logger-port` 设置日志对象的端口，`--crash-report-address` 可解析。HTTP 调试日志服务、自动读取并上传崩溃记录均未启用。[验证记录](06-verification.md#60-启动参数与崩溃报告)给出实测路径与限制。
+〔观测〕复原端保留了分析环境的 `GW2_BROKER_ADDR`、`GW2_BROKER_URL`、无窗口默认离线和自测参数。正常桌面缺少有效显式地址时走目录。`--logger-port` 设置 [HTTP 调试日志](06-verification.md#95-调试日志和线程本地槽)的首选端口。`--crash-report-address` 可解析，未启用自动读取并上传崩溃记录。[验证记录](06-verification.md#60-启动参数与崩溃报告)给出实测路径与限制。
 
 ## 99. 玩家页商品加载与刷新
 
