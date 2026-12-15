@@ -42,7 +42,7 @@ def physical_cases():
         for editable in (True, False):
             yield [keycode, label, unicode, True, False, editable]
 
-def observe(base, original, extra, events):
+def prepare_scene(base, original):
     home = base / 'user'
     home.mkdir(parents=True)
     run = base / 'game'
@@ -58,6 +58,11 @@ def observe(base, original, extra, events):
         args = ['--main-pack', pack]
     else:
         args = ['--path', ROOT / 'client']
+    return home, run, args
+
+
+def observe(base, original, extra, events):
+    home, run, args = prepare_scene(base, original)
     process = subprocess.run([GODOT, '--headless', '--fixed-fps', '60', '--quit-after', '5000',
                               *args, '--script', SCRIPT, '--', extra],
                              cwd=run, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90,

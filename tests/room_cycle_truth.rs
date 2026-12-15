@@ -208,6 +208,20 @@ fn same_turn_with_early_submission_timeout_and_delayed_ack() {
     }
 }
 
+/// JSON from the reference LineEdit, with both orders and the remote
+/// submission inserted before, between or after the captured edits.
+#[test]
+fn original_key_events_back_through_the_room_until_the_next_turn() {
+    let cases = include_str!("../fixtures/input_room_truth.jsonl")
+        .lines()
+        .map(|row| serde_json::from_str::<Value>(row).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(cases.len(), 11);
+    for case in &cases {
+        run(case, &cases);
+    }
+}
+
 /// Relay the rebuilt room's own three payloads. Only identity/team/mode setup
 /// and the player's requests are supplied by the fixture.
 #[test]

@@ -1742,15 +1742,18 @@ mod node_class {
 
 
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use godot::classes::{Button, ILineEdit, InputEvent, InputEventKey, Label, LineEdit, Node, Texture2D};
 use godot::prelude::*;
 
+use crate::graphwar_backend::GraphwarBackend;
 use crate::graphwar_function_input::{self as finput};
-use crate::graphwar_mode_manager::FunctionMode;
+use crate::graphwar_function_manager::GraphwarFunctionManager;
+use crate::graphwar_mode_manager::{FunctionMode, GraphwarModeManager};
 use crate::graphwar_nodes::GraphwarNodes;
-use crate::graphwar_team_manager::GraphwarTeam;
+use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
+use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use crate::graphwar_texture_loader::GodotTextureLoader;
 
 /// 最多留多少条派发/提交流水。
@@ -1802,19 +1805,10 @@ pub struct GraphwarFunctionInput {
     fx_textures: (Option<Gd<Texture2D>>, Option<Gd<Texture2D>>),
     /// 上一次写入 `FxTextureButton` 的函数模式，避免重复替换图标。
     last_fx_mode: Option<u8>,
-    turn: Option<InputTurn>,
+    // Godot 信号可在根节点方法中同步触发。保存弱引用，避免重借用根节点。
+    backend: Weak<RefCell<GraphwarBackend>>,
+    active_soldier: Option<u32>,
     last_turn_number: Option<u32>,
-}
-
-/// 回合状态由根节点从 LiveGameClient 取出。None 表示没有在场士兵，
-/// Some("") 表示有士兵但尚未输入。响应顺序见 0x4fdc87..0x4fe1ea。
-pub struct InputTurn {
-    pub local: bool,
-    pub number: u32,
-    pub waiting: bool,
-    pub text: Option<String>,
-    pub mode: i64,
-    pub shooter: Option<(f64, f64, i64)>,
 }
 
 impl finput::FunctionInputHost for GraphwarFunctionInput {
@@ -1890,11 +1884,13 @@ impl finput::FunctionInputHost for GraphwarFunctionInput {
 }
 
 impl GraphwarFunctionInput {
-    pub fn set_turn(&mut self, turn: Option<InputTurn>) {
-        if turn.is_none() {
-            self.last_turn_number = None;
-        }
-        self.turn = turn;
+    pub(crate) fn bind_backend(&mut self, backend: &Rc<RefCell<GraphwarBackend>>) {
+        self.backend = Rc::downgrade(backend);
+    }
+
+    pub(crate) fn reset_turn(&mut self) {
+        self.active_soldier = None;
+        self.last_turn_number = None;
     }
 
     fn connect_input_signal(&mut self, signal: &'static str, handler: &'static str) {
@@ -1941,7 +1937,8 @@ impl ILineEdit for GraphwarFunctionInput {
             wired: 0,
             fx_textures: (None, None),
             last_fx_mode: None,
-            turn: None,
+            backend: Weak::new(),
+            active_soldier: None,
             last_turn_number: None,
         }
     }
@@ -1962,12 +1959,33 @@ impl ILineEdit for GraphwarFunctionInput {
     /// 0x4fd4a0。本地回合持续编辑时不覆盖输入，刷新只由文本变化和换回合触发。
     fn process(&mut self, _delta: f64) {
         self.process_calls += 1;
-        let Some(turn) = self.turn.take() else { return };
-        self.sync_fx_button(turn.mode);
+        let Some(backend) = self.backend.upgrade() else { return };
+        // 0x4fd647 检查当前客户端。每次从本轮士兵表重选，绘制层的上一发不参与。
+        let (soldier, local, waiting, number, text) = {
+            let backend = backend.borrow();
+            let Some(client) = backend.client.as_ref() else { return };
+            let (soldier, local, waiting, number) = finput::live_input_turn(client);
+            let text = if !local || (waiting && self.last_turn_number != Some(number)) {
+                soldier.map(|sid| {
+                    client.get_module::<GraphwarFunctionManager>().borrow()
+                        .get_function_text(sid).unwrap_or_default()
+                })
+            } else {
+                None
+            };
+            (soldier, local, waiting, number, text)
+        };
+        self.active_soldier = soldier;
         let mut last = self.last_turn_number;
-        finput::process_turn(self, &mut last, turn.number, turn.waiting, turn.local, turn.text.as_deref());
+        finput::process_turn(self, &mut last, number, waiting, local, text.as_deref());
         self.last_turn_number = last;
-        self.turn = Some(turn);
+        // 0x4fe21d 在焦点和文本操作之后读取模式。
+        let mode = {
+            let backend = backend.borrow();
+            let Some(client) = backend.client.as_ref() else { return };
+            client.get_module::<GraphwarModeManager>().borrow().function_mode
+        };
+        self.sync_fx_button(i64::from(mode.as_u8()));
     }
 
     /// 活体按键拦截：采用完整 43 项脱字符/上标表与死键脱字符判定，不处理上下方向键历史浏览。
@@ -2387,14 +2405,21 @@ impl GraphwarFunctionInput {
         }
     }
 
-    /// 去空格并把结果写进 `self.expression`；**变了才**发信号（原版 `force_update_cb` 的语义）。
+    /// 原版回调每次收到原文。附加的 expression_changed 观察信号仅在去空格后变化时发出。
     fn recompute_expression(&mut self, raw: String) {
         finput::FunctionInputHost::on_update_callback(self, &raw);
-        if let Some(turn) = &self.turn {
-            let mode = turn.mode;
-            let (x, y, team) = turn.shooter.unwrap_or_default();
-            let present = turn.shooter.is_some();
-            self.sync_offset_label_for_expr(GString::from(raw.as_str()), x, y, team, mode, present);
+        // 0x4f2615 无活动士兵时跳过标签写入。0x4f2744 和 0x4f27a5
+        // 两次都用士兵号，位置与队伍分别查找，缺一时写一个空格。
+        if let (Some(sid), Some(backend)) = (self.active_soldier, self.backend.upgrade()) {
+            let backend = backend.borrow();
+            if let Some(client) = backend.client.as_ref() {
+                let pos = client.get_module::<GraphwarPlanePosManager>().borrow().get_position(sid);
+                let team = client.get_module::<GraphwarTeamManager>().borrow().get_team(sid);
+                let mode = client.get_module::<GraphwarModeManager>().borrow().function_mode;
+                drop(backend);
+                let label = finput::format_offset_label(&raw, pos, team, mode);
+                finput::FunctionInputHost::set_offset_label_text(self, &label);
+            }
         }
         let stripped = finput::strip_spaces(&raw);
         if self.expression.to_string() == stripped {
@@ -2678,14 +2703,13 @@ pub struct FunctionInputForceUpdateContext<'a> {
     pub viewport_width: f32,
     pub active_soldier: Option<u32>,
     pub pos_mgr: Option<&'a crate::graphwar_plane_pos_manager::GraphwarPlanePosManager>,
-    pub soldiers: Option<&'a crate::graphwar_soldier_manager::SoldierTable>,
     pub teams: Option<&'a crate::graphwar_team_manager::GraphwarTeamManager>,
     pub modes: Option<&'a crate::graphwar_mode_manager::GraphwarModeManager>,
 }
 
 /// `FunctionInputCore::process` 所需的活体管理器上下文。
 pub struct FunctionInputProcessContext<'a> {
-    /// 当前游戏状态判别值（`2` = `GamePlaying`）。
+    /// 当前游戏状态判别值（`2` = `WaitingForFunctions`）。
     pub game_state: u8,
     pub turn_number: u32,
     pub turns: &'a crate::graphwar_turn_manager::GraphwarTurnManager,
@@ -2720,6 +2744,43 @@ pub trait FunctionInputHost {
 fn insert_and_refresh(host: &mut dyn FunctionInputHost, text: &str) {
     host.insert_text_at_caret(text);
     host.call_deferred(REFRESH_METHOD);
+}
+
+/// 0x4fd7f3 清空活动编号。只有 0x4fd960 查到士兵归属才写入 +0x30/+0x34。
+/// 第一名本地非电脑玩家命中时退出，否则取最后一名有归属的士兵供旁观。
+fn select_input_soldier(
+    turns: &crate::graphwar_turn_manager::GraphwarTurnManager,
+    soldiers: &crate::graphwar_soldier_manager::SoldierTable,
+    local: &[u32],
+    is_bot: impl Fn(u32) -> bool,
+) -> (Option<u32>, bool) {
+    let mut active = None;
+    for sid in turns.get_current_turn_soldiers() {
+        let Some(owner) = soldiers.owner_of(sid) else { continue };
+        active = Some(sid);
+        if local.contains(&owner) && !is_bot(owner) {
+            return (active, true);
+        }
+    }
+    (active, false)
+}
+
+/// 0x4fd67f..0x4fd79b 的五个模块。局面状态只决定本地输入的换回合操作。
+pub(crate) fn live_input_turn(
+    client: &crate::graphwar_game_client::GraphwarGameClient,
+) -> (Option<u32>, bool, bool, u32) {
+    let turns = client.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>();
+    let soldiers = client.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
+    let local = client.get_module::<crate::graphwar_local_player_manager::GraphwarLocalPlayerManager>();
+    let bots = client.get_module::<crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager>();
+    let state = client.get_module::<crate::graphwar_game_state_manager::GraphwarGameStateManager>();
+    let state = state.borrow();
+    let waiting = state.game_state() == crate::turnstate::GameState::WaitingForFunctions;
+    let (active, human) = select_input_soldier(
+        &turns.borrow(), &soldiers.borrow(), &local.borrow().player_ids,
+        |id| bots.borrow().is_computer_player(id),
+    );
+    (active, human, waiting, state.turn_count_u32())
 }
 
 /// 0x4fde93 / 0x4fe112 两处 set_editable(false) 分别通向只读和本地新回合。
@@ -2762,8 +2823,7 @@ fn process_turn(
 
 /// 原版 `GraphwarFunctionInput` 的活体纯 Rust 内核。
 ///
-/// 完整承载 `ready`、`on_size_changed`、`on_text_change`、`on_text_submitted`、
-/// `force_update_cb`、`process` 与 `gui_input` 的逐位控制流。
+/// 宿主事件、偏移标签与输入目标的可独立测试路径。原版联机观测见 input_room_live.jsonl。
 #[derive(Clone, Debug, Default)]
 pub struct FunctionInputCore {
     pub last_turn_number: Option<u32>,
@@ -2838,17 +2898,16 @@ impl FunctionInputCore {
     ) -> String {
         host.on_update_callback(ctx.text);
 
+        let Some(sid) = ctx.active_soldier else {
+            self.apply_update_sizes(ctx.input_width, ctx.viewport_width, host);
+            return self.last_offset_text.clone();
+        };
         let function_mode = ctx
             .modes
             .map(|m| m.function_mode)
             .unwrap_or(crate::graphwar_mode_manager::FunctionMode::NormalFunction);
-        let pos = ctx
-            .active_soldier
-            .and_then(|sid| ctx.pos_mgr.and_then(|p| p.get_position(sid)));
-        let team = ctx
-            .active_soldier
-            .and_then(|sid| ctx.soldiers.and_then(|s| s.owner_of(sid)))
-            .and_then(|owner| ctx.teams.and_then(|t| t.get_team(owner)));
+        let pos = ctx.pos_mgr.and_then(|p| p.get_position(sid));
+        let team = ctx.teams.and_then(|t| t.get_team(sid));
 
         let label = format_offset_label(ctx.text, pos, team, function_mode);
         self.last_offset_text = label.clone();
@@ -2857,40 +2916,25 @@ impl FunctionInputCore {
         label
     }
 
-    /// 原版 `process` 的分支。
-    /// 1. 当 `FunctionMode` 变化时刷新 `FxTextureButton` 图标（去重缓存）；
-    /// 2. 扫描当前回合士兵，判断是否存在本地人类玩家控制的在场士兵；
-    /// 3. 非本地人类回合：同步对方/AI 文本（仅变化时写入）、`set_editable(false)`、`move_caret_end()`、
-    ///    `call_deferred("force_update_cb")`、`queue_redraw()`（若无在场士兵则仅 `set_editable(false)`）；
-    /// 4. 本地人类回合且进入新回合（`game_state == 2 && last_turn_number != Some(turn_number)`）：
-    ///    更新 `last_turn_number`，同步文本，依次 `set_editable(false)` -> `set_editable(true)` -> `grab_focus()` -> `call_deferred("force_update_cb")`。
+    /// 先按士兵归属选取输入目标，按本地新回合或只读路径更新文本和焦点。
+    /// 最后按模式更新图标。只读且无目标时，保留原文并跳过延迟刷新。
     pub fn process(
         &mut self,
         ctx: &FunctionInputProcessContext<'_>,
         host: &mut dyn FunctionInputHost,
     ) {
+        let (active_soldier, is_local_human) = select_input_soldier(
+            ctx.turns, ctx.soldiers, ctx.local_players, |id| ctx.ai_players.contains(&id),
+        );
+        let target = active_soldier
+            .map(|sid| ctx.functions.get_function_text(sid).unwrap_or_default());
+        process_turn(host, &mut self.last_turn_number, ctx.turn_number, ctx.game_state == 2,
+                     is_local_human, target.as_deref());
         let mode = ctx.modes.function_mode;
         if self.last_function_mode != Some(mode) {
             host.set_fx_button_icon_mode(mode);
             self.last_function_mode = Some(mode);
         }
-
-        let mut active_soldier: Option<u32> = None;
-        let mut is_local_human = false;
-        for sid in ctx.turns.get_current_turn_soldiers() {
-            active_soldier = Some(sid);
-            if let Some(owner) = ctx.soldiers.owner_of(sid) {
-                if ctx.local_players.contains(&owner) && !ctx.ai_players.contains(&owner) {
-                    is_local_human = true;
-                    break;
-                }
-            }
-        }
-
-        let target = active_soldier
-            .map(|sid| ctx.functions.get_function_text(sid).unwrap_or_default());
-        process_turn(host, &mut self.last_turn_number, ctx.turn_number, ctx.game_state == 2,
-                     is_local_human, target.as_deref());
     }
 
     /// 原版 `gui_input`：死键 `'^'` 或 43 项脱字符/上标字符命中时插入并 `call_deferred("force_update_cb")` + `accept_event()`。

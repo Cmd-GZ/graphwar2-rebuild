@@ -3046,7 +3046,7 @@ use crate::graphwar_campaign_control::{
     CampaignLevelNodes, GodotCampaignFileAccess, GraphwarCampaignControl, LiveCampaignControl,
     CAMPAIGN_LEVEL_COUNT,
 };
-use crate::graphwar_function_input::{GraphwarFunctionInput, InputTurn};
+use crate::graphwar_function_input::GraphwarFunctionInput;
 use crate::graphwar_game_client::GraphwarGameClient;
 use crate::graphwar_game_client::live_runtime::{LiveClientMode, LiveGameClient};
 use crate::graphwar_game_server::ServerThreadConfig;
@@ -4707,7 +4707,7 @@ impl GraphwarRootNode {
             psc.borrow_mut().reset_for_match();
         }
         if let Some(input) = &mut self.play_func_input {
-            input.bind_mut().set_turn(None);
+            input.bind_mut().reset_turn();
             input.bind_mut().set_text_and_sync(GString::new(), false);
             input
                 .bind_mut()
@@ -5320,8 +5320,6 @@ impl GraphwarRootNode {
             turn_limit,
             turn_count,
             fn_events,
-            display_soldier,
-            func_input_turn,
             entities,
             pending_fns,
             player_names,
@@ -5355,8 +5353,6 @@ impl GraphwarRootNode {
                 client.turn_limit(),
                 client.turn_count(),
                 client.function_event_counter,
-                client.active_display_soldier(),
-                client.function_input_turn_info(),
                 client.entities_snapshot(),
                 pending_entries,
                 client.player_names_map(),
@@ -5381,23 +5377,6 @@ impl GraphwarRootNode {
 
             // 0x4b6339，棋盘从当前客户端读取活跃函数及原始点列。
             plane.bind_mut().feed_and_sync_transform();
-        }
-
-        // 输入节点自行处理回合切换与延迟刷新。这里仅提取当帧读取的对局数据。
-        if let Some(input) = &mut self.play_func_input {
-            let (active, local, text) = func_input_turn;
-            let shooter = active
-                .or_else(|| display_soldier.map(|(_, sid)| sid))
-                .and_then(|sid| entities.iter().find(|e| e.entity_id == sid))
-                .map(|e| (e.pos_x, e.pos_y, i64::from(e.team)));
-            input.bind_mut().set_turn(Some(InputTurn {
-                local,
-                number: turn_count,
-                waiting: game_state == GameState::WaitingForFunctions,
-                text: active.map(|_| text),
-                mode: i64::from(func_mode.as_u8()),
-                shooter,
-            }));
         }
 
         if let Some(play_node) = self.screens.get(GAME_SCREEN_NAME).cloned() {
@@ -5884,6 +5863,7 @@ impl INode for GraphwarRootNode {
                 ) {
                     let loader = self.texture_loader.borrow();
                     let mut node = input.bind_mut();
+                    node.bind_backend(&self.backend);
                     node.set_fx_textures(
                         loader.get_function_mode_texture(0),
                         loader.get_function_mode_texture(1),

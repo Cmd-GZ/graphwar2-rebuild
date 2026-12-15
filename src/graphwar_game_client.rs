@@ -2665,36 +2665,13 @@ pub mod live_runtime {
         /// 对应 `GraphwarFunctionInput::process` 的在场射手判定（独立于 `GameState`）：
         /// 返回 `(active_soldier, is_local_human, function_text)`。
         pub fn function_input_turn_info(&self) -> (Option<u32>, bool, String) {
-            let turns = self.module::<TurnManager>();
-            let soldiers = self.module::<SoldierTable>();
-            let bots = self.module::<ComputerPlayers>();
-            let pm = self.module::<GraphwarPlayerManager>();
-            let fm = self.module::<GraphwarFunctionManager>();
-
-            let sm = soldiers.borrow();
-            let bm = bots.borrow();
-            let p_ref = pm.borrow();
-
-            let mut active_soldier: Option<u32> = None;
-            let mut is_local_human = false;
-            for sid in turns.borrow().get_current_turn_soldiers() {
-                active_soldier = Some(sid);
-                if !self.is_replay() {
-                    if let Some(owner) = sm.owner_of(sid) {
-                        let is_local = self.local_player_ids().contains(&owner)
-                            || (self.local_connection_id.is_some()
-                                && p_ref.connection_of(owner) == self.local_connection_id);
-                        if is_local && !bm.is_computer_player(owner) {
-                            is_local_human = true;
-                            break;
-                        }
-                    }
-                }
-            }
-            let text = active_soldier
-                .and_then(|sid| fm.borrow().get_function_text(sid))
-                .unwrap_or_default();
-            (active_soldier, is_local_human, text)
+            let backend = self.backend.borrow();
+            let Some(client) = backend.client.as_ref() else { return (None, false, String::new()) };
+            let (active, local, _, _) = crate::graphwar_function_input::live_input_turn(client);
+            let text = active.and_then(|sid| {
+                client.get_module::<GraphwarFunctionManager>().borrow().get_function_text(sid)
+            }).unwrap_or_default();
+            (active, local, text)
         }
 
         /// 返回当前处于本回合的本地人类 `(player_id, soldier_id)`（若无返回 `None`）。
@@ -2706,14 +2683,10 @@ pub mod live_runtime {
             let soldiers = self.module::<SoldierTable>();
             let bots = self.module::<ComputerPlayers>();
             let life = self.module::<LifeState>();
-            let pm = self.module::<GraphwarPlayerManager>();
-
             let cur_soldiers = turns.borrow().get_current_turn_soldiers();
             let sm = soldiers.borrow();
             let bm = bots.borrow();
             let lm = life.borrow();
-            let p_ref = pm.borrow();
-
             for sid in cur_soldiers {
                 if !is_alive_byte(lm.get_alive(sid)) {
                     continue;
@@ -2724,34 +2697,7 @@ pub mod live_runtime {
                 if bm.is_computer_player(owner) {
                     continue;
                 }
-                let is_local = self.local_player_ids().contains(&owner)
-                    || (self.local_connection_id.is_some()
-                        && p_ref.connection_of(owner) == self.local_connection_id);
-                if is_local {
-                    return Some((owner, sid));
-                }
-            }
-            None
-        }
-
-        /// 返回当前任意活跃射手 `(player_id, soldier_id)`（用于回放/观战侧偏移量与界面显示）。
-        pub fn active_display_soldier(&self) -> Option<(u32, u32)> {
-            if let Some(pair) = self.active_local_human_turn() {
-                return Some(pair);
-            }
-            if let Some(sid) = self.last_fired_soldier {
-                let owner = self
-                    .module::<SoldierTable>()
-                    .borrow()
-                    .owner_of(sid)
-                    .unwrap_or(sid);
-                return Some((owner, sid));
-            }
-            let turns = self.module::<TurnManager>();
-            let soldiers = self.module::<SoldierTable>();
-            for sid in turns.borrow().get_current_turn_soldiers() {
-                if sid > 0 {
-                    let owner = soldiers.borrow().owner_of(sid).unwrap_or(sid);
+                if self.local_player_ids().contains(&owner) {
                     return Some((owner, sid));
                 }
             }

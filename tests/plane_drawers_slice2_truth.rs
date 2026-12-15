@@ -1583,31 +1583,45 @@ fn function_input_ready_submit_process_editable_gating_and_fx_button_sync() {
     assert!(host.editable_ops.is_empty());
     assert_eq!(host.focus_grabs, 2);
 
-    // force_update_cb 联调：DiffEq 返回 " "，切回 Normal 返回 " + 1.500 "
-    let fctx_diffeq = FunctionInputForceUpdateContext {
-        text: "x",
-        input_width: 300.0,
-        viewport_width: 1200.0,
-        active_soldier: Some(10),
-        pos_mgr: Some(&pos_mgr.borrow()),
-        soldiers: Some(&soldiers),
-        teams: Some(&teams),
-        modes: Some(&modes),
+    // 未登记的士兵即使有 TurnInfo 和 FunctionInfo 也不能提供输入框目标。
+    turns.set_turn(1, 101);
+    func_mgr.set_function(101, "9", None);
+    host.deferred.clear();
+    core.process(&FunctionInputProcessContext {
+        game_state: 2, turn_number: 3, turns: &turns, soldiers: &soldiers,
+        functions: &func_mgr, modes: &modes, local_players: &[1], ai_players: &[],
+    }, &mut host);
+    assert_eq!(host.text, "x+1");
+    assert_eq!(host.editable_ops, vec![false]);
+    assert!(host.deferred.is_empty());
+    assert_eq!(core.last_turn_number, Some(2));
+
+    let refresh = |active_soldier, teams: &GraphwarTeamManager, modes: &GraphwarModeManager,
+                   core: &mut FunctionInputCore, host: &mut RecordingInputHost| {
+        core.force_update_cb(&FunctionInputForceUpdateContext {
+            text: "x",
+            input_width: 300.0,
+            viewport_width: 1200.0,
+            active_soldier,
+            pos_mgr: Some(&pos_mgr.borrow()),
+            teams: Some(teams),
+            modes: Some(modes),
+        }, host)
     };
-    assert_eq!(core.force_update_cb(&fctx_diffeq, &mut host), " ");
+    // 队伍表按士兵编号而非所属玩家编号查询。缺士兵时连标签也不写。
+    teams.add_to_team(10, GraphwarTeam::Team2);
+    assert_eq!(refresh(Some(10), &teams, &modes, &mut core, &mut host), " ");
     modes.set_function_mode(FunctionMode::NormalFunction);
-    let fctx_norm = FunctionInputForceUpdateContext {
-        text: "x",
-        input_width: 300.0,
-        viewport_width: 1200.0,
-        active_soldier: Some(10),
-        pos_mgr: Some(&pos_mgr.borrow()),
-        soldiers: Some(&soldiers),
-        teams: Some(&teams),
-        modes: Some(&modes),
-    };
-    assert_eq!(core.force_update_cb(&fctx_norm, &mut host), " + 1.500 ");
-    assert_eq!(host.offset_labels.last().map(String::as_str), Some(" + 1.500 "));
+    assert_eq!(refresh(Some(10), &teams, &modes, &mut core, &mut host), " + 3.500 ");
+    let writes = host.offset_labels.len();
+    assert_eq!(refresh(None, &teams, &modes, &mut core, &mut host), " + 3.500 ");
+    assert_eq!(host.offset_labels.len(), writes);
+    teams.add_to_team(10, GraphwarTeam::Team1);
+    assert_eq!(refresh(Some(10), &teams, &modes, &mut core, &mut host), " + 1.500 ");
+    teams = GraphwarTeamManager::default();
+    teams.add_to_team(1, GraphwarTeam::Team1);
+    assert_eq!(refresh(Some(10), &teams, &modes, &mut core, &mut host), " ");
+    assert_eq!(host.offset_labels.last().map(String::as_str), Some(" "));
 }
 
 #[test]
