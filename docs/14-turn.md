@@ -175,10 +175,10 @@ Setup
 | 1 | `serialize` | `0x46f020` | 160 / 244 | `GraphwarGameState` 8 变体序列化（跳表 `0x1c17c0`） | `GraphwarGameState` 派生 `Serialize` |
 | 2 | `deserialize` | `0x46f0c0` | 592 / 796 | JSON 反序列化（跳表 `0x1c17e0`） | `GraphwarGameState` 派生 `Deserialize` |
 | 3 | `visit_str` | `0x47a930` | 432 / 652 | 按长度跳表（`0x1c1814`）匹配变体名 | `Deserialize` 派生的枚举访问器 |
-| 4 | `add_target` | `0x46f310` | 896 / 1076 | 注册靶子：队伍 + `"target"` 外观 + 模块存取 | `GraphwarGameStateManager::add_target`，见 [取号及事件](06-verification.md) §22。离线快照用 `load_live_target` |
+| 4 | `add_target` | `0x46f310` | 896 / 1076 | 依次发布靶子、队伍、`"target"` 皮肤和火花特效 | `GraphwarGameStateManager::add_target`，见 [取号及事件](06-verification.md) §22。离线快照用 `load_live_target` |
 | 5 | `start_game` | `0x46f690` | 4528 / 3996 | 初始化对局、函数槽与首回合 | `start_game` 和回合管理器的两次初始化，见 §2.1 |
 | 6 | `handle_tick` | `0x470840` | 816 / 784 | tick 转发 + 超时自动开火 + 回 `Setup` 计时 | `handle_tick` |
-| 7 | `set_all_alive` | `0x470b70` | 832 / 892 | 两类实体各刷一趟 `LifeManager::set_alive` | `set_all_alive` |
+| 7 | `set_all_alive` | `0x470b70` | 832 / 892 | 先士兵、后靶子，按各表桶序逐个登记存活 | `set_all_alive` |
 | 8 | `fire_functions` | `0x470eb0` | 5456 / 4864 | 计算当前回合弹道 → 调 `execute_results` | `fire_functions_on_container` |
 | 9 | `set_turn_count` | 内联 | — / 124 | 写 `[+0x118]` 发 `TurnCountInfo`(58) | `set_turn_count` |
 | 10 | `set_turn_limit` | `0x472400` | 112 / 124 | 写 `[+0xc8/+0xcc]` 发 `TurnLimitInfo`(57) | `set_turn_limit` |
@@ -190,16 +190,16 @@ Setup
 | 16 | `request_change_team` | `0x473e50` | 848 / 936 | Setup 查队成功才发玩家 24、61，再给该玩家的每名士兵发 24 | `request_change_team` |
 | 17 | `handle_graphics_info` | `0x4741a0` | 752 / 784 | 识别 `bot_` 外观并为所属士兵写入 Ash 效果 | `handle_graphics_info` |
 | 18 | `setup_and_start_game` | `0x474490` | 1408 / 1184 | 生成自定义关卡 → `start_game` | `setup_and_start_game`，含双队及待移除检查、地图生成和开局 |
-| 19 | `add_soldier_to_player` | `0x474a10` | 2736 / 2856 | 为玩家添加士兵与外观 | `add_soldier_to_player` |
+| 19 | `add_soldier_to_player` | `0x474a10` | 2736 / 2856 | 每人至多五名，继承已有的队伍和外观，按皮肤登记死亡特效 | `add_soldier_to_player` |
 | 20 | `report_fired_function` | 内联 | — / 236 | 向事件队列压入已开火事件（arm64 `0x4ab5dc`） | `report_fired_function` |
 | 21 | `request_fire_function` | `0x4754c0` | 208 / 224 | 校验提交后调 `fire_functions` | `request_fire_function` |
 | 22 | `request_remove_player` | `0x475590` | 800 / 812 | Setup 对非房主连接先发 72，所有请求均登记待移除并发 14 | `request_remove_player` |
 | 23 | `handle_function_points` | `0x4758b0` | 320 / 300 | 在计算或同步阶段剔除该射手的所有待开火项，空表发 38 | `handle_function_points` |
 | 24 | `queue_end_turn_trigger` | `0x4759f0` | 1376 / 1420 | 判胜负 / 靶子复位 / 推进下一回合 | `queue_end_turn_trigger` 登记无捕获闭包，触发时判定或换人 |
 | 25 | `request_update_function` | `0x475f50` | 976 / 916 | 更新当前回合士兵的函数文本 | `request_update_function` |
-| 26 | `set_player_num_soldiers` | `0x476320` | 400 / 460 | 增删玩家士兵至目标数 | `set_player_num_soldiers` |
+| 26 | `set_player_num_soldiers` | `0x476320` | 400 / 460 | Setup 按人数差调用增减。单次批量减员可能重复排入同一人，见 [实测](06-verification.md) §127 | `set_player_num_soldiers` |
 | 27–29 | `request_{axis,time,turn}_mode_change` | `0x4764b0`..`0x476730` | 320/320/256 | 切换轴/时间/回合模式并发 info | 三个同名方法，分别调用模式或回合管理器 |
-| 30 | `remove_soldier_from_player` | `0x476830` | 496 / 528 | 移除士兵 | `remove_soldier_from_player` |
+| 30 | `remove_soldier_from_player` | `0x476830` | 496 / 528 | 把该玩家士兵的桶序末项排入待移除表并发 14 | `remove_soldier_from_player` |
 | 31 | `handle_entity_removed_event` | `0x476a20` | 1824 / 1648 | 处理实体移除（必要时触发 `fire_functions`） | `handle_entity_removed_event` |
 | 32 | `handle_new_connection_event` | `0x477140` | 720 / 740 | 向新连接补发房间状态 | `handle_new_connection_event` |
 | 33 | `request_function_mode_change` | `0x477410` | 304 / 368 | 切换函数模式并发 info | `request_function_mode_change` |

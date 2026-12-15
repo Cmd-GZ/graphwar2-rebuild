@@ -450,7 +450,7 @@ cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --
 | 两种角色的构造 | 2 | 初始字段、空表和首条阶段通知 |
 | 七种队列回调 | 232 | 两种角色及八阶段矩阵，另含人数、锁、消息、计时边界和断线案例。比对事件载荷与各标量、向量、计时器，新连接和皮肤级联对独立遍历按多重集比较 |
 | 存活组合及回合上限 | 16 | 四种两队存活组合 × 未设置、0、6、u32 最大值。逐一切到八个阶段，检查胜方和待开火表 |
-| 变更士兵数 | 10 | 合计 70 步，比较两条循环的调用次数、事件及实际表变更。减员按双方各自的最后一个桶对应 id |
+| 变更士兵数 | 10 | 合计 70 步。原版记录两条循环的调用次数，复原侧对照取号、事件及实际表变更。减员按双方各自的最后一个桶对应 id |
 | 换图投票 | 4 | 每组由 11、11、12 依次投票。原版从 `0x3dee00` 处理 70，复原侧在 71 的回调入口给同一条消息。从下一条事件起比较，开局后的重发按多重集比较 |
 
 〔观测〕`0x476320` 在准备态比较目标数与当前人数，分别调用 `0x474a10` 或 `0x476830`。加到 5 名后继续尝试不取号。减员时只有队列循环才修改士兵表。由 5 直接设到 2 时，三次都选中相同的末项，处理三条 14 后表中仍有 4 名。该现象针对直接调用，不能推成界面连按三次也必然如此。
@@ -3701,4 +3701,30 @@ $PY tools/roster_requests.py --check
 $PY tools/roster_platforms.py
 $PY tools/id_maker_oracle.py --check
 cargo test --offline --test state_callbacks_truth --test id_maker_truth --test gsm_c2s_e2e_truth
+```
+
+## 127. 士兵与靶子从创建到开局
+
+〔观测〕Linux 2.0.60 的 `tools/entity_setup.py` 使用原版管理器和共享事件队列，在客户端注册表上设服务端标志。测试预置指定外观与队伍，不登记玩家，直接执行下列五个入口。记录取模块顺序、嵌套调用、取号、队列即时写入和待移除表。18 组中共 94 步，得到 280 条事件。
+
+| 入口 | Linux | Windows RVA | Android | 原版行为 |
+|---|---|---|---|---|
+| `add_soldier_to_player` | `0x474a10` | `0x59b60` | `0x4aaab4` | 先取士兵、队伍、外观、实体特效。已有五名就返回，不再借用后三个管理器，不取号 |
+| `remove_soldier_from_player` | `0x476830` | `0x5bad0` | `0x4acb34` | 收集名下士兵，释放借用后只把末项排入待移除表并发 14。没有士兵就跳过 |
+| `set_player_num_soldiers` | `0x476320` | `0x5b5f0` | `0x4ac520` | 只在 Setup 读一次原人数，按差值反复调前两项。每次调用重新取士兵管理器 |
+| `add_target` | `0x46f310` | `0x54a70` | `0x4a5704` | 取靶子、外观、实体特效。发 23 后才查队伍模块，按传入的队伍发 24，再发 51、56 |
+| `set_all_alive` | `0x470b70` | `0x561b0` | `0x4a6de4` | 先取生命管理器，逐个处理士兵，再取靶子表。每个实体单独借用生命管理器并发 27 |
+
+〔观测〕加兵直接调用可以跨阶段，入口外的准备页检查另见 §124。士兵有队伍才发 24。皮肤、脸、帽子独立继承，缺项跳过，空字符串仍继承。皮肤开头四字节为 `bot_` 时登记灰烬，否则登记通常的死亡特效。原版 `0x474bd1` 与 `0x474bff` 分开借用队伍管理器。外观回写逐项释放读借用，`0x441e30` 写特效表前已将 56 入队。靶子和士兵都等到统一登记存活时才发 27。
+
+〔逐位〕`tools/entity_setup_platforms.py` 在 Linux、Windows、Android 2.0.60 和 macOS 四版双架构上分别复跑 94 步，比较事件有效字段、ID、查表顺序、加减次数、表中写入的字段及待移除项。模块查找返回、系统设施和初始表由探针提供。士兵和靶子的遍历顺序先在各端按自己的表核对，跨端再比登记的实体集合。复原端在同一组输入上读实际队列。哈希种子不同，跨进程不要求末项是同一个数值。
+
+〔观测〕从空表设到 7 名的那次，七次尝试中只有前五次创建。由 5 设为 2 时，队列处理前同一名士兵连续被选三次。另用 `state_callbacks_oracle.py` 跑完订阅者，`bot_3` 组实际还剩四名。这个实验没有测量用户分次点击的间隔。
+
+```bash
+PY=.reference/venv/bin/python
+$PY tools/entity_setup.py --check
+$PY tools/entity_setup_platforms.py
+$PY tools/state_callbacks_oracle.py --check
+cargo test --offline --test state_callbacks_truth --test id_maker_truth --test gsm_c2s_e2e_truth --test turn_manager_truth
 ```

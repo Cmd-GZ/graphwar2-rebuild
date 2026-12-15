@@ -52,12 +52,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_game_state_manager::GraphwarGameStateManager;
-use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
 use crate::graphwar_level_generator::{self, GraphwarLevelGenerator, Obstacle};
 use crate::graphwar_mode_manager::{GraphwarModeManager, TimeMode};
 use crate::graphwar_module_container::GraphwarModuleContainer;
@@ -776,18 +774,8 @@ impl CampaignSetup<'_> {
 
     fn add_targets(&mut self, count: u32) {
         let gsm = self.module::<GraphwarGameStateManager>();
-        let targets = self.module::<GraphwarTargetManager>();
-        let teams = self.module::<GraphwarTeamManager>();
-        let graphics = self.module::<GraphwarGraphicsManager>();
-        let effects = self.module::<GraphwarEntityEffectManager>();
         for _ in 0..count {
-            gsm.borrow_mut().add_target(
-                &mut targets.borrow_mut(),
-                &mut teams.borrow_mut(),
-                &mut graphics.borrow_mut(),
-                &mut effects.borrow_mut(),
-                GraphwarTeam::Team2,
-            );
+            gsm.borrow_mut().add_target(GraphwarTeam::Team2);
         }
         self.handler.process_events();
     }

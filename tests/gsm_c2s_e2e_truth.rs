@@ -166,42 +166,29 @@ fn gsm_request_new_player_matches_three_platform_binary_truth() {
 
 #[test]
 fn gsm_add_soldier_to_player_matches_three_platform_binary_truth() {
-    let mut gsm = new_gsm("Lobby", GameState::WaitingForFunctions);
+    let client = gw2_rebuild::graphwar_game_client::GraphwarGameClient::new(None, None);
+    let manager = client.get_module::<GraphwarGameStateManager>();
+    let mut gsm = manager.borrow_mut();
+    gsm.state = GameState::WaitingForFunctions;
     let ids = IdProbe::install(1);
-    let mut soldiers = SoldierTable::default();
-    let mut teams = TeamTable::default();
-    let mut graphics = GraphwarGraphicsManager::default();
-    let mut entity_effects = GraphwarEntityEffectManager::default();
-    let life = LifeState::default();
+    let soldiers = client.get_module::<SoldierTable>();
+    let teams = client.get_module::<TeamTable>();
+    let graphics = client.get_module::<GraphwarGraphicsManager>();
+    let effects = client.get_module::<GraphwarEntityEffectManager>();
+    let life = client.get_module::<LifeState>();
+    let drain = || client.event_queue.borrow_mut().drain_tags();
+    teams.borrow_mut().add_to_team(500, GraphwarTeam::Team1);
+    graphics.borrow_mut().set_skin_graphics(500, "human_0".to_owned());
+    graphics.borrow_mut().set_face_graphics(500, "face_smile".to_owned());
+    graphics.borrow_mut().set_hat_graphics(500, "hat_crown".to_owned());
+    drain();
 
-    // 玩家 500：Team1 + 完整外观（普通人类皮肤 -> DeathEffect）
-    let _ = teams.add_to_team(500, GraphwarTeam::Team1);
-    graphics.set_skin_graphics(500, "human_0".to_owned());
-    graphics.set_face_graphics(500, "face_smile".to_owned());
-    graphics.set_hat_graphics(500, "hat_crown".to_owned());
-
-    // 连续添加 5 名士兵（验证不检查 GameState、不写 LifeState、完整外观继承与顺序）
     for idx in 0..MAX_SOLDIERS_PER_PLAYER {
-        let plan = gsm
-            .add_soldier_with_managers(
-                &mut soldiers,
-                &mut teams,
-                &mut graphics,
-                &mut entity_effects,
-                500,
-            )
-            .expect("soldier under 5-per-player cap must succeed");
-        let expected_sid = (idx + 1) as u32;
-        assert_eq!(plan.soldier_id, expected_sid);
-        assert_eq!(plan.player_id, 500);
-        assert_eq!(plan.team, Some(GraphwarTeam::Team1));
-        assert_eq!(plan.skin.as_deref(), Some("human_0"));
-        assert_eq!(plan.face.as_deref(), Some("face_smile"));
-        assert_eq!(plan.hat.as_deref(), Some("hat_crown"));
-        assert_eq!(plan.entity_effect, EffectType::Death);
+        let sid = (idx + 1) as u32;
+        gsm.add_soldier_to_player(500);
         assert_eq!(
-            plan.events,
-            vec![
+            drain(),
+            [
                 Event::SoldierInfo,
                 Event::TeamInfo,
                 Event::SkinGraphicsInfo,
@@ -210,75 +197,39 @@ fn gsm_add_soldier_to_player_matches_three_platform_binary_truth() {
                 Event::EntityEffectInfo,
             ]
         );
-        assert_eq!(soldiers.get_soldier_owner(expected_sid), Some(500));
-        assert_eq!(teams.get_team(expected_sid), Some(GraphwarTeam::Team1));
-        assert_eq!(graphics.get_skin_graphics(expected_sid).map(String::as_str), Some("human_0"));
-        assert_eq!(graphics.get_face_graphics(expected_sid).map(String::as_str), Some("face_smile"));
-        assert_eq!(graphics.get_hat_graphics(expected_sid).map(String::as_str), Some("hat_crown"));
-        assert_eq!(entity_effects.get_entity_effect(expected_sid), Some(EffectType::Death));
-        assert_eq!(life.get_alive(expected_sid), None, "add_soldier_to_player must not touch LifeState");
+        assert_eq!(soldiers.borrow().get_soldier_owner(sid), Some(500));
+        assert_eq!(teams.borrow().get_team(sid), Some(GraphwarTeam::Team1));
+        let g = graphics.borrow();
+        assert_eq!(g.get_skin_graphics(sid).map(String::as_str), Some("human_0"));
+        assert_eq!(g.get_face_graphics(sid).map(String::as_str), Some("face_smile"));
+        assert_eq!(g.get_hat_graphics(sid).map(String::as_str), Some("hat_crown"));
+        assert_eq!(effects.borrow().get_entity_effect(sid), Some(EffectType::Death));
+        assert_eq!(life.borrow().get_alive(sid), None);
     }
 
-    // 第 6 名士兵被 5 人上限拦截，零 id 分配、零事件
-    let _ = gsm.take_outbox();
-    let id_before = Some(ids.cursor());
-    assert!(
-        gsm.add_soldier_with_managers(
-            &mut soldiers,
-            &mut teams,
-            &mut graphics,
-            &mut entity_effects,
-            500,
-        )
-        .is_none()
-    );
-    assert_eq!(Some(ids.cursor()), id_before);
-    assert!(gsm.take_outbox().is_empty());
+    // 达到上限时，四个模块都已取到，但只借用士兵表检查数量。
+    let next = ids.cursor();
+    {
+        let _held = (teams.borrow_mut(), graphics.borrow_mut(), effects.borrow_mut());
+        gsm.add_soldier_to_player(500);
+    }
+    assert_eq!(ids.cursor(), next);
+    assert!(drain().is_empty());
 
-    // 玩家 501：bot_ 皮肤（长度 >= 4 且以 "bot_" 开头）-> AshEffect
-    let _ = teams.add_to_team(501, GraphwarTeam::Team2);
-    graphics.set_skin_graphics(501, "bot_4".to_owned());
-    let bot_soldier = gsm
-        .add_soldier_with_managers(
-            &mut soldiers,
-            &mut teams,
-            &mut graphics,
-            &mut entity_effects,
-            501,
-        )
-        .expect("bot soldier must succeed");
-    assert_eq!(bot_soldier.entity_effect, EffectType::Ash);
+    teams.borrow_mut().add_to_team(501, GraphwarTeam::Team2);
+    graphics.borrow_mut().set_skin_graphics(501, "bot_4".to_owned());
+    graphics.borrow_mut().set_skin_graphics(502, "bot".to_owned());
+    drain();
+    gsm.add_soldier_to_player(501);
+    assert_eq!(effects.borrow().get_entity_effect(next), Some(EffectType::Ash));
     assert_eq!(
-        bot_soldier.events,
-        vec![
-            Event::SoldierInfo,
-            Event::TeamInfo,
-            Event::SkinGraphicsInfo,
-            Event::EntityEffectInfo,
-        ]
+        drain(),
+        [Event::SoldierInfo, Event::TeamInfo, Event::SkinGraphicsInfo, Event::EntityEffectInfo]
     );
-    assert_eq!(
-        entity_effects.get_entity_effect(bot_soldier.soldier_id),
-        Some(EffectType::Ash)
-    );
-
-    // 玩家 502：无队伍且皮肤为 "bot"（长度 3 < 4）-> 无 TeamInfo，且仍为 DeathEffect
-    graphics.set_skin_graphics(502, "bot".to_owned());
-    let short_prefix = gsm
-        .add_soldier_with_managers(
-            &mut soldiers,
-            &mut teams,
-            &mut graphics,
-            &mut entity_effects,
-            502,
-        )
-        .expect("unassigned team soldier must still succeed");
-    assert_eq!(short_prefix.team, None);
-    assert_eq!(short_prefix.entity_effect, EffectType::Death);
-    assert_eq!(
-        short_prefix.events,
-        vec![Event::SoldierInfo, Event::SkinGraphicsInfo, Event::EntityEffectInfo]
-    );
+    gsm.add_soldier_to_player(502);
+    assert_eq!(teams.borrow().get_team(next + 1), None);
+    assert_eq!(effects.borrow().get_entity_effect(next + 1), Some(EffectType::Death));
+    assert_eq!(drain(), [Event::SoldierInfo, Event::SkinGraphicsInfo, Event::EntityEffectInfo]);
 }
 
 // ===========================================================================

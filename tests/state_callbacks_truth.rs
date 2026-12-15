@@ -268,24 +268,19 @@ fn soldier_count_runs_the_original_add_and_deferred_remove_loops() {
             let before = op["before"].as_array().unwrap();
             assert_eq!(actual.len(), before.len());
             gsm.borrow_mut().state = GameState::VARIANTS[op["state"].as_u64().unwrap() as usize];
-            let plan = gsm
-                .borrow_mut()
-                .set_player_num_soldiers(47, op["want"].as_u64().unwrap() as u32);
+            gsm.borrow_mut().set_player_num_soldiers(47, op["want"].as_u64().unwrap() as u32);
             assert_eq!(json!(ids.cursor()), op["cursor"]);
-            let calls = std::iter::repeat_n("add", plan.add as usize)
-                .chain(std::iter::repeat_n("remove", plan.remove as usize))
-                .collect::<Vec<_>>();
-            assert_eq!(json!(calls), op["calls"]);
             let mut expected = op["stream"].clone();
-            if plan.remove != 0 {
+            let remove = op["calls"].as_array().unwrap().iter().filter(|c| *c == "remove").count();
+            if remove != 0 {
                 // Both sides must select their last occupied bucket on every
                 // iteration. No subscriber consumes an event inside the loop.
                 let last = actual.pop().unwrap();
                 let native = before.last().unwrap();
-                assert_eq!(json!(vec![native; plan.remove as usize]), op["pending"]);
+                assert_eq!(json!(vec![native; remove]), op["pending"]);
                 assert_eq!(
                     gsm.borrow().removed_entities,
-                    vec![last; plan.remove as usize]
+                    vec![last; remove]
                 );
                 for ev in expected.as_array_mut().unwrap() {
                     let id =
@@ -884,4 +879,103 @@ fn roster_requests_preserve_ids_colors_and_the_pending_removal_list() {
         }
     }
     assert_eq!(count, 73);
+}
+
+#[test]
+fn entity_setup_compares_immediate_events_and_per_table_iteration_order() {
+    use gw2_rebuild::_scaffold::id_probe::IdProbe;
+    use gw2_rebuild::graphwar_graphics_manager::GraphwarGraphicsManager;
+    use gw2_rebuild::graphwar_life_manager::LifeState;
+    use gw2_rebuild::graphwar_target_manager::GraphwarTargetManager;
+    use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, TeamTable};
+
+    let mut steps = 0;
+    for line in include_str!("../fixtures/entity_setup_truth.jsonl").lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let client = GraphwarGameClient::new(None, None);
+        let manager = client.get_module::<GraphwarGameStateManager>();
+        let soldiers = client.get_module::<SoldierTable>();
+        let targets = client.get_module::<GraphwarTargetManager>();
+        let life = client.get_module::<LifeState>();
+        let graphics = client.get_module::<GraphwarGraphicsManager>();
+        if let Some(team) = row["team"].as_u64() {
+            client
+                .get_module::<TeamTable>()
+                .borrow_mut()
+                .add_to_team(47, GraphwarTeam::from_byte(team as u8).unwrap());
+        }
+        if let Some(skin) = row["style"][0].as_str() {
+            graphics.borrow_mut().set_skin_graphics(47, skin.into());
+        }
+        if let Some(face) = row["style"][1].as_str() {
+            graphics.borrow_mut().set_face_graphics(47, face.into());
+        }
+        if let Some(hat) = row["style"][2].as_str() {
+            graphics.borrow_mut().set_hat_graphics(47, hat.into());
+        }
+        client.event_queue.borrow_mut().clear();
+        let ids = IdProbe::install(row["seed"].as_u64().unwrap() as u32);
+        let mut gsm = manager.borrow_mut();
+        gsm.is_server = true;
+        let mut removed = Vec::new();
+        let mut native_removed = Vec::new();
+        for step in row["steps"].as_array().unwrap() {
+            gsm.state = GameState::VARIANTS[step["phase"].as_u64().unwrap() as usize];
+            let phase = gsm.state;
+            let arg = |i: usize| step["args"][i].as_u64().unwrap() as u32;
+            let op = step["op"].as_str().unwrap();
+            match op {
+                "add" => gsm.add_soldier_to_player(arg(0)),
+                "remove" => gsm.remove_soldier_from_player(arg(0)),
+                "count" => gsm.set_player_num_soldiers(arg(0), arg(1)),
+                "target" => gsm.add_target(GraphwarTeam::from_byte(arg(0) as u8).unwrap()),
+                "alive" => gsm.set_all_alive(),
+                _ => panic!("{op}"),
+            }
+            assert_eq!(gsm.state, phase);
+            assert_eq!(ids.cursor(), step["cursor"]);
+            let events = client.event_queue.borrow_mut().drain_entries();
+            let got: Vec<_> = events.iter().map(serialized).collect();
+            let expected = step["events"].as_array().unwrap();
+            assert_eq!(got.len(), expected.len(), "{step}");
+            if op == "alive" {
+                let soldiers = soldiers.borrow();
+                let targets = targets.borrow();
+                for (id, event) in soldiers
+                    .get_all_soldiers()
+                    .chain(targets.get_all_targets())
+                    .zip(&got)
+                {
+                    assert_eq!(event["LifeInfo"]["entity_id"], *id);
+                    assert!(expected.contains(event));
+                    assert_eq!(life.borrow().get_alive(*id), Some(true));
+                }
+                assert_eq!(
+                    got.len(),
+                    soldiers.get_all_soldiers().count() + targets.get_all_targets().count()
+                );
+            } else if !expected.is_empty() && expected[0].get("EntityRemoved").is_some() {
+                let local = *soldiers
+                    .borrow()
+                    .get_soldiers_from_owner(arg(0))
+                    .last()
+                    .unwrap();
+                let native = expected[0]["EntityRemoved"]["entity_id"].as_u64().unwrap() as u32;
+                assert!(
+                    expected
+                        .iter()
+                        .all(|e| e["EntityRemoved"]["entity_id"] == native)
+                );
+                assert!(got.iter().all(|e| e["EntityRemoved"]["entity_id"] == local));
+                removed.extend(std::iter::repeat_n(local, got.len()));
+                native_removed.extend(std::iter::repeat_n(native, got.len()));
+            } else {
+                assert_eq!(&got, expected, "{step}");
+            }
+            assert_eq!(gsm.removed_entities, removed);
+            assert_eq!(json!(native_removed), step["removed"]);
+            steps += 1;
+        }
+    }
+    assert_eq!(steps, 94);
 }

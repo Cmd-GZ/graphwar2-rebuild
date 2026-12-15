@@ -75,7 +75,7 @@ def sites(vm, push):
     return entry, (p, t, c, s), mac_counter(image, entry[0]), thread
 
 
-def hook_registry(vm, slots, root, refs, a64, seen):
+def hook_registry(vm, slots, root, refs, a64, seen, *, held=None):
     def lookup(uc, pc, *_):
         index = slots.index(pc)
         seen.append(index)
@@ -83,8 +83,9 @@ def hook_registry(vm, slots, root, refs, a64, seen):
             x86.UC_X86_REG_RCX if isinstance(vm, WindowsMachine) else x86.UC_X86_REG_RDI)
         assert uc.reg_read(reg) == root + 224
         rc = refs[index]
-        assert vm.rq(rc) == 1 and not vm.rq(rc + 16)
-        vm.wq(rc, 2)
+        count = 1 + (held(index) if held else 0)
+        assert vm.rq(rc) == count and not vm.rq(rc + 16)
+        vm.wq(rc, count + 1)
         if a64:
             uc.reg_write(arm.UC_ARM64_REG_X0, rc)
             uc.reg_write(arm.UC_ARM64_REG_PC, uc.reg_read(arm.UC_ARM64_REG_LR))

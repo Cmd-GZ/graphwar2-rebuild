@@ -677,11 +677,7 @@ impl GraphwarGameStateManager {
 
         self.skip_votes.clear();
         self.winner = None;
-        let alive_entities = self.set_all_alive(
-            &self.get_module::<SoldierTable>().borrow(),
-            &self.get_module::<GraphwarTargetManager>().borrow(),
-            &mut self.get_module::<LifeState>().borrow_mut(),
-        );
+        self.set_all_alive();
 
         let soldier_ids = {
             let functions = self.get_module::<GraphwarFunctionManager>();
@@ -711,7 +707,6 @@ impl GraphwarGameStateManager {
         let end_of_turn_tick = turns.borrow().get_end_of_turn_tick();
         StartGamePlan {
             sync_connection_id,
-            alive_entities,
             cleared_soldier_functions: soldier_ids,
             game_name,
             end_of_turn_tick,
@@ -1519,8 +1514,7 @@ impl GraphwarGameStateManager {
     /// Windows 0x5b140 → 0x5bad0。先检查状态，再读取士兵表。
     pub fn request_remove_soldier(&mut self, player_id: u32) {
         if self.state == GameState::Setup {
-            let soldiers = self.get_module::<SoldierTable>();
-            self.remove_soldier_from_player(&soldiers.borrow(), player_id);
+            self.remove_soldier_from_player(player_id);
         }
     }
 
@@ -1548,19 +1542,13 @@ impl GraphwarGameStateManager {
     ///
     /// 证据档：**逐位**（`+0xe0`/`+0x30`/`+0x38`/`+0x48` 四个偏移、tag word、
     /// `[rsp+0x20]` 的 len 偏移、`-4` 的末元素偏移）+ **观测**（"按 value 过滤"由 key 指针来源钉住）。
-    pub fn remove_soldier_from_player(
-        &mut self,
-        soldiers: &SoldierTable,
-        player_id: u32,
-    ) -> Vec<Event> {
-        let owned = soldiers.get_soldiers_from_owner(player_id);
-        let Some(&last) = owned.last() else {
-            // 收集为空 ⇒ 原版 `0x4768d9 je 0x476958` 直接跳过整段（**不发事件、不推表**）。
-            return Vec::new();
-        };
-        self.removed_entities.push(last);
-        self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: last }));
-        vec![Event::EntityRemoved]
+    pub fn remove_soldier_from_player(&mut self, player_id: u32) {
+        let soldiers = self.get_module::<SoldierTable>();
+        let owned = soldiers.borrow().get_soldiers_from_owner(player_id);
+        if let Some(&last) = owned.last() {
+            self.removed_entities.push(last);
+            self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: last }));
+        }
     }
 
     /// 原版 `GraphwarGameStateManager::set_player_num_soldiers`（**`0x476320`**，398 B）。
@@ -1586,24 +1574,19 @@ impl GraphwarGameStateManager {
     ///
     /// 〔逐位〕0x476320 在调用循环前释放士兵表借用。增加立即写表，删除只排入事件。
     /// 同一轮减员的每次调用都重新读桶序末项，队列处理前可重复排入同一个 id。
-    pub fn set_player_num_soldiers(&mut self, player_id: u32, want: u32) -> SoldierCountPlan {
+    pub fn set_player_num_soldiers(&mut self, player_id: u32, want: u32) {
         if self.state != GameState::Setup {
-            return SoldierCountPlan::default();
+            return;
         }
         let soldiers = self.get_module::<SoldierTable>();
-        let have = soldiers.borrow().get_soldiers_from_owner(player_id).len() as u32;
-        let add = want.saturating_sub(have);
-        let remove = have.saturating_sub(want);
-        let mut events = Vec::new();
-        for _ in 0..add {
-            if let Some(plan) = self.add_soldier_to_player(player_id) {
-                events.extend(plan.events);
-            }
+        let have = soldiers.borrow().get_soldiers_from_owner(player_id).len();
+        let want = want as usize;
+        for _ in have..want {
+            self.add_soldier_to_player(player_id);
         }
-        for _ in 0..remove {
-            events.extend(self.remove_soldier_from_player(&soldiers.borrow(), player_id));
+        for _ in want..have {
+            self.remove_soldier_from_player(player_id);
         }
-        SoldierCountPlan { have, add, remove, events }
     }
 
     /// 原版 `GraphwarGameStateManager::request_remove_player`（**`0x475590`**，790 B）。
@@ -1843,91 +1826,42 @@ impl GraphwarGameStateManager {
         }
     }
 
-    /// 原版 `GraphwarGameStateManager::add_soldier_to_player`（Linux / Android arm64 / Windows 2.0.60
-    /// 三平台逐指令核验，证据档：**逐位**）。
-    ///
-    /// 逐条规则：
-    /// 1. 方法自身**不**检查 `GameState`（状态门控由上层调用方负责），也**不**写入 `LifeState`
-    ///    （存活统一在开局 `set_all_alive` 置位）；
-    /// 2. 枚举该玩家名下已有士兵，若人数已达 `MAX_SOLDIERS_PER_PLAYER`（5），立即返回 `None`；
-    /// 3. 分配新 `soldier_id` 并写入 `SoldierTable::add_soldier`（发 tag 15 `SoldierInfo`）；
-    /// 4. 若 `teams.get_team(player_id)` 存在，为新士兵加入同队（发 tag 24 `TeamInfo`）；
-    /// 5. 从 `GraphwarGraphicsManager` 依次继承玩家的皮肤、脸部、帽子外观到新士兵（存在才写并发
-    ///    tag 51 / 53 / 55）；
-    /// 6. 若继承到的皮肤满足长度不少于 4 且以 `bot_` 开头，则死亡特效设为 `EffectType::Ash`（3），
-    ///    否则设为 `EffectType::Death`（1），写入 `GraphwarEntityEffectManager` 并发 tag 56 `EntityEffectInfo`。
-    pub fn add_soldier_to_player(&mut self, player_id: u32) -> Option<AddSoldierPlan> {
-        self.add_soldier_with_managers(
-            &mut self.get_module::<SoldierTable>().borrow_mut(),
-            &mut self.get_module::<TeamTable>().borrow_mut(),
-            &mut self.get_module::<GraphwarGraphicsManager>().borrow_mut(),
-            &mut self
-                .get_module::<GraphwarEntityEffectManager>()
-                .borrow_mut(),
-            player_id,
-        )
-    }
-
-    pub fn add_soldier_with_managers(
-        &mut self,
-        soldiers: &mut SoldierTable,
-        teams: &mut TeamTable,
-        graphics: &mut GraphwarGraphicsManager,
-        entity_effects: &mut GraphwarEntityEffectManager,
-        player_id: u32,
-    ) -> Option<AddSoldierPlan> {
-        if soldiers.get_soldiers_from_owner(player_id).len() >= MAX_SOLDIERS_PER_PLAYER {
-            return None;
+    /// Linux 0x474a10。先取四个模块，查归属后在 0x474b07 检查每人五名上限。
+    /// 直接调用不检查阶段，不要求玩家已登记。生命状态由开局的 set_all_alive 写入。
+    pub fn add_soldier_to_player(&mut self, player_id: u32) {
+        let soldiers = self.get_module::<SoldierTable>();
+        let teams = self.get_module::<TeamTable>();
+        let graphics = self.get_module::<GraphwarGraphicsManager>();
+        let effects = self.get_module::<GraphwarEntityEffectManager>();
+        if soldiers.borrow().get_soldiers_from_owner(player_id).len() >= MAX_SOLDIERS_PER_PLAYER {
+            return;
         }
-        let mut events = Vec::with_capacity(6);
-
-        let soldier_id = soldiers.add_new_soldier(player_id);
-        events.push(Event::SoldierInfo);
-
-        let team = teams.get_team(player_id);
-        if let Some(t) = team {
-            teams.add_to_team(soldier_id, t);
-            events.push(Event::TeamInfo);
+        let id = soldiers.borrow_mut().add_new_soldier(player_id);
+        // 0x474bd1 与 0x474bff 是两次独立的可变借用。
+        let team = teams.borrow_mut().get_team(player_id);
+        if let Some(team) = team {
+            teams.borrow_mut().add_to_team(id, team);
         }
-
-        let skin = graphics.get_skin_graphics(player_id).cloned();
-        if let Some(ref s) = skin {
-            graphics.set_skin_graphics(soldier_id, s.clone());
-            events.push(Event::SkinGraphicsInfo);
+        // 每次写回前已释放对应的读借用。缺一项不影响后续的外观。
+        let skin = graphics.borrow().get_skin_graphics(player_id).cloned();
+        if let Some(value) = &skin {
+            graphics.borrow_mut().set_skin_graphics(id, value.clone());
         }
-        let face = graphics.get_face_graphics(player_id).cloned();
-        if let Some(ref f) = face {
-            graphics.set_face_graphics(soldier_id, f.clone());
-            events.push(Event::FaceGraphicsInfo);
+        let face = graphics.borrow().get_face_graphics(player_id).cloned();
+        if let Some(value) = face {
+            graphics.borrow_mut().set_face_graphics(id, value);
         }
-        let hat = graphics.get_hat_graphics(player_id).cloned();
-        if let Some(ref h) = hat {
-            graphics.set_hat_graphics(soldier_id, h.clone());
-            events.push(Event::HatGraphicsInfo);
+        let hat = graphics.borrow().get_hat_graphics(player_id).cloned();
+        if let Some(value) = hat {
+            graphics.borrow_mut().set_hat_graphics(id, value);
         }
-
-        let entity_effect = if skin
-            .as_deref()
-            .is_some_and(|s| s.len() >= BOT_SKIN_PREFIX.len() && s.starts_with(BOT_SKIN_PREFIX))
-        {
+        // 0x47509c..0x4750d6 检查至少四个字节，并比较小端 0x5f746f62。
+        let effect = if skin.as_deref().is_some_and(|s| s.starts_with(BOT_SKIN_PREFIX)) {
             EffectType::Ash
         } else {
             EffectType::Death
         };
-        entity_effects.set_entity_effect(soldier_id, entity_effect);
-        events.push(Event::EntityEffectInfo);
-
-
-        Some(AddSoldierPlan {
-            soldier_id,
-            player_id,
-            team,
-            skin,
-            face,
-            hat,
-            entity_effect,
-            events,
-        })
+        effects.borrow_mut().set_entity_effect(id, effect);
     }
 
     /// Linux 0x475f50。只看当轮名单与士兵归属，不读写待提交列表。
@@ -1949,36 +1883,30 @@ impl GraphwarGameStateManager {
         }
     }
 
-    /// Linux 0x46f310。靶子、队伍、皮肤与命中特效依次登记，生命由开局统一写入。
-    pub fn add_target(
-        &mut self,
-        targets: &mut GraphwarTargetManager,
-        teams: &mut TeamTable,
-        graphics: &mut GraphwarGraphicsManager,
-        entity_effects: &mut GraphwarEntityEffectManager,
-        team: GraphwarTeam,
-    ) -> u32 {
-        let target_id = targets.add_new_target();
-        teams.add_to_team(target_id, team);
-        graphics.set_skin_graphics(target_id, "target".to_owned());
-        entity_effects.register_target(target_id);
-        target_id
+    /// Linux 0x46f310。0x46f3e3 取队伍表前已登记靶子并发布 TargetInfo。
+    pub fn add_target(&mut self, team: GraphwarTeam) {
+        let targets = self.get_module::<GraphwarTargetManager>();
+        let graphics = self.get_module::<GraphwarGraphicsManager>();
+        let effects = self.get_module::<GraphwarEntityEffectManager>();
+        let id = targets.borrow_mut().add_new_target();
+        let teams = self.get_module::<TeamTable>();
+        teams.borrow_mut().add_to_team(id, team);
+        graphics.borrow_mut().set_skin_graphics(id, "target".to_owned());
+        effects.borrow_mut().set_entity_effect(id, EffectType::Spark);
     }
 
-    /// 容器装配版 `set_all_alive`（三平台逐指令核验，证据档：**逐位**）：
-    /// 将所有已登记士兵与靶子在 `LifeState` 中置为存活（`true`），并返回被置位的实体 id 列表。
-    pub fn set_all_alive(
-        &mut self,
-        soldiers: &SoldierTable,
-        targets: &GraphwarTargetManager,
-        life: &mut LifeState,
-    ) -> Vec<u32> {
-        let ids: Vec<_> = soldiers.get_all_soldiers().chain(targets.get_all_targets()).copied().collect();
-
-        for &id in &ids {
-            life.set_alive(id, true, None);
+    /// Linux 0x470b70。按士兵、靶子表各自的桶序遍历。0x470c5f、0x470d50
+    /// 每个实体单独借用一次生命管理器，目标表在士兵循环结束后才查找。
+    pub fn set_all_alive(&mut self) {
+        let life = self.get_module::<LifeState>();
+        let soldiers = self.get_module::<SoldierTable>();
+        for &id in soldiers.borrow().get_all_soldiers() {
+            life.borrow_mut().set_alive(id, true, None);
         }
-        ids
+        let targets = self.get_module::<GraphwarTargetManager>();
+        for &id in targets.borrow().get_all_targets() {
+            life.borrow_mut().set_alive(id, true, None);
+        }
     }
 
     /// 原版 `GraphwarGameStateManager::execute_results` 容器驱动复原（Linux / Android arm64 /
@@ -2251,24 +2179,10 @@ impl GraphwarGameStateManager {
     }
 }
 
-/// [`GraphwarGameStateManager::add_soldier_to_player`] 的执行回执。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AddSoldierPlan {
-    pub soldier_id: u32,
-    pub player_id: u32,
-    pub team: Option<GraphwarTeam>,
-    pub skin: Option<String>,
-    pub face: Option<String>,
-    pub hat: Option<String>,
-    pub entity_effect: EffectType,
-    pub events: Vec<Event>,
-}
-
 /// [`GraphwarGameStateManager::start_game`] 的执行回执。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartGamePlan {
     pub sync_connection_id: u32,
-    pub alive_entities: Vec<u32>,
     pub cleared_soldier_functions: Vec<u32>,
     pub game_name: String,
     pub end_of_turn_tick: Option<u32>,
@@ -2311,22 +2225,6 @@ pub struct FireFunctionsPlan {
     pub sync_waiting: Vec<u32>,
     pub next_state: GameState,
     pub executed_immediately: Option<ExecuteResultsPlan>,
-}
-
-/// `set_player_num_soldiers`（`0x476320`）的判决 + 执行结果。
-///
-/// 三个数都是**反汇编读出来的**：`have` = `0x4763d6 [rsp+0x20]`（收集结果 len），
-/// `add` = `0x476403 r13 = want - have`，`remove` = `0x476421 r12 = have - want`。
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct SoldierCountPlan {
-    /// 现有士兵数（`0x4763d6`）。
-    pub have: u32,
-    /// 调用 `0x474a10` 的次数。已满五人时仍调用，但不会分配新 id。
-    pub add: u32,
-    /// 要**删**几个（`0x476421`–`0x47643f` 的循环次数）。本函数**已经执行**了。
-    pub remove: u32,
-    /// 两个循环发布的事件，按入队顺序记录。
-    pub events: Vec<Event>,
 }
 
 #[cfg(test)]
@@ -3610,33 +3508,30 @@ mod f3_boundary_tests {
     ///   （`0x4768d0`–`0x476953` 是直线代码）⇒ 报文条数 ≤ 1。
     #[test]
     fn remove_soldier_from_player_emits_only_the_last_owned_soldier() {
-        let mut m = match_new();
-        let mut st = SoldierTable::default();
-        st.add_soldier(10, 7);
-        st.add_soldier(20, 7);
-        st.add_soldier(30, 8);
-
-        // 玩家 7 的两个兵只播桶序中的最后一个。
+        use crate::graphwar_game_client::GraphwarGameClient;
+        let client = GraphwarGameClient::new(None, None);
+        let mods = client.modules.borrow();
+        let gsm = mods.get_module::<GraphwarGameStateManager>().unwrap();
+        let soldiers = mods.get_module::<SoldierTable>().unwrap();
+        drop(mods);
+        let mut m = gsm.borrow_mut();
+        let mut st = soldiers.borrow_mut();
+        st.set_silent(10, 7);
+        st.set_silent(20, 7);
+        st.set_silent(30, 8);
         let last = st.get_all_soldiers().copied().filter(|&sid| sid != 30).last().unwrap();
-        assert_eq!(
-            m.remove_soldier_from_player(&st, 7),
-            vec![Event::EntityRemoved]
-        );
-        assert_eq!(m.removed_entities, vec![last]);
-        assert_eq!(m.take_outbox(), vec![Event::EntityRemoved]);
-
-        // 玩家 8 只有一个兵 ⇒ 就是它
-        assert_eq!(
-            m.remove_soldier_from_player(&st, 8),
-            vec![Event::EntityRemoved]
-        );
-        assert_eq!(m.removed_entities, vec![last, 30]);
-        assert_eq!(m.take_outbox(), vec![Event::EntityRemoved], "清空发件箱再验下一条");
-
-        // 玩家 9 一个兵都没有 ⇒ 空了：一条不发、`+0x90` 也不推进（`0x4768d9 je`）
-        assert!(m.remove_soldier_from_player(&st, 9).is_empty());
-        assert_eq!(m.removed_entities, vec![last, 30]);
-        assert!(m.take_outbox().is_empty());
+        drop(st);
+        let drain = || client.event_queue.borrow_mut().drain_tags();
+        drain();
+        m.remove_soldier_from_player(7);
+        assert_eq!(m.removed_entities, [last]);
+        assert_eq!(drain(), [Event::EntityRemoved]);
+        m.remove_soldier_from_player(8);
+        assert_eq!(m.removed_entities, [last, 30]);
+        assert_eq!(drain(), [Event::EntityRemoved]);
+        m.remove_soldier_from_player(9);
+        assert_eq!(m.removed_entities, [last, 30]);
+        assert!(drain().is_empty());
     }
 
     /// `set_player_num_soldiers`（`0x476320`）：闸门是**状态 1 = Setup**，两个方向都要对。
@@ -3656,25 +3551,29 @@ mod f3_boundary_tests {
         let _ids = crate::_scaffold::id_probe::IdProbe::install(70);
         gsm.borrow_mut().set_state(GameState::Setup);
         let mut m = gsm.borrow_mut();
-        let plan = m.set_player_num_soldiers(7, 2);
-        assert_eq!((plan.have, plan.add, plan.remove), (0, 2, 0));
-        let plan = m.set_player_num_soldiers(7, 5);
-        assert_eq!((plan.have, plan.add, plan.remove), (2, 3, 0));
-        assert_eq!(
-            plan.events,
-            [Event::SoldierInfo, Event::EntityEffectInfo].repeat(3)
-        );
+        let drain = || client.event_queue.borrow_mut().drain_tags();
+        drain();
+        let pair = [Event::SoldierInfo, Event::EntityEffectInfo];
+        m.set_player_num_soldiers(7, 2);
+        assert_eq!(drain(), pair.repeat(2));
+        m.set_player_num_soldiers(7, 5);
+        assert_eq!(drain(), pair.repeat(3));
         assert_eq!(soldiers.borrow().get_soldiers_from_owner(7).len(), 5);
-        assert!(m.set_player_num_soldiers(7, 5).events.is_empty());
+        m.set_player_num_soldiers(7, 5);
+        assert!(drain().is_empty());
         let last = soldiers.borrow().get_all_soldiers().copied().last().unwrap();
-        let plan = m.set_player_num_soldiers(7, 4);
-        assert_eq!((plan.have, plan.add, plan.remove), (5, 0, 1));
-        assert_eq!(plan.events, vec![Event::EntityRemoved]);
-        assert_eq!(m.removed_entities, vec![last]);
+        m.set_player_num_soldiers(7, 4);
+        assert_eq!(drain(), [Event::EntityRemoved]);
+        assert_eq!(m.removed_entities, [last]);
+
+        // 借用冲突可以捕捉非 Setup 时过早读取士兵表。
+        let _guard = soldiers.borrow_mut();
         for phase in GameState::VARIANTS {
             if phase != GameState::Setup {
                 m.state = phase;
-                assert_eq!(m.set_player_num_soldiers(7, 9), SoldierCountPlan::default());
+                m.set_player_num_soldiers(7, 9);
+                assert!(drain().is_empty());
+                assert_eq!(m.removed_entities, [last]);
             }
         }
     }
