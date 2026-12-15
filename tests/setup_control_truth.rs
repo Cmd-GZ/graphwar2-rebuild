@@ -1068,6 +1068,46 @@ fn clear_state_executes_exact_binary_order_and_preserves_chat_messages_vec() {
     assert_eq!(core.chat_messages.len(), 1);
 }
 
+fn chat_draw_calls(draw: Vec<(String, usize)>) -> Vec<String> {
+    draw
+        .into_iter()
+        .map(|(node, key)| match node.as_str() {
+            "ChatBox" => "chat_box_clear".to_owned(),
+            "ChatPopUp" => format!("popup_visible:{}", key != 0),
+            "ChatButtonSetup" => format!("chat_icon:Setup:{}", CHAT_ICON_PATHS[key]),
+            "ChatButtonPlay" => format!("chat_icon:Play:{}", CHAT_ICON_PATHS[key]),
+            _ => panic!("unknown receiver {node}"),
+        })
+        .collect()
+}
+
+#[test]
+fn button_dispatch_uses_the_cached_play_chat_button_if_present() {
+    use serde_json::{json, Value};
+    let mut cases = 0;
+    for line in include_str!("../fixtures/setup_chat.jsonl").lines() {
+        let r: Value = serde_json::from_str(line).unwrap();
+        let mut host = FakeSetupHost::default();
+        host.bound_nodes.chat_button_play = r["present"].as_bool().unwrap();
+        let mut core = SetupControlCore::new();
+        core.ready(&mut host);
+        host.action_order.clear();
+        if let Some(enabled) = r["enabled"].as_u64() {
+            core.enable_play_chat_button(&mut host, enabled != 0);
+            let writes: Vec<_> = host.play_chat_disabled_writes.into_iter()
+                .map(|disabled| ("ChatButtonPlay", u8::from(disabled)))
+                .collect();
+            assert_eq!(json!(writes), r["writes"]);
+        } else {
+            core.clear_state(&mut host);
+            let draw = serde_json::from_value(r["writes"].clone()).unwrap();
+            assert_eq!(host.action_order, chat_draw_calls(draw));
+        }
+        cases += 1;
+    }
+    assert_eq!(cases, 6);
+}
+
 /// Linux 0x4cf670 installs the closures we drive via native buttons and the
 /// backend in tools/setup_control_oracle.py. Keep engine operations ordered.
 #[test]
@@ -1168,17 +1208,7 @@ fn linux_ready_and_chat_callbacks_follow_the_supplied_image() {
                 "clear" => core.clear_state(&mut host),
                 _ => panic!("unknown step {}", step.op),
             }
-            let calls: Vec<_> = step
-                .draw
-                .into_iter()
-                .map(|(node, key)| match node.as_str() {
-                    "ChatBox" => "chat_box_clear".to_owned(),
-                    "ChatPopUp" => format!("popup_visible:{}", key != 0),
-                    "ChatButtonSetup" => format!("chat_icon:Setup:{}", CHAT_ICON_PATHS[key]),
-                    "ChatButtonPlay" => format!("chat_icon:Play:{}", CHAT_ICON_PATHS[key]),
-                    _ => panic!("unknown receiver {node}"),
-                })
-                .collect();
+            let calls = chat_draw_calls(step.draw);
             assert_eq!(host.action_order, calls, "step {total}");
             assert_eq!(core.chat_icon_state.as_u8(), step.icon);
             assert_eq!(core.ip_dirty as u8, step.ip);

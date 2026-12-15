@@ -1985,3 +1985,44 @@ cargo test --offline --test room_cycle_truth --test plane_drawers_slice2_truth
 .reference/venv/bin/python tools/weak_specializations.py --history --check
 cargo test --offline --test weak_caller --test play_screen_slice1_truth
 ```
+
+## 71. 房间列表的构造与点击入口
+
+### 71.1 构造与按帧投影
+
+〔观测〕Linux `0x420ff6` 经 `0x9bb740` 调用 `0x4f8e80`。执行这个构造器及 Android `0x450a90`、macOS x86-64 `0x15b4d0` 和 arm64 `0x136110` 的 `IVBoxContainer::init`，传入可辨识的 Godot 基类和已初始化的随机数种子。四个结果均为 112 字节。`+0 / +16` 的发送端与接收端指向同一通道，`+32` 保留 24 字节基类，`+56` 是空表，`+104` 为假。Mac 侧替换分配和复制调用。复原库在 64 位 release 构建检查上述位置，debug 下 gdext 的基类多占 8 字节。
+
+〔逐位〕Linux 在新建通道上运行 `0x3f4970 / 0x3fba00`，IPv4 与 IPv6 各有一条 32 字节载荷原样收回。空通道返回的前三字节是 `02 00 00`，最后一个发送端经 `0x403400` 释放后是 `02 00 01`。`process` 检查前两字节，遇到这两种错误都会结束排空。
+
+〔观测〕[原版列表执行器](../tools/room_list_oracle.py)控制场景节点、引擎调用、贴图句柄、借用边界和最终连接入口，实际运行 Linux `0x4f90b0` 的两个源表分支、分配订阅闭包、发送和接收、更新行表以及清理路径。17 帧记录包含以下区别。
+
+- 同键改变标题、人数、模式和锁状态时复用原行和订阅。人数两侧各有两个空格，含 `4294967295`。`0x4f9d52` 取的禁用位与事件 62 的 `GameInfo.locked`（`+0x3e`）一致。四张贴图表中各模式的索引通过不同句柄核查，未比较贴图像素。
+- 处理器消失时原行仍在。有处理器、空目录时进入清理并释放旧行。两者也区别于用户切换来源时的显式清理，见[验证 §55](#55-大厅控制器与房间来源)。
+- 点击按行键重查 LAN，未命中再查 Broker。显示 Global 时，同键 LAN 记录仍优先。投递当前查得的地址，可能与建行时不同。点击后隐藏列表，下次 `process` 仍会在可见性判断前调用 `0x5159a0`。同一地址连续投递两次，观测到两次进入该函数。最终网络连接的存续不在此探针范围。
+
+### 71.2 回调、地址和历史版本
+
+〔观测〕两条更新分支引用 `0x9601e8 / 0x960210`，闭包环境均为 56 字节。虚表 `+32` 的 `0x4f01c0` 保留发送端和后端引用，`+24` 的 `0x500070` 消耗两者。两者与 Android `0x449124` 的查表次序、投递结果见 [16 例查找](../fixtures/room_lookup_truth.jsonl)和[入口对照](../fixtures/room_entries.jsonl)。人为把记录的地址标签写为 2 时没有投递。直接用两端事件解码器喂 `null`、空串或缺字段均失败，IPv4、IPv6 成功。此内存试验不能推出协议字段可选。
+
+〔观测〕Mac 四版双架构的具名回调各跑 16 例。2.0.53 和 2.0.54 直接进入 `start_client_to_remote_server`，2.0.57 和 2.0.60 先投递。Intel 旧版符号保留 LAN 的 `Map<Iter<SocketAddr, LanGameInfoInt>, _>`，其他切片保留 Broker 的 `Iter<SocketAddr, GameInfo>`。这是每个切片能独立定位的实例，单一符号名不能限定点击只查一张表。〔未知〕原作者使用 `entry` 的具体表达式及早期 `get_join_address` 方法在目标版是否仍以内联形式存在。
+
+### 71.3 切片终点与注册代码
+
+〔观测〕两个真正的 Join 入口遇到借用冲突时把 `0x9600b0` 作为 `graphwar_lan_vbox.rs:59:40` 传入错误路径。另两个历史匹配项用它表示切片结束位置。跟踪实际读取，只访问 `0x9600a0` 和 `0x9600a8` 处的指针与长度，对应参数 `text`。`0x5005b0` 注册 `PlayerShowcase.on_text_change`，`0x500810` 注册 `GraphwarFunctionInput` 的四个方法，其中两个调用 `0x4dec00` 构造元数据。逐个调用十个普通与指针调用入口以确认接收类型。两处旧匹配的计数范围见 [C-23](CONFLICTS.md)。
+
+### 71.4 根节点回到准备页
+
+〔观测〕[准备页探针](../tools/setup_chat_oracle.py)运行 Linux 原版 `ready`，在 `process_button_pressed` 的三个片段替换节点查找返回值和绑定操作，从查找处执行到释放绑定之前。`0x3b2312 / 0x3b2c3a` 查找后通过 `0x4c5e10` 操作缓存的 `ChatButtonPlay`，传入 0 和 1，分别写禁用和启用。Android `0x4ca2f4` 也有同样极性。缺按钮时均不写。第三处 `0x3b2f06` 取贴图加载器并调 `0x4c1ae0`，依次清聊天框、复位两枚现存图标并隐藏弹窗。缺对局聊天按钮时跳过对应图标。独立核查递归查找与复原库 29 个方法和类型组合，不能由符号存在推出全部调用路径等价。
+
+复跑使用本地参考库。Rust 列表测试核对无引擎宿主，真实节点及回环检查见[客户端房间列表检查](16-client.md#104-房间列表与加入时序)。
+
+```bash
+P=.reference/venv/bin/python
+for t in room_init room_lookup room_list lan_entry lobby_control setup_chat; do
+    "$P" "tools/${t}_oracle.py" --check
+done
+"$P" tools/macos_room_check.py --history
+"$P" tools/graphwar_nodes_oracle.py --check --library client/libgw2_rebuild.so
+cargo test --offline --test lan_broker_live_truth --test setup_control_truth
+cargo test --release --offline --features gdext-bindings --lib room_list_object_matches_the_live_offsets
+```

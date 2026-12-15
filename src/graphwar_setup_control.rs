@@ -3249,14 +3249,14 @@ impl GraphwarSetupControl {
     /// —— `0x4ca32c eor w1,w19,#1` 决定极性，`0x4ca338 b BaseButton::set_disabled` 是 tail-call。
     /// 判空是 gdext `RawGd` 的 niche 检查（`0x4ca2f8 ldr x8,[x0,#0xd8] / cmp #1 / b.ne`）。
     ///
-    /// 我方差异（**写清，不假装一样**）：
-    /// * 原版把 `BaseButton` 句柄**缓存在字段 `+0xd8`**（在 `ready`/onready 里赋值，未逐条证）；
-    ///   我方按需 `find_child_ex` 查 —— 因为本文件的视图层子集只建 3 个替身节点
-    ///   （[`STUB_NODE_NAMES`]），缓存成字段会引入一个"找不到也要存"的假状态。
-    /// * 找不到节点时**只记账**（`missing`），不 panic —— 原版的 `+0xd8 == 1` 分支就是"空则返回"。
-    ///
-    /// 档位：**观测**（名字 + 体 + 极性）；节点名与 `+0xd8` 的对应是**推断**（见 [`setup::PLAY_CHAT_BUTTON_NODE`]）。
+    /// Linux `0x4c5e10` 从 `+0xd8` 读句柄，`+0xe0` 传给 `set_disabled`。
+    /// `ready` 和两个切换分支的执行观测见 `tools/setup_chat_oracle.py`。
+    /// 实机场景用缓存的 `ChatButtonPlay`，独立控件测试才在子树中查找。
     pub fn enable_play_chat_button(&mut self, enabled: bool) {
+        if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
+            self.core.enable_play_chat_button(&mut live.borrow_mut().adapter(), enabled);
+            return;
+        }
         let Some(node) = self
             .base()
             .find_child_ex(setup::PLAY_CHAT_BUTTON_NODE)

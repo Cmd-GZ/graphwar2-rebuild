@@ -40,6 +40,7 @@ linux	end	android	module	owner	method	hard	probe
 0x4bf000	0x4bf086	0x4c439c	graphwar_audio_control	GraphwarAudioControl	set_hidden_muted	—	tools/audio_control_oracle.py
 0x4bf340	0x4bf3fc	0x4c46f4	graphwar_audio_control	GraphwarAudioControl	soldier_info_event	—	tools/audio_control_oracle.py
 0x4bf480	0x4bf541	0x4c488c	graphwar_audio_control	GraphwarAudioControl	entity_removed_event	—	tools/audio_control_oracle.py
+0x4c5e10	0x4c5e58	0x4ca2f4	graphwar_setup_control	GraphwarSetupControl	enable_play_chat_button	—	tools/setup_chat_oracle.py
 0x4c5e60	0x4c5f92	0x4ca340	graphwar_crash_reporter	GraphwarCrashReporter	clear_report	—	tools/crash_report_oracle.py
 0x4c5fa0	0x4c6515	0x4ca444	graphwar_crash_reporter	GraphwarCrashReporter	send_pending_report	—	tools/crash_report_oracle.py
 0x4c6520	0x4c69a0	0x4ca8b4	graphwar_crash_reporter	GraphwarCrashReporter	resolve_default_address	—	tools/crash_report_oracle.py
@@ -55,6 +56,7 @@ linux	end	android	module	owner	method	hard	probe
 0x4ef020	0x4ef390	0x448160	math_function	FunctionRandomizer	create_random_region	—	tools/ai_gen_parity.py
 0x4f7bb0	0x4f804d	0x44fa48	graphwar_player_screen_control	GraphwarPlayerScreenControl	insert_button_in_vbox	—	tools/player_grid_oracle.py
 0x4f8330	0x4f8768	0x450020	graphwar_player_screen_control	GraphwarPlayerScreenControl	update_buttons_background_in_vbox	—	tools/player_grid_oracle.py
+0x4f8e80	0x4f90a8	0x450a90	graphwar_lan_vbox	GraphwarLanVBox	init	—	tools/room_init_oracle.py
 0x5147b0	0x5147f0	0x406b4c	graphwar_backend	GraphwarBackend	setup_level	—	tools/server_lifetime_oracle.py
 0x514860	0x514899	0x406c0c	graphwar_backend	GraphwarBackend	stop_server	—	tools/server_lifetime_oracle.py
 0x5148a0	0x514a01	0x406c64	graphwar_backend	GraphwarBackend	start_server	—	tools/server_lifetime_oracle.py

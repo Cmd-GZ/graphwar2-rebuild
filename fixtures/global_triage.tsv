@@ -3,6 +3,7 @@
 # 重算：.reference/venv/bin/python tools/global_triage.py
 # 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）
 # L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。
+# L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。
 # L6-once 为实测闭包表的消费入口，见 button_callbacks.tsv，按编译器适配入口单列。
 # L6-callback 为原版调用实参确认的表外闭包，归入父方法，见 campaign_callbacks.tsv。
 # layer=L1-t93 的 49 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；
@@ -2082,7 +2083,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4c5c00	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0xb0	0xa9	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4c5cb0	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0xb0	0xa9	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4c5d60	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0xb0	0xa9	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4c5e10		0x50	0x48	—	—	na:gdext-glue	str-godot	L3-str	2	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem）⇒ gdext 侧产物
+0x4c5e10	graphwar_setup_control.rs::GraphwarSetupControl::enable_play_chat_button	0x50	0x48	src/graphwar_setup_control.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x4c5e10..0x4c5e58，Android 0x4ca2f4 GraphwarSetupControl::enable_play_chat_button，计于 0x4c5e10，执行见 tools/setup_chat_oracle.py
 0x4c5e60	graphwar_crash_reporter.rs::GraphwarCrashReporter::clear_report	0x140	0x132	src/graphwar_crash_reporter.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x4c5e60..0x4c5f92，Android 0x4ca340 GraphwarCrashReporter::clear_report，计于 0x4c5e60，执行见 tools/crash_report_oracle.py
 0x4c5fa0	graphwar_crash_reporter.rs::GraphwarCrashReporter::send_pending_report	0x580	0x575	src/graphwar_crash_reporter.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x4c5fa0..0x4c6515，Android 0x4ca444 GraphwarCrashReporter::send_pending_report，计于 0x4c5fa0，执行见 tools/crash_report_oracle.py
 0x4c6520	graphwar_crash_reporter.rs::GraphwarCrashReporter::resolve_default_address	0x480	0x480	src/graphwar_crash_reporter.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x4c6520..0x4c69a0，Android 0x4ca8b4 GraphwarCrashReporter::resolve_default_address，计于 0x4c6520，执行见 tools/crash_report_oracle.py
@@ -2236,7 +2237,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4de450		0x290	0x288	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/meta/signature.rs, /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/registry/method.rs
 0x4de6e0		0x290	0x28d	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/meta/signature.rs, /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/registry/method.rs
 0x4de970		0x290	0x288	—	—	na:gdext-glue	loc-gdext	L1-location	2	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/meta/signature.rs, /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/registry/method.rs
-0x4dec00	graphwar_lan_vbox::GraphwarLanVBox::update_game_list::{{closure}}	0x210	0x205	src/graphwar_lan_vbox.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
+0x4dec00	graphwar_lan_vbox::GraphwarLanVBox::update_game_list::{{closure}}	0x210	0x205	src/graphwar_lan_vbox.rs	hard	implemented	F1	L1-location	2	0	C-23 旧规则误配，仅保留历史计数。实际为GraphwarFunctionInput 的参数元数据构造，见 tools/lan_entry_oracle.py
 0x4dee10		0x200	0x1ff	—	—	na:gdext-glue	loc-gdext	L1-location	2	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/registry/method.rs
 0x4df010		0x290	0x288	—	—	na:gdext-glue	loc-gdext	L1-location	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/meta/signature.rs, /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/registry/method.rs
 0x4df2a0		0x290	0x288	—	—	na:gdext-glue	loc-gdext	L1-location	3	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/meta/signature.rs, /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/registry/method.rs
@@ -2451,7 +2452,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4f8c40		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（processupcast_refEffectDrawerGraphwarSetupControlGraphwa；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4f8d00		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（readyPlayerShowcaseGraphwarLanVBoxAudioServerget_bus_ind；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
 0x4f8dc0		0xc0	0xb6	—	—	na:gdext-glue	str-godot	L3-str	0	1	引用 Godot 引擎/gdext 字符串（GraphwarFunctionInputUpcast failed. This is a bug; pleas；同时含类名/方法名 blob，是方法注册壳）⇒ gdext 侧产物
-0x4f8e80		0x230	0x228	—	—	na:std-mono	prop:std	L4-prop	0	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
+0x4f8e80	graphwar_lan_vbox.rs::GraphwarLanVBox::init	0x230	0x228	src/graphwar_lan_vbox.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x4f8e80..0x4f90a8，Android 0x450a90 GraphwarLanVBox::init，计于 0x4f8e80，执行见 tools/room_init_oracle.py
 0x4f90b0	graphwar_lan_vbox.rs::GraphwarLanVBox::process	0x4100	0x4100	src/graphwar_lan_vbox.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4fd1b0	graphwar_function_input.rs::GraphwarFunctionInput::ready	0x2f0	0x2ee	src/graphwar_function_input.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4fd4a0	graphwar_function_input.rs::GraphwarFunctionInput::process	0x1920	0x1916	src/graphwar_function_input.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -2509,8 +2510,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x500530		0x40	0x37	—	—	na:std-mono	std:	L1-location	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x500570		0x10	0x1	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x500580		0x30	0x2f	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x5005b0	graphwar_lan_vbox::GraphwarLanVBox::update_game_list::{{closure}}	0x260	0x258	src/graphwar_lan_vbox.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x500810		0x1e0	0x1d9	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：on_text_changetext_changedGraphwarLongPressAnimationexplicit pan
+0x5005b0	graphwar_lan_vbox::GraphwarLanVBox::update_game_list::{{closure}}	0x260	0x258	src/graphwar_lan_vbox.rs	hard	implemented	F1	L1-location	0	0	C-23 旧规则误配，仅保留历史计数。实际为PlayerShowcase 的 on_text_change 注册，见 tools/lan_entry_oracle.py
+0x500810	GraphwarFunctionInput 注册器	0x1e0	0x1d9	src/graphwar_function_input.rs	entry	na:gdext-glue	register:methods	L6-register	0	0	观测 注册四个方法，两次调用 0x4dec00。见 tools/lan_entry_oracle.py
 0x5009f0		0x170	0x16a	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x500b60		0x480	0x47f	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：are_ads_enabledget_ad_unit_idGraphwar Clipon_size_changedon_text
 0x500fe0		0x10	0x1	—	—	unknown	no-evidence	L-none	0	7	无 Location、无结构证据、无可判串 ⇒ 判不了

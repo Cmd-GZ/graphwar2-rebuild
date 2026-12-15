@@ -105,6 +105,7 @@ from __future__ import annotations
 import argparse
 from bisect import bisect_right
 import collections
+import json
 import os
 import re
 import sys
@@ -280,6 +281,8 @@ ADDR_TARGETS = {
     **{addr: ("src/graphwar_nodes.rs", "get_node_by_name")
        for addr in ("0x3aafa0", "0x3ab0a0", "0x3ab190", "0x3ab590")},
     "0x3d2520": ("src/weak_caller.rs", "call"),
+    # 0x3b2f8b 是按钮调用点。同文件还含 core 与宿主的同名方法，须检查 impl 类型。
+    "0x4c1ae0": ("src/graphwar_setup_control.rs", "clear_state", "GraphwarSetupControl"),
 }
 
 # 正对照（T30 三个新文件，形态已知）；期望写在预注册文件 §3
@@ -1283,10 +1286,11 @@ def judge(row, matrix, idx, na=None):
     if not hit:
         target = ADDR_TARGETS.get(row["addr"])
         if target:
-            rel, name = target
-            f = idx.find_fn(name, (rel,))
+            rel, name, *owner = target
             a = idx.attach_addr(row["addr_int"], (rel,))
-            if not f or not a or a[0] != f:
+            matches = (a and a[0].name == name and a[0].impl_type == owner[0]
+                       if owner else a and a[0] == idx.find_fn(name, (rel,)))
+            if not matches:
                 raise ValueError(f"审计落点失效：{row['addr']} -> {rel}::{name}")
         else:
             a = idx.attach_addr(row["addr_int"], tuple(ours_present)) or idx.attach_addr(row["addr_int"], all_files)
@@ -1439,6 +1443,22 @@ def judge(row, matrix, idx, na=None):
 # ---------------------------------------------------------------------------
 # 主流程
 # ---------------------------------------------------------------------------
+def room_registration_conflicts():
+    """C-23. Keep the historical match visible, but flag the slice-end false positives."""
+    with open(os.path.join(ROOT, "fixtures/room_entries.jsonl"), encoding="utf-8") as f:
+        records = [json.loads(line) for line in f]
+    registrars = [r for r in records if "registrar" in r]
+    owners = collections.Counter((r["registrar"], r["owner"]) for r in registrars)
+    text = [r for r in registrars if r["arguments"]]
+    if (owners != {("0x5005b0", "PlayerShowcase"): 1, ("0x500810", "GraphwarFunctionInput"): 4}
+            or len(text) != 3 or sum(r["builder"] == "0x4dec00" for r in text) != 2
+            or any(r["arguments"] != ["text"] or r["reads"] != [["0x9600a0", 8], ["0x9600a8", 8]]
+                   for r in text)):
+        raise ValueError("C-23 注册器参数或类型变化，请重跑 tools/lan_entry_oracle.py")
+    return {"0x4dec00": "GraphwarFunctionInput 的参数元数据构造",
+            "0x5005b0": "PlayerShowcase 的 on_text_change 注册"}
+
+
 def build(ledger=None, android_names=None):
     """ledger=None ⇒ 旧行为（--no-na）；ledger=dict ⇒ na 口径 + P2 负向排除（T85 默认）。
 
@@ -1480,10 +1500,16 @@ def build(ledger=None, android_names=None):
     matrix = load_matrix()
     idx = SrcIndex()
     out = []
+    conflicts = room_registration_conflicts() if android_names else {}
     GAP = ("skel", "register-only", "named-miss", "parent-missing")
     UNK = ("hyb-miss", "noname")
     for r in rows:
         j = judge(r, matrix, idx, ledger)
+        if r["addr"] in conflicts and r["name_src"] == ANDROID_SRC:
+            if "GraphwarLanVBox::update_game_list" not in r["name"]:
+                raise ValueError("C-23 的原归属已变，请复核统计口径")
+            j["judge_method"] = ("C-23 旧规则误配，仅保留历史计数。实际为" + conflicts[r["addr"]]
+                                 + "，见 tools/lan_entry_oracle.py")
         if j["bucket"] in ("F1", "F2"):
             j["group"] = "ok"
         elif j["sub"] in GAP:
@@ -1595,7 +1621,11 @@ def stats(out, verbose=True, na=None, noloc=None):
     m2 = c["F1"] + c["F2"]
     m3 = m2 + c["F3"]
     print(f"\n=== 分母 {n}（= fixtures/boundary_audit.tsv 的 527 行，Ghidra funcstarts 口径）")
-    print(f"  F1 有实现+有物证   {c['F1']:4d}  ({c['F1']*100.0/n:5.1f}%)   <- M1 地址或名称指认（不判行为等价）")
+    print(f"  F1 规则指认命中    {c['F1']:4d}  ({c['F1']*100.0/n:5.1f}%)   <- M1 地址或名称指认（不判行为等价）")
+    conflicts = [o["row"]["addr"] for o in out if o["judge_method"].startswith("C-23")]
+    if conflicts:
+        print(f"  C-23 其中 {len(conflicts)} 条已证实为注册代码误配（{', '.join(conflicts)}），"
+              "固定口径保留这些行。类型同名检查无法识别错误的原版归属。")
     print(f"  F2 有实现+无物证   {c['F2']:4d}  ({c['F2']*100.0/n:5.1f}%)")
     print(f"  F3 只有文件/骨架   {c['F3']:4d}  ({c['F3']*100.0/n:5.1f}%)")
     print(f"  F4 完全没有        {c['F4']:4d}  ({c['F4']*100.0/n:5.1f}%)")

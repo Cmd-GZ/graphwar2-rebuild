@@ -65,9 +65,21 @@ fn thirteen_symbols_and_only_three_have_one_to_one_anchors() {
             .count(),
         0
     );
-    // `init` 有名字但没有落点（x86 侧被归到别的模块）
+    // 有独立构造与通道实测，无源码行号。
     let init = lv::function_named("<GraphwarLanVBox as IVBoxContainer>::init").unwrap();
-    assert_eq!(init.link, lv::Link::Unattributed);
+    assert_eq!(init.link, lv::Link::Observed);
+    let records: Vec<serde_json::Value> = include_str!("../fixtures/room_init.jsonl")
+        .lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert_eq!(records.len(), 4);
+    assert_eq!(records[0]["entry"], format!("{:#x}", init.x86.unwrap()));
+    assert_eq!(records[1]["entry"], format!("{:#x}", init.arm64));
+    assert_eq!(records[0]["empty"], "020000");
+    assert_eq!(records[0]["disconnected"], "020001");
+    for record in records {
+        assert_eq!(record["show_global"], lv::DEFAULT_SHOW_GLOBAL);
+        assert_eq!(record["same_channel"], true);
+        assert_eq!(record["table"], serde_json::json!([0, 0, 0, 123, 456]));
+    }
     assert_eq!(init.size, 400);
     assert_eq!(init.anchor, None);
     // 2024 版有 `get_join_address`，2.0.60 没有这个符号 ⇒ 本表里也不许出现
@@ -375,7 +387,7 @@ fn this_module_consumes_no_events_only_two_maps() {
 /// 判据 14：未知项与"与 client 的出入"都被登记，且没有被写成结论。
 #[test]
 fn unknowns_and_client_diffs_are_registered() {
-    assert_eq!(lv::UNKNOWNS.len(), 4);
+    assert_eq!(lv::UNKNOWNS.len(), 2);
     assert_eq!(lv::CLIENT_DIFF_COUNT, 6);
     // 每条未知都必须带档位词（未知 / 未定 / 推断），不许写成陈述句
     for u in lv::UNKNOWNS.iter() {

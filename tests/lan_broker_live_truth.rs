@@ -55,9 +55,9 @@ fn fixture_addr(value: &serde_json::Value) -> SocketAddr {
 
 #[test]
 fn join_rechecks_lan_then_global_as_on_both_platforms() {
-    use gw2_rebuild::graphwar_lan_broadcaster_v6::Room;
+    use gw2_rebuild::graphwar_lan_broadcaster_v6::LanGameInfoInt;
     #[cfg(target_pointer_width = "64")]
-    assert_eq!(std::mem::size_of::<(SocketAddr, Room)>(), 120);
+    assert_eq!(std::mem::size_of::<(SocketAddr, LanGameInfoInt)>(), 120);
     for line in include_str!("../fixtures/room_lookup_truth.jsonl").lines() {
         let r: serde_json::Value = serde_json::from_str(line).unwrap();
         let case = r["case"].as_str().unwrap();
@@ -66,7 +66,7 @@ fn join_rechecks_lan_then_global_as_on_both_platforms() {
         let mut lan = GraphwarLanBroadcasterV6::new(0);
         let mut broker = GraphwarServerBrokerHandler::new();
         if r["lan"] == true {
-            lan.rooms.insert(key, Room {
+            lan.rooms.insert(key, LanGameInfoInt {
                 info: sample_broadcast("LAN", GameState::Setup, 1, "198.51.100.1:36120", false),
                 seen_at: Instant::now(),
             });
@@ -263,6 +263,144 @@ impl<'a> LanVBoxHost for TestLanVBoxHost<'a> {
     fn queue_free_row(&mut self, row: RowId) {
         self.rows.remove(&row);
         self.freed.push(row);
+    }
+}
+
+#[test]
+fn game_info_address_is_required_on_the_wire() {
+    use gw2_rebuild::graphwar_event::GraphwarEvent;
+    let mut total = 0;
+    for line in include_str!("../fixtures/room_entries.jsonl").lines() {
+        let r: serde_json::Value = serde_json::from_str(line).unwrap();
+        let Some(wire) = r["wire"].as_str() else {
+            continue;
+        };
+        total += 1;
+        let decoded = GraphwarEvent::deserialize(wire.as_bytes());
+        assert_eq!(decoded.is_ok(), r["accepted"], "{wire}");
+        if let Ok(event) = decoded {
+            assert_eq!(event.serialize().unwrap(), wire.as_bytes());
+            let GraphwarEvent::GameInfo(e) = event else {
+                panic!("{wire}")
+            };
+            assert_eq!(r["tag"], u8::from(e.game_info.address.is_ipv6()));
+        }
+    }
+    assert_eq!(total, 5);
+}
+
+/// Replay the captured Linux list on the engine-free host. IDs are names for
+/// created nodes. Subsequent clicks and retention must reuse those same nodes.
+#[test]
+fn list_frames_keep_rows_and_recheck_current_addresses_before_connecting() {
+    use gw2_rebuild::graphwar_lan_broadcaster_v6::LanGameInfoInt;
+    use serde_json::{json, Value};
+    fn source(v: &Value) -> Option<(SocketAddr, Broadcast)> {
+        let key = v["key"].as_str()?.parse().unwrap();
+        let mut info = sample_broadcast(
+            v["title"].as_str().unwrap(),
+            GameState::Setup,
+            v["count"].as_u64().unwrap().try_into().unwrap(),
+            v["address"].as_str().unwrap(),
+            v["locked"].as_bool().unwrap(),
+        );
+        let [axis, function, turn, time]: [usize; 4] =
+            serde_json::from_value(v["modes"].clone()).unwrap();
+        info.axis_mode = AxisMode::ALL[axis];
+        info.function_mode = FunctionMode::ALL[function];
+        info.turn_mode = TurnMode::ALL[turn];
+        info.time_mode = TimeMode::ALL[time];
+        Some((key, info))
+    }
+
+    let frames: Vec<_> = include_str!("../fixtures/room_list_truth.jsonl")
+        .lines()
+        .map(|s| {
+            let r: Value = serde_json::from_str(s).unwrap();
+            let mut lan = GraphwarLanBroadcasterV6::new(0);
+            let mut broker = GraphwarServerBrokerHandler::new();
+            if let Some((key, info)) = source(&r["lan"]) {
+                lan.rooms.insert(
+                    key,
+                    LanGameInfoInt {
+                        info,
+                        seen_at: Instant::now(),
+                    },
+                );
+            }
+            broker.rooms.extend(source(&r["broker"]));
+            (r, lan, broker)
+        })
+        .collect();
+    assert_eq!(frames.len(), 17);
+    let mut host = TestLanVBoxHost::from_broker(&frames[0].2);
+    let mut list = LanVBoxCore::new();
+    for (r, lan, broker) in &frames {
+        let case = r["case"].as_str().unwrap();
+        let steps = r["steps"].as_array().unwrap();
+        let args = |action: &str| {
+            steps
+                .iter()
+                .filter(|s| s[0] == action)
+                .map(|s| s[1].clone())
+                .collect::<Vec<_>>()
+        };
+        host.visible = r["visible"].as_bool().unwrap();
+        host.lan = (!r["lan"].is_null()).then_some(lan);
+        host.broker = (!r["broker"].is_null()).then_some(broker);
+        host.freed.clear();
+        host.started_remote.clear();
+        list.set_room_source(r["show_global"].as_bool().unwrap(), &mut host);
+        for id in r["clicks"].as_array().unwrap() {
+            let id = id.as_u64().unwrap();
+            assert!(host.rows.contains_key(&id), "{case}");
+            host.click_join(id);
+        }
+        assert_eq!(json!(host.lookups.take()), r["clicked"], "{case}");
+        let created = args("instantiate");
+        if let Some(id) = created.first() {
+            host.next_id = id.as_u64().unwrap();
+        }
+        let changes = list.process(&mut host);
+        assert_eq!(json!(host.started_remote), Value::Array(args("connect")), "{case}");
+        assert_eq!(json!(host.lookups.take()), r["retain"], "{case}");
+        assert_eq!(changes.created.len(), created.len(), "{case}");
+        assert_eq!(json!(host.freed), Value::Array(args("free")), "{case}");
+        let rows = r["rows"].as_object().unwrap();
+        assert_eq!(host.rows.len(), rows.len(), "{case}");
+        assert_eq!(
+            changes.created.len() + changes.refreshed.len(),
+            args("disabled").len(),
+            "{case}"
+        );
+        for (key, row) in rows {
+            let id = row[0].as_u64().unwrap();
+            assert_eq!(list.row(&key.parse().unwrap()), Some(&id), "{case}");
+            if changes.source_present {
+                let view = host.row_view(id).unwrap();
+                assert_eq!(
+                    args("disabled"),
+                    [json!(u8::from(view.join_disabled))],
+                    "{case}"
+                );
+                assert_eq!(
+                    args("text"),
+                    [json!(view.room_name), json!(view.player_count_text)],
+                    "{case}"
+                );
+                // Each controlled texture table maps mode n to base ID + n.
+                assert_eq!(
+                    args("icon"),
+                    [
+                        json!(10 + view.axis_mode as u8),
+                        json!(20 + view.function_mode as u8),
+                        json!(30 + view.turn_mode as u8),
+                        json!(40 + view.time_mode as u8),
+                    ],
+                    "{case}"
+                );
+            }
+        }
     }
 }
 

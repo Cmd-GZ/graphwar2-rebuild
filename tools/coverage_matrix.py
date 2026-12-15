@@ -725,9 +725,9 @@ mod("graphwar_game_state_manager.rs", "graphwar",
 mod("graphwar_graphics_manager.rs", "graphwar", ("src/graphwar_graphics_manager.rs",), "观测",
     "6 函数。**TextureLoader 不在本模块**——它是独立模块 graphwar_texture_loader（三张 HashMap<String,Gd<Texture2D>> @ +0x150/+0x180/+0x1b0，按名字 memcmp 索引，GraphwarRootNode 的 INode impl 里 0x39a328 唯一构造、21KB 饿汉加载）。本模块只管 player_id→名字 三张表（+0x18/+0x48/+0x78）与 51/53/55 三条 info 事件（docs/16 §31）")
 mod("graphwar_lan_broadcaster_v6.rs", "graphwar", ("src/graphwar_lan_broadcaster_v6.rs",), "观测",
-    "5/5（0x457110 查询 LAN 地址，room_lookup_oracle 双端执行）。广播周期 **1 秒**（elapsed > 1s，正好 1.000s 不发）；收侧去重 = 房间表键发送方 SocketAddr + **10 秒 TTL**（cmp x0,#0xa）；**广播的 address 恒为 [::1]:<port>**（set_room_info 里 IpAddr::from_str(「::1」)）（docs/09 §12）")
+    "5/5（0x457110 查询 LAN 地址，room_lookup_oracle 双端执行，Mac 的 get_all_games 迭代 LanGameInfoInt）。广播周期 **1 秒**（elapsed > 1s，正好 1.000s 不发）；收侧去重 = 房间表键发送方 SocketAddr + **10 秒 TTL**（cmp x0,#0xa）；**广播的 address 恒为 [::1]:<port>**（set_room_info 里 IpAddr::from_str(「::1」)）（docs/09 §12）")
 mod("graphwar_lan_vbox.rs", "graphwar", ("src/graphwar_lan_vbox.rs",), "观测",
-    "13 个 FUNC 全登记；process = 0x4f90b0（唯一锚，16 个三元组）。**不消费任何事件**——每帧直读两张表（LAN 广播器 +0x128/+0x1a0 或 broker +0x240/+0x248）；行节点 = 新场景实例 + 按 SocketAddr 缓存复用；0x4f01c0 先查 LAN 再查 Global，下一帧取地址；**没有排序**（HashMap 迭代序）（docs/09 §10）")
+    "Android 13 个 FUNC。Linux 0x4f8e80 构造 112 B，0x4f90b0 按键复用行，处理器缺席则保留。0x4f01c0 / 0x500070 依次查 LAN、Global 并投递当前地址，process 在可见性判断前逐个取走。两处注册误配见 C-23。验证 §71。")
 mod("graphwar_level_generator.rs", "graphwar", ("src/graphwar_level_generator.rs", "src/graphwar_level_generator/tables.rs"), "逐位",
     "0x466c40 经弱容器取障碍管理器。0x466d20 暂存关卡事件。13 个抓包障碍、1035 个正态样本、19 组落点与 3 组整轮生成的指定输出逐位对拍，含末桶与两侧尾部。对象总长 16 B 为推断。")
 mod("graphwar_level_manager.rs", "graphwar", ("src/graphwar_level_manager.rs",), "观测",

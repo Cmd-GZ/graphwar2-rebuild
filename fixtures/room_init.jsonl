@@ -1,0 +1,4 @@
+{"platform":"linux","entry":"0x4f8e80","channel_tag":1,"same_channel":true,"base":[11,12,13],"table":[0,0,0,123,456],"show_global":false,"empty":"020000","disconnected":"020001"}
+{"platform":"android","entry":"0x450a90","channel_tag":1,"same_channel":true,"base":[11,12,13],"table":[0,0,0,123,456],"show_global":false}
+{"platform":"x86_64","entry":"0x15b4d0","channel_tag":1,"same_channel":true,"base":[11,12,13],"table":[0,0,0,123,456],"show_global":false}
+{"platform":"arm64","entry":"0x136110","channel_tag":1,"same_channel":true,"base":[11,12,13],"table":[0,0,0,123,456],"show_global":false}

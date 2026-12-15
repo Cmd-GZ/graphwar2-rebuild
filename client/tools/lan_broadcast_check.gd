@@ -122,7 +122,13 @@ func exercise() -> void:
 	var join := list.find_child("JoinButton", true, false) as Button
 	if check(join and join.is_visible_in_tree() and not join.disabled, "Join enabled"):
 		join.set_meta("room_address", "127.0.0.1:7")
+		# The list itself drains its channel even when the parent does not process.
+		main.set_process(false)
 		join.emit_signal("pressed")
+		check(not main.call("live_client_active"), "press only posts the selected address")
+		await process_frame
+		check(main.call("live_client_active"), "list starts the client without a parent frame")
+		main.set_process(true)
 		if check(await until(game.is_connection_available), "Join uses updated backend address"):
 			var peer := game.take_connection()
 			var body := '{"NewConnectionRequest":{"major_version":"2.0","minor_version":"60"}}'.to_utf8_buffer()

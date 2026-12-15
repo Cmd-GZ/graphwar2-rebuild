@@ -1038,8 +1038,8 @@ AUDIT2_STRUCT = [
     ("ReplayControl", "src/graphwar_replay_control.rs", 0x4C6F40, None),
     ("LevelManager", "src/graphwar_level_manager.rs", 0x499740, None),
     ("ClientConnectionHandler", "src/graphwar_client_connection_handler.rs", 0x45A340, None),
-    ("AxisDrawer", "src/_scaffold/gdext_mod.rs", 0x3E2A00, None),
-    ("GraphwarLanVBox", "src/graphwar_lan_vbox.rs", 0x4DEC00, None),
+    ("AxisDrawer", "src/axis_drawer.rs", 0x4E05B0, None),
+    ("GraphwarLanVBox", "src/graphwar_lan_vbox.rs", 0x4F8E80, None),
 ]
 
 
@@ -1341,6 +1341,10 @@ def cmd_tsv2(p, args):
         if nf and inside and nf * 2 <= len(inside) and judge == "unknown":
             # 我方字段数远少于窗口偏移数 ⇒ 窗口几乎不可能是我方这个结构体（多字段/多对象混采）
             note += "；⚠️ 我方只 %d 个字段而窗口有 %d 个偏移 ⇒ 窗口大概率不是该结构体" % (nf, len(inside))
+        if name == "GraphwarLanVBox" and anchor == 0x4f8e80:
+            note = ("实测 0x4f8e80 以 +0/+16 构造通道两端，+32 复制 Base，+56 构造表，+104 清来源开关。"
+                    "旧锚 0x4dec00 构造方法注册参数，原先 0x92..0x98 的区间不属于列表。"
+                    "E7/E8 仍按机械规则判定。独立的构造、发行版偏移检查见 docs/06-verification.md §71。")
         if name == "EffectAudioData" and anchor == 0x5238c0:
             # 保留 E7/E8 预注册判词，单列已实测的窗口身份，防止把错误上界用作元素大小。
             note = ("此窗口为整个音频控制器的分配与初始化，E7/E8 的区间不适用于元素。"

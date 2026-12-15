@@ -241,7 +241,13 @@ func join_local_room(directory_peer: StreamPeerTCP, room: String) -> void:
 	if join != null:
 		# The metadata is for diagnostics. The callback needs the live backend table.
 		join.set_meta("room_address", "127.0.0.1:%d" % broker.get_local_port())
+		# The list itself drains its channel even when the parent does not process.
+		main.set_process(false)
 		join.emit_signal("pressed")
+		check(not main.call("live_client_active"), "press only posts the selected address")
+		await process_frame
+		check(main.call("live_client_active"), "list starts the client without a parent frame")
+		main.set_process(true)
 		var contacted := await until(game.is_connection_available)
 		check(contacted and not broker.is_connection_available(), "Join uses the advertised game port")
 		if contacted:

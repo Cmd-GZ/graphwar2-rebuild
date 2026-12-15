@@ -119,10 +119,10 @@ pub const STRUCT_SIZE: usize = 0xc0;
 /// 模块容器 +0x128 的广播槽再加 +0x78。VBox 和 JoinButton 读同一张表。
 pub const VBOX_ROOM_TABLE_OFF: usize = 0x1a0;
 
-/// 一条被收到的房间记录：广播内容 + 收到它的时刻（TTL 用）。
+/// 广播内容与收到它的时刻。Mac 2.0.53 和 2.0.54 的 x86_64 迭代器符号给出类型名。
 #[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
-pub struct Room {
+pub struct LanGameInfoInt {
     /// 广播里的 9 字段房间信息。
     pub info: GameInfo,
     /// 收到时刻（`process` 里 `Instant::now()`，清理时用来算年龄）。
@@ -137,7 +137,7 @@ pub struct GraphwarLanBroadcasterV6 {
     room_info: Option<GameInfo>,
     pub last_broadcast: Instant,
     pub group: SocketAddr,
-    pub rooms: HashMap<SocketAddr, Room>,
+    pub rooms: HashMap<SocketAddr, LanGameInfoInt>,
     multicast: Ipv6Addr,
     socket: Option<UdpSocket>,
     pub port: u16,
@@ -259,7 +259,7 @@ impl GraphwarLanBroadcasterV6 {
         info.address.set_port(port);
         self.rooms.insert(
             from,
-            Room {
+            LanGameInfoInt {
                 info,
                 seen_at: now(),
             },
@@ -468,8 +468,8 @@ mod tests {
         assert_eq!(offset_of!(Lan, multicast), 0xa8);
         assert_eq!(offset_of!(Lan, socket), 0xb8);
         assert_eq!(offset_of!(Lan, port), 0xbc);
-        assert_eq!(size_of::<(SocketAddr, Room)>(), BUCKET_STRIDE);
-        assert_eq!(offset_of!(Room, seen_at), 72);
+        assert_eq!(size_of::<(SocketAddr, LanGameInfoInt)>(), BUCKET_STRIDE);
+        assert_eq!(offset_of!(LanGameInfoInt, seen_at), 72);
     }
 
     /// Replay the two original ELFs' observations with synthetic UDP boundaries.

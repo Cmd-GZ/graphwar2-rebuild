@@ -567,6 +567,8 @@ def classify(ctx, s, f, callers, bnd, cov, cls_index, size_freq, shared_locs,
         if row:
             cls, sub = ledger_label(row)
             if cls == CLS_IMPL:
+                if row["why"].startswith("C-23"):
+                    return dict(cls=cls, sub=sub, evid=row["why"], layer="L1-location")
                 return dict(cls=cls, sub=sub,
                             evid="Location src/… 硬归属；T38 台账 %s（已实现）" % sub,
                             layer="L1-location")
@@ -850,7 +852,7 @@ def observed_entries(ctx, starts, cov):
     for row in read_tsv(DENOM_TSV):
         android[row["android_addr"]].append(row)
     entries = read_tsv(ENTRIES, False)
-    if len(entries) != 66 or len({r["android"] for r in entries}) != len(entries):
+    if len(entries) != 68 or len({r["android"] for r in entries}) != len(entries):
         raise ValueError("直接调用输入表缺项或重复，新增入口须同步登记执行证据")
     out, files = {}, {}
     prev_end = 0
@@ -925,6 +927,17 @@ def observed_entries(ctx, starts, cov):
     if set(shims).intersection(out):
         raise ValueError("按钮的 FnOnce 入口与其它 L6 证据重叠")
     out.update(shims)
+    # 0x500810 registers four methods. The other two addresses (registrar
+    # and metadata builder) stay inside the historical 527, marked C-23.
+    fc.room_registration_conflicts()
+    reg = 0x500810
+    lo, hi = ctx.fde_extent(reg)
+    if (reg not in starts or reg in cov or reg in out or lo != reg
+            or sum(lo <= pc < hi for pc in calls.get(0x4dec00, ())) != 2):
+        raise ValueError("C-23 入口或二次调用不符")
+    out[reg] = dict(cls=CLS_GDX, sub="register:methods", layer="L6-register",
+                    module="src/graphwar_function_input.rs", name="GraphwarFunctionInput 注册器",
+                    attributed="entry", evid="观测 注册四个方法，两次调用 0x4dec00。见 tools/lan_entry_oracle.py")
     return out
 
 
@@ -1252,6 +1265,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# 重算：.reference/venv/bin/python tools/global_triage.py\n")
         fh.write("# 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）\n")
         fh.write("# L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。\n")
+        fh.write("# L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。\n")
         fh.write("# L6-once 为实测闭包表的消费入口，见 button_callbacks.tsv，按编译器适配入口单列。\n")
         fh.write("# L6-callback 为原版调用实参确认的表外闭包，归入父方法，见 campaign_callbacks.tsv。\n")
         fh.write("# layer=L1-t93 的 %d 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；\n"
@@ -3200,6 +3214,8 @@ def cmd_write_diff(old_path, path=None):
             continue
         if n["layer"] == "L6-once":
             add("vtable-shim", a, n["evid"], "fixtures/button_callbacks.tsv")
+        elif n["layer"] == "L6-register":
+            add("registration", a, n["evid"], "fixtures/room_entries.jsonl")
         elif n["layer"] == "L6-callback":
             add("callback", a, n["evid"], "fixtures/campaign_callbacks.tsv")
         elif n["layer"].startswith("L6-"):

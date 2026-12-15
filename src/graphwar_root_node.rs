@@ -3051,7 +3051,7 @@ use crate::graphwar_game_client::GraphwarGameClient;
 use crate::graphwar_game_client::live_runtime::{LiveClientMode, LiveGameClient};
 use crate::graphwar_game_server::ServerThreadConfig;
 use crate::graphwar_lan_broadcaster_v6::local_broadcast_address;
-use crate::graphwar_lan_vbox::{LiveLanVBoxBinding, RoomSnapshot};
+use crate::graphwar_lan_vbox::RoomSnapshot;
 use crate::graphwar_level_manager::GraphwarLevelManager;
 use crate::graphwar_lobby_control::godot_host::LiveLobbyControl;
 use crate::graphwar_logger::GraphwarLogger;
@@ -3991,14 +3991,23 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_enable_play_chat_button(&mut self, enabled: bool) {
-        if let Some(setup) = self.setup_control {
-            setup.borrow_mut().enable_play_chat_button(enabled);
+        // Linux 0x3b2312 / 0x3b2c3a → 0x4c5e10。每次按节点名查此屏。
+        if let Some(mut setup) = GraphwarNodes::get_node_by_name::<GraphwarSetupControl>(
+            self.self_node.clone(), "GraphwarSetupControl",
+        ) {
+            setup.bind_mut().enable_play_chat_button(enabled);
         }
     }
 
     fn on_setup_clear_state(&mut self) {
+        // Linux 0x3b2f06 → 0x4c1ae0。clear_state 负责视图，宿主另清会话状态。
+        if let Some(mut setup) = GraphwarNodes::get_node_by_name::<GraphwarSetupControl>(
+            self.self_node.clone(), "GraphwarSetupControl",
+        ) {
+            setup.bind_mut().clear_state();
+        }
         if let Some(setup) = self.setup_control {
-            setup.borrow_mut().clear_state();
+            setup.borrow_mut().stop_session();
         }
     }
 
@@ -4137,7 +4146,7 @@ pub struct GraphwarRootNode {
     audio_control: Option<Rc<RefCell<GodotAudioControl>>>,
 
     /// 后端实时网络与会话容器（LAN UDP 广播器 + Global Broker TCP 处理器）。
-    backend: Rc<RefCell<GraphwarBackend>>,
+    pub(crate) backend: Rc<RefCell<GraphwarBackend>>,
 
     /// 大厅源切换控制器（原版 `GraphwarLobbyControl`，绑定 `ShowLocalButton` / `ShowGlobalButton` / `GraphwarLanVBox`）。
     lobby_control: Option<Rc<RefCell<LiveLobbyControl>>>,
@@ -4147,10 +4156,6 @@ pub struct GraphwarRootNode {
 
     /// 房间设置与聊天控制器（原版 `GraphwarSetupControl` + `ChatPopUp` + `RankIcon`）。
     setup_control: Option<Rc<RefCell<LiveSetupControl>>>,
-
-    /// `GraphwarLanVBox` 点击 Join 后投递到根节点的远端连接通道。
-    lan_connect_tx: Sender<std::net::SocketAddr>,
-    lan_connect_rx: Receiver<std::net::SocketAddr>,
 
     /// `GraphwarReplayScreenControl` 点击 `PlayReplayButton` 后送回的事件流与路径通道。
     replay_events_rx: Option<Receiver<LoadedGame>>,
@@ -4501,7 +4506,7 @@ impl GraphwarRootNode {
         label.set_text(&GString::from(version));
     }
 
-    /// 真场景模式下挂载 `LiveLobbyControl` 并向 `GraphwarLanVBox` 注入实时 `GraphwarBackend` 绑定。
+    /// 真场景模式下挂载大厅的两个按钮。房间列表每帧从根节点借用当前后端。
     fn mount_lobby_control_if_present(&mut self) {
         if self.lobby_control.is_some() || self.wiring.is_some() {
             return;
@@ -4510,12 +4515,6 @@ impl GraphwarRootNode {
         let Some(ctrl) = LiveLobbyControl::new(self_node) else {
             return;
         };
-        let binding = LiveLanVBoxBinding {
-            backend: Rc::clone(&self.backend),
-            texture_loader: Rc::clone(&self.texture_loader),
-            connect_tx: self.lan_connect_tx.clone(),
-        };
-        ctrl.borrow().lan_vbox().bind_mut().bind_live_backend(binding);
         // Linux 原版在主菜单没有绑定 LAN 端口。由 Multiplayer 等命令启动。
         self.lobby_control = Some(ctrl);
     }
@@ -4936,7 +4935,7 @@ impl GraphwarRootNode {
         true
     }
 
-    fn start_live_remote_session(
+    pub(crate) fn start_live_remote_session(
         &mut self,
         addr: std::net::SocketAddr,
         request_player: bool,
@@ -5749,7 +5748,6 @@ impl INode for GraphwarRootNode {
             &mut cfg_env,
         )));
         let (button_tx, button_rx) = mpsc::channel();
-        let (lan_connect_tx, lan_connect_rx) = mpsc::channel();
         let (options, diagnostic) = initial_options(Self::user_args());
         let broker_endpoint = initial_broker_endpoint(
             options.broker_address,
@@ -5773,8 +5771,6 @@ impl INode for GraphwarRootNode {
             lobby_control: None,
             replay_screen_control: None,
             setup_control: None,
-            lan_connect_tx,
-            lan_connect_rx,
             replay_events_rx: None,
             replay_path_rx: None,
             last_selected_replay_path: String::new(),
@@ -5902,7 +5898,7 @@ impl INode for GraphwarRootNode {
     }
 
     /// `_process`：排空 `ButtonManager` 命令通道、
-    /// 消费 `GraphwarLanVBox` Join 与 `LiveReplayScreenControl` 回放通道、
+    /// 消费 `LiveReplayScreenControl` 回放通道、
     /// 驱动原版 60 Hz `GraphwarBackend::process`（含回放/对局客户端/LAN/Broker）、
     /// 执行对局状态迁移与 `LiveSetupControl` / `PlayScreen` 五大绘制层 / `GodotAudioControl` 同步。
     fn process(&mut self, _delta: f64) {
@@ -5921,15 +5917,6 @@ impl INode for GraphwarRootNode {
         // 按键当帧执行，两次调用各自使用当时的缓存与回合。
         while let Ok(cmd) = self.button_rx.try_recv() {
             let _ = self.dispatch_command_collecting_actions(&cmd, true);
-        }
-
-        // 排空 GraphwarLanVBox 投递的远端 Join 请求，直接启动实时 Rust TCP 客户端。
-        let mut pending_joins = Vec::new();
-        while let Ok(addr) = self.lan_connect_rx.try_recv() {
-            pending_joins.push(addr);
-        }
-        for addr in pending_joins {
-            let _ = self.start_live_remote_session(addr, true);
         }
 
         // 0x3a6a23 → 0x3a6dd8。每次成功接收立即交给后端，直到通道为空。

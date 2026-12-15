@@ -965,7 +965,7 @@ impl GraphwarBackend {
         Some(tick)
     }
 
-    /// 供 `GraphwarLanVBox` / `LanVBoxCore` 直接读取后端 LAN 房间表（原始迭代顺序，无排序）。
+    /// 供 `LanVBoxCore` 等离线检查读取 LAN 快照。实机列表直接迭代 `get_all_games`。
     ///
     /// 返回 `None` 表示未安装活体 LAN 广播器（与原版空槽语义一致：`LanVBoxCore` 提前返回不动行表）。
     pub fn lan_rooms(
@@ -974,7 +974,7 @@ impl GraphwarBackend {
         Some(self.lan_broadcaster.as_ref()?.get_games())
     }
 
-    /// 供 `GraphwarLanVBox` / `LanVBoxCore` 直接读取后端 Global Broker 房间表（原始迭代顺序，无排序）。
+    /// 供 `LanVBoxCore` 等离线检查读取 Broker 快照。实机列表直接迭代 `get_all_games`。
     ///
     /// 返回 `None` 表示未安装活体 Broker 处理器。
     pub fn broker_rooms(

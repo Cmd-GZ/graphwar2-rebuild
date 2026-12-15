@@ -15,7 +15,7 @@ extends SceneTree
 ##    `is_class()` 认对了父类，`#[func]` 方法表与 `@export` 属性在三套基类下**行为一致**；
 ##    `_ready` / `_process` 在 `Node` 与 `VBoxContainer` 两种基类下都真的被引擎调到
 ##    （⚠️ 不写 `set_process(true)`：Godot 4.7 自己开，`docs/16` §37.4 第 5 条）。
-## 2. **局域网列表不排序**：`GraphwarLanVBox.update_game_list()` 给 3 条**故意打乱**的源表，
+## 2. **局域网列表不排序**：`GraphwarLanVBox.probe_rooms()` 给 3 条**故意打乱**的源表，
 ##    子节点顺序必须**等于传入顺序**（原版 `process` 里 0 处 `sort*`）；再给一次同样的表 ⇒
 ##    只刷新不重建（节点实例 id 不变）；少一条 ⇒ 那一条被 `queue_free`。
 ##    `VBoxContainer` 还会**纵向排列**子节点 ⇒ 进树后 y 必须递增（纯 `Node` 没有这个行为）。
@@ -65,17 +65,25 @@ func ok(cond: bool, what: String) -> void:
 		_failures.append(what)
 		print("FAIL %s" % what)
 
-## `127.0.0.1:35249` → `RoomEntry_127_0_0_1_35249`
-## （与 Rust 侧 `graphwar_lan_vbox_class::node_name_for` 同一条规则，**独立重算**）。
-func row_node_name(addr: String) -> String:
-	var out := ""
-	for i in range(addr.length()):
-		var c := addr[i]
-		if (c >= "0" and c <= "9") or (c >= "a" and c <= "z") or (c >= "A" and c <= "Z"):
-			out += c
-		else:
-			out += "_"
-	return "RoomEntry_" + out
+## 明确指定 hash 表迭代顺序。实机房间行、按钮和容器由同一段 Rust 代码创建。
+func project(list: Node, host: Node, names: Array, counts: Array, locks: Array) -> int:
+	var rows := []
+	for i in names.size():
+		rows.append([ROOM_ADDRS[i], {
+			"room_name": names[i], "game_state": "Setup", "current_player_count": counts[i],
+			"address": ROOM_ADDRS[i], "axis_mode": "EveryUnit", "function_mode": "NormalFunction",
+			"turn_mode": "SequentialTurns", "time_mode": "Timer1m", "locked": bool(locks[i]),
+		}])
+	return int(list.call("probe_rooms", host, JSON.stringify(rows)))
+
+
+func room_texts(list: Node, node_name: String) -> Array:
+	var texts := []
+	for row in list.get_children():
+		var label := row.find_child(node_name, true, false) as Label
+		texts.append(label.text if label else null)
+	return texts
+
 
 ## 某节点的全部方法名。
 func method_names(obj: Object) -> PackedStringArray:
@@ -140,9 +148,7 @@ func _initialize() -> void:
 		ok(root_methods.has(wanted), "GraphwarRootNode.%s() 存在" % wanted)
 
 	var vbox_methods := method_names(vbox)
-	for wanted in ["update_game_list", "row_count", "row_names", "row_texts",
-			"set_row_locked", "source_name", "press_join", "drain_join_requests",
-			"pending_join_request_count", "process_call_count"]:
+	for wanted in ["probe_rooms", "row_count", "source_name", "drain_join_requests"]:
 		ok(vbox_methods.has(wanted), "GraphwarLanVBox.%s() 存在" % wanted)
 
 	var ad_methods := method_names(ad)
@@ -202,74 +208,41 @@ func _initialize() -> void:
 	# ------------------------------------------------------------------
 	# 5) `GraphwarLanVBox`：3 个子项、顺序 = 插入顺序（**无排序**）
 	# ------------------------------------------------------------------
-	var created: int = int(vbox.call("update_game_list",
-		PackedStringArray(ROOM_ADDRS), PackedStringArray(ROOM_NAMES),
-		PackedInt32Array(ROOM_COUNTS), PackedByteArray(ROOM_LOCKED)))
-	ok(created == 3, "update_game_list(3 条) 返回 3（实际 %d）" % created)
-	ok(int(vbox.call("row_count")) == 3, "row_count() == 3")
-	ok(vbox.get_child_count() == 3, "子节点个数 == 3（实际 %d）" % vbox.get_child_count())
+	var created := project(vbox, root_node, ROOM_NAMES, ROOM_COUNTS, ROOM_LOCKED)
+	ok(created == 3 and int(vbox.call("row_count")) == 3, "三个表键对应三行")
+	ok(vbox.get_child_count() == 3, "三个房间场景已实例化")
+	if vbox.get_child_count() != 3:
+		_finish()
+		return
+	var first_ids := []
+	for i in ROOM_ADDRS.size():
+		var row: Node = vbox.get_child(i)
+		ok(row is HBoxContainer and row.scene_file_path.ends_with("game_room_entry.tscn"), "实际房间行场景")
+		first_ids.append(row.get_instance_id())
+		var join := row.find_child("JoinButton", true, false) as Button
+		ok(join != null and join.is_class("GraphwarButton"), "使用原版按钮类")
+		ok(join and join.disabled == bool(ROOM_LOCKED[i]), "房间锁定状态传给按钮")
+		ok(join and join.get_meta("room_address") == ROOM_ADDRS[i], "房间行依次使用源表地址")
+		ok(join and join.call("subscriber_count") == 1, "建行时注册一次加入回调")
+	ok(room_texts(vbox, "RoomName") == ROOM_NAMES, "原样保留传入顺序和名称")
+	ok(room_texts(vbox, "PlayerCount") == ["  9  ", "  3  ", "  1  "], "人数前后各两个空格")
 
-	# 顺序：必须是**传入顺序**，不是地址字典序（.1 会排到最前）
-	var want_names := PackedStringArray()
-	for a in ROOM_ADDRS:
-		want_names.append(row_node_name(a))
-	var got_names := PackedStringArray(vbox.call("row_names"))
-	print("      期望顺序 = %s" % want_names)
-	print("      实际顺序 = %s" % got_names)
-	ok(got_names == want_names, "子节点顺序 == 传入顺序（**没有**按地址排序）")
-	ok(int(vbox.call("row_count")) == 3 and String(got_names[0]).ends_with("35249"),
-		"第一条就是最后那个地址（.9）—— 排序会把 .1 排到最前，这里没有")
-
-	var got_texts := PackedStringArray(vbox.call("row_texts"))
-	ok(got_texts == PackedStringArray(ROOM_NAMES), "每行 RoomName 文本 == 传入的房名")
-
-	# locked → JoinButton.disabled（原版 `set_disabled`）
-	ok(bool(vbox.call("row_join_disabled", ROOM_ADDRS[1])) == true,
-		"locked 的那一行 JoinButton.disabled == true")
-	ok(bool(vbox.call("row_join_disabled", ROOM_ADDRS[0])) == false,
-		"没锁的行 JoinButton.disabled == false")
-	ok(bool(vbox.call("set_row_locked", ROOM_ADDRS[0], true)) == true,
-		"set_row_locked 能改一行")
-	ok(bool(vbox.call("row_join_disabled", ROOM_ADDRS[0])) == true, "改完 disabled == true")
-	vbox.call("set_row_locked", ROOM_ADDRS[0], false)
-
-	# 复用：同一张表再来一次 ⇒ 只刷新，不重建（实例 id 不变）
-	var first_ids: Array = []
-	for i in range(vbox.get_child_count()):
-		first_ids.append(vbox.get_child(i).get_instance_id())
-	var again: int = int(vbox.call("update_game_list",
-		PackedStringArray(ROOM_ADDRS), PackedStringArray(["A", "B", "C"]),
-		PackedInt32Array([1, 2, 3]), PackedByteArray([0, 0, 0])))
-	ok(again == 3, "同一张表再投影一次仍是 3 行")
-	var same_ids := true
-	for i in range(vbox.get_child_count()):
-		if vbox.get_child(i).get_instance_id() != first_ids[i]:
-			same_ids = false
-	ok(same_ids, "行节点被**复用**（3 个 instance_id 都没变 ⇒ 没有整页重建）")
-	ok(PackedStringArray(vbox.call("row_texts")) == PackedStringArray(["A", "B", "C"]),
-		"刷新真的改了标签文本（不是建行时的快照）")
-
-	# 少一条 ⇒ 那一条被 queue_free，其余顺序不变
+	var again := project(vbox, root_node, ["A", "B", "C"], [1, 2, 3], [1, 0, 0])
+	ok(again == 3, "刷新三行")
+	for i in first_ids.size():
+		var row: Node = vbox.get_child(i)
+		ok(row.get_instance_id() == first_ids[i], "复用行节点")
+		var join := row.find_child("JoinButton", true, false) as Button
+		ok(join and join.disabled == (i == 0), "原位刷新按钮")
+		ok(join and join.call("subscriber_count") == 1, "刷新不重复订阅")
+	ok(room_texts(vbox, "RoomName") == ["A", "B", "C"], "原位刷新标签")
+	ok(room_texts(vbox, "PlayerCount") == ["  1  ", "  2  ", "  3  "], "原位刷新人数")
 	var doomed: Node = vbox.get_child(2)
-	var left: int = int(vbox.call("update_game_list",
-		PackedStringArray([ROOM_ADDRS[0], ROOM_ADDRS[1]]),
-		PackedStringArray(["A", "B"]), PackedInt32Array([1, 2]), PackedByteArray([0, 0])))
-	ok(left == 2, "源表少一条 ⇒ 行数 2")
+	ok(project(vbox, root_node, ["A", "B"], [1, 2], [0, 0]) == 2, "目录缩小为两行")
 	await process_frame
 	await process_frame
-	ok(vbox.get_child_count() == 2, "被清掉的行已经不在子节点里（实际 %d）" % vbox.get_child_count())
-	ok(not is_instance_valid(doomed), "被清掉的行真的被 queue_free 释放了")
-	var after := PackedStringArray(vbox.call("row_names"))
-	ok(after.size() == 2 and after[0] == want_names[0] and after[1] == want_names[1],
-		"清理之后剩下的两行顺序不变")
-
-	# Join：投递 ≠ 立刻连（下一帧 `process` 才排空）
-	var pending: bool = bool(vbox.call("press_join", ROOM_ADDRS[0]))
-	ok(pending, "press_join 接受地址")
-	ok(int(vbox.call("pending_join_request_count")) == 1, "按下之后请求还在通道里（1 条）")
-	var drained := PackedStringArray(vbox.call("drain_join_requests"))
-	ok(drained.size() == 1 and drained[0] == ROOM_ADDRS[0], "排空时拿到那条地址")
-	ok(int(vbox.call("pending_join_request_count")) == 0, "排空后通道为空")
+	ok(vbox.get_child_count() == 2 and not is_instance_valid(doomed), "过期行被释放")
+	ok(room_texts(vbox, "RoomName") == ["A", "B"], "清除后保留原顺序")
 
 	# ------------------------------------------------------------------
 	# 6) `GraphwarRootNode`：骨架 + 转发（持有子对象，转发一次调用）
@@ -408,19 +381,28 @@ func _initialize() -> void:
 	# 7) 进树：`_ready` / `_process` 在**两种基类**下都真的被引擎调到
 	# ------------------------------------------------------------------
 	root_node.set("ads_slot", false)
+	root_node.name = "GraphwarRootNode"
 	root.add_child(root_node)
+	vbox.set("show_global", true)
 	root.add_child(vbox)
 	ok(root_node.is_inside_tree() and vbox.is_inside_tree(), "两个节点都进了场景树")
 	await process_frame
 	await process_frame
 	var rc: int = int(root_node.call("ready_call_count"))
 	var pc: int = int(root_node.call("process_call_count"))
-	var vpc: int = int(vbox.call("process_call_count"))
-	print("      Node 基类回调: ready=%d process=%d；VBoxContainer 基类 process=%d"
-		% [rc, pc, vpc])
-	ok(rc >= 1, "GraphwarRootNode._ready 被引擎调到（%d 次）" % rc)
-	ok(pc >= 1, "GraphwarRootNode._process 被引擎调到（%d 次；不写 set_process）" % pc)
-	ok(vpc >= 1, "GraphwarLanVBox._process 被引擎调到（%d 次）" % vpc)
+	ok(rc >= 1, "根节点收到 ready")
+	ok(pc >= 1, "根节点收到 process")
+	ok(vbox.is_processing() and vbox.get_child_count() == 2, "列表 process 从后端再次装载两个房间")
+	ok(project(vbox, root_node, [], [], []) == -1, "进入真实场景后不接受离线注入")
+	var live_labels := room_texts(vbox, "RoomName")
+	live_labels.sort()
+	ok(live_labels == ["A", "B"], "真实迭代器输出同一批房间")
+	var joined := vbox.find_child("JoinButton", true, false) as Button
+	var addr := String(joined.get_meta("room_address"))
+	joined.emit_signal("pressed")
+	var drained := PackedStringArray(vbox.call("drain_join_requests"))
+	ok(drained == PackedStringArray([addr]), "真实按钮投递一次，列表在下一次 process 才消费")
+	ok(PackedStringArray(vbox.call("drain_join_requests")).is_empty(), "通道已空")
 
 	# `VBoxContainer` 会纵向排列：y 必须随子节点序号递增（纯 Node 没有这个行为）
 	var y0: float = vbox.get_child(0).position.y

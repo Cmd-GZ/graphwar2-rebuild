@@ -1,0 +1,6 @@
+{"lookup":"0x3b2312","target":"0x4c5e10","present":true,"enabled":0,"writes":[["ChatButtonPlay",1]]}
+{"lookup":"0x3b2c3a","target":"0x4c5e10","present":true,"enabled":1,"writes":[["ChatButtonPlay",0]]}
+{"lookup":"0x3b2f06","target":"0x4c1ae0","present":true,"enabled":null,"writes":[["ChatBox",0],["ChatButtonSetup",0],["ChatButtonPlay",0],["ChatPopUp",0]]}
+{"lookup":"0x3b2312","target":"0x4c5e10","present":false,"enabled":0,"writes":[]}
+{"lookup":"0x3b2c3a","target":"0x4c5e10","present":false,"enabled":1,"writes":[]}
+{"lookup":"0x3b2f06","target":"0x4c1ae0","present":false,"enabled":null,"writes":[["ChatBox",0],["ChatButtonSetup",0],["ChatPopUp",0]]}

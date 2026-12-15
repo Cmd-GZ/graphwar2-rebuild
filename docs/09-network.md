@@ -179,12 +179,12 @@
 
 `GraphwarLanVBox`（基类 `VBoxContainer`，`process` x86 `0x4f90b0` / arm64 `0x450c20`，结构大小 `0x70`）不订阅事件总线，而是**每帧将房间表投影为行节点**〔观测〕：
 
-1. 排空内部 `mpmc` 通道（`Receiver<SocketAddr>`），对每个投递的地址调用 `start_client_to_remote_server`（带重入保护 `[x24, #0x10]`）。
+1. 排空内部 `mpmc` 通道（`Receiver<SocketAddr>`），对每个投递的地址调用 `start_client_to_remote_server`。同一地址连续投递两次会进入两次连接入口。
 2. 若 `!is_visible_in_tree()` 则提前返回。
 3. 依 `show_global`（`+0x68`，默认 `false` = Local）读取 `GraphwarLanBroadcasterV6` 或 `GraphwarServerBrokerHandler` 的房间表。
 4. 按 `SocketAddr` 缓存复用 `res://game_room_entry.tscn` 行节点（不整页重建、**不排序**），更新 7 个按名查找的子节点：`JoinButton`、`RoomName`、`PlayerCount`（格式 `"  {n}  "` 前后各补 2 空格）、`AxisModeButton`、`FunctionModeButton`、`TurnModeButton`、`TimeModeButton`；`locked == true` 时置 `JoinButton.disabled = true`。
-5. 遍历已有行，若源表 `get_game_info` 已查不到该地址，则 `queue_free` 并移除。
-6. 点击 `JoinButton` 时，Linux `0x4f01c0` 与 Android `0x449124` 都先查 LAN，只有未命中才查 Global。优先级与当前显示的页签无关。LAN 桶为 120 字节，Global 桶为 104 字节，两者都返回桶内 `+32` 的记录。投递的是记录中的地址。目标为空时不投递，下一帧只连接通道中实际收到的地址。
+5. 缺少当前处理器时保留旧行并返回。处理器存在时遍历已有行，源表 `get_game_info` 已查不到的地址会 `queue_free` 并移除。
+6. 点击 `JoinButton` 时，Linux `0x4f01c0` 与 Android `0x449124` 都先查 LAN，只有未命中才查 Global。优先级与当前显示的页签无关。LAN 桶为 120 字节，Global 桶为 104 字节，两者都返回桶内 `+32` 的记录。投递的是记录中的地址。人为写入内存地址标签 2 时不投递。两端原版均拒绝缺少地址、地址为空串或 `null` 的 `GameInfo` 报文。构造、目录、点击和历史版本见[验证 §71](06-verification.md#71-房间列表的构造与点击入口)。
 
 〔观测〕`GraphwarLobbyControl` 在构造时选 Local。此后两枚按钮都先写 Local 再写 Global 的选中状态，然后比较列表的 `+0x68`。只有来源变化才写入并释放已有房间行。Linux 写入点为 `0x3ef67b / 0x3ef84b`，Android 为 `0x423880 / 0x423bc0`。重按同一来源会保留房间行。构造、回调和行表的双端实测见 [验证 §55](06-verification.md#55-大厅控制器与房间来源)。
 

@@ -51,6 +51,16 @@ class Accounting(unittest.TestCase):
             self.assert_body(row, row['row']['name'].split('::')[-1])
         self.assert_body(self.rows['0x4c1ae0'], 'clear_state')
 
+    def test_room_slice_end_is_not_a_second_closure(self):
+        conflicts = {pc: r for pc, r in self.rows.items() if r["judge_method"].startswith("C-23")}
+        self.assertEqual(set(conflicts), {"0x4dec00", "0x5005b0"})
+        for pc in ("0x500070", "0x4f01c0"):
+            self.assert_body(self.rows[pc], "update_game_list")
+        with patch.dict(fc.ADDR_TARGETS, {"0x4c1ae0": (
+                "src/graphwar_setup_control.rs", "clear_state", "LiveSetupControl")}):
+            with self.assertRaisesRegex(ValueError, "审计落点失效"):
+                fc.judge(self.rows["0x4c1ae0"]["row"], self.matrix, self.idx, fc.load_na_ledger_full())
+
     def test_impl_trait_signatures_do_not_capture_methods(self):
         with tempfile.TemporaryDirectory() as temp:
             source = Path(temp) / "impl_trait.rs"

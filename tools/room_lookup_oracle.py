@@ -34,12 +34,23 @@ BUCKETS = 32
 class Lookup(GodotCalls):
     def __init__(self, e):
         super().__init__(e)
+        self.hasher = 0x3ebb60 if self.arm else 0x47ebe0
+        self.callback = 0x449124 if self.arm else 0x4f01c0
+        self.absent = 0x8000000000000001
+        self.allocate_tables()
+
+    def allocate_tables(self):
+        e = self.e
         self.container = e.alloc(0x290)
-        self.env = e.alloc(56)
+        self.env = e.alloc(64)  # 56 on Linux/Android, historical Mac captures need 64.
         e.wq(self.env + 48, self.container)
         self.lan = self.container + 0x128
         self.broker = self.container + 0x240
         self.address = e.alloc(32)
+        self.install()
+
+    def install(self):
+        e = self.e
         self.functions = {'lan': 0x3ddce8 if self.arm else 0x457110,
                           'global': 0x489b98 if self.arm else 0x458030}
         if not self.arm:
@@ -65,7 +76,7 @@ class Lookup(GodotCalls):
         ctrl = e.alloc(stride * BUCKETS + 48) + stride * BUCKETS
         e.wr(slot, struct.pack('<6Q', ctrl, BUCKETS - 1, 28 - enabled, int(enabled), *SEEDS))
         e.wr(self.address, key)
-        hash_ = e.invoke(0x3ebb60 if self.arm else 0x47ebe0, slot + 32, self.address)
+        hash_ = e.invoke(self.hasher, slot + 32, self.address)
         index = hash_ & (BUCKETS - 1)
         tags = bytearray(b'\xff' * BUCKETS)
         if enabled:
@@ -78,7 +89,7 @@ class Lookup(GodotCalls):
 
     def row(self, name, key=V4, query=None, lan=True, broker=True, no_target=False):
         e = self.e
-        e.wq(self.lan, 0x8000000000000001 if lan is None else 0)
+        e.wq(self.lan, self.absent if lan is None else 0)
         e.wq(self.broker, 0 if broker is None else e.alloc(80))
         targets = TARGETS.copy()
         if no_target:
@@ -99,11 +110,14 @@ class Lookup(GodotCalls):
                 hits.append(source)
         self.lookups = []
         self.sent = []
-        e.invoke(0x449124 if self.arm else 0x4f01c0, self.env)
+        self.invoke_callback()
         assert e.rq(self.container + 16) == 0
         return dict(case=name, key=key.hex(), query=(query or key).hex(),
                     lan=lan, broker=broker, no_target=no_target,
                     hits=hits, lookups=self.lookups, sent=self.sent)
+
+    def invoke_callback(self):
+        self.e.invoke(self.callback, self.env)
 
     def rows(self):
         yield self.row('absent', lan=None, broker=None)

@@ -1726,3 +1726,9 @@ python3 tools/frame_diff.py --orig "$D/original" --mine "$D/ours" --screens play
 〔观测〕[原版执行器](../tools/play_subscription_oracle.py)替换 Godot 节点查找、类型检查与按钮绘制，在同一后端先后建立两个回放客户端。两轮都经原版反序列化、队列和事件泵派发。`TurnInfo` 未触发回调，`FunctionInfo`、`FunctionFire` 各自只将对象 `+0x8b` 置 1。构造后强、弱和借用计数为 `1/4/0`，弱计数含隐式项、自引用和两条订阅。模拟对象释放后，两条闭包仍在，后续事件未写入已失效对象。此步未调用 Godot 析构。见[十条记录](../fixtures/play_subscriptions.jsonl)和[泛型方法核对](06-verification.md#70-弱引用回调的类型与生命周期)。
 
 复原端挂载时由 `GraphwarPlayScreenControl::new` 建立订阅，根节点不再轮询函数事件次数。分析接口向前回跳到更早的 tick 时单独清理上一画面的标签，此项属于回放工具的状态处理。
+
+## 104. 房间列表与加入时序
+
+〔观测〕`GraphwarLanVBox` 持有发送端、接收端、Godot 基类、按 `SocketAddr` 索引的行表和 `show_global`。实机 `process` 直接迭代广播器或 Broker 的 `get_all_games`。新键实例化 `game_room_entry.tscn` 并添加一次订阅，每次投影都刷新七个控件。行键和房间实际公布的地址可以不同，按钮只捕获发送端、行键和后端句柄。控制器下一次执行 `process` 时先交付请求，再检查可见性。根节点无需再轮询第二条地址队列。跨版本差异及控制流见[验证 §71](06-verification.md#71-房间列表的构造与点击入口)。
+
+复原端自检分三层。`base_classes_check.gd` 向未入树的控件注入有序样本，复用实机的行投影方法。`lan_broadcast_check.gd` 和 `global_broker_check.gd` 用本地回环建立房间，暂停根节点的逐帧处理，按下 Join 时没有立即建客户端，经过列表帧后建立。`LanVBoxCore` 仅供无引擎宿主核对原版记录。Godot 检查使用本地房间，不能据此推断公网目录的可用性。

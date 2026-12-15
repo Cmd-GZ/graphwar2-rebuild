@@ -1134,10 +1134,8 @@ def control(rows, feats, size_freq, shared_locs=None):
         judge(a, "na:std-mono")
 
     print("\n-- B 组：19 条 gdext 宏产物 ⇒ 应判 na:gdext-glue")
-    print("   （其中 3 条源码闭包 `%s`：§10 E9 —— T87 已用 Android 符号表把它们定名成"
-          % ",".join(sorted(CTRL_GDEXT_CLOSURE)))
-    print("    `GraphwarLanVBox::update_game_list::{{closure}}` ⇒ 已被判 F1、**不在 F3 集合**，"
-          "故本组改为负向断言）")
+    print("   T87 将 %s 归为房间闭包，均不在历史 F3 集合。" % ",".join(sorted(CTRL_GDEXT_CLOSURE)))
+    print("   C-23 复验显示仅 0x500070 属于此闭包，另外两个入口为注册代码。仍按历史集合做负向断言。")
     for a in CTRL_GDEXT:
         if a in CTRL_GDEXT_CLOSURE:
             judge_closure_left_f3(a)

@@ -3,29 +3,23 @@
 //! # 这个模块是什么
 //!
 //! `VBoxContainer` 的 GDExtension 子类，类名 `GraphwarLanVBox`，挂在
-//! `lan_lobby.tscn` 的 `.../ScrollContainer/GraphwarLanVBox`（`docs/16-client.md` §160 的真机 dump）。
-//! 它只做三件事，**没有第四件**：
+//! `lan_lobby.tscn` 的 `.../ScrollContainer/GraphwarLanVBox`。
 //!
-//! 1. **每帧把"房间表"投影成行节点**：表里有的地址 → 有行；表里没了 → 行被 `queue_free`；
-//!    行的内容（房名、人数、4 个模式图标、Join 是否可点）**每帧从活数据重取**，不是建行时的快照。
-//! 2. **Join 是异步的**：点 Join 不直接发连接，而是把该行的 `SocketAddr` 塞进自己的一条
-//!    `mpmc` 通道；**下一帧** `process` 排空通道时才 `start_client_to_remote_server`。
-//! 3. **Local / Global 是同一个控件的两套源**：一个 bool 字段选 LAN 广播器的表还是
-//!    broker 的表（两段逐字节相同的行更新代码，各带一套自己的表）。
+//! 1. 可见时迭代当前处理器的房间表，按键复用行，更新房名、人数、四个图标和 Join。
+//!    有处理器且查不到旧键才移除该行。处理器缺席时不执行清理。
+//! 2. 点击 Join 时按行键重查 LAN 和 Global，投递房间当前公布的地址。
+//!    下次 `process` 先交付连接请求再检查可见性。
+//! 3. `show_global` 选择 LAN 广播器或 Broker。两条路径使用不同的迭代器。
 //!
-//! 它**不消费任何 `Event`**（`docs/07-protocol.md` 的 74 个事件一个都不在这里）：没有
-//! `ready`、没有 `subscribe_to_events_event_handler`、没有任何 `Event` 判别值比较。
-//! 房间表由 `graphwar_lan_broadcaster_v6` / `graphwar_server_broker_handler` 各自维护，
-//! 本模块每帧**直接读它们的内存表**（`docs/144-lobby-fixes.md` §1.1 / §3.1 已用运行时
-//! 现象 + 指令读出同一条结论）。
+//! 〔观测〕见 `tools/room_list_oracle.py`、`docs/06-verification.md` §71。
 //!
 //! # 地址口径
 //!
 //! * 本文件的 **x86 地址一律是 ELF 虚地址（`objdump` 口径）**；Ghidra / REA = **+`0x100000`**。
 //! * **arm64 地址** = Android 2.0.60 的 `libgraphwarrust.so`（`.symtab` 未 strip）虚地址。
 //!   它是本文的**名字与函数边界来源**，**不能**当 x86 地址用：两份构建的函数被整体重排
-//!   （`docs/02-module-map.md` §19）。
-//! * 复现取法（与 `docs/144` §5 同一条命令）：从 `Graphwar II_1.0.apks` 解
+//!   （见 `docs/02-module-map.md`）。
+//! * 复现取法：从 `Graphwar II_1.0.apks` 解
 //!   `split_config.arm64_v8a.apk` 里的 `lib/arm64-v8a/libgraphwarrust.so`，然后
 //!   `readelf -sW … | c++filt | grep lan_vbox` + `llvm-objdump -d …`。
 //!
@@ -45,7 +39,7 @@
 //! `__register_constants` / `update_game_list` / `init` = **歧义**；
 //! `__default_virtual_call` / `class_id` / `{{closure}}` = **未知**。
 //!
-//! Location 只用作候选集。点击回调有双端执行和投递字节的额外观测，见下文。
+//! Location 只用作候选集。构造和点击入口另有跨平台执行记录。59:40 的两个候选误用切片终点，见 C-23。
 //!
 //! ## arm64 2.0.60 `.symtab` 里本模块的 13 个 `FUNC`
 //!
@@ -62,7 +56,7 @@
 //! | `0x443638` | 448 | `__inner_init` | 54:1 | 歧义（见下） |
 //! | `0x4437f8` | 428 | `__inner_init` | 54:1 | 歧义（见下） |
 //! | `0x449124` | 264 | `update_game_list::{{closure}}::{{closure}}` | **59:40** | `0x4f01c0`（双端执行） |
-//! | `0x450a90` | 400 | `<… as IVBoxContainer>::init` | 无本文件锚 | 未归属 |
+//! | `0x450a90` | 400 | `<… as IVBoxContainer>::init` | 无本文件锚 | `0x4f8e80`（四端构造） |
 //! | `0x450c20` | 14524 | `<… as IVBoxContainer>::process` | **15 个**（90–174 行） | **`0x4f90b0`** |
 //!
 //! 另有 6 个 `drop_in_place` 胶水（`0x3941ec` / `0x395298` / `0x3af7c4` / `0x457cc8` /
@@ -81,8 +75,9 @@
 //!   证据** ⇒ `__register_methods` 与 `__register_constants` 谁是哪个，**未知**。
 //! * `(59,40)` 的 4 个（`0x4dec00` / `0x4f01c0` / `0x500070` / `0x5005b0`）↔ arm64 **只有一个**。
 //!   `tools/room_lookup_oracle.py` 在 `0x4f01c0` 重现 `0x449124` 的查表顺序、提前返回与
-//!   32 字节投递参数。其余候选各自承担的职责仍为**未知**。
-//! * `init`（arm64 400 B）**没有本文件锚** ⇒ 被 `fixtures/module_funcs.tsv` 归到了别的模块。**未知**。
+//!   32 字节投递参数。0x500070 是消费捕获的 FnOnce 入口。0x4dec00 和 0x5005b0 引用的是
+//!   `text` 切片尾指针，属于其他节点的方法注册，见 `tools/lan_entry_oracle.py`。
+//! * `init` 通过 `0x420ff6` 的间接调用与四端执行定位到 `0x4f8e80`，见 `tools/room_init_oracle.py`。
 //!
 //! # 版本差异（2.0.60 vs 2024-07-30）
 //!
@@ -117,16 +112,15 @@
 //! | `false`（Local） | `container+0x128` | `container+0x1a0`（桶步长 `0x78`=120） | `GraphwarLanBroadcasterV6::get_game_info`（arm64 `0x3ddce8`） |
 //! | `true`（Global） | `container+0x240` | `container+0x248` | `GraphwarServerBrokerHandler::get_game_info`（arm64 `0x489b98`） |
 //!
-//! 两条分支各有一份**逐字节相同**的行更新代码（arm64 `0x450f70`–`0x452170` 与
-//! `0x45218c`–`0x4533a0`，主循环跨度都是 `0xb14`）。这就是 `process` 有 **14 524 B** 的原因：
-//! 不是"一个大函数写了一堆逻辑"，而是**同一段逻辑 ×2**。
+//! arm64 `0x450f70`–`0x452170` 和 `0x45218c`–`0x4533a0` 各包含一份行更新逻辑。
+//! Mac 符号可以区分 `Iter` 与 `Map<Iter, _>` 两种泛型实例（见 `tools/macos_room_check.py`）。
 //!
 //! # `process` 的五步（观测；arm64 地址）
 //!
 //! ```text
 //! ① 0x450c54 / 0x450d98  loop { try_recv(&self+0x10) }          // 排空 Join 通道
 //!       Ok  → root.backend.start_client_to_remote_server(&请求)   // 0x407b9c
-//!       tag == 2 → 0x450da8（收工，进后面四步；见 UNKNOWNS 第 1 条）
+//!       tag == 2 → 0x450da8（空通道与断开都收工，见 tools/room_init_oracle.py）
 //! ② 0x450dd8  if !self.base().is_visible_in_tree() { return }     // 不可见就一帧都不刷
 //! ③ 0x450e50  root = self.get_node("GraphwarRootNode")
 //!    0x450ed4  按 self+0x68 选 Local / Global 源表
@@ -137,7 +131,7 @@
 //! ```
 //!
 //! 第 ⑤ 步的判据是**再查一次源表**（`get_game_info(addr)` 返回 null 就删），不是"比两份快照"。
-//! ⇒ 出大厅后广播器一停，自己那一行下一帧就没了（与 `docs/144` §1.2 的运行期结论一致）。
+//! Linux 从有行切到空表会清行，移除处理器则保留原行（`room_list_truth.jsonl`）。
 //!
 //! # 行节点：**新场景实例 + 按键缓存复用**（不是对象池，也不是整页重建）
 //!
@@ -167,23 +161,23 @@
 //! 节点树（`game_room_entry.tscn`，20 节点）：
 //! `NameContainer/RoomName`、`PlayersContainer/PlayerCount`、
 //! `ModeContainer/OptionsContainer/{Axis,Function,Turn,Time}ModeButton`、
-//! `JoinButtonContainer/JoinButton`（`docs/16-client.md` §160 的真机 dump；`docs/92` 的 UI 清单同）。
+//! `JoinButtonContainer/JoinButton`（见 `game_room_entry.tscn`）。
 //!
 //! ## 人数是**补了空格的字符串**
 //!
 //! `PlayerCount` 的文本不是裸数字：构造时 `strh w9(0x2020), [buf, len]` 往后写两个空格
 //! 再 `Label::set_text`（arm64 `0x4517bc` / `0x4517f8`）；`0x2020` 就是两个 `' '`。
-//! 与真机 dump 的字段值 `"  0  "` / `"  1  "`（`docs/16` §160）逐字符相符
+//! Linux 直接截获 `set_text` 入参（含 `u32::MAX`，见 `room_list_truth.jsonl`）
 //! ⇒ **`"  {n}  "`（前后各 2 个空格）**。〔观测〕
 //!
 //! ## Join 可点性 = 该行记录里的一个 bool
 //!
 //! `0x4515a4` 从一个字节取 `w1`（`ldurb w1,[x8,#-0xa]`），`0x4515ac` 调
 //! `BaseButton::set_disabled(&join_button, w1)`。⇒ Join 的禁用直接由该行记录的**一个 bool 字节**
-//! 决定。9 字段 `GameInfo`（`docs/09` §1.1.1）里唯一的布尔是 `locked`
-//! ⇒ [`RoomEntry::join_enabled`] = `!locked`。〔观测：字节→`set_disabled`；**推断**：那个字节叫 `locked`〕
+//! 决定。`event_layout_truth.jsonl` 的事件 62 和 Linux `0x4f9d52` 的受控输入确认
+//! `GameInfo + 0x3e` 为 `locked`，所以 [`RoomEntry::join_enabled`] = `!locked`。〔观测〕
 //!
-//! # Join：不是"点了就直连"，是"点了投递、下一帧才连"
+//! # Join 先投递，下一次 process 再连接
 //!
 //! 给 JoinButton 挂的处理器是一个 **56 字节的 boxed 闭包**（`0x4513b0` 的
 //! `__rust_alloc(0x38, 8)`），环境正好是
@@ -200,10 +194,11 @@
 //! 0x4491d8  env.sender.send(记录+0x18 起的 32 字节)        // = SocketAddr
 //! ```
 //!
-//! ⇒ **按下的那一刻会重新查两张表**（`docs/144` §3.1 的"现取"结论在这一层也成立），
-//! 然后用**本控件自己的通道**把地址丢给自己；`process` 的 ① 步下一帧才
-//! `start_client_to_remote_server`。这样"连点两下"在**同一帧内**不会发两次连接
-//! （`docs/144` §6 第 3 条把那个闸门字段的复位时机列为未知，这里给出它的实现位置）。
+//! 〔观测〕按下时先查 LAN，未命中再查 Global。释放目录借用后投递查到的地址。
+//! `0x4f90d8..0x4f926c` 在下一次 `process` 中逐个交付。实测连续投递两次触发两次
+//! `0x5159a0` 入口，将同一地址合并的逻辑未见于该通道。见 `tools/room_list_oracle.py`。
+//! Linux `0x3fba00` 在通道为空和断开时分别返回 `02 00 00` 和 `02 00 01`，
+//! `process` 比较前两个字节。接收到错误状态时均退出循环。
 //!
 //! # 排序：**没有排序**
 //!
@@ -222,19 +217,18 @@
 //!
 //! | # | 原版（本文证据） | 我们的 `client/` | 影响 |
 //! |---|---|---|---|
-//! | 1 | 行按 `SocketAddr` 键缓存、**复用**同一节点，只改 4 个字段（`self+0x38` 的 `HashMap` + `rustc_entry`） | `_rebuild_list()` 整页重建（近期才加每帧 `_sync_list()` 只改文本） | 滚动位置/动画在人数变化时被重置 |
+//! | 1 | 行按 `SocketAddr` 键缓存、**复用**同一节点，刷新 7 个字段（`self+0x38` 的 `HashMap` + `rustc_entry`） | `_rebuild_list()` 整页重建（近期才加每帧 `_sync_list()` 只改文本） | 滚动位置/动画在人数变化时被重置 |
 //! | 2 | Join 回调投递地址，由 process 取走 | Join 直接调 `connect_to()` | 时序不同，不能由通道推出去重 |
-//! | 3 | 没有地址就没有行（表键就是地址） | 有 4 条**自定**占位行（无地址、不可点） | 见 `docs/144` §2 |
+//! | 3 | 没有地址就没有行（表键就是地址） | 有 4 条**自定**占位行（无地址、不可点） | 占位行已移除 |
 //! | 4 | `PlayerCount` 文本是 `"  {n}  "`（前后各两空格） | 直接写数字 | 列宽/对齐的像素差 |
 //! | 5 | `locked` → `JoinButton.disabled` | 占位行用 `mouse_filter = IGNORE` 代替"不可点" | 语义相近、实现不同 |
 //! | 6 | 无排序 | 无排序 | 一致 |
 //!
 //! # 当前接线
 //!
-//! 实机通过 `LanVBoxCore` 读取房间目录、维护地址表和 Join 通道，Godot 宿主负责
-//! `game_room_entry.tscn` 及其 7 个子控件。两个大厅按钮写入来源，见
-//! `tools/lobby_control_oracle.py`。点击时先查 LAN，命中但地址为空则不投递，
-//! 见 `tools/room_lookup_oracle.py`。独立测试场景另有手动数据入口。
+//! 实机 `GraphwarLanVBox` 直接迭代两个目录，按钮闭包只持发送端、键和后端句柄。
+//! 见 `tools/room_list_oracle.py` 和 `tools/room_lookup_oracle.py`。`LanVBoxCore` 供无引擎
+//! 的宿主测试使用。`probe_rooms` 通过同一个实机方法投影视图。
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
@@ -292,7 +286,7 @@ pub const ROW_NODE_NAMES: [(&str, u32); 7] = [
 pub const JOIN_BUTTON_X86_REFS: [u64; 4] = [0x4f99_42, 0x4f9c_ef, 0x4fad_c1, 0x4fb1_83];
 
 /// 人数文本两侧各补几个空格。档位：**观测**（`0x2020` = 两个 `' '` 写到 `PlayerCount`
-/// 文本尾部，`0x4517bc`）+ 真机 dump 的 `"  0  "`（`docs/16-client.md` §160）。
+/// 文本尾部，`0x4517bc`）和 Linux 标签实参（`room_list_truth.jsonl`）。
 pub const PLAYER_COUNT_PAD: usize = 2;
 
 /// `Sender` 字段偏移。档位：**观测**（见模块头的数据模型表）。
@@ -314,13 +308,13 @@ pub const SHOW_GLOBAL_OFFSET: usize = 0x68;
 pub const INSTANCE_SIZE: usize = 0x70;
 
 /// `show_global` 的初值：**false = Local 页**。档位：**观测**（`init` `strb wzr,[x20,#0x68]`）；
-/// 语义"false = Local"是**推断**（依据：false 分支读的是 LAN 广播器的表）。
+/// Linux 两张表写入不同房间，false 只显示 LAN 的记录。
 pub const DEFAULT_SHOW_GLOBAL: bool = false;
 
 /// 行缓存的桶步长（字节）。档位：**观测**（`0x4514c4` `mov w12,#0x30`；`SocketAddr` 32 + `Gd` 16）。
 pub const ROW_BUCKET_BYTES: usize = 48;
 
-/// LAN 广播器那张表的桶步长。档位：**观测**（`docs/144` §1.1 记的 `0x78`=120 B）。
+/// LAN 广播器那张表的桶步长。档位：**观测**（`room_lookup_oracle.py` 的桶布局 `0x78`=120 B）。
 pub const LAN_BUCKET_BYTES: usize = 0x78;
 
 /// 根节点里模块容器的偏移。档位：**观测**（`[root+0x1668]`，`process` `0x450e80`）。
@@ -375,14 +369,12 @@ pub struct FunctionEntry {
 pub enum Link {
     /// 唯一锚：`(file,line,col)` 两侧一对一。
     UniqueAnchor,
-    /// Location 有歧义，另有双端执行证据。
+    /// 另由多端执行确认，Location 可以缺失或存在歧义。
     Observed,
     /// 该锚两侧不是一对一（内联 / macro）⇒ **不替原版挑**。
     Ambiguous,
     /// 没有锚，名字也落不到地址上。
     Unknown,
-    /// 有锚，但 x86 侧被归到了别的模块（`init` 就是这种）。
-    Unattributed,
 }
 
 /// 13 个 `FUNC`（arm64 权威）。档位：地址 / 大小 / 名字 **观测**；x86 列见 [`Link`]。
@@ -480,8 +472,8 @@ pub const FUNCTIONS: [FunctionEntry; 13] = [
         size: 400,
         name: "<GraphwarLanVBox as IVBoxContainer>::init",
         anchor: None,
-        x86: None,
-        link: Link::Unattributed,
+        x86: Some(0x4f8e_80),
+        link: Link::Observed,
     },
     FunctionEntry {
         arm64: 0x450c_20,
@@ -570,7 +562,7 @@ pub struct RoomEntry {
     pub room_name: String,
     /// `current_player_count`
     pub player_count: u32,
-    /// `locked` —— **推断**（唯一能喂给 `set_disabled` 的那个 bool 字段）。
+    /// `locked`。观测见 `tools/room_list_oracle.py`。
     pub locked: bool,
     /// `axis_mode`（线上字符串）
     pub axis_mode: &'static str,
@@ -584,8 +576,7 @@ pub struct RoomEntry {
 
 /// 按原版 `PlayerCount` 标签格式把人数格式化成 `"  {n}  "`（前后各两个 ASCII 空格）。
 ///
-/// 档位：**逐位**（Linux/Windows/arm64 均在十进制 `u32` 文本前后各写入 2 字节 ASCII 空格 `0x20`，
-/// 与真机 dump 的 `"  0  "` / `"  1  "` 逐字符相符）。
+/// 档位：**逐位**（Linux `room_list_truth.jsonl` 中各样本的十进制文本和前后各两个 `0x20`）。
 pub fn format_player_count(count: u32) -> String {
     let pad = " ".repeat(PLAYER_COUNT_PAD);
     format!("{pad}{count}{pad}")
@@ -594,8 +585,7 @@ pub fn format_player_count(count: u32) -> String {
 impl RoomEntry {
     /// `PlayerCount` 标签的文本：`"  {n}  "`（前后各 [`PLAYER_COUNT_PAD`] 个空格）。
     ///
-    /// 档位：**逐位**（前后各写入 2 字节 ASCII 空格 `0x20`；真机 dump `"  0  "`，
-    /// `docs/16-client.md` §160）。
+    /// 档位：**逐位**（见 [`format_player_count`] 的样本范围）。
     pub fn player_count_text(&self) -> String {
         format_player_count(self.player_count)
     }
@@ -603,7 +593,7 @@ impl RoomEntry {
     /// `JoinButton` 是否可点 = `!locked`。
     ///
     /// 档位：**观测**（`0x4515a4` 取一个字节 → `0x4515ac` `BaseButton::set_disabled`）
-    /// + **推断**（该字节是 `locked`：9 字段里唯一的布尔，`docs/09` §1.1.1）。
+    /// 和 Linux `GameInfo.locked` 受控切换。
     pub fn join_enabled(&self) -> bool {
         !self.locked
     }
@@ -689,7 +679,7 @@ pub enum Source {
 
 impl Source {
     /// `show_global` → 源。档位：**观测**（`0x450ed4` 的分支：非零走 `+0x240`，
-    /// 零走 `+0x128`）；"非零 = Global"这层语义是**推断**。
+    /// 零走 `+0x128`）。实测非零时显示 Broker 目录的行。
     pub const fn from_show_global(show_global: bool) -> Self {
         if show_global {
             Source::Broker
@@ -795,9 +785,7 @@ impl LanVBox {
 
     /// 点一下某行的 Join：把地址投进通道（**不**直接连）。
     ///
-    /// 档位：**观测**（`0x4491d8` `mpmc::Sender::send`，实参是闭包环境里的 `SocketAddr`）。
-    /// 原版按下的一瞬间会先重查两张表（`0x449174`/`0x449188`）——这一层不模拟
-    /// （它只影响"房间已消失时点了没反应"，不影响计划）。
+    /// 这个简化模型收的是已查得的目标地址。按行键重查两张表见 [`LanVBoxCore`]。
     pub fn press_join(&mut self, addr: SocketAddr) {
         self.join_queue.push_back(addr);
     }
@@ -855,15 +843,15 @@ impl LanVBox {
 
 /// `GraphwarLanVBox::process` 与 `JoinButton` 闭包从 `GameInfo` 中读取的完整房间快照。
 ///
-/// 档位：**逐位**（字段集合与 `GameInfo` 内存布局逐偏移对齐：
+/// 诊断投影只包含要显示的字段和可选目标地址：
 /// `room_name`、`address: Option<SocketAddr>`、`current_player_count: u32`、
-/// `function_mode`、`turn_mode`、`locked`、`axis_mode`、`time_mode`）。
+/// `function_mode`、`turn_mode`、`locked`、`axis_mode`、`time_mode`。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoomSnapshot {
     pub room_name: String,
     pub current_player_count: u32,
-    /// 原版 `GameInfo::address` 为 `Option<SocketAddr>`（discriminant `2` 表示 `None`）。
-    /// `JoinButton` 闭包仅在该字段为 `Some(addr)` 时投递到内部通道（**逐位**）。
+    /// 内存探针把原始判别值 2 表为 None。Linux 与 Android 的网络事件都拒绝
+    /// null 及缺失字段。实机 GameInfo 继续使用 SocketAddr。
     pub address: Option<SocketAddr>,
     pub axis_mode: AxisMode,
     pub function_mode: FunctionMode,
@@ -1189,21 +1177,9 @@ impl<R> LanVBoxCore<R> {
 // ---------------------------------------------------------------------------
 
 /// 未解清单。
-pub const UNKNOWNS: [&str; 4] = [
-    "`try_recv` 的收尾判据：`process` 用 `cmp w8,#2` + `b.eq` 收工（0x450c60、0x450da0）。\
-按 `Result<SocketAddr, TryRecvError>` 的 niche 编码（0=V4、1=V6、2=Empty、3=Disconnected）读，\
-`2` 就是 `Empty` ⇒ 排空即收工；那么 `Disconnected`（3）会被当成一条地址丢给 \
-`start_client_to_remote_server` —— 一个**永不触发的潜在 bug**（Sender 就在同一个结构体里）。\
-这套映射是推断，未做运行时验证。",
-    "`get_join_address` 在 2024-07-30 版 `.symtab` 里有（`docs/02` §18），2.0.60 arm64 里\
-**没有**这个符号。删了还是内联了——未知。",
-    "`load(\"res://game_room_entry.tscn\")` / `instantiate` / `add_child` 在 arm64 里各 2 次\
-（每分支 1 次）。从地址布局看创建块在逐行循环头之前，语言级结构（`entry().or_insert_with(..)` \
-还是「循环里发现缺就建」）**未定**。不影响可测判据：新建一行必须 load+instantiate+add_child 一次，\
-复用行不重建。",
-    "Join 处理器那个 `Vec<Box<dyn FnMut(&str)>>` 落在**哪个结构体**的 `+0x38`：push 代码\
-（0x4513fc–0x451410）作用的对象也是 `bind`/`bind_mut` 的目标，而同一个对象还带 `+0x1668`\
-（模块容器）⇒ 它更像一个**大对象**（`GraphwarRootNode`）而不是行里的 JoinButton。未定。",
+pub const UNKNOWNS: [&str; 2] = [
+    "2024 版有 `get_join_address` 符号，2.0.60 arm64 没有同名符号。删去还是内联仍未知。",
+    "两端有缺行时创建的嵌套闭包。`entry().or_insert_with(..)` 的具体源码拼写未定。",
 ];
 
 /// 已退役的 GDScript 大厅比较表行数，仅作历史对照。
@@ -1258,11 +1234,12 @@ mod tests {
         let join = function_at(0x4491_24).unwrap();
         assert_eq!(join.link, Link::Observed);
         assert_eq!(join.x86, Some(0x4f01_c0));
-        assert_eq!(
-            FUNCTIONS.iter().filter(|f| f.x86.is_some()).count(),
-            4,
-            "三个唯一锚和单独验证的按钮闭包"
-        );
+        let mut mapped: Vec<_> = FUNCTIONS.iter().filter_map(|f| f.x86).collect();
+        mapped.sort_unstable();
+        assert_eq!(mapped, [0x4e8f_80, 0x4e93_80, 0x4f01_c0, 0x4f8e_80, PROCESS_X86]);
+        let init = function_at(0x450a_90).unwrap();
+        assert_eq!(init.link, Link::Observed);
+        assert_eq!(init.x86, Some(0x4f8e_80));
     }
 
     #[test]
@@ -1472,7 +1449,7 @@ mod tests {
 
     #[test]
     fn unknowns_are_registered_not_guessed() {
-        assert_eq!(UNKNOWNS.len(), 4);
+        assert_eq!(UNKNOWNS.len(), 2);
         assert_eq!(CLIENT_DIFF_COUNT, 6);
         for u in UNKNOWNS.iter() {
             assert!(!u.is_empty());
@@ -1482,636 +1459,197 @@ mod tests {
     }
 }
 
-
-// ===========================================================================
-// 原版方法体：原版 `GraphwarLanVBox` 的 gdext 节点类（`VBoxContainer` 子类）（T57 从 `src/graphwar_lan_vbox.rs` 搬回）
-// ===========================================================================
 #[cfg(feature = "gdext-bindings")]
-mod node_class {
-//! [T57 已搬回原版模块] 这里是**原版 原版 `GraphwarLanVBox` 的 gdext 节点类（`VBoxContainer` 子类）** 的方法体。
-//!
-//! 2026-11-27 从 `src/graphwar_lan_vbox.rs` 搬进 `src/graphwar_lan_vbox.rs`：原版把 `#[derive(GodotClass)]`
-//! 的 struct 与方法体**写在同一个 `graphwar_lan_vbox.rs` 里**，证据：
-//! `panic::Location` 证据：`process 0x4f90b0` → `src/graphwar_lan_vbox.rs:167:141`（27 个锚）。
-//!
-//! **本仓唯一的结构差异**：原版整个 crate 都是 gdext 扩展（不需要 `cfg`）；本仓 `cargo test`
-//! （不带 `gdext-bindings`）必须能编，所以这一层挂在
-//! `#[cfg(feature = "gdext-bindings")] mod node_class` 下，由 `pub use node_class::*;` 把对外路径
-//! 抬平 ⇒ `crate::graphwar_lan_vbox::<类名>` 这类路径与原版一致。
-//!
-//! ---
-//! 以下是搬运前的原始说明（保留：里面逐条写着与原版的差别与证据档）。
-//!
-//!
-//! # 为什么会有这一份
-//!
-//! 原版 `GraphwarLanVBox` 是大厅里的**房间列表容器**，基类 **`VBoxContainer`**
-//! （档位：**观测**，arm64 `.symtab` 的 `<GraphwarLanVBox as godot_core::gen::classes::v_box_container::re_export::IVBoxContainer>::process`
-//! 把基类名写在了符号里，见 `docs/09-network.md` §5）。`src/graphwar_lan_vbox.rs` 已经把
-//! 数据模型、选源、行的增删判据、Join 通道、**「没有排序」**都复原成纯逻辑（一行引擎调用都没有），
-//! 本文件只做两件事：
-//!
-//! 1. 让 `process` / `init` 真的被引擎调到（`IVBoxContainer`）；
-//! 2. 让"源表里的一行 → 一个子节点"这条**投影**真的发生 —— 顺序**原样照抄**源表顺序，
-//!    因为原版 `process`（14524 B）里 **0 处 `sort*`**（`docs/09-network.md` §5「排序：没有排序」）。
-//!
-//! # 换基类：本文件与 [`crate::entity_drawer`]（`Control`）的唯一结构性差别
-//!
-//! | 项 | `Control` 基类 | `VBoxContainer` 基类（本文件） |
-//! |---|---|---|
-//! | 虚方法 trait | `impl IControl` | **`impl IVBoxContainer`** |
-//! | `Base<…>` 的类型 | `Base<Control>` | **`Base<VBoxContainer>`** |
-//! | `init` 签名 | `fn init(base: Base<Control>) -> Self` | **`fn init(base: Base<VBoxContainer>) -> Self`** |
-//! | 可覆写的虚方法集 | `ready` / `process` / `draw` / … | **同一套**（`IVBoxContainer` 上溯 `IBoxContainer` → `IContainer` → `IControl`，`VBoxContainer` 自己不新增虚方法） |
-//! | `#[func]` / `#[export]` | `#[godot_api] impl 类型名 { … }` | **一个字都不用改**（同一套宏、同一个块） |
-//!
-//! ⇒ **换基类只改"虚方法块"那 3 处**（trait 名、`Base<T>` 类型、`init` 参数类型）；
-//! `#[func]` / 属性机制与基类无关。本轮三份文件是同一模板的三个实例，
-//! 实测结果写在 `docs/16-client.md` 新增的那一节里。
-//!
-//! ⚠️ 一个**实测到**的差别（不是错误）：`VBoxContainer` 会**自动纵向排列**子节点，
-//! 而这正是"显示顺序 = `add_child` 顺序"的机制来源；纯 `Node` 没有这个行为。
-//! 所以验收脚本里"3 个子项 y 递增"这条断言，只在 `VBoxContainer` 基类下成立。
-//!
-//! # 实机和测试入口
-//!
-//! 挂载后使用后端提供的目录和贴图加载器。`show_global` 是自建的调试属性，
-//! 转发到当前房间表的来源切换方法。独立脚本的 `update_game_list`
-//! 接受手动输入，使用简化行，不能证明实机的七个控件都已正确投影。
-
-//! # 怎么打开
-//!
-//! ```text
-//! cargo build --release --features gdext-bindings
-//! cp $CARGO_TARGET_DIR/release/libgw2_rebuild.so client/libgw2_rebuild.so
-//! godot --headless --path client --import
-//! godot --headless --path client --script res://tools/base_classes_check.gd
-//! ```
-//!
-//! 默认**关闭**：不打开 `gdext-bindings` 时本文件整个不参与编译。
-//!
-//! # 暴露给 GDScript 的契约
-//!
-//! ```text
-//! GraphwarLanVBox : VBoxContainer
-//!   show_global : bool     # 调试入口，读写同一列表
-//!
-//!   update_game_list(addrs, room_names, player_counts, locked) -> int
-//!       # addrs = ["127.0.0.1:35245", …]，顺序**就是**源表顺序（不排序）
-//!   row_count() -> int
-//!   row_names() -> PackedStringArray      # 子节点名，按子节点顺序（= add_child 顺序）
-//!   row_texts() -> PackedStringArray      # 每行 RoomName 标签的文本
-//!   set_row_locked(addr, locked) -> bool  # 只改 JoinButton.disabled（不重建行）
-//!   source_name() -> String               # "Lan" / "Broker"
-//!   press_join(addr) -> bool              # 投进通道，**不**立刻连
-//!   drain_join_requests() -> PackedStringArray
-//!   pending_join_request_count() -> int
-//!   process_call_count() / drained_total() -> int   # 观测点
-//! ```
-
-
-
-use std::cell::RefCell;
-use std::collections::BTreeMap;
-use std::net::SocketAddr;
-use std::rc::Rc;
-use std::sync::mpsc::Sender;
-
-use godot::classes::{
-    BaseButton, Button, Control, IVBoxContainer, Label, Node, PackedScene, ResourceLoader,
-    VBoxContainer,
+use {
+    crate::graphwar_backend::GraphwarBackend,
+    crate::graphwar_button::GraphwarButton,
+    crate::graphwar_nodes::GraphwarNodes,
+    crate::graphwar_root_node::GraphwarRootNode,
+    crate::graphwar_texture_loader::GodotTextureLoader,
+    godot::classes::{
+        Button, IVBoxContainer, Label, Node, PackedScene, ResourceLoader, VBoxContainer,
+    },
+    godot::prelude::*,
+    std::{cell::RefCell, rc::Rc},
 };
-use godot::prelude::*;
 
-use crate::graphwar_backend::GraphwarBackend;
-use crate::graphwar_button::GraphwarButton;
-use crate::graphwar_lan_vbox::{
-    self, LanVBox, LanVBoxCore, LanVBoxHost, RoomRowView, RoomSnapshot, RowAction,
-    PLAYER_COUNT_PAD, ROW_NODE_NAMES, ROW_SCENE,
-};
-use crate::graphwar_texture_loader::GodotTextureLoader;
-
-/// 挂载到真实 `GraphwarRootNode` 时的后端与贴图上下文。
-#[derive(Clone)]
-pub struct LiveLanVBoxBinding {
-    pub backend: Rc<RefCell<GraphwarBackend>>,
-    pub texture_loader: Rc<RefCell<GodotTextureLoader>>,
-    pub connect_tx: Sender<SocketAddr>,
-}
-
-/// 连接 `LanVBoxCore<Gd<Node>>` 与真实 Godot 场景树（`res://game_room_entry.tscn`）的宿主适配器。
-struct GodotLanVBoxHost {
-    owner: Gd<VBoxContainer>,
-    binding: LiveLanVBoxBinding,
-}
-
-impl GodotLanVBoxHost {
-    fn find_child_node(row: &Gd<Node>, name: &str) -> Option<Gd<Node>> {
-        row.find_child_ex(name)
-            .recursive(true)
-            .owned(false)
-            .done()
-    }
-}
-
-impl LanVBoxHost for GodotLanVBoxHost {
-    type RowHandle = Gd<Node>;
-
-    fn is_visible_in_tree(&self) -> bool {
-        self.owner.is_visible_in_tree()
-    }
-
-    fn start_client_to_remote_server(&mut self, addr: SocketAddr) {
-        let _ = self.binding.connect_tx.send(addr);
-    }
-
-    fn lan_rooms(&self) -> Option<Vec<(SocketAddr, RoomSnapshot)>> {
-        self.binding.backend.borrow().lan_rooms()
-    }
-
-    fn broker_rooms(&self) -> Option<Vec<(SocketAddr, RoomSnapshot)>> {
-        self.binding.backend.borrow().broker_rooms()
-    }
-
-    fn get_lan_game_info(&self, addr: &SocketAddr) -> Option<RoomSnapshot> {
-        self.binding.backend.borrow().get_lan_game_info(addr)
-    }
-
-    fn get_broker_game_info(&self, addr: &SocketAddr) -> Option<RoomSnapshot> {
-        self.binding.backend.borrow().get_broker_game_info(addr)
-    }
-
-    fn instantiate_room_row(
-        &mut self,
-        addr: SocketAddr,
-        join_tx: Sender<SocketAddr>,
-    ) -> Self::RowHandle {
-        let mut loader = ResourceLoader::singleton();
-        let row = loader
-            .load(ROW_SCENE)
-            .and_then(|res| res.try_cast::<PackedScene>().ok())
-            .and_then(|scene| scene.instantiate())
-            .unwrap_or_else(|| {
-                let fallback = Control::new_alloc();
-                fallback.upcast::<Node>()
-            });
-        self.owner.add_child(&row);
-
-        let initial_target = self
-            .get_lan_game_info(&addr)
-            .or_else(|| self.get_broker_game_info(&addr))
-            .and_then(|snap| snap.address)
-            .unwrap_or(addr);
-
-        if let Some(join_node) = Self::find_child_node(&row, ROW_JOIN_BUTTON) {
-            if let Ok(mut join_btn) = join_node.try_cast::<GraphwarButton>() {
-                let addr_str = initial_target.to_string();
-                join_btn.set_meta("room_address", &GString::from(addr_str.as_str()).to_variant());
-                let backend_rc = Rc::clone(&self.binding.backend);
-                join_btn.bind_mut().push_subscriber(Box::new(move |_text: &str| {
-                    let backend = backend_rc.borrow();
-                    graphwar_lan_vbox::post_join(&join_tx, backend.get_lan_game_info(&addr), || {
-                        backend.get_broker_game_info(&addr)
-                    });
-                }));
-            }
-        }
-        row
-    }
-
-    fn update_room_row(&mut self, row: &mut Self::RowHandle, view: &RoomRowView) {
-        if let Some(node) = Self::find_child_node(row, ROW_NODE_NAMES[0].0) {
-            if let Ok(mut btn) = node.try_cast::<BaseButton>() {
-                btn.set_disabled(view.join_disabled);
-            }
-        }
-        if let Some(node) = Self::find_child_node(row, ROW_NODE_NAMES[1].0) {
-            if let Ok(mut label) = node.try_cast::<Label>() {
-                label.set_text(&GString::from(view.room_name.as_str()));
-            }
-        }
-        if let Some(node) = Self::find_child_node(row, ROW_NODE_NAMES[2].0) {
-            if let Ok(mut label) = node.try_cast::<Label>() {
-                label.set_text(&GString::from(view.player_count_text.as_str()));
-            }
-        }
-        let tex_loader = self.binding.texture_loader.borrow();
-        if let Some(node) = Self::find_child_node(row, ROW_NODE_NAMES[3].0) {
-            if let Ok(mut btn) = node.try_cast::<Button>() {
-                if let Some(tex) = tex_loader.get_axis_mode_texture(view.axis_mode as u8) {
-                    btn.set_button_icon(&tex);
-                }
-            }
-        }
-        if let Some(node) = Self::find_child_node(row, ROW_NODE_NAMES[4].0) {
-            if let Ok(mut btn) = node.try_cast::<Button>() {
-                if let Some(tex) = tex_loader.get_function_mode_texture(view.function_mode as u8) {
-                    btn.set_button_icon(&tex);
-                }
-            }
-        }
-        if let Some(node) = Self::find_child_node(row, ROW_NODE_NAMES[5].0) {
-            if let Ok(mut btn) = node.try_cast::<Button>() {
-                if let Some(tex) = tex_loader.get_turn_mode_texture(view.turn_mode as u8) {
-                    btn.set_button_icon(&tex);
-                }
-            }
-        }
-        if let Some(node) = Self::find_child_node(row, ROW_NODE_NAMES[6].0) {
-            if let Ok(mut btn) = node.try_cast::<Button>() {
-                if let Some(tex) = tex_loader.get_time_mode_texture(view.time_mode as u8) {
-                    btn.set_button_icon(&tex);
-                }
-            }
-        }
-    }
-
-    fn queue_free_row(&mut self, mut row: Self::RowHandle) {
-        row.queue_free();
-    }
-}
-
-/// 行根节点名的前缀。**不是原版常量**：原版的行是场景实例（根节点名来自 `.tscn`），
-/// 这里手工造节点，需要一个能和源表地址一一对应的名字（见 [`node_name_for`]）。
-pub const ROW_NODE_PREFIX: &str = "RoomEntry";
-
-/// 行根节点的最小高度（像素）。**我方选择**：`VBoxContainer` 按子节点的最小尺寸排，
-/// 高度为 0 的行挤在一起就分不出顺序了。
-pub const ROW_MIN_HEIGHT: f32 = 24.0;
-
-/// `ROW_NODE_NAMES` 里本切片用到的两个名字（原版行场景里的节点名，**观测**）。
-///
-/// * `RoomName`（8 字节）= 房名标签；
-/// * `JoinButton`（10 字节）= Join 按钮（原版只 `set_disabled`，处理器挂在它上面）。
-pub const ROW_NAME_LABEL: &str = ROW_NODE_NAMES[1].0;
-/// 见 [`ROW_NAME_LABEL`]。
-pub const ROW_JOIN_BUTTON: &str = ROW_NODE_NAMES[0].0;
-
-/// 一行持有的两个子节点 + 它对应的地址。
-struct RowNodes {
-    /// 行根节点（`Control`），挂在本控件下。
-    root: Gd<Control>,
-    /// 房名标签（`RoomName`）。
-    name_label: Gd<Label>,
-    /// Join 按钮（`JoinButton`）。
-    join_button: Gd<Button>,
-}
-
-/// 源表里的一个地址 → 一个行节点。
-///
-/// 键是 `SocketAddr`（原版 `self.rows` 的键，**观测**：`ROWS_OFFSET` 那张
-/// `HashMap<SocketAddr, Gd<行>>`，桶步长 48 = 32 + 16）；值是行节点。
-type Rows = BTreeMap<SocketAddr, RowNodes>;
-
-/// 把地址变成合法的 Godot 节点名（Godot 不允许节点名里出现 `.` `:` 等字符）。
-///
-/// 例：`127.0.0.1:35245` → `RoomEntry_127_0_0_1_35245`。
-/// 一一对应 ⇒ 验收脚本可以直接拿节点名比"记录顺序"。
-fn node_name_for(addr: &SocketAddr) -> String {
-    let text = addr.to_string();
-    let sanitized: String = text
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    format!("{ROW_NODE_PREFIX}_{sanitized}")
-}
-
-/// 人数标签的文本：`"  N  "`（前后各 [`PLAYER_COUNT_PAD`] 个空格）。
-///
-/// 档位：**观测**（原版 `0x4517bc` 往文本尾部写 `0x2020` = 两个空格；真机 dump
-/// 的字段值就是 `"  0  "`，`docs/16-client.md` §160）。
-///
-/// ⚠️ 这里**没有**构造 [`graphwar_lan_vbox::RoomEntry`]：那个结构体有 7 个字段，
-/// 其中 4 个是模式字符串，本切片不画模式图标、拿不到真值。所以只搬了补空格这一条规则，
-/// 并用单测 `player_count_text_matches_the_module` 钉住它与 `RoomEntry::player_count_text`
-/// **逐字节一致**（改了任何一边，那条测试就红）。
-fn player_count_text(count: i32) -> String {
-    let pad = " ".repeat(PLAYER_COUNT_PAD);
-    format!("{pad}{count}{pad}")
-}
-
-/// 把 `"ip:port"` 解析成 [`SocketAddr`]（失败就跳过这一条，不 panic）。
-fn parse_addr(text: &str) -> Option<SocketAddr> {
-    text.trim().parse::<SocketAddr>().ok()
-}
-
-/// `GraphwarLanVBox`：大厅房间列表容器。
-///
-/// 行的**显示顺序 = 源表顺序**（不排序）：先出现的先 `add_child`，之后只刷新不重建。
+/// Linux 0x4f90b0。字段位置以对象首字节为基准，见 tools/room_list_oracle.py。
+#[cfg(feature = "gdext-bindings")]
 #[derive(GodotClass)]
 #[class(base = VBoxContainer)]
+#[repr(C)]
 pub struct GraphwarLanVBox {
+    sender: Sender<SocketAddr>,
+    receiver: Receiver<SocketAddr>,
     base: Base<VBoxContainer>,
-
-    /// 测试脚本的读写入口。原版由大厅按钮写入列表 +0x68。
+    rows: HashMap<SocketAddr, Gd<Node>>,
     #[var(get = get_show_global, set = set_show_global)]
-    show_global: PhantomVar<bool>,
-
-    /// 纯逻辑模型（Join 通道 / 行表 / 选源 / 可见性闸门）。算术本体在 `src/graphwar_lan_vbox.rs`。
-    model: LanVBox,
-
-    /// 地址 → 行节点。**顺序不靠这张表**（`BTreeMap` 会按地址排），靠子节点顺序。
-    rows: Rows,
-
-    /// 活体原版核心（挂载 `GraphwarRootNode` 后接管 `_process` 与 `set_room_source`）。
-    live_core: LanVBoxCore<Gd<Node>>,
-    /// 活体后端绑定；未绑定时回退到既有独立脚本契约（兼容 `base_classes_check.gd`）。
-    live_binding: Option<LiveLanVBoxBinding>,
-
-    /// `_process` 被调到几次（观测点）。
-    process_calls: i64,
-    /// `_ready` 被调到几次（观测点）。
-    ready_calls: i64,
-    /// 累计从 Join 通道排空了多少个请求（观测点）。
-    drained_total: i64,
+    show_global: bool,
 }
 
-impl GraphwarLanVBox {
-    /// 注入实时后端与贴图上下文，使本控件直接由 `GraphwarBackend` 驱动 `res://game_room_entry.tscn`。
-    pub fn bind_live_backend(&mut self, binding: LiveLanVBoxBinding) {
-        self.live_binding = Some(binding);
-    }
-
-    /// 是否已绑定实时后端。
-    pub fn is_live_bound(&self) -> bool {
-        self.live_binding.is_some()
-    }
-
-    /// 外部关闭房间目录时释放旧场景，保留选中的来源。
-    pub fn clear_live_rows(&mut self) {
-        if let Some(binding) = self.live_binding.clone() {
-            let mut host = GodotLanVBoxHost {
-                owner: self.base().clone(),
-                binding,
-            };
-            self.live_core.clear_rows(&mut host);
-        }
-    }
-
-    /// 把引擎的可见性灌进模型的闸门字段。
-    ///
-    /// 原版 `process` 第 ② 步只有一句 `is_visible_in_tree()`（arm64 `0x450dd8`）。
-    /// 这里多一条**我方约定**：**树外当可见**。理由 = 复刻 `entity_drawer_class` 那批实测到的
-    /// 坑（`docs/16` §33.4 第 3 条）：`--script` 模式下节点先建、后进树，若树外一律判"不可见"，
-    /// 验收脚本第一帧一行都建不出来，测的就不是投影逻辑了。
-    fn sync_model_visibility_from_engine(&mut self) {
-        let base = self.base();
-        let gate = base.is_visible_in_tree() || !base.is_inside_tree();
-        self.model.set_visible(gate);
-    }
-
-    /// 造一行：`Control` 根 + `RoomName` 标签 + `JoinButton` 按钮。
-    ///
-    /// 三个节点名都是**原版行场景里的名字**（[`ROW_NAME_LABEL`] / [`ROW_JOIN_BUTTON`]）；
-    /// 行根节点名是我方约定（原版来自 `.tscn`），见 [`node_name_for`]。
-    fn new_row(&mut self, addr: &SocketAddr, room_name: &str, count: i32, locked: bool) -> RowNodes {
-        let mut root = Control::new_alloc();
-        root.set_name(&StringName::from(node_name_for(addr).as_str()));
-        root.set_custom_minimum_size(Vector2::new(0.0, ROW_MIN_HEIGHT));
-
-        let mut label = Label::new_alloc();
-        label.set_name(&StringName::from(ROW_NAME_LABEL));
-        label.set_text(&GString::from(room_name));
-        label.set_position(Vector2::new(0.0, 0.0));
-        root.add_child(&label.clone().upcast::<godot::classes::Node>());
-
-        let mut button = Button::new_alloc();
-        button.set_name(&StringName::from(ROW_JOIN_BUTTON));
-        // 原版：`BaseButton::set_disabled(&join_button, w1)`，`w1` 来自该行记录的一个 bool
-        // （`0x4515a4` → `0x4515ac`）；`join_enabled() == !locked` 是**推断**
-        // （9 字段里唯一的布尔）。
-        button.set_disabled(locked);
-        root.add_child(&button.clone().upcast::<godot::classes::Node>());
-
-        // 行根节点挂到本控件下：`add_child` 的先后 = `VBoxContainer` 里的显示顺序。
-        self.base_mut().add_child(&root.clone().upcast::<godot::classes::Node>());
-
-        // 人数文本投影到标签上（`RoomName` 只放房名；人数放 `JoinButton` 的 tooltip，
-        // 这样一行只有两个子节点就能同时看到三项里的两项 —— 我方化简）。
-        label.set_tooltip_text(&GString::from(player_count_text(count).as_str()));
-
-        RowNodes {
-            root,
-            name_label: label,
-            join_button: button,
-        }
-    }
-}
-
+#[cfg(feature = "gdext-bindings")]
 #[godot_api]
 impl IVBoxContainer for GraphwarLanVBox {
     fn init(base: Base<VBoxContainer>) -> Self {
+        let (sender, receiver) = mpsc::channel();
         Self {
+            sender,
+            receiver,
             base,
-            show_global: PhantomVar::default(),
-            model: LanVBox::new(),
-            rows: BTreeMap::new(),
-            live_core: LanVBoxCore::new(),
-            live_binding: None,
-            process_calls: 0,
-            ready_calls: 0,
-            drained_total: 0,
+            rows: HashMap::new(),
+            show_global: false,
         }
     }
 
-    /// `_ready`。原版**没有** `ready`（`docs/09-network.md` §5：它不订阅任何 `Event`，74 个事件一个都不在这里）
-    /// —— 这里只加一个计数观测点，**不做任何初始化**。
-    fn ready(&mut self) {
-        self.ready_calls += 1;
-    }
-
-    /// `_process`：活体绑定后运行原版五步投影（排空 Join 通道、可见性闸门、按源读取后端表、
-    /// 创建/复用 `res://game_room_entry.tscn` 行并刷新 7 个子控件、清理过期行）；未绑定时维持独立模型兼容路径。
     fn process(&mut self, _delta: f64) {
-        self.process_calls += 1;
-        if let Some(binding) = self.live_binding.clone() {
-            let mut host = GodotLanVBoxHost {
-                owner: self.base().clone(),
-                binding,
-            };
-            let summary = self.live_core.process(&mut host);
-            self.drained_total += summary.drained_joins.len() as i64;
+        // 0x4f90d8..0x4f926c。即使列表已隐藏，已投递的每个地址仍要交付。
+        while let Ok(addr) = self.receiver.try_recv() {
+            if let Some(mut root) = self.root_node() {
+                root.bind_mut().start_live_remote_session(addr, true);
+            }
+        }
+        if !self.base().is_visible_in_tree() {
             return;
         }
-        let drained = self.model.drain_join_requests();
-        self.drained_total += drained.len() as i64;
+        let Some(root) = self.root_node() else { return };
+        let (backend, textures) = {
+            let node = root.bind();
+            (node.backend.clone(), node.texture_loader())
+        };
+        let directory = backend.borrow();
+        if self.show_global {
+            // 0x4f93f0 / 0x4fa93b。没有处理器时本帧不会进入 retain。
+            if let Some(broker) = &directory.broker {
+                self.update_game_list(broker.get_all_games(), &backend, &textures);
+                self.retain_rooms(|addr| broker.get_game_info(addr).is_some());
+            }
+        } else if let Some(lan) = &directory.lan_broadcaster {
+            // 0x4f944e / 0x4fbdd9。LAN 迭代器丢弃接收时间，保留广播源地址作为行键。
+            self.update_game_list(lan.get_all_games(), &backend, &textures);
+            self.retain_rooms(|addr| lan.get_game_info(addr).is_some());
+        }
     }
 }
 
+#[cfg(feature = "gdext-bindings")]
+impl GraphwarLanVBox {
+    fn root_node(&self) -> Option<Gd<GraphwarRootNode>> {
+        GraphwarNodes::get_node_by_name(self.base().clone().upcast(), ROOT_NODE_NAME)
+    }
+
+    pub fn clear_live_rows(&mut self) {
+        for (_, mut row) in self.rows.drain() {
+            row.queue_free();
+        }
+    }
+
+    pub(crate) fn retain_rooms(&mut self, present: impl Fn(&SocketAddr) -> bool) {
+        self.rows.retain(|addr, row| {
+            if present(addr) {
+                true
+            } else {
+                row.queue_free();
+                false
+            }
+        });
+    }
+
+    /// Mac v0 的两个 update_game_list::<I>::{closure#0}::{closure#0} 实例分别接收
+    /// Iter<SocketAddr, GameInfo> 和 Map<Iter<SocketAddr, LanGameInfoInt>, _>。
+    /// Linux 两张虚表的 FnMut / FnOnce 槽分别为 0x4f01c0 / 0x500070。
+    pub(crate) fn update_game_list<'a, I>(
+        &mut self,
+        games: I,
+        backend: &Rc<RefCell<GraphwarBackend>>,
+        textures: &Rc<RefCell<GodotTextureLoader>>,
+    ) where
+        I: Iterator<Item = (&'a SocketAddr, &'a GameInfo)>,
+    {
+        use GraphwarNodes as Nodes;
+        for (&addr, info) in games {
+            let mut owner = self.base().clone();
+            let sender = self.sender.clone();
+            let row = self.rows.entry(addr).or_insert_with(|| {
+                let scene = ResourceLoader::singleton()
+                    .load(ROW_SCENE)
+                    .unwrap()
+                    .cast::<PackedScene>();
+                let row = scene.instantiate().unwrap();
+                owner.add_child(&row);
+                let mut join =
+                    Nodes::get_node_by_name_rec::<GraphwarButton>(row.clone(), ROW_NODE_NAMES[0].0)
+                        .unwrap();
+                let backend = backend.clone();
+                join.bind_mut().push_subscriber(Box::new(move |_| {
+                    // 0x4f0212..0x4f027b。按点击时的表查地址，释放共享借用后再发送。
+                    let target = {
+                        let b = backend.borrow();
+                        b.lan_broadcaster
+                            .as_ref()
+                            .and_then(|lan| lan.get_game_info(&addr))
+                            .or_else(|| {
+                                b.broker
+                                    .as_ref()
+                                    .and_then(|broker| broker.get_game_info(&addr))
+                            })
+                            .map(|current| current.address)
+                    };
+                    if let Some(target) = target {
+                        let _ = sender.send(target);
+                    }
+                }));
+                row
+            });
+            let mut join =
+                Nodes::get_node_by_name_rec::<GraphwarButton>(row.clone(), ROW_NODE_NAMES[0].0)
+                    .unwrap();
+            join.set_disabled(info.locked);
+            // 仅供客户端检查脚本读取，加入时不读取此元数据。
+            join.set_meta(
+                "room_address",
+                &GString::from(info.address.to_string().as_str()).to_variant(),
+            );
+            Nodes::get_node_by_name_rec::<Label>(row.clone(), ROW_NODE_NAMES[1].0)
+                .unwrap()
+                .set_text(&GString::from(info.room_name.as_str()));
+            Nodes::get_node_by_name_rec::<Label>(row.clone(), ROW_NODE_NAMES[2].0)
+                .unwrap()
+                .set_text(&GString::from(
+                    format_player_count(info.current_player_count).as_str(),
+                ));
+            let textures = textures.borrow();
+            for (name, icon) in ROW_NODE_NAMES[3..].iter().zip([
+                textures.get_axis_mode_texture(info.axis_mode as u8),
+                textures.get_function_mode_texture(info.function_mode as u8),
+                textures.get_turn_mode_texture(info.turn_mode as u8),
+                textures.get_time_mode_texture(info.time_mode as u8),
+            ]) {
+                let mut button =
+                    Nodes::get_node_by_name_rec::<Button>(row.clone(), name.0).unwrap();
+                if let Some(texture) = icon {
+                    button.set_button_icon(&texture);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "gdext-bindings")]
 #[godot_api]
 impl GraphwarLanVBox {
-    /// 把一张房间表投影成行节点（原版 `process` 的 ④⑤ 两步）。
-    ///
-    /// # 参数（四张平行数组，下标对应同一行）
-    ///
-    /// * `addrs` —— `"ip:port"`；**顺序就是源表顺序**，本方法**不排序**；
-    /// * `room_names` —— 房名（缺省用地址本身）；
-    /// * `player_counts` —— 人数，投影成 `"  N  "`（[`player_count_text`]）；
-    /// * `locked` —— 非 0 = 锁房 ⇒ `JoinButton.disabled = true`。
-    ///
-    /// # 返回
-    ///
-    /// 投影完之后的行数。
-    ///
-    /// # 判据（全部来自 `src/graphwar_lan_vbox.rs`，本方法不复述算术）
-    ///
-    /// * 新地址 → `Create`（建节点）；已有地址 → `Refresh`（只刷字段，**不重建**）；
-    /// * 源表里已经没有的地址 → `queue_free` 并丢掉句柄；
-    /// * 可见性闸门为假 ⇒ 整帧什么都不做（原版第 ② 步）。
     #[func]
-    fn update_game_list(
-        &mut self,
-        addrs: PackedStringArray,
-        room_names: PackedStringArray,
-        player_counts: PackedInt32Array,
-        locked: PackedByteArray,
-    ) -> i64 {
-        self.sync_model_visibility_from_engine();
-
-        let addrs = addrs.as_slice();
-        let names = room_names.as_slice();
-        let counts = player_counts.as_slice();
-        let locked = locked.as_slice();
-
-        let order: Vec<SocketAddr> = addrs.iter().filter_map(|s| parse_addr(&s.to_string())).collect();
-
-        // ① 计划（纯逻辑；`plan_frame` 原样保留传入顺序，不排序、不去重）
-        let plan = self.model.sync_rows(&order);
-
-        for (addr, action) in plan.order.iter().zip(plan.actions.iter()) {
-            let index = addrs
-                .iter()
-                .position(|s| parse_addr(&s.to_string()).as_ref() == Some(addr))
-                .unwrap_or(usize::MAX);
-            let name = names
-                .get(index)
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| addr.to_string());
-            let count = counts.get(index).copied().unwrap_or(0);
-            let is_locked = locked.get(index).copied().unwrap_or(0) != 0;
-
-            match action {
-                // ② 新地址：建一次节点（原版 `load` + `instantiate` + `add_child` 各一次）
-                RowAction::Create => {
-                    let row = self.new_row(addr, &name, count, is_locked);
-                    self.rows.insert(*addr, row);
-                }
-                // ③ 已有地址：只刷新字段（原版 `rustc_entry` 命中那条路）
-                RowAction::Refresh => {
-                    if let Some(row) = self.rows.get_mut(addr) {
-                        row.name_label.set_text(&GString::from(name.as_str()));
-                        row.name_label.set_tooltip_text(&GString::from(player_count_text(count).as_str()));
-                        row.join_button.set_disabled(is_locked);
-                    }
-                }
-            }
-        }
-
-        // ④ 源表里已经没有的地址：`queue_free` 后丢掉句柄（句柄与节点必须同生共死，
-        //    否则下一次 `upcast_ref` 会 1337 并卡死进程，`docs/16` §33.4 第 2 条）
-        for addr in plan.stale.iter() {
-            if let Some(mut row) = self.rows.remove(addr) {
-                row.root.queue_free();
-            }
-        }
-
-        self.rows.len() as i64
-    }
-
-    /// 当前行数。
-    #[func]
-    fn row_count(&self) -> i64 {
-        if self.live_binding.is_some() {
-            return self.live_core.row_count() as i64;
-        }
-        self.rows.len() as i64
-    }
-
-    /// 子节点名，**按子节点顺序**（= `add_child` 顺序 = 源表顺序）。
-    ///
-    /// 这是"顺序 = 插入顺序（无排序）"这条验收的观测口：名字由 [`node_name_for`] 从地址
-    /// 一一映射出来。
-    #[func]
-    fn row_names(&self) -> PackedStringArray {
-        let base = self.base();
-        let count = base.get_child_count();
-        let mut out = PackedStringArray::new();
-        for i in 0..count {
-            if let Some(child) = base.get_child(i) {
-                out.push(&GString::from(child.get_name().to_string().as_str()));
-            }
-        }
-        out
-    }
-
-    /// 每行 `RoomName` 标签的文本，**按子节点顺序**。
-    #[func]
-    fn row_texts(&self) -> PackedStringArray {
-        let base = self.base();
-        let count = base.get_child_count();
-        let mut out = PackedStringArray::new();
-        for i in 0..count {
-            let Some(child) = base.get_child(i) else {
-                continue;
-            };
-            let text = child
-                .try_get_node_as::<Label>(ROW_NAME_LABEL)
-                .map(|l| l.get_text())
-                .unwrap_or_default();
-            out.push(&text);
-        }
-        out
-    }
-
-    /// 某行的 `JoinButton.disabled`，按地址查。行不存在返回 `false`。
-    #[func]
-    fn row_join_disabled(&self, addr: GString) -> bool {
-        parse_addr(&addr.to_string())
-            .and_then(|a| self.rows.get(&a))
-            .map(|row| row.join_button.is_disabled())
-            .unwrap_or(false)
-    }
-
-    /// 只改某一行的 `locked`（`JoinButton.disabled`），**不重建行**。
-    #[func]
-    fn set_row_locked(&mut self, addr: GString, locked: bool) -> bool {
-        let Some(parsed) = parse_addr(&addr.to_string()) else {
-            return false;
-        };
-        let Some(row) = self.rows.get_mut(&parsed) else {
-            return false;
-        };
-        row.join_button.set_disabled(locked);
-        true
-    }
-
-    /// 来源保存在当前列表内，调试属性与大厅按钮共用同一入口。
-    #[func]
-    pub fn set_room_source(&mut self, show_global: bool) -> bool {
-        if let Some(binding) = self.live_binding.clone() {
-            let mut host = GodotLanVBoxHost {
-                owner: self.base().clone(),
-                binding,
-            };
-            return self.live_core.set_room_source(show_global, &mut host);
-        }
-        if self.model.show_global() == show_global {
+    pub fn set_room_source(&mut self, global: bool) -> bool {
+        if self.show_global == global {
             return false;
         }
-        self.model.set_room_source(show_global);
-        for (_, mut row) in std::mem::take(&mut self.rows) {
-            row.root.queue_free();
-        }
+        self.show_global = global;
+        self.clear_live_rows();
         true
     }
 
     #[func]
     pub fn get_show_global(&self) -> bool {
-        if self.is_live_bound() {
-            self.live_core.show_global()
-        } else {
-            self.model.show_global()
-        }
+        self.show_global
     }
 
     #[func]
@@ -2121,143 +1659,60 @@ impl GraphwarLanVBox {
 
     #[func]
     fn source_name(&self) -> GString {
-        GString::from(if self.get_show_global() { "Broker" } else { "Lan" })
+        GString::from(if self.show_global { "Broker" } else { "Lan" })
     }
 
-    /// 点一下 Join：把地址投进本控件自己的通道（**不**直接连）。
-    ///
-    /// 档位：**观测**（原版闭包 `0x4491d8` 调 `mpmc::Sender::send`，实参是 `SocketAddr`）。
-    /// 原版按下时会先重查两张表（`0x449174`/`0x449188`）—— 那需要模块容器，本切片没有。
     #[func]
-    fn press_join(&mut self, addr: GString) -> bool {
-        let Some(parsed) = parse_addr(&addr.to_string()) else {
-            return false;
-        };
-        self.model.press_join(parsed);
-        true
+    fn row_count(&self) -> i64 {
+        self.rows.len() as i64
     }
 
-    /// `process` 第 ① 步：排空通道，返回这一帧要连的地址（顺序 = 投递顺序）。
+    /// 离线检查只允许在尚未挂到树上的列表和根节点间注入数据。
     #[func]
-    fn drain_join_requests(&mut self) -> PackedStringArray {
-        let drained = self.model.drain_join_requests();
-        self.drained_total += drained.len() as i64;
+    fn probe_rooms(&mut self, root: Gd<GraphwarRootNode>, rows: GString) -> i64 {
+        if self.base().is_inside_tree() || root.is_inside_tree() {
+            return -1;
+        }
+        crate::_scaffold::lan_vbox_probe::project(self, &root.bind(), &rows.to_string())
+            .then_some(self.row_count())
+            .unwrap_or(-1)
+    }
+
+    #[func]
+    fn drain_join_requests(&self) -> PackedStringArray {
         let mut out = PackedStringArray::new();
-        for a in drained {
-            out.push(&GString::from(a.to_string().as_str()));
+        for address in self.receiver.try_iter() {
+            out.push(&GString::from(address.to_string().as_str()));
         }
         out
     }
-
-    /// 通道里还没被取走的请求数。
-    #[func]
-    fn pending_join_request_count(&self) -> i64 {
-        self.model.pending_join_requests() as i64
-    }
-
-    /// `_process` 被引擎调到几次（观测点）。
-    #[func]
-    fn process_call_count(&self) -> i64 {
-        self.process_calls
-    }
-
-    /// `_ready` 被引擎调到几次（观测点）。
-    #[func]
-    fn ready_call_count(&self) -> i64 {
-        self.ready_calls
-    }
 }
 
-// ---------------------------------------------------------------------------
-// 单测（**不碰引擎**）
-// ---------------------------------------------------------------------------
-
-#[cfg(test)]
-mod tests {
+#[cfg(all(test, feature = "gdext-bindings", target_pointer_width = "64"))]
+mod layout {
     use super::*;
-    use crate::graphwar_lan_vbox::RoomEntry;
+    use std::mem::{offset_of, size_of};
 
-    /// 人数文本的两条式子必须逐字节一致（本类只搬了补空格规则，没有搬整个 `RoomEntry`）。
     #[test]
-    fn player_count_text_matches_the_module() {
-        let entry = |n: u32| RoomEntry {
-            room_name: String::from("room"),
-            player_count: n,
-            locked: false,
-            axis_mode: "EveryUnit",
-            function_mode: "NormalFunction",
-            turn_mode: "SequentialTurns",
-            time_mode: "Timer1m",
-        };
-        for n in [0u32, 1, 2, 9, 10, 99] {
-            assert_eq!(
-                player_count_text(n as i32),
-                entry(n).player_count_text(),
-                "n = {n}"
-            );
+    fn room_list_object_matches_the_live_offsets() {
+        assert_eq!(offset_of!(GraphwarLanVBox, sender), SENDER_OFFSET);
+        assert_eq!(offset_of!(GraphwarLanVBox, receiver), RECEIVER_OFFSET);
+        assert_eq!(offset_of!(GraphwarLanVBox, base), BASE_OFFSET);
+        // gdext 跟踪调试构建中的类 ID。发行构建的 Gd<Node> 只有指针和实例编号。
+        let extra = size_of::<Gd<Node>>() - 16;
+        if !cfg!(debug_assertions) {
+            assert_eq!(extra, 0);
         }
-        assert_eq!(player_count_text(0), "  0  ");
-        assert_eq!(player_count_text(12), "  12  ");
-        assert_eq!(PLAYER_COUNT_PAD, 2);
-    }
-
-    /// 地址 → 节点名是一一映射（验收脚本靠它比顺序）。
-    #[test]
-    fn node_name_is_a_bijection_on_addresses() {
-        let a: SocketAddr = "127.0.0.1:35245".parse().unwrap();
-        let b: SocketAddr = "127.0.0.10:35245".parse().unwrap();
-        assert_eq!(node_name_for(&a), "RoomEntry_127_0_0_1_35245");
-        assert_ne!(node_name_for(&a), node_name_for(&b), "不能撞名");
-        // Godot 节点名不允许出现 `.` / `:` —— 生成的名字里一个都没有
-        assert!(!node_name_for(&a).contains('.'));
-        assert!(!node_name_for(&a).contains(':'));
-        assert!(node_name_for(&a).starts_with(ROW_NODE_PREFIX));
-        // 解析同上
-        assert_eq!(parse_addr("127.0.0.1:35245"), Some(a));
-        assert_eq!(parse_addr("  127.0.0.1:35245 "), Some(a));
-        assert_eq!(parse_addr("not-an-addr"), None);
-    }
-
-    /// 本切片用到的两个行内节点名就是原版常量（不是重新编的名字）。
-    #[test]
-    fn row_child_names_come_from_the_module() {
-        assert_eq!(ROW_NAME_LABEL, "RoomName");
-        assert_eq!(ROW_JOIN_BUTTON, "JoinButton");
-        assert_eq!(ROW_NAME_LABEL.len(), 8);
-        assert_eq!(ROW_JOIN_BUTTON.len(), 10);
-        assert!(ROW_NODE_NAMES.iter().any(|(n, _)| *n == ROW_NAME_LABEL));
-        assert!(ROW_NODE_NAMES.iter().any(|(n, _)| *n == ROW_JOIN_BUTTON));
-    }
-
-    /// 模型层「不排序」的判据与本类的投影方向一致：源表顺序原样保留。
-    #[test]
-    fn projection_keeps_source_order_without_sorting() {
-        let mut model = LanVBox::new();
-        let mk = |last: u8| -> SocketAddr {
-            format!("127.0.0.1:{last}").parse().unwrap()
-        };
-        // 故意给一个"倒"的源表序
-        let order = vec![mk(9), mk(3), mk(1)];
-        let plan = model.sync_rows(&order);
-        assert_eq!(plan.order, order, "计划顺序必须原样保留");
+        assert_eq!(size_of::<Base<VBoxContainer>>(), 24 + extra);
         assert_eq!(
-            plan.actions,
-            vec![RowAction::Create, RowAction::Create, RowAction::Create]
+            size_of::<(SocketAddr, Gd<Node>)>(),
+            ROW_BUCKET_BYTES + extra
         );
-        // 再来一遍：全是 Refresh（行被复用，不重建、顺序不动）
-        let plan = model.sync_rows(&order);
+        assert_eq!(offset_of!(GraphwarLanVBox, rows), ROWS_OFFSET + extra);
         assert_eq!(
-            plan.actions,
-            vec![RowAction::Refresh, RowAction::Refresh, RowAction::Refresh]
+            offset_of!(GraphwarLanVBox, show_global),
+            SHOW_GLOBAL_OFFSET + extra
         );
-        // 源表少两条 ⇒ 进 stale
-        let plan = model.sync_rows(&[mk(3)]);
-        let mut stale = plan.stale.clone();
-        stale.sort_unstable();
-        assert_eq!(stale, vec![mk(1), mk(9)]);
+        assert_eq!(size_of::<GraphwarLanVBox>(), INSTANCE_SIZE + extra);
     }
 }
-}
-
-#[cfg(feature = "gdext-bindings")]
-pub use node_class::*;
