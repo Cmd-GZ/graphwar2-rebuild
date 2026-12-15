@@ -2746,3 +2746,20 @@ unshare --user --map-root-user --net sh -ec 'ip link set lo up
 python3 tools/resource_scene.py --check
 python3 tools/setup_room_live.py --check'
 ```
+
+## 98. 线程随机流和重开
+
+〔观测〕Linux 的 `0x47f400` 取得线程随机源再取一个字，配色处连续三次调用位于 `0x464f2b/3b/4d`。`0x47f700` 从已有缓冲取两个字，在 `0x47f72a` 附近分流处理最后一个单字。两处都能调用 `0x751610` 生成四块，或转入 `0x750270` 换种。初始化与缓冲偏移见[随机源 §2](12-rng.md#2-chacha-线程流的初始化与换种)。只接管系统熵、线程存储和运行库注册，随机源的初始化、短读处理、取字及换种均执行原版指令。
+
+〔逐位〕[原版四组输出](../fixtures/random_stream_truth.jsonl)用两段合成输入，完整读取与每次至多 7 字节各跑两条路径。先取 8,191 个 `u64`，随后分别整齐用完 64 KiB，或先取一字再跨换种取一对。逐次核对索引、块计数器和字节预算。复原侧用 `rand_chacha::ChaCha12Core` 和 `ReseedingRng` 对照抽样字和全程 FNV-1a 64 位指纹。逐位结论限于记录字段，指纹不替代全量逐字节比较。
+
+〔观测，复原端回归〕隔离网络内开四个本地服务端，各接入房主和客人，开局后投票 `-skip`。比对两端收到的 `AddObstacle` 位置与半径位型。显式全零种子的两房首局相同，重开结果也相同，同一房内两局不同。使用默认配置的两房各轮地形不同。这个测试针对默认值误用全零数组和重开丢掉原流的回归。〔未知〕未对原版与复原端整局同步注入所有线程熵、哈希键、时钟和调度。
+
+〔观测〕`0x47f700` 的 FDE 止于 `0x47f805`，下一个函数 `0x47f810` 在 `0x47f821` 只取 10 字节 `IsPoisoned`。旧台账跨过 FDE 并多读字符串，误将随机源当成游戏业务。`L6-rng` 用调用槽、FDE 与执行结果将两个起点归入第三方。Linux 实现入口仍为 502，本轮候选剩 341（区域 164、邻居 171、字符串 6）。
+
+```bash
+.reference/venv/bin/python tools/random_stream_oracle.py --check
+cargo test --offline --test random_stream_truth
+cargo test --offline --features gdext-bindings --test wave4_slice3a_truth live_server_default_and_explicit_zero_seed_have_distinct_lifetimes
+.reference/venv/bin/python tools/global_triage.py --denom-outside --check-ledger
+```

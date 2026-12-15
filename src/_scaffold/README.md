@@ -27,7 +27,7 @@
 | `plane_events.rs` | 无场景的回放、网络探针记录三类障碍事件 | 实际场景在 `GraphwarPlane::ready` 注册三个回调 | `docs/06-verification.md` §72 |
 | `broker_runtime.rs` | 目录线程的错误信息和帧统计 | 复原端诊断，连接与房间表由原版模块持有 | `docs/09-network.md` |
 | `broker.rs` | **我们自己的一台** broker（房间列表）服务端 | 原版只有**连** broker 的客户端，没有服务端 | `docs/115` |
-| `rng.rs` | ChaCha12 的重写 | 原版用的是 `rand_chacha` crate（第三方依赖），不是游戏模块 | 状态布局 `docs/53` |
+| `rng.rs` | 运行时线程随机源与对拍固定流 | `rand` 0.8.5 与 `rand_chacha` 0.3.1 的适配 | [取数和换种子](../../docs/12-rng.md) |
 | `replay_inflate.rs` | 手写 DEFLATE / gzip（RFC 1951/1952） | 原版用 `flate2`；保留可独立复核的解包实现 | `docs/133` §6 |
 | `replaydiff.rs` | 回放**消息级**对拍器（工具） | 原版没有这种工具模块 | `docs/136` |
 | `diffconv.rs` | 上一条的收敛层（模式感知预测 + 分歧归因） | 同上 | `docs/142` |

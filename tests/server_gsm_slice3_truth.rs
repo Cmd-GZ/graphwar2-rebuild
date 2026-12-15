@@ -353,7 +353,7 @@ fn game_server_thread_assembles_20_managers_runs_60hz_and_handles_all_control_co
     let cfg = ServerThreadConfig {
         bind_addr: "127.0.0.1:0".into(),
         room_name: "Graphwar Game".into(),
-        seed: [7u8; 32],
+        seed: Some([7u8; 32]),
         virtual_clock: true,
         max_ticks: Some(605),
         max_sleep_ms: 0,
@@ -408,7 +408,7 @@ fn game_server_thread_reset_modes_and_stop_command_restore_defaults() {
     let cfg = ServerThreadConfig {
         bind_addr: "127.0.0.1:0".into(),
         room_name: "Graphwar Game".into(),
-        seed: [3u8; 32],
+        seed: Some([3u8; 32]),
         virtual_clock: true,
         max_ticks: Some(100),
         max_sleep_ms: 0,
@@ -448,7 +448,7 @@ fn embedded_game_server_and_client_connection_handler_complete_loopback_tcp_hand
         let config = ServerThreadConfig {
             bind_addr: "127.0.0.1:0".into(),
             room_name: "Slice3 Loopback".into(),
-            seed: [9u8; 32],
+            seed: Some([9u8; 32]),
             ..Default::default()
         };
         tx.send(game_server_thread(config, channels)).unwrap();

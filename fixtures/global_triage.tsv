@@ -4,6 +4,7 @@
 # 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）
 # L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。
 # L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。
+# L6-rng 为线程随机源的 u32、u64 取数入口，见 tools/random_stream_oracle.py。
 # L6-classdb 为方法注册、虚方法包装、占位实例报错及切段，见 classdb_bindings.tsv。
 # L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。
 # L6-cyclic 为 Rc::new_cyclic_in 的 13 个表外特化，见 cyclic_sites.tsv。
@@ -1738,10 +1739,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x47f0c0		0x10	0x1	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x47f0d0		0x10	0xe	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x47f0e0		0x320	0x31d	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x47f400		0xd0	0xc4	—	—	real-missing	region:game	L5-region	3	0	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x47f400	rand 线程取一个 u32	0xd0	0xc4	—	entry	na:other	third-party	L6-rng	3	0	观测 FDE 止于 0x47f4c4，3 处直接调用。共享 0x751610 四块生成和 0x750270 重新播种，交错取数与跨块验证见 tools/random_stream_oracle.py
 0x47f4d0		0x50	0x46	—	—	real-missing	str-game	L3-str	0	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：DiscriminantIsPoisonedCustomgraphwarrust::player_showcase::Playe
 0x47f520		0x1e0	0x1d7	—	—	real-missing	region:game	L5-region	29	0	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x47f700		0x190	0x105	—	—	real-missing	str-game	L3-str	28	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：IsPoisonedCustomgraphwarrust::player_showcase::PlayerShowcasegra
+0x47f700	rand BlockRng::next_u64	0x190	0x105	—	entry	na:other	third-party	L6-rng	28	0	观测 FDE 止于 0x47f805，28 处直接调用。共享 0x751610 四块生成和 0x750270 重新播种，交错取数与跨块验证见 tools/random_stream_oracle.py
 0x47f890		0x90	0x8b	—	—	na:gdext-glue	loc-gdext	L1-location	159	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs
 0x47f920		0x90	0x8b	—	—	na:gdext-glue	loc-gdext	L1-location	6	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs
 0x47f9b0		0xa0	0x9b	—	—	na:gdext-glue	loc-gdext	L1-location	4	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-cell/src/guards.rs

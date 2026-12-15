@@ -234,7 +234,7 @@ impl TurnLog {
 ///
 /// ## 关卡种子的**测试旋钮**（`docs/139` §6.4）
 ///
-/// 默认关卡种子来自 `seed_from_os()`（`Config::default`），所以**每局障碍布局都不同**。
+/// 离线 serve_match 的 Config::default 从系统取得种子。实机房间另见 ServerThreadConfig。
 /// 对"用真服务端跑端到端"的自检来说这是骰子：偶发的一局里障碍会压住射手
 /// （开局位置固定 `x = ±10`，生成器不看这两个点），那一发在任何采样下都在第一点被
 /// 掩膜判停，用例就只能靠"换一局"重试。
@@ -1453,8 +1453,8 @@ pub struct ServerThreadConfig {
     pub bind_addr: String,
     /// 第 7 槽的初始房间名。`reset_modes` 恢复最近的 `name_` 值，未设置时为空。
     pub room_name: String,
-    /// 关卡障碍生成使用的确定性种子。
-    pub seed: [u8; 32],
+    /// None 使用服务线程的 ThreadRng。Some 为测试指定固定流，允许全零种子。
+    pub seed: Option<[u8; 32]>,
     /// 若为 `true`，测试时钟交替给出到期与空闲两次读数，跳过实际休眠。
     /// 若为 `false`，按原版 60 Hz 实时单调时钟驱动。
     pub virtual_clock: bool,
@@ -1469,7 +1469,7 @@ impl Default for ServerThreadConfig {
         Self {
             bind_addr: SERVER_DEFAULT_BIND_ADDR.to_string(),
             room_name: "Graphwar Game".to_string(),
-            seed: [0u8; 32],
+            seed: None,
             virtual_clock: false,
             max_ticks: None,
             max_sleep_ms: 0,
@@ -1602,7 +1602,8 @@ pub fn game_server_thread_on<L: ServerListener>(
         channels.room_state.clone(),
         channels.room_info.clone(),
     );
-    let rng = Rc::new(RefCell::new(ChaCha12::from_seed(&config.seed)));
+    let rng = config.seed.as_ref().map_or(ChaCha12::Thread, ChaCha12::from_seed);
+    let rng = Rc::new(RefCell::new(rng));
     let scope = crate::_scaffold::server_scope::ServerScope::new(&data.event_queue, rng.clone());
     data.assemble(listener, channels.check_single_connection);
     let assembled_managers = data.modules.borrow().len();

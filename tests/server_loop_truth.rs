@@ -207,7 +207,7 @@ fn server_from_port_to_final_pump_matches_linux() {
             slept: None,
         };
         let config = ServerThreadConfig {
-            seed: std::array::from_fn(|i| i as u8),
+            seed: Some(std::array::from_fn(|i| i as u8)),
             ..Default::default()
         };
         let channels = ServerThreadChannels {

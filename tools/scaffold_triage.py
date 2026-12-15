@@ -143,7 +143,7 @@ FILE_ROLE = {
     "capi.rs": ("A", "-", "`extern \"C\"` 导出面 `gw2_*`（原版没有 C ABI）"),
     "api.rs": ("A", "-", "内核→C/GDScript 的 `variant_call` 面 + 薄转发（`docs/06-verification.md` (6-86.8) 正例 A01：`hit_test` 转发、无第二份实现）"),
     "protocol.rs": ("A", "-", "报文装配：74 事件 `WIRE_SPEC`/编解码（原版是 serde 派生；本仓自造。C03 的 schema 重复见 note）"),
-    "rng.rs": ("A", "-", "ChaCha12 实现（原版用 `rand_chacha` crate，二进制里没有这个源文件）"),
+    "rng.rs": ("A", "-", "rand 线程随机源与 rand_chacha 固定流适配（本仓库测试入口）"),
     "replay_inflate.rs": ("A", "-", "inflate/gzip 实现（原版用 `flate2` crate）"),
     "audio_wav.rs": ("A", "-", "WAV 解码（原版用 `hound` 这类第三方 crate，`docs/111` §4.4b）"),
     "broker.rs": ("A", "-", "我方对局服务器/LAN broker（原版 broker 是独立进程，不在这个 crate 里）"),

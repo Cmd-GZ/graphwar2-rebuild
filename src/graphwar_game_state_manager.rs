@@ -1292,8 +1292,8 @@ impl GraphwarGameStateManager {
             panic!()
         };
         if self.register_skip_vote(*entity_id, message) == SkipVote::AllVoted {
-            use crate::_scaffold::rng::{ChaCha12, seed_from_os};
-            self.setup_and_start_game(&mut ChaCha12::from_seed(&seed_from_os()));
+            let rng = crate::_scaffold::server_scope::generator(&self.event_queue);
+            self.setup_and_start_game(&mut rng.borrow_mut());
         }
     }
 

@@ -189,6 +189,6 @@ pub mod graphwar_id_maker;
 pub mod time_probe;
 
 // ---- 我方自造：桥接层 / 工具层 / 装配层（原版没有对应物）----
-/// ⚠ **不是原版的东西**：GDExtension / C ABI 外壳、报文装配、对拍工具、ChaCha12 重写。
+/// ⚠ **不是原版的东西**：GDExtension / C ABI 外壳、报文装配、对拍工具、随机源选择。
 /// 目录里有 `README.md` 逐条说明来源；索引见 `docs/02-module-map.md` §17.3。
 pub mod _scaffold;

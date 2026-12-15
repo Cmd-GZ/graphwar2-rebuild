@@ -1048,6 +1048,35 @@ def observed_entries(ctx, starts, cov):
                     module="src/graphwar_function_input.rs", name="GraphwarFunctionInput 注册器",
                     attributed="entry", evid="观测 注册四个方法，两次调用 0x4dec00。见 tools/lan_entry_oracle.py")
     out.update(classdb_entries(ctx, starts, cov, out))
+    out.update(rng_entries(ctx, starts, cov, out))
+    return out
+
+
+def rng_entries(ctx, starts, cov, previous):
+    """以 FDE 为界核对 rand 的两个入口。0x47f700 的 Ghidra 段包含下一段的字符串。"""
+    calls, rips, _ = ctx.index()
+    slots = (0x9bb290, 0x9bbe90, 0x9bbe98, 0x9bbea0)
+    if (tuple(ctx.rel.get(x) for x in slots) != (0x750180, 0x750700, 0x751610, 0x750270)
+            or ctx.rel.get(0x9bac98) != 0x3c2530 or 0x3c30c1 not in rips[0x9bac98]):
+        raise ValueError("线程随机源 GOT 或阳性对照不符")
+    cases = {
+        0x47f400: (0x47f4c4, 3, "rand 线程取一个 u32",
+                   ((0x47f404,), (0x47f421,), (0x47f45d,), (0x47f46e,))),
+        0x47f700: (0x47f805, 28, "rand BlockRng::next_u64",
+                   ((), (0x47f73a, 0x47f77d), (0x47f76e, 0x47f7b1), (0x47f7c2, 0x47f7eb))),
+    }
+    out = {}
+    for addr, (end, count, title, expected) in cases.items():
+        if addr not in starts or addr in cov or addr in previous:
+            raise ValueError(f"{addr:#x} 线程随机源与现有入口冲突")
+        sites = tuple(tuple(pc for pc in rips[s] if addr <= pc < end) for s in slots)
+        if (ctx.fde_extent(addr) != (addr, end) or len(calls[addr]) != count or sites != expected):
+            raise ValueError(f"{addr:#x} 线程随机源边界或调用点不符")
+        out[addr] = dict(
+            cls=CLS_OTHER, sub="third-party", layer="L6-rng", module="—", name=title,
+            attributed="entry",
+            evid=(f"观测 FDE 止于 {end:#x}，{count} 处直接调用。共享 0x751610 四块生成和 "
+                  "0x750270 重新播种，交错取数与跨块验证见 tools/random_stream_oracle.py"))
     return out
 
 
@@ -1794,6 +1823,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）\n")
         fh.write("# L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。\n")
         fh.write("# L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。\n")
+        fh.write("# L6-rng 为线程随机源的 u32、u64 取数入口，见 tools/random_stream_oracle.py。\n")
         fh.write("# L6-classdb 为方法注册、虚方法包装、占位实例报错及切段，见 classdb_bindings.tsv。\n")
         fh.write("# L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。\n")
         fh.write("# L6-cyclic 为 Rc::new_cyclic_in 的 13 个表外特化，见 cyclic_sites.tsv。\n")
@@ -3792,6 +3822,8 @@ def cmd_write_diff(old_path, path=None):
         elif n["layer"] == "L6-drawer":
             add("callback" if n["sub"] == "closure-in-fn" else "vtable-shim",
                 a, n["evid"], "fixtures/drawer_callbacks.tsv")
+        elif n["layer"] == "L6-rng":
+            add("third-party", a, n["evid"], "tools/random_stream_oracle.py")
         elif n["layer"] == "L6-classdb":
             add("registration", a, n["evid"], "fixtures/classdb_bindings.tsv")
         elif n["layer"] == "L6-register":

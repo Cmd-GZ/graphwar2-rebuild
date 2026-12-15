@@ -4203,7 +4203,6 @@ pub struct GraphwarRootNode {
     play_func_input: Option<Gd<GraphwarFunctionInput>>,
 
     last_disconnect_reason: String,
-    campaign_seed_counter: u64,
     backend_process_calls: i64,
     live_ticks_total: i64,
 
@@ -4739,7 +4738,7 @@ impl GraphwarRootNode {
         self.control_state.previous_game_state = None;
     }
 
-    fn build_campaign_seed(&mut self, level_idx: usize) -> [u8; 32] {
+    fn diagnostic_campaign_seed(&self, level_idx: usize) -> Option<[u8; 32]> {
         let clamped = (level_idx as u64).min((CAMPAIGN_LEVEL_COUNT as u64).saturating_sub(1));
         let base = 0x9e37_79b9u64.wrapping_mul(clamped + 1) & 0xffff_ffff;
         let deterministic = godot::classes::Os::singleton()
@@ -4750,21 +4749,13 @@ impl GraphwarRootNode {
                 let s = a.to_string();
                 s == "--selftest" || s == "--dump-tree" || s.starts_with("--shots=")
             });
-        let mixed = if deterministic {
-            base
-        } else {
-            self.campaign_seed_counter = self.campaign_seed_counter.wrapping_add(1);
-            let now_ns = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos() as u64)
-                .unwrap_or(0);
-            base ^ now_ns.rotate_left(13) ^ self.campaign_seed_counter.wrapping_mul(0x9e37_79b9_7f4a_7c15)
-        };
-        let mut seed = [0u8; 32];
-        for chunk in seed.chunks_exact_mut(8) {
-            chunk.copy_from_slice(&mixed.to_le_bytes());
-        }
-        seed
+        deterministic.then(|| {
+            let mut seed = [0u8; 32];
+            for chunk in seed.chunks_exact_mut(8) {
+                chunk.copy_from_slice(&base.to_le_bytes());
+            }
+            seed
+        })
     }
 
     fn start_live_campaign_level(&mut self, level_key: &str) -> bool {
@@ -4782,7 +4773,7 @@ impl GraphwarRootNode {
 
         let cfg = ServerThreadConfig {
             room_name: format!("Level {level_idx}"),
-            seed: self.build_campaign_seed(level_idx as usize),
+            seed: self.diagnostic_campaign_seed(level_idx as usize),
             virtual_clock: false,
             ..ServerThreadConfig::default()
         };
@@ -5749,7 +5740,6 @@ impl INode for GraphwarRootNode {
             play_plane: None,
             play_func_input: None,
             last_disconnect_reason: String::new(),
-            campaign_seed_counter: 0,
             backend_process_calls: 0,
             live_ticks_total: 0,
             button_manager: None,

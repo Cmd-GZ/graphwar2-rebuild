@@ -22,7 +22,7 @@ video-codecs = ["dep:openh264", "dep:openh264-sys2", "dep:minimp4"]
 # 打开后 `src/_scaffold/gdext_mod.rs` 用 gdext 重新注册 `GW2Rebuild` 与 `AxisDrawer`；
 # 两份入口都导出 `gdext_rust_init`，所以手写的 `src/_scaffold/gdext.rs` 在
 # `_scaffold/mod.rs` 里被 `#[cfg(not(feature = "gdext-bindings"))]` 关掉。
-gdext-bindings = ["dep:godot", "dep:rand", "dep:reqwest"]
+gdext-bindings = ["dep:godot", "dep:reqwest"]
 
 [dependencies]
 # ⚠️ **2026-11-29 起本 crate 不再是"零依赖"** —— 这是为**忠实还原原版**付出的代价：
@@ -59,10 +59,10 @@ godot = { version = "0.5", optional = true }
 # （`docs/PR-1-REVIEW.md` §二.2，本机用 `strings` 复核过 → `docs/06` §185）：
 #   · `git/checkouts/minimp4.rs-…/` 的 rev **f528d5d** 与下面这行逐字相同；
 #   · `openh264-0.6.1`；`rand-0.8.5` + `rand_chacha-0.3.1` + `rand_core-0.6.4`。
-# `rand` 只在 `gdext-bindings` 下启用：默认构建不编译它，但它**确是原版依赖**
-# （`GraphwarObstacleManager::handle_tick_event` 0x1801042c1 起就 `call rand::thread_rng`
-#  + `rand_distr::normal::Normal::sample`；Windows 粒子组构造同源）。
-rand = { version = "=0.8.5", optional = true }
+# 服务线程、Bot 工作线程和客户端特效共用原版依赖。固定输入的对拍
+# 使用同版本 ChaCha12Rng。见 docs/12-rng.md §2。
+rand = "=0.8.5"
+rand_chacha = "=0.3.1"
 # ⚠️ **不加 `socket2`**：原版是 0.5.7，PR 写 0.6 且 lock 到 0.6.5，且"原版是否**直接**依赖它"未证。
 # OpenH264：原版路径串 `openh264-0.6.1`；`WelsGetCodecVersionEx` 报 Cisco 2.4.1/2401。
 # sys2 的**原版版本本身未知**（推断档）：0.6.0 是能嵌入观察到的那份 2.4.1 原生编解码器的版本，

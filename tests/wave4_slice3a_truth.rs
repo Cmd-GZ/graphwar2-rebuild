@@ -86,7 +86,7 @@ fn live_campaign_level0_miss_then_hit_and_level6_partial_reset() {
     let cfg = ServerThreadConfig {
         bind_addr: "127.0.0.1:0".to_string(),
         room_name: "Level 0".to_string(),
-        seed: make_seed(0x0102_0304),
+        seed: Some(make_seed(0x0102_0304)),
         virtual_clock: false,
         max_sleep_ms: 0,
         ..ServerThreadConfig::default()
@@ -172,7 +172,7 @@ fn live_campaign_level0_miss_then_hit_and_level6_partial_reset() {
     let cfg6 = ServerThreadConfig {
         bind_addr: "127.0.0.1:0".to_string(),
         room_name: "Level 6".to_string(),
-        seed: make_seed(0x0607_0809),
+        seed: Some(make_seed(0x0607_0809)),
         virtual_clock: false,
         max_sleep_ms: 0,
         ..ServerThreadConfig::default()
@@ -244,7 +244,7 @@ fn live_bot_turns_use_the_queue_and_independent_receivers() {
     for mode in [FunctionMode::NormalFunction, FunctionMode::DiffEqFunction] {
         let cfg = ServerThreadConfig {
             bind_addr: "127.0.0.1:0".into(),
-            seed: make_seed(0x4785f0),
+            seed: Some(make_seed(0x4785f0)),
             max_sleep_ms: 0,
             ..ServerThreadConfig::default()
         };
@@ -316,7 +316,7 @@ fn connection_id_and_bot_worker_belong_to_the_target_peer() {
     use gw2_rebuild::graphwar_computer_player_manager::ComputerPlayers;
     let mut server = start_server(ServerThreadConfig {
         bind_addr: "127.0.0.1:0".into(),
-        seed: make_seed(0x45aab0),
+        seed: Some(make_seed(0x45aab0)),
         max_sleep_ms: 0,
         ..ServerThreadConfig::default()
     });
@@ -356,12 +356,89 @@ fn connection_id_and_bot_worker_belong_to_the_target_peer() {
     server.stop();
 }
 
+fn multiplayer_terrain(seed: Option<[u8; 32]>) -> [Vec<[u64; 3]>; 2] {
+    use gw2_rebuild::graphwar_event_queue::QueuedEvent;
+
+    let mut server = start_server(ServerThreadConfig {
+        seed,
+        bind_addr: "127.0.0.1:0".to_owned(),
+        ..Default::default()
+    });
+    let addr = ipv4_endpoint(&mut server);
+    let mut host = LiveGameClient::connect_network(
+        LiveClientMode::MultiplayerHost, addr, test_profile("First"), true, None,
+    );
+    assert!(pump_until(&mut [&mut host], 3000, |c| {
+        c[0].game_state() == GameState::Setup && !c[0].local_player_ids().is_empty()
+    }));
+    let mut peer = LiveGameClient::connect_network(
+        LiveClientMode::MultiplayerJoin, addr, test_profile("Second"), true, None,
+    );
+    assert!(pump_until(&mut [&mut host, &mut peer], 3000, |cs| {
+        cs.iter().all(|c| c.players_snapshot().len() == 2 && !c.local_player_ids().is_empty())
+    }));
+
+    let mut terrains = [Vec::new(), Vec::new()];
+    let starts = |c: &LiveGameClient| c.event_counts.get("GameNameInfo").copied().unwrap_or(0);
+    for (round, obstacles) in terrains.iter_mut().enumerate() {
+        let before = [starts(&host), starts(&peer)];
+        let mut received = [Vec::new(), Vec::new()];
+        host.take_plane_events();
+        peer.take_plane_events();
+        if round == 0 {
+            assert!(host.send_start_game());
+        } else {
+            assert!(host.send_chat("-skip"));
+            assert!(peer.send_chat("-skip"));
+        }
+        // WaitingForFunctions can already be true before the restart reaches either peer.
+        // GameNameInfo is queued after the new terrain. Drain both clients on every poll.
+        assert!(pump_until(&mut [&mut host, &mut peer], 4000, |cs| {
+            for (client, terrain) in cs.iter().zip(&mut received) {
+                for e in client.take_plane_events() {
+                    match e {
+                        QueuedEvent::ClearObstacles => terrain.clear(),
+                        QueuedEvent::AddObstacle { pos_x, pos_y, radius } => {
+                            terrain.push([pos_x.to_bits(), pos_y.to_bits(), radius.to_bits()]);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            cs.iter().enumerate().all(|(i, c)| {
+                starts(c) > before[i] && c.game_state() == GameState::WaitingForFunctions
+                    && c.entities_snapshot().len() >= 2 && !received[i].is_empty()
+            })
+        }), "round {round}, host {:?}, peer {:?}", host.event_counts, peer.event_counts);
+        let [local, remote] = received;
+        assert_eq!(local, remote, "host and guest disagree on round {round}");
+        *obstacles = local;
+    }
+    peer.disconnect();
+    host.disconnect();
+    server.stop();
+    terrains
+}
+
+#[test]
+fn live_server_default_and_explicit_zero_seed_have_distinct_lifetimes() {
+    let default = ServerThreadConfig::default().seed;
+    assert!(default.is_none());
+    let pinned = multiplayer_terrain(Some([0; 32]));
+    assert_ne!(pinned[0], pinned[1], "skip must advance the room stream");
+    assert_eq!(pinned, multiplayer_terrain(Some([0; 32])));
+    let first = multiplayer_terrain(default);
+    let second = multiplayer_terrain(default);
+    assert_ne!(first[0], second[0], "independent service threads use fresh entropy");
+    assert_ne!(first[1], second[1]);
+}
+
 #[test]
 fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
     let cfg = ServerThreadConfig {
         bind_addr: SERVER_DEFAULT_BIND_ADDR.to_string(),
         room_name: "Graphwar Game".to_string(),
-        seed: make_seed(0x0000_0008),
+        seed: Some(make_seed(0x0000_0008)),
         virtual_clock: false,
         max_sleep_ms: 0,
         ..ServerThreadConfig::default()
@@ -831,7 +908,7 @@ fn live_server_entity_removed_auto_fires_sequential() {
     let cfg = ServerThreadConfig {
         bind_addr: "127.0.0.1:0".to_string(),
         room_name: "EntityRemSeq".to_string(),
-        seed: make_seed(0x0047_6a20),
+        seed: Some(make_seed(0x0047_6a20)),
         virtual_clock: false,
         max_sleep_ms: 0,
         ..ServerThreadConfig::default()
@@ -919,7 +996,7 @@ fn live_server_entity_removed_simultaneous_auto_fires_remaining_shot() {
     let cfg = ServerThreadConfig {
         bind_addr: "127.0.0.1:0".to_string(),
         room_name: "EntityRemSim".to_string(),
-        seed: make_seed(0x0047_6a21),
+        seed: Some(make_seed(0x0047_6a21)),
         virtual_clock: false,
         max_sleep_ms: 0,
         ..ServerThreadConfig::default()

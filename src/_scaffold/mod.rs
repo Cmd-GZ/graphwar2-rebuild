@@ -5,7 +5,7 @@
 //!
 //! * 与 Godot / C / 客户端和原版依赖连接的接口（`gdext.rs`、`capi.rs`、`elf_math.rs` 等）。
 //! * 我们为了**验证**而写的工具（`replaydiff.rs` / `diffconv.rs` / `ai_explain.rs`）；
-//! * 原版用**第三方 crate** 做、不是游戏模块的替代实现（`rng.rs` = `rand_chacha`，
+//! * 第三方依赖与对拍适配（`rng.rs` = `rand_chacha`，
 //!   `replay_inflate.rs` = `flate2`）；
 //! * 我们自己立起来的**服务端**（`broker.rs`——原版只有连 broker 的客户端）。
 //!

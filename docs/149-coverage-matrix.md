@@ -210,7 +210,7 @@
 | `src/_scaffold/replaydiff.rs` | 回放**消息级**对拍器；原版没有这种工具模块 |
 | `src/_scaffold/diffconv.rs` | 上一条的收敛层；同上 |
 | `src/_scaffold/replay_inflate.rs` | 手写 DEFLATE/gzip；原版用的是第三方 crate，不是游戏模块 |
-| `src/_scaffold/rng.rs` | ChaCha12 的重写；原版是 rand_chacha crate，不是游戏模块 |
+| `src/_scaffold/rng.rs` | rand 线程随机源与 rand_chacha 对拍固定流的适配 |
 | `src/_scaffold/gdext.rs` | GDExtension 入口脚手架（原版的入口在 Godot 模块侧，不在这 82 个模块里） |
 | `src/_scaffold/gdext_class.rs` | 同上：classdb_register_extension_class4 的封装 |
 | `src/_scaffold/broker.rs` | **我们自己的一台 broker 服务端**；原版只有连 broker 的客户端，没有服务端 |
@@ -261,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（145 个文件、6509 条 `fn`） | `231d7982a56b084b9fa30f40654dfc7bce64e5af009b4ae7faa09bcabfb8a58a` |
+| `src/` 树（145 个文件、6504 条 `fn`） | `9f5b257583cd12065e5a3c7da6aa7bc3f0a202f888a4d2664067548796de34b4` |
 

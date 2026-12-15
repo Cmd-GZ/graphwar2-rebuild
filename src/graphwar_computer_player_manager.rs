@@ -14,7 +14,7 @@
 //! 注入延迟返回值。另用 `tools/evolution_search_oracle.py` 核对固定随机流下
 //! 从捕获块到真实接收端的执行。真实时间预算和 OS 调度不在逐位比较内。
 
-use crate::_scaffold::rng::{seed_from_os, ChaCha12};
+use rand::RngCore;
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::{GraphwarEventQueue, QueuedEvent};
 use crate::graphwar_function_evolutionator::{
@@ -638,10 +638,7 @@ impl GraphwarComputerPlayerManager {
     ) {
         let bot = NewBot::with_params(player_id, level, elite_count, per_slot_individuals, limit);
         self.bots.insert(player_id, BotData::new(bot));
-        #[cfg(feature = "gdext-bindings")]
         let word = rand::random::<u64>();
-        #[cfg(not(feature = "gdext-bindings"))]
-        let word = ChaCha12::from_seed(&seed_from_os()).next_u64();
         self.publish_profile(player_id, BotProfile::new(level, word));
     }
 
@@ -693,7 +690,7 @@ impl GraphwarComputerPlayerManager {
     fn handle_turn_info_event(&mut self, event: &QueuedEvent) {
         self.turn_with_worker(event, &mut |job| {
             Some(std::thread::spawn(move || {
-                let mut rng = ChaCha12::from_seed(&seed_from_os());
+                let mut rng = rand::thread_rng();
                 Self::computer_function_thread(job, &mut || rng.next_u64(), &mut search_clock());
             }))
         });

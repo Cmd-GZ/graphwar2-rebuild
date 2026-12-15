@@ -1,6 +1,6 @@
 //! 服务线程的可重放随机流和接入统计。Linux 0x45acd0 订阅只有 8 B 的 Weak。
 //! 它不持有这些对拍参数。作用域限于指定队列的一轮泵，允许同线程运行多个房间。
-use super::rng::{seed_from_os, ChaCha12};
+use super::rng::ChaCha12;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -20,7 +20,7 @@ pub struct ServerScope(Rc<Session>);
 thread_local! {
     static ACTIVE: RefCell<Option<ServerScope>> = const { RefCell::new(None) };
     // 独立调用上行入口时没有指定种子，沿用本线程随机流。
-    static DEFAULT_RNG: Generator = Rc::new(RefCell::new(ChaCha12::from_seed(&seed_from_os())));
+    static DEFAULT_RNG: Generator = Rc::new(RefCell::new(ChaCha12::Thread));
 }
 
 impl ServerScope {
