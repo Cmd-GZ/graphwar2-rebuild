@@ -97,6 +97,19 @@ fn new() {}
 
 
 class StatusTests(unittest.TestCase):
+    def test_f3_subclass_drift_with_same_total_and_exclusions(self):
+        original = check_status.rows
+
+        def changed(name, **kwargs):
+            rows = original(name, **kwargs)
+            if name == "function_coverage":
+                entry = next(row for row in rows if row[6] == "F3")
+                entry[7] = "register-only" if entry[7].startswith("na:") else "na:other"
+            return rows
+
+        with patch.object(check_status, "rows", changed), self.assertRaisesRegex(SystemExit, "缺边界"):
+            check_status.main()
+
     def test_whole_numbers(self):
         for prefix in ("1", "1,", "0.", "-", "+"):
             self.assertFalse(check_status.contains_field(prefix + "131 组本模块同名", "131 组本模块同名"))

@@ -68,8 +68,8 @@ python3 tools/coverage_matrix.py --check
 | 函数语言、求值与 `to_text` | 逐位 | Linux 原版 CPU 直调 7,106 个构造式与 16,821 条回放原文，167,489 次求值一致 | 函数链负号与补零机制、7 个模拟器 NaN 位差见 [docs/03](docs/03-function-language.md) |
 | 弹道采样（等弦长二分 + RK4） | 逐位 | 224 条夹具与原生机器码逐位相等；服务端步长 `0.01` | `chord2 = NaN` 分支等价性未单独实测（[docs/04](docs/04-path-sampling.md)） |
 | 障碍掩膜、碰撞与挖洞 | 逐位 | 光栅化与 `is_occupied` 逐字节一致；摧毁固定挖 `r = 0.5` 圆洞 | 个别圆边像素边界（[docs/08](docs/08-plane.md)） |
-| 命中判定与防自伤 | 逐位 | 统一 `SampleInterleaved` + 原始 `out.stop` + `A/D/H/E/F` 精确延迟提交；严格 `distance < radius`；按实体 ID 排除射手 | C-01 已三平台逐位闭环；离线冻结回放剩余 210 批机制与 12 批开放线（[docs/05](docs/05-shot-pipeline.md)） |
-| 回合状态机、生命与胜负 | 逐位 | 6 状态 7 事件迁移一致；唯一胜负规则为某队无存活实体（含靶子）或回合上限耗尽；并列命中按无符号 `u32` `step_index` 稳定排序去重 | C-02 / C-11 已三平台逐位闭环；缺少全程无 `LifeInfo` 的真机边界样本（[docs/14](docs/14-turn.md)、[docs/15](docs/15-target-life.md)） |
+| 命中判定与防自伤 | 逐位 | 统一 `SampleInterleaved` + 原始 `out.stop` + `A/D/H/E/F` 精确延迟提交；严格 `distance < radius`；按实体 ID 排除射手 | [C-01](docs/CONFLICTS.md) 已关闭。离线冻结回放的三轴内容命中见上表，差异归因见 [C-13](docs/CONFLICTS.md) 和[命中流程](docs/05-shot-pipeline.md)。 |
+| 回合状态机、生命与胜负 | 逐位 / 观测 | 6 状态 7 事件迁移一致；唯一胜负规则为某队无存活实体（含靶子）或回合上限耗尽；并列命中按无符号 `u32` `step_index` 稳定排序去重 | [C-02、C-11](docs/CONFLICTS.md) 已关闭。[C-06](docs/06-verification.md#138-缺少生命记录时的显示与命中) 已核实生命表缺项时仍可显示实体，命中判定要求明确存活。自然联机中全程缺项的样本仍未知。见[回合](docs/14-turn.md)与[生命](docs/15-target-life.md)。 |
 | 网络协议与事件编解码 | 逐位 / 观测 | 74/74 事件全字段、74 判别值、7 个枚举全集；官服实抓 1,717 帧校验通过；双端远端分发（`0x3dee00` / `0x3e2830`）机器码对拍 310 场景全过 | 个别边界事件未在实战中全部触发（[docs/07](docs/07-protocol.md)） |
 | 服务端循环与 Broker | 逐位 / 观测 | 活体双栈 TCP `game_server_thread` + LAN UDP `42968` + Broker 客户端已接入；`_scaffold/broker.rs` 为自建房间列表服务端 | 多客户端竞态与断线重连覆盖不全（[docs/09](docs/09-network.md)） |
 | 关卡生成与 21 关战役 | 逐位 | 散布模式 13/13 逐位复现；21 关标题、描述、参数与 5 关靶子部分命中复原（C-04）三平台逐位闭环 | 中心单障碍样本较少（[docs/10](docs/10-campaign.md)、[docs/11](docs/11-levelgen.md)） |

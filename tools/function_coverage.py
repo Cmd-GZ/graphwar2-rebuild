@@ -1761,6 +1761,15 @@ NA_HEADER_EXTRA = (
 )
 
 
+def f3_match_counts(subclasses):
+    """Group the F3 matching outcomes (sub), independent of the exclusion column (na)."""
+    counts = collections.Counter(subclasses)
+    gap = sum(counts[k] for k in ("skel", "register-only", "named-miss", "parent-missing"))
+    unknown = counts["hyb-miss"] + counts["noname"]
+    excluded = sum(v for k, v in counts.items() if k.startswith(NA_PREFIX))
+    return gap, unknown, excluded
+
+
 def stats(out, verbose=True, na=None, noloc=None):
     c = collections.Counter(o["bucket"] for o in out)
     sub = collections.Counter(o["sub"] for o in out)
@@ -1819,8 +1828,7 @@ def stats(out, verbose=True, na=None, noloc=None):
     print("  子类分布:")
     for k, v in sub.most_common():
         print(f"    {k:22s} {v:4d}")
-    f3_gap = sum(v for k, v in sub.items() if k in ("skel", "register-only", "named-miss", "parent-missing"))
-    f3_unk = sum(v for k, v in sub.items() if k in ("hyb-miss", "noname"))
+    f3_gap, f3_unk, f3_na = f3_match_counts(o["sub"] for o in out if o["bucket"] == "F3")
     if not na:
         # ---- 旧行为（--no-na）：这一段与 T85 之前**逐字节相同**（C1 的判据）----
         f3_na = sub.get("na:macro-generated", 0)
@@ -1831,7 +1839,6 @@ def stats(out, verbose=True, na=None, noloc=None):
               f"{m1} / {dm} = {m1*100.0/dm:5.1f}%")
     else:
         # T85：na 子类 = 台账判 na:* 的降档行（含原有的 na:macro-generated）⇒ 一律不进 gap/unk
-        f3_na = sum(v for k, v in sub.items() if k.startswith(NA_PREFIX))
         print(f"\n  F3 按匹配子类（sub）统计：缺边界类 {f3_gap}，未匹配类 {f3_unk}，"
               f"na 子类 {f3_na}。sub 记录匹配过程，不代表是否应手写。")
         # N1 只会拦截本要获分的条目。原来已经 F3 的行也可能在全量台账中被判为 na。

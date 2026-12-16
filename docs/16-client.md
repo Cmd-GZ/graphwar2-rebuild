@@ -110,6 +110,21 @@
 - **档位**：观测（真帧差）。
 - **注意**：`frame_capture.py` 已对"缺 seed"加硬闸。
 
+### 6.1 Wave 3 Batch 3C 的历史帧对比
+
+〔观测〕下表保留 `0e9fdf37` 记录的历史结果。当时在 Xvfb 1920×1160 下对照 Linux 2.0.60 原版，使用 `--rendering-driver opengl3`。当前房间目录连接行为见 §91。
+
+| 流（flow） | 画面 | 原始像素差（占比） | 掩膜 / 备注 | L2 Over |
+|---|---|---:|---|---:|
+| `lobby` | `lan_lobby_local` | **0 (0.000%)** | `max\|Δ\|=0`，PASS（活体 UDP 房间行） | 0 |
+| `lobby` | `lan_lobby_global` | 144,015 (6.466%) | `285,171,1919,474`：原版连外部实网 `graphwar.com:21121`（4 房），该历史版本默认不连外部 broker，现状见 §91 | 12 |
+| `setup` | `game_setup` | **718 (0.032%)** | `160,1130,217,1150`（5 位随机端口数字）；剔除 `160,1130,218,1151` 后 **`0 px (0.000%)`** | 0 |
+| `setup` | `add_bot` | **718 (0.032%)** | 剔除 `160,1130,218,1151` 后 **`0 px (0.000%)`** | 0 |
+| `matchpop` | `chat_popup` | **1,675 (0.075%)** | `265,782,1738,1156`（仅背景 PlayScreen 动画相位；ChatPopUp 浮层与顶栏图标 `0 px`） | 0 |
+| `matchpop` | `confirm_exit` | 2,391 (0.107%) | 仅背景 PlayScreen 动画相位 | 0 |
+| `replay --seed-replays` | `menu` / `replay_lobby` | **0 (0.000%)** | `max\|Δ\|=0`，PASS（2 份回放经 Rust 每帧 1 条加载器渲染） | 0 |
+| `replay --seed-replays` | `replay_play` / `replay_end` | 856 (0.038%) / 1,126 (0.051%) | Wave 4 回放播放基线零退步 | 0 |
+
 ## 7. 几何、主题与文案
 
 - **结论**：视口 = **1600×900**，且**删掉 `stretch/mode` 与 `stretch/aspect` 两键**（原版 `project.binary` 里没有任何 stretch 键）；1280×720 + `canvas_items`+`expand` 会让 1920 宽窗口把整 UI 放大 1.5×。
@@ -261,23 +276,12 @@
 `src/graphwar_root_node.rs` 已落入 `FN_CONSTRUCT`、`FN_READY`、`FN_SHOW_SCREEN`、`show_pop_up`（`0x3af700`）、`GraphwarRootNode::process_button_pressed`（`0x3b0830`，F1）、`AppMode`/`Option<GraphwarGameState>`（C-09）、`FN_CHECK_SAVE_LEVEL`、`FN_STATE_MACHINE`，以及节点类 `node_class::GraphwarRootNode` 的动态 `ScreensControl` 表与 `Rc<RefCell<GodotTextureLoader>>`（118/118 纹理）。
 
 - **〔Wave 3 Batch 3A 已完成：MainMenu / Campaign / JoinLevelPopUp / 小弹窗整屏切换〕**：`GraphwarRootNode::ready` 按原版序挂载活体 `GraphwarCampaignControl`（`GodotCampaignFileAccess` 读写 `user://campaign.save` 无尾换行且开机不自动建文件；`GodotCampaignLevelNodes` 仅调用 `CanvasItem::set_visible`）与 `ButtonManager`（DFS 前序 `find_buttons` + `+0x40` 原生闭包推入 `mpsc` 通道，由 `GraphwarRootNode::process` 排空并分派 39+2 命令总线；`0x3aae60`/`0x3b70b0` 升至 F1），直接填充 `VersionLabel`（`"2.0.60"`）与 `JoinLevelPopUp`（含 `level_10` 弹窗 `Some(4)` 清图标特异点），经可重入安全的 `AppBridgeAction` 桥接尚未迁移的屏。已删除 10 个仿制 GDScript 文件共 **599 行**（`campaign.gd`、`join_level_pop_up.gd`、`app/campaign.gd`、`main_menu.gd`、`add_bot_pop_up.gd`、`confirm_exit_pop_up.gd`、`connect_popups.gd`、`connecting_pop_up.gd`、`disconnected_pop_up.gd`、`join_ip_pop_up.gd`），并从 `store.gd` 退役 `[campaign]`/`campaign.save` 与从 `app.gd` 退役命令分发。Xvfb 1920×1160 实测 `MainMenu` / `Campaign`（空档与 `level_9` 预置）/ `JoinLevelPopUp`（`level_0` 与 `level_10`）全屏 `tol>32: 0 px`，`JoinIpPopUp`/`ConnectingPopUp`/`DisconnectedPopUp`/`AddBotPopUp` 弹窗面板内 `tol>32: 0 px`，`user://campaign.save` 与原版 2.0.60 逐字节一致（验收见 `tests/campaign_cutover_truth.rs`）。
-- **〔Wave 3 Batch 3C 已完成：LanLobby / ReplayLobby / GameSetup / ChatPopUp + LAN UDP / Broker TCP 整屏切换〕**：已迁入纯文本 `recovered-src/{game_room_entry,team1_entry,team2_entry}.tscn` 与 `SoldierIconMarginContainer.gd`（及 `.remap`/`.svg.import`），删除 **13 个文件共 1,852 行**（`lan_lobby.gd 358`、`replay_lobby.gd 205`、`game_setup.gd 392`、`chat_pop_up.gd 75`、`net/discovery.gd 165`、`net/broker.gd 165`、`app/replay_index.gd 50`、`src/_scaffold/lan_v6_class.rs 437` 及 5 份 `.uid`；`src/_scaffold/replay_meta_class.rs` 因 Wave 4 `replay_file.gd:194` 暂留）；在 `GraphwarRootNode` 上挂载活体 `LiveLobbyControl` + `GraphwarLanVBox`（`res://game_room_entry.tscn`、`"  {n}  "` 计数、原生 `JoinButton` `+0x40` 闭包、`GraphwarBackend` 活体 UDP `42968` + Broker TCP `Setup` 过滤）、`LiveReplayScreenControl`（主线程每帧 1 条 `res://replay_entry.tscn` 加载器）与 `LiveSetupControl`（`team1_entry`/`team2_entry`、4 条目按钮闭包、3 信号、7 设置按钮、3 态聊天图标 + 逆序 `ChatBox`、`user://local_ip.config` 金丝雀、`RankRequest(66)->RankInfo(67)->res://ranks/rank_<n>.svg` / `res://hats//no_hat.svg`），并将 `GwThemeFactory.build()` 从 `Main` 移回 toast/debug 标签对齐 `recovered-src/main.tscn`（验收见 `tests/wave3c_cutover_truth.rs`）。Xvfb 1920×1160 对原版 Linux 2.0.60（`--rendering-driver opengl3`）实测：
-
-| 流（flow） | 画面 | 原始像素差（占比） | 掩膜 / 备注 | L2 Over |
-|---|---|---:|---|---:|
-| `lobby` | `lan_lobby_local` | **0 (0.000%)** | `max\|Δ\|=0`，PASS（活体 UDP 房间行） | 0 |
-| `lobby` | `lan_lobby_global` | 144,015 (6.466%) | `285,171,1919,474`：原版连外部实网 `graphwar.com:21121`（4 房），该历史版本默认不连外部 broker，现状见 §91 | 12 |
-| `setup` | `game_setup` | **718 (0.032%)** | `160,1130,217,1150`（5 位随机端口数字）；剔除 `160,1130,218,1151` 后 **`0 px (0.000%)`** | 0 |
-| `setup` | `add_bot` | **718 (0.032%)** | 剔除 `160,1130,218,1151` 后 **`0 px (0.000%)`** | 0 |
-| `matchpop` | `chat_popup` | **1,675 (0.075%)** | `265,782,1738,1156`（仅背景 PlayScreen 动画相位；ChatPopUp 浮层与顶栏图标 `0 px`） | 0 |
-| `matchpop` | `confirm_exit` | 2,391 (0.107%) | 仅背景 PlayScreen 动画相位 | 0 |
-| `replay --seed-replays` | `menu` / `replay_lobby` | **0 (0.000%)** | `max\|Δ\|=0`，PASS（2 份回放经 Rust 每帧 1 条加载器渲染） | 0 |
-| `replay --seed-replays` | `replay_play` / `replay_end` | 856 (0.038%) / 1,126 (0.051%) | Wave 4 回放播放基线零退步 | 0 |
+- **〔Wave 3 Batch 3C 已完成：LanLobby / ReplayLobby / GameSetup / ChatPopUp + LAN UDP / Broker TCP 整屏切换〕**：已迁入纯文本 `recovered-src/{game_room_entry,team1_entry,team2_entry}.tscn` 与 `SoldierIconMarginContainer.gd`（及 `.remap`/`.svg.import`），删除 **13 个文件共 1,852 行**（`lan_lobby.gd 358`、`replay_lobby.gd 205`、`game_setup.gd 392`、`chat_pop_up.gd 75`、`net/discovery.gd 165`、`net/broker.gd 165`、`app/replay_index.gd 50`、`src/_scaffold/lan_v6_class.rs 437` 及 5 份 `.uid`；`src/_scaffold/replay_meta_class.rs` 因 Wave 4 `replay_file.gd:194` 暂留）；在 `GraphwarRootNode` 上挂载活体 `LiveLobbyControl` + `GraphwarLanVBox`（`res://game_room_entry.tscn`、`"  {n}  "` 计数、原生 `JoinButton` `+0x40` 闭包、`GraphwarBackend` 活体 UDP `42968` + Broker TCP `Setup` 过滤）、`LiveReplayScreenControl`（主线程每帧 1 条 `res://replay_entry.tscn` 加载器）与 `LiveSetupControl`（`team1_entry`/`team2_entry`、4 条目按钮闭包、3 信号、7 设置按钮、3 态聊天图标 + 逆序 `ChatBox`、`user://local_ip.config` 金丝雀、`RankRequest(66)->RankInfo(67)->res://ranks/rank_<n>.svg` / `res://hats//no_hat.svg`），并将 `GwThemeFactory.build()` 从 `Main` 移回 toast/debug 标签对齐 `recovered-src/main.tscn`（验收见 `tests/wave3c_cutover_truth.rs`）。当时的画面对比见 §6.1。
 - **〔Wave 4 Slice 2 / 3A / 3B 全面收官（C-15 关闭）〕**：活体 `GraphwarPlane` 5 绘制器与 `GraphwarFunctionInput`（§23.7）、60 Hz `GraphwarBackend::process` 全四模式运行时以及纯原版 `recovered-src/main.tscn` 入口切换均已落地，`client/src/` 零仿制 GDScript（最终 Xvfb 全量对拍表见 §58）。
 
 #### 15.10.1 落码清单（与原版分母对照）
 
-〔观测〕`fixtures/function_coverage.tsv` 第四列为 `graphwar_root_node.rs` 的 23 条 Linux 行号记录中，第七列 15 条 F1、8 条 F3。F3 含 3 条混合归属、2 条宏生成、2 条无名、1 条扩展胶水。§15 开头的七条主路径中，构造、切屏和弹窗没有上述行号记录。分母与判据见[现行统计口径](00-status.md#21-函数级进度)。
+〔观测〕`fixtures/function_coverage.tsv` 第四列为 `graphwar_root_node.rs` 的 23 条 Linux 行号记录中，第七列 15 条 F1、8 条 F3。F3 的 `sub` 列含 6 条 `na:gdext-glue` 和 2 条 `noname`。按 `na` 列核对，8 条均为扩展胶水。§15 开头的七条主路径中，构造、切屏和弹窗没有上述行号记录。分母与判据见[现行统计口径](00-status.md#21-函数级进度)。
 
 ```bash
 awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) print k,count[k]}' fixtures/function_coverage.tsv

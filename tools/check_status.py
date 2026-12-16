@@ -6,6 +6,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
+from function_coverage import f3_match_counts
 import shared_entries
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -91,6 +92,12 @@ def main():
         if label != "D_B / D_B′":
             check(readme, "| **函数级指认率**", f"{num}/{den} ({pct})")
 
+    f3 = [row[7] for row in coverage if row[6] == "F3"]
+    gap, unknown, na_sub = f3_match_counts(f3)
+    if gap + unknown + na_sub != len(f3):
+        errors.append("F3 存在未纳入统计的匹配子类")
+    check(status, f"- **分母 {n}**", f"F3 = {len(f3)}",
+          f"缺边界 {gap}、未匹配 {unknown}、na 子类 {na_sub}")
     check(status, "**如何读落点**", f"{len(pins)} 个不同落点", f"{len(pins) - len(shared)} 个各对应",
           f"{len(shared)} 个由 {sum(shared)} 条 F1")
     check(status, "- **F1 地址审计**", f"`S-A = {len(by_addr)}`", f"`keep {decisions['keep']}`")
