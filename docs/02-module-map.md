@@ -118,12 +118,13 @@ Linux `.so` 的 13,263 个 `.text` 起点中，12,736 个未进 527 行项目行
 | `LevelData` 与开局验收闭包的边界 | 〔观测〕预览值 `+0x30` 存放可选回合上限。`0x442aa0` 插入预览数据，开局的 `0x466d20` 另用闭包验收布局。 | 预览字段见[战役 §7](10-campaign.md)，布局谓词与重试路径按关卡另验。 |
 | `add_soldier`（arm64 `0x49d2fc`）的 x86 地址（注：`FunctionDrawer::draw` arm64 `0x3911b4` 已解出对应 Linux **`0x4993c0`** / Win `0x15c030`，见 [16-client.md](16-client.md) §69） | 未知（`add_soldier`） | 从 arm64 函数体内提取唯一 `Location` 行号回查 x86 引用者。 |
 | `computer_function_thread`（Linux `0x47a300`，Android `0x4afef0`） | 〔观测〕无 `Location`。闭包 `0x438780` 的 `0x438810` 调用，两个模式均执行到原版通道发送 | 已定位。`tools/computer_player_oracle.py` 和 [13-ai.md](13-ai.md) §4–5 |
-| `GraphwarPlane` 4 个注册胶水的方法级配对 | 集合归属已观测，具体哪个是 `__register_methods` / `__register_constants` 为推断 | 见 [CONFLICTS.md](CONFLICTS.md) C-10。 |
 | 零锚函数簇（`0x4a0810..0x4ae320`、绘制薄壳） | 需结合调用上下文、Android 符号或运行时观测辨认 | `0x5147b0/7f0/8a0` 已分别定位到后端的关卡设置、停客户端和启服务端，见 [§33](06-verification.md#33-后端订阅与客户端替换) 与 [§51](06-verification.md#51-本机服务端与房间广播)。`0x4993c0` 是 `FunctionDrawer::draw`，绘制 5 枚彗星头圆，见 [16-client.md](16-client.md) §69。 |
 | `EntityDrawer::draw` 第三箭头角度 `0x198` 来源及两组是否共绘 | 未知 | 交叉核对 `0x4b2ebe` 附近浮点常量，验证 `0x198` 与 `A0 + 4π/3` 关系。 |
 | `GraphwarGameClient` 订阅表第 25 个栈槽（`0x196af0`） | 未知（循环仅读 24 项） | 按 0x18 步长展开该只读表，确认第 25 项是否为表尾填充。 |
 | Android 商店/内购 `0x450744`（324 B，与 `lock`/`unlock` 同尺寸） | 推断（疑似 pending 分支） | 结合三形态 `callers` 比对 `lock`/`unlock` 调用者集合。 |
 
+
+〔观测〕已从本节移出的 C-10 见[验证 §140](06-verification.md#140-类注册入口与回调表)。`GraphwarPlane` 等 12 个类的 72 个入口可按实际写入和回调配对，计为宏生成代码。
 
 ## 8. 附录：跨构建符号表模块清单（供 `coverage_matrix.py --check` PC5 校验）
 

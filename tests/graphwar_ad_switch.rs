@@ -154,7 +154,7 @@ fn class_identity_and_unknowns() {
     assert_eq!(ads::CLASS.len() as u32, ads::CLASS_LEN);
     assert_eq!(ads::CLASS_LITERAL, 0x19e6a0);
     assert_eq!(ads::SOURCE_FILE, "src/graphwar_ad_switch.rs");
-    assert_eq!(ads::UNKNOWNS.len(), 3);
+    assert_eq!(ads::UNKNOWNS.len(), 2);
     for u in ads::UNKNOWNS.iter() {
         assert!(!u.is_empty());
     }

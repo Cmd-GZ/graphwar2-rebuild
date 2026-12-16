@@ -239,7 +239,7 @@ fn four_exports_and_three_virtuals() {
 /// 判据 12：未知项必须写成未知（防止后人把推断当结论）。
 #[test]
 fn unknowns_are_declared() {
-    assert_eq!(fi::UNKNOWNS.len(), 2);
+    assert_eq!(fi::UNKNOWNS.len(), 1);
     for u in fi::UNKNOWNS.iter() {
         assert!(u.contains("未知") || u.contains("没有") || u.contains("未"));
     }

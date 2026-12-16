@@ -188,19 +188,18 @@ pub const LINEAR_END_CAVEAT: &str = "\
 funcstarts_ghidra_va.pkl 把 0x4fedc0 从 0x4fefd5 处分开，线性边界会漏掉
 第二张表及两字符插入。ELF FDE 给出 [0x4fedc0,0x4ff3d1)，探针覆盖到 0x4ff255。";
 
-/// gdext 惰性注册驱动（四兄弟之一）：once 锁 + 遍历静态函数指针表，
-/// 唯一引用的 Location 是 `src/graphwar_function_input.rs:434:1`。
+/// 〔观测〕原版 434:1 的四项按读写区分，见 `fixtures/gdext_registration.tsv`。
+/// `__register_methods` 经 0x500810 注册方法。
 pub const FN_REGISTER_A: u64 = 0x4e6d_c0;
-/// 见 [`FN_REGISTER_A`]（另一张表）。
+/// `__register_constants` 调用空回调 0x500570。
 pub const FN_REGISTER_B: u64 = 0x4e6f_40;
-/// 见 [`FN_REGISTER_A`]。
+/// InherentImpl 项保存 0x40e670，依次调用 A、B。
 pub const FN_REGISTER_C: u64 = 0x4e9e_e0;
-/// 见 [`FN_REGISTER_A`]。
+/// 在 0x9c1078 下分别追加方法、常量回调。
 pub const FN_REGISTER_D: u64 = 0x4ea2_d0;
-/// 另一个注册驱动，唯一引用的 Location 是 `src/graphwar_function_input.rs:466:1`。
+/// ITraitImpl，Location 466:1。
 pub const FN_REGISTER_E: u64 = 0x4ea0_80;
-/// 唯一引用 `src/graphwar_function_input.rs:27:10`：once 锁下把一条 `0x78` 字节记录
-/// （3 个代码指针 + 若干 `&str` 指针）压进一个全局 `Vec`。
+/// Struct，Location 27:10。
 pub const FN_CLASS_INIT: u64 = 0x4ea4_80;
 /// `force_update_cb`（原版名；5 个唯一锚）。
 pub const FN_FORCE_UPDATE_CB: u64 = 0x4f22_00;
@@ -239,7 +238,7 @@ pub const FUNCTIONS: [FunctionEntry; 17] = [
         span: 0x180,
         name: None,
         marker: "FN_REGISTER_A",
-        role: "gdext 惰性注册驱动：once 锁 + 遍历静态函数指针表；Location 434:1",
+        role: "__register_methods",
         grade: Grade::Observed,
     },
     FunctionEntry {
@@ -247,7 +246,7 @@ pub const FUNCTIONS: [FunctionEntry; 17] = [
         span: 0x180,
         name: None,
         marker: "FN_REGISTER_B",
-        role: "同上（另一张表）",
+        role: "__register_constants",
         grade: Grade::Observed,
     },
     FunctionEntry {
@@ -255,7 +254,7 @@ pub const FUNCTIONS: [FunctionEntry; 17] = [
         span: 0x1a0,
         name: None,
         marker: "FN_REGISTER_C",
-        role: "同上",
+        role: "__inner_init 登记 InherentImpl",
         grade: Grade::Observed,
     },
     FunctionEntry {
@@ -263,7 +262,7 @@ pub const FUNCTIONS: [FunctionEntry; 17] = [
         span: 0x250,
         name: None,
         marker: "FN_REGISTER_E",
-        role: "同上；唯一引用 Location 466:1",
+        role: "__inner_init 登记 ITraitImpl",
         grade: Grade::Observed,
     },
     FunctionEntry {
@@ -271,7 +270,7 @@ pub const FUNCTIONS: [FunctionEntry; 17] = [
         span: 0x1b0,
         name: None,
         marker: "FN_REGISTER_D",
-        role: "同上（434:1 四兄弟之一）",
+        role: "__inner_init 写入方法和常量回调",
         grade: Grade::Observed,
     },
     FunctionEntry {
@@ -279,7 +278,7 @@ pub const FUNCTIONS: [FunctionEntry; 17] = [
         span: 0x210,
         name: None,
         marker: "FN_CLASS_INIT",
-        role: "once 锁下把 0x78 字节注册记录压进全局 Vec；Location 27:10",
+        role: "__inner_init 登记 Struct",
         grade: Grade::Observed,
     },
     FunctionEntry {
@@ -909,384 +908,12 @@ impl Buffer {
 // ---------------------------------------------------------------------------
 
 /// 未解清单。写文档时照抄。
-pub const UNKNOWNS: [&str; 2] = [
-    "FN_REGISTER_A..E 的表归属：T80 把 **A/B 定成 methods / constants 这一对**（同一个 3 指令 \
-thunk `0x40e670` 先 `call *0x9bb620`(A) 再 `jmp *0x9bb628`(B)；arm64 每类恰好两条 \
-`ImplementsGodotApi::__register_methods` / `__register_constants`，methods 地址更低）。\
-残留未知：C/D/E 各是哪一类 `_::__init::__inner_init`（4 槽相邻表里各占一槽，缺 gdext 版本的 \
-vtable 槽序对齐）；静态表 `[0x9c1088]/[0x9c1090]` 的**填充者**（`.data` 初值为零 ⇒ 静态状态下\
-不迭代，写者未知）。",
+pub const UNKNOWNS: [&str; 1] = [
     "process（0x4fd4a0）已有本地新回合和只读同步路径。游戏客户端到输入框的快照传递是桥接，原版逐帧借用时点仍有未核实之处。",
 ];
-
-// ---------------------------------------------------------------------------
-// T80. gdext 登记存储 / 注册驱动 / `__init::__inner_init`（本轮落码的 6 条宏产物）
-// ---------------------------------------------------------------------------
-//
-// 这 6 条是 `GraphwarFunctionInput` 的**宏产物**：源码层对应物是 `#[derive(GodotClass)]` /
-// `#[godot_api]` 属性，不是手写 fn（`tools/function_coverage.py` 的 R3 判法）。本仓把每条
-// **机器函数**落成一个 fn：文档给该机器函数的 FDE / `panic::Location` / `.data` 静态槽 /
-// 重定位槽 / 调用链，函数体复述它的**可观测动作**（遍历登记表 / 依次调用胶水）。
-// 台账：`fixtures/f3_rest_anchors.tsv`；审计：`docs/06-verification.md` (6-122)。
-//
-// ## `__registration_storage::STORAGE`（arm64 每类一份 56 B）
-//
-// arm64 `.symtab`：`GraphwarFunctionInput::__registration_storage::STORAGE` @ arm64 `0x8b4220`
-// （56 B；`tools/arm64_sym.py find __registration_storage` 共 12 份，每类一份）。
-// x86 侧同构的 `.data` 静态块（**观测**：每条地址都是本节某条指令的 rip 目标）：
-//
-// | 偏移 | x86 地址 | 读者 | 语义 |
-// |---|---|---|---|
-// | +0x00 | `0x9c1078` | 两条注册驱动的 `lock cmpxchg` / `xchg` | 状态字（原子） |
-// | +0x04 | `0x9c107c` | `movzx` 读 / `mov byte,1` 写 | poison 字节 |
-// | +0x10 | `0x9c1088` | `__register_methods` | 表 A 指针 |
-// | +0x18 | `0x9c1090` | `__register_methods` | 表 A 长度 |
-// | +0x20 | `0x9c1098` | 读全 8 槽那条 `__init::__inner_init` | 未定 |
-// | +0x28 | `0x9c10a0` | `__register_constants` | 表 B 指针 |
-// | +0x30 | `0x9c10a8` | `__register_constants` | 表 B 长度 |
-//
-// ⚠️ `.data` 初值（直接读 ELF）：`[0x9c1088]` = **8**、`[0x9c1090]` = **0**、
-// `[0x9c10a0]` = **8**、`[0x9c10a8]` = **0** ⇒ 指针初值不是合法指针、长度初值为 0 ⇒ **静态初值下循环不执行**；表在运行期被填充（填充者未知）。
-// 表的**填充者未知**（`UNKNOWNS` 里有这一条；缺运行时观测）。
-//
-// ## 两条注册驱动的名字 = **推断**；体 = 观测
-//
-// 它们被**同一个 3 指令 thunk** 依次取用：`0x40e670`: `push rax` /
-// `call *0x9bb620` / `pop rax` / `jmp *0x9bb628` ⇒ A 先于 B。
-// arm64 `.symtab` 每类恰好两条 `ImplementsGodotApi::__register_methods` /
-// `::__register_constants`（各 400 B，methods 地址更低）；Windows 2.0.60 COFF 同名两条
-// （`fixtures/windows_name_to_addr.tsv`，`无一对一锚`）。⇒ A = `__register_methods`、
-// B = `__register_constants`。**顺序是观测，名字本身仍是推断**（缺 gdext 版本的 trait 声明序）。
-
-/// 表 A 的两个 `.data` 槽：`(指针, 长度)` —— `__register_methods` 读它们。
-pub const REGISTER_METHODS_TABLE_SLOTS: (u64, u64) = (0x9c1088, 0x9c1090);
-/// 表 B 的两个 `.data` 槽：`(指针, 长度)` —— `__register_constants` 读它们。
-pub const REGISTER_CONSTANTS_TABLE_SLOTS: (u64, u64) = (0x9c10a0, 0x9c10a8);
-/// 依次取用这两条注册驱动的 thunk：`push rax` / `call *A` / `pop rax` / `jmp *B`。
-pub const REGISTER_THUNK: u64 = 0x40e670;
-/// 两条注册驱动在重定位表里的槽（A = methods，B = constants）。
-pub const REGISTER_SLOTS: (u64, u64) = (0x9bb620, 0x9bb628);
-
-/// 一条 gdext 胶水 / 引擎调用（原版 `call` 指令）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GlueCall {
-    /// 调用点（vaddr）。
-    pub site: u64,
-    /// 被调者（vaddr）；间接调用时是重定位槽的 addend。
-    pub target: u64,
-    /// 间接调用经过的重定位槽（直接 `call rel32` 时为 0）。
-    pub slot: u64,
-}
-
-/// gdext 胶水的宿主：原版每条 `call` 直接落到引擎 / gdext；本仓把它抽象成一个动作。
-pub trait GlueHost {
-    /// 执行一条调用。
-    fn call(&mut self, c: GlueCall);
-}
-
-/// 按地址顺序把该机器函数 FDE 内**全部** `call` 指令交给宿主，返回条数。
-///
-/// ⚠️ 清单是**普查**（census）：panic 冷臂、drop、全局构造的调用**都在里面**。
-/// 「哪几条属于直线路径」本轮没做控制流分析 ⇒ 清单**不是**执行序列（档位：清单=观测，
-/// 直线划分=未知）。
-pub fn replay_calls(calls: &[GlueCall], host: &mut dyn GlueHost) -> usize {
-    for c in calls {
-        host.call(*c);
-    }
-    calls.len()
-}
-
-/// 遍历一张「登记项表」并逐项调用，返回条数。
-///
-/// 原版的表是 `(ptr,len)` 两个静态槽（见本节 `STORAGE` 表）；这里把它作为参数表达 ——
-/// 本仓没有「gdext 全局登记存储」这一层（宏产物，见 `AGENTS.md` §4）。
-pub fn run_register_table(table: &[fn()]) -> usize {
-    for f in table {
-        f();
-    }
-    table.len()
-}
-
-/// `0x4e6dc0` —— `GraphwarFunctionInput::__register_methods`（**名字推断**，**体观测**）
-///
-/// FDE `0x4e6dc0..0x4e6f39`（`0x179` = 377 B）；`panic::Location` = `src/graphwar_function_input.rs:434:1`。
-/// 重定位槽 `0x9bb620`（同一 thunk 的 A 半）。
-///
-/// ```text
-/// 0x4e6dd4  lock cmpxchg dword ptr [rip + 0x4da29c], ecx  @0x9c1078 (<bin 0000000000000000>)
-/// 0x4e6dfa  movzx   eax, byte ptr [rip + 0x4da27b]   @0x9c107c (<bin 0000000000000000>)
-/// 0x4e6e09  mov     r15, qword ptr [rip + 0x4da280]  @0x9c1090 (<bin 0000000000000000>)
-/// 0x4e6e15  mov     r12, qword ptr [rip + 0x4da26c]  @0x9c1088 (<bin 0800000000000000>)
-/// 0x4e6e30  call    qword ptr [r12 + r13]
-/// 0x4e6e41  movabs  rax, 0x7fffffffffffffff          imm=0x7fffffffffffffff
-/// 0x4e6e59  xchg    dword ptr [rip + 0x4da219], eax  @0x9c1078 (<bin 0000000000000000>)
-/// 0x4e6efa  mov     byte ptr [rip + 0x4da17b], 1     @0x9c107c (<bin 0000000000000000>)
-/// ```
-///
-/// 状态机（逐条在上面）：抢状态字 → poison 字节检查 → **遍历表 A**（`call *(%r12,%r13)`，步长 8）
-/// → `xchg` 释放（老值 == 2 走唤醒）→ poison 时置字节 1；poison 后再进入走
-/// `Result::unwrap()` 的 Err 臂（panic 面 `0x1c3b13`）。
-///
-/// 落码：只落「逐项遍历登记表」这一步（状态机 / 唤醒 / poison panic 在本仓没有对应层，
-/// 见本节文档与 `UNKNOWNS`）。档位：**观测**（体）+ **推断**（名）。
-pub fn register_methods(table: &[fn()]) -> usize {
-    // 0x4e6dc0 本函数起点；FDE 0x4e6dc0..0x4e6f39（377 B）
-    // 0x4e6e30  call qword ptr [r12 + r13]   ← 本行模型：逐项调用表 A
-    run_register_table(table)
-}
-
-/// `0x4e6f40` —— `GraphwarFunctionInput::__register_constants`（**名字推断**，**体观测**）
-///
-/// 与 [`register_methods`] **逐指令同形**，唯一差别 = 读的是**表 B**
-/// （`0x9c10a0` 指针 / `0x9c10a8` 长度）。FDE `0x4e6f40..0x4e70b9`
-/// （`0x179` = 377 B）；`panic::Location` = `src/graphwar_function_input.rs:434:1`；重定位槽 `0x9bb628`。
-/// 档位：**观测**（体）+ **推断**（名）。
-pub fn register_constants(table: &[fn()]) -> usize {
-    // 0x4e6f40 本函数起点；FDE 0x4e6f40..0x4e70b9（377 B）
-    // 与 register_methods 同形：表 B 的指针/长度 = 0x9c10a0 / 0x9c10a8
-    run_register_table(table)
-}
-
-/// `0x4e9ee0` —— `GraphwarFunctionInput` 的 `_::__init::__inner_init`（Location `434:1`）
-///
-/// FDE `0x4e9ee0..0x4ea07c`（`0x19c` = 412 B）；重定位槽 `0x9ba388`
-/// （该类 4 个 `__init::__inner_init` 落在连续 4 槽里，见本节文档头）。
-/// 名字 / 归属：**推断**（4 槽连续 + arm64 每类 4 个同名符号；缺 gdext vtable 槽序对齐）。
-///
-/// 调用链（顺序 = 指令顺序，逐条见 [`INNER_INIT_L434A_CALLS`]）：
-/// * `0x4e9f4d` `call 0x460bb0`（槽 0x9baaf0）
-/// * `0x4e9fc4` `call 0x8f5cc0`（槽 0x9ba9c8）
-/// * `0x4e9fcf` `call 0x907300`（槽 0x9ba9d0）
-/// * `0x4ea00c` `call 0x925430`（槽 0x9ba678）
-/// * `0x4ea014` `call 0x4ffcda`
-/// * `0x4ea025` `call 0x8f5db0`（槽 0x9ba9d8）
-/// * `0x4ea02d` `call 0x907300`（槽 0x9ba9d0）
-/// * `0x4ea045` `call 0x925623`（槽 0x9ba668）
-/// * `0x4ea04b` `call 0x925623`（槽 0x9ba668）
-/// * `0x4ea05b` `call 0x501080`
-/// * `0x4ea062` `call 0x9254ab`（槽 0x9ba5b8）
-/// * `0x4ea06b` `call 0x501230`
-/// * `0x4ea070` `call 0x925623`（槽 0x9ba668）
-/// * `0x4ea076` `call 0x9254ab`（槽 0x9ba5b8）
-///
-/// 档位：**观测**（体：FDE + 槽 + 每条 `call`）。
-pub fn inner_init_l434a(host: &mut dyn GlueHost) -> usize {
-    // 0x4e9ee0 本函数起点；FDE 0x4e9ee0..0x4ea07c（412 B）
-    replay_calls(INNER_INIT_L434A_CALLS, host)
-}
-
-pub const INNER_INIT_L434A_CALLS: &[GlueCall] = &[
-    // 0x4e9f4d: call 0x460bb0（经槽 0x9baaf0）
-    GlueCall { site: 0x4e9f4d, target: 0x460bb0, slot: 0x9baaf0 },
-    // 0x4e9fc4: call 0x8f5cc0（经槽 0x9ba9c8）
-    GlueCall { site: 0x4e9fc4, target: 0x8f5cc0, slot: 0x9ba9c8 },
-    // 0x4e9fcf: call 0x907300（经槽 0x9ba9d0）
-    GlueCall { site: 0x4e9fcf, target: 0x907300, slot: 0x9ba9d0 },
-    // 0x4ea00c: call 0x925430（经槽 0x9ba678）
-    GlueCall { site: 0x4ea00c, target: 0x925430, slot: 0x9ba678 },
-    // 0x4ea014: call 0x4ffcda（直接）
-    GlueCall { site: 0x4ea014, target: 0x4ffcda, slot: 0x0 },
-    // 0x4ea025: call 0x8f5db0（经槽 0x9ba9d8）
-    GlueCall { site: 0x4ea025, target: 0x8f5db0, slot: 0x9ba9d8 },
-    // 0x4ea02d: call 0x907300（经槽 0x9ba9d0）
-    GlueCall { site: 0x4ea02d, target: 0x907300, slot: 0x9ba9d0 },
-    // 0x4ea045: call 0x925623（经槽 0x9ba668）
-    GlueCall { site: 0x4ea045, target: 0x925623, slot: 0x9ba668 },
-    // 0x4ea04b: call 0x925623（经槽 0x9ba668）
-    GlueCall { site: 0x4ea04b, target: 0x925623, slot: 0x9ba668 },
-    // 0x4ea05b: call 0x501080（直接）
-    GlueCall { site: 0x4ea05b, target: 0x501080, slot: 0x0 },
-    // 0x4ea062: call 0x9254ab（经槽 0x9ba5b8）
-    GlueCall { site: 0x4ea062, target: 0x9254ab, slot: 0x9ba5b8 },
-    // 0x4ea06b: call 0x501230（直接）
-    GlueCall { site: 0x4ea06b, target: 0x501230, slot: 0x0 },
-    // 0x4ea070: call 0x925623（经槽 0x9ba668）
-    GlueCall { site: 0x4ea070, target: 0x925623, slot: 0x9ba668 },
-    // 0x4ea076: call 0x9254ab（经槽 0x9ba5b8）
-    GlueCall { site: 0x4ea076, target: 0x9254ab, slot: 0x9ba5b8 },
-];
-
-/// `0x4ea080` —— `GraphwarFunctionInput` 的 `_::__init::__inner_init`（Location `466:1`）
-///
-/// FDE `0x4ea080..0x4ea2c5`（`0x245` = 581 B）；重定位槽 `0x9ba390`
-/// （该类 4 个 `__init::__inner_init` 落在连续 4 槽里，见本节文档头）。
-/// 名字 / Location：**观测**（`fixtures/windows_name_to_addr.tsv` 的 `唯一锚`）。
-///
-/// 调用链（顺序 = 指令顺序，逐条见 [`INNER_INIT_L466_CALLS`]）：
-/// * `0x4ea14c` `call 0x460bb0`（槽 0x9baaf0）
-/// * `0x4ea20d` `call 0x8f5cc0`（槽 0x9ba9c8）
-/// * `0x4ea218` `call 0x907300`（槽 0x9ba9d0）
-/// * `0x4ea255` `call 0x925430`（槽 0x9ba678）
-/// * `0x4ea25d` `call 0x4ffcda`
-/// * `0x4ea26e` `call 0x8f5db0`（槽 0x9ba9d8）
-/// * `0x4ea276` `call 0x907300`（槽 0x9ba9d0）
-/// * `0x4ea28e` `call 0x925623`（槽 0x9ba668）
-/// * `0x4ea294` `call 0x925623`（槽 0x9ba668）
-/// * `0x4ea2a4` `call 0x501080`
-/// * `0x4ea2ab` `call 0x9254ab`（槽 0x9ba5b8）
-/// * `0x4ea2b4` `call 0x501230`
-/// * `0x4ea2b9` `call 0x925623`（槽 0x9ba668）
-/// * `0x4ea2bf` `call 0x9254ab`（槽 0x9ba5b8）
-///
-/// 档位：**观测**（体：FDE + 槽 + 每条 `call`）。
-pub fn inner_init_l466(host: &mut dyn GlueHost) -> usize {
-    // 0x4ea080 本函数起点；FDE 0x4ea080..0x4ea2c5（581 B）
-    replay_calls(INNER_INIT_L466_CALLS, host)
-}
-
-pub const INNER_INIT_L466_CALLS: &[GlueCall] = &[
-    // 0x4ea14c: call 0x460bb0（经槽 0x9baaf0）
-    GlueCall { site: 0x4ea14c, target: 0x460bb0, slot: 0x9baaf0 },
-    // 0x4ea20d: call 0x8f5cc0（经槽 0x9ba9c8）
-    GlueCall { site: 0x4ea20d, target: 0x8f5cc0, slot: 0x9ba9c8 },
-    // 0x4ea218: call 0x907300（经槽 0x9ba9d0）
-    GlueCall { site: 0x4ea218, target: 0x907300, slot: 0x9ba9d0 },
-    // 0x4ea255: call 0x925430（经槽 0x9ba678）
-    GlueCall { site: 0x4ea255, target: 0x925430, slot: 0x9ba678 },
-    // 0x4ea25d: call 0x4ffcda（直接）
-    GlueCall { site: 0x4ea25d, target: 0x4ffcda, slot: 0x0 },
-    // 0x4ea26e: call 0x8f5db0（经槽 0x9ba9d8）
-    GlueCall { site: 0x4ea26e, target: 0x8f5db0, slot: 0x9ba9d8 },
-    // 0x4ea276: call 0x907300（经槽 0x9ba9d0）
-    GlueCall { site: 0x4ea276, target: 0x907300, slot: 0x9ba9d0 },
-    // 0x4ea28e: call 0x925623（经槽 0x9ba668）
-    GlueCall { site: 0x4ea28e, target: 0x925623, slot: 0x9ba668 },
-    // 0x4ea294: call 0x925623（经槽 0x9ba668）
-    GlueCall { site: 0x4ea294, target: 0x925623, slot: 0x9ba668 },
-    // 0x4ea2a4: call 0x501080（直接）
-    GlueCall { site: 0x4ea2a4, target: 0x501080, slot: 0x0 },
-    // 0x4ea2ab: call 0x9254ab（经槽 0x9ba5b8）
-    GlueCall { site: 0x4ea2ab, target: 0x9254ab, slot: 0x9ba5b8 },
-    // 0x4ea2b4: call 0x501230（直接）
-    GlueCall { site: 0x4ea2b4, target: 0x501230, slot: 0x0 },
-    // 0x4ea2b9: call 0x925623（经槽 0x9ba668）
-    GlueCall { site: 0x4ea2b9, target: 0x925623, slot: 0x9ba668 },
-    // 0x4ea2bf: call 0x9254ab（经槽 0x9ba5b8）
-    GlueCall { site: 0x4ea2bf, target: 0x9254ab, slot: 0x9ba5b8 },
-];
-
-/// `0x4ea2d0` —— `GraphwarFunctionInput` 的 `_::__init::__inner_init`（Location `434:1`）
-///
-/// FDE `0x4ea2d0..0x4ea478`（`0x1a8` = 424 B）；重定位槽 `0x9ba380`
-/// （该类 4 个 `__init::__inner_init` 落在连续 4 槽里，见本节文档头）。
-/// 名字 / 归属：**推断**（4 槽连续 + arm64 每类 4 个同名符号；缺 gdext vtable 槽序对齐）。
-///
-/// 调用链（顺序 = 指令顺序，逐条见 [`INNER_INIT_L434B_CALLS`]）：
-/// * `0x4ea32c` `call 0x8c5120`（槽 0x9baaf8）
-/// * `0x4ea365` `call 0x8c5120`（槽 0x9baaf8）
-/// * `0x4ea3bf` `call 0x8f5cc0`（槽 0x9ba9c8）
-/// * `0x4ea3ca` `call 0x907300`（槽 0x9ba9d0）
-/// * `0x4ea410` `call 0x925430`（槽 0x9ba678）
-/// * `0x4ea41f` `call 0x8f5db0`（槽 0x9ba9d8）
-/// * `0x4ea427` `call 0x907300`（槽 0x9ba9d0）
-/// * `0x4ea441` `call 0x925623`（槽 0x9ba668）
-/// * `0x4ea447` `call 0x925623`（槽 0x9ba668）
-/// * `0x4ea457` `call 0x501150`
-/// * `0x4ea45e` `call 0x9254ab`（槽 0x9ba5b8）
-/// * `0x4ea467` `call 0x501230`
-/// * `0x4ea46c` `call 0x925623`（槽 0x9ba668）
-/// * `0x4ea472` `call 0x9254ab`（槽 0x9ba5b8）
-///
-/// 档位：**观测**（体：FDE + 槽 + 每条 `call`）。
-pub fn inner_init_l434b(host: &mut dyn GlueHost) -> usize {
-    // 0x4ea2d0 本函数起点；FDE 0x4ea2d0..0x4ea478（424 B）
-    replay_calls(INNER_INIT_L434B_CALLS, host)
-}
-
-pub const INNER_INIT_L434B_CALLS: &[GlueCall] = &[
-    // 0x4ea32c: call 0x8c5120（经槽 0x9baaf8）
-    GlueCall { site: 0x4ea32c, target: 0x8c5120, slot: 0x9baaf8 },
-    // 0x4ea365: call 0x8c5120（经槽 0x9baaf8）
-    GlueCall { site: 0x4ea365, target: 0x8c5120, slot: 0x9baaf8 },
-    // 0x4ea3bf: call 0x8f5cc0（经槽 0x9ba9c8）
-    GlueCall { site: 0x4ea3bf, target: 0x8f5cc0, slot: 0x9ba9c8 },
-    // 0x4ea3ca: call 0x907300（经槽 0x9ba9d0）
-    GlueCall { site: 0x4ea3ca, target: 0x907300, slot: 0x9ba9d0 },
-    // 0x4ea410: call 0x925430（经槽 0x9ba678）
-    GlueCall { site: 0x4ea410, target: 0x925430, slot: 0x9ba678 },
-    // 0x4ea41f: call 0x8f5db0（经槽 0x9ba9d8）
-    GlueCall { site: 0x4ea41f, target: 0x8f5db0, slot: 0x9ba9d8 },
-    // 0x4ea427: call 0x907300（经槽 0x9ba9d0）
-    GlueCall { site: 0x4ea427, target: 0x907300, slot: 0x9ba9d0 },
-    // 0x4ea441: call 0x925623（经槽 0x9ba668）
-    GlueCall { site: 0x4ea441, target: 0x925623, slot: 0x9ba668 },
-    // 0x4ea447: call 0x925623（经槽 0x9ba668）
-    GlueCall { site: 0x4ea447, target: 0x925623, slot: 0x9ba668 },
-    // 0x4ea457: call 0x501150（直接）
-    GlueCall { site: 0x4ea457, target: 0x501150, slot: 0x0 },
-    // 0x4ea45e: call 0x9254ab（经槽 0x9ba5b8）
-    GlueCall { site: 0x4ea45e, target: 0x9254ab, slot: 0x9ba5b8 },
-    // 0x4ea467: call 0x501230（直接）
-    GlueCall { site: 0x4ea467, target: 0x501230, slot: 0x0 },
-    // 0x4ea46c: call 0x925623（经槽 0x9ba668）
-    GlueCall { site: 0x4ea46c, target: 0x925623, slot: 0x9ba668 },
-    // 0x4ea472: call 0x9254ab（经槽 0x9ba5b8）
-    GlueCall { site: 0x4ea472, target: 0x9254ab, slot: 0x9ba5b8 },
-];
-
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // ---- T80：gdext 宏产物落码的自校验（期望值全部来自反汇编）-----------------
-
-    /// 记录宿主：把收到的调用按顺序存下来。
-    struct Recorder(Vec<GlueCall>);
-    impl GlueHost for Recorder {
-        fn call(&mut self, c: GlueCall) {
-            self.0.push(c);
-        }
-    }
-
-    /// `__register_methods` / `__register_constants` 同形：只落「遍历登记表」。
-    #[test]
-    fn register_tables_are_run_entry_by_entry() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        static HITS: AtomicUsize = AtomicUsize::new(0);
-        fn t1() {
-            HITS.fetch_add(1, Ordering::SeqCst);
-        }
-        fn t2() {
-            HITS.fetch_add(10, Ordering::SeqCst);
-        }
-        let table: [fn(); 2] = [t1, t2];
-        assert_eq!(run_register_table(&table), 2);
-        assert_eq!(HITS.load(Ordering::SeqCst), 11);
-        assert_eq!(run_register_table(&[]), 0);
-    }
-
-    /// 表槽 / thunk / 重定位槽：每个数都是本节某条指令的 rip 目标。
-    #[test]
-    fn storage_slots_and_thunk_are_the_disassembly_constants() {
-        assert_eq!(REGISTER_THUNK & 0xf, 0, "thunk 表 16 字节对齐");
-        assert_eq!(REGISTER_SLOTS.1 - REGISTER_SLOTS.0, 8, "A/B 两个槽相邻");
-        assert_eq!(REGISTER_METHODS_TABLE_SLOTS.1 - REGISTER_METHODS_TABLE_SLOTS.0, 8);
-        assert_eq!(REGISTER_CONSTANTS_TABLE_SLOTS.1 - REGISTER_CONSTANTS_TABLE_SLOTS.0, 8);
-    }
-
-    /// 每条 `__init::__inner_init` 的调用**普查**条数（从各自指令流数出来的）。
-    #[test]
-    fn inner_init_call_census_matches_the_disassembly() {
-        assert_eq!(INNER_INIT_L434A_CALLS.len(), 14, "l434a 的 call 普查条数");
-        assert_eq!(INNER_INIT_L466_CALLS.len(), 14, "l466 的 call 普查条数");
-        assert_eq!(INNER_INIT_L434B_CALLS.len(), 14, "l434b 的 call 普查条数");
-    }
-
-    /// 普查里的每条调用点必须落在**该函数自己的 FDE** 内。
-    #[test]
-    fn inner_init_call_sites_lie_inside_their_own_fde() {
-        for c in INNER_INIT_L434A_CALLS {
-            assert!((0x4e9ee0..0x4ea07c).contains(&c.site), "l434a: {:#x} 不在 FDE", c.site);
-        }
-        for c in INNER_INIT_L466_CALLS {
-            assert!((0x4ea080..0x4ea2c5).contains(&c.site), "l466: {:#x} 不在 FDE", c.site);
-        }
-        for c in INNER_INIT_L434B_CALLS {
-            assert!((0x4ea2d0..0x4ea478).contains(&c.site), "l434b: {:#x} 不在 FDE", c.site);
-        }
-    }
 
     #[test]
     fn seven_unique_anchors_are_exactly_the_named_functions() {

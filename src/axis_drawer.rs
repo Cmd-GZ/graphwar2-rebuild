@@ -640,6 +640,12 @@ mod node_class {
         drawn_line_total: i64,
     }
 
+    // 〔观测〕原版 27:1 有独立的 InherentImpl。Linux 0x4e76c0 在
+    // 0x9c0f28 的两张表各放入一个空回调 0x500570，0x4e70c0 登记
+    // 0x40e6b0。玩家版也要生成这组入口，见 fixtures/gdext_registration.tsv。
+    #[godot_api]
+    impl AxisDrawer {}
+
     #[godot_api]
     impl IControl for AxisDrawer {
         fn init(base: Base<Control>) -> Self {

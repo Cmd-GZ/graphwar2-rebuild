@@ -10,8 +10,9 @@
 | `0x4b7a70` | `GraphwarPlane::ready`（`:218`） | 观测 |
 | `0x4b83f0` | `GraphwarPlane::process`（`:254`） | 观测 |
 | `0x4be3e0` | `GraphwarPlane::obstacle_partial_update_event`（`:174`，坐标→方框） | 观测 |
-| `0x4b2260` / `0x4b23e0` / `0x4bc6b0` / `0x4bcab0` | 4 个 gdext 注册/初始化胶水（共享 Location `:68:1`；具体方法级配对见 [CONFLICTS.md](CONFLICTS.md) C-10） | 观测（集合）/ 推断（配对） |
-| `0x4bc490` / `0x4bc860` | 属 `graphwar_plane.rs`（Location `:33:10` / `:179:1`），方法名未定 | 观测（归属）/ 未知（方法名） |
+| `0x4b2260` / `0x4b23e0` | `__register_methods` 先登记 `on_resized`，`__register_constants` 后调用空回调 | 观测 |
+| `0x4bc6b0` / `0x4bcab0` | 分别登记 `InherentImpl` 和填充两张回调表，Android 对应 `0x4c21c0` / `0x4c2000`，见[验证 §140](06-verification.md#140-类注册入口与回调表) | 观测 |
+| `0x4bc490` / `0x4bc860` | `__inner_init` 分别登记类结构 `Struct` 和虚方法相关的 `ITraitImpl`（Location `:33:10` / `:179:1`） | 观测 |
 
 ## 2. 棋盘尺寸与游戏单位 ↔ 像素变换
 

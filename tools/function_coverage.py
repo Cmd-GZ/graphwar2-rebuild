@@ -734,6 +734,36 @@ DRAWER_SRC = "drawer_callback"
 MANAGER_SRC = "manager_callback"
 
 
+def overlay_registrations(rows, ledger):
+    """C-10. Match four constructors and two typed dispatchers per Linux class."""
+    by_pc = {r["addr"]: r for r in rows}
+    seen = set()
+    roles = {3: "Struct", 4: "InherentImpl", 5: "ITraitImpl", 6: "写入两张回调表",
+             9: "__register_methods", 10: "__register_constants"}
+    for record in read_rows("fixtures/gdext_registration.tsv"):
+        if record[0] != "linux":
+            continue
+        _, module, owner = record[:3]
+        for col, role in roles.items():
+            pc = record[col]
+            r = by_pc[pc]
+            if (pc in seen or ledger[pc]["category"] != "na:gdext-glue"
+                    or r["loc_main_file"] != f"src/{module}.rs"):
+                raise ValueError(f"C-10 注册地址冲突 {pc} {owner} {role}")
+            seen.add(pc)
+            # Four distinct effects have the same Rust path. Preserve the hard
+            # name when it is already correct, including the v2 source marker.
+            name = (f"{module}.rs::_::__init::__inner_init" if col < 9 else
+                    f"{module}::{owner}::{role}")
+            if r["name_src"].startswith("hyb:"):
+                r.update(name=name, name_src="gdext_registration")
+            elif r["name"] != name:
+                raise ValueError(f"C-10 注册名冲突 {pc} {name} / {r['name']}")
+            r["registration"] = f"{owner} {role}"
+    if len(seen) != 72:
+        raise ValueError(f"C-10 注册表预期 12 × 6 个地址，实得 {len(seen)}")
+
+
 def manager_callbacks():
     header, *raw = read_rows("fixtures/manager_callbacks.tsv")
     rows = [dict(zip(header, r, strict=True)) for r in raw]
@@ -1310,6 +1340,14 @@ def judge(row, matrix, idx, na=None):
                     judge_method=f"S1：{ours_key} 的实现函数数 = 0（{sum(idx.line_count.get(x, 0) for x in ours_present)} 行）")
         return base
 
+    if "registration" in row:
+        # The originals register through macro-generated code. Never credit
+        # fn init, a comment containing its address, or the class name as F1.
+        base.update(bucket="F3", sub="na:gdext-glue",
+                    judge_method="C-10 原版执行 " + row["registration"],
+                    missing="宏生成入口，见 fixtures/gdext_registration.tsv")
+        return base
+
     cands, kind, note = name_candidates(row["name"], row["name_src"])
     v2 = row["name_src"].startswith("v2")
     # T87：`naming_android` 与 `v2*` **同级**（都是真名来源，预注册 §6）⇒ 一起走 P1
@@ -1610,6 +1648,8 @@ def build(ledger=None, android_names=None):
         overlay_buttons(rows)
         overlay_drawers(rows)
         overlay_managers(rows)
+        if ledger:
+            overlay_registrations(rows, ledger)
     matrix = load_matrix()
     idx = SrcIndex()
     out = []

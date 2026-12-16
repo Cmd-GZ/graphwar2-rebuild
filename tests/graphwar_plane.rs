@@ -146,12 +146,23 @@ fn every_address_lives_in_dot_text_and_orders_agree() {
 }
 
 #[test]
-fn gdext_entries_are_labelled_as_inference_when_they_are() {
-    // 四个 `:68:1` 函数的**组内配对**只有次序 + 等长两条弱证据 ⇒ 必须标"推断"
-    let inferred = PLANE_GDEXT_ENTRIES.iter().filter(|f| f.evidence.starts_with("推断")).count();
-    assert_eq!(inferred, 4, "四个 `:68:1` 组必须标推断");
-    let observed = PLANE_GDEXT_ENTRIES.iter().filter(|f| f.evidence.starts_with("观测")).count();
-    assert_eq!(observed, 2, "`:33:10` / `:179:1` 两条有唯一锚，是观测");
+fn gdext_entries_follow_observed_roles_in_both_images() {
+    let ledger = include_str!("../fixtures/gdext_registration.tsv");
+    let row = |os: &str| {
+        ledger
+            .lines()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .find(|r| r[0] == os && r[2] == "GraphwarPlane")
+            .unwrap()
+    };
+    let linux = row("linux");
+    let android = row("android");
+    // Struct, methods, constants, ITraitImpl, InherentImpl, storage writer.
+    for (entry, col) in PLANE_GDEXT_ENTRIES.iter().zip([3, 9, 10, 5, 4, 6]) {
+        assert_eq!(format!("{:#x}", entry.x86), linux[col]);
+        assert_eq!(format!("{:#x}", entry.arm64), android[col]);
+        assert!(entry.evidence.starts_with("观测"));
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -97,7 +97,8 @@ def render(rows):
     return '\n'.join(lines) + '\n'
 
 
-def execute(rows):
+def registration_machine(rows):
+    """Run the original registration code up to the Godot method/property sinks."""
     # Import the private emulator only for direct execution, not for triage.
     from linux_oracle import LinuxOracle
     from unicorn.x86_const import UC_X86_REG_RDI as DI, UC_X86_REG_RSI as SI
@@ -152,7 +153,12 @@ def execute(rows):
             self.reached.append(tuple(self.rd(self.rq(p+i), self.rq(p+i+8)).decode() for i in (8, 24)))
 
     api = api_table()
-    v = Register()
+    return Register()
+
+
+def execute(rows):
+    api = api_table()
+    v = registration_machine(rows)
     for v.pc, v.owner in REGISTRARS.items():
         v.invoke_sparse(v.pc)
     assert v.props == {(k, p): 0x4e4ac0 for k in api for p in api[k]['properties']}

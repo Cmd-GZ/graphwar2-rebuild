@@ -4077,3 +4077,30 @@ cargo test --offline --test replay_removal_truth
 cargo test --offline --test win_rule --test replay_removal_truth
 cargo test --offline --test replay_endings_truth -- --include-ignored
 ```
+
+## 140. 类注册入口与回调表
+
+〔观测〕2.0.60 的 12 个类各有 4 个 `__inner_init` 和 2 个注册驱动。每个类有 3 个入口向注册表各追加一条 120 字节记录，另一个向两张函数表各写入一个回调。[逐类地址](../fixtures/gdext_registration.tsv)按类名和实际作用配对。Linux、Android 使用 ELF 虚地址，Windows 使用含映像基址的 VA，macOS 使用未滑动的 vmaddr。Windows 和 macOS 的初始化函数按地址调用，没有校验系统加载次序。
+
+| 原版记录 | 取得类名后的检查 |
+|---|---|
+| `Struct`，标签 0 | `+56/+64/+72` 分别为默认虚方法查询、属性登记、释放。Linux 的 `GraphwarButton` 经 `0x40e610 → 0x4e4ac0` 登记两个属性和四个访问器。 |
+| `InherentImpl`，标签 1 | `+8/+16` 为方法与常量的登记入口和 RPC 登记入口。执行前者，核对读到的两个长度、仍持有的锁和实际调用的两个地址。 |
+| `ITraitImpl`，标签 2 | `+16/+24/+64` 为创建、重建和虚方法查询。两种 Mac 架构的泛型符号都保留了具体类名。 |
+
+〔观测〕Linux 原版执行到引擎登记边界，25 个方法的名称、参数名和两种分派指针与 [ClassDB 对照](../fixtures/classdb_bindings.tsv)相符。其余四份原版在方法和常量回调入口截停，核对具名派发函数及表中目标。单线程模拟提供内存分配、随机源和所需的系统同步接口，未检验竞争、异常展开或平台加载器。本文使用本地 godot-rust 的类型名描述布局，未由此推定原版依赖提交。
+
+〔观测〕`GraphwarPlane` 四项共用 `:68:1`。`0x4bc6b0` 登记 `0x40e620`，对应 Android `0x4c21c0`。`0x4bcab0` 写 `0x9c0e48` 内的两个向量，对应 Android `0x4c2000`。原先按地址升序配的这两项颠倒。Linux `0x4b2260` 先调 `0x4d9b00` 登记 `on_resized`，`0x4b23e0` 后调空回调 `0x4d9820`。表中有一个空回调与表长为零可以由这条路径区分。
+
+〔观测〕改动前的 Linux 玩家版（`415044c`）有 46 个项目初始化入口，产生 35 条记录。`AxisDrawer` 仅有 Struct 和 ITraitImpl。两个诊断用计数器仍可独立编译，将正式 `#[godot_api] impl AxisDrawer {}` 留在类上后，从玩家版实际 `.init_array` 取得 48 个入口，得到 36 条记录。12 组方法及常量的派发顺序、回调是否直接返回均与 Linux 原版一致。登记后的接口另用 Godot 检查。未对所有回调体作等价声明。
+
+[C-10](CONFLICTS.md) 的执行配对覆盖 Linux 72 个起点。保留 8 条原有唯一锚，替换 64 条歧义候选，统一归入原有 `na:gdext-glue`，不计入 F1。历史候选表与 [T80 静态记录](../fixtures/f3_rest_anchors.tsv)保留。原先五份 Rust 调用点枚举会把互斥分支一起执行，现由真实宏和上述原版、玩家版检查取代。
+
+```bash
+.reference/venv/bin/python tools/classdb_sites.py --check
+.reference/venv/bin/python tools/gdext_registration.py --check
+# 指向保留符号的 Linux release 玩家版
+.reference/venv/bin/python tools/gdext_registration.py --check --player .gw2-build/client/libgw2_rebuild.so
+python3 tools/classdb_scene.py --check --exact --client .gw2-build/client
+python3 tools/test_batch4_accounting.py
+```

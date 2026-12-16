@@ -24,6 +24,17 @@ class Accounting(unittest.TestCase):
             cls.idx = fc.SrcIndex()
             cls.matrix = fc.load_matrix()
 
+    def test_registration_effects_are_identified_but_never_credited_as_game_functions(self):
+        mapped = [r for r in self.rows.values() if 'registration' in r['row']]
+        self.assertEqual(len(mapped), 72)
+        self.assertEqual(len({r['row']['registration'] for r in mapped}), 72)
+        for r in mapped:
+            self.assertEqual((r['bucket'], r['sub'], r['pin']), ('F3', 'na:gdext-glue', 'none'))
+        self.assertEqual(self.rows['0x4b2260']['row']['name'], 'graphwar_plane::GraphwarPlane::__register_methods')
+        self.assertEqual(self.rows['0x4b23e0']['row']['name'], 'graphwar_plane::GraphwarPlane::__register_constants')
+        self.assertEqual(self.rows['0x4bc6b0']['row']['registration'], 'GraphwarPlane InherentImpl')
+        self.assertEqual(self.rows['0x4bcab0']['row']['registration'], 'GraphwarPlane 写入两张回调表')
+
     def assert_body(self, row, method):
         self.assertEqual(row['bucket'], 'F1')
         self.assertIn(row['type_check'], ('ok', 'ok-free'))

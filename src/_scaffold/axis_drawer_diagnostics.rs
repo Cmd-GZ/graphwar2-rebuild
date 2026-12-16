@@ -1,6 +1,6 @@
 // gdext requires these exported diagnostics in the same module as the derive.
 // The gameplay path never queries the counters or constructs a list to count lines.
-#[godot_api]
+#[godot_api(secondary)]
 impl AxisDrawer {
     /// 枚举法数线。与 `_draw` 共用图元生成逻辑，只有诊断路径收集列表。
     #[func]
