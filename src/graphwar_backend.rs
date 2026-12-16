@@ -457,7 +457,7 @@ pub struct GraphwarBackend {
     pub function_text: String,
     /// +0xf8。0x515b6b 初始化，0x51574b 在本地连接后重写。
     pub room_name: String,
-    /// `+0x110`：**内联 `GraphwarLanBroadcasterV6`**（0xC0 字节；空槽编码见 [`LAN_SLOT_EMPTY`]）。
+    /// `+0x110` 内联广播器。ELF 长 0xc0，Windows x64 长 0xc8，以下各槽在 PE 顺延 8 字节。
     pub lan_broadcaster: Option<GraphwarLanBroadcasterV6>,
     /// +0x1d0。新客户端把它传给槽 3，换局时释放上一份强引用。
     pub player_config: Rc<RefCell<GraphwarPlayerConfig>>,
@@ -893,7 +893,7 @@ impl GraphwarBackend {
     /// Linux 0x514d20 / Android 0x407068。先释放套接字，再析构房间信息和表。
     pub fn stop_lan_broadcaster(&mut self) {
         if let Some(lan) = &mut self.lan_broadcaster {
-            lan.close();
+            lan.stop();
             self.lan_broadcaster = None;
             self.lan_diagnostics = LanDiagnostics::default();
         }
@@ -1641,7 +1641,7 @@ mod lifecycle_tests {
 
     #[test]
     #[cfg(target_pointer_width = "64")]
-    fn inline_backend_slots_match_both_elfs() {
+    fn inline_backend_slots_match_native_image() {
         use std::mem::{offset_of, size_of};
         assert_eq!(size_of::<Option<GraphwarGameServer>>(), 0x80);
         assert_eq!(offset_of!(GraphwarBackend, replay), 0);
@@ -1649,11 +1649,17 @@ mod lifecycle_tests {
         assert_eq!(offset_of!(GraphwarBackend, function_text), 0xe0);
         assert_eq!(offset_of!(GraphwarBackend, room_name), 0xf8);
         assert_eq!(offset_of!(GraphwarBackend, lan_broadcaster), 0x110);
-        assert_eq!(offset_of!(GraphwarBackend, player_config), 0x1d0);
-        assert_eq!(offset_of!(GraphwarBackend, subscriptions), 0x1d8);
-        assert_eq!(offset_of!(GraphwarBackend, client), 0x1e0);
-        assert_eq!(offset_of!(GraphwarBackend, broker), 0x228);
-        assert_eq!(offset_of!(GraphwarBackend, client_addr), 0x260);
+        // PE 0x12fed7, 0x12ff12..0x12ff3d. The trailing address is host state.
+        let (config, subscriptions, client, broker, end) = if cfg!(windows) {
+            (0x1d8, 0x1e0, 0x1e8, 0x230, 0x268)
+        } else {
+            (0x1d0, 0x1d8, 0x1e0, 0x228, 0x260)
+        };
+        assert_eq!(offset_of!(GraphwarBackend, player_config), config);
+        assert_eq!(offset_of!(GraphwarBackend, subscriptions), subscriptions);
+        assert_eq!(offset_of!(GraphwarBackend, client), client);
+        assert_eq!(offset_of!(GraphwarBackend, broker), broker);
+        assert_eq!(offset_of!(GraphwarBackend, client_addr), end);
     }
     #[test]
     fn subscription_layout_and_ownership() {

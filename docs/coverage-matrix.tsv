@@ -10,14 +10,14 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: e729b56951a2db876ebd55dc3d4f5481f038202051ae3ef1aa577a10301b8087
+# src_tree_sha256: b21e46bb072dacd08bd8bc5b23578673fe0ccc8e79ba39dbd8384dee512c4d59
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
 # src_files: 157
-# src_fns: 6501
+# src_fns: 6507
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	44	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
@@ -42,11 +42,11 @@ graphwar_function_manager.rs	graphwar	7	0	12	src/graphwar_function_manager.rs	65
 graphwar_game_client.rs	graphwar	36	19	59	src/graphwar_game_client.rs	169	观测	0x517690 构造 22 个模块，69 条订阅。0x518400 追赶至首个无需推进的探测。0x516fd0 等连接有玩家，未命中时处理一帧再睡 1 ms。跨构建调用与五组完整 Linux 时序见 docs/06 §73	14
 graphwar_game_info.rs	graphwar	0	0	0	src/graphwar_game_info.rs	1	观测	九字段 GameInfo 复用同一 serde 类型。0x5060d0 键序，0x5041b0 的 +24 地址、+56 人数与 5 个枚举的位置均已复核，见 docs/06 §29。	1
 graphwar_game_recorder.rs	graphwar	2	1	4	src/graphwar_game_recorder.rs	29	观测	Linux 0x3d5260 与 Android 0x3d7e3c 注册 32 个订阅。0x3d4fa0 按客户端时钟记录，0x3d5740 写单成员 gzip 后清空，打开失败也清空。见 tools/game_recorder_oracle.py	3
-graphwar_game_server.rs	graphwar	3	1	86	src/graphwar_game_server.rs+src/server.rs	48	逐位	0x4500c0 装配 20 个管理器。GameServerData 120 B，管理器订阅 79 条，房间更新订阅 9 条。docs/06-verification.md §24 核验原版回调与帧字节，部署、线程调度与传输时序不在逐位口径内。	7
+graphwar_game_server.rs	graphwar	3	1	86	src/graphwar_game_server.rs+src/server.rs	52	逐位	0x4500c0 装配 20 个管理器。GameServerData 120 B，管理器订阅 79 条，房间更新订阅 9 条。docs/06-verification.md §24 核验原版回调与帧字节，部署、线程调度与传输时序不在逐位口径内。	7
 graphwar_game_state_manager.rs	graphwar	33	10	207	src/game.rs+src/graphwar_game_state_manager.rs	250	逐位	0x4780c0 发布八态 GameStateInfo，状态 2/4 替换待发名单，6 计算可选胜负。tools/game_state_platforms.py 记录发布和借用顺序。0x46f690 开局按原版玩家桶序洗牌、交替取队、随机旋转，0x470266 进入 next_turn。受控随机字和回合状态见 fixtures/turn_start_truth.jsonl	44
 graphwar_graphics_manager.rs	graphwar	6	0	8	src/graphwar_graphics_manager.rs	27	观测	6 函数。**TextureLoader 不在本模块**——它是独立模块 graphwar_texture_loader（三张 HashMap<String,Gd<Texture2D>> @ +0x150/+0x180/+0x1b0，按名字 memcmp 索引，GraphwarRootNode 的 INode impl 里 0x39a328 唯一构造、21KB 饿汉加载）。本模块只管 player_id→名字 三张表（+0x18/+0x48/+0x78）与 51/53/55 三条 info 事件（docs/16 §31）	8
 graphwar_id_maker.rs	graphwar	0	0	0	src/graphwar_id_maker.rs	3	逐位	**Android `.symtab` 里 `FUNC = 0`，只剩 1 个 LOCAL OBJECT** `graphwarrust::graphwar_id_maker::GraphwarIdMaker::get_unique_id::CURRENT_ID`（4 字节 @ arm64 `0x8b4378`），`get_unique_id` 本体被内联 ⇒ 只数 FUNC 会漏它。已落码：初值 `1`（arm64 `.data` 与 Linux `0x474b50` 的 `mov ebx,1`）、取值 = `lock xadd`（先返回旧值再 +1，计数器槽 Linux `0x9c10c0`）⇒ `AtomicU32::new(1).fetch_add(1)`。内存序在 x86 上无法区分（取 SeqCst）；调用者清单未解	0
-graphwar_lan_broadcaster_v6.rs	graphwar	4	0	4	src/graphwar_lan_broadcaster_v6.rs	35	观测	5/5（0x457110 查询 LAN 地址，room_lookup_oracle 双端执行，Mac 的 get_all_games 迭代 LanGameInfoInt）。广播周期 **1 秒**（elapsed > 1s，正好 1.000s 不发）；收侧去重 = 房间表键发送方 SocketAddr + **10 秒 TTL**（cmp x0,#0xa）；**广播的 address 恒为 [::1]:<port>**（set_room_info 里 IpAddr::from_str(「::1」)）（docs/09 §12）	5
+graphwar_lan_broadcaster_v6.rs	graphwar	4	0	4	src/graphwar_lan_broadcaster_v6.rs	36	观测	5/5（0x457110 查询 LAN 地址，room_lookup_oracle 双端执行，Mac 的 get_all_games 迭代 LanGameInfoInt）。广播周期 **1 秒**（elapsed > 1s，正好 1.000s 不发）；收侧去重 = 房间表键发送方 SocketAddr + **10 秒 TTL**（cmp x0,#0xa）；**广播的 address 恒为 [::1]:<port>**（set_room_info 里 IpAddr::from_str(「::1」)）（docs/09 §12）	5
 graphwar_lan_vbox.rs	graphwar	11	1	19	src/graphwar_lan_vbox.rs	75	观测	Android 13 个 FUNC。Linux 0x4f8e80 构造 112 B，0x4f90b0 按键复用行，处理器缺席则保留。0x4f01c0 / 0x500070 依次查 LAN、Global 并投递当前地址，process 在可见性判断前逐个取走。两处注册误配见 C-23。验证 §71。	5
 graphwar_level_generator.rs	graphwar	4	1	26	src/graphwar_level_generator.rs	60	逐位	0x466c40 经弱容器取障碍管理器。0x466d20 暂存关卡事件。13 个抓包障碍、1035 个正态样本、19 组落点与 3 组整轮生成的指定输出逐位对拍，含末桶与两侧尾部。对象总长 16 B 为推断。	6
 graphwar_level_manager.rs	graphwar	40	14	590	src/graphwar_level_manager.rs	73	观测	锚点最密（590 个 Location / 40 个函数）；LEVELS[21]+SETUPS[21]+campaign.save 逐位（docs/10 §12），Linux 0x499740 执行 21 个开局分支，0x46716a 验收斜率、障碍、距离与路径。全程及独立闭包见 tools/campaign_open_oracle.py、docs/10 §5。辅助类型的源码分组属推断	47
@@ -74,7 +74,7 @@ graphwar_replay_player.rs	graphwar	5	5	18	src/graphwar_replay_player.rs	50	观�
 graphwar_replay_reader.rs	graphwar	0	0	0	src/graphwar_replay_reader.rs	13	观测	Linux 0x3d76f0 保存目录列表，0x3d7950 读取，单成员 gzip，按行解码 80 字节 EventInfo。tools/replay_reader_oracle.py 跑读取与重新保存	2
 graphwar_root_node.rs	graphwar	23	3	178	src/graphwar_root_node.rs	348	观测	15 屏，0x3b0830 根节点 38 个固定键和 level_ 子串、0x514a10 后端 2 键。0x3a5760 按帧处理后端、状态迁移与日志，局部控制流见 docs/16 §15、§113。	24
 graphwar_server_broker_handler.rs	graphwar	3	1	5	src/graphwar_server_broker_handler.rs	33	观测	0x4585e0 构造 Arc 与房间表，0x4587f0 启动 0x437ce0，0x4588d0 收包，0x458030 按地址查 104 字节桶，0x4586d0 关流（docs/09 §4.2）	5
-graphwar_server_connection_handler.rs	graphwar	6	0	24	src/graphwar_server_connection_handler.rs	21	逐位	Linux 0x45a560/6b0/7b0/ab0/ad0/b020 六个入口与 43 条订阅已接入。128 B 数据区含两张表、监听流、端口与单连接检查位。服务端原版队列、帧字节和移除路径见 docs/06-verification.md §24。固定握手样例在 _scaffold/offline_handshake.rs。	12
+graphwar_server_connection_handler.rs	graphwar	6	0	24	src/graphwar_server_connection_handler.rs	22	逐位	Linux 0x45a560/6b0/7b0/ab0/ad0/b020 六个入口与 43 条订阅已接入。128 B 数据区含两张表、监听流、端口与单连接检查位。服务端原版队列、帧字节和移除路径见 docs/06-verification.md §24。固定握手样例在 _scaffold/offline_handshake.rs。	12
 graphwar_setup_control.rs	graphwar	21	8	70	src/graphwar_setup_control.rs	342	观测	70 锚 -> 37 函数（矩阵的 21 是压平口径）；四格模式/时间档/玩家条目/Start-Cancel 已落码（docs/16 §16），原版初始化与清理见 docs/06 §36，按钮与信号见 §66，房主权限、聊天和房名框见 §74	27
 graphwar_shot_calculator.rs	graphwar	1	1	12	src/graphwar_shot_calculator.rs+src/graphwar_shot_calculator/settle.rs	93	逐位	0x3c2530 采样和 0x3c5c50、0x3c5f70 修正函数双平台对拍见 docs/06 §39。Windows RVA 0x120410 calculate_function_offset 及 0x11d000 采样逐点对拍见 §41。docs/86 §14：82 发并集 152/152、漏报 0、时刻判决 38:0；docs/122 按 id 排除射手是指令级。0x3c2bc0 与 0x51a750 联跑，直接比较命中、未命中距离、阻挡、穿障计数和路径摘要。范围见 docs/13-ai.md	4
 graphwar_soldier_manager.rs	graphwar	4	0	5	src/graphwar_soldier_manager.rs	23	观测	0x455660 / arm64 0x49d478 返回桶序 Vec<u32>。0x444fd0 / 0x468224 在键或值命中时删除该行，值命中另发 14。两端原版操作见 tools/soldier_manager_oracle.py	7

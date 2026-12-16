@@ -58,6 +58,7 @@ fn server_and_capture_offsets() {
     assert_eq!(offset_of!(Server, to_server), 0);
     assert_eq!(offset_of!(Server, from_server), 0x10);
     assert_eq!(offset_of!(Server, port_rx), 0x20);
+    assert_eq!(offset_of!(Server, name), 0x30);
     assert_eq!(offset_of!(Server, room_info), 0x48);
     assert_eq!(offset_of!(Server, room_state), 0x50);
     assert_eq!(offset_of!(Server, thread), 0x58);
@@ -222,7 +223,8 @@ fn linux_worker_binding_log_and_final_room_snapshot() {
             server.thread.as_ref().unwrap().thread().name().unwrap(),
             row["steps"][0][1]
         );
-        assert!(server.setup_level("name_局域网"));
+        server.set_name("局域网");
+        assert_eq!(server.name, "局域网");
         assert!(server.setup_level("stop"));
         ready.send(()).unwrap();
         let (binds, result) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -245,6 +247,9 @@ fn linux_worker_binding_log_and_final_room_snapshot() {
             row["readings"]
         );
         compare(&server, &row["after"]);
+        assert_eq!(server.is_game_info_updated(), row["after"]["dirty"]);
+        assert_eq!(json!(server.get_game_info(false)), row["after"]["info"]);
+        assert!(!server.is_game_info_updated());
         let outbound = server
             .from_server
             .as_ref()
@@ -323,4 +328,86 @@ fn occupied_ipv6_port_then_retry_through_backend() {
     backend.stop_server();
     assert_eq!(backend.local_server_port(), None);
     assert!(TcpListener::bind(("::", port)).is_ok());
+}
+
+// The reader is a separate PE entry. Its flag argument has the opposite
+// polarity to "consume". Check the serialized payload and retained ownership.
+fn room_cases(case: &str) -> impl Iterator<Item = Value> + '_ {
+    include_str!("../fixtures/server_room_truth.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(move |row| row["case"] == case)
+}
+
+#[test]
+fn room_snapshot_preserves_or_consumes_an_update() {
+    let server = Server::new(Some(8341), false);
+    let mut count = 0;
+    for row in room_cases("snapshot") {
+        let data = row["json"].as_str().unwrap();
+        *server.room_info.lock().unwrap() = serde_json::from_str(data).unwrap();
+        let before = row["before"].as_bool().unwrap();
+        *server.room_state.lock().unwrap() = before;
+        for _ in 0..2 {
+            assert_eq!(server.is_game_info_updated(), before);
+        }
+        let mut copy = server.get_game_info(row["keep"].as_bool().unwrap());
+        assert_eq!(serde_json::to_string(&copy).unwrap(), data);
+        assert_eq!(server.is_game_info_updated(), row["after"]);
+        copy.room_name.push('!');
+        assert_eq!(serde_json::to_string(&server.get_game_info(true)).unwrap(), data);
+        assert_eq!(server.is_game_info_updated(), row["after"]);
+        count += 1;
+    }
+    assert_eq!(count, 12);
+}
+
+#[test]
+fn room_commands_and_stored_name_follow_the_original_channel_lifetime() {
+    let mut server = Server::new(Some(8341), false);
+    let info = server.get_game_info(true);
+    *server.room_state.lock().unwrap() = true;
+    assert!(server.name.is_empty());
+    let mut receiver = None;
+    let mut stages = Vec::new();
+    for row in room_cases("commands") {
+        let stage = row["stage"].as_str().unwrap();
+        stages.push(stage.to_owned());
+        match stage {
+            "before" => assert!(server.to_server.is_none()),
+            "live" => {
+                let (tx, rx) = mpsc::channel();
+                server.to_server = Some(tx);
+                receiver = Some(rx);
+            }
+            "disconnected" => drop(receiver.take().unwrap()),
+            _ => panic!("unknown command stage"),
+        }
+        let inputs = row["inputs"].as_array().unwrap();
+        let repeats = row["repeats"].as_u64().unwrap() as usize;
+        for _ in 0..repeats {
+            for cmd in inputs {
+                let arg = cmd[1].as_str().unwrap();
+                match cmd[0].as_str().unwrap() {
+                    "set_name" => {
+                        server.set_name(arg);
+                        assert_eq!(server.name, arg);
+                    }
+                    "reset_modes" => server.reset_modes(),
+                    "setup_level" => assert_eq!(server.setup_level(arg), stage == "live"),
+                    _ => panic!("unexpected command"),
+                }
+            }
+        }
+        if let Some(rx) = &receiver {
+            let sent: Vec<_> = rx.try_iter().map(|msg| msg.0).collect();
+            let expected: Vec<_> = row["sent"].as_array().unwrap().iter()
+                .map(|cmd| cmd.as_str().unwrap()).collect();
+            assert_eq!(sent, expected.repeat(repeats));
+        }
+        assert_eq!(server.name, row["stored"]);
+        assert_eq!(server.get_game_info(true), info);
+        assert!(server.is_game_info_updated());
+    }
+    assert_eq!(stages, ["before", "live", "disconnected"]);
 }

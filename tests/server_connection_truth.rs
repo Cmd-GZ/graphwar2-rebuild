@@ -188,6 +188,27 @@ fn clearing_bans_ignores_the_payload_and_preserves_connected_addresses() {
 }
 
 #[test]
+fn campaign_owner_follows_the_first_occupied_connection_bucket() {
+    let listener = Listener::default();
+    let server = room(listener.clone(), false);
+    let handle = module::<Handler>(&server);
+    let mut h = handle.borrow_mut();
+    assert_eq!(h.get_client_id(), None);
+    for id in [0, 71, u32::MAX, 5, 90, 3] {
+        h.connections.insert(id, ConnectionInfo {
+            address: "127.0.0.1:0".parse().unwrap(),
+            stream: listener.stream(id),
+        });
+    }
+    let order = h.connections.keys().copied().collect::<Vec<_>>();
+    for id in order {
+        assert_eq!(h.get_client_id(), Some(id));
+        h.connections.remove(&id);
+    }
+    assert_eq!(h.get_client_id(), None);
+}
+
+#[test]
 fn server_routes_only_to_the_elf_selected_connection() {
     for line in include_str!("../fixtures/connection_route_truth.jsonl").lines() {
         let row: Value = serde_json::from_str(line).unwrap();

@@ -1352,7 +1352,7 @@ GW2_NET_SERVER="$CARGO_TARGET_DIR/debug/examples/serve_match" bash client/run.sh
 
 〔观测〕服务端本体 128 B。`+0x00/+0x10/+0x20` 依次是命令发送、反向接收、端口接收端，另一半在 72 B 闭包的 `+16/+32/+0`。对象 `+0x48/+0x50` 和闭包 `+48/+56` 指向同两块共享内存。对象 `+0x58` 为线程句柄，`+0x70/+0x74` 为请求和已得端口，`+0x78` 是传给工作线程的布尔值。`0x5148b8` 将该值清零。复原端 64 位 Linux 的布局断言逐项检查上述偏移。
 
-〔逐位〕连续派发 `level_1`、`raw_中文`、空串，两侧在实际出队前读到 32 B 步幅，每项前三字为容量、指针、字节长，尾字为 1。Android 的 `0x483534/0x483564` 均调用 `0x433870`，符号表在同址列出 `Channel<RxTxData>` 和 `Channel<String>` 的析构。〔推断〕复原端两向均用 24 B 的 `RxTxData(String)`。仅凭合并符号无法分辨各方向的原始类型写法。反向通道的消息含义和对象 `+0x30` 空容器的用途仍未知。
+〔逐位〕连续派发 `level_1`、`raw_中文`、空串，两侧在实际出队前读到 32 B 步幅，每项前三字为容量、指针、字节长，尾字为 1。Android 的 `0x483534/0x483564` 均调用 `0x433870`，符号表在同址列出 `Channel<RxTxData>` 和 `Channel<String>` 的析构。〔推断〕复原端两向均用 24 B 的 `RxTxData(String)`。仅凭合并符号无法分辨各方向的原始类型写法。反向通道的消息含义仍未知。对象 `+0x30` 存放调用方请求的房名，见[房间命令与快照读取](#130-房间命令与快照读取)。
 
 〔观测〕Linux 直接执行捕获的 `0x438830 → 0x4500c0`，模拟监听、TLS、时钟、熵和系统输出。省略端口、指定 0、指定 9876 的成功样本均得到 9876。注入绑定错误 98 后 `0x452a1c` 报错，未执行 `0x45271a` 的正常退出日志。房间初值和结束值用原版 `0x5060d0` 序列化，Android 构造值用 `0x46b210`。〔未知〕主线程直接丢弃仍运行的服务端后，旧线程的最终回收时刻。复原端在命令发送端全部断开时退出，避免丢失监听器的控制权。
 
@@ -3817,4 +3817,26 @@ try {
 } finally {
     Remove-Item Env:GW2_WINDOWS_MATH_ORACLE
 }
+```
+
+## 130. 房间命令与快照读取
+
+〔观测〕Windows 2.0.60 的 `GraphwarGameServer::new` 在 `0x16ffcb..0x16ffdb` 把 `+0x30` 初始化为空串。`set_name` 在 `0x170b3d..0x170b61` 复制传入的 UTF-8 并替换这份字符串，随后才检查发送端。`0x170b8d/0x170b91` 拼接 `name_`，`0x170bdc` 发往命令队列。`reset_modes` 在 `0x16f6b6..0x16f6ee` 发送同名的 11 字节命令。`setup_level`（`0x16f730`、Linux `0x44f1f0`、Android `0x48297c`）原样发送关卡键。复原端返回的投递成功值仅供宿主诊断。
+
+〔逐位〕`tools/server_room_oracle.py` 执行原 DLL 的构造、`start` 分配通道部分（`0x170310..0x17063a`）和收发函数，在启动线程前停下。七次改名覆盖空串、中文、内嵌零字节和已有前缀，再发重置与关卡键。没有发送端时零次投递，连接时重复八轮共读回 72 条消息，销毁接收端后仍尝试发送九条。对照 `fixtures/server_room_truth.jsonl` 的投递命令和最后请求名。〔观测〕三个阶段中仅入队都没有改动服务端共享快照或更新标志。工作线程的命令消费另见 §51。
+
+〔观测〕Windows `is_game_info_updated`（`0x16fd90`）只检查 `+0x50` 指向的更新标志。`get_game_info`（`0x16f7f0`）先锁该标志，`0x16f846..0x16f84b` 在第三个寄存器参数为零时清除标志，随后锁 `+0x48` 指向的房间信息并独立复制非空房名。`0x16f8f6/0x16f918` 先放标志锁再放信息锁。Linux 工作者两次回调均在 `0x44eb52/0x44eba6` 按相同顺序取锁，`0x44eb8e` 置位，写完信息后才在 `0x44ece9/0x44ed0d` 依次放信息锁和标志锁。复原端据此修正了写者提前释放标志、读者可能消费到旧快照的时序。
+
+〔逐位〕构造默认值及两份经 PE `0x1a78c0` 解码的 IPv6、IPv4 房间，交叉初始标志与是否保留标志共 12 例。逐例比对 `0x1aaea0` 序列化的九字段 JSON 和读取前后标志。〔观测〕`RoomServerRoomProvider::process` 在 `0xe8763/0xe8b1e/0xe8db3` 读取时保留标志，`0xe8e71` 查询更新后在 `0xe8e88` 清除。该路径与 Linux `0x515e22` 从客户端获取 LAN 广播内容的路径分开。〔未知〕这些离线样本无法判定公网目录服务的部署或互通情况。
+
+〔观测〕`GraphwarServerConnectionHandler::get_client_id`（Windows `0x19f6b0`）在 `0x19f6ec` 取首个有效控制位，`0x19f6fb` 按 48 字节桶取键。六组布局含空表、零、最大 u32、跨 16 桶和键值逆序。关卡命令的内联路径见 Windows `0x172631..0x17266a` 和 Linux `0x4523a5..0x4523fc`（40 字节桶）。选中的连接还须已有玩家（Linux `0x499afe`）。两侧表的迭代顺序取决于各自桶布局。
+
+〔观测〕Windows x64 的 `GraphwarLanBroadcasterV6::new` 在 `0x190d31/0x190d44/0x190d4b` 写 `+0xa8` 的 SOCKET、`+0xb0` 的组播地址和 `+0xc0` 的端口。`0x12eeb7..0x12eec9` 将 200 字节复制到后端 `+0x110`。`0x12fed7..0x12ff3d` 的玩家配置、订阅、客户端和 Broker 槽分别位于 `+0x1d8/+0x1e0/+0x1e8/+0x230`。ELF 广播器占 192 字节。〔逐位〕对零、37 和超过 32 位的三个模拟句柄分别执行两次 `stop`（`0x190e20`），每组仅调一次替代的 `closesocket`，即使失败也把句柄改成全一，缓冲区其余字节不变。后端停止整个广播槽另见 Linux `0x514d20`、Android `0x407068`。
+
+```bash
+.reference/venv/bin/python tools/server_room_oracle.py --check
+.reference/venv/bin/python tools/server_lifetime_oracle.py --check
+.reference/venv/bin/python tools/backend_lan_oracle.py --check
+cargo test --offline --test server_connection_truth --test server_lifetime_truth --test backend_lan_truth
+cargo test --offline --lib -- graphwar_backend:: graphwar_game_server:: graphwar_lan_broadcaster_v6::
 ```

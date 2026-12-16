@@ -38,8 +38,10 @@
 //! | `+0xb8` | `i32` | UDP socket 的 fd；**`-1` = 还没 bind** | `0x3de0f0` / `0x3de38c` |
 //! | `+0xbc` | `u16` | 同 `+0x74` 的端口副本（`start` 里 bind 用） | `0x3de10c` |
 //!
-//! 结构总长 **`0xc0` = 192 字节**：`GraphwarBackend::start_lan_broadcaster` 把它整块
+//! 上表为 ELF。其结构总长 **`0xc0` = 192 字节**：`GraphwarBackend::start_lan_broadcaster` 把它整块
 //! 拷进 `backend+0x110`，拷的就是 6 条 `ldp q/stp q` = `6×32`（`0x407258`…`0x407284`）。
+//! Windows x64 的 `0x12eec3` 拷贝 200 B，`0x190d31/44/4b` 依次写
+//! `+0xa8` 的 SOCKET、`+0xb0` 的组播地址、`+0xc0` 的端口。
 //! 房间表桶步长 **`0x78` = 120 B**，与 `graphwar_lan_vbox` 记的常量一致（那是对同一张表的第二处观测）。
 //!
 //! ## 3. 直接复核
@@ -113,7 +115,7 @@ pub const OFF_ROOMS_HASHER: usize = 0x98;
 /// "socket 还没 bind" 的 fd 值。档位：**观测**（`0x3de0f0 str w8,#-1` / `0x3de384`）。
 pub const FD_NONE: i32 = -1;
 
-/// 结构总长（`0xc0`）。档位：**观测**（6×32 字节整块拷贝，`0x407258`…`0x407284`）。
+/// ELF 结构总长（`0xc0`）。档位：**观测**（6×32 字节整块拷贝，`0x407258`…`0x407284`）。
 pub const STRUCT_SIZE: usize = 0xc0;
 
 /// 模块容器 +0x128 的广播槽再加 +0x78。VBox 和 JoinButton 读同一张表。
@@ -138,7 +140,10 @@ pub struct GraphwarLanBroadcasterV6 {
     pub last_broadcast: Instant,
     pub group: SocketAddr,
     pub rooms: HashMap<SocketAddr, LanGameInfoInt>,
+    #[cfg(windows)]
+    socket: Option<UdpSocket>,
     multicast: Ipv6Addr,
+    #[cfg(not(windows))]
     socket: Option<UdpSocket>,
     pub port: u16,
 }
@@ -286,7 +291,8 @@ impl GraphwarLanBroadcasterV6 {
             .collect()
     }
 
-    pub(crate) fn close(&mut self) {
+    /// PE 0x190e20。释放现有套接字，保留房间表、本地广播内容与时钟。
+    pub fn stop(&mut self) {
         self.socket = None;
     }
 
@@ -316,7 +322,7 @@ impl GraphwarLanBroadcasterV6 {
             Ok((n, from)) => summary.received = usize::from(self.receive(from, &buf[..n], &now)),
             Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
             Err(_) => {
-                self.close();
+                self.stop();
                 summary.socket_closed_on_error = true;
                 return summary;
             }
@@ -400,6 +406,24 @@ mod tests {
     }
 
     #[test]
+    fn stop_releases_only_the_bound_socket() {
+        let mut b = GraphwarLanBroadcasterV6::new(0);
+        let local = b.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let room = info("[::1]:9876");
+        let t = b.last_broadcast;
+        b.room_info = Some(room.clone());
+        assert!(b.ingest(addr(1), room.to_json().as_bytes(), t));
+        for _ in 0..2 {
+            b.stop();
+            assert!(!b.is_live());
+            assert_eq!(b.room_info(), Some(&room));
+            assert_eq!(b.last_broadcast, t);
+            assert_eq!(b.rooms.len(), 1);
+        }
+        assert_eq!(b.bind(local).unwrap(), local);
+    }
+
+    #[test]
     fn entry_ttl_is_ten_seconds() {
         let t0 = Instant::now();
         let mut b = GraphwarLanBroadcasterV6::new(55463);
@@ -453,21 +477,26 @@ mod tests {
         assert_eq!(b.last_broadcast, t0);
     }
 
-    #[cfg(all(target_pointer_width = "64", unix))]
+    #[cfg(all(target_pointer_width = "64", any(unix, windows)))]
     #[test]
-    fn handler_and_room_layout_match_both_elfs() {
+    fn handler_and_room_layout_match_native_image() {
         use std::mem::{offset_of, size_of};
         type Lan = GraphwarLanBroadcasterV6;
         assert_eq!(size_of::<Option<GameInfo>>(), 0x48);
-        assert_eq!(size_of::<Lan>(), STRUCT_SIZE);
-        assert_eq!(size_of::<Option<Lan>>(), STRUCT_SIZE);
+        let (size, multicast, socket, port) = if cfg!(windows) {
+            (0xc8, 0xb0, 0xa8, 0xc0)
+        } else {
+            (STRUCT_SIZE, 0xa8, 0xb8, 0xbc)
+        };
+        assert_eq!(size_of::<Lan>(), size);
+        assert_eq!(size_of::<Option<Lan>>(), size);
         assert_eq!(offset_of!(Lan, room_info), 0);
         assert_eq!(offset_of!(Lan, last_broadcast), 0x48);
         assert_eq!(offset_of!(Lan, group), 0x58);
         assert_eq!(offset_of!(Lan, rooms), OFF_ROOMS);
-        assert_eq!(offset_of!(Lan, multicast), 0xa8);
-        assert_eq!(offset_of!(Lan, socket), 0xb8);
-        assert_eq!(offset_of!(Lan, port), 0xbc);
+        assert_eq!(offset_of!(Lan, multicast), multicast);
+        assert_eq!(offset_of!(Lan, socket), socket);
+        assert_eq!(offset_of!(Lan, port), port);
         assert_eq!(size_of::<(SocketAddr, LanGameInfoInt)>(), BUCKET_STRIDE);
         assert_eq!(offset_of!(LanGameInfoInt, seen_at), 72);
     }

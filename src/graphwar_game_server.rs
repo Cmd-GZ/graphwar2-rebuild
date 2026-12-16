@@ -1,45 +1,15 @@
-//! 把已有零件装配成一个**能跑完整一局的服务端**。
+//! 本机游戏服务端与测试用的单连接对局驱动。
 //!
-//! 装配顺序（每一步都有对应的真实报文依据）：
+//! 〔观测〕客户端通过 [`GraphwarGameServer`] 启动 [`game_server_thread`]，
+//! 取得实际绑定端口，再让本机玩家连接。工作线程装配 [`GameServerData`]，
+//! 按帧推进连接、事件和控制命令。房间信息由 [`RoomInfoUpdate`] 在订阅回调内发布。
+//! Linux `0x44f1f0`、`0x451f5b`、`0x452379` 与 Windows `0x170ae0` 等入口见
+//! `docs/06-verification.md` §51、§130。
 //!
-//! ```text
-//! NewConnectionRequest  -> 状态同步 7 条            (docs/33)
-//! GameStartRequest      -> 生成关卡 + 士兵/位置/生命 + WaitingForFunctions
-//! FunctionUpdateRequest -> 记录该玩家的函数
-//! FunctionFireRequest   -> begin_turn -> fire(8 条) -> tick(到期销毁) -> end_turn
-//!                       -> 某队全灭则 EndingGame    (docs/45)
-//! ```
-//!
-//! ## 回合推进：走轮转，不再由这里的玩家表直接挑人（`docs/117`）
-//!
-//! 2026-11 之前，谁开火是本文件自己算的（`alive[turn % alive.len()]`），
-//! 而 `src/graphwar_turn_manager.rs` 的三态轮转与 `src/graphwar_function_evolutionator.rs` 的按士兵进化**没有调用点**。
-//! 现在每个回合开始都走 [`Match::begin_next_turn`]：
-//!
-//! ```text
-//! ① TurnManager::begin_turn  -> TurnDecision（Some(id) / Some(0) / None）
-//! ② 只为判出的 soldier_id 跑 SoldierEvolver::evolve_soldier（25 s 预算，仅电脑玩家）
-//! ③ broadcast() == Some((p, s)) 才发报文 —— 这就是"Some(0) 仍发 / None 不发"的开关
-//! ④ 进化过 ⇒ 同一条 `begin_next_turn` 里多一条 `FunctionInfo`（AI 说话，`docs/127`）
-//! ```
-//!
-//! ## 电脑玩家的函数由服务端 AI 决定（`docs/127` §5）
-//!
-//! 真游戏里机器人也是一个**客户端**：它算完把函数交上来（`FunctionUpdateRequest`），
-//! 再 `FunctionFireRequest`（原始抓包 `docs/127` §2 的 fd15 帧 36/60 就是机器人这么发的）。
-//! 本仓库里机器人住在服务端，所以这两处都改读 [`Match::ai_function_text`]：
-//!
-//! * `FunctionUpdateRequest` 的回执（提交时的 `FunctionInfo{corrected_function: null}`）；
-//! * `FunctionFireRequest` 的开火函数（修正版的 `FunctionInfo` 由 `Match::fire` 发）。
-//!
-//! 客户端对机器人交上来的文本**不生效**（它是重建版的测试客户端，只会发 `"0.00"`）。
-//!
-//! **玩家出场顺序仍然由调用方给**（`docs/47`：真游戏来自 HashMap 迭代序，不可复现）：
-//! [`Config::player_order`]；留空时用"玩家/士兵的构造顺序"，这是**重建版自有规则**，
-//! 已在 `docs/117` §5 声明，不是复原结论。
-//!
-//! 未实现/简化，均在 `docs/62` 写明：颜色分配、真实玩家加入流程、
-//! 客户端 `TickRequest` 节拍（这里由服务端自己推进）。
+//! [`run`]、[`serve_stream`] 和 [`serve_stream_logged`] 供测试和命令行调用。
+//! 这一支用 [`Config`] 指定出场顺序，允许服务端为电脑玩家选函数并快速推进结算。
+//! 这些便于复现实验的策略只适用于该驱动。原版房间的同步、轮转和电脑玩家行为
+//! 分别追踪连接处理器、回合管理器和客户端的函数进化路径。
 
 use crate::graphwar_function_evolutionator::VarMode;
 use crate::game::{AiConfig, GraphwarGameStateManager, Match, PopScope, TurnStart};
@@ -932,14 +902,15 @@ impl From<&str> for RxTxData {
 
 /// 〔观测〕Linux 0x44f560..0x44f6d1 / Android 0x482cc4。Backend +0x60 的
 /// 128 B 本体。线程、端口结果和房间信息只在这里持有，三个 Option 通道
-/// 在构造时均为空。+0x30 的空容器按字节分配（0x521754..0x521766），
-/// 具体用途未知，Vec<u8> 和反向通道元素的源码拼写均为推断。
+/// 在构造时均为空。Windows 0x170b3d..0x170b61 更新 +0x30 的房名，
+/// Linux 0x521754..0x521766 按字节释放。字段名和反向通道元素类型仍属推断。
 #[repr(C)]
 pub struct GraphwarGameServer {
     pub to_server: Option<mpsc::Sender<RxTxData>>,
     pub from_server: Option<mpsc::Receiver<RxTxData>>,
     pub port_rx: Option<mpsc::Receiver<Result<u16, String>>>,
-    buffer: Vec<u8>,
+    /// 最近一次 set_name 的输入。房间线程处理命令后才可能更新 room_info。
+    pub name: String,
     pub room_info: Arc<Mutex<GameInfo>>,
     pub room_state: Arc<Mutex<bool>>,
     pub thread: Option<std::thread::JoinHandle<()>>,
@@ -963,7 +934,7 @@ impl GraphwarGameServer {
             to_server: None,
             from_server: None,
             port_rx: None,
-            buffer: Vec::new(),
+            name: String::new(),
             room_info: Arc::new(Mutex::new(info)),
             room_state: Arc::new(Mutex::new(false)),
             thread: None,
@@ -1013,7 +984,42 @@ impl GraphwarGameServer {
         self.thread = Some(handle);
     }
 
-    /// 0x44f1f0 / 0x48297c。原样传递关卡键，包括前缀、空串和非 ASCII 字符。
+    /// Windows 0x170ae0。先保留整个字符串，即使发送端为空或接收端已经关闭。
+    pub fn set_name(&mut self, name: &str) {
+        self.name = name.to_owned();
+        if let Some(tx) = &self.to_server {
+            let _ = tx.send(RxTxData(format!("{SERVER_NAME_PREFIX}{name}")));
+        }
+    }
+
+    /// Windows 0x16f690。模式和默认名称由工作线程收到命令后重置。
+    pub fn reset_modes(&self) {
+        if let Some(tx) = &self.to_server {
+            let _ = tx.send(SERVER_RESET_MODES_CMD.into());
+        }
+    }
+
+    /// Windows 0x16fd90。只读更新标志。
+    pub fn is_game_info_updated(&self) -> bool {
+        *self.room_state.lock().expect("room update mutex poisoned")
+    }
+
+    /// Windows 0x16f7f0。0x16f846 第三个 ABI 实参为零时消费更新。
+    /// 读取期间持有两把锁，复制后依次释放标志和房间信息。
+    pub fn get_game_info(&self, keep_updated: bool) -> GameInfo {
+        let mut updated = self.room_state.lock().expect("room update mutex poisoned");
+        if !keep_updated {
+            *updated = false;
+        }
+        let info = self.room_info.lock().expect("GameInfo mutex poisoned");
+        let result = info.clone();
+        drop(updated); // 0x16f8f6
+        drop(info); // 0x16f918
+        result
+    }
+
+    /// 0x44f1f0 / 0x48297c / PE 0x16f730。原样传递关卡键，保留空串和前缀。
+    /// 返回值只给复原宿主报告发送状态，未见原版使用发送结果。
     pub fn setup_level(&self, name: &str) -> bool {
         self.to_server.as_ref().is_some_and(|tx| tx.send(name.into()).is_ok())
     }
@@ -1377,7 +1383,10 @@ impl RoomInfoUpdate {
             )
         };
 
-        *self.state.lock().expect("room update mutex poisoned") = true;
+        // Linux 0x44eb52..0x44ed0d。与 get_game_info 以相同顺序加锁。
+        // 写完房间快照再释放标志，防止读者消费更新却拿到旧房间。
+        let mut updated = self.state.lock().expect("room update mutex poisoned");
+        *updated = true;
 
         // `IpAddr::from_str("::1")` + 端口 ⇒ `[::1]:<port>`。
         let ip = IpAddr::from_str(ROOM_INFO_LOCAL_ADDR).expect("\"::1\" 是合法 IpAddr");
@@ -1393,6 +1402,8 @@ impl RoomInfoUpdate {
         info.turn_mode = turn_mode;
         info.time_mode = time_mode;
         info.locked = locked;
+        drop(info); // 0x44ece9
+        drop(updated); // 0x44ed0d
     }
 }
 
@@ -1718,7 +1729,7 @@ fn handle_server_control_command<L: ServerListener>(
     } else if cmd.starts_with(SERVER_LEVEL_PREFIX) {
         // 0x452379..0x452419。首个占用桶的连接，0x499afe 还要求该连接已有玩家。
         let connections = data.module::<GraphwarServerConnectionHandler<L>>();
-        let Some(&owner) = connections.borrow().connections.keys().next() else {
+        let Some(owner) = connections.borrow().get_client_id() else {
             return;
         };
         if GraphwarLevelManager::setup_level(

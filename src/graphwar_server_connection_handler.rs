@@ -283,6 +283,12 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
         }
     }
 
+    /// PE 0x19f6b0，Linux 0x4523a5..0x4523f8 内联到关卡命令。
+    /// 按哈希表迭代顺序取首个占用桶的键。连接表为空时返回 None。
+    pub fn get_client_id(&self) -> Option<u32> {
+        self.connections.keys().next().copied()
+    }
+
     fn ban_list(&self) -> Rc<RefCell<GraphwarBanList>> {
         GraphwarModuleContainer::get_module_wk(&self.modules).expect("GraphwarBanList")
     }
