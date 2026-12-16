@@ -1338,7 +1338,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x457600	graphwar_lan_broadcaster_v6.rs::GraphwarLanBroadcasterV6::start	0x190	0x182	src/graphwar_lan_broadcaster_v6.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x457790	graphwar_lan_broadcaster_v6.rs::GraphwarLanBroadcasterV6::process	0x8a0	0x89e	src/graphwar_lan_broadcaster_v6.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x458030	graphwar_server_broker_handler.rs::GraphwarServerBrokerHandler::get_game_info	0x1a0	0x199	src/graphwar_server_broker_handler.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x458030..0x4581c9，Android 0x489b98 GraphwarServerBrokerHandler::get_game_info，计于 0x458030，执行见 tools/room_lookup_oracle.py
-0x4581d0		0x410	0x408	—	—	real-missing	str-game	L3-str	1	0	引用**强**游戏侧串（res:// / 类名 / 场景文件）：https://graphwar.com/graphwar_II_ip.txtFailed to get global serv
+0x4581d0	graphwar_server_broker_handler.rs::GraphwarServerBrokerHandler::resolve_broker_address	0x410	0x408	src/graphwar_server_broker_handler.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x4581d0..0x4585d8，唯一调用点 0x437cff（start 线程闭包 0x437ce0，Android 0x48e130 内联），执行见 tools/broker_address_oracle.py
 0x4585e0	graphwar_server_broker_handler.rs::GraphwarServerBrokerHandler::new	0xf0	0xeb	src/graphwar_server_broker_handler.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x4585e0..0x4586cb，Android 0x489d64 GraphwarServerBrokerHandler::new，计于 0x4585e0，执行见 tools/broker_lifetime_oracle.py
 0x4586d0	graphwar_server_broker_handler.rs::GraphwarServerBrokerHandler::stop	0x120	0x11b	src/graphwar_server_broker_handler.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4587f0	graphwar_server_broker_handler.rs::GraphwarServerBrokerHandler::start	0xe0	0xd1	src/graphwar_server_broker_handler.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x4587f0..0x4588c1，Android 0x489fa8 GraphwarServerBrokerHandler::start，计于 0x4587f0，执行见 tools/broker_lifetime_oracle.py
@@ -1499,7 +1499,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4625b0		0x210	0x206	—	—	real-missing	prop:game	L4-prop	9	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x4627c0	graphwar_turn_manager.rs::GraphwarTurnData::get_current_turn_players	0x110	0x10c	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4628d0	graphwar_turn_manager.rs::GraphwarTurnData::get_current_turn_soldiers	0x280	0x274	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x462b50		0xc0	0xb7	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x462b50	graphwar_turn_manager.rs::GraphwarTurnManager::is_on_turn	0xc0	0xb7	src/graphwar_turn_manager.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x462b50..0x462c07，Android 0x499fe4 GraphwarTurnManager::is_on_turn，计于 0x462b50，执行见 tools/turn_manager_oracle.py
 0x462c10	graphwar_turn_manager.rs::GraphwarTurnManager::get_turn_mode	0x110	0x104	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	4	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x462d20	graphwar_turn_manager.rs::GraphwarTurnManager::set_turn_mode	0x1a0	0x19e	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	6	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x462ec0	graphwar_turn_manager.rs::GraphwarTurnManager::get_end_of_turn_tick	0x120	0x111	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -2016,7 +2016,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4b27a0	EntityDrawer::ready [virtual]	0xc0	0xb6	src/entity_drawer.rs	entry	na:gdext-glue	classdb:virtual	L6-classdb	0	1	观测 FDE 0x4b27a0..0x4b2856，EntityDrawer::ready [virtual]，派发 0x4218e0。见 tools/classdb_sites.py
 0x4b2860		0x30	0x2b	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4b2890	entity_drawer.rs::EntityDrawer::draw	0x1760	0x175b	src/entity_drawer.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4b3ff0		0x140	0x136	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4b3ff0	entity_drawer.rs::EntityDrawer::init	0x140	0x136	src/entity_drawer.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x4b3ff0..0x4b4126，Android 0x4ba8e4 EntityDrawer::init，计于 0x4b3ff0，执行见 tools/resource_oracle.py
 0x4b4130	entity_drawer.rs::EntityDrawer::ready	0x860	0x85f	src/entity_drawer.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4b4990	entity_drawer::EntityDrawer::ready::{{closure}}	0x1d0	0x1cc	src/entity_drawer.rs	callback	na:other	closure-in-fn	L6-drawer	0	6	观测 见 fixtures/drawer_callbacks.tsv，0x4b4130 pos_info_event 引用 0x95e318，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990；0x4b4130 life_info_event 引用 0x95e340，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990；0x4b4130 entity_removed_event 引用 0x95e368，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990；0x4b4130 skin_graphics_info_event 引用 0x95e390，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990；0x4b4130 face_graphics_info_event 引用 0x95e3b8，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990；0x4b4130 hat_graphics_info_event 引用 0x95e3e0，+24 消费入口 0x4d8b00，+32 闭包体 0x4b4990
 0x4b4b60	entity_drawer.rs::EntityDrawer::process	0x1050	0x1050	src/entity_drawer.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -2061,7 +2061,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4bda50	graphwar_long_press_animation.rs::_::__init::__inner_init	0x1b0	0x1aa	src/graphwar_long_press_animation.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4bdc00	EntityDrawer::on_resized [ptrcall]	0xc0	0xb6	src/entity_drawer.rs	entry	na:gdext-glue	classdb:ptrcall	L6-classdb	0	0	观测 FDE 0x4bdc00..0x4bdcb6，EntityDrawer::on_resized [ptrcall]，派发 0x4256f0，由 0x4d9830 注册。见 tools/classdb_sites.py
 0x4bdcc0	EntityDrawer::on_resized [varcall]	0xf0	0xf0	src/entity_drawer.rs	entry	na:gdext-glue	classdb:varcall	L6-classdb	0	0	观测 FDE 0x4bdcc0..0x4bddb0，EntityDrawer::on_resized [varcall]，派发 0x42c360，由 0x4d9830 注册。见 tools/classdb_sites.py
-0x4bddb0		0x120	0x11b	—	—	na:gdext-glue	str-godot	L3-str	3	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem）⇒ gdext 侧产物
+0x4bddb0	graphwar_plane.rs::GraphwarPlane::on_resized	0x120	0x11b	src/graphwar_plane.rs	entry	implemented	entry:no-loc	L6-entry	3	0	观测 FDE 0x4bddb0..0x4bdecb，Android 0x4c3308 GraphwarPlane::on_resized，计于 0x4bddb0，执行见 tools/plane_state_oracle.py
 0x4bded0	graphwar_plane.rs::GraphwarPlane::clear_state	0x3a0	0x3a0	src/graphwar_plane.rs	entry	implemented	entry:no-loc	L6-entry	3	0	观测 FDE 0x4bded0..0x4be270，Android 0x4c3408 GraphwarPlane::clear_state，计于 0x4bded0，执行见 tools/plane_state_oracle.py
 0x4be270	graphwar_plane.rs::GraphwarPlane::update_entities	0x170	0x161	src/graphwar_plane.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x4be270..0x4be3d1，Android 0x4c378c GraphwarPlane::update_entities，计于 0x4be270，执行见 tools/plane_state_oracle.py
 0x4be3e0	graphwar_plane.rs::GraphwarPlane::obstacle_partial_update_event	0x150	0x142	src/graphwar_plane.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -2097,7 +2097,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4c2ef0	graphwar_setup_control.rs::GraphwarSetupControl::update_soldiers	0x15c0	0x15b3	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	4	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4c44b0	graphwar_setup_control.rs::GraphwarSetupControl::on_chat_submitted	0x3a0	0x391	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4c4850	graphwar_setup_control.rs::GraphwarSetupControl::force_title_update	0x350	0x34b	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4c4ba0		0x80	0x7d	—	—	na:gdext-glue	str-godot	L3-str	2	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem）⇒ gdext 侧产物
+0x4c4ba0	graphwar_setup_control.rs::GraphwarSetupControl::on_visibility_change	0x80	0x7d	src/graphwar_setup_control.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x4c4ba0..0x4c4c1d，Android 0x4c91e4 GraphwarSetupControl::on_visibility_change，计于 0x4c4ba0，执行见 tools/setup_chat_oracle.py
 0x4c4c20	graphwar_setup_control.rs::GraphwarSetupControl::connect_entry_buttons	0xf30	0xf23	src/graphwar_setup_control.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4c5b50	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0xb0	0xa9	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4c5c00	graphwar_setup_control::GraphwarSetupControl::connect_entry_buttons::{{closure}}	0xb0	0xa9	src/graphwar_game_client.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -2343,13 +2343,13 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4ea080	graphwar_function_input.rs::_::__init::__inner_init	0x250	0x245	src/graphwar_function_input.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4ea2d0	graphwar_function_input.rs::_::__init::__inner_init	0x1b0	0x1a8	src/graphwar_function_input.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
 0x4ea480	graphwar_function_input.rs::_::__init::__inner_init	0x210	0x20f	src/graphwar_function_input.rs	hard	na:gdext-glue	F3	L1-ledger	0	1	F3，na_ledger_full.tsv 核准 na:gdext-glue
-0x4ea690		0x4c	0xc2d	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ea6dc		0x1c4	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ea8a0		0x11c	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4ea9bc		0x124	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4eaae0		0x52	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4eab32		0x174	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4eaca6		0x61a	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4ea690	effect_drawer.rs::EffectData::new	0x4c	0xc2d	src/effect_drawer.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x4ea690..0x4eb2bd，Android 0x44486c EffectData::new，计于 0x4ea690，执行见 tests/effect_drawer.rs
+0x4ea6dc		0x1c4	—	src/effect_drawer.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ea690..0x4eb2bd，Android 0x44486c EffectData::new，计于 0x4ea690，执行见 tests/effect_drawer.rs
+0x4ea8a0		0x11c	—	src/effect_drawer.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ea690..0x4eb2bd，Android 0x44486c EffectData::new，计于 0x4ea690，执行见 tests/effect_drawer.rs
+0x4ea9bc		0x124	—	src/effect_drawer.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ea690..0x4eb2bd，Android 0x44486c EffectData::new，计于 0x4ea690，执行见 tests/effect_drawer.rs
+0x4eaae0		0x52	—	src/effect_drawer.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ea690..0x4eb2bd，Android 0x44486c EffectData::new，计于 0x4ea690，执行见 tests/effect_drawer.rs
+0x4eab32		0x174	—	src/effect_drawer.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ea690..0x4eb2bd，Android 0x44486c EffectData::new，计于 0x4ea690，执行见 tests/effect_drawer.rs
+0x4eaca6		0x61a	—	src/effect_drawer.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4ea690..0x4eb2bd，Android 0x44486c EffectData::new，计于 0x4ea690，执行见 tests/effect_drawer.rs
 0x4eb2c0		0x190	0x184	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4eb450	effect_drawer.rs::EffectDrawer::step_effect	0xde	0x3db	src/effect_drawer.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x4eb450..0x4eb82b，Android 0x444d2c EffectDrawer::step_effect，计于 0x4eb450，执行见 tools/effect_drawer_oracle.py
 0x4eb52e		0x2b	—	src/effect_drawer.rs	split	na:other	dup:ghidra-split	L6-fde	0	0	观测 FDE 0x4eb450..0x4eb82b，Android 0x444d2c EffectDrawer::step_effect，计于 0x4eb450，执行见 tools/effect_drawer_oracle.py

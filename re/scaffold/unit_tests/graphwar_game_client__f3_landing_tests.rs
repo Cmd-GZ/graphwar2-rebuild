@@ -1,0 +1,292 @@
+    use super::*;
+
+    #[test]
+    fn setup_requests_use_the_shared_queue_and_preserve_player_bits() {
+        use GraphwarEvent::*;
+        let mut client = after_initial_state();
+        let player_id = 0xfedcba98;
+        client.request_change_team(player_id);
+        client.request_remove_player(player_id);
+        client.request_add_soldier(player_id);
+        client.request_remove_soldier(player_id);
+        client.request_axis_mode_change();
+        client.request_function_mode_change();
+        client.request_turn_mode_change();
+        client.request_time_mode_change();
+        let mut queue = client.event_queue.borrow_mut();
+        for (index, event) in [
+            ChangeTeamRequest(ge::ChangeTeamRequestEvent { player_id }),
+            RemovePlayerRequest(ge::RemovePlayerRequestEvent { player_id }),
+            AddSoldierRequest(ge::AddSoldierRequestEvent { player_id }),
+            RemoveSoldierRequest(ge::RemoveSoldierRequestEvent { player_id }),
+            AxisModeChangeRequest(ge::AxisModeChangeRequestEvent {}),
+            FunctionModeChangeRequest(ge::FunctionModeChangeRequestEvent {}),
+            TurnModeChangeRequest(ge::TurnModeChangeRequestEvent {}),
+            TimeModeChangeRequest(ge::TimeModeChangeRequestEvent {}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(
+                event.wire_tag(),
+                REQUEST_CONSTRUCTORS[index].kind.event().wire_tag()
+            );
+            assert_eq!(queue.get_event(), Some(event));
+        }
+        assert!(queue.is_empty());
+    }
+
+    // -- 12.2 两条 get_module 单态化 -----------------------------------------
+
+    #[test]
+    fn client_get_returns_the_registered_module_and_releases_its_borrow() {
+        let client = after_initial_state();
+        let recorder = Rc::new(RefCell::new(GraphwarGameRecorder::detached()));
+        client.modules.borrow_mut().add_module(recorder.clone());
+        let clock = client.modules.borrow().get_module::<GraphwarTickHandler>().unwrap();
+        let counts = (Rc::strong_count(&recorder), Rc::strong_count(&clock));
+        {
+            let _guard = client.modules.borrow();
+            let time = client.get_module::<GraphwarTickHandler>();
+            let saved = client.get_module::<GraphwarGameRecorder>();
+            assert!(Rc::ptr_eq(&saved, &recorder) && Rc::ptr_eq(&time, &clock));
+            assert_eq!(Rc::strong_count(&saved), counts.0 + 1);
+            assert_eq!(Rc::strong_count(&time), counts.1 + 1);
+            drop(_guard);
+            assert!(client.modules.try_borrow_mut().is_ok());
+        }
+        assert_eq!(counts, (Rc::strong_count(&recorder), Rc::strong_count(&clock)));
+    }
+
+    #[test]
+    #[should_panic(expected = "None")]
+    fn missing_module_panics_like_the_original_unwrap() {
+        after_initial_state().get_module::<GraphwarGameRecorder>();
+    }
+
+    #[test]
+    fn bot_request_uses_the_connection_handler_even_when_local_ids_disagree() {
+        let mut client = after_initial_state();
+        let handler = client.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
+        let local = client.get_module::<GraphwarLocalPlayerManager>();
+        for line in include_str!("../../fixtures/add_bot_requests.jsonl").lines() {
+            let row: serde_json::Value = serde_json::from_str(line).unwrap();
+            let level = row["level"].as_u64().unwrap() as u32;
+            if let Some(index) = row["index"].as_u64() {
+                assert_eq!(add_bot_value(&format!("add_bot_{index}")), Some(level));
+            }
+            handler.borrow_mut().connection_id = row["connected"].as_bool().unwrap()
+                .then_some(row["connection_id"].as_u64().unwrap() as u32);
+            local.borrow_mut().connection_id = row["local"].as_bool().unwrap()
+                .then_some(row["local_id"].as_u64().unwrap() as u32);
+            client
+                .event_queue
+                .borrow_mut()
+                .add_event(GraphwarEvent::GameStartRequest(
+                    ge::GameStartRequestEvent {},
+                ));
+            assert_eq!(client.request_add_bot(level), !row["record"].is_null());
+            let mut queue = client.event_queue.borrow_mut();
+            assert_eq!(
+                queue.get_event(),
+                Some(GraphwarEvent::GameStartRequest(
+                    ge::GameStartRequestEvent {}
+                ))
+            );
+            if !row["record"].is_null() {
+                let event = queue.get_event().unwrap();
+                let GraphwarEvent::NewBotRequest(ge::NewBotRequestEvent {
+                    connection_id,
+                    level,
+                }) = event
+                else {
+                    panic!("unexpected request: {event:?}");
+                };
+                let mut record = (EVENT_TAG_BASE | u64::from(event.wire_tag())).to_le_bytes().to_vec();
+                record.extend(connection_id.to_le_bytes());
+                record.extend(level.to_le_bytes());
+                let hex: String = record.iter().map(|v| format!("{v:02x}")).collect();
+                assert_eq!(hex, row["record"]);
+                let wire = event.serialize().unwrap();
+                assert_eq!(wire, row["wire"].as_str().unwrap().as_bytes());
+            }
+            assert!(queue.is_empty());
+        }
+    }
+
+    fn after_initial_state() -> GraphwarGameClient {
+        let client = GraphwarGameClient::new(None, None);
+        let initial = client.event_queue.borrow_mut().get_event().unwrap();
+        assert_eq!(initial.wire_tag(), 30);
+        assert!(client.event_queue.borrow().is_empty());
+        client
+    }
+
+    // -- 12.3 request_game_name_change --------------------------------------
+
+    /// tag 22 + 载荷是那个串本身（`0x51763e` 的立即数 / `0x517621` 的 memcpy）。
+    #[test]
+    fn game_name_request_carries_the_name_and_tag_22() {
+        let mut client = after_initial_state();
+        client.request_game_name_change("US Room 1");
+        let item = client.event_queue.borrow_mut().get_event().unwrap();
+        assert_eq!(item.wire_tag(), 22);
+        assert_eq!(item, GraphwarEvent::GameNameRequest(ge::GameNameRequestEvent {
+            game_name: "US Room 1".to_owned(),
+        }));
+        assert!(client.event_queue.borrow().is_empty());
+    }
+
+    #[test]
+    fn lock_request_negates_the_flag_and_uses_tag_68() {
+        use crate::graphwar_game_state_manager::GraphwarGameStateManager;
+        let mut client = after_initial_state();
+        let state = client.modules.borrow().get_module::<GraphwarGameStateManager>().unwrap();
+        for flag in [false, true] {
+            state.borrow_mut().lock = flag;
+            client.request_lock_change();
+            let item = client.event_queue.borrow_mut().get_event().unwrap();
+            assert_eq!(item.wire_tag(), 68);
+            assert_eq!(item, GraphwarEvent::LockRequest(ge::LockRequestEvent { lock: !flag }));
+            assert_eq!(state.borrow().lock, flag);
+        }
+        assert!(client.event_queue.borrow().is_empty());
+    }
+
+    #[test]
+    fn chat_message_sends_one_event_with_local_entity_id() {
+        let mut client = after_initial_state();
+        let handler = client.modules.borrow()
+            .get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>().unwrap();
+        handler.borrow_mut().connection_id = Some(232);
+        assert!(client.send_chat_message("hi".into()));
+        let item = client.event_queue.borrow_mut().get_event().unwrap();
+        assert_eq!(item.wire_tag(), 70);
+        assert_eq!(item, GraphwarEvent::ChatMessageRequest(ge::ChatMessageRequestEvent {
+            entity_id: 232,
+            message: "hi".into(),
+        }));
+        assert!(client.event_queue.borrow().is_empty());
+    }
+
+    #[test]
+    fn chat_message_sends_nothing_when_not_connected() {
+        let mut client = after_initial_state();
+        assert!(!client.send_chat_message("hi".into()));
+        assert!(client.event_queue.borrow().is_empty());
+    }
+
+    // -- 12.6 update_function / fire_function -------------------------------
+
+    #[test]
+    fn input_with_no_turn_does_not_queue_even_if_player_list_is_nonempty() {
+        let mut client = after_initial_state();
+        let local = client.modules.borrow().get_module::<GraphwarLocalPlayerManager>().unwrap();
+        local.borrow_mut().player_ids.push(3);
+        assert!(!client.update_function("x"));
+        assert!(!client.fire_function("x"));
+        assert!(client.event_queue.borrow().is_empty());
+    }
+
+    // -- 12.7 wait_for_players ---------------------------------------------
+
+    #[test]
+    fn wait_for_players_releases_borrows_and_honours_host_abort() {
+        use std::net::TcpStream;
+        use crate::graphwar_player_manager::GraphwarPlayerManager;
+        let mut core = GraphwarGameClient::new(None, None);
+        let handler = core.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
+        let players = core.get_module::<GraphwarPlayerManager>();
+        let entry_count = Rc::strong_count(&handler);
+        let mut slept = 0;
+        assert!(!core.wait_for_players::<TcpStream>(|_| {
+            assert!(handler.try_borrow_mut().is_ok());
+            assert!(players.try_borrow_mut().is_ok());
+            assert_eq!(Rc::strong_count(&handler), entry_count + 1);
+            false
+        }, |_| slept += 1));
+        assert_eq!(slept, 0);
+        assert_eq!(Rc::strong_count(&handler), entry_count);
+    }
+
+    #[test]
+    fn wait_for_players_gets_the_current_connection_every_round() {
+        use std::net::TcpStream;
+        use crate::graphwar_player_manager::GraphwarPlayerManager;
+        let mut first = GraphwarGameClient::new(None, None);
+        let second = GraphwarGameClient::new(None, None);
+        let old = first.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
+        let new = second.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
+        new.borrow_mut().connection_id = Some(7);
+        first.get_module::<GraphwarPlayerManager>().borrow_mut().players.insert(1, 7);
+        let mut slept = 0;
+        assert!(first.wait_for_players::<TcpStream>(|core| {
+            assert_eq!(Rc::strong_count(&old), 3);
+            core.modules.borrow_mut().add_module(new.clone());
+            true
+        }, |duration| {
+            assert_eq!(duration, std::time::Duration::from_millis(1));
+            assert_eq!(Rc::strong_count(&old), 2);
+            slept += 1;
+            assert_eq!(slept, 1);
+        }));
+        assert_eq!(Rc::strong_count(&old), 1);
+        assert_eq!(slept, 1);
+    }
+
+    #[test]
+    fn backend_keys_match_legacy_command_entry() {
+        for (name, expected) in [
+            ("start_game", CommandAction::Queue(Event::GameStartRequest)),
+            ("fire", CommandAction::FireRequest),
+            ("", CommandAction::Ignored),
+            ("Fire", CommandAction::Ignored),
+            ("fire ", CommandAction::Ignored),
+            ("Start_game", CommandAction::Ignored),
+            ("start_game_", CommandAction::Ignored),
+        ] {
+            assert_eq!(GraphwarBackend::classify_button(name), expected);
+            assert_eq!(on_command(name), expected);
+        }
+    }
+
+    // -- 12.9 回放时钟 ------------------------------------------------------
+
+    /// 哨兵/取反：新建的 handler `frozen_now == None` ⇒ `is_paused` 假
+    /// （`0x3d7685 cmp …0x3b9aca00` 的 `setne`）。
+    #[test]
+    fn is_paused_is_exactly_frozen_now_is_some() {
+        let mut h = GraphwarTickHandler::default();
+        assert!(!h.is_paused());
+        h.set_elapsed_time(std::time::Duration::new(1_000, 5));
+        assert!(h.is_paused());
+        h.clear_now();
+        assert!(!h.is_paused());
+    }
+
+    /// 第一次 `toggle_pause` = **冻结**到 now，base 不动；
+    /// 第二次 = **解冻**，base 前进"暂停了多久"（`0x3d6100` → `0x3d6110`）。
+    #[test]
+    fn toggle_pause_freezes_then_shifts_the_base_by_the_pause_duration() {
+        let mut h = GraphwarTickHandler::default();
+        let start = h.base;
+        let freeze = start + std::time::Duration::new(900, 250);
+        h.toggle_pause_at(freeze);
+        assert!(h.is_paused(), "切换后是暂停");
+        assert_eq!(h.frozen_now, Some(freeze));
+        assert_eq!(h.base, start, "冻结不动 base");
+        let resume = start + std::time::Duration::new(903, 1_000);
+        h.toggle_pause_at(resume);
+        assert!(!h.is_paused(), "切换后是播放");
+        assert_eq!(h.frozen_now, None, "解冻写回的是 1e9 哨兵");
+        assert_eq!(h.base, start + std::time::Duration::new(3, 750), "base 前进暂停时长");
+    }
+
+    /// 纳秒进位的边界（`0x90cdd0` / `0x90c180` 这两跳的算术）。
+    #[test]
+    fn nanosecond_helpers_carry_properly() {
+        assert_eq!(nanos_between((2, 0), (1, 0)), 1_000_000_000);
+        assert_eq!(nanos_between((1, 5), (1, 9)), 0, "反序夹成 0");
+        assert_eq!(add_nanos((1, 999_999_999), 1), (2, 0));
+        assert_eq!(add_nanos((0, 0), 1_500_000_000), (1, 500_000_000));
+    }

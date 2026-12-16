@@ -1,9 +1,5 @@
-//! 服务端第 3 槽。Linux `0x4500c0` 依次安装 20 个管理器，`0x5229d0` 为本类型
-//! 分配 152 B（计数及借用位 24 B + 数据 128 B）。`0x450810..0x450f29` 登记 43 项。
-//! 连接表保存完整 SocketAddr 和流，第二张表只在收到消息后写入 tick。
-//! 〔观测〕`tools/server_connection_oracle.py` 从线程入口运行到端口通知前，
-//! 继续执行队列、原版帧读写和回调。地址为 Linux ELF vaddr。
-//! 〔观测〕Mac 两架构给出 ConnectionInfo 类型名。其字段拼写未知，测试传输与对拍辅助见 _scaffold。
+//! Server-side TCP connection manager handling client accept, event framing, broadcasts,
+//! IP bans, and idle timeouts.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -24,92 +20,14 @@ use crate::weak_caller::WeakCaller;
 
 pub use crate::_scaffold::offline_handshake::{RoomState, on_new_connection, to_wire};
 
-/// 原版模块名（arm64 `.symtab` 里的 `graphwarrust::graphwar_server_connection_handler`）。
-pub const MODULE: &str = "graphwar_server_connection_handler";
+#[cfg(not(feature = "player-build"))]
+#[doc(hidden)]
+pub use crate::_scaffold::re_meta::graphwar_server_connection_handler::*;
 
-/// `panic::Location` 里逐字节出现的源文件名 —— 与 `MODULE` 同名，就是 §1 那六条的证据侧。
-pub const SOURCE_FILE: &str = "src/graphwar_server_connection_handler.rs";
-
-/// 与真二进制对照的锚定强度（判据同 `fixtures/name_to_addr.tsv`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Link {
-    /// 双向唯一 `(file,line,col)` 锚。
-    Unique,
-    /// 无直接一对一锚，但按「一个名字只对应一个地址」消去后只剩一个候选。
-    DeducedByElimination,
-    /// 该函数不引用任何 `Location`，名字无法落地（纯胶水/纯内联）。
-    NoAnchor,
-}
-
-/// 一个已归属的函数（**证据行**，不是行为实现）。
+/// Ordered list of 43 events subscribed by [`GraphwarServerConnectionHandler`].
 ///
-/// arm64 一列取自 Android 2.0.60 的 .symtab，地址均为 ELF vaddr。
-#[derive(Debug, Clone, Copy)]
-pub struct Func {
-    pub name: &'static str,
-    /// x86 steam 2026-08-28 构建的 ELF vaddr（RVA）。
-    pub x86: u64,
-    pub arm64: u64,
-    /// `fixtures/name_to_addr_v2.tsv` 记的第一个 `(line, col)` 锚。
-    pub loc_first: (u32, u32),
-    /// `fixtures/boundary_audit.tsv` 里该函数落在本文件的锚点行数。
-    pub loc_lines: u32,
-    pub link: Link,
-}
-
-/// 有 Linux panic::Location 锚的六个入口。构造还包括 0x5229d0 和调用侧的订阅登记。
-pub const FUNCTIONS: &[Func] = &[
-    Func {
-        name: "GraphwarServerConnectionHandler::forward_event",
-        x86: 0x45_a560,
-        arm64: 0x48_badc,
-        loc_first: (350, 38),
-        loc_lines: 1,
-        link: Link::Unique,
-    },
-    Func {
-        name: "GraphwarServerConnectionHandler::handle_clear_bans_request_event",
-        x86: 0x45_a6b0,
-        arm64: 0x48_bc28,
-        loc_first: (247, 97),
-        loc_lines: 2,
-        link: Link::Unique,
-    },
-    Func {
-        name: "GraphwarServerConnectionHandler::handle_connection_removed_event",
-        x86: 0x45_a7b0,
-        arm64: 0x48_bd30,
-        loc_first: (224, 97),
-        loc_lines: 3,
-        link: Link::Unique,
-    },
-    Func {
-        name: "GraphwarServerConnectionHandler::forward_connection_specific_event",
-        x86: 0x45_aab0,
-        arm64: 0x48_c02c,
-        loc_first: (326, 18),
-        loc_lines: 2,
-        link: Link::Unique,
-    },
-    Func {
-        name: "GraphwarServerConnectionHandler::handle_ban_connection_request_event",
-        x86: 0x45_ad30,
-        arm64: 0x48_c32c,
-        loc_first: (233, 105),
-        loc_lines: 4,
-        link: Link::Unique,
-    },
-    Func {
-        name: "GraphwarServerConnectionHandler::tick",
-        x86: 0x45_b020,
-        arm64: 0x48_c644,
-        loc_first: (206, 42),
-        loc_lines: 8,
-        link: Link::Unique,
-    },
-];
-
-/// 登记顺序来自 0x450810..0x450f29。第 7 项起共用 0x45ac90。
+/// The first six use dedicated handlers or connection-targeted routing; the remaining 37 share
+/// [`GraphwarServerConnectionHandler::forward_event`].
 pub const SUBSCRIPTIONS: [Event; 43] = [
     Event::TickEvent,
     Event::ConnectionRemoved,
@@ -156,10 +74,10 @@ pub const SUBSCRIPTIONS: [Event; 43] = [
     Event::ChatMessage,
 ];
 
-/// 0x45b5b0。与时钟模块 +64 的 u32 tick 使用相同单位。
+/// Maximum number of server ticks allowed without receiving a frame before disconnecting a client.
 pub const CONNECTION_TIMEOUT: u32 = 600;
 
-/// 保持实际传输为标准库类型。集成测试可在相同读写循环下注入分段字节流。
+/// Listener abstraction defaulting to [`TcpListener`] and supporting deterministic test streams.
 pub trait ServerListener: 'static {
     type Stream: ServerStream;
 
@@ -168,6 +86,7 @@ pub trait ServerListener: 'static {
     fn accept(&self) -> io::Result<(Self::Stream, SocketAddr)>;
 }
 
+/// Stream abstraction supporting non-blocking peek reads, framed event writes, and shutdown.
 pub trait ServerStream: PeekRead + Write {
     fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()>;
     fn shutdown(&self, how: Shutdown) -> io::Result<()>;
@@ -199,21 +118,20 @@ impl ServerStream for TcpStream {
     }
 }
 
-/// Mac HashMap<u32, graphwar_server_connection_handler::ConnectionInfo>。
-/// Linux 0x45b1a9..0x45b1e6 将完整 SocketAddr 和流一起传给 insert。
+/// Peer address and active stream stored per connected client ID.
 #[repr(C)]
 pub struct ConnectionInfo<S = TcpStream> {
     pub address: SocketAddr,
     pub stream: S,
 }
 
-/// Linux 0x5229d0。下列偏移从 RefCell 数据区算，RcInner 地址再加 24。
+/// Server module managing active client connections, inbound/outbound event streams, and timeouts.
 #[repr(C)]
 pub struct GraphwarServerConnectionHandler<L: ServerListener = TcpListener> {
     pub weak_self: Weak<RefCell<Self>>,
-    /// +8，0x45a5ee 每桶 40 B，键在 +0，流在 +36。
+    /// Active client streams keyed by connection ID.
     pub connections: HashMap<u32, ConnectionInfo<L::Stream>>,
-    /// +56，0x45b48f 收到完整帧后写键值各 4 B。
+    /// Tick timestamp of the most recently received complete frame per connection ID.
     pub last_received: HashMap<u32, u32>,
     pub event_queue: Rc<RefCell<GraphwarEventQueue>>,
     pub modules: Weak<RefCell<GraphwarModuleContainer>>,
@@ -223,7 +141,7 @@ pub struct GraphwarServerConnectionHandler<L: ServerListener = TcpListener> {
 }
 
 impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
-    /// 0x450727..0x4507f2 读监听端口，创建循环弱引用，再设置非阻塞。
+    /// Creates the connection handler, configures the listener as non-blocking, and subscribes to server events.
     pub fn new(
         handler: &mut GraphwarEventHandler,
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
@@ -254,16 +172,13 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
         manager
     }
 
-    /// Android 0x48c210..0x48c32c 有六个订阅闭包入口，Linux 六个虚表调用点
-    /// 为 0x45ac70、0x45ac90、0x45acb0、0x45acd0、0x45acf0、0x45ad10。
+    /// Registers all 43 event subscriptions through `WeakCaller` closures.
     fn subscribe_to_events_event_handler(&self, handler: &mut GraphwarEventHandler) {
         let tick = self.weak_self.clone();
         handler.subscribe_to_event(
             dispatch_name(SUBSCRIPTIONS[0]).unwrap(),
             Box::new(move |_| WeakCaller::call_0(tick.clone(), Self::tick)),
         );
-        // 0x956f50..0x957018。每张表只捕获自身 Weak，方法地址写在闭包体内。
-        // 两个定向转发槽同码，最后一张表供余下 37 条注册共用。
         macro_rules! subscribe {
             ($tag:expr, $method:ident) => {{
                 let caller = self.weak_self.clone();
@@ -283,8 +198,7 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
         }
     }
 
-    /// PE 0x19f6b0，Linux 0x4523a5..0x4523f8 内联到关卡命令。
-    /// 按哈希表迭代顺序取首个占用桶的键。连接表为空时返回 None。
+    /// Returns the first connection ID in map iteration order, or `None` if no client is connected.
     pub fn get_client_id(&self) -> Option<u32> {
         self.connections.keys().next().copied()
     }
@@ -306,7 +220,7 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
             }));
     }
 
-    /// 0x45a560。每个流都尝试写一次。失败只向同一队列追加 6，不在遍历中删表。
+    /// Broadcasts `event` to every active connection, queueing [`ConnectionRemovedEvent`] on write failure.
     pub fn forward_event(&mut self, event: &GraphwarEvent) {
         for (&connection_id, info) in &mut self.connections {
             if !Self::send(&mut info.stream, event) {
@@ -320,7 +234,8 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
         }
     }
 
-    /// 0x45aab0。5 / 10 取事件 +8 的连接号，6 取 +32。查不到时不写也不排入断线。
+    /// Sends a connection-targeted event (`NewConnection`, `BotAdded`, or `ConnectionRemoved`)
+    /// only to the specified recipient if still connected.
     pub fn forward_connection_specific_event(&mut self, event: &GraphwarEvent) {
         let id = match *event {
             GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id })
@@ -336,7 +251,7 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
         }
     }
 
-    /// 0x45a7b0。先发带原始原因的 6，再关闭流，删除时间和地址记录。地址封禁保留。
+    /// Forwards the removal notice to the client, shuts down its socket, and clears per-connection state.
     pub fn handle_connection_removed_event(&mut self, event: &GraphwarEvent) {
         let GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
             connection_id: id, ..
@@ -352,13 +267,12 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
         self.ban_list().borrow_mut().by_connection.remove(&id);
     }
 
-    /// 0x45a6b0。只清地址集合，保留连接到地址的映射。
-    /// 0x45ad10 经 0x3d21b0 传入事件。此方法不读载荷，也不校验标签。
+    /// Clears the banned IP set while keeping active `connection_id -> IpAddr` mappings intact.
     pub fn handle_clear_bans_request_event(&mut self, _event: &GraphwarEvent) {
         self.ban_list().borrow_mut().banned.clear();
     }
 
-    /// 0x45ad30。两枚 u32 都是连接号。先查玩家，再查房主。缺少房主时仍插入。
+    /// Adds the target connection's IP address to the ban list unless it matches the leader's IP.
     pub fn handle_ban_connection_request_event(&mut self, event: &GraphwarEvent) {
         let GraphwarEvent::BanConnectionRequest(ge::BanConnectionRequestEvent {
             player_connection_id,
@@ -376,8 +290,7 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
         }
     }
 
-    /// 0x45b020。同一轮先接收新连接，再逐流读到帧不完整或 WouldBlock，最后扫描超时。
-    /// 使用时钟模块的读数。帧中即便没有可执行的请求，只要成功读入事件也会刷新时间。
+    /// Accepts pending connections, drains complete inbound event frames, and disconnects timed-out peers.
     pub fn tick(&mut self) {
         loop {
             match self.listener.accept() {
@@ -397,7 +310,7 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
             }
         }
         for (&id, info) in &mut self.connections {
-            // 0x45b3a1..0x45b3ed。保留 Rc 到本流读完，取完刻立刻释放 Ref。
+            // Sample the current tick before reading frames, releasing the RefCell borrow immediately.
             let clock = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.modules)
                 .expect("GraphwarTickHandler");
             let now = clock.borrow().current_tick();
@@ -408,7 +321,7 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
                     Ok(None) => break,
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                     Err(_) => {
-                        // 0x45b4b8..0x45b4fd。读错误经同一上行分派入口，不刷新时间。
+                        // Dispatch synthetic ConnectionRemoved on stream error without refreshing last_received.
                         let removal = GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
                             connection_id: id,
                             reason: None,
@@ -425,10 +338,8 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
                 self.last_received.insert(id, now);
             }
         }
-        // 0x45b541。即使本轮一个连接也没有，仍查一次时钟。
         let clock = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.modules)
             .expect("GraphwarTickHandler");
-        // 0x45b579 比较连接表长度，0x45b62e..0x45b632 用 32 位加法和无符号严格大于。
         let now = clock.borrow().current_tick();
         if self.connections.len() > 1 || self.check_single_connection {
             for (&id, &last) in &self.last_received {

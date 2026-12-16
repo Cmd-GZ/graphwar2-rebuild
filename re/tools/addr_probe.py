@@ -48,12 +48,8 @@ from capstone.x86 import X86_OP_MEM, X86_OP_IMM, X86_OP_REG, X86_REG_RIP
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SUB = os.path.dirname(HERE)
-# 2026-11-26 修（路径陷阱第 4 例）：旧值 `ROOT = dirname(SUB)` 假设"checkout 在 workspace 下一层"，
-# 而本机 **checkout 本身就是 workspace**（`.reference/` 在 checkout 里）⇒ ROOT 指到父目录，
-# 于是 `locs` 去读 `/home/CG/Myprojects/.reference/steam/...`（不存在）而 `FileNotFoundError`。
-# 现在：ROOT = checkout 根；`_WS_FALLBACK` 保留旧布局的上一层作为**兜底**候选。
-ROOT = SUB
-_WS_FALLBACK = os.path.dirname(SUB)
+ROOT = os.path.dirname(SUB)
+_WS_FALLBACK = os.path.dirname(ROOT)
 sys.path.insert(0, HERE)
 
 from loc_xrefs import Elf, parse_eh_frame, parse_eh_frame_hdr  # noqa: E402

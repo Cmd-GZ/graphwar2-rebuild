@@ -1,509 +1,104 @@
-//! `graphwar_game_client` —— 原版 `src/graphwar_game_client.rs` 的还原（**纯逻辑层**）
-//!
-//! 本文件按 `AGENTS.md` §0 的标准建立：目标是**还原源码**，不是"写得像"。
-//! 每一个条目都能指到**反汇编地址**；指不到的写 `未知` 并说明缺什么证据。
-//!
-//! ## 0. 这个模块是什么（一句话 + 证据档）
-//!
-//! 客户端侧「**把用户/界面的动作变成 `Event` 投进发送队列**」的那一层，外加
-//! 「**将 22 个管理器接入同一队列**」的装配函数。
-//! 它不是服务端状态机，也不是界面控制器（那是 `graphwar_root_node.rs` /
-//! `graphwar_setup_control.rs` / `graphwar_play_screen_control.rs`）。
-//! 〔观测：见 §2 的命令键与 §3 的事件判别值；全局语义仍是**推断**〕
-//!
-//! ## 1. 36 个可归属函数（`docs/coverage-matrix.tsv` 的口径，可复现）
-//!
-//! 归属方法沿用 `tools/coverage_matrix.py`：`core::panic::Location` 的
-//! `(file, line, col)` 从 `.rela.dyn` 还原 → capstone 扫引用 → 落到 Ghidra 函数边界。
-//! 本文件把该脚本的判定**原样复算**过：本模块 36 条可归属 / 19 条 contested /
-//! 68 条「体内引用到本模块 Location」。复现：`python3 tools/coverage_matrix.py`
-//! 给出 36，`--check` 校验不变式。
-//!
-//! ⚠️ `fixtures/module_funcs.tsv` 里本模块有 **68** 行，那是「panic 串启发式」的
-//! 粗表，**不是** 36 的来源，也**不能**用来判函数身份（`AGENTS.md` §0 第 5 条）。
-//!
-//! ## 2. `0x514a10`：命令入口（**观测**，逐条立即数）
-//!
-//! 签名 `fn(&self, name: &str)`。函数体第一件事是按**长度**分派，然后按
-//! 8/4 字节立即数比较：
-//!
-//! ```text
-//! 0x514a17  cmp $0xa,%rdx ; je 0x514a33        ; name.len() == 10
-//! 0x514a33  movabs $0x61675f7472617473,%rax    ; "start_ga"
-//! 0x514a3d  xor (%rsi),%rax
-//! 0x514a40  movzwl 0x8(%rsi),%ecx
-//! 0x514a44  xor $0x656d,%rcx                   ; "me"
-//! 0x514a4e  jne  → 返回                        ; ⇒ "start_game"
-//! 0x514a1d  cmp $0x4,%rdx ; jne 返回
-//! 0x514a23  cmpl $0x65726966,(%rsi)            ; "fire"
-//! 0x514a29  je 0x514a96
-//! ```
-//!
-//! 两个命中分支各做什么：
-//!
-//! | 键 | 动作（指令） | 档位 |
-//! |---|---|---|
-//! | `start_game` | `[self+0x1e0]` 非空时，把 `{tag=0x800000000000001f}` push 进该对象的 `Vec`（`+0x18`）：`0x514a73` 组 tag、`0x514a84` 调 `0x3d3530`（`Vec::push`） | 观测 |
-//! | `fire` | 先 `clone` `[self+0xe0]`（`0x514aa6` → `0x91e260`），再调 **`0x516510`**（`0x514acd`，`rdi=&[self+0x1e0]`），最后 drop | 观测（`0x516510` 是 GraphwarGameClient::fire_function，见 §12.6） |
-//! | 其它 | 立即返回（`0x514a2b` 的公共出口） | 观测 |
-//!
-//! **`0x800000000000001f` = `Event` 判别值 31 = `GameStartRequest`**
-//! （`docs/07` §7.2 第 31 行「`game_start_request_event`」，`src/events.rs`
-//! `Event::GameStartRequest = 31`）—— 两条独立来源相交，见测试
-//! `start_game_tag_equals_event_discriminant`。
-//!
-//! **`0x514a10` 是谁调的**（观测，槽 `0x9ba890` 的 5 个引用点）：
-//! `0x3b2266`（`graphwar_root_node` 命令总线 `0x3b0830` 的**兜底分支**：
-//! 所有键都没命中时把 `(name,len)` 原样转发，见 `0x3b2242`-`0x3b2266`）、
-//! `0x3a55f7`、`0x3a5637`、`0x3b6e1e`、`0x3b703e`（四个蹦床，同样把 `name/len` 转下去）。
-//!
-//! ## 3. 准备页请求，8 个闭包、16 个入口
-//!
-//! 〔观测〕Linux `0x4c4c20` 逐行注册换队、移除、增加士兵、减少士兵，
-//! `0x4cf670` 注册四种模式等按钮。每个闭包只有一张表，+24 是消费捕获值的
-//! FnOnce 适配入口，+32 是普通点击入口，具体槽和捕获大小见 `fixtures/button_callbacks.tsv`。
-//! 两个入口均有客户端内联的 panic 行号 190、194、198、202、206、210、214、218（列 26）。
-//! 〔逐位〕`tools/setup_request_oracle.py` 跑两个入口，逐个比较进队列的标签和原版序列化字节。
-//! 前四种带 u32 player_id，后四种没有载荷。两组都只有 backend.client 存在时才入队。
-//! 〔观测〕Windows COFF 保留这八个方法及其后端入口。换队的后端是 `request_team_change`，
-//! 客户端是 `request_change_team`。见 tools/backend_requests.py。源码可见性未知。
-//!
-//! ## 4. `add_bot_0..add_bot_5`：根节点命令总线转给本模块的 6 条键（**观测**）
-//!
-//! `graphwar_root_node.rs` 的命令总线 `0x3b0830` 里有 6 条键共用一个模板：
-//! `movabs $0x5f746f625f646461`（`"add_bot_"`）+ 第 9 字节与 `'0'..'5'` 异或比较
-//! （`0x3b1935`-`0x3b19d2`），命中后 `je` 到各自的处理块，处理块**同一个形状**：
-//!
-//! ```text
-//! mov 0x1668(%rbx),%r15        ; root 的 game_client 单元
-//! cmpq $0x0,0x1f8(%r15); je …  ; 内层为空则跳过
-//! lea 0x1f8(%r15),%rdi
-//! mov $N,%esi                  ; ← 六个不同的立即数
-//! call *0x9baaa0               ; = 0x516970(self=&单元+0x1f8, N: u32)
-//! ```
-//!
-//! | 键 | N | `mov $N,%esi` | `call` | 键的判据 |
-//! |---|---|---|---|---|
-//! | `add_bot_0` | **3** | `0x3b31b6` | `0x3b31bb` | `0x3b194c`（`xor $0x30`）→ `0x3b1953` |
-//! | `add_bot_1` | **10** | `0x3b3674` | `0x3b3679` | `0x3b1966`（`xor $0x31`）→ `0x3b196d` |
-//! | `add_bot_2` | **25** | `0x3b3975` | `0x3b397a` | `0x3b1980`（`xor $0x32`）→ `0x3b1987` |
-//! | `add_bot_3` | **100** | `0x3b3eb4` | `0x3b3eb9` | `0x3b199a`（`xor $0x33`）→ `0x3b19a1` |
-//! | `add_bot_4` | **250** | `0x3b40d4` | `0x3b40d9` | `0x3b19b4`（`xor $0x34`）→ `0x3b19bb` |
-//! | `add_bot_5` | **1000** | `0x3b41ec` | `0x3b41f1` | `0x3b19cb`（`xor $0x35`）→ `0x3b19d2` |
-//!
-//! 〔观测〕这六个立即数进入 tag 9 的 level。`0x46b180` 按类型取得连接处理器，
-//! 只在已连接时再取 connection_id。两个字段的顺序和位型见 `tools/add_bot_oracle.py`。
-//!
-//! ## 5. 事件装配 `0x517690`（**观测**）与本机玩家的 3 个内联订阅
-//!
-//! 0xbb0 字节，`graphwar_game_client.rs` 里最大的一个。它对 **3 个**事件名各做一次
-//! 「分配闭包环境 → 订阅」：
-//!
-//! ```text
-//! 0x5179ec  call *0x9ba628 ; __rust_alloc     ; 环境
-//! 0x5179fc  call *0x9ba630 ; alloc(8,8)
-//! 0x5179b8  mov %rbp,(%rax)                   ; 捕获态
-//! 0x5179bb  lea 0x1c64c2,%rsi  ; "connected_to_server_event"（len 0x19 @0x5179cc）
-//! 0x5179c2  lea 0x962ba8,%r8   ; 回调
-//! 0x5179d4  call *0x9bac88     ; = 0x3d38f0（graphwar_event_handler.rs）
-//! ```
-//!
-//! 另两条同理：`player_info_event`（0x1c6558，`mov $0x11,%edx` @0x517a1f）、
-//! `entity_removed_event`（0x1c646d，`mov $0x14,%edx` @0x517a6f）。
-//!
-//! ⇒ **`0x3d38f0` 是 `EventHandler::subscribe(handler, name, env, callback)`**：
-//! 它先按 `len-10` 查 25 项跳表（`0x3d3909`-`0x3d3928`，跳表 `0x1be9c8`）把名字变成
-//! 判别值，再在 `HashMap<u64, _>`（entry 步长 0x38，公共尾 `0x3d4c5c`）里插入 ——
-//! 这是 `docs/07` §7.3.2 已经逐位钉过的那套「名字 → 判别值」表，本节只是发现
-//! **它的第一类调用者（订阅）在本模块里**。〔观测〕
-//!
-//! 原版实际有 22 次 `add_module` 与 69 次订阅。上面三条来自内联的
-//! `GraphwarLocalPlayerManager`。单数外调构造器会漏掉内联创建的管理器。
-//! `tools/game_client_oracle.py` 用每个回调的 Weak 所指 Rc 盒与 add 参数配对。
-//! 逐项地址、尺寸、订阅与未接线部分见 `fixtures/game_client_truth.jsonl` 和 `docs/161-manager-gaps.md`。
-//!
-//! ## 6. 其余 19 个函数：只能分类，不能说语义（**观测 + 未知**）
-//!
-//! ⚠️ **本节是 T38/T52 时的状态，T62 已过时**：那 19 条现在都有函数体，逐条语义见 §12，
-//! 本节保留原文以便对照历史（`AGENTS.md` §0 第 6 条）。
-//!
-//! 见 [`ORIG_FUNCS`] 的 `class` / `role` 与 [`ENTRY_POINTS`] 的调用者。分档口径：
-//!
-//! * 有**具体证据**（键字面量 / 事件判别值 / 唯一调用者模块）支撑的，写一行结论；
-//! * 只知道"被谁调、调了谁"的，写 `Role::Undetermined` + 调用图，**不**编语义。
-//!
-//! ## 7. 本文件**没有**做的事（诚实清单）
-//!
-//! ### 7.1 T62（2026-11-27）：当时按独立入口处理的 19 条 F3
-//!
-//! `fixtures/function_coverage.tsv` 里本模块曾有 **19 条** `F3 / register-only`；T62 按
-//! `tools/addr_probe.py fde/dis` 逐指令读完后全部落码（本模块 F3 缺口 **19 → 0**），
-//! 早期台账见 `fixtures/game_client_anchors.tsv`。其中七个请求入口现已归回准备页闭包，见 §3。
-//! **下表保留原文以便对照历史**，已解的行用删除线标出。
-//!
-//! | 缺口 | 缺什么证据 |
-//! |---|---|
-//! | ~~`0x516510` / `0x516ad0` / `0x516fd0` 的语义~~ **已解，见 §12.6/§12.7** | 判别值不是没定位，而是走 `add r12,0x21` / `add r13,0x23`（不是 `movabs`）：`0x516510` = `fire_function`（tag 32）、`0x516ad0` = `update_function`（tag 34）、`0x516fd0` = `wait_for_players`（`process` + 1 ms `sleep` 的阻塞轮询） |
-//! | `0x515590` / `0x5159a0` / `0x5175b0` 的语义 | 见 §12.8/§12.3。两条启动路径都在 `0x517690` 后创建录制器（`0x3d5260`），装入容器（`0x469c70`），再连接（`0x518320`）并重订阅（`0x514d80`）。local 版额外发 `GameNameRequest`。 |
-//! | ~~`0x516450` / `0x5164b0` / `0x5172d0` / `0x517490`~~ **已解，见 §12.2/§12.5/§12.4** | 内层是 `get_module::<T>` 的两个单态化（`0x46aa50`=TickHandler、`0x46aea0`=GameRecorder、`0x46b180`=ClientConnectionHandler、`0x46be70`=GameStateManager，`docs/02` §22.3 表）⇒ 这两条**不是**「状态查询」，`ORIG_FUNCS.class` 里那个 `StateQuery` 已过时（`tests/` 写死不改） |
-//! | `0x518240` / `0x518400` | 前者执行 `GraphwarGameClient::tick`，后者运行每帧循环。两者都先取时钟，保留 `StateQuery` 分类以追踪最初的取柄证据。 |
-//! | `0x3d7380` / `0x3dcbb0` | 前者是 `GraphwarReplayPlayer::process`（后端 `0x515df0` 调用），后者是 `GraphwarPlayScreenControl::process`。共享 Location 和函数归属分列。 |
-//! | `0x3d6080` / `0x3d7630` | `GraphwarReplayPlayer::{toggle_pause,is_paused}`。时钟查询与本文件共用 152 行 Location，两条入口的行为与原版调用点在 `graphwar_replay_player.rs`。 |
-//! | 屏名表 / 命令总线的 12 条键 | **不在本模块**：那些在 `graphwar_root_node.rs`（`docs/16` §15.6/§15.10）。本模块只拿到总线**兜底转发**的两条键（§2）与 `add_bot_N` 六条（§4） |
+//! Core game client module container, outbound request methods, 60 Hz catch-up loop,
+//! and unified `LiveGameClient` runtime across campaign, multiplayer, and replay modes.
+
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use crate::events::Event;
 use crate::graphwar_backend::GraphwarBackend;
-use crate::graphwar_event_handler::GraphwarEventHandler;
+use crate::graphwar_client_connection_handler::{GraphwarClientConnectionHandler, Transport};
 use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
+use crate::graphwar_game_recorder::GraphwarGameRecorder;
+use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_player_config::GraphwarPlayerConfig;
+use crate::graphwar_tick_handler::GraphwarTickHandler;
 
-// ---------------------------------------------------------------------------
-// 1. 函数清单（36 条可归属函数）
-// ---------------------------------------------------------------------------
+#[cfg(not(feature = "player-build"))]
+#[doc(hidden)]
+pub use crate::_scaffold::re_meta::graphwar_game_client::*;
 
-/// 本模块 36 个可归属函数的分类。
-///
-/// 类别名是分析侧命名（**推断**），但**类别里放哪些函数由观测决定**
-/// （调用者模块 / 事件判别值 / 键字面量）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Class {
-    /// 构造一条 `*_change_request_event` / `*_request_event`（§3）。
-    RequestConstruction,
-    /// 命令总线兜底入口 `0x514a10`（§2）。
-    CommandEntry,
-    /// 更新、提交以及等待玩家入表。
-    MatchAction,
-    /// 连接与后端（投递、创建、加入）。
-    Connection,
-    /// 事件订阅与 manager 装配（§5）。
-    EventWiring,
-    /// 历史分类，涵盖两个取柄实例和使用时钟的 tick / process。
-    StateQuery,
-    /// 准备页请求，包括添加机器人、聊天、切换房间锁。
-    SetupCallback,
-    /// 与 `graphwar_replay_player.rs` 共用 Location 的三个（归属有歧义）。
-    ReplayRemote,
-}
-
-/// 一个函数在它那一类里的具体角色。`None` = 本文件没有把它解到角色一级。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Role {
-    None,
-    /// `change_team_request_event`
-    ChangeTeam,
-    /// `remove_player_request_event`
-    RemovePlayer,
-    /// `add_soldier_request_event`
-    AddSoldier,
-    /// `remove_soldier_request_event`
-    RemoveSoldier,
-    /// `axis_mode_change_request_event`
-    AxisMode,
-    /// `function_mode_change_request_event`
-    FunctionMode,
-    /// `turn_mode_change_request_event`
-    TurnMode,
-    /// `time_mode_change_request_event`
-    TimeMode,
-    /// `fire` 键的落地（`0x516510`，fire_function）
-    FireRequest,
-    UpdateFunction,
-    WaitForPlayers,
-    GetTickHandler,
-    GetGameRecorder,
-    ChatRequest,
-    LockRequest,
-    /// 构造 `game_name_request_event`（判别值 22）
-    GameNameRequest,
-    /// 直接调用 `graphwar_client_connection_handler.rs`
-    ConnHandlerCall,
-    /// 直接调用 `graphwar_backend.rs`
-    BackendCall,
-    AddBotRequest,
-    /// `GraphwarGameClient::tick`（`0x518240`）：推进一个 tick（发 `TickEvent`，
-    /// 每 60 个再来一条 `TickRequest`）。证据：`docs/16-client.md` §48.2 的表 +
-    /// `0x518400` 里 `call r13`（`r13 = [GOT 0x9baf38]`）落在 `0x518496`。
-    Tick,
-    /// `GraphwarGameClient::process`（`0x518400`）：**60 Hz 定步追赶循环**
-    /// （先 tick 后泵）。逐指令读法见 `docs/16-client.md` §48.3，落地见本文 §8。
-    ProcessLoop,
-    /// Shared Location at 152:22 and 152:49. The backend and root call
-    /// these player methods with a client to resolve the clock.
-    ReplayTogglePause,
-    ReplayProcess,
-    ReplayIsPaused,
-    /// 看得到调用图但说不出一句语义
-    Undetermined,
-}
-
-/// 原版一个函数入口的**可复核**记录。
-#[derive(Debug, Clone, Copy)]
-pub struct OrigFn {
-    /// ELF 虚地址（Ghidra/REA 地址 = 本值 + `0x100000`，**只加一次**）。
-    pub vaddr: u32,
-    /// 到下一个函数入口的距离（字节）。
-    pub size: u32,
-    /// 本文件给的分类（推断）。
-    pub class: Class,
-    /// 分类里的角色。
-    pub role: Role,
-    /// 该函数体内 `panic::Location` 的 `(line, col)`，全部属 `src/graphwar_game_client.rs`。
-    ///
-    /// 同一 `(line,col)` 可以来自内联。重复入口的归属还需核对表引用，见 §3。
-    pub anchors: &'static [(u32, u32)],
-    /// 同一个函数体里**另**引用到的模块 Location（`contested`，归属有歧义）。
-    pub also_in: &'static [&'static str],
-}
-
-/// 36 个可归属函数（`tools/coverage_matrix.py` 口径；`docs/coverage-matrix.tsv` 的 36）。
-///
-/// **不是** `fixtures/module_funcs.tsv` 的 68 行。
-pub const ORIG_FUNCS: &[OrigFn] = &[
-    // --- 3 个与 replay_player 共用 Location 的（归属有歧义）---
-    OrigFn { vaddr: 0x3d6080, size: 0x120, class: Class::ReplayRemote, role: Role::ReplayTogglePause, anchors: &[(152, 22), (152, 49)], also_in: &["graphwar_replay_player.rs"] },
-    OrigFn { vaddr: 0x3d7380, size: 0x2b0, class: Class::ReplayRemote, role: Role::ReplayProcess, anchors: &[(152, 22), (152, 49)], also_in: &["graphwar_replay_player.rs"] },
-    OrigFn { vaddr: 0x3d7630, size: 0xc0, class: Class::ReplayRemote, role: Role::ReplayIsPaused, anchors: &[(152, 22), (152, 49)], also_in: &["graphwar_replay_player.rs"] },
-    // --- 16 个请求事件构造器 = 8 × 2（§3）---
-    OrigFn { vaddr: 0x4c5b50, size: 0xb0, class: Class::RequestConstruction, role: Role::ChangeTeam, anchors: &[(190, 26)], also_in: &["graphwar_setup_control.rs"] },
-    OrigFn { vaddr: 0x4c5c00, size: 0xb0, class: Class::RequestConstruction, role: Role::AddSoldier, anchors: &[(198, 26)], also_in: &["graphwar_setup_control.rs"] },
-    OrigFn { vaddr: 0x4c5cb0, size: 0xb0, class: Class::RequestConstruction, role: Role::RemoveSoldier, anchors: &[(202, 26)], also_in: &["graphwar_setup_control.rs"] },
-    OrigFn { vaddr: 0x4c5d60, size: 0xb0, class: Class::RequestConstruction, role: Role::RemovePlayer, anchors: &[(194, 26)], also_in: &["graphwar_setup_control.rs"] },
-    OrigFn { vaddr: 0x4d1ca0, size: 0xb0, class: Class::RequestConstruction, role: Role::TimeMode, anchors: &[(218, 26)], also_in: &["graphwar_setup_control.rs"] },
-    OrigFn { vaddr: 0x4d1d50, size: 0xb0, class: Class::RequestConstruction, role: Role::TurnMode, anchors: &[(214, 26)], also_in: &["graphwar_setup_control.rs"] },
-    OrigFn { vaddr: 0x4d1e60, size: 0xb0, class: Class::RequestConstruction, role: Role::AxisMode, anchors: &[(206, 26)], also_in: &["graphwar_setup_control.rs"] },
-    OrigFn { vaddr: 0x4d2550, size: 0xb0, class: Class::RequestConstruction, role: Role::FunctionMode, anchors: &[(210, 26)], also_in: &["graphwar_setup_control.rs"] },
-    OrigFn { vaddr: 0x4d8a00, size: 0x100, class: Class::RequestConstruction, role: Role::RemoveSoldier, anchors: &[(202, 26)], also_in: &["graphwar_setup_control.rs"] },
-    OrigFn { vaddr: 0x4d8d30, size: 0x100, class: Class::RequestConstruction, role: Role::ChangeTeam, anchors: &[(190, 26)], also_in: &["graphwar_setup_control.rs"] },
-    OrigFn { vaddr: 0x4d8ff0, size: 0xef, class: Class::RequestConstruction, role: Role::TurnMode, anchors: &[(214, 26)], also_in: &["graphwar_setup_control.rs"] },
-    OrigFn { vaddr: 0x4d9270, size: 0x100, class: Class::RequestConstruction, role: Role::AddSoldier, anchors: &[(198, 26)], also_in: &["graphwar_setup_control.rs"] },
-    OrigFn { vaddr: 0x4d9370, size: 0x100, class: Class::RequestConstruction, role: Role::RemovePlayer, anchors: &[(194, 26)], also_in: &["graphwar_setup_control.rs"] },
-    OrigFn { vaddr: 0x4d9500, size: 0xf0, class: Class::RequestConstruction, role: Role::TimeMode, anchors: &[(218, 26)], also_in: &["graphwar_setup_control.rs"] },
-    OrigFn { vaddr: 0x4d95f0, size: 0xf0, class: Class::RequestConstruction, role: Role::AxisMode, anchors: &[(206, 26)], also_in: &["graphwar_setup_control.rs"] },
-    OrigFn { vaddr: 0x4d96e0, size: 0x140, class: Class::RequestConstruction, role: Role::FunctionMode, anchors: &[(210, 26)], also_in: &["graphwar_setup_control.rs"] },
-    // --- 命令入口（§2）---
-    OrigFn { vaddr: 0x514a10, size: 0x130, class: Class::CommandEntry, role: Role::None, anchors: &[(186, 26)], also_in: &[] },
-    // --- 连接与后端 ---
-    OrigFn { vaddr: 0x515590, size: 0x410, class: Class::Connection, role: Role::GameNameRequest, anchors: &[(84, 22), (222, 26)], also_in: &[] },
-    OrigFn { vaddr: 0x5159a0, size: 0x190, class: Class::Connection, role: Role::BackendCall, anchors: &[(84, 22)], also_in: &[] },
-    OrigFn { vaddr: 0x516370, size: 0xe0, class: Class::Connection, role: Role::ConnHandlerCall, anchors: &[(118, 57), (152, 22), (152, 49)], also_in: &[] },
-    OrigFn { vaddr: 0x5175b0, size: 0xe0, class: Class::Connection, role: Role::GameNameRequest, anchors: &[(222, 26)], also_in: &[] },
-    OrigFn { vaddr: 0x518320, size: 0xe0, class: Class::Connection, role: Role::ConnHandlerCall, anchors: &[(93, 57), (152, 22), (152, 49)], also_in: &[] },
-    // --- 对局内动作 ---
-    OrigFn { vaddr: 0x516510, size: 0x460, class: Class::MatchAction, role: Role::FireRequest, anchors: &[(152, 22), (152, 49), (159, 41), (164, 37), (164, 97), (165, 34)], also_in: &[] },
-    OrigFn { vaddr: 0x516ad0, size: 0x500, class: Class::MatchAction, role: Role::UpdateFunction, anchors: &[(152, 22), (152, 49), (173, 41), (178, 37), (178, 97), (179, 34)], also_in: &[] },
-    OrigFn { vaddr: 0x516fd0, size: 0x300, class: Class::MatchAction, role: Role::WaitForPlayers, anchors: &[(101, 61), (103, 48), (152, 22), (152, 49)], also_in: &[] },
-    // --- 事件订阅 ---
-    OrigFn { vaddr: 0x517690, size: 0xbb0, class: Class::EventWiring, role: Role::None, anchors: &[(53, 17), (54, 17), (55, 17), (56, 17), (57, 17), (58, 17), (59, 17), (60, 17)], also_in: &[] },
-    // --- 状态查询 ---
-    //
-    // ⚠️ 最后两条（`0x518240` / `0x518400`）的 `class` **仍是 `StateQuery`**：`tests/graphwar_game_client.rs`
-    // 把「StateQuery = 4 条」写死了，本任务不许改 `tests/` ⇒ 只改 `role`（真实语义），
-    // 并在模块文档 §7 就地标出这条分类已经过时。两者都不是"取句柄查一次"：
-    // `0x518240` 是 `tick`、`0x518400` 是 `process` 的定步循环（本文 §8）。
-    OrigFn { vaddr: 0x516450, size: 0x60, class: Class::StateQuery, role: Role::GetTickHandler, anchors: &[(152, 22), (152, 49)], also_in: &[] },
-    OrigFn { vaddr: 0x5164b0, size: 0x60, class: Class::StateQuery, role: Role::GetGameRecorder, anchors: &[(152, 22), (152, 49)], also_in: &[] },
-    OrigFn { vaddr: 0x518240, size: 0xe0, class: Class::StateQuery, role: Role::Tick, anchors: &[(139, 41), (139, 86), (140, 22)], also_in: &[] },
-    OrigFn { vaddr: 0x518400, size: 0x130, class: Class::StateQuery, role: Role::ProcessLoop, anchors: &[(130, 41), (130, 86), (132, 28)], also_in: &[] },
-    // --- setup 界面回调 ---
-    OrigFn { vaddr: 0x516970, size: 0x160, class: Class::SetupCallback, role: Role::AddBotRequest, anchors: &[(152, 22), (152, 49), (234, 57), (235, 30)], also_in: &[] },
-    OrigFn { vaddr: 0x5172d0, size: 0x1c0, class: Class::SetupCallback, role: Role::ChatRequest, anchors: &[(152, 22), (152, 49), (241, 57), (242, 30)], also_in: &[] },
-    OrigFn { vaddr: 0x517490, size: 0x120, class: Class::SetupCallback, role: Role::LockRequest, anchors: &[(152, 22), (152, 49), (227, 40), (228, 26)], also_in: &[] },
-];
-
-/// 按地址查清单条目。
-pub fn orig_fn(vaddr: u32) -> Option<&'static OrigFn> {
-    ORIG_FUNCS.iter().find(|f| f.vaddr == vaddr)
-}
-
-/// 某一类里有多少个函数（`docs/16` §17 的分类表就是这张表算出来的）。
-pub fn class_count(class: Class) -> usize {
-    ORIG_FUNCS.iter().filter(|f| f.class == class).count()
-}
-
-// ---------------------------------------------------------------------------
-// 2. 命令入口 0x514a10（§2）
-// ---------------------------------------------------------------------------
-
-/// `0x514a10` 认的第一条键，逐字节写在代码里。
+/// Command key forwarded from the UI button bus to request starting the match.
 pub const CMD_START_GAME: &str = "start_game";
-/// `0x514a10` 认的第二条键（`cmpl $0x65726966,(%rsi)`）。
+/// Command key forwarded from the UI button bus to fire the current function.
 pub const CMD_FIRE: &str = "fire";
 
-/// `"start_game"` 的第一条立即数窗口：`"start_ga"`（`0x514a33` 的 `movabs`）。
-pub const START_GAME_WINDOW0: u64 = 0x6167_5f74_7261_7473;
-/// `"start_game"` 的第二条窗口：`"me"`（`0x514a44` 的 `xor $0x656d`，2 字节）。
-pub const START_GAME_WINDOW1: u16 = 0x656d;
-/// `fire` 的四字节立即数（`0x514a23` 的 `cmpl $0x65726966`）。
-pub const FIRE_IMM32: u32 = 0x6572_6966;
-
-/// 命令命中后要做的动作。
+/// Classified action for a forwarded button command name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandAction {
-    /// 往发送队列里 push 这条事件（`0x514a73` 组 tag → `0x514a84` push）。
+    /// Push `Event` onto the outbound client event queue.
     Queue(Event),
-    /// 转给 `GraphwarGameClient::fire_function`（0x516510）。
+    /// Delegate to [`GraphwarGameClient::fire_function`].
     FireRequest,
-    /// 立即返回（`0x514a2b` 的公共出口）。
+    /// Ignore unrecognized button command names.
     Ignored,
 }
 
-
-/// 命令入口的兼容封装。
+/// Classify a UI command string via [`GraphwarBackend::classify_button`].
 pub fn on_command(name: &str) -> CommandAction {
     GraphwarBackend::classify_button(name)
 }
 
-// ---------------------------------------------------------------------------
-// 3. 8 种请求事件的构造器（§3）
-// ---------------------------------------------------------------------------
-
-/// 8 种「setup / lobby 请求事件」。判别值与 `docs/07` §7.2 的表一一对应。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RequestKind {
-    ChangeTeam,
-    RemovePlayer,
-    AddSoldier,
-    RemoveSoldier,
-    AxisMode,
-    FunctionMode,
-    TurnMode,
-    TimeMode,
-}
-
-impl RequestKind {
-    /// 该请求对应的事件（判别值来自二进制立即数，见 [`REQUEST_CONSTRUCTORS`]）。
-    pub const fn event(self) -> Event {
-        match self {
-            RequestKind::ChangeTeam => Event::ChangeTeamRequest,
-            RequestKind::RemovePlayer => Event::RemovePlayerRequest,
-            RequestKind::AddSoldier => Event::AddSoldierRequest,
-            RequestKind::RemoveSoldier => Event::RemoveSoldierRequest,
-            RequestKind::AxisMode => Event::AxisModeChangeRequest,
-            RequestKind::FunctionMode => Event::FunctionModeChangeRequest,
-            RequestKind::TurnMode => Event::TurnModeChangeRequest,
-            RequestKind::TimeMode => Event::TimeModeChangeRequest,
-        }
-    }
-
-    /// 该按钮的重复调用入口与消费入口（按此顺序）。
-    pub fn constructors(self) -> (u32, u32) {
-        let row = REQUEST_CONSTRUCTORS
-            .iter()
-            .find(|r| r.kind == self)
-            .expect("REQUEST_CONSTRUCTORS 覆盖全部 8 种");
-        (row.body, row.once)
-    }
-}
-
-/// 一份请求构造器的记录（**观测**）。
-#[derive(Debug, Clone, Copy)]
-pub struct RequestConstructor {
-    pub kind: RequestKind,
-    /// FnMut 槽 +32，普通点击。
-    pub body: u32,
-    /// FnOnce 槽 +24，消费捕获的 Rc。
-    pub once: u32,
-    /// 两个方法槽按内存顺序排列，即 [once_slot, body_slot]。
-    pub vtable_slots: [u32; 2],
-    /// 源文件里的 panic 锚行（两份**相同**，列 26）。
-    pub source_line: u32,
-}
-
-impl RequestConstructor {
-    /// 对应 [`ORIG_FUNCS`] 的角色，两个入口共用。
-    pub const fn kind_role(self) -> Role {
-        match self.kind {
-            RequestKind::ChangeTeam => Role::ChangeTeam,
-            RequestKind::RemovePlayer => Role::RemovePlayer,
-            RequestKind::AddSoldier => Role::AddSoldier,
-            RequestKind::RemoveSoldier => Role::RemoveSoldier,
-            RequestKind::AxisMode => Role::AxisMode,
-            RequestKind::FunctionMode => Role::FunctionMode,
-            RequestKind::TurnMode => Role::TurnMode,
-            RequestKind::TimeMode => Role::TimeMode,
-        }
-    }
-}
-
-/// 8 种请求的闭包入口、消费入口和两个方法槽（全部观测，判据见模块文档 §3）。
-pub const REQUEST_CONSTRUCTORS: &[RequestConstructor] = &[
-    RequestConstructor { kind: RequestKind::ChangeTeam, body: 0x4c5b50, once: 0x4d8d30, vtable_slots: [0x95eff0, 0x95eff8], source_line: 190 },
-    RequestConstructor { kind: RequestKind::RemovePlayer, body: 0x4c5d60, once: 0x4d9370, vtable_slots: [0x95f030, 0x95f038], source_line: 194 },
-    RequestConstructor { kind: RequestKind::AddSoldier, body: 0x4c5c00, once: 0x4d9270, vtable_slots: [0x95f070, 0x95f078], source_line: 198 },
-    RequestConstructor { kind: RequestKind::RemoveSoldier, body: 0x4c5cb0, once: 0x4d8a00, vtable_slots: [0x95f0b0, 0x95f0b8], source_line: 202 },
-    RequestConstructor { kind: RequestKind::AxisMode, body: 0x4d1e60, once: 0x4d95f0, vtable_slots: [0x95f2b0, 0x95f2b8], source_line: 206 },
-    RequestConstructor { kind: RequestKind::FunctionMode, body: 0x4d2550, once: 0x4d96e0, vtable_slots: [0x95f2d8, 0x95f2e0], source_line: 210 },
-    RequestConstructor { kind: RequestKind::TurnMode, body: 0x4d1d50, once: 0x4d8ff0, vtable_slots: [0x95f300, 0x95f308], source_line: 214 },
-    RequestConstructor { kind: RequestKind::TimeMode, body: 0x4d1ca0, once: 0x4d9500, vtable_slots: [0x95f328, 0x95f330], source_line: 218 },
-];
-
-/// `Event` 记录在二进制里的形状（**观测**）：`Vec::push` 的元素是 **0x48** 字节，
-/// `+0x00` 是 tag word `0x8000000000000000 | 判别值`，行按钮另在 `+0x08` 存 player_id。
-pub const EVENT_RECORD_SIZE: usize = 0x48;
-/// `Event` tag word 的高位（`0x8000000000000000 | discriminant`，`docs/07` §7.3.1）。
-pub const EVENT_TAG_BASE: u64 = 0x8000_0000_0000_0000;
-
-// 行 190..218 的四组玩家行请求和四组无载荷模式请求。调用边界见模块 §3。
 impl GraphwarGameClient {
-    /// Windows RVA `0x131f10`。Linux 在后端 `0x514a73` 内联，入队编号 31。
+    /// Queue a `GameStartRequest` event.
     pub fn request_start_game(&mut self) {
         self.event_queue.borrow_mut().add_event(
             GraphwarEvent::GameStartRequest(ge::GameStartRequestEvent {}),
         );
     }
 
-    /// 原版客户端 190:26（Linux 内联）。Windows COFF RVA `0x131fe0`。
+    /// Queue a `ChangeTeamRequest` for `player_id`.
     pub fn request_change_team(&mut self, player_id: u32) {
         self.event_queue.borrow_mut().add_event(
             GraphwarEvent::ChangeTeamRequest(ge::ChangeTeamRequestEvent { player_id }),
         );
     }
 
-    /// 原版客户端 194:26（Linux 内联）。Windows COFF RVA `0x1322b0`。
+    /// Queue a `RemovePlayerRequest` for `player_id`.
     pub fn request_remove_player(&mut self, player_id: u32) {
         self.event_queue.borrow_mut().add_event(
             GraphwarEvent::RemovePlayerRequest(ge::RemovePlayerRequestEvent { player_id }),
         );
     }
 
-    /// 原版客户端 198:26（Linux 内联）。Windows COFF RVA `0x131f80`。
+    /// Queue an `AddSoldierRequest` for `player_id`.
     pub fn request_add_soldier(&mut self, player_id: u32) {
         self.event_queue.borrow_mut().add_event(
             GraphwarEvent::AddSoldierRequest(ge::AddSoldierRequestEvent { player_id }),
         );
     }
 
-    /// 原版客户端 202:26（Linux 内联）。Windows COFF RVA `0x132310`。
+    /// Queue a `RemoveSoldierRequest` for `player_id`.
     pub fn request_remove_soldier(&mut self, player_id: u32) {
         self.event_queue.borrow_mut().add_event(
             GraphwarEvent::RemoveSoldierRequest(ge::RemoveSoldierRequestEvent { player_id }),
         );
     }
 
-    /// 原版客户端 206:26（Linux 内联）。Windows COFF RVA `0x132370`。
+    /// Queue an `AxisModeChangeRequest`.
     pub fn request_axis_mode_change(&mut self) {
         self.event_queue.borrow_mut().add_event(
             GraphwarEvent::AxisModeChangeRequest(ge::AxisModeChangeRequestEvent {}),
         );
     }
 
-    /// 原版客户端 210:26（Linux 内联）。Windows COFF RVA `0x132570`。
+    /// Queue a `FunctionModeChangeRequest`.
     pub fn request_function_mode_change(&mut self) {
         self.event_queue.borrow_mut().add_event(
             GraphwarEvent::FunctionModeChangeRequest(ge::FunctionModeChangeRequestEvent {}),
         );
     }
 
-    /// 原版客户端 214:26（Linux 内联）。Windows COFF RVA `0x132510`。
+    /// Queue a `TurnModeChangeRequest`.
     pub fn request_turn_mode_change(&mut self) {
         self.event_queue.borrow_mut().add_event(
             GraphwarEvent::TurnModeChangeRequest(ge::TurnModeChangeRequestEvent {}),
         );
     }
 
-    /// 原版客户端 218:26（Linux 内联）。Windows COFF RVA `0x1324b0`。
+    /// Queue a `TimeModeChangeRequest`.
     pub fn request_time_mode_change(&mut self) {
         self.event_queue.borrow_mut().add_event(
             GraphwarEvent::TimeModeChangeRequest(ge::TimeModeChangeRequestEvent {}),
@@ -511,11 +106,7 @@ impl GraphwarGameClient {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 4. `add_bot_N` 的值（§4）
-// ---------------------------------------------------------------------------
-
-/// 根节点命令总线转给 `0x516970` 的六条键与它们携带的立即数（**观测**）。
+/// UI command keys `add_bot_0`..`add_bot_5` and their corresponding bot difficulty level values.
 pub const ADD_BOT_KEYS: &[(&str, u32)] = &[
     ("add_bot_0", 3),
     ("add_bot_1", 10),
@@ -525,246 +116,29 @@ pub const ADD_BOT_KEYS: &[(&str, u32)] = &[
     ("add_bot_5", 1000),
 ];
 
-/// `add_bot_N` → `0x516970` 收到的 `u32`。非这六条键返回 `None`。
+/// Map an `add_bot_N` command key to its bot difficulty level, or `None` if unrecognized.
 pub fn add_bot_value(key: &str) -> Option<u32> {
     ADD_BOT_KEYS.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
 }
 
-/// 六条键共用的前缀（`0x3b1935` 的 `movabs $0x5f746f625f646461`，"add_bot_"）。
-pub const ADD_BOT_PREFIX: u64 = 0x5f74_6f62_5f64_6461;
-
-// ---------------------------------------------------------------------------
-// 5. 事件订阅 0x517690（§5）
-// ---------------------------------------------------------------------------
-
-/// `0x517690` 订阅的 3 个事件名（**观测**：`.rodata` 地址 + 紧跟的长度立即数）。
-///
-/// | 名字 | `.rodata` | len | `lea` | `mov $len,%edx` | 判别值 |
-/// |---|---|---|---|---|---|
-/// | `connected_to_server_event` | `0x1c64c2` | 25 | `0x5179bb` | `0x5179cc` | 7 |
-/// | `player_info_event` | `0x1c6558` | 17 | `0x517a0e` | `0x517a1f` | 13 |
-/// | `entity_removed_event` | `0x1c646d` | 20 | `0x517a5e` | `0x517a6f` | 14 |
-///
-/// 判别值由 `0x3d38f0`（`EventHandler::subscribe` 内部的名字→判别值表）给出，
-/// 与本表 `Event` 变体一致（`docs/07` §7.2）。
-pub const SUBSCRIBED_EVENTS: &[(&str, Event, u32, u32)] = &[
-    ("connected_to_server_event", Event::ConnectedToServer, 0x1c64c2, 0x5179bb),
-    ("player_info_event", Event::PlayerInfo, 0x1c6558, 0x517a0e),
-    ("entity_removed_event", Event::EntityRemoved, 0x1c646d, 0x517a5e),
-];
-
-/// 〔观测〕`0x517690` 注册的 22 个模块及其构造入口。
-/// 本地玩家的构造内联在 `0x5178e4` 起的块中。实际 add_module 及回调见 game_client_truth。
-pub const WIRED_MANAGERS: &[(&str, u32)] = &[
-    ("graphwar_tick_handler.rs", 0x519690),
-    ("graphwar_client_connection_handler.rs", 0x4599f0),
-    ("graphwar_local_player_manager.rs", 0x5178e4),
-    ("graphwar_player_manager.rs", 0x455410),
-    ("graphwar_soldier_manager.rs", 0x455760),
-    ("graphwar_plane_pos_manager.rs", 0x3c6d30),
-    ("graphwar_game_state_manager.rs", 0x477bc0),
-    ("graphwar_function_manager.rs", 0x5236e0),
-    ("graphwar_target_manager.rs", 0x465910),
-    ("graphwar_team_manager.rs", 0x3c1fc0),
-    ("graphwar_life_manager.rs", 0x454790),
-    ("graphwar_obstacle_manager.rs", 0x3f2360),
-    ("graphwar_turn_manager.rs", 0x463790),
-    ("graphwar_effect_manager.rs", 0x519ba0),
-    ("graphwar_mode_manager.rs", 0x5186c0),
-    ("graphwar_graphics_manager.rs", 0x469390),
-    ("graphwar_entity_effect_manager.rs", 0x478490),
-    ("graphwar_computer_player_manager.rs", 0x47a720),
-    ("function_history_recorder.rs", 0x3f10a0),
-    ("graphwar_name_manager.rs", 0x519100),
-    ("graphwar_color_manager.rs", 0x465620),
-    ("graphwar_rank_manager.rs", 0x454f30),
-];
-
-/// `EventHandler::subscribe` 的入口（`graphwar_event_handler.rs`；它的名字表
-/// 在 `docs/07` §7.3 已逐位解过）。
-pub const FN_EVENT_SUBSCRIBE: u32 = 0x3d38f0;
-
-// ---------------------------------------------------------------------------
-// 6. 委派入口表（谁调本模块）
-// ---------------------------------------------------------------------------
-
-/// 本模块的一个「被外部调用的入口」。
-#[derive(Debug, Clone, Copy)]
-pub struct EntryPoint {
-    /// 本模块里的目标函数。
-    pub target: u32,
-    /// 直接 `call rel32` 的调用者（虚地址）；空 = 只从函数指针槽被调用。
-    pub callers: &'static [u32],
-    /// 调用者是谁 / 干什么（一句话；括号里注明了档位）。
-    pub by: &'static str,
-}
-
-/// 外部怎么进本模块（**观测**：`call rel32` + `.rela.dyn` 指针槽的引用点）。
-pub const ENTRY_POINTS: &[EntryPoint] = &[
-    EntryPoint { target: 0x514a10, callers: &[0x3b2266, 0x3a55f7, 0x3a5637, 0x3b6e1e, 0x3b703e], by: "root_node 命令总线兜底分支 + 4 个 (self,name) 蹦床" },
-    EntryPoint { target: 0x515590, callers: &[0x3b2b84, 0x3b363a], by: "root_node 命令总线（JoinLevelPopUp 路径：先 0x5148a0 收串再调本函数）" },
-    EntryPoint { target: 0x5159a0, callers: &[0x3b3333, 0x4f923c], by: "root_node 命令总线 + graphwar_lan_vbox" },
-    EntryPoint { target: 0x516970, callers: &[0x3b31bb, 0x3b3679, 0x3b397a, 0x3b3eb9, 0x3b40d9, 0x3b41f1], by: "root_node 命令总线 add_bot_0..5（六个立即数 3/10/25/100/250/1000）" },
-    EntryPoint { target: 0x516ad0, callers: &[0x3a559c, 0x3b6f9b], by: "root_node 0x3a54e0（缓存于 Rc 盒 +0xf8，即后端 +0xe0）+ 0x3b6ed0" },
-    EntryPoint { target: 0x516370, callers: &[], by: "指针槽 0x9ba958 被 0x3a5760 / 0x3b7ac0 / 0x5147f0 / 0x525f60 引用" },
-    EntryPoint { target: 0x516450, callers: &[0x3b1c93], by: "root_node 命令总线（save_clip 分支附近）" },
-    EntryPoint { target: 0x5164b0, callers: &[0x3a707a, 0x3b3f6c], by: "root_node 0x3a5760 + 0x3b3f6c" },
-    EntryPoint { target: 0x516fd0, callers: &[], by: "指针槽 0x9bc448 被 0x5147b0 引用" },
-    EntryPoint { target: 0x5172d0, callers: &[], by: "指针槽 0x9bc128 被 graphwar_setup_control 0x4c44b0 引用" },
-    EntryPoint { target: 0x517490, callers: &[], by: "指针槽 0x9bc160 被 graphwar_setup_control 0x4d1e00 / 0x4d88b0 引用" },
-    EntryPoint { target: 0x5175b0, callers: &[], by: "指针槽 0x9bc120 被 graphwar_setup_control 0x4c27f0 引用" },
-    EntryPoint { target: 0x517690, callers: &[], by: "指针槽 0x9bc458 被 graphwar_backend 0x514f20 + 本模块 0x515590 / 0x5159a0 引用" },
-    EntryPoint { target: 0x518240, callers: &[], by: "指针槽 0x9baf38 被 graphwar_replay_player 0x3d61a0 + 本模块 0x518400 引用" },
-    EntryPoint { target: 0x518320, callers: &[], by: "指针槽 0x9bc460 被本模块 0x515590 / 0x5159a0 引用" },
-    EntryPoint { target: 0x518400, callers: &[], by: "指针槽 0x9bc468 被 graphwar_backend 0x515dc0 + 本模块 0x516fd0 引用" },
-    EntryPoint { target: 0x3d6080, callers: &[0x3b157c], by: "root_node 命令总线区域（0x3b157c）" },
-    EntryPoint { target: 0x3d7630, callers: &[0x3b15f7], by: "root_node 命令总线区域（0x3b15f7）" },
-    EntryPoint { target: 0x3d7380, callers: &[0x515df0], by: "graphwar_backend 0x515dc0 一族" },
-];
-
-/// 按目标函数查入口记录。
-pub fn entry_point(target: u32) -> Option<&'static EntryPoint> {
-    ENTRY_POINTS.iter().find(|e| e.target == target)
-}
-
-// ---------------------------------------------------------------------------
-// 7. 跨模块调用点（观测）
-// ---------------------------------------------------------------------------
-
-/// 本模块**直接** `call rel32` 到别的原版模块的调用点。
-///
-/// 目标函数的模块归属由 `tools/coverage_matrix.py` 的同一套 `panic::Location`
-/// 方法给出。（**不能**只看 `call rel32` 判"有没有调用"：gdext 的引擎调用走 GOT 槽，
-/// 见 `AGENTS.md`「间接调用与函数归属」第 1 条。）
-///
-/// 三列：调用点、目标、目标模块。
-pub const DIRECT_CALLS_TO_OTHER_MODULES: &[(u32, u32, &str)] = &[
-    (0x5156eb, 0x514d80, "graphwar_backend.rs"),
-    (0x515aa5, 0x514d80, "graphwar_backend.rs"),
-    (0x5163c7, 0x4592d0, "graphwar_client_connection_handler.rs"),
-    (0x518377, 0x45a340, "graphwar_client_connection_handler.rs"),
-];
-
-/// 本模块**经 GOT 槽**（`call *0x9bXXXX(%rip)`）到别的原版模块的调用点。
-///
-/// 四列：调用点、GOT 槽、槽里 `R_X86_64_RELATIVE` 的 addend（= 目标函数）、目标模块。
-pub const INDIRECT_CALLS_TO_OTHER_MODULES: &[(u32, u32, u32, &str)] = &[
-    (0x5179d4, 0x9bac88, FN_EVENT_SUBSCRIBE, "graphwar_event_handler.rs"),
-    (0x517a27, 0x9bac88, FN_EVENT_SUBSCRIBE, "graphwar_event_handler.rs"),
-    (0x517a77, 0x9bac88, FN_EVENT_SUBSCRIBE, "graphwar_event_handler.rs"),
-    (0x517b65, 0x9bbce8, 0x477bc0, "graphwar_game_state_manager.rs"),
-];
-
-// ---------------------------------------------------------------------------
-// 8. `GraphwarGameClient::process`（x86 `0x518400`）：60 Hz 定步追赶循环
-// ---------------------------------------------------------------------------
-//
-// 本节照 `docs/16-client.md` §48.3 的逐指令读法落地（x86 全文，`self` 在 `rdi`）：
-//
-// ```text
-// 51840b  mov  r15,[rdi+0x40]       ; r15 = Rc<RefCell<模块容器>>
-// 518430  lea  rdi,[r15+0x18]
-// 518434  call 0x46aa50             ; get_module::<GraphwarTickHandler>()
-// 518458  mov  r13,[GOT 0x9baf38]   ; ⇒ 0x518240 GraphwarGameClient::tick
-// 51845f  mov  rbp,[GOT 0x9baef8]   ; ⇒ 0x3d3630 GraphwarEventHandler::process_events
-// 518470  <循环头>                   ; RefCell::borrow_mut
-// 518484  call 0x519450             ;   GraphwarTickHandler::get_time_to_tick()
-// 51848e  cmp  edx,0x3b9aca00       ;   Duration.nanos == 1e9 ?（哨兵 = 欠一个 tick）
-// 518494  jne  5184a3               ;   不欠 ⇒ 出循环
-// 518496  call r13                  ;   ① GraphwarGameClient::tick()
-// 51849c  call rbp                  ;   ② GraphwarEventHandler::process_events()
-// 5184a1  jmp  518470               ;   回循环头（一帧欠 N 个 tick 就转 N 圈）
-// ```
-//
-// 三条要点全部出自上面的指令，不是猜的：
-//
-// 1. **时基是墙钟**：`delta` 两架构都不读（x86 全文不碰 `xmm0`，arm64 不碰 `d0`），
-//    定步靠 `GraphwarTickHandler` 里 `Instant::now` 驱动的累加器 ——
-//    客户端在循环头读取 get_time_to_tick，演示用的 ProcessLoop 在 _scaffold。
-// 2. **先 tick 后泵**：`0x518496` 在前、`0x51849c` 在后（arm64 `0x40ac8c` → `0x40ac94` 同序）。
-//    顺序反了，本 tick 产生的事件会晚一个 tick 才被订阅者看到。
-// 3. **追赶**：`0x5184a1 jmp 0x518470`，不是"每帧最多补一次"。
-
-/// 一次 `process()` 转了几圈（**我方观测值**；原版 `process` 没有返回值）。
+/// Iteration counters observed during a single [`GraphwarGameClient::process`] call.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct FrameTicks {
-    /// `get_time_to_tick()` 被调了几次 = **1 + 本帧 tick 数**。
-    ///
-    /// 实测口径（`docs/16-client.md` §48.4）：客户端 `get_time_to_tick` 次数
-    /// = 帧数 + due tick 数（`112 = 52 帧 + 60 个 tick`）。
+    /// Number of `should_tick` probes (`1 + ticks`).
     pub probes: u32,
-    /// `GraphwarGameClient::tick`（`0x518240`）被调了几次。
+    /// Number of [`GraphwarGameClient::tick`] steps executed.
     pub ticks: u32,
-    /// 事件泵（`0x3d3630`）被调了几次（== `ticks`：每个 tick 后一次）。
+    /// Number of event-handler pumps executed (equal to `ticks`).
     pub pumps: u32,
 }
 
-// ---------------------------------------------------------------------------
-// 10. 连接门面 `connect` / `disconnect`：两条 F3 落成**有函数体**
-// ---------------------------------------------------------------------------
-//
-// 这两条在 `fixtures/function_coverage.tsv` 里原来是 **F3**（"地址有登记、没有 fn"）。
-// 它们就是 T52 落码的两个被调者（`graphwar_client_connection_handler::connect 0x45a340` /
-// `disconnect 0x4592d0`）的**唯一门面**：本模块取连接模块 → `borrow_mut()` → 调一跳 → 掉引用。
-//
-// 边界/体量取自 `.eh_frame` FDE（`tools/addr_probe.py fde`）；真名取自
-// `fixtures/windows_name_to_addr.tsv`（Windows 2.0.60 同版本同指令集，经 `panic::Location`
-// 一对一锚）：`connect` = `93:57`、`disconnect` = `118:57`，两者都还引用**同一条**
-// `152:22`（那是本模块所有"取模块 + `unwrap`"共用的那一行 —— `request_lock_change` 的
-// 唯一锚也是 `152:22`，见 `fixtures/name_to_addr_v2.tsv`）。
-//
-// 逐条台账在 `fixtures/setup_control_anchors.tsv`（下半张表）。
-
-use crate::graphwar_client_connection_handler::{GraphwarClientConnectionHandler, Transport};
-use std::cell::RefCell;
-use std::rc::Rc;
-
-/// `GraphwarGameClient::connect` —— **x86 `0x518320`**（FDE `0x518320..0x5183fb`，`0xdb` = **219 B**）。
-pub const FN_GAMECLIENT_CONNECT: u64 = 0x51_8320;
-
-/// `GraphwarGameClient::disconnect` —— **x86 `0x516370`**（FDE `0x516370..0x51644b`，`0xdb` = **219 B**）。
-pub const FN_GAMECLIENT_DISCONNECT: u64 = 0x51_6370;
-
-/// `ModuleContainer::get::<GraphwarClientConnectionHandler>()` —— **x86 `0x46b180`**。
-///
-/// 档位：**逐位**（`docs/02-module-map.md` §22.3 的 25 模块表：x86 `get` 一列；三路证据交集）。
-pub const FN_GET_CONNECTION_HANDLER: u64 = 0x46_b180;
-
-/// 两条门面的 `(vaddr, fde_lo, fde_hi, size, 真名)`。
-///
-/// 档位：**逐位**（`.eh_frame`；`tools/addr_probe.py fde` 可复跑）。两条**同为 `0xdb` 字节**
-/// ——它们本来就是同一个模板的两份实例化（只差内层被调者）。
-pub const CONN_FACADE_ANCHORS: &[(u64, u64, u64, u32, &str)] = &[
-    (0x51_8320, 0x51_8320, 0x51_83fb, 0xdb, "GraphwarGameClient::connect"),
-    (0x51_6370, 0x51_6370, 0x51_644b, 0xdb, "GraphwarGameClient::disconnect"),
-];
-
-/// 两条门面调的内层函数（`call rel32`，**逐位**）。
-pub const CONN_FACADE_TARGETS: &[(u64, u64, &str)] = &[
-    (0x51_8320, 0x45_a340, "GraphwarClientConnectionHandler::connect"),
-    (0x51_6370, 0x45_92d0, "GraphwarClientConnectionHandler::disconnect"),
-];
-
-/// 两条门面被**虚拟调用**的槽（`call rel32` 为 0 —— 它们是虚表项）。
-///
-/// 档位：**逐位**（`addr_probe.py callers` 的 `.rela.dyn` addend 引用点）。
-pub const CONN_FACADE_VIRTUAL_SLOTS: &[(u64, u64, &[u64])] = &[
-    (0x51_83fb_u64 - 0xdb, 0x9b_c460, &[0x51_5666, 0x51_5a1d]),
-    (0x51_6370, 0x9b_a958, &[0x3a_719e, 0x3b_7df6, 0x51_480b, 0x52_5f86]),
-];
-
-/// 原版 `unwrap()` 在 `None` 上的 panic 文案（std 侧常量）。
+/// Standard panic message when `Option::unwrap` fails on `None`.
 pub const MSG_OPTION_UNWRAP: &str = "called `Option::unwrap()` on a `None` value";
 
-/// `RefCell::borrow_mut` 冲突臂的文案。
-///
-/// ⚠️ **推断**：该臂在原版是 std 的 `RefCell` 借用冲突 panic（`0x5183b6` 引 Location 槽
-/// `0x9625d8`，即本函数 `93:57`）；**具体文案串未在 `.rodata` 定位**（std 侧常量）。
-/// "会 panic" 是观测的，"文案" 是推断。
+/// Panic message when `RefCell::try_borrow_mut` detects an active borrow.
 pub const MSG_ALREADY_MUTABLY_BORROWED: &str = "already mutably borrowed";
 
-/// 〔观测〕Linux `0x517eef..0x517f1d`，返回 72 字节。
-/// 客户端与嵌入的处理器各持一个事件队列强引用。管理器只持模块容器弱引用。
+/// Core game client owning the shared event queue, event handler, and 22-manager module container.
 #[repr(C)]
 pub struct GraphwarGameClient {
     pub event_queue: Rc<RefCell<GraphwarEventQueue>>,
@@ -773,8 +147,7 @@ pub struct GraphwarGameClient {
 }
 
 impl GraphwarGameClient {
-    /// `0x517690`。SocketAddr 和可选配置来自调用方。回放保留未连接的槽 2，
-    /// 禁用电脑工作线程。正式客户端在本机玩家回调内读取关卡。
+    /// Construct a game client wired with all 22 client modules; pass `addr: None` for offline replay sessions.
     pub fn new(
         addr: Option<std::net::SocketAddr>,
         config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
@@ -782,7 +155,7 @@ impl GraphwarGameClient {
         Self::with_transport::<std::net::TcpStream>(addr, config, None)
     }
 
-    /// 同一构造路径。传输泛型用于重放原版套接字读写。
+    /// Construct a game client over a generic [`Transport`] with an optional campaign rank override.
     pub fn with_transport<S: Transport + Send + 'static>(
         addr: Option<std::net::SocketAddr>,
         config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
@@ -793,12 +166,12 @@ impl GraphwarGameClient {
         let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
         modules
             .borrow_mut()
-            .add_module(GraphwarTickHandler::new(&mut handler, queue.clone())); // 0x517897
+            .add_module(GraphwarTickHandler::new(&mut handler, queue.clone()));
         let endpoint = addr.unwrap_or_else(|| (std::net::Ipv6Addr::LOCALHOST, 0).into());
         let connection = GraphwarClientConnectionHandler::<S>::new(
             &mut handler, queue.clone(), Rc::downgrade(&modules), endpoint,
         );
-        modules.borrow_mut().add_module(connection); // 0x5178d6
+        modules.borrow_mut().add_module(connection);
         let container = Rc::downgrade(&modules);
         let local = match level_override {
             None => GraphwarLocalPlayerManager::new(&mut handler, queue.clone(), container, config),
@@ -806,7 +179,7 @@ impl GraphwarGameClient {
                 &mut handler, queue.clone(), container, config, Some(read),
             ),
         };
-        modules.borrow_mut().add_module(local); // 0x517a87
+        modules.borrow_mut().add_module(local);
         register_game_modules(&modules, &mut handler, &queue, addr.is_some(), true, false);
         Self {
             event_queue: queue,
@@ -815,8 +188,7 @@ impl GraphwarGameClient {
         }
     }
 
-    /// Windows RVA `0x132150`。Linux 在 0x51564c 和 0x515a03 调构造器。
-    /// 联网时增加第 23 个模块。再次调用会替换旧录制器，旧订阅保留弱引用。
+    /// Construct and install a [`GraphwarGameRecorder`] module for live match recording.
     pub fn start_game_recorder(&mut self) {
         let mut modules = self.modules.borrow_mut();
         modules.add_module(GraphwarGameRecorder::new(
@@ -826,15 +198,13 @@ impl GraphwarGameClient {
         ));
     }
 
-    /// Linux `0x518240..0x518318`，先释放对容器的借用再独占借用时钟。
-    /// 调用者在 `0x518297` 的单步返回后决定何时派发事件。
+    /// Advance [`GraphwarTickHandler`] by one 60 Hz step after releasing the container borrow.
     pub fn tick(&self) {
         let tick = self.get_module::<GraphwarTickHandler>();
         tick.borrow_mut().tick();
     }
 
-    /// Windows RVA `0x130fc0`。0x131011 传 72 字节事件、队列地址与临时模块弱引用。
-    /// 只分派这一条，回放播放器决定何时处理队列。
+    /// Dispatch a single inbound server [`GraphwarEvent`] into the client managers without pumping the queue.
     pub fn inject_event(&self, event: GraphwarEvent) {
         crate::graphwar_remote_event_handler::GraphwarRemoteEventHandler::handle_server_remote_event(
             event,
@@ -843,12 +213,12 @@ impl GraphwarGameClient {
         );
     }
 
-    /// Windows RVA `0x1314c0` → `0x134690`，处理器内联在 +8。
+    /// Drain and dispatch all pending events in the client event queue.
     pub fn process_events(&mut self) {
         self.event_handler.process_events();
     }
 
-    /// Windows RVA `0x131f70` → `0x134960`。Linux 0x3d469a 未识别名称时触发 panic。
+    /// Subscribe `callback` to `name` on the client's [`GraphwarEventHandler`].
     pub fn subscribe_to_event(
         &mut self,
         name: &str,
@@ -857,13 +227,12 @@ impl GraphwarGameClient {
         self.event_handler.subscribe_to_event(name, callback);
     }
 
-    /// Linux `0x518400`。探测时复用句柄，每次 tick 仍按 TypeId 重新取。
-    /// 只有确实推进了时间才泵本轮事件。返回计数仅供观测。
+    /// Run the 60 Hz fixed-step catch-up loop, ticking and pumping events while ticks are due.
     pub fn process(&mut self) -> FrameTicks {
         self.process_with(Self::process_events)
     }
 
-    /// 诊断与实机场景共用原版追赶循环。每刻在同一处泵送队列，实机另记录到达的事件。
+    /// Shared 60 Hz catch-up loop invoking `pump` immediately after each due tick.
     fn process_with(&mut self, mut pump: impl FnMut(&mut Self)) -> FrameTicks {
         let tick = self.get_module::<GraphwarTickHandler>();
         let mut frame = FrameTicks::default();
@@ -880,8 +249,7 @@ impl GraphwarGameClient {
     }
 }
 
-/// `0x517abc..0x517ee6`。离线远端事件宿主也使用同一组管理器，省去客户端独有的
-/// 连接、本机玩家和历史记录器。每次先借用容器，构造后立即注册，再归还借用。
+/// Register the shared set of game state managers into `modules` in initialization order.
 pub(crate) fn register_game_modules(
     modules: &Rc<RefCell<GraphwarModuleContainer>>,
     handler: &mut GraphwarEventHandler,
@@ -921,65 +289,47 @@ pub(crate) fn register_game_modules(
         handler,
         queue.clone(),
         weak.clone()
-    )); // 0x517ac7
-    add!(SoldierTable::new(handler, queue.clone(), weak.clone())); // 0x517b03
-    add!(GraphwarPlanePosManager::new(handler, queue.clone())); // 0x517b32
+    ));
+    add!(SoldierTable::new(handler, queue.clone(), weak.clone()));
+    add!(GraphwarPlanePosManager::new(handler, queue.clone()));
     add!(GraphwarGameStateManager::new(
         handler,
         queue.clone(),
         weak.clone(),
         is_server
-    )); // 0x517b71
-    add!(GraphwarFunctionManager::new(queue.clone(), weak.clone())); // 0x517baa
-    add!(GraphwarTargetManager::new(handler, queue.clone(), weak.clone())); // 0x517be6
-    add!(GraphwarTeamManager::new(handler, queue.clone(), weak.clone())); // 0x517c22
-    add!(GraphwarLifeManager::new(handler, queue.clone())); // 0x517c51
-    add!(GraphwarObstacleManager::new(handler, queue.clone(), weak.clone())); // 0x517c8d
-    add!(GraphwarTurnManager::new(handler, queue.clone(), weak.clone())); // 0x517cc9
-    add!(GraphwarEffectManager::new(handler, queue.clone(), weak.clone())); // 0x517d05
-    add!(GraphwarModeManager::new(handler, queue.clone(), weak.clone())); // 0x517d42
-    add!(GraphwarGraphicsManager::new(handler, queue.clone(), weak.clone())); // 0x517d7e
-    add!(GraphwarEntityEffectManager::new(handler, queue.clone(), weak.clone())); // 0x517dba
+    ));
+    add!(GraphwarFunctionManager::new(queue.clone(), weak.clone()));
+    add!(GraphwarTargetManager::new(handler, queue.clone(), weak.clone()));
+    add!(GraphwarTeamManager::new(handler, queue.clone(), weak.clone()));
+    add!(GraphwarLifeManager::new(handler, queue.clone()));
+    add!(GraphwarObstacleManager::new(handler, queue.clone(), weak.clone()));
+    add!(GraphwarTurnManager::new(handler, queue.clone(), weak.clone()));
+    add!(GraphwarEffectManager::new(handler, queue.clone(), weak.clone()));
+    add!(GraphwarModeManager::new(handler, queue.clone(), weak.clone()));
+    add!(GraphwarGraphicsManager::new(handler, queue.clone(), weak.clone()));
+    add!(GraphwarEntityEffectManager::new(handler, queue.clone(), weak.clone()));
     add!(if enable_bot_workers {
         GraphwarComputerPlayerManager::new(handler, queue.clone(), weak.clone())
     } else {
         GraphwarComputerPlayerManager::with_worker(handler, queue.clone(), weak.clone(), None)
-    }); // 0x517df6
+    });
     if record_history {
-        add!(FunctionHistoryRecorder::new(handler, queue.clone(), weak.clone())); // 0x517e32
+        add!(FunctionHistoryRecorder::new(handler, queue.clone(), weak.clone()));
     }
-    add!(GraphwarNameManager::new(handler, queue.clone(), weak.clone())); // 0x517e6e
-    add!(GraphwarColorManager::new(handler, queue.clone(), weak.clone())); // 0x517eaa
-    add!(GraphwarRankManager::new(handler, queue.clone(), weak.clone())); // 0x517ee6
+    add!(GraphwarNameManager::new(handler, queue.clone(), weak.clone()));
+    add!(GraphwarColorManager::new(handler, queue.clone(), weak.clone()));
+    add!(GraphwarRankManager::new(handler, queue.clone(), weak.clone()));
 }
 
 impl GraphwarGameClient {
-    /// Windows RVA `0x1321d0`。释放模块容器借用，随后只读借用连接处理器。
+    /// Query the current TCP [`ConnectionState`](crate::graphwar_client_connection_handler::ConnectionState).
     pub fn get_connection_state(&self) -> crate::graphwar_client_connection_handler::ConnectionState {
         self.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>()
             .borrow()
             .get_connection_state()
     }
 
-    /// `GraphwarGameClient::connect` —— **x86 `0x518320`**（`0xdb` = 219 B）。
-    ///
-    /// ```text
-    /// 518329 mov r15,[rdi+0x40]        ; self+0x40 = Rc<RefCell<ModuleContainer>>
-    /// 51832d mov rax,[r15+0x10]        ; RefCell 借用计数
-    /// 518331 movabs rcx,0x7fff…ff / 51833b cmp / 51838e jae 0x51839a
-    ///                                  ; 借用计数溢出 ⇒ panic（槽 0x9ba878 → 0x925320）
-    /// 518390 inc rax / 518393 mov [r15+0x10],rax   ; borrow()
-    /// 518397 lea rdi,[r15+0x18] / 51839b call 0x46b180  ; get::<GraphwarClientConnectionHandler>()
-    /// 5183a3 test rax,rax / 5183a6 je 0x5183a7         ; None ⇒ panic（槽 0x9ba870 → 0x925410）
-    /// 5183a8 dec qword [r15+0x10]                       ; 结束那次 borrow（临时值）
-    /// 5183b1 cmp qword [rbx+0x10],0 / 5183b6 jne 0x518406 ; 已被可变借用 ⇒ panic（槽 0x9ba6d0）
-    /// 5183b8 mov qword [rbx+0x10],-1                    ; borrow_mut
-    /// 5183c3 add rdi,0x18 / 5183c7 call 0x45a340        ; **内层 connect**
-    /// 5183cc inc qword [rbx+0x10]                       ; 解除 borrow_mut
-    /// 5183d0 dec qword [rbx] / 5183d3 jne / 5183da call *0x9bae78 = 0x524520  ; 掉句柄引用
-    /// ```
-    ///
-    /// 档位：**观测**（三条 panic 臂 + 借用标志偏移 `+0x10` + 句柄数据 `+0x18` + 被调者）。
+    /// Start the asynchronous TCP connection via [`GraphwarClientConnectionHandler::connect`].
     pub fn connect(&self) {
         let handler = self.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
         handler
@@ -988,12 +338,7 @@ impl GraphwarGameClient {
             .connect();
     }
 
-    /// `GraphwarGameClient::disconnect` —— **x86 `0x516370`**（`0xdb` = 219 B）。
-    ///
-    /// 与 [`connect`] **逐项同形**（同 `0xdb` 字节、同 `0x46b180`、同三条 panic 臂、同借用/掉引用
-    /// 序列），唯一差别是内层被调者：`0x5183c7` 的 `0x45a340` ↔ 这里的 `0x5163c7` 的 `0x4592d0`。
-    ///
-    /// 档位：**观测**。
+    /// Close the active TCP connection via [`GraphwarClientConnectionHandler::disconnect`].
     pub fn disconnect(&self) {
         let handler = self.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
         handler
@@ -1003,206 +348,30 @@ impl GraphwarGameClient {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 11. 单测（期望值来自反汇编：一跳 / 三条 panic 臂 / FDE 体量）
-// ---------------------------------------------------------------------------
+#[cfg(all(test, not(feature = "player-build")))]
+#[path = "../re/scaffold/unit_tests/graphwar_game_client__conn_facade_tests.rs"]
+mod conn_facade_tests;
 
-#[cfg(test)]
-mod conn_facade_tests {
-    use super::*;
-
-    #[test]
-    fn conn_facade_anchor_table_is_self_consistent() {
-        assert_eq!(CONN_FACADE_ANCHORS.len(), 2);
-        for (va, lo, hi, size, name) in CONN_FACADE_ANCHORS {
-            assert_eq!(va, lo, "{name}");
-            assert_eq!(hi - lo, *size as u64, "{name}");
-            assert_eq!(*size, 0xdb, "{name}：两条都是 0xdb = 219 字节");
-        }
-        assert_ne!(CONN_FACADE_ANCHORS[0].0, CONN_FACADE_ANCHORS[1].0);
-    }
-
-    /// 两条门面各自**只**调一跳（`0x5183c7` / `0x5163c7`；别处没有内层调用）。
-    #[test]
-    fn each_facade_calls_exactly_one_inner_method() {
-        assert_eq!(CONN_FACADE_TARGETS.len(), 2);
-        for (_, target, _) in CONN_FACADE_TARGETS {
-            assert!(*target == 0x45_a340 || *target == 0x45_92d0);
-        }
-        let client = GraphwarGameClient::new(None, None);
-        let handler = client
-            .modules
-            .borrow()
-            .get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>()
-            .unwrap();
-        *handler.borrow().state.lock().unwrap() =
-            crate::graphwar_client_connection_handler::ConnectionState::Connected;
-        client.disconnect();
-        assert_eq!(
-            handler.borrow().get_connection_state(),
-            crate::graphwar_client_connection_handler::ConnectionState::Disconnected
-        );
-    }
-
-    /// 虚表槽：`connect` 2 个引用点、`disconnect` 4 个引用点（`addr_probe.py callers`）。
-    #[test]
-    fn virtual_slot_usage_counts_match_the_binary() {
-        assert_eq!(CONN_FACADE_VIRTUAL_SLOTS[0].2.len(), 2);
-        assert_eq!(CONN_FACADE_VIRTUAL_SLOTS[1].2.len(), 4);
-        assert_eq!(CONN_FACADE_VIRTUAL_SLOTS[0].1, 0x9b_c460);
-        assert_eq!(CONN_FACADE_VIRTUAL_SLOTS[1].1, 0x9b_a958);
-    }
-
-    /// `0x5183a7` / `0x5163a7`：容器里没有这个模块 ⇒ `unwrap()` panic。
-    #[test]
-    #[should_panic(expected = "None")]
-    fn missing_module_panics_like_the_original_unwrap() {
-        let client = GraphwarGameClient::new(None, None);
-        *client.modules.borrow_mut() = GraphwarModuleContainer::new();
-        client.connect();
-    }
-
-    /// `0x5183b6` / `0x5163b6`：句柄已被可变借用 ⇒ `RefCell` 冲突 panic。
-    #[test]
-    #[should_panic(expected = "already mutably borrowed")]
-    fn already_borrowed_panics_like_the_original_refcell() {
-        let client = GraphwarGameClient::new(None, None);
-        let handler = client
-            .modules
-            .borrow()
-            .get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>()
-            .unwrap();
-        let _held = handler.borrow_mut();
-        client.disconnect();
-    }
-
-    /// 取模块的地址 = `docs/02` §22.3 表里 `GraphwarClientConnectionHandler` 的 x86 `get`。
-    #[test]
-    fn connection_handler_getter_address_matches_the_module_table() {
-        assert_eq!(FN_GET_CONNECTION_HANDLER, 0x46_b180);
-        assert_eq!(FN_GAMECLIENT_CONNECT - FN_GAMECLIENT_DISCONNECT, 0x1f_b0);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 12. F3 落码（T62，2026-11-27）：19 条「只有地址登记、没有函数体」的原版函数
-// ---------------------------------------------------------------------------
-//
-// 起点是 T38/T55 的函数级审计（`fixtures/function_coverage.tsv`）：本模块 36 行里 **19 条**
-// 判 `F3 / register-only`（"地址有登记（注释里写了）但没有贴到任何函数体"）。
-// 本节按 `tools/addr_probe.py fde/dis` 的**逐指令**读法把它们落成**独立的 `fn`**，
-// 每条的真名、FDE 范围、证据档写在它自己的 doc 里。
-//
-// 判据只有两类：
-//
-// * **观测** —— 指令能逐条读出来（`movabs` 立即数 tag / 调用目标 / 结构偏移 / 分支）；
-// * **推断** —— 只能读到形状，语义靠命名与上下文，**缺什么写在条目里**。
-//
-// 事件载荷（tag + 字段形状）有**两条独立来源**相交，这是本节最硬的一层证据：
-// ① 本节反汇编里 `movabs $0x80000000000000NN` 的立即数；
-// ② `src/_scaffold/protocol.rs` 的 `WIRE_SPEC`（线上真字节的字段表，`docs/07-protocol.md` §3.3;
-//    其中 6 类还在 T53 的官服抓包里拿到过真帧）。
-//
-// GraphwarGameClient 共有两条独立的 get_module 单态化，其他方法把取柄过程内联。
-// 0x516450 和 0x5164b0 以及内联点都指到原版 152:22、152:49。
-
-use crate::graphwar_game_recorder::GraphwarGameRecorder;
-use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
-use crate::graphwar_tick_handler::GraphwarTickHandler;
-
-// ---------------------------------------------------------------------------
-// 12.2 两条 `get_module` 单态化（`0x516450` / `0x5164b0`）
-// ---------------------------------------------------------------------------
-//
-// 外部调用分别用于视频片段终点和保存录像。容器位于客户端 +0x40。
-// 两者均取共享借用，克隆命中的 Rc，归还容器借用。没有命中时调用解包失败路径。
-// 四版 Mac 保留完整泛型名，见 tools/macos_module_check.py。
-
-/// 取模块的 `get` 目标之一（`0x516473` 的 `call 0x46aa50`）。
-///
-/// `docs/02-module-map.md` §22.3 的 25 模块表：`0x46aa50` = `get_module::<GraphwarTickHandler>`。
-pub const FN_GET_TICK_HANDLER: u32 = 0x46_aa50;
-
-/// 取模块的 `get` 目标之二（`0x5164d3` 的 `call 0x46aea0`）。
-///
-/// 同上表：`0x46aea0` = `get_module::<GraphwarGameRecorder>`。
-pub const FN_GET_GAME_RECORDER: u32 = 0x46_ae_a0;
-
-// ---------------------------------------------------------------------------
-// 12.6 `update_function`（`0x516ad0`）/ `fire_function`（`0x516510`）
-// ---------------------------------------------------------------------------
-//
-// 两次各自取当前玩家列表，扫描到第一个属于本地且不在电脑表中的玩家即结束。
-// 是否有活动士兵、生命值、当前 GameState 和服务端是否允许执行，均不是这里的判据。
-// 0x516bc2 / 0x5165f6 读取玩家，0x516c42 / 0x516669 附近扫描本地 ID，
-// 0x516cf0 / 0x51671d 命中电脑表时跳过。实跑见 tools/input_delivery_oracle.py。
-
-// ---------------------------------------------------------------------------
-// 12.7 等待循环见下方 GraphwarGameClient::wait_for_players。
-// 12.8 客户端装配（含 local 的额外命名请求）见 graphwar_backend.rs。
-// ---------------------------------------------------------------------------
-// 12.9 原版回放时钟的两个入口（`0x3d6080` / `0x3d7630`），实现见 graphwar_replay_player.rs
-// ---------------------------------------------------------------------------
-//
-// 这两条在 `fixtures/boundary_audit.tsv` 里记的是 `ours_file = src/graphwar_game_client.rs`
-// （panic 主锚 `152:22`/`152:49` **在本文件**），另各引用一次
-// `src/graphwar_replay_player.rs` 的 Location ⇒ 归属 contested（模块文档 §7 已记）。
-// 真名来自 v2 符号锚：`GraphwarReplayPlayer::{toggle_pause,is_paused}`。
-//
-// 两条都**只**操作 `GraphwarTickHandler` 的 `+0x20`/`+0x28` 那一对字段
-// （我方 [`GraphwarTickHandler::frozen_now`]；`+0x28 == 1e9` = "没设"哨兵）：
-//
-// ```text
-// 3d60ad / 3d7659  call 0x46aa50                 ; get_module::<GraphwarTickHandler>()
-// 3d60d9           mov  ebp,dword [rbx+0x40]      ; T+0x28 = frozen nanos
-// 3d60dc           cmp  ebp,0x3b9aca00 ; jne …    ; == 1e9 ⇒ **没冻**（正在走）
-// 3d60e4           call *0x9ba8f8 = clock ; 3d611b mov [rbx+0x38],rax / 3d611f mov [rbx+0x40],edx
-//                                                 ⇒ 把 (secs,nanos) 写成 **now** = 冻结
-// 3d60ec  （已冻分支）r14 = [rbx+0x38]；clock；(0x90cdd0) now−frozen = Duration；
-//                     (0x90c180) 把这段 Duration **加到 base**（`lea rdi,[rbx+0x18]`）；
-//                     3d6116 mov edx,0x3b9aca00 ⇒ 写回哨兵 = **解冻**
-// 3d7674           mov  ebp,dword [rbx+0x40]
-// 3d7685           cmp  ebp,0x3b9aca00 ; setne al  ⇒ **返回 (nanos != 1e9)**
-// ```
-//
-// ⇒ 这是一对**暂停/恢复**：`is_paused()` = 覆盖值已设；`toggle_pause()` 在
-// "没冻 ⇒ 冻成 now" 与 "已冻 ⇒ base += (now − frozen) 后解冻" 之间切。
-// **顺带回答了一个旧 `未知`**：`src/graphwar_tick_handler.rs` 的模块文档写着
-// "没有观测到原版哪个函数把 `+0x20`/`+0x28` 设成真时间" —— 那个写入者就是 `0x3d6080`
-// 的 `0x3d611b`/`0x3d611f` 这两条 `mov`。
-//
-// ⚠️ `self` **不在** `rdi`：两条都从 **`rsi+0x40`** 取模块容器（`0x3d6087` / `0x3d7641`），
-// `rdi` 全程未读。⇒ 真实签名至少是"第一个参数 + `&…`"，第一个参数在函数体里**没用到**。
-// 缺的证据：调用点 `0x3b157c` / `0x3b15f7` 的实参形态（那两个也在 root_node 命令总线里）。
-
-/// 两个 `(secs, nanos)` 时刻之差（纳秒）；`later < earlier` 时夹成 0。
-///
-/// 原版这段在 `0x3d6100 call *0x9baf28`（`0x90cdd0`）里，**含下溢 panic 路径**
-/// （`Duration::checked_sub` 失败时那条 `0x94b340` 收尾前的分支）；这里夹成 0 是**我方选择**。
+/// Saturating nanosecond difference `later - earlier` between two `(secs, nanos)` timestamps.
 pub fn nanos_between(later: (u64, u32), earlier: (u64, u32)) -> u64 {
     let l = later.0 as u128 * 1_000_000_000 + later.1 as u128;
     let e = earlier.0 as u128 * 1_000_000_000 + earlier.1 as u128;
     l.saturating_sub(e).min(u64::MAX as u128) as u64
 }
 
-/// `(secs, nanos)` 加一个纳秒数（原版 `0x3d6110 call *0x9baf30` = `0x90c180(&T+0x0, dur)`）。
+/// Add `d` nanoseconds to a `(secs, nanos)` timestamp with normalized carry.
 pub fn add_nanos(base: (u64, u32), d: u64) -> (u64, u32) {
     let t = base.0 as u128 * 1_000_000_000 + base.1 as u128 + d as u128;
     ((t / 1_000_000_000) as u64, (t % 1_000_000_000) as u32)
 }
 
-
-
-
 impl GraphwarGameClient {
-    /// 0x516450 取时钟，0x5164b0 取录像器。原版两次 unwrap 位于同一源码行。
-    /// 返回共享句柄。调用处可以继续独立借用容器和模块。
+    /// Look up a registered manager `M` and return its cloned `Rc<RefCell<M>>` after releasing the container borrow.
     pub fn get_module<M: 'static>(&self) -> Rc<RefCell<M>> {
         self.modules.borrow().get_module::<M>().unwrap()
     }
 
-    /// Linux 0x516970，Android 0x408e7c。0x5169aa 取连接处理器，0x5169c4
-    /// 要求独占借用。连接标记和编号位于值 +0/+4。仅低字节表示连接状态。
+    /// Queue a `NewBotRequest` with `level` if the client connection has an assigned `connection_id`.
     pub fn request_add_bot(&mut self, level: u32) -> bool {
         let handler = self.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
         let handler = handler.borrow_mut();
@@ -1216,23 +385,7 @@ impl GraphwarGameClient {
         true
     }
 
-    /// `0x5175b0` —— `GraphwarGameClient::request_game_name_change`（真名来自 v2 符号锚）
-    /// （FDE `0x5175b0..0x517684`，0xd4 = 212 B）。
-    ///
-    /// ```text
-    /// 5175be  mov  rbp,(%rdi)                ; self.0 = 客户端状态（Rc）
-    /// 5175c1  cmp  [rbp+0x10],0 ; jne 51766b ; RefCell::borrow_mut 冲突臂（槽 0x9ba6d0）
-    /// 5175cf  mov  [rbp+0x10],-1             ; borrow_mut
-    /// 5175db  test rdx,rdx ; jns 5175f1      ; name.len() < 0 ⇒ alloc 错误臂（0x91dd8c）
-    /// 5175f6  call *0x9ba628 = __rust_alloc   ; 51760a call *0x9ba630 = alloc(1, len)
-    /// 517621  call *0x9ba638 = memcpy        ; 把 (rsi, rdx) 复制成 String
-    /// 51763e  movabs $0x8000000000000016      ; ⇒ tag 22 = GameNameRequest
-    /// 517652  call *0x9bac80                  ; = Vec::push（队列在 [rbp+0x18]）
-    /// 517658  inc  [rbp+0x10]                 ; 解除 borrow_mut
-    /// ```
-    ///
-    /// 档位：**观测**（tag、alloc/memcpy、push、借用序列全部逐条可指）。
-    /// 线格式 `{"GameNameRequest":{"game_name":"…"}}` 与 `WIRE_SPEC` 一致（`docs/07` §3.3，tag 22）。
+    /// Queue a `GameNameRequest` to change the room name.
     pub fn request_game_name_change(&mut self, game_name: &str) {
         self.event_queue.borrow_mut().add_event(
             GraphwarEvent::GameNameRequest(ge::GameNameRequestEvent {
@@ -1241,54 +394,17 @@ impl GraphwarGameClient {
         );
     }
 
-    /// `0x517490` —— `GraphwarGameClient::request_lock_change`（FDE `0x517490..0x5175ac`，0x11c）。
-    ///
-    /// ```text
-    /// 5174a5  mov  r12,[rdi+0x40]              ; 模块容器
-    /// 5174c7  call 0x46be70                    ; get_module::<GraphwarGameStateManager>()
-    /// 5174d4  dec  [r12+0x10]                  ; 结束容器 borrow
-    /// 5174de  cmp  [rbx+0x10],0 ; jne panic    ; 句柄自己的 RefCell（槽 0x9ba6d0）
-    /// 5174e5  mov  r12,(%r14)                  ; self.0 = 客户端状态
-    /// 5174f0  movzx eax,byte [rbx+0x136]       ; ← 读那个 bool
-    /// 5174f7  mov  [r12+0x10],-1               ; borrow_mut
-    /// 517505  xor  al,1                        ; ⇒ **取反**
-    /// 51750b  add  r15,0x45                    ; r15 = 0x7fff…ffff ⇒ tag 0x8000000000000044 = **68**
-    /// 517519  call *0x9bac80                   ; = Vec::push（记录 {tag, bool}）
-    /// 51751f  inc  [r12+0x10]                  ; 解除 borrow_mut
-    /// ```
-    ///
-    /// 档位：**观测**（tag 68 / 取反 / 字段偏移）。线格式 `{"LockRequest":{"lock":bool}}`
-    /// （`WIRE_SPEC`，`docs/07` §3.3；T53 官服抓包拿到 2 帧真 `LockRequest`）。
-    ///
-    /// 调用者：**只从虚表槽 `0x9bc160`** 被调用（`graphwar_setup_control` 的两处）。
+    /// Queue a `LockRequest` toggling the current room lock state in `GraphwarGameStateManager`.
     pub fn request_lock_change(&mut self) {
         use crate::graphwar_game_state_manager::GraphwarGameStateManager;
         let state = self.get_module::<GraphwarGameStateManager>();
-        // 0x5174de checks exclusive access; 0x5174f0 reads +0x11e in the value.
         let state = state.borrow_mut();
         self.event_queue.borrow_mut().add_event(
             GraphwarEvent::LockRequest(ge::LockRequestEvent { lock: !state.lock }),
         );
     }
 
-    /// `0x5172d0` —— `GraphwarGameClient::send_chat_message`（FDE `0x5172d0..0x51748d`，0x1bd）。
-    ///
-    /// ```text
-    /// 5172de  mov  rbx,rsi                     ; rsi = &ChatMessage（24 B，复制走）
-    /// 51730a  call 0x46b180                    ; get_module::<GraphwarClientConnectionHandler>()
-    /// 51732f  mov  [r14+0x10],-1               ; 句柄 borrow_mut
-    /// 517337  cmp  byte [r14+0x18],0 ; je 51739d   ; **没连接 ⇒ 什么都不发，直接收尾**
-    /// 51734c  mov  eax,dword [r14+0x1c]        ; entity_id
-    /// 517350  mov  [r13+0x10],-1               ; 客户端状态 borrow_mut
-    /// 51735c/517365  movups [rbx] → [rsp+0x18] ; String（24 B）落位
-    /// 51736d  mov  [rsp+0x30],eax              ; entity_id 落 +0x20
-    /// 517371  add  r12,0x47                    ; r12 = 0x7fff…ffff ⇒ tag 0x8000000000000046 = **70**
-    /// 51737f  call *0x9bac80                   ; = Vec::push
-    /// ```
-    ///
-    /// ⇒ **没连接时一条事件都不发**（`0x51733c je 0x51739d`）。档位：**观测**。
-    /// 线格式 `{"ChatMessageRequest":{"entity_id":i64,"message":"…"}}`（`WIRE_SPEC`，tag 70；
-    /// T53 官服抓包 1 帧真样本）。
+    /// Queue a `ChatMessageRequest` tagged with the local `connection_id` if connected.
     pub fn send_chat_message(&mut self, message: String) -> bool {
         let handler = self.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
         let handler = handler.borrow_mut();
@@ -1302,8 +418,7 @@ impl GraphwarGameClient {
         true
     }
 
-    /// Linux 0x516ad0。0x516e09 入队后直接清理当前玩家向量，不回到循环头。
-    /// 返回值只供宿主判断是否入队。标签和文本字节见 fixtures/input_delivery.jsonl。
+    /// Queue a `FunctionUpdateRequest` for the first current-turn player that is local and not a bot.
     pub fn update_function(&mut self, function: &str) -> bool {
         use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
         use crate::graphwar_turn_manager::GraphwarTurnManager;
@@ -1328,8 +443,7 @@ impl GraphwarGameClient {
         false
     }
 
-    /// Linux 0x516510。0x51652e 先调用 update_function，再独立取得三个模块和玩家向量。
-    /// 0x5167b8 只排入第一个符合条件的 FunctionFireRequest，返回值供宿主计数。
+    /// Send [`Self::update_function`] followed by a `FunctionFireRequest` for the first active local human player.
     pub fn fire_function(&mut self, function: &str) -> bool {
         use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
         use crate::graphwar_turn_manager::GraphwarTurnManager;
@@ -1352,23 +466,8 @@ impl GraphwarGameClient {
         false
     }
 
-    /// `0x516fd0` —— `GraphwarGameClient::wait_for_players`（FDE `0x516fd0..0x5172c5`，0x2f5）。
-    ///
-    /// ```text
-    /// 517020  <循环头>  取模块容器 → get conn_handler
-    /// 51706c  cmp byte [rbx+0x18],0 ; je 0x517180     ; 没连接 ⇒ 这一圈只 process+sleep
-    /// 51708a  r12d = [conn_handler+0x1c]              ; 服务端分配的连接号
-    /// 517099  get_module::<GraphwarPlayerManager>()   ; 0x46a490
-    /// 517118  call 0x3bf230                           ; 用 id 查 player 表
-    /// 517155  test r15,r15 ; jne 0x5171ac              ; 查到了 ⇒ **返回**
-    /// 517189  call rbp = 0x518400                      ; GraphwarGameClient::process
-    /// 51718d  mov $0xf4240,%esi ; 517192 call r15      ; sleep 1 ms
-    /// 5171a7  jmp 0x517020                              ; 回到循环头
-    /// ```
-    ///
-    /// 〔观测〕0x516fd0、Android 0x4094ec、Mac 双架构见 tools/client_wait_oracle.py。
-    /// 轮询持有连接 Rc 至睡眠返回。两次独占借用均在 process 之前释放。
-    /// 帧处理和休眠可替换以复核同一组输入。false 是嵌入宿主的中止信号。
+    /// Poll `process` with a 1 ms `sleep` interval until at least one player is registered
+    /// under the local connection's `connection_id`, or until `process` returns `false`.
     pub fn wait_for_players<S: Transport + Send + 'static>(
         &mut self,
         mut process: impl FnMut(&mut Self) -> bool,
@@ -1399,324 +498,21 @@ impl GraphwarGameClient {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 13. 单测（期望值全部来自 §12 各条反汇编里的立即数/分支，不来自实现本身）
-// ---------------------------------------------------------------------------
+#[cfg(all(test, not(feature = "player-build")))]
+#[path = "../re/scaffold/unit_tests/graphwar_game_client__f3_landing_tests.rs"]
+mod f3_landing_tests;
 
-#[cfg(test)]
-mod f3_landing_tests {
-    use super::*;
-
-    #[test]
-    fn setup_requests_use_the_shared_queue_and_preserve_player_bits() {
-        use GraphwarEvent::*;
-        let mut client = after_initial_state();
-        let player_id = 0xfedcba98;
-        client.request_change_team(player_id);
-        client.request_remove_player(player_id);
-        client.request_add_soldier(player_id);
-        client.request_remove_soldier(player_id);
-        client.request_axis_mode_change();
-        client.request_function_mode_change();
-        client.request_turn_mode_change();
-        client.request_time_mode_change();
-        let mut queue = client.event_queue.borrow_mut();
-        for (index, event) in [
-            ChangeTeamRequest(ge::ChangeTeamRequestEvent { player_id }),
-            RemovePlayerRequest(ge::RemovePlayerRequestEvent { player_id }),
-            AddSoldierRequest(ge::AddSoldierRequestEvent { player_id }),
-            RemoveSoldierRequest(ge::RemoveSoldierRequestEvent { player_id }),
-            AxisModeChangeRequest(ge::AxisModeChangeRequestEvent {}),
-            FunctionModeChangeRequest(ge::FunctionModeChangeRequestEvent {}),
-            TurnModeChangeRequest(ge::TurnModeChangeRequestEvent {}),
-            TimeModeChangeRequest(ge::TimeModeChangeRequestEvent {}),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            assert_eq!(
-                event.wire_tag(),
-                REQUEST_CONSTRUCTORS[index].kind.event().wire_tag()
-            );
-            assert_eq!(queue.get_event(), Some(event));
-        }
-        assert!(queue.is_empty());
-    }
-
-    // -- 12.2 两条 get_module 单态化 -----------------------------------------
-
-    #[test]
-    fn client_get_returns_the_registered_module_and_releases_its_borrow() {
-        let client = after_initial_state();
-        let recorder = Rc::new(RefCell::new(GraphwarGameRecorder::detached()));
-        client.modules.borrow_mut().add_module(recorder.clone());
-        let clock = client.modules.borrow().get_module::<GraphwarTickHandler>().unwrap();
-        let counts = (Rc::strong_count(&recorder), Rc::strong_count(&clock));
-        {
-            let _guard = client.modules.borrow();
-            let time = client.get_module::<GraphwarTickHandler>();
-            let saved = client.get_module::<GraphwarGameRecorder>();
-            assert!(Rc::ptr_eq(&saved, &recorder) && Rc::ptr_eq(&time, &clock));
-            assert_eq!(Rc::strong_count(&saved), counts.0 + 1);
-            assert_eq!(Rc::strong_count(&time), counts.1 + 1);
-            drop(_guard);
-            assert!(client.modules.try_borrow_mut().is_ok());
-        }
-        assert_eq!(counts, (Rc::strong_count(&recorder), Rc::strong_count(&clock)));
-    }
-
-    #[test]
-    #[should_panic(expected = "None")]
-    fn missing_module_panics_like_the_original_unwrap() {
-        after_initial_state().get_module::<GraphwarGameRecorder>();
-    }
-
-    #[test]
-    fn bot_request_uses_the_connection_handler_even_when_local_ids_disagree() {
-        let mut client = after_initial_state();
-        let handler = client.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
-        let local = client.get_module::<GraphwarLocalPlayerManager>();
-        for line in include_str!("../re/fixtures/add_bot_requests.jsonl").lines() {
-            let row: serde_json::Value = serde_json::from_str(line).unwrap();
-            let level = row["level"].as_u64().unwrap() as u32;
-            if let Some(index) = row["index"].as_u64() {
-                assert_eq!(add_bot_value(&format!("add_bot_{index}")), Some(level));
-            }
-            handler.borrow_mut().connection_id = row["connected"].as_bool().unwrap()
-                .then_some(row["connection_id"].as_u64().unwrap() as u32);
-            local.borrow_mut().connection_id = row["local"].as_bool().unwrap()
-                .then_some(row["local_id"].as_u64().unwrap() as u32);
-            client
-                .event_queue
-                .borrow_mut()
-                .add_event(GraphwarEvent::GameStartRequest(
-                    ge::GameStartRequestEvent {},
-                ));
-            assert_eq!(client.request_add_bot(level), !row["record"].is_null());
-            let mut queue = client.event_queue.borrow_mut();
-            assert_eq!(
-                queue.get_event(),
-                Some(GraphwarEvent::GameStartRequest(
-                    ge::GameStartRequestEvent {}
-                ))
-            );
-            if !row["record"].is_null() {
-                let event = queue.get_event().unwrap();
-                let GraphwarEvent::NewBotRequest(ge::NewBotRequestEvent {
-                    connection_id,
-                    level,
-                }) = event
-                else {
-                    panic!("unexpected request: {event:?}");
-                };
-                let mut record = (EVENT_TAG_BASE | u64::from(event.wire_tag())).to_le_bytes().to_vec();
-                record.extend(connection_id.to_le_bytes());
-                record.extend(level.to_le_bytes());
-                let hex: String = record.iter().map(|v| format!("{v:02x}")).collect();
-                assert_eq!(hex, row["record"]);
-                let wire = event.serialize().unwrap();
-                assert_eq!(wire, row["wire"].as_str().unwrap().as_bytes());
-            }
-            assert!(queue.is_empty());
-        }
-    }
-
-    fn after_initial_state() -> GraphwarGameClient {
-        let client = GraphwarGameClient::new(None, None);
-        let initial = client.event_queue.borrow_mut().get_event().unwrap();
-        assert_eq!(initial.wire_tag(), 30);
-        assert!(client.event_queue.borrow().is_empty());
-        client
-    }
-
-    // -- 12.3 request_game_name_change --------------------------------------
-
-    /// tag 22 + 载荷是那个串本身（`0x51763e` 的立即数 / `0x517621` 的 memcpy）。
-    #[test]
-    fn game_name_request_carries_the_name_and_tag_22() {
-        let mut client = after_initial_state();
-        client.request_game_name_change("US Room 1");
-        let item = client.event_queue.borrow_mut().get_event().unwrap();
-        assert_eq!(item.wire_tag(), 22);
-        assert_eq!(item, GraphwarEvent::GameNameRequest(ge::GameNameRequestEvent {
-            game_name: "US Room 1".to_owned(),
-        }));
-        assert!(client.event_queue.borrow().is_empty());
-    }
-
-    #[test]
-    fn lock_request_negates_the_flag_and_uses_tag_68() {
-        use crate::graphwar_game_state_manager::GraphwarGameStateManager;
-        let mut client = after_initial_state();
-        let state = client.modules.borrow().get_module::<GraphwarGameStateManager>().unwrap();
-        for flag in [false, true] {
-            state.borrow_mut().lock = flag;
-            client.request_lock_change();
-            let item = client.event_queue.borrow_mut().get_event().unwrap();
-            assert_eq!(item.wire_tag(), 68);
-            assert_eq!(item, GraphwarEvent::LockRequest(ge::LockRequestEvent { lock: !flag }));
-            assert_eq!(state.borrow().lock, flag);
-        }
-        assert!(client.event_queue.borrow().is_empty());
-    }
-
-    #[test]
-    fn chat_message_sends_one_event_with_local_entity_id() {
-        let mut client = after_initial_state();
-        let handler = client.modules.borrow()
-            .get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>().unwrap();
-        handler.borrow_mut().connection_id = Some(232);
-        assert!(client.send_chat_message("hi".into()));
-        let item = client.event_queue.borrow_mut().get_event().unwrap();
-        assert_eq!(item.wire_tag(), 70);
-        assert_eq!(item, GraphwarEvent::ChatMessageRequest(ge::ChatMessageRequestEvent {
-            entity_id: 232,
-            message: "hi".into(),
-        }));
-        assert!(client.event_queue.borrow().is_empty());
-    }
-
-    #[test]
-    fn chat_message_sends_nothing_when_not_connected() {
-        let mut client = after_initial_state();
-        assert!(!client.send_chat_message("hi".into()));
-        assert!(client.event_queue.borrow().is_empty());
-    }
-
-    // -- 12.6 update_function / fire_function -------------------------------
-
-    #[test]
-    fn input_with_no_turn_does_not_queue_even_if_player_list_is_nonempty() {
-        let mut client = after_initial_state();
-        let local = client.modules.borrow().get_module::<GraphwarLocalPlayerManager>().unwrap();
-        local.borrow_mut().player_ids.push(3);
-        assert!(!client.update_function("x"));
-        assert!(!client.fire_function("x"));
-        assert!(client.event_queue.borrow().is_empty());
-    }
-
-    // -- 12.7 wait_for_players ---------------------------------------------
-
-    #[test]
-    fn wait_for_players_releases_borrows_and_honours_host_abort() {
-        use std::net::TcpStream;
-        use crate::graphwar_player_manager::GraphwarPlayerManager;
-        let mut core = GraphwarGameClient::new(None, None);
-        let handler = core.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
-        let players = core.get_module::<GraphwarPlayerManager>();
-        let entry_count = Rc::strong_count(&handler);
-        let mut slept = 0;
-        assert!(!core.wait_for_players::<TcpStream>(|_| {
-            assert!(handler.try_borrow_mut().is_ok());
-            assert!(players.try_borrow_mut().is_ok());
-            assert_eq!(Rc::strong_count(&handler), entry_count + 1);
-            false
-        }, |_| slept += 1));
-        assert_eq!(slept, 0);
-        assert_eq!(Rc::strong_count(&handler), entry_count);
-    }
-
-    #[test]
-    fn wait_for_players_gets_the_current_connection_every_round() {
-        use std::net::TcpStream;
-        use crate::graphwar_player_manager::GraphwarPlayerManager;
-        let mut first = GraphwarGameClient::new(None, None);
-        let second = GraphwarGameClient::new(None, None);
-        let old = first.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
-        let new = second.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
-        new.borrow_mut().connection_id = Some(7);
-        first.get_module::<GraphwarPlayerManager>().borrow_mut().players.insert(1, 7);
-        let mut slept = 0;
-        assert!(first.wait_for_players::<TcpStream>(|core| {
-            assert_eq!(Rc::strong_count(&old), 3);
-            core.modules.borrow_mut().add_module(new.clone());
-            true
-        }, |duration| {
-            assert_eq!(duration, std::time::Duration::from_millis(1));
-            assert_eq!(Rc::strong_count(&old), 2);
-            slept += 1;
-            assert_eq!(slept, 1);
-        }));
-        assert_eq!(Rc::strong_count(&old), 1);
-        assert_eq!(slept, 1);
-    }
-
-    #[test]
-    fn backend_keys_match_legacy_command_entry() {
-        for (name, expected) in [
-            ("start_game", CommandAction::Queue(Event::GameStartRequest)),
-            ("fire", CommandAction::FireRequest),
-            ("", CommandAction::Ignored),
-            ("Fire", CommandAction::Ignored),
-            ("fire ", CommandAction::Ignored),
-            ("Start_game", CommandAction::Ignored),
-            ("start_game_", CommandAction::Ignored),
-        ] {
-            assert_eq!(GraphwarBackend::classify_button(name), expected);
-            assert_eq!(on_command(name), expected);
-        }
-    }
-
-    // -- 12.9 回放时钟 ------------------------------------------------------
-
-    /// 哨兵/取反：新建的 handler `frozen_now == None` ⇒ `is_paused` 假
-    /// （`0x3d7685 cmp …0x3b9aca00` 的 `setne`）。
-    #[test]
-    fn is_paused_is_exactly_frozen_now_is_some() {
-        let mut h = GraphwarTickHandler::default();
-        assert!(!h.is_paused());
-        h.set_elapsed_time(std::time::Duration::new(1_000, 5));
-        assert!(h.is_paused());
-        h.clear_now();
-        assert!(!h.is_paused());
-    }
-
-    /// 第一次 `toggle_pause` = **冻结**到 now，base 不动；
-    /// 第二次 = **解冻**，base 前进"暂停了多久"（`0x3d6100` → `0x3d6110`）。
-    #[test]
-    fn toggle_pause_freezes_then_shifts_the_base_by_the_pause_duration() {
-        let mut h = GraphwarTickHandler::default();
-        let start = h.base;
-        let freeze = start + std::time::Duration::new(900, 250);
-        h.toggle_pause_at(freeze);
-        assert!(h.is_paused(), "切换后是暂停");
-        assert_eq!(h.frozen_now, Some(freeze));
-        assert_eq!(h.base, start, "冻结不动 base");
-        let resume = start + std::time::Duration::new(903, 1_000);
-        h.toggle_pause_at(resume);
-        assert!(!h.is_paused(), "切换后是播放");
-        assert_eq!(h.frozen_now, None, "解冻写回的是 1e9 哨兵");
-        assert_eq!(h.base, start + std::time::Duration::new(3, 750), "base 前进暂停时长");
-    }
-
-    /// 纳秒进位的边界（`0x90cdd0` / `0x90c180` 这两跳的算术）。
-    #[test]
-    fn nanosecond_helpers_carry_properly() {
-        assert_eq!(nanos_between((2, 0), (1, 0)), 1_000_000_000);
-        assert_eq!(nanos_between((1, 5), (1, 9)), 0, "反序夹成 0");
-        assert_eq!(add_nanos((1, 999_999_999), 1), (2, 0));
-        assert_eq!(add_nanos((0, 0), 1_500_000_000), (1, 500_000_000));
-    }
-}
-
-// ===========================================================================
-// 13. 活体 60 Hz 客户端运行时：`LiveGameClient`
-// ===========================================================================
-//
-// 驱动 Campaign / LAN Host / LAN&Online Join / Replay 四种模式的统一活体客户端：
-// 持有 22 管理器容器、`ModuleContainerRemoteHost`、`GraphwarLocalPlayerManager`、
-// 非阻塞 `GraphwarClientConnectionHandler<TcpStream>`、拥有播放器的后端句柄
-// 以及异步 C-03 Bot 进化工作线程。
-
+/// Unified 60 Hz live client runtime driving campaign, LAN/online multiplayer, and replay sessions.
 pub mod live_runtime {
+    use super::{GraphwarGameClient, GraphwarPlayerConfig};
     use std::cell::RefCell;
     use std::collections::{BTreeMap, HashMap, HashSet};
     use std::net::{SocketAddr, TcpStream};
     use std::rc::Rc;
-    use super::{GraphwarGameClient, GraphwarPlayerConfig};
 
     use crate::events::Event;
     use crate::game::GraphwarGameStateManager;
+    use crate::graphwar_backend::GraphwarBackend;
     use crate::graphwar_client_connection_handler::{
         ConnectionState, GraphwarClientConnectionHandler,
     };
@@ -1725,6 +521,10 @@ pub mod live_runtime {
     use crate::graphwar_effect_manager::EffectType;
     use crate::graphwar_event::{self as ge, GraphwarEvent};
     use crate::graphwar_function_manager::GraphwarFunctionManager;
+    use crate::graphwar_game_recorder::EventInfo;
+    use crate::graphwar_game_state_manager::{
+        GraphwarGameResult, GraphwarGameState as GameState,
+    };
     use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
     use crate::graphwar_life_manager::LifeState;
     use crate::graphwar_local_player_manager::{
@@ -1736,16 +536,12 @@ pub mod live_runtime {
     use crate::graphwar_player_manager::GraphwarPlayerManager;
     use crate::graphwar_rank_manager::GraphwarRankManager;
     use crate::graphwar_remote_event_handler::ModuleContainerRemoteHost;
-    use crate::graphwar_game_recorder::EventInfo;
     use crate::graphwar_replay_player::{GraphwarReplayPlayer, ReplayInjectTarget};
     use crate::graphwar_soldier_manager::SoldierTable;
     use crate::graphwar_target_manager::GraphwarTargetManager;
     use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
     use crate::graphwar_tick_handler::{GraphwarTickHandler, NANOS_PER_SECOND};
     use crate::graphwar_turn_manager::{TurnManager, TurnMode};
-    use crate::graphwar_game_state_manager::{GraphwarGameResult, GraphwarGameState as GameState};
-
-    use crate::graphwar_backend::GraphwarBackend;
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum LiveClientMode {
@@ -1791,8 +587,7 @@ pub mod live_runtime {
         pub connection_id: u32,
         pub is_bot: bool,
         pub bot_tier: i32,
-        // 0x4d3ad6、0x4c1f37 和 0x4c33e7 分别检查各自表的命中情况。
-        // PlayerInfo 已到不代表队伍、名字或外观就在同一帧抵达。
+        // Team, name, and cosmetics may arrive in separate frames after PlayerInfo.
         pub team: Option<GraphwarTeam>,
         pub soldiers: u8,
         pub name: Option<String>,
@@ -1803,8 +598,7 @@ pub mod live_runtime {
         pub rank: Option<u32>,
     }
 
-    /// 客户端界面与调试计数。接收回调只保留事件名及最近一次函数摘要，
-    /// 不持有原始帧或需要二次分发的游戏事件。
+    /// Lightweight summary of inbound events observed during a frame.
     #[derive(Default)]
     struct ReceiveSummary {
         tags: Vec<Event>,
@@ -1844,8 +638,7 @@ pub mod live_runtime {
         pub remote_host: ModuleContainerRemoteHost,
         pub local_player_mgr: Rc<RefCell<GraphwarLocalPlayerManager>>,
         pub conn_handler: Option<Rc<RefCell<GraphwarClientConnectionHandler<TcpStream>>>>,
-        // Standalone clients and the UI share the same owner. The backend
-        // stores only its client slot metadata and cannot retain LiveGameClient.
+        // Standalone clients and the UI share the same owner; GraphwarBackend stores only its client slot.
         pub replay_path: Option<String>,
         pub remote_addr: Option<SocketAddr>,
         pub local_connection_id: Option<u32>,
@@ -1867,7 +660,7 @@ pub mod live_runtime {
         pub last_fired_soldier: Option<u32>,
         plane_events: Option<PlaneEvents>,
         pub pending_effect_spawns: Vec<LiveEffectSpawn>,
-        /// 独立网络探针观察副本。实机 GraphwarSetupControl 由 Backend 直接订阅。
+        /// Observed chat messages for standalone network probes (`GraphwarSetupControl` subscribes directly via `GraphwarBackend`).
         pub pending_chat_messages: Vec<(u32, String)>,
         pub dead_since_tick: HashMap<u32, u32>,
         pub current_obstacles: Vec<(f64, f64, f64)>,
@@ -1884,7 +677,6 @@ pub mod live_runtime {
             .with_diagnostic_output(|line| println!("{line}"))
         }
 
-        // 0x514f2c..0x514f6f 传 [::1]:0 和后端 +0x1d0 的配置。不会主动连接。
         fn standalone_backend(
             config: Rc<RefCell<GraphwarPlayerConfig>>,
         ) -> (Rc<RefCell<GraphwarBackend>>, PlaneEvents) {
@@ -2062,7 +854,7 @@ pub mod live_runtime {
             session.unwrap()
         }
 
-        /// Root-node disconnect and ExitPlay save before stopping the client.
+        /// Save the recorded match prior to disconnecting or exiting the play screen.
         pub fn save_game(&self) {
             if self.is_replay() {
                 return;
@@ -2076,7 +868,6 @@ pub mod live_runtime {
         }
 
         pub fn is_replay(&self) -> bool {
-            // 播放器在后端被借用时，TickRequest 仍属于回放。
             self.mode == LiveClientMode::Replay
         }
 
@@ -2123,7 +914,7 @@ pub mod live_runtime {
                 + rem.as_secs_f64() / crate::graphwar_tick_handler::tick_seconds()
         }
 
-        /// 返回给 `GraphwarReplayPlayer` 的 `frozen_now` 纳秒值（`NANOS_PER_SECOND` 表示未冻结运行中）。
+        /// Return the frozen clock nanosecond field (`NANOS_PER_SECOND` sentinel when running).
         pub fn tick_override_nanos(&self) -> u32 {
             let th = self.module::<GraphwarTickHandler>();
             let guard = th.borrow();
@@ -2133,7 +924,7 @@ pub mod live_runtime {
             }
         }
 
-        /// 返回给 `GodotPlayScreenHost` 的界面暂停标记（`NANOS_PER_SECOND` 表示已暂停，`0` 表示运行中）。
+        /// Return the UI pause sentinel (`NANOS_PER_SECOND` when paused, `0` when running).
         pub fn ui_pause_override_nanos(&self) -> u32 {
             if self.is_paused() {
                 NANOS_PER_SECOND
@@ -2156,7 +947,7 @@ pub mod live_runtime {
             guard.sync_to_now();
         }
 
-        /// 0x406b80 和 0x5147d6 是后端的调用点。独立客户端也复用同一等待循环。
+        /// Block until the local player joins the server's player table or connection fails.
         pub fn wait_for_players(&mut self) -> bool {
             let backend = self.backend.clone();
             let mut backend = backend.borrow_mut();
@@ -2164,7 +955,7 @@ pub mod live_runtime {
             core.wait_for_players::<TcpStream>(|client| self.process_wait_frame(client), std::thread::sleep)
         }
 
-        /// 〔复原端保护〕断线或未请求玩家时结束阻塞。原版 0x516fd0 未见此退出分支。
+        /// Abort waiting if no local player was requested or if the connection closed or failed.
         fn wait_failed(&self, core: &GraphwarGameClient) -> bool {
             !self.request_player_on_connect
                 || matches!(core.get_connection_state(), ConnectionState::Disconnected | ConnectionState::Failed)
@@ -2175,7 +966,7 @@ pub mod live_runtime {
             if self.wait_failed(core) {
                 return false;
             }
-            // One pump may deliver the player and a disconnect together.
+            // One pump may deliver both PlayerInfo and a subsequent disconnect.
             self.process_game_client(core) == 0 || !self.wait_failed(core)
         }
 
@@ -2236,13 +1027,12 @@ pub mod live_runtime {
                 .get_end_of_turn_tick()
         }
 
-        /// 0x3da29e..0x3da2e9。胜负提示取结算时存下的同一个字节。后续回到 Setup
-        /// 时实体表可已变动，战役存档 0x3afd95 仍从管理器读先前的胜方。
+        /// Return the match outcome stored on `GraphwarGameStateManager` when `EndingGame` entered.
         pub fn game_result(&self) -> Option<GraphwarGameResult> {
             self.module::<GraphwarGameStateManager>().borrow().winner
         }
 
-        /// Linux 表示，用于诊断和回放对照。
+        /// Encode `Option<GraphwarGameResult>` as a byte (`3` for `None`).
         pub fn winner_byte(&self) -> u8 {
             self.game_result().map_or(3, |result| result as u8)
         }
@@ -2347,8 +1137,7 @@ pub mod live_runtime {
             (t1, t2)
         }
 
-        /// 对应 `GraphwarFunctionInput::process` 的在场射手判定（独立于 `GameState`）：
-        /// 返回 `(active_soldier, is_local_human, function_text)`。
+        /// Query `(active_soldier, is_local_human, function_text)` matching `GraphwarFunctionInput::process`.
         pub fn function_input_turn_info(&self) -> (Option<u32>, bool, String) {
             let backend = self.backend.borrow();
             let Some(client) = backend.client.as_ref() else { return (None, false, String::new()) };
@@ -2359,7 +1148,7 @@ pub mod live_runtime {
             (active, local, text)
         }
 
-        /// 返回当前处于本回合的本地人类 `(player_id, soldier_id)`（若无返回 `None`）。
+        /// Return `(player_id, soldier_id)` of the local human player currently on turn, if any.
         pub fn active_local_human_turn(&self) -> Option<(u32, u32)> {
             if self.is_replay() || self.game_state() != GameState::WaitingForFunctions {
                 return None;
@@ -2458,7 +1247,7 @@ pub mod live_runtime {
                 && self.backend.borrow_mut().set_game_name(name.to_owned())
         }
 
-        /// 独立联机探针可以指定锁值。房间按钮由后端按现有状态取反。
+        /// Queue an explicit `LockRequest` (used by standalone network probes; UI toggles via `GraphwarBackend`).
         pub fn send_lock(&mut self, lock: bool) -> bool {
             if self.is_replay() || self.conn_handler.is_none() {
                 return false;
@@ -2476,7 +1265,7 @@ pub mod live_runtime {
                     .is_some_and(|c| c.send_chat_message(message.to_owned()))
         }
 
-        /// 0x459360 在连接处理器内直接发送一次 ConnectionRemoved。
+        /// Close the active client connection and cancel pending bot worker tasks.
         pub fn disconnect(&mut self) {
             if self.conn_handler.is_some() {
                 self.backend.borrow().client.as_ref().unwrap().disconnect();
@@ -2550,7 +1339,7 @@ pub mod live_runtime {
             self.ticks_processed = self.ticks_processed.wrapping_add(1);
         }
 
-        /// 独立探针的入口。播放器已经借用了后端，直接将同一个客户端传入。
+        /// Inject an inbound [`GraphwarEvent`] directly into the underlying client for standalone probes.
         pub fn dispatch_inbound_event(&mut self, ev: GraphwarEvent) {
             let backend = self.backend.clone();
             if let Some(core) = &backend.borrow().client {
@@ -2585,13 +1374,13 @@ pub mod live_runtime {
         fn process_pending(&mut self, core: &mut GraphwarGameClient) {
             let is_replay = self.is_replay();
 
-            // 旁观探针可关闭 8 号建人请求。战役和普通房间都由同一事件泵派发。
+            // Spectator probes may suppress automatic NewPlayerRequest emission.
             let request = self.request_player_on_connect;
             while let Some((entry, _)) = core.event_handler.process_next_event_if(|event| {
                 request || !matches!(event, GraphwarEvent::NewPlayerRequest(_))
             }) {
                 match entry {
-                    // 只记录生命管理器真正提交的变更，排队仍在时入站 LifeInfo 可能被过滤。
+                    // Track only committed LifeInfo transitions emitted by LifeState.
                     GraphwarEvent::LifeInfo(ge::LifeInfoEvent { entity_id, alive }) => {
                         if alive {
                             self.dead_since_tick.remove(&entity_id);
@@ -2604,7 +1393,6 @@ pub mod live_runtime {
                     GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state })
                         if !is_replay && game_state == crate::graphwar_game_state_manager::GraphwarGameState::Setup =>
                     {
-                        // Linux 客户端收到 Setup 后仍保留函数表。这里只处理界面与宿主工作线程。
                         self.module::<ComputerPlayers>().borrow_mut().cancel_pending();
                         self.setup_state_dirty = true;
                     }
@@ -2675,7 +1463,7 @@ pub mod live_runtime {
                     | GraphwarEvent::TimeModeInfo(_) => {
                         self.setup_state_dirty = true;
                     }
-                    // 实际发送由连接处理器的弱回调完成，宿主只累计观测计数。
+                    // Wire transmission happens via GraphwarClientConnectionHandler's weak subscription.
                     event if !is_replay && event.is_client_request() => {
                         self.frames_sent = self.frames_sent.wrapping_add(1);
                     }
@@ -2687,7 +1475,7 @@ pub mod live_runtime {
             }
         }
 
-        // ---- 回放控制入口 ----
+        // ---- Replay playback controls ----
 
         fn reset_managers_for_replay_rewind(&mut self) {
             let mut backend = self.backend.borrow_mut();
@@ -2761,7 +1549,6 @@ pub mod live_runtime {
         }
 
         pub fn replay_prev_checkpoint(&mut self) {
-            // 0x3b0b05..0x3b0bbb。只有根节点清画面，保留播放器和管理器。
             let backend = self.backend.clone();
             backend.borrow_mut().go_to_previous_replay_checkpoint(|core| LiveTarget { live: self, core });
         }
@@ -2771,8 +1558,7 @@ pub mod live_runtime {
             backend.borrow_mut().advance_replay_tick(|core| LiveTarget { live: self, core });
         }
 
-        /// Analysis-only absolute seek also includes events at the requested
-        /// tick. The original buttons above retain their strict upper bounds.
+        /// Seek to an arbitrary `target_tick`, including events recorded at `target_tick`.
         pub fn replay_seek_tick(&mut self, target_tick: u32) {
             if !self.is_replay() {
                 return;
@@ -2799,7 +1585,7 @@ pub mod live_runtime {
             });
         }
 
-        /// Deterministic stepping for selftest and frame capture.
+        /// Deterministic multi-tick advance used by headless selftests and frame capture.
         pub fn replay_advance_ticks(&mut self, ticks: u32) -> u32 {
             self.with_player(|player, client| {
                 for _ in 0..ticks {
@@ -2830,7 +1616,7 @@ pub mod live_runtime {
                 .unwrap_or_default()
         }
 
-        // ---- 渲染与 UI 视图快照查询 ----
+        // ---- Rendering and UI snapshot queries ----
 
         pub fn entities_snapshot(&self) -> Vec<LiveEntityRecord> {
             let pos = self.module::<GraphwarPlanePosManager>();
@@ -3017,7 +1803,7 @@ pub mod live_runtime {
             out
         }
 
-        /// 仅无场景探针保留副本。Godot 的三个订阅直接更改棋盘刷新范围。
+        /// Drain captured plane refresh events for headless probes.
         pub fn take_plane_events(&self) -> Vec<GraphwarEvent> {
             self.plane_events.as_ref().map(PlaneEvents::take).unwrap_or_default()
         }
@@ -3033,7 +1819,7 @@ pub mod live_runtime {
         }
     }
 
-    // 临时借用后端同一槽，避免在播放器已经独占借用后端时再次借用。
+    // Borrows the client slot directly alongside LiveGameClient while GraphwarBackend is mutably borrowed.
     struct LiveTarget<'a> {
         live: &'a mut LiveGameClient,
         core: &'a mut GraphwarGameClient,

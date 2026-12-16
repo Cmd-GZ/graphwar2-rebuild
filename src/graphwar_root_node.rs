@@ -1,176 +1,28 @@
-//! `graphwar_root_node.rs` —— 主场景节点（原版 **23 个可归属函数**，`fixtures/module_funcs.tsv`）。
-//!
-//! # 这个模块是什么
-//!
-//! 主场景根节点在 `INode::init` 内初始化玩家档案、后端、关卡表与贴图加载器。
-//! `ready` 收集屏幕并挂载控制器。逐帧驱动、命令处理和广告显隐都在 Rust 端。
-//!
-//! # 地址约定
-//!
-//! 本文件一律用 **ELF vaddr**（`objdump` 打印的地址）。Ghidra / REA 地址 = 本文件地址
-//! `+ 0x100000`（**只加一次**）。
-//!
-//! # 证据档位（`AGENTS.md` §0 第 3 条的四个档）
-//!
-//! * **逐位** —— 与真二进制**逐字节**相同。本文件够这一档的是 `.rodata` 字面量本身
-//!   （每个屏名 / 命令键的字节都读回来比对过，地址由 [`Screen::addr`] /
-//!   [`Command::evidence`] 给出）。
-//! * **观测** —— 能指到具体指令地址（长度立即数、`mov $imm`、`call`/`jmp` 落点）。
-//! * **推断** —— 有依据但没证，**每条都写明缺什么证据**。
-//! * **未知** —— 没解出来；文件末尾「未知清单」逐条登记。
-//!
-//! ⚠️ `cargo test` 全绿只是**回归保护**，不构成复原证据（§0 第 2 条）。
-//!
-//! # 函数清单与已解出的角色
-//!
-//! | vaddr | 本文件记号 | 已解出的角色 | 档位 |
-//! |---|---|---|---|
-//! | `0x3a22f0` | [`FN_CONSTRUCT`] | `INode::init` 构造及共享句柄 | 观测 |
-//! | `0x3a2e10` | [`FN_READY`] | `INode::ready` 取 3 个 holder 节点 | 观测 |
-//! | `0x3a5760` | [`FN_STATE_MACHINE`] | 逐帧/事件状态机（Ghidra 把大量内联合成一个函数） | 部分观测 |
-//! | `0x3af700` | [`FN_SCREEN_GET`] | 按名字在屏表里查节点（hashbrown 查找内联体） | 观测 |
-//! | `0x3af850` | [`FN_SHOW_SCREEN`] | **按名字切屏**：屏表逐项 `set_visible(name == 目标)` + 广告 create/destroy | 观测 |
-//! | `0x3afcf0` | [`FN_CHECK_SAVE_LEVEL`] | `check_save_level` 战役进度保存条件 | 观测 |
-//! | `0x3b0830` | [`FN_COMMAND_BUS`] | 命令总线：小写命令键 → 动作；写 `[+0x1704]` | 观测 |
-//!
-//! 逐函数规格在 `docs/16-client.md` §15（屏表 §15.2、字段表 §15.3、`_ready` §15.4、
-//! 广告闸门 §15.5、命令总线 §15.6、状态机 §15.7、
-//! **实现侧补充与四条更正 §15.10**）。
-//!
-//! `gdext-bindings` 配置包括实际 Godot 节点类。自测入口位于 `_scaffold`，玩家构建不注册。
+//! Main scene root node (`GraphwarRootNode`) coordinating screens, popups,
+//! UI button command routing, game-state transitions, media capture, and CLI arguments.
 
-// ---------------------------------------------------------------------------
-// 1. 地址锚点
-// ---------------------------------------------------------------------------
-
-/// 原版 `graphwar_root_node.rs` 的 23 个可归属函数（`fixtures/module_funcs.tsv`，
-/// 判据 = `panic::Location` 里带本模块路径的函数）。
-///
-/// 档位：**观测**（`docs/16-client.md` §15.1 的清单；本轮逐条核对了入口字节）。
-///
-/// ⚠️ 构造器 [`FN_CONSTRUCT`] **不在**这 23 条里（它没有 panic 锚），单列。
-pub const MODULE_FUNCS: [u64; 23] = [
-    0x3a_2e10,
-    0x3a_54e0,
-    0x3a_55e0,
-    0x3a_5620,
-    0x3a_5660,
-    0x3a_5760,
-    0x3a_a6a0,
-    0x3a_a820,
-    0x3a_fb00,
-    0x3a_fcf0,
-    0x3a_fe90,
-    0x3b_00d0,
-    0x3b_0830,
-    0x3b_4ec0,
-    0x3b_56c0,
-    0x3b_5910,
-    0x3b_5ac0,
-    0x3b_5ce0,
-    0x3b_6e00,
-    0x3b_6ed0,
-    0x3b_7020,
-    0x42_6430,
-    0x43_3c00,
-];
-
-/// 构造/装配函数入口（`docs/16-client.md` §15.1：`0xb20` 字节，含 EH 冷路径）。
-///
-/// 档位：**观测**（入口字节 + `ret` @`0x3a2bab` + 冷路径 `ud2` @`0x3a2c08`，
-/// 冷路径一直铺到下一个函数入口 `0x3a2e10`）。
-///
-/// `tools/root_init_oracle.py` 从入口执行至返回。rdi 为结果缓冲，rsi 指向
-/// 24 字节基类句柄（`0x3a2a45..0x3a2a54` 复制到 `+0x1620`）。Android `0x399dd0`
-/// 和两份 Mac 同名符号均为 `<GraphwarRootNode as INode>::init`。
-pub const FN_CONSTRUCT: u64 = 0x3a_22f0;
-
-/// `INode::ready`。Linux 行号锚 `src/graphwar_root_node.rs:1302`，
-/// Android 符号表和 macOS `0x12b240 / 0x16cde4` 均保留 trait 与方法名。
-pub const FN_READY: u64 = 0x3a_2e10;
-
-/// 逐帧 / 事件状态机总入口。档位：**部分观测**（`20288` 字节、`339` 条比较、
-/// `64` 个直接调用目标；Ghidra 当成**一个**函数，很可能就是 `_process` 级入口 + 大量内联，
-/// 不是「一个业务函数」）。
-pub const FN_STATE_MACHINE: u64 = 0x3a_5760;
-
-/// 按名字在屏表里查节点并置可见（`GraphwarRootNode::show_pop_up`，**不隐藏其它屏**，叠层弹窗模型）。
-/// 保留旧常量名 `FN_SCREEN_GET` 兼容既有测试，同时提供真名别名 [`FN_SHOW_POP_UP`]。档位：**观测**。
-///
-/// 判据：`cmpq $0x0,0x18(%rdi)`（表空闸门）@`0x3af70e` → `call 0x47daa0`（求哈希）
-/// @`0x3af729` → `and` 掩码 @`0x3af75b` → `pcmpeqb` 探测 @`0x3af768`。
-/// 屏表指针出现在 `0x3b2d61`（`add $0x1638,%rbx`）+ 调用 `0x3b2d77`
-/// `("AddBotPopUp", 11)`，以及尾调用 `0x3b377c`/`0x3b37a3`。
-pub const FN_SCREEN_GET: u64 = 0x3a_f700;
-
-/// [`FN_SCREEN_GET`] 的真名别名：`GraphwarRootNode::show_pop_up`（叠层显示弹窗，不隐藏底层基础屏）。
-pub const FN_SHOW_POP_UP: u64 = FN_SCREEN_GET;
-
-/// **切屏**：按名字决定屏表里每个节点的可见性，并对 `PlayScreen` 额外
-/// `call_deferred("create_ad_view" | "destroy_ad_view")`。
-///
-/// 档位：**观测**（控制流、字面量、长度立即数逐条见 [`ScreenSwap`]）。
-///
-/// Linux 的屏表遍历入口。Android 同名入口是 `0x3a5ea8`，其中的 `0x3a6038`
-/// 调用 `Object::call_deferred`。两种映像的地址分别见 `tools/screen_map_oracle.py`。
-pub const FN_SHOW_SCREEN: u64 = 0x3a_f850;
-
-/// `check_save_level` 检查战役存档条件，见 `0x3afd0a..0x3afdde`。
-pub const FN_CHECK_SAVE_LEVEL: u64 = 0x3a_fcf0;
-
-/// 命令总线：`fn(self, name: &str)`，`rdx` 是**长度**。档位：**观测**（键表见 [`Command`]；
-/// 唯一入口 `0x3a6d7d`，在状态机 [`FN_STATE_MACHINE`] 的一个循环里）。
-pub const FN_COMMAND_BUS: u64 = 0x3b_0830;
-
-// ---------------------------------------------------------------------------
-// 2. 屏名表：15 个值（`docs/16-client.md` §15.2）
-// ---------------------------------------------------------------------------
-
-/// 15 个界面屏名，与原版 `recovered-src/main.tscn` 中 `ScreensControl` 的 15 个子节点逐一对应
-/// （7 个基础屏 + 8 个弹窗；`GraphwarRootNode::ready` 运行时遍历 `ScreensControl.get_children()`
-/// 动态填入屏表）。
-///
-/// 更正旧误读：原版 `.rodata` 里 `ConfirmPlayExitPopUp` 是一个 20 字节连续字面量（曾被误拆为
-/// `ConfirmPlay` + `ExitPopUp` 两槽）；第 15 槽是 `ChatPopUp`（`recovered-src/main.tscn` 中
-/// `ScreensControl` 的子节点，由 `GraphwarSetupControl` 按名查找并切换显隐，同时也被
-/// `GraphwarRootNode::show_screen` 统一隐藏）。
-/// 档位：**逐位**（名字与 [`Screen::addr`] 处的 `.rodata` 字节逐字节相同；长度 = 字节数）。
+/// Identifier for each of the 15 UI screen and popup controls under `ScreensControl`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Screen {
-    /// `.rodata` `0x19fc70`，8 字节。
     MainMenu,
-    /// `0x19fcc0`，8 字节。
     Campaign,
-    /// `0x19f380`，8 字节。
     LanLobby,
-    /// `0x1bda32`，9 字节。
     GameSetup,
-    /// `0x1bd92b`，10 字节。**被单列处理**（见 [`ScreenSwap`]）：进入时（原不可见）拆广告，
-    /// 离开时（原可见）建广告。
+    /// Active match screen; toggling its visibility defers ad-view creation or destruction.
     PlayScreen,
-    /// `0x1bdaec`，11 字节。
     ReplayLobby,
-    /// `0x1bdb2f`，12 字节。
     PlayerScreen,
-    /// `0x1c39ee`，9 字节（`ScreensControl` 子节点；按钮切换由 `GraphwarSetupControl` 接管）。
     ChatPopUp,
-    /// `0x1bdaf7`，11 字节。
     JoinIpPopUp,
-    /// `0x1bdb02`，11 字节。
     AddBotPopUp,
-    /// `0x1bdb0d`，20 字节（长度立即数 `0x14` = 20；原为单节点，非拆开的 `ConfirmPlay` + `ExitPopUp`）。
     ConfirmPlayExitPopUp,
-    /// `0x1bdb21`，14 字节。
     JoinLevelPopUp,
-    /// `0x1bda23`，15 字节。
     ConnectingPopUp,
-    /// `0x1bda3b`，12 字节。
     EndGamePopUp,
-    /// `0x1bda73`，17 字节。
     DisconnectedPopUp,
 }
 
-/// 全部 15 个屏（7 个基础屏 + 8 个弹窗，与 `recovered-src/main.tscn` 的 `ScreensControl` 子节点全集一致）。
+/// All 15 screens under `ScreensControl` (7 base screens and 8 overlay popups).
 pub const ALL_SCREENS: [Screen; 15] = [
     Screen::MainMenu,
     Screen::Campaign,
@@ -189,30 +41,8 @@ pub const ALL_SCREENS: [Screen; 15] = [
     Screen::DisconnectedPopUp,
 ];
 
-/// 屏名的对照表：`(名字, .rodata 地址, 字节长度, 本模块内长度立即数所在指令)`。
-///
-/// 第 4 项 `None`（仅 `ChatPopUp`）表示该屏由 `GraphwarSetupControl` 直接按名切换，
-/// `GraphwarRootNode` 通过遍历 `ScreensControl.get_children()` 动态收进屏表。
-const SCREEN_TABLE: [(&str, u64, u32, Option<u64>); 15] = [
-    ("MainMenu", 0x19_fc70, 8, Some(0x3b_3f23)),
-    ("Campaign", 0x19_fcc0, 8, Some(0x3a_8993)),
-    ("LanLobby", 0x19_f380, 8, Some(0x3b_3e7b)),
-    ("GameSetup", 0x1b_da32, 9, Some(0x3a_7cc6)),
-    ("PlayScreen", 0x1b_d92b, 10, Some(0x3a_57d6)),
-    ("ReplayLobby", 0x1b_daec, 11, Some(0x3b_3ef0)),
-    ("PlayerScreen", 0x1b_db2f, 12, Some(0x3b_11fd)),
-    ("ChatPopUp", 0x1c_39ee, 9, None),
-    ("JoinIpPopUp", 0x1b_daf7, 11, Some(0x3b_0a94)),
-    ("AddBotPopUp", 0x1b_db02, 11, Some(0x3b_2d6f)),
-    ("ConfirmPlayExitPopUp", 0x1b_db0d, 20, Some(0x3b_3783)),
-    ("JoinLevelPopUp", 0x1b_db21, 14, Some(0x3b_0df8)),
-    ("ConnectingPopUp", 0x1b_da23, 15, Some(0x3a_6c58)),
-    ("EndGamePopUp", 0x1b_da3b, 12, Some(0x3a_8122)),
-    ("DisconnectedPopUp", 0x1b_da73, 17, Some(0x3a_7555)),
-];
-
 impl Screen {
-    /// 屏名（`.rodata` 里的 `&'static str` 原文）。档位：**逐位**。
+    /// Returns the scene node name of this screen.
     pub const fn name(self) -> &'static str {
         match self {
             Screen::MainMenu => "MainMenu",
@@ -233,29 +63,7 @@ impl Screen {
         }
     }
 
-    /// 名字在 `.rodata` 里的地址（`.rodata` 的 vaddr == 文件偏移，可直接读字节对拍）。
-    /// 档位：**逐位**。
-    pub const fn addr(self) -> u64 {
-        match self {
-            Screen::MainMenu => 0x19_fc70,
-            Screen::Campaign => 0x19_fcc0,
-            Screen::LanLobby => 0x19_f380,
-            Screen::GameSetup => 0x1b_da32,
-            Screen::PlayScreen => 0x1b_d92b,
-            Screen::ReplayLobby => 0x1b_daec,
-            Screen::PlayerScreen => 0x1b_db2f,
-            Screen::ChatPopUp => 0x1c_39ee,
-            Screen::JoinIpPopUp => 0x1b_daf7,
-            Screen::AddBotPopUp => 0x1b_db02,
-            Screen::ConfirmPlayExitPopUp => 0x1b_db0d,
-            Screen::JoinLevelPopUp => 0x1b_db21,
-            Screen::ConnectingPopUp => 0x1b_da23,
-            Screen::EndGamePopUp => 0x1b_da3b,
-            Screen::DisconnectedPopUp => 0x1b_da73,
-        }
-    }
-
-    /// 字节长度（**不是** C 字符串长度：`.rodata` 里没有 NUL 结尾）。档位：**逐位**。
+    /// Returns the UTF-8 byte length of this screen's node name.
     pub const fn len(self) -> u32 {
         match self {
             Screen::MainMenu => 8,
@@ -276,34 +84,7 @@ impl Screen {
         }
     }
 
-    /// 本模块代码里**用到的**长度立即数所在指令（`mov $len,%edx` 或 `%r8d`）。档位：**观测**。
-    ///
-    /// 仅 `ChatPopUp` 为 `None`：它在 `GraphwarSetupControl` 内按名查找，在 `GraphwarRootNode` 中
-    /// 由 `ScreensControl.get_children()` 动态注册进屏表。
-    pub const fn len_immediate_site(self) -> Option<u64> {
-        match self {
-            Screen::MainMenu => Some(0x3b_3f23),
-            Screen::Campaign => Some(0x3a_8993),
-            Screen::LanLobby => Some(0x3b_3e7b),
-            Screen::GameSetup => Some(0x3a_7cc6),
-            Screen::PlayScreen => Some(0x3a_57d6),
-            Screen::ReplayLobby => Some(0x3b_3ef0),
-            Screen::PlayerScreen => Some(0x3b_11fd),
-            Screen::ChatPopUp => None,
-            Screen::JoinIpPopUp => Some(0x3b_0a94),
-            Screen::AddBotPopUp => Some(0x3b_2d6f),
-            Screen::ConfirmPlayExitPopUp => Some(0x3b_3783),
-            Screen::JoinLevelPopUp => Some(0x3b_0df8),
-            Screen::ConnectingPopUp => Some(0x3a_6c58),
-            Screen::EndGamePopUp => Some(0x3a_8122),
-            Screen::DisconnectedPopUp => Some(0x3a_7555),
-        }
-    }
-
-    /// 名字 → 枚举。非法名字返回 [`UnknownScreenName`]，**不 panic**。
-    ///
-    /// 理由：界面输入来自按钮的 `input_text`（`docs/16` §1 第 2 条），
-    /// 不在枚举里是**正常路径**，不是 bug。
+    /// Parses a screen node name without panicking on unknown input.
     pub fn from_name(name: &str) -> Result<Screen, UnknownScreenName> {
         ALL_SCREENS
             .iter()
@@ -312,8 +93,7 @@ impl Screen {
             .ok_or(UnknownScreenName)
     }
 
-    /// 是否属于「弹窗」那一组（8 个叠层弹窗，均通过 `show_pop_up` / `set_visible(true)` 叠在基础屏上，
-    /// 并在调用 `show_screen` 时被统一隐藏）。档位：**观测**。
+    /// Returns `true` if this screen is one of the 8 overlay popups stacked above base screens.
     pub const fn is_popup_by_name(self) -> bool {
         matches!(
             self,
@@ -349,7 +129,7 @@ impl core::fmt::Display for Screen {
     }
 }
 
-/// 屏名不在 [`Screen`] 里的错误。零大小、`Copy`、不分配（名字由调用方持有）。
+/// Error returned when a string does not match any of the 15 registered [`Screen`] names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnknownScreenName;
 
@@ -361,169 +141,27 @@ impl core::fmt::Display for UnknownScreenName {
 
 impl std::error::Error for UnknownScreenName {}
 
-// ---------------------------------------------------------------------------
-// 3. `_ready()` 里取的节点（`0x3a2e10`）
-// ---------------------------------------------------------------------------
-
-/// `_ready()` 里的一个 `get_node`。
+/// Named UI button command subset recognized by the root command dispatcher.
 ///
-/// 档位：**观测**（三个 `lea` + 三个长度立即数 + 三个 `call 0x3acb00` 都能逐条对上）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ReadyNode {
-    /// `get_node` 的实参（节点路径的第一段）。
-    pub name: &'static str,
-    /// 名字字面量在 `.rodata` 的地址。
-    pub addr: u64,
-    /// 名字的字节长度。
-    pub len: u32,
-    /// `lea` 该字面量的指令地址。
-    pub lea_site: u64,
-    /// `mov $len,%r8d` 的指令地址。
-    pub len_site: u64,
-    /// 取节点调用的地址（三个都调 `0x3acb00`）。
-    pub call_site: u64,
-}
-
-/// `_ready()` 取的三个 holder 节点 —— **不是屏**，别混进 [`Screen`]。
-///
-/// 档位：**观测**。三个各被取**一次**：
-/// * `ScreensControl`（14）= 屏控件的父节点；
-/// * `IAP_holder`（10）= 内购持有者（`_ready` 里连 `purchase_confirmed` /
-///   `purchase_denied` / `request_permissions_result` 一类信号）；
-/// * `Ad_holder`（9）= 广告持有者，只经 [`FN_SHOW_SCREEN`] 使用。
-///
-/// ⚠️ **推断**：三者取出来之后 `upcast_ref` 到哪个类。同池的类型名有
-/// `graphwarrust::graphwar_button::GraphwarButton`（`0x1c1c5a`，45 字节）、
-/// `graphwarrust::graphwar_function_input::GraphwarFunctionInput`（`0x1c1c87`，60 字节）、
-/// `graphwarrust::graphwar_ad_switch::GraphwarAdSwitch`（`0x1c1cc3`，50 字节）。
-/// 缺的证据：`0x406250` 的第 2 实参没逐条解（§15.9 已登记为缺口）。
-pub const READY_NODES: [ReadyNode; 3] = [
-    ReadyNode {
-        name: "ScreensControl",
-        addr: 0x1b_d935,
-        len: 14,
-        lea_site: 0x3a_3b07,
-        len_site: 0x3a_3b16,
-        call_site: 0x3a_3b1c,
-    },
-    ReadyNode {
-        name: "IAP_holder",
-        addr: 0x1b_d943,
-        len: 10,
-        lea_site: 0x3a_4129,
-        len_site: 0x3a_4138,
-        call_site: 0x3a_413e,
-    },
-    ReadyNode {
-        name: "Ad_holder",
-        addr: 0x1b_d94d,
-        len: 9,
-        lea_site: 0x3a_41bc,
-        len_site: 0x3a_41cb,
-        call_site: 0x3a_41d1,
-    },
-];
-
-/// 屏表在 `self` 里的起始偏移。档位：**观测**（三个独立点互证）。
-///
-/// `tools/screen_map_oracle.py` 核对每桶的 24 字节 String 和 16 字节节点句柄，桶步长 **0x28 = 40 字节**，
-/// 控制字节按 **16 个一组**遍历。相对 `+0x1638` 的字段：
-///
-/// | 相对 | 绝对 | 语义 | 判据（vaddr） |
-/// |---|---|---|---|
-/// | `+0x00` | `0x1638` | 控制字节指针 | `0x3af883`（`movdqa (%r15)`）；`0x3a57c8` 起的查找内联体 |
-/// | `+0x08` | `0x1640` | bucket mask | `0x3af738`（`and %rsi,%rax`） |
-/// | `+0x18` | `0x1650` | **条目数** | `0x3af8d7`（`dec %rbx; je`，当循环计数用）；`0x3a57ba`（`cmp qword,0`） |
-/// | `+0x20` | `0x1658` | hasher | `0x3af71f`（`lea 0x20(%rdi),%rdi` → `call 0x47daa0`） |
-///
-/// ⚠️ 这正是 `docs/16` §15.5 旧读法要更正的地方：那里把 `[rdi+0x18]` 读成
-/// 「`Option<Gd<AdHolder>>`，没有就返回」。但同一条 `dec %rbx` 把它当**循环计数**，
-/// 而且 `0x3a57ba` 用**同一个偏移**判「屏表空」—— 两处一起看，它是**屏表长度**，
-/// 广告持有者在第 4 实参的 `+8`。见 §15.10 更正 ③。
-pub const SCREENS_MAP_OFFSET: u64 = 0x1638;
-
-/// `_ready()` 用到的池字面量（`.rodata` `0x1bd956` 起**首尾相接**的一段）。档位：**观测**。
-///
-/// ⚠️ **推断**：各自角色。前四条是信号名（`connect` 口径的间接调用，但 `connect`
-/// 用的 GOT 槽 `0x9bb030` 至今未定名，见 `docs/14` §9.2）；`VersionLabel` 更像节点名；
-/// `process` 更像方法/属性名。缺的证据：该 GOT 槽的符号。
-///
-/// 最后两条**不是** `_ready` 用的，是切屏时的 `call_deferred` 方法名
-/// （[`AD_VIEW_METHODS`]）—— 放在这里只因为它们与前面几条在同池相邻，方便一起对地址。
-pub const READY_POOL_LITERALS: [(&str, u64, u32); 8] = [
-    ("request_permissions_result", 0x1b_d956, 26),
-    ("on_request_permissions_result", 0x1b_d970, 29),
-    ("purchase_confirmed", 0x1b_d98d, 18),
-    ("purchase_denied", 0x1b_d99f, 15),
-    ("VersionLabel", 0x1b_d9ae, 12),
-    ("process", 0x1b_d9ba, 7),
-    ("create_ad_view", 0x1b_d9c1, 14),
-    ("destroy_ad_view", 0x1b_d9cf, 15),
-];
-
-// ---------------------------------------------------------------------------
-// 4. 命令总线：12 条键（`0x3b0830`，`docs/16` §15.6）
-// ---------------------------------------------------------------------------
-
-/// 命令总线认识的一条键。档位：**观测**（逐条见 [`Command::evidence`]）。
-///
-/// 早期用于逐条定位字面量的子集。完整命令分类在 [`classify_button_command`]。
-/// 按钮命令与传给 `show_screen` 的屏名属于两套键，见 `docs/16-client.md` §15.6。
+/// Full command classification across all 39 + 2 branches is provided by [`classify_button_command`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Command {
-    /// `"player_settings"`，15 字节。
     PlayerSettings,
-    /// `"start_level"`，11 字节。
     StartLevel,
-    /// `"multiplayer"`，11 字节。
     Multiplayer,
-    /// `"create_game"`，11 字节。
     CreateGame,
-    /// `"toggle_mute"`，11 字节。
     ToggleMute,
-    /// `"exit_campaign"`，13 字节。
     ExitCampaign,
-    /// `"ask_exit_play"`，13 字节。
-    ///
-    /// ⚠️ `docs/16` §15.6 的旧表写的是 `exit_ask_play` —— **词序反了**，
-    /// 立即数是 `"ask_exit"` + `"xit_play"`，见 §15.10 更正 ④。
     AskExitPlay,
-    /// `"cancel_add_bot"`，14 字节。
     CancelAddBot,
-    /// `"exit_lan_lobby"`，14 字节。
     ExitLanLobby,
-    /// `"cancel_join_ip"`，14 字节。
     CancelJoinIp,
-    /// `"add_bot"`，7 字节。
     AddBot,
-    /// `"join_ip"`，7 字节。
     JoinIp,
 }
 
-/// 一条命令键的证据：两次「窗口比对」的指令地址。
-///
-/// 原版的比较写法很固定（**观测**）：
-///
-/// ```text
-/// movabs $<前 8 字节>,%rax ; xor (%r12),%rax
-/// movabs $<后 8 字节>,%rcx ; xor 0x<len-8>(%r12),%rcx
-/// or %rax,%rcx ; je <命中>
-/// ```
-///
-/// 第二个窗口的**偏移** `len-8` 把键长钉死了（两个窗口的并集正好覆盖整条键）。
-/// 7 字节的键用 4 字节窗口，偏移 `len-4 = 3`。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CommandEvidence {
-    /// 第一个窗口（`xor (%r12)` 之前的 `movabs`/`mov`）地址。
-    pub first_window: u64,
-    /// 第二个窗口（`xor 0x<offset>(%r12)` 之前的 `movabs`/`mov`）地址。
-    pub second_window: u64,
-    /// 第二个窗口在键字符串里的字节偏移：`>= 8` 字节的键取 `len-8`，更短的取 `len-4`。
-    pub second_offset: u8,
-}
-
 impl Command {
-    /// 命令键原文。档位：**逐位**（由两条窗口立即数按小端还原，见 [`Command::evidence`]）。
+    /// Returns the string key for this command.
     pub const fn as_str(self) -> &'static str {
         match self {
             Command::PlayerSettings => "player_settings",
@@ -541,7 +179,7 @@ impl Command {
         }
     }
 
-    /// 键的字节长度。档位：**观测**（= 第二窗口偏移 + 窗口宽度）。
+    /// Returns the UTF-8 byte length of this command key.
     pub const fn len(self) -> u8 {
         match self {
             Command::PlayerSettings => 15,
@@ -559,36 +197,13 @@ impl Command {
         }
     }
 
-    /// 两次窗口比对的指令地址。档位：**观测**（全部落在 `0x3b0830` 内）。
-    pub const fn evidence(self) -> CommandEvidence {
-        let (first_window, second_window, second_offset) = match self {
-            Command::PlayerSettings => (0x3b_0886, 0x3b_0894, 7),
-            Command::StartLevel => (0x3b_16b7, 0x3b_16c5, 3),
-            Command::Multiplayer => (0x3b_16dd, 0x3b_16eb, 3),
-            Command::CreateGame => (0x3b_1703, 0x3b_1711, 3),
-            Command::ToggleMute => (0x3b_1729, 0x3b_1737, 3),
-            Command::ExitCampaign => (0x3b_1ed4, 0x3b_1ee2, 5),
-            Command::AskExitPlay => (0x3b_1efa, 0x3b_1f08, 5),
-            Command::CancelAddBot => (0x3b_21d0, 0x3b_21de, 6),
-            Command::ExitLanLobby => (0x3b_21f6, 0x3b_2204, 6),
-            Command::CancelJoinIp => (0x3b_221c, 0x3b_222a, 6),
-            Command::AddBot => (0x3b_0a50, 0x3b_0a59, 3),
-            Command::JoinIp => (0x3b_0a6b, 0x3b_0a74, 3),
-        };
-        CommandEvidence {
-            first_window,
-            second_window,
-            second_offset,
-        }
-    }
-
-    /// 命令键 → 枚举；不认识返回 `None`（**不 panic**）。
+    /// Looks up a [`Command`] by its exact string key.
     pub fn from_name(name: &str) -> Option<Command> {
         ALL_COMMANDS.iter().copied().find(|c| c.as_str() == name)
     }
 }
 
-/// 12 条命令键，顺序 = [`Command`] 的声明序（= `docs/16` §15.6 表序）。
+/// All 12 [`Command`] variants in declaration order.
 pub const ALL_COMMANDS: [Command; 12] = [
     Command::PlayerSettings,
     Command::StartLevel,
@@ -610,168 +225,23 @@ impl core::fmt::Display for Command {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 5. 字段表与构造期初值（`docs/16` §15.3）
-// ---------------------------------------------------------------------------
-
-/// `[self+0xNN]` 字段偏移。只收**有写入点/比较点地址**的那几个；语义没解的标 `未知`。
-pub mod field {
-    /// 主开关（低字节 bool）：为 0 时状态机 [`super::FN_STATE_MACHINE`] 直接跳 `0x3a60f0`。
-    ///
-    /// 判据：读 `0x3a5789`；写 `0x3a60e6`(0)、`0x3a8ae9`(0)、`0x3b1ff2`、`0x3b398f`。
-    /// 构造期置 0：`0x3a2b25`（`movl $0x0,0x15c8(%r15)`）。
-    /// 档位：**观测**（读写点）；语义**推断**（缺：运行时观测它挡住的是哪条路径）。
-    pub const MAIN_SWITCH: usize = 0x15c8;
-
-    /// 倒计数（dword）：读一次、`dec` 一次，就跳到 `0x3a60f0` 收工。
-    ///
-    /// 判据：`0x3a5796`–`0x3a57a2`、`0x3a61d5`–`0x3a61e1`。
-    /// 档位：**观测**（行为）；语义**未知**（谁给它设值、单位是什么都没解）。
-    pub const COUNTDOWN: usize = 0x15cc;
-
-    /// 构造期写入 `0x3b9aca00` = `1_000_000_000`（指令 @`0x3a2b4d`）。
-    ///
-    /// `0x3a60ad..0x3a60b4` 存入提示到期的秒与纳秒，`0x3a60f3` 读纳秒，
-    /// `0x3a618f` 清回该哨兵。时间对照见 `tools/media_capture_oracle.py`。
-    pub const NANOS_OR_LEN: usize = 0x15d8;
-
-    /// 屏表起点，见 [`super::SCREENS_MAP_OFFSET`]。
-    pub const SCREENS: usize = super::SCREENS_MAP_OFFSET as usize;
-
-    /// play 侧控制器（指针→单元；`[单元+0x10]` 借用标记、`[单元+0x18]` 载荷），约 50 处引用。
-    ///
-    /// 判据：`0x3a6a7f`、`0x3b0b75` 等；`_ready` 里从 `0x3a3249` 起写 8 处。
-    pub const PLAY_CONTROL: usize = 0x1668;
-
-    /// 另一个控制器 / 数据对象，同形状。判据：`0x3a5f27`、`0x3a6a60`、`0x3b0b49`。
-    pub const OTHER_CONTROL: usize = 0x16c8;
-
-    /// 闸门 A：为 1 时状态机直接跳 `0x3a60f0`。
-    ///
-    /// 判据：读 `0x3a5774`、`0x3a65f1`；写 `0x3b3996`(1)、`0x3a8af3`(0)、`0x3b4094`(0)。
-    pub const GATE_A: usize = 0x1702;
-
-    /// 闸门 B：判据：读 `0x3a57ad`、`0x3a61ec`；写 `0x3b2130`(1)、`0x3b3ad4`(1)、
-    /// `0x3b50d4`(0)。语义**推断**（与 A 同一个「状态机要不要早退」的判据族）。
-    pub const GATE_B: usize = 0x1703;
-
-    /// **当前屏**（u8）：观测到 0/1/2/3/4 五个值，**只在** [`super::FN_COMMAND_BUS`] 里被写。
-    ///
-    /// 全部写入点（本轮全量扫 `movb $imm,0x1704(%reg)`，8 处，**全在** `[0x3b0830, 0x3b4ec0)` 内）：
-    /// `0x3b08ac`(3)、`0x3b0931`(0)、`0x3b0996`(1)、`0x3b237f`(4)、`0x3b2caa`(0)、
-    /// `0x3b2e24`(0)、`0x3b3168`(2)、`0x3b3416`(0)。档位：**观测**（地址与值）。
-    ///
-    /// 值 → 哪个屏：**推断**（1 = `MainMenu`，见 [`super::Screen::MainMenu`] 的注）。
-    pub const CURRENT_SCREEN: usize = 0x1704;
-
-    /// **对局状态**（u8）：全库**只有一个**写入点 `0x3a8a09`（`mov %r15b,0x1705(%rbx)`）。
-    ///
-    /// 比较点：`0x3a6e7e`(=8)、`0x3a7cd8`(=6)、`0x3afd1a`(=6)；读点 `0x3a6c0d`。
-    ///
-    /// ⚠️ **未知**：枚举定义没解出来。已知能落到写入点的候选值至少 {1, 6, 7, 8}
-    /// （`mov $N,%r15b` 的指令：`0x3a6e7b`=8、`0x3a6f59`=6、`0x3a7467`=1、
-    /// `0x3a7f53`=7、`0x3a89a0`=1）。`docs/14` §2 的服务端状态机只有 6 态
-    /// （最大下标 5），所以值 6/8 **不可能**是那 6 个状态之一 ⇒ 另有一个枚举。
-    pub const GAME_STATE: usize = 0x1705;
-}
-
-/// 构造期一次写 4 个字节的初值字（`0x3a2b30`：`movl $0x8010000,0x1702(%r15)`）。
-///
-/// 档位：**观测**（指令字节 `41 c7 87 02 17 00 00 00 00 01 08`）。
-pub const INIT_WORD_1702: u32 = 0x0801_0000;
-
-/// [`INIT_WORD_1702`] 拆出来的四个字段 = 构造期 `[+0x1702..+0x1705]` 的初值。
-///
-/// 小端：最低字节落在最低地址 ⇒ `+0x1702` 得 `0x00`、`+0x1703` 得 `0x00`、
-/// `+0x1704` 得 `0x01`、`+0x1705` 得 `0x08`。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct InitFields {
-    /// `[+0x1702]`，[`field::GATE_A`]。
-    pub gate_a: bool,
-    /// `[+0x1703]`，[`field::GATE_B`]。
-    pub gate_b: bool,
-    /// `[+0x1704]`，[`field::CURRENT_SCREEN`] 的原始值。
-    pub current_screen: u8,
-    /// `[+0x1705]`，[`field::GAME_STATE`] 的原始值。
-    pub game_state: u8,
-}
-
-/// 把 32 位初值字按小端拆成 4 个字段（见 [`INIT_WORD_1702`]）。
-pub const fn decode_init_word(word: u32) -> InitFields {
-    let b = word.to_le_bytes();
-    InitFields {
-        gate_a: b[0] != 0,
-        gate_b: b[1] != 0,
-        current_screen: b[2],
-        game_state: b[3],
-    }
-}
-
-impl InitFields {
-    /// 将 `+0x1704` 字节解码为 [`AppMode`]。
-    pub const fn app_mode(self) -> Option<AppMode> {
-        AppMode::from_u8(self.current_screen)
-    }
-
-    /// 将 `+0x1705` 字节按 Rust `Option<GraphwarGameState>` 1 字节 niche 规则解码（`8 => Ok(None)`）。
-    pub const fn previous_game_state(self) -> Result<Option<GraphwarGameState>, u8> {
-        decode_optional_game_state(self.game_state)
-    }
-}
-
-/// 构造期真正写下去的那组初值。档位：**观测**（`0x3a2b30`）。
-pub const fn constructor_init_fields() -> InitFields {
-    decode_init_word(INIT_WORD_1702)
-}
-
-/// 构造体热路径里**另外**能读到的立即数写入：`(写入指令, 偏移, 值)`。档位：**观测**。
-///
-/// 只收带立即数的写；从栈上搬进来的那些（`movups 0x8e(%rsp),%xmm0` 一类）
-/// **不在**此表 —— 那是形参/成员拷贝，不是初值。
-///
-/// ⚠️ **未知**：`+0x90` / `+0xa0` 各写 `3`，语义没解（既可能是枚举值，
-/// 也可能是 gdext 内部字段）。
-pub const CONSTRUCTOR_IMM_STORES: [(u64, usize, u64); 8] = [
-    (0x3a_2a5b, 0x00, 0),
-    (0x3a_2a62, 0x20, 0),
-    (0x3a_2a75, 0x90, 3),
-    (0x3a_2a80, 0xa0, 3),
-    (0x3a_2ab9, 0x40, 0),
-    (0x3a_2ac1, 0x58, 0),
-    (0x3a_2ac9, 0x70, 0),
-    (0x3a_2b30, 0x1702, INIT_WORD_1702 as u64),
-];
-
-// ---------------------------------------------------------------------------
-// 6. 切屏 / 广告：`0x3af850` 的决策（纯逻辑，可测）
-// ---------------------------------------------------------------------------
-
-/// 对屏表里**一个**条目，`0x3af850` 决定的动作。档位：**观测**（控制流逐条对上）。
-///
-/// 这条函数做的事一句话：**让「被点名的那个屏」可见，其余全不可见**；两个名字被单列：
-/// * `PlayScreen` —— 进出对局要动广告；
-/// * `background` —— **完全不动**（连 `set_visible` 都不调）。
+/// Visibility and ad-banner transition decided for a single screen map entry during `show_screen`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenSwap {
-    /// 什么都不做。只出现在「条目是 `background` 且不是被点名的那个」时
-    /// （`0x3af980` 命中后直接 `jmp 0x3af8cd` 跳过 `set_visible`）。
+    /// Leaves visibility untouched (used for an unselected `"background"` entry).
     Leave,
-    /// `set_visible(entry, false)` —— `ebp = 0` 后走 `0x3af8a7`。
+    /// Hides the screen (`set_visible(false)`).
     Hide,
-    /// `set_visible(entry, true)` —— `ebp = 1` 后走 `0x3af8a7`。
+    /// Shows the screen (`set_visible(true)`).
     Show,
-    /// 先 `call_deferred("create_ad_view")`（`0x3afa1e`），再 `set_visible(entry, false)`。
-    /// 触发条件：条目是 `PlayScreen`、**没**被点名、`ads_slot` 且 `play_screen_visible`
-    /// 都为真（`0x3af9c7` → `0x3af9d1` → `0x3af9d7`）。
+    /// Defers `"create_ad_view"` on `Ad_holder` and hides `PlayScreen` when leaving a visible match.
     HideAndCreateAdView,
-    /// 先 `call_deferred("destroy_ad_view")`（`0x3afad5`），再 `set_visible(entry, true)`。
-    /// 触发条件：条目是 `PlayScreen`、**被**点名、`ads_slot` 为真且 `play_screen_visible` 为 **false**
-    /// （隐藏 → 可见边沿触发；原版 `test al, al; jne skip` 在已可见时跳过拆广告）。
+    /// Defers `"destroy_ad_view"` on `Ad_holder` and shows `PlayScreen` when entering from hidden.
     ShowAndDestroyAdView,
 }
 
 impl ScreenSwap {
-    /// 这个决策要不要写可见性、写成什么值。`None` = 不碰。
+    /// Returns the target visibility written to the screen node, or `None` if left untouched.
     pub const fn visible(self) -> Option<bool> {
         match self {
             ScreenSwap::Leave => None,
@@ -780,7 +250,7 @@ impl ScreenSwap {
         }
     }
 
-    /// 这个决策要不要 `call_deferred`、调哪个方法。`None` = 不调。
+    /// Returns the deferred `Ad_holder` method triggered before changing visibility, if any.
     pub const fn deferred_method(self) -> Option<&'static str> {
         match self {
             ScreenSwap::HideAndCreateAdView => Some(AD_VIEW_METHODS[0]),
@@ -790,59 +260,13 @@ impl ScreenSwap {
     }
 }
 
-/// `call_deferred` 的两个方法名。档位：**逐位**（`.rodata`）+ **观测**（长度立即数 + 调用点）。
-///
-/// | 方法 | `.rodata` | 长度 | 长度立即数 | 触发 |
-/// |---|---|---|---|---|
-/// | `create_ad_view` | `0x1bd9c1` | 14 | `mov $0xe,%ecx` @`0x3af9fe` | 离开 `PlayScreen` |
-/// | `destroy_ad_view` | `0x1bd9cf` | 15 | `mov $0xf,%ecx` @`0x3afab5` | 进入 `PlayScreen` |
-///
-/// 两条都走同一个构造调用 `0x39fe10`（实参 `(out, gd, name, len, 8, 0)`），
-/// 之后 `call *0x9ba720` 回收临时值 —— **推断**：那是 `Variant` 的析构，
-/// 真正把它交给引擎的是 `0x39fe10` 内部（`call_deferred` 口径）。
-/// 缺的证据：`0x39fe10` 的符号、`0x9ba720` 的 GOT 槽名。
+/// Deferred method names invoked on `Ad_holder` when leaving or entering `PlayScreen`.
 pub const AD_VIEW_METHODS: [&str; 2] = ["create_ad_view", "destroy_ad_view"];
 
-/// `0x3af850` 里被**单列**的两个条目名。档位：**逐位**（立即数还原）。
-///
-/// * `background` —— `0x3af965`（`movabs $0x756f72676b636162` = `"backgrou"`）+ `0x3af976`（`xor $0x646e` = `"nd"`）；
-/// * `PlayScreen` —— `0x3af98a`（`movabs $0x6572635379616c50` = `"PlayScre"`）+ `0x3af99b`（`xor $0x6e65` = `"en"`）。
-///
-/// ⚠️ **未知**：`background` **不在** [`Screen`] 里，而且全库**没有任何指令或重定位**
-/// 引用 `.rodata` 里独立的 `background` 字面量（三处出现都是更长串的一部分，
-/// 例如 `"background connect error"`）。那个分支的键从哪来，**没解出来** ——
-/// 见 §15.10 未知 ③。
+/// Screen map keys handled specially during `show_screen`.
 pub const SPECIAL_MAP_KEYS: [&str; 2] = ["background", "PlayScreen"];
 
-/// 给定的条目名 vs 被点名的屏名，`0x3af850` 对它做什么。
-///
-/// # 参数
-///
-/// * `entry` —— 屏表里**这一个**条目的键；
-/// * `queried` —— 调用方想显示的屏名（第 2/3 实参 `&str`）。调用点实测：
-///   `0x3a7bed`(`"PlayScreen"`,10)、`0x3a899b`(`"Campaign"`,8)、
-///   `0x3b3f2b`(`"MainMenu"`/`"Campaign"`/`"LanLobby"`/`"ReplayLobby"`, 8/8/8/11)、
-///   `0x3b410f`(`"ReplayLobby"`,11)、`0x3b4257` —— 全是 [`Screen`] 里的名字（**观测**）。
-/// * `ads_slot` 仅表示这次调用带有 Ad_holder。Linux 0x3b420d..0x3b4257
-///   在 +0x58 检查标记，复制 +0x60 起的对象，向第 4 参数写入标记和两个字。
-///   0x3af9dc / 0x3afa93 检查首字，0x3af875 从 +8 取得调用目标。
-/// * `play_screen_visible` —— `call *0x9baa20` 对 `PlayScreen` 节点取回的 bool
-///   （只在该条目是 `PlayScreen` 时才取：`0x3af9c7`、`0x3afa7d`）。
-///   **推断**：`is_visible()`；缺的证据：`0x9baa20` 的 GOT 槽符号（§15.9 已登记）。
-///
-/// # 决策表（观测）
-///
-/// | 条目 | 命中？ | `ads_slot` | `play_screen_visible` | 结果 |
-/// |---|---|---|---|---|
-/// | 任意（非 `PlayScreen`） | 命中 | — | — | [`ScreenSwap::Show`]（`0x3afa54`） |
-/// | `PlayScreen` | 命中 | 0 | — | [`ScreenSwap::Show`]（`0x3afa8e`） |
-/// | `PlayScreen` | 命中 | 1 | true（已可见） | [`ScreenSwap::Show`]（`0x3afa8e`） |
-/// | `PlayScreen` | 命中 | 1 | false（隐藏→可见） | [`ScreenSwap::ShowAndDestroyAdView`]（`0x3afab5`） |
-/// | `PlayScreen` | 未命中 | 0 | — | [`ScreenSwap::Hide`]（`0x3af9d1`） |
-/// | `PlayScreen` | 未命中 | 1 | false（已隐藏） | [`ScreenSwap::Hide`]（`0x3af9d1`） |
-/// | `PlayScreen` | 未命中 | 1 | true（可见→隐藏） | [`ScreenSwap::HideAndCreateAdView`]（`0x3af9fe`） |
-/// | `background` | 未命中 | — | — | [`ScreenSwap::Leave`]（`0x3af980`） |
-/// | 其它 | 未命中 | — | — | [`ScreenSwap::Hide`]（`0x3af8a0`） |
+/// Computes the [`ScreenSwap`] action for `entry` when switching exclusively to `queried`.
 pub fn screen_swap(
     entry: &str,
     queried: &str,
@@ -868,11 +292,7 @@ pub fn screen_swap(
     }
 }
 
-/// 整张屏表过一遍，按**条目顺序**产出 `(条目, 决策)`。
-///
-/// ⚠️ 顺序：原版是 `HashMap` 迭代（16 个控制字节一组、桶步长 40 字节），
-/// **迭代序未知**；本函数只保调用方给的顺序，不声称与原版一致。
-/// 要逐事件对拍必须运行时观测一遍（缺的证据：迭代序）。
+/// Evaluates [`screen_swap`] across `entries` in slice order.
 pub fn screen_swap_plan<'a>(
     entries: &'a [&'a str],
     queried: &str,
@@ -885,27 +305,17 @@ pub fn screen_swap_plan<'a>(
         .collect()
 }
 
-/// 「按名字切屏」这一整套动作要在宿主上做的事。**意图结构，不调 Godot。**
-///
-/// 原版对应三条 gdext 调用：
-/// * `upcast_ref` + `call *0x9ba978`（第 2 实参 = bool）→ [`ScreenHost::set_visible`]；
-/// * `0x39fe10` + `call *0x9ba720`（`(out, gd, name, len, 8, 0)`）→ [`ScreenHost::call_deferred`]；
-/// * `call *0x9baa20`（无参、返回 bool）→ [`ScreenHost::play_screen_visible`]。
-///
-/// ⚠️ **推断**：三条 GOT 槽的成员名（`0x9ba978` / `0x9baa20` / `0x9ba720`）都还没定名，
-/// 见 `docs/16` §15.9。
+/// Host abstraction for applying `show_screen` visibility and deferred ad-banner calls.
 pub trait ScreenHost {
-    /// 把 `screen` 的可见性置成 `visible`。
+    /// Sets the visibility of `screen`.
     fn set_visible(&mut self, screen: &str, visible: bool);
-    /// 在 `Ad_holder` 上延后调用 `method`（`create_ad_view` / `destroy_ad_view`）。
+    /// Schedules a deferred `method` call on `Ad_holder`.
     fn call_deferred(&mut self, method: &str);
-    /// `PlayScreen` 节点现在的可见性（原版只对它取这一个 bool）。
+    /// Queries whether `PlayScreen` is currently visible.
     fn play_screen_visible(&self) -> bool;
 }
 
-/// 把 [`screen_swap`] 的决策落到宿主上，**顺序同原版**：
-/// `call_deferred` 先于 `set_visible`（`0x3afa1e`、`0x3afad5` 都在跳回
-/// `0x3af8a7` 写可见性之前）。
+/// Applies a single [`ScreenSwap`] decision to `host`, invoking `call_deferred` before `set_visible`.
 pub fn apply_screen_swap<H: ScreenHost + ?Sized>(host: &mut H, entry: &str, swap: ScreenSwap) {
     if let Some(method) = swap.deferred_method() {
         host.call_deferred(method);
@@ -915,10 +325,7 @@ pub fn apply_screen_swap<H: ScreenHost + ?Sized>(host: &mut H, entry: &str, swap
     }
 }
 
-/// 一次性把整张表过完（原版 `0x3af850` 的循环体）。
-///
-/// `play_screen_visible` 只在遇到 `PlayScreen` 条目时才问宿主 —— 与原版一致
-/// （`call *0x9baa20` 在 `PlayScreen` 的两个分支里各取一次）。
+/// Executes a full `show_screen` pass across `entries`, querying `play_screen_visible` only for `PlayScreen`.
 pub fn apply_show_screen<H: ScreenHost + ?Sized>(
     host: &mut H,
     entries: &[&str],
@@ -933,13 +340,7 @@ pub fn apply_show_screen<H: ScreenHost + ?Sized>(
     }
 }
 
-// ---------------------------------------------------------------------------
-// 6b. `AppMode`（+0x1704）、`GraphwarGameState`（+0x1705, C-09 结案）与完整 39+2 命令总线
-// ---------------------------------------------------------------------------
-
-/// 原版主模式枚举（`GraphwarRootNode` 字段 `+0x1704`）。
-///
-/// 档位：**观测**（Linux 与 Windows 命令总线全分支写入点交叉核对；构造期初值字节为 `1`）。
+/// Top-level application mode tracked by `GraphwarRootNode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum AppMode {
@@ -951,15 +352,15 @@ pub enum AppMode {
 }
 
 impl AppMode {
-    /// 构造期写入 `[+0x1704]` 的初值（`1`；启动后由菜单命令覆写）。
+    /// Initial mode assigned during root node construction before menu commands run.
     pub const DEFAULT_INIT: Self = Self::Campaign;
 
-    /// 原始字节值（`0..=4`）。
+    /// Returns the raw `u8` discriminant (`0..=4`).
     pub const fn as_u8(self) -> u8 {
         self as u8
     }
 
-    /// 原始字节 → 枚举。
+    /// Decodes a raw `u8` discriminant into [`AppMode`].
     pub const fn from_u8(raw: u8) -> Option<Self> {
         match raw {
             0 => Some(Self::MainMenu),
@@ -971,7 +372,7 @@ impl AppMode {
         }
     }
 
-    /// 退出对局 / 退出设置 / 断线确认时的返回目标屏（`exit_play`/`exit_game_setup`/`ok_disconnected` 共用）。
+    /// Returns the target screen navigated to when exiting a match, setup lobby, or disconnect dialog.
     pub const fn exit_screen(self) -> Screen {
         match self {
             Self::Campaign => Screen::Campaign,
@@ -982,16 +383,15 @@ impl AppMode {
     }
 }
 
-// 在根节点 +0x1705 保存可空的管理器状态，空值随平台变化，见 C-09。
 pub use crate::graphwar_game_state_manager::GraphwarGameState;
 
-/// Linux `Option<GraphwarGameState>::None` 的 1 字节 niche 编码值（构造期写入 `+0x1705` 的 `0x08`）。
+/// Single-byte niche encoding for `Option<GraphwarGameState>::None`.
 pub const GAME_STATE_NONE_NICHE: u8 = 8;
 
-/// 全部 8 个有效对局状态（按判别值升序）。
+/// All 8 valid [`GraphwarGameState`] variants in ascending discriminant order.
 pub const ALL_GAME_STATES: [GraphwarGameState; 8] = GraphwarGameState::VARIANTS;
 
-/// 按 Rust 1 字节 niche 编码解码 `[+0x1705]`：`0..=7 => Ok(Some(_))`、`8 => Ok(None)`。
+/// Decodes a 1-byte niche representation of `Option<GraphwarGameState>` (`0..=7 => Some`, `8 => None`).
 pub const fn decode_optional_game_state(raw: u8) -> Result<Option<GraphwarGameState>, u8> {
     match GraphwarGameState::from_u8(raw) {
         Some(st) => Ok(Some(st)),
@@ -1000,7 +400,7 @@ pub const fn decode_optional_game_state(raw: u8) -> Result<Option<GraphwarGameSt
     }
 }
 
-/// 将 `Option<GraphwarGameState>` 编码为原始字节（`None => 8`）。
+/// Encodes `Option<GraphwarGameState>` into its 1-byte representation (`None => 8`).
 pub const fn encode_optional_game_state(state: Option<GraphwarGameState>) -> u8 {
     match state {
         Some(st) => st.as_u8(),
@@ -1008,34 +408,34 @@ pub const fn encode_optional_game_state(state: Option<GraphwarGameState>) -> u8 
     }
 }
 
-/// 默认断线提示文案（`GameStateManager` 未提供具体原因时的兜底）。档位：**观测**。
+/// Fallback message displayed on `DisconnectedPopUp` when no specific reason was provided.
 pub const DEFAULT_DISCONNECT_REASON: &str = "You have been disconnected.";
 
-/// `GraphwarRootNode` 控制面核心状态（对应 `+0xb0`、`+0x15c8`、`+0x15cc`、`+0x1702..+0x1705`）。
+/// Control-plane state owned by `GraphwarRootNode`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RootControlState {
-    /// `[+0x1704]`：当前主模式（初值 `AppMode::Campaign = 1`）。
+    /// Active top-level application mode.
     pub app_mode: AppMode,
-    /// `[+0x1705]`：上一帧观察到的客户端对局状态（初值 `None`，niche 编码 `8`）。
+    /// Client game state observed on the previous frame.
     pub previous_game_state: Option<GraphwarGameState>,
-    /// `[+0xb0]`：当前选中的战役关卡键（例如 `"level_0"`；`None` 对应哨兵）。
+    /// Currently selected campaign level key (for example, `"level_0"`).
     pub selected_level: Option<String>,
-    /// `[+0x1702]`：是否正在导出摘要视频（`save_summary` 置位）。
+    /// Whether a summary video export is currently running.
     pub is_saving_summary: bool,
-    /// 写入器在 +0xc8。仅在它存在时读取 +0x16fc 的终点。
+    /// Target end tick when recording a video clip or summary.
     pub video_end_tick: Option<u32>,
-    /// `[+0x1703]`：是否正在等待权限回调（`request_permissions` 返回 `false` 时置位）。
+    /// Whether screenshot or video capture is awaiting an OS permissions callback.
     pub waiting_for_permissions: bool,
-    /// `[+0x15c8]`：截图/录制捕获闸门。
+    /// Whether a screenshot or summary frame capture is active.
     pub capture_active: bool,
-    /// `[+0x15cc]`：捕获前等待帧数倒计数。
+    /// Number of frames remaining to wait before capturing the viewport.
     pub capture_countdown: u32,
-    /// 0x15d0，nanos == 1_000_000_000 时尚无到期提示。
+    /// Deadline after which the media save status message is cleared.
     pub clear_media_message_at: Option<std::time::Instant>,
 }
 
 impl RootControlState {
-    /// 构造期初值（与 `constructor_init_fields()` 逐字节对应：`00 / 00 / 01 / 08`）。
+    /// Creates a control state with default initial values.
     pub fn new() -> Self {
         Self {
             app_mode: AppMode::DEFAULT_INIT,
@@ -1057,7 +457,7 @@ impl Default for RootControlState {
     }
 }
 
-/// `GraphwarRootNode::process` 状态迁移（`current != previous_game_state`）的宿主回调接口。
+/// Host callbacks invoked when [`process_game_state_transition`] observes a state change.
 pub trait GameStateTransitionHost {
     fn on_show_screen(&mut self, screen: Screen);
     fn on_show_pop_up(&mut self, popup: Screen);
@@ -1076,8 +476,7 @@ pub trait GameStateTransitionHost {
     fn on_set_disconnected_label(&mut self, _text: &str) {}
 }
 
-/// 执行一次 `GraphwarRootNode::process` 的对局状态迁移（8 态 + `None` 跳表语义）。
-/// 返回是否触发了状态变化并写回 `state.previous_game_state`。档位：**观测**。
+/// Applies side effects when the observed client game state changes, updating `state.previous_game_state`.
 pub fn process_game_state_transition<H: GameStateTransitionHost + ?Sized>(
     state: &mut RootControlState,
     host: &mut H,
@@ -1112,8 +511,7 @@ pub fn process_game_state_transition<H: GameStateTransitionHost + ?Sized>(
             host.on_plane_clear_state();
         }
         Some(st) if st.is_in_match() => {
-            // Linux 0x3a71bc 检查上一状态是否命中 0x83，0x3a7d73 另放行回放。
-            // 重复 show_screen 会同时关闭已叠加的弹窗。
+            // Switch to PlayScreen (closing stacked popups) on match entry or during replay playback.
             if matches!(
                 prev,
                 Some(GraphwarGameState::Connecting | GraphwarGameState::Setup | GraphwarGameState::Disconnected)
@@ -1151,17 +549,16 @@ pub fn process_game_state_transition<H: GameStateTransitionHost + ?Sized>(
     true
 }
 
-/// `add_bot_0..=add_bot_5` 对应的 6 档 AI 强度（档位：**逐位**）。
+/// AI search strength tiers corresponding to `add_bot_0..=add_bot_5`.
 pub const ADD_BOT_STRENGTHS: [u32; 6] = [3, 10, 25, 100, 250, 1000];
 
-/// 回放下一检查点命令键（UTF-8 3 字节 `\xe2\x8f\xad`）。档位：**逐位**。
+/// Replay next-checkpoint button command string (`U+23ED`).
 pub const CMD_NEXT_CHECKPOINT: &str = "\u{23ed}";
 
-/// 回放上一检查点命令键（UTF-8 6 字节 `\xe2\x8f\xae\xef\xb8\x8e`，含 U+FE0E 文本变体选择器）。档位：**逐位**。
+/// Replay previous-checkpoint button command string (`U+23EE U+FE0E`).
 pub const CMD_PREV_CHECKPOINT: &str = "\u{23ee}\u{fe0e}";
 
-/// 除 `contains("level_")` 外的全部 38 条固定 `process_button_pressed` 命令键 + 2 条
-/// `GraphwarBackend::button_pressed` 兜底键（合计 40 条固定键 + 1 条 `"level_"` 子串匹配 = 39 + 2 臂）。
+/// All 40 fixed button command keys (38 handled by `process_button_pressed` plus 2 backend fallbacks).
 pub const STATIC_BUTTON_COMMAND_KEYS: [&str; 40] = [
     "player_settings",
     "exit_player_settings",
@@ -1205,8 +602,8 @@ pub const STATIC_BUTTON_COMMAND_KEYS: [&str; 40] = [
     "fire",
 ];
 
-/// `GraphwarRootNode::process_button_pressed` + `GraphwarBackend::button_pressed` 的完整穷举分派枚举
-/// （39 + 2 条已验证分支 + 1 条未命中兜底）。档位：**逐位/观测**。
+/// Exhaustive button command classification for `GraphwarRootNode::process_button_pressed`
+/// and `GraphwarBackend::button_pressed`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonCommand<'a> {
     PlayerSettings,
@@ -1248,21 +645,17 @@ pub enum ButtonCommand<'a> {
     Unhandled(&'a str),
 }
 
-/// 按原版 `process_button_pressed`（含前置检查、`contains("level_")`、长度跳表与后端兜底）
-/// 的确切优先级分类一条命令键。档位：**逐位/观测**。
+/// Classifies a button command key following the precedence order of `process_button_pressed`.
 pub fn classify_button_command(cmd: &str) -> ButtonCommand<'_> {
-    // 前置三分支：player_settings (15) / exit_player_settings (20) / campaign (8)
     match cmd {
         "player_settings" => return ButtonCommand::PlayerSettings,
         "exit_player_settings" => return ButtonCommand::ExitPlayerSettings,
         "campaign" => return ButtonCommand::Campaign,
         _ => {}
     }
-    // Two-Way 子串匹配：contains("level_")（start_level / cancel_level 不含尾下划线，不冲突）
     if cmd.contains("level_") {
         return ButtonCommand::Level(cmd);
     }
-    // 长度跳表 3..=21（35 条固定命令）
     match cmd {
         CMD_NEXT_CHECKPOINT => ButtonCommand::NextCheckpoint,
         "replay" => ButtonCommand::Replay,
@@ -1299,14 +692,13 @@ pub fn classify_button_command(cmd: &str) -> ButtonCommand<'_> {
         "exit_replay_lobby" => ButtonCommand::ExitReplayLobby,
         "cancel_connecting" => ButtonCommand::CancelConnecting,
         "toggle_view_functions" => ButtonCommand::ToggleViewFunctions,
-        // 兜底：GraphwarBackend::button_pressed 仅处理 start_game 与 fire
         "start_game" => ButtonCommand::BackendStartGame,
         "fire" => ButtonCommand::BackendFire,
         other => ButtonCommand::Unhandled(other),
     }
 }
 
-/// 命令总线宿主回调：下游尚未全量接活的控制器通过 trait 挂钩表达，不猜实现。
+/// Host callbacks invoked while dispatching UI button commands.
 pub trait CommandBusHost {
     fn on_show_screen(&mut self, screen: Screen);
     fn on_show_pop_up(&mut self, popup: Screen);
@@ -1379,8 +771,7 @@ fn show_exit_screen_for_mode<H: CommandBusHost + ?Sized>(app_mode: AppMode, host
     }
 }
 
-/// 执行完整 `GraphwarRootNode::process_button_pressed`（39 臂 + 2 后端兜底臂）。
-/// 返回实际命中的 [`ButtonCommand`]。档位：**逐位/观测**。
+/// Dispatches a button command through `GraphwarRootNode::process_button_pressed` and returns the matched [`ButtonCommand`].
 pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
     state: &mut RootControlState,
     host: &mut H,
@@ -1470,7 +861,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             host.on_disable_replay_buttons();
             host.on_play_screen_queue_redraw();
             host.on_plane_queue_redraw();
-            // 0x3b1c04..0x3b1cce。先隐式静音和暂停，再找严格晚于当前 tick 的剪辑点。
+            // Mute and pause playback first, then resolve the next clip checkpoint strictly after the current tick.
             host.on_set_hidden_muted(true);
             host.on_replay_pause();
             state.video_end_tick = host.on_video_end_tick(false);
@@ -1535,7 +926,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             host.on_disable_replay_buttons();
             host.on_play_screen_queue_redraw();
             host.on_plane_queue_redraw();
-            // 0x3b3d84..0x3b3da7。摘要取最后一个剪辑点，跳转用普通检查点表。
+            // Summary export targets the final clip checkpoint while stepping across regular checkpoints.
             state.video_end_tick = host.on_video_end_tick(true);
             if state.video_end_tick.is_none() {
                 host.on_drop_video_writer();
@@ -1631,80 +1022,8 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
     parsed
 }
 
-// ---------------------------------------------------------------------------
-// 7. 未知清单（照实写；`AGENTS.md` §0 第 3 条）
-// ---------------------------------------------------------------------------
-//
-// 1. `+0x1705` 为 Option<GraphwarGameState>，8 表示 None，见 C-09。
-// 2. 命令键见 classify_button_command（39 条精确命令及 2 条模式）。
-// 3. `background` 这个键从哪来：全库无独立字面量、无重定位引用（见 [`SPECIAL_MAP_KEYS`]）。
-//    ⇒ 该分支可能是死分支/防御性代码，也可能屏表的键不是取自 `.rodata` 的 `&'static str`。
-// 4a. 【T97 结案】**`+0xb0` 的写入点**（T71 §123.8 第 4 条要的 `mov …,0xb0(%reg)` 全 `.text` 扫描）：
-//    在 `graphwar_root_node.rs` 归属的函数内**共 6 条**（脚本：`python3` 逐条 capstone 解 `.text`
-//    152 万条指令，按 `.eh_frame` FDE 归属；正对照命中已知的 `0x3b50d4`）：
-//    * `0x3a2ae9 mov qword [r15+0xb0], rbp` —— 在构造器 [`FN_CONSTRUCT`]（`0x3a22f0`）里 ⇒ **初值**；
-//    * `0x3b0dc7..0x3b0dd5` 依次写入 r15、r14、r15。取关卡时
-//      `0x3b2bac..0x3b2bb3` 读后两字作为指针和长度。释放时如 `0x3b2dfa..0x3b2e17`
-//      首字进 rsi，第二字进 rdi。〔推断〕这里是 24 字节的 Option<String>，
-//      +0xb0 容量或空值哨兵、+0xb8 指针、+0xc0 长度。空串也能进入 0x4183b0。
-//    * 另四处均只写首字清空选关。`0x3b2d85/0x3b2df0/0x3b3fed/0x3b4160`
-//      装入 1<<63，分别在 `0x3b2db2/0x3b2e1d/0x3b401a/0x3b418d` 写入。
-//      `check_save_level` 只读。见 tools/check_save_level_oracle.py 和 tools/campaign_scene.py。
-// 4b. `0x3afd43` 读取 backend RcInner +0x1f8，即 GraphwarBackend +0x1e0。
-//     `tools/root_init_oracle.py` 核对这一槽在构造时为空，参见 BackendField::CLIENT。
-// 4c. 【T97】**`GATE_B`（`+0x1703`）写点已闭合**：全 `.text` 写 3 条 ——
-//    `0x3b2130` / `0x3b3ad4`（都 `=1`，都在 [`FN_COMMAND_BUS`] 里）；
-//    `0x3b50d4`（`=0`，在 `request_permissions_result`，T71 已落码）。
-//    读 2 条：`0x3a57ad` / `0x3a61ec`（都在 `process`）。⇒ 置位 = 命令总线，清零 = 权限回调。
-// 5. 屏表按实占桶遍历，广告与显隐顺序见 tools/screen_map_oracle.py。
-//    原版源文件中 Gd 的具体静态类型仍待核实。
-// 6. 0x3a5760 的完整内联边界仍待核实，见 docs/16-client.md §15.7。
-// 7. 0x3b3783 的 20 字节键与 recovered-src/main.tscn 中 ConfirmPlayExitPopUp 等长同名。
-
-// ---------------------------------------------------------------------------
-// 8. `check_save_level`（`0x3afcf0`）与 `request_permissions_result`（`0x3b4ec0`）
-//    Linux root 的行号锚分别是 656、661、676 和 861。
-// ---------------------------------------------------------------------------
-
-/// `check_save_level` 用到的 `GraphwarRootNode` 字段偏移与判据常数。
-/// 档位：**观测**（每条都给了指令地址；地址口径 ELF vaddr）。
-pub mod save_level {
-    /// `self+0x1668` = GraphwarBackend（`Rc<RefCell<_>>`：`+0` 强引用计数、
-    /// `+0x10` 借用标记、`+0x18` 载荷）。同 [`super::field::PLAY_CONTROL`]。
-    pub const PLAY_CONTROL: usize = 0x1668;
-    /// 载荷 `+0x1e0`（= 单元 `+0x1f8`）那个 qword：**为 0 就直接返回**。
-    /// 判据：`0x3afd43` `cmp qword [r14+0x1f8], 0` / `0x3afd4b je`。
-    /// `GraphwarBackend::client` 的空槽，见 `tools/root_init_oracle.py` 和 BackendField::CLIENT。
-    pub const PLAY_CONTROL_GATE: usize = 0x1f8;
-    /// 载荷 `+0x220`（= 单元 `+0x238`）= 模块容器 `Rc<RefCell<>>`（`docs/16` §41）。
-    /// 判据：`0x3afd51` `mov r12,[r14+0x238]`。
-    pub const MODULE_CONTAINER: usize = 0x238;
-    /// GameStateManager 的胜方字节在载荷 +0x11f，RcInner +0x137。只在 0 时继续。
-    /// 判据：`0x3afd95` `movzx ebp, byte [rax+0x137]` + `0x3afdb0 test bpl,bpl`。
-    /// `tools/check_save_level_oracle.py` 复核 0x46be70 返回的正是该注册对象。
-    pub const MODULE_FLAG: usize = 0x137;
-    /// `self+0x16d0` = 战役控制器（`None` ⇒ 不写）。判据：`0x3afdb5` `mov r14,[rbx+0x16d0]`。
-    /// ⚠️ 与 [`super::field::OTHER_CONTROL`]（`0x16c8`）**不是**同一个字段（旧注释未区分）。
-    pub const CAMPAIGN_CONTROL: usize = 0x16d0;
-    /// `0x3afddb mov rsi,rbx` 传 self+0xb0 给 0x4183b0。首字在 0x3afd0a
-    /// 与空值哨兵比较，空串与未选关不同。〔推断〕源码为 Option<String>。
-    pub const LEVEL_KEY: usize = 0xb0;
-    /// `[+0x1705]`（[`super::field::GAME_STATE`]）必须等于这个值才继续。
-    /// 判据：`0x3afd1a` `cmp byte [rdi+0x1705], 6` / `0x3afd21 jne`。
-    /// `Some(GraphwarGameState::EndingGame)`，见 C-09。
-    pub const REQUIRED_GAME_STATE: u8 = 6;
-    /// `[self+0xb0]` 与之相等就直接返回。判据：`0x3afcfc` `movabs r15,0x7fff…ff`、
-    /// `0x3afd06` `lea rax,[r15+1]`、`0x3afd0a` `cmp [rdi+0xb0],rax` ⇒ `i64::MAX as u64 + 1`。
-    pub const LEVEL_KEY_SENTINEL: u64 = (i64::MAX as u64) + 1;
-    /// 写存档那一步的**唯一**被调者：`0x3afdde` `call 0x4183b0`
-    /// （= `campaign.save` 的写者；`addr_probe.py callers 0x4183b0` = 全 `.text` 仅此 1 处）。
-    pub const SAVE_WRITER: u64 = 0x41_83b0;
-}
-
 impl GraphwarRootNode {
-    /// Linux 0x3afcf0。0x3a7cd3 发生在 Setup 分支改写上一状态之前，
-    /// 0x3b385f 发生在 exit_play 清掉关卡和客户端之前。两个调用方均已判断战役模式。
-    /// 读出胜方后先释放后端和模块的共享借用，再借用战役控制器写入。
+    /// Saves campaign progress when leaving `EndingGame` if `Team1` won the selected level.
     pub fn check_save_level<N: crate::graphwar_campaign_control::CampaignLevelNodes>(
         state: &RootControlState,
         backend: &std::cell::RefCell<crate::graphwar_backend::GraphwarBackend>,
@@ -1717,74 +1036,35 @@ impl GraphwarRootNode {
             return;
         }
         {
-            let backend = backend.borrow(); // 0x3afd27..0x3afdac
+            let backend = backend.borrow();
             let Some(client) = backend.client.as_ref() else { return };
-            let manager = client.get_module::<GraphwarGameStateManager>(); // 0x3afd73
-            if manager.borrow().winner != Some(GraphwarGameResult::Team1) { // 0x3afd95
+            let manager = client.get_module::<GraphwarGameStateManager>();
+            if manager.borrow().winner != Some(GraphwarGameResult::Team1) {
                 return;
             }
         }
         if let Some(ctrl) = campaign {
-            ctrl.borrow_mut().save_current_level(level, file); // 0x3afdde
+            ctrl.borrow_mut().save_current_level(level, file);
         }
     }
 }
 
-/// `request_permissions_result`（`0x3b4ec0`）用的偏移与字面量。档位：**观测**。
-pub mod permissions_result {
-    /// `self+0x16b0` = 日志缓冲：`Rc<RefCell<Vec<String>>>`。
-    ///
-    /// 判据：`0x3b4ff2` `mov r12,[r15+0x16b0]`；`0x3b4ff9`/`0x3b5014`/`0x3b50ad` 是
-    /// `RefCell` 的 borrow/释放（`[单元+0x10]` = 借用标记，`[单元+0x18]` = `Vec` 头：
-    /// `+0x18` ptr、`+0x20` cap、`+0x28` len）；`0x3b5093` `lea rcx,[r15+r15*2]` +
-    /// `0x3b5097` 三个 qword 写入 ⇒ **元素 24 字节 = `String`**。
-    pub const LOG_BUFFER: usize = 0x16b0;
-    /// `self+0x1703` = [`super::field::GATE_B`]：本函数把它**写 0**。
-    /// 判据：`0x3b50d4` `mov byte [rax+0x1703], 0`（`field::GATE_B` 的注里早就登记了这条
-    /// 写入点，本轮才知道它属于哪个函数）。另外两个写 1 的点是 `0x3b2130` / `0x3b3ad4`。
-    pub const GATE_B: usize = 0x1703;
-    /// 消息前缀，`.rodata` `0x1a95d0`（首字节 `0x1e` = **长度 30**，串从 `0x1a95d1` 起）。
-    /// 档位：**逐位**（字节读回 = `"Request permissions returned. "`，30 字节）。
-    pub const MESSAGE_PREFIX: &str = "Request permissions returned. ";
-    /// 那个「取虚表第 0x11e0 项调用」的全局单例槽：`0x3b50db` `mov rax,[0x9c18f0]`、
-    /// `0x3b50e2` `movzx ecx, byte [rax+0x14f0]`、`0x3b50f6` `call [rax+0x11e0]`。
-    /// **未定名**（缺：`0x9c18f0` 这个类的符号）⇒ 本文件不模拟它。
-    pub const GLOBAL_HOOK: u64 = 0x9c_18f0;
-}
-
-/// 一次权限询问的结果（`request_permissions_result` 的三个入参去掉 `self`）。
+/// Outcome payload delivered to `GraphwarRootNode::request_permissions_result`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PermissionsResult {
-    /// 第 2 实参（`0x3b4ed4` `mov [rsp+0x50], rsi`）：权限名（字符串类）。
+    /// Requested OS permission identifier.
     pub permission: String,
-    /// 第 3 实参的低字节（`0x3b4ed9` `mov [rsp+6], dl`）：是否授予。
+    /// Whether the permission was granted.
     pub granted: bool,
 }
 
-// ---------------------------------------------------------------------------
-// 9. 截图与媒体目录。tools/media_capture_oracle.py 固定时钟，执行原版 Linux
-// process 0x3a5760..0x3a619c、get_media_storage_path 0x3b00d0 和权限回调。
-// 时间戳在日志前缀。+0x16b0 收到的是日志，路径由独立的 sret 写出。
+const PICTURES_SYSTEM_DIR: i32 = 6;
+const IOS_OS_NAME: &str = "iOS";
+const IOS_MEDIA_DIR: &str = "user://graphwar_media/";
+const MEDIA_DIR_SUFFIX: &str = "/Graphwar";
+const PERMISSIONS_RESULT_PREFIX: &str = "Request permissions returned. ";
 
-pub mod media_path {
-    pub const LOG_BUFFER: usize = super::permissions_result::LOG_BUFFER;
-    /// 0x3b0119，Godot SystemDir::PICTURES。
-    pub const SYSTEM_DIR: i32 = 6;
-    pub const SHARED_STORAGE: bool = false;
-    /// 0x3b0305..0x3b031f 比较三字节。
-    pub const IOS: &str = "iOS";
-    /// 0x3b0489 指向 0x1bda84，长度 22，含末尾斜杠。
-    pub const MEDIA_DIR: &str = "user://graphwar_media/";
-    /// 0x3b03cc..0x3b03e0，在非 iOS 分支追加 9 个字节。
-    pub const DIR_PREFIX: &str = "/Graphwar";
-    pub const DIR_PREFIX_RESERVE: usize = 9;
-    pub const DISPLAY_ERROR: &str =
-        "a Display implementation returned an error unexpectedly";
-    pub const LOG_SELF_LINE: u32 = 904;
-    pub const LOG_SAVE_PATH_KEY: &str = "save_path = ";
-    pub const LOG_ELEM_STRIDE: usize = 24;
-}
-
+/// Host interface for resolving platform media storage directories and logging.
 pub trait MediaPathHost {
     fn media_log(&mut self, line: String);
     fn system_dir(&mut self, dir: i32, shared_storage: bool) -> String;
@@ -1798,23 +1078,23 @@ pub trait MediaPathHost {
 pub struct GraphwarRootNode;
 
 impl GraphwarRootNode {
-    /// Linux 0x3b00d0，Android 0x3a670c。三个调用点在 0x3a59d8、0x3a6ec3、0x3a7c2a。
-    /// 0x3b0197 完成第一条日志，0x3b0516..0x3b051f 才写返回的目录。
+    /// Resolves and logs the output directory used for saving screenshots and video clips.
     pub fn get_media_storage_path<H: MediaPathHost + ?Sized>(host: &mut H) -> String {
-        let mut dir = host.system_dir(media_path::SYSTEM_DIR, media_path::SHARED_STORAGE);
+        let mut dir = host.system_dir(PICTURES_SYSTEM_DIR, false);
         let stamp = host.utc_now_text();
         host.media_log(format!(
             "[{stamp}] src/graphwar_root_node.rs:904 - save_path = {dir}."
         ));
-        if host.os_name() == media_path::IOS {
-            host.globalize_media_dir(media_path::MEDIA_DIR)
+        if host.os_name() == IOS_OS_NAME {
+            host.globalize_media_dir(IOS_MEDIA_DIR)
         } else {
-            dir.push_str(media_path::DIR_PREFIX);
+            dir.push_str(MEDIA_DIR_SUFFIX);
             dir
         }
     }
 }
 
+/// Host interface for screenshot capture and media status banner expiration.
 pub trait MediaCaptureHost: MediaPathHost {
     type Image;
     fn capture_state(&mut self) -> &mut RootControlState;
@@ -1829,6 +1109,7 @@ pub trait MediaCaptureHost: MediaPathHost {
     fn now(&self) -> std::time::Instant;
 }
 
+/// Host interface for frame-by-frame video clip and summary capture.
 pub trait VideoCaptureHost: MediaCaptureHost {
     fn add_video_frame(&mut self, image: &Self::Image) -> std::io::Result<()>;
     fn current_tick(&self) -> u32;
@@ -1840,7 +1121,7 @@ pub trait VideoCaptureHost: MediaCaptureHost {
 }
 
 impl RootControlState {
-    /// 0x3b4ec0。授权和拒绝都在 0x3b50d4 清零等待标志。
+    /// Logs the permission callback outcome and clears `waiting_for_permissions`.
     pub fn finish_permissions_request(
         &mut self,
         log: impl FnOnce(String),
@@ -1849,17 +1130,16 @@ impl RootControlState {
     ) {
         log(format!(
             "[{stamp}] src/graphwar_root_node.rs:861 - {}{} = {}.",
-            permissions_result::MESSAGE_PREFIX, result.permission, result.granted
+            PERMISSIONS_RESULT_PREFIX, result.permission, result.granted
         ));
         self.waiting_for_permissions = false;
     }
 }
 
 impl GraphwarRootNode {
-    /// Linux 0x3a5d80、0x3a5e73 对系统名做两次独立查询。写入返回错误时仍传原路径。
-    /// 普通片段和摘要使用同样的两处分支和同一个视频方法名。
+    /// Publishes a saved image or video file path to the iOS or Android media album holder.
     fn publish_media(host: &mut impl MediaCaptureHost, method: &str, path: &str) {
-        if host.os_name() == media_path::IOS {
+        if host.os_name() == IOS_OS_NAME {
             host.call_album_holder("IOS_album_holder", method, path);
         }
         if host.os_name() == "Android" {
@@ -1867,8 +1147,7 @@ impl GraphwarRootNode {
         }
     }
 
-    /// 帧开始时处理截图，先等待一次绘制，再等待权限回调。
-    /// 视频摘要也用捕获标志，但 0x3a5774 将它分派到另一个循环。
+    /// Processes pending screenshot capture and clears expired media status messages at the start of a frame.
     pub fn process_capture(host: &mut impl MediaCaptureHost) {
         let state = host.capture_state();
         if !state.is_saving_summary && state.capture_active {
@@ -1895,7 +1174,7 @@ impl GraphwarRootNode {
             }
         }
 
-        // 0x3a6117..0x3a612f 是严格大于。等于截止时刻的这一帧仍显示提示。
+        // Clear the status message strictly after the expiration instant has passed.
         let expires = host.capture_state().clear_media_message_at;
         if expires.is_some_and(|end| host.now() > end) {
             host.clear_message();
@@ -1903,7 +1182,7 @@ impl GraphwarRootNode {
         }
     }
 
-    /// 0x3a619c..0x3a6a16。在按钮收件箱和后端 process 之前，截取上一帧的视口。
+    /// Captures the previous frame's viewport into the active video encoder before advancing replay ticks.
     pub fn process_video_capture(host: &mut impl VideoCaptureHost) {
         let state = host.capture_state();
         let Some(end) = state.video_end_tick else { return };
@@ -1923,18 +1202,16 @@ impl GraphwarRootNode {
 
         if let Some(image) = host.viewport_image() {
             if let Err(err) = host.add_video_frame(&image) {
-                // 窗口在录制中途变更尺寸时，避免向编码器传入错误的行长。
+                // Abort cleanly if the viewport was resized mid-recording.
                 Self::finish_video(host, format!("Error saving clip {err}."));
                 return;
             }
         }
         if host.current_tick() < end {
             if summary {
-                // 0x3a65d0、0x3a65ea，跳到下一个检查点后等待一帧绘制。
                 host.next_checkpoint();
                 host.capture_state().capture_countdown = 1;
             } else {
-                // 0x3a69ef..0x3a6a06 取 player.tick + 1，与上方的客户端时钟分开。
                 host.next_tick();
             }
             return;
@@ -1975,808 +1252,23 @@ impl GraphwarRootNode {
     }
 }
 
-#[cfg(test)]
-mod media_path_tests {
-    use super::*;
+#[cfg(all(test, not(feature = "player-build")))]
+#[path = "../re/scaffold/unit_tests/graphwar_root_node__media_path_tests.rs"]
+mod media_path_tests;
 
-    /// 一个只会照抄给定输入、并记录调用序的宿主。
-    struct FakeHost {
-        log: Vec<String>,
-        dirs: Vec<(i32, bool)>,
-        stamp: String,
-        os: String,
-        globalized: Vec<String>,
-        dir_text: String,
-    }
+#[cfg(all(test, not(feature = "player-build")))]
+#[path = "../re/scaffold/unit_tests/graphwar_root_node__tests.rs"]
+mod tests;
 
-    impl MediaPathHost for FakeHost {
-        fn media_log(&mut self, line: String) {
-            self.log.push(line);
-        }
-        fn system_dir(&mut self, dir: i32, shared_storage: bool) -> String {
-            self.dirs.push((dir, shared_storage));
-            self.dir_text.clone()
-        }
-        fn utc_now_text(&mut self) -> String {
-            self.stamp.clone()
-        }
-        fn os_name(&mut self) -> String {
-            self.os.clone()
-        }
-        fn globalize_media_dir(&mut self, path: &str) -> String {
-            self.globalized.push(path.to_string());
-            format!("/abs/{path}")
-        }
-    }
-
-    fn host(os: &str) -> FakeHost {
-        FakeHost {
-            log: Vec::new(),
-            dirs: Vec::new(),
-            stamp: "S".to_string(),
-            os: os.to_string(),
-            globalized: Vec::new(),
-            dir_text: "DIR".to_string(),
-        }
-    }
-
-    /// `0x3b0119 mov esi,6` / `0x3b011e xor edx,edx`。
-    #[test]
-    fn system_dir_is_six_and_not_shared() {
-        assert_eq!(media_path::SYSTEM_DIR, 6);
-        assert!(!media_path::SHARED_STORAGE);
-        let mut h = host("Android");
-        let _ = GraphwarRootNode::get_media_storage_path(&mut h);
-        assert_eq!(h.dirs, vec![(6, false)], "0x3b0119/0x3b011e 的实参");
-    }
-
-    /// `0x3b030d` `movzx eax,word[rdi]` / `0x3b0310 xor eax,0x4f69` /
-    /// `0x3b0315 movzx ecx,byte[rdi+2]` / `0x3b0319 xor ecx,0x53`：
-    /// 三个立即数**反解**出 `"iOS"`（`0x4f69` 小端 = `i`,`O`；`0x53` = `S`），长度 3。
-    #[test]
-    fn ios_constant_is_the_three_immediates() {
-        let b = media_path::IOS.as_bytes();
-        assert_eq!(b.len(), 3, "0x3b0305 cmp qword [rsp+0x38],3");
-        assert_eq!(u16::from_le_bytes([b[0], b[1]]), 0x4f69, "0x3b0310 的立即数");
-        assert_eq!(b[2], 0x53, "0x3b0319 的立即数");
-        assert_eq!(media_path::IOS, "iOS");
-    }
-
-    /// `0x3b03cc movabs rax,0x617768706172472f` + `0x3b03da mov byte [..+8],0x72`
-    /// + `0x3b03e0 add rsi,9`：字面量 **9 字节**，逐字节 = 立即数的小端展开 + `0x72`。
-    #[test]
-    fn dir_prefix_is_the_movabs_nine_bytes() {
-        let want: [u8; 9] = [0x2f, 0x47, 0x72, 0x61, 0x70, 0x68, 0x77, 0x61, 0x72];
-        assert_eq!(u64::from_le_bytes(want[..8].try_into().unwrap()), 0x6177_6870_6172_472f);
-        assert_eq!(media_path::DIR_PREFIX.as_bytes(), &want);
-        assert_eq!(media_path::DIR_PREFIX.len(), 9, "0x3b03e0 add rsi,9");
-        assert_eq!(media_path::DIR_PREFIX_RESERVE, 9, "0x3b0644 mov edx,9");
-    }
-
-    /// `0x3b0495 mov edx,0x16` = 22 = 传给 `globalize_path` 的字面量长度。
-    #[test]
-    fn media_dir_is_twenty_two_bytes() {
-        assert_eq!(media_path::MEDIA_DIR.len(), 0x16);
-        assert_eq!(media_path::MEDIA_DIR, "user://graphwar_media/");
-        // `.rodata 0x1bda84` 起 22 字节必须与字面量逐字节相同（含尾斜杠）。
-        let rodata = b"user://graphwar_media/level_replay";
-        assert_eq!(&rodata[..0x16], media_path::MEDIA_DIR.as_bytes());
-        assert_eq!(rodata[0x15], b'/');
-        assert_eq!(b"user://graphwar_media".len(), 0x15, "21 字节会与 edx=0x16 矛盾");
-    }
-
-    /// 三处 `mov esi,0x37`（55）对应 `.rodata 0x1bdbd2` 起的 55 字节。
-    #[test]
-    fn display_error_is_fifty_five_bytes() {
-        assert_eq!(media_path::DISPLAY_ERROR.len(), 0x37);
-        assert_eq!(media_path::DISPLAY_ERROR,
-                   "a Display implementation returned an error unexpectedly");
-    }
-
-    /// 0x1a602c 和 0x1a559e 分别给出日志前缀和内容。
-    #[test]
-    fn directory_log_is_from_root_line_904() {
-        assert_eq!(media_path::LOG_SELF_LINE, 904);
-        assert_eq!(media_path::LOG_BUFFER, permissions_result::LOG_BUFFER);
-        assert_eq!(media_path::LOG_SAVE_PATH_KEY, "save_path = ");
-        assert_eq!(media_path::LOG_SAVE_PATH_KEY.len(), 12);
-    }
-
-    /// `0x3b0235 lea rcx,[rbp*2]; add rcx,rbp` ⇒ 元素 3 个 qword = 24 字节 = `String`。
-    #[test]
-    fn log_element_stride_is_three_qwords() {
-        assert_eq!(media_path::LOG_ELEM_STRIDE, 24);
-        assert_eq!(media_path::LOG_ELEM_STRIDE, core::mem::size_of::<String>());
-    }
-
-    /// 非 iOS：目录 = `Os::get_system_dir_full(6,false)` 的结果（`0x3b0325` 那条 fallthrough）。
-    #[test]
-    fn non_ios_uses_the_system_dir_and_never_globalizes() {
-        let mut h = host("Android");
-        let p = GraphwarRootNode::get_media_storage_path(&mut h);
-        assert_eq!(p, "DIR/Graphwar");
-        assert!(h.globalized.is_empty(), "非 iOS 不该走 0x3b0463/0x3b049a");
-        assert_eq!(h.log, ["[S] src/graphwar_root_node.rs:904 - save_path = DIR."]);
-    }
-
-    /// iOS：目录 = `ProjectSettings::globalize_path("user://graphwar_media")`（`0x3b049a`）。
-    #[test]
-    fn ios_uses_globalize_path_of_the_media_dir() {
-        let mut h = host("iOS");
-        let p = GraphwarRootNode::get_media_storage_path(&mut h);
-        assert_eq!(h.globalized, vec!["user://graphwar_media/".to_string()],
-            "0x3b0495 edx=0x16 ⇒ 只传前缀 22 字节");
-        assert_eq!(p, "/abs/user://graphwar_media/", "iOS 分支不追加 /Graphwar");
-        assert_eq!(h.log, ["[S] src/graphwar_root_node.rs:904 - save_path = DIR."]);
-    }
-
-    /// 平台名不是逐字节 `"iOS"`（大小写/长度不同）都走非 iOS 分支。
-    #[test]
-    fn ios_branch_needs_the_exact_three_bytes() {
-        for os in ["ios", "IOS", "iOs", "iOSX", "iO"] {
-            let mut h = host(os);
-            let _ = GraphwarRootNode::get_media_storage_path(&mut h);
-            assert!(h.globalized.is_empty(), "{os} 不该命中 0x3b0305..0x3b031f 的比较");
-        }
-    }
-
-    #[test]
-    fn directory_lookup_appends_a_log_line_without_replacing_previous_entries() {
-        let mut h = host("Android");
-        h.log.push("previous".into());
-        let path = GraphwarRootNode::get_media_storage_path(&mut h);
-        assert_eq!(path, "DIR/Graphwar");
-        assert_eq!(h.log, ["previous", "[S] src/graphwar_root_node.rs:904 - save_path = DIR."]);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 记录宿主动作的顺序，用来验证 `call_deferred` 先于 `set_visible`。
-    #[derive(Default)]
-    struct Recorder {
-        log: Vec<String>,
-        play_visible: bool,
-        asks: usize,
-    }
-
-    impl ScreenHost for Recorder {
-        fn set_visible(&mut self, screen: &str, visible: bool) {
-            self.log.push(format!("visible {screen} {}", visible as u8));
-        }
-        fn call_deferred(&mut self, method: &str) {
-            self.log.push(format!("deferred {method}"));
-        }
-        fn play_screen_visible(&self) -> bool {
-            self.play_visible
-        }
-    }
-
-    /// 包一层，统计 `play_screen_visible` 被问了几次（原版只在 `PlayScreen` 分支问）。
-    struct CountingHost {
-        inner: Recorder,
-        asked: std::cell::Cell<usize>,
-    }
-
-    impl ScreenHost for CountingHost {
-        fn set_visible(&mut self, screen: &str, visible: bool) {
-            self.inner.set_visible(screen, visible);
-        }
-        fn call_deferred(&mut self, method: &str) {
-            self.inner.call_deferred(method);
-        }
-        fn play_screen_visible(&self) -> bool {
-            self.asked.set(self.asked.get() + 1);
-            self.inner.play_visible
-        }
-    }
-
-    #[test]
-    fn screen_len_matches_name_bytes() {
-        for s in ALL_SCREENS {
-            assert_eq!(
-                s.len() as usize,
-                s.name().len(),
-                "{} 的长度必须等于字节数",
-                s.name()
-            );
-            assert!(!s.name().is_empty());
-        }
-    }
-
-    #[test]
-    fn screen_table_matches_enum() {
-        assert_eq!(SCREEN_TABLE.len(), ALL_SCREENS.len());
-        for (i, s) in ALL_SCREENS.iter().enumerate() {
-            let (name, addr, len, site) = SCREEN_TABLE[i];
-            assert_eq!(name, s.name(), "第 {i} 项名字");
-            assert_eq!(addr, s.addr(), "{} 的 .rodata 地址", s.name());
-            assert_eq!(len, s.len(), "{} 的字节长度", s.name());
-            assert_eq!(site, s.len_immediate_site(), "{} 的长度立即数", s.name());
-        }
-    }
-
-    #[test]
-    fn screen_addr_and_len_are_the_verified_ones() {
-        // 逐条对上 `.rodata`：`readv.py <addr>` 读回的字节 == 名字；长度 == 字节数。
-        // 与 docs/16 §15.10 的表一致；EndGamePopUp 是 12（旧表写 11，是错的）。
-        let want: [(&str, u64, u32); 15] = [
-            ("MainMenu", 0x19fc70, 8),
-            ("Campaign", 0x19fcc0, 8),
-            ("LanLobby", 0x19f380, 8),
-            ("GameSetup", 0x1bda32, 9),
-            ("PlayScreen", 0x1bd92b, 10),
-            ("ReplayLobby", 0x1bdaec, 11),
-            ("PlayerScreen", 0x1bdb2f, 12),
-            ("ChatPopUp", 0x1c39ee, 9),
-            ("JoinIpPopUp", 0x1bdaf7, 11),
-            ("AddBotPopUp", 0x1bdb02, 11),
-            ("ConfirmPlayExitPopUp", 0x1bdb0d, 20),
-            ("JoinLevelPopUp", 0x1bdb21, 14),
-            ("ConnectingPopUp", 0x1bda23, 15),
-            ("EndGamePopUp", 0x1bda3b, 12),
-            ("DisconnectedPopUp", 0x1bda73, 17),
-        ];
-        for ((n, a, l), s) in want.iter().zip(ALL_SCREENS.iter()) {
-            assert_eq!(*n, s.name());
-            assert_eq!(*a, s.addr());
-            assert_eq!(*l, s.len());
-        }
-    }
-
-    /// `.rodata` 里的紧邻关系是长度的**第二个独立来源**：`addr + len` 必须
-    /// 正好等于下一个字面量的起点。
-    #[test]
-    fn screen_addr_plus_len_hits_next_literal() {
-        let pairs = [
-            (Screen::PlayScreen, "ScreensControl", 0x1bd935u64),
-            (Screen::ConnectingPopUp, "GameSetup", 0x1bda32u64),
-            (Screen::GameSetup, "EndGamePopUp", 0x1bda3bu64),
-            (Screen::ReplayLobby, "JoinIpPopUp", 0x1bdaf7u64),
-            (Screen::JoinIpPopUp, "AddBotPopUp", 0x1bdb02u64),
-            (Screen::AddBotPopUp, "ConfirmPlayExitPopUp", 0x1bdb0du64),
-            (Screen::ConfirmPlayExitPopUp, "JoinLevelPopUp", 0x1bdb21u64),
-            (Screen::JoinLevelPopUp, "PlayerScreen", 0x1bdb2fu64),
-            (Screen::PlayerScreen, "LevelTitleLabel", 0x1bdb3bu64),
-        ];
-        for (s, next_name, next_addr) in pairs {
-            assert_eq!(
-                s.addr() + s.len() as u64,
-                next_addr,
-                "{} 之后应当紧接着 {next_name}",
-                s.name()
-            );
-        }
-    }
-
-    #[test]
-    fn screen_name_round_trip_both_ways() {
-        assert_eq!(ALL_SCREENS.len(), 15);
-        for s in ALL_SCREENS {
-            assert_eq!(Screen::from_name(s.name()), Ok(s), "{} 往返", s.name());
-            assert_eq!(s.name().parse::<Screen>(), Ok(s));
-            assert_eq!(Screen::try_from(s.name()), Ok(s));
-            assert_eq!(s.to_string(), s.name());
-        }
-        // 15 个名字互不相同（双向唯一）
-        let mut names: Vec<&str> = ALL_SCREENS.iter().map(|s| s.name()).collect();
-        names.sort_unstable();
-        names.dedup();
-        assert_eq!(names.len(), 15);
-    }
-
-    #[test]
-    fn unknown_screen_name_is_an_error_not_a_panic() {
-        for bad in [
-            "",
-            "playScreen",
-            "PlayScren",
-            "MainMenu ",
-            " MainMenu",
-            "background",
-            "ScreensControl",
-            "IAP_holder",
-            "Ad_holder",
-            "player_settings",
-        ] {
-            assert_eq!(Screen::from_name(bad), Err(UnknownScreenName), "{bad:?}");
-            assert!(bad.parse::<Screen>().is_err(), "{bad:?}");
-        }
-        // 非屏的节点名不能被当成屏
-        for n in READY_NODES {
-            assert!(Screen::from_name(n.name).is_err(), "{} 不是屏", n.name);
-        }
-        assert!(Screen::from_name(SPECIAL_MAP_KEYS[0]).is_err());
-        assert!(Screen::from_name(SPECIAL_MAP_KEYS[1]).is_ok());
-        assert!(!UnknownScreenName.to_string().is_empty());
-    }
-
-    #[test]
-    fn len_immediate_sites_are_inside_referencing_functions() {
-        // 长度立即数必须落在引用了该屏名的函数里：0x3a5760 或 0x3b0830 两段之内。
-        for s in ALL_SCREENS {
-            if let Some(site) = s.len_immediate_site() {
-                assert!(
-                    (0x3a_5760..0x3a_a6a0).contains(&site) || (0x3b_0830..0x3b_4ec0).contains(&site),
-                    "{} 的长度立即数 {site:#x} 不在已知引用函数里",
-                    s.name()
-                );
-            } else {
-                assert!(
-                    matches!(s, Screen::ChatPopUp),
-                    "{} 不该缺长度证据",
-                    s.name()
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn popup_grouping_is_7_plus_8() {
-        let popups = ALL_SCREENS.iter().filter(|s| s.is_popup_by_name()).count();
-        assert_eq!(popups, 8, "8 个叠层弹窗");
-        assert_eq!(ALL_SCREENS.len() - popups, 7, "=> 7 个基础屏");
-        assert!(Screen::ConfirmPlayExitPopUp.is_popup_by_name());
-        assert!(Screen::ChatPopUp.is_popup_by_name());
-        assert!(!Screen::PlayScreen.is_popup_by_name());
-        assert!(!Screen::MainMenu.is_popup_by_name());
-    }
-
-    #[test]
-    fn ready_nodes_are_three_and_not_screens() {
-        assert_eq!(READY_NODES.len(), 3);
-        let want = [
-            ("ScreensControl", 0x1bd935u64, 14u32),
-            ("IAP_holder", 0x1bd943, 10),
-            ("Ad_holder", 0x1bd94d, 9),
-        ];
-        for (n, (name, addr, len)) in READY_NODES.iter().zip(want.iter()) {
-            assert_eq!(n.name, *name);
-            assert_eq!(n.addr, *addr);
-            assert_eq!(n.len, *len);
-            assert_eq!(n.name.len(), *len as usize);
-            assert!(Screen::from_name(n.name).is_err(), "{} 不是屏", n.name);
-            // 三条指令的先后：lea < 长度 < 取节点
-            assert!(n.lea_site < n.len_site, "{} 的 lea 在长度之前", n.name);
-            assert!(n.len_site < n.call_site, "{} 的长度在调用之前", n.name);
-        }
-        // 三个 holder 在 .rodata 里首尾相接
-        assert_eq!(READY_NODES[0].addr + READY_NODES[0].len as u64, READY_NODES[1].addr);
-        assert_eq!(READY_NODES[1].addr + READY_NODES[1].len as u64, READY_NODES[2].addr);
-    }
-
-    #[test]
-    fn ready_pool_literals_are_contiguous_in_rodata() {
-        for w in READY_POOL_LITERALS.windows(2) {
-            let (n0, a0, l0) = w[0];
-            let (n1, a1, l1) = w[1];
-            assert_eq!(a0 + l0 as u64, a1, "{n0} 之后应当紧接着 {n1}");
-            assert_eq!(n0.len(), l0 as usize, "{n0} 的长度");
-            assert_eq!(n1.len(), l1 as usize, "{n1} 的长度");
-        }
-    }
-
-    #[test]
-    fn commands_round_trip_and_lengths() {
-        assert_eq!(ALL_COMMANDS.len(), 12);
-        for c in ALL_COMMANDS {
-            assert_eq!(Command::from_name(c.as_str()), Some(c));
-            assert_eq!(
-                c.as_str().len(),
-                c.len() as usize,
-                "{} 长度必须等于字节数",
-                c.as_str()
-            );
-            assert_eq!(c.to_string(), c.as_str());
-        }
-        assert_eq!(Command::from_name("PlayScreen"), None);
-        assert_eq!(Command::from_name("ADD_BOT"), None);
-        assert_eq!(Command::from_name(""), None);
-        // 12 条互不相同
-        let mut v: Vec<&str> = ALL_COMMANDS.iter().map(|c| c.as_str()).collect();
-        v.sort_unstable();
-        v.dedup();
-        assert_eq!(v.len(), 12);
-    }
-
-    #[test]
-    fn command_windows_pin_the_key_length() {
-        for c in ALL_COMMANDS {
-            let ev = c.evidence();
-            let width = if c.len() >= 8 { 8 } else { 4 };
-            assert_eq!(
-                c.len() as usize - width,
-                ev.second_offset as usize,
-                "{} 的第二窗口偏移",
-                c.as_str()
-            );
-            // 两次 mov 的先后
-            assert!(ev.second_window > ev.first_window, "{}", c.as_str());
-            // 两条窗口立即数的间距：8 字节窗口 0xe（movabs+movabs），4 字节窗口 9
-            let gap = if width == 8 { 0xe } else { 0x9 };
-            assert_eq!(
-                ev.second_window - ev.first_window,
-                gap,
-                "{} 的两窗口间距",
-                c.as_str()
-            );
-            // 全都在命令总线里
-            assert!((FN_COMMAND_BUS..FN_COMMAND_BUS + 0x4690).contains(&ev.first_window));
-            assert!((FN_COMMAND_BUS..FN_COMMAND_BUS + 0x4690).contains(&ev.second_window));
-        }
-    }
-
-    #[test]
-    fn command_keys_are_the_verified_ones() {
-        let want: [(&str, u8); 12] = [
-            ("player_settings", 15),
-            ("start_level", 11),
-            ("multiplayer", 11),
-            ("create_game", 11),
-            ("toggle_mute", 11),
-            ("exit_campaign", 13),
-            ("ask_exit_play", 13),
-            ("cancel_add_bot", 14),
-            ("exit_lan_lobby", 14),
-            ("cancel_join_ip", 14),
-            ("add_bot", 7),
-            ("join_ip", 7),
-        ];
-        for (c, (k, l)) in ALL_COMMANDS.iter().zip(want.iter()) {
-            assert_eq!(c.as_str(), *k);
-            assert_eq!(c.len(), *l);
-        }
-        // 旧表把第 7 条写成 exit_ask_play —— 词序反了，这里钉住正确写法
-        assert_ne!(Command::AskExitPlay.as_str(), "exit_ask_play");
-    }
-
-    #[test]
-    fn layout_offsets_match_docs() {
-        assert_eq!(field::GATE_A, 0x1702);
-        assert_eq!(field::GATE_B, 0x1703);
-        assert_eq!(field::CURRENT_SCREEN, 0x1704);
-        assert_eq!(field::GAME_STATE, 0x1705);
-        assert_eq!(SCREENS_MAP_OFFSET, 0x1638);
-        assert_eq!(field::SCREENS as u64, SCREENS_MAP_OFFSET);
-        // 4 个连写字段必须连续
-        assert_eq!(field::GATE_B, field::GATE_A + 1);
-        assert_eq!(field::CURRENT_SCREEN, field::GATE_A + 2);
-        assert_eq!(field::GAME_STATE, field::GATE_A + 3);
-        // 屏表的四个字段（控制字节 / mask / 条目数 / hasher）
-        assert_eq!(SCREENS_MAP_OFFSET + 0x18, 0x1650);
-        assert_eq!(SCREENS_MAP_OFFSET + 0x20, 0x1658);
-    }
-
-    #[test]
-    fn constructor_init_word_decodes_to_00_00_01_08() {
-        let f = constructor_init_fields();
-        assert!(!f.gate_a);
-        assert!(!f.gate_b);
-        assert_eq!(f.current_screen, 1);
-        assert_eq!(f.game_state, 8);
-        assert_eq!(INIT_WORD_1702, 0x0801_0000);
-        // 小端拆字节：最低字节 -> 最低地址
-        assert_eq!(INIT_WORD_1702.to_le_bytes(), [0x00, 0x00, 0x01, 0x08]);
-        // 拆解方向必须对（否则 4 个字段会整体错位）
-        assert!(decode_init_word(0x0000_0001).gate_a);
-        assert!(decode_init_word(0x0000_0100).gate_b);
-        assert_eq!(decode_init_word(0x0001_0000).current_screen, 1);
-        assert_eq!(decode_init_word(0x0100_0000).game_state, 1);
-        assert_eq!(decode_init_word(0).game_state, 0);
-    }
-
-    #[test]
-    fn constructor_immediate_stores_are_consistent() {
-        let mut offs: Vec<usize> = CONSTRUCTOR_IMM_STORES.iter().map(|(_, o, _)| *o).collect();
-        let n = offs.len();
-        offs.sort_unstable();
-        offs.dedup();
-        assert_eq!(offs.len(), n, "偏移不得重复");
-        let w = CONSTRUCTOR_IMM_STORES
-            .iter()
-            .find(|(_, o, _)| *o == field::GATE_A)
-            .expect("0x1702 必须在这张表里");
-        assert_eq!(w.2 as u32, INIT_WORD_1702);
-        for (site, _, _) in CONSTRUCTOR_IMM_STORES {
-            assert!(
-                (FN_CONSTRUCT..FN_READY).contains(&site),
-                "{site:#x} 不在构造体热路径里"
-            );
-        }
-        // 主开关的 0 值不在「立即数写入」表里也无妨（它在 0x3a2b25，值是 0）：
-        // 这里只断言表里 0x58 那条确实是 0。
-        let m = CONSTRUCTOR_IMM_STORES
-            .iter()
-            .find(|(_, o, _)| *o == 0x58)
-            .expect("0x58 在表里");
-        assert_eq!(m.2, 0);
-    }
-
-    #[test]
-    fn screen_swap_truth_table() {
-        use ScreenSwap::*;
-        // 命中且不是 PlayScreen -> Show
-        assert_eq!(screen_swap("Campaign", "Campaign", false, false), Show);
-        assert_eq!(screen_swap("MainMenu", "MainMenu", true, true), Show);
-        // PlayScreen 命中：仅当隐藏 → 可见（play_screen_visible == false）且 ads_slot 为真才拆广告
-        assert_eq!(screen_swap("PlayScreen", "PlayScreen", false, false), Show);
-        assert_eq!(screen_swap("PlayScreen", "PlayScreen", false, true), Show);
-        assert_eq!(screen_swap("PlayScreen", "PlayScreen", true, true), Show);
-        assert_eq!(
-            screen_swap("PlayScreen", "PlayScreen", true, false),
-            ShowAndDestroyAdView
-        );
-        // PlayScreen 未命中
-        assert_eq!(screen_swap("PlayScreen", "Campaign", false, true), Hide);
-        assert_eq!(screen_swap("PlayScreen", "Campaign", true, false), Hide);
-        assert_eq!(
-            screen_swap("PlayScreen", "Campaign", true, true),
-            HideAndCreateAdView
-        );
-        // background：未命中什么都不做，命中则显示
-        assert_eq!(screen_swap("background", "Campaign", true, true), Leave);
-        assert_eq!(screen_swap("background", "background", true, true), Show);
-        // 其它未命中 -> Hide
-        assert_eq!(screen_swap("Campaign", "MainMenu", true, true), Hide);
-    }
-
-    #[test]
-    fn screen_swap_accessors() {
-        assert_eq!(ScreenSwap::Leave.visible(), None);
-        assert_eq!(ScreenSwap::Leave.deferred_method(), None);
-        assert_eq!(ScreenSwap::Hide.visible(), Some(false));
-        assert_eq!(ScreenSwap::Show.visible(), Some(true));
-        assert_eq!(
-            ScreenSwap::HideAndCreateAdView.deferred_method(),
-            Some("create_ad_view")
-        );
-        assert_eq!(
-            ScreenSwap::ShowAndDestroyAdView.deferred_method(),
-            Some("destroy_ad_view")
-        );
-        assert_eq!(ScreenSwap::HideAndCreateAdView.visible(), Some(false));
-        assert_eq!(ScreenSwap::ShowAndDestroyAdView.visible(), Some(true));
-        assert_eq!(ScreenSwap::Hide.deferred_method(), None);
-        assert_eq!(ScreenSwap::Show.deferred_method(), None);
-    }
-
-    #[test]
-    fn ad_view_method_offsets_match_rodata() {
-        assert_eq!(AD_VIEW_METHODS[0], "create_ad_view");
-        assert_eq!(AD_VIEW_METHODS[1], "destroy_ad_view");
-        let a = READY_POOL_LITERALS[6];
-        let b = READY_POOL_LITERALS[7];
-        assert_eq!(a.0, AD_VIEW_METHODS[0]);
-        assert_eq!(b.0, AD_VIEW_METHODS[1]);
-        assert_eq!(a.2 as usize, a.0.len());
-        assert_eq!(b.2 as usize, b.0.len());
-        assert_eq!(a.1, 0x1bd9c1);
-        assert_eq!(b.1, 0x1bd9cf);
-    }
-
-    #[test]
-    fn special_keys_are_exactly_background_and_play_screen() {
-        assert_eq!(SPECIAL_MAP_KEYS[0], "background");
-        assert_eq!(SPECIAL_MAP_KEYS[1], "PlayScreen");
-        // PlayScreen 就是 Screen 里那个；background 不是屏
-        assert_eq!(Screen::from_name(SPECIAL_MAP_KEYS[1]), Ok(Screen::PlayScreen));
-        assert!(Screen::from_name(SPECIAL_MAP_KEYS[0]).is_err());
-    }
-
-    #[test]
-    fn plan_keeps_entry_order_and_covers_all_entries() {
-        let entries = ["MainMenu", "PlayScreen", "background", "Campaign"];
-        let plan = screen_swap_plan(&entries, "Campaign", false, true);
-        assert_eq!(plan.len(), 4);
-        assert_eq!(plan[0], ("MainMenu", ScreenSwap::Hide));
-        assert_eq!(plan[1], ("PlayScreen", ScreenSwap::Hide));
-        assert_eq!(plan[2], ("background", ScreenSwap::Leave));
-        assert_eq!(plan[3], ("Campaign", ScreenSwap::Show));
-    }
-
-    #[test]
-    fn apply_writes_deferred_before_visible() {
-        let mut h = Recorder {
-            log: vec![],
-            play_visible: true,
-            asks: 0,
-        };
-        apply_screen_swap(&mut h, "PlayScreen", ScreenSwap::ShowAndDestroyAdView);
-        assert_eq!(
-            h.log,
-            vec!["deferred destroy_ad_view", "visible PlayScreen 1"]
-        );
-        // Leave 一条都不写
-        let mut h2 = Recorder::default();
-        apply_screen_swap(&mut h2, "background", ScreenSwap::Leave);
-        assert!(h2.log.is_empty());
-    }
-
-    #[test]
-    fn apply_show_screen_matches_the_loop() {
-        let entries = ["MainMenu", "PlayScreen", "Campaign", "background"];
-        let mut h = Recorder {
-            log: vec![],
-            play_visible: true,
-            asks: 0,
-        };
-        apply_show_screen(&mut h, &entries, "MainMenu", true);
-        // PlayScreen 未命中 + ads_slot + play 可见 -> 先建广告再隐藏；background 不动。
-        assert_eq!(
-            h.log,
-            vec![
-                "visible MainMenu 1",
-                "deferred create_ad_view",
-                "visible PlayScreen 0",
-                "visible Campaign 0",
-            ]
-        );
-    }
-
-    #[test]
-    fn apply_show_screen_asks_play_visibility_only_for_play_screen() {
-        let entries = ["MainMenu", "Campaign"];
-        let mut h = CountingHost {
-            inner: Recorder::default(),
-            asked: std::cell::Cell::new(0),
-        };
-        apply_show_screen(&mut h, &entries, "MainMenu", true);
-        assert_eq!(h.asked.get(), 0, "没有 PlayScreen 条目就不该问");
-        let entries = ["MainMenu", "PlayScreen"];
-        let mut h = CountingHost {
-            inner: Recorder::default(),
-            asked: std::cell::Cell::new(0),
-        };
-        apply_show_screen(&mut h, &entries, "MainMenu", true);
-        assert_eq!(h.asked.get(), 1, "有 PlayScreen 条目就问一次");
-    }
-
-    #[test]
-    fn module_funcs_are_twenty_three_unique() {
-        assert_eq!(MODULE_FUNCS.len(), 23);
-        let mut v = MODULE_FUNCS.to_vec();
-        v.sort_unstable();
-        v.dedup();
-        assert_eq!(v.len(), 23, "23 条必须互不相同");
-        assert!(!MODULE_FUNCS.contains(&FN_CONSTRUCT), "构造器不在那 23 条里");
-        for f in [FN_READY, FN_STATE_MACHINE, FN_COMMAND_BUS, FN_CHECK_SAVE_LEVEL] {
-            assert!(MODULE_FUNCS.contains(&f), "{f:#x} 应当是可归属函数");
-        }
-        // 全部落在 .text（0x37b940 .. 0x94eb84）
-        for f in MODULE_FUNCS {
-            assert!((0x37_b940..0x94_eb84).contains(&f), "{f:#x}");
-        }
-        // 0x3af850 / 0x3af700 没有 panic 锚，因此不在清单里 —— 但它们确实在模块区间内
-        assert!(!MODULE_FUNCS.contains(&FN_SHOW_SCREEN));
-        assert!(!MODULE_FUNCS.contains(&FN_SCREEN_GET));
-        for f in [FN_SHOW_SCREEN, FN_SCREEN_GET] {
-            assert!((0x3a_2e10..0x3b_4ec0).contains(&f), "{f:#x}");
-        }
-    }
-}
-// ---------------------------------------------------------------------------
-// T71：`check_save_level`（0x3afcf0）/ `request_permissions_result`（0x3b4ec0）
-// 期望值**全部来自反汇编立即数**，不是本实现的输出（`AGENTS.md` §0 第 2 条）。
-// 真正的存档调用与借用冲突另由 tests/campaign_control_truth.rs 对拍。
-// ---------------------------------------------------------------------------
-#[cfg(test)]
-mod t71_tests {
-    use crate::graphwar_root_node::*;
-
-    /// 哨兵 = `0x3afd06 lea rax,[r15+1]`（r15 = `0x3afcfc movabs 0x7fffffffffffffff`）。
-    #[test]
-    fn sentinel_is_i64_max_plus_one() {
-        assert_eq!(save_level::LEVEL_KEY_SENTINEL, 0x8000_0000_0000_0000);
-        assert_eq!(save_level::LEVEL_KEY_SENTINEL, i64::MAX as u64 + 1);
-        assert_eq!(save_level::LEVEL_KEY_SENTINEL.to_le_bytes(), [0, 0, 0, 0, 0, 0, 0, 0x80]);
-    }
-
-    /// 常数 = 指令里的立即数本体（不是从本实现反推的）。
-    #[test]
-    fn constants_are_the_instruction_immediates() {
-        assert_eq!(save_level::REQUIRED_GAME_STATE, 6);       // 0x3afd1a cmp byte [rdi+0x1705], 6
-        assert_eq!(save_level::PLAY_CONTROL, 0x1668);         // 0x3afd27 mov r14,[rbx+0x1668]
-        assert_eq!(save_level::MODULE_CONTAINER, 0x238);      // 0x3afd51 mov r12,[r14+0x238]
-        assert_eq!(save_level::PLAY_CONTROL_GATE, 0x1f8);     // 0x3afd43 cmp qword [r14+0x1f8],0
-        assert_eq!(save_level::MODULE_FLAG, 0x137);           // 0x3afd95 movzx ebp,byte [rax+0x137]
-        assert_eq!(save_level::CAMPAIGN_CONTROL, 0x16d0);     // 0x3afdb5 mov r14,[rbx+0x16d0]
-        assert_eq!(save_level::LEVEL_KEY, 0xb0);              // 0x3afddb mov rsi,rbx (rbx = self+0xb0)
-        assert_eq!(save_level::SAVE_WRITER, 0x41_83b0);       // 0x3afdde call 0x4183b0
-        assert_eq!(permissions_result::GATE_B, 0x1703);       // 0x3b50d4 mov byte [rax+0x1703],0
-        assert_eq!(permissions_result::GATE_B, field::GATE_B);
-        assert_eq!(permissions_result::LOG_BUFFER, 0x16b0);   // 0x3b4ff2 mov r12,[r15+0x16b0]
-        assert_eq!(permissions_result::MESSAGE_PREFIX.len(), 0x1e); // 0x1a95d0 首字节 0x1e
-    }
-
-    #[test]
-    fn permissions_result_logs_and_clears_gate_b() {
-        let mut log = Vec::new();
-        let mut state = RootControlState::new();
-        state.waiting_for_permissions = true;
-        state.finish_permissions_request(|line| log.push(line), "S", &PermissionsResult {
-            permission: "WRITE".to_string(),
-            granted: true,
-        });
-        assert!(!state.waiting_for_permissions);
-        assert_eq!(log, ["[S] src/graphwar_root_node.rs:861 - Request permissions returned. WRITE = true."]);
-    }
-}
+#[cfg(all(test, not(feature = "player-build")))]
+#[path = "../re/scaffold/unit_tests/graphwar_root_node__t71_tests.rs"]
+mod t71_tests;
 
 
-// ===========================================================================
-// 原版方法体：原版 `GraphwarRootNode` 的 gdext 节点类（`Node` 子类）（T57 从 `src/graphwar_root_node.rs` 搬回）
-// ===========================================================================
 #[cfg(feature = "gdext-bindings")]
 mod node_class {
-//! 主场景实例从回收场景中读取 ScreensControl、IAP_holder 和 Ad_holder。
-//! `tools/root_init_oracle.py` 核对初始化顺序和 Rc 共享关系。Linux 行号锚包括
-//! `process 0x3a5760` → `src/graphwar_root_node.rs:635:22`，`ready 0x3a2e10` →
-//! `:1302:9`，`purchase_confirmed 0x3afe90` → `:868:35`，`purchase_denied 0x3afb00` → `:892:35`。
-//!
-//! 单独实例化节点的开发检查还使用 `RootWiring::assemble_demo`。真实场景在找到
-//! ScreensControl 后直接收集子屏。联网和战役各自通过客户端构造并持有模块表。
-//!
-//! # 基类：`Node`（**观测**）
-//!
-//! arm64 2.0.60 的 `.symtab` 直接把基类写进了符号：
-//!
-//! ```text
-//! <GraphwarRootNode as godot_core::gen::classes::node::re_export::INode>::ready
-//! <GraphwarRootNode as godot_core::gen::classes::node::re_export::INode>::process
-//! ```
-//!
-//! ⇒ 基类 = `Node`、且**覆写了 `ready` 与 `process`**（这两条都不是猜的）。
-//! 12 个类的同一份对照表见 `docs/16-client.md` 本轮新增的那一节。
-//!
-//! # 换基类要改什么（本批三个类的实测结论）
-//!
-//! `Node` 用 `impl INode`、`VBoxContainer` 用 `impl IVBoxContainer`、`Control` 用 `impl IControl`
-//! —— **只有那个块要改**（trait 名 + `Base<T>` 类型 + `init` 的参数类型，共 3 处）。
-//! `#[godot_api] impl 类名 { #[func] … #[export] … }` 与基类**无关**，一个字都不用改。
-//!
-//! # 怎么打开
-//!
-//! ```text
-//! cargo build --release --features gdext-bindings
-//! cp $CARGO_TARGET_DIR/release/libgw2_rebuild.so client/libgw2_rebuild.so
-//! godot --headless --path client --import
-//! godot --headless --path client --script res://tools/base_classes_check.gd
-//! ```
-//!
-//! # 暴露给 GDScript 的契约
-//!
-//! ```text
-//! GraphwarRootNode : Node
-//!
-//!   build_scene_graph() -> int     # 幂等；建 3 个 holder + 15 个屏 + N 个 module 占位
-//!   holder_names() -> PackedStringArray
-//!   screen_count() -> int
-//!   screen_names() -> PackedStringArray
-//!   show_screen(name) -> int       # 跑一遍 0x3af850 的决策表，返回写了多少次 set_visible
-//!   visible_screens() -> PackedStringArray
-//!   set_screen_visible(name, visible) -> bool
-//!   deferred_log() -> PackedStringArray    # create_ad_view / destroy_ad_view 的调用顺序
-//!   ad_holder_present() -> bool
-//!   ads_enabled() -> bool                  # 观察 GraphwarAdSwitch
-//!   purchase_confirmed() / purchase_denied() -> void   # 写 +0x18
-//!   manager_slot_count() -> int
-//!   ready_call_count() / process_call_count() -> int
-//!
-//!   # ---- §42 真装配（容器侧）----
-//!   wiring_done() -> bool                         # 容器已经装好（build_scene_graph 会做）
-//!   container_module_count() -> int               # 容器里几个模块（= HashMap.len()）
-//!   container_module_names() -> PackedStringArray # **按类型查成立**的那几个，注册序
-//!   container_has_module(type_name) -> bool       # 按 TypeId 查（不是按数量）
-//!   container_game_state_soldiers() -> int        # 取回 GameStateManager 再读（士兵数）
-//!   container_turn_manager_soldiers(player_id) -> int
-//!   container_player_manager_players() -> int
-//!   module_slot_status(type_name) -> String       # "assembled" / "placeholder" / "unknown"
-//!   wired_manager_count() -> int                  # 按类型查成立的个数（= 3）
-//! ```
-
-
+//! Godot `Node` implementation for `GraphwarRootNode`, binding scene screens,
+//! UI controllers, live match/replay runtimes, audio, and deferred ad callbacks.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -2812,6 +1304,7 @@ use crate::graphwar_level_manager::GraphwarLevelManager;
 use crate::graphwar_lobby_control::godot_host::LiveLobbyControl;
 use crate::graphwar_logger::{self, GraphwarLogger};
 use crate::graphwar_server_broker_handler::{BrokerEndpoint, DEFAULT_BROKER_URL};
+#[cfg(not(feature = "player-build"))]
 use crate::graphwar_module_container::{self, MODULES};
 use crate::graphwar_nodes::GraphwarNodes;
 use crate::graphwar_play_screen_control::{
@@ -2832,7 +1325,7 @@ use crate::graphwar_root_node::{
     screen_swap, process_button_pressed as dispatch_button_pressed,
     process_game_state_transition, AppMode, ButtonCommand,
     CommandBusHost, GameStateTransitionHost, GraphwarGameState, RootControlState,
-    Screen, ALL_SCREENS, READY_NODES,
+    Screen, ALL_SCREENS,
 };
 use crate::graphwar_setup_control::{
     godot_host::LiveSetupControl,
@@ -2846,50 +1339,31 @@ use crate::graphwar_plane::GraphwarPlane;
 use crate::_scaffold::root_wiring::{RootWiring, DEMO_SOLDIERS};
 use crate::graphwar_root_node::{MediaCaptureHost, MediaPathHost, AD_VIEW_METHODS, PermissionsResult};
 
-/// `_ready` 里三个 holder 的节点名（[`READY_NODES`]，**观测**）。
-///
-/// 顺序同原版：`ScreensControl` → `IAP_holder` → `Ad_holder`。
-pub const HOLDER_NAMES: [&str; 3] = [READY_NODES[0].name, READY_NODES[1].name, READY_NODES[2].name];
+/// Scene node names of the three top-level holder nodes queried during `ready`.
+pub const HOLDER_NAMES: [&str; 3] = ["ScreensControl", "IAP_holder", "Ad_holder"];
 
-/// 原版 main.tscn 的 Ad_holder/GraphwarAdSwitch。
+/// Child class name under `Ad_holder` storing ad-free purchase ownership.
 pub const AD_HOLDER_CLASS: &str = crate::graphwar_ad_switch::CLASS;
 
-/// `GraphwarGameClient::new` 注册了多少个 manager（`graphwar_module_container::REGISTRATION_SITES[0]`）。
-///
-/// 档位：**观测**（arm64 `0x409c70` 的注册点数；`graphwar_module_container` 的
-/// `ADD_MODULE_COUNT` = 25 是**表里**的模块类型数，两者不同）。
+/// Number of modules registered by `GraphwarGameClient::new`.
+#[cfg(not(feature = "player-build"))]
 pub const MANAGER_REGISTRATION_COUNT: usize = graphwar_module_container::REGISTRATION_SITES[0].count;
 
-/// **Setup 屏**的屏名（`docs/16` §15.2 的 `.rodata` 原文 `0x1bda32`，9 字节）。
-///
-/// 与 `Screen::GameSetup.name()` 相等（单测断言，不另写第二份名字）。
+/// Node name of the room setup screen (`GameSetup`).
 pub const SETUP_SCREEN_NAME: &str = "GameSetup";
 
-/// **Game 屏**的屏名（`docs/16` §15.2 的 `.rodata` 原文 `0x1bd92b`，10 字节）。
-///
-/// ⚠️ 它是 `0x3af850` 里**被单列处理**的那一屏（进出口要动广告），但这一条不影响
-/// 本文件把它当成"Game 屏"用：Game 屏的内容（棋盘 / 士兵）挂在这一屏下面。
+/// Node name of the active match screen (`PlayScreen`).
 pub const GAME_SCREEN_NAME: &str = "PlayScreen";
 
-/// Game 屏里棋盘节点的**节点名**。
-///
-/// 档位：**观测** —— `docs/16` §2.1.10 的运行时 dump 里那条链是
-/// `PlayScreen/.../GamePlane/PlaneContainer/GraphwarPlane`，节点自己的名字就是它。
+/// Node name of the game board control inside `PlayScreen`.
 pub const PLANE_NODE_NAME: &str = "GraphwarPlane";
 
-/// Game 屏（以及棋盘 / 绘制器）的尺寸 = `client/project.godot` 的
-/// `display/window/size/viewport_width/height`（1600×900）。
-///
-/// 档位：**我方选择** —— 原版这一屏的尺寸由 `.tscn` 的容器布局给
-/// （`PlayScreen/.../PlaneContainer`），我们没有那套场景；写死一个视口尺寸
-/// 只是为了让 `entity_drawer::sprite_transform` 的 `k = size.x / 50` 不至于乘 0。
+/// Default viewport dimensions used when instantiating a standalone synthetic scene graph.
 pub const VIEWPORT_SIZE: (f32, f32) = (1600.0, 900.0);
 
-// Linux 0x3af700、0x3af850 和 Android 0x3a5d60、0x3a5ea8。
-// 每个桶由 24 字节字符串和 16 字节控件句柄组成。
 type ScreenMap = HashMap<String, Gd<Control>>;
 
-/// 无真战役按钮树时的空节点接收器（仅用于未挂载场景树的隔离写盘路径）。
+/// No-op campaign node sink used when saving progress outside an attached scene tree.
 struct NoopCampaignNodes;
 
 impl CampaignLevelNodes for NoopCampaignNodes {
@@ -2898,7 +1372,7 @@ impl CampaignLevelNodes for NoopCampaignNodes {
     }
 }
 
-/// 供命令总线执行完毕后在 `GraphwarRootNode` 主体上直接落地的实时运行期操作。
+/// Deferred runtime operations executed on `GraphwarRootNode` after command dispatch completes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RootRuntimeOp {
     StartServer,
@@ -2923,7 +1397,7 @@ enum RootRuntimeOp {
     SaveGame,
 }
 
-/// 将回放和客户端事件泵接到后端。房间信息由后端在处理完本帧事件后直接读取。
+/// Connects the live replay and game client event pumps to `GraphwarBackend::process`.
 struct LiveRootBackendHost<'a> {
     live_client: &'a mut Option<LiveGameClient>,
     ticks_stepped: u32,
@@ -2947,7 +1421,7 @@ impl BackendProcessHost for LiveRootBackendHost<'_> {
     }
 }
 
-/// 在 `process_game_state_transition` 期间收集延迟落地动作，避免同时可变借用多个子系统。
+/// Buffers state-transition side effects so multiple subsystems are not mutably borrowed simultaneously.
 #[derive(Default)]
 struct TransitionActions {
     disconnect_reason: Option<String>,
@@ -3023,10 +1497,7 @@ impl GameStateTransitionHost for TransitionCollector<'_> {
     }
 }
 
-/// 供尚未迁回 Rust 的过渡屏（Batch 3B/3C 与 Wave 4）消费的桥接动作。
-///
-/// 由 `GraphwarRootNode` 在完成全部原生 Rust 节点/状态更新后统一产出，
-/// 再在释放借用后交给 `/root/App._apply_root_actions`，彻底杜绝 gdext 重入借用 panic。
+/// Bridge action record returned from diagnostic command dispatch calls.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum AppBridgeAction {
     ShowScreen(&'static str),
@@ -3119,8 +1590,7 @@ impl AppBridgeAction {
     }
 }
 
-/// 按原版 `GraphwarRootNode::process_button_pressed` 填充 `JoinLevelPopUp` 内的标题、说明、
-/// 四格模式图标与 `TimeModeButton` 回合上限显示（含 `level_10` 弹窗 `Some(4)` 特异点）。
+/// Populates `JoinLevelPopUp` labels, mode icons, and optional turn-limit text for `level_key`.
 fn populate_join_level_popup_nodes(
     screens: &ScreenMap,
     texture_loader: &Rc<RefCell<GodotTextureLoader>>,
@@ -3188,7 +1658,7 @@ fn populate_join_level_popup_nodes(
     true
 }
 
-/// 将 39 + 2 命令总线 [`CommandBusHost`] 接到真实 `GraphwarRootNode` 场景与控制器上的活体宿主。
+/// Live [`CommandBusHost`] implementation wired to the active `GraphwarRootNode` scene and controllers.
 struct LiveCommandBusHost<'a> {
     self_node: Gd<Node>,
     screens: &'a mut ScreenMap,
@@ -3218,8 +1688,7 @@ struct LiveCommandBusHost<'a> {
 
 impl LiveCommandBusHost<'_> {
     fn push_stop_match_once(&mut self) {
-        // stop_live_session 已依次调用 stop_client 和 stop_server。
-        // 同一按钮的两次通知只应生成一次完整清理。
+        // Coalesce paired `stop_client` and `stop_server` callbacks into a single session teardown.
         if !matches!(self.runtime_ops.last(), Some(RootRuntimeOp::StopSession)) {
             self.runtime_ops.push(RootRuntimeOp::StopSession);
         }
@@ -3267,7 +1736,6 @@ impl MediaCaptureHost for GraphwarRootNode {
     }
 
     fn call_album_holder(&mut self, holder: &str, method: &str, path: &str) {
-        // 0x39fe10 调用 Object.call_deferred。脚本收到路径后回调 log。
         let root = self.to_gd().upcast::<Node>();
         if let Some(mut node) = GraphwarNodes::get_node_by_name::<Control>(root, holder) {
             node.call_deferred(method, &[path.to_variant()]);
@@ -3275,7 +1743,6 @@ impl MediaCaptureHost for GraphwarRootNode {
     }
 
     fn viewport_image(&mut self) -> Option<Self::Image> {
-        // 无渲染设备的检查进程没有可读纹理，沿用缺少 PlayScreen 的收尾路径。
         if DisplayServer::singleton().get_name() == "headless" {
             return None;
         }
@@ -3432,7 +1899,6 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
         if summary {
             backend.replay.as_ref()?.clip_checkpoints.last().copied()
         } else {
-            // Linux 0x3b1c93 通过客户端的泛型方法取时钟，再读 +0x58。
             let clock = backend.client.as_ref()?.get_module::<crate::graphwar_tick_handler::GraphwarTickHandler>();
             let tick = clock.borrow().current_tick();
             backend.get_next_clip_checkpoint(tick)
@@ -3462,7 +1928,6 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_is_leader_local(&self) -> bool {
-        // 0x3b2d47..0x3b2d77。只有 add_bot 取当前客户端，无客户端时不弹窗。
         self.backend.borrow().client.as_ref()
             .is_some_and(crate::graphwar_setup_control::GraphwarSetupControl::is_leader_local)
     }
@@ -3511,7 +1976,6 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_start_lan_broadcaster(&mut self) {
-        // 槽位门控由后端处理，包括已装入但绑定失败的情形。
         let _ = self.backend.borrow_mut().start_lan_broadcaster(self.lan_listen_port);
         self.actions.push(AppBridgeAction::StartLanAndBroker);
     }
@@ -3542,14 +2006,12 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_request_add_bot(&mut self, strength: u32) {
-        // Linux 0x3b397a → 0x516970。排入请求，玩家行由后续下行事件建立。
         self.backend.borrow_mut().request_add_bot(strength);
         self.actions.push(AppBridgeAction::AddBot(strength));
         self.actions.push(AppBridgeAction::SyncSetupState);
     }
 
     fn on_toggle_mute(&mut self) {
-        // 0x3b174f..0x3b17d4。先翻转音频控制器的用户位，释放借用后才写盘。
         let Some(audio) = self.audio_control else {
             return;
         };
@@ -3648,7 +2110,6 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_enable_play_chat_button(&mut self, enabled: bool) {
-        // Linux 0x3b2312 / 0x3b2c3a → 0x4c5e10。每次按节点名查此屏。
         if let Some(mut setup) = GraphwarNodes::get_node_by_name::<GraphwarSetupControl>(
             self.self_node.clone(), "GraphwarSetupControl",
         ) {
@@ -3657,7 +2118,6 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_setup_clear_state(&mut self) {
-        // Linux 0x3b2f06 → 0x4c1ae0。clear_state 负责视图，宿主另清会话状态。
         if let Some(mut setup) = GraphwarNodes::get_node_by_name::<GraphwarSetupControl>(
             self.self_node.clone(), "GraphwarSetupControl",
         ) {
@@ -3669,7 +2129,6 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_log(&mut self, line: u32, message: &str) {
-        // Linux 0x3b1e5d、0x3b2111、0x3b3ab5。脚本回调前释放 RefMut。
         self.logger.borrow_mut().log(format!(
             "[{}] src/graphwar_root_node.rs:{line} - {message}", chrono::Utc::now()
         ));
@@ -3696,7 +2155,6 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
         }
         match cmd {
             "start_game" | "fire" => {
-                // 0x3b2266 → 0x514a10，调用后直接归还后端借用。
                 self.backend.borrow_mut().button_pressed(cmd);
             }
             _ => {
@@ -3707,7 +2165,7 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 }
 
-/// 命令枚举的诊断短名（供 `last_button_command()` 观测）。
+/// Short diagnostic tag name for [`ButtonCommand`].
 fn button_command_tag(cmd: ButtonCommand<'_>) -> &'static str {
     match cmd {
         ButtonCommand::PlayerSettings => "player_settings",
@@ -3750,95 +2208,79 @@ fn button_command_tag(cmd: ButtonCommand<'_>) -> &'static str {
     }
 }
 
-/// `GraphwarRootNode` 的节点骨架。
-///
-/// 子节点树（建好之后）：
-///
-/// ```text
-/// GraphwarRootNode            ← 本类（Node）
-/// ├── ScreensControl         ← 空 Node 容器（原版 ready 里 get_node 过）
-/// │   ├── MainMenu … DisconnectedPopUp   （15 个 Control，名字 = Screen::name()）
-/// │   ├── GameSetup          ← **Setup 屏**：GraphwarSetupControl（真节点类）
-/// │   └── PlayScreen         ← **Game 屏**：Control 容器
-/// │       └── GraphwarPlane            ← 棋盘本体（真节点类）
-/// │           └── @EntityDrawer@N      ← 实体绘制器（真节点类，自动名）
-/// ├── IAP_holder             ← 空 Node 占位（原版 ready 里 get_node 过）
-/// ├── Ad_holder              ← Control
-/// │   └── GraphwarAdSwitch   ← 购买状态
-/// └── GraphwarModuleContainer
-///     └── GraphwarBanList … （25 个空 Node，名字 = 模块类名；**真装配在 Rust 容器里**）
-/// ```
+/// Main scene root `Node` driving UI screens, controllers, and the 60 Hz backend runtime.
 #[derive(GodotClass)]
 #[class(base = Node)]
 pub struct GraphwarRootNode {
     base: Base<Node>,
 
-    /// 从 ScreensControl 收集的场景节点。
+    /// Screen and popup `Control` nodes collected under `ScreensControl`.
     screens: ScreenMap,
 
-    /// 仅供开发自测按场景子节点顺序列名。切屏始终直接遍历 screens。
+    /// Insertion order of screen names retained for diagnostic queries.
     #[cfg(not(feature = "player-build"))]
     screen_order: Vec<String>,
 
-    /// 贴图加载器共享句柄（原版 `+0x16a0`：`Rc<RefCell<GraphwarTextureLoader>>`，在 `init` 中构造）。
+    /// Shared texture loader handle initialized in `init`.
     texture_loader: Rc<RefCell<GodotTextureLoader>>,
 
-    /// 玩家配置共享句柄（原版 `+0x16a8`：`Rc<RefCell<GraphwarPlayerConfig>>`，在 `init` 中读取 `user://player.config`）。
+    /// Shared player configuration handle (`user://player.config`) initialized in `init`.
     player_config: Rc<RefCell<GraphwarPlayerConfig>>,
 
-    /// 玩家选项屏控制器（原版 `GraphwarPlayerScreenControl`，在 `ready` 中挂载）。
+    /// Player customization screen controller mounted in `ready`.
     player_screen_control: Option<Rc<RefCell<GraphwarPlayerScreenControl>>>,
 
-    /// 〔观测〕0x3a2977 构造，0x3b0eb9 取根节点 +0x1670，0x3b0ec6 查表。
+    /// Campaign level metadata table initialized in `init`.
     level_manager: GraphwarLevelManager,
 
-    /// 战役控制器（原版 `GraphwarCampaignControl`，在 `ready` 中挂载并执行 `load_current_level`）。
+    /// Campaign progress and level-button controller mounted in `ready`.
     campaign_control: Option<Rc<RefCell<LiveCampaignControl>>>,
 
-    /// 对局界面控件控制器（原版 `GraphwarPlayScreenControl`，在 `ready` 中挂载）。
+    /// Active match HUD and end-game popup controller mounted in `ready`.
     play_screen_control: Option<Rc<RefCell<GodotPlayScreenHost>>>,
 
-    /// 音频控制器（原版 `GraphwarAudioControl`，在 `ready` 中挂载）。
+    /// Match audio and mute controller mounted in `ready`.
     audio_control: Option<Rc<RefCell<GodotAudioControl>>>,
 
-    /// 后端实时网络与会话容器（LAN UDP 广播器 + Global Broker TCP 处理器）。
+    /// Shared backend managing sessions, LAN UDP discovery, and global broker connections.
     pub(crate) backend: Rc<RefCell<GraphwarBackend>>,
 
-    /// 大厅源切换控制器（原版 `GraphwarLobbyControl`，绑定 `ShowLocalButton` / `ShowGlobalButton` / `GraphwarLanVBox`）。
+    /// Multiplayer lobby source toggle controller mounted in `ready`.
     lobby_control: Option<Rc<RefCell<LiveLobbyControl>>>,
 
-    /// 回放屏主线程分帧加载控制器（原版 `GraphwarReplayScreenControl`）。
+    /// Replay browser controller loading replay entries incrementally per frame.
     replay_screen_control: Option<LiveReplayScreenControl>,
 
-    /// 房间设置与聊天控制器（原版 `GraphwarSetupControl` + `ChatPopUp` + `RankIcon`）。
+    /// Room setup and chat controller registered during `GraphwarSetupControl::ready`.
     setup_control: Option<Rc<RefCell<LiveSetupControl>>>,
 
-    /// `GraphwarReplayScreenControl` 点击 `PlayReplayButton` 后送回的事件流与路径通道。
+    /// Channels receiving loaded replay events and file paths from `ReplayLobby`.
     replay_events_rx: Option<Receiver<LoadedGame>>,
     replay_path_rx: Option<Receiver<String>>,
     last_selected_replay_path: String,
 
-    /// 当前局域网 UDP 监听端口（默认 42968；支持运行时改绑临时端口用于隔离测试）。
+    /// Active LAN UDP discovery broadcast/listen port.
     lan_listen_port: u16,
 
-    /// Linux +0x1600。保留独立的报告地址，复原端没有接通自动上报。
+    /// Optional crash report collector endpoint parsed from CLI options.
     #[allow(dead_code)]
     crash_report_address: Option<std::net::SocketAddr>,
 
-    /// 目录或显式 TCP 地址。None 保持离线。
+    /// Optional global broker directory URL or direct TCP socket address.
     broker_endpoint: Option<BrokerEndpoint>,
 
-    /// 独立检查用时钟与实播日志。主场景由音频控制器直接查询当前客户端。
+    /// Standalone audio tick counter and playback log used by headless tests.
     audio_tick: u32,
     audio_plays: Vec<AudioPlayedRecord>,
     manual_audio_functions: Vec<ActiveFunctionSnapshot>,
 
-    /// 0x3b2b4f / 0x3b3605。两个本地主机入口读取同一份启动参数。
+    /// Optional local server listen port requested via `--server-port`.
     requested_server_port: Option<u16>,
-    /// 实时 60 Hz 游戏客户端内核（覆盖战役、房主、客机联机与回放四种模式）。
+
+    /// Live 60 Hz game client runtime covering campaign, host, join, and replay sessions.
     live_client: Option<LiveGameClient>,
 
-    /// 真场景 `PlayScreen` 内的活体棋盘与函数输入框句柄。
+    /// Live `GraphwarPlane` and `GraphwarFunctionInput` nodes inside `PlayScreen`.
     play_plane: Option<Gd<GraphwarPlane>>,
     #[cfg(not(feature = "player-build"))]
     play_func_input: Option<Gd<GraphwarFunctionInput>>,
@@ -3847,63 +2289,57 @@ pub struct GraphwarRootNode {
     backend_process_calls: i64,
     live_ticks_total: i64,
 
-    /// 按钮管理器（原版 `ButtonManager`，在 `ready` 中先于 `PlayerScreenControl::load_items` 挂载）。
+    /// Scene-wide button manager forwarding commands to `button_tx`.
     button_manager: Option<Rc<RefCell<ButtonManager<Gd<GraphwarButton>>>>>,
-    /// 0x3a3aa8 写入 root +0x16c0。仅订阅 PlayScreen 的后代。
+    /// Math keypad button manager scoped to `PlayScreen` descendants.
     function_button_manager: Option<Rc<RefCell<FunctionButtonManager<Gd<GraphwarButton>, Gd<GraphwarFunctionInput>>>>>,
 
-    /// 按钮命令发送端（交给 `ButtonManager` 闭包推入命令）。
+    /// Sender cloned into `ButtonManager` callbacks.
     button_tx: Sender<String>,
 
-    /// 按钮命令接收端（`process` 每帧排空并派发给 `process_button_pressed`）。
+    /// Receiver drained each frame in `process` and routed through `process_button_pressed`.
     button_rx: Receiver<String>,
 
-    /// 控制面状态（`AppMode`、`previous_game_state`、`selected_level` 与捕获闸门）。
+    /// Core UI mode, game-state transition, and media-capture state.
     control_state: RootControlState,
     #[cfg(feature = "video-codecs")]
-    // Linux +0xc8。八份 Mac 均具名 drop_glue::<Option<GraphwarVideoWriter>>。
     video_writer: Option<GraphwarVideoWriter>,
 
-    /// Linux +0x58 的 Ad_holder 负责脚本调用，+0x70 的开关保存购买结果。
+    /// Ad banner container (`Ad_holder`) and purchase ownership node (`GraphwarAdSwitch`).
     ad_holder: Option<Gd<Control>>,
     ad_switch: Option<Gd<GraphwarAdSwitch>>,
 
-    /// **已装配的模块容器**（22 个 manager，顺序 = 原版注册序，见 [`crate::_scaffold::root_wiring`]）。
-    ///
-    /// 原版这条链是 `root+0x1668`（某个 manager 的 `Rc<RefCell<_>>`）→ 该 manager `+0x238`
-    /// （`Rc<RefCell<GraphwarModuleContainer>>`）→ `.borrow().get_module::<X>()`
-    /// （`docs/02` §22.1）。我们没有那两跳，直接把容器挂在根节点上——**形状不同**，
-    /// 但容器的语义（`TypeId` 键 + `Rc<RefCell<M>>` 值）是同一个。
+    /// Standalone demo module wiring used only when instantiated without `main.tscn`.
     wiring: Option<RootWiring>,
 
-    /// **Setup 屏**的真节点类（`GameSetup` 那一屏）。
+    /// Synthetic `GameSetup` screen node created in standalone test trees.
     setup_screen: Option<Gd<GraphwarSetupControl>>,
 
-    /// **Game 屏**里的棋盘本体（`GraphwarPlane`，`PlayScreen/GraphwarPlane`）。
+    /// Synthetic `GraphwarPlane` node created in standalone test trees.
     plane: Option<Gd<GraphwarPlane>>,
 
-    /// 棋盘下的实体绘制器（`GraphwarPlane/@EntityDrawer@N`，**观测**的父子关系）。
+    /// Synthetic `EntityDrawer` child created in standalone test trees.
     entity_drawer: Option<Gd<EntityDrawer>>,
 
-    /// 三个 holder 是否已经建好（幂等标志）。
+    /// Whether scene-tree screen discovery or synthetic graph assembly has completed.
     built: bool,
 
-    /// `call_deferred` 的方法名流水。
+    /// Log of deferred method names invoked on `Ad_holder`.
     deferred_log: Vec<GString>,
 
-    /// `_ready` / `_process` 被调到几次（观测点）。
+    /// Diagnostic counters for `ready`, `process`, and `set_visible` invocations.
     ready_calls: i64,
     process_calls: i64,
-    /// 累计 `set_visible` 写成功多少次（观测点）。
     visibility_writes: i64,
-    /// Linux +0x16b0。0x3a2854 复制强引用供 GLOBAL_LOGGER 持有。
+
+    /// Shared HTTP debug logger instance also registered as `GLOBAL_LOGGER`.
     logger: Rc<RefCell<GraphwarLogger>>,
-    /// 复原端 log_take 的观察位置。HTTP 请求始终能读到全部消息。
+    /// Cursor tracking entries consumed by diagnostic `log_take` calls.
     inspected_logs: usize,
-    /// 最近一次 [`GraphwarRootNode::show_screen`] 的屏名。
+    /// Last screen name passed to `show_screen`.
     last_queried: GString,
 
-    /// 最近一次经 39 + 2 命令总线派发的命令分类短名。
+    /// Last diagnostic command tag dispatched by the command bus.
     last_command: GString,
 }
 
@@ -3928,13 +2364,8 @@ impl GraphwarRootNode {
         self.start_live_replay_events(events, None);
     }
 
-    /// 建出或挂载节点骨架（幂等）。
-    ///
-    /// * 真场景模式（如 `client/scenes/main.tscn` 中已存在 `ScreensControl`）：直接扫描真实
-    ///   `ScreensControl` 的全部 `Control` 子节点填入动态屏表，并绑定已有 `Ad_holder`，**绝不**
-    ///   重复构造占位节点；
-    /// * 独立测试模式（`base_classes_check.gd` / `assemble_check.gd` 等单独实例化根节点、树内尚无
-    ///   `ScreensControl`）：保留原有的 4 子节点骨架 + 22-manager `RootWiring::assemble_demo()`。
+    /// Discovers existing `ScreensControl` and `Ad_holder` nodes in `main.tscn`, or constructs
+    /// a synthetic scene graph when `GraphwarRootNode` is instantiated standalone in tests.
     fn ensure_scene_graph(&mut self) -> i64 {
         if self.built {
             return self.child_slot_count();
@@ -3968,37 +2399,27 @@ impl GraphwarRootNode {
             return self.child_slot_count();
         }
 
-        // ⓪ **模块容器装配**（`docs/16` §41）：22 个 manager 按原版注册序、按 `TypeId` 进容器。
-        //    先于建屏做，因为 Game 屏里的 3 个假实体与容器里 `GameStateManager` 的
-        //    3 个 `Target` 是同一份数据（[`DEMO_SOLDIERS`]）。
         if self.wiring.is_none() {
             self.wiring = Some(RootWiring::assemble_demo());
         }
 
-        // ① ScreensControl + 15 个屏（原版：`get_node("ScreensControl")` 之后写屏表 `+0x1638`）
         let mut screens_control = Node::new_alloc();
         screens_control.set_name(&StringName::from(HOLDER_NAMES[0]));
         for screen in ALL_SCREENS {
             let screen_name = screen.name().to_owned();
             if screen == Screen::GameSetup {
-                // Setup 屏：**真节点类** `GraphwarSetupControl`（`docs/16` §35 那个类）。
-                // 原版这一屏在 `.tscn` 里，我们这里由这个类自己建替身子节点。
                 let mut node = GraphwarSetupControl::new_alloc();
                 node.set_name(&StringName::from(SETUP_SCREEN_NAME));
                 node.set_visible(false);
                 node.set_size(Vector2::new(VIEWPORT_SIZE.0, VIEWPORT_SIZE.1));
                 screens_control.add_child(&node.clone().upcast::<Node>());
                 self.setup_screen = Some(node.clone());
-                // 屏表装的是 `Control`（屏的基类），`GraphwarSetupControl` 是它的子类。
                 #[cfg(not(feature = "player-build"))]
                 self.screen_order.push(screen_name.clone());
                 self.screens.insert(screen_name, node.upcast::<Control>());
                 continue;
             }
             if screen == Screen::PlayScreen {
-                // Game 屏：`Control` 容器 + 棋盘 + 实体绘制器（见 `build_game_screen`）。
-                // 原版这一屏有 `play_screen_control`（Rust）；我们还没有那个模块的节点层，
-                // 所以这里只是一个容器 —— **不是**"已经复原了 PlayScreenControl"。
                 let mut node = Control::new_alloc();
                 node.set_name(&StringName::from(GAME_SCREEN_NAME));
                 node.set_visible(false);
@@ -4009,7 +2430,6 @@ impl GraphwarRootNode {
                 self.screens.insert(screen_name, node);
                 continue;
             }
-            // 其余 13 个屏仍是 `Control` 占位。
             let mut node = Control::new_alloc();
             node.set_name(&StringName::from(screen.name()));
             node.set_visible(false);
@@ -4021,12 +2441,10 @@ impl GraphwarRootNode {
         self.base_mut()
             .add_child(&screens_control.upcast::<Node>());
 
-        // ② IAP_holder：原版只 `get_node` 一次（内购信号挂在它上面），本骨架留空占位
         let mut iap = Node::new_alloc();
         iap.set_name(&StringName::from(HOLDER_NAMES[1]));
         self.base_mut().add_child(&iap.upcast::<Node>());
 
-        // ③ 与原版相同的父子关系。独立检查不加载广告 SDK 或平台脚本。
         let mut holder = Control::new_alloc();
         holder.set_name(&StringName::from(HOLDER_NAMES[2]));
         let mut switch = GraphwarAdSwitch::new_alloc();
@@ -4036,11 +2454,9 @@ impl GraphwarRootNode {
         self.ad_holder = Some(holder);
         self.ad_switch = Some(switch);
 
-        // ④ 管理器**节点槽**：一个空 Node 容器 + 按 `MODULES` 建的空 Node。
-        //    ⚠️ 名字是原版类名，但节点是空的 —— **真装配在 Rust 容器里**（第 ⓪ 步），
-        //    节点树这一层只是把 25 个槽画出来（`module_slot_status()` 才回答装没装）。
         let mut container = Node::new_alloc();
         container.set_name(&StringName::from("GraphwarModuleContainer"));
+        #[cfg(not(feature = "player-build"))]
         for entry in MODULES {
             let mut slot = Node::new_alloc();
             slot.set_name(&StringName::from(entry.name));
@@ -4052,27 +2468,27 @@ impl GraphwarRootNode {
         self.child_slot_count()
     }
 
-    /// 供下游 Rust 节点/控制器借用的贴图加载器共享句柄（原版 `+0x16a0`）。
+    /// Returns a shared handle to the root texture loader.
     pub fn texture_loader(&self) -> Rc<RefCell<GodotTextureLoader>> {
         self.texture_loader.clone()
     }
 
-    /// 供下游 Rust 节点/控制器借用的玩家档案共享句柄（原版 `+0x16a8`）。
+    /// Returns a shared handle to the root player configuration.
     pub fn player_config(&self) -> Rc<RefCell<GraphwarPlayerConfig>> {
         self.player_config.clone()
     }
 
-    /// 供下游 Rust 节点/控制器借用的对局界面控制器共享句柄。
+    /// Returns a shared handle to the active `PlayScreen` HUD controller, if mounted.
     pub fn play_screen_control(&self) -> Option<Rc<RefCell<GodotPlayScreenHost>>> {
         self.play_screen_control.clone()
     }
 
-    /// 供下游 Rust 节点/控制器借用的音频控制器共享句柄。
+    /// Returns a shared handle to the audio controller, if mounted.
     pub fn audio_control(&self) -> Option<Rc<RefCell<GodotAudioControl>>> {
         self.audio_control.clone()
     }
 
-    /// 真场景模式下挂载 `GodotPlayScreenHost`、活体 `GraphwarPlane`（及其 5 个绘制器）。
+    /// Mounts `GodotPlayScreenHost` and the live `GraphwarPlane` drawers when `PlayScreen` is present.
     fn mount_play_screen_control_if_present(&mut self) {
         if self.play_screen_control.is_some() || self.wiring.is_some() {
             return;
@@ -4098,8 +2514,7 @@ impl GraphwarRootNode {
         }
     }
 
-    /// 真场景模式下挂载 `GodotAudioControl`（加载 5 静态音量槽 + `humm.wav`，绑定 `MuteButton`
-    /// 并应用 `user://player.config` 中的初始静音状态）。
+    /// Mounts `GodotAudioControl`, binds `MuteButton`, and applies the persisted mute setting.
     fn mount_audio_control_if_present(&mut self) {
         if self.audio_control.is_some() || self.wiring.is_some() {
             return;
@@ -4116,7 +2531,6 @@ impl GraphwarRootNode {
             button,
             None,
         );
-        // 0x3a43ce..0x3a441c。挂载后读档一次，PlayerScreen 不再重设总线。
         let audio = self.audio_control.insert(audio);
         audio.borrow_mut().set_muted(self.player_config.borrow().muted);
     }
@@ -4133,7 +2547,7 @@ impl GraphwarRootNode {
         }
     }
 
-    /// 真场景模式下挂载 `LiveCampaignControl` 并立即执行 `load_current_level`（刷新 `level_0..=20` 可见性）。
+    /// Mounts `LiveCampaignControl` and loads unlocked campaign level visibility from disk.
     fn mount_campaign_control_if_present(&mut self) {
         if self.campaign_control.is_some() {
             return;
@@ -4148,7 +2562,7 @@ impl GraphwarRootNode {
         self.campaign_control = Some(ctrl);
     }
 
-    /// 真场景模式下将主菜单 `VersionLabel` 设置为工程版本号（缺省回退 `"2.0.60"`）。
+    /// Populates `VersionLabel` on the main menu with the compiled game version string.
     fn apply_version_label_if_present(&self) {
         let self_node = self.to_gd().upcast::<Node>();
         let Some(mut label) =
@@ -4156,12 +2570,11 @@ impl GraphwarRootNode {
         else {
             return;
         };
-        // Linux 0x3a4742..0x3a47f9。这里构造编译期版本，独立于项目设置。
         let version = crate::graphwar_version::graphwar_version_get_full_version();
         label.set_text(&GString::from(&version));
     }
 
-    /// 真场景模式下挂载大厅的两个按钮。房间列表每帧从根节点借用当前后端。
+    /// Mounts `LiveLobbyControl` binding the LAN/global lobby source buttons.
     fn mount_lobby_control_if_present(&mut self) {
         if self.lobby_control.is_some() || self.wiring.is_some() {
             return;
@@ -4170,11 +2583,10 @@ impl GraphwarRootNode {
         let Some(ctrl) = LiveLobbyControl::new(self_node) else {
             return;
         };
-        // Linux 原版在主菜单没有绑定 LAN 端口。由 Multiplayer 等命令启动。
         self.lobby_control = Some(ctrl);
     }
 
-    /// 真场景模式下挂载 `LiveReplayScreenControl`（主线程每帧加载 1 份回放条目）。
+    /// Mounts `LiveReplayScreenControl` for incremental replay browser loading.
     fn mount_replay_screen_if_present(&mut self) {
         if self.replay_screen_control.is_some() || self.wiring.is_some() {
             return;
@@ -4190,7 +2602,7 @@ impl GraphwarRootNode {
         self.replay_path_rx = Some(path_rx);
     }
 
-    /// GraphwarSetupControl 在自己的 ready 中取得后端。此时父节点尚未 ready。
+    /// Registers `GraphwarSetupControl` when its child `_ready` callback fires prior to the root `_ready`.
     pub(crate) fn register_setup_control(
         &mut self,
         setup: Gd<GraphwarSetupControl>,
@@ -4208,7 +2620,7 @@ impl GraphwarRootNode {
         Some(control)
     }
 
-    /// 将单个房间快照转换为 GDScript 侧可读字典（供 `GwNet` 适配层与自检查询）。
+    /// Converts a discovered room snapshot into a Godot `VarDictionary` for inspection.
     fn room_snapshot_to_dict(
         sender_addr: std::net::SocketAddr,
         snap: &RoomSnapshot,
@@ -4235,8 +2647,7 @@ impl GraphwarRootNode {
         d
     }
 
-    /// 经由原版 39 + 2 命令总线派发一条命令，立即落地全部原生 Rust 节点与状态更新，
-    /// 并收集待交由 `/root/App._apply_root_actions` 的过渡桥动作数组。
+    /// Dispatches a button command through the 39 + 2 command bus and applies resulting runtime operations.
     fn dispatch_command_collecting_actions(
         &mut self,
         cmd: &str,
@@ -4292,8 +2703,7 @@ impl GraphwarRootNode {
         out
     }
 
-    /// Linux 0x3af850 / Android 0x3a5ea8。按哈希表实占桶遍历，只有 PlayScreen
-    /// 会读旧可见性。延迟调用的记录和写入次数供开发自测观察。
+    /// Shows `queried` exclusively while hiding all other screens and scheduling deferred ad-view transitions.
     fn show_screen(
         screens: &mut ScreenMap,
         queried: &str,
@@ -4318,7 +2728,7 @@ impl GraphwarRootNode {
         writes
     }
 
-    /// Linux 0x3af700 / Android 0x3a5d60。仅改命中项，保留底层屏幕。
+    /// Makes the named overlay popup visible without hiding underlying screens.
     fn show_pop_up(screens: &mut ScreenMap, name: &str) -> bool {
         let Some(node) = screens.get_mut(name) else { return false };
         node.set_visible(true);
@@ -4351,7 +2761,6 @@ impl GraphwarRootNode {
         }
     }
 
-    // 0x3a89e7 / 0x3b0b37 / 0x3b3cc6。清绘制状态不拆场景，不清输入框。
     fn clear_plane_state(&mut self) {
         if let Some(plane) = &mut self.play_plane {
             plane.bind_mut().clear_state();
@@ -4367,7 +2776,6 @@ impl GraphwarRootNode {
         if let Some(psc) = &self.play_screen_control {
             psc.borrow_mut().reset_for_match();
         }
-        // 输入框的文本、标签和上一次取得焦点的回合号随场景存活。见 §105。
     }
 
     fn discard_video(&mut self) {
@@ -4480,8 +2888,6 @@ impl GraphwarRootNode {
             setup.borrow_mut().enable_play_chat_button(false);
         }
 
-        // 0x3b2bba 调 setup_level，0x3b2bc4 跳至 0x3b425c 返回。
-        // 本帧后端还会照常 process。让准备、等待输入依次由状态迁移处理。
         self.live_client = Some(client);
         true
     }
@@ -4519,19 +2925,14 @@ impl GraphwarRootNode {
         }
 
         self.live_client = Some(client);
-        // 0x3b3612 / 0x3b363a 后经 0x3b226c 返回。与远端连接共用每帧的
-        // Connecting → Setup 迁移，等 GameStateInfo 决定何时显示准备页。
         true
     }
 
-    /// 〔观测〕Windows RVA 0x1d68a0。Linux 0x4f923c 和 Android 0x450d68
-    /// 在房间列表的消息接收循环内展开，借用后端的行号都是 630:22。
+    /// Connects a new client to a remote room server selected from the lobby list.
     pub(crate) fn process_join_button_pressed(&mut self, addr: std::net::SocketAddr) {
         self.start_live_remote_session(addr, true);
     }
 
-    // IP 输入框另在 398:34 直接借用后端。两条路径都由后端安装新客户端，
-    // 进入 Connecting 时才显示弹窗。这里保留诊断接口的旁观选项。
     fn start_live_remote_session(
         &mut self,
         addr: std::net::SocketAddr,
@@ -4560,8 +2961,6 @@ impl GraphwarRootNode {
         self.mount_play_screen_control_if_present();
         self.mount_audio_control_if_present();
 
-        // 0x3a6dd8..0x3a6e3d 接受包括空 Vec 在内的每个成功接收值。
-        // 从一个回放切往另一个时，旧槽由 0x514f20 按原顺序替换。
         if self.live_client.as_ref().is_some_and(LiveGameClient::is_replay) {
             self.clear_live_play_visuals();
         } else {
@@ -4635,7 +3034,6 @@ impl GraphwarRootNode {
                 }
                 RootRuntimeOp::StartVideo { summary } => {
                     if let Err(reason) = self.start_video(summary) {
-                        // 无渲染设备、便携版未编编码器或初始化失败。不要继续隐藏控件或跳转。
                         self.control_state.video_end_tick = None;
                         self.control_state.is_saving_summary = false;
                         self.show_save_result(reason.to_owned());
@@ -4661,13 +3059,11 @@ impl GraphwarRootNode {
                     self.sync_live_client_to_scene();
                 }
                 RootRuntimeOp::ReplayFirstCheckpoint => {
-                    // 0x3b3c8d，在 save_summary 的平面清场之前。
                     if let Some(client) = self.live_client.as_mut() {
                         client.replay_first_checkpoint();
                     }
                 }
                 RootRuntimeOp::ReplayPrevCheckpoint => {
-                    // 0x3b0b37 已由前置 PlaneClearState 处理。
                     if let Some(client) = self.live_client.as_mut() {
                         client.replay_prev_checkpoint();
                     }
@@ -4703,7 +3099,6 @@ impl GraphwarRootNode {
                     }
                 }
                 RootRuntimeOp::PlaneUpdateEntities => {
-                    // 0x3b16ad / 0x3b36e4。下一帧由正常的绘制循环读取新开关。
                     if let Some(plane) = &mut self.play_plane {
                         plane.bind_mut().update_entities();
                     }
@@ -4823,7 +3218,6 @@ impl GraphwarRootNode {
             history,
         ) = {
             let client = self.live_client.as_mut().expect("checked above");
-            // 外部观测队列不参与实机调度。
             client.pending_effect_spawns.clear();
             let pending_entries: Vec<PendingFunctionEntry> = client
                 .pending_function_entries()
@@ -4853,7 +3247,7 @@ impl GraphwarRootNode {
             )
         };
 
-        // 1. 棋盘与五大绘制层（Axis / Obstacle / Entity / Function / Effect）
+        // Update board transform and the five drawing layers (Axis, Obstacle, Entity, Function, Effect).
         if let Some(plane) = &mut self.play_plane {
             let mirror_x = crate::entity_drawer::team_mirror(overview);
             {
@@ -4861,7 +3255,6 @@ impl GraphwarRootNode {
                 board.begin_live_frame(mirror_x);
                 board.set_axis_mode(i64::from(axis_mode.as_u8()));
             }
-            // 0x4b6339，棋盘从当前客户端读取活跃函数及原始点列。
             plane.bind_mut().feed_and_sync_transform();
         }
 
@@ -4875,7 +3268,7 @@ impl GraphwarRootNode {
             }
         }
 
-        // 3. PlayScreen 顶栏与复盘控件（Timer / ViewFunctions / PlayPause / YButton）
+        // Update PlayScreen HUD controls (Timer, ViewFunctions, PlayPause, YButton).
         if let Some(psc) = &self.play_screen_control {
             let snap = PlayScreenFrameSnapshot {
                 has_game_client: game_state != GraphwarGameState::Disconnected,
@@ -4894,7 +3287,7 @@ impl GraphwarRootNode {
             let _ = psc.borrow_mut().process_snapshot(&snap);
         }
 
-        // 4. 四种音频回调在事件泵内入队。每帧只处理一次整个队列。
+        // Drain queued audio events once per frame.
         self.audio_tick = now_tick;
         self.pump_audio_frame();
     }
@@ -4909,12 +3302,10 @@ impl GraphwarRootNode {
         self.backend_process_calls += 1;
         self.live_ticks_total += i64::from(ticks_stepped);
 
-        // 0x3a6a4e 后端先于 0x3a6b0b 回放列表。设置页与对局屏仍各有宿主同步步骤。
         if let Some(replay_ctrl) = &mut self.replay_screen_control {
             replay_ctrl.process();
         }
 
-        // 1. 驱动原版对局状态迁移表（Connecting / Setup / Match / EndingGame / Disconnected）
         let current_state = self
             .live_client
             .as_ref()
@@ -4962,12 +3353,10 @@ impl GraphwarRootNode {
                 self.switch_to(scr.name());
             }
             for pop in collector.show_popups {
-                // Linux 0x3af700。断线提示与连接提示均保留下层，切屏才关闭。
                 self.open_popup(pop.name());
             }
         }
 
-        // 2. 只更新房间快照。界面由 GraphwarSetupControl 自己的 process 刷新。
         if let Some(client) = self.live_client.as_mut() {
             client.pending_chat_messages.clear();
             if client.setup_state_dirty {
@@ -4983,7 +3372,6 @@ impl GraphwarRootNode {
             }
         }
 
-        // 3. 同步对局界面、五大绘制层与音频
         if self.live_client.is_some() {
             self.sync_live_client_to_scene();
         } else if let Some(audio) = &self.audio_control {
@@ -5003,7 +3391,7 @@ impl GraphwarRootNode {
         ticks_stepped
     }
 
-    /// 真场景模式下挂载 `GraphwarPlayerScreenControl`、填充商品网格并连接 `IAP_holder` 信号。
+    /// Mounts `GraphwarPlayerScreenControl`, loads cosmetic item grids, and connects `IAP_holder` signals.
     fn mount_player_screen_if_present(&mut self) {
         if self.player_screen_control.is_some() {
             return;
@@ -5039,17 +3427,17 @@ impl GraphwarRootNode {
         }
     }
 
-    /// 只读访问控制面核心状态（`AppMode` / `previous_game_state` / `selected_level`）。
+    /// Returns shared read-only access to the root control state.
     pub fn control_state(&self) -> &RootControlState {
         &self.control_state
     }
 
-    /// 可变访问控制面核心状态。
+    /// Returns mutable access to the root control state.
     pub fn control_state_mut(&mut self) -> &mut RootControlState {
         &mut self.control_state
     }
 
-    /// `GraphwarRootNode::process_button_pressed`（完整 39 + 2 臂命令分发入口，关联函数形态）。
+    /// Associated-function entry point for `GraphwarRootNode::process_button_pressed`.
     pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
         state: &mut RootControlState,
         host: &mut H,
@@ -5058,33 +3446,17 @@ impl GraphwarRootNode {
         dispatch_button_pressed(state, host, cmd)
     }
 
-    /// Game 屏（`PlayScreen`）的内容：棋盘 + 实体绘制器 + 3 个假实体。
-    ///
-    /// 节点的**名字与父子关系**都是观测到的（`docs/16` §2.1.10 的运行时 dump）：
-    ///
-    /// ```text
-    /// PlayScreen/.../GraphwarPlane            ← 有自己的名字
-    /// GraphwarPlane/@EntityDrawer@N           ← **没有** set_name（引擎自动名）
-    /// ```
-    ///
-    /// 3 个假实体走 [`EntityDrawer`] 的 `spawn_entity`（每个建 3 个 `Sprite2D` + 1 个
-    /// `RichTextLabel`，`docs/16` §34）；它们的 id / 坐标 / 名字来自
-    /// [`crate::_scaffold::root_wiring::DEMO_SOLDIERS`]（**我方选择**的假数据）。
+    /// Populates a synthetic `PlayScreen` with `GraphwarPlane`, its `EntityDrawer`, and demo entities.
     fn build_game_screen(&mut self, screen: &mut Gd<Control>) {
         let size = Vector2::new(VIEWPORT_SIZE.0, VIEWPORT_SIZE.1);
         screen.set_size(size);
 
-        // 使用棋盘 init 创建的同一套绘制器。
         let mut plane = GraphwarPlane::new_alloc();
         plane.set_name(&StringName::from(PLANE_NODE_NAME));
         plane.set_size(size);
 
-        // 实体绘制器：原版是 `GraphwarPlane` 的**子节点**、**没** `set_name`
-        // ⇒ 这里也不命名（引擎会给 `@EntityDrawer@N`，与 dump 里一致）。
         let mut drawer = plane.bind().entity_drawer();
         drawer.set_size(size);
-        // 3 个假士兵：`spawn_entity` / `set_entity_name` 是本类的 `#[func]`
-        // （`entity_drawer.rs` 里是私有方法）⇒ 走动态调用，等价于 GDScript 那一侧。
         for soldier in DEMO_SOLDIERS {
             drawer.call(
                 "spawn_entity",
@@ -5102,14 +3474,13 @@ impl GraphwarRootNode {
         self.entity_drawer = Some(drawer);
     }
 
-    /// 根节点当前有几个直接子节点（观测点）。
+    /// Returns the number of direct child nodes under `GraphwarRootNode`.
     fn child_slot_count(&self) -> i64 {
         self.base().get_child_count() as i64
     }
-
 }
 
-/// 自建测试工具使用同一个引擎分隔符，不把工具的参数交给游戏解析器。
+/// Filters diagnostic harness flags out of user arguments before parsing game CLI options.
 fn initial_options(mut argv: Vec<String>) -> (super::StartupOptions, bool) {
     let before = argv.len();
     argv.retain(|arg| {
@@ -5122,7 +3493,7 @@ fn initial_options(mut argv: Vec<String>) -> (super::StartupOptions, bool) {
     (options, diagnostic)
 }
 
-/// 正常桌面沿用原版目录。分析与回归脚本默认离线，可显式选择环回服务器。
+/// Resolves the initial global broker endpoint, defaulting headless diagnostic runs to offline.
 fn initial_broker_endpoint(
     address: Option<std::net::SocketAddr>,
     configured: Option<&str>,
@@ -5133,7 +3504,6 @@ fn initial_broker_endpoint(
         return Some(BrokerEndpoint::Direct(address));
     }
     if let Some(s) = configured {
-        // 旧脚本可用空串或 off 禁止外连，错误的覆盖值也不触发公网查询。
         return s.trim().parse().ok().map(BrokerEndpoint::Direct);
     }
     if let Some(url) = directory {
@@ -5152,10 +3522,8 @@ impl INode for GraphwarRootNode {
             &mut cfg_env,
         )));
         let (options, diagnostic) = initial_options(Self::user_args());
-        // Linux 0x3a27d0..0x3a2868。线程本地槽与节点持有同一个日志器。
         let logger = Rc::new(RefCell::new(GraphwarLogger::new(options.logger_port)));
         graphwar_logger::set_global_logger(Rc::clone(&logger));
-        // 0x3a2891..0x3a2984。屏表、后端订阅表、关卡表、贴图表依次取得哈希种子。
         let screens = ScreenMap::new();
         let backend = Rc::new(RefCell::new(GraphwarBackend::new(Rc::clone(&player_config))));
         let level_manager = GraphwarLevelManager::new();
@@ -5226,16 +3594,13 @@ impl INode for GraphwarRootNode {
         }
     }
 
-    /// `_ready`：扫描 `ScreensControl`、挂载输入框和两个按钮管理器、`GraphwarCampaignControl`、
-    /// `GodotPlayScreenHost`、`GodotAudioControl`、`GraphwarPlayerScreenControl`、`LiveLobbyControl`、
-    /// `LiveReplayScreenControl`，最后设置 `VersionLabel`。准备页在子节点 ready 时已经接线。
+    /// Installs the panic log hook, connects permissions callbacks, discovers `ScreensControl` children,
+    /// wires `ButtonManager` and `FunctionButtonManager`, and mounts all screen controllers.
     fn ready(&mut self) {
-        // Linux 0x3a2e4f。两个 Godot 单例只在主线程访问。报告传送另由宿主接入。
         crate::backtracer::Backtracer::install_panic_log_hook(
             ProjectSettings::singleton().globalize_path(crate::backtracer::USER_LOG_PATH).to_string(),
             Os::singleton().get_name().to_string(),
         );
-        // Linux 0x3a2ea8。回收子节点的 _ready 可在此之前调用 log。
         self.logger.borrow_mut().log(format!(
             "[{}] src/graphwar_root_node.rs:1302 - Root node ready", chrono::Utc::now()
         ));
@@ -5249,8 +3614,6 @@ impl INode for GraphwarRootNode {
         self.ready_calls += 1;
         self.ensure_scene_graph();
         if self.wiring.is_none() && self.button_manager.is_none() {
-            // 0x3a2e10 挂入四个独立回调。编辑、回车和键盘各持一个后端 Rc，
-            // 只有普通按钮回调持 Sender<String>。这里不重借用根节点。
             let play_screen = self.screens.get(Screen::PlayScreen.name()).cloned();
             let mut play_input = play_screen.as_ref().and_then(|screen| {
                 GraphwarNodes::get_node_by_name_rec::<GraphwarFunctionInput>(
@@ -5297,10 +3660,8 @@ impl INode for GraphwarRootNode {
         self.apply_version_label_if_present();
     }
 
-    /// `_process`：排空 `ButtonManager` 命令通道、
-    /// 消费 `LiveReplayScreenControl` 回放通道、
-    /// 驱动原版 60 Hz `GraphwarBackend::process`（含回放/对局客户端/LAN/Broker）、
-    /// 执行对局状态迁移与 `LiveSetupControl` / `PlayScreen` 五大绘制层 / `GodotAudioControl` 同步。
+    /// Per-frame driver handling media capture, queued UI button commands, replay selection,
+    /// the 60 Hz backend runtime, state transitions, and HTTP debug logger polling.
     fn process(&mut self, _delta: f64) {
         self.process_calls += 1;
         if self.control_state.capture_active
@@ -5312,38 +3673,32 @@ impl INode for GraphwarRootNode {
             Self::process_video_capture(self);
         }
 
-        // 0x3a6d7d 取普通命令，0x3b2266 再转发给后端。长按 fire 的直接回调已在
-        // 按键当帧执行，两次调用各自使用当时的缓存与回合。
         while let Ok(cmd) = self.button_rx.try_recv() {
             let _ = self.dispatch_command_collecting_actions(&cmd, true);
         }
 
-        // 0x3a6a23 → 0x3a6dd8。每次成功接收立即交给后端，直到通道为空。
-            // 路径只供调试显示，不能由路径另开一次文件或合并多次选择。
-            while let Some(events) = self
-                .replay_events_rx
+        while let Some(events) = self
+            .replay_events_rx
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            let path = self
+                .replay_path_rx
                 .as_ref()
-                .and_then(|rx| rx.try_recv().ok())
-            {
-                let path = self
-                    .replay_path_rx
-                    .as_ref()
-                    .and_then(|rx| rx.try_recv().ok());
-                self.start_live_replay_events(events, path);
-            }
+                .and_then(|rx| rx.try_recv().ok());
+            self.start_live_replay_events(events, path);
+        }
 
-            // 驱动原版 60 Hz GraphwarBackend::process（回放/游戏客户端/LAN/Broker）及全套实时控制器同步。
         if self.wiring.is_none() {
             let _ = self.pump_live_backend_frame();
         }
-        // Linux 0x3a8a10..0x3a8a33。正常帧末处理本帧已到达的请求。
         self.logger.borrow_mut().process();
     }
 }
 
 #[godot_api]
 impl GraphwarRootNode {
-    /// Linux 0x3b4ec0。MainLoop.on_request_permissions_result 的订阅目标。
+    /// Callback invoked by `MainLoop.on_request_permissions_result`.
     #[func]
     pub fn request_permissions_result(&mut self, permission: GString, granted: bool) {
         self.control_state.finish_permissions_request(
@@ -5353,14 +3708,13 @@ impl GraphwarRootNode {
         );
     }
 
-    /// Linux 0x3b7328 的实例方法。两个入口都复制对象句柄，然后走 0x3b6b20。
-    /// gd_self 允许持有根节点的回调直接记日志，无需再次借用根节点。
+    /// Appends `message` to the global debug logger without re-borrowing `GraphwarRootNode`.
     #[func(gd_self)]
     fn log(_this: Gd<Self>, message: String) {
         graphwar_logger::log_global(&message);
     }
 
-    /// Linux 0x3afe90。依次更新界面、档案和开关，再通知父控件。
+    /// Unlocks cosmetic items, persists unlock state, updates `GraphwarAdSwitch`, and destroys active ad views.
     #[func]
     fn purchase_confirmed(&mut self) {
         self.ensure_scene_graph();
@@ -5373,7 +3727,6 @@ impl GraphwarRootNode {
         if let Some(switch) = &mut self.ad_switch {
             switch.bind_mut().write_owned(true);
         }
-        // 0x3aff44..0x3aff82 单独检查 Ad_holder 是否存在。
         if let Some(holder) = &mut self.ad_holder {
             if holder.has_method(AD_VIEW_METHODS[1]) {
                 holder.call_deferred(AD_VIEW_METHODS[1], &[]);
@@ -5381,7 +3734,7 @@ impl GraphwarRootNode {
         }
     }
 
-    /// Linux 0x3afb00。锁定外观并写开关，不调用父控件。
+    /// Locks cosmetic items, persists locked state, and clears `GraphwarAdSwitch`.
     #[func]
     fn purchase_denied(&mut self) {
         self.ensure_scene_graph();
@@ -5396,7 +3749,7 @@ impl GraphwarRootNode {
         }
     }
 
-    /// `GraphwarRootNode::purchase_pending()`：显示 `PendingBlock` 并锁定外观提交。
+    /// Displays `PendingBlock` on the player customization screen and locks cosmetic submission.
     #[func]
     fn purchase_pending(&mut self) {
         self.ensure_scene_graph();
@@ -5408,7 +3761,7 @@ impl GraphwarRootNode {
         self.player_config.borrow_mut().lock();
     }
 
-    /// 剥离可选资产目录前缀并返回短名（空串返回 `None`）。
+    /// Strips an optional directory `prefix` from `raw`, returning `None` if empty.
     fn strip_asset_prefix<'a>(raw: &'a str, prefix: &str) -> Option<&'a str> {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
@@ -5422,7 +3775,7 @@ impl GraphwarRootNode {
         }
     }
 
-    /// 对局屏当前名字显示开关态（原版初值 `true`）。
+    /// Returns whether entity name labels are currently enabled on `PlayScreen`.
     pub(crate) fn play_screen_show_names(&self) -> bool {
         self.play_screen_control
             .as_ref()
@@ -5434,343 +3787,100 @@ impl GraphwarRootNode {
 #[cfg(not(feature = "player-build"))]
 include!("../re/scaffold/graphwar_root_node_diagnostics.rs");
 
-// ---------------------------------------------------------------------------
-// 单测（**不碰引擎**）
-// ---------------------------------------------------------------------------
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::graphwar_root_node::{screen_swap, ScreenSwap, SPECIAL_MAP_KEYS};
-
-    #[test]
-    fn broadcast_port_is_read_after_the_engine_separator() {
-        let port = |args: &[&str]| {
-            let argv = crate::graphwar_root_node::user_args_from(args.iter().map(|s| s.to_string()));
-            initial_options(argv).0.broadcast_port
-        };
-        assert_eq!(port(&["game"]), 42968);
-        assert_eq!(port(&["game", "--broadcast-port", "65432"]), 42968);
-        assert_eq!(port(&["game", "--", "--broadcast-port", "0"]), 0);
-        assert_eq!(port(&["game", "--", "--broadcast-port=65535"]), 65535);
-        assert_eq!(port(&["game", "--", "--broker-address=[::1]:80", "--broadcast-port", "65432"]), 65432);
-    }
-
-    #[test]
-    fn requested_server_port_keeps_zero_separate_from_no_argument() {
-        let parse = |args: &[&str]| {
-            let argv = crate::graphwar_root_node::user_args_from(args.iter().map(|s| s.to_string()));
-            initial_options(argv).0.server_port
-        };
-        assert_eq!(parse(&["game", "--server-port=42"]), None);
-        assert_eq!(parse(&["game", "--", "--broadcast-port", "42"]), None);
-        assert_eq!(parse(&["game", "--", "--server-port", "0"]), Some(0));
-        assert_eq!(parse(&["game", "--", "--server-port=65535"]), Some(65535));
-    }
-
-    #[test]
-    fn broker_source_is_selected_before_entering_the_lobby() {
-        let endpoint = |args: &[&str], cfg: Option<&str>, url: Option<&str>, headless| {
-            let argv = crate::graphwar_root_node::user_args_from(args.iter().map(|s| s.to_string()));
-            let (options, diagnostic) = initial_options(argv);
-            initial_broker_endpoint(options.broker_address, cfg, url, headless || diagnostic)
-        };
-        let directory = BrokerEndpoint::Directory(DEFAULT_BROKER_URL.to_owned());
-        assert_eq!(endpoint(&["game"], None, None, false), Some(directory.clone()));
-        assert_eq!(endpoint(&["game"], None, None, true), None);
-        assert_eq!(endpoint(&["game", "--", "--shots=shots"], None, None, false), None);
-        assert_eq!(endpoint(&["game"], Some("off"), None, false), None);
-        assert_eq!(endpoint(&["game"], Some("bad"), None, false), None);
-        let url = "http://127.0.0.1:1234/address";
-        assert_eq!(endpoint(&[], None, Some(url), true), Some(BrokerEndpoint::Directory(url.to_owned())));
-        let local = BrokerEndpoint::Direct("127.0.0.1:9090".parse().unwrap());
-        assert_eq!(endpoint(&[], Some("127.0.0.1:9090"), Some(url), true), Some(local));
-        let direct = BrokerEndpoint::Direct("[::1]:90".parse().unwrap());
-        assert_eq!(endpoint(&["game", "--broker-address", "[::1]:90"], None, None, false), Some(directory));
-        for args in [
-            &["game", "--", "--broker-address", "[::1]:90"][..],
-            &["game", "--", "--broker-address=[::1]:90"],
-        ] {
-            assert_eq!(endpoint(args, Some("off"), Some(url), true), Some(direct.clone()));
-        }
-    }
-
-    /// 三个 holder 名字就是 `READY_NODES`（不是重新编的）。
-    #[test]
-    fn holder_names_are_the_ready_nodes() {
-        assert_eq!(HOLDER_NAMES.len(), 3);
-        assert_eq!(HOLDER_NAMES, ["ScreensControl", "IAP_holder", "Ad_holder"]);
-        for (name, node) in HOLDER_NAMES.iter().zip(READY_NODES.iter()) {
-            assert_eq!(*name, node.name);
-            assert_eq!(name.len(), node.len as usize);
-            // holder 不是屏
-            assert!(Screen::from_name(name).is_err());
-        }
-    }
-
-    /// 屏表条目数 = 15，且每个名字都能往返。
-    #[test]
-    fn screen_table_is_fifteen_round_trip_names() {
-        assert_eq!(ALL_SCREENS.len(), 15);
-        for s in ALL_SCREENS {
-            assert_eq!(Screen::from_name(s.name()), Ok(s));
-        }
-    }
-
-    /// 切屏决策表：本类转发过去的就是这条式子（用模块的纯函数对一遍）。
-    #[test]
-    fn forwarding_agrees_with_the_module_decision_table() {
-        // 命中非 PlayScreen ⇒ Show（可见性 true）
-        assert_eq!(screen_swap("Campaign", "Campaign", false, false), ScreenSwap::Show);
-        assert_eq!(
-            screen_swap("Campaign", "Campaign", false, false).visible(),
-            Some(true)
-        );
-        // PlayScreen 命中 + ads_slot + 原先不可见（隐藏 → 可见）⇒ 先 destroy_ad_view 再显示
-        let hit = screen_swap("PlayScreen", "PlayScreen", true, false);
-        assert_eq!(hit, ScreenSwap::ShowAndDestroyAdView);
-        assert_eq!(hit.deferred_method(), Some("destroy_ad_view"));
-        // PlayScreen 已可见再次命中 ⇒ 不重复拆广告
-        assert_eq!(screen_swap("PlayScreen", "PlayScreen", true, true), ScreenSwap::Show);
-        // PlayScreen 未命中 + ads_slot + 可见 ⇒ 先 create_ad_view 再隐藏
-        let miss = screen_swap("PlayScreen", "Campaign", true, true);
-        assert_eq!(miss, ScreenSwap::HideAndCreateAdView);
-        assert_eq!(miss.deferred_method(), Some("create_ad_view"));
-        // background 未命中 ⇒ 不碰
-        assert_eq!(screen_swap(SPECIAL_MAP_KEYS[0], "Campaign", true, true), ScreenSwap::Leave);
-        assert_eq!(ScreenSwap::Leave.visible(), None);
-    }
-
-    /// 管理器计数：25 个槽、22 个注册点（两个数不是一回事）。
-    #[test]
-    fn manager_counts_are_two_different_numbers() {
-        assert_eq!(MODULES.len(), 25);
-        assert_eq!(MANAGER_REGISTRATION_COUNT, 22);
-        assert!(MANAGER_REGISTRATION_COUNT <= MODULES.len());
-        // 表里的名字都是原版类名（首字母大写、带 Graphwar 前缀的占多数）
-        let mut names: Vec<&str> = MODULES.iter().map(|m| m.name).collect();
-        names.sort_unstable();
-        names.dedup();
-        assert_eq!(names.len(), MODULES.len(), "模块名不许重复（节点名要唯一）");
-        assert!(names.iter().all(|n| !n.is_empty()));
-    }
-
-    /// `Ad_holder` 的目标类名与模块常量一致。
-    #[test]
-    fn ad_holder_class_is_the_module_class() {
-        assert_eq!(AD_HOLDER_CLASS, crate::graphwar_ad_switch::CLASS);
-        assert_eq!(AD_HOLDER_CLASS, "GraphwarAdSwitch");
-    }
-}
+#[cfg(all(test, not(feature = "player-build")))]
+mod tests { include!("../re/scaffold/unit_tests/graphwar_root_node__d1_tests.rs"); }
 }
 
 #[cfg(feature = "gdext-bindings")]
 pub use node_class::*;
 
-// ---------------------------------------------------------------------------
-// 10. `show_pop_up` 与 `print_help_and_exit_if_requested`（2026-11-28 T109 落码）
-//
-// 这两条与 `user_args` 一起是 T97/T105 挂在「分母外真缺」里的 3 条（`fixtures/gap_rootnode.tsv`、
-// `fixtures/denom_outside.tsv`）。三条体内都**没有** `panic::Location` ⇒ 527 分母看不见。
-// T113 后续核验及实际命令行入口见 §11 和 tools/root_args_oracle.py。
-// ---------------------------------------------------------------------------
-
-/// 弹窗节点表在根节点里的字段偏移：`+0x18` 的 `items`、`+0x20` 的 hasher（hashbrown 形状）。
-///
-/// 档位：**观测**（`0x3a5d80 ldr x8,[x0,#0x18]` + `cbz` 空表短路；`0x3a5d98 bl hash_one`
-/// 的 hasher 来自 `x0..`（对应 `+0x20`））。
-pub const POPUP_TABLE_ITEMS_OFFSET: usize = 0x18;
-
-/// 弹窗节点表的**槽位步长**：`0x28`（40 字节）。
-///
-/// 档位：**观测**（`0x3a5dac mov w24,#0x28` + `mneg` 算偏移）。
-pub const POPUP_TABLE_STRIDE: usize = 0x28;
-
-/// `show_pop_up` 里那次置可见的实参：**`true`**。
-///
-/// 档位：**观测**（`0x3a5e80 mov x0, x19` + `0x3a5e84 mov w1,#0x1` + `0x3a5ea4 b 0x7e68e0`
-/// = **尾调用** `CanvasItem::set_visible`，见符号名）。
+/// Target visibility passed to `CanvasItem::set_visible` when opening an overlay popup.
 pub const SHOW_POP_UP_VISIBLE: bool = true;
 
-/// `show_pop_up` 需要的宿主能力：按名字在**根节点的弹窗表**里取节点，并置可见。
+/// Host abstraction for looking up and revealing an overlay popup by name.
 pub trait PopUpHost {
-    /// 节点句柄（原版是 `Gd<CanvasItem>`）。
+    /// Handle to a popup scene node.
     type Node: Copy;
 
-    /// `+0x18` 那张表按**字节串键**查（`0x3a5dfc bl memcmp` 比内容、`0x3a5de8` 比长度）。
+    /// Looks up a popup node by its exact name.
     fn popup_by_name(&mut self, name: &str) -> Option<Self::Node>;
 
-    /// `0x3a5e7c` 的 `check_rtti`（诊断名 `"upcast_ref"`，10 字节）。
+    /// Upcasts the matched popup handle to `CanvasItem`.
     fn upcast_canvas_item(&mut self, node: Self::Node) -> Self::Node;
 
-    /// `CanvasItem::set_visible`（`0x7e68e0`，**尾调用**）。
+    /// Sets the visibility of the popup node.
     fn set_visible(&mut self, node: Self::Node, visible: bool);
 }
 
-/// `GraphwarRootNode::show_pop_up`（arm64 **`0x3a5d60`** / **328** B）：
-    /// `show_pop_up(name)` —— 按名字找到弹窗节点并 `set_visible(true)`。
-    ///
-    /// 逐条指令：
-    ///
-    /// ```text
-    /// 0x3a5d80  ldr x8,[x0,#0x18] ; cbz → 0x3a5e48(ret)   ; 表空 ⇒ 什么都不做
-    /// 0x3a5d98  bl BuildHasher::hash_one(&name)           ; 键 = 字节串（x1=ptr, x2=len）
-    /// 0x3a5dac  mov w24,#0x28                             ; 槽位步长 40
-    /// 0x3a5de8  cmp x19, x8                               ; 先比长度
-    /// 0x3a5dfc  bl memcmp                                 ; 再比内容
-    /// 0x3a5e68  sub x19, x27, #0x10                       ; 命中 ⇒ 值指针（节点）
-    /// 0x3a5e7c  bl RawGd::check_rtti("upcast_ref")        ; 0x3a5e70/0x3a5e78
-    /// 0x3a5e84  mov w1,#0x1                               ; 参数 = true
-    /// 0x3a5ea4  b CanvasItem::set_visible (0x7e68e0)      ; **尾调用**
-    /// ```
-    ///
-    /// ⇒ 语义 = **"按名字显示一个弹窗"**（表里没有该名字 ⇒ 静默返回，不 panic —— 未命中臂
-    /// `0x3a5e48` 只有恢复寄存器 + `ret`）。
-    ///
-/// 档位：**观测**。返回值：原版无返回值，本层返回"是否命中并置了可见"。
-///
-/// ⚠️ 承载说明：原版这是 `GraphwarRootNode` 的方法，而本仓库的 `GraphwarRootNode` 类型定义在
-/// `#[cfg(feature = "gdext-bindings")] mod node_class` 里（不带 gdext 特性就没有这个类型）
-/// ⇒ 本层把它落成**同模块的自由函数**，第 1 个参数 `host` 就是原版的 `self`。
+/// Looks up `name` in `host` and sets its visibility to `true` without hiding underlying screens.
 pub fn show_pop_up<H: PopUpHost + ?Sized>(host: &mut H, name: &str) -> bool {
-    // 0x3a5d80 的空表/未命中短路
     let Some(node) = host.popup_by_name(name) else {
         return false;
     };
-    // 0x3a5e7c
     let node = host.upcast_canvas_item(node);
-    // 0x3a5e84 + 0x3a5ea4
     host.set_visible(node, SHOW_POP_UP_VISIBLE);
     true
 }
 
-/// clap 的 `ErrorKind` 字节在 `clap_builder::error::ErrorInner` 里的偏移：`+0xdd`。
-///
-/// 档位：**观测**（`0x3ab1d4 ldrb w8,[x19,#0xdd]`）。
-pub const CLAP_ERROR_KIND_OFFSET: usize = 0xdd;
-
-/// 判定"这是 help/version 请求"的位掩码：`0x2`。
-///
-/// 档位：**观测**（`0x3ab1dc orr w8, w8, #0x2`）。
-pub const CLAP_PRINT_KINDS_MASK: u8 = 0x2;
-
-/// 掩码后的比较值：`0xe`（= 14）。
-///
-/// 档位：**观测**（`0x3ab1e0 cmp w8, #0xe`）。
-///
-/// Linux 0x3b52bb 观测帮助为 0x0c、版本为 0x0e。见 fixtures/root_args_truth.jsonl。
-pub const CLAP_PRINT_KINDS_EQ: u8 = 0x0e;
-
-/// `clap_builder::error::ErrorInner` 的大小：**224 字节**（`0xe0`）、对齐 8。
-///
-/// 档位：**观测**（`0x3ab1f4 mov w1,#0xe0` + `0x3ab1f8 mov w2,#0x8` 传给 `__rust_dealloc`）。
-pub const CLAP_ERROR_INNER_SIZE: usize = 0xe0;
-
-/// [`GraphwarRootNode::print_help_and_exit_if_requested`] 的两种结局。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HelpOutcome {
-    /// 不是 help/version 请求 ⇒ **继续**（原版接着走别的分支）。
-    Proceed,
-    /// 是 ⇒ `Error::print(..)` + `stdout().flush()` + `fflush(0)` + `_exit(0)`。
-    PrintedAndExited,
-}
-
-/// 原版错误字节的独立判据。运行时使用 clap 的枚举，不读取库的私有布局。
-pub fn classify_cli_error(error_kind: Option<u8>) -> HelpOutcome {
-    let Some(kind) = error_kind else {
-        return HelpOutcome::Proceed; // 0x3ab1c8 的非 Err 臂
-    };
-    // 0x3ab1dc + 0x3ab1e0 的判据：**或上 0x2 再比 0xe**
-    if (kind | CLAP_PRINT_KINDS_MASK) == CLAP_PRINT_KINDS_EQ {
-        HelpOutcome::PrintedAndExited
-    } else {
-        HelpOutcome::Proceed
-    }
-}
-
-
-// ---------------------------------------------------------------------------
-// 11. `user_args` 与命令行参数表（2026-11-28 T113 落码）
-// ---------------------------------------------------------------------------
-//
-// Android 0x3ab2bc 仅负责分隔和复制。派生体 0x3b0bd8（5752 B）交给
-// clap 生成，选项来源见 fixtures/user_args_table.tsv。
-//
-// # `user_args` 逐条指令（arm64 `0x3ab2bc`）
-//
-// ```text
-// 0x3ab2e4  bl std::env::args()                  ; 进程 argv
-// 0x3ab2f0  bl Vec<String>::from_iter            ; 收集成 Vec<String>
-// 0x3ab334  ldr x12,[elem,#0x10] ; 0x3ab338 cmp x12,#2     ; 只认长度 == 2 的元素
-// 0x3ab344  ldrh w11,[ptr] ; 0x3ab348 cmp w11,w10          ; w10 = 0x2d2d = "--"
-// 0x3ab350  ...                                  ; 命中 ⇒ 算「后面还有几个」（x25 = len-1-index）
-// 0x3ab3a0  mov x8,#0x7267 / movk #0x7061,lsl16 / movk #0x7768,lsl32 / movk #0x7261,lsl48
-// 0x3ab3c0  str x8,[x0]                          ; 首元素 = "graphwar"（8 字节）
-// 0x3ab490  add x23, x8, #0x18                   ; 从命中项**下一个**开始
-// 0x3ab4ac  bl String::clone                     ; 逐条克隆
-// 0x3ab328  cmp x8,x26 ; b.eq 0x3ab380           ; 扫完没命中 ⇒ 只造 ["graphwar"]
-// ```
-//
-// ⇒ **`user_args()` = `["graphwar"] ++ argv[pos("--")+1..]`**，`pos` 取**第一个** `"--"`
-// （命中即跳进构造臂，不再扫）。
-//
-// 例如没有前导分隔符时，`--broker-address …` 不会到达解析器。长选项为连字符，
-// `broker_address` 同时也是可用别名，见 fixtures/root_args_truth.jsonl。
-
-/// 合成 argv[0]：**`"graphwar"`**（8 字节，`0x3ab3a0`–`0x3ab3b8` 的四条 `movk` 拼出
-/// `0x7261_7768_7061_7267`，`0x3ab3c0 str x8,[x0]` 写进新分配的首元素）。
-///
-/// 档位：**观测**。
+/// Synthetic `argv[0]` prepended before user arguments forwarded after `--`.
 pub const USER_ARGS_PROGRAM_NAME: &str = "graphwar";
 
-/// 分隔符：**`"--"`**（长度 2 + 前两字节 `0x2d2d`）。
-///
-/// 档位：**观测**（`0x3ab310 mov w10,#0x2d2d` + `0x3ab338 cmp x12,#2` + `0x3ab348 cmp w11,w10`）。
+/// Engine user-argument separator token (`"--"`).
 pub const USER_ARGS_SEPARATOR: &str = "--";
 
-/// `user_args` 的**纯函数内核**：给定完整 argv（含 argv[0]），返回 clap 实际看到的参数表。
-///
-/// 规则（与 `0x3ab2bc` 逐条对应）：
-/// 1. 首元素固定是 [`USER_ARGS_PROGRAM_NAME`]（**原版合成的**，不是进程真实 argv[0]）；
-/// 2. 从 argv 里找**第一个** [`USER_ARGS_SEPARATOR`]，把它**之后**的元素按原样接上；
-/// 3. 没有分隔符 ⇒ **只剩** `["graphwar"]`（分隔符之前的参数**全部丢弃**）。
+/// Extracts arguments following the first `"--"` separator, prefixed with [`USER_ARGS_PROGRAM_NAME`].
 pub fn user_args_from<I>(argv: I) -> Vec<String>
 where
     I: IntoIterator<Item = String>,
 {
-    // 0x3ab2f0：收集成 Vec<String>（原版是 std::env::args().collect()）
     let all: Vec<String> = argv.into_iter().collect();
-    // 0x3ab380 / 0x3ab3a0：先造出只有 "graphwar" 的那个 Vec
     let mut out: Vec<String> = Vec::with_capacity(1 + all.len());
     out.push(USER_ARGS_PROGRAM_NAME.to_string());
-    // 0x3ab330–0x3ab34c：找第一个 len==2 且字节为 "--" 的元素
     if let Some(pos) = all.iter().position(|a| a == USER_ARGS_SEPARATOR) {
-        // 0x3ab490：从 pos+1 开始逐条 clone（等价于 all[pos+1..].iter().cloned()）
         out.extend(all[pos + 1..].iter().cloned());
     }
     out
 }
 
-/// Android 0x3b0bd8/0x3b2250 的 clap 派生体。五个隐藏别名都由 Linux
-/// 0x3aab20 实测接受，长名和帮助文本参照 `CLI_ARG_TABLE`。
+/// Command-line arguments accepted after the Godot `--` user-argument separator.
 #[derive(Debug, clap::Parser)]
 #[command(name = CLI_COMMAND_NAME, version = CLI_VERSION, about = CLI_COMMAND_NAME)]
 pub struct Args {
-    #[arg(long, alias = CLI_ARG_TABLE[0].id, help = CLI_ARG_TABLE[0].help)]
+    #[arg(
+        long,
+        alias = "broker_address",
+        help = "Address of the broker server to connect (e.g. 127.0.0.1:42970). If not specified, the address is fetched from https://graphwar.com/graphwar_II_ip.txt"
+    )]
     pub broker_address: Option<String>,
-    #[arg(long, alias = CLI_ARG_TABLE[1].id, help = CLI_ARG_TABLE[1].help,
-          default_value_t = crate::graphwar_lan_broadcaster_v6::DEFAULT_BROADCAST_PORT)]
+    #[arg(
+        long,
+        alias = "broadcast_port",
+        help = "Port used for LAN game discovery broadcasts",
+        default_value_t = crate::graphwar_lan_broadcaster_v6::DEFAULT_BROADCAST_PORT
+    )]
     pub broadcast_port: u16,
-    #[arg(long, alias = CLI_ARG_TABLE[2].id, help = CLI_ARG_TABLE[2].help,
-          default_value_t = crate::graphwar_logger::DEFAULT_LOGGER_PORT)]
+    #[arg(
+        long,
+        alias = "logger_port",
+        help = "Port used for the debug logger",
+        default_value_t = crate::graphwar_logger::DEFAULT_LOGGER_PORT
+    )]
     pub logger_port: u16,
-    #[arg(long, alias = CLI_ARG_TABLE[3].id, help = CLI_ARG_TABLE[3].help)]
+    #[arg(
+        long,
+        alias = "server_port",
+        help = "Port the game server listens on when hosting a game. If not specified, the OS picks a free port"
+    )]
     pub server_port: Option<u16>,
-    #[arg(long, alias = CLI_ARG_TABLE[4].id, help = CLI_ARG_TABLE[4].help)]
+    #[arg(
+        long,
+        alias = "crash_report_address",
+        help = "Address of the crash report collector server (e.g. 127.0.0.1:42972). If not specified, the game's global server address is reused with CRASH_REPORT_PORT"
+    )]
     pub crash_report_address: Option<String>,
 }
 
-/// Linux 0x3a27c6 时仍在栈和寄存器中的五个值，类型名为复原端所加。
+/// Validated runtime startup options resolved from [`Args`].
 #[derive(Debug, PartialEq, Eq)]
 pub struct StartupOptions {
     pub broker_address: Option<std::net::SocketAddr>,
@@ -5781,12 +3891,11 @@ pub struct StartupOptions {
 }
 
 impl Args {
-    /// 根节点初始化时再次解析。clap 报错整组回退，两个 SocketAddr 各自失败。
+    /// Parses `argv` into [`StartupOptions`], logging parse failures and falling back to defaults.
     pub fn startup_from(argv: Vec<String>, mut log: impl FnMut(u32, String)) -> StartupOptions {
         use clap::Parser;
         let args = Self::try_parse_from(argv).unwrap_or_else(|error| {
             log(1215, format!("Failed to parse command line arguments: {error}"));
-            // 0x3a24af..0x3a24d3
             Self {
                 broker_address: None,
                 broadcast_port: crate::graphwar_lan_broadcaster_v6::DEFAULT_BROADCAST_PORT,
@@ -5795,7 +3904,6 @@ impl Args {
                 crash_report_address: None,
             }
         });
-        // 0x3a2564 / 0x3a26af。与在线目录内容的解析不同，此处没有 trim。
         let mut socket = |line, name: &str, input: Option<String>| {
             input.and_then(|value| match value.parse() {
                 Ok(addr) => Some(addr),
@@ -5816,13 +3924,12 @@ impl Args {
 }
 
 impl GraphwarRootNode {
-    /// Android 0x3ab2bc / Linux 0x3b5390。保留首个分隔符之后的所有参数。
+    /// Collects process arguments located after the first `"--"` separator.
     pub fn user_args() -> Vec<String> {
         user_args_from(std::env::args())
     }
 
-    /// Android 0x3ab19c / Linux 0x3b5290。只处理主动请求的帮助、版本。
-    /// 其他解析错误留给创建根节点时的第二次解析，首次解析不打印它们。
+    /// Prints CLI `--help` or `--version` output and terminates immediately during GDExtension core init.
     pub fn print_help_and_exit_if_requested() {
         use clap::{error::ErrorKind, Parser};
         use std::io::Write;
@@ -5830,8 +3937,8 @@ impl GraphwarRootNode {
             if matches!(error.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) {
                 let _ = error.print();
                 let _ = std::io::stdout().flush();
-                // SAFETY: fflush(NULL) 刷新所有 C 输出流，随后按原版 0x3b5370
-                // 直接退出进程。调用点在 Core，尚未创建游戏节点和后台线程。
+                // SAFETY: Flushes all C stdio streams and exits immediately at Core init stage
+                // before any engine scene nodes or worker threads are spawned.
                 unsafe {
                     libc::fflush(std::ptr::null_mut());
                     libc::_exit(0);
@@ -5841,197 +3948,16 @@ impl GraphwarRootNode {
     }
 }
 
-/// 一条 CLI 参数的实测规格。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CliArgSpec {
-    /// `Arg::new(<id>)` 的 id（= 原版 `Args` 的字段名）。
-    pub id: &'static str,
-    /// `.long(...)` 的长名（kebab-case）。
-    pub long: &'static str,
-    /// `.value_names([...])` 的显示名（= id 的大写形式）。
-    pub value_name: &'static str,
-    /// `help` 原文。
-    pub help: &'static str,
-    /// 值类型：`true` = `u16`（端口），`false` = `String`（地址）。
-    pub is_port: bool,
-    /// 解析完默认值后字段是否必须有值（`from_arg_matches_mut`）。
-    pub required: bool,
-    /// id / value_name / help / long 四个串在 `.rodata` 的槽地址（arm64）。
-    pub slots: [u64; 4],
-}
-
-/// `#[derive(Args)]` 生成的 5 条命令行参数（= `Args` 结构体的 5 个字段）。
-///
-/// 档位：**观测**（id / long / value_name / help 四条串各有 `.rodata` 槽地址与长度，
-/// `from_arg_matches_mut` 的 `try_remove_one` 长度、`Error::raw` 次数、`Arg::value_parser`
-/// 的 `ValueParserFactory` 单态类型都互相对上）。五个显示名与默认值另经 Linux 帮助输出核验。
-///
-/// 取证链（arm64）：
-/// * `augment_args` **`0x3b0bd8`** / 5752 B：5 次 `Arg::value_names`、3 次
-///   `_<u16 as ValueParserFactory>::value_parser`（`0x3b1178`/`0x3b1518`/`0x3b1890`）、
-///   2 次 String 的 `Arg::value_parser`，5 次 `StyledStr::from`（help 串，长度 149/43/30/95/152）；
-/// * `FromArgMatches::from_arg_matches_mut` **`0x3b2250`** / 860 B：5 次 `try_remove_one`，
-///   长度依次 **14 / 14 / 11 / 11 / 20**（= 5 个 id 的字节数），其中 u16 那份单态被
-///   **14/11/11** 三处用（⇒ 3 个端口），String 那份被 **14/20** 两处用（⇒ 2 个地址）；
-///   随后 2 次 `clap_builder::error::Error::raw`（长度 **64** = `"The following required
-///   argument was not provided: broadcast_port"`、**61** = 同句 + `logger_port`）
-///   这两个字段有默认值，原版 Linux `-- --help` 分别显示 42968、46868。
-/// * 命令名/版本：`Command::new("Graphwar II")` + 版本 `"0.1.0"`（`.rodata 0x19afd2` / `0x19afdd`）。
-pub const CLI_ARG_TABLE: [CliArgSpec; 5] = [
-    CliArgSpec {
-        id: "broker_address",
-        long: "broker-address",
-        value_name: "BROKER_ADDRESS",
-        help: "Address of the broker server to connect (e.g. 127.0.0.1:42970). If not specified, the address is fetched from https://graphwar.com/graphwar_II_ip.txt",
-        is_port: false,
-        required: false,
-        slots: [0x19_ad2b, 0x19_ad71, 0x19_ad7f, 0x19_ae14],
-    },
-    CliArgSpec {
-        id: "broadcast_port",
-        long: "broadcast-port",
-        value_name: "BROADCAST_PORT",
-        help: "Port used for LAN game discovery broadcasts",
-        is_port: true,
-        required: true,
-        slots: [0x19_ad39, 0x19_ae22, 0x19_ae30, 0x19_ae5b],
-    },
-    CliArgSpec {
-        id: "logger_port",
-        long: "logger-port",
-        value_name: "LOGGER_PORT",
-        help: "Port used for the debug logger",
-        is_port: true,
-        required: true,
-        slots: [0x19_ad47, 0x19_ae69, 0x19_ae74, 0x19_ae92],
-    },
-    CliArgSpec {
-        id: "server_port",
-        long: "server-port",
-        value_name: "SERVER_PORT",
-        help: "Port the game server listens on when hosting a game. If not specified, the OS picks a free port",
-        is_port: true,
-        required: false,
-        slots: [0x19_ad52, 0x19_ae9d, 0x19_aea8, 0x19_af07],
-    },
-    CliArgSpec {
-        id: "crash_report_address",
-        long: "crash-report-address",
-        value_name: "CRASH_REPORT_ADDRESS",
-        help: "Address of the crash report collector server (e.g. 127.0.0.1:42972). If not specified, the game's global server address is reused with CRASH_REPORT_PORT",
-        is_port: false,
-        required: false,
-        slots: [0x19_ad5d, 0x19_af12, 0x19_af26, 0x19_afbe],
-    },
-];
-
-/// `Command::new(...)` 的命令名：**`"Graphwar II"`**（`.rodata 0x19afd2`，11 字节）。
-///
-/// 档位：**观测**（`augment_args` 里唯一一次 `StyledStr::from` 长度 11 的调用）。
+/// Application name configured on the `clap` command parser.
 pub const CLI_COMMAND_NAME: &str = "Graphwar II";
 
-/// clap 报的版本号：**`"0.1.0"`**（`.rodata 0x19afdd`，5 字节）。
-///
-/// 档位：**观测**（紧跟命令名之后的 5 字节，与 `Command::version` 的取用点相邻）。
-///
-/// ⚠️ 与游戏版本 `2.0.60`（`graphwar_version_get_full_version`）**不是同一个东西**。
+/// Crate version reported by `--version` on the `clap` command parser.
 pub const CLI_VERSION: &str = "0.1.0";
 
-#[cfg(test)]
-mod user_args_tests {
-    use super::*;
+#[cfg(not(feature = "player-build"))]
+#[doc(hidden)]
+pub use crate::_scaffold::re_meta::graphwar_root_node::*;
 
-    fn argv(items: &[&str]) -> Vec<String> {
-        items.iter().map(|s| s.to_string()).collect()
-    }
-
-    /// 合成 argv[0] 是 `"graphwar"`（8 字节），且**真实 argv[0] 被丢弃**。
-    #[test]
-    fn first_element_is_the_synthesized_program_name() {
-        assert_eq!(USER_ARGS_PROGRAM_NAME, "graphwar");
-        assert_eq!(USER_ARGS_PROGRAM_NAME.len(), 8); // str x8,[x0] 写 8 字节
-        let got = user_args_from(argv(&["/opt/Graphwar.x86_64", "--", "a"]));
-        assert_eq!(got, argv(&["graphwar", "a"]));
-    }
-
-    /// 只取 `--` **之后**的参数；`--` 本身不进结果。
-    #[test]
-    fn only_arguments_after_the_separator_survive() {
-        let got = user_args_from(argv(&["exe", "--broadcast_port", "1", "--", "--logger_port", "2"]));
-        assert_eq!(got, argv(&["graphwar", "--logger_port", "2"]));
-    }
-
-    /// 没有 `--` ⇒ 只剩 `["graphwar"]`（前面的 `--broker-address` 也会被丢弃）。
-    #[test]
-    fn without_separator_everything_is_dropped() {
-        assert_eq!(
-            user_args_from(argv(&["exe", "--broker-address", "127.0.0.1:42970"])),
-            argv(&["graphwar"])
-        );
-        assert_eq!(user_args_from(Vec::new()), argv(&["graphwar"]));
-    }
-
-    /// 取**第一个** `--`（命中即跳进构造臂，不再扫）。
-    #[test]
-    fn the_first_separator_wins() {
-        let got = user_args_from(argv(&["exe", "--", "a", "--", "b"]));
-        assert_eq!(got, argv(&["graphwar", "a", "--", "b"]));
-    }
-
-    /// 判据是「长度 == 2 且两字节 == `--`」：不是 `--` 的 2 字节串不命中，
-    /// 更长的 `--xxx` 也不命中（`0x3ab338 cmp x12,#2` + `0x3ab348 cmp w11,w10`）。
-    #[test]
-    fn only_the_exact_two_byte_separator_matches() {
-        for other in ["--", "-x", "-", "---", "--x", ""] {
-            let got = user_args_from(argv(&["exe", other, "tail"]));
-            let expected: Vec<String> = if other == "--" {
-                argv(&["graphwar", "tail"])
-            } else {
-                argv(&["graphwar"])
-            };
-            assert_eq!(got, expected, "case {:?}", other);
-        }
-    }
-
-    /// 真进程 argv 也必须走同一条规则（本测试跑在 `cargo test` 里，argv 里没有 `--`）。
-    #[test]
-    fn real_argv_starts_with_the_synthesized_name() {
-        let got = GraphwarRootNode::user_args();
-        assert_eq!(got.first().map(String::as_str), Some("graphwar"));
-        assert!(!got.is_empty());
-    }
-
-    /// 参数表：5 条、3 个端口、2 个必填，且每条串的字节数必须等于反汇编里读出的长度。
-    #[test]
-    fn cli_arg_table_matches_the_binary_lengths() {
-        assert_eq!(CLI_ARG_TABLE.len(), 5);
-        assert_eq!(CLI_ARG_TABLE.iter().filter(|a| a.is_port).count(), 3);
-        assert_eq!(CLI_ARG_TABLE.iter().filter(|a| a.required).count(), 2);
-        // 必填的正好是两个端口（Error::raw 的两条消息只点名这两个）
-        let required: Vec<&str> = CLI_ARG_TABLE.iter().filter(|a| a.required).map(|a| a.id).collect();
-        assert_eq!(required, vec!["broadcast_port", "logger_port"]);
-        // 长度（= .rodata 里紧邻槽之间的差，全部由反汇编的 (ptr,len) 实参读出）
-        let lens: Vec<(usize, usize, usize, usize)> = CLI_ARG_TABLE
-            .iter()
-            .map(|a| (a.id.len(), a.value_name.len(), a.help.len(), a.long.len()))
-            .collect();
-        assert_eq!(
-            lens,
-            vec![
-                (14, 14, 149, 14),
-                (14, 14, 43, 14),
-                (11, 11, 30, 11),
-                (11, 11, 95, 11),
-                (20, 20, 152, 20),
-            ]
-        );
-        // value_name 必须就是 id 的大写
-        for a in CLI_ARG_TABLE {
-            assert_eq!(a.value_name, a.id.to_uppercase());
-        }
-        assert_eq!(CLI_COMMAND_NAME, "Graphwar II");
-        assert_eq!(CLI_COMMAND_NAME.len(), 11);
-        assert_eq!(CLI_VERSION, "0.1.0");
-        assert_eq!(CLI_VERSION.len(), 5);
-    }
-}
+#[cfg(all(test, not(feature = "player-build")))]
+#[path = "../re/scaffold/unit_tests/graphwar_root_node__user_args_tests.rs"]
+mod user_args_tests;

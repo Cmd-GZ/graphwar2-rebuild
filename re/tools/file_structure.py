@@ -60,6 +60,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(ROOT)
 sys.path.insert(0, HERE)
 
 import loc_xrefs as LX                                   # noqa: E402
@@ -67,10 +68,15 @@ import loc_xrefs as LX                                   # noqa: E402
 TSV_PATH = os.path.join(ROOT, "fixtures", "file_structure.tsv")
 GAPS_PATH = os.path.join(ROOT, "fixtures", "file_structure_gaps.tsv")
 PLAN_PATH = os.path.join(ROOT, "fixtures", "file_structure_plan.txt")
+ADDR_PINS = os.path.join(ROOT, "fixtures", "addr_pins.tsv")
 MATRIX = os.path.join(ROOT, "docs", "coverage-matrix.tsv")
 V2 = os.path.join(ROOT, "fixtures", "name_to_addr_v2.tsv")
 HYB = os.path.join(ROOT, "fixtures", "hybrid_names.tsv")
-OURS_SO = os.path.join(ROOT, ".cargo-target", "debug", "libgw2_rebuild.so")
+OURS_SO = os.path.join(
+    os.environ.get("CARGO_TARGET_DIR", os.path.join(REPO_ROOT, ".reference", "cargo-home", "target")),
+    "debug",
+    "libgw2_rebuild.so",
+)
 
 TOOL_VERSION = "1"
 
@@ -242,8 +248,8 @@ def load_ours_fns():
     by_qual = collections.defaultdict(list)
     by_method = collections.defaultdict(list)
     files = {}
-    for path in sorted(glob.glob(os.path.join(ROOT, "src", "**", "*.rs"), recursive=True)):
-        rel = os.path.relpath(path, ROOT)
+    for path in sorted(glob.glob(os.path.join(REPO_ROOT, "src", "**", "*.rs"), recursive=True)):
+        rel = os.path.relpath(path, REPO_ROOT)
         fns = parse_rust_fns(path)
         files[rel] = fns
         for line, meth, qual in fns:
@@ -327,10 +333,22 @@ def load_annotations(our_fns_by_file):
        但不能当"顺序"的证据；报告里与 S/W 分开统计。
     """
     out = collections.defaultdict(list)
+    if os.path.exists(ADDR_PINS):
+        for r in read_rows(ADDR_PINS):
+            if len(r) >= 4 and r[0].startswith("0x"):
+                addr = int(r[0], 16)
+                rel, ity, fnm = r[1], r[2], r[3]
+                fns = our_fns_by_file.get(rel, [])
+                want_q = f"{ity}::{fnm}" if ity != "-" else fnm
+                cands = [(l, q) for (l, me, q) in fns if q == want_q or (ity == "-" and me == fnm)]
+                if not cands:
+                    cands = [(l, q) for (l, me, q) in fns if me == fnm]
+                if len(cands) == 1:
+                    out[addr].append((rel, cands[0][0], cands[0][1], "A0"))
     for path, fns in our_fns_by_file.items():
         if not path.startswith("src/") or "/" in path[len("src/"):]:
             continue                                    # 只看顶层 src/*.rs
-        lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+        lines = open(os.path.join(REPO_ROOT, path), encoding="utf-8", errors="replace").read().splitlines()
         for ln in lines:
             if not COMMENT_RE.match(ln):
                 continue

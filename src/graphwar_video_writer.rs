@@ -1,13 +1,4 @@
-//! 回放导出。Linux 2.0.60 的三个入口在 Android 上也有同名函数。
-//!
-//! | 方法 | Linux x86_64 | Android arm64 | 原始行号 |
-//! |---|---|---|---|
-//! | `new` | `0x4f0bb0` | `0x449964` | 61 |
-//! | `add_frame` | `0x4f0e20` | `0x449b74` | 125 |
-//! | `write_video` | `0x4f0610` | `0x4494e4` | 154 |
-//!
-//! 〔观测〕编码器、色彩转换、时间戳和 MP4 的调用链见 `tools/video_writer_oracle.py`。
-//! 〔逐位〕原版 Linux 与本机输出的比较限于合成像素样本。Godot 文件系统交给调用方。
+//! H.264/MP4 replay clip and summary video exporter.
 
 use minimp4::Mp4Muxer;
 use openh264::encoder::Encoder;
@@ -51,8 +42,7 @@ pub enum FrameError {
 }
 
 pub struct GraphwarVideoWriter {
-    // 〔观测〕Linux 0x3b7860 先关闭编码器，再释放 Annex-B 与 YUV。
-    // Rust 按字段声明顺序析构。原版三个字段的物理偏移依次为 +0x40、+0、+0x18。
+    // Field declaration order preserves drop order: close the encoder before freeing stream and YUV buffers.
     encoder: Encoder,
     stream: Vec<u8>,
     yuv: YUVBuffer,
@@ -66,12 +56,12 @@ pub struct GraphwarVideoWriter {
 }
 
 impl GraphwarVideoWriter {
-    /// `0x4f0bb0`。第三个参数来自普通片段和摘要两个按键分支。
+    /// Creates a video writer for full-rate clips (`summary = false`) or turn-summary slides (`summary = true`).
     pub fn new(width: i32, height: i32, summary: bool) -> Result<Self, FrameError> {
         if width <= 0 || height <= 0 {
             return Err(FrameError::Empty);
         }
-        // 对视口以外的错误尺寸提前返回，避免取偶溢出或将负数转换为 usize。
+        // Reject dimensions that overflow when rounded up to even YUV420 sizes.
         let (frame_width, frame_height) = Self::even_dims(width, height);
         if frame_width <= 0 || frame_height <= 0 {
             return Err(FrameError::SizeMismatch);
@@ -107,7 +97,7 @@ impl GraphwarVideoWriter {
         &self.stream
     }
 
-    /// `0x4f10a3..0x4f12e7`。奇数宽度每行右侧补一个全零像素，奇数高度底部补一行。
+    /// Pads odd-sized frames with a zeroed right column and/or bottom row to satisfy YUV420 alignment.
     fn padded<'a>(
         &self,
         format: FrameFormat,
@@ -131,7 +121,8 @@ impl GraphwarVideoWriter {
         Ok(Cow::Owned(padded))
     }
 
-    /// `0x4f0e20`。遇到编码失败该次不写入，也不推进时间戳。摘要仍尝试后面的次数。
+    /// Converts a frame to YUV and encodes it into the Annex-B buffer.
+    /// Failed encode attempts skip writing and leave the timestamp unchanged.
     pub fn add_frame(
         &mut self,
         format: FrameFormat,
@@ -151,7 +142,7 @@ impl GraphwarVideoWriter {
             FrameFormat::Rgb => self.yuv.read_rgb(RgbSliceU8::new(&data, dims)),
             FrameFormat::Rgba => self.yuv.read_rgb(RgbaSliceU8::new(&data, dims)),
         }
-        // `0x4f0f76` 分派。30 次 encode_at 与封装器的 60 fps 是两套独立参数。
+        // Summary mode encodes each captured frame 30 times while muxing at 60 FPS.
         for _ in 0..if self.summary { 30 } else { 1 } {
             if let Ok(bits) = self.encoder.encode_at(&self.yuv, self.timestamp) {
                 bits.write_vec(&mut self.stream);
@@ -161,8 +152,7 @@ impl GraphwarVideoWriter {
         Ok(())
     }
 
-    /// `0x4f0610`。全部封装完成后才打开文件，交给 Godot 一次写入。
-    /// 空码流也会走到 `MP4E_close` 和 `FileAccess::open`。
+    /// Muxes the accumulated H.264 stream into an in-memory MP4 container and flushes it via `store`.
     pub fn write_video(
         &self,
         path: &str,
@@ -170,7 +160,7 @@ impl GraphwarVideoWriter {
     ) -> Result<(), String> {
         let mut cursor = Cursor::new(Vec::new());
         {
-            // init_video 把 muxer 的地址交给回调。到 close 前保持原位。
+            // Keep `muxer` pinned in place until `close` finishes writing container headers.
             let mut muxer = Mp4Muxer::new(&mut cursor);
             muxer.init_video(self.frame_width, self.frame_height, false, TRACK_NAME);
             muxer.write_video_with_fps(&self.stream, FPS);
@@ -180,41 +170,6 @@ impl GraphwarVideoWriter {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use openh264::formats::YUVSource;
-
-    #[test]
-    fn duration_padding_and_yuv_match_linux_before_encoding() {
-        for line in include_str!("../re/fixtures/video_writer_truth.jsonl").lines() {
-            let row: serde_json::Value = serde_json::from_str(line).unwrap();
-            let w = row["width"].as_u64().unwrap() as usize;
-            let h = row["height"].as_u64().unwrap() as usize;
-            let mut writer =
-                GraphwarVideoWriter::new(w as i32, h as i32, row["summary"].as_bool().unwrap())
-                    .unwrap();
-            assert_eq!(writer.duration.as_nanos() as u64, row["duration_ns"]);
-            for (i, fmt) in row["formats"].as_array().unwrap().iter().enumerate() {
-                let Some(format) = FrameFormat::from_godot(fmt.as_i64().unwrap() as i32) else {
-                    assert!(row["encode_at"].as_array().unwrap().is_empty());
-                    continue;
-                };
-                let pixels: Vec<_> = (0..w * h * format.bytes_per_pixel())
-                    .map(|n| (n * 37 + 11 + i * 17) as u8)
-                    .collect();
-                let padded = writer.padded(format, &pixels).unwrap();
-                let mut crc = flate2::Crc::new();
-                crc.update(&padded);
-                assert_eq!(padded.len(), row["padded"][i][2]);
-                assert_eq!(crc.sum(), row["padded"][i][3]);
-                writer.add_frame(format, w, h, &pixels).unwrap();
-                let mut yuv = flate2::Crc::new();
-                yuv.update(writer.yuv.y());
-                yuv.update(writer.yuv.u());
-                yuv.update(writer.yuv.v());
-                assert_eq!(yuv.sum(), row["yuv"][i][1]);
-            }
-        }
-    }
-}
+#[cfg(all(test, not(feature = "player-build")))]
+#[path = "../re/scaffold/unit_tests/graphwar_video_writer.rs"]
+mod tests;

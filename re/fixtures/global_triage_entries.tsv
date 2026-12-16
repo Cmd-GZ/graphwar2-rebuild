@@ -52,6 +52,7 @@ linux	end	android	module	owner	method	hard	probe
 0x458030	0x4581c9	0x489b98	graphwar_server_broker_handler	GraphwarServerBrokerHandler	get_game_info	—	tools/room_lookup_oracle.py
 0x4585e0	0x4586cb	0x489d64	graphwar_server_broker_handler	GraphwarServerBrokerHandler	new	—	tools/broker_lifetime_oracle.py
 0x4587f0	0x4588c1	0x489fa8	graphwar_server_broker_handler	GraphwarServerBrokerHandler	start	—	tools/broker_lifetime_oracle.py
+0x462b50	0x462c07	0x499fe4	graphwar_turn_manager	GraphwarTurnManager	is_on_turn	—	tools/turn_manager_oracle.py
 0x465070	0x46545e	0x49c660	graphwar_color_manager	GraphwarColorManager	init_team_colors	—	tools/color_selection.py
 0x47a300	0x47a512	0x4afef0	graphwar_computer_player_manager	GraphwarComputerPlayerManager	computer_function_thread	—	tools/worker_delivery_oracle.py
 0x47fd60	0x47ffa9	0x3c0da0	function_token	FunctionToken	new	—	tools/math_function_oracle.py
@@ -61,15 +62,18 @@ linux	end	android	module	owner	method	hard	probe
 0x4993c0	0x499736	0x3911b4	function_drawer	FunctionDrawer	draw	—	tools/function_drawer_oracle.py
 0x4a51c0	0x4a5384	0x3fc6d4	graphwar_level_manager	GraphwarLevelManager	get_level_data	—	tools/level_manager_oracle.py
 0x4ad380	0x4af54a	0x404760	graphwar_level_manager	GraphwarLevelManager	new	—	tools/level_manager_oracle.py
+0x4b3ff0	0x4b4126	0x4ba8e4	entity_drawer	EntityDrawer	init	—	tools/resource_oracle.py
 0x4b8bd0	0x4b8fd1	0x4becec	backtracer	Backtracer	install_panic_log_hook	—	tools/panic_hook_oracle.py
 0x4b9810	0x4b9a6f	0x4bf690	entity_drawer	EntityDrawer	update_name_label	—	tools/entity_layout_oracle.py
 0x4b9a70	0x4b9e63	0x4bf880	entity_drawer	EntityDrawer	draw_offset_triangle	—	tools/entity_ring_oracle.py
+0x4bddb0	0x4bdecb	0x4c3308	graphwar_plane	GraphwarPlane	on_resized	—	tools/plane_state_oracle.py
 0x4bded0	0x4be270	0x4c3408	graphwar_plane	GraphwarPlane	clear_state	—	tools/plane_state_oracle.py
 0x4be270	0x4be3d1	0x4c378c	graphwar_plane	GraphwarPlane	update_entities	—	tools/plane_state_oracle.py
 0x4bed70	0x4bef17	0x4c4144	graphwar_audio_control	EffectAudioData	new	—	tools/audio_control_oracle.py
 0x4bf000	0x4bf086	0x4c439c	graphwar_audio_control	GraphwarAudioControl	set_hidden_muted	—	tools/audio_control_oracle.py
 0x4bf340	0x4bf3fc	0x4c46f4	graphwar_audio_control	GraphwarAudioControl	soldier_info_event	—	tools/audio_control_oracle.py
 0x4bf480	0x4bf541	0x4c488c	graphwar_audio_control	GraphwarAudioControl	entity_removed_event	—	tools/audio_control_oracle.py
+0x4c4ba0	0x4c4c1d	0x4c91e4	graphwar_setup_control	GraphwarSetupControl	on_visibility_change	—	tools/setup_chat_oracle.py
 0x4c5e10	0x4c5e58	0x4ca2f4	graphwar_setup_control	GraphwarSetupControl	enable_play_chat_button	—	tools/setup_chat_oracle.py
 0x4c5e60	0x4c5f92	0x4ca340	graphwar_crash_reporter	GraphwarCrashReporter	clear_report	—	tools/crash_report_oracle.py
 0x4c5fa0	0x4c6515	0x4ca444	graphwar_crash_reporter	GraphwarCrashReporter	send_pending_report	—	tools/crash_report_oracle.py
@@ -82,6 +86,7 @@ linux	end	android	module	owner	method	hard	probe
 0x4e3e00	0x4e3f18	0x43eb08	graphwar_button	GraphwarButton	init	—	tools/graphwar_button_oracle.py
 0x4e3f20	0x4e429d	0x43ec20	graphwar_button	GraphwarButton	ready	—	tools/graphwar_button_oracle.py
 0x4e42a0	0x4e4400	0x43ef84	graphwar_button	GraphwarButton	process	—	tools/graphwar_button_oracle.py
+0x4ea690	0x4eb2bd	0x44486c	effect_drawer	EffectData	new	—	tests/effect_drawer.rs
 0x4eb450	0x4eb82b	0x444d2c	effect_drawer	EffectDrawer	step_effect	—	tools/effect_drawer_oracle.py
 0x4eb830	0x4eb920	0x44510c	math_function	MathFunction	remove_offset	0x4eb86a	tools/function_token_oracle.py
 0x4eb920	0x4eb9cb	0x44520c	math_function	MathFunction	evaluate_token	0x4eb94b	tools/function_token_oracle.py

@@ -888,7 +888,7 @@ def observed_entries(ctx, starts, cov):
     for row in read_tsv(DENOM_TSV):
         android[row["android_addr"]].append(row)
     entries = read_tsv(ENTRIES, False)
-    if len(entries) != 123 or len({r["android"] for r in entries}) != len(entries):
+    if len(entries) != 128 or len({r["android"] for r in entries}) != len(entries):
         raise ValueError("直接调用输入表缺项或重复，新增入口须同步登记执行证据")
     drawers = fc.drawer_callbacks()
     out, files = {}, {}
@@ -1072,6 +1072,17 @@ def observed_entries(ctx, starts, cov):
     out.update(classdb_entries(ctx, starts, cov, out))
     out.update(rng_entries(ctx, starts, cov, out))
     out.update(diagnostic_entries(ctx, starts, cov, out))
+    broker_url = 0x4581d0
+    if (broker_url not in starts or broker_url in cov or broker_url in out
+            or ctx.fde_extent(broker_url) != (0x4581d0, 0x4585d8)
+            or set(calls.get(broker_url, ())) != {0x437cff}):
+        raise ValueError("0x4581d0 目录地址解析入口或调用点不符")
+    out[broker_url] = dict(
+        cls=CLS_IMPL, sub="entry:no-loc", layer="L6-entry",
+        module="src/graphwar_server_broker_handler.rs",
+        name="graphwar_server_broker_handler.rs::GraphwarServerBrokerHandler::resolve_broker_address",
+        attributed="entry",
+        evid="观测 FDE 0x4581d0..0x4585d8，唯一调用点 0x437cff（start 线程闭包 0x437ce0，Android 0x48e130 内联），执行见 tools/broker_address_oracle.py")
     for pc, (sub, name, note) in startup_sites.entries(ctx).items():
         if pc not in starts or pc in cov or pc in out:
             raise ValueError(f'{pc:#x}: startup entry collision')

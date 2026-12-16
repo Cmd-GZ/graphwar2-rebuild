@@ -1,178 +1,43 @@
-//! 外观索引：`GraphwarGraphicsManager`（皮肤 / 脸 / 帽子三张表 + 三条广播）。
-//!
-//! 三张表都用实体 ID 查外观名。资源由 [`GraphwarTextureLoader`](crate::graphwar_texture_loader::GraphwarTextureLoader) 按名索引。
-//!
-//! 证据分级沿用仓库约定：**逐位验证** / **观测** / **推断** / **未知**。
-//! 地址一律 **vaddr**（Ghidra = vaddr + `0x100000`）；arm64 侧来自未 strip 的
-//! 2.0.60 `libgraphwarrust.so` 的 `.symtab`。
-//!
-//! 〔观测〕`tools/appearance_sync.py` 在 Linux、Android 和八份 Mac 原版映像对照 UTF-8 内容、指针和容量。
-//! 先借用事件队列并克隆字符串，再把输入分配移入表。替换和移除时旧值释放由
-//! Mac 分配器调用核对。空串只比较长度和容量，事件副本没有要分配的数据。
-//!
-//! ## 1. Linux 和 Android 方法与订阅
-//!
-//! | 函数 | x86 vaddr | arm64 vaddr / 字节 | 源码行 | 职责 | 等级 |
-//! |---|---|---|---|---|---|
-//! | `new` | `0x469390` | `0x49e394` / 396 | 38 | 订阅 `new_connection_event` + `entity_removed_event` | 逐位 |
-//! | `set_skin_graphics` | `0x468c70` | `0x49dd00` / 276 | 60 | 写皮肤表 + 发 `SkinGraphicsInfo`(51) | 逐位 |
-//! | `set_face_graphics` | `0x468b60` | `0x49dbec` / 276 | 69 | 写脸表 + 发 `FaceGraphicsInfo`(53) | 逐位 |
-//! | `set_hat_graphics` | `0x468a50` | `0x49dad8` / 276 | 78 | 写帽子表 + 发 `HatGraphicsInfo`(55) | 逐位 |
-//! | `send_all_info_events` | `0x468d80` | `0x49de14` / 1036 | 88 | 遍历三张表逐条重播 | 逐位 |
-//! | `handle_entity_removed_event` | `0x469220` | `0x49e220` / 280 | 108 | 从三张表删 | 逐位 |
-//! | `subscribe_to_events_event_handler` | 内联进 `new` | 2 个闭包 `0x49e338` / `0x49e368` | — | 订阅胶合层 | 逐位 |
-//!
-//! 6 个方法名 + 6 个 `panic::Location` 锚（`fixtures/name_to_addr.tsv` 的
-//! `graphwar_graphics_manager` 行，`:38/:60/:69/:78/:88/:108`）双向唯一，
-//! 所以这张表的名字与地址**都不是猜的**。
-//!
-//! 〔观测〕Windows 另有 `get_skin_graphics`、`get_face_graphics`、`get_hat_graphics`。
-//! `tools/appearance_queries.py` 用原版 setter 写入后，逐次比对查询结果指针和桶内值地址。
-//!
-//! ## 2. 数据形状（逐位）
-//!
-//! 三个 setter 的骨架完全同形（每个 276 B），差别只有三处常量：
-//!
-//! ```text
-//! set_X_graphics(self, entity_id: u32, name: String)
-//!   st = self[8]                       ; 事件通道（+0x10 borrow 标志、+0x18 emit 入口）
-//!   if st[0x10] != 0 → panic           ; "src/graphwar_graphics_manager.rs"
-//!   event = { tag: 0x8000…|TAG          ; TAG = 0x33 / 0x35 / 0x37
-//!             String(cap,ptr,len) @+8,  ; name.clone()
-//!             u32 entity_id       @+0x20 }
-//!   emit(st + 0x18, &event)
-//!   map.insert(entity_id, name)        ; map = self + 0x18 / 0x48 / 0x78
-//! ```
-//!
-//! | 表 | 起始偏移 | 事件 | 判别值 | 名字长度 |
-//! |---|---|---|---|---|
-//! | 皮肤 | `+0x18` | `skin_graphics_info_event` | **51** = `0x33` | 22 |
-//! | 脸 | `+0x48` | `face_graphics_info_event` | **53** = `0x35` | 22 |
-//! | 帽子 | `+0x78` | `hat_graphics_info_event` | **55** = `0x37` | 21 |
-//!
-//! 三张表**间距 0x30**，每张是 `HashMap { ctrl@+0, bucket_mask@+8, growth_left@+0x10,
-//! items@+0x18, RandomState@+0x20 }`（`handle_entity_removed_event` 里
-//! `hash(self+0x38/+0x68/+0x98)` = 表基 + 0x20，正好是各自的 hasher）。
-//! 键是 `u32`（**实体 id**），值是 `String`（24 字节，cap 在前）。
-//!
-//! ⚠️ **2026-11-08（任务 42）就地更正**：本节此前写"键是 `player_id`"。线格式里这三个事件的
-//! 字段名是 **`entity_id`**（`{"SkinGraphicsInfo":{"entity_id":229,"graphics_str":"yellow"}}`，
-//! `src/_scaffold/protocol.rs`，**逐位**），而 `EntityDrawer::get_entity_*_sprite` 用的也是
-//! 同一个键（`docs/16-client.md` §46.3）。⇒ 键空间是**实体 id**，不是玩家 id。
-//! 形状（`u32` 键 + 24 B `String` 值 + 表间距 `0x30`）是 `逐位`，语义这一条改成**观测**。
-//!
-//! `send_all_info_events` 用基数 **`0x8000…0033` 再加 `k`**（`k = 0/2/4`）造三个判别值，
-//! 因此三个循环分别播 51 / 53 / 55：先皮肤（表 `+0x18`，直接用基数）、
-//! 再脸（`+0x48`，`add x19, x9, #2`）、再帽子（`+0x78`，`orr x27, x9, #4`）。
-//! 注意 `0x33 | 2 == 0x33`，所以"脸"那一支**只能**是加法——编译器在两条支上
-//! 混用了 `add` 与 `orr`，这也正好证明基数确实是 `0x33` 而不是别的。
-//!
-//! ### 2.1 第三处重播的 tag = **55**（2026-11-09，任务 77 在 x86 上逐位复核）
-//!
-//! 上一轮留下的问题是"第三处是 `mov rax,[rsp+0x10]` 间接载入，只读到字面量 51/53"。
-//! x86 `send_all_info_events`（`0x468d80`）里三处是**同一个套路**，第三个的真值在
-//! `0x469035` 就写死了：
-//!
-//! ```text
-//! 皮肤 0x468e93 movabs rax, 0x8000000000000033          → 0x468eac add_event    (= 51)
-//! 脸   0x468ef8 movabs rcx, 0x8000000000000033
-//!      0x468f02 add   rcx, 2                            → 存 [rsp+0x10]        (= 53)
-//! 帽   0x469035 movabs rdx, 0x8000000000000033
-//!      0x46903f or    rdx, 4                            → 存 [rsp+0x10]        (= 55)
-//! 公共尾 0x46910e mov rax,[rsp+0x10] ; 0x469113 mov [rsp+0x30], rax
-//!        0x46911d lea rsi,[rsp+0x30] ; 0x469122 call [0x9bac80]
-//! ```
-//!
-//! ⇒ 第三处**就是 55（帽子）**，而且"间接载入"的谜底是：三支共用同一段提交代码，
-//! tag 从栈槽 `rsp+0x10` 取，所以字面量扫描只看到基址。
-//! 
-//! ### 2.2 168 B = **0x18 头** + 三张 0x30 的表（任务 77 结案；旧说法已改正）
-//!
-//! 上一轮（`docs/161` §2 第 16 行 / §3.5）写的是「`0xa8` 之后还有 `0x30` 字节没解」。
-//! **这句是错的**：`0xa8 = 168` 正好是 `size_of`，三张表从 `+0x18` 起、每张 `0x30`，
-//! 到 `+0xa8` 就结束了，**表后面没有字节**。没解的是**表前面**那 `0x18` 的头三个字。
-//! 建盒函数 `0x522710`（唯一调用点 `0x4693a2`）逐条写下来就是它们：
-//!
-//! ```text
-//! 0x522731 mov edi,0xc0 / call __rust_alloc        ; 0xc0 = 16 + 8 + 168
-//! 0x5227ca mov [rbx+0x10], 0                       ; RefCell 借用字 = 未借
-//! 0x5227d2 mov [rbx+0x18], rbx                     ; M+0x00 = 盒基 = 弱自句柄
-//! 0x5227d6 mov [rbx+0x20], r14                     ; M+0x08 = 事件通道 Rc（调用点 0x517d60 inc [r14] 强计数）
-//! 0x5227da mov [rbx+0x28], r15                     ; M+0x10 = 容器弱引用（调用点 0x517d6a inc [r15+8] 弱计数）
-//! 0x522796/0x5227a1 → [rbx+0x30..0x50]             ; 皮肤表（ctrl/mask/growth/items 32 B）
-//! 0x5227ac mov [rbx+0x50], rax ; 0x5227b0 mov [rbx+0x58], rdx   ; 皮肤表 RandomState（M+0x38/+0x40）
-//! 0x5227b4/0x5227b8 → [rbx+0x60..0x80]             ; 脸表
-//! 0x5227bc mov [rbx+0x80], rcx ; 0x5227c3 mov [rbx+0x88], rdx   ; 脸表 RandomState（M+0x68/+0x70）
-//! 0x5227de/…      → [rbx+0x90..0xb0]               ; 帽子表
-//!                                                  ; 帽子表 RandomState 在 M+0x98/+0xa0 = 盒+0xb0/+0xb8
-//! ```
-//!
-//! 三个头的**语义**与 `graphwar_color_manager` §6 完全同款（弱自句柄 / 事件通道 /
-//! 容器弱引用），这也是 22 个 manager 的公共头形状。
-//!
-//! ## 2.3 事件流接线（任务 77 逐条复核，x86；`wired` 的第二件）
-//!
-//! ```text
-//! new 0x469390
-//!   0x4693fc lea rsi,[0x1c18ad] 'new_connection_event' + 0x46940a mov edx,0x14
-//!   0x469403 lea r8,<0x958330>  +0x20 = 0x469350 → lea rsi,[0x468d80] send_all_info_events
-//!   0x469415 call [0x9bac88] → 0x3d38f0    == subscribe_to_event
-//!   0x46944d lea rsi,[0x1c18c1] 'entity_removed_event' + 0x46945b mov edx,0x14
-//!   0x469454 lea r8,<0x958358>  +0x20 = 0x469370 → lea rsi,[0x469220] handle_entity_removed_event
-//!   0x469466 call [0x9bac88] → 0x3d38f0
-//!
-//! 发（六处 = 三个 setter + 三处整表重播）
-//!   set_skin_graphics 0x468c70: 0x468cde call [0x9bac80]（51）
-//!   set_face_graphics 0x468b60: 0x468bce call [0x9bac80]（53）
-//!   set_hat_graphics  0x468a50: 0x468abe call [0x9bac80]（55）
-//!   send_all_info_events 0x468d80: 0x468eac（51）/ 0x468fe6（53）/ 0x469122（55）
-//! ```
-//!
-//! ## 3. 外观名的使用（观测）
-//!
-//! `EntityDrawer::get_entity_{skin,face,hat}_sprite` 分别在 Android 0x4c1270、
-//! 0x4c0d9c、0x4bfdb8 调用贴图加载器。加载器保存以外观名为键的另一组表，
-//! 构造、字段和资源查找见 `graphwar_texture_loader` 及 `docs/16-client.md` §28。
-//!
-//! ## 4. 外观数据从哪来（观测）
-//!
-//! 三个 setter 的调用点（arm64 全量扫描）：
-//!
-//! | 调用点 | 所在函数 |
-//! |---|---|
-//! | `0x3e4df4` `0x3e4e84` `0x3e5060` `0x3e50f0` `0x3e5294` `0x3e5324` | `GraphwarRemoteEventHandler::handle_client_remote_event`（`0x3e3ad0`） |
-//! | `0x3e6f34` `0x3e794c` `0x3e7f18` | `GraphwarRemoteEventHandler::handle_server_remote_event`（`0x3e6df0`） |
-//! | `0x4a5868`（skin） | `GraphwarGameStateManager::add_target`（`0x4a5704`） |
-//! | `0x4aaf24` `0x4ab050`（face/hat） | `GraphwarGameStateManager::add_soldier_to_player`（`0x4aaab4`） |
-//!
-//! 远端事件与创建靶子、士兵的本地路径都可写表。setter 先向
-//! `self+8` 的共享事件队列提交副本，再将输入移入对应表。
-//! 事件队列的构造与共享关系见 `tools/manager_constructor_oracle.py`。
+//! Entity cosmetic appearance manager (`GraphwarGraphicsManager`).
+//! Maps entity IDs to skin, face, and hat asset names, broadcasts graphics info events, and removes entries on entity deletion.
 
-/// `skin_graphics_info_event` 的判别值。
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_handler::GraphwarEventHandler;
+use crate::graphwar_event_queue::GraphwarEventQueue;
+use crate::graphwar_module_container::GraphwarModuleContainer;
+use crate::weak_caller::WeakCaller;
+
+#[cfg(not(feature = "player-build"))]
+#[doc(hidden)]
+pub use crate::_scaffold::re_meta::graphwar_graphics_manager::*;
+
+/// Event discriminant for `skin_graphics_info_event`.
 pub const EVENT_SKIN_GRAPHICS_INFO: u16 = 51;
-/// `face_graphics_info_event` 的判别值。
+/// Event discriminant for `face_graphics_info_event`.
 pub const EVENT_FACE_GRAPHICS_INFO: u16 = 53;
-/// `hat_graphics_info_event` 的判别值。
+/// Event discriminant for `hat_graphics_info_event`.
 pub const EVENT_HAT_GRAPHICS_INFO: u16 = 55;
-/// `new_connection_event` 的判别值（订阅 1）。
+/// Event discriminant for `new_connection_event`.
 pub const EVENT_NEW_CONNECTION: u16 = 5;
-/// `entity_removed_event` 的判别值（订阅 2）。
+/// Event discriminant for `entity_removed_event`.
 pub const EVENT_ENTITY_REMOVED: u16 = 14;
 
-/// 三类外观。
+/// Cosmetic layer category managed by [`GraphwarGraphicsManager`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GraphicsKind {
-    /// 皮肤（`SkinGraphicsInfo` = 51）。
+    /// Entity skin sprite (`SkinGraphicsInfo`).
     Skin,
-    /// 脸（`FaceGraphicsInfo` = 53）。
+    /// Entity face sprite (`FaceGraphicsInfo`).
     Face,
-    /// 帽子（`HatGraphicsInfo` = 55）。
+    /// Entity hat sprite (`HatGraphicsInfo`).
     Hat,
 }
 
 impl GraphicsKind {
-    /// 事件判别值。
+    /// Returns the wire event tag for this cosmetic category.
     pub const fn tag(self) -> u16 {
         match self {
             GraphicsKind::Skin => EVENT_SKIN_GRAPHICS_INFO,
@@ -181,7 +46,7 @@ impl GraphicsKind {
         }
     }
 
-    /// 事件名（snake_case，`.rodata` 里被比较的键）。
+    /// Returns the snake_case event subscription name.
     pub const fn event_name(self) -> &'static str {
         match self {
             GraphicsKind::Skin => "skin_graphics_info_event",
@@ -190,7 +55,7 @@ impl GraphicsKind {
         }
     }
 
-    /// 这一条事件在 `src/events.rs` 里的变体（判别值见 [`Event::wire_tag`]）。
+    /// Returns the corresponding [`crate::events::Event`] variant.
     pub const fn event(self) -> crate::events::Event {
         match self {
             GraphicsKind::Skin => crate::events::Event::SkinGraphicsInfo,
@@ -199,7 +64,7 @@ impl GraphicsKind {
         }
     }
 
-    /// 对应的表在 `self` 里的字节偏移。
+    /// Returns the byte offset of this category's `HashMap` inside [`GraphwarGraphicsManager`].
     pub const fn map_offset(self) -> usize {
         match self {
             GraphicsKind::Skin => 0x18,
@@ -208,17 +73,13 @@ impl GraphicsKind {
         }
     }
 
-    /// `entity_id` 字段在事件载荷里的偏移（payload `+0x20`，事件结构从 `+0` 的 tag 算起）。
+    /// Byte offset of `entity_id` inside the in-memory event representation.
     pub const ID_OFFSET: usize = 0x20;
 
-    /// 三种外观，按 `send_all_info_events` 的播放顺序（皮肤 → 脸 → 帽子）。
+    /// All three cosmetic categories in `send_all_info_events` replay order (`Skin`, `Face`, `Hat`).
     pub const ALL: [GraphicsKind; 3] = [GraphicsKind::Skin, GraphicsKind::Face, GraphicsKind::Hat];
 
-    /// `send_all_info_events` 造判别值的方式：基数 `0x8000…0033` 再加 `0/2/4`。
-    ///
-    /// 三处编码各不相同但等价：皮肤直接用基数，脸是 `add x19, x9, #2`，
-    /// 帽子是 `orr x27, x9, #4`（`0x33 | 4 == 0x33 + 4`，而 `0x33 | 2 == 0x33`，
-    /// 所以脸**必须**是加法——这一条是从 `add` 与 `orr` 的混用反推出来的）。
+    /// Returns the niche-encoded 64-bit discriminant word for this event variant.
     pub const fn tag_bits(self) -> u64 {
         0x8000_0000_0000_0033u64
             + match self {
@@ -229,35 +90,15 @@ impl GraphicsKind {
     }
 }
 
-/// 弱自句柄在 `self` 里的偏移（值 = 盒基）。
-pub const SELF_WEAK_OFFSET: usize = 0x00;
-/// 事件通道 `Rc<RefCell<GraphwarEventQueue>>` 在 `self` 里的偏移。
-pub const EVENT_QUEUE_OFFSET: usize = 0x08;
-/// 容器弱引用在 `self` 里的偏移（模块文档 §2.2）。
-pub const CONTAINER_WEAK_OFFSET: usize = 0x10;
-/// 三个字的头 —— 三张表从第一张的 0x18 起。
-pub const HEADER_SIZE: usize = 0x18;
-/// 一张外观表的步长（字节）：三张表首尾相接。
-pub const MAP_STRIDE: usize = 0x30;
-/// `HashMap` 里 `items` 字段相对表基的偏移。
-pub const MAP_ITEMS_OFFSET: usize = 0x18;
-/// `HashMap` 里 hasher（`RandomState`）相对表基的偏移。
-pub const MAP_HASHER_OFFSET: usize = 0x20;
-/// 事件载荷里名字字段的偏移（24 字节 `{cap,ptr,len}`）。
-pub const NAME_OFFSET: usize = 0x08;
-
-/// 一条订阅。
+/// Event subscription descriptor registered during [`GraphwarGraphicsManager::new`].
 #[derive(Debug, Clone, Copy)]
 pub struct Subscription {
-    /// 事件名。
     pub name: &'static str,
-    /// 判别值。
     pub tag: u16,
-    /// 处理方法名。
     pub handler: &'static str,
 }
 
-/// `GraphwarGraphicsManager::new` 的两条订阅（逐位，顺序即代码顺序）。
+/// Event subscriptions installed by [`GraphwarGraphicsManager::new`] in registration order.
 pub const SUBSCRIPTIONS: [Subscription; 2] = [
     Subscription {
         name: "new_connection_event",
@@ -271,16 +112,7 @@ pub const SUBSCRIPTIONS: [Subscription; 2] = [
     },
 ];
 
-use std::cell::RefCell;
-use std::rc::{Rc, Weak};
-
-use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event::{self as ge, GraphwarEvent};
-use crate::graphwar_event_queue::GraphwarEventQueue;
-use crate::graphwar_module_container::GraphwarModuleContainer;
-use crate::weak_caller::WeakCaller;
-
-/// 〔观测〕Linux `0x469390`。头部三个指针和数据表共 168 B。
+/// Stores per-entity skin, face, and hat names and synchronizes them via the shared event queue.
 #[repr(C)]
 #[derive(Debug, Clone, Default)]
 pub struct GraphwarGraphicsManager {
@@ -319,16 +151,22 @@ impl GraphwarGraphicsManager {
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         let replay = self.self_weak.clone();
-        handler.subscribe_to_event(SUBSCRIPTIONS[0].name, Box::new(move |_| {
-            WeakCaller::call_0(replay.clone(), Self::send_all_info_events);
-        }));
+        handler.subscribe_to_event(
+            SUBSCRIPTIONS[0].name,
+            Box::new(move |_| {
+                WeakCaller::call_0(replay.clone(), Self::send_all_info_events);
+            }),
+        );
         let removed = self.self_weak.clone();
-        handler.subscribe_to_event(SUBSCRIPTIONS[1].name, Box::new(move |event| {
-            WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
-        }));
+        handler.subscribe_to_event(
+            SUBSCRIPTIONS[1].name,
+            Box::new(move |event| {
+                WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
+            }),
+        );
     }
 
-    /// 仅供独立测试取走私有队列。
+    /// Drains queued event tags from a standalone test instance's private event queue.
     pub fn take_outbox(&mut self) -> Vec<crate::events::Event> {
         self.local_outbox().drain_tags()
     }
@@ -338,7 +176,7 @@ impl GraphwarGraphicsManager {
         self.event_queue.borrow_mut()
     }
 
-    /// 队列长度。
+    /// Returns the number of events currently queued in the shared event queue.
     pub fn outbox_len(&self) -> usize {
         self.event_queue.borrow().len()
     }
@@ -371,7 +209,7 @@ impl GraphwarGraphicsManager {
         }
     }
 
-    /// 某个 kind 的表。
+    /// Returns a shared reference to the table for `kind`.
     pub fn table(&self, kind: GraphicsKind) -> &std::collections::HashMap<u32, String> {
         match kind {
             GraphicsKind::Skin => &self.skins,
@@ -380,7 +218,7 @@ impl GraphwarGraphicsManager {
         }
     }
 
-    /// Linux 0x468c70 / 0x468b60 / 0x468a50。排队的是副本，表接收输入的分配。
+    /// Queues a cloned graphics info event first, then moves `name` into the corresponding table.
     #[inline]
     pub(crate) fn set_graphics(&mut self, kind: GraphicsKind, entity_id: u32, name: String) {
         self.emit(kind, entity_id, &name);
@@ -399,7 +237,7 @@ impl GraphwarGraphicsManager {
         self.set_graphics(GraphicsKind::Hat, entity_id, name);
     }
 
-    /// 0x468d80。皮肤、脸、帽子各走一次原表桶序，只向队列写 51、53、55。
+    /// Replays all skin, face, and hat entries to the event queue in category order.
     pub fn send_all_info_events(&mut self) {
         for kind in GraphicsKind::ALL {
             for (&id, name) in self.table(kind) {
@@ -408,7 +246,7 @@ impl GraphwarGraphicsManager {
         }
     }
 
-    /// 0x469220。按顺序删三张表，某一张缺项也继续。标签不符在 0x469347 显式 panic。
+    /// Removes `entity_id` from all three tables on `EntityRemoved`, panicking on unexpected event variants.
     pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
         let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
@@ -418,118 +256,22 @@ impl GraphwarGraphicsManager {
         }
     }
 
-    /// Windows 0x1028b0。命中时返回皮肤表桶内的 String 地址。
+    /// Looks up the skin asset name for `entity_id`.
     pub fn get_skin_graphics(&self, entity_id: u32) -> Option<&String> {
         self.skins.get(&entity_id)
     }
 
-    /// Windows 0x1027d0。脸部表从 +0x48 开始。
+    /// Looks up the face asset name for `entity_id`.
     pub fn get_face_graphics(&self, entity_id: u32) -> Option<&String> {
         self.faces.get(&entity_id)
     }
 
-    /// Windows 0x1025e0。空字符串是命中，只有缺项返回 None。
+    /// Looks up the hat asset name for `entity_id` (an empty string is a valid entry).
     pub fn get_hat_graphics(&self, entity_id: u32) -> Option<&String> {
         self.hats.get(&entity_id)
     }
 }
 
-#[cfg(test)]
-mod inline_tests {
-    use super::*;
-
-    #[test]
-    fn maps_are_thirty_bytes_apart() {
-        let offs: Vec<usize> = GraphicsKind::ALL.iter().map(|k| k.map_offset()).collect();
-        assert_eq!(offs, vec![0x18, 0x48, 0x78]);
-        for w in offs.windows(2) {
-            assert_eq!(w[1] - w[0], MAP_STRIDE);
-        }
-    }
-
-    #[test]
-    fn tags_are_0x33_or_two_bits() {
-        assert_eq!(GraphicsKind::Skin.tag(), 0x33);
-        assert_eq!(GraphicsKind::Face.tag(), 0x35);
-        assert_eq!(GraphicsKind::Hat.tag(), 0x37);
-        assert_eq!(GraphicsKind::Hat.tag_bits(), 0x8000_0000_0000_0037);
-        // 三个 setter 各发一条事件（x86 `0x468cde` 那句 `add_event`；tag = 51/53/55）
-        assert_eq!(
-            GraphicsKind::ALL.map(|k| k.event().wire_tag()),
-            [EVENT_SKIN_GRAPHICS_INFO, EVENT_FACE_GRAPHICS_INFO, EVENT_HAT_GRAPHICS_INFO]
-        );
-        assert_eq!([51u16, 53, 55], GraphicsKind::ALL.map(|k| k.event().wire_tag()));
-    }
-
-    /// 三个 setter 写入对应的表与队列。
-    #[test]
-    fn setters_leave_one_event_in_the_outbox() {
-        let mut g = GraphwarGraphicsManager::default();
-        assert_eq!(g.outbox_len(), 0);
-        g.set_skin_graphics(229, "target".to_owned());
-        assert_eq!(g.skins.get(&229).map(String::as_str), Some("target"));
-        g.set_face_graphics(229, "no_face".to_owned());
-        g.set_hat_graphics(229, "no_hat".to_owned());
-        assert_eq!(g.outbox_len(), 3);
-        assert_eq!(
-            g.take_outbox(),
-            vec![
-                crate::events::Event::SkinGraphicsInfo,
-                crate::events::Event::FaceGraphicsInfo,
-                crate::events::Event::HatGraphicsInfo
-            ]
-        );
-        assert_eq!(g.outbox_len(), 0, "取走之后清空");
-        assert_eq!(g.get_skin_graphics(229).map(String::as_str), Some("target"));
-    }
-
-    /// 两个订阅在 `new` 里落码；头部三个字的偏移与 168 B 的切法（模块文档 §2.2）。
-    #[test]
-    fn new_subscribes_and_168_splits_into_header_plus_three_tables() {
-        let mut handler = GraphwarEventHandler::default();
-        let bound =
-            GraphwarGraphicsManager::new(&mut handler, Default::default(), Default::default());
-        assert_eq!(std::rc::Rc::weak_count(&bound), 3);
-        assert_eq!(handler.subscriber_count("new_connection_event"), 1);
-        assert_eq!(handler.subscriber_count("entity_removed_event"), 1);
-        assert_eq!(handler.subscribers().len(), 2);
-        assert_eq!(SUBSCRIPTIONS[0].handler, "send_all_info_events");
-        assert_eq!(SUBSCRIPTIONS[1].handler, "handle_entity_removed_event");
-        // 168 = 0x18 头 + 3 × 0x30 表，**表后面没有字节**（任务 77 改正）
-        assert_eq!(HEADER_SIZE + 3 * MAP_STRIDE, 168);
-        assert_eq!(MAP_STRIDE, 0x30);
-        assert_eq!(
-            (SELF_WEAK_OFFSET, EVENT_QUEUE_OFFSET, CONTAINER_WEAK_OFFSET),
-            (0x00, 0x08, 0x10)
-        );
-    }
-
-    /// 整表重播：三张表逐条发，tag 分别是 51/53/55（第三处 = 55，`0x46903f or rdx,4`）。
-    #[test]
-    fn replay_emits_51_53_55_in_table_order() {
-        let mut g = GraphwarGraphicsManager::default();
-        g.set_skin_graphics(1, "yellow".to_owned());
-        g.set_face_graphics(1, "smile".to_owned());
-        g.set_hat_graphics(1, "cap".to_owned());
-        let _ = g.take_outbox();
-        g.send_all_info_events();
-        assert_eq!(g.outbox_len(), 3);
-        assert_eq!(
-            g.take_outbox(),
-            vec![
-                crate::events::Event::SkinGraphicsInfo,
-                crate::events::Event::FaceGraphicsInfo,
-                crate::events::Event::HatGraphicsInfo
-            ]
-        );
-        // 删一条：三张表各删一次，**一条事件都不发**（0x469220 体内零 add_event）
-        let _ = g.take_outbox();
-        g.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
-            entity_id: 1,
-        }));
-        assert_eq!(g.outbox_len(), 0);
-        assert_eq!(g.get_skin_graphics(1), None);
-        assert_eq!(g.get_face_graphics(1), None);
-        assert_eq!(g.get_hat_graphics(1), None);
-    }
-}
+#[cfg(all(test, not(feature = "player-build")))]
+#[path = "../re/scaffold/unit_tests/graphwar_graphics_manager__inline_tests.rs"]
+mod inline_tests;

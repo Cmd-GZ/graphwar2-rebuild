@@ -1,0 +1,19 @@
+//! Reverse-engineering audit metadata for `graphwar_game_server`.
+
+/// Byte offset of the cached port discriminant in the ARM64 `GraphwarGameServer` layout.
+pub const PORT_FLAG_OFFSET: usize = 0x74;
+/// Byte offset of the cached `u16` port value in the ARM64 `GraphwarGameServer` layout.
+pub const PORT_VALUE_OFFSET: usize = 0x76;
+/// Byte offset of the port receiver channel in the ARM64 `GraphwarGameServer` layout.
+pub const PORT_CHANNEL_OFFSET: usize = 0x20;
+/// `None` niche sentinel written to the port receiver channel word after taking it.
+pub const PORT_CHANNEL_SENTINEL: usize = 3;
+
+/// Linux x86-64 ELF vaddr of `GameServerData::subscribe_to_room_info_updates::{{closure}}`.
+pub const ROOM_INFO_UPDATE_CLOSURE_X86: u64 = 0x44e8f0;
+/// Android ARM64 ELF vaddr of `GameServerData::subscribe_to_room_info_updates::{{closure}}`.
+pub const ROOM_INFO_UPDATE_CLOSURE_ARM64: u64 = 0x4820a8;
+/// Linux x86-64 FDE size in bytes of the room info update closure.
+pub const ROOM_INFO_UPDATE_CLOSURE_X86_SIZE: usize = 0x8f9;
+/// Android ARM64 symbol size in bytes of the room info update closure.
+pub const ROOM_INFO_UPDATE_CLOSURE_ARM64_SIZE: usize = 0x8d4;

@@ -1,114 +1,14 @@
-//! 对全树的 GraphwarButton 订阅普通命令。两个管理器均由 GraphwarRootNode::ready
-//! 装配，0x3a36b5..0x3a3936 是内联的普通管理器，随后在 0x3a3a7d 调用
-//! FunctionButtonManager::new。指针分别写到根节点 +0x16b8 和 +0x16c0。
-//!
-//! 观测：0x3a37be 调用 find_buttons，0x3a38ab 将 vtable 0x951608 放入按钮。
-//! +24 的 FnOnce (0x3b70b0) 在派发后释放捕获的 Rc，+32 的 FnMut (0x3aae60)
-//! 借用后继续保留。两者都转调管理器的回调，根节点安装的是 0x3a5660。
-//! 0x3a56de 把字符串副本写入命令通道。见 tools/function_button_oracle.py。
+//! Scene-tree command button subscription manager.
+//! Collects descendant `GraphwarButton` nodes in pre-order and wires their press callbacks.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// 一个源级函数在两侧的落点。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Func {
-    /// arm64 2.0.60 的源级真名（`None` = 该臂无独立符号，被内联了）。
-    pub name: Option<&'static str>,
-    /// arm64 2.0.60 地址（`None` = arm64 侧也没有独立符号）。
-    pub arm64: Option<u32>,
-    /// arm64 字节数。
-    pub arm64_len: u32,
-    /// x86-64 目标的 ELF 虚地址。
-    pub x86: Option<u32>,
-    /// x86 字节数。
-    pub x86_len: u32,
-    /// 判据。
-    pub how: &'static str,
-}
+#[cfg(not(feature = "player-build"))]
+#[doc(hidden)]
+pub use crate::_scaffold::re_meta::button_manager::*;
 
-/// 本模块的 3 条落点。
-pub const FUNCTIONS: [Func; 3] = [
-    Func {
-        name: Some("find_buttons"),
-        arm64: Some(0x003a_1a6c),
-        arm64_len: 440,
-        x86: Some(0x003a_aca0),
-        x86_len: 448,
-        how: "0x3a37be 直调，递归访问与 GraphwarButton 类型检查经 ELF 复核",
-    },
-    Func {
-        name: Some("new"),
-        arm64: None,
-        arm64_len: 0,
-        x86: None,
-        x86_len: 0,
-        how: "panic::Location 24:12/26:26 均在 GraphwarRootNode::ready 内联段",
-    },
-    Func {
-        name: Some("new::{{closure}}"),
-        arm64: Some(0x003a_1c24),
-        arm64_len: 96,
-        x86: Some(0x003a_ae60),
-        x86_len: 64,
-        how: "0x951608 + 32 = FnMut，+24 = 0x3b70b0 FnOnce",
-    },
-];
-
-/// `src/button_manager.rs` 的全部 `panic::Location`：**3 个**。
-///
-/// 字段：`(line, col, Location 结构体地址, 引用它的函数)`。
-pub const LOCATIONS: [(u32, u32, u32, u32); 3] = [
-    (24, 12, 0x0095_1648, 0x003a_2e10),
-    (26, 26, 0x0095_1630, 0x003a_2e10),
-    (29, 26, 0x0095_1660, 0x003a_ae60),
-];
-
-/// `:29:26` 那个 Location 还出现在第二个函数里（同一个槽）。
-pub const LOCATION_29_SECOND_FUNCTION: u32 = 0x003b_70b0;
-
-/// 包含内联构造段的 GraphwarRootNode::ready。
-pub const NEW_CALLER: u32 = 0x003a_2e10;
-
-/// 同一 ready 中随后调用的函数按钮管理器构造函数。
-pub const FUNCTION_BUTTON_MANAGER_NEW: u32 = 0x003f_0270;
-
-/// `find_buttons` 这一族在两侧的**单态化份数**：2（`ButtonManager` 与 `FunctionButtonManager` 各一份）。
-pub const FIND_BUTTONS_MONOMORPHIZATIONS: usize = 2;
-
-/// 两份 `find_buttons` 的对应地址（arm64）。
-pub const FIND_BUTTONS_PAIRS: [(u32, &str); 2] = [
-    (0x003a_1a6c, "button_manager"),
-    (0x0042_4494, "function_button_manager"),
-];
-
-/// 按模块名取那份 `find_buttons` 的 arm64 地址（两处单态化）。
-pub fn find_buttons_arm64(module: &str) -> Option<u32> {
-    FIND_BUTTONS_PAIRS
-        .iter()
-        .find(|(_, m)| *m == module)
-        .map(|(a, _)| *a)
-}
-
-/// 按名字查一条。
-pub fn func(name: &str) -> Option<&'static Func> {
-    FUNCTIONS.iter().find(|f| f.name == Some(name))
-}
-
-/// 按 x86 虚地址查一条。
-pub fn by_x86(addr: u32) -> Option<&'static Func> {
-    FUNCTIONS.iter().find(|f| f.x86 == Some(addr))
-}
-
-/// x86 与 arm64 的字节数比值（arm64 无符号时 `None` —— 比值闸不适用）。
-pub fn size_ratio(f: &Func) -> Option<f64> {
-    match (f.x86, f.arm64) {
-        (Some(_), Some(_)) => Some(f.x86_len as f64 / f.arm64_len as f64),
-        _ => None,
-    }
-}
-
-/// Godot 的子节点列表与 owned_cast。测试可替换节点句柄，递归仍由管理器执行。
+/// Abstraction over a scene-tree node hierarchy for pre-order button discovery.
 pub trait ButtonTree: Sized {
     type Button: ButtonHandle;
     fn for_each_child(&self, visit: impl FnMut(Self));
@@ -128,8 +28,7 @@ pub struct ButtonManager<B> {
 }
 
 impl<B: ButtonHandle> ButtonManager<B> {
-    /// 0x3aaca0。0x3a37be 在管理器已分配并独占借用时传入载荷首址。
-    /// 只检查后代，即使命中按钮也会继续遍历它的子节点。
+    /// Recursively collects descendant buttons in pre-order, descending through button subtrees as well.
     fn find_buttons(&mut self, root: impl ButtonTree<Button = B>) {
         root.for_each_child(|child| {
             if let Some(button) = child.as_button() {
@@ -139,7 +38,7 @@ impl<B: ButtonHandle> ButtonManager<B> {
         });
     }
 
-    /// GraphwarRootNode::ready 内联段 0x3a36b5。先完整收集，再按相同顺序追加订阅。
+    /// Discovers all descendant buttons under `root` and subscribes each one to forward its command string.
     pub fn new(root: impl ButtonTree<Button = B>, send: Subscriber) -> Rc<RefCell<Self>> {
         let manager = Rc::new(RefCell::new(Self {
             buttons: Vec::new(),

@@ -1,22 +1,8 @@
-//! 电脑玩家管理器。Linux 2.0.60 的构造器 `0x47a720` 依次订阅 Tick、
-//! TurnInfo、EntityRemoved。`0x47a6e0` / `0x47a6c0` / `0x47a700` 升级弱引用。
-//!
-//! **观测**（`tools/computer_player_oracle.py`）。BotAdded 在远端处理器中调用
-//! `add_computer_player`（`0x478fc0`）。表键是玩家 ID。移除玩家会丢弃其接收端，
-//! 移除同一玩家的某个士兵不会删除 Bot。没有断线托管订阅。
-//!
-//! `0x479520` 仅在玩家没有任务时响应 TurnInfo。取走该士兵的旧种群，把障碍
-//! 副本、五份数据引用、模式、四个难度参数以及穿障碍标志交给线程。普通模式
-//! 调用 `0x51b440`，微分方程模式调用 `0x51d080`。`0x4785f0` 逐个非阻塞收取，
-//! 只有收到种群后才能再次调度同一玩家。见 `docs/13-ai.md`。
-//!
-//! **逐位**只限夹具中记录的请求、模式、可见字段和种群。夹具在标准库建线程处
-//! 注入延迟返回值。另用 `tools/evolution_search_oracle.py` 核对固定随机流下
-//! 从捕获块到真实接收端的执行。真实时间预算和 OS 调度不在逐位比较内。
+//! Computer player (bot) lifecycle and background evolutionary search manager.
+//! Registers bot profiles, launches worker threads on `TurnInfo`, and submits winning functions on `Tick`.
 
-use rand::RngCore;
-use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_function_evolutionator::{
     GraphwarFunctionEvolutionator, Individual, Params, VarMode,
@@ -30,6 +16,7 @@ use crate::graphwar_plane_pos_manager::{GraphwarPlanePosData, GraphwarPlanePosMa
 use crate::graphwar_team_manager::{GraphwarTeamData, GraphwarTeamManager};
 use crate::graphwar_turn_manager::{GraphwarTurnData, GraphwarTurnManager};
 use crate::weak_caller::WeakCaller;
+use rand::RngCore;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
@@ -39,48 +26,27 @@ use std::sync::{
 };
 use std::thread::JoinHandle;
 
-/// `graphwar_computer_player_manager` 订阅的三条事件（名字, 名字字节数）。
-///
-/// 长度就是 `strlen`；反编译里是 `0xa` / `0xf` / `0x14`。
+#[cfg(not(feature = "player-build"))]
+#[doc(hidden)]
+pub use crate::_scaffold::re_meta::graphwar_computer_player_manager::*;
+
+/// Event subscriptions registered by `GraphwarComputerPlayerManager::new` as `(name, byte_len)`.
 pub const SUBSCRIBED_EVENTS: [(&str, usize); 3] = [
     ("tick_event", 10),
     ("turn_info_event", 15),
     ("entity_removed_event", 20),
 ];
 
-/// `turn_info_event` 的判别值。
-pub const EVENT_TURN_INFO: u8 = 43;
-/// `entity_removed_event` 的判别值。
-pub const EVENT_ENTITY_REMOVED: u8 = 14;
-/// `bot_added_event` 的判别值——**唯一**的建档入口。
-pub const EVENT_BOT_ADDED: u8 = 10;
-
-/// `turn_info_event` 的 tag 字面量（`handle_turn_info_event` 断言它）。
-pub const TAG_TURN_INFO: u64 = 0x8000_0000_0000_002b;
-/// `entity_removed_event` 的 tag 字面量。
-pub const TAG_ENTITY_REMOVED: u64 = 0x8000_0000_0000_000e;
-
-/// Linux / Android 空任务的判别值。仅供调试显示，Mac 使用全 1，见验证 §90。
-///
-/// 写入点：`0x478fe3`（建档时 `mov qword [rsp+0x10],3` → 搬进 `BotData+0x00`）、
-/// `0x47864f`（`handle_tick` 收尾 `mov qword [r15],3`）、`0x478ef9`（panic 路径复位）。
+/// State discriminant for an idle bot ready to accept a turn search task.
 pub const BOT_STATE_READY: i32 = 3;
 
-/// "已经 spawn、线程还没收"的状态（**观测**，任务 79）。
-///
-/// `handle_turn_info_event` 过了门、`thread::spawn`（`0x479da4 call 0x438d20`）之后
-/// 立刻写 `BotData+0x00 = 1`：`0x479dfa mov qword [r14-0x70],rbx`，其中
-/// `rbx = [rsp+0xa8] = 1`（`0x4796f9`）。运行时抓到的完整轨迹是
-/// **3 → 1 →（25 s 后）3**：`handle_tick` 的 `0x47864f` 把它写回 3。
+/// State discriminant for a bot whose background search thread is currently active.
 pub const BOT_STATE_RUNNING: i32 = 1;
 
-/// 每槽个体数（`add_computer_player` 的第 4 个实参是常数 5）。
-///
-/// `docs/13-ai.md` §4：字面量 5 = 每槽个体数（1 克隆 + 4 工厂子代），
-/// 精英率是 `1/5`。
+/// Number of individuals per elite slot (1 elite clone + 4 mutated offspring).
 pub const PER_SLOT_INDIVIDUALS: u32 = 5;
 
-/// 名字池（`.data.rel.ro 0x959cd8` 的 **10 项**，逐项读出来的原文，顺序即池序）。
+/// Pool of 10 random display names assigned to newly created bots.
 pub const BOT_NAMES: [&str; 10] = [
     "Deep Thought",
     "HAL",
@@ -94,30 +60,24 @@ pub const BOT_NAMES: [&str; 10] = [
     "ChatGPT",
 ];
 
-/// Bot 脸的固定字面量。
+/// Default face asset identifier for bots.
 pub const BOT_FACE: &str = "no_face";
-/// Bot 帽子的固定字面量。
+/// Default hat asset identifier for bots.
 pub const BOT_HAT: &str = "no_hat";
 
-/// 六档难度的分界（`level` 的**闭区间上界**）。
-///
-/// 最后一档没有上界；这五个数等于 `docs/13-ai.md` §1 的"代数"列 + 1。
+/// Inclusive upper generation bounds for the first five difficulty tiers.
 pub const LEVEL_BOUNDS: [u32; 5] = [3, 10, 25, 100, 250];
 
-/// 六档的精英数（`= 种群/5`，`docs/13-ai.md` §1 的"种群"列除以 5）。
+/// Elite slot count (`population / 5`) for each of the six difficulty tiers.
 pub const ELITE_PER_TIER: [u32; 6] = [10, 20, 30, 40, 50, 50];
 
-/// 六档的 `limit`（复杂度上限）——**调用点直接读到的**。
-///
-/// `0x3e45c7` 一带：`level < 101 ⇒ r9d = 15`；`101..250 ⇒ 25`；`>= 251 ⇒ 200`；
-/// 相邻块里 `level < 4 ⇒ 5`、`11..25 ⇒ 10`。与 `docs/13-ai.md` §1 的 `limit` 列
-/// （`5 / 5 / 10 / 15 / 25 / 200`）**逐值一致**。
+/// Expression complexity limit for each of the six difficulty tiers.
 pub const LIMIT_PER_TIER: [u32; 6] = [5, 5, 10, 15, 25, 200];
 
-/// 六档的皮肤名（与 `res://skins/bot_N.svg` 对得上）。
+/// Bot skin identifier corresponding to each difficulty tier (`0..=5`).
 pub const SKIN_PER_TIER: [&str; 6] = ["bot_0", "bot_1", "bot_2", "bot_3", "bot_4", "bot_5"];
 
-/// `level` → 档号 `0..=5`（照抄 `0x478fc0` 的链式比较，**顺序不能换**）。
+/// Maps a generation `level` to difficulty tier `0..=5`.
 pub const fn tier_for_level(level: u32) -> u8 {
     if level < 4 {
         0
@@ -134,15 +94,12 @@ pub const fn tier_for_level(level: u32) -> u8 {
     }
 }
 
-/// `level` → 皮肤名。
+/// Returns the bot skin identifier for `level`.
 pub const fn skin_for_level(level: u32) -> &'static str {
     SKIN_PER_TIER[tier_for_level(level) as usize]
 }
 
-/// `level` → 精英数（调用点 `0x3e28xx` 的 `case 10` 里那张链）。
-///
-/// 与 [`ELITE_PER_TIER`] 逐值相同；单独写一遍是为了让"调用点算一次、
-/// 建档时用一次"这个**两处各算一次**的形状留在代码里。
+/// Returns the elite count (`population / 5`) for `level`.
 pub const fn elite_for_level(level: u32) -> u32 {
     if level < 4 {
         10
@@ -157,36 +114,26 @@ pub const fn elite_for_level(level: u32) -> u32 {
     }
 }
 
-/// `level` → `limit`（复杂度上限）。
+/// Returns the expression complexity limit for `level`.
 pub const fn limit_for_level(level: u32) -> u32 {
     LIMIT_PER_TIER[tier_for_level(level) as usize]
 }
 
-/// 名字池取名字。`index` 就是那个随机数（二进制里是 `% 10 * 16` 的索引）。
-///
-/// 超出范围时回绕，而不是 panic——调用方本来就该先取模。
+/// Selects a bot display name from `BOT_NAMES` modulo 10.
 pub const fn bot_name(index: u64) -> &'static str {
     BOT_NAMES[(index % 10) as usize]
 }
 
-/// 一个 Bot 的身份档案（建档时一次性决定，之后不变）。
+/// Immutable visual identity chosen when a bot is added.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BotProfile {
-    /// 随机名（[`BOT_NAMES`] 之一）。
     pub name: &'static str,
-    /// 按难度档取的皮肤（[`SKIN_PER_TIER`]）。
     pub skin: &'static str,
-    /// 恒为 [`BOT_FACE`]。
     pub face: &'static str,
-    /// 恒为 [`BOT_HAT`]。
     pub hat: &'static str,
 }
 
 impl BotProfile {
-    /// 照抄 `add_computer_player`：名字来自**随机数**，皮肤来自 `level`，
-    /// 脸/帽是常量。
-    ///
-    /// `name_index` 就是那次取模之前的随机数，传进来便于复现与测试。
     pub const fn new(level: u32, name_index: u64) -> Self {
         Self {
             name: bot_name(name_index),
@@ -197,23 +144,18 @@ impl BotProfile {
     }
 }
 
-/// `add_computer_player` 的五个实参。供固定姓名的对拍和数据构造使用。
+/// Five-argument parameter bundle passed to `add_computer_player`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NewBot {
-    /// Bot 表的键，来自 BotAdded.player_id。
     pub player_id: u32,
-    /// 原始难度参数（= "最多跑几代"）。
     pub level: u32,
-    /// 精英数（`= 种群/5`）。
     pub elite_count: u32,
-    /// 每槽个体数，恒为 5。
     pub per_slot_individuals: u32,
-    /// 复杂度上限（`limit`）。
     pub limit: u32,
 }
 
 impl NewBot {
-    /// 复刻调用点：`level` 进，其余两个表算出来（首参为该 Bot 的 `player_id`）。
+    /// Derives `elite_count`, `per_slot_individuals`, and `limit` from `level`.
     pub const fn from_level(player_id: u32, level: u32) -> Self {
         Self {
             player_id,
@@ -224,7 +166,7 @@ impl NewBot {
         }
     }
 
-    /// 使用显式五参数（对应原版 `add_computer_player(player_id, level, elite_count, 5, limit)`）构造。
+    /// Constructs a `NewBot` with explicit evolutionary parameters.
     pub const fn with_params(
         player_id: u32,
         level: u32,
@@ -241,38 +183,36 @@ impl NewBot {
         }
     }
 
-    /// 档号。
     pub const fn tier(&self) -> u8 {
         tier_for_level(self.level)
     }
 }
 
-/// 一条要广播出去的身份事件。
+/// Outbound profile request event emitted when registering a bot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BotEvent {
-    /// `name_request_event`（59）：`{ name, player_id }`。
-    NameRequest { player_id: u32, name: &'static str },
-    /// `skin_graphics_request_event`（50）。
+    NameRequest {
+        player_id: u32,
+        name: &'static str,
+    },
     SkinGraphicsRequest {
         player_id: u32,
         graphics: &'static str,
     },
-    /// `face_graphics_request_event`（52）。
     FaceGraphicsRequest {
         player_id: u32,
         graphics: &'static str,
     },
-    /// `hat_graphics_request_event`（54）。
     HatGraphicsRequest {
         player_id: u32,
         graphics: &'static str,
     },
-    /// `rank_request_event`（66）。
-    RankRequest { player_id: u32 },
+    RankRequest {
+        player_id: u32,
+    },
 }
 
 impl BotEvent {
-    /// 线上 tag 字面量（判别值 | 最高位）。
     pub const fn tag(&self) -> u64 {
         0x8000_0000_0000_0000
             | match self {
@@ -284,13 +224,12 @@ impl BotEvent {
             }
     }
 
-    /// 判别值（低 8 位）。
     pub const fn discriminant(&self) -> u8 {
         (self.tag() & 0xff) as u8
     }
 }
 
-/// 建档时要发的 5 条事件（顺序就是反编译里的发送顺序）。
+/// Builds the 5 initial profile request events emitted by `add_computer_player` in exact dispatch order.
 pub fn add_computer_player_events(player_id: u32, profile: &BotProfile) -> Vec<BotEvent> {
     vec![
         BotEvent::NameRequest {
@@ -309,19 +248,19 @@ pub fn add_computer_player_events(player_id: u32, profile: &BotProfile) -> Vec<B
             player_id,
             graphics: profile.hat,
         },
-        BotEvent::RankRequest {
-            player_id,
-        },
+        BotEvent::RankRequest { player_id },
     ]
 }
 
 impl From<BotEvent> for GraphwarEvent {
     fn from(ev: BotEvent) -> Self {
         match ev {
-            BotEvent::NameRequest { player_id, name } => GraphwarEvent::NameRequest(ge::NameRequestEvent {
-                entity_id: player_id,
-                name: name.to_string(),
-            }),
+            BotEvent::NameRequest { player_id, name } => {
+                GraphwarEvent::NameRequest(ge::NameRequestEvent {
+                    entity_id: player_id,
+                    name: name.to_string(),
+                })
+            }
             BotEvent::SkinGraphicsRequest {
                 player_id,
                 graphics,
@@ -343,15 +282,17 @@ impl From<BotEvent> for GraphwarEvent {
                 entity_id: player_id,
                 graphics_str: graphics.to_string(),
             }),
-            BotEvent::RankRequest { player_id } => GraphwarEvent::RankRequest(ge::RankRequestEvent {
-                entity_id: player_id,
-                rank: None,
-            }),
+            BotEvent::RankRequest { player_id } => {
+                GraphwarEvent::RankRequest(ge::RankRequestEvent {
+                    entity_id: player_id,
+                    rank: None,
+                })
+            }
         }
     }
 }
 
-/// hashbrown 桶的头 8 B 是士兵键及对齐。`+0x50` 对应此结构的 `+0x48`。
+/// Per-soldier evolutionary memory retained across turns for a bot.
 #[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct SoldierBotData {
@@ -361,21 +302,24 @@ pub struct SoldierBotData {
 }
 
 impl SoldierBotData {
-    /// 0x4787ed..0x478951。首次只保存首个体的克隆。
+    /// Initializes memory after a soldier's first completed search, storing only the best individual.
     pub(crate) fn first(winner: Individual) -> Self {
-        Self { winner, population: Vec::new(), through_obstacles: false }
+        Self {
+            winner,
+            population: Vec::new(),
+            through_obstacles: false,
+        }
     }
 
     pub(crate) fn take_population(&mut self) -> (Vec<Individual>, bool) {
         (std::mem::take(&mut self.population), self.through_obstacles)
     }
 
-    /// 0x4789b3..0x478b26。按格式化文本比较。不同且有净命中、
-    /// 零障碍计数才清除，其他不同结果沿用旧标志。
+    /// Updates soldier memory with a newly evolved population and adjusts `through_obstacles`.
+    /// Enables obstacle carving if the formatted winning expression repeats, and clears it only
+    /// when a distinct winner achieves positive net hits with zero obstacle collisions.
     pub(crate) fn update(&mut self, population: Vec<Individual>) {
         let winner = &population[0];
-        // 0x4789b3 与 0x4789dc 各从下标 0 开始。此处重新打印新胜者，
-        // 0x478727 生成的那份仍归待发送的 FunctionUpdateRequest。
         let previous = self.winner.function.to_string();
         let current = winner.function.to_string();
         if previous == current {
@@ -388,8 +332,7 @@ impl SoldierBotData {
     }
 }
 
-/// Linux 的 3 是空槽判别值，1 是已创建的无界通道。使用 Option 表达，
-/// 让线程所有权与能否继续思考保持一致。
+/// Active background search channel and thread handle for a single thinking bot.
 #[repr(C)]
 #[derive(Debug)]
 pub struct ThreadData {
@@ -400,14 +343,13 @@ pub struct ThreadData {
 
 #[cfg(feature = "gdext-bindings")]
 impl ThreadData {
-    /// 宿主卸载探针需要区分仍在运行的工作线程与尚未被 tick 取走的结果。
+    /// Checks whether the background worker thread is still running.
     pub(crate) fn worker_is_running(&self) -> bool {
         self.handle.as_ref().is_some_and(|h| !h.is_finished())
     }
 }
 
-// The embedding host must outlive work abandoned on disconnect, turn
-// cancellation or entity removal. This adds no fields to the native layout.
+// Retires abandoned worker handles through the global worker pool so the library outlives detached threads.
 #[cfg(feature = "gdext-bindings")]
 impl Drop for ThreadData {
     fn drop(&mut self) {
@@ -431,9 +373,9 @@ impl BotParams {
         tier_for_level(self.level)
     }
 
+    /// Computes evolutionator search parameters for the active function mode.
+    /// `Normal` multiplies `elite_count * per_slot_individuals`, while `DiffEq` uses `elite_count` directly.
     pub fn search(&self, mode: VarMode) -> Params {
-        // 0x438796..0x438810 → 0x47a3d3 / 0x47a41e。旧算法只收到 r9d，
-        // 0x51e2b3 用它直接比较候选序号。只有普通模式传入每槽个体数。
         let population = match mode {
             VarMode::Normal => self.elite_count.wrapping_mul(self.per_slot_individuals),
             VarMode::DiffEq => self.elite_count,
@@ -506,7 +448,7 @@ pub struct TurnInfo {
     pub soldier_id: u32,
 }
 
-/// `0x479d88` 移入线程的参数块，`0x438780` 解包后交给 `0x47a300`。
+/// Captured job payload moved into the background bot search thread.
 #[repr(C)]
 pub struct ComputerFunctionThread {
     pub sender: Sender<Vec<Individual>>,
@@ -523,7 +465,7 @@ pub struct ComputerFunctionThread {
     pub through_obstacles: bool,
 }
 
-/// 允许对拍器在标准库 spawn 的边界留住发送端，稍后送回原版输入。
+/// Pluggable worker launcher allowing deterministic test harnesses to intercept spawned jobs.
 pub type Worker = Box<dyn FnMut(ComputerFunctionThread) -> Option<JoinHandle<()>>>;
 
 #[derive(Debug, Default)]
@@ -566,7 +508,7 @@ impl GraphwarComputerPlayerManager {
         })
     }
 
-    /// 回放只消费已录制的结果，仍须接收实体删除。
+    /// Constructs a manager with a custom worker launcher (or `None` during replay playback).
     pub fn with_worker(
         handler: &mut GraphwarEventHandler,
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
@@ -599,7 +541,9 @@ impl GraphwarComputerPlayerManager {
                 bots: HashMap::new(),
             })
         });
-        manager.borrow_mut().subscribe_to_events_event_handler(handler, on_turn);
+        manager
+            .borrow_mut()
+            .subscribe_to_events_event_handler(handler, on_turn);
         manager
     }
 
@@ -609,20 +553,29 @@ impl GraphwarComputerPlayerManager {
         mut on_turn: impl FnMut(Weak<RefCell<Self>>, &GraphwarEvent) + 'static,
     ) {
         let tick = self.self_weak.clone();
-        handler.subscribe_to_event(SUBSCRIBED_EVENTS[0].0, Box::new(move |event| {
-            WeakCaller::call(tick.clone(), Self::handle_tick, event);
-        }));
+        handler.subscribe_to_event(
+            SUBSCRIBED_EVENTS[0].0,
+            Box::new(move |event| {
+                WeakCaller::call(tick.clone(), Self::handle_tick, event);
+            }),
+        );
         let turn = self.self_weak.clone();
-        handler.subscribe_to_event(SUBSCRIBED_EVENTS[1].0, Box::new(move |event| {
-            on_turn(turn.clone(), event);
-        }));
+        handler.subscribe_to_event(
+            SUBSCRIBED_EVENTS[1].0,
+            Box::new(move |event| {
+                on_turn(turn.clone(), event);
+            }),
+        );
         let removed = self.self_weak.clone();
-        handler.subscribe_to_event(SUBSCRIBED_EVENTS[2].0, Box::new(move |event| {
-            WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
-        }));
+        handler.subscribe_to_event(
+            SUBSCRIBED_EVENTS[2].0,
+            Box::new(move |event| {
+                WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
+            }),
+        );
     }
 
-    /// `0x478fc0`。`0x4790fe` 对 thread_rng 的一个 u64 取模。
+    /// Registers a bot under `player_id` and queues its five profile request events with a random name.
     pub fn add_computer_player(
         &mut self,
         player_id: u32,
@@ -631,7 +584,13 @@ impl GraphwarComputerPlayerManager {
         per_slot_individuals: u32,
         limit: u32,
     ) {
-        let bot = NewBot::with_params(player_id, level, elite_count, per_slot_individuals, limit);
+        let bot = NewBot::with_params(
+            player_id,
+            level,
+            elite_count,
+            per_slot_individuals,
+            limit,
+        );
         self.bots.insert(player_id, BotData::new(bot));
         let word = rand::random::<u64>();
         self.publish_profile(player_id, BotProfile::new(level, word));
@@ -653,7 +612,7 @@ impl GraphwarComputerPlayerManager {
         self.bots.contains_key(&player_id)
     }
 
-    /// 0x47a52e 检查 tag 14。0x47a5f8 对每个占用桶比较键，删除后继续扫描。
+    /// Removes a bot entry when its player entity is removed.
     pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
         let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
@@ -669,7 +628,7 @@ impl GraphwarComputerPlayerManager {
         self.bots.iter().map(|(&id, data)| (id, data))
     }
 
-    /// 供客户端重连或返回准备界面时撤销对旧结果的接收。
+    /// Drops pending worker receivers when reconnecting or returning to the setup screen.
     pub(crate) fn cancel_pending(&mut self) {
         for bot in self.bots.values_mut() {
             bot.thread = None;
@@ -681,7 +640,7 @@ impl GraphwarComputerPlayerManager {
             .expect("missing bot dependency")
     }
 
-    /// `0x479520`。其他玩家可以同时运算，同一玩家只有一个接收端。
+    /// Launches a background search thread when an idle bot receives `TurnInfo`.
     fn handle_turn_info_event(&mut self, event: &GraphwarEvent) {
         self.turn_with_worker(event, &mut |job| {
             Some(std::thread::spawn(move || {
@@ -722,7 +681,7 @@ impl GraphwarComputerPlayerManager {
             .borrow()
             .data
             .clone();
-        // 0x51eb90 进入工作线程后才克隆表。事件线程只传递共享句柄。
+        // Share data handles across threads; the worker clones snapshots inside its own thread.
         let life = self.module::<LifeState>().borrow().data.clone();
         let turn_data = self.module::<GraphwarTurnManager>().borrow().data.clone();
         let functions = self
@@ -753,7 +712,7 @@ impl GraphwarComputerPlayerManager {
         });
     }
 
-    /// `0x479bba..0x479da4`。只移走旧种群，比较文本需要保留 winner。
+    /// Takes any existing population for `turn.soldier_id` (preserving `winner` for comparison) and starts a worker.
     pub fn start_turn(
         &mut self,
         turn: TurnInfo,
@@ -782,9 +741,7 @@ impl GraphwarComputerPlayerManager {
         true
     }
 
-    /// Linux 0x47a300、Android 0x4afef0。0x438780 解开 136 B 捕获块，
-    /// 0x438810 交给这个关联函数。next 和 now 提供随机流与单调钟。
-    /// 0x47a43b..0x47a4b0 发送失败时只析构返回的种群，不重试也不发事件。
+    /// Worker thread entry point that runs evolutionary function search and sends back the evolved population.
     pub fn computer_function_thread(
         job: ComputerFunctionThread,
         next: &mut dyn FnMut() -> u64,
@@ -805,18 +762,25 @@ impl GraphwarComputerPlayerManager {
             through_obstacles,
         } = job;
         let mut ai = GraphwarFunctionEvolutionator::new(
-            mask, positions, life, turn_data, functions, teams, mode, params.limit, through_obstacles,
+            mask,
+            positions,
+            life,
+            turn_data,
+            functions,
+            teams,
+            mode,
+            params.limit,
+            through_obstacles,
         );
-        // 0x47a388 / 0x47a393 构造与分支使用同一个模式字节。
         let search = params.search(mode);
         let result = match mode {
             VarMode::Normal => ai.calculate_functions(turn, population, &search, next, now),
             VarMode::DiffEq => ai.calculate_functions_old(turn, population, &search, next, now),
         };
-        let _ = sender.send(result); // 0x47a436，正常交付由下一次 handle_tick 取走
+        let _ = sender.send(result);
     }
 
-    /// `0x4785f0`。try_recv 返回 Err 时保留任务。成功时第一个体直接决定发送文本。
+    /// Polls active bot workers on each tick, recording finished populations and queueing update and fire requests.
     pub fn handle_tick(&mut self, _event: &GraphwarEvent) {
         for (&player_id, bot) in &mut self.bots {
             let Some(thread) = bot.thread.as_ref() else {
@@ -826,7 +790,6 @@ impl GraphwarComputerPlayerManager {
                 continue;
             };
             let soldier = thread.soldier_id;
-            // 0x4786fb → 0x478e84。原版第 221 行在这里对首个体调用 unwrap。
             let winner = population.first().unwrap();
             let function = winner.function.to_string();
             bot.remember(soldier, population);
@@ -872,200 +835,6 @@ fn search_clock() -> impl FnMut() -> std::time::Duration {
     crate::_scaffold::bot_workers::WORKERS.clock()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// `level` → 六档的**边界**逐个钉住：`0/3` 一档、`4/10` 一档、`11/25` 一档、
-    /// `26/100` 一档、`101/250` 一档、`251` 起一档。
-    #[test]
-    fn level_bounds_map_to_six_tiers() {
-        assert_eq!(tier_for_level(0), 0);
-        assert_eq!(tier_for_level(3), 0);
-        assert_eq!(tier_for_level(4), 1);
-        assert_eq!(tier_for_level(10), 1);
-        assert_eq!(tier_for_level(11), 2);
-        assert_eq!(tier_for_level(25), 2);
-        assert_eq!(tier_for_level(26), 3);
-        assert_eq!(tier_for_level(100), 3);
-        assert_eq!(tier_for_level(101), 4);
-        assert_eq!(tier_for_level(250), 4);
-        assert_eq!(tier_for_level(251), 5);
-        assert_eq!(tier_for_level(1_000_000), 5);
-        // 阈值 = docs/13-ai.md §1 的"代数"列 + 1
-        for (bound, generations) in LEVEL_BOUNDS.iter().zip([3u32, 10, 25, 100, 250]) {
-            assert_eq!(*bound, generations, "上界 = 代数上限");
-            assert_eq!(
-                tier_for_level(generations) + 1,
-                tier_for_level(generations + 1)
-            );
-        }
-    }
-
-    /// 精英数 = `docs/13-ai.md` §1 的"种群"列 / 5，且第五条与第六条相同。
-    #[test]
-    fn elite_is_population_over_five() {
-        let population = [50u32, 100, 150, 200, 250, 250];
-        for (tier, pop) in population.iter().enumerate() {
-            let level = match tier {
-                0 => 0,
-                1 => 4,
-                2 => 11,
-                3 => 26,
-                4 => 101,
-                _ => 251,
-            };
-            assert_eq!(tier_for_level(level) as usize, tier);
-            assert_eq!(elite_for_level(level), pop / 5);
-            assert_eq!(ELITE_PER_TIER[tier], pop / 5);
-        }
-        assert_eq!(PER_SLOT_INDIVIDUALS, 5, "第 4 个实参是常数 5");
-    }
-
-    /// `limit` 六档 = `docs/13-ai.md` §1 的 `limit` 列（调用点直接读到的立即数）。
-    #[test]
-    fn limit_matches_the_documented_column() {
-        let probe = [0u32, 4, 11, 26, 101, 251];
-        let documented = [5u32, 5, 10, 15, 25, 200];
-        for (tier, level) in probe.iter().enumerate() {
-            assert_eq!(limit_for_level(*level), documented[tier], "tier {tier}");
-            assert_eq!(LIMIT_PER_TIER[tier], documented[tier]);
-            assert_eq!(NewBot::from_level(1, *level).limit, documented[tier]);
-        }
-    }
-
-    /// 名字池 6 项、与 `level` **无数据流**：同一个 level 换下标就换名字。
-    #[test]
-    fn name_is_independent_of_level() {
-        assert_eq!(BOT_NAMES.len(), 10);
-        assert_eq!(bot_name(0), "Deep Thought");
-        assert_eq!(bot_name(5), "Deep Blue");
-        assert_eq!(bot_name(9), "ChatGPT");
-        assert_eq!(bot_name(10), "Deep Thought", "% 10 回绕");
-        let a = BotProfile::new(0, 0);
-        let b = BotProfile::new(0, 5);
-        assert_eq!(a.skin, b.skin, "同一个 level ⇒ 同一个皮肤");
-        assert_ne!(a.name, b.name);
-        assert_eq!(a.face, BOT_FACE);
-        assert_eq!(a.hat, BOT_HAT);
-    }
-
-    /// 建档会按顺序发 5 条 request；tag 的低 8 位就是判别值。
-    #[test]
-    fn profile_events_cover_five_requests() {
-        let profile = BotProfile::new(26, 4);
-        assert_eq!(profile.skin, "bot_3");
-        let events = add_computer_player_events(42, &profile);
-        let tags: Vec<u8> = events.iter().map(|e| e.discriminant()).collect();
-        assert_eq!(tags, vec![59, 50, 52, 54, 66]);
-        assert_eq!(
-            events[0],
-            BotEvent::NameRequest {
-                player_id: 42,
-                name: "Multivac"
-            }
-        );
-        assert_eq!(events[1].tag(), 0x8000_0000_0000_0032);
-    }
-
-    #[test]
-    fn turn_captures_handles_and_worker_copies_current_state() {
-        use crate::graphwar_remote_event_handler::assemble_remote_modules;
-
-        let queue = Rc::default();
-        let modules = assemble_remote_modules(Rc::clone(&queue));
-        let mut bots = ComputerPlayers {
-            container: Rc::downgrade(&modules),
-            event_queue: queue,
-            ..Default::default()
-        };
-        let life = bots.module::<LifeState>();
-        use crate::graphwar_team_manager::GraphwarTeam;
-        let teams = bots.module::<GraphwarTeamManager>();
-        bots.add_with_name_word(NewBot::from_level(7, 3), 0);
-        let saved = Rc::new(RefCell::new(None));
-        let out = saved.clone();
-        let mut launch: Worker = Box::new(move |job| {
-            out.replace(Some(job));
-            None
-        });
-        bots.turn_with_worker(&GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
-            player_id: 7, soldier_id: 11,
-        }), &mut launch);
-        let job = saved.take().unwrap();
-        assert!(Arc::ptr_eq(&job.life, &life.borrow().data));
-        assert!(Arc::ptr_eq(&job.teams, &teams.borrow().data));
-        life.borrow_mut().set_alive(11, false, Some(23));
-        teams.borrow_mut().add_to_team(11, GraphwarTeam::Team2);
-        let ai = GraphwarFunctionEvolutionator::new(
-            job.mask, job.positions, job.life, job.turn_data, job.functions, job.teams,
-            job.mode, job.params.limit, job.through_obstacles,
-        );
-        life.borrow_mut().set_alive(11, true, None);
-        teams.borrow_mut().remove_from_team(11);
-        let snapshot = ai.config.life.lock().unwrap();
-        assert_eq!(snapshot.get_alive(11), Some(false));
-        assert_eq!(snapshot.actual_death_tick.get(&11), Some(&23));
-        assert_eq!(ai.teams.lock().unwrap().get_team(11), Some(GraphwarTeam::Team2));
-    }
-
-
-    #[test]
-    fn state_waits_for_a_result() {
-        let mut bots = ComputerPlayers::default();
-        let turn = TurnInfo {
-            player_id: 232,
-            soldier_id: 70,
-        };
-        assert!(!bots.start_turn(turn, |_, _, _, _| unreachable!()));
-        bots.add_with_name_word(NewBot::from_level(232, 1000), 0);
-        assert_eq!(bots.get(232).unwrap().state(), BOT_STATE_READY);
-        let mut result = None;
-        assert!(bots.start_turn(turn, |tx, params, previous, through| {
-            assert_eq!(params.limit, 200);
-            assert!(previous.is_empty() && !through);
-            result = Some(tx);
-            None
-        }));
-        assert_eq!(bots.get(232).unwrap().state(), BOT_STATE_RUNNING);
-        let tick = GraphwarEvent::Tick(ge::TickEvent { current_tick: 1 });
-        bots.handle_tick(&tick);
-        assert!(!bots.start_turn(turn, |_, _, _, _| unreachable!()));
-        result
-            .unwrap()
-            .send(vec![Individual::new(vec![crate::Token::constant(1.)])])
-            .unwrap();
-        bots.handle_tick(&tick);
-        assert_eq!(bots.get(232).unwrap().state(), BOT_STATE_READY);
-        bots.event_queue.borrow_mut().drain_entries();
-        bots.handle_tick(&tick);
-        assert!(bots.event_queue.borrow_mut().drain_entries().is_empty());
-    }
-
-    #[test]
-    fn mode_selects_candidate_count_and_branch() {
-        let p = BotData::new(NewBot::from_level(7, 26)).params;
-        assert_eq!(p.search(VarMode::Normal).population, 200);
-        assert_eq!(p.search(VarMode::DiffEq).population, 40);
-    }
-
-    #[test]
-    fn entity_removed_erases_the_bot() {
-        let mut bots = ComputerPlayers::default();
-        bots.add_with_name_word(NewBot::from_level(7, 4), 0);
-        assert_eq!(bots.len(), 1);
-        let removed = GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 7 });
-        bots.handle_entity_removed_event(&removed);
-        assert!(bots.is_empty());
-        bots.handle_entity_removed_event(&removed);
-        assert!(bots.is_empty());
-    }
-
-    /// 订阅的三条事件，名字与长度对得上（长度就是 strlen）。
-    #[test]
-    fn subscription_names_and_lengths() {
-        for (name, len) in SUBSCRIBED_EVENTS {
-            assert_eq!(name.len(), len, "{name}");
-        }
-    }
-}
+#[cfg(all(test, not(feature = "player-build")))]
+#[path = "../re/scaffold/unit_tests/graphwar_computer_player_manager.rs"]
+mod tests;

@@ -17,6 +17,8 @@
 //!
 //! 每个文件"做什么、凭什么"的完整清单见 `README.md`（同目录）。
 
+#[cfg(not(feature = "player-build"))]
+pub mod re_meta;
 pub mod ai_explain;
 pub mod api;
 pub mod events;

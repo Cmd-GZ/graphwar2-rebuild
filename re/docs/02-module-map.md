@@ -111,7 +111,7 @@ Linux `.so` 的 13,263 个 `.text` 起点中，12,736 个未进 527 行项目行
 | `computer_function_thread`（Linux `0x47a300`，Android `0x4afef0`） | 〔观测〕已定位 | 无 `Location`；闭包 `0x438780` 的 `0x438810` 调用，两个模式均执行到原版通道发送（`tools/computer_player_oracle.py`、[13-ai.md](13-ai.md) §4–5）。 |
 | `EntityDrawer::draw` 第三弧角度 `[rsp+0x198]` 与三弧/三箭头共绘关系 | 〔逐位〕已结案 | `0x4b2e9d..0x4b2ee0` 预计算 `A0 = tick/120`、`A1 = A0 + 2π/3`（`0x19f9e8`），`[rsp+0x198] = A1 + 2π/3` 供第 3 段弧（`0x4b372f`）使用，`[rsp+0x180] = A0 + 4π/3`（`0x19fbf8`）供第 3 枚三角箭头（`0x4b3108`）使用；三弧绘完后 `0x4b3798..0x4b37dc -> 0x4b2f30` 对本机非 Bot 行动士兵同帧叠加绘制三枚箭头。 |
 | Android `0x450744`（324 B，与 `0x4504bc lock`/`0x450600 unlock` 同尺寸） | 〔观测〕已结案 | Android 2.0.60 `.symtab` 直接具名为 `GraphwarPlayerScreenControl::pending`（内购挂起遮罩分支）。 |
-| 零锚函数簇（`global_triage.tsv` 剩余 249 条候选） | 持续清底中 | 含无 `Location` 辅助入口、标准库/第三方单态化与编译器冷切段，按 `fixtures/global_triage_entries.tsv` 逐批核验。 |
+| 零锚函数簇（`global_triage.tsv` 剩余 247 条 `L4/L5` 推断候选，字符串线索 0 条） | 持续清底中 | 全部有独立 Linux FDE 的非泛型 Android 无锚业务方法（共 128 项）均已登记入 `fixtures/global_triage_entries.tsv`（其余 5 项 `GraphwarBanList::{new,is_connection_banned}` 与 `GraphwarTextureLoader::get_{hat,face,skin}_texture` 在 Linux x86-64 上确证内联）；剩余候选为调用图/区段扩散的标准库或第三方单态化与冷切段。 |
 
 
 〔观测〕已从本节移出的 C-10 见[验证 §140](06-verification.md#140-类注册入口与回调表)。`GraphwarPlane` 等 12 个类的 72 个入口可按实际写入和回调配对，计为宏生成代码。

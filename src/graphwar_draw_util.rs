@@ -1,19 +1,13 @@
-//! GraphwarDrawUtil 的唯一导出方法（Android 2.0.60 `0x4c3b38`）。
-//!
-//! 〔观测〕Linux `0x4be6e0` 读取可空客户端的 +0x40 容器。四次查找分别是
-//! 本地玩家、电脑玩家、队伍、回合。`0x4beb95..0x4bebb6` 将四个布尔值
-//! 按低到高字节装进 eax，供棋盘、实体、特效和结算弹窗读取。
-//! 〔逐位〕受控玩家与回合输入见 `tools/draw_util_oracle.py`。
-//! 〔推断〕原始类型的字段拼写及工具类型是否为空结构体。
+//! Team orientation helpers used by the battlefield, entity, and effect drawers.
 
 use crate::graphwar_computer_player_manager::ComputerPlayers;
 use crate::graphwar_game_client::GraphwarGameClient;
-use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
+use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use crate::graphwar_turn_manager::GraphwarTurnManager;
 
-/// 位 0、8、16、24 均只统计本机且不在电脑玩家表中的玩家。
+/// Local human team presence and turn flags used to orient the game board.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TeamOverview {
@@ -82,15 +76,15 @@ impl GraphwarDrawUtil {
 
     pub(crate) fn from_modules(modules: &GraphwarModuleContainer) -> TeamOverview {
         let mut overview = TeamOverview::default();
-        let local = modules.get_module::<GraphwarLocalPlayerManager>().unwrap(); // 0x46c430
-        let bots = modules.get_module::<ComputerPlayers>().unwrap(); // 0x46b460
-        let teams = modules.get_module::<GraphwarTeamManager>().unwrap(); // 0x46b8b0
-        let turns = modules.get_module::<GraphwarTurnManager>().unwrap(); // 0x46b740
-        let current = turns.borrow().get_current_turn_players(); // 0x4be7f1
+        let local = modules.get_module::<GraphwarLocalPlayerManager>().unwrap();
+        let bots = modules.get_module::<ComputerPlayers>().unwrap();
+        let teams = modules.get_module::<GraphwarTeamManager>().unwrap();
+        let turns = modules.get_module::<GraphwarTurnManager>().unwrap();
+        let current = turns.borrow().get_current_turn_players();
         for &id in &local.borrow().player_ids {
-            let team = teams.borrow().get_team(id); // 0x4be997
+            let team = teams.borrow().get_team(id);
             let on_turn = current.contains(&id);
-            // 0x4be904 → 0x4be950，命中电脑玩家键后跳过全部四个标志。
+            // Computer-controlled players do not contribute to local human orientation flags.
             if !bots.borrow().is_computer_player(id) {
                 overview.include_local(team, on_turn);
             }

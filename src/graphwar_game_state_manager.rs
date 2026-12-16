@@ -1,59 +1,49 @@
-//! GraphwarGameStateManager 负责房间阶段、回合、同步确认和结算。
-//!
-//! 〔观测〕Linux `0x477bc0` 构造 296 字节实例，模块表第 7 项保存强引用。
-//! 数据 +208 是弱自引用，+216 是共享队列，+224 是容器弱引用。订阅使用
-//! [`WeakCaller`]，由 [`GraphwarEventHandler`] 持有。地址和派发名见 [`SUBSCRIBED_EVENTS`]。
-//!
-//! | tag | 订阅点 | 回调入口 | 行为 |
-//! |---|---|---|---|
-//! | 0 | `0x477c92` | `0x470840` | 取出到点的回调，检查超时开火、返回准备室 |
-//! | 5 | `0x477ce8` | `0x477140` | 准备中且未锁时按玩家数接纳，已满 10 人则静默。其余状态或已锁时排入 6 |
-//! | 14 | `0x477d3e` | `0x476a20` | 清理待移除实体，按士兵表、坐标及生命状态发 44，检查自动开火 |
-//! | 6 | `0x477d94` | `0x477540` | 移除连接，按阶段决定是否结算，原最小连接离开时请求清理封禁 |
-//! | 37 | `0x477dea` | `0x4758b0` | 从待开火表移除该 owner 的所有项，表空发 38 |
-//! | 51 | `0x477e40` | `0x4741a0` | 按皮肤名更新所属士兵的死亡特效 |
-//! | 71 | `0x477e96` | `0x473d00` | 统计 `-skip`，全员同意后检查开局条件 |
-//!
-//! 〔逐位〕`tools/state_callbacks_oracle.py` 复跑两个角色、七个入口和状态写入。
-//! `tools/room_cycle_oracle.py` 从上行请求一直跑到换人或回大厅，保存逐次事件、
-//! 坐标点列摘要和主网格摘要。哈希表迭代顺序和摘要覆盖范围见 `docs/06-verification.md`。
-//! 离线 [`crate::game::OfflineMatch`] 的计数工具单独位于 `_scaffold/offline_events.rs`。
+//! Match state machine, roster management, shot synchronization, and round settlement manager.
+//! Coordinates lobby setup, turn deadlines, function calculation/synchronization, trajectory execution, and win/draw resolution.
 
 use crate::events::Event;
 #[cfg(test)]
 use crate::game::Match;
-use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event::{self as ge, GraphwarEvent};
-use crate::graphwar_event_queue::GraphwarEventQueue;
-use crate::graphwar_module_container::GraphwarModuleContainer;
-use crate::graphwar_tick_handler::GraphwarTickHandler;
-use crate::weak_caller::WeakCaller;
-use std::cell::RefCell;
-use std::rc::{Rc, Weak};
 use crate::graphwar_color_manager::GraphwarColorManager;
 use crate::graphwar_effect_manager::{EffectInfo, EffectType, GraphwarEffectManager};
-use crate::graphwar_entity_effect_manager::{
-    GraphwarEntityEffectManager, BOT_SKIN_PREFIX,
-};
+use crate::graphwar_entity_effect_manager::{GraphwarEntityEffectManager, BOT_SKIN_PREFIX};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_handler::GraphwarEventHandler;
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_function_manager::GraphwarFunctionManager;
 use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
 use crate::graphwar_life_manager::LifeState;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
+use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
 use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use crate::graphwar_player_manager::GraphwarPlayerManager;
 use crate::graphwar_shot_calculator::{GraphwarShotCalculator, ShotConfig};
-use std::sync::{Arc, Mutex};
 use crate::graphwar_soldier_manager::SoldierTable;
 use crate::graphwar_target_manager::GraphwarTargetManager;
 use crate::graphwar_team_manager::{GraphwarTeam, TeamTable};
+use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::graphwar_turn_manager::{TurnManager, TurnMode};
+use crate::weak_caller::WeakCaller;
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::{Rc, Weak};
+use std::sync::{Arc, Mutex};
 
 use self::GraphwarGameState as GameState;
 
-/// Android 0x4a52f4 / 0x4a53e8 的 serde 类型。Linux 0x46f020 跳表与
-/// 0x46f0c0 读取的名称序列一致。根节点、房间、事件和客户端共享该类型。
+#[cfg(not(feature = "player-build"))]
+#[doc(hidden)]
+pub use crate::_scaffold::re_meta::graphwar_game_state_manager::*;
+#[cfg(feature = "player-build")]
+#[doc(hidden)]
+#[path = "../re/scaffold/re_meta/graphwar_game_state_manager.rs"]
+mod _re_meta_player_compat;
+#[cfg(feature = "player-build")]
+#[doc(hidden)]
+pub use _re_meta_player_compat::SUBSCRIBED_EVENTS;
+
+/// Eight-phase room and match lifecycle shared across server, client, and protocol events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum GraphwarGameState {
@@ -68,12 +58,12 @@ pub enum GraphwarGameState {
 }
 
 impl GraphwarGameState {
-    /// 原始判别值（`0..=7`）。
+    /// Returns the raw state discriminant (`0..=7`).
     pub const fn as_u8(self) -> u8 {
         self as u8
     }
 
-    /// Linux 0x9586d0 的八个项目，按 serde 序号排列。
+    /// All eight states in declaration and wire-serialization order.
     pub const VARIANTS: [Self; 8] = [
         Self::Connecting,
         Self::Setup,
@@ -97,7 +87,7 @@ impl GraphwarGameState {
         }
     }
 
-    /// 是否处于对局进行态（`WaitingForFunctions..=ExecutingResults`，即 `2..=5`）。
+    /// Returns `true` when a match is actively in progress (`WaitingForFunctions..=ExecutingResults`).
     pub const fn is_in_match(self) -> bool {
         matches!(
             self,
@@ -108,7 +98,7 @@ impl GraphwarGameState {
         )
     }
 
-    /// 协议里用的名字。
+    /// Returns the wire protocol name for this state.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Connecting => "Connecting",
@@ -127,8 +117,7 @@ impl GraphwarGameState {
     }
 }
 
-/// Android 符号与 macOS 的 serde 字段访问器保留了 GraphwarGameResult 类型名。
-/// Linux 0x478133..0x478236 写 0、1、2。变体拼写为推断，不作为协议字符串。
+/// Match outcome resolved when entering `EndingGame`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum GraphwarGameResult {
@@ -138,7 +127,7 @@ pub enum GraphwarGameResult {
 }
 
 impl GraphwarGameResult {
-    /// 只解析已裁决的结果。未定值分别为 3 和 0xff。
+    /// Parses a decided outcome byte (`0..=2`), returning `None` for undecided sentinel values.
     pub const fn from_u8(raw: u8) -> Option<Self> {
         match raw {
             0 => Some(Self::Team1),
@@ -148,7 +137,8 @@ impl GraphwarGameResult {
         }
     }
 
-    /// 双方都有存活实体时只检查回合上限是否存在，包括 Some(0)。
+    /// Resolves the match outcome from team survival flags and whether a turn limit is configured.
+    /// When both teams still have living entities, a configured turn limit awards victory to `Team2`.
     pub const fn from_alive(team1: bool, team2: bool, limit_set: bool) -> Self {
         match (team1, team2) {
             (true, false) => Self::Team1,
@@ -159,53 +149,31 @@ impl GraphwarGameResult {
     }
 }
 
-/// `EndingGame` 状态下等待自动返回 `Setup` 的延迟 tick 数（300 tick = 60 Hz 下 5.0 秒）。
-///
-/// 证据档：**逐位**（三平台 `queue_end_turn_trigger` 闭包立即数 300 写入回大厅截止 tick，
-/// `handle_tick` 第 ③ 段在服务端侧判 `now_tick > return_to_setup_tick` 后清零并回 `Setup`）。
+/// Delay in ticks (`300` ticks = `5.0` seconds at 60 Hz) before `EndingGame` automatically returns to `Setup`.
 pub const ENDING_TO_SETUP_DELAY_TICKS: u32 = 300;
 
-/// 房间最大玩家数上限（`request_new_player` 与 `handle_new_connection_event` 共享门限）。
-///
-/// 证据档：**逐位**（Linux / Android arm64 / Windows 2.0.60 三平台均以无符号比较 `< 10` 门控）。
+/// Maximum number of players allowed in a room.
 pub const MAX_PLAYERS: usize = 10;
 
-/// 单名玩家最大士兵数上限（`add_soldier_to_player` 门限）。
-///
-/// 证据档：**逐位**（Linux / Android arm64 / Windows 2.0.60 三平台均以无符号比较 `< 5` 门控）。
+/// Maximum number of soldiers owned by a single player.
 pub const MAX_SOLDIERS_PER_PLAYER: usize = 5;
 
-/// `execute_results` 弹道激活与命中/销毁前摇 tick 数（60 tick = 60 Hz 下 1.0 秒）。
-///
-/// 证据档：**逐位**（三平台 `execute_results` 中 `FunctionActive`、`QueueDestroyObstacle`、
-/// `LifeQueuedDeath`、`EffectInfo` 均加立即数 60）。
+/// Lead-in delay in ticks (`60` ticks = `1.0` second at 60 Hz) before fired trajectories and impacts activate.
 pub const EXECUTION_LEAD_IN_TICKS: u32 = 60;
 
-/// `execute_results` 回合结束触发器相对当前 tick 的基础偏移（120 tick = 60 前摇 + 60 淡出）。
-///
-/// 证据档：**逐位**（三平台 `execute_results` 计算 `current_tick + 120 + points.len() / 30`）。
+/// Base tick offset (`120` ticks = `60` lead-in + `60` fade-out) added when scheduling the end-of-turn trigger.
 pub const EXECUTION_END_TURN_OFFSET_TICKS: u32 = 120;
 
-/// 弹道每 tick 揭示点数（30 点/tick，三平台以无符号魔数除法 `/ 30` 计算）。
-///
-/// 证据档：**逐位**。
+/// Trajectory points revealed per simulation tick (`30` points/tick).
 pub const EXECUTION_POINTS_PER_TICK: u32 = 30;
 
-/// `execute_results` 排队销毁障碍的默认炸坑半径（0.5 棋盘单位）。
-///
-/// 证据档：**逐位**（Linux / Android arm64 / Windows 2.0.60 三平台加载双精度常量 0.5）。
+/// Crater radius in board units carved when a shot hits an obstacle.
 pub const OBSTACLE_HOLE_RADIUS: f64 = 0.5;
 
-/// `fire_functions` 构造 `GraphwarShotCalculator` 时使用的采样步长（0.01 棋盘单位）。
-///
-/// 证据档：**逐位**（三平台向 `calculate_shot_results` 传入双精度常量 0.01 与 `dig_holes = true`）。
+/// Path sampling step in board units used by `GraphwarShotCalculator`.
 pub const SHOT_STEP: f64 = 0.01;
 
-/// `TimeMode` 到单回合时限 tick 数的映射（60 Hz）。
-///
-/// 证据档：**逐位**（Android arm64 `GraphwarTurnManager::next_turn` 六分支立即数：
-/// `Timer30s = 1800`、`Timer1m = 3600`、`Timer2m = 7200`、`Timer3m = 10800`、
-/// `Timer5m = 18000`、`TimerInf = None`）。
+/// Maps a `TimeMode` setting to its per-turn tick budget at 60 Hz (`None` for unlimited).
 pub const fn time_mode_turn_ticks(mode: TimeMode) -> Option<u32> {
     match mode {
         TimeMode::Timer30s => Some(1800),
@@ -217,204 +185,32 @@ pub const fn time_mode_turn_ticks(mode: TimeMode) -> Option<u32> {
     }
 }
 
-/// GSM +48 原样保留计算器的 32 字节枚举。0x472470 只对其中三个变体产生事件。
 pub use crate::graphwar_shot_calculator::GraphwarShotResult as ShotResult;
 
-/// 0x4708b6 每项 16 字节，0x47091f 通过虚表 +0x20 传入 &mut Self。
-/// 0x959350 的实例零捕获，入口 0x4759f0。FnMut 是据调用槽推断的约束。
+/// Scheduled callback invoked on a target simulation tick.
 pub type TickTrigger = Box<dyn FnMut(&mut GraphwarGameStateManager)>;
-
-/// `tick_event` 的判别值（订阅 1；也是 [`Event::TickEvent`]）。
-pub const EVENT_TICK: u16 = 0;
-/// `new_connection_event` 的判别值（订阅 2）。
-pub const EVENT_NEW_CONNECTION: u16 = 5;
-/// `connection_removed_event` 的判别值（订阅 4）。
-pub const EVENT_CONNECTION_REMOVED: u16 = 6;
-/// `entity_removed_event` 的判别值（订阅 3）。
-pub const EVENT_ENTITY_REMOVED: u16 = 14;
-/// `function_points_event` 的判别值（订阅 5）。
-pub const EVENT_FUNCTION_POINTS: u16 = 37;
-/// `skin_graphics_info_event` 的判别值（订阅 6）。
-pub const EVENT_SKIN_GRAPHICS_INFO: u16 = 51;
-/// `chat_message_event` 的判别值（订阅 7）。
-pub const EVENT_CHAT_MESSAGE: u16 = 71;
-
-/// 一条订阅（`new` 里一次 `subscribe_to_event`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Subscription {
-    /// 事件名（`.rodata` 原文，长度已与 `docs/07` §7.2 对上）。
-    pub name: &'static str,
-    /// 判别值（`0x3d38f0` 的分派结果）。
-    pub tag: u16,
-    /// 原版处理器名（arm64 `.symtab` 原文；x86 侧无名）。
-    pub handler: &'static str,
-    /// 订阅点：`0x477bc0` 体内那条 `call [0x9bac88]`。
-    pub site: u64,
-    /// 处理器入口（x86 vaddr）。
-    pub entry: u64,
-    /// 处理器**体内**（不含被调函数）的 `add_event` 处数。
-    pub add_event: usize,
-    /// 我方是否真的实现了这个处理器（7/7 均已落码，见模块文档 §4）。
-    pub landed: bool,
-}
-
-/// `GraphwarGameStateManager::new` 的 7 条订阅（**观测**，见模块文档 §1）。
-pub const SUBSCRIBED_EVENTS: [Subscription; 7] = [
-    Subscription {
-        name: "tick_event",
-        tag: EVENT_TICK,
-        handler: "GraphwarGameStateManager::handle_tick",
-        site: 0x477c92,
-        entry: 0x470840,
-        add_event: 1,
-        landed: true,
-    },
-    Subscription {
-        name: "new_connection_event",
-        tag: EVENT_NEW_CONNECTION,
-        handler: "GraphwarGameStateManager::handle_new_connection_event",
-        site: 0x477ce8,
-        entry: 0x477140,
-        add_event: 4,
-        landed: true,
-    },
-    Subscription {
-        name: "entity_removed_event",
-        tag: EVENT_ENTITY_REMOVED,
-        handler: "GraphwarGameStateManager::handle_entity_removed_event",
-        site: 0x477d3e,
-        entry: 0x476a20,
-        add_event: 1,
-        landed: true,
-    },
-    Subscription {
-        name: "connection_removed_event",
-        tag: EVENT_CONNECTION_REMOVED,
-        handler: "GraphwarGameStateManager::handle_connection_removed_event",
-        site: 0x477d94,
-        entry: 0x477540,
-        add_event: 2,
-        landed: true,
-    },
-    Subscription {
-        name: "function_points_event",
-        tag: EVENT_FUNCTION_POINTS,
-        handler: "GraphwarGameStateManager::handle_function_points",
-        site: 0x477dea,
-        entry: 0x4758b0,
-        add_event: 1,
-        landed: true,
-    },
-    Subscription {
-        name: "skin_graphics_info_event",
-        tag: EVENT_SKIN_GRAPHICS_INFO,
-        handler: "GraphwarGameStateManager::handle_graphics_info",
-        site: 0x477e40,
-        entry: 0x4741a0,
-        add_event: 1,
-        landed: true,
-    },
-    Subscription {
-        name: "chat_message_event",
-        tag: EVENT_CHAT_MESSAGE,
-        handler: "GraphwarGameStateManager::handle_chat_message",
-        site: 0x477e96,
-        entry: 0x473d00,
-        add_event: 0,
-        landed: true,
-    },
-];
 
 pub use crate::_scaffold::offline_events::GsmEvents;
 
-/// 〔观测〕Linux 0x477bc0、0x522b50。偏移相对 Rc 盒的 +0x18。
+/// Authoritative or mirrored room and match state manager.
 #[repr(C)]
 pub struct GraphwarGameStateManager {
     pub game_name: String,
-    /// 数据 `+0x18` 上的连接号表。0x477304 接纳时写入，0x470eb0 同步时克隆。
-    ///
-    /// 依据 `handle_chat_message` (`0x473dbf`–`0x473df6`)：遍历它，逐个查"是否已在
-    /// `skip_votes` 里"，**全都在**才往下走（= 所有人都同意跳过）。
+    /// Admitted connection IDs tracked for synchronization and `-skip` voting.
     pub players: Vec<u32>,
-    /// `fire_functions` 产出的待执行结算项列表（原版 `GraphwarGameStateManager` 实例内 Vec 字段），
-    /// 在 `execute_results_on_container` 中被逐条取出并消费。
+    /// Calculated shot outcomes buffered between `fire_functions` and `execute_results`.
     pub shot_results: Vec<ShotResult>,
-    /// 数据 **`+0x48`**（元素指针 `+0x50` / len `+0x58`）的 `Vec<u32>`：
-    /// **"已登记、还没开火的士兵 id"**（T114 落码时新增，见 `docs/06-verification.md` (6-161)）。
-    ///
-    /// 四条独立证据（`观测`）：
-    /// * `request_fire_function` 把 `&mut self+0x48` 交给 `Vec::retain`（`0x4754eb lea rdi,[rbx+0x48]`
-    ///   + `0x475514 call`），而 `Vec::retain` 的单态化体按 `+8` 取元素指针、按 `+0x10` 取 len
-    ///   ⇒ 该 Vec 的 (ptr, len) 在 `+0x50` / `+0x58`；
-    /// * 同一函数随后读 `0x475519 cmp qword [rbx+0x58], 0`（= **len == 0**）作闸门 ⇒ `+0x58` 是 len；
-    /// * `fire_functions`（`0x470eb0`，F1）**消费并清空**它（arm64 `str xzr,[x25,#0x58]`）。
-    ///   ⇒ 它装的就是"这一批要开火的士兵"，用完清空；
-    /// * 元素是**士兵 id**：retain 的谓词拿元素去查 `GraphwarSoldierManager` 那张
-    ///   `soldier_id → owner_id` 表的 key（`docs/06-verification.md` (6-161.2) 的指令清单）。
-    ///
-    /// **四个写点全部定名**（`docs/06-verification.md` (6-165)，T118 补齐）：
-    /// * **登记（整表替换）**：[`Self::set_state`]（`0x4780c0`）
-    ///   在状态 **2 `WaitingForFunctions` / 4 `SynchronizingResults`** 两支里，把本表
-    ///   **整表 ← `TurnManager::get_current_turn_soldiers()`**（旧缓冲区先 `__rust_dealloc`）；
-    /// * **摘除（按玩家）**：[`Self::request_fire_function`] 的 `Vec::retain`（`0x4754c0`）；
-    /// * **摘除（按 owner，摘空发 38）**：[`Self::handle_function_points`]（`0x4758b0`）；
-    /// * **摘除（单个，并广播 33）**：[`Self::report_fired_function`]（arm64 `0x4ab5dc`）；
-    /// * **清空**：`fire_functions`（`0x470eb0`，arm64 `0x4a7218` `str xzr,[x25,#0x58]`，
-    ///   清之前先按表逐条广播 33）。
-    ///
-    /// ⚠️ **T114（`docs/06-verification.md` (6-163.9) 遗留 3）的前提已被本轮证伪**：往这张表"登记"的代码
-    /// **不在** `request_update_function`（`0x475f50`）一族里 —— 那个函数整条（x86 `0x3c8` B /
-    /// arm64 `0x394` B，两个架构逐指令读完）只写 `GraphwarFunctionManager` 的函数表，
-    /// **一处都没有**写 `data+0x48/+0x50/+0x58`（见 §165.3 的负对照 N1）。
-    /// 所以登记路径**不需要**动 `src/game.rs`，本模块就是它的原版归属。
-    ///
-    /// 三字偏移（`+0x48` cap / `+0x50` ptr / `+0x58` len）由 ≥4 个独立读写点互证，
-    /// 详见 [`Self::set_state`] 的文档。
+    /// Active-turn soldier IDs that have not yet fired or finished point synchronization.
     pub pending_fire: Vec<u32>,
-    /// 数据 **`+0x60`**（cap）/ **`+0x68`**（ptr）/ **`+0x70`**（len）的 `Vec<u32>`：
-    /// **同步阶段还在等结果的连接 id 表**（T128 落码时新增，见 `docs/06-verification.md` (6-175)）。
-    ///
-    /// 断线分支（`观测`）：`handle_connection_removed_event`（`0x477540`）末尾
-    /// ```text
-    /// 0x47780a  mov rax,[rbx+0x28] ...   ← 上一条 Vec（data+0x18 基 = players）的 retain
-    /// 0x477847  mov rax,[rbx+0x70]       ; len
-    /// 0x477854  mov rdx,[rbx+0x68]       ; ptr
-    /// 0x477860  cmp dword [rdx+rcx*4], ebp ; 线性找这个 connection_id
-    /// 0x4778c0  mov [rbx+0x70], rcx      ; 写回新 len（= Vec::retain 的压实写回）
-    /// 0x477913  test rcx,rcx / jne 0x477920
-    /// 0x477918  mov rdi,rbx / call 0x472470   ; ★ len == 0 ⇒ execute_results
-    /// ```
-    /// ⇒ (cap@`+0x60`, ptr@`+0x68`, len@`+0x70`)，元素 = **connection id**（拿来跟事件里的 id 比）。
-    ///
-    /// 〔逐位〕双人房中连接 11、12 对应玩家 70、73。0x470eb0 写入 [11,12]，
-    /// 0x3dee00 处理来自 11 的两次确认后均剩 [12]，12 确认才进入执行阶段。
+    /// Connection IDs still expected to confirm `FunctionsCalculated` during `SynchronizingResults`.
     pub sync_waiting: Vec<u32>,
-    /// 数据 **`+0x80`**（data ptr）/ **`+0x88`**（len）的一条 `Vec<u32>`：**敲过 `-skip` 的 entity id**。
-    ///
-    /// 依据 `handle_chat_message` (`0x473d4d`–`0x473daf`)：先在表里线性找 `entity_id`
-    /// （4 字节步长），找不到就 `push`（`0x473daf mov %rbx,0x88(%rdi)` 写回长度）。
-    /// 容量那一格在 `+0x78`（`0x473d89 cmp %rbx,0x78(%rdi)`）。
+    /// Entity IDs that have submitted `-skip` votes in the current match.
     pub skip_votes: Vec<u32>,
-    /// 数据 **+0x90**（cap）/ **+0x98**（ptr）/ **+0xa0**（len）的 `Vec<u32>`：
-    /// **"已请求移除的实体 id"表**，**只追加**。（T111 落码时新增；见 `docs/06-verification.md` (6-157.3)）
-    ///
-    /// 三个写点（同一条 `push` 序列，逐条逐指令抄的）：
-    /// * `remove_all_players`（`0x4737a0`）：`0x473879`–`0x4738a4`，**每人一次**；
-    /// * `remove_soldier_from_player`（`0x476830`）：`0x4768e8`–`0x476913`，**只推最后那个士兵**；
-    /// * `request_remove_player`（`0x475590`）：`0x4757a8`–`0x4757d3`，**无条件**推
-    ///   （连"找不到这个玩家"也推）。
-    ///
-    /// ⚠️ **未证**：全 `.text` 里没有观测到读这个表的地方（本轮只做了三个写点的
-    /// `addr_probe dis`，没做全段 `0x90(%r..)` xref 扫描）⇒ **消费方未知**。
-    /// 所以它只被如实记录，不参与任何判决。
+    /// Entity IDs queued for removal whose `EntityRemoved` event has not yet been processed.
     pub removed_entities: Vec<u32>,
-    /// 原版 `GraphwarGameStateManager` 断开连接原因（`Option<String>`，由 `set_disconnect_reason`
-    /// 与下行 `ConnectionRemoved` 臂写入，由 `get_disconnect_reason` 读取）。
+    /// Optional reason string recorded when a connection is terminated.
     pub disconnection_reason: Option<String>,
-    /// `EndingGame` 进入后排定的自动返回 `Setup` 截止 tick（数据偏移 192..200）。
-    ///
-    /// 由 `queue_end_turn_trigger` 闭包在进入 `EndingGame` 时设为 `Some(current_tick + 300)`；
-    /// `handle_tick` 第 ③ 段在服务端侧判 `now_tick > target` 时清为 `None` 并回 `Setup`。
+    /// Target tick after which the server automatically transitions from `EndingGame` back to `Setup`.
     pub return_to_setup_tick: Option<u32>,
     pub turn_limit: Option<u32>,
     self_weak: Weak<RefCell<Self>>,
@@ -422,49 +218,19 @@ pub struct GraphwarGameStateManager {
     container: Weak<RefCell<GraphwarModuleContainer>>,
     pub pending_tick_triggers: HashMap<u32, Vec<TickTrigger>>,
     pub turn_count: u32,
-    /// 数据 **`+0x11c`**：**本管理器是不是"权威侧"（server）**（T114 落码时新增，见 `docs/06-verification.md` (6-161)）。
-    ///
-    /// 证据链（`观测`，三段独立）：
-    /// * **唯一写点 = 构造器**：x86 `0x522d3e mov byte ptr [rbx+0x134], al`（对象口径；
-    ///   `data = 对象 + 0x18` ⇒ 数据口径 `+0x11c`），arm64 同位置 `strb w22,[x19,#0x134]`；
-    ///   全 `.text` 里**再没有**第二处写 `+0x11c`/对象 `+0x134` 的指令（两个架构都扫过）。
-    /// * **实参由两个 `new` 调用点给出**：`GraphwarGameClient::new` 传 **0**（`mov w3, wzr`）、
-    ///   `game_server_thread` 传 **1**（`mov w3, #1`）⇒ 值 = "我是不是服务端"。
-    /// * **6 个读点全是只有服务端才做的事**：`handle_tick` 的自到点开火 ×2、
-    ///   `request_fire_function` 的"全员到齐就开火"、`handle_chat_message` 的 `-skip` 计票、
-    ///   `handle_entity_removed_event` ×1、`handle_connection_removed_event` ×2（arm64 符号表口径）。
+    /// `true` on the authoritative server instance, `false` on client instances.
     pub is_server: bool,
-    /// 靶子部分命中回合末全复原标志（数据偏移 285 / RcInner 偏移 309，C-04 三平台裁决）。
-    ///
-    /// 构造默认 `false`；仅第 6 / 8 / 10 / 13 / 17 关由对应 `setup_level_*` 置为 `true`。
+    /// When `true`, revives all targets at end of turn if at least one target survived.
     pub reset_targets_on_partial_hit: bool,
-    /// 数据 **`+0x11e`**（对象 `+0x136`）：**房间已锁**。
-    ///
-    /// * 写点**只有一处**：`set_lock` (`0x477fa5` `mov %sil,0x11e(%rdi)`)；
-    /// * 读点：`handle_new_connection_event` (`0x477172` `cmpb $0x0,0x11e(%rbx)`)、
-    ///   `GamewarGameClient::request_lock_change` (`0x5174f0`，**取反**后发 `LockRequest`)、
-    ///   以及经对象口径的两处 `0x3e29c5`（`handle_server_remote_event`，服务端下发的锁位落地）
-    ///   与 `0x4520a7`（`game_server_thread`，线程收尾清零）。
-    ///
-    /// 证据档：**观测**（写点/读点/信号 tag 三齐）。T84 §113.6 第 5 条把它记成"推断"，本轮升档。
+    /// Whether the lobby is locked against new connections.
     pub lock: bool,
-    /// 数据 **`+0x11f`**（对象 `+0x137`）：**结局字节**。
-    ///
-    /// * 取值语义见 [`GraphwarGameResult::from_alive`]（`0` = Team1 赢 / `1` = Team2 赢 /
-    ///   `2` = 平局）；`3` = **未定**（`start_game` `0x46f761` `movb $0x3,0x11f(%r12)`）；
-    /// * 写点还有 `set_state` (`0x478236` `mov $0x2,%al; sub %dl,%al` ⇒ 写 `2-(x&1)` ∈ {1,2})
-    ///   与 `queue_end_turn_trigger` 的闭包 (`0x475c14`)；
-    /// * 读点 `check_save_level` (`0x3afd95` `movzbl 0x137(%rax)` → `test bpl,bpl; jne ret`)：
-    ///   **非 0 就不写战役存档** ⇒ 战役里只有 Team1（本地玩家）赢的那一局才写进度。
-    ///
-    /// 证据档：**观测**（三处写点 + 两处读点）。`0x46be70` 的 TypeId 见 §140.6。
-    /// ELF 与 Windows 用 3 表示未定，macOS 用 0xff。源码只判断 None。
+    /// Decided match result once `EndingGame` is entered.
     pub winner: Option<GraphwarGameResult>,
     pub state: GraphwarGameState,
 }
 
 const _: () = {
-    use std::mem::{size_of, offset_of};
+    use std::mem::{offset_of, size_of};
     type G = GraphwarGameStateManager;
     assert!(size_of::<G>() == 296);
     assert!(size_of::<ShotResult>() == 32);
@@ -493,7 +259,7 @@ const _: () = {
 };
 
 impl Default for GraphwarGameStateManager {
-    /// 供独立探针使用。实际装配由 new 创建自弱引用并安装订阅。
+    /// Creates an unwired standalone instance for unit probes.
     fn default() -> Self {
         Self::initial(Rc::default(), Weak::new(), Weak::new(), false)
     }
@@ -534,7 +300,7 @@ impl GraphwarGameStateManager {
         }
     }
 
-    /// Linux 0x477bc0，前七个注册点和按 id 排列的虚表见 game_client_truth。
+    /// Constructs the game state manager, registers its seven event subscriptions, and broadcasts the initial state.
     pub fn new(
         handler: &mut GraphwarEventHandler,
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
@@ -549,29 +315,33 @@ impl GraphwarGameStateManager {
                 is_server,
             ))
         });
-        manager.borrow_mut().subscribe_to_events_event_handler(handler);
+        manager
+            .borrow_mut()
+            .subscribe_to_events_event_handler(handler);
         let state = manager.borrow().state;
         manager.borrow_mut().set_state(state);
         manager
     }
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
-        // 0x477ae0..0x477ba0。七个捕获各自独立，均只持自己的弱引用。
         macro_rules! subscribe {
-            ($index:literal, $method:ident) => {{
+            ($name:literal, $method:ident) => {{
                 let caller = self.self_weak.clone();
-                handler.subscribe_to_event(SUBSCRIBED_EVENTS[$index].name, Box::new(move |event| {
-                    WeakCaller::call(caller.clone(), Self::$method, event);
-                }));
+                handler.subscribe_to_event(
+                    $name,
+                    Box::new(move |event| {
+                        WeakCaller::call(caller.clone(), Self::$method, event);
+                    }),
+                );
             }};
         }
-        subscribe!(0, handle_tick);
-        subscribe!(1, handle_new_connection_event);
-        subscribe!(2, handle_entity_removed_event);
-        subscribe!(3, handle_connection_removed_event);
-        subscribe!(4, handle_function_points);
-        subscribe!(5, handle_graphics_info);
-        subscribe!(6, handle_chat_message);
+        subscribe!("tick_event", handle_tick);
+        subscribe!("new_connection_event", handle_new_connection_event);
+        subscribe!("entity_removed_event", handle_entity_removed_event);
+        subscribe!("connection_removed_event", handle_connection_removed_event);
+        subscribe!("function_points_event", handle_function_points);
+        subscribe!("skin_graphics_info_event", handle_graphics_info);
+        subscribe!("chat_message_event", handle_chat_message);
     }
 
     fn current_tick(&self) -> u32 {
@@ -580,8 +350,8 @@ impl GraphwarGameStateManager {
             .current_tick
     }
 
-    /// 0x473520。按生命表查队伍，靶子也能让该队留在场上。
-    /// 0x473591 先取全部 ID，再在每次循环里按存活位决定是否借用队伍表。
+    /// Checks `LifeState` and `TeamTable` to determine whether `(Team1, Team2)` each have at least one living entity.
+    /// Both soldiers and targets are tracked in `LifeState` and keep their assigned team alive.
     pub fn get_alive_teams(&self) -> (bool, bool) {
         let teams = self.get_module::<TeamTable>();
         let life = self.get_module::<LifeState>();
@@ -590,7 +360,6 @@ impl GraphwarGameStateManager {
         for id in ids {
             let life = life.borrow();
             if life.get_alive(id) == Some(true) {
-                // 0x47364a 查队期间保留当前的生命借用。两队均存活也继续遍历。
                 if let Some(team) = teams.borrow().get_team(id) {
                     alive[team.as_byte() as usize] = true;
                 }
@@ -599,8 +368,8 @@ impl GraphwarGameStateManager {
         (alive[0], alive[1])
     }
 
-    /// 0x470840。精确取出本 tick 的闭包。回调可再次排程或切换状态，
-    /// 后续两段分别在执行时读取回合截止时刻和回大厅截止时刻。
+    /// Fires callbacks scheduled for `current_tick`, triggers server auto-fire on turn timeout,
+    /// and returns the server from `EndingGame` to `Setup` once `return_to_setup_tick` elapses.
     pub fn handle_tick(&mut self, event: &GraphwarEvent) {
         let &GraphwarEvent::Tick(ge::TickEvent { current_tick }) = event else {
             panic!()
@@ -626,16 +395,14 @@ impl GraphwarGameStateManager {
         }
     }
 
-    /// Windows 0x590b0。准备页的请求只在 Setup 转交给 0x59730。
-    /// 全员投票重新生成关卡则直接进入 setup_and_start_game。
+    /// Handles a lobby start request when currently in `Setup`.
     pub fn request_start_game(&mut self) {
         if self.state == GameState::Setup {
             self.setup_and_start_game();
         }
     }
 
-    /// Linux 0x474490。0x474797 确认两队齐备且没有待移除记录后才创建生成器。
-    /// 0x474856 的两条闭包来自内联的 generate_level，Windows 0x59a22 仍有独立调用。
+    /// Generates a new random level and starts the match if both teams are populated and no removals are pending.
     pub fn setup_and_start_game(&mut self) {
         if !self.can_start() {
             return;
@@ -648,17 +415,18 @@ impl GraphwarGameStateManager {
         self.start_game();
     }
 
-    /// Linux 0x46f690。开局在同一次回合管理器可变借用里依次重排玩家、
-    /// 重建士兵列表并推进首回合，释放后才由 set_state 查询待提交名单。
+    /// Resets entity life states, clears functions, initializes player and soldier turn queues, and enters `WaitingForFunctions`.
     pub fn start_game(&mut self) {
         let sync_connection_id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
         self.emit(GraphwarEvent::NewConnection(ge::NewConnectionEvent {
             connection_id: sync_connection_id,
         }));
-        self.emit(GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
-            connection_id: sync_connection_id,
-            reason: None,
-        }));
+        self.emit(GraphwarEvent::ConnectionRemoved(
+            ge::ConnectionRemovedEvent {
+                connection_id: sync_connection_id,
+                reason: None,
+            },
+        ));
 
         self.skip_votes.clear();
         self.winner = None;
@@ -667,7 +435,6 @@ impl GraphwarGameStateManager {
         {
             let functions = self.get_module::<GraphwarFunctionManager>();
             let soldiers = self.get_module::<SoldierTable>();
-            // 0x46f7c8..0x46f894 遍历期间持有士兵的共享借用。
             for &id in soldiers.borrow().get_all_soldiers() {
                 functions.borrow_mut().set_function(id, "", None);
             }
@@ -702,10 +469,8 @@ impl GraphwarGameStateManager {
         )
     }
 
-    /// 上行 38 的确认单位是连接。下行 37 的 owner 则由 `handle_function_points` 处理。
-    /// 〔观测〕macOS 2.0.57/60 的 Vec<u32>::retain 闭包带本方法名。
-    /// Linux 0x3dfe70 检查状态，0x3e1675 写回长度，原本为空也走 0x3e1688。
-    /// 返回值仅给宿主报告本次是否触发结算。
+    /// Records `FunctionsCalculated` confirmation from `connection_id` during `SynchronizingResults`,
+    /// advancing to `execute_results` once all awaited connections have confirmed.
     pub fn set_function_calculated(&mut self, connection_id: u32) -> Option<ExecuteResultsPlan> {
         if self.state != GameState::SynchronizingResults {
             return None;
@@ -749,25 +514,15 @@ impl GraphwarGameStateManager {
     }
 }
 
-/// 轴档的**换档表**（`request_axis_mode_change`，`0x4764b0`）。
-///
-/// 逐位：`0x4764f8 movzx ecx,byte [rbx+0x31]` / `0x4764fc shl cl,3` /
-/// `0x4764ff mov edx,0x2010003` / `0x476504 shr edx,cl` / `0x47651b mov [rbx+0x31],dl`
-/// ⇒ 新值 = `(0x0201_0003 >> (8·旧值)) & 0xff` = 表中的 `[3,0,1,2][旧值]`
-/// ⇒ **`EveryUnit → NoAxis → OnlyMain → EveryFive → EveryUnit`**（= 旧值 − 1 mod 4）。
+/// Cyclic transition table for `request_axis_mode_change` (`EveryUnit -> NoAxis -> OnlyMain -> EveryFive -> EveryUnit`).
 pub const AXIS_MODE_CHANGE: [AxisMode; 4] = [
-    AxisMode::EveryUnit, // 0 → 3
-    AxisMode::NoAxis,    // 1 → 0
-    AxisMode::OnlyMain,  // 2 → 1
-    AxisMode::EveryFive, // 3 → 2
+    AxisMode::EveryUnit,
+    AxisMode::NoAxis,
+    AxisMode::OnlyMain,
+    AxisMode::EveryFive,
 ];
 
-/// 时间档的**换档表**（`request_time_mode_change`，`0x4765f0`）。
-///
-/// 逐位：`0x476638 movzx ecx,byte [rbx+0x30]` / `0x47663c shl cl,3` /
-/// `0x47663f movabs rdx,0x504030201` / `0x476649 shr rdx,cl` / `0x476661 mov [rbx+0x30],dl`
-/// ⇒ 新值 = `(0x0504_0302_01 >> (8·旧值)) & 0xff` = `[1,2,3,4,5][旧值]`，
-/// 旧值 5 时那一位读出来是 0 ⇒ **`Timer30s → Timer1m → Timer2m → Timer3m → Timer5m → TimerInf → Timer30s`**（+1 mod 6）。
+/// Cyclic transition table for `request_time_mode_change` (`Timer30s -> Timer1m -> Timer2m -> Timer3m -> Timer5m -> TimerInf -> Timer30s`).
 pub const TIME_MODE_CHANGE: [TimeMode; 6] = [
     TimeMode::Timer1m,
     TimeMode::Timer2m,
@@ -777,14 +532,14 @@ pub const TIME_MODE_CHANGE: [TimeMode; 6] = [
     TimeMode::Timer30s,
 ];
 
-/// 宿主用于观察 `-skip` 的分支。原版回调返回单元值，全员通过时尾调开局。
+/// Result of evaluating a chat message for `-skip` voting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkipVote {
-    /// 不是 `-skip` / 闸门没过 —— 原版在这里 `ret`（`0x473e27` 那一组出口）。
+    /// Message is not `-skip` or was received on a non-server instance.
     Ignored,
-    /// 记了一票，但还有人没投 ⇒ 原版落到 `0x473e27` `ret`。
+    /// Vote was recorded, but not all connected players have voted or start conditions are unmet.
     Recorded,
-    /// 全员都投过 ⇒ 原版尾跳 `setup_and_start_game`（`0x473e1e`/`0x473e22`）。
+    /// Every connected player has voted `-skip` in a non-campaign match during `WaitingForFunctions`.
     AllVoted,
 }
 
@@ -793,132 +548,73 @@ impl GraphwarGameStateManager {
         self.state
     }
 
-    /// 原版 `GraphwarGameStateManager::set_state`（**`0x4780c0`**，`0x22d` = 557 B）里
-    /// **与待开火表（数据 `+0x48`）有关的那一段** —— 这就是 T114（`docs/06-verification.md` (6-163.9) 遗留 3）
-    /// 留下的"登记半边"：**进 `WaitingForFunctions` / `SynchronizingResults` 时，整表 ← 本回合的士兵表**。
-    ///
-    /// 逐条指令（x86 `0x4780c0`；arm64 `0x4ae398` / `0x28c` = 652 B 逐段同形，符号名由未 strip
-    /// 的 arm64 `.symtab` 钉死为 `GraphwarGameStateManager::set_state`）：
-    ///
-    /// ```text
-    /// 0x4780cc  mov byte [rdi+0x120], bpl      ; ① 先落状态字节（`GameState::index()`）
-    /// 0x4780fa  lea rdi,[r14+0x18] / 0x478111 call *[0x9bac80]=0x3d3530
-    ///                                          ; ② add_event(tag `0x8000_0000_0000_001E` = 30 GameStateInfo{state})
-    /// 0x47811b  cmp bpl, 2   ; je 0x4781a0     ; ③-a 状态 2 = WaitingForFunctions ⇒ 走刷新
-    /// 0x478125  cmp eax, 4   ; je 0x47815c     ; ③-b 状态 4 = SynchronizingResults ⇒ 走刷新
-    /// 0x47812a  cmp eax, 6   ; jne 0x47823c    ; ③-c 状态 6 = EndingGame 是另一段（胜负字节 `+0x11f`，
-    ///                                          ;      我方在 §7 的 `LevelRules` 一族里，不在本函数）
-    /// 0x4781a0  lea rdi,[rbx+0xe0] / 0x4781a7 call 0x46ce20
-    ///                                          ; ④ get_module_wk::<GraphwarTurnManager>（wk 单态）
-    /// 0x4781dd  call 0x463460                  ; ⑤ TurnManager::get_current_turn_soldiers() -> Vec<u32>
-    ///                                          ;    （x86 真名已由 `docs/02` §22.3 系列定过）
-    /// 0x4781e2  lea r15,[rbx+0x48]             ; ⑥ 表的三字结构体起点 = data+0x48
-    /// 0x4781e6  mov rsi,[rbx+0x48]             ;    旧 **cap**（三字第 1 个）
-    /// 0x4781ea  test rsi,rsi / je 0x478202     ;    cap == 0 ⇒ 没有缓冲区，不用释放
-    /// 0x4781ef  mov rdi,[rbx+0x50]             ;    旧 **ptr**（第 2 个）
-    /// 0x4781f3  shl rsi,2 / 0x4781f7 mov edx,4 ;    size = cap·4 / align = 4 ⇒ **元素是 u32**
-    /// 0x4781fc  call *[0x9ba5a0]=0x528070      ;    __rust_dealloc(旧 ptr, cap·4, 4)
-    /// 0x478202  mov rax,[rsp+0x20]             ; ⑦ 新 **len**
-    /// 0x478207  mov [r15+0x10], rax            ;    data+0x58 = len
-    /// 0x47820b  movups xmm0,[rsp+0x10]
-    /// 0x478210  movups [r15],xmm0              ;    data+0x48/+0x50 ← {cap,ptr}（16 字节整块搬）
-    /// ```
-    ///
-    /// ⇒ 语义 = **"换到这两个状态时，待开火表 := `get_current_turn_soldiers()`"**；是**替换**
-    /// （旧缓冲区先 free），**不是** push/append，**不查重、不排序**（顺序 = 被调者返回的顺序）。
-    ///
-    /// 表的三字偏移（`+0x48` cap / `+0x50` ptr / `+0x58` len）由 **≥4 个独立读写点互证**：
-    /// 本函数 ⑥⑦；`request_fire_function` 的 `lea rdi,[rbx+0x48]` + `cmp qword [rbx+0x58],0`；
-    /// `fire_functions`（arm64 `0x4a71c8` 读 `+0x58` / `0x4a71d0` 读 `+0x50` / `0x4a7218` 清 `+0x58`）；
-    /// `report_fired_function`（arm64 `0x4ab5ec` / `0x4ab5f4` / `0x4ab67c`）。
-    /// 同一形状在数据 `+0x78/+0x80/+0x88`（`skip_votes`，见 [`GraphwarGameStateManager::skip_votes`]）上重复出现
-    /// ⇒ 本构建的 `Vec` 三字次序是 **(cap, ptr, len)**（`retain` 的入口实参 `&data+0x48` 与它按 `+8` 取
-    /// ptr、按 `+0x10` 取 len 完全自洽）。
-    ///
-    /// 证据档：**逐位**（两架构指令序列 + 五个立即数 `2 / 4 / 6 / 30 / (size=cap·4, align=4)`
-    /// + 三个被调者 `0x46ce20`(wk 单态) / `0x463460`(真名) / `0x528070`(`__rust_dealloc`) 全部定名）。
-    ///
-    /// 0x4780cc 先写阶段，0x478111 发布 tag 30 并归还队列，随后才查回合或队伍。
+    /// Updates the game state, emits `GameStateInfo`, refreshes `pending_fire` on `WaitingForFunctions`
+    /// and `SynchronizingResults`, and computes `winner` on `EndingGame`.
     pub fn set_state(&mut self, state: GraphwarGameState) {
         self.state = state;
-        self.emit(GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state: state }));
+        self.emit(GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent {
+            game_state: state,
+        }));
         match state {
             GameState::WaitingForFunctions | GameState::SynchronizingResults => {
-                self.pending_fire = self.get_module::<TurnManager>()
+                self.pending_fire = self
+                    .get_module::<TurnManager>()
                     .borrow()
                     .get_current_turn_soldiers();
             }
             GameState::EndingGame => {
                 let (a, b) = self.get_alive_teams();
-                self.winner = Some(GraphwarGameResult::from_alive(a, b, self.turn_limit.is_some()));
+                self.winner = Some(GraphwarGameResult::from_alive(
+                    a,
+                    b,
+                    self.turn_limit.is_some(),
+                ));
             }
             _ => {}
         }
     }
 
-    /// 对应原版 `GraphwarGameStateManager::set_disconnect_reason`：写入断开原因，不发事件。
+    /// Sets the disconnection reason without emitting an event.
     pub fn set_disconnect_reason(&mut self, reason: Option<String>) {
         self.set_disconnection_reason(reason);
     }
 
-    /// 对应原版 `GraphwarGameStateManager::get_disconnect_reason`：读取断开原因。
+    /// Returns the recorded disconnection reason, if any.
     pub fn get_disconnect_reason(&self) -> Option<&str> {
         self.disconnection_reason()
     }
 
-    /// Linux `0x472400`，`0x472405/0x47240b` 保存 Option 的两字至 +0xc8/+0xcc，
-    /// `0x472433..0x472447` 发布 tag 57。None 和 Some(0) 产生不同的载荷。
+    /// Updates `turn_limit` and emits `TurnLimitInfo`.
     pub fn set_turn_limit(&mut self, limit: Option<u32>) {
         self.turn_limit = limit;
-        self.emit(GraphwarEvent::TurnLimitInfo(ge::TurnLimitInfoEvent { turn_limit: limit }));
+        self.emit(GraphwarEvent::TurnLimitInfo(ge::TurnLimitInfoEvent {
+            turn_limit: limit,
+        }));
     }
 
-    /// 以 `Option<u32>` 口径读取当前回合上限。
     pub fn turn_limit_opt(&self) -> Option<u32> {
         self.turn_limit
     }
 
-    /// Windows 0x57900、Android 0x4a8460，Linux 0x46f914 内联入队。
+    /// Updates `turn_count` and emits `TurnCountInfo`.
     pub fn set_turn_count(&mut self, count: u32) {
         self.turn_count = count;
-        self.emit(GraphwarEvent::TurnCountInfo(ge::TurnCountInfoEvent { turn_count: count }));
+        self.emit(GraphwarEvent::TurnCountInfo(ge::TurnCountInfoEvent {
+            turn_count: count,
+        }));
     }
 
-    /// 以 `u32` 口径读取当前回合计数。
     pub fn turn_count_u32(&self) -> u32 {
         self.turn_count
     }
 
-    /// 原版 `GraphwarGameStateManager::set_lock`（**`0x477fa0`**，`0x68` 字节）。
-    ///
-    /// 全函数只有三步（逐条指令）：
-    ///
-    /// ```text
-    /// 0x477fa5  mov byte [rdi+0x11e], sil    ; ① 写房间锁位
-    /// 0x477fac  mov rbx, [rdi+0xd8]          ; ② 取事件队列 Rc
-    /// 0x477fcb  movabs rax, 0x8000000000000045 ; ③ tag word ⇒ 判别值 0x45 = 69 LockInfo
-    /// 0x477fc6  mov byte [rsp+0x10], sil     ;    载荷 = 1 字节（同一个布尔）
-    /// 0x477fdf  call [slot 0x9bac80] -> 0x3d3530   ; add_event（只一条）
-    /// ```
-    ///
-    /// 写入锁定位，向共享队列发布 `LockInfo`。重复写相同值也会发布。
+    /// Updates the room lock flag and emits `LockInfo` unconditionally.
     pub fn set_lock(&mut self, lock: bool) {
         self.lock = lock;
         self.emit(GraphwarEvent::LockInfo(ge::LockInfoEvent { lock }));
     }
 
-    /// 原版 `GraphwarGameStateManager::set_name`（**`0x478010`**，`0xae` 字节）。
-    ///
-    /// ```text
-    /// 0x47801d  mov rsi, [rdi] / 0x478025 mov rdi, [rbx+8] / mov edx,1
-    /// 0x47802e  call [slot 0x9ba5a0] -> 0x528070   ; ① 先 __rust_dealloc 掉旧的 24 字节缓冲
-    /// 0x478034  mov rax,[r14+0x10] / movups …      ; ② 把入参的 24 字节 String 拷进 self+0x00
-    /// 0x47807f  movabs rax, 0x800000000000001d     ; ③ tag word ⇒ 判别值 0x1d = 29 GameNameInfo
-    /// 0x47805e  mov rsi, rbx / call [slot 0x9ba8f0] -> 0x91e260  ; ④ 载荷 = self+0x00 的克隆
-    /// 0x478093  call [slot 0x9bac80] -> 0x3d3530   ; add_event（只一条）
-    /// ```
-    ///
-    /// 更新 +0 的游戏名，向共享队列发布 `GameNameInfo`。
+    /// Updates the room name and emits `GameNameInfo`.
     pub fn set_name(&mut self, name: String) {
         self.game_name = name;
         self.emit(GraphwarEvent::GameNameInfo(ge::GameNameInfoEvent {
@@ -926,11 +622,7 @@ impl GraphwarGameStateManager {
         }));
     }
 
-    /// 完整 `GraphwarGameStateManager::handle_graphics_info`（订阅 6：`skin_graphics_info_event`，
-    /// 判别值 51；发布方向补齐判别值 56 `EntityEffectInfo`）。
-    ///
-    /// 0x4741a0 先查前缀。士兵借用跨循环，每个实体单独借用特效管理器。
-    /// 0x474312 先将 56 入队，0x474328 再写表。
+    /// Assigns `EffectType::Ash` to all soldiers owned by `entity_id` when its skin has the bot prefix.
     pub fn handle_graphics_info(&mut self, event: &GraphwarEvent) {
         let GraphwarEvent::SkinGraphicsInfo(ge::SkinGraphicsInfoEvent {
             entity_id,
@@ -950,17 +642,8 @@ impl GraphwarGameStateManager {
         }
     }
 
-    /// 完整 `GraphwarGameStateManager::handle_entity_removed_event`（订阅 3：`entity_removed_event`，
-    /// 判别值 14；发布方向补齐判别值 44 `EffectInfo` 与 `removed_entities`/`pending_fire` 清理）。
-    ///
-    /// 〔观测〕跨架构路径和入队顺序见 `tools/state_slot_oracle.py`。
-    /// 1. 从 `self.removed_entities` 中摘除 `entity_id`（闭合待移除表的消费点）；
-    /// 2. 取士兵、生命、效果、位置、时钟。附着效果表由其管理器的独立订阅清理。
-    /// 3. 枚举 `soldiers.get_soldiers_from_owner(entity_id)`：对每名仍存活（`get_alive & 1 != 0`，
-    ///    跳过 `Dead=0` 与 `Missing=2`）且有位置记录的士兵，分配递增 `effect_id`，写入
-    ///    `GraphwarEffectManager` 并广播 `EffectInfo`（判别值 44，`EffectType::Death`，`start_tick = current_tick`）；
-    /// 4. 从 `self.pending_fire` 中摘除 `entity_id`；若表变空且处于服务端 `WaitingForFunctions`，
-    ///    直接调用 `fire_functions`。此时 0x476d6f 后的士兵借用已释放。
+    /// Cleans up `removed_entities`, spawns `Death` effects for living soldiers owned by `entity_id`,
+    /// removes `entity_id` from `pending_fire`, and triggers `fire_functions` if no pending shooters remain.
     pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
         let &GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
@@ -987,24 +670,26 @@ impl GraphwarGameStateManager {
             }
         }
         self.pending_fire.retain(|&id| id != entity_id);
-        if self.pending_fire.is_empty() && self.is_server && self.state == GameState::WaitingForFunctions {
+        if self.pending_fire.is_empty()
+            && self.is_server
+            && self.state == GameState::WaitingForFunctions
+        {
             self.fire_functions();
         }
     }
 
-    /// 0x472710 登记的闭包，虚表 0x959350，调用体 0x4759f0。
+    /// Schedules the end-of-turn callback at `trigger_tick` to increment turn count, evaluate win/limit
+    /// conditions, optionally revive surviving target sets, or advance to the next turn.
     pub fn queue_end_turn_trigger(&mut self, trigger_tick: u32) {
         self.pending_tick_triggers
             .entry(trigger_tick)
             .or_default()
             .push(Box::new(|gsm| {
                 gsm.set_turn_count(gsm.turn_count.wrapping_add(1));
-                // 0x475a5e..0x475a77 先算出上限比较位，达到上限仍调用 get_alive_teams。
                 let at_limit = gsm.turn_limit.is_some_and(|limit| gsm.turn_count >= limit);
                 let (first, second) = gsm.get_alive_teams();
                 if at_limit || !first || !second {
                     gsm.set_state(GameState::EndingGame);
-                    // 0x475c21 从时钟取值，不能以触发键替代该读数。
                     gsm.return_to_setup_tick =
                         Some(gsm.current_tick().wrapping_add(ENDING_TO_SETUP_DELAY_TICKS));
                     return;
@@ -1012,14 +697,11 @@ impl GraphwarGameStateManager {
                 if gsm.reset_targets_on_partial_hit {
                     let targets = gsm.get_module::<GraphwarTargetManager>();
                     let life = gsm.get_module::<LifeState>();
-                    // 0x475b83 逐个只读借用，找到首个活靶就释放靶表（0x475c7d）。
                     let any_alive = targets
                         .borrow()
                         .get_all_targets()
                         .any(|&id| life.borrow().get_alive(id) == Some(true));
                     if any_alive {
-                        // 0x475ca1 从头重扫。0x475d17..0x475d35 每个写入各自借用，
-                        // 连原本活着的靶子也要重新发布 LifeInfo，清除实际死亡 tick。
                         for &id in targets.borrow().get_all_targets() {
                             life.borrow_mut().set_alive(id, true, None);
                         }
@@ -1030,79 +712,9 @@ impl GraphwarGameStateManager {
             }));
     }
 
-    /// 原版 `GraphwarGameStateManager::handle_new_connection_event`
-    /// （**`0x477140`**，FDE `0x477140..0x477407` = `0x2c7` = 711 字节，8 个 `panic::Location`）。
-    ///
-    /// 订阅 2 的处理器（`new` 里 `0x477ce8` 以 `edx=0x14` 订阅 `new_connection_event`）。
-    /// 真值这一个函数回答的是**"有新连接进来时，这个房间接不接、接的话先给它补什么"**。
-    ///
-    /// ## 全函数逐指令（`tools/addr_probe.py dis 0x477140`）
-    ///
-    /// ```text
-    /// 477156  lea rax,[r15+5]                 ; r15 = 0x8000000000000000 ⇒ tag word = …005
-    /// 47715a  cmp qword [rsi], rax / jne panic; ① 只接 tag 5 NewConnection（否则 debug assert）
-    /// 477166  mov ebp,[rsi+8]                 ; ② 载荷 u32 = connection_id
-    /// 477169  cmp byte [rdi+0x120], 1         ; ③ 闸门 A：GameState == 1 (Setup) ?
-    /// 477170  jne 0x4771bc                    ;    否 ⇒ 分支 ②（拒绝）
-    /// 477172  cmp byte [rbx+0x11e], 0         ; ④ 闸门 B：房间已锁 ?
-    /// 477179  je  0x477208                    ;    未锁 ⇒ 分支 ③（重播局面）
-    /// ---- 分支 ①（0x47717f..0x4771f7）：Setup ∧ 已锁 ⇒ 发 tag 6 ConnectionRemoved{cid}
-    /// 47717f  mov r14,[rbx+0xd8]              ;   发件箱 = Rc<RefCell<EventQueue>>
-    /// 477186  cmp qword [r14+0x10],0 / jne panic   ; RefCell::borrow_mut 的借用检查
-    /// 477191  mov qword [r14+0x10],-1         ;   borrow = 独占哨兵
-    /// 47719d  mov qword [rsp+0x18],r15        ;   载荷 +0x00 = 0x8000…0 = reason:None 哨兵
-    /// 4771a2  mov dword [rsp+0x30],ebp        ;   载荷 +0x18 = connection_id（event+0x20）
-    /// 4771a6  add r15,6 / mov [rsp+0x10],r15  ;   tag word = 0x8000…6 = 6 ConnectionRemoved
-    /// 4771b4  call [slot 0x9bac80]->0x3d3530  ;   add_event（1 处）
-    /// 4771f7  inc qword [r14+0x10]            ;   释放借用（borrow 回 0）
-    /// ---- 分支 ②（0x4771bc..0x4771f7）：状态 ≠ Setup ⇒ **与本分支 ① 逐字节同形**，也发 tag 6
-    /// ---- 分支 ③（0x477208..0x477317）：Setup ∧ 未锁 ⇒ 补局面
-    /// 477208  lea rdi,[rbx+0xe0] / call 0x46d8c0   ; get_module_wk::<GraphwarPlayerManager>
-    /// 477214  test rax,rax / je panic             ;   None ⇒ Option::unwrap panic
-    /// 47723e  mov rcx,[r14+0x48]                  ; ★ 数据 +0x30 = 玩家表 items（见下）
-    /// 477249  shr rdx,0x20 / jne panic            ;   items 的 u32 上界断言
-    /// 477253  cmp rcx,0xa / jae 0x477314          ; ★ **满 10 人 ⇒ 什么也不发、直接返回**
-    /// 47727e  mov byte [rsp+0x18],1               ;   载荷 = 1 字节枚举判别值
-    /// 477283  lea rax,[r15+0x1e] / mov [rsp+0x10],rax ; tag word = …01e = 30 GameStateInfo
-    /// 477294  call add_event                      ;   ③-a 发 GameStateInfo{1}
-    /// 4772b6  call [slot 0x9ba8f0]->0x91e260      ;   ③-b 克隆 self+0x00 的 String（24 B）
-    /// 4772d0  add r15,0x1d / mov [rsp+0x10],r15   ; tag word = …01d = 29 GameNameInfo
-    /// 4772e1  call add_event                      ;   ③-c 发 GameNameInfo{game_name}
-    /// 4772ec  mov r14,[rbx+0x28]                  ;   ③-d data+0x18 基的 Vec<u32> 的 len
-    /// 4772f0  cmp r14,[rbx+0x18] / jne / call 0x82fe80 ; len == cap ⇒ 扩容
-    /// 477304  mov [rax+r14*4],ebp                 ;   push connection_id
-    /// 47730b  mov [rbx+0x28],r14                  ;   写回 len
-    /// ```
-    ///
-    /// ## 三个"已知格"的出处（都不是推断）
-    ///
-    /// * **`data+0x120` = `GameState`**（判别值 `1` = `Setup`）：写点 `set_state`（`0x4780cc`
-    ///   `mov byte [rdi+0x120],bpl`）、读点 `request_axis_mode_change`（`0x4764b7 cmpb $0x1`）/
-    ///   `request_time_mode_change`（`0x4765f7`）/ `request_function_mode_change`（`0x477417`）/
-    ///   `handle_tick`（`0x470989 cmp byte [rbx+0x120],2`）；判别值序 = [`GameState::index`]。
-    /// * **`data+0x11e` = 房间已锁**：全 `.text` **唯一**写点 `set_lock`（`0x477fa5`），
-    ///   并发 tag 69 `LockInfo`（见 [`Self::set_lock`] 的文档）。
-    /// * **`data+0x00` = 游戏名 / 房间名 `String`**：同一个字段被 [`Self::set_name`]（`0x478010`）
-    ///   写、被本函数克隆进 tag 29 `GameNameInfo` 的载荷；`0x91e260` 是 `(out, src)` 形态的
-    ///   **缓冲 clone**（读 `[src+0x10]` 当 len、`[src+8]` 当 ptr、空串写 `dangling=1`）。
-    /// * **`PlayerManager+0x30` = 玩家表 items（表内条目数 = 玩家数）**：
-    ///   `0x46d8c0` 返回的是 `Rc<RefCell<PlayerManager>>`（`[ptr]` = strong、
-    ///   `[ptr+0x10]` = RefCell borrow flag、实例数据从 `[ptr+0x18]` 起），所以代码里的
-    ///   `[r14+0x48]` = **数据 `+0x30`**；而 `src/graphwar_player_manager.rs` §2 已把
-    ///   `+0x18 ctrl / +0x20 bucket_mask / +0x28 growth_left / +0x30 items` 逐位钉住
-    ///   ⇒ `+0x30` 就是 `HashMap<u32,u32>` 的 `items`。
-    ///   `cmp rcx,0xa` 的**10** 与 `graphwar_team_manager.rs` 的"房间上限 10 人"
-    ///   （`if player_count >= 10 { return None }`、`plVar7[9] < 10`）三方吻合。
-    ///
-    /// ## 语义（一句话）
-    ///
-    /// **只有在 `Setup` 态且房间没锁时才接纳新连接**：先给一条 `GameStateInfo{Setup}`、
-    /// 再把游戏名用 `GameNameInfo` 补上、最后把这个连接的 id 记账；**房间已锁或不在 `Setup` 态
-    /// 就替它发一条 `ConnectionRemoved`（= 踢掉）**；**已满 10 人就一条报文都不发**
-    /// （与 `graphwar_team_manager.rs` 的 D 行"D 满 10 人之后新连接的落点 = 直接放弃（无事件）"一致）。
-    ///
-    /// 〔逐位〕`tools/state_callbacks_oracle.py` 覆盖锁定、9/10 名玩家和八种状态。
-    /// `players` 记的是连接号。对应的玩家实体号由第 4 项的映射查得。
+    /// Admits a new connection during unlocked `Setup` if below `MAX_PLAYERS` (sending `GameStateInfo`
+    /// and `GameNameInfo`), kicks it with `ConnectionRemoved` if locked or not in `Setup`, and silently
+    /// ignores it when the room already has 10 players.
     pub fn handle_new_connection_event(&mut self, event: &GraphwarEvent) {
         let &GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id }) = event else {
             panic!()
@@ -1129,66 +741,23 @@ impl GraphwarGameStateManager {
         self.players.push(connection_id);
     }
 
-    /// 原版 `GraphwarGameStateManager::handle_connection_removed_event`
-    /// （**`0x477540`**，FDE `0x477540..0x477adb` = `0x59b` = 1 435 字节，7 个 `panic::Location`）。
-    ///
-    /// 订阅 4 的处理器（`new` 里 `0x477d94` 以 `edx=0x18` 订阅 `connection_removed_event`）。
-    /// 真值这一个函数回答的是**"一条连接断了之后，这个房间要替它做几件事"**。
-    ///
-    /// ## 全函数逐指令（`tools/addr_probe.py dis 0x477540`）
-    ///
-    /// ```text
-    /// 47755b  lea rax,[r12+7]                 ; r12 = 0x7fff…  ⇒ tag word = …006
-    /// 477560  cmp qword [rsi],rax / jne panic  ; ① 只接 tag 6 ConnectionRemoved
-    /// 47756c  mov ebp,[rsi+0x20]               ; ② 载荷 u32 = connection_id（消费者口径 event+0x20）
-    /// 47756f  lea r14,[rdi+0xe0] / call 0x46d8c0 ; ③ get_module_wk::<GraphwarPlayerManager>
-    /// 4775a1  mov rdx,[rax+0x48]               ; ④ 数据 +0x30 = 玩家数（items）
-    /// 4775ae..477603  遍历玩家表求 **value 的最小值**
-    ///                                         ;    hashbrown 迭代 + `0x47762d cmovb r8d,r10d`
-    ///                                         ;    （`[bucket-4]` = entry 的第二个 u32 = connection_id）
-    /// 47765c  test rdx,rdx / setne r15b        ; ⑤-a has_players = (items != 0)
-    /// 477663  cmp r8d,ebp / sete r13b          ; ⑤-b is_min = (min_connection == 本事件 id)
-    /// 477671  call 0x46d8c0（再取一次同一个模块）
-    /// 4776a9..4776e5  闭包环境 = {cid, cid, &cid}
-    /// 4776f9  call 0x3bf230                    ; ⑥ 单态化的 filter+collect：把"value == cid"的
-    ///                                         ;    **key（player_id）**收成 Vec<u32>
-    /// 477740  …循环每个 player_id（步长 4）：
-    /// 477744  mov r12,[rbx+0xa0] / cmp [rbx+0x90] ;   往 data+0x90 基的 Vec 里 push
-    /// 47776c  mov [rbx+0xa0],r12                  ;   （`removed_entities`，已登记）
-    /// 477797  mov [rsp+0x58],r13d                 ;   载荷 +0x08 = player_id
-    /// 4777a1  mov [rsp+0x50],0x800000000000000e   ;   tag 14 = EntityRemoved
-    /// 4777ab  call add_event                      ; ⑦ **每个** player_id 发一条 EntityRemoved(14)
-    /// 47780a  mov rax,[rbx+0x28] / [rbx+0x18]     ; ⑧ data+0x18 基的 Vec<u32>（players）的 retain
-    /// 477820  cmp dword [rdx+rcx*4],ebp           ;    谓词 = 元素 != cid ⇒ 摘掉这条连接
-    /// 4778c0  mov [rbx+0x28],rcx                  ;    压实后写回 len
-    /// 477847  mov rax,[rbx+0x70]                  ; ⑨ data+0x60 基的 Vec<u32>（sync_waiting）的 retain
-    /// 477860  cmp dword [rdx+rcx*4],ebp           ;    同样摘掉 cid
-    /// 47790f  mov [rbx+0x70],rcx
-    /// 477913  test rcx,rcx / jne 0x477920
-    /// 477918  call 0x472470                       ; ★ **摘空 ⇒ execute_results**
-    /// 477920  and r14b,r12b / je 0x47795b         ; ⑩ `has_players & is_min`
-    /// 477943  add r15,0x4a                        ;    tag word = …049 = 73 ClearBansRequest
-    /// 477951  call add_event                      ;    发一条 **ClearBansRequest(73)**
-    /// ```
-    ///
-    /// 〔观测〕记录并发布该连接所属玩家的 `EntityRemoved`，然后从 +24 清除连接。
-    /// 仅服务端且处于 `SynchronizingResults` 时同步清除 +96 的等待项，
-    /// 摘空就先执行 `0x472470`。移除前玩家表非空且此连接号最小时，最后发 73。
-    /// 〔逐位〕事件载荷和字段变化由 `tools/state_callbacks_oracle.py` 复核。
+    /// Removes all players owned by a disconnected connection, advances synchronization if no awaited
+    /// connections remain, and emits `ClearBansRequest` if the departing connection was the room leader.
     pub fn handle_connection_removed_event(&mut self, event: &GraphwarEvent) {
         let &GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent { connection_id, .. }) =
             event
         else {
             panic!()
         };
-        // 0x477579 和 0x477671 两次取模块。两处只读借用都在入队前结束。
         let players = self.get_module::<GraphwarPlayerManager>();
         let min_id = players.borrow().get_leader_connection_id();
         let owners = self.get_module::<GraphwarPlayerManager>();
         let ids = owners.borrow().get_players_from_connection(connection_id);
         for player_id in ids {
             self.removed_entities.push(player_id);
-            self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: player_id }));
+            self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+                entity_id: player_id,
+            }));
         }
         self.players.retain(|&id| id != connection_id);
         if self.is_server && self.state == GameState::SynchronizingResults {
@@ -1202,11 +771,7 @@ impl GraphwarGameStateManager {
         }
     }
 
-    /// 抽出开局条件供对拍宿主记录。Linux 0x4744ad、0x4744c3、0x4744d9
-    /// 依次取得队伍、士兵、靶子表。0x4745c9 和 0x4746b9 逐项查队伍，
-    /// 查不到就略过。两队都出现后仍遍历剩余实体。0x474732..0x47477c
-    /// 释放三个模块引用，0x474797 再检查待移除列表。
-    /// 生成地形和开局调用分别在 0x474856、0x474881。详见 docs/06 §128。
+    /// Returns `true` if both teams have at least one soldier or target and `removed_entities` is empty.
     pub(crate) fn can_start(&self) -> bool {
         let teams = self.get_module::<TeamTable>();
         let soldiers = self.get_module::<SoldierTable>();
@@ -1227,21 +792,7 @@ impl GraphwarGameStateManager {
         present[0] && present[1] && self.removed_entities.is_empty()
     }
 
-    /// 四个请求入口的状态、模块查找、写入、事件核对见 tools/mode_requests.py。
-    /// 原版 `GraphwarGameStateManager::request_axis_mode_change`（**`0x4764b0`**，`0x140` 字节）。
-    ///
-    /// ```text
-    /// 0x4764b7  cmpb $0x1, [rdi+0x120]        ; ① 只在状态 = 1（GameState::Setup）里做
-    /// 0x4764c4  add rdi, 0xe0                 ; ② self+0xe0 = 模块容器
-    /// 0x4764cb  call 0x46e140                 ;    get_module_wk::<GraphwarModeManager>()（§22.3 的 wk 列）
-    /// 0x4764d0  test rax,rax / je panic       ;    None ⇒ unwrap panic
-    /// 0x4764f8  … 0x2010003 >> 8·[rbx+0x31]   ; ③ 换档：旧值 − 1 mod 4
-    /// 0x476539  add rax, 0x2e (rax=0x7fff…)   ; ④ tag word ⇒ 0x800000000000002d ⇒ 45 AxisModeInfo
-    /// 0x476547  call [slot 0x9bac80]          ;    add_event（载荷 1 字节 = 新档）
-    /// ```
-    ///
-    /// ⇒ 轴档存在 **`GraphwarModeManager` 的数据 `+0x19`**（对象 `+0x31`）里，
-    /// 与 `docs/02` §22.3 记的 `+0x18` 那一字（`word 0x0301` = `time_mode`/`axis_mode` 两个字节）**对得上**。
+    /// Cycles the axis display mode during `Setup`.
     pub fn request_axis_mode_change(&mut self) {
         if self.state != GameState::Setup {
             return;
@@ -1251,17 +802,7 @@ impl GraphwarGameStateManager {
         modes.borrow_mut().set_axis_mode(next);
     }
 
-    /// 原版 `GraphwarGameStateManager::request_time_mode_change`（**`0x4765f0`**，`0x140` 字节）。
-    ///
-    /// ```text
-    /// 0x4765f7  cmpb $0x1, [rdi+0x120]        ; ① 只在 Setup 里做
-    /// 0x47660b  call 0x46e140                 ; ② get_module_wk::<GraphwarModeManager>()
-    /// 0x476638  … 0x504030201 >> 8·[rbx+0x30] ; ③ 换档：旧值 + 1 mod 6
-    /// 0x47667f  add rax, 0x31 (rax=0x7fff…)   ; ④ 0x8000000000000030 ⇒ 48 TimeModeInfo
-    /// 0x47668d  call [slot 0x9bac80]          ;    add_event（载荷 1 字节）
-    /// ```
-    ///
-    /// ⇒ 时间档在 `GraphwarModeManager` 的数据 **`+0x18`**（对象 `+0x30`）。
+    /// Cycles the turn timer mode during `Setup`.
     pub fn request_time_mode_change(&mut self) {
         if self.state != GameState::Setup {
             return;
@@ -1271,8 +812,7 @@ impl GraphwarGameStateManager {
         modes.borrow_mut().set_time_mode(next);
     }
 
-    /// **观测**（x86 `0x476730`）：`0x476734` 限定 Setup，`0x476744` 取 TurnManager，
-    /// `0x476776` 读回合模式，`0x47678a` 异或 1，`0x47679b` 写回。
+    /// Toggles between sequential and simultaneous turns during `Setup`.
     pub fn request_turn_mode_change(&mut self) {
         if self.state != GameState::Setup {
             return;
@@ -1285,20 +825,7 @@ impl GraphwarGameStateManager {
         turns.borrow_mut().set_turn_mode(next);
     }
 
-    /// 原版 `GraphwarGameStateManager::request_function_mode_change`（**`0x477410`**，`0x130` 字节）。
-    ///
-    /// ```text
-    /// 0x477417  cmpb $0x1, [rdi+0x120]        ; ① 只在 Setup 里做
-    /// 0x47742b  call 0x46e140                 ; ② get_module_wk::<GraphwarModeManager>()
-    /// 0x477461  movzx ecx,byte [rbx+0x32]     ; ③ 函数档 = 数据 +0x1a
-    /// 0x477465  xor cl, 1                     ;   ★ **异或 1**（2 态互翻，不是查表）
-    /// 0x477470  mov [rbx+0x32], cl
-    /// 0x47748e  add rax, 0x2f (rax=0x7fff…)   ; ④ 0x800000000000002e ⇒ 46 FunctionModeInfo
-    /// 0x47749c  call [slot 0x9bac80]          ;    add_event（载荷 1 字节）
-    /// ```
-    ///
-    /// ⇒ `NormalFunction ⇄ DiffEqFunction`。注意它比另两条多一道
-    /// `0x477458 test rcx,rcx / jne panic`：先把借用标记当"必须空闲"检查（`try_borrow`）。
+    /// Toggles between normal and differential-equation function modes during `Setup`.
     pub fn request_function_mode_change(&mut self) {
         if self.state != GameState::Setup {
             return;
@@ -1311,31 +838,7 @@ impl GraphwarGameStateManager {
         modes.borrow_mut().set_function_mode(next);
     }
 
-    /// 原版 `GraphwarGameStateManager::handle_chat_message`（**`0x473d00`**，`0x150` 字节）——
-    /// **聊天框里的 `-skip` 是一条"全员同意就开局"的指令**（本轮新解出来的行为）。
-    ///
-    /// 逐条指令（`0x473d00`–`0x473e22`）：
-    ///
-    /// ```text
-    /// 0x473d12  cmp qword [rsi], 0x8000000000000047   ; ① 判别值 0x47 = 71 ChatMessage
-    /// 0x473d1b  cmp qword [rsi+0x18], 5 / jne ret     ; ② 文本长度必须 = 5
-    /// 0x473d2f  xor ecx,[rax] vs 0x696b732d           ; ③ 前 4 字节 = "-ski"
-    /// 0x473d35  movzx eax,[rax+4] xor 0x70            ;    第 5 字节 = 'p'  ⇒ 文本 == "-skip"
-    /// 0x473d40  cmpb $0x0, [rdi+0x11c] / je ret       ; ④ 本局"已武装"位（语义未定，见下）
-    /// 0x473d4d  … 线性找 [rdi+0x80][0..0x88] 里有没有 this_id（步长 4）
-    /// 0x473da9  mov [rax+rbx*4], ebp / mov [rdi+0x88],rbx+1  ; ⑤ 没有就投票（push 自己的 id）
-    /// 0x473dbf  … 遍历 [rdi+0x20][0..0x28]（玩家表），每个都必须已在上面那张表里
-    /// 0x473df8  cmpb $0x2, [rdi+0x120] / jne ret      ; ⑥ 状态必须 = 2（GameState::WaitingForFunctions）
-    /// 0x473e01  cmp qword [rdi+0x10], 5 / jb 0x473e1e  ; ⑦ 本局名字长度 < 5 ⇒ 直接开局
-    /// 0x473e0c  xor ecx,[rax] vs 0x6576654c           ;    否则比前 5 字节 "Level"
-    /// 0x473e17  xor eax,0x6c  (= 'l') / je ret        ;    以 "Level" 开头 ⇒ 不在这里开局
-    /// 0x473e1e  … 0x473e22 jmp <setup_and_start_game> ; ⑧ 尾调用（0x473e22 是那条 jmp 自己）
-    /// ```
-    ///
-    /// 语义复述（**观测**）：**只有不在战役关卡里（局名不以 `Level` 开头）且所有玩家都发过
-    /// `-skip` 时才开局**；战役关卡靠 `setup_and_start_game` 走自己那条路。
-    ///
-    /// 0x473d40 检查构造时写入的服务端角色，0x473e22 尾调 0x474490。
+    /// Processes `-skip` chat votes on the server and regenerates/restarts the match once all players agree.
     pub fn handle_chat_message(&mut self, event: &GraphwarEvent) {
         let GraphwarEvent::ChatMessage(ge::ChatMessageEvent { entity_id, message }) = event else {
             panic!()
@@ -1363,132 +866,41 @@ impl GraphwarGameStateManager {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 8. **本轮（T111）落码的 4 条 F3「确证缺函数边界」**
-//
-// 判据 = [`fixtures/f3_boundary_plan.txt`](../../fixtures/f3_boundary_plan.txt)（**先提交，后落码**）
-// + 清单 [`fixtures/f3_boundary_list.tsv`](../../fixtures/f3_boundary_list.tsv)。
-// 每条都写 **vaddr**（ELF vaddr 口径）+ 真名（`fixtures/boundary_audit.tsv` 的 `name_src=v2唯一锚`）
-// + 关键指令地址注释；单测期望值**全部来自反汇编**（tag word / 字段偏移 / 分支形状），
-// 没有一条来自我方输出。
-//
-// 这 4 条的**共同形状**（与第 7 节那 6 条同源、`观测`+`逐位`）：
-// **闸门（`[self+0x120]` 状态字节）→ `get_module_wk::<某 manager>(self+0xe0)` 取弱句柄并 upgrade →
-// 在 manager 的表上做一次收集（hashbrown 的单态化，`0x3bea40` 全收 / `0x3bf230` 按 value 过滤）
-// → 把 id 推进 `self+0x90` 那个 `Vec<u32>`（[`GraphwarGameStateManager::removed_entities`]）→ 经 `[self+0xd8]`
-// 的队列 `add_event`**。
-//
-// 接线层通过模块容器取得管理器，下列函数显式传入对应借用。
-// * 原版 `0x3bea40` / `0x3bf230` 是 **hashbrown 的 `drain`-形状单态化**（`pmovmskb`/`tzcnt` 扫控制字节），
-//   它们**不写回**调用者的表（写回的是栈上的临时 view，见 `0x47380b`–`0x47381e` 的
-//   `[rsp+0x38..0x58]` 组装）⇒ 这两个函数**只收集、不删表**。我方用
-//   [`SoldierTable::get_soldiers_from_owner`] / [`GraphwarPlayerManager::players`] 的只读收集表达。
-// ---------------------------------------------------------------------------
-
 impl GraphwarGameStateManager {
-    /// 原版 `GraphwarGameStateManager::remove_all_players`（**`0x4737a0`**，532 B）。
-    ///
-    /// ```text
-    /// 0x4737b4  add rdi, 0xe0                 ; ① self+0xe0 = 模块容器
-    /// 0x4737bb  call 0x46d8c0                 ;    get_module_wk::<GraphwarPlayerManager>（docs/02 §22.3 的 x86 `wk` 列）
-    /// 0x4737c0  test rax,rax / je panic       ;    None ⇒ `Option::unwrap` panic（loc 554:26）
-    /// 0x4737db..0x4737eb 是否超 i64::MAX 再加引用计数（loc 486:56 的 overflow panic）
-    /// 0x4737ef  rax = [rbx+0x30]              ; ② PlayerManager 的 hashbrown：ctrl 指针
-    /// 0x4737f3  rcx = [rbx+0x38]              ;    bucket_mask
-    /// 0x4737fd  pmovmskb / not               ;    从第 0 个 bucket 开始的控制字节掩码
-    /// 0x473807  rsi = [rbx+0x48]              ;    items 计数
-    /// 0x473832  call 0x3bea40                 ; ③ 收集**全部**条目（不带 key ⇒ 全收）→ Vec<u32>
-    /// 0x473864  add rbp, 0xf                  ;    rbp = 0x7fff…ff + 0xf ⇒ tag word = 0x800000000000000e = **14 EntityRemoved**
-    /// 0x473870  r13d = [rax + r12]            ; ④ 逐个 player id
-    /// 0x473879..0x4738a4  push 到 [self+0x90] 那个 Vec<u32>（cap/ptr/len = +0x90/+0x98/+0xa0）
-    /// 0x4738c5  [rsp+0x68] = r13d             ;    载荷 = player id（u32）
-    /// 0x4738ca  [rsp+0x60] = rbp (tag word)
-    /// 0x4738d4  call [slot 0x9bac80] → 0x3d3530  ; add_event，**每个玩家一条**
-    /// ```
-    ///
-    /// ⇒ **把玩家表里每一个人都当成"实体被移除"播一遍**（同时静默推进 `self+0x90` 那张表）。
-    /// 返回 `Vec<Event>` = 发出去报文的判别值列表。
-    ///
-    /// 证据档：**逐位**（tag word `0x800000000000000e`、四个字段偏移 `+0xe0/+0x30/+0x38/+0x48`、
-    /// 三个 push 偏移 `+0x90/+0x98/+0xa0` 都是立即数）+ **观测**（"全部播出"是循环形状读出来的）。
-    pub fn remove_all_players(
-        &mut self,
-        players: &GraphwarPlayerManager,
-    ) -> Vec<Event> {
-        // ③ 0x3bea40 按原表桶序收集全部键，不额外排序。
+    /// Queues `EntityRemoved` for every currently registered player entity.
+    pub fn remove_all_players(&mut self, players: &GraphwarPlayerManager) -> Vec<Event> {
         let ids: Vec<u32> = players.get_all_players().copied().collect();
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
             self.removed_entities.push(id);
-            self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: id }));
+            self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+                entity_id: id,
+            }));
             out.push(Event::EntityRemoved);
         }
         out
     }
 
-    /// Windows 0x5b140 → 0x5bad0。先检查状态，再读取士兵表。
+    /// Removes one soldier from `player_id` when in `Setup`.
     pub fn request_remove_soldier(&mut self, player_id: u32) {
         if self.state == GameState::Setup {
             self.remove_soldier_from_player(player_id);
         }
     }
 
-    /// 原版 `GraphwarGameStateManager::remove_soldier_from_player`（**`0x476830`**，487 B）。
-    ///
-    /// ```text
-    /// 0x476841  add rdi, 0xe0 / 0x476848 call 0x46e580   ; ① get_module_wk::<GraphwarSoldierManager>()
-    /// 0x476867  rax = [r14+0x10] / cmp i64::MAX / jae    ;    引用计数 +1（loc 559:26 的 overflow panic）
-    /// 0x47687f  rax = [r14+0x30] / rcx = [r14+0x38]      ; ② SoldierManager 的 hashbrown 视图
-    /// 0x4768ae  rax = [r14+0x48]                         ;    items 计数
-    /// 0x4768b7  rax = &[rsp+0xc] = &player_id            ;    ★ key 指针 = 入参 esi（**按 value 过滤**）
-    /// 0x4768cb  call 0x3bf230                            ; ③ 收集 **owner == player_id** 的士兵 id → Vec<u32>
-    /// 0x4768d4  rax = [rsp+0x20] = 收集到的条数
-    /// 0x4768e3  ebp = [r14 + rax*4 - 4]                  ; ④ 取**最后一个**
-    /// 0x4768e8..0x476913  push 到 [self+0x90] 那个 Vec<u32>
-    /// 0x476936  [rsp+0x30] = ebp；rbp = 0x7fff…ff + 0xf ;    tag word = 0x800000000000000e = **14 EntityRemoved**
-    /// 0x47694d  call [slot 0x9bac80] → 0x3d3530          ; add_event **只一条**
-    /// ```
-    ///
-    /// ⚠️ **只播最后一条**（不是每条）—— 这是**逐指令读出来的形状**，不是笔误：
-    /// `0x4768e3` 一步就把 `ebp` 定成末元素，`0x47694d` 只有**一处** `add_event`，
-    /// 中间没有循环（`0x4768d0`–`0x476953` 是直线代码）。
-    /// 0x47009b 对同一收集函数的原版调用可取到多个元素（见 turn_start_truth.jsonl）。
-    /// 顺序由表的哈希键和插入历史决定，删除的是返回向量的末项。
-    ///
-    /// 证据档：**逐位**（`+0xe0`/`+0x30`/`+0x38`/`+0x48` 四个偏移、tag word、
-    /// `[rsp+0x20]` 的 len 偏移、`-4` 的末元素偏移）+ **观测**（"按 value 过滤"由 key 指针来源钉住）。
+    /// Queues `EntityRemoved` for the last soldier collected for `player_id`, if any.
     pub fn remove_soldier_from_player(&mut self, player_id: u32) {
         let soldiers = self.get_module::<SoldierTable>();
         let owned = soldiers.borrow().get_soldiers_from_owner(player_id);
         if let Some(&last) = owned.last() {
             self.removed_entities.push(last);
-            self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: last }));
+            self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+                entity_id: last,
+            }));
         }
     }
 
-    /// 原版 `GraphwarGameStateManager::set_player_num_soldiers`（**`0x476320`**，398 B）。
-    ///
-    /// ```text
-    /// 0x47632e  cmpb $0x1, [rdi+0x120]        ; ① 只在状态 1 = GameState::Setup 里做
-    /// 0x47633b  ebp = edx                     ;    入参 3 = 想要的士兵数（u32）
-    /// 0x47633d  ebx = esi                     ;    入参 2 = player id
-    /// 0x476349  call 0x46e580                 ; ② get_module_wk::<GraphwarSoldierManager>()
-    /// 0x476380  rax = [r15+0x30] / rcx = [r15+0x38] / 0x4763af rsi = [r15+0x48]
-    /// 0x4763c2  call 0x3bf230                 ; ③ 收集 owner == player_id 的士兵 → Vec<u32>
-    /// 0x4763d6  r12 = [rsp+0x20] = **现有士兵数**
-    /// 0x4763f8  r15d = ebp (want)
-    /// 0x4763fb  cmp r12, r15 / jae 0x476421   ; ④ 现有 < 想要 ⇒ 进"加"循环
-    /// 0x476403  r13 = want - have; inc r13    ;    循环计数 = want - have
-    /// 0x476410  dec r13 / je；0x47641a call 0x474a10   ; add_soldier_to_player
-    /// 0x476421  sub r12, r15 / jbe 0x476441   ; ⑤ 现有 > 想要 ⇒ 进"删"循环
-    /// 0x476426  inc r12；0x476430 dec r12 / je；0x47643a call 0x476830  ; **remove_soldier_from_player**（上面那一条）
-    /// ```
-    ///
-    /// ⇒ 语义 = **把该玩家的士兵数调到 `want`：少了逐个加、多了逐个删、相等什么也不做**。
-    /// 两条循环的**次数都逐位来自反汇编**（`0x476403`/`0x476421` 的 `sub` + `inc/dec` 配对）。
-    ///
-    /// 〔逐位〕0x476320 在调用循环前释放士兵表借用。增加立即写表，删除只排入事件。
-    /// 同一轮减员的每次调用都重新读桶序末项，队列处理前可重复排入同一个 id。
+    /// Adjusts `player_id`'s soldier count to `want` during `Setup` by adding or removing soldiers.
     pub fn set_player_num_soldiers(&mut self, player_id: u32, want: u32) {
         if self.state != GameState::Setup {
             return;
@@ -1504,34 +916,7 @@ impl GraphwarGameStateManager {
         }
     }
 
-    /// 原版 `GraphwarGameStateManager::request_remove_player`（**`0x475590`**，790 B）。
-    ///
-    /// ```text
-    /// 0x47559e  cmpb $0x1, [rdi+0x120]        ; ① 只在状态 1 = Setup 里做
-    /// 0x4755b7  call 0x46d8c0                 ; ② get_module_wk::<GraphwarPlayerManager>()
-    /// 0x4755f0  rbp = [r15+0x48]              ;    items 计数；**为 0 ⇒ 跳到 ⑦**（`0x4755f7 je 0x47569e`）
-    /// 0x475609  call 0x47dec0                 ; ③ 算 hash(player_id)
-    /// 0x475666  cmp ebx, [r10-8]              ;    SwissTable 查 key = player_id；命中 ⇒ `0x475692`
-    /// 0x475695  eax = [rcx + r8*8 - 4]        ;    eax = 该玩家的**连接 id**（表的 value）
-    /// 0x47569a  mov dl, 1                     ;    "找到了"标志
-    /// 0x47575e  cmp eax, r8d / setne cl       ; ④ r8d = 全表 value 的**最小值**（`0x47572c cmovb`）
-    /// 0x475764  test dl, cl / je 0x4757a8     ;    只在 **找到 且 value ≠ 最小值** 时发下面那条
-    /// 0x47578f  lea rax, [r12+0x49]           ;    tag word = 0x8000000000000048 = **72 BanConnectionRequest**
-    /// 0x475786  [rsp+0x18] = eax (连接 id)    ; 载荷 +8 = 自己的连接 id
-    /// 0x47578a  [rsp+0x1c] = r8d (最小 id)    ; 载荷 +12 = leader 的连接 id
-    /// 0x47579e  call [slot 0x9bac80]          ;    add_event（**条件**一条）
-    /// 0x4757a8..0x4757d3 push ebx 到 [self+0x90]  ; ⑤ **无条件**推进那张 Vec<u32>
-    /// 0x4757f8  r12 += 0xf ⇒ tag 0x800000000000000e = **14 EntityRemoved**
-    /// 0x475806  call [slot 0x9bac80]          ; ⑥ **无条件**再发一条 EntityRemoved{player_id}
-    /// ```
-    ///
-    /// 先判断是否请求封禁，再无条件发布目标实体移除事件。
-    /// 与 `GraphwarRemoteEventHandler::is_leader` 一样，取玩家表中的最小连接号。
-    /// 多名玩家可以共用一个连接号。
-    ///
-    /// 证据档：**逐位**（闸门 `1`、tag word `…0048`/`…000e`、两个载荷偏移 `+0x18`/`+0x1c`、
-    /// `+0x49`/`+0xf` 两个加数、`+0x90` 三格）+ **观测**（"最小值 = leader"由
-    /// `0x47572c cmovb` 的 min 扫描 + `BanConnectionRequest` 的线上字段名 `leader_connection_id` 两条独立对上）。
+    /// Removes `player_id` during `Setup`, emitting `BanConnectionRequest` if owned by a non-leader connection.
     pub fn request_remove_player(&mut self, player_id: u32) {
         if self.state != GameState::Setup {
             return;
@@ -1541,24 +926,22 @@ impl GraphwarGameStateManager {
         let leader = players.borrow().get_leader_connection_id();
         if let (Some(conn), Some(min)) = (owner, leader) {
             if conn != min {
-                self.emit(GraphwarEvent::BanConnectionRequest(ge::BanConnectionRequestEvent {
-                    player_connection_id: conn,
-                    leader_connection_id: min,
-                }));
+                self.emit(GraphwarEvent::BanConnectionRequest(
+                    ge::BanConnectionRequestEvent {
+                        player_connection_id: conn,
+                        leader_connection_id: min,
+                    },
+                ));
             }
         }
-        // 0x4757a8。表为空、ID 缺失或属于房主都仍需排入待移除列表。
         self.removed_entities.push(player_id);
         self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
             entity_id: player_id,
         }));
     }
 
-    /// Linux 0x4754c0 / Android 0x4ab6c8。等待输入时，从原表摘掉这个玩家的士兵。
-    /// Linux 0x475514 调用 0x3caa20，Android 0x4ab718 调用 0x3bc2cc。
-    /// 两处都是 `Vec::retain` 的单态化，闭包捕获士兵管理器、玩家 ID 和事件队列。
-    /// 每次匹配立即发布 33。同一个 ID 可多次出现，未知归属保留。
-    /// 返回值只供宿主统计是否进入 `fire_functions`。见 docs/06 §37。
+    /// Marks all pending shooters owned by `player_id` as fired during `WaitingForFunctions`
+    /// and triggers `fire_functions` on the server once `pending_fire` becomes empty.
     pub fn request_fire_function(&mut self, player_id: u32) -> bool {
         if self.state != GameState::WaitingForFunctions {
             return false;
@@ -1571,11 +954,12 @@ impl GraphwarGameStateManager {
             }
             self.event_queue
                 .borrow_mut()
-                .add_event(GraphwarEvent::FunctionFire(ge::FunctionFireEvent { soldier_id }));
+                .add_event(GraphwarEvent::FunctionFire(ge::FunctionFireEvent {
+                    soldier_id,
+                }));
             false
         });
 
-        // 0x475519..0x47552c。入口时已空也会计算，士兵表的借用已经释放。
         if self.pending_fire.is_empty() && self.is_server {
             self.fire_functions();
             true
@@ -1584,117 +968,35 @@ impl GraphwarGameStateManager {
         }
     }
 
-    /// 原版 `GraphwarGameStateManager::handle_function_points`（**`0x4758b0`**，arm64 `0x4abad4` /
-    /// `0x12c` = 300 B）—— **"某士兵的 `FunctionPoints`（tag 37）到了 ⇒ 把它从待开火表里摘掉；
-    /// 摘空就发 38 `FunctionsCalculated`"**。它是待开火表的**第 2 个摘除点**。
-    ///
-    /// ⚠️ 这更正了 `src/game.rs:1135` 那条横幅里"`handle_function_points` 只做转发（无调用，锚 1129/1135）"
-    /// 的说法：它**不转发**，而是**读/写待开火表**。横幅那句是 T94 时期的推断，本轮逐指令否定
-    /// （`docs/06-verification.md` (6-165.4)）。
-    ///
-    /// 逐条指令（arm64 `0x4abad4`；x86 `0x4758b0` 同段）：
-    ///
-    /// ```text
-    /// 0x4abae4  ldr x9,[x1] / 0x4abae8 mov x8,#0x25 + movk 0x8000,lsl#48 / cmp / b.ne panic
-    ///                                           ; ① 闸门：事件判别值必须 = 37 FunctionPoints
-    /// 0x4abaf8  ldrb w9,[x0,#0x120] / sub w9,w9,#3 / cmp w9,#2 / b.hs ret
-    ///                                           ; ② 闸门：状态 ∈ {3,4}（否则整条 ret，表一格不动）
-    /// 0x4abb08  ldr x14,[x0,#0x58]  ; len       ; ③ 表长度
-    /// 0x4abb0c  cbz x14, 0x4abb68               ;    表本来空 ⇒ 直接去 ⑥ 发 38
-    /// 0x4abb10  ldr x10,[x0,#0x50]  ; ptr
-    /// 0x4abb14  ldr w11,[x1,#0x20]  ; event.owner_id（载荷里的 owner 字段，u32）
-    /// 0x4abb24..0x4abb40  线性扫：找**第一个** == owner_id 的元素
-    /// 0x4abbb4..0x4abbc8  继续比较每项，跳过全部相等者，只压实其余元素
-    /// 0x4abb60  str x9,[x0,#0x58]               ; ④ 写回新 len
-    /// 0x4abb64  cbnz x9, ret                    ;    新 len ≠ 0 ⇒ 什么都不发
-    /// 0x4abb68  ldr x19,[x0,#0xd8]              ; ⑤ 事件队列（`+0xd8`，与本模块其它函数一致）
-    /// 0x4abb78  add x8,x8,#0x1                  ;    tag 37 + 1 = `0x8000_0000_0000_0026` = 38
-    /// 0x4abb8c  bl GraphwarEventQueue::add_event ; ⑥ 发一条 38 `FunctionsCalculated`
-    /// ```
-    ///
-    /// ⇒ 语义 = **"这批发完了：把它的 owner 从待开火表摘掉；摘空 ⇒ 宣布『函数都算完了』(38)"**。
-    ///
-    /// 证据档：**逐位**（判别值 `37`/`38`、闸门 `3`/`2`、偏移 `+0x58`/`+0x50`、载荷字段 `+0x20`
-    /// 六个立即数全部读到；被调者 `0x3d7a40` = `GraphwarEventQueue::add_event` 由 arm64 符号名钉死）。
-    ///
-    /// 〔逐位〕Linux 0x4758f0..0x47593d 与 arm64 的压实循环相符。
-    /// 含重复 owner 的输入见 `tools/state_callbacks_oracle.py`。
-    /// 0x4758b5 由处理器本身检查标签，在状态检查之前。
+    /// Removes `owner_id` from `pending_fire` when `FunctionPoints` arrives during result calculation
+    /// or synchronization, emitting `FunctionsCalculated` once all expected trajectories are received.
     pub fn handle_function_points(&mut self, event: &GraphwarEvent) {
         let &GraphwarEvent::FunctionPoints(ge::FunctionPointsEvent { owner_id, .. }) = event else {
             panic!()
         };
-        if matches!(self.state, GameState::CalculatingResults | GameState::SynchronizingResults) {
+        if matches!(
+            self.state,
+            GameState::CalculatingResults | GameState::SynchronizingResults
+        ) {
             self.pending_fire.retain(|&id| id != owner_id);
             if self.pending_fire.is_empty() {
-                self.emit(GraphwarEvent::FunctionsCalculated(ge::FunctionsCalculatedEvent {}));
+                self.emit(GraphwarEvent::FunctionsCalculated(
+                    ge::FunctionsCalculatedEvent {},
+                ));
             }
         }
     }
 
-    /// 原版 `GraphwarGameStateManager::report_fired_function`（arm64 **`0x4ab5dc`** / `0xec` = 236 B；
-    /// 符号名由未 strip 的 arm64 `.symtab` 钉死）—— **"这个士兵开火了：从待开火表里摘掉他，
-    /// 并广播一条 33 `FunctionFire{soldier_id}`"**。它是待开火表的**第 3 个摘除点**。
-    ///
-    /// 逐条指令（arm64 `0x4ab5dc`）：
-    ///
-    /// ```text
-    /// 0x4ab5ec  ldr x12,[x0,#0x58]   ; len      ; ① 表长度（**没有状态闸门** —— 函数开头就地扫）
-    /// 0x4ab5f0  cbz x12, 0x4ab624               ;    空 ⇒ 直接去 ④ 发 33
-    /// 0x4ab5f4  ldr x9,[x0,#0x50]    ; ptr
-    /// 0x4ab604  ldur w13,[x11,#-0x4] / cmp w13,w1 / b.eq 命中
-    /// 0x4ab6a0..0x4ab6b4  命中后压实：`str w12,[x9,x8,lsl#2]`
-    /// 0x4ab67c  str x8,[x0,#0x58]               ; ② 写回新 len
-    /// 0x4ab624  ldr x19,[x0,#0xd8]              ; ③ 事件队列
-    /// 0x4ab630  mov x9,#0x21 + movk 0x8000,lsl#48  ; ④ tag `0x8000_0000_0000_0021` = 33 FunctionFire
-    /// 0x4ab638  str w1,[sp,#0x10]               ;    载荷 = **士兵 id**（入参 w1）
-    /// 0x4ab650  bl GraphwarEventQueue::add_event ;    发一条 33
-    /// ```
-    ///
-    /// ⇒ 语义 = **"`soldier_id` 开火了：摘掉他（若还在表里），并且无论摘没摘到都广播一条 33"**。
-    /// 注意 ④ 是**无条件**的（表空那条分支 `0x4ab5f0` 直接跳到 0x4ab624），所以本函数**不是**幂等的：
-    /// 同一个 id 报两次就发两条 33（第二次表里已经没有他）。
-    ///
-    /// 证据档：**逐位**（tag `0x21`/`movk 0x8000`、偏移 `+0x58`/`+0x50`、载荷寄存器 `w1`、
-    /// 被调者 `GraphwarEventQueue::add_event` 的符号名）。
+    /// Removes `soldier_id` from `pending_fire` and unconditionally broadcasts `FunctionFire`.
     pub fn report_fired_function(&mut self, soldier_id: u32) -> Vec<Event> {
-        // ①② 三向二进制（Linux / arm64 / Windows）均执行 `Vec::retain(|&x| x != soldier_id)`，
-        //      压实移除全部等于 `soldier_id` 的元素。
         self.pending_fire.retain(|&x| x != soldier_id);
-        // ④ 无条件发一条 33（载荷 = 士兵 id）
-        self.emit(GraphwarEvent::FunctionFire(ge::FunctionFireEvent { soldier_id }));
+        self.emit(GraphwarEvent::FunctionFire(ge::FunctionFireEvent {
+            soldier_id,
+        }));
         vec![Event::FunctionFire]
     }
 
-    /// 原版 `GraphwarGameStateManager::request_change_team`（**`0x473e50`**，`0x343` = 835 B）
-    /// —— **"换边"= 玩家自己 + 名下每个士兵一起翻面，并给玩家换一套队色**。
-    ///
-    /// 逐条指令（x86；arm64 `0x4a9f5c` / 936 B 逐段同形，被调者名由未 strip 的 `.symtab` 钉死）：
-    ///
-    /// ```text
-    /// 0x473e5e  cmp byte [rdi+0x120], 1        ; ① 闸门：只在状态 1 = Setup 里换边
-    /// 0x473e65  jne 0x474073                   ;    否则直接 ret
-    /// 0x473e7b  call 0x46e7a0                  ; ② get_module_wk::<GraphwarTeamManager>()（F1 单态）
-    /// 0x473eae  call 0x3c2120                  ; ③ TeamManager::get_team(player_id) → 队字节
-    /// 0x473eb7  cmp al, 2 / 0x473eb9 je 0x47405e
-    ///                                          ; ④ ★ 队字节 == 2（= 2 就是"没分队"，
-    ///                                          ;    与 crate::graphwar_team_manager::MISSING_TEAM_BYTE
-    ///                                          ;    同一条）⇒ **整条函数什么都不做**
-    /// 0x473ecf  xor al, 1                      ; ⑤ ★ 翻面：0 ↔ 1（`and ebp,1` 再截 1 位）
-    /// 0x473ee8  call 0x3c17d0                  ; ⑥ TeamManager::add_to_team(player_id, 新队)
-    ///                                          ;    → 一条 24 TeamInfo
-    /// 0x473ef4  call 0x46dd00                  ; ⑦ get_module_wk::<GraphwarColorManager>()
-    /// 0x473f29  call 0x464d10                  ; ⑧ ColorManager::add_team_color(player_id, 新队)
-    ///                                          ;    → 一条 61 ColorInfo
-    /// 0x473f35  call 0x46e580                  ; ⑨ get_module_wk::<GraphwarSoldierManager>()
-    /// 0x473fba  call 0x3bf230                  ; ⑩ 收集 owner == player_id 的士兵 → Vec<u32>
-    /// 0x474000  edx = ebp（新队）/ 0x474002 call 0x3c17d0
-    ///                                          ; ⑪ **逐个士兵** TeamManager::add_to_team(士兵, 新队)
-    ///                                          ;    → 每人一条 24 TeamInfo
-    /// ```
-    ///
-    /// 〔观测〕0x473e9c 取队伍时也是独占借用。0x474030 在循环结束后才释放
-    /// 对士兵表的共享借用。原版逐次借用和发布顺序见 tools/roster_requests.py。
+    /// Switches `player_id` and all of their soldiers to the opposing team and assigns a new team color during `Setup`.
     pub fn request_change_team(&mut self, player_id: u32) {
         if self.state != GameState::Setup {
             return;
@@ -1713,10 +1015,8 @@ impl GraphwarGameStateManager {
         }
     }
 
-    /// Linux 0x4739c0。只在准备阶段查玩家数，0x473a34 检查十人上限。
-    /// 满员不分配 ID。房间锁由新连接回调另查，同一连接可添加多名玩家。
-    /// 0x473a9e、0x473b0c、0x473b4c 依次发布玩家、队伍和颜色。
-    /// 0x473b87..0x473baa 用 eax 和 edx 返回是否分配成功和玩家 ID。
+    /// Allocates a new player entity for `connection_id` during `Setup` if below `MAX_PLAYERS`,
+    /// assigning them to the less-populated team and allocating a team color.
     pub fn request_new_player(&mut self, connection_id: u32) -> Option<u32> {
         if self.state != GameState::Setup {
             return None;
@@ -1734,15 +1034,15 @@ impl GraphwarGameStateManager {
         Some(id)
     }
 
-    /// Windows 0x59210 → 0x59b60。初始配兵和房主点加号都经过此入口。
+    /// Adds a soldier to `player_id` when in `Setup`.
     pub fn request_add_soldier(&mut self, player_id: u32) {
         if self.state == GameState::Setup {
             self.add_soldier_to_player(player_id);
         }
     }
 
-    /// Linux 0x474a10。先取四个模块，查归属后在 0x474b07 检查每人五名上限。
-    /// 直接调用不检查阶段，不要求玩家已登记。生命状态由开局的 set_all_alive 写入。
+    /// Spawns a soldier for `player_id` (up to `MAX_SOLDIERS_PER_PLAYER`), inheriting the owner's
+    /// team, skin, face, hat, and corresponding death effect (`Ash` for bots, `Death` for humans).
     pub fn add_soldier_to_player(&mut self, player_id: u32) {
         let soldiers = self.get_module::<SoldierTable>();
         let teams = self.get_module::<TeamTable>();
@@ -1752,15 +1052,15 @@ impl GraphwarGameStateManager {
             return;
         }
         let id = soldiers.borrow_mut().add_new_soldier(player_id);
-        // 0x474bd1 与 0x474bff 是两次独立的可变借用。
         let team = teams.borrow_mut().get_team(player_id);
         if let Some(team) = team {
             teams.borrow_mut().add_to_team(id, team);
         }
-        // 每次写回前已释放对应的读借用。缺一项不影响后续的外观。
         let skin = graphics.borrow().get_skin_graphics(player_id).cloned();
         if let Some(value) = &skin {
-            graphics.borrow_mut().set_skin_graphics(id, value.clone());
+            graphics
+                .borrow_mut()
+                .set_skin_graphics(id, value.clone());
         }
         let face = graphics.borrow().get_face_graphics(player_id).cloned();
         if let Some(value) = face {
@@ -1770,8 +1070,10 @@ impl GraphwarGameStateManager {
         if let Some(value) = hat {
             graphics.borrow_mut().set_hat_graphics(id, value);
         }
-        // 0x47509c..0x4750d6 检查至少四个字节，并比较小端 0x5f746f62。
-        let effect = if skin.as_deref().is_some_and(|s| s.starts_with(BOT_SKIN_PREFIX)) {
+        let effect = if skin
+            .as_deref()
+            .is_some_and(|s| s.starts_with(BOT_SKIN_PREFIX))
+        {
             EffectType::Ash
         } else {
             EffectType::Death
@@ -1779,8 +1081,7 @@ impl GraphwarGameStateManager {
         effects.borrow_mut().set_entity_effect(id, effect);
     }
 
-    /// Linux 0x475f50。只看当轮名单与士兵归属，不读写待提交列表。
-    /// 0x4760c7 每命中一次才查询函数管理器。0x476106 原样传入文本与 None。
+    /// Updates the raw function expression for all active-turn soldiers owned by `player_id`.
     pub fn request_update_function(&mut self, player_id: u32, function: &str) {
         if self.state != GameState::WaitingForFunctions {
             return;
@@ -1798,7 +1099,7 @@ impl GraphwarGameStateManager {
         }
     }
 
-    /// Linux 0x46f310。0x46f3e3 取队伍表前已登记靶子并发布 TargetInfo。
+    /// Creates a target entity on `team` with the `"target"` skin and `Spark` hit effect.
     pub fn add_target(&mut self, team: GraphwarTeam) {
         let targets = self.get_module::<GraphwarTargetManager>();
         let graphics = self.get_module::<GraphwarGraphicsManager>();
@@ -1806,12 +1107,13 @@ impl GraphwarGameStateManager {
         let id = targets.borrow_mut().add_new_target();
         let teams = self.get_module::<TeamTable>();
         teams.borrow_mut().add_to_team(id, team);
-        graphics.borrow_mut().set_skin_graphics(id, "target".to_owned());
+        graphics
+            .borrow_mut()
+            .set_skin_graphics(id, "target".to_owned());
         effects.borrow_mut().set_entity_effect(id, EffectType::Spark);
     }
 
-    /// Linux 0x470b70。按士兵、靶子表各自的桶序遍历。0x470c5f、0x470d50
-    /// 每个实体单独借用一次生命管理器，目标表在士兵循环结束后才查找。
+    /// Marks all registered soldiers and targets alive with no pending death tick.
     pub fn set_all_alive(&mut self) {
         let life = self.get_module::<LifeState>();
         let soldiers = self.get_module::<SoldierTable>();
@@ -1824,23 +1126,8 @@ impl GraphwarGameStateManager {
         }
     }
 
-    /// 原版 `GraphwarGameStateManager::execute_results` 容器驱动复原（Linux / Android arm64 /
-    /// Windows 2.0.60 三平台逐指令核验，证据档：**逐位**）。
-    ///
-    /// 逐条步骤：
-    /// 1. 清空 `self.pending_tick_triggers`；
-    /// 2. 计算 `end_turn_tick = max(current_tick + 1, max_i(current_tick + 120 + points_i.len() / 30))`
-    ///    并排入回合结束闭包；
-    /// 3. 按原序取出并消费 `self.shot_results`：
-    ///    - `FunctionResult`：写入 `active_tick = current_tick + 60`（发 tag 36 `FunctionActive`）；
-    ///      点列非空时取末点并在 `active_tick + points.len() / 30` 分配新 `effect_id` 写入
-    ///      `EffectType::Explosion`（发 tag 44 `EffectInfo`）；
-    ///    - `ObstacleDestroyed`：在 `current_tick + step_index / 30 + 60` 排入半径 `0.5` 的障碍销毁
-    ///      （发 tag 42 `QueueDestroyObstacle`）；
-    ///    - `EntityHit`：在 `current_tick + step_index / 30 + 60` 写入 `LifeState::set_queued_death`
-    ///      （发 tag 28 `LifeQueuedDeath`）；仅当位置表与实体特效表均有登记时分配 `effect_id` 并写入
-    ///      对应死亡特效（无回退默认值，发 tag 44 `EffectInfo`）；
-    /// 4. 切换状态至 `GameState::ExecutingResults` 并广播 `GameStateInfo`(30)。
+    /// Consumes buffered `shot_results`, schedules the end-of-turn trigger, queues trajectory
+    /// activations, obstacle craters, entity deaths, and visual effects, and enters `ExecutingResults`.
     #[allow(clippy::too_many_arguments)]
     pub fn execute_results_on_container(
         &mut self,
@@ -1975,20 +1262,9 @@ impl GraphwarGameStateManager {
         }
     }
 
-    /// 原版 `GraphwarGameStateManager::fire_functions` 容器驱动复原（Linux / Android arm64 /
-    /// Windows 2.0.60 三平台逐指令核验，证据档：**逐位**）。
-    ///
-    /// 逐条步骤：
-    /// 1. 切入 `GameState::CalculatingResults` 并广播 `GameStateInfo`(30)；
-    /// 2. 将 `self.pending_fire` 中剩余士兵逐个广播 `FunctionFire`(33) 后清空；
-    /// 3. 对 `turns.get_current_turn_soldiers()` 中的每名士兵生成修正函数并写回
-    ///    `GraphwarFunctionManager::set_function`（`DiffEqFunction` 直接复写原文，
-    ///    `NormalFunction` 调用 `GraphwarShotCalculator::calculate_corrected_function`）；
-    /// 4. 按步长 `0.01` 计算，原样保存截断、命中、未命中距离和点列到 `self.shot_results`；
-    /// 5. 若 `self.shot_results` 为空则直接调用 [`Self::execute_results_on_container`]；
-    ///    否则对每条 `Path` 调用 `functions.set_function_points`（广播 tag 37 `FunctionPoints`），
-    ///    将当前连接列表 `self.players` 克隆到 `self.sync_waiting`，最后调用
-    ///    `set_state(GameState::SynchronizingResults)`（刷新 `self.pending_fire` 并广播 tag 30）。
+    /// Transitions to `CalculatingResults`, flushes remaining `pending_fire` soldiers, computes
+    /// origin-corrected functions and shot trajectories on a cloned obstacle mask, and either executes
+    /// immediately (when no trajectories were produced) or enters `SynchronizingResults`.
     #[allow(clippy::too_many_arguments)]
     pub fn fire_functions_on_container(
         &mut self,
@@ -2005,9 +1281,10 @@ impl GraphwarGameStateManager {
     ) -> FireFunctionsPlan {
         self.set_state(GameState::CalculatingResults);
 
-        // 0x470f1f..0x470fa8 逐项广播，然后只清 len，保留原分配。
         for &soldier_id in &self.pending_fire {
-            self.emit(GraphwarEvent::FunctionFire(ge::FunctionFireEvent { soldier_id }));
+            self.emit(GraphwarEvent::FunctionFire(ge::FunctionFireEvent {
+                soldier_id,
+            }));
         }
         self.pending_fire.clear();
 
@@ -2034,8 +1311,7 @@ impl GraphwarGameStateManager {
             }
         }
 
-        // 0x470eb0 → 0x3c2bc0。只在网格副本上即时挖洞，画面与主网格等到
-        // QueueDestroyObstacle 到期才变化。其余五个表沿用房间管理器的 Arc。
+        // Carve obstacles only on a cloned mask during calculation; live obstacle destructions apply at execution ticks.
         let cfg = ShotConfig {
             step: SHOT_STEP,
             mask: Arc::new(Mutex::new(obstacles.data.lock().unwrap().cells.clone())),
@@ -2094,7 +1370,7 @@ impl GraphwarGameStateManager {
     }
 }
 
-/// `execute_results_on_container` 排入的障碍销毁记录。
+/// Obstacle destruction scheduled by `execute_results_on_container`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueuedObstacleDestruction {
     pub pos_x: f64,
@@ -2103,14 +1379,14 @@ pub struct QueuedObstacleDestruction {
     pub tick: u32,
 }
 
-/// `execute_results_on_container` 排入的实体死亡记录。
+/// Entity death scheduled by `execute_results_on_container`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueuedLifeDeath {
     pub entity_id: u32,
     pub tick: u32,
 }
 
-/// [`GraphwarGameStateManager::execute_results_on_container`] 的执行回执。
+/// Summary receipt returned by `GraphwarGameStateManager::execute_results_on_container`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExecuteResultsPlan {
     pub current_tick: u32,
@@ -2122,7 +1398,7 @@ pub struct ExecuteResultsPlan {
     pub events: Vec<Event>,
 }
 
-/// [`GraphwarGameStateManager::fire_functions_on_container`] 的执行回执。
+/// Summary receipt returned by `GraphwarGameStateManager::fire_functions_on_container`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FireFunctionsPlan {
     pub shot_count: usize,
@@ -2131,244 +1407,97 @@ pub struct FireFunctionsPlan {
     pub executed_immediately: Option<ExecuteResultsPlan>,
 }
 
-#[cfg(test)]
-mod inline_tests {
-    use super::*;
-    use crate::server::RoomState;
+#[cfg(all(test, not(feature = "player-build")))]
+#[path = "../re/scaffold/unit_tests/graphwar_game_state_manager__inline_tests.rs"]
+mod inline_tests;
 
-    fn room() -> RoomState {
-        RoomState {
-            room_name: "gw2".into(),
-            game_state: "Setup".into(),
-            axis_mode: "XY".into(),
-            function_mode: "NormalFunction".into(),
-            turn_mode: "SequentialTurns".into(),
-            time_mode: "Timer1m".into(),
-        }
-    }
-
-    /// 7 条订阅逐条钉死：名字、长度（`docs/07` §7.2 的 10/20/20/24/21/24/18）、判别值、
-    /// 处理器入口、体内 `add_event` 处数。
-    #[test]
-    fn the_seven_subscriptions_are_the_ones_in_the_binary() {
-        assert_eq!(SUBSCRIBED_EVENTS.len(), 7);
-        let names: Vec<&str> = SUBSCRIBED_EVENTS.iter().map(|s| s.name).collect();
-        assert_eq!(
-            names,
-            vec![
-                "tick_event",
-                "new_connection_event",
-                "entity_removed_event",
-                "connection_removed_event",
-                "function_points_event",
-                "skin_graphics_info_event",
-                "chat_message_event",
-            ]
-        );
-        // 订阅点处 `mov edx, 长度` 的立即数（`0x477c87` … `0x477e8b`）
-        let lens: Vec<usize> = names.iter().map(|n| n.len()).collect();
-        assert_eq!(lens, vec![10, 20, 20, 24, 21, 24, 18]);
-
-        let tags: Vec<u16> = SUBSCRIBED_EVENTS.iter().map(|s| s.tag).collect();
-        assert_eq!(tags, vec![0, 5, 14, 6, 37, 51, 71]);
-
-        let entries: Vec<u64> = SUBSCRIBED_EVENTS.iter().map(|s| s.entry).collect();
-        assert_eq!(
-            entries,
-            vec![0x470840, 0x477140, 0x476a20, 0x477540, 0x4758b0, 0x4741a0, 0x473d00]
-        );
-
-        // 体内 add_event 合计 10 处（`dispatch/86` 与本轮复跑同为 10）
-        let adds: usize = SUBSCRIBED_EVENTS.iter().map(|s| s.add_event).sum();
-        assert_eq!(adds, 10);
-        let per: Vec<usize> = SUBSCRIBED_EVENTS.iter().map(|s| s.add_event).collect();
-        assert_eq!(per, vec![1, 4, 1, 2, 1, 1, 0]);
-
-        // 处理器名（arm64 `.symtab` → x86 vaddr，`fixtures/sym_match.tsv`；等级 观测）
-        let handlers: Vec<&str> = SUBSCRIBED_EVENTS.iter().map(|s| s.handler).collect();
-        assert_eq!(
-            handlers,
-            vec![
-                "GraphwarGameStateManager::handle_tick",
-                "GraphwarGameStateManager::handle_new_connection_event",
-                "GraphwarGameStateManager::handle_entity_removed_event",
-                "GraphwarGameStateManager::handle_connection_removed_event",
-                "GraphwarGameStateManager::handle_function_points",
-                "GraphwarGameStateManager::handle_graphics_info",
-                "GraphwarGameStateManager::handle_chat_message",
-            ]
-        );
-
-        // 判别值必须与 `events.rs` 的枚举同名同值
-        assert_eq!(SUBSCRIBED_EVENTS[0].tag, Event::TickEvent.wire_tag() as u16);
-        assert_eq!(SUBSCRIBED_EVENTS[1].tag, Event::NewConnection.wire_tag() as u16);
-        assert_eq!(SUBSCRIBED_EVENTS[2].tag, Event::EntityRemoved.wire_tag() as u16);
-        assert_eq!(SUBSCRIBED_EVENTS[3].tag, Event::ConnectionRemoved.wire_tag() as u16);
-        assert_eq!(SUBSCRIBED_EVENTS[4].tag, Event::FunctionPoints.wire_tag() as u16);
-        assert_eq!(SUBSCRIBED_EVENTS[5].tag, Event::SkinGraphicsInfo.wire_tag() as u16);
-        assert_eq!(SUBSCRIBED_EVENTS[6].tag, Event::ChatMessage.wire_tag() as u16);
-    }
-
-    /// 7 条订阅的处理器我方都有函数体（模块文档 §4）；**入方向**每个处理器被调到时都记一条
-    /// `delivered`，所以"订阅了 7 条"与"7 条都能收到"在这里一一对应。
-    #[test]
-    fn all_seven_handlers_register_and_drop_with_the_manager() {
-        let queue = Rc::new(RefCell::new(GraphwarEventQueue::default()));
-        let mut handler = GraphwarEventHandler::new(queue.clone());
-        let manager = GraphwarGameStateManager::new(&mut handler, queue.clone(), Weak::new(), true);
-        for sub in SUBSCRIBED_EVENTS {
-            assert!(sub.landed);
-            assert_eq!(handler.subscriber_count(sub.name), 1);
-        }
-        assert_eq!(queue.borrow_mut().drain_tags(), vec![Event::GameStateInfo]);
-        let weak = Rc::downgrade(&manager);
-        drop(manager);
-        assert!(weak.upgrade().is_none());
-    }
-
-    #[test]
-    fn the_event_layer_starts_with_seven_subscriptions_and_empty_boxes() {
-        let events = GsmEvents::new();
-        assert_eq!(events.subscribed.len(), 7);
-        assert_eq!(events.subscribed[0], "tick_event");
-        assert_eq!(events.subscribed[6], "chat_message_event");
-        assert!(events.outbox.is_empty());
-        assert!(events.delivered.is_empty());
-        assert_eq!(events, GsmEvents::default());
-    }
-
-    /// `tick` 处理器：**入方向**记一条 `TickEvent`；没有到期对象时**发件箱为空**
-    /// （原版体内那 1 处 `add_event` 属未落地的第 ③ 段）。
-    #[test]
-    fn handle_tick_records_delivery_and_publishes_nothing_when_nothing_is_due() {
-        let mut m = Match::new(room(), vec![], vec![], (0, 0));
-        assert_eq!(m.subscribed_events().len(), 7);
-        assert_eq!(m.outbox_len(), 0);
-        let out = m.handle_tick(0);
-        assert!(out.is_empty(), "没有排队销毁 ⇒ 没有报文");
-        assert_eq!(m.delivered_events(), &[Event::TickEvent]);
-        assert_eq!(m.outbox_len(), 0);
-        assert!(m.take_outbox().is_empty());
-    }
-
-    /// 两个登记表处理器：**只写登记表、不发报文**（发方向缺口照实记成 0）。
-    #[test]
-    fn the_two_registration_handlers_publish_nothing() {
-        let mut m = Match::new(room(), vec![], vec![], (0, 0));
-        assert!(m.note_skin_graphics(701, "bot_x"));
-        assert_eq!(m.entity_effect_of(701), Some(crate::graphwar_effect_manager::EffectType::Ash));
-        m.handle_entity_removed(701);
-        assert_eq!(m.entity_effect_of(701), None);
-        // 原版这两处体内各有 1 处 add_event（56 / 44），我方一条都不发
-        assert_eq!(m.outbox_len(), 0);
-        assert_eq!(
-            m.delivered_events(),
-            &[Event::SkinGraphicsInfo, Event::EntityRemoved]
-        );
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 6. 弹道生命周期：交给 **game_state_manager**（2026-11-26 按证据搬家）
-// ---------------------------------------------------------------------------
-//
-// 这一段**原来**在 `graphwar_play_screen_control.rs`。搬家的依据（`docs/02` §17.4 原登记项）：
-// 它对应的原版逻辑是 `graphwar_game_state_manager::handle_tick`（`0x470840`）
-// + `execute_results`（`0x472470`）的状态推进 —— 两个函数的 `panic::Location` 都落在
-// `src/graphwar_game_state_manager.rs`（`tools/class_probe.py func 0x472470` / `0x470840`，
-// 输出里两条 `rdi, [rip+…]  'src/graphwar_game_state_manager.rs'`）。
-// ⇒ 按 `AGENTS.md` 铁律「文件名就是证据」，它该住在 GSM 里，不该住在播放屏控制器里。
-//
-// 档位与逐条指令依据见下面每个类型/方法的注释（**观测**为主，标了"推断"的不要当结论）。
-
-/// 一发弹道的阶段。
-///
-/// 对应原版状态机里的两段（`docs/14` §2）：
-/// * [`ShotPhase::Idle`] ≈ `WaitingForFunctions`（没有弹道在飞）；
-/// * [`ShotPhase::InFlight`] ≈ `ExecutingResults`（弹道在飞，服务端也不收新开火）。
+/// Flight phase of a locally tracked trajectory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShotPhase {
     Idle,
     InFlight,
 }
 
-/// 命中类别（原版死亡块里 `+0x18` 那个判别字段的两档之一）。
+/// Victim category for a planned trajectory hit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KillKind {
-    /// 士兵阵亡（`LifeQueuedDeath` + `LifeInfo{alive:false}`）。
     Soldier,
-    /// 靶子被打掉（`docs/150` §Q1：靶子也是**生命表**里的实体）。
     Target,
 }
 
-/// 一条**已计划、未落地**的命中（原版 `LifeQueuedDeath{entity_id, tick}` 的本地对应物）。
-///
-/// `point` = **弹道点序号**：弹道揭示到这个点，这条命中才落地。这就是 `0x472814`
-/// 那个死亡块记录里的 `+0x10` 字段（`shl $0x4` 后当 16 字节/点的下标用）。
+/// Scheduled entity hit that lands once the trajectory reveals up to `point`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlannedKill {
-    /// 弹道点序号（从 0 起）。
+    /// Zero-based trajectory point index at which the hit occurs.
     pub point: usize,
     pub kind: KillKind,
-    /// [`KillKind::Soldier`] 时是**士兵下标**；靶子时无意义（`-1`）。
+    /// Soldier index when `kind == KillKind::Soldier`, or `-1` for targets.
     pub index: i64,
-    /// [`KillKind::Target`] 时是**靶子 id**；士兵时无意义（`-1`）。
+    /// Target entity ID when `kind == KillKind::Target`, or `-1` for soldiers.
     pub target_id: i64,
-    /// 死者站位 —— **不是**弹道停点（`docs/15` §1.2 观测）。
+    /// Victim world position (used for spawning the hit effect).
     pub pos: (f64, f64),
 }
 
 impl PlannedKill {
-    /// 士兵阵亡。
     pub fn soldier(point: usize, index: i64, pos: (f64, f64)) -> Self {
-        PlannedKill { point, kind: KillKind::Soldier, index, target_id: -1, pos }
+        PlannedKill {
+            point,
+            kind: KillKind::Soldier,
+            index,
+            target_id: -1,
+            pos,
+        }
     }
 
-    /// 靶子被打掉。
     pub fn target(point: usize, target_id: i64, pos: (f64, f64)) -> Self {
-        PlannedKill { point, kind: KillKind::Target, index: -1, target_id, pos }
+        PlannedKill {
+            point,
+            kind: KillKind::Target,
+            index: -1,
+            target_id,
+            pos,
+        }
     }
 }
 
-/// 推进一帧（或一次结算）时吐出的事件。**顺序即弹道先后**。
+/// Visual/state event emitted as a trajectory advances or finishes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ShotEvent {
-    /// 一名士兵阵亡（视图层据此置 `alive=false` + 摆死亡特效）。
-    SoldierKilled { point: usize, index: i64, pos: (f64, f64) },
-    /// 一个靶子被打掉（视图层据此销毁实体 + 摆火花）。
-    TargetKilled { point: usize, target_id: i64, pos: (f64, f64) },
-    /// 弹道飞完（视图层据此在**停止点**炸、清曲线、并在 `settle` 为真时收回合）。
-    Arrived { stop: (f64, f64) },
+    SoldierKilled {
+        point: usize,
+        index: i64,
+        pos: (f64, f64),
+    },
+    TargetKilled {
+        point: usize,
+        target_id: i64,
+        pos: (f64, f64),
+    },
+    Arrived {
+        stop: (f64, f64),
+    },
 }
 
-/// [`ShotLifecycle::settle`] 的结论。
+/// Result of calling `ShotLifecycle::settle`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SettleOutcome {
-    /// 这一次调用**真的**结算了一个回合（`false` = 这一发已经结算过 ⇒ 不重复算）。
+    /// `true` if this call settled a new turn, `false` if the shot had already settled.
     pub settled: bool,
-    /// 累计已结算的回合数（`TurnCountInfo.turn_count` 的本地对应物）。
+    /// Cumulative number of settled turns.
     pub turns_used: i64,
 }
 
-/// 一发弹道的生命周期（= 播放屏那 6 个函数的"决定"部分）。
-///
-/// 视图层只做三件不再判断的事：把数据递进来（[`ShotLifecycle::begin`]）、
-/// 把"画到第几个点"递进来（[`ShotLifecycle::advance`]）、执行吐回来的事件。
+/// Tracks progressive point reveal, deduplicated hit landing, and turn settlement for a fired shot.
 #[derive(Debug, Clone)]
 pub struct ShotLifecycle {
     phase: ShotPhase,
-    /// 这条弹道的总点数（`FunctionPoints.points.len()`）。
     total_points: usize,
-    /// 已经揭示到的点数（由视图层从真 `Line2D` 读出来喂进来）。
     reveal: usize,
-    /// 还没落地的命中，**按点序号升序**。
     pending: std::collections::VecDeque<PlannedKill>,
-    /// 弹道停止点（爆炸点，`docs/14` §12.1：503/503 与爆炸点相同）。
     stop: (f64, f64),
-    /// 这一发**是否已经结算过**（旧 `.gd` 的 `_logic_settled`）。
     settled: bool,
     turns_used: i64,
-    /// 本发已经落地的士兵下标 / 靶子 id（同一发内同一受害者只落一次）。
     hit_soldiers: Vec<i64>,
     hit_targets: Vec<i64>,
     kills_landed: i64,
@@ -2382,7 +1511,6 @@ impl Default for ShotLifecycle {
 }
 
 impl ShotLifecycle {
-    /// 空状态：没有弹道在飞、回合数 0。
     pub fn new() -> Self {
         ShotLifecycle {
             phase: ShotPhase::Idle,
@@ -2399,17 +1527,12 @@ impl ShotLifecycle {
         }
     }
 
-    /// 换局 / 退出对局：连回合数一起归零（旧 `.gd` 的 `_reset_shot_state`）。
+    /// Resets flight state and cumulative turn count.
     pub fn reset(&mut self) {
         *self = ShotLifecycle::new();
     }
 
-    /// 开始放一发。
-    ///
-    /// * `total_points` —— 这条弹道**画上去的**总点数（截断后的那条，不是采样全量）；
-    /// * `kills` / `target_kills` —— 已算好的命中表（顺序无要求，本层按点序号排并合并）；
-    /// * `stop` —— 弹道停止点（爆炸点）；
-    /// * `already_settled` —— 压平模式（automation）/ 联机：本地不再结算，到达时只收尾。
+    /// Starts tracking a trajectory with `total_points`, sorting all planned hits by point index.
     pub fn begin(
         &mut self,
         total_points: usize,
@@ -2428,26 +1551,21 @@ impl ShotLifecycle {
         self.kills_landed = 0;
         self.targets_landed = 0;
         self.pending = kills.into_iter().chain(target_kills).collect();
-        // 按点序号升序 —— 先被打到的先落地（`docs/14` §7.3：106/106 按 `start_tick` 升序）。
         self.pending
             .make_contiguous()
             .sort_by(|a, b| a.point.cmp(&b.point).then(a.kind_index().cmp(&b.kind_index())));
     }
 
-    /// 这一发一共多少点。
     pub fn total_points(&self) -> usize {
         self.total_points
     }
 
-    /// "飞完了" —— 与旧 `.gd` 的 `_curve_finished()` **逐字对应**：
-    /// 点数 < 2 直接算完（一条线都没有），否则揭示点数 >= 总点数。
+    /// Returns `true` when fewer than 2 points exist or all points have been revealed.
     pub fn arrived(&self) -> bool {
         self.total_points < 2 || self.reveal >= self.total_points
     }
 
-    /// 推进"画到第几个点"，吐回这一帧该执行的事件。
-    ///
-    /// 已经不在飞（或已飞完）⇒ 空表（幂等，视图层不需要自己判重复）。
+    /// Advances the revealed point count to `reveal` and returns any newly landed hits and arrival event.
     pub fn advance(&mut self, reveal: usize) -> Vec<ShotEvent> {
         let mut out = Vec::new();
         if self.phase != ShotPhase::InFlight {
@@ -2456,12 +1574,8 @@ impl ShotLifecycle {
         if reveal > self.reveal {
             self.reveal = reveal;
         }
-        // ① 落地"弹道已经走到的那一段"里的命中。
         self.land_until(self.reveal, &mut out);
-        // ② 飞完了没有（到达事件只吐一次）。
         if self.arrived() {
-            // 到达前先把**剩下的全部**落完 —— 旧 `.gd` 的 `_on_shot_arrived()` 里
-            // 那句 `_apply_kills_up_to(1 << 30)`（越界的命中不会因为它排在弹道之外就丢掉）。
             self.reveal = self.reveal.max(self.total_points);
             self.land_until(usize::MAX, &mut out);
             self.phase = ShotPhase::Idle;
@@ -2470,15 +1584,15 @@ impl ShotLifecycle {
         out
     }
 
-    /// 把点序号 `<= upto` 的命中落地，按队列顺序（已按点序号升序）。
     fn land_until(&mut self, upto: usize, out: &mut Vec<ShotEvent>) {
         while let Some(k) = self.pending.front() {
             if k.point > upto {
                 break;
             }
-            let k = self.pending.pop_front().expect("front 已判空");
-            // 同一发里同一受害者只落一次（原版 `if alive` 守卫的等价物：
-            // 命中表是**开火那一刻**对着存活表算的，所以陈旧只可能来自同一发内部的重复）。
+            let k = self
+                .pending
+                .pop_front()
+                .expect("front already checked non-empty");
             match k.kind {
                 KillKind::Soldier => {
                     if self.hit_soldiers.contains(&k.index) {
@@ -2486,7 +1600,11 @@ impl ShotLifecycle {
                     }
                     self.hit_soldiers.push(k.index);
                     self.kills_landed += 1;
-                    out.push(ShotEvent::SoldierKilled { point: k.point, index: k.index, pos: k.pos });
+                    out.push(ShotEvent::SoldierKilled {
+                        point: k.point,
+                        index: k.index,
+                        pos: k.pos,
+                    });
                 }
                 KillKind::Target => {
                     if self.hit_targets.contains(&k.target_id) {
@@ -2504,19 +1622,12 @@ impl ShotLifecycle {
         }
     }
 
-    /// 把在飞的那一发**直接跑完**（旧 `.gd` 的 `flush_shot()`：自检/诊断用）。
+    /// Immediately reveals all remaining points and completes flight.
     pub fn flush(&mut self) -> Vec<ShotEvent> {
         self.advance(usize::MAX)
     }
 
-    /// 把还没落地的命中**全部**落地，**不吐到达事件**，阶段仍是 InFlight。
-    ///
-    /// 两条路用它：
-    /// * **压平模式**（automation）：开火当刻落地，但曲线照放 —— 到达与收尾仍由
-    ///   后面每帧的 [`ShotLifecycle::advance`] 给（旧 `.gd` 的 `_logic_settled` 口径）；
-    /// * **整批结算**（同时回合攒齐 / 外部来弹）：那一批里没有单条弹道在飞，
-    ///   既没有"到达"也没有爆炸与清线（旧 `.gd` 的 `_resolve_shots()`），
-    ///   调用方接 [`ShotLifecycle::abort`] 收尾。
+    /// Lands all remaining hits immediately without emitting `Arrived` or leaving `InFlight`.
     pub fn land_all(&mut self) -> Vec<ShotEvent> {
         let mut out = Vec::new();
         if self.phase != ShotPhase::InFlight {
@@ -2526,17 +1637,23 @@ impl ShotLifecycle {
         out
     }
 
-    /// 收一个回合。**同一发只收一次**（`settled` 闩，旧 `.gd` 的 `_logic_settled`）。
+    /// Marks the current shot as settled once and increments `turns_used`.
     pub fn settle(&mut self) -> SettleOutcome {
         if self.settled {
-            return SettleOutcome { settled: false, turns_used: self.turns_used };
+            return SettleOutcome {
+                settled: false,
+                turns_used: self.turns_used,
+            };
         }
         self.settled = true;
         self.turns_used += 1;
-        SettleOutcome { settled: true, turns_used: self.turns_used }
+        SettleOutcome {
+            settled: true,
+            turns_used: self.turns_used,
+        }
     }
 
-    /// 半路丢弃（换局 / 联机断线）。
+    /// Aborts an in-flight shot and clears unlanded hits.
     pub fn abort(&mut self) {
         self.phase = ShotPhase::Idle;
         self.pending.clear();
@@ -2554,19 +1671,22 @@ impl ShotLifecycle {
         self.reveal
     }
 
-    /// 还没落地的命中条数（士兵 + 靶子）。
     pub fn pending_count(&self) -> usize {
         self.pending.len()
     }
 
-    /// 还没落地的**士兵**命中条数（`level_state()["pending_kills"]`）。
     pub fn pending_soldiers(&self) -> usize {
-        self.pending.iter().filter(|k| k.kind == KillKind::Soldier).count()
+        self.pending
+            .iter()
+            .filter(|k| k.kind == KillKind::Soldier)
+            .count()
     }
 
-    /// 还没落地的**靶子**命中条数。
     pub fn pending_targets(&self) -> usize {
-        self.pending.iter().filter(|k| k.kind == KillKind::Target).count()
+        self.pending
+            .iter()
+            .filter(|k| k.kind == KillKind::Target)
+            .count()
     }
 
     pub fn kills_landed(&self) -> i64 {
@@ -2585,7 +1705,6 @@ impl ShotLifecycle {
         self.turns_used
     }
 
-    /// 只读快照（自检/诊断）。
     pub fn snapshot(&self) -> LifecycleSnapshot {
         LifecycleSnapshot {
             in_flight: self.in_flight(),
@@ -2601,7 +1720,6 @@ impl ShotLifecycle {
 }
 
 impl PlannedKill {
-    /// 排序用的类别序号（同点序号时士兵先于靶子 —— 原版死亡块在前、靶子块在后）。
     fn kind_index(&self) -> u8 {
         match self.kind {
             KillKind::Soldier => 0,
@@ -2610,7 +1728,7 @@ impl PlannedKill {
     }
 }
 
-/// [`ShotLifecycle::snapshot`] 的只读形状。
+/// Read-only state snapshot of a `ShotLifecycle`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LifecycleSnapshot {
     pub in_flight: bool,
@@ -2623,77 +1741,18 @@ pub struct LifecycleSnapshot {
     pub turns_used: i64,
 }
 
-// ---------------------------------------------------------------------------
-// 7. 胜负判据：`LevelRules` 家族（`0x473520` + `0x4759f0` + `0x4780c0`）
-// ---------------------------------------------------------------------------
-//
-// # 为什么这一段在 `graphwar_game_state_manager.rs` 里
-//
-// **2026-11-26 按 `panic::Location` 证据从 `graphwar_play_screen_control.rs` 搬来**
-// （本模块就是 `GraphwarGameStateManager`；三个判据函数的 Location 一个都不落播放屏模块）。
-// 证据逐条可复跑（`tools/boundary_audit.py`，台账 `fixtures/boundary_audit.tsv` 的 527 行里
-// 这三行是 `match`，`loc_main_file` 全是 `src/graphwar_game_state_manager.rs`）：
-//
-// | 函数 | Location 行号 | 锚点数 | 符号名（三向匹配） |
-// |---|---|---|---|
-// | `0x473520` | `:867 :868 :869 :875 :876` | 5 | `GraphwarGameStateManager::get_alive_teams` |
-// | `0x4759f0` | `:191 :256 :839 :840 :847 :848 :851 :852 :859 :860 :905 :906` | 12 | `GraphwarGameStateManager::queue_end_turn_trigger::{{closure}}` |
-// | `0x4780c0` | `:223 :224 :230 :231 :256` | 5 | `GraphwarGameStateManager::set_state` |
-//
-// 复跑：`$PY tools/addr_probe.py locs 0x473520`（同理 `0x4759f0` / `0x4780c0`）；
-//       `$PY tools/boundary_audit.py --check`（台账里这三行的 `loc_main_file`）。
-//
-// 原版的胜负**不在界面控制器里算**：判据是
-//
-// ```text
-// 0x473520  GraphwarGameStateManager::get_alive_teams  -> (Team1 有活体, Team2 有活体)
-// 0x4759f0  queue_end_turn_trigger（回合末）
-//   0x475a64  cmp turn_count, turn_limit   ; ① 上限用尽
-//   0x475a80  test al,1 / je END           ; ② Team1 没人
-//   0x475a88  test dl,1 / je END           ; ③ Team2 没人
-//   0x475bac  mov BYTE [self+0x120],6      ; EndingGame
-// 0x4780c0  set_state(EndingGame) 分支里算胜方字节
-//   0x478133..0x478236                     ; -> [self+0x11f]，表见 turnstate::winner_byte
-// ```
-//
-// 实际战役走本模块的 queue_end_turn_trigger、get_alive_teams 和 set_state。
-// 由内嵌服务端裁决。服务端和客户端根据各自的存活表计算胜方字节，
-// GameStateInfo 的线上载荷仅含状态名，不带胜方。原版轨迹见 campaign_cycle_oracle.py。
-//
-// LevelRules 是供离线评估和早期界面测试使用的兼容视图，保留历史原因标签。
-// graphwar_play_screen_control::LevelRules 继续公开再导出。
-//
-// # 档位
-//
-// | 项 | 档位 | 依据 |
-// |---|---|---|
-// | 胜方字节 `(Team1 活, Team2 活, 设过上限)` -> `0/1/2` | **逐位** | `0x478133`–`0x478236`，见 [`crate::turnstate::winner_byte`] 的表 |
-// | 两个结束入口（上限 / 某队没人）与 `EndingGame` 出口 | **逐位** | `0x475a64` / `0x475a80` / `0x475a88` → `0x475bac` |
-// | 靶子算 **Team2** 的存活实体（于是"靶子全清" == "Team2 全灭"） | **观测** | `docs/150` §Q1：111 份回放 / 127 个靶子全是 `TeamInfo{Team2}`、0 个 `SoldierInfo` |
-// | **哪个入口先判**（本节把 wipe 放前、上限放后） | **我方选择** | 二进制是上限在前（`0x475a64` < `0x475a80`）；**胜方**由存活位算，与入口顺序无关 ⚠️ 见 [`LevelRules::evaluate`] |
-// | `mutual_wipe` 时的 `winner_team` | **我方选择** | 真值写字节 `2`（没人赢），界面需要一个队伍号去排版文案 |
-// | 每关的 `turn_limit` / 靶子数 / 有没有 Bot | **逐位 + 运行时** | `graphwar_level_manager::SETUPS`（`docs/118` §7.1，21/21 与 385 份回放一致） |
-
-/// 靶子所在的队伍（`docs/150` §Q1）。**观测**：127/127 个靶子都收到 `TeamInfo{Team2}`。
-///
-/// 队伍编号用**界面侧**的 0 基约定（`0 = Team1`、`1 = Team2`），与
-/// `graphwar_turn_manager::Team::One.id()`（1 基）差一 —— 换算在
-/// [`crate::turnstate::winner_byte`] 的调用处做一次，别在这条链上重复换。
+/// Zero-based team index (`1` = `Team2`) to which campaign targets belong.
 pub const TARGET_TEAM: i64 = 1;
 
-/// 关卡类型。**只是标签**（`docs/150` §3：判定只有一条，标签给状态行/文档看）。
+/// Descriptive classification of a level's objective composition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LevelKind {
-    /// 对战关：有对手、无靶子（8 关：5/9/11/14/15/18/19/20）。
     Versus,
-    /// 打靶关：有靶子、无对手（13 关）。
     Targets,
-    /// 两者都有：21 关数据里不存在，但规则要定义。
     Both,
 }
 
 impl LevelKind {
-    /// 状态行/文档里的名字（与删掉的 `level_rules.gd` 逐字一致，便于对照旧断言）。
     pub fn as_str(self) -> &'static str {
         match self {
             LevelKind::Versus => "versus",
@@ -2711,25 +1770,18 @@ impl LevelKind {
     }
 }
 
-/// 判一局要用的**输入**（全部由调用方给：界面/回放各自知道自己的局面）。
-///
-/// 注意它**不含**"谁的回合"：回合与胜负是两件事（`0x4759f0` 只在回合末判）。
+/// Survival and turn-counter snapshot evaluated by `LevelRules`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MatchState {
-    /// 每队**存活士兵**数（键固定 0/1，缺省 0）。
     pub alive_team0: i64,
     pub alive_team1: i64,
-    /// **开局时**就有士兵的队伍（含已全灭的队 —— 否则它一灭就从表里消失，判不出"这队没了"）。
     pub teams_present: Vec<i64>,
-    /// 靶子集合的规模与存活数（靶子算 [`TARGET_TEAM`] 的存活实体）。
     pub targets_total: i64,
     pub targets_alive: i64,
-    /// 已经结算过的回合数（与 `turn_limit` 比）。
     pub turns_used: i64,
 }
 
 impl MatchState {
-    /// `alive_by_team` 取某个键（缺省 0）。
     pub fn alive_of(&self, team: i64) -> i64 {
         match team {
             0 => self.alive_team0,
@@ -2738,10 +1790,7 @@ impl MatchState {
         }
     }
 
-    /// 某队**存活实体**数 = 士兵 + （该队是 [`TARGET_TEAM] 时的）存活靶子。
-    ///
-    /// 这就是 `0x473520` 数的那个量（它枚举**生命表**：士兵与靶子都有 `LifeInfo`，
-    /// 玩家实体没有 ⇒ 不数，`docs/150` §Q2）。
+    /// Total surviving entities for `team`, counting both soldiers and (for `TARGET_TEAM`) targets.
     pub fn survivors_of(&self, team: i64) -> i64 {
         let mut n = self.alive_of(team);
         if team == TARGET_TEAM && self.targets_total > 0 {
@@ -2751,32 +1800,27 @@ impl MatchState {
     }
 }
 
-/// 判定结论（界面只读这四项）。
+/// Match outcome verdict computed by `LevelRules::evaluate`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Verdict {
     pub over: bool,
     pub human_won: bool,
-    /// 界面展示用的胜方队伍号（真值"没人赢"时由本层给一个，见 [`LevelRules::evaluate`]）。
     pub winner_team: i64,
-    /// **给状态行/自检看的标签**，不参与任何分支。
     pub reason: &'static str,
 }
 
-/// 一局的规则（关卡类型 + 人类队伍 + 回合上限）。
+/// Offline rule evaluator for campaign and versus match states.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LevelRules {
     pub kind: LevelKind,
     pub human_team: i64,
-    /// 回合上限；`0` = **无上限**（原版此时压根不发 `TurnLimitInfo`，`docs/123` §5.1 #4）。
+    /// Turn limit (`0` indicates no limit).
     pub turn_limit: i64,
-    /// 关卡号（`-1` = 非战役对局，只为状态行/文档可追溯）。
     pub level_index: i64,
-    /// 关卡表里写的目标数（只做一致性自检，判定用实际靶子集合）。
     pub targets_planned: i64,
 }
 
 impl LevelRules {
-    /// 战役关：类型由"有没有靶子 / 有没有对手"两列决定（`docs/118` §7.1，**只是标签**）。
     pub fn for_campaign(
         targets_planned: i64,
         has_bot: bool,
@@ -2793,7 +1837,6 @@ impl LevelRules {
         }
     }
 
-    /// 非战役对局（LAN / 回放）：没有靶子、没有回合上限。
     pub fn for_versus(human_team: i64) -> Self {
         LevelRules {
             kind: LevelKind::Versus,
@@ -2804,7 +1847,6 @@ impl LevelRules {
         }
     }
 
-    /// 通用构造（类型由"有没有靶子 / 有没有对手"决定，**只是标签**）。
     pub fn for_match(
         has_targets: bool,
         has_opponent: bool,
@@ -2832,23 +1874,8 @@ impl LevelRules {
         matches!(self.kind, LevelKind::Versus | LevelKind::Both)
     }
 
-    /// **判一局的胜负。**
-    ///
-    /// 唯一判据（`0x473520` + `0x4759f0` ②③）：**某队没有存活实体 ⇒ 结束**，
-    /// 还有活实体的那队赢；两队都没人 ⇒ 真值写字节 `2`（没人赢）。
-    /// 回合上限（`0x475a64`）是**独立的**第二个结束入口，胜方同样由
-    /// [`crate::turnstate::winner_byte`] 从存活位算（两边都还有人 + 设过上限 ⇒ Team2）。
-    ///
-    /// # 与二进制的两处差异（都是**我方选择**，写在这里别当结论）
-    ///
-    /// 1. **入口顺序**：二进制先判上限（`0x475a64`）、后判 wipe（`0x475a80`/`0x475a88`）；
-    ///    本层先判 wipe。**判定结果不变**（胜方由存活位算，与谁先跳无关），
-    ///    只有"最后一回合清空靶子"时的 `reason` 标签不同：二进制那条路也会进 END，
-    ///    但胜方字节是 `0`（Team1）⇒ 人类照样赢。本层把这个收场标成 `targets_cleared`。
-    /// 2. **`mutual_wipe` 的 `winner_team`**：真值写 `2`（没人赢），界面必须有队伍号去
-    ///    排版文案，所以本层填"人类以外的那一队"。`human_won` 仍是 `false`。
+    /// Evaluates whether the match has ended due to team elimination or turn-limit exhaustion.
     pub fn evaluate(&self, st: &MatchState) -> Verdict {
-        // 参评的队伍 = 有士兵的队 ∪ 靶子所在的队（靶子有队伍，`docs/150` §Q1）。
         let mut judged: Vec<i64> = Vec::new();
         for t in &st.teams_present {
             if !judged.contains(t) {
@@ -2858,7 +1885,6 @@ impl LevelRules {
         if st.targets_total > 0 && !judged.contains(&TARGET_TEAM) {
             judged.push(TARGET_TEAM);
         }
-        // 什么都没有（例如回放模式没有玩家表）⇒ 明确说"判不了"，**不猜**胜负。
         if judged.is_empty() {
             return Verdict {
                 over: false,
@@ -2886,24 +1912,20 @@ impl LevelRules {
             };
         }
 
-        // 胜方字节：**逐位**那张表（`0x478133`–`0x478236`）。
-        // `turn_limit_set` 是 "set_turn_limit 被调过"（`[+0xc8] == 1`），**不是**"上限用尽"。
-        let byte = GraphwarGameResult::from_alive(team1_alive, team2_alive, self.turn_limit > 0) as u8;
-        // 字节 -> 界面队伍号：0 = Team1、1 = Team2、2 = 没人赢。
+        let byte =
+            GraphwarGameResult::from_alive(team1_alive, team2_alive, self.turn_limit > 0) as u8;
         let winner_from_byte = match byte {
             0 => Some(0),
             1 => Some(1),
             _ => None,
         };
-        let human_won = winner_from_byte == Some(self.human_team) && !wiped.contains(&self.human_team);
+        let human_won =
+            winner_from_byte == Some(self.human_team) && !wiped.contains(&self.human_team);
         let reason: &'static str = if wiped.contains(&0) && wiped.contains(&1) {
             "mutual_wipe"
         } else if wiped.contains(&self.human_team) {
             "own_wiped"
         } else if !wiped.is_empty() {
-            // 对手方（打靶关 = 靶子所在的 Team2）全灭 ⇒ 人类胜（`0x475a88`）。
-            // 两队都没有士兵、清空它的只能是靶子 ⇒ 标签换成 targets_cleared。
-            // ⚠️ 这是**同一个判据**的两种标签，不是两条规则。
             let w = wiped
                 .iter()
                 .copied()
@@ -2915,802 +1937,29 @@ impl LevelRules {
                 "enemy_wiped"
             }
         } else {
-            // 上限用尽（`0x475a64`）：两边都还有人 ⇒ 胜方字节写死 `1`（Team2）。
             "turn_limit"
         };
 
         let winner_team = winner_from_byte.unwrap_or_else(|| {
-            // 真值"没人赢"（字节 2）：界面给一个可排版的队伍号（我方选择）。
             if self.human_team == 0 {
                 1
             } else {
                 0
             }
         });
-        Verdict { over: true, human_won, winner_team, reason }
+        Verdict {
+            over: true,
+            human_won,
+            winner_team,
+            reason,
+        }
     }
 }
 
-// ---------------------------------------------------------------------------
-// 8. `docs/06-verification.md` (6-140) 落码函数的**单测**（期望值全部来自反汇编，不是来自我方输出）
-//
-// 每条测试的注释都写了"期望值从哪条指令来"。凡是判据只有一半证据的，
-// 测试只钉**有证据的那一半**，另一半在函数文档里标 `缺：…`。
-// ---------------------------------------------------------------------------
-#[cfg(test)]
-mod gap_f3_tests {
-    use super::*;
-    fn match_with(name: &str) -> GraphwarGameStateManager {
-        GraphwarGameStateManager {
-            game_name: name.into(),
-            state: GameState::Setup,
-            ..Default::default()
-        }
-    }
+#[cfg(all(test, not(feature = "player-build")))]
+#[path = "../re/scaffold/unit_tests/graphwar_game_state_manager__gap_f3_tests.rs"]
+mod gap_f3_tests;
 
-    #[test]
-    fn set_lock_writes_the_bit_and_emits_exactly_one_lock_info() {
-        let mut m = match_with("gw2");
-        assert!(!m.lock);
-        m.set_lock(true);
-        assert!(m.lock);
-        assert_eq!(m.take_outbox(), vec![Event::LockInfo]);
-        // 再置一次同一值：原版也照样写位 + 发信（没有"值没变就不发"的分支）
-        m.set_lock(true);
-        assert_eq!(m.take_outbox(), vec![Event::LockInfo]);
-        // 解锁
-        m.set_lock(false);
-        assert_eq!(m.take_outbox(), vec![Event::LockInfo]);
-        assert!(!m.lock);
-    }
-
-    /// `set_name`（`0x478010`）：换名字 + 发一条 `GameNameInfo`（tag 29）。
-    ///
-    /// 期望值来源：`0x47807f movabs rax,0x800000000000001d` ⇒ 判别值 `0x1d = 29`。
-    #[test]
-    fn set_name_replaces_the_name_and_emits_one_game_name_info() {
-        let mut m = match_with("old");
-        let name = String::from("Level 3");
-        let data = name.as_ptr();
-        m.set_name(name);
-        assert_eq!(m.game_name.as_ptr(), data);
-        assert_eq!(m.game_name, "Level 3");
-        assert_eq!(m.take_outbox(), vec![Event::GameNameInfo]);
-    }
-
-    /// `handle_chat_message`（`0x473d00`）：`-skip` 全员投票 ⇒ 尾跳 `setup_and_start_game`。
-    ///
-    /// 期望值来源（逐条指令见函数文档）：
-    /// * `0x473d1b cmp qword [rsi+0x18],5` ⇒ 长度必须 **5**；
-    /// * `0x473d2f/…35` 比对 `"-ski"` + `'p'` ⇒ 文本必须 **`-skip`**；
-    /// * `0x473df8 cmpb $0x2,[rdi+0x120]` ⇒ 状态必须 **`WaitingForFunctions`**；
-    /// * `0x473e0c xor ecx,0x6576654c`（`"Leve"`）+ `xor eax,0x6c`（`'l'`）⇒ 局名以
-    ///   **`Level`** 开头就不开局。
-    ///
-    /// 正/反面对照都在这一条里：每条闸门各给一个"过"和一个"不过"。
-    #[test]
-    fn chat_skip_starts_the_game_only_when_every_player_voted() {
-        let mut m = match_with("gw2");
-        m.players = vec![10, 11];
-        let ready = GameState::WaitingForFunctions;
-
-        // ① 文本不是 "-skip"：长度对但不是这 5 个字节 / 字节对但长度不对，都不算
-        m.state = ready;
-        m.is_server = true;
-        assert_eq!(
-            m.register_skip_vote(10, "hello"),
-            SkipVote::Ignored
-        );
-        m.state = ready;
-        m.is_server = true;
-        assert_eq!(
-            m.register_skip_vote(10, "-ski"),
-            SkipVote::Ignored
-        );
-        m.state = ready;
-        m.is_server = true;
-        assert_eq!(
-            m.register_skip_vote(10, "-skip!"),
-            SkipVote::Ignored
-        );
-        assert!(m.skip_votes.is_empty(), "闸门没过 ⇒ 一票都不记");
-
-        // ② is_server 位（+0x11c）为 0 ⇒ 不算（0x473d40 的闸门）
-        m.state = ready;
-        m.is_server = false;
-        assert_eq!(
-            m.register_skip_vote(10, "-skip"),
-            SkipVote::Ignored
-        );
-        assert!(m.skip_votes.is_empty());
-
-        // ③ 玩家 10 先投：只记一票，玩家 11 还没投 ⇒ Recorded
-        m.state = ready;
-        m.is_server = true;
-        assert_eq!(
-            m.register_skip_vote(10, "-skip"),
-            SkipVote::Recorded
-        );
-        assert_eq!(m.skip_votes, vec![10]);
-        // 幂等：同一个人再发一次不重复记（0x473d70 的线性查表）
-        m.state = ready;
-        m.is_server = true;
-        assert_eq!(
-            m.register_skip_vote(10, "-skip"),
-            SkipVote::Recorded
-        );
-        assert_eq!(m.skip_votes, vec![10]);
-
-        // ④ 玩家 11 也投 ⇒ 全票
-        m.state = ready;
-        m.is_server = true;
-        assert_eq!(
-            m.register_skip_vote(11, "-skip"),
-            SkipVote::AllVoted
-        );
-        assert_eq!(m.skip_votes, vec![10, 11]);
-
-        // ⑤ 全票但状态不是 WaitingForFunctions ⇒ 不开局
-        for st in [GameState::Setup, GameState::CalculatingResults, GameState::EndingGame] {
-            m.state = st;
-            m.is_server = true;
-            assert_eq!(
-                m.register_skip_vote(10, "-skip"),
-                SkipVote::Recorded,
-                "{st:?}"
-            );
-        }
-
-        // ⑥ 全票 + 状态对，但局名以 "Level" 开头 ⇒ 战役关卡，不开局
-        let mut lvl = match_with("Level 7");
-        lvl.players = vec![10];
-        lvl.state = ready;
-        lvl.is_server = true;
-        assert_eq!(
-            lvl.register_skip_vote(10, "-skip"),
-            SkipVote::Recorded
-        );
-        // ⑦ 局名短于 5（`0x473e01 jb`）⇒ 直接开局，不比对 "Level"
-        let mut short = match_with("gw2");
-        short.players = vec![10];
-        short.state = ready;
-        short.is_server = true;
-        assert_eq!(
-            short.register_skip_vote(10, "-skip"),
-            SkipVote::AllVoted
-        );
-        // 反向对照：把同一个短名字改成 "Level 7" 之后判决翻转
-        short.set_name("Level 7".into());
-        short.players = vec![10];
-        short.state = ready;
-        short.is_server = true;
-        assert_eq!(
-            short.register_skip_vote(10, "-skip"),
-            SkipVote::Recorded
-        );
-    }
-
-    /// `request_fire_function`（`0x4754c0`）：**闸门 2 → 摘掉该玩家的士兵 → 表空 ∧ 服务端就开火**。
-    ///
-    /// 期望值来源（逐条指到指令）：
-    /// * `0x4754c9 cmp byte [rdi+0x120], 2` + `jne 0x47553b` ⇒ 非 `WaitingForFunctions` 时
-    ///   **一个字节都不改、一条都不发**；
-    /// * `0x4754eb lea rdi,[rbx+0x48]` + `0x475514 call`（`Vec::retain` 的单态化）⇒ 只摘
-    ///   "士兵表[元素] == player_id"那些元素（谓词见函数文档），其余保留；
-    /// * tag word `0x8000_0000_0000_0021`（arm64 `mov x9,#0x21` + `movk x9,#0x8000,lsl#48`；
-    ///   x86 侧同一常量以 `0x7fff…ff + 0x22` 的形式出现）⇒ 每条命中发 1 条**判别值 33**；
-    /// * `0x475519 cmp qword [rbx+0x58], 0`（len）+ `0x475520 cmp byte [rbx+0x11c], 0`
-    ///   （is_server）⇒ `auto_fire = 表空 ∧ 服务端`。
-    #[test]
-    fn request_fire_function_drops_the_players_soldiers_and_fires_only_when_armed() {
-        assert_eq!(Event::FunctionFire.wire_tag(), 33);
-        let client = crate::graphwar_game_client::GraphwarGameClient::new(None, None);
-        let gsm = client
-            .modules
-            .borrow()
-            .get_module::<GraphwarGameStateManager>()
-            .unwrap();
-        let soldiers = client
-            .modules
-            .borrow()
-            .get_module::<SoldierTable>()
-            .unwrap();
-        soldiers.borrow_mut().set_silent(1, 10);
-        soldiers.borrow_mut().set_silent(2, 10);
-        soldiers.borrow_mut().set_silent(3, 11);
-        client.event_queue.borrow_mut().clear();
-        let mut m = gsm.borrow_mut();
-        m.pending_fire = vec![1, 4, 2, 3];
-        m.is_server = true;
-
-        // 非等待状态直接返回，甚至不需要借用士兵管理器。
-        let locked = soldiers.borrow_mut();
-        for state in GameState::VARIANTS {
-            if state != GameState::WaitingForFunctions {
-                m.state = state;
-                assert!(!m.request_fire_function(10));
-            }
-        }
-        drop(locked);
-        assert_eq!(m.pending_fire, vec![1, 4, 2, 3]);
-        assert!(client.event_queue.borrow().is_empty());
-
-        m.state = GameState::WaitingForFunctions;
-        let buf = m.pending_fire.as_ptr();
-        assert!(!m.request_fire_function(10));
-        assert_eq!(m.pending_fire.as_ptr(), buf);
-        assert_eq!(m.pending_fire, vec![4, 3]);
-        assert_eq!(
-            client.event_queue.borrow_mut().drain_entries(),
-            vec![
-                GraphwarEvent::FunctionFire(ge::FunctionFireEvent { soldier_id: 1 }),
-                GraphwarEvent::FunctionFire(ge::FunctionFireEvent { soldier_id: 2 }),
-            ]
-        );
-        assert!(!m.request_fire_function(11));
-        assert_eq!(m.pending_fire, vec![4]);
-        assert_eq!(
-            client.event_queue.borrow_mut().drain_entries(),
-            vec![GraphwarEvent::FunctionFire(ge::FunctionFireEvent { soldier_id: 3 })]
-        );
-        assert!(!m.request_fire_function(11));
-        assert_eq!(m.pending_fire, vec![4]);
-        assert!(client.event_queue.borrow().is_empty());
-        soldiers.borrow_mut().set_silent(4, 99);
-        assert!(!m.request_fire_function(10));
-        assert_eq!(m.pending_fire, vec![4]);
-
-        m.pending_fire.clear();
-        m.is_server = false;
-        assert!(!m.request_fire_function(10));
-        assert!(client.event_queue.borrow().is_empty());
-        m.is_server = true;
-        assert!(m.request_fire_function(10));
-        assert_eq!(m.state, GameState::ExecutingResults);
-    }
-
-    // Inspect the published event rather than a second return value. Insert
-    // duplicate soldiers under different players to detect sorting or dedup.
-    #[test]
-    fn set_state_replaces_pending_fire_only_in_the_two_gated_states() {
-        use crate::graphwar_game_client::GraphwarGameClient;
-        let client = GraphwarGameClient::new(None, None);
-        let turns = client.get_module::<TurnManager>();
-        let manager = client.get_module::<GraphwarGameStateManager>();
-        let mut m = manager.borrow_mut();
-        turns.borrow_mut().set_turn_mode(TurnMode::SimultaneousTurns);
-        for (id, soldier) in [(10, 7), (11, 3), (12, 7), (13, 9)] {
-            turns.borrow_mut().set_turn(id, soldier);
-        }
-        let supplied = turns.borrow().get_current_turn_soldiers();
-        assert_eq!(supplied.len(), 4);
-        let _ = client.event_queue.borrow_mut().drain_entries();
-        for state in GameState::VARIANTS {
-            for _ in 0..2 {
-                m.pending_fire = vec![99, 98];
-                m.set_state(state);
-                assert_eq!(m.state, state);
-                let gated = matches!(state, GameState::WaitingForFunctions | GameState::SynchronizingResults);
-                assert_eq!(m.pending_fire.as_slice(), if gated { &supplied[..] } else { &[99, 98] });
-                let published = client.event_queue.borrow_mut().drain_entries();
-                assert_eq!(
-                    published,
-                    [GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state: state })]
-                );
-            }
-        }
-        for player in 10..=13 {
-            turns.borrow_mut().set_turn(player, 0);
-        }
-        m.set_state(GameState::SynchronizingResults);
-        assert!(m.pending_fire.is_empty());
-    }
-
-    /// `handle_function_points`（`0x4758b0` / arm64 `0x4abad4`）：**摘 owner，摘空发 38**。
-    ///
-    /// 期望值来源（逐条指到指令）：
-    /// * `0x4abae8 mov x8,#0x25 + movk 0x8000,lsl#48` ⇒ 事件判别值 **37 `FunctionPoints`**；
-    /// * `0x4abafc sub w9,w9,#3 / cmp w9,#2 / b.hs ret` ⇒ 状态 ∈ **{3 , 4}**
-    ///   （`CalculatingResults` / `SynchronizingResults`，判别值来自 `GameState::index()`）；
-    /// * `0x4abb78 add x8,x8,#0x1` + `0x4abb8c bl add_event` ⇒ 表空时发 **38 `FunctionsCalculated`**；
-    /// * `0x4abb0c cbz x14`（len==0）**直接跳**到发 38 那一支 ⇒ **表本来空也发**；
-    /// * `0x4abb24..0x4abb40` 首次命中后继续比较，`0x4abbb4..0x4abbc8` 保留所有不相等项。
-    #[test]
-    fn handle_function_points_removes_the_owner_and_announces_when_the_table_empties() {
-        assert_eq!(Event::FunctionPoints.wire_tag(), 37);
-        assert_eq!(Event::FunctionsCalculated.wire_tag(), 38);
-        let mut m = match_with("gw2");
-        let points = |owner_id| GraphwarEvent::FunctionPoints(ge::FunctionPointsEvent {
-            owner_id, start_x: -1., start_y: 0., end_x: 1.,
-        });
-        for state in GameState::VARIANTS {
-            m.state = state;
-            m.pending_fire = vec![5, 6];
-            m.handle_function_points(&points(5));
-            if matches!(state, GameState::CalculatingResults | GameState::SynchronizingResults) {
-                assert_eq!(m.pending_fire, [6]);
-                assert!(m.take_outbox().is_empty());
-                m.handle_function_points(&points(6));
-                assert!(m.pending_fire.is_empty());
-                assert_eq!(m.take_outbox(), [Event::FunctionsCalculated]);
-                m.handle_function_points(&points(1234));
-                assert_eq!(m.take_outbox(), [Event::FunctionsCalculated]);
-                m.pending_fire = vec![7, 7, 8];
-                m.handle_function_points(&points(7));
-                assert_eq!(m.pending_fire, [8]);
-                m.handle_function_points(&points(7));
-                assert_eq!(m.pending_fire, [8]);
-            } else {
-                assert_eq!(m.pending_fire, [5, 6], "{state:?}");
-            }
-            assert!(m.take_outbox().is_empty(), "{state:?}");
-        }
-    }
-
-    /// `report_fired_function`（arm64 `0x4ab5dc`）：**摘这个士兵，并且无条件广播一条 33**。
-    ///
-    /// 期望值来源（逐条指到指令）：
-    /// * `0x4ab630 mov x9,#0x21 + movk 0x8000,lsl#48` ⇒ 判别值 **33 `FunctionFire`**；
-    /// * `0x4ab638 str w1,[sp,#0x10]` ⇒ 载荷 = **入参里的士兵 id**；
-    /// * `0x4ab5f0 cbz x12, 0x4ab624` ⇒ **表空也照样**发 33（所以 ④ 是无条件的、函数**不幂等**）；
-    /// * 函数开头**没有** `ldrb [#0x120]` ⇒ **没有状态闸门**（对比 `request_fire_function` 的第一步）。
-    #[test]
-    fn report_fired_function_drops_one_soldier_and_always_announces() {
-        assert_eq!(Event::FunctionFire.wire_tag(), 33);
-
-        let mut m = match_with("gw2");
-        // ① 命中：摘掉 + 发一条 33
-        m.pending_fire = vec![1, 2];
-        assert_eq!(m.report_fired_function(1), vec![Event::FunctionFire]);
-        assert_eq!(m.pending_fire, vec![2]);
-        assert_eq!(m.take_outbox(), vec![Event::FunctionFire]);
-
-        // ② 不在表里：表不动，但 33 **照发**（`0x4ab5f0` 那条空/扫完分支直达 add_event）
-        assert_eq!(m.report_fired_function(9), vec![Event::FunctionFire]);
-        assert_eq!(m.pending_fire, vec![2], "不在表里 ⇒ 表一格不动");
-        assert_eq!(m.take_outbox(), vec![Event::FunctionFire], "但 33 无条件发");
-
-        // ③ 重复项：三向二进制均为 `Vec::retain(|&x| x != soldier_id)`，一次摘除全部重复项；
-        //    但再次上报仍无条件发一条 33（不幂等）
-        m.pending_fire = vec![4, 5, 4];
-        let _ = m.report_fired_function(4);
-        assert_eq!(m.pending_fire, vec![5], "Vec::retain 摘除全部匹配项并保序");
-        let _ = m.report_fired_function(4);
-        assert_eq!(m.pending_fire, vec![5]);
-        assert_eq!(m.take_outbox().len(), 2, "两次调用 = 两条 33（不幂等）");
-
-        // ④ 空表：表仍是空，33 照发
-        m.pending_fire.clear();
-        assert_eq!(m.report_fired_function(4), vec![Event::FunctionFire]);
-        assert!(m.pending_fire.is_empty());
-        assert_eq!(m.take_outbox(), vec![Event::FunctionFire]);
-    }
-
-    /// `request_change_team`（`0x473e50`）：**玩家翻面 + 换队色 + 名下士兵跟着翻面**，
-    /// 队字节 = 2（没分队）时**整条函数什么都不做**。
-    ///
-    /// 期望值来源（逐条指到指令）：
-    /// * `0x473e5e cmp byte [rdi+0x120], 1` + `jne` ⇒ 只在 `GameState::Setup` 里换边；
-    /// * `0x473eb7 cmp al,2` + `0x473eb9 je` ⇒ 查不到队（字节 2）直接收尾 ⇒ 一条事件都不发；
-    /// * `0x473ecf xor al,1` + `and ebp,1` ⇒ 队字节 **0 ↔ 1 翻转**；
-    /// * 事件顺序 = `add_to_team`(0x473ee8) → `add_team_color`(0x473f29) → 循环 `add_to_team`
-    ///   (0x474002) ⇒ `24(玩家) → 61(玩家) → 24(士兵)×N`；
-    /// * `0x473fb6` 收的 key 是 `&player_id`（`[rsp+0x2c] = r14d`）⇒ 只有**该玩家名下**的士兵。
-    #[test]
-    fn request_change_team_flips_the_player_colors_him_and_flips_his_soldiers() {
-        let client = crate::graphwar_game_client::GraphwarGameClient::new(None, None);
-        let gsm = client.get_module::<GraphwarGameStateManager>();
-        let teams = client.get_module::<TeamTable>();
-        let soldiers = client.get_module::<SoldierTable>();
-        let colors = client.get_module::<GraphwarColorManager>();
-        soldiers.borrow_mut().set_silent(1, 10);
-        soldiers.borrow_mut().set_silent(2, 10);
-        soldiers.borrow_mut().set_silent(3, 11);
-        teams.borrow_mut().add_to_team(10, GraphwarTeam::Team1);
-        teams.borrow_mut().add_to_team(11, GraphwarTeam::Team2);
-        client.event_queue.borrow_mut().clear();
-        let mut m = gsm.borrow_mut();
-        for state in [GameState::WaitingForFunctions, GameState::EndingGame] {
-            m.state = state;
-            m.request_change_team(10);
-            assert_eq!(teams.borrow().get_team(10), Some(GraphwarTeam::Team1));
-            assert!(colors.borrow().is_empty());
-            assert!(client.event_queue.borrow().is_empty());
-        }
-        m.state = GameState::Setup;
-        // 0x473eb9 找不到队伍时，连颜色和士兵管理器也没有借用。
-        {
-            let _colors = colors.borrow_mut();
-            let _soldiers = soldiers.borrow_mut();
-            m.request_change_team(999);
-            assert!(client.event_queue.borrow().is_empty());
-        }
-        for to in [GraphwarTeam::Team2, GraphwarTeam::Team1] {
-            m.request_change_team(10);
-            let entries = client.event_queue.borrow_mut().drain_entries();
-            let owned = soldiers.borrow().get_soldiers_from_owner(10);
-            assert_eq!(owned.len(), 2);
-            assert_eq!(entries.len(), 4);
-            for (slot, id) in [(0, 10), (2, owned[0]), (3, owned[1])] {
-                assert_eq!(teams.borrow().get_team(id), Some(to));
-                assert_eq!(
-                    entries[slot],
-                    GraphwarEvent::TeamInfo(ge::TeamInfoEvent { entity_id: id, team: to })
-                );
-            }
-            let color = *colors.borrow().get_color(10).unwrap();
-            assert!(colors.borrow().pool(to).unwrap().contains(&color));
-            assert_eq!(entries[1], GraphwarEvent::ColorInfo(ge::ColorInfoEvent { entity_id: 10, color }));
-            assert_eq!(teams.borrow().get_team(11), Some(GraphwarTeam::Team2));
-            assert_eq!(teams.borrow().get_team(3), None);
-        }
-    }
-
-    /// 换档表本身钉死（`0x02010003` / `0x0504030201` 两个立即数的**逐字节展开**）。
-    ///
-    /// 这条是 §139 表里"立即数 ⇒ 表"的独立复算：即使函数的调用形态变了，
-    /// 表错了这条也会红。
-    #[test]
-    fn the_two_change_tables_are_the_little_endian_bytes_of_the_two_immediates() {
-        // 0x0201_0003 的 LE 字节 = [0x03, 0x00, 0x01, 0x02]
-        let axis_bytes: Vec<u8> = AXIS_MODE_CHANGE.iter().map(|m| *m as u8).collect();
-        assert_eq!(axis_bytes, 0x0201_0003u32.to_le_bytes().to_vec());
-        // 0x05_0403_0201 的 LE 字节 = [0x01, 0x02, 0x03, 0x04, 0x05, 0x00]
-        // （立即数只有 5 个非 0 字节 ⇒ 第 6 次 `shr` 读到的是 0 = Timer30s）
-        let time_bytes: Vec<u8> = TIME_MODE_CHANGE.iter().map(|m| *m as u8).collect();
-        assert_eq!(time_bytes, 0x0504_0302_01u64.to_le_bytes()[..6].to_vec());
-    }
-}
-
-/// T111 落码的 4 条 F3 边界函数的单测。
-///
-/// **期望值来源**（每条都写在断言旁）：全部是反汇编里的立即数 / 表偏移 / 分支形状，
-/// 没有一条来自我方输出（`fixtures/f3_boundary_plan.txt` §1 第 4 条）。
-#[cfg(test)]
-mod f3_boundary_tests {
-    use super::*;
-    fn match_new() -> GraphwarGameStateManager {
-        GraphwarGameStateManager {
-            game_name: "gw2".into(),
-            state: GameState::Setup,
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn remove_all_players_emits_one_entity_removed_per_player() {
-        let mut m = match_new();
-        let mut pm = GraphwarPlayerManager::default();
-        pm.add_player(10, 100);
-        pm.add_player(20, 50);
-        pm.add_player(30, 200);
-        let _ = pm.take_outbox();
-
-        let out = m.remove_all_players(&pm);
-        // 3 个玩家 ⇒ 3 条（循环形状），且判别值都是 14
-        assert_eq!(out, vec![Event::EntityRemoved; 3]);
-        assert_eq!(m.take_outbox(), vec![Event::EntityRemoved; 3]);
-        // `+0x90` 那张 `Vec<u32>` 也推进了 3 条（`0x473879..0x4738a4` 的 push）
-        let mut ids = m.removed_entities.clone();
-        ids.sort_unstable();
-        assert_eq!(ids, vec![10, 20, 30]);
-        assert_eq!(m.removed_entities.len(), 3);
-
-        // 空表 ⇒ 收集长度 0 ⇒ `0x473857 je 0x4738e7` 跳过整段循环（一条都不发）
-        let mut m2 = match_new();
-        let empty = GraphwarPlayerManager::default();
-        assert!(m2.remove_all_players(&empty).is_empty());
-        assert!(m2.removed_entities.is_empty());
-    }
-
-    /// `remove_soldier_from_player`（`0x476830`）：**只播最后一条**，且收集为空时一条不发。
-    ///
-    /// 期望值来源：
-    /// * `0x4768e3 ebp = [r14 + rax*4 - 4]` ⇒ 取**末**元素（不是第一个、不是全部）；
-    /// * `0x4768d9 test rax,rax / je 0x476958` ⇒ 收集长度 0 时整段跳过；
-    /// * `0x476948` 只有**一处** `add_event`（`call [slot 0x9bac80]`），中间无循环
-    ///   （`0x4768d0`–`0x476953` 是直线代码）⇒ 报文条数 ≤ 1。
-    #[test]
-    fn remove_soldier_from_player_emits_only_the_last_owned_soldier() {
-        use crate::graphwar_game_client::GraphwarGameClient;
-        let client = GraphwarGameClient::new(None, None);
-        let mods = client.modules.borrow();
-        let gsm = mods.get_module::<GraphwarGameStateManager>().unwrap();
-        let soldiers = mods.get_module::<SoldierTable>().unwrap();
-        drop(mods);
-        let mut m = gsm.borrow_mut();
-        let mut st = soldiers.borrow_mut();
-        st.set_silent(10, 7);
-        st.set_silent(20, 7);
-        st.set_silent(30, 8);
-        let last = st.get_all_soldiers().copied().filter(|&sid| sid != 30).last().unwrap();
-        drop(st);
-        let drain = || client.event_queue.borrow_mut().drain_tags();
-        drain();
-        m.remove_soldier_from_player(7);
-        assert_eq!(m.removed_entities, [last]);
-        assert_eq!(drain(), [Event::EntityRemoved]);
-        m.remove_soldier_from_player(8);
-        assert_eq!(m.removed_entities, [last, 30]);
-        assert_eq!(drain(), [Event::EntityRemoved]);
-        m.remove_soldier_from_player(9);
-        assert_eq!(m.removed_entities, [last, 30]);
-        assert!(drain().is_empty());
-    }
-
-    /// `set_player_num_soldiers`（`0x476320`）：闸门是**状态 1 = Setup**，两个方向都要对。
-    ///
-    /// 期望值来源：`0x47632e cmpb $0x1,[rdi+0x120] / jne 0x476453` ⇒ 非 Setup 直接 ret；
-    /// `0x4763fb cmp r12,r15 / jae` + `0x476403 r13 = want - have` ⇒ 加的次数 = `want − have`；
-    /// `0x476421 sub r12,r15 / jbe` ⇒ 删的次数 = `have − want`。
-    #[test]
-    fn set_player_num_soldiers_is_setup_gated_and_counts_both_directions() {
-        use crate::graphwar_game_client::GraphwarGameClient;
-        let mut client = GraphwarGameClient::new(None, None);
-        client.event_handler.process_events();
-        let mods = client.modules.borrow();
-        let gsm = mods.get_module::<GraphwarGameStateManager>().unwrap();
-        let soldiers = mods.get_module::<SoldierTable>().unwrap();
-        drop(mods);
-        let _ids = crate::_scaffold::id_probe::IdProbe::install(70);
-        gsm.borrow_mut().set_state(GameState::Setup);
-        let mut m = gsm.borrow_mut();
-        let drain = || client.event_queue.borrow_mut().drain_tags();
-        drain();
-        let pair = [Event::SoldierInfo, Event::EntityEffectInfo];
-        m.set_player_num_soldiers(7, 2);
-        assert_eq!(drain(), pair.repeat(2));
-        m.set_player_num_soldiers(7, 5);
-        assert_eq!(drain(), pair.repeat(3));
-        assert_eq!(soldiers.borrow().get_soldiers_from_owner(7).len(), 5);
-        m.set_player_num_soldiers(7, 5);
-        assert!(drain().is_empty());
-        let last = soldiers.borrow().get_all_soldiers().copied().last().unwrap();
-        m.set_player_num_soldiers(7, 4);
-        assert_eq!(drain(), [Event::EntityRemoved]);
-        assert_eq!(m.removed_entities, [last]);
-
-        // 借用冲突可以捕捉非 Setup 时过早读取士兵表。
-        let _guard = soldiers.borrow_mut();
-        for phase in GameState::VARIANTS {
-            if phase != GameState::Setup {
-                m.state = phase;
-                m.set_player_num_soldiers(7, 9);
-                assert!(drain().is_empty());
-                assert_eq!(m.removed_entities, [last]);
-            }
-        }
-    }
-
-    /// `request_remove_player`（`0x475590`）：tag 72 只在"找到 ∧ 不是 leader"时发，
-    /// tag 14 **无条件**发。
-    ///
-    /// 期望值来源：
-    /// * `0x475764 test dl,cl / je 0x4757a8` ⇒ 72 是**条件**发的（dl = 找到，cl = conn ≠ min）；
-    /// * `0x47572c cmovb` 扫的是**最小值** ⇒ leader = 连接 id 最小者；
-    /// * `0x47578f lea rax,[r12+0x49]` ⇒ 72（`0x7fffffffffffffff + 0x49 = 0x8000000000000048`）；
-    /// * `0x475786/0x47578a` 载荷 = **两个 u32**（`+0x18`/`+0x1c`），顺序 = (自己的 conn, 最小的 conn)；
-    /// * `0x4757f8 add r12,0xf` ⇒ 14 且这条在 `0x4757a8` 之后**无条件**执行。
-    #[test]
-    fn request_remove_player_bans_only_non_leaders_and_always_announces() {
-        let client = room_with_players(0);
-        let gsm = client.get_module::<GraphwarGameStateManager>();
-        let pm = client.get_module::<GraphwarPlayerManager>();
-        let mut m = gsm.borrow_mut();
-        m.request_remove_player(5);
-        assert_eq!(client.event_queue.borrow_mut().drain_tags(), [Event::EntityRemoved]);
-        for (id, conn) in [(1, 100), (2, 50), (3, 200)] {
-            pm.borrow_mut().add_player(id, conn);
-        }
-        client.event_queue.borrow_mut().clear();
-        m.request_remove_player(1);
-        let events = client.event_queue.borrow_mut().drain_entries();
-        assert_eq!(events, [
-            GraphwarEvent::BanConnectionRequest(ge::BanConnectionRequestEvent {
-                player_connection_id: 100,
-                leader_connection_id: 50,
-            }),
-            GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 1 }),
-        ]);
-        for player in [2, 99, 99] {
-            m.request_remove_player(player);
-            assert_eq!(client.event_queue.borrow_mut().drain_tags(), [Event::EntityRemoved]);
-        }
-        assert_eq!(pm.borrow().get_num_players(), 3);
-        assert_eq!(m.removed_entities, [5, 1, 2, 99, 99]);
-        m.state = GameState::WaitingForFunctions;
-        m.request_remove_player(1);
-        assert!(client.event_queue.borrow().is_empty());
-        assert_eq!(m.removed_entities, [5, 1, 2, 99, 99]);
-    }
-
-    /// `handle_new_connection_event`（`0x477140`）的三条分支 + 10 人闸门。
-    ///
-    /// 期望值来源**全部是反汇编**，不是我方输出：
-    /// * `0x477283 lea rax,[r15+0x1e]`（r15 = `0x8000000000000000`）⇒ tag `0x1e` = 30 `GameStateInfo`；
-    /// * `0x4772d0 add r15,0x1d` ⇒ tag `0x1d` = 29 `GameNameInfo`；
-    /// * `0x4771a6 add r15,6` ⇒ tag `6` = `ConnectionRemoved`；
-    /// * `0x477253 cmp rcx,0xa / jae` ⇒ **`>= 10` 才跳过**，所以 9 人必须要发。
-    fn room_with_players(n: u32) -> crate::graphwar_game_client::GraphwarGameClient {
-        let client = crate::graphwar_game_client::GraphwarGameClient::new(None, None);
-        let pm = client.get_module::<GraphwarPlayerManager>();
-        for i in 0..n {
-            pm.borrow_mut().add_player(i, i);
-        }
-        let gsm = client.get_module::<GraphwarGameStateManager>();
-        gsm.borrow_mut().state = GameState::Setup;
-        gsm.borrow_mut().is_server = true;
-        client.event_queue.borrow_mut().drain_tags();
-        client
-    }
-
-    #[test]
-    fn new_connection_in_setup_unlocked_replays_state_then_name_then_books_it() {
-        let client = room_with_players(3);
-        let manager = client.get_module::<GraphwarGameStateManager>();
-        let mut m = manager.borrow_mut();
-        m.handle_new_connection_event(&GraphwarEvent::NewConnection(ge::NewConnectionEvent {
-            connection_id: 7,
-        }));
-        assert_eq!(
-            client.event_queue.borrow_mut().drain_tags(),
-            [Event::GameStateInfo, Event::GameNameInfo]
-        );
-        assert_eq!(m.players, [7]);
-    }
-
-    #[test]
-    fn new_connection_in_setup_locked_is_rejected() {
-        // The rejection path must work even without a module container.
-        let mut m = match_new();
-        m.state = GameState::Setup;
-        m.lock = true;
-        m.handle_new_connection_event(&GraphwarEvent::NewConnection(ge::NewConnectionEvent {
-            connection_id: 9,
-        }));
-        assert_eq!(m.take_outbox(), [Event::ConnectionRemoved]);
-        assert!(m.players.is_empty());
-    }
-
-    #[test]
-    fn new_connection_outside_setup_is_rejected_on_every_other_state() {
-        for state in GameState::VARIANTS {
-            if state == GameState::Setup {
-                continue;
-            }
-            let mut m = match_new();
-            m.state = state;
-            m.handle_new_connection_event(&GraphwarEvent::NewConnection(ge::NewConnectionEvent {
-                connection_id: 1,
-            }));
-            assert_eq!(m.take_outbox(), [Event::ConnectionRemoved], "{state:?}");
-            assert!(m.players.is_empty(), "{state:?}");
-        }
-    }
-
-    #[test]
-    fn new_connection_ten_player_cap_is_exclusive() {
-        for n in [9, 10, 11] {
-            let client = room_with_players(n);
-            let manager = client.get_module::<GraphwarGameStateManager>();
-            let mut m = manager.borrow_mut();
-            m.handle_new_connection_event(&GraphwarEvent::NewConnection(ge::NewConnectionEvent {
-                connection_id: 22,
-            }));
-            let events = client.event_queue.borrow_mut().drain_tags();
-            if n == 9 {
-                assert_eq!(events, [Event::GameStateInfo, Event::GameNameInfo]);
-                assert_eq!(m.players, [22]);
-            } else {
-                assert!(events.is_empty());
-                assert!(m.players.is_empty());
-            }
-        }
-    }
-
-    #[test]
-    fn connection_removed_emits_entity_removed_per_player_and_clear_bans_for_the_min_connection() {
-        let client = room_with_players(0);
-        let manager = client.get_module::<GraphwarGameStateManager>();
-        let mut m = manager.borrow_mut();
-        let pm = client.get_module::<GraphwarPlayerManager>();
-        for (player, connection) in [(1, 7), (2, 7), (3, 9)] {
-            pm.borrow_mut().add_player(player, connection);
-        }
-        let drain = || client.event_queue.borrow_mut().drain_tags();
-        drain();
-        m.players = vec![7, 9];
-        m.sync_waiting = vec![7, 9];
-        m.state = GameState::SynchronizingResults;
-        let disconnect = |connection_id| GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
-            connection_id, reason: None,
-        });
-        m.handle_connection_removed_event(&disconnect(7));
-        assert_eq!(drain(), [Event::EntityRemoved, Event::EntityRemoved, Event::ClearBansRequest]);
-        let mut expected = pm.borrow().get_players_from_connection(7);
-        assert_eq!(m.removed_entities, expected);
-        assert_eq!(m.players, [9]);
-        assert_eq!(m.sync_waiting, [9]);
-        assert_eq!(m.state, GameState::SynchronizingResults);
-
-        m.handle_connection_removed_event(&disconnect(9));
-        assert_eq!(drain(), [Event::EntityRemoved, Event::GameStateInfo]);
-        expected.push(3);
-        assert_eq!(m.removed_entities, expected);
-        assert!(m.sync_waiting.is_empty());
-        assert_eq!(m.state, GameState::ExecutingResults);
-    }
-
-    #[test]
-    fn connection_removed_with_empty_player_table_settles_without_removal_or_clear_bans() {
-        let client = room_with_players(0);
-        let manager = client.get_module::<GraphwarGameStateManager>();
-        let mut m = manager.borrow_mut();
-        m.players = vec![4];
-        m.state = GameState::SynchronizingResults;
-        m.handle_connection_removed_event(&GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
-            connection_id: 4, reason: None,
-        }));
-        assert_eq!(client.event_queue.borrow_mut().drain_tags(), [Event::GameStateInfo]);
-        assert!(m.players.is_empty());
-        assert!(m.sync_waiting.is_empty());
-        assert_eq!(m.state, GameState::ExecutingResults);
-    }
-
-    /// tools/start_conditions.py 在生成地形入口停止。两侧均实际遍历士兵和靶子。
-    #[test]
-    fn setup_and_start_game_needs_both_teams_and_an_empty_removal_table() {
-        use crate::graphwar_game_client::GraphwarGameClient;
-        let mut checks = 0;
-        let mut accepted = 0;
-        for line in include_str!("../re/fixtures/start_conditions_truth.jsonl").lines() {
-            let row: serde_json::Value = serde_json::from_str(line).unwrap();
-            if row.get("setters").is_some() {
-                continue;
-            }
-            let client = GraphwarGameClient::new(None, None);
-            let teams = client.get_module::<TeamTable>();
-            let soldiers = client.get_module::<SoldierTable>();
-            let targets = client.get_module::<GraphwarTargetManager>();
-            let gsm = client.get_module::<GraphwarGameStateManager>();
-            let mut m = gsm.borrow_mut();
-            m.state = GameState::VARIANTS[row["phase"].as_u64().unwrap() as usize];
-            if row["pending"] == 1 {
-                m.removed_entities.push(989);
-            }
-            teams.borrow_mut().add_to_team(10, GraphwarTeam::Team1);
-            teams.borrow_mut().add_to_team(11, GraphwarTeam::Team2);
-            for (kind, base) in [("soldiers", 50), ("targets", 100)] {
-                for (i, team) in row[kind].as_array().unwrap().iter().enumerate() {
-                    let id = base + i as u32;
-                    if kind == "soldiers" {
-                        soldiers.borrow_mut().set_silent(id, 10);
-                    } else {
-                        targets.borrow_mut().add_target(id);
-                    }
-                    if let Some(t) = team.as_u64() {
-                        teams.borrow_mut().add_to_team(id, GraphwarTeam::from_byte(t as u8).unwrap());
-                    }
-                }
-            }
-            client.event_queue.borrow_mut().clear();
-            let ok = m.can_start();
-            assert_eq!(row["started"], ok, "{line}");
-            if !ok {
-                m.setup_and_start_game();
-                assert!(client.event_queue.borrow().is_empty());
-            }
-            accepted += usize::from(ok);
-            checks += 1;
-        }
-        assert_eq!((checks, accepted), (192, 48));
-    }
-
-    /// 原版 0x4748ea / 0x4748f7 / 0x474906 为容器查找失败的 panic 臂。
-    #[test]
-    #[should_panic(expected = "missing game-state dependency")]
-    fn setup_and_start_game_requires_live_modules() {
-        let mut gsm = match_new();
-        gsm.setup_and_start_game();
-    }
-}
+#[cfg(all(test, not(feature = "player-build")))]
+#[path = "../re/scaffold/unit_tests/graphwar_game_state_manager__f3_boundary_tests.rs"]
+mod f3_boundary_tests;

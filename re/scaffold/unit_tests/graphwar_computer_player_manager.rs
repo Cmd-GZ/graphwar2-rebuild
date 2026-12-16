@@ -1,0 +1,194 @@
+    use super::*;
+
+    /// `level` → 六档的**边界**逐个钉住：`0/3` 一档、`4/10` 一档、`11/25` 一档、
+    /// `26/100` 一档、`101/250` 一档、`251` 起一档。
+    #[test]
+    fn level_bounds_map_to_six_tiers() {
+        assert_eq!(tier_for_level(0), 0);
+        assert_eq!(tier_for_level(3), 0);
+        assert_eq!(tier_for_level(4), 1);
+        assert_eq!(tier_for_level(10), 1);
+        assert_eq!(tier_for_level(11), 2);
+        assert_eq!(tier_for_level(25), 2);
+        assert_eq!(tier_for_level(26), 3);
+        assert_eq!(tier_for_level(100), 3);
+        assert_eq!(tier_for_level(101), 4);
+        assert_eq!(tier_for_level(250), 4);
+        assert_eq!(tier_for_level(251), 5);
+        assert_eq!(tier_for_level(1_000_000), 5);
+        // 阈值 = docs/13-ai.md §1 的"代数"列 + 1
+        for (bound, generations) in LEVEL_BOUNDS.iter().zip([3u32, 10, 25, 100, 250]) {
+            assert_eq!(*bound, generations, "上界 = 代数上限");
+            assert_eq!(
+                tier_for_level(generations) + 1,
+                tier_for_level(generations + 1)
+            );
+        }
+    }
+
+    /// 精英数 = `docs/13-ai.md` §1 的"种群"列 / 5，且第五条与第六条相同。
+    #[test]
+    fn elite_is_population_over_five() {
+        let population = [50u32, 100, 150, 200, 250, 250];
+        for (tier, pop) in population.iter().enumerate() {
+            let level = match tier {
+                0 => 0,
+                1 => 4,
+                2 => 11,
+                3 => 26,
+                4 => 101,
+                _ => 251,
+            };
+            assert_eq!(tier_for_level(level) as usize, tier);
+            assert_eq!(elite_for_level(level), pop / 5);
+            assert_eq!(ELITE_PER_TIER[tier], pop / 5);
+        }
+        assert_eq!(PER_SLOT_INDIVIDUALS, 5, "第 4 个实参是常数 5");
+    }
+
+    /// `limit` 六档 = `docs/13-ai.md` §1 的 `limit` 列（调用点直接读到的立即数）。
+    #[test]
+    fn limit_matches_the_documented_column() {
+        let probe = [0u32, 4, 11, 26, 101, 251];
+        let documented = [5u32, 5, 10, 15, 25, 200];
+        for (tier, level) in probe.iter().enumerate() {
+            assert_eq!(limit_for_level(*level), documented[tier], "tier {tier}");
+            assert_eq!(LIMIT_PER_TIER[tier], documented[tier]);
+            assert_eq!(NewBot::from_level(1, *level).limit, documented[tier]);
+        }
+    }
+
+    /// 名字池 6 项、与 `level` **无数据流**：同一个 level 换下标就换名字。
+    #[test]
+    fn name_is_independent_of_level() {
+        assert_eq!(BOT_NAMES.len(), 10);
+        assert_eq!(bot_name(0), "Deep Thought");
+        assert_eq!(bot_name(5), "Deep Blue");
+        assert_eq!(bot_name(9), "ChatGPT");
+        assert_eq!(bot_name(10), "Deep Thought", "% 10 回绕");
+        let a = BotProfile::new(0, 0);
+        let b = BotProfile::new(0, 5);
+        assert_eq!(a.skin, b.skin, "同一个 level ⇒ 同一个皮肤");
+        assert_ne!(a.name, b.name);
+        assert_eq!(a.face, BOT_FACE);
+        assert_eq!(a.hat, BOT_HAT);
+    }
+
+    /// 建档会按顺序发 5 条 request；tag 的低 8 位就是判别值。
+    #[test]
+    fn profile_events_cover_five_requests() {
+        let profile = BotProfile::new(26, 4);
+        assert_eq!(profile.skin, "bot_3");
+        let events = add_computer_player_events(42, &profile);
+        let tags: Vec<u8> = events.iter().map(|e| e.discriminant()).collect();
+        assert_eq!(tags, vec![59, 50, 52, 54, 66]);
+        assert_eq!(
+            events[0],
+            BotEvent::NameRequest {
+                player_id: 42,
+                name: "Multivac"
+            }
+        );
+        assert_eq!(events[1].tag(), 0x8000_0000_0000_0032);
+    }
+
+    #[test]
+    fn turn_captures_handles_and_worker_copies_current_state() {
+        use crate::graphwar_remote_event_handler::assemble_remote_modules;
+
+        let queue = Rc::default();
+        let modules = assemble_remote_modules(Rc::clone(&queue));
+        let mut bots = ComputerPlayers {
+            container: Rc::downgrade(&modules),
+            event_queue: queue,
+            ..Default::default()
+        };
+        let life = bots.module::<LifeState>();
+        use crate::graphwar_team_manager::GraphwarTeam;
+        let teams = bots.module::<GraphwarTeamManager>();
+        bots.add_with_name_word(NewBot::from_level(7, 3), 0);
+        let saved = Rc::new(RefCell::new(None));
+        let out = saved.clone();
+        let mut launch: Worker = Box::new(move |job| {
+            out.replace(Some(job));
+            None
+        });
+        bots.turn_with_worker(&GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
+            player_id: 7, soldier_id: 11,
+        }), &mut launch);
+        let job = saved.take().unwrap();
+        assert!(Arc::ptr_eq(&job.life, &life.borrow().data));
+        assert!(Arc::ptr_eq(&job.teams, &teams.borrow().data));
+        life.borrow_mut().set_alive(11, false, Some(23));
+        teams.borrow_mut().add_to_team(11, GraphwarTeam::Team2);
+        let ai = GraphwarFunctionEvolutionator::new(
+            job.mask, job.positions, job.life, job.turn_data, job.functions, job.teams,
+            job.mode, job.params.limit, job.through_obstacles,
+        );
+        life.borrow_mut().set_alive(11, true, None);
+        teams.borrow_mut().remove_from_team(11);
+        let snapshot = ai.config.life.lock().unwrap();
+        assert_eq!(snapshot.get_alive(11), Some(false));
+        assert_eq!(snapshot.actual_death_tick.get(&11), Some(&23));
+        assert_eq!(ai.teams.lock().unwrap().get_team(11), Some(GraphwarTeam::Team2));
+    }
+
+
+    #[test]
+    fn state_waits_for_a_result() {
+        let mut bots = ComputerPlayers::default();
+        let turn = TurnInfo {
+            player_id: 232,
+            soldier_id: 70,
+        };
+        assert!(!bots.start_turn(turn, |_, _, _, _| unreachable!()));
+        bots.add_with_name_word(NewBot::from_level(232, 1000), 0);
+        assert_eq!(bots.get(232).unwrap().state(), BOT_STATE_READY);
+        let mut result = None;
+        assert!(bots.start_turn(turn, |tx, params, previous, through| {
+            assert_eq!(params.limit, 200);
+            assert!(previous.is_empty() && !through);
+            result = Some(tx);
+            None
+        }));
+        assert_eq!(bots.get(232).unwrap().state(), BOT_STATE_RUNNING);
+        let tick = GraphwarEvent::Tick(ge::TickEvent { current_tick: 1 });
+        bots.handle_tick(&tick);
+        assert!(!bots.start_turn(turn, |_, _, _, _| unreachable!()));
+        result
+            .unwrap()
+            .send(vec![Individual::new(vec![crate::Token::constant(1.)])])
+            .unwrap();
+        bots.handle_tick(&tick);
+        assert_eq!(bots.get(232).unwrap().state(), BOT_STATE_READY);
+        bots.event_queue.borrow_mut().drain_entries();
+        bots.handle_tick(&tick);
+        assert!(bots.event_queue.borrow_mut().drain_entries().is_empty());
+    }
+
+    #[test]
+    fn mode_selects_candidate_count_and_branch() {
+        let p = BotData::new(NewBot::from_level(7, 26)).params;
+        assert_eq!(p.search(VarMode::Normal).population, 200);
+        assert_eq!(p.search(VarMode::DiffEq).population, 40);
+    }
+
+    #[test]
+    fn entity_removed_erases_the_bot() {
+        let mut bots = ComputerPlayers::default();
+        bots.add_with_name_word(NewBot::from_level(7, 4), 0);
+        assert_eq!(bots.len(), 1);
+        let removed = GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 7 });
+        bots.handle_entity_removed_event(&removed);
+        assert!(bots.is_empty());
+        bots.handle_entity_removed_event(&removed);
+        assert!(bots.is_empty());
+    }
+
+    /// 订阅的三条事件，名字与长度对得上（长度就是 strlen）。
+    #[test]
+    fn subscription_names_and_lengths() {
+        for (name, len) in SUBSCRIBED_EVENTS {
+            assert_eq!(name.len(), len, "{name}");
+        }
+    }

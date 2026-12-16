@@ -1,0 +1,73 @@
+    use super::*;
+
+    #[test]
+    fn conn_facade_anchor_table_is_self_consistent() {
+        assert_eq!(CONN_FACADE_ANCHORS.len(), 2);
+        for (va, lo, hi, size, name) in CONN_FACADE_ANCHORS {
+            assert_eq!(va, lo, "{name}");
+            assert_eq!(hi - lo, *size as u64, "{name}");
+            assert_eq!(*size, 0xdb, "{name}：两条都是 0xdb = 219 字节");
+        }
+        assert_ne!(CONN_FACADE_ANCHORS[0].0, CONN_FACADE_ANCHORS[1].0);
+    }
+
+    /// 两条门面各自**只**调一跳（`0x5183c7` / `0x5163c7`；别处没有内层调用）。
+    #[test]
+    fn each_facade_calls_exactly_one_inner_method() {
+        assert_eq!(CONN_FACADE_TARGETS.len(), 2);
+        for (_, target, _) in CONN_FACADE_TARGETS {
+            assert!(*target == 0x45_a340 || *target == 0x45_92d0);
+        }
+        let client = GraphwarGameClient::new(None, None);
+        let handler = client
+            .modules
+            .borrow()
+            .get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>()
+            .unwrap();
+        *handler.borrow().state.lock().unwrap() =
+            crate::graphwar_client_connection_handler::ConnectionState::Connected;
+        client.disconnect();
+        assert_eq!(
+            handler.borrow().get_connection_state(),
+            crate::graphwar_client_connection_handler::ConnectionState::Disconnected
+        );
+    }
+
+    /// 虚表槽：`connect` 2 个引用点、`disconnect` 4 个引用点（`addr_probe.py callers`）。
+    #[test]
+    fn virtual_slot_usage_counts_match_the_binary() {
+        assert_eq!(CONN_FACADE_VIRTUAL_SLOTS[0].2.len(), 2);
+        assert_eq!(CONN_FACADE_VIRTUAL_SLOTS[1].2.len(), 4);
+        assert_eq!(CONN_FACADE_VIRTUAL_SLOTS[0].1, 0x9b_c460);
+        assert_eq!(CONN_FACADE_VIRTUAL_SLOTS[1].1, 0x9b_a958);
+    }
+
+    /// `0x5183a7` / `0x5163a7`：容器里没有这个模块 ⇒ `unwrap()` panic。
+    #[test]
+    #[should_panic(expected = "None")]
+    fn missing_module_panics_like_the_original_unwrap() {
+        let client = GraphwarGameClient::new(None, None);
+        *client.modules.borrow_mut() = GraphwarModuleContainer::new();
+        client.connect();
+    }
+
+    /// `0x5183b6` / `0x5163b6`：句柄已被可变借用 ⇒ `RefCell` 冲突 panic。
+    #[test]
+    #[should_panic(expected = "already mutably borrowed")]
+    fn already_borrowed_panics_like_the_original_refcell() {
+        let client = GraphwarGameClient::new(None, None);
+        let handler = client
+            .modules
+            .borrow()
+            .get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>()
+            .unwrap();
+        let _held = handler.borrow_mut();
+        client.disconnect();
+    }
+
+    /// 取模块的地址 = `docs/02` §22.3 表里 `GraphwarClientConnectionHandler` 的 x86 `get`。
+    #[test]
+    fn connection_handler_getter_address_matches_the_module_table() {
+        assert_eq!(FN_GET_CONNECTION_HANDLER, 0x46_b180);
+        assert_eq!(FN_GAMECLIENT_CONNECT - FN_GAMECLIENT_DISCONNECT, 0x1f_b0);
+    }

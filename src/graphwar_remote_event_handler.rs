@@ -1,83 +1,8 @@
-//! `graphwar_remote_event_handler.rs`：客户端侧 / 服务端侧的**远端事件处理器**
-//! （原版 `GraphwarRemoteEventHandler`）。
-//!
-//! 证据分级沿用仓库约定：**逐位验证** / **观测** / **推断** / **未知**。
-//! 地址一律写 **ELF vaddr**（= 模块内偏移 = RVA；Ghidra/REA 的反编译地址 = 本地址 + `0x100000`）。
-//!
-//! # 1. 为什么这个文件存在（边界证据）
-//!
-//! 本模块此前**没有同名文件**，内容混在 `src/events.rs`。T24 的逐函数边界审计
-//! （[`docs/06-verification.md`](../docs/06-verification.md) (6-74)、`fixtures/boundary_audit.tsv`，
-//! 判据 = `panic::Location` 硬归属）判出两条 `mismatch`：
-//!
-//! | 地址 | 符号名（三向真名，`fixtures/name_to_addr_v2.tsv`） | `panic::Location` 主文件 | 首锚 `(line:col)` | 锚点行数 | 判定 |
-//! |---|---|---|---|---|---|
-//! | `0x3dee00` | `GraphwarRemoteEventHandler::handle_client_remote_event` | `src/graphwar_remote_event_handler.rs` | `143:99` | **80** | `mismatch`（原 `ours=src/events.rs`） |
-//! | `0x3e5910` | `GraphwarRemoteEventHandler::is_leader` | 同上 | `135:103` | 2（`:135` `:136`） | 同上 |
-//!
-//! 两条都单模块、一边倒 ⇒ `AGENTS.md` §1.4「**文件名就是证据**」：原版有这个模块，
-//! 我们就要有这个同名 `.rs`。本文件即按该证据建立（T30 / `task-27`，2026-11-26）。
-//!
-//! ⚠️ **本文件的成立只说明"布局/文件名对上"，不代表这两个函数的行为复原了。**
-//! 这与 `docs/06-verification.md` (6-74.3) 对台账 `match` 的口径一致（`match` 数的是"能被 Location 钉住的
-//! 函数里原版文件与我方布局同名"，不是"复原了多少行为"）。
-//!
-//! # 2. 处理器与证据范围
-//!
-//! Linux `0x3dee00` 处理客户端上行请求（25 种专用、49 种诊断），`0x3e2830`
-//! 处理服务端下行事件（41 种专用、33 种诊断）。二者均直接接收 `GraphwarEvent`。
-//! `0x3e5910` 判断发送连接是否为房主。Linux 分支与调用记录见
-//! `tools/{client_remote_dispatch,remote_dispatch}_oracle.py`。四端实测范围见
-//! `tools/remote_platforms.py` 与 `docs/06-verification.md` §110。
-//!
-//! 套接字与回放注入均借用客户端的队列和模块弱引用。离线测试宿主在
-//! `src/_scaffold/remote.rs`。联机、回放与下行测试使用同一张分派表。
-//!
-//! # 3. `is_leader` 的指令级观测（`tools/addr_probe.py dis 0x3e5910`，**观测**）
-//!
-//! ```text
-//! 0x3e5910  push rbp / r14 / rbx ; sub rsp,0x10
-//! 0x3e5918  mov  ebx, esi                     ; 第二参数（u32）留着后面用
-//! 0x3e591a  call 0x46d8c0                     ; module_container::get_module_wk 的单态化族
-//! 0x3e591f  test rax,rax ; je -> panic        ; Rc 为空 ⇒ unwrap 失败路径
-//! 0x3e592d  mov  rcx,[rax+0x10]               ; RefCell 共享借用计数
-//! 0x3e5931  movabs rdx,0x7fffffffffffffff ; cmp rcx,rdx ; jae -> panic   ; 独占或借用溢出检查
-//! 0x3e5944  lea  rdx,[rcx+1] ; mov [rax+0x10],rdx                          ; 计数 +1
-//! 0x3e594c  mov  r14,[rax+0x48] ; test r14,r14 ; je -> 尾部                ; 表长度/桶数
-//! 0x3e5959  mov  rdx,[rax+0x30]                                            ; hashbrown 控制字节块
-//! 0x3e595d  movdqa xmm0,[rdx] ; pmovmskb r9d,xmm0 ; xor r9d,0xffff
-//! 0x3e5980  ... add rdx,-0x80 / add rsi,0x10 / pmovmskb ...（0x80 字节一组扫）
-//! 0x3e599a  tzcnt edi,r9d ; shl edi,3 ; sub r8,rdi                          ; 命中槽地址
-//! 0x3e59a8  mov  ebp,[r8-4]                                                ; 槽里的值（u32）
-//! ```
-//!
-//! 〔观测〕`+0x10` 是 `RefCell` 的借用计数。返回的玩家管理器在 `+0x30` 存控制
-//! 字节指针，`+0x48` 存元素数。`[r8-4]` 取第二个 u32，即连接号。
-//!
-//! 〔观测〕Linux `0x46d8c0` 和 Android `0x4a3c50` 均取得 `GraphwarPlayerManager`。
-//! macOS 的具名 `get_module_wk::<GraphwarPlayerManager>` 也接收同一弱引用地址。
-//! `test r14,r14 / setne cl`、`cmp ebp,ebx / sete al`、`and al,cl` 检查表非空且
-//! 连接号为最小值。多个玩家可共用一个连接。空表直接返回 false。
-//!
-//! # 4. 公开路径
-//!
-//! [`GraphwarRemoteEventHandler::handle_client_remote_event`] 和
-//! [`GraphwarRemoteEventHandler::handle_server_remote_event`] 为收包入口。
-//! [`GraphwarRemoteEventHandler::is_leader`] 在上行请求中通过容器取玩家表。
+//! Client-to-server request dispatch, server-to-client broadcast dispatch, and leader verification.
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
-use crate::events::Event;
-use crate::graphwar_color_manager::GraphwarColor;
-use crate::graphwar_effect_manager::EffectType;
-use crate::graphwar_event::{self as ge, GraphwarEvent};
-use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
-use crate::graphwar_module_container::GraphwarModuleContainer;
-use crate::graphwar_player_manager::GraphwarPlayerManager;
-use crate::graphwar_team_manager::GraphwarTeam;
-use crate::graphwar_turn_manager::TurnMode;
-use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
 use crate::_scaffold::remote::{
     ClientRequestContext, ServerResponse, ServerResponseContext, StreamRequest,
 };
@@ -85,108 +10,34 @@ pub use crate::_scaffold::remote::{
     assemble_remote_modules, assemble_server_remote_modules, ClientRemoteHost,
     ModuleContainerClientRemoteHost, ModuleContainerRemoteHost, ServerRemoteHost,
 };
+use crate::events::Event;
+use crate::graphwar_color_manager::GraphwarColor;
+use crate::graphwar_effect_manager::EffectType;
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
+use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+use crate::graphwar_module_container::GraphwarModuleContainer;
+use crate::graphwar_player_manager::GraphwarPlayerManager;
+use crate::graphwar_team_manager::GraphwarTeam;
+use crate::graphwar_turn_manager::TurnMode;
 
-/// 原版模块名（arm64 `.symtab` 里的 `graphwarrust::graphwar_remote_event_handler`）。
-pub const MODULE: &str = "graphwar_remote_event_handler";
+#[cfg(not(feature = "player-build"))]
+#[doc(hidden)]
+pub use crate::_scaffold::re_meta::graphwar_remote_event_handler::*;
 
-/// `panic::Location` 里逐字节出现的源文件名 —— 与上面 `MODULE` 同名，这就是
-/// `AGENTS.md` §1.4 说的"文件名就是证据"的物证侧（台账判据直接读这个字面量）。
-pub const SOURCE_FILE: &str = "src/graphwar_remote_event_handler.rs";
-
-/// 与真二进制对照的锚定强度。分级沿用 `fixtures/name_to_addr.tsv` 的判据：
-/// 同一个 `(file, line, col)` 在两条架构上都**只被这一个函数引用**才叫 `Unique`。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Link {
-    /// 双向唯一 `(file,line,col)` 锚。
-    Unique,
-    /// 无直接一对一锚，但按「一个名字只对应一个地址」消去后只剩一个候选。
-    DeducedByElimination,
-    /// 该函数不引用任何 `Location`，名字无法落地（纯胶水/纯内联）。
-    NoAnchor,
-}
-
-/// 一个已归属的函数（证据行，不是行为实现）。
-///
-/// 本表只记录 Linux 的可归属函数及锚点；Android 交叉命名见
-/// `fixtures/naming_android.tsv`，并不表示本机缺少 Android 原版二进制。
-
-#[derive(Debug, Clone, Copy)]
-pub struct Func {
-    pub name: &'static str,
-    /// x86 steam 2026-08-28 构建的 ELF vaddr（RVA）。
-    pub x86: u64,
-    /// `fixtures/name_to_addr_v2.tsv` 记的第一个 `(line, col)` 锚（真名的落地键）。
-    pub loc_first: (u32, u32),
-    /// `fixtures/boundary_audit.tsv` 里该函数落在本文件的**锚点行数**（不是"行号个数"以外的口径）。
-    pub loc_lines: u32,
-    pub link: Link,
-}
-
-/// 本模块**这两条**（= 台账里判 `mismatch` 的那两条）函数的证据行。
-///
-/// 另一个处理器 `handle_server_remote_event`（`0x3e2830`，主文件 88 锚 + 另 8 个模块各 1–5 锚）
-/// 台账判 `multi`（内联引用多个文件）；本简表未列该行，完整入口矩阵另见分派台账。
-pub const FUNCTIONS: &[Func] = &[
-    Func {
-        name: "GraphwarRemoteEventHandler::handle_client_remote_event",
-        x86: 0x3d_ee00,
-        loc_first: (143, 99),
-        loc_lines: 80,
-        link: Link::Unique,
-    },
-    Func {
-        name: "GraphwarRemoteEventHandler::is_leader",
-        x86: 0x3e_5910,
-        loc_first: (135, 103),
-        loc_lines: 2,
-        link: Link::Unique,
-    },
-];
-
-// ---------------------------------------------------------------------------
-// 4.5 已落码的实现函数（T114）
-// ---------------------------------------------------------------------------
-
-/// 〔观测〕LockRequest 把最后一个参数原样传给 is_leader，再转给 get_module_wk。
-/// 〔推断〕以关联函数表达。仅凭调用形态无法断定原源码有独立的 8 字节对象。
+/// Stateless dispatcher for inbound client requests and server state broadcasts.
 pub struct GraphwarRemoteEventHandler;
 
 impl GraphwarRemoteEventHandler {
-    /// Linux 0x3e5910。0x3e591a 调用 0x46d8c0，失败在 135:103 unwrap。
-    /// 136:40 共享借用玩家表。0x3e59dd 用无符号比较取最小连接号，空表没有房主。
+    /// Return `true` when the player table is non-empty and `connection_id` equals the minimum
+    /// connection ID currently registered in `GraphwarPlayerManager`.
     pub fn is_leader(modules: &Weak<RefCell<GraphwarModuleContainer>>, connection_id: u32) -> bool {
         let manager = GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(modules).unwrap();
         let manager = manager.borrow();
         manager.get_leader_connection_id() == Some(connection_id)
     }
 
-    /// 原版 `GraphwarRemoteEventHandler::handle_server_remote_event`（服务端 → 客户端下行分派）：
-    /// 覆盖全部 **41 条显式事件臂** 与 **33 条默认诊断臂**（总计 74 个 `GraphwarEvent` 判别值）。
-    ///
-    /// 〔观测〕Linux 133 个场景记录在 `fixtures/remote_dispatch_truth.jsonl`。
-    /// 各端默认诊断逐字节复核见 `tools/remote_platforms.py`。
-    ///
-    /// # 下行分派中的复合处理
-    ///
-    /// 1. `NewConnection`(5) **不是空操作**：转为 `ConnectedToServer`(7) 并直接入本地 `GraphwarEventQueue`；
-    /// 2. `EntityRemoved`(14) 与 `ChatMessage`(71) 直接入本地 `GraphwarEventQueue`，不由本函数直接扇出；
-    /// 3. `TickReply`(2) 先读 `GraphwarGameStateManager` 状态，仅在非 `SynchronizingResults`(4) 且非
-    ///    `ExecutingResults`(5) 时更新 `GraphwarTickHandler::current_tick`；
-    /// 4. `ConnectionRemoved`(6) 置状态为 `Disconnected`(7)、记录日志、并写入断开原因；
-    /// 5. `BotAdded`(10) 忽略 `connection_id`，按 6 档 `level` 计算 `(elite_count, 5, limit)` 后调用
-    ///    `GraphwarComputerPlayerManager::add_computer_player`（键为 `player_id`）；
-    /// 6. `LifeInfo`(27) 先查 `GraphwarLifeManager` 待死亡表，命中则跳过；未命中再取当前 tick 调
-    ///    `set_alive(entity_id, alive, if alive { None } else { Some(current_tick) })`；
-    /// 7. `DestroyObstacle`(41) 先按三 `f64` 精确相等扫待销毁表，命中则跳过，未命中才调 `destroy_obstacle`；
-    /// 8. `FunctionFire`(33) 并非未知：调用 `GraphwarGameStateManager::report_fired_function(soldier_id)`；
-    /// 9. `FunctionPoints`(37) 并非只存起点：先取 `get_function` 与 `get_team`，两者均 `Some` 时取
-    ///    `function_mode`、以步长 `0.01` 调 `GraphwarShotCalculator::calculate_function`，按队伍方向裁剪
-    ///    （`Team1` 保留 `[start_x, end_x]`，`Team2` 保留 `[end_x, start_x]`），再交 `set_function_points`；
-    /// 10. `EndOfTurnInfo`(49) 在 `TimeMode::TimerInf` 时传 `None`，其余传 `Some(end_of_turn_tick)`；
-    /// 11. `SkinGraphicsInfo`(51) 仅调 `GraphwarGraphicsManager::set_skin_graphics`（不直接写 `EntityEffectManager`）。
-    ///
-    /// 架构差异：原版函数签名为 `(GraphwarEvent, &Rc<RefCell<GraphwarEventQueue>>, &Weak<RefCell<GraphwarModuleContainer>>)`，
-    /// Linux 0x3e2830 接收完整事件、共享队列与模块弱引用，Windows 0x131011 同形。
+    /// Dispatch a server-to-client [`GraphwarEvent`] against the live client module container and event queue.
     pub fn handle_server_remote_event(
         event: GraphwarEvent,
         event_queue: &Rc<RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
@@ -196,7 +47,7 @@ impl GraphwarRemoteEventHandler {
         Self::dispatch_server_response(event, &mut host);
     }
 
-    /// 共享同一张分派表，离线宿主可观察管理器调用和输出事件。
+    /// Apply a server-to-client event across the 41 explicit broadcast arms and 33 diagnostic fallback arms.
     pub fn dispatch_server_response<H: ServerRemoteHost>(event: GraphwarEvent, host: &mut H) {
         match event {
             GraphwarEvent::TickReply(ge::TickReplyEvent { current_tick }) => {
@@ -350,9 +201,7 @@ impl GraphwarRemoteEventHandler {
         }
     }
 
-    /// 〔观测〕macOS 四版双架构的两个 retain 闭包同属此方法。
-    /// Linux 0x3e2d5a / 0x3e44aa 交换端点引用后调用同一个 0x3cae50。
-    /// 两次查询在缺少函数时也都执行。参数组织为推断。
+    /// Sample and clip a shot trajectory between `start_x` and `end_x` according to the owner's team.
     fn handle_function_points_event<H: ServerRemoteHost>(
         event: ge::FunctionPointsEvent,
         host: &mut H,
@@ -373,49 +222,8 @@ impl GraphwarRemoteEventHandler {
         host.function_set_points(owner_id, points);
     }
 
-    /// 原版 `GraphwarRemoteEventHandler::handle_client_remote_event`（服务端接收客户端上行请求分派）：
-    /// 覆盖全部 **25 条显式请求臂** 与 **49 条诊断默认臂**（总计 74 个 `GraphwarEvent` 判别值）。
-    ///
-    /// 〔观测〕Linux 的 161 个请求场景和 16 次房主判定见
-    /// `fixtures/client_remote_dispatch_truth.jsonl`。跨端核对另见 §110。
-    ///
-    /// # 二进制真值要点
-    ///
-    /// 1. `TickRequest`(1)：读 `GraphwarTickHandler::current_tick`，构造 `TickReply`(2) 直接写回发送方
-    ///    `GraphwarStreamBuffer::write_event`，忽略写入错误（不经 `GraphwarEventQueue`）；
-    /// 2. `NewConnectionRequest`(4)：先校验 `major_version == "2.0"`（忽略 `minor_version`），不符则打日志并向
-    ///    队列推入 `ConnectionRemoved{connection_id, reason: Some("Incompatible version.")}`（不查封禁表）；
-    ///    版本相符再查 `GraphwarBanList::is_connection_banned(connection_id)`，被封则推入
-    ///    `ConnectionRemoved{connection_id, reason: Some("You have been kicked.")}`（不打日志），
-    ///    否则推入 `NewConnection{connection_id}`；
-    /// 3. `ConnectionRemoved`(6)：忽略报文里的 `connection_id` 与 `reason`，强制使用真实发送方连接号且
-    ///    `reason = None` 推入队列（防客户端伪造他人断线或原因）；
-    /// 4. `NewPlayerRequest`(8)：校验报文 `connection_id == 发送方连接号`（不符则打 `incorrect id` 日志）；
-    ///    相符则调 `GSM::request_new_player(connection_id)`，返回 `Some(player_id)` 时
-    ///    连续调用两次 `GSM::request_add_soldier(player_id)`。
-    /// 5. `NewBotRequest`(9)：先验 `is_leader`（非房主静默忽略，即使 id 不符也不打日志），再验报文
-    ///    `connection_id == 发送方连接号`（不符则打 `incorrect id` 日志）；相符则调 `request_new_player`，
-    ///    返回 `Some(player_id)` 时调用两次 `request_add_soldier`，随后向队列推入
-    ///    `BotAdded{connection_id, player_id, level}`；
-    /// 6. `ChangeTeamRequest`(11)、`RemovePlayerRequest`(12)、`AddSoldierRequest`(16)、
-    ///    `RemoveSoldierRequest`(17)、四种模式(18..=21)、`GameStartRequest`(31) 和
-    ///    `LockRequest`(68) 在此检查房主权限。增减士兵与开局的 Setup 检查在
-    ///    Linux 这三处内联，Windows 保留状态管理器的三个 `request_*` 入口。
-    /// 7. `GameNameRequest`(22)：验 `is_leader` 后按 Unicode 标量值（`char_indices().nth(12)`）截断至最多
-    ///    12 个字符，再调 `GSM::set_name`；
-    /// 8. 7 条玩家归属门控臂：`FunctionFireRequest`(32)、`FunctionUpdateRequest`(34)、`NameRequest`(59)、
-    ///    `RankRequest`(66) 及 `{Skin,Face,Hat}GraphicsRequest`(50/52/54) 先查 `GraphwarPlayerManager`；
-    ///    查不到玩家时**静默返回（不打日志）**；查到但归属连接号不符时打 `incorrect player id` 日志；
-    ///    归属相符时执行对应管理器操作，其中 3 条外观请求还会经 `GraphwarSoldierManager::get_soldiers_from_owner`
-    ///    同步写入该玩家名下全部士兵；
-    /// 9. `FunctionsCalculated`(38)：交给 `GSM::set_function_calculated`，仅当 `game_state == GameState::SynchronizingResults` 时对
-    ///    `sync_waiting` 执行 `Vec::retain(|&c| c != connection_id)`，若结果为空（含原本即空）则立即调
-    ///    `GSM::execute_results()`；
-    /// 10. `ChatMessageRequest`(70)：不查 `PlayerManager`，直接比对 `entity_id == 发送方连接号`，不符则打
-    ///     `incorrect id` 日志，相符则推入 `ChatMessage{entity_id: connection_id, message}`。
-    ///
-    /// Linux 0x45b480 和 0x45b4fd 均传入连接号、完整事件、当前流与连接管理器
-    /// +104 / +112 的两个引用。直接写回不占用队列，流与容器引用只在本次调用有效。
+    /// Dispatch a client-to-server [`GraphwarEvent`] against the live server module container,
+    /// event queue, and reply stream.
     pub fn handle_client_remote_event<S: std::io::Write>(
         connection_id: u32,
         event: GraphwarEvent,
@@ -427,7 +235,8 @@ impl GraphwarRemoteEventHandler {
         Self::dispatch_client_request(connection_id, event, &mut host);
     }
 
-    /// 同一张分派表也用于隔离管理器的单臂对拍。
+    /// Validate permissions/ownership and apply a client-to-server request across the 25 explicit
+    /// request arms and 49 diagnostic fallback arms.
     pub fn dispatch_client_request<H: ClientRemoteHost>(
         connection_id: u32,
         event: GraphwarEvent,
@@ -675,30 +484,27 @@ impl GraphwarRemoteEventHandler {
     }
 }
 
-/// `handle_client_remote_event` 跳表中的全部 25 个显式上行事件判别值（按升序）。
-///
-/// 其余 49 个 `GraphwarEvent` 判别值全部落入诊断默认臂（入口见 `fixtures/remote_dispatch_entries.tsv`，跨端诊断见 §110）。
+/// Ascending wire discriminants of the 25 explicit client-to-server request arms.
 pub const EXPLICIT_CLIENT_TAGS: [u16; 25] = [
     1, 4, 6, 8, 9, 11, 12, 16, 17, 18, 19, 20, 21, 22, 31, 32, 34, 38, 50, 52, 54, 59, 66, 68, 70,
 ];
 
-/// `NewConnectionRequest`(4) 强制校验的主版本号字面量（Linux / arm64 / Windows 三向逐位一致）。
+/// Required `major_version` string checked on `NewConnectionRequest`.
 pub const REQUIRED_MAJOR_VERSION: &str = "2.0";
 
-/// `NewConnectionRequest`(4) 主版本不符时写入 `ConnectionRemoved.reason` 的 21 字节字面量。
+/// Disconnect reason sent when `NewConnectionRequest.major_version` mismatches.
 pub const REASON_INCOMPATIBLE_VERSION: &str = "Incompatible version.";
 
-/// `NewConnectionRequest`(4) 命中封禁表时写入 `ConnectionRemoved.reason` 的 21 字节字面量。
+/// Disconnect reason sent when a connecting client is in `GraphwarBanList`.
 pub const REASON_KICKED: &str = "You have been kicked.";
 
-/// `GameNameRequest`(22) 按 Unicode 标量值截断的房名上限（12 个 `char`）。
+/// Maximum room name length in Unicode scalar values for `GameNameRequest`.
 pub const GAME_NAME_MAX_CHARS: usize = 12;
 
-/// `NewPlayerRequest`(8) 与 `NewBotRequest`(9) 在 `Setup` 态下默认添加的初始士兵数。
+/// Number of initial soldiers spawned per new player or bot in `Setup` state.
 pub const INITIAL_PLAYER_SOLDIERS: usize = 2;
 
-/// 原版 `GameNameRequest`(22) 的房名截断规则：按 Unicode 标量值最多保留 12 个 `char`
-/// （等价 `if let Some((idx, _)) = s.char_indices().nth(12) { s.truncate(idx); }`，逐位对拍）。
+/// Truncate a requested room name to at most [`GAME_NAME_MAX_CHARS`] Unicode scalar values.
 pub fn truncate_game_name(name: &str) -> String {
     let mut out = name.to_string();
     if let Some((byte_idx, _)) = out.char_indices().nth(GAME_NAME_MAX_CHARS) {
@@ -707,21 +513,17 @@ pub fn truncate_game_name(name: &str) -> String {
     out
 }
 
-/// `handle_server_remote_event` 跳表中的全部 41 个显式下行事件判别值（按升序）。
-///
-/// 其余 33 个 `GraphwarEvent` 判别值全部落入诊断默认臂（入口见 `fixtures/remote_dispatch_entries.tsv`，跨端诊断见 §110）。
+/// Ascending wire discriminants of the 41 explicit server-to-client broadcast arms.
 pub const EXPLICIT_SERVER_TAGS: [u16; 41] = [
     2, 5, 6, 10, 13, 14, 15, 23, 24, 25, 26, 27, 28, 29, 30, 33, 35, 36, 37, 39, 40, 41, 42, 43,
     44, 45, 46, 47, 48, 49, 51, 53, 55, 56, 57, 58, 60, 61, 67, 69, 71,
 ];
 
-/// `FunctionPoints`(37) 调用 `GraphwarShotCalculator::calculate_function` 时传入的固定步长。
+/// Trajectory sampling step passed to `GraphwarShotCalculator::calculate_function` on `FunctionPoints`.
 pub const FUNCTION_POINTS_STEP: f64 = crate::SERVER_STEP;
 
-/// `TickReply`(2) 的状态守卫：仅当状态既不是 `SynchronizingResults`(4) 也不是
-/// `ExecutingResults`(5) 时允许写回 `GraphwarTickHandler::current_tick`。
-///
-/// 逐位等价于原版 `(game_state & 6) != 4`（见 `fixtures/remote_dispatch_truth.jsonl` 全部 8 态对拍）。
+/// Guard determining whether `TickReply` updates `GraphwarTickHandler::current_tick`:
+/// suppressed during `SynchronizingResults` and `ExecutingResults`.
 pub const fn tick_reply_updates_tick(state: GameState) -> bool {
     let disc = match state {
         GameState::Connecting => 0u8,
@@ -736,9 +538,7 @@ pub const fn tick_reply_updates_tick(state: GameState) -> bool {
     (disc & 6) != 4
 }
 
-/// `BotAdded`(10) 的 6 档难度参数映射：`level -> (elite_count, per_slot_individuals, limit)`。
-///
-/// `fixtures/remote_dispatch_truth.jsonl` 已按 12 个边界值与原版 Linux 机器码逐位对拍。
+/// Map `BotAdded.level` into `(elite_count, per_slot_individuals, limit)`.
 pub const fn bot_difficulty_params(level: u32) -> (u32, u32, u32) {
     (
         crate::graphwar_computer_player_manager::elite_for_level(level),
@@ -1022,11 +822,7 @@ impl<H: ServerResponseContext> ServerRemoteHost for H {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 4.9 客户端 → 服务端上行远端事件类型、宿主 trait 与容器接线
-// ---------------------------------------------------------------------------
-
-/// 下行 `0x3e3a9e`、`0x3e42f7` 的两个 _print 调用。见 tools/remote_output_oracle.py。
+/// Diagnostic log kinds emitted by `handle_server_remote_event`.
 pub enum ServerRemoteLog<'a> {
     ConnectionRemoved(Option<&'a str>),
     UnhandledEvent(Event),
@@ -1045,21 +841,20 @@ impl ServerRemoteLog<'_> {
     }
 }
 
-/// `handle_client_remote_event` 的 12 处原版 `_print` 诊断日志分类。
+/// Diagnostic log kinds emitted by `handle_client_remote_event`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientRemoteLog {
-    /// 默认诊断臂（原版第 77 行）：`Client event handler can't handle event "<Event>".`
+    /// Unhandled inbound event discriminant (line 77).
     UnhandledEvent { event: Event },
-    /// `NewConnectionRequest` 版本不匹配（原版第 155 行）。
+    /// Client `NewConnectionRequest` major version mismatch (line 155).
     IncompatibleVersion,
-    /// `NewPlayerRequest`(175) / `NewBotRequest`(193) / `ChatMessageRequest`(437) 中 id 与连接号不符。
+    /// Mismatched connection ID in `NewPlayerRequest`, `NewBotRequest`, or `ChatMessageRequest`.
     IncorrectId {
         event: Event,
         connection_id: u32,
         requested_id: u32,
     },
-    /// `FunctionFireRequest`(216) / `FunctionUpdateRequest`(233) / `NameRequest`(326) /
-    /// `{Skin,Face,Hat}GraphicsRequest`(349/372/395) / `RankRequest`(417) 中玩家归属连接号不符。
+    /// Request targeting a player not owned by `connection_id`.
     IncorrectPlayerId {
         event: Event,
         connection_id: u32,
@@ -1068,8 +863,7 @@ pub enum ClientRemoteLog {
 }
 
 impl ClientRemoteLog {
-    /// 0x3dee00 的 _print 模板。155 行没有消息参数，默认臂输出判别值的 Debug。
-    /// Linux 实际格式化的字节见 tools/server_tick_oracle.py。
+    /// Format a diagnostic line matching the original stdout log template.
     pub fn format_line(&self, utc: &str) -> String {
         let prefix = format!("[{utc}] src/graphwar_remote_event_handler.rs:{}", self.source_line());
         match self {
@@ -1087,7 +881,7 @@ impl ClientRemoteLog {
         }
     }
 
-    /// 对应原版 `src/graphwar_remote_event_handler.rs` 中的日志源码行号（Linux / arm64 / Windows 核对）。
+    /// Original source line number in `src/graphwar_remote_event_handler.rs` for each log site.
     pub const fn source_line(&self) -> u32 {
         match self {
             ClientRemoteLog::UnhandledEvent { .. } => 77,
@@ -1280,114 +1074,6 @@ impl<H: ClientRequestContext> ClientRemoteHost for H {
     }
 }
 
-#[cfg(test)]
-mod leader_tests {
-    use super::*;
-    fn table() -> (Rc<RefCell<GraphwarModuleContainer>>, Rc<RefCell<GraphwarPlayerManager>>) {
-        let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
-        let players = Rc::new(RefCell::new(GraphwarPlayerManager::default()));
-        modules.borrow_mut().add_module(players.clone());
-        (modules, players)
-    }
-
-    #[test]
-    fn absent_or_borrowed_player_manager_follows_the_original_failure_paths() {
-        use std::panic::{catch_unwind, AssertUnwindSafe};
-        let empty = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
-        let (modules, players) = table();
-        let weak = Rc::downgrade(&modules);
-        let held = players.borrow_mut();
-        for unavailable in [Weak::new(), Rc::downgrade(&empty), weak.clone()] {
-            assert!(catch_unwind(AssertUnwindSafe(|| {
-                GraphwarRemoteEventHandler::is_leader(&unavailable, 1)
-            }))
-            .is_err());
-        }
-        drop(held);
-        let read = players.borrow();
-        assert!(!GraphwarRemoteEventHandler::is_leader(&weak, 1));
-        drop(read);
-        assert!(players.try_borrow_mut().is_ok());
-        assert_eq!(Rc::strong_count(&players), 2);
-        assert_eq!(Rc::strong_count(&modules), 1);
-        drop(modules);
-        assert!(
-            catch_unwind(AssertUnwindSafe(|| { GraphwarRemoteEventHandler::is_leader(&weak, 1) })).is_err()
-        );
-    }
-
-    /// 空表：**恒 false** —— 这是原版 `test r14,r14 / setne cl`（x86 `0x3e5a20`）那一条，
-    /// arm64 同一条是 `cmp x20,#0` + `ccmp w21,w19,#0,ne` + `cset w0,eq`。
-    #[test]
-    fn an_empty_player_table_has_no_leader() {
-        let (modules, _) = table();
-        let weak = Rc::downgrade(&modules);
-        for conn in [0u32, 1, 7, u32::MAX] {
-            assert!(!GraphwarRemoteEventHandler::is_leader(&weak, conn), "conn = {conn}");
-        }
-    }
-
-    /// 单人局：那个人就是 leader（`cmovb` 的初值就是第一个命中的槽）。
-    #[test]
-    fn a_single_player_is_the_leader() {
-        let (modules, mgr) = table();
-        let weak = Rc::downgrade(&modules);
-        mgr.borrow_mut().add_player(233, 7042);
-        assert!(GraphwarRemoteEventHandler::is_leader(&weak, 7042));
-        assert!(!GraphwarRemoteEventHandler::is_leader(&weak, 7041));
-        assert!(!GraphwarRemoteEventHandler::is_leader(&weak, 7043));
-        let _ = mgr.borrow_mut().take_outbox();
-    }
-
-    /// 多人局：**只有连接 id 最小的那个是 leader**（`0x3e59dd cmovb` 的取小）。
-    ///
-    /// 注意入参是 **connection_id（表的 value）**，不是 player_id（表的 key）：
-    /// 桶里取的是第 2 个 u32（x86 `[r8-4]`），而表的 (key,value) 次序已在
-    /// `src/graphwar_player_manager.rs` 复原为 `(player_id, connection_id)`。
-    #[test]
-    fn only_the_smallest_connection_id_is_the_leader() {
-        let (modules, mgr) = table();
-        let weak = Rc::downgrade(&modules);
-        mgr.borrow_mut().add_player(233, 704); // player 233 → conn 704
-        mgr.borrow_mut().add_player(11, 5);
-        mgr.borrow_mut().add_player(7, 900);
-        let _ = mgr.borrow_mut().take_outbox();
-        // 最小值 5 那条
-        assert!(GraphwarRemoteEventHandler::is_leader(&weak, 5));
-        // 其它连接都不是（即使是别的玩家自己的 connection_id）
-        for conn in [704u32, 900, 4, 6, 901] {
-            assert!(!GraphwarRemoteEventHandler::is_leader(&weak, conn), "conn = {conn}");
-        }
-        // 反面对照：把 player_id 当入参也不行（704 是 conn 但也可能是别人的 player id 量级）
-        mgr.borrow_mut().add_player(704, 3); // 现在最小 conn = 3
-        let _ = mgr.borrow_mut().take_outbox();
-        assert!(GraphwarRemoteEventHandler::is_leader(&weak, 3));
-        assert!(!GraphwarRemoteEventHandler::is_leader(&weak, 5), "被 3 顶掉了");
-        assert!(!GraphwarRemoteEventHandler::is_leader(&weak, 704), "704 是 player id 不是最小 conn");
-    }
-
-    /// 使用同一个玩家表和队列，交叉核对 0x3e59dd 与 0x47572c 两处 min 扫描。
-    #[test]
-    fn agrees_with_request_remove_player_min_scan() {
-        use crate::events::Event;
-        let (modules, host) = ModuleContainerClientRemoteHost::with_default_modules();
-        let players = modules.borrow().get_module::<crate::graphwar_player_manager::GraphwarPlayerManager>().unwrap();
-        let weak = Rc::downgrade(&modules);
-        for (id, conn) in [(1, 10), (2, 20), (3, 30), (4, 10)] {
-            players.borrow_mut().add_player(id, conn);
-        }
-        let gsm = host.game_state_manager();
-        host.event_queue().borrow_mut().clear();
-        for (id, conn) in [(1, 10), (2, 20), (4, 10)] {
-            let leader = GraphwarRemoteEventHandler::is_leader(&weak, conn);
-            assert_eq!(leader, conn == 10);
-            gsm.borrow_mut().request_remove_player(id);
-            let mut tags = host.event_queue().borrow_mut().drain_tags();
-            assert_eq!(tags.pop(), Some(Event::EntityRemoved));
-            if !leader {
-                assert_eq!(tags.pop(), Some(Event::BanConnectionRequest));
-            }
-            assert!(tags.is_empty());
-        }
-    }
-}
+#[cfg(all(test, not(feature = "player-build")))]
+#[path = "../re/scaffold/unit_tests/graphwar_remote_event_handler__leader_tests.rs"]
+mod leader_tests;

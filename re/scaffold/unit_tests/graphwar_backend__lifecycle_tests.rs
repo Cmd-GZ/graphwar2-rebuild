@@ -1,0 +1,120 @@
+    //! 槽位与客户端生命周期。服务端线程和通道见 tests/server_lifetime_truth.rs。
+    //!
+    //! **期望值来源**：全部来自 arm64 反汇编里读出来的**分支条件与调用点顺序**
+    //! （`llvm-objdump -d --start-address=0x406b4c --stop-address=0x406d3c <arm64 so>`），
+    //! **不来自**我方实现的输出（AGENTS.md §0.5）。
+    use super::*;
+
+    /// `0x406be8 mov w8,#0x2` / `0x406c48 mov w8,#0x4`：两个槽的"空"判别字。
+    /// 契约断言（不含语义）：钉住常量与指令立即数的对应关系。
+    #[test]
+    fn empty_slot_tags_match_the_instruction_immediates() {
+        assert_eq!(PLAYER_SLOT_EMPTY, 2, "0x406be8 mov w8,#0x2；0x406bd4 cmp x8,#0x2");
+        assert_eq!(SERVER_SLOT_EMPTY, 4, "0x406c48 mov w8,#0x4；0x406c20 cmp x8,#0x4");
+    }
+
+    /// `stop_client`：客户端那段是**有才拆**；播放器那段按判别字 2 决定 drop。
+    #[test]
+    fn stop_client_disconnects_then_clears_both_slots() {
+        // ① 两个槽都满：disconnect → drop client → drop player → 判别字=2
+        let mut b = GraphwarBackend::default();
+        b.client = Some(GraphwarGameClient::new(None, None));
+        b.replay = Some(crate::graphwar_replay_player::GraphwarReplayPlayer::default());
+        assert_eq!(
+            b.stop_client(),
+            vec![
+                StopClientStep::DisconnectClient,
+                StopClientStep::DropClient,
+                StopClientStep::DropPlayer
+            ],
+            "0x406bc0 → 0x406bc8 → 0x406be0"
+        );
+        assert!(b.client.is_none(), "0x406bd0 str xzr,[x19,#0x1e0]");
+        assert!(b.replay.is_none(), "0x406be8");
+
+        // ② 客户端为空：跳过前两步；播放器槽已经是 2 ⇒ 连 drop 也不做
+        let mut b = GraphwarBackend::default();
+        assert!(b.stop_client().is_empty(), "0x406bb8 cbz + 0x406bd8 b.eq 两条都命中");
+        assert!(b.replay.is_none());
+    }
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn inline_backend_slots_match_native_image() {
+        use std::mem::{offset_of, size_of};
+        assert_eq!(size_of::<Option<GraphwarGameServer>>(), 0x80);
+        assert_eq!(offset_of!(GraphwarBackend, replay), 0);
+        assert_eq!(offset_of!(GraphwarBackend, server), 0x60);
+        assert_eq!(offset_of!(GraphwarBackend, function_text), 0xe0);
+        assert_eq!(offset_of!(GraphwarBackend, room_name), 0xf8);
+        assert_eq!(offset_of!(GraphwarBackend, lan_broadcaster), 0x110);
+        // PE 0x12fed7, 0x12ff12..0x12ff3d. The trailing address is host state.
+        let (config, subscriptions, client, broker, end) = if cfg!(windows) {
+            (0x1d8, 0x1e0, 0x1e8, 0x230, 0x268)
+        } else {
+            (0x1d0, 0x1d8, 0x1e0, 0x228, 0x260)
+        };
+        assert_eq!(offset_of!(GraphwarBackend, player_config), config);
+        assert_eq!(offset_of!(GraphwarBackend, subscriptions), subscriptions);
+        assert_eq!(offset_of!(GraphwarBackend, client), client);
+        assert_eq!(offset_of!(GraphwarBackend, broker), broker);
+        assert_eq!(offset_of!(GraphwarBackend, client_addr), end);
+    }
+    #[test]
+    fn subscription_layout_and_ownership() {
+        use std::mem::{offset_of, size_of};
+        assert_eq!(size_of::<(u32, Subscription)>(), 48);
+        assert_eq!(size_of::<(Subscriptions, u32)>(), 16);
+        assert_eq!(size_of::<Option<GraphwarGameClient>>(), 72);
+        assert_eq!(
+            offset_of!(GraphwarBackend, client),
+            offset_of!(GraphwarBackend, player_config) + 16
+        );
+        let mut b = GraphwarBackend::default();
+        assert!(!b.subscribe_to_event("tick_event", |_| {}));
+        assert_eq!(Rc::strong_count(&b.subscriptions), 1);
+        b.client = Some(GraphwarGameClient::new(
+            None,
+            Some(b.player_config.clone()),
+        ));
+        assert_eq!(b.resubscribe_to_events(), 1);
+        assert!(b.subscribe_to_event("tick_event", |_| {}));
+        assert_eq!(Rc::strong_count(&b.subscriptions), 3);
+        assert_eq!(b.resubscribe_to_events(), 2);
+        assert_eq!(Rc::strong_count(&b.subscriptions), 5);
+        b.stop_client();
+        assert_eq!(Rc::strong_count(&b.subscriptions), 1);
+        assert_eq!(Rc::strong_count(&b.player_config), 1);
+        assert_eq!(b.subscriptions.borrow().len(), 2);
+        assert_eq!(b.resubscribe_to_events(), 0);
+        assert!(!GraphwarBackend::subscribe_to_event_with_id(
+            Rc::clone(&b.subscriptions), None, "tick_event", 999,
+        ));
+        assert_eq!(Rc::strong_count(&b.subscriptions), 1);
+    }
+
+    #[test]
+    fn proxy_holds_mutable_borrow_through_user_callback() {
+        let mut b = GraphwarBackend::default();
+        let weak = Rc::downgrade(&b.subscriptions);
+        let hits = Rc::new(std::cell::Cell::new(0));
+        let results = hits.clone();
+        b.subscribe_to_event("tick_event", move |_| {
+            assert!(weak.upgrade().unwrap().try_borrow().is_err());
+            results.set(results.get() + 1);
+        });
+        b.start_client_to_replay(vec![], |_| crate::graphwar_replay_player::NoInjectTarget);
+        let client = b.client.as_mut().unwrap();
+        client.tick();
+        client.event_handler.process_events();
+        assert_eq!(hits.get(), 1);
+        assert!(b.subscriptions.try_borrow_mut().is_ok());
+    }
+
+    #[test]
+    #[should_panic(expected = "explicit panic")]
+    fn unknown_name_panics_only_when_attaching_a_client() {
+        let mut b = GraphwarBackend::default();
+        assert!(!b.subscribe_to_event("unknown_event", |_| {}));
+        b.start_client_to_replay(vec![], |_| crate::graphwar_replay_player::NoInjectTarget);
+    }

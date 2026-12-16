@@ -16,13 +16,11 @@ pub mod events {
 pub use gw2_rebuild::{function_token, polish_notation_converter};
 pub use gw2_rebuild::graphwar_mode_manager;
 pub use gw2_rebuild::graphwar_event_queue;
-#[path = "../../src/graphwar_crash_reporter.rs"]
-pub mod graphwar_crash_reporter;
+pub use gw2_rebuild::graphwar_crash_reporter;
 pub use gw2_rebuild::backtracer;
 pub use gw2_rebuild::graphwar_logger;
 pub use gw2_rebuild::graphwar_draw_util;
-#[path = "../../src/graphwar_player_config.rs"]
-pub mod graphwar_player_config;
+pub use gw2_rebuild::graphwar_player_config;
 pub use gw2_rebuild::graphwar_campaign_control;
 pub use gw2_rebuild::graphwar_game_info;
 
