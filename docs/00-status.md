@@ -41,7 +41,7 @@ python3 tools/function_coverage.py --stats
 |---|---|---|
 | Linux `fixtures/function_coverage.tsv` 的 `na` 列，527 个归属起点 | `419` 条 `real-missing`，7 条 `unknown`，101 条 `na:*` | 在排除审查中没有归入免手写类别。是否已指认另看 F1–F4 分档，当前 419 条均为 F1。 |
 | Android `fixtures/denom_outside.tsv`，194 个无项目行号的机器码入口归并为 132 个源码组 | T105 含人工裁决，`real-missing` 为 `0/132`。132 组本模块同名，0 组跨模块同名，0 组分层锚点 | 〔观测〕`verdict` 记录检索结果。按模块、类型、方法归组后，同名检索仍能命中不同类型或自由函数。〔推断〕仅凭 Android 缺项目行号，无法逐一确定 Linux 情况。 |
-| Linux `fixtures/global_triage.tsv`，13,263 个 `.text` 起点 | `324` 条候选，区域推断 158、邻居传播 165、字符串线索 1 | 〔推断〕可能属于游戏逻辑的起点。尚需排除泛型副本、内部切段等，不能据此认定缺少 324 个源码函数。 |
+| Linux `fixtures/global_triage.tsv`，13,263 个 `.text` 起点 | `249` 条候选，区域推断 111、邻居传播 137、字符串线索 1 | 〔推断〕可能属于游戏逻辑的起点。尚需排除泛型副本、内部切段等，候选数不能直接换算成缺失源码函数数。 |
 
 **Android 类型复核**　〔观测〕`subclass` 把 132 组分为 131 组同类型方法、1 组自由函数、0 组分层锚点、0 组待核查。最后一个分层标记已由[崩溃钩子实装](06-verification.md#83-崩溃日志与编译期版本)取代。`ours_src` 指向本模块唯一匹配的定义，此处的待核查只指落点归属，不能据此断定已有等价实现。普通与微分方程的机器人线程见[验证记录](06-verification.md#62-机器人计算线程与结果交付)。原来跨模块误配的构造函数已由双端执行确认，见 [C-22](CONFLICTS.md)。
 
@@ -132,7 +132,7 @@ python3 tools/removal_replays.py --snapshot "$R" --json f.jsonl b.jsonl c.jsonl 
 | 障碍掩膜、碰撞与挖洞 | 逐位 | 光栅化逐字节、300 随机点一致；挖洞半径固定 `0.5` | [08-plane.md](08-plane.md) |
 | 弹道与命中结算 | 逐位 | 实况 `step = 0.01` 下同时回合致死并集 152/152 | [05-shot-pipeline.md](05-shot-pipeline.md)、[14-turn.md](14-turn.md) |
 | 回合状态机与生命规则 | 逐位 | 6 状态 7 事件 13 次迁移一致；统一胜负规则指令闭环 | [14-turn.md](14-turn.md)、[15-target-life.md](15-target-life.md) |
-| 协议事件与编解码 | 逐位 / 观测 | 已列出 74 个事件。官服 1,717 帧分别核对发送原文及原版接收后的重编码，24 帧发生舍入 | [07-protocol.md](07-protocol.md) |
+| 协议事件与编解码 | 逐位 / 观测 | 已核对 74 个事件各自的载荷读写入口。官服 1,717 帧分别核对发送原文及原版接收后的重编码，24 帧发生舍入 | [07-protocol.md](07-protocol.md)、[验证 §142](06-verification.md#142-协议枚举与事件载荷分派) |
 | 60 Hz tick 时钟与服务端循环 | 逐位 | 113 条真实 `TickReply` 样本一致；真 TCP 跑通整局 | [09-network.md](09-network.md)、[14-turn.md](14-turn.md) |
 | 关卡生成与 21 关战役 | 逐位 | 13/13 障碍坐标逐位预测；21/21 关参数与描述完整 | [10-campaign.md](10-campaign.md)、[11-levelgen.md](11-levelgen.md) |
 | AI 搜索 | 逐位 / 观测 | 71 组参数、67 组随机化及 30 组 Linux 完整线程输入，覆盖普通和微分方程两种模式 | [13-ai.md](13-ai.md) |

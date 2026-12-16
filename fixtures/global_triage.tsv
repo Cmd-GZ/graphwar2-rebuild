@@ -5,6 +5,7 @@
 # L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。
 # L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。
 # L6-startup 为 clap 派生、目录取址共用的 reqwest 和空白裁切，见 tools/startup_sites.py。
+# L6-codec 为 serde 派生、serde_json 特化与 FDE 内切段，见 enum_codecs.jsonl。
 # L6-diagnostic 为错误接口与原版诊断输出使用的格式化器，见 tools/diagnostic_sites.py。
 # L6-rng 为线程随机源的 u32、u64 取数入口，见 tools/random_stream_oracle.py。
 # L6-classdb 为方法注册、虚方法包装、占位实例报错及切段，见 classdb_bindings.tsv。
@@ -58,97 +59,97 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x37e8c0		0x150	0x14c	—	—	na:other	prop:third	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x37ea10		0x150	0x14c	—	—	na:other	prop:third	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x37eb60		0x170	0x163	—	—	na:other	prop:third	L4-prop	18	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x37ecd0		0x150	0x141	—	—	na:gdext-glue	str-godot	L3-str	2	0	引用 Godot 引擎/gdext 字符串（Team1Team2upcast_refvariant identifiera Display implemen）⇒ gdext 侧产物
-0x37ee20		0x120	0x115	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x37ef40		0x120	0x115	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x37f060		0x120	0x115	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x37ecd0	<PhantomData<GraphwarTeam::__Field> as DeserializeSeed>::deserialize	0x150	0x141	src/graphwar_team_manager.rs	entry	na:other	derive:serde	L6-codec	2	0	观测 2 个变体，名称表 0x952940，未知名分支 0x37edd2，双架构 Mach-O 同角色。见 tools/enum_codec_oracle.py
+0x37ee20	<PhantomData<EffectType::__Field> as DeserializeSeed>::deserialize	0x120	0x115	src/graphwar_effect_manager.rs	entry	na:other	derive:serde	L6-codec	2	0	观测 4 个变体，名称表 0x962900，未知名分支 0x51feb7，双架构 Mach-O 同角色。见 tools/enum_codec_oracle.py
+0x37ef40	<PhantomData<AxisMode::__Field> as DeserializeSeed>::deserialize	0x120	0x115	src/graphwar_mode_manager.rs	entry	na:other	derive:serde	L6-codec	2	0	观测 4 个变体，名称表 0x962710，未知名分支 0x51fcd1，双架构 Mach-O 同角色。见 tools/enum_codec_oracle.py
+0x37f060	<PhantomData<TimeMode::__Field> as DeserializeSeed>::deserialize	0x120	0x115	src/graphwar_mode_manager.rs	entry	na:other	derive:serde	L6-codec	2	0	观测 6 个变体，名称表 0x962750，未知名分支 0x51fd9c，双架构 Mach-O 同角色。见 tools/enum_codec_oracle.py
 0x37f180		0x170	0x168	—	—	na:other	prop:third	L4-prop	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x37f2f0		0x150	0x143	—	—	na:other	prop:third	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x37f440		0x120	0x115	—	—	na:other	prop:third	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x37f560		0x120	0x115	—	—	na:other	prop:third	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x37f680		0x170	0x168	—	—	na:other	prop:third	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x37f2f0	<PhantomData<FunctionMode::__Field> as DeserializeSeed>::deserialize	0x150	0x143	src/graphwar_mode_manager.rs	entry	na:other	derive:serde	L6-codec	2	0	观测 2 个变体，名称表 0x9626f0，未知名分支 0x37f3f4，双架构 Mach-O 同角色。见 tools/enum_codec_oracle.py
+0x37f440	<PhantomData<GraphwarGameState::__Field> as DeserializeSeed>::deserialize	0x120	0x115	src/graphwar_game_state_manager.rs	entry	na:other	derive:serde	L6-codec	2	0	观测 8 个变体，名称表 0x9586d0，未知名分支 0x47aac4，双架构 Mach-O 同角色。见 tools/enum_codec_oracle.py
+0x37f560	<PhantomData<GraphwarEvent::__Field> as DeserializeSeed>::deserialize	0x120	0x115	src/graphwar_event.rs	entry	na:other	derive:serde	L6-codec	2	0	观测 74 个变体，名称表 0x961608，未知名分支 0x507733，双架构 Mach-O 同角色。见 tools/enum_codec_oracle.py
+0x37f680	<PhantomData<TurnMode::__Field> as DeserializeSeed>::deserialize	0x170	0x168	src/graphwar_turn_manager.rs	entry	na:other	derive:serde	L6-codec	2	0	观测 2 个变体，名称表 0x957d40，未知名分支 0x37f7ba，双架构 Mach-O 同角色。见 tools/enum_codec_oracle.py
 0x37f7f0		0x120	0x111	—	—	real-missing	prop:game	L4-prop	7	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x37f910		0x140	0x139	—	—	na:other	prop:third	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x37fa50		0x170	0x16d	—	—	na:other	prop:third	L4-prop	62	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x37fbc0		0x1c0	0x1bf	—	—	na:other	prop:third	L4-prop	5	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x37fd80		0x160	0x155	—	—	na:other	prop:third	L4-prop	22	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x37fee0		0x4c0	0x4bf	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（axis_modefunction_modeturn_modetime_modelockedstruct Gam）⇒ 源码层只需写 struct + derive
-0x3803a0		0x2e0	0x2dc	—	—	na:other	region:third	L5-region	1	0	布局局部性推断：region 0x380000 内硬证据 31 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x380680		0x2e0	0x2dc	—	—	na:other	region:third	L5-region	1	0	布局局部性推断：region 0x380000 内硬证据 31 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x380960		0x770	0x763	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（game_infostruct GameInfoEvent with 1 elementalivestruct ）⇒ 源码层只需写 struct + derive
-0x3810d0		0x930	0x930	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（entity_idpos_xpos_yradiusstruct PosInfoEvent with 4 elem）⇒ 源码层只需写 struct + derive
-0x381a00		0x600	0x5fc	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（entity_idpos_xpos_yradiusstruct PosInfoEvent with 4 elem）⇒ 源码层只需写 struct + derive
-0x382000		0x4c0	0x4bf	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（time_modelockedstruct GameInfo with 9 elementsstruct Axi）⇒ 源码层只需写 struct + derive
-0x3824c0		0x4c0	0x4b7	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（current_tickstruct TickEvent with 1 elemententity_idpos_）⇒ 源码层只需写 struct + derive
-0x382980		0x910	0x90d	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（entity_idpos_xpos_yradiusstruct PosInfoEvent with 4 elem）⇒ 源码层只需写 struct + derive
-0x383290		0x600	0x5f4	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（entity_idpos_xpos_yradiusstruct PosInfoEvent with 4 elem）⇒ 源码层只需写 struct + derive
-0x383890		0x4c0	0x4b6	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（player_idlevelstruct BotAddedEvent with 3 elementsgame_i）⇒ 源码层只需写 struct + derive
-0x383d50		0x610	0x609	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（player_idlevelstruct BotAddedEvent with 3 elementsgame_i）⇒ 源码层只需写 struct + derive
-0x384360		0x600	0x5fd	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（active_tickstruct FunctionActiveEvent with 2 elementssta）⇒ 源码层只需写 struct + derive
-0x384960		0x610	0x60b	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（connection_idplayer_idlevelstruct BotAddedEvent with 3 e）⇒ 源码层只需写 struct + derive
-0x384f70		0x890	0x887	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（entity_idpos_xpos_yradiusstruct PosInfoEvent with 4 elem）⇒ 源码层只需写 struct + derive
-0x385800		0x6f0	0x6e1	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（entity_idpos_xpos_yradiusstruct PosInfoEvent with 4 elem）⇒ 源码层只需写 struct + derive
-0x385ef0		0x4c0	0x4b6	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（player_idlevelstruct BotAddedEvent with 3 elementsgame_i）⇒ 源码层只需写 struct + derive
-0x3863b0		0x2e0	0x2dc	—	—	na:other	region:third	L5-region	0	0	布局局部性推断：region 0x380000 内硬证据 31 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x386690		0x910	0x90d	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（entity_idpos_xpos_yradiusstruct PosInfoEvent with 4 elem）⇒ 源码层只需写 struct + derive
-0x386fa0		0x980	0x977	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（subscriber_idsubscribed_event_typestruct SubscribeEvent ）⇒ 源码层只需写 struct + derive
-0x387920		0x8a0	0x892	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（pos_xpos_yradiusstruct PosInfoEvent with 4 elementsconne）⇒ 源码层只需写 struct + derive
+0x37fee0	deserialize_struct<AxisModeInfoEvent::__Visitor>	0x4c0	0x4bf	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 45，原版解码 call 0x505a76，编码 jmp 0x504975。见 tools/enum_codec_oracle.py
+0x3803a0	deserialize_struct<GameHeartbeatEvent::__Visitor>	0x2e0	0x2dc	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 63，原版解码 call 0x505564，编码 jmp 0x504870。见 tools/enum_codec_oracle.py
+0x380680	deserialize_struct<AxisModeChangeRequestEvent::__Visitor>	0x2e0	0x2dc	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 18，原版解码 call 0x50593b，编码 jmp 0x50492a。见 tools/enum_codec_oracle.py
+0x380960	deserialize_struct<GameInfoEvent::__Visitor>	0x770	0x763	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 62，原版解码 call 0x505817，编码 jmp 0x5048fc。见 tools/enum_codec_oracle.py
+0x3810d0	deserialize_struct<ChatMessageEvent::__Visitor>	0x930	0x930	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 71，原版解码 call 0x504d99，编码 jmp 0x5046c4。见 tools/enum_codec_oracle.py
+0x381a00	deserialize_struct<RankRequestEvent::__Visitor>	0x600	0x5fc	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 66，原版解码 call 0x504d4f，编码 jmp 0x5046b5。见 tools/enum_codec_oracle.py
+0x382000	deserialize_struct<TimeModeInfoEvent::__Visitor>	0x4c0	0x4bf	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 48，原版解码 call 0x5051b3，编码 jmp 0x5047a5。见 tools/enum_codec_oracle.py
+0x3824c0	deserialize_struct<TickReplyEvent::__Visitor>	0x4c0	0x4b7	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 2，原版解码 call 0x5054ee，编码 jmp 0x504859。见 tools/enum_codec_oracle.py
+0x382980	deserialize_struct<SkinGraphicsInfoEvent::__Visitor>	0x910	0x90d	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 51，原版解码 call 0x505f0c，编码 jmp 0x504a67。见 tools/enum_codec_oracle.py
+0x383290	deserialize_struct<LifeInfoEvent::__Visitor>	0x600	0x5f4	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 27，原版解码 call 0x504fe1，编码 jmp 0x50473c。见 tools/enum_codec_oracle.py
+0x383890	deserialize_struct<AddSoldierRequestEvent::__Visitor>	0x4c0	0x4b6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 16，原版解码 call 0x505073，编码 jmp 0x50475a。见 tools/enum_codec_oracle.py
+0x383d50	deserialize_struct<SoldierInfoEvent::__Visitor>	0x610	0x609	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 15，原版解码 call 0x50552c，编码 jmp 0x504868。见 tools/enum_codec_oracle.py
+0x384360	deserialize_struct<FunctionActiveEvent::__Visitor>	0x600	0x5fd	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 36，原版解码 call 0x504f62，编码 jmp 0x50471e。见 tools/enum_codec_oracle.py
+0x384960	deserialize_struct<PlayerInfoEvent::__Visitor>	0x610	0x60b	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 13，原版解码 call 0x5058b7，编码 jmp 0x504913。见 tools/enum_codec_oracle.py
+0x384f70	deserialize_struct<PosInfoEvent::__Visitor>	0x890	0x887	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 26，原版解码 call 0x505d2f，编码 jmp 0x504a05。见 tools/enum_codec_oracle.py
+0x385800	deserialize_struct<TeamInfoEvent::__Visitor>	0x6f0	0x6e1	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 24，原版解码 call 0x5054a8，编码 jmp 0x50484a。见 tools/enum_codec_oracle.py
+0x385ef0	deserialize_struct<FunctionFireRequestEvent::__Visitor>	0x4c0	0x4b6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 32，原版解码 call 0x505a38，编码 jmp 0x504966。见 tools/enum_codec_oracle.py
+0x3863b0	deserialize_struct<FunctionsCalculatedEvent::__Visitor>	0x2e0	0x2dc	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 38，原版解码 call 0x505cf9，编码 jmp 0x5049f6。见 tools/enum_codec_oracle.py
+0x386690	deserialize_struct<SkinGraphicsRequestEvent::__Visitor>	0x910	0x90d	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 50，原版解码 call 0x504cc3，编码 jmp 0x504697。见 tools/enum_codec_oracle.py
+0x386fa0	deserialize_struct<SubscribeEvent::__Visitor>	0x980	0x977	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 3，原版解码 call 0x50559a，编码 jmp 0x50487f。见 tools/enum_codec_oracle.py
+0x387920	deserialize_struct<QueueDestroyObstacleEvent::__Visitor>	0x8a0	0x892	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 42，原版解码 call 0x505b9d，编码 jmp 0x5049b2。见 tools/enum_codec_oracle.py
 0x3881c0		0x1310	0x1304	—	—	na:other	derive:serde	L3-str	3	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（room_namegame_statecurrent_player_countaddressaxis_modef）⇒ 源码层只需写 struct + derive
-0x3894d0		0x2e0	0x2dc	—	—	na:other	region:third	L5-region	1	0	布局局部性推断：region 0x380000 内硬证据 31 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x3897b0		0xac0	0xab2	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（versionsystemstruct VersionInfoEvent with 2 elementsroom）⇒ 源码层只需写 struct + derive
-0x38a270		0x910	0x90d	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（entity_idpos_xpos_yradiusstruct PosInfoEvent with 4 elem）⇒ 源码层只需写 struct + derive
-0x38ab80		0x4c0	0x4b6	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（entity_idpos_xpos_yradiusstruct PosInfoEvent with 4 elem）⇒ 源码层只需写 struct + derive
-0x38b040		0x610	0x602	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（entity_idpos_xpos_yradiusstruct PosInfoEvent with 4 elem）⇒ 源码层只需写 struct + derive
-0x38b650		0x620	0x61f	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（game_namestruct GameNameInfoEvent with 1 elementstruct T）⇒ 源码层只需写 struct + derive
-0x38bc70		0x2e0	0x2dc	—	—	na:other	region:third	L5-region	1	0	布局局部性推断：region 0x380000 内硬证据 31 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x38bf50		0xab0	0xaa6	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（major_versionminor_versionstruct NewConnectionRequestEve）⇒ 源码层只需写 struct + derive
-0x38ca00		0x930	0x930	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（entity_idpos_xpos_yradiusstruct PosInfoEvent with 4 elem）⇒ 源码层只需写 struct + derive
-0x38d330		0x9e0	0x9d2	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（pos_xpos_yradiusstruct PosInfoEvent with 4 elementsconne）⇒ 源码层只需写 struct + derive
-0x38dd10		0x730	0x72f	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（pos_xpos_yradiusstruct PosInfoEvent with 4 elementsconne）⇒ 源码层只需写 struct + derive
-0x38e440		0x600	0x5f3	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（time_modelockedstruct GameInfo with 9 elementsstruct Axi）⇒ 源码层只需写 struct + derive
-0x38ea40		0x2e0	0x2dc	—	—	na:other	region:third	L5-region	1	0	布局局部性推断：region 0x380000 内硬证据 31 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x38ed20		0x620	0x61f	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（game_namestruct GameNameInfoEvent with 1 elementstruct T）⇒ 源码层只需写 struct + derive
-0x38f340		0x4c0	0x4b8	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（soldier_idstruct TurnInfoEvent with 2 elementscolorstruc）⇒ 源码层只需写 struct + derive
-0x38f800		0x8d0	0x8ca	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（entity_idpos_xpos_yradiusstruct PosInfoEvent with 4 elem）⇒ 源码层只需写 struct + derive
-0x3900d0		0x5d0	0x5c3	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（game_addressstruct GameRemovedEvent with 1 elementstruct）⇒ 源码层只需写 struct + derive
-0x3906a0		0x4c0	0x4b6	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（target_idstruct TargetInfoEvent with 1 elementstruct Add）⇒ 源码层只需写 struct + derive
+0x3894d0	deserialize_struct<TimeModeChangeRequestEvent::__Visitor>	0x2e0	0x2dc	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 21，原版解码 call 0x505881，编码 jmp 0x504904。见 tools/enum_codec_oracle.py
+0x3897b0	deserialize_struct<VersionInfoEvent::__Visitor>	0xac0	0xab2	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 65，原版解码 call 0x5057c2，编码 jmp 0x5048f1。见 tools/enum_codec_oracle.py
+0x38a270	deserialize_struct<FaceGraphicsInfoEvent::__Visitor>	0x910	0x90d	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 53，原版解码 call 0x504e33，编码 jmp 0x5046e2。见 tools/enum_codec_oracle.py
+0x38ab80	deserialize_struct<RemoveTeamEvent::__Visitor>	0x4c0	0x4b6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 25，原版解码 call 0x50546a，编码 jmp 0x50483b。见 tools/enum_codec_oracle.py
+0x38b040	deserialize_struct<EntityEffectInfoEvent::__Visitor>	0x610	0x602	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 56，原版解码 call 0x504ebe，编码 jmp 0x504700。见 tools/enum_codec_oracle.py
+0x38b650	deserialize_struct<GameNameRequestEvent::__Visitor>	0x620	0x61f	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 22，原版解码 call 0x505ab5，编码 jmp 0x504984。见 tools/enum_codec_oracle.py
+0x38bc70	deserialize_struct<FunctionModeChangeRequestEvent::__Visitor>	0x2e0	0x2dc	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 19，原版解码 call 0x505b27，编码 jmp 0x504994。见 tools/enum_codec_oracle.py
+0x38bf50	deserialize_struct<NewConnectionRequestEvent::__Visitor>	0xab0	0xaa6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 4，原版解码 call 0x5052b4，编码 jmp 0x5047e1。见 tools/enum_codec_oracle.py
+0x38ca00	deserialize_struct<ChatMessageRequestEvent::__Visitor>	0x930	0x930	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 70，原版解码 call 0x504c77，编码 jmp 0x504688。见 tools/enum_codec_oracle.py
+0x38d330	deserialize_struct<EffectInfoEvent::__Visitor>	0x9e0	0x9d2	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 44，原版解码 call 0x5050fb，编码 jmp 0x504778。见 tools/enum_codec_oracle.py
+0x38dd10	deserialize_struct<DestroyObstacleEvent::__Visitor>	0x730	0x72f	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 41，原版解码 call 0x5056be，编码 jmp 0x5048bc。见 tools/enum_codec_oracle.py
+0x38e440	deserialize_struct<EndOfTurnInfoEvent::__Visitor>	0x600	0x5f3	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 49，原版解码 call 0x50526e，编码 jmp 0x5047d2。见 tools/enum_codec_oracle.py
+0x38ea40	deserialize_struct<ClearBansRequestEvent::__Visitor>	0x2e0	0x2dc	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 73，原版解码 call 0x505ec3，编码 jmp 0x504a58。见 tools/enum_codec_oracle.py
+0x38ed20	deserialize_struct<GameNameInfoEvent::__Visitor>	0x620	0x61f	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 29，原版解码 call 0x505cb5，编码 jmp 0x5049ee。见 tools/enum_codec_oracle.py
+0x38f340	deserialize_struct<FunctionFireEvent::__Visitor>	0x4c0	0x4b8	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 33，原版解码 call 0x505175，编码 jmp 0x504796。见 tools/enum_codec_oracle.py
+0x38f800	deserialize_struct<NameRequestEvent::__Visitor>	0x8d0	0x8ca	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 59，原版解码 call 0x505beb，编码 jmp 0x5049c1。见 tools/enum_codec_oracle.py
+0x3900d0	deserialize_struct<GameRemovedEvent::__Visitor>	0x5d0	0x5c3	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 64，原版解码 call 0x5053a3，编码 jmp 0x50480e。见 tools/enum_codec_oracle.py
+0x3906a0	deserialize_struct<TargetInfoEvent::__Visitor>	0x4c0	0x4b6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 23，原版解码 call 0x505c37，编码 jmp 0x5049d0。见 tools/enum_codec_oracle.py
 0x390b60		0x6e0	0x6df	—	—	na:other	derive:serde	L3-str	2	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（rgbstruct GraphwarColor with 3 elementsnewtype variant）⇒ 源码层只需写 struct + derive
-0x391240		0x880	0x872	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（start_xstart_yend_xstruct FunctionPointsEvent with 4 ele）⇒ 源码层只需写 struct + derive
-0x391ac0		0x4c0	0x4bf	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（connection_idplayer_idlevelstruct BotAddedEvent with 3 e）⇒ 源码层只需写 struct + derive
-0x391f80		0x710	0x710	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（entity_idpos_xpos_yradiusstruct PosInfoEvent with 4 elem）⇒ 源码层只需写 struct + derive
-0x392690		0x5f0	0x5e9	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（entity_idpos_xpos_yradiusstruct PosInfoEvent with 4 elem）⇒ 源码层只需写 struct + derive
-0x392c80		0x610	0x606	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（connection_idplayer_idlevelstruct BotAddedEvent with 3 e）⇒ 源码层只需写 struct + derive
-0x393290		0x480	0x47b	—	—	na:other	derive:serde	L3-str	0	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（turn_limitstruct TurnLimitInfoEvent with 1 elementactive）⇒ 源码层只需写 struct + derive
-0x393710		0x4d0	0x4c3	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（turn_modetime_modelockedstruct GameInfo with 9 elementss）⇒ 源码层只需写 struct + derive
-0x393be0		0x5f0	0x5f0	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（player_connection_idleader_connection_idstruct BanConnec）⇒ 源码层只需写 struct + derive
-0x3941d0		0xce0	0xcde	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（corrected_functionstruct FunctionInfoEvent with 3 elemen）⇒ 源码层只需写 struct + derive
-0x394eb0		0x4c0	0x4bf	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（connection_idplayer_idlevelstruct BotAddedEvent with 3 e）⇒ 源码层只需写 struct + derive
-0x395370		0x770	0x76f	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（connection_idplayer_idlevelstruct BotAddedEvent with 3 e）⇒ 源码层只需写 struct + derive
-0x395ae0		0x4c0	0x4b6	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（entity_idpos_xpos_yradiusstruct PosInfoEvent with 4 elem）⇒ 源码层只需写 struct + derive
-0x395fa0		0x4d0	0x4c1	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（game_statecurrent_player_countaddressaxis_modefunction_m）⇒ 源码层只需写 struct + derive
-0x396470		0x4c0	0x4b8	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（turn_countstruct TurnCountInfoEvent with 1 elementturn_l）⇒ 源码层只需写 struct + derive
-0x396930		0x4b0	0x4ae	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（struct LockRequestEvent with 1 elementstruct NameRequest）⇒ 源码层只需写 struct + derive
+0x391240	deserialize_struct<FunctionPointsEvent::__Visitor>	0x880	0x872	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 37，原版解码 call 0x504de5，编码 jmp 0x5046d3。见 tools/enum_codec_oracle.py
+0x391ac0	deserialize_struct<ConnectedToServerEvent::__Visitor>	0x4c0	0x4bf	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 7，原版解码 call 0x5055e6，编码 jmp 0x50488e。见 tools/enum_codec_oracle.py
+0x391f80	deserialize_struct<ColorInfoEvent::__Visitor>	0x710	0x710	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 61，原版解码 call 0x50573a，编码 jmp 0x5048d3。见 tools/enum_codec_oracle.py
+0x392690	deserialize_struct<LifeQueuedDeathEvent::__Visitor>	0x5f0	0x5e9	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 28，原版解码 call 0x505c75，编码 jmp 0x5049df。见 tools/enum_codec_oracle.py
+0x392c80	deserialize_struct<NewBotRequestEvent::__Visitor>	0x610	0x606	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 9，原版解码 call 0x50542a，编码 jmp 0x50482c。见 tools/enum_codec_oracle.py
+0x393290	deserialize_struct<TurnLimitInfoEvent::__Visitor>	0x480	0x47b	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 57，原版解码 call 0x505b5d，编码 jmp 0x5049a3。见 tools/enum_codec_oracle.py
+0x393710	deserialize_struct<TurnModeInfoEvent::__Visitor>	0x4d0	0x4c3	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 47，原版解码 call 0x504e7f，编码 jmp 0x5046f1。见 tools/enum_codec_oracle.py
+0x393be0	deserialize_struct<BanConnectionRequestEvent::__Visitor>	0x5f0	0x5f0	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 72，原版解码 call 0x505dba，编码 jmp 0x504a23。见 tools/enum_codec_oracle.py
+0x3941d0	deserialize_struct<FunctionInfoEvent::__Visitor>	0xce0	0xcde	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 35，原版解码 call 0x504f04，编码 jmp 0x50470f。见 tools/enum_codec_oracle.py
+0x394eb0	deserialize_struct<NewConnectionEvent::__Visitor>	0x4c0	0x4bf	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 5，原版解码 call 0x505784，编码 jmp 0x5048e2。见 tools/enum_codec_oracle.py
+0x395370	deserialize_struct<BotAddedEvent::__Visitor>	0x770	0x76f	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 10，原版解码 call 0x505971，编码 jmp 0x504939。见 tools/enum_codec_oracle.py
+0x395ae0	deserialize_struct<EntityRemovedEvent::__Visitor>	0x4c0	0x4b6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 14，原版解码 call 0x505137，编码 jmp 0x504787。见 tools/enum_codec_oracle.py
+0x395fa0	deserialize_struct<GameStateInfoEvent::__Visitor>	0x4d0	0x4c1	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 30，原版解码 call 0x5059f9，编码 jmp 0x504957。见 tools/enum_codec_oracle.py
+0x396470	deserialize_struct<TurnCountInfoEvent::__Visitor>	0x4c0	0x4b8	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 58，原版解码 call 0x5051f2，编码 jmp 0x5047b4。见 tools/enum_codec_oracle.py
+0x396930	deserialize_struct<LockRequestEvent::__Visitor>	0x4b0	0x4ae	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 68，原版解码 call 0x505f51，编码 jmp 0x504a76。见 tools/enum_codec_oracle.py
 0x396de0		0xbc0	0xbbc	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（struct EventInfo with 2 elementsaccess-control-allow-cre）⇒ 源码层只需写 struct + derive
-0x3979a0		0x910	0x90d	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（entity_idpos_xpos_yradiusstruct PosInfoEvent with 4 elem）⇒ 源码层只需写 struct + derive
-0x3982b0		0x610	0x605	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（player_idlevelstruct BotAddedEvent with 3 elementsgame_i）⇒ 源码层只需写 struct + derive
-0x3988c0		0x4c0	0x4b7	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（current_tickstruct TickEvent with 1 elemententity_idpos_）⇒ 源码层只需写 struct + derive
-0x398d80		0x4c0	0x4b6	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（player_idlevelstruct BotAddedEvent with 3 elementsgame_i）⇒ 源码层只需写 struct + derive
-0x399240		0x4c0	0x4b6	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（player_idlevelstruct BotAddedEvent with 3 elementsgame_i）⇒ 源码层只需写 struct + derive
-0x399700		0x8d0	0x8ca	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（entity_idpos_xpos_yradiusstruct PosInfoEvent with 4 elem）⇒ 源码层只需写 struct + derive
-0x399fd0		0x2e0	0x2dc	—	—	na:other	prop:third	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x39a2b0		0x4b0	0x4ae	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（struct LockInfoEvent with 1 elementstruct NameInfoEvent ）⇒ 源码层只需写 struct + derive
-0x39a760		0x2e0	0x2dc	—	—	na:other	prop:third	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x39aa40		0x4c0	0x4b6	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（player_idlevelstruct BotAddedEvent with 3 elementsgame_i）⇒ 源码层只需写 struct + derive
-0x39af00		0x4d0	0x4cc	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（function_modeturn_modetime_modelockedstruct GameInfo wit）⇒ 源码层只需写 struct + derive
-0x39b3d0		0x600	0x5fc	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（entity_idpos_xpos_yradiusstruct PosInfoEvent with 4 elem）⇒ 源码层只需写 struct + derive
-0x39b9d0		0x8a0	0x891	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（connection_idplayer_idlevelstruct BotAddedEvent with 3 e）⇒ 源码层只需写 struct + derive
-0x39c270		0x2e0	0x2dc	—	—	na:other	prop:third	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x39c550		0x4c0	0x4bf	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（connection_idplayer_idlevelstruct BotAddedEvent with 3 e）⇒ 源码层只需写 struct + derive
-0x39ca10		0x910	0x90d	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（entity_idpos_xpos_yradiusstruct PosInfoEvent with 4 elem）⇒ 源码层只需写 struct + derive
-0x39d320		0x730	0x72f	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（pos_xpos_yradiusstruct PosInfoEvent with 4 elementsconne）⇒ 源码层只需写 struct + derive
-0x39da50		0x910	0x90d	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（entity_idpos_xpos_yradiusstruct PosInfoEvent with 4 elem）⇒ 源码层只需写 struct + derive
-0x39e360		0x8d0	0x8d0	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（player_idlevelstruct BotAddedEvent with 3 elementsgame_i）⇒ 源码层只需写 struct + derive
-0x39ec30		0x300	0x2dc	—	—	na:gdext-glue	str-godot	L3-str	1	0	引用 Godot 引擎/gdext 字符串（ErrorSystemTimeErrorreadyProjectSettingsglobalize_pathOS）⇒ gdext 侧产物
+0x3979a0	deserialize_struct<FaceGraphicsRequestEvent::__Visitor>	0x910	0x90d	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 52，原版解码 call 0x505e46，编码 jmp 0x504a41。见 tools/enum_codec_oracle.py
+0x3982b0	deserialize_struct<TurnInfoEvent::__Visitor>	0x610	0x605	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 43，原版解码 call 0x504d0f，编码 jmp 0x5046a6。见 tools/enum_codec_oracle.py
+0x3988c0	deserialize_struct<TickEvent::__Visitor>	0x4c0	0x4b7	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 0，原版解码 call 0x504c02，编码 jmp 0x504679。见 tools/enum_codec_oracle.py
+0x398d80	deserialize_struct<ChangeTeamRequestEvent::__Visitor>	0x4c0	0x4b6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 11，原版解码 call 0x505230，编码 jmp 0x5047c3。见 tools/enum_codec_oracle.py
+0x399240	deserialize_struct<RemoveSoldierRequestEvent::__Visitor>	0x4c0	0x4b6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 17，原版解码 call 0x505680，编码 jmp 0x5048ad。见 tools/enum_codec_oracle.py
+0x399700	deserialize_struct<NameInfoEvent::__Visitor>	0x8d0	0x8ca	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 60，原版解码 call 0x505357，编码 jmp 0x5047ff。见 tools/enum_codec_oracle.py
+0x399fd0	deserialize_struct<GameStartRequestEvent::__Visitor>	0x2e0	0x2dc	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 31，原版解码 call 0x50564a，编码 jmp 0x50489e。见 tools/enum_codec_oracle.py
+0x39a2b0	deserialize_struct<LockInfoEvent::__Visitor>	0x4b0	0x4ae	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 69，原版解码 call 0x504fa2，编码 jmp 0x50472d。见 tools/enum_codec_oracle.py
+0x39a760	deserialize_struct<TickRequestEvent::__Visitor>	0x2e0	0x2dc	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 1，原版解码 call 0x50561c，编码 jmp 0x504896。见 tools/enum_codec_oracle.py
+0x39aa40	deserialize_struct<RemovePlayerRequestEvent::__Visitor>	0x4c0	0x4b6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 12，原版解码 call 0x5053ec，编码 jmp 0x50481d。见 tools/enum_codec_oracle.py
+0x39af00	deserialize_struct<FunctionModeInfoEvent::__Visitor>	0x4d0	0x4cc	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 46，原版解码 call 0x505e8f，编码 jmp 0x504a50。见 tools/enum_codec_oracle.py
+0x39b3d0	deserialize_struct<RankInfoEvent::__Visitor>	0x600	0x5fc	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 67，原版解码 call 0x5050b1，编码 jmp 0x504769。见 tools/enum_codec_oracle.py
+0x39b9d0	deserialize_struct<ConnectionRemovedEvent::__Visitor>	0x8a0	0x891	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 6，原版解码 call 0x5058f7，编码 jmp 0x504922。见 tools/enum_codec_oracle.py
+0x39c270	deserialize_struct<ClearObstaclesEvent::__Visitor>	0x2e0	0x2dc	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 39，原版解码 call 0x505af9，编码 jmp 0x50498c。见 tools/enum_codec_oracle.py
+0x39c550	deserialize_struct<NewPlayerRequestEvent::__Visitor>	0x4c0	0x4bf	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 8，原版解码 call 0x5059bb，编码 jmp 0x504948。见 tools/enum_codec_oracle.py
+0x39ca10	deserialize_struct<HatGraphicsRequestEvent::__Visitor>	0x910	0x90d	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 54，原版解码 call 0x505d6e，编码 jmp 0x504a14。见 tools/enum_codec_oracle.py
+0x39d320	deserialize_struct<AddObstacleEvent::__Visitor>	0x730	0x72f	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 40，原版解码 call 0x505309，编码 jmp 0x5047f0。见 tools/enum_codec_oracle.py
+0x39da50	deserialize_struct<HatGraphicsInfoEvent::__Visitor>	0x910	0x90d	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 55，原版解码 call 0x505dfa，编码 jmp 0x504a32。见 tools/enum_codec_oracle.py
+0x39e360	deserialize_struct<FunctionUpdateRequestEvent::__Visitor>	0x8d0	0x8d0	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 34，原版解码 call 0x505027，编码 jmp 0x50474b。见 tools/enum_codec_oracle.py
+0x39ec30	deserialize_struct<TurnModeChangeRequestEvent::__Visitor>	0x300	0x2dc	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	1	0	观测 tag 20，原版解码 call 0x505704，编码 jmp 0x5048c4。见 tools/enum_codec_oracle.py
 0x39ef30		0x110	0x10e	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x39f040		0x90	0x6c	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x39f0d0		0xa0	0x99	—	—	real-missing	prop:game	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
@@ -345,7 +346,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3c1fa0	graphwar_team_manager::GraphwarTeamManager::subscribe_to_events_event_handler::{closure#0}	0x20	0x20	src/graphwar_team_manager.rs	callback	na:other	closure-in-fn	L6-manager	0	1	观测 表 0x9528c0，注册 0x3c1fc0，closure-in-fn，WeakCaller 0x3d1d00，实参 0x3c1cf0 send_all_info_events，见 fixtures/manager_callbacks.tsv
 0x3c1fc0	graphwar_team_manager.rs::GraphwarTeamManager::new	0x160	0x159	src/graphwar_team_manager.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3c2120	graphwar_team_manager.rs::GraphwarTeamManager::get_team	0x1f0	0x1e2	src/graphwar_team_manager.rs	hard	implemented	F1	L1-location	22	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x3c2310		0x220	0x217	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x3c2310	<GraphwarTeam as Deserialize>::deserialize	0x220	0x217	src/graphwar_team_manager.rs	entry	na:other	derive:serde	L6-codec	2	0	观测 2 个变体，名称表 0x952940，未知名分支 0x37edd2，双架构 Mach-O 同角色。见 tools/enum_codec_oracle.py
 0x3c2530	graphwar_shot_calculator.rs::GraphwarShotCalculator::calculate_function	0x690	0x689	src/graphwar_shot_calculator.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x3c2530..0x3c2bb9，Android 0x3b5374 GraphwarShotCalculator::calculate_function，计于 0x3c2530，执行见 tools/sampler_oracle.py
 0x3c2bc0	graphwar_shot_calculator.rs::GraphwarShotCalculator::calculate_shot_results	0x3090	0x308d	src/graphwar_shot_calculator.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3c5c50	graphwar_shot_calculator.rs::GraphwarShotCalculator::calculate_corrected_function	0x320	0x318	src/graphwar_shot_calculator.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x3c5c50..0x3c5f68，Android 0x3b79a8 GraphwarShotCalculator::calculate_corrected_function，计于 0x3c5c50，执行见 tools/sampler_oracle.py
@@ -1512,7 +1513,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x463790	graphwar_turn_manager.rs::GraphwarTurnManager::new	0x160	0x159	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4638f0	graphwar_turn_manager.rs::GraphwarTurnManager::set_turn	0x4b0	0x4af	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x463da0	graphwar_turn_manager.rs::GraphwarTurnManager::next_turn	0xc40	0xc36	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x4649e0		0x220	0x217	—	—	na:other	prop:third	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x4649e0	<TurnMode as Deserialize>::deserialize	0x220	0x217	src/graphwar_turn_manager.rs	entry	na:other	derive:serde	L6-codec	3	0	观测 2 个变体，名称表 0x957d40，未知名分支 0x37f7ba，双架构 Mach-O 同角色。见 tools/enum_codec_oracle.py
 0x464c00		0x110	0x107	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（rgbConnectingSetupWaitingForFunctionsCalculating）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
 0x464d10	graphwar_color_manager.rs::GraphwarColorManager::add_team_color	0x360	0x351	src/graphwar_color_manager.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x465070	graphwar_color_manager.rs::GraphwarColorManager::init_team_colors	0x3f0	0x3ee	src/graphwar_color_manager.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x465070..0x46545e，Android 0x49c660 GraphwarColorManager::init_team_colors，计于 0x465070，执行见 tools/color_selection.py
@@ -1609,7 +1610,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x46ebe0	graphwar_module_container::GraphwarModuleContainer::get_module_wk	0x220	0x214	src/graphwar_module_container.rs	hard	implemented	F1	L1-location	10	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x46ee00	graphwar_module_container::GraphwarModuleContainer::get_module_wk	0x220	0x214	src/graphwar_module_container.rs	hard	implemented	F1	L1-location	6	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x46f020		0xa0	0x9f	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（ConnectingSetupWaitingForFunctionsCalculatingRes）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
-0x46f0c0		0x250	0x24d	—	—	na:other	prop:third	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x46f0c0	<GraphwarGameState as Deserialize>::deserialize	0x250	0x24d	src/graphwar_game_state_manager.rs	entry	na:other	derive:serde	L6-codec	3	0	观测 8 个变体，名称表 0x9586d0，未知名分支 0x47aac4，双架构 Mach-O 同角色。见 tools/enum_codec_oracle.py
 0x46f310	graphwar_game_state_manager.rs::GraphwarGameStateManager::add_target	0x380	0x37e	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x46f690	graphwar_game_state_manager.rs::GraphwarGameStateManager::start_game	0x11b0	0x11a9	src/graphwar_turn_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x470840	graphwar_game_state_manager.rs::GraphwarGameStateManager::handle_tick	0x330	0x32d	src/graphwar_game_state_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -1664,7 +1665,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x47a6e0	graphwar_computer_player_manager::GraphwarComputerPlayerManager::subscribe_to_events_event_handler::{closure#0}	0x20	0x20	src/graphwar_computer_player_manager.rs	callback	na:other	closure-in-fn	L6-manager	0	1	观测 表 0x959fa0，注册 0x47a720，closure-in-fn，WeakCaller 0x3d1850，实参 0x4785f0 handle_tick，见 fixtures/manager_callbacks.tsv
 0x47a700	graphwar_computer_player_manager::GraphwarComputerPlayerManager::subscribe_to_events_event_handler::{closure#2}	0x20	0x20	src/graphwar_computer_player_manager.rs	callback	na:other	closure-in-fn	L6-manager	0	1	观测 表 0x959ff0，注册 0x47a720，closure-in-fn，WeakCaller 0x3d1850，实参 0x47a520 handle_entity_removed_event，见 fixtures/manager_callbacks.tsv
 0x47a720	graphwar_computer_player_manager.rs::GraphwarComputerPlayerManager::new	0x210	0x1c2	src/graphwar_computer_player_manager.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x47a930		0x1b0	0x1a9	—	—	real-missing	region:game	L5-region	1	0	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x47a930	GraphwarGameState::__FieldVisitor::visit_str	0x1b0	0x1a9	src/graphwar_game_state_manager.rs	entry	na:other	derive:serde	L6-codec	1	0	观测 8 个变体，名称表 0x9586d0，未知名分支 0x47aac4，双架构 Mach-O 同角色。见 tools/enum_codec_oracle.py
 0x47aae0		0x10	0xe	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x47aaf0		0x10	0xe	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x47ab00		0x10	0xe	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
@@ -2582,38 +2583,38 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x5041b0	graphwar_event.rs::GraphwarEvent::deserialize	0x280	0x27c	src/graphwar_event.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x5041b0..0x50442c，Android 0x4691a4 GraphwarEvent::deserialize，计于 0x5041b0，执行见 tools/stream_buffer_oracle.py
 0x504430	graphwar_event.rs::GraphwarEvent::make_new_connection_request_event	0xd0	0xce	src/graphwar_event.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x504430..0x5044fe，Android 0x4693c0 GraphwarEvent::make_new_connection_request_event，计于 0x504430，执行见 tools/stream_buffer_oracle.py
 0x504500	graphwar_event.rs::GraphwarEvent::serialize	0x140	0x140	src/graphwar_event.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x504500..0x504640，Android 0x46947c GraphwarEvent::serialize，计于 0x504500，执行见 tools/stream_buffer_oracle.py
-0x504640		0x440	0x43b	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x504a80		0x18d	0x164a	—	—	na:other	prop:third	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x504c0d		0xeb	—	—	—	na:other	prop:third	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x504cf8		0x4d	—	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（RankRequestEventChangeCipherSpec）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
-0x504d45		0x60	—	—	—	na:other	prop:third	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x504da5		0x39	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x504dde		0x26a	—	—	—	na:other	prop:third	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x505048		0xe	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x505056		0x1bc	—	—	—	na:other	prop:third	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x505212		0x236	—	—	—	na:other	prop:third	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x505448		0x1f8	—	—	—	na:other	prop:third	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x505640		0xdc	—	—	—	na:other	prop:third	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x50571c		0x55	—	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（NewConnectionEventTurnCountInfoEventturn_countTu）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
-0x505771		0x85	—	—	—	na:other	prop:third	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x5057f6		0xd2	—	—	—	na:other	prop:third	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x5058c8		0x23	—	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（ConnectionRemovedEventreasonChatMessageRequestEv）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
-0x5058eb		0x84	—	—	—	na:other	prop:third	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x50596f		0x41	—	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（NewPlayerRequestEventSkinGraphicsInfoEventAddSol）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
-0x5059b0		0x4f	—	—	—	na:other	prop:third	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x5059ff		0x61	—	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（AxisModeInfoEventaxis_modeFunctionFireEventsoldi）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
-0x505a60		0x4f	—	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（GameNameRequestEventHatGraphicsInfoEventgraphics）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
-0x505aaf		0xb0	—	—	—	na:other	prop:third	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x505b5f		0x36	—	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（QueueDestroyObstacleEventRemoveSoldierRequestEve）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
-0x505b95		0xdb	—	—	—	na:other	prop:third	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x505c70		0x4f	—	—	—	na:other	prop:third	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x505cbf		0x36	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x505cf5		0x2b	—	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（PosInfoEventBotAddedEventGameInfoEventgame_infoT）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
-0x505d20		0x88	—	—	—	na:other	prop:third	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x505da8		0x92	—	—	—	na:other	prop:third	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x505e3a		0xc5	—	—	—	na:other	prop:third	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x505eff		0x36	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x505f35		0x19b	—	—	—	na:other	prop:third	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x504640	<GraphwarEvent as Serialize>::serialize	0x440	0x43b	src/graphwar_event.rs	entry	na:other	derive:serde	L6-codec	1	0	观测 74 个变体，名称表 0x961608，未知名分支 0x507733，双架构 Mach-O 同角色。见 tools/enum_codec_oracle.py
+0x504a80	<GraphwarEvent as Deserialize>::deserialize	0x18d	0x164a	src/graphwar_event.rs	entry	na:other	derive:serde	L6-codec	3	0	观测 74 个变体，名称表 0x961608，未知名分支 0x507733，双架构 Mach-O 同角色。见 tools/enum_codec_oracle.py
+0x504c0d	<GraphwarEvent as Deserialize>::deserialize+0x18d	0xeb	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 0 实跑，位于 0x504c0b 的 6 字节 jne 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x504cf8	<GraphwarEvent as Deserialize>::deserialize+0x278	0x4d	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 43 实跑，位于 0x504cf7 的 7 字节 lea 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x504d45	<GraphwarEvent as Deserialize>::deserialize+0x2c5	0x60	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 66 实跑，位于 0x504d41 的 5 字节 mov 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x504da5	<GraphwarEvent as Deserialize>::deserialize+0x325	0x39	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 71 实跑，位于 0x504da2 的 4 字节 cmp 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x504dde	<GraphwarEvent as Deserialize>::deserialize+0x35e	0x26a	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 37 实跑，位于 0x504ddc 的 6 字节 mov 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x505048	<GraphwarEvent as Deserialize>::deserialize+0x5c8	0xe	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 34 实跑，位于 0x505047 的 4 字节 movups 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x505056	<GraphwarEvent as Deserialize>::deserialize+0x5d6	0x1bc	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 16 实跑，位于 0x505054 的 7 字节 lea 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x505212	<GraphwarEvent as Deserialize>::deserialize+0x792	0x236	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 11 实跑，位于 0x505211 的 7 字节 lea 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x505448	<GraphwarEvent as Deserialize>::deserialize+0x9c8	0x1f8	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 9 实跑，位于 0x505446 的 5 字节 jmp 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x505640	<GraphwarEvent as Deserialize>::deserialize+0xbc0	0xdc	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 31 实跑，位于 0x50563f 的 5 字节 mov 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x50571c	<GraphwarEvent as Deserialize>::deserialize+0xc9c	0x55	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 61 实跑，位于 0x50571b 的 7 字节 lea 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x505771	<GraphwarEvent as Deserialize>::deserialize+0xcf1	0x85	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 5 实跑，位于 0x50576c 的 7 字节 lea 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x5057f6	<GraphwarEvent as Deserialize>::deserialize+0xd76	0xd2	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 65 实跑，位于 0x5057f3 的 5 字节 jmp 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x5058c8	<GraphwarEvent as Deserialize>::deserialize+0xe48	0x23	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 13 实跑，位于 0x5058c6 的 5 字节 mov 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x5058eb	<GraphwarEvent as Deserialize>::deserialize+0xe6b	0x84	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 6 实跑，位于 0x5058e9 的 5 字节 mov 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x50596f	<GraphwarEvent as Deserialize>::deserialize+0xeef	0x41	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 10 实跑，位于 0x50596e 的 3 字节 mov 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x5059b0	<GraphwarEvent as Deserialize>::deserialize+0xf30	0x4f	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 8 实跑，位于 0x5059ad 的 5 字节 mov 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x5059ff	<GraphwarEvent as Deserialize>::deserialize+0xf7f	0x61	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 30 实跑，位于 0x5059fe 的 4 字节 cmp 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x505a60	<GraphwarEvent as Deserialize>::deserialize+0xfe0	0x4f	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 45 实跑，位于 0x505a5e 的 7 字节 lea 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x505aaf	<GraphwarEvent as Deserialize>::deserialize+0x102f	0xb0	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 22 实跑，位于 0x505aac 的 6 字节 mov 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x505b5f	<GraphwarEvent as Deserialize>::deserialize+0x10df	0x36	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 57 实跑，位于 0x505b5d 的 5 字节 call 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x505b95	<GraphwarEvent as Deserialize>::deserialize+0x1115	0xdb	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 42 实跑，位于 0x505b94 的 6 字节 mov 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x505c70	<GraphwarEvent as Deserialize>::deserialize+0x11f0	0x4f	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 28 实跑，位于 0x505c6c 的 6 字节 mov 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x505cbf	<GraphwarEvent as Deserialize>::deserialize+0x123f	0x36	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 29 实跑，位于 0x505cbe 的 4 字节 cmp 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x505cf5	<GraphwarEvent as Deserialize>::deserialize+0x1275	0x2b	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 38 实跑，位于 0x505cf3 的 3 字节 mov 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x505d20	<GraphwarEvent as Deserialize>::deserialize+0x12a0	0x88	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 26 实跑，位于 0x505d1e 的 3 字节 mov 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x505da8	<GraphwarEvent as Deserialize>::deserialize+0x1328	0x92	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 72 实跑，位于 0x505da2 的 7 字节 lea 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x505e3a	<GraphwarEvent as Deserialize>::deserialize+0x13ba	0xc5	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 52 实跑，位于 0x505e38 的 5 字节 mov 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x505eff	<GraphwarEvent as Deserialize>::deserialize+0x147f	0x36	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 51 实跑，位于 0x505efe 的 5 字节 mov 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
+0x505f35	<GraphwarEvent as Deserialize>::deserialize+0x14b5	0x19b	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 68 实跑，位于 0x505f32 的 7 字节 lea 指令内部，共用 0x504a80 FDE。见 tools/enum_codec_oracle.py
 0x5060d0		0x1b0	0x1a4	—	—	na:other	derive:serde	L3-str	1	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（room_namecurrent_player_countaddresslockediterator retur）⇒ 源码层只需写 struct + derive
 0x506280		0x380	0x377	—	—	na:gdext-glue	loc-gdext	L1-location	2	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/builtin/collections/extend_buffer.rs, /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/builtin/collections/packed_array.rs
 0x506600		0x200	0x197	—	—	na:other	third-party	L1-location	7	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/chunked_transfer-1.5.0/src/encoder.rs
@@ -2629,21 +2630,21 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x506b85		0x1b	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x506ba0		0x60	0x15	—	—	na:other	derive:serde	L3-str	0	1	`#[derive(Serialize/Deserialize)]` 宏产物特征串（struct TurnModeInfoEventstruct EndOfTurnInfoEventstruct ）⇒ 源码层只需写 struct + derive
 0x506c00		0x60	0x15	—	—	na:other	derive:serde	L3-str	0	1	`#[derive(Serialize/Deserialize)]` 宏产物特征串（struct GameHeartbeatEventstruct GameStateInfoEventvarian）⇒ 源码层只需写 struct + derive
-0x506c60		0x89	0xce9	—	—	unknown	str-weak-game	L3-str	1	0	只命中**弱**游戏词（RemovePlayerRequSoldierInfoEvent）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
-0x506ce9		0xce	—	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（FaceGraphicsRequAddSoldierReques4）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
-0x506db7		0xbe	—	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（EntityEffectInfo）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
-0x506e75		0x86	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x506efb		0x2e	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x506f29		0x91	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x506fba		0x1e4	—	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（AddSoldierReques4）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
-0x50719e		0x102	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x5072a0		0x85	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x507325		0x135	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x50745a		0xc5	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x50751f		0xe6	—	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（TimeModeChangeReFaceGraphicsRequAddSoldierReques）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
-0x507605		0x7a	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x50767f		0x169	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x5077e8		0x188	—	—	—	na:other	derive:serde	L3-str	0	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（struct NewBotRequestEventstruct NewConnectionEventstruct）⇒ 源码层只需写 struct + derive
+0x506c60	GraphwarEvent::__FieldVisitor::visit_str	0x89	0xce9	src/graphwar_event.rs	entry	na:other	derive:serde	L6-codec	1	0	观测 74 个变体，名称表 0x961608，未知名分支 0x507733，双架构 Mach-O 同角色。见 tools/enum_codec_oracle.py
+0x506ce9	GraphwarEvent::__FieldVisitor::visit_str+0x89	0xce	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 32 实跑，位于 0x506ce4 的 6 字节 cmp 指令内部，共用 0x506c60 FDE。见 tools/enum_codec_oracle.py
+0x506db7	GraphwarEvent::__FieldVisitor::visit_str+0x157	0xbe	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 31 实跑，位于 0x506db2 的 6 字节 je 指令内部，共用 0x506c60 FDE。见 tools/enum_codec_oracle.py
+0x506e75	GraphwarEvent::__FieldVisitor::visit_str+0x215	0x86	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 23 实跑，位于 0x506e6e 的 10 字节 movabs 指令内部，共用 0x506c60 FDE。见 tools/enum_codec_oracle.py
+0x506efb	GraphwarEvent::__FieldVisitor::visit_str+0x29b	0x2e	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 54 实跑，位于 0x506efa 的 4 字节 pmovmskb 指令内部，共用 0x506c60 FDE。见 tools/enum_codec_oracle.py
+0x506f29	GraphwarEvent::__FieldVisitor::visit_str+0x2c9	0x91	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 70 实跑，位于 0x506f26 的 4 字节 pand 指令内部，共用 0x506c60 FDE。见 tools/enum_codec_oracle.py
+0x506fba	GraphwarEvent::__FieldVisitor::visit_str+0x35a	0x1e4	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 15 实跑，位于 0x506fb6 的 6 字节 je 指令内部，共用 0x506c60 FDE。见 tools/enum_codec_oracle.py
+0x50719e	GraphwarEvent::__FieldVisitor::visit_str+0x53e	0x102	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 3 实跑，位于 0x507199 的 6 字节 je 指令内部，共用 0x506c60 FDE。见 tools/enum_codec_oracle.py
+0x5072a0	GraphwarEvent::__FieldVisitor::visit_str+0x640	0x85	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 35 实跑，位于 0x50729f 的 7 字节 xor 指令内部，共用 0x506c60 FDE。见 tools/enum_codec_oracle.py
+0x507325	GraphwarEvent::__FieldVisitor::visit_str+0x6c5	0x135	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 5 实跑，位于 0x507321 的 10 字节 movabs 指令内部，共用 0x506c60 FDE。见 tools/enum_codec_oracle.py
+0x50745a	GraphwarEvent::__FieldVisitor::visit_str+0x7fa	0xc5	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 4 实跑，位于 0x507457 的 8 字节 pcmpeqb 指令内部，共用 0x506c60 FDE。见 tools/enum_codec_oracle.py
+0x50751f	GraphwarEvent::__FieldVisitor::visit_str+0x8bf	0xe6	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 18 实跑，位于 0x50751c 的 4 字节 pand 指令内部，共用 0x506c60 FDE。见 tools/enum_codec_oracle.py
+0x507605	GraphwarEvent::__FieldVisitor::visit_str+0x9a5	0x7a	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 28 实跑，位于 0x507602 的 10 字节 movabs 指令内部，共用 0x506c60 FDE。见 tools/enum_codec_oracle.py
+0x50767f	GraphwarEvent::__FieldVisitor::visit_str+0xa1f	0x169	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 36 实跑，位于 0x50767e 的 10 字节 movabs 指令内部，共用 0x506c60 FDE。见 tools/enum_codec_oracle.py
+0x5077e8	GraphwarEvent::__FieldVisitor::visit_str+0xb88	0x188	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	0	0	观测 tag 15 实跑，位于 0x5077e7 的 2 字节 mov 指令内部，共用 0x506c60 FDE。见 tools/enum_codec_oracle.py
 0x507970		0x9	0x15	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x507979		0xbc	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x507a35		0x7b	—	—	—	na:other	derive:serde	L3-str	0	0	`#[derive(Serialize/Deserialize)]` 宏产物特征串（struct GameNameRequestEventstruct HatGraphicsInfoEventst）⇒ 源码层只需写 struct + derive
@@ -2734,81 +2735,81 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x50bc70		0x50	0x45	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x50bcc0		0x140	0x13f	—	—	na:std-mono	std:	L1-location	9	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x50be00		0xa0	0xa0	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50bea0		0x1f0	0x1e6	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50c090		0x1d0	0x1ce	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50c260		0x1f0	0x1e6	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50c450		0x1e0	0x1d3	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50c630		0x1f0	0x1e9	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50c820		0x210	0x20c	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50ca30		0x1d0	0x1ce	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x50cc00		0x1f0	0x1e6	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50cdf0		0x1d0	0x1ce	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50cfc0		0x1f0	0x1e9	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50d1b0		0x1f0	0x1e6	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50d3a0		0x1f0	0x1e9	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50d590		0x1d0	0x1ce	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50d760		0x1e0	0x1d3	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50d940		0x1f0	0x1e6	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50db30		0x1d0	0x1ce	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50dd00		0x170	0x170	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（FunctionsCalculatedClearObstaclesAddObstacleDest）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
-0x50de70		0x1d0	0x1ce	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50e040		0x1f0	0x1e9	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50e230		0x1f0	0x1e9	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（entity_idGameHeartbeatEventGameStateInfoEventgam）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
-0x50e420		0x1d0	0x1ce	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（LockRequestChatMessageRequestChatMessageBanConne）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
-0x50e5f0		0x1d0	0x1ce	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50e7c0		0x170	0x170	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（ClearObstaclesAddObstacleDestroyObstacleQueueDes）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
-0x50e930		0x1f0	0x1e9	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50eb20		0x1e0	0x1d3	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50ed00		0x1f0	0x1e9	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50eef0		0x170	0x170	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（TimeModeChangeRequestGameNameRequestTargetInfoRe）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
-0x50f060		0x170	0x170	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（AxisModeChangeRequestFunctionModeChangeRequestTu）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
-0x50f1d0		0x1f0	0x1e6	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50f3c0		0x210	0x20c	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50f5d0		0x1d0	0x1ce	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50f7a0		0x1f0	0x1e9	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50f990		0x200	0x1f6	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50fb90		0x1d0	0x1ce	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50fd60		0x1d0	0x1ce	—	—	real-missing	prop:game	L4-prop	0	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x50ff30		0x1d0	0x1ce	—	—	unknown	str-weak-game	L3-str	0	0	只命中**弱**游戏词（game_infoTickRequestTickReplySubscribeNewConnect）；`.rodata` 串连续排布会把相邻串一起读出，弱词在三方 crate 的字段名 blob 里也会命中 ⇒ 不单独定案
-0x510100		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5102d0		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5104c0		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x510690		0x210	0x20c	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5108a0		0x1f0	0x1e9	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x510a90		0x170	0x170	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x510c00		0x170	0x170	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x510d70		0x210	0x20c	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x510f80		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x511150		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x511320		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x511510		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5116e0		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5118b0		0x170	0x170	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x511a20		0x1f0	0x1e9	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x511c10		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x511de0		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x511fb0		0x170	0x170	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x512120		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x512310		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5124e0		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5126d0		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5128c0		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x512a90		0x1f0	0x1e9	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x512c80		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x512e50		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x513020		0x1f0	0x1e9	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x513210		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x513400		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5135d0		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5137c0		0x170	0x170	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x513930		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x513b00		0x1d0	0x1ce	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x513cd0		0x1f0	0x1e9	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x513ec0		0x112	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x513fd2		0xde	—	—	—	real-missing	region:game	L5-region	1	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5140b0		0x1f0	0x1e6	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x5142a0		0x1f0	0x1e9	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x514490		0x170	0x170	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x50bea0	serialize_newtype_variant<FaceGraphicsRequestEvent>	0x1f0	0x1e6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 52，原版解码 call 0x505e46，编码 jmp 0x504a41。见 tools/enum_codec_oracle.py
+0x50c090	serialize_newtype_variant<ConnectedToServerEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 7，原版解码 call 0x5055e6，编码 jmp 0x50488e。见 tools/enum_codec_oracle.py
+0x50c260	serialize_newtype_variant<NameRequestEvent>	0x1f0	0x1e6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 59，原版解码 call 0x505beb，编码 jmp 0x5049c1。见 tools/enum_codec_oracle.py
+0x50c450	serialize_newtype_variant<PosInfoEvent>	0x1e0	0x1d3	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 26，原版解码 call 0x505d2f，编码 jmp 0x504a05。见 tools/enum_codec_oracle.py
+0x50c630	serialize_newtype_variant<LifeQueuedDeathEvent>	0x1f0	0x1e9	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 28，原版解码 call 0x505c75，编码 jmp 0x5049df。见 tools/enum_codec_oracle.py
+0x50c820	serialize_newtype_variant<AddObstacleEvent>	0x210	0x20c	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 40，原版解码 call 0x505309，编码 jmp 0x5047f0。见 tools/enum_codec_oracle.py
+0x50ca30	serialize_newtype_variant<LockInfoEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 69，原版解码 call 0x504fa2，编码 jmp 0x50472d。见 tools/enum_codec_oracle.py
+0x50cc00	serialize_newtype_variant<ConnectionRemovedEvent>	0x1f0	0x1e6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 6，原版解码 call 0x5058f7，编码 jmp 0x504922。见 tools/enum_codec_oracle.py
+0x50cdf0	serialize_newtype_variant<FunctionFireRequestEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 32，原版解码 call 0x505a38，编码 jmp 0x504966。见 tools/enum_codec_oracle.py
+0x50cfc0	serialize_newtype_variant<PlayerInfoEvent>	0x1f0	0x1e9	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 13，原版解码 call 0x5058b7，编码 jmp 0x504913。见 tools/enum_codec_oracle.py
+0x50d1b0	serialize_newtype_variant<RankRequestEvent>	0x1f0	0x1e6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 66，原版解码 call 0x504d4f，编码 jmp 0x5046b5。见 tools/enum_codec_oracle.py
+0x50d3a0	serialize_newtype_variant<VersionInfoEvent>	0x1f0	0x1e9	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 65，原版解码 call 0x5057c2，编码 jmp 0x5048f1。见 tools/enum_codec_oracle.py
+0x50d590	serialize_newtype_variant<RemoveTeamEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 25，原版解码 call 0x50546a，编码 jmp 0x50483b。见 tools/enum_codec_oracle.py
+0x50d760	serialize_newtype_variant<QueueDestroyObstacleEvent>	0x1e0	0x1d3	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 42，原版解码 call 0x505b9d，编码 jmp 0x5049b2。见 tools/enum_codec_oracle.py
+0x50d940	serialize_newtype_variant<NameInfoEvent>	0x1f0	0x1e6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 60，原版解码 call 0x505357，编码 jmp 0x5047ff。见 tools/enum_codec_oracle.py
+0x50db30	serialize_newtype_variant<NewPlayerRequestEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 8，原版解码 call 0x5059bb，编码 jmp 0x504948。见 tools/enum_codec_oracle.py
+0x50dd00	serialize_newtype_variant<FunctionsCalculatedEvent>	0x170	0x170	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 38，原版解码 call 0x505cf9，编码 jmp 0x5049f6。见 tools/enum_codec_oracle.py
+0x50de70	serialize_newtype_variant<TurnCountInfoEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 58，原版解码 call 0x5051f2，编码 jmp 0x5047b4。见 tools/enum_codec_oracle.py
+0x50e040	serialize_newtype_variant<TurnInfoEvent>	0x1f0	0x1e9	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 43，原版解码 call 0x504d0f，编码 jmp 0x5046a6。见 tools/enum_codec_oracle.py
+0x50e230	serialize_newtype_variant<TeamInfoEvent>	0x1f0	0x1e9	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 24，原版解码 call 0x5054a8，编码 jmp 0x50484a。见 tools/enum_codec_oracle.py
+0x50e420	serialize_newtype_variant<LockRequestEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 68，原版解码 call 0x505f51，编码 jmp 0x504a76。见 tools/enum_codec_oracle.py
+0x50e5f0	serialize_newtype_variant<RemoveSoldierRequestEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 17，原版解码 call 0x505680，编码 jmp 0x5048ad。见 tools/enum_codec_oracle.py
+0x50e7c0	serialize_newtype_variant<ClearObstaclesEvent>	0x170	0x170	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 39，原版解码 call 0x505af9，编码 jmp 0x50498c。见 tools/enum_codec_oracle.py
+0x50e930	serialize_newtype_variant<NewBotRequestEvent>	0x1f0	0x1e9	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 9，原版解码 call 0x50542a，编码 jmp 0x50482c。见 tools/enum_codec_oracle.py
+0x50eb20	serialize_newtype_variant<FunctionPointsEvent>	0x1e0	0x1d3	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 37，原版解码 call 0x504de5，编码 jmp 0x5046d3。见 tools/enum_codec_oracle.py
+0x50ed00	serialize_newtype_variant<FunctionActiveEvent>	0x1f0	0x1e9	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 36，原版解码 call 0x504f62，编码 jmp 0x50471e。见 tools/enum_codec_oracle.py
+0x50eef0	serialize_newtype_variant<TimeModeChangeRequestEvent>	0x170	0x170	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 21，原版解码 call 0x505881，编码 jmp 0x504904。见 tools/enum_codec_oracle.py
+0x50f060	serialize_newtype_variant<AxisModeChangeRequestEvent>	0x170	0x170	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 18，原版解码 call 0x50593b，编码 jmp 0x50492a。见 tools/enum_codec_oracle.py
+0x50f1d0	serialize_newtype_variant<SkinGraphicsRequestEvent>	0x1f0	0x1e6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 50，原版解码 call 0x504cc3，编码 jmp 0x504697。见 tools/enum_codec_oracle.py
+0x50f3c0	serialize_newtype_variant<FunctionInfoEvent>	0x210	0x20c	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 35，原版解码 call 0x504f04，编码 jmp 0x50470f。见 tools/enum_codec_oracle.py
+0x50f5d0	serialize_newtype_variant<TurnLimitInfoEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 57，原版解码 call 0x505b5d，编码 jmp 0x5049a3。见 tools/enum_codec_oracle.py
+0x50f7a0	serialize_newtype_variant<EntityEffectInfoEvent>	0x1f0	0x1e9	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 56，原版解码 call 0x504ebe，编码 jmp 0x504700。见 tools/enum_codec_oracle.py
+0x50f990	serialize_newtype_variant<EffectInfoEvent>	0x200	0x1f6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 44，原版解码 call 0x5050fb，编码 jmp 0x504778。见 tools/enum_codec_oracle.py
+0x50fb90	serialize_newtype_variant<GameNameInfoEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 29，原版解码 call 0x505cb5，编码 jmp 0x5049ee。见 tools/enum_codec_oracle.py
+0x50fd60	serialize_newtype_variant<TargetInfoEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 23，原版解码 call 0x505c37，编码 jmp 0x5049d0。见 tools/enum_codec_oracle.py
+0x50ff30	serialize_newtype_variant<GameInfoEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 62，原版解码 call 0x505817，编码 jmp 0x5048fc。见 tools/enum_codec_oracle.py
+0x510100	serialize_newtype_variant<TurnModeInfoEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 47，原版解码 call 0x504e7f，编码 jmp 0x5046f1。见 tools/enum_codec_oracle.py
+0x5102d0	serialize_newtype_variant<RankInfoEvent>	0x1f0	0x1e6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 67，原版解码 call 0x5050b1，编码 jmp 0x504769。见 tools/enum_codec_oracle.py
+0x5104c0	serialize_newtype_variant<AddSoldierRequestEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 16，原版解码 call 0x505073，编码 jmp 0x50475a。见 tools/enum_codec_oracle.py
+0x510690	serialize_newtype_variant<BotAddedEvent>	0x210	0x20c	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 10，原版解码 call 0x505971，编码 jmp 0x504939。见 tools/enum_codec_oracle.py
+0x5108a0	serialize_newtype_variant<SoldierInfoEvent>	0x1f0	0x1e9	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 15，原版解码 call 0x50552c，编码 jmp 0x504868。见 tools/enum_codec_oracle.py
+0x510a90	serialize_newtype_variant<GameHeartbeatEvent>	0x170	0x170	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 63，原版解码 call 0x505564，编码 jmp 0x504870。见 tools/enum_codec_oracle.py
+0x510c00	serialize_newtype_variant<FunctionModeChangeRequestEvent>	0x170	0x170	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 19，原版解码 call 0x505b27，编码 jmp 0x504994。见 tools/enum_codec_oracle.py
+0x510d70	serialize_newtype_variant<DestroyObstacleEvent>	0x210	0x20c	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 41，原版解码 call 0x5056be，编码 jmp 0x5048bc。见 tools/enum_codec_oracle.py
+0x510f80	serialize_newtype_variant<AxisModeInfoEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 45，原版解码 call 0x505a76，编码 jmp 0x504975。见 tools/enum_codec_oracle.py
+0x511150	serialize_newtype_variant<TickEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 0，原版解码 call 0x504c02，编码 jmp 0x504679。见 tools/enum_codec_oracle.py
+0x511320	serialize_newtype_variant<ChatMessageEvent>	0x1f0	0x1e6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 71，原版解码 call 0x504d99，编码 jmp 0x5046c4。见 tools/enum_codec_oracle.py
+0x511510	serialize_newtype_variant<FunctionFireEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 33，原版解码 call 0x505175，编码 jmp 0x504796。见 tools/enum_codec_oracle.py
+0x5116e0	serialize_newtype_variant<TimeModeInfoEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 48，原版解码 call 0x5051b3，编码 jmp 0x5047a5。见 tools/enum_codec_oracle.py
+0x5118b0	serialize_newtype_variant<TurnModeChangeRequestEvent>	0x170	0x170	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 20，原版解码 call 0x505704，编码 jmp 0x5048c4。见 tools/enum_codec_oracle.py
+0x511a20	serialize_newtype_variant<LifeInfoEvent>	0x1f0	0x1e9	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 27，原版解码 call 0x504fe1，编码 jmp 0x50473c。见 tools/enum_codec_oracle.py
+0x511c10	serialize_newtype_variant<EntityRemovedEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 14，原版解码 call 0x505137，编码 jmp 0x504787。见 tools/enum_codec_oracle.py
+0x511de0	serialize_newtype_variant<GameRemovedEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 64，原版解码 call 0x5053a3，编码 jmp 0x50480e。见 tools/enum_codec_oracle.py
+0x511fb0	serialize_newtype_variant<TickRequestEvent>	0x170	0x170	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 1，原版解码 call 0x50561c，编码 jmp 0x504896。见 tools/enum_codec_oracle.py
+0x512120	serialize_newtype_variant<HatGraphicsRequestEvent>	0x1f0	0x1e6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 54，原版解码 call 0x505d6e，编码 jmp 0x504a14。见 tools/enum_codec_oracle.py
+0x512310	serialize_newtype_variant<NewConnectionEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 5，原版解码 call 0x505784，编码 jmp 0x5048e2。见 tools/enum_codec_oracle.py
+0x5124e0	serialize_newtype_variant<ChatMessageRequestEvent>	0x1f0	0x1e6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 70，原版解码 call 0x504c77，编码 jmp 0x504688。见 tools/enum_codec_oracle.py
+0x5126d0	serialize_newtype_variant<HatGraphicsInfoEvent>	0x1f0	0x1e6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 55，原版解码 call 0x505dfa，编码 jmp 0x504a32。见 tools/enum_codec_oracle.py
+0x5128c0	serialize_newtype_variant<ChangeTeamRequestEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 11，原版解码 call 0x505230，编码 jmp 0x5047c3。见 tools/enum_codec_oracle.py
+0x512a90	serialize_newtype_variant<EndOfTurnInfoEvent>	0x1f0	0x1e9	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 49，原版解码 call 0x50526e，编码 jmp 0x5047d2。见 tools/enum_codec_oracle.py
+0x512c80	serialize_newtype_variant<FunctionModeInfoEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 46，原版解码 call 0x505e8f，编码 jmp 0x504a50。见 tools/enum_codec_oracle.py
+0x512e50	serialize_newtype_variant<GameStateInfoEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 30，原版解码 call 0x5059f9，编码 jmp 0x504957。见 tools/enum_codec_oracle.py
+0x513020	serialize_newtype_variant<ColorInfoEvent>	0x1f0	0x1e9	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 61，原版解码 call 0x50573a，编码 jmp 0x5048d3。见 tools/enum_codec_oracle.py
+0x513210	serialize_newtype_variant<FaceGraphicsInfoEvent>	0x1f0	0x1e6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 53，原版解码 call 0x504e33，编码 jmp 0x5046e2。见 tools/enum_codec_oracle.py
+0x513400	serialize_newtype_variant<TickReplyEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 2，原版解码 call 0x5054ee，编码 jmp 0x504859。见 tools/enum_codec_oracle.py
+0x5135d0	serialize_newtype_variant<SubscribeEvent>	0x1f0	0x1e6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 3，原版解码 call 0x50559a，编码 jmp 0x50487f。见 tools/enum_codec_oracle.py
+0x5137c0	serialize_newtype_variant<ClearBansRequestEvent>	0x170	0x170	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 73，原版解码 call 0x505ec3，编码 jmp 0x504a58。见 tools/enum_codec_oracle.py
+0x513930	serialize_newtype_variant<GameNameRequestEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 22，原版解码 call 0x505ab5，编码 jmp 0x504984。见 tools/enum_codec_oracle.py
+0x513b00	serialize_newtype_variant<RemovePlayerRequestEvent>	0x1d0	0x1ce	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 12，原版解码 call 0x5053ec，编码 jmp 0x50481d。见 tools/enum_codec_oracle.py
+0x513cd0	serialize_newtype_variant<BanConnectionRequestEvent>	0x1f0	0x1e9	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 72，原版解码 call 0x505dba，编码 jmp 0x504a23。见 tools/enum_codec_oracle.py
+0x513ec0	serialize_newtype_variant<FunctionUpdateRequestEvent>	0x112	0x1e6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 34，原版解码 call 0x505027，编码 jmp 0x50474b。见 tools/enum_codec_oracle.py
+0x513fd2	serialize_newtype_variant<FunctionUpdateRequestEvent>+0x112	0xde	—	src/graphwar_event.rs	fragment	na:other	dup:ghidra-split	L6-codec	1	0	观测 tag 34 实跑，从 0x513fcf 顺序进入 Vec 长度回写及收尾，共用 0x513ec0 FDE。见 tools/enum_codec_oracle.py
+0x5140b0	serialize_newtype_variant<SkinGraphicsInfoEvent>	0x1f0	0x1e6	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 51，原版解码 call 0x505f0c，编码 jmp 0x504a67。见 tools/enum_codec_oracle.py
+0x5142a0	serialize_newtype_variant<NewConnectionRequestEvent>	0x1f0	0x1e9	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 4，原版解码 call 0x5052b4，编码 jmp 0x5047e1。见 tools/enum_codec_oracle.py
+0x514490	serialize_newtype_variant<GameStartRequestEvent>	0x170	0x170	src/graphwar_event.rs	entry	na:other	spec:serde-json	L6-codec	0	0	观测 tag 31，原版解码 call 0x50564a，编码 jmp 0x50489e。见 tools/enum_codec_oracle.py
 0x514600		0x190	0x185	—	—	real-missing	region:game	L5-region	2	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x514790		0x20	0x14	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x5147b0	graphwar_backend.rs::GraphwarBackend::setup_level	0x40	0x40	src/graphwar_backend.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x5147b0..0x5147f0，Android 0x406b4c GraphwarBackend::setup_level，计于 0x5147b0，执行见 tools/server_lifetime_oracle.py
@@ -2848,10 +2849,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x5185a0	graphwar_mode_manager.rs::GraphwarModeManager::send_all_info_events	0x100	0xfd	src/graphwar_mode_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x5186a0	graphwar_mode_manager::GraphwarModeManager::subscribe_to_events_event_handler::{closure#0}	0x20	0x1d	src/graphwar_mode_manager.rs	callback	na:other	closure-in-fn	L6-manager	0	1	观测 表 0x9626c8，注册 0x5186c0，closure-in-fn，WeakCaller 0x3d2990，实参 0x5185a0 send_all_info_events，见 fixtures/manager_callbacks.tsv
 0x5186c0	graphwar_mode_manager.rs::GraphwarModeManager::new	0x130	0x12e	src/graphwar_mode_manager.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x5186c0..0x5187ee，Android 0x498090 GraphwarModeManager::new，计于 0x5186c0，执行见 tools/manager_constructor_oracle.py
-0x5187f0		0x220	0x217	—	—	real-missing	region:game	L5-region	3	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x5187f0	<FunctionMode as Deserialize>::deserialize	0x220	0x217	src/graphwar_mode_manager.rs	entry	na:other	derive:serde	L6-codec	3	0	观测 2 个变体，名称表 0x9626f0，未知名分支 0x37f3f4，双架构 Mach-O 同角色。见 tools/enum_codec_oracle.py
 0x518a10		0x90	0x83	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x518aa0		0x230	0x22f	—	—	real-missing	region:game	L5-region	3	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x518cd0		0x240	0x23e	—	—	real-missing	region:game	L5-region	4	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x518aa0	<AxisMode as Deserialize>::deserialize	0x230	0x22f	src/graphwar_mode_manager.rs	entry	na:other	derive:serde	L6-codec	3	0	观测 4 个变体，名称表 0x962710，未知名分支 0x51fcd1，双架构 Mach-O 同角色。见 tools/enum_codec_oracle.py
+0x518cd0	<TimeMode as Deserialize>::deserialize	0x240	0x23e	src/graphwar_mode_manager.rs	entry	na:other	derive:serde	L6-codec	4	0	观测 6 个变体，名称表 0x962750，未知名分支 0x51fd9c，双架构 Mach-O 同角色。见 tools/enum_codec_oracle.py
 0x518f10	graphwar_name_manager.rs::GraphwarNameManager::send_all_info_events	0x120	0x11d	src/graphwar_name_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x519030	graphwar_name_manager.rs::GraphwarNameManager::handle_entity_removed_event	0x90	0x8d	src/graphwar_name_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x5190c0	graphwar_name_manager::GraphwarNameManager::subscribe_to_events_event_handler::{closure#0}	0x20	0x1d	src/graphwar_name_manager.rs	callback	na:other	closure-in-fn	L6-manager	0	1	观测 表 0x9627e0，注册 0x519100，closure-in-fn，WeakCaller 0x3d2d10，实参 0x518f10 send_all_info_events，见 fixtures/manager_callbacks.tsv
@@ -2864,7 +2865,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x519690	graphwar_tick_handler.rs::GraphwarTickHandler::new	0x190	0x181	src/graphwar_tick_handler.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x519690..0x519811，Android 0x40b528 GraphwarTickHandler::new，计于 0x519690，执行见 tools/manager_constructor_oracle.py
 0x519820	graphwar_tick_handler::GraphwarTickHandler::new::{closure#1}	0x20	0x20	src/graphwar_tick_handler.rs	callback	na:other	closure-in-fn	L6-manager	0	1	观测 表 0x962890，注册 0x519690，closure-in-fn，WeakCaller 0x3d13b0，实参 0x519630 handle_connected_to_server_event，见 fixtures/manager_callbacks.tsv
 0x519840	graphwar_tick_handler::GraphwarTickHandler::tick	0x110	0x10b	src/graphwar_tick_handler.rs	hard	implemented	F1	L1-location	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x519950		0x230	0x22f	—	—	real-missing	region:game	L5-region	3	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x519950	<EffectType as Deserialize>::deserialize	0x230	0x22f	src/graphwar_effect_manager.rs	entry	na:other	derive:serde	L6-codec	3	0	观测 4 个变体，名称表 0x962900，未知名分支 0x51feb7，双架构 Mach-O 同角色。见 tools/enum_codec_oracle.py
 0x519b80	graphwar_effect_manager::GraphwarEffectManager::subscribe_to_events_event_handler::{closure#0}	0x20	0x1d	src/graphwar_effect_manager.rs	callback	na:other	closure-in-fn	L6-manager	0	1	观测 表 0x962988，注册 0x519ba0，closure-in-fn，WeakCaller 0x3d2fb0，实参 0x519d80 tick，见 fixtures/manager_callbacks.tsv
 0x519ba0	graphwar_effect_manager.rs::GraphwarEffectManager::new	0x1e0	0x1de	src/graphwar_effect_manager.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x519ba0..0x519d7e，Android 0x40bc0c GraphwarEffectManager::new，计于 0x519ba0，执行见 tools/manager_constructor_oracle.py
 0x519d80	graphwar_effect_manager.rs::GraphwarEffectManager::tick	0x1c0	0x1ba	src/graphwar_effect_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -2878,9 +2879,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x51b440	graphwar_function_evolutionator.rs::GraphwarFunctionEvolutionator::calculate_functions	0x1c40	0x1c37	src/graphwar_function_evolutionator.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x51d080	graphwar_function_evolutionator.rs::GraphwarFunctionEvolutionator::calculate_functions_old	0x1b10	0x1b06	src/graphwar_function_evolutionator.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x51eb90	graphwar_function_evolutionator.rs::GraphwarFunctionEvolutionator::new	0x10a0	0x1079	src/graphwar_function_evolutionator.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
-0x51fc30		0xc0	0xbf	—	—	real-missing	region:game	L5-region	1	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x51fcf0		0xf0	0xe5	—	—	real-missing	region:game	L5-region	1	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x51fde0		0xf0	0xec	—	—	real-missing	region:game	L5-region	1	0	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x51fc30	AxisMode::__FieldVisitor::visit_str	0xc0	0xbf	src/graphwar_mode_manager.rs	entry	na:other	derive:serde	L6-codec	1	0	观测 4 个变体，名称表 0x962710，未知名分支 0x51fcd1，双架构 Mach-O 同角色。见 tools/enum_codec_oracle.py
+0x51fcf0	TimeMode::__FieldVisitor::visit_str	0xf0	0xe5	src/graphwar_mode_manager.rs	entry	na:other	derive:serde	L6-codec	1	0	观测 6 个变体，名称表 0x962750，未知名分支 0x51fd9c，双架构 Mach-O 同角色。见 tools/enum_codec_oracle.py
+0x51fde0	EffectType::__FieldVisitor::visit_str	0xf0	0xec	src/graphwar_effect_manager.rs	entry	na:other	derive:serde	L6-codec	1	0	观测 4 个变体，名称表 0x962900，未知名分支 0x51feb7，双架构 Mach-O 同角色。见 tools/enum_codec_oracle.py
 0x51fed0		0x140	0x49	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x510000 内硬证据 40 条里 37 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x520010		0x10	0x10	—	—	unknown	no-evidence	L-none	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x520020	graphwar_local_player_manager::GraphwarLocalPlayerManager::subscribe_to_events_event_handler::{closure#2}::call_once::{shim:vtable#0}	0xe0	0x6c	src/graphwar_local_player_manager.rs	callback	na:other	vtable-shim	L6-manager	0	1	观测 表 0x962bf8，注册 0x517690，vtable-shim，WeakCaller 0x3d1490，实参 0x51a610 handle_entity_removed_event，见 fixtures/manager_callbacks.tsv

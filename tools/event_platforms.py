@@ -8,6 +8,7 @@ No Rust sources, sockets, installations, or actual player logs are used.
 import argparse
 import json
 
+from enum_codec_sites import OUT as CODECS
 from event_layout_oracle import AndroidLayout, ENUM, Layout, LinuxLayout, OUT, SI, encode, samples
 from macos_symbols import images
 from remote_platforms import EVENT, Platform
@@ -71,7 +72,35 @@ def check(driver, name, rows):
             _, encoded = driver.run(tags[variant], encode({variant: dict(sorted(body.items()))}))
             assert encoded == (None if value == invalid else encode({variant: body})), (name, variant, value)
     assert driver.stats == {'ok': 644, 'error': 848}
-    print(name, '74 events, 124 leaf offsets, 1380 variations, 3 bad frames, 28 enum controls + 7 rejections')
+    # Run the new forms through each public decoder too, including Android and PE.
+    # Success of a raw Visitor alone does not prove an enclosing frame accepts it.
+    by_variants = {tuple(ENUM[field].split()): (variant, field)
+                   for variant, (field, _) in fields.items()}
+    counts = {'enum': 0, 'payload': 0}
+    for line in CODECS.read_text().splitlines():
+        item = json.loads(line)
+        if item['kind'] == 'payload':
+            tag = item['tag']
+            assert item['name'] == cases[tag][1]
+            for text, expected in item['checks']:
+                assert expected is None or expected is True
+                _, got = driver.run(tag, text)
+                assert got == (rows[tag]['event'] if expected else None), (name, text)
+                counts['payload'] += 1
+        elif item['kind'] == 'enum' and item['name'] != 'GraphwarEvent':
+            variant, field = by_variants[tuple(item['variants'])]
+            body = {'entity_id': 42} if variant in ('TeamInfo', 'EntityEffectInfo') else {}
+            for text, ordinal in item['checks']:
+                body[field] = None
+                frame = encode({variant: body}).replace('null', text)
+                _, got = driver.run(tags[variant], frame)
+                body[field] = None if ordinal is None else item['variants'][ordinal]
+                assert got == (None if ordinal is None else encode({variant: body})), (name, frame)
+                counts['enum'] += 1
+    assert counts == {'enum': 182, 'payload': 508}
+    assert driver.stats == {'ok': 876, 'error': 1306}
+    print(name, '74 events, 124 leaf offsets, 1380 variations, 3 bad frames, '
+          '28 enum controls + 7 rejections, 182 embedded enum forms, 508 event forms')
 
 
 def main():

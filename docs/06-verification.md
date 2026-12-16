@@ -4125,3 +4125,26 @@ python3 tools/test_batch4_accounting.py
 python3 tools/classdb_scene.py --check --exact --client .gw2-build/client
 python3 tools/live_replay_check.py
 ```
+
+## 142. 协议枚举与事件载荷分派
+
+〔观测〕[原版执行记录](../fixtures/enum_codecs.jsonl)把[§111](#111-各端事件解码与空值)的外层方法与内部 serde 入口分开。Linux 的 `GraphwarEvent` 解码分派在 `0x504a80`，读取变体名经过 `0x37f560 → 0x506c60`。编码时 `0x504554` 调用 `0x504640`，后者用跳转进入各载荷写入器。只查 `call` 会漏掉这 74 条路径。
+
+〔观测〕[探针](../tools/enum_codec_oracle.py)对照 2.0.60 的 Linux 和 macOS 两种架构。八张名称表共有 102 个名字。三份原版分别执行字段名解码器，五张表另有独立的字符串访问器。74 个标准事件各自只进入一个载荷读取器和一个写入器。Linux 写入目标与[原字段统计](../fixtures/protocol_field_recount.tsv)末列逐项一致，macOS 符号保留了 `deserialize_struct` 和 `serialize_newtype_variant` 的具体类型。
+
+〔逐位〕74 份标准输入的成功首字和重新编码的 JSON 在三份原版上一致。`GameInfo` 的首字是字符串容量。失败首字按平台分别核对，Linux 为 `0x800000000000004a`，macOS 为 `0xffffffffffffffff`。新探针在 macOS 直接调派生方法，完整事件的接收和输出另走各平台公开方法核对。
+
+| 新增输入 | 接收 | 拒绝 | 核对项 |
+|---|---:|---:|---|
+| 七个值枚举嵌入事件 | 84 | 98 | 原名、首字符转义、单键对象、大小写及错误值 |
+| 74 个事件的外形变化 | 148 | 360 | 转义事件名、嵌套未知字段、重复事件键、裸名、大小写、长数组及非空载荷的短数组 |
+
+〔逐位〕上述 690 份输入经 2.0.60 五份原版及 macOS 2.0.53、54、57 共六份历史镜像的事件解码器，每份得到相同的接收判定和成功输出字节。原有 1,380 条字段变化另计。〔未知〕未测的任意 JSON、网络分帧和历史版本的内部方法边界不在这项结论中。
+
+〔观测〕相对 `1d0031d`，Linux 全局表改判 215 行，含 22 个派生入口、148 个 serde_json 特化及 45 个 FDE 内切段。44 个切点落在实跑指令内部，例如 `Tick` 的 `0x504c0d` 位于 `0x504c0b` 开始的六字节 `jne` 中。`0x513fd2` 刚好在指令边界，`FunctionUpdateRequest` 从 `0x513fcf` 顺序进入此处，写回长度并返回。静态核查见[起点判据](../tools/enum_codec_sites.py)。原有 324 条待查线索中排除 75 条，其中区域推断 47 条、邻居传播 28 条。保留 13,263 个起点和 546 个实现入口。
+
+```bash
+.reference/venv/bin/python tools/enum_codec_oracle.py --check
+.reference/venv/bin/python tools/event_platforms.py --check --history
+cargo test --offline --test enum_codec_truth
+```

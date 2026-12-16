@@ -143,7 +143,7 @@
 
 ## 4. 七个线上字符串枚举的完整值域
 
-通过扫描全 `.text` 中 `serde::de::Error::unknown_variant` 的 `VARIANTS` 表指针与长度立即数，确认全库仅存在 8 张 serde 枚举表（`GraphwarEvent` + 下表 7 个值枚举），并已与 arm64 `Serialize`/`visit_str` 逐项交叉核对（`tools/wire_enums.py --verify`）〔逐位〕：
+〔观测〕Linux 原版的 `unknown_variant` 入口 `0x3e7310` 有八处直接调用。各处引用一张名称表，分别对应 `GraphwarEvent` 与下表七个值枚举。扫描范围限于这种调用形式。〔逐位〕名称和序号已与 arm64 交叉核对，复跑 `tools/wire_enums.py --verify`。
 
 | 枚举 | 线上字段 | 变体数 | 判别值 → 线上名称（声明顺序） |
 |---|---|---:|---|
@@ -156,6 +156,8 @@
 | `EffectType` | `effect_type` | 4 | `0 ExplosionEffect` · `1 DeathEffect` · `2 SparkEffect` · `3 AshEffect` |
 
 注：`EndingGame` 是 `GraphwarGameState` 的一个取值（通过 `GameStateInfo` 发送），不是独立事件名。
+
+〔观测〕例如 `team` 的值写成 `"Team1"`、`"\u0054eam1"` 或 `{"Team1":null}` 都能读入，重新编码均为 `"Team1"`。小写 `"team1"` 和 `{"Team1":0}` 均被拒绝。事件名也区分大小写。`{"Tick":[5]}` 这种按位置传参的形式要满足字段个数。原版检查所用的 `Tick` 数值及其他事件的样本见[验证 §142](06-verification.md#142-协议枚举与事件载荷分派)。
 
 ---
 

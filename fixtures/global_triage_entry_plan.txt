@@ -45,3 +45,5 @@
 30. 帧层与手写事件方法须交叉核对直接调用和重定位槽。stream_buffer_oracle.py 验证 Linux 0x3d86a0 的三个读调用点、0x3d89e0 的六个写调用点和三条槽引用。0x9bafb0、0x9bbd78、0x9bafb8 分别指向事件解码、握手构造、编码。每个 FDE 独立计一次，不把 serde 派生方法算入。执行对照保留两次 peek、读满和写满循环，底层 I/O 使用离线短读写和错误序列。握手与同版本抓包比较，原始错误对象释放另做受控失败验证。
 31. 两个时钟查询方法的 panic 位置都在标准库 time.rs 中。tick_platforms.py 交叉核对 Linux 0x519450、0x519530 两段 FDE 的三个和两个直接调用点、Android 名称、Windows COFF 与双架构 Mach-O 的原版执行。冻结与实时路径各比较等待时长、空值、小数刻位型及溢出消息。仅 Windows 独立成符号的 should_tick 不单列 Linux 起点。
 32. 障碍生成入口 0x3f1e50..0x3f20e8 通过 0x466c80 直接调用。scatter_platforms.py 从 generate_terrain 开始执行，记录生成入口、独占借用、清图、分布参数、随机字消耗及逐个圆的参数。与 Android 0x425d30、Windows RVA 0x104170、macOS 旧版独立方法和新版地形内部逻辑对照。原版 Ziggurat 表和分布采样属于 rand_distr，不另计游戏源码入口。
+
+33. 协议枚举与事件载荷的 serde 派生和泛型单态化。先由 unknown_variant 引用的八张名字表、直接调用、FDE 与重定位识别候选，再按 macOS 两架构符号及三份原版执行验证。Linux 的每个事件应只进入各自的载荷解码器与编码器，编码器还须与原有 protocol_field_recount.tsv 和分派跳转一致。Ghidra 落在同一 FDE 内的额外起点仅在实跑命中所跨指令、或观察到紧邻的前驱和共用收尾，且无独立入口证据时记为切段。保留起点分母，排除在手写业务方法数之外。

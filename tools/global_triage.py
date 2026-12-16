@@ -97,6 +97,7 @@ import server_table_sites  # noqa: E402
 import media_drop_sites  # noqa: E402
 import classdb_sites  # noqa: E402
 import diagnostic_sites  # noqa: E402
+import enum_codec_sites  # noqa: E402
 import startup_sites  # noqa: E402
 import parser_sites  # noqa: E402
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64  # noqa: E402
@@ -1077,6 +1078,13 @@ def observed_entries(ctx, starts, cov):
         out[pc] = dict(cls=CLS_STD if sub == "spec-trim" else CLS_OTHER, sub=sub,
                        layer="L6-startup", module=module, name=name, attributed="entry",
                        evid=f"观测 {note}。见 tools/startup_sites.py")
+    for pc, (sub, module, name, note) in enum_codec_sites.entries(ctx).items():
+        if pc not in starts or pc in cov or pc in out or pc in T93_MANUAL_NA:
+            raise ValueError(f'{pc:#x}: serde entry collision')
+        out[pc] = dict(cls=CLS_OTHER, sub=sub, layer="L6-codec",
+                       module=f"src/{module}.rs", name=name,
+                       attributed="fragment" if sub.startswith("dup:") else "entry",
+                       evid=f"观测 {note}。见 tools/enum_codec_oracle.py")
     return out
 
 
@@ -1876,6 +1884,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。\n")
         fh.write("# L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。\n")
         fh.write("# L6-startup 为 clap 派生、目录取址共用的 reqwest 和空白裁切，见 tools/startup_sites.py。\n")
+        fh.write("# L6-codec 为 serde 派生、serde_json 特化与 FDE 内切段，见 enum_codecs.jsonl。\n")
         fh.write("# L6-diagnostic 为错误接口与原版诊断输出使用的格式化器，见 tools/diagnostic_sites.py。\n")
         fh.write("# L6-rng 为线程随机源的 u32、u64 取数入口，见 tools/random_stream_oracle.py。\n")
         fh.write("# L6-classdb 为方法注册、虚方法包装、占位实例报错及切段，见 classdb_bindings.tsv。\n")
@@ -3876,6 +3885,8 @@ def cmd_write_diff(old_path, path=None):
         elif n["layer"] == "L6-drawer":
             add("callback" if n["sub"] == "closure-in-fn" else "vtable-shim",
                 a, n["evid"], "fixtures/drawer_callbacks.tsv")
+        elif n["layer"] == "L6-codec":
+            add(n["sub"], a, n["evid"], "fixtures/enum_codecs.jsonl")
         elif n["layer"] == "L6-startup":
             add("std-mono" if n["cls"] == CLS_STD else n["sub"],
                 a, n["evid"], "tools/startup_sites.py")
