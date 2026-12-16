@@ -2921,7 +2921,7 @@ mod tests {
     /// 所以这条测试同时钉住"字段名 / 顺序 / 没有空白"三件事。
     #[test]
     fn player_info_message_matches_the_captured_bytes() {
-        let captured = include_str!("../fixtures/protocol_match.jsonl")
+        let captured = include_str!("../../fixtures/protocol_match.jsonl")
             .lines()
             .find(|l| l.starts_with(r#"{"PlayerInfo""#))
             .expect("夹具里应有 PlayerInfo 样本");

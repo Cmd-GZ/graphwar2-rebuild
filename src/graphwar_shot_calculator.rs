@@ -9,8 +9,8 @@ use crate::{
     Token, STEP_DEFAULT, LENGTH_TOL, MAX_ABS_X, MAX_ABS_Y, MAX_BISECT_STEPS, TOTAL_LEN,
 };
 
-/// 开火结算的"停止点 + 致死"那一半（原版同一个文件，我方按主题拆出）。
-pub mod settle;
+#[doc(hidden)]
+pub use crate::_scaffold::shot_settle as settle;
 
 /// 修正常数 `c = y0 - f(±x0)`；实际射击使用 `f(x) + c`。
 pub fn correction(tokens: &[Token], x0: f64, y0: f64, flip: bool) -> f64 {

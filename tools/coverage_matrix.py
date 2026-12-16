@@ -702,7 +702,7 @@ mod("graphwar_entity_effect_manager.rs", "graphwar", ("src/graphwar_entity_effec
     "3 + 内联 set_entity_effect。登记表 = u32->u8 的 entity_effect_map（全库唯一，桶距 8）；**死亡特效照抄出生登记**：execute_results 用 effect_type=map[entity_id]，查不到就一条都不发（0x4a8c38）=> Ash/Death 的分界在出生登记处，正是 docs/141 那 19 例的成因（docs/16 §32）")
 mod("graphwar_event_handler.rs", "graphwar", ("src/graphwar_event_handler.rs",), "观测",
     "Windows RVA 0x136090 接管队列 Rc。Linux 0x3d38f0 识别 72 个订阅名，0x3d4e15 分配 ID。0x3d3630 归还队列借用后按判别值及编号派发 FnMut(&GraphwarEvent)，见 docs/06 §109")
-mod("graphwar_event.rs", "graphwar", ("src/graphwar_event.rs", "src/events.rs"), "观测",
+mod("graphwar_event.rs", "graphwar", ("src/graphwar_event.rs",), "观测",
     "0x5041b0 → 0x504500。74 个变体、124 个字段偏移和 72 B 事件，见 docs/06 §28–29。GameInfo 首字为字符串容量，其他变体首字为高位加编号。")
 mod("graphwar_function_evolutionator.rs", "graphwar", ("src/graphwar_function_evolutionator.rs",), "观测",
     "docs/13-ai.md。Linux 0x51eb90 构造，0x51a750 评分。tools/evolution_search_oracle.py 核对 0x51b440 和 0x51d080 完整多代搜索的候选、评分和返回种群，随机熵和时钟受控")
@@ -715,11 +715,11 @@ mod("graphwar_game_client.rs", "graphwar", ("src/graphwar_game_client.rs",), "�
     "0x516fd0 等连接有玩家，未命中时处理一帧再睡 1 ms。跨构建调用与五组完整 Linux 时序见 docs/06 §73")
 mod("graphwar_game_recorder.rs", "graphwar", ("src/graphwar_game_recorder.rs",), "观测",
     "Linux 0x3d5260 与 Android 0x3d7e3c 注册 32 个订阅。0x3d4fa0 按客户端时钟记录，0x3d5740 写单成员 gzip 后清空，打开失败也清空。见 tools/game_recorder_oracle.py")
-mod("graphwar_game_server.rs", "graphwar", ("src/graphwar_game_server.rs", "src/server.rs"), "逐位",
+mod("graphwar_game_server.rs", "graphwar", ("src/graphwar_game_server.rs",), "逐位",
     "0x4500c0 装配 20 个管理器。GameServerData 120 B，管理器订阅 79 条，房间更新订阅 9 条。"
     "docs/06-verification.md §24 核验原版回调与帧字节，部署、线程调度与传输时序不在逐位口径内。")
 mod("graphwar_game_state_manager.rs", "graphwar",
-    ("src/game.rs", "src/graphwar_game_state_manager.rs"), "逐位",
+    ("src/graphwar_game_state_manager.rs",), "逐位",
     "0x4780c0 发布八态 GameStateInfo，状态 2/4 替换待发名单，6 计算可选胜负。tools/game_state_platforms.py 记录发布和借用顺序。"
     "0x46f690 开局按原版玩家桶序洗牌、交替取队、随机旋转，0x470266 进入 next_turn。受控随机字和回合状态见 fixtures/turn_start_truth.jsonl")
 mod("graphwar_graphics_manager.rs", "graphwar", ("src/graphwar_graphics_manager.rs",), "观测",
@@ -757,7 +757,7 @@ mod("graphwar_path_calculator.rs", "graphwar", ("src/graphwar_path_calculator.rs
     "0x467530 通过容器 Weak 取位置和障碍，0x468639 读取默认开局的有序可达列表。见 docs/08 与 docs/06。")
 mod("graphwar_plane_pos_manager.rs", "graphwar", ("src/graphwar_plane_pos_manager.rs",), "观测",
     "位置表。set_position 发布 PosInfo(26)，载荷由 emit_pos_info 统一写出。原版 24 B 对象的字段与发报链见 docs/16 §47.2")
-mod("graphwar_plane.rs", "graphwar", ("src/graphwar_plane.rs", "src/plane.rs"), "观测",
+mod("graphwar_plane.rs", "graphwar", ("src/graphwar_plane.rs",), "观测",
     "0x4b7a70 订阅 40/41/39，三张表共享两对回调入口（docs/06 §72）。0x4be3e0 半径先 ceil 后换算，0x4b83f0 无条件重画且每个矩形只调用一次更新。"
     "tools/plane_oracle.py 核对 35 组矩形与异常、7 组逐帧转发。Godot 调用以外部桩记录，见 docs/16 §23.3")
 mod("graphwar_player_manager.rs", "graphwar", ("src/graphwar_player_manager.rs",), "观测",
@@ -785,7 +785,7 @@ mod("graphwar_server_connection_handler.rs", "graphwar", ("src/graphwar_server_c
 mod("graphwar_setup_control.rs", "graphwar", ("src/graphwar_setup_control.rs",), "观测",
     "70 锚 -> 37 函数（矩阵的 21 是压平口径）；四格模式/时间档/玩家条目/Start-Cancel 已落码（docs/16 §16），"
     "原版初始化与清理见 docs/06 §36，按钮与信号见 §66，房主权限、聊天和房名框见 §74")
-mod("graphwar_shot_calculator.rs", "graphwar", ("src/graphwar_shot_calculator.rs", "src/graphwar_shot_calculator/settle.rs"), "逐位",
+mod("graphwar_shot_calculator.rs", "graphwar", ("src/graphwar_shot_calculator.rs",), "逐位",
     "0x3c2530 采样和 0x3c5c50、0x3c5f70 修正函数双平台对拍见 docs/06 §39。Windows RVA 0x120410 calculate_function_offset 及 0x11d000 采样逐点对拍见 §41。"
     "docs/86 §14：82 发并集 152/152、漏报 0、时刻判决 38:0；docs/122 按 id 排除射手是"
     "指令级。0x3c2bc0 与 0x51a750 联跑，直接比较命中、未命中距离、阻挡、穿障计数和路径摘要。范围见 docs/13-ai.md")
@@ -822,7 +822,7 @@ mod("graphwar_id_maker.rs", "graphwar", ("src/graphwar_id_maker.rs",), "逐位",
     "内存序在 x86 上无法区分（取 SeqCst）；调用者清单未解")
 
 # ---- 非 graphwar_ 前缀：同样是原版 src/ 里的文件，但只有 math_function 等少数是真游戏模块 ----
-mod("math_function.rs", "other", ("src/math_function.rs", "src/math_function/to_text.rs"), "逐位",
+mod("math_function.rs", "other", ("src/math_function.rs",), "逐位",
     "MathFunction::new 0x4ed670 与 evaluate_recursive 0x4eb9d0。双平台分词、前缀和求值游标。0x4eb920 单词元与 0x4ec160 各层 String 容量、文本和游标见 docs/06 §40。Windows 的 add_offset、evaluate、simplify、to_string 和两种 x87 精度的数值对照见 §41。FunctionRandomizer 四个入口同流对拍见 docs/13。模拟器 NaN 与 CPU 差异见 docs/03 §7 和 docs/06 §17")
 mod("polish_notation_converter.rs", "other", ("src/polish_notation_converter.rs",), "逐位",
     "MathFunction::new 在 0x4edd1f / 0x4471b4 调 reorder_recursive。按有符号深度、优先级与二元同级规则选根，只有加减补零。双平台阶段对照见 docs/03 §3，直接转换器对照见 fixtures/bit_exact_sweep.tsv")

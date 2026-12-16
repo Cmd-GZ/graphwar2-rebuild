@@ -19,9 +19,14 @@
 
 pub mod ai_explain;
 pub mod api;
+pub mod events;
 pub mod history_probe;
+pub mod offline_match;
+pub mod plane;
 pub mod receive_probe;
+pub mod server;
 pub mod server_scope;
+pub mod shot_settle;
 #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
 pub(crate) mod elf_math;
 pub mod obstacle_probe;

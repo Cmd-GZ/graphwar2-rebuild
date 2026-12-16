@@ -217,27 +217,7 @@ fn bad_hit(code: &'static str) -> api::HitOutcome {
 // 只写这几行就够 —— `gdext_rust_init` / 类注册 / 虚方法表 / 属性 / 方法的样板
 // 全是宏生成的。手写层为了同样这点东西写了 576 行 ABI 搬运。
 
-struct Gw2RebuildExtension;
-
-#[gdextension]
-unsafe impl ExtensionLibrary for Gw2RebuildExtension {
-    fn on_stage_init(stage: InitStage) {
-        // Linux 0x420f3e / 0x420f75。gdext 在 Scene 首次加载时也会补调 Core。
-        if stage == InitStage::Core {
-            crate::graphwar_root_node::GraphwarRootNode::print_help_and_exit_if_requested();
-        }
-        if matches!(stage, InitStage::MainLoop | InitStage::Scene) {
-            super::bot_workers::WORKERS.start();
-        }
-    }
-
-    fn on_stage_deinit(stage: InitStage) {
-        if matches!(stage, InitStage::MainLoop | InitStage::Scene) {
-            super::bot_workers::WORKERS.shutdown();
-            crate::graphwar_logger::clear_global_logger();
-        }
-    }
-}
+// `GraphwarExtension` (`#[gdextension]`) is defined in `src/lib.rs` matching original `<graphwarrust::GraphwarExtension>`.
 
 // ---------------------------------------------------------------------------
 // 4. 单测（**不碰引擎**：只测纯逻辑与契约键名）

@@ -28,7 +28,7 @@ graphwar_crash_reporter.rs	yes	graphwar	yes	一致	FUNC=3,OBJECT=0	8	0	3
 graphwar_draw_util.rs	yes	graphwar	yes	一致	FUNC=1,OBJECT=0	1	1	1	
 graphwar_effect_manager.rs	yes	graphwar	yes	一致	FUNC=5,OBJECT=0	1	1	5	
 graphwar_entity_effect_manager.rs	yes	graphwar	yes	一致	FUNC=3,OBJECT=0	1	3	3	
-graphwar_event.rs	yes	graphwar	yes	一致	FUNC=5,OBJECT=0	2	0	5	主枚举和载荷在 src/graphwar_event.rs，逻辑编号在 src/events.rs（docs/06 §29）
+graphwar_event.rs	yes	graphwar	yes	一致	FUNC=5,OBJECT=0	2	0	5	
 graphwar_event_handler.rs	yes	graphwar	yes	一致	FUNC=2,OBJECT=0	1	2	2	
 graphwar_event_queue.rs	yes	graphwar	yes	一致	FUNC=2,OBJECT=0	0	0	2	
 graphwar_function_evolutionator.rs	yes	graphwar	yes	一致	FUNC=4,OBJECT=0	1	16	4	

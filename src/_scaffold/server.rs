@@ -18,7 +18,7 @@ mod tick_tests {
     #[test]
     fn tick_reply_matches_captured_format() {
         // 抓包里的样本形如 {"TickReply":{"current_tick":5}}
-        let captured: Vec<&str> = include_str!("../fixtures/protocol_match.jsonl")
+        let captured: Vec<&str> = include_str!("../../fixtures/protocol_match.jsonl")
             .lines()
             .map(|l| l.trim())
             .filter(|l| l.starts_with("{\"TickReply\""))
