@@ -271,13 +271,13 @@ func _check_long_press() -> void:
 		% [float(anim.call("angle")), 0.1 * 4.0 * PI])
 	ok(is_equal_approx(float(anim.call("angle")), 0.1 * 4.0 * PI),
 		"角度 == elapsed × 4π（0x4d8407 的 ×2/×2/×π）")
-	await process_frame
-	await process_frame
+	for frame in 4:
+		await process_frame
 	var draws: int = int(anim.call("draw_call_count"))
 	var arcs: int = int(anim.call("arc_total"))
 	print("      draw +%d, arc +%d（期望 2 倍）"
 		% [draws - draws_before, arcs - arcs_before])
-	ok(draws - draws_before >= 1, "press 之后 _draw 又被调到了（+%d）" % (draws - draws_before))
+	ok(draws - draws_before >= 2, "不再 advance 时仍持续重绘（+%d）" % (draws - draws_before))
 	ok(arcs - arcs_before == 2 * (draws - draws_before),
 		"运行中每次 _draw 发 2 条 draw_arc（+%d = 2×%d）"
 			% [arcs - arcs_before, draws - draws_before])
@@ -303,10 +303,10 @@ func _check_long_press() -> void:
 	ok(int(anim.call("arc_total")) == boundary_count + 2, "越界帧先发完最后两条弧")
 	ok(int(anim.call("finished_count")) == 1, "越过 2π 之后 finished_count ≥ 1（哨兵已写）")
 	ok(bool(anim.call("is_running")) == false, "结束之后 is_running() == false")
-	var after_finish: int = int(anim.call("arc_total"))
+	var after_finish = [anim.call("arc_total"), anim.call("draw_call_count")]
 	await process_frame
 	await process_frame
-	ok(int(anim.call("arc_total")) == after_finish, "结束之后再 _draw 也不发弧了（nanos == 1e9 直接返回）")
+	ok([anim.call("arc_total"), anim.call("draw_call_count")] == after_finish, "停止后重绘与弧线计数不再增长")
 
 	# release() 等价 button_up。
 	anim.call("press")

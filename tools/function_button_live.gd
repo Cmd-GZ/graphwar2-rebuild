@@ -51,6 +51,18 @@ func start():
 	var scene = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
 	scene.process_mode = Node.PROCESS_MODE_DISABLED
 	root.add_child(scene)
+	# Measure the registered class independently. The stock FireButton tree
+	# below contains a ColorRect, not an instance of this animation.
+	var animation = ClassDB.instantiate("GraphwarLongPressAnimation")
+	animation.z_index = -4
+	root.add_child(animation)
+	var observed = [animation.z_index, animation.is_processing()]
+	animation.z_index = 19
+	await process_frame
+	await process_frame
+	observed.append(animation.z_index)
+	print("ANIM ", JSON.stringify(observed))
+	animation.free()
 	var play = scene.find_child("PlayScreen", true, false)
 	var field = play.find_child("GraphwarFunctionInput", true, false)
 	var buttons = play.find_children("*", "GraphwarButton", true, false)

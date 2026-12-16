@@ -78,6 +78,9 @@ def observe(base, program, extra, events):
         raise SystemExit(f'{base.name}: focused LineEdit lost uppercase text')
 
     traces.update({tuple(test): states for test, *states in rows})
+    animation = [json.loads(l[5:]) for l in log.splitlines() if l.startswith('ANIM ')]
+    print(f'{base.name}: animation ready Z, processing, next Z = {animation}')
+    assert animation == [[10, True, 19]], animation
     fire = [json.loads(l[5:]) for l in log.splitlines() if l.startswith('FIRE ')]
     holds = [json.loads(l[5:]) for l in log.splitlines() if l.startswith('HOLD ')]
     assert fire == [['', 'fire', ['pressed', 'button_up', 'button_down'], 1, 0]], fire

@@ -64,10 +64,9 @@ fn arm64_draw_symbol() {
     assert!(arm_sym("不存在").is_none());
 }
 
-/// **2.0.60 里没有** `start`/`stop`/`ready`/`process`
-/// （`docs/02-module-map.md` §18.5 C 表记的是 2024 版，见模块注释 §2）。
+/// 只检查 Android 独立符号清单。Linux 在虚派发包装中内联了 ready 和 process。
 #[test]
-fn only_draw_survives_in_2060() {
+fn android_standalone_symbols_and_linux_virtual_bindings() {
     for s in ARM64_SYMS {
         for gone in ["::start", "::stop", "::ready", "::process"] {
             assert!(
@@ -77,7 +76,11 @@ fn only_draw_survives_in_2060() {
             );
         }
     }
-    // 唯一的 IControl 实现就是 draw。
+    let bindings = include_str!("../fixtures/classdb_bindings.tsv");
+    for (method, callback) in [("ready", "0x42da30"), ("process", "0x430bf0")] {
+        let key = format!("\t{CLASS}\tvirtual\t{method}\t{callback}\t");
+        assert!(bindings.contains(&key), "missing {key}");
+    }
     assert!(ARM64_SYMS.iter().any(|s| s.name.contains("IControl>::draw")));
     assert_eq!(TRAIT_IMPLS, &["IControl", "GodotClass", "ImplementsGodotVirtual"]);
 }

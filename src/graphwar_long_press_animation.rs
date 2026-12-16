@@ -3,13 +3,12 @@
 //! 按 `AGENTS.md` §0：目标是**还原源码**，不是"写得像"。每个条目都能指到
 //! **反汇编地址**或**符号表真名**；指不到的写 `未知` 并说明缺什么证据。
 //!
-//! **地址口径**：本节所有地址一律是 **ELF 虚地址**（`objdump` 口径）；
-//! Ghidra/REA 地址 = 本值 + `0x100000`（只加一次）。
+//! 默认写 ELF 虚地址，Ghidra/REA 地址需加 `0x100000`。Windows 地址另标 RVA。
 //!
 //! ## 0. 这个模块是什么（一句话 + 证据档）
 //!
 //! `GraphwarLongPressAnimation` 是一个 `Control` 子类（`IControl`，见
-//! [`TRAIT_IMPLS`]），**只有一个虚函数 `draw`**：它读自己的启动时刻，
+//! [`TRAIT_IMPLS`]）。`ready` 设层级，`process` 在运行中请求重绘。`draw` 读启动时刻，
 //! 算出一个旋转角，画**两条弧**（黑底 + 白层），严格超过一圈（0.5 s）后
 //! 把自己的启动时刻写成哨兵，动画结束。
 //! 〔绘制结构 = 观测（`0x4d8100` 逐指令）；「长按进度环」这类**用途**描述 = 推断〕
@@ -26,12 +25,11 @@
 //! <GraphwarLongPressAnimation as GodotClass>::class_id             @0x4be98c (64 B)
 //! ```
 //!
-//! ## 2. **2.0.60 只剩 `draw`**（更正 `docs/02-module-map.md` §18.5 C 表）
+//! ## 2. 2.0.60 的三个虚回调
 //!
-//! §18.5 的 C 表（用 **2024** 未 strip 构建的符号表生成）给本模块记了
-//! `draw, process, ready, start, stop` 五个方法。**2.0.60 的 arm64 `.symtab` 里
-//! 只有 `draw`**（按 `graphwar_long_press_animation` 全长搜索，`start`/`stop`/
-//! `ready`/`process` 一个都没有）。本节一律以 2.0.60 为准。
+//! 〔观测〕Android 独立的 IControl 符号只见 `draw`。Windows COFF 还保留
+//! `ready`、`process`，Linux 的代码在虚派发包装内。见 `tools/long_press_callbacks.py`。
+//! 2024 年符号表还记有 `start`、`stop`，它们在目标版本中的源码边界未证。
 //!
 //! ## 3. panic 锚（x86 与 arm64 **同值**；Location 是编译期常量）
 //!
@@ -106,7 +104,7 @@
 //! ## 6. 未确定项
 //!
 //! `draw` 之外的注册样板及字段命名仍以单独锚点为准。真实父节点的布局、
-//! 长按句柄从何处装入以及谁持续触发重绘，均不能由模拟输入推出。
+//! 长按句柄从何处装入，均不能由模拟输入推出。
 
 /// 原版函数表的一行（地址一律 **ELF 虚地址**）。
 #[derive(Debug, Clone, Copy)]
@@ -623,6 +621,19 @@ impl IControl for GraphwarLongPressAnimation {
             started: None,
             #[cfg(not(feature = "player-build"))]
             diagnostics: AnimationDiagnostics::default(),
+        }
+    }
+
+    /// Linux 0x42db05..0x42db0a，Windows RVA 0x44a6f..0x44a74。
+    fn ready(&mut self) {
+        self.base_mut().set_z_index(10);
+    }
+
+    /// Linux 0x430c4a..0x430c79，Windows RVA 0x44ab5..0x44ae8。
+    /// 时间和停止条件由 draw 读取，process 只检查启动时刻是否存在。
+    fn process(&mut self, _delta: f64) {
+        if self.started.is_some() {
+            self.base_mut().queue_redraw();
         }
     }
 

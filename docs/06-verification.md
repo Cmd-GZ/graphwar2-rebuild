@@ -2992,6 +2992,19 @@ for name in input setup; do
 done
 ```
 
+### 104.4 长按动画的层级和重绘
+
+〔观测〕2.0.60 的 Android 独立方法符号中只看到了 `draw`。Windows COFF 还给出了 `GraphwarLongPressAnimation` 的 `IControl::ready` 和 `process`。Linux 把这两段代码编进了虚派发包装。下表 Linux 地址取自 `fixtures/classdb_bindings.tsv` 和对应指令，Windows 列为 RVA。
+
+| 回调 | Linux 包装与处理入口 | Windows 方法 | 观测到的引擎调用 |
+|---|---|---|---|
+| `ready` | `0x4d8040 → 0x42da30` | `0x44a40` | `set_z_index(10)` 一次 |
+| `process` | `0x4d7ec0 → 0x430bf0` | `0x44ab0` | `+0x20` 不等于 `10⁹` 时 `queue_redraw()` 一次，等于时跳过 |
+
+〔逐位〕`.reference/venv/bin/python tools/long_press_callbacks.py --check --windows` 替代绑定借用、类型检查和引擎调用，执行两端原版指令。分别给启动时刻写入两种空值载荷、纳秒 0 和 999999999。每例执行一次 `ready`、两次 `process`，40 字节实例内容与执行前一致。两端都先设置层级，空闲时没有重绘请求，活动时两次都请求重绘。停止时机见[绘制实参](16-client.md#197-graphwarlongpressanimationdraw0x4d8100)。
+
+〔观测〕§104.3 的 `function_button_live.py` 另建一个实例，入树前把 Z 设为 −4，入树后读到 10 且启用了处理帧。手动改为 19 后过两帧仍为 19。修复前复原端读到 −4、未处理帧，修复后与 Linux 原版相同。该实例与 §104.2 的主场景计数分开。〔未知〕原版何时填入按钮的第二个动画句柄，仍未由这些回调证明。
+
 ## 105. 输入框跨局状态和回调
 
 ### 105.1 第一回合退出再进入
