@@ -2179,7 +2179,7 @@ mod tests {
         use std::cell::RefCell;
         use std::collections::HashMap;
         use std::rc::{Rc, Weak};
-        let rows = include_str!("../fixtures/campaign_layout_truth.jsonl");
+        let rows = include_str!("../re/fixtures/campaign_layout_truth.jsonl");
         let mut count = 0;
         for raw in rows.lines() {
             let row: Value = serde_json::from_str(raw).unwrap();
@@ -2280,7 +2280,7 @@ mod tests {
         }
         let mut attempts = 0;
         let mut path_calls = 0;
-        for line in include_str!("../fixtures/campaign_open_truth.jsonl").lines() {
+        for line in include_str!("../re/fixtures/campaign_open_truth.jsonl").lines() {
             let raw: serde_json::Value = serde_json::from_str(line).unwrap();
             if raw.get("level").is_none() {
                 continue;

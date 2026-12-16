@@ -1082,7 +1082,7 @@ impl EffectDrawer {
 }
 
 #[cfg(not(feature = "player-build"))]
-include!("_scaffold/effect_drawer_diagnostics.rs");
+include!("../re/scaffold/effect_drawer_diagnostics.rs");
 
 // ---------------------------------------------------------------------------
 // 单测（**不碰引擎**：只钉住「本类用的是哪份常量/算式」，不发明第二份）

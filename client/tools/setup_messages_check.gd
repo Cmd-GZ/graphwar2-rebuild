@@ -92,7 +92,7 @@ func check_popup(expected: bool) -> void:
 func exercise() -> void:
 	var path := OS.get_environment("GW2_SETUP_TRACE")
 	if path.is_empty():
-		path = ProjectSettings.globalize_path("res://").path_join("../fixtures/setup_messages_truth.jsonl").simplify_path()
+		path = ProjectSettings.globalize_path("res://").path_join("../re/fixtures/setup_messages_truth.jsonl").simplify_path()
 	var trace := FileAccess.open(path, FileAccess.READ)
 	if not check(trace != null, "missing " + path):
 		return

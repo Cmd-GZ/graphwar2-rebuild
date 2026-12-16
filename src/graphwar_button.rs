@@ -784,7 +784,7 @@ impl GraphwarButton {
 }
 
 #[cfg(not(feature = "player-build"))]
-include!("_scaffold/graphwar_button_diagnostics.rs");
+include!("../re/scaffold/graphwar_button_diagnostics.rs");
 #[cfg(test)]
 mod tests {
     use super::*;

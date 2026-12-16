@@ -722,7 +722,7 @@ impl GraphwarLongPressAnimation {
 }
 
 #[cfg(not(feature = "player-build"))]
-include!("_scaffold/graphwar_long_press_animation_diagnostics.rs");
+include!("../re/scaffold/graphwar_long_press_animation_diagnostics.rs");
 
 // ---------------------------------------------------------------------------
 // 单测（**不碰引擎**：只钉住「本类用的是哪份常量/算式」）

@@ -137,7 +137,7 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        for line in include_str!("../fixtures/logger_truth.jsonl").lines() {
+        for line in include_str!("../re/fixtures/logger_truth.jsonl").lines() {
             let row: serde_json::Value = serde_json::from_str(line).unwrap();
             match row["kind"].as_str().unwrap() {
                 "global" => {

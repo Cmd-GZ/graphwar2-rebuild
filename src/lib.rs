@@ -129,6 +129,7 @@ pub const E: f64 = std::f64::consts::E;
 pub use function_token::FunctionToken as Token;
 
 #[doc(hidden)]
+#[path = "../re/scaffold/mod.rs"]
 pub mod _scaffold;
 #[doc(hidden)]
 pub use _scaffold::token::Function;

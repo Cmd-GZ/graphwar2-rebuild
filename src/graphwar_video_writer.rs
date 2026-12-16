@@ -187,7 +187,7 @@ mod tests {
 
     #[test]
     fn duration_padding_and_yuv_match_linux_before_encoding() {
-        for line in include_str!("../fixtures/video_writer_truth.jsonl").lines() {
+        for line in include_str!("../re/fixtures/video_writer_truth.jsonl").lines() {
             let row: serde_json::Value = serde_json::from_str(line).unwrap();
             let w = row["width"].as_u64().unwrap() as usize;
             let h = row["height"].as_u64().unwrap() as usize;

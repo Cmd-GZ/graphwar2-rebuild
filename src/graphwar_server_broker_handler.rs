@@ -433,7 +433,7 @@ mod tests {
     /// 夹具通过 Linux 0x437ce0 的真实解析路径生成，见 tools/broker_address_oracle.py。
     #[test]
     fn broker_address_selection_matches_linux_thread() {
-        for line in include_str!("../fixtures/broker_address_truth.jsonl").lines() {
+        for line in include_str!("../re/fixtures/broker_address_truth.jsonl").lines() {
             let sample: serde_json::Value = serde_json::from_str(line).unwrap();
             let target = if let Some(direct) = sample["override"].as_str() {
                 assert_eq!(sample["calls"], serde_json::json!(["connect"]));
@@ -461,7 +461,7 @@ mod tests {
 
     #[test]
     fn broker_failures_match_both_original_streams() {
-        for line in include_str!("../fixtures/broker_output_truth.jsonl").lines() {
+        for line in include_str!("../re/fixtures/broker_output_truth.jsonl").lines() {
             let row: serde_json::Value = serde_json::from_str(line).unwrap();
             let sample = &row["case"];
             let target;
@@ -505,7 +505,7 @@ mod tests {
     fn backend_stop_releases_the_last_or_the_penultimate_reference() {
         use crate::graphwar_backend::GraphwarBackend;
         use serde_json::Value;
-        let cases: Vec<Value> = include_str!("../fixtures/broker_lifetime_truth.jsonl")
+        let cases: Vec<Value> = include_str!("../re/fixtures/broker_lifetime_truth.jsonl")
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
@@ -572,7 +572,7 @@ mod tests {
         };
         let mut handler = GraphwarServerBrokerHandler::new();
         let mut tail = Vec::new();
-        for line in include_str!("../fixtures/broker_events_truth.jsonl").lines() {
+        for line in include_str!("../re/fixtures/broker_events_truth.jsonl").lines() {
             let r: serde_json::Value = serde_json::from_str(line).unwrap();
             let label = r["case"].as_str().unwrap();
             if r["drained"] == "skipped" {

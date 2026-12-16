@@ -1085,7 +1085,7 @@ mod function_bodies_tests {
             1, 4, 8, 9, 11, 12, 16, 17, 18, 19, 20, 21, 22, 31, 32, 34, 38, 50, 52, 54, 59, 66,
             68, 70, 72, 73,
         ];
-        let rows: Vec<serde_json::Value> = include_str!("../fixtures/event_layout_truth.jsonl")
+        let rows: Vec<serde_json::Value> = include_str!("../re/fixtures/event_layout_truth.jsonl")
             .lines()
             .map(|row| serde_json::from_str(row).unwrap())
             .collect();

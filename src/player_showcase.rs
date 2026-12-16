@@ -1874,7 +1874,7 @@ impl PlayerShowcase {
 }
 
 #[cfg(not(feature = "player-build"))]
-include!("_scaffold/player_showcase_diagnostics.rs");
+include!("../re/scaffold/player_showcase_diagnostics.rs");
 
 // ---------------------------------------------------------------------------
 // 单测（**不碰引擎**：只钉住「本类用的是哪份常量/算式」）

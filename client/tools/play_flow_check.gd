@@ -85,7 +85,7 @@ const BOT_CLASS := "GwBotTurn"
 const REPLAY_DRIVER_CLASS := "GwReplayDriver"
 ## 84 号固化的夹具：**旧 GDScript 局面机**（`GwReplayPlayer`，426 行）算出来的期望值。
 ## 旧代码退役之后，它就是对拍旧实现的**唯一**对照物（先固化、再删，`docs/16-client.md` §57）。
-const REPLAY_FIXTURE := "fixtures/replay_player84.txt"
+const REPLAY_FIXTURE := "re/fixtures/replay_player84.txt"
 ## 旧局面机的类名与文件（用来钉"它不许把局面/时钟带回来"；89 号起**文件已整份删除**）。
 const REPLAY_OLD_PLAYER_CLASS := "GwReplayPlayer"
 const REPLAY_OLD_PLAYER_PATH := "res://src/play/replay_player.gd"

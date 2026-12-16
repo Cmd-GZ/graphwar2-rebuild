@@ -1665,7 +1665,7 @@ impl GraphwarLanVBox {
 }
 
 #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
-include!("_scaffold/graphwar_lan_vbox_diagnostics.rs");
+include!("../re/scaffold/graphwar_lan_vbox_diagnostics.rs");
 
 #[cfg(all(test, feature = "gdext-bindings", target_pointer_width = "64"))]
 mod layout {

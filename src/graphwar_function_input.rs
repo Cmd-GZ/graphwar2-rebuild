@@ -1007,7 +1007,7 @@ mod tests {
         use serde_json::{json, Value};
         use std::cell::RefCell;
 
-        for line in include_str!("../fixtures/function_input_truth.jsonl").lines() {
+        for line in include_str!("../re/fixtures/function_input_truth.jsonl").lines() {
             let row: Value = serde_json::from_str(line).unwrap();
             let reads = RefCell::new(Vec::new());
             let read = |field: &'static str| {
@@ -1232,7 +1232,7 @@ mod tests {
 
     #[test]
     fn substr_matches_both_original_macos_slices() {
-        for row in include_str!("../fixtures/input_substr.jsonl").lines() {
+        for row in include_str!("../re/fixtures/input_substr.jsonl").lines() {
             let (text, start, count, expected): (String, usize, usize, String) =
                 serde_json::from_str(row).unwrap();
             assert_eq!(GraphwarFunctionInput::substr(&text, start, count), expected, "{row}");
@@ -1808,7 +1808,7 @@ impl GraphwarFunctionInput {
 }
 
 #[cfg(not(feature = "player-build"))]
-include!("_scaffold/graphwar_function_input_diagnostics.rs");
+include!("../re/scaffold/graphwar_function_input_diagnostics.rs");
 
 // ---------------------------------------------------------------------------
 // 单测（**不碰引擎**）

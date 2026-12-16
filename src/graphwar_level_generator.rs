@@ -921,7 +921,7 @@ mod tests {
         "a3568ab3bad30fe6dedb8137fd4a3900c3f51054ad652dd335ae133814f94885";
 
     fn draws() -> Vec<u64> {
-        include_str!("../fixtures/levelgen_draws.txt")
+        include_str!("../re/fixtures/levelgen_draws.txt")
             .lines()
             .map(|l| l.trim())
             .filter(|l| !l.is_empty() && !l.starts_with('#'))
@@ -930,7 +930,7 @@ mod tests {
     }
 
     fn obstacles() -> Vec<Obstacle> {
-        include_str!("../fixtures/levelgen_obstacles.txt")
+        include_str!("../re/fixtures/levelgen_obstacles.txt")
             .lines()
             .map(|l| l.trim())
             .filter(|l| !l.is_empty() && !l.starts_with('#'))
@@ -1528,10 +1528,10 @@ mod place_entity_tests {
             changes: Vec<(usize, usize, [u64; 2], [u64; 2])>,
         }
 
-        let mut windows = include_str!("../fixtures/windows_placement_deltas.jsonl")
+        let mut windows = include_str!("../re/fixtures/windows_placement_deltas.jsonl")
             .lines()
             .map(|line| serde_json::from_str::<WindowsPlacement>(line).unwrap());
-        for line in include_str!("../fixtures/level_generator_truth.jsonl").lines() {
+        for line in include_str!("../re/fixtures/level_generator_truth.jsonl").lines() {
             let mut row: Scenario = serde_json::from_str(line).unwrap();
             let name = &row.case;
             // PE 0xd63d0 takes the same retries and writes the same PosInfo.

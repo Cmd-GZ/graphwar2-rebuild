@@ -3663,7 +3663,7 @@ mod f3_boundary_tests {
         use crate::graphwar_game_client::GraphwarGameClient;
         let mut checks = 0;
         let mut accepted = 0;
-        for line in include_str!("../fixtures/start_conditions_truth.jsonl").lines() {
+        for line in include_str!("../re/fixtures/start_conditions_truth.jsonl").lines() {
             let row: serde_json::Value = serde_json::from_str(line).unwrap();
             if row.get("setters").is_some() {
                 continue;

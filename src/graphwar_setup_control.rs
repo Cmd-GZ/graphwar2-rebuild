@@ -3340,7 +3340,7 @@ impl GraphwarSetupControl {
 }
 
 #[cfg(not(feature = "player-build"))]
-include!("_scaffold/graphwar_setup_control_diagnostics.rs");
+include!("../re/scaffold/graphwar_setup_control_diagnostics.rs");
 
 /// `0`/其它 ⇒ 一队；`2` ⇒ 二队。
 fn team_of(raw: i64) -> Team {

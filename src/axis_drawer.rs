@@ -709,5 +709,5 @@ mod node_class {
     }
 
     #[cfg(not(feature = "player-build"))]
-    include!("_scaffold/axis_drawer_diagnostics.rs");
+    include!("../re/scaffold/axis_drawer_diagnostics.rs");
 }

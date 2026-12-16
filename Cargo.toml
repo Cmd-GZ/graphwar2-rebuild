@@ -1,83 +1,42 @@
+[workspace]
+members = [".", "re"]
+default-members = [".", "re"]
+
 [package]
 name = "gw2-rebuild"
 version = "0.1.0"
 edition = "2021"
-description = "Graphwar II source reconstruction from static reverse engineering of libgraphwarrust.so"
+description = "Recovered Rust GDExtension source code for Graphwar II"
 license = "UNLICENSED"
 publish = false
 
 [lib]
 name = "gw2_rebuild"
-# cdylib：产出真正的 .so，供 Godot GDExtension 加载
-# rlib：保留给 cargo test 使用
 crate-type = ["cdylib", "rlib"]
 
 [features]
-# 常规构建启用 MP4 回放导出。一键试玩默认省去 C++ 和 libclang，
-# 本机已有编译环境时用 --video-codecs 启用。
 default = ["video-codecs"]
 video-codecs = ["dep:openh264", "dep:openh264-sys2", "dep:minimp4"]
-# 用**官方 gdext**（`godot` crate）替代手写的 GDExtension 绑定层。
-# CLI 和客户端共享 serde、serde_json、chrono、regex 和 flate2。
-# 打开后 `src/_scaffold/gdext_mod.rs` 用 gdext 重新注册 `GW2Rebuild` 与 `AxisDrawer`；
-# 两份入口都导出 `gdext_rust_init`，所以手写的 `src/_scaffold/gdext.rs` 在
-# `_scaffold/mod.rs` 里被 `#[cfg(not(feature = "gdext-bindings"))]` 关掉。
 gdext-bindings = ["dep:godot", "dep:reqwest"]
-# 面向玩家的构建只注册原版的 Godot 接口。开发自测仍使用 gdext-bindings。
 player-build = ["gdext-bindings"]
 
 [dependencies]
-# ⚠️ **2026-11-29 起本 crate 不再是"零依赖"** —— 这是为**忠实还原原版**付出的代价：
-# 原版 `libgraphwarrust.so` 的线格式就是走 serde 生态，证据在二进制里：
-#   · `graphwar_event.rs` 的 `serialize`(0x46947c) 体内 `Vec::with_capacity(128)` = `serde_json::to_vec` 字面量
-#   · 同文件 `<impl Serialize for GraphwarEvent>::serialize`(0x4695ac) 是 `#[derive]` 展开体（调 `serialize_struct`）
-#   · `deserialize`(0x4691a4) 的两条失败臂直接指到源码行 `:1149`=JSON / `:1154`=UTF-8
-#   · 崩溃报告与回放时间戳用 chrono 的默认 Display（`docs/06` §154 / §165）
-# ⇒ 不引入这三个 crate 就等于还原一个**行为不同**的实现，违反 `AGENTS.md` §0 的"源码级还原"标准。
-# 依赖已抓进 `.reference/cargo-home` 缓存 ⇒ `--offline` 构建/测试仍然可用（见 `docs/18`）。
-# MathFunction::new (Linux 0x4ed884..0x4ed898) 编译 77 B 正则后取不重叠匹配。
-# 沿用锁文件中的本地版本，原版具体 patch 版本不由此推定。
 regex = "1"
-# Linux 0x3aab20、0x3b5290 与 Android Args 派生体。二进制路径直接给出
-# clap_builder 4.5.11，外层 clap 与派生宏的 patch 版本按同版选择。
 clap = { version = "=4.5.11", features = ["derive"] }
-# 帮助/版本分支，Linux 0x3b5368、0x3b5370。
 libc = "0.2"
 chrono = "0.4.45"
-# Linux 2.0.60 日志服务使用 tiny_http 0.12.0，导入路径还保留 httpdate 1.0.3。
 tiny_http = { version = "=0.12.0", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
-# Linux 0x5041b0 → 0x504500 对 1717 条官服帧有 24 条重写。原版收包使用
-# serde_json 的默认浮点路径，启用 float_roundtrip 会改变 FunctionPoints 的裁剪结果。
 serde_json = "1.0.154"
-# 原版回放使用 flate2 1.0.30。锁文件中 miniz_oxide 0.7.4 在默认压缩等级下
-# 对冻结语料解压得到的明文逐份重压，401 份 gzip 全部逐字节一致。
 flate2 = "=1.0.30"
-# 只在打开 `gdext-bindings` 时参与编译。`godot` 0.5.5 在 Godot 4.7.2 上实测可用
-# （`docs/18-build.md` §10）。
 godot = { version = "0.5", optional = true }
-# ---- 2026-11-30（T150）：从 PR #1 收进来的四个**原版自己就在用**的依赖 ----
-# 证据不是"我们要做 MP4 所以加了它"，而是原版 DLL 自己的路径串/符号里就有它们
-# （`docs/PR-1-REVIEW.md` §二.2，本机用 `strings` 复核过 → `docs/06` §185）：
-#   · `git/checkouts/minimp4.rs-…/` 的 rev **f528d5d** 与下面这行逐字相同；
-#   · `openh264-0.6.1`；`rand-0.8.5` + `rand_chacha-0.3.1` + `rand_core-0.6.4`。
-# 服务线程、Bot 工作线程和客户端特效共用原版依赖。固定输入的对拍
-# 使用同版本 ChaCha12Rng。见 docs/12-rng.md §2。
 rand = "=0.8.5"
 rand_chacha = "=0.3.1"
-# Android 0x43b9d4 具名 Normal::sample。0.4.3 两张表和 Linux 采样逐位匹配，
-# 原版依赖的补丁版本未知。见 tools/normal_oracle.py 和 scatter_platforms.py。
 rand_distr = "=0.4.3"
-# ⚠️ **不加 `socket2`**：原版是 0.5.7，PR 写 0.6 且 lock 到 0.6.5，且"原版是否**直接**依赖它"未证。
-# OpenH264：原版路径串 `openh264-0.6.1`；`WelsGetCodecVersionEx` 报 Cisco 2.4.1/2401。
-# sys2 的**原版版本本身未知**（推断档）：0.6.0 是能嵌入观察到的那份 2.4.1 原生编解码器的版本，
-# **版本对上 ≠ 码流逐位**。
 openh264 = { version = "=0.6.1", optional = true }
 openh264-sys2 = { version = "=0.6.0", default-features = false, optional = true }
 minimp4 = { git = "https://github.com/darkskygit/minimp4.rs", rev = "f528d5dba523f926b575c1f1f60274233890d0c7", optional = true }
 
-# 0x48e178 / 0x48e258 (Android 2.0.60) 分别调 reqwest::blocking::get 和 Response::text。
-# Linux 使用 rustls。Windows 便携构建使用系统证书库与 Schannel，不要求安装 C 编译器。
 [target.'cfg(not(windows))'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "charset", "rustls-tls"], optional = true }
 
@@ -85,6 +44,4 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "charset", "native-tls"], optional = true }
 
 [dev-dependencies]
-# 夹具中的 Value 是外部测量，保留十进制原文直到 as_f64 / from_value。
-# 不改变实际收包从 JSON 直接反序列化到 f64 的路径。
 serde_json = { version = "1.0.154", features = ["arbitrary_precision"] }

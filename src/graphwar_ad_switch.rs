@@ -526,7 +526,7 @@ impl GraphwarAdSwitch {
 }
 
 #[cfg(not(feature = "player-build"))]
-include!("_scaffold/graphwar_ad_switch_diagnostics.rs");
+include!("../re/scaffold/graphwar_ad_switch_diagnostics.rs");
 
 // ---------------------------------------------------------------------------
 // 单测（**不碰引擎**：只测「类里没有第二份算术」）

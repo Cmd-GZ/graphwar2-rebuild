@@ -562,6 +562,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "gw2-re"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "clap",
+ "flate2",
+ "godot",
+ "gw2-rebuild",
+ "libc",
+ "rand 0.8.5",
+ "rand_chacha",
+ "rand_distr",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tiny_http",
+]
+
+[[package]]
 name = "gw2-rebuild"
 version = "0.1.0"
 dependencies = [

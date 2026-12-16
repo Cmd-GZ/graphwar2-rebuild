@@ -2808,7 +2808,7 @@ impl EntityDrawer {
 }
 
 #[cfg(not(feature = "player-build"))]
-include!("_scaffold/entity_drawer_diagnostics.rs");
+include!("../re/scaffold/entity_drawer_diagnostics.rs");
 
 // ---------------------------------------------------------------------------
 // 5. 单测（**不碰引擎**：只测「这个类用的是哪份常量/哪份算式」）

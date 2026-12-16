@@ -475,7 +475,7 @@ mod tests {
         // The installed vtables in fixtures/manager_callbacks.tsv have size 8.
         // Check the environments stored in the event handler, including live TCP.
         let mut expected = Vec::new();
-        for line in include_str!("../fixtures/game_client_truth.jsonl").lines() {
+        for line in include_str!("../re/fixtures/game_client_truth.jsonl").lines() {
             let slot: serde_json::Value = serde_json::from_str(line).unwrap();
             if slot["op"] != "add" {
                 break;
@@ -513,7 +513,7 @@ mod tests {
             .collect();
         entries.sort_unstable_by_key(|&(id, _)| id);
         let layout: Vec<_> = entries.into_iter().map(|(_, slot)| slot).collect();
-        let expected: Vec<_> = include_str!("../fixtures/server_connection_truth.jsonl")
+        let expected: Vec<_> = include_str!("../re/fixtures/server_connection_truth.jsonl")
             .lines().take(20).flat_map(|line| {
                 let manager: serde_json::Value = serde_json::from_str(line).unwrap();
                 manager["subs"].as_array().unwrap().iter()
@@ -562,7 +562,7 @@ mod tests {
 #[cfg(test)]
 mod recorded_removal_order {
     use crate as gw2_rebuild;
-    include!("../tests/support/manager_sync.rs");
+    include!("../re/tests/support/manager_sync.rs");
 
     #[test]
     fn replay_the_fifteen_linux_callbacks_in_both_observed_orders() {

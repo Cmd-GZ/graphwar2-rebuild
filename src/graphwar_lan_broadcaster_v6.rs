@@ -529,7 +529,7 @@ mod tests {
         let occupied = UdpSocket::bind(local).unwrap();
         let mut packets = VecDeque::new();
         let origin = Instant::now();
-        for (i, line) in include_str!("../fixtures/lan_lifetime_truth.jsonl")
+        for (i, line) in include_str!("../re/fixtures/lan_lifetime_truth.jsonl")
             .lines()
             .enumerate()
         {

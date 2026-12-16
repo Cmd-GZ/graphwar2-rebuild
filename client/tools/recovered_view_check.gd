@@ -29,7 +29,7 @@ extends SceneTree
 ## 这是**验收工具**，不是游戏逻辑（同 `selftest.gd` / `draw_classes_check.gd`，不进运行时路径）。
 
 const REC := "res://tools/recovered/"
-const SRC := "../recovered-src/"
+const SRC := "../re/recovered-src/"
 const EXTENSION_PATH := "res://gw2rebuild.gdextension"
 
 ## 原版 `GraphwarAdSwitch`（我们注册的类）**没有**的两个成员 —— 由 `AdContainer.gd` 自己点名：

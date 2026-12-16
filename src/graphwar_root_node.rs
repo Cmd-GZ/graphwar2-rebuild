@@ -5412,7 +5412,7 @@ impl GraphwarRootNode {
 }
 
 #[cfg(not(feature = "player-build"))]
-include!("_scaffold/graphwar_root_node_diagnostics.rs");
+include!("../re/scaffold/graphwar_root_node_diagnostics.rs");
 
 // ---------------------------------------------------------------------------
 // 单测（**不碰引擎**）

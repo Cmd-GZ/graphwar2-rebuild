@@ -704,7 +704,7 @@ mod parser_tests {
     fn native_parser_stages_and_eval_positions() {
         use std::panic::{catch_unwind, AssertUnwindSafe};
         let mut pairs = std::collections::HashSet::new();
-        let cases = include_str!("../fixtures/math_function_truth.jsonl");
+        let cases = include_str!("../re/fixtures/math_function_truth.jsonl");
         for line in cases.lines() {
             match serde_json::from_str::<Truth>(line).unwrap() {
                 Truth::Pattern { pattern } => assert_eq!(TOKEN_PATTERN, pattern),
@@ -1108,9 +1108,9 @@ mod simplify_tests {
     // Both tables share their inputs. H14 exercises argument reduction for sin(1e300).
     // Linux 0x4ebbe0 and Windows x64 RVA 0x2ce80 return different constant bits.
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-    const TRUTH: &str = include_str!("../fixtures/windows_simplify_truth.tsv");
+    const TRUTH: &str = include_str!("../re/fixtures/windows_simplify_truth.tsv");
     #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
-    const TRUTH: &str = include_str!("../fixtures/simplify_truth.tsv");
+    const TRUTH: &str = include_str!("../re/fixtures/simplify_truth.tsv");
 
     fn tag_of(v: u64) -> Function {
         use Function::*;

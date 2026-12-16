@@ -543,7 +543,7 @@ mod denom_truth_tests {
     //!    11 组，标注为"不在预注册输入集内"。
     use super::*;
 
-    const TRUTH: &str = include_str!("../fixtures/denom_drawers_math_truth.tsv");
+    const TRUTH: &str = include_str!("../re/fixtures/denom_drawers_math_truth.tsv");
 
     // ---------------------------------------------------------------- TSV 读
     fn table() -> (Vec<&'static str>, Vec<Vec<&'static str>>) {
@@ -1455,7 +1455,7 @@ mod heavy2_seg_tests {
     //! | `PX_C` | `0x3c4eab..0x3c4f1e` | `edi`=col, `r10d`=row |
     use super::mask_pixel;
 
-    const TRUTH: &str = include_str!("../fixtures/f3_heavy2_segtruth.tsv");
+    const TRUTH: &str = include_str!("../re/fixtures/f3_heavy2_segtruth.tsv");
 
     fn rows() -> Vec<(String, u64, u64, i32, i32)> {
         let mut out = Vec::new();
@@ -1550,7 +1550,7 @@ mod heavy2_rest {
     //! 这里断言的是**位模式全等**（f64 走 `to_bits()`），不是"数值接近"。
     use super::*;
 
-    const TSV: &str = include_str!("../fixtures/f3_heavy2_rest_truth.tsv");
+    const TSV: &str = include_str!("../re/fixtures/f3_heavy2_rest_truth.tsv");
 
     struct Row {
         target: String,

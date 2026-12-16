@@ -36,7 +36,7 @@ mod tests {
 
     /// 真实抓包样本：`(距基准的毫秒数, current_tick)`。
     fn samples() -> Vec<(i64, i64)> {
-        include_str!("../fixtures/ticks.tsv")
+        include_str!("../re/fixtures/ticks.tsv")
             .lines()
             .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
             .map(|l| {

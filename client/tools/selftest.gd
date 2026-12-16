@@ -3344,7 +3344,7 @@ const REPLAY_SAMPLE := "1793897298"
 ## 四个 `canonical` 串本身另有**独立**出处：`tools/replay_state.py`（Python 参考实现）与
 ## 内核 C ABI（`gw2_replay_state_at`）逐字符复核过 —— 三端同格式见 `docs/133` §5.2；
 ## 夹具里那四行与它们**逐字符相同**，等于三端对拍仍然成立。
-const REPLAY_FIXTURE := "fixtures/replay_player84.txt"
+const REPLAY_FIXTURE := "re/fixtures/replay_player84.txt"
 ## 被验的实现：回放驱动（`src/_scaffold/replay_driver.rs` + `replay_driver_class.rs`）。
 const REPLAY_DRIVER_CLASS := "GwReplayDriver"
 

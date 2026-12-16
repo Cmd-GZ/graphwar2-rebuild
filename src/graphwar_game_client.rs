@@ -1476,7 +1476,7 @@ mod f3_landing_tests {
         let mut client = after_initial_state();
         let handler = client.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
         let local = client.get_module::<GraphwarLocalPlayerManager>();
-        for line in include_str!("../fixtures/add_bot_requests.jsonl").lines() {
+        for line in include_str!("../re/fixtures/add_bot_requests.jsonl").lines() {
             let row: serde_json::Value = serde_json::from_str(line).unwrap();
             let level = row["level"].as_u64().unwrap() as u32;
             if let Some(index) = row["index"].as_u64() {

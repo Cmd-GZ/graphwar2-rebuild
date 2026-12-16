@@ -1813,7 +1813,7 @@ impl GraphwarPlane {
 }
 
 #[cfg(not(feature = "player-build"))]
-include!("_scaffold/graphwar_plane_diagnostics.rs");
+include!("../re/scaffold/graphwar_plane_diagnostics.rs");
 
 /// 棋盘内部调用，不向 Godot 暴露。
 impl GraphwarPlane {
@@ -1877,7 +1877,7 @@ mod tests {
 
     #[test]
     fn child_classes_match_the_original_init_calls() {
-        for row in include_str!("../fixtures/plane_init_truth.jsonl").lines() {
+        for row in include_str!("../re/fixtures/plane_init_truth.jsonl").lines() {
             let value: serde_json::Value = serde_json::from_str(row).unwrap();
             assert_eq!(value["created"], serde_json::json!(gp::PLANE_CHILD_CLASSES));
             assert_eq!(value["fields"], serde_json::json!([21, 22, 23]));

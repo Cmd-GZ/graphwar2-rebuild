@@ -1502,7 +1502,7 @@ mod old_evolution_tests {
             }).collect()
         };
         let mut checked = 0;
-        for line in include_str!("../fixtures/ai_gen_parity.tsv").lines().skip(1) {
+        for line in include_str!("../re/fixtures/ai_gen_parity.tsv").lines().skip(1) {
             let fields: Vec<_> = line.split('\t').collect();
             if fields[1] != "factory" { continue; }
             let mut key = [0u8; 32];
@@ -1999,7 +1999,7 @@ mod tests {
             rng.next_u64()
         };
         let mut stream = Words::new(&mut next);
-        let rows = include_str!("../fixtures/function_creation_truth.jsonl");
+        let rows = include_str!("../re/fixtures/function_creation_truth.jsonl");
         assert_eq!(rows.lines().count(), 512);
         for (i, line) in rows.lines().enumerate() {
             let case: Case = serde_json::from_str(line).unwrap();
@@ -2571,7 +2571,7 @@ mod tests {
     //   所以只登记、不比。
     #[test]
     fn token_stream_matches_the_binary_for_an_injected_key() {
-        let tsv = include_str!("../fixtures/ai_gen_parity.tsv");
+        let tsv = include_str!("../re/fixtures/ai_gen_parity.tsv");
         let mut checked = 0usize;
         let mut with_fill = 0usize; // 覆盖到“补齐”的行
         let mut factory_rows = 0usize;
@@ -2779,7 +2779,7 @@ mod tests {
     /// 命中数被夹成 1，并扣 `−(esi·step·100)`），也覆盖了 `dist` 取 min 后的减法。
     #[test]
     fn score_from_terms_matches_the_scoring_core_on_synthetic_results() {
-        let text = include_str!("../fixtures/score_truth_synth.tsv");
+        let text = include_str!("../re/fixtures/score_truth_synth.tsv");
         let mut n = 0usize;
         for line in text.lines() {
             if line.starts_with('#') || line.trim().is_empty() || line.starts_with("case\t") {

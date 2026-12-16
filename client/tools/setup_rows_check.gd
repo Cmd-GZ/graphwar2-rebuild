@@ -114,7 +114,7 @@ func inspect(trace: Dictionary) -> void:
 
 
 func exercise() -> void:
-	var path := ProjectSettings.globalize_path("res://").path_join("../fixtures/setup_rows_truth.jsonl").simplify_path()
+	var path := ProjectSettings.globalize_path("res://").path_join("../re/fixtures/setup_rows_truth.jsonl").simplify_path()
 	var trace := FileAccess.open(path, FileAccess.READ)
 	if not check(trace != null, "missing " + path):
 		return
