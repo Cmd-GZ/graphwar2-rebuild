@@ -57,6 +57,8 @@ func settled(cmd, previous, current):
     return true
 
 func run():
+    if DisplayServer.get_name() == "headless" and mini(root.size.x, root.size.y) < 100:
+        root.size = Vector2i(1920, 1160)
     var path := "res://main.tscn" if FileAccess.file_exists("res://Graphwar.gdextension") else "res://scenes/main.tscn"
     node = load(path).instantiate()
     root.add_child(node)

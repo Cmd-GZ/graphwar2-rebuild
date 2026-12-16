@@ -138,6 +138,7 @@ func check_entities(alive: Array, fade: float) -> void:
 
 
 func _run() -> void:
+	preload("res://tools/selftest_runner.gd").prepare_window(root)
 	main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 	await process_frame

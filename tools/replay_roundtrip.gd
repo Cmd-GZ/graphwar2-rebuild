@@ -295,6 +295,8 @@ func run():
 		quit(2)
 		return
 	print("REPLAYS ", dir)
+	if DisplayServer.get_name() == "headless" and mini(root.size.x, root.size.y) < 100:
+		root.size = Vector2i(1920, 1160)
 	var scene = load("res://scenes/main.tscn").instantiate()
 	root.add_child(scene)
 	await process_frame

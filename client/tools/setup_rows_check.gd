@@ -150,6 +150,7 @@ func exercise() -> void:
 
 func run() -> void:
 	OS.set_environment("GW2_BROKER_ADDR", "off")
+	preload("res://tools/selftest_runner.gd").prepare_window(root)
 	main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 	await process_frame

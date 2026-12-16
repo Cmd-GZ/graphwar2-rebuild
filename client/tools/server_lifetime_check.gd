@@ -102,6 +102,7 @@ func run() -> void:
 	var version_key := "application/config/version"
 	var configured: Variant = ProjectSettings.get_setting(version_key)
 	ProjectSettings.set_setting(version_key, "test-override")
+	preload("res://tools/selftest_runner.gd").prepare_window(root)
 	main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 	await process_frame

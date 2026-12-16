@@ -15,9 +15,14 @@ const CLIENT_VERSION := "0.1.0"
 func _initialize() -> void:
 	_run.call_deferred()
 
+## Godot's dummy display can start at 64×64. Size the test window before
+## mounting the full scene so the extra-button containers can settle.
+static func prepare_window(window: Window) -> void:
+	if DisplayServer.get_name() == "headless" and mini(window.size.x, window.size.y) < 100:
+		window.size = Vector2i(1920, 1160)
+
 func _run() -> void:
-	if DisplayServer.get_name() == "headless":
-		root.size = Vector2i(1920, 1160)
+	prepare_window(root)
 
 	var scene: PackedScene = load(MAIN_SCENE_PATH)
 	if scene == null:

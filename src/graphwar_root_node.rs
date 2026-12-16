@@ -5206,22 +5206,6 @@ impl INode for GraphwarRootNode {
         }
     }
 
-    fn enter_tree(&mut self) {
-        // Headless dummy DisplayServer starts at 64x64, where the recovered
-        // ExtraOptionsHBox/ExtraOptionPad item_rect_changed feedback loop oscillates
-        // and overflows Godot's message queue during full main.tscn boot.
-        if DisplayServer::singleton().get_name().to_string() == "headless"
-            && self.base().get_node_or_null("VBoxContainer").is_some()
-        {
-            if let Some(mut win) = self.base().get_window() {
-                let sz = win.get_size();
-                if sz.x < 100 || sz.y < 100 {
-                    win.set_size(Vector2i::new(1920, 1160));
-                }
-            }
-        }
-    }
-
     /// `_ready`：扫描 `ScreensControl`、挂载输入框和两个按钮管理器、`GraphwarCampaignControl`、
     /// `GodotPlayScreenHost`、`GodotAudioControl`、`GraphwarPlayerScreenControl`、`LiveLobbyControl`、
     /// `LiveReplayScreenControl`，最后设置 `VersionLabel`。准备页在子节点 ready 时已经接线。

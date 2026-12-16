@@ -290,6 +290,7 @@ func run() -> void:
 		OS.unset_environment("GW2_BROKER_ADDR")
 		OS.set_environment("GW2_BROKER_URL", "http://127.0.0.1:%d/graphwar_II_ip.txt" % directory.get_local_port())
 		OS.set_environment("NO_PROXY", "127.0.0.1,localhost")
+	preload("res://tools/selftest_runner.gd").prepare_window(root)
 	main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 	await process_frame

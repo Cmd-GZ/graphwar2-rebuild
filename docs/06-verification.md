@@ -4104,3 +4104,24 @@ cargo test --offline --test replay_endings_truth -- --include-ignored
 python3 tools/classdb_scene.py --check --exact --client .gw2-build/client
 python3 tools/test_batch4_accounting.py
 ```
+
+## 141. 默认虚方法与类实现的查询
+
+〔观测〕承接 [§140](#140-类注册入口与回调表)，分别执行 Struct 的 `default_get_virtual` 和 ITraitImpl 的 `get_virtual`。以本机 Cargo 锁定的 `gdextension-api 0.5.1` 内 Godot 4.7 数据为输入，取这 12 个类的所有基类及祖先所列虚方法的并集，共 31 个名称。每份镜像查询 `12 × 2 × 31 = 744` 次，再把签名哈希最低位取反逐项重试。探针代入 `StringName` 的拼写，经各镜像自身的格式化写入函数生成字符串。两端查询和字符串的释放执行各自的指令。
+
+〔观测〕Linux、Android、Windows 及 macOS 两种架构原版都返回 [42 条非空结果](../fixtures/gdext_virtuals.tsv)，错误哈希全部返回空。Linux 每个地址都能对回独立取得的 [ClassDB 包装函数](../fixtures/classdb_bindings.tsv)。
+
+| 查询入口 | `_ready` | `_process` | `_draw` | `_gui_input` | 其余 27 项 |
+|---|---:|---:|---:|---:|---:|
+| 默认 | 12 | 0 | 0 | 0 | 0 |
+| 类实现 | 12 | 11 | 6 | 1 | 0 |
+
+〔观测〕以 `GraphwarRootNode` 为例，Linux `0x40e250` 对 `_ready` 返回 `0x39f1a0`，`0x40cdc0` 返回 `0x3aaa60`，二者对同签名的 `_enter_tree` 都返回空。两条 `_ready` 记录来自分别查询两个入口。仅凭查询结果无法确定一帧的调用次数。
+
+〔观测〕`aec502e` 的 Linux 玩家版仅多出根节点的 `_enter_tree`。该回调为测试修改窗口大小。去掉它后，直接在 64×64 的无窗口测试窗口挂载全场景，音频回放检查曾崩溃。由脚本先设为 1920×1160 后，55 项音频回放检查通过。测试和构建脚本现负责设置小于 100 像素的无窗口视口，常规启动不增加虚方法。新版玩家版与五份原版按类、入口、方法和签名逐项相符。此次只核对返回目标的有无和 Linux 原版包装入口，未逐一比对所有回调体。
+
+```bash
+.reference/venv/bin/python tools/gdext_virtuals.py --check --player .gw2-build/client/libgw2_rebuild.so
+python3 tools/classdb_scene.py --check --exact --client .gw2-build/client
+python3 tools/live_replay_check.py
+```

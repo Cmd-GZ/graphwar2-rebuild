@@ -19,6 +19,8 @@ func audio_ready() -> bool:
 func run() -> void:
 	var ok := false
 	if ClassDB.class_exists("GraphwarRootNode"):
+		if DisplayServer.get_name() == "headless" and mini(root.size.x, root.size.y) < 100:
+			root.size = Vector2i(1920, 1160)
 		var packed := load("res://scenes/main.tscn") as PackedScene
 		if packed:
 			var main := packed.instantiate()

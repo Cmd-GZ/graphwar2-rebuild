@@ -78,6 +78,7 @@ func run() -> void:
 				"Use a clean directory so this test cannot replace an existing capture"):
 			finish()
 			return
+	preload("res://tools/selftest_runner.gd").prepare_window(root)
 	var main: Node = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 	await process_frame

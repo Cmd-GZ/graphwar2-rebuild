@@ -37,6 +37,8 @@ func run():
         var f = FileAccess.open(CONFIG, FileAccess.WRITE)
         f.store_string(text)
         f.close()
+    if DisplayServer.get_name() == "headless" and mini(root.size.x, root.size.y) < 100:
+        root.size = Vector2i(1920, 1160)
     var path := "res://main.tscn" if FileAccess.file_exists("res://Graphwar.gdextension") else "res://scenes/main.tscn"
     var scene = load(path).instantiate()
     root.add_child(scene)

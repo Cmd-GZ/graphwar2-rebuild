@@ -89,6 +89,7 @@ func session(id: int, process_before_rewind: bool) -> void:
 
 
 func run() -> void:
+	preload("res://tools/selftest_runner.gd").prepare_window(root)
 	main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 	main.set_process(false)

@@ -20,6 +20,8 @@ func _initialize():
 
 func run():
     var original := FileAccess.file_exists("res://Graphwar.gdextension")
+    if DisplayServer.get_name() == "headless" and mini(root.size.x, root.size.y) < 100:
+        root.size = Vector2i(1920, 1160)
     var path := "res://main.tscn" if original else "res://scenes/main.tscn"
     var node = load(path).instantiate()
     root.add_child(node)
