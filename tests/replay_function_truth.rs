@@ -52,14 +52,22 @@ fn compare(errors: &mut Vec<String>, label: &str, data: &[u8], want: &[u8]) {
     ignore = "loads the supplied 2.0.60 DLL and replays"
 )]
 fn replay_endpoints_and_original_point_vectors() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(".reference/replays/gw2-replays-snapshot/replays");
+    // Cross-built Windows executables can run in a different checkout. The
+    // original DLL loader already resolves its pinned image from this root.
+    let root = if WINDOWS_DLL {
+        "."
+    } else {
+        env!("CARGO_MANIFEST_DIR")
+    };
+    let dir = std::path::Path::new(root).join(".reference/replays/gw2-replays-snapshot/replays");
     if !dir.exists() && !WINDOWS_DLL {
         eprintln!("no local replay snapshot");
         return;
     }
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
     let mut windows = windows_replay::Client::new();
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    let mut trace = windows_replay::Trace::new();
     let mut oracle = std::env::var_os("GW2_ORACLE_PYTHON")
         .filter(|_| !WINDOWS_DLL)
         .map(|python| {
@@ -137,6 +145,7 @@ fn replay_endpoints_and_original_point_vectors() {
                 windows.setup([events[team], events[mode], events[info]], sid);
                 let want = windows.project(events[index], sid, end, None);
                 compare(&mut errors, &label, &data, &want);
+                trace.observe(&replay, index, sid, &want);
             }
             if let Some(ref mut oracle) = oracle {
                 let mut want = vec![0; n * 16];

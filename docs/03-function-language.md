@@ -105,7 +105,7 @@
 
 ### 5.1 零下标入口与偏移
 
-〔逐位〕化简样本 H14 的 `sin(1e300)` 在本机 Linux 返回 `bfea2c16b010e385`，在 Windows 原版记录和本机 Wine 返回 `bfe52ec076f4df9b`。另有三个样本在原版与探针之间只差非 `CONST` 词元第二个字的内容。化简测试逐项比较游标、判别值和所有常数位型，完整缓冲区另报，见[验证 §120](06-verification.md#120-windows-函数与回放点列)。
+〔逐位〕化简样本 H14 的 `sin(1e300)` 在本机 Linux 返回 `bfea2c16b010e385`，在历史 Windows 记录、Windows 11 客体和本机 Wine 的 `0x027f` 下返回 `bfe52ec076f4df9b`。另有三个样本在原版与探针之间只差非 `CONST` 词元第二个字的内容。化简测试逐项比较游标、判别值和所有常数位型，完整缓冲区另报，见[验证 §120](06-verification.md#120-windows-函数与回放点列)。 Windows 11 切换到 `0x037f` 后的 H14 与历史记录不再一致，见[验证 §137](06-verification.md#137-windows-11-与-wine-的同机数值对照)。
 
 〔观测〕Windows COFF 单独保留 `MathFunction::evaluate`、`simplify`、`to_string`。这三个入口都在栈上创建初值为零的游标，分别调用对应的递归函数。化简返回新序列，只消费第一棵子树。〔推断〕复原时用 `MathFunction` 承接化简结果，原版源码是否另有同布局的返回类型未知。
 

@@ -87,7 +87,7 @@ $PWD/.reference/venv/bin/python tools/parse_matrix.py --check-truth
 ## 6. 跨架构与跨平台验证
 
 - **Linux x86-64 vs Android arm64**：在 175 组跨架构数值核心对拍中，168 组逐位相同，其余 7 组仅差 `NaN` 符号位；7 张核心常量表中有 5 张逐字节相同（详见 [19-android.md](19-android.md)）。
-- **Windows 2.0.60 DLL（PE32+）**：仓库吸收了 PR #1 的证据层（10 个 probe 与 16 份真值/静态锚夹具）。在 Linux 本机使用 `tools/windows_pe_check.py` 独立复核的结果：298 条 `(rva, bytes)` 静态指令锚逐字节全中；30,106 行数学真值中 18,422 行经 unicorn 逐位匹配（0 diff），另有 3,834 行经 x87 超越单元、7,850 行经 `msvcrt.dll` IAT 跳板。§41 在 Wine 中直接执行全部 30,106 个输入，同进程对照和历史真机结果分别统计，见 [CONFLICTS.md](CONFLICTS.md) C-12。
+- **Windows 2.0.60 DLL（PE32+）**：仓库吸收了 PR #1 的证据层（10 个 probe 与 16 份真值/静态锚夹具）。在 Linux 本机使用 `tools/windows_pe_check.py` 独立复核的结果：298 条 `(rva, bytes)` 静态指令锚逐字节全中；30,106 行数学真值中 18,422 行经 unicorn 逐位匹配（0 diff），另有 3,834 行经 x87 超越单元、7,850 行经 `msvcrt.dll` IAT 跳板。§41、§137 在 Wine 和 Windows 11 客体内直接执行全部 30,106 个输入，同进程对照和历史真机结果分别统计，见 [CONFLICTS.md](CONFLICTS.md) C-12。
 
 ## 7. 函数级与模块级覆盖率校验
 
@@ -1061,7 +1061,7 @@ cargo test --offline --release --lib recursive_strings_match_every_original_retu
 
 〔逐位〕本机 AMD Ryzen 9 7945HX、Wine 11.23、Windows GNU 目标。原先的 Windows 构建经默认数学库计算，`ln(-2)` 的 NaN 符号位与原版相反，且 `path.tsv` 的零基序号 64、66、71 三条正弦曲线有坐标差异。在 Windows x64 的正式求值路径使用 `src/_scaffold/windows_math.rs` 后，控制字 `0x037f` 和 `0x027f` 下，同一进程内上表每项与原版一致。构造矩阵有 49,742 次求值，真实回放文本有 117,747 次。控制字在测试结束后还原。
 
-〔观测〕另外将原版 DLL 本次输出与**历史 Windows 真机夹具**比较，保留两组结果。控制字 `0x037f` 时 `sin`、`cos` 各相差 1,216 条，`exp` 相差 472 条，`pow` 相差 1,948 条。切换至历史记录注明的 `0x027f` 后，这四项全部一致。其余三项在两种精度下都仍有 139 条差异，分为 `ln` 1 条、`log10` 66 条、`tan` 72 条。〔未知〕尚无同一台原生 Windows 主机上的复跑来区分处理器与系统库版本的影响。没有用 Wine 结果改写真机夹具。见 [C-12](CONFLICTS.md)。
+〔观测〕另外将原版 DLL 本次输出与**历史 Windows 真机夹具**比较，保留两组结果。控制字 `0x037f` 时 `sin`、`cos` 各相差 1,216 条，`exp` 相差 472 条，`pow` 相差 1,948 条。切换至历史记录注明的 `0x027f` 后，这四项全部一致。其余三项在两种精度下都仍有 139 条差异，分为 `ln` 1 条、`log10` 66 条、`tan` 72 条。同一物理 CPU 上的 Windows 11 客体只保留了其中的 `ln` 差异，见 [验证 §137](06-verification.md#137-windows-11-与-wine-的同机数值对照)。历史夹具保持原样。
 
 先按 [构建 §4](18-build.md) 配好 Windows 目标、`WIN` 和运行库。下面的测试需要本地原版 DLL 和冻结快照。交叉编译在 Linux 上进行，Wine 从仓库根目录启动。
 
@@ -3510,7 +3510,7 @@ cargo test --offline --test misc_modules
 | 本机 Linux | 1,291 | 8,069,269 | 129,108,304 | 101 / 17 |
 | Wine 下 Windows x64 | 1,291 | 8,069,266 | 129,108,256 | 101 / 17 |
 
-〔逐位〕Windows 还直接比较 101 条控制组点列的全部字节。两平台之间有 548 条的点数或 CRC 不同，只有 `1782763618` 第 212 条（零起，所有者 6529）改变了点数，Linux 为 5,400，Windows 为 5,397。Linux 仍逐条断言原始归档计数与 CRC。Windows 只用它们报告跨环境差异，验收直接比较本次原版 DLL 的每个坐标字节。此项只考察接收端的函数投影，不含整局碰撞结算，也无法据此认定录像的生成平台。§65 末尾两发的回放编号与本例不同。
+〔逐位〕Windows 还直接比较 101 条控制组点列的全部字节。本机 Linux 与 Wine 之间有 548 条的点数或 CRC 不同，只有 `1782763618` 第 212 条（零起，所有者 6529）改变了点数，Linux 为 5,400，Wine 为 5,397。Windows 11 复跑以及两份 PE 点列间的直接比较见 [验证 §137](06-verification.md#137-windows-11-与-wine-的同机数值对照)。Linux 仍逐条断言原始归档计数与 CRC。Windows 只用它们报告跨环境差异，验收直接比较本次原版 DLL 的每个坐标字节。此项只考察接收端的函数投影，不含整局碰撞结算，也无法据此认定录像的生成平台。§65 末尾两发的回放编号与本例不同。
 
 按[跨平台构建](18-build.md)准备编译器与原版运行库。`PY_WIN` 指向 Windows Python，`GAME_DLL` 指向原版 DLL，与其运行库同目录。Wine 使用能访问工程目录的盘符，测试可执行文件使用本次 Cargo 输出的确切路径。回放测试只保留一个离线客户端及模块句柄到测试进程退出，避免跨分配器析构。
 
@@ -3792,7 +3792,7 @@ cargo test --offline --test state_callbacks_truth --test turn_manager_truth --te
 
 〔逐位〕`tools/windows_campaign_paths.py` 取 Linux 战役的修正后表达式、起点、模式和障碍裁剪下标，直接调用 PE `MathFunction::new`（`0x2ead0`）和 `calculate_function`（`0x11d000`）。核对末点横坐标、点数及每个障碍命中点的双精度位型。15 组流程共 40 条保留路径，166,253 个点。〔观测〕小端坐标序列的 FNV-1a 64 位摘要有 10 条与 Linux 不同，包括第 2 关第 174 tick 的 5,462 点。测试按平台选用摘要，保留 409 步的事件、结算、网格和生命检查。摘要相同的路径未逐字节存档。这次没有在 Windows 原版中重跑整台战役服务器。
 
-〔逐位〕在本机 Wine、x87 `0x027f` 下，直接调用 Windows DLL 的七个数学入口，复原端对 30,106 个输入逐位一致。历史真机严格对照仍失败，`ln` 1、`log10` 66、`tan` 72 条与本机不同。原版 DLL 与历史记录有相同的差异。原始 TSV 保留不变，见 [C-12](CONFLICTS.md)。同进程开关只用于测试。§41 的算子派发还另测 `0x037f`。
+〔逐位〕在本机 Wine、x87 `0x027f` 下，直接调用 Windows DLL 的七个数学入口，复原端对 30,106 个输入逐位一致。历史真机严格对照仍失败，`ln` 1、`log10` 66、`tan` 72 条与本机不同。原版 DLL 与历史记录有相同的差异。原始 TSV 保留不变，见 [C-12](CONFLICTS.md)。同进程开关只用于测试。§41 的算子派发还另测 `0x037f`。 Windows 11 复跑见 [验证 §137](06-verification.md#137-windows-11-与-wine-的同机数值对照)。
 
 在 Linux 上运行以下检查。
 
@@ -3949,3 +3949,49 @@ $P tools/obstacle_drawer_oracle.py --check
 $P tools/obstacle_lifetime_oracle.py --check
 $P tools/function_button_oracle.py --check
 ```
+
+## 137. Windows 11 与 Wine 的同机数值对照
+
+〔观测〕同一台 AMD Ryzen 9 7945HX，Windows 11 Pro 26H2 x64（KVM、host-passthrough、26300.10251）与 Wine 11.23。两侧直接执行 §41 指纹的原版 Windows 2.0.60 DLL。Windows 的 `msvcrt.dll` 为 `7.0.26100.10248`，SHA-256 为 `e045e776fe219818f50793ceb5024cb020f3e6a04c04d97a7712e4117025e9d9`。构建、原版载入与窗口核验见[构建记录](18-build.md#试玩构建与验收)。虚拟机使用微软系统运行库，未换物理处理器。
+
+### 137.1 当前原版、复原端和历史记录
+
+〔逐位〕在两个环境中分别设置 x87 控制字 `0x027f` 和 `0x037f`。每次复原端都与同进程原版吻合全部 30,106 个返回位型。Windows 11 上还逐项对了 §41 的算子分派、7,106 组构造输入、16,821 组回放输入及 224 条曲线的 13,511 个点。每种精度的解析、求值、坐标对照都没有差异。下面的差异只比较本次**原版**与[历史 Windows 数学表](../fixtures/windows_math_truth.tsv)。
+
+| 运行环境 | 控制字 | sin | cos | tan | exp | ln | log10 | pow |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Windows 11 | `027f` | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
+| Wine | `027f` | 0 | 0 | 72 | 0 | 1 | 66 | 0 |
+| Windows 11 | `037f` | 1,216 | 1,216 | 0 | 472 | 1 | 0 | 1,948 |
+| Wine | `037f` | 1,216 | 1,216 | 72 | 472 | 1 | 66 | 1,948 |
+
+〔逐位〕`tan`、`log10` 的跳板 RVA `0x1374bd0`、`0x1374b78` 分别读 `0x19c21b0`、`0x19c2128`。两个环境中，这两个槽的实际地址都等于各自系统 MSVCRT 的导出地址。直接调用与经跳板调用对 2,901 个 `tan` 和 4,949 个 `log10` 输入逐位相同。这 138 条跨环境差异可在系统库入口独立复现。另以 Windows 11 的 UCRT 代替七个数学入口作反例，两种精度分别相差 7,633、5,243 条。
+
+〔逐位〕`ln` 的唯一历史差异在第 17,729 行，输入 `3ff1cb0395302059`。`0x1375890` 在 `0x13758ee` 调用 `__logl_internal`（`0x1378a80`），此例走 `FYL2XP1`，在 `0x13758f6` 存回双精度。两侧两种精度的 80 位中间结果都是 `3ffbd988ac7125d69c00`，恰在历史值 `3fbb31158e24bad3` 与相邻值 `3fbb31158e24bad4` 的中点。按最近偶数舍入得到后一值，差 1 ULP。独立的 110 位十进制对数结果位于从历史值向上 `0.499790093673808604` ULP 处。〔未知〕未见历史主机上的 80 位中间值，不能反推其处理器或控制设置。历史严格测试仍失败，保留原表与 [C-12](CONFLICTS.md)。
+
+〔逐位〕Windows 11 上 `--check-fields` 对 70 次求值、104 次化简的有效字段与 224 条轨迹均通过。与历史 Windows 输出比，`027f` 三表相同，`037f` 的化简第 83 行（H14）、轨迹第 155 行（`exp`）不同，均从零编号。两种精度下，原版与适配器的完整化简缓冲区仍差 §120 的 J03、J08、K01 三条。〔观测〕§121 两种精度的原版搜索也重现了原有差分记录。§129 的 40 条战役轨迹共 166,253 个点，与对应的 PE 夹具相符。
+
+### 137.2 直接比较两侧原版点列
+
+〔逐位〕按 §120 对 1,291 条自然端点路径执行同一个测试 EXE。每轮先比较同进程原版和复原端，每轮均为 8,069,266 点、129,108,256 字节完全一致。另有 101 条控制端点单独检查。下表只比较自然端点的两份**原版**点列。横纵坐标按各自的 64 位位型计，四组均无点数差异。
+
+| 左侧 | 右侧 | 变化的路径 | 变化的 x | 变化的 y | 各侧与 Linux 归档点数或 CRC 不同 |
+|---|---|---:|---:|---:|---|
+| Wine `027f` | Windows 11 `027f` | 60 | 0 | 52,705 | 548 / 551 |
+| Wine `037f` | Windows 11 `037f` | 60 | 0 | 52,707 | 434 / 437 |
+| Wine `027f` | Wine `037f` | 329 | 842 | 113,256 | 548 / 434 |
+| Windows 11 `027f` | Windows 11 `037f` | 329 | 842 | 113,248 | 551 / 437 |
+
+〔观测〕两组同精度的 60 条差异属于同样的 26 份回放，按夹具顺序把 `回放号:事件序号` 逐行用 LF 结尾，SHA-256 为 `32df1fcc4111d45b042fd662d0739de4034a5a3a447513dd71a105733d6c6c2d`。其中 43 条在两侧均与 Linux 不同，7 条仅 Wine 不同，10 条仅 Windows 11 不同。`corrected_function` 转小写后有 56 条含 `tan`、4 条含 `log`。这是文本分类，未逐次记录每个中间算子。点列投影的结果不能推广到整局结算或推断录像来自哪个系统。
+
+### 137.3 复跑
+
+在 Windows x64 用 §120 的原版目录与冻结回放。下例用[便携工具链](18-build.md#试玩构建与验收)的 PowerShell 环境，先按该节准备 `$bin`、`$python`、`$lib`、`$original`。`--build-from` 读取本机构建目标和宿主过程宏目录，以及该次 Cargo 构建脚本给出的本机库路径。`windows_runtime_probe.py --check` 不带 DLL 时只复核历史样本与舍入区间。
+
+```powershell
+& "$bin\rustc.exe" --crate-type cdylib --edition=2021 -C opt-level=3 -C linker=rust-lld.exe tests\support\windows_x87.rs -o "$lib\control.dll"
+& $python -I tools\windows_runtime_probe.py --check --original $original --x87 "$lib\control.dll"
+& $python -I tools\windows_path_probe.py --original $original --check-fields --build-from "$lib\libgw2_rebuild.rlib" --rustc "$bin\rustc.exe" --linker rust-lld.exe --candidate "$lib\paths.dll"
+```
+
+在两侧从同样的仓库根目录运行同一份 `replay_function_truth` Windows 测试程序，加 `--include-ignored --test-threads=1 --nocapture`。分别把进程变量 `GW2_WINDOWS_POINT_CW` 设为 `027f`、`037f`，`GW2_WINDOWS_POINT_TRACE` 指向各自全新的本地文件。每次均须先确认该次测试通过。把本地文件放在同一机器后用 `python tools/windows_replay_compare.py LEFT RIGHT --replays .reference/replays/gw2-replays-snapshot/replays`。比较器核对事件顺序和双方所有者，拒绝截断、控制字漂移或尾随字节。原始点列不入库。

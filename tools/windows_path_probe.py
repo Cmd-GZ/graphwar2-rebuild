@@ -222,15 +222,36 @@ class Candidate:
         return self.evaluate(token_array(tokens), len(tokens), x, y, dy)
 
 
-def build_adapter(rlib, output, rustc):
+def cargo_search_paths(rlib):
+    """Replay Cargo's target/host split and native search paths for a local build."""
+    profile = next(parent for parent in rlib.resolve().parents if parent.name in ("release", "debug"))
+    yield "dependency=" + str(profile / "deps")
+    if profile.parent.name.startswith("x86_64-pc-windows-"):
+        host_deps = profile.parent.parent / profile.name / "deps"
+        if host_deps.is_dir():
+            yield "dependency=" + str(host_deps)
+    # For example windows_x86_64_gnu emits a path into CARGO_HOME, outside
+    # profile/build. The user's cargo home and registry name need not be defaults.
+    seen = set()
+    for output in sorted((profile / "build").glob("*/output")):
+        for line in output.read_text(encoding="utf-8", errors="replace").splitlines():
+            match = re.fullmatch(r"cargo:{1,2}rustc-link-search=native=(.+)", line)
+            if match:
+                directory = Path(match[1])
+                if directory.is_absolute() and directory.is_dir() and directory not in seen:
+                    seen.add(directory)
+                    yield "native=" + str(directory)
+
+
+def build_adapter(rlib, output, rustc, linker=None):
     """Link only the tiny adapter to an existing crate; no Cargo invocation."""
-    profile = next(parent for parent in rlib.parents if parent.name in ("release", "debug"))
-    build_root = profile / "build"
     command = [str(rustc), "--edition=2021", "--crate-type=cdylib", "-C", "opt-level=3",
         "-C", "target-feature=+crt-static", str(ROOT / "tools/windows_path_probe.rs"),
-        "--extern", "gw2_rebuild=" + str(rlib.resolve()), "-L", "dependency=" + str(profile / "deps")]
-    for directory in sorted(build_root.glob("*/*/out")):
-        command += ["-L", "dependency=" + str(directory)]
+        "--extern", "gw2_rebuild=" + str(rlib.resolve())]
+    if linker:
+        command += ["-C", "linker=" + linker]
+    for search_path in cargo_search_paths(rlib):
+        command += ["-L", search_path]
     command += ["-o", str(output.resolve())]
     output.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(command, check=True, cwd=ROOT)
@@ -243,6 +264,7 @@ def main():
     parser.add_argument("--build-from", type=Path, nargs="?", const=ROOT / "target/release/libgw2_rebuild.rlib",
                         help="link adapter using existing production rlib; defaults to target/release/libgw2_rebuild.rlib")
     parser.add_argument("--rustc", type=Path, default=Path.home() / ".cargo/bin/rustc.exe")
+    parser.add_argument("--linker", help="rustc linker for --build-from, e.g. rust-lld.exe with portable Rust")
     parser.add_argument("--report", type=Path, help="full bits/report JSON, including discrepancies")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--out-dir", type=Path, help="new Windows fixtures; requires a fully matching candidate")
@@ -255,12 +277,14 @@ def main():
         parser.error("--out-dir requires --candidate")
     if args.build_from and not args.candidate:
         parser.error("--build-from requires --candidate output path")
+    if args.linker and not args.build_from:
+        parser.error("--linker requires --build-from")
     # Verify the oracle before compilation or any DLL entrypoint can run.
     oracle = Oracle(args.original)
     oracle.smoke()
     print("Original SHA256", ORIGINAL_SHA256, "ABI positive controls passed", flush=True)
     if args.build_from:
-        build_adapter(args.build_from, args.candidate, args.rustc)
+        build_adapter(args.build_from, args.candidate, args.rustc, args.linker)
     candidate = Candidate(args.candidate) if args.candidate else None
     rows, output_eval, output_path, output_simplify = [], [], [], []
     counts = {kind: {"rows": 0, "linux_differences": 0, "candidate_differences": 0}

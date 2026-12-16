@@ -1,7 +1,34 @@
-"""Negative controls for the Windows path probe's token adapter."""
+"""Controls for the Windows path probe's token adapter and Cargo paths."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
-from windows_path_probe import exported_tokens
+from windows_path_probe import cargo_search_paths, exported_tokens
+
+
+class CargoPaths(unittest.TestCase):
+    def test_explicit_target_also_needs_host_proc_macros(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve() / "test build"
+            profile = root / "x86_64-pc-windows-gnu/release"
+            build = profile / "build/windows_x86_64_gnu-1234"
+            build.mkdir(parents=True)
+            lib = profile / "libgw2_rebuild.rlib"
+            deps = f"dependency={profile / 'deps'}"
+            self.assertEqual(list(cargo_search_paths(lib)), [deps])
+            host = root / "release/deps"
+            host.mkdir(parents=True)
+            imports = root / "cargo home/lib"
+            imports.mkdir(parents=True)
+            (build / "output").write_text(
+                f"cargo:rustc-link-search=native={imports}\n"
+                f"cargo::rustc-link-search=native={imports}\n"
+                f"cargo:rustc-link-search=native={root / 'missing'}\n"
+                "cargo:rustc-link-search=native=.\ncargo:rerun-if-changed=file\n",
+                encoding="utf-8")
+            self.assertEqual(list(cargo_search_paths(lib)), [deps, f"dependency={host}", f"native={imports}"])
+            self.assertEqual(list(cargo_search_paths(root / "release/libgw2_rebuild.rlib")),
+                             [f"dependency={host}"])
 
 
 class TokenExport(unittest.TestCase):

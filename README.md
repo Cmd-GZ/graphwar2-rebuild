@@ -74,7 +74,7 @@ python3 tools/coverage_matrix.py --check
 | 服务端循环与 Broker | 逐位 / 观测 | 活体双栈 TCP `game_server_thread` + LAN UDP `42968` + Broker 客户端已接入；`_scaffold/broker.rs` 为自建房间列表服务端 | 多客户端竞态与断线重连覆盖不全（[docs/09](docs/09-network.md)） |
 | 关卡生成与 21 关战役 | 逐位 | 散布模式 13/13 逐位复现；21 关标题、描述、参数与 5 关靶子部分命中复原（C-04）三平台逐位闭环 | 中心单障碍样本较少（[docs/10](docs/10-campaign.md)、[docs/11](docs/11-levelgen.md)） |
 | AI 进化与难度映射 | 逐位 / 观测 | 71 组参数、67 组随机化输入。两种搜索模式的 30 组受控 Linux 线程输入，逐项核对 1,252 次评分与 132 个返回个体 | 自然对局的熵与调度未知，见 [搜索过程](docs/13-ai.md) 和 [复跑方法](docs/06-verification.md#17-电脑玩家的完整搜索) |
-| GDExtension 与跨平台构建 | 观测 | Godot 4.7.2 注册成功（原版 12 类 + 自建 3 类）；Windows/Android 可交叉编译 | 跨平台真机完整验收与 Windows 宿主机复跑未齐（C-12，[docs/18](docs/18-build.md)、[docs/19](docs/19-android.md)） |
+| GDExtension 与跨平台构建 | 观测 | Godot 4.7.2 注册成功（原版 12 类 + 自建 3 类）；Windows/Android 可交叉编译，Windows 11 客体已验证离线构建和主菜单 | 跨平台真机全流程与历史 `ln` 舍入来源仍待核对（C-12，[docs/18](docs/18-build.md)、[docs/19](docs/19-android.md)） |
 | 资源提取与音频播放 | 观测 / 逐位 | 692 个包内文件 MD5 校验通过；活体 `GraphwarAudioControl`（5 静态音量槽 + `humm` 合成器 + 总线静音）已挂载 | 剩余音频边角触发点复核（[docs/17](docs/17-resources.md)） |
 | Godot 客户端 | 逐位 / 观测 | 纯原版 `main.tscn`、名字标签、20 份屏幕与条目场景、44 份原版 `views/*.gd`，全部 15 屏与四模式 60 Hz 运行时由原版 Rust 控制器驱动，`client/src/` 0 份仿制 GDScript（C-15 已关闭） | 仍需检查多个入口共用的实现、管理器调用与实际绘制路径（[docs/16](docs/16-client.md)、[docs/161-manager-gaps.md](docs/161-manager-gaps.md)） |
 

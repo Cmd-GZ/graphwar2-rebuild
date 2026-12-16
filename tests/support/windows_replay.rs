@@ -6,6 +6,48 @@ use std::{ptr, slice};
 
 #[path = "windows_image.rs"]
 mod windows_image;
+#[path = "windows_x87.rs"]
+mod windows_x87;
+
+/// Optional local comparison across Windows runtimes. Only the original
+/// vectors, before substituting any control endpoint, go into the trace.
+pub(super) struct Trace {
+    _guard: Option<windows_x87::Precision>,
+    word: u16,
+    file: Option<std::fs::File>,
+}
+
+impl Trace {
+    pub(super) fn new() -> Self {
+        let guard = std::env::var_os("GW2_WINDOWS_POINT_CW").map(|value| {
+            windows_x87::Precision::select(match value.to_str() {
+                Some("027f") => 0x027f,
+                Some("037f") => 0x037f,
+                _ => panic!("GW2_WINDOWS_POINT_CW must be 027f or 037f"),
+            })
+        });
+        let word = windows_x87::x87_control_word();
+        eprintln!("replay x87 control word {word:04x}");
+        let file = std::env::var_os("GW2_WINDOWS_POINT_TRACE")
+            .map(|path| std::fs::File::create_new(path).expect("need a fresh local trace path"));
+        Self {
+            _guard: guard,
+            word,
+            file,
+        }
+    }
+
+    pub(super) fn observe(&mut self, replay: &str, index: usize, sid: u32, data: &[u8]) {
+        use std::io::Write;
+        assert_eq!(windows_x87::x87_control_word(), self.word);
+        if let Some(file) = &mut self.file {
+            let word = self.word;
+            let n = data.len() / 16;
+            writeln!(file, "{replay} {index} {sid} {word:04x} {n}").unwrap();
+            file.write_all(data).unwrap();
+        }
+    }
+}
 
 const HIGH: usize = 1 << 63;
 type Storage = [MaybeUninit<usize>; 9];

@@ -24,7 +24,13 @@
 - Cargo 的 Git 缓存按 URL 分开保存。自动模式先用 `cargo tree --offline` 检查代理缓存是否齐全，否则尝试正常构建。只有锁定仓库更新失败才换源。`tools/cargo-github-proxy.toml` 由单次 Cargo 命令通过 `--config` 加载，两个源指定相同的完整提交号。保留 `--locked` 和调用者的 `--offline`，不写全局 Git 或 Cargo 配置。升级该依赖时同步修改代理配置并复跑构建测试。
 - `static.rust-lang.org` 与 `crates.io` 仍走原有路径。GitHub 代理无法修复这两个站点的访问错误。
 
-〔观测〕Linux x86_64 和 Wine 下的 Windows x64 工具链均用无 `.reference/` 的独立检出目录试跑，含中文、空格和 `&`。Linux 以独立 PCK 构建。Windows 以 EXE 构建，另用原版 ZIP 在工具和 Cargo 缓存均空的目录运行 `build.cmd --build-only`。测试通过 Wine 调用 Windows 版 PowerShell 7.4.6，实际下载并校验 Python、Godot 与五个 Rust 组件，完成编译、导入和主场景检查。还单独核验了文件选择框、文本形式的符号链接、离线复用与 `play.cmd` 进入可见主菜单。〔未知〕原生 Windows 宿主、系统自带 Windows PowerShell 5.1 和不同显卡驱动仍待实测。上述检查只说明构建与加载路径，不计入源码复原分子。
+〔观测〕Linux x86_64 和 Wine 下的 Windows x64 工具链均用无 `.reference/` 的独立检出目录试跑，含中文、空格和 `&`。Linux 以独立 PCK 构建。Windows 以 EXE 构建，另用原版 ZIP 在工具和 Cargo 缓存均空的目录运行 `build.cmd --build-only`。测试通过 Wine 调用 Windows 版 PowerShell 7.4.6，实际下载并校验 Python、Godot 与五个 Rust 组件，完成编译、导入和主场景检查。还单独核验了文件选择框、文本形式的符号链接、离线复用与 `play.cmd` 进入可见主菜单。上述检查只说明构建与加载路径，不计入源码复原分子。
+
+〔观测〕Windows 11 Pro 26H2 x64（KVM，26300.10251）的两次独立构建分别取 `c2e7de5` 和 `d41e12c` 的 Git 归档，符号链接在检出时按普通文本处理。先放入核对过的工具下载缓存、Cargo 依赖和玩家的 2.0.60 Windows 原始 ZIP，以系统 `powershell.exe` 引导本地 Python 3.14.11。两次 `build.cmd original.zip --portable --offline --build-only` 均从空目标目录用 GNU Rust 1.99.0 编译 `player-build`，耗时 277、255 秒，Godot 4.7.2 导入并返回 `GW2_CLIENT_READY`。未启用视频编码器。这里的离线缓存路径不覆盖 Windows 下的首次外网下载、代理、文件对话框或实体显卡。
+
+〔观测〕另在断网的 Windows 客体内直接启动同一 ZIP 中的原版 `Graphwar.exe`（Godot 4.7）和 `d41e12c` 的试玩工程（Godot 4.7.2）。两侧均缺 `VK_KHR_surface`，自动转用 D3D12 Forward+ 的 Microsoft Basic Render Driver。复原端用独立检查脚本读到主菜单可见、`msaa_2d=2`、视口 1280×729。原版发行 EXE 未给出脚本回执，以下画面对照不依赖外部脚本。
+
+〔逐位〕两端均直接打开主场景，未传 `--script` 或指定渲染器。参数同为 `--windowed --resolution 960x600 --audio-driver Dummy --max-fps 25 --quit-after 500`，另用 `--log-file` 分开记录引擎输出。以 `virsh screenshot` 实际得到的 1280×800 桌面为准，标题栏与任务栏之外的游戏区为 `x[0,1280) y[23,752)`。窗口标题分别确认了程序身份，指针停在按钮外。复原端与原版各取三帧稳定主菜单，比较逐行 RGB8，933,120 个像素全部相同，SHA-256 为 `e16a8b942a7d63d0232fe18e18a5925094773c4e36a2e0dfccab21f42ebfa46b`。范围仅限这个静态菜单，不覆盖对局帧、完整交互或实体显卡。
 
 〔观测〕2026-12-13 在三个站点下载的 Python ZIP 均为 12,663,205 字节，SHA-256 均与脚本固定值相同。在隔离副本中将首站替换成拒绝连接的回环地址，用 Wine 和 Windows 版 PowerShell 7.4.6 分别观察到阿里云下载成功、阿里云返回 HTTP 403 后由华为云下载成功。回环测试另覆盖等待首个响应、正文中断、低速超时、摘要不符和离线禁网。
 
@@ -200,8 +206,30 @@ rustc -L "native=${wlibs[0]}" --edition=2021 --crate-type=cdylib --target x86_64
 
 [验证 §41](06-verification.md) 与 §120 的可选同进程测试还需要原版 `.reference/windows/graphwarrust-2.0.60.dll`、冻结回放和该 DLL 导入的 MinGW 运行库。本机将 `libstdc++-6.dll`、`libgcc_s_seh-1.dll`、`libwinpthread-1.dll` 放在测试可执行文件所在目录，加载时使用程序目录与系统目录。原版和复原版使用各自的分配器。这里的额外运行库是原版的依赖。Windows 电脑玩家的独立原版执行用 64 位 Python 和 `unicorn`，另编译 `tests/support/windows_x87.rs` 作为进程内的测试辅助 DLL，见[验证 §121](06-verification.md#121-windows-电脑玩家的搜索与常数)。这些工具只用于复核。
 
-〔观测〕Windows x64 的数值内核单元测试默认逐位比较历史 Windows 真机记录。用 `GW2_WINDOWS_MATH_ORACLE=dll` 仅在本次测试中选择同进程原版 DLL，仍比较全部输入，并另报历史差异。该模式需要上述 DLL 及依赖，校验指纹后才调用。不影响客户端运行。Wine 的已知差异见 [C-12](CONFLICTS.md) 与[验证 §129](06-verification.md#129-出生点爆炸粒子与战役轨迹)。
+〔观测〕Windows x64 的数值内核单元测试默认逐位比较历史 Windows 真机记录。用 `GW2_WINDOWS_MATH_ORACLE=dll` 仅在本次测试中选择同进程原版 DLL，仍比较全部输入，并另报历史差异。该模式需要上述 DLL 及依赖，校验指纹后才调用。不影响客户端运行。历史、Wine 和 Windows 11 的结果分列在 [C-12](CONFLICTS.md) 与[验证 §137](06-verification.md#137-windows-11-与-wine-的同机数值对照)。
+
+复跑便携版时，从仓库根目录打开独立 PowerShell 会话。先完成上面的离线构建。原版 DLL 与其三个运行库放在同一目录。若复用另一测试目录的 Cargo 缓存，`CARGO_HOME` 需指向实际缓存。下面只改变本次会话，路径按 `d41e12c` 所用版本列出。
+
+```powershell
+$triple = "x86_64-pc-windows-gnu"
+$base = (Resolve-Path .gw2-build).Path
+$bin = "$base\tools\rust-1.99.0-$triple\bin"
+$python = "$base\python-3.14.11\python.exe"
+$lib = "$base\target\$triple\release"
+$original = (Resolve-Path .reference\windows\graphwarrust-2.0.60.dll).Path
+$env:PATH = "$bin;$env:PATH"
+$env:RUSTC = "$bin\rustc.exe"
+$env:CARGO_HOME = "$base\cargo-home"
+$env:CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = "rust-lld.exe"
+$common = @("--target-dir","$base\target","--release","--locked","--offline","--no-default-features","--features","player-build","--target",$triple)
+$env:GW2_WINDOWS_MATH_ORACLE = "dll"
+cargo test @common --lib matches_the_direct_original_windows_math_oracle -- --include-ignored --nocapture
+cargo test @common --test function_token_truth --test replay_function_truth --test windows_broker_truth -- --include-ignored --test-threads=1 --nocapture
+Remove-Item Env:GW2_WINDOWS_MATH_ORACLE
+```
+
+〔观测〕`windows_broker_truth` 中的端口占用测试需抢先绑定相同的 `0.0.0.0`。在本次 Windows 11 上先占 `127.0.0.1` 时通配监听仍能成功，使预期的绑定失败没有发生。改为同地址占用后，Windows 本机编译和交叉编译的九项测试均通过。服务端监听代码未变。
 
 - 平台适配（位于 `src/_scaffold/`）：`rng.rs` 在 Windows 下改用 `std::collections::hash_map::RandomState` 获取系统熵（替代 `/dev/urandom`）；`replaydiff.rs` 在 Windows 下将默认回放路径切至 `%APPDATA%\Godot\app_userdata\Graphwar\replays`。
 
-**尚未在真机验证**：Windows 真机加载 DLL、Android 真机/APK 导出（缺 `export_presets.cfg`、Android SDK 与 JDK）、macOS `.dylib` 及 `arm64` 桌面目标。
+**尚未在真机验证**：Windows 物理机的图形及全场交互、Android 真机/APK 导出（缺 `export_presets.cfg`、Android SDK 与 JDK）、macOS `.dylib` 及 `arm64` 桌面目标。
