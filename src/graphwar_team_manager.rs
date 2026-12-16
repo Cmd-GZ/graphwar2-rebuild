@@ -267,6 +267,10 @@ const _: () = {
 pub type TeamTable = GraphwarTeamManager;
 
 impl GraphwarTeamManager {
+    pub fn get_data(&self) -> Arc<Mutex<GraphwarTeamData>> {
+        Arc::clone(&self.data)
+    }
+
     pub fn new(
         handler: &mut GraphwarEventHandler,
         event_queue: Rc<RefCell<GraphwarEventQueue>>,

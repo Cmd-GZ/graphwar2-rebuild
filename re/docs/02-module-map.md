@@ -66,28 +66,20 @@ pub struct GraphwarModuleContainer {
 - **装配调用点**：容器本身没有 `init`/`process`，由外部装配：`GraphwarGameClient::new`（`0x517690`）注册 22 个管理器、`game_server_thread`（`0x4500c0`）注册 20 个、`GraphwarBackend::start_*` 各注册 1 个。`GraphwarEventQueue` 不在容器内，独立持有。
 - 两侧 22 个客户端管理器的 `size_of::<RefCell<M>>()` 尺寸序列在 arm64 与 x86-64 上逐项一致：`80, 120, 72, 80, 80, 32, 304, 40, 80, 40, 80, 88, 40, 80, 40, 176, 80, 80, 56, 80, 128, 80`（逐槽明细见 [161-manager-gaps.md](161-manager-gaps.md)）。
 
-## 5. `src/` 文件归属与混装待拆表
+## 5. `src/` 与 `re/` 双区隔离与剩余模块内收敛项
 
-本仓库约定 `src/` 根目录下的文件必须对应原版 82 个模块之一；自建的 GDExtension 桥接、C ABI 导出、报文装配、回放对拍器、Broker 服务端、Windows x87 数学兼容层等统一置于 `src/_scaffold/`。
+本仓库实行**复原源码区（`src/`、`client/`）与逆向验证工作区（`re/`）物理隔离**：
+- `src/` 根目录下**严格只保留 `lib.rs` 与原版 82 个扁平 `.rs` 模块文件**（1:1 对应 `coverage-matrix.tsv` 中的 82 个模块，零子目录、零非原版文件）；
+- 先前暂驻于 `src/` 的离线模拟与编号辅助文件（`game.rs`、`events.rs`、`plane.rs`、`server.rs`、`graphwar_shot_calculator/settle.rs`）已全部迁入 `re/scaffold/`，`src/math_function/to_text.rs` 已按原版单文件边界并回 `src/math_function.rs`；
+- Windows x64 DLL 额外保留的 5 个目录服务端模块（`room_server_room_provider`、`server_broker_http_handler`、`server_broker_provider_connection`、`server_broker_room_request_handler`、`server_broker_room_provider_handler`）及 `server_broker_request_connection` 的服务端半部均隔离于 `re/scaffold/`，不增减 Android 82 模块分母。
 
-〔观测〕Windows x64 DLL 还保留目录服务端代码。`server_broker_request_connection` 的浏览客户端仍在根目录，服务端半部按上述规则与 `server_broker_room_request_handler` 一起放在 `src/_scaffold/`。这两处由原版具名方法和[浏览端对拍](06-verification.md#131-目录浏览连接与系统统计)支持。同一目录还收录 [房间提供连接和目录处理器](06-verification.md#132-目录中的房间提供端) 及 [房间提供端](06-verification.md#133-提供端的房间数量和心跳)。`src/_scaffold/broker.rs` 是另一个自建模拟器。Windows 的额外入口不增减 Android 模块分母。
+原版 82 个模块文件内部仍待进一步剥离测试辅助类型的条目如下：
 
-当前存在跨模块混装或按主题拆分的文件登记如下（在缺乏明确边界证据或涉及大范围联动重构前保持现状）：
-
-| 仓库文件 | 实际涵盖的原版模块 / 内容 | 当前状态与说明 |
+| 仓库文件 | 模块内剩余待收敛项 | 当前状态与说明 |
 |---|---|---|
-| `src/graphwar_remote_event_handler.rs` | 上下行专用分派与诊断、房主判定 | 观测接口和测试容器已归 `src/_scaffold/remote.rs`，已移除旧演示分派。见[验证 §110](06-verification.md#110-远端事件与房主判定)和[验证 §111](06-verification.md#111-各端事件解码与空值)。 |
-| `src/events.rs` | `graphwar_event.rs` 的事件名和逻辑编号对照 | 74 个类型化变体和收发方法在 `src/graphwar_event.rs`。九字段 `GameInfo` 已归入 `src/graphwar_game_info.rs`，此处保留旧导入路径。`src/graphwar_event_handler.rs` 按事件本身的判别值派发，见[验证 §109](06-verification.md#109-订阅键与回调投递)。 |
-| `src/game.rs` | `graphwar_game_state_manager.rs` 与 `graphwar_function_manager.rs` | 同名文件保存实时 296 B 管理器、七个订阅、结算、`ShotLifecycle` 与 `LevelRules`。`game.rs` 的 `OfflineMatch` 供离线驱动使用，事件计数器在 `_scaffold/offline_events.rs`。`GraphwarGameState` 和 `GraphwarGameResult` 在 `graphwar_game_state_manager.rs`，旧的状态路径与离线判据在 `_scaffold/turnstate.rs`。 |
-| `src/plane.rs` | `graphwar_obstacle_manager.rs` 的位图掩膜逻辑 | 像素变换已迁入 `src/graphwar_plane.rs`，布局类型已建独立文件，掩膜实现暂留 `plane.rs`。 |
-| `src/server.rs` | `graphwar_tick_handler.rs` 的 `on_tick_request` 薄封装 | 第 3 槽的真实订阅和读写位于 `src/graphwar_server_connection_handler.rs`。固定握手样例移至 `src/_scaffold/offline_handshake.rs`，保留再导出。 |
-| `src/graphwar_function_evolutionator.rs` | 进化器本体 + 自建接线层（`SoldierEvolver`/`FunctionSlot`） | 接线层在原版归 `graphwar_computer_player_manager`，待后续迁出。 |
-| `src/graphwar_replay_control.rs` | 列表构造、刷新、逐帧填行、点击回读 | 控制器直接存放行节点和读取器。Godot 接线与调试目录在 `src/_scaffold/replay_screen.rs`。见[验证 §32](06-verification.md#32-回放列表与点击回读)。 |
-| `src/graphwar_replay_player.rs` | 原版播放器、检查点和回放事件注入 | `src/graphwar_replay_reader.rs` 管读取。离线快照、分析时钟、测试接口与 C ABI 已迁入 `src/_scaffold/replay.rs`，保留旧导入路径。 |
-| `src/graphwar_level_manager.rs` | 关卡开局分派、预览表构造与查表，另保留静态查询与存档辅助接口 | 预览表归属见[验证 §56](06-verification.md#56-安卓源码组归属与关卡预览表)。`src/graphwar_campaign_control.rs` 的合并参数表供预览构造读取，重复静态视图和存档接口仍需清理。 |
-| `src/effect_drawer.rs` | 原版单文件模块（含内联 `particles` / `runtime` 子模块） | 已按原版单文件边界并回单一 `.rs` 文件。 |
-| `src/graphwar_shot_calculator/settle.rs` | 按主题拆分 | 保持现状以利阅读，无归属歧义。 |
-| 障碍和 AI 使用的正态分布 | Android 的 `rand_distr::normal::Normal` 实例 | 采样与常量表来自依赖。给定随机字流的适配器在 `src/_scaffold/rng.rs`。见[采样与依赖对照](06-verification.md#116-随机障碍与正态分布)。 |
+| `src/graphwar_function_evolutionator.rs` | 进化器本体 + 离线接线辅助（`SoldierEvolver`/`FunctionSlot`） | 实时 Bot 已由 `src/graphwar_computer_player_manager.rs` 驱动，离线演化辅助供 `re/` 对拍复用。 |
+| `src/graphwar_level_manager.rs` | 关卡开局分派、预览表构造与查表 + 早期静态视图 | 实时客户端与服务端均已走 `GraphwarLevelManager::new/get_level_data/setup_level`。 |
+| `src/graphwar_game_state_manager.rs` | 296 B 实时状态管理器 + 早期 `ShotLifecycle`/`LevelRules` 模型 | 实时四模式均走 296 B `GraphwarGameStateManager` 本体。 |
 
 > 文件内函数顺序对照见 `fixtures/file_structure.tsv`（基于 `Location` 源码行号），共识别出 8 处我方文件内函数排列与原版顺序不同（主要在 `graphwar_game_client.rs`、`graphwar_turn_manager.rs`、`graphwar_function_input.rs`）。
 
@@ -112,16 +104,14 @@ Linux `.so` 的 13,263 个 `.text` 起点中，12,736 个未进 527 行项目行
 
 下表汇集了此前地址排查中尚未闭环的核心技术悬案（已结案的 `0x3e6830` drop glue、`0x3c2530` 可达性、`0x9baa10 = bcmp`、`0x9bb030 = 0x514b40`、`0x3d38f0 = subscribe_to_event`、`0x554730/750/770` 为第三方 X.509/CRL 代码等不再保留为悬案）：
 
-| 主题 / 地址 | 当前状态 | 缺失的证据 / 建议查法 |
+| 主题 / 地址 | 当前状态 | 裁决证据 / 剩余说明 |
 |---|---|---|
-| `0x418820` 修改的战役按钮布尔属性名与 GOT 槽 `0x9ba978` 静态映射 | 已证谓词 `i <= n+1`，行为面指向可见性控制，但 `0x8ab200` 体内未直接引用 `"set_visible"` | 解析 `0x8a9xxx..0x8b4xxx` 的 gdext 接口名注册循环，建立完整「接口名 ↔ GOT 槽」表（见 [CONFLICTS.md](CONFLICTS.md) C-16/C-17）。 |
-| `LevelData` 与开局验收闭包的边界 | 〔观测〕预览值 `+0x30` 存放可选回合上限。`0x442aa0` 插入预览数据，开局的 `0x466d20` 另用闭包验收布局。 | 预览字段见[战役 §7](10-campaign.md)，布局谓词与重试路径按关卡另验。 |
-| `add_soldier`（arm64 `0x49d2fc`）的 x86 地址（注：`FunctionDrawer::draw` arm64 `0x3911b4` 已解出对应 Linux **`0x4993c0`** / Win `0x15c030`，见 [16-client.md](16-client.md) §69） | 未知（`add_soldier`） | 从 arm64 函数体内提取唯一 `Location` 行号回查 x86 引用者。 |
-| `computer_function_thread`（Linux `0x47a300`，Android `0x4afef0`） | 〔观测〕无 `Location`。闭包 `0x438780` 的 `0x438810` 调用，两个模式均执行到原版通道发送 | 已定位。`tools/computer_player_oracle.py` 和 [13-ai.md](13-ai.md) §4–5 |
-| 零锚函数簇（`0x4a0810..0x4ae320`、绘制薄壳） | 需结合调用上下文、Android 符号或运行时观测辨认 | `0x5147b0/7f0/8a0` 已分别定位到后端的关卡设置、停客户端和启服务端，见 [§33](06-verification.md#33-后端订阅与客户端替换) 与 [§51](06-verification.md#51-本机服务端与房间广播)。`0x4993c0` 是 `FunctionDrawer::draw`，绘制 5 枚彗星头圆，见 [16-client.md](16-client.md) §69。 |
-| `EntityDrawer::draw` 第三箭头角度 `0x198` 来源及两组是否共绘 | 未知 | 交叉核对 `0x4b2ebe` 附近浮点常量，验证 `0x198` 与 `A0 + 4π/3` 关系。 |
-| `GraphwarGameClient` 订阅表第 25 个栈槽（`0x196af0`） | 未知（循环仅读 24 项） | 按 0x18 步长展开该只读表，确认第 25 项是否为表尾填充。 |
-| Android 商店/内购 `0x450744`（324 B，与 `lock`/`unlock` 同尺寸） | 推断（疑似 pending 分支） | 结合三形态 `callers` 比对 `lock`/`unlock` 调用者集合。 |
+| `LevelData` 与开局验收闭包的边界 | 〔观测〕已定位 | 预览值 `+0x30` 存放可选回合上限；`0x4ad380` 构造预览表，`0x466d20` 另用闭包验收布局（见[战役 §7](10-campaign.md)）。 |
+| `GraphwarSoldierManager::add_soldier`（arm64 `0x49d2fc` / Win 2.0.60 `0x180120ad0`） | 〔观测〕已结案（Linux x86-64 内联） | macOS 2.0.53/54 存在独立符号，2.0.57/60 与 Linux 2.0.60 x86-64 中均内联进 `GraphwarGameStateManager::add_soldier_to_player`（`0x474a10`）。 |
+| `computer_function_thread`（Linux `0x47a300`，Android `0x4afef0`） | 〔观测〕已定位 | 无 `Location`；闭包 `0x438780` 的 `0x438810` 调用，两个模式均执行到原版通道发送（`tools/computer_player_oracle.py`、[13-ai.md](13-ai.md) §4–5）。 |
+| `EntityDrawer::draw` 第三弧角度 `[rsp+0x198]` 与三弧/三箭头共绘关系 | 〔逐位〕已结案 | `0x4b2e9d..0x4b2ee0` 预计算 `A0 = tick/120`、`A1 = A0 + 2π/3`（`0x19f9e8`），`[rsp+0x198] = A1 + 2π/3` 供第 3 段弧（`0x4b372f`）使用，`[rsp+0x180] = A0 + 4π/3`（`0x19fbf8`）供第 3 枚三角箭头（`0x4b3108`）使用；三弧绘完后 `0x4b3798..0x4b37dc -> 0x4b2f30` 对本机非 Bot 行动士兵同帧叠加绘制三枚箭头。 |
+| Android `0x450744`（324 B，与 `0x4504bc lock`/`0x450600 unlock` 同尺寸） | 〔观测〕已结案 | Android 2.0.60 `.symtab` 直接具名为 `GraphwarPlayerScreenControl::pending`（内购挂起遮罩分支）。 |
+| 零锚函数簇（`global_triage.tsv` 剩余 249 条候选） | 持续清底中 | 含无 `Location` 辅助入口、标准库/第三方单态化与编译器冷切段，按 `fixtures/global_triage_entries.tsv` 逐批核验。 |
 
 
 〔观测〕已从本节移出的 C-10 见[验证 §140](06-verification.md#140-类注册入口与回调表)。`GraphwarPlane` 等 12 个类的 72 个入口可按实际写入和回调配对，计为宏生成代码。

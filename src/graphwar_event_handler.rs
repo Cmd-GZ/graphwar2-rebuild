@@ -372,11 +372,12 @@ impl GraphwarEventHandler {
         Self { queue, subscribers: HashMap::new() }
     }
 
-    /// Linux 0x3d38f0。先取判别值和内表，0x3d4e15 才分配本次订阅编号。
+    pub fn get_event_discriminant(name: &str) -> Discriminant<GraphwarEvent> {
+        subscription_key(name).expect("unknown event name")
+    }
+
     pub fn subscribe_to_event(&mut self, name: &str, callback: Callback) {
-        let Some(key) = subscription_key(name) else {
-            panic!(); // 0x3d469a, graphwar_event_handler.rs:454:17
-        };
+        let key = Self::get_event_discriminant(name);
         let callbacks = self.subscribers.entry(key).or_default();
         let id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
         callbacks.insert(id, callback);

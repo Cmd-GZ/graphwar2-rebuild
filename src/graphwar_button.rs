@@ -748,9 +748,9 @@ impl GraphwarButton {
         { self.diagnostics.button_down_calls += 1; }
         self.pressed_at = Some(Instant::now()); // 0x4ef39d
         if let Some(animation) = &mut self.long_press_animation {
-            let mut animation = animation.bind_mut(); // 0x4ef3c0
-            animation.begin_press(Instant::now()); // 0x4ef3e2
-            animation.base_mut().queue_redraw(); // 0x4ef417
+            let mut animation = animation.bind_mut();
+            animation.start();
+            animation.base_mut().queue_redraw();
         }
     }
 
@@ -777,8 +777,8 @@ impl GraphwarButton {
         self.pressed_at = None; // 0x4ef6aa
         if let Some(animation) = &mut self.long_press_animation {
             let mut animation = animation.bind_mut();
-            animation.release(); // 0x4ef6e9
-            animation.base_mut().queue_redraw(); // 0x4ef714
+            animation.stop();
+            animation.base_mut().queue_redraw();
         }
     }
 }

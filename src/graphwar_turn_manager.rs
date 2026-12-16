@@ -259,6 +259,15 @@ pub const SUBSCRIBED_EVENTS: [&str; 2] = ["new_connection_event", "entity_remove
 pub type TurnManager = GraphwarTurnManager;
 
 impl GraphwarTurnManager {
+    pub fn get_data(&self) -> Arc<Mutex<GraphwarTurnData>> {
+        Arc::clone(&self.data)
+    }
+
+    pub fn initialize_turns(&mut self) {
+        self.initialize_players_turns();
+        self.initialize_soldiers_turns();
+    }
+
     /// 0x463790。两个 vtable 的 +0x20 指向 0x463750 与 0x463770，均捕获 Weak。
     pub fn new(
         handler: &mut GraphwarEventHandler,

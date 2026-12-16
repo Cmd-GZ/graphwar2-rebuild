@@ -178,6 +178,10 @@ impl GraphwarLifeManager {
     }
 
     /// 对应原版 `GraphwarLifeManager::is_death_queued` 符号名别名。
+    pub fn get_data(&self) -> Arc<Mutex<GraphwarLifeData>> {
+        Arc::clone(&self.data)
+    }
+
     pub fn is_death_queued(&self, entity_id: u32) -> bool {
         self.has_pending_entity(entity_id)
     }

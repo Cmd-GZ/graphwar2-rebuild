@@ -367,10 +367,10 @@ impl GraphwarServerBrokerHandler {
             };
             client.process()
         };
-        self.dispatch(events)
+        self.process_events(events)
     }
 
-    fn dispatch(&mut self, events: Option<Vec<GraphwarEvent>>) -> BrokerTickSummary {
+    pub fn process_events(&mut self, events: Option<Vec<GraphwarEvent>>) -> BrokerTickSummary {
         let mut summary = BrokerTickSummary::default();
         let Some(events) = events else {
             self.stop();
@@ -600,7 +600,7 @@ mod tests {
             );
             assert_eq!(r["peeks"], client.buffer.stream.peeks, "{label}");
             assert_eq!(r["remaining"], client.buffer.stream.data.len(), "{label}");
-            let tick = handler.dispatch(events);
+            let tick = handler.process_events(events);
             assert_eq!(r["closed"], tick.disconnected, "{label}");
             assert_eq!(r["unexpected"], tick.unexpected > 0, "{label}");
             let mut rooms: Vec<_> = handler.rooms.values().map(|info| &info.room_name).collect();

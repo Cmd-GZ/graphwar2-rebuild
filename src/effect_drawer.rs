@@ -1002,6 +1002,14 @@ impl IControl for EffectDrawer {
 }
 
 impl EffectDrawer {
+    pub fn clear_state(&mut self) {
+        self.runtime.groups = std::collections::HashMap::new();
+    }
+
+    pub fn effect_info_event(&mut self, event: &crate::graphwar_event::GraphwarEvent) {
+        self.pending_effects.push(EffectRuntime::effect_id(event));
+    }
+
     fn process_groups(&mut self) {
         if let Some(backend) = &self.backend {
             let backend = backend.upgrade();

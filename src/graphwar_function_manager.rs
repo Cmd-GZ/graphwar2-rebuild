@@ -442,6 +442,10 @@ impl GraphwarFunctionManager {
     /// 2. 解析 `corrected_function.unwrap_or("")` 为前缀 token 序列；
     /// 3. 写入完整 [`FunctionState`]（`points = None`、`active_tick = None`、`update_tick = Some(tick)`）；
     /// 4. 向共享 `event_queue` 推入完整载荷的 `GraphwarEvent::FunctionInfo`。
+    pub fn get_data(&self) -> Arc<Mutex<GraphwarFunctionData>> {
+        Arc::clone(&self.data)
+    }
+
     pub fn set_function(
         &mut self,
         owner_id: u32,

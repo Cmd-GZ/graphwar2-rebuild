@@ -223,6 +223,10 @@ impl GraphwarObstacleManager {
     /// 原版尺寸（80 B），给 `root_wiring` 的台账用。
     pub const SIZE: usize = std::mem::size_of::<GraphwarObstacleManager>();
 
+    pub fn get_data(&self) -> Arc<Mutex<GraphwarObstacleData>> {
+        Arc::clone(&self.data)
+    }
+
     /// Linux 0x3f2360 → 0x523020 造 Rc，`0x3f23f0` 只订阅 tick_event。
     pub fn new(
         handler: &mut GraphwarEventHandler,

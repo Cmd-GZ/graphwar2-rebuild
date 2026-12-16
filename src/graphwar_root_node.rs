@@ -3908,6 +3908,26 @@ pub struct GraphwarRootNode {
 }
 
 impl GraphwarRootNode {
+    pub fn get_texture_loader(&self) -> Rc<RefCell<GodotTextureLoader>> {
+        Rc::clone(&self.texture_loader)
+    }
+
+    pub fn get_player_config(&self) -> Rc<RefCell<GraphwarPlayerConfig>> {
+        Rc::clone(&self.player_config)
+    }
+
+    pub fn get_play_screen_control(&self) -> Option<Rc<RefCell<GodotPlayScreenHost>>> {
+        self.play_screen_control.as_ref().map(Rc::clone)
+    }
+
+    pub fn get_graphwar_backend(&self) -> Rc<RefCell<GraphwarBackend>> {
+        Rc::clone(&self.backend)
+    }
+
+    pub fn process_replay_button_pressed(&mut self, events: LoadedGame) {
+        self.start_live_replay_events(events, None);
+    }
+
     /// 建出或挂载节点骨架（幂等）。
     ///
     /// * 真场景模式（如 `client/scenes/main.tscn` 中已存在 `ScreensControl`）：直接扫描真实

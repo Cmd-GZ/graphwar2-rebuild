@@ -1537,6 +1537,22 @@ impl GraphwarLanVBox {
         GraphwarNodes::get_node_by_name(self.base().clone().upcast(), ROOT_NODE_NAME)
     }
 
+    pub fn get_join_address(
+        backend: &Rc<RefCell<GraphwarBackend>>,
+        addr: &SocketAddr,
+    ) -> Option<SocketAddr> {
+        let b = backend.borrow();
+        b.lan_broadcaster
+            .as_ref()
+            .and_then(|lan| lan.get_game_info(addr))
+            .or_else(|| {
+                b.broker
+                    .as_ref()
+                    .and_then(|broker| broker.get_game_info(addr))
+            })
+            .map(|entry| entry.address)
+    }
+
     pub fn clear_live_rows(&mut self) {
         for (_, mut row) in self.rows.drain() {
             row.queue_free();

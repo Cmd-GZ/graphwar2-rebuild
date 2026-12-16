@@ -61,6 +61,47 @@ pub const LOC_CONNECT: (&str, u32, u32) = ("src/server_broker_request_connection
 /// 泛型只用于向同一个读循环喂入可控的非阻塞字节流。
 #[repr(C)]
 #[derive(Debug)]
+pub struct ServerBrokerRequestConnectionServer<S = TcpStream> {
+    pub peer_addr: SocketAddr,
+    pub buffer: GraphwarStreamBuffer<S>,
+    pub connected_at: Instant,
+}
+
+impl<S: ServerStream> ServerBrokerRequestConnectionServer<S> {
+    pub fn new(stream: S, peer_addr: SocketAddr) -> Self {
+        stream.set_nonblocking(true).expect(MSG_NONBLOCKING);
+        Self {
+            peer_addr,
+            buffer: GraphwarStreamBuffer::new(stream),
+            connected_at: Instant::now(),
+        }
+    }
+}
+
+impl<S: Write> ServerBrokerRequestConnectionServer<S> {
+    pub fn send_event(&mut self, event: &GraphwarEvent) -> io::Result<()> {
+        self.buffer.write_event(event)
+    }
+}
+
+impl<S: PeekRead> ServerBrokerRequestConnectionServer<S> {
+    pub fn read_event(&mut self) -> Option<Option<GraphwarEvent>> {
+        match self.buffer.read_event() {
+            Ok(event) => Some(event),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Some(None),
+            Err(e) => {
+                println!(
+                    "[{}] src/server_broker_request_connection.rs:47 - Failed to read tcp_stream. {e}",
+                    chrono::Utc::now()
+                );
+                None
+            }
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Debug)]
 pub struct ServerBrokerRequestConnectionClient<S = TcpStream> {
     #[cfg(not(windows))]
     pub connected_at: Instant,

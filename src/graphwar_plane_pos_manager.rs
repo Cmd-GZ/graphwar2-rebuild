@@ -362,6 +362,10 @@ const _: () = assert!(std::mem::offset_of!(GraphwarPlanePosManager, event_queue)
 const _: () = assert!(std::mem::offset_of!(GraphwarPlanePosManager, data) == 0x10);
 
 impl GraphwarPlanePosManager {
+    pub fn get_data(&self) -> Arc<Mutex<GraphwarPlanePosData>> {
+        Arc::clone(&self.data)
+    }
+
     /// 原版尺寸（24 B），给 `root_wiring` 的台账与验收用。
     /// Linux 0x3c6d30。0x3c6d10 与 0x3c6cf0 分别捕获一个弱引用。
     pub fn new(

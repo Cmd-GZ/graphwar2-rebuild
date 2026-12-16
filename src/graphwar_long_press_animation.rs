@@ -706,6 +706,14 @@ impl IControl for GraphwarLongPressAnimation {
 
 #[godot_api]
 impl GraphwarLongPressAnimation {
+    pub fn start(&mut self) {
+        self.begin_press(Instant::now());
+    }
+
+    pub fn stop(&mut self) {
+        self.release();
+    }
+
     pub(crate) fn begin_press(&mut self, started: Instant) {
         self.started = Some(started);
         #[cfg(not(feature = "player-build"))]
