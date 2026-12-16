@@ -53,6 +53,7 @@ pub mod audio_wav;
 pub mod axis_drawer_class;
 pub mod broker;
 pub mod room_server_room_provider;
+pub mod server_broker_http_handler;
 pub mod server_broker_provider_connection;
 pub mod server_broker_room_provider_handler;
 pub mod server_broker_request_connection;

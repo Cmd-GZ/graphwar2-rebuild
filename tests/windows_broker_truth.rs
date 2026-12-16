@@ -551,3 +551,137 @@ fn room_provider_has_the_pinned_pe_field_offsets() {
     assert_eq!(offset_of!(P, target_empty), 112);
     assert_eq!(offset_of!(P, advertised_ip), 116);
 }
+
+#[path = "support/loopback_http.rs"]
+mod loopback_http;
+
+fn status_rows(kind: &str) -> impl Iterator<Item = Value> + '_ {
+    include_str!("../fixtures/windows_broker_status.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(move |row| row["kind"] == kind)
+}
+
+#[test]
+fn status_listener_does_not_fall_back_when_binding_fails() {
+    use gw2_rebuild::_scaffold::server_broker_http_handler::ServerBrokerHttpHandler;
+    use std::net::{Ipv4Addr, TcpListener};
+
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    assert_eq!(std::mem::size_of::<ServerBrokerHttpHandler>(), 48);
+    for row in status_rows("new") {
+        assert_eq!(
+            row["addresses"],
+            json!([format!("0.0.0.0:{}", row["port"])])
+        );
+        if row["unwrap"] == true {
+            let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let port = taken.local_addr().unwrap().port();
+            assert!(std::panic::catch_unwind(|| ServerBrokerHttpHandler::new(port)).is_err());
+        }
+    }
+}
+
+// The two summary lines and every terminator are significant. The original
+// map and std's map in this process use independent hash seeds.
+fn status_text(text: &str) -> String {
+    let mut lines: Vec<_> = text.split_inclusive('\n').collect();
+    if lines.len() > 2 {
+        lines[2..].sort_unstable();
+    }
+    lines.concat()
+}
+
+#[test]
+fn status_reports_connections_before_versions_and_drains_requests_until_read_error() {
+    use gw2_rebuild::_scaffold::server_broker_http_handler::ServerBrokerHttpHandler;
+    use gw2_rebuild::graphwar_event::VersionInfoEvent;
+    use tiny_http::{Server, TestRequest};
+
+    let _ids = IdProbe::install(1);
+    let io = Listener::default();
+    let mut providers = ServerBrokerRoomProviderHandler::from_listener(io.clone(), 42971);
+    let mut requests = ServerBrokerRoomRequestHandler::from_listener(io.clone(), 42970);
+    let status = ServerBrokerHttpHandler {
+        server: Server::http("127.0.0.1:0").unwrap(),
+    };
+    let port = status.server.server_addr().to_ip().unwrap().port();
+    let mut fd = 80;
+    let mut clients = Vec::new();
+    let mut pending = VecDeque::new();
+    for row in status_rows("process") {
+        for role in ["providers", "clients"] {
+            for _ in 0..row[role].as_u64().unwrap() {
+                io.0.borrow_mut()
+                    .accept
+                    .push_back((fd, Ipv6Addr::LOCALHOST.into()));
+                fd += 1;
+            }
+            if role == "providers" {
+                providers.accept_connections();
+            } else {
+                clients.extend(requests.accept_connections());
+            }
+        }
+        for (index, system) in row["reports"].as_object().unwrap() {
+            let id = clients[index.parse::<usize>().unwrap()];
+            let fd = requests.connections[&id].buffer.stream.fd;
+            let bytes = GraphwarEvent::VersionInfo(VersionInfoEvent {
+                version: "2.0.60".into(),
+                system: system.as_str().unwrap().to_owned(),
+            })
+            .serialize()
+            .unwrap();
+            let mut input = io.0.borrow_mut();
+            let queue = input.input.get_mut(&fd).unwrap().as_mut().unwrap();
+            queue.extend((bytes.len() as u16).to_be_bytes());
+            queue.extend(bytes);
+        }
+        requests.process();
+        pending.extend(row["paths"].as_array().unwrap().iter().cloned());
+        let mut polls = 0;
+        let mut answers = Vec::new();
+        ServerBrokerHttpHandler::process_with(
+            &providers,
+            &requests,
+            || {
+                polls += 1;
+                match pending.pop_front() {
+                    None => Ok(None),
+                    Some(Value::Null) => Err(ErrorKind::ConnectionReset.into()),
+                    Some(path) => Ok(Some(
+                        TestRequest::new().with_path(path.as_str().unwrap()).into(),
+                    )),
+                }
+            },
+            |req, body| {
+                answers.push((req.url().to_owned(), body));
+                if row["send_error"] == answers.len() {
+                    Err(ErrorKind::ConnectionReset.into())
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        assert_eq!(row["polls"], polls);
+        assert_eq!(row["queued"], pending.len());
+        assert_eq!(
+            row["groups"],
+            answers.iter().filter(|(_, b)| b.is_some()).count()
+        );
+        let expected = row["responses"].as_array().unwrap();
+        assert_eq!(answers.len(), expected.len());
+        for ((path, body), reference) in answers.iter().zip(expected) {
+            assert_eq!(*path, reference[0]);
+            let text = status_text(reference[3].as_str().unwrap());
+            assert_eq!(body.is_some(), reference[1] == 200);
+            assert_eq!(status_text(body.as_deref().unwrap_or("")), text);
+            // Run the production HTTP layer too, without simulated socket failures.
+            let real =
+                loopback_http::exchange(port, path, || status.process(&providers, &requests));
+            assert_eq!(real[0], reference[1]);
+            assert_eq!(real[1], reference[2]);
+            assert_eq!(status_text(real[2].as_str().unwrap()), text);
+        }
+    }
+}

@@ -789,6 +789,20 @@ impl GraphwarNodes {
         Self::get_node_by_name_rec::<T>(root, name)
     }
 
+    /// 从指定节点查找后代，跳过场景树根的获取步骤，也不匹配传入节点自身。
+    /// Windows 2.0.60 的 `get_child_node_by_name` 在 RVA 0x1d0d10 直接尾跳
+    /// 0x1cd280（GraphwarButton 实例）。泛型签名沿用同族查找函数，见
+    /// `tools/graphwar_nodes_oracle.py --check --windows`。
+    pub fn get_child_node_by_name<T>(
+        node: godot::obj::Gd<godot::classes::Node>,
+        name: &str,
+    ) -> Option<godot::obj::Gd<T>>
+    where
+        T: godot::obj::Inherits<godot::classes::Node>,
+    {
+        Self::get_node_by_name_rec::<T>(node, name)
+    }
+
     /// 原版 `GraphwarNodes::get_node_by_name_rec::<T>`：
     /// 先序 DFS 遍历 `root.get_children()`（不检查 `root` 自身），按 `StringName` 的
     /// `Display` 文本逐字节比较；名字命中后 `try_cast::<T>()`，若 cast 失败则继续递归该子树。

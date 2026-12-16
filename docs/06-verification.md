@@ -3896,3 +3896,28 @@ cargo test --offline --test windows_broker_truth
 .reference/venv/bin/python tools/windows_providers_oracle.py --check
 cargo test --offline --test windows_broker_truth
 ```
+
+## 134. 目录服务的状态页
+
+〔观测〕Windows 2.0.60 的 `ServerBrokerHttpHandler::new`（RVA `0xe9360`）以 `0.0.0.0:` 和传入的 `u16` 拼出地址，`0xe947e` 调用 `tiny_http`。成功分支移入 48 字节，失败在 `0xe9521` 走 `src/server_broker_http_handler.rs:12:79` 的 `unwrap`。夹具里的 42972 是测试输入，线上地址和端口未知。复原端仅在显式调用此构造函数时启动，普通玩家启动路径没有新增监听。
+
+〔观测〕`process`（`0xe95b0`）在第一次 `try_recv` 之前读取两个连接表的长度（`0xe95d7`、`0xe95eb`）。`0xe96b3..0xe96d7` 比较整个 URL。恰为 `/graphwar_status` 时，每份应答在 `0xe980e` 调用[浏览者系统统计](#131-目录浏览连接与系统统计)，`0xe99c1` 逐行追加。其他 URL 包括附加查询串、斜杠和大小写变化，在 `0xe974d` 返回空正文的 400。应答写失败后继续取请求，读失败或暂时无请求则结束本轮。
+
+〔逐位〕`tools/windows_status_oracle.py` 在本地 PE 中执行连接表更新、版本解析、请求循环、路由和应答构造。替换 TCP 和 HTTP 收发、监听与系统服务，不访问线上目录。`fixtures/windows_broker_status.jsonl` 十行涵盖构造、收发错误和统计。第 6 行有 2 个提供端和 5 个浏览连接，未上报版本时只有两行总数。第 9 行读错后留下的请求到第 10 行才处理，读到新总数 3 和 6。复原端以回环 HTTP 复查状态码、Content-Type 和正文，保留换行，只对前两行之后的系统分组排序。哈希遍历顺序和 HTTP 传输分块未作逐字节承诺。
+
+```bash
+.reference/venv/bin/python tools/windows_status_oracle.py --check
+cargo test --offline --test windows_broker_truth --test logger_truth
+```
+
+## 135. 从指定节点查找后代
+
+〔观测〕Windows 2.0.60 的 `GraphwarNodes::get_child_node_by_name`（RVA `0x1d0d10`）直接跳入 `get_node_by_name_rec`（`0x1cd280`）。`0x1cd4cc` 调用 `owned_cast`（`0x1688c0`），后者在 `0x168902` 读取 `GraphwarButton` 的 `CLASS_ID`（COFF `0x14b7000`）。它不先取场景根，也不匹配传入的节点本身。与 [Linux 的场景树查找](#10-函数历史事件派发与场景查找) 分开计数。
+
+〔逐位〕`--windows` 先复算 Linux 夹具，再从 PE 的子节点入口执行跳转、递归、名字比较分支和类型转换。引擎接口、字符串格式化、内存比较、类型成员关系和已初始化的类编号由探针提供。在同一棵七节点树上，逐项比较访问顺序、类型尝试和返回节点。首个成功为 7，全部不匹配返回空，只有最后一个同级节点成功时返回 6。三组均与 Linux `0x3ad570` 对应字段相同。
+
+〔推断〕按同族方法保留泛型签名。局域网与全局列表的加入按钮、房间玩家行的四个按钮使用该入口。原版 Windows 的 `0x3e10e`、`0x3e4c5`、`0x3f637`、`0x3f9f3` 和 `0xd52ed`、`0xd5473`、`0xd55f9`、`0xd577f` 直接调用递归体。原源码是否在这些调用点内联了外层入口仍未知。`--library` 单独核对 Linux 的 29 对方法和类型，加 `--windows` 再核对子节点入口与 `GraphwarButton` 这一对。Linux 分母和 C-20 的历史分类保持不变。
+
+```bash
+.reference/venv/bin/python tools/graphwar_nodes_oracle.py --check --windows --library client/libgw2_rebuild.so
+```

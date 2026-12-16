@@ -24,6 +24,7 @@ Windows DLL 还保留若干原版服务端入口。它们以原模块名在此�
 | `broker.rs` | 自建的房间目录模拟器 | 房主和浏览者共用监听器，供原有命令行实验使用 | [网络 §4](../../docs/09-network.md) |
 | `server_broker_request_connection.rs` | Windows 目录浏览连接的服务端 | 该模块的客户端在 `src/` 根目录。PE 发送入口同址，读取节奏不同 | [验证 §131](../../docs/06-verification.md#131-目录浏览连接与系统统计) |
 | `room_server_room_provider.rs` | Windows 房间提供端 | 补足空房、从末尾收房、重置、通告与心跳 | [验证 §133](../../docs/06-verification.md#133-提供端的房间数量和心跳) |
+| `server_broker_http_handler.rs` | Windows 目录状态页 | 连接数与系统分组统计，仅在显式构造时监听 | [验证 §134](../../docs/06-verification.md#134-目录服务的状态页) |
 | `server_broker_provider_connection.rs` | Windows 房间提供端和目录侧的连接 | 提供端发送，目录侧处理地址、更新、移除和心跳 | [验证 §132](../../docs/06-verification.md#132-目录中的房间提供端) |
 | `server_broker_room_provider_handler.rs` | Windows 目录的提供端监听器 | 独立房间表、增量和完整列表 | [验证 §132](../../docs/06-verification.md#132-目录中的房间提供端) |
 | `server_broker_room_request_handler.rs` | Windows 目录浏览连接的接收、轮询、发送和系统统计 | 具名方法由本地 PE 对拍，普通客户端不启动该服务 | [验证 §131](../../docs/06-verification.md#131-目录浏览连接与系统统计) |

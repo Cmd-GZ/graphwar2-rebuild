@@ -550,6 +550,8 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 入口到递归、类型转换及其调用点数逐条见 `src/graphwar_nodes.rs` 中 `GraphwarNodes::get_node_by_name` 的表。按名查找从子节点开始深度优先遍历。名字相等且类型转换成功即返回，转换失败则继续进入该节点的子树。按类型递归收集全部符合条件的后代，本次确认目标为 `Button`。调试库可用 `--library` 检查实例集合，见 [06-verification.md](06-verification.md) §10。
 
+〔观测〕Windows 还保留了 [`get_child_node_by_name` 的按钮实例](06-verification.md#135-从指定节点查找后代)。房间行里查找同名按钮时从该行开始遍历，避免选到其他行的按钮。`--windows --library client/libgw2_rebuild.so` 可额外核对这个实例。
+
 ### 25.3 固定名字与动态名字
 
 〔观测〕80 个直接调用点中 76 处可读出字面量，另 3 处经 `0x3ab0a0 → 0x3ad220` 在递归体内比较固定的 `GraphwarSetupControl`（16 + 4 字节）。合计 42 个不同的固定名字，包括 `Team1Container`、`Team2Container`。余下 `0x4189df` 使用动态关卡名。

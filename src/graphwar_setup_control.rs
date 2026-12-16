@@ -4095,8 +4095,11 @@ pub mod godot_host {
                 return;
             };
             // 0x4c4dd9, 0x4c4f72, 0x4c50f2, 0x4c5272 all unwrap.
-            let mut button = find_typed::<GraphwarButton>(row, kind.node_name())
-                .unwrap_or_else(|| panic!("missing setup row button {}", kind.node_name()));
+            let mut button = GraphwarNodes::get_child_node_by_name::<GraphwarButton>(
+                row.clone().upcast::<Node>(),
+                kind.node_name(),
+            )
+            .unwrap_or_else(|| panic!("missing setup row button {}", kind.node_name()));
             button.bind_mut().add_pressed_callback(callback);
         }
 

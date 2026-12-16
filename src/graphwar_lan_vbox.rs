@@ -1577,7 +1577,7 @@ impl GraphwarLanVBox {
                 let row = scene.instantiate().unwrap();
                 owner.add_child(&row);
                 let mut join =
-                    Nodes::get_node_by_name_rec::<GraphwarButton>(row.clone(), ROW_NODE_NAMES[0].0)
+                    Nodes::get_child_node_by_name::<GraphwarButton>(row.clone(), ROW_NODE_NAMES[0].0)
                         .unwrap();
                 let backend = backend.clone();
                 join.bind_mut().add_pressed_callback(Box::new(move |_| {
@@ -1601,7 +1601,7 @@ impl GraphwarLanVBox {
                 row
             });
             let mut join =
-                Nodes::get_node_by_name_rec::<GraphwarButton>(row.clone(), ROW_NODE_NAMES[0].0)
+                Nodes::get_child_node_by_name::<GraphwarButton>(row.clone(), ROW_NODE_NAMES[0].0)
                     .unwrap();
             join.set_disabled(info.locked);
             // 仅供客户端检查脚本读取，加入时不读取此元数据。

@@ -5,9 +5,10 @@ use gw2_rebuild::graphwar_root_node::{
     process_button_pressed, CommandBusHost, RootControlState, Screen,
 };
 use serde_json::{json, Value};
-use std::io::{Read, Write};
-use std::net::{Ipv4Addr, TcpStream};
-use std::time::{Duration, Instant};
+use std::net::Ipv4Addr;
+
+#[path = "support/loopback_http.rs"]
+mod loopback_http;
 
 fn rows(kind: &str) -> impl Iterator<Item = Value> + '_ {
     include_str!("../fixtures/logger_truth.jsonl")
@@ -32,35 +33,7 @@ fn busy_port_selects_another_listener() {
 }
 
 fn exchange(log: &mut GraphwarLogger, url: &str) -> Value {
-    let mut peer = TcpStream::connect((Ipv4Addr::LOCALHOST, log.local_addr().port())).unwrap();
-    write!(
-        peer,
-        "GET {url} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
-    )
-    .unwrap();
-    peer.set_nonblocking(true).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let mut data = Vec::new();
-    loop {
-        assert!(Instant::now() < deadline, "no response for {url}");
-        log.process();
-        let mut buf = [0u8; 1024];
-        match peer.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => data.extend_from_slice(&buf[..n]),
-            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            Err(err) => panic!("{err}"),
-        }
-    }
-    let text = std::str::from_utf8(&data).unwrap();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap();
-    let status: u16 = head.split_whitespace().nth(1).unwrap().parse().unwrap();
-    let mime = head
-        .lines()
-        .find_map(|line| line.strip_prefix("Content-Type: "));
-    json!([status, mime, body])
+    loopback_http::exchange(log.local_addr().port(), url, || log.process())
 }
 
 #[test]

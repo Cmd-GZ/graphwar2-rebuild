@@ -8,6 +8,7 @@ class membership and the out-of-engine panic endpoint. The class name is
 observed when the actual initialization closure calls the class registry.
 
 .reference/venv/bin/python tools/graphwar_nodes_oracle.py --check
+Add --windows for the additional COFF child lookup and its GraphwarButton cast.
 """
 import argparse
 import collections
@@ -243,7 +244,88 @@ class Oracle(LinuxOracle):
                 if 0x3ab990 <= rec <= BY_TYPE]
 
 
-def check_library(path, rows):
+def check_windows(rows):
+    """Run the child entry and recursive body on the same tree as the ELF."""
+    from windows_machine import WindowsMachine, DEFAULT_DLL, win_names
+
+    vm = WindowsMachine()
+    base = vm.pe.image_base
+    entry = vm.method(('graphwar_nodes', 'GraphwarNodes'), 'get_child_node_by_name', 0x1d0d10)
+    rec = base + 0x1cd280
+    assert vm.rd(entry, 5) == struct.pack('<Bi', 0xe9, rec - entry - 5)
+    assert any('13GraphwarNodes20get_node_by_name_rec17h' in n for n in vm.text[rec])
+    # The actual owned_cast reads GraphwarButton's ClassId. Seed just this
+    # OnceLock as initialized. A different monomorphization must not pass.
+    pe = win_names.PE(DEFAULT_DLL)
+    data = pe.sec('.data')
+    offset, = [off for name, off, sec, *_ in pe.symbols()
+               if sec == data['idx'] and name.startswith('_ZN') and 'graphwar_button..GraphwarButton$' in name
+               and 'GodotClass$GT$8class_id8CLASS_ID17h' in name]
+    class_id = base + data['vaddr'] + offset
+    assert class_id == base + 0x14b7000
+    vm.wr(class_id, struct.pack('<IH', 0, 0x4255))
+    table = vm.rq(base + 0x14c5128)
+    vm.wr(table + 0x14f0, b'\x01')
+    lookup = '目标β'.encode()
+    names = {4: '目标α'.encode(), 5: lookup + b'!'}
+    p, out = vm.alloc(len(lookup)), vm.alloc(32)
+    vm.wr(p, lookup)
+
+    def children(out, node, internal, _):
+        assert not internal
+        vm.wq(out + 16, vm.rq(node))
+        return out
+
+    def element(array, index, *_):
+        child = CHILDREN[vm.rq(array)][index]
+        visited.append(child)
+        return child
+
+    def display(node, fmt, *_):
+        text = names.get(vm.rq(node), lookup)
+        buf = vm.alloc(len(text))
+        vm.wr(buf, text)
+        vm.wr(vm.rq(fmt), struct.pack('<QQQ', len(text), buf, len(text)))
+        return 0
+
+    def is_class(node, idx, *_):
+        assert idx == 0x4255
+        cast.append(vm.rq(node))
+        return int(cast[-1] in compatible)
+
+    def noop(*_):
+        pass
+
+    for off, callback in ((0x3d8, element), (0x1228, noop), (0xc10, noop)):
+        address = vm.alloc(8)
+        vm.wq(table + off, address)
+        vm.hook(address, callback)
+    vm.hook(base + 0x148560, noop)  # check_rtti
+    vm.hook(base + 0x12d4190, noop)  # ensure_main_thread
+    vm.hook(base + 0x7a0f50, children)
+    vm.hook(base + 0xcc15b0, lambda a, *_: len(CHILDREN.get(vm.rq(a+16), [])))
+    vm.hook(base + 0x119a640, lambda n, *_: n)
+    vm.hook(base + 0x16ddd0, lambda child, *_: (child, child + 1000))
+    vm.hook(base + 0x7acc20, lambda node, *_: vm.rq(node))
+    vm.hook(base + 0x99f040, display)
+    vm.hook(base + 0x14c890, is_class)
+    vm.hook(base + 0x1e3160, noop)  # drop text allocated by display
+    vm.hook(base + 0x1374b90, lambda a, b, n, _: int(vm.rd(a, n) != vm.rd(b, n)))
+
+    row, = [r for r in rows if r['target'] == 'GraphwarButton']
+    for case, compatible in [('first', {1, 3, 6, 7}), ('miss', set()), ('last', {6})]:
+        visited, cast = [], []
+        vm.wr(out, b'\xaa' * 32)
+        vm.wq(vm.SP + 0x28, len(lookup))  # Win64 fifth argument
+        assert vm.invoke(entry, out, 1, 1001, p)[0] == out
+        assert vm.rq(out) in (0, 1)
+        found = vm.rq(out + 8) if vm.rq(out) else None
+        result = dict(visited=visited, cast=cast, found=found)
+        assert result == row[case], (case, result, row[case])
+    print('Windows 0x1d0d10 -> 0x1cd280 GraphwarButton: first/miss/last agree with ELF')
+
+
+def check_library(path, rows, windows):
     # Debug symbols provide an independent guard against a class only being
     # mentioned in a table or a generic method with no instantiated caller.
     symbols = subprocess.check_output(['nm', '-C', '--defined-only', path], text=True)
@@ -256,6 +338,11 @@ def check_library(path, rows):
             expected['get_node_by_name', row['target']] += 1
         method = 'get_node_by_type_rec' if int(row['rec'], 16) == BY_TYPE else 'get_node_by_name_rec'
         expected[method, row['target']] += 1
+    if windows:
+        live.update(re.findall(
+            r'gw2_rebuild::graphwar_nodes::GraphwarNodes>?::(get_child_node_by_name)::<[^<>\n]*::(\w+)>',
+            symbols))
+        expected['get_child_node_by_name', 'GraphwarButton'] += 1
     if live != expected:
         raise SystemExit(f'GraphwarNodes debug symbols differ: missing={expected - live}, extra={live - expected}')
     print(f'{path}: all {sum(live.values())} method/type pairs present')
@@ -267,12 +354,15 @@ def main():
     mode.add_argument('--check', action='store_true')
     mode.add_argument('--write', action='store_true')
     parser.add_argument('--library', help='compare a local debug gdext build via nm -C')
+    parser.add_argument('--windows', action='store_true', help='also execute the PE child entry')
     args = parser.parse_args()
     rows = Oracle().collect()
     assert len(rows) == 18 and sum(len(r.get('callsites', [])) for r in rows) == 80
+    if args.windows:
+        check_windows(rows)
     jsonl(OUT, rows, args.write)
     if args.library:
-        check_library(args.library, rows)
+        check_library(args.library, rows, args.windows)
 
 
 if __name__ == '__main__':

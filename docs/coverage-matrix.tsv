@@ -10,14 +10,14 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: ad61eec041c46a4e409ba2cfa9cac69f999a58217ab1cb51b0727fa07f971b24
+# src_tree_sha256: 76114d6e15cdfef3610ed2f7f68da4c7a02c7abd04e14f5b4c164d16d4516186
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
-# src_files: 162
-# src_fns: 6534
+# src_files: 163
+# src_fns: 6538
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	44	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
@@ -58,7 +58,7 @@ graphwar_long_press_animation.rs	graphwar	7	0	7	src/graphwar_long_press_animatio
 graphwar_mode_manager.rs	graphwar	2	0	6	src/graphwar_mode_manager.rs	21	观测	0x5186c0 构造 32 B 管理器，初值 Timer1m / EveryUnit / NormalFunction。新连接连续发 45、46、48，0x518530 经槽 0x9bbfc8 写 +0x18 并发 48（tools/turn_manager_oracle.py）	10
 graphwar_module_container.rs	graphwar	20	0	1	src/graphwar_module_container.rs	17	观测	48 B。Linux 与 Android 分别实跑 25 个 add、23 个 get、20 个 get_module_wk，检查同型替换、异型拒绝、模块与容器计数。两种查找均返回模块 Rc。见 tools/module_container_oracle.py。	68
 graphwar_name_manager.rs	graphwar	3	0	3	src/graphwar_name_manager.rs	17	观测	4/4：HashMap<u32,String>，**名字的权威源**（graphics_manager 三张表是皮肤/脸/帽资源名，不是名字）。改名链路：59 NameRequest 进 -> set_name（唯一调用者 remote_event_handler）-> 60 NameInfo 广播（docs/10 §15）	6
-graphwar_nodes.rs	graphwar	11	0	1	src/graphwar_nodes.rs	41	观测	11 个按名入口、17 个按名递归、1 个按类型递归。Linux 80 个直接调用点含 42 个不同的固定名字。ClassId 和调试库类型检查见 tools/graphwar_nodes_oracle.py 及 docs/16 §25	29
+graphwar_nodes.rs	graphwar	11	0	1	src/graphwar_nodes.rs	42	观测	11 个按名入口、17 个按名递归、1 个按类型递归。Linux 80 个直接调用点含 42 个不同的固定名字。ClassId 和调试库类型检查见 tools/graphwar_nodes_oracle.py 及 docs/16 §25	29
 graphwar_obstacle_manager.rs	graphwar	8	0	14	src/graphwar_obstacle_manager.rs	21	逐位	80 B 管理器内含 24 B 网格的 Arc 与按 tick 分桶的待销毁表。Linux 0x3f11e0 绘制，0x3f2360 订阅。42 步网格与事件对拍见 tools/obstacle_manager_oracle.py。0x3f1e50 的采样、清图顺序与圆参数另见 tools/scatter_platforms.py，锁顺序为观测。	10
 graphwar_path_calculator.rs	graphwar	1	0	9	src/graphwar_path_calculator.rs	8	逐位	0x467530 通过容器 Weak 取位置和障碍，0x468639 读取默认开局的有序可达列表。见 docs/08 与 docs/06。	1
 graphwar_plane.rs	graphwar	10	1	19	src/graphwar_plane.rs+src/plane.rs	128	观测	0x4b7a70 订阅 40/41/39，三张表共享两对回调入口（docs/06 §72）。0x4be3e0 半径先 ceil 后换算，0x4b83f0 无条件重画且每个矩形只调用一次更新。tools/plane_oracle.py 核对 35 组矩形与异常、7 组逐帧转发。Godot 调用以外部桩记录，见 docs/16 §23.3	10
