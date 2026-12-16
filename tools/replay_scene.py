@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the replay list, checkpoint buttons and pause icon in both Godot clients."""
 import argparse
+import gzip
 import json
 from pathlib import Path
 import subprocess
@@ -10,7 +11,7 @@ from godot_pair import ROOT, isolated_home, pair
 SNAPSHOT = ROOT / '.reference/replays/gw2-replays-snapshot/replays'
 CASES = ('1782640359', '1782640520', '1782640836')
 
-SCRIPT = r'''extends SceneTree
+OPEN = r'''extends SceneTree
 var scene
 var play
 
@@ -54,13 +55,32 @@ func start():
         return
     rows.get_child(0).find_child("PlayReplayButton", true, false).emit_signal("pressed")
     for i in 5: await process_frame
-    snap("open")
+'''
+
+BUTTONS = r'''    snap("open")
     for k in ["⏭", "⏭", "⏮︎", "play_pause", "play_pause", "⏮︎", "⏭"]:
         press(play, k)
         snap(k + " immediate")
         for i in 4: await process_frame
         snap(k)
-    press(play, "ask_exit_play")
+'''
+
+LIFE = r'''    var plane = play.find_child("GraphwarPlane", true, false)
+    var drawer = plane.find_children("*", "EntityDrawer", true, false)[0]
+    for step in 2:
+        if step == 1: press(play, "⏭")
+        for i in 24: await process_frame
+        var layers := {}
+        for child in drawer.get_children():
+            var key = child.get_class()
+            if child is Sprite2D:
+                key = child.texture.resource_path.get_file().get_basename()
+            if layers.has(key): push_error("Duplicate layer " + key)
+            layers[key] = [child.visible, child.is_visible_in_tree()]
+        print("ROW ", JSON.stringify([step, play.visible, drawer.is_visible_in_tree(), layers]))
+'''
+
+CLOSE = r'''    press(play, "ask_exit_play")
     for i in 5: await process_frame
     press(scene, "exit_play")
     for i in 5: await process_frame
@@ -92,10 +112,9 @@ func start():
 '''
 
 
-def observe(work, program, name, case, fps=120):
-    home = work / f'{name}-{case}'
+def capture(work, program, name, source, fps=120):
+    home = work / f'{name}-{source.name}'
     env = isolated_home(home)
-    source = SNAPSHOT / case
     if not source.is_file():
         raise SystemExit(f'Missing replay {source}')
     env['REPLAY_SOURCE'] = str(source)
@@ -106,8 +125,12 @@ def observe(work, program, name, case, fps=120):
     lines = proc.stdout.splitlines()
     if proc.returncode or 'DONE' not in lines or any(
             msg in proc.stdout for msg in ('ERROR:', 'panicked at', 'leaked at exit')):
-        raise SystemExit(f'{name} {case} exit={proc.returncode}\n{proc.stdout[-2000:]}')
-    rows = [json.loads(line[4:]) for line in lines if line.startswith('ROW ')]
+        raise SystemExit(f'{name} {source.name} exit={proc.returncode}\n{proc.stdout[-2000:]}')
+    return [json.loads(line[4:]) for line in lines if line.startswith('ROW ')]
+
+
+def observe(work, program, name, case, fps=120):
+    rows = capture(work, program, name, SNAPSHOT / case, fps)
     assert len(rows) == 15 and all(r[1] and not r[4] and r[5] for r in rows), (name, case, rows)
     assert [r[6] for r in rows[7:11]] == ['play_option', 'pause_option', 'pause_option', 'play_option']
     if case == '1782640836':
@@ -117,15 +140,51 @@ def observe(work, program, name, case, fps=120):
     return rows
 
 
+def check_life(work, original, rebuilt):
+    """Change only LifeInfo in disposable copies of a stationary-target replay."""
+    (work / 'buttons.gd').write_text(OPEN + LIFE + CLOSE)
+    with gzip.open(SNAPSHOT / CASES[0], 'rb') as src:
+        lines = src.readlines()
+    records = [json.loads(line) for line in lines]
+    changes = [(r['tick'], info['entity_id'], info['alive']) for r in records
+               if (info := r['event'].get('LifeInfo'))]
+    assert changes == [(15, 348, True), (15, 350, True)] * 2 + [(3515, 350, False)]
+    for variant, target in [('reference', [True, False]), ('absent', [True, True]),
+                            ('dead', [False, False]), ('late', [True, False])]:
+        clip = work / CASES[0]
+        with gzip.open(clip, 'wb') as out:
+            for row, line in zip(records, lines, strict=True):
+                life = row['event'].get('LifeInfo')
+                if life and (variant == 'absent' or (variant == 'late' and life['alive'])):
+                    continue
+                if life and variant == 'dead':
+                    row = dict(row, event={'LifeInfo': dict(life, alive=False)})
+                    line = json.dumps(row, separators=(',', ':')).encode() + b'\n'
+                out.write(line)
+        expected = []
+        for step, shown in enumerate(target):
+            layers = {key: [variant != 'dead'] * 2 for key in
+                      ('yellow', 'regular_eyes', 'soldier_helmet', 'RichTextLabel')}
+            layers['target'] = [shown] * 2
+            expected.append([step, True, True, layers])
+        for side, program in [('original', original), ('rebuilt', rebuilt)]:
+            observed = capture(work, program, f'{side}-{variant}', clip)
+            assert observed == expected, (variant, side, observed, expected)
+        print(f'LifeInfo {variant}: soldier, name and target visibility matched at both checkpoints')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--client', type=Path, default=ROOT / 'client')
     parser.add_argument('--check', action='store_true', required=True)
+    parser.add_argument('--check-life', action='store_true', help='also isolate the LifeInfo visibility gate')
     parser.add_argument('--check-teardown', action='store_true',
                         help='Repeat 1782640520 at four frame caps and check stream release')
     args = parser.parse_args()
     with pair(args.client) as (work, original, rebuilt):
-        (work / 'buttons.gd').write_text(SCRIPT)
+        if args.check_life:
+            check_life(work, original, rebuilt)
+        (work / 'buttons.gd').write_text(OPEN + BUTTONS + CLOSE)
         for case in CASES:
             a = observe(work, original, 'original', case)
             b = observe(work, rebuilt, 'rebuilt', case)

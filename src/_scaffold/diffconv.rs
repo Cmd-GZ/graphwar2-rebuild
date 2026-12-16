@@ -240,6 +240,7 @@ impl ConvPredictor {
 
     pub fn from_inputs(inputs: &Inputs) -> Self {
         let mut pred = Self::new(&inputs.obstacles, inputs.field(), mode_of(&inputs.room.function_mode));
+        inputs.restore_life(&mut pred.life);
         for &id in &inputs.targets {
             pred.skin.insert(id, crate::graphwar_entity_effect_manager::TARGET_SKIN.into());
         }
@@ -651,16 +652,9 @@ pub fn probe_file(path: &std::path::Path) -> Vec<ShotGeom> {
     if batches.is_empty() {
         return Vec::new();
     }
-    let inputs = Inputs::scan(&replay, batches[0].start);
+    let mut inputs = Inputs::scan(&replay, batches[0].start);
     let mut mode = mode_of(&inputs.room.function_mode);
     let mut turn_mode = inputs.room.turn_mode.clone();
-    let mut alive: std::collections::BTreeSet<i64> = inputs
-        .alive
-        .iter()
-        .filter(|(_, v)| **v)
-        .map(|(k, _)| *k)
-        .collect();
-    let mut pos: std::collections::BTreeMap<i64, (f64, f64)> = inputs.pos.clone();
     let mut mask = StateMask::new();
     mask.apply(&replay.msgs[..batches[0].start]);
     let mut cursor = batches[0].start;
@@ -679,30 +673,7 @@ pub fn probe_file(path: &std::path::Path) -> Vec<ShotGeom> {
                         turn_mode = s;
                     }
                 }
-                "LifeInfo" => {
-                    if let Some(id) = m.get_i64("entity_id") {
-                        if matches!(m.get("alive").map(|v| v.kind.clone()), Some(crate::_scaffold::replaydiff::wire::Kind::Bool(false))) {
-                            alive.remove(&id);
-                        } else {
-                            alive.insert(id);
-                        }
-                    }
-                }
-                "EntityRemoved" => {
-                    if let Some(id) = m.get_i64("entity_id") {
-                        alive.remove(&id);
-                        pos.remove(&id);
-                    }
-                }
-                "PosInfo" => {
-                    if let Some(id) = m.get_i64("entity_id") {
-                        pos.insert(
-                            id,
-                            (m.get_f64("pos_x").unwrap_or(0.0), m.get_f64("pos_y").unwrap_or(0.0)),
-                        );
-                        alive.insert(id);
-                    }
-                }
+                "LifeInfo" | "EntityRemoved" | "PosInfo" => inputs.observe_field(m),
                 _ => {}
             }
         }
@@ -773,13 +744,9 @@ pub fn probe_file(path: &std::path::Path) -> Vec<ShotGeom> {
             .map(|m| m.get_str("corrected_function").unwrap_or_default())
             .collect();
 
+        // 目标与位置由观测流独立更新，射手由 resolve_points_owned 排除。
+        let targets = inputs.field();
         for (shot_i, shot) in b.shots.iter().enumerate() {
-            // 目标表：**全表交给内核**，射手由 `resolve_points_owned` 按 id 排除
-            // （旧实现自己在调用方按 id + `1e-12` 位置双过滤，是同一规则的第二份）。
-            let targets: Vec<Target> = alive
-                .iter()
-                .filter_map(|id| pos.get(id).map(|(x, y)| Target { id: *id, x: *x, y: *y, radius: 0.5 }))
-                .collect();
             // 几何一律走内核同一入口（与 [`ConvPredictor::fire_batch`] 逐行同构）。
             let sampling = sampling_text(&shot.text, shot.x0, shot.y0, shot.flip, mode);
             let pts = crate::graphwar_shot_calculator::shot_points(
@@ -1572,7 +1539,7 @@ mod tests {
     //   1782642582 = fbed66caf5dbc2610a28776176366da0a22816f67d47c3e218c722f408d598e9
     //   1782640359 = b4615ff7267f9ab657d9bc1907cb2a36ca28622951e4282764c12901898a75d2
     // 起点态复算：`tools/replay_state.py <snapshot>/<文件名> --index 0`
-    // （障碍按 `ClearObstacles`/`AddObstacle` 顺序攒、士兵取 `PosInfo` 且 `LifeInfo` 未标死）。
+    // （障碍按 ClearObstacles/AddObstacle 顺序攒，目标须有位置且生命状态明确为真）。
     // 报文逐条抄自回放原文（只去掉外层 `{"event": …}` 包装）。
 
     /// `1782642582` 第 0 批之前的 28 个障碍（关卡几何，真值）。

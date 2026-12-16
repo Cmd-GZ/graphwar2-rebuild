@@ -2,7 +2,7 @@
 """Run the original room with one extra positioned soldier and timed removals.
 
 Use the same two clients and command. Vary the skin, the ID being removed,
-the point of removal, and (in two controls) the targeted circle. Published
+the point of removal, the targeted circle and the target's life entry. Published
 effects and queued deaths are outputs, never input to replay prediction.
 """
 import gc
@@ -26,7 +26,7 @@ class RemovalRoom(Room):
         super().__init__(False, False, 0, 5.0, 100)
 
 
-def exercise(skin, remove, count, when, *, reset=False, y=0., radius=.5):
+def exercise(skin, remove, count, when, *, reset=False, y=0., radius=.5, alive=True):
     room = RemovalRoom()
     roster = sorted((room.u32(p), room.u32(p+4))
                     for p in room.buckets(room.managers[5] + 24, 8))
@@ -35,8 +35,16 @@ def exercise(skin, remove, count, when, *, reset=False, y=0., radius=.5):
     room.step(26, struct.pack('<dddI', 0., y, radius, 75))
     positions = room.positions
     assert sorted(e['PosInfo']['entity_id'] for e in positions) == [71, 74, 75]
-    room.invoke(0x454b40, room.managers[11], 75, 1, 0)
+    if alive is not None:
+        room.invoke(0x454b40, room.managers[11], 75, int(alive), 0)
     room.step()
+    # Only actual entries become LifeInfo inputs. Byte 2 means no entry.
+    life = []
+    for sid, expected in [(71, True), (74, True), (75, alive)]:
+        value = room.invoke(0x454950, room.managers[11], sid) & 255
+        assert value == (2 if expected is None else int(expected)), (sid, value)
+        if value != 2:
+            life.append({'LifeInfo': {'entity_id': sid, 'alive': bool(value)}})
     inputs, registrations, removed = [], [], []
 
     def apply(tag, payload):
@@ -73,7 +81,7 @@ def exercise(skin, remove, count, when, *, reset=False, y=0., radius=.5):
     for t in range(101, 174):
         row = room.step(0, words(t), tick=t)
         deaths += [[t, event['LifeInfo']] for event in row['stream'] if 'LifeInfo' in event]
-    return dict(when=when, roster=roster, positions=positions,
+    return dict(when=when, roster=roster, positions=positions, life=life,
                 inputs=inputs, registered=registrations, removed=removed,
                 hits=hits, events=events, deaths=deaths)
 
@@ -92,6 +100,9 @@ def cases():
     for radius in (.25, .5):
         gc.collect()
         yield exercise(None, None, 0, 'before', y=.35, radius=radius)
+    for alive in (False, None):
+        gc.collect()
+        yield exercise(None, None, 0, 'before', alive=alive)
 
 
 if __name__ == '__main__':

@@ -75,6 +75,10 @@ def build(path):
             team[ev["TeamInfo"]["entity_id"]] = ev["TeamInfo"]["team"]
         elif "SoldierInfo" in ev:
             s2p[ev["SoldierInfo"]["soldier_id"]] = ev["SoldierInfo"]["player_id"]
+        elif "EntityRemoved" in ev:
+            eid = ev["EntityRemoved"]["entity_id"]
+            for table in (pos, team, s2p, alive, funcs, corr):
+                table.pop(eid, None)
         elif "LifeInfo" in ev:
             li = ev["LifeInfo"]
             eid = li["entity_id"]
@@ -112,23 +116,25 @@ def build(path):
                 tick=t, owner=fp["owner_id"], sx=fp["start_x"], sy=fp["start_y"],
                 end_x=fp["end_x"], func=funcs.get(fp["owner_id"], ""),
                 corr=corr.get(fp["owner_id"]),
-                obstacles=list(obstacles), holes=list(holes), alive=dict(alive)))
+                obstacles=list(obstacles), holes=list(holes), alive=dict(alive),
+                pos=dict(pos), team=dict(team), mode=mode))
 
     return dict(pos=pos, team=team, s2p=s2p, alive=alive, mode=mode, turn_mode=turn_mode,
                 rounds=rounds, deaths=deaths, death_msgs=death_msgs,
                 effects=effects, active_list=active_list)
 
 
-def write_state(path, d, shots, step=0.01):
+def write_state(path, shots, step=0.01):
     alive = shots[0]["alive"]
-    lines = ["MODE {}".format(d["mode"]), "STEP {}".format(step)]
+    lines = ["MODE {}".format(shots[0]["mode"]), "STEP {}".format(step)]
     for i, s in enumerate(shots):
-        flip = 1 if s["end_x"] < s["sx"] else 0
+        team = s["team"].get(s["owner"])
+        flip = int(team == "Team2" if team in ("Team1", "Team2") else s["end_x"] < s["sx"])
         s["flip"] = flip
         lines.append("SHOT {} {} {} {} {} {}".format(i, s["owner"], repr(s["sx"]),
                                                      repr(s["sy"]), flip, s["func"]))
-    for sid, (x, y, r) in sorted(d["pos"].items()):
-        if not alive.get(sid, True):
+    for sid, (x, y, r) in sorted(shots[0]["pos"].items()):
+        if alive.get(sid) is not True:
             continue
         lines.append("T {} {} {} {}".format(sid, repr(x), repr(y), repr(r)))
     for (x, y, r) in shots[0]["obstacles"]:
@@ -207,7 +213,7 @@ def main(argv=None):
             if not shots_raw:
                 continue
             state = os.path.join(a.workdir, "{}_{}.state".format(rep, r["start"]))
-            write_state(state, d, shots_raw, a.step)
+            write_state(state, shots_raw, a.step)
             shots, hits = run_state(exe, state)
             nxt = starts[gi + 1] if gi + 1 < len(starts) else 10 ** 9
             obs = {e: t for e, t in d["deaths"].items() if r["start"] <= t < nxt}

@@ -647,13 +647,8 @@ fn run_pass(replay: &Replay, batches: &[Batch], cfgs: &[Named], verify: bool) ->
         }
     }
     let inputs = Inputs::scan(replay, first.start);
-    let soldiers: Vec<Target> = inputs
-        .pos
-        .iter()
-        .filter(|(id, _)| inputs.alive.get(id).copied().unwrap_or(true))
-        .map(|(id, (x, y))| Target { id: *id, x: *x, y: *y, radius: 0.5 })
-        .collect();
-    if soldiers.is_empty() {
+    let soldiers: Vec<Target> = inputs.field();
+    if inputs.pos.is_empty() {
         return ts;
     }
     let base_tick = replay.msgs[first.start].tick;

@@ -94,12 +94,7 @@ fn main() {
         for (x, y, r) in &inputs.obstacles {
             rasterize(&mut mask, *x, *y, *r, 0x00);
         }
-        let mut soldiers: Vec<Target> = inputs
-            .pos
-            .iter()
-            .filter(|(id, _)| inputs.alive.get(id).copied().unwrap_or(true))
-            .map(|(id, (x, y))| Target { id: *id, x: *x, y: *y, radius: 0.5 })
-            .collect();
+        let mut soldiers: Vec<Target> = inputs.field();
         soldiers.sort_by_key(|t| t.id);
         let mut mode = mode_of(&inputs.room.function_mode);
         let mut cursor = 0usize;

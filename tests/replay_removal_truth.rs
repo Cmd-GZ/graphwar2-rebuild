@@ -68,7 +68,7 @@ fn life_events(mut tick: impl FnMut(i64) -> Vec<String>) -> Value {
 #[test]
 fn original_room_removal_before_and_after_publication() {
     let rows = include_str!("../fixtures/removal_truth.jsonl");
-    assert_eq!(rows.lines().count(), 12);
+    assert_eq!(rows.lines().count(), 14);
     for (i, line) in rows.lines().enumerate() {
         let row: Value = serde_json::from_str(line).unwrap();
         let mut events: Vec<_> = row["roster"]
@@ -78,6 +78,8 @@ fn original_room_removal_before_and_after_publication() {
             .map(|pair| json!({"SoldierInfo":{"soldier_id":pair[0],"player_id":pair[1]}}))
             .collect();
         events.extend_from_slice(row["positions"].as_array().unwrap());
+        let initial_life = row["life"].as_array().unwrap();
+        events.extend_from_slice(initial_life);
         let setup = events.len();
         events.extend_from_slice(row["inputs"].as_array().unwrap());
         let fire = if row["when"] == "after" {
@@ -102,6 +104,11 @@ fn original_room_removal_before_and_after_publication() {
             for id in [71, 74, 75] {
                 let removed = row["when"] == "before"
                     && row["removed"].as_array().unwrap().contains(&json!(id));
+                let life = initial_life
+                    .iter()
+                    .find(|e| e["LifeInfo"]["entity_id"] == id && !removed)
+                    .map(|e| e["LifeInfo"]["alive"].as_bool().unwrap());
+                assert_eq!(model.life().get_alive(id), life, "row {i}, entity {id}");
                 let ash = row["registered"]
                     .as_array()
                     .unwrap()
@@ -119,11 +126,11 @@ fn original_room_removal_before_and_after_publication() {
                 );
                 assert_eq!(
                     model.soldiers.iter().any(|s| s.id == i64::from(id)),
-                    !removed
+                    life == Some(true)
                 );
                 assert_eq!(
                     conv.soldiers.iter().any(|s| s.id == i64::from(id)),
-                    !removed
+                    life == Some(true)
                 );
             }
             let kernel = model.fire(71, "0", -4., 0., false, 0);
@@ -163,6 +170,8 @@ fn same_tick_external_inputs_do_not_import_observed_results() {
         json!({"PosInfo":{"entity_id":71,"pos_x":-4,"pos_y":0}}),
         json!({"PosInfo":{"entity_id":75,"pos_x":0,"pos_y":0}}),
         json!({"SoldierInfo":{"soldier_id":75,"player_id":73}}),
+        json!({"LifeInfo":{"entity_id":71,"alive":true}}),
+        json!({"LifeInfo":{"entity_id":75,"alive":true}}),
         json!({"LifeInfo":{"entity_id":75,"alive":false}}),
         json!({"DestroyObstacle":{"pos_x":0,"pos_y":0,"radius":10}}),
         json!({"EntityEffectInfo":{"entity_id":75,"effect_type":"SparkEffect"}}),
@@ -173,12 +182,12 @@ fn same_tick_external_inputs_do_not_import_observed_results() {
         json!({"EntityRemoved":{"entity_id":75}}),
     ];
     let r = replay(&events);
-    let setup = Inputs::scan(&r, 3);
+    let setup = Inputs::scan(&r, 5);
     let mut fixed = setup.offline_match(100);
     let mut follow = setup.offline_match(100);
     let mut updates = setup.into_updates(&r);
-    assert_eq!(updates.before(8).count(), 0);
-    let changes: Vec<_> = updates.before(10).collect();
+    assert_eq!(updates.before(10).count(), 0);
+    let changes: Vec<_> = updates.before(12).collect();
     assert_eq!(
         changes,
         [
@@ -195,14 +204,14 @@ fn same_tick_external_inputs_do_not_import_observed_results() {
     assert_eq!(fixed.life().get_alive(75), Some(true));
     assert_eq!(fixed.entity_effects.get(75), Some(EffectType::Ash));
     assert_eq!(
-        updates.before(11).collect::<Vec<_>>(),
+        updates.before(13).collect::<Vec<_>>(),
         [ReplayInput::Removed(75)]
     );
-    assert_eq!(updates.before(11).count(), 0);
+    assert_eq!(updates.before(13).count(), 0);
 
-    // At index 10 the removal hasn't reached the predictor yet. At 11 it has.
-    for (start, expected) in [(10, vec![75]), (11, vec![])] {
-        let mut pred = Predictor::new(&r, 3, Policy::default()).unwrap();
+    // At index 12 the removal hasn't reached the predictor yet. At 13 it has.
+    for (start, expected) in [(12, vec![75]), (13, vec![])] {
+        let mut pred = Predictor::new(&r, 5, Policy::default()).unwrap();
         let batch = Batch {
             start,
             end: start,
@@ -221,6 +230,96 @@ fn same_tick_external_inputs_do_not_import_observed_results() {
 }
 
 #[test]
+fn replay_shows_unknown_life_but_only_explicit_life_allows_contacts() {
+    use gw2_rebuild::_scaffold::replay::Replay as Display;
+    let events = [
+        json!({"TeamInfo":{"entity_id":75,"team":"Team1"}}),
+        json!({"PosInfo":{"entity_id":75,"pos_x":0,"pos_y":1}}),
+        json!({"LifeInfo":{"entity_id":75,"alive":true}}),
+        json!({"LifeInfo":{"entity_id":75,"alive":false}}),
+        json!({"PosInfo":{"entity_id":75,"pos_x":2,"pos_y":3}}),
+        json!({"EntityRemoved":{"entity_id":75}}),
+        json!({"PosInfo":{"entity_id":75,"pos_x":4,"pos_y":5}}),
+        json!({"EntityRemoved":{"entity_id":75}}),
+        json!({"LifeInfo":{"entity_id":75,"alive":false}}),
+        json!({"TeamInfo":{"entity_id":75,"team":"Team2"}}),
+        json!({"PosInfo":{"entity_id":75,"pos_x":6,"pos_y":7}}),
+    ];
+    let stream = events
+        .iter()
+        .enumerate()
+        .map(|(i, event)| json!({"tick": i+1, "event": event}).to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let display = Display::parse_bytes(stream.as_bytes()).unwrap();
+    let r = replay(&events);
+    let flags = [
+        None,
+        Some(true),
+        Some(true),
+        Some(false),
+        Some(false),
+        None,
+        Some(true),
+        None,
+        None,
+        None,
+        Some(false),
+    ];
+    for (i, flag) in flags.into_iter().enumerate() {
+        let state = display.state_at((i + 1) as i64);
+        let entities = state.visible_entities();
+        assert_eq!(entities.len(), usize::from(flag.is_some()));
+        assert_eq!(entities.first().map(|row| row.2), flag);
+        let inputs = Inputs::scan(&r, i + 1);
+        if matches!(i, 5 | 7) {
+            assert!(inputs.alive.get(&75).is_none());
+            assert!(state.removed.contains(&75));
+            assert_eq!(state.team_index(75), -1);
+        } else {
+            assert_eq!(inputs.alive.get(&75), state.alive.get(&75));
+        }
+        if i == 5 {
+            assert!(state
+                .canonical()
+                .contains("75,Team1,0,2.000000,3.000000,0.500000"));
+        }
+        if i == 6 {
+            assert_eq!(state.team_index(75), -1);
+        }
+        if i == 10 {
+            assert_eq!(state.team_index(75), 1);
+        }
+        assert_eq!(inputs.field().len(), usize::from(i == 2));
+    }
+}
+
+#[test]
+fn target_registration_and_position_do_not_supply_life() {
+    let r = replay(&[
+        json!({"TargetInfo":{"target_id":75}}),
+        json!({"PosInfo":{"entity_id":75,"pos_x":0,"pos_y":1,"radius":0.25}}),
+        json!({"LifeInfo":{"entity_id":75,"alive":false}}),
+        json!({"PosInfo":{"entity_id":75,"pos_x":1,"pos_y":2,"radius":0.3}}),
+        json!({"LifeInfo":{"entity_id":75,"alive":true}}),
+        json!({"EntityRemoved":{"entity_id":75}}),
+        json!({"TargetInfo":{"target_id":75}}),
+        json!({"PosInfo":{"entity_id":75,"pos_x":0,"pos_y":1}}),
+    ]);
+    for (n, life) in [(2, None), (4, Some(false)), (5, Some(true)), (8, None)] {
+        let inputs = Inputs::scan(&r, n);
+        let model = inputs.offline_match(100);
+        assert_eq!(model.life().get_alive(75), life);
+        assert_eq!(model.targets.get(&75), Some(&(life == Some(true))));
+        assert_eq!(model.entity_effects.get(75), Some(EffectType::Spark));
+        assert_eq!(model.soldiers.len(), usize::from(life == Some(true)));
+        if life == Some(true) {
+            assert_eq!(model.soldiers[0].radius, 0.3);
+        }
+    }
+}
+
+#[test]
 fn setup_clears_old_identity_and_inherits_only_current_owner_skin() {
     let r = replay(&[
         json!({"SkinGraphicsInfo":{"entity_id":73,"graphics_str":"bot_1"}}),
@@ -235,10 +334,15 @@ fn setup_clears_old_identity_and_inherits_only_current_owner_skin() {
         json!({"PosInfo":{"entity_id":75,"pos_x":1,"pos_y":2,"radius":0.25}}),
         json!({"PosInfo":{"entity_id":76,"pos_x":5,"pos_y":6}}),
         json!({"TargetInfo":{"target_id":76}}),
+        json!({"LifeInfo":{"entity_id":75,"alive":true}}),
+        json!({"LifeInfo":{"entity_id":76,"alive":true}}),
     ]);
     assert_eq!(Inputs::scan(&r, 3).skins, [(75, "bot_1".to_owned())]);
+    let pending = Inputs::scan(&r, r.msgs.len() - 2);
+    assert!(pending.team.is_empty() && pending.alive.is_empty() && pending.skins.is_empty());
+    assert!(pending.field().is_empty());
+    assert_eq!(pending.offline_match(100).life().get_alive(75), None);
     let setup = Inputs::scan(&r, r.msgs.len());
-    assert!(setup.team.is_empty() && setup.alive.is_empty() && setup.skins.is_empty());
     let mut model = setup.offline_match(100);
     let mut conv = ConvPredictor::from_inputs(&setup);
     let soldier = model.soldiers.iter().find(|s| s.id == 75).unwrap();

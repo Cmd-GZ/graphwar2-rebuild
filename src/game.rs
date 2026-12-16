@@ -1307,15 +1307,21 @@ impl OfflineMatch {
     //      所以它不参与射手轮转、不进 `soldiers`（那张表是"能被弹道打死、能开火"的集合）；
     //   ③ 存活位在生命表里（靶子有 `LifeInfo`），胜负判定数的正是生命表里的活实体。
 
-    /// 载入已开局的离线快照，保留回放记录的 id 和生命状态。
+    /// 为明确存活的离线靶子初始化身份和生命状态。
     /// 实时创建入口为 `graphwar_game_state_manager.rs` 中的 `add_target`（0x46f310）。
     pub fn load_live_target(&mut self, id: i64, team: u8) {
-        self.targets.insert(id, true);
+        self.register_target(id, team, true);
+        if let Ok(eid) = u32::try_from(id) {
+            self.life.set(eid, true, None);
+        }
+    }
+
+    /// TargetInfo 提供靶子身份。是否计入存活数由生命表决定，缺项时保留缺项。
+    pub(crate) fn register_target(&mut self, id: i64, team: u8, alive: bool) {
+        self.targets.insert(id, alive);
         self.set_team(id, team);
-        // 出生登记：靶子恒 `SparkEffect`。
         if let Ok(eid) = u32::try_from(id) {
             self.entity_effects.register_target(eid);
-            self.life.set(eid, true, None);
         }
     }
 

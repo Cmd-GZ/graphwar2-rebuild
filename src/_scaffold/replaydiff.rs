@@ -1229,17 +1229,64 @@ pub struct Inputs {
 }
 
 impl Inputs {
-    pub(super) fn field(&self) -> Vec<Target> {
-        self.pos.iter()
-            .filter(|(id, _)| self.alive.get(id).copied().unwrap_or(true))
-            .map(|(&id, &(x, y))| Target { id, x, y, radius: self.radius.get(&id).copied().unwrap_or(0.5) })
+    /// Linux 0x3c2bc0。只有明确存活、且有位置的实体参与命中检测。
+    /// 画面仍可显示查不到生命记录的实体。见 tools/removal_oracle.py。
+    pub fn field(&self) -> Vec<Target> {
+        self.pos
+            .iter()
+            .filter(|(id, _)| self.alive.get(*id) == Some(&true))
+            .map(|(&id, &(x, y))| Target {
+                id,
+                x,
+                y,
+                radius: self.radius.get(&id).copied().unwrap_or(0.5),
+            })
             .collect()
+    }
+
+    /// 首批快照和逐批几何对照共用。预测器启动后只消费 ReplayUpdates，
+    /// 不得用后续观测到的 LifeInfo 回填预测结果。
+    pub(super) fn observe_field(&mut self, m: &Msg) {
+        let Some(id) = m.get_i64("entity_id").filter(|&id| u32::try_from(id).is_ok()) else {
+            return;
+        };
+        match m.kind.as_str() {
+            "PosInfo" => {
+                if let (Some(x), Some(y)) = (m.get_f64("pos_x"), m.get_f64("pos_y")) {
+                    self.pos.insert(id, (x, y));
+                    self.radius.insert(id, m.get_f64("radius").unwrap_or(0.5));
+                }
+            }
+            "LifeInfo" => {
+                if let Some(Kind::Bool(alive)) = m.get("alive").map(|v| &v.kind) {
+                    self.alive.insert(id, *alive);
+                }
+            }
+            "EntityRemoved" => {
+                self.pos.remove(&id);
+                self.radius.remove(&id);
+                self.alive.remove(&id);
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn restore_life(&self, life: &mut crate::graphwar_life_manager::LifeState) {
+        for (&id, &alive) in &self.alive {
+            if let Ok(sid) = u32::try_from(id) {
+                life.set(sid, alive, None);
+            }
+        }
     }
 
     pub fn offline_match(&self, tick: i64) -> Match {
         let mut model = Match::new(self.room.clone(), self.obstacles.clone(), self.field(), (tick, 0));
+        self.restore_life(&mut model.life);
+        for &sid in self.roster.soldiers.get_all_soldiers() {
+            model.entity_effects.register_soldier(sid, None);
+        }
         for &id in &self.targets {
-            model.load_live_target(id, 1);
+            model.register_target(id, 1, self.alive.get(&id) == Some(&true));
         }
         for (id, skin) in &self.skins {
             model.note_skin_graphics(*id, skin);
@@ -1248,7 +1295,7 @@ impl Inputs {
     }
 
     pub fn scan(r: &Replay, upto: usize) -> Inputs {
-        let mut room = RoomState {
+        let room = RoomState {
             room_name: "Graphwar Game".into(),
             game_state: "Setup".into(),
             axis_mode: "EveryUnit".into(),
@@ -1256,73 +1303,59 @@ impl Inputs {
             turn_mode: "SequentialTurns".into(),
             time_mode: "Timer1m".into(),
         };
-        let mut obstacles = Vec::new();
-        let mut pos = std::collections::BTreeMap::new();
-        let mut radius = BTreeMap::new();
-        let mut team = std::collections::BTreeMap::new();
-        let mut alive = std::collections::BTreeMap::new();
-        let mut targets: Vec<i64> = Vec::new();
-        let mut roster = InputRoster::default();
+        let mut inputs = Self {
+            room,
+            obstacles: Vec::new(),
+            pos: BTreeMap::new(),
+            radius: BTreeMap::new(),
+            team: BTreeMap::new(),
+            alive: BTreeMap::new(),
+            targets: Vec::new(),
+            roster: InputRoster::default(),
+            skins: Vec::new(),
+            cursor: upto.min(r.msgs.len()),
+        };
         let mut skins = BTreeMap::new();
-        let cursor = upto.min(r.msgs.len());
-        for m in &r.msgs[..cursor] {
-            roster.observe(m, |event| match event {
+        for m in &r.msgs[..inputs.cursor] {
+            inputs.observe_field(m);
+            inputs.roster.observe(m, |event| match event {
                 ReplayInput::Skin(id, name) => {
                     skins.insert(id, name);
                 }
-                ReplayInput::Mode(name) => room.function_mode = name,
+                ReplayInput::Mode(name) => inputs.room.function_mode = name,
                 ReplayInput::Removed(id) => {
                     let id = i64::from(id);
-                    pos.remove(&id);
-                    radius.remove(&id);
-                    team.remove(&id);
-                    alive.remove(&id);
-                    targets.retain(|&v| v != id);
+                    inputs.team.remove(&id);
+                    inputs.targets.retain(|&v| v != id);
                     skins.remove(&id);
                 }
             });
             match m.kind.as_str() {
-                "AxisModeInfo" => room.axis_mode = m.get_str("axis_mode").unwrap_or(room.axis_mode),
-                "TurnModeInfo" => room.turn_mode = m.get_str("turn_mode").unwrap_or(room.turn_mode),
-                "TimeModeInfo" => room.time_mode = m.get_str("time_mode").unwrap_or(room.time_mode),
-                "GameNameInfo" => room.room_name = m.get_str("game_name").unwrap_or(room.room_name),
-                "ClearObstacles" => obstacles.clear(),
-                "AddObstacle" => obstacles.push((
+                "AxisModeInfo" => inputs.room.axis_mode = m.get_str("axis_mode").unwrap_or(inputs.room.axis_mode),
+                "TurnModeInfo" => inputs.room.turn_mode = m.get_str("turn_mode").unwrap_or(inputs.room.turn_mode),
+                "TimeModeInfo" => inputs.room.time_mode = m.get_str("time_mode").unwrap_or(inputs.room.time_mode),
+                "GameNameInfo" => inputs.room.room_name = m.get_str("game_name").unwrap_or(inputs.room.room_name),
+                "ClearObstacles" => inputs.obstacles.clear(),
+                "AddObstacle" => inputs.obstacles.push((
                     m.get_f64("pos_x").unwrap_or(0.0),
                     m.get_f64("pos_y").unwrap_or(0.0),
                     m.get_f64("radius").unwrap_or(0.0),
                 )),
-                "PosInfo" => {
-                    if let Some(id) = m.get_i64("entity_id") {
-                        pos.insert(id, (m.get_f64("pos_x").unwrap_or(0.0), m.get_f64("pos_y").unwrap_or(0.0)));
-                        radius.insert(id, m.get_f64("radius").unwrap_or(0.5));
-                    }
-                }
                 "TeamInfo" => {
                     if let Some(id) = m.get_i64("entity_id") {
-                        team.insert(id, m.get_str("team").unwrap_or_default());
+                        inputs.team.insert(id, m.get_str("team").unwrap_or_default());
                     }
                 }
                 "TargetInfo" => {
                     if let Some(id) = m.get_i64("target_id") {
-                        targets.push(id);
-                    }
-                }
-                "LifeInfo" => {
-                    if let Some(id) = m.get_i64("entity_id") {
-                        alive.insert(id, m.get("alive").and_then(|v| match v.kind {
-                            Kind::Bool(b) => Some(b),
-                            _ => None,
-                        }).unwrap_or(true));
+                        inputs.targets.push(id);
                     }
                 }
                 _ => {}
             }
         }
-        Inputs {
-            room, obstacles, pos, radius, team, alive, targets,
-            skins: skins.into_iter().collect(), roster, cursor,
-        }
+        inputs.skins = skins.into_iter().collect();
+        inputs
     }
 
     /// 只保留首批以后可独立重放的输入，不缓存结算输出。
@@ -1466,11 +1499,12 @@ impl Predictor {
     }
 
     pub(super) fn from_inputs(r: &Replay, inputs: Inputs, policy: Policy) -> Result<Self, String> {
-        let base_tick = r.msgs.get(inputs.cursor).map_or(1, |m| m.tick);
-        let model = inputs.offline_match(base_tick);
-        if model.soldiers.is_empty() {
+        // 录到的出手已经选定射手。目标集合为空也能生成轨迹（原版 owner_missing）。
+        if inputs.pos.is_empty() {
             return Err("回放里没有可用的 PosInfo，建不出局面".into());
         }
+        let base_tick = r.msgs.get(inputs.cursor).map_or(1, |m| m.tick);
+        let model = inputs.offline_match(base_tick);
         let updates = inputs.into_updates(r);
         let execution_origins = split_batches(r)
             .iter()
@@ -2210,7 +2244,7 @@ pub fn run_file(path: &std::path::Path, policy: &Policy, max_diffs: usize) -> Fi
     if batches.is_empty() {
         return rep;
     }
-    let inputs = Inputs::scan(&replay, batches[0].start);
+    let mut inputs = Inputs::scan(&replay, batches[0].start);
     let mut pred = match Predictor::new(&replay, batches[0].start, policy.clone()) {
         Ok(p) => p,
         Err(e) => {
@@ -2225,22 +2259,6 @@ pub fn run_file(path: &std::path::Path, policy: &Policy, max_diffs: usize) -> Fi
     // 对照实验：同样的状态，但不画抗锯齿环
     let mut mask_noring = StateMask::without_ring();
     mask_noring.apply(&replay.msgs[..batches[0].start]);
-    let mut alive: std::collections::BTreeSet<i64> = inputs
-        .alive
-        .iter()
-        .filter(|(_, v)| **v)
-        .map(|(k, _)| *k)
-        .collect();
-    // 位置也会在文件中途出现（战役回放一份里有多关、目标实体后加），
-    // 所以不能只用"第一批之前的快照"。
-    let mut pos: std::collections::BTreeMap<i64, (f64, f64)> = inputs.pos.clone();
-    for m in &replay.msgs[..batches[0].start] {
-        if m.kind == "PosInfo" {
-            if let Some(id) = m.get_i64("entity_id") {
-                alive.insert(id);
-            }
-        }
-    }
     let mut mode = if inputs.room.function_mode == "DiffEqFunction" {
         crate::graphwar_path_calculator::Mode::Ode
     } else {
@@ -2262,36 +2280,7 @@ pub fn run_file(path: &std::path::Path, policy: &Policy, max_diffs: usize) -> Fi
                         crate::graphwar_path_calculator::Mode::Normal
                     }
                 }
-                "LifeInfo" => {
-                    if let Some(id) = m.get_i64("entity_id") {
-                        let dead = matches!(m.get("alive").map(|v| v.kind.clone()), Some(Kind::Bool(false)));
-                        if dead {
-                            alive.remove(&id);
-                        } else {
-                            alive.insert(id);
-                        }
-                    }
-                }
-                "EntityRemoved" => {
-                    if let Some(id) = m.get_i64("entity_id") {
-                        alive.remove(&id);
-                        pos.remove(&id);
-                    }
-                }
-                "PosInfo" => {
-                    if let Some(id) = m.get_i64("entity_id") {
-                        pos.insert(
-                            id,
-                            (m.get_f64("pos_x").unwrap_or(0.0), m.get_f64("pos_y").unwrap_or(0.0)),
-                        );
-                        alive.insert(id);
-                    }
-                }
-                "RemoveTeam" => {
-                    if let Some(id) = m.get_i64("entity_id") {
-                        alive.remove(&id);
-                    }
-                }
+                "LifeInfo" | "EntityRemoved" | "PosInfo" => inputs.observe_field(m),
                 _ => {}
             }
         }
@@ -2435,17 +2424,12 @@ pub fn run_file(path: &std::path::Path, policy: &Policy, max_diffs: usize) -> Fi
             }
         }
         let mode_name = if mode == crate::graphwar_path_calculator::Mode::Ode { "DiffEq" } else { "Normal" };
+        let field = inputs.field();
         for (mask_name, mref) in [("ring", &mask), ("fill", &mask_noring)] {
         for step in PROBE_STEPS {
             let key = format!("{mode_name} step={step} mask={mask_name}");
             for shot in &b.shots {
-                let targets: Vec<Target> = alive
-                    .iter()
-                    .filter(|id| **id != shot.owner)
-                    .filter_map(|id| {
-                        pos.get(id).map(|(x, y)| Target { id: *id, x: *x, y: *y, radius: 0.5 })
-                    })
-                    .collect();
+                let targets: Vec<Target> = field.iter().copied().filter(|t| t.id != shot.owner).collect();
                 let out = crate::graphwar_shot_calculator::settle::resolve(
                     &shot.text,
                     shot.x0,

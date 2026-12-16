@@ -34,12 +34,7 @@ fn main() {
     let batches = split_batches(&replay);
     let inputs = Inputs::scan(&replay, batches[0].start);
 
-    let targets: Vec<Target> = inputs
-        .pos
-        .iter()
-        .filter(|(id, _)| inputs.alive.get(id).copied().unwrap_or(true))
-        .map(|(id, (x, y))| Target { id: *id, x: *x, y: *y, radius: 0.5 })
-        .collect();
+    let targets: Vec<Target> = inputs.field();
 
     for (idx, b) in batches.iter().enumerate() {
         if let Some(want) = batch {

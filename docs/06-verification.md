@@ -1771,7 +1771,7 @@ cargo test --offline --test level_generation_flow_truth --test campaign_open_tru
 | 执行窗口已经发出排期和灰烬特效，随后两次移除 75 | 原排期和特效已经发出，tick 172 无死亡通知 |
 | 75 的纵坐标改为 0.35 | 半径 0.25 时未命中，0.5 时命中下标为 389 |
 
-〔逐位〕`fixtures/removal_truth.jsonl` 的 12 组测试分别从初始化与批间输入两种入口运行。对照命中下标、排期、激活时间、特效类型、坐标位型、开始时间以及实际死亡通知。特效的会话分配 ID 不在比较范围内。原版结果由机器码生成，复原代码不读取预期的特效或死亡作为输入。
+〔逐位〕`fixtures/removal_truth.jsonl` 的前 12 组测试分别从初始化与批间输入两种入口运行。对照命中下标、排期、激活时间、特效类型、坐标位型、开始时间以及实际死亡通知。特效的会话分配 ID 不在比较范围内。原版结果由机器码生成，复原代码不读取预期的特效或死亡作为输入。另两组固定位置，只改变生命表，见 §138。
 
 〔观测〕原版 Linux `0x4556d0 → 0x444fd0` 清理士兵归属，`0x454420` 清理生命表和待处理死亡。离线工具按文件顺序处理已有的 `EntityRemoved`，不额外生成一份级联。首批后只投影模式、归属、皮肤和移除，不回填 `LifeInfo`、`EntityEffectInfo`、`DestroyObstacle`。各轴按计算窗口推进到执行截止 tick，再在下一批前应用新输入。窗口内取消待处理死亡的时序有独立原版房间对照，三轴的 `killed` 指标仍保留原先的统计位置。
 
@@ -4012,3 +4012,40 @@ $P tools/function_button_oracle.py --check
 ```
 
 在两侧从同样的仓库根目录运行同一份 `replay_function_truth` Windows 测试程序，加 `--include-ignored --test-threads=1 --nocapture`。分别把进程变量 `GW2_WINDOWS_POINT_CW` 设为 `027f`、`037f`，`GW2_WINDOWS_POINT_TRACE` 指向各自全新的本地文件。每次均须先确认该次测试通过。把本地文件放在同一机器后用 `python tools/windows_replay_compare.py LEFT RIGHT --replays .reference/replays/gw2-replays-snapshot/replays`。比较器核对事件顺序和双方所有者，拒绝截断、控制字漂移或尾随字节。原始点列不入库。
+
+## 138. 缺少生命记录时的显示与命中
+
+〔观测〕C-06 的关键在于谁读取生命表。Linux 2.0.60 的 `0x454950` 对存活、死亡、无记录依次返回 1、0、2。§18 的轮转取低位，`EntityDrawer::draw` 在 `0x4b3199` 查询后于 `0x4b32e2` 判断整个字节是否非零。该分支涉及准备环，精灵和名字另用场景检查。
+
+〔逐位〕复跑 §64 的双客户端房间。71 从 (−4, 0) 发射 `0`，75 在 (0, 0)，半径 0.5。只改变对 75 的 `0x454b40` 写入。`fixtures/removal_truth.jsonl` 第 1、13、14 行从实际查表结果生成初始 `LifeInfo`，返回 2 时省略该事件。
+
+| 对 75 的写入 | 原版命中 (实体, 点下标) | 原版后续死亡通知 |
+|---|---|---|
+| true | (75, 374) | tick 172 |
+| false | 无 | 无 |
+| 不写 | 无 | 无 |
+
+〔逐位〕已经交给计算器的射手需单独处理。`fixtures/evolutionator_truth.jsonl` 的 `direct`、`target_dead`、`target_missing`、`owner_dead`、`owner_missing` 在 Linux `0x3c2bc0` 与 Android 原版均得到 51 点、同一轨迹摘要。目标死亡或缺项时没有命中，射手死亡或缺项时仍命中 102，点下标为 2。此处固定了出手者，不能用来推断轮到谁。`turn_manager_truth.jsonl` 的 `missing-life` 两模式均未发布新射手，模式 0 查询仍能读到原游标 223。
+
+〔观测〕在临时目录复制 `1782640359`，保持其他事件顺序，分别让原版与复原端在 Godot 无头模式打开回放、跳到下一检查点。两次各等 24 帧，逐项比较 `visible` 和 `is_visible_in_tree()`。原始初值是 tick 15 的 348、350 各两条 true，后续只有 tick 3515 的 350 为 false。两端各层读数相同。
+
+| 输入 | 士兵 348 的三层与名字 | 靶 350 |
+|---|---|---|
+| 原回放 | 均显示 | 显示 → 隐藏 |
+| 删去五条生命记录 | 均显示 | 始终显示 |
+| 初值均改成 false | 均隐藏 | 始终隐藏 |
+| 只删初值 | 均显示 | 显示 → 隐藏 |
+
+〔观测〕冻结的 401 份回放中 6,588 条 `LifeInfo` 都含布尔 `alive`。按文件顺序合并相邻相同 tick，在组末检查有位置且尚未移除的实体。7 份回放中 22 名士兵在 `Setup` 先有位置，1 到 18 tick 后才有第一条生命记录，12 条为 true、10 条为 false。没有此类缺项延续到移除或文件结束。〔未知〕自然联机战斗中全程缺记录的情形、字段本身缺损的报文和像素输出未由此验证。
+
+离线碰撞输入要求位置和显式存活，移除后清除旧状态。旧版 `ReplayState::canonical` 摘要保留已移除行，缺生命记录的显示位记为 1，不能用这个字段判断能否被击中。逐发分析工具在本次出手处截取输入，预测器不把后续实录的死亡当作计算结果。
+
+```bash
+.reference/venv/bin/python tools/removal_oracle.py --check
+.reference/venv/bin/python tools/evolutionator_oracle.py --check
+.reference/venv/bin/python tools/turn_manager_oracle.py --check
+python3 tools/entity_replays.py --snapshot .reference/replays/gw2-replays-snapshot/replays
+python3 tools/replay_scene.py --check --check-life
+python3 tools/test_replay_life.py
+cargo test --offline --test replay_removal_truth
+```

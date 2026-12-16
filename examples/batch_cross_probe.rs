@@ -360,12 +360,7 @@ fn main() {
         let mut kernel_model: Option<gw2_rebuild::game::Match> = if a.mask_mode == MaskMode::Kernel {
             let first = batches.first().map(|b| b.start).unwrap_or(0);
             let inp = Inputs::scan(&replay, first);
-            let soldiers: Vec<Target> = inp
-                .pos
-                .iter()
-                .filter(|(id, _)| inp.alive.get(id).copied().unwrap_or(true))
-                .map(|(id, (x, y))| Target { id: *id, x: *x, y: *y, radius: 0.5 })
-                .collect();
+            let soldiers: Vec<Target> = inp.field();
             let base_tick = replay.msgs.get(first).map(|m| m.tick).unwrap_or(1);
             let mut m = gw2_rebuild::game::Match::new(
                 inp.room.clone(),
@@ -398,12 +393,7 @@ fn main() {
             n_batches += 1;
             let inputs = Inputs::scan(&replay, b.start);
             let mode = mode_of(&inputs.room.function_mode);
-            let targets: Vec<Target> = inputs
-                .pos
-                .iter()
-                .filter(|(id, _)| inputs.alive.get(id).copied().unwrap_or(true))
-                .map(|(id, (x, y))| Target { id: *id, x: *x, y: *y, radius: 0.5 })
-                .collect();
+            let targets: Vec<Target> = inputs.field();
             let window = &replay.msgs[b.start..=b.end];
             let obs = observed(window);
             let tick = replay.msgs[b.start].tick;

@@ -284,11 +284,7 @@ impl GwReplayDriver {
             return out;
         };
         let st = &drv.player().state;
-        for (id, c, alive, is_target) in st.visible_entities() {
-            // 旧 `.gd` 的口径：**没有 `PosInfo` 的画不出来**（`canonical` 里仍保留空三项）。
-            if !st.pos.contains_key(&id) {
-                continue;
-            }
+        for (id, c, shown, is_target) in st.visible_entities() {
             let pid = st.soldier_owner.get(&id).copied().unwrap_or(-1);
             let name = st.names.get(&pid).cloned().unwrap_or_default();
             let team_name = st.team.get(&id).cloned().unwrap_or_default();
@@ -297,7 +293,7 @@ impl GwReplayDriver {
             a.set("id", id);
             a.set("pos", v2(c.x, c.y));
             a.set("radius", c.r);
-            a.set("alive", alive);
+            a.set("alive", shown);
             a.set("is_target", is_target);
             a.set("team", st.team_index(id) as i64);
             a.set("team_name", &GString::from(team_name.as_str()));
@@ -333,7 +329,7 @@ impl GwReplayDriver {
         out
     }
 
-    /// 靶子位置（活着且没被移除的）。
+    /// 画面上的靶子位置。暂缺生命记录时仍可显示。
     #[func]
     fn target_positions(&self) -> VarArray {
         let mut out = VarArray::new();
@@ -341,8 +337,8 @@ impl GwReplayDriver {
             return out;
         };
         let st = &drv.player().state;
-        for (id, c, alive, is_target) in st.visible_entities() {
-            if is_target && alive && st.pos.contains_key(&id) {
+        for (_, c, shown, is_target) in st.visible_entities() {
+            if is_target && shown {
                 out.push(v2(c.x, c.y));
             }
         }

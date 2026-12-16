@@ -8,7 +8,7 @@
     FLIP <0|1>
     FUNC <函数文本>
     O <x> <y> <radius>        # 障碍（多行）
-    S <id> <x> <y> <r> <team> # 士兵（多行，不含射手）
+    S <id> <x> <y> <r> <team> # 有位置且明确存活的碰撞目标（不含射手）
     END
 
 用法:
@@ -42,8 +42,6 @@ def main():
     names, s2p = {}, {}
     for e in evs:
         ev = e.get("event") or {}
-        if "FunctionModeInfo" in ev:
-            mode = ev["FunctionModeInfo"].get("function_mode")
         if "NameInfo" in ev:
             names[ev["NameInfo"]["entity_id"]] = ev["NameInfo"]["name"]
         if "SoldierInfo" in ev:
@@ -61,6 +59,12 @@ def main():
     for e in evs:
         ev = e.get("event") or {}
         tick = e.get("tick")
+        if "EntityRemoved" in ev:
+            eid = ev["EntityRemoved"]["entity_id"]
+            for table in (pos, team, alive, pending):
+                table.pop(eid, None)
+        if "FunctionModeInfo" in ev:
+            mode = ev["FunctionModeInfo"].get("function_mode")
         if "ClearObstacles" in ev:
             obstacles = []
         if "AddObstacle" in ev:
@@ -142,7 +146,7 @@ def main():
     for sid, (px, py, r) in picked["pos"].items():
         if sid == shooter:
             continue
-        if not picked["alive"].get(sid, True):
+        if picked["alive"].get(sid) is not True:
             continue
         print(f"S {sid} {px!r} {py!r} {r!r} {picked['team'].get(sid,'?')}")
     print("END")

@@ -165,13 +165,8 @@ fn sweep(
             continue;
         }
         let inputs = Inputs::scan(&replay, batches[0].start);
-        let soldiers: Vec<Target> = inputs
-            .pos
-            .iter()
-            .filter(|(id, _)| inputs.alive.get(id).copied().unwrap_or(true))
-            .map(|(id, (x, y))| Target { id: *id, x: *x, y: *y, radius: 0.5 })
-            .collect();
-        if soldiers.is_empty() {
+        let soldiers: Vec<Target> = inputs.field();
+        if inputs.pos.is_empty() {
             continue;
         }
         let base_tick = replay.msgs[batches[0].start].tick;

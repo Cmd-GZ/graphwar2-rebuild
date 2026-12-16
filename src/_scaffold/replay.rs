@@ -240,8 +240,7 @@ pub struct Effect {
 
 /// 某一 tick 的局面。
 ///
-/// 字段全部是"由事件推进出来的"（[`ReplayState::apply`]），没有一处靠猜：
-/// 哪条事件改哪个字段见本文件的 `apply` 与 `docs/133` §3 的表。
+/// 诊断状态按 [`ReplayState::apply`] 推进，名字、归属和靶子集合由文件预扫描提供。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ReplayState {
     pub tick: i64,
@@ -253,7 +252,7 @@ pub struct ReplayState {
     pub pos: BTreeMap<i64, Circle>,
     /// `entity_id → "Team1"/"Team2"`（`TeamInfo`）。
     pub team: BTreeMap<i64, String>,
-    /// `entity_id → 生死`（`LifeInfo`；缺省视为活着，与 `replay_state.py` 一致）。
+    /// `LifeInfo` 显式状态。缺项可显示，但不参与碰撞。见 docs/06 §138。
     pub alive: BTreeMap<i64, bool>,
     /// `owner_id(=soldier_id) → 最近一次非空函数文本`（`FunctionInfo`）。
     /// 玩家复用上一回合的函数时不会再发 `FunctionInfo`，所以这里**不清空**。
@@ -266,7 +265,7 @@ pub struct ReplayState {
     pub colors: BTreeMap<i64, (u8, u8, u8)>,
     /// 靶子 id 集合（**全局**，来自 `Replay.targets`）。
     pub targets: BTreeSet<i64>,
-    /// 被 `EntityRemoved` 移除的实体。
+    /// 已移除的实体。仅旧版 canonical 摘要保留其最后一组位置、队伍和生命记录。
     pub removed: BTreeSet<i64>,
     /// 服务端状态机（`GameStateInfo` 的**最后一个**值）。
     pub game_state: String,
@@ -307,10 +306,18 @@ impl ReplayState {
         }
     }
 
+    // 复用 id 时首条记录未必是 PosInfo。只清一次，避免抹去先到的新生命或队伍。
+    fn begin_record(&mut self, id: i64) {
+        if self.removed.remove(&id) {
+            self.pos.remove(&id);
+            self.team.remove(&id);
+            self.alive.remove(&id);
+        }
+    }
+
     /// 应用一条事件。
     ///
-    /// 规则表（**推断**，口径 = `tools/replay_state.py`，逐项在 `docs/133` §3 列出）：
-    /// 只有这 15 类事件改局面，其余**只进事件流**（不猜副作用）。
+    /// 诊断用回放快照。未匹配的事件只进事件流。
     pub fn apply(&mut self, ev: &ReplayEvent) {
         match ev.kind.as_str() {
             "ClearObstacles" => self.obstacles.clear(),
@@ -336,6 +343,7 @@ impl ReplayState {
                 if let (Some(id), Some(x), Some(y)) =
                     (ev.entity_id(), ev.get_f64("pos_x"), ev.get_f64("pos_y"))
                 {
+                    self.begin_record(id);
                     self.pos.insert(
                         id,
                         Circle {
@@ -348,11 +356,13 @@ impl ReplayState {
             }
             "TeamInfo" => {
                 if let (Some(id), Some(t)) = (ev.entity_id(), ev.get_str("team")) {
+                    self.begin_record(id);
                     self.team.insert(id, t);
                 }
             }
             "LifeInfo" => {
                 if let (Some(id), Some(a)) = (ev.entity_id(), ev.get_bool("alive")) {
+                    self.begin_record(id);
                     self.alive.insert(id, a);
                 }
             }
@@ -464,28 +474,16 @@ impl ReplayState {
         }
     }
 
-    /// 有位置、且没被移除的实体（画士兵/靶子用）。
+    fn shown_by_life(&self, id: i64) -> bool {
+        self.alive.get(&id) != Some(&false)
+    }
+
+    /// 有位置的实体。第三项为显示条件，缺少 LifeInfo 时仍可显示。
     pub fn visible_entities(&self) -> Vec<(i64, Circle, bool, bool)> {
-        // (id, 位置, 是否活着, 是否靶子)
-        let ids: BTreeSet<i64> = self
-            .pos
-            .keys()
-            .copied()
-            .chain(self.team.keys().copied())
-            .chain(self.alive.keys().copied())
-            .collect();
-        ids.into_iter()
-            .filter(|id| !self.removed.contains(id))
-            .map(|id| {
-                let p = self.pos.get(&id).copied().unwrap_or(Circle {
-                    x: 0.0,
-                    y: 0.0,
-                    r: 0.5,
-                });
-                let alive = *self.alive.get(&id).unwrap_or(&true);
-                let is_target = self.targets.contains(&id);
-                (id, p, alive, is_target)
-            })
+        self.pos
+            .iter()
+            .filter(|(id, _)| !self.removed.contains(*id))
+            .map(|(&id, &p)| (id, p, self.shown_by_life(id), self.targets.contains(&id)))
             .collect()
     }
 
@@ -494,6 +492,9 @@ impl ReplayState {
     /// 依据 `docs/105`：Team1 恒在 x<0、Team2 恒在 x>0（773 个位置 0 例外），
     /// 所以射击方向由**队伍**决定，不用几何猜。
     pub fn team_index(&self, id: i64) -> i32 {
+        if self.removed.contains(&id) {
+            return -1;
+        }
         match self.team.get(&id).map(|s| s.as_str()) {
             Some("Team1") => 0,
             Some("Team2") => 1,
@@ -507,8 +508,9 @@ impl ReplayState {
     /// ```text
     /// tick=T|O=x,y,r;…|E=id,team,alive,x,y,r;…|F=owner=text;…
     /// ```
-    /// * 数字一律 `%.6f`；`team` 未知写 `?`；`alive` 写 `0/1`（缺省 1）；
+    /// * 数字一律 `%.6f`，`team` 未知写 `?`。旧摘要的 `alive` 是显示位，缺省为 1。
     /// * 没有 `PosInfo` 的实体把 `x,y,r` 三项留空；
+    /// * 沿用历史格式，已移除的行留到 id 被复用。当前实体用 `visible_entities`。
     /// * 障碍保持**插入顺序**（不排序，顺序本身是事件流的一部分）；
     /// * 实体与函数表按 id 升序。
     pub fn canonical(&self) -> String {
@@ -534,11 +536,7 @@ impl ReplayState {
                 out.push(';');
             }
             let team = self.team.get(&id).map(|s| s.as_str()).unwrap_or("?");
-            let alive = if *self.alive.get(&id).unwrap_or(&true) {
-                1
-            } else {
-                0
-            };
+            let alive = u8::from(self.shown_by_life(id));
             match self.pos.get(&id) {
                 Some(p) => out.push_str(&format!(
                     "{},{},{},{:.6},{:.6},{:.6}",
