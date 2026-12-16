@@ -13,7 +13,7 @@
 3. 首次构建需联网。窗口会显示资源校验、工具准备、Rust 编译和 Godot 导入的进度。完成后自动启动。
 4. 以后双击 **`play.cmd`** 直接玩。更新仓库后再跑一次 `build.cmd`，已有的资源通过校验后会复用。
 
-首次构建使用系统 PowerShell。没有 Rust 时脚本会下载独立工具链，无需管理员权限、Visual Studio 或全局安装 Python。全新环境建议留出 4 GB 空间。Python 和 GitHub 都有备用下载地址。首次安装独立 Rust 仍需访问 `static.rust-lang.org`，缺少的 Cargo 包从 `crates.io` 下载。
+首次构建使用系统 PowerShell。没有 Rust 时脚本会下载独立工具链，无需管理员权限、Visual Studio 或全局安装 Python。全新环境建议留出 4 GB 空间。Python、GitHub、Rust 工具链和 Cargo 依赖都有备用下载地址。
 
 在命令提示符中也可以指定路径。
 
@@ -31,15 +31,24 @@ play.cmd
 
 - **Python**　先连 python.org，再依次试[阿里云](https://mirrors.aliyun.com/python-release/windows/)和[华为云](https://mirrors.huaweicloud.com/python/3.14.11/)。等待响应或传输停顿 15 秒、单站总计超过 2 分钟、HTTP 报错或 SHA-256 校验失败都会换源。
 - **GitHub**　Godot 压缩包优先从 GitHub 下载，失败后尝试 [gh-proxy.org](https://gh-proxy.org/)，所有来源都按同一 SHA-512 校验。Cargo 取不到锁定的 `minimp4.rs` 时也会用该代理。已有代理缓存可以直接复用。代理只接收上述公开资源的请求，不需要账号或令牌。
+- **Rust 工具链**　Windows 需要独立工具链时，先试 `static.rust-lang.org`。连接或读取超时、文件损坏时自动换国内镜像。五个组件逐个核对 SHA-256，后续组件优先使用刚成功的站点。
+- **Cargo 依赖**　Windows 和 Linux 都会先找可用的本地缓存。缺包时先用 Cargo 原有设置，索引或包下载失败后尝试国内镜像。保留 `Cargo.lock` 校验。
 
-如果已知 GitHub 直连不可用，可以在仓库目录的**命令提示符（cmd）**里运行下面两行，跳过直连等待。
+已知 Rust 官网直连困难时，可在仓库目录的**命令提示符（cmd）**里运行下面两行。若 GitHub 也慢，在构建前再执行 `set "GW2_GITHUB=proxy"`。
 
 ```bat
-set "GW2_GITHUB=proxy"
+set "GW2_RUST=mirror"
 build.cmd
 ```
 
-PowerShell 中先运行 `$env:GW2_GITHUB = "proxy"`，再运行 `.\build.cmd`。关闭窗口后设置失效。默认值 `auto` 表示自动切换，`direct` 只使用 GitHub 直连。Linux 的 `build.sh` 同样支持该变量。它不影响 Python、Rust 组件、crates.io 或游戏联机。
+PowerShell 中运行 `$env:GW2_RUST = "mirror"`，再运行 `.\build.cmd`。Linux 可运行 `GW2_RUST=mirror ./build.sh`。这些设置不改全局配置，关闭终端或取消变量即可恢复默认。
+
+| 变量 | 默认值 `auto` | 跳过直连 | 关闭脚本的镜像回退 |
+|---|---|---|---|
+| `GW2_RUST` | 失败后依次尝试 RsProxy、中科大、上海交大 | `mirror`，也可用 `rsproxy`、`ustc`、`sjtu` 指定一个站点 | `direct` |
+| `GW2_GITHUB` | GitHub 失败后使用代理 | `proxy` | `direct` |
+
+两项可单独设置，互不影响。`GW2_RUST` 控制独立工具链和 Cargo 的 crates.io 依赖，`GW2_GITHUB` 控制 Godot 和 Git 依赖。都不改变游戏联机。下载中断后重新运行即可复用已校验的完整文件。
 
 如果三个 Python 站点都失败，可手动下载 [python-3.14.11-embed-amd64.zip](https://mirrors.aliyun.com/python-release/windows/python-3.14.11-embed-amd64.zip)，原样保存到仓库下的 `.gw2-build\downloads\`，不用解压，再运行 `build.cmd`。脚本仍会校验文件。也可以设置 `GW2_PYTHON` 指向已有的 Python 3.9+ 可执行文件。
 

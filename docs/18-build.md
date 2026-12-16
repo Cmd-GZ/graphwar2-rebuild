@@ -21,8 +21,18 @@
 **GitHub 回退范围**　`tools/client_toolchain.py` 支持 `GW2_GITHUB=auto`（默认）、`direct` 和 `proxy`，用法见[玩家指南](../client/README.md#网络慢或下载失败)。仅 Godot Release ZIP 和锁定的公开 Git 仓库使用 [gh-proxy.org](https://gh-proxy.org/)。
 
 - ZIP 两个来源共享文件名和固定 SHA-512。联网时套接字超时设为 15 秒，读取过程中检查单站 10 分钟的总时长。网络错误或摘要不符会触发自动回退。
-- Cargo 的 Git 缓存按 URL 分开保存。自动模式先用 `cargo tree --offline` 检查代理缓存是否齐全，否则尝试正常构建。只有锁定仓库更新失败才换源。`tools/cargo-github-proxy.toml` 由单次 Cargo 命令通过 `--config` 加载，两个源指定相同的完整提交号。保留 `--locked` 和调用者的 `--offline`，不写全局 Git 或 Cargo 配置。升级该依赖时同步修改代理配置并复跑构建测试。
-- `static.rust-lang.org` 与 `crates.io` 仍走原有路径。GitHub 代理无法修复这两个站点的访问错误。
+- Cargo 更新锁定的 Git 仓库失败时才切换代理。`tools/cargo-github-proxy.toml` 由单次 Cargo 命令通过 `--config` 加载，两个源指定相同的完整提交号。升级该依赖时同步修改代理配置并复跑构建测试。
+
+**Rust 下载与缓存**　`GW2_RUST=auto` 允许在默认源失败后依次使用 [RsProxy](https://rsproxy.cn/)、[中科大](https://mirrors.ustc.edu.cn/help/rust-static.html)和[上海交大](https://mirrors.sjtug.sjtu.edu.cn/)。`mirror` 跳过默认源，`direct` 不启用脚本的替换源，`rsproxy`、`ustc`、`sjtu` 分别限定单站。它与 `GW2_GITHUB` 独立。两项均不写用户配置。
+
+- Windows 的便携安装器直接取 `dist/2026-10-01/` 下的五个 GNU 组件。连接和单次读取超时为 15 秒，每次读取后检查单站累计时间是否达到 10 分钟。来源共享文件名和仓库预先记录的 SHA-256。临时文件校验成功后才替换缓存，下一组件优先尝试同一站点。Linux 仍需自备 Rust。脚本不安装或重新配置 rustup。
+- Cargo 通过[单次命令配置](https://doc.rust-lang.org/cargo/reference/config.html)替换 `crates-io` 的稀疏索引，包地址由各索引的 `config.json` 提供。保留 `--locked` 和调用者的 `--offline`。自动模式用 `cargo tree --offline` 检查允许的索引和 Git 缓存组合，缺依赖时再按需切换失败的一方。网络回退时默认使用 `CARGO_HTTP_TIMEOUT=15`、`CARGO_NET_RETRY=1`，已有环境变量优先。编译失败和 Cargo 校验和错误不触发重试。
+
+〔逐位〕2026-12-16 分别用三个空的 registry 缓存运行 `cargo tree --locked --target x86_64-pc-windows-gnu --no-default-features --features player-build --depth 0`，每次只替换对应的 crates.io 索引。三组均取得相同的 188 份包，每份 SHA-256 都与 `Cargo.lock` 一致。Git 依赖另计。Windows GNU 1.99.0 的五个组件也全部在 RsProxy 通过仓库预设的 SHA-256 校验。
+
+〔观测〕测试时曾将中科大排在最前。`rustc` 传输达到 10 分钟后自动切到 RsProxy，后两个组件沿用该站点。Linux 在临时 Cargo 配置中把默认索引指向无法连接的回环端口，成功换至中科大并编译。Wine 下用 `build.cmd original.zip --portable --offline --build-only` 解压已校验的工具包，从空目标目录完成 Windows 构建。
+
+〔观测〕调整为 RsProxy 优先后，断网重跑 Linux 和 Windows 入口，默认模式均可复用中科大缓存。复用旧 Wine 环境时曾在 Godot 版本查询阶段超时，尚未进入 Rust 编译。保留项目和缓存，换干净的 Wine 环境后通过。两端均取得 `GW2_CLIENT_READY`，锁文件不变。〔未知〕Windows 原生系统的首次联网下载及不同运营商的实际速度。
 
 〔观测〕Linux x86_64 和 Wine 下的 Windows x64 工具链均用无 `.reference/` 的独立检出目录试跑，含中文、空格和 `&`。Linux 以独立 PCK 构建。Windows 以 EXE 构建，另用原版 ZIP 在工具和 Cargo 缓存均空的目录运行 `build.cmd --build-only`。测试通过 Wine 调用 Windows 版 PowerShell 7.4.6，实际下载并校验 Python、Godot 与五个 Rust 组件，完成编译、导入和主场景检查。还单独核验了文件选择框、文本形式的符号链接、离线复用与 `play.cmd` 进入可见主菜单。上述检查只说明构建与加载路径，不计入源码复原分子。
 

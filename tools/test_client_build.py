@@ -6,10 +6,12 @@ from io import BytesIO, StringIO
 import os
 from pathlib import Path
 import struct
+import subprocess
 import sys
+import tarfile
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -103,6 +105,80 @@ class Package(TempCase):
 
 
 class Installation(TempCase):
+    def test_portable_rust_falls_back_and_reuses_verified_server(self):
+        # Minimal archives with the same five component prefixes as rust-dist.
+        files = {
+            "llvm-tools": ("llvm-tools-preview", f"lib/rustlib/{toolchain.TRIPLE}/bin/llvm-ar.exe"),
+            "cargo": ("cargo", "bin/cargo.exe"),
+            "rustc": ("rustc", "bin/rustc.exe"),
+            "rust-std": (f"rust-std-{toolchain.TRIPLE}", "lib/standard.rlib"),
+            "rust-mingw": ("rust-mingw", "lib/mingw.a"),
+        }
+        archives, pins, paths = [], {}, []
+        self.assertEqual(files.keys(), toolchain.RUST_COMPONENTS.keys())
+        for name, (component, rel) in files.items():
+            base = f"{name}-{toolchain.RUST}-{toolchain.TRIPLE}"
+            paths.append(f"/dist/2026-10-01/{base}.tar.xz")
+            out = BytesIO()
+            with tarfile.open(fileobj=out, mode="w:xz") as archive:
+                entry = tarfile.TarInfo(f"{base}/{component}/{rel}")
+                entry.size = len(name)
+                archive.addfile(entry, BytesIO(name.encode()))
+            pins[name] = hashlib.sha256(out.getvalue()).hexdigest()
+            archives.append(BytesIO(out.getvalue()))
+        cache = self.tmp / "cache"
+        with patch.dict(os.environ, GW2_RUST="auto"), patch.object(toolchain, "CACHE", cache), \
+                patch.object(toolchain, "RUST_COMPONENTS", pins), \
+                patch.object(toolchain, "TOOLS", self.tmp / "tools"), \
+                patch.object(toolchain, "urlopen", side_effect=[
+                    TimeoutError("origin"), BytesIO(b"bad mirror"), *archives]) as fetch:
+            tools = toolchain.install_rust(False)
+            expected = ["https://static.rust-lang.org" + paths[0],
+                        "https://rsproxy.cn" + paths[0]]
+            expected.extend("https://mirrors.ustc.edu.cn/rust-static" + path for path in paths)
+            self.assertEqual([c.args[0] for c in fetch.call_args_list], expected)
+            self.assertTrue(all(c.kwargs["timeout"] == 15 for c in fetch.call_args_list))
+            self.assertEqual((tools / "dlltool.exe").read_bytes(), b"llvm-tools")
+            self.assertEqual((tools.parent / "lib/standard.rlib").read_bytes(), b"rust-std")
+            self.assertEqual(len(list(cache.iterdir())), 5)
+            with patch.object(toolchain, "TOOLS", self.tmp / "offline"), \
+                    patch.dict(os.environ, GW2_RUST="direct"):
+                self.assertEqual((toolchain.install_rust(True) / "cargo.exe").read_bytes(), b"cargo")
+            self.assertEqual(fetch.call_count, 7)
+
+    def test_rust_modes_stalls_and_invalid_cache(self):
+        with patch.dict(os.environ, GW2_RUST="mirror"):
+            choices = toolchain.rust_sources()
+            self.assertEqual(choices, ["rsproxy", "ustc", "sjtu"])
+        for mode in ("direct", *choices):
+            with patch.dict(os.environ, GW2_RUST=mode.upper()):
+                self.assertEqual(toolchain.rust_sources(), [mode])
+        with patch.dict(os.environ, GW2_RUST="https://unknown.invalid"), self.assertRaisesRegex(ValueError, "GW2_RUST"):
+            toolchain.rust_sources()
+        servers = [toolchain.RUST_SOURCES[k][0] for k in choices]
+        stale = self.tmp / "test.tar.xz"
+        stale.write_bytes(b"stale")
+        digest = hashlib.sha256(b"ok").hexdigest()
+        with patch.object(toolchain, "CACHE", self.tmp), patch.object(toolchain, "urlopen") as fetch, \
+                patch.object(toolchain, "monotonic", side_effect=[0, 601, 602, 603, 604, 605]):
+            with self.assertRaisesRegex(ValueError, "离线缓存"):
+                toolchain.download("dist/test.tar.xz", digest, True, rust_servers=servers)
+            fetch.assert_not_called()
+            fetch.side_effect = [BytesIO(b"ok"), BytesIO(b"bad"), BytesIO(b"truncated")]
+            with self.assertRaisesRegex(ValueError, "10 分钟"):
+                toolchain.download("dist/test.tar.xz", digest, False, rust_servers=servers)
+            self.assertEqual([c.args[0] for c in fetch.call_args_list],
+                             [s + "/dist/test.tar.xz" for s in servers])
+            self.assertEqual(list(self.tmp.iterdir()), [stale])
+            self.assertEqual(stale.read_bytes(), b"stale")
+
+    def test_local_rustup_timeout_does_not_block_portable_rust(self):
+        with patch.object(toolchain.shutil, "which", return_value="rustup"), \
+                patch.object(toolchain.subprocess, "check_output",
+                             side_effect=subprocess.TimeoutExpired("rustc", 15)) as run:
+            self.assertIsNone(toolchain.local_rust())
+            self.assertEqual(run.call_args.kwargs["timeout"], 15)
+
     def test_github_release_fallback_and_shared_cache(self):
         url = "https://github.com/godotengine/godot-builds/releases/download/test/godot.zip"
         data = b"verified archive"
@@ -146,10 +222,10 @@ class Installation(TempCase):
     def test_cargo_retries_only_the_pinned_git_failure(self):
         git_error = f"  unable to update {toolchain.GIT_DEPENDENCY}?rev=test"
         for message in (git_error, "failed to download reqwest", "could not compile gw2-rebuild"):
-            with self.subTest(message=message), patch.dict(os.environ, GW2_GITHUB="auto"), \
+            with self.subTest(message=message), patch.dict(os.environ, GW2_GITHUB="auto", GW2_RUST="direct"), \
                     patch.object(toolchain.subprocess, "run") as run, \
                     patch.object(toolchain.subprocess, "Popen") as popen, redirect_stderr(StringIO()):
-                run.return_value.returncode = 1  # No usable offline proxy cache.
+                run.return_value.returncode = 1  # Neither Git URL has a complete offline cache.
                 proc = popen.return_value.__enter__.return_value
                 proc.stderr = [message]
                 proc.returncode = 101
@@ -157,15 +233,15 @@ class Installation(TempCase):
                 self.assertNotIn("--config", popen.call_args.args[0])
                 if message == git_error:
                     self.assertEqual(result, 1)
-                    self.assertEqual(run.call_count, 2)
+                    self.assertEqual([c.args[0][1] for c in run.call_args_list], ["tree", "tree", "build"])
                     self.assertEqual(run.call_args.args[0][-2:], ["--config", toolchain.CARGO_PROXY])
                 else:
                     self.assertEqual(result, 101)
-                    self.assertEqual(run.call_count, 1)
+                    self.assertEqual([c.args[0][1] for c in run.call_args_list], ["tree", "tree"])
 
     def test_cargo_cached_proxy_and_explicit_modes(self):
         for mode in ("auto", "direct", "proxy"):
-            with self.subTest(mode=mode), patch.dict(os.environ, GW2_GITHUB=mode), \
+            with self.subTest(mode=mode), patch.dict(os.environ, GW2_GITHUB=mode, GW2_RUST="direct"), \
                     patch.object(toolchain.subprocess, "run") as run:
                 run.return_value.returncode = 0
                 self.assertEqual(toolchain.run_cargo("cargo", "host", {}, True), 0)
@@ -175,6 +251,81 @@ class Installation(TempCase):
                     self.assertIn("--locked", cmd)
                     self.assertIn("--offline", cmd)
                     self.assertEqual(toolchain.CARGO_PROXY in cmd, mode != "direct")
+
+    def test_cargo_switches_only_the_failed_source_in_either_order(self):
+        git = "unable to update " + toolchain.GIT_DEPENDENCY + "?rev=test"
+        index = "unable to update registry `crates-io`"
+        crate = "failed to download from `https://static.crates.io/crates/foo/1/download`"
+        for first, second in ((git, index), (crate, git)):
+            with self.subTest(first=first), patch.dict(os.environ, GW2_GITHUB="auto", GW2_RUST="auto"), \
+                    patch.object(toolchain.subprocess, "run") as run, \
+                    patch.object(toolchain.subprocess, "Popen") as popen, redirect_stderr(StringIO()):
+                run.return_value.returncode = 1
+                popen.return_value.__enter__.side_effect = [
+                    MagicMock(stderr=[first], returncode=101),
+                    MagicMock(stderr=[second], returncode=101),
+                    MagicMock(stderr=[], returncode=0),
+                ]
+                env = {"CARGO_NET_RETRY": "2"}
+                self.assertEqual(toolchain.run_cargo("cargo", "host", env, False, True), 0)
+                self.assertEqual(env, {"CARGO_NET_RETRY": "2"})
+                steps = [call.args[0] for call in popen.call_args_list]
+                self.assertEqual(len(steps), 3)
+                self.assertNotIn("--config", steps[0])
+                self.assertEqual(toolchain.CARGO_PROXY in steps[1], first == git)
+                self.assertEqual(any("sparse+" in str(v) for v in steps[1]), first != git)
+                self.assertIn(toolchain.CARGO_PROXY, steps[2])
+                self.assertIn('source.crates-io.replace-with="gw2-rsproxy"', steps[2])
+                self.assertIn('source.gw2-rsproxy.registry="sparse+https://rsproxy.cn/index/"',
+                              steps[2])
+                for call in popen.call_args_list:
+                    self.assertEqual(call.kwargs["env"]["CARGO_NET_RETRY"], "2")
+                    self.assertEqual(call.kwargs["env"]["CARGO_HTTP_TIMEOUT"], "15")
+                    self.assertIn("--locked", call.args[0])
+                    self.assertIn("player-build,video-codecs", call.args[0])
+
+    def test_cargo_uses_cached_mirror_and_git_proxy_offline(self):
+        def cached(command, **kwargs):
+            self.assertIn("--locked", command)
+            self.assertIn("--offline", command)
+            self.assertIn("player-build", command)
+            found = (toolchain.CARGO_PROXY in command and
+                     'source.gw2-ustc.registry="sparse+https://mirrors.ustc.edu.cn/crates.io-index/"' in command)
+            return subprocess.CompletedProcess(command, 0 if found else 1)
+
+        with patch.dict(os.environ, GW2_RUST="auto", GW2_GITHUB="auto"), \
+                patch.object(toolchain.subprocess, "run", side_effect=cached) as run, \
+                patch.object(toolchain.subprocess, "Popen") as popen:
+            self.assertEqual(toolchain.run_cargo("cargo", "host", {}, True), 0)
+            popen.assert_not_called()
+            self.assertEqual(run.call_args.args[0][1], "build")
+
+    def test_cargo_mirror_mode_has_no_origin_and_stops_at_last_mirror(self):
+        with patch.dict(os.environ, GW2_RUST="mirror", GW2_GITHUB="direct"), \
+                patch.object(toolchain.subprocess, "run") as run, \
+                patch.object(toolchain.subprocess, "Popen") as popen, redirect_stderr(StringIO()):
+            run.return_value.returncode = 1
+            popen.return_value.__enter__.return_value = MagicMock(
+                stderr=["download of config.json failed"], returncode=101)
+            self.assertEqual(toolchain.run_cargo("cargo", "host", {}, False), 1)
+            builds = [call.args[0] for call in popen.call_args_list] + [run.call_args.args[0]]
+            self.assertEqual(len(builds), 3)
+            for cmd, mirror in zip(builds, ("rsproxy", "ustc", "sjtu")):
+                self.assertIn(f'source.crates-io.replace-with="gw2-{mirror}"', cmd)
+                self.assertNotIn(toolchain.CARGO_PROXY, cmd)
+
+    def test_cargo_does_not_retry_compilation_or_checksum_errors(self):
+        for lines in (["warning: download of config.json failed", "error: could not compile foo"],
+                      ["unable to update registry `crates-io`", "checksum for `foo` changed"],
+                      ["error: failed to run custom build command for `foo`"]):
+            with self.subTest(lines=lines), patch.dict(os.environ, GW2_RUST="auto", GW2_GITHUB="auto"), \
+                    patch.object(toolchain.subprocess, "run") as run, \
+                    patch.object(toolchain.subprocess, "Popen") as popen, redirect_stderr(StringIO()):
+                run.return_value.returncode = 1
+                popen.return_value.__enter__.return_value = MagicMock(stderr=lines, returncode=101)
+                self.assertEqual(toolchain.run_cargo("cargo", "host", {}, False), 101)
+                self.assertEqual(popen.call_count, 1)
+                self.assertTrue(all(c.args[0][1] == "tree" for c in run.call_args_list))
 
     def test_video_codecs_are_explicit_on_cache_probe_and_build(self):
         for video in (False, True):

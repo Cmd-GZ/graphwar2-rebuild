@@ -20,6 +20,15 @@ CACHE = WORK / "downloads"
 TOOLS = WORK / "tools"
 RUST = "1.99.0"
 TRIPLE = "x86_64-pc-windows-gnu"
+# Portable Rust downloads dated archives directly, without rustup. Each
+# mirror has a separate sparse index with its own crate download endpoint.
+RUST_SOURCES = {
+    "direct": ("https://static.rust-lang.org", None),
+    "rsproxy": ("https://rsproxy.cn", "https://rsproxy.cn/index/"),
+    "ustc": ("https://mirrors.ustc.edu.cn/rust-static", "https://mirrors.ustc.edu.cn/crates.io-index/"),
+    "sjtu": ("https://mirrors.sjtug.sjtu.edu.cn/rust-static",
+             "https://mirrors.sjtug.sjtu.edu.cn/crates.io-index/"),
+}
 # https://static.rust-lang.org/dist/channel-rust-1.99.0.toml, minimal GNU host
 RUST_COMPONENTS = {
     "llvm-tools": "977aad42852c34b4d0489a8a3fbd997b5f3e71d907fd4d256daea8f5ecba70e7",
@@ -49,7 +58,18 @@ def github_mode():
     return mode
 
 
-def download(url, digest, offline, *, github_release=False):
+def rust_sources():
+    mode = os.environ.get("GW2_RUST", "auto").strip().lower()
+    if mode == "auto":
+        return list(RUST_SOURCES)
+    if mode == "mirror":
+        return [key for key in RUST_SOURCES if key != "direct"]
+    if mode in RUST_SOURCES:
+        return [mode]
+    raise ValueError("GW2_RUST 仅支持 auto、mirror、direct、rsproxy、ustc 或 sjtu")
+
+
+def download(url, digest, offline, *, github_release=False, rust_servers=None):
     """Only publish a complete archive whose digest matches a pinned release."""
     dest = CACHE / url.rsplit("/", 1)[-1]
     CACHE.mkdir(parents=True, exist_ok=True)
@@ -66,23 +86,25 @@ def download(url, digest, offline, *, github_release=False):
     if offline:
         raise ValueError(f"离线缓存缺失或损坏，请先联网运行一次或校验 {dest}")
     sources = [url]
-    if github_release:
+    if rust_servers is not None:
+        sources = [f"{server}/{url}" for server in rust_servers]
+    elif github_release:
         mode = github_mode()
         if mode != "direct":
             sources = ([url] if mode == "auto" else []) + [GITHUB_PROXY + url]
     errors = []
     with TemporaryDirectory(dir=CACHE) as tmp:
         partial = Path(tmp) / dest.name
-        for source in sources:
+        for index, source in enumerate(sources):
             print(f"下载并校验 {source}", flush=True)
             try:
                 started = monotonic()
                 report = started + 3
-                with urlopen(source, timeout=15 if github_release else 90) as src, partial.open("wb") as out:
+                with urlopen(source, timeout=15) as src, partial.open("wb") as out:
                     while block := src.read1(256 * 1024):
                         out.write(block)
                         now = monotonic()
-                        if github_release and now - started >= 600:
+                        if now - started >= 600:
                             raise TimeoutError("单站下载超过 10 分钟")
                         if now >= report:
                             print(f"  已下载 {out.tell() / 1048576:.1f} MiB", flush=True)
@@ -95,8 +117,11 @@ def download(url, digest, offline, *, github_release=False):
                     print(f"{errors[-1]}，尝试下一个站点。", flush=True)
                 continue
             partial.replace(dest)
+            if rust_servers is not None and index:
+                # Keep the successful server first for the remaining components.
+                rust_servers[:] = rust_servers[index:] + rust_servers[:index]
             return dest
-    raise ValueError("\n".join(errors) + f"\n也可手动将 {url} 保存到 {dest} 再重试。")
+    raise ValueError("\n".join(errors) + f"\n也可手动将 {sources[0]} 保存到 {dest} 再重试。")
 
 
 def godot_path(explicit, offline):
@@ -136,12 +161,13 @@ def install_rust(offline):
     required = ("cargo.exe", "rustc.exe", "dlltool.exe")
     if all((dest / "bin" / name).is_file() for name in required):
         return dest / "bin"
+    servers = [RUST_SOURCES[key][0] for key in rust_sources()]
     TOOLS.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=TOOLS) as tmp:
         root = Path(tmp) / "rust"
         for name, digest in RUST_COMPONENTS.items():
             base = f"{name}-{RUST}-{TRIPLE}"
-            package = download(f"https://static.rust-lang.org/dist/2026-10-01/{base}.tar.xz", digest, offline)
+            package = download(f"dist/2026-10-01/{base}.tar.xz", digest, offline, rust_servers=servers)
             component = {"rust-std": f"rust-std-{TRIPLE}", "llvm-tools": "llvm-tools-preview"}.get(name, name)
             prefix = f"{base}/{component}/"
             with tarfile.open(package, "r|xz") as archive:
@@ -174,8 +200,9 @@ def local_rust():
     if not shutil.which("rustc") or not shutil.which("cargo"):
         return None
     try:
-        version = subprocess.check_output(["rustc", "-vV"], text=True, stderr=subprocess.DEVNULL)
-    except (OSError, subprocess.CalledProcessError):
+        version = subprocess.check_output(["rustc", "-vV"], text=True, stderr=subprocess.DEVNULL,
+                                          timeout=15)
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
         return None
     match = re.search(r"^release: (\d+)\.(\d+)", version, re.M)
     hosts = ("x86_64-pc-windows-msvc", TRIPLE) if WINDOWS else ("x86_64-unknown-linux-gnu",)
@@ -184,35 +211,88 @@ def local_rust():
     return None
 
 
+def cargo_sources(registry, proxy):
+    """Limit source replacement to the current Cargo invocation."""
+    flags = ["--config", CARGO_PROXY] if proxy else []
+    index = RUST_SOURCES[registry][1]
+    if index:
+        flags += ["--config", f'source.crates-io.replace-with="gw2-{registry}"',
+                  "--config", f'source.gw2-{registry}.registry="sparse+{index}"']
+    return flags
+
+
+def cargo_attempt(command, env, registry):
+    """Stream errors. Only switch the dependency source implicated by Cargo."""
+    failure = None
+    blocked = False
+    with subprocess.Popen(command, cwd=ROOT, env=env, stderr=subprocess.PIPE,
+                          encoding="utf-8", errors="replace") as proc:
+        for line in proc.stderr:
+            print(line, end="", file=sys.stderr, flush=True)
+            message = re.sub(r"\x1b\[[0-9;]*m", "", line).strip()
+            if message.startswith("warning:"):
+                continue
+            if ("checksum" in message or "could not compile" in message
+                    or "failed to run custom build command" in message):
+                blocked = True
+            if "unable to update " + GIT_DEPENDENCY + "?" in message:
+                failure = "git"
+            elif ("unable to update registry `crates-io`" in message
+                  or "failed to query replaced source registry `crates-io`" in message
+                  or "download of config.json failed" in message
+                  or (("failed to download from `https://" in message or
+                       "failed to get successful HTTP response from `https://" in message)
+                      and (registry != "direct" or ".crates.io/" in message
+                           or "https://crates.io/" in message))):
+                failure = "registry"
+    return proc.returncode, None if blocked else failure
+
+
 def run_cargo(cargo, host, env, offline, video_codecs=False):
-    """Use Cargo source replacement for the single locked GitHub dependency."""
+    """Reuse cached sources and retry registry and Git failures independently."""
     features = "player-build,video-codecs" if video_codecs else "player-build"
     common = ["--locked", "--target", host, "--no-default-features", "--features", features]
     command = [cargo, "build", "--release", "--lib", "--target-dir", WORK / "target", *common]
     if offline:
         command.append("--offline")
     mode = github_mode()
-    proxy = ["--config", CARGO_PROXY]
-    if mode == "direct":
-        return subprocess.run(command, cwd=ROOT, env=env).returncode
-    if mode == "auto":
-        # Cargo keys its Git cache by URL. Reuse an already cached proxy checkout
-        # without making players wait for an unreachable origin on every build.
-        probe = [cargo, "tree", "--offline", "--depth", "0", *common, *proxy]
-        if subprocess.run(probe, cwd=ROOT, env=env, capture_output=True).returncode == 0:
-            return subprocess.run([*command, *proxy], cwd=ROOT, env=env).returncode
-        # Keep diagnostics live. Never retry compiler or registry failures.
-        git_error = False
-        with subprocess.Popen(command, cwd=ROOT, env=env, stderr=subprocess.PIPE,
-                              encoding="utf-8", errors="replace") as proc:
-            for line in proc.stderr:
-                print(line, end="", file=sys.stderr, flush=True)
-                if "unable to update " + GIT_DEPENDENCY + "?" in line:
-                    git_error = True
-        if proc.returncode == 0 or not git_error:
-            return proc.returncode
-    print("使用 gh-proxy.org 对应的 minimp4.rs 依赖源，仍按 Cargo.lock 锁定提交。", flush=True)
-    return subprocess.run([*command, *proxy], cwd=ROOT, env=env).returncode
+    registries = rust_sources()
+    proxy = mode == "proxy"
+    if len(registries) == 1 and mode != "auto":
+        flags = cargo_sources(registries[0], proxy)
+        return subprocess.run([*command, *flags], cwd=ROOT, env=env).returncode
+
+    # Cargo uses distinct caches for each registry and Git URL. An offline
+    # mirror build must work again even if the player unsets both variables.
+    for registry in registries:
+        for cached_proxy in ((True, False) if mode == "auto" else (proxy,)):
+            flags = cargo_sources(registry, cached_proxy)
+            probe = [cargo, "tree", "--offline", "--depth", "0", *common, *flags]
+            if subprocess.run(probe, cwd=ROOT, env=env, capture_output=True).returncode == 0:
+                return subprocess.run([*command, *flags], cwd=ROOT, env=env).returncode
+
+    env = env.copy()
+    env.setdefault("CARGO_HTTP_TIMEOUT", env.get("HTTP_TIMEOUT", "15"))
+    env.setdefault("CARGO_NET_RETRY", "1")
+    while True:
+        registry = registries[0]
+        flags = cargo_sources(registry, proxy)
+        if registry != "direct":
+            print(f"使用 Cargo 镜像 {RUST_SOURCES[registry][1]}，按 Cargo.lock 校验依赖。", flush=True)
+        can_proxy = mode == "auto" and not proxy
+        if offline or (not can_proxy and len(registries) == 1):
+            return subprocess.run([*command, *flags], cwd=ROOT, env=env).returncode
+        code, failure = cargo_attempt([*command, *flags], env, registry)
+        if not code:
+            return 0
+        if failure == "git" and can_proxy:
+            print("切换至 gh-proxy.org 获取 Cargo.lock 锁定的 minimp4.rs。", flush=True)
+            proxy = True
+        elif failure == "registry" and len(registries) > 1:
+            print("Cargo 索引或依赖包下载失败，尝试下一个站点。", flush=True)
+            registries.pop(0)
+        else:
+            return code
 
 
 def compile_library(offline, portable, video_codecs=False):
