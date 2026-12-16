@@ -4049,3 +4049,31 @@ python3 tools/replay_scene.py --check --check-life
 python3 tools/test_replay_life.py
 cargo test --offline --test replay_removal_truth
 ```
+
+## 139. 终局的队伍表、生命表与胜方字节
+
+〔观测〕冻结目录有 401 份回放和两份清单。解压后 217 份各有一次 `GameStateInfo(EndingGame)`，每次都在文件末尾。21 份含 `TurnLimitInfo`，380 份没有这条记录。只有 `1782641048` 在结算时已达到记录的上限，最后一靶也已死亡，原版判第一队获胜。此样本同时满足两条结束条件，单独测试上限见 §23.1 和[战役轨迹](15-target-life.md#41-胜负判定唯一规则)。
+
+〔逐位〕每份回放各建一个 Linux 2.0.60 原版客户端，先查空生命表，`0x473520` 返回两位 0。按原有顺序输入 `PlayerInfo`、`SoldierInfo`、`TargetInfo`、`TeamInfo`、`RemoveTeam`、`LifeInfo`、`EntityRemoved`、`TurnLimitInfo`、`TurnCountInfo` 和最后的 `EndingGame`。原版 `0x5041b0` 解码，`0x504500` 回读事件后逐字段核对，再经 `0x3e2830 → 0x3d3630` 分派。通过 `0x3c2120` 和 `0x454950` 逐项读出两表，复查 `0x473520` 返回值及 `0x4780c0` 写到状态对象 `+287` 的字节。
+
+| 结算时仍有活实体的队伍 | 结果字节 | 回放数 |
+|---|---|---:|
+| 仅第一队 | 0 | 129 |
+| 仅第二队 | 1 | 64 |
+| 均无 | 2 | 24 |
+
+〔逐位〕`fixtures/replay_endings_truth.jsonl` 保存 217 组输入时刻和实读字段。Rust 客户端和离线工具分别从表项重放、从冻结文件读到结算，两次核对的 1,623 条队伍记录、1,405 条生命记录、存活位、胜方、回合数和上限均一致。离线 `Team::id()` 用 1/2，映射回原版 0/1 比较，平局字节 2 对应离线无胜方。
+
+〔观测〕45 份终局含靶，172 份不含靶。18 份结算时队伍表只剩一方。按每局中的实体分别计，454 个玩家有队伍却没有生命记录，236 条生命记录已无对应队伍（158 活、78 死）。例如 `1782640359` 中 347 是玩家，349 已移除，第一队仅 348 有存活位。旧脚本从队伍和外观补 true、把移除记成死亡，旧测试又手抄了不同的角色名。修正后每队存活数不变，测试直接读取原版表和修订的 `test_expectation_truth3.tsv`。
+
+〔逐位〕另在 §138 第一间原版房间只追加 `RemoveTeam(75)`。队伍查询由 1 变成 2（无），生命仍为 1，命中点下标仍为 374，死亡仍在 tick 172。离队不等同于移除实体，胜负统计与碰撞输入须分开处理。
+
+〔未知〕本实验取回放已发布的生命记录，不驱动定时死亡队列或逐 tick 物理，不证明各局真实网络时序。胜方字节来自原版客户端状态，回放没有独立的胜方报文。两队都无活实体也不能推出死亡发生在同一 tick。
+
+```bash
+.reference/venv/bin/python tools/replay_endings_oracle.py --check
+.reference/venv/bin/python tools/gen_test_expectations3.py --check
+.reference/venv/bin/python tools/removal_oracle.py --check
+cargo test --offline --test win_rule --test replay_removal_truth
+cargo test --offline --test replay_endings_truth -- --include-ignored
+```

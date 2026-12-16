@@ -97,7 +97,7 @@ pub struct OfflineMatch {
     next_effect_id: i64,
     /// 实体（士兵 **和** 靶子）→ 队伍（用于判定"某队全灭"）。
     pub teams: std::collections::BTreeMap<i64, u8>,
-    /// 这一局出现过的所有队伍。
+    /// 对局的队伍编号。回放用两队，即使结算前其中一队已全部离开。
     all_teams: std::collections::BTreeSet<u8>,
     /// **靶子表**：`id -> alive`。靶子在真值里就是 `Team2` 的普通实体，**没有**独立规则
     /// （`docs/150`：127/127 份回放里靶子都有 `TargetInfo` + `TeamInfo{Team2}`，
@@ -1299,6 +1299,23 @@ impl OfflineMatch {
         self.all_teams.insert(team);
     }
 
+    /// 恢复回放的队伍表。离线工具用 Team::id() (1,2)，原版管理器内部用 (0,1)。
+    pub(crate) fn restore_replay_teams(&mut self, teams: &std::collections::BTreeMap<i64, String>) {
+        use graphwar_turn_manager::Team;
+        self.all_teams = [Team::One.id(), Team::Two.id()].into();
+        self.teams = teams
+            .iter()
+            .filter_map(|(&id, team)| {
+                let side = match team.as_str() {
+                    "Team1" => Team::One,
+                    "Team2" => Team::Two,
+                    _ => return None,
+                };
+                Some((id, side.id()))
+            })
+            .collect();
+    }
+
     // ---- 靶子（真值 `graphwar_target_manager.rs` + `life_manager` 的形态）----
     //
     // `docs/150` 把三件事分开了：
@@ -1310,16 +1327,16 @@ impl OfflineMatch {
     /// 为明确存活的离线靶子初始化身份和生命状态。
     /// 实时创建入口为 `graphwar_game_state_manager.rs` 中的 `add_target`（0x46f310）。
     pub fn load_live_target(&mut self, id: i64, team: u8) {
-        self.register_target(id, team, true);
+        self.register_target(id, true);
+        self.set_team(id, team);
         if let Ok(eid) = u32::try_from(id) {
             self.life.set(eid, true, None);
         }
     }
 
     /// TargetInfo 提供靶子身份。是否计入存活数由生命表决定，缺项时保留缺项。
-    pub(crate) fn register_target(&mut self, id: i64, team: u8, alive: bool) {
+    pub(crate) fn register_target(&mut self, id: i64, alive: bool) {
         self.targets.insert(id, alive);
-        self.set_team(id, team);
         if let Ok(eid) = u32::try_from(id) {
             self.entity_effects.register_target(eid);
         }
@@ -1440,23 +1457,11 @@ impl OfflineMatch {
         (t1, t2)
     }
 
-    /// **某队还有没有存活实体**（在场士兵 ∪ 存活靶子）。
-    ///
-    /// 这就是胜负判定的**唯一判据**（真值 `0x473520` 的返回值：`(Team1 有活人, Team2 有活人)`）。
-    /// 它数的是**生命表里的活实体**，靶子有 `LifeInfo` ⇒ 算在内；玩家实体没有 `LifeInfo`
-    /// ⇒ 不算在内（`docs/150` §Q2：语料里 217 次 `EndingGame` 全部符合这条）。
+    /// 0x473520 从生命表查队伍。成员可以尚无坐标，离队后也可能保留生命记录。
     pub fn team_has_survivor(&self, team: u8) -> bool {
-        // 士兵：死掉的已经被 `fire` 从 `self.soldiers` 里摘掉（`docs/150` §Q2 的注）
-        let soldier = self
-            .soldiers
-            .iter()
-            .any(|s| self.teams.get(&s.id).copied() == Some(team));
-        if soldier {
-            return true;
-        }
-        self.targets
-            .iter()
-            .any(|(id, alive)| *alive && self.teams.get(id).copied() == Some(team))
+        self.life.get_all_entities().into_iter().any(|id| {
+            self.life.get_alive(id) == Some(true) && self.teams.get(&i64::from(id)) == Some(&team)
+        })
     }
 
     /// 离线脚本只输入有上限的情形。实时入口及两字布局见 [`GraphwarGameStateManager::set_turn_limit`]。
@@ -1512,29 +1517,20 @@ impl OfflineMatch {
     // ─────────────────────────────────────────────────────────────────────
     pub fn ending(&self) -> Option<Ending> {
         let limit_hit = matches!(self.turn_limit, Some(n) if self.turn_count >= n);
-        let wiped_any = self
-            .all_teams
-            .iter()
-            .any(|t| !self.team_has_survivor(*t));
-        if !limit_hit && !wiped_any {
-            return None;
-        }
         let alive: Vec<u8> = self
             .all_teams
             .iter()
             .copied()
             .filter(|t| self.team_has_survivor(*t))
             .collect();
-        let winner = if alive.len() == 1 {
-            Some(alive[0])
-        } else if alive.len() >= 2 && limit_hit {
-            // 真值 `0x475c06`：`cmp ebp,1` 之后 `adc al,1` —— 上限用尽而两边都还有人时，
-            // 胜方被**写死成 1（Team2）**。战役里 Team2 = 关卡方（靶子/对手），
-            // 所以"上限用尽 ⇒ 玩家输"是原版行为，不是我们的发明。
-            Some(1)
-        } else {
-            // 两边都没活实体：真值写 `2`（= 没人赢）。语料里没有这种收场。
-            None
+        if !limit_hit && alive.len() == self.all_teams.len() {
+            return None;
+        }
+        let winner = match alive.as_slice() {
+            [one] => Some(*one),
+            // 原版结果字节 1 对应第二队。离线旧工具用 0/1，回放用 1/2。
+            [_, second, ..] if limit_hit => Some(*second),
+            _ => None,
         };
         let reason = if limit_hit {
             EndingReason::TurnLimit

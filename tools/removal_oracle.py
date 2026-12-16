@@ -26,7 +26,8 @@ class RemovalRoom(Room):
         super().__init__(False, False, 0, 5.0, 100)
 
 
-def exercise(skin, remove, count, when, *, reset=False, y=0., radius=.5, alive=True):
+def exercise(skin, remove, count, when, *, reset=False, y=0., radius=.5, alive=True,
+             leave_team=False):
     room = RemovalRoom()
     roster = sorted((room.u32(p), room.u32(p+4))
                     for p in room.buckets(room.managers[5] + 24, 8))
@@ -58,6 +59,12 @@ def exercise(skin, remove, count, when, *, reset=False, y=0., radius=.5, alive=T
             if 'EntityRemoved' in event:
                 removed.append(event['EntityRemoved']['entity_id'])
 
+    if leave_team:
+        assert room.invoke(0x3c2120, room.managers[10], 75) & 255 == 1
+        apply(25, words(75))
+        assert inputs == [{'RemoveTeam': {'entity_id': 75}}]
+        assert room.invoke(0x3c2120, room.managers[10], 75) & 255 == 2
+        assert room.invoke(0x454950, room.managers[11], 75) & 255 == 1
     if skin is not None:
         apply(51, room.string('bot_0') + words(skin))
         if reset:
@@ -106,4 +113,10 @@ def cases():
 
 
 if __name__ == '__main__':
-    jsonl(OUT, list(cases()), fixture_mode(__doc__))
+    write = fixture_mode(__doc__)
+    rows = list(cases())
+    # Same published hits and deaths as the first room, with exactly one extra input.
+    without_team = exercise(None, None, 0, 'before', leave_team=True)
+    assert without_team == dict(rows[0], inputs=[{'RemoveTeam': {'entity_id': 75}}])
+    print('RemoveTeam control:', without_team['hits'], without_team['deaths'])
+    jsonl(OUT, rows, write)

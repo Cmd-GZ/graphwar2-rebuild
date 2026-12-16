@@ -59,17 +59,17 @@ P/HatGraphicsInfo	frames	60	线上真帧 fixtures/protocol_live_frames.jsonl（T
 P/HatGraphicsInfo	fnv1a64	e3d802b833617465	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	60 帧负载按抓包顺序拼接的 FNV-1a 64（测试里用同一个 FNV 复算）
 P/HatGraphicsInfo	sha256	a973a8b6ba50e8d801168087a3193c411345021d23dade5294e869fc455b044b	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	同上，sha256 口径
 P/HatGraphicsInfo	first	{"HatGraphicsInfo":{"entity_id":229,"graphics_str":"soldier_helmet"}}	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	首帧原文
-P/GameHeartbeat	frames	0	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	换不了：1717 帧 0 帧（docs/06 §110.6 的缺触发条件）
+P/GameHeartbeat	frames	0	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	1,717 条去重帧中未观测到此事件，见 docs/07-protocol.md §7
 P/GameRemoved	frames	1	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	方向 {'server→client': 1}
 P/GameRemoved	fnv1a64	1b1e3b53b3be9174	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	1 帧负载按抓包顺序拼接的 FNV-1a 64（测试里用同一个 FNV 复算）
 P/GameRemoved	sha256	450cd9044c44ea1a9488b56626fc3d1ebdc4013e715d4be73fff43627f0a2f40	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	同上，sha256 口径
 P/GameRemoved	first	{"GameRemoved":{"game_address":"69.164.213.144:42409"}}	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	首帧原文
-P/VersionInfo	frames	0	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	换不了：1717 帧 0 帧（docs/06 §110.6 的缺触发条件）
+P/VersionInfo	frames	0	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	1,717 条去重帧中未观测到此事件，见 docs/07-protocol.md §7
 P/BotAdded	frames	4	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	方向 {'server→client': 4}
 P/BotAdded	fnv1a64	16d248d3c3db3390	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	4 帧负载按抓包顺序拼接的 FNV-1a 64（测试里用同一个 FNV 复算）
 P/BotAdded	sha256	aa1d6c5b7ec25622f0b02ad97e0fb8edd7f3a82973c2bb21071d82eff1fee774	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	同上，sha256 口径
 P/BotAdded	first	{"BotAdded":{"connection_id":228,"player_id":232,"level":1000}}	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	首帧原文
-P/TurnLimitInfo	frames	0	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	换不了：1717 帧 0 帧（docs/06 §110.6 的缺触发条件）
+P/TurnLimitInfo	frames	0	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	1,717 条去重帧中未观测到此事件，见 docs/07-protocol.md §7
 P/EntityEffectInfo	frames	110	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	方向 {'server→client': 110}
 P/EntityEffectInfo	fnv1a64	4d183fe0fe983ab3	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	110 帧负载按抓包顺序拼接的 FNV-1a 64（测试里用同一个 FNV 复算）
 P/EntityEffectInfo	sha256	5238280c8b72c29fc861de3e3e718beac93c7f6a891608434f628b2a1026f43d	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	同上，sha256 口径
@@ -78,8 +78,8 @@ P/ClearObstacles	frames	2	线上真帧 fixtures/protocol_live_frames.jsonl（T53
 P/ClearObstacles	fnv1a64	85961ecf2132d5e3	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	2 帧负载按抓包顺序拼接的 FNV-1a 64（测试里用同一个 FNV 复算）
 P/ClearObstacles	sha256	dfaf80ac6938952aae493d262afaa4bf1f547416466640b1893ec1aef345a10c	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	同上，sha256 口径
 P/ClearObstacles	first	{"ClearObstacles":{}}	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	首帧原文
-P/ClearBansRequest	frames	0	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	换不了：1717 帧 0 帧（docs/06 §110.6 的缺触发条件）
-P/BanConnectionRequest	frames	0	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	换不了：1717 帧 0 帧（docs/06 §110.6 的缺触发条件）
+P/ClearBansRequest	frames	0	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	1,717 条去重帧中未观测到此事件，见 docs/07-protocol.md §7
+P/BanConnectionRequest	frames	0	线上真帧 fixtures/protocol_live_frames.jsonl（T53 抓包；探针 tools/live_capture/live_wire.js）	1,717 条去重帧中未观测到此事件，见 docs/07-protocol.md §7
 corpus	names_sha256	c3325c0b72402085c8c89a90b62441e753bd4be5fb1e871985bdf78938703907	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	文件名集合指纹（与 guardrails.json corpus.names_sha256 同口径）
 corpus	files	403	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	401 份回放 + MANIFEST.tsv + SHA256SUMS
 P/TurnLimitInfo	corpus_frames	21	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	21 份回放各 1 帧；T53 §110.5 用解压重扫纠正了 T46 的 gzip-grep 假阴性
@@ -109,38 +109,44 @@ P/TurnLimitInfo/10	payload	{"TurnLimitInfo":{"turn_limit":10}}	冻结语料 403 
 P/TurnLimitInfo/10	payload	{"TurnLimitInfo":{"turn_limit":10}}	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	值 10 的重建文本
 P/TurnLimitInfo/6	payload	{"TurnLimitInfo":{"turn_limit":6}}	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	值 6 的重建文本
 W/corpus	replays	401	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	401 份回放
+W/corpus	no_limit_record	380	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	没有 TurnLimitInfo 的回放数
 W/corpus	ending_frames	217	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	含 GameStateInfo{game_state:EndingGame} 的回放数（**T46「403 份 0 次」是 gzip-grep 假阴性**）
 W/corpus	one_team_wiped	193	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	恰好一队零活实体
-W/corpus	both_teams_wiped	24	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	双方同时零活体（W02 的真值：24 例）
-W/corpus	turn_limit_reached	1	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	终局时 turn_count 已到上限（真上限用尽的收场；W04 相关）
+W/corpus	both_teams_wiped	24	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	终局两队都无活实体（24 例，不要求同 tick 死亡）
+W/corpus	turn_limit_reached	1	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	终局时 turn_count 已到上限，可能同时清场
 W/corpus	ending_with_target	45	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	终局里含靶子的（打靶关）
-W/corpus	ending_soldiers_only	172	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	终局里全是士兵的（对战/联机局）
+W/corpus	ending_soldiers_only	172	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	终局队伍里没有靶子
+W/corpus	result_bytes	{"0": 129, "1": 64, "2": 24}	Linux 原版投影 fixtures/replay_endings_truth.jsonl（tools/replay_endings_oracle.py）	0 为 Team1，1 为 Team2，2 为平局
+W/corpus	one_side_in_table	18	Linux 原版投影 fixtures/replay_endings_truth.jsonl（tools/replay_endings_oracle.py）	结算时队伍表只剩一方
+W/corpus	team_without_life	454	Linux 原版投影 fixtures/replay_endings_truth.jsonl（tools/replay_endings_oracle.py）	有队伍但缺生命记录的实体次数
+W/corpus	dead_unassigned	78	Linux 原版投影 fixtures/replay_endings_truth.jsonl（tools/replay_endings_oracle.py）	生命表有记录但没有队伍的实体次数
+W/corpus	live_unassigned	158	Linux 原版投影 fixtures/replay_endings_truth.jsonl（tools/replay_endings_oracle.py）	生命表有记录但没有队伍的实体次数
 W01/target_level	file	1782640359	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	回放 id（快照里的文件名）
 W01/target_level	ending_tick	3621	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	GameStateInfo{EndingGame} 的 tick
 W01/target_level	alive	{"0": 1, "1": 0}	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	终局两队活实体数（Team1/Team2）
 W01/target_level	wiped_team	1	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	零活体的一队 = 输的一队
-W01/target_level	winner	0	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	另一队 = 真值里的胜方
-W01/target_level	composition	347:0:unknown:a|348:0:soldier:a|349:0:soldier:d|350:1:target:d	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	终局队伍构成 id:team:soldier|target:alive(a)/dead(d)；测试按这个重建 Match
+W01/target_level	winner	0	Linux 原版投影 fixtures/replay_endings_truth.jsonl（tools/replay_endings_oracle.py）	原版状态字段的胜方字节
+W01/target_level	composition	347:0:player:-|348:0:soldier:a|350:1:target:d	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	仍有队伍的实体 id:team:role:life，a 存活、d 死亡、- 缺记录
 W01/target_level	targets	1	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	其中的靶子个数
 W01/target_level	turn_limit	None	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	该局有没有 TurnLimitInfo
 W01/versus_level	file	1782640836	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	回放 id（快照里的文件名）
 W01/versus_level	ending_tick	3894	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	GameStateInfo{EndingGame} 的 tick
 W01/versus_level	alive	{"0": 1, "1": 0}	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	终局两队活实体数（Team1/Team2）
 W01/versus_level	wiped_team	1	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	零活体的一队 = 输的一队
-W01/versus_level	winner	0	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	另一队 = 真值里的胜方
-W01/versus_level	composition	876:0:unknown:a|877:0:soldier:d|878:0:soldier:a|879:1:unknown:a|880:1:soldier:d|881:1:soldier:d	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	终局队伍构成 id:team:soldier|target:alive(a)/dead(d)；测试按这个重建 Match
+W01/versus_level	winner	0	Linux 原版投影 fixtures/replay_endings_truth.jsonl（tools/replay_endings_oracle.py）	原版状态字段的胜方字节
+W01/versus_level	composition	876:0:player:-|877:0:soldier:d|878:0:soldier:a|879:1:player:-|880:1:soldier:d|881:1:soldier:d	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	仍有队伍的实体 id:team:role:life，a 存活、d 死亡、- 缺记录
 W01/versus_level	targets	0	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	其中的靶子个数
 W01/versus_level	turn_limit	None	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	该局有没有 TurnLimitInfo
-W02/corpus	both_wiped	24	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	`tests/win_rule.rs::mutual_wipe_has_no_winner` 的注释写着「语料里没有这种收场」——**本轮证伪**：24 例真终局双方零活体
+W02/corpus	both_wiped	24	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	24 例终局两队都没有活实体
 W02/corpus	file	1782642754	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	真终局样本
-W02/corpus	composition	153429:1:unknown:a|153430:1:soldier:d|153431:1:soldier:d|153654:0:unknown:a|153655:0:soldier:d|153656:0:soldier:d	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	终局构成 id:team:kind:a/d；两队士兵全 d、只剩 player 实体 a
+W02/corpus	composition	153429:1:player:-|153430:1:soldier:d|153431:1:soldier:d|153654:0:player:-|153655:0:soldier:d|153656:0:soldier:d	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	仍有队伍的实体 id:team:role:life，玩家无生命记录
 W02/corpus	alive	{"0": 0, "1": 0}	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	两队活实体数
 W02/corpus	targets	0	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	0 = 对战局
 W04/corpus	file	1782641048	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	终局时 turn_count 已到上限的真实回放
 W04/corpus	turn_limit	1	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	该局的 TurnLimitInfo 值
 W04/corpus	turn_count	1	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	终局时的 turn_count
 W04/corpus	alive	{"0": 1, "1": 0}	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	两队活实体数
-W04/corpus	composition	1313:0:unknown:a|1314:0:soldier:a|1315:0:soldier:d|1316:1:target:d	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	终局构成
+W04/corpus	composition	1313:0:player:-|1314:0:soldier:a|1316:1:target:d	冻结语料 403 份快照（fixtures/guardrails.json corpus，逐份 sha256 已核）	仍有队伍的实体 id:team:role:life
 P/VersionInfo	frames	1	真实抓包 fixtures/protocol_match.jsonl（tools/capture_net*.js）	旧抓包里的真帧（线上 1717 帧里没有它）
 P/VersionInfo	payload	{"VersionInfo":{"version":"2.0.60","system":"linux"}}	真实抓包 fixtures/protocol_match.jsonl（tools/capture_net*.js）	原文
 P/VersionInfo	sha256	aa70f1cdd60561f2e02f90ecac03c2f7dbef59f3f42f0cfde7bfcaeb71cc34ad	真实抓包 fixtures/protocol_match.jsonl（tools/capture_net*.js）	payload sha256

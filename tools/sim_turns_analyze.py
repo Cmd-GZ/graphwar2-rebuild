@@ -73,6 +73,8 @@ def build(path):
             pos[p["entity_id"]] = (p["pos_x"], p["pos_y"], p.get("radius", 0.5))
         elif "TeamInfo" in ev:
             team[ev["TeamInfo"]["entity_id"]] = ev["TeamInfo"]["team"]
+        elif "RemoveTeam" in ev:
+            team.pop(ev["RemoveTeam"]["entity_id"], None)
         elif "SoldierInfo" in ev:
             s2p[ev["SoldierInfo"]["soldier_id"]] = ev["SoldierInfo"]["player_id"]
         elif "EntityRemoved" in ev:

@@ -79,6 +79,8 @@ def main():
             pos[p["entity_id"]] = (p["pos_x"], p["pos_y"], p.get("radius", 0.5))
         if "TeamInfo" in ev:
             team[ev["TeamInfo"]["entity_id"]] = ev["TeamInfo"]["team"]
+        if "RemoveTeam" in ev:
+            team.pop(ev["RemoveTeam"]["entity_id"], None)
         if "LifeInfo" in ev:
             alive[ev["LifeInfo"]["entity_id"]] = ev["LifeInfo"]["alive"]
         if "FunctionInfo" in ev:

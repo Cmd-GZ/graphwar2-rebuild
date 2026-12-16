@@ -1189,13 +1189,11 @@ fn last_function_before(r: &Replay, upto: usize, owner: i64) -> Option<String> {
 }
 
 fn last_team_before(r: &Replay, upto: usize, entity: i64) -> Option<String> {
-    let mut found = None;
-    for m in &r.msgs[..upto] {
-        if m.kind == "TeamInfo" && m.get_i64("entity_id") == Some(entity) {
-            found = m.get_str("team");
-        }
-    }
-    found
+    let last = r.msgs[..upto].iter().rev().find(|m| {
+        matches!(m.kind.as_str(), "TeamInfo" | "RemoveTeam" | "EntityRemoved")
+            && m.get_i64("entity_id") == Some(entity)
+    })?;
+    last.get_str("team")
 }
 
 // ===========================================================================
@@ -1219,6 +1217,8 @@ pub struct Inputs {
     /// 碰撞半径与坐标由同一条 PosInfo 更新。省略半径的旧合成样本沿用 0.5。
     radius: BTreeMap<i64, f64>,
     pub team: std::collections::BTreeMap<i64, String>,
+    turn_limit: Option<i64>,
+    turn_count: i64,
     pub alive: std::collections::BTreeMap<i64, bool>,
     /// 靶子（`TargetInfo`，tag 23）⇒ 出生登记 `SparkEffect`
     pub targets: Vec<i64>,
@@ -1282,11 +1282,14 @@ impl Inputs {
     pub fn offline_match(&self, tick: i64) -> Match {
         let mut model = Match::new(self.room.clone(), self.obstacles.clone(), self.field(), (tick, 0));
         self.restore_life(&mut model.life);
+        model.restore_replay_teams(&self.team);
+        model.turn_limit = self.turn_limit;
+        model.turn_count = self.turn_count;
         for &sid in self.roster.soldiers.get_all_soldiers() {
             model.entity_effects.register_soldier(sid, None);
         }
         for &id in &self.targets {
-            model.register_target(id, 1, self.alive.get(&id) == Some(&true));
+            model.register_target(id, self.alive.get(&id) == Some(&true));
         }
         for (id, skin) in &self.skins {
             model.note_skin_graphics(*id, skin);
@@ -1309,6 +1312,8 @@ impl Inputs {
             pos: BTreeMap::new(),
             radius: BTreeMap::new(),
             team: BTreeMap::new(),
+            turn_limit: None,
+            turn_count: 0,
             alive: BTreeMap::new(),
             targets: Vec::new(),
             roster: InputRoster::default(),
@@ -1341,6 +1346,13 @@ impl Inputs {
                     m.get_f64("pos_y").unwrap_or(0.0),
                     m.get_f64("radius").unwrap_or(0.0),
                 )),
+                "TurnLimitInfo" => inputs.turn_limit = m.get_i64("turn_limit"),
+                "TurnCountInfo" => inputs.turn_count = m.get_i64("turn_count").unwrap_or(inputs.turn_count),
+                "RemoveTeam" => {
+                    if let Some(id) = m.get_i64("entity_id") {
+                        inputs.team.remove(&id);
+                    }
+                }
                 "TeamInfo" => {
                     if let Some(id) = m.get_i64("entity_id") {
                         inputs.team.insert(id, m.get_str("team").unwrap_or_default());

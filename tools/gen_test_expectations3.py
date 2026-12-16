@@ -6,7 +6,7 @@
 | 段 | 被测对象（file） | 真值来源 | 手段 |
 |---|---|---|---|
 | `P/*` | `src/_scaffold/protocol.rs`（23 个补齐事件的往返/字段） | **线上真帧**（`fixtures/protocol_live_frames.jsonl`，T53 抓包 1717 帧）+ **冻结回放语料**（TurnLimitInfo 21 帧）+ **旧抓包**（VersionInfo） | 逐帧核 sha256/n 后再用；每帧负载字节就是期望值 |
-| `W/*` | `tests/win_rule.rs`（胜负判据） | **403 份冻结回放的终局状态**（217 份含 `GameStateInfo{"game_state":"EndingGame"}`） | 纯 Python 解 gzip JSONL，重建 TeamInfo/SoldierInfo/SkinGraphicsInfo/LifeInfo 终态 |
+| `W/*` | `tests/win_rule.rs`（胜负判据） | **401 份冻结回放中 217 份有结算** | 在 EndingGame 处截取队伍、生命两表，与原版客户端投影对照 |
 | `M/*` | `tests/misc_modules.rs`（`polish_notation_converter` 的 reorder） | **unicorn 直调真二进制**：解析器 `0x4ed670`（含 reorder）+ `PolishNotationConverter::reorder_recursive 0x4f5450` | 复用 `tools/bitexact_run.py::Real` |
 
 ⚠️ 两条实测口径（写在这里，免得下一个人再踩）：
@@ -15,7 +15,7 @@
    所以`P/*` 与 `M/*` 的期望值只钉「tag 序列 + CONST 的 value 位型」，不钉算子的 value
    （与 `fixtures/bit_exact_inputs.txt` 里算子 value 恒 0 的写法一致）。
 2. **`TurnLimitInfo` 的真帧文本是「回放记录的 event 对象 → 紧凑 JSON」重建**（线上负载抓不到它，
-   见 `docs/06-verification.md` (6-110.5)：T53 是在解压后的回放里扫到的 21 帧）。这一行的档位是
+   见 `docs/06-verification.md` §139，解压后有 21 帧）。这一行的档位是
    `观测（回放记录）`，不是「线上负载字节」。
 
 用法：
@@ -25,7 +25,7 @@
     .reference/venv/bin/python tools/gen_test_expectations3.py --print
     .reference/venv/bin/python tools/gen_test_expectations3.py --skip-emu # 跳过 unicorn 段（快）
 
-**语料/抓包指纹先行**：403 份回放按 `fixtures/guardrails.json` 的 `corpus.files` 逐份核 sha256；
+**语料/抓包指纹先行**：401 份回放与两份清单按 `fixtures/guardrails.json` 的 `corpus.files` 逐份核 sha256；
 1717 条真帧按帧自带的 `sha256`/`frame_sha256`/`n` 逐帧核。任何一处不符直接退出。
 """
 
@@ -151,7 +151,7 @@ def build_live_section(rows):
         fs = per[k]
         if not fs:
             add("P/%s" % k, "frames", 0, SRC,
-                "换不了：1717 帧 0 帧（docs/06-verification.md (6-110.6) 的缺触发条件）")
+                "1,717 条去重帧中未观测到此事件，见 docs/07-protocol.md §7")
             continue
         payloads = [bytes.fromhex(f["hex"]) for f in fs]
         blob = b"".join(payloads)
@@ -189,124 +189,82 @@ def verify_corpus(snap):
 
 
 def load_replay(path):
-    raw = open(path, "rb").read()
-    if raw[:2] == b"\x1f\x8b":
-        text = gzip.decompress(raw).decode("utf-8", "replace")
-    else:
-        text = raw.decode("utf-8", "replace")
-    out = []
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            out.append(json.loads(line))
-        except ValueError:
-            continue
-    return out
+    with open(path, "rb") as stream:
+        raw = stream.read()
+    if raw.startswith(b"\x1f\x8b"):
+        raw = gzip.decompress(raw)
+    return [json.loads(line) for line in raw.splitlines() if line.strip()]
 
 
 class Corpus:
     def __init__(self, snap):
-        self.snap = snap
         self.files, self.names_digest = verify_corpus(snap)
-        self.turn_limits = []        # (file, value, payload_text)
-        self.endings = []            # dict per ending replay
-        for name in sorted(os.listdir(snap)):
-            p = os.path.join(snap, name)
-            if not os.path.isfile(p) or not name.isdigit():
-                continue
-            self._scan(name, load_replay(p))
+        self.turn_limits = []
+        self.endings = []
+        for name in sorted(self.files):
+            if name.isdecimal():
+                self._scan(name, load_replay(os.path.join(snap, name)))
 
     def _scan(self, name, recs):
-        team = {}
-        kind = {}
-        alive = {}
-        pos = {}
+        team, role, life = {}, {}, {}
         turn_limit = None
         turn_count = 0
-        end_tick = None
-        for r in recs:
-            ev = r.get("event")
-            if not isinstance(ev, dict) or len(ev) != 1:
-                continue
-            (k, body) = next(iter(ev.items()))
-            tick = r.get("tick")
+        for record in recs:
+            (k, body), = record["event"].items()
             if k == "TeamInfo":
-                eid = body.get("entity_id")
-                if eid is not None and body.get("team") in ("Team1", "Team2"):
-                    team[eid] = 1 if body["team"] == "Team2" else 0
-                    alive.setdefault(eid, True)
+                team[body["entity_id"]] = {"Team1": 0, "Team2": 1}[body["team"]]
+            elif k == "RemoveTeam":
+                team.pop(body["entity_id"], None)
             elif k == "SoldierInfo":
-                # ⚠️ `SoldierInfo` 的键是 `soldier_id`（不是 `entity_id`），另有 `player_id`。
-                eid = body.get("soldier_id", body.get("entity_id"))
-                if eid is not None:
-                    kind[eid] = "soldier"
-                    alive.setdefault(eid, True)
+                role[body["soldier_id"]] = "soldier"
             elif k == "PlayerInfo":
-                # 玩家**不是**生命表里的实体（`0x473520` 数的是生命表）⇒ 只登记 kind、
-                # 不进存活统计：否则「该队士兵全灭」永远判不出来（实测：把玩家算进去后
-                # 217 个终局只剩 45 个「一队零活体」，172 个对战局全被判成双方都有活人）。
-                eid = body.get("entity_id")
-                if eid is not None:
-                    kind.setdefault(eid, "player")
-            elif k in ("PosInfo", "PosInfoList"):
-                eid = body.get("entity_id")
-                if eid is not None and body.get("pos_x") is not None:
-                    pos[eid] = (body.get("pos_x"), body.get("pos_y"))
-                    alive.setdefault(eid, True)
-            elif k == "SkinGraphicsInfo":
-                # 只有 `graphics_str == "target"` 才是靶子（`docs/150` §Q1：127/127 个靶子
-                # 都是 `SkinGraphicsInfo="target"`）。⚠️ **非 target 的 skin 不代表是士兵** ——
-                # 玩家实体也发 `SkinGraphicsInfo`，把它当士兵会把玩家算进生命表 ⇒ 对战局的
-                # 「该队士兵全灭」永远判不出来（实测踩过：217 个终局只剩 45 个判成一队全灭）。
-                eid = body.get("entity_id")
-                if eid is not None:
-                    alive.setdefault(eid, True)
-                    if body.get("graphics_str") == "target":
-                        kind[eid] = "target"
+                role[body["player_id"]] = "player"
+            elif k == "TargetInfo":
+                role[body["target_id"]] = "target"
             elif k == "LifeInfo":
-                eid = body.get("entity_id")
-                if eid is not None and "alive" in body:
-                    alive[eid] = bool(body["alive"])
-            elif k in ("EntityRemoved", "RemoveTeam"):
-                # 实体**离开生命表**：实战里对战局的收场大量走这条路（不是 `LifeInfo{alive:false}`）。
-                # 实测踩过：只认 LifeInfo 时 217 个终局里有 33 个「双方都还有活人」，
-                # 补上 EntityRemoved/RemoveTeam 后降到 0（见 docs/06-verification.md (6-112)）。
-                eid = body.get("entity_id")
-                if eid is not None:
-                    alive[eid] = False
+                if not isinstance(body["alive"], bool):
+                    raise ValueError(f"{name}: invalid LifeInfo")
+                life[body["entity_id"]] = body["alive"]
+            elif k == "EntityRemoved":
+                for table in (team, role, life):
+                    table.pop(body["entity_id"], None)
             elif k == "TurnLimitInfo":
-                v = body.get("turn_limit")
-                if v is not None:
-                    turn_limit = v
-                    payload = json.dumps({"TurnLimitInfo": {"turn_limit": int(v)}},
+                turn_limit = body["turn_limit"]
+                if turn_limit is not None:
+                    payload = json.dumps({"TurnLimitInfo": {"turn_limit": turn_limit}},
                                          separators=(",", ":"))
-                    self.turn_limits.append((name, int(v), payload))
+                    self.turn_limits.append((name, turn_limit, payload))
             elif k == "TurnCountInfo":
-                if body.get("turn_count") is not None:
-                    turn_count = int(body["turn_count"])
-            elif k == "GameStateInfo" and body.get("game_state") == "EndingGame":
-                end_tick = tick
-        if end_tick is None:
-            return
-        # 生命表里的实体 = 士兵 + 靶子（玩家不算；见上面 `PlayerInfo` 那段）
-        per_team = {0: [], 1: []}
-        for eid, tm in team.items():
-            if kind.get(eid) in ("soldier", "target"):
-                per_team[tm].append(eid)
-        comp = []
-        for eid in sorted(team):
-            comp.append("%d:%d:%s:%s" % (eid, team[eid], kind.get(eid, "unknown"),
-                                         "a" if alive.get(eid, True) else "d"))
-        alive_cnt = {tm: sum(1 for eid in per_team[tm] if alive.get(eid, True)) for tm in (0, 1)}
-        targets = sum(1 for eid in team if kind.get(eid) == "target")
-        self.endings.append(dict(
-            file=name, tick=end_tick, turn_limit=turn_limit, turn_count=turn_count,
-            comp=comp, alive=alive_cnt, targets=targets,
-            soldiers_only=(targets == 0),
-            pos={str(e): pos.get(e) for e in team},
-        ))
+                turn_count = body["turn_count"]
+            elif k == "GameStateInfo" and body["game_state"] == "EndingGame":
+                # 0x473520 从生命表查队伍。角色只用于注释，不决定存活。
+                counts = {0: 0, 1: 0}
+                for eid, value in life.items():
+                    if value and eid in team:
+                        counts[team[eid]] += 1
+                status = {True: "a", False: "d", None: "-"}
+                comp = [f"{i}:{team[i]}:{role.get(i, 'unknown')}:{status[life.get(i)]}"
+                        for i in sorted(team)]
+                self.endings.append(dict(
+                    file=name, tick=record["tick"], turn_limit=turn_limit, turn_count=turn_count,
+                    comp=comp, alive=counts, targets=sum(role.get(i) == "target" for i in team),
+                    teams=team.copy(), life=life.copy(),
+                ))
+
+
+def check_ending_tables(endings):
+    """Check the independent Python reduction against actual Linux client maps."""
+    path = os.path.join(ROOT, "fixtures/replay_endings_truth.jsonl")
+    with open(path, encoding="utf-8") as stream:
+        for e, ref in zip(endings, map(json.loads, stream), strict=True):
+            fields = dict(file=e["file"], tick=e["tick"], limit=e["turn_limit"],
+                          count=e["turn_count"], teams=sorted([i, t] for i, t in e["teams"].items()),
+                          life=sorted([i, int(live)] for i, live in e["life"].items()),
+                          flags=[int(e["alive"][t] > 0) for t in (0, 1)])
+            for k, value in fields.items():
+                if value != ref[k]:
+                    raise ValueError(f"{e['file']} {k}: {value} != original {ref[k]}")
+            e["winner"] = ref["winner"]
 
 
 def build_corpus_section(c, rows):
@@ -335,22 +293,40 @@ def build_corpus_section(c, rows):
 
     # ---- 终局（W 段）----
     n_files = sum(1 for f in c.files if f.isdigit())
+    check_ending_tables(c.endings)
     n_end = len(c.endings)
+    if n_end != len({e["file"] for e in c.endings}):
+        raise ValueError("Expected one ending per finished replay")
     add("W/corpus", "replays", n_files, SRC, "401 份回放")
+    add("W/corpus", "no_limit_record", n_files - len(files), SRC, "没有 TurnLimitInfo 的回放数")
     add("W/corpus", "ending_frames", n_end, SRC,
         "含 GameStateInfo{game_state:EndingGame} 的回放数（**T46「403 份 0 次」是 gzip-grep 假阴性**）")
     both_wiped = [e for e in c.endings if e["alive"][0] == 0 and e["alive"][1] == 0]
     one_wiped = [e for e in c.endings if (e["alive"][0] == 0) != (e["alive"][1] == 0)]
     add("W/corpus", "one_team_wiped", len(one_wiped), SRC, "恰好一队零活实体")
     add("W/corpus", "both_teams_wiped", len(both_wiped), SRC,
-        "双方同时零活体（W02 的真值：%d 例）" % len(both_wiped))
+        "终局两队都无活实体（%d 例，不要求同 tick 死亡）" % len(both_wiped))
     lim = [e for e in c.endings if e["turn_limit"] is not None and e["turn_count"] >= e["turn_limit"]]
     add("W/corpus", "turn_limit_reached", len(lim), SRC,
-        "终局时 turn_count 已到上限（真上限用尽的收场；W04 相关）")
+        "终局时 turn_count 已到上限，可能同时清场")
     add("W/corpus", "ending_with_target", sum(1 for e in c.endings if e["targets"] > 0), SRC,
         "终局里含靶子的（打靶关）")
     add("W/corpus", "ending_soldiers_only", sum(1 for e in c.endings if e["targets"] == 0), SRC,
-        "终局里全是士兵的（对战/联机局）")
+        "终局队伍里没有靶子")
+
+    observed = "Linux 原版投影 fixtures/replay_endings_truth.jsonl（tools/replay_endings_oracle.py）"
+    results = collections.Counter(e["winner"] for e in c.endings)
+    add("W/corpus", "result_bytes", json.dumps(results, sort_keys=True), observed,
+        "0 为 Team1，1 为 Team2，2 为平局")
+    add("W/corpus", "one_side_in_table", sum(len(set(e["teams"].values())) == 1 for e in c.endings),
+        observed, "结算时队伍表只剩一方")
+    add("W/corpus", "team_without_life", sum(len(e["teams"].keys() - e["life"].keys())
+        for e in c.endings), observed, "有队伍但缺生命记录的实体次数")
+    for alive in (False, True):
+        number = sum(v == alive and i not in e["teams"]
+                     for e in c.endings for i, v in e["life"].items())
+        add("W/corpus", "live_unassigned" if alive else "dead_unassigned", number,
+            observed, "生命表有记录但没有队伍的实体次数")
 
     # ---- 两个真实终局样本（W01 用）----
     def pick(pred, label):
@@ -365,24 +341,24 @@ def build_corpus_section(c, rows):
             "终局两队活实体数（Team1/Team2）")
         wiped = [t for t in (0, 1) if e["alive"][t] == 0]
         add("W01/%s" % label, "wiped_team", wiped[0], SRC, "零活体的一队 = 输的一队")
-        add("W01/%s" % label, "winner", 1 - wiped[0], SRC, "另一队 = 真值里的胜方")
+        add("W01/%s" % label, "winner", e["winner"], observed, "原版状态字段的胜方字节")
         add("W01/%s" % label, "composition", "|".join(e["comp"]), SRC,
-            "终局队伍构成 id:team:soldier|target:alive(a)/dead(d)；测试按这个重建 Match")
+            "仍有队伍的实体 id:team:role:life，a 存活、d 死亡、- 缺记录")
         add("W01/%s" % label, "targets", e["targets"], SRC, "其中的靶子个数")
         add("W01/%s" % label, "turn_limit", e["turn_limit"], SRC, "该局有没有 TurnLimitInfo")
 
     pick(lambda e: e["targets"] > 0, "target_level")
     pick(lambda e: e["targets"] == 0, "versus_level")
 
-    # ---- 双方同时清空（W02）：语料里**有**这种收场，而不是 0 例 ----
+    # 终局双方均无活实体（W02），不能据此推断在同一 tick 死亡。
     add("W02/corpus", "both_wiped", len(both_wiped), SRC,
-        "`tests/win_rule.rs::mutual_wipe_has_no_winner` 的注释写着「语料里没有这种收场」——**本轮证伪**：%d 例真终局双方零活体"
+        "%d 例终局两队都没有活实体"
         % len(both_wiped))
     if both_wiped:
         e = both_wiped[0]
         add("W02/corpus", "file", e["file"], SRC, "真终局样本")
         add("W02/corpus", "composition", "|".join(e["comp"]), SRC,
-            "终局构成 id:team:kind:a/d；两队士兵全 d、只剩 player 实体 a")
+            "仍有队伍的实体 id:team:role:life，玩家无生命记录")
         add("W02/corpus", "alive", json.dumps(e["alive"], sort_keys=True), SRC, "两队活实体数")
         add("W02/corpus", "targets", e["targets"], SRC, "0 = 对战局")
 
@@ -393,7 +369,7 @@ def build_corpus_section(c, rows):
         add("W04/corpus", "turn_limit", e["turn_limit"], SRC, "该局的 TurnLimitInfo 值")
         add("W04/corpus", "turn_count", e["turn_count"], SRC, "终局时的 turn_count")
         add("W04/corpus", "alive", json.dumps(e["alive"], sort_keys=True), SRC, "两队活实体数")
-        add("W04/corpus", "composition", "|".join(e["comp"]), SRC, "终局构成")
+        add("W04/corpus", "composition", "|".join(e["comp"]), SRC, "仍有队伍的实体 id:team:role:life")
 
 
 # ---------------------------------------------------------------------------
@@ -406,7 +382,7 @@ def build_corpus_section(c, rows):
 #
 # ⇒ 真值一律 = 把**这份 token 序列**直接喂 `PolishNotationConverter::reorder_recursive 0x4f5450`。
 # ⚠️ 不要改成喂 `0x4ed670` 解析器：那是「文本 → 前缀」，中间还夹着一趟分词，
-#    而测试的输入是**已经分好词的中缀 token**（口径不同，见 `docs/06-verification.md` (6-112.4)）。
+#    而测试的输入是**已经分好词的中缀 token**。
 REORDER_CASES = [
     ("M01", "empty_input_stays_empty", []),
     ("M02", "single_atom_passes_through", [(0, 0.0)]),

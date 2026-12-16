@@ -360,6 +360,12 @@ impl ReplayState {
                     self.team.insert(id, t);
                 }
             }
+            "RemoveTeam" => {
+                // EntityRemoved 后的通知不改写旧摘要里的历史行。
+                if let Some(id) = ev.entity_id().filter(|id| !self.removed.contains(id)) {
+                    self.team.remove(&id);
+                }
+            }
             "LifeInfo" => {
                 if let (Some(id), Some(a)) = (ev.entity_id(), ev.get_bool("alive")) {
                     self.begin_record(id);
