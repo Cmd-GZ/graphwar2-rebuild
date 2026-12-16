@@ -907,7 +907,7 @@ SELF_MADE = [
     ("src/_scaffold/rng.rs", "rand 线程随机源与 rand_chacha 对拍固定流的适配"),
     ("src/_scaffold/gdext.rs", "GDExtension 入口脚手架（原版的入口在 Godot 模块侧，不在这 82 个模块里）"),
     ("src/_scaffold/gdext_class.rs", "同上：classdb_register_extension_class4 的封装"),
-    ("src/_scaffold/broker.rs", "**我们自己的一台 broker 服务端**；原版只有连 broker 的客户端，没有服务端"),
+    ("src/_scaffold/broker.rs", "本地目录模拟器。Windows 的原版浏览连接与处理器见 docs/06-verification.md §131，独立于此模拟器"),
     ("src/_scaffold/protocol.rs", "报文编解码装配层；原版没有同名模块，编解码分散在各 handler 里"),
     ("src/_scaffold/ai_explain.rs", "AI 决策链解释器（工具）；不引入新行为，只把已对过地址的零件按原版顺序跑一遍"),
     ("src/_scaffold/sampler.rs", "旧版离线采样接口与求值输入跟踪。原版采样器在 graphwar_shot_calculator.rs。"),

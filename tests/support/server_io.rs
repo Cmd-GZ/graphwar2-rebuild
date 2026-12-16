@@ -14,6 +14,8 @@ pub struct IoState {
     pub input: BTreeMap<u32, Option<VecDeque<u8>>>,
     pub output: BTreeMap<u32, Vec<u8>>,
     pub fail: Vec<u32>,
+    pub on_empty: BTreeMap<u32, io::ErrorKind>,
+    pub writes: BTreeMap<u32, VecDeque<Result<usize, io::ErrorKind>>>,
     pub errors: Vec<u32>,
     pub closed: Vec<u32>,
     pub before_header: Option<Box<dyn FnMut(u32)>>,
@@ -89,7 +91,11 @@ impl PeekRead for Stream {
             return Ok(0);
         };
         if input.is_empty() {
-            return Err(io::ErrorKind::WouldBlock.into());
+            return match io.on_empty.get(&self.fd) {
+                Some(io::ErrorKind::UnexpectedEof) => Ok(0),
+                Some(&kind) => Err(kind.into()),
+                None => Err(io::ErrorKind::WouldBlock.into()),
+            };
         }
         for (to, from) in buf.iter_mut().zip(input) {
             *to = *from;
@@ -114,7 +120,8 @@ impl Write for Stream {
             io.errors.push(self.fd);
             return Err(io::ErrorKind::WouldBlock.into());
         }
-        let n = buf.len().min(17);
+        let limit = io.writes.get_mut(&self.fd).and_then(VecDeque::pop_front).unwrap_or(Ok(17))?;
+        let n = buf.len().min(limit);
         io.output
             .entry(self.fd)
             .or_default()

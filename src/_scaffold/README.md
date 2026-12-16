@@ -1,14 +1,9 @@
-# `src/_scaffold/` —— **这些不是原版的东西**
+# `src/_scaffold/` 的文件归属
 
-> ⚠️ **一句话**：`src/_scaffold/` 里的每个文件都是**我们**加的桥接层、工具层或替代实现，
-> 原版 `libgraphwarrust.so` 里**没有**对应模块。**不要**把它们当成复原成果，也不要给它们起
-> `graphwar_*.rs` 这种原版名（`AGENTS.md` 铁律 3 / §0 第 3 条）。
-
-原版符号表归属范围为 **82 个模块（66 scope=graphwar + 16 scope=other）**
-（名单在 [`docs/coverage-matrix.tsv`](../../docs/coverage-matrix.tsv)）。
-`src/` 根目录下的其它文件都能指到其中某个模块（对照表见
-[`docs/02-module-map.md` §17](../../docs/02-module-map.md)）；
-指不到的，全部收在本目录。
+依据 [AGENTS.md §1.4](../../AGENTS.md)，自建桥接、工具与 Broker 服务端统一放在这里。
+[Android 的 82 个模块](../../docs/coverage-matrix.tsv)决定 `src/` 根目录的文件名。
+Windows DLL 还保留若干原版服务端入口。它们以原模块名在此登记，证据与自建模拟器分列，
+也不改变 [Android 模块表](../../docs/02-module-map.md) 的分母。
 
 ## 逐文件
 
@@ -26,7 +21,9 @@
 | `protocol.rs` | 报文编解码装配层（`Frame` / `parse_message` / `emit_*`） | 原版没有同名模块：它的事件编解码分散在 `graphwar_event.rs` 与各 handler 里（我方还没按那些边界拆） | 线格式来自真实抓包：`docs/07`、`docs/33`、`fixtures/protocol*.jsonl` |
 | `plane_events.rs` | 无场景的回放、网络探针记录三类障碍事件 | 实际场景在 `GraphwarPlane::ready` 注册三个回调 | `docs/06-verification.md` §72 |
 | `broker_runtime.rs` | 目录线程的错误信息和帧统计 | 复原端诊断，连接与房间表由原版模块持有 | `docs/09-network.md` |
-| `broker.rs` | **我们自己的一台** broker（房间列表）服务端 | 原版只有**连** broker 的客户端，没有服务端 | `docs/115` |
+| `broker.rs` | 自建的房间目录模拟器 | 房主和浏览者共用监听器，供原有命令行实验使用 | [网络 §4](../../docs/09-network.md) |
+| `server_broker_request_connection.rs` | Windows 目录浏览连接的服务端 | 该模块的客户端在 `src/` 根目录。PE 发送入口同址，读取节奏不同 | [验证 §131](../../docs/06-verification.md#131-目录浏览连接与系统统计) |
+| `server_broker_room_request_handler.rs` | Windows 目录浏览连接的接收、轮询、发送和系统统计 | 具名方法由本地 PE 对拍，普通客户端不启动该服务 | [验证 §131](../../docs/06-verification.md#131-目录浏览连接与系统统计) |
 | `rng.rs` | 运行时线程随机源与对拍固定流 | `rand` 0.8.5 与 `rand_chacha` 0.3.1 的适配 | [取数和换种子](../../docs/12-rng.md) |
 | `replay_inflate.rs` | 手写 DEFLATE / gzip（RFC 1951/1952） | 原版用 `flate2`；保留可独立复核的解包实现 | `docs/133` §6 |
 | `replaydiff.rs` | 回放**消息级**对拍器（工具） | 原版没有这种工具模块 | `docs/136` |

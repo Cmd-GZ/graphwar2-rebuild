@@ -7,7 +7,7 @@
 //! `VersionInfo`，并且要能用两个普通 TCP 连接做端到端断言。放 `src/` 才能进
 //! `cargo test`，放 `tools/` 只能靠人工跑。
 //!
-//! # 协议（证据见 `docs/115-broker.md`）
+//! # 协议（见 `docs/09-network.md` §4）
 //!
 //! 线上是**和客户端↔游戏服务器同一套**的帧：`u16` 大端长度 + JSON。
 //! 依据：broker 连接用的写入函数就是 `0x3d89e0`（里面 `cmp $0xffff` 限长、
@@ -24,11 +24,11 @@
 //!
 //! 即：连上先报版本，broker 把当前房间表**逐条用 `GameInfo` 推回来**。
 //!
-//! # 推断（未观测）
+//! # 本地模拟器的约定
 //!
-//! * 房主**怎么**把房间登记到 broker：真会话只抓到"浏览方"，没抓到"房主方"。
-//!   这里按"房主在自己那条 broker 连接上发 `GameInfo`"实现——除此之外没有任何
-//!   别的通道能到达 broker（UDP 广播是另一套，见 `docs/24` §1）。
+//! * 模拟器在同一个监听器接收房主与浏览者。Windows DLL 的目录服务为两类连接
+//!   分设处理器。浏览侧见 `server_broker_room_request_handler.rs` 和
+//!   `docs/06-verification.md` §131。模拟器规则不参与原版归属统计。
 //! * 房间消失的通知 `GameRemoved{game_address}`：**从未抓到**，键名来自序列化
 //!   代码（`game_address` 紧跟 `GameRemoved` 变体名），语义是"这个地址的房间没了"。
 //! * 心跳/超时：`GameHeartbeat` 从未抓到。这里做成"连接在 = 房间在"，另加一个

@@ -70,11 +70,11 @@
 //! * 线程晚于停止才完成时，只能写入它持有的旧 Arc，最后一次释放会关闭旧连接。
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{SocketAddr, TcpStream};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use crate::graphwar_event::GraphwarEvent;
+use crate::graphwar_event::{GraphwarEvent, VersionInfoEvent};
 use crate::graphwar_game_info::GameInfo;
 use crate::graphwar_lan_vbox::RoomSnapshot;
 use crate::server_broker_request_connection::{
@@ -280,8 +280,8 @@ impl GraphwarServerBrokerHandler {
             let Some(target) = endpoint.resolve(&error) else {
                 return;
             };
-            let mut client = match ServerBrokerRequestConnectionClient::new(target, timeout) {
-                Ok(client) => client,
+            let mut client = match TcpStream::connect_timeout(&target, timeout) {
+                Ok(stream) => ServerBrokerRequestConnectionClient::new(stream, target),
                 Err(e) => {
                     BrokerFailure::Connect(&target)
                         .report(&error, format!("Failed to connect to broker at {target}: {e}"));
@@ -289,7 +289,11 @@ impl GraphwarServerBrokerHandler {
                 }
             };
             // 0x437ef8..0x437f67。写失败仍会走到加锁并安装连接。
-            if let Err(e) = client.send_version_info(VERSION, DEFAULT_SYSTEM_NAME) {
+            let version = GraphwarEvent::VersionInfo(VersionInfoEvent {
+                version: VERSION.to_owned(),
+                system: DEFAULT_SYSTEM_NAME.to_owned(),
+            });
+            if let Err(e) = client.send_event(&version) {
                 let _ = error.set(format!("Failed to send broker version: {e:?}"));
             }
             *connection.lock().unwrap() = Some(client);

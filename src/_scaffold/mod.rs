@@ -1,4 +1,4 @@
-//! **不是原版的东西**：我们的桥接层 / 工具层 / 装配层。
+//! 桥接层、工具层、装配层以及与 Android 分母隔离的目录服务端。
 //!
 //! Android 符号表归属 82 个模块（66 个 scope=graphwar，16 个 scope=other）。
 //! 本目录的自建层包括以下几类。
@@ -7,12 +7,10 @@
 //! * 我们为了**验证**而写的工具（`replaydiff.rs` / `diffconv.rs` / `ai_explain.rs`）；
 //! * 第三方依赖与对拍适配（`rng.rs` = `rand_chacha`，
 //!   `replay_inflate.rs` = `flate2`）；
-//! * 我们自己立起来的**服务端**（`broker.rs`——原版只有连 broker 的客户端）。
+//! * 自建的目录模拟器 `broker.rs`。
 //!
-//! 规则（`AGENTS.md` §0 与铁律 3）：**自造的东西不许挂原版名**。所以它们被收进
-//! `src/_scaffold/`，一眼能看出"这不是从二进制解出来的"。
-//!
-//! 反过来，**这个目录之外**的每个文件都必须能指到原版模块：
+//! 依据 `AGENTS.md` §1.4，Broker 服务端也放在这里。`server_broker_*`
+//! 对应 Windows 具名方法，单独记录原版证据，不计入 Android 模块数。
 //!
 //! * 原版模块与暂时混装的文件见 `docs/02-module-map.md` 和 `docs/coverage-matrix.tsv`。
 //! * `lib.rs`：crate 根。
@@ -54,6 +52,8 @@ pub(crate) mod function_math {
 pub mod audio_wav;
 pub mod axis_drawer_class;
 pub mod broker;
+pub mod server_broker_request_connection;
+pub mod server_broker_room_request_handler;
 pub(crate) mod broker_runtime;
 pub mod lan_runtime;
 pub mod capi;

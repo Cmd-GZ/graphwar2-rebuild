@@ -3840,3 +3840,21 @@ try {
 cargo test --offline --test server_connection_truth --test server_lifetime_truth --test backend_lan_truth
 cargo test --offline --lib -- graphwar_backend:: graphwar_game_server:: graphwar_lan_broadcaster_v6::
 ```
+
+## 131. 目录浏览连接与系统统计
+
+〔观测〕2.0.60 Windows x64 COFF 中，`ServerBrokerRequestConnectionClient::new`（`0x1ab0c0`）接收已连接的流和地址，设置非阻塞再读时钟。地址、流、连接时间分别位于 `+0/+32/+40`。Linux 和 Android 的内联路径将时间放在开头，见 §49。浏览连接的客户端、服务端在 `0x1ab0b0` 共享 `send_event`，提供端客户端 `0x19e840` 也跳到 `0xe7c40`。两种客户端构造分别写 56 和 40 字节范围内的字段。
+
+〔逐位〕`tools/windows_broker_oracle.py` 执行用户提供的 DLL。替代套接字原语、时间、哈希种子、分配与标准输出，保留原版两层读写循环、事件编解码和表操作。四组写入对照版本、房间、短写和写失败的实际字节与错误。十组读取各执行一次客户端 `process`（`0x1ab170`）和服务端 `read_event`（`0x1ab4c0`），比对序列化的事件和剩余字节数。〔观测〕客户端一直读到空帧、半帧或 WouldBlock，遇硬错误整批作废。服务端只读一次，`0x1ab4fb` 将 WouldBlock 折成空帧。〔推断〕服务端的返回值在复原代码中写成两层 `Option`，区分断开、保留和有事件。
+
+〔观测〕`ServerBrokerRoomRequestHandler::new`（`0x1abf30`）绑定 IPv6 未指定地址，绑定失败原样返回错误，成功时初始化非阻塞监听器、连接表、版本表和请求端口（`+0/+8/+56/+104`）。`accept_connections` 在 `0x1ab6dc` 循环接收，`0x1ab7b8` 对 `GraphwarIdMaker` 的 `CURRENT_ID` 取号，遇 WouldBlock 返回本轮新 ID。`process`（`0x1ac120 → 0xf95d0`）对每条连接只读一次。`0xf988c..0xf98b1` 只在收到 `VersionInfo` 时更新记录。`get_clients_systems` 在 `0x1aba83..0x1abb9b` 按系统字符串统计 32 位计数。
+
+〔逐位〕`fixtures/windows_broker_requests.jsonl` 另含 16 步连续操作，共接收八个模拟浏览者。对照新 ID 顺序、连接与版本、系统计数、每条流的残余输入和输出字节。〔观测〕首次广播时五人均未上报版本，仍都收到房间。重复上报覆盖原值，系统名可以为空。单发 `0x1abc80` 对未知 ID 不操作。广播 `0x1ab650 → 0xf9080` 的两条连接分别于前缀与正文失败，其余三人均收到完整消息。失败和断线都会清除对应版本。推进脚本时钟 600 秒的一步没有使连接过期。〔未知〕这里没有验证公网部署、外部调度的超时策略或线上房主行为。
+
+```bash
+.reference/venv/bin/python tools/windows_broker_oracle.py --check
+.reference/venv/bin/python tools/broker_events_oracle.py --check
+.reference/venv/bin/python tools/broker_lifetime_oracle.py --check
+cargo test --offline --test windows_broker_truth --test server_broker_request_connection
+unshare --user --map-root-user --net bash -ec 'ip link set lo up && python3 tools/broker_scene.py --check'
+```

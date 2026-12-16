@@ -70,6 +70,8 @@ pub struct GraphwarModuleContainer {
 
 本仓库约定 `src/` 根目录下的文件必须对应原版 82 个模块之一；自建的 GDExtension 桥接、C ABI 导出、报文装配、回放对拍器、Broker 服务端、Windows x87 数学兼容层等统一置于 `src/_scaffold/`。
 
+〔观测〕Windows x64 DLL 还保留目录服务端代码。`server_broker_request_connection` 的浏览客户端仍在根目录，服务端半部按上述规则与 `server_broker_room_request_handler` 一起放在 `src/_scaffold/`。这两处由原版具名方法和[浏览端对拍](06-verification.md#131-目录浏览连接与系统统计)支持。`src/_scaffold/broker.rs` 是另一个自建模拟器。Windows 的额外入口不增减 Android 模块分母。
+
 当前存在跨模块混装或按主题拆分的文件登记如下（在缺乏明确边界证据或涉及大范围联动重构前保持现状）：
 
 | 仓库文件 | 实际涵盖的原版模块 / 内容 | 当前状态与说明 |

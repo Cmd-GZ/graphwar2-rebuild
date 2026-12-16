@@ -10,16 +10,20 @@
 //! * `0x3e5bae` / `0x3ea1c8` 对 WouldBlock 单独处理。其它读错误丢弃本批，
 //!   调用方再锁一次并取走连接。返回类型 `Option<Vec<GraphwarEvent>>` 为**推断**。
 //!
-//! 构造在处理器线程体内。Linux `0x437e34..0x437feb`、Android `0x48e404..0x48e538`
+//! ELF 上的构造内联在处理器线程体。Linux `0x437e34..0x437feb`、Android `0x48e404..0x48e538`
 //! 设非阻塞、取时间、写版本帧、安装连接。`tools/broker_lifetime_oracle.py`
 //! 核对了地址原样存入 Arc 分配块 `+40`、fd 存入 `+72`，客户端本体始于 `+24`。
 //! Linux 版本首帧另由 `tools/broker_cli_probe.py` 采集。
 
-use std::io;
-use std::net::{SocketAddr, TcpStream};
-use std::time::{Duration, Instant};
+//! Windows x64 `new`（0x1ab0c0）接收已连接的流与地址，`send_event`（0x1ab0b0）
+//! 与服务端发送方法同址。服务端的单次读取见 `_scaffold/server_broker_request_connection.rs`。
 
-use crate::graphwar_event::{GraphwarEvent, VersionInfoEvent};
+use std::io::{self, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::time::Instant;
+
+use crate::graphwar_event::GraphwarEvent;
+use crate::graphwar_server_connection_handler::ServerStream;
 use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead};
 
 /// Broker TCP 连接超时（秒）。
@@ -58,31 +62,30 @@ pub const LOC_CONNECT: (&str, u32, u32) = ("src/server_broker_request_connection
 #[repr(C)]
 #[derive(Debug)]
 pub struct ServerBrokerRequestConnectionClient<S = TcpStream> {
+    #[cfg(not(windows))]
     pub connected_at: Instant,
     pub peer_addr: SocketAddr,
     pub buffer: GraphwarStreamBuffer<S>,
+    #[cfg(windows)]
+    pub connected_at: Instant,
 }
 
-impl ServerBrokerRequestConnectionClient {
-    /// 跨版本函数表的 new 对应 Linux 0x437ce0 中内联的建连段。
-    /// 整个入口为 GraphwarServerBrokerHandler::start 的线程体。
-    pub(crate) fn new(peer_addr: SocketAddr, timeout: Duration) -> io::Result<Self> {
-        let stream = TcpStream::connect_timeout(&peer_addr, timeout)?;
-        stream.set_nonblocking(true)?;
-        Ok(Self {
+impl<S: ServerStream> ServerBrokerRequestConnectionClient<S> {
+    /// PE 0x1ab0dc..0x1ab101。调用方建立连接。此处只装配非阻塞流、地址和时间。
+    pub fn new(stream: S, peer_addr: SocketAddr) -> Self {
+        stream.set_nonblocking(true).expect(MSG_NONBLOCKING);
+        Self {
             connected_at: Instant::now(),
             peer_addr,
             buffer: GraphwarStreamBuffer::new(stream),
-        })
+        }
     }
+}
 
-    /// 〔观测〕Linux `0x437ef8` 与对局共用 `GraphwarStreamBuffer::write_event`。
-    pub(crate) fn send_version_info(&mut self, version: &str, system: &str) -> io::Result<()> {
-        self.buffer
-            .write_event(&GraphwarEvent::VersionInfo(VersionInfoEvent {
-                version: version.to_owned(),
-                system: system.to_owned(),
-            }))
+impl<S: Write> ServerBrokerRequestConnectionClient<S> {
+    /// Linux 0x437ef8 直接调用帧层。PE 0x1ab0b0 转发到 0xe7c40。
+    pub fn send_event(&mut self, event: &GraphwarEvent) -> io::Result<()> {
+        self.buffer.write_event(event)
     }
 }
 
@@ -117,13 +120,14 @@ mod tests {
     use super::*;
 
     #[test]
-    #[cfg(all(target_pointer_width = "64", target_os = "linux"))]
+    #[cfg(all(target_pointer_width = "64", any(target_os = "linux", windows)))]
     fn connection_offsets_match_original_worker_stores() {
         use std::mem::{offset_of, size_of};
         type Client = ServerBrokerRequestConnectionClient;
-        assert_eq!(offset_of!(Client, connected_at), 0);
-        assert_eq!(offset_of!(Client, peer_addr), 16);
-        assert_eq!(offset_of!(Client, buffer), 48);
+        let (time, addr, stream) = if cfg!(windows) { (40, 0, 32) } else { (0, 16, 48) };
+        assert_eq!(offset_of!(Client, connected_at), time);
+        assert_eq!(offset_of!(Client, peer_addr), addr);
+        assert_eq!(offset_of!(Client, buffer), stream);
         assert_eq!(size_of::<Client>(), 56);
         assert_eq!(size_of::<Option<Client>>(), 56);
         assert_eq!(size_of::<std::sync::Mutex<Option<Client>>>(), 64);
