@@ -200,6 +200,8 @@ rustc -L "native=${wlibs[0]}" --edition=2021 --crate-type=cdylib --target x86_64
 
 [验证 §41](06-verification.md) 与 §120 的可选同进程测试还需要原版 `.reference/windows/graphwarrust-2.0.60.dll`、冻结回放和该 DLL 导入的 MinGW 运行库。本机将 `libstdc++-6.dll`、`libgcc_s_seh-1.dll`、`libwinpthread-1.dll` 放在测试可执行文件所在目录，加载时使用程序目录与系统目录。原版和复原版使用各自的分配器。这里的额外运行库是原版的依赖。Windows 电脑玩家的独立原版执行用 64 位 Python 和 `unicorn`，另编译 `tests/support/windows_x87.rs` 作为进程内的测试辅助 DLL，见[验证 §121](06-verification.md#121-windows-电脑玩家的搜索与常数)。这些工具只用于复核。
 
+〔观测〕Windows x64 的数值内核单元测试默认逐位比较历史 Windows 真机记录。用 `GW2_WINDOWS_MATH_ORACLE=dll` 仅在本次测试中选择同进程原版 DLL，仍比较全部输入，并另报历史差异。该模式需要上述 DLL 及依赖，校验指纹后才调用。不影响客户端运行。Wine 的已知差异见 [C-12](CONFLICTS.md) 与[验证 §129](06-verification.md#129-出生点爆炸粒子与战役轨迹)。
+
 - 平台适配（位于 `src/_scaffold/`）：`rng.rs` 在 Windows 下改用 `std::collections::hash_map::RandomState` 获取系统熵（替代 `/dev/urandom`）；`replaydiff.rs` 在 Windows 下将默认回放路径切至 `%APPDATA%\Godot\app_userdata\Graphwar\replays`。
 
 **尚未在真机验证**：Windows 真机加载 DLL、Android 真机/APK 导出（缺 `export_presets.cfg`、Android SDK 与 JDK）、macOS `.dylib` 及 `arm64` 桌面目标。

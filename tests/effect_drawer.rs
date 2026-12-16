@@ -106,11 +106,11 @@ fn delta_to_ticks_matches_the_clamp_sequence() {
 }
 
 // ---------------------------------------------------------------------------
-// EffectData 布局
+// Particle 布局
 // ---------------------------------------------------------------------------
 
 #[test]
-fn effect_data_layout_is_48_bytes() {
+fn particle_layout_is_48_bytes() {
     // 元素步长：lea r15,[rax+rax*2]（rax = len<<4）@ 0x4eb471/0x4eb475 ⇒ len × 48
     assert_eq!(EFFECT_STRIDE, 0x30);
     assert_eq!(EFFECT_STRIDE, 48);
@@ -130,9 +130,25 @@ fn effect_data_layout_is_48_bytes() {
 }
 
 #[test]
-fn effect_data_uses_48_bytes_of_rust() {
+fn particle_uses_48_bytes_of_rust() {
     // C-05 收口：48 B 粒子元素是 `Particle`，56 B 组结构是 `EffectData` (= `EffectGroup`)。
-    assert!(std::mem::size_of::<Particle>() <= EFFECT_STRIDE as usize);
+    use std::mem::{offset_of, size_of};
+
+    assert_eq!(size_of::<Particle>(), EFFECT_STRIDE as usize);
+    assert_eq!(offset_of!(Particle, pos), 0);
+    assert_eq!(offset_of!(Particle, vel), 0x10);
+    assert_eq!(offset_of!(Particle, start_tick), 0x20);
+    assert_eq!(offset_of!(Particle, duration_ticks), 0x24);
+    assert_eq!(offset_of!(Particle, phase), 0x28);
+    #[cfg(target_pointer_width = "64")]
+    {
+        assert_eq!(size_of::<EffectData>(), 56);
+        assert_eq!(offset_of!(EffectData, particles), 0);
+        assert_eq!(offset_of!(EffectData, center), 0x18);
+        assert_eq!(offset_of!(EffectData, source_start_tick), 0x28);
+        assert_eq!(offset_of!(EffectData, raw_group_2c), 0x2c);
+        assert_eq!(offset_of!(EffectData, raw_group_30), 0x30);
+    }
     assert_eq!(EffectData::GROUP_SIZE_BYTES, 56);
     assert_eq!(EffectData::PARTICLE_STRIDE_BYTES, 48);
     // 编译期类型同一性断言：`EffectData` 与 `EffectGroup` 是同一个类型。
@@ -394,6 +410,94 @@ fn hex_f64(hex: &str) -> f64 {
     f64::from_bits(u64::from_str_radix(hex, 16).expect("valid 64-bit hex"))
 }
 
+// Linux 0x4ea690 and PE 0xc7400. Reuse the captured terrain draw words
+// only as input. tools/sincos_oracle.py runs each binary's constructor.
+#[test]
+fn explosion_streams_match_the_original_particle_vectors() {
+    use rand::{rngs::mock::StepRng, Rng};
+
+    #[derive(serde::Deserialize)]
+    struct Record {
+        case: String,
+        center: [f64; 2],
+        start: u32,
+        velocities: Vec<[u64; 2]>,
+    }
+
+    fn xorshift(mut s: u64) -> Vec<u64> {
+        (0..160)
+            .map(|_| {
+                s ^= s << 13;
+                s ^= s >> 7;
+                s ^= s << 17;
+                s
+            })
+            .collect()
+    }
+
+    let mut capture: Vec<_> = include_str!("../fixtures/levelgen_draws.txt")
+        .lines()
+        .filter(|s| !s.is_empty() && !s.starts_with('#'))
+        .map(|s| u64::from_str_radix(s, 16).unwrap())
+        .collect();
+    assert_eq!(capture.len(), 120);
+    // Exercise exact half turns, quarter turns and both ends of Standard<f64>.
+    let max = u64::MAX;
+    capture.extend([1 << 63, max, 0, 0, max, max, 1 << 62, 1 << 63].repeat(5));
+    let source = if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        include_str!("../fixtures/windows_explosion_streams.jsonl")
+    } else {
+        include_str!("../fixtures/linux_explosion_streams.jsonl")
+    };
+    let mut records = source.lines().map(|line| serde_json::from_str::<Record>(line).unwrap());
+    for (case, words) in [
+        ("outer", xorshift(0x243f_6a88_85a3_08d3)),
+        ("mean", xorshift(0x9e37_79b9_7f4a_7c15)),
+        ("capture", capture),
+    ] {
+        let expected = records.next().unwrap();
+        assert_eq!(expected.case, case);
+        let [x, y] = expected.center;
+        let center = Vec2D::new(x, y);
+        let mut draws = words.into_iter();
+        let group = EffectData::new(center, EffectType::Explosion, expected.start, || {
+            StepRng::new(draws.next().unwrap(), 0).gen::<f64>()
+        });
+        assert_eq!(draws.len(), 0);
+        assert_eq!(group.particles.len(), 80);
+        assert_eq!(expected.velocities.len(), 80);
+        assert_eq!(group.center, center);
+        assert_eq!(group.source_start_tick, expected.start);
+        assert_eq!((group.fade_start_delay(), group.fade_duration()), (10, 15));
+        let mut outer = Vec::new();
+        for (i, p) in group.particles.iter().enumerate() {
+            assert_eq!(p.pos, center);
+            assert_eq!(p.start_tick, expected.start + 10);
+            assert_eq!(p.duration_ticks, 15);
+            assert_eq!(
+                [p.vel.x.to_bits(), p.vel.y.to_bits()],
+                expected.velocities[i],
+                "{case} particle {i}"
+            );
+            let speed = (p.vel.x * p.vel.x + p.vel.y * p.vel.y).sqrt();
+            if i < 64 {
+                assert_eq!(p.phase, Phase::Polygon);
+                assert!(speed <= 7.5);
+                outer.push(speed);
+            } else {
+                assert_eq!(p.phase, Phase::CircleSmall);
+                assert!(speed <= 3.0);
+            }
+        }
+        if case == "outer" {
+            assert!(outer.iter().any(|&v| v > 7.0));
+        } else if case == "mean" {
+            assert!((outer.iter().sum::<f64>() / 64.0 - 3.75).abs() < 0.6);
+        }
+    }
+    assert!(records.next().is_none());
+}
+
 #[test]
 fn c05_effect_data_construction_matches_windows_truth_fixture() {
     let raw = std::fs::read_to_string("fixtures/windows_effect_construction.json")
@@ -412,7 +516,7 @@ fn c05_effect_data_construction_matches_windows_truth_fixture() {
         let uniform = case["uniform"].as_f64().unwrap();
         let meta = &case["metadata"];
 
-        let group = EffectData::new_windows(Vec2D::new(cx, cy), kind, source_start_tick, || uniform);
+        let group = EffectData::new(Vec2D::new(cx, cy), kind, source_start_tick, || uniform);
         assert_eq!(group.particles.len(), meta["particle_count"].as_u64().unwrap() as usize);
         assert_eq!(group.center.x.to_bits(), hex_f64(meta["center_x_bits"].as_str().unwrap()).to_bits());
         assert_eq!(group.center.y.to_bits(), hex_f64(meta["center_y_bits"].as_str().unwrap()).to_bits());
@@ -436,20 +540,15 @@ fn c05_effect_data_construction_matches_windows_truth_fixture() {
             );
             let exp_vx = hex_f64(expected["vx_bits"].as_str().unwrap());
             let exp_vy = hex_f64(expected["vy_bits"].as_str().unwrap());
-            // 注：Windows 原生 `fsincos`（x87 80 位，见 CONFLICTS.md C-12）在 π/2、3π/2 上
-            // 与 IEEE 754 f64 `cos` 存在 ~3e-20 误差；此处用 1e-15 容差对拍速度分量，其余字段全部逐位对拍。
-            assert!(
-                (got.vel.x - exp_vx).abs() < 1e-15,
-                "kind={kind_code} u={uniform} idx={idx} vel.x got={} exp={}",
-                got.vel.x,
-                exp_vx
-            );
-            assert!(
-                (got.vel.y - exp_vy).abs() < 1e-15,
-                "kind={kind_code} u={uniform} idx={idx} vel.y got={} exp={}",
-                got.vel.y,
-                exp_vy
-            );
+            for (actual, want) in [(got.vel.x, exp_vx), (got.vel.y, exp_vy)] {
+                let label = format!("kind={kind_code} u={uniform} idx={idx}");
+                if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+                    assert_eq!(actual.to_bits(), want.to_bits(), "{label}");
+                } else {
+                    // C-12. This particular fixture comes from PE FSINCOS.
+                    assert!((actual - want).abs() < 1e-15, "{label}: {actual} vs {want}");
+                }
+            }
             assert_eq!(got.start_tick, expected["start_tick"].as_u64().unwrap() as u32);
             assert_eq!(got.duration_ticks, expected["duration_ticks"].as_u64().unwrap() as u32);
             assert_eq!(got.phase as u8, expected["phase"].as_u64().unwrap() as u8);

@@ -3771,3 +3771,50 @@ $PY tools/state_callbacks_oracle.py --check
 cargo test --offline --lib setup_and_start_game
 cargo test --offline --test state_callbacks_truth --test turn_manager_truth --test level_generation_flow_truth
 ```
+
+## 129. 出生点、爆炸粒子与战役轨迹
+
+### 129.1 同一轮布点的两种三角函数环境
+
+〔观测〕`tools/sincos_oracle.py` 在 PE `0xd63d0` 运行完整的 `GraphwarLevelGenerator::place_entity`。布置空表和队列，提供三种模块查询和指定的随机字。`0x67810` 将字转换为均匀数，距离检查、网格、重试、`set_position` 及入队都执行原指令。PE `0xd67e1` 调用 `0x13753d0`，`0x13753e0` 同时计算正弦和余弦。Linux `0x465e28` 使用 glibc。只在 0 至 2π 的实际角度范围复用 PE 的 `fsincos` 路径。
+
+〔逐位〕`level_generator_truth.jsonl` 的 19 组输入共尝试 321 次，调用 `is_obstacle` 892 次。用宿主 glibc 计算 PE 的正余弦时，所有查询坐标、位置消息载荷与返回值均符合 Linux 记录。改为 Wine 同进程的原版 Windows DLL 后，14 轮的第 24、25、26 号探针（从零起算）各有一个纵坐标不同，共 42 个，均为角度 π。每次重试的查询次数和先后次序、最终 `PosInfo` 与返回值不变。`windows_placement_deltas.jsonl` 逐项保留改动前后的位型。〔未知〕其他障碍布局下是否会跨过网格量化边界。
+
+### 129.2 爆炸的 80 个粒子
+
+〔观测〕Linux `0x3cb184 → 0x4ea690` 对应 PE `0xc7400` 的 `EffectData::new`。Linux 爆炸分支从 `0x4ea6cb` 初始化向量，`0x4ea729..0x4ea75b` 以索引乘 48 写入位置、速度、时间和相位。`0x4eb471..0x4eb475` 用相同步长求更新范围。前 64 个多边形的速度上限为 7.5，后 16 个小圆的上限为 3.0，时间字段为输入 tick 加 10 和持续 15 tick。旧名 `PatternSegment` 及关卡模块中的重复实现已移除。`struct_audit2.tsv` 保留历史检索键，`struct_audit4.tsv` 第 ⑦ 项复核指令。已读字段截止到 `+0x28`，尾部 7 字节和原始字段名仍未知。
+
+〔逐位〕两条 xorshift 流加一条混合流，各取 160 个 64 位字。混合流先取 `levelgen_draws.txt` 的 120 字，再补 40 个边界输入。前 120 字来自地形随机流，此处仅复用输入。每个平台单独核对 240 个粒子的已知字段，`linux_explosion_streams.jsonl` 和 `windows_explosion_streams.jsonl` 保存逐粒子的速度位型。固定 glibc 的对照组全部一致。用原版 DLL 的 `sincos` 后，混合流的 16 个粒子各有一个速度分量与 Linux 不同。〔未知〕自然运行中产生这些输入的随机状态与调度。
+
+### 129.3 战役与数学内核
+
+〔逐位〕`tools/windows_campaign_paths.py` 取 Linux 战役的修正后表达式、起点、模式和障碍裁剪下标，直接调用 PE `MathFunction::new`（`0x2ead0`）和 `calculate_function`（`0x11d000`）。核对末点横坐标、点数及每个障碍命中点的双精度位型。15 组流程共 40 条保留路径，166,253 个点。〔观测〕小端坐标序列的 FNV-1a 64 位摘要有 10 条与 Linux 不同，包括第 2 关第 174 tick 的 5,462 点。测试按平台选用摘要，保留 409 步的事件、结算、网格和生命检查。摘要相同的路径未逐字节存档。这次没有在 Windows 原版中重跑整台战役服务器。
+
+〔逐位〕在本机 Wine、x87 `0x027f` 下，直接调用 Windows DLL 的七个数学入口，复原端对 30,106 个输入逐位一致。历史真机严格对照仍失败，`ln` 1、`log10` 66、`tan` 72 条与本机不同。原版 DLL 与历史记录有相同的差异。原始 TSV 保留不变，见 [C-12](CONFLICTS.md)。同进程开关只用于测试。§41 的算子派发还另测 `0x037f`。
+
+在 Linux 上运行以下检查。
+
+```bash
+PY=.reference/venv/bin/python
+$PY tools/sincos_oracle.py --check
+$PY tools/struct_audit.py tsv2 --check
+$PY tools/struct_audit.py tsv4 --check
+cargo test --offline --test effect_drawer --test campaign_cycle_truth
+cargo test --offline --lib graphwar_level_generator::
+```
+
+Windows x64 Python 安装 Unicorn，按[构建说明](18-build.md)准备原版 DLL、运行库与 `.reference/windows/graphwarrust-2.0.60.dll`。以下使用 PowerShell，`$dll` 指向有运行库的原版 DLL。默认的历史严格检查与同进程对照分开运行。
+
+```powershell
+python -I tools/sincos_oracle.py --original $dll --check
+python -I tools/windows_campaign_paths.py --original $dll --check
+cargo test --offline --release --features player-build --test campaign_cycle_truth --test effect_drawer
+cargo test --offline --release --features player-build --lib graphwar_level_generator::
+cargo test --offline --release --features player-build --lib matches_the_direct_original_windows_math_oracle
+$env:GW2_WINDOWS_MATH_ORACLE = 'dll'
+try {
+    cargo test --offline --release --features player-build --lib matches_the_direct_original_windows_math_oracle -- --nocapture
+} finally {
+    Remove-Item Env:GW2_WINDOWS_MATH_ORACLE
+}
+```

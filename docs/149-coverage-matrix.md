@@ -127,7 +127,7 @@
 | `graphwar_id_maker.rs` | 0 | 0 | `src/graphwar_id_maker.rs` | 3 | 逐位 |
 | `graphwar_lan_broadcaster_v6.rs` | 4 | 4 | `src/graphwar_lan_broadcaster_v6.rs` | 35 | 观测 |
 | `graphwar_lan_vbox.rs` | 11 | 19 | `src/graphwar_lan_vbox.rs` | 75 | 观测 |
-| `graphwar_level_generator.rs` | 4 | 26 | `src/graphwar_level_generator.rs` | 69 | 逐位 |
+| `graphwar_level_generator.rs` | 4 | 26 | `src/graphwar_level_generator.rs` | 60 | 逐位 |
 | `graphwar_level_manager.rs` | 40 | 590 | `src/graphwar_level_manager.rs` | 73 | 观测 |
 | `graphwar_life_manager.rs` | 9 | 12 | `src/graphwar_life_manager.rs` | 35 | 逐位 |
 | `graphwar_lobby_control.rs` | 1 | 6 | `src/graphwar_lobby_control.rs` | 17 | 观测 |
@@ -173,7 +173,7 @@
 | `axis_drawer.rs` | 6 | 3 | `src/axis_drawer.rs` | 38 | 观测 |
 | `backtracer.rs` | 0 | 0 | `src/backtracer.rs` | 5 | 观测 |
 | `button_manager.rs` | 2 | 3 | `src/button_manager.rs` | 13 | 观测 |
-| `effect_drawer.rs` | 11 | 17 | `src/effect_drawer.rs` | 90 | 观测 |
+| `effect_drawer.rs` | 11 | 17 | `src/effect_drawer.rs` | 88 | 观测 |
 | `entity_drawer.rs` | 14 | 36 | `src/entity_drawer.rs` | 105 | 观测 |
 | `function_button_manager.rs` | 2 | 3 | `src/function_button_manager.rs` | 8 | 观测 |
 | `function_drawer.rs` | 1 | 1 | `src/function_drawer.rs` | 54 | 观测 |
@@ -261,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（157 个文件、6511 条 `fn`） | `d75ac24a402a1fb2f5158fb734226c35594f83403d6c7088759af1b2fdd73056` |
+| `src/` 树（157 个文件、6501 条 `fn`） | `e729b56951a2db876ebd55dc3d4f5481f038202051ae3ef1aa577a10301b8087` |
 

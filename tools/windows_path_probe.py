@@ -17,6 +17,8 @@ Observed ABI in objdump -d -C -Mintel, image base 0x180000000:
   flip:u8, step:f64, ode:u8 at entry RSP+0x28/+0x30/+0x38.
   Original caller 0x11db29..0x11db59 independently confirms these positions.
   0x11d58b..0x11d599 returns cap/ptr/len; points are two f64, stride16.
+* MathFunction::new 0x2ead0 consumes an owned String. Use __rust_alloc
+  0x1e3150 for the input buffer (alignment 1); ownership transfers to the DLL.
 * __rust_dealloc 0x1e3160: RCX=ptr,RDX=size,R8=align. Both original routines
   free their temporary Vec with (ptr,cap*16,8), e.g.0x11d617..0x11d626.
 * GraphwarPathCalculator::calculate_paths 0x4d490 requires a module container;
@@ -119,6 +121,26 @@ class Oracle:
         self.sample_fn = C.CFUNCTYPE(None, C.POINTER(Vec), C.c_double, C.c_double,
             C.POINTER(Vec), C.c_uint8, C.c_double, C.c_uint8)(base + RVA["sample"])
         self.dealloc = C.CFUNCTYPE(None, C.c_void_p, C.c_size_t, C.c_size_t)(base + RVA["dealloc"])
+
+        self.allocate = C.CFUNCTYPE(C.c_void_p, C.c_size_t, C.c_size_t)(base + 0x1e3150)
+        self.new = C.CFUNCTYPE(C.c_void_p, C.POINTER(Vec), C.POINTER(Vec))(base + 0x2ead0)
+
+    def parse_owned(self, text):
+        """Return a DLL-owned token Vec. The caller must take or free it."""
+        raw = text.encode("utf-8")
+        n = len(raw)
+        p = self.allocate(n, 1) if n else 1  # empty String uses NonNull::dangling()
+        if not p:
+            raise MemoryError("original string allocation failed")
+        if n:
+            C.memmove(p, raw, n)
+        out = Vec()
+        if self.new(C.byref(out), C.byref(Vec(n, p, n))) != C.addressof(out):
+            raise RuntimeError("unexpected MathFunction return pointer")
+        return out
+
+    def parse(self, text):
+        return self._take(self.parse_owned(text))
 
     def _input(self, tokens):
         storage = token_array(tokens)

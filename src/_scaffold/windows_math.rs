@@ -124,6 +124,41 @@ pub(crate) fn cos(value: f64) -> f64 {
     value.cos()
 }
 
+/// The angle loops in place_entity (PE 0xd67e1) and EffectData::new
+/// (0xc75b1, 0xc774a, 0xc793e, 0xc7ade, 0xc7c31) call one MinGW sincos.
+/// Restrict the x87 fast path to a single turn, as in both callers.
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+pub(crate) fn sin_cos_turn(value: f64) -> (f64, f64) {
+    if !(0.0..=std::f64::consts::TAU).contains(&value) {
+        return value.sin_cos();
+    }
+    let (mut sine, mut cosine) = (0.0, 0.0);
+    // SAFETY: the range check excludes non-finite values and the C2 path
+    // (|input| >= 2^63), so FSINCOS always pushes the second result. Both
+    // temporaries are popped to distinct live f64s in the DLL's store order.
+    unsafe {
+        core::arch::asm!(
+            "fld qword ptr [{input}]",
+            "fsincos",
+            "fxch st(1)",
+            "fstp qword ptr [{sine}]",
+            "fstp qword ptr [{cosine}]",
+            input = in(reg) &value,
+            sine = in(reg) &mut sine,
+            cosine = in(reg) &mut cosine,
+            out("st(0)") _,
+            out("st(1)") _,
+            options(nostack),
+        );
+    }
+    (sine, cosine)
+}
+
+#[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
+pub(crate) fn sin_cos_turn(value: f64) -> (f64, f64) {
+    value.sin_cos()
+}
+
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 type MathFn = unsafe extern "C" fn(f64) -> f64;
 
@@ -484,39 +519,5 @@ pub(crate) fn pow(value: f64, exponent: f64) -> f64 {
 }
 
 #[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
-mod tests {
-    #[test]
-    fn matches_the_direct_original_windows_math_oracle() {
-        let mut checked = 0;
-        for line in include_str!("../../fixtures/windows_math_truth.tsv").lines() {
-            if line.starts_with('#') || line.starts_with("function\t") {
-                continue;
-            }
-            let fields: Vec<_> = line.split('\t').collect();
-            let input = f64::from_bits(u64::from_str_radix(fields[1], 16).unwrap());
-            let expected = u64::from_str_radix(fields[2], 16).unwrap();
-            let actual = match fields[0] {
-                "sin" => super::sin(input),
-                "cos" => super::cos(input),
-                "tan" => super::tan(input),
-                "exp" => super::exp(input),
-                "ln" => super::ln(input),
-                "log10" => super::log10(input),
-                "pow" => {
-                    let exponent = f64::from_bits(u64::from_str_radix(fields[3], 16).unwrap());
-                    super::pow(input, exponent)
-                }
-                other => panic!("Unexpected oracle function {other}"),
-            };
-            assert_eq!(
-                actual.to_bits(),
-                expected,
-                "{}({:016x})",
-                fields[0],
-                input.to_bits()
-            );
-            checked += 1;
-        }
-        assert_eq!(checked, 30106);
-    }
-}
+#[path = "../../tests/support/windows_kernels.rs"]
+mod tests;

@@ -1058,6 +1058,8 @@ def _ours_layout(path, name):
     for i, ln in enumerate(lines):
         if not pat.match(ln):
             continue
+        if re.search(r";\s*(?://.*)?$", ln):
+            return ("%s:%d" % (os.path.relpath(path, REPO), i + 1), [])
         fields, j, depth = [], i, 0
         while j < len(lines) and "{" not in lines[j]:
             j += 1
@@ -1264,6 +1266,16 @@ def cmd_tsv2(p, args):
                 continue
             c = ln.rstrip("\n").split("\t")
             cov.setdefault(c[3], []).append(int(c[0], 16))
+    # Keep the registered T56 keys and mechanical E7/E8 selection. Resolve
+    # their current source types only after selecting the historical window.
+    current_names = {
+        "ClientConnectionHandler": "GraphwarClientConnectionHandler",
+        "FunctionEvolutionator": "GraphwarFunctionEvolutionator",
+        "GraphicsManager": "GraphwarGraphicsManager",
+        "LevelManager": "GraphwarLevelManager",
+        "ReplayControl": "GraphwarReplayScreenControl",
+        "ShotCalculator": "GraphwarShotCalculator",
+    }
     for name, ours_path, anchor, offs_hint in AUDIT2_STRUCT:
         if anchor is None:
             mod = os.path.basename(ours_path)
@@ -1283,10 +1295,17 @@ def cmd_tsv2(p, args):
                 continue
             anchor = best[1]
         w = _struct_window(p, anchor)
-        mine = _ours_layout(os.path.join(REPO, ours_path), name)
+        actual = current_names.get(name, name)
+        if name == "PatternSegment":
+            actual, ours_path = "Particle", "src/effect_drawer.rs"
+        mine = _ours_layout(os.path.join(REPO, ours_path), actual)
         oline = mine[0] if mine else "-"
         ofields = mine[1] if mine else []
         nf = len(ofields)
+        if actual != name:
+            if mine is None:
+                raise ValueError(f"{name} 对应的 {actual} 在 {ours_path} 未找到")
+            oline += f" {actual}"
         if mine is None:
             modfile = os.path.join(REPO, ours_path)
             cands = [r[0] for r in rust_structs([modfile])] if os.path.exists(modfile) else []
@@ -1345,6 +1364,14 @@ def cmd_tsv2(p, args):
             note = ("实测 0x4f8e80 以 +0/+16 构造通道两端，+32 复制 Base，+56 构造表，+104 清来源开关。"
                     "旧锚 0x4dec00 构造方法注册参数，原先 0x92..0x98 的区间不属于列表。"
                     "E7/E8 仍按机械规则判定。独立的构造、发行版偏移检查见 docs/06-verification.md §71。")
+        if name == "PatternSegment":
+            judge, src_tag = "unknown", "推断 E7/E8（旧键）"
+            note = ("原关卡窗口的基址与粒子无关。0x4ea690 和 0x4eb450 的写入与步长见 "
+                    "struct_audit4.tsv ⑦。历史键指向现行 Particle，只按旧窗口判定。")
+        if name == "FunctionEvolutionator" and anchor == 0x41a9d0:
+            judge, src_tag = "unknown", "推断 E7/E8（旧键）"
+            note = ("历史窗口来自排序单态化（na_ledger_full.tsv T82:62），不用于判定进化器尺寸。"
+                    "原版构造器 0x51eb90 和 96 B 结果另见 tools/evolutionator_oracle.py。")
         if name == "EffectAudioData" and anchor == 0x5238c0:
             # 保留 E7/E8 预注册判词，单列已实测的窗口身份，防止把错误上界用作元素大小。
             note = ("此窗口为整个音频控制器的分配与初始化，E7/E8 的区间不适用于元素。"
@@ -1366,7 +1393,7 @@ def cmd_tsv2(p, args):
         "# 预注册：fixtures/struct_audit_plan2.txt（判据 E1–E7，第一轮）与 fixtures/struct_audit_plan3.txt（E8 上界 + 本轮改法，先于本表提交）",
         "#",
         "# 列：结构体 | 我方定义位置 | 我方字段集 | 二进制证据(地址→指令/串/单态/跳表) | 二进制字段集 | 判定 | 依据档 | 备注",
-        "# 判定 = **当前源码** vs 二进制的状态（判据见预注册 §1，一字未改）。",
+        "# 首列保留预注册的历史键。第二列按当前类型定位。E7/E8 的窗口归属若另有反证，按备注复核。",
         "# 证据档：逐位 = 串/跳表/变体名/单态是编译期常量且 LEN 自校验；观测 = 指令级偏移/写回；推断 = 尺寸上下界（E7 下界 / E8 上界）。",
         "# 地址口径：ELF vaddr（RVA）；Ghidra/REA 地址 = 本表地址 + 0x100000（只加一次）。",
     ]
@@ -1526,14 +1553,14 @@ def cmd_tsv4(p, args):
         "（E8b-1 分配立即数 + E8b-2 定长拷贝，两源一致；E7 下界 0xa0 ≤ 0x110 ✓）",
         "观测（E8b 精确尺寸）",
         "观测 E8b-1+E8b-2",
-        "精确尺寸 **0x110**；我方 23 字段的**逐字段**边界仍无 E2 字段名证据 ⇒ 只给尺寸，不裁字段",
+        f"精确尺寸 0x110。当前声明的 {nf} 个字段仍缺少 E2 字段名证据。",
     ])
 
     # ---- ③ ShotCalculator ----
     w3 = _width_window(p, 0x3C2BC0)
     rows.append([
         "③ `ShotCalculator` 构造点 / 窗口归属",
-        struct_of("src/graphwar_shot_calculator.rs", "ShotCalculator")[1],
+        struct_of("src/graphwar_shot_calculator.rs", "GraphwarShotCalculator")[1],
         "锚点 = `GraphwarShotCalculator::calculate_shot_results` **0x3c2bc0**（符号桥 `name_to_addr_v2.tsv`）；"
         "**符号桥里它只有 `calculate_*` 与 `drop_in_place`，没有 `new`/`init`** ⇒ 无构造点可追（E8b 卡点）；"
         "派发 = 槽 `0x9bacb0` 2 处（`0x471825` in `0x470eb0`、`0x51a9a1` in `0x51a750`）；"
@@ -1560,8 +1587,8 @@ def cmd_tsv4(p, args):
     ]
     rows.append([
         "④ `AxisDrawer` / `GraphicsManager` 可达性",
-        "`AxisDrawer`（`src/_scaffold/gdext_mod.rs:248`，gdext 类）/ "
-        "`GraphicsManager`（我方**没有**该结构体；有 `GraphwarGraphicsManager`）",
+        struct_of("src/axis_drawer.rs", "AxisDrawer")[1] + " / "
+        + struct_of("src/graphwar_graphics_manager.rs", "GraphwarGraphicsManager")[1],
         "**正对照（先做）**：`addr_probe.py callers 0x4b5df0` ⇒ 槽 `0x9bb7f0` 1 个使用点 **0x42937a**"
         "（= T66 §119.4 已知派发点）⇒ 扫描器有效。"
         "`AxisDrawer` 是 **Godot 类**：`IControl>::draw` **0x4e05b0**、`__register_methods` **0x3e9a30**、"
@@ -1622,20 +1649,34 @@ def cmd_tsv4(p, args):
         "tools/event_layout_oracle.py 复核两个事件的地址、端口、scope 和错误路径。源码类型名无直接符号。",
     ])
 
-    # ---- ⑦ PatternSegment 窗口归属 ----
-    w7 = _width_window(p, 0x466D20, base="rax")
+    # ---- ⑦ T66 PatternSegment 的实际归属和元素步长 ----
+    all_cites += [
+        "0x3cb184|call 0x4ea690",
+        "0x4ea729|lea rcx, [r12 + r12*2]",
+        "0x4ea72d|shl rcx, 4",
+        "0x4ea737|movsd qword ptr [rax + rcx], xmm0",
+        "0x4ea742|movsd qword ptr [rax + rcx + 8], xmm0",
+        "0x4ea748|movupd xmmword ptr [rax + rcx + 0x10], xmm1",
+        "0x4ea74e|mov dword ptr [rax + rcx + 0x20], r14d",
+        "0x4ea753|mov dword ptr [rax + rcx + 0x24], 0xf",
+        "0x4ea75b|mov byte ptr [rax + rcx + 0x28], 1",
+        "0x4eb471|shl rax, 4",
+        "0x4eb475|lea r15, [rax + rax*2]",
+    ]
+    path = "src/effect_drawer.rs"
+    fields = _ours_layout(os.path.join(REPO, path), "Particle")[1]
+    expected = [("pos", "Vec2D"), ("vel", "Vec2D"), ("start_tick", "u32"),
+                ("duration_ticks", "u32"), ("phase", "Phase")]
     rows.append([
-        "⑦ `PatternSegment` 窗口归属",
-        struct_of("src/graphwar_level_generator.rs", "PatternSegment")[1],
-        "锚点 `0x466d20` = `GraphwarLevelGenerator::generate_level_custom`（`name_to_addr_v2.tsv`）；"
-        "基址 rax 的窗口 `%s` ⇒ 前三个是 **`Vec<T>` 头(ptr/len/cap)**、第 4 个是 **8 字节** @0x48；"
-        "E8a：三个调用者 `lea rdi,[rsp+0x68]`（frame `0xb8`）⇒ `U=0x50`，且 `0x68+0x50=0xb8` = **整帧尾部**"
-        " ⇒ 被传进来的是**一个 0x50 字节、以 `Vec` 开头的父结构体**" % (" ".join(w7[1]) if w7 else "?"),
-        "unknown",
-        "观测（E7+宽度+E8a，指令级）",
-        "⇒ **窗口归属证伪**：这个窗口不是 `PatternSegment`（7 个数值字段、无 `Vec`）⇒ T66 的 `mismatch` "
-        "**作废**，改判 `unknown`；`PatternSegment` 自身布局仍无独立证据（元素步长没找到："
-        "`generate_level_custom`/`generate_level::{{closure}}` 里没有 `×0x30` 的 stride 模式）",
+        "⑦ 旧键 `PatternSegment` 的归属与步长",
+        struct_of(path, "Particle")[1],
+        "0x3cb184 调用 EffectData::new (0x4ea690)。0x4ea729..0x4ea75b 按索引乘 48，"
+        "写位置 +0/+8、速度 +0x10、时间 +0x20/+0x24 和相位 +0x28。"
+        "0x4eb471..0x4eb475 用同一步长计算迭代边界。",
+        "match" if fields == expected else "mismatch",
+        "观测（写入与步长）",
+        "旧 E7 窗口在 0x466d20 内，与此元素无关。tests/effect_drawer.rs 检查 repr(C) 偏移。"
+        "tools/sincos_oracle.py 复验已写字段。尾部 7 字节及原始字段名未知。",
     ])
 
     head = [

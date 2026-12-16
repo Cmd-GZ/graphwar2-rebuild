@@ -102,8 +102,6 @@ class Native(Oracle, Board):
         super().__init__(path)
         self.smoke()
         self.base = self.library._handle
-        self.allocate = C.CFUNCTYPE(C.c_void_p, C.c_size_t, C.c_size_t)(self.base + 0x1e3150)
-        self.new = C.CFUNCTYPE(C.c_void_p, C.POINTER(Vec), C.POINTER(Vec))(self.base + 0x2ead0)
         self.rng = self.invoke(B + 0x4afc20)
         assert self.rq(self.rng) == 2
 
@@ -182,12 +180,7 @@ class Native(Oracle, Board):
             cap, ptr, n = struct.unpack('<3Q', vm.rd(src, 24))
             assert n == 1 and vm.rd(ptr, n) == b'0'
             assert vm.allocations.pop(ptr) == (cap, 1)
-            p = self.alloc(n, 1)
-            self.wr(p, vm.rd(ptr, n))
-            out = Vec()
-            result = self.new(C.byref(out), C.byref(Vec(n, p, n)))
-            assert result == C.addressof(out)
-            return copy_out(dst, out)
+            return copy_out(dst, self.parse_owned('0'))
 
         def simplify(dst, src, index, _):
             storage, tokens = borrowed(src)

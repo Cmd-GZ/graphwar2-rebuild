@@ -109,7 +109,12 @@ fn input(requests: &Value) -> Vec<u8> {
 #[test]
 fn original_target_levels_through_ending_and_return() {
     let mut count = 0;
-    for line in include_str!("../fixtures/campaign_cycle_truth.jsonl").lines() {
+    // Only the path hash varies in the archived PE sampler run. Validate its
+    // association with the Linux server trace on every host, including CI.
+    let mut paths = include_str!("../fixtures/windows_campaign_paths.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap());
+    for (index, line) in include_str!("../fixtures/campaign_cycle_truth.jsonl").lines().enumerate() {
         let case: Value = serde_json::from_str(line).unwrap();
         let level = number(&case["level"]);
         let key = format!("level_{level}");
@@ -191,10 +196,26 @@ fn original_target_levels_through_ending_and_return() {
                 .map(|e| renumber(e, &ids))
                 .collect::<Vec<_>>();
             assert_eq!(written, expected, "{label} socket");
-            check_state(&room, &ids, &step["after"], &label);
+            let mut after = step["after"].clone();
+            for shot in after["shots"].as_array_mut().unwrap() {
+                if shot[0] == "path" {
+                    let path = paths.next().unwrap();
+                    assert_eq!(path["case"], index);
+                    assert_eq!(path["level"], level);
+                    assert_eq!(path["tick"], tick);
+                    assert_eq!(path["owner"], shot[1]);
+                    assert_eq!(path["count"], shot[2]);
+                    assert_eq!(path["linux"], shot[3]);
+                    if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+                        shot[3] = path["windows"].clone();
+                    }
+                }
+            }
+            check_state(&room, &ids, &after, &label);
             count += 1;
         }
         assert!(checks.next().is_none());
     }
+    assert!(paths.next().is_none());
     assert_eq!(count, 409);
 }

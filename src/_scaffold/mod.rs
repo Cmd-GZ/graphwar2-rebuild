@@ -45,7 +45,7 @@ pub(crate) mod function_math {
     pub(crate) use super::elf_math::{exp, ln, pow};
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
     pub(crate) use super::windows_math::{exp, ln, pow};
-    pub(crate) use super::windows_math::{cos, log10, sin, tan};
+    pub(crate) use super::windows_math::{cos, log10, sin, sin_cos_turn, tan};
 }
 
 // `humm.wav` 的 RIFF/PCM 解析 + 归一化（T58）：原版这一步是第三方 **hound**

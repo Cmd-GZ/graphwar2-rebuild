@@ -1350,7 +1350,7 @@ pub mod particles {
 
 use super::{Phase, Primitive, Vec2D, ALPHA_GAIN, ALPHA_PHASE6, COLOR_POLYGON_BASE,
     COLOR_POLYGON_TIP, COLOR_PHASE45, WIDTH_UNUSED, ANTIALIASED};
-use crate::{_scaffold::windows_math, graphwar_effect_manager::EffectType};
+use crate::{_scaffold::function_math::sin_cos_turn, graphwar_effect_manager::EffectType};
 
 /// Windows tick caller RVA 0xbfe0b; substep constant RVA 0x14d4620.
 pub const TICK_DELTA_SECONDS: f64 = 0.016_666_666_666_666_666;
@@ -1455,37 +1455,13 @@ impl EffectData {
         self.raw_group_30
     }
 
-    /// Linux `0x4ea690`。每粒子从同一 RNG 取 2、3 或 4 个 Standard<f64>。
+    /// Linux 0x4ea690 / Windows 0xc7400，每个粒子取 2、3 或 4 次 Standard<f64>。
+    /// 两端都对一个角度只调一次 sincos，Windows 入口 0x13753d0。
     pub fn new(
         center: Vec2D,
         kind: EffectType,
         source_start_tick: u32,
-        uniform: impl FnMut() -> f64,
-    ) -> Self {
-        #[cfg(target_os = "windows")]
-        return Self::new_windows(center, kind, source_start_tick, uniform);
-        #[cfg(not(target_os = "windows"))]
-        Self::construct(center, kind, source_start_tick, uniform, f64::sin_cos)
-    }
-
-    /// Windows `0xc7400` 使用的两次独立调用，保留原 DLL 取整。
-    pub fn new_windows(
-        center: Vec2D,
-        kind: EffectType,
-        source_start_tick: u32,
-        uniform: impl FnMut() -> f64,
-    ) -> Self {
-        Self::construct(center, kind, source_start_tick, uniform, |theta| {
-            (windows_math::sin(theta), windows_math::cos(theta))
-        })
-    }
-
-    fn construct(
-        center: Vec2D,
-        kind: EffectType,
-        source_start_tick: u32,
         mut uniform: impl FnMut() -> f64,
-        sin_cos: impl Fn(f64) -> (f64, f64),
     ) -> Self {
         let (count, delay, duration, raw_group_2c, raw_group_30) = match kind {
             EffectType::Explosion => (80, 10, 15, 10, 15),
@@ -1518,7 +1494,7 @@ impl EffectData {
                     (doubled + 2.0, Phase::LineA)
                 }
             };
-            let (sin, cos) = sin_cos(theta);
+            let (sin, cos) = sin_cos_turn(theta);
             let vel = Vec2D::new(sin * speed, cos * speed);
             let pos = if kind == EffectType::Spark {
                 let x = jitter(uniform());
