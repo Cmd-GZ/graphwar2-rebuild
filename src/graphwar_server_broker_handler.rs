@@ -54,7 +54,7 @@
 //! | 传输 | UDP + IPv6 组播 `ff02::1` | **TCP** + `u16` 大端帧（`graphwar_stream_buffer`） |
 //! | 谁发 | 自己广播 | 连 **broker**，由它转发 |
 //! | 表键 | **发送方** `SocketAddr`（广播里带 `address`） | **房间** `SocketAddr`（`GameInfo` 里带 `address`） |
-//! | 过期 | 10 s（本地 TTL） | 非 Setup 的 `GameInfo` 或 `GameRemoved` 删除，断开清表。服务端 TTL **未知** |
+//! | 过期 | 10 s（本地 TTL） | 非 Setup 的 `GameInfo` 或 `GameRemoved` 删除，断开清表。Windows 目录对提供端有单独 60 秒心跳窗口 |
 //! | 线程 | 无（每帧跑在 `process` 里） | **有**：`start` 在分离线程中建连，写首帧后把连接交给 `process` |
 //!
 //! 两条路最终在 `IVBoxContainer::process`（`0x450c20`）里汇成同一张 9 字段表
@@ -66,7 +66,7 @@
 //!   `SocketAddr`。失败走 `0x43802a` 返回。显式地址直接跳到建连路径。见
 //!   `tools/broker_address_oracle.py` 及 `docs/09-network.md` §4.2。
 //! * `start` 放弃 `JoinHandle`（Android `0x48a020`）。连接线程写完首帧后安装共享连接并
-//!   结束，后续读取由大厅线程的 `process` 驱动。服务端过期策略仍为**未知**。
+//!   结束，后续读取由大厅线程的 `process` 驱动。Windows 提供端超时见 `docs/06-verification.md` §132。
 //! * 线程晚于停止才完成时，只能写入它持有的旧 Arc，最后一次释放会关闭旧连接。
 
 use std::collections::HashMap;

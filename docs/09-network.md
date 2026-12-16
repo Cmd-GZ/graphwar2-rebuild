@@ -185,6 +185,10 @@
 
 〔观测〕Windows DLL 内另有目录服务端。`ServerBrokerRoomRequestHandler` 接收浏览连接时分配 ID，先后上报的 `VersionInfo` 在同一 ID 上覆盖。统计按 `system` 聚合，已连接但未上报版本的浏览者也能收到事件。每次 `process` 对每人只取一帧，写失败或读到断线时一并移除版本和连接。实例和多连接短写见[目录浏览连接与系统统计](06-verification.md#131-目录浏览连接与系统统计)。这些方法仅供显式调用。普通玩家启动游戏不会运行此处理器。仓库早期的 `_scaffold/broker.rs` 模拟器把浏览者和房主放在同一监听器上，和这条原版路径分开使用。
 
+〔观测〕Windows 2.0.60 提供端处理器为每条连接维护独立的房间表。收到 `GameInfo` 时以房间地址覆盖，收到 `GameRemoved` 时按地址移除。两者的 `::1` 均替换成提供端连接的来源 IP，保留上报的房间端口。提供端即使上报非 `Setup` 的房间，目录层也会保存和转交，浏览客户端才按状态过滤。
+
+〔观测〕提供端连接只由 `GameHeartbeat` 刷新计时。读到半帧或暂时无数据时，如果距初始化或最近一次已处理的心跳超过 60 秒，目录会移除该连接。此时每个仍登记的房间产生一条 `GameRemoved`。详见[提供端连接的 16 步对照](06-verification.md#132-目录中的房间提供端)。该窗口不适用于目录浏览连接、对局连接或 LAN 广播。
+
 - **房间名来源**：`US Room 1/2/3` 等全球房间名不在二进制或 `.pck` 中，均由官方 broker 运行时下发〔观测〕。
 
 〔观测〕`GraphwarRootNode::user_args`（Android `0x3ab2bc`）保留首个 `--` 后的参数。`broker_address` 是字段名，帮助页列出 `--broker-address`。五个选项都能用下划线别名，重复会导致整组回退。两端实测见[启动参数](06-verification.md#60-启动参数与崩溃报告)。原版 Linux 2.0.60 的 `-- --help` 给出 `--broadcast-port` 默认 42968、`--logger-port` 默认 46868、`--server-port` 省略时由系统分配。前两个字段在填入默认值后必须有值，玩家可以省略这两个参数。五项字段的槽地址见 `fixtures/user_args_table.tsv`。目录、广播和本机服务端的按钮接线分别见[§47](06-verification.md#47-global-房间列表与启动参数)、[§50](06-verification.md#50-局域网广播器与大厅端口) 和 [§51](06-verification.md#51-本机服务端与房间广播)。
@@ -214,13 +218,13 @@
 
 - **`src/_scaffold/protocol.rs`**：完整 74 事件线格式编解码与 `Frame`（`u16` BE + JSON）。
 - **`src/graphwar_game_server.rs` & `src/game.rs`**：完整对局 TCP 服务端循环（支持顺回合与同时回合、`Match::fire_batch`、AI 进化接入），可通过 `examples/serve_match` 启动并用 `tests/server_match.rs` 验证。
-- **`src/_scaffold/broker.rs` & `examples/serve_broker.rs`**：本地可运行的参考 Broker 实现（`tests/broker.rs` 端到端 TCP 验证）。
+- `src/_scaffold/server_broker_*.rs` 复原 Windows 目录的浏览与提供两条路径，见 `tests/windows_broker_truth.rs`。`examples/serve_broker.rs` 启动的是独立的本地模拟器 `src/_scaffold/broker.rs`，见 `tests/broker.rs`。
 - **`src/graphwar_lan_vbox.rs`、`src/graphwar_client_connection_handler.rs`、`src/graphwar_backend.rs`、`src/graphwar_stream_buffer.rs`、`src/graphwar_lan_broadcaster_v6.rs`、`src/graphwar_server_broker_handler.rs`**：对应原版模块的状态机、活体非阻塞 UDP LAN / TCP Broker 收发及 `GraphwarBackend` 接线实现（环回 UDP/TCP 与 `LanVBoxCore` 验收见 `tests/lan_broker_live_truth.rs`）。
 
 ---
 
 ## 7. 仍未确定项
 
-1. **房主向官方 broker 登记房间与心跳/淘汰机制**：尚未抓到房主侧对官方 broker 的上行注册帧，`GameHeartbeat` 与 broker 端真实 TTL 均属〔未知〕。
+1. 〔未知〕官方目录线上部署版本和实际房主上行流量仍待取证。Windows DLL 的提供端心跳处理已在[本地执行](06-verification.md#132-目录中的房间提供端)。
 2. **联机房权威结算落点**：已知 `EffectInfo`(44) 与 `QueueDestroyObstacle`(42) 由本地 `execute_results` 产出，但联机对局中是仅房主运行还是每端各自运行缺乏双端同步录像〔未知〕。
 3. 〔观测〕早期用游戏协议直连 `0.0.0.0:46868` 未获应答。已在原版和复原端确认该端口默认提供 HTTP 调试日志。对局首帧应从当局公布的游戏监听端口取样。

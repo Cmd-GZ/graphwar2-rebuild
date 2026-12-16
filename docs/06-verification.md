@@ -3858,3 +3858,19 @@ cargo test --offline --lib -- graphwar_backend:: graphwar_game_server:: graphwar
 cargo test --offline --test windows_broker_truth --test server_broker_request_connection
 unshare --user --map-root-user --net bash -ec 'ip link set lo up && python3 tools/broker_scene.py --check'
 ```
+
+## 132. 目录中的房间提供端
+
+〔观测〕2.0.60 Windows DLL 有独立的 `ServerBrokerRoomProviderHandler`。`new`（`0x1ac640`）和 `accept_connections`（`0x1ac130`）把监听器、连接表、请求端口装在 `+0/+8/+56`。`0x1ac2a7` 与 §131 共用进程内的 `GraphwarIdMaker`。提供端客户端 `0x19e850` 初始化地址和流，`0x19e840` 发送。目录侧 `0x19e8f0` 构造每条连接，`+0/+16/+48/+56/+104` 依次为心跳时间、来源地址、流、独立房间表和从 `::1` 解析的 IP。
+
+〔观测〕`0x19e920..0x19e99d` 将来源地址中的 IPv4 映射 IPv6（如 `::ffff:192.0.2.1`）规范化为 IPv4，保留端口。普通 IPv6、`::192.0.2.33` 和直接 IPv4 均保持原地址族。`0x19eb20` 连读事件，对房间信息和移除消息中的 `::1` 换用来源 IP。样本中的 `127.0.0.1`、`::ffff:127.0.0.1`、`::` 和其他 IPv4 未替换。`0x19f170..0x19f18f` 克隆事件写表，`0x19ef74` 按地址删除。重复更新、删除不存在的地址仍产生下行事件。`get_full_info_events`（`0x1ac490`）在两层表内取引用，逐一核到返回的指针等于内层 104 字节桶的 `+32`。
+
+〔逐位〕`0x19ed60` 收到心跳才读时钟并重置。`0x19f299/0x19f2cf` 分别处理 WouldBlock 和空帧，原 DLL 在 60 秒整仍返回有效向量，在 60 秒加 1 纳秒返回空值。心跳若已能读到，先处理它再判超时。硬读错和超时丢弃本批增量，已经写入或移出的房间仍影响后续清理。〔观测〕`process`（`0x1ac790 → 0xf8a90`）为断开连接上每个仍存的地址返回移除事件。两个连接上报同一地址时，完整列表保留两条记录。任一连接断开时它会发出一次移除，另一连接的记录继续保留。线上是否存在这样的重复登记仍为〔未知〕。
+
+〔逐位〕`tools/windows_providers_oracle.py` 用 §131 的 TCP 边界、原 DLL 事件读写和纳秒时钟，生成 `fixtures/windows_broker_providers.jsonl`。16 步、八个连接，对照连接 ID 和来源、最后心跳时间、房间所属、序列化的完整事件及增量、未消费字节数。哈希表种子不同，跨桶按多重集比较。单一提供端三条房间消息的顺序另经 Rust 端贯通检查，浏览列表大小依次为 1、2、1，断开后为零。该贯通检查只作回归保护。
+
+```bash
+.reference/venv/bin/python tools/windows_broker_oracle.py --check
+.reference/venv/bin/python tools/windows_providers_oracle.py --check
+cargo test --offline --test windows_broker_truth
+```
