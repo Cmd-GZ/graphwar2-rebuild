@@ -632,6 +632,8 @@ done
 
 ### 30.1 从订阅到落盘
 
+〔观测〕Linux 的订阅闭包包含记录逻辑。macOS 2.0.60 的同名闭包通过弱引用调用独立的 [`save_event` 方法](#136-macos-的事件记录掩膜快照和字符截取)，复原端按这个方法边界接线。
+
 〔观测〕本地与远程客户端分别在 Linux `0x51564c` 和 `0x515a03` 调用 `0x3d5260`，随后 `0x515658` / `0x515a0f` 调用 `0x469c70`，最后才到 `connect`。用原版 `0x517690` 构造客户端，再执行 `0x515611..0x515660`，22 个模块 69 条订阅变为 23 个模块 101 条订阅。两条路径共同的第 23 个模块是 `GraphwarGameRecorder`。回放客户端沿用 22 个模块。去掉探针自身的事件计数，Linux 与 arm64 `0x3d7e3c` 新登记的 32 个名字次序相同，前五个依次是玩家、实体移除、士兵、目标、队伍。arm64 仅截取订阅调用，Linux 继续执行真实订阅、派发与保存。
 
 〔观测〕Linux `0x3d4fa0` 在弱引用失效时返回。缺少时钟、时钟已被可变借用、录制器本身已被借用，分别进入 `graphwar_game_recorder.rs:107:105`、`:108:41` 和 `weak_caller.rs:17:28`。`0x3d5044` 克隆事件，`0x3d508b` 写入派发当时槽 1 时钟的 `u32`。内存记录 `EventInfo` 从 `+0` 放 72 字节事件，从 `+72` 放 tick，步幅 80。录制器本体 56 字节，依次为事件向量、自身弱引用、队列、容器弱引用和上次状态。〔推断〕末字段按 `Option<GameState>` 表达，构造值 8 及对 6、1 的比较已见，原声明未见。
@@ -3920,4 +3922,30 @@ cargo test --offline --test windows_broker_truth --test logger_truth
 
 ```bash
 .reference/venv/bin/python tools/graphwar_nodes_oracle.py --check --windows --library client/libgw2_rebuild.so
+```
+
+## 136. macOS 的事件记录、掩膜快照和字符截取
+
+〔观测〕以下地址按 macOS 2.0.60 的 x86_64、arm64 顺序列出，均为各自切片内的虚拟地址。`tools/macos_method_check.py` 校验原库指纹，按符号选入口并在 Unicorn 中运行。系统内存与互斥锁调用由探针提供，未启动 macOS 或图形引擎。
+
+| 入口 | x86_64 | arm64 | 检查对象 |
+|---|---|---|---|
+| `GraphwarGameRecorder::save_event` | `0x4c5f0` | `0xef710` | 派发时钟、事件复制、保存时机 |
+| `GraphwarObstacleManager::get_image` | `0x1959e0` | `0x99428` | 返回独立字节向量，长度取自网格 |
+| `GraphwarFunctionInput::substr` | `0x953b0` | `0xbd8a8` | 以字符为单位移动起点和截取 |
+
+〔逐位〕从 `subscribe_to_events` 闭包 `0x4b250 / 0xecd10` 开始，经 `WeakCaller::call`（`0x6d3a0 / 0x2047c`）实际进入 `save_event`。复用 [Linux 录制夹具](../fixtures/game_recorder_truth.jsonl)第 40–52 行。替换取时钟模块和 `save_game`，核对 13 次事件的 tick、事件标记、有效字段、两段文本的独立拷贝、缓存长度和状态。三次进入保存的 tick 序列依次为 `[3,4,4,5]`、`[8,9]`、`[10,11,12]`。首次到达 `EndingGame` 时，记录向量和上次状态已经更新。重复的 `EndingGame` 只追加，紧跟的 `Setup` 会连自身一起清空。此处在保存入口停止，压缩、打开失败及落盘另见 [Linux 实验](#30-回放录制与读取)。
+
+〔逐位〕在管理器 `+0x18` 提供共享网格，输入空、5 字节和 600,000 字节掩膜。两个切片均在返回前释放互斥锁。修改原网格首字节后，返回值仍与调用前的全部字节相同。〔观测〕`ObstacleDrawer::update` 首次构图路径 `0xb286c / 0xd1464` 调用此入口。更新矩形时另走锁内取数，x86_64 的加锁和解锁为 `0xb2638 / 0xb2785`。复原端首次取快照后才改写 Godot 字节数组。
+
+〔逐位〕[字符夹具](../fixtures/input_substr.jsonl)的 15 个返回值在两种架构间逐字节相等。包括中文、组合符号、四字节字符、内嵌零、越界与长度为零。`substr("a12β😀xy", 2, 3)` 得 `2β😀`，长度为 0 会取到末尾。〔观测〕向右移动和删除在 `0x9383d / 0x94b0b` 调用前用 UTF-8 字节数检查剩余长度，截取本身按 Unicode 标量计数。四种光标操作实际传入 5、4、3、2，零长度只用于探针。
+
+```bash
+P=.reference/venv/bin/python
+$P tools/macos_method_check.py --check
+$P tools/game_recorder_oracle.py --check
+$P tools/obstacle_manager_oracle.py --check
+$P tools/obstacle_drawer_oracle.py --check
+$P tools/obstacle_lifetime_oracle.py --check
+$P tools/function_button_oracle.py --check
 ```

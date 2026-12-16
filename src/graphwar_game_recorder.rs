@@ -7,7 +7,7 @@
 //! 证据分级沿用仓库约定：**逐位验证** / **观测** / **推断** / **未知**。
 //! 地址一律写 **vaddr**（Ghidra = vaddr + `0x100000`）。
 //!
-//! ## 1. 函数清单（3 个，全部已定位）
+//! ## 1. Linux 与 Android 的三个入口
 //!
 //! | 函数 | arm64 vaddr / 字节 | x86 vaddr / 字节 | 源码行 | 职责 | 等级 |
 //! |---|---|---|---|---|---|
@@ -15,6 +15,8 @@
 //! | `subscribe_to_events` 闭包 | `0x3d7b54` / 744 | `0x3d4fa0` / 704 | `:107:105` `:108:41` | 记录 + 判 `EndingGame` 触发落盘 | 逐位 |
 //! | `save_game` | `0x3d8184` / 2720 | `0x3d5740` / 2368 | `:150:81` `:156:74` | 建目录、拼名、gzip 写盘 | 逐位 |
 //!
+//! macOS 2.0.60 另有独立的 `save_event`。订阅闭包经 WeakCaller 传入该函数，
+//! Linux 和 Android 的对应逻辑位于上表闭包内。见 `tools/macos_method_check.py`。
 //! 闭包与 `save_game` 的 x86 尺寸比 = 0.95 / 0.87（闸 0.61–1.19），
 //! 且两侧 Locations 逐枚相同 ⇒ 两个名字都是钉死的。
 //! `new` 在 x86 侧不是"内联进宿主"（旧写法），它有**自己的 FDE**（`0x3d5260..0x3d5738`，0x4d8 字节）
@@ -206,7 +208,7 @@ impl GraphwarGameRecorder {
         module_container: Weak<RefCell<GraphwarModuleContainer>>,
     ) -> Rc<RefCell<Self>> {
         Self::register(event_handler, event_queue, module_container, |weak, event| {
-            WeakCaller::call(weak, |me, event| me.record_received(event, &GameFiles), event);
+            WeakCaller::call(weak, Self::save_event, event);
         })
     }
 
@@ -220,7 +222,7 @@ impl GraphwarGameRecorder {
         Self::register(event_handler, event_queue, module_container, move |weak, event| {
             WeakCaller::call(
                 weak,
-                |me, (event, storage)| me.record_received(event, storage),
+                |me, (event, storage)| me.save_event_with_storage(event, storage),
                 (event, &storage),
             );
         })
@@ -257,7 +259,12 @@ impl GraphwarGameRecorder {
         }
     }
 
-    fn record_received(&mut self, event: &GraphwarEvent, storage: &impl ReplayStorage) {
+    /// macOS x86_64 0x4b250 → 0x6d3a0 → 0x4c5f0，arm64 0xecd10 → 0x2047c → 0xef710。
+    fn save_event(&mut self, event: &GraphwarEvent) {
+        self.save_event_with_storage(event, &GameFiles);
+    }
+
+    fn save_event_with_storage(&mut self, event: &GraphwarEvent, storage: &impl ReplayStorage) {
         // 0x3d500e..0x3d5038。升级成功后才读第 1 槽的时钟。
         let clock = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.module_container)
             .expect("recorder requires GraphwarTickHandler");

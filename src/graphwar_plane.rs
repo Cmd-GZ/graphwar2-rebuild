@@ -1437,8 +1437,7 @@ use crate::axis_drawer::AxisDrawer;
 use crate::_scaffold::plane_probes::PlaneProbes;
 use crate::entity_drawer::EntityDrawer;
 use crate::effect_drawer::EffectDrawer;
-use crate::graphwar_obstacle_manager::{GraphwarObstacleData, GraphwarObstacleManager};
-use std::sync::{Arc, Mutex};
+use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
 use godot::prelude::*;
 
 use std::cell::RefCell;
@@ -1937,13 +1936,13 @@ impl IControl for GraphwarPlane {
         if count == 0 {
             return;
         }
-        let data = self.obstacle_data();
+        let manager = self.obstacle_manager();
         let mut parent = self.to_gd().upcast::<Control>();
         self.obstacle_update_total += gp::flush_obstacle_updates(
             &mut self.plane.partial_updates,
-            || Some((data?, self.mirror_x)),
-            |mask, rect, flip| {
-                let ok = self.obstacle_drawer.update(&mut parent, mask, rect, flip);
+            || Some((manager?, self.mirror_x)),
+            |manager, rect, flip| {
+                let ok = self.obstacle_drawer.update(&mut parent, &manager.borrow(), rect, flip);
                 self.probes.record_upload(ok);
             },
         ) as i64;
@@ -2051,14 +2050,13 @@ impl GraphwarPlane {
     }
 
     /// 0x4b843e，空队列不取模块。切换回放后由当前客户端重新取得数据。
-    pub(crate) fn obstacle_data(&self) -> Option<Arc<Mutex<GraphwarObstacleData>>> {
+    pub(crate) fn obstacle_manager(&self) -> Option<Rc<RefCell<GraphwarObstacleManager>>> {
         if self.backend.is_none() {
-            return self.probes.mask.clone().filter(|_| self.game_client_present);
+            return self.probes.manager.clone().filter(|_| self.game_client_present);
         }
         let modules = self.live_modules()?;
-        let manager = modules.borrow().get_module::<GraphwarObstacleManager>()?;
-        let data = Arc::clone(&manager.borrow().data);
-        Some(data)
+        let manager = modules.borrow().get_module::<GraphwarObstacleManager>();
+        manager
     }
 }
 

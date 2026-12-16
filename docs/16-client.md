@@ -705,7 +705,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 〔观测〕普通按钮管理器和函数按钮管理器已在搜索前完成分配，分别以根场景、PlayScreen 为起点。每个管理器在一次独占借用中收集所有后代按钮，随后才逐个订阅。两处递归入口和同一个按钮收到两份回调的实测见[docs/06 §104.2](06-verification.md#1042-谁向按钮表订阅)。
 
-〔观测〕`0x3f06b0` 按 UTF-8 字节匹配。`C` 延迟清空。`⇤`、`⇥` 立即移到首尾。`←`、`→` 跳过匹配片段。`⌫` 排入 N 次 `delete_char_at_caret`。`⌦` 先向右移动 N 列再排入 N 次退格。普通字符串通过 `0x4f4320` 立即插入，再延迟调用 `force_update_cb`。例如 `πsqrt(sin(x)` 的第 6 列位于两个函数之间，按 `⌦` 立即到第 10 列，下一帧变为 `πsqrt(x)` 的第 6 列。
+〔观测〕`0x3f06b0` 按 UTF-8 字节匹配。向左移动、向右移动、退格和向右删除共用 [`GraphwarFunctionInput::substr`](06-verification.md#136-macos-的事件记录掩膜快照和字符截取)。起点和数量按 Unicode 标量计，向右试档前的长度判断按 UTF-8 字节计。`C` 延迟清空。`⇤`、`⇥` 立即移到首尾。`←`、`→` 跳过匹配片段。`⌫` 排入 N 次 `delete_char_at_caret`。`⌦` 先向右移动 N 列再排入 N 次退格。普通字符串通过 `0x4f4320` 立即插入，再延迟调用 `force_update_cb`。例如 `πsqrt(sin(x)` 的第 6 列位于两个函数之间，按 `⌦` 立即到第 10 列，下一帧变为 `πsqrt(x)` 的第 6 列。
 
 | 长度 | 向左或退格 `0x4f3210` / `0x4f44c0` | 向右或向右删除 `0x4f3910` / `0x4f4a60` |
 |---|---|---|
@@ -1589,6 +1589,8 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 〔观测〕本次在 Linux 和 Wine 中的 Windows 便携构建上，正常桌面的官方目录各返回 4 间房，切换到 Global 后实际可见行数也各为 4。此前截图里的数量仅代表各自采集时刻。这里只浏览列表，没有进房或发布房间。检查入口及限制见[验证记录](06-verification.md#47-global-房间列表与启动参数)。
 
 ## 92. 棋盘的三个控件与两组绘制状态
+
+〔观测〕macOS 的 [`GraphwarObstacleManager::get_image`](06-verification.md#136-macos-的事件记录掩膜快照和字符截取) 将首次构图和后续脏矩形的取数方式区分开来。首次先复制独立掩膜并释放网格锁，后续在锁内读取局部像素，上传纹理前释放锁。
 
 〔观测〕Linux `GraphwarPlane::init`（`0x4b7380`）和 Android（`0x4bd73c`）均在构造期间挂载三个控件。Linux 在 `0x4b739c / 0x4b73a6 / 0x4b73b0` 分别调用 `0x449fa0 / 0x44a2d0 / 0x44a930`。Android 对应的三个构造入口 `0x47ed1c / 0x47e9f4 / 0x47f35c` 各自通过 `adrp + add` 指向带类名的 `CLASS_ID`。三个 `add_child` 在 Linux `0x4b74bf / 0x4b7518 / 0x4b7571`，`0x4b7593` 开启裁剪。
 

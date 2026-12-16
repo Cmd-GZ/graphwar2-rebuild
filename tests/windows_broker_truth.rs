@@ -575,7 +575,9 @@ fn status_listener_does_not_fall_back_when_binding_fails() {
             json!([format!("0.0.0.0:{}", row["port"])])
         );
         if row["unwrap"] == true {
-            let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            // Occupy the same wildcard address as the handler. Windows can
+            // accept a wildcard bind after a loopback-only bind to this port.
+            let taken = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
             let port = taken.local_addr().unwrap().port();
             assert!(std::panic::catch_unwind(|| ServerBrokerHttpHandler::new(port)).is_err());
         }

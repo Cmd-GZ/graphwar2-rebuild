@@ -246,6 +246,12 @@ impl GraphwarObstacleManager {
         manager
     }
 
+    /// macOS 2.0.60 x86_64 0x1959e0，arm64 0x99428。
+    /// 首次生成障碍纹理前，在锁内复制整张掩膜。返回后可独立修改原网格。
+    pub fn get_image(&self) -> Vec<u8> {
+        self.data.lock().unwrap().cells.clone()
+    }
+
     /// 0x3f1604 / 0x3f1645 从 RSI 指向的两个 f64 取坐标。数组与借用的源码区别为推断。
     /// Linux 0x3f15b0。越界分支保留 0x3f1669 的 true，界内有一字节非白即阻挡。
     pub fn is_obstacle(&self, [x, y]: [f64; 2]) -> bool {
@@ -392,6 +398,23 @@ mod tests {
         );
         assert_eq!(GraphwarObstacleData::index_of(-25.0, -15.0), Some(0));
         assert_eq!(GraphwarObstacleData::index_of(25.0, 15.0), None); // x=1000 越界
+    }
+
+    #[test]
+    fn get_image_copies_only_live_cells_and_releases_the_lock() {
+        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        let mut handler = GraphwarEventHandler::new(queue.clone());
+        let manager = GraphwarObstacleManager::new(&mut handler, queue, Weak::new());
+        let manager = manager.borrow();
+        for cells in [vec![], vec![0, 1, 2, 5, 255], (0..250).cycle().take(600_000).collect()] {
+            manager.data.lock().unwrap().cells.clone_from(&cells);
+            let snapshot = manager.get_image();
+            let mut live = manager.data.try_lock().unwrap();
+            if let Some(first) = live.cells.first_mut() {
+                *first ^= 255;
+            }
+            assert_eq!(snapshot, cells);
+        }
     }
 
     #[test]

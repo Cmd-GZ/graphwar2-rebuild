@@ -338,10 +338,15 @@ impl ObstacleDrawerCore {
             );
             return mask.len();
         }
+        let updated = update_alpha(mask, &mut self.pixels, rect);
+        self.upload(size, flip_x, host);
+        updated
+    }
+
+    fn upload(&mut self, size: (f32, f32), flip_x: bool, host: &mut dyn ObstacleDrawerHost) {
         let (position, scale) = sprite_transform(size, flip_x);
         self.last_position = position;
         self.last_scale = scale;
-        let updated = update_alpha(mask, &mut self.pixels, rect);
         host.update_texture_and_sprite(
             crate::plane::CANVAS_W,
             crate::plane::CANVAS_H,
@@ -350,7 +355,6 @@ impl ObstacleDrawerCore {
             position,
             scale,
         );
-        updated
     }
 
     /// 直接从活体 `GraphwarObstacleManager` 读取掩膜并按脏矩形刷新纹理。
@@ -362,7 +366,12 @@ impl ObstacleDrawerCore {
         flip_x: bool,
         host: &mut dyn ObstacleDrawerHost,
     ) -> usize {
-        self.update_rect(size, &table.data.lock().unwrap().cells, rect, flip_x, host)
+        if !self.initialized {
+            return self.update_rect(size, &table.get_image(), rect, flip_x, host);
+        }
+        let updated = update_alpha(&table.data.lock().unwrap().cells, &mut self.pixels, rect);
+        self.upload(size, flip_x, host);
+        updated
     }
 }
 
@@ -379,9 +388,7 @@ mod live {
 use godot::classes::image::Format;
 use godot::classes::{Control, Image, ImageTexture, Sprite2D};
 use godot::prelude::*;
-use std::sync::Mutex;
-
-use crate::graphwar_obstacle_manager::GraphwarObstacleData;
+use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
 use crate::graphwar_plane::PixelRect;
 use crate::obstacle_drawer::{self as od, sprite_transform};
 use crate::plane::{CANVAS_H, CANVAS_W};
@@ -415,7 +422,7 @@ impl ObstacleDrawer {
     pub(crate) fn update(
         &mut self,
         plane: &mut Gd<Control>,
-        data: &Mutex<GraphwarObstacleData>,
+        manager: &GraphwarObstacleManager,
         rect: PixelRect,
         flip_x: bool,
     ) -> bool {
@@ -428,12 +435,13 @@ impl ObstacleDrawer {
                 let (_, scale) = sprite_transform((size.x, size.y), flip_x);
                 sprite.set_scale(Vector2::new(scale.0, scale.1));
             }
-            let mask = data.lock().expect("obstacle data mutex poisoned");
+            let mask = manager.data.lock().expect("obstacle data mutex poisoned");
             od::update_alpha(&mask.cells, self.pixels.as_mut_slice(), rect);
         } else {
-            let mask = data.lock().expect("obstacle data mutex poisoned");
-            self.pixels.resize(mask.cells.len() * od::BYTES_PER_PIXEL);
-            for (pixel, &cell) in self.pixels.as_mut_slice().chunks_exact_mut(2).zip(&mask.cells) {
+            // macOS 0xb286c / 0xd1464。拍下掩膜并解锁之后才修改 Godot 字节数组。
+            let mask = manager.get_image();
+            self.pixels.resize(mask.len() * od::BYTES_PER_PIXEL);
+            for (pixel, cell) in self.pixels.as_mut_slice().chunks_exact_mut(2).zip(mask) {
                 pixel.copy_from_slice(&[od::OBSTACLE_LUMA, od::alpha_of(cell)]);
             }
         }

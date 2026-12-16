@@ -816,6 +816,18 @@ pub const DELETE_TOKEN_TOKENS_AFTER_CARET: [(usize, &[&str]); 4] = [
     (2, &["n(", "ln", "bs", "in", "os", "an", "xp", "rt", "s(", "p(", "t("]),
 ];
 
+#[cfg(not(feature = "gdext-bindings"))]
+use FunctionInputCore as GraphwarFunctionInput;
+
+impl GraphwarFunctionInput {
+    /// macOS 2.0.60 的 0x953b0 / 0xbd8a8。起点和长度都按 Unicode 标量计。
+    /// 先追加字符再减计数，初值为零时会一直取到末尾。
+    fn substr(text: &str, start: usize, count: usize) -> String {
+        let limit = if count == 0 { usize::MAX } else { count };
+        text.chars().skip(start).take(limit).collect()
+    }
+}
+
 /// 光标**左侧**要一次删掉几个字符（`delete_token_at_caret` 的那个 N）。
 ///
 /// 档位：**观测** —— 档位顺序（5→4→3→2→1）、每档的"caret 至少 n"门槛
@@ -826,12 +838,11 @@ pub const DELETE_TOKEN_TOKENS_AFTER_CARET: [(usize, &[&str]); 4] = [
 /// * 全不中 ⇒ **1**（默认臂 `0x4f48c7 mov esi,1`），即使 caret 在 0 也返回 1
 ///   （原版由 `0x4f4410` 的循环把"无可删"吸收掉：`delete_chars_at_caret` 会夹到 0）。
 pub fn token_len_at_caret(text: &str, caret: usize) -> usize {
-    let chars: Vec<char> = text.chars().collect();
     for (n, tokens) in DELETE_TOKEN_TOKENS_AT_CARET.iter() {
         if caret < *n {
             continue;
         }
-        let cand: String = chars[caret - n..caret].iter().collect();
+        let cand = GraphwarFunctionInput::substr(text, caret - n, *n);
         if tokens.iter().any(|t| *t == cand) {
             return *n;
         }
@@ -844,17 +855,17 @@ pub fn token_len_at_caret(text: &str, caret: usize) -> usize {
 /// 档位：**观测**。与 [`token_len_at_caret`] 的差别有两处（都是指令给的）：
 /// 门槛是 `caret + n <= len`（`0x4f4b93` 那一族 `cmp/jb`），表里多一组"半截后缀"。
 /// `0x4f4f97` 比较的是 UTF-8 字节数，列号与下方的候选片段按字符计。
+/// macOS x86_64 在 0x9383d、0x94b0b 前用同一字节数判断能否尝试 5 档。
 /// 因此非 ASCII 文本末尾仍可能要求向右一列再退格，见 function_button_truth。
 pub fn token_len_after_caret(text: &str, caret: usize) -> usize {
-    let chars: Vec<char> = text.chars().collect();
     if caret >= text.len() {
         return 0;
     }
     for (n, tokens) in DELETE_TOKEN_TOKENS_AFTER_CARET.iter() {
-        if caret + n > chars.len() {
+        if text.len() - caret < *n {
             continue;
         }
-        let cand: String = chars[caret..caret + n].iter().collect();
+        let cand = GraphwarFunctionInput::substr(text, caret, *n);
         if tokens.iter().any(|t| *t == cand) {
             return *n;
         }
@@ -1589,6 +1600,15 @@ mod tests {
                     "token {t:?} 应删 {n} 个"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn substr_matches_both_original_macos_slices() {
+        for row in include_str!("../fixtures/input_substr.jsonl").lines() {
+            let (text, start, count, expected): (String, usize, usize, String) =
+                serde_json::from_str(row).unwrap();
+            assert_eq!(GraphwarFunctionInput::substr(&text, start, count), expected, "{row}");
         }
     }
 

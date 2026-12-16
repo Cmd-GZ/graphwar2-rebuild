@@ -1,7 +1,7 @@
 //! GDScript probes address the same two Rust fields as the live plane.
 //! These helpers neither register drawer classes nor allocate substitute nodes.
 
-use crate::graphwar_obstacle_manager::GraphwarObstacleData;
+use crate::graphwar_obstacle_manager::{GraphwarObstacleData, GraphwarObstacleManager};
 #[cfg(not(feature = "player-build"))]
 use crate::graphwar_plane::{GraphwarPlane, FULL_CANVAS_RECT};
 use crate::plane::{CANVAS_H, CANVAS_W, EMPTY};
@@ -11,11 +11,21 @@ use godot::classes::{Control, Sprite2D};
 use godot::obj::EngineEnum;
 #[cfg(not(feature = "player-build"))]
 use godot::prelude::*;
-use std::sync::{Arc, Mutex};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+fn new_obstacle_manager() -> Rc<RefCell<GraphwarObstacleManager>> {
+    use crate::graphwar_event_handler::GraphwarEventHandler;
+    use crate::graphwar_event_queue::GraphwarEventQueue;
+
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut handler = GraphwarEventHandler::new(queue.clone());
+    GraphwarObstacleManager::new(&mut handler, queue, std::rc::Weak::new())
+}
 
 #[derive(Default)]
 pub(crate) struct PlaneProbes {
-    pub(crate) mask: Option<Arc<Mutex<GraphwarObstacleData>>>,
+    pub(crate) manager: Option<Rc<RefCell<GraphwarObstacleManager>>>,
     edits: i64,
     uploads: i64,
     attempts: i64,
@@ -43,7 +53,8 @@ impl PlaneProbes {
     }
 
     fn edit(&mut self, change: impl FnOnce(&mut GraphwarObstacleData)) -> i64 {
-        let mut data = self.mask.get_or_insert_with(Arc::default).lock().unwrap();
+        let manager = self.manager.get_or_insert_with(new_obstacle_manager).borrow();
+        let mut data = manager.data.lock().unwrap();
         change(&mut data);
         self.edits += 1;
         data.cells.iter().filter(|&&cell| cell != EMPTY).count() as i64
@@ -178,7 +189,7 @@ impl GraphwarPlane {
 
     #[func]
     fn clear_obstacles(&mut self) -> i64 {
-        self.probes.mask = Some(Arc::default());
+        self.probes.manager = Some(new_obstacle_manager());
         self.probes.edits += 1;
         0
     }
@@ -186,11 +197,11 @@ impl GraphwarPlane {
     #[func]
     fn update_obstacles(&mut self, flip_x: bool) -> bool {
         self.probes.begin_frame();
-        let data = self.probes.mask.get_or_insert_with(Arc::default).clone();
+        let manager = self.probes.manager.get_or_insert_with(new_obstacle_manager).clone();
         let mut parent = self.to_gd().upcast::<Control>();
         let ok = self
             .obstacle_drawer
-            .update(&mut parent, &data, FULL_CANVAS_RECT, flip_x);
+            .update(&mut parent, &manager.borrow(), FULL_CANVAS_RECT, flip_x);
         self.probes.record_upload(ok);
         ok
     }
@@ -198,15 +209,15 @@ impl GraphwarPlane {
     #[func]
     fn mask_value_at(&self, px: i64, py: i64) -> i64 {
         let Some(i) = pixel(px, py) else { return -1 };
-        self.obstacle_data().map_or(i64::from(EMPTY), |mask| {
-            i64::from(mask.lock().unwrap().cells[i])
+        self.obstacle_manager().map_or(i64::from(EMPTY), |manager| {
+            i64::from(manager.borrow().data.lock().unwrap().cells[i])
         })
     }
 
     #[func]
     fn occupied_pixels(&self) -> i64 {
-        self.obstacle_data().map_or(0, |mask| {
-            mask.lock()
+        self.obstacle_manager().map_or(0, |manager| {
+            manager.borrow().data.lock()
                 .unwrap()
                 .cells
                 .iter()
