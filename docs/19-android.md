@@ -40,8 +40,21 @@
 ### 2.2 代码与编译配置差异〔观测〕
 
 - 〔逐位〕`GraphwarAdSwitch::get_ad_unit_id` 对应的 38 字节字面量，Android `0x19dd6c` 和桌面端不同。Linux `0x1c43ff`、Windows 和两种 Mac 架构相同。取值和条件分支见[五份原版对照](06-verification.md#96-公开方法与平台回调)。
-- **Windows DLL 为何 41 MB**：① 含 14.19 MB 未 strip 的 COFF 符号表；② `.text` 达 21.7 MB（48,853 个函数），编入了 `overflow-checks` 与 `gimli`/`addr2line` 回溯路径，且链接期未剔除 4 个 broker/room 服务端模块（`room_server_room_provider`、`server_broker_http_handler`、`server_broker_room_request_handler`、`server_broker_room_provider_handler`）。
-- **Windows 与 Linux 共享 95/95 相同的 `src/<file>.rs:<line>` panic 锚点**（Android 亦为同一 95 条，Windows 额外多出上述 4 个模块的 12 条）〔逐位〕。
+- 〔逐位〕Windows DLL 的 COFF 符号记录与字符串表共 14,186,685 字节。`.text` 的虚拟大小为 21,713,080 字节，`.pdata` 有 48,853 条有效的展开记录。展开记录数不直接表示源码函数数。
+- 〔观测〕按 Windows COFF 的具名方法与 [Android 模块清单](coverage-matrix.tsv) 比较，目录服务相关路径另见五个模块。它们是 `room_server_room_provider`、`server_broker_http_handler`、`server_broker_provider_connection`、`server_broker_room_request_handler` 和 `server_broker_room_provider_handler`。`server_broker_request_connection` 已在 Android 分母中，Windows 还保留了它的服务端方法。普通客户端是否调用某个入口需要另查。
+
+### 2.3 源码位置与日志字面量
+
+〔逐位〕`python3 tools/platform_source_sites.py --check` 固定 §1 三份库的 SHA-256。对 ELF 读取 `.data.rel.ro` 的相对重定位，对 PE 要求 `DIR64` 槽。只取形如 `src/文件名.rs`、行号 1–99,999、列号 1–1,999 的 `Location` 候选。另一组直接匹配文件内带行号的 ASCII 字面量 `src/\w+\.rs:\d+`。两组各自去重。
+
+| 计数对象 | Linux | Android | Windows | 三端共有 |
+|---|---:|---:|---:|---:|
+| 文件、行、列 | 2,035 | 2,035 | 2,051 | 2,034 |
+| 带行号的文本 | 57 | 57 | 67 | 57 |
+
+〔观测〕前两端在两组内各自集合相同。第一组中两份 ELF 都有而 PE 未检出的是 `src/graphwar_target_manager.rs:35:24`，PE 另有 17 处。第二组中 PE 多出的 10 处包含[房间提供端](06-verification.md#133-提供端的房间数量和心跳)的 48、52、53、151 行。后四处可直接观察到日志输出。反过来，`server_broker_provider_connection` 有三处结构化位置而无上述带行号文本。
+
+〔未知〕历史文档的“95 条加 12 条”没有可复跑的筛选规则，不能据此推定三端源码相同。位置集合相交能指引跨平台查找，不能单独证明代码内容或运行结果相等。
 
 ---
 

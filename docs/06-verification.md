@@ -3874,3 +3874,25 @@ unshare --user --map-root-user --net bash -ec 'ip link set lo up && python3 tool
 .reference/venv/bin/python tools/windows_providers_oracle.py --check
 cargo test --offline --test windows_broker_truth
 ```
+
+## 133. 提供端的房间数量和心跳
+
+〔观测〕Windows 2.0.60 的 `RoomServerRoomProvider::new`（RVA `0xe8250`）调用 `TcpStream::connect_timeout`，失败直接返回错误。成功后 `0xe84df` 构造 §132 的发送连接。x64 对象为 136 字节。房间向量、基名、上次心跳时间和连接在 `+0/+24/+48/+64`。可选首端口、总房间上限、目标空房数和可选通告 IP 在 `+104/+108/+112/+116`。〔推断〕原版字段名、参数的源码类型及调用者传入的配置未恢复。
+
+〔观测〕`process`（`0xe8700`）在 `0xe8763` 用 §130 的保留标志读法统计人数为零的房间。缺空房时不超过总数上限，按当前长度加一为房间编号。`0xe87f2/0xe87fa/0xe8937` 依次构造、启动、命名。基名为空仍在编号前留一个空格，可选首端口从 65535 起依次得到 65535、0、1、2。空房过多时只看末房，遇到有人即停止。`0xe8c90` 成功写出 `GameRemoved` 后 `0xe8cac` 才停止并移出该房间。
+
+〔观测〕`0xe8db3..0xe8e27` 先遍历所有剩余房间。无人且名称、坐标轴、函数、轮次、时限或锁定状态偏离默认值时发送 `reset_modes`。只把状态改成 `EndingGame` 不触发重置。`0xe8e71..0xe910f` 再依次通告有更新的房间。`get_game_info(false)` 在发送前消费当前标志。配置通告 IP 时，房间信息和移除事件均替换 IP、保留端口，日志也显示替换后的地址。
+
+〔逐位〕`tools/room_provider_oracle.py` 让原版执行构造、快照读取、命令、序列化和错误分支，替换建连、TCP 读写、读钟与工作线程启动。`fixtures/room_provider_truth.jsonl` 共 40 行。对照每次写出的全部字节、各房间命令、更新标志、返回错误与最后心跳的纳秒值。以下行号从 1 起。
+
+- 第 3–6 行，恰好 10 秒不发，超过 1 纳秒即发。`0xe911b..0xe9167` 在写入前再次读钟。第二次读钟另推 37 纳秒，即使写失败也记下新时间，下一轮不补发。
+- 第 25 行，首房写出两字节前缀和三字节正文后失败。第二间已收到重置命令，首间标志清除、第二间标志保留，本轮没有检查心跳。
+- 第 39–40 行，第三间移除成功，第二间在前缀写完后失败。只停止第三间，剩余两间仍有更新。下一轮移除第二间，重置并通告第一间，再发送心跳。
+
+〔未知〕样本没有执行房间工作线程，也没有访问线上目录。未确定实际部署版本、调度频率或运营方的房间配置。普通客户端不会自动启动此提供端。
+
+```bash
+.reference/venv/bin/python tools/room_provider_oracle.py --check
+.reference/venv/bin/python tools/windows_providers_oracle.py --check
+cargo test --offline --test windows_broker_truth
+```

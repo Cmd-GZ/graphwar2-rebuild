@@ -9,7 +9,7 @@
 //!   `replay_inflate.rs` = `flate2`）；
 //! * 自建的目录模拟器 `broker.rs`。
 //!
-//! 依据 `AGENTS.md` §1.4，Broker 服务端也放在这里。`server_broker_*`
+//! 依据 `AGENTS.md` §1.4，Broker 服务端也放在这里。`server_broker_*` 和 `room_server_room_provider`
 //! 对应 Windows 具名方法，单独记录原版证据，不计入 Android 模块数。
 //!
 //! * 原版模块与暂时混装的文件见 `docs/02-module-map.md` 和 `docs/coverage-matrix.tsv`。
@@ -52,6 +52,7 @@ pub(crate) mod function_math {
 pub mod audio_wav;
 pub mod axis_drawer_class;
 pub mod broker;
+pub mod room_server_room_provider;
 pub mod server_broker_provider_connection;
 pub mod server_broker_room_provider_handler;
 pub mod server_broker_request_connection;

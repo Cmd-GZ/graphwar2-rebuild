@@ -383,3 +383,171 @@ fn updates_from_one_provider_keep_wire_order_through_the_directory() {
     }
     assert!(lobby.is_empty());
 }
+
+#[test]
+fn room_provider_matches_original_commands_writes_and_failure_state() {
+    use gw2_rebuild::_scaffold::room_server_room_provider::RoomServerRoomProvider;
+    use gw2_rebuild::graphwar_game_server::{
+        RxTxData, SERVER_NAME_PREFIX, SERVER_RESET_MODES_CMD, SERVER_STOP_CMD,
+    };
+    use std::{cell::Cell, sync::mpsc, time::Duration};
+
+    let io = Listener::default();
+    let broker = "[::1]:42971".parse().unwrap();
+    let mut provider = None;
+    let mut epoch = Instant::now();
+    let mut receivers: Vec<(String, mpsc::Receiver<RxTxData>)> = Vec::new();
+    for (index, line) in include_str!("../fixtures/room_provider_truth.jsonl")
+        .lines()
+        .enumerate()
+    {
+        let row: Value = serde_json::from_str(line).unwrap();
+        if let Some(make) = row.get("make") {
+            receivers.clear();
+            let fail = make["fail"].as_bool().unwrap();
+            let result = RoomServerRoomProvider::connect_with(
+                serde_json::from_value(make["limit"].clone()).unwrap(),
+                serde_json::from_value(make["empty"].clone()).unwrap(),
+                broker,
+                |addr| {
+                    assert_eq!(*addr, broker);
+                    if fail {
+                        Err(ErrorKind::ConnectionReset.into())
+                    } else {
+                        Ok(io.stream(75))
+                    }
+                },
+                serde_json::from_value(make["ip"].clone()).unwrap(),
+                make["base"].as_str().unwrap().to_owned(),
+                serde_json::from_value(make["first"].clone()).unwrap(),
+            );
+            if fail {
+                assert_eq!(result.err().unwrap().kind(), ErrorKind::ConnectionReset);
+                provider = None;
+            } else {
+                let p = result.unwrap();
+                assert!(p.rooms.is_empty());
+                assert_eq!(p.connection.peer_addr, broker);
+                epoch = p.last_heartbeat;
+                provider = Some(p);
+            }
+            continue;
+        }
+
+        let p = provider.as_mut().unwrap();
+        for update in row["updates"].as_array().unwrap() {
+            let room = &p.rooms[update[0].as_u64().unwrap() as usize];
+            *room.room_info.lock().unwrap() = serde_json::from_value(update[2].clone()).unwrap();
+            *room.room_state.lock().unwrap() = update[1].as_bool().unwrap();
+        }
+        let before: Vec<_> = p.rooms.iter().map(|r| r.get_game_info(true)).collect();
+        let start = epoch + Duration::from_nanos(row["ns"].as_u64().unwrap());
+        let step = Duration::from_nanos(row["clock_step"].as_u64().unwrap_or_default());
+        let reads = Cell::new(0);
+        let previous_heartbeat = p.last_heartbeat;
+        io.0.borrow_mut()
+            .writes
+            .insert(75, schedule(&row["writes"]));
+        let mut started = VecDeque::new();
+        let result = p.process_with(
+            || {
+                let n = reads.get();
+                reads.set(n + 1);
+                start + step * n
+            },
+            |room| {
+                assert!(room.name.is_empty());
+                // Use the real start, name, reset and stop channels, with no listening socket.
+                let (tx, rx) = mpsc::channel();
+                room.start_on(move |ch| tx.send(ch).unwrap());
+                let ch = rx.recv().unwrap();
+                assert!(ch.check_single_connection);
+                started.push_back((ch.requested_port, ch.inbound));
+            },
+        );
+        let status = match result {
+            Ok(()) => "Ok".to_owned(),
+            Err(e) => format!("{:?}: {e}", e.kind()),
+        };
+        assert_eq!(status, row["status"], "step {index}");
+        let sent = io.0.borrow_mut().output.remove(&75).unwrap_or_default();
+        assert_eq!(sent, bytes(&row["wire"]), "step {index}");
+        assert!(io.0.borrow().writes[&75].is_empty());
+        let heartbeat = (p.last_heartbeat - epoch).as_nanos();
+        assert_eq!(json!(heartbeat), row["heartbeat"], "step {index}");
+        let elapsed = row["elapsed_calls"].as_u64().unwrap() as u32;
+        assert_eq!(
+            reads.get(),
+            elapsed + u32::from(previous_heartbeat != p.last_heartbeat)
+        );
+
+        for action in row["actions"].as_array().unwrap() {
+            let arg = &action[1];
+            match action[0].as_str().unwrap() {
+                "start" => {
+                    let (port, rx) = started.pop_front().unwrap();
+                    assert_eq!(json!(port), *arg);
+                    receivers.push((String::new(), rx));
+                }
+                "set_name" => {
+                    let (name, rx) = receivers.last_mut().unwrap();
+                    *name = arg.as_str().unwrap().to_owned();
+                    assert_eq!(
+                        rx.try_recv().unwrap().0,
+                        format!("{SERVER_NAME_PREFIX}{name}")
+                    );
+                }
+                "reset_modes" => {
+                    let (_, rx) = receivers.iter().find(|(n, _)| n == arg).unwrap();
+                    assert_eq!(rx.try_recv().unwrap().0, SERVER_RESET_MODES_CMD);
+                }
+                "stop" => {
+                    let (name, rx) = receivers.pop().unwrap();
+                    assert_eq!(name, *arg);
+                    assert_eq!(rx.try_recv().unwrap().0, SERVER_STOP_CMD);
+                    assert!(matches!(
+                        rx.try_recv(),
+                        Err(mpsc::TryRecvError::Disconnected)
+                    ));
+                }
+                other => panic!("unexpected command {other}"),
+            }
+        }
+        assert!(started.is_empty());
+        assert_eq!(receivers.len(), p.rooms.len());
+        let rooms: Vec<_> = p
+            .rooms
+            .iter()
+            .zip(&receivers)
+            .map(|(r, (name, rx))| {
+                assert_eq!(r.name, *name);
+                assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
+                json!([r.name, r.requested_port, r.is_game_info_updated()])
+            })
+            .collect();
+        assert_eq!(json!(rooms), row["rooms"], "step {index}");
+        for (room, info) in p.rooms.iter().zip(before) {
+            assert_eq!(
+                room.get_game_info(true),
+                info,
+                "advertisement changed shared snapshot"
+            );
+        }
+    }
+}
+
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+#[test]
+fn room_provider_has_the_pinned_pe_field_offsets() {
+    use gw2_rebuild::_scaffold::room_server_room_provider::RoomServerRoomProvider as P;
+    use std::mem::{offset_of, size_of};
+    assert_eq!(size_of::<P>(), 136);
+    assert_eq!(offset_of!(P, rooms), 0);
+    assert_eq!(offset_of!(P, base_name), 24);
+    assert_eq!(offset_of!(P, last_heartbeat), 48);
+    assert_eq!(offset_of!(P, connection), 64);
+    assert_eq!(offset_of!(P, first_port), 104);
+    assert_eq!(offset_of!(P, max_rooms), 108);
+    assert_eq!(offset_of!(P, target_empty), 112);
+    assert_eq!(offset_of!(P, advertised_ip), 116);
+}
