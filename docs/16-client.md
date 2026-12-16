@@ -11,9 +11,10 @@
 ### 1.1 一页结论
 
 - **工程与场景**：`client/` 是 Godot 4.7.2 工程（原版 Linux 导出模板为 4.7.0），15/15 界面均可启动并按原版路由跳转；`client/scenes/screens/` 下 16 份原版 `.tscn` 逐字节一致、无存根（§84）。
-- **逻辑不在 `.gdc` 中**：启动快照 2724 条信号连接中仅 27 条为人为连接（12 广告 + 9 内购 + 6 游戏 UI：`ShowExtraButtons.pressed`、`GraphwarFunctionInput.text_changed/text_submitted`、`RoomNameLineEdit.text_changed`、`ChatLineEdit.text_submitted`、`PlayerNameLineEdit.text_changed`），按钮触发后的业务全由 Rust `GraphwarRootNode` 处理。
+- **信号统计范围**　〔观测〕[启动快照](../tools/dump_ui.gd#L348-L361) 过滤后记录 2,724 条连接。去掉 1,851 条引擎回调和 846 条按钮同名回调，余下 27 条含 12 条 `ad_loaded`、9 条内购、6 条游戏 UI。脚本跳过了 `visibility_changed` 等信号，另有 [12 条广告容器可见性连接](19-android.md#32-广告尺寸的读取和刷新) 没计入。不能据此推算全部信号数或划分 Rust 与 GDScript 的职责。
+- **界面信号**　〔观测〕这 6 条来自 `ShowExtraButtons.pressed`、`GraphwarFunctionInput.text_changed` 和 `text_submitted`、`RoomNameLineEdit.text_changed`、`ChatLineEdit.text_submitted`、`PlayerNameLineEdit.text_changed`。输入框直接插入和退格的信号差异见[验证 §19](06-verification.md#19-函数键盘输入框与后端回调)。
 - **命令键**：每个按钮的 `input_text` 即 Rust 侧命令键（`campaign` / `add_bot_3` / `fire` / `toggle_names` 等）。
-- **证据与档位**：运行时快照 `boot_all_screens`（858 节点 / 283 `GraphwarButton` / 25 `Label` / 4 `LineEdit`，46 个活动节点脚本）；105 个 `.gdc` 字符串池全解；25 个 `.scn` 中 22 个观测到实例化。入口命令：`bash client/run.sh selftest|shots|dump`。档位：观测（节点树、信号、路由）；推断（未观测到的 3 个 `.scn`）。
+- **脚本与场景**　〔观测〕启动节点、脚本路径与信号见 §2.2。105 份回收脚本均通过[词法单元核对](20-source-recovery.md)。31 份 `.scn` 中有 6 份 AdMob 示例，另 25 份属于游戏。历史快照（`65937e01`）记录了其中 22 份的实例化节点，未覆盖其余 3 份。
 
 ## 2. 15/15 界面的运行时台账（摘要）
 
@@ -55,9 +56,10 @@
 |---|---|---|
 | 界面数（`ScreensControl` 直接子节点） | 15 个（全部进入过） | 33 个不同快照的 `@@SCR` 行 |
 | 启动态节点 / `GraphwarButton` / `Label` / `LineEdit` | 858 / 283 / 25 / 4（快照区间 858–2118） | `boot_all_screens` 快照 |
-| 活动节点脚本 / 启动态信号连接 | 46 个（`.gdc` 共 105，非插件 51）/ 2724 条（人为连接 27 条） | `@@N` / `@@SIG` 行 |
+| 启动时挂脚本的节点 / 去重脚本路径 | 117 / 43 | 原版 `@@N` 行排除脚本列为 `-` 的节点，再按该列去重 |
+| 过滤后的信号连接 | 2,724 条 | 原版 `@@C` 行，分类见 §1.1 |
 
-复跑（需原版二进制与 Godot 4.7.2，前置条件见 `docs/18-build.md`）：`bash client/tools/dump_ui.sh boot play endgame6`、`python3 client/tools/dump_ui_report.py`、`python3 tools/gdc_strings.py --all rsc/ --json .agent-work/gdc_strings.json`。（观测）
+〔观测〕[验证 §19](06-verification.md#19-函数键盘输入框与后端回调) 给出启动复跑命令。[检查脚本](../tools/scene_signals.py) 对原版主场景调用 `dump_ui.gd` 的 `_dump`，用 `dump_ui_report.py` 解析。历史台账（2026-11-05，`65937e01`）记录过 46 份活动脚本，未在本次启动快照复现。整包按路径统计有 52 份根目录脚本和 53 份 `addons/` 脚本，见[回收说明](20-source-recovery.md)。多屏历史快照与单次启动的范围不同。
 
 ## 3. 内核接缝：GDExtension 手写 FFI
 

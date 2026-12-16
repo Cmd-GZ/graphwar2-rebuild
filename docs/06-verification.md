@@ -325,7 +325,14 @@ cargo test --release --offline --features gdext-bindings --test function_button_
 cargo build --offline --features gdext-bindings
 cp "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" client/libgw2_rebuild.so
 "$P" tools/function_button_live.py
+unshare --user --map-root-user --net sh -c 'ip link set lo up && python3 tools/scene_signals.py --check'
 ```
+
+已有一键构建产物时，给上条命令中的 `--check` 加 `--client .gw2-build/client` 可对照玩家版。〔观测〕两种复原端均通过。`function_input_oracle.py` 还检查了 `0x4f43b5`、`0x4fdeea`、`0x4fe1d2` 和 `0x4f447a` 调用 `0x39fe10` 前传入的字符串地址、字节和长度。前三处均为 15 字节的 `force_update_cb`，最后一处为 20 字节的 `delete_char_at_caret`。
+
+〔观测〕[场景信号检查](../tools/scene_signals.py) 在隔离回环内用 Godot 4.7.2 加载 Linux 2.0.60 原版和复原端。两者均将 `GraphwarFunctionInput.text_changed` 接到 `on_text_change`。直接插入 `x` 后文本和光标立即变化，至下一帧仍无信号。调用 `delete_char_at_caret` 当场收到空串，再对空框调用没有新信号。对屏幕按钮发 `pressed` 插入 `sin(` 同样没有信号。按一次 `⌫`，当下文本未变，到下一帧已依次收到 `sin`、`si`、`s`、空串。该检查也复算[启动快照](16-client.md#22-台账规模与复跑方法)并检查[广告容器信号](19-android.md#32-广告尺寸的读取和刷新)。
+
+〔观测〕catabriga 在 2023-11-02 的 [Godot #84377](https://github.com/godotengine/godot/issues/84377) 报告了 4.1.2 的同一差异。Godot 4.7 的 [LineEdit 绑定](https://github.com/godotengine/godot/blob/5b4e0cb0fd279832bbdd69fed5354d4e5ad26f88/scene/gui/line_edit.cpp#L3204-L3206) 将退格接到 [`delete_char`](https://github.com/godotengine/godot/blob/5b4e0cb0fd279832bbdd69fed5354d4e5ad26f88/scene/gui/line_edit.cpp#L1971-L1986)，实际删除后调用 `_text_changed`。[插入方法](https://github.com/godotengine/godot/blob/5b4e0cb0fd279832bbdd69fed5354d4e5ad26f88/scene/gui/line_edit.cpp#L2281-L2305) 没有这一步。Linux 原版 `0x4f4320` 插入后单独延迟 `force_update_cb`，`0x4f4410` 则循环排入退格。〔推断〕前者可补上直接插入缺少的刷新。帖子没点名游戏，不能确认实现动机。
 
 〔观测〕`tools/function_button_oracle.py` 执行固定哈希 Linux ELF 的 `ready` 片段，包括通道构造、两套管理器、真实 `pressed` / 长按循环和发送、接收函数。`fixtures/function_button_truth.jsonl` 包含三种树的路径与引用计数、1,299 组回调序列、单独的长按与回车链。在两次处理 `fire` 之间改变缓存文本，可区分调用时取值和延迟取值。Godot 类型、借用守卫与部分引擎方法由探针提供，客户端在 `0x516ad0` / `0x516510` 的入口截获。`force_update_cb` 在实际更新回调返回时截断，偏移标签的排版不在该探针内。
 

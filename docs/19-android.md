@@ -72,7 +72,21 @@
   - `GraphwarRootNode::purchase_denied`（arm64 `0x3a610c`）：锁定外观（强制 `"yellow"` / `"regular_eyes"` / `"soldier_helmet"`）→ 置 `owned = false`（`[obj+0x18] = 0`）。
 - 〔观测〕Android `GraphwarAdSwitch` 只注册 `are_ads_enabled` 和 `get_ad_unit_id`。前者在 `0x377d64..0x377d88` 读字段并取反。构造回调 `0x38c058` 将字段置 1，默认返回 false。收到拒绝回调后字段为 0，返回 true。广告视图脚本还需被调用，能否实际显示取决于插件与请求结果。桌面端的 getter 始终返回 false。
 - **展示范围**：仅 12 个菜单/大厅/弹窗场景含 `AdContainer`，`play_screen` 不含广告（对局中不弹广告）；游戏不调用 UMP 同意流程。
-- **为何桌面端从无广告**：`Ad_holder.gd::_ready()` 首行直接调用 `MobileAds.initialize()`，桌面端缺少 Android/iOS 的 `MobileAds` 与 `AndroidIAPP` 单例，无法进入广告创建路径〔观测〕。
+- 〔观测〕桌面端也会执行 [`Ad_holder._ready`](../recovered-src/Ad_holder.gd#L9-L32) 中的初始化和 `create_ad_view()`。[`MobileAds.initialize`](../recovered-src/addons/admob/src/api/MobileAds.gd#L26-L32) 先检查 `PoingGodotAdMob` 插件。随后 `create_ad_view` 还要查询 Rust 开关。桌面端 `are_ads_enabled()` 返回 false，因而跳过 `AdView.new`。五份原版的开关返回值见[验证 §96](06-verification.md#96-公开方法与平台回调)。
+
+### 3.2 广告尺寸的读取和刷新
+
+〔观测〕2024-06-19（UTC），catabriga 在 [AdMob #230](https://github.com/poingstudios/godot-admob-android/issues/230) 报告 Godot 4.2.2 下 `Banner.getWidth` 读取未初始化的 `mAdSize`。崩溃日志中的进程名为 `org.godotengine.graphwar`。他在 [6 月 20 日的回复](https://github.com/poingstudios/godot-admob-android/issues/230#issuecomment-2181314535) 贴出了两份脚本。下表对照该样本与 2.0.60 的回收文本。
+
+| 位置 | 作者公开样本 | 发行版 |
+|---|---|---|
+| 节点查找 | `GameAdSwitch`、`/root/GameRootNode/Ad_holder` | [主场景](../recovered-src/main.tscn#L25) 中是 `GraphwarRootNode` 和 [`Ad_holder/GraphwarAdSwitch`](../recovered-src/main.tscn#L118-L126) |
+| 读取横幅尺寸 | 容器刷新时检查 `ad_view`，有实例才向它查询像素宽高 | [加载回调](../recovered-src/Ad_holder.gd#L57-L62) 将像素宽高写进 `ad_size` 后发 `ad_loaded`，[销毁已有视图时](../recovered-src/Ad_holder.gd#L34-L41) 清零。容器仅取缓存 |
+| 刷新入口 | `visibility_changed` 和 `ad_loaded` 都直连 `_update_size`，另定义延迟刷新的 `_on_visibility_changed` | [容器脚本](../recovered-src/AdContainer.gd#L4-L19) 保留这两处连接和单独的方法。定义方法本身不能证明信号接到了它 |
+
+〔观测〕[双端信号检查](../tools/scene_signals.py) 在 Linux 原版和复原端各找到 12 个容器。每个都接了上述两条直接连接，均未把 `visibility_changed` 接给 `_on_visibility_changed`。探针写入 (123, 45) 后触发加载信号，再写入 (67, 89) 后触发可见性信号，12 个控件的最小尺寸都当场更新。只清缓存，下一帧仍是 (67, 89)，再发加载信号才归零。复原端用[桌面占位脚本](../client/tools/recovered_ad_holder_stub.gd)。这里只核对连接和尺寸，未加载移动广告。复跑见[验证 §19](06-verification.md#19-函数键盘输入框与后端回调)。
+
+〔观测〕作者 [7 月 6 日将问题关联到修复](https://github.com/poingstudios/godot-admob-android/issues/230#issuecomment-2211741796)。上游于 9 月 2 日合并 [PR #233](https://github.com/poingstudios/godot-admob-android/pull/233)，其中[提交 `36fcbc7`](https://github.com/catabriga/godot-admob-android/commit/36fcbc71f865ce405b7765d105c59fac5d72fbb1) 让四个尺寸查询在 `mAdSize` 未初始化时返回 0。PCK 内的 [Godot 插件配置](../recovered-src/addons/admob/plugin.cfg#L6) 标作 `v3.1.1`。〔未知〕该配置不能确定发行 APK 所含 Android 原生插件的提交，也不能把脚本改动归因于这次崩溃。旧节点路径未给出 Rust 类型名，日志进程名也不能单独确认发行包 ID。
 
 ---
 
@@ -253,6 +267,8 @@ python3 tools/test_macos_closures.py
 
 ## 9. 移动平台相册桥与版本线索
 
+〔观测〕2024-05-22，catabriga 在 [Godot #92265](https://github.com/godotengine/godot/issues/92265) 和[当日补充](https://github.com/godotengine/godot/issues/92265#issuecomment-2125737047) 中报告，Godot 4.2.2 在 Android 11 和 14 返回的应用专属图片目录能写入 PNG，但相册里看不到，换到他测试的 `media` 路径后可见。核对导出时要分开记录文件生成、相册接口调用、相册实际可见三个结果。〔未知〕该帖未点名游戏，不能据此确定发行版所用目录或 iOS 2.0.51 的修复原因。
+
 〔观测〕回收场景 [main.tscn](../recovered-src/main.tscn) 第 132、140 行各挂一个隐藏的 Control。根节点先按 OS 找节点，再给 `publish_image_to_album` 或 `publish_video_to_album` 传完整路径。两份脚本在 `_ready` 查询单例，发布时先记日志，只有单例存在才转发。原版六条调用路径与实测边界见[验证 §94](06-verification.md#94-相册调用和根节点析构)。
 
 - 〔观测〕[Android 脚本](../recovered-src/Android_mediastore_holder.gd) 查询 `GodotAndroidMediaStorePlugin`。[作者 2024-11-03 的 Gradle 定义](https://github.com/catabriga/Godot-Android-MediaStore-Plugin/blob/40da25b0e4150be2c15ce97b303f4da4501d7fbb/plugin/build.gradle.kts#L8-L25) 设置同名单例。[Kotlin 第 20–94 行](https://github.com/catabriga/Godot-Android-MediaStore-Plugin/blob/40da25b0e4150be2c15ce97b303f4da4501d7fbb/plugin/src/main/java/org/godotengine/plugin/android/mediastore/GodotAndroidPlugin.kt#L20-L94) 公开 `publishImageToGallery` 和 `publishVideoToGallery`，源文件不存在时返回。Android 10 起用 MediaStore 写入图片和视频，旧分支分别复制到 Pictures 和 Movies，再发送媒体扫描广播。
@@ -261,4 +277,6 @@ python3 tools/test_macos_closures.py
 
 〔观测〕[App Store 版本记录](https://apps.apple.com/us/app/graphwar-ii/id6517357575) 中，2.0.42 修正移除玩家或士兵后迅速开局的问题，2.0.51 修正回放导出，2.0.54 列有屏幕旋转、特定输入及从右向左显示的改动。Linux 2.0.60 的 `setup_and_start_game` 在 `0x474797` 检查移除队列，非空时 `0x47479f` 跳到 `0x4748bd` 返回，参见[验证 §23](06-verification.md#231-角色字段和订阅)。〔推断〕这道检查可能与 2.0.42 有关。需比对 2.0.41 和 2.0.42 才能定引入版本。Android 插件改动与 iOS 2.0.51 日期相近也不能证明修复原因。
 
-〔观测〕作者的 [AdMob 改动](https://github.com/catabriga/godot-admob-android/commit/36fcbc71f865ce405b7765d105c59fac5d72fbb1) 为 Banner 尺寸未初始化的读取增加了保护。〔未知〕发行包是否包含这一提交。视频封装依赖沿用 Android 路径中的 `f528d5d` 与 [Cargo.lock](../Cargo.lock) 固定的 `darkskygit/minimp4.rs` 提交 `f528d5dba523f926b575c1f1f60274233890d0c7`。作者的同名分支目前只作线索。
+〔观测〕2024-06-18，catabriga 在 [minimp4.rs #6](https://github.com/darkskygit/minimp4.rs/issues/6) 报告 Rust 1.79.0 配合旧版 `bindgen` 编译失败，改用 Git 主分支后能编译。6 月 19 日 03:07 UTC，[维护者另提到 `fdk-aac-sys` 有平台编译问题](https://github.com/darkskygit/minimp4.rs/issues/6#issuecomment-2177459256)。03:17 的[上游提交 `f528d5d`](https://github.com/darkskygit/minimp4.rs/commit/f528d5dba523f926b575c1f1f60274233890d0c7) 将 `aac` 改成默认关闭，仍可显式启用。两件事涉及不同依赖。
+
+〔观测〕Android 2.0.60 的 Rust 库中，`packages/minimp4/src/lib.rs` 和 `writer.rs` 两条检出路径均含 `f528d5d`。[Cargo.lock](../Cargo.lock) 将 `minimp4` 和 `minimp4-sys` 锁在上述完整提交。〔未知〕这段时间线不能确定作者选版的理由或发行包实际启用的全部 feature。作者的同名分支仍只作线索。

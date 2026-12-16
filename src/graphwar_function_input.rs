@@ -111,12 +111,12 @@
 
 //! # 编辑模型：按 token 移动/删除，落地成 N 次基类退格
 //!
-//! 四个编辑方法都不自己改字符串，而是**退格 N 次**：`0x4f4410`
-//! （[`FN_DELETE_CHARS_AT_CARET`]）是个循环，每轮 `call("delete_char_at_caret")`
-//! （字面量 `0x1c44a2`，长度 **20**）：
+//! 〔观测〕两个删除方法共用 [`FN_DELETE_CHARS_AT_CARET`]（`0x4f4410`）。
+//! 循环每次排入一次 `delete_char_at_caret`（字面量 `0x1c44a2`，长度 20）。
+//! 实际退格会发出 `text_changed`，信号顺序见 `tools/scene_signals.py`。
 //!
 //! ```text
-//! 0x4f4440  call 4ddb40                 ; 取对象
+//! 0x4f4446  call 4ddb40                 ; 取对象
 //! 0x4f444b  mov  $0xa,%edx
 //! 0x4f4453  lea  "upcast_ref"(10)       ; 基类引用
 //! 0x4f447a  call 39fe10                 ; NameCall：方法名 = "delete_char_at_caret"(0x14)
@@ -616,13 +616,13 @@ pub const BACKSPACE_METHOD: &str = "delete_char_at_caret";
 
 /// 插入文本之后触发的刷新方法名（`.rodata` `0x1c446f`，长度 **15**）。档位：**观测**。
 ///
-/// `0x4f4398` `lea` + `0x4f43a9` `mov $0xf,%ecx`；`process` 在 `0x4fdecd` /
-/// `0x4fe1b5` 也用它。
+/// 插入后 `0x4f4398` 取地址，`0x4f43a4` 取长度 15，`0x4f43b5` 排入延迟刷新。
+/// `process` 在 `0x4fdecd` 和 `0x4fe1b5` 取同一地址，长度也都是 15。
 pub const REFRESH_METHOD: &str = "force_update_cb";
 
-/// 同一地址、长度 12 = `"force_update"`（LLVM 把两个字面量合并到了同一缓冲区）。
-/// 档位：**观测**（`0x4fdecd` / `0x4fe1b5` 两处 `lea` 加 `mov $0xf,%ecx` 与
-/// `mov $0xc,%ecx` 的差别就是长度）。
+/// 供测试区分方法名与前缀。〔观测〕`0x4fded9` 和 `0x4fe1c1` 都把 15 写入 ECX。
+/// 这两处传入完整的 [`REFRESH_METHOD`]，不能据此指认独立的 12 字节方法。
+/// 地址、长度及调用目标由 `tools/function_input_oracle.py` 核验。
 pub const REFRESH_PREFIX: &str = "force_update";
 
 /// 「退格 N 次」的计划：`0x4f4410` 的循环体就是这件事，`N` 由调用者算出。
@@ -1127,7 +1127,7 @@ mod tests {
         );
         assert_eq!(handler_for_signal("text_changed"), Some("on_text_change"));
         assert_eq!(handler_for_signal("size_changed"), Some("on_size_changed"));
-        // "force_update" 是 process 里 call 的方法名，不是信号
+        // 只取刷新方法的前缀也不应命中信号表。
         assert_eq!(handler_for_signal("force_update"), None);
         assert_eq!(signal_for_handler("force_update_cb"), None);
         for (_, h) in SIGNAL_WIRING.iter() {

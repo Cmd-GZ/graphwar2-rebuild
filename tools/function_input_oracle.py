@@ -48,6 +48,17 @@ class Keyboard(Buttons):
         assert relative(0x4f8e37, b'\xe8') == 0x425a20
         assert self.rq(relative(0x425c04, b'\xff\x15')) == ENTRY
         assert self.ctx.fde_extent(ENTRY) == (ENTRY, 0x4ff3d1)
+        # A pointer alone cannot distinguish a Rust &str from a shorter
+        # prefix. Check RDX, ECX and the deferred call at all four sites.
+        for address, length, call, literal, method in [
+                (0x4f4398, 0x4f43a4, 0x4f43b5, 0x1c446f, b'force_update_cb'),
+                (0x4fdecd, 0x4fded9, 0x4fdeea, 0x1c446f, b'force_update_cb'),
+                (0x4fe1b5, 0x4fe1c1, 0x4fe1d2, 0x1c446f, b'force_update_cb'),
+                (0x4f4470, 0x4f445f, 0x4f447a, 0x1c44a2, b'delete_char_at_caret')]:
+            assert relative(address, b'\x48\x8d\x15') == literal
+            assert self.rd(length, 5) == b'\xb9' + struct.pack('<I', len(method))
+            assert self.rd(literal, len(method)) == method
+            assert relative(call, b'\xe8') == 0x39fe10
         for i, (target, pc, method) in enumerate([
                 (0x88d210, 0x88d274, b'is_pressed'),
                 (0x88d4b0, 0x88d514, b'is_echo'),
