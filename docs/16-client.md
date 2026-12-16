@@ -779,7 +779,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ### 34.6 剩下 10 个类能不能照模板批量做 —— 能，但要认清三类差异
 
-- 三类差异：① 基类不是 `Control` 的（`Node` / `VBoxContainer` / 基类未知，§35）② 需要信号接线的（§36）③ "只多一个 `_draw`"的（§37）；每类的**接线代码**只占该类总量的一小部分。
+- 本节与后两节分别检查基类（§35）、信号连接（§36）和绘制入口（§37）。
 
 
 ## 35. 三个「基类不是 `Control`」的类成了真节点（`Node` / `VBoxContainer` / `GraphwarAdSwitch`）
@@ -818,7 +818,9 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 - **结论（2026-11-29 更正，撤回一条旧说）**：`GraphwarFunctionInput::ready` 的三条连接里，**`size_changed` 的发射者是根 Window、不是输入框自身** —— Windows 原版 `ILineEdit::ready`（VA `0x180041bc0`，RVA `0x41bc0`）中 `0x180041c3f → 0x180041c6f → 0x180041cc0` 是 `Node::get_tree` → `SceneTree::get_root` 取**返回的根对象**再 `Object::connect`；另两条（`0x180041d40` = self 的 `text_changed`、`0x180041dc2` = self 的 `text_submitted`）才走 `WithBaseField::base_mut` 取自身。信号名字节 VA `0x1814ca370`（12 B）、处理函数名 VA `0x1814c96e0`（15 B）。⇒ 旧记录里「原版这条 `connect` 在 4.x 上必然失败」与「这是 Godot 3→4 迁移的残留」**两句都撤回**：`LineEdit` 上没有 `size_changed` 是真的，但原版根本没从 `LineEdit` 上连它。**档位**：观测（Windows 原版指令 + COFF 符号；标本 sha256 `ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8`）。
 - **实现已同步（`src/graphwar_function_input.rs`）**：`GraphwarFunctionInput::ready` 已按 Windows 原版指令将 `size_changed` 连接至 `get_tree().get_root()`（根 Window）并在连接后调用 `update_sizes()`，仅将 `text_changed` / `text_submitted` 连接在自身 `base_mut()` 上，已通过 `client/tools/signal_classes_check.gd`（`SIGNAL_CLASSES 156 passed, 0 failed`）验证。
 
-## 37. 四个「只多一个 `_draw`」的类成了真 Godot 节点
+## 37. 四个 Godot 节点的绘制入口
+
+〔观测〕绘制入口之外还要核实虚回调。Linux `AxisDrawer` 虽然每帧借用后就归还，仍会启用 `process`。长按控件在有启动时刻时才请求重绘。12 类的实机场景检查见[docs/06 §96.1](06-verification.md#961-godot-类表与原版注册函数)。
 
 - **结论**：四个类都**真的画出了东西**（截图/像素观测）；`draw` 的被调 API 已按 GOT 槽表落定：`draw_arc` → 槽 **`0x9bc020`**（字面量 `0x19f9d0` → 包装 `0x8abca0`），全 `.text` 只有 **5** 条 `call *…(%rip)`：`EntityDrawer::draw 0x4b2890` ×3 + `GraphwarLongPressAnimation::draw 0x4d8100` ×2（`0x4d8485` …）；`draw_polygon` → 槽 **`0x9bc238`**（`EffectDrawer::draw` ×1，`0x4e1d8f`）。
 - **结论**：形参对齐（`draw_arc` 9 个）：6 个 f32（`xmm0..xmm5`）+ int（`esi=0x1e`=30）+ 颜色指针（`rdx`）+ bool（`ecx=0`）—— 与 `draw_arc(center, radius, start_angle, end_angle, point_count, color, width, aa)` 对上。
@@ -1761,6 +1763,8 @@ GW2_BROKER_ADDR=off .reference/godot/Godot_v4.7.2-stable_linux.x86_64 \
 〔推断〕宿主另设退出保护。未发起连接、连接失败或断开时终止等待，不再下发关卡。处理一帧后也查一次，避免同一帧内最后一名玩家的信息与断连同时到达。原版等待循环未见此退出条件。
 
 ## 107. 房间控件读取当前客户端
+
+〔观测〕Linux 的 `GraphwarSetupControl` 从自己的虚回调 `0x4cf2c0` 进入 `0x4d3180`。复原端根节点收到脏标记时更新房间快照，房间节点逐帧执行 §16 的九段同步。停掉根节点后，房间控件仍能用已有数据刷新访客标题。暂停控件与隐藏控件也有区别，隐藏时仍能处理聊天。
 
 〔观测〕准备页与根节点 `add_bot` 命令直接向当前客户端查玩家管理器和本地玩家列表。显示用的 `players_snapshot` 按编号排序，不能拿它决定同一连接下的第一名玩家。一次聊天重绘取得玩家、名字和颜色管理器，在整个重绘期间共享借用颜色表。离线场景保留自己的列表。
 

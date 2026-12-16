@@ -3049,6 +3049,13 @@ impl IControl for GraphwarSetupControl {
             }
         }
     }
+
+    /// Linux 0x4cf2c0 → 0x424c90 → 0x4d3180。隐藏时仍同步聊天与 IP。
+    fn process(&mut self, _delta: f64) {
+        if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
+            self.core.process(&mut live.borrow_mut().adapter(&self.entry_scenes));
+        }
+    }
 }
 
 #[godot_api]
@@ -3243,14 +3250,9 @@ impl GraphwarSetupControl {
         self.core.connect_entry_buttons(host, team, player_id);
     }
 
-    /// 对应 `GraphwarSetupControl::process`（9 段每帧同步，委托给 [`setup::SetupControlCore::process`]）。
-    pub fn process<H: setup::SetupControlHost>(&mut self, host: &mut H) {
-        self.core.process(host);
-    }
-
-    /// 驱动完整 9 段 `GraphwarSetupControl::process` 逻辑（[`Self::process`] 的显式宿主别名）。
+    /// 用显式宿主驱动与 IControl::process 相同的 9 段同步。
     pub fn process_with_host<H: setup::SetupControlHost>(&mut self, host: &mut H) {
-        self.process(host);
+        self.core.process(host);
     }
 
     /// 驱动完整 `GraphwarSetupControl::clear_state` 逻辑。
@@ -3806,7 +3808,6 @@ pub mod godot_host {
         last_game_ip_text: String,
         last_rank_requests_sent: u64,
         last_rank_value: Option<u32>,
-        app_sync_dirty: bool,
     }
 
     impl LiveSetupAdapter<'_> {
@@ -4334,7 +4335,6 @@ pub mod godot_host {
                     last_game_ip_text: String::new(),
                     last_rank_requests_sent: 0,
                     last_rank_value: None,
-                    app_sync_dirty: false,
                 },
             }))
         }
@@ -4424,7 +4424,6 @@ pub mod godot_host {
             ));
             self.state.last_rank_requests_sent = rank_reqs;
             self.state.last_rank_value = applied_rank;
-            self.state.app_sync_dirty = true;
 
             // 离线房间无后端可派发 Setup。
             self.with_adapter(|core, _| {
@@ -4441,7 +4440,6 @@ pub mod godot_host {
             self.state.active_client = false;
             self.state.has_local_server = false;
             self.state.connection_addr = None;
-            self.state.app_sync_dirty = true;
         }
 
         /// 从权威实时 `LiveGameClient` 同步玩家行、模式、锁态、房名、段位与连接地址。
@@ -4497,7 +4495,6 @@ pub mod godot_host {
 
             // 0x4d3180 的四个查询各自保留未命中，直到相应的 Info 到达。
             self.state.players = client.players_snapshot();
-            self.state.app_sync_dirty = true;
             if !was_active {
                 self.setup_node.bind_mut().core_mut().prev_is_leader_local = None;
             }
@@ -4573,16 +4570,6 @@ pub mod godot_host {
                 .map(|p| (p.player_id, p.connection_id))
                 .collect();
             super::is_leader_local_from_players(&pairs, &self.state.local_player_mgr.player_ids)
-        }
-
-        /// Button requests are already in the GameClient queue by this point.
-        pub fn process(&mut self) -> bool {
-            self.with_adapter(|core, adapter| {
-                core.process(adapter);
-            });
-            let dirty = self.state.app_sync_dirty;
-            self.state.app_sync_dirty = false;
-            dirty
         }
 
         /// 导出给过渡层 `/root/App.state` 及验收探针的房间状态字典。

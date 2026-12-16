@@ -154,7 +154,7 @@
 | `graphwar_root_node.rs` | 23 | 178 | `src/graphwar_root_node.rs` | 348 | 观测 |
 | `graphwar_server_broker_handler.rs` | 3 | 5 | `src/graphwar_server_broker_handler.rs` | 33 | 观测 |
 | `graphwar_server_connection_handler.rs` | 6 | 24 | `src/graphwar_server_connection_handler.rs` | 22 | 逐位 |
-| `graphwar_setup_control.rs` | 21 | 70 | `src/graphwar_setup_control.rs` | 342 | 观测 |
+| `graphwar_setup_control.rs` | 21 | 70 | `src/graphwar_setup_control.rs` | 341 | 观测 |
 | `graphwar_shot_calculator.rs` | 1 | 12 | `src/graphwar_shot_calculator.rs+src/graphwar_shot_calculator/settle.rs` | 93 | 逐位 |
 | `graphwar_soldier_manager.rs` | 4 | 5 | `src/graphwar_soldier_manager.rs` | 23 | 观测 |
 | `graphwar_stream_buffer.rs` | 0 | 0 | `src/graphwar_stream_buffer.rs` | 13 | 观测 |
@@ -170,7 +170,7 @@
 
 | module | orig_funcs | anchors | ours_file | ours_funcs | status |
 |---|---|---|---|---|---|
-| `axis_drawer.rs` | 6 | 3 | `src/axis_drawer.rs` | 38 | 观测 |
+| `axis_drawer.rs` | 6 | 3 | `src/axis_drawer.rs` | 39 | 观测 |
 | `backtracer.rs` | 0 | 0 | `src/backtracer.rs` | 5 | 观测 |
 | `button_manager.rs` | 2 | 3 | `src/button_manager.rs` | 13 | 观测 |
 | `effect_drawer.rs` | 11 | 17 | `src/effect_drawer.rs` | 88 | 观测 |
@@ -261,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（163 个文件、6547 条 `fn`） | `0784349e0832a93c9260ff5c4c0a33752e2f122c6e30d86fa7abc876e0203312` |
+| `src/` 树（163 个文件、6547 条 `fn`） | `e25737c6a09cefcbc5182e2a2a9c289bebd689973d60f6b87d4c590bdde47140` |
 

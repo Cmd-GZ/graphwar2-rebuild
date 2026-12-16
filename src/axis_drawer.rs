@@ -11,10 +11,9 @@
 //! | x86 侧结构 | `0x4e05b0` 的调用点集合 + 常量集合与 arm64 逐项对上（下表） | **观测（指令 / `.rodata`）** |
 //! | 归属 | `.data.rel.ro` 槽 `0x9bb7d0` 的 `R_X86_64_RELATIVE` addend = `0x4e05b0`，该槽被 `0x426100`（一个 `ImplementsGodotVirtual::__virtual_call::virtual_fn` shim）`call`。同族槽 `0x9bb4c8/0x9bb4d0/0x9bb4d8` 指向 `0x4e01f0/0x4e0070/0x4e0130`，这三个函数都 `lea` 到 `.rodata` 的 `"AxisDrawer"`（槽 `0x1c41b7`，长 10） | **观测** |
 //!
-//! `axis_drawer` 在原版里**只有 1 个真正的函数**：`draw`。其余是 gdext 样板
-//! （`GodotClass::class_id`、`__register_methods`、`__virtual_call::virtual_fn`、
-//! `_::__init::__inner_init`）。arm64 `.symtab` 里 `graphwarrust::axis_drawer::`
-//! 前缀的 `FUNC` 符号一共就 1 条。
+//! 〔观测〕Android 独立的 IControl 方法符号只见 `draw`。Linux 另注册了
+//! `process`，正常分支在归还借用前不读写绘图字段。原版场景中该节点的
+//! `is_processing()` 为真，见 `tools/classdb_scene.py`。
 //!
 //! # 它画什么
 //!
@@ -651,6 +650,9 @@ mod node_class {
                 drawn_line_total: 0,
             }
         }
+
+        /// Linux 0x4e01f0 → 0x42f010。入树后处理帧已启用，正常路径只借用再归还实例。
+        fn process(&mut self, _delta: f64) {}
 
         /// Linux 0x4e05b0 / Android 0x43b400 / macOS x86_64 0x128650、arm64 0x16ab6c。
         fn draw(&mut self) {

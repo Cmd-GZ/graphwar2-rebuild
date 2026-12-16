@@ -76,6 +76,19 @@ func probe():
     var skin = show.get_node("../SkinBlock")
     var pending = show.get_node("../PendingBlock")
     var values := [["boot", holder.calls.duplicate()]]
+    # The animation is registered but absent from the supplied main scene.
+    var animation = ClassDB.instantiate("GraphwarLongPressAnimation")
+    root.add_child(animation)
+    var processing := {}
+    var builtin = JSON.parse_string(FileAccess.get_file_as_string(OS.get_environment("BASELINE")))
+    for instance in [node, animation] + node.find_children("*", "", true, false):
+        var klass = instance.get_class()
+        if not builtin.has(klass):
+            if not processing.has(klass):
+                processing[klass] = [0, 0]
+            processing[klass][int(instance.is_processing())] += 1
+    animation.free()
+    values.append(["processing", processing])
     holder.calls.clear()
     for event in ["init", "purchase_denied", "purchase_pending", "purchase_confirmed", "purchase_pending", "purchase_denied", "purchase_confirmed"]:
         var result = null if event == "init" else node.call(event)
@@ -186,6 +199,7 @@ def main():
         run(work, 'empty', [GODOT, '--path', work / 'plain'])
         api = definitions(run(work, 'original', original))
         expected = run(work, 'ref-scene', original, True)
+        assert expected[1][0] == 'processing' and expected[1][1].keys() == api.keys(), expected[1]
         assert all(item[1] for item in expected[-5:]), expected
         assert expected[-3][2:] == [True, ['destroy']] and expected[-1][2:] == [False, ['create']], expected
         rows = [dict(name=k, **v) for k, v in sorted(api.items())] + [{'callbacks': expected}]

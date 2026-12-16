@@ -132,6 +132,21 @@ func exercise() -> void:
 	var chat := main.find_child("ChatBox", true, false) as RichTextLabel
 	if not check(controller != null and room != null and chat != null, "setup controls"):
 		return
+	# No leader or pending network changes. Assigning text skips text_changed.
+	check(await until(func(): return not room.editable and room.text == "Graphwar Game"), "initial title")
+	check(main.is_processing() and controller.is_processing(), "separate process callbacks")
+	controller.set_process(false)
+	room.text = "held"
+	for i in 3:
+		await process_frame
+	check(room.text == "held", "root alone leaves the displayed title untouched")
+	main.set_process(false)
+	controller.set_process(true)
+	room.text = "released"
+	for i in 3:
+		await process_frame
+	check(room.text == "Graphwar Game", "setup alone restores the authoritative title")
+	main.set_process(true)
 	var displayed := ""
 	while trace.get_position() < trace.get_length():
 		var record: Dictionary = JSON.parse_string(trace.get_line())

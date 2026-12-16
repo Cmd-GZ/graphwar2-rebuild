@@ -4947,18 +4947,12 @@ impl GraphwarRootNode {
             }
         }
 
-        // 2. 同步房间快照并排空 C2S。聊天已由后端订阅直接送达。
-        let mut sync_setup = false;
+        // 2. 只更新房间快照。界面由 GraphwarSetupControl 自己的 process 刷新。
         if let Some(client) = self.live_client.as_mut() {
             client.pending_chat_messages.clear();
             if client.setup_state_dirty {
                 client.setup_state_dirty = false;
-                sync_setup = true;
-            }
-        }
-        if let Some(setup_ctrl) = &self.setup_control {
-            if sync_setup {
-                if let Some(client) = &self.live_client {
+                if let Some(setup_ctrl) = &self.setup_control {
                     let embedded_port = self.backend.borrow().local_server_port();
                     setup_ctrl.borrow_mut().sync_from_live_client(
                         client,
@@ -4967,7 +4961,6 @@ impl GraphwarRootNode {
                     );
                 }
             }
-            setup_ctrl.borrow_mut().process();
         }
 
         // 3. 同步对局界面、五大绘制层与音频

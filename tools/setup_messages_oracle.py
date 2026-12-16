@@ -2,8 +2,9 @@
 """Linux GameSetup frames, from incoming events through leader and chat writes.
 
 Execute ready before starting a real client, keeping its subscription proxies,
-then process through return. Use Rows' Godot/row stubs, two synthetic buttons
-and an absent IP label. The controlled setup begins with an invalidated leader
+then process from the Godot virtual wrapper through return. Substitute the
+instance borrow, Rows' Godot/row stubs, two buttons and an absent IP label.
+The controlled setup begins with an invalidated leader
 cache and has no team rows. No actual sockets or game service are used.
 """
 import struct
@@ -58,6 +59,32 @@ class Messages(Rows):
         self.local = registry['GraphwarLocalPlayerManager']
         self.names = registry['GraphwarNameManager']
         self.colors = registry['GraphwarColorManager']
+        assert self.rq(0x9bb7b8) == 0x4d3180
+        # The wrapper takes a pointer to the instance handle. The acquisition
+        # hook uses the scene address as the opaque handle and returns a guard.
+        self.instance = self.alloc(8)
+        self.wq(self.instance, self.scene)
+        self.process_guard = self.alloc(32)
+        self.frame_args = self.alloc(16)
+        self.wr(self.frame_args, struct.pack('<Qd', self.frame_args + 8, 1 / 60))
+        self.wq(self.process_guard + 24, 7)
+        self.hook(0x4b11d0, self.acquire_setup)
+        self.trace(0x4d3180, self.enter_process)
+        self.trace(0x424d19, self.leave_process)
+
+    def acquire_setup(self, uc):
+        assert uc.reg_read(SI) == self.scene
+        self.dispatch.append('borrow')
+        self.wr(uc.reg_read(DI), struct.pack('<3Q', self.process_guard, self.scene, 7))
+
+    def enter_process(self, uc, _):
+        assert uc.reg_read(DI) == self.scene
+        assert uc.reg_read(x86.UC_X86_REG_XMM0) == self.rq(self.frame_args + 8)
+        self.dispatch.append('process')
+
+    def leave_process(self, uc, _):
+        assert uc.reg_read(SI) == self.process_guard + 16
+        self.dispatch.append('release')
 
     def done(self, uc, pc):
         # Rows stops here. Run both leader queries and the entire chat pass.
@@ -113,7 +140,9 @@ class Messages(Rows):
         refs = [self.players, self.local, self.names, self.colors, self.backend - 24, self.loader]
         before = [(self.rq(r), self.rq(r+16)) for r in refs]
         dirty = self.rd(self.scene + 0x1f3, 1) == b'\1'
-        self.invoke_sparse(0x4d3180, self.scene)
+        self.dispatch = []
+        self.invoke_sparse(0x4cf2c0, self.instance, self.frame_args, 0)
+        assert self.dispatch == ['borrow', 'process', 'release']
         assert before == [(self.rq(r), self.rq(r+16)) for r in refs]
         assert not self.writes and not self.changes
         assert self.rd(self.scene + 0x1f3, 1) == b'\0'
