@@ -230,6 +230,7 @@ func run():
             var slope = target_slope()
             expr = "-20*x" if slope >= 0.0 else "20*x"
         last_expr = expr
+        var t_submit_ms := Time.get_ticks_msec()
         await submit_expr(field, expr)
         if t < turns - 1:
             # Wait for next turn: timer decrements and input becomes editable again.
@@ -263,7 +264,9 @@ func run():
                 if campaign.visible and not play.visible:
                     frames_to_campaign = i + 1
                     break
-            var ms_to_campaign := Time.get_ticks_msec() - (t_exit_start_ms if exit_mode == "manual_exit" else t_popup_ms)
+            var t_campaign_ms := Time.get_ticks_msec()
+            var ms_from_submit := t_campaign_ms - t_submit_ms
+            var ms_to_campaign := t_campaign_ms - (t_exit_start_ms if exit_mode == "manual_exit" else t_popup_ms)
             for i in 6:
                 await process_frame
             var save_after = FileAccess.get_file_as_string(SAVE) if FileAccess.file_exists(SAVE) else null
@@ -302,6 +305,7 @@ func run():
                 "timer_sequence": timer_seq,
                 "frames_to_popup": frames_to_popup,
                 "frames_to_campaign": frames_to_campaign,
+                "ms_from_submit": ms_from_submit,
                 "ms_to_campaign": ms_to_campaign,
                 "popup": popup_info,
                 "render": render_info,
@@ -410,16 +414,22 @@ def run_xvfb_case(game_dir: Path, script_path: Path, work_dir: Path, case_id: st
     if proc.returncode != 0 or 'DONE' not in lines or len(result_lines) != 1:
         raise RuntimeError(f'{case_id} failed (rc={proc.returncode}):\n' + proc.stdout[-2500:])
     raw = json.loads(result_lines[0])
-    # Validate dynamic wall-clock timing bounds (render FPS varies under CPU load
-    # with software llvmpipe, while the server's 301-tick EndingGame timer is 60 Hz wall clock).
+    # Validate dynamic wall-clock timing bounds: the background server's 301-tick
+    # (~5.017 s) EndingGame timer starts immediately on shot settlement, whereas
+    # software llvmpipe popup rendering can lag behind under concurrent CPU load.
+    # Therefore, check `ms_from_submit >= 4500` for auto-return (immune to render lag)
+    # alongside sanity bounds on popup visibility and post-click exit latency.
     f_popup = raw['frames_to_popup']
     f_camp = raw['frames_to_campaign']
+    ms_sub = raw['ms_from_submit']
     ms_camp = raw['ms_to_campaign']
     assert 1 <= f_popup <= 450, (case_id, 'frames_to_popup', f_popup)
     if cfg['exit_mode'] == 'auto':
-        assert f_camp >= 10 and 3500 <= ms_camp <= 9000, (case_id, 'auto return timing', f_camp, ms_camp)
+        assert f_camp >= 1 and 4500 <= ms_sub <= 30000 and 0 < ms_camp <= 15000, (
+            case_id, 'auto return timing', f_camp, ms_sub, ms_camp)
     else:
-        assert 1 <= f_camp <= 60 and ms_camp <= 2000, (case_id, 'manual return timing', f_camp, ms_camp)
+        assert 1 <= f_camp <= 60 and ms_camp <= 3000, (
+            case_id, 'manual return timing', f_camp, ms_camp)
     popup = raw['popup']
     # OffsetLabel depends on random soldier y0 when expression is finite; only deterministic for sqrt(x).
     if cfg['mode'] != 'sqrt_dud':
@@ -440,7 +450,7 @@ def run_xvfb_case(game_dir: Path, script_path: Path, work_dir: Path, case_id: st
         'render': raw['render'],
         'after_return': raw['after_return'],
         'restart': raw['restart'],
-    }, (f_popup, f_camp, ms_camp)
+    }, (f_popup, f_camp, ms_sub, ms_camp)
 
 
 def collect(save_pngs: bool = False):
@@ -476,9 +486,9 @@ def collect(save_pngs: bool = False):
             }),
         ]
         for cid, cfg in xvfb_cases:
-            row, (fp, fc, msc) = run_xvfb_case(game_dir, script_path, png_dir if save_pngs else work, cid, cfg, save_pngs)
+            row, (fp, fc, msub, msc) = run_xvfb_case(game_dir, script_path, png_dir if save_pngs else work, cid, cfg, save_pngs)
             print(f'[exp-a] {cid}: frames_to_popup={fp}, frames_to_campaign={fc}, '
-                  f'ms_to_campaign={msc}, timer={row["timer_sequence"]}, '
+                  f'ms_from_submit={msub}, ms_to_campaign={msc}, timer={row["timer_sequence"]}, '
                   f'panel_sha={row["render"]["inner_crop_rgba_sha256"][:16]}...',
                   flush=True)
             rows.append(row)
