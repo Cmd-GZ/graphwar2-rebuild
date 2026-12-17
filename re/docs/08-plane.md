@@ -1,6 +1,6 @@
 # 08 · 棋盘坐标系、障碍掩膜与碰撞判定
 
-涉及模块：`src/graphwar_plane.rs`、`src/graphwar_obstacle_manager.rs`、`src/plane.rs`。本文一律使用 **ELF 虚拟地址（vaddr）**（Ghidra 地址 = vaddr + `0x100000`）。
+涉及模块：`src/graphwar_plane.rs`、`src/graphwar_obstacle_manager.rs`、`re/scaffold/plane.rs`。本文一律使用 **ELF 虚拟地址（vaddr）**（Ghidra 地址 = vaddr + `0x100000`）。
 
 ## 1. `graphwar_plane.rs` 核心函数清单
 
@@ -50,7 +50,7 @@ setne al                         ; != 0xFF 判命中
 
 - **越界处理**：`col > 999` 或 `row > 599`（`0x3f166b` / `0x3f1673`）直接返回 `true`。先对坐标向零截断。空白图上 `x = -25.01` 仍属第 0 列，`x = -25.05` 已越界，`x = 25` 为第 1000 列，同样越界〔逐位〕。
 - **对局内联**：开火结算函数 `0x3c2bc0` 并不直接调用 `0x3f15b0`，而是将同一套 `1000/50/500` 换算与字节查表内联了 6 处。`0x3f15b0` 的 9 个直接调用点全部位于关卡构造（`place_entity`、`calculate_paths`、`setup_level_2/4/7/12`）和粒子碰撞（`effect_drawer::step_effect`）。
-- **逐位对拍**：`tools/mask_api_check.py` 使用 unicorn 直接调用 `0x3f15b0` 测试 300 个随机点（含越界），差异为 0（逐位）。
+- **逐位对拍**：`re/tools/mask_api_check.py` 使用 unicorn 直接调用 `0x3f15b0` 测试 300 个随机点（含越界），差异为 0（逐位）。
 
 ### 3.2 圆形光栅化与抗锯齿（`0x3f11e0`）
 
@@ -72,7 +72,7 @@ setne al                         ; != 0xFF 判命中
 
 ## 4. 掩膜的持有者与生命周期
 
-静态与指令级复核（`tools/unknowns_report.py --only mask`，观测）确认掩膜**不存在每帧重建**：
+静态与指令级复核（`re/tools/unknowns_report.py --only mask`，观测）确认掩膜**不存在每帧重建**：
 
 - **持有者**：`GraphwarObstacleManager` 字段 `self + 0x18` 指向 `ArcInner<Mutex<GraphwarObstacleData>>`（数据本体 24 B，内含一份 `Vec<u8>`）（`+0x00` strong、`+0x08` weak、`+0x10` Mutex 锁字、`+0x14` poison 标志、`+0x18` cap、`+0x20` ptr、`+0x28` len = `600,000`）。`0x3f15b0` / `0x3f17a0` / `0x3f1b30` 均经同一套 `lock cmpxchg [r15+0x10], ecx` 序列取锁。
 - **创建（一次性）**：`GraphwarGameClient::new`（`0x517690`）与服务端线程（`0x4500c0`）调用 `0x3f2360`（`obstacle_manager` 构造）→ `0x523020`（`alloc(600000)` + `memset(0xFF)`）。

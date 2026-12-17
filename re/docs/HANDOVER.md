@@ -11,11 +11,11 @@
 P1 为已完成的迁移记录，行数与截图数据仅对应各批次。接手时先看 P2–P4 和[现行统计口径](00-status.md#21-函数级进度)。
 
 1. **P1 — 客户端控制器源码全端切换（Wave 1–4 全部收官，C-15 已关闭）**
-   - **总原则**：以原版同名 Rust 模块承载全部界面控制器，视图层使用回收的原版 `.tscn` / `views/*.gd`；自建 Godot 适配留在 `_scaffold/`。客户端全端切换不等于全库 13,503 个函数复原完成，函数级进度仍以 `fixtures/function_coverage.tsv` 为准。
+   - **总原则**：以原版同名 Rust 模块承载全部界面控制器，视图层使用回收的原版 `.tscn` / `views/*.gd`；自建 Godot 适配留在 `re/scaffold/`。客户端全端切换不等于全库 13,503 个函数复原完成，函数级进度仍以 `re/fixtures/function_coverage.tsv` 为准。
    - **1.1 已落地里程碑（Wave 1–4 全量收官 + P2/P3 核心，当前 `master`）**：
      - **首个整屏切换：PlayerScreen**。仿制 `client/src/screens/player_screen.gd`（354 行）与 `client/src/play/player_showcase.gd`（46 行）共 **400 行已删除**，`client/src/app/store.gd` 退役 `[profile]`；由 `GraphwarRootNode` 持有的共享 `Rc<RefCell<GraphwarPlayerConfig>>`（`+0x16a8`）、当时的 `LivePlayerScreenControl`（`+0x16e0`，现已合入 [GraphwarPlayerScreenControl](16-client.md#99-玩家页商品加载与刷新)）与活体 `PlayerShowcase` 接管。Xvfb 1920×1160 对原版 2.0.60 在空 `HOME` / 预置 `player.config` / 真实 X11 点击三种状态下 `tol>32: 0 px`，点击后两侧 `user://player.config` 69/69 字节一致（[16-client.md](16-client.md) §22.10 / §26.4）。
      - **Wave 3 Batch 3A 整屏切换（MainMenu / Campaign / JoinLevelPopUp / 6 个小弹窗）**：删除 10 个仿制 GDScript 文件共 **599 行**（`client/src/screens/{campaign.gd 85, join_level_pop_up.gd 188, main_menu.gd 79, add_bot_pop_up.gd 40, confirm_exit_pop_up.gd 32, connect_popups.gd 68, connecting_pop_up.gd 4, disconnected_pop_up.gd 4, join_ip_pop_up.gd 4}` 与 `client/src/app/campaign.gd` 95），从 `store.gd` 退役 `[campaign]`/`campaign.save` 且从 `app.gd` 退役命令开关；由活体 `GraphwarCampaignControl`（`CanvasItem::set_visible`）、`ButtonManager`（DFS 前序 + 原生 `+0x40` 闭包推入 `mpsc`，`0x3aae60`/`0x3b70b0` 升至 F1）与 `GraphwarRootNode` 39+2 命令总线接管（含 `JoinLevelPopUp` `level_10` 弹窗 `Some(4)` 特异点与可重入安全 `AppBridgeAction`）。Xvfb 1920×1160 实测 `MainMenu` / `Campaign`（空档与 `level_9`）/ `JoinLevelPopUp`（`level_0` 与 `level_10`）全屏 `tol>32: 0 px`，小弹窗面板内 `tol>32: 0 px`，`user://campaign.save` 逐字节一致（[16-client.md](16-client.md) §15.10）。
-     - **Wave 3 Batch 3B 整屏切换（EndGamePopUp / PlayScreen 控件段 / AudioControl）**：删除仿制 `client/src/screens/endgame_pop_up.gd`（237 行）与 `client/src/audio/gw_audio.gd`（385 行）共 **622 行**（连同 `app.gd`/`play_screen.gd` 胶水净减 **784 行** GDScript）以及 `src/_scaffold/{endgame_class.rs 260, audio_control_class.rs 219}` 共 **479 行** `_scaffold` Rust；在 `GraphwarRootNode` 上挂载活体 `GodotPlayScreenHost`（`TimerLabel` 5 空格、2 态 `ViewFunctionsLabel`、`PlayPauseButton`、`YButton`、§86 5 节点回放版式）、`GodotEndGamePopUpHost`（含 #34 修复：`EndGameTieAdapter` 限定在 `VictoryPlayerContainer1` 下查找 `SkinIcon`）与 `GodotAudioControl`（5 静态音量槽 + `humm` 合成器 + `user_muted | hidden_muted` 总线静音）。Xvfb 1920×1160 实测 `EndGamePopUp` 950×690 面板 **`0 px (max|Δ|=0)`** 逐位一致，`replay_play` / `replay_end` 保持精确 `856 px (0.0384%)` 基线（顶/底/回放栏 `0 px` 差，[16-client.md](16-client.md) §9 / §27 / §76 / §86）。
+     - **Wave 3 Batch 3B 整屏切换（EndGamePopUp / PlayScreen 控件段 / AudioControl）**：删除仿制 `client/src/screens/endgame_pop_up.gd`（237 行）与 `client/src/audio/gw_audio.gd`（385 行）共 **622 行**（连同 `app.gd`/`play_screen.gd` 胶水净减 **784 行** GDScript）以及 `re/scaffold/{endgame_class.rs 260, audio_control_class.rs 219}` 共 **479 行** `_scaffold` Rust；在 `GraphwarRootNode` 上挂载活体 `GodotPlayScreenHost`（`TimerLabel` 5 空格、2 态 `ViewFunctionsLabel`、`PlayPauseButton`、`YButton`、§86 5 节点回放版式）、`GodotEndGamePopUpHost`（含 #34 修复：`EndGameTieAdapter` 限定在 `VictoryPlayerContainer1` 下查找 `SkinIcon`）与 `GodotAudioControl`（5 静态音量槽 + `humm` 合成器 + `user_muted | hidden_muted` 总线静音）。Xvfb 1920×1160 实测 `EndGamePopUp` 950×690 面板 **`0 px (max|Δ|=0)`** 逐位一致，`replay_play` / `replay_end` 保持精确 `856 px (0.0384%)` 基线（顶/底/回放栏 `0 px` 差，[16-client.md](16-client.md) §9 / §27 / §76 / §86）。
      - **Wave 3 Batch 3C 整屏切换（LanLobby / ReplayLobby / GameSetup / ChatPopUp + LAN UDP / Broker TCP）**：删除 **13 个文件共 1,852 行**——6 个仿制 GDScript 共 **1,360 行**（`lan_lobby.gd 358`、`replay_lobby.gd 205`、`game_setup.gd 392`、`chat_pop_up.gd 75`、`net/discovery.gd 165`、`net/broker.gd 165` 及 4 份 `.uid`）、死胶水 `client/src/app/replay_index.gd`（50 行 + `.uid`）及 `src/_scaffold/lan_v6_class.rs`（437 行；`src/_scaffold/replay_meta_class.rs` 因 Wave 4 `replay_file.gd:194` 仍调 `timestamp_from_name` 暂留）；迁入纯文本 `recovered-src/{game_room_entry,team1_entry,team2_entry}.tscn` 与 `SoldierIconMarginContainer.gd`；挂载活体 `LiveLobbyControl` + `GraphwarLanVBox`（`"  {n}  "`、`JoinButton` `+0x40` 闭包、`GraphwarBackend` 活体 UDP `42968` + Broker TCP `Setup` 门控）、`LiveReplayScreenControl`（主线程每帧 1 条加载器）、`LiveSetupControl`（`team1_entry`/`team2_entry`、4 条目按钮 `+0x40` 闭包、3 信号、7 设置按钮、3 态聊天图标 + 逆序 `ChatBox`、`user://local_ip.config` 金丝雀、`RankRequest(66)->RankInfo(67)->res://ranks/rank_<n>.svg` / `res://hats//no_hat.svg`），并将 `GwThemeFactory.build()` 从 `Main` 移回 toast/debug 标签对齐 `recovered-src/main.tscn`。Xvfb 1920×1160 对原版 2.0.60 实测：`lan_lobby_local` **`0 px (0.000%)`**、`menu`/`replay_lobby` **`0 px (0.000%)`**、`game_setup`/`add_bot` **`718 px (0.032%)`**（剔除 5 位随机端口数字区 `160,1130,218,1151` 后 **`0 px (0.000%)`**）、`chat_popup` **`1,675 px (0.075%)`**（`L2=0`，ChatPopUp 浮层与顶栏图标 `0 px`，仅背景 PlayScreen 动画相位差）、`replay_play`/`replay_end` `856 px (0.038%)` / `1,126 px (0.051%)`（`L2=0`；[16-client.md](16-client.md) §15.10 / §16.2 / §65）。至此 **全部 14 个非对局界面/弹窗与 LAN/Broker 发现均已切至原版活体 Rust 控制器**，`client/src/screens/` 仅剩 Wave 4 `play_screen.gd` + 基类 `screen.gd`。
      - **Wave 4 Slice 2 活体绘制器与输入框切换（`GraphwarPlane` + 5 绘制器 + `GraphwarFunctionInput`）**：挂载活体原版 Rust `GraphwarPlane`（精确子节点序 `["AxisDrawer", "EntityDrawer", "EffectDrawer"]`、`clip_contents=true`、相对 `z_index` `z-1/z/z+1/z+2/z+3`、`FULL_CANVAS_RECT`、`libm::ceil` 局部脏区更新、5 枚彗星头圆 `0.13..0.09`、统一 56 B `EffectGroup`/48 B `Particle` `EffectDrawer`、`GwTargetSet` 接管 `GraphwarTargetManager`）与活体 `GraphwarFunctionInput`（43 项折字表、死键 `^`、`OffsetLabel`/`FxTextureButton` 同步、C-07 零上下键历史）；退役删除 **5 个文件共 644 行**（`client/src/play/function_input.gd 264` + `.uid`、`client/src/play/keyboard_input.gd 80`、`client/src/game/effect_layer.gd 151`、`client/src/game/target_set.gd 149`），`client/src/screens/play_screen.gd` 从 3,772 行降至 **3,407 行（−365 行，总计 −1,009 行 GDScript，零命令式画布绘制残留）**。
      - **Wave 4 Slice 3A 60 Hz 活体 Rust 运行时与对局/联机/回放整段切换（`8001b5e` + `98a9982`）**：解除 [16-client.md](16-client.md) §58 门禁，在 `GraphwarRootNode` 上正式启用 60 Hz `GraphwarBackend::process`（`LiveGameClient` + 内嵌双栈 `[::]:0` `GraphwarGameServer` 含 `0.0.0.0:0` 回退与 `local_connect_addr()` + 活体 TCP `GraphwarClientConnectionHandler` + `GraphwarReplayPlayer`），端到端跑通全部四模式（战役 / 双栈 LAN 主机 / 联机加入 / 回放）；`FunctionDrawer` 彗星头迁至 `z+1`、Bot 未钳位 `difficulty_params(level)` 与 25.0 s 墙钟、`GraphwarFunctionInput` 对齐原版 `process()`；删除 **8 份仿制 GDScript + 2 `.uid`（−5,359 行）** 与 **4 份无用 `_scaffold/*_class.rs`（−1,421 行）**，`client/src/{screens,play,game,net}/` 全部清零；`GraphwarGameClient::process` 与 `GraphwarTurnManager::get_end_of_turn_tick` 升至 F1（`F1 = 366/527`）。
@@ -40,13 +40,13 @@ P1 为已完成的迁移记录，行数与截图数据仅对应各批次。接�
 
      - **实际服务端**。20 槽、79 项管理器订阅及 9 项房间更新由 `GameServerData::assemble` 安装，原版证据和复跑见 [06-verification.md](06-verification.md) §24。新连接会让老连接再收到公开玩家资料。原版客户端的本地编号向量允许重复，保留此行为。固定握手样例限离线使用。原版线程补拍、房间命令与停机见 [验证 §38](06-verification.md#38-服务端线程与时钟)。
      - **战役开局**。内嵌客户端先等待本连接的玩家，再提交 `level_n`。21 个 `setup_level_N` 分别设置房间和布阵。修改选色、回合洗牌或路径时复查同一条随机流，入口见 [06-verification.md](06-verification.md) §25。`level_4` 有第 61 次才通过的原版样本。
-     - **实际客户端**。原版 22 槽和 69 条订阅已接回，机器码依据见 `fixtures/game_client_truth.jsonl`。原版第 4、5、7 槽和 18 条房间轨迹见 [06-verification.md](06-verification.md) §21、§23。不要恢复已删除的手工移除或 Tick 分发，否则会重复执行。
+     - **实际客户端**。原版 22 槽和 69 条订阅已接回，机器码依据见 `re/fixtures/game_client_truth.jsonl`。原版第 4、5、7 槽和 18 条房间轨迹见 [06-verification.md](06-verification.md) §21、§23。不要恢复已删除的手工移除或 Tick 分发，否则会重复执行。
 
    - **1.3 后续工作焦点**：P1 客户端切换与活体服务端 `EntityRemoved` GSM 接线均已收官；下一步聚焦下述 **P2（共享落点的源码边界、管理器的真实调用链）**、**P3（需 Windows 宿主机/真机的少量开放冲突）** 与 **P4（符号来源复核与攻略手册剩余 `[推断]`/`[未知]` 证据补全）**。
-   - **1.4 地址审计**。`impl_audit.py` 对 `pin=addr` 的 `keep` 仅表示保留落点。`0x438880` 和 `0x444fd0` 在 `fixtures/impl_mismatch.tsv` 中为 `keep`，在 `fixtures/function_coverage.tsv` 的严格类型检查中仍为 `tight-mismatch`，不能视作已证同类型。两项均无原名，已用 macOS 双架构核查 [`connect` 与 `retain` 的闭包归属](19-android.md#72-两条-linux-严格类型记录)。
-2. **P2 — 源码边界与调用关系**。31 个共享落点中，关卡部分的 17 个落点（35 条 F1）已按[生成器实参](06-verification.md#63-关卡开场和普通对局的生成回调)核对并恢复父方法内的闭包。[按钮与事件](06-verification.md#66-准备页请求与按钮闭包入口)的 5 个落点（35 条 F1）已按两类入口和父方法核对，准备页和[函数输入](06-verification.md#67-从输入闭包到客户端请求)已接入真实事件队列。[模块容器和客户端](06-verification.md#68-按类型读取模块和请求添加电脑玩家)的 2 个泛型落点（22 条 F1）已按类型参数和句柄身份核对。[弱引用回调](06-verification.md#70-弱引用回调的类型与生命周期)的 2 个落点（39 条 F1）已按实际闭包和 Mac 类型核对。[房间列表](06-verification.md#71-房间列表的构造与点击入口)的 1 个落点（4 条 F1）有 2 条 Join 入口和 2 条已证伪的注册器误配，见 C-23。其余 4 个落点（11 条 F1）为节点查询的 4 个泛型实例、后端代理 2 条入口、特效 3 条入口和士兵移除 2 条入口。见[逐项台账](06-verification.md#72-绘制事件与共享源码落点)。每轮改动后执行 `python3 tools/shared_entries.py --check`，若源码行号变化需在核对后用 `--write` 同步。战役入口已核实[等待时序和归属表](06-verification.md#73-等待玩家与归属表查询)。[准备页的消息归属与房主判定](06-verification.md#74-准备页的房主聊天与房名)已用两端实际场景复查。从 [Mac 闭包父方法表](19-android.md#8-从闭包实参找父方法)继续定位被内联的方法。已核对[准备页清行和回放按钮](06-verification.md#75-清理旧玩家行与回放列表点击)及[实体节点的四张表](06-verification.md#76-从位置记录到实体节点)。节点排除见 C-20。Android 无项目行号的 132 组已逐项区分归属，仍需核对行为。见[最初的八个待查组](06-verification.md#56-安卓源码组归属与关卡预览表)和[机器人线程](06-verification.md#62-机器人计算线程与结果交付)。C-22 的关卡构造与查表已关闭。查服务端、准备页、构造订阅、双端评分与大厅来源前，先读[验证 §51–55](06-verification.md#51-本机服务端与房间广播)和[管理器台账](161-manager-gaps.md)，按已观测路径划定缺口。
+   - **1.4 地址审计**。`re/tools/impl_audit.py` 对 `pin=addr` 的 `keep` 仅表示保留落点。`0x438880` 和 `0x444fd0` 在 `re/fixtures/impl_mismatch.tsv` 中为 `keep`，在 `re/fixtures/function_coverage.tsv` 的严格类型检查中仍为 `tight-mismatch`，不能视作已证同类型。两项均无原名，已用 macOS 双架构核查 [`connect` 与 `retain` 的闭包归属](19-android.md#72-两条-linux-严格类型记录)。
+2. **P2 — 源码边界与调用关系**。31 个共享落点中，关卡部分的 17 个落点（35 条 F1）已按[生成器实参](06-verification.md#63-关卡开场和普通对局的生成回调)核对并恢复父方法内的闭包。[按钮与事件](06-verification.md#66-准备页请求与按钮闭包入口)的 5 个落点（35 条 F1）已按两类入口和父方法核对，准备页和[函数输入](06-verification.md#67-从输入闭包到客户端请求)已接入真实事件队列。[模块容器和客户端](06-verification.md#68-按类型读取模块和请求添加电脑玩家)的 2 个泛型落点（22 条 F1）已按类型参数和句柄身份核对。[弱引用回调](06-verification.md#70-弱引用回调的类型与生命周期)的 2 个落点（39 条 F1）已按实际闭包和 Mac 类型核对。[房间列表](06-verification.md#71-房间列表的构造与点击入口)的 1 个落点（4 条 F1）有 2 条 Join 入口和 2 条已证伪的注册器误配，见 C-23。其余 4 个落点（11 条 F1）为节点查询的 4 个泛型实例、后端代理 2 条入口、特效 3 条入口和士兵移除 2 条入口。见[逐项台账](06-verification.md#72-绘制事件与共享源码落点)。每轮改动后执行 `python3 re/tools/shared_entries.py --check`，若源码行号变化需在核对后用 `--write` 同步。战役入口已核实[等待时序和归属表](06-verification.md#73-等待玩家与归属表查询)。[准备页的消息归属与房主判定](06-verification.md#74-准备页的房主聊天与房名)已用两端实际场景复查。从 [Mac 闭包父方法表](19-android.md#8-从闭包实参找父方法)继续定位被内联的方法。已核对[准备页清行和回放按钮](06-verification.md#75-清理旧玩家行与回放列表点击)及[实体节点的四张表](06-verification.md#76-从位置记录到实体节点)。节点排除见 C-20。Android 无项目行号的 132 组已逐项区分归属，仍需核对行为。见[最初的八个待查组](06-verification.md#56-安卓源码组归属与关卡预览表)和[机器人线程](06-verification.md#62-机器人计算线程与结果交付)。C-22 的关卡构造与查表已关闭。查服务端、准备页、构造订阅、双端评分与大厅来源前，先读[验证 §51–55](06-verification.md#51-本机服务端与房间广播)和[管理器台账](161-manager-gaps.md)，按已观测路径划定缺口。
 3. **P3 — 证据冲突**。Windows 11 与 Wine 的同机复跑见[验证 §137](06-verification.md#137-windows-11-与-wine-的同机数值对照)。C-12 留下的 `ln` 差异需要另一处理器或历史主机的 80 位中间值。跨构建定名和回放字段差异见 C-08、C-13。C-10 的 12 类注册入口已按实际写入和派发配对，修改 Godot 宏后按[验证 §140](06-verification.md#140-类注册入口与回调表)复查玩家版。C-06 的显示、选人和碰撞已分开核对，见[验证 §138](06-verification.md#138-缺少生命记录时的显示与命中)。开放状态以[冲突表](CONFLICTS.md)为准。
-4. **P4 — 定名与攻略手册**。按 `fixtures/function_coverage.tsv` 的现用名称来源和 `fixtures/naming_android.tsv` 的逐行裁决复核。179 条是 T87 输入样本，其中已有位置键补名和非游戏符号。攻略手册按[证据索引](guide/README.md)补齐缺失的真机观测。
+4. **P4 — 定名与攻略手册**。按 `re/fixtures/function_coverage.tsv` 的现用名称来源和 `re/fixtures/naming_android.tsv` 的逐行裁决复核。179 条是 T87 输入样本，其中已有位置键补名和非游戏符号。攻略手册按[证据索引](guide/README.md)补齐缺失的真机观测。
 
 ## 2. 环境与常用复算命令
 
@@ -62,39 +62,40 @@ cargo test --offline
 cargo test --offline --features gdext-bindings
 
 # 2. 函数级与模块级覆盖率台账
-python3 tools/function_coverage.py --stats
-python3 tools/function_coverage.py --check
-python3 tools/impl_audit.py --check
+python3 re/tools/function_coverage.py --stats
+python3 re/tools/function_coverage.py --check
+python3 re/tools/impl_audit.py --check
+python3 re/tools/shared_entries.py --check
 COVERAGE_MATRIX_UPSTREAM=$PWD/.reference/upstream \
 COVERAGE_MATRIX_PYTHON=$PWD/.reference/venv/bin/python \
-python3 tools/coverage_matrix.py --check
-.reference/venv/bin/python tools/global_triage.py --denom-outside --check-ledger
+python3 re/tools/coverage_matrix.py --check
+.reference/venv/bin/python re/tools/global_triage.py --denom-outside --check-ledger
 
 # 3. 文档结构与引用检查
-python3 tools/check_doc_refs.py
-python3 tools/check_status.py
-python3 tools/docsec.py check docs/06-verification.md
-python3 tools/docsec.py check docs/16-client.md
-python3 fixtures/guide_debt_recount.py --check
+python3 re/tools/check_doc_refs.py
+python3 re/tools/check_status.py
+python3 re/tools/docsec.py check re/docs/06-verification.md
+python3 re/tools/docsec.py check re/docs/16-client.md
+python3 re/fixtures/guide_debt_recount.py --check
 
 # 4. 三轴回放行为护栏（必须在冻结语料上运行，三条轴分开汇报）
 R=.reference/replays/gw2-replays-snapshot/replays
 cargo run --release --offline -q --example replay_attrib -- --dir $R --drive fire  --policy default --json .agent-work/f.jsonl
 cargo run --release --offline -q --example replay_attrib -- --dir $R --drive batch --policy default --json .agent-work/b.jsonl
 cargo run --release --offline -q --example batch_conv    -- --dir $R --policy strict --drive batch --json .agent-work/c.jsonl
-python3 tools/bit_exact_attrib.py --json .agent-work/f.jsonl --axis fire --check-baseline
-python3 tools/bit_exact_attrib.py --json .agent-work/b.jsonl --axis batch --check-baseline
-python3 tools/bit_exact_attrib.py --json .agent-work/c.jsonl --axis batch_conv --check-baseline
+python3 re/tools/bit_exact_attrib.py --json .agent-work/f.jsonl --axis fire --check-baseline
+python3 re/tools/bit_exact_attrib.py --json .agent-work/b.jsonl --axis batch --check-baseline
+python3 re/tools/bit_exact_attrib.py --json .agent-work/c.jsonl --axis batch_conv --check-baseline
 
 # 5. 客户端视觉帧对拍（回放流必须带 --seed-replays）
 cargo build --offline --features gdext-bindings && cp $CARGO_TARGET_DIR/debug/libgw2_rebuild.so client/
-# frame_capture.py 自行启动 Xvfb。这里使用空闲的 :81，桌面抗锯齿验证另见 docs/06-verification.md §45。
+# frame_capture.py 自行启动 Xvfb。这里使用空闲的 :81，桌面抗锯齿验证另见 re/docs/06-verification.md §45。
 for S in original ours; do
-  .reference/venv/bin/python tools/frame_capture.py --side "$S" --flow replay --seed-replays \
-    --stop-plan fixtures/frame_capture_freeze_plan.txt --out .agent-work/cap_$S --display-num 81
+  .reference/venv/bin/python re/tools/frame_capture.py --side "$S" --flow replay --seed-replays \
+    --stop-plan re/fixtures/frame_capture_freeze_plan.txt --out .agent-work/cap_$S --display-num 81
 done
 # 停帧需要 Frida。下方的像素对比使用已安装 NumPy 与 Pillow 的系统 Python。
-python3 tools/frame_diff.py --orig .agent-work/cap_original --mine .agent-work/cap_ours \
+python3 re/tools/frame_diff.py --orig .agent-work/cap_original --mine .agent-work/cap_ours \
   --screens replay_play,replay_end --out .agent-work/frame_diff.tsv
 ```
 
@@ -136,8 +137,8 @@ python3 tools/frame_diff.py --orig .agent-work/cap_original --mine .agent-work/c
    - `cargo build` 后未将新的 `libgw2_rebuild.so` 复制覆盖到 `client/`；
    - 仓库根残留旧的 `target/debug/examples/serve_match`。
 4. **worktree 隔离**：每棵 worktree 必须使用独立的 `CARGO_TARGET_DIR`，共用会导致增量编译静默跳过或测试计数漂移。
-5. **四份派生台账随 `src/` 同步更新**：修改 `src/` 后必须在同分支重跑 `coverage_matrix.py`、`function_coverage.py` 与 `global_triage.py --denom-outside` 与 `impl_audit.py`，勿手动编辑派生文件。
-6. **避免注释写裸地址导致假抬**：`function_coverage.py` 会抓取源码注释里的裸地址作为 `pin=addr` 锚点，记录证据时应写清函数名与夹具行号，并在改完后检查生成物 diff。
+5. **五份派生台账随 `src/` 同步更新**：修改 `src/` 后必须在同分支重跑 `re/tools/coverage_matrix.py`、`re/tools/function_coverage.py`、`re/tools/global_triage.py --denom-outside`、`re/tools/impl_audit.py` 与 `re/tools/shared_entries.py --write`，勿手动编辑派生文件。
+6. **严禁在 `src/` 注释中写裸地址**：`re/tools/function_coverage.py` 现统一读取外部台账 `re/fixtures/addr_pins.tsv` 作为 `pin=addr` 锚点（不再从 `src/` 注释抓取裸地址）；按 `AGENTS.md` §1.5，`src/*.rs` 仅保留简洁英文注释，地址归属统一登记至 `re/fixtures/addr_pins.tsv`，并在改完后检查生成物 diff。
 7. **冻结语料只读**：`.reference/replays/gw2-replays-snapshot/replays`（401 份回放 + `MANIFEST.tsv` + `SHA256SUMS`）严禁混入新样本；新录制样本统一另放临时目录。
 8. **临时产物与 `/tmp`**：`.agent-work/` 为可丢弃临时工作区，文档中不得引用其中的路径作为长期证据；跨命令文件不要放在逐命令隔离的 `/tmp`。
-9. **提交前校验**：修改 `src/` 后需同步重跑四份派生台账与文档引用校验，确保无悬空引用与未同步台账（详见 `AGENTS.md` §5）。
+9. **提交前校验**：修改 `src/` 后需同步重跑五份派生台账与文档引用校验，确保无悬空引用与未同步台账（详见 `AGENTS.md` §5）。

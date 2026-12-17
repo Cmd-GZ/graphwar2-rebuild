@@ -118,7 +118,7 @@ Setup
 
 - **批内射手顺序**：130/130 严格等于本回合 **`TurnInfo` 的公告顺序 ∩ 实际提交者**（不是 id 序、提交到达序或爆炸时刻序）。`TurnInfo` 本身的玩家排列来自 HashMap 随机迭代序〔观测〕。
 - **死亡特效**。〔观测〕结算读取实体效果表。`0x474a10` 在建兵时检查继承的皮肤，`0x4741a0` 在收到外观消息时检查皮肤。以 `bot_` 开头会将所属士兵设为 `Ash`。后者收到其他前缀时直接返回，不能据此认定会切回 `Death`。
-- **实现落点**。联机房间在 `src/graphwar_game_state_manager.rs` 的 `fire_functions` 与 `execute_results` 中计算和排程。`src/game.rs::Match::fire_batch` 用于离线模拟。
+- **实现落点**。联机房间在 `src/graphwar_game_state_manager.rs` 的 `fire_functions` 与 `execute_results` 中计算和排程。`re/scaffold/offline_match.rs::Match::fire_batch` 用于离线模拟。
 
 ---
 
@@ -144,7 +144,7 @@ Setup
 - `execute_results` 中死亡块（`0x472aad`）与挖洞块（`0x472ce6`）使用同一条整数除法魔术数 `0x88888889 / shr 0x24`（即 `/ 30`）：
   $$\text{tick} = T + 60 + \lfloor I_{\text{stop}} / 30 \rfloor$$
   （记录 `+0x18` 的 `u64` 为 `(u32 soldier_id, u32 point_index)`；Windows 2.0.60 DLL 同步验证 `A = T + 60`，`D = T + 60 + floor(I/30)`，`H = T + 60 + floor(I_stop/30)`，`E = T + 60 + floor(L/30)`）〔逐位 + 观测〕。
-- 早期 3 对 Linux 抓包测得的 `≈ 165 tick`（约 2.75 s）并非固定常量，而是动态公式在 `Istop ≈ 3,150..3,179` 时的具体值：**C-02 与 C-01 均已关闭（`逐位` + `观测`）**——Linux（`0x472ce6..0x472cf7`）、Android arm64（`0x4a8874..0x4a8898`）与 Windows（`0x1800581ea..0x1800581fb`）指令完全一致，401 份冻结回放 342 发匹配挖洞样本中 `H - T` 跨 `65..723`（215 值）、`342/342` 满足 `E - H ∈ {0, 1}`，精确 `H - T = 165` 的回放 `1782760707`/`1793906306` 实测 `Istop = 3153`/`3157`；我方容器侧 `execute_results_on_container` 与 `src/game.rs` 均已按精确动态公式延迟提交，生产路径中的遗留常量 `DESTROY_DELAY_TICKS = 165` 已退役。
+- 早期 3 对 Linux 抓包测得的 `≈ 165 tick`（约 2.75 s）并非固定常量，而是动态公式在 `Istop ≈ 3,150..3,179` 时的具体值：**C-02 与 C-01 均已关闭（`逐位` + `观测`）**——Linux（`0x472ce6..0x472cf7`）、Android arm64（`0x4a8874..0x4a8898`）与 Windows（`0x1800581ea..0x1800581fb`）指令完全一致，401 份冻结回放 342 发匹配挖洞样本中 `H - T` 跨 `65..723`（215 值）、`342/342` 满足 `E - H ∈ {0, 1}`，精确 `H - T = 165` 的回放 `1782760707`/`1793906306` 实测 `Istop = 3153`/`3157`；我方容器侧 `execute_results_on_container` 与 `re/scaffold/offline_match.rs` 均已按精确动态公式延迟提交，生产路径中的遗留常量 `DESTROY_DELAY_TICKS = 165` 已退役。
 
 ---
 

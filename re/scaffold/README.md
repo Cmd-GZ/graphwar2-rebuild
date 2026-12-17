@@ -1,6 +1,6 @@
-# `src/_scaffold/` 的文件归属
+# `re/scaffold/` 的文件归属
 
-依据 [AGENTS.md §1.4](../../AGENTS.md)，自建桥接、工具与 Broker 服务端统一放在这里。
+依据 [AGENTS.md §1.4](../../AGENTS.md)，自建桥接、工具、离线驱动与未落原版模块边界的 Broker 服务端统一放在本目录（原位于 `src/_scaffold/`，由 `src/lib.rs` 通过 `#[path = "../re/scaffold/mod.rs"]` 挂载）。
 [Android 的 82 个模块](../docs/coverage-matrix.tsv)决定 `src/` 根目录的文件名。
 Windows DLL 还保留若干原版服务端入口。它们以原模块名在此登记，证据与自建模拟器分列，
 也不改变 [Android 模块表](../docs/02-module-map.md) 的分母。
@@ -22,7 +22,7 @@ Windows DLL 还保留若干原版服务端入口。它们以原模块名在此�
 | `plane_events.rs` | 无场景的回放、网络探针记录三类障碍事件 | 实际场景在 `GraphwarPlane::ready` 注册三个回调 | `docs/06-verification.md` §72 |
 | `broker_runtime.rs` | 目录线程的错误信息和帧统计 | 复原端诊断，连接与房间表由原版模块持有 | `docs/09-network.md` |
 | `broker.rs` | 自建的房间目录模拟器 | 房主和浏览者共用监听器，供原有命令行实验使用 | [网络 §4](../docs/09-network.md) |
-| `server_broker_request_connection.rs` | Windows 目录浏览连接的服务端 | 该模块的客户端在 `src/` 根目录。PE 发送入口同址，读取节奏不同 | [验证 §131](../docs/06-verification.md#131-目录浏览连接与系统统计) |
+| `server_broker_request_connection.rs` | 指向 `src/server_broker_request_connection.rs` 的兼容重导出垫片 | `ServerBrokerRequestConnectionServer` 已迁入 `src/server_broker_request_connection.rs` 与客户端同模块；本文件仅保留旧 `_scaffold` 路径重导出 | [验证 §131](../docs/06-verification.md#131-目录浏览连接与系统统计) |
 | `room_server_room_provider.rs` | Windows 房间提供端 | 补足空房、从末尾收房、重置、通告与心跳 | [验证 §133](../docs/06-verification.md#133-提供端的房间数量和心跳) |
 | `server_broker_http_handler.rs` | Windows 目录状态页 | 连接数与系统分组统计，仅在显式构造时监听 | [验证 §134](../docs/06-verification.md#134-目录服务的状态页) |
 | `server_broker_provider_connection.rs` | Windows 房间提供端和目录侧的连接 | 提供端发送，目录侧处理地址、更新、移除和心跳 | [验证 §132](../docs/06-verification.md#132-目录中的房间提供端) |
@@ -35,19 +35,16 @@ Windows DLL 还保留若干原版服务端入口。它们以原模块名在此�
 | `ai_explain.rs` | AI 决策链解释器（把 evolutionator 的零件按原版顺序跑一遍并留痕） | 同上：它**不引入新行为**，只是把已对过地址的零件串起来读 | `docs/147` |
 | `turnstate.rs` | 离线阶段转换、自动提交和胜负判据的兼容入口 | 重导出 `GraphwarGameState`，实时逻辑由原版同名管理器负责 | [阶段与胜负](../docs/06-verification.md#118-对局状态与胜负类型) |
 
-## 与混装文件的区别
+## 与早期混装文件的区别
 
-本目录的文件**每一个**整体都是我方自造；而 `src/events.rs` / `game.rs` / `plane.rs` /
-`server.rs` 是**复原文件里混了多个原版模块**，它们留在 `src/` 根目录，
-登记在 [`docs/02-module-map.md` §5](../docs/02-module-map.md) 的"待拆分"表里。
-两者不要混为一谈：前者是"原版没有"，后者是"原版有、我们还没拆干净"。
+早期位于 `src/` 根目录的混装文件（原 `src/events.rs`、`src/game.rs`、`src/plane.rs`、`src/server.rs` 与 `src/graphwar_shot_calculator/settle.rs`）已随双区物理隔离迁入本目录，现对应 `re/scaffold/{events,offline_match,plane,server,shot_settle}.rs`；`src/` 根目录现严格仅保留 `lib.rs` 与 82 个原版扁平 `.rs` 模块文件（对照见 [`re/docs/02-module-map.md`](../docs/02-module-map.md)）。
 
 ## 依赖方向
 
-复原层**不**依赖本目录，本目录**可以**依赖复原层。唯一的例外需要单独说明：
+`src/` 中的原版模块尽量不依赖本目录，本目录可以依赖 `src/`。当前仍保留的过渡桥接包括：
 
-* `graphwar_game_server.rs` / `game.rs` 等复原文件用 `crate::_scaffold::protocol` 产出报文字节
-  —— 因为"把结构体写成线上 JSON"这一层的原版模块边界还没解，先用装配层顶着。
-  这是一处**已知的桥接**，等 `graphwar_event.rs` 的 serde 边界拆出来就该去掉。
+* `src/graphwar_game_server.rs` 与 `re/scaffold/offline_match.rs`（原 `src/game.rs`）等仍通过 `crate::_scaffold::protocol` 产出报文字节，后续将随 `graphwar_event.rs` 的 serde 边界完全独立而移除。
 
-* `graphwar_player_config.rs` 暂用 `player_config_file::PlayerConfigFile` 隔离引擎接缝；档案状态与文本格式留在原版同名模块，trait 不计复原成果。
+* `src/graphwar_player_config.rs` 暂用 `player_config_file::PlayerConfigFile` 隔离引擎接缝；档案状态与文本格式留在原版同名模块，trait 不计复原成果。
+
+* `re/scaffold/re_meta/` 与各类 `*_diagnostics.rs` / `*_probe.rs` 仅供测试、自检与对拍使用，不计入原版复原分母。

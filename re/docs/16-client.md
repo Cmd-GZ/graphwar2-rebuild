@@ -63,11 +63,11 @@
 
 ## 3. 内核接缝：GDExtension 手写 FFI
 
-- **结论**：客户端↔内核只有一层手写 FFI：`GW2Rebuild`（RefCounted）上的方法 + `GwCore` 门面；方法集合见 `src/_scaffold/gdext.rs` 的注册表，`dump` 里 `@@KERNEL methods=…` 是运行时真值。
+- **结论**：客户端↔内核只有一层手写 FFI：`GW2Rebuild`（RefCounted）上的方法 + `GwCore` 门面；方法集合见 `re/scaffold/gdext.rs` 的注册表，`dump` 里 `@@KERNEL methods=…` 是运行时真值。
 - **结论**：`path_calculate(expr, x0, y0, direction)` 返回的 `points` 用**棋盘（平面）坐标**，不是画布像素 —— 与 `GwCore._preview()` 同口径。
 - **结论**：错误码 5 个 + 一个兜底：`start_out_of_bounds`（`|x0|>25` 或 `|y0|>15`，**推断**）/ `undefined_at_start`（修正常数非有限数，逐位）/ `no_points`（首点后再无接受点：越界、NaN、100 次二分不收敛，逐位）/ `bad_arguments`（参数个数类型不对，实测**到不了**）/ `internal_panic`（`catch_unwind` 兜底，**推断**，从未触发）。
 - **证据**：坐标系三步链 —— `client/src/screens/play_screen.gd:454` 传入 `active_soldier.pos`；`board_to_screen(p)` 才做像素换算（`client/src/play/plane_view.gd:46-49`）；点数 2471 / 弦长 0.0090–0.0105 与 现行 `src/graphwar_shot_calculator.rs` 的采样结果一致。
-- **证据**：错误码表见 `### 3.1.2` 的历史表与 `src/_scaffold/api.rs`；契约原文在 `client/src/core/core_bridge.gd` 文件头。
+- **证据**：错误码表见 `### 3.1.2` 的历史表与 `re/scaffold/api.rs`；契约原文在 `client/src/core/core_bridge.gd` 文件头。
 - **档位**：观测（坐标系、契约）/ 推断（两个错误码的触发条件）。
 - **注意**：新增 `.gdextension` 或改了 `.gd` 之后**必须**跑一次 `godot --headless --path client --import`，否则引擎静默不加载（`AGENTS.md` 反复踩坑条）。
 
@@ -92,23 +92,23 @@
 
 - **结论**：内核只暴露一个命中入口 `hit_test(points, obstacles, soldiers) -> {ok, hits, hit_points, first_hit, stop, blocked, error}`（字段顺序固定），判定本体是 `graphwar_shot_calculator::settle::resolve_points` —— `settle::resolve` 也委托给它，**全仓只有一份实现**。
 - **结论**：**障碍与士兵不是一回事**：障碍进掩膜、让弹道**停下**；士兵**不**进掩膜，只记命中点。
-- **证据**：`src/graphwar_shot_calculator/settle.rs` 的 `resolve_points`；等价性测试 `agrees_with_settle_resolve_on_captured_shots`；形状测试 `result_shape_is_exactly_the_contract`；`get_method_list` + 注册日志。
+- **证据**：`re/scaffold/shot_settle.rs` 的 `resolve_points`；等价性测试 `agrees_with_settle_resolve_on_captured_shots`；形状测试 `result_shape_is_exactly_the_contract`；`get_method_list` + 注册日志。
 - **档位**：逐位验证（与 `settle::resolve` 对拍）。
 
 ## 5. 视觉保真：启动画面 / 背景 / 图标
 
 - **结论**：启动闪现 = 引擎的 `boot_splash/bg_color`（`show_image=false` **只关 logo 图**，仍铺一块默认 `#242424`）；修法是显式写该键。
 - **结论**：原版底色是 **`#0E251C`** = `default_clear_color (0.054902, 0.145098, 0.109804)`，且那层深绿**就是 clear_color**（主菜单场景里没有任何 `ColorRect`/`Panel` 画底）。
-- **结论**：仓库**不含任何媒体文件**（`.svg/.ttf/.png/.tres/.tscn/.pck`）；资产由 `tools/extract_assets.py` 从**使用者自己的 `Graphwar.pck`** 解到 `client/assets/`（gitignore）；无资产时**明确报错并给提取命令**，selftest 显式跳过并报告，不假装通过。
-- **证据**：逐帧比对（改前/改后）、`git check-ignore` 命中、`tools/extract_assets.py`。
+- **结论**：仓库**不含任何媒体文件**（`.svg/.ttf/.png/.tres/.tscn/.pck`）；资产由 `re/tools/extract_assets.py` 从**使用者自己的 `Graphwar.pck`** 解到 `client/assets/`（gitignore）；无资产时**明确报错并给提取命令**，selftest 显式跳过并报告，不假装通过。
+- **证据**：逐帧比对（改前/改后）、`git check-ignore` 命中、`re/tools/extract_assets.py`。
 - **档位**：观测（底色真帧取样）/ 逐位（`.tres` 里的颜色常量）。
 - **否证**：旧文"背景是自选灰蓝 `(0.086,0.094,0.11)`"与"图标缺失"两条都作废：前者是自选值，后者是把"运行时用 SVG 字符串现画的几何图"认成了缺图标。
 
 ## 6. 像素级保真：给没有真值的屏造真值
 
-- **结论**：真值来源三类：① 正版二进制直采（`tools/frame_capture.py`）② 宿主工程复现 ③ 真机真帧。主菜单做到 **0.000%** 像素差；Campaign **0.179%**；七个弹窗面板区逐像素相同（§72）。
+- **结论**：真值来源三类：① 正版二进制直采（`re/tools/frame_capture.py`）② 宿主工程复现 ③ 真机真帧。主菜单做到 **0.000%** 像素差；Campaign **0.179%**；七个弹窗面板区逐像素相同（§72）。
 - **结论**：残差从来不是"抗锯齿玄学"，而是**具体缺陷**：改前的 0.49% 是工程少写了两个渲染键（`default_texture_filter` 相关），其余残差是元素缺失/尺寸错（不是"差一点"）。
-- **证据**：`tools/frame_capture.py` 输出表（百分比口径 `tol>32`）；`fixtures/` 下的像素快照表；命令 `python3 tools/frame_capture.py --flow replay --seed-replays …`（回放流必须带 `--seed-replays`，否则两侧都停在空画面、给出漂亮的假 0 px）。
+- **证据**：`re/tools/frame_capture.py` 输出表（百分比口径 `tol>32`）；`fixtures/` 下的像素快照表；命令 `python3 re/tools/frame_capture.py --flow replay --seed-replays …`（回放流必须带 `--seed-replays`，否则两侧都停在空画面、给出漂亮的假 0 px）。
 - **档位**：观测（真帧差）。
 - **注意**：`frame_capture.py` 已对"缺 seed"加硬闸。
 
@@ -179,7 +179,7 @@
 - **结论**：客户端**真的能连**：TCP 真连、`u16` 大端帧真收发、7 条状态同步真解析；`ConnectingPopUp` 的 `await create_timer(1.2)` 假链路已删除，成败由 socket 事件决定。
 - **结论**：开火**不再本地结算**：走 `session.submit_function(pid,text)` + `session.fire(pid)`，命中/换手/胜负全在服务端；弹道由客户端用内核复算（方向由 `end_x` 落在起点哪一侧定，画到 `end_x` 为止）。
 - 〔观测〕LAN 可收发裸 `GameInfo`。一包一条，默认 UDP 42968。发侧不追加换行，详见 §93。
-- **证据**：验证对象是**我们自己的服务端** `examples/serve_match`（不是原版服务器）；协议见 `docs/09-network.md` + `src/_scaffold/protocol.rs`。
+- **证据**：验证对象是**我们自己的服务端** `examples/serve_match`（不是原版服务器）；协议见 `docs/09-network.md` + `re/scaffold/protocol.rs`。
 - **档位**：观测（收发帧）/ 推断（原版服务器是否同样行为）。
 
 ### 11.1 联机模式下"数据从服务端来"的四条判据（原归档 `139-play-online`，逐轮记录已删）
@@ -195,7 +195,7 @@
 
 **顺带修掉的一个真 bug（结论要保留）**：`FunctionUpdateRequest` 原来只写玩家的**第一条** `PlayerState`，
 于是"谁开火读谁的函数"永远读到默认值 `"0.00"` —— **客户端提交的函数从没真正生效过**
-（早期端到端只提交 `"0.00"`，所以看不出来）。判据：`src/game.rs::player_info_message` 与
+（早期端到端只提交 `"0.00"`，所以看不出来）。判据：`re/scaffold/offline_match.rs::player_info_message` 与
 逐字节测试 `player_info_message_matches_the_captured_bytes`（详见 `docs/06-verification.md`）。
 
 **档位**：观测（报文/字段），bug 是**逐位**（报文原文对拍）。
@@ -207,7 +207,7 @@
 - 〔观测〕物理键盘交给聚焦的 `GraphwarFunctionInput`。原版主场景中根节点的输入、未处理输入和未处理键盘三个处理开关均关闭，失焦时不代输入框收键。回车提交会通过 `0x4f4250` 重新聚焦。见 §32.2。
 - **结论**：环 = `EntityDrawer::draw`（vaddr **`0x4b2890`**，5984 B，体 `0x4b2890..=0x4b3fea`，`0x4b3feb` 起 `int3` 填充）里 `draw_arc` ×3（调用点 `0x4b366c`/`0x4b36fd`/`0x4b378a`，GOT 槽 `0x9bc020` → 包装 `0x8abca0`），**线宽立即数 `0x1bb2b4` = f32 0.3**；实心箭头 = 多边形 ×3（`0x4b30b7`/`0x4b30e8`/`0x4b3119` → `0x4b9a70` → `draw_polygon`）。
 - **结论**：箭头是**向心三角**：`P0 = C + r·(cosθ, sinθ)`、`P1 = C + (r+0.5)·(cos(θ−12°), sin(θ−12°))`、`P2 = C + (r+0.5)·(cos(θ+12°), sin(θ+12°))`；颜色**不是常量**：从哈希表取打包 `u32`（低字节 = R），三通道各 `/255`（`divps` 槽 `0x19c7c0 = {255,255,255,1}`），每个箭头 push 同一颜色 3 份。
-- **证据**：`tools/ptr_slots.py 0x9bc020`（GOT 槽 → 包装）；立即数 `0x1bb2b4`、`0x19c7c0`；调用点逐条见上。
+- **证据**：`re/tools/ptr_slots.py 0x9bc020`（GOT 槽 → 包装）；立即数 `0x1bb2b4`、`0x19c7c0`；调用点逐条见上。
 - **档位**：观测（原语、线宽、顶点、颜色来源）/ **未知**（第三个箭头 `0x198` 的来历：疑似 `A0 + 4π/3` 的另一路中间量或差 2π，`0x180` 来源没追出）/ 推断（箭头顶点形状，两条证据同向）。
 - **否证**：`docs/06-verification.md` 早期结论"弹道是 `draw_line` 画的"作废（见本篇 §23.4 的有界穷举）。
 
@@ -239,7 +239,7 @@
 
 ### 15.1 模块函数清单（`fixtures/module_funcs.tsv`，23 条 vaddr）
 
-`0x3a2e10 0x3a54e0 0x3a55e0 0x3a5620 0x3a5660 0x3a5760 0x3aa6a0 0x3aa820 0x3afb00 0x3afcf0 0x3afe90 0x3b00d0 0x3b0830 0x3b4ec0 0x3b56c0 0x3b5910 0x3b5ac0 0x3b5ce0 0x3b6e00 0x3b6ed0 0x3b7020 0x426430 0x433c00 0x4f90b0`（观测，`python3 tools/module_map.py` 可复算）。
+`0x3a2e10 0x3a54e0 0x3a55e0 0x3a5620 0x3a5660 0x3a5760 0x3aa6a0 0x3aa820 0x3afb00 0x3afcf0 0x3afe90 0x3b00d0 0x3b0830 0x3b4ec0 0x3b56c0 0x3b5910 0x3b5ac0 0x3b5ce0 0x3b6e00 0x3b6ed0 0x3b7020 0x426430 0x433c00 0x4f90b0`（观测，`python3 re/tools/module_map.py` 可复算）。
 
 ### 15.2 屏名字面量与屏表中的键
 
@@ -263,7 +263,7 @@
 
 〔观测〕Linux `0x3a5760` 循环中的 `0x3a6d7d` 调用 `GraphwarRootNode::process_button_pressed`。根节点匹配 38 个固定键和一处 `level_` 子串。未命中时 `0x3b2266` 把完整字符串交给 `GraphwarBackend::button_pressed`，后者另认 `start_game` 和 `fire`。`add_bot_0` 到 `add_bot_5` 是六个固定键。`add_bot_6` 进入后端后返回，未触发加人或切屏。详见[验证 §112](06-verification.md#112-本地开房与按帧收包)。
 
-〔观测〕`src/graphwar_root_node.rs` 中的 `ButtonCommand` 与 `classify_button_command` 表达分派，`CommandBusHost` 表达对其他模块的调用。`Command` 的旧 12 项表仍供 `src/_scaffold/root_node_class.rs` 使用。`tests/root_foundation_truth.rs` 回归覆盖命令名与控制器操作，未逐项比较全部分支在 Godot 的副作用。
+〔观测〕`src/graphwar_root_node.rs` 中的 `ButtonCommand` 与 `classify_button_command` 表达分派，`CommandBusHost` 表达对其他模块的调用。`Command` 的旧 12 项表仍供 `re/scaffold/root_node_class.rs` 使用。`tests/root_foundation_truth.rs` 回归覆盖命令名与控制器操作，未逐项比较全部分支在 Godot 的副作用。
 
 ### 15.7 `0x3a5760`：状态机骨架 + 三条外部接线（部分观测）
 
@@ -286,7 +286,7 @@
 〔观测〕`fixtures/function_coverage.tsv` 第四列为 `graphwar_root_node.rs` 的 23 条 Linux 行号记录中，第七列 15 条 F1、8 条 F3。F3 的 `sub` 列含 6 条 `na:gdext-glue` 和 2 条 `noname`。按 `na` 列核对，8 条均为扩展胶水。§15 开头的七条主路径中，构造、切屏和弹窗没有上述行号记录。分母与判据见[现行统计口径](00-status.md#21-函数级进度)。
 
 ```bash
-awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) print k,count[k]}' fixtures/function_coverage.tsv
+awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) print k,count[k]}' re/fixtures/function_coverage.tsv
 ```
 
 ## 16. `graphwar_setup_control.rs` 规格（37 个锚函数 / 四格模式 / 时间档 / 玩家条目）
@@ -299,7 +299,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 ### 16.1 分母：37 / 70 / 21 —— 三个数各有各的口径
 
 - `37` = 本模块可归属函数（`fixtures/module_funcs.tsv`）；`70` = 指向 `src/graphwar_setup_control.rs` 的 Location 槽数；`21` = **跨模块去重后**的锚数。两个口径都钉成常量并在测试里钉住。
-- ⚠️ **工具坑**：`tools/class_probe.py` 的 `Index.funcs_ref_slot()` 把 `xrefs.pkl` 里**已是 vaddr** 的 `t[0]` 又过了一次 `off2va()`（`.text` 的 Address 比 Off 大 `0x1000`）⇒ 打印的函数**再高 0x1000**，给出 23 个函数、与 37 只重合 6 个。**正确做法：直接 `bisect` 虚地址归属，不要过 `off2va`。**
+- ⚠️ **工具坑**：`re/tools/class_probe.py` 的 `Index.funcs_ref_slot()` 把 `xrefs.pkl` 里**已是 vaddr** 的 `t[0]` 又过了一次 `off2va()`（`.text` 的 Address 比 Off 大 `0x1000`）⇒ 打印的函数**再高 0x1000**，给出 23 个函数、与 37 只重合 6 个。**正确做法：直接 `bisect` 虚地址归属，不要过 `off2va`。**
 
 #### 16.1.1 `class_probe.py` 偏移 `0x1000` 的具体症状
 
@@ -309,7 +309,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 - 6 个是 gdext 虚方法/属性胶水（槽 `0x9bb670`/`0x9bb678`/`0x9ba278`/`0x9ba280`/`0x9ba288`/`0x9ba290`）；核心方法已跨 Linux/Win/arm64 逐一闭环并落入 `src/graphwar_setup_control.rs`（`SetupControlCore`、`SetupControlHost`、`godot_host`，见 `tests/setup_control_truth.rs`）：
   - `0x4c1e40`（`update_name`：`PlayerNameLabel`）、`0x4c2140`（`update_rank`：`RankIcon` 三互斥分支，缺省 `"res://hats//no_hat.svg"`）、`0x4c2b90`（**`is_leader_local`**，非早期误记的“模式面板同步”——对 `GraphwarPlayerManager` 取最小 `connection_id` 首个玩家并核对 `local_player_ids`）、`0x4c2ef0`（`update_soldiers`：Team1 右到左 `n-4, +1`、Team2 左到右 `n, -1`）、`0x4c1ae0`（`clear_state`：清 `ChatBox`/重置聊天图标/隐藏 `ChatPopUp`，保留 `chat_messages`）。
-  - **4 条玩家条目按钮原生 `+0x40` 闭包（`connect_entry_buttons 0x4c4c20`）**：直接压入 `GraphwarButton.callbacks`（`+0x40`，不走 Godot 信号）——`ChangeTeamButton`（tag 11，`0x4c5b50`，18 场景对拍 `tools/entry_change_team_oracle.py --check`）、`RemovePlayerButton`（tag 12，`0x4c5d60`）、`AddSoldierButton`（tag 16，`0x4c5c00`）、`RemoveSoldierButton`（tag 17，`0x4c5cb0`），结束时重置 `prev_is_leader_local = None`。
+  - **4 条玩家条目按钮原生 `+0x40` 闭包（`connect_entry_buttons 0x4c4c20`）**：直接压入 `GraphwarButton.callbacks`（`+0x40`，不走 Godot 信号）——`ChangeTeamButton`（tag 11，`0x4c5b50`，18 场景对拍 `re/tools/entry_change_team_oracle.py --check`）、`RemovePlayerButton`（tag 12，`0x4c5d60`）、`AddSoldierButton`（tag 16，`0x4c5c00`）、`RemoveSoldierButton`（tag 17，`0x4c5cb0`），结束时重置 `prev_is_leader_local = None`。
   - **3 个 Godot 信号回调 + 7 个设置按钮原生 `+0x40` 闭包 + 2 个事件订阅（`ready 0x4cf670`）**：`RoomNameLineEdit.text_changed -> on_text_change 0x4c27f0`、`self.visibility_changed -> on_visibility_change -> call_deferred("force_title_update") 0x4c4850`、`ChatLineEdit.text_submitted -> on_chat_submitted 0x4c44b0`；4 模式按钮（tag 18..21）+ `LockButton` + `ChatButtonSetup`/`ChatButtonPlay`（3 态 `ChatIconState`：`0=no_chat.svg`, `1=view_chat.svg`, `2=no_chat_new_chat.svg`）；订阅 `game_state_info_event`（`Setup=1` 置 `ip_dirty`）与 `chat_message_event`（状态 0 时双按钮切未读 `2`）。
   - **9 段主循环 `process`（`0x4d3180`，已由 F2 升至 F1）**：Team1/Team2 条目增删、房主差分按钮门控、4 模式+锁按钮差分刷新、房名可编辑态与非房主同步、`ChatBox` 逆序 RichText 渲染、`ChatPopUp` 外部关闭复位、以及 **`GameIpLabel` + `user://local_ip.config` 崩溃金丝雀**（当 `game_server` 存在时读 `user://local_ip.config`：若为 `"0"` 跳过 `local_ip()`，否则写 `"0"` → 调 `local_ip()` 保端口 → 写 `"1"`）。
   - **〔Wave 3 Batch 3C 已活体切换〕**：`LiveSetupControl` 已挂载至 `GraphwarRootNode` 并接管 `game_setup.tscn` 与 `chat_pop_up.tscn`（`team1_entry.tscn`/`team2_entry.tscn` 原版场景），旧仿制 `client/src/screens/game_setup.gd`（392 行）与 `chat_pop_up.gd`（75 行）已删除，Xvfb 1920×1160 实测 `game_setup`/`add_bot` 剔除随机端口后 `0 px`、`chat_popup` 浮层 `0 px`（见 §15.10）。
@@ -335,7 +335,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 ### 16.4 时间档：时长 / 显示 / 循环
 
 - 判别值 0–5 → `Timer30s`(1800 tick) / `Timer1m`(3600) / `Timer2m`(7200) / `Timer3m`(10800) / `Timer5m`(18000) / `TimerInf`（无截止，`end_of_turn_tick` 发 0）；时长来源见真实抓包（`docs/14-turn.md`，已落 `src/graphwar_tick_handler.rs`）。
-- 显示 = 时长 − 1 s、`mm:ss` 补零：真帧 `02:59`（3 m）、`01:59`（2 m）、过程 `00:04`/`00:00` ⇒ 从 `时长−1` 走到 `00:00`；30 s / 5 m 标签**推断**，无限档**未知**（代码返回 `None`，**不**编 `inf`）。循环顺序取判别值序 = **推断**。
+- 显示（`GraphwarPlayScreenControl::process` `0x3dcbb0`，`format_timer_label`）：存在截止时刻 `end_of_turn_tick = Some(end)` 时，按 `rem = end.saturating_sub(now_tick)` 向下取整格式化为 `"{:02}:{:02}"`（无前导空格；真帧 `02:59`（3 m）、`01:59`（2 m）、过程 `00:04`/`00:00` ⇒ 起始帧显示 `时长 − 1 s`，30 s / 5 m 未另采真帧、由同一 `0x3dcbb0` 模板推出〔观测〕）；`TimerInf`（`end_of_turn_tick == 0` → `None`）且存在 `turn_limit = Some(limit)`（11 个有上限战役关）时，按 `"{:^5}"` 居中宽 5 显示剩余回合数；两者皆 `None` 时写入 5 个 ASCII 空格 `"     "`（`.rodata 0x1bf8bb` @`0x3dcfea`，**不**编 `inf`）〔逐位〕/〔观测〕。`TimeMode` 切换循环顺序已由跨平台对拍验证为 `+1 mod 6` 正序（`0x4765f0`，见[准备页请求的状态检查与模式切换](06-verification.md#124-准备页请求的状态检查与模式切换)〔逐位〕）。
 
 ### 16.5 初值：新建房间（观测）vs 战役关（逐位）
 
@@ -391,7 +391,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 〔观测〕根节点将后端的弱引用交给平面下的 `EffectDrawer`。绘制器在 `ready` 注册两个捕获自身的回调。第一个只把事件 44 的 ID 放入待处理表。第二个在事件 0 到达时用缓存的时钟和障碍管理器推进活跃组，无需重借后端。`process` 每帧查当前客户端，按最新记录建组，已过起点的组执行一次快进。没有客户端则只清空活跃组。根节点显式清场还会清掉待处理 ID，这是复原端场景切换的行为。
 
-〔逐位〕已知粒子字段的受控数据见 [06-verification.md](06-verification.md) §34。〔观测〕实机 `tools/replay_roundtrip.gd` 验证停在第 1 刻时无组，单步至第 3 刻后下一帧才创建 7301，连画两帧仍保持同一粒子状态。第 11 刻转相，第 12 刻创建 7302。切换回放和断开连接均经过原场景。〔未知〕原版现场随机流、组间遍历顺序和最终像素不在这项检查内。
+〔逐位〕已知粒子字段的受控数据见 [06-verification.md](06-verification.md) §34。〔观测〕实机 `re/tools/replay_roundtrip.gd` 验证停在第 1 刻时无组，单步至第 3 刻后下一帧才创建 7301，连画两帧仍保持同一粒子状态。第 11 刻转相，第 12 刻创建 7302。切换回放和断开连接均经过原场景。〔未知〕原版现场随机流、组间遍历顺序和最终像素不在这项检查内。
 
 ### 18.2 每帧重新读取视角和时钟
 
@@ -402,7 +402,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 ## 19. `graphwar_button.rs` / `graphwar_long_press_animation.rs` 规格
 
 - 〔观测〕Linux `GraphwarButton` 的六个入口为 `init 0x4e3e00`、`ready 0x4e3f20`、`process 0x4e42a0`、`button_down 0x4ef390`、`pressed 0x4ef560`、`button_up 0x4ef6a0`。`ready` 依次连接 `pressed`、`button_up`、`button_down`。`0x4e40da` 经 `0x9bc158 → 0x8ae770` 取父节点。`0x4e411d` 在父节点的子树中递归查找名为 `AnimationRect` 的 `ColorRect`（`0x3aed10 → 0x448780`）。同名但类型不符时继续搜索，结果写入 `+0`。
-- 〔观测〕`+0x18` 是另一个可选句柄。仅该句柄存在时，按下会第二次读钟、写动画对象的 `+0x18/+0x20` 并请求重画，释放写纳秒哨兵 `10⁹` 并请求重画。该句柄在场景中的赋值来源〔未知〕，对拍通过注入对象覆盖分支。详情见 `tools/graphwar_button_oracle.py`。
+- 〔观测〕`+0x18` 是另一个可选句柄。仅该句柄存在时，按下会第二次读钟、写动画对象的 `+0x18/+0x20` 并请求重画，释放写纳秒哨兵 `10⁹` 并请求重画。该句柄在场景中的赋值来源〔未知〕，对拍通过注入对象覆盖分支。详情见 `re/tools/graphwar_button_oracle.py`。
 - 〔观测〕`+0x60/+0x68` 保存按压时刻。长按文本非空时，`process` 在第一次处理按压时先复位再派发，按压期间只发一次。`init` 写入 500 ms（`+0x50/+0x58`），上述六个方法没有用它筛掉短按。这一点在五份平台映像与 Linux 实际按钮上均可复验。Windows 的 `add_pressed_callback`、两种空值编码与信号观测见[docs/06 §104](06-verification.md#104-按钮的字段和回调顺序)。
 - **证据**：arm64 `2.0.60` `.symtab` 定名（`GraphwarButton::button_down @0x448470`(436 B) / `pressed @0x448624`(300 B) / `IButton::init @0x43eb08`(280) / `ready @0x43ec20`(868) / `process @0x43ef84`(336)）；属性表 = `0x4e4ac0`（640 B，`__register_exports` 成对给出）；`init` 另有 gdext 通用样板 `0x920850`。
 - **档位**：观测（偏移 + 立即数）/ 推断（**字段名**）。
@@ -414,7 +414,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 〔观测〕纳秒槽等于 `10⁹` 时直接返回，连父节点也不读取。活动时两次取父节点并转为 `Control`，位置和尺寸分别取自父控件。四个错误出口为 `:52:55`、`:52:86`、`:53:56`、`:53:87`。主窗口宽度经 `0x9bc1b0 → 0x89da80` 读取，先做有符号整数除二，再同本节点的全局横坐标（`0x9bc1b8 → 0x8920e0`）比较。严格在中线左边时向右绘制，否则向左绘制。
 
-〔逐位〕`0x4d8485`、`0x4d84ed` 经 `0x9bc020 → 0x8abca0` 调用 `draw_arc`。黑白两弧均用 30 个点、关闭抗锯齿。白弧宽度为 `h/3`，半径为 `h/2 - (h/3)/2`，黑弧角度两端各加宽 `(0.2 × 白弧宽度) / 半径`。保留运算顺序和单精度舍入。角度由经过秒数乘 `4π` 得出，用双精度与 `2π` 比较。恰好 500 ms 仍绘制，严格超过时先画后停。`tools/long_press_oracle.py` 捕获每个实参，零高度的 NaN 仅比较类别。引擎光栅化结果不在此对拍范围。
+〔逐位〕`0x4d8485`、`0x4d84ed` 经 `0x9bc020 → 0x8abca0` 调用 `draw_arc`。黑白两弧均用 30 个点、关闭抗锯齿。白弧宽度为 `h/3`，半径为 `h/2 - (h/3)/2`，黑弧角度两端各加宽 `(0.2 × 白弧宽度) / 半径`。保留运算顺序和单精度舍入。角度由经过秒数乘 `4π` 得出，用双精度与 `2π` 比较。恰好 500 ms 仍绘制，严格超过时先画后停。`re/tools/long_press_oracle.py` 捕获每个实参，零高度的 NaN 仅比较类别。引擎光栅化结果不在此对拍范围。
 
 ## 20. `graphwar_ad_switch.rs` 规格（2 个 getter / 1 个字段 / 6 个函数）
 
@@ -479,7 +479,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ### 22.10 活体双模式节点（Wave 2 PlayerScreen 切换后）
 
-- **活体树模式**：`src/player_showcase.rs` 的 `node_class::PlayerShowcase` 挂在真实场景树时，从 `GraphwarRootNode` 借用共享 `Rc<RefCell<GraphwarPlayerConfig>>`（`+0x16a8`）与 `Rc<RefCell<GodotTextureLoader>>`（`+0x16a0`），经 `GraphwarNodes::get_node_by_name` 取真实 `PlayerNameLineEdit` 写入初始名并连接 `text_changed -> on_text_change`；`on_text_change` 经 `GraphwarPlayerConfig::set_name` 写盘 `user://player.config`（`src/_scaffold/player_config_file.rs` 的 `GodotPlayerConfigFile` 走 `FileAccess`），`draw` 绘制三张真实 `Texture2D` 图层。
+- **活体树模式**：`src/player_showcase.rs` 的 `node_class::PlayerShowcase` 挂在真实场景树时，从 `GraphwarRootNode` 借用共享 `Rc<RefCell<GraphwarPlayerConfig>>`（`+0x16a8`）与 `Rc<RefCell<GodotTextureLoader>>`（`+0x16a0`），经 `GraphwarNodes::get_node_by_name` 取真实 `PlayerNameLineEdit` 写入初始名并连接 `text_changed -> on_text_change`；`on_text_change` 经 `GraphwarPlayerConfig::set_name` 写盘 `user://player.config`（`re/scaffold/player_config_file.rs` 的 `GodotPlayerConfigFile` 走 `FileAccess`），`draw` 绘制三张真实 `Texture2D` 图层。
 - **独立回退模式**：找不到 `GraphwarRootNode` 时保留旧行为（自建本地 `PlayerNameLineEdit`、纯色贴图、不写盘），供 `client/tools/draw_classes_check.gd` 单独实例化验收。
 - **档位**：观测（宿主借用链、写盘路径）；回退模式为我方自建，不属于原版行为。
 
@@ -520,7 +520,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ### 23.6 复现（不依赖本节结论，任何人可重跑）
 
-- `python3 tools/addr_probe.py dis 0x4bddb0`（看首尾相接）；`.reference/venv/bin/python tools/loc_xrefs.py slot 0x95e4f8`（Location → 函数）。
+- `python3 re/tools/addr_probe.py dis 0x4bddb0`（看首尾相接）；`.reference/venv/bin/python re/tools/loc_xrefs.py slot 0x95e4f8`（Location → 函数）。
 
 ### 23.7 落码清单
 
@@ -537,13 +537,13 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 ## 24. 工具修订：`class_probe.py` 归属列已修复（新扫描器 `tools/loc_xrefs.py`）
 
 - **结论**：函数归属列整体右漂**一个函数**的真因**不是 pkl 过期**，是 `off2va()` 套错了一次（`xrefs.pkl` 里 `insn_addr` 已是 vaddr，再套一次 `off2va` = `+0x1000`）；影响面 **5301 个 Location 里 5019 个（94.7%）归属错**，只有 282 个"碰巧对"（函数体 > `0x1000` 字节，右漂仍落在同一函数内）。
-- **结论**：新扫描器 `tools/loc_xrefs.py`（直接 `bisect` 虚地址，不再过 `off2va`）为权威口径；`fixtures/name_to_addr.tsv` 的 **327 个唯一锚**已按它重建。⇒ **否证 §23.1 的归属列**（0x4b5df0 曾被记成 0x4b7a70 一族）。
+- **结论**：新扫描器 `re/tools/loc_xrefs.py`（直接 `bisect` 虚地址，不再过 `off2va`）为权威口径；`fixtures/name_to_addr.tsv` 的 **327 个唯一锚**已按它重建。⇒ **否证 §23.1 的归属列**（0x4b5df0 曾被记成 0x4b7a70 一族）。
 - **证据**：三例逐位复算 —— `:274:129`(槽 `0x95e4f8`) 引用指令 `0x4b6dc5` → 正确函数 `0x4b5df0`（v1 算成 `0x4b7dc5`/归属 `0x4b7a70`）；`:218:129`(`0x95e540`) `0x4b7ee0` → `0x4b7a70`（v1 `0x4b8bd0`）；`:68:1`(`0x95e280`) 四点 → `0x4b2260`/`0x4b23e0`/`0x4bc6b0`/`0x4bcab0`。
 - **档位**：逐位。
 
 ### 24.1 真因：不是 pkl 过期，是 `off2va()` 套错了一次（更正 §23.1）
 
-- `off2va()` 里 `.text` 的「虚地址 − 文件偏移」= `0x1000`；`va = self.off2va(t[0])` 而 `t[0]` 已是 vaddr，导致每条多加 `0x1000`。复跑：`.reference/venv/bin/python tools/loc_xrefs.py slot 0x95e4f8`。
+- `off2va()` 里 `.text` 的「虚地址 − 文件偏移」= `0x1000`；`va = self.off2va(t[0])` 而 `t[0]` 已是 vaddr，导致每条多加 `0x1000`。复跑：`.reference/venv/bin/python re/tools/loc_xrefs.py slot 0x95e4f8`。
 
 ### 24.4 需要重核的旧结论（清单）
 
@@ -552,7 +552,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ## 25. `graphwar_nodes.rs` 的场景树查找
 
-〔观测〕Linux 的 11 个按名入口都从 `get_tree().get_root()` 取得根节点。缺失根窗口会走 `src/graphwar_nodes.rs:8:62`。入口、按名递归和按类型递归分别有 11、17、1 个实例。由 `tools/graphwar_nodes_oracle.py` 读出真实类注册名，见 `fixtures/graphwar_nodes_truth.jsonl`。三类方法均在 `GraphwarNodes` 的真实泛型实现中调用。
+〔观测〕Linux 的 11 个按名入口都从 `get_tree().get_root()` 取得根节点。缺失根窗口会走 `src/graphwar_nodes.rs:8:62`。入口、按名递归和按类型递归分别有 11、17、1 个实例。由 `re/tools/graphwar_nodes_oracle.py` 读出真实类注册名，见 `fixtures/graphwar_nodes_truth.jsonl`。三类方法均在 `GraphwarNodes` 的真实泛型实现中调用。
 
 ### 25.2 11 个入口与递归
 
@@ -566,7 +566,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ### 25.4 调用方
 
-〔观测〕`0x3ab590` 的目标为 `GraphwarRootNode`，有 24 个直接调用点。`0x3aafa0` 与 `0x3ab190` 分别取 `VBoxContainer` 和 `Control`。大厅 `new 0x3ef990` 取两个按钮和 LAN 列表，注册 `0x3f0090` 与 `0x3f0070`，随后在 `0x3efd4b` 调本地按钮方法。两闭包经 `WeakCaller::call_0 0x3d2b50` 进入独立的 `0x3ef5f0` 与 `0x3ef7c0`，切换互斥状态并清除旧列表。见 `tools/weak_caller_oracle.py`。
+〔观测〕`0x3ab590` 的目标为 `GraphwarRootNode`，有 24 个直接调用点。`0x3aafa0` 与 `0x3ab190` 分别取 `VBoxContainer` 和 `Control`。大厅 `new 0x3ef990` 取两个按钮和 LAN 列表，注册 `0x3f0090` 与 `0x3f0070`，随后在 `0x3efd4b` 调本地按钮方法。两闭包经 `WeakCaller::call_0 0x3d2b50` 进入独立的 `0x3ef5f0` 与 `0x3ef7c0`，切换互斥状态并清除旧列表。见 `re/tools/weak_caller_oracle.py`。
 
 ## 26. `graphwar_player_screen_control.rs` 规格（8 个函数；写 `GraphwarPlayerConfig` 的地方）
 
@@ -574,7 +574,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 - **结论**：`lock` / `pending` / `unlock` 只改**可见性**（`call *0x9ba978(node,bool)`），不动档案；结构体 `+0x00` = 档案、`+0x10`/`+0x18` = 查找起点；`load_items` 里三个 loader 已被内联。
 - **证据**：`fixtures/name_to_addr.tsv` 的 8 条唯一锚：`load_items 0x4f57d0`(`0x1fa0`，`113:39`+8 条内联锚)、`hat_button_pressed 0x4f77a0`(`131:28`)、`face_button_pressed 0x4f7870`(`127:28`)、`skin_button_pressed 0x4f7940`(`0x270`，`118:28`/`120:118`/`123:68`)、`update_buttons_background 0x4f8050`(`0x2e0`)、`lock 0x4f8850`、`unlock 0x4f8990`、`pending 0x4f8ad0`（后三个各 `0x140`）。
 - **档位**：观测。
-- **否证 / 结案**：**`0x9ba978` = `CanvasItem::set_visible`**（本例结清的旧"未知"，见 §15.5 / §20）；`set_skin 0x417e20` / `set_face 0x417d50` / 帽子同形的写入偏移实测都对，`+0x48`/`+0x90`/`+0xa8`/`+0xac` 四个偏移亦对。复跑 `python3 tools/addr_probe.py dis 0x417c70`。
+- **否证 / 结案**：**`0x9ba978` = `CanvasItem::set_visible`**（本例结清的旧"未知"，见 §15.5 / §20）；`set_skin 0x417e20` / `set_face 0x417d50` / 帽子同形的写入偏移实测都对，`+0x48`/`+0x90`/`+0xa8`/`+0xac` 四个偏移亦对。复跑 `python3 re/tools/addr_probe.py dis 0x417c70`。
 
 ### 26.1 分母：8 个函数 + 22 个锚
 
@@ -595,9 +595,9 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 - **〔观测〕布局与构造**：Linux 构造器 `new 0x416350`（Win `0x180173a90`、arm64 `0x3914f4`；唯一调用方 `<GraphwarRootNode as INode>::init` `0x3a2311` 经 GOT `0x9ba760`）形成 `0xb0` 字节对象：七个 String 为名字 `+0x00`、保存用皮肤/脸/帽 `+0x18/+0x30/+0x48`、当前显示皮肤/脸/帽 `+0x60/+0x78/+0x90`；计数 `u32 +0xa8`，开关 `bool +0xac`，静音 `bool +0xad`。两组外观初值均为 `yellow / regular_eyes / soldier_helmet`，计数 0，开关桌面端（Linux、Windows 和 macOS 两个架构）为 `true`（Android arm64 `0x391678` 为 `false`），静音 `false`；随后调用 `load`（GOT `0x9bb6c8 -> 0x4166b0`）。字段名 `saved_*` / `selection_unlocked` 是按行为起的〔推断〕名称，不是恢复出的原名；`+0x18..+0x5f` 不是旧 Rust 模型的解锁集合。
 - **〔逐位：读盘 `load 0x4166b0` 与 OS 名字回退〕**：`load`（Win `0x180173de0`、arm64 `0x3917d4`）以 `READ=1` 打开 `user://player.config`。打开成功时读取 `get_as_text()`，按 `str::lines()` 逐行遍历，对每行执行无界 `line.split(':').collect::<Vec<&str>>()`（多冒号行丢弃 `parts[2..]`）；当 `parts.len() >= 2` 时对 `parts[0]`/`parts[1]` 做 Unicode `str::trim()`，精确匹配小写键 `name` / `skin` / `face` / `hat` / `muted`（`muted` 按 `value.parse::<bool>().unwrap_or(false)` 覆写，任意非 `"true"` 均置 `false`）。循环结束后（仍在 `if Some(file)` 内）：若 `selection_unlocked`（`+0xac`）为真则将当前 `skin/face/hat` 克隆回 `saved_*`（即使文件为空也执行），随后调用 `file.close()`；打开失败则同时跳过克隆与 `close()`。文件处理后若 `name.is_empty()`，按序查询 `Os::singleton()`：`has_environment("USERNAME") -> get_environment("USERNAME")`，否则 `has_environment("USER") -> get_environment("USER")`，否则 `"player"`（不对环境变量值做 `trim` 或二次判空，`USERNAME=""` 即止步）。`load` 从不调用 `save()`，不修改 `change_counter` 或 `selection_unlocked`。
 - **〔逐位：写盘 `save 0x417560`、5 处调用方与状态变更〕**：穷举直接调用与 GOT 槽（阳性对照 `0x9bac98` = 2 命中）确认 `save`（`0x417560`）全库恰有 5 处调用方：`set_hat 0x417c70` / `set_face 0x417d50` / `set_skin 0x417e20`、`PlayerShowcase::on_text_change 0x4efd70`（内联 `set_name`，Win `0x180175550`）与 `GraphwarRootNode::process_button_pressed` 的 `"toggle_mute"` 分支 `0x3b17c9`（内联 `set_muted`，Win `0x180175670`）。`set_hat/face/skin` 在 `+0xac` 为真时先更新对应 `saved_*` 并调用 `save`，再更新当前字段与计数 wrapping 加一（打开失败仍更新当前值与计数；`+0xac` 为假只改当前值与计数）。`set_name`（`on_text_change`）与 `set_muted`（`toggle_mute`）均不受 `+0xac` 影响，先写字段并调用 `save()` 再将 `+0xa8` wrapping 加一，且 `on_text_change` 不调用 `queue_redraw()`（`src/player_showcase.rs` 已删除多余的 `queue_redraw()`）。档案 `lock 0x4173f0` 置 `+0xac=false` 并把 `saved_*` 重置默认、当前三项不变；`unlock 0x417ba0` 置 `+0xac=true` 并将当前三项复制到 `saved_*`；两者均递增计数且不写文件，与 §26.3 的控制器可见性方法不同。`save` 以 `WRITE=2` 打开 `user://player.config`，失败即返回；成功写出 `name: {名字}\nskin: {保存用皮肤}\nface: {保存用脸}\nhat: {保存用帽}\nmuted: {true或false}\n` 后 `close`。
-- **证据及复跑**：固定 Linux `.so` SHA256 `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187`；运行 `.reference/venv/bin/python tools/player_config_oracle.py --check` 重新执行全部 10 个入口（`new`/`load`/`on_text_change`/`toggle_mute`/`set_hat`/`set_face`/`set_skin`/`lock`/`unlock`/`save`）的 **110 条**原版机器码场景并校验 `fixtures/player_config_truth.jsonl`（含状态、写出字节、`read_opens`/`write_opens`/`closes`/`env_calls` 调用序列、Rc/RefCell 平衡与零 GString 泄漏），再用 `cargo test --offline --test player_config_truth` 验收 Rust 实现。分配器及 FileAccess/Os/RTTI/refcount 接缝在机器码对拍中被替换，不包含异常展开或真实 Godot 文件系统等价性。
-- **〔Wave 2 已完成：PlayerScreen 整屏切换〕**：`GraphwarRootNode` 在 `init` 中读取 `user://player.config` 建立共享 `player_config: Rc<RefCell<GraphwarPlayerConfig>>`（`+0x16a8`），并在存在真实 `SkinsVbox` 时于 `ready` 挂载当时的 `LivePlayerScreenControl`（现行入口见 [§99](#99-玩家页商品加载与刷新)）（`+0x16e0`：`Rc::new_cyclic`、桌面端 `new() -> unlock()`、皮肤为裸 `GraphwarButton`、脸/帽实例化原版 `res://shop_button_entry.tscn` 的 `"Button"`、每行 3 个 `insert_button_in_vbox`、原生 `+0x40` `WeakCaller` 闭包、`lock`/`unlock`/`pending` 与 `IAP_holder` 信号）。仿制 GDScript 已删除：`client/src/screens/player_screen.gd`（354 行）+ `client/src/play/player_showcase.gd`（46 行）= **400 行**，`client/src/app/store.gd` 退役 `[profile]` 段，`client/scenes/screens/shop_button_entry.tscn` 与 `recovered-src/` 逐字节相同。接缝 trait（`PlayerConfigFile` / `PlayerConfigReadFile` / `PlayerConfigEnv` / `GodotPlayerConfigFile` / `GodotPlayerConfigEnv`）归属 `src/_scaffold/`。
-- **整屏验收（观测）**：本机 Xvfb 1920×1160 对原版 2.0.60 Linux 二进制（`tools/frame_capture.py --flow player` + `tools/frame_diff.py`，在 player-cutover 工作树、提交 `5861b8d3` 上运行）三种状态均为 `tol>32: 0 px`：① 空 `HOME`（无 `player.config`，且不产生多余写盘）`player_skins`/`player_faces`/`player_hats`；② 预置 `player.config`（`cutover-test`/`red`/`anime_eyes`/`crown`/`muted: true`，两侧文件均未被改写）；③ 真实 X11 点击 `blue`→`anime_eyes`→`mohawk` 并改名 `liveclick` 后，两侧落盘 `user://player.config` **69/69 字节一致**（`name: liveclick\nskin: blue\nface: anime_eyes\nhat: mohawk\nmuted: false\n`）。`global_triage.py --denom-outside` 的 `real-missing` 保持 **`0/132`**（`graphwar_player_config` 8/8，`tools/test_player_config_accounting.py` 防回归）。C-19 已关闭（见 [CONFLICTS.md](CONFLICTS.md)）。
+- **证据及复跑**：固定 Linux `.so` SHA256 `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187`；运行 `.reference/venv/bin/python re/tools/player_config_oracle.py --check` 重新执行全部 10 个入口（`new`/`load`/`on_text_change`/`toggle_mute`/`set_hat`/`set_face`/`set_skin`/`lock`/`unlock`/`save`）的 **110 条**原版机器码场景并校验 `fixtures/player_config_truth.jsonl`（含状态、写出字节、`read_opens`/`write_opens`/`closes`/`env_calls` 调用序列、Rc/RefCell 平衡与零 GString 泄漏），再用 `cargo test --offline --test player_config_truth` 验收 Rust 实现。分配器及 FileAccess/Os/RTTI/refcount 接缝在机器码对拍中被替换，不包含异常展开或真实 Godot 文件系统等价性。
+- **〔Wave 2 已完成：PlayerScreen 整屏切换〕**：`GraphwarRootNode` 在 `init` 中读取 `user://player.config` 建立共享 `player_config: Rc<RefCell<GraphwarPlayerConfig>>`（`+0x16a8`），并在存在真实 `SkinsVbox` 时于 `ready` 挂载当时的 `LivePlayerScreenControl`（现行入口见 [§99](#99-玩家页商品加载与刷新)）（`+0x16e0`：`Rc::new_cyclic`、桌面端 `new() -> unlock()`、皮肤为裸 `GraphwarButton`、脸/帽实例化原版 `res://shop_button_entry.tscn` 的 `"Button"`、每行 3 个 `insert_button_in_vbox`、原生 `+0x40` `WeakCaller` 闭包、`lock`/`unlock`/`pending` 与 `IAP_holder` 信号）。仿制 GDScript 已删除：`client/src/screens/player_screen.gd`（354 行）+ `client/src/play/player_showcase.gd`（46 行）= **400 行**，`client/src/app/store.gd` 退役 `[profile]` 段，`client/scenes/screens/shop_button_entry.tscn` 与 `recovered-src/` 逐字节相同。接缝 trait（`PlayerConfigFile` / `PlayerConfigReadFile` / `PlayerConfigEnv` / `GodotPlayerConfigFile` / `GodotPlayerConfigEnv`）归属 `re/scaffold/`。
+- **整屏验收（观测）**：本机 Xvfb 1920×1160 对原版 2.0.60 Linux 二进制（`re/tools/frame_capture.py --flow player` + `re/tools/frame_diff.py`，在 player-cutover 工作树、提交 `5861b8d3` 上运行）三种状态均为 `tol>32: 0 px`：① 空 `HOME`（无 `player.config`，且不产生多余写盘）`player_skins`/`player_faces`/`player_hats`；② 预置 `player.config`（`cutover-test`/`red`/`anime_eyes`/`crown`/`muted: true`，两侧文件均未被改写）；③ 真实 X11 点击 `blue`→`anime_eyes`→`mohawk` 并改名 `liveclick` 后，两侧落盘 `user://player.config` **69/69 字节一致**（`name: liveclick\nskin: blue\nface: anime_eyes\nhat: mohawk\nmuted: false\n`）。`global_triage.py --denom-outside` 的 `real-missing` 保持 **`0/132`**（`graphwar_player_config` 8/8，`re/tools/test_player_config_accounting.py` 防回归）。C-19 已关闭（见 [CONFLICTS.md](CONFLICTS.md)）。
 
 ## 27. `graphwar_audio_control.rs` 规格（音效 ↔ 游戏事件已解）
 
@@ -623,7 +623,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 - **结论**（a）**靶子复原的判定点**在 `GameStateManager::queue_end_turn_trigger::{{closure}}`（arm64 **`0x4abc00`**，`0x58c`）：回合末、两队都还有人活着、`self[+0x11d]==1` ⇒ 遍历 `target_manager` 的集合并 `life.set_alive(id, 1, 0)`（`0x4abea8`–`0x4abef8`）；同一段还 `turn_count += 1` 并 `add_event(TurnCountInfo{58, turn_count})`（`0x4abc20`–`0x4abc5c`）。
 - 〔观测〕`EntityEffectInfo`（56）登记实体死亡时选用的种类。`EffectInfo`（44）另带特效 ID、坐标和起始 tick，经第 14 槽交给绘制器。〔逐位〕枚举 0 到 3 依次为 `ExplosionEffect/DeathEffect/SparkEffect/AshEffect`，字符串在 `0x19caf8`。
 - **结论**（c）**录像 = H.264 + MP4**，不是"猜错的名字"：`openh264::encoder::Encoder::new`（`0x4499b0`）/`encode_at`（`0x449cb0`）/`EncodedBitStream::write_vec`（`0x449cd8`）+ `minimp4::Mp4Muxer::init_video`（`0x449550`）/`writer::write_mp4`（`0x449564`）/`MP4E_close`；帧率 `mov w1,#0x3c` = **60**。
-- **证据**：`tools/callers.py --module …` 逐模块；arm64 符号名（不是猜的）；全文 `bl` 扫描（`0x466f14` 那条计数表只有 6 条 `bl`）。
+- **证据**：`re/tools/callers.py --module …` 逐模块；arm64 符号名（不是猜的）；全文 `bl` 扫描（`0x466f14` 那条计数表只有 6 条 `bl`）。
 - **档位**：逐位（特效判别值、编码器调用）/ 观测（录像写入时机）。
 
 ### 29.3 死亡时发哪个特效
@@ -649,7 +649,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ### 30.2 `function_token` —— 16 字节 token + 一张字符串表
 
-- **[逐位]** `FunctionToken::new` 见 `0x4eda69 → [0x9bac20] → 0x47fd60` 和 `0x446ed8 → 0x3c0da0`。片段构造结果为 16 字节，只有常量含有效负载。`tools/math_function_oracle.py` 对照 42 个独立片段与完整公式中匹配到的片段。
+- **[逐位]** `FunctionToken::new` 见 `0x4eda69 → [0x9bac20] → 0x47fd60` 和 `0x446ed8 → 0x3c0da0`。片段构造结果为 16 字节，只有常量含有效负载。`re/tools/math_function_oracle.py` 对照 42 个独立片段与完整公式中匹配到的片段。
 
 ### 30.3 `graphwar_crash_reporter` —— 崩溃日志的上报端
 
@@ -830,7 +830,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 - **结论**：四个类都**真的画出了东西**（截图/像素观测）；`draw` 的被调 API 已按 GOT 槽表落定：`draw_arc` → 槽 **`0x9bc020`**（字面量 `0x19f9d0` → 包装 `0x8abca0`），全 `.text` 只有 **5** 条 `call *…(%rip)`：`EntityDrawer::draw 0x4b2890` ×3 + `GraphwarLongPressAnimation::draw 0x4d8100` ×2（`0x4d8485` …）；`draw_polygon` → 槽 **`0x9bc238`**（`EffectDrawer::draw` ×1，`0x4e1d8f`）。
 - **结论**：形参对齐（`draw_arc` 9 个）：6 个 f32（`xmm0..xmm5`）+ int（`esi=0x1e`=30）+ 颜色指针（`rdx`）+ bool（`ecx=0`）—— 与 `draw_arc(center, radius, start_angle, end_angle, point_count, color, width, aa)` 对上。
-- **证据**：`tools/ptr_slots.py 0x9bc020`（槽 → 包装 → 调用点）。
+- **证据**：`re/tools/ptr_slots.py 0x9bc020`（槽 → 包装 → 调用点）。
 - **档位**：观测。
 - **否证**：**就地更正** —— 某两个类的绘制曾被记成"两层矩形"，实际是 **`draw_arc`**（`0x1e`=30 个点）；`docs/16` §18 里"被调 API 未知"这一条至此落定。
 
@@ -859,7 +859,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 - **结论**：105 个原版 `.gd` 的分母：**A 类"现在就能直接换" 40 个 / 820 行**；**B1 等 `PlayScreen` 装配 5 个 / 149 行**；**B2 平台桥 6 个 / 491 行**（桌面/headless 永远用不上）；**B3 空文件 1 个 / 1 行**；**B4 插件 53 个 / 2749 行**（永远不能换，AdMob 等）。
 - **结论**：最小试验证明"原版 `.gd` 挂在我们注册的节点上"可行 —— 旗舰例：原版 `CampaingLevelsButtons.gd` 能驱动**我们注册的** `GraphwarButton`（`new()` + `set_name` + `add_child` 的 21 个关卡按钮）；`AdContainer.gd` 分三步（原样跑 → 有节点缺成员 → 补 2 个成员）暴露"我方节点必须补齐原版脚本用到的成员"。
-- **证据**：57 条 headless 断言；`recovered-src/MANIFEST.tsv` 与 `tools/pck_extract.py`。
+- **证据**：57 条 headless 断言；`recovered-src/MANIFEST.tsv` 与 `re/tools/pck_extract.py`。
 - **档位**：观测（可换性、行数）/ 推断（工作量与先后顺序，缺的是逐文件接线验证）。
 - **注意**：这 105 个**全是小控件 + 插件**，没有 `play_screen`/`lan_lobby` 控制器 —— 这是 `AGENTS.md` §0.4 那条边界的直接判据。
 
@@ -983,7 +983,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 - **结论**：`GraphwarGameClient::process` 的 x86 地址 = **`0x518400`**，四条互不依赖的证据：① Location 锚（arm64 名经 `(file,line,col)` join，`fixtures/name_to_addr.tsv` 第 266 行）② Windows 2.0.60 同名同形（PE `_ZN12graphwarrust20graphwar_game_client18GraphwarGameClient7processE` @ RVA `0x133390`）③ arm64 未 strip 符号同形（`0x40ac00`，344 B，体内四个 `bl` 目标全有名）④ x86 体内唯一性（`call 0x519450` 全 `.text` 只 3 处：`0x4500c0` 两处 + **`0x518484`**）。
 - **结论**：泵挂在 **60 Hz 定步循环**里：墙钟时基（不读 `delta`）、欠几个 tick 转几圈、每圈"先 tick 后泵"；frida 两次独立运行都是 `process` **每帧 1 次**、泵 **60 Hz**。
-- **证据**：`.reference/venv/bin/python tools/addr_probe.py callers 0x519450` ⇒ 3 处；frida 运行时观测。
+- **证据**：`.reference/venv/bin/python re/tools/addr_probe.py callers 0x519450` ⇒ 3 处；frida 运行时观测。
 - **档位**：观测（身份、频率、顺序）/ 未知（原版门 `[backend+0x1e0]` 在我方没有对应物）。
 - **否证**：旧记"`0x515dc0` 里的两个 `call` 是内联后的 ReplayPlayer/GameClient `process`、x86 未定位"**不成立**（`0x515dc0` = `GraphwarBackend::process`，它每帧调一次 `0x518400`）。
 
@@ -1011,7 +1011,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 - **结论**：原版画谁 = `LifeManager::get_alive`（**`0x454950`**，`0x454950..0x454b32`，482 B）+ `TurnManager::is_on_turn`（**`0x462b50`**，`0x462b50..0x462c07`，183 B）；`get_alive` 按 `u32` id 查第一张表（`+0x18`）里的 8 字节值、返回**值里的第 1 个字节**，查不到**返回 `2`**；`is_on_turn` = `id ∈ get_current_turn_soldiers() ∪ get_current_turn_players()`。
 - **结论**：门在 `draw` 里的用法（观测）：`0x4b3199 call get_alive` → `0x4b32e2 test r14b,r14b`；`0x4b31ac call is_on_turn` → `0x4b34c3 test bl,bl`；两处 `je 0x4b37f0`（循环尾）⇒ 两门**都真**才画。
-- **证据**：`python3 tools/addr_probe.py dis 0x454950`；`0x46c2c0`/`0x46b740`（两 manager 的取用）。
+- **证据**：`python3 re/tools/addr_probe.py dis 0x454950`；`0x46c2c0`/`0x46b740`（两 manager 的取用）。
 - **档位**：逐位（两个门函数体）/ 观测（`draw` 里的使用点）。
 
 ### 49.5 仍是推断 / 未知
@@ -1106,15 +1106,15 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ## 56. 回放的驱动搬进 Rust：`GwReplayDriver` —— 按 tick 推进，不按帧
 
-- **结论**：回放驱动按 **tick** 推进（不按帧、不按墙钟），60 tick/秒（`docs/14-turn.md` 观测）；落在 `src/_scaffold/replay_driver.rs`（`GwReplayDriver`），GDScript 侧只剩"把 tick 画出来"。
+- **结论**：回放驱动按 **tick** 推进（不按帧、不按墙钟），60 tick/秒（`docs/14-turn.md` 观测）；落在 `re/scaffold/replay_driver.rs`（`GwReplayDriver`），GDScript 侧只剩"把 tick 画出来"。
 - **结论**：`stats().pumps == stats().ticks` 是**两条独立计数**（tick `0x518499` → 泵 `0x51849f`，一个循环体里先 `ticks += 1` 再 `pumps += 1`）⇒ 可自查，不是同一个变量除以二。
-- **证据**：`0x518499`/`0x51849f`；`tools/frida_replay_clock.py`（运行时时钟）；`docs/14-turn.md`。
+- **证据**：`0x518499`/`0x51849f`；`re/tools/frida_replay_clock.py`（运行时时钟）；`docs/14-turn.md`。
 - 〔观测〕本节记录旧驱动的验证。`0x4c6f40` 负责列表，实际播放从后端 `0x515dc0` 进入，详见 §65。
 - **否证**：旧记"回放按帧推进"作废。
 
 ### 56.2 落地位置（文件 / 类型 / 接口）
 
-- `src/_scaffold/replay_driver.rs`：`GwReplayDriver`（`begin`/`advance`/`snapshot`）；几何与颜色照内核重算。
+- `re/scaffold/replay_driver.rs`：`GwReplayDriver`（`begin`/`advance`/`snapshot`）；几何与颜色照内核重算。
 
 ### 56.3 按 tick 怎么走：五条真值 → 代码落点 → 断言
 
@@ -1180,7 +1180,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 - **结论**：三个处理器搬回原版模块文件（函数体一字未改）：`handle_tick`（`0x470840` / 816 B）→ `impl Match` in `src/graphwar_game_state_manager.rs`、`handle_graphics_info`（`0x4741a0`，arm64 `0x4aa304`）、`entity_removed` 处理器（`0x476a20`）；事件层 = `SUBSCRIBED_EVENTS[7]`（名字 / 判别值 / 原版处理器名 / 订阅点 `0x477c92…` / 处理器入口 / 体内 `add_event` 数 / 我方是否实现）。
 - **结论**：另外 4 个处理器（`new_connection 0x477140` / `connection_removed 0x477540` / `function_points 0x4758b0` / `chat_message 0x473d00`）在 `src/` 里**一行都没有** ⇒ 仍缺。
-- **证据**：`.reference/venv/bin/python tools/addr_probe.py --so .reference/game/libgraphwarrust.so dis 0x477bc0 | grep -c "slot 0x9bac88"` ⇒ **7**。
+- **证据**：`.reference/venv/bin/python re/tools/addr_probe.py --so .reference/game/libgraphwarrust.so dis 0x477bc0 | grep -c "slot 0x9bac88"` ⇒ **7**。
 - **档位**：观测（搬迁前后函数体相同）。
 
 ### 60.5 为什么仍不升档
@@ -1190,7 +1190,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 - **结论**：主菜单做到 **0 像素差**（正版二进制 vs 我方帧）；回放列表 / 回放屏 / 播完三屏当时**不过**，而且差距的性质是**元素缺失**（士兵、靶子、名字标签、播完态画面）而不是"版式差几像素"。
 - **结论**：回放屏的版式对照用同一份回放 `1793897298`（可复跑的前提：两侧喂同一份 replay + 同一 tick）。
-- **证据**：`tools/frame_capture.py` 的差值表（口径 `tol>32`）；真帧。
+- **证据**：`re/tools/frame_capture.py` 的差值表（口径 `tol>32`）；真帧。
 - **档位**：观测（像素差）/ 未知（回放屏播放时钟，当时见 `0x4c6f40` 未解，§65 结案为"没有时钟"）。
 
 ### 61.4 时钟：`load()` 之后该不该自己走
@@ -1201,7 +1201,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 - **结论**：`_begin_replay()` **不 `play()`** —— 时钟放到"载入态"，曲线按 tick 揭示（`(fractional_tick − active_tick) × 30`，§69）；`_set_replay_layout(on)` 是一块开关，全部按 `play_screen.tscn` 的**静态结构**摆（不靠代码手算）。
 - **结论**：`GwFunctionInput.read_only` = 按"不可编辑"画（颜色 + 底色 + 光标），不是简单 `editable=false`。
-- **证据**：`client/src/screens/play_screen.gd` / `client/src/play/function_input.gd`；`tools/frame_capture.py --flow replay --seed-replays`（缺 seed 会给出假 0 px）。
+- **证据**：`client/src/screens/play_screen.gd` / `client/src/play/function_input.gd`；`re/tools/frame_capture.py --flow replay --seed-replays`（缺 seed 会给出假 0 px）。
 - **档位**：观测（版式对真帧）。
 
 ### 62.2 `_set_replay_layout(on)`：一块开关，按 `play_screen.tscn` 的静态结构摆
@@ -1216,7 +1216,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 - **结论**：一行 = **[录制时间(带秒·UTC)] [关卡名] [4 个模式图标] [▶]**；整屏做到 **0 像素差**。
 - 〔观测〕列表左侧的 UTC 时间来自**文件名**，对局名来自最后一条 `GameNameInfo`。后者缺席或为空就不建行。现由 `GraphwarReplayScreenControl` 从读取器的 `EventInfo` 中提取，见[验证 §32](06-verification.md#32-回放列表与点击回读)。
-- **证据**：真帧（正版二进制）；`tools/frame_capture.py --flow replay --seed-replays`。
+- **证据**：真帧（正版二进制）；`re/tools/frame_capture.py --flow replay --seed-replays`。
 - **档位**：观测（行结构、像素差）。
 - 〔观测〕`client/scenes/screens/replay_lobby.tscn` 的 `ClipButton` 已设置 `clip_children = 2`。
 
@@ -1228,7 +1228,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 - **结论**：两处**源码级**修正就把两屏做到**逐像素相同**：① `clip_children = 2` —— 返回键圆角外侧那 **152 px** ② 21 个关卡数字的**字色是引擎默认主题的三档**，不是 app 主题的白。
 - **结论**：这两条的判据都在 `recovered-src/` 的原版 `.tscn`/`.tres` 与真帧里，不是"看着像"。
-- **证据**：真帧逐像素；`recovered-src/` 的 `.tscn`；`tools/frame_capture.py`。
+- **证据**：真帧逐像素；`recovered-src/` 的 `.tscn`；`re/tools/frame_capture.py`。
 - **档位**：观测 / 逐位（`.tres` 常量）。
 
 ## 65. 回放列表与播放时钟
@@ -1238,7 +1238,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 - **结论**：原版播放时基 = `GraphwarTickHandler` 墙钟（`Instant::now()`）驱动的定步，`delta` **从不被读**；一 tick = **`16_666_666 ns`**（与我方 `TICK_PERIOD_NS` 一致）。
 - **证据**：Linux `0x4c6b40`/`0x4c6cc0`/`0x4c6f40`/`0x4c69a0`、Win `0x180175db0`/`0x180175f30`/`0x180176190`、arm64 `0x4cadfc`/`0x4caeec`/`0x4cb138` 三平台核对；`0x4b5df0` 侧 `get_fractional_tick 0x519530` 喂点。
 - **档位**：逐位 / 观测（主线程每帧 1 条列表加载器、无时钟、定步形状）。
-- 〔观测〕后端同时持有播放器和内联客户端。时钟、队列与管理器来自该客户端。`0x3d7380` 在客户端 `0x518400` 前运行，正常帧读到当前 tick，跳转 `0x3d61a0` 停在目标 tick 之前。原先接受浮点 `dt` 的分析入口保留在 `src/_scaffold/replay.rs`。复跑见[验证 §31](06-verification.md#31-回放播放与检查点)。
+- 〔观测〕后端同时持有播放器和内联客户端。时钟、队列与管理器来自该客户端。`0x3d7380` 在客户端 `0x518400` 前运行，正常帧读到当前 tick，跳转 `0x3d61a0` 停在目标 tick 之前。原先接受浮点 `dt` 的分析入口保留在 `re/scaffold/replay.rs`。复跑见[验证 §31](06-verification.md#31-回放播放与检查点)。
 
 ## 66. 视图层迁移快照（T10，2026-11-26）
 
@@ -1253,9 +1253,9 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ## 67. `tools/frame_capture.py --flow match`：对局屏怎么采
 
-- **结论**：对局屏没有"直接打开就能比"的入口 ⇒ 采集脚本**自己起一个脚本化协议服务器**（`tools/match_serve.py`），两侧喂**同一份剧本**，否则两侧都会停在同一个错误画面而假装通过。
+- **结论**：对局屏没有"直接打开就能比"的入口 ⇒ 采集脚本**自己起一个脚本化协议服务器**（`re/tools/match_serve.py`），两侧喂**同一份剧本**，否则两侧都会停在同一个错误画面而假装通过。
 - **结论**：服务器说话的方式 = 一串按 tick 排好的线上事件（`match_serve.py` 里的剧本），采集侧要保证"同样的 tick 边界截同样的帧"。
-- **证据**：`python3 tools/frame_capture.py --flow match …`；详见 `docs/06-verification.md`。
+- **证据**：`python3 re/tools/frame_capture.py --flow match …`；详见 `docs/06-verification.md`。
 - **档位**：观测。
 - **陷阱**：`--flow replay` **必须**带 `--seed-replays`（缺则假 0 px，脚本已加硬闸）。
 
@@ -1308,7 +1308,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 - **结论**：剩下 13 屏有了像素真值：**四个小弹窗本身几乎逐像素相同**，残差全在 **LAN 大厅 / GameSetup / 对局屏**三块底图。
 - **结论**：采集过程中另外看到 **6 条客户端行为差异**（不是版式：进出屏顺序、按钮可点性、默认选中态一类），逐条记在 `docs/06`。
-- **证据**：`tools/frame_capture.py` 逐屏差值表（口径 `tol>32`）；三件必须先就位（资产 / `--import` / `serve_match`）。
+- **证据**：`re/tools/frame_capture.py` 逐屏差值表（口径 `tol>32`）；三件必须先就位（资产 / `--import` / `serve_match`）。
 - **档位**：观测。
 
 ### 72.1 逐屏 → 落到哪个文件/函数
@@ -1415,7 +1415,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 - **结论**：装上原版 `.tscn` 要两步：① 铺 `res://` **扁平别名层**（原版 `.tscn` 里的 `res://<Name>.gd`/`.tres` 路径必须能解析）② 原版 `.tscn` 的**根节点没有 `script`** ⇒ 脚本必须在**进树之前**挂。
 - **当前检出与构建**。〔观测〕Git 中 `client/` 根目录的 45 份 `.gd` 为符号链接，44 份指向 `src/views/`，`Ad_holder.gd` 指向 `tools/recovered_ad_holder_stub.gd`。Windows 可能将链接检出为路径文本。[一键构建](18-build.md)在临时工程内按这两种来源复制脚本，原工作树保持不变。
 - **结论**：剩下 13 屏当时一份都装不上，原因**不是资产缺失**，是**我们自己的断言把方向挡住了**（§82 解掉）。
-- **复核**。`git ls-files -s -- client` 中模式 `120000` 表示符号链接。用 `git show HEAD:client/AdContainer.gd` 可读到目标 `src/views/AdContainer.gd`。临时工程的复制规则见 `tools/build_client.py`。
+- **复核**。`git ls-files -s -- client` 中模式 `120000` 表示符号链接。用 `git show HEAD:client/AdContainer.gd` 可读到目标 `src/views/AdContainer.gd`。临时工程的复制规则见 `re/tools/build_client.py`。
 - **历史方案**。PR #1 的 37 份继承脚本用一行 `extends` 转向视图文件。这个数量和写法只描述当时的方案。
 - **内容核对**。〔逐位〕`b7c001a` 的 `client/src/views/` 下 44 份脚本和 `client/scenes/screens/` 下 20 份场景均与 `recovered-src/` 对应文件逐字节一致。比较时将 `game_setup.tscn` 对应到 `GameSetup.tscn`，其余按同名文件比较。该结论只涉及文本内容。
 
@@ -1425,7 +1425,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ## 81. 两个新脚手架类：`GwNetConsts` 与 `GwFunctionEdit`
 
-- **结论**：两个类不是加功能，是**去掉两个真相源**：`GwNetConsts`（`src/_scaffold/net_constants_class.rs`，父类 `RefCounted`）= 网络真值取值口；`GwFunctionEdit`（`src/_scaffold/function_input_rules_class.rs`，父类 `RefCounted`）= 函数输入/键盘规则出口。
+- **结论**：两个类不是加功能，是**去掉两个真相源**：`GwNetConsts`（`re/scaffold/net_constants_class.rs`，父类 `RefCounted`）= 网络真值取值口；`GwFunctionEdit`（`re/scaffold/function_input_rules_class.rs`，父类 `RefCounted`）= 函数输入/键盘规则出口。
 - **结论**：常量与真值一一对应（逐位）：`connect_timeout_secs() = 30.0`（`graphwar_client_connection_handler::CONNECT_TIMEOUT_SECS`，arm64 `0x48dccc mov …`）、`entry_ttl_ms() = 10000`（`graphwar_lan_broadcaster_v6::ENTRY_TTL_SECS` × 1000，arm64 `0x3de6e4 cmp x0,#0xa` + `b.lo`）、`broadcast_period_secs() = 1.0`（arm64 `0x3de7c8`–`0x3de7d4`）。
 - **证据**：`src/…:261` / `:154` / `:158` 三处原版常量；arm64 立即数。
 - **档位**：逐位（三常量）/ 观测（类的接线形状）。
@@ -1491,7 +1491,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 - **结论**：三种断言必须分清：**契约断言**（`ClassDB.class_exists`、方法表、信号连上、`@export` 往返）只证明接线、**不证明语义**；**回归断言**（计数、冻结字面量）有回归价值但**不是复原证据**；**真值断言**（期望值有外部出处：vaddr / 冻结语料 / 真帧 / `fixtures/` 实测表）才有证据档。
 - **结论**：断言中的期望值不能由被测实现的同一套算术算出 —— 反面案例：`expect_sprite()` 曾把 `src/entity_drawer.rs::sprite_transform` 的算式逐字重写，导致 `scale.x` 漏 `k` 的缺陷长期通过检查（见 `docs/06-verification.md`）。最低门槛：把实现改错时，断言必须失败。
-- **证据**：`fixtures/headless_assertion_audit.tsv`（每行 = 一条断言的 `script/line/tier/sub/kept/reason/condition/message`）；`python3 tools/headless_audit.py`（出表）/ `--list M`（只看镜像档）/ `--self-test`（含类注册与画面翻转对照）/ `--check`（只读逐行核对，检查未分类项和未经审定的镜像断言）。
+- **证据**：`fixtures/headless_assertion_audit.tsv`（每行 = 一条断言的 `script/line/tier/sub/kept/reason/condition/message`）；`python3 re/tools/headless_audit.py`（出表）/ `--list M`（只看镜像档）/ `--self-test`（含类注册与画面翻转对照）/ `--check`（只读逐行核对，检查未分类项和未经审定的镜像断言）。
 - **范围**。静态工具仅分析 `SCRIPTS` 列出的 14 份脚本，按 `ok(...)` 调用点计数。画面翻转的固定缩放属于回归断言。三个保留项分别检查标签布局写入和两次批边界差分。全套运行另含其他 `*_check.gd`、`*_probe.gd` 和 `selftest.gd`，不从静态表推算运行时通过数。
 - **档位**：观测（审计表）/ 自定（三档判据是我方标准）。
 
@@ -1619,11 +1619,11 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 1. `0x4b6b0b` 经槽 `0x9bad70 → 0x8aea80` 对每个 `Line2D` 发起 `Node::queue_free`。空线也会释放。
 2. `0x4b6b26 → 0x4971e0` 清空哈希表。下一帧即使仍无客户端，也不会再次释放这批线。
 
-〔观测〕复原端把两个绘制器放回棋盘的 Rust 字段，测试入口在 `src/_scaffold/plane_probes.rs`，控件使用引擎分配的名字。实机通过弱引用取得当前后端，导出的 `game_client_present` 只供脱离后端的场景控制。〔未知〕原版声明顺序、泛型参数完整写法和内联的构造辅助函数。上表描述原版运行时布局，复原端还有诊断字段，尺寸未对齐。复核见[验证记录](06-verification.md#48-棋盘构造与节点释放)。
+〔观测〕复原端把两个绘制器放回棋盘的 Rust 字段，测试入口在 `re/scaffold/plane_probes.rs`，控件使用引擎分配的名字。实机通过弱引用取得当前后端，导出的 `game_client_present` 只供脱离后端的场景控制。〔未知〕原版声明顺序、泛型参数完整写法和内联的构造辅助函数。上表描述原版运行时布局，复原端还有诊断字段，尺寸未对齐。复核见[验证记录](06-verification.md#48-棋盘构造与节点释放)。
 
 ## 93. Local 房间发现与重入
 
-〔观测〕挂载大厅控件时只连接视图。按 Battle 才启动局域网广播器。`GraphwarBackend` 内联这一份广播器，主线程、列表和 Join 共用房间表。复原用的累计收发量留在 `src/_scaffold/lan_runtime.rs`。默认端口和参数见[局域网广播](09-network.md#41-lan-局域网广播graphwar_lan_broadcaster_v6)。
+〔观测〕挂载大厅控件时只连接视图。按 Battle 才启动局域网广播器。`GraphwarBackend` 内联这一份广播器，主线程、列表和 Join 共用房间表。复原用的累计收发量留在 `re/scaffold/lan_runtime.rs`。默认端口和参数见[局域网广播](09-network.md#41-lan-局域网广播graphwar_lan_broadcaster_v6)。
 
 〔观测〕`client/tools/lan_broadcast_check.gd` 使用 IPv6 回环和真实按钮，先占用 UDP 端口使启动失败，解除占用后验证须先离开大厅再进入。随后同一个发送端连续发送两条记录，列表按帧更新，只有一行。脚本改写按钮元数据，点击 Join 后仍由更新后的游戏端口收到 `NewConnectionRequest`。`selftest.gd` 另在双栈 Linux 上验证 IPv4 映射地址。
 
@@ -1664,7 +1664,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 〔观测〕`RightReplaysButtonsGrid` 的 `GraphwarButton4` 发 `save_clip`，`GraphwarButton3` 发 `save_summary`。根节点按[原版按钮和逐帧记录](06-verification.md#59-回放视频和剪辑检查点) 控制按钮、取图和时间推进，复用现有播放器。`GraphwarVideoWriter` 接收视口 RGB8 或 RGBA8 像素，生成 H.264，封成单视频轨 MP4，最后用 Godot `FileAccess` 写入。未增加音轨或编码尺寸缩放。
 
-〔观测〕片段和摘要写完后都按 iOS、Android 的顺序判断是否调用[相册脚本](19-android.md#9-移动平台相册桥与版本线索)，再释放写入器和显示结果。即使写入报错仍会查找节点并向存在的节点传路径。`python3 tools/album_scene.py` 在 Linux 临时构建中替换媒体路径所见的系统名，使用原脚本和测试用单例对象。〔未知〕真实系统的相册权限和发布结果。
+〔观测〕片段和摘要写完后都按 iOS、Android 的顺序判断是否调用[相册脚本](19-android.md#9-移动平台相册桥与版本线索)，再释放写入器和显示结果。即使写入报错仍会查找节点并向存在的节点传路径。`python3 re/tools/album_scene.py` 在 Linux 临时构建中替换媒体路径所见的系统名，使用原脚本和测试用单例对象。〔未知〕真实系统的相册权限和发布结果。
 
 〔观测〕[窗口测试](../../client/tools/media_capture_check.gd) 加载一份合成回放，设置普通检查点 23、27、30 和剪辑点 8、26、30。从 tick 22 开始录制，片段含 22–26 的 5 帧，摘要含 3 张各持续 30 帧的画面。实际读出并解码的两路视频都是 H.264、60 fps。Linux Godot 4.7.2 开发库与一键构建发布库在 Xvfb 下各得到 640×480。Windows x64 发布 DLL 经 Wine 运行 Windows Godot，得到 640×454。分辨率来自各自视口。没有据此比较两端整帧像素。
 
@@ -1704,9 +1704,9 @@ GW2_MEDIA_CLIENT="$PWD/.gw2-build/client" bash client/tools/media_capture_check.
 
 ```bash
 D="$(mktemp -d)"
-python3 tools/frame_capture.py --side original --flow player --display-num 85 --out "$D/original" --game-arg=-- --game-arg=--broker-address=127.0.0.1:1
-python3 tools/frame_capture.py --side ours --flow player --display-num 86 --out "$D/ours" --game-arg=-- --game-arg=--broker-address=127.0.0.1:1
-python3 tools/frame_diff.py --orig "$D/original" --mine "$D/ours" --screens player_skins,player_faces,player_hats --out "$D/compare.tsv"
+python3 re/tools/frame_capture.py --side original --flow player --display-num 85 --out "$D/original" --game-arg=-- --game-arg=--broker-address=127.0.0.1:1
+python3 re/tools/frame_capture.py --side ours --flow player --display-num 86 --out "$D/ours" --game-arg=-- --game-arg=--broker-address=127.0.0.1:1
+python3 re/tools/frame_diff.py --orig "$D/original" --mine "$D/ours" --screens player_skins,player_faces,player_hats --out "$D/compare.tsv"
 ```
 
 ## 100. 准备页的请求时机
@@ -1812,9 +1812,9 @@ GW2_BROKER_ADDR=off .reference/godot/Godot_v4.7.2-stable_linux.x86_64 \
 
 ```bash
 D="$(mktemp -d)"
-python3 tools/frame_capture.py --side original --flow player-edit --display-num 85 --out "$D/original" --game-arg=-- --game-arg=--broker-address=127.0.0.1:1
-python3 tools/frame_capture.py --side ours --flow player-edit --display-num 86 --out "$D/ours" --game-arg=-- --game-arg=--broker-address=127.0.0.1:1
-python3 tools/frame_diff.py --orig "$D/original" --mine "$D/ours" --screens before_edit,skin_pink,face_blue_eyes,hat_mohawk,after_edit --out "$D/compare.tsv"
+python3 re/tools/frame_capture.py --side original --flow player-edit --display-num 85 --out "$D/original" --game-arg=-- --game-arg=--broker-address=127.0.0.1:1
+python3 re/tools/frame_capture.py --side ours --flow player-edit --display-num 86 --out "$D/ours" --game-arg=-- --game-arg=--broker-address=127.0.0.1:1
+python3 re/tools/frame_diff.py --orig "$D/original" --mine "$D/ours" --screens before_edit,skin_pink,face_blue_eyes,hat_mohawk,after_edit --out "$D/compare.tsv"
 cmp "$(find "$D/original/home" -name player.config)" "$(find "$D/ours/home" -name player.config)"
 ```
 

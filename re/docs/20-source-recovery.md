@@ -14,7 +14,7 @@
 
 | 类别 | 输入 | 输出（`recovered-src/`） | 成功率 | 验证级别 |
 |---|---|---|---:|---|
-| GDScript | 105 `.gdc` | 105 `.gd`（4,210 行 / 90,648 B） | 105/105 | **逐位**（`tools/gdc_verify_source.py` 逐 token 对拍） |
+| GDScript | 105 `.gdc` | 105 `.gd`（4,210 行 / 90,648 B） | 105/105 | **逐位**（`re/tools/gdc_verify_source.py` 逐 token 对拍） |
 | 场景 | 31 `.scn`（25 游戏 + 6 AdMob） | 31 `.tscn`（215,575 B） | 31/31 | **观测**（Godot `SceneState` 往返全等） |
 | 资源 | 22 `.res` | 22 `.tres`（17.48 MB，含 5 个内嵌字形图集的主题） | 22/22 | **观测**（属性表往返全等） |
 | 工程配置 | `project.binary`（ECFG，1,346 B） | `project.godot`（21 项设置） | 1/1 | **观测**（1,346/1,346 B 全解，type 34 = `PackedStringArray`） |
@@ -28,7 +28,7 @@
 
 ## 2. 回收方法与已知有损项
 
-1. **`.gdc` → `.gd`**：使用 GDRE Tools v2.7.4（`--recover --scripts-only --bytecode=4.5.0`，字节码版本 101）按原目录树恢复（避免 `addons/admob/` 下同名 `MobileAds.gdc` 互相覆盖），再用 `tools/gdc_verify_source.py` 将恢复出的 `.gd` 重新词法化并与 `.gdc` token 流逐项比对，结果 **105/105 逐 token 一致**〔逐位〕。空白行、注释与负号空格排版在 `.gdc` 中原本就不存在。
+1. **`.gdc` → `.gd`**：使用 GDRE Tools v2.7.4（`--recover --scripts-only --bytecode=4.5.0`，字节码版本 101）按原目录树恢复（避免 `addons/admob/` 下同名 `MobileAds.gdc` 互相覆盖），再用 `re/tools/gdc_verify_source.py` 将恢复出的 `.gd` 重新词法化并与 `.gdc` token 流逐项比对，结果 **105/105 逐 token 一致**〔逐位〕。空白行、注释与负号空格排版在 `.gdc` 中原本就不存在。
 2. **`.scn`/`.res` → `.tscn`/`.tres`**：在完整解包的 staging 工程中逐文件启动独立 Godot 4.7.2 headless 进程执行 `ResourceLoader.load()` → `ResourceSaver.save()`，再对比加载后的 `SceneState` / `PROPERTY_USAGE_STORAGE` 属性表，**53/53 全等**〔观测〕。
    - **唯一已知损失**：32 个场景/资源中 `ext_resource` 的 `uid=` 属性未保留，因包内 `uid_cache.bin` 仅登记了 108 条（不含 `.tscn`/`.tres`），Godot 加载时本来就回退到文本路径。
    - **5 个大 `.tres`**：`game_menu_icon_theme.tres`（6.08 MB）、`button_font.tres`（3.72 MB）、`campaign_button_theme_2.tres`（2.56 MB）、`campaign_hidden_button_theme.tres`（2.56 MB）、`campaign_spacer_theme.tres`（2.54 MB）内嵌了 `LumAlpha8` 字形图集的 `PackedByteArray`。
@@ -38,7 +38,7 @@
 
 ## 3. `.gdc` 字节码格式（版本 101）
 
-`tools/gdc_disasm.py` 对全部 105 个 `.gdc` 解析至最后一字节（0 残留，共 2,200 标识符、546 常量、14,075 token）〔观测〕：
+`re/tools/gdc_disasm.py` 对全部 105 个 `.gdc` 解析至最后一字节（0 残留，共 2,200 标识符、546 常量、14,075 token）〔观测〕：
 
 - **容器**：`"GDSC"` + `u32 version(101)` + `u32 uncompressed_len` + zstd 帧。
 - **Payload 结构**（小端）：
@@ -86,8 +86,8 @@
 ## 5. 复现命令
 
 ```bash
-python3 tools/pck_extract.py --verify
-$PWD/.reference/venv/bin/python tools/gdc_disasm.py --all
-$PWD/.reference/venv/bin/python tools/gdc_verify_source.py
-$PWD/.reference/venv/bin/python tools/tscn_inventory.py
+python3 re/tools/pck_extract.py --verify
+$PWD/.reference/venv/bin/python re/tools/gdc_disasm.py --all
+$PWD/.reference/venv/bin/python re/tools/gdc_verify_source.py
+$PWD/.reference/venv/bin/python re/tools/tscn_inventory.py
 ```

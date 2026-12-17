@@ -3,7 +3,7 @@
 `GraphwarGameClient::new`（x86 `0x517690`）在模块容器中按固定顺序注册 **22 个 manager**。本篇记录这 22 个槽位的当前接线档位、原版指令级订阅/发布依据，以及各槽位剩余的零星行为缺口。
 
 - 槽位注册顺序与全模块清单见 [`02-module-map.md`](02-module-map.md)
-- 槽位装配台账位于 `src/_scaffold/root_wiring.rs`，对应验证脚本为 `client/tools/assemble_check.gd`；Wave 2–4 的活体运行时还涉及 `src/graphwar_game_client.rs`、`src/graphwar_game_server.rs` 与 `src/graphwar_remote_event_handler.rs`，不能仅凭旧装配档位判断当前业务链是否存在。
+- 槽位装配台账位于 `re/scaffold/root_wiring.rs`，对应验证脚本为 `client/tools/assemble_check.gd`；Wave 2–4 的活体运行时还涉及 `src/graphwar_game_client.rs`、`src/graphwar_game_server.rs` 与 `src/graphwar_remote_event_handler.rs`，不能仅凭旧装配档位判断当前业务链是否存在。
 - 地址统一为 **ELF vaddr**（Ghidra 地址 = ELF vaddr + `0x100000`）。
 
 ---
@@ -76,7 +76,7 @@
 
 ### 第 12 槽的障碍事件
 
-〔观测〕`GraphwarObstacleManager::new`（Linux `0x3f2360`，arm64 `0x426300`）建立 80 B 管理器。`+0x00/+0x08/+0x10` 分别为自身 Weak、队列 Rc 与容器 Weak。`+0x18` 持有共用的障碍数据，`+0x20` 是按 tick 分桶的排队表。`0x3f23f0` 订阅 tick，回调经 `0x3f2460 → 0x3d20c0 → 0x3f1d30`。加圆、挖洞、排队分别发 40、41、42。客户端和服务端以同一管理器处理到期事件。原有独立探针移到 `src/_scaffold/obstacle_probe.rs`。
+〔观测〕`GraphwarObstacleManager::new`（Linux `0x3f2360`，arm64 `0x426300`）建立 80 B 管理器。`+0x00/+0x08/+0x10` 分别为自身 Weak、队列 Rc 与容器 Weak。`+0x18` 持有共用的障碍数据，`+0x20` 是按 tick 分桶的排队表。`0x3f23f0` 订阅 tick，回调经 `0x3f2460 → 0x3d20c0 → 0x3f1d30`。加圆、挖洞、排队分别发 40、41、42。客户端和服务端以同一管理器处理到期事件。原有独立探针移到 `re/scaffold/obstacle_probe.rs`。
 
 〔逐位〕42 次操作的掩膜、查询及事件字段见 [08-plane.md](08-plane.md) §3–4。弱引用取回模块时增加的是模块强引用数，见 [02-module-map.md](02-module-map.md) 的容器说明。
 
@@ -84,7 +84,7 @@
 
 〔观测〕第 13 槽 `GraphwarTurnManager`（Linux `0x463790` / Android `0x49adf8`）和第 15 槽 `GraphwarModeManager`（`0x5186c0` / `0x498090`）各为 32 B。在实机路径中均以自身弱引用订阅新连接。前者用 `0x957be8 + 0x20 → 0x463750 → 0x462fe0` 重播 47，后者由 `0x5185a0` 连续发 45、46、48。固定所有其他输入，只改哈希键即可让 47 出现在这三条之前或之后。`0x957c10 + 0x20 → 0x463770 → 0x463580` 删除回合玩家项，出场表和其他人的名单不变。
 
-〔观测〕第 5 槽 `0x4556d0 → 0x444fd0` 扫描所有权表，删除键或值命中的行，并为值命中的士兵级联发出 14。两端完整查询、删行及快照记录见 [06-verification.md](06-verification.md) §13。第 5 槽现为 72 B，已通过自身两个订阅处理加入与删除。独立 `Match` 的指定玩家策略和 GDExtension 验收入口在 `src/_scaffold/turn_probe.rs`，不用于判定首回合。
+〔观测〕第 5 槽 `0x4556d0 → 0x444fd0` 扫描所有权表，删除键或值命中的行，并为值命中的士兵级联发出 14。两端完整查询、删行及快照记录见 [06-verification.md](06-verification.md) §13。第 5 槽现为 72 B，已通过自身两个订阅处理加入与删除。独立 `Match` 的指定玩家策略和 GDExtension 验收入口在 `re/scaffold/turn_probe.rs`，不用于判定首回合。
 
 ### 机械指令判据（全仓唯一 GOT 槽）
 
@@ -118,7 +118,7 @@
 
 ## 3. `GraphwarGameStateManager`（#7）当前链路与旧缺口勘误
 
-〔观测〕实时类型 `GraphwarGameStateManager` 在同名文件里，296 B。客户端和服务端都用 `new` 按角色设置初始状态。服务端把每个 Tick 送进共享队列，移除和皮肤更新也经原来的七个订阅处理。离线 `OfflineMatch` 的收发计数器位于 `src/_scaffold/offline_events.rs`，没有放入第 7 槽。
+〔观测〕实时类型 `GraphwarGameStateManager` 在同名文件里，296 B。客户端和服务端都用 `new` 按角色设置初始状态。服务端把每个 Tick 送进共享队列，移除和皮肤更新也经原来的七个订阅处理。离线 `OfflineMatch` 的收发计数器位于 `re/scaffold/offline_events.rs`，没有放入第 7 槽。
 
 - **实体移除**。〔观测〕原版 15 个订阅者按散列桶依次处理 14。若第 5 槽先清空所属关系，第 7 槽无法再查到死亡特效的对象。反序时，存活、有坐标的士兵可以产生 44。两种次序都会继续处理子级 14。第 4 槽也可能先排入 6。复跑和比对范围见 [§21](06-verification.md#21-管理器的共享队列和回调次序)。
 - **回合计时**。〔观测〕`0x470840` 先按精确键取出回调，再检查到期自动开火，最后检查返回准备室。`0x4759f0` 读真正的管理器时钟，登记结束后的 300 tick。事件 tick 等于返回时刻时还不会切换。

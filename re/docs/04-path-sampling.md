@@ -91,7 +91,7 @@ repeat at most n times:
 复跑命令：
 
 ```bash
-.reference/venv/bin/python tools/sampler_oracle.py --check
+.reference/venv/bin/python re/tools/sampler_oracle.py --check
 cargo test --offline --lib _scaffold::sampler
 cargo test --offline --test golden
 cargo test --offline --test half_step

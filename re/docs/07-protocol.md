@@ -40,7 +40,7 @@
 ## 2. 74 个事件权威目录（按判别值升序）
 
 类型记号：`str|null` = `Option<String>`，`u32|null` = `Option<u32>`，`enum(str)` = 线上序列化为字符串的枚举（完整值域见 §4）。
-“实机流量”列指该事件是否已在 401 份冻结回放或官服实机抓包（`fixtures/protocol_live_frames.jsonl`，1,717 帧）中观测到真实报文；全部 74 行的键名与键序均已从二进制 `Serialize` 逐位核对（`tools/wire_fields.py --verify`、`tools/protocol_recount.py`）。
+“实机流量”列指该事件是否已在 401 份冻结回放或官服实机抓包（`fixtures/protocol_live_frames.jsonl`，1,717 帧）中观测到真实报文；全部 74 行的键名与键序均已从二进制 `Serialize` 逐位核对（`re/tools/wire_fields.py --verify`、`re/tools/protocol_recount.py`）。
 
 | Tag | 线上事件名 | 内部事件名（`0x3d38f0`） | 线上字段（按序列化顺序） | 证据等级 |
 |---:|---|---|---|---|
@@ -120,8 +120,8 @@
 | 73 | `ClearBansRequest` | `clear_bans_request_event` | `{}` | 逐位（无抓包） |
 
 **判别值来源**：
-- `0..=73` 中除 `63`/`65` 外的 72 条均由 `GraphwarEventHandler::subscribe_to_event`（`0x3d38f0`）的长度跳表与 SIMD 比较指令逐位解出（`tools/event_tags.py`）〔逐位〕；
-- `63 = GameHeartbeat`、`65 = VersionInfo` 以及总变体数 `74` 由 x86 `.data.rel.ro 0x961608` 的 `VARIANTS: [&str; 74]` 与 arm64 `GraphwarEvent::serialize`（`0x4695ac`）的 74 格跳转表双重定死（`tools/event_tags_arm64.py --verify`）〔逐位〕。
+- `0..=73` 中除 `63`/`65` 外的 72 条均由 `GraphwarEventHandler::subscribe_to_event`（`0x3d38f0`）的长度跳表与 SIMD 比较指令逐位解出（`re/tools/event_tags.py`）〔逐位〕；
+- `63 = GameHeartbeat`、`65 = VersionInfo` 以及总变体数 `74` 由 x86 `.data.rel.ro 0x961608` 的 `VARIANTS: [&str; 74]` 与 arm64 `GraphwarEvent::serialize`（`0x4695ac`）的 74 格跳转表双重定死（`re/tools/event_tags_arm64.py --verify`）〔逐位〕。
 - 〔观测〕63 和 65 能入队和出队，没有对应订阅名。直接订阅 `game_heartbeat_event` 或 `version_info_event` 会在取号前触发显式 panic。重复订阅有效名字会分别取得编号，实际按内表桶序回调。
 - 〔观测〕`0x3d3656..0x3d3660` 构造 `0x8000_0000_0000_004a`。队列取出 72 字节后，`0x3d37e8` 将首字与该常量比较，相等直接跳向 `0x3d38be` 返回。继续执行才会在 `0x3d3824..0x3d3839` 把非负首字归到 62，随后检查订阅表并计算哈希。Linux 解码失败也返回同一首字。macOS 解码失败返回全 1。把 74 当成哈希表键或额外事件名都会误解这里的控制流。
 
@@ -143,7 +143,7 @@
 
 ## 4. 七个线上字符串枚举的完整值域
 
-〔观测〕Linux 原版的 `unknown_variant` 入口 `0x3e7310` 有八处直接调用。各处引用一张名称表，分别对应 `GraphwarEvent` 与下表七个值枚举。扫描范围限于这种调用形式。〔逐位〕名称和序号已与 arm64 交叉核对，复跑 `tools/wire_enums.py --verify`。
+〔观测〕Linux 原版的 `unknown_variant` 入口 `0x3e7310` 有八处直接调用。各处引用一张名称表，分别对应 `GraphwarEvent` 与下表七个值枚举。扫描范围限于这种调用形式。〔逐位〕名称和序号已与 arm64 交叉核对，复跑 `re/tools/wire_enums.py --verify`。
 
 | 枚举 | 线上字段 | 变体数 | 判别值 → 线上名称（声明顺序） |
 |---|---|---:|---|
@@ -205,17 +205,17 @@ TurnCountInfo{turn_count}
 
 ## 7. 实机抓包与静态扫描说明
 
-- **官服与本地实机抓包**：`fixtures/protocol_live_frames.jsonl`（1,717 条去重真帧）覆盖了 `LockRequest/Info`、`ChatMessageRequest/Info`、`GameRemoved`、`GameStateInfo("EndingGame")` 等事件，与 `WIRE_SPEC` 0 差异〔观测〕。
-- **仍无真实流量的 12 个事件**：`Tick`(0)、`Subscribe`(3)、`ConnectionRemoved`(6)、`ConnectedToServer`(7)、`ChangeTeamRequest`(11)、`RemovePlayerRequest`(12)、`AddSoldierRequest`(16)、`RemoveSoldierRequest`(17)、`AxisModeChangeRequest`(18)、`FunctionModeChangeRequest`(19)、`GameHeartbeat`(63)、`BanConnectionRequest`(72)、`ClearBansRequest`(73)（其中 `GameHeartbeat` 在当前二进制中无发送调用点；`Ban`/`ClearBans` 在客户端 UI 中无入口）。
-- **静态 tag 物化扫描**：`tools/addr_probe.py tags` 支持全部 5 种 LLVM tag word 构造形态（`i64::MAX + add/inc`、直接 `movabs 0x8000..|n`、形态③再修饰 `add/or/inc/lea`、`2^63 + add/or/inc/lea`），在 Linux x86-64 目标上统计 3,379 处站点 / 66 个非空 tag 桶（`fixtures/tag_counts91.tsv`、`fixtures/tag_sites91.tsv`）。
+- **官服与本地实机抓包**：`re/fixtures/protocol_live_frames.jsonl`（1,717 条去重真帧）覆盖了 `LockRequest/Info`、`ChatMessageRequest/Info`、`GameRemoved`、`GameStateInfo("EndingGame")` 等事件，与 `WIRE_SPEC` 0 差异〔观测〕。
+- **仍无真实流量的 13 个事件**：`Tick`(0)、`Subscribe`(3)、`ConnectionRemoved`(6)、`ConnectedToServer`(7)、`ChangeTeamRequest`(11)、`RemovePlayerRequest`(12)、`AddSoldierRequest`(16)、`RemoveSoldierRequest`(17)、`AxisModeChangeRequest`(18)、`FunctionModeChangeRequest`(19)、`GameHeartbeat`(63)、`BanConnectionRequest`(72)、`ClearBansRequest`(73)（其中 `GameHeartbeat` 在普通游戏客户端侧不发送，但在 Windows 2.0.60 房间提供端轮询超过 10 秒时发送，见 [`06-verification.md`](06-verification.md#133-提供端的房间数量和心跳) §133；`Ban`/`ClearBans` 在客户端 UI 中无入口）。
+- **静态 tag 物化扫描**：`re/tools/addr_probe.py tags` 支持全部 5 种 LLVM tag word 构造形态（`i64::MAX + add/inc`、直接 `movabs 0x8000..|n`、形态③再修饰 `add/or/inc/lea`、`2^63 + add/or/inc/lea`），在 Linux x86-64 目标上统计 3,379 处站点 / 66 个非空 tag 桶（`re/fixtures/tag_counts91.tsv`、`re/fixtures/tag_sites91.tsv`）。
 
 验证命令：
 
 ```bash
-$PWD/.reference/venv/bin/python tools/wire_fields.py --verify
-$PWD/.reference/venv/bin/python tools/wire_enums.py --verify
-$PWD/.reference/venv/bin/python tools/event_tags_arm64.py --verify
-$PWD/.reference/venv/bin/python tools/protocol_recount.py --controls
+$PWD/.reference/venv/bin/python re/tools/wire_fields.py --verify
+$PWD/.reference/venv/bin/python re/tools/wire_enums.py --verify
+$PWD/.reference/venv/bin/python re/tools/event_tags_arm64.py --verify
+$PWD/.reference/venv/bin/python re/tools/protocol_recount.py --controls
 CARGO_HOME=$PWD/.reference/cargo-home CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target \
   cargo test --offline --test wire_format --test events
 ```

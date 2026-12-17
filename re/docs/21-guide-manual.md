@@ -13,12 +13,12 @@
 
 | 文件 | 主题 | 主要证据来源 |
 |---|---|---|
-| [`guide/README.md`](guide/README.md) | 总目录、四档标记规范、各章证据分布表 | 自动化核对 `fixtures/guide_debt_recount.py --check` |
+| [`guide/README.md`](guide/README.md) | 总目录、四档标记规范、各章证据分布表 | 自动化核对 `re/fixtures/guide_debt_recount.py --check` |
 | [`guide/01-对局规则.md`](guide/01-对局规则.md) | 队伍与半场、回合状态机、同时回合、命中致死、胜负与回合上限 | `docs/10`, `docs/14`, `docs/15` |
 | [`guide/02-函数与弹道.md`](guide/02-函数与弹道.md) | 表达式语法、求值器边界、采样器与弧长预算、修正常数 `c`、坐标与掩膜 | `docs/03`, `docs/04`, `docs/05`, `docs/08` |
 | [`guide/03-关卡与战役.md`](guide/03-关卡与战役.md) | 21 关参数与描述、障碍生成、存档与解锁、单发靶子复位 | `docs/10`, `docs/11`, `docs/15` |
 | [`guide/04-AI与难度.md`](guide/04-AI与难度.md) | Bot 难度分档、token 权重、适应度公式、代际动力学、25 s 墙钟 | `docs/13` |
-| [`guide/05-武器与技巧.md`](guide/05-武器与技巧.md) | 基于已验证机制推出的实战战术结论（**全章结论均为 `[推断]`**） | 由 01–04 章推导，无独立实测 |
+| [`guide/05-武器与技巧.md`](guide/05-武器与技巧.md) | 基于已验证机制推出的实战战术结论（**战术建议均为 `[推断]`**；所引底层物理机制保留 `[逐位]`/`[观测]`） | 由 01–04 章推导，无独立实测 |
 | [`guide/06-时钟与回合推进.md`](guide/06-时钟与回合推进.md) | 60 Hz tick 时钟 vs 墙钟、6 档回合限时、先后手随机性 | `docs/12`, `docs/13`, `docs/14` |
 | [`guide/07-联机协议.md`](guide/07-联机协议.md) | TCP/UDP 三条通道、74 事件与 7 枚举、握手与单回合报文流 | `docs/07`, `docs/09` |
 | [`guide/08-回放格式.md`](guide/08-回放格式.md) | gzip + JSONL 录像格式、录盘时机、离线复现与冻结语料纪律 | `docs/06`, `docs/09` |

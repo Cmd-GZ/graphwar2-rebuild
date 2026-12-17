@@ -14,7 +14,8 @@ re/
 ├── tools/                 Static analysis, Unicorn machine-code oracles & ledger verifiers
 ├── tests/                 Binary-parity, protocol, UI cutover & replay acceptance tests
 ├── examples/              CLI attribution and simulation tools (`replay_attrib`, `batch_conv`, etc.)
-├── recovered-src/         164 raw `.gd`/`.tscn`/`.tres` files recovered from `Graphwar.pck`
+├── recovered-src/         161 text source files recovered from `Graphwar.pck` (105 `.gd`, 31 `.tscn`, 22 `.tres`, `project.godot`, `Graphwar.gdextension`, `addons/admob/plugin.cfg`)
+├── annotations/           Per-module RE comments migrated from `master` (`re/tools/extract_annotations.py --check`)
 └── docs/                  Reverse-engineering documentation (`INDEX.md`, `CONFLICTS.md`) & `guide/`
 ```
 
@@ -72,5 +73,3 @@ cargo run --release --offline -q --example replay_attrib -- --dir $R --drive fir
 cargo run --release --offline -q --example replay_attrib -- --dir $R --drive batch --policy default --json .agent-work/b.jsonl
 cargo run --release --offline -q --example batch_conv    -- --dir $R --policy strict --drive batch --json .agent-work/c.jsonl
 ```
-
-- `annotations/`: Per-module reverse-engineering comments migrated verbatim from `master` (verified by `re/tools/extract_annotations.py --check`).

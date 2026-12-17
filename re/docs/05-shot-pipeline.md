@@ -1,6 +1,6 @@
 # 05 · 开火与结算全链路
 
-主控模块：`src/graphwar_shot_calculator.rs`（开火结算主函数 `0x3c2bc0`，约 12 KB）与 `src/graphwar_shot_calculator/settle.rs`。本文按时间顺序串联从玩家提交表达式到产生协议事件的完整流程。
+主控模块：`src/graphwar_shot_calculator.rs`（开火结算主函数 `0x3c2bc0`，约 12 KB）与 `re/scaffold/shot_settle.rs`。本文按时间顺序串联从玩家提交表达式到产生协议事件的完整流程。
 
 ## 1. 单次开火流程
 
@@ -66,13 +66,13 @@ FunctionPointsEvent {
 
 在同时回合制（`SimultaneousTurns`）中，同一批次的多发齐射并非共用“批开始时刻”的静态掩膜：同一批内先爆炸的弹道在掩膜上挖出的洞，对同批后到达该区域的弹道可见。因此**报文公告顺序 ≠ 实际结算顺序**。
 
-- **当前 master 默认实现（`SampleInterleaved`，`src/game.rs::Match::fire_batch` / `src/graphwar_shot_calculator/settle.rs::resolve_points_interleaved`）〔逐位〕**：
+- **当前默认实现（`SampleInterleaved`，`re/scaffold/offline_match.rs::Match::fire_batch` / `re/scaffold/shot_settle.rs::resolve_points_interleaved`）〔逐位〕**：
   1. 三平台原版 `calculate_shot_results`（Linux `0x3c2bc0` / Windows `0x11d640` / Android `0x3b5770`）完全一致：在批初克隆的临时掩膜上，外层按采样点索引 `I = 0..max_len` 交错推进、内层按 `get_current_turn_soldiers` 顺序遍历各发弹道；任一发遇障碍/越界时立即记录原样 `points[I]` 并在临时掩膜挖洞（半径 `0.5`、`fill = 0xFF`），随后截断路径至 `Istop + 1`，再扫存活实体并按无符号 `u32` `step_index` 稳定排序（无次键，C-11 已闭环）+ 首次出现去重，最后按 **`Hole` → `Death` → `FunctionResult`** 顺序输出。
   2. 执行阶段按三平台精确公式（`A=T+60`、`D=T+60+⌊I/30⌋`、`H=T+60+⌊Istop/30⌋`、`E=T+60+⌊L/30⌋`、`F=max_u32(T+1, max_i(T+120+⌊L_i/30⌋))`）延迟至精确 tick 再写回持久化掩膜与存活表；旧 `S3ArrivalHoles` 仅保留作 `GW2_SETTLE_ORDER=s3` 可选对照策略（[CONFLICTS.md](CONFLICTS.md) C-01 已三平台逐位关闭，当时的三轴回放 `647 / 647 / 647`，现值见[验证 §64](06-verification.md#64-实体移除与死亡排期)）。
 
 ## 6. 独立装配校验
 
-开火模拟原语（`src/graphwar_shot_calculator::simulate` / C ABI `gw2_simulate`）串联了采点、光栅化与掩膜点测三块逐位验证的积木，经 `tools/simulate_check.py` 与原生机器码组合对拍 15 组用例（含 Normal/ODE/flip 与真实障碍命中），命中序号与点总数全部一致（逐位）。
+开火模拟原语（`src/graphwar_shot_calculator::simulate` / C ABI `gw2_simulate`）串联了采点、光栅化与掩膜点测三块逐位验证的积木，经 `re/tools/simulate_check.py` 与原生机器码组合对拍 15 组用例（含 Normal/ODE/flip 与真实障碍命中），命中序号与点总数全部一致（逐位）。
 
 ## 7. 结算结果与目标扫描
 

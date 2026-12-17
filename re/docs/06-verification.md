@@ -19,10 +19,10 @@
 
 面对不同层级的逆向问题，按成本从低到高、确定性从强到弱选用以下四类工具：
 
-1. **静态反汇编与重定位解析**（capstone / Ghidra 12.1.4 / `tools/addr_probe.py` / `tools/ptr_slots.py`）：
+1. **静态反汇编与重定位解析**（capstone / Ghidra 12.1.4 / `re/tools/addr_probe.py` / `re/tools/ptr_slots.py`）：
    - 函数边界统一采用 Ghidra 函数表（13,503 条，其中 13,263 条位于 `.text`；早期 `.eh_frame` 导出的 13,430 条记录因 `0x3b` datarel 编码解析错误已作废）。
    - 地址统一使用 **ELF vaddr（= RVA）**。Ghidra/REA 反编译文本中的 `FUN_` / `_DAT_` 地址等于 `vaddr + 0x100000`，换回本仓库地址时减去 `0x100000`。
-   - 查找函数调用者时不能只看 `call rel32`：Rust 的 `dyn Trait`、闭包与 gdext 引擎 API 大量经 `.data.rel.ro` GOT 槽（`call *0x…(%rip)`）间接派发，必须结合 `.rela.dyn` 的 `R_X86_64_RELATIVE` 与 `tools/ptr_slots.py` 补查。
+   - 查找函数调用者时不能只看 `call rel32`：Rust 的 `dyn Trait`、闭包与 gdext 引擎 API 大量经 `.data.rel.ro` GOT 槽（`call *0x…(%rip)`）间接派发，必须结合 `.rela.dyn` 的 `R_X86_64_RELATIVE` 与 `re/tools/ptr_slots.py` 补查。
 2. **指令级模拟（unicorn oracle）**：
    - 将原版 `.so` 映射进 unicorn，hook `__rust_alloc`/`memcpy`/`getrandom` 等少量外部符号后直接调用原版纯函数（如解析 `0x4ed670`、求值 `0x4eb9d0`、采样 `0x3c2530`、光栅化 `0x3f11e0`）。
    - **数学库导入**要同时对齐函数和 ELF 版本。`log(0)` 在 Python 中会抛异常，原版系统库返回 `-inf`。在本机 `log(-2.5)` 的 NaN 符号位还取决于 `GLIBC_2.2.5` 或默认版本。Unicorn 的双 NaN 差异与这个问题分开记录，见 §14。
@@ -30,7 +30,7 @@
    - 适用于无法纯函数隔离的内部状态机（如回放时钟、掩膜生命周期、音效触发、AI 25 s 墙钟与 ChaCha 随机流）。
    - frida 下断地址为 `module_base + ELF_vaddr`。
 4. **真机画面采集与抓包对拍**：
-   - 通过 `tools/frame_capture.py` 与 `tools/frame_diff.py` 对比原版二进制与我方客户端在同输入/同 tick 下的渲染帧；通过实连官服或本地 TCP 捕获真实协议帧。
+   - 通过 `re/tools/frame_capture.py` 与 `re/tools/frame_diff.py` 对比原版二进制与我方客户端在同输入/同 tick 下的渲染帧；通过实连官服或本地 TCP 捕获真实协议帧。
 
 ## 3. 核心算法逐位验收
 
@@ -48,8 +48,8 @@
 复跑核心解析/求值回归（离线、无需 unicorn）：
 
 ```bash
-$PWD/.reference/venv/bin/python tools/parse_matrix.py --ours
-$PWD/.reference/venv/bin/python tools/parse_matrix.py --check-truth
+$PWD/.reference/venv/bin/python re/tools/parse_matrix.py --ours
+$PWD/.reference/venv/bin/python re/tools/parse_matrix.py --check-truth
 ```
 
 ## 4. 两把尺子与三轴回放对拍
@@ -66,7 +66,7 @@ $PWD/.reference/venv/bin/python tools/parse_matrix.py --check-truth
 
 **离线回放的适用范围**
 
-- 〔观测〕`fire` 的 428 批字段差异按 `tools/bit_exact_attrib.py` 优先级可复算。分桶描述输出差异，不能单凭它确定根因。
+- 〔观测〕`fire` 的 428 批字段差异按 `re/tools/bit_exact_attrib.py` 优先级可复算。分桶描述输出差异，不能单凭它确定根因。
 - 〔未知〕此前按 433 批失败划分的 211 / 210 / 12 不能推导固定上限。`869/1080` 作为硬上界的说法已撤回，见 [C-13](CONFLICTS.md)。早期实测仍保留当时版本的数字。
 - 严禁向冻结快照目录添加新样本，否则三轴基线全部不可比。
 
@@ -87,22 +87,22 @@ $PWD/.reference/venv/bin/python tools/parse_matrix.py --check-truth
 ## 6. 跨架构与跨平台验证
 
 - **Linux x86-64 vs Android arm64**：在 175 组跨架构数值核心对拍中，168 组逐位相同，其余 7 组仅差 `NaN` 符号位；7 张核心常量表中有 5 张逐字节相同（详见 [19-android.md](19-android.md)）。
-- **Windows 2.0.60 DLL（PE32+）**：仓库吸收了 PR #1 的证据层（10 个 probe 与 16 份真值/静态锚夹具）。在 Linux 本机使用 `tools/windows_pe_check.py` 独立复核的结果：298 条 `(rva, bytes)` 静态指令锚逐字节全中；30,106 行数学真值中 18,422 行经 unicorn 逐位匹配（0 diff），另有 3,834 行经 x87 超越单元、7,850 行经 `msvcrt.dll` IAT 跳板。§41、§137 在 Wine 和 Windows 11 客体内直接执行全部 30,106 个输入，同进程对照和历史真机结果分别统计，见 [CONFLICTS.md](CONFLICTS.md) C-12。
+- **Windows 2.0.60 DLL（PE32+）**：仓库吸收了 PR #1 的证据层（10 个 probe 与 16 份真值/静态锚夹具）。在 Linux 本机使用 `re/tools/windows_pe_check.py` 独立复核的结果：298 条 `(rva, bytes)` 静态指令锚逐字节全中；30,106 行数学真值中 18,422 行经 unicorn 逐位匹配（0 diff），另有 3,834 行经 x87 超越单元、7,850 行经 `msvcrt.dll` IAT 跳板。§41、§137 在 Wine 和 Windows 11 客体内直接执行全部 30,106 个输入，同进程对照和历史真机结果分别统计，见 [CONFLICTS.md](CONFLICTS.md) C-12。
 
 ## 7. 函数级与模块级覆盖率校验
 
 仓库按 `AGENTS.md` §5 同步重生成四组派生台账：模块矩阵、函数覆盖、分母外函数与 impl 审计。下列清单另含函数边界审计及证据索引：
 
-1. `docs/coverage-matrix.tsv` 与 `docs/149-coverage-matrix.md`：模块级覆盖矩阵（82 个原版模块，由 `tools/coverage_matrix.py` 生成与校验）。
-2. `fixtures/function_coverage.tsv`：函数级覆盖率台账（分母 527，区分 `F1/F2/F3/F4` 与 `na:*`，由 `tools/function_coverage.py --check` 校验 C1/C2/C3 不变式）。
-3. `fixtures/boundary_audit.tsv`：函数边界与模块硬归属台账（527 行，`match 441 / multi 86 / mismatch 0`，由 `tools/boundary_audit.py --check` 校验）。配合 **R0 FDE 起点闸门**：527 条中 523 条为 `.eh_frame` FDE 起点，仅 4 条非 FDE 起点（2 条由独立符号锚豁免，另 2 条 `0x4eb94b`/`0x4ebb68` 实为 `evaluate_token`/`evaluate_recursive` 函数体内地址，不计为独立函数）。
-4. `fixtures/denom_outside.tsv`：分母外真实源码函数台账（132 组源码函数 / 194 条机器码，由 `tools/global_triage.py --denom-outside --check-ledger` 校验）。
-5. `fixtures/impl_mismatch*.{tsv,txt}`：F1 地址指认的 impl 与落点审计，由 `python3 tools/impl_audit.py` 重生成；`--check` 只读比较三份产物。
+1. `docs/coverage-matrix.tsv` 与 `docs/149-coverage-matrix.md`：模块级覆盖矩阵（82 个原版模块，由 `re/tools/coverage_matrix.py` 生成与校验）。
+2. `fixtures/function_coverage.tsv`：函数级覆盖率台账（分母 527，区分 `F1/F2/F3/F4` 与 `na:*`，由 `re/tools/function_coverage.py --check` 校验 C1/C2/C3 不变式）。
+3. `fixtures/boundary_audit.tsv`：函数边界与模块硬归属台账（527 行，`match 441 / multi 86 / mismatch 0`，由 `re/tools/boundary_audit.py --check` 校验）。配合 **R0 FDE 起点闸门**：527 条中 523 条为 `.eh_frame` FDE 起点，仅 4 条非 FDE 起点（2 条由独立符号锚豁免，另 2 条 `0x4eb94b`/`0x4ebb68` 实为 `evaluate_token`/`evaluate_recursive` 函数体内地址，不计为独立函数）。
+4. `fixtures/denom_outside.tsv`：分母外真实源码函数台账（132 组源码函数 / 194 条机器码，由 `re/tools/global_triage.py --denom-outside --check-ledger` 校验）。
+5. `fixtures/impl_mismatch*.{tsv,txt}`：F1 地址指认的 impl 与落点审计，由 `python3 re/tools/impl_audit.py` 重生成；`--check` 只读比较三份产物。
 6. `fixtures/evidence_index.tsv`：由历史 185 节 `docs/06-verification.md`（提交 `61c122f`）抽取的机器可读证据索引表，保留全部历史节号、关联反汇编地址与夹具指针，便于查阅原始轮次取证位置而不污染正文可读性。
 
-> **防止假抬**：地址注释只提供候选，人工否决见 `tools/function_coverage.py` 的 `ADDR_MANUAL`。已知缺失记 F3，合并/片段模型记 F2；`ADDR_TARGETS` 对重名引用指定已复核函数体，落点失效时硬失败。审计必须复用覆盖表选中的真实落点，不能再次取首条地址提及。回归检查：`python3 tools/test_batch4_accounting.py`。
+> **防止假抬**：地址注释只提供候选，人工否决见 `re/tools/function_coverage.py` 的 `ADDR_MANUAL`。已知缺失记 F3，合并/片段模型记 F2；`ADDR_TARGETS` 对重名引用指定已复核函数体，落点失效时硬失败。审计必须复用覆盖表选中的真实落点，不能再次取首条地址提及。回归检查：`python3 re/tools/test_batch4_accounting.py`。
 
-换队闭包 `0x4c5b50` 的新增外部验收可用 `.reference/venv/bin/python tools/entry_change_team_oracle.py --check` 复跑：在 Unicorn 中执行原版机器码，只截获 `add_event` 的输入与 panic 入口，18 组覆盖可选客户端、载荷位型、两级借用冲突和正常借用归还。Rust 回归入口为 `cargo test --offline --test setup_control_truth --test entry_change_team`。〔观测〕此探针只投影涉及借用和队列的字段，不检验 panic 展开。注册与客户端队列见[§66](#66-准备页请求与按钮闭包入口)。
+换队闭包 `0x4c5b50` 的新增外部验收可用 `.reference/venv/bin/python re/tools/entry_change_team_oracle.py --check` 复跑：在 Unicorn 中执行原版机器码，只截获 `add_event` 的输入与 panic 入口，18 组覆盖可选客户端、载荷位型、两级借用冲突和正常借用归还。Rust 回归入口为 `cargo test --offline --test setup_control_truth --test entry_change_team`。〔观测〕此探针只投影涉及借用和队列的字段，不检验 panic 展开。注册与客户端队列见[§66](#66-准备页请求与按钮闭包入口)。
 
 ## 8. 两类非确定性与可验证边界
 
@@ -125,21 +125,21 @@ $PWD/.reference/venv/bin/python tools/parse_matrix.py --check-truth
 
 ## 10. 函数历史、事件派发与场景查找
 
-验证 Linux 2.0.60 的 `libgraphwarrust.so`，SHA-256 为 `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187`。`tools/linux_oracle.py` 校验散列以及阳性重定位 `0x9bac98 → 0x3c2530`。命令从仓库根执行，调试库需保留 Rust 符号。
+验证 Linux 2.0.60 的 `libgraphwarrust.so`，SHA-256 为 `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187`。`re/tools/linux_oracle.py` 校验散列以及阳性重定位 `0x9bac98 → 0x3c2530`。命令从仓库根执行，调试库需保留 Rust 符号。
 
 ```bash
 export CARGO_HOME="$PWD/.reference/cargo-home"
 export CARGO_TARGET_DIR="$CARGO_HOME/target"
 cargo build --offline --features gdext-bindings
 P=.reference/venv/bin/python
-"$P" tools/function_manager_oracle.py --check
-"$P" tools/weak_caller_oracle.py --check
-"$P" tools/graphwar_nodes_oracle.py --check --library "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so"
-"$P" tools/graphwar_button_oracle.py --check
-"$P" tools/long_press_oracle.py --check
+"$P" re/tools/function_manager_oracle.py --check
+"$P" re/tools/weak_caller_oracle.py --check
+"$P" re/tools/graphwar_nodes_oracle.py --check --library "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so"
+"$P" re/tools/graphwar_button_oracle.py --check
+"$P" re/tools/long_press_oracle.py --check
 cargo test --offline --test function_manager_truth --test weak_caller --test graphwar_nodes --test graphwar_button --test graphwar_long_press_animation
 cargo test --offline --test wave4_slice3a_truth live_replay_history -- --nocapture
-python3 tools/test_batch4_accounting.py
+python3 re/tools/test_batch4_accounting.py
 ```
 
 ### 10.1 发布顺序与记录条件
@@ -193,14 +193,14 @@ cargo test --release --offline --test server_match -- --ignored --nocapture sear
 
 ## 12. 视角、平面回调与障碍纹理
 
-- 〔逐位〕`tools/draw_util_oracle.py` 执行 Linux `0x4be6e0`，验证空客户端及 170 组本地名册、电脑、队伍和行动者组合。使用原版容器与队伍、回合方法。本地 ID 和电脑键由探针写入，哈希种子固定。
-- 〔观测〕`tools/plane_oracle.py` 执行 `0x4b7a70`、后端订阅、障碍管理器、事件派发、平面回调和 `0x4b83f0`，记录 7 组各 7 帧的尺寸同步、回调顺序、调用点、矩形与镜像。Godot 对象查找及绘制器调用由桩截获。另有 35 组 `0x4be3e0` 输入核对整数角点与异常位置。
-- 〔逐位〕`tools/obstacle_drawer_oracle.py` 另执行 `0x3ee190`。16 组输入覆盖首次编码、两种镜像、闭区间两端、反向角点、空交集与精灵缺席。记录原版索引、字节及可见变换的 f32 位模式。首次用 256 字节缩小掩膜穷举单字节映射，后续使用完整 600,000 字节掩膜。截点在引擎建图入口，整帧渲染结果仍属〔未知〕。
+- 〔逐位〕`re/tools/draw_util_oracle.py` 执行 Linux `0x4be6e0`，验证空客户端及 170 组本地名册、电脑、队伍和行动者组合。使用原版容器与队伍、回合方法。本地 ID 和电脑键由探针写入，哈希种子固定。
+- 〔观测〕`re/tools/plane_oracle.py` 执行 `0x4b7a70`、后端订阅、障碍管理器、事件派发、平面回调和 `0x4b83f0`，记录 7 组各 7 帧的尺寸同步、回调顺序、调用点、矩形与镜像。Godot 对象查找及绘制器调用由桩截获。另有 35 组 `0x4be3e0` 输入核对整数角点与异常位置。
+- 〔逐位〕`re/tools/obstacle_drawer_oracle.py` 另执行 `0x3ee190`。16 组输入覆盖首次编码、两种镜像、闭区间两端、反向角点、空交集与精灵缺席。记录原版索引、字节及可见变换的 f32 位模式。首次用 256 字节缩小掩膜穷举单字节映射，后续使用完整 600,000 字节掩膜。截点在引擎建图入口，整帧渲染结果仍属〔未知〕。
 
 ```bash
-.reference/venv/bin/python tools/draw_util_oracle.py --check
-.reference/venv/bin/python tools/plane_oracle.py --check
-.reference/venv/bin/python tools/obstacle_drawer_oracle.py --check
+.reference/venv/bin/python re/tools/draw_util_oracle.py --check
+.reference/venv/bin/python re/tools/plane_oracle.py --check
+.reference/venv/bin/python re/tools/obstacle_drawer_oracle.py --check
 cargo test --offline --test plane_manager_truth --test plane_drawers_slice2_truth
 cargo test --offline --test wave4_slice3a_truth replay_tick_consumes
 ```
@@ -214,7 +214,7 @@ LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp" "$G
 
 ## 13. 开局、回合与单位归属
 
-〔观测〕`tools/turn_manager_oracle.py` 使用 Linux 原版队列、事件泵、模块容器、生命表、时钟、模式和回合管理器。时钟返回值、哈希键、玩家与士兵两张输入表及线程随机数缓冲由驱动提供。原版执行 `0x46f690`、`0x463da0` 以及相应 getter，记录进入换人前后的出场表、每个玩家的名单和游标、实际判活序列、倒计时的两个原始字及队列载荷。详见 [14-turn.md](14-turn.md) §2.1–2.2。
+〔观测〕`re/tools/turn_manager_oracle.py` 使用 Linux 原版队列、事件泵、模块容器、生命表、时钟、模式和回合管理器。时钟返回值、哈希键、玩家与士兵两张输入表及线程随机数缓冲由驱动提供。原版执行 `0x46f690`、`0x463da0` 以及相应 getter，记录进入换人前后的出场表、每个玩家的名单和游标、实际判活序列、倒计时的两个原始字及队列载荷。详见 [14-turn.md](14-turn.md) §2.1–2.2。
 
 | 夹具 | 直接执行的范围 | 比较范围 |
 |---|---|---|
@@ -225,36 +225,36 @@ LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp" "$G
 〔未知〕未控制的真实房间中每个哈希表的随机键与线程随机源消费位置。这里没有验证缺队伍的异常房间、全部回调的跨进程固定顺序或整局网络时钟。对于未分队的输入，复原端在整轮找不到匹配项时退出收集循环，防止停滞。
 
 ```bash
-.reference/venv/bin/python tools/turn_manager_oracle.py --check
-.reference/venv/bin/python tools/soldier_manager_oracle.py --check
+.reference/venv/bin/python re/tools/turn_manager_oracle.py --check
+.reference/venv/bin/python re/tools/soldier_manager_oracle.py --check
 cargo test --offline --test turn_manager_truth --test graphwar_soldier_manager
 cargo test --offline --test gsm_c2s_e2e_truth --test c01_c07_timing_truth
 ```
 
 ## 14. 公式分词、中缀改写与递归求值
 
-`tools/math_function_oracle.py --check` 在 Linux 与 Android 两份原版 ELF 中，从 `MathFunction::new` 同时记录每次片段调用的输入、返回值、转换器入口和最终前缀。再直接调用片段构造与递归求值。两份原版先交叉比对，随后和 `fixtures/math_function_truth.jsonl` 对比。
+`re/tools/math_function_oracle.py --check` 在 Linux 与 Android 两份原版 ELF 中，从 `MathFunction::new` 同时记录每次片段调用的输入、返回值、转换器入口和最终前缀。再直接调用片段构造与递归求值。两份原版先交叉比对，随后和 `fixtures/math_function_truth.jsonl` 对比。
 
 - **[逐位]** 77 字节正则、42 个直接片段、81 条完整输入（覆盖可达原始 tag 的 361 种相邻组合），逐项比较 tag 与常量的 f64 位。算子的未初始化字节不计入。
 - **[逐位 / 观测]** 26 组求值游标，包括从子树中间开始、缺操作数、越过结尾。4 组非法括号停止在 panic 调用前，核对游标和指令分支，未对拍展开栈与错误文本。
 - **[推断 / 未知]** `0x4eb920` 与 `0x4eb9d0` 的跳表采用相同的常量算子语义，复原代码共用 `evaluate_token`。无法凭内联指令确定原始参数列表和 regex 的补丁版本。两处 Ghidra 切分仍按 `na:ghidra-split` 处理。
 - 复跑原版与 Rust 的命令、括号和补零例子见 [03-function-language.md](03-function-language.md) §3 与 §7。
 
-**[逐位]** 本机 CPU 直调由 `.reference/venv/bin/python tools/math_function_native.py --check` 复跑，7,106 个构造式和 16,821 条真实语料的词元、常量与 167,489 个求值结果无差异。`eval_oracle.py` 解析原版 `GLIBC_2.2.5` 导入后重新运行上游 Unicorn，`parse_matrix_truth.tsv` 中 108 行共 177 处修正，仅涉及 NaN 的符号。`--check-original` 用原版输出逐字节核验整份 TSV，`--check-truth` 另报 7 个已定位的模拟器差异。明细见 [03-function-language.md](03-function-language.md) §7.2。
+**[逐位]** 本机 CPU 直调由 `.reference/venv/bin/python re/tools/math_function_native.py --check` 复跑，7,106 个构造式和 16,821 条真实语料的词元、常量与 167,489 个求值结果无差异。`eval_oracle.py` 解析原版 `GLIBC_2.2.5` 导入后重新运行上游 Unicorn，`parse_matrix_truth.tsv` 中 108 行共 177 处修正，仅涉及 NaN 的符号。`--check-original` 用原版输出逐字节核验整份 TSV，`--check-truth` 另报 7 个已定位的模拟器差异。明细见 [03-function-language.md](03-function-language.md) §7.2。
 
 ## 15. AI 结算与评分
 
-`tools/evolutionator_oracle.py` 校验 Linux ELF 哈希和 `0x9bac98 → 0x3c2530` 阳性槽，使用原版 `0x47dec0` 构造固定桶序的管理器表。执行 `0x51eb90` 后检查原表与副本地址、掩膜所有权、配置初值和共享指针。评分从 `0x51a750` 进入，原版游戏函数全部保留。多人用例直接进入 `0x3c2bc0`，避免评分入口清除其他射手的函数。
+`re/tools/evolutionator_oracle.py` 校验 Linux ELF 哈希和 `0x9bac98 → 0x3c2530` 阳性槽，使用原版 `0x47dec0` 构造固定桶序的管理器表。执行 `0x51eb90` 后检查原表与副本地址、掩膜所有权、配置初值和共享指针。评分从 `0x51a750` 进入，原版游戏函数全部保留。多人用例直接进入 `0x3c2bc0`，避免评分入口清除其他射手的函数。
 
 - **[逐位]** 65 个局面中，59 个穿过完整评分入口，6 个检查同时回合。按实际结果对拍评分四字段、命中编号与下标、未命中距离、受阻坐标和穿障计数。相切与圆内样本的纵坐标只差一位。只有带浮点意义的字段以 f64 位型比较。
 - **[观测]** 路径使用点数和小端 `(x,y)` 字节流的 FNV-1a 64 摘要，挖洞样本还比较处理后掩膜摘要。Rust 随机哈希种子不同，验收时仅将同下标的命中和同射手的连续未命中按原始桶序归一化。未比较堆地址、未初始化填充和分配容量。
-- **[逐位]** `tools/score_truth.py` 保留 22 条合成记录，仅在这一组替换 `0x3c2bc0` 来检查聚合公式。另读取历史 TSV 的 17 组局面输入，在原版执行解析、求值以及两次完整评分，分别核对原序列与添加普通模式偏移后的返回值。`S15` 同时交换双方队号以表达指定方向，`S11` 直接省去未分配队伍的条目。
+- **[逐位]** `re/tools/score_truth.py` 保留 22 条合成记录，仅在这一组替换 `0x3c2bc0` 来检查聚合公式。另读取历史 TSV 的 17 组局面输入，在原版执行解析、求值以及两次完整评分，分别核对原序列与添加普通模式偏移后的返回值。`S15` 同时交换双方队号以表达指定方向，`S11` 直接省去未分配队伍的条目。
 - **[观测]** 旧 `fixtures/score_truth.tsv` 由 Rust 点列和人工事件驱动，曾把命中又拼成距离项。它和 `score_truth_synth.tsv` 由 Windows 取证记录锁定，保留原字节。新脚本按原采集时的 CRLF 验证两份指纹，完整局面的裁判改用 `fixtures/score_scenarios.tsv`。只在重新取证时使用 `--write`。
 - **[未知]** 以上未验证整个进化线程的随机流、计时中断或跨平台浮点极值。见 [13-ai.md §3](13-ai.md#3-适应度评分公式)。
 
 ```bash
-.reference/venv/bin/python tools/evolutionator_oracle.py --check
-.reference/venv/bin/python tools/score_truth.py --check
+.reference/venv/bin/python re/tools/evolutionator_oracle.py --check
+.reference/venv/bin/python re/tools/score_truth.py --check
 cargo test --offline --test evolutionator_truth --test ai_complexity_c03_truth --test ai_explain
 cargo test --offline --lib both_wire_teams_generate_scored_paths
 cargo test --offline --test server_match
@@ -268,15 +268,15 @@ cargo test --offline --test server_match
 - **[未知]** 操作系统调度对并发结果顺序和超时的影响。Rust 回环测试验证同一连接的一名真人和两名电脑玩家都能完成同时回合，回放禁用工作线程。它不参与原版证据计数。
 
 ```bash
-.reference/venv/bin/python tools/computer_player_oracle.py --check
+.reference/venv/bin/python re/tools/computer_player_oracle.py --check
 cargo test --offline --test computer_player_truth --test graphwar_computer_player_manager
 cargo test --offline --features gdext-bindings --test wave4_slice3a_truth live_bot_turns
 ```
 
 ## 17. 电脑玩家的完整搜索
 
-- **[逐位]** `tools/ai_gen_parity.py` 直接调用 Linux 四个随机化入口。`fixtures/ai_gen_parity.tsv` 的 67 组均比对词元标签和常数位型，包含 40 组 `0x4ee3a0` 子代。非 Const 的载荷无初始化保证。
-- **[逐位]** `tools/evolution_search_oracle.py` 从 §16 的原版捕获块恢复 `0x438780`，经 `0x47a300`、`0x51eb90` 进入 `0x51b440` 或 `0x51d080`，读取全部八处调用点送入 `0x51a750` 的临时公式、步长和返回的 24 B 四元组。再从 `0x3f27d0` 取得完整的有序返回种群。普通模式 19 组、946 次评分、121 个返回个体，微分方程模式 11 组、306 次评分、11 个返回个体。用例、结论和边界见 [13-ai.md §4](13-ai.md#4-代际动力学两阶段评分与时间预算)。
+- **[逐位]** `re/tools/ai_gen_parity.py` 直接调用 Linux 四个随机化入口。`fixtures/ai_gen_parity.tsv` 的 67 组均比对词元标签和常数位型，包含 40 组 `0x4ee3a0` 子代。非 Const 的载荷无初始化保证。
+- **[逐位]** `re/tools/evolution_search_oracle.py` 从 §16 的原版捕获块恢复 `0x438780`，经 `0x47a300`、`0x51eb90` 进入 `0x51b440` 或 `0x51d080`，读取全部八处调用点送入 `0x51a750` 的临时公式、步长和返回的 24 B 四元组。再从 `0x3f27d0` 取得完整的有序返回种群。普通模式 19 组、946 次评分、121 个返回个体，微分方程模式 11 组、306 次评分、11 个返回个体。用例、结论和边界见 [13-ai.md §4](13-ai.md#4-代际动力学两阶段评分与时间预算)。
 - **[逐位]** 普通模式所有偏移量另用同一 Linux ELF 的 `0x4eb9d0` 在 x86-64 CPU 上复算。`large` 的零基序号 158 在 `0x4ebb48 addsd xmm5,xmm3` 遇到相反符号的两个 NaN。真 CPU 得 `fff8000000000000`，Unicorn 得 `7ff8000000000000`。夹具保留原始轨迹，`cpu_offsets` 单列真机值。测试逐位要求真机结果，脚本遇到其他差异即失败。
 - **[观测]** 受控输入包括线程时钟、熵、初始公式、前一轮种群、位置和障碍。模拟线程沿用建档后的 TLS，先核对名字消耗的首个 u64。探针记录每次评分时消耗的 u32 字数，Rust 对外提供 u64 并缓存高半字，检查累计读数为 `ceil(words/2)`。精确 25 秒仍进一代，多 1 ns 直接返回。单独探针把零代空种群送回 Tick，停在 `0x925410` 的解包失败入口，验证源码位置。
 - **[未知]** 实际机器为新线程分配的熵和完成时间。这里未对拍自然对局的全部提交，也未比较 Android 与 Windows 的多代随机序列。Rust 解释报告沿用相同的单代循环，仅作复算辅助。
@@ -284,8 +284,8 @@ cargo test --offline --features gdext-bindings --test wave4_slice3a_truth live_b
 `--check` 需要工作区指定的 Linux x86-64 原版库和 glibc。比较前先核验库的 SHA-256。
 
 ```bash
-.reference/venv/bin/python tools/ai_gen_parity.py --out /tmp/gw2-ai-gen.tsv && cmp /tmp/gw2-ai-gen.tsv fixtures/ai_gen_parity.tsv
-.reference/venv/bin/python tools/evolution_search_oracle.py --check
+.reference/venv/bin/python re/tools/ai_gen_parity.py --out /tmp/gw2-ai-gen.tsv && cmp /tmp/gw2-ai-gen.tsv re/fixtures/ai_gen_parity.tsv
+.reference/venv/bin/python re/tools/evolution_search_oracle.py --check
 cargo test --offline --lib token_stream_matches_the_binary_for_an_injected_key
 cargo test --offline --test evolution_search_truth --test computer_player_truth --test ai_complexity_c03_truth --test ai_explain
 cargo test --offline --release --test evolution_search_truth
@@ -293,15 +293,15 @@ cargo test --offline --release --test evolution_search_truth
 
 ## 18. 生命、队伍与工作线程快照
 
-- **[观测]** `tools/life_team_oracle.py` 校验 Linux 2.0.60 的 SHA-256 后运行 `0x3c1fc0` 和 `0x454790`。事件泵 `0x3d3630` 派发 5、14、0。队伍管理器的两个虚表回调为 `0x3c1fa0 / 0x3c1f80`。生命管理器三个入口分别为 `0x454750 / 0x454770 / 0x454730`，进入 `0x454120 / 0x454420 / 0x454020`。哈希种子与输入事件由驱动提供。
+- **[观测]** `re/tools/life_team_oracle.py` 校验 Linux 2.0.60 的 SHA-256 后运行 `0x3c1fc0` 和 `0x454790`。事件泵 `0x3d3630` 派发 5、14、0。队伍管理器的两个虚表回调为 `0x3c1fa0 / 0x3c1f80`。生命管理器三个入口分别为 `0x454750 / 0x454770 / 0x454730`，进入 `0x454120 / 0x454420 / 0x454020`。哈希种子与输入事件由驱动提供。
 - **[逐位]** `fixtures/life_team_truth.jsonl` 在 3 段共 63 步后分别检查存活字节、死亡 tick 的有无和值、队伍字节、分队结果、实体键、完整等待桶和事件有效字段。包含 `u32::MAX`、实际 tick 0、漏帧、重复排队、未登记实体移除及 ID 重用。重连时两个订阅者和各自表的桶序由哈希决定，只比较载荷多重集并检查每个回调连续输出。Tick 逐项比较顺序与重复数。忽略填充字节及缺项的未初始化部分。另调 `0x3cbe80` 两次，比较 `"team":"Team1"` 和 `"team":"Team2"` 的原始字节。
 - **[观测]** 读取 `0x3d3530` 入口处的锁字。24、25 在队伍锁内发布，27 的重连重播在生命锁内，`set_alive` 发布 27 前已经解锁。`0x4544fe` 释放生命锁后才清理整个等待表。
-- **[观测]** `tools/evolutionator_oracle.py` 在 `0x51ec71 / 0x51edc7 / 0x51ef16 / 0x51ef41 / 0x51f1c9 / 0x51f352` 同时读取五个源互斥量。依次只有函数、位置、生命、生命、回合、队伍锁置位。两张生命表共用同一次持锁。`0x51f455` 五锁均空，返回后五份输入 Arc 强计数各减一。事件线程复制障碍掩膜，把 Arc 传到工作线程，后者复制各表。
+- **[观测]** `re/tools/evolutionator_oracle.py` 在 `0x51ec71 / 0x51edc7 / 0x51ef16 / 0x51ef41 / 0x51f1c9 / 0x51f352` 同时读取五个源互斥量。依次只有函数、位置、生命、生命、回合、队伍锁置位。两张生命表共用同一次持锁。`0x51f455` 五锁均空，返回后五份输入 Arc 强计数各减一。事件线程复制障碍掩膜，把 Arc 传到工作线程，后者复制各表。
 - **[未知]** 自然线程调度下五次加锁之间是否恰有其他写入。这里也没有固定其他模块在同一 Tick 的处理顺序，或验证所有平台的连接快照。
 
 ```bash
-.reference/venv/bin/python tools/life_team_oracle.py --check
-.reference/venv/bin/python tools/evolutionator_oracle.py --check
+.reference/venv/bin/python re/tools/life_team_oracle.py --check
+.reference/venv/bin/python re/tools/evolutionator_oracle.py --check
 cargo test --offline --test life_team_truth --test computer_player_truth --test evolutionator_truth
 cargo test --offline --lib turn_captures_handles_and_worker_copies_current_state
 cargo test --offline --features gdext-bindings --test wave4_slice3a_truth replay_life_events
@@ -315,8 +315,8 @@ cargo test --offline --features gdext-bindings --test wave4_slice3a_truth replay
 export CARGO_HOME="$PWD/.reference/cargo-home"
 export CARGO_TARGET_DIR="$CARGO_HOME/target"
 P=.reference/venv/bin/python
-"$P" tools/function_button_oracle.py --check
-"$P" tools/function_input_oracle.py --check
+"$P" re/tools/function_button_oracle.py --check
+"$P" re/tools/function_input_oracle.py --check
 cargo test --offline --lib key_property_reads_and_text_match_the_original
 cargo test --offline --test graphwar_function_input --test plane_drawers_slice2_truth
 cargo test --offline --test function_button_truth --test last_five
@@ -324,8 +324,8 @@ cargo test --offline --features gdext-bindings --test function_button_truth
 cargo test --release --offline --features gdext-bindings --test function_button_truth
 cargo build --offline --features gdext-bindings
 cp "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" client/libgw2_rebuild.so
-"$P" tools/function_button_live.py
-unshare --user --map-root-user --net sh -c 'ip link set lo up && python3 tools/scene_signals.py --check'
+"$P" re/tools/function_button_live.py
+unshare --user --map-root-user --net sh -c 'ip link set lo up && python3 re/tools/scene_signals.py --check'
 ```
 
 已有一键构建产物时，给上条命令中的 `--check` 加 `--client .gw2-build/client` 可对照玩家版。〔观测〕两种复原端均通过。`function_input_oracle.py` 还检查了 `0x4f43b5`、`0x4fdeea`、`0x4fe1d2` 和 `0x4f447a` 调用 `0x39fe10` 前传入的字符串地址、字节和长度。前三处均为 15 字节的 `force_update_cb`，最后一处为 20 字节的 `delete_char_at_caret`。
@@ -334,17 +334,17 @@ unshare --user --map-root-user --net sh -c 'ip link set lo up && python3 tools/s
 
 〔观测〕catabriga 在 2023-11-02 的 [Godot #84377](https://github.com/godotengine/godot/issues/84377) 报告了 4.1.2 的同一差异。Godot 4.7 的 [LineEdit 绑定](https://github.com/godotengine/godot/blob/5b4e0cb0fd279832bbdd69fed5354d4e5ad26f88/scene/gui/line_edit.cpp#L3204-L3206) 将退格接到 [`delete_char`](https://github.com/godotengine/godot/blob/5b4e0cb0fd279832bbdd69fed5354d4e5ad26f88/scene/gui/line_edit.cpp#L1971-L1986)，实际删除后调用 `_text_changed`。[插入方法](https://github.com/godotengine/godot/blob/5b4e0cb0fd279832bbdd69fed5354d4e5ad26f88/scene/gui/line_edit.cpp#L2281-L2305) 没有这一步。Linux 原版 `0x4f4320` 插入后单独延迟 `force_update_cb`，`0x4f4410` 则循环排入退格。〔推断〕前者可补上直接插入缺少的刷新。帖子没点名游戏，不能确认实现动机。
 
-〔观测〕`tools/function_button_oracle.py` 执行固定哈希 Linux ELF 的 `ready` 片段，包括通道构造、两套管理器、真实 `pressed` / 长按循环和发送、接收函数。`fixtures/function_button_truth.jsonl` 包含三种树的路径与引用计数、1,299 组回调序列、单独的长按与回车链。在两次处理 `fire` 之间改变缓存文本，可区分调用时取值和延迟取值。Godot 类型、借用守卫与部分引擎方法由探针提供，客户端在 `0x516ad0` / `0x516510` 的入口截获。`force_update_cb` 在实际更新回调返回时截断，偏移标签的排版不在该探针内。
+〔观测〕`re/tools/function_button_oracle.py` 执行固定哈希 Linux ELF 的 `ready` 片段，包括通道构造、两套管理器、真实 `pressed` / 长按循环和发送、接收函数。`fixtures/function_button_truth.jsonl` 包含三种树的路径与引用计数、1,299 组回调序列、单独的长按与回车链。在两次处理 `fire` 之间改变缓存文本，可区分调用时取值和延迟取值。Godot 类型、借用守卫与部分引擎方法由探针提供，客户端在 `0x516ad0` / `0x516510` 的入口截获。`force_update_cb` 在实际更新回调返回时截断，偏移标签的排版不在该探针内。
 
-〔观测〕`tools/function_button_live.py` 检查原版库和 PCK 的哈希，用同一份 `tools/function_button_live.gd` 实例化两边主场景。禁用根节点的逐帧处理以隔离信号与延迟调用。原版 `PlayScreen` 有 58 颗 `GraphwarButton`，47 种非空普通键。1,238 组单键与连续键在触发当下和随后两帧分别比较文本、光标，另测回车后的焦点。这里只比较两端的引擎观测值。启用逐帧处理、真实服务端和绘制器的整端回归见 `client/tools/selftest.gd` 的 `play_screen` 组。
+〔观测〕`re/tools/function_button_live.py` 检查原版库和 PCK 的哈希，用同一份 `re/tools/function_button_live.gd` 实例化两边主场景。禁用根节点的逐帧处理以隔离信号与延迟调用。原版 `PlayScreen` 有 58 颗 `GraphwarButton`，47 种非空普通键。1,238 组单键与连续键在触发当下和随后两帧分别比较文本、光标，另测回车后的焦点。这里只比较两端的引擎观测值。启用逐帧处理、真实服务端和绘制器的整端回归见 `client/tools/selftest.gd` 的 `play_screen` 组。
 
-〔观测〕`tools/function_input_oracle.py` 复核注册跳板、重定位与引擎方法名字，从 `0x4fedc0` 执行到返回，记录 471 组输入的属性读取、插入内容、延迟刷新及事件接管顺序。类检查的结果、按键属性和引擎操作由探针提供。覆盖两张表的全部槽、三个直接比较、松开、重复事件、非按键和无效码位。见 [函数语言](03-function-language.md) §6.1。
+〔观测〕`re/tools/function_input_oracle.py` 复核注册跳板、重定位与引擎方法名字，从 `0x4fedc0` 执行到返回，记录 471 组输入的属性读取、插入内容、延迟刷新及事件接管顺序。类检查的结果、按键属性和引擎操作由探针提供。覆盖两张表的全部槽、三个直接比较、松开、重复事件、非按键和无效码位。见 [函数语言](03-function-language.md) §6.1。
 
 〔观测〕双端脚本另外向聚焦的输入框派发 774 组物理按键，逐项比较当场及下一帧的文本与光标。包含可编辑和只读两种状态。随后打开根节点的输入派发，保持对局逐帧处理暂停，比较 32 组聚焦与失焦事件。含退格、方向键、空格和带非零 Unicode 的 Ctrl 事件。普通输入保留大小写。`client/tools/selftest.gd` 的屏幕按键检查使用同时回合，避免电脑先手直接淘汰本地士兵。另在顺序回合战役中检查单个准备圈、实际按键和回车开火。
 
 ### 19.1 对局退出期间的电脑线程
 
-〔观测〕在复原端，电脑开始搜索后立刻断开并退出，曾在扩展卸载后出现段错误。调试器在卸载入口观察到工作线程仍在给候选函数打分。`src/_scaffold/bot_workers.rs` 保存失去接收方的线程，在下一次代际预算检查时让它结束，并在卸载前等待其退出。正常回合仍由 `handle_tick` 收取结果并等待线程。〔未知〕原版卸载时的处理。此项仅作复原端宿主回归。
+〔观测〕在复原端，电脑开始搜索后立刻断开并退出，曾在扩展卸载后出现段错误。调试器在卸载入口观察到工作线程仍在给候选函数打分。`re/scaffold/bot_workers.rs` 保存失去接收方的线程，在下一次代际预算检查时让它结束，并在卸载前等待其退出。正常回合仍由 `handle_tick` 收取结果并等待线程。〔未知〕原版卸载时的处理。此项仅作复原端宿主回归。
 
 先按上节构建并复制动态库。在独立用户目录运行。准备阶段和开局重发的 `SoldierInfo` 都会触发 `pop.mp3`。探针在观察到电脑搜索后停止音效，等混音线程回收 0.2 秒，再确认仍是电脑回合且 `searching_bots > 0`，随即断开并退出。脚本末尾的标记早于动态库卸载，需同时检查标记、进程退出码与日志。〔观测〕先前在开局音效刚播放时强制退出偶见 `AudioStreamMP3` 残留。本项隔离了这一时机，没有验证该音频问题已解决。
 
@@ -368,12 +368,12 @@ done
 
 ## 20. 客户端构造、事件队列与连接路由
 
-`tools/game_client_oracle.py` 直接执行项目提供的 Linux 2.0.60 机器码。以下三份 JSONL 可独立重建。外部依赖与其余离线测试一致。
+`re/tools/game_client_oracle.py` 直接执行项目提供的 Linux 2.0.60 机器码。以下三份 JSONL 可独立重建。外部依赖与其余离线测试一致。
 
 ```bash
 export CARGO_HOME=$PWD/.reference/cargo-home
 export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
-.reference/venv/bin/python tools/game_client_oracle.py --check
+.reference/venv/bin/python re/tools/game_client_oracle.py --check
 cargo test --offline --lib client_subscriptions_follow
 cargo test --offline --test game_client_truth --test graphwar_game_client --test graphwar_local_player_manager --test server_connection_truth
 cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --test wave4_slice3a_truth
@@ -391,13 +391,13 @@ cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --
 ```bash
 export CARGO_HOME=$PWD/.reference/cargo-home
 export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
-.reference/venv/bin/python tools/manager_sync_oracle.py --check
+.reference/venv/bin/python re/tools/manager_sync_oracle.py --check
 cargo test --offline --test manager_sync_truth
 cargo test --offline --lib replay_the_fifteen_linux_callbacks
 cargo test --offline --lib client_subscriptions_follow
 ```
 
-〔观测〕`tools/manager_sync_oracle.py` 执行 `0x517690` 构造客户端。普通输入交给 `0x3e2830`，指定的本地 0、5 直接投至 `0x3d3530`。在 `0x3d3841` 记录刚出队的 72 B，覆盖内联入队路径，再用原版 `0x504500` 输出 JSON。`fixtures/manager_sync_truth.jsonl` 有四种散列种子，每种 62 步。第一步可看到构造时已经入队的 `GameStateInfo(Connecting)`。
+〔观测〕`re/tools/manager_sync_oracle.py` 执行 `0x517690` 构造客户端。普通输入交给 `0x3e2830`，指定的本地 0、5 直接投至 `0x3d3530`。在 `0x3d3841` 记录刚出队的 72 B，覆盖内联入队路径，再用原版 `0x504500` 输出 JSON。`fixtures/manager_sync_truth.jsonl` 有四种散列种子，每种 62 步。第一步可看到构造时已经入队的 `GameStateInfo(Connecting)`。
 
 〔逐位〕每组前 58 步直接对照构造事件、表更新、新连接重发和瞬时特效存量。覆盖 id 0 与 u32 最大值、重复目标、空串、中文、空段位、重复移除、重复特效 id 和寿命边界。整表重发按完整载荷和重复次数比较，保留皮肤、脸、帽子的相对次序。单元测试 `replay_the_fifteen_linux_callbacks_in_both_observed_orders` 再按每组原版 15 个移除回调的实际桶序重排测试实例中的回调值，对照全部 62 步，四组共 248 步。移除保留事件种类顺序，允许同一次遍历中士兵 id 的桶序不同。线上不重排。
 
@@ -408,7 +408,7 @@ cargo test --offline --lib client_subscriptions_follow
 ```bash
 export CARGO_HOME=$PWD/.reference/cargo-home
 export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
-.reference/venv/bin/python tools/id_maker_oracle.py --check
+.reference/venv/bin/python re/tools/id_maker_oracle.py --check
 cargo test --offline --test id_maker_truth
 cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --test wave4_slice3a_truth
 ```
@@ -439,8 +439,8 @@ cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --
 ```bash
 export CARGO_HOME=$PWD/.reference/cargo-home
 export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
-.reference/venv/bin/python tools/state_callbacks_oracle.py --check
-.reference/venv/bin/python tools/room_cycle_oracle.py --check
+.reference/venv/bin/python re/tools/state_callbacks_oracle.py --check
+.reference/venv/bin/python re/tools/room_cycle_oracle.py --check
 cargo test --offline --test state_callbacks_truth --test room_cycle_truth
 cargo test --offline --lib client_subscriptions_follow
 cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --test wave4_slice3a_truth
@@ -466,7 +466,7 @@ cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --
 
 ### 23.2 双人房间逐步对照
 
-〔观测〕`tools/room_cycle_oracle.py` 将第 7 槽的角色设为服务端，给定时钟、位置、存活和回合。两条 5 进本地队列，两次玩家请求由 `0x3dee00` 处理。连接 11、12 对应玩家 70、73，各自本回合的士兵为 71、74。采集从准备完这些初值开始，上行请求走原版 `0x3dee00`，Tick 直接入队，每步清空 `0x3d3630` 的队列。`0x3d3841` 截取出队事件后用 `0x504500` 得到 JSON。没有套接字时序或画面证据。
+〔观测〕`re/tools/room_cycle_oracle.py` 将第 7 槽的角色设为服务端，给定时钟、位置、存活和回合。两条 5 进本地队列，两次玩家请求由 `0x3dee00` 处理。连接 11、12 对应玩家 70、73，各自本回合的士兵为 71、74。采集从准备完这些初值开始，上行请求走原版 `0x3dee00`，Tick 直接入队，每步清空 `0x3d3630` 的队列。`0x3d3841` 截取出队事件后用 `0x504500` 得到 JSON。没有套接字时序或画面证据。
 
 〔逐位〕`fixtures/room_cycle_truth.jsonl` 共 18 条轨迹，244 次输入，474 个出队事件。12 条顺序回合分别覆盖左右朝向、直击、错高、挡墙、微分方程、错误表达式、空输入、超时和无坐标。3 种同时出手局面各采两种回合表桶序。Rust 每次按实际桶序选取对应原版轨迹，再逐步比较事件和字段。唯一独立归一化的是同一 tick 两条死亡 `LifeInfo` 的顺序。对撞点和未命中距离比 f64 原始位，对每条路径比点数与小端 x/y 原始字节的 FNV-1a 64 摘要，每步也比 600,000 字节主网格的摘要。摘要相同不能排除哈希碰撞。
 
@@ -476,12 +476,12 @@ cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --
 
 ## 24. 服务端装配与连接生命周期
 
-`tools/server_connection_oracle.py` 从本地 Linux ELF 的 `0x4500c0` 执行到 `0x451a72`，随后通过 `0x3d3530` 和 `0x3d3630` 推动事件。底层监听、读写与关闭用内存流模拟，端口取 9876。哈希和随机源给定初值。原版保留了帧层、序列化、管理器、事件订阅与派发。探针不连接外部服务器。
+`re/tools/server_connection_oracle.py` 从本地 Linux ELF 的 `0x4500c0` 执行到 `0x451a72`，随后通过 `0x3d3530` 和 `0x3d3630` 推动事件。底层监听、读写与关闭用内存流模拟，端口取 9876。哈希和随机源给定初值。原版保留了帧层、序列化、管理器、事件订阅与派发。探针不连接外部服务器。
 
 ```bash
 export CARGO_HOME=$PWD/.reference/cargo-home
 export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
-.reference/venv/bin/python tools/server_connection_oracle.py --check
+.reference/venv/bin/python re/tools/server_connection_oracle.py --check
 cargo test --offline --test server_connection_truth --test graphwar_ban_list_version
 cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --test wave4_slice3a_truth
 ```
@@ -513,12 +513,12 @@ cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --
 
 ## 25. 战役开场与布局验收
 
-`tools/campaign_open_oracle.py` 使用 §24 同一组 Linux 构造器、虚拟流和时钟。先向连接 89 依次提交握手和建人请求，随后按 `0x452400..0x452419` 的实参调用 `0x499740`。复算使用本机原版 ELF，不需要访问在线服务。
+`re/tools/campaign_open_oracle.py` 使用 §24 同一组 Linux 构造器、虚拟流和时钟。先向连接 89 依次提交握手和建人请求，随后按 `0x452400..0x452419` 的实参调用 `0x499740`。复算使用本机原版 ELF，不需要访问在线服务。
 
 ```bash
 export CARGO_HOME=$PWD/.reference/cargo-home
 export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
-.reference/venv/bin/python tools/campaign_open_oracle.py --check
+.reference/venv/bin/python re/tools/campaign_open_oracle.py --check
 cargo test --offline --lib original_layout
 cargo test --offline --test campaign_open_truth --test level_setup_anchors
 cargo test --offline --features gdext-bindings --test wave4_slice3a_truth live_campaign
@@ -542,12 +542,12 @@ cargo test --offline --features gdext-bindings --test wave4_slice3a_truth live_c
 
 ## 26. 战役打靶关从开局到结算
 
-`tools/campaign_cycle_oracle.py` 从 §25 原版房间继续推进。各次依照真实连接协议发送更新函数、开火及同步确认，使用原版生成的坐标、障碍、队伍、回合限制和生命表。输入表达式只适用于固定随机流生成的这些布局。系统流由内存收发替代，时间直接推进到每个事件的前一 tick 和触发 tick，没有重放中间所有空帧。
+`re/tools/campaign_cycle_oracle.py` 从 §25 原版房间继续推进。各次依照真实连接协议发送更新函数、开火及同步确认，使用原版生成的坐标、障碍、队伍、回合限制和生命表。输入表达式只适用于固定随机流生成的这些布局。系统流由内存收发替代，时间直接推进到每个事件的前一 tick 和触发 tick，没有重放中间所有空帧。
 
 ```bash
 export CARGO_HOME=$PWD/.reference/cargo-home
 export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
-.reference/venv/bin/python tools/campaign_cycle_oracle.py --check
+.reference/venv/bin/python re/tools/campaign_cycle_oracle.py --check
 cargo test --offline --test campaign_cycle_truth --test campaign_open_truth --test room_cycle_truth
 ```
 
@@ -564,8 +564,8 @@ cargo test --offline --test campaign_cycle_truth --test campaign_open_truth --te
 ## 27. 客户端建连与同步收包
 
 ```bash
-.reference/venv/bin/python tools/client_connection_oracle.py --check
-.reference/venv/bin/python tools/game_client_oracle.py --check
+.reference/venv/bin/python re/tools/client_connection_oracle.py --check
+.reference/venv/bin/python re/tools/game_client_oracle.py --check
 cargo test --offline --test client_connection_truth --test game_client_truth --test server_connection_truth
 cargo test --offline --test server_gsm_slice3_truth embedded_game_server_and_client_connection_handler
 ```
@@ -585,9 +585,9 @@ cargo test --offline --test server_gsm_slice3_truth embedded_game_server_and_cli
 ```bash
 export CARGO_HOME=$PWD/.reference/cargo-home
 export CARGO_TARGET_DIR=$CARGO_HOME/target
-.reference/venv/bin/python tools/event_codec_oracle.py --check
-.reference/venv/bin/python tools/client_function_oracle.py --check
-.reference/venv/bin/python tools/replay_function_oracle.py --check
+.reference/venv/bin/python re/tools/event_codec_oracle.py --check
+.reference/venv/bin/python re/tools/client_function_oracle.py --check
+.reference/venv/bin/python re/tools/replay_function_oracle.py --check
 cargo test --offline --test graphwar_event
 GW2_ORACLE_PYTHON="$PWD/.reference/venv/bin/python" cargo test --release --offline --test client_connection_truth --test replay_function_truth -- --nocapture
 ```
@@ -606,7 +606,7 @@ GW2_ORACLE_PYTHON="$PWD/.reference/venv/bin/python" cargo test --release --offli
 
 〔观测〕缺队伍时已有点列保持原状，区间反向则能写入 `Some([])`。同批的 `FunctionInfo` 早于士兵归属信息到达时，队列回调仍可把历史记在玩家 20 下。同批移除实体并发送点列时，移除队伍的回调尚未执行，当前批仍可写入，新一批才会因缺队伍跳过。
 
-〔逐位〕`fixtures/replay_function_truth.jsonl` 记录每条路径所用的队伍、模式、函数与点列报文在回放中的下标（从 0 开始），另记点数、CRC32 与可选的对照点数。`tools/replay_function_oracle.py` 在 x86-64 CPU 上加载指纹匹配的原版库，用 `0x517690` 构造离线客户端，经 `0x46bb90` 取槽 8，读取步幅为 120 的记录。在普通模式 741 条与微分方程 550 条路径上，直接核对 8,069,269 对坐标共 129,108,304 字节。未设置 `GW2_ORACLE_PYTHON` 时仅检验长度与摘要。
+〔逐位〕`fixtures/replay_function_truth.jsonl` 记录每条路径所用的队伍、模式、函数与点列报文在回放中的下标（从 0 开始），另记点数、CRC32 与可选的对照点数。`re/tools/replay_function_oracle.py` 在 x86-64 CPU 上加载指纹匹配的原版库，用 `0x517690` 构造离线客户端，经 `0x46bb90` 取槽 8，读取步幅为 120 的记录。在普通模式 741 条与微分方程 550 条路径上，直接核对 8,069,269 对坐标共 129,108,304 字节。未设置 `GW2_ORACLE_PYTHON` 时仅检验长度与摘要。
 
 〔逐位〕对 101 条端点值变化的路径，在原版内只把解码后事件 `+24` 的 `end_x` 换为距 JSON 原文最近的双精度值再执行一次。正常解码比对照少一个点的有 Team1 14 条和 Team2 3 条，另 84 条长度不变。两组的共同前缀均逐字节相同。这项实验只重放每条曲线的输入，未播放整局，也未用客户端末点反推服务端命中。
 
@@ -617,11 +617,11 @@ GW2_ORACLE_PYTHON="$PWD/.reference/venv/bin/python" cargo test --release --offli
 ## 29. 事件类型与内存布局
 
 ```bash
-.reference/venv/bin/python tools/event_layout_oracle.py --check
+.reference/venv/bin/python re/tools/event_layout_oracle.py --check
 cargo test --offline --test event_layout_truth --test graphwar_event --test wire_format
-.reference/venv/bin/python tools/test_event_accounting.py
+.reference/venv/bin/python re/tools/test_event_accounting.py
 for mode in tsv tsv2 tsv4; do
-    .reference/venv/bin/python tools/struct_audit.py "$mode" --check
+    .reference/venv/bin/python re/tools/struct_audit.py "$mode" --check
 done
 ```
 
@@ -664,12 +664,12 @@ done
 ```bash
 export CARGO_HOME=$PWD/.reference/cargo-home
 export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
-.reference/venv/bin/python tools/game_recorder_oracle.py --check
-.reference/venv/bin/python tools/replay_reader_oracle.py --check
+.reference/venv/bin/python re/tools/game_recorder_oracle.py --check
+.reference/venv/bin/python re/tools/replay_reader_oracle.py --check
 GW2_ORACLE_PYTHON=$PWD/.reference/venv/bin/python cargo test --release --offline --test game_recorder_truth --test replay_reader_truth -- --nocapture
 cargo build --offline --features gdext-bindings
 cp "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" client/libgw2_rebuild.so
-python3 tools/live_replay_check.py
+python3 re/tools/live_replay_check.py
 R=.reference/replays/gw2-replays-snapshot/replays
 cargo run --release --offline -q --example replay_attrib -- --dir "$R" --drive fire --policy default --json f.jsonl
 cargo run --release --offline -q --example replay_attrib -- --dir "$R" --drive batch --policy default --json b.jsonl
@@ -694,7 +694,7 @@ cargo run --release --offline -q --example batch_conv -- --dir "$R" --policy str
 
 ### 31.2 一帧内的顺序
 
-〔观测〕`tools/replay_player_oracle.py` 从 Linux 原函数进入，给出单调时钟、线程局部存储和配置。后端有真实的客户端、22 个模块、69 条订阅，界面订阅表为空。没有挂接本地服务端、LAN、Broker 和场景。按钮入口在完成匹配后切入，在声画更新前退出。11 组受控输入加 `1782763999`、`1793897298`、`1783255495` 三份原文件，共 14 段、153 步。
+〔观测〕`re/tools/replay_player_oracle.py` 从 Linux 原函数进入，给出单调时钟、线程局部存储和配置。后端有真实的客户端、22 个模块、69 条订阅，界面订阅表为空。没有挂接本地服务端、LAN、Broker 和场景。按钮入口在完成匹配后切入，在声画更新前退出。11 组受控输入加 `1782763999`、`1793897298`、`1783255495` 三份原文件，共 14 段、153 步。
 
 1. `0x515dc0` 先在 `0x515df0` 调播放器 `0x3d7380`。只读一次时钟计数，按文件顺序经 `0x3e2830` 直接派发连续的 `tick <= 采样值` 事件。遇到首条未来事件就停。状态能立刻改变，同时产生的队列项可留到后续帧。即使已到 EOF 也会把采样值写回播放器。
 2. `0x515df8` 经槽 `0x9bc468` 调客户端 `0x518400`。`0x519450` 判定距离上一次进度严格超过 16,666,666 ns 才执行 `0x518240` 和 `0x3d3630`，随后重新判断。每步处理队列，帧内不重新运行播放器。`equal` 在恰好一个周期时没有推进，再过 1 ns 进一拍。
@@ -714,14 +714,14 @@ cargo run --release --offline -q --example batch_conv -- --dir "$R" --policy str
 | 上一处 | `0x3d6bb0` | 首个大于等于当前 tick 的下标饱和减一。非空表先把计数写成**首项**，从文件头注入 |
 | 单步 | `0x3a6a06` | 从游标下一条开始，目标为播放器 tick 按 u32 加一，保持原来的暂停状态 |
 
-〔观测〕回到前面不重建管理器。`retain` 在 tick 2 加入实体 59 的名字，从 3 退到 1 后名字仍在。`zero` 从 4 退到 0 时未消费事件，游标仍是 3，仍有 1 项待处理。画面清理另有路径。`src/_scaffold/replay.rs` 保留分析用快照、浮点时间推进与 C 接口，手动按绝对 tick 重建快照不属于原版的检查点按钮。
+〔观测〕回到前面不重建管理器。`retain` 在 tick 2 加入实体 59 的名字，从 3 退到 1 后名字仍在。`zero` 从 4 退到 0 时未消费事件，游标仍是 3，仍有 1 项待处理。画面清理另有路径。`re/scaffold/replay.rs` 保留分析用快照、浮点时间推进与 C 接口，手动按绝对 tick 重建快照不属于原版的检查点按钮。
 
 ### 31.4 复跑
 
 ```bash
 export CARGO_HOME=$PWD/.reference/cargo-home
 export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
-.reference/venv/bin/python tools/replay_player_oracle.py --check
+.reference/venv/bin/python re/tools/replay_player_oracle.py --check
 cargo test --offline --lib player_truth -- --nocapture
 cargo test --offline --test replay_player_truth -- --nocapture
 ```
@@ -743,13 +743,13 @@ cargo test --offline --test replay_player_truth -- --nocapture
 | 80 | 文件名到行节点的哈希表，桶步长 40 字节 | `0x4c6d0e`、`0x4c7d71` |
 | 128、144 | 根节点和列表容器，各占 16 字节 | `0x523617..0x52362c` |
 
-〔观测〕正式构建中控制器占 160 字节，按上表存储节点。离线宿主以两个字标识节点。Godot 调试构建可带附加类型检查字段。生产控制器直接持有节点，调试目录、路径报告及 Godot 调用留在 `src/_scaffold/replay_screen.rs`。`ReplayEntryInfo` 在 `0x4c7023..0x4c7083` 从栈 `+0x90` 起初始化，三个字符串依次为文件名、UTC 时间和对局名，条目 `+72` 为可选回合上限，`+80..+83` 依次为函数、回合、坐标和时间模式。只对照可识别字段，未比较空选项的无效载荷或填充字节。
+〔观测〕正式构建中控制器占 160 字节，按上表存储节点。离线宿主以两个字标识节点。Godot 调试构建可带附加类型检查字段。生产控制器直接持有节点，调试目录、路径报告及 Godot 调用留在 `re/scaffold/replay_screen.rs`。`ReplayEntryInfo` 在 `0x4c7023..0x4c7083` 从栈 `+0x90` 起初始化，三个字符串依次为文件名、UTC 时间和对局名，条目 `+72` 为可选回合上限，`+80..+83` 依次为函数、回合、坐标和时间模式。只对照可识别字段，未比较空选项的无效载荷或填充字节。
 
 〔观测〕`fixtures/struct_audit2.tsv` 的历史键 `ReplayControl` 保留原扫描口径的 `unknown`。该行按 `0x4c6f40` 内的 `r14` 聚合偏移。`0x4c6fd8` 先保存第二实参，`0x4c7cf3` 取回至 `r14`，`0x4c7fd6`、`0x4c8197`、`0x4c8359` 和 `0x4c85db` 依次读四张纹理表。这个窗口不能用来判断控制器的尺寸。上表来自 `0x523427` 的分配、字段写入和原版构造结果。`0x523410` 仍按标准库单态化登记。
 
 ### 32.2 文件如何变成行
 
-〔观测〕`tools/replay_control_oracle.py` 执行 Linux 构造、刷新 `0x4c6cc0`、处理 `0x4c6f40` 和按钮回调。宿主提供 Godot 目录、文件、节点、文本和带编号的纹理句柄。gzip、事件反序列化、时间格式化、哈希查找、按钮订阅向量和消息通道走原函数。脚本从原版写入的回调环境与虚表 `0x95f150 + 32` 核对入口 `0x4c69a0`。纹理编号验证选择了哪个模式，未比对图片像素。
+〔观测〕`re/tools/replay_control_oracle.py` 执行 Linux 构造、刷新 `0x4c6cc0`、处理 `0x4c6f40` 和按钮回调。宿主提供 Godot 目录、文件、节点、文本和带编号的纹理句柄。gzip、事件反序列化、时间格式化、哈希查找、按钮订阅向量和消息通道走原函数。脚本从原版写入的回调环境与虚表 `0x95f150 + 32` 核对入口 `0x4c69a0`。纹理编号验证选择了哪个模式，未比对图片像素。
 
 - 刷新先释放全部行再清表。读取器保留目录顺序，待处理队列清空后逆序填入。每帧弹出一项，空名和重复项也各占一帧。原版先读文件，再按对局名为空、文件名已存在的顺序检查。
 - 依文件顺序取 29、45、46、47、48、57 六类事件最后一次出现的值。`0x4c84f3` 和 `0x4c8713` 两次查找 `TimeModeButton`。第一次仅在文字为空时设时间图标。第二次如有限额，先清图标再写十进制文字。0 和 4,294,967,295 都能显示。
@@ -768,12 +768,12 @@ cargo test --offline --test replay_player_truth -- --nocapture
 ```bash
 export CARGO_HOME=$PWD/.reference/cargo-home
 export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
-.reference/venv/bin/python tools/replay_control_oracle.py --check
+.reference/venv/bin/python re/tools/replay_control_oracle.py --check
 cargo test --offline --test graphwar_replay_control --test lobby_replay_control_truth -- --nocapture
 cargo test --release --offline --features gdext-bindings --test graphwar_replay_control --test lobby_replay_control_truth -- --nocapture
 cargo build --offline --features gdext-bindings
 cp "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" client/libgw2_rebuild.so
-python3 tools/live_replay_check.py
+python3 re/tools/live_replay_check.py
 ```
 
 〔观测〕§30.3 三轴原命令复跑。各轴内容 647/1,080、种类序列 1,075/1,080、挖洞点 207/294。死亡集合 `fire/default` 为 366/385，`batch/default` 为 366/385，`batch_conv/batch/strict` 为 347/385，保留 433 批内容差异。
@@ -811,9 +811,9 @@ python3 tools/live_replay_check.py
 ```bash
 export CARGO_HOME=$PWD/.reference/cargo-home
 export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
-.reference/venv/bin/python tools/backend_subscription_oracle.py --check
-.reference/venv/bin/python tools/replay_player_oracle.py --check
-.reference/venv/bin/python tools/replay_control_oracle.py --check
+.reference/venv/bin/python re/tools/backend_subscription_oracle.py --check
+.reference/venv/bin/python re/tools/replay_player_oracle.py --check
+.reference/venv/bin/python re/tools/replay_control_oracle.py --check
 cargo test --offline --test backend_subscription_truth --test plane_manager_truth
 cargo test --release --offline --features gdext-bindings --test backend_subscription_truth --test plane_manager_truth
 cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --test wave4_slice3a_truth
@@ -825,7 +825,7 @@ cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --
 
 ### 34.1 两次订阅与跨帧状态
 
-〔观测〕`tools/effect_drawer_oracle.py` 在 Linux 原版后端接入一个受控 Control。场景查找、Godot 借用与重画为替身，耗时探针返回零。`0x4e25b0` 在 `0x4e281b` 和 `0x4e28ac` 先后注册两个 24 B 捕获。vtable `0x95fb50/0x95fb78` 的 +32 指向 `0x4e2d50/0x4e2a30`。下行路径执行 `0x5041b0 → 0x3e2830 → 第 14 槽 → 0x3d3630 → 0x5153f0`。事件 44 的闭包只取 +24 的 ID，重复也入队。事件 0 的闭包对每组调用一次 `0x4eb450`，使用缓存时钟和 1/60 秒。时钟与障碍管理器在 `ready` 有客户端时取得，之后逐帧刷新。换客户端后，在刷新前发生的 tick 仍按旧缓存处理。
+〔观测〕`re/tools/effect_drawer_oracle.py` 在 Linux 原版后端接入一个受控 Control。场景查找、Godot 借用与重画为替身，耗时探针返回零。`0x4e25b0` 在 `0x4e281b` 和 `0x4e28ac` 先后注册两个 24 B 捕获。vtable `0x95fb50/0x95fb78` 的 +32 指向 `0x4e2d50/0x4e2a30`。下行路径执行 `0x5041b0 → 0x3e2830 → 第 14 槽 → 0x3d3630 → 0x5153f0`。事件 44 的闭包只取 +24 的 ID，重复也入队。事件 0 的闭包对每组调用一次 `0x4eb450`，使用缓存时钟和 1/60 秒。时钟与障碍管理器在 `ready` 有客户端时取得，之后逐帧刷新。换客户端后，在刷新前发生的 tick 仍按旧缓存处理。
 
 〔观测〕原版节点 +0 为待处理 ID，+24 为 Godot 句柄，+48 为 64 B 桶步长的组表，+96 和 +104 为两个 Rc。复原端 `EffectRuntime` 保留表到两个 Rc 的相对偏移 0/48/56。本机调试绑定 `Base<Control>` 占 32 B，表起点为 +56。后端弱引用与诊断计数放在这些字段之后。〔未知〕整个节点的二进制互换性未建立。
 
@@ -850,12 +850,12 @@ cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --
 export CARGO_HOME=$PWD/.reference/cargo-home
 export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
 tmp=$(mktemp -d)
-.reference/venv/bin/python tools/effect_drawer_oracle.py --check --particle-bytes "$tmp/particles.bin"
+.reference/venv/bin/python re/tools/effect_drawer_oracle.py --check --particle-bytes "$tmp/particles.bin"
 GW2_PARTICLE_BYTES=$PWD/"$tmp/particles.bin" cargo test --offline --test effect_drawer_truth --test effect_drawer --test plane_drawers_slice2_truth
 GW2_PARTICLE_BYTES=$PWD/"$tmp/particles.bin" cargo test --release --offline --features gdext-bindings --test effect_drawer_truth
 cargo build --offline --features gdext-bindings
 cp "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" client/libgw2_rebuild.so
-python3 tools/live_replay_check.py
+python3 re/tools/live_replay_check.py
 ```
 
 实机场景检查的观察点见 [16-client.md](16-client.md) §18.1。三轴命令和冻结语料口径见 §10。
@@ -864,7 +864,7 @@ python3 tools/live_replay_check.py
 
 ### 35.1 观察范围
 
-〔观测〕`tools/effect_draw_oracle.py` 复用 §34 的原版后端，执行 `EffectDrawer::draw 0x4e1520`。初始无客户端时不发调用，打开后即使绘制器的时钟缓存仍为空也能发出变换。停止后到下一帧清组之前仍不发调用。六种队伍输入经 `0x4be6e0` 真查表，`0x4e17c0` 设置变换后在 `0x4e17f7` 重新查询当前客户端的时钟。棋盘宽高固定为 712.25 和 427.75，视角改变 X 符号，Y 始终取负。
+〔观测〕`re/tools/effect_draw_oracle.py` 复用 §34 的原版后端，执行 `EffectDrawer::draw 0x4e1520`。初始无客户端时不发调用，打开后即使绘制器的时钟缓存仍为空也能发出变换。停止后到下一帧清组之前仍不发调用。六种队伍输入经 `0x4be6e0` 真查表，`0x4e17c0` 设置变换后在 `0x4e17f7` 重新查询当前客户端的时钟。棋盘宽高固定为 712.25 和 427.75，视角改变 X 符号，Y 始终取负。
 
 〔逐位〕向同一组按相位 0 到 6 依次写入受控粒子。44 行涵盖 6 种队伍状态、12 种到期边界、8 种几何输入和 18 种距离取值。`fixtures/effect_draw_truth.jsonl` 比较 331 条调用中的 3,008 个 f32 参数位型，含 44 次变换、164 个圆、82 条线、41 个三角形。原版在 `0x8870b0` 执行向量归一化。对照包含零速度、负零、平方下溢或上溢、时长为零、无符号回绕和距离阈值相邻值。
 
@@ -881,8 +881,8 @@ python3 tools/live_replay_check.py
 ```bash
 export CARGO_HOME=$PWD/.reference/cargo-home
 export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
-.reference/venv/bin/python tools/effect_draw_oracle.py --check
-.reference/venv/bin/python tools/draw_util_oracle.py --check
+.reference/venv/bin/python re/tools/effect_draw_oracle.py --check
+.reference/venv/bin/python re/tools/draw_util_oracle.py --check
 cargo test --offline --test effect_draw_truth --test plane_manager_truth --test effect_drawer
 cargo test --release --offline --features gdext-bindings --test effect_draw_truth
 cargo build --offline --features gdext-bindings
@@ -894,7 +894,7 @@ cp "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" client/libgw2_rebuild.so
 
 ### 36.1 从注册到派发
 
-〔观测〕`tools/setup_control_oracle.py` 在原版 Linux 映像执行 `GraphwarSetupControl::ready`（`0x4cf670`）。替身提供节点查找、Gd 借用、信号连接与贴图句柄，记录引擎调用。用原版 `0x47ea80` 计算聊天贴图表的哈希。直接读取七个按钮 `+0x40` 的闭包表，再读取后端登记的事件名和 vtable。先注册，再创建客户端。用 `0x5041b0` 解码事件，经 `0x3d3530 → 0x3d3630` 投递，期间不替换后端代理或回调体。每次 `state` 或 `chat` 操作前将相应刷新位清零，用于区分本次写入和旧值。此试验不测构造器默认值。
+〔观测〕`re/tools/setup_control_oracle.py` 在原版 Linux 映像执行 `GraphwarSetupControl::ready`（`0x4cf670`）。替身提供节点查找、Gd 借用、信号连接与贴图句柄，记录引擎调用。用原版 `0x47ea80` 计算聊天贴图表的哈希。直接读取七个按钮 `+0x40` 的闭包表，再读取后端登记的事件名和 vtable。先注册，再创建客户端。用 `0x5041b0` 解码事件，经 `0x3d3530 → 0x3d3630` 投递，期间不替换后端代理或回调体。每次 `state` 或 `chat` 操作前将相应刷新位清零，用于区分本次写入和旧值。此试验不测构造器默认值。
 
 | 注册来源 | vtable 的 +32 槽所指入口 | 捕获大小 | 实际落点 |
 |---|---|---|---|
@@ -912,16 +912,16 @@ cp "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" client/libgw2_rebuild.so
 - 事件 71 追加消息后置 `+0x1f3`。仅当 `+0x1f6 == 0` 时，依次给存在的两枚按钮写键 2，再写状态 2。两个按钮都缺席仍写状态。重复未读或打开期间只追加消息。
 - `0x4d1f94` 按 `旧值 != 1` 计算是否打开，只写按下的按钮。`0x4d21d8` 写状态，`0x4d2266` 再设弹窗可见性。`0x4c1ae0` 清空 `ChatBox`、复位双图标和状态、隐藏弹窗，消息向量保持原值。
 
-〔观测〕实机保留一份节点状态。按键直接进入节点，当前客户端借后端代理通知两条订阅。根节点消耗网络观测副本时不再重复派发。`tools/live_replay_check.py` 以两次回放客户端安装检查每次收到两条消息，交替点击两枚真实按钮，并核对按键返回时的图标和弹窗。`client/tools/selftest.gd` 另检查实际网络回送。Godot 的视图句柄仍在适配器，捕获布局与原版尚未逐字节对齐。
+〔观测〕实机保留一份节点状态。按键直接进入节点，当前客户端借后端代理通知两条订阅。根节点消耗网络观测副本时不再重复派发。`re/tools/live_replay_check.py` 以两次回放客户端安装检查每次收到两条消息，交替点击两枚真实按钮，并核对按键返回时的图标和弹窗。`client/tools/selftest.gd` 另检查实际网络回送。Godot 的视图句柄仍在适配器，捕获布局与原版尚未逐字节对齐。
 
 ### 36.3 复跑
 
 ```bash
-.reference/venv/bin/python tools/setup_control_oracle.py --check
+.reference/venv/bin/python re/tools/setup_control_oracle.py --check
 cargo test --offline --test setup_control_truth
 cargo build --offline --features gdext-bindings
 cp "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" client/libgw2_rebuild.so
-python3 tools/live_replay_check.py
+python3 re/tools/live_replay_check.py
 ```
 
 ## 37. 更新函数与提前提交
@@ -945,8 +945,8 @@ python3 tools/live_replay_check.py
 ### 37.3 复跑
 
 ```bash
-.reference/venv/bin/python tools/function_request_oracle.py --check
-.reference/venv/bin/python tools/campaign_cycle_oracle.py --check
+.reference/venv/bin/python re/tools/function_request_oracle.py --check
+.reference/venv/bin/python re/tools/campaign_cycle_oracle.py --check
 cargo test --offline --test function_request_truth --test room_cycle_truth --test gsm_c2s_e2e_truth --test campaign_cycle_truth
 ```
 
@@ -954,7 +954,7 @@ cargo test --offline --test function_request_truth --test room_cycle_truth --tes
 
 ### 38.1 从端口上报到停机
 
-〔观测〕`tools/server_loop_oracle.py` 从 Linux `0x4500c0` 构造 20 槽服务端，接管端口回报、命令通道、系统时间、休眠和流的系统调用。由原版自行选择执行哪条分支，直到最后一次事件处理返回 `0x4527a1`。脚本没有预先派发 `Setup`。原版控制流和对应观测点如下。
+〔观测〕`re/tools/server_loop_oracle.py` 从 Linux `0x4500c0` 构造 20 槽服务端，接管端口回报、命令通道、系统时间、休眠和流的系统调用。由原版自行选择执行哪条分支，直到最后一次事件处理返回 `0x4527a1`。脚本没有预先派发 `Setup`。原版控制流和对应观测点如下。
 
 | 位置 | 结果 |
 |---|---|
@@ -981,8 +981,8 @@ cargo test --offline --test function_request_truth --test room_cycle_truth --tes
 ### 38.3 复跑
 
 ```bash
-.reference/venv/bin/python tools/server_loop_oracle.py --check
-.reference/venv/bin/python tools/server_connection_oracle.py --check
+.reference/venv/bin/python re/tools/server_loop_oracle.py --check
+.reference/venv/bin/python re/tools/server_connection_oracle.py --check
 cargo test --offline --test server_loop_truth --test server_connection_truth
 cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --test wave4_slice3a_truth
 ```
@@ -1015,7 +1015,7 @@ cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --
 
 ```bash
 export GW2_SAMPLER_BYTES="$(mktemp)"
-.reference/venv/bin/python tools/sampler_oracle.py --check
+.reference/venv/bin/python re/tools/sampler_oracle.py --check
 cargo test --offline --lib _scaffold::sampler
 cargo test --offline --release --lib _scaffold::sampler
 ```
@@ -1042,8 +1042,8 @@ cargo test --offline --release --lib _scaffold::sampler
 〔推断〕用带数据的枚举和按值返回的 `String` 表达上述布局。原版是否使用显式 `repr`、如何派生格式化实现及局部变量名均未知。复跑命令如下。
 
 ```bash
-.reference/venv/bin/python tools/function_token_oracle.py --check
-.reference/venv/bin/python tools/computer_player_oracle.py --check
+.reference/venv/bin/python re/tools/function_token_oracle.py --check
+.reference/venv/bin/python re/tools/computer_player_oracle.py --check
 cargo test --offline --test function_token_truth --test to_text --test computer_player_truth
 cargo test --offline --lib recursive_strings_match_every_original_return
 cargo test --offline --release --test function_token_truth
@@ -1066,14 +1066,14 @@ cargo test --offline --release --lib recursive_strings_match_every_original_retu
 
 〔观测〕`0x2f507`、`0x2f536`、`0x2f566` 分别把从零开始的游标交给 `0x2cbd0`、`0x2ce80` 和 `0x2d420`。`0x2c95f` 写入首项 `ADD`，`0x2c983` 写入末尾 `CONST`。复原时把这几个具名入口接到词元转换、采样与电脑评分。Linux 和 Android 上的内联片段不另算为新的独立函数。
 
-〔逐位〕本机 AMD Ryzen 9 7945HX、Wine 11.23、Windows GNU 目标。原先的 Windows 构建经默认数学库计算，`ln(-2)` 的 NaN 符号位与原版相反，且 `path.tsv` 的零基序号 64、66、71 三条正弦曲线有坐标差异。在 Windows x64 的正式求值路径使用 `src/_scaffold/windows_math.rs` 后，控制字 `0x037f` 和 `0x027f` 下，同一进程内上表每项与原版一致。构造矩阵有 49,742 次求值，真实回放文本有 117,747 次。控制字在测试结束后还原。
+〔逐位〕本机 AMD Ryzen 9 7945HX、Wine 11.23、Windows GNU 目标。原先的 Windows 构建经默认数学库计算，`ln(-2)` 的 NaN 符号位与原版相反，且 `path.tsv` 的零基序号 64、66、71 三条正弦曲线有坐标差异。在 Windows x64 的正式求值路径使用 `re/scaffold/windows_math.rs` 后，控制字 `0x037f` 和 `0x027f` 下，同一进程内上表每项与原版一致。构造矩阵有 49,742 次求值，真实回放文本有 117,747 次。控制字在测试结束后还原。
 
 〔观测〕另外将原版 DLL 本次输出与**历史 Windows 真机夹具**比较，保留两组结果。控制字 `0x037f` 时 `sin`、`cos` 各相差 1,216 条，`exp` 相差 472 条，`pow` 相差 1,948 条。切换至历史记录注明的 `0x027f` 后，这四项全部一致。其余三项在两种精度下都仍有 139 条差异，分为 `ln` 1 条、`log10` 66 条、`tan` 72 条。同一物理 CPU 上的 Windows 11 客体只保留了其中的 `ln` 差异，见 [验证 §137](06-verification.md#137-windows-11-与-wine-的同机数值对照)。历史夹具保持原样。
 
 先按 [构建 §4](18-build.md) 配好 Windows 目标、`WIN` 和运行库。下面的测试需要本地原版 DLL 和冻结快照。交叉编译在 Linux 上进行，Wine 从仓库根目录启动。
 
 ```bash
-.reference/venv/bin/python tools/math_function_oracle.py --check
+.reference/venv/bin/python re/tools/math_function_oracle.py --check
 cargo test --release --offline --target x86_64-pc-windows-gnu --test function_token_truth --no-run
 wine "$WIN"/deps/function_token_truth-*.exe --include-ignored --nocapture
 ```
@@ -1091,7 +1091,7 @@ wine "$WIN"/deps/function_token_truth-*.exe --include-ignored --nocapture
 | `remove_offset`、`to_string_recursive` | 保留原 F1 位置 `0x4eb86a`、`0x4eccb3` | `0x4eb830`、`0x4ec160` 标明对应关系，另有 33 个内部分段 |
 | `simplify_recursive` | `0x4ebbe0` 原有 F1 | 3 个内部分段 |
 
-〔逐位〕`tools/function_token_oracle.py` 从 Linux `0x4eb830` 和 Android `0x44510c` 直接传入 109 个向量，含缺操作数、嵌套加减、负零、括号和尾随词元。两边都保留分配地址和容量，有 33 个向量改变，3 个在读取括号时走到求值器的错误分支。`tests/function_token_truth.rs` 比较结果标签、常数位串、分配是否保持和错误分支。对无载荷的枚举成员不读取未初始化内存。Windows 独立执行见 §41。其余函数的范围见 §17、§34、§39–40、`tools/simplify_truth.py` 与 `tools/math_function_oracle.py`。
+〔逐位〕`re/tools/function_token_oracle.py` 从 Linux `0x4eb830` 和 Android `0x44510c` 直接传入 109 个向量，含缺操作数、嵌套加减、负零、括号和尾随词元。两边都保留分配地址和容量，有 33 个向量改变，3 个在读取括号时走到求值器的错误分支。`tests/function_token_truth.rs` 比较结果标签、常数位串、分配是否保持和错误分支。对无载荷的枚举成员不读取未初始化内存。Windows 独立执行见 §41。其余函数的范围见 §17、§34、§39–40、`re/tools/simplify_truth.py` 与 `re/tools/math_function_oracle.py`。
 
 〔观测〕与 `81c8950` 的全局表比较，238 行有字段变化。101 条 F3 改用当前排除台账，69 条旧 F2 已是 F1，另 6 条成为 F1，3 行受推断传播影响，59 行来自区间核对。历史 T82 控制表实际读到 143 个地址，其中 89 个同类、52 个已有实现、2 个是切段。旧模块表漏掉的 10 条 GDExtension 记录已补齐。模块表中 `lin_F3` 共 101 条，`lin_F3_real` 为零。历史快照 `global_triage_refresh_diff.tsv` 保留。
 
@@ -1103,14 +1103,14 @@ wine "$WIN"/deps/function_token_truth-*.exe --include-ignored --nocapture
 
 ```bash
 PY=.reference/venv/bin/python
-$PY tools/global_triage.py --control
-$PY tools/global_triage.py --android-census
-$PY tools/global_triage.py --no-manual --out /tmp/no-t93.tsv
-$PY tools/global_triage.py --no-entries --out /tmp/no-entries.tsv
-$PY tools/global_triage.py
-$PY tools/global_triage.py --self-check --baseline /tmp/no-t93.tsv --entries-baseline /tmp/no-entries.tsv
-$PY tools/test_global_triage.py
-$PY tools/function_token_oracle.py --check
+$PY re/tools/global_triage.py --control
+$PY re/tools/global_triage.py --android-census
+$PY re/tools/global_triage.py --no-manual --out /tmp/no-t93.tsv
+$PY re/tools/global_triage.py --no-entries --out /tmp/no-entries.tsv
+$PY re/tools/global_triage.py
+$PY re/tools/global_triage.py --self-check --baseline /tmp/no-t93.tsv --entries-baseline /tmp/no-entries.tsv
+$PY re/tools/test_global_triage.py
+$PY re/tools/function_token_oracle.py --check
 cargo test --offline --test function_token_truth
 ```
 
@@ -1133,9 +1133,9 @@ cargo test --offline --test function_token_truth
 
 ```bash
 PY=.reference/venv/bin/python
-$PY tools/entity_ring_oracle.py --check
-$PY tools/entity_layout_oracle.py --check
-$PY tools/plane_state_oracle.py --check
+$PY re/tools/entity_ring_oracle.py --check
+$PY re/tools/entity_layout_oracle.py --check
+$PY re/tools/plane_state_oracle.py --check
 cargo test --offline --test plane_drawers_slice2_truth --test entity_drawer
 godot --headless --path client --script res://tools/entity_replay_check.gd
 ```
@@ -1146,9 +1146,9 @@ godot --headless --path client --script res://tools/entity_replay_check.gd
 
 〔观测〕`0x4bfa63..0x4bfb65` 调 `0x514b40` 注册四个弱调用者。后端表中 vtable 的 `+0x20` 是 `FnMut`，`+0x18` 是 `FnOnce`。Linux `0x4bf400/420/460/440` 经 `0x3d1df0` 依次派到 `0x4bf090/340/480` 和 `0x4bef20`。Android 四个 `FnMut` 分别是 `0x4c47cc/482c/47fc/485c`，两槽实际调用与弱引用计数见[音频订阅](#79-音频订阅和三次时钟查询)。
 
-〔逐位〕`tools/audio_control_oracle.py` 执行 Linux 构造器、四个闭包、事件接收、静音和 `process`。`audio_control_truth.jsonl` 用 8 组样本、55 步对照入队内容、启动次序、清理、函数通道状态、双声道浮点位串和总线操作。用合成的 7 个 i16 输入跑原版 WAV 解码器，替代引擎对象与音频设备，在宿主执行 `expf`。静音样本用合成贴图句柄记录图标更新，真实贴图对拍见 §125。播放器调用和 PCM 位串不证明物理声卡输出、设备延迟或削波。
+〔逐位〕`re/tools/audio_control_oracle.py` 执行 Linux 构造器、四个闭包、事件接收、静音和 `process`。`audio_control_truth.jsonl` 用 8 组样本、55 步对照入队内容、启动次序、清理、函数通道状态、双声道浮点位串和总线操作。用合成的 7 个 i16 输入跑原版 WAV 解码器，替代引擎对象与音频设备，在宿主执行 `expf`。静音样本用合成贴图句柄记录图标更新，真实贴图对拍见 §125。播放器调用和 PCM 位串不证明物理声卡输出、设备延迟或削波。
 
-〔观测〕旧日志 `cov-09` 和 `cx-03` 里的 `play` 时间戳来自 `tools/frida_audio_map.js` 缓存的 `TickHandler::tick` 入口值。`0x519878..0x51987d` 随即递增 `+0x40`。`check_tick_source` 用四个历史激活刻各造一条水平轨迹，执行 `0x518240`、`0x3d3630`、`0x4bfe10`，分别在递增前和 `0x4c01de` 播放返回点实读时钟，得到 `615→616`、`1550→1551`、`87→88`、`3525→3526`。原始标记仍可用于事件归属，不能据此把起播条件改成 `d ≥ 0`。
+〔观测〕旧日志 `cov-09` 和 `cx-03` 里的 `play` 时间戳来自 `re/tools/frida_audio_map.js` 缓存的 `TickHandler::tick` 入口值。`0x519878..0x51987d` 随即递增 `+0x40`。`check_tick_source` 用四个历史激活刻各造一条水平轨迹，执行 `0x518240`、`0x3d3630`、`0x4bfe10`，分别在递增前和 `0x4c01de` 播放返回点实读时钟，得到 `615→616`、`1550→1551`、`87→88`、`3525→3526`。原始标记仍可用于事件归属，不能据此把起播条件改成 `d ≥ 0`。
 
 〔观测〕按 §42 的办法对照 `7be9c70`，四个由字符串推断为 `na:gdext-glue` 的入口归入 `implemented`。每个区间有一次独立计数。分母仍为 13,263 个起点，444 条实现中有 426 条 F1、16 个无项目行号入口和 2 个切段入口。S3 的 49 行独立，S4 为 67 行，含上述 18 个入口及 47 + 2 个重复分段。四个闭包跳板没有另加进实现数。
 
@@ -1159,46 +1159,46 @@ godot --headless --path client --script res://tools/entity_replay_check.gd
 | `0x4bf340` | `0x4c46f4` | `soldier_info_event` | 连续 14 个入队和本轮唯一的播放 |
 | `0x4bf480` | `0x4c488c` | `entity_removed_event` | 先移除再加入，共享同一次播放机会 |
 
-〔观测〕`tools/replay_roundtrip.gd` 也核对断开后的特效。`plane_state_truth.jsonl` 的两平台清场均保留待处理 ID。`effect_drawer_truth.jsonl` 的第 1 号会话中，`0x5147f0` 停客户端，`0x4e2f80` 清活动组，ID 77 仍在。重开后同 ID 再次抵达，两次构造只留下一个组。因此回读检查同时验旧粒子消失、未到期 ID 保留、下一客户端消费重复 ID 和最终清空。
+〔观测〕`re/tools/replay_roundtrip.gd` 也核对断开后的特效。`plane_state_truth.jsonl` 的两平台清场均保留待处理 ID。`effect_drawer_truth.jsonl` 的第 1 号会话中，`0x5147f0` 停客户端，`0x4e2f80` 清活动组，ID 77 仍在。重开后同 ID 再次抵达，两次构造只留下一个组。因此回读检查同时验旧粒子消失、未到期 ID 保留、下一客户端消费重复 ID 和最终清空。
 
 ```bash
-.reference/venv/bin/python tools/audio_control_oracle.py --check
-.reference/venv/bin/python tools/effect_drawer_oracle.py --check
-.reference/venv/bin/python tools/plane_state_oracle.py --check
+.reference/venv/bin/python re/tools/audio_control_oracle.py --check
+.reference/venv/bin/python re/tools/effect_drawer_oracle.py --check
+.reference/venv/bin/python re/tools/plane_state_oracle.py --check
 cargo test --offline --test graphwar_audio_control --test play_screen_slice1_truth --test wave3b_cutover_truth
 godot --headless --path client --script res://tools/audio_replay_check.gd
-python3 tools/live_replay_check.py
+python3 re/tools/live_replay_check.py
 ```
 
 ## 45. 函数曲线的实际渲染结果
 
-〔观测〕`tools/curve_raster.py capture` 在单独的 Xvfb 中使用与 `tools/frame_capture.py --flow replay --seed-replays` 相同的两份回放副本。选中第一行后，原版 `GraphwarReplayPlayer::process`（Linux `0x3d7380`）返回时的 `self+0x58` 为 558。通过播放键暂停，连续读取两次，要求处理次数增加、整数 tick 与绘制参数稳定。`GraphwarPlane::draw` 在 `0x4b67ad` 取栈上 `+0x130` 的小数 tick，在 `0x4b69ec` 调 `0x498c70`。入口 `rcx` 为总长，`r8` 为当前应画的点数，`r9d` 为颜色。两次发射的起飞 tick 分别为 615 和 1550。测得点数与 `trunc(30 × (ftick − active_tick))` 一致。两次采集还都观察到 `0x498b70` 移除 230 的旧线。
+〔观测〕`re/tools/curve_raster.py capture` 在单独的 Xvfb 中使用与 `re/tools/frame_capture.py --flow replay --seed-replays` 相同的两份回放副本。选中第一行后，原版 `GraphwarReplayPlayer::process`（Linux `0x3d7380`）返回时的 `self+0x58` 为 558。通过播放键暂停，连续读取两次，要求处理次数增加、整数 tick 与绘制参数稳定。`GraphwarPlane::draw` 在 `0x4b67ad` 取栈上 `+0x130` 的小数 tick，在 `0x4b69ec` 调 `0x498c70`。入口 `rcx` 为总长，`r8` 为当前应画的点数，`r9d` 为颜色。两次发射的起飞 tick 分别为 615 和 1550。测得点数与 `trunc(30 × (ftick − active_tick))` 一致。两次采集还都观察到 `0x498b70` 移除 230 的旧线。
 
-〔逐位〕用冻结样本和已部署的开发端库复核 [客户端曲线选区](16-client.md#89-桌面渲染器与函数曲线的边缘覆盖) 的 RGB 摘要。`tools/curve_frame.gd` 通过实机回放路径载入事件，按录下的小数 tick 喂给棋盘，等渲染结束后回读视口。显式 `--compatibility` 是负对照，预期四行均报告 `edge=0 RGB=different` 并非零退出。
+〔逐位〕用冻结样本和已部署的开发端库复核 [客户端曲线选区](16-client.md#89-桌面渲染器与函数曲线的边缘覆盖) 的 RGB 摘要。`re/tools/curve_frame.gd` 通过实机回放路径载入事件，按录下的小数 tick 喂给棋盘，等渲染结束后回读视口。显式 `--compatibility` 是负对照，预期四行均报告 `edge=0 RGB=different` 并非零退出。
 
 ```bash
 work=$(mktemp -d)
 screen="-screen 0 1920x1160x24 -nolisten tcp"
-xvfb-run -a -s "$screen" python3 tools/curve_raster.py check "$work/check"
-xvfb-run -a -s "$screen" python3 tools/curve_raster.py check "$work/compat" --compatibility
+xvfb-run -a -s "$screen" python3 re/tools/curve_raster.py check "$work/check"
+xvfb-run -a -s "$screen" python3 re/tools/curve_raster.py check "$work/compat" --compatibility
 ```
 
 在同一台机器重新观测原版时，按钮响应时间会改变具体暂停时刻。可用新观测的 TSV 独立复测，无需覆盖仓库基准。原版采集需要 `frida`、`xdotool` 和 ImageMagick，读取 PNG 使用带 Pillow 的系统 Python。`GW2_GAME_DIR`、`GW2_ENGINE` 和 `GW2_SNAPSHOT` 的含义与 `frame_capture.py` 相同。
 
 ```bash
-xvfb-run -a -s "$screen" .reference/venv/bin/python tools/curve_raster.py capture "$work/original"
-python3 tools/curve_raster.py measure "$work/original" > "$work/observed.tsv"
-xvfb-run -a -s "$screen" python3 tools/curve_raster.py check "$work/rebuilt" --reference "$work/observed.tsv"
+xvfb-run -a -s "$screen" .reference/venv/bin/python re/tools/curve_raster.py capture "$work/original"
+python3 re/tools/curve_raster.py measure "$work/original" > "$work/observed.tsv"
+xvfb-run -a -s "$screen" python3 re/tools/curve_raster.py check "$work/rebuilt" --reference "$work/observed.tsv"
 ```
 
 普通屏幕采集的 `manifest.json` 记录实际设备行 `renderer` 和 `msaa_2d_unsupported` 告警。原版和复原端都默认沿用项目设置。`client/tools/shots.sh` 也跟随桌面默认设置，需要兼容性对照时设置 `GW2_SHOTS_METHOD=gl_compatibility`。
 
 ## 46. 曲线的五个入口和跨发跳转
 
-〔逐位〕`tools/function_drawer_oracle.py` 在同一张表上执行 Linux 的 `update_function`、`update_transform`、`update_function_fade`、`draw`、`remove_function`。保留原版哈希查找、插入、切片、颜色运算和删除，仅替换 Godot 对象及引擎调用。记录的是传给引擎的 f32 位型、读点下标和句柄操作。`0x4993c0` 的 FDE 结束于 `0x499736`，表中长度包含至 `0x499740` 的对齐。
+〔逐位〕`re/tools/function_drawer_oracle.py` 在同一张表上执行 Linux 的 `update_function`、`update_transform`、`update_function_fade`、`draw`、`remove_function`。保留原版哈希查找、插入、切片、颜色运算和删除，仅替换 Godot 对象及引擎调用。记录的是传给引擎的 f32 位型、读点下标和句柄操作。`0x4993c0` 的 FDE 结束于 `0x499736`，表中长度包含至 `0x499740` 的对齐。
 
 ```bash
-.reference/venv/bin/python tools/function_drawer_oracle.py --check
+.reference/venv/bin/python re/tools/function_drawer_oracle.py --check
 cargo test --offline --test plane_drawers_slice2_truth function_drawer_matches_linux_engine_calls
 cargo test --offline --test last_five fd_
 ```
@@ -1213,16 +1213,16 @@ done
 
 ## 47. Global 房间列表与启动参数
 
-〔观测〕`tools/broker_address_oracle.py` 在 Linux 原版 `0x437ce0` 进入连接线程。桩替换的是网络、日志及其外部对象的析构。原版自己执行可选地址分支、去空白与地址解析，探针取出建连实参。`fixtures/broker_address_truth.jsonl` 含 15 组。显式地址绕过取址，5 个合法文本进入建连，其中包含 Unicode 空白、带作用域的 IPv6 以及零端口。取址或读取失败各一组，另有 7 个非法文本，均未建连。接收零端口只说明解析通过。原版调用点见[网络章节](09-network.md#42-global-broker-graphwar_server_broker_handler--server_broker_request_connection)。
+〔观测〕`re/tools/broker_address_oracle.py` 在 Linux 原版 `0x437ce0` 进入连接线程。桩替换的是网络、日志及其外部对象的析构。原版自己执行可选地址分支、去空白与地址解析，探针取出建连实参。`fixtures/broker_address_truth.jsonl` 含 15 组。显式地址绕过取址，5 个合法文本进入建连，其中包含 Unicode 空白、带作用域的 IPv6 以及零端口。取址或读取失败各一组，另有 7 个非法文本，均未建连。接收零端口只说明解析通过。原版调用点见[网络章节](09-network.md#42-global-broker-graphwar_server_broker_handler--server_broker_request_connection)。
 
-〔逐位〕`tools/broker_cli_probe.py` 在私有 Xvfb 中用相同的 Battle 点击测试两个 Linux 客户端。本机代理不转发请求。`-- --broker-address IP:端口` 和 `-- --broker-address=IP:端口` 两种写法，两个客户端都把 `00 35` 和同一份 Linux `VersionInfo` 发往回环 TCP 端口。缺少分隔符时两者都发出 `CONNECT graphwar.com:443 HTTP/1.1`，行尾为 CR LF。这一步没有继续 TLS 握手。帮助文本仅检查原版。
+〔逐位〕`re/tools/broker_cli_probe.py` 在私有 Xvfb 中用相同的 Battle 点击测试两个 Linux 客户端。本机代理不转发请求。`-- --broker-address IP:端口` 和 `-- --broker-address=IP:端口` 两种写法，两个客户端都把 `00 35` 和同一份 Linux `VersionInfo` 发往回环 TCP 端口。缺少分隔符时两者都发出 `CONNECT graphwar.com:443 HTTP/1.1`，行尾为 CR LF。这一步没有继续 TLS 握手。帮助文本仅检查原版。
 
 在仓库根目录先部署当前扩展并导入 `client/`，运行以下离线检查。命令行对照需要 `Xvfb`、`xdotool` 和本地原版 Linux 目录。大厅检查脚本为 HTTP 地址服务、TCP 目录和游戏房间分别使用动态回环端口。
 
 ```bash
 PY=.reference/venv/bin/python
-$PY tools/broker_address_oracle.py --check
-$PY tools/broker_cli_probe.py
+$PY re/tools/broker_address_oracle.py --check
+$PY re/tools/broker_cli_probe.py
 cargo test --offline --features gdext-bindings --lib broker_
 cargo test --offline --test lan_broker_live_truth
 GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
@@ -1272,7 +1272,7 @@ LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "$GODOT" --display-driver x11 --rendering-me
 
 ## 49. 房间目录的连接与查表
 
-〔观测〕`tools/broker_lifetime_oracle.py` 在 Linux 和 Android 运行后端、处理器和线程入口。用固定的哈希种子和模拟的线程句柄，按原版虚表执行捕获的 40 字节。连接、时钟、版本构造、发送和关闭由探针接管。`fixtures/broker_lifetime_truth.jsonl` 中 18 步的记录在两端相同。
+〔观测〕`re/tools/broker_lifetime_oracle.py` 在 Linux 和 Android 运行后端、处理器和线程入口。用固定的哈希种子和模拟的线程句柄，按原版虚表执行捕获的 40 字节。连接、时钟、版本构造、发送和关闭由探针接管。`fixtures/broker_lifetime_truth.jsonl` 中 18 步的记录在两端相同。
 
 | 动作 | Linux | Android | 核对内容 |
 |---|---|---|---|
@@ -1285,9 +1285,9 @@ LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "$GODOT" --display-driver x11 --rendering-me
 
 〔观测〕原版线程入口仍按历史跨版本名指向 `ServerBrokerRequestConnectionClient::new`。它包含内联建连过程，外层是 `GraphwarServerBrokerHandler::start` 的线程体。地址发现分支另见 §47。复原端主线程只保存一份处理器。连接错误和统计记录放在宿主诊断中。线程创建失败时保留错误并返回，未验证与原版的故障处理一致。
 
-〔观测〕`tools/broker_events_oracle.py` 从 Linux `0x4588d0` 经 `0x3e5a80` 到 `0x3d86a0`，接管底层流、时钟和日志，保留帧层和 JSON 解析。`fixtures/broker_events_truth.jsonl` 的 24 轮涵盖半个长度前缀、分段数据、八种对局状态、替换、移除、错误、132 条连读与断开。按每一轮的帧头读取次数、剩余字节、返回数量、表内房间与连接关闭情况对照。最后一个样本只记录意外事件进入原版断言分支。复原端将其计为异常并继续运行。
+〔观测〕`re/tools/broker_events_oracle.py` 从 Linux `0x4588d0` 经 `0x3e5a80` 到 `0x3d86a0`，接管底层流、时钟和日志，保留帧层和 JSON 解析。`fixtures/broker_events_truth.jsonl` 的 24 轮涵盖半个长度前缀、分段数据、八种对局状态、替换、移除、错误、132 条连读与断开。按每一轮的帧头读取次数、剩余字节、返回数量、表内房间与连接关闭情况对照。最后一个样本只记录意外事件进入原版断言分支。复原端将其计为异常并继续运行。
 
-〔逐位〕`tools/room_lookup_oracle.py` 使用原版 `hash_one` 构造单项表，直接调用两张表的查找方法，再执行点击回调。16 组样本比较了 Linux 与 Android 的返回指针相对位置、实际查找顺序及发往通道的地址字节。数据中查找键和目标地址特意取不同值。IPv6 的端口、地址、作用域和流标记变化均导致未命中，IPv4 尾部填充不参与比较。`fixtures/room_lookup_truth.jsonl` 只含合成地址。
+〔逐位〕`re/tools/room_lookup_oracle.py` 使用原版 `hash_one` 构造单项表，直接调用两张表的查找方法，再执行点击回调。16 组样本比较了 Linux 与 Android 的返回指针相对位置、实际查找顺序及发往通道的地址字节。数据中查找键和目标地址特意取不同值。IPv6 的端口、地址、作用域和流标记变化均导致未命中，IPv4 尾部填充不参与比较。`fixtures/room_lookup_truth.jsonl` 只含合成地址。
 
 | 路径 | Linux | Android | 返回 |
 |---|---|---|---|
@@ -1299,9 +1299,9 @@ LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "$GODOT" --display-driver x11 --rendering-me
 
 ```bash
 PY=.reference/venv/bin/python
-$PY tools/broker_lifetime_oracle.py --check
-$PY tools/broker_events_oracle.py --check
-$PY tools/room_lookup_oracle.py --check
+$PY re/tools/broker_lifetime_oracle.py --check
+$PY re/tools/broker_events_oracle.py --check
+$PY re/tools/room_lookup_oracle.py --check
 cargo test --offline --lib broker
 cargo test --offline --test server_broker_request_connection --test graphwar_server_broker_handler --test lan_broker_live_truth
 GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
@@ -1314,7 +1314,7 @@ GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
 
 ## 50. 局域网广播器与大厅端口
 
-〔逐位〕`tools/lan_lifetime_oracle.py` 使用 Linux 和 Android 原版，固定哈希种子与时钟，接管 UDP 调用和诊断输出。两侧 38 步的调用序列、时间戳、实际发送字节、表项及待收包数一致，结果在 `fixtures/lan_lifetime_truth.jsonl`。每次有表项时也检查 `get_game_info` 返回桶内 +32 的指针。未比较内存填充、哈希桶的排列和真实系统分配的句柄号。
+〔逐位〕`re/tools/lan_lifetime_oracle.py` 使用 Linux 和 Android 原版，固定哈希种子与时钟，接管 UDP 调用和诊断输出。两侧 38 步的调用序列、时间戳、实际发送字节、表项及待收包数一致，结果在 `fixtures/lan_lifetime_truth.jsonl`。每次有表项时也检查 `get_game_info` 返回桶内 +32 的指针。未比较内存填充、哈希桶的排列和真实系统分配的句柄号。
 
 | 动作 | Linux | Android | 核对内容 |
 |---|---|---|---|
@@ -1327,14 +1327,14 @@ GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
 
 〔观测〕复原端 64 位 Linux 实测内联槽大小 `0xc0`，UDP 套接字在 `+0xb8`，目的端口在目标 `SocketAddr` 内，原版偏移为 `+0x74`。房间表在 `+0x78`，同一张表从模块容器的 `+0x128` 再加 `0x78` 访问。Rust 回归在收发边界回放上述序列，另用真实回环套接字验证重绑和连续收包。原版加组与非阻塞调用的错误分支由探针注入，复原测试没有诱发实际系统设置非阻塞失败。
 
-〔观测〕`tools/broker_cli_probe.py` 在独立 Xvfb 下点击两端 Battle。默认端口 42968、分开传值、等号传值三组均由空闲转为已绑定，进程结束后恢复空闲。`lan_broadcast_check.gd` 另在开发构建、Linux 发布构建和 Wine 内 Windows x64 发布构建验证退出大厅即可释放，见[客户端](16-client.md#93-local-房间发现与重入)。
+〔观测〕`re/tools/broker_cli_probe.py` 在独立 Xvfb 下点击两端 Battle。默认端口 42968、分开传值、等号传值三组均由空闲转为已绑定，进程结束后恢复空闲。`lan_broadcast_check.gd` 另在开发构建、Linux 发布构建和 Wine 内 Windows x64 发布构建验证退出大厅即可释放，见[客户端](16-client.md#93-local-房间发现与重入)。
 
 `selftest.gd`、`play_flow_check.gd` 和 `replay_entity_dump.gd` 通过 `replay_samples.gd` 只读固定样本。显式 `GW2_SNAPSHOT` 应指向含时间戳文件的目录。未指定时先查冻结快照，再查本机原版存档。导出脚本另接受单文件 `GW2_REPLAY`。
 
 ```bash
 PY=.reference/venv/bin/python
-$PY tools/lan_lifetime_oracle.py --check
-$PY tools/broker_cli_probe.py
+$PY re/tools/lan_lifetime_oracle.py --check
+$PY re/tools/broker_cli_probe.py
 cargo test --offline --lib graphwar_lan_broadcaster_v6
 cargo test --offline --test graphwar_lan_broadcaster_v6 --test lan_broker_live_truth --test wave3c_cutover_truth
 GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
@@ -1346,7 +1346,7 @@ GW2_NET_SERVER="$CARGO_TARGET_DIR/debug/examples/serve_match" bash client/run.sh
 
 ## 51. 本机服务端与房间广播
 
-〔观测〕`tools/server_lifetime_oracle.py` 执行两个平台的构造、通道、端口回报、命令和析构路径。探针截取线程名和闭包，模拟生成、等待和释放线程句柄，拦截客户端等待及日志输出。两个平台前六例的字段值、命令内容及调用序列一致。`fixtures/server_lifetime_truth.jsonl` 另含四例只在 Linux 原版执行的工作线程。
+〔观测〕`re/tools/server_lifetime_oracle.py` 执行两个平台的构造、通道、端口回报、命令和析构路径。探针截取线程名和闭包，模拟生成、等待和释放线程句柄，拦截客户端等待及日志输出。两个平台前六例的字段值、命令内容及调用序列一致。`fixtures/server_lifetime_truth.jsonl` 另含四例只在 Linux 原版执行的工作线程。
 
 | 调用 | Linux | Android | 核对结果 |
 |---|---|---|---|
@@ -1365,16 +1365,16 @@ GW2_NET_SERVER="$CARGO_TARGET_DIR/debug/examples/serve_match" bash client/run.sh
 
 〔观测〕Linux 直接执行捕获的 `0x438830 → 0x4500c0`，模拟监听、TLS、时钟、熵和系统输出。省略端口、指定 0、指定 9876 的成功样本均得到 9876。注入绑定错误 98 后 `0x452a1c` 报错，未执行 `0x45271a` 的正常退出日志。房间初值和结束值用原版 `0x5060d0` 序列化，Android 构造值用 `0x46b210`。〔未知〕主线程直接丢弃仍运行的服务端后，旧线程的最终回收时刻。复原端在命令发送端全部断开时退出，避免丢失监听器的控制权。
 
-〔逐位〕`tools/backend_lan_oracle.py` 从 Linux `0x515dc0` 和 Android `0x407ef0` 进入。接管客户端单帧更新、模块查询、端口回报和 UDP，保留原版状态判断、字段复制和报文编码。两侧 12 帧中有 8 帧发送，报文字节、调用次序与 `fixtures/backend_lan_truth.jsonl` 一致。`tests/backend_lan_truth.rs` 用复原端真实 IPv6 回环接收这些报文。未在本轮覆盖跨设备投递。
+〔逐位〕`re/tools/backend_lan_oracle.py` 从 Linux `0x515dc0` 和 Android `0x407ef0` 进入。接管客户端单帧更新、模块查询、端口回报和 UDP，保留原版状态判断、字段复制和报文编码。两侧 12 帧中有 8 帧发送，报文字节、调用次序与 `fixtures/backend_lan_truth.jsonl` 一致。`tests/backend_lan_truth.rs` 用复原端真实 IPv6 回环接收这些报文。未在本轮覆盖跨设备投递。
 
-〔观测〕`tools/server_cli_probe.py` 在独立 Xvfb 下点击 Linux 原版和复原端的 Battle → Create 与战役首关。四次均在请求的端口看到了本进程的 IPv6 监听和回环连接两端，进程退出后重新绑定成功。目录只用回环替身。端口冲突和游戏内返回由复原端脚本另测，见[客户端](16-client.md#94-开房和战役端口)。
+〔观测〕`re/tools/server_cli_probe.py` 在独立 Xvfb 下点击 Linux 原版和复原端的 Battle → Create 与战役首关。四次均在请求的端口看到了本进程的 IPv6 监听和回环连接两端，进程退出后重新绑定成功。目录只用回环替身。端口冲突和游戏内返回由复原端脚本另测，见[客户端](16-client.md#94-开房和战役端口)。
 
 ```bash
 PY=.reference/venv/bin/python
-$PY tools/server_lifetime_oracle.py --check
-$PY tools/backend_lan_oracle.py --check
-$PY tools/replay_player_oracle.py --check
-$PY tools/server_cli_probe.py
+$PY re/tools/server_lifetime_oracle.py --check
+$PY re/tools/backend_lan_oracle.py --check
+$PY re/tools/replay_player_oracle.py --check
+$PY re/tools/server_cli_probe.py
 cargo test --offline --lib graphwar_backend
 cargo test --offline --test server_lifetime_truth --test backend_lan_truth --test server_loop_truth --test server_gsm_slice3_truth --test replay_player_truth
 GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
@@ -1385,7 +1385,7 @@ GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
 
 ## 52. 准备页消息分帧
 
-〔观测〕`tools/setup_rows_oracle.py` 构造 Linux 原版客户端，按 24 个观察点单独供应消息。每条消息经原版 `0x5041b0 → 0x3e2830 → 0x3d3630`，每组之后执行准备页 `0x4d3180` 到 `0x4d449d`，在房主判断前截断。保留行哈希表、事件处理器、五槽循环和名字、外观查询。替代场景、贴图句柄、按钮注册及段位刷新。截断后归还尚未释放的两份引用和一次后端借用。未模拟玩家反馈当天的报文时序。
+〔观测〕`re/tools/setup_rows_oracle.py` 构造 Linux 原版客户端，按 24 个观察点单独供应消息。每条消息经原版 `0x5041b0 → 0x3e2830 → 0x3d3630`，每组之后执行准备页 `0x4d3180` 到 `0x4d449d`，在房主判断前截断。保留行哈希表、事件处理器、五槽循环和名字、外观查询。替代场景、贴图句柄、按钮注册及段位刷新。截断后归还尚未释放的两份引用和一次后端借用。未模拟玩家反馈当天的报文时序。
 
 - `0x4d3acd → 0x3c2120` 查队伍，结果 2 从 `0x4d3ae4` 跳到下一个玩家。两张表分别在 `+0x170/+0x1a0`。原版实测新行和已存在的行均先更新士兵再更新名字。
 - `0x4c1e40` 查 `PlayerNameLabel` 后再看名字表。空表 `0x4c1f3c`、未找到键 `0x4c1fca` 均跳到 `0x4c2047`，命中时 `0x4c2028` 调 `0x3ec130`，包括空字符串。
@@ -1396,7 +1396,7 @@ GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
 〔观测〕`setup_rows_check.gd` 从回环 TCP 将 24 组消息送给实际客户端，等各组抵达后读取 `GameSetup` 节点。第三步主动在空标签中放入探测文字，下一次无名字更新必须保留它。后续检查真名、空名字、队伍迁移、机器人外观、未知贴图和编号复用。三种构建各通过 1,213 项。节点测试核对了可见性、资源名称和实例存活，不推断两端像素一致。
 
 ```bash
-.reference/venv/bin/python tools/setup_rows_oracle.py --check
+.reference/venv/bin/python re/tools/setup_rows_oracle.py --check
 cargo test --offline --test setup_rows_truth --test setup_control_truth
 GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
 "$GODOT" --headless --path client --script res://tools/setup_rows_check.gd
@@ -1404,7 +1404,7 @@ GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
 
 ## 53. 客户端构造与名字事件的所有权
 
-〔观测〕`tools/manager_constructor_oracle.py` 在断开连接、无玩家档案的条件下运行 Linux `0x517690` 和 Android `0x409c70`。时钟和散列键由探针提供。记录构造返回的 Rc、紧随其后的类型化 `add` 和表内 `Any` 的 vtable。存在独立 `get` 的类型再执行一次查询。Android 侧用 GNU `nm -nC` 读取未剥离的符号表。
+〔观测〕`re/tools/manager_constructor_oracle.py` 在断开连接、无玩家档案的条件下运行 Linux `0x517690` 和 Android `0x409c70`。时钟和散列键由探针提供。记录构造返回的 Rc、紧随其后的类型化 `add` 和表内 `Any` 的 vtable。存在独立 `get` 的类型再执行一次查询。Android 侧用 GNU `nm -nC` 读取未剥离的符号表。
 
 - 〔逐位〕`fixtures/manager_constructor_truth.jsonl` 记录两端 22 槽的类型尺寸、三个句柄的偏移、按订阅 ID 排列的 69 组判别值与事件名、注册时的弱计数与借用字。回调地址按平台分列。第 3 槽就地构造，第 8 槽返回自 `Rc::new_cyclic_in`。其余 20 个构造入口在 Android 有具名的 `new`。
 - 〔观测〕第 1、12 槽在 `new` 内注册，借用字为 0。第 8 槽无订阅。其余 19 槽的闭包均位于 `subscribe_to_events_event_handler` 下，注册时借用字为 -1。每个对象的原始弱计数从首次注册时的 3 逐条增加，包含隐含的 1。复原端使用 `Rc::weak_count`，不含隐含的 1。
@@ -1422,8 +1422,8 @@ GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
 〔逐位〕`fixtures/name_manager_truth.jsonl` 通过两端第 20 槽实际对象执行 15 步。`0x519350 / 0x40b190` 接收比内容多预留 17 字节的字符串。表内副本容量等于 UTF-8 字节数，队列 60 保留入参指针与完整容量。覆盖、相同值、空名、内嵌零和最大编号逐步核对。`0x518f10 / 0x40ad58` 重播时按本次运行的散列桶序复制，先核对顺序再按编号归一化。`0x519030 / 0x40ae74` 重复移除不发消息。原版步骤直接调用方法，复原端测试由共享队列触发重播与移除。外部报文到界面的分帧观察另见 §52。
 
 ```bash
-.reference/venv/bin/python tools/game_client_oracle.py --check
-.reference/venv/bin/python tools/manager_constructor_oracle.py --check
+.reference/venv/bin/python re/tools/game_client_oracle.py --check
+.reference/venv/bin/python re/tools/manager_constructor_oracle.py --check
 cargo test --offline --test game_client_truth --test graphwar_name_manager
 ```
 
@@ -1449,10 +1449,10 @@ cargo test --offline --test game_client_truth --test graphwar_name_manager
 〔观测〕结构审计复核 Linux `0x51acc8` 至 `0x51bcfc` 范围的 20 条指令，核对返回值 24 B 和种群元素 48 B 的写入偏移，同时检查 `Individual.function` 及 `MathFunction.tokens` 的类型。`fixtures/struct_audit.tsv` 的 80 项中 79 项匹配。〔未知〕剩余的 `ScoringContext` 是复原端的离线输入，原版评分调用点传进化器指针和分开的参数，无法据此证明有同型辅助结构。
 
 ```bash
-.reference/venv/bin/python tools/function_data_oracle.py --check
-.reference/venv/bin/python tools/evolutionator_oracle.py --check
-.reference/venv/bin/python tools/score_truth.py --check
-.reference/venv/bin/python tools/struct_audit.py tsv --check
+.reference/venv/bin/python re/tools/function_data_oracle.py --check
+.reference/venv/bin/python re/tools/evolutionator_oracle.py --check
+.reference/venv/bin/python re/tools/score_truth.py --check
+.reference/venv/bin/python re/tools/struct_audit.py tsv --check
 cargo test --offline --test function_manager_truth --test evolutionator_truth --test evolution_search_truth --test remote_dispatch_truth
 ```
 
@@ -1460,7 +1460,7 @@ cargo test --offline --test function_manager_truth --test evolutionator_truth --
 
 ## 55. 大厅控制器与房间来源
 
-〔观测〕`tools/lobby_control_oracle.py` 从 Linux `0x3ef990` 和 Android `0x423de4` 构造大厅。仅在引擎边界替代节点查找、类型检查、借用、按钮写入和 `queue_free`。两枚按钮均预置一条订阅并填满容量。原版追加回调后取回新槽的闭包对象和 vtable，从表中的函数指针发起点击。
+〔观测〕`re/tools/lobby_control_oracle.py` 从 Linux `0x3ef990` 和 Android `0x423de4` 构造大厅。仅在引擎边界替代节点查找、类型检查、借用、按钮写入和 `queue_free`。两枚按钮均预置一条订阅并填满容量。原版追加回调后取回新槽的闭包对象和 vtable，从表中的函数指针发起点击。
 
 | 位置 | 双端观测 |
 |---|---|
@@ -1473,8 +1473,8 @@ cargo test --offline --test function_manager_truth --test evolutionator_truth --
 〔观测〕开发版和 Linux、Windows x64 发布版（Wine）在本地目录与 Broker 上运行 `global_broker_check.gd`。重复点击 Global 保留行实例。通过探针直接改列表来源，控制器同步读取新值，旧行本帧进入释放队列，切回 Global 后新建行。〔推断〕复原端把查找入参表示为 `Gd<Node>`。`show_global` 可写属性是自建测试入口，未计作原版属性。缺节点时复原端允许测试场景跳过挂载。
 
 ```bash
-.reference/venv/bin/python tools/lobby_control_oracle.py --check
-.reference/venv/bin/python tools/weak_caller_oracle.py --check
+.reference/venv/bin/python re/tools/lobby_control_oracle.py --check
+.reference/venv/bin/python re/tools/weak_caller_oracle.py --check
 cargo test --offline --test graphwar_lobby_control --test lobby_replay_control_truth --test weak_caller
 .reference/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --path client --script res://tools/global_broker_check.gd
 ```
@@ -1515,18 +1515,18 @@ cargo test --offline --test graphwar_lobby_control --test lobby_replay_control_t
 〔观测〕按 §42 核对，与 `707542b` 相比只有 `0x4a51c0..0x4a5384` 和 `0x4ad380..0x4af54a` 的两个入口由区域推断改为 `entry:no-loc`。全局 476 个实现入口含 426 条 F1、48 个无位置入口及 2 个拆段入口。区域推断剩 191 条，邻居传播 193 条、字符串线索 39 条，合计 423 条候选。两侧地址不重复计入 F1。关卡开局分派 `0x499740` 不在本次变更范围。
 
 ```bash
-.reference/venv/bin/python tools/level_manager_oracle.py --check
-.reference/venv/bin/python tools/global_triage.py --denom-outside --check-ledger
-.reference/venv/bin/python tools/test_denom_owners.py
-python3 tools/function_coverage.py --stats
-python3 tools/check_status.py
+.reference/venv/bin/python re/tools/level_manager_oracle.py --check
+.reference/venv/bin/python re/tools/global_triage.py --denom-outside --check-ledger
+.reference/venv/bin/python re/tools/test_denom_owners.py
+python3 re/tools/function_coverage.py --stats
+python3 re/tools/check_status.py
 cargo test --offline --test denom_rest_p4 --test campaign_control_truth --test campaign_data
 bash client/run.sh selftest
 ```
 
 ## 57. 四份坐标轴实现
 
-〔观测〕`AxisDrawer` 的 `IControl::draw` 在 Linux 为 `0x4e05b0..0x4e0c18`，Android 为 `0x43b400`，macOS x86_64 和 arm64 分别为 `0x128650`、`0x16ab6c`。后两者取自[双架构库](19-android.md#6-itchio-发行包与-macos-符号)的具名符号。`tools/axis_drawer_oracle.py` 用 Unicorn 分别执行四份机器码，在绑定层接管借用、转换和释放，注入控件尺寸，记录画布操作。未启动 macOS 应用。
+〔观测〕`AxisDrawer` 的 `IControl::draw` 在 Linux 为 `0x4e05b0..0x4e0c18`，Android 为 `0x43b400`，macOS x86_64 和 arm64 分别为 `0x128650`、`0x16ab6c`。后两者取自[双架构库](19-android.md#6-itchio-发行包与-macos-符号)的具名符号。`re/tools/axis_drawer_oracle.py` 用 Unicorn 分别执行四份机器码，在绑定层接管借用、转换和释放，注入控件尺寸，记录画布操作。未启动 macOS 应用。
 
 〔逐位〕四份代码对 [8 组输入](../fixtures/axis_drawer_truth.jsonl) 的变换、矩形和线段序列一致，逐个比较坐标、宽度、颜色的 f32 位串及布尔标志。在 `1702 × 914` 下，常规档 `0/1/2/3` 依次画 `0/2/20/102` 条线。额外注入的字节 `4/255` 均画 20 条，未发现游戏提供这两档设置。另测第一档主轴的小数尺寸 `781.25 × 612.5` 和关闭网格的零尺寸。后者纵向缩放为负零，`0.0 - unit` 在此会得到正零，已改成 `-unit`。
 
@@ -1535,7 +1535,7 @@ bash client/run.sh selftest
 〔观测〕对照 `5fe1762`，仅 `0x4e05b0` 从 `na:gdext-glue` 改为 `entry:no-loc`。全局 477 个实现入口含 426 条 F1、49 个无位置入口及 2 个拆段入口。§56 的 Android 待查项由 8 组降到 7 组。其余 123 组同类型方法包括 111 组固有方法、9 组 trait 方法、3 组人工锚点。另有 1 组自由函数和 1 组分层锚点。
 
 ```bash
-.reference/venv/bin/python tools/axis_drawer_oracle.py --check
+.reference/venv/bin/python re/tools/axis_drawer_oracle.py --check
 cargo test --offline --test axis_drawer
 .reference/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --path client --script res://tools/plane_on_screen_check.gd
 ```
@@ -1558,7 +1558,7 @@ cargo test --offline --test axis_drawer
 
 ### 58.2. 截图和日志
 
-〔观测〕`tools/media_capture_oracle.py` 在 Linux 固定时钟，接管 Godot 和文件系统调用。执行 `GraphwarRootNode::process` 从 `0x3a5760` 到 `0x3a619c` 之前的截图和提示清除分支，保留原始 `PlayScreen` 表查找、目录选择、格式化、日志入队、清空与追加。独立执行权限回调 `0x3b4ec0` 和目录方法 `0x3b00d0`。平台名称和保存结果是注入参数。
+〔观测〕`re/tools/media_capture_oracle.py` 在 Linux 固定时钟，接管 Godot 和文件系统调用。执行 `GraphwarRootNode::process` 从 `0x3a5760` 到 `0x3a619c` 之前的截图和提示清除分支，保留原始 `PlayScreen` 表查找、目录选择、格式化、日志入队、清空与追加。独立执行权限回调 `0x3b4ec0` 和目录方法 `0x3b00d0`。平台名称和保存结果是注入参数。
 
 〔逐位〕[9 组样本](../fixtures/media_capture_truth.jsonl) 记录权限允许和拒绝、目录分支、截图成功、两种写入错误及缺少屏幕时的操作、文字和期限。原先推断为路径缓存的 `+0x16b0` 收到带时间戳的日志。`0x1a602c` 与 `0x1a559e` 分别提供日志前缀和消息，后者紧邻的 `graphwar_remote_event_handler.rs:417` 属于下一段格式串。返回目录没有时间戳。桌面截图路径为 `<系统图片目录>/Graphwar/graphwar_<Unix 秒>.png`。成功显示完整路径，写入错误显示 `Error saving image ` 和 Godot 错误名。满 3 秒时不清空，多 1 纳秒才清空。
 
@@ -1567,8 +1567,8 @@ cargo test --offline --test axis_drawer
 〔观测〕相对 `0981494`，三个 Linux 面板入口均从 `na:gdext-glue` 改为 `entry:no-loc`。全局 480 个实现入口包括 426 条 F1、52 个无位置入口和 2 个拆段入口。Android 新确认两组固有方法，同类型方法共 125 组，待核查 5 组。其余 1 组自由函数、1 组分层锚点。两个追加方法的运行证据见 [play_text_truth.jsonl](../fixtures/play_text_truth.jsonl)。
 
 ```bash
-.reference/venv/bin/python tools/play_text_oracle.py --check
-.reference/venv/bin/python tools/media_capture_oracle.py --check
+.reference/venv/bin/python re/tools/play_text_oracle.py --check
+.reference/venv/bin/python re/tools/media_capture_oracle.py --check
 cargo test --offline --test play_text_truth --test media_capture_truth
 bash client/tools/media_capture_check.sh
 ```
@@ -1618,10 +1618,10 @@ export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference
 export GW2_VIDEO_DUMP="$(mktemp -d)"
 cargo test --offline --lib graphwar_video_writer
 cargo test --offline --test graphwar_video_writer --test media_capture_truth
-.reference/venv/bin/python tools/video_writer_oracle.py --check --compare "$GW2_VIDEO_DUMP"
-.reference/venv/bin/python tools/replay_capture_oracle.py --check
-.reference/venv/bin/python tools/replay_player_oracle.py --check
-.reference/venv/bin/python tools/macos_replay_oracle.py --history
+.reference/venv/bin/python re/tools/video_writer_oracle.py --check --compare "$GW2_VIDEO_DUMP"
+.reference/venv/bin/python re/tools/replay_capture_oracle.py --check
+.reference/venv/bin/python re/tools/replay_player_oracle.py --check
+.reference/venv/bin/python re/tools/macos_replay_oracle.py --history
 ```
 
 不加 `--history` 时仅核对目标库。只跑编码器机器码时可省去 `--compare` 和输出目录。窗口测试须先部署带 `gdext-bindings` 的客户端库。
@@ -1659,12 +1659,12 @@ cargo test --offline --test graphwar_video_writer --test media_capture_truth
 
 ```bash
 export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
-.reference/venv/bin/python tools/root_args_oracle.py --check
-.reference/venv/bin/python tools/crash_report_oracle.py --check
-.reference/venv/bin/python tools/broker_address_oracle.py --check
+.reference/venv/bin/python re/tools/root_args_oracle.py --check
+.reference/venv/bin/python re/tools/crash_report_oracle.py --check
+.reference/venv/bin/python re/tools/broker_address_oracle.py --check
 cargo test --offline --test root_args_truth --test crash_report_truth
 # 部署 gdext-bindings 客户端后，需 Xvfb、ImageMagick 和 xdotool
-.reference/venv/bin/python tools/broker_cli_probe.py
+.reference/venv/bin/python re/tools/broker_cli_probe.py
 ```
 
 ## 61. 玩家页商品网格
@@ -1679,7 +1679,7 @@ cargo test --offline --test root_args_truth --test crash_report_truth
 | 脸 | `0x960538` | 15 | `0x4f5ff5` | `0x4f6359` | `0x4f57a0` | `0x4f7870` |
 | 帽子 | `0x960930` | 27 | `0x4f66bb` | `0x4f6a20` | `0x4f8c10` | `0x4f77a0` |
 
-〔观测〕57 个按钮各持有一个订阅。读取 `Vec` 中的闭包指针和虚表，再调用实际注册的函数。把档案 `+0xac` 固定为 0 时，三次点击只写预览。单独将这位设为 1 后，每次调用只更新对应的保存字段，另外两个字段保留旧值，进入 `save` 的次数均为 1。此处没有执行购买过程。最后把控制器强计数设为 0，旧订阅不再修改档案。保存函数内的文件操作另由 `tools/player_config_oracle.py` 核对。
+〔观测〕57 个按钮各持有一个订阅。读取 `Vec` 中的闭包指针和虚表，再调用实际注册的函数。把档案 `+0xac` 固定为 0 时，三次点击只写预览。单独将这位设为 1 后，每次调用只更新对应的保存字段，另外两个字段保留旧值，进入 `save` 的次数均为 1。此处没有执行购买过程。最后把控制器强计数设为 0，旧订阅不再修改档案。保存函数内的文件操作另由 `re/tools/player_config_oracle.py` 核对。
 
 〔观测〕`0x4f7bb0..0x4f804d` 对应 Android `0x44fa48`。首行已有两个控件、次行为空时，再放七个按钮，先补首行再填次行。第 5 个按钮先挂进新行，随后才把行挂到父容器。`0x4f8330..0x4f8768` 对应 Android `0x450020`。从每个条目的子节点开始递归匹配 `SkinBackgroundButton`，跳过类型不符的同名节点但继续进入它的子树。条目自身和同一条目中第二个有效匹配都不写。刷新缺一张皮肤底图会早退，加载商品遇到缺失贴图则走 `unwrap`。逐项删除必需资源与控件的失败顺序见 [玩家页商品加载与刷新](16-client.md#99-玩家页商品加载与刷新)。
 
@@ -1691,15 +1691,15 @@ cargo test --offline --test root_args_truth --test crash_report_truth
 
 ```bash
 export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
-.reference/venv/bin/python tools/player_grid_oracle.py --check
-.reference/venv/bin/python tools/macos_grid_check.py --history
-.reference/venv/bin/python tools/player_config_oracle.py --check
+.reference/venv/bin/python re/tools/player_grid_oracle.py --check
+.reference/venv/bin/python re/tools/macos_grid_check.py --history
+.reference/venv/bin/python re/tools/player_config_oracle.py --check
 cargo test --offline --test player_screen_cutover_truth
 ```
 
 ## 62. 机器人计算线程与结果交付
 
-〔观测〕`tools/worker_delivery_oracle.py` 在 Linux 原版的 `TurnInfo` 回调创建通道后留住 136 B 参数块。使用固定单调钟和随机流，在同一个模拟线程执行 `0x438780 → 0x47a300`，完成搜索、通道交付和两次事件泵。构造器 `0x51eb90` 与 `0x47a393` 分支读取同一个函数模式。对拍中模拟线程与建档共用 TLS，名称先消耗一个 u64，不能据此断定原生线程使用相同的随机流或完成时刻。
+〔观测〕`re/tools/worker_delivery_oracle.py` 在 Linux 原版的 `TurnInfo` 回调创建通道后留住 136 B 参数块。使用固定单调钟和随机流，在同一个模拟线程执行 `0x438780 → 0x47a300`，完成搜索、通道交付和两次事件泵。构造器 `0x51eb90` 与 `0x47a393` 分支读取同一个函数模式。对拍中模拟线程与建档共用 TLS，名称先消耗一个 u64，不能据此断定原生线程使用相同的随机流或完成时刻。
 
 | 模式 | 原版调用点 | 搜索入口 | 旧种群处理 |
 |---|---|---|---|
@@ -1710,16 +1710,16 @@ cargo test --offline --test player_screen_cutover_truth
 
 〔观测〕另四组在工作线程开始前先移除实体，复原端这四组直接使用原通道。移除玩家 7 时，两种搜索都照常完成。`0x47a436` 尝试发送一次，`0x47a43b` 取回未送达的向量，随后释放各个已分配的 token 缓冲区和向量本体，两次 Tick 均无请求。移除士兵 101 时仍可送达。此处只向管理器发布 `EntityRemoved`，没有同时删除位置等测试输入。
 
-〔观测〕Mac 2.0.60 两个具名入口为 x86_64 `0x1920f0`、arm64 `0x9649c`。四版八个架构切片分别运行两种模式和两种穿障碍标志的笛卡尔积。`tools/macos_worker_check.py` 跳过构造器内体，记录参数并停在实际选择的搜索入口。32 次均将两个编号、代数、精英数和旧种群传入搜索，只有普通模式额外传每槽个体数。以上范围不含 Mac 搜索体或运行时线程调度。
+〔观测〕Mac 2.0.60 两个具名入口为 x86_64 `0x1920f0`、arm64 `0x9649c`。四版八个架构切片分别运行两种模式和两种穿障碍标志的笛卡尔积。`re/tools/macos_worker_check.py` 跳过构造器内体，记录参数并停在实际选择的搜索入口。32 次均将两个编号、代数、精英数和旧种群传入搜索，只有普通模式额外传每槽个体数。以上范围不含 Mac 搜索体或运行时线程调度。
 
 〔观测〕相对 `f9ceeac`，Linux `0x47a300..0x47a512` 从区域候选移至独立实现入口。全局 489 个实现入口由 426 条 F1、61 条无项目行号入口与 2 个拆段入口构成。419 条候选含区域 190、邻居传播 191、字符串 38。Android `0x4afef0` 现对应 `GraphwarComputerPlayerManager::computer_function_thread`，无项目行号的 132 组分为 118 组固有方法、9 组 trait 方法、3 组类型锚点、1 组自由函数和 1 组分层锚点。归属核查到此覆盖 §56 表内八个待查组，行为证据各自限于所列样本。
 
 ```bash
 export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
-.reference/venv/bin/python tools/computer_player_oracle.py --check
-.reference/venv/bin/python tools/evolution_search_oracle.py --check
-.reference/venv/bin/python tools/worker_delivery_oracle.py --check
-.reference/venv/bin/python tools/macos_worker_check.py --history
+.reference/venv/bin/python re/tools/computer_player_oracle.py --check
+.reference/venv/bin/python re/tools/evolution_search_oracle.py --check
+.reference/venv/bin/python re/tools/worker_delivery_oracle.py --check
+.reference/venv/bin/python re/tools/macos_worker_check.py --history
 cargo test --offline --test evolution_search_truth --test computer_player_truth
 ```
 
@@ -1752,13 +1752,13 @@ cargo test --offline --test evolution_search_truth --test computer_player_truth
 
 ```bash
 PY=.reference/venv/bin/python
-$PY tools/campaign_callbacks.py --check --history
-$PY tools/campaign_open_oracle.py --check
-$PY tools/state_callbacks_oracle.py --check
-$PY tools/level_generator_oracle.py --check
-$PY tools/global_triage.py --self-check
-$PY tools/test_global_triage.py
-python3 tools/test_batch4_accounting.py
+$PY re/tools/campaign_callbacks.py --check --history
+$PY re/tools/campaign_open_oracle.py --check
+$PY re/tools/state_callbacks_oracle.py --check
+$PY re/tools/level_generator_oracle.py --check
+$PY re/tools/global_triage.py --self-check
+$PY re/tools/test_global_triage.py
+python3 re/tools/test_batch4_accounting.py
 cargo test --offline --lib graphwar_level
 cargo test --offline --test level_generation_flow_truth --test campaign_open_truth --test campaign_cycle_truth
 ```
@@ -1767,7 +1767,7 @@ cargo test --offline --test level_generation_flow_truth --test campaign_open_tru
 
 ### 64.1. 原版房间和离线输入
 
-〔观测〕`tools/removal_oracle.py` 在 Linux 2.0.60 原版房间中运行事件派发和结算。玩家 70 的士兵 71 从 (−4, 0) 提交 `0`。对方玩家 73 的士兵 75 位于 (0, 0)，半径 0.5。原版在采样下标 374 命中，在执行窗口发出 `LifeQueuedDeath` 和特效，预定 tick 为 172。随后向原版依次投递 101 至 173 的时钟事件。
+〔观测〕`re/tools/removal_oracle.py` 在 Linux 2.0.60 原版房间中运行事件派发和结算。玩家 70 的士兵 71 从 (−4, 0) 提交 `0`。对方玩家 73 的士兵 75 位于 (0, 0)，半径 0.5。原版在采样下标 374 命中，在执行窗口发出 `LifeQueuedDeath` 和特效，预定 tick 为 172。随后向原版依次投递 101 至 173 的时钟事件。
 
 | 改变的输入 | 原版输出 |
 |---|---|
@@ -1804,7 +1804,7 @@ cargo test --offline --test level_generation_flow_truth --test campaign_open_tru
 | 1782928065 / 1 | 83465 | 77420 | 77901 | 内容命中 |
 | 1787655342 / 1 | 102145 | 35811 | 35934 | 内容命中 |
 
-〔观测〕`tools/removal_replays.py` 按执行窗口内原版死亡类特效坐标的两个 f64 位型查找唯一的在场实体，并以特效开始时间与三轴 `queued_deaths` 分别核对。遇到多解、无解、重复排期或时间差都报错。457 条普通死亡、363 条灰烬、54 条火花，共 874 个实体和 tick 在三轴均吻合。计算起点仍取回放的 `FunctionActive.active_tick − 60`，本检查只验证相对于该起点的排期。
+〔观测〕`re/tools/removal_replays.py` 按执行窗口内原版死亡类特效坐标的两个 f64 位型查找唯一的在场实体，并以特效开始时间与三轴 `queued_deaths` 分别核对。遇到多解、无解、重复排期或时间差都报错。457 条普通死亡、363 条灰烬、54 条火花，共 874 个实体和 tick 在三轴均吻合。计算起点仍取回放的 `FunctionActive.active_tick − 60`，本检查只验证相对于该起点的排期。
 
 - 856 个实体的首条 `LifeInfo{alive:false}` 恰落在预定 tick。另有 342 条重复死亡通知。
 - 2 批有 3 个实体提前被移除，10 批有 15 个预定时刻晚于记录尾。后者实际是否死亡未知。逐条见 `fixtures/removal_replays.tsv`。
@@ -1826,7 +1826,7 @@ cargo run --release --offline -q --example replay_diff -- --dir "$R" --quiet
 
 ### 65.1. 原版的发送、接收和录制
 
-〔观测〕Linux 2.0.60 房间在 `0x470eb0 → 0x3c2bc0 → 0x456810` 发布轨迹，`0x472470` 结算爆炸。`tools/recording_endpoint_oracle.py` 用两个独立原版实例，保留发送端 `0x504500` 产出的修正函数、端点和爆炸三个包，在已配置队伍与模式的接收端走脚本化套接字。接收端 `0x5041b0` 解码，`0x3e2830 → 0x3c2530` 重算曲线，按方向保留起止横坐标之间的点，再由 `0x456810` 以保留的末点发事件。录像订阅 `0x3d4fa0` 看到后者。爆炸坐标只经历解码。
+〔观测〕Linux 2.0.60 房间在 `0x470eb0 → 0x3c2bc0 → 0x456810` 发布轨迹，`0x472470` 结算爆炸。`re/tools/recording_endpoint_oracle.py` 用两个独立原版实例，保留发送端 `0x504500` 产出的修正函数、端点和爆炸三个包，在已配置队伍与模式的接收端走脚本化套接字。接收端 `0x5041b0` 解码，`0x3e2830 → 0x3c2530` 重算曲线，按方向保留起止横坐标之间的点，再由 `0x456810` 以保留的末点发事件。录像订阅 `0x3d4fa0` 看到后者。爆炸坐标只经历解码。
 
 〔逐位〕从 (−0.75, 0) 输入 `0`，发送的 `end_x` 与爆炸 `pos_x` 同为 `24.993749999997554`，接收后都为 `24.99374999999755`。这个微小差异足以裁掉最末一点。录像 `end_x` 为 `24.984374999997556`，爆炸仍在解码后的坐标。16 个样本覆盖双向、障碍、微分方程、空输入与奇点。Rust 从请求建房，对照三包字节、接收与录制事件，及原版 `0x3d5740` 写出的 4,876 字节 gzip。见 `fixtures/recording_endpoints.jsonl`。
 
@@ -1849,7 +1849,7 @@ cargo run --release --offline -q --example replay_diff -- --dir "$R" --quiet
 
 ### 65.3. 数学库对照与复跑
 
-〔逐位〕本机 glibc 2.44 下仅 `1783428287 / 2` 与 `1783428358 / 0` 无相容候选。对这两发微分方程，`tools/recording_math.py` 把相同原版 ELF 分别绑定到 Steam Runtime sniper 的 libm 2.31 和本机数学库。前者从开局候选与已提交文本采样至边界，后者按解码后的终点重算。两发的爆炸坐标和录像末点均逐位吻合。首发样例前者产出 4,078 点，后者保留 4,079 点。统一换为 2.31 会改变另外三批，前向 `placement` 为 1,008/1,080，相容 1,076/1,080。五例均为独立采样对照，无障碍和房间时序。〔未知〕各局实际数学库、出生随机数与录制平台无法从这些对照唯一确定，不按结果切换实现。
+〔逐位〕本机 glibc 2.44 下仅 `1783428287 / 2` 与 `1783428358 / 0` 无相容候选。对这两发微分方程，`re/tools/recording_math.py` 把相同原版 ELF 分别绑定到 Steam Runtime sniper 的 libm 2.31 和本机数学库。前者从开局候选与已提交文本采样至边界，后者按解码后的终点重算。两发的爆炸坐标和录像末点均逐位吻合。首发样例前者产出 4,078 点，后者保留 4,079 点。统一换为 2.31 会改变另外三批，前向 `placement` 为 1,008/1,080，相容 1,076/1,080。五例均为独立采样对照，无障碍和房间时序。〔未知〕各局实际数学库、出生随机数与录制平台无法从这些对照唯一确定，不按结果切换实现。
 
 `P` 为仓库虚拟环境，`D` 选本地输出目录。可选的旧数学库只用于两个离线进程和独立的原版实例。本次本机 `libm.so.6` SHA-256 为 `3f8e6b51b408826f4c48e537e5fd5fe955bfc3a78905516994de0d8ff14f9ff9`，跨主机需复核。沿用 [AGENTS.md §3](../../AGENTS.md) 的 Cargo 环境。
 
@@ -1857,23 +1857,23 @@ cargo run --release --offline -q --example replay_diff -- --dir "$R" --quiet
 P=$PWD/.reference/venv/bin/python
 R=.reference/replays/gw2-replays-snapshot/replays
 D=$(mktemp -d)
-"$P" tools/recording_endpoint_oracle.py --check
+"$P" re/tools/recording_endpoint_oracle.py --check
 GW2_ORACLE_PYTHON="$P" cargo test --offline --test room_cycle_truth calculated_points_through_receive_and_recording -- --nocapture
 cargo build --release --offline --example replay_attrib --example placement_envelope
 B=$CARGO_TARGET_DIR/release/examples
 "$B/replay_attrib" --dir "$R" --drive fire --policy default --recording --json "$D/p"
 "$B/placement_envelope" --dir "$R" --json "$D/e" --jobs 8
-"$P" tools/recording_corpus.py --json "$D/p" --envelope "$D/e" --check
+"$P" re/tools/recording_corpus.py --json "$D/p" --envelope "$D/e" --check
 M=$PWD/.reference/steam/sniper-3.0.20261110.268881/x86_64-linux-gnu/libm-2.31.so
 echo "5461e535328078fb72f25f7ca2bf36bc71c415bbf573ccdfa289a7b796ddfdd3  $M" | sha256sum -c || exit 1
 LD_PRELOAD="$M" "$B/replay_attrib" --dir "$R" --drive fire --policy default --recording --json "$D/p231"
 LD_PRELOAD="$M" "$B/placement_envelope" --dir "$R" --json "$D/e231" --jobs 8
-"$P" tools/recording_math.py --libm231 "$M" --json "$D/p231" --envelope "$D/e231" --check
+"$P" re/tools/recording_math.py --libm231 "$M" --json "$D/p231" --envelope "$D/e231" --check
 ```
 
 ### 65.4. 五发录像换用 Android ARM64 数学库
 
-〔观测〕沿用 §65.3 预先选定的五发和全部六组开局候选。`tools/waydroid_libm.py --replays --check` 用 Android 2.0.60 解析原提交文本、以 0.01 步长运行 `0x3b5374` 到边界。开局候选用 Linux 原版编解码求得。点数组末点通过同一个 Linux 编解码器交给 Linux 接收端，并分别比对爆炸坐标和录像横坐标。实验保留独立采样条件，没有模拟整场碰撞，也没有按已知结果剔除候选。
+〔观测〕沿用 §65.3 预先选定的五发和全部六组开局候选。`re/tools/waydroid_libm.py --replays --check` 用 Android 2.0.60 解析原提交文本、以 0.01 步长运行 `0x3b5374` 到边界。开局候选用 Linux 原版编解码求得。点数组末点通过同一个 Linux 编解码器交给 Linux 接收端，并分别比对爆炸坐标和录像横坐标。实验保留独立采样条件，没有模拟整场碰撞，也没有按已知结果剔除候选。
 
 〔逐位〕共用宿主函数的 Android 控制组与本机原生 Linux 客户端的六条完整点数组相同。换用[指定的 ARM64 libm](19-android.md#44-waydroid-的-arm64-数学库样本) 后，所有点数和横坐标不变。`1783266262 / 0` 的 16,063 点中有 15,769 个纵坐标不同，最大绝对差约 2.47×10⁻¹³，爆炸纵坐标不再吻合。`1783428287 / 2` 只变了三个中间纵坐标，末点不变。`1783428358 / 0` 的两个候选都没变化。后两发仍找不到同时匹配爆炸坐标和录像末点的候选。原始数字见[六组明细](../fixtures/waydroid_replays.json)。〔未知〕录像的实际平台与数学库，C-13 仍开放。
 
@@ -1881,7 +1881,7 @@ LD_PRELOAD="$M" "$B/placement_envelope" --dir "$R" --json "$D/e231" --jobs 8
 
 ### 66.1. 从注册表区分闭包和消费入口
 
-〔观测〕Linux 2.0.60 的准备页、根节点和两种按钮管理器共注册 18 种闭包。`tools/button_callbacks.py` 从原版对象读取已装入的虚表，确认注册者的指令引用该表、两个槽都指向独立 FDE。Android 按闭包符号、内联行号和父方法里的表引用复核。macOS 两个切片同时检查 `+24` 的 `FnOnce::call_once` 适配入口和 `+32` 的具名闭包体、闭包序号与捕获大小。逐项地址在 [button_callbacks.tsv](../fixtures/button_callbacks.tsv)，每列只对该构建有效。加 `--history` 时另查三个旧版的六个切片，不将旧版地址写到表内。
+〔观测〕Linux 2.0.60 的准备页、根节点和两种按钮管理器共注册 18 种闭包。`re/tools/button_callbacks.py` 从原版对象读取已装入的虚表，确认注册者的指令引用该表、两个槽都指向独立 FDE。Android 按闭包符号、内联行号和父方法里的表引用复核。macOS 两个切片同时检查 `+24` 的 `FnOnce::call_once` 适配入口和 `+32` 的具名闭包体、闭包序号与捕获大小。逐项地址在 [button_callbacks.tsv](../fixtures/button_callbacks.tsv)，每列只对该构建有效。加 `--history` 时另查三个旧版的六个切片，不将旧版地址写到表内。
 
 | 原版源码归属 | Linux 引用表的入口 | 闭包数 | Linux 捕获大小，按源码顺序 |
 |---|---|---:|---|
@@ -1891,13 +1891,13 @@ LD_PRELOAD="$M" "$B/placement_envelope" --dir "$R" --json "$D/e231" --jobs 8
 | `GraphwarSetupControl::ready` | `0x4cf670` | 8 | 8、8、8、8、8、56、24、96 B |
 | `GraphwarSetupControl::connect_entry_buttons` | `0x4c4c20` | 4 | 各 16 B |
 
-〔观测〕两个聊天按钮各自注册同一类闭包，另有两种后端订阅。它们的普通入口 `0x4d1f10 / 0x4d2f70 / 0x4d2600` 以前按旁注落在三个接收方法，现在按 R2 归回 `ready`。`LockButton` 的 `0x95f338+24` 指向 `0x4d88b0`，`+32` 指向 `0x4d1e00`。普通入口可反复点击，消费入口另归还一次捕获的后端引用。按钮管理器的注册和命令次序见 `tools/function_button_oracle.py`。本表不证明每个回调的行为和内存布局已完全等价。
+〔观测〕两个聊天按钮各自注册同一类闭包，另有两种后端订阅。它们的普通入口 `0x4d1f10 / 0x4d2f70 / 0x4d2600` 以前按旁注落在三个接收方法，现在按 R2 归回 `ready`。`LockButton` 的 `0x95f338+24` 指向 `0x4d88b0`，`+32` 指向 `0x4d1e00`。普通入口可反复点击，消费入口另归还一次捕获的后端引用。按钮管理器的注册和命令次序见 `re/tools/function_button_oracle.py`。本表不证明每个回调的行为和内存布局已完全等价。
 
 〔观测〕18 个闭包体和 13 个含项目行号的消费入口保留在 527 表，归父方法指认。加上四个带行号的注册者共 35 条 F1。另有三个表外消费入口 `0x3b6e90 / 0x4008a0 / 0x4d9470` 在全局表标作 `L6-once`，其中后两个原属邻居传播候选。`0x4d97d0 / 0x4d90e0` 有独立 FDE，未列入 13,263 个 Ghidra 起点。受此修订影响，F1 仍为 426，按行去重从 316 变为 313。闭包表达式与编译器生成的消费入口不应重复计算手写实现。
 
 ### 66.2. 准备页请求
 
-〔观测〕`tools/setup_request_oracle.py` 保留 Linux 原版注册、客户端构造和替换、事件循环与序列化。以替身提供 Godot 句柄和文本输入，`LockInfo` 和 `NewConnection` 经 `0x5041b0 → 0x3e2830 → 0x3d3630` 设置状态。调用已安装的按钮入口及 `on_text_change`（`0x4c27f0`）、`on_chat_submitted`（`0x4c44b0`）后，在下次事件循环前读取队列。没有打开网络连接。
+〔观测〕`re/tools/setup_request_oracle.py` 保留 Linux 原版注册、客户端构造和替换、事件循环与序列化。以替身提供 Godot 句柄和文本输入，`LockInfo` 和 `NewConnection` 经 `0x5041b0 → 0x3e2830 → 0x3d3630` 设置状态。调用已安装的按钮入口及 `on_text_change`（`0x4c27f0`）、`on_chat_submitted`（`0x4c44b0`）后，在下次事件循环前读取队列。没有打开网络连接。
 
 〔逐位〕三种节点组合各八步，逐项比较原版和复原端新增请求的顺序、编号、序列化字节。四个模式按钮只发 tag 18–21。行按钮按换队、移除玩家、增加士兵、减少士兵注册，分别发 11、12、16、17，携带原玩家号的 32 位，含 `0xffffffff`。锁按钮取当前 `lock` 的反值发 68，点击不直接改写状态。房名写入后端，有客户端时发送一次 22。聊天仅在连接处理器的已连接标记置位时发送 70，保留空串、空白和连接号 0。旧客户端销毁后仍使用同一组回调，新请求进入新队列。
 
@@ -1905,17 +1905,17 @@ LD_PRELOAD="$M" "$B/placement_envelope" --dir "$R" --json "$D/e231" --jobs 8
 
 ```bash
 PY=.reference/venv/bin/python
-$PY tools/button_callbacks.py --history --check
+$PY re/tools/button_callbacks.py --history --check
 for name in setup_request setup_rows setup_control entry_change_team function_button; do
     $PY "tools/${name}_oracle.py" --check
 done
-$PY tools/test_global_triage.py
+$PY re/tools/test_global_triage.py
 cargo test --offline --test setup_control_truth --test entry_change_team --test graphwar_game_client
 ```
 
 ## 67. 从输入闭包到客户端请求
 
-〔观测〕沿用 §66 已定位的注册槽。`tools/input_delivery_oracle.py` 从原版 Linux `ready` 取编辑、回车、函数键盘的三个虚表，分别调用 +24 和 +32 的入口。每个环境只放一份后端引用。探针以原版构造器另建带 22 个模块的客户端，重绑这个引用，再走真实远端事件分派写入连接 18、回合模式、玩家及回合。电脑表只填查询用的键，不启动线程。未注入士兵、生命或伤害事件。这里借回放入口取得客户端，未启动套接字。
+〔观测〕沿用 §66 已定位的注册槽。`re/tools/input_delivery_oracle.py` 从原版 Linux `ready` 取编辑、回车、函数键盘的三个虚表，分别调用 +24 和 +32 的入口。每个环境只放一份后端引用。探针以原版构造器另建带 22 个模块的客户端，重绑这个引用，再走真实远端事件分派写入连接 18、回合模式、玩家及回合。电脑表只填查询用的键，不启动线程。未注入士兵、生命或伤害事件。这里借回放入口取得客户端，未启动套接字。
 
 〔观测〕162 次调用中 14 次编辑时无客户端，后端仍缓存原文。另 53 次编辑进入 `0x516ad0 → 0x463340`。60 次提交进入 `0x514a10 → 0x516510 → 0x516ad0`，然后两次到达 `0x463340`。其余 35 次只经过按钮入口。更新和提交均检查本地编号表（`0x516c42 / 0x516669`）和电脑表，追加一条即离开循环（`0x516e09 / 0x5167b8`）。因此同一个客户端的两个本地玩家同时行动时，顺序会影响选人。未检查生命表。固定同一名本地回合玩家并注入全部八种 `GameStateInfo`，再强制调用编辑和提交，各态均追加 34、34、32。这里强制触发了回调。真实编辑状态和接收端对重复提交的处理另见[§69](#69-准备后的编辑与计算边界)。
 
@@ -1923,11 +1923,11 @@ cargo test --offline --test setup_control_truth --test entry_change_team --test 
 
 ```bash
 PY=.reference/venv/bin/python
-$PY tools/button_callbacks.py --history --check
-$PY tools/function_button_oracle.py --check
-$PY tools/input_delivery_oracle.py --check
+$PY re/tools/button_callbacks.py --history --check
+$PY re/tools/function_button_oracle.py --check
+$PY re/tools/input_delivery_oracle.py --check
 cargo test --offline --test input_delivery_truth --test function_button_truth
-python3 tools/function_button_live.py
+python3 re/tools/function_button_live.py
 bash client/run.sh selftest
 ```
 
@@ -1935,26 +1935,26 @@ bash client/run.sh selftest
 
 〔观测〕Linux 客户端 `0x516450 / 0x5164b0` 从 +0x40 取容器，分别在 `0x516473 / 0x5164d3` 调用 `0x46aa50 / 0x46aea0`。两者共享 `152:22` 的借用和 `152:49` 的解包位置。第一条从根节点 `0x3b1c93` 取时钟用于片段终点，第二条从 `0x3a707a / 0x3b3f6c` 取录像器用于保存。macOS 2.0.60 的 Intel 和 ARM 切片保留完整名 `GraphwarGameClient::get_module::<GraphwarTickHandler>`（`0x86d20 / 0xb2bbc`）及 `::<GraphwarGameRecorder>`（`0x86d90 / 0xb2c34`）。复原端合并为一个泛型方法，去掉原先按值取走测试替身的两个方法。
 
-〔观测〕`tools/module_container_oracle.py` 先用登记的入口在 Linux 和 Android 执行原版模块容器。`tools/macos_module_check.py` 独立按 Mac 符号选入口，提供有空位的表和未到末次释放的引用。四个版本、各两个架构分别核对 25 个添加与替换、23 个直接查找和 20 个弱引用查找。包含缺项、错误类型、过期及空弱引用。按模块名对齐后，虚表反推的值大小、替换时旧对象强计数减一和命中时强计数加一均与两版 ELF 一致。Linux 和 Mac 的两个客户端外层入口再验证指针身份，容器已有 0 或 2 个共享借用时均归还到调用前的值。这里没有执行引用计数归零的析构。Mac 历史版本只提供各自样本。
+〔观测〕`re/tools/module_container_oracle.py` 先用登记的入口在 Linux 和 Android 执行原版模块容器。`re/tools/macos_module_check.py` 独立按 Mac 符号选入口，提供有空位的表和未到末次释放的引用。四个版本、各两个架构分别核对 25 个添加与替换、23 个直接查找和 20 个弱引用查找。包含缺项、错误类型、过期及空弱引用。按模块名对齐后，虚表反推的值大小、替换时旧对象强计数减一和命中时强计数加一均与两版 ELF 一致。Linux 和 Mac 的两个客户端外层入口再验证指针身份，容器已有 0 或 2 个共享借用时均归还到调用前的值。这里没有执行引用计数归零的析构。Mac 历史版本只提供各自样本。
 
 〔推断〕Linux 归属表里 `get_module_wk` 的 20 个入口对应一个源码方法，客户端两个 `get_module` 入口对应另一个方法。依据是各实例共享的源码位置、具名类型实参和原版对象行为。编译前的泛型参数名和可见性未知。Linux 的旧混合匹配来源仍留在表中，新的核对记录见 `fixtures/impl_mismatch.tsv`。
 
-〔逐位〕`tools/add_bot_oracle.py` 从 Linux 六处调用读出等级 3、10、25、100、250、1000，另试 0 和最大 u32。给连接处理器与本地玩家表分别设置不同编号和连接标记。在 64 组输入中，Linux `0x516970`、Android `0x408e7c` 和四版 Mac 的八个切片对是否入队及 16 个有效字节一致。只认连接处理器（Linux `0x5169aa → 0x46b180`），包括已连接且编号为 0 的情况。给队列预留一条记录在末槽，新记录从头部环绕写入。复原端逐项比较 tag 9、两字段的位型和 Linux 原版序列化字节。只测试 0/1 连接标志。非菜单等级不代表服务器支持的难度。
+〔逐位〕`re/tools/add_bot_oracle.py` 从 Linux 六处调用读出等级 3、10、25、100、250、1000，另试 0 和最大 u32。给连接处理器与本地玩家表分别设置不同编号和连接标记。在 64 组输入中，Linux `0x516970`、Android `0x408e7c` 和四版 Mac 的八个切片对是否入队及 16 个有效字节一致。只认连接处理器（Linux `0x5169aa → 0x46b180`），包括已连接且编号为 0 的情况。给队列预留一条记录在末槽，新记录从头部环绕写入。复原端逐项比较 tag 9、两字段的位型和 Linux 原版序列化字节。只测试 0/1 连接标志。非菜单等级不代表服务器支持的难度。
 
 ```bash
 PY=.reference/venv/bin/python
-$PY tools/module_container_oracle.py --check
-$PY tools/macos_module_check.py --history
-$PY tools/add_bot_oracle.py --history --check
+$PY re/tools/module_container_oracle.py --check
+$PY re/tools/macos_module_check.py --history
+$PY re/tools/add_bot_oracle.py --history --check
 cargo test --offline --lib f3_landing_tests
 cargo test --offline --test graphwar_game_client --test game_client_truth
 ```
 
 ## 69. 准备后的编辑与计算边界
 
-〔观测〕`tools/input_room_live.gd` 给两个主场景各开一个本机 TCP 房间，走直接加入、设置、等待输入。两端在独立数据目录运行，原版用 Linux 2.0.60 的 PCK 和库，运行时均为 Godot 4.7.2。房间按脚本发事件，保留根节点和输入框每帧处理。物理键用 `Window.push_input`，屏幕按钮直接发信号，队伍变化后主动调 `force_update_cb`。检查了 [30 组界面状态](../fixtures/input_room_live.jsonl)，包括焦点、编辑状态、原文和偏移标签。〔逐位〕同一操作窗口内 28 条更新或提交请求的 UTF-8 JSON 载荷与次序相同。未比较 TCP 分段、握手顺序或发包耗时。输入框查表顺序见[客户端的输入目标与修正常数](16-client.md#102-输入目标与修正常数)。
+〔观测〕`re/tools/input_room_live.gd` 给两个主场景各开一个本机 TCP 房间，走直接加入、设置、等待输入。两端在独立数据目录运行，原版用 Linux 2.0.60 的 PCK 和库，运行时均为 Godot 4.7.2。房间按脚本发事件，保留根节点和输入框每帧处理。物理键用 `Window.push_input`，屏幕按钮直接发信号，队伍变化后主动调 `force_update_cb`。检查了 [30 组界面状态](../fixtures/input_room_live.jsonl)，包括焦点、编辑状态、原文和偏移标签。〔逐位〕同一操作窗口内 28 条更新或提交请求的 UTF-8 JSON 载荷与次序相同。未比较 TCP 分段、握手顺序或发包耗时。输入框查表顺序见[客户端的输入目标与修正常数](16-client.md#102-输入目标与修正常数)。
 
-〔观测〕`tools/input_room_oracle.py` 取上述首组的原版 JSON，交给原版 `0x5041b0` 解码，再由 `0x3dee00` 分派给 §37 的更新和提交入口。连接 11 的士兵 71 位于 (−4, 0)，连接 12 的士兵 74 位于 (4, 0)。同时行动时第二人输入 `x-x` 并提交的时机按行变化。每行取两个不同的士兵遍历顺序，另测一个顺序回合。每局只调用一次 `0x3c2bc0`。
+〔观测〕`re/tools/input_room_oracle.py` 取上述首组的原版 JSON，交给原版 `0x5041b0` 解码，再由 `0x3dee00` 分派给 §37 的更新和提交入口。连接 11 的士兵 71 位于 (−4, 0)，连接 12 的士兵 74 位于 (4, 0)。同时行动时第二人输入 `x-x` 并提交的时机按行变化。每行取两个不同的士兵遍历顺序，另测一个顺序回合。每局只调用一次 `0x3c2bc0`。
 
 | 第二人提交前的最后一个操作 | 士兵 71 进入计算的原文 |
 |---|---|
@@ -1969,9 +1969,9 @@ cargo test --offline --test graphwar_game_client --test game_client_truth
 〔观测〕冻结的 401 份回放有 1,302 条 `FunctionFire`，其中 355 条在 `SimultaneousTurns`。剔除已进入计算才出现的 6 条和没有后续计算文本的 11 条，338 条能按同回合、同士兵配对。62 条在准备后仍有 `FunctionInfo`，其中 13 条至少变过一次，2 条改回原文，11 条最终不同（10 份回放，含 1 条清空）。338 条的计算原文都等于等待阶段最后一条 `function`，未用 `corrected_function` 替代。例见[零基事件索引](../fixtures/input_room_replays.tsv)首行，回放 `1782642582` 的第 112 号事件为准备，115 号清空，119 号计算原文为空。回放不提供实际按键或修改者的意图。
 
 ```bash
-unshare --user --map-root-user --net sh -c 'ip link set lo up && python3 tools/input_room_live.py --check'
-.reference/venv/bin/python tools/input_room_oracle.py --check
-python3 tools/input_room_replays.py --snapshot .reference/replays/gw2-replays-snapshot/replays --check
+unshare --user --map-root-user --net sh -c 'ip link set lo up && python3 re/tools/input_room_live.py --check'
+.reference/venv/bin/python re/tools/input_room_oracle.py --check
+python3 re/tools/input_room_replays.py --snapshot .reference/replays/gw2-replays-snapshot/replays --check
 cargo test --offline --test room_cycle_truth --test plane_drawers_slice2_truth
 ```
 
@@ -1995,9 +1995,9 @@ cargo test --offline --test room_cycle_truth --test plane_drawers_slice2_truth
 〔推断〕据此恢复两个静态泛型方法，按值接收 `Weak<RefCell<T>>` 和普通函数指针。可见性、原始类型别名与参数拼写未知。复原端的事件引用在 §108 统一为 `&GraphwarEvent`，网络观测、服务端适配器和关卡读取器仍会携带额外上下文。这里验证的是原版实例的归属与所列分支，未证明复原端生成相同的所有单态化入口或完整对象布局。
 
 ```bash
-.reference/venv/bin/python tools/weak_caller_oracle.py --check
-.reference/venv/bin/python tools/play_subscription_oracle.py --check
-.reference/venv/bin/python tools/weak_specializations.py --history --check
+.reference/venv/bin/python re/tools/weak_caller_oracle.py --check
+.reference/venv/bin/python re/tools/play_subscription_oracle.py --check
+.reference/venv/bin/python re/tools/weak_specializations.py --history --check
 cargo test --offline --test weak_caller --test play_screen_slice1_truth
 ```
 
@@ -2036,8 +2036,8 @@ P=.reference/venv/bin/python
 for t in room_init room_lookup room_list lan_entry lobby_control setup_chat; do
     "$P" "tools/${t}_oracle.py" --check
 done
-"$P" tools/macos_room_check.py --history
-"$P" tools/graphwar_nodes_oracle.py --check --library client/libgw2_rebuild.so
+"$P" re/tools/macos_room_check.py --history
+"$P" re/tools/graphwar_nodes_oracle.py --check --library client/libgw2_rebuild.so
 cargo test --offline --test lan_broker_live_truth --test setup_control_truth
 cargo test --release --offline --features gdext-bindings --lib room_list_object_matches_the_live_offsets
 ```
@@ -2081,14 +2081,14 @@ cargo test --release --offline --features gdext-bindings --lib room_list_object_
 
 ```bash
 P=.reference/venv/bin/python
-"$P" tools/drawer_callbacks.py --history --check
-"$P" tools/button_callbacks.py --history --check
+"$P" re/tools/drawer_callbacks.py --history --check
+"$P" re/tools/button_callbacks.py --history --check
 for t in plane plane_state effect_drawer backend_subscription soldier_manager; do
     "$P" "tools/${t}_oracle.py" --check
 done
-python3 tools/shared_entries.py --check
-python3 tools/test_shared_entries.py
-"$P" tools/test_global_triage.py
+python3 re/tools/shared_entries.py --check
+python3 re/tools/test_shared_entries.py
+"$P" re/tools/test_global_triage.py
 ```
 
 ## 73. 等待玩家与归属表查询
@@ -2116,25 +2116,25 @@ python3 tools/test_shared_entries.py
 
 ```bash
 P=.reference/venv/bin/python
-"$P" tools/client_wait_oracle.py --history --check
-"$P" tools/owner_queries.py --check
+"$P" re/tools/client_wait_oracle.py --history --check
+"$P" re/tools/owner_queries.py --check
 for t in game_client client_connection soldier_manager server_lifetime manager_sync campaign_open; do
     "$P" "tools/${t}_oracle.py" --check
 done
-"$P" tools/campaign_callbacks.py --history --check
+"$P" re/tools/campaign_callbacks.py --history --check
 cargo test --offline --test client_connection_truth
 ```
 
 ## 74. 准备页的房主、聊天与房名
 
-〔观测〕`tools/setup_messages_oracle.py` 在 Linux 镜像内先执行 `ready`、启动客户端，再经真实接收分派和后端订阅运行 21 帧 `process`（`0x4d3180`）直至返回。每帧从虚回调 `0x4cf2c0` 进入，`0x424c90` 取得可变借用，`0x424d04` 经槽 `0x9bb7b8` 传入同一实例与帧间隔，返回后 `0x424d19` 归还借用。实验替代实例借用与归还、引擎、两个列表按钮与窗口尺寸，初始权限缓存设为未判定，省略 IP 标签，不创建队伍行。`fixtures/setup_messages_truth.jsonl` 记录了原始输入、玩家表顺序、本地列表、昵称缓存和引擎写入。
+〔观测〕`re/tools/setup_messages_oracle.py` 在 Linux 镜像内先执行 `ready`、启动客户端，再经真实接收分派和后端订阅运行 21 帧 `process`（`0x4d3180`）直至返回。每帧从虚回调 `0x4cf2c0` 进入，`0x424c90` 取得可变借用，`0x424d04` 经槽 `0x9bb7b8` 传入同一实例与帧间隔，返回后 `0x424d19` 归还借用。实验替代实例借用与归还、引擎、两个列表按钮与窗口尺寸，初始权限缓存设为未判定，省略 IP 标签，不创建队伍行。`fixtures/setup_messages_truth.jsonl` 记录了原始输入、玩家表顺序、本地列表、昵称缓存和引擎写入。
 
 - 19 帧可见时，`0x4d449d` 与 `0x4d4d30` 分别为列表按钮和房名框调用 `is_leader_local`。按钮仅在权限变化或缓存失效时刷新，房名框每个可见帧都会设置可编辑状态。`0x3b2d47..0x3b2d77` 还在处理 `add_bot` 时查同一个客户端，缺客户端时跳过弹窗。
 - `0x4c2b90` 的实参是客户端，`+0x40` 为模块容器。`0x4c2cdd` 求最小无符号连接号，`0x4c2d4a` 收集此连接的玩家，`0x4c2d5c` 只读第一人并在本地列表中查找。样本 `first-vs-min` 的同一连接下玩家顺序为 71、7，本地只登记 7，判定为假。不同散列种子可能改变顺序，回归分别覆盖固定原序和运行时实际桶序。
 - `0x4d4f73` 检查聊天重绘标志，隐藏时也会执行。13 次重绘从新到旧，共查了 103 次发送连接。`0x4d5215` 调同一收集器，`0x4d5222..0x4d5336` 再求最小玩家号，所以上述样本取 7 的名字。`0x4d5349..0x4d5489` 在缺失时缓存名字，含空字符串。颜色取当前最小玩家号，若仍有该玩家却查不到颜色，跳过整条。连接下已无玩家时，已缓存名字的消息采用 `0x1c2dca` 的灰色 `[128,128,128]`。只改名或改色未见触发重绘。
 - 〔逐位〕Rust 比对了 1,118 次富文本操作的序列、文本、字号、描边和颜色分量的 `f32` 位型，另核对每次清空和各条缓存名。字体大小用控件自身的宽度除以 50，零宽样本字号为 0。
 
-〔观测〕`tools/setup_room_live.py` 用同一份脚本驱动 Linux 原版与复原场景。两端从 Battle 进入 IP 加入页，连到回环测试房间。按 21 帧记录检查聊天解析文本、权限、可见性与添加电脑弹窗。对本地成员混合的那一帧只检查弹窗与当次房名框的权限一致。另测 9 次房名框状态，原版记录见 `fixtures/setup_titles.json`。房主的本地输入不会被每次 `GameNameInfo` 覆盖，非房主会在 `0x4d4de4` 收到最新房名，包括空串。切换可见性后，延迟回调通过 `0x4c49a0..0x4c49f1` 重新取当前房名。此实验未比较公网握手延迟、像素或服务端权限。
+〔观测〕`re/tools/setup_room_live.py` 用同一份脚本驱动 Linux 原版与复原场景。两端从 Battle 进入 IP 加入页，连到回环测试房间。按 21 帧记录检查聊天解析文本、权限、可见性与添加电脑弹窗。对本地成员混合的那一帧只检查弹窗与当次房名框的权限一致。另测 9 次房名框状态，原版记录见 `fixtures/setup_titles.json`。房主的本地输入不会被每次 `GameNameInfo` 覆盖，非房主会在 `0x4d4de4` 收到最新房名，包括空串。切换可见性后，延迟回调通过 `0x4c49a0..0x4c49f1` 重新取当前房名。此实验未比较公网握手延迟、像素或服务端权限。
 
 〔观测〕在上述房间还没有玩家时，脚本只修改输入框显示，不触发 `text_changed`。仅停 `GraphwarSetupControl` 三帧，原版保留 `held`。仅停根节点三帧，房间控件把 `released` 改回 `Graphwar Game`。复原端曾由根节点代刷，两项结果相反。改由节点自身的 `IControl::process` 处理后，两种状态均一致。此处没有新报文，未验证暂停根节点时能否收到新房名。
 
@@ -2145,7 +2145,7 @@ for t in setup_control setup_messages setup_rows setup_chat setup_request play_t
 done
 cargo test --offline --test setup_control_truth --test setup_rows_truth
 # 先导入 client 并部署扩展。此处用 Linux 临时网络命名空间限制自动发现。
-unshare --user --map-root-user --net sh -c 'ip link set lo up && python3 tools/setup_room_live.py --check'
+unshare --user --map-root-user --net sh -c 'ip link set lo up && python3 re/tools/setup_room_live.py --check'
 ```
 
 ## 75. 清理旧玩家行与回放列表点击
@@ -2161,10 +2161,10 @@ Linux `0x4d3180` 在 `0x4d33a8 / 0x4d3419` 获取玩家与队伍管理器。先�
 Linux 在 527 表外补记 `new` 和 `update` 的入口 `0x4c6b40 / 0x4c6cc0`。另将点击体和消费入口由邻居传播改为闭包及适配入口，两者不计入实现入口数。F1 与 Android 源码组分母均不变。
 
 ```bash
-.reference/venv/bin/python tools/setup_rows_oracle.py --check
-.reference/venv/bin/python tools/replay_control_oracle.py --check
-.reference/venv/bin/python tools/replay_callback.py --history --check
-.reference/venv/bin/python tools/test_global_triage.py
+.reference/venv/bin/python re/tools/setup_rows_oracle.py --check
+.reference/venv/bin/python re/tools/replay_control_oracle.py --check
+.reference/venv/bin/python re/tools/replay_callback.py --history --check
+.reference/venv/bin/python re/tools/test_global_triage.py
 ```
 
 ## 76. 从位置记录到实体节点
@@ -2184,18 +2184,18 @@ Linux 在 527 表外补记 `new` 和 `update` 的入口 `0x4c6b40 / 0x4c6cc0`。
 〔逐位〕冻结回放 `1782640359` 的靶子 350 在 3515 收到死亡。Linux 原版 `set_visible` 的返回地址在显示时为 `0x4b9798`，隐藏时为 `0x4b521b`。实际显示帧可跨越多刻。第一轮读到的隐藏帧播放器 tick 为 3517，第二轮为 3516。原版与复原端在 Vulkan Forward+、1920×1160、2D 4× MSAA 下，[固定样本](../fixtures/entity_raster_truth.tsv) 3478、3597 与独立重采 3463、3590 的 `[1036,1100) × [508,572)` 区域 RGB 分别完全相同。仅校验靶子附近。两端的播放与跳转路径不同，士兵周围的回合环不在此区域。
 
 ```bash
-.reference/venv/bin/python tools/drawer_callbacks.py --history --check
-.reference/venv/bin/python tools/entity_sprite_oracle.py --check
-.reference/venv/bin/python tools/entity_layout_oracle.py --check
-.reference/venv/bin/python tools/entity_ring_oracle.py --check
-python3 tools/entity_replays.py --snapshot .reference/replays/gw2-replays-snapshot/replays
+.reference/venv/bin/python re/tools/drawer_callbacks.py --history --check
+.reference/venv/bin/python re/tools/entity_sprite_oracle.py --check
+.reference/venv/bin/python re/tools/entity_layout_oracle.py --check
+.reference/venv/bin/python re/tools/entity_ring_oracle.py --check
+python3 re/tools/entity_replays.py --snapshot .reference/replays/gw2-replays-snapshot/replays
 
 work=$(mktemp -d)
 screen="-screen 0 1920x1160x24 -nolisten tcp"
-xvfb-run -a -s "$screen" python3 tools/entity_raster.py check "$work/check"
-xvfb-run -a -s "$screen" .reference/venv/bin/python tools/entity_raster.py capture "$work/original"
-python3 tools/entity_raster.py measure "$work/original" > "$work/new.tsv"
-xvfb-run -a -s "$screen" python3 tools/entity_raster.py check "$work/new" --reference "$work/new.tsv"
+xvfb-run -a -s "$screen" python3 re/tools/entity_raster.py check "$work/check"
+xvfb-run -a -s "$screen" .reference/venv/bin/python re/tools/entity_raster.py capture "$work/original"
+python3 re/tools/entity_raster.py measure "$work/original" > "$work/new.tsv"
+xvfb-run -a -s "$screen" python3 re/tools/entity_raster.py check "$work/new" --reference "$work/new.tsv"
 ```
 
 采集器向独立用户目录只放入这一份回放。复原端走 `live_start_replay_path`，跳到实测暂停时刻，额外检查靶子皮肤节点的可见状态及另两层缺席。无头回归见 `client/tools/entity_replay_check.gd`。
@@ -2244,9 +2244,9 @@ cargo test --offline --lib backend_clock_queue_and_manager_state_follow_original
 
 ```bash
 PY=.reference/venv/bin/python
-"$PY" tools/retain_sites.py --check
-"$PY" tools/macos_retain.py --check
-"$PY" tools/test_global_triage.py
+"$PY" re/tools/retain_sites.py --check
+"$PY" re/tools/macos_retain.py --check
+"$PY" re/tools/test_global_triage.py
 ```
 
 完整粒子字段流对照命令见 §34.3。
@@ -2271,11 +2271,11 @@ Mac 的 `HashMap<u32, FunctionAudioData>::retain` 和 `Vec<EffectAudioData>::ret
 
 ```bash
 PY=.reference/venv/bin/python
-"$PY" tools/weak_callbacks.py --history --check
-"$PY" tools/weak_specializations.py --history --check
-"$PY" tools/audio_control_oracle.py --check
-"$PY" tools/retain_sites.py --check
-"$PY" tools/test_global_triage.py
+"$PY" re/tools/weak_callbacks.py --history --check
+"$PY" re/tools/weak_specializations.py --history --check
+"$PY" re/tools/audio_control_oracle.py --check
+"$PY" re/tools/retain_sites.py --check
+"$PY" re/tools/test_global_triage.py
 cargo test --offline --test graphwar_audio_control
 cargo test --offline --features gdext-bindings --test graphwar_audio_control
 ```
@@ -2284,28 +2284,28 @@ cargo test --offline --features gdext-bindings --test graphwar_audio_control
 
 〔观测〕四版 Mac 的两个架构均在 `GraphwarShotCalculator::calculate_shot_results` 调用的稳定排序特化中保留了 `remove_duplicate_hits::{closure#0}` 和 `sort_by`。2.0.53、2.0.54 另有调用 `Vec<GraphwarShotResult>::retain` 的具名实例，参数指向同一方法的 `{closure#1}`。2.0.60 的循环在 x86_64 `0xe0a2b..0xe0ca1` 和 arm64 `0x9eef8..0x9f0cc`。〔推断〕按 Linux 的向量移入和返回槽恢复为接收并返回 `Vec` 的方法。原始参数名和可见性未知。
 
-〔逐位〕用 `.reference/venv/bin/python tools/contact_order_oracle.py --check` 重跑 [26 组合成输入](../fixtures/contact_order_truth.jsonl)。Linux `0x3c4876..0x3c4bdb`、Android `0x3b6ae0..0x3b6d3c` 执行从接收向量到释放集合的指令。在查哈希种子前读排序结果，最后读保留的前缀。Mac 分别执行排序和去重，给空集固定种子，保留扩容操作。用每项最后 8 个未用字节携带输入序号，两端各放 32 字节哨兵。10 个镜像上排序后的 1403 条和保留的 787 条记录逐字节一致。Windows DLL `RVA 0x1b0430` 仅比较其中长度 2 至 20 的 9 组排序结果。Rust 测试比较去重后的有效字段，包括距离的浮点位型。填充区只用于跟踪原版记录的先后。
+〔逐位〕用 `.reference/venv/bin/python re/tools/contact_order_oracle.py --check` 重跑 [26 组合成输入](../fixtures/contact_order_truth.jsonl)。Linux `0x3c4876..0x3c4bdb`、Android `0x3b6ae0..0x3b6d3c` 执行从接收向量到释放集合的指令。在查哈希种子前读排序结果，最后读保留的前缀。Mac 分别执行排序和去重，给空集固定种子，保留扩容操作。用每项最后 8 个未用字节携带输入序号，两端各放 32 字节哨兵。10 个镜像上排序后的 1403 条和保留的 787 条记录逐字节一致。Windows DLL `RVA 0x1b0430` 仅比较其中长度 2 至 20 的 9 组排序结果。Rust 测试比较去重后的有效字段，包括距离的浮点位型。填充区只用于跟踪原版记录的先后。
 
 〔观测〕[十个通用函数](../fixtures/contact_sites.tsv)在 Linux 和每个 Mac 切片上逐例核对访问数，各计 3638 次。七个排序函数含短表插入排序和长表 `driftsort_main` 及其下游。其余三个位置为整数哈希、插入和扩容。Linux `0x43e390` 的另外两处调用用接收事件及添加靶子的原版入口单独验证。`0x47dec0` 的 228 个直接调用点仅列这条路径上的 5 个，未逐个认定其它调用方的键类型。另测三对种子各七个整数，Linux、Android 和八个 Mac 切片返回相同的 64 位值。
 
-`tools/global_triage.py` 的 `L6-contact` 在原有传播之后标记这十条。原有 6 条未知、2 条标准库和 2 条推断的游戏逻辑归入标准库及容器特化。没有为内联的 `remove_duplicate_hits` 增列独立入口。完整扫描与评分的前后关系另用 `.reference/venv/bin/python tools/evolutionator_oracle.py --check` 校验，控制变量和攻略含义见[目标扫描](05-shot-pipeline.md#7-结算结果与目标扫描)。
+`re/tools/global_triage.py` 的 `L6-contact` 在原有传播之后标记这十条。原有 6 条未知、2 条标准库和 2 条推断的游戏逻辑归入标准库及容器特化。没有为内联的 `remove_duplicate_hits` 增列独立入口。完整扫描与评分的前后关系另用 `.reference/venv/bin/python re/tools/evolutionator_oracle.py --check` 校验，控制变量和攻略含义见[目标扫描](05-shot-pipeline.md#7-结算结果与目标扫描)。
 
 ## 81. 开局两次取键
 
 〔观测〕Linux `GraphwarGameStateManager::start_game` 在 `0x46fa55`、`0x46ff8f` 两次调 `0x3bea40`，另一个调用方是 `remove_all_players` 的 `0x473832`。八个 Mac 切片的同址符号都携带 `Keys<u32, u32>` 和这三个闭包所属的方法名。2.0.60 x86_64 的三处调用为 `0x1803a6`、`0x18090e`、`0x1840c2`，均指向 `0xe4200`。两份初始化放回 `GraphwarTurnManager`。Rust 使用 `keys().copied()` 取同一类键，原版符号为 `Map<Keys<…>, …>`。签名和迭代器写法属〔推断〕。
 
-〔观测〕`.reference/venv/bin/python tools/turn_initialization_oracle.py --check` 记录了 [5 对连续开局](../fixtures/turn_initialization_truth.jsonl)。玩家表两次只在收集时共享借用。洗牌时未锁回合数据，42 次队伍查询和左旋取随机数时持锁。36 次士兵表扫描时未锁，36 次写入时重新持锁。`0x470266` 调用 `next_turn` 时回合管理器仍被可变借用，`0x47027c` 调用 `set_state` 时已释放。
+〔观测〕`.reference/venv/bin/python re/tools/turn_initialization_oracle.py --check` 记录了 [5 对连续开局](../fixtures/turn_initialization_truth.jsonl)。玩家表两次只在收集时共享借用。洗牌时未锁回合数据，42 次队伍查询和左旋取随机数时持锁。36 次士兵表扫描时未锁，36 次写入时重新持锁。`0x470266` 调用 `next_turn` 时回合管理器仍被可变借用，`0x47027c` 调用 `set_state` 时已释放。
 
-两个控制样本只在第二次开局的 `0x46ff12` 换入预置的完整玩家表。先读 `[7,4]`，再读 `[99,4]`，出场序仍为 `[7,4]`，写入顺序为 `[99,4]`。旧玩家 7 的条目仍在。这个操作用于鉴别循环来源，实际网络能否在两次读取之间改变表为〔未知〕。常规样本保持两次输入相同。Rust 测试按原始桶序与新表桶序一一映射编号，输入原随机字，再比较游标、名单和首回合事件。原有的 `tools/turn_manager_oracle.py --check` 继续独立校验。
+两个控制样本只在第二次开局的 `0x46ff12` 换入预置的完整玩家表。先读 `[7,4]`，再读 `[99,4]`，出场序仍为 `[7,4]`，写入顺序为 `[99,4]`。旧玩家 7 的条目仍在。这个操作用于鉴别循环来源，实际网络能否在两次读取之间改变表为〔未知〕。常规样本保持两次输入相同。Rust 测试按原始桶序与新表桶序一一映射编号，输入原随机字，再比较游标、名单和首回合事件。原有的 `re/tools/turn_manager_oracle.py --check` 继续独立校验。
 
 〔逐位〕[六处调用](../fixtures/turn_sites.tsv)核对两份 ELF 的调用点并在 Linux 实际触发。另在 Linux、Android 和八个 Mac 切片上各执行 5 种键布局、20 次新插入和 5 次替换。各端按桶序返回相同的键，替换返回各自原来的 32 字节 `TurnHolder`。首次插入时返回槽首字在两个 ELF 上为 `0x8000000000000000`，在 Mac 为 `0xffffffffffffffff`。2.0.60 Mac 在 `0x180acd`、`0x873dc` 调用后分别用 `cmp`、`cmn` 检查全 1。历史 `set_turn` 的独立具名入口仅在 2.0.53 和 2.0.54 双架构核对。三个 Linux 起点归为通用容器特化，均不计入新手写方法。
 
 ## 82. 分词入口与迭代器寿命
 
 ```bash
-.reference/venv/bin/python tools/math_function_oracle.py --check
-.reference/venv/bin/python tools/macos_parser.py --history --check
-.reference/venv/bin/python tools/math_function_native.py --check
+.reference/venv/bin/python re/tools/math_function_oracle.py --check
+.reference/venv/bin/python re/tools/macos_parser.py --history --check
+.reference/venv/bin/python re/tools/math_function_native.py --check
 ```
 
 〔观测〕Mac 四版双架构各有三条符号把 `MathFunction::create_regular_notation_tokens::{closure#0}` 嵌进 `Map<Matches, _>`。外层分别是 `Vec<&str>` 的收集、迭代器的 `next` 和析构函数。下表是 2.0.60 构造函数和被调用的四个特化入口。Linux 用 ELF 虚拟地址，Mac 用各切片的未滑移地址。
@@ -2327,9 +2327,9 @@ cargo test --offline --features gdext-bindings --test graphwar_audio_control
 ## 83. 崩溃日志与编译期版本
 
 ```bash
-.reference/venv/bin/python tools/panic_hook_oracle.py --check
-.reference/venv/bin/python tools/crash_report_oracle.py --check
-.reference/venv/bin/python tools/macos_closures.py --check --source
+.reference/venv/bin/python re/tools/panic_hook_oracle.py --check
+.reference/venv/bin/python re/tools/crash_report_oracle.py --check
+.reference/venv/bin/python re/tools/macos_closures.py --check --source
 cargo test --offline --test panic_hook_truth --test crash_report_truth
 ```
 
@@ -2355,10 +2355,10 @@ cargo test --offline --test panic_hook_truth --test crash_report_truth
 ## 84. 管理器回调与实际方法参数
 
 ```bash
-.reference/venv/bin/python tools/manager_constructor_oracle.py --check
-.reference/venv/bin/python tools/manager_callbacks.py --check
-.reference/venv/bin/python tools/manager_sync_oracle.py --check
-.reference/venv/bin/python tools/test_global_triage.py
+.reference/venv/bin/python re/tools/manager_constructor_oracle.py --check
+.reference/venv/bin/python re/tools/manager_callbacks.py --check
+.reference/venv/bin/python re/tools/manager_sync_oracle.py --check
+.reference/venv/bin/python re/tools/test_global_triage.py
 cargo test --offline --test manager_callback_truth --test manager_sync_truth
 ```
 
@@ -2390,12 +2390,12 @@ cargo test --offline --test manager_callback_truth --test manager_sync_truth
 ## 85. 服务端和界面的弱引用回调
 
 ```bash
-.reference/venv/bin/python tools/subscriber_slots.py --check
-.reference/venv/bin/python tools/server_connection_oracle.py --check
-.reference/venv/bin/python tools/player_grid_oracle.py --check
-.reference/venv/bin/python tools/play_subscription_oracle.py --check
-.reference/venv/bin/python tools/weak_callbacks.py --history --check
-.reference/venv/bin/python tools/manager_callbacks.py --check
+.reference/venv/bin/python re/tools/subscriber_slots.py --check
+.reference/venv/bin/python re/tools/server_connection_oracle.py --check
+.reference/venv/bin/python re/tools/player_grid_oracle.py --check
+.reference/venv/bin/python re/tools/play_subscription_oracle.py --check
+.reference/venv/bin/python re/tools/weak_callbacks.py --history --check
+.reference/venv/bin/python re/tools/manager_callbacks.py --check
 cargo test --offline --test server_connection_truth --test player_screen_cutover_truth
 ```
 
@@ -2419,10 +2419,10 @@ cargo test --offline --test server_connection_truth --test player_screen_cutover
 ## 86. 外观段位和队伍配色
 
 ```bash
-.reference/venv/bin/python tools/manager_callbacks.py --check
-.reference/venv/bin/python tools/appearance_sync.py --check
-.reference/venv/bin/python tools/color_selection.py --check
-.reference/venv/bin/python tools/server_connection_oracle.py --check
+.reference/venv/bin/python re/tools/manager_callbacks.py --check
+.reference/venv/bin/python re/tools/appearance_sync.py --check
+.reference/venv/bin/python re/tools/color_selection.py --check
+.reference/venv/bin/python re/tools/server_connection_oracle.py --check
 cargo test --offline --test appearance_sync_truth --test graphwar_color_manager --test graphwar_graphics_manager --test graphwar_rank_manager
 ```
 
@@ -2441,8 +2441,8 @@ cargo test --offline --test appearance_sync_truth --test graphwar_color_manager 
 ## 87. 队伍数据与四类管理器的重发和移除
 
 ```bash
-.reference/venv/bin/python tools/owner_sync.py --check
-.reference/venv/bin/python tools/manager_callbacks.py --check
+.reference/venv/bin/python re/tools/owner_sync.py --check
+.reference/venv/bin/python re/tools/manager_callbacks.py --check
 cargo test --offline --test owner_sync_truth --test graphwar_team_manager --test graphwar_player_manager --test graphwar_soldier_manager --test plane_drawers_slice2_truth
 ```
 
@@ -2461,8 +2461,8 @@ cargo test --offline --test owner_sync_truth --test graphwar_team_manager --test
 ## 88. 本机连接号、机器人和首次资料请求
 
 ```bash
-.reference/venv/bin/python tools/local_player_oracle.py --check
-.reference/venv/bin/python tools/game_client_oracle.py --check
+.reference/venv/bin/python re/tools/local_player_oracle.py --check
+.reference/venv/bin/python re/tools/game_client_oracle.py --check
 cargo test --offline --test graphwar_local_player_manager --test game_client_truth --test client_connection_truth --test campaign_control_truth --test graphwar_rank_manager
 ```
 
@@ -2477,11 +2477,11 @@ cargo test --offline --test graphwar_local_player_manager --test game_client_tru
 ## 89. 循环引用构造和客户端握手
 
 ```bash
-.reference/venv/bin/python tools/cyclic_sites.py --check
-.reference/venv/bin/python tools/connection_option.py --check
-.reference/venv/bin/python tools/client_connection_oracle.py --check
-.reference/venv/bin/python tools/global_triage.py --self-check
-.reference/venv/bin/python tools/test_global_triage.py
+.reference/venv/bin/python re/tools/cyclic_sites.py --check
+.reference/venv/bin/python re/tools/connection_option.py --check
+.reference/venv/bin/python re/tools/client_connection_oracle.py --check
+.reference/venv/bin/python re/tools/global_triage.py --self-check
+.reference/venv/bin/python re/tools/test_global_triage.py
 cargo test --offline --test client_connection_truth --test graphwar_client_connection_handler --test game_client_truth
 ```
 
@@ -2501,12 +2501,12 @@ cargo test --offline --test client_connection_truth --test graphwar_client_conne
 
 ```bash
 P=.reference/venv/bin/python
-$P tools/manager_callbacks.py --check
-$P tools/connection_option.py --check
-$P tools/client_connection_oracle.py --check
-$P tools/client_function_oracle.py --check
-$P tools/bot_callback_scan.py --check
-$P tools/computer_player_oracle.py --check
+$P re/tools/manager_callbacks.py --check
+$P re/tools/connection_option.py --check
+$P re/tools/client_connection_oracle.py --check
+$P re/tools/client_function_oracle.py --check
+$P re/tools/bot_callback_scan.py --check
+$P re/tools/computer_player_oracle.py --check
 cargo test --offline --lib client_subscriptions_follow
 GW2_ORACLE_PYTHON=$PWD/$P cargo test --offline --test client_connection_truth --test computer_player_truth
 ```
@@ -2523,10 +2523,10 @@ GW2_ORACLE_PYTHON=$PWD/$P cargo test --offline --test client_connection_truth --
 
 ```bash
 P=.reference/venv/bin/python
-$P tools/state_slot_oracle.py --check
-$P tools/mode_publish.py --check
-$P tools/state_callbacks_oracle.py --check
-$P tools/room_cycle_oracle.py --check
+$P re/tools/state_slot_oracle.py --check
+$P re/tools/mode_publish.py --check
+$P re/tools/state_callbacks_oracle.py --check
+$P re/tools/room_cycle_oracle.py --check
 cargo test --offline --test state_callbacks_truth --test gsm_c2s_e2e_truth
 ```
 
@@ -2544,10 +2544,10 @@ cargo test --offline --test state_callbacks_truth --test gsm_c2s_e2e_truth
 
 ```bash
 P=.reference/venv/bin/python
-$P tools/value_tables_oracle.py --check
-$P tools/owner_sync.py --check
-$P tools/life_team_oracle.py --check
-$P tools/state_slot_oracle.py --check
+$P re/tools/value_tables_oracle.py --check
+$P re/tools/owner_sync.py --check
+$P re/tools/life_team_oracle.py --check
+$P re/tools/state_slot_oracle.py --check
 cargo test --offline --test value_tables_truth --test graphwar_effect_manager --test life_team_truth --test owner_sync_truth
 ```
 
@@ -2592,7 +2592,7 @@ cargo test --offline --test value_tables_truth --test graphwar_effect_manager --
 for name in server_tick_oracle server_connection_oracle subscriber_slots server_lifetime_oracle client_remote_dispatch_oracle id_maker_oracle campaign_open_oracle campaign_cycle_oracle; do
     .reference/venv/bin/python "tools/$name.py" --check
 done
-.reference/venv/bin/python tools/global_triage.py --denom-outside --check-ledger
+.reference/venv/bin/python re/tools/global_triage.py --denom-outside --check-ledger
 cargo test --offline --lib server_connection_slots_capture_one_weak_each
 cargo test --offline --test server_connection_truth --test client_remote_dispatch_truth --test campaign_open_truth --test campaign_cycle_truth
 ```
@@ -2629,11 +2629,11 @@ cargo test --offline --test server_connection_truth --test client_remote_dispatc
 
 ```bash
 P=$PWD/.reference/venv/bin/python
-"$P" tools/album_oracle.py --check
-"$P" tools/media_drop_sites.py --check
-"$P" tools/video_writer_oracle.py --check
-python3 tools/album_plugins.py --check
-python3 tools/album_scene.py
+"$P" re/tools/album_oracle.py --check
+"$P" re/tools/media_drop_sites.py --check
+"$P" re/tools/video_writer_oracle.py --check
+python3 re/tools/album_plugins.py --check
+python3 re/tools/album_scene.py
 bash client/tools/media_capture_check.sh
 cargo test --offline --test media_capture_truth
 ```
@@ -2665,9 +2665,9 @@ cargo test --offline --test media_capture_truth
 在已部署扩展的 Linux 工作区复跑，命令中的 `unshare` 仅启用回环接口。
 
 ```bash
-.reference/venv/bin/python tools/logger_oracle.py --check
-.reference/venv/bin/python tools/macos_symbols.py --find '::with::<graphwarrust::graphwar_logger::'
-unshare --user --map-root-user --net sh -c 'ip link set lo up && python3 tools/logger_scene.py --check'
+.reference/venv/bin/python re/tools/logger_oracle.py --check
+.reference/venv/bin/python re/tools/macos_symbols.py --find '::with::<graphwarrust::graphwar_logger::'
+unshare --user --map-root-user --net sh -c 'ip link set lo up && python3 re/tools/logger_scene.py --check'
 unshare --user --map-root-user --net sh -c 'ip link set lo up && cargo test --offline --test logger_truth && cargo test --offline --lib graphwar_logger'
 ```
 
@@ -2677,7 +2677,7 @@ unshare --user --map-root-user --net sh -c 'ip link set lo up && cargo test --of
 
 〔观测〕在仅有回环接口的独立网络内，分别用 Godot 4.7.2 加载空工程、原版 Linux 2.0.60 的 PCK 和扩展、当前复原端。扣除空工程已有的类，取各类自己声明的成员，去掉运行时分配的 ID。原版有 12 个类、25 个方法、两个属性，无自定义信号。[类表与场景记录](../fixtures/classdb_truth.jsonl)包括基类、是否能实例化、常量、参数名、参数类型、默认值、标志和返回类型。
 
-〔观测〕`tools/classdb_scene.py` 另查实际入树实例的 `is_processing()`。`processing` 一行按类记录 [关闭数，开启数]，包括 283 个 `GraphwarButton` 和单独入树的一份 `GraphwarLongPressAnimation`。12 类中只有 `GraphwarAdSwitch` 未启用。`AxisDrawer` 的 Linux 虚回调 `0x4e01f0 → 0x42f010` 在成功借用后检查借用标记，`0x42f06e` 即归还，未调用重绘。故空回调仍有可见的调度状态。类表中公开方法签名相同，不能证明实际启用了哪些虚回调。
+〔观测〕`re/tools/classdb_scene.py` 另查实际入树实例的 `is_processing()`。`processing` 一行按类记录 [关闭数，开启数]，包括 283 个 `GraphwarButton` 和单独入树的一份 `GraphwarLongPressAnimation`。12 类中只有 `GraphwarAdSwitch` 未启用。`AxisDrawer` 的 Linux 虚回调 `0x4e01f0 → 0x42f010` 在成功借用后检查借用标记，`0x42f06e` 即归还，未调用重绘。故空回调仍有可见的调度状态。类表中公开方法签名相同，不能证明实际启用了哪些虚回调。
 
 〔观测〕从 `1f03ca4` 的绑定出发，9 个同名方法存在下列差异。按实测修订后，25 个方法和两个属性的上述字段都匹配。类表比较不验证整个方法体。此时的开发构建另有 17 个类，在 12 个原版类上另有 489 个方法、9 个信号、16 个属性。额外成员单列，不能计入原版实现。玩家构建的分离与验证见[§101](#101-玩家构建与屏表)。
 
@@ -2716,11 +2716,11 @@ unshare --user --map-root-user --net sh -c 'ip link set lo up && cargo test --of
 〔观测〕同一入口 `0x39fe10` 也服务于 §94 的相册分支。`0x39fe97`、`0x39ff43`、`0x3a000c` 都指向 `0x1bd8b7` 的 `call_deferred`。相册夹具的 `call` 记录入队时刻。之前直接调用脚本的复原端能通过只查最终路径的测试。改为延后调用后，新增检查在模拟相册收到路径时读取回放控件与结果标签。截图、片段和摘要的控件均已恢复，标签均含正确路径。Linux 桌面 45 项，模拟 Android、iOS 各 51 项。〔未知〕真机交付结果。
 
 ```bash
-.reference/venv/bin/python tools/classdb_sites.py --check
-.reference/venv/bin/python tools/ad_switch_oracle.py --check
-.reference/venv/bin/python tools/album_oracle.py --check
-unshare --user --map-root-user --net sh -c 'ip link set lo up && python3 tools/classdb_scene.py --check'
-unshare --user --map-root-user --net sh -c 'ip link set lo up && bash client/tools/media_capture_check.sh && python3 tools/album_scene.py'
+.reference/venv/bin/python re/tools/classdb_sites.py --check
+.reference/venv/bin/python re/tools/ad_switch_oracle.py --check
+.reference/venv/bin/python re/tools/album_oracle.py --check
+unshare --user --map-root-user --net sh -c 'ip link set lo up && python3 re/tools/classdb_scene.py --check'
+unshare --user --map-root-user --net sh -c 'ip link set lo up && bash client/tools/media_capture_check.sh && python3 re/tools/album_scene.py'
 ```
 
 ## 97. 房间模板和贴图加载器
@@ -2751,13 +2751,13 @@ unshare --user --map-root-user --net sh -c 'ip link set lo up && bash client/too
 〔观测〕Linux 全局表新增上述两个无项目行号的实现入口。该批统计为 426 个 F1、74 个无行号入口和 2 个切段入口，共 502 个代表。七条剩余游戏字符串线索仍需核对。Windows 的方法数不计入 Linux 入口数。
 
 ```bash
-.reference/venv/bin/python tools/resource_oracle.py --check
-.reference/venv/bin/python tools/macos_resource_check.py --history --check
-.reference/venv/bin/python tools/windows_resource_check.py --check
+.reference/venv/bin/python re/tools/resource_oracle.py --check
+.reference/venv/bin/python re/tools/macos_resource_check.py --history --check
+.reference/venv/bin/python re/tools/windows_resource_check.py --check
 cargo test --offline --test graphwar_texture_loader
 unshare --user --map-root-user --net sh -ec 'ip link set lo up
-python3 tools/resource_scene.py --check
-python3 tools/setup_room_live.py --check'
+python3 re/tools/resource_scene.py --check
+python3 re/tools/setup_room_live.py --check'
 ```
 
 ## 98. 线程随机流和重开
@@ -2771,10 +2771,10 @@ python3 tools/setup_room_live.py --check'
 〔观测〕`0x47f700` 的 FDE 止于 `0x47f805`，下一个函数 `0x47f810` 在 `0x47f821` 只取 10 字节 `IsPoisoned`。旧台账跨过 FDE 并多读字符串，误将随机源当成游戏业务。`L6-rng` 用调用槽、FDE 与执行结果将两个起点归入第三方。Linux 实现入口仍为 502，本轮候选剩 341（区域 164、邻居 171、字符串 6）。
 
 ```bash
-.reference/venv/bin/python tools/random_stream_oracle.py --check
+.reference/venv/bin/python re/tools/random_stream_oracle.py --check
 cargo test --offline --test random_stream_truth
 cargo test --offline --features gdext-bindings --test wave4_slice3a_truth live_server_default_and_explicit_zero_seed_have_distinct_lifetimes
-.reference/venv/bin/python tools/global_triage.py --denom-outside --check-ledger
+.reference/venv/bin/python re/tools/global_triage.py --denom-outside --check-ledger
 ```
 
 ## 99. 网络诊断与格式化入口
@@ -2792,14 +2792,14 @@ cargo test --offline --features gdext-bindings --test wave4_slice3a_truth live_s
 〔观测〕Linux `0x47ffb0` 与 Android `0x3c10fc` 格式化函数词元。四版 Mac 双架构的具名 `<&FunctionToken as Debug>::fmt` 分别执行全部 20 个分支。〔逐位〕传给下一层的 160 个标签与 Linux 对应标签一致，`CONST` 传递词元内偏移 8 的载荷引用。Mac 对比止于格式化调用边界。以上 164 个入口和 4 个格式化入口记入 `L6-diagnostic`。本轮 Linux 实现入口仍为 502，候选剩 335（区域 161、邻居 171、字符串 3）。
 
 ```bash
-.reference/venv/bin/python tools/remote_dispatch_audit.py --check
-.reference/venv/bin/python tools/remote_output_oracle.py --check
-.reference/venv/bin/python tools/test_crossarch_stops.py
-.reference/venv/bin/python tools/math_function_oracle.py --check
-.reference/venv/bin/python tools/function_token_oracle.py --check
-.reference/venv/bin/python tools/diagnostic_sites.py --check --history
+.reference/venv/bin/python re/tools/remote_dispatch_audit.py --check
+.reference/venv/bin/python re/tools/remote_output_oracle.py --check
+.reference/venv/bin/python re/tools/test_crossarch_stops.py
+.reference/venv/bin/python re/tools/math_function_oracle.py --check
+.reference/venv/bin/python re/tools/function_token_oracle.py --check
+.reference/venv/bin/python re/tools/diagnostic_sites.py --check --history
 cargo test --offline --test remote_output_truth
-unshare --user --map-root-user --net bash -ec 'ip link set lo up && python3 tools/remote_output_scene.py --check'
+unshare --user --map-root-user --net bash -ec 'ip link set lo up && python3 re/tools/remote_output_scene.py --check'
 ```
 
 ## 100. 目录取址和启动参数
@@ -2817,12 +2817,12 @@ unshare --user --map-root-user --net bash -ec 'ip link set lo up && python3 tool
 〔推断〕按五个映像的证据，将 Linux 三个 clap 入口、两个 reqwest 入口和一个标准库入口列入 `L6-startup`，四个来自候选，两个来自未知。手写实现入口计数不变。`0x4581d0` 仍保留为字符串线索，函数名 `get_global_server_address` 按用途暂定。〔未知〕公共 Broker 此刻是否可达、实际公网列表内容及其顺序。
 
 ```bash
-.reference/venv/bin/python tools/root_args_oracle.py --check
-.reference/venv/bin/python tools/startup_sites.py --check
-.reference/venv/bin/python tools/broker_output_oracle.py --check
+.reference/venv/bin/python re/tools/root_args_oracle.py --check
+.reference/venv/bin/python re/tools/startup_sites.py --check
+.reference/venv/bin/python re/tools/broker_output_oracle.py --check
 cargo test --offline --test root_args_truth
 cargo test --offline --lib graphwar_server_broker_handler::tests::broker_
-unshare --user --map-root-user --net bash -ec 'ip link set lo up && python3 tools/broker_scene.py --check && python3 tools/broker_cli_probe.py --display-num 169'
+unshare --user --map-root-user --net bash -ec 'ip link set lo up && python3 re/tools/broker_scene.py --check && python3 re/tools/broker_cli_probe.py --display-num 169'
 ```
 
 ## 101. 玩家构建与屏表
@@ -2847,7 +2847,7 @@ unshare --user --map-root-user --net bash -ec 'ip link set lo up && python3 tool
 
 ### 101.2 玩家和开发配置
 
-〔观测〕`player-build` 依赖 `gdext-bindings`。11 个类的自测方法已移到 `src/_scaffold/`，内部互调直接使用 Rust 函数或字段。Linux 一键构建和 Windows 交叉编译的玩家 DLL 在 Godot 4.7.2 下都只增加原版 12 类、25 个公开方法、2 个属性、0 个信号，比较字段见[§96](#96-公开方法与平台回调)。开发配置复测仍多出 17 类，原版类上另有 489 个方法、9 个信号、16 个属性。`--exact` 同时拒绝多余类和多余成员。
+〔观测〕`player-build` 依赖 `gdext-bindings`。11 个类的自测方法已移到 `re/scaffold/`，内部互调直接使用 Rust 函数或字段。Linux 一键构建和 Windows 交叉编译的玩家 DLL 在 Godot 4.7.2 下都只增加原版 12 类、25 个公开方法、2 个属性、0 个信号，比较字段见[§96](#96-公开方法与平台回调)。开发配置复测仍多出 17 类，原版类上另有 489 个方法、9 个信号、16 个属性。`--exact` 同时拒绝多余类和多余成员。
 
 〔观测〕Windows 试验使用临时 Wine 前缀。以 Godot 4.7.2 加载 Windows 原包内嵌的主包和同版原始 DLL 比较类表。玩家端 26 条场景回调与 §96 的 Linux 原版记录一致。另一次用原版 Windows DLL 执行这些回调，退出前已写出的 26 条记录也一致，但引擎随后报告信号 11。不能据此宣称原版启动退出测试通过。`--reference-scene` 可单独重试这条路径，默认检查只从 Windows 原版读类表。
 
@@ -2860,16 +2860,16 @@ unshare --user --map-root-user --net bash -ec 'ip link set lo up && python3 tool
 第一项只执行本地机器码。场景测试在只有回环网卡的独立网络命名空间内运行，使用自己的 2.0.60 样本。Linux 玩家检查先按[构建说明](18-build.md)生成 `.gw2-build/client`。Windows 检查传入 Godot 4.7.2 标准版和本次编译的 DLL。使用 llvm-mingw 的视频构建另传 `--runtime`，目录中应有 `libc++.dll` 和 `libunwind.dll`。
 
 ```bash
-.reference/venv/bin/python tools/screen_map_oracle.py --check
+.reference/venv/bin/python re/tools/screen_map_oracle.py --check
 cargo test --offline --test root_foundation_truth popup_and_screen_calls_follow_original_bucket_order
-python3 tools/classdb_scene.py --check
-python3 tools/classdb_scene.py --check --exact --client .gw2-build/client
+python3 re/tools/classdb_scene.py --check
+python3 re/tools/classdb_scene.py --check --exact --client .gw2-build/client
 for probe in resource_scene logger_scene remote_output_scene broker_scene
 do
   python3 tools/$probe.py --check --client .gw2-build/client
 done
-xvfb-run -a python3 tools/windows_classdb.py --check --engine "$GODOT_WIN" --dll "$PLAYER_DLL"
-python3 tools/test_client_build.py
+xvfb-run -a python3 re/tools/windows_classdb.py --check --engine "$GODOT_WIN" --dll "$PLAYER_DLL"
+python3 re/tools/test_client_build.py
 ```
 
 ## 102. 根节点与玩家档案初始化
@@ -2888,7 +2888,7 @@ python3 tools/test_client_build.py
 | `0x3a2891`、`0x3a28ed → 0x515b30` | 建立空屏表与后端订阅表。`+0x1668` 指向后端的 Rc 分配，后端载荷 `+0x1d0` 与根节点指向同一玩家档案。档案及日志器此时各有两个强引用。 |
 | `0x3a2977 → 0x4ad380`、`0x3a2984 → 0x4c9190` | 构造 `+0x1670` 关卡表与 `+0x16a0` 贴图加载器。复核 21 个关卡条目及 119 个贴图持有位置。 |
 
-〔逐位〕为各表提供同一初始哈希种子时，按屏表、后端订阅表、关卡表及 12 个贴图表的次序，第一项依次加一，第二项不变。返回时 `+0x1702..+0x1705` 为 `00 00 01 08`。`0x3a2b4d` 给 `+0x15d8` 写入 `1_000_000_000`，另见 `tools/media_capture_oracle.py` 中的提示到期对照。〔推断〕按秒和纳秒配对将到期字段表示为 `Option<Instant>`，原源码字段名未知。
+〔逐位〕为各表提供同一初始哈希种子时，按屏表、后端订阅表、关卡表及 12 个贴图表的次序，第一项依次加一，第二项不变。返回时 `+0x1702..+0x1705` 为 `00 00 01 08`。`0x3a2b4d` 给 `+0x15d8` 写入 `1_000_000_000`，另见 `re/tools/media_capture_oracle.py` 中的提示到期对照。〔推断〕按秒和纳秒配对将到期字段表示为 `Option<Instant>`，原源码字段名未知。
 
 复原端相应调整实际构造顺序。Rust 调用改用 `GraphwarBackend::new(Rc::clone(&player_config))`，需要独立默认档案的测试用 `GraphwarBackend::default()`。原 `FN_BUSY_CHECK` 更名为 `FN_CHECK_SAVE_LEVEL`。根节点保留解析后的报告地址，自动上报仍未启用。
 
@@ -2914,10 +2914,10 @@ do
   .reference/venv/bin/python tools/$tool.py --check
 done
 cargo test --offline --test player_config_truth --test root_args_truth
-python3 tools/profile_scene.py --check
-python3 tools/resource_scene.py --check
-python3 tools/classdb_scene.py --check
-python3 tools/logger_scene.py --check
+python3 re/tools/profile_scene.py --check
+python3 re/tools/resource_scene.py --check
+python3 re/tools/classdb_scene.py --check
+python3 re/tools/logger_scene.py --check
 ```
 
 ## 103. 战役胜利后的存档时机
@@ -2940,26 +2940,26 @@ python3 tools/logger_scene.py --check
 
 ### 103.2 原版机器码与实际场景
 
-〔逐位〕`tools/check_save_level_oracle.py` 执行 Linux 后端构造、客户端注册、存档条件和嵌套存档方法。65 条记录覆盖 9 个旧状态字节与 4 个胜方字节的组合、空槽、异常键、已有进度与写入失败。比较开关文件、模式、写入文本与按钮可见性。文件和节点在引擎边界替代。另在五份独立实例中捕获原版 panic 位置，分别是根节点 `656:54` 后端借用、客户端 `152:22` 容器借用和 `152:49` 缺模块、根节点 `661:47` 状态借用和 `676:42` 战役控制器借用。`tools/campaign_control_oracle.py` 独立复验控制器 91 例。
+〔逐位〕`re/tools/check_save_level_oracle.py` 执行 Linux 后端构造、客户端注册、存档条件和嵌套存档方法。65 条记录覆盖 9 个旧状态字节与 4 个胜方字节的组合、空槽、异常键、已有进度与写入失败。比较开关文件、模式、写入文本与按钮可见性。文件和节点在引擎边界替代。另在五份独立实例中捕获原版 panic 位置，分别是根节点 `656:54` 后端借用、客户端 `152:22` 容器借用和 `152:49` 缺模块、根节点 `661:47` 状态借用和 `676:42` 战役控制器借用。`re/tools/campaign_control_oracle.py` 独立复验控制器 91 例。
 
-〔观测〕`tools/campaign_scene.py` 在同一 Godot 版本中启动 Linux 原版与复原端，隔离用户目录，按实际生成的位置计算直线并提交。每局对照八个时点的屏幕显隐、胜负文案、下一关按钮和文件字节。首关无存档时分别点退出、等待自动返回，两边都在返回选关页时首次读到 `level_0`（7 字节）。已有 `level_3` 重玩首关保留进度。已有 `level_6` 时故意打偏第八关，第二队胜且未解锁第九关。原版曾报多边形三角剖分失败，脚本单列此条引擎诊断。各局独立生成，不比较随机地图、像素或墙钟耗时。
+〔观测〕`re/tools/campaign_scene.py` 在同一 Godot 版本中启动 Linux 原版与复原端，隔离用户目录，按实际生成的位置计算直线并提交。每局对照八个时点的屏幕显隐、胜负文案、下一关按钮和文件字节。首关无存档时分别点退出、等待自动返回，两边都在返回选关页时首次读到 `level_0`（7 字节）。已有 `level_3` 重玩首关保留进度。已有 `level_6` 时故意打偏第八关，第二队胜且未解锁第九关。原版曾报多边形三角剖分失败，脚本单列此条引擎诊断。各局独立生成，不比较随机地图、像素或墙钟耗时。
 
 〔观测〕Linux `0x417ef0/0x418170/0x4183b0` 分别是解析、读取和保存方法。先前因字符串或标准库行号被归入引擎和标准库。补记这三个表外入口后，Linux 全局表有 517 个实现入口（426 + 89 + 2），待查线索仍为 329 条。F1 与 Android 源码组数均未变。
 
 在只有回环网卡的网络命名空间中运行场景检查。玩家构建可追加 `--client .gw2-build/client`。
 
 ```bash
-.reference/venv/bin/python tools/check_save_level_oracle.py --check
-.reference/venv/bin/python tools/campaign_control_oracle.py --check
+.reference/venv/bin/python re/tools/check_save_level_oracle.py --check
+.reference/venv/bin/python re/tools/campaign_control_oracle.py --check
 cargo test --offline --test campaign_control_truth --test root_foundation_truth
-python3 tools/campaign_scene.py --check
+python3 re/tools/campaign_scene.py --check
 ```
 
 ## 104. 按钮的字段和回调顺序
 
 ### 104.1 五份映像中的按下与松开
 
-〔逐位〕`tools/button_platforms.py` 执行 Linux、Android、Windows、macOS Intel 与 ARM 的 `GraphwarButton` 构造、按下、松开、点击、逐帧处理。时钟、字符串 API、订阅者和临时串释放在调用边界替代，长按动画槽置空。用两种底色初始化内存，只比较有效字段。每份映像按各自空值编码读取后，20 步的时刻、时钟调用数、35 次回调的顺序、文本和回调内观察到的时刻状态一致。另跑 2.0.53、2.0.54、2.0.57 的六个 Mac 切片，所比字段相同。
+〔逐位〕`re/tools/button_platforms.py` 执行 Linux、Android、Windows、macOS Intel 与 ARM 的 `GraphwarButton` 构造、按下、松开、点击、逐帧处理。时钟、字符串 API、订阅者和临时串释放在调用边界替代，长按动画槽置空。用两种底色初始化内存，只比较有效字段。每份映像按各自空值编码读取后，20 步的时刻、时钟调用数、35 次回调的顺序、文本和回调内观察到的时刻状态一致。另跑 2.0.53、2.0.54、2.0.57 的六个 Mac 切片，所比字段相同。
 
 | 相对偏移 | 原版观测 |
 |---|---|
@@ -2970,7 +2970,7 @@ python3 tools/campaign_scene.py --check
 | `+0x70` | 24 字节基类句柄。 |
 | `+0x88/90` | 普通文本和长按文本。两个构造返回值各自进入对应字段。 |
 
-〔观测〕Linux `0x4e42bb..0x4e42df` 先测长按文本。空文本保留按下状态。有文本且已按下时先复位，再读订阅表长度。即使没有订阅者也只消耗一次。`0x4e434f/0x4e4370` 为每一项单独格式化和调用。点击走 `0x4ef5ef/0x4ef610`，读取另一个属性，保留按下状态。单独注入动画对象时，按下在 `0x4ef39d` 读钟，借到动画对象后才在 `0x4ef3e2` 再读一次。Linux 的两个句柄、信号和动画分支见 `tools/graphwar_button_oracle.py`，动画的绘制参数见[客户端说明](16-client.md) §19.7。
+〔观测〕Linux `0x4e42bb..0x4e42df` 先测长按文本。空文本保留按下状态。有文本且已按下时先复位，再读订阅表长度。即使没有订阅者也只消耗一次。`0x4e434f/0x4e4370` 为每一项单独格式化和调用。点击走 `0x4ef5ef/0x4ef610`，读取另一个属性，保留按下状态。单独注入动画对象时，按下在 `0x4ef39d` 读钟，借到动画对象后才在 `0x4ef3e2` 再读一次。Linux 的两个句柄、信号和动画分支见 `re/tools/graphwar_button_oracle.py`，动画的绘制参数见[客户端说明](16-client.md) §19.7。
 
 〔观测〕Windows COFF 保留 `GraphwarButton::add_pressed_callback` 真名。RVA `0x30a60` 从空表连续追加五个不同的回调，容量依次为 4、4、4、4、8，重分配后仍按追加顺序派发。`0x30ad0/0x30b20` 和 `0x30b70/0x30bc0` 两对生成方法读取对应字段，写入时先释放旧串。此处替代了引擎的复制与释放函数。
 
@@ -2978,9 +2978,9 @@ python3 tools/campaign_scene.py --check
 
 ### 104.2 谁向按钮表订阅
 
-〔观测〕Linux `0x3a37be`、`0x3f0353` 已经持有管理器的独占借用，首参数指向相应管理器载荷。`0x3aaca0/0x3f00b0` 只检查后代，找到按钮后继续递归，整棵子树使用同一首址。普通管理器从根节点开始，函数管理器从 PlayScreen 开始。`tools/function_button_oracle.py` 核实借用标记、两个管理器的身份和先后追加的订阅项。代码将 `push_subscriber` 改回 `add_pressed_callback`。两个 `find_buttons` 直接更新各自管理器的首字段，原先用于模拟树的 `button_manager::Node` 和自由函数已退出运行库。
+〔观测〕Linux `0x3a37be`、`0x3f0353` 已经持有管理器的独占借用，首参数指向相应管理器载荷。`0x3aaca0/0x3f00b0` 只检查后代，找到按钮后继续递归，整棵子树使用同一首址。普通管理器从根节点开始，函数管理器从 PlayScreen 开始。`re/tools/function_button_oracle.py` 核实借用标记、两个管理器的身份和先后追加的订阅项。代码将 `push_subscriber` 改回 `add_pressed_callback`。两个 `find_buttons` 直接更新各自管理器的首字段，原先用于模拟树的 `button_manager::Node` 和自由函数已退出运行库。
 
-〔观测〕`tools/function_button_live.py` 在同一 Godot 中运行原版与复原端。原版 `FireButton` 属性为空串和 `fire`，有三个自连信号。其父节点下有一个 `AnimationRect`，初始化后的主场景中没有 `GraphwarLongPressAnimation` 实例。测试暂停根节点，单独让按钮处理帧，把两个属性临时改成能插入函数框的字符。在 15 步里各取即时、下一帧、再下一帧三个样本。按下后同帧松开无长按输入，保持按下到下一帧输入一次。按下时属性为空、后来补上文本也能派发。点击和长按同帧时先出现普通字符。这里直接触发按钮信号，未测物理触屏到信号的耗时。开发与玩家构建另对照 1238 组按键、774 组物理键事件、32 组焦点路由和提交。
+〔观测〕`re/tools/function_button_live.py` 在同一 Godot 中运行原版与复原端。原版 `FireButton` 属性为空串和 `fire`，有三个自连信号。其父节点下有一个 `AnimationRect`，初始化后的主场景中没有 `GraphwarLongPressAnimation` 实例。测试暂停根节点，单独让按钮处理帧，把两个属性临时改成能插入函数框的字符。在 15 步里各取即时、下一帧、再下一帧三个样本。按下后同帧松开无长按输入，保持按下到下一帧输入一次。按下时属性为空、后来补上文本也能派发。点击和长按同帧时先出现普通字符。这里直接触发按钮信号，未测物理触屏到信号的耗时。开发与玩家构建另对照 1238 组按键、774 组物理键事件、32 组焦点路由和提交。
 
 ### 104.3 入口审计
 
@@ -2990,13 +2990,13 @@ python3 tools/campaign_scene.py --check
 
 ```bash
 P=.reference/venv/bin/python
-$P tools/button_platforms.py --check --history
-$P tools/graphwar_button_oracle.py --check
-$P tools/long_press_oracle.py --check
-$P tools/function_button_oracle.py --check
-$P tools/test_global_triage.py
-python3 tools/function_button_live.py
-python3 tools/function_button_live.py --client .gw2-build/client
+$P re/tools/button_platforms.py --check --history
+$P re/tools/graphwar_button_oracle.py --check
+$P re/tools/long_press_oracle.py --check
+$P re/tools/function_button_oracle.py --check
+$P re/tools/test_global_triage.py
+python3 re/tools/function_button_live.py
+python3 re/tools/function_button_live.py --client .gw2-build/client
 for name in input setup; do
     python3 tools/${name}_room_live.py --check
     python3 tools/${name}_room_live.py --check --client .gw2-build/client
@@ -3012,7 +3012,7 @@ done
 | `ready` | `0x4d8040 → 0x42da30` | `0x44a40` | `set_z_index(10)` 一次 |
 | `process` | `0x4d7ec0 → 0x430bf0` | `0x44ab0` | `+0x20` 不等于 `10⁹` 时 `queue_redraw()` 一次，等于时跳过 |
 
-〔逐位〕`.reference/venv/bin/python tools/long_press_callbacks.py --check --windows` 替代绑定借用、类型检查和引擎调用，执行两端原版指令。分别给启动时刻写入两种空值载荷、纳秒 0 和 999999999。每例执行一次 `ready`、两次 `process`，40 字节实例内容与执行前一致。两端都先设置层级，空闲时没有重绘请求，活动时两次都请求重绘。停止时机见[绘制实参](16-client.md#197-graphwarlongpressanimationdraw0x4d8100)。
+〔逐位〕`.reference/venv/bin/python re/tools/long_press_callbacks.py --check --windows` 替代绑定借用、类型检查和引擎调用，执行两端原版指令。分别给启动时刻写入两种空值载荷、纳秒 0 和 999999999。每例执行一次 `ready`、两次 `process`，40 字节实例内容与执行前一致。两端都先设置层级，空闲时没有重绘请求，活动时两次都请求重绘。停止时机见[绘制实参](16-client.md#197-graphwarlongpressanimationdraw0x4d8100)。
 
 〔观测〕§104.3 的 `function_button_live.py` 另建一个实例，入树前把 Z 设为 −4，入树后读到 10 且启用了处理帧。手动改为 19 后过两帧仍为 19。修复前复原端读到 −4、未处理帧，修复后与 Linux 原版相同。该实例与 §104.2 的主场景计数分开。〔未知〕原版何时填入按钮的第二个动画句柄，仍未由这些回调证明。
 
@@ -3020,7 +3020,7 @@ done
 
 ### 105.1 第一回合退出再进入
 
-〔观测〕在 Godot 4.7.2 中装入 Linux 2.0.60 的库和资源包，`tools/campaign_scene.py` 经主菜单进入第一关（`level_0`）。第一局在屏幕键盘上点 `1`、`8`，点退出并确认，再进同一关。以下状态在原版和复原端都出现过。场景保持同一实例。
+〔观测〕在 Godot 4.7.2 中装入 Linux 2.0.60 的库和资源包，`re/tools/campaign_scene.py` 经主菜单进入第一关（`level_0`）。第一局在屏幕键盘上点 `1`、`8`，点退出并确认，再进同一关。以下状态在原版和复原端都出现过。场景保持同一实例。
 
 | 取样处 | 框内原文 | 可编辑 | 正在编辑 | 有焦点 |
 |---|---|---|---|---|
@@ -3048,13 +3048,13 @@ done
 
 〔观测〕`force_update_cb` 在 `0x4f231f` 只用标签决定是否同时查找 `OffsetLabel` 和 `FxTextureButton`。首次取得标签时 `0x4f2481` 先调一次字号计算，末尾 `0x4f2ad0` 再调。`0x4f250a` 和逐帧处理的 `0x4fd5a3` 都按名查根节点。更新回调返回后重新取编辑框文本。`0x4fe1ea` 检查按钮，有按钮且模式变化才取根节点 `+0x16a0` 的贴图加载器。
 
-〔观测〕在窗口根部先放入同名控件，`tools/input_room_live.py` 比较三种摆放各七个取样点。输入框选择先出现的外部控件，缓存后改名仍向旧句柄写入。同模式下手工清掉图标后不会立即重设，切至微分模式再切回时依次写 `dx_dy_option` 和 `fx_option`。先缺标签可以在下次刷新补到。若先有标签、缺按钮，随后补按钮也不会重查。图标比较资源文件主名，导入后扩展名与像素不在此项比较中。
+〔观测〕在窗口根部先放入同名控件，`re/tools/input_room_live.py` 比较三种摆放各七个取样点。输入框选择先出现的外部控件，缓存后改名仍向旧句柄写入。同模式下手工清掉图标后不会立即重设，切至微分模式再切回时依次写 `dx_dy_option` 和 `fx_option`。先缺标签可以在下次刷新补到。若先有标签、缺按钮，随后补按钮也不会重查。图标比较资源文件主名，导入后扩展名与像素不在此项比较中。
 
 〔观测〕Linux `0x4f1c14` 起按 UTF-8 字节数估宽，缩小后的字号即使截断为 0 也经 `0x4f1c57` 汇入 `0x4f1c97` 写覆盖值。场景探针先把覆盖值设为 91，再分别填入 4096 个 ASCII 字母和 8192 个 π。两次原版的覆盖属性都为 0，有效字号则读到主题值。清空输入后恢复为视口宽度除以 30 取整。无窗口运行时两端视口宽度不同，分别按自身宽度检查。
 
 ### 105.3 Windows 回调和 Linux 起点
 
-〔观测〕Windows 2.0.60 COFF 的 `set_update_callback`（RVA `0x38220`）与 `set_button_callback`（`0x38190`）各自替换一个槽。`tools/input_callbacks.py` 交替安装四个带不同虚表的模拟捕获，执行五轮 `force_update_cb` 的回调前段和 `on_text_submitted` 全路径，最后进 `0x47f60` 的析构。原回调先析构再被覆盖，大小为零时跳过释放，析构函数指针为空时仍释放非零大小的分配。引擎取值与字符串格式化由探针提供。Linux 的真实回调安装和按键覆盖另见 §67、§69、§104。
+〔观测〕Windows 2.0.60 COFF 的 `set_update_callback`（RVA `0x38220`）与 `set_button_callback`（`0x38190`）各自替换一个槽。`re/tools/input_callbacks.py` 交替安装四个带不同虚表的模拟捕获，执行五轮 `force_update_cb` 的回调前段和 `on_text_submitted` 全路径，最后进 `0x47f60` 的析构。原回调先析构再被覆盖，大小为零时跳过释放，析构函数指针为空时仍释放非零大小的分配。引擎取值与字符串格式化由探针提供。Linux 的真实回调安装和按键覆盖另见 §67、§69、§104。
 
 〔观测〕六个无项目行号的方法由按钮探针执行，`gui_input` 另有 471 组事件。后者的 FDE 为 `[0x4fedc0,0x4ff3d1)`，内部两个 Ghidra 起点只计切段。新增七个入口中，旧分类有六个引擎胶水、一个标准库。全局表至此有 532 个实现入口（426 + 104 + 2），待查线索仍为 329 条。
 
@@ -3062,14 +3062,14 @@ done
 
 ```bash
 P=.reference/venv/bin/python
-$P tools/input_callbacks.py --check
-$P tools/function_input_oracle.py --check
-$P tools/function_button_oracle.py --check
-$P tools/input_room_oracle.py --check
-$P tools/test_global_triage.py
-python3 tools/function_button_live.py
-python3 tools/input_room_live.py --check
-python3 tools/campaign_scene.py --check
+$P re/tools/input_callbacks.py --check
+$P re/tools/function_input_oracle.py --check
+$P re/tools/function_button_oracle.py --check
+$P re/tools/input_room_oracle.py --check
+$P re/tools/test_global_triage.py
+python3 re/tools/function_button_live.py
+python3 re/tools/input_room_live.py --check
+python3 re/tools/campaign_scene.py --check
 ```
 
 ## 106. 回放控制和录制器替换
@@ -3089,7 +3089,7 @@ python3 tools/campaign_scene.py --check
 | `advance_replay_tick` | `0x12ea60` | `go_to_next_tick` 的指令内联到后端，两处都尾调 `inject_events` | `0x18e580`、`0x18de90` |
 | `get_next_clip_checkpoint` | `0x12f190` | `get_next_clip_checkpoint` 的查找循环也出现在后端 | `0x18e8a0` |
 
-〔观测〕`tools/replay_backend.py` 按 2 种客户端状态、3 种播放器状态和 2 组参数实跑前七个入口，共 84 次。探针在播放器被调方法或 `inject_events` 入口读取参数。另直接调四次播放器单步，两条路径都在游标缺席时从 0 开始，有游标则按 usize 加一，目标 tick 按 u32 加一。最大值回绕是人工边界。两层共 350 次剪辑查询走完整查找，覆盖空表、重复和最大值，均取严格大于当前值的首项。〔未知〕两处内联的原始 Rust 写法。现场对照不确定泛型或参数的源码拼写，复原端在注入事件时另借宿主观察步数与画面事件。
+〔观测〕`re/tools/replay_backend.py` 按 2 种客户端状态、3 种播放器状态和 2 组参数实跑前七个入口，共 84 次。探针在播放器被调方法或 `inject_events` 入口读取参数。另直接调四次播放器单步，两条路径都在游标缺席时从 0 开始，有游标则按 usize 加一，目标 tick 按 u32 加一。最大值回绕是人工边界。两层共 350 次剪辑查询走完整查找，覆盖空表、重复和最大值，均取严格大于当前值的首项。〔未知〕两处内联的原始 Rust 写法。现场对照不确定泛型或参数的源码拼写，复原端在注入事件时另借宿主观察步数与画面事件。
 
 ### 106.2 事件交付和录制
 
@@ -3099,7 +3099,7 @@ python3 tools/campaign_scene.py --check
 
 ### 106.3 实际场景与统计
 
-〔观测〕`tools/replay_scene.py` 在独立用户目录中一次只放一个文件。通过列表行进入回放，按两次下一处、一次上一处、两次播放或暂停、一次上一处和一次下一处。采集初始值、按下后立即读值、四帧后读值。`1782640359`、`1782640520`、`1782640836` 各 15 组，比较可见性、计时文字、公式、可编辑状态、按钮图标资源主名和画布直接子节点数。第二份的时间文字从 5 到 4 再返回 5，第三份跳回时公式恢复为 `-11.54`。这里没有比较像素或精确时钟相位。初次无窗口试验的原版小视口在加载回放时发生布局消息队列耗尽，正式比较两端都指定并检查 1920×1080。
+〔观测〕`re/tools/replay_scene.py` 在独立用户目录中一次只放一个文件。通过列表行进入回放，按两次下一处、一次上一处、两次播放或暂停、一次上一处和一次下一处。采集初始值、按下后立即读值、四帧后读值。`1782640359`、`1782640520`、`1782640836` 各 15 组，比较可见性、计时文字、公式、可编辑状态、按钮图标资源主名和画布直接子节点数。第二份的时间文字从 5 到 4 再返回 5，第三份跳回时公式恢复为 `-11.54`。这里没有比较像素或精确时钟相位。初次无窗口试验的原版小视口在加载回放时发生布局消息队列耗尽，正式比较两端都指定并检查 1920×1080。
 
 〔观测〕§30 的录制器构造、读取器两入口和会话切换中的 `stop_client`（Linux `0x5147f0`）各有一个已执行的 Linux FDE。原分类分别涉及两条游戏逻辑推断和两条引擎胶水推断。全局台账至此 536 个实现入口（426 + 108 + 2），其余待查线索 327 条。Windows 的独立方法与 Linux 函数内部指令不另加到 Linux 分母。
 
@@ -3107,15 +3107,15 @@ python3 tools/campaign_scene.py --check
 
 ```bash
 P=.reference/venv/bin/python
-$P tools/replay_backend.py --check
-$P tools/backend_subscription_oracle.py --check
-$P tools/game_recorder_oracle.py --check
-$P tools/replay_reader_oracle.py --check
-$P tools/replay_player_oracle.py --check
-$P tools/replay_control_oracle.py --check
-$P tools/replay_capture_oracle.py --check
-python3 tools/live_replay_check.py
-python3 tools/replay_scene.py --check
+$P re/tools/replay_backend.py --check
+$P re/tools/backend_subscription_oracle.py --check
+$P re/tools/game_recorder_oracle.py --check
+$P re/tools/replay_reader_oracle.py --check
+$P re/tools/replay_player_oracle.py --check
+$P re/tools/replay_control_oracle.py --check
+$P re/tools/replay_capture_oracle.py --check
+python3 re/tools/live_replay_check.py
+python3 re/tools/replay_scene.py --check
 ```
 
 ## 107. 准备页请求与事件缓冲
@@ -3136,7 +3136,7 @@ python3 tools/replay_scene.py --check
 | 21 | `request_time_mode_change` `0x12f280` | `request_time_mode_change` `0x1324b0` |
 | 31 | `button_pressed` `0x12e730` 的 `start_game` 分支 | `request_start_game` `0x131f10` |
 
-〔观测〕`tools/backend_requests.py` 在本地 DLL 上运行上述入口。前四个请求各取 0、`0x12345678`、`0xffffffff`，余下各取一次。未装客户端时 17 次调用均跳过。装入客户端后，两层入口分别以直接与缓冲方式写入，合计 68 个请求，按序读回编号和玩家号。主队列的起始下标为 60、容量为 64，覆盖跨过末端的情况。Windows 原版 `add_event` `0x18c9c0`、`get_event` `0x18cac0`、`send_buffer` `0x18c860` 和 `clear_buffer` `0x18c980` 均直接执行。缓冲区在提交前不影响出队，连续提交不重复，清空缓冲区不改变开关。
+〔观测〕`re/tools/backend_requests.py` 在本地 DLL 上运行上述入口。前四个请求各取 0、`0x12345678`、`0xffffffff`，余下各取一次。未装客户端时 17 次调用均跳过。装入客户端后，两层入口分别以直接与缓冲方式写入，合计 68 个请求，按序读回编号和玩家号。主队列的起始下标为 60、容量为 64，覆盖跨过末端的情况。Windows 原版 `add_event` `0x18c9c0`、`get_event` `0x18cac0`、`send_buffer` `0x18c860` 和 `clear_buffer` `0x18c980` 均直接执行。缓冲区在提交前不影响出队，连续提交不重复，清空缓冲区不改变开关。
 
 〔观测〕`request_add_bot` `0x12e860` 和 `request_lock_change` `0x12eb10` 由后端转给 `0x1314d0` 和 `0x132040`。16 次检查停在客户端入口，锁操作没有玩家号。连接状态另从 `GraphwarGameClient::get_connection_state` `0x1321d0` 实跑到 `0x180aa0`，替代按类型取模块的调用。四个状态均在无竞争的锁下读取，返回后借用、强引用计数和锁字节复原。Linux 请求载荷另见 §66、§68。
 
@@ -3150,12 +3150,12 @@ python3 tools/replay_scene.py --check
 
 ```bash
 P=.reference/venv/bin/python
-$P tools/backend_requests.py --check
+$P re/tools/backend_requests.py --check
 for t in setup_request setup_control setup_rows setup_chat setup_messages input_delivery game_client function_manager function_request; do
     $P "tools/${t}_oracle.py" --check
 done
-python3 tools/input_room_live.py --check
-python3 tools/setup_room_live.py --check
+python3 re/tools/input_room_live.py --check
+python3 re/tools/setup_room_live.py --check
 ```
 
 ## 108. 共享事件队列与原样转发
@@ -3164,7 +3164,7 @@ python3 tools/setup_room_live.py --check
 
 〔观测〕Linux 2.0.60 的 `GraphwarEventQueue` 占 64 字节。`0x3d3530` 按 `+0x38` 的开关把一条事件移入 `+0x00` 的主队列或 `+0x20` 的暂存区，两边步长均为 72 字节。`0x3d3410` 依次克隆暂存事件到主队尾，清空暂存长度，保留分配和开关。见 §29 的事件布局和 §107 的入口归属。
 
-〔逐位〕`tools/event_queue_oracle.py` 用原版 `0x5041b0` 解码 §29 的 74 份样本，检查首字，再用原版 `0x504500` 读取实际队列槽。主队列预留 96 格，从下标 58 开始，写入跨越环形末端。直接入队 74 次和暂存 74 次均能还原输入字节。另一次从已有 72、73 两条事件的主队列开始，提交暂存区后依次读出这两条和 0 至 73，再提交一次仍是原顺序的 76 条。两次读回的全部重编码均与输入逐字节相同。〔观测〕第 4 号事件的两个非空版本串在提交后各有新地址。
+〔逐位〕`re/tools/event_queue_oracle.py` 用原版 `0x5041b0` 解码 §29 的 74 份样本，检查首字，再用原版 `0x504500` 读取实际队列槽。主队列预留 96 格，从下标 58 开始，写入跨越环形末端。直接入队 74 次和暂存 74 次均能还原输入字节。另一次从已有 72、73 两条事件的主队列开始，提交暂存区后依次读出这两条和 0 至 73，再提交一次仍是原顺序的 76 条。两次读回的全部重编码均与输入逐字节相同。〔观测〕第 4 号事件的两个非空版本串在提交后各有新地址。
 
 ### 108.2 转发器借用了哪一个事件
 
@@ -3185,7 +3185,7 @@ cargo test --offline --lib shared_queue_forwards_original_bodies
 
 ## 109. 订阅键与回调投递
 
-〔观测〕`tools/event_handler_oracle.py` 在 Unicorn 中执行原版订阅、扩表、解码、入队、冲刷暂存与投递。回调由探针提供，拦截随机种子来源和 panic 终点。Windows 还执行具名构造器，其他平台从已有队列和空订阅表起步。下表为 2.0.60。另行复跑的 2.0.53、2.0.54、2.0.57 各两份 macOS 切片只作历史对照。
+〔观测〕`re/tools/event_handler_oracle.py` 在 Unicorn 中执行原版订阅、扩表、解码、入队、冲刷暂存与投递。回调由探针提供，拦截随机种子来源和 panic 终点。Windows 还执行具名构造器，其他平台从已有队列和空订阅表起步。下表为 2.0.60。另行复跑的 2.0.53、2.0.54、2.0.57 各两份 macOS 切片只作历史对照。
 
 | 平台 | `subscribe_to_event` | `process_events` |
 |---|---|---|
@@ -3209,12 +3209,12 @@ cargo test --offline --lib shared_queue_forwards_original_bodies
 
 ```bash
 P=.reference/venv/bin/python
-$P tools/event_tags.py
-$P tools/event_tags_arm64.py --verify
-$P tools/event_handler_oracle.py --check --history
-$P tools/id_maker_oracle.py --check
-$P tools/manager_constructor_oracle.py --check
-$P tools/manager_callbacks.py --check
+$P re/tools/event_tags.py
+$P re/tools/event_tags_arm64.py --verify
+$P re/tools/event_handler_oracle.py --check --history
+$P re/tools/id_maker_oracle.py --check
+$P re/tools/manager_constructor_oracle.py --check
+$P re/tools/manager_callbacks.py --check
 cargo test --offline --test events
 cargo test --offline --lib graphwar_event_handler
 ```
@@ -3223,7 +3223,7 @@ cargo test --offline --lib graphwar_event_handler
 
 ### 110.1 上下行入口
 
-〔观测〕`tools/remote_platforms.py` 复查 Linux 的调用点与 FDE 范围，以 `0x9bac98 → 0x3c2530` 和 `0x3c30c1` 验证重定位槽扫描。`0x45b480`、`0x45b4fd` 传连接号、完整事件、当前流、队列和模块弱引用给上行入口。下行入口在回放处被调用三次（`0x3d634d`、`0x3d74be`、`0x3d7568`），另有连接处理器的 `0x459735`、`0x45a13f`、`0x45a19c`。按静态调用点计数。六处都交付事件、队列和模块弱引用。Windows `GraphwarGameClient::inject_event` 的临时弱引用见[§106](#106-回放控制和录制器替换)。
+〔观测〕`re/tools/remote_platforms.py` 复查 Linux 的调用点与 FDE 范围，以 `0x9bac98 → 0x3c2530` 和 `0x3c30c1` 验证重定位槽扫描。`0x45b480`、`0x45b4fd` 传连接号、完整事件、当前流、队列和模块弱引用给上行入口。下行入口在回放处被调用三次（`0x3d634d`、`0x3d74be`、`0x3d7568`），另有连接处理器的 `0x459735`、`0x45a13f`、`0x45a19c`。按静态调用点计数。六处都交付事件、队列和模块弱引用。Windows `GraphwarGameClient::inject_event` 的临时弱引用见[§106](#106-回放控制和录制器替换)。
 
 | 2.0.60 | 上行 `handle_client_remote_event` | 下行 `handle_server_remote_event` | `is_leader` | `get_module_wk` 玩家管理器 |
 |---|---|---|---|---|
@@ -3247,14 +3247,14 @@ cargo test --offline --lib graphwar_event_handler
 
 〔观测〕空弱引用、无玩家管理器的容器、失效弱引用均在 `graphwar_remote_event_handler.rs:135:103` 进入 `unwrap_failed`。管理器已有写借用或共享借用计数达到上限，均在 `136:40` 进入 `panic_already_mutably_borrowed`。Linux `0x3e592d` 读取的 `RcInner +0x10` 是 `RefCell` 借用字。探针在 panic 入口停止，未比较展开过程。
 
-〔推断〕这三个方法在 Rust 中用关联函数表达。实参形态仍允许其他等价源码写法，无法据此确定 `GraphwarRemoteEventHandler` 存在独立 8 字节实例。实时路径直接匹配 `GraphwarEvent` 并借用队列与模块弱引用。离线宿主移入 `src/_scaffold/remote.rs`，逻辑编号映射位于 `src/_scaffold/protocol.rs`。上行 25 种、下行 41 种专用处理的 Linux 证据范围分别见两份分派夹具。跨端对照未遍历每种专用处理的全部输入和管理器内部状态。
+〔推断〕这三个方法在 Rust 中用关联函数表达。实参形态仍允许其他等价源码写法，无法据此确定 `GraphwarRemoteEventHandler` 存在独立 8 字节实例。实时路径直接匹配 `GraphwarEvent` 并借用队列与模块弱引用。离线宿主移入 `re/scaffold/remote.rs`，逻辑编号映射位于 `re/scaffold/protocol.rs`。上行 25 种、下行 41 种专用处理的 Linux 证据范围分别见两份分派夹具。跨端对照未遍历每种专用处理的全部输入和管理器内部状态。
 
 ```bash
 P=.reference/venv/bin/python
 for t in remote_dispatch_audit remote_dispatch_oracle client_remote_dispatch_oracle remote_output_oracle module_container_oracle; do
     $P "tools/$t.py" --check
 done
-$P tools/remote_platforms.py --check --history
+$P re/tools/remote_platforms.py --check --history
 cargo test --offline --test remote_dispatch_truth --test client_remote_dispatch_truth --test remote_output_truth --test remote_manager_wiring --test input_delivery_truth
 cargo test --offline --lib leader_tests
 ```
@@ -3281,17 +3281,17 @@ cargo test --offline --lib leader_tests
 
 〔逐位〕七种枚举另有 28 个合法拼写对照。分别只改为 `Every5Units`、`ODE`、`Simultaneous`、`Infinite`、`Team3`、`SmokeEffect`、`Playing` 后，11 份原版均拒收，错误行号为 `graphwar_event.rs:1149`。每份镜像合计运行 1,492 个输入，成功 644 次、失败 848 次。补充样本可能与前组重合。
 
-〔观测〕已删除接收手填字段、返回方法名列表的演示分派和七个手写枚举解析器。下行回归从事件字节进入同一个 `GraphwarRemoteEventHandler::handle_server_remote_event`，检查缺队伍时无点列、补齐后采用修正式、障碍到期前后的地图与队列。`handle_function_points_event` 的闭包归属与实际取样见[§77](#77-轨迹裁剪与计算确认)。`src/_scaffold/protocol.rs` 中同名的 `WireEvent` 只描述字段表。回归断言本身不增加原版证据。
+〔观测〕已删除接收手填字段、返回方法名列表的演示分派和七个手写枚举解析器。下行回归从事件字节进入同一个 `GraphwarRemoteEventHandler::handle_server_remote_event`，检查缺队伍时无点列、补齐后采用修正式、障碍到期前后的地图与队列。`handle_function_points_event` 的闭包归属与实际取样见[§77](#77-轨迹裁剪与计算确认)。`re/scaffold/protocol.rs` 中同名的 `WireEvent` 只描述字段表。回归断言本身不增加原版证据。
 
 〔观测〕2.0.53 和 54 的 x86-64 Mach-O 中，`__DATA` 自 `0x7e2000` 起还有 `0x1000` 字节零填充，`__LINKEDIT` 的虚址比文件偏移大 `0x2000`。旧探针把文件从零连续写入，使 53 的 `std_detect` 缓存 `0x7e2088` 带入文件数据。失败路径的 `memrchr` 因此选择了模拟器不支持的 AVX2。现按 `LC_SEGMENT_64` 映射，缓存初值为零，原版自行选择 SSE2。其余六份镜像没有这一错位。历史结果只作为各自版本的观察。
 
 ```bash
 P=.reference/venv/bin/python
-$P tools/event_layout_oracle.py --check
-$P tools/event_platforms.py --check --history
-$P tools/function_sync_oracle.py --check
-$P tools/remote_dispatch_oracle.py --check
-$P tools/client_function_oracle.py --check
+$P re/tools/event_layout_oracle.py --check
+$P re/tools/event_platforms.py --check --history
+$P re/tools/function_sync_oracle.py --check
+$P re/tools/remote_dispatch_oracle.py --check
+$P re/tools/client_function_oracle.py --check
 cargo test --offline --test event_layout_truth --test remote_dispatch_truth
 cargo test --offline --features gdext-bindings --lib decoded_events_use_the_live_sampling
 ```
@@ -3310,20 +3310,20 @@ cargo test --offline --features gdext-bindings --lib decoded_events_use_the_live
 
 ```bash
 P=.reference/venv/bin/python
-$P tools/host_buttons.py --check
-$P tools/add_bot_oracle.py --check --history
-$P tools/screen_map_oracle.py --check
-$P tools/server_lifetime_oracle.py --check
+$P re/tools/host_buttons.py --check
+$P re/tools/add_bot_oracle.py --check --history
+$P re/tools/screen_map_oracle.py --check
+$P re/tools/server_lifetime_oracle.py --check
 unshare --user --map-root-user --net bash -ec '
     ip link set lo up
-    python3 tools/host_scene.py --check
-    python3 tools/host_scene.py --check --client .gw2-build/client
+    python3 re/tools/host_scene.py --check
+    python3 re/tools/host_scene.py --check --client .gw2-build/client
 '
 ```
 
 ## 113. 事件帧收发与错误传递
 
-〔观测〕`tools/stream_buffer_oracle.py` 在原版中执行下表五个方法。Linux 使用 FDE 的半开区间。Windows 按 COFF 具名入口核对 RVA。macOS 的两个地址依次为 x86-64 与 arm64 的切片内地址。
+〔观测〕`re/tools/stream_buffer_oracle.py` 在原版中执行下表五个方法。Linux 使用 FDE 的半开区间。Windows 按 COFF 具名入口核对 RVA。macOS 的两个地址依次为 x86-64 与 arm64 的切片内地址。
 
 | 方法 | Linux 2.0.60 | Android ARM64 | Windows RVA | macOS 2.0.60 |
 |---|---|---|---|---|
@@ -3349,11 +3349,11 @@ unshare --user --map-root-user --net bash -ec '
 
 ```bash
 P=.reference/venv/bin/python
-$P tools/stream_buffer_oracle.py --check --history
-$P tools/event_platforms.py --check --history
-$P tools/client_connection_oracle.py --check
-$P tools/server_connection_oracle.py --check
-$P tools/broker_events_oracle.py --check
+$P re/tools/stream_buffer_oracle.py --check --history
+$P re/tools/event_platforms.py --check --history
+$P re/tools/client_connection_oracle.py --check
+$P re/tools/server_connection_oracle.py --check
+$P re/tools/broker_events_oracle.py --check
 cargo test --offline --test graphwar_stream_buffer --test graphwar_event --test server_broker_request_connection
 ```
 
@@ -3381,12 +3381,12 @@ cargo test --offline --test graphwar_stream_buffer --test graphwar_event --test 
 〔逐位〕五次收到请求的场景都得到 `00 45` 与相同的 69 字节 `NewConnectionRequest`。Global 另收到 `00 35` 与 53 字节 `VersionInfo`。〔观测〕Linux 目录读取 `0x3e5b38` 在 `0x3e5bae` 区分 `WouldBlock`，硬错误分支经过 `0x3e5bf4` 取时钟，`0x3e5c6c` 打印。直连和取址成功后断开目录端，标准输出均见 `src/server_broker_request_connection.rs:100 - Failed to read tcp_stream. Connection Lost`，HTTP 日志均无此行。
 
 ```bash
-.reference/venv/bin/python tools/join_buttons.py --check
+.reference/venv/bin/python re/tools/join_buttons.py --check
 unshare --user --map-root-user --net bash -ec '
   ip link set lo up
   for d in client .gw2-build/client; do
-    python3 tools/join_scene.py --check --client "$d"
-    python3 tools/broker_scene.py --check --client "$d"
+    python3 re/tools/join_scene.py --check --client "$d"
+    python3 re/tools/broker_scene.py --check --client "$d"
   done'
 ```
 
@@ -3407,9 +3407,9 @@ unshare --user --map-root-user --net bash -ec '
 - 〔观测〕Windows `toggle_pause`（RVA `0x134110`）将当前时间写入空槽，恢复时把暂停时长加到基准并清除冻结值。`sync_to_now`（`0x1340d0`）用当前时间减累计时长重设基准。冻结时在 `0x1340fc` 再读一次时钟刷新冻结值。实验给第二次读钟多加 37 ns，两个字段能区分两次采样。三种 Windows 独立方法未另计 Linux 入口。
 
 ```bash
-.reference/venv/bin/python tools/tick_platforms.py --check --history
-.reference/venv/bin/python tools/game_client_oracle.py --check
-.reference/venv/bin/python tools/server_loop_oracle.py --check
+.reference/venv/bin/python re/tools/tick_platforms.py --check --history
+.reference/venv/bin/python re/tools/game_client_oracle.py --check
+.reference/venv/bin/python re/tools/server_loop_oracle.py --check
 cargo test --offline --lib running_and_frozen_clocks_match_original_durations_and_fractional_bits
 ```
 
@@ -3435,11 +3435,11 @@ cargo test --offline --lib running_and_frozen_clocks_match_original_durations_an
 export CARGO_HOME=$PWD/.reference/cargo-home
 export CARGO_TARGET_DIR=$CARGO_HOME/target
 P=.reference/venv/bin/python
-$P tools/scatter_platforms.py --check --history
-$P tools/normal_oracle.py --check
-$P tools/obstacle_manager_oracle.py --check
-$P tools/level_generator_oracle.py --check
-python3 tools/predict_obstacles.py --check
+$P re/tools/scatter_platforms.py --check --history
+$P re/tools/normal_oracle.py --check
+$P re/tools/obstacle_manager_oracle.py --check
+$P re/tools/level_generator_oracle.py --check
+python3 re/tools/predict_obstacles.py --check
 cargo test --locked --offline --test normal_truth --test level_generation_flow_truth --test obstacle_manager_truth
 ```
 
@@ -3456,14 +3456,14 @@ cargo test --locked --offline --test normal_truth --test level_generation_flow_t
 ```bash
 export CARGO_HOME=$PWD/.reference/cargo-home
 export CARGO_TARGET_DIR=$CARGO_HOME/target
-.reference/venv/bin/python tools/match_screen.py --check --history
+.reference/venv/bin/python re/tools/match_screen.py --check --history
 cargo test --offline --test root_foundation_truth
 # 先部署开发库或准备一键构建玩家版。隔离回环内运行。
 unshare --user --map-root-user --net bash -ec '
     ip link set lo up
-    python3 tools/input_room_live.py --check
-    python3 tools/host_scene.py --check
-    python3 tools/input_room_live.py --check --client .gw2-build/client
+    python3 re/tools/input_room_live.py --check
+    python3 re/tools/host_scene.py --check
+    python3 re/tools/input_room_live.py --check --client .gw2-build/client
 '
 ```
 
@@ -3471,7 +3471,7 @@ unshare --user --map-root-user --net bash -ec '
 
 ### 118.1 同一个阶段枚举
 
-〔观测〕Android 2.0.60 的 `0x4a52f4`、`0x4a53e8` 和 `0x4b0a28` 分别给出 `graphwar_game_state_manager::GraphwarGameState` 的 serde 序列化、反序列化和字段访问器。Linux `0x46f020` 经 `0x1c17c0` 跳表输出，`0x46f0c0` 与 `0x47a930` 解析，`0x9586d0` 起八项由 `Connecting` 到 `Disconnected`。房间信息、事件、根节点、回放与管理器共用这一个类型。旧的 `turnstate::GameState` 和根节点路径均重导出它。纯离线判据转入 `src/_scaffold/turnstate.rs`。
+〔观测〕Android 2.0.60 的 `0x4a52f4`、`0x4a53e8` 和 `0x4b0a28` 分别给出 `graphwar_game_state_manager::GraphwarGameState` 的 serde 序列化、反序列化和字段访问器。Linux `0x46f020` 经 `0x1c17c0` 跳表输出，`0x46f0c0` 与 `0x47a930` 解析，`0x9586d0` 起八项由 `Connecting` 到 `Disconnected`。房间信息、事件、根节点、回放与管理器共用这一个类型。旧的 `turnstate::GameState` 和根节点路径均重导出它。纯离线判据转入 `re/scaffold/turnstate.rs`。
 
 〔观测〕Android 和 Mac 均留有同模块 `GraphwarGameResult` 类型名。Android `0x4b07a0` 的 `expecting` 被多种类型共享。〔推断〕复原采用 `Option<GraphwarGameResult>`，三个有值分支暂名 `Team1`、`Team2`、`Draw`。〔未知〕原始变体拼写、字段声明及 serde 名称。共享入口和内存字节不足以裁定这些问题。
 
@@ -3490,15 +3490,15 @@ unshare --user --map-root-user --net bash -ec '
 〔观测〕复原端此前将未决值落入平局分支。现在接收类型化结果，未决直接返回。`tests/play_screen_slice1_truth.rs` 检查标签顺序与无写入分支，`client/tools/selftest.gd` 从胜利横幅切入未决，检查两条标签及图标未被改动。两者均属回归检查。
 
 ```bash
-.reference/venv/bin/python tools/state_callbacks_oracle.py --check
-.reference/venv/bin/python tools/game_state_platforms.py --check --history
-.reference/venv/bin/python tools/match_screen.py --check --history
-.reference/venv/bin/python tools/check_save_level_oracle.py --check
-python3 tools/wire_enums.py --verify
-python3 tools/test_wire_enums.py
+.reference/venv/bin/python re/tools/state_callbacks_oracle.py --check
+.reference/venv/bin/python re/tools/game_state_platforms.py --check --history
+.reference/venv/bin/python re/tools/match_screen.py --check --history
+.reference/venv/bin/python re/tools/check_save_level_oracle.py --check
+python3 re/tools/wire_enums.py --verify
+python3 re/tools/test_wire_enums.py
 ```
 
-`wire_enums.py` 需要 Linux x86_64 ELF。自动发现先检查 ELF 头，显式传入其他架构会报错。`tools/struct_audit.py` 的字段类型比对按完整末级类型名进行，避免较短名称误匹配。
+`wire_enums.py` 需要 Linux x86_64 ELF。自动发现先检查 ELF 头，显式传入其他架构会报错。`re/tools/struct_audit.py` 的字段类型比对按完整末级类型名进行，避免较短名称误匹配。
 
 ## 119. 随机候选与中缀转换
 
@@ -3516,14 +3516,14 @@ python3 tools/test_wire_enums.py
 〔逐位〕取 [解析阶段夹具](../fixtures/math_function_truth.jsonl) 的 81 条中缀序列，以容量 `n` 和 `n + 3` 各执行一次 Windows 完整转换。158 次进入递归，首区间均为闭区间 `[0, n−1]`，初始输出为 `(cap, ptr, len) = (0, 8, 0)`。4 次空输入均跳过递归。162 份输出按词元与常数位型全部相同。分配记录同时检查了所有有容量的输入按 `cap × 16` 字节、对齐 8 释放，包括长度为零的两次预留。
 
 ```bash
-.reference/venv/bin/python tools/function_creation.py --history --check
+.reference/venv/bin/python re/tools/function_creation.py --history --check
 cargo test --offline create_random_function_matches_tokens_and_continuous_word_cursor
 cargo test --offline --test misc_modules
 ```
 
 ## 120. Windows 函数与回放点列
 
-〔逐位〕在 Wine 11.23 下用同一进程内的原版 Windows x64 DLL 和复原端执行。§41 的两种 x87 控制字各再测 30,106 个算子输入，两组均逐位吻合。另以 `tools/windows_path_probe.py` 对照 70 组求值、104 组化简和 224 条采样轨迹。求值、所有坐标及化简的游标、词元序列和常数位型一致。H14 的 `sin(1e300)` 使用 Windows 原版的 `bfe52ec076f4df9b`，与 Linux 的 `bfea2c16b010e385` 不同。
+〔逐位〕在 Wine 11.23 下用同一进程内的原版 Windows x64 DLL 和复原端执行。§41 的两种 x87 控制字各再测 30,106 个算子输入，两组均逐位吻合。另以 `re/tools/windows_path_probe.py` 对照 70 组求值、104 组化简和 224 条采样轨迹。求值、所有坐标及化简的游标、词元序列和常数位型一致。H14 的 `sin(1e300)` 使用 Windows 原版的 `bfe52ec076f4df9b`，与 Linux 的 `bfea2c16b010e385` 不同。
 
 〔观测〕完整原始缓冲区仍有三条差异。J03、J08 的部分非数字词元在第二个字保留 `4`，K01 的 `ADD` 在同处保留 `401e000000000000`，探针经 `Token::value` 导出为零。默认严格比较报告这三条并返回失败，`--check-fields` 仍打印原始差异，同时按探针字段独立核对。仅后者通过时不能覆盖历史夹具。原生 Windows 采样记录与本机 Wine 中的原版还有 7 条 `tan` 轨迹、56 个坐标分量不同，数据行从零编号为 `208/209/210/211/215/219/223`。见 [C-12](CONFLICTS.md)。
 
@@ -3540,8 +3540,8 @@ cargo test --offline --test misc_modules
 
 ```bash
 GW2_ORACLE_PYTHON="$PWD/.reference/venv/bin/python" cargo test --release --offline --test replay_function_truth -- --nocapture
-python3 tools/test_windows_path_probe.py
-wine "$PY_WIN" -I tools/windows_path_probe.py --original "$GAME_DLL" \
+python3 re/tools/test_windows_path_probe.py
+wine "$PY_WIN" -I re/tools/windows_path_probe.py --original "$GAME_DLL" \
   --candidate "$WIN/windows_path_probe.dll" --check-fields
 cargo test --offline --locked --release --features player-build --target x86_64-pc-windows-gnu \
   --test function_token_truth --test replay_function_truth --no-run
@@ -3572,13 +3572,13 @@ wine "$REPLAY_TEST" --include-ignored --test-threads=1 --nocapture
 在仓库根目录用带 `unicorn 2.1.4` 的 Windows x64 Python 执行。模拟侧按约定读取 `.reference/windows/graphwarrust-2.0.60.dll`，CPU 侧由 `--original` 指向运行库齐全的同指纹 DLL。辅助 DLL 只读写当前线程的浮点控制字。以下为交叉构建与 Wine 示例，`AI_TEST` 使用 Cargo 实际打印的可执行文件路径。
 
 ```bash
-.reference/venv/bin/python tools/evolutionator_oracle.py --check
-.reference/venv/bin/python tools/evolution_search_oracle.py --check
-.reference/venv/bin/python tools/worker_delivery_oracle.py --check
+.reference/venv/bin/python re/tools/evolutionator_oracle.py --check
+.reference/venv/bin/python re/tools/evolution_search_oracle.py --check
+.reference/venv/bin/python re/tools/worker_delivery_oracle.py --check
 cargo test --offline --test evolution_search_truth
 rustc --edition=2021 --target x86_64-pc-windows-gnu --crate-type=cdylib -O \
-  tests/support/windows_x87.rs -o "$WIN/windows_x87.dll"
-wine "$PY_WIN" -I tools/windows_evolution.py --check --original "$GAME_DLL" --x87 "$WIN/windows_x87.dll"
+  re/tests/support/windows_x87.rs -o "$WIN/windows_x87.dll"
+wine "$PY_WIN" -I re/tools/windows_evolution.py --check --original "$GAME_DLL" --x87 "$WIN/windows_x87.dll"
 cargo test --release --locked --offline --features player-build --target x86_64-pc-windows-gnu \
   --test evolution_search_truth --no-run
 wine "$AI_TEST" --test-threads=1
@@ -3602,12 +3602,12 @@ wine "$AI_TEST" --test-threads=1
 
 ```bash
 PY=.reference/venv/bin/python
-$PY tools/appearance_sync.py --check
-$PY tools/appearance_queries.py
-$PY tools/manager_constructor_oracle.py --check
-$PY tools/local_player_oracle.py --check
-$PY tools/resource_oracle.py --check
-$PY tools/windows_resource_check.py --check
+$PY re/tools/appearance_sync.py --check
+$PY re/tools/appearance_queries.py
+$PY re/tools/manager_constructor_oracle.py --check
+$PY re/tools/local_player_oracle.py --check
+$PY re/tools/resource_oracle.py --check
+$PY re/tools/windows_resource_check.py --check
 cargo test --offline --test appearance_sync_truth --test graphwar_graphics_manager
 ```
 
@@ -3630,10 +3630,10 @@ cargo test --offline --test appearance_sync_truth --test graphwar_graphics_manag
 
 ```bash
 PY=.reference/venv/bin/python
-$PY tools/manager_identity.py --check
-$PY tools/id_maker_oracle.py --check
-$PY tools/turn_initialization_oracle.py --check
-$PY tools/owner_sync.py --check
+$PY re/tools/manager_identity.py --check
+$PY re/tools/id_maker_oracle.py --check
+$PY re/tools/turn_initialization_oracle.py --check
+$PY re/tools/owner_sync.py --check
 cargo test --offline --test manager_identity_truth --test id_maker_truth --test owner_sync_truth
 ```
 
@@ -3662,12 +3662,12 @@ cargo test --offline --test manager_identity_truth --test id_maker_truth --test 
 
 ```bash
 PY=.reference/venv/bin/python
-$PY tools/game_state_platforms.py --history --check
-$PY tools/mode_requests.py --check
-$PY tools/mode_publish.py --check
-$PY tools/client_remote_dispatch_oracle.py --check
-$PY tools/state_callbacks_oracle.py --check
-$PY tools/backend_requests.py --check
+$PY re/tools/game_state_platforms.py --history --check
+$PY re/tools/mode_requests.py --check
+$PY re/tools/mode_publish.py --check
+$PY re/tools/client_remote_dispatch_oracle.py --check
+$PY re/tools/state_callbacks_oracle.py --check
+$PY re/tools/backend_requests.py --check
 cargo test --offline --test state_callbacks_truth --test client_remote_dispatch_truth --test gsm_c2s_e2e_truth
 ```
 
@@ -3683,15 +3683,15 @@ cargo test --offline --test state_callbacks_truth --test client_remote_dispatch_
 
 ```bash
 PY=.reference/venv/bin/python
-$PY tools/audio_mute.py
-$PY tools/audio_control_oracle.py --check
-$PY tools/player_config_oracle.py --check
+$PY re/tools/audio_mute.py
+$PY re/tools/audio_control_oracle.py --check
+$PY re/tools/player_config_oracle.py --check
 cargo test --offline --test graphwar_audio_control --test player_config_truth
 # 预先部署开发版并构建玩家版
 unshare --user --map-root-user --net bash -ec '
     ip link set lo up
-    python3 tools/profile_scene.py --check
-    python3 tools/profile_scene.py --check --client .gw2-build/client
+    python3 re/tools/profile_scene.py --check
+    python3 re/tools/profile_scene.py --check --client .gw2-build/client
 '
 ```
 
@@ -3704,34 +3704,34 @@ unshare --user --map-root-user --net bash -ec '
 ```bash
 unshare --user --map-root-user --net bash -ec '
     ip link set lo up
-    python3 tools/replay_scene.py --check --check-teardown
-    python3 tools/replay_scene.py --check --client .gw2-build/client
+    python3 re/tools/replay_scene.py --check --check-teardown
+    python3 re/tools/replay_scene.py --check --client .gw2-build/client
 '
 ```
 
 ## 126. 申请玩家、换队与移除
 
-〔观测〕Linux 2.0.60 的 `0x4739c0`、`0x473e50`、`0x475590` 都在查第一个模块之前判断是否处于 Setup。`tools/roster_requests.py` 用原版客户端构造器装配管理器，设服务端身份，记录管理器查找、借用、`0x3d3530` 入队与 `0x504500` 序列化的结果。16 组共 73 步、128 条即时事件。每次移除都停在订阅者执行之前，避免把后续级联算作请求本身的写入。
+〔观测〕Linux 2.0.60 的 `0x4739c0`、`0x473e50`、`0x475590` 都在查第一个模块之前判断是否处于 Setup。`re/tools/roster_requests.py` 用原版客户端构造器装配管理器，设服务端身份，记录管理器查找、借用、`0x3d3530` 入队与 `0x504500` 序列化的结果。16 组共 73 步、128 条即时事件。每次移除都停在订阅者执行之前，避免把后续级联算作请求本身的写入。
 
 - 申请玩家只查阶段与人数上限。锁定房间时直接调用仍能连加十人，第十一次不取号。是否接纳新连接另有判断。成功依次发玩家、队伍、颜色。`eax` 区分成功和失败，`edx` 在成功时给出 ID，`0xffffffff` 和 0 都可返回。
 - 换队先以可变借用读队伍，查不到就返回。命中后发玩家的 24、61，再持有士兵表共享借用，按桶序给其名下每个士兵发 24。两名玩家的士兵交错加入也不串队。两队各一名玩家时，第一队多出的两名士兵会让下一名玩家加入第二队。
 - 移除用玩家的连接号和全表最小无符号连接号比较。查得到且不同才先发 72。同一连接的其他玩家也受这条规则约束。Setup 内即使查无此人或归房主，仍把请求的 ID 追加到待移除表并发 14。
 
-〔逐位〕`tools/roster_platforms.py` 在 Linux、Windows、Android 2.0.60 与 macOS 2.0.53、54、57、60 每版双架构上执行这三个入口。每份映像各比 68 次调用、113 条即时事件的有效字段、入房返回值、ID 游标和待移除列表，同时检查取模块顺序和随机流位置。跨平台探针提供模块引用、初始表、系统设施和固定种子，五次加兵的 15 条事件只在 Linux 完整注册表中执行，跨平台比较借其结果设置前置条件。各端先对自身桶序，跨进程只按士兵 ID 比后缀。最后一组十名玩家陆续转入同一队，六色用满后四次走随机 RGB，共消耗 42 个 32 位字。未覆盖自然随机种子、网络接入或不同系统的实际调度。
+〔逐位〕`re/tools/roster_platforms.py` 在 Linux、Windows、Android 2.0.60 与 macOS 2.0.53、54、57、60 每版双架构上执行这三个入口。每份映像各比 68 次调用、113 条即时事件的有效字段、入房返回值、ID 游标和待移除列表，同时检查取模块顺序和随机流位置。跨平台探针提供模块引用、初始表、系统设施和固定种子，五次加兵的 15 条事件只在 Linux 完整注册表中执行，跨平台比较借其结果设置前置条件。各端先对自身桶序，跨进程只按士兵 ID 比后缀。最后一组十名玩家陆续转入同一队，六色用满后四次走随机 RGB，共消耗 42 个 32 位字。未覆盖自然随机种子、网络接入或不同系统的实际调度。
 
 `fixtures/roster_requests_truth.jsonl` 保存 Linux 步骤。复原端通过房间的共享编号、队伍、颜色和事件队列执行，测试才指定初始编号和随机流。
 
 ```bash
 PY=.reference/venv/bin/python
-$PY tools/roster_requests.py --check
-$PY tools/roster_platforms.py
-$PY tools/id_maker_oracle.py --check
+$PY re/tools/roster_requests.py --check
+$PY re/tools/roster_platforms.py
+$PY re/tools/id_maker_oracle.py --check
 cargo test --offline --test state_callbacks_truth --test id_maker_truth --test gsm_c2s_e2e_truth
 ```
 
 ## 127. 士兵与靶子从创建到开局
 
-〔观测〕Linux 2.0.60 的 `tools/entity_setup.py` 使用原版管理器和共享事件队列，在客户端注册表上设服务端标志。测试预置指定外观与队伍，不登记玩家，直接执行下列五个入口。记录取模块顺序、嵌套调用、取号、队列即时写入和待移除表。18 组中共 94 步，得到 280 条事件。
+〔观测〕Linux 2.0.60 的 `re/tools/entity_setup.py` 使用原版管理器和共享事件队列，在客户端注册表上设服务端标志。测试预置指定外观与队伍，不登记玩家，直接执行下列五个入口。记录取模块顺序、嵌套调用、取号、队列即时写入和待移除表。18 组中共 94 步，得到 280 条事件。
 
 | 入口 | Linux | Windows RVA | Android | 原版行为 |
 |---|---|---|---|---|
@@ -3743,15 +3743,15 @@ cargo test --offline --test state_callbacks_truth --test id_maker_truth --test g
 
 〔观测〕加兵直接调用可以跨阶段，入口外的准备页检查另见 §124。士兵有队伍才发 24。皮肤、脸、帽子独立继承，缺项跳过，空字符串仍继承。皮肤开头四字节为 `bot_` 时登记灰烬，否则登记通常的死亡特效。原版 `0x474bd1` 与 `0x474bff` 分开借用队伍管理器。外观回写逐项释放读借用，`0x441e30` 写特效表前已将 56 入队。靶子和士兵都等到统一登记存活时才发 27。
 
-〔逐位〕`tools/entity_setup_platforms.py` 在 Linux、Windows、Android 2.0.60 和 macOS 四版双架构上分别复跑 94 步，比较事件有效字段、ID、查表顺序、加减次数、表中写入的字段及待移除项。模块查找返回、系统设施和初始表由探针提供。士兵和靶子的遍历顺序先在各端按自己的表核对，跨端再比登记的实体集合。复原端在同一组输入上读实际队列。哈希种子不同，跨进程不要求末项是同一个数值。
+〔逐位〕`re/tools/entity_setup_platforms.py` 在 Linux、Windows、Android 2.0.60 和 macOS 四版双架构上分别复跑 94 步，比较事件有效字段、ID、查表顺序、加减次数、表中写入的字段及待移除项。模块查找返回、系统设施和初始表由探针提供。士兵和靶子的遍历顺序先在各端按自己的表核对，跨端再比登记的实体集合。复原端在同一组输入上读实际队列。哈希种子不同，跨进程不要求末项是同一个数值。
 
 〔观测〕从空表设到 7 名的那次，七次尝试中只有前五次创建。由 5 设为 2 时，队列处理前同一名士兵连续被选三次。另用 `state_callbacks_oracle.py` 跑完订阅者，`bot_3` 组实际还剩四名。这个实验没有测量用户分次点击的间隔。
 
 ```bash
 PY=.reference/venv/bin/python
-$PY tools/entity_setup.py --check
-$PY tools/entity_setup_platforms.py
-$PY tools/state_callbacks_oracle.py --check
+$PY re/tools/entity_setup.py --check
+$PY re/tools/entity_setup_platforms.py
+$PY re/tools/state_callbacks_oracle.py --check
 cargo test --offline --test state_callbacks_truth --test id_maker_truth --test gsm_c2s_e2e_truth --test turn_manager_truth
 ```
 
@@ -3759,7 +3759,7 @@ cargo test --offline --test state_callbacks_truth --test id_maker_truth --test g
 
 ### 128.1 双队和待移除记录
 
-〔观测〕`tools/start_conditions.py` 在每份映像上分别交叉 12 组士兵与靶子、8 个阶段、2 种待移除状态。队伍表另有两个不在士兵或靶子表内的玩家 ID，分别属于两队。原版查队伍、士兵、靶子三个模块，先遍历士兵，再遍历靶子。每个实体都读一次队伍，已经看齐两队也不会提前退出。查不到的键不贡献队伍。两队都出现且待移除表空才生成地形，随后开局。各端均在 192 组中放行相同的 48 组。这个入口可由投票换图调用。准备页外层 `request_start_game` 另有阶段判断，见 §124。
+〔观测〕`re/tools/start_conditions.py` 在每份映像上分别交叉 12 组士兵与靶子、8 个阶段、2 种待移除状态。队伍表另有两个不在士兵或靶子表内的玩家 ID，分别属于两队。原版查队伍、士兵、靶子三个模块，先遍历士兵，再遍历靶子。每个实体都读一次队伍，已经看齐两队也不会提前退出。查不到的键不贡献队伍。两队都出现且待移除表空才生成地形，随后开局。各端均在 192 组中放行相同的 48 组。这个入口可由投票换图调用。准备页外层 `request_start_game` 另有阶段判断，见 §124。
 
 | 映像 | `setup_and_start_game` | 本次截断的地形调用 | `start_game` |
 |---|---|---|---|
@@ -3786,14 +3786,14 @@ Mac 2.0.57、60 没有单独的 `set_turn_count` 和 `set_lock` 同名路径，�
 
 ### 128.3 首回合借用与顺序
 
-〔观测〕Linux `tools/turn_manager_oracle.py` 在 `0x46f690` 入口前预置投票、胜者与非零回合数。14 组执行 17 次开局，共清空 92 个士兵函数，洗牌与旋转消耗 101 个 32 位字。`0x470b70` 入口前已清空投票并重置胜者。`0x455e30` 每次在士兵共享借用和函数管理器独占借用下接收空串与空选项。`0x46f914`、`0x46f985` 发布回合数 0 和游戏名。`0x463da0` 推进回合时仍持有回合管理器的可变借用，`0x4780c0` 进入等待函数阶段前已释放。此组用给定的随机字和玩家表，未测自然随机种子。
+〔观测〕Linux `re/tools/turn_manager_oracle.py` 在 `0x46f690` 入口前预置投票、胜者与非零回合数。14 组执行 17 次开局，共清空 92 个士兵函数，洗牌与旋转消耗 101 个 32 位字。`0x470b70` 入口前已清空投票并重置胜者。`0x455e30` 每次在士兵共享借用和函数管理器独占借用下接收空串与空选项。`0x46f914`、`0x46f985` 发布回合数 0 和游戏名。`0x463da0` 推进回合时仍持有回合管理器的可变借用，`0x4780c0` 进入等待函数阶段前已释放。此组用给定的随机字和玩家表，未测自然随机种子。
 
 ```bash
 PY=.reference/venv/bin/python
-$PY tools/start_conditions.py --check
-$PY tools/turn_manager_oracle.py --check
-$PY tools/turn_initialization_oracle.py --check
-$PY tools/state_callbacks_oracle.py --check
+$PY re/tools/start_conditions.py --check
+$PY re/tools/turn_manager_oracle.py --check
+$PY re/tools/turn_initialization_oracle.py --check
+$PY re/tools/state_callbacks_oracle.py --check
 cargo test --offline --lib setup_and_start_game
 cargo test --offline --test state_callbacks_truth --test turn_manager_truth --test level_generation_flow_truth
 ```
@@ -3802,7 +3802,7 @@ cargo test --offline --test state_callbacks_truth --test turn_manager_truth --te
 
 ### 129.1 同一轮布点的两种三角函数环境
 
-〔观测〕`tools/sincos_oracle.py` 在 PE `0xd63d0` 运行完整的 `GraphwarLevelGenerator::place_entity`。布置空表和队列，提供三种模块查询和指定的随机字。`0x67810` 将字转换为均匀数，距离检查、网格、重试、`set_position` 及入队都执行原指令。PE `0xd67e1` 调用 `0x13753d0`，`0x13753e0` 同时计算正弦和余弦。Linux `0x465e28` 使用 glibc。只在 0 至 2π 的实际角度范围复用 PE 的 `fsincos` 路径。
+〔观测〕`re/tools/sincos_oracle.py` 在 PE `0xd63d0` 运行完整的 `GraphwarLevelGenerator::place_entity`。布置空表和队列，提供三种模块查询和指定的随机字。`0x67810` 将字转换为均匀数，距离检查、网格、重试、`set_position` 及入队都执行原指令。PE `0xd67e1` 调用 `0x13753d0`，`0x13753e0` 同时计算正弦和余弦。Linux `0x465e28` 使用 glibc。只在 0 至 2π 的实际角度范围复用 PE 的 `fsincos` 路径。
 
 〔逐位〕`level_generator_truth.jsonl` 的 19 组输入共尝试 321 次，调用 `is_obstacle` 892 次。用宿主 glibc 计算 PE 的正余弦时，所有查询坐标、位置消息载荷与返回值均符合 Linux 记录。改为 Wine 同进程的原版 Windows DLL 后，14 轮的第 24、25、26 号探针（从零起算）各有一个纵坐标不同，共 42 个，均为角度 π。每次重试的查询次数和先后次序、最终 `PosInfo` 与返回值不变。`windows_placement_deltas.jsonl` 逐项保留改动前后的位型。〔未知〕其他障碍布局下是否会跨过网格量化边界。
 
@@ -3814,7 +3814,7 @@ cargo test --offline --test state_callbacks_truth --test turn_manager_truth --te
 
 ### 129.3 战役与数学内核
 
-〔逐位〕`tools/windows_campaign_paths.py` 取 Linux 战役的修正后表达式、起点、模式和障碍裁剪下标，直接调用 PE `MathFunction::new`（`0x2ead0`）和 `calculate_function`（`0x11d000`）。核对末点横坐标、点数及每个障碍命中点的双精度位型。15 组流程共 40 条保留路径，166,253 个点。〔观测〕小端坐标序列的 FNV-1a 64 位摘要有 10 条与 Linux 不同，包括第 2 关第 174 tick 的 5,462 点。测试按平台选用摘要，保留 409 步的事件、结算、网格和生命检查。摘要相同的路径未逐字节存档。这次没有在 Windows 原版中重跑整台战役服务器。
+〔逐位〕`re/tools/windows_campaign_paths.py` 取 Linux 战役的修正后表达式、起点、模式和障碍裁剪下标，直接调用 PE `MathFunction::new`（`0x2ead0`）和 `calculate_function`（`0x11d000`）。核对末点横坐标、点数及每个障碍命中点的双精度位型。15 组流程共 40 条保留路径，166,253 个点。〔观测〕小端坐标序列的 FNV-1a 64 位摘要有 10 条与 Linux 不同，包括第 2 关第 174 tick 的 5,462 点。测试按平台选用摘要，保留 409 步的事件、结算、网格和生命检查。摘要相同的路径未逐字节存档。这次没有在 Windows 原版中重跑整台战役服务器。
 
 〔逐位〕在本机 Wine、x87 `0x027f` 下，直接调用 Windows DLL 的七个数学入口，复原端对 30,106 个输入逐位一致。历史真机严格对照仍失败，`ln` 1、`log10` 66、`tan` 72 条与本机不同。原版 DLL 与历史记录有相同的差异。原始 TSV 保留不变，见 [C-12](CONFLICTS.md)。同进程开关只用于测试。§41 的算子派发还另测 `0x037f`。 Windows 11 复跑见 [验证 §137](06-verification.md#137-windows-11-与-wine-的同机数值对照)。
 
@@ -3822,9 +3822,9 @@ cargo test --offline --test state_callbacks_truth --test turn_manager_truth --te
 
 ```bash
 PY=.reference/venv/bin/python
-$PY tools/sincos_oracle.py --check
-$PY tools/struct_audit.py tsv2 --check
-$PY tools/struct_audit.py tsv4 --check
+$PY re/tools/sincos_oracle.py --check
+$PY re/tools/struct_audit.py tsv2 --check
+$PY re/tools/struct_audit.py tsv4 --check
 cargo test --offline --test effect_drawer --test campaign_cycle_truth
 cargo test --offline --lib graphwar_level_generator::
 ```
@@ -3832,8 +3832,8 @@ cargo test --offline --lib graphwar_level_generator::
 Windows x64 Python 安装 Unicorn，按[构建说明](18-build.md)准备原版 DLL、运行库与 `.reference/windows/graphwarrust-2.0.60.dll`。以下使用 PowerShell，`$dll` 指向有运行库的原版 DLL。默认的历史严格检查与同进程对照分开运行。
 
 ```powershell
-python -I tools/sincos_oracle.py --original $dll --check
-python -I tools/windows_campaign_paths.py --original $dll --check
+python -I re/tools/sincos_oracle.py --original $dll --check
+python -I re/tools/windows_campaign_paths.py --original $dll --check
 cargo test --offline --release --features player-build --test campaign_cycle_truth --test effect_drawer
 cargo test --offline --release --features player-build --lib graphwar_level_generator::
 cargo test --offline --release --features player-build --lib matches_the_direct_original_windows_math_oracle
@@ -3849,7 +3849,7 @@ try {
 
 〔观测〕Windows 2.0.60 的 `GraphwarGameServer::new` 在 `0x16ffcb..0x16ffdb` 把 `+0x30` 初始化为空串。`set_name` 在 `0x170b3d..0x170b61` 复制传入的 UTF-8 并替换这份字符串，随后才检查发送端。`0x170b8d/0x170b91` 拼接 `name_`，`0x170bdc` 发往命令队列。`reset_modes` 在 `0x16f6b6..0x16f6ee` 发送同名的 11 字节命令。`setup_level`（`0x16f730`、Linux `0x44f1f0`、Android `0x48297c`）原样发送关卡键。复原端返回的投递成功值仅供宿主诊断。
 
-〔逐位〕`tools/server_room_oracle.py` 执行原 DLL 的构造、`start` 分配通道部分（`0x170310..0x17063a`）和收发函数，在启动线程前停下。七次改名覆盖空串、中文、内嵌零字节和已有前缀，再发重置与关卡键。没有发送端时零次投递，连接时重复八轮共读回 72 条消息，销毁接收端后仍尝试发送九条。对照 `fixtures/server_room_truth.jsonl` 的投递命令和最后请求名。〔观测〕三个阶段中仅入队都没有改动服务端共享快照或更新标志。工作线程的命令消费另见 §51。
+〔逐位〕`re/tools/server_room_oracle.py` 执行原 DLL 的构造、`start` 分配通道部分（`0x170310..0x17063a`）和收发函数，在启动线程前停下。七次改名覆盖空串、中文、内嵌零字节和已有前缀，再发重置与关卡键。没有发送端时零次投递，连接时重复八轮共读回 72 条消息，销毁接收端后仍尝试发送九条。对照 `fixtures/server_room_truth.jsonl` 的投递命令和最后请求名。〔观测〕三个阶段中仅入队都没有改动服务端共享快照或更新标志。工作线程的命令消费另见 §51。
 
 〔观测〕Windows `is_game_info_updated`（`0x16fd90`）只检查 `+0x50` 指向的更新标志。`get_game_info`（`0x16f7f0`）先锁该标志，`0x16f846..0x16f84b` 在第三个寄存器参数为零时清除标志，随后锁 `+0x48` 指向的房间信息并独立复制非空房名。`0x16f8f6/0x16f918` 先放标志锁再放信息锁。Linux 工作者两次回调均在 `0x44eb52/0x44eba6` 按相同顺序取锁，`0x44eb8e` 置位，写完信息后才在 `0x44ece9/0x44ed0d` 依次放信息锁和标志锁。复原端据此修正了写者提前释放标志、读者可能消费到旧快照的时序。
 
@@ -3860,9 +3860,9 @@ try {
 〔观测〕Windows x64 的 `GraphwarLanBroadcasterV6::new` 在 `0x190d31/0x190d44/0x190d4b` 写 `+0xa8` 的 SOCKET、`+0xb0` 的组播地址和 `+0xc0` 的端口。`0x12eeb7..0x12eec9` 将 200 字节复制到后端 `+0x110`。`0x12fed7..0x12ff3d` 的玩家配置、订阅、客户端和 Broker 槽分别位于 `+0x1d8/+0x1e0/+0x1e8/+0x230`。ELF 广播器占 192 字节。〔逐位〕对零、37 和超过 32 位的三个模拟句柄分别执行两次 `stop`（`0x190e20`），每组仅调一次替代的 `closesocket`，即使失败也把句柄改成全一，缓冲区其余字节不变。后端停止整个广播槽另见 Linux `0x514d20`、Android `0x407068`。
 
 ```bash
-.reference/venv/bin/python tools/server_room_oracle.py --check
-.reference/venv/bin/python tools/server_lifetime_oracle.py --check
-.reference/venv/bin/python tools/backend_lan_oracle.py --check
+.reference/venv/bin/python re/tools/server_room_oracle.py --check
+.reference/venv/bin/python re/tools/server_lifetime_oracle.py --check
+.reference/venv/bin/python re/tools/backend_lan_oracle.py --check
 cargo test --offline --test server_connection_truth --test server_lifetime_truth --test backend_lan_truth
 cargo test --offline --lib -- graphwar_backend:: graphwar_game_server:: graphwar_lan_broadcaster_v6::
 ```
@@ -3871,18 +3871,18 @@ cargo test --offline --lib -- graphwar_backend:: graphwar_game_server:: graphwar
 
 〔观测〕2.0.60 Windows x64 COFF 中，`ServerBrokerRequestConnectionClient::new`（`0x1ab0c0`）接收已连接的流和地址，设置非阻塞再读时钟。地址、流、连接时间分别位于 `+0/+32/+40`。Linux 和 Android 的内联路径将时间放在开头，见 §49。浏览连接的客户端、服务端在 `0x1ab0b0` 共享 `send_event`，提供端客户端 `0x19e840` 也跳到 `0xe7c40`。两种客户端构造分别写 56 和 40 字节范围内的字段。
 
-〔逐位〕`tools/windows_broker_oracle.py` 执行用户提供的 DLL。替代套接字原语、时间、哈希种子、分配与标准输出，保留原版两层读写循环、事件编解码和表操作。四组写入对照版本、房间、短写和写失败的实际字节与错误。十组读取各执行一次客户端 `process`（`0x1ab170`）和服务端 `read_event`（`0x1ab4c0`），比对序列化的事件和剩余字节数。〔观测〕客户端一直读到空帧、半帧或 WouldBlock，遇硬错误整批作废。服务端只读一次，`0x1ab4fb` 将 WouldBlock 折成空帧。〔推断〕服务端的返回值在复原代码中写成两层 `Option`，区分断开、保留和有事件。
+〔逐位〕`re/tools/windows_broker_oracle.py` 执行用户提供的 DLL。替代套接字原语、时间、哈希种子、分配与标准输出，保留原版两层读写循环、事件编解码和表操作。四组写入对照版本、房间、短写和写失败的实际字节与错误。十组读取各执行一次客户端 `process`（`0x1ab170`）和服务端 `read_event`（`0x1ab4c0`），比对序列化的事件和剩余字节数。〔观测〕客户端一直读到空帧、半帧或 WouldBlock，遇硬错误整批作废。服务端只读一次，`0x1ab4fb` 将 WouldBlock 折成空帧。〔推断〕服务端的返回值在复原代码中写成两层 `Option`，区分断开、保留和有事件。
 
 〔观测〕`ServerBrokerRoomRequestHandler::new`（`0x1abf30`）绑定 IPv6 未指定地址，绑定失败原样返回错误，成功时初始化非阻塞监听器、连接表、版本表和请求端口（`+0/+8/+56/+104`）。`accept_connections` 在 `0x1ab6dc` 循环接收，`0x1ab7b8` 对 `GraphwarIdMaker` 的 `CURRENT_ID` 取号，遇 WouldBlock 返回本轮新 ID。`process`（`0x1ac120 → 0xf95d0`）对每条连接只读一次。`0xf988c..0xf98b1` 只在收到 `VersionInfo` 时更新记录。`get_clients_systems` 在 `0x1aba83..0x1abb9b` 按系统字符串统计 32 位计数。
 
 〔逐位〕`fixtures/windows_broker_requests.jsonl` 另含 16 步连续操作，共接收八个模拟浏览者。对照新 ID 顺序、连接与版本、系统计数、每条流的残余输入和输出字节。〔观测〕首次广播时五人均未上报版本，仍都收到房间。重复上报覆盖原值，系统名可以为空。单发 `0x1abc80` 对未知 ID 不操作。广播 `0x1ab650 → 0xf9080` 的两条连接分别于前缀与正文失败，其余三人均收到完整消息。失败和断线都会清除对应版本。推进脚本时钟 600 秒的一步没有使连接过期。〔未知〕这里没有验证公网部署、外部调度的超时策略或线上房主行为。
 
 ```bash
-.reference/venv/bin/python tools/windows_broker_oracle.py --check
-.reference/venv/bin/python tools/broker_events_oracle.py --check
-.reference/venv/bin/python tools/broker_lifetime_oracle.py --check
+.reference/venv/bin/python re/tools/windows_broker_oracle.py --check
+.reference/venv/bin/python re/tools/broker_events_oracle.py --check
+.reference/venv/bin/python re/tools/broker_lifetime_oracle.py --check
 cargo test --offline --test windows_broker_truth --test server_broker_request_connection
-unshare --user --map-root-user --net bash -ec 'ip link set lo up && python3 tools/broker_scene.py --check'
+unshare --user --map-root-user --net bash -ec 'ip link set lo up && python3 re/tools/broker_scene.py --check'
 ```
 
 ## 132. 目录中的房间提供端
@@ -3893,11 +3893,11 @@ unshare --user --map-root-user --net bash -ec 'ip link set lo up && python3 tool
 
 〔逐位〕`0x19ed60` 收到心跳才读时钟并重置。`0x19f299/0x19f2cf` 分别处理 WouldBlock 和空帧，原 DLL 在 60 秒整仍返回有效向量，在 60 秒加 1 纳秒返回空值。心跳若已能读到，先处理它再判超时。硬读错和超时丢弃本批增量，已经写入或移出的房间仍影响后续清理。〔观测〕`process`（`0x1ac790 → 0xf8a90`）为断开连接上每个仍存的地址返回移除事件。两个连接上报同一地址时，完整列表保留两条记录。任一连接断开时它会发出一次移除，另一连接的记录继续保留。线上是否存在这样的重复登记仍为〔未知〕。
 
-〔逐位〕`tools/windows_providers_oracle.py` 用 §131 的 TCP 边界、原 DLL 事件读写和纳秒时钟，生成 `fixtures/windows_broker_providers.jsonl`。16 步、八个连接，对照连接 ID 和来源、最后心跳时间、房间所属、序列化的完整事件及增量、未消费字节数。哈希表种子不同，跨桶按多重集比较。单一提供端三条房间消息的顺序另经 Rust 端贯通检查，浏览列表大小依次为 1、2、1，断开后为零。该贯通检查只作回归保护。
+〔逐位〕`re/tools/windows_providers_oracle.py` 用 §131 的 TCP 边界、原 DLL 事件读写和纳秒时钟，生成 `fixtures/windows_broker_providers.jsonl`。16 步、八个连接，对照连接 ID 和来源、最后心跳时间、房间所属、序列化的完整事件及增量、未消费字节数。哈希表种子不同，跨桶按多重集比较。单一提供端三条房间消息的顺序另经 Rust 端贯通检查，浏览列表大小依次为 1、2、1，断开后为零。该贯通检查只作回归保护。
 
 ```bash
-.reference/venv/bin/python tools/windows_broker_oracle.py --check
-.reference/venv/bin/python tools/windows_providers_oracle.py --check
+.reference/venv/bin/python re/tools/windows_broker_oracle.py --check
+.reference/venv/bin/python re/tools/windows_providers_oracle.py --check
 cargo test --offline --test windows_broker_truth
 ```
 
@@ -3909,7 +3909,7 @@ cargo test --offline --test windows_broker_truth
 
 〔观测〕`0xe8db3..0xe8e27` 先遍历所有剩余房间。无人且名称、坐标轴、函数、轮次、时限或锁定状态偏离默认值时发送 `reset_modes`。只把状态改成 `EndingGame` 不触发重置。`0xe8e71..0xe910f` 再依次通告有更新的房间。`get_game_info(false)` 在发送前消费当前标志。配置通告 IP 时，房间信息和移除事件均替换 IP、保留端口，日志也显示替换后的地址。
 
-〔逐位〕`tools/room_provider_oracle.py` 让原版执行构造、快照读取、命令、序列化和错误分支，替换建连、TCP 读写、读钟与工作线程启动。`fixtures/room_provider_truth.jsonl` 共 40 行。对照每次写出的全部字节、各房间命令、更新标志、返回错误与最后心跳的纳秒值。以下行号从 1 起。
+〔逐位〕`re/tools/room_provider_oracle.py` 让原版执行构造、快照读取、命令、序列化和错误分支，替换建连、TCP 读写、读钟与工作线程启动。`fixtures/room_provider_truth.jsonl` 共 40 行。对照每次写出的全部字节、各房间命令、更新标志、返回错误与最后心跳的纳秒值。以下行号从 1 起。
 
 - 第 3–6 行，恰好 10 秒不发，超过 1 纳秒即发。`0xe911b..0xe9167` 在写入前再次读钟。第二次读钟另推 37 纳秒，即使写失败也记下新时间，下一轮不补发。
 - 第 25 行，首房写出两字节前缀和三字节正文后失败。第二间已收到重置命令，首间标志清除、第二间标志保留，本轮没有检查心跳。
@@ -3918,8 +3918,8 @@ cargo test --offline --test windows_broker_truth
 〔未知〕样本没有执行房间工作线程，也没有访问线上目录。未确定实际部署版本、调度频率或运营方的房间配置。普通客户端不会自动启动此提供端。
 
 ```bash
-.reference/venv/bin/python tools/room_provider_oracle.py --check
-.reference/venv/bin/python tools/windows_providers_oracle.py --check
+.reference/venv/bin/python re/tools/room_provider_oracle.py --check
+.reference/venv/bin/python re/tools/windows_providers_oracle.py --check
 cargo test --offline --test windows_broker_truth
 ```
 
@@ -3929,10 +3929,10 @@ cargo test --offline --test windows_broker_truth
 
 〔观测〕`process`（`0xe95b0`）在第一次 `try_recv` 之前读取两个连接表的长度（`0xe95d7`、`0xe95eb`）。`0xe96b3..0xe96d7` 比较整个 URL。恰为 `/graphwar_status` 时，每份应答在 `0xe980e` 调用[浏览者系统统计](#131-目录浏览连接与系统统计)，`0xe99c1` 逐行追加。其他 URL 包括附加查询串、斜杠和大小写变化，在 `0xe974d` 返回空正文的 400。应答写失败后继续取请求，读失败或暂时无请求则结束本轮。
 
-〔逐位〕`tools/windows_status_oracle.py` 在本地 PE 中执行连接表更新、版本解析、请求循环、路由和应答构造。替换 TCP 和 HTTP 收发、监听与系统服务，不访问线上目录。`fixtures/windows_broker_status.jsonl` 十行涵盖构造、收发错误和统计。第 6 行有 2 个提供端和 5 个浏览连接，未上报版本时只有两行总数。第 9 行读错后留下的请求到第 10 行才处理，读到新总数 3 和 6。复原端以回环 HTTP 复查状态码、Content-Type 和正文，保留换行，只对前两行之后的系统分组排序。哈希遍历顺序和 HTTP 传输分块未作逐字节承诺。
+〔逐位〕`re/tools/windows_status_oracle.py` 在本地 PE 中执行连接表更新、版本解析、请求循环、路由和应答构造。替换 TCP 和 HTTP 收发、监听与系统服务，不访问线上目录。`fixtures/windows_broker_status.jsonl` 十行涵盖构造、收发错误和统计。第 6 行有 2 个提供端和 5 个浏览连接，未上报版本时只有两行总数。第 9 行读错后留下的请求到第 10 行才处理，读到新总数 3 和 6。复原端以回环 HTTP 复查状态码、Content-Type 和正文，保留换行，只对前两行之后的系统分组排序。哈希遍历顺序和 HTTP 传输分块未作逐字节承诺。
 
 ```bash
-.reference/venv/bin/python tools/windows_status_oracle.py --check
+.reference/venv/bin/python re/tools/windows_status_oracle.py --check
 cargo test --offline --test windows_broker_truth --test logger_truth
 ```
 
@@ -3945,12 +3945,12 @@ cargo test --offline --test windows_broker_truth --test logger_truth
 〔推断〕按同族方法保留泛型签名。局域网与全局列表的加入按钮、房间玩家行的四个按钮使用该入口。原版 Windows 的 `0x3e10e`、`0x3e4c5`、`0x3f637`、`0x3f9f3` 和 `0xd52ed`、`0xd5473`、`0xd55f9`、`0xd577f` 直接调用递归体。原源码是否在这些调用点内联了外层入口仍未知。`--library` 单独核对 Linux 的 29 对方法和类型，加 `--windows` 再核对子节点入口与 `GraphwarButton` 这一对。Linux 分母和 C-20 的历史分类保持不变。
 
 ```bash
-.reference/venv/bin/python tools/graphwar_nodes_oracle.py --check --windows --library client/libgw2_rebuild.so
+.reference/venv/bin/python re/tools/graphwar_nodes_oracle.py --check --windows --library client/libgw2_rebuild.so
 ```
 
 ## 136. macOS 的事件记录、掩膜快照和字符截取
 
-〔观测〕以下地址按 macOS 2.0.60 的 x86_64、arm64 顺序列出，均为各自切片内的虚拟地址。`tools/macos_method_check.py` 校验原库指纹，按符号选入口并在 Unicorn 中运行。系统内存与互斥锁调用由探针提供，未启动 macOS 或图形引擎。
+〔观测〕以下地址按 macOS 2.0.60 的 x86_64、arm64 顺序列出，均为各自切片内的虚拟地址。`re/tools/macos_method_check.py` 校验原库指纹，按符号选入口并在 Unicorn 中运行。系统内存与互斥锁调用由探针提供，未启动 macOS 或图形引擎。
 
 | 入口 | x86_64 | arm64 | 检查对象 |
 |---|---|---|---|
@@ -3966,12 +3966,12 @@ cargo test --offline --test windows_broker_truth --test logger_truth
 
 ```bash
 P=.reference/venv/bin/python
-$P tools/macos_method_check.py --check
-$P tools/game_recorder_oracle.py --check
-$P tools/obstacle_manager_oracle.py --check
-$P tools/obstacle_drawer_oracle.py --check
-$P tools/obstacle_lifetime_oracle.py --check
-$P tools/function_button_oracle.py --check
+$P re/tools/macos_method_check.py --check
+$P re/tools/game_recorder_oracle.py --check
+$P re/tools/obstacle_manager_oracle.py --check
+$P re/tools/obstacle_drawer_oracle.py --check
+$P re/tools/obstacle_lifetime_oracle.py --check
+$P re/tools/function_button_oracle.py --check
 ```
 
 ## 137. Windows 11 与 Wine 的同机数值对照
@@ -4018,7 +4018,7 @@ $P tools/function_button_oracle.py --check
 & $python -I tools\windows_path_probe.py --original $original --check-fields --build-from "$lib\libgw2_rebuild.rlib" --rustc "$bin\rustc.exe" --linker rust-lld.exe --candidate "$lib\paths.dll"
 ```
 
-在两侧从同样的仓库根目录运行同一份 `replay_function_truth` Windows 测试程序，加 `--include-ignored --test-threads=1 --nocapture`。分别把进程变量 `GW2_WINDOWS_POINT_CW` 设为 `027f`、`037f`，`GW2_WINDOWS_POINT_TRACE` 指向各自全新的本地文件。每次均须先确认该次测试通过。把本地文件放在同一机器后用 `python tools/windows_replay_compare.py LEFT RIGHT --replays .reference/replays/gw2-replays-snapshot/replays`。比较器核对事件顺序和双方所有者，拒绝截断、控制字漂移或尾随字节。原始点列不入库。
+在两侧从同样的仓库根目录运行同一份 `replay_function_truth` Windows 测试程序，加 `--include-ignored --test-threads=1 --nocapture`。分别把进程变量 `GW2_WINDOWS_POINT_CW` 设为 `027f`、`037f`，`GW2_WINDOWS_POINT_TRACE` 指向各自全新的本地文件。每次均须先确认该次测试通过。把本地文件放在同一机器后用 `python re/tools/windows_replay_compare.py LEFT RIGHT --replays .reference/replays/gw2-replays-snapshot/replays`。比较器核对事件顺序和双方所有者，拒绝截断、控制字漂移或尾随字节。原始点列不入库。
 
 ## 138. 缺少生命记录时的显示与命中
 
@@ -4048,12 +4048,12 @@ $P tools/function_button_oracle.py --check
 离线碰撞输入要求位置和显式存活，移除后清除旧状态。旧版 `ReplayState::canonical` 摘要保留已移除行，缺生命记录的显示位记为 1，不能用这个字段判断能否被击中。逐发分析工具在本次出手处截取输入，预测器不把后续实录的死亡当作计算结果。
 
 ```bash
-.reference/venv/bin/python tools/removal_oracle.py --check
-.reference/venv/bin/python tools/evolutionator_oracle.py --check
-.reference/venv/bin/python tools/turn_manager_oracle.py --check
-python3 tools/entity_replays.py --snapshot .reference/replays/gw2-replays-snapshot/replays
-python3 tools/replay_scene.py --check --check-life
-python3 tools/test_replay_life.py
+.reference/venv/bin/python re/tools/removal_oracle.py --check
+.reference/venv/bin/python re/tools/evolutionator_oracle.py --check
+.reference/venv/bin/python re/tools/turn_manager_oracle.py --check
+python3 re/tools/entity_replays.py --snapshot .reference/replays/gw2-replays-snapshot/replays
+python3 re/tools/replay_scene.py --check --check-life
+python3 re/tools/test_replay_life.py
 cargo test --offline --test replay_removal_truth
 ```
 
@@ -4078,9 +4078,9 @@ cargo test --offline --test replay_removal_truth
 〔未知〕本实验取回放已发布的生命记录，不驱动定时死亡队列或逐 tick 物理，不证明各局真实网络时序。胜方字节来自原版客户端状态，回放没有独立的胜方报文。两队都无活实体也不能推出死亡发生在同一 tick。
 
 ```bash
-.reference/venv/bin/python tools/replay_endings_oracle.py --check
-.reference/venv/bin/python tools/gen_test_expectations3.py --check
-.reference/venv/bin/python tools/removal_oracle.py --check
+.reference/venv/bin/python re/tools/replay_endings_oracle.py --check
+.reference/venv/bin/python re/tools/gen_test_expectations3.py --check
+.reference/venv/bin/python re/tools/removal_oracle.py --check
 cargo test --offline --test win_rule --test replay_removal_truth
 cargo test --offline --test replay_endings_truth -- --include-ignored
 ```
@@ -4104,12 +4104,12 @@ cargo test --offline --test replay_endings_truth -- --include-ignored
 [C-10](CONFLICTS.md) 的执行配对覆盖 Linux 72 个起点。保留 8 条原有唯一锚，替换 64 条歧义候选，统一归入原有 `na:gdext-glue`，不计入 F1。历史候选表与 [T80 静态记录](../fixtures/f3_rest_anchors.tsv)保留。原先五份 Rust 调用点枚举会把互斥分支一起执行，现由真实宏和上述原版、玩家版检查取代。
 
 ```bash
-.reference/venv/bin/python tools/classdb_sites.py --check
-.reference/venv/bin/python tools/gdext_registration.py --check
+.reference/venv/bin/python re/tools/classdb_sites.py --check
+.reference/venv/bin/python re/tools/gdext_registration.py --check
 # 指向保留符号的 Linux release 玩家版
-.reference/venv/bin/python tools/gdext_registration.py --check --player .gw2-build/client/libgw2_rebuild.so
-python3 tools/classdb_scene.py --check --exact --client .gw2-build/client
-python3 tools/test_batch4_accounting.py
+.reference/venv/bin/python re/tools/gdext_registration.py --check --player .gw2-build/client/libgw2_rebuild.so
+python3 re/tools/classdb_scene.py --check --exact --client .gw2-build/client
+python3 re/tools/test_batch4_accounting.py
 ```
 
 ## 141. 默认虚方法与类实现的查询
@@ -4128,9 +4128,9 @@ python3 tools/test_batch4_accounting.py
 〔观测〕`aec502e` 的 Linux 玩家版仅多出根节点的 `_enter_tree`。该回调为测试修改窗口大小。去掉它后，直接在 64×64 的无窗口测试窗口挂载全场景，音频回放检查曾崩溃。由脚本先设为 1920×1160 后，55 项音频回放检查通过。测试和构建脚本现负责设置小于 100 像素的无窗口视口，常规启动不增加虚方法。新版玩家版与五份原版按类、入口、方法和签名逐项相符。此次只核对返回目标的有无和 Linux 原版包装入口，未逐一比对所有回调体。
 
 ```bash
-.reference/venv/bin/python tools/gdext_virtuals.py --check --player .gw2-build/client/libgw2_rebuild.so
-python3 tools/classdb_scene.py --check --exact --client .gw2-build/client
-python3 tools/live_replay_check.py
+.reference/venv/bin/python re/tools/gdext_virtuals.py --check --player .gw2-build/client/libgw2_rebuild.so
+python3 re/tools/classdb_scene.py --check --exact --client .gw2-build/client
+python3 re/tools/live_replay_check.py
 ```
 
 ## 142. 协议枚举与事件载荷分派
@@ -4151,7 +4151,7 @@ python3 tools/live_replay_check.py
 〔观测〕相对 `1d0031d`，Linux 全局表改判 215 行，含 22 个派生入口、148 个 serde_json 特化及 45 个 FDE 内切段。44 个切点落在实跑指令内部，例如 `Tick` 的 `0x504c0d` 位于 `0x504c0b` 开始的六字节 `jne` 中。`0x513fd2` 刚好在指令边界，`FunctionUpdateRequest` 从 `0x513fcf` 顺序进入此处，写回长度并返回。静态核查见[起点判据](../tools/enum_codec_sites.py)。原有 324 条待查线索中排除 75 条，其中区域推断 47 条、邻居传播 28 条。保留 13,263 个起点和 546 个实现入口。
 
 ```bash
-.reference/venv/bin/python tools/enum_codec_oracle.py --check
-.reference/venv/bin/python tools/event_platforms.py --check --history
+.reference/venv/bin/python re/tools/enum_codec_oracle.py --check
+.reference/venv/bin/python re/tools/event_platforms.py --check --history
 cargo test --offline --test enum_codec_truth
 ```

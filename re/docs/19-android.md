@@ -45,7 +45,7 @@
 
 ### 2.3 源码位置与日志字面量
 
-〔逐位〕`python3 tools/platform_source_sites.py --check` 固定 §1 三份库的 SHA-256。对 ELF 读取 `.data.rel.ro` 的相对重定位，对 PE 要求 `DIR64` 槽。只取形如 `src/文件名.rs`、行号 1–99,999、列号 1–1,999 的 `Location` 候选。另一组直接匹配文件内带行号的 ASCII 字面量 `src/\w+\.rs:\d+`。两组各自去重。
+〔逐位〕`python3 re/tools/platform_source_sites.py --check` 固定 §1 三份库的 SHA-256。对 ELF 读取 `.data.rel.ro` 的相对重定位，对 PE 要求 `DIR64` 槽。只取形如 `src/文件名.rs`、行号 1–99,999、列号 1–1,999 的 `Location` 候选。另一组直接匹配文件内带行号的 ASCII 字面量 `src/\w+\.rs:\d+`。两组各自去重。
 
 | 计数对象 | Linux | Android | Windows | 三端共有 |
 |---|---:|---:|---:|---:|
@@ -92,7 +92,7 @@
 
 ## 4. 跨架构逐位验证（Linux x86-64 vs Android arm64）
 
-通过 `tools/crossarch_tables.py` 与 `tools/crossarch_funcs.py`（Unicorn 双架构执行真实机器码，控制组共用宿主 glibc 的一元函数，`pow` 共用 gwemu 的幂运算约定）对预注册清单（`fixtures/crossarch_plan.txt`）完成对拍〔逐位〕：
+通过 `re/tools/crossarch_tables.py` 与 `re/tools/crossarch_funcs.py`（Unicorn 双架构执行真实机器码，控制组共用宿主 glibc 的一元函数，`pow` 共用 gwemu 的幂运算约定）对预注册清单（`fixtures/crossarch_plan.txt`）完成对拍〔逐位〕：
 
 ### 4.1 数据表对比（`fixtures/crossarch_tables.tsv`）
 
@@ -115,7 +115,7 @@
 
 ### 4.3 有向扰动与有符号零
 
-〔观测〕`tools/crossarch_funcs.py --libm-probe` 在 Android 机器码执行时，把 `crossarch_emu.TRANSCENDENTAL` 中各一元函数的有限结果全部向正无穷、全部向负无穷各移动一格。`pow` 和 `sqrt` 保持原样。两轮都与 **同一 arm64 执行体未扰动的输出** 比，跨架构原有的 7 组 NaN 符号差单列。145/175 组在两个方向下均不变。变化的 30 组来自 F3 的 21 组、F6 和 F7 各 4 组，以及 F9 的 `c_tan`。后者正向扰动时修正文本从 `tan(x) + 0.000` 变为 `tan(x) - 0.000`。36 组采样器输入点数均不变。F6、F7 样本中坐标最大距离分别为 1、30 个相邻浮点数间隔。实验不涵盖各次调用采用不同方向的扰动，不能推出误差上界。
+〔观测〕`re/tools/crossarch_funcs.py --libm-probe` 在 Android 机器码执行时，把 `crossarch_emu.TRANSCENDENTAL` 中各一元函数的有限结果全部向正无穷、全部向负无穷各移动一格。`pow` 和 `sqrt` 保持原样。两轮都与 **同一 arm64 执行体未扰动的输出** 比，跨架构原有的 7 组 NaN 符号差单列。145/175 组在两个方向下均不变。变化的 30 组来自 F3 的 21 组、F6 和 F7 各 4 组，以及 F9 的 `c_tan`。后者正向扰动时修正文本从 `tan(x) + 0.000` 变为 `tan(x) - 0.000`。36 组采样器输入点数均不变。F6、F7 样本中坐标最大距离分别为 1、30 个相邻浮点数间隔。实验不涵盖各次调用采用不同方向的扰动，不能推出误差上界。
 
 〔逐位〕旧探针将 `sin(+0)` 的有符号位型减一，结果为 `ffffffffffffffff`（NaN）。`sin(-0)` 负向溢出，正向走错方向。现在两个零向负、正方向分别得到 `8000000000000001`、`0000000000000001`。在旧探针只修正 `sin(+0)` 的负向结果，F7 的 `sinx_times_y`、`y_plus_sinx` 就从各 1 点恢复到 239、64 点，18 组完整点数组和 `math.nextafter` 负向探针对拍一致。撤回旧版“2 组点数显著改变”的结论。除这两发，零附近的显示符号也需核对，见上面的 `c_tan`。
 
@@ -136,17 +136,17 @@
 
 ```bash
 P=$PWD/.reference/venv/bin/python
-"$P" tools/test_crossarch_libm.py
-"$P" tools/crossarch_funcs.py --check
-"$P" tools/waydroid_libm.py --check
-"$P" tools/waydroid_libm.py --replays --check
+"$P" re/tools/test_crossarch_libm.py
+"$P" re/tools/crossarch_funcs.py --check
+"$P" re/tools/waydroid_libm.py --check
+"$P" re/tools/waydroid_libm.py --replays --check
 ```
 
 ---
 
 ## 5. Windows 2.0.60 PE 专项核对成果
 
-仓库中纳入了一套针对 Windows 2.0.60 `graphwarrust.dll` 的静态与 unicorn 核对夹具（16 份文本夹具 + `tools/windows_pe_check.py`），在 Linux 上验证结果如下〔逐位 / 观测〕：
+仓库中纳入了一套针对 Windows 2.0.60 `graphwarrust.dll` 的静态与 unicorn 核对夹具（16 份文本夹具 + `re/tools/windows_pe_check.py`），在 Linux 上验证结果如下〔逐位 / 观测〕：
 
 - **指令锚点**：298 条 `(rva, bytes)` 指令锚点 100% 校验通过（0 失败），98 条时序锚点与 146 项静态检查全部通过。
 - **数学真值**。〔逐位〕Linux 上用 Unicorn 复核了 18,422 个返回值。另有 3,834 行依赖 x87 超越指令、7,850 行经 `msvcrt.dll` 的 `tan` 或 `log10` 跳板。在 Wine 和 Windows 11 客体中直接执行 DLL 的 30,106 个输入时，正式求值路径与同进程原版结果全部一致。历史真机记录与两次实测的差异见[验证 §137](06-verification.md#137-windows-11-与-wine-的同机数值对照)，回放点列与非数字词元的原始字节差异见[验证 §120](06-verification.md#120-windows-函数与回放点列)。
@@ -195,10 +195,10 @@ P=$PWD/.reference/venv/bin/python
 将三个原包放在 `~/Downloads`，或用 `--dir` 指定目录。较早的 Windows 包可选。保留 macOS 解压时的 `Graphwar.app` 目录结构，放在 `.reference/macos/`。解析器依赖支持 Rust v0 的 GNU `c++filt`，独立核对另需 `llvm-objdump` 和 `llvm-nm`。无需运行游戏或启动脚本。
 
 ```bash
-python3 tools/itch_reference.py --previous-windows "$HOME/Downloads/GraphwarII-Win.zip"
-python3 tools/macos_symbols.py --check
-python3 tools/macos_symbols.py --find 'AxisDrawer.*::draw|GraphwarSoldierManager>::handle_entity_removed_event'
-python3 tools/test_macos_symbols.py
+python3 re/tools/itch_reference.py --previous-windows "$HOME/Downloads/GraphwarII-Win.zip"
+python3 re/tools/macos_symbols.py --check
+python3 re/tools/macos_symbols.py --find 'AxisDrawer.*::draw|GraphwarSoldierManager>::handle_entity_removed_event'
+python3 re/tools/test_macos_symbols.py
 ```
 
 ## 7. macOS 历史样本
@@ -234,13 +234,13 @@ python3 tools/test_macos_symbols.py
 在各历史版本目录保留与 ZIP 相同的 `Graphwar.app` 层级，供 LLVM 独立比对起点和符号地址。`--find` 也搜索标准库泛型特化。
 
 ```bash
-python3 tools/macos_symbols.py --check
-python3 tools/macos_history.py --check
-python3 tools/macos_history.py --find 'handle_entity_removed_event|GraphwarClientConnectionHandler>::connect'
-python3 tools/test_macos_history.py
-.reference/venv/bin/python tools/ptr_slots.py 0x3c2530 0x438880 0x444fd0
-.reference/venv/bin/python tools/soldier_manager_oracle.py --check
-.reference/venv/bin/python tools/client_connection_oracle.py --check
+python3 re/tools/macos_symbols.py --check
+python3 re/tools/macos_history.py --check
+python3 re/tools/macos_history.py --find 'handle_entity_removed_event|GraphwarClientConnectionHandler>::connect'
+python3 re/tools/test_macos_history.py
+.reference/venv/bin/python re/tools/ptr_slots.py 0x3c2530 0x438880 0x444fd0
+.reference/venv/bin/python re/tools/soldier_manager_oracle.py --check
+.reference/venv/bin/python re/tools/client_connection_oracle.py --check
 ```
 
 ## 8. 从闭包实参找父方法
@@ -260,9 +260,9 @@ python3 tools/test_macos_history.py
 [调用点表](../fixtures/macos_retain.tsv)另从 32 个 `process` 入口逐段解码，核对 84 个直接 `call` / `bl` 的目标、容器类型、父方法和序号。按地址顺序列出可能分属不同分支的调用。ARM64 未检出 `EffectDrawer::remove_expired_effects` 对应的独立 `retain` 直接调用，不能据此判断运行时缺少清理。准备页和回放点击的 Linux 行为见[验证 §75](06-verification.md#75-清理旧玩家行与回放列表点击)。
 
 ```bash
-python3 tools/macos_closures.py --check --source
-python3 tools/test_macos_closures.py
-.reference/venv/bin/python tools/macos_retain.py --check
+python3 re/tools/macos_closures.py --check --source
+python3 re/tools/test_macos_closures.py
+.reference/venv/bin/python re/tools/macos_retain.py --check
 ```
 
 ## 9. 移动平台相册桥与版本线索
@@ -273,7 +273,7 @@ python3 tools/test_macos_closures.py
 
 - 〔观测〕[Android 脚本](../recovered-src/Android_mediastore_holder.gd) 查询 `GodotAndroidMediaStorePlugin`。[作者 2024-11-03 的 Gradle 定义](https://github.com/catabriga/Godot-Android-MediaStore-Plugin/blob/40da25b0e4150be2c15ce97b303f4da4501d7fbb/plugin/build.gradle.kts#L8-L25) 设置同名单例。[Kotlin 第 20–94 行](https://github.com/catabriga/Godot-Android-MediaStore-Plugin/blob/40da25b0e4150be2c15ce97b303f4da4501d7fbb/plugin/src/main/java/org/godotengine/plugin/android/mediastore/GodotAndroidPlugin.kt#L20-L94) 公开 `publishImageToGallery` 和 `publishVideoToGallery`，源文件不存在时返回。Android 10 起用 MediaStore 写入图片和视频，旧分支分别复制到 Pictures 和 Movies，再发送媒体扫描广播。
 - 〔观测〕[iOS 脚本](../recovered-src/IOS_album_holder.gd) 查询 `AlbumIOS`。[作者 album_plugin 分支固定提交的模块](https://github.com/catabriga/godot-ios-plugins/blob/f386a0b4b735d1d2b2201b3dfcf4f8f8903fffc8/plugins/album/album_ios_module.cpp#L45-L48) 注册同名单例。[Objective-C++ 绑定](https://github.com/catabriga/godot-ios-plugins/blob/f386a0b4b735d1d2b2201b3dfcf4f8f8903fffc8/plugins/album/album_ios.mm#L39-L61) 暴露与上层同名的两个下划线方法，分别调用 `UIImageWriteToSavedPhotosAlbum` 和 `UISaveVideoAtPathToSavedPhotosAlbum`。
-- 〔未知〕接口与公开源码一致。未确认发行包所用的具体提交、插件二进制、真机权限或相册结果。将上述四个原始文件按原文件名放在 `.reference/plugins/<完整提交哈希>/`，以 `python3 tools/album_plugins.py --check` 离线核对内容指纹、场景绑定、单例名和四个方法。
+- 〔未知〕接口与公开源码一致。未确认发行包所用的具体提交、插件二进制、真机权限或相册结果。将上述四个原始文件按原文件名放在 `.reference/plugins/<完整提交哈希>/`，以 `python3 re/tools/album_plugins.py --check` 离线核对内容指纹、场景绑定、单例名和四个方法。
 
 〔观测〕[App Store 版本记录](https://apps.apple.com/us/app/graphwar-ii/id6517357575) 中，2.0.42 修正移除玩家或士兵后迅速开局的问题，2.0.51 修正回放导出，2.0.54 列有屏幕旋转、特定输入及从右向左显示的改动。Linux 2.0.60 的 `setup_and_start_game` 在 `0x474797` 检查移除队列，非空时 `0x47479f` 跳到 `0x4748bd` 返回，参见[验证 §23](06-verification.md#231-角色字段和订阅)。〔推断〕这道检查可能与 2.0.42 有关。需比对 2.0.41 和 2.0.42 才能定引入版本。Android 插件改动与 iOS 2.0.51 日期相近也不能证明修复原因。
 

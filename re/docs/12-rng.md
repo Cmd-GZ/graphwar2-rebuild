@@ -23,7 +23,7 @@
 
 ## 3. HashMap 迭代序与出场顺序实证
 
-早期抓包（`tools/capture_hashmap_order.js`）将约 45% 的协议消息归为受表遍历顺序影响的批次〔观测〕。开局还会消耗独立的随机字流，下面分开记录。
+早期抓包（`re/tools/capture_hashmap_order.js`）将约 45% 的协议消息归为受表遍历顺序影响的批次〔观测〕。开局还会消耗独立的随机字流，下面分开记录。
 
 1. **受影响的 13 类全量重发批**：`TeamInfo`、`ColorInfo`、`SkinGraphicsInfo`、`FaceGraphicsInfo`、`HatGraphicsInfo`、`NameInfo`、`RankInfo`、`PlayerInfo`、`SoldierInfo`、`PosInfo`、`LifeInfo`、`FunctionInfo`、`EntityEffectInfo`，以及加入时的外观回复。同一批内两次 `PosInfo` 遍历顺序不同，印证每个 `HashMap` 实例各有独立的 `RandomState` 键。
 2. **不受影响的顺序**：实体首次创建批（`PlayerInfo` → `SoldierInfo`）严格按加入顺序发出；跨 12 次运行完全一致。

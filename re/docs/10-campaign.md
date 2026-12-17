@@ -30,7 +30,7 @@
 | 编码格式 | 纯文本单行 `level_<n>`（0 基，**末尾严禁换行或空白**） | 逐位 |
 | 读路径 | `0x418170`：`FileAccess::open(..., READ=1)` → 整文件读入 `String` → `0x417ef0` 执行 `split('_').last().parse::<u32>()` | 逐位 |
 | 写路径 | `0x4183b0`：返回 `()`（非 `bool`）；先读旧值，仅当「旧值解析失败」或「新旧均有效且 `new > old`」时以 `WRITE=2` 调用 `FileAccess::store_string`（`0x3ea720`，无尾换行）落盘；全三平台唯一调用方 `GraphwarRootNode::check_save_level`（Linux `0x3afdde`，0 处间接调用） | 逐位 |
-| 刷新解锁 | 无论 `open(WRITE)` 是否成功，均重解析 `level_name` 并以 `n.wrapping_add(1)` 调用 `0x418820(self, n + 1)`；91 场景机器码对拍见 `tools/campaign_control_oracle.py --check` | 逐位 |
+| 刷新解锁 | 无论 `open(WRITE)` 是否成功，均重解析 `level_name` 并以 `n.wrapping_add(1)` 调用 `0x418820(self, n + 1)`；91 场景机器码对拍见 `re/tools/campaign_control_oracle.py --check` | 逐位 |
 
 **关键细节**：
 - 存档只记录**已通关的最高关卡下标**（打完第 1 关写入 `level_0`，7 字节无尾换行），不存星级或分数〔观测〕。
@@ -281,8 +281,8 @@
 复算命令：
 
 ```bash
-$PWD/.reference/venv/bin/python tools/campaign_open_oracle.py --check
-$PWD/.reference/venv/bin/python tools/campaign_params.py
+$PWD/.reference/venv/bin/python re/tools/campaign_open_oracle.py --check
+$PWD/.reference/venv/bin/python re/tools/campaign_params.py
 CARGO_HOME=$PWD/.reference/cargo-home CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target \
   cargo test --offline --test campaign_data --test graphwar_level_manager
 ```

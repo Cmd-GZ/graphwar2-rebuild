@@ -133,7 +133,7 @@
 | `handle_client_remote_event` / 服务端 | `0x1bea60[tag-1]`；索引上界由 `0x3dee46 cmp r8,0x45` 确定，恰好 70 格 | 25 个事件进入专用分支；49 个进入 `0x3e00e1` 诊断默认分支 | 观测 |
 | `handle_server_remote_event` / 客户端、回放 | `0x1beda8[tag-2]`；`0x3e286b cmp r12,0x45`，恰好 70 格 | 41 个事件进入专用分支；33 个进入 `0x3e4267` 诊断默认分支 | 观测 |
 
-逐事件入口和首基本块中的第一个调用点见 [`fixtures/remote_dispatch_entries.tsv`](../fixtures/remote_dispatch_entries.tsv)。名字直接取原版 serde `VARIANTS` 重定位表 `0x961608`，不以我方枚举或分派代码作真值。复跑 `.reference/venv/bin/python tools/remote_dispatch_audit.py --check`，在原版机器码上分别执行两侧 74 种 tag 前缀，并检查 6 组非负 `GameInfo` niche 编码，共 154 组入口探测；另有 2 个索引偏移反面对照。
+逐事件入口和首基本块中的第一个调用点见 [`fixtures/remote_dispatch_entries.tsv`](../fixtures/remote_dispatch_entries.tsv)。名字直接取原版 serde `VARIANTS` 重定位表 `0x961608`，不以我方枚举或分派代码作真值。复跑 `.reference/venv/bin/python re/tools/remote_dispatch_audit.py --check`，在原版机器码上分别执行两侧 74 种 tag 前缀，并检查 6 组非负 `GameInfo` niche 编码，共 154 组入口探测；另有 2 个索引偏移反面对照。
 
 这里**只验收到达哪个分支**，在执行 manager 或日志之前停止；不证明载荷校验、权限、发布顺序或完整处理器已复原。默认分支包含 “can't handle event” 诊断，不能称为静默忽略。非负首字在两个入口都被归一化为 tag 62（`GameInfo`）；探测使用首字构造，不把它当作完整合法 `Event`。
 
@@ -222,10 +222,10 @@
 
 ## 6. 我方服务端、Broker 与协议实现
 
-- **`src/_scaffold/protocol.rs`**：完整 74 事件线格式编解码与 `Frame`（`u16` BE + JSON）。
-- **`src/graphwar_game_server.rs` & `src/game.rs`**：完整对局 TCP 服务端循环（支持顺回合与同时回合、`Match::fire_batch`、AI 进化接入），可通过 `examples/serve_match` 启动并用 `tests/server_match.rs` 验证。
-- `src/_scaffold/server_broker_*.rs` 与 `src/_scaffold/room_server_room_provider.rs` 分别复原 Windows 目录的收发及房间提供端的管理逻辑，见 `tests/windows_broker_truth.rs`。`examples/serve_broker.rs` 启动的是独立的本地模拟器 `src/_scaffold/broker.rs`，见 `tests/broker.rs`。
-- **`src/graphwar_lan_vbox.rs`、`src/graphwar_client_connection_handler.rs`、`src/graphwar_backend.rs`、`src/graphwar_stream_buffer.rs`、`src/graphwar_lan_broadcaster_v6.rs`、`src/graphwar_server_broker_handler.rs`**：对应原版模块的状态机、活体非阻塞 UDP LAN / TCP Broker 收发及 `GraphwarBackend` 接线实现（环回 UDP/TCP 与 `LanVBoxCore` 验收见 `tests/lan_broker_live_truth.rs`）。
+- **`re/scaffold/protocol.rs`**：完整 74 事件线格式编解码与 `Frame`（`u16` BE + JSON）。
+- **`src/graphwar_game_server.rs` & `re/scaffold/offline_match.rs`**：完整对局 TCP 服务端循环（支持顺回合与同时回合、`Match::fire_batch`、AI 进化接入），可通过 `re/examples/serve_match.rs` 启动并用 `re/tests/server_match.rs` 验证。
+- `re/scaffold/server_broker_*.rs`（注：`ServerBrokerRequestConnectionServer` 已迁入 `src/server_broker_request_connection.rs`）与 `re/scaffold/room_server_room_provider.rs` 分别复原 Windows 目录的收发及房间提供端的管理逻辑，见 `re/tests/windows_broker_truth.rs`。`re/examples/serve_broker.rs` 启动的是独立的本地模拟器 `re/scaffold/broker.rs`，见 `re/tests/broker.rs`。
+- **`src/graphwar_lan_vbox.rs`、`src/graphwar_client_connection_handler.rs`、`src/graphwar_backend.rs`、`src/graphwar_stream_buffer.rs`、`src/graphwar_lan_broadcaster_v6.rs`、`src/graphwar_server_broker_handler.rs`**：对应原版模块的状态机、活体非阻塞 UDP LAN / TCP Broker 收发及 `GraphwarBackend` 接线实现（环回 UDP/TCP 与 `LanVBoxCore` 验收见 `re/tests/lan_broker_live_truth.rs`）。
 
 ---
 

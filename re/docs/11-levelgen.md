@@ -39,14 +39,14 @@ for i in 0..n:
 
 ## 3. 随机采样的证据与边界
 
-〔逐位〕`tools/capture_rand_values.js` 在 `0x47f700`（`next_u64`）记录某局前 120 个随机字（`fixtures/levelgen_draws.txt`）及同局 `AddObstacle` 报文（`fixtures/levelgen_obstacles.txt`）。跳过前三个随机字，从下标 3 开始，依次消费 40 个随机字，13 个障碍的 `x,y,r` 全部逐位相符。运行 `python3 tools/predict_obstacles.py --check` 可同时核对捕获值、正态尾部与拒绝重试。此处起点和耗字数只适用于这一局。
+〔逐位〕`re/tools/capture_rand_values.js` 在 `0x47f700`（`next_u64`）记录某局前 120 个随机字（`fixtures/levelgen_draws.txt`）及同局 `AddObstacle` 报文（`fixtures/levelgen_obstacles.txt`）。跳过前三个随机字，从下标 3 开始，依次消费 40 个随机字，13 个障碍的 `x,y,r` 全部逐位相符。运行 `python3 re/tools/predict_obstacles.py --check` 可同时核对捕获值、正态尾部与拒绝重试。此处起点和耗字数只适用于这一局。
 
 〔观测〕`0x4625b0` 取随机字低 8 位选桶 i，用高 52 位构成 `u ∈ [-1,1)`，令 `x = u * X[i]`。当 `|x| < X[i+1]` 时立即返回。余下分两支。
 
 - `i > 0` 时，`0x462642/0x46264e` 用 `F[i]` 和 `F[i+1]`。另抽 v，令 `y = F[i+1] + v * (F[i] - F[i+1])`，严格小于 `exp(-x²/2)` 才接受，否则从选桶重来。末桶 `X[256] = 0`，即使 x 为零也要取 v。`F[256] = 1`，没有越界读。
 - `i = 0` 时，`0x4626e0` 从开区间 (0,1) 取 a、b。用高 52 位拼成 [1,2) 的数再减 `1 - 2⁻⁵³`。设 `R = X[1]`、`t = ln(a)/R`。若 `t² > -2 ln(b)`，只重抽这对数。接受时 u 为负返回 `t - R`，否则返回 `R - t`。
 
-〔逐位〕`tools/normal_oracle.py` 比对两张表各 257 项与 1,035 个输入流的结果、耗字数。含全桶、正负尾部和连续拒绝。宿主提供 `exp/log`，其他平台的末位差异〔未知〕。
+〔逐位〕`re/tools/normal_oracle.py` 比对两张表各 257 项与 1,035 个输入流的结果、耗字数。含全桶、正负尾部和连续拒绝。宿主提供 `exp/log`，其他平台的末位差异〔未知〕。
 
 〔观测〕本仓库本地 AI 夹具旧种子 `[58; 32]` 的首次分歧在第 281 次正态采样。`0xdc791fe80c0db6ff` 选末桶，随后取 `0x20198dc4738ca955` 拒绝，第三字 `0x364d97151d627019` 命中。原版返回 `0xbff722fa74c0f702`〔逐位〕。之前直接重抽令随机流提前一字。`search_ai_seed` 本轮实跑旧种子 20 回合未结束，`[55; 32]` 第 7 回合结束。两条本地完局测试使用后者，沿用原上限和断言。回合数仅为本次回归观测。
 

@@ -41,6 +41,7 @@ The repository is strictly divided into two zones: the **recovered game project*
     ├── tests/                Binary-parity and replay acceptance test suite
     ├── examples/             CLI analysis and replay attribution tools
     ├── recovered-src/        Raw text scripts/scenes unpacked from Graphwar.pck
+    ├── annotations/          Per-module RE comments archived from master
     └── docs/                 Reverse-engineering documentation & mechanism guides
 ```
 
