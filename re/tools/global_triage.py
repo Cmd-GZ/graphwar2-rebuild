@@ -888,8 +888,15 @@ def observed_entries(ctx, starts, cov):
     for row in read_tsv(DENOM_TSV):
         android[row["android_addr"]].append(row)
     entries = read_tsv(ENTRIES, False)
-    if len(entries) != 126 or len({r["android"] for r in entries}) != len(entries):
+    android_addrs = [r["android"] for r in entries if r["android"] != "—"]
+    if len(entries) != 131 or len(set(android_addrs)) != len(android_addrs):
         raise ValueError("直接调用输入表缺项或重复，新增入口须同步登记执行证据")
+    # Linux-only verified entries inlined (or drop-glue-only) on Android.
+    linux_only = {
+        0x4581d0: ({0x437cff}, "no-loc:free", "Android 0x48e130 内联（函数名推断）"),
+        0x4f8770: ({0x3a3f8c}, "no-loc:inherent", "Android 内联（macOS 0x67770）"),
+        0x501d50: ({0x4e3ab2, 0x4feda3}, "no-loc:trait", "Android 仅保留 4 份 drop-glue（无独立 business 符号）"),
+    }
     drawers = fc.drawer_callbacks()
     out, files = {}, {}
     prev_end = 0
@@ -912,26 +919,6 @@ def observed_entries(ctx, starts, cov):
             raise ValueError("%#x 与 527 地址交集不符" % s)
         if set(members).intersection(T93_MANUAL_NA):
             raise ValueError("%#x 与 T93 重叠" % s)
-        matched = android[row["android"]]
-        if len(matched) != 1 or any(matched[0][k] != row[k] for k in ("module", "owner", "method")):
-            raise ValueError("%#x Android 同名符号不符" % s)
-        sibling = matched[0]
-        # Android groups by source method. The proxy alone carries the
-        # project's Location. Its parent still has a distinct Linux FDE.
-        via_child = s == 0x515320
-        if via_child:
-            proxy = drawers[-1]
-            children = android[proxy["android_body"]]
-            if (hard or proxy["linux_caller"] != row["linux"] or proxy["android_caller"] != row["android"]
-                    or row["probe"] != "tools/drawer_callbacks.py" or sibling["ours_src"] != "—"
-                    or len(children) != 1 or children[0]["src_fn_group"] != sibling["src_fn_group"]
-                    or children[0]["game_loc"] != "graphwar_backend.rs:359"
-                    or set(calls.get(s, ())) != {0x514ca5, 0x514e52}):
-                raise ValueError("0x515320 登记/重订阅调用或闭包分组不符")
-        verdict = "denom:in" if hard or via_child else "implemented/denom:no-loc"
-        if (sibling["form"] != "business" or sibling["verdict"] != verdict
-                or (sibling["game_loc"] == "0") != (hard is None)):
-            raise ValueError("%#x Android 源码分组不符" % s)
         probe = Path(row["probe"])
         if (probe.parts[:1] not in (("tools",), ("tests",)) or ".." in probe.parts
                 or not (Path(ROOT) / probe).is_file()):
@@ -940,24 +927,59 @@ def observed_entries(ctx, starts, cov):
             src = Path(REPO_ROOT) / "src" / mod
             paths = [src.with_suffix(".rs"), *sorted(src.glob("*.rs"))]
             files[mod] = [f for p in paths for f in fc.scan_file(str(p.relative_to(REPO_ROOT)))[0]]
-        # Android 的自由函数以 "_" 代表空 owner。这里要求源码扫描器也认作自由函数。
-        if owner == "_" and sibling["subclass"] != "no-loc:free":
-            raise ValueError(f"{s:#x} 自由函数与 Android 台账不一致")
-        bodies = entry_bodies(files[mod], owner, method, sibling["subclass"])
-        if len(bodies) != 1 or (not hard and not via_child and sibling["ours_src"] !=
-                                "%s:%d" % (bodies[0].file, bodies[0].line)):
-            raise ValueError("%#x 复原函数体或位置不符 %s" % (s, key))
-        rep = s
-        if hard:
-            c = cov[hard]
-            if c["module"] != mod + ".rs":
-                raise ValueError("%#x 527 模块不符" % hard)
-            if c["bucket"] in ("F1", "F2") and c["name"].endswith("::" + key):
-                rep = hard
-            elif c["bucket"] != "F3" or c["na_category"] != "na:ghidra-split" or hard == s:
-                raise ValueError("%#x 527 身份与 %s 不符" % (hard, key))
-        evidence = ("观测 FDE %#x..%#x，Android %s %s，计于 %#x，执行见 %s"
-                    % (s, e, row["android"], key, rep, probe))
+        if row["android"] == "—":
+            if s not in linux_only or hard is not None:
+                raise ValueError("%#x Android 缺失项未登记允许清单" % s)
+            exp_calls, subclass, android_note = linux_only[s]
+            if set(calls.get(s, ())) != exp_calls:
+                raise ValueError("%#x Linux 调用点与预期不符" % s)
+            if owner == "_" and subclass != "no-loc:free":
+                raise ValueError(f"{s:#x} 自由函数归类不一致")
+            bodies = entry_bodies(files[mod], owner, method, subclass)
+            if len(bodies) != 1:
+                raise ValueError("%#x 复原函数体不唯一 %s" % (s, key))
+            rep = s
+            evidence = ("观测 FDE %#x..%#x，%s，%s，计于 %#x，执行见 %s"
+                        % (s, e, android_note, key, rep, probe))
+        else:
+            matched = android[row["android"]]
+            if len(matched) != 1 or any(matched[0][k] != row[k] for k in ("module", "owner", "method")):
+                raise ValueError("%#x Android 同名符号不符" % s)
+            sibling = matched[0]
+            # Android groups by source method. The proxy alone carries the
+            # project's Location. Its parent still has a distinct Linux FDE.
+            via_child = s == 0x515320
+            if via_child:
+                proxy = drawers[-1]
+                children = android[proxy["android_body"]]
+                if (hard or proxy["linux_caller"] != row["linux"] or proxy["android_caller"] != row["android"]
+                        or row["probe"] != "tools/drawer_callbacks.py" or sibling["ours_src"] != "—"
+                        or len(children) != 1 or children[0]["src_fn_group"] != sibling["src_fn_group"]
+                        or children[0]["game_loc"] != "graphwar_backend.rs:359"
+                        or set(calls.get(s, ())) != {0x514ca5, 0x514e52}):
+                    raise ValueError("0x515320 登记/重订阅调用或闭包分组不符")
+            verdict = "denom:in" if hard or via_child else "implemented/denom:no-loc"
+            if (sibling["form"] != "business" or sibling["verdict"] != verdict
+                    or (sibling["game_loc"] == "0") != (hard is None)):
+                raise ValueError("%#x Android 源码分组不符" % s)
+            # Android 的自由函数以 "_" 代表空 owner。这里要求源码扫描器也认作自由函数。
+            if owner == "_" and sibling["subclass"] != "no-loc:free":
+                raise ValueError(f"{s:#x} 自由函数与 Android 台账不一致")
+            bodies = entry_bodies(files[mod], owner, method, sibling["subclass"])
+            if len(bodies) != 1 or (not hard and not via_child and sibling["ours_src"] !=
+                                    "%s:%d" % (bodies[0].file, bodies[0].line)):
+                raise ValueError("%#x 复原函数体或位置不符 %s" % (s, key))
+            rep = s
+            if hard:
+                c = cov[hard]
+                if c["module"] != mod + ".rs":
+                    raise ValueError("%#x 527 模块不符" % hard)
+                if c["bucket"] in ("F1", "F2") and c["name"].endswith("::" + key):
+                    rep = hard
+                elif c["bucket"] != "F3" or c["na_category"] != "na:ghidra-split" or hard == s:
+                    raise ValueError("%#x 527 身份与 %s 不符" % (hard, key))
+            evidence = ("观测 FDE %#x..%#x，Android %s %s，计于 %#x，执行见 %s"
+                        % (s, e, row["android"], key, rep, probe))
         for addr in members:
             if addr == hard:   # 已有 F1/F2 或 na:ghidra-split。保留 L1 原行。
                 continue
@@ -3970,6 +3992,8 @@ def main(argv=None):
     p.add_argument("--out", metavar="PATH", help="TSV 写到别处（默认 fixtures/global_triage.tsv）")
     p.add_argument("--self-check", action="store_true",
                    help="自校验 S1/S2/S3/S4（只读，不写 fixtures）；可配 --baseline <--no-manual 的输出>")
+    p.add_argument("--check-entries", action="store_true",
+                   help="只读核对 fixtures/global_triage_entries.tsv 与全部 L6 入口（不写文件）")
     p.add_argument("--baseline", metavar="PATH", help="--self-check 的基线（--no-manual --out 的产物）")
     p.add_argument("--write-diff", metavar="OLD_TSV",
                    help="写 fixtures/global_triage_refresh_diff.tsv（逐行改判台账），OLD_TSV = 旧快照")
@@ -3993,6 +4017,15 @@ def main(argv=None):
         return cmd_android_census(a)
     if a.self_check:
         return cmd_self_check(a)
+    if a.check_entries:
+        ctx, starts, _ = build_index(verbose=False)
+        cov = {int(r["addr"], 16): r for r in read_cov()}
+        changes = observed_entries(ctx, starts, cov)
+        rows = read_tsv(ENTRIES, False)
+        linux_only_n = sum(1 for r in rows if r["android"] == "—")
+        print("entries OK: %d rows (%d android-paired + %d linux-only), L6 overrides: %d"
+              % (len(rows), len(rows) - linux_only_n, linux_only_n, len(changes)))
+        return 0
     if a.write_diff:
         return cmd_write_diff(a.write_diff, a.out)
     ctx, starts, data, rows = build_all(verbose=True, use_manual=not a.no_manual, use_entries=not a.no_entries)

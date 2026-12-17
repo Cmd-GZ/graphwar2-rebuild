@@ -159,6 +159,7 @@ def rows():
             assert all('points' in poly for poly in out['arrows'])
             yield dict(mode=mode, step=i, local=local, bots=bots,
                        events=[{name: data} for name, data in events], **out)
+        assert 0x462b50 in r.visits and r.visits.count(0x462b50) == 30
 
 
 if __name__ == '__main__':

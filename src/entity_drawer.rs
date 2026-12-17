@@ -1095,7 +1095,7 @@ mod node_class {
                 closing_ticks: HashMap::new(),
                 sprites: Default::default(),
                 name_labels: HashMap::new(),
-                kernel_dirty: false,
+                kernel_dirty: true,
                 backend: None,
                 show_names: true,
                 team_color: DEFAULT_TEAM_COLOR,

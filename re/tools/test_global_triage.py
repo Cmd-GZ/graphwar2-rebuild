@@ -372,6 +372,30 @@ class GlobalEntryChecks(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, reason):
                     gt.observed_entries(self.ctx, self.starts, self.cov)
 
+    def test_waveb_verified_entries(self):
+        actual = gt.observed_entries(self.ctx, self.starts, self.cov)
+        for pc, suffix in (
+            (0x4581d0, "::_::get_global_server_address"),
+            (0x4b3ff0, "::EntityDrawer::init"),
+            (0x4c4ba0, "::GraphwarSetupControl::on_visibility_change"),
+            (0x4f8770, "::GraphwarPlayerScreenControl::new"),
+            (0x501d50, "::TimeProbe::drop"),
+        ):
+            r = actual[pc]
+            self.assertEqual((r["cls"], r["sub"], r["layer"]), (gt.CLS_IMPL, "entry:no-loc", "L6-entry"))
+            self.assertTrue(r["name"].endswith(suffix))
+        source = gt.read_tsv(gt.ENTRIES, False)
+        read = gt.read_tsv
+        rogue = copy.deepcopy(source)
+        rogue[0]["android"] = "—"
+        with mock.patch.object(gt, "read_tsv", lambda p, *a: rogue if p == gt.ENTRIES else read(p, *a)):
+            with self.assertRaisesRegex(ValueError, "允许清单"):
+                gt.observed_entries(self.ctx, self.starts, self.cov)
+        calls, _, _ = self.ctx.index()
+        with mock.patch.dict(calls, {0x4f8770: []}):
+            with self.assertRaisesRegex(ValueError, "调用点"):
+                gt.observed_entries(self.ctx, self.starts, self.cov)
+
     def test_button_ready_and_nan_comparisons(self):
         # ASCII NAN as an integer coincides with the last byte of a lea.
         target = int.from_bytes(b"NAN", "little")

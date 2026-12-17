@@ -1,0 +1,8 @@
+{"case":"silent_zero","entry":"0x501d50","label":"q","secs":0,"nanos":0,"always_print":false,"printed":false,"output":null,"dt_bits":null,"deallocated":true}
+{"case":"silent_below_threshold","entry":"0x501d50","label":"q","secs":0,"nanos":4999999,"always_print":false,"printed":false,"output":null,"dt_bits":null,"deallocated":true}
+{"case":"silent_exact_boundary","entry":"0x501d50","label":"q","secs":0,"nanos":5000000,"always_print":false,"printed":false,"output":null,"dt_bits":null,"deallocated":true}
+{"case":"print_above_threshold","entry":"0x501d50","label":"q","secs":0,"nanos":5000001,"always_print":false,"printed":true,"output":"q: dt:0.005000001\n","dt_bits":"1b44668ce17a743f","deallocated":true}
+{"case":"print_physics_report","entry":"0x501d50","label":"physics","secs":0,"nanos":250000000,"always_print":false,"printed":true,"output":"physics: dt:0.25\n","dt_bits":"000000000000d03f","deallocated":true}
+{"case":"print_always_zero","entry":"0x501d50","label":"src/graphwar_function_input.rs:519","secs":0,"nanos":0,"always_print":true,"printed":true,"output":"src/graphwar_function_input.rs:519: dt:0.0\n","dt_bits":"0000000000000000","deallocated":true}
+{"case":"print_empty_zero_cap","entry":"0x501d50","label":"","secs":1,"nanos":5000000,"always_print":false,"printed":true,"output":": dt:1.005\n","dt_bits":"14ae47e17a14f03f","deallocated":false}
+{"case":"print_large_u64_secs","entry":"0x501d50","label":"long","secs":8589934592,"nanos":500000000,"always_print":false,"printed":true,"output":"long: dt:8589934592.5\n","dt_bits":"0000040000000042","deallocated":true}

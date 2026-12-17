@@ -691,10 +691,10 @@ mod node_class {
         /// Synchronizes active soldier selection, read-only spectator text, local new-turn focus,
         /// and the function mode icon button each frame.
         fn process(&mut self, _delta: f64) {
+            let _probe =
+                crate::time_probe::TimeProbe::new("src/graphwar_function_input.rs:519", false);
             #[cfg(not(feature = "player-build"))]
-            {
-                self.diagnostics.process_calls += 1;
-            }
+            { self.diagnostics.process_calls += 1; }
             let Some(root) = self.root_node() else {
                 return;
             };
