@@ -799,7 +799,7 @@ mod node_class {
             else {
                 return;
             };
-            let backend = root.bind().backend.clone();
+            let backend = root.bind().get_graphwar_backend();
             self.backend = Some(Rc::downgrade(&backend));
             let mut backend = backend.borrow_mut();
             let mut add = self.to_gd();

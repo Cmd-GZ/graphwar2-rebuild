@@ -2446,12 +2446,12 @@ impl GraphwarRootNode {
 
     /// Returns a shared handle to the root texture loader.
     pub fn texture_loader(&self) -> Rc<RefCell<GodotTextureLoader>> {
-        self.texture_loader.clone()
+        self.get_texture_loader()
     }
 
     /// Returns a shared handle to the root player configuration.
     pub fn player_config(&self) -> Rc<RefCell<GraphwarPlayerConfig>> {
-        self.player_config.clone()
+        self.get_player_config()
     }
 
     /// Returns a shared handle to the active `PlayScreen` HUD controller, if mounted.

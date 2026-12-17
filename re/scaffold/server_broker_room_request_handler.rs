@@ -5,13 +5,11 @@
 use super::server_broker_request_connection::ServerBrokerRequestConnectionServer;
 use crate::graphwar_event::{GraphwarEvent, VersionInfoEvent};
 use crate::graphwar_id_maker::GraphwarIdMaker;
-use crate::graphwar_server_connection_handler::{ServerListener, ServerStream};
-use crate::graphwar_stream_buffer::GraphwarStreamBuffer;
+use crate::graphwar_server_connection_handler::ServerListener;
 use crate::server_broker_request_connection::MSG_NONBLOCKING;
 use std::collections::HashMap;
 use std::io;
 use std::net::{Ipv6Addr, TcpListener};
-use std::time::Instant;
 
 /// 〔观测〕0x1ac03e..0x1ac05f。两个表独立增长，版本表只记录已收到版本的连接。
 #[repr(C)]
@@ -61,15 +59,8 @@ impl<L: ServerListener> ServerBrokerRoomRequestHandler<L> {
             log(72, format_args!("New connection from {addr}."));
             // 0x1ab7b8 指向 GraphwarIdMaker::get_unique_id::CURRENT_ID。
             let id = GraphwarIdMaker::get_unique_id();
-            stream.set_nonblocking(true).expect(MSG_NONBLOCKING);
-            self.connections.insert(
-                id,
-                ServerBrokerRequestConnectionServer {
-                    peer_addr: addr,
-                    buffer: GraphwarStreamBuffer::new(stream),
-                    connected_at: Instant::now(),
-                },
-            );
+            self.connections
+                .insert(id, ServerBrokerRequestConnectionServer::new(stream, addr));
             accepted.push(id);
         }
         accepted

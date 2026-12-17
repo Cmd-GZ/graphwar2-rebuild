@@ -52,28 +52,6 @@ impl GraphwarDrawUtil {
         Self::from_modules(&client.modules.borrow())
     }
 
-    pub fn is_reversed(client: Option<&GraphwarGameClient>) -> bool {
-        let overview = Self::get_team_overview(client);
-        (!overview.has_local_team1 && overview.has_local_team2)
-            || (!overview.team1_on_turn && overview.team2_on_turn)
-    }
-
-    #[cfg(feature = "gdext-bindings")]
-    pub fn set_plane_transform(
-        control: &mut godot::obj::Gd<godot::classes::Control>,
-        client: Option<&GraphwarGameClient>,
-    ) {
-        use godot::builtin::{Transform2D, Vector2};
-        let size = control.get_size();
-        let unit = size.x / 50.0;
-        let x_scale = if Self::is_reversed(client) { -unit } else { unit };
-        control.draw_set_transform_matrix(Transform2D::from_cols(
-            Vector2::new(x_scale, 0.0),
-            Vector2::new(0.0, -unit),
-            size * 0.5,
-        ));
-    }
-
     pub(crate) fn from_modules(modules: &GraphwarModuleContainer) -> TeamOverview {
         let mut overview = TeamOverview::default();
         let local = modules.get_module::<GraphwarLocalPlayerManager>().unwrap();

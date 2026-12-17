@@ -553,7 +553,7 @@ mod node_class {
             else {
                 return;
             };
-            let backend = root.bind().backend.clone();
+            let backend = root.bind().get_graphwar_backend();
             self.backend = Some(Rc::downgrade(&backend));
             let mut info = self.to_gd();
             let mut tick = self.to_gd();

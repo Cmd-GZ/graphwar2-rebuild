@@ -652,7 +652,7 @@ impl IVBoxContainer for GraphwarLanVBox {
         let Some(root) = self.root_node() else { return };
         let (backend, textures) = {
             let node = root.bind();
-            (node.backend.clone(), node.texture_loader())
+            (node.get_graphwar_backend(), node.get_texture_loader())
         };
         let directory = backend.borrow();
         if self.show_global {
@@ -736,18 +736,7 @@ impl GraphwarLanVBox {
                 let backend = backend.clone();
                 join.bind_mut().add_pressed_callback(Box::new(move |_| {
                     // Resolve the live room address at click time and release the borrow before sending.
-                    let target = {
-                        let b = backend.borrow();
-                        b.lan_broadcaster
-                            .as_ref()
-                            .and_then(|lan| lan.get_game_info(&addr))
-                            .or_else(|| {
-                                b.broker
-                                    .as_ref()
-                                    .and_then(|broker| broker.get_game_info(&addr))
-                            })
-                            .map(|current| current.address)
-                    };
+                    let target = Self::get_join_address(&backend, &addr);
                     if let Some(target) = target {
                         let _ = sender.send(target);
                     }

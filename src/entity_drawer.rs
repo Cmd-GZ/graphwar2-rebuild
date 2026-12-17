@@ -1152,7 +1152,7 @@ mod node_class {
                 let Some(root) = self.scene_root() else {
                     return;
                 };
-                let loader = root.bind().texture_loader();
+                let loader = root.bind().get_texture_loader();
                 self.show_names = root.bind().play_screen_show_names();
                 self.layout_live_entities(client, &loader.borrow());
             } else {
@@ -1283,7 +1283,7 @@ mod node_class {
             let Some(root) = self.scene_root() else {
                 return;
             };
-            let backend = root.bind().backend.clone();
+            let backend = root.bind().get_graphwar_backend();
             self.backend = Some(Rc::downgrade(&backend));
             let mut backend = backend.borrow_mut();
             for event in entity_drawer::READY_EVENTS {
