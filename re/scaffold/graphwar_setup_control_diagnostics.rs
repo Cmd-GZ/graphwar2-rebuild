@@ -1,6 +1,165 @@
-// 开发版 Godot 自测接口。通过 include! 与节点共用模块和私有字段。
+// 开发版 Godot 自测接口。通过 include! 与节点共用模块，诊断状态存于侧挂表不占节点布局。
 use crate::_scaffold::api::join_text;
 use crate::graphwar_setup_control::SetupAction;
+use std::collections::HashMap;
+
+struct SetupControlDiagnostics {
+    options: SetupOptions,
+    entries: Vec<PlayerEntry>,
+    room_name: GString,
+    title: GString,
+    chat_log: Vec<String>,
+    icon_keys: [u8; 2],
+    wired: i64,
+    missing: Rc<RefCell<Vec<String>>>,
+    ready_calls: i64,
+    text_change_calls: i64,
+    visibility_change_calls: i64,
+    chat_submitted_calls: i64,
+    title_update_calls: i64,
+    options_changed_calls: i64,
+}
+
+impl Default for SetupControlDiagnostics {
+    fn default() -> Self {
+        Self {
+            options: ROOM_DEFAULT_OPTIONS,
+            entries: Vec::new(),
+            room_name: GString::new(),
+            title: GString::new(),
+            chat_log: Vec::new(),
+            icon_keys: [setup::CLEAR_STATE_DEFAULT_ICON_KEY; 2],
+            wired: 0,
+            missing: Rc::new(RefCell::new(Vec::new())),
+            ready_calls: 0,
+            text_change_calls: 0,
+            visibility_change_calls: 0,
+            chat_submitted_calls: 0,
+            title_update_calls: 0,
+            options_changed_calls: 0,
+        }
+    }
+}
+
+thread_local! {
+    static SETUP_DIAGNOSTICS: RefCell<HashMap<usize, SetupControlDiagnostics>> =
+        RefCell::new(HashMap::new());
+}
+
+fn reset_setup_diagnostics(key: usize) {
+    let _ = SETUP_DIAGNOSTICS.try_with(|map| {
+        if let Ok(mut guard) = map.try_borrow_mut() {
+            guard.remove(&key);
+        }
+    });
+}
+
+impl Drop for GraphwarSetupControl {
+    fn drop(&mut self) {
+        reset_setup_diagnostics(self.base.obj_sys() as usize);
+    }
+}
+
+impl GraphwarSetupControl {
+    fn diag_key(&self) -> usize {
+        self.base.obj_sys() as usize
+    }
+
+    fn with_diag<R>(&self, f: impl FnOnce(&SetupControlDiagnostics) -> R) -> R {
+        let key = self.diag_key();
+        SETUP_DIAGNOSTICS.with(|map| {
+            let mut guard = map.borrow_mut();
+            let entry = guard.entry(key).or_default();
+            f(entry)
+        })
+    }
+
+    fn with_diag_mut<R>(&self, f: impl FnOnce(&mut SetupControlDiagnostics) -> R) -> R {
+        let key = self.diag_key();
+        SETUP_DIAGNOSTICS.with(|map| {
+            let mut guard = map.borrow_mut();
+            let entry = guard.entry(key).or_default();
+            f(entry)
+        })
+    }
+
+    fn diag_inc_ready(&self) {
+        self.with_diag_mut(|d| d.ready_calls += 1);
+    }
+
+    fn diag_inc_wired(&self) {
+        self.with_diag_mut(|d| d.wired += 1);
+    }
+
+    fn diag_push_missing(&self, entry: String) {
+        self.with_diag_mut(|d| d.missing.borrow_mut().push(entry));
+    }
+
+    fn diag_record_connected(&self, connected: [bool; 3]) {
+        use setup::SetupSignalSource::{Child, ParentDescendant, SelfNode};
+        self.with_diag_mut(|d| {
+            for ((source, _, _), ok) in setup::READY_SIGNAL_WIRINGS.into_iter().zip(connected) {
+                if ok {
+                    d.wired += 1;
+                } else {
+                    let name = match source {
+                        SelfNode => "self",
+                        Child(name) | ParentDescendant(name) => name,
+                    };
+                    d.missing.borrow_mut().push(name.to_owned());
+                }
+            }
+        });
+    }
+
+    fn diag_inc_visibility_change(&self) {
+        self.with_diag_mut(|d| d.visibility_change_calls += 1);
+    }
+
+    fn diag_on_text_change(&self, text: GString) {
+        self.with_diag_mut(|d| {
+            d.text_change_calls += 1;
+            d.room_name = text;
+        });
+    }
+
+    fn diag_on_force_title_update(&self) {
+        self.with_diag_mut(|d| {
+            d.title_update_calls += 1;
+            let names = d.options.names();
+            d.title = GString::from(names.join(" ").as_str());
+        });
+    }
+
+    fn diag_clear_state_pure(&self) {
+        self.with_diag_mut(|d| {
+            let reset = setup::clear_state_pure(&mut d.chat_log, &mut d.icon_keys);
+            assert_eq!(reset, setup::CLEAR_STATE_ICON_BUTTON_OFFSETS.len());
+        });
+    }
+
+    fn diag_on_chat_submitted(&self, text_str: &str) {
+        self.with_diag_mut(|d| {
+            d.chat_submitted_calls += 1;
+            if d.chat_log.len() >= 8 {
+                d.chat_log.remove(0);
+            }
+            d.chat_log.push(text_str.to_owned());
+        });
+    }
+
+    fn diag_bump_options_changed(&self) -> (i64, i64, i64, i64) {
+        self.with_diag_mut(|d| {
+            d.options_changed_calls += 1;
+            (
+                d.options.axis.as_u8() as i64,
+                d.options.function.as_u8() as i64,
+                d.options.turns.as_u8() as i64,
+                d.options.time.as_u8() as i64,
+            )
+        })
+    }
+}
 
 #[godot_api(secondary)]
 impl GraphwarSetupControl {
@@ -49,110 +208,110 @@ impl GraphwarSetupControl {
     /// `_ready` 里真连上了几条（期望 3；缺节点时更小）。
     #[func]
     fn wired_count(&self) -> i64 {
-        self.wired
+        self.with_diag(|d| d.wired)
     }
 
     /// 没找到 / 没连上的节点名（`|` 分隔）。
     #[func]
     fn missing_nodes(&self) -> GString {
-        GString::from(join_text(&self.missing.borrow()).as_str())
+        self.with_diag(|d| GString::from(join_text(&d.missing.borrow()).as_str()))
     }
 
     /// 标题字符串（`force_title_update` 的产物）。
     #[func]
     fn title_text(&self) -> GString {
-        self.title.clone()
+        self.with_diag(|d| d.title.clone())
     }
 
     /// 房间名（`on_text_change` 收到的最新文本）。
     #[func]
     fn room_name(&self) -> GString {
-        self.room_name.clone()
+        self.with_diag(|d| d.room_name.clone())
     }
 
     /// 聊天记录（`|` 分隔）。
     #[func]
     fn chat_log(&self) -> GString {
-        GString::from(join_text(&self.chat_log).as_str())
+        self.with_diag(|d| GString::from(join_text(&d.chat_log).as_str()))
     }
 
     /// 轴模式循环到下一档（**推断**的点击循环；原版没给这个按钮连 `pressed`）。
     #[func]
     fn cycle_axis_mode(&mut self) -> i64 {
-        self.options.axis = self.options.axis.next();
+        self.with_diag_mut(|d| d.options.axis = d.options.axis.next());
         self.after_options_changed()
     }
 
     /// 函数模式切换另一档。
     #[func]
     fn cycle_function_mode(&mut self) -> i64 {
-        self.options.function = self.options.function.next();
+        self.with_diag_mut(|d| d.options.function = d.options.function.next());
         self.after_options_changed()
     }
 
     /// 回合模式切换另一档。
     #[func]
     fn cycle_turns_mode(&mut self) -> i64 {
-        self.options.turns = self.options.turns.next();
+        self.with_diag_mut(|d| d.options.turns = d.options.turns.next());
         self.after_options_changed()
     }
 
     /// 回合时限循环到下一档（六档循环；原版观测到按 1 次 → `01:59`、按 2 次 → `02:59`）。
     #[func]
     fn cycle_time_mode(&mut self) -> i64 {
-        self.options.time = self.options.time.next();
+        self.with_diag_mut(|d| d.options.time = d.options.time.next());
         self.after_options_changed()
     }
 
     /// 轴模式判别值。
     #[func]
     fn axis_mode(&self) -> i64 {
-        self.options.axis.as_u8() as i64
+        self.with_diag(|d| d.options.axis.as_u8() as i64)
     }
 
     /// 函数模式判别值。
     #[func]
     fn function_mode(&self) -> i64 {
-        self.options.function.as_u8() as i64
+        self.with_diag(|d| d.options.function.as_u8() as i64)
     }
 
     /// 回合模式判别值。
     #[func]
     fn turns_mode(&self) -> i64 {
-        self.options.turns.as_u8() as i64
+        self.with_diag(|d| d.options.turns.as_u8() as i64)
     }
 
     /// 回合时限判别值。
     #[func]
     fn time_mode(&self) -> i64 {
-        self.options.time.as_u8() as i64
+        self.with_diag(|d| d.options.time.as_u8() as i64)
     }
 
     /// 四格的线上名字（`|` 分隔，顺序 axis / function / turn / time）。
     #[func]
     fn options_names(&self) -> GString {
-        GString::from(self.options.names().join("|").as_str())
+        self.with_diag(|d| GString::from(d.options.names().join("|").as_str()))
     }
 
     /// 四格的图标路径（`|` 分隔，同样四格顺序）。
     #[func]
     fn options_icons(&self) -> GString {
-        GString::from(self.options.icons().join("|").as_str())
+        self.with_diag(|d| GString::from(d.options.icons().join("|").as_str()))
     }
 
     /// 回合时限的计时器标签（`02:59` 等）；无限档返回 `"inf"`（原版显示什么**未知**）。
     #[func]
     fn timer_label(&self) -> GString {
-        match self.options.timer_label() {
+        self.with_diag(|d| match d.options.timer_label() {
             Some(label) => GString::from(label.as_str()),
             None => GString::from("inf"),
-        }
+        })
     }
 
     /// 这一屏显示不显示倒计时。
     #[func]
     fn has_turn_clock(&self) -> bool {
-        self.options.has_turn_clock()
+        self.with_diag(|d| d.options.has_turn_clock())
     }
 
     /// 加一个人类玩家，返回新的条目数。
@@ -160,8 +319,10 @@ impl GraphwarSetupControl {
     fn add_human(&mut self, name: GString, team: i64, soldiers: i64) -> i64 {
         let team = team_of(team);
         let soldiers = soldiers.clamp(0, setup::MAX_SOLDIERS_PER_PLAYER as i64) as u8;
-        self.entries.push(PlayerEntry::human(name.to_string(), team, soldiers));
-        self.entries.len() as i64
+        self.with_diag_mut(|d| {
+            d.entries.push(PlayerEntry::human(name.to_string(), team, soldiers));
+            d.entries.len() as i64
+        })
     }
 
     /// 加一个 Bot（难度档 `0..=5`），返回新的条目数。
@@ -170,65 +331,69 @@ impl GraphwarSetupControl {
         let team = team_of(team);
         let soldiers = soldiers.clamp(0, setup::MAX_SOLDIERS_PER_PLAYER as i64) as u8;
         let level = level.clamp(0, 5) as u8;
-        self.entries
-            .push(PlayerEntry::bot(level, name.to_string(), team, soldiers));
-        self.entries.len() as i64
+        self.with_diag_mut(|d| {
+            d.entries
+                .push(PlayerEntry::bot(level, name.to_string(), team, soldiers));
+            d.entries.len() as i64
+        })
     }
 
     /// `AddSoldierButton`：给第 `index` 行加一个士兵（饱和在 5）。
     #[func]
     fn add_soldier(&mut self, index: i64) -> bool {
-        match self.entries.get_mut(index.max(0) as usize) {
+        self.with_diag_mut(|d| match d.entries.get_mut(index.max(0) as usize) {
             Some(entry) => entry.add_soldier(),
             None => false,
-        }
+        })
     }
 
     /// `RemoveSoldierButton`：给第 `index` 行减一个士兵（饱和在 0）。
     #[func]
     fn remove_soldier(&mut self, index: i64) -> bool {
-        match self.entries.get_mut(index.max(0) as usize) {
+        self.with_diag_mut(|d| match d.entries.get_mut(index.max(0) as usize) {
             Some(entry) => entry.remove_soldier(),
             None => false,
-        }
+        })
     }
 
     /// `ChangeTeamButton`：第 `index` 行换队。
     #[func]
     fn change_team(&mut self, index: i64) -> bool {
-        match self.entries.get_mut(index.max(0) as usize) {
+        self.with_diag_mut(|d| match d.entries.get_mut(index.max(0) as usize) {
             Some(entry) => {
                 entry.change_team();
                 true
             }
             None => false,
-        }
+        })
     }
 
     /// 现在有几行玩家。
     #[func]
     fn entry_count(&self) -> i64 {
-        self.entries.len() as i64
+        self.with_diag(|d| d.entries.len() as i64)
     }
 
     /// 每行 `name:team:soldiers[:botN]`，`|` 分隔。
     #[func]
     fn entries_text(&self) -> GString {
-        let rows: Vec<String> = self
-            .entries
-            .iter()
-            .map(|entry| {
-                let team = match entry.team {
-                    Team::One => "1",
-                    Team::Two => "2",
-                };
-                match entry.bot_level {
-                    Some(level) => format!("{}:{}:{}:bot{}", entry.name, team, entry.soldiers, level),
-                    None => format!("{}:{}:{}", entry.name, team, entry.soldiers),
-                }
-            })
-            .collect();
-        GString::from(rows.join("|").as_str())
+        self.with_diag(|d| {
+            let rows: Vec<String> = d
+                .entries
+                .iter()
+                .map(|entry| {
+                    let team = match entry.team {
+                        Team::One => "1",
+                        Team::Two => "2",
+                    };
+                    match entry.bot_level {
+                        Some(level) => format!("{}:{}:{}:bot{}", entry.name, team, entry.soldiers, level),
+                        None => format!("{}:{}:{}", entry.name, team, entry.soldiers),
+                    }
+                })
+                .collect();
+            GString::from(rows.join("|").as_str())
+        })
     }
 
     /// ` Start `：有对手 → 发 `start_requested` 并返回 `true`；没对手 → **纯静默**，返回 `false`。
@@ -237,7 +402,8 @@ impl GraphwarSetupControl {
     /// 不加 Bot 直接 Start 是**静默无操作**（`docs/16` §2.1.5）。
     #[func]
     fn start(&mut self) -> bool {
-        match setup::start_action(&self.entries) {
+        let action = self.with_diag(|d| setup::start_action(&d.entries));
+        match action {
             SetupAction::StartMatch => {
                 self.emit_start_requested();
                 true
@@ -258,36 +424,36 @@ impl GraphwarSetupControl {
     /// `_ready` 被调到几次。
     #[func]
     fn ready_call_count(&self) -> i64 {
-        self.ready_calls
+        self.with_diag(|d| d.ready_calls)
     }
 
     /// `on_text_change` 被调到几次。
     #[func]
     fn text_change_count(&self) -> i64 {
-        self.text_change_calls
+        self.with_diag(|d| d.text_change_calls)
     }
 
     /// `on_visibility_change` 被调到几次。
     #[func]
     fn visibility_change_count(&self) -> i64 {
-        self.visibility_change_calls
+        self.with_diag(|d| d.visibility_change_calls)
     }
 
     /// `on_chat_submitted` 被调到几次。
     #[func]
     fn chat_submitted_count(&self) -> i64 {
-        self.chat_submitted_calls
+        self.with_diag(|d| d.chat_submitted_calls)
     }
 
     /// `force_title_update` 被调到几次。
     #[func]
     fn title_update_count(&self) -> i64 {
-        self.title_update_calls
+        self.with_diag(|d| d.title_update_calls)
     }
 
     /// `options_changed` 发了几次。
     #[func]
     fn options_changed_count(&self) -> i64 {
-        self.options_changed_calls
+        self.with_diag(|d| d.options_changed_calls)
     }
 }

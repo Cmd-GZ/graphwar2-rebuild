@@ -1,7 +1,8 @@
-// 开发版 Godot 自测接口。通过 include! 与节点共用模块和私有字段。
+// 开发版 Godot 自测接口。通过 include! 与节点共用模块，诊断状态存于侧挂表不占节点布局。
 use crate::_scaffold::api::join_text;
 use crate::graphwar_team_manager::GraphwarTeam;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 #[derive(Default)]
@@ -25,29 +26,118 @@ struct InputDiagnostics {
     wired: i64,
 }
 
+thread_local! {
+    static INPUT_DIAGNOSTICS: RefCell<HashMap<usize, InputDiagnostics>> =
+        RefCell::new(HashMap::new());
+}
+
+fn reset_input_diagnostics(key: usize) {
+    let _ = INPUT_DIAGNOSTICS.try_with(|map| {
+        if let Ok(mut guard) = map.try_borrow_mut() {
+            guard.remove(&key);
+        }
+    });
+}
+
+impl Drop for GraphwarFunctionInput {
+    fn drop(&mut self) {
+        reset_input_diagnostics(self.base.obj_sys() as usize);
+    }
+}
+
 impl GraphwarFunctionInput {
+    fn diag_key(&self) -> usize {
+        self.base.obj_sys() as usize
+    }
+
+    fn with_diag<R>(&self, f: impl FnOnce(&InputDiagnostics) -> R) -> R {
+        let key = self.diag_key();
+        INPUT_DIAGNOSTICS.with(|map| {
+            let mut guard = map.borrow_mut();
+            let entry = guard.entry(key).or_default();
+            f(entry)
+        })
+    }
+
+    fn with_diag_mut<R>(&self, f: impl FnOnce(&mut InputDiagnostics) -> R) -> R {
+        let key = self.diag_key();
+        INPUT_DIAGNOSTICS.with(|map| {
+            let mut guard = map.borrow_mut();
+            let entry = guard.entry(key).or_default();
+            f(entry)
+        })
+    }
+
+    fn diag_inc_wired(&self) {
+        self.with_diag_mut(|d| d.wired += 1);
+    }
+
+    fn diag_push_connect_error(&self, entry: String) {
+        self.with_diag_mut(|d| d.connect_errors.push(entry));
+    }
+
+    fn diag_inc_text_change(&self) {
+        self.with_diag_mut(|d| d.text_change_calls += 1);
+    }
+
+    fn diag_inc_size_changed(&self) {
+        self.with_diag_mut(|d| d.size_changed_calls += 1);
+    }
+
+    fn diag_inc_ready(&self) {
+        self.with_diag_mut(|d| d.ready_calls += 1);
+    }
+
+    fn diag_inc_process(&self) {
+        self.with_diag_mut(|d| d.process_calls += 1);
+    }
+
+    fn diag_inc_gui_input(&self) {
+        self.with_diag_mut(|d| d.gui_input_calls += 1);
+    }
+
+    fn diag_inc_insert(&self) {
+        self.with_diag_mut(|d| d.insert_count += 1);
+    }
+
     fn observe_submit(&mut self, text: GString) {
-        self.diagnostics.submit_calls += 1;
+        let callables = self.with_diag_mut(|d| {
+            d.submit_calls += 1;
+            d.fire_callables.clone()
+        });
         let arg = text.to_variant();
-        for callable in &self.diagnostics.fire_callables {
+        for callable in &callables {
             callable.call(std::slice::from_ref(&arg));
         }
-        self.diagnostics.submit_emits += 1;
+        self.with_diag_mut(|d| d.submit_emits += 1);
         let err = self.base_mut().emit_signal("function_submitted", &[arg]);
         if err != godot::global::Error::OK {
-            self.diagnostics.emit_errors.push(format!("function_submitted: {err:?}"));
+            self.with_diag_mut(|d| {
+                d.emit_errors.push(format!("function_submitted: {err:?}"));
+            });
         }
     }
 
     fn observe_update(&mut self, raw: &str) {
-        self.diagnostics.force_update_calls += 1;
         let stripped = GString::from(finput::strip_spaces(raw).as_str());
-        if self.diagnostics.expression != stripped {
-            self.diagnostics.expression = stripped.clone();
-            self.diagnostics.expression_emits += 1;
-            let err = self.base_mut().emit_signal("expression_changed", &[stripped.to_variant()]);
+        let changed = self.with_diag_mut(|d| {
+            d.force_update_calls += 1;
+            if d.expression != stripped {
+                d.expression = stripped.clone();
+                d.expression_emits += 1;
+                true
+            } else {
+                false
+            }
+        });
+        if changed {
+            let err = self
+                .base_mut()
+                .emit_signal("expression_changed", &[stripped.to_variant()]);
             if err != godot::global::Error::OK {
-                self.diagnostics.emit_errors.push(format!("expression_changed: {err:?}"));
+                self.with_diag_mut(|d| {
+                    d.emit_errors.push(format!("expression_changed: {err:?}"));
+                });
             }
         }
     }
@@ -131,22 +221,24 @@ impl GraphwarFunctionInput {
     /// 最近一次去空格之后的表达式。
     #[func]
     fn expression(&self) -> GString {
-        self.diagnostics.expression.clone()
+        self.with_diag(|d| d.expression.clone())
     }
 
     /// **机制 3 的替代方案**：登记一个 `Callable`，返回现在有几个。
     #[func]
     fn subscribe(&mut self, cb: Callable) -> i64 {
-        if cb.is_valid() {
-            self.diagnostics.fire_callables.push(cb);
-        }
-        self.diagnostics.fire_callables.len() as i64
+        self.with_diag_mut(|d| {
+            if cb.is_valid() {
+                d.fire_callables.push(cb);
+            }
+            d.fire_callables.len() as i64
+        })
     }
 
     /// **机制 3 的原版形态**：设那个**单个** dyn 回调（原版 `[+0x68]` 就只有一个）。
     #[func]
     fn subscribe_native_probe(&mut self) -> bool {
-        let capture = self.diagnostics.native_capture.clone();
+        let capture = self.with_diag(|d| d.native_capture.clone());
         self.set_button_callback(Box::new(move |text: &str| {
             capture.borrow_mut().push(text.to_owned());
         }));
@@ -156,7 +248,7 @@ impl GraphwarFunctionInput {
     /// `_ready` 成功连接的信号数，包括根窗口的 `size_changed` 和自身的两条文本信号。
     #[func]
     fn wired_count(&self) -> i64 {
-        self.diagnostics.wired
+        self.with_diag(|d| d.wired)
     }
 
     /// `_ready` 里连不上的信号（`信号名: 错误码`，`|` 分隔）。
@@ -164,85 +256,89 @@ impl GraphwarFunctionInput {
     /// 非空就是"原版那条 connect 在本机 Godot 上连不上"的证据。
     #[func]
     fn connect_errors(&self) -> GString {
-        GString::from(join_text(&self.diagnostics.connect_errors).as_str())
+        self.with_diag(|d| GString::from(join_text(&d.connect_errors).as_str()))
     }
 
     /// 引擎对该节点派发 `gui_input` 的次数。
     #[func]
     fn gui_input_call_count(&self) -> i64 {
-        self.diagnostics.gui_input_calls
+        self.with_diag(|d| d.gui_input_calls)
     }
 
     /// `on_text_change` 被调到几次。
     #[func]
     fn text_change_count(&self) -> i64 {
-        self.diagnostics.text_change_calls
+        self.with_diag(|d| d.text_change_calls)
     }
 
     /// `on_text_submitted` 被调到几次。
     #[func]
     fn submit_count(&self) -> i64 {
-        self.diagnostics.submit_calls
+        self.with_diag(|d| d.submit_calls)
     }
 
     /// `on_size_changed` 被调到几次。
     #[func]
     fn size_changed_count(&self) -> i64 {
-        self.diagnostics.size_changed_calls
+        self.with_diag(|d| d.size_changed_calls)
     }
 
     /// `_ready` 被调到几次。
     #[func]
     fn ready_call_count(&self) -> i64 {
-        self.diagnostics.ready_calls
+        self.with_diag(|d| d.ready_calls)
     }
 
     /// `_process` 被调到几次。
     #[func]
     fn process_call_count(&self) -> i64 {
-        self.diagnostics.process_calls
+        self.with_diag(|d| d.process_calls)
     }
 
     /// `force_update_cb` 被调到几次。
     #[func]
     fn force_update_count(&self) -> i64 {
-        self.diagnostics.force_update_calls
+        self.with_diag(|d| d.force_update_calls)
     }
 
     /// 往 `LineEdit` 里插过几次字（`FN_INSERT_TEXT` 的落点）。
     #[func]
     fn insert_count(&self) -> i64 {
-        self.diagnostics.insert_count
+        self.with_diag(|d| d.insert_count)
     }
 
     /// `expression_changed` 发了几次。
     #[func]
     fn expression_emit_count(&self) -> i64 {
-        self.diagnostics.expression_emits
+        self.with_diag(|d| d.expression_emits)
     }
 
     /// `function_submitted` 发了几次。
     #[func]
     fn submit_emit_count(&self) -> i64 {
-        self.diagnostics.submit_emits
+        self.with_diag(|d| d.submit_emits)
     }
 
     /// 那个单 dyn 回调收到过的文本（`|` 分隔）。
     #[func]
     fn fire_captured(&self) -> GString {
-        GString::from(join_text(&self.diagnostics.native_capture.borrow()).as_str())
+        let capture = self.with_diag(|d| d.native_capture.clone());
+        let text = join_text(&capture.borrow());
+        GString::from(text.as_str())
     }
 
     /// `Callable` 收到过的文本（`|` 分隔）。
     #[func]
     fn callable_captured(&self) -> GString {
-        GString::from(join_text(&self.diagnostics.callable_capture.borrow()).as_str())
+        let capture = self.with_diag(|d| d.callable_capture.clone());
+        let text = join_text(&capture.borrow());
+        GString::from(text.as_str())
     }
 
     /// emit 失败的记录（`|` 分隔；空 = 一次都没失败）。
     #[func]
     fn emit_errors(&self) -> GString {
-        GString::from(join_text(&self.diagnostics.emit_errors).as_str())
+        self.with_diag(|d| GString::from(join_text(&d.emit_errors).as_str()))
     }
 
     #[func(rename = sync_fx_button)]

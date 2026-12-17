@@ -1739,10 +1739,12 @@ use std::rc::Rc;
 use godot::classes::{Control, IControl, LineEdit, PackedScene, RichTextLabel};
 use godot::prelude::*;
 
+#[cfg(not(feature = "player-build"))]
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode};
-use crate::graphwar_setup_control::{
-    self as setup, PlayerEntry, SetupOptions, Team, TimeMode, ROOM_DEFAULT_OPTIONS,
-};
+#[cfg(not(feature = "player-build"))]
+use crate::graphwar_setup_control::{PlayerEntry, SetupOptions, TimeMode, ROOM_DEFAULT_OPTIONS};
+use crate::graphwar_setup_control::{self as setup, Team};
+#[cfg(not(feature = "player-build"))]
 use crate::graphwar_turn_manager::TurnMode;
 
 /// All 11 scene node names queried during `GraphwarSetupControl::ready`.
@@ -1774,42 +1776,11 @@ pub struct GraphwarSetupControl {
     /// Preloaded `team1_entry.tscn` and `team2_entry.tscn` scenes retained across the node's lifetime.
     entry_scenes: [Gd<PackedScene>; 2],
 
-    /// Four-mode room configuration (`GameInfo` mode fields).
-    options: SetupOptions,
-
-    /// Standalone player entries for headless signal tests.
-    entries: Vec<PlayerEntry>,
-
-    /// Latest room name text received via `RoomNameLineEdit.text_changed`.
-    room_name: GString,
-
-    /// Title text recorded by standalone tests during `force_title_update`.
-    title: GString,
-
-    /// Submitted chat lines recorded for standalone signal tests.
-    chat_log: Vec<String>,
-
-    /// Chat button icon keys tracked in standalone signal tests.
-    icon_keys: [u8; 2],
-
-    /// Number of Godot signals connected during `ready` (expected `3` when all nodes exist).
-    wired: i64,
-
-    /// Names of missing or unconnected signal targets recorded during `ready`.
-    missing: Rc<RefCell<Vec<String>>>,
-
     /// Shared controller core managing player rows, chat state, and dirty flags.
     core: setup::SetupControlCore,
 
     /// Weak handle to the live scene host when mounted under `GraphwarRootNode`.
     live_host: Option<std::rc::Weak<RefCell<crate::graphwar_setup_control::godot_host::LiveSetupControl>>>,
-
-    ready_calls: i64,
-    text_change_calls: i64,
-    visibility_change_calls: i64,
-    chat_submitted_calls: i64,
-    title_update_calls: i64,
-    options_changed_calls: i64,
 }
 
 /// Wrapper for a single chat message payload emitted to GDScript.
@@ -1819,28 +1790,16 @@ pub struct ChatMessage(pub String);
 #[godot_api]
 impl IControl for GraphwarSetupControl {
     fn init(base: Base<Control>) -> Self {
+        #[cfg(not(feature = "player-build"))]
+        reset_setup_diagnostics(base.obj_sys() as usize);
         Self {
             base,
             entry_scenes: [
                 load(setup::TEAM1_ENTRY_SCENE_PATH),
                 load(setup::TEAM2_ENTRY_SCENE_PATH),
             ],
-            options: ROOM_DEFAULT_OPTIONS,
-            entries: Vec::new(),
-            room_name: GString::new(),
-            title: GString::new(),
-            chat_log: Vec::new(),
-            icon_keys: [setup::CLEAR_STATE_DEFAULT_ICON_KEY; 2],
-            wired: 0,
-            missing: Rc::new(RefCell::new(Vec::new())),
             core: setup::SetupControlCore::new(),
             live_host: None,
-            ready_calls: 0,
-            text_change_calls: 0,
-            visibility_change_calls: 0,
-            chat_submitted_calls: 0,
-            title_update_calls: 0,
-            options_changed_calls: 0,
         }
     }
 
@@ -1853,7 +1812,8 @@ impl IControl for GraphwarSetupControl {
 
     /// Registers with `GraphwarRootNode` when mounted in the live scene tree, or wires standalone signals.
     fn ready(&mut self) {
-        self.ready_calls += 1;
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_ready();
         use setup::SetupSignalSource::{Child, ParentDescendant, SelfNode};
         let myself = self.to_gd();
         // Standalone test fixtures without a live `GraphwarRootNode` ancestor skip backend registration.
@@ -1869,17 +1829,10 @@ impl IControl for GraphwarSetupControl {
             if let Some(control) = control {
                 self.live_host = Some(Rc::downgrade(&control));
                 let connected = self.core.ready(&mut control.borrow_mut().adapter(&self.entry_scenes));
-                for ((source, _, _), ok) in setup::READY_SIGNAL_WIRINGS.into_iter().zip(connected) {
-                    if ok {
-                        self.wired += 1;
-                    } else {
-                        let name = match source {
-                            SelfNode => "self",
-                            Child(name) | ParentDescendant(name) => name,
-                        };
-                        self.missing.borrow_mut().push(name.to_owned());
-                    }
-                }
+                #[cfg(not(feature = "player-build"))]
+                self.diag_record_connected(connected);
+                #[cfg(feature = "player-build")]
+                let _ = connected;
                 return;
             }
         }
@@ -1894,17 +1847,22 @@ impl IControl for GraphwarSetupControl {
                 }
             };
             let Some(mut node) = target else {
-                self.missing.borrow_mut().push(name.to_owned());
+                #[cfg(not(feature = "player-build"))]
+                self.diag_push_missing(name.to_owned());
+                #[cfg(feature = "player-build")]
+                let _ = name;
                 continue;
             };
             let callable = myself.callable(handler);
             let err = node.connect(signal, &callable);
             if err == godot::global::Error::OK {
-                self.wired += 1;
+                #[cfg(not(feature = "player-build"))]
+                self.diag_inc_wired();
             } else {
-                self.missing
-                    .borrow_mut()
-                    .push(format!("{name}.{signal}: {err:?}"));
+                #[cfg(not(feature = "player-build"))]
+                self.diag_push_missing(format!("{name}.{signal}: {err:?}"));
+                #[cfg(feature = "player-build")]
+                let _ = (name, err);
             }
         }
     }
@@ -1941,7 +1899,8 @@ impl GraphwarSetupControl {
     /// Handles `GraphwarSetupControl.visibility_changed` by deferring `force_title_update` to the next idle frame.
     #[func]
     fn on_visibility_change(&mut self) {
-        self.visibility_change_calls += 1;
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_visibility_change();
         let deferred = self.to_gd().callable(setup::DEFERRED_FORCE_TITLE_UPDATE);
         let _ = deferred.call_deferred(&[]);
     }
@@ -1963,13 +1922,13 @@ impl GraphwarSetupControl {
             .owned(false)
             .done()
         else {
-            self.missing
-                .borrow_mut()
-                .push(setup::PLAY_CHAT_BUTTON_NODE.to_owned());
+            #[cfg(not(feature = "player-build"))]
+            self.diag_push_missing(setup::PLAY_CHAT_BUTTON_NODE.to_owned());
             return;
         };
         let Ok(mut button) = node.try_cast::<godot::classes::BaseButton>() else {
-            self.missing.borrow_mut().push(format!(
+            #[cfg(not(feature = "player-build"))]
+            self.diag_push_missing(format!(
                 "{}: not a BaseButton",
                 setup::PLAY_CHAT_BUTTON_NODE
             ));
@@ -2054,15 +2013,16 @@ impl GraphwarSetupControl {
     /// Handles `RoomNameLineEdit.text_changed`.
     #[func]
     fn on_text_change(&mut self, text: GString) {
-        self.text_change_calls += 1;
         let text_str = text.to_string();
-        self.room_name = text;
+        #[cfg(not(feature = "player-build"))]
+        self.diag_on_text_change(text);
         if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
             if let Ok(mut guard) = live.try_borrow_mut() {
                 self.core.on_text_change(&mut guard.adapter(&self.entry_scenes), &text_str);
             }
         } else {
             // Standalone signal fixture without a client or a room.
+            #[cfg(not(feature = "player-build"))]
             self.force_title_update();
         }
     }
@@ -2070,9 +2030,8 @@ impl GraphwarSetupControl {
     /// Refreshes the room title / `RoomNameLineEdit` text from the current room configuration.
     #[func]
     fn force_title_update(&mut self) {
-        self.title_update_calls += 1;
-        let names = self.options.names();
-        self.title = GString::from(names.join(" ").as_str());
+        #[cfg(not(feature = "player-build"))]
+        self.diag_on_force_title_update();
         if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
             if let Ok(mut guard) = live.try_borrow_mut() {
                 self.core.force_title_update(&mut guard.adapter(&self.entry_scenes));
@@ -2105,25 +2064,25 @@ impl GraphwarSetupControl {
         {
             match node.try_cast::<RichTextLabel>() {
                 Ok(mut label) => label.clear(),
-                Err(_) => self.missing.borrow_mut().push(format!(
-                    "{}: not a RichTextLabel",
-                    setup::CLEAR_STATE_CHAT_NODE
-                )),
+                Err(_) => {
+                    #[cfg(not(feature = "player-build"))]
+                    self.diag_push_missing(format!(
+                        "{}: not a RichTextLabel",
+                        setup::CLEAR_STATE_CHAT_NODE
+                    ));
+                }
             }
         }
-        let reset = setup::clear_state_pure(&mut self.chat_log, &mut self.icon_keys);
-        assert_eq!(reset, setup::CLEAR_STATE_ICON_BUTTON_OFFSETS.len());
+        #[cfg(not(feature = "player-build"))]
+        self.diag_clear_state_pure();
     }
 
     /// Handles `ChatLineEdit.text_submitted`, sending the message over the active client and clearing the input.
     #[func]
     fn on_chat_submitted(&mut self, text: GString) {
-        self.chat_submitted_calls += 1;
         let text_str = text.to_string();
-        if self.chat_log.len() >= 8 {
-            self.chat_log.remove(0);
-        }
-        self.chat_log.push(text_str.clone());
+        #[cfg(not(feature = "player-build"))]
+        self.diag_on_chat_submitted(&text_str);
         if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
             if let Ok(mut guard) = live.try_borrow_mut() {
                 self.core.on_chat_submitted(&mut guard.adapter(&self.entry_scenes), &text_str);
@@ -2138,11 +2097,7 @@ impl GraphwarSetupControl {
     #[cfg(not(feature = "player-build"))]
     fn after_options_changed(&mut self) -> i64 {
         self.force_title_update();
-        self.options_changed_calls += 1;
-        let axis = self.options.axis.as_u8() as i64;
-        let function = self.options.function.as_u8() as i64;
-        let turns = self.options.turns.as_u8() as i64;
-        let time = self.options.time.as_u8() as i64;
+        let (axis, function, turns, time) = self.diag_bump_options_changed();
         self.signals()
             .options_changed()
             .emit(axis, function, turns, time);
@@ -2170,6 +2125,7 @@ impl GraphwarSetupControl {
 include!("../re/scaffold/graphwar_setup_control_diagnostics.rs");
 
 /// Maps raw team ID `2` to `Team::Two` and all other values to `Team::One`.
+#[cfg(not(feature = "player-build"))]
 fn team_of(raw: i64) -> Team {
     if raw == 2 {
         Team::Two
@@ -2178,6 +2134,7 @@ fn team_of(raw: i64) -> Team {
     }
 }
 
+#[cfg(not(feature = "player-build"))]
 #[allow(dead_code)]
 fn cycle_probe() -> (AxisMode, FunctionMode, TurnMode, TimeMode) {
     (

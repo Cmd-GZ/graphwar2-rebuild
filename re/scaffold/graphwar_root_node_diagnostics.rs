@@ -1,4 +1,4 @@
-// 开发版 Godot 自测接口。通过 include! 与节点共用模块和私有字段。
+// 开发版 Godot 自测接口。通过 include! 与节点共用模块，诊断状态存于侧挂表不占节点布局。
 use crate::_scaffold::protocol::Broadcast;
 use crate::_scaffold::root_wiring::{self, Wired};
 use crate::function_history_recorder::FunctionData;
@@ -13,7 +13,264 @@ use crate::graphwar_setup_control::godot_host::DEFAULT_LOCAL_SERVER_PORT;
 use crate::graphwar_turn_manager::TurnMode;
 use crate::player_showcase::NODE_NAME_EDIT;
 
+#[derive(Default)]
+struct RootNodeDiagnostics {
+    screen_order: Vec<String>,
+    last_selected_replay_path: String,
+    audio_tick: u32,
+    audio_plays: Vec<AudioPlayedRecord>,
+    manual_audio_functions: Vec<ActiveFunctionSnapshot>,
+    play_func_input: Option<Gd<GraphwarFunctionInput>>,
+    last_disconnect_reason: String,
+    backend_process_calls: i64,
+    live_ticks_total: i64,
+    wiring: Option<RootWiring>,
+    setup_screen: Option<Gd<GraphwarSetupControl>>,
+    plane: Option<Gd<GraphwarPlane>>,
+    entity_drawer: Option<Gd<EntityDrawer>>,
+    deferred_log: Vec<GString>,
+    ready_calls: i64,
+    process_calls: i64,
+    visibility_writes: i64,
+    inspected_logs: usize,
+    last_queried: GString,
+    last_command: GString,
+}
+
+thread_local! {
+    static ROOT_DIAGNOSTICS: RefCell<HashMap<usize, RootNodeDiagnostics>> =
+        RefCell::new(HashMap::new());
+}
+
+fn reset_root_diagnostics(key: usize) {
+    let _ = ROOT_DIAGNOSTICS.try_with(|map| {
+        if let Ok(mut guard) = map.try_borrow_mut() {
+            guard.remove(&key);
+        }
+    });
+}
+
+fn record_root_deferred(key: usize, method: &str) {
+    ROOT_DIAGNOSTICS.with(|map| {
+        let mut guard = map.borrow_mut();
+        guard
+            .entry(key)
+            .or_default()
+            .deferred_log
+            .push(GString::from(method));
+    });
+}
+
+fn record_root_visibility_writes(key: usize, delta: i64) {
+    ROOT_DIAGNOSTICS.with(|map| {
+        let mut guard = map.borrow_mut();
+        guard.entry(key).or_default().visibility_writes += delta;
+    });
+}
+
+fn record_root_show_screen(key: usize, writes: i64, name: &str) {
+    ROOT_DIAGNOSTICS.with(|map| {
+        let mut guard = map.borrow_mut();
+        let entry = guard.entry(key).or_default();
+        entry.visibility_writes += writes;
+        entry.last_queried = GString::from(name);
+    });
+}
+
+impl Drop for GraphwarRootNode {
+    fn drop(&mut self) {
+        reset_root_diagnostics(self.base.obj_sys() as usize);
+    }
+}
+
 impl GraphwarRootNode {
+    fn diag_key(&self) -> usize {
+        self.base.obj_sys() as usize
+    }
+
+    fn with_diag<R>(&self, f: impl FnOnce(&RootNodeDiagnostics) -> R) -> R {
+        let key = self.diag_key();
+        ROOT_DIAGNOSTICS.with(|map| {
+            let mut guard = map.borrow_mut();
+            let entry = guard.entry(key).or_default();
+            f(entry)
+        })
+    }
+
+    fn with_diag_mut<R>(&self, f: impl FnOnce(&mut RootNodeDiagnostics) -> R) -> R {
+        let key = self.diag_key();
+        ROOT_DIAGNOSTICS.with(|map| {
+            let mut guard = map.borrow_mut();
+            let entry = guard.entry(key).or_default();
+            f(entry)
+        })
+    }
+
+    fn has_demo_wiring(&self) -> bool {
+        self.with_diag(|d| d.wiring.is_some())
+    }
+
+    fn diag_clear_screen_order(&self) {
+        self.with_diag_mut(|d| d.screen_order.clear());
+    }
+
+    fn diag_push_screen_order(&self, name: String) {
+        self.with_diag_mut(|d| d.screen_order.push(name));
+    }
+
+    fn diag_audio_snapshot(&self) -> (u32, Vec<ActiveFunctionSnapshot>) {
+        self.with_diag(|d| (d.audio_tick, d.manual_audio_functions.clone()))
+    }
+
+    fn diag_extend_audio_plays(&self, played: Vec<AudioPlayedRecord>) {
+        self.with_diag_mut(|d| d.audio_plays.extend(played));
+    }
+
+    fn diag_set_audio_tick(&self, tick: u32) {
+        self.with_diag_mut(|d| d.audio_tick = tick);
+    }
+
+    fn diag_inc_audio_tick(&self) {
+        self.with_diag_mut(|d| d.audio_tick = d.audio_tick.wrapping_add(1));
+    }
+
+    fn diag_has_manual_audio_functions(&self) -> bool {
+        self.with_diag(|d| !d.manual_audio_functions.is_empty())
+    }
+
+    fn diag_clear_manual_audio_functions(&self) {
+        self.with_diag_mut(|d| d.manual_audio_functions.clear());
+    }
+
+    fn diag_set_last_command(&self, tag: &str) {
+        self.with_diag_mut(|d| d.last_command = GString::from(tag));
+    }
+
+    fn diag_set_last_disconnect_reason(&self, reason: &str) {
+        self.with_diag_mut(|d| d.last_disconnect_reason = reason.to_owned());
+    }
+
+    fn diag_set_last_selected_replay_path(&self, path: &str) {
+        self.with_diag_mut(|d| d.last_selected_replay_path = path.to_owned());
+    }
+
+    fn diag_record_backend_pump(&self, ticks_stepped: u32) {
+        self.with_diag_mut(|d| {
+            d.backend_process_calls += 1;
+            d.live_ticks_total += i64::from(ticks_stepped);
+        });
+    }
+
+    fn diag_inc_process(&self) {
+        self.with_diag_mut(|d| d.process_calls += 1);
+    }
+
+    fn diag_inc_ready(&self) {
+        self.with_diag_mut(|d| d.ready_calls += 1);
+    }
+
+    fn diag_set_play_func_input(&self, input: Option<Gd<GraphwarFunctionInput>>) {
+        self.with_diag_mut(|d| d.play_func_input = input);
+    }
+
+    fn build_synthetic_scene_graph(&mut self) -> i64 {
+        if !self.has_demo_wiring() {
+            let demo = RootWiring::assemble_demo();
+            self.with_diag_mut(|d| d.wiring = Some(demo));
+        }
+
+        let mut screens_control = Node::new_alloc();
+        screens_control.set_name(&StringName::from(HOLDER_NAMES[0]));
+        for screen in ALL_SCREENS {
+            let screen_name = screen.name().to_owned();
+            if screen == Screen::GameSetup {
+                let mut node = GraphwarSetupControl::new_alloc();
+                node.set_name(&StringName::from(SETUP_SCREEN_NAME));
+                node.set_visible(false);
+                node.set_size(Vector2::new(VIEWPORT_SIZE.0, VIEWPORT_SIZE.1));
+                screens_control.add_child(&node.clone().upcast::<Node>());
+                self.with_diag_mut(|d| {
+                    d.setup_screen = Some(node.clone());
+                    d.screen_order.push(screen_name.clone());
+                });
+                self.screens.insert(screen_name, node.upcast::<Control>());
+                continue;
+            }
+            if screen == Screen::PlayScreen {
+                let mut node = Control::new_alloc();
+                node.set_name(&StringName::from(GAME_SCREEN_NAME));
+                node.set_visible(false);
+                self.build_game_screen(&mut node);
+                screens_control.add_child(&node.clone().upcast::<Node>());
+                self.diag_push_screen_order(screen_name.clone());
+                self.screens.insert(screen_name, node);
+                continue;
+            }
+            let mut node = Control::new_alloc();
+            node.set_name(&StringName::from(screen.name()));
+            node.set_visible(false);
+            screens_control.add_child(&node.clone().upcast::<Node>());
+            self.diag_push_screen_order(screen_name.clone());
+            self.screens.insert(screen_name, node);
+        }
+        self.base_mut()
+            .add_child(&screens_control.upcast::<Node>());
+
+        let mut iap = Node::new_alloc();
+        iap.set_name(&StringName::from(HOLDER_NAMES[1]));
+        self.base_mut().add_child(&iap.upcast::<Node>());
+
+        let mut holder = Control::new_alloc();
+        holder.set_name(&StringName::from(HOLDER_NAMES[2]));
+        let mut switch = GraphwarAdSwitch::new_alloc();
+        switch.set_name(&StringName::from(AD_HOLDER_CLASS));
+        holder.add_child(&switch.clone().upcast::<Node>());
+        self.base_mut().add_child(&holder.clone().upcast::<Node>());
+        self.ad_holder = Some(holder);
+        self.ad_switch = Some(switch);
+
+        let mut container = Node::new_alloc();
+        container.set_name(&StringName::from("GraphwarModuleContainer"));
+        for entry in MODULES {
+            let mut slot = Node::new_alloc();
+            slot.set_name(&StringName::from(entry.name));
+            container.add_child(&slot.upcast::<Node>());
+        }
+        self.base_mut().add_child(&container.upcast::<Node>());
+
+        self.built = true;
+        self.child_slot_count()
+    }
+
+    fn build_game_screen(&mut self, screen: &mut Gd<Control>) {
+        let size = Vector2::new(VIEWPORT_SIZE.0, VIEWPORT_SIZE.1);
+        screen.set_size(size);
+
+        let mut plane = GraphwarPlane::new_alloc();
+        plane.set_name(&StringName::from(PLANE_NODE_NAME));
+        plane.set_size(size);
+
+        let mut drawer = plane.bind().entity_drawer();
+        drawer.set_size(size);
+        for soldier in DEMO_SOLDIERS {
+            drawer.call(
+                "spawn_entity",
+                &[soldier.id.to_variant(), soldier.x.to_variant(), soldier.y.to_variant()],
+            );
+            drawer.call(
+                "set_entity_name",
+                &[soldier.id.to_variant(), GString::from(soldier.name).to_variant()],
+            );
+        }
+
+        screen.add_child(&plane.clone().upcast::<Node>());
+
+        self.with_diag_mut(|d| {
+            d.plane = Some(plane);
+            d.entity_drawer = Some(drawer);
+        });
+    }
+
     // 仅供开发版注入配置。没有 PlayScreen 的测试树没有音频控制器。
     fn apply_mute_state(&self, muted: bool) {
         if let Some(audio) = &self.audio_control {
@@ -61,11 +318,13 @@ impl GraphwarRootNode {
     /// 屏名（保持插入序：独立骨架下为 `ALL_SCREENS` 顺序，真场景下为 `ScreensControl` 子节点顺序）。
     #[func]
     fn screen_names(&self) -> PackedStringArray {
-        let mut out = PackedStringArray::new();
-        for name in &self.screen_order {
-            out.push(&GString::from(name.as_str()));
-        }
-        out
+        self.with_diag(|d| {
+            let mut out = PackedStringArray::new();
+            for name in &d.screen_order {
+                out.push(&GString::from(name.as_str()));
+            }
+            out
+        })
     }
 
     /// **切屏**：跑一遍 `0x3af850` 的决策表（纯逻辑在
@@ -86,8 +345,9 @@ impl GraphwarRootNode {
 
     #[func]
     fn visible_screens(&self) -> PackedStringArray {
+        let order = self.with_diag(|d| d.screen_order.clone());
         let mut out = PackedStringArray::new();
-        for name in &self.screen_order {
+        for name in &order {
             if let Some(node) = self.screens.get(name) {
                 if node.is_visible() {
                     out.push(&GString::from(name.as_str()));
@@ -132,7 +392,7 @@ impl GraphwarRootNode {
                 if let Some(lobby) = &self.lobby_control {
                     lobby.borrow_mut().show_local_button();
                 }
-                self.last_command = GString::from("show_local");
+                self.diag_set_last_command("show_local");
                 return VarArray::new();
             }
             "show_global" => {
@@ -141,14 +401,14 @@ impl GraphwarRootNode {
                     lobby.borrow_mut().show_global_button();
                 }
                 self.browse_global();
-                self.last_command = GString::from("show_global");
+                self.diag_set_last_command("show_global");
                 return VarArray::new();
             }
             "lock_game" => {
                 if let Some(setup) = &self.setup_control {
                     setup.borrow_mut().toggle_lock();
                 }
-                self.last_command = GString::from("lock_game");
+                self.diag_set_last_command("lock_game");
                 let mut out = VarArray::new();
                 out.push(&AppBridgeAction::SyncSetupState.to_variant_dict());
                 return out;
@@ -167,7 +427,7 @@ impl GraphwarRootNode {
                 if let Some(setup) = &self.setup_control {
                     setup.borrow_mut().toggle_chat(slot);
                 }
-                self.last_command = GString::from("toggle_chat");
+                self.diag_set_last_command("toggle_chat");
                 return VarArray::new();
             }
             _ => {}
@@ -399,7 +659,7 @@ impl GraphwarRootNode {
 
     #[func]
     fn replay_selected_path(&self) -> GString {
-        GString::from(self.last_selected_replay_path.as_str())
+        self.with_diag(|d| GString::from(d.last_selected_replay_path.as_str()))
     }
 
     #[func]
@@ -487,7 +747,7 @@ impl GraphwarRootNode {
     /// 最近一次命令总线分类短名。
     #[func]
     fn last_button_command(&self) -> GString {
-        self.last_command.clone()
+        self.with_diag(|d| d.last_command.clone())
     }
 
     /// 从 `user://campaign.save` 读取已通关最高关下标（不存在或解析失败返回 `-1`）。
@@ -595,27 +855,34 @@ impl GraphwarRootNode {
     /// `call_deferred` 的方法名流水（顺序 = 原版的先后：`call_deferred` 先于 `set_visible`）。
     #[func]
     fn deferred_log(&self) -> PackedStringArray {
-        let mut out = PackedStringArray::new();
-        for method in self.deferred_log.iter() {
-            out.push(method);
-        }
-        out
+        self.with_diag(|d| {
+            let mut out = PackedStringArray::new();
+            for method in d.deferred_log.iter() {
+                out.push(method);
+            }
+            out
+        })
     }
 
     /// 以下两个接口供复原端场景检查使用，不改变原版服务的日志内容。
     #[func]
     fn log_count(&self) -> i64 {
-        (self.logger.borrow().lines().len() - self.inspected_logs) as i64
+        let inspected = self.with_diag(|d| d.inspected_logs);
+        (self.logger.borrow().lines().len() - inspected) as i64
     }
 
     #[func]
     fn log_take(&mut self) -> PackedStringArray {
+        let inspected = self.with_diag(|d| d.inspected_logs);
         let mut out = PackedStringArray::new();
-        let log = self.logger.borrow();
-        for line in &log.lines()[self.inspected_logs..] {
-            out.push(&GString::from(line.as_str()));
-        }
-        self.inspected_logs = log.lines().len();
+        let total = {
+            let log = self.logger.borrow();
+            for line in &log.lines()[inspected..] {
+                out.push(&GString::from(line.as_str()));
+            }
+            log.lines().len()
+        };
+        self.with_diag_mut(|d| d.inspected_logs = total);
         out
     }
 
@@ -1083,7 +1350,8 @@ impl GraphwarRootNode {
             .borrow_mut()
             .effect_info_event(kind.clamp(0, 255) as u8, tick_u32);
         let loaded = audio.borrow().slot_loaded(data.slot);
-        if tick_u32 <= self.audio_tick {
+        let audio_tick = self.with_diag(|d| d.audio_tick);
+        if tick_u32 <= audio_tick {
             self.pump_audio_frame();
         }
         let label = Self::sound_slot_hex_label(data.slot);
@@ -1217,29 +1485,31 @@ impl GraphwarRootNode {
             .iter()
             .map(|p| (f64::from(p.x), f64::from(p.y)))
             .collect();
-        self.manual_audio_functions.retain(|f| f.id != fid);
-        self.manual_audio_functions.push(ActiveFunctionSnapshot {
-            id: fid,
-            active_tick: atick,
-            points: pts,
+        self.with_diag_mut(|d| {
+            d.manual_audio_functions.retain(|f| f.id != fid);
+            d.manual_audio_functions.push(ActiveFunctionSnapshot {
+                id: fid,
+                active_tick: atick,
+                points: pts,
+            });
+            if d.audio_tick <= atick {
+                d.audio_tick = atick.saturating_add(1);
+            }
         });
-        if self.audio_tick <= atick {
-            self.audio_tick = atick.saturating_add(1);
-        }
         self.pump_audio_frame();
     }
 
     /// 清除所有活跃 `humm` 弹道并释放对应生成器节点。
     #[func]
     fn audio_clear_humm_trajectories(&mut self) {
-        self.manual_audio_functions.clear();
+        self.diag_clear_manual_audio_functions();
         self.pump_audio_frame();
     }
 
     /// 停止并释放所有活跃的一次性音效与 `humm` 播放器。
     #[func]
     fn audio_stop_all(&mut self) {
-        self.manual_audio_functions.clear();
+        self.diag_clear_manual_audio_functions();
         if let Some(audio) = &self.audio_control {
             audio.borrow_mut().stop_all();
         }
@@ -1248,8 +1518,9 @@ impl GraphwarRootNode {
     /// 诊断只记录实际调用的 play，不计入仅设置过资源的播放器。
     #[func]
     fn audio_played_log(&self) -> VarArray {
+        let plays = self.with_diag(|d| d.audio_plays.clone());
         let mut arr = VarArray::new();
-        for rec in &self.audio_plays {
+        for rec in &plays {
             let mut d = VarDictionary::new();
             let label = Self::sound_slot_hex_label(rec.slot);
             d.set("slot", &GString::from(label.as_str()));
@@ -1266,7 +1537,7 @@ impl GraphwarRootNode {
 
     #[func]
     fn audio_clear_played_log(&mut self) {
-        self.audio_plays.clear();
+        self.with_diag_mut(|d| d.audio_plays.clear());
     }
 
     /// 诊断：读取当前挂载在场景树上的活跃 `AudioStreamPlayer` 的真实 `(slot, volume_db)`。
@@ -1318,7 +1589,7 @@ impl GraphwarRootNode {
     #[func]
     fn wiring_done(&mut self) -> bool {
         self.ensure_scene_graph();
-        self.wiring.is_some()
+        self.has_demo_wiring()
     }
 
     /// 容器里现在有几个模块（= `HashMap::len`，原版 `get_module` 的空表快路径就是它）。
@@ -1328,10 +1599,10 @@ impl GraphwarRootNode {
     #[func]
     fn container_module_count(&mut self) -> i64 {
         self.ensure_scene_graph();
-        match self.wiring.as_ref() {
+        self.with_diag(|d| match d.wiring.as_ref() {
             Some(w) => w.len() as i64,
             None => -1,
-        }
+        })
     }
 
     /// **按类型**查在不在容器里（名字 → `TypeId` → `contains::<M>()`）。
@@ -1341,10 +1612,11 @@ impl GraphwarRootNode {
     #[func]
     fn container_has_module(&mut self, type_name: GString) -> bool {
         self.ensure_scene_graph();
-        match self.wiring.as_ref() {
-            Some(w) => w.has_name(&type_name.to_string()),
+        let name = type_name.to_string();
+        self.with_diag(|d| match d.wiring.as_ref() {
+            Some(w) => w.has_name(&name),
             None => false,
-        }
+        })
     }
 
     /// 按类型查**成立**的那几个名字，顺序 = **原版注册序**（`docs/16-client.md` §41.2 的
@@ -1352,11 +1624,15 @@ impl GraphwarRootNode {
     #[func]
     fn container_module_names(&mut self) -> PackedStringArray {
         self.ensure_scene_graph();
+        let names: Vec<&'static str> = self.with_diag(|d| {
+            d.wiring
+                .as_ref()
+                .map(|w| w.registered_names())
+                .unwrap_or_default()
+        });
         let mut out = PackedStringArray::new();
-        if let Some(w) = self.wiring.as_ref() {
-            for name in w.registered_names() {
-                out.push(&GString::from(name));
-            }
+        for name in names {
+            out.push(&GString::from(name));
         }
         out
     }
@@ -1365,23 +1641,25 @@ impl GraphwarRootNode {
     #[func]
     fn wired_manager_count(&mut self) -> i64 {
         self.ensure_scene_graph();
-        match self.wiring.as_ref() {
+        self.with_diag(|d| match d.wiring.as_ref() {
             Some(w) => w.registered().len() as i64,
             None => -1,
-        }
+        })
     }
 
     /// 保留原有演示接口名。第 7 槽只保存对局状态，名册直接从第 5 槽读取。
     #[func]
     fn container_game_state_soldiers(&mut self) -> i64 {
         self.ensure_scene_graph();
-        let Some(w) = self.wiring.as_ref() else {
-            return -1;
-        };
-        match (w.game_state(), w.soldier_manager()) {
-            (Some(_), Some(soldiers)) => soldiers.borrow().len() as i64,
-            _ => -1,
-        }
+        self.with_diag(|d| {
+            let Some(w) = d.wiring.as_ref() else {
+                return -1;
+            };
+            match (w.game_state(), w.soldier_manager()) {
+                (Some(_), Some(soldiers)) => soldiers.borrow().len() as i64,
+                _ => -1,
+            }
+        })
     }
 
     /// 取回 `TurnManager`，读某个玩家的士兵数（`player_id` 不存在 ⇒ `-1`）。
@@ -1391,30 +1669,34 @@ impl GraphwarRootNode {
     #[func]
     fn container_turn_manager_soldiers(&mut self, player_id: i64) -> i64 {
         self.ensure_scene_graph();
-        let Some(w) = self.wiring.as_ref() else {
-            return -1;
-        };
-        let Some(turns) = w.turn_manager() else {
-            return -1;
-        };
-        let turns = turns.borrow();
-        match turns.player(player_id) {
-            Some(entry) => entry.turns.len() as i64,
-            None => -1,
-        }
+        self.with_diag(|d| {
+            let Some(w) = d.wiring.as_ref() else {
+                return -1;
+            };
+            let Some(turns) = w.turn_manager() else {
+                return -1;
+            };
+            let turns = turns.borrow();
+            match turns.player(player_id) {
+                Some(entry) => entry.turns.len() as i64,
+                None => -1,
+            }
+        })
     }
 
     /// 取回 `PlayerManager`，读 `player_id → connection_id` 那张表的行数。
     #[func]
     fn container_player_manager_players(&mut self) -> i64 {
         self.ensure_scene_graph();
-        let Some(w) = self.wiring.as_ref() else {
-            return -1;
-        };
-        match w.player_manager() {
-            Some(players) => players.borrow().len() as i64,
-            None => -1,
-        }
+        self.with_diag(|d| {
+            let Some(w) = d.wiring.as_ref() else {
+                return -1;
+            };
+            match w.player_manager() {
+                Some(players) => players.borrow().len() as i64,
+                None => -1,
+            }
+        })
     }
 
     /// 某个槽位的**复原档位**（四档，按序判断、第一个命中者为准；`docs/16` §47.1）：
@@ -1429,7 +1711,7 @@ impl GraphwarRootNode {
         self.ensure_scene_graph();
         let name = type_name.to_string();
         if let Some(which) = Wired::from_type_name(&name) {
-            let assembled = self.wiring.as_ref().map(|w| w.has(which)).unwrap_or(false);
+            let assembled = self.with_diag(|d| d.wiring.as_ref().map(|w| w.has(which)).unwrap_or(false));
             return GString::from(if assembled {
                 which.status()
             } else {
@@ -1451,30 +1733,31 @@ impl GraphwarRootNode {
     #[func]
     fn container_module_live(&mut self, type_name: GString) -> bool {
         self.ensure_scene_graph();
-        match self.wiring.as_ref() {
-            Some(w) => w.retrievable_name(&type_name.to_string()),
+        let name = type_name.to_string();
+        self.with_diag(|d| match d.wiring.as_ref() {
+            Some(w) => w.retrievable_name(&name),
             None => false,
-        }
+        })
     }
 
     /// 22 个槽里"能取回活对象"的个数（[`GraphwarRootNode::container_module_live`] 的计数版）。
     #[func]
     fn container_live_count(&mut self) -> i64 {
         self.ensure_scene_graph();
-        match self.wiring.as_ref() {
+        self.with_diag(|d| match d.wiring.as_ref() {
             Some(w) => Wired::ALL.into_iter().filter(|x| w.retrievable(*x)).count() as i64,
             None => -1,
-        }
+        })
     }
 
     /// 演示容器直接装入复原类型的槽数。
     #[func]
     fn container_real_manager_count(&mut self) -> i64 {
         self.ensure_scene_graph();
-        match self.wiring.as_ref() {
+        self.with_diag(|d| match d.wiring.as_ref() {
             Some(w) => w.real_managers().len() as i64,
             None => -1,
-        }
+        })
     }
 
     /// 演示容器里使用独立探针的槽数，按 `SlotKind::Stub` 计数。
@@ -1482,10 +1765,10 @@ impl GraphwarRootNode {
     #[func]
     fn container_stub_manager_count(&mut self) -> i64 {
         self.ensure_scene_graph();
-        match self.wiring.as_ref() {
+        self.with_diag(|d| match d.wiring.as_ref() {
             Some(w) => w.stub_managers().len() as i64,
             None => -1,
-        }
+        })
     }
 
     /// 这一槽的原版 `size_of::<M>()`（`docs/02` §22.3；**两架构相同**，vtable size 字 − 8）。
@@ -1519,41 +1802,42 @@ impl GraphwarRootNode {
     /// `_ready` 被引擎调到几次。
     #[func]
     fn ready_call_count(&self) -> i64 {
-        self.ready_calls
+        self.with_diag(|d| d.ready_calls)
     }
 
     /// `_process` 被引擎调到几次。
     #[func]
     fn process_call_count(&self) -> i64 {
-        self.process_calls
+        self.with_diag(|d| d.process_calls)
     }
 
     /// 累计 `set_visible` 写成功多少次。
     #[func]
     fn visibility_write_count(&self) -> i64 {
-        self.visibility_writes
+        self.with_diag(|d| d.visibility_writes)
     }
 
     /// 最近一次 `show_screen` 的屏名。
     #[func]
     fn last_queried_screen(&self) -> GString {
-        self.last_queried.clone()
+        self.with_diag(|d| d.last_queried.clone())
     }
 
     /// 输出按每个演示槽读回的 `名字=值`，见 `client/tools/assemble_check.gd`。
     #[func]
     fn manager_probe_selftest(&mut self) -> PackedStringArray {
         self.ensure_scene_graph();
-        match self.wiring.as_ref() {
-            Some(w) => {
-                let mut out = PackedStringArray::new();
-                for line in w.interaction_selftest_strings() {
-                    out.push(&GString::from(line.as_str()));
-                }
-                out
-            }
-            None => PackedStringArray::new(),
+        let lines = self.with_diag(|d| {
+            d.wiring
+                .as_ref()
+                .map(|w| w.interaction_selftest_strings())
+                .unwrap_or_default()
+        });
+        let mut out = PackedStringArray::new();
+        for line in lines {
+            out.push(&GString::from(line.as_str()));
         }
+        out
     }
 
     /// 单条查询：[`GraphwarRootNode::manager_probe_selftest`] 里那个 `"名字=值"` 的**值**。
@@ -1563,15 +1847,16 @@ impl GraphwarRootNode {
     fn manager_probe(&mut self, name: GString) -> GString {
         self.ensure_scene_graph();
         let wanted = name.to_string();
-        match self.wiring.as_ref() {
-            Some(w) => match w
-                .interaction_selftest()
-                .into_iter()
-                .find(|(k, _)| *k == wanted.as_str())
-            {
-                Some((_, v)) => GString::from(v.as_str()),
-                None => GString::new(),
-            },
+        let found = self.with_diag(|d| {
+            d.wiring.as_ref().and_then(|w| {
+                w.interaction_selftest()
+                    .into_iter()
+                    .find(|(k, _)| *k == wanted.as_str())
+                    .map(|(_, v)| v)
+            })
+        });
+        match found {
+            Some(v) => GString::from(v.as_str()),
             None => GString::new(),
         }
     }
@@ -1611,17 +1896,17 @@ impl GraphwarRootNode {
 
     #[func]
     fn live_process_ticks_total(&self) -> i64 {
-        self.live_ticks_total
+        self.with_diag(|d| d.live_ticks_total)
     }
 
     #[func]
     fn live_backend_process_calls(&self) -> i64 {
-        self.backend_process_calls
+        self.with_diag(|d| d.backend_process_calls)
     }
 
     #[func]
     fn live_last_disconnect_reason(&self) -> GString {
-        GString::from(self.last_disconnect_reason.as_str())
+        self.with_diag(|d| GString::from(d.last_disconnect_reason.as_str()))
     }
 
     #[func]
@@ -1924,7 +2209,7 @@ impl GraphwarRootNode {
     #[func]
     fn live_fire_expression(&mut self, expr: GString) -> bool {
         let s = expr.to_string();
-        if let Some(mut input) = self.play_func_input.clone() {
+        if let Some(mut input) = self.with_diag(|d| d.play_func_input.clone()) {
             input.bind_mut().set_text_from_root(self, expr);
         }
         let sent = self
@@ -1938,7 +2223,7 @@ impl GraphwarRootNode {
     #[func]
     fn live_fire_current(&mut self) -> bool {
         let expr = self
-            .play_func_input
+            .with_diag(|d| d.play_func_input.clone())
             .as_ref()
             .map(|i| i.get_text().to_string())
             .unwrap_or_default();

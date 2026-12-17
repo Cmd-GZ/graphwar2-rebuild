@@ -302,8 +302,6 @@ mod node_class {
         update_callback: Option<Box<dyn FnMut(&str)>>,
         button_callback: Option<Box<dyn FnMut(&str)>>,
         last_fx_mode: Option<FunctionMode>,
-        #[cfg(not(feature = "player-build"))]
-        diagnostics: InputDiagnostics,
     }
 
     #[cfg(target_pointer_width = "64")]
@@ -322,9 +320,7 @@ mod node_class {
         if !cfg!(debug_assertions) {
             assert!(extra == 0);
         }
-        if cfg!(feature = "player-build") {
-            assert!(size_of::<I>() == 0x80 + 3 * extra);
-        }
+        assert!(size_of::<I>() == 0x80 + 3 * extra);
     };
 
     impl finput::FunctionInputHost for GraphwarFunctionInput {
@@ -458,17 +454,11 @@ mod node_class {
             };
             if err == godot::global::Error::OK {
                 #[cfg(not(feature = "player-build"))]
-                {
-                    self.diagnostics.wired += 1;
-                }
+                self.diag_inc_wired();
             } else {
                 godot_warn!("GraphwarFunctionInput::ready failed to connect {signal}: {err:?}");
                 #[cfg(not(feature = "player-build"))]
-                {
-                    self.diagnostics
-                        .connect_errors
-                        .push(format!("{signal}: {err:?}"));
-                }
+                self.diag_push_connect_error(format!("{signal}: {err:?}"));
             }
         }
     }
@@ -571,9 +561,7 @@ mod node_class {
         #[func]
         fn on_text_change(&mut self, _text: GString) {
             #[cfg(not(feature = "player-build"))]
-            {
-                self.diagnostics.text_change_calls += 1;
-            }
+            self.diag_inc_text_change();
             self.force_update_cb();
         }
 
@@ -581,9 +569,7 @@ mod node_class {
         #[func]
         pub fn on_size_changed(&mut self) {
             #[cfg(not(feature = "player-build"))]
-            {
-                self.diagnostics.size_changed_calls += 1;
-            }
+            self.diag_inc_size_changed();
             self.update_sizes();
         }
 
@@ -662,6 +648,8 @@ mod node_class {
     #[godot_api]
     impl ILineEdit for GraphwarFunctionInput {
         fn init(base: Base<LineEdit>) -> Self {
+            #[cfg(not(feature = "player-build"))]
+            reset_input_diagnostics(base.obj_sys() as usize);
             Self {
                 base,
                 offset_label: None,
@@ -671,16 +659,12 @@ mod node_class {
                 update_callback: None,
                 button_callback: None,
                 last_fx_mode: None,
-                #[cfg(not(feature = "player-build"))]
-                diagnostics: InputDiagnostics::default(),
             }
         }
 
         fn ready(&mut self) {
             #[cfg(not(feature = "player-build"))]
-            {
-                self.diagnostics.ready_calls += 1;
-            }
+            self.diag_inc_ready();
 
             self.connect_input_signal("size_changed", "on_size_changed");
             self.update_sizes();
@@ -694,7 +678,7 @@ mod node_class {
             let _probe =
                 crate::time_probe::TimeProbe::new("src/graphwar_function_input.rs:519", false);
             #[cfg(not(feature = "player-build"))]
-            { self.diagnostics.process_calls += 1; }
+            self.diag_inc_process();
             let Some(root) = self.root_node() else {
                 return;
             };
@@ -743,9 +727,7 @@ mod node_class {
         /// inserting `^` or `^<ascii>` and accepting the key event.
         fn gui_input(&mut self, event: Gd<InputEvent>) {
             #[cfg(not(feature = "player-build"))]
-            {
-                self.diagnostics.gui_input_calls += 1;
-            }
+            self.diag_inc_gui_input();
 
             let Ok(key) = event.try_cast::<InputEventKey>() else {
                 return;
@@ -758,9 +740,7 @@ mod node_class {
             ) {
                 self.insert_text_at_caret(&text);
                 #[cfg(not(feature = "player-build"))]
-                {
-                    self.diagnostics.insert_count += 1;
-                }
+                self.diag_inc_insert();
                 self.base_mut().accept_event();
             }
         }

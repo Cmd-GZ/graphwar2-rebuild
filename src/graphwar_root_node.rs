@@ -1270,10 +1270,9 @@ use crate::button_manager::ButtonManager;
 use crate::function_button_manager::FunctionButtonManager;
 use crate::graphwar_button::GraphwarButton;
 use crate::function_history_recorder::FunctionHistoryRecorder;
-use crate::graphwar_audio_control::{
-    godot_host::{ActiveFunctionSnapshot, AudioPlayedRecord, GodotAudioControl},
-    MUTE_BUTTON_NODE,
-};
+#[cfg(not(feature = "player-build"))]
+use crate::graphwar_audio_control::godot_host::{ActiveFunctionSnapshot, AudioPlayedRecord};
+use crate::graphwar_audio_control::{godot_host::GodotAudioControl, MUTE_BUTTON_NODE};
 use crate::graphwar_backend::{BackendProcessHost, GraphwarBackend};
 use crate::graphwar_campaign_control::{
     CampaignLevelNodes, GodotCampaignFileAccess, GraphwarCampaignControl, LiveCampaignControl,
@@ -1309,17 +1308,21 @@ use crate::graphwar_root_node::{
     screen_swap, process_button_pressed as dispatch_button_pressed,
     process_game_state_transition, AppMode, ButtonCommand,
     CommandBusHost, GameStateTransitionHost, GraphwarGameState, RootControlState,
-    Screen, ALL_SCREENS,
+    Screen,
 };
+#[cfg(not(feature = "player-build"))]
+use crate::graphwar_root_node::ALL_SCREENS;
 use crate::graphwar_setup_control::{
     godot_host::LiveSetupControl,
     GraphwarSetupControl,
 };
 use crate::graphwar_texture_loader::GodotTextureLoader;
 
+#[cfg(not(feature = "player-build"))]
 use crate::entity_drawer::EntityDrawer;
 use crate::graphwar_ad_switch::GraphwarAdSwitch;
 use crate::graphwar_plane::GraphwarPlane;
+#[cfg(not(feature = "player-build"))]
 use crate::_scaffold::root_wiring::{RootWiring, DEMO_SOLDIERS};
 use crate::graphwar_root_node::{MediaCaptureHost, MediaPathHost, AD_VIEW_METHODS, PermissionsResult};
 
@@ -1647,9 +1650,7 @@ struct LiveCommandBusHost<'a> {
     self_node: Gd<Node>,
     screens: &'a mut ScreenMap,
     ad_holder: Option<Gd<Control>>,
-    deferred_log: &'a mut Vec<GString>,
-    visibility_writes: &'a mut i64,
-    last_queried: &'a mut GString,
+    root_key: usize,
     texture_loader: &'a Rc<RefCell<GodotTextureLoader>>,
     level_manager: &'a GraphwarLevelManager,
     player_config: &'a Rc<RefCell<GraphwarPlayerConfig>>,
@@ -1890,14 +1891,21 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_show_screen(&mut self, screen: Screen) {
-        *self.visibility_writes += GraphwarRootNode::show_screen(
-            self.screens, screen.name(), &mut self.ad_holder, self.deferred_log,
+        let writes = GraphwarRootNode::show_screen(
+            self.screens, screen.name(), &mut self.ad_holder, self.root_key,
         );
-        *self.last_queried = GString::from(screen.name());
+        #[cfg(not(feature = "player-build"))]
+        record_root_show_screen(self.root_key, writes, screen.name());
+        #[cfg(feature = "player-build")]
+        let _ = writes;
         self.actions.push(AppBridgeAction::ShowScreen(screen.name()));
     }
     fn on_show_pop_up(&mut self, popup: Screen) {
-        *self.visibility_writes += i64::from(GraphwarRootNode::show_pop_up(self.screens, popup.name()));
+        let shown = GraphwarRootNode::show_pop_up(self.screens, popup.name());
+        #[cfg(not(feature = "player-build"))]
+        record_root_visibility_writes(self.root_key, i64::from(shown));
+        #[cfg(feature = "player-build")]
+        let _ = shown;
         self.actions.push(AppBridgeAction::ShowPopUp(popup.name()));
     }
     fn on_populate_join_level_popup(&mut self, level_key: &str) {
@@ -2201,10 +2209,6 @@ pub struct GraphwarRootNode {
     /// Screen and popup `Control` nodes collected under `ScreensControl`.
     screens: ScreenMap,
 
-    /// Insertion order of screen names retained for diagnostic queries.
-    #[cfg(not(feature = "player-build"))]
-    screen_order: Vec<String>,
-
     /// Shared texture loader handle initialized in `init`.
     texture_loader: Rc<RefCell<GodotTextureLoader>>,
 
@@ -2241,7 +2245,6 @@ pub struct GraphwarRootNode {
     /// Channels receiving loaded replay events and file paths from `ReplayLobby`.
     replay_events_rx: Option<Receiver<LoadedGame>>,
     replay_path_rx: Option<Receiver<String>>,
-    last_selected_replay_path: String,
 
     /// Active LAN UDP discovery broadcast/listen port.
     lan_listen_port: u16,
@@ -2253,25 +2256,14 @@ pub struct GraphwarRootNode {
     /// Optional global broker directory URL or direct TCP socket address.
     broker_endpoint: Option<BrokerEndpoint>,
 
-    /// Standalone audio tick counter and playback log used by headless tests.
-    audio_tick: u32,
-    audio_plays: Vec<AudioPlayedRecord>,
-    manual_audio_functions: Vec<ActiveFunctionSnapshot>,
-
     /// Optional local server listen port requested via `--server-port`.
     requested_server_port: Option<u16>,
 
     /// Live 60 Hz game client runtime covering campaign, host, join, and replay sessions.
     live_client: Option<LiveGameClient>,
 
-    /// Live `GraphwarPlane` and `GraphwarFunctionInput` nodes inside `PlayScreen`.
+    /// Live `GraphwarPlane` node inside `PlayScreen`.
     play_plane: Option<Gd<GraphwarPlane>>,
-    #[cfg(not(feature = "player-build"))]
-    play_func_input: Option<Gd<GraphwarFunctionInput>>,
-
-    last_disconnect_reason: String,
-    backend_process_calls: i64,
-    live_ticks_total: i64,
 
     /// Scene-wide button manager forwarding commands to `button_tx`.
     button_manager: Option<Rc<RefCell<ButtonManager<Gd<GraphwarButton>>>>>,
@@ -2293,41 +2285,19 @@ pub struct GraphwarRootNode {
     ad_holder: Option<Gd<Control>>,
     ad_switch: Option<Gd<GraphwarAdSwitch>>,
 
-    /// Standalone demo module wiring used only when instantiated without `main.tscn`.
-    wiring: Option<RootWiring>,
-
-    /// Synthetic `GameSetup` screen node created in standalone test trees.
-    setup_screen: Option<Gd<GraphwarSetupControl>>,
-
-    /// Synthetic `GraphwarPlane` node created in standalone test trees.
-    plane: Option<Gd<GraphwarPlane>>,
-
-    /// Synthetic `EntityDrawer` child created in standalone test trees.
-    entity_drawer: Option<Gd<EntityDrawer>>,
-
     /// Whether scene-tree screen discovery or synthetic graph assembly has completed.
     built: bool,
 
-    /// Log of deferred method names invoked on `Ad_holder`.
-    deferred_log: Vec<GString>,
-
-    /// Diagnostic counters for `ready`, `process`, and `set_visible` invocations.
-    ready_calls: i64,
-    process_calls: i64,
-    visibility_writes: i64,
-
     /// Shared HTTP debug logger instance also registered as `GLOBAL_LOGGER`.
     logger: Rc<RefCell<GraphwarLogger>>,
-    /// Cursor tracking entries consumed by diagnostic `log_take` calls.
-    inspected_logs: usize,
-    /// Last screen name passed to `show_screen`.
-    last_queried: GString,
-
-    /// Last diagnostic command tag dispatched by the command bus.
-    last_command: GString,
 }
 
 impl GraphwarRootNode {
+    #[cfg(feature = "player-build")]
+    fn has_demo_wiring(&self) -> bool {
+        false
+    }
+
     pub fn get_texture_loader(&self) -> Rc<RefCell<GodotTextureLoader>> {
         Rc::clone(&self.texture_loader)
     }
@@ -2353,14 +2323,13 @@ impl GraphwarRootNode {
         {
             self.screens.clear();
             #[cfg(not(feature = "player-build"))]
-            self.screen_order.clear();
+            self.diag_clear_screen_order();
             for child in existing_screens.get_children().iter_shared() {
                 if let Ok(ctrl) = child.try_cast::<Control>() {
                     let name = ctrl.get_name().to_string();
                     #[cfg(not(feature = "player-build"))]
                     if !self.screens.contains_key(&name) {
-                        #[cfg(not(feature = "player-build"))]
-                        self.screen_order.push(name.clone());
+                        self.diag_push_screen_order(name.clone());
                     }
                     self.screens.insert(name, ctrl);
                 }
@@ -2375,73 +2344,15 @@ impl GraphwarRootNode {
             return self.child_slot_count();
         }
 
-        if self.wiring.is_none() {
-            self.wiring = Some(RootWiring::assemble_demo());
-        }
-
-        let mut screens_control = Node::new_alloc();
-        screens_control.set_name(&StringName::from(HOLDER_NAMES[0]));
-        for screen in ALL_SCREENS {
-            let screen_name = screen.name().to_owned();
-            if screen == Screen::GameSetup {
-                let mut node = GraphwarSetupControl::new_alloc();
-                node.set_name(&StringName::from(SETUP_SCREEN_NAME));
-                node.set_visible(false);
-                node.set_size(Vector2::new(VIEWPORT_SIZE.0, VIEWPORT_SIZE.1));
-                screens_control.add_child(&node.clone().upcast::<Node>());
-                self.setup_screen = Some(node.clone());
-                #[cfg(not(feature = "player-build"))]
-                self.screen_order.push(screen_name.clone());
-                self.screens.insert(screen_name, node.upcast::<Control>());
-                continue;
-            }
-            if screen == Screen::PlayScreen {
-                let mut node = Control::new_alloc();
-                node.set_name(&StringName::from(GAME_SCREEN_NAME));
-                node.set_visible(false);
-                self.build_game_screen(&mut node);
-                screens_control.add_child(&node.clone().upcast::<Node>());
-                #[cfg(not(feature = "player-build"))]
-                self.screen_order.push(screen_name.clone());
-                self.screens.insert(screen_name, node);
-                continue;
-            }
-            let mut node = Control::new_alloc();
-            node.set_name(&StringName::from(screen.name()));
-            node.set_visible(false);
-            screens_control.add_child(&node.clone().upcast::<Node>());
-            #[cfg(not(feature = "player-build"))]
-            self.screen_order.push(screen_name.clone());
-            self.screens.insert(screen_name, node);
-        }
-        self.base_mut()
-            .add_child(&screens_control.upcast::<Node>());
-
-        let mut iap = Node::new_alloc();
-        iap.set_name(&StringName::from(HOLDER_NAMES[1]));
-        self.base_mut().add_child(&iap.upcast::<Node>());
-
-        let mut holder = Control::new_alloc();
-        holder.set_name(&StringName::from(HOLDER_NAMES[2]));
-        let mut switch = GraphwarAdSwitch::new_alloc();
-        switch.set_name(&StringName::from(AD_HOLDER_CLASS));
-        holder.add_child(&switch.clone().upcast::<Node>());
-        self.base_mut().add_child(&holder.clone().upcast::<Node>());
-        self.ad_holder = Some(holder);
-        self.ad_switch = Some(switch);
-
-        let mut container = Node::new_alloc();
-        container.set_name(&StringName::from("GraphwarModuleContainer"));
         #[cfg(not(feature = "player-build"))]
-        for entry in MODULES {
-            let mut slot = Node::new_alloc();
-            slot.set_name(&StringName::from(entry.name));
-            container.add_child(&slot.upcast::<Node>());
+        {
+            self.build_synthetic_scene_graph()
         }
-        self.base_mut().add_child(&container.upcast::<Node>());
-
-        self.built = true;
-        self.child_slot_count()
+        #[cfg(feature = "player-build")]
+        {
+            self.built = true;
+            self.child_slot_count()
+        }
     }
 
     /// Returns a shared handle to the root texture loader.
@@ -2466,7 +2377,7 @@ impl GraphwarRootNode {
 
     /// Mounts `GodotPlayScreenHost` and the live `GraphwarPlane` drawers when `PlayScreen` is present.
     fn mount_play_screen_control_if_present(&mut self) {
-        if self.play_screen_control.is_some() || self.wiring.is_some() {
+        if self.play_screen_control.is_some() || self.has_demo_wiring() {
             return;
         }
         let Some(play_screen) = self.screens.get(Screen::PlayScreen.name()).cloned() else {
@@ -2492,7 +2403,7 @@ impl GraphwarRootNode {
 
     /// Mounts `GodotAudioControl`, binds `MuteButton`, and applies the persisted mute setting.
     fn mount_audio_control_if_present(&mut self) {
-        if self.audio_control.is_some() || self.wiring.is_some() {
+        if self.audio_control.is_some() || self.has_demo_wiring() {
             return;
         }
         if !self.screens.contains_key(Screen::PlayScreen.name()) {
@@ -2513,13 +2424,25 @@ impl GraphwarRootNode {
 
     fn pump_audio_frame(&mut self) {
         if let Some(audio) = &self.audio_control {
-            audio.borrow_mut().process(
-                &self.backend.borrow(),
-                (self.live_client.is_none() || !self.manual_audio_functions.is_empty())
-                    .then_some(self.audio_tick),
-                &self.manual_audio_functions,
-                &mut self.audio_plays,
-            );
+            #[cfg(not(feature = "player-build"))]
+            {
+                let (audio_tick, manual_funcs) = self.diag_audio_snapshot();
+                let mut played = Vec::new();
+                audio.borrow_mut().process(
+                    &self.backend.borrow(),
+                    (self.live_client.is_none() || !manual_funcs.is_empty()).then_some(audio_tick),
+                    &manual_funcs,
+                    &mut played,
+                );
+                if !played.is_empty() {
+                    self.diag_extend_audio_plays(played);
+                }
+            }
+            #[cfg(feature = "player-build")]
+            {
+                let mut played = Vec::new();
+                audio.borrow_mut().process(&self.backend.borrow(), None, &[], &mut played);
+            }
         }
     }
 
@@ -2552,7 +2475,7 @@ impl GraphwarRootNode {
 
     /// Mounts `LiveLobbyControl` binding the LAN/global lobby source buttons.
     fn mount_lobby_control_if_present(&mut self) {
-        if self.lobby_control.is_some() || self.wiring.is_some() {
+        if self.lobby_control.is_some() || self.has_demo_wiring() {
             return;
         }
         let self_node = self.to_gd().upcast::<Node>();
@@ -2564,7 +2487,7 @@ impl GraphwarRootNode {
 
     /// Mounts `LiveReplayScreenControl` for incremental replay browser loading.
     fn mount_replay_screen_if_present(&mut self) {
-        if self.replay_screen_control.is_some() || self.wiring.is_some() {
+        if self.replay_screen_control.is_some() || self.has_demo_wiring() {
             return;
         }
         let self_node = self.to_gd().upcast::<Node>();
@@ -2583,7 +2506,7 @@ impl GraphwarRootNode {
         &mut self,
         setup: Gd<GraphwarSetupControl>,
     ) -> Option<Rc<RefCell<LiveSetupControl>>> {
-        if self.setup_control.is_some() || self.wiring.is_some() {
+        if self.setup_control.is_some() || self.has_demo_wiring() {
             return None;
         }
         let control = LiveSetupControl::from_scene(
@@ -2639,14 +2562,13 @@ impl GraphwarRootNode {
             .live_client
             .as_ref()
             .is_some_and(|c| c.is_paused());
+        let root_key = self.base.obj_sys() as usize;
         let (matched_tag, actions, runtime_ops) = {
             let mut host = LiveCommandBusHost {
                 self_node,
                 screens: &mut self.screens,
                 ad_holder: self.ad_holder.clone(),
-                deferred_log: &mut self.deferred_log,
-                visibility_writes: &mut self.visibility_writes,
-                last_queried: &mut self.last_queried,
+                root_key,
                 texture_loader: &self.texture_loader,
                 level_manager: &self.level_manager,
                 player_config: &self.player_config,
@@ -2669,7 +2591,10 @@ impl GraphwarRootNode {
             let matched = dispatch_button_pressed(&mut self.control_state, &mut host, cmd);
             (button_command_tag(matched), host.actions, host.runtime_ops)
         };
-        self.last_command = GString::from(matched_tag);
+        #[cfg(not(feature = "player-build"))]
+        self.diag_set_last_command(matched_tag);
+        #[cfg(feature = "player-build")]
+        let _ = matched_tag;
         self.apply_runtime_ops(runtime_ops);
 
         let mut out = VarArray::new();
@@ -2684,8 +2609,10 @@ impl GraphwarRootNode {
         screens: &mut ScreenMap,
         queried: &str,
         ad_holder: &mut Option<Gd<Control>>,
-        deferred: &mut Vec<GString>,
+        root_key: usize,
     ) -> i64 {
+        #[cfg(feature = "player-build")]
+        let _ = root_key;
         let mut writes = 0;
         for (name, node) in screens {
             let play_visible = name == GAME_SCREEN_NAME && node.is_visible();
@@ -2694,7 +2621,8 @@ impl GraphwarRootNode {
                 if holder.has_method(method) {
                     holder.call_deferred(method, &[]);
                 }
-                deferred.push(GString::from(method));
+                #[cfg(not(feature = "player-build"))]
+                record_root_deferred(root_key, method);
             }
             if let Some(visible) = swap.visible() {
                 node.set_visible(visible);
@@ -2712,22 +2640,25 @@ impl GraphwarRootNode {
     }
 
     fn switch_to(&mut self, name: &str) -> i64 {
+        let root_key = self.base.obj_sys() as usize;
         let writes = Self::show_screen(
-            &mut self.screens, name, &mut self.ad_holder, &mut self.deferred_log,
+            &mut self.screens, name, &mut self.ad_holder, root_key,
         );
-        self.visibility_writes += writes;
-        self.last_queried = GString::from(name);
+        #[cfg(not(feature = "player-build"))]
+        record_root_show_screen(root_key, writes, name);
         writes
     }
 
     fn open_popup(&mut self, name: &str) -> bool {
         let shown = Self::show_pop_up(&mut self.screens, name);
-        self.visibility_writes += i64::from(shown);
+        #[cfg(not(feature = "player-build"))]
+        record_root_visibility_writes(self.base.obj_sys() as usize, i64::from(shown));
         shown
     }
 
     fn set_disconnected_label_text(&mut self, reason: &str) {
-        self.last_disconnect_reason = reason.to_owned();
+        #[cfg(not(feature = "player-build"))]
+        self.diag_set_last_disconnect_reason(reason);
         if let Some(popup) = self.screens.get(Screen::DisconnectedPopUp.name()).cloned() {
             if let Some(mut label) =
                 GraphwarNodes::get_node_by_name_rec::<Label>(popup.upcast::<Node>(), "DisconnectedLabel")
@@ -2780,7 +2711,8 @@ impl GraphwarRootNode {
         if let Some(setup) = &self.setup_control {
             setup.borrow_mut().stop_session();
         }
-        self.manual_audio_functions.clear();
+        #[cfg(not(feature = "player-build"))]
+        self.diag_clear_manual_audio_functions();
         if let Some(audio) = &self.audio_control {
             let mut a = audio.borrow_mut();
             a.stop_all();
@@ -2944,8 +2876,9 @@ impl GraphwarRootNode {
         }
         self.control_state.app_mode = AppMode::Replay;
         self.control_state.selected_level = None;
+        #[cfg(not(feature = "player-build"))]
         if let Some(p) = &path {
-            self.last_selected_replay_path = p.clone();
+            self.diag_set_last_selected_replay_path(p);
         }
 
         let client = LiveGameClient::from_replay_on(
@@ -3264,7 +3197,8 @@ impl GraphwarRootNode {
         }
 
         // Drain queued audio events once per frame.
-        self.audio_tick = now_tick;
+        #[cfg(not(feature = "player-build"))]
+        self.diag_set_audio_tick(now_tick);
         self.pump_audio_frame();
     }
 
@@ -3275,8 +3209,8 @@ impl GraphwarRootNode {
         };
         let _steps = self.backend.borrow_mut().process(&mut host);
         let ticks_stepped = host.ticks_stepped;
-        self.backend_process_calls += 1;
-        self.live_ticks_total += i64::from(ticks_stepped);
+        #[cfg(not(feature = "player-build"))]
+        self.diag_record_backend_pump(ticks_stepped);
 
         if let Some(replay_ctrl) = &mut self.replay_screen_control {
             replay_ctrl.process();
@@ -3351,14 +3285,18 @@ impl GraphwarRootNode {
         if self.live_client.is_some() {
             self.sync_live_client_to_scene();
         } else if let Some(audio) = &self.audio_control {
-            let has_funcs = !self.manual_audio_functions.is_empty();
+            #[cfg(not(feature = "player-build"))]
+            let has_funcs = self.diag_has_manual_audio_functions();
+            #[cfg(feature = "player-build")]
+            let has_funcs = false;
             let needs_pump = {
                 let a = audio.borrow();
                 a.pending() > 0 || has_funcs || a.has_active_humm_players()
             };
             if needs_pump {
+                #[cfg(not(feature = "player-build"))]
                 if has_funcs {
-                    self.audio_tick = self.audio_tick.wrapping_add(1);
+                    self.diag_inc_audio_tick();
                 }
                 self.pump_audio_frame();
             }
@@ -3420,34 +3358,6 @@ impl GraphwarRootNode {
         cmd: &'a str,
     ) -> ButtonCommand<'a> {
         dispatch_button_pressed(state, host, cmd)
-    }
-
-    /// Populates a synthetic `PlayScreen` with `GraphwarPlane`, its `EntityDrawer`, and demo entities.
-    fn build_game_screen(&mut self, screen: &mut Gd<Control>) {
-        let size = Vector2::new(VIEWPORT_SIZE.0, VIEWPORT_SIZE.1);
-        screen.set_size(size);
-
-        let mut plane = GraphwarPlane::new_alloc();
-        plane.set_name(&StringName::from(PLANE_NODE_NAME));
-        plane.set_size(size);
-
-        let mut drawer = plane.bind().entity_drawer();
-        drawer.set_size(size);
-        for soldier in DEMO_SOLDIERS {
-            drawer.call(
-                "spawn_entity",
-                &[soldier.id.to_variant(), soldier.x.to_variant(), soldier.y.to_variant()],
-            );
-            drawer.call(
-                "set_entity_name",
-                &[soldier.id.to_variant(), GString::from(soldier.name).to_variant()],
-            );
-        }
-
-        screen.add_child(&plane.clone().upcast::<Node>());
-
-        self.plane = Some(plane);
-        self.entity_drawer = Some(drawer);
     }
 
     /// Returns the number of direct child nodes under `GraphwarRootNode`.
@@ -3512,11 +3422,11 @@ impl INode for GraphwarRootNode {
             std::env::var("GW2_BROKER_URL").ok().as_deref(),
             diagnostic || DisplayServer::singleton().get_name().to_string() == "headless",
         );
+        #[cfg(not(feature = "player-build"))]
+        reset_root_diagnostics(base.obj_sys() as usize);
         Self {
             base,
             screens,
-            #[cfg(not(feature = "player-build"))]
-            screen_order: Vec::new(),
             texture_loader,
             player_config,
             player_screen_control: None,
@@ -3530,21 +3440,12 @@ impl INode for GraphwarRootNode {
             setup_control: None,
             replay_events_rx: None,
             replay_path_rx: None,
-            last_selected_replay_path: String::new(),
             lan_listen_port: options.broadcast_port,
             crash_report_address: options.crash_report_address,
             broker_endpoint,
-            audio_tick: 0,
-            audio_plays: Vec::new(),
-            manual_audio_functions: Vec::new(),
             requested_server_port: options.server_port,
             live_client: None,
             play_plane: None,
-            #[cfg(not(feature = "player-build"))]
-            play_func_input: None,
-            last_disconnect_reason: String::new(),
-            backend_process_calls: 0,
-            live_ticks_total: 0,
             button_manager: None,
             function_button_manager: None,
             button_tx,
@@ -3554,26 +3455,16 @@ impl INode for GraphwarRootNode {
             video_writer: None,
             ad_holder: None,
             ad_switch: None,
-            wiring: None,
-            setup_screen: None,
-            plane: None,
-            entity_drawer: None,
             built: false,
-            deferred_log: Vec::new(),
-            ready_calls: 0,
-            process_calls: 0,
-            visibility_writes: 0,
             logger,
-            inspected_logs: 0,
-            last_queried: GString::new(),
-            last_command: GString::new(),
         }
     }
 
     /// Per-frame driver handling media capture, queued UI button commands, replay selection,
     /// the 60 Hz backend runtime, state transitions, and HTTP debug logger polling.
     fn process(&mut self, _delta: f64) {
-        self.process_calls += 1;
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_process();
         if self.control_state.capture_active
             || self.control_state.video_end_tick.is_some()
             || self.control_state.clear_media_message_at.is_some()
@@ -3599,7 +3490,7 @@ impl INode for GraphwarRootNode {
             self.start_live_replay_events(events, path);
         }
 
-        if self.wiring.is_none() {
+        if !self.has_demo_wiring() {
             let _ = self.pump_live_backend_frame();
         }
         self.logger.borrow_mut().process();
@@ -3622,9 +3513,10 @@ impl INode for GraphwarRootNode {
                 tree.connect("on_request_permissions_result", &callback);
             }
         }
-        self.ready_calls += 1;
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_ready();
         self.ensure_scene_graph();
-        if self.wiring.is_none() && self.button_manager.is_none() {
+        if !self.has_demo_wiring() && self.button_manager.is_none() {
             let play_screen = self.screens.get(Screen::PlayScreen.name()).cloned();
             let mut play_input = play_screen.as_ref().and_then(|screen| {
                 GraphwarNodes::get_node_by_name_rec::<GraphwarFunctionInput>(
@@ -3643,7 +3535,7 @@ impl INode for GraphwarRootNode {
                 }));
             }
             #[cfg(not(feature = "player-build"))]
-            { self.play_func_input = play_input.clone(); }
+            self.diag_set_play_func_input(play_input.clone());
             let tx = self.button_tx.clone();
             self.button_manager = Some(ButtonManager::new(
                 self.to_gd().upcast::<Node>(),
