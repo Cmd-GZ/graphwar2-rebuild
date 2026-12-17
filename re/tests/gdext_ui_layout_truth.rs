@@ -205,7 +205,7 @@ fn ui_structs_have_zero_player_build_gated_fields_and_expected_field_counts() {
             "src/graphwar_setup_control.rs",
             include_str!("../../src/graphwar_setup_control.rs"),
             "GraphwarSetupControl",
-            4, // base, entry_scenes, core, live_host
+            26, // exact original 26 fields (base, 2 entry scenes, 2 entry maps, 11 Option<Gd<...>>, chat_messages, 9 flags)
         ),
         (
             "src/graphwar_play_screen_control.rs",
@@ -493,22 +493,25 @@ mod gdext_layout_truth {
     fn setup_control_layout_is_build_invariant_and_honestly_compared_to_binary() {
         let extra = gd_extra();
 
-        // 4 live fields: `base: Base<Control>` (24+extra), `entry_scenes: [Gd<PackedScene>; 2]`
-        // (2*(16+extra)), `core: SetupControlCore` (48 B), `live_host: Option<Weak<...>>` (8 B).
-        // Total = 112 + 3*extra (112 B release / 136 B debug), identical in default and player-build.
-        // Previously 272 B (18 fields, including 14 parasitic standalone/diagnostic fields).
-        // Honest comparison: original Linux 0x411bd4 / arm64 0x38c9bc is 512 B (0x200) because
-        // it embeds ~11 widget `Option<Gd<...>>` handles and chat-icon state directly inside
-        // `GraphwarSetupControl`, whereas our crate keeps those live scene handles inside
-        // `LiveSetupControl` behind `live_host` (no artificial padding added).
-        let expected = 112 + 3 * extra;
+        // Exact original 26 fields folded directly onto `GraphwarSetupControl` (zero fake padding):
+        // - `base: Base<Control>` (24 + extra)
+        // - `team1_entry_scene`, `team2_entry_scene`: 2 * `Gd<PackedScene>` (32 + 2*extra)
+        // - `team1_entries`, `team2_entries`: 2 * `HashMap<u32, Gd<Control>>` (96 B)
+        // - 4 `Option<Gd<EngineClass>>` (`room_name_line_edit`, `chat_pop_up`, `chat_box`, `chat_line_edit`: 96 + 4*extra)
+        // - 7 `Option<Gd<GraphwarButton>>` (UserClass: 224 + 7*extra)
+        // - `chat_messages: Vec<ChatMessageEntry>` (24 B)
+        // - 9 1-byte mode/lock/dirty/leader/icon fields (9 B + 7 B trailing align = 16 B)
+        // Total = 512 + 14*extra (512 B exact 0x200 match in release / 624 B debug), identical in default and player-build.
+        let expected = ORIG_SETUP_CONTROL_SIZE + 14 * extra;
         assert_eq!(
             size_of::<GraphwarSetupControl>(),
             expected,
             "GraphwarSetupControl size must be identical in default and player-build"
         );
         assert_eq!(align_of::<GraphwarSetupControl>(), 8);
-        assert!(size_of::<GraphwarSetupControl>() < ORIG_SETUP_CONTROL_SIZE);
+        if extra == 0 {
+            assert_eq!(size_of::<GraphwarSetupControl>(), ORIG_SETUP_CONTROL_SIZE);
+        }
     }
 
     #[test]

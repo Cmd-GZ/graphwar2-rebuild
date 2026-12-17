@@ -159,6 +159,62 @@ impl GraphwarSetupControl {
             )
         })
     }
+
+    /// Contract 1 dev-only probe: reports whether live setup widgets are bound on this node.
+    #[allow(dead_code)]
+    pub(crate) fn is_live_mounted(&self) -> bool {
+        self.has_bound_live_nodes()
+    }
+
+    /// Contract 1 dev-only probe: exports the live setup state dictionary directly from `self`.
+    #[allow(dead_code)]
+    pub(crate) fn diag_snapshot_dict(&self) -> VarDictionary {
+        if let Some((backend, _)) = self.live_root_handles() {
+            return self.snapshot_dict_with_backend(&backend.borrow());
+        }
+        VarDictionary::new()
+    }
+
+    /// Contract 1 dev-only probe: creates a standalone local room directly on `backend.client`.
+    #[allow(dead_code)]
+    pub(crate) fn diag_create_local_room(&mut self, server_port: u16) {
+        if let (Some((backend, _)), Some(cfg)) =
+            (self.live_root_handles(), self.live_root_player_config())
+        {
+            self.create_local_room_with_handles(server_port, &backend, &cfg);
+        }
+    }
+
+    /// Contract 1 dev-only probe: injects a chat message directly onto `GraphwarSetupControl`.
+    #[allow(dead_code)]
+    pub(crate) fn diag_push_chat_message(&mut self, connection_id: u32, text: String) {
+        if let Some((_, loader)) = self.live_root_handles() {
+            self.push_chat_message_with_loader(connection_id, text, &loader.borrow());
+        }
+    }
+
+    /// Contract 1 dev-only probe: toggles the chat popup and button icon directly on `GraphwarSetupControl`.
+    #[allow(dead_code)]
+    pub(crate) fn diag_toggle_chat(&mut self, slot: setup::ChatButtonSlot) {
+        if let Some((_, loader)) = self.live_root_handles() {
+            self.on_chat_button_pressed_with_loader(slot, &loader.borrow());
+        }
+    }
+
+    /// Contract 1 dev-only probe: requests a room lock toggle when the local client is leader.
+    #[allow(dead_code)]
+    pub(crate) fn diag_toggle_lock(&mut self) {
+        if let Some((backend, _)) = self.live_root_handles() {
+            let is_leader = backend
+                .borrow()
+                .client
+                .as_ref()
+                .is_some_and(GraphwarSetupControl::is_leader_local);
+            if is_leader {
+                backend.borrow_mut().request_lock_change();
+            }
+        }
+    }
 }
 
 #[godot_api(secondary)]
