@@ -4291,10 +4291,10 @@ python3 re/fixtures/guide_debt_recount.py --check
 
 ## 147. Wave G Group E 同一输入双端试点验证（原版 2.0.60 vs 复原玩家版）
 
-〔观测〕本节沿用 [§144](#144-战役回合上限实测与攻略第五章边界函数探针) 的 Xvfb OpenGL3 实机驱动框架，新增可复跑双端对拍工具 [dual_end_pilot.py](../tools/dual_end_pilot.py) 与真值夹具 [dual_end_pilot_truth.jsonl](../fixtures/dual_end_pilot_truth.jsonl)（4 行，sha256 `3dce38fb33178113ff9e4fe7301e12268b2804792d89ac68427f76070072492a`），在同一套输入序列、同一 Godot 4.7.2 引擎（`Godot_v4.7.2-stable_linux.x86_64`）、同一视口（`1920×1160`）、同一软件渲染器（`Xvfb` + `--rendering-driver opengl3` + Mesa `llvmpipe`、`--max-fps 60`）、独立临时用户目录与离线回环网络（`net=['lo']`、`GW2_BROKER_ADDR=off`、`USER=USERNAME=pilot`）下，逐阶段实测对比以下两侧产物，全程不触碰冻结回放目录：
+〔观测〕本节沿用 [§144](#144-战役回合上限实测与攻略第五章边界函数探针) 的 Xvfb OpenGL3 实机驱动框架，新增可复跑双端对拍工具 [dual_end_pilot.py](../tools/dual_end_pilot.py) 与真值夹具 [dual_end_pilot_truth.jsonl](../fixtures/dual_end_pilot_truth.jsonl)（4 行，Wave H 集成复跑 sha256 `a11f75954929097940b076c73fa1871c535463f712596b8aab3aa93bf699335e`），在同一套输入序列、同一 Godot 4.7.2 引擎（`Godot_v4.7.2-stable_linux.x86_64`）、同一视口（`1920×1160`）、同一软件渲染器（`Xvfb` + `--rendering-driver opengl3` + Mesa `llvmpipe`、`--max-fps 60`）、独立临时用户目录与离线回环网络（`net=['lo']`、`GW2_BROKER_ADDR=off`、`USER=USERNAME=pilot`）下，逐阶段实测对比以下两侧产物，全程不触碰冻结回放目录：
 
 - **原版侧**：未修改 Linux 2.0.60 `libgraphwarrust.so`（sha256 `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187`）+ `Graphwar.pck`（sha256 `24fe9ec5c61415eb1ddcd3441c47bea84739a6a916e18817d660b1d54d9bbe7a`）。
-- **复原玩家侧**：由 `cargo build --frozen --release -p gw2-rebuild --lib --no-default-features --features player-build` 在 Wave G 集成基线（`5b3ec7cc`，便携工具链 `rustc 1.99.1`）实建的 `libgw2_rebuild.so`（本轮实测 sha256 `21c420eca99480e2b8fa0febf27c7c51edc155d701c6012a316f0741c1483f77`），经 `build_client.stage_views` 与 `extract_assets.prepare_assets` 从同一份已校验 `Graphwar.pck` 解包并挂载到隔离 `client/` 临时目录完成 `--import` 后运行。
+- **复原玩家侧**：由 `cargo build --frozen --release -p gw2-rebuild --lib --no-default-features --features player-build` 在 Wave H 集成基线（`dd8d0d45`，便携工具链 `rustc 1.99.1`）实建的 `libgw2_rebuild.so`（本轮实测 sha256 `814a0507f3e80bd84f1479f3215785d67ffa34b65e4f84b27249b973ce8488fa`），经 `build_client.stage_views` 与 `extract_assets.prepare_assets` 从同一份已校验 `Graphwar.pck` 解包并挂载到隔离 `client/` 临时目录完成 `--import` 后运行。
 
 ### 147.1 四组受控试点场景与逐字段对拍汇总
 
@@ -4302,20 +4302,20 @@ python3 re/fixtures/guide_debt_recount.py --check
 
 | 场景 | 输入与路径 | 命中字段 / 总字段 | 差异数 | 首个偏离（`first_divergence`） | 弹窗文案与渲染面板 RGBA SHA-256（原版 vs 复原） | 退回与重开关键观测 |
 |---|---|---:|---:|---|---|---|
-| `level7_auto_restart` | `save_init="level_6"`，`level_7`（`turn_limit=1`）交 `sqrt(x)` → 自动退回 → 重开 `level_7` | `172 / 177` | `5` | `endgame_popup.slots[0].face`：原版 `null` vs 复原 `res://assets/faces/no_face.ctex` | `YOU lOST` / `Team 2 Victory!`，`TimerLabel` `["  1  ","  0  "]`，`OffsetLabel` `" + NaN "`；双方面板裁剪 `[495,247,932,667]` 逐位一致 `ed79d783fbf35bbade6898965eb14af2c6a4048c9b7dba7a048d9244a398d5ca` | 自动退回 `ms_from_submit` 原版 `7271 ms` / 复原 `7279 ms`；`save_after="level_6"`、`level_8` 仍隐；重开 `TimerLabel="  1  "`、输入框保留旧式且初始只读（`input_retained=true, input_editable=false`） |
-| `level7_exit_restart` | `save_init="level_6"`，`level_7` 交远离目标的 `±20*x` → 手点 `exit_play` → 重开 `level_7` | `172 / 177` | `5` | `endgame_popup.slots[0].face`：原版 `null` vs 复原 `res://assets/faces/no_face.ctex` | `YOU lOST` / `Team 2 Victory!`，`TimerLabel` `["  1  ","  0  "]`，`OffsetLabel` 有限值格式；双方裁剪逐位一致 `ed79d783fbf35bbade6898965eb14af2c6a4048c9b7dba7a048d9244a398d5ca` | 手动退出 `ms_from_submit` 原版 `3007 ms` / 复原 `2673 ms`（均落在 `1..=60` 帧 / `≤3000 ms` 窗口）；`save_after="level_6"`、`level_8` 仍隐；重开状态双方逐字段一致 |
-| `level1_multiturn_auto` | `save_init="level_0"`，`level_1`（`turn_limit=5`）连交 5 发 `sqrt(x)` → 自动退回 → 重开 `level_1` | `172 / 177` | `5` | `endgame_popup.slots[0].face`：原版 `null` vs 复原 `res://assets/faces/no_face.ctex` | `YOU lOST` / `Team 2 Victory!`，`TimerLabel` `["  5  ","  4  ","  3  ","  2  ","  1  ","  0  "]`；双方裁剪逐位一致 `ed79d783fbf35bbade6898965eb14af2c6a4048c9b7dba7a048d9244a398d5ca` | 自动退回 `ms_from_submit` 原版 `7235 ms` / 复原 `7236 ms`；`save_after="level_0"`、`level_2` 仍隐；重开 `TimerLabel="  5  "`、输入框清空且可编辑（`input_empty=true, input_editable=true`） |
-| `level0_hit_win_auto_restart` | 无初始存档，`level_0`（无限回合）按实时单位坐标交精确命中式 `%.7f*x` → 击中胜出 → 自动退回 → 重开 `level_0` | `174 / 177` | `3` | `endgame_popup.slots[0].face`：原版 `res://faces/regular_eyes.svg` vs 复原 `res://assets/faces/regular_eyes.ctex` | `YOU WON` / `Team 1 Victory!`，`TimerLabel` `["     ","     "]`；双方裁剪 `[495,247,932,667]` 逐位一致 `1014e2db5be659f8264c5d04e1fd3f4c3f15a1a9119b6b6a914f58a161ffd9d2`（6,461 黄 / 2,767 白 / 144,703 绿底采样） | 弹窗期间 `save_during_popup=null`、`level_1` 未解锁；自动退回（`9300 ms` vs `9919 ms`）后 `save_after="level_0"`、`level_1` 变为可见；重开 `level_0` 双方保留旧式且初始只读 |
+| `level7_auto_restart` | `save_init="level_6"`，`level_7`（`turn_limit=1`）交 `sqrt(x)` → 自动退回 → 重开 `level_7` | `176 / 177` | `1` | `endgame_popup.slots[0].skin`：原版 `res://skins/target.svg` vs 复原 `res://assets/skins/target.ctex` | `YOU lOST` / `Team 2 Victory!`，`TimerLabel` `["  1  ","  0  "]`，`OffsetLabel` `" + NaN "`；双方面板裁剪 `[495,247,932,667]` 逐位一致 `ed79d783fbf35bbade6898965eb14af2c6a4048c9b7dba7a048d9244a398d5ca` | 自动退回 `ms_from_submit` 原版 `7276 ms` / 复原 `7272 ms`；`save_after="level_6"`、`level_8` 仍隐；重开 `TimerLabel="  1  "`、输入框保留旧式且初始只读（`input_retained=true, input_editable=false`） |
+| `level7_exit_restart` | `save_init="level_6"`，`level_7` 交远离目标的 `±20*x` → 手点 `exit_play` → 重开 `level_7` | `176 / 177` | `1` | `endgame_popup.slots[0].skin`：原版 `res://skins/target.svg` vs 复原 `res://assets/skins/target.ctex` | `YOU lOST` / `Team 2 Victory!`，`TimerLabel` `["  1  ","  0  "]`，`OffsetLabel` 有限值格式；双方裁剪逐位一致 `ed79d783fbf35bbade6898965eb14af2c6a4048c9b7dba7a048d9244a398d5ca` | 手动退出 `ms_from_submit` 原版 `2942 ms` / 复原 `2582 ms`（均落在 `1..=60` 帧 / `≤3000 ms` 窗口）；`save_after="level_6"`、`level_8` 仍隐；重开状态双方逐字段一致 |
+| `level1_multiturn_auto` | `save_init="level_0"`，`level_1`（`turn_limit=5`）连交 5 发 `sqrt(x)` → 自动退回 → 重开 `level_1` | `176 / 177` | `1` | `endgame_popup.slots[0].skin`：原版 `res://skins/target.svg` vs 复原 `res://assets/skins/target.ctex` | `YOU lOST` / `Team 2 Victory!`，`TimerLabel` `["  5  ","  4  ","  3  ","  2  ","  1  ","  0  "]`；双方裁剪逐位一致 `ed79d783fbf35bbade6898965eb14af2c6a4048c9b7dba7a048d9244a398d5ca` | 自动退回 `ms_from_submit` 原版 `7237 ms` / 复原 `7239 ms`；`save_after="level_0"`、`level_2` 仍隐；重开 `TimerLabel="  5  "`、输入框清空且可编辑（`input_empty=true, input_editable=true`） |
+| `level0_hit_win_auto_restart` | 无初始存档，`level_0`（无限回合）按实时单位坐标交精确命中式 `%.7f*x` → 击中胜出 → 自动退回 → 重开 `level_0` | `174 / 177` | `3` | `endgame_popup.slots[0].face`：原版 `res://faces/regular_eyes.svg` vs 复原 `res://assets/faces/regular_eyes.ctex` | `YOU WON` / `Team 1 Victory!`，`TimerLabel` `["     ","     "]`；双方裁剪 `[495,247,932,667]` 逐位一致 `1014e2db5be659f8264c5d04e1fd3f4c3f15a1a9119b6b6a914f58a161ffd9d2`（6,461 黄 / 2,767 白 / 144,703 绿底采样） | 弹窗期间 `save_during_popup=null`、`level_1` 未解锁；自动退回（`9133 ms` vs `7947 ms`）后 `save_after="level_0"`、`level_1` 变为可见；重开 `level_0` 双方保留旧式且初始只读 |
 
-### 147.2 诚实偏离分析与可操作根因
+### 147.2 诚实偏离分析与 Wave H 修复闭环
 
-四组试点中，`boot`、`campaign_open`、`level_start`、`play_turns`、`endgame_popup` 的标签/按钮/矩形/存档时机/2–10 号槽、`render_popup` 面板像素哈希与采样计数、`return_timing`、`after_return` 与 `restart` 全部逐项一致；暴露出的全部差异集中于 `endgame_popup.slots[0]`，明确分为两类：
+四组试点中，`boot`、`campaign_open`、`level_start`、`play_turns`、`endgame_popup` 的标签/按钮/矩形/存档时机/2–10 号槽、`render_popup` 面板像素哈希与采样计数、`return_timing`、`after_return` 与 `restart` 全部逐项一致；历史暴露与当前残留差异清晰分为两类：
 
-1. **真实运行时场景树行为偏离（场景 1–3 共 4 项字段，面向 Group D / Root 的可操作缺陷）**：
-   - **现象**：打靶关由 Team 2（靶标实体）获胜进入 `EndGamePopUp` 实体兜底路径时，原版 `0x3da130 → 0x3d9910` 仅给 `VictoryPlayerContainer1/SkinIcon` 绑定靶标贴图，**`FaceIcon.texture` 与 `HatIcon.texture` 保持 `null`**（`face=null, face_loaded=false, hat=null, hat_loaded=false`）；复原玩家版却加载并绑定了 `res://assets/faces/no_face.ctex` 与 `res://assets/hats/no_hat.ctex`（`face_loaded=true, hat_loaded=true`）。
-   - **代码根因**：`src/graphwar_game_client.rs:1659-1670` 对 `is_target == true` 在 `GraphwarGraphicsManager` 缺失脸/帽记录时人工补入了默认串 `"no_face"` / `"no_hat"`，随后 `src/graphwar_root_node.rs:3064-3079` 将其解析为真实 `Texture2D`，且 `src/graphwar_play_screen_control.rs:3248` 的 `has_cached_texture` 恒返回 `true`，导致对 `FaceIcon`/`HatIcon` 执行了原版未调用的 `set_texture`。由于 `no_face.ctex` 与 `no_hat.ctex` 像素全透明，渲染面板的 RGBA 哈希仍逐位一致（`ed79d783fbf35bbade6898965eb14af2c6a4048c9b7dba7a048d9244a398d5ca`），仅靠像素对比会漏掉这一真实节点状态差异。
-2. **解包资产容器路径差异（全部 4 组场景）**：
-   - **现象**：已加载的皮肤/脸/帽贴图在原版 `.pck` 中 `resource_path` 为 `res://{skins,faces,hats}/<name>.svg`，在复原客户端临时挂载目录中为 `res://assets/{skins,faces,hats}/<name>.ctex`（场景 1–3 为 `slots[0].skin`，场景 4 为 `slots[0].{skin,face,hat}` 共 3 项）。
+1. **已修复的真实运行时场景树行为偏离（Wave G 发现、Wave H `eb4b4180` 闭合：场景 1–3 原 4 项 → 现 0 项）**：
+   - **历史现象（Wave G）**：打靶关由 Team 2（靶标实体）获胜进入 `EndGamePopUp` 实体兜底路径时，原版 `0x3da130 → 0x3d9910` 仅给 `VictoryPlayerContainer1/SkinIcon` 绑定靶标贴图，**`FaceIcon.texture` 与 `HatIcon.texture` 保持 `null`**（`face=null, face_loaded=false, hat=null, hat_loaded=false`）；Wave G 复原玩家版曾误绑定 `res://assets/faces/no_face.ctex` 与 `res://assets/hats/no_hat.ctex`（`face_loaded=true, hat_loaded=true`），使场景 1–3 记录为 `172/177`（5 项差异）。
+   - **修复与复测结果（Wave H）**：`src/graphwar_game_client.rs:1659-1666` 停止对 `is_target == true` 人工补入 `"no_face"` / `"no_hat"`（改为 `unwrap_or_default()`），同时 `GraphwarRootNode`（`src/graphwar_root_node.rs:3030-3033`）已切换至 `LivePlayScreenControl`（`src/graphwar_play_screen_control.rs:1724,2199`）直接按 `GraphwarGraphicsManager` 绑定贴图。Wave H 实机复跑确认场景 1–3 全部提升至 **`176 / 177`**（`slots[0].{face,face_loaded,hat,hat_loaded}` 4 项全部归零），四组场景**真实运行时场景树行为偏离为 0**，渲染面板 RGBA 哈希维持逐位一致。
+2. **仅剩的解包资产容器路径差异（全部 4 组场景，结构性非行为差异）**：
+   - **现象**：已加载的皮肤/脸/帽贴图在原版 `.pck` 中 `resource_path` 为 `res://{skins,faces,hats}/<name>.svg`，在复原客户端临时挂载目录中为 `res://assets/{skins,faces,hats}/<name>.ctex`（场景 1–3 仅 `slots[0].skin` 1 项，场景 4 为 `slots[0].{face,hat,skin}` 3 项）。
    - **原因**：复原仓库不提交版权 `.svg` 源码，由 `re/tools/extract_assets.py` 从正版 `.pck` 提取 `.ctex` 至 `assets/` 加载；与之对照，`EndGamePopUp` 的 `ClipButton` / `LongPressButton` 按钮图标因 `client/return.svg.import` 重映射，双方 `icon` 路径已完全一致（`res://return.svg`）。
 
 ### 147.3 覆盖边界与可复跑命令
@@ -4325,4 +4325,37 @@ python3 re/fixtures/guide_debt_recount.py --check
 ```bash
 .reference/venv/bin/python re/tools/dual_end_pilot.py --help
 .reference/venv/bin/python re/tools/dual_end_pilot.py --check
+```
+
+## 148. Wave H Root 单写者切换、战场地绘类 `+8 B` 清理与布局总表
+
+〔观测〕Wave H 在双独立分支完成并集成两项运行时结构收敛（`eb4b4180` + `dd8d0d45`），全部经 Linux x86-64（`.reference/game/libgraphwarrust.so`）与 Android arm64 2.0.60（`.reference/steam/android-2.0.60/libgraphwarrust.so`）反汇编、Rust 布局真值单测、Headless Godot 4.7.2 全量检查及 [§147](#147-wave-g-group-e-同一输入双端试点验证原版-2060-vs-复原玩家版) 实机双端对拍交叉核验：
+
+### 148.1 `GraphwarRootNode` 切换至 Contract 1/2 与诚实尺寸拆解
+
+- **Contract 1（`GraphwarSetupControl`，release 精确 `512 B` / `0 B` 差）**：核对原版 Android `0x395550` / `0x3a6d48` 与 Linux `0x3ad220` 确认 `GraphwarRootNode` 本身**不持有 `setup_control` 字段**，而是经 `GraphwarNodes::get_node_by_name` 动态解析场景节点。本轮从 `GraphwarRootNode` 移除 `setup_control: Option<Rc<RefCell<LiveSetupControl>>>` 字段（省 8 B），彻底删除遗留 `LiveSetupControl` 桥接层（`src/graphwar_setup_control.rs`），所有 Root 与诊断路径直接操作 `Gd<GraphwarSetupControl>` 且在 Godot FFI 前释放 `texture_loader` 借用。
+- **Contract 2（`LivePlayScreenControl`，release 精确 `144 B` / `RcBox 168 B` / `0 B` 差）**：将 `GraphwarRootNode.play_screen_control` 从 `Option<Rc<RefCell<GodotPlayScreenHost>>>`（`312 B` / `RcBox 336 B`）切换为 `Option<Rc<RefCell<LivePlayScreenControl>>>`（`144 B` / `RcBox 168 B`，与原版 Linux `0x522087` / arm64 `0x418334` 分配 `0xa8` 一致），删除遗留 `GodotPlayScreenHost` 与 `PlayScreenButtonTextures`（`src/graphwar_play_screen_control.rs`），并将帧同步与结算弹窗（含靶标无脸/帽兜底修复）统一收敛至单一路径。
+- **`GraphwarRootNode` 剩余差值诚实拆解（零假填充、`default == player-build`、零 `player-build` 条件字段）**：原版 release 尺寸 `5,896 B`（`0x1708`；Linux `0x4116b2` / arm64 `0x38ce50` 分配 `GdCell 0x1738 - 0x30`）= `5,376 B`（`Option<GraphwarVideoWriter>` 位于 `+0x00c8..+0x15c8`，与我方 `video-codecs` 开启时逐字节一致）+ `520 B` 非视频字段（`+0x0000..+0x00c8` 200 B 与 `+0x15c8..+0x1708` 320 B）。我方 30 字段当前实测为 **`1,192 B`**（`video-codecs` OFF，release；debug `1,224 B`）与 **`6,568 B`**（`video-codecs` ON，release；debug `6,600 B`），相对原版 `5,896 B` 的 **`+672 B`** 非视频净差全部来自真实内联结构差异（内联 `live_client: Option<LiveGameClient>`、内联 `replay_screen_control: Option<LiveReplayScreenControl>` 而非 `Rc`、内联 `level_manager` 元数据、`broker_endpoint: Option<BrokerEndpoint>`、`button_tx`、`replay_path_rx` 与 `built: bool`）。
+
+### 148.2 三大绘制类移除 `+8 B` 缓存 `backend` 与 `EffectDrawer` 锚点勘误
+
+- **原版动态查根模式（`观测`）**：Linux 与 arm64 反汇编确认 `EffectDrawer`、`EntityDrawer` 与 `GraphwarPlane` 的全部 9 个虚回调（`ready`/`process`/`draw`）均经 `GraphwarNodes::get_node_by_name::<GraphwarRootNode>`（Linux `0x3ab590` / arm64 `0x3a238c`）查 `"GraphwarRootNode"`，调用 `RawGd::bind`（Linux `0x4095a0` / arm64 `0x385d38`）克隆 `[root + 0x1668]` 处的 `Rc<RefCell<GraphwarBackend>>` 后立即释放 `GdRef`（`BorrowState::decrement_shared` GOT `0x9bb7c0` / `0x7ea3d4`），三个结构体均**无 `backend` 缓存字段**。
+- **消除 `+8 B` 与 `EffectDrawer` 锚点勘误**：移除三者原有的 `backend: Option<Weak<RefCell<GraphwarBackend>>>`（各减 8 B）并在三个模块内加入编译期字段偏移与总长断言，使 `EffectDrawer`（`112 B` / `0x70`）、`EntityDrawer`（`272 B` / `0x110`）与 `GraphwarPlane`（`272 B` / `0x110`）全部达到 release **`0 B` 差**。同步修正 [gdext_drawers_layout_truth.rs](../tests/gdext_drawers_layout_truth.rs) 中原 Linux `EffectDrawer::destroy_storage` 过时锚点 `0x3a1228`（该地址调用 `0x3ba3e0`，属 `GraphwarLanVBox`）为实测锚点 **`0x3a1b08`**（`mov esi, 0xa0`，调用 `0x3b9900`；对应 arm64 `0x398e5c` `mov w1, #0xa0`，〔观测〕）。
+
+### 148.3 非 Root GDExtension 类与 Manager `0 B` 差汇总
+
+Wave H 完成后，全部 **11/11 个非 Root GDExtension 类**、**`LivePlayScreenControl`** 与 **22/22 个 Manager** 在 64 位 release 构建（`default` 与 `player-build` 严格一致、零假填充）均达成相对原版 **`0 B` 差**：
+
+| 分组 | 类集合与实测 release 尺寸（相对原版 `0 B` 差） | 真值单测 |
+|---|---|---|
+| 7 个绘制/控件类（`7/7`） | `GraphwarAdSwitch` `32 B`、`AxisDrawer` `32 B`、`GraphwarLongPressAnimation` `40 B`、`GraphwarButton` `152 B`、`EffectDrawer` `112 B`、`EntityDrawer` `272 B`、`GraphwarPlane` `272 B` | [gdext_drawers_layout_truth.rs](../tests/gdext_drawers_layout_truth.rs) |
+| 4 个非 Root UI 类（`4/4`） | `GraphwarSetupControl` `512 B`、`GraphwarFunctionInput` `128 B`、`GraphwarLanVBox` `112 B`、`PlayerShowcase` `32 B` | [gdext_ui_layout_truth.rs](../tests/gdext_ui_layout_truth.rs) |
+| Play 屏运行时控制体（`1/1`） | `LivePlayScreenControl` `144 B`（`RcBox<RefCell<...>>` `168 B`） | [gdext_ui_layout_truth.rs](../tests/gdext_ui_layout_truth.rs) / [play_screen_ownership_truth.rs](../tests/play_screen_ownership_truth.rs) |
+| 核心 Manager（`22/22`） | 全部 22 个原版 `Graphwar*Manager` / `GraphwarGameRecorder` 等结构体逐项 `0 B` 差 | [manager_layout_truth.rs](../tests/manager_layout_truth.rs) |
+| Root 节点（诚实显式差） | `GraphwarRootNode`：`1,192 B`（`video-codecs` OFF）/ `6,568 B`（`video-codecs` ON）vs 原版 `5,896 B`（`+672 B` 非视频净差） | [gdext_ui_layout_truth.rs](../tests/gdext_ui_layout_truth.rs) |
+
+```bash
+cargo test --release --offline -p gw2-re --no-default-features --features player-build --test gdext_ui_layout_truth --test gdext_drawers_layout_truth --test setup_control_ownership_truth --test play_screen_ownership_truth --test manager_layout_truth
+cargo test --release --offline -p gw2-re --features gdext-bindings --test gdext_ui_layout_truth --test gdext_drawers_layout_truth
+.reference/venv/bin/python re/tools/dual_end_pilot.py --check --strict-rebuilt-sha
 ```
