@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Unit tests for `re/tools/check_evidence_ledgers.py`, including 1-byte negative controls."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+TOOLS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = TOOLS_DIR.parent.parent
+FIXTURES_DIR = REPO_ROOT / "re" / "fixtures"
+LINUX_SO = REPO_ROOT / ".reference" / "game" / "libgraphwarrust.so"
+
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+import check_evidence_ledgers as cel  # noqa: E402
+
+LEDGER_FILES = (
+    "c08_adjudications.tsv",
+    "triage_248_audit.tsv",
+    "global_triage_entries.tsv",
+    "global_triage.tsv",
+    "cross_platform_helpers.tsv",
+)
+
+
+def copy_ledgers(dst: Path) -> Path:
+    for name in LEDGER_FILES:
+        shutil.copy2(FIXTURES_DIR / name, dst / name)
+    return dst
+
+
+def mutate_tsv_row(path: Path, key_col: str, key_val: str, col: str, new_val: str) -> None:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    headers = None
+    out = []
+    changed = False
+    for line in lines:
+        if not line.strip() or line.startswith("#"):
+            out.append(line)
+            continue
+        cells = line.split("\t")
+        if headers is None:
+            headers = cells
+            out.append(line)
+            continue
+        if cells[headers.index(key_col)] == key_val:
+            cells[headers.index(col)] = new_val
+            changed = True
+            out.append("\t".join(cells))
+        else:
+            out.append(line)
+    if not changed:
+        raise AssertionError(f"row {key_col}={key_val} not found in {path}")
+    path.write_text("\n".join(out) + "\n", encoding="utf-8")
+
+
+class TestCheckEvidenceLedgers(unittest.TestCase):
+    elf_index = None
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.elf_index = cel.load_elf_index(LINUX_SO, TOOLS_DIR)
+
+    def test_positive_real_fixtures_pass(self) -> None:
+        errors, summary = cel.validate_ledgers(FIXTURES_DIR, self.elf_index)
+        self.assertEqual(errors, [], f"unexpected errors: {errors}")
+        self.assertEqual(summary["fdes"], 13430)
+        self.assertEqual(summary["c08_rows"], 261)
+        self.assertEqual(summary["t248_rows"], 248)
+        self.assertEqual(summary["gte_rows"], 131)
+        self.assertEqual(summary["gt_real_missing"], 245)
+        self.assertEqual(summary["cph_rows"], 24)
+
+    def test_negative_c08_fde_end_off_by_one_byte(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            # 0x478010 true FDE is 0x478010..0x4780be (sz=0xae); corrupt end by +1 byte
+            mutate_tsv_row(fx / "c08_adjudications.tsv", "x86_addr", "0x478010", "fde_end", "0x4780bf")
+            mutate_tsv_row(fx / "c08_adjudications.tsv", "x86_addr", "0x478010", "fde_size", "0xaf")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("0x478010" in e and "structured FDE" in e for e in errors), errors)
+
+    def test_negative_c08_prose_fde_off_by_one_byte(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            p = fx / "c08_adjudications.tsv"
+            txt = p.read_text(encoding="utf-8")
+            self.assertIn("FDE=0x477fa0..0x478008(0x68)", txt)
+            p.write_text(
+                txt.replace("FDE=0x477fa0..0x478008(0x68)", "FDE=0x477fa0..0x478007(0x67)", 1),
+                encoding="utf-8",
+            )
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("0x477fa0" in e and "machine_evidence FDE" in e for e in errors), errors)
+
+    def test_negative_c08_structured_location_line_off_by_one(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            # 0x478010 true Location is src/graphwar_game_state_manager.rs:203:26 -> corrupt to 204:26
+            mutate_tsv_row(
+                fx / "c08_adjudications.tsv",
+                "x86_addr",
+                "0x478010",
+                "locations",
+                "src/graphwar_game_state_manager.rs:204:26",
+            )
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("0x478010" in e and "structured locations" in e for e in errors), errors)
+
+    def test_negative_c08_prose_location_line_off_by_one(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            p = fx / "c08_adjudications.tsv"
+            txt = p.read_text(encoding="utf-8")
+            self.assertIn("src/graphwar_texture_loader.rs:145:47 (@0x4c1d41)", txt)
+            p.write_text(
+                txt.replace(
+                    "src/graphwar_texture_loader.rs:145:47 (@0x4c1d41)",
+                    "src/graphwar_texture_loader.rs:146:47 (@0x4c1d41)",
+                    1,
+                ),
+                encoding="utf-8",
+            )
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("0x4c1ae0" in e and "prose Location" in e for e in errors), errors)
+
+    def test_negative_c08_got_slot_and_caller_corrupted_by_one_byte(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "c08_adjudications.tsv", "x86_addr", "0x477fa0", "got_slots", "0x9bb059")
+            mutate_tsv_row(fx / "c08_adjudications.tsv", "x86_addr", "0x3caa20", "callers", "0x4754c1")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("0x477fa0" in e and "got_slots" in e for e in errors), errors)
+            self.assertTrue(any("0x3caa20" in e and "callers" in e for e in errors), errors)
+
+    def test_negative_triage_248_fde_end_off_by_one_byte(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "triage_248_audit.tsv", "addr", "0x37f7f0", "fde_end", "0x37f902")
+            mutate_tsv_row(fx / "triage_248_audit.tsv", "addr", "0x37f7f0", "fde_size", "0x112")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("triage_248_audit.tsv" in e and "0x37f7f0" in e for e in errors), errors)
+
+    def test_negative_global_triage_entries_fde_end_off_by_one_byte(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "global_triage_entries.tsv", "linux", "0x3a22f0", "end", "0x3a2e0d")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(
+                any("global_triage_entries.tsv" in e and "0x3a22f0" in e for e in errors), errors
+            )
+
+    def test_negative_three_table_linkage_broken(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            # Flip one real-missing address in global_triage.tsv to break 245 <-> 248 linkage
+            mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x37f7f0", "cls", "unknown")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("3-table linkage mismatch" in e for e in errors), errors)
+
+    def test_cli_help_and_negative_exit_code(self) -> None:
+        help_res = subprocess.run(
+            [sys.executable, str(TOOLS_DIR / "check_evidence_ledgers.py"), "--help"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(help_res.returncode, 0, help_res.stderr)
+        self.assertIn("--check", help_res.stdout)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            # 1-byte corruption via full CLI subprocess MUST return exit code 1
+            mutate_tsv_row(fx / "c08_adjudications.tsv", "x86_addr", "0x4c1ae0", "fde_end", "0x4c1e3c")
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(TOOLS_DIR / "check_evidence_ledgers.py"),
+                    "--check",
+                    "--fixtures-dir",
+                    str(fx),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 1, f"expected exit 1, got {res.returncode}: {res.stdout}\n{res.stderr}")
+            self.assertIn("0x4c1ae0", res.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

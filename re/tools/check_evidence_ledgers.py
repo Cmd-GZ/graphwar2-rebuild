@@ -1,0 +1,795 @@
+#!/usr/bin/env python3
+"""Automated machine-evidence validator for Wave F reverse-engineering ledgers.
+
+Verifies directly against the pinned Linux 2.0.60 `.reference/game/libgraphwarrust.so`
+(`readelf -wf` `.eh_frame` FDEs + `re/tools/loc_xrefs.py` `.rela.dyn` & `panic::Location`
+xrefs + Capstone-verified RIP-relative LEA code refs):
+
+1. `re/fixtures/c08_adjudications.tsv` (261 rows):
+   - Structured `fde_start`, `fde_end`, `fde_size`, `locations`, `got_slots`, `callers`
+     match exact ELF ground truth;
+   - `machine_evidence` `FDE=0x..0x..(0x..)` range and every `src/<file>.rs:<line>`
+     (including comma-separated shorthand continuations) match the enclosing FDE.
+2. `re/fixtures/triage_248_audit.tsv` (248 rows):
+   - Structured `fde_start`, `fde_end`, `fde_size` match exact ELF FDEs;
+   - `confirmed-fde-split` rows are strictly interior (`fde_start < addr < fde_end`);
+     other rows satisfy `addr == fde_start`;
+   - Any `FDE=` range or `src/<file>.rs:<line>` in `evidence_detail` matches ELF truth.
+3. `re/fixtures/global_triage_entries.tsv` (131 rows):
+   - `linux` is an exact FDE start and `end` is its exact exclusive FDE end;
+   - Non-dash `hard` addresses lie inside `[linux, end)`.
+4. Three-table cross-linkage (`global_triage.tsv` <-> `triage_248_audit.tsv` <->
+   `global_triage_entries.tsv`):
+   - `global_triage.tsv` `real-missing` (245) + `triage_248_audit.tsv`
+     `confirmed-game-fn` (`{0x4581d0, 0x4f8770, 0x501d50}`) == `triage_248_audit.tsv` (248);
+   - All 3 promoted game functions appear in `global_triage_entries.tsv` (131) and are
+     classified `implemented / entry:no-loc / L6-entry` in `global_triage.tsv`;
+   - All 131 `global_triage_entries.tsv` Linux starts exist in `global_triage.tsv`.
+5. `re/fixtures/cross_platform_helpers.tsv` (24 rows):
+   - Exact bucket breakdown (`2` target-2.0.60-standalone, `1` target-2.0.60-confirmed-inline,
+     `16` inferred-still-present-inlined, `5` historical-standalone) with non-empty
+     `evidence_grade`, `target_2060_support`, and `target_2060_counter_evidence`.
+
+Usage:
+    .reference/venv/bin/python re/tools/check_evidence_ledgers.py --check
+    .reference/venv/bin/python re/tools/check_evidence_ledgers.py --check --fixtures-dir /path/to/fixtures
+"""
+
+from __future__ import annotations
+
+import argparse
+import bisect
+import collections
+import dataclasses
+import hashlib
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+
+LINUX_SO_SHA256 = "9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187"
+EXPECTED_FDE_COUNT = 13430
+POSITIVE_GOT_SLOT = 0x9BAC98
+POSITIVE_GOT_TARGET = 0x3C2530
+POSITIVE_LOC_FUNC = 0x4ED670
+POSITIVE_LOC_ENTRY = ("src/math_function.rs", 75, 10)
+POSITIVE_LEA_TARGET = 0x454420
+POSITIVE_LEA_CALLER = 0x454770
+
+EXPECTED_PROMOTED_GAME_FNS = {0x4581D0, 0x4F8770, 0x501D50}
+EXPECTED_C08_ROWS = 261
+EXPECTED_T248_ROWS = 248
+EXPECTED_GTE_ROWS = 131
+EXPECTED_GT_ROWS = 13263
+EXPECTED_GT_REAL_MISSING = 245
+EXPECTED_CPH_COUNTS = {
+    "target-2.0.60-standalone": 2,
+    "target-2.0.60-confirmed-inline": 1,
+    "inferred-still-present-inlined": 16,
+    "historical-standalone": 5,
+}
+
+HEX_RE = r"0x[0-9a-fA-F]+"
+FDE_PROSE_RE = re.compile(
+    r"\bFDE=(" + HEX_RE + r")\.\.(" + HEX_RE + r")\((?:sz=)?(" + HEX_RE + r")(?=[:)])"
+)
+LOC_PROSE_RE = re.compile(r"\b(src/\w+\.rs):([0-9]+)(?::(\d+)|\.\.(\d+))?")
+LOC_CHAIN_RE = re.compile(r"\b(src/\w+\.rs):([0-9:.,]+)")
+
+
+class PrerequisiteError(RuntimeError):
+    """Raised when the pinned ELF sample, tool dependency, or positive control fails."""
+
+
+def require(cond: bool, msg: str) -> None:
+    if not cond:
+        raise PrerequisiteError(msg)
+
+
+def parse_hex(text: str, ctx: str) -> int:
+    s = text.strip()
+    if not re.fullmatch(HEX_RE, s):
+        raise ValueError(f"{ctx}: invalid hex literal {text!r}")
+    return int(s, 16)
+
+
+def read_tsv_rows(path: Path) -> Tuple[List[str], List[Tuple[int, Dict[str, str]]]]:
+    if not path.is_file():
+        raise PrerequisiteError(f"missing ledger file: {path}")
+    headers: Optional[List[str]] = None
+    rows: List[Tuple[int, Dict[str, str]]] = []
+    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        cells = line.split("\t")
+        if headers is None:
+            headers = cells
+            continue
+        if len(cells) != len(headers):
+            raise ValueError(
+                f"{path.name}:{lineno} has {len(cells)} columns, expected {len(headers)}"
+            )
+        rows.append((lineno, dict(zip(headers, cells))))
+    if headers is None:
+        raise ValueError(f"{path.name}: missing header row")
+    return headers, rows
+
+
+@dataclasses.dataclass
+class ElfEvidenceIndex:
+    so_path: Path
+    sha256: str
+    frames: Dict[int, int]
+    starts: List[int]
+    locs_by_fde: Dict[int, Set[Tuple[str, int, int]]]
+    reloc_slots: Dict[int, List[int]]
+    direct_calls: Dict[int, List[int]]
+    data_refs: Dict[int, List[Tuple]]
+    text_va: int
+    text_bytes: bytes
+
+    def fde_of(self, addr: int) -> Optional[int]:
+        idx = bisect.bisect_right(self.starts, addr) - 1
+        if idx >= 0:
+            fs = self.starts[idx]
+            if addr < self.frames[fs]:
+                return fs
+        return None
+
+    def scan_lea_callers(self, targets: Set[int]) -> Dict[int, Set[int]]:
+        """Find external FDE starts executing RIP-relative `lea` targeting any addr in `targets`."""
+        from capstone import CS_ARCH_X86, CS_MODE_64, Cs
+
+        tbytes = self.text_bytes
+        text_va = self.text_va
+        candidates_by_fde: Dict[int, List[Tuple[int, int]]] = collections.defaultdict(list)
+        n = len(tbytes)
+        for i in range(n - 7):
+            b0 = tbytes[i]
+            if (b0 == 0x48 or b0 == 0x4C) and tbytes[i + 1] == 0x8D and (tbytes[i + 2] & 0xC7) == 0x05:
+                disp = struct.unpack_from("<i", tbytes, i + 3)[0]
+                tgt = text_va + i + 7 + disp
+                if tgt in targets:
+                    pc = text_va + i
+                    cf = self.fde_of(pc)
+                    if cf is not None:
+                        candidates_by_fde[cf].append((pc, tgt))
+
+        md = Cs(CS_ARCH_X86, CS_MODE_64)
+        out: Dict[int, Set[int]] = collections.defaultdict(set)
+        for cf, cands in candidates_by_fde.items():
+            fe = self.frames[cf]
+            want = {pc: tgt for pc, tgt in cands}
+            chunk = tbytes[cf - text_va : fe - text_va]
+            for ins in md.disasm(chunk, cf):
+                tgt = want.get(ins.address)
+                if tgt is not None and ins.mnemonic == "lea":
+                    out[tgt].add(cf)
+        return out
+
+
+def _read_text_section(raw: bytes) -> Tuple[int, bytes]:
+    e_shoff = struct.unpack_from("<Q", raw, 40)[0]
+    e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", raw, 58)
+
+    def sec_hdr(i: int) -> Tuple[int, ...]:
+        return struct.unpack_from("<IIQQQQIIQQ", raw, e_shoff + i * e_shentsize)
+
+    shstr_off = sec_hdr(e_shstrndx)[4]
+    for i in range(e_shnum):
+        h = sec_hdr(i)
+        name_start = shstr_off + h[0]
+        name_end = raw.index(b"\0", name_start)
+        if raw[name_start:name_end] == b".text":
+            va, off, sz = h[3], h[4], h[5]
+            return va, raw[off : off + sz]
+    raise PrerequisiteError("failed to locate .text section in Linux ELF")
+
+
+def load_elf_index(so_path: Path, tools_dir: Path) -> ElfEvidenceIndex:
+    so_path = so_path.resolve()
+    require(so_path.is_file(), f"Linux reference library not found: {so_path}")
+    raw = so_path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    require(digest == LINUX_SO_SHA256, f"wrong Linux sample SHA-256: {digest} != {LINUX_SO_SHA256}")
+
+    out = subprocess.check_output(
+        ["readelf", "-wf", str(so_path)],
+        text=True,
+        env={**os.environ, "LC_ALL": "C"},
+    )
+    pairs = re.findall(r"\bFDE cie=[0-9a-fA-F]+ pc=([0-9a-fA-F]+)\.\.([0-9a-fA-F]+)", out)
+    frames = {int(s, 16): int(e, 16) for s, e in pairs}
+    require(
+        len(frames) == len(pairs) == EXPECTED_FDE_COUNT,
+        f"unexpected readelf FDE count: {len(frames)} (pairs={len(pairs)})",
+    )
+    starts = sorted(frames)
+
+    tools_str = str(tools_dir.resolve())
+    if tools_str not in sys.path:
+        sys.path.insert(0, tools_str)
+    import loc_xrefs  # noqa: E402
+
+    ix = loc_xrefs.LocXrefs(str(so_path), verbose=False)
+    require(
+        ix.relocs.get(POSITIVE_GOT_SLOT) == POSITIVE_GOT_TARGET,
+        f"positive GOT control failed: {POSITIVE_GOT_SLOT:#x} -> {ix.relocs.get(POSITIVE_GOT_SLOT)}",
+    )
+
+    locs_by_fde: Dict[int, Set[Tuple[str, int, int]]] = collections.defaultdict(set)
+    for slot, loc in ix.locs.items():
+        if not loc[0].startswith("src/"):
+            continue
+        for off in (0, 8, 16):
+            for pc, *_ in ix.refs.get(slot + off, ()):
+                k = bisect.bisect_right(starts, pc) - 1
+                if k >= 0 and pc < frames[starts[k]]:
+                    locs_by_fde[starts[k]].add(loc)
+
+    require(
+        POSITIVE_LOC_ENTRY in locs_by_fde[POSITIVE_LOC_FUNC],
+        f"positive Location control failed for {POSITIVE_LOC_FUNC:#x}",
+    )
+
+    reloc_slots: Dict[int, List[int]] = collections.defaultdict(list)
+    for slot, tgt in ix.relocs.items():
+        reloc_slots[tgt].append(slot)
+    for tgt in reloc_slots:
+        reloc_slots[tgt].sort()
+
+    text_va, text_bytes = _read_text_section(raw)
+    idx = ElfEvidenceIndex(
+        so_path=so_path,
+        sha256=digest,
+        frames=frames,
+        starts=starts,
+        locs_by_fde=locs_by_fde,
+        reloc_slots=reloc_slots,
+        direct_calls=ix.calls,
+        data_refs=ix.refs,
+        text_va=text_va,
+        text_bytes=text_bytes,
+    )
+    lea_ctrl = idx.scan_lea_callers({POSITIVE_LEA_TARGET})
+    require(
+        POSITIVE_LEA_CALLER in lea_ctrl.get(POSITIVE_LEA_TARGET, set()),
+        f"positive LEA scanner control failed for {POSITIVE_LEA_TARGET:#x}",
+    )
+    return idx
+
+
+def _format_hex_list(addrs: Iterable[int]) -> str:
+    vals = sorted(set(addrs))
+    return ",".join(f"{a:#x}" for a in vals) if vals else "-"
+
+
+def _format_loc_list(locs: Iterable[Tuple[str, int, int]]) -> str:
+    vals = sorted(set(locs))
+    return ",".join(f"{p}:{ln}:{col}" for p, ln, col in vals) if vals else "-"
+
+
+def _check_prose_locations(
+    key: str,
+    addr: int,
+    text: str,
+    real_locs: Set[Tuple[str, int, int]],
+    errors: List[str],
+) -> int:
+    """Validate explicit `src/<file>.rs:...` refs and shorthand continuations against `real_locs`."""
+    checked = 0
+    for path, lo_s, col_s, hi_s in LOC_PROSE_RE.findall(text):
+        checked += 1
+        lo = int(lo_s)
+        hi = int(hi_s) if hi_s else lo
+        col = int(col_s) if col_s else None
+        ok = any(
+            p == path and lo <= ln <= hi and (col is None or c == col)
+            for p, ln, c in real_locs
+        )
+        if not ok:
+            suffix = f":{col_s}" if col_s else (f"..{hi_s}" if hi_s else "")
+            errors.append(
+                f"{key} {addr:#x}: prose Location {path}:{lo_s}{suffix} not in ELF FDE "
+                f"(found {sorted(real_locs)})"
+            )
+
+    # Also verify comma-separated shorthand continuations (e.g. src/foo.rs:658:60,:660:38)
+    for m in LOC_CHAIN_RE.finditer(text):
+        path, spec = m.group(1), m.group(2)
+        real_lines = {ln for p, ln, _ in real_locs if p == path}
+        real_lc = {(ln, c) for p, ln, c in real_locs if p == path}
+        for tok in spec.split(","):
+            tok = tok.lstrip(":").rstrip(".,")
+            if not tok:
+                continue
+            if ".." in tok:
+                lo_s, hi_s = tok.split("..", 1)
+                lo, hi = int(lo_s), int(hi_s)
+                if lo not in real_lines or hi not in real_lines:
+                    errors.append(
+                        f"{key} {addr:#x}: shorthand range {path}:{tok} endpoints not in "
+                        f"ELF FDE lines {sorted(real_lines)}"
+                    )
+            elif ":" in tok:
+                ln_s, col_s = tok.split(":", 1)
+                if (int(ln_s), int(col_s)) not in real_lc:
+                    errors.append(
+                        f"{key} {addr:#x}: shorthand Location {path}:{ln_s}:{col_s} not in "
+                        f"ELF FDE {sorted(real_lc)}"
+                    )
+            else:
+                if int(tok) not in real_lines:
+                    errors.append(
+                        f"{key} {addr:#x}: shorthand line {path}:{tok} not in "
+                        f"ELF FDE lines {sorted(real_lines)}"
+                    )
+    return checked
+
+
+def validate_c08_adjudications(
+    path: Path, idx: ElfEvidenceIndex, errors: List[str]
+) -> Dict[str, int]:
+    headers, rows = read_tsv_rows(path)
+    required_cols = {
+        "x86_addr",
+        "verdict",
+        "fde_start",
+        "fde_end",
+        "fde_size",
+        "locations",
+        "got_slots",
+        "callers",
+        "machine_evidence",
+    }
+    missing = required_cols - set(headers)
+    if missing:
+        errors.append(f"{path.name}: missing required structured columns {sorted(missing)}")
+        return {"rows": len(rows), "prose_locs": 0}
+
+    if len(rows) != EXPECTED_C08_ROWS:
+        errors.append(f"{path.name}: expected {EXPECTED_C08_ROWS} rows, got {len(rows)}")
+
+    addrs: Set[int] = set()
+    parsed_rows: List[Tuple[int, Dict[str, str], int]] = []
+    for lineno, row in rows:
+        key = f"{path.name}:{lineno}"
+        try:
+            addr = parse_hex(row["x86_addr"], f"{key} x86_addr")
+        except ValueError as e:
+            errors.append(str(e))
+            continue
+        if addr in addrs:
+            errors.append(f"{key}: duplicate x86_addr {addr:#x}")
+            continue
+        addrs.add(addr)
+        parsed_rows.append((lineno, row, addr))
+
+    lea_callers = idx.scan_lea_callers(addrs)
+    prose_locs = 0
+
+    for lineno, row, addr in parsed_rows:
+        key = f"{path.name}:{lineno}"
+        try:
+            fs = parse_hex(row["fde_start"], f"{key} fde_start")
+            fe = parse_hex(row["fde_end"], f"{key} fde_end")
+            sz = parse_hex(row["fde_size"], f"{key} fde_size")
+        except ValueError as e:
+            errors.append(str(e))
+            continue
+
+        real_fs = idx.fde_of(addr)
+        if real_fs is None:
+            errors.append(f"{key} {addr:#x}: address not inside any ELF FDE")
+            continue
+        real_fe = idx.frames[real_fs]
+        real_sz = real_fe - real_fs
+
+        if (fs, fe, sz) != (real_fs, real_fe, real_sz):
+            errors.append(
+                f"{key} {addr:#x}: structured FDE {fs:#x}..{fe:#x}({sz:#x}) != "
+                f"ELF {real_fs:#x}..{real_fe:#x}({real_sz:#x})"
+            )
+
+        is_mid = row["verdict"] == "not_a_func_start"
+        if is_mid:
+            if not (real_fs < addr < real_fe):
+                errors.append(f"{key} {addr:#x}: verdict=not_a_func_start but addr is FDE start")
+        elif addr != real_fs:
+            errors.append(f"{key} {addr:#x}: addr != FDE start {real_fs:#x} without not_a_func_start")
+
+        real_locs = idx.locs_by_fde.get(real_fs, set())
+        want_locs = _format_loc_list(real_locs)
+        if row["locations"] != want_locs:
+            errors.append(
+                f"{key} {addr:#x}: structured locations={row['locations']!r} != ELF {want_locs!r}"
+            )
+
+        slots = idx.reloc_slots.get(addr, [])
+        want_slots = _format_hex_list(slots)
+        if row["got_slots"] != want_slots:
+            errors.append(
+                f"{key} {addr:#x}: structured got_slots={row['got_slots']!r} != ELF {want_slots!r}"
+            )
+
+        callers: Set[int] = set()
+        for pc in idx.direct_calls.get(addr, ()):
+            cf = idx.fde_of(pc)
+            if cf is not None and cf != real_fs:
+                callers.add(cf)
+        for s in slots:
+            for pc, *_ in idx.data_refs.get(s, ()):
+                cf = idx.fde_of(pc)
+                if cf is not None and cf != real_fs:
+                    callers.add(cf)
+        for cf in lea_callers.get(addr, ()):
+            if cf != real_fs:
+                callers.add(cf)
+        want_callers = _format_hex_list(callers)
+        if row["callers"] != want_callers:
+            errors.append(
+                f"{key} {addr:#x}: structured callers={row['callers']!r} != ELF {want_callers!r}"
+            )
+
+        ev = row["machine_evidence"]
+        m = FDE_PROSE_RE.search(ev)
+        if not m:
+            errors.append(f"{key} {addr:#x}: machine_evidence missing FDE=0x..0x..(0x..)")
+        else:
+            pfs, pfe, psz = (int(g, 16) for g in m.groups())
+            if (pfs, pfe, psz) != (real_fs, real_fe, real_sz):
+                errors.append(
+                    f"{key} {addr:#x}: machine_evidence FDE={pfs:#x}..{pfe:#x}({psz:#x}) != "
+                    f"ELF {real_fs:#x}..{real_fe:#x}({real_sz:#x})"
+                )
+
+        prose_locs += _check_prose_locations(key, addr, ev, real_locs, errors)
+
+    return {"rows": len(rows), "prose_locs": prose_locs}
+
+
+def validate_triage_248(
+    path: Path, idx: ElfEvidenceIndex, errors: List[str]
+) -> Tuple[Set[int], Set[int], Set[int]]:
+    _, rows = read_tsv_rows(path)
+    if len(rows) != EXPECTED_T248_ROWS:
+        errors.append(f"{path.name}: expected {EXPECTED_T248_ROWS} rows, got {len(rows)}")
+
+    all_addrs: Set[int] = set()
+    game_fns: Set[int] = set()
+    non_game: Set[int] = set()
+    buckets: Dict[str, int] = collections.Counter()
+
+    for lineno, row in rows:
+        key = f"{path.name}:{lineno}"
+        try:
+            addr = parse_hex(row["addr"], f"{key} addr")
+            fs = parse_hex(row["fde_start"], f"{key} fde_start")
+            fe = parse_hex(row["fde_end"], f"{key} fde_end")
+            sz = parse_hex(row["fde_size"], f"{key} fde_size")
+        except ValueError as e:
+            errors.append(str(e))
+            continue
+
+        if addr in all_addrs:
+            errors.append(f"{key}: duplicate addr {addr:#x}")
+            continue
+        all_addrs.add(addr)
+
+        bucket = row["bucket"]
+        buckets[bucket] += 1
+        if bucket == "confirmed-game-fn":
+            game_fns.add(addr)
+        else:
+            non_game.add(addr)
+
+        real_fs = idx.fde_of(addr)
+        if real_fs is None:
+            errors.append(f"{key} {addr:#x}: not inside any ELF FDE")
+            continue
+        real_fe = idx.frames[real_fs]
+        real_sz = real_fe - real_fs
+        if (fs, fe, sz) != (real_fs, real_fe, real_sz):
+            errors.append(
+                f"{key} {addr:#x}: FDE {fs:#x}..{fe:#x}({sz:#x}) != "
+                f"ELF {real_fs:#x}..{real_fe:#x}({real_sz:#x})"
+            )
+
+        if bucket == "confirmed-fde-split":
+            if not (real_fs < addr < real_fe):
+                errors.append(f"{key} {addr:#x}: confirmed-fde-split is not interior to FDE")
+        elif addr != real_fs:
+            errors.append(f"{key} {addr:#x}: bucket={bucket} but addr != FDE start {real_fs:#x}")
+
+        detail = row.get("evidence_detail", "")
+        m = FDE_PROSE_RE.search(detail)
+        if m:
+            pfs, pfe, psz = (int(g, 16) for g in m.groups())
+            if (pfs, pfe, psz) != (real_fs, real_fe, real_sz):
+                errors.append(
+                    f"{key} {addr:#x}: evidence_detail FDE={pfs:#x}..{pfe:#x}({psz:#x}) != "
+                    f"ELF {real_fs:#x}..{real_fe:#x}({real_sz:#x})"
+                )
+        _check_prose_locations(key, addr, detail, idx.locs_by_fde.get(real_fs, set()), errors)
+
+    if game_fns != EXPECTED_PROMOTED_GAME_FNS:
+        errors.append(
+            f"{path.name}: confirmed-game-fn set {sorted(hex(a) for a in game_fns)} != "
+            f"expected {sorted(hex(a) for a in EXPECTED_PROMOTED_GAME_FNS)}"
+        )
+    if buckets.get("confirmed-fde-split", 0) != 17 or buckets.get("confirmed-std-or-3p", 0) != 228:
+        errors.append(f"{path.name}: unexpected bucket counts {dict(buckets)}")
+
+    return all_addrs, game_fns, non_game
+
+
+def validate_global_triage_entries(
+    path: Path, idx: ElfEvidenceIndex, errors: List[str]
+) -> Set[int]:
+    _, rows = read_tsv_rows(path)
+    if len(rows) != EXPECTED_GTE_ROWS:
+        errors.append(f"{path.name}: expected {EXPECTED_GTE_ROWS} rows, got {len(rows)}")
+
+    addrs: Set[int] = set()
+    for lineno, row in rows:
+        key = f"{path.name}:{lineno}"
+        try:
+            start = parse_hex(row["linux"], f"{key} linux")
+            end = parse_hex(row["end"], f"{key} end")
+        except ValueError as e:
+            errors.append(str(e))
+            continue
+
+        if start in addrs:
+            errors.append(f"{key}: duplicate linux start {start:#x}")
+            continue
+        addrs.add(start)
+
+        real_end = idx.frames.get(start)
+        if real_end is None:
+            errors.append(f"{key} {start:#x}: linux address is not an ELF FDE start")
+        elif real_end != end:
+            errors.append(
+                f"{key} {start:#x}: end={end:#x} != ELF FDE end {real_end:#x}"
+            )
+
+        hard = row.get("hard", "—").strip()
+        if hard not in ("", "—", "-"):
+            for tok in re.findall(HEX_RE, hard):
+                haddr = int(tok, 16)
+                if real_end is not None and not (start <= haddr < real_end):
+                    errors.append(
+                        f"{key} {start:#x}: hard anchor {haddr:#x} outside FDE {start:#x}..{real_end:#x}"
+                    )
+
+    return addrs
+
+
+def validate_three_table_linkage(
+    global_triage_path: Path,
+    t248_all: Set[int],
+    t248_game: Set[int],
+    t248_non_game: Set[int],
+    gte_addrs: Set[int],
+    errors: List[str],
+) -> Dict[str, int]:
+    _, rows = read_tsv_rows(global_triage_path)
+    if len(rows) != EXPECTED_GT_ROWS:
+        errors.append(
+            f"{global_triage_path.name}: expected {EXPECTED_GT_ROWS} rows, got {len(rows)}"
+        )
+
+    gt_by_addr: Dict[int, Dict[str, str]] = {}
+    gt_real_missing: Set[int] = set()
+    for lineno, row in rows:
+        key = f"{global_triage_path.name}:{lineno}"
+        try:
+            addr = parse_hex(row["addr"], f"{key} addr")
+        except ValueError as e:
+            errors.append(str(e))
+            continue
+        if addr in gt_by_addr:
+            errors.append(f"{key}: duplicate addr {addr:#x}")
+            continue
+        gt_by_addr[addr] = row
+        if row["cls"] == "real-missing":
+            gt_real_missing.add(addr)
+
+    if len(gt_real_missing) != EXPECTED_GT_REAL_MISSING:
+        errors.append(
+            f"{global_triage_path.name}: expected {EXPECTED_GT_REAL_MISSING} real-missing rows, "
+            f"got {len(gt_real_missing)}"
+        )
+
+    if t248_non_game != gt_real_missing:
+        missing_in_gt = sorted(hex(a) for a in t248_non_game - gt_real_missing)
+        extra_in_gt = sorted(hex(a) for a in gt_real_missing - t248_non_game)
+        errors.append(
+            "3-table linkage mismatch between triage_248_audit non-game (245) and "
+            f"global_triage real-missing: missing_in_gt={missing_in_gt}, extra_in_gt={extra_in_gt}"
+        )
+
+    expected_union = gt_real_missing | EXPECTED_PROMOTED_GAME_FNS
+    if t248_all != expected_union:
+        errors.append(
+            "3-table linkage mismatch: triage_248_audit != global_triage(real-missing) U "
+            f"{{0x4581d0,0x4f8770,0x501d50}} (diff={sorted(hex(a) for a in t248_all ^ expected_union)})"
+        )
+
+    if not t248_game.issubset(gte_addrs):
+        errors.append(
+            "3-table linkage mismatch: promoted game fns missing from global_triage_entries.tsv: "
+            f"{sorted(hex(a) for a in t248_game - gte_addrs)}"
+        )
+
+    for addr in sorted(t248_game):
+        gt_row = gt_by_addr.get(addr)
+        if gt_row is None:
+            errors.append(f"3-table linkage: promoted {addr:#x} missing from global_triage.tsv")
+        elif (gt_row["cls"], gt_row["sub"], gt_row["layer"]) != (
+            "implemented",
+            "entry:no-loc",
+            "L6-entry",
+        ):
+            errors.append(
+                f"3-table linkage: promoted {addr:#x} has "
+                f"({gt_row['cls']}, {gt_row['sub']}, {gt_row['layer']}) in global_triage.tsv, "
+                "expected ('implemented', 'entry:no-loc', 'L6-entry')"
+            )
+
+    missing_gte = sorted(hex(a) for a in gte_addrs - set(gt_by_addr))
+    if missing_gte:
+        errors.append(
+            f"3-table linkage: global_triage_entries starts absent from global_triage.tsv: {missing_gte}"
+        )
+
+    return {"gt_rows": len(rows), "gt_real_missing": len(gt_real_missing)}
+
+
+def validate_cross_platform_helpers(path: Path, errors: List[str]) -> int:
+    headers, rows = read_tsv_rows(path)
+    required = {
+        "classification",
+        "evidence_grade",
+        "target_2060_support",
+        "target_2060_counter_evidence",
+        "rebuild_status",
+    }
+    missing = required - set(headers)
+    if missing:
+        errors.append(f"{path.name}: missing required audit columns {sorted(missing)}")
+        return len(rows)
+
+    counts: Dict[str, int] = collections.Counter()
+    for lineno, row in rows:
+        key = f"{path.name}:{lineno}"
+        cls = row["classification"]
+        counts[cls] += 1
+        if cls == "inferred-still-present-inlined" and row["evidence_grade"] != "推断":
+            errors.append(f"{key}: inferred-still-present-inlined must carry evidence_grade='推断'")
+        if not row["target_2060_support"].strip() or row["target_2060_support"].strip() in ("-", "—"):
+            errors.append(f"{key}: empty target_2060_support")
+        if (
+            not row["target_2060_counter_evidence"].strip()
+            or row["target_2060_counter_evidence"].strip() in ("-", "—")
+        ):
+            errors.append(f"{key}: empty target_2060_counter_evidence")
+
+    if dict(counts) != EXPECTED_CPH_COUNTS:
+        errors.append(
+            f"{path.name}: classification counts {dict(counts)} != expected {EXPECTED_CPH_COUNTS}"
+        )
+    return len(rows)
+
+
+def validate_ledgers(
+    fixtures_dir: Path, idx: ElfEvidenceIndex
+) -> Tuple[List[str], Dict[str, int]]:
+    errors: List[str] = []
+    c08_stats = validate_c08_adjudications(fixtures_dir / "c08_adjudications.tsv", idx, errors)
+    t248_all, t248_game, t248_non_game = validate_triage_248(
+        fixtures_dir / "triage_248_audit.tsv", idx, errors
+    )
+    gte_addrs = validate_global_triage_entries(
+        fixtures_dir / "global_triage_entries.tsv", idx, errors
+    )
+    link_stats = validate_three_table_linkage(
+        fixtures_dir / "global_triage.tsv",
+        t248_all,
+        t248_game,
+        t248_non_game,
+        gte_addrs,
+        errors,
+    )
+    cph_rows = validate_cross_platform_helpers(
+        fixtures_dir / "cross_platform_helpers.tsv", errors
+    )
+    summary = {
+        "fdes": len(idx.frames),
+        "c08_rows": c08_stats["rows"],
+        "c08_prose_locs": c08_stats["prose_locs"],
+        "t248_rows": len(t248_all),
+        "gte_rows": len(gte_addrs),
+        "gt_rows": link_stats["gt_rows"],
+        "gt_real_missing": link_stats["gt_real_missing"],
+        "cph_rows": cph_rows,
+    }
+    return errors, summary
+
+
+def default_repo_root() -> Path:
+    return Path(__file__).resolve().parent.parent.parent
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(
+        description=(
+            "Validate C-08, triage-248, global_triage_entries, 3-table linkage, and "
+            "cross_platform_helpers ledgers against pinned Linux 2.0.60 libgraphwarrust.so."
+        )
+    )
+    ap.add_argument(
+        "--check",
+        action="store_true",
+        help="run full ledger verification and exit non-zero on any discrepancy",
+    )
+    ap.add_argument(
+        "--root",
+        type=Path,
+        default=default_repo_root(),
+        help="repository root (default: derived from script path)",
+    )
+    ap.add_argument(
+        "--fixtures-dir",
+        type=Path,
+        default=None,
+        help="override fixtures directory (default: <root>/re/fixtures)",
+    )
+    ap.add_argument(
+        "--so",
+        type=Path,
+        default=None,
+        help="override Linux libgraphwarrust.so path (default: <root>/.reference/game/libgraphwarrust.so)",
+    )
+    return ap
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    ap = build_arg_parser()
+    args = ap.parse_args(argv)
+    if not args.check:
+        ap.print_help()
+        return 0
+
+    root = args.root.resolve()
+    fixtures_dir = (args.fixtures_dir or (root / "re" / "fixtures")).resolve()
+    so_path = (args.so or (root / ".reference" / "game" / "libgraphwarrust.so")).resolve()
+    tools_dir = Path(__file__).resolve().parent
+
+    idx = load_elf_index(so_path, tools_dir)
+    errors, summary = validate_ledgers(fixtures_dir, idx)
+    print(
+        f"Linux SHA-256 {idx.sha256}, {summary['fdes']} FDEs | "
+        f"c08={summary['c08_rows']} (prose_locs={summary['c08_prose_locs']}), "
+        f"triage_248={summary['t248_rows']}, entries={summary['gte_rows']}, "
+        f"global_triage={summary['gt_rows']} (real_missing={summary['gt_real_missing']}), "
+        f"cross_platform_helpers={summary['cph_rows']}"
+    )
+    if errors:
+        for err in errors:
+            print(f"FAIL: {err}", file=sys.stderr)
+        print(f"check_evidence_ledgers: {len(errors)} failure(s)", file=sys.stderr)
+        return 1
+    print("check_evidence_ledgers: OK (0 discrepancies)")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (PrerequisiteError, OSError, ValueError, KeyError, ImportError, subprocess.CalledProcessError) as exc:
+        print(f"Cannot validate: {exc}", file=sys.stderr)
+        sys.exit(2)

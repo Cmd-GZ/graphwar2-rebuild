@@ -13,7 +13,7 @@ vaddr	file	impl_type	fn_name	role	note
 0x3ab790	src/graphwar_nodes.rs	GraphwarNodes	get_node_by_name	N1:na:other	graphwar_nodes::GraphwarNodes::get_node_by_name
 0x3ab890	src/graphwar_nodes.rs	GraphwarNodes	get_node_by_name	N1:na:other	graphwar_nodes::GraphwarNodes::get_node_by_name
 0x3b6c70	src/graphwar_logger.rs	_	set_global_logger	N1:na:std-mono	—
-0x3caa20	src/graphwar_game_state_manager.rs	GraphwarGameStateManager	request_fire_function	N1:na:std-mono	graphwar_game_state_manager::GraphwarGameStateManager::request_update_function
+0x3caa20	src/graphwar_game_state_manager.rs	GraphwarGameStateManager	request_fire_function	N1:na:std-mono	<alloc::vec::Vec<u32>>::retain::<GraphwarGameStateManager::request_fire_function::{closure#0}> (0x3caa20..0x3cae46; fc guess request_update_function was wrong)
 0x3d10e0	src/weak_caller.rs	WeakCaller	call	F1	weak_caller::WeakCaller::call
 0x3d11d0	src/weak_caller.rs	WeakCaller	call	F1	weak_caller::WeakCaller::call
 0x3d12c0	src/weak_caller.rs	WeakCaller	call	F1	weak_caller::WeakCaller::call
@@ -56,8 +56,8 @@ vaddr	file	impl_type	fn_name	role	note
 0x438880	src/graphwar_client_connection_handler.rs	GraphwarClientConnectionHandler	connect_thread	F1	connect move closure 本体 -> GraphwarClientConnectionHandler::connect_thread (0x438880)
 0x444fd0	src/graphwar_soldier_manager.rs	GraphwarSoldierManager	handle_entity_removed_event	F1	—
 0x472400	src/graphwar_game_state_manager.rs	GraphwarGameStateManager	set_turn_limit	F1	graphwar_game_state_manager::GraphwarGameStateManager::set_turn_limit
-0x477fa0	src/graphwar_game_state_manager.rs	GraphwarGameStateManager	set_lock	F1	GraphwarGameStateManager::set_lock (0x477fa0, [rdi+0xd4])
-0x478010	src/graphwar_game_state_manager.rs	GraphwarGameStateManager	set_name	F1	GraphwarGameStateManager::set_name (0x478010, [rdi+0xb0])
+0x477fa0	src/graphwar_game_state_manager.rs	GraphwarGameStateManager	set_lock	F1	GraphwarGameStateManager::set_lock (0x477fa0..0x478008, [rdi+0x11e])
+0x478010	src/graphwar_game_state_manager.rs	GraphwarGameStateManager	set_name	F1	GraphwarGameStateManager::set_name (0x478010..0x4780be, [rdi+0x0..+0x18])
 0x4c1ae0	src/graphwar_setup_control.rs	GraphwarSetupControl	clear_state	F1	graphwar_setup_control::GraphwarSetupControl::clear_state
 0x4ebbe0	src/math_function.rs	MathFunction	simplify_recursive	F1	math_function::MathFunction::simplify_recursive
 0x515590	src/graphwar_backend.rs	GraphwarBackend	start_client_to_local_server	F1	graphwar_backend::GraphwarBackend::start_client_to_local_server
