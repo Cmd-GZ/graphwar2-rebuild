@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Same-input dual-end pilot verification: original Linux 2.0.60 vs rebuilt player-build.
+"""Dual-end verification: original Linux 2.0.60 vs rebuilt player-build.
 
 Executes BOTH:
   1. Unmodified original Linux binary (`.reference/game/libgraphwarrust.so` +
@@ -10,8 +10,9 @@ Executes BOTH:
 
 under identical viewport (`1920x1160`), OpenGL3 software renderer (`Xvfb` + Mesa `llvmpipe`),
 isolated per-run temporary `HOME` / XDG directories under `.agent-work/dual-end-pilot/`,
-loopback/offline local gameplay (`GW2_BROKER_ADDR=off`), and identical GDScript input
-sequences across four campaign pilot scenarios:
+loopback-only network namespace (`{n for _, n in socket.if_nameindex()} == {'lo'}`), and
+identical campaign policy scripts across four random-spawn campaign flow scenarios
+(`comparison_mode = "same_policy_flow"`):
 
   - `level7_auto_restart`: `level_7` (`turn_limit=1`, `save_init="level_6"`) miss (`sqrt(x)`)
     -> turn-limit exhaustion `EndGamePopUp` -> ~5 s auto-return -> restart `level_7`.
@@ -20,20 +21,25 @@ sequences across four campaign pilot scenarios:
   - `level1_multiturn_auto`: `level_1` (`turn_limit=5`, `save_init="level_0"`) 5 misses
     (`sqrt(x)`) -> `TimerLabel` countdown `5..0` -> `EndGamePopUp` -> auto-return -> restart `level_1`.
   - `level0_hit_win_auto_restart`: `level_0` (`turn_limit=None`, fresh no-save start)
-    deterministic target-hitting formula (`%.7f*x` from live soldier/target coordinates)
+    target-hitting slope policy (`%.7f*x` from live soldier/target coordinates)
     -> hit target -> `EndGamePopUp` victory -> auto-return -> `campaign.save="level_0"` &
     `level_1` unlock -> restart `level_0`.
 
-Every observed difference between original and rebuilt `player-build` is recorded verbatim
-in `divergences` with the chronologically earliest entry highlighted as `first_divergence`.
+Because campaign levels randomize spawn coordinates per run, each row records `raw_observations`
+(per-side initial entity coordinates, submitted expressions, raw offset labels, and raw timings)
+separately from normalized flow comparison fields, classifies `input_parity` via
+`classify_input_parity()`, and prints/records verified `artifact_identity` separately from
+scenario results. For strictly identical fixed-input comparisons, see `dual_end_room_truth.py`.
 """
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -53,6 +59,27 @@ ORIG_SO_SHA256 = '9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed1
 PCK_SHA256 = '24fe9ec5c61415eb1ddcd3441c47bea84739a6a916e18817d660b1d54d9bbe7a'
 OUT = RE_ROOT / 'fixtures/dual_end_pilot_truth.jsonl'
 WORK_BASE = REPO_ROOT / '.agent-work/dual-end-pilot'
+
+EXPECTED_PLAYER_BUILD_EXPORTS = frozenset({
+    '__cxa_thread_atexit_impl',
+    'gdext_rust_init',
+})
+PLAYER_BUILD_PLATFORM = 'linux-x86_64-elf64-dyn'
+COMPARISON_MODE_SAME_POLICY = 'same_policy_flow'
+INPUT_PARITY_IDENTICAL = 'identical_fixed_input'
+INPUT_PARITY_DIVERGENT = 'same_policy_divergent_inputs'
+
+
+class PlayerBuildIdentityError(RuntimeError):
+    """Raised when a candidate rebuilt .so is not a valid Linux x86-64 player-build."""
+
+
+class NetworkIsolationError(RuntimeError):
+    """Raised when the active network namespace exposes non-loopback interfaces."""
+
+
+class FixedInputMismatchError(ValueError):
+    """Raised when a fixed-input comparison receives divergent inputs across sides."""
 
 STAGE_ORDER = (
     'boot',
@@ -358,6 +385,9 @@ func run():
     var timer_lbl = play.find_child("TimerLabel", true, false)
     var offset_lbl = play.find_child("OffsetLabel", true, false)
     var initial_entities = entity_positions()
+    var initial_entity_coords = []
+    for pos in initial_entities:
+        initial_entity_coords.append([pos.x, pos.y])
     var level_start_info = {
         "play_visible": play.visible,
         "popup_visible": popup.visible,
@@ -372,6 +402,7 @@ func run():
     }
 
     var timer_seq = [timer_lbl.text if timer_lbl else null]
+    var submitted_expressions = []
     var last_expr = ""
     var slope_error = null
     var turns_completed := 0
@@ -392,6 +423,7 @@ func run():
             else:
                 expr = "%.7f*x" % slope
         last_expr = expr
+        submitted_expressions.append(expr)
         t_submit_ms = Time.get_ticks_msec()
         await submit_expr(field, expr)
         turns_completed += 1
@@ -493,6 +525,11 @@ func run():
             "ms_from_submit": ms_from_submit,
             "ms_to_campaign": ms_to_campaign,
         },
+        "raw_observations": {
+            "initial_entities": initial_entity_coords,
+            "submitted_expressions": submitted_expressions,
+            "raw_offset_label": offset_before_return,
+        },
     }
     print("PILOT_RESULT ", JSON.stringify(result))
     node.queue_free()
@@ -511,45 +548,379 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def format_so_label(so_path: Path) -> str:
+    resolved = so_path.resolve()
+    try:
+        return resolved.relative_to(REPO_ROOT.resolve()).as_posix()
+    except ValueError:
+        return resolved.name
+
+
+def verify_loopback_only_net(if_nameindex_fn=socket.if_nameindex) -> list[str]:
+    ifaces = sorted({name for _, name in if_nameindex_fn()})
+    if set(ifaces) != {'lo'}:
+        raise NetworkIsolationError(
+            f'Loopback-only network namespace required (observed interfaces: {ifaces}).\n'
+            'Re-run inside a private loopback-only network namespace:\n'
+            "  unshare --user --map-root-user --net bash -ec 'ip link set lo up; "
+            ".reference/venv/bin/python re/tools/dual_end_pilot.py ...'"
+        )
+    return ifaces
+
+
+def build_cargo_env(target_dir: Path) -> dict[str, str]:
+    env = os.environ.copy()
+    env['CARGO_TARGET_DIR'] = str(target_dir)
+    if not env.get('CARGO_HOME'):
+        cargo_home = REPO_ROOT / '.reference/cargo-home'
+        if cargo_home.is_dir():
+            env['CARGO_HOME'] = str(cargo_home)
+    if not env.get('RUSTUP_HOME'):
+        rustup_home = REPO_ROOT / '.reference/rustup'
+        if rustup_home.is_dir():
+            env['RUSTUP_HOME'] = str(rustup_home)
+    toolchain_bin = (
+        REPO_ROOT
+        / '.reference/rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin'
+    )
+    if toolchain_bin.is_dir():
+        path = env.get('PATH', '')
+        parts = path.split(os.pathsep) if path else []
+        if str(toolchain_bin) not in parts:
+            env['PATH'] = os.pathsep.join([str(toolchain_bin), *parts])
+    return env
+
+
+def verify_elf64_x86_64_shared_object(so_path: Path, sha256_hex: str | None = None) -> None:
+    try:
+        with so_path.open('rb') as fh:
+            hdr = fh.read(20)
+    except OSError as exc:
+        raise PlayerBuildIdentityError(
+            f'cannot read shared object {so_path}: {exc}'
+        ) from exc
+    sha_note = f' (sha256={sha256_hex})' if sha256_hex else ''
+    if len(hdr) < 20 or hdr[:4] != b'\x7fELF':
+        raise PlayerBuildIdentityError(
+            f'not an ELF binary: {so_path}{sha_note} (magic={hdr[:4]!r})'
+        )
+    ei_class = hdr[4]
+    ei_data = hdr[5]
+    e_type, e_machine = struct.unpack_from('<HH', hdr, 16)
+    if (ei_class, ei_data, e_type, e_machine) != (2, 1, 3, 62):
+        raise PlayerBuildIdentityError(
+            f'invalid ELF target for Linux x86-64 shared object: {so_path}{sha_note} '
+            f'(class={ei_class}, data={ei_data}, type={e_type}, machine={e_machine}; '
+            'expected class=2 [ELF64], data=1 [LE], type=3 [ET_DYN], machine=62 [EM_X86_64])'
+        )
+
+
+def parse_nm_defined_exports(nm_output: str) -> set[str]:
+    symbols: set[str] = set()
+    for raw in nm_output.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        name = parts[-1]
+        if '@' in name:
+            name = name.split('@', 1)[0]
+        symbols.add(name)
+    return symbols
+
+
+def read_nm_defined_exports(so_path: Path) -> set[str]:
+    proc = subprocess.run(
+        ['nm', '-D', '--defined-only', str(so_path)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise PlayerBuildIdentityError(
+            f'nm -D --defined-only failed (rc={proc.returncode}) on {so_path}: '
+            f'{proc.stderr.strip() or proc.stdout.strip()}'
+        )
+    return parse_nm_defined_exports(proc.stdout)
+
+
+def verify_player_build_so(so_path: Path) -> dict:
+    p = Path(so_path).resolve()
+    if not p.is_file():
+        raise PlayerBuildIdentityError(f'rebuilt shared object not found: {p}')
+    sha = sha256_file(p)
+    verify_elf64_x86_64_shared_object(p, sha256_hex=sha)
+    exports = read_nm_defined_exports(p)
+    gw2_exports = sorted(s for s in exports if s.startswith('gw2_'))
+    extra_exports = sorted(exports - EXPECTED_PLAYER_BUILD_EXPORTS)
+    missing_exports = sorted(EXPECTED_PLAYER_BUILD_EXPORTS - exports)
+    if exports != EXPECTED_PLAYER_BUILD_EXPORTS:
+        details = []
+        if gw2_exports:
+            details.append(
+                f'forbidden dev/research gw2_* exports ({len(gw2_exports)}): {gw2_exports}'
+            )
+        non_gw2_extra = [s for s in extra_exports if not s.startswith('gw2_')]
+        if non_gw2_extra:
+            details.append(f'unexpected extra exports: {non_gw2_extra}')
+        if missing_exports:
+            details.append(f'missing required exports: {missing_exports}')
+        raise PlayerBuildIdentityError(
+            f'REJECTED non-player-build shared object: {p}\n'
+            f'  sha256:   {sha}\n'
+            f'  observed: {sorted(exports)}\n'
+            f'  expected: {sorted(EXPECTED_PLAYER_BUILD_EXPORTS)}\n'
+            f'  reason:   {"; ".join(details)}'
+        )
+    return {
+        'path': str(p),
+        'label': format_so_label(p),
+        'sha256': sha,
+        'platform': PLAYER_BUILD_PLATFORM,
+        'defined_exports': sorted(exports),
+        'exports_verified': True,
+    }
+
+
+def build_artifact_identity(identity: dict, source: str, strict_rebuilt_sha: bool) -> dict:
+    return {
+        'rebuilt_so_path': identity['label'],
+        'rebuilt_so_sha256': identity['sha256'],
+        'rebuilt_so_source': source,
+        'platform': identity['platform'],
+        'defined_exports': list(identity['defined_exports']),
+        'exports_verified': bool(identity['exports_verified']),
+        'strict_rebuilt_sha': bool(strict_rebuilt_sha),
+    }
+
+
+def _normalize_coord_value(val):
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    f = float(val)
+    if math.isnan(f) or math.isinf(f):
+        return None
+    return 0.0 if f == 0.0 else f
+
+
+def _normalize_entity(ent):
+    if isinstance(ent, (list, tuple)) and len(ent) == 2:
+        x = _normalize_coord_value(ent[0])
+        y = _normalize_coord_value(ent[1])
+        if x is None or y is None:
+            return None
+        return [x, y]
+    if isinstance(ent, dict) and ent:
+        out = {}
+        for k in sorted(ent.keys()):
+            v = ent[k]
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                nv = _normalize_coord_value(v)
+                if nv is None:
+                    return None
+                out[k] = int(v) if isinstance(v, int) and k.endswith('_id') else nv
+            else:
+                out[k] = v
+        return out
+    return None
+
+
+def _normalize_entities(entities):
+    if not isinstance(entities, list) or not entities:
+        return None
+    norm = []
+    for ent in entities:
+        item = _normalize_entity(ent)
+        if item is None:
+            return None
+        norm.append(item)
+    return norm
+
+
+def verify_fixed_input_pair(
+    orig_raw: dict,
+    rebuilt_raw: dict,
+    *,
+    require_expressions: bool = True,
+    raise_on_mismatch: bool = False,
+) -> dict:
+    """Verify whether original and rebuilt sides ran on identical fixed inputs.
+
+    Rejects (returns ``ok=False`` with explicit ``reasons``, or raises
+    ``FixedInputMismatchError`` when ``raise_on_mismatch=True``) whenever initial
+    entity coordinates, submitted expressions, or optional scripted room frames
+    differ or are missing across sides, regardless of whether normalized flow
+    outputs matched.
+    """
+    reasons: list[str] = []
+    if not isinstance(orig_raw, dict) or not isinstance(rebuilt_raw, dict):
+        reasons.append('raw observation records must be dicts on both sides')
+        orig_entities = None
+        rebuilt_entities = None
+        orig_exprs = None
+        rebuilt_exprs = None
+    else:
+        orig_entities = orig_raw.get('initial_entities')
+        rebuilt_entities = rebuilt_raw.get('initial_entities')
+        norm_orig_ent = _normalize_entities(orig_entities)
+        norm_rebuilt_ent = _normalize_entities(rebuilt_entities)
+        if norm_orig_ent is None or norm_rebuilt_ent is None:
+            reasons.append(
+                f'missing or malformed initial_entities: orig={orig_entities!r}, '
+                f'rebuilt={rebuilt_entities!r}'
+            )
+        elif norm_orig_ent != norm_rebuilt_ent:
+            reasons.append(
+                f'initial_entities differ: orig={norm_orig_ent!r} vs rebuilt={norm_rebuilt_ent!r}'
+            )
+
+        orig_exprs = orig_raw.get('submitted_expressions')
+        rebuilt_exprs = rebuilt_raw.get('submitted_expressions')
+        exprs_valid = (
+            isinstance(orig_exprs, list)
+            and isinstance(rebuilt_exprs, list)
+            and all(isinstance(s, str) for s in orig_exprs)
+            and all(isinstance(s, str) for s in rebuilt_exprs)
+        )
+        if not exprs_valid:
+            reasons.append(
+                f'missing or malformed submitted_expressions: orig={orig_exprs!r}, '
+                f'rebuilt={rebuilt_exprs!r}'
+            )
+        elif require_expressions and (not orig_exprs or not rebuilt_exprs):
+            reasons.append(
+                f'empty submitted_expressions: orig={orig_exprs!r}, rebuilt={rebuilt_exprs!r}'
+            )
+        elif orig_exprs != rebuilt_exprs:
+            reasons.append(
+                f'submitted_expressions differ: orig={orig_exprs!r} vs rebuilt={rebuilt_exprs!r}'
+            )
+
+        if 'scripted_frames' in orig_raw or 'scripted_frames' in rebuilt_raw:
+            orig_frames = orig_raw.get('scripted_frames')
+            rebuilt_frames = rebuilt_raw.get('scripted_frames')
+            if not isinstance(orig_frames, list) or not isinstance(rebuilt_frames, list):
+                reasons.append('scripted_frames must be lists on both sides when supplied')
+            elif orig_frames != rebuilt_frames:
+                reasons.append(
+                    f'scripted_frames differ (orig={len(orig_frames)} frames vs '
+                    f'rebuilt={len(rebuilt_frames)} frames)'
+                )
+
+    ok = not reasons
+    parity = INPUT_PARITY_IDENTICAL if ok else INPUT_PARITY_DIVERGENT
+    if not ok and raise_on_mismatch:
+        raise FixedInputMismatchError('; '.join(reasons))
+    return {
+        'ok': ok,
+        'input_parity': parity,
+        'reasons': reasons,
+        'orig_initial_entities': orig_entities,
+        'rebuilt_initial_entities': rebuilt_entities,
+        'orig_submitted_expressions': orig_exprs,
+        'rebuilt_submitted_expressions': rebuilt_exprs,
+    }
+
+
+def classify_input_parity(
+    orig_raw: dict,
+    rebuilt_raw: dict,
+    *,
+    require_expressions: bool = True,
+) -> str:
+    return verify_fixed_input_pair(
+        orig_raw,
+        rebuilt_raw,
+        require_expressions=require_expressions,
+    )['input_parity']
+
+
+def validate_raw_observations(raw_obs: dict, scenario: str, expected_turns: int | None = None) -> None:
+    if not isinstance(raw_obs, dict):
+        raise AssertionError(f'{scenario}: raw_observations must be a dict')
+    for side in ('orig', 'rebuilt'):
+        rec = raw_obs.get(side)
+        if not isinstance(rec, dict):
+            raise AssertionError(f'{scenario}: raw_observations[{side!r}] missing or not a dict')
+        if _normalize_entities(rec.get('initial_entities')) is None:
+            raise AssertionError(
+                f'{scenario}: raw_observations[{side!r}].initial_entities missing or empty: '
+                f'{rec.get("initial_entities")!r}'
+            )
+        exprs = rec.get('submitted_expressions')
+        if not isinstance(exprs, list) or not exprs or not all(isinstance(x, str) and x for x in exprs):
+            raise AssertionError(
+                f'{scenario}: raw_observations[{side!r}].submitted_expressions missing or empty: '
+                f'{exprs!r}'
+            )
+        if expected_turns is not None and len(exprs) != expected_turns:
+            raise AssertionError(
+                f'{scenario}: raw_observations[{side!r}].submitted_expressions count '
+                f'{len(exprs)} != expected turns {expected_turns}'
+            )
+        if not isinstance(rec.get('raw_offset_label'), str):
+            raise AssertionError(
+                f'{scenario}: raw_observations[{side!r}].raw_offset_label must be str: '
+                f'{rec.get("raw_offset_label")!r}'
+            )
+        timing = rec.get('raw_timing')
+        if not isinstance(timing, dict):
+            raise AssertionError(f'{scenario}: raw_observations[{side!r}].raw_timing missing')
+        for key in ('frames_to_popup', 'frames_to_campaign', 'ms_from_submit', 'ms_to_campaign'):
+            val = timing.get(key)
+            if isinstance(val, bool) or not isinstance(val, int):
+                raise AssertionError(
+                    f'{scenario}: raw_observations[{side!r}].raw_timing[{key!r}] invalid: {val!r}'
+                )
+
+
 def verify_original_assets():
     so_path = GAME_DIR / 'libgraphwarrust.so'
     pck_path = GAME_DIR / 'Graphwar.pck'
-    assert so_path.is_file(), f'missing original library: {so_path}'
-    assert pck_path.is_file(), f'missing original pck: {pck_path}'
-    assert GODOT_BIN.is_file(), f'missing Godot binary: {GODOT_BIN}'
+    if not so_path.is_file():
+        raise FileNotFoundError(f'missing original library: {so_path}')
+    if not pck_path.is_file():
+        raise FileNotFoundError(f'missing original pck: {pck_path}')
+    if not GODOT_BIN.is_file():
+        raise FileNotFoundError(f'missing Godot binary: {GODOT_BIN}')
     so_hash = sha256_file(so_path)
     pck_hash = sha256_file(pck_path)
-    assert so_hash == ORIG_SO_SHA256, f'libgraphwarrust.so sha256 mismatch: {so_hash}'
-    assert pck_hash == PCK_SHA256, f'Graphwar.pck sha256 mismatch: {pck_hash}'
+    if so_hash != ORIG_SO_SHA256:
+        raise RuntimeError(f'libgraphwarrust.so sha256 mismatch: {so_hash}')
+    if pck_hash != PCK_SHA256:
+        raise RuntimeError(f'Graphwar.pck sha256 mismatch: {pck_hash}')
     return so_hash, pck_hash
 
 
-def resolve_rebuilt_so(explicit: Path | None, force_build: bool) -> Path:
+def resolve_rebuilt_so(explicit: Path | None, *, no_build: bool = False) -> tuple[Path, str]:
     if explicit is not None:
         p = explicit.resolve()
         if not p.is_file():
             raise FileNotFoundError(f'--rebuilt-so not found: {p}')
-        return p
+        return p, 'explicit_rebuilt_so'
 
     target_dir_env = os.environ.get('CARGO_TARGET_DIR')
-    candidates = []
-    if target_dir_env:
-        candidates.append(Path(target_dir_env) / 'release/libgw2_rebuild.so')
-    candidates.extend([
-        REPO_ROOT / '.agent-work/target/release/libgw2_rebuild.so',
-        REPO_ROOT / 'target/release/libgw2_rebuild.so',
-    ])
-    if not force_build:
+    if no_build:
+        candidates = []
+        if target_dir_env:
+            candidates.append(Path(target_dir_env) / 'release/libgw2_rebuild.so')
+        candidates.extend([
+            REPO_ROOT / '.agent-work/target/release/libgw2_rebuild.so',
+            REPO_ROOT / 'target/release/libgw2_rebuild.so',
+        ])
         for cand in candidates:
             if cand.is_file():
-                return cand.resolve()
+                return cand.resolve(), 'reused_no_build'
+        raise FileNotFoundError(
+            'no existing release libgw2_rebuild.so found with --no-build; '
+            'pass --rebuilt-so <path> or omit --no-build to run incremental player-build'
+        )
 
     target_dir = Path(target_dir_env) if target_dir_env else (REPO_ROOT / '.agent-work/target')
-    env = os.environ.copy()
-    cargo_home = REPO_ROOT / '.reference/cargo-home'
-    if 'CARGO_HOME' not in env and cargo_home.is_dir():
-        env['CARGO_HOME'] = str(cargo_home)
-    env['CARGO_TARGET_DIR'] = str(target_dir)
+    env = build_cargo_env(target_dir)
     cmd = [
         'cargo', 'build', '--frozen', '--release',
         '-p', 'gw2-rebuild', '--lib',
@@ -560,7 +931,7 @@ def resolve_rebuilt_so(explicit: Path | None, force_build: bool) -> Path:
     built = (target_dir / 'release/libgw2_rebuild.so').resolve()
     if not built.is_file():
         raise FileNotFoundError(f'expected built library missing: {built}')
-    return built
+    return built, 'cargo_player_build'
 
 
 def stage_original(work: Path) -> Path:
@@ -701,6 +1072,17 @@ def run_side_case(
     raw = json.loads(result_lines[0])
     stages = raw['stages']
     timing = raw['timing']
+    raw_from_gd = raw.get('raw_observations') or {}
+    raw_offset_label = raw_from_gd.get('raw_offset_label')
+    if raw_offset_label is None:
+        raw_offset_label = stages['endgame_popup'].get('offset_label')
+
+    raw_obs = {
+        'initial_entities': raw_from_gd.get('initial_entities', []),
+        'submitted_expressions': raw_from_gd.get('submitted_expressions', []),
+        'raw_offset_label': raw_offset_label,
+        'raw_timing': timing,
+    }
 
     # Normalize random-y0 OffsetLabel deterministically while preserving format mismatches.
     ep = dict(stages['endgame_popup'])
@@ -709,7 +1091,7 @@ def run_side_case(
     stages['return_timing'] = evaluate_return_timing(timing, cfg['exit_mode'])
 
     ordered_stages = {k: stages[k] for k in STAGE_ORDER}
-    return ordered_stages, timing
+    return ordered_stages, raw_obs
 
 
 def flatten_fields(obj, prefix=''):
@@ -757,11 +1139,36 @@ def compare_sides(orig_stages: dict, rebuilt_stages: dict):
     return matched, divergences, first_div
 
 
-def collect(rebuilt_so_arg: Path | None, force_build: bool, save_pngs: bool, scenario_filter: list[str] | None):
+def collect(
+    rebuilt_so_arg: Path | None,
+    *,
+    no_build: bool = False,
+    save_pngs: bool = False,
+    scenario_filter: list[str] | None = None,
+    strict_rebuilt_sha: bool = False,
+):
+    net_ifaces = verify_loopback_only_net()
     orig_so_sha, pck_sha = verify_original_assets()
-    rebuilt_so = resolve_rebuilt_so(rebuilt_so_arg, force_build)
-    rebuilt_so_sha = sha256_file(rebuilt_so)
-    net_ifaces = sorted(n for _, n in socket.if_nameindex())
+    rebuilt_so, rebuilt_so_source = resolve_rebuilt_so(rebuilt_so_arg, no_build=no_build)
+    identity = verify_player_build_so(rebuilt_so)
+    rebuilt_so_sha = identity['sha256']
+    artifact_identity = build_artifact_identity(
+        identity,
+        source=rebuilt_so_source,
+        strict_rebuilt_sha=strict_rebuilt_sha,
+    )
+
+    print(
+        '[dual-end] ARTIFACT_IDENTITY '
+        f'path={identity["path"]} label={artifact_identity["rebuilt_so_path"]} '
+        f'sha256={rebuilt_so_sha} source={rebuilt_so_source} '
+        f'platform={artifact_identity["platform"]} '
+        f'exports={artifact_identity["defined_exports"]} '
+        f'exports_verified={artifact_identity["exports_verified"]} '
+        f'strict_rebuilt_sha={artifact_identity["strict_rebuilt_sha"]} '
+        f'net={net_ifaces}',
+        flush=True,
+    )
 
     WORK_BASE.mkdir(parents=True, exist_ok=True)
     png_dir = (WORK_BASE / 'pngs') if save_pngs else None
@@ -785,12 +1192,20 @@ def collect(rebuilt_so_arg: Path | None, force_build: bool, save_pngs: bool, sce
         script_path.write_text(GD_SCRIPT, encoding='utf-8')
 
         for cid, cfg in selected:
-            orig_stages, orig_t = run_side_case('original', orig_dir, script_path, work, cid, cfg, png_dir)
-            rebuilt_stages, rebuilt_t = run_side_case('rebuilt', rebuilt_dir, script_path, work, cid, cfg, png_dir)
+            orig_stages, orig_raw = run_side_case('original', orig_dir, script_path, work, cid, cfg, png_dir)
+            rebuilt_stages, rebuilt_raw = run_side_case('rebuilt', rebuilt_dir, script_path, work, cid, cfg, png_dir)
             matched, divergences, first_div = compare_sides(orig_stages, rebuilt_stages)
+            input_parity = classify_input_parity(orig_raw, rebuilt_raw)
+            raw_observations = {'orig': orig_raw, 'rebuilt': rebuilt_raw}
+            validate_raw_observations(raw_observations, cid, expected_turns=int(cfg['turns']))
+            orig_t = orig_raw['raw_timing']
+            rebuilt_t = rebuilt_raw['raw_timing']
             live_timings[cid] = {'original': orig_t, 'rebuilt': rebuilt_t}
             row = {
                 'scenario': cid,
+                'comparison_mode': COMPARISON_MODE_SAME_POLICY,
+                'input_parity': input_parity,
+                'artifact_identity': dict(artifact_identity),
                 'viewport': [1920, 1160],
                 'renderer': 'opengl3',
                 'orig_so_sha256': orig_so_sha,
@@ -799,6 +1214,7 @@ def collect(rebuilt_so_arg: Path | None, force_build: bool, save_pngs: bool, sce
                 'config': cfg,
                 'original': orig_stages,
                 'rebuilt': rebuilt_stages,
+                'raw_observations': raw_observations,
                 'matched_count': len(matched),
                 'divergence_count': len(divergences),
                 'matched_fields': matched,
@@ -813,11 +1229,23 @@ def collect(rebuilt_so_arg: Path | None, force_build: bool, save_pngs: bool, sce
                 else f"{first_div['stage']}.{first_div['field']} orig={first_div['orig_value']!r} rebuilt={first_div['rebuilt_value']!r}"
             )
             print(
-                f'[dual-end] {cid}: {status} matched={len(matched)} '
-                f'orig_ms_sub={orig_t["ms_from_submit"]} rebuilt_ms_sub={rebuilt_t["ms_from_submit"]} '
+                f'[dual-end] {cid}: mode={COMPARISON_MODE_SAME_POLICY} '
+                f'input_parity={input_parity} flow={status} matched={len(matched)} '
                 f'orig_panel={str(orig_stages["render_popup"]["inner_crop_rgba_sha256"])[:12]} '
                 f'rebuilt_panel={str(rebuilt_stages["render_popup"]["inner_crop_rgba_sha256"])[:12]} '
                 f'first_divergence={fd_desc}',
+                flush=True,
+            )
+            print(
+                f'[dual-end]   raw orig:    exprs={orig_raw["submitted_expressions"]} '
+                f'offset={orig_raw["raw_offset_label"]!r} '
+                f'entities={orig_raw["initial_entities"]} timing={orig_t}',
+                flush=True,
+            )
+            print(
+                f'[dual-end]   raw rebuilt: exprs={rebuilt_raw["submitted_expressions"]} '
+                f'offset={rebuilt_raw["raw_offset_label"]!r} '
+                f'entities={rebuilt_raw["initial_entities"]} timing={rebuilt_t}',
                 flush=True,
             )
     meta = {
@@ -825,41 +1253,92 @@ def collect(rebuilt_so_arg: Path | None, force_build: bool, save_pngs: bool, sce
         'pck_sha256': pck_sha,
         'rebuilt_so_sha256': rebuilt_so_sha,
         'rebuilt_so_path': str(rebuilt_so),
+        'rebuilt_so_source': rebuilt_so_source,
+        'artifact_identity': dict(artifact_identity),
         'net_interfaces': net_ifaces,
         'timings': live_timings,
     }
     return rows, meta
 
 
-def strip_rebuilt_sha(row: dict) -> dict:
+def strip_nondeterministic(row: dict) -> dict:
     r = dict(row)
     r.pop('rebuilt_so_sha256', None)
+    r.pop('raw_observations', None)
+    if isinstance(r.get('artifact_identity'), dict):
+        ai = r['artifact_identity']
+        r['artifact_identity'] = {
+            'platform': ai.get('platform'),
+            'defined_exports': ai.get('defined_exports'),
+            'exports_verified': ai.get('exports_verified'),
+        }
     return r
+
+
+def strip_rebuilt_sha(row: dict) -> dict:
+    return strip_nondeterministic(row)
 
 
 def dump_jsonl(rows: list[dict]) -> str:
     return ''.join(json.dumps(r, sort_keys=True, separators=(',', ':')) + '\n' for r in rows)
 
 
-def check_fixture(rows: list[dict], strict_rebuilt_sha: bool) -> None:
-    if not OUT.is_file():
-        raise FileNotFoundError(f'truth fixture missing: {OUT}')
-    expected = [json.loads(line) for line in OUT.read_text(encoding='utf-8').splitlines() if line.strip()]
+def check_fixture(rows: list[dict], strict_rebuilt_sha: bool, fixture_path: Path = OUT) -> None:
+    if not fixture_path.is_file():
+        raise FileNotFoundError(f'truth fixture missing: {fixture_path}')
+    expected = [
+        json.loads(line)
+        for line in fixture_path.read_text(encoding='utf-8').splitlines()
+        if line.strip()
+    ]
     if len(expected) != len(rows):
         raise AssertionError(f'row count mismatch: expected {len(expected)}, got {len(rows)}')
+    legacy_schema = False
     for idx, (exp, got) in enumerate(zip(expected, rows)):
-        assert got['orig_so_sha256'] == ORIG_SO_SHA256
-        assert got['pck_sha256'] == PCK_SHA256
-        assert exp['orig_so_sha256'] == ORIG_SO_SHA256
-        assert exp['pck_sha256'] == PCK_SHA256
-        assert len(got['rebuilt_so_sha256']) == 64
+        if got['orig_so_sha256'] != ORIG_SO_SHA256:
+            raise AssertionError(f'row {idx}: got orig_so_sha256 mismatch: {got["orig_so_sha256"]}')
+        if got['pck_sha256'] != PCK_SHA256:
+            raise AssertionError(f'row {idx}: got pck_sha256 mismatch: {got["pck_sha256"]}')
+        if exp['orig_so_sha256'] != ORIG_SO_SHA256:
+            raise AssertionError(f'row {idx}: fixture orig_so_sha256 mismatch: {exp["orig_so_sha256"]}')
+        if exp['pck_sha256'] != PCK_SHA256:
+            raise AssertionError(f'row {idx}: fixture pck_sha256 mismatch: {exp["pck_sha256"]}')
+        if len(got['rebuilt_so_sha256']) != 64:
+            raise AssertionError(f'row {idx}: invalid rebuilt_so_sha256: {got["rebuilt_so_sha256"]!r}')
+        ai = got.get('artifact_identity')
+        if (
+            not isinstance(ai, dict)
+            or ai.get('exports_verified') is not True
+            or ai.get('platform') != PLAYER_BUILD_PLATFORM
+            or set(ai.get('defined_exports') or []) != EXPECTED_PLAYER_BUILD_EXPORTS
+            or ai.get('rebuilt_so_sha256') != got['rebuilt_so_sha256']
+        ):
+            raise AssertionError(f'row {idx} ({got["scenario"]}): invalid artifact_identity: {ai!r}')
+        validate_raw_observations(
+            got.get('raw_observations'),
+            got['scenario'],
+            expected_turns=int(got['config']['turns']),
+        )
+        expected_parity = classify_input_parity(
+            got['raw_observations']['orig'],
+            got['raw_observations']['rebuilt'],
+        )
+        if got.get('input_parity') != expected_parity:
+            raise AssertionError(
+                f"row {idx} ({got['scenario']}) input_parity inconsistent: "
+                f"got {got.get('input_parity')!r}, computed {expected_parity!r}"
+            )
         if strict_rebuilt_sha and got['rebuilt_so_sha256'] != exp['rebuilt_so_sha256']:
             raise AssertionError(
                 f"row {idx} ({got['scenario']}) rebuilt_so_sha256 mismatch: "
                 f"expected {exp['rebuilt_so_sha256']}, got {got['rebuilt_so_sha256']}"
             )
-        exp_cmp = strip_rebuilt_sha(exp)
-        got_cmp = strip_rebuilt_sha(got)
+        exp_cmp = strip_nondeterministic(exp)
+        got_cmp = strip_nondeterministic(got)
+        if 'comparison_mode' not in exp_cmp:
+            legacy_schema = True
+            for k in ('comparison_mode', 'input_parity', 'artifact_identity'):
+                got_cmp.pop(k, None)
         if exp_cmp != got_cmp:
             for k in sorted(set(exp_cmp) | set(got_cmp)):
                 if exp_cmp.get(k) != got_cmp.get(k):
@@ -870,14 +1349,32 @@ def check_fixture(rows: list[dict], strict_rebuilt_sha: bool) -> None:
                     )
             raise AssertionError(f"row {idx} ({got['scenario']}) mismatch")
     rebuilt_sha_match = all(e['rebuilt_so_sha256'] == g['rebuilt_so_sha256'] for e, g in zip(expected, rows))
+    if legacy_schema:
+        print(
+            f'[dual-end] NOTE: fixture {fixture_path.name} uses pre-Wave-I schema '
+            '(missing comparison_mode/input_parity/artifact_identity); run --write to upgrade',
+            flush=True,
+        )
     print(
-        f'[dual-end] CHECK PASS ({len(rows)} scenarios verified live against {OUT.name}; '
+        f'[dual-end] CHECK PASS ({len(rows)} scenarios verified live against {fixture_path.name}; '
         f'rebuilt_so_sha256_exact={rebuilt_sha_match})',
         flush=True,
     )
 
 
-def main():
+def parse_scenario_filter(raw_items: list[str] | None) -> list[str] | None:
+    if not raw_items:
+        return None
+    out: list[str] = []
+    for item in raw_items:
+        for part in item.split(','):
+            name = part.strip()
+            if name:
+                out.append(name)
+    return out or None
+
+
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument(
@@ -888,72 +1385,117 @@ def main():
     mode.add_argument(
         '--write',
         action='store_true',
-        help='Run both sides live and write re/fixtures/dual_end_pilot_truth.jsonl',
+        help='Run both sides live and write truth fixture JSONL (default: re/fixtures/dual_end_pilot_truth.jsonl)',
     )
     mode.add_argument(
         '--check',
         action='store_true',
-        help='Run both sides live and verify deterministic parity & divergence records against dual_end_pilot_truth.jsonl',
+        help='Run both sides live and verify deterministic flow records against the truth fixture JSONL',
     )
     parser.add_argument(
         '--rebuilt-so',
         type=Path,
         default=None,
-        help='Path to rebuilt player-build libgw2_rebuild.so (auto-detected or built if omitted)',
+        help='Path to a specific rebuilt player-build libgw2_rebuild.so (validated via ELF + nm -D before use)',
     )
     parser.add_argument(
         '--build',
         action='store_true',
-        help='Force rebuilding release player-build libgw2_rebuild.so before running',
+        help='Build release player-build incrementally before running (default unless --no-build or --rebuilt-so is set)',
+    )
+    parser.add_argument(
+        '--no-build',
+        action='store_true',
+        help='Reuse an existing release libgw2_rebuild.so without running cargo build (still validated via ELF + nm -D)',
     )
     parser.add_argument(
         '--save-pngs',
+        '--keep-pngs',
+        dest='save_pngs',
         action='store_true',
         help='Save popup PNG captures under .agent-work/dual-end-pilot/pngs/',
     )
     parser.add_argument(
         '--scenario',
+        '--scenarios',
+        dest='scenarios',
         action='append',
         default=None,
-        help='Only run named scenario(s) (only valid with --run)',
+        help='Only run named scenario(s) (comma-separated or repeated; only valid with --run)',
     )
     parser.add_argument(
         '--strict-rebuilt-sha',
         action='store_true',
         help='Also require rebuilt_so_sha256 to match fixture byte-for-byte in --check',
     )
-    args = parser.parse_args()
-    if args.scenario and not args.run:
-        parser.error('--scenario is only allowed with --run')
-
-    rows, meta = collect(
-        rebuilt_so_arg=args.rebuilt_so,
-        force_build=args.build,
-        save_pngs=args.save_pngs,
-        scenario_filter=args.scenario,
+    parser.add_argument(
+        '--out',
+        type=Path,
+        default=OUT,
+        help='Path to truth fixture JSONL for --write / --check (default: re/fixtures/dual_end_pilot_truth.jsonl)',
     )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    scenario_filter = parse_scenario_filter(args.scenarios)
+    if scenario_filter and not args.run:
+        parser.error('--scenario/--scenarios is only allowed with --run')
+    if args.build and args.no_build:
+        parser.error('--build cannot be combined with --no-build')
+    if args.build and args.rebuilt_so is not None:
+        parser.error('--build cannot be combined with --rebuilt-so')
+
+    try:
+        rows, meta = collect(
+            rebuilt_so_arg=args.rebuilt_so,
+            no_build=args.no_build,
+            save_pngs=args.save_pngs,
+            scenario_filter=scenario_filter,
+            strict_rebuilt_sha=args.strict_rebuilt_sha,
+        )
+    except (PlayerBuildIdentityError, NetworkIsolationError, FileNotFoundError) as exc:
+        print(f'[dual-end] ERROR: {exc}', file=sys.stderr, flush=True)
+        return 1
+
+    ai = meta['artifact_identity']
     print(
-        f'[dual-end] orig_so={meta["orig_so_sha256"]} pck={meta["pck_sha256"]} '
-        f'rebuilt_so={meta["rebuilt_so_sha256"]} net={meta["net_interfaces"]}',
+        f'[dual-end] SUMMARY orig_so={meta["orig_so_sha256"]} pck={meta["pck_sha256"]} '
+        f'rebuilt_so={meta["rebuilt_so_sha256"]} source={ai["rebuilt_so_source"]} '
+        f'path={meta["rebuilt_so_path"]} exports_verified={ai["exports_verified"]} '
+        f'net={meta["net_interfaces"]}',
         flush=True,
     )
 
+    out_path = args.out
     if args.write:
         text = dump_jsonl(rows)
-        OUT.write_text(text, encoding='utf-8')
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(text, encoding='utf-8')
         digest = hashlib.sha256(text.encode('utf-8')).hexdigest()
-        print(f'[dual-end] wrote {OUT} ({len(rows)} rows, sha256={digest})', flush=True)
+        print(f'[dual-end] wrote {out_path} ({len(rows)} rows, sha256={digest})', flush=True)
     elif args.check:
-        check_fixture(rows, strict_rebuilt_sha=args.strict_rebuilt_sha)
+        try:
+            check_fixture(rows, strict_rebuilt_sha=args.strict_rebuilt_sha, fixture_path=out_path)
+        except (AssertionError, FileNotFoundError) as exc:
+            print(f'[dual-end] CHECK FAIL: {exc}', file=sys.stderr, flush=True)
+            return 1
     else:
         for row in rows:
-            print(f"\n=== {row['scenario']} (matched={row['matched_count']}, divergences={row['divergence_count']}) ===")
+            print(
+                f"\n=== {row['scenario']} (mode={row['comparison_mode']}, "
+                f"input_parity={row['input_parity']}, "
+                f"matched={row['matched_count']}, divergences={row['divergence_count']}) ==="
+            )
             if row['divergences']:
                 for d in row['divergences']:
                     print(f"  - {d['stage']}.{d['field']}: orig={d['orig_value']!r} | rebuilt={d['rebuilt_value']!r}")
             else:
                 print('  (zero divergences)')
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())
