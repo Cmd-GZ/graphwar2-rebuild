@@ -4155,3 +4155,27 @@ python3 re/tools/live_replay_check.py
 .reference/venv/bin/python re/tools/event_platforms.py --check --history
 cargo test --offline --test enum_codec_truth
 ```
+
+## 143. 历史台账复核与 248 条候选清底
+
+〔观测〕本节汇总对历史台账与 `f18416c7` 基线 `re/fixtures/global_triage.tsv` 全部 `248` 条 `real-missing` 候选的逐条机器核查结果（Linux 2.0.60 ELF FDE / `.rela.dyn` GOT 与虚表槽 / `.rodata` 常量 / Android・Windows・macOS 符号表与 5 份既有 Unicorn 探针）。按 `AGENTS.md` 证据分层，本节所有符号归属、边界核对与调用观测均严格标为**观测**（`逐位`仅保留给既有的输出/常量位型对拍）；冻结 527 分母（`F1=426 / F2=0 / F3=101 / B=426/426`）、`M8`、`T172-E2`、`C-20` 与 `C-23` 全部保持不变。
+
+| 复核主题 | 覆盖范围 | 核查结论（均属观测） | 留白 / 冻结护栏 |
+|---|---|---|---|
+| **6 条依据偏薄补强** | `na_ledger_full.tsv` 6 行（`0x3f11e0`/`0x4f5450` `real-missing`，`0x41a9d0`/`0x41ab40`/`0x4600e0`/`0x4602f0` `na:std-mono`） | 6 行均因仅走 GOT 间接调用与浮点/跳转表常量而未触发直接 `call rel32`/ASCII 串标记。补入实测 `被调者(GOT)`、主调者、`rodata` 浮点表与 macOS 符号（`sort4_stable`/`median3_rec`），并同步后 4 行至 `f3_triage.tsv:L62,63,68,69`；**0 改判**，两台账均达 ≥3 标记、`--stats` 零警告。 | 0 裁决变更；`f3_triage.tsv` 行号与类别不变（`M8` 通过）。 |
+| **12 条 `unknown` 复核** | `na_ledger_full.tsv` 7 行（`T82:148–156`）+ `denom_outside.tsv` 5 行（Android `>0x800`） | `na_ledger_full` 中 5 条盒装闭包/shim（`0x4c5c00`/`0x4c5cb0`/`0x4c5d60` `connect_entry_buttons` 事件标签 `0x10`/`0x11`/`0x0c`；`0x5153f0`/`0x520100` `subscribe_to_event_with_id` 同虚表 `0x961fa8` `FnMut`/`FnOnce`）均为 `real-missing`（已在 `F1`）；`denom_outside` 5 条 = 2 `na:macro-derive`（`0x3b0bd8` `clap::Args`、`0x46b9f8` `GraphwarEvent::__FieldVisitor`）+ 3 条已进 527 `F1`（`0x3db8a8↔0x4661a0`、`0x4820a8↔0x44e8f0`、`0x4cef94↔0x4d2600`），**`ΔX = 0`**。 | **`0x4eb86a`**（`MathFunction::remove_offset` `0x4eb830..0x4eb920` 指令立即数字节 `0xfd`）与 **`0x4eccb3`**（`to_string_recursive` `0x4ec160..0x4ed66e` 内部目标 `+0xb53`）依 `T172-E2` 必须保留 `unknown`，防止误删 2 个已实现方法；另记 `0x520100` 旧表残余错误 `fp_name`。 |
+| **C-08 与 `fc hyb:*` 裁决** | `hybrid_names_conflicts.tsv` 202 行 + `function_coverage.tsv` `hyb:*` 64 行（交集 2 行：`0x4ebbe0`/`0x519840`） | 归档 [c08_adjudications.tsv](../fixtures/c08_adjudications.tsv) 共 **261** 条确定性裁决（全标 `观测`）：`fc hyb:*` **64/64**（63 确认，**纠正 1 条**：`0x3caa20` `hyb:未知` 非 `request_update_function`，实为 `Vec<u32>::retain::<request_fire_function::{closure#0}>`、macOS `0xda230`，`F3`/`na:std-mono` 不变；527 内其余 175/176 已正确）；C-08 **199/202**（527 内 `114/114` + 外 `85/88`：`93 order` / `92 fp` / `13 third` / `1 not_a_func_start` 即 `0x4efc81` 实为 `0x4efc80..0x4efd70` 字节 `+1` 误切；原 `adopted_mode` 误选 91/199）。 | **3/202 条 C-08 诚实保留未定型**（已排除于归档表）：`0x52da20`（`hyper`）、`0x52fb80`（`tokio::sync::oneshot`）、`0x537c80`（5 B `std::io` 虚表尾跳 thunk），两侧 `graphwarrust` 候选均证伪但精确单态化未定。 |
+| **`shared_entries.tsv` 复核** | 31 组 / 146 条 `F1` 共用落点 | 与 `function_coverage.tsv` 多址 `F1` 1:1 吻合（`65 generic` / `19 method` / `22 closure` / `22 fn-mut` / `15 fn-once` / `1 retain` / `2 registration [C-23]`），全部 146 址均为真 FDE 起点，**0 条隐藏独立原版助手函数**；7/26 非泛型组无 527 内独立父 FDE。 | 冻结口径不对称项（`0x444fd0` `HashMap::retain` vs `0x3caa20`、`C-20`、`C-23`）保持不动。 |
+| **248 条候选清底** | `global_triage.tsv` `real-missing` 248 行（`1 L3-str` + `136 L4-prop` + `111 L5-region`） | 归档 [triage_248_audit.tsv](../fixtures/triage_248_audit.tsv)（`248/248` 标 `观测`，`0 unknown`）：**`3 confirmed-game-fn`**（`#075 0x4581d0` Broker 地址获取助手〔已过 `broker_address_oracle.py`；`broker_output_oracle.py` 另证 stdout/sret `逐位`〕、`#215 0x4f8770` `GraphwarPlayerScreenControl::new`〔macOS `0x67770`，分配 `0x38` B 并调 `0x4f8990` `unlock`〕、`#219 0x501d50` `drop_in_place<TimeProbe>`〔阈值 `0x19fdc0=0.005`，`always_print` `+0x28`〕）；**`17 confirmed-fde-split`**（均落于 12 个 drop-glue / `Weak::drop` FDE 内）；**`228 confirmed-std-or-3p`**（`49 drop-glue`、`35 vtable-shim`、`25 any::type_id`、`18 godot-core`、`15 siphash`、`23 hashbrown`、`12 MutexGuard::drop`、`10 FromIterator`、`9 serde_json`、`7 clap`、`6 alloc`、其余 19）。 | 显式保留 5 条边界项（2 条派生 `#050 0x3e8a60` `GraphwarEvent::clone`、`#227 0x518a10` `TimeMode::serialize`；3 条内联游戏闭包/子串的 std 迭代器 `#015 0x3be540`/`#019 0x3bf620`/`#051 0x3e90f0`，父方法均已 `F1`）；`0x4581d0` 原名 `get_global_server_address` 仍属〔推断〕，无符号的泛型内层 `T` 均不强猜。 |
+
+```bash
+python3 re/tools/function_coverage.py --stats
+python3 re/tools/function_coverage.py --check
+python3 re/tools/shared_entries.py --check
+.reference/venv/bin/python re/tools/gdext_registration.py --check
+.reference/venv/bin/python re/tools/gdext_virtuals.py --check
+.reference/venv/bin/python re/tools/module_container_oracle.py --check
+.reference/venv/bin/python re/tools/weak_specializations.py --check
+.reference/venv/bin/python re/tools/graphwar_nodes_oracle.py --check
+.reference/venv/bin/python re/tools/broker_address_oracle.py --check
+```
