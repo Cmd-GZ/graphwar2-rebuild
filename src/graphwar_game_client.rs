@@ -1661,12 +1661,8 @@ pub mod live_runtime {
                         gm.get_skin_graphics(eid)
                             .cloned()
                             .unwrap_or_else(|| "target".to_string()),
-                        gm.get_face_graphics(eid)
-                            .cloned()
-                            .unwrap_or_else(|| "no_face".to_string()),
-                        gm.get_hat_graphics(eid)
-                            .cloned()
-                            .unwrap_or_else(|| "no_hat".to_string()),
+                        gm.get_face_graphics(eid).cloned().unwrap_or_default(),
+                        gm.get_hat_graphics(eid).cloned().unwrap_or_default(),
                     )
                 } else {
                     (

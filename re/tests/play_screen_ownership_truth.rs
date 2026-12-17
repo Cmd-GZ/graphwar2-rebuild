@@ -1,12 +1,11 @@
 //! PlayScreenControl ownership, 144 B original layout alignment, and full four-state
-//! lifecycle truth tests (`GraphwarPlayScreenControl`, `LivePlayScreenControl`, and
-//! `GodotPlayScreenHost`).
+//! lifecycle truth tests (`GraphwarPlayScreenControl` and `LivePlayScreenControl`).
 //!
 //! Covers:
 //! 1. Unified `LivePlayScreenControl` exact 144 B (`0x90`) release layout & all 15 original
 //!    field offsets (`0x52235b..0x5223f7`), `default == player-build` invariance, zero fake
-//!    padding, and honest non-summed comparison against pure-state `GraphwarPlayScreenControl`
-//!    (24 B) and bridge `GodotPlayScreenHost` (312 B release).
+//!    padding, removal of legacy `GodotPlayScreenHost` / `PlayScreenButtonTextures`, and honest
+//!    standalone comparison against pure-state `GraphwarPlayScreenControl` (24 B).
 //! 2. Turn progression (`TimerLabel` `MM:SS`, `TimerInf` + `turn_limit` `"{:^5}"`, 5-space blank,
 //!    turn-change clear, steady-state suppression, and `refresh_tick` trigger).
 //! 3. Display-name toggle (`toggle_names` / `show_names`) & `view_functions` reverse-order
@@ -554,14 +553,21 @@ fn play_screen_source_has_zero_player_build_gated_fields_padding_cjk_or_hex() {
         }
     }
 
+    assert!(
+        !src.contains("GodotPlayScreenHost"),
+        "legacy GodotPlayScreenHost bridge must be removed after Root cutover"
+    );
+    assert!(
+        !src.contains("PlayScreenButtonTextures"),
+        "legacy PlayScreenButtonTextures bridge must be removed after Root cutover"
+    );
+
     let pure_body = extract_struct_body(src, "GraphwarPlayScreenControl");
     let live_body = extract_struct_body(src, "LivePlayScreenControl");
-    let host_body = extract_struct_body(src, "GodotPlayScreenHost");
 
     for (name, body) in [
         ("GraphwarPlayScreenControl", pure_body),
         ("LivePlayScreenControl", live_body),
-        ("GodotPlayScreenHost", host_body),
     ] {
         assert!(
             !body.contains("player-build"),
@@ -594,7 +600,6 @@ fn play_screen_source_has_zero_player_build_gated_fields_padding_cjk_or_hex() {
             "last_game_state",
         ]
     );
-    assert_eq!(parse_struct_field_names(host_body).len(), 10);
 
     // Pure-state core size is measured honestly on its own (24 B; delta = -120 B vs 144 B).
     let pure_size = size_of::<GraphwarPlayScreenControl>();
@@ -608,7 +613,6 @@ fn play_screen_source_has_zero_player_build_gated_fields_padding_cjk_or_hex() {
 fn live_play_screen_control_matches_exact_144b_original_layout_and_offsets() {
     use godot::classes::{Button, Label, Node, RichTextLabel};
     use godot::obj::Gd;
-    use gw2_rebuild::graphwar_play_screen_control::godot_host::GodotPlayScreenHost;
     use gw2_rebuild::graphwar_play_screen_control::LivePlayScreenControl;
 
     let extra = size_of::<Gd<Node>>() - 16;
@@ -674,13 +678,10 @@ fn live_play_screen_control_matches_exact_144b_original_layout_and_offsets() {
     let (_, last_off, last_sz) = *actual_fields.last().unwrap();
     assert!(last_off + last_sz <= live_size);
 
-    // Honest non-summed measurements of the legacy split structs alongside the unified live type.
+    // Pure-state core remains 24 B for offline non-gdext tests alongside the 144 B live type.
     let pure_size = size_of::<GraphwarPlayScreenControl>();
-    let host_size = size_of::<GodotPlayScreenHost>();
     assert_eq!(pure_size, 24);
-    assert_eq!(host_size, 312 + 15 * extra);
-    assert!(live_size < host_size);
-    assert_ne!(live_size, pure_size + host_size);
+    assert!(pure_size < live_size);
 }
 
 #[cfg(feature = "gdext-bindings")]

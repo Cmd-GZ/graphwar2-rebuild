@@ -1841,18 +1841,17 @@ pub mod godot_host {
     use std::collections::HashMap;
     use std::rc::{Rc, Weak};
 
-    use godot::classes::{Button, CanvasItem, Control, Label, Node, RichTextLabel, Texture2D};
+    use godot::classes::{Button, CanvasItem, Label, Node, RichTextLabel, Texture2D};
     use godot::prelude::*;
 
-    pub use super::{PendingFunctionEntry, PlayScreenFrameSnapshot};
+    pub use super::{BackendEndGameData, PendingFunctionEntry, PlayScreenFrameSnapshot};
 
     use super::{
-        extract_backend_endgame_data, snapshot_from_backend, ButtonIconSink, ButtonSlot,
-        DebugLabelSink, EndGamePopUpResult, GraphwarGameResult, GraphwarPlayScreenControl,
-        IconTable, PlayPauseIcon, PlayScreenProcessHost, ProcessReport, RichTextDebugSink,
-        TeamOverview, TieIconSink, VictoryTextureKind, WidgetSink, ICON_SET_TEXTURE,
-        INITIAL_LAST_GAME_STATE, SUBSCRIBED_SIGNALS, TIE_SLOT_CONTAINER, VICTORY_LABELS,
-        VIEW_FUNCTIONS_LABEL_Z_INDEX,
+        extract_backend_endgame_data, snapshot_from_backend, DebugLabelSink, EndGamePopUpResult,
+        GraphwarGameResult, GraphwarPlayScreenControl, PlayPauseIcon, PlayScreenProcessHost,
+        ProcessReport, RichTextDebugSink, TeamOverview, TieIconSink, VictoryTextureKind,
+        WidgetSink, ICON_SET_TEXTURE, INITIAL_LAST_GAME_STATE, SUBSCRIBED_SIGNALS,
+        TIE_SLOT_CONTAINER, VICTORY_LABELS, VIEW_FUNCTIONS_LABEL_Z_INDEX,
     };
     use crate::graphwar_backend::GraphwarBackend;
     use crate::graphwar_texture_loader::GodotTextureLoader;
@@ -2018,10 +2017,8 @@ pub mod godot_host {
             ]
         }
 
-        /// Binds play-screen widgets under `root_node`, sets `ViewFunctionsLabel.z_index = 10`, initializes icons, and subscribes function events on `backend`.
-        pub fn mount_live(
+        fn bind_live_widgets(
             root_node: Gd<Node>,
-            backend: &mut GraphwarBackend,
             texture_loader: Rc<RefCell<GodotTextureLoader>>,
         ) -> Option<Rc<RefCell<Self>>> {
             let mut view_functions_label = find_node_rec(&root_node, "ViewFunctionsLabel")?
@@ -2071,15 +2068,47 @@ pub mod godot_host {
                 ctrl.clear_state_live();
             }
 
-            let info_weak = control.borrow().weak_self.clone();
+            Some(control)
+        }
+
+        fn subscribe_backend_events(
+            control: &Rc<RefCell<Self>>,
+            backend: &mut GraphwarBackend,
+        ) {
+            let (info_weak, fire_weak) = {
+                let ctrl = control.borrow();
+                (ctrl.weak_self.clone(), ctrl.weak_self.clone())
+            };
             backend.subscribe_to_event(SUBSCRIBED_SIGNALS[0], move |event| {
                 WeakCaller::call(info_weak.clone(), |screen, _| screen.on_function_event(), event);
             });
-            let fire_weak = control.borrow().weak_self.clone();
             backend.subscribe_to_event(SUBSCRIBED_SIGNALS[1], move |event| {
                 WeakCaller::call(fire_weak.clone(), |screen, _| screen.on_function_event(), event);
             });
+        }
 
+        /// Binds play-screen widgets under `root_node`, sets `ViewFunctionsLabel.z_index = 10`, initializes icons, and subscribes function events on `backend`.
+        pub fn mount_live(
+            root_node: Gd<Node>,
+            backend: &mut GraphwarBackend,
+            texture_loader: Rc<RefCell<GodotTextureLoader>>,
+        ) -> Option<Rc<RefCell<Self>>> {
+            let control = Self::bind_live_widgets(root_node, texture_loader)?;
+            Self::subscribe_backend_events(&control, backend);
+            Some(control)
+        }
+
+        /// Binds play-screen widgets first, then subscribes to `backend` without holding a `RefCell` borrow across Godot FFI.
+        pub fn mount_live_rc(
+            root_node: Gd<Node>,
+            backend: &Rc<RefCell<GraphwarBackend>>,
+            texture_loader: Rc<RefCell<GodotTextureLoader>>,
+        ) -> Option<Rc<RefCell<Self>>> {
+            let control = Self::bind_live_widgets(root_node, texture_loader)?;
+            {
+                let mut backend_guard = backend.borrow_mut();
+                Self::subscribe_backend_events(&control, &mut backend_guard);
+            }
             Some(control)
         }
 
@@ -2118,19 +2147,24 @@ pub mod godot_host {
                 .unwrap_or_else(|| self.root_node.clone())
         }
 
-        /// Synchronizes `TimerLabel`, `ViewFunctionsLabel`, `PlayPauseButton`, and `YButton` directly from `backend`.
-        pub fn process_live(&mut self, backend: &GraphwarBackend) -> ProcessReport {
-            if backend.client.is_none() {
-                return ProcessReport::default();
-            }
-            let snapshot = snapshot_from_backend(
+        /// Snapshots `backend` according to this controller's dirty state so callers can drop backend borrows before Godot FFI.
+        pub fn snapshot_for_backend(&self, backend: &GraphwarBackend) -> PlayScreenFrameSnapshot {
+            snapshot_from_backend(
                 backend,
                 self.view_functions,
                 self.view_functions_toggle_dirty,
                 self.function_event_dirty,
                 self.last_game_state,
                 self.refresh_tick,
-            );
+            )
+        }
+
+        /// Synchronizes `TimerLabel`, `ViewFunctionsLabel`, `PlayPauseButton`, and `YButton` directly from `backend`.
+        pub fn process_live(&mut self, backend: &GraphwarBackend) -> ProcessReport {
+            if backend.client.is_none() {
+                return ProcessReport::default();
+            }
+            let snapshot = self.snapshot_for_backend(backend);
             self.process_snapshot(&snapshot)
         }
 
@@ -2161,12 +2195,11 @@ pub mod godot_host {
             report
         }
 
-        /// Populates `EndGamePopUp` directly from `backend` and the internal shared `texture_loader`.
-        pub fn update_end_game_pop_up_live(
+        /// Populates `EndGamePopUp` from pre-extracted [`BackendEndGameData`] without holding a backend borrow across Godot FFI.
+        pub fn update_end_game_pop_up_from_data(
             &self,
-            backend: &GraphwarBackend,
+            data: BackendEndGameData,
         ) -> Option<EndGamePopUpResult> {
-            let data = extract_backend_endgame_data(backend)?;
             let graphics = data.graphics;
             self.update_end_game_pop_up(
                 data.overview,
@@ -2185,6 +2218,15 @@ pub mod godot_host {
                     lookup_cosmetic_texture(&loader, kind, raw)
                 },
             )
+        }
+
+        /// Populates `EndGamePopUp` directly from `backend` and the internal shared `texture_loader`.
+        pub fn update_end_game_pop_up_live(
+            &self,
+            backend: &GraphwarBackend,
+        ) -> Option<EndGamePopUpResult> {
+            let data = extract_backend_endgame_data(backend)?;
+            self.update_end_game_pop_up_from_data(data)
         }
 
         /// Runs `update_end_game_pop_up` against `EndGamePopUp` resolved from `root_node`.
@@ -2522,444 +2564,6 @@ pub mod godot_host {
         None
     }
 
-    /// Preloaded play-screen button and tie-popup textures sourced from `GraphwarTextureLoader`.
-    #[derive(Clone, Default)]
-    pub struct PlayScreenButtonTextures {
-        /// `(hide_names, view_names)` corresponding to `show_names = false / true`.
-        pub names: (Option<Gd<Texture2D>>, Option<Gd<Texture2D>>),
-        /// `(view_recent_functions, view_all_functions)` corresponding to `view_functions = false / true`.
-        pub view_functions: (Option<Gd<Texture2D>>, Option<Gd<Texture2D>>),
-        /// `(pause_option, play_option)` corresponding to `paused = false / true`.
-        pub play_pause: (Option<Gd<Texture2D>>, Option<Gd<Texture2D>>),
-        /// Draw icon `res://empty_set.svg`.
-        pub empty_set: Option<Gd<Texture2D>>,
-    }
-
-    impl PlayScreenButtonTextures {
-        /// Populates all play-screen texture handles from an initialized `GodotTextureLoader`.
-        pub fn from_texture_loader(
-            loader: &crate::graphwar_texture_loader::GodotTextureLoader,
-        ) -> Self {
-            Self {
-                names: (
-                    loader.get_names_button_texture(false),
-                    loader.get_names_button_texture(true),
-                ),
-                view_functions: (
-                    loader.get_view_functions_button_texture(false),
-                    loader.get_view_functions_button_texture(true),
-                ),
-                play_pause: (
-                    loader.get_play_pause_texture(false),
-                    loader.get_play_pause_texture(true),
-                ),
-                empty_set: loader.get_empty_set_texture(),
-            }
-        }
-    }
-
-    /// Live Godot node host bound to `play_screen.tscn` (and optional `endgame_pop_up.tscn`).
-    pub struct GodotPlayScreenHost {
-        pub core: Rc<RefCell<GraphwarPlayScreenControl>>,
-        pub play_screen: Gd<Control>,
-        pub end_game_pop_up: Option<Gd<Control>>,
-        pub timer_label: Gd<Label>,
-        pub view_functions_label: Gd<RichTextLabel>,
-        pub view_function_button: Gd<Button>,
-        pub show_names_button: Gd<Button>,
-        pub play_pause_button: Gd<Button>,
-        pub y_button: Gd<Button>,
-        pub textures: PlayScreenButtonTextures,
-    }
-
-    impl GodotPlayScreenHost {
-        /// Binds to a mounted `PlayScreen` subtree, sets `ViewFunctionsLabel.z_index = 10`, clears placeholder text, and initializes button icons.
-        pub fn bind_from_play_screen(
-            play_screen: Gd<Control>,
-            end_game_pop_up: Option<Gd<Control>>,
-            textures: PlayScreenButtonTextures,
-            backend: &mut crate::graphwar_backend::GraphwarBackend,
-        ) -> Option<Self> {
-            let root: Gd<Node> = play_screen.clone().upcast();
-            let mut view_functions_label = find_node_rec(&root, "ViewFunctionsLabel")?
-                .try_cast::<RichTextLabel>()
-                .ok()?;
-            view_functions_label.set_z_index(VIEW_FUNCTIONS_LABEL_Z_INDEX);
-            let timer_label = find_node_rec(&root, "TimerLabel")?
-                .try_cast::<Label>()
-                .ok()?;
-            let view_function_button = find_node_rec(&root, "ViewFunctionButton")?
-                .try_cast::<Button>()
-                .ok()?;
-            let show_names_button = find_node_rec(&root, "ShowNames")?
-                .try_cast::<Button>()
-                .ok()?;
-            let play_pause_button = find_node_rec(&root, "PlayPauseButton")?
-                .try_cast::<Button>()
-                .ok()?;
-            let y_button = find_node_rec(&root, "YButton")?
-                .try_cast::<Button>()
-                .ok()?;
-            let mut sink = LiveButtonIconSink {
-                show_names_button: show_names_button.clone(),
-                view_function_button: view_function_button.clone(),
-                textures: textures.clone(),
-                cache: Vec::new(),
-            };
-            let mut host = Self {
-                core: GraphwarPlayScreenControl::new(backend, &mut sink),
-                play_screen,
-                end_game_pop_up,
-                timer_label,
-                view_functions_label,
-                view_function_button,
-                show_names_button,
-                play_pause_button,
-                y_button,
-                textures,
-            };
-            host.clear_view_functions_label();
-            Some(host)
-        }
-
-        /// Attaches or replaces the `EndGamePopUp` root control.
-        pub fn set_end_game_pop_up(&mut self, popup: Gd<Control>) {
-            self.end_game_pop_up = Some(popup);
-        }
-
-        /// Returns whether soldier name labels are currently enabled.
-        pub fn show_names(&self) -> bool {
-            self.core.borrow().show_names
-        }
-
-        /// Returns whether the function history overlay is currently enabled.
-        pub fn view_functions(&self) -> bool {
-            self.core.borrow().view_functions
-        }
-
-        /// Marks the function overlay dirty for the next `process` frame.
-        pub fn on_function_event(&mut self) {
-            self.core.borrow_mut().on_function_event();
-        }
-
-        /// Resets `ViewFunctionsLabel` and dirty flags when entering or leaving a match.
-        pub fn reset_for_match(&mut self) {
-            {
-                let mut core = self.core.borrow_mut();
-                core.refresh_tick = None;
-                core.view_functions_toggle_dirty = false;
-                core.last_game_state = INITIAL_LAST_GAME_STATE;
-                core.function_event_dirty = true;
-            }
-            self.clear_view_functions_label();
-        }
-
-        /// Clears `ViewFunctionsLabel` (Contract 2 alias for [`Self::clear_view_functions_label`]).
-        pub fn clear_state_live(&mut self) {
-            self.clear_view_functions_label();
-        }
-
-        /// Returns whether `YButton` is currently disabled.
-        pub fn y_button_is_disabled(&self) -> bool {
-            self.y_button.is_disabled()
-        }
-
-        /// Drives all four sections of [`GraphwarPlayScreenControl::process`] directly from `backend`.
-        pub fn process_live(&mut self, backend: &GraphwarBackend) -> ProcessReport {
-            if backend.client.is_none() {
-                return ProcessReport::default();
-            }
-            let snapshot = self.core.borrow().snapshot_for_backend(backend);
-            self.process_snapshot(&snapshot)
-        }
-
-        /// Toggles visibility across the five play/replay layout widgets.
-        pub fn set_replay_buttons(&mut self, replay: bool) -> usize {
-            let mut sink = LiveWidgetSink {
-                root: self.play_screen.clone().upcast(),
-                nodes: Vec::new(),
-            };
-            if replay {
-                GraphwarPlayScreenControl::enable_replay_buttons(&mut sink)
-            } else {
-                GraphwarPlayScreenControl::disable_replay_buttons(&mut sink)
-            }
-        }
-
-        /// Clears `ViewFunctionsLabel`.
-        pub fn clear_view_functions_label(&mut self) {
-            let mut sink = LiveRichTextSink {
-                label: self.view_functions_label.clone(),
-            };
-            GraphwarPlayScreenControl::clear_state(&mut sink);
-        }
-
-        /// Appends a status/debug message (such as clip or screenshot save results) to `ViewFunctionsLabel`.
-        pub fn append_debug_text(&mut self, text: String) {
-            let mut sink = LiveRichTextSink {
-                label: self.view_functions_label.clone(),
-            };
-            self.core.borrow().append_debug_text(&mut sink, text);
-        }
-
-        /// Toggles soldier name visibility and updates the `ShowNames` button icon.
-        pub fn toggle_names(&mut self) -> bool {
-            let mut sink = LiveButtonIconSink {
-                show_names_button: self.show_names_button.clone(),
-                view_function_button: self.view_function_button.clone(),
-                textures: self.textures.clone(),
-                cache: Vec::new(),
-            };
-            self.core.borrow_mut().toggle_names(&mut sink)
-        }
-
-        /// Toggles the function history overlay and updates the `ViewFunctionButton` icon.
-        pub fn toggle_view_functions(&mut self) -> bool {
-            let mut sink = LiveButtonIconSink {
-                show_names_button: self.show_names_button.clone(),
-                view_function_button: self.view_function_button.clone(),
-                textures: self.textures.clone(),
-                cache: Vec::new(),
-            };
-            self.core.borrow_mut().toggle_view_functions(&mut sink)
-        }
-
-        /// Populates the tie icon on `EndGamePopUp`.
-        pub fn add_tie_icon(&mut self) -> bool {
-            let Some(popup) = self.end_game_pop_up.as_ref() else {
-                return false;
-            };
-            let mut sink = LiveTieIconSink {
-                root: popup.clone().upcast(),
-                container: None,
-                empty_set: self.textures.empty_set.clone(),
-                nodes: Vec::new(),
-            };
-            self.core.borrow().add_tie_icon(&mut sink)
-        }
-
-        /// Runs `update_end_game_pop_up` against the live `EndGamePopUp` scene subtree.
-        #[allow(clippy::too_many_arguments)]
-        pub fn update_end_game_pop_up<F>(
-            &self,
-            overview: TeamOverview,
-            winner: Option<GraphwarGameResult>,
-            players: Vec<u32>,
-            positions: Vec<u32>,
-            teams: HashMap<u32, u8>,
-            lookup_texture: F,
-        ) -> Option<EndGamePopUpResult>
-        where
-            F: FnMut(VictoryTextureKind, u32) -> Option<Gd<Texture2D>>,
-        {
-            let popup = self.end_game_pop_up.clone()?;
-            let mut host = GodotEndGamePopUpHost::new(
-                popup,
-                self.textures.empty_set.clone(),
-                overview,
-                winner,
-                players,
-                positions,
-                teams,
-                lookup_texture,
-            );
-            self.core.borrow().update_end_game_pop_up(&mut host)
-        }
-
-        /// Drives all four sections of [`GraphwarPlayScreenControl::process`] against the live Godot widgets.
-        pub fn process_snapshot(&mut self, snapshot: &PlayScreenFrameSnapshot) -> ProcessReport {
-            let core = self.core.clone();
-            let mut adapter = LivePlayScreenProcessAdapter {
-                host: self,
-                snapshot,
-            };
-            let report = core.borrow_mut().process(&mut adapter);
-            report
-        }
-
-        /// Sets the text on `TimerLabel`.
-        pub fn set_timer_text(&mut self, text: &str) {
-            self.timer_label.set_text(text);
-        }
-
-        /// Updates the `PlayPauseButton` icon if it differs from `icon`.
-        pub fn sync_play_pause_icon(&mut self, icon: PlayPauseIcon) {
-            let target = match icon {
-                PlayPauseIcon::Pause => self.textures.play_pause.0.as_ref(),
-                PlayPauseIcon::Play => self.textures.play_pause.1.as_ref(),
-            };
-            if let Some(tex) = target {
-                let same = self
-                    .play_pause_button
-                    .get_button_icon()
-                    .is_some_and(|cur| cur.instance_id() == tex.instance_id());
-                if !same {
-                    self.play_pause_button.set_button_icon(tex);
-                }
-            }
-        }
-
-        /// Updates `YButton.disabled` if it differs from `disabled`.
-        pub fn sync_y_button_disabled(&mut self, disabled: bool) {
-            if self.y_button.is_disabled() != disabled {
-                self.y_button.set_disabled(disabled);
-            }
-        }
-    }
-
-    struct LivePlayScreenProcessAdapter<'a> {
-        host: &'a mut GodotPlayScreenHost,
-        snapshot: &'a PlayScreenFrameSnapshot,
-    }
-
-    impl PlayScreenProcessHost for LivePlayScreenProcessAdapter<'_> {
-        type Label = ();
-
-        fn has_game_client(&self) -> bool {
-            self.snapshot.has_game_client
-        }
-
-        fn now_tick(&self) -> u32 {
-            self.snapshot.now_tick
-        }
-
-        fn end_of_turn_tick(&self) -> Option<u32> {
-            self.snapshot.end_of_turn_tick
-        }
-
-        fn turn_limit(&self) -> Option<u32> {
-            self.snapshot.turn_limit
-        }
-
-        fn turn_count(&self) -> u32 {
-            self.snapshot.turn_count
-        }
-
-        fn set_timer_text(&mut self, text: &str) {
-            self.host.set_timer_text(text);
-        }
-
-        fn game_state(&self) -> u8 {
-            self.snapshot.game_state
-        }
-
-        fn function_mode(&self) -> u8 {
-            self.snapshot.function_mode
-        }
-
-        fn current_turn_soldiers(&self) -> Vec<u32> {
-            self.snapshot.pending.iter().map(|p| p.soldier_id).collect()
-        }
-
-        fn soldier_owner(&self, soldier_id: u32) -> Option<u32> {
-            self.snapshot
-                .pending
-                .iter()
-                .find(|p| p.soldier_id == soldier_id)
-                .map(|p| p.player_id)
-        }
-
-        fn function_text(&self, soldier_id: u32) -> Option<String> {
-            self.snapshot
-                .pending
-                .iter()
-                .find(|p| p.soldier_id == soldier_id)
-                .map(|p| p.text.clone())
-        }
-
-        fn player_name(&self, player_id: u32) -> Option<String> {
-            self.snapshot.player_names.get(&player_id).cloned()
-        }
-
-        fn player_color(&self, player_id: u32) -> Option<[u8; 3]> {
-            self.snapshot.player_colors.get(&player_id).copied()
-        }
-
-        fn function_history(&self) -> &[crate::function_history_recorder::FunctionData] {
-            &self.snapshot.history
-        }
-
-        fn view_functions_label(&mut self) -> () {}
-
-        fn rich_text_clear(&mut self, _label: ()) {
-            self.host.view_functions_label.clear();
-        }
-
-        fn rich_text_push_color(&mut self, _label: (), color: [f32; 4]) {
-            self.host
-                .view_functions_label
-                .push_color(Color::from_rgba(color[0], color[1], color[2], color[3]));
-        }
-
-        fn rich_text_get_size(&mut self, _label: ()) -> (f32, f32) {
-            let sz = self.host.view_functions_label.get_size();
-            (sz.x, sz.y)
-        }
-
-        fn rich_text_push_font_size(&mut self, _label: (), size: i32) {
-            self.host.view_functions_label.push_font_size(size);
-        }
-
-        fn rich_text_push_outline_size(&mut self, _label: (), size: i32) {
-            self.host.view_functions_label.push_outline_size(size);
-        }
-
-        fn rich_text_push_outline_color(&mut self, _label: (), color: [f32; 4]) {
-            self.host
-                .view_functions_label
-                .push_outline_color(Color::from_rgba(color[0], color[1], color[2], color[3]));
-        }
-
-        fn rich_text_append_text(&mut self, _label: (), text: &str) {
-            self.host.view_functions_label.append_text(text);
-        }
-
-        fn rich_text_pop(&mut self, _label: ()) {
-            self.host.view_functions_label.pop();
-        }
-
-        fn tick_override_nanos(&self) -> u32 {
-            self.snapshot.tick_override_nanos
-        }
-
-        fn current_play_pause_icon(&self) -> Option<PlayPauseIcon> {
-            let cur_id = self.host.play_pause_button.get_button_icon()?.instance_id();
-            if self
-                .host
-                .textures
-                .play_pause
-                .1
-                .as_ref()
-                .is_some_and(|tex| tex.instance_id() == cur_id)
-            {
-                Some(PlayPauseIcon::Play)
-            } else if self
-                .host
-                .textures
-                .play_pause
-                .0
-                .as_ref()
-                .is_some_and(|tex| tex.instance_id() == cur_id)
-            {
-                Some(PlayPauseIcon::Pause)
-            } else {
-                None
-            }
-        }
-
-        fn set_play_pause_icon(&mut self, icon: PlayPauseIcon) {
-            self.host.sync_play_pause_icon(icon);
-        }
-
-        fn y_button_is_disabled(&self) -> bool {
-            self.host.y_button.is_disabled()
-        }
-
-        fn set_y_button_disabled(&mut self, disabled: bool) {
-            self.host.sync_y_button_disabled(disabled);
-        }
-    }
-
     struct LiveWidgetSink {
         root: Gd<Node>,
         nodes: Vec<Gd<CanvasItem>>,
@@ -3039,50 +2643,6 @@ pub mod godot_host {
         }
     }
 
-    struct LiveButtonIconSink {
-        show_names_button: Gd<Button>,
-        view_function_button: Gd<Button>,
-        textures: PlayScreenButtonTextures,
-        cache: Vec<Gd<Texture2D>>,
-    }
-
-    impl ButtonIconSink for LiveButtonIconSink {
-        type Texture = usize;
-
-        fn icon_table_is_empty(&self, table: IconTable) -> bool {
-            match table {
-                IconTable::Names => {
-                    self.textures.names.0.is_none() && self.textures.names.1.is_none()
-                }
-                IconTable::ViewFunction => {
-                    self.textures.view_functions.0.is_none()
-                        && self.textures.view_functions.1.is_none()
-                }
-            }
-        }
-
-        fn icon_for_index(&mut self, table: IconTable, index: u8) -> Option<usize> {
-            let tex = match (table, index != 0) {
-                (IconTable::Names, false) => self.textures.names.0.clone(),
-                (IconTable::Names, true) => self.textures.names.1.clone(),
-                (IconTable::ViewFunction, false) => self.textures.view_functions.0.clone(),
-                (IconTable::ViewFunction, true) => self.textures.view_functions.1.clone(),
-            }?;
-            let idx = self.cache.len();
-            self.cache.push(tex);
-            Some(idx)
-        }
-
-        fn set_button_icon(&mut self, button: ButtonSlot, icon: usize) {
-            if let Some(tex) = self.cache.get(icon) {
-                match button {
-                    ButtonSlot::Names => self.show_names_button.set_button_icon(tex),
-                    ButtonSlot::ViewFunction => self.view_function_button.set_button_icon(tex),
-                }
-            }
-        }
-    }
-
     struct LiveTieIconSink {
         root: Gd<Node>,
         container: Option<Gd<Node>>,
@@ -3146,29 +2706,6 @@ pub mod godot_host {
     where
         F: FnMut(super::VictoryTextureKind, u32) -> Option<Gd<Texture2D>>,
     {
-        #[allow(clippy::too_many_arguments)]
-        pub fn new(
-            end_game_pop_up: Gd<Control>,
-            empty_set: Option<Gd<Texture2D>>,
-            overview: super::TeamOverview,
-            winner: Option<GraphwarGameResult>,
-            players: Vec<u32>,
-            positions: Vec<u32>,
-            teams: std::collections::HashMap<u32, u8>,
-            lookup_texture: F,
-        ) -> Self {
-            Self::from_node(
-                end_game_pop_up.upcast(),
-                empty_set,
-                overview,
-                winner,
-                players,
-                positions,
-                teams,
-                lookup_texture,
-            )
-        }
-
         #[allow(clippy::too_many_arguments)]
         pub fn from_node(
             root: Gd<Node>,

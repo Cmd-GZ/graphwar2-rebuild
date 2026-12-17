@@ -1,13 +1,15 @@
 // 开发版 Godot 自测接口。通过 include! 与节点共用模块，诊断状态存于侧挂表不占节点布局。
 use crate::_scaffold::protocol::Broadcast;
 use crate::_scaffold::root_wiring::{self, Wired};
-use crate::function_history_recorder::FunctionData;
+use crate::function_history_recorder::{FunctionData, FunctionHistoryRecorder};
 use crate::graphwar_audio_control::{GraphwarAudioControl, SoundSlot, HUM_BUFFER_LENGTH, HUM_MIX_RATE, MASTER_BUS, PCM_FULL_SCALE, SFX_HUMM};
 use crate::graphwar_lan_broadcaster_v6::local_broadcast_address;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
-use crate::graphwar_play_screen_control::{PlayPauseIcon, TeamOverview};
+use crate::graphwar_play_screen_control::{
+    PendingFunctionEntry, PlayPauseIcon, PlayScreenFrameSnapshot, TeamOverview, VictoryTextureKind,
+};
 use crate::graphwar_replay_reader::parse_event_lines;
-use crate::graphwar_root_node::encode_optional_game_state;
+use crate::graphwar_root_node::{encode_optional_game_state, GraphwarGameState};
 use crate::graphwar_setup_control::ChatButtonSlot;
 use crate::graphwar_setup_control::godot_host::DEFAULT_LOCAL_SERVER_PORT;
 use crate::graphwar_turn_manager::TurnMode;
@@ -405,8 +407,14 @@ impl GraphwarRootNode {
                 return VarArray::new();
             }
             "lock_game" => {
-                if let Some(setup) = &self.setup_control {
-                    setup.borrow_mut().toggle_lock();
+                let is_leader = self
+                    .backend
+                    .borrow()
+                    .client
+                    .as_ref()
+                    .is_some_and(GraphwarSetupControl::is_leader_local);
+                if is_leader {
+                    self.backend.borrow_mut().request_lock_change();
                 }
                 self.diag_set_last_command("lock_game");
                 let mut out = VarArray::new();
@@ -424,8 +432,10 @@ impl GraphwarRootNode {
                 } else {
                     ChatButtonSlot::Setup
                 };
-                if let Some(setup) = &self.setup_control {
-                    setup.borrow_mut().toggle_chat(slot);
+                if let Some(mut setup) = self.find_setup_control() {
+                    setup
+                        .bind_mut()
+                        .on_chat_button_pressed_live(slot, &self.texture_loader);
                 }
                 self.diag_set_last_command("toggle_chat");
                 return VarArray::new();
@@ -664,21 +674,22 @@ impl GraphwarRootNode {
 
     #[func]
     fn setup_control_mounted(&self) -> bool {
-        self.setup_control.is_some()
+        self.find_setup_control()
+            .is_some_and(|setup| setup.bind().has_bound_live_nodes())
     }
 
     #[func]
     fn setup_state_snapshot(&self) -> VarDictionary {
-        if let Some(setup) = &self.setup_control {
-            let mut snapshot = setup.borrow().snapshot_dict();
-            // 在测试读快照时计数，不取走事件，也不启动下一帧的网络泵。
-            if let Some(client) = self.backend.borrow().client.as_ref() {
-                snapshot.set("pending_events", client.event_queue.borrow().len() as i64);
-            }
-            snapshot
-        } else {
-            VarDictionary::new()
+        let Some(setup) = self.find_setup_control() else {
+            return VarDictionary::new();
+        };
+        let backend = self.backend.borrow();
+        let mut snapshot = setup.bind().snapshot_dict_with_backend(&backend);
+        // 在测试读快照时计数，不取走事件，也不启动下一帧的网络泵。
+        if let Some(client) = backend.client.as_ref() {
+            snapshot.set("pending_events", client.event_queue.borrow().len() as i64);
         }
+        snapshot
     }
 
     #[func]
@@ -689,9 +700,14 @@ impl GraphwarRootNode {
         } else {
             DEFAULT_LOCAL_SERVER_PORT
         };
-        if let Some(setup) = &self.setup_control {
-            setup.borrow_mut().create_local_room(port);
-            return setup.borrow().snapshot_dict();
+        if let Some(mut setup) = self.find_setup_control() {
+            setup.bind_mut().create_local_room_with_handles(
+                port,
+                &self.backend,
+                &self.player_config,
+            );
+            let backend = self.backend.borrow();
+            return setup.bind().snapshot_dict_with_backend(&backend);
         }
         VarDictionary::new()
     }
@@ -699,10 +715,12 @@ impl GraphwarRootNode {
     #[func]
     fn setup_push_chat_message(&mut self, connection_id: i64, text: GString) {
         self.ensure_scene_graph();
-        if let Some(setup) = &self.setup_control {
-            setup
-                .borrow_mut()
-                .push_chat_message(connection_id.max(0) as u32, text.to_string());
+        if let Some(mut setup) = self.find_setup_control() {
+            setup.bind_mut().push_chat_message_live(
+                connection_id.max(0) as u32,
+                text.to_string(),
+                &self.texture_loader,
+            );
         }
     }
 
@@ -714,24 +732,28 @@ impl GraphwarRootNode {
         } else {
             ChatButtonSlot::Setup
         };
-        if let Some(setup) = &self.setup_control {
-            setup.borrow_mut().toggle_chat(slot);
+        if let Some(mut setup) = self.find_setup_control() {
+            setup
+                .bind_mut()
+                .on_chat_button_pressed_live(slot, &self.texture_loader);
         }
     }
 
     #[func]
     fn setup_clear_state(&mut self) {
         self.ensure_scene_graph();
-        if let Some(setup) = &self.setup_control {
-            setup.borrow_mut().clear_state();
+        if let Some(mut setup) = self.find_setup_control() {
+            let mut node = setup.bind_mut();
+            node.clear_state_live(&self.texture_loader);
+            node.on_root_session_stopped();
         }
     }
 
     #[func]
     fn setup_enable_play_chat_button(&mut self, enabled: bool) {
         self.ensure_scene_graph();
-        if let Some(setup) = &self.setup_control {
-            setup.borrow_mut().enable_play_chat_button(enabled);
+        if let Some(mut setup) = self.find_setup_control() {
+            setup.bind_mut().enable_play_chat_button(enabled);
         }
     }
 
@@ -976,7 +998,7 @@ impl GraphwarRootNode {
         self.apply_mute_state(muted);
     }
 
-    /// `GodotPlayScreenHost` 是否已在真场景树中挂载。
+    /// `LivePlayScreenControl` 是否已在真场景树中挂载。
     #[func]
     fn play_screen_control_mounted(&self) -> bool {
         self.play_screen_control.is_some()
@@ -1123,7 +1145,7 @@ impl GraphwarRootNode {
         );
         out.set(
             "y_button_disabled",
-            psc.borrow().y_button.is_disabled(),
+            psc.borrow().y_button_is_disabled(),
         );
         out
     }
@@ -1150,15 +1172,10 @@ impl GraphwarRootNode {
         self.ensure_scene_graph();
         self.mount_play_screen_control_if_present();
         let mut out = VarDictionary::new();
-        let Some(psc) = &self.play_screen_control else {
+        let Some(psc) = self.play_screen_control.clone() else {
             out.set("ok", false);
             return out;
         };
-        if psc.borrow().end_game_pop_up.is_none() {
-            if let Some(popup) = self.screens.get(Screen::EndGamePopUp.name()).cloned() {
-                psc.borrow_mut().set_end_game_pop_up(popup);
-            }
-        }
 
         let winner = crate::graphwar_game_state_manager::GraphwarGameResult::from_u8(
             Self::dict_i64(&payload, "winner_byte", 2).clamp(0, 3) as u8,
@@ -1222,7 +1239,7 @@ impl GraphwarRootNode {
             }
         }
 
-        let loader = self.texture_loader.borrow();
+        let loader_rc = self.texture_loader.clone();
         let result = psc.borrow().update_end_game_pop_up(
             overview,
             winner,
@@ -1231,6 +1248,7 @@ impl GraphwarRootNode {
             teams,
             |kind, entity_id| {
                 let (skin, face, hat) = looks.get(&entity_id)?;
+                let loader = loader_rc.borrow();
                 match kind {
                     VictoryTextureKind::Skin => {
                         let short = Self::strip_asset_prefix(skin, "skins/")?;
@@ -1247,7 +1265,6 @@ impl GraphwarRootNode {
                 }
             },
         );
-        drop(loader);
 
         if let Some(res) = result {
             out.set("ok", true);
@@ -2298,6 +2315,19 @@ impl GraphwarRootNode {
 }
 
 impl GraphwarRootNode {
+    fn strip_asset_prefix<'a>(raw: &'a str, prefix: &str) -> Option<&'a str> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let short = trimmed.strip_prefix(prefix).unwrap_or(trimmed);
+        if short.is_empty() {
+            None
+        } else {
+            Some(short)
+        }
+    }
+
     fn sound_slot_hex_label(slot: SoundSlot) -> String {
         format!("0x{:02x}", slot.offset())
     }

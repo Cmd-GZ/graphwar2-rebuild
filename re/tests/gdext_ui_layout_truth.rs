@@ -1,7 +1,7 @@
 //! Struct-layout truth tests for the six Wave C GDExtension UI classes:
 //! - `GraphwarRootNode`
 //! - `GraphwarSetupControl`
-//! - `GraphwarPlayScreenControl` (and `GodotPlayScreenHost`)
+//! - `GraphwarPlayScreenControl` (and `LivePlayScreenControl`)
 //! - `GraphwarFunctionInput`
 //! - `GraphwarLanVBox`
 //! - `PlayerShowcase`
@@ -89,8 +89,8 @@ fn parse_struct_fields(body: &str) -> Vec<(String, String, Option<String>)> {
     fields
 }
 
-/// Expected `GraphwarRootNode` field table in exact declaration order (30 unconditional + 1 `video-codecs`).
-const EXPECTED_ROOT_FIELDS: [(&str, &str, Option<&str>); 31] = [
+/// Expected `GraphwarRootNode` field table in exact declaration order (29 unconditional + 1 `video-codecs`).
+const EXPECTED_ROOT_FIELDS: [(&str, &str, Option<&str>); 30] = [
     ("base", "Base<Node>", None),
     ("screens", "ScreenMap", None),
     ("texture_loader", "Rc<RefCell<GodotTextureLoader>>", None),
@@ -108,7 +108,7 @@ const EXPECTED_ROOT_FIELDS: [(&str, &str, Option<&str>); 31] = [
     ),
     (
         "play_screen_control",
-        "Option<Rc<RefCell<GodotPlayScreenHost>>>",
+        "Option<Rc<RefCell<LivePlayScreenControl>>>",
         None,
     ),
     (
@@ -125,11 +125,6 @@ const EXPECTED_ROOT_FIELDS: [(&str, &str, Option<&str>); 31] = [
     (
         "replay_screen_control",
         "Option<LiveReplayScreenControl>",
-        None,
-    ),
-    (
-        "setup_control",
-        "Option<Rc<RefCell<LiveSetupControl>>>",
         None,
     ),
     ("replay_events_rx", "Option<Receiver<LoadedGame>>", None),
@@ -199,7 +194,7 @@ fn ui_structs_have_zero_player_build_gated_fields_and_expected_field_counts() {
             "src/graphwar_root_node.rs",
             include_str!("../../src/graphwar_root_node.rs"),
             "GraphwarRootNode",
-            31, // 30 core live fields + 1 `#[cfg(feature = "video-codecs")] video_writer`
+            30, // 29 core live fields + 1 `#[cfg(feature = "video-codecs")] video_writer` (setup_control removed)
         ),
         (
             "src/graphwar_setup_control.rs",
@@ -370,9 +365,9 @@ fn play_screen_control_pure_state_layout_is_build_invariant() {
     // Pure-Rust state machine (7 fields: Weak<RefCell<Self>> + Option<u32> + 4 bools + u8).
     // Identical across default, gdext-bindings, and player-build.
     // Honest binary comparison: original Linux/arm64 `GraphwarPlayScreenControl` is 144 B (`0x90`,
-    // `RcBox` 168 B `0xa8`) because it stores 6 `Gd<Node>` widget handles inline alongside these
-    // 7 state fields; our crate separates Godot handles into `GodotPlayScreenHost` so offline
-    // non-gdext tests share the exact same state machine without fake padding.
+    // `RcBox` 168 B `0xa8`) because it stores `texture_loader` and 7 `Gd<Node>` handles inline
+    // alongside these 7 state fields; `LivePlayScreenControl` matches that exact 144 B release
+    // layout under `gdext-bindings`, while this 24 B pure-Rust state machine supports offline tests.
     let actual = size_of::<GraphwarPlayScreenControl>();
     assert_eq!(actual, 24);
     assert_eq!(align_of::<GraphwarPlayScreenControl>(), 8);
@@ -425,8 +420,8 @@ mod gdext_layout_truth {
     use gw2_rebuild::graphwar_lan_vbox::GraphwarLanVBox;
     use gw2_rebuild::graphwar_level_manager::GraphwarLevelManager;
     use gw2_rebuild::graphwar_plane::GraphwarPlane;
-    use gw2_rebuild::graphwar_play_screen_control::godot_host::GodotPlayScreenHost;
     use gw2_rebuild::graphwar_play_screen_control::GraphwarPlayScreenControl;
+    use gw2_rebuild::graphwar_play_screen_control::LivePlayScreenControl;
     use gw2_rebuild::graphwar_root_node::{GraphwarRootNode, RootControlState};
     use gw2_rebuild::graphwar_setup_control::GraphwarSetupControl;
     use gw2_rebuild::player_showcase::PlayerShowcase;
@@ -515,26 +510,33 @@ mod gdext_layout_truth {
     }
 
     #[test]
-    fn play_screen_host_layout_is_build_invariant_and_honestly_compared_to_binary() {
+    fn live_play_screen_control_layout_matches_original_144_bytes_in_release() {
         let extra = gd_extra();
 
-        // `GodotPlayScreenHost` holds `core: Rc<RefCell<GraphwarPlayScreenControl>>` (8 B),
-        // 7 `Gd<Node>` fields (`play_screen`, `timer_label`, `view_functions_label`,
-        // `view_function_button`, `show_names_button`, `play_pause_button`, `y_button`: 7*(16+extra)),
-        // 1 `Option<Gd<Control>>` (`end_game_pop_up`: 24+extra), and `PlayScreenButtonTextures`
-        // (7 `Option<Gd<Texture2D>>`: 7*(24+extra)) -> 312 + 15*extra (312 B release / 432 B debug).
-        // Zero parasitic fields; identical in default and player-build.
-        let expected_host = 312 + 15 * extra;
+        // `LivePlayScreenControl` matches the exact original 15-field layout from Linux
+        // `0x52235b..0x5223f7` (`0x90` = 144 B release, `RcBox<RefCell<...>>` = `0xa8` = 168 B):
+        // - `refresh_tick: Option<u32>` (8 B)
+        // - `weak_self: Weak<RefCell<Self>>` (8 B)
+        // - `texture_loader: Rc<RefCell<GodotTextureLoader>>` (8 B)
+        // - 7 `Gd<Node/Label/RichTextLabel/Button>` handles (`7 * (16 + extra)`)
+        // - 5 1-byte state flags (`5 B` + `3 B` natural tail alignment = `8 B`)
+        // Total = `144 + 7 * extra` (144 B release / 200 B debug), identical in default and `player-build`.
+        let expected_live = ORIG_PLAY_SCREEN_CONTROL_SIZE + 7 * extra;
         assert_eq!(size_of::<GraphwarPlayScreenControl>(), 24);
         assert_eq!(
-            size_of::<GodotPlayScreenHost>(),
-            expected_host,
-            "GodotPlayScreenHost size must be identical in default and player-build"
+            size_of::<LivePlayScreenControl>(),
+            expected_live,
+            "LivePlayScreenControl size must be identical in default and player-build"
         );
-        assert_eq!(align_of::<GodotPlayScreenHost>(), 8);
-        // Combined live play-screen state exceeds original 144 B (`0x90`) because `PlayScreenButtonTextures`
-        // caches 7 `Option<Gd<Texture2D>>` handles by value instead of borrowing `TextureLoader` maps.
-        assert!(size_of::<GodotPlayScreenHost>() > ORIG_PLAY_SCREEN_CONTROL_SIZE);
+        assert_eq!(align_of::<LivePlayScreenControl>(), 8);
+        assert_eq!(
+            16 + size_of::<std::cell::RefCell<LivePlayScreenControl>>(),
+            168 + 7 * extra,
+            "RcBox<RefCell<LivePlayScreenControl>> must match original 0xa8 (168 B) in release"
+        );
+        if extra == 0 {
+            assert_eq!(size_of::<LivePlayScreenControl>(), ORIG_PLAY_SCREEN_CONTROL_SIZE);
+        }
     }
 
     /// Whether `gw2-rebuild` itself was compiled with `video-codecs`.
@@ -565,21 +567,25 @@ mod gdext_layout_truth {
         //
         // | Config (`gw2-rebuild`)      | `extra` | Measured `size_of` | Delta vs orig 5896 B (`0x1708`) |
         // |-----------------------------|--------:|-------------------:|--------------------------------:|
-        // | `video-codecs` OFF, release |       0 |             1200 B |                         -4696 B |
-        // | `video-codecs` OFF, debug   |       8 |             1232 B |                         -4664 B |
-        // | `video-codecs` ON,  release |       0 |             6576 B |                          +680 B |
-        // | `video-codecs` ON,  debug   |       8 |             6608 B |                          +712 B |
+        // | `video-codecs` OFF, release |       0 |             1192 B |                         -4704 B |
+        // | `video-codecs` OFF, debug   |       8 |             1224 B |                         -4672 B |
+        // | `video-codecs` ON,  release |       0 |             6568 B |                          +672 B |
+        // | `video-codecs` ON,  debug   |       8 |             6600 B |                          +704 B |
         //
-        // Decomposition:
-        // - Base 30 unconditional fields in release: `1200 B` (includes inline `level_manager`,
-        //   `live_client`, `replay_screen_control`, `control_state`, and 4 direct Gd/Base handles:
-        //   `base`, `play_plane`, `ad_holder`, `ad_switch`).
+        // Decomposition vs original Linux `0x4116b2` / arm64 `0x38ce50` (`0x1708` = 5896 B =
+        // 5376 B `Option<GraphwarVideoWriter>` + 520 B non-video fields):
+        // - Removing `setup_control: Option<Rc<RefCell<LiveSetupControl>>>` dropped 8 B inline
+        //   (`1200 -> 1192 B` without `video-codecs`, `6576 -> 6568 B` with `video-codecs`) and
+        //   replaced `play_screen_control` target `RcBox` from 336 B (`GodotPlayScreenHost`) to
+        //   exact original 168 B (`LivePlayScreenControl`, 144 B inner).
+        // - Base 29 unconditional fields in release: `1192 B` (vs original 520 B non-video fields:
+        //   +672 B delta comes from inline `live_client: Option<LiveGameClient>`,
+        //   `replay_screen_control: Option<LiveReplayScreenControl>` instead of `Rc`,
+        //   richer inline `level_manager` / `broker_endpoint` / `button_tx` / `replay_path_rx`).
         // - Debug RTTI delta across the 4 direct Gd/Base handles: `4 * extra` (`+32 B` in debug).
         // - `#[cfg(feature = "video-codecs")] video_writer: Option<GraphwarVideoWriter>`: `+5376 B`
-        //   (inline `openh264::encoder::Encoder` + stream/YUV buffers).
-        // - Removing parasitic diagnostic fields achieved zero `player-build` divergence, NOT
-        //   binary-exact layout parity with original Linux `0x4116b2` / arm64 `0x38ce50` (`0x1708`).
-        const ROOT_BASE_RELEASE_SIZE: usize = 1200;
+        //   (exact match to original `+0x00c8..+0x15c8` = `0x1500` = `5376 B`).
+        const ROOT_BASE_RELEASE_SIZE: usize = 1192;
         const ROOT_DIRECT_GD_FIELDS: usize = 4;
         const ROOT_VIDEO_WRITER_SIZE: usize = 5376;
 
@@ -638,20 +644,20 @@ mod gdext_layout_truth {
         let delta_vs_orig = actual as isize - ORIG_ROOT_NODE_SIZE as isize;
         match (has_codecs, extra) {
             (true, 8) => {
-                assert_eq!(actual, 6608);
-                assert_eq!(delta_vs_orig, 712);
+                assert_eq!(actual, 6600);
+                assert_eq!(delta_vs_orig, 704);
             }
             (true, 0) => {
-                assert_eq!(actual, 6576);
-                assert_eq!(delta_vs_orig, 680);
+                assert_eq!(actual, 6568);
+                assert_eq!(delta_vs_orig, 672);
             }
             (false, 8) => {
-                assert_eq!(actual, 1232);
-                assert_eq!(delta_vs_orig, -4664);
+                assert_eq!(actual, 1224);
+                assert_eq!(delta_vs_orig, -4672);
             }
             (false, 0) => {
-                assert_eq!(actual, 1200);
-                assert_eq!(delta_vs_orig, -4696);
+                assert_eq!(actual, 1192);
+                assert_eq!(delta_vs_orig, -4704);
             }
             (codecs, other_extra) => panic!(
                 "unexpected gdext RawGd extra={other_extra} (dep_video_codecs={codecs}, actual={actual})"

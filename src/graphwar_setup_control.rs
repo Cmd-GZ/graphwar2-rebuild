@@ -1718,10 +1718,14 @@ pub fn make_chat_message_event_callback<H: SetupControlHost + 'static>(
 mod node_class {
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv6Addr, SocketAddr, TcpStream};
+use std::net::TcpStream;
+#[cfg(not(feature = "player-build"))]
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::rc::Rc;
 
-use godot::builtin::{Color, GString, VarArray, VarDictionary};
+use godot::builtin::{Color, GString};
+#[cfg(not(feature = "player-build"))]
+use godot::builtin::{VarArray, VarDictionary};
 use godot::classes::{
     BaseButton, Button, CanvasItem, Control, HBoxContainer, Label, LineEdit, Node, PackedScene,
     RichTextLabel, TextureRect, VBoxContainer,
@@ -1730,21 +1734,28 @@ use godot::prelude::*;
 
 use crate::graphwar_backend::GraphwarBackend;
 use crate::graphwar_button::GraphwarButton;
+#[cfg(not(feature = "player-build"))]
 use crate::graphwar_campaign_control::LiveCampaignControl;
 use crate::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
-use crate::graphwar_color_manager::{GraphwarColor, GraphwarColorManager};
+use crate::graphwar_color_manager::GraphwarColorManager;
+#[cfg(not(feature = "player-build"))]
+use crate::graphwar_color_manager::GraphwarColor;
+#[cfg(not(feature = "player-build"))]
 use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
 use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_game_client::GraphwarGameClient;
 use crate::graphwar_game_state_manager::GraphwarGameStateManager;
 use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
+#[cfg(not(feature = "player-build"))]
 use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
 use crate::graphwar_name_manager::GraphwarNameManager;
 use crate::graphwar_nodes::GraphwarNodes;
+#[cfg(not(feature = "player-build"))]
 use crate::graphwar_player_config::GraphwarPlayerConfig;
 use crate::graphwar_player_manager::GraphwarPlayerManager;
 use crate::graphwar_rank_manager::GraphwarRankManager;
+#[cfg(not(feature = "player-build"))]
 use crate::graphwar_remote_event_handler::INITIAL_PLAYER_SOLDIERS;
 use crate::graphwar_root_node::GraphwarRootNode;
 use crate::graphwar_setup_control::{self as setup, godot_host, Team};
@@ -1825,7 +1836,7 @@ fn find_icon(root: &Gd<impl godot::obj::Inherits<Node>>, name: &str) -> Option<G
 
 impl GraphwarSetupControl {
     /// Returns `true` when at least one of the 11 scene control handles has been bound.
-    pub(super) fn has_bound_live_nodes(&self) -> bool {
+    pub(crate) fn has_bound_live_nodes(&self) -> bool {
         self.room_name_line_edit.is_some()
             || self.axis_mode_button.is_some()
             || self.function_mode_button.is_some()
@@ -1951,7 +1962,7 @@ impl GraphwarSetupControl {
             btn.bind_mut().add_pressed_callback(Box::new(move |_| {
                 if ctrl.is_instance_valid() {
                     ctrl.bind_mut()
-                        .on_chat_button_pressed_with_loader(setup::ChatButtonSlot::Setup, &loader.borrow());
+                        .on_chat_button_pressed_live(setup::ChatButtonSlot::Setup, &loader);
                 }
             }));
         }
@@ -1961,7 +1972,7 @@ impl GraphwarSetupControl {
             btn.bind_mut().add_pressed_callback(Box::new(move |_| {
                 if ctrl.is_instance_valid() {
                     ctrl.bind_mut()
-                        .on_chat_button_pressed_with_loader(setup::ChatButtonSlot::Play, &loader.borrow());
+                        .on_chat_button_pressed_live(setup::ChatButtonSlot::Play, &loader);
                 }
             }));
         }
@@ -1987,7 +1998,7 @@ impl GraphwarSetupControl {
                 if ctrl_chat.is_instance_valid() {
                     ctrl_chat
                         .bind_mut()
-                        .on_chat_message_event_with_loader(event, &loader.borrow());
+                        .on_chat_message_event_with_loader(event, &loader);
                 }
             });
         }
@@ -2166,27 +2177,23 @@ impl GraphwarSetupControl {
         self.free_all_entry_rows();
     }
 
-    /// Contract 1 transition hook retained as a no-op because `process` reads `backend.client` directly.
-    pub(crate) fn on_root_client_sync(
-        &mut self,
-        _client: &crate::graphwar_game_client::live_runtime::LiveGameClient,
-        _has_local_server: bool,
-        _server_port: u16,
-    ) {
-    }
-
-    /// Contract 1 `clear_state`: clears `ChatBox`, resets both chat toggle icons and state, and hides `ChatPopUp`.
-    pub fn clear_state_with_loader(&mut self, loader: &GodotTextureLoader) {
+    /// Contract 1 `clear_state`: clears `ChatBox`, resets both chat toggle icons and state, and hides `ChatPopUp`,
+    /// releasing any `texture_loader` borrow before Godot FFI.
+    pub(crate) fn clear_state_live(&mut self, texture_loader: &RefCell<GodotTextureLoader>) {
+        let closed_icon = setup::ChatIconState::ClosedNoUnread.icon_path();
+        let tex = {
+            let loader = texture_loader.borrow();
+            godot_host::resolve_setup_texture(&loader, closed_icon)
+        };
         if let Some(chat_box) = self.chat_box.as_mut() {
             chat_box.clear();
         }
-        let closed_icon = setup::ChatIconState::ClosedNoUnread.icon_path();
-        if let Some(tex) = godot_host::resolve_setup_texture(loader, closed_icon) {
+        if let Some(tex) = tex.as_ref() {
             if let Some(btn) = self.chat_button_setup.as_mut() {
-                btn.set_button_icon(&tex);
+                btn.set_button_icon(tex);
             }
             if let Some(btn) = self.chat_button_play.as_mut() {
-                btn.set_button_icon(&tex);
+                btn.set_button_icon(tex);
             }
         }
         self.chat_icon_state = setup::ChatIconState::ClosedNoUnread;
@@ -2195,7 +2202,33 @@ impl GraphwarSetupControl {
         }
     }
 
+    /// Toggles `ChatPopUp` visibility and updates the clicked chat button's icon texture without borrowing across Godot FFI.
+    pub(crate) fn on_chat_button_pressed_live(
+        &mut self,
+        slot: setup::ChatButtonSlot,
+        texture_loader: &RefCell<GodotTextureLoader>,
+    ) {
+        let new_open = self.chat_icon_state.toggled_open();
+        let next_state = self.chat_icon_state.toggled_state();
+        let tex = {
+            let loader = texture_loader.borrow();
+            godot_host::resolve_setup_texture(&loader, next_state.icon_path())
+        };
+        let target = match slot {
+            setup::ChatButtonSlot::Setup => self.chat_button_setup.as_mut(),
+            setup::ChatButtonSlot::Play => self.chat_button_play.as_mut(),
+        };
+        if let (Some(btn), Some(tex)) = (target, tex.as_ref()) {
+            btn.set_button_icon(tex);
+        }
+        self.chat_icon_state = next_state;
+        if let Some(popup) = self.chat_pop_up.as_mut() {
+            popup.set_visible(new_open);
+        }
+    }
+
     /// Toggles `ChatPopUp` visibility and updates the clicked chat button's icon texture.
+    #[cfg(not(feature = "player-build"))]
     pub(crate) fn on_chat_button_pressed_with_loader(
         &mut self,
         slot: setup::ChatButtonSlot,
@@ -2219,7 +2252,39 @@ impl GraphwarSetupControl {
         }
     }
 
+    /// Appends a received `ChatMessage` and marks closed chat buttons unread without borrowing across Godot FFI.
+    pub(crate) fn push_chat_message_live(
+        &mut self,
+        sender_connection_id: u32,
+        message: String,
+        texture_loader: &RefCell<GodotTextureLoader>,
+    ) {
+        self.chat_messages.push(setup::ChatMessageEntry {
+            sender_connection_id,
+            cached_sender_name: None,
+            text: message,
+        });
+        self.chat_dirty = true;
+        if self.chat_icon_state == setup::ChatIconState::ClosedNoUnread {
+            let unread_icon = setup::ChatIconState::ClosedUnread.icon_path();
+            let tex = {
+                let loader = texture_loader.borrow();
+                godot_host::resolve_setup_texture(&loader, unread_icon)
+            };
+            if let Some(tex) = tex.as_ref() {
+                if let Some(btn) = self.chat_button_setup.as_mut() {
+                    btn.set_button_icon(tex);
+                }
+                if let Some(btn) = self.chat_button_play.as_mut() {
+                    btn.set_button_icon(tex);
+                }
+            }
+            self.chat_icon_state = setup::ChatIconState::ClosedUnread;
+        }
+    }
+
     /// Appends a received `ChatMessage` and marks closed chat buttons unread.
+    #[cfg(not(feature = "player-build"))]
     pub(crate) fn push_chat_message_with_loader(
         &mut self,
         sender_connection_id: u32,
@@ -2250,13 +2315,13 @@ impl GraphwarSetupControl {
     pub(super) fn on_chat_message_event_with_loader(
         &mut self,
         event: &GraphwarEvent,
-        loader: &GodotTextureLoader,
+        texture_loader: &RefCell<GodotTextureLoader>,
     ) {
         let GraphwarEvent::ChatMessage(ge::ChatMessageEvent { entity_id, message }) = event
         else {
             panic!()
         };
-        self.push_chat_message_with_loader(*entity_id, message.clone(), loader);
+        self.push_chat_message_live(*entity_id, message.clone(), texture_loader);
     }
 
     /// Marks `ip_dirty` when a subscribed `GameStateInfo` event reports `Setup`.
@@ -2561,6 +2626,7 @@ impl GraphwarSetupControl {
     }
 
     /// Exports a Godot `VarDictionary` snapshot directly from `self` and `backend.client`.
+    #[cfg(not(feature = "player-build"))]
     pub(crate) fn snapshot_dict_with_backend(&self, backend: &GraphwarBackend) -> VarDictionary {
         let mut d = VarDictionary::new();
         let game_ip_text = GraphwarNodes::get_node_by_name::<Label>(
@@ -2689,6 +2755,7 @@ impl GraphwarSetupControl {
     }
 
     /// Initializes an offline local room directly on `backend.client` for diagnostic probes.
+    #[cfg(not(feature = "player-build"))]
     pub(crate) fn create_local_room_with_handles(
         &mut self,
         server_port: u16,
@@ -3068,7 +3135,9 @@ impl IControl for GraphwarSetupControl {
         use setup::SetupSignalSource::{Child, ParentDescendant, SelfNode};
         let myself = self.to_gd();
         // Standalone test fixtures without a live `GraphwarRootNode` ancestor skip backend registration.
-        if myself.get_name() == StringName::from("GraphwarSetupControl") {
+        if !self.has_bound_live_nodes()
+            && myself.get_name() == StringName::from("GraphwarSetupControl")
+        {
             use crate::graphwar_nodes::GraphwarNodes;
             use crate::graphwar_root_node::GraphwarRootNode;
             let node = myself.clone().upcast::<Node>();
@@ -3077,11 +3146,10 @@ impl IControl for GraphwarSetupControl {
                 "GraphwarRootNode",
             )
             .filter(|root| root.is_ancestor_of(&node))
-            .and_then(|mut root| {
-                let mut guard = root.bind_mut();
-                guard.register_setup_control(myself.clone()).map(|_| {
-                    (guard.get_graphwar_backend(), guard.get_texture_loader())
-                })
+            .and_then(|root| {
+                let guard = root.bind();
+                (!guard.is_demo_wired())
+                    .then(|| (guard.get_graphwar_backend(), guard.get_texture_loader()))
             });
             if let Some((backend, texture_loader)) = handles {
                 let connected = self.bind_live_scene_and_wire(&myself, backend, texture_loader);
@@ -3164,24 +3232,21 @@ fn cycle_probe() -> (AxisMode, FunctionMode, TurnMode, TimeMode) {
 mod tests { include!("../re/scaffold/unit_tests/graphwar_setup_control__d1_tests.rs"); }
 }
 
-/// Godot resource helpers and thin compatibility shim for `GraphwarRootNode` until Contract 1 cutover.
+/// Godot resource and local-IP helpers shared by `GraphwarSetupControl`.
 #[cfg(feature = "gdext-bindings")]
 pub mod godot_host {
-    use std::cell::RefCell;
     use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
-    use std::rc::Rc;
 
-    use godot::builtin::{GString, VarDictionary};
+    use godot::builtin::GString;
     use godot::classes::file_access::ModeFlags;
     use godot::classes::{FileAccess, Texture2D};
     use godot::obj::Gd;
 
-    use super::{ChatButtonSlot, GraphwarSetupControl};
-    use crate::graphwar_backend::GraphwarBackend;
-    use crate::graphwar_player_config::GraphwarPlayerConfig;
     use crate::graphwar_texture_loader::{
-        load_texture_resource, GodotTextureLoader, DEFAULT_ASSETS_ROOT, FACES, HATS, SKINS,
+        load_texture_resource, GodotTextureLoader, DEFAULT_ASSETS_ROOT,
     };
+    #[cfg(not(feature = "player-build"))]
+    use crate::graphwar_texture_loader::{FACES, HATS, SKINS};
 
     /// Default local server port displayed on `GameIpLabel` and advertised over LAN multicast.
     pub const DEFAULT_LOCAL_SERVER_PORT: u16 = 35245;
@@ -3257,6 +3322,7 @@ pub mod godot_host {
         Ok(IpAddr::V4(Ipv4Addr::LOCALHOST))
     }
 
+    #[cfg(not(feature = "player-build"))]
     pub(super) fn skin_index_by_name(name: &str) -> i64 {
         SKINS
             .iter()
@@ -3265,6 +3331,7 @@ pub mod godot_host {
             .unwrap_or(0)
     }
 
+    #[cfg(not(feature = "player-build"))]
     pub(super) fn face_index_by_name(name: &str) -> i64 {
         if name == "no_face" || name.is_empty() {
             return -1;
@@ -3276,6 +3343,7 @@ pub mod godot_host {
             .unwrap_or(-1)
     }
 
+    #[cfg(not(feature = "player-build"))]
     pub(super) fn hat_index_by_name(name: &str) -> i64 {
         if name == "no_hat" || name.is_empty() {
             return -1;
@@ -3284,137 +3352,6 @@ pub mod godot_host {
             .position(|&s| s == name)
             .map(|i| i as i64)
             .unwrap_or(-1)
-    }
-
-    /// Thin compatibility wrapper delegating `GraphwarRootNode` calls directly onto `GraphwarSetupControl`.
-    ///
-    /// All 11 widget handles, team row maps, chat messages, and mode/icon flags live directly
-    /// on `GraphwarSetupControl`; this handle holds no duplicated scene state.
-    pub struct LiveSetupControl {
-        backend: Rc<RefCell<GraphwarBackend>>,
-        setup_node: Gd<GraphwarSetupControl>,
-        texture_loader: Rc<RefCell<GodotTextureLoader>>,
-        player_config: Rc<RefCell<GraphwarPlayerConfig>>,
-    }
-
-    impl LiveSetupControl {
-        /// Wraps `setup_node` during `GraphwarSetupControl::ready` without re-borrowing `setup_node`.
-        pub(crate) fn from_scene(
-            setup_node: Gd<GraphwarSetupControl>,
-            backend: Rc<RefCell<GraphwarBackend>>,
-            texture_loader: Rc<RefCell<GodotTextureLoader>>,
-            player_config: Rc<RefCell<GraphwarPlayerConfig>>,
-        ) -> Rc<RefCell<Self>> {
-            Rc::new(RefCell::new(Self {
-                backend,
-                setup_node,
-                texture_loader,
-                player_config,
-            }))
-        }
-
-        /// Initializes an offline local room probe directly on `backend.client`.
-        pub fn create_local_room(&mut self, server_port: u16) {
-            if self.setup_node.is_instance_valid() {
-                self.setup_node.bind_mut().create_local_room_with_handles(
-                    server_port,
-                    &self.backend,
-                    &self.player_config,
-                );
-            }
-        }
-
-        /// Releases tracked setup row nodes when a match or room session ends.
-        pub fn stop_session(&mut self) {
-            if self.setup_node.is_instance_valid() {
-                self.setup_node.bind_mut().on_root_session_stopped();
-            }
-        }
-
-        /// Compatibility no-op forwarding to `GraphwarSetupControl::on_root_client_sync`.
-        pub fn sync_from_live_client(
-            &mut self,
-            client: &crate::graphwar_game_client::live_runtime::LiveGameClient,
-            has_local_server: bool,
-            server_port: u16,
-        ) {
-            if self.setup_node.is_instance_valid() {
-                self.setup_node
-                    .bind_mut()
-                    .on_root_client_sync(client, has_local_server, server_port);
-            }
-        }
-
-        /// Triggers `GraphwarSetupControl::force_title_update`.
-        pub fn force_title_update(&mut self) {
-            if self.setup_node.is_instance_valid() {
-                self.setup_node.bind_mut().force_title_update();
-            }
-        }
-
-        /// Injects a chat message directly in local probes.
-        pub fn push_chat_message(&mut self, sender_connection_id: u32, message: String) {
-            if self.setup_node.is_instance_valid() {
-                let loader = self.texture_loader.borrow();
-                self.setup_node.bind_mut().push_chat_message_with_loader(
-                    sender_connection_id,
-                    message,
-                    &loader,
-                );
-            }
-        }
-
-        /// Toggles the chat popup and chat button icon state.
-        pub fn toggle_chat(&mut self, slot: ChatButtonSlot) {
-            if self.setup_node.is_instance_valid() {
-                let loader = self.texture_loader.borrow();
-                self.setup_node
-                    .bind_mut()
-                    .on_chat_button_pressed_with_loader(slot, &loader);
-            }
-        }
-
-        /// Requests a room lock toggle when the local client is the room leader.
-        pub fn toggle_lock(&mut self) {
-            if self.is_leader_local() {
-                self.backend.borrow_mut().request_lock_change();
-            }
-        }
-
-        /// Clears chat UI state, resets chat button icons, hides `ChatPopUp`, and releases stale rows.
-        pub fn clear_state(&mut self) {
-            if self.setup_node.is_instance_valid() {
-                let loader = self.texture_loader.borrow();
-                let mut node = self.setup_node.bind_mut();
-                node.clear_state_with_loader(&loader);
-                node.on_root_session_stopped();
-            }
-        }
-
-        /// Updates `ChatButtonPlay` disabled state directly on `GraphwarSetupControl`.
-        pub fn enable_play_chat_button(&mut self, enabled: bool) {
-            if self.setup_node.is_instance_valid() {
-                self.setup_node.bind_mut().enable_play_chat_button(enabled);
-            }
-        }
-
-        /// Returns `true` if the local client is currently the room leader.
-        pub fn is_leader_local(&self) -> bool {
-            self.backend
-                .borrow()
-                .client
-                .as_ref()
-                .is_some_and(GraphwarSetupControl::is_leader_local)
-        }
-
-        /// Exports a Godot `VarDictionary` snapshot directly from `GraphwarSetupControl` and `backend.client`.
-        pub fn snapshot_dict(&self) -> VarDictionary {
-            if !self.setup_node.is_instance_valid() {
-                return VarDictionary::new();
-            }
-            let backend = self.backend.borrow();
-            self.setup_node.bind().snapshot_dict_with_backend(&backend)
-        }
     }
 }
 

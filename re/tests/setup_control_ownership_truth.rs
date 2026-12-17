@@ -138,6 +138,10 @@ fn setup_control_direct_ownership_fields_match_original_layout_and_have_no_live_
         "GraphwarSetupControl must have zero player-build-gated struct fields"
     );
     assert!(
+        !src.contains("LiveSetupControl"),
+        "legacy LiveSetupControl shim must be removed from src/graphwar_setup_control.rs after Root cutover"
+    );
+    assert!(
         !body.contains("live_host") && !body.contains("LiveSetupControl"),
         "GraphwarSetupControl must own scene handles directly instead of delegating via live_host"
     );
