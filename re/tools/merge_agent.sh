@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # 安全合并一个 agent 分支（fail-closed）：
-# - 必须显式传入集成分支 (--base) 与期望基线 SHA (--base-sha)，禁止写死 master；
+# - 必须显式传入集成分支 (--base) 与完整 40 位十六进制期望基线 SHA (--base-sha)，禁止写死 master 或可变引用；
+# - 在检查与合并前固定基线 SHA 与待合入提交 SHA，防止分支引用在检查与合入之间漂移；
 # - 合并前拒绝脏索引、脏工作区、已有 MERGE_HEAD、未解冲突、非法基线与 no-op 合并；
 # - 绝不自动 `git checkout --ours` 覆盖文档或静默重写生成台账；
 # - 任何必需检查脚本缺失或非零退出均立即终止，绝不使用 `|| true` 吞错；
-# - 绝不使用 `git add -A` 或 `-c user.name=...`，仅暂存显式审阅过的 `--stage <path>`；
+# - 绝不使用 `git add -A` 或 `-c user.name=...`，`--stage` 仅接受显式字面相对文件路径（拒绝目录、通配符与 pathspec 魔法）；
+# - 全程使用 `core.quotePath=false` + NUL 分隔（`-z`）+ `--no-renames` 核对变更，保留已暂存删除/改名，并在提交前复核最终索引；
 # - 使用 `mktemp` 临时文件并在退出时清理，不使用共享 `/tmp/merge_out.txt`。
 #
 # 用法：
 #   re/tools/merge_agent.sh <branch> \
-#     --base <integration-branch> --base-sha <expected-sha> \
-#     --stage <reviewed-path> [--stage <reviewed-path> ...] \
+#     --base <integration-branch> --base-sha <expected-40-hex-sha> \
+#     --stage <reviewed-file> [--stage <reviewed-file> ...] \
 #     [--title-match <regex>] [--message-file <file>] [--allow <path> ...]
 set -euo pipefail
 
@@ -19,8 +21,8 @@ usage() {
 用法:
   re/tools/merge_agent.sh <branch> \
     --base <integration-branch> \
-    --base-sha <expected-sha> \
-    --stage <reviewed-path> [--stage <reviewed-path> ...] \
+    --base-sha <expected-40-hex-sha> \
+    --stage <reviewed-file> [--stage <reviewed-file> ...] \
     [--title-match <regex>] \
     [--message-file <file>] \
     [--allow <path> ...]
@@ -28,8 +30,8 @@ usage() {
 必填参数:
   <branch>                待合并的源分支或提交
   --base <branch>         显式指定的当前集成分支（不允许省略或默认 master）
-  --base-sha <sha>        期望的当前集成分支 HEAD 提交哈希
-  --stage <path>          显式审阅通过的待暂存路径（可重复；禁止批量暂存）
+  --base-sha <sha>        期望的当前集成分支 HEAD 完整 40 位小写十六进制提交哈希
+  --stage <file>          显式审阅通过的字面仓库相对文件路径（可重复；拒绝目录、通配符与 pathspec 魔法）
 
 可选参数:
   --title-match <regex>   调用 re/tools/doc06_insert.py 按内容插入新节
@@ -64,7 +66,7 @@ BASE_SHA=""
 TITLE_MATCH=""
 MSG_FILE=""
 ALLOWS=()
-STAGE_PATHS=()
+RAW_STAGE_PATHS=()
 
 require_opt_arg() {
   local opt="$1"
@@ -93,7 +95,7 @@ while [ $# -gt 0 ]; do
       ;;
     --stage)
       require_opt_arg "$1" "$#"
-      STAGE_PATHS+=("$2")
+      RAW_STAGE_PATHS+=("$2")
       shift 2
       ;;
     --title-match)
@@ -124,21 +126,65 @@ if [ -z "$BASE_BRANCH" ]; then
   exit 2
 fi
 if [ -z "$BASE_SHA" ]; then
-  echo "✗ 必须显式提供 --base-sha <expected-sha>" >&2
+  echo "✗ 必须显式提供 --base-sha <expected-40-hex-sha>" >&2
   exit 2
 fi
-if [ "${#STAGE_PATHS[@]}" -eq 0 ]; then
-  echo "✗ 必须至少提供一个显式审阅路径 --stage <path>（禁止批量暂存）" >&2
+if [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "✗ 非法 --base-sha（必须为完整 40 位小写十六进制提交哈希，拒绝 HEAD/分支名/短哈希）：'$BASE_SHA'" >&2
+  exit 2
+fi
+if [ "${#RAW_STAGE_PATHS[@]}" -eq 0 ]; then
+  echo "✗ 必须至少提供一个显式审阅文件路径 --stage <file>（禁止批量暂存）" >&2
   exit 2
 fi
 
-for p in "${STAGE_PATHS[@]}"; do
+in_array() {
+  local needle="$1"
+  shift
+  local item
+  for item in "$@"; do
+    if [ "$item" = "$needle" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+validate_stage_path_syntax() {
+  local p="$1"
+  if [ -z "$p" ]; then
+    return 1
+  fi
   case "$p" in
-    ""|-*|.|./|/*|*[*?[]*|..|../*|*/..|*/../*)
-      echo "✗ 非法 --stage 路径（仅接受明确的仓库相对路径，禁止通配符或批量参数）：'$p'" >&2
-      exit 2
+    -*|/*|:*|*/|*"//"*)
+      return 1
+      ;;
+    *"*"*|*"?"*|*"["*|*"]"*)
+      return 1
+      ;;
+    *$'\n'*|*$'\r'*)
+      return 1
       ;;
   esac
+  case "/$p/" in
+    *"/./"*|*"/../"*)
+      return 1
+      ;;
+  esac
+  return 0
+}
+
+STAGE_PATHS=()
+STAGE_DIR_PREFIXES=()
+for p in "${RAW_STAGE_PATHS[@]}"; do
+  if ! validate_stage_path_syntax "$p"; then
+    echo "✗ 非法 --stage 路径（仅接受规范的字面仓库相对文件路径，拒绝目录、通配符、相对跳转与 pathspec 魔法）：'$p'" >&2
+    exit 2
+  fi
+  if ! in_array "$p" ${STAGE_PATHS[@]+"${STAGE_PATHS[@]}"}; then
+    STAGE_PATHS+=("$p")
+    STAGE_DIR_PREFIXES+=("${p}/")
+  fi
 done
 
 if [ -n "$MSG_FILE" ]; then
@@ -168,16 +214,62 @@ require_file() {
   fi
 }
 
+# Read NUL-delimited (-z) output from a command into an indexed array variable
+# without stripping non-ASCII bytes or spaces, propagating exact exit code.
+read_nul_records() {
+  local out_var="$1"
+  shift
+  local -n _out_ref="$out_var"
+  _out_ref=()
+  local _fd _pid _item _rc=0
+  exec {_fd}< <("$@")
+  _pid=$!
+  while IFS= read -r -d '' _item <&"$_fd" || [ -n "$_item" ]; do
+    _out_ref+=("$_item")
+  done
+  exec {_fd}<&-
+  if wait "$_pid"; then
+    _rc=0
+  else
+    _rc=$?
+  fi
+  return "$_rc"
+}
+
+reject_stage_nonfile_on_disk() {
+  local p
+  for p in "${STAGE_PATHS[@]}"; do
+    if [ -e "$p" ] && [ ! -L "$p" ] && [ ! -f "$p" ]; then
+      echo "✗ --stage 路径指向目录或非常规文件，拒绝目录级暂存（仅接受逐个字面文件路径）：'$p'" >&2
+      exit 2
+    fi
+  done
+}
+
+reject_stage_dir_prefix_of() {
+  local label="$1"
+  shift
+  local candidate stage_p
+  for candidate in "$@"; do
+    for stage_p in "${STAGE_PATHS[@]}"; do
+      if [[ "$candidate" == "$stage_p/"* ]]; then
+        echo "✗ --stage 路径 '$stage_p' 是${label}路径 '$candidate' 的目录前缀，拒绝目录级暂存" >&2
+        exit 2
+      fi
+    done
+  done
+}
+
 echo "== 0/5 基线与工作区预检 =="
 if git rev-parse --verify --quiet MERGE_HEAD >/dev/null 2>&1; then
   echo "✗ 存在未完成的合并（MERGE_HEAD 已存在），拒绝继续" >&2
   exit 10
 fi
 
-PRE_UNMERGED="$(git diff --name-only --diff-filter=U)"
-if [ -n "$PRE_UNMERGED" ]; then
+read_nul_records PRE_UNMERGED git -c core.quotePath=false diff --name-only --diff-filter=U -z
+if [ "${#PRE_UNMERGED[@]}" -gt 0 ]; then
   echo "✗ 当前存在未解冲突，拒绝继续：" >&2
-  printf '%s\n' "$PRE_UNMERGED" >&2
+  printf '%s\n' "${PRE_UNMERGED[@]}" >&2
   exit 10
 fi
 
@@ -208,13 +300,21 @@ if ! EXPECTED_BASE_SHA="$(git rev-parse --verify --quiet "${BASE_SHA}^{commit}")
   echo "✗ 非法基线提交 --base-sha '$BASE_SHA'" >&2
   exit 11
 fi
-if [ "$HEAD_SHA" != "$EXPECTED_BASE_SHA" ]; then
-  echo "✗ 当前 HEAD ($HEAD_SHA) 与期望基线 ($EXPECTED_BASE_SHA) 不一致" >&2
+if [ "$EXPECTED_BASE_SHA" != "$BASE_SHA" ]; then
+  echo "✗ 基线提交解析结果 ($EXPECTED_BASE_SHA) 与 --base-sha ($BASE_SHA) 不一致" >&2
+  exit 11
+fi
+if [ "$HEAD_SHA" != "$BASE_SHA" ]; then
+  echo "✗ 当前 HEAD ($HEAD_SHA) 与期望基线 ($BASE_SHA) 不一致" >&2
   exit 11
 fi
 
 if ! TARGET_SHA="$(git rev-parse --verify --quiet "${BRANCH}^{commit}")"; then
   echo "✗ 待合并分支/提交不可解析：'$BRANCH'" >&2
+  exit 11
+fi
+if [[ ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "✗ 待合并分支/提交未解析为完整 40 位提交哈希：'$BRANCH' -> '$TARGET_SHA'" >&2
   exit 11
 fi
 
@@ -232,6 +332,23 @@ elif [ "$anc_rc" -ne 1 ]; then
   exit "$anc_rc"
 fi
 
+# 合并前先拒绝指向目录的 --stage（含工作区目录、基线已跟踪目录与目标提交内目录）
+reject_stage_nonfile_on_disk
+
+read_nul_records PRE_TRACKED_UNDER_STAGE \
+  git --literal-pathspecs -c core.quotePath=false ls-files -z -- "${STAGE_DIR_PREFIXES[@]}"
+if [ "${#PRE_TRACKED_UNDER_STAGE[@]}" -gt 0 ]; then
+  echo "✗ --stage 路径指向基线中含已跟踪文件的目录，拒绝目录级暂存：'${PRE_TRACKED_UNDER_STAGE[0]}'" >&2
+  exit 2
+fi
+
+read_nul_records TARGET_UNDER_STAGE \
+  git --literal-pathspecs -c core.quotePath=false ls-tree -r --name-only -z "$TARGET_SHA" -- "${STAGE_DIR_PREFIXES[@]}"
+if [ "${#TARGET_UNDER_STAGE[@]}" -gt 0 ]; then
+  echo "✗ --stage 路径指向待合入提交中含子文件的目录，拒绝目录级暂存：'${TARGET_UNDER_STAGE[0]}'" >&2
+  exit 2
+fi
+
 # 合并前先确认所有必需检查脚本均存在（缺失则绝不触发 git merge）
 require_file "re/tools/merge_check.py"
 require_file "re/tools/coverage_matrix.py"
@@ -246,39 +363,43 @@ fi
 
 echo "== 1/5 re/tools/merge_check.py =="
 if [ "${#ALLOWS[@]}" -gt 0 ]; then
-  python3 re/tools/merge_check.py --branch "$BRANCH" --base "$BASE_BRANCH" --no-report "${ALLOWS[@]}"
+  python3 re/tools/merge_check.py --branch "$TARGET_SHA" --base "$BASE_SHA" --no-report "${ALLOWS[@]}"
 else
-  python3 re/tools/merge_check.py --branch "$BRANCH" --base "$BASE_BRANCH" --no-report
+  python3 re/tools/merge_check.py --branch "$TARGET_SHA" --base "$BASE_SHA" --no-report
 fi
 
 echo "== 2/5 git merge --no-commit --no-ff =="
 merge_rc=0
-if git merge --no-commit --no-ff "$BRANCH" >"$MERGE_OUT" 2>&1; then
+if git merge --no-commit --no-ff "$TARGET_SHA" >"$MERGE_OUT" 2>&1; then
   merge_rc=0
 else
   merge_rc=$?
 fi
 cat "$MERGE_OUT"
 
-UNMERGED="$(git diff --name-only --diff-filter=U)"
-if [ -n "$UNMERGED" ]; then
+read_nul_records UNMERGED_PATHS git -c core.quotePath=false diff --name-only --diff-filter=U -z
+if [ "${#UNMERGED_PATHS[@]}" -gt 0 ]; then
   echo "✗ 合并存在未解冲突（拒绝自动覆盖文档或继续提交）：" >&2
-  printf '%s\n' "$UNMERGED" >&2
+  printf '%s\n' "${UNMERGED_PATHS[@]}" >&2
   exit 3
 fi
 if [ "$merge_rc" -ne 0 ]; then
   echo "✗ git merge 失败（exit $merge_rc），且无未解冲突文件（U）" >&2
   exit 4
 fi
-if ! git rev-parse --verify --quiet MERGE_HEAD >/dev/null 2>&1; then
+if ! MERGE_HEAD_SHA="$(git rev-parse --verify --quiet MERGE_HEAD)"; then
   echo "✗ 无效合并：git merge 后未生成 MERGE_HEAD（no-op merge）" >&2
   exit 12
+fi
+if [ "$MERGE_HEAD_SHA" != "$TARGET_SHA" ]; then
+  echo "✗ MERGE_HEAD ($MERGE_HEAD_SHA) 与已固定目标提交 ($TARGET_SHA) 不一致" >&2
+  exit 11
 fi
 
 echo "== 3/5 可选 docs/06 插节（不自动覆盖文档） =="
 if [ -n "$TITLE_MATCH" ]; then
   require_file "re/tools/doc06_insert.py"
-  python3 re/tools/doc06_insert.py --from-ref "$BRANCH" --title-match "$TITLE_MATCH"
+  python3 re/tools/doc06_insert.py --from-ref "$TARGET_SHA" --title-match "$TITLE_MATCH"
 else
   echo "（未给 --title-match，跳过插节）"
 fi
@@ -303,52 +424,101 @@ python3 re/tools/docsec.py check re/docs/16-client.md
 python3 re/tools/check_doc_refs.py
 
 echo "== 5/5 显式审阅路径暂存与提交 =="
-is_reviewed_path() {
-  local needle="$1"
-  local item
-  for item in "${STAGE_PATHS[@]}"; do
-    if [ "$item" = "$needle" ]; then
-      return 0
-    fi
-  done
-  return 1
-}
+reject_stage_nonfile_on_disk
 
-UNSTAGED_PATHS="$(git diff --name-only)"
-if [ -n "$UNSTAGED_PATHS" ]; then
-  while IFS= read -r p; do
-    [ -z "$p" ] && continue
-    if ! is_reviewed_path "$p"; then
-      echo "✗ 发现未列入 --stage 的未暂存修改：$p（拒绝批量暂存）" >&2
-      exit 5
-    fi
-  done <<< "$UNSTAGED_PATHS"
+read_nul_records POST_TRACKED_UNDER_STAGE \
+  git --literal-pathspecs -c core.quotePath=false ls-files -z -- "${STAGE_DIR_PREFIXES[@]}"
+if [ "${#POST_TRACKED_UNDER_STAGE[@]}" -gt 0 ]; then
+  echo "✗ --stage 路径指向合并后含已跟踪/已暂存文件的目录，拒绝目录级暂存：'${POST_TRACKED_UNDER_STAGE[0]}'" >&2
+  exit 2
 fi
 
-PRE_STAGED_PATHS="$(git diff --cached --name-only)"
-if [ -n "$PRE_STAGED_PATHS" ]; then
-  while IFS= read -r p; do
-    [ -z "$p" ] && continue
-    if ! is_reviewed_path "$p"; then
-      echo "✗ 发现未列入 --stage 的合并变更：$p（请审阅后显式传入 --stage）" >&2
-      exit 5
+read_nul_records UNSTAGED_PATHS git -c core.quotePath=false diff --name-only --no-renames -z
+read_nul_records PRE_STAGED_PATHS git -c core.quotePath=false diff --cached --name-only --no-renames -z "$BASE_SHA"
+read_nul_records UNTRACKED_PATHS git -c core.quotePath=false ls-files --others --exclude-standard -z
+
+reject_stage_dir_prefix_of "未暂存" ${UNSTAGED_PATHS[@]+"${UNSTAGED_PATHS[@]}"}
+reject_stage_dir_prefix_of "已暂存" ${PRE_STAGED_PATHS[@]+"${PRE_STAGED_PATHS[@]}"}
+reject_stage_dir_prefix_of "未跟踪" ${UNTRACKED_PATHS[@]+"${UNTRACKED_PATHS[@]}"}
+
+for p in ${UNSTAGED_PATHS[@]+"${UNSTAGED_PATHS[@]}"}; do
+  if ! in_array "$p" "${STAGE_PATHS[@]}"; then
+    echo "✗ 发现未列入 --stage 的未暂存修改：$p（拒绝批量暂存）" >&2
+    exit 5
+  fi
+done
+
+for p in ${PRE_STAGED_PATHS[@]+"${PRE_STAGED_PATHS[@]}"}; do
+  if ! in_array "$p" "${STAGE_PATHS[@]}"; then
+    echo "✗ 发现未列入 --stage 的合并变更：$p（请审阅后显式传入 --stage）" >&2
+    exit 5
+  fi
+done
+
+# 仅对确有未暂存差异（含未暂存删除）或确为未跟踪普通文件/符号链接的已审路径执行字面 git add；
+# 绝不对已暂存删除或改名旧路径（磁盘已不存在且无未暂存差异）重复执行 git add。
+PATHS_TO_ADD=()
+EXPECTED_ADDED_UNTRACKED=()
+for p in "${STAGE_PATHS[@]}"; do
+  if in_array "$p" ${UNSTAGED_PATHS[@]+"${UNSTAGED_PATHS[@]}"}; then
+    PATHS_TO_ADD+=("$p")
+  elif in_array "$p" ${UNTRACKED_PATHS[@]+"${UNTRACKED_PATHS[@]}"}; then
+    if [ -f "$p" ] || [ -L "$p" ]; then
+      PATHS_TO_ADD+=("$p")
+      EXPECTED_ADDED_UNTRACKED+=("$p")
+    else
+      echo "✗ --stage 未跟踪路径不是普通文件或符号链接：'$p'" >&2
+      exit 2
     fi
-  done <<< "$PRE_STAGED_PATHS"
+  fi
+done
+
+if [ "${#PATHS_TO_ADD[@]}" -gt 0 ]; then
+  git --literal-pathspecs add -- "${PATHS_TO_ADD[@]}"
 fi
 
-git add -- "${STAGE_PATHS[@]}"
-
-STAGED_AFTER="$(git diff --cached --name-only)"
-if [ -z "$STAGED_AFTER" ]; then
+# 提交前最终索引闸：以固定基线 BASE_SHA 为基准，完整核对最终暂存集合
+read_nul_records FINAL_STAGED_PATHS git -c core.quotePath=false diff --cached --name-only --no-renames -z "$BASE_SHA"
+if [ "${#FINAL_STAGED_PATHS[@]}" -eq 0 ]; then
   echo "✗ 暂存区无有效合并变更（no-op merge），拒绝提交" >&2
   exit 12
 fi
 
-POST_UNMERGED="$(git diff --name-only --diff-filter=U)"
-if [ -n "$POST_UNMERGED" ]; then
+for p in "${FINAL_STAGED_PATHS[@]}"; do
+  if ! in_array "$p" "${STAGE_PATHS[@]}"; then
+    echo "✗ 最终暂存区发现未列入 --stage 的路径：$p（拒绝提交）" >&2
+    exit 5
+  fi
+done
+
+read_nul_records FINAL_UNSTAGED_PATHS git -c core.quotePath=false diff --name-only --no-renames -z
+if [ "${#FINAL_UNSTAGED_PATHS[@]}" -gt 0 ]; then
+  echo "✗ 暂存后仍存在未暂存修改，拒绝静默遗漏并提交：" >&2
+  printf '%s\n' "${FINAL_UNSTAGED_PATHS[@]}" >&2
+  exit 5
+fi
+
+for p in ${EXPECTED_ADDED_UNTRACKED[@]+"${EXPECTED_ADDED_UNTRACKED[@]}"}; do
+  if ! in_array "$p" "${FINAL_STAGED_PATHS[@]}"; then
+    echo "✗ 审阅过的未跟踪文件未被暂存，拒绝静默遗漏并提交：$p" >&2
+    exit 5
+  fi
+done
+
+read_nul_records POST_UNMERGED git -c core.quotePath=false diff --name-only --diff-filter=U -z
+if [ "${#POST_UNMERGED[@]}" -gt 0 ]; then
   echo "✗ 提交前仍存在未解冲突：" >&2
-  printf '%s\n' "$POST_UNMERGED" >&2
+  printf '%s\n' "${POST_UNMERGED[@]}" >&2
   exit 3
+fi
+
+if ! FINAL_HEAD_SHA="$(git rev-parse --verify --quiet HEAD)" || [ "$FINAL_HEAD_SHA" != "$BASE_SHA" ]; then
+  echo "✗ 提交前 HEAD (${FINAL_HEAD_SHA:-<missing>}) 与固定基线 ($BASE_SHA) 不一致" >&2
+  exit 11
+fi
+if ! FINAL_MERGE_HEAD_SHA="$(git rev-parse --verify --quiet MERGE_HEAD)" || [ "$FINAL_MERGE_HEAD_SHA" != "$TARGET_SHA" ]; then
+  echo "✗ 提交前 MERGE_HEAD (${FINAL_MERGE_HEAD_SHA:-<missing>}) 与固定目标提交 ($TARGET_SHA) 不一致" >&2
+  exit 11
 fi
 
 if [ -n "$MSG_FILE" ]; then
