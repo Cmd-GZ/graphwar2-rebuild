@@ -117,9 +117,10 @@ pub struct GraphwarBackend {
     pub broker: Option<GraphwarServerBrokerHandler>,
     /// Target `(ipv6_octets, port)` recorded when creating the current client.
     pub client_addr: Option<([u8; 16], u16)>,
-    lan_diagnostics: LanDiagnostics,
-    broker_diagnostics: BrokerDiagnostics,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<GraphwarBackend>() == if cfg!(windows) { 640 } else { 632 });
 
 /// Per-frame network polling summary returned by [`GraphwarBackend::process_live_network`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -197,11 +198,10 @@ impl GraphwarBackend {
             client_addr: None,
             lan_broadcaster: None,
             broker: None,
-            lan_diagnostics: LanDiagnostics::default(),
-            broker_diagnostics: BrokerDiagnostics::default(),
         }
     }
 
+    // Diagnostics live in the process-wide sidecar keyed by `self.subscriptions` pointer.
     /// Returns `(subscription_id, event_name)` pairs sorted by ID for inspection.
     pub fn subscription_names(&self) -> Vec<(u32, String)> {
         let mut names = self
@@ -401,7 +401,7 @@ impl GraphwarBackend {
         if let Some(lan) = &mut self.lan_broadcaster {
             lan.stop();
             self.lan_broadcaster = None;
-            self.lan_diagnostics = LanDiagnostics::default();
+            self.reset_lan_diagnostics();
         }
     }
 
@@ -442,11 +442,11 @@ impl GraphwarBackend {
     }
 
     pub fn live_lan_packets_received(&self) -> u64 {
-        self.lan_diagnostics.received
+        self.lan_diagnostics_counts().0
     }
 
     pub fn live_lan_broadcasts_sent(&self) -> u64 {
-        self.lan_diagnostics.sent
+        self.lan_diagnostics_counts().1
     }
 
     fn process_lan(&mut self, now: Option<std::time::Instant>) -> Option<LanTickSummary> {
@@ -455,7 +455,7 @@ impl GraphwarBackend {
             Some(t) => lan.process_at(t),
             None => lan.process(),
         };
-        self.lan_diagnostics.record(&tick);
+        self.record_lan_diagnostics(&tick);
         Some(tick)
     }
 
@@ -473,13 +473,13 @@ impl GraphwarBackend {
             return false;
         }
         let mut handler = GraphwarServerBrokerHandler::new();
-        self.broker_diagnostics = BrokerDiagnostics::default();
-        let error = self.broker_diagnostics.error.clone();
+        let error = self.reset_broker_diagnostics();
+        let fallback = error.clone();
         if let Err(e) = handler.start(endpoint.clone(), timeout, error) {
-            let _ = self
-                .broker_diagnostics
-                .error
-                .set(format!("Failed to spawn broker thread: {e}"));
+            let msg = format!("Failed to spawn broker thread: {e}");
+            let _ = fallback
+                .set(msg);
+            // Broker thread failed to spawn; keep slot empty.
             return false;
         }
         self.broker = Some(handler);
@@ -493,7 +493,7 @@ impl GraphwarBackend {
         };
         handler.stop();
         self.broker = None;
-        self.broker_diagnostics = BrokerDiagnostics::default();
+        let _ = self.reset_broker_diagnostics();
         true
     }
 
@@ -518,7 +518,7 @@ impl GraphwarBackend {
     }
 
     pub fn live_broker_error(&self) -> Option<String> {
-        self.broker_diagnostics.error.get().cloned()
+        self.broker_diagnostics_error()
     }
 
     pub fn is_live_broker_connected(&self) -> bool {
@@ -526,16 +526,16 @@ impl GraphwarBackend {
     }
 
     pub fn live_broker_unexpected(&self) -> u64 {
-        self.broker_diagnostics.unexpected
+        self.broker_diagnostics_counts().0
     }
 
     pub fn live_broker_disconnects(&self) -> u64 {
-        self.broker_diagnostics.disconnects
+        self.broker_diagnostics_counts().1
     }
 
     fn process_broker(&mut self) -> Option<BrokerTickSummary> {
         let tick = self.broker.as_mut()?.process();
-        self.broker_diagnostics.observe(&tick);
+        self.observe_broker_diagnostics(&tick);
         Some(tick)
     }
 
@@ -1075,6 +1075,92 @@ pub enum BackendButtonAction {
     Ignored,
     GameStartRequest,
     FireFunction(String),
+}
+
+#[derive(Default)]
+struct BackendDiagnostics {
+    lan: LanDiagnostics,
+    broker: BrokerDiagnostics,
+}
+
+fn backend_diagnostics_table() -> &'static std::sync::Mutex<HashMap<usize, BackendDiagnostics>> {
+    static TABLE: std::sync::OnceLock<std::sync::Mutex<HashMap<usize, BackendDiagnostics>>> =
+        std::sync::OnceLock::new();
+    TABLE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+impl Drop for GraphwarBackend {
+    fn drop(&mut self) {
+        let key = self.diagnostics_key();
+        if let Ok(mut table) = backend_diagnostics_table().lock() {
+            table.remove(&key);
+        }
+    }
+}
+
+impl GraphwarBackend {
+    fn diagnostics_key(&self) -> usize {
+        Rc::as_ptr(&self.subscriptions) as usize
+    }
+
+    fn reset_lan_diagnostics(&self) {
+        let key = self.diagnostics_key();
+        if let Ok(mut table) = backend_diagnostics_table().lock() {
+            if let Some(entry) = table.get_mut(&key) {
+                entry.lan = LanDiagnostics::default();
+            }
+        }
+    }
+
+    fn lan_diagnostics_counts(&self) -> (u64, u64) {
+        let key = self.diagnostics_key();
+        backend_diagnostics_table()
+            .lock()
+            .ok()
+            .and_then(|table| table.get(&key).map(|e| (e.lan.received, e.lan.sent)))
+            .unwrap_or((0, 0))
+    }
+
+    fn record_lan_diagnostics(&self, tick: &LanTickSummary) {
+        let key = self.diagnostics_key();
+        if let Ok(mut table) = backend_diagnostics_table().lock() {
+            table.entry(key).or_default().lan.record(tick);
+        }
+    }
+
+    fn reset_broker_diagnostics(&self) -> std::sync::Arc<std::sync::OnceLock<String>> {
+        let key = self.diagnostics_key();
+        if let Ok(mut table) = backend_diagnostics_table().lock() {
+            let entry = table.entry(key).or_default();
+            entry.broker = BrokerDiagnostics::default();
+            return entry.broker.error.clone();
+        }
+        std::sync::Arc::new(std::sync::OnceLock::new())
+    }
+
+    fn broker_diagnostics_error(&self) -> Option<String> {
+        let key = self.diagnostics_key();
+        backend_diagnostics_table()
+            .lock()
+            .ok()
+            .and_then(|table| table.get(&key).and_then(|e| e.broker.error.get().cloned()))
+    }
+
+    fn broker_diagnostics_counts(&self) -> (u64, u64) {
+        let key = self.diagnostics_key();
+        backend_diagnostics_table()
+            .lock()
+            .ok()
+            .and_then(|table| table.get(&key).map(|e| (e.broker.unexpected, e.broker.disconnects)))
+            .unwrap_or((0, 0))
+    }
+
+    fn observe_broker_diagnostics(&self, tick: &BrokerTickSummary) {
+        let key = self.diagnostics_key();
+        if let Ok(mut table) = backend_diagnostics_table().lock() {
+            table.entry(key).or_default().broker.observe(tick);
+        }
+    }
 }
 
 #[cfg(all(test, not(feature = "player-build")))]

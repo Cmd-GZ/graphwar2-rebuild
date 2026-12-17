@@ -68,7 +68,7 @@ impl GraphwarPlanePosData {
 }
 
 /// Position manager coordinating shared entity coordinates and `PosInfo` event broadcasts.
-#[derive(Debug)]
+#[repr(C)] #[derive(Debug)]
 pub struct GraphwarPlanePosManager {
     /// Weak self-reference captured by event handler callbacks.
     pub self_weak: Weak<RefCell<GraphwarPlanePosManager>>,
