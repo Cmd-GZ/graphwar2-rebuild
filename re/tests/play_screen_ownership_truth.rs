@@ -1421,6 +1421,248 @@ fn end_game_popup_team_campaign_fallback_and_tie_via_real_backend() {
 }
 
 #[test]
+fn end_game_victory_slot_uses_own_id_and_never_borrows_soldier_cosmetics() {
+    let ctrl = GraphwarPlayScreenControl::default();
+
+    // Cases mirroring live TCP room verification (`check_victory.py`):
+    // - Player 70 is on Team 1; soldier 71 owned by player 70 has green/regular_eyes/soldier_helmet.
+    // - `player`: player 70 has blue/regular_eyes/soldier_helmet -> slot 1 uses player 70's blue set.
+    // - `partial`: player 70 has blue skin only -> slot 1 gets blue/None/None (no soldier face/hat).
+    // - `soldier`: player 70 has NO graphics events -> slot 1 is visible with None/None/None (must NOT
+    //   borrow soldier 71's green/regular_eyes/soldier_helmet).
+    let cases: [(&str, Option<&str>, Option<&str>, Option<&str>); 3] = [
+        (
+            "player",
+            Some("blue"),
+            Some("regular_eyes"),
+            Some("soldier_helmet"),
+        ),
+        ("partial", Some("blue"), None, None),
+        ("soldier", None, None, None),
+    ];
+
+    for (kind, p_skin, p_face, p_hat) in cases {
+        let mut backend = GraphwarBackend::default();
+        start_fresh_backend_client(&mut backend);
+        {
+            let client = backend.client.as_ref().unwrap();
+            let lp = client.get_module::<GraphwarLocalPlayerManager>();
+            lp.borrow_mut().connection_id = Some(1);
+            lp.borrow_mut().player_ids = vec![70];
+
+            let pm = client.get_module::<GraphwarPlayerManager>();
+            pm.borrow_mut().add_player(70, 1);
+            pm.borrow_mut().add_player(72, 2);
+
+            let sm = client.get_module::<GraphwarSoldierManager>();
+            sm.borrow_mut().set_silent(71, 70);
+            sm.borrow_mut().set_silent(74, 72);
+
+            let pos = client.get_module::<GraphwarPlanePosManager>();
+            pos.borrow_mut()
+                .set_position(71, PosDef::from([-8.0, 0.0, 1.0]));
+            pos.borrow_mut()
+                .set_position(74, PosDef::from([8.0, 0.0, 1.0]));
+
+            let tm = client.get_module::<GraphwarTeamManager>();
+            tm.borrow_mut().add_to_team(70, GraphwarTeam::Team1);
+            tm.borrow_mut().add_to_team(71, GraphwarTeam::Team1);
+            tm.borrow_mut().add_to_team(72, GraphwarTeam::Team2);
+            tm.borrow_mut().add_to_team(74, GraphwarTeam::Team2);
+
+            let gs = client.get_module::<GraphwarGameStateManager>();
+            gs.borrow_mut().state = GraphwarGameState::EndingGame;
+            gs.borrow_mut().winner = Some(GraphwarGameResult::Team1);
+        }
+
+        // Deliver soldier 71's full cosmetics through the real remote-event pipeline.
+        {
+            let client = backend.client.as_mut().unwrap();
+            client.inject_event(GraphwarEvent::SkinGraphicsInfo(ge::SkinGraphicsInfoEvent {
+                entity_id: 71,
+                graphics_str: "green".into(),
+            }));
+            client.inject_event(GraphwarEvent::FaceGraphicsInfo(ge::FaceGraphicsInfoEvent {
+                entity_id: 71,
+                graphics_str: "regular_eyes".into(),
+            }));
+            client.inject_event(GraphwarEvent::HatGraphicsInfo(ge::HatGraphicsInfoEvent {
+                entity_id: 71,
+                graphics_str: "soldier_helmet".into(),
+            }));
+
+            // Deliver player 70's cosmetics according to the case (`player` / `partial` / `soldier`).
+            if let Some(skin) = p_skin {
+                client.inject_event(GraphwarEvent::SkinGraphicsInfo(ge::SkinGraphicsInfoEvent {
+                    entity_id: 70,
+                    graphics_str: skin.into(),
+                }));
+            }
+            if let Some(face) = p_face {
+                client.inject_event(GraphwarEvent::FaceGraphicsInfo(ge::FaceGraphicsInfoEvent {
+                    entity_id: 70,
+                    graphics_str: face.into(),
+                }));
+            }
+            if let Some(hat) = p_hat {
+                client.inject_event(GraphwarEvent::HatGraphicsInfo(ge::HatGraphicsInfoEvent {
+                    entity_id: 70,
+                    graphics_str: hat.into(),
+                }));
+            }
+            client.process_events();
+        }
+
+        // Verify raw extracted backend graphics map keeps soldier 71 isolated from owner 70.
+        let extracted = extract_backend_endgame_data(&backend).expect("active client");
+        assert_eq!(
+            extracted.graphics.get(&71),
+            Some(&(
+                Some("green".to_owned()),
+                Some("regular_eyes".to_owned()),
+                Some("soldier_helmet".to_owned()),
+            )),
+            "case={kind}: soldier 71 retains its own cosmetics"
+        );
+        let expected_raw_70 = if p_skin.is_some() || p_face.is_some() || p_hat.is_some() {
+            Some((
+                p_skin.map(str::to_owned),
+                p_face.map(str::to_owned),
+                p_hat.map(str::to_owned),
+            ))
+        } else {
+            None
+        };
+        assert_eq!(
+            extracted.graphics.get(&70),
+            expected_raw_70.as_ref(),
+            "case={kind}: player 70 must never inherit soldier 71 cosmetics"
+        );
+
+        let mut eg = RecordingEndGameHarness::from_backend(&backend).unwrap();
+        let res = ctrl.update_end_game_pop_up(&mut eg).unwrap();
+        assert_eq!(res.team_text, "Team 1 Victory!", "case={kind}");
+        assert_eq!(res.self_text, "YOU WON", "case={kind}");
+        assert!(!res.used_position_fallback, "case={kind}");
+        assert_eq!(res.victory_icons_added, vec![(70, 1)], "case={kind}");
+        assert_eq!(
+            eg.slot_visible.get("VictoryPlayerContainer1"),
+            Some(&true),
+            "case={kind}: slot 1 container must be visible even when player 70 lacks graphics"
+        );
+        assert_eq!(
+            eg.slot_visible.get("VictoryPlayerContainer2"),
+            Some(&false),
+            "case={kind}"
+        );
+
+        let expected_skin = p_skin.map(|s| format!("res://skins/{s}.svg"));
+        let expected_face = p_face.map(|f| format!("res://faces/{f}.svg"));
+        let expected_hat = p_hat.map(|h| format!("res://hats/{h}.svg"));
+        assert_eq!(
+            eg.slot_textures.get("VictoryPlayerContainer1/SkinIcon"),
+            Some(&expected_skin),
+            "case={kind}: SkinIcon mismatch"
+        );
+        assert_eq!(
+            eg.slot_textures.get("VictoryPlayerContainer1/FaceIcon"),
+            Some(&expected_face),
+            "case={kind}: FaceIcon mismatch"
+        );
+        assert_eq!(
+            eg.slot_textures.get("VictoryPlayerContainer1/HatIcon"),
+            Some(&expected_hat),
+            "case={kind}: HatIcon mismatch"
+        );
+    }
+
+    // Campaign target-only level: verify BOTH outcomes keep own-ID lookups intact.
+    // - Loss (Team 2 target wins via position fallback) -> target skin only, None face/hat.
+    // - Win (Team 1 player wins via player path) -> player's full yellow/regular_eyes/soldier_helmet.
+    let mut backend = GraphwarBackend::default();
+    start_fresh_backend_client(&mut backend);
+    {
+        let client = backend.client.as_ref().unwrap();
+        let lp = client.get_module::<GraphwarLocalPlayerManager>();
+        lp.borrow_mut().connection_id = Some(1);
+        lp.borrow_mut().player_ids = vec![10];
+        client
+            .get_module::<GraphwarPlayerManager>()
+            .borrow_mut()
+            .add_player(10, 1);
+        client
+            .get_module::<GraphwarSoldierManager>()
+            .borrow_mut()
+            .set_silent(100, 10);
+        let pos = client.get_module::<GraphwarPlanePosManager>();
+        pos.borrow_mut()
+            .set_position(100, PosDef::from([-10.0, 0.0, 1.0]));
+        pos.borrow_mut()
+            .set_position(501, PosDef::from([10.0, 2.0, 1.0]));
+        let tm = client.get_module::<GraphwarTeamManager>();
+        tm.borrow_mut().add_to_team(10, GraphwarTeam::Team1);
+        tm.borrow_mut().add_to_team(100, GraphwarTeam::Team1);
+        tm.borrow_mut().add_to_team(501, GraphwarTeam::Team2);
+        let gm = client.get_module::<GraphwarGraphicsManager>();
+        gm.borrow_mut().set_skin_graphics(10, "yellow".into());
+        gm.borrow_mut().set_face_graphics(10, "regular_eyes".into());
+        gm.borrow_mut().set_hat_graphics(10, "soldier_helmet".into());
+        gm.borrow_mut().set_skin_graphics(100, "yellow".into());
+        gm.borrow_mut().set_face_graphics(100, "regular_eyes".into());
+        gm.borrow_mut().set_hat_graphics(100, "soldier_helmet".into());
+        gm.borrow_mut().set_skin_graphics(501, "target".into());
+        let gs = client.get_module::<GraphwarGameStateManager>();
+        gs.borrow_mut().state = GraphwarGameState::EndingGame;
+        gs.borrow_mut().winner = Some(GraphwarGameResult::Team2);
+    }
+
+    let mut eg_loss = RecordingEndGameHarness::from_backend(&backend).unwrap();
+    let r_loss = ctrl.update_end_game_pop_up(&mut eg_loss).unwrap();
+    assert_eq!(r_loss.team_text, "Team 2 Victory!");
+    assert_eq!(r_loss.self_text, "YOU lOST");
+    assert!(r_loss.used_position_fallback);
+    assert_eq!(r_loss.victory_icons_added, vec![(501, 1)]);
+    assert_eq!(
+        eg_loss.slot_textures.get("VictoryPlayerContainer1/SkinIcon"),
+        Some(&Some("res://skins/target.svg".to_owned()))
+    );
+    assert_eq!(
+        eg_loss.slot_textures.get("VictoryPlayerContainer1/FaceIcon"),
+        Some(&None)
+    );
+    assert_eq!(
+        eg_loss.slot_textures.get("VictoryPlayerContainer1/HatIcon"),
+        Some(&None)
+    );
+
+    backend
+        .client
+        .as_ref()
+        .unwrap()
+        .get_module::<GraphwarGameStateManager>()
+        .borrow_mut()
+        .winner = Some(GraphwarGameResult::Team1);
+    let mut eg_win = RecordingEndGameHarness::from_backend(&backend).unwrap();
+    let r_win = ctrl.update_end_game_pop_up(&mut eg_win).unwrap();
+    assert_eq!(r_win.team_text, "Team 1 Victory!");
+    assert_eq!(r_win.self_text, "YOU WON");
+    assert!(!r_win.used_position_fallback);
+    assert_eq!(r_win.victory_icons_added, vec![(10, 1)]);
+    assert_eq!(
+        eg_win.slot_textures.get("VictoryPlayerContainer1/SkinIcon"),
+        Some(&Some("res://skins/yellow.svg".to_owned()))
+    );
+    assert_eq!(
+        eg_win.slot_textures.get("VictoryPlayerContainer1/FaceIcon"),
+        Some(&Some("res://faces/regular_eyes.svg".to_owned()))
+    );
+    assert_eq!(
+        eg_win.slot_textures.get("VictoryPlayerContainer1/HatIcon"),
+        Some(&Some("res://hats/soldier_helmet.svg".to_owned()))
+    );
+}
+
+#[test]
 fn clear_restart_and_drop_lifecycle_leaves_zero_stale_state_or_borrow_panics() {
     let mut backend = GraphwarBackend::default();
     let mut buttons = RecordingButtonSink::default();

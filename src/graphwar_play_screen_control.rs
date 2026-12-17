@@ -1729,14 +1729,13 @@ pub fn extract_backend_endgame_data(
     use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
     use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
     use crate::graphwar_player_manager::GraphwarPlayerManager;
-    use crate::graphwar_soldier_manager::GraphwarSoldierManager;
     use crate::graphwar_team_manager::GraphwarTeamManager;
     use std::collections::HashMap;
 
     let client = backend.client.as_ref()?;
     let overview = GraphwarDrawUtil::get_team_overview(Some(client));
 
-    let (state_mod, player_mod, pos_mod, team_mod, graphics_mod, soldier_mod) = {
+    let (state_mod, player_mod, pos_mod, team_mod, graphics_mod) = {
         let modules = client.modules.borrow();
         (
             modules.get_module::<GraphwarGameStateManager>(),
@@ -1744,7 +1743,6 @@ pub fn extract_backend_endgame_data(
             modules.get_module::<GraphwarPlanePosManager>(),
             modules.get_module::<GraphwarTeamManager>(),
             modules.get_module::<GraphwarGraphicsManager>(),
-            modules.get_module::<GraphwarSoldierManager>(),
         )
     };
 
@@ -1768,6 +1766,8 @@ pub fn extract_backend_endgame_data(
         }
     }
 
+    // Look up cosmetics strictly by each player/position's own entity ID; never borrow soldier
+    // cosmetics onto an owner missing graphics events.
     let mut graphics = HashMap::new();
     if let Some(gm) = graphics_mod.as_ref() {
         let g_guard = gm.borrow();
@@ -1779,18 +1779,6 @@ pub fn extract_backend_endgame_data(
             );
             if entry.0.is_some() || entry.1.is_some() || entry.2.is_some() {
                 graphics.insert(id, entry);
-            }
-        }
-        if let Some(sm) = soldier_mod.as_ref() {
-            let s_guard = sm.borrow();
-            for &eid in &positions {
-                if let Some(owner) = s_guard.get_soldier_owner(eid) {
-                    if !graphics.contains_key(&owner) {
-                        if let Some(entry) = graphics.get(&eid).cloned() {
-                            graphics.insert(owner, entry);
-                        }
-                    }
-                }
             }
         }
     }
