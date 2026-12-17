@@ -16,6 +16,7 @@
     ../.venv/bin/python tools/module_map.py
 """
 
+import argparse
 import bisect
 import os
 import pickle
@@ -34,7 +35,11 @@ def _find_analysis_root():
             return val
     d = REPO_ROOT
     for _ in range(8):
-        for cand in (os.path.join(d, ".reference", "analysis-repo"), d):
+        for cand in (
+            os.path.join(d, ".reference", "upstream"),
+            os.path.join(d, ".reference", "analysis-repo"),
+            d,
+        ):
             if os.path.isfile(os.path.join(cand, "analysis", "elf.py")):
                 return cand
         parent = os.path.dirname(d)
@@ -46,6 +51,28 @@ def _find_analysis_root():
 
 ROOT = _find_analysis_root()
 
+
+def find_funcstarts():
+    env = os.environ.get("GW2_FUNCSTARTS")
+    if env and os.path.isfile(env):
+        return env
+    rel = os.path.join("analysis", "funcstarts_ghidra_va.pkl")
+    d = REPO_ROOT
+    for _ in range(8):
+        for cand in (
+            os.path.join(d, ".reference", "upstream", rel),
+            os.path.join(d, ".reference", "analysis-repo", rel),
+            os.path.join(d, rel),
+        ):
+            if os.path.isfile(cand):
+                return cand
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
+    return os.path.join(ROOT, rel)
+
+
 sys.path.insert(0, os.path.join(ROOT, "analysis"))
 from elf import Elf                     # noqa: E402
 
@@ -53,6 +80,7 @@ SO = next(
     (p for p in (
         os.path.join(ROOT, "libgraphwarrust.so"),
         os.path.join(REPO_ROOT, ".reference", "upstream", "libgraphwarrust.so"),
+        os.path.join(REPO_ROOT, ".reference", "game", "libgraphwarrust.so"),
         os.path.join(REPO_ROOT, ".reference", "steam", "2026-08-28", "libgraphwarrust.so"),
     ) if os.path.exists(p)),
     os.path.join(ROOT, "libgraphwarrust.so"),
@@ -69,8 +97,13 @@ def section_of(secs, pos):
 
 
 def main():
+    parser = argparse.ArgumentParser(
+        description="Group ELF functions by Rust source module from panic Location xrefs.",
+    )
+    parser.parse_args()
+
     E = Elf(SO)
-    funcstarts = sorted(pickle.load(open(os.path.join(ROOT, "analysis", "funcstarts_ghidra_va.pkl"), "rb")))
+    funcstarts = sorted(pickle.load(open(find_funcstarts(), "rb")))
     xrefs = pickle.load(open(os.path.join(ROOT, "analysis", "xrefs.pkl"), "rb"))
     relocs = pickle.load(open(os.path.join(ROOT, "analysis", "relocs.pkl"), "rb"))
 

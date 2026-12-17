@@ -4189,7 +4189,7 @@ python3 re/tools/shared_entries.py --check
 
 ## 144. 战役回合上限实测与攻略第五章边界函数探针
 
-本节记录两项面向原版 Linux 2.0.60 二进制（`libgraphwarrust.so` sha256 `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` 与 `Graphwar.pck` sha256 `24fe9ec5c61415eb1ddcd3441c47bea84739a6a916e18817d660b1d54d9bbe7a`）的可复跑受控实验，全部临时目录与截图均隔离在 `.agent-work/phase5-exp/`，不触碰冻结回放目录。
+本节记录两项面向原版 Linux 2.0.60 二进制（`libgraphwarrust.so` sha256 `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` 与 `Graphwar.pck` sha256 `24fe9ec5c61415eb1ddcd3441c47bea84739a6a916e18817d660b1d54d9bbe7a`）的可复跑受控实验，全部临时目录与截图均隔离在独立临时目录，不触碰冻结回放目录。
 
 ### 144.1 战役回合上限耗尽弹窗、自动退回与重开流程（实验 A）
 

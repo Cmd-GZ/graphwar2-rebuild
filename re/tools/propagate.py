@@ -16,6 +16,7 @@
     ../.venv/bin/python tools/propagate.py
 """
 
+import argparse
 import bisect
 import collections
 import os
@@ -38,7 +39,7 @@ MAJORITY = 2.0 / 3.0
 
 
 def load_funcs():
-    starts = sorted(pickle.load(open(os.path.join(ROOT, "analysis", "funcstarts_ghidra_va.pkl"), "rb")))
+    starts = sorted(pickle.load(open(module_map.find_funcstarts(), "rb")))
     return starts, set(starts)
 
 
@@ -103,6 +104,11 @@ def build_call_edges(starts, funcset):
 
 
 def main():
+    parser = argparse.ArgumentParser(
+        description="Propagate module ownership from panic-anchored seed functions across direct call edges.",
+    )
+    parser.parse_args()
+
     starts, funcset = load_funcs()
     xrefs = pickle.load(open(os.path.join(ROOT, "analysis", "xrefs.pkl"), "rb"))
     relocs = pickle.load(open(os.path.join(ROOT, "analysis", "relocs.pkl"), "rb"))
