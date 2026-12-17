@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""把分支上的 `docs/06` 新节**按内容**插入 master 版本，按号顺延重编，绝不按号去重。
+"""把分支上的 `re/docs/06-verification.md` 新节**按内容**插入基线版本，按号顺延重编，绝不按号去重。
 
 为什么需要这个工具（2026-11-27 三起真实事故的教训）
 --------------------------------------------------
-手工解 `docs/06` 冲突时，三次都坏了，而且每次坏法不同：
+手工解 `re/docs/06-verification.md` 冲突时，三次都坏了，而且每次坏法不同：
 
 1. **正文被吞**：把 §113 的 217 行正文整体丢掉，只剩标题（`docsec.py` 后来的"空心节"检查才抓得住）；
 2. **正文搬错位置 + 标题张冠李戴**：T74 的正文跑到文件顶部、标题行丢失，12 处外部 `§120.x` 引用全部指错节；
@@ -15,14 +15,14 @@
 
 用法
 ----
-    # 1) 先用 master 版本覆盖回一个"已知 good"的基座（可选，建议）
-    git checkout <good-ref> -- docs/06-verification.md
+    # 1) 先用已知 good 基座恢复文档（可选，建议）
+    git checkout <good-ref> -- re/docs/06-verification.md
     # 2) 把分支的新节插进来（可多次调用；每次插入到文件末尾再统一排号）
-    python3 tools/doc06_insert.py --from-ref origin/agent/f3-heavy --title-match T71
-    python3 tools/doc06_insert.py --from-ref origin/agent/protocol-strict --title-match 'protocol'
+    python3 re/tools/doc06_insert.py --from-ref origin/agent/f3-heavy --title-match T71
+    python3 re/tools/doc06_insert.py --from-ref origin/agent/protocol-strict --title-match 'protocol'
     # 3) 校验
-    python3 tools/docsec.py check docs/06-verification.md
-    python3 tools/check_doc_refs.py
+    python3 re/tools/docsec.py check re/docs/06-verification.md
+    python3 re/tools/check_doc_refs.py
 
 `--title-match` 用正则匹配 `## N.` 之后的首行标题；命中多节时会报错要求加 `--index`。
 """
@@ -32,7 +32,7 @@ import re
 import subprocess
 import sys
 
-PATH = 'docs/06-verification.md'
+PATH = 're/docs/06-verification.md'
 
 
 def split_sections(text):
@@ -91,7 +91,7 @@ def main(argv):
     ap.add_argument('--from-ref', required=True, help='分支/提交，如 origin/agent/x')
     ap.add_argument('--title-match', required=True, help='匹配节标题的正则')
     ap.add_argument('--index', type=int, default=0, help='多节命中时选第几个（0 起）')
-    ap.add_argument('--path', default=PATH)
+    ap.add_argument('--path', default=PATH, help=f'目标文档路径（默认：{PATH}）')
     ap.add_argument('--dry-run', action='store_true')
     a = ap.parse_args(argv)
 

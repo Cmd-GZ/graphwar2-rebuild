@@ -17,7 +17,7 @@
 复算命令：
 
 ```bash
-python3 tools/function_coverage.py --stats
+python3 re/tools/function_coverage.py --stats
 ```
 
 | 口径 | 当前读数 | 说明 |
@@ -41,17 +41,17 @@ python3 tools/function_coverage.py --stats
 |---|---|---|
 | Linux `fixtures/function_coverage.tsv` 的 `na` 列，527 个归属起点 | `419` 条 `real-missing`，7 条 `unknown`，101 条 `na:*` | 在排除审查中没有归入免手写类别。是否已指认另看 F1–F4 分档，当前 419 条均为 F1。 |
 | Android `fixtures/denom_outside.tsv`，194 个无项目行号的机器码入口归并为 132 个源码组 | T105 含人工裁决，`real-missing` 为 `0/132`。132 组本模块同名，0 组跨模块同名，0 组分层锚点 | 〔观测〕`verdict` 记录检索结果。按模块、类型、方法归组后，同名检索仍能命中不同类型或自由函数。〔推断〕仅凭 Android 缺项目行号，无法逐一确定 Linux 情况。 |
-| Linux `fixtures/global_triage.tsv`，13,263 个 `.text` 起点 | `245` 条候选，区域推断 111、邻居传播 134、字符串线索 0 | 〔推断〕可能属于游戏逻辑的起点。尚需排除泛型副本、内部切段等，候选数不能直接换算成缺失源码函数数。 |
+| Linux `fixtures/global_triage.tsv`，13,263 个 `.text` 起点 | 启发式保留 `245` 条候选，区域推断 111、邻居传播 134、字符串线索 0 | 〔观测/推断〕生成表保留启发式筛查口径；独立反汇编清底表 `re/fixtures/triage_248_audit.tsv` 已将这 245 个地址分入标准库/第三方 228 条与 FDE 内切段 17 条（`f18416c7` 基线 248 条中的 3 条游戏函数 `0x4581d0`/`0x4f8770`/`0x501d50` 已移出候选）。启发式筛选、清底分拣与逐条独立复证三者分开记：地址集合重合无法证明每条分类均无误，候选数也不能直接换算成缺失源码函数数。 |
 
 **Android 类型复核**　〔观测〕`subclass` 把 132 组分为 131 组同类型方法、1 组自由函数、0 组分层锚点、0 组待核查。最后一个分层标记已由[崩溃钩子实装](06-verification.md#83-崩溃日志与编译期版本)取代。`ours_src` 指向本模块唯一匹配的定义，此处的待核查只指落点归属，不能据此断定已有等价实现。普通与微分方程的机器人线程见[验证记录](06-verification.md#62-机器人计算线程与结果交付)。原来跨模块误配的构造函数已由双端执行确认，见 [C-22](CONFLICTS.md)。
 
-Linux 全局表的 `implemented = 554` 由 426 条 F1、126 个 `entry:no-loc` 和 2 个 `entry:split-loc` 组成。后两类记录独立入口，后者的行号在另一个切段里。它们不进 F1，也不能与 Android 的源码组数相加。对照[关卡入口核算](06-verification.md#56-安卓源码组归属与关卡预览表)和[后续核对](06-verification.md#116-随机障碍与正态分布)。可用 `python3 tools/check_status.py` 从台账复核。
+Linux 全局表的 `implemented = 554` 由 426 条 F1、126 个 `entry:no-loc` 和 2 个 `entry:split-loc` 组成。后两类记录独立入口，后者的行号在另一个切段里。它们不进 F1，也不能与 Android 的源码组数相加。对照[关卡入口核算](06-verification.md#56-安卓源码组归属与关卡预览表)和[后续核对](06-verification.md#116-随机障碍与正态分布)。可用 `python3 re/tools/check_status.py` 从台账复核。
 
 #### 指认与调用证据
 
 - **分母 527**。`F1 = 426`，`F2 = 0`，`F3 = 101`，`F4 = 0`。全量台账排除 101 条，含 74 条 gdext 胶水、18 条标准库实例、2 条 Ghidra 拆分、7 条 `na:other`。F3 的 `sub` 列按匹配结果分为缺边界 0、未匹配 19、na 子类 82。按全量 `na` 列复核，101 条均在排除范围。`0x3caa20` 经确认属于 `Vec::retain`，登记后按 N1 排除，见 [验证 §37](06-verification.md#37-更新函数与提前提交)。子类不适合直接当作待手写清单。
 
-- **F1 地址审计**。`python3 tools/impl_audit.py --check` 复算 `S-A = 58`（F1 且 `pin=addr`），`keep 58`，其余判词均为零。另有 8 个原先靠地址定位的关卡闭包已由[开场实参](06-verification.md#63-关卡开场和普通对局的生成回调)确认父方法，另有三个[准备页回调](06-verification.md#66-准备页请求与按钮闭包入口)和[特效入队回调](06-verification.md#72-绘制事件与共享源码落点)按虚表确认属于各自的 `ready`，均移出本项审计。此项检查落点，不代替行为对拍。
+- **F1 地址审计**。`python3 re/tools/impl_audit.py --check` 复算 `S-A = 58`（F1 且 `pin=addr`），`keep 58`，其余判词均为零。另有 8 个原先靠地址定位的关卡闭包已由[开场实参](06-verification.md#63-关卡开场和普通对局的生成回调)确认父方法，另有三个[准备页回调](06-verification.md#66-准备页请求与按钮闭包入口)和[特效入队回调](06-verification.md#72-绘制事件与共享源码落点)按虚表确认属于各自的 `ready`，均移出本项审计。此项检查落点，不代替行为对拍。
 - **准备页**。原版 `0x4cf670` 安装的 `0x4d1f10`、`0x4d2600`、`0x4d2f70` 各自落到 `GraphwarSetupControl` 上的独立方法。聊天和状态由后端事件直接驱动，见 [验证 §36](06-verification.md)。
 - **粒子组**。`0x4e2d50` 的真实 vtable 与 44 号事件投递确认它是 `EffectDrawer::ready` 中的 ID 入队闭包。实机的闭包直接捕获绘制节点，和父方法共用落点。粒子生成、推进、绘制参数见 [验证 §34–35](06-verification.md)。
 
@@ -78,7 +78,7 @@ Linux 全局表的 `implemented = 554` 由 426 条 F1、126 个 `entry:no-loc` �
 ```bash
 COVERAGE_MATRIX_UPSTREAM=$PWD/.reference/upstream \
 COVERAGE_MATRIX_PYTHON=$PWD/.reference/venv/bin/python \
-python3 tools/coverage_matrix.py --check
+python3 re/tools/coverage_matrix.py --check
 ```
 
 - 原版共有 **82 个模块**（以未 strip 的 Android 2.0.60 `.symtab` 为基准：66 个 `scope=graphwar` + 16 个 `scope=other`），**模块粒度已覆盖 82 / 82**（`graphwar_id_maker` 为 `逐位`，`time_probe` 为 `观测`；两者在原版 `.symtab` 中均 `FUNC = 0`，对 527 函数分母贡献为 0 行）。
@@ -102,10 +102,10 @@ R=.reference/replays/gw2-replays-snapshot/replays
 cargo run --release --offline -q --example replay_attrib -- --dir $R --drive fire  --policy default --json f.jsonl
 cargo run --release --offline -q --example replay_attrib -- --dir $R --drive batch --policy default --json b.jsonl
 cargo run --release --offline -q --example batch_conv    -- --dir $R --policy strict --drive batch --json c.jsonl
-python3 tools/bit_exact_attrib.py --json f.jsonl --axis fire --check-baseline --snapshot "$R"
-python3 tools/bit_exact_attrib.py --json b.jsonl --axis batch --check-baseline --snapshot "$R"
-python3 tools/bit_exact_attrib.py --json c.jsonl --axis batch_conv --check-baseline --snapshot "$R"
-python3 tools/removal_replays.py --snapshot "$R" --json f.jsonl b.jsonl c.jsonl --check
+python3 re/tools/bit_exact_attrib.py --json f.jsonl --axis fire --check-baseline --snapshot "$R"
+python3 re/tools/bit_exact_attrib.py --json b.jsonl --axis batch --check-baseline --snapshot "$R"
+python3 re/tools/bit_exact_attrib.py --json c.jsonl --axis batch_conv --check-baseline --snapshot "$R"
+python3 re/tools/removal_replays.py --snapshot "$R" --json f.jsonl b.jsonl c.jsonl --check
 ```
 
 | 指标 | `fire` | `batch` | `batch_conv`（收敛层） |

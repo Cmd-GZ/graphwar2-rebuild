@@ -107,6 +107,29 @@ def sha256(path):
     return h.hexdigest()
 
 
+def describe_elf(so, elf):
+    """Extract reproducible metadata for an ELF shared library."""
+    arch = "x86_64" if getattr(elf, "em", None) == 62 else ("em=%s" % getattr(elf, "em", "?"))
+    has_symtab = ".symtab" in elf.by
+    has_debug = any(name.startswith(".debug_") for name in elf.by)
+    parent = os.path.basename(os.path.dirname(os.path.abspath(so)))
+    if parent == "debug":
+        profile = "dev/debug"
+    elif parent == "release":
+        profile = "release"
+    else:
+        profile = "dev/debug" if has_debug else "release-or-prebuilt"
+    return dict(
+        artifact=os.path.basename(so),
+        arch=arch,
+        size=len(elf.data),
+        symtab="not-stripped" if has_symtab else "stripped",
+        debuginfo="yes" if has_debug else "no",
+        profile=profile,
+        sha256=hashlib.sha256(elf.data).hexdigest(),
+    )
+
+
 def pick_main(bymod):
     """锚点行数最多者胜，并列取模块名字典序 —— 与 coverage_matrix.attribute 完全同规则。"""
     return min(bymod, key=lambda m: (-len(bymod[m]), m))
@@ -734,8 +757,12 @@ def cmd_control_b(so):
     problems = []
     print("\n=== 正对照 B（plan §5.2）：用我方自己的二进制做闭环 ===")
     print("  目标：%s" % os.path.relpath(so, ROOT))
-    print("  sha256=%s" % sha256(so))
     ix = LX.LocXrefs(so, verbose=False)
+    ours_meta = describe_elf(so, ix.elf)
+    print("  构建配置：%s | profile=%s | arch=%s | size=%d B | symtab=%s | debuginfo=%s"
+          % (ours_meta["artifact"], ours_meta["profile"], ours_meta["arch"],
+             ours_meta["size"], ours_meta["symtab"], ours_meta["debuginfo"]))
+    print("  sha256=%s" % ours_meta["sha256"])
     per_func, _lf, _d, _sl = collect_anchors(ix)
     syms = our_symbols(so)
     sym_addrs = sorted(syms)
@@ -817,7 +844,10 @@ def cmd_control_b(so):
     for r, file, k, inv, n in worst[:5]:
         print("    %-42s k=%-3d 逆序 %d/%d = %.0f%%" % (file, k, inv, n, 100 * r))
     return dict(rate=rate, adj=adj, tot=tot, med=pick(0.5), p99=pick(0.99), max=ds[-1],
-                tau_eff=tau_eff, n=len(deltas)), problems
+                tau_eff=tau_eff, n=len(deltas),
+                artifact=ours_meta["artifact"], profile=ours_meta["profile"],
+                arch=ours_meta["arch"], symtab=ours_meta["symtab"],
+                debuginfo=ours_meta["debuginfo"], sha256=ours_meta["sha256"]), problems
 
 
 # ---------------------------------------------------------------------------
@@ -830,9 +860,10 @@ GAP_COLS = ["原版文件", "行号区间", "已知两侧函数", "缺口行数"
             "缺什么证据", "形态"]
 
 
-def render_tsv(rows, stats, ix, tau_eff, ctl_b, dropped, sens=None):
+def render_tsv(rows, stats, ix, tau_eff, ctl_b, dropped, sens=None, orig_meta=None):
     sens_line = ("—" if not sens else
                  " / ".join("%d:%d" % (t, sens[t]) for t in sorted(sens)))
+    meta = orig_meta or describe_elf(ix.elf.path, ix.elf)
     head = [
         "# file_structure.tsv —— 由 tools/file_structure.py build 生成，**不要手改**",
         "# 重算：$MAIN/.reference/venv/bin/python tools/file_structure.py build",
@@ -851,14 +882,19 @@ def render_tsv(rows, stats, ix, tau_eff, ctl_b, dropped, sens=None):
         "#   S/W = v2 三向真名的强/弱匹配（**主统计口径**）；A = 我方源码注释里自己点名的原版地址（线索档，",
         "#   扩展口径）；X = 我方把函数搬到了别的文件（出行、不进顺序统计）；hyb = 只有 hybrid 候选名（不进任何口径）",
         "# 地址口径：ELF vaddr（RVA），不是 Ghidra 的 +0x100000",
-        "# 目标 .so sha256=%s" % getattr(ix, "sha256", "?"),
+        "# 原版目标库：%s | arch=%s | size=%d B | symtab=%s | debuginfo=%s | sha256=%s"
+        % (meta["artifact"], meta["arch"], meta["size"],
+           meta["symtab"], meta["debuginfo"], meta["sha256"]),
         "# Location 槽 %d / 其中非原版 crate 路径 %d 被排除（plan §1.3）" % (len(ix.locs), dropped),
         "# τ_eff=%d 行（plan §4.1 由 control-b 标定）；G1 灵敏度（τ=100/200/400 下的缺口数）：%s"
         % (tau_eff, sens_line),
-        "# 自对照 control-b（我方自己的二进制，plan §5.2）：相邻对一致率 %.2f%%（%d/%d）；"
+        "# 自对照 control-b 构建配置：%s | profile=%s | arch=%s | symtab=%s | debuginfo=%s（我方开发自对照，不等于原版 release 或 player-build）"
+        % (ctl_b["artifact"], ctl_b["profile"], ctl_b["arch"], ctl_b["symtab"], ctl_b["debuginfo"])
+        if ctl_b else "# 自对照 control-b 构建配置：未跑",
+        "# 自对照 control-b 结果（我方自己的二进制，plan §5.2）：相邻对一致率 %.2f%%（%d/%d）；"
         "Δ=lo−源码行 中位数 %s / p99 %s / 最大 %s"
         % (ctl_b["rate"], ctl_b["adj"], ctl_b["tot"], ctl_b["med"], ctl_b["p99"], ctl_b["max"])
-        if ctl_b else "# 自对照 control-b：未跑（顺序结论降级为线索）",
+        if ctl_b else "# 自对照 control-b 结果：未跑（顺序结论降级为线索）",
         "#",
         "# ── 每模块骨架摘要 ──",
     ]
@@ -953,6 +989,11 @@ def render_gaps(gaps, by_module, hyb_idx, tau_eff, ctl_b):
 # ---------------------------------------------------------------------------
 def run_build(so, ctl_b, verbose=True):
     ix = LX.LocXrefs(so, verbose=False)
+    orig_meta = describe_elf(so, ix.elf)
+    if verbose:
+        print("[file_structure] 原版目标库：%s | arch=%s | size=%d B | symtab=%s | debuginfo=%s | sha256=%s"
+              % (orig_meta["artifact"], orig_meta["arch"], orig_meta["size"],
+                 orig_meta["symtab"], orig_meta["debuginfo"], orig_meta["sha256"]))
     per_func, line_funcs, dropped, slots_by_file = collect_anchors(ix, verbose=verbose)
     v2 = load_v2()
     hyb = load_hyb()
@@ -964,12 +1005,12 @@ def run_build(so, ctl_b, verbose=True):
     rows, gaps, stats, by_module, hyb_idx, sens = build_skeleton(
         per_func, line_funcs, slots_by_file, v2, hyb, matrix, ours_by_qual, ours_by_method,
         all_files, tau_eff, annot=annot)
-    tsv = render_tsv(rows, stats, ix, tau_eff, ctl_b, dropped, sens)
+    tsv = render_tsv(rows, stats, ix, tau_eff, ctl_b, dropped, sens, orig_meta=orig_meta)
     gtsv = render_gaps(gaps, by_module, hyb_idx, tau_eff, ctl_b)
     return dict(rows=rows, gaps=gaps, stats=stats, by_module=by_module, hyb_idx=hyb_idx,
                 tsv=tsv, gtsv=gtsv, tau_eff=tau_eff, per_func=per_func, sens=sens, annot=annot,
                 line_funcs=line_funcs, ix=ix, dropped=dropped, ctl_b=ctl_b,
-                our_files=our_files)
+                our_files=our_files, orig_meta=orig_meta)
 
 
 def print_report(res):
