@@ -14,7 +14,7 @@
 //!    2.0.60 disassembly (`GdCell<T>` allocation minus 0x30 header for `GodotClass`
 //!    types; `RcBox<RefCell<T>>` allocation minus 0x18 header for `GraphwarPlayScreenControl`).
 
-use std::mem::{align_of, size_of};
+use std::mem::{align_of, offset_of, size_of};
 
 /// Original release-build struct sizes observed in BOTH Linux x86-64
 /// (`.reference/game/libgraphwarrust.so`) and Android arm64 2.0.60
@@ -56,15 +56,140 @@ fn extract_struct_body<'a>(src: &'a str, struct_name: &str) -> &'a str {
 
 /// Counts declared struct fields inside a `pub struct ... { ... }` body.
 fn count_struct_fields(body: &str) -> usize {
-    body.lines()
-        .map(str::trim)
-        .filter(|line| {
-            !line.is_empty()
-                && !line.starts_with("//")
-                && !line.starts_with('#')
-                && line.contains(':')
+    parse_struct_fields(body).len()
+}
+
+/// Parses declared `(name, type, cfg_gate)` entries in exact declaration order from a struct body.
+fn parse_struct_fields(body: &str) -> Vec<(String, String, Option<String>)> {
+    let mut fields = Vec::new();
+    let mut pending_cfg: Option<String> = None;
+    for raw in body.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("//") {
+            continue;
+        }
+        if line.starts_with("#[cfg(") {
+            pending_cfg = Some(line.to_owned());
+            continue;
+        }
+        if line.starts_with('#') {
+            continue;
+        }
+        if let Some((lhs, rhs)) = line.split_once(':') {
+            let name = lhs
+                .trim()
+                .rsplit_once(' ')
+                .map(|(_, ident)| ident)
+                .unwrap_or(lhs.trim())
+                .to_owned();
+            let ty = rhs.trim().trim_end_matches(',').trim().to_owned();
+            fields.push((name, ty, pending_cfg.take()));
+        }
+    }
+    fields
+}
+
+/// Expected `GraphwarRootNode` field table in exact declaration order (30 unconditional + 1 `video-codecs`).
+const EXPECTED_ROOT_FIELDS: [(&str, &str, Option<&str>); 31] = [
+    ("base", "Base<Node>", None),
+    ("screens", "ScreenMap", None),
+    ("texture_loader", "Rc<RefCell<GodotTextureLoader>>", None),
+    ("player_config", "Rc<RefCell<GraphwarPlayerConfig>>", None),
+    (
+        "player_screen_control",
+        "Option<Rc<RefCell<GraphwarPlayerScreenControl>>>",
+        None,
+    ),
+    ("level_manager", "GraphwarLevelManager", None),
+    (
+        "campaign_control",
+        "Option<Rc<RefCell<LiveCampaignControl>>>",
+        None,
+    ),
+    (
+        "play_screen_control",
+        "Option<Rc<RefCell<GodotPlayScreenHost>>>",
+        None,
+    ),
+    (
+        "audio_control",
+        "Option<Rc<RefCell<GodotAudioControl>>>",
+        None,
+    ),
+    ("backend", "Rc<RefCell<GraphwarBackend>>", None),
+    (
+        "lobby_control",
+        "Option<Rc<RefCell<LiveLobbyControl>>>",
+        None,
+    ),
+    (
+        "replay_screen_control",
+        "Option<LiveReplayScreenControl>",
+        None,
+    ),
+    (
+        "setup_control",
+        "Option<Rc<RefCell<LiveSetupControl>>>",
+        None,
+    ),
+    ("replay_events_rx", "Option<Receiver<LoadedGame>>", None),
+    ("replay_path_rx", "Option<Receiver<String>>", None),
+    ("lan_listen_port", "u16", None),
+    (
+        "crash_report_address",
+        "Option<std::net::SocketAddr>",
+        None,
+    ),
+    ("broker_endpoint", "Option<BrokerEndpoint>", None),
+    ("requested_server_port", "Option<u16>", None),
+    ("live_client", "Option<LiveGameClient>", None),
+    ("play_plane", "Option<Gd<GraphwarPlane>>", None),
+    (
+        "button_manager",
+        "Option<Rc<RefCell<ButtonManager<Gd<GraphwarButton>>>>>",
+        None,
+    ),
+    (
+        "function_button_manager",
+        "Option<Rc<RefCell<FunctionButtonManager<Gd<GraphwarButton>, Gd<GraphwarFunctionInput>>>>>",
+        None,
+    ),
+    ("button_tx", "Sender<String>", None),
+    ("button_rx", "Receiver<String>", None),
+    ("control_state", "RootControlState", None),
+    (
+        "video_writer",
+        "Option<GraphwarVideoWriter>",
+        Some("#[cfg(feature = \"video-codecs\")]"),
+    ),
+    ("ad_holder", "Option<Gd<Control>>", None),
+    ("ad_switch", "Option<Gd<GraphwarAdSwitch>>", None),
+    ("built", "bool", None),
+    ("logger", "Rc<RefCell<GraphwarLogger>>", None),
+];
+
+/// Verifies every `(offset, field_size)` pair lies in bounds of `total_size` with zero overlap.
+fn assert_disjoint_offsets(type_name: &str, total_size: usize, fields: &[(&str, usize, usize)]) {
+    let mut ranges: Vec<(usize, usize, &str)> = fields
+        .iter()
+        .map(|&(name, off, sz)| {
+            assert!(
+                off + sz <= total_size,
+                "{type_name}.{name} range {off}..{} exceeds size_of={total_size}",
+                off + sz
+            );
+            (off, off + sz, name)
         })
-        .count()
+        .collect();
+    ranges.sort_by_key(|&(start, _, _)| start);
+    for pair in ranges.windows(2) {
+        let (s0, e0, n0) = pair[0];
+        let (s1, _e1, n1) = pair[1];
+        assert!(
+            e0 <= s1,
+            "{type_name}.{n0} ({s0}..{e0}) overlaps {n1} at {s1}"
+        );
+    }
 }
 
 #[test]
@@ -147,6 +272,98 @@ fn ui_modules_have_no_inline_test_bodies() {
 }
 
 #[test]
+fn root_node_declared_fields_order_types_and_gates_are_strictly_checked() {
+    let src = include_str!("../../src/graphwar_root_node.rs");
+    let body = extract_struct_body(src, "GraphwarRootNode");
+    let parsed = parse_struct_fields(body);
+    let expected: Vec<(String, String, Option<String>)> = EXPECTED_ROOT_FIELDS
+        .iter()
+        .map(|&(name, ty, gate)| (name.to_owned(), ty.to_owned(), gate.map(str::to_owned)))
+        .collect();
+    assert_eq!(
+        parsed, expected,
+        "GraphwarRootNode declared field names, types, order, or cfg gates changed"
+    );
+
+    // Negative self-check: deleting or swapping two same-size key fields MUST mismatch.
+    let mut deleted = parsed.clone();
+    deleted.retain(|(name, _, _)| name != "ad_switch");
+    assert_ne!(deleted, expected, "deleting a field must fail comparison");
+
+    let mut swapped = parsed;
+    let idx_a = swapped.iter().position(|(n, _, _)| n == "ad_holder").unwrap();
+    let idx_b = swapped.iter().position(|(n, _, _)| n == "ad_switch").unwrap();
+    swapped.swap(idx_a, idx_b);
+    assert_ne!(
+        swapped, expected,
+        "swapping two same-size key fields must fail comparison"
+    );
+}
+
+#[test]
+fn root_control_state_field_offsets_and_size_are_build_invariant() {
+    use gw2_rebuild::graphwar_game_state_manager::GraphwarGameState;
+    use gw2_rebuild::graphwar_root_node::{AppMode, RootControlState};
+
+    let total = size_of::<RootControlState>();
+    assert_eq!(align_of::<RootControlState>(), 8);
+    assert!(
+        total >= size_of::<Option<String>>() + size_of::<Option<std::time::Instant>>(),
+        "RootControlState size ({total} B) must accommodate embedded String and Instant fields"
+    );
+
+    // Real `offset_of!` presence and non-overlap checks across all 9 fields of RootControlState
+    // (embedded inline inside `GraphwarRootNode.control_state`).
+    assert_disjoint_offsets(
+        "RootControlState",
+        total,
+        &[
+            ("app_mode", offset_of!(RootControlState, app_mode), size_of::<AppMode>()),
+            (
+                "previous_game_state",
+                offset_of!(RootControlState, previous_game_state),
+                size_of::<Option<GraphwarGameState>>(),
+            ),
+            (
+                "selected_level",
+                offset_of!(RootControlState, selected_level),
+                size_of::<Option<String>>(),
+            ),
+            (
+                "is_saving_summary",
+                offset_of!(RootControlState, is_saving_summary),
+                size_of::<bool>(),
+            ),
+            (
+                "video_end_tick",
+                offset_of!(RootControlState, video_end_tick),
+                size_of::<Option<u32>>(),
+            ),
+            (
+                "waiting_for_permissions",
+                offset_of!(RootControlState, waiting_for_permissions),
+                size_of::<bool>(),
+            ),
+            (
+                "capture_active",
+                offset_of!(RootControlState, capture_active),
+                size_of::<bool>(),
+            ),
+            (
+                "capture_countdown",
+                offset_of!(RootControlState, capture_countdown),
+                size_of::<u32>(),
+            ),
+            (
+                "clear_media_message_at",
+                offset_of!(RootControlState, clear_media_message_at),
+                size_of::<Option<std::time::Instant>>(),
+            ),
+        ],
+    );
+}
+
+#[test]
 fn play_screen_control_pure_state_layout_is_build_invariant() {
     use gw2_rebuild::graphwar_play_screen_control::GraphwarPlayScreenControl;
 
@@ -156,9 +373,46 @@ fn play_screen_control_pure_state_layout_is_build_invariant() {
     // `RcBox` 168 B `0xa8`) because it stores 6 `Gd<Node>` widget handles inline alongside these
     // 7 state fields; our crate separates Godot handles into `GodotPlayScreenHost` so offline
     // non-gdext tests share the exact same state machine without fake padding.
-    assert_eq!(size_of::<GraphwarPlayScreenControl>(), 24);
+    let actual = size_of::<GraphwarPlayScreenControl>();
+    assert_eq!(actual, 24);
     assert_eq!(align_of::<GraphwarPlayScreenControl>(), 8);
-    assert!(size_of::<GraphwarPlayScreenControl>() < ORIG_PLAY_SCREEN_CONTROL_SIZE);
+    assert!(actual < ORIG_PLAY_SCREEN_CONTROL_SIZE);
+    assert_disjoint_offsets(
+        "GraphwarPlayScreenControl",
+        actual,
+        &[
+            (
+                "refresh_tick",
+                offset_of!(GraphwarPlayScreenControl, refresh_tick),
+                size_of::<Option<u32>>(),
+            ),
+            (
+                "view_functions",
+                offset_of!(GraphwarPlayScreenControl, view_functions),
+                size_of::<bool>(),
+            ),
+            (
+                "show_names",
+                offset_of!(GraphwarPlayScreenControl, show_names),
+                size_of::<bool>(),
+            ),
+            (
+                "view_functions_toggle_dirty",
+                offset_of!(GraphwarPlayScreenControl, view_functions_toggle_dirty),
+                size_of::<bool>(),
+            ),
+            (
+                "function_event_dirty",
+                offset_of!(GraphwarPlayScreenControl, function_event_dirty),
+                size_of::<bool>(),
+            ),
+            (
+                "last_game_state",
+                offset_of!(GraphwarPlayScreenControl, last_game_state),
+                size_of::<u8>(),
+            ),
+        ],
+    );
 }
 
 #[cfg(all(feature = "gdext-bindings", target_pointer_width = "64"))]
@@ -166,11 +420,14 @@ mod gdext_layout_truth {
     use super::*;
     use godot::classes::{Button, Control, Label, LineEdit, Node, PackedScene, VBoxContainer};
     use godot::obj::{Base, Gd};
+    use gw2_rebuild::graphwar_ad_switch::GraphwarAdSwitch;
     use gw2_rebuild::graphwar_function_input::GraphwarFunctionInput;
     use gw2_rebuild::graphwar_lan_vbox::GraphwarLanVBox;
+    use gw2_rebuild::graphwar_level_manager::GraphwarLevelManager;
+    use gw2_rebuild::graphwar_plane::GraphwarPlane;
     use gw2_rebuild::graphwar_play_screen_control::godot_host::GodotPlayScreenHost;
     use gw2_rebuild::graphwar_play_screen_control::GraphwarPlayScreenControl;
-    use gw2_rebuild::graphwar_root_node::GraphwarRootNode;
+    use gw2_rebuild::graphwar_root_node::{GraphwarRootNode, RootControlState};
     use gw2_rebuild::graphwar_setup_control::GraphwarSetupControl;
     use gw2_rebuild::player_showcase::PlayerShowcase;
 
@@ -277,39 +534,129 @@ mod gdext_layout_truth {
         assert!(size_of::<GodotPlayScreenHost>() > ORIG_PLAY_SCREEN_CONTROL_SIZE);
     }
 
+    /// Whether `gw2-rebuild` itself was compiled with `video-codecs`.
+    ///
+    /// When `re/Cargo.toml` sets `gw2-rebuild = { path = "..", default-features = false }`,
+    /// the dependency's `video-codecs` feature matches `gw2-re`'s `video-codecs` feature 1:1.
+    /// If `re/Cargo.toml` leaves default features enabled on the path dependency, `gw2-rebuild`
+    /// still enables `video-codecs` even when `gw2-re` is compiled with `--no-default-features`.
+    fn dep_has_video_codecs() -> bool {
+        if cfg!(feature = "video-codecs") {
+            return true;
+        }
+        let manifest = include_str!("../Cargo.toml");
+        let dep_line = manifest
+            .lines()
+            .map(str::trim)
+            .find(|line| line.starts_with("gw2-rebuild") && line.contains("path"))
+            .expect("re/Cargo.toml must declare path dependency on gw2-rebuild");
+        !dep_line.contains("default-features = false")
+    }
+
     #[test]
     fn root_node_layout_is_build_invariant_and_honestly_compared_to_binary() {
         let extra = gd_extra();
 
-        // Previously 7000 B (default, debug) vs 6936 B (player-build, debug) — a +64 B build
-        // divergence plus 18 additional ungated diagnostic/standalone fields (20 total removed).
-        // Now 31 live fields with `video-codecs` (30 without), with ZERO `player-build` divergence.
+        // Measured 64-bit `GraphwarRootNode` layout table (ZERO fake padding, ZERO player-build
+        // field divergence — default and `player-build` match byte-for-byte per configuration):
         //
-        // Honest comparison against original Linux 0x4116b2 / arm64 0x38ce50 (`0x1708` = 5896 B):
-        // Our `GraphwarRootNode` is larger in debug (`6608 B` with `video-codecs`, `extra=8`)
-        // primarily because `LiveGameClient`, `LiveReplayScreenControl`, and `GraphwarVideoWriter`
-        // are stored inline inside `Option<...>` fields rather than behind heap/Rc indirection
-        // (and `extra=8` adds debug RTTI bytes to embedded `Gd`/`Base` handles). No fake padding.
-        let actual = size_of::<GraphwarRootNode>();
-        if cfg!(feature = "video-codecs") {
-            // Exact invariant across default and player-build for a given optimization profile:
-            // In debug (`extra == 8`), measured exact size is 6608 B in both builds.
-            if extra == 8 {
-                assert_eq!(
-                    actual, 6608,
-                    "GraphwarRootNode debug size must be 6608 B in BOTH default and player-build"
-                );
-            } else {
-                // Release (`extra == 0`): strictly smaller than debug (at least 4 direct Gd/Base
-                // fields shrink by 8 B each) and still >= 4096 B (contains full level_manager + runtime).
-                assert!(actual < 6608);
-                assert!(actual >= 4096);
-            }
+        // | Config (`gw2-rebuild`)      | `extra` | Measured `size_of` | Delta vs orig 5896 B (`0x1708`) |
+        // |-----------------------------|--------:|-------------------:|--------------------------------:|
+        // | `video-codecs` OFF, release |       0 |             1200 B |                         -4696 B |
+        // | `video-codecs` OFF, debug   |       8 |             1232 B |                         -4664 B |
+        // | `video-codecs` ON,  release |       0 |             6576 B |                          +680 B |
+        // | `video-codecs` ON,  debug   |       8 |             6608 B |                          +712 B |
+        //
+        // Decomposition:
+        // - Base 30 unconditional fields in release: `1200 B` (includes inline `level_manager`,
+        //   `live_client`, `replay_screen_control`, `control_state`, and 4 direct Gd/Base handles:
+        //   `base`, `play_plane`, `ad_holder`, `ad_switch`).
+        // - Debug RTTI delta across the 4 direct Gd/Base handles: `4 * extra` (`+32 B` in debug).
+        // - `#[cfg(feature = "video-codecs")] video_writer: Option<GraphwarVideoWriter>`: `+5376 B`
+        //   (inline `openh264::encoder::Encoder` + stream/YUV buffers).
+        // - Removing parasitic diagnostic fields achieved zero `player-build` divergence, NOT
+        //   binary-exact layout parity with original Linux `0x4116b2` / arm64 `0x38ce50` (`0x1708`).
+        const ROOT_BASE_RELEASE_SIZE: usize = 1200;
+        const ROOT_DIRECT_GD_FIELDS: usize = 4;
+        const ROOT_VIDEO_WRITER_SIZE: usize = 5376;
+
+        // Verify the 4 direct Gd/Base fields on `GraphwarRootNode` each grow by `extra` in debug
+        // (`Gd<UserClass>` carries an 8-byte storage pointer, so `Option<Gd<UserClass>>` is 32 + extra).
+        let base_sz = size_of::<Base<Node>>();
+        let play_plane_sz = size_of::<Option<Gd<GraphwarPlane>>>();
+        let ad_holder_sz = size_of::<Option<Gd<Control>>>();
+        let ad_switch_sz = size_of::<Option<Gd<GraphwarAdSwitch>>>();
+        assert_eq!(base_sz, 24 + extra);
+        assert_eq!(play_plane_sz, 32 + extra);
+        assert_eq!(ad_holder_sz, 24 + extra);
+        assert_eq!(ad_switch_sz, 32 + extra);
+
+        // Verify key inline sub-structs embedded inside `GraphwarRootNode` contribute real size.
+        let level_mgr_sz = size_of::<GraphwarLevelManager>();
+        let ctrl_state_sz = size_of::<RootControlState>();
+        assert!(level_mgr_sz > 0, "GraphwarLevelManager must be non-empty");
+        assert!(ctrl_state_sz > 0, "RootControlState must be non-empty");
+
+        let has_codecs = dep_has_video_codecs();
+        #[cfg(feature = "video-codecs")]
+        {
+            use gw2_rebuild::graphwar_video_writer::GraphwarVideoWriter;
+            assert!(has_codecs);
+            assert_eq!(size_of::<GraphwarVideoWriter>(), ROOT_VIDEO_WRITER_SIZE);
+            assert_eq!(
+                size_of::<Option<GraphwarVideoWriter>>(),
+                ROOT_VIDEO_WRITER_SIZE,
+                "Option<GraphwarVideoWriter> must match measured 5376 B niche-optimized layout"
+            );
         }
+
+        // ALWAYS measure real `size_of::<GraphwarRootNode>()` in BOTH `video-codecs` ON and OFF.
+        let actual = size_of::<GraphwarRootNode>();
         assert_eq!(align_of::<GraphwarRootNode>(), 8);
         assert!(
-            ORIG_ROOT_NODE_SIZE == 5896,
-            "original binary GraphwarRootNode size is 0x1708 (5896 B)"
+            actual > level_mgr_sz + ctrl_state_sz + base_sz + play_plane_sz + ad_holder_sz + ad_switch_sz,
+            "GraphwarRootNode ({actual} B) must exceed sum of key inline subfields"
+        );
+
+        let expected = ROOT_BASE_RELEASE_SIZE
+            + ROOT_DIRECT_GD_FIELDS * extra
+            + usize::from(has_codecs) * ROOT_VIDEO_WRITER_SIZE;
+        assert_eq!(
+            actual,
+            expected,
+            "GraphwarRootNode real size mismatch (extra={extra}, dep_video_codecs={has_codecs}, \
+             test_video_codecs={}, player_build={})",
+            cfg!(feature = "video-codecs"),
+            cfg!(feature = "player-build"),
+        );
+
+        // Record and assert the honest signed delta against original `0x1708` (5896 B) using
+        // the real measured `actual` size (never comparing two compile-time constants).
+        let delta_vs_orig = actual as isize - ORIG_ROOT_NODE_SIZE as isize;
+        match (has_codecs, extra) {
+            (true, 8) => {
+                assert_eq!(actual, 6608);
+                assert_eq!(delta_vs_orig, 712);
+            }
+            (true, 0) => {
+                assert_eq!(actual, 6576);
+                assert_eq!(delta_vs_orig, 680);
+            }
+            (false, 8) => {
+                assert_eq!(actual, 1232);
+                assert_eq!(delta_vs_orig, -4664);
+            }
+            (false, 0) => {
+                assert_eq!(actual, 1200);
+                assert_eq!(delta_vs_orig, -4696);
+            }
+            (codecs, other_extra) => panic!(
+                "unexpected gdext RawGd extra={other_extra} (dep_video_codecs={codecs}, actual={actual})"
+            ),
+        }
+        assert_ne!(
+            actual, ORIG_ROOT_NODE_SIZE,
+            "honest layout delta vs original 0x1708 (5896 B) must remain explicit without fake padding"
         );
     }
 }

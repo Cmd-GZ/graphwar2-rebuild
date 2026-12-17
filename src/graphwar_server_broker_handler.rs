@@ -50,14 +50,20 @@ impl BrokerEndpoint {
     }
 }
 
-// Diagnostic failure stages matching the original broker error messages.
+/// Stage at which broker directory resolution failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrokerDirectoryStage {
+    Get,
+    Text,
+    Parse,
+}
+
+/// Diagnostic failure stages matching the original broker error messages.
+/// Each variant formats the matching source line and error detail payload.
 enum BrokerFailure<'a> {
     Connect(&'a SocketAddr),
-    #[cfg(any(feature = "gdext-bindings", test))]
     Parse(&'a str),
-    #[cfg(any(feature = "gdext-bindings", test))]
     Text,
-    #[cfg(any(feature = "gdext-bindings", test))]
     Get,
 }
 
@@ -65,11 +71,8 @@ impl BrokerFailure<'_> {
     fn format_line(self, utc: &str) -> String {
         let (source, message) = match self {
             Self::Connect(addr) => (62, format!("Failed to connect to broker at {addr}.")),
-            #[cfg(any(feature = "gdext-bindings", test))]
             Self::Parse(text) => (73, format!("Failed to parse global server address: {text}.")),
-            #[cfg(any(feature = "gdext-bindings", test))]
             Self::Text => (78, crate::graphwar_backend::MSG_NO_GLOBAL_ADDR.to_owned()),
-            #[cfg(any(feature = "gdext-bindings", test))]
             Self::Get => (83, crate::graphwar_backend::MSG_NO_GLOBAL_ADDR.to_owned()),
         };
         format!("[{utc}] src/graphwar_server_broker_handler.rs:{source} - {message}")
@@ -84,22 +87,19 @@ impl BrokerFailure<'_> {
 /// Fetch the global broker `SocketAddr` over HTTP and parse the trimmed response body.
 #[cfg(feature = "gdext-bindings")]
 fn get_global_server_address(url: &str, diagnostics: &OnceLock<String>) -> Option<SocketAddr> {
-    let fetch_error = |source: BrokerFailure, err| {
-        source.report(diagnostics, format!("{} {err}", crate::graphwar_backend::MSG_NO_GLOBAL_ADDR));
-    };
-    let response = reqwest::blocking::get(url).map_err(|e| fetch_error(BrokerFailure::Get, e)).ok()?;
-    let text = response.text().map_err(|e| fetch_error(BrokerFailure::Text, e)).ok()?;
-    // Preserve the untrimmed body for error reporting if parsing fails.
-    match parse_global_server_address(&text) {
-        Ok(addr) => Some(addr),
-        Err(err) => {
-            BrokerFailure::Parse(&text).report(diagnostics, err);
-            None
-        }
-    }
+    resolve_global_server_address_from_url(url, diagnostics).ok()
 }
 
-#[cfg(any(feature = "gdext-bindings", test))]
+/// Resolve a broker directory URL through `BrokerEndpoint::Directory` and `reqwest`.
+#[cfg(feature = "gdext-bindings")]
+pub fn fetch_and_parse_global_server_address_from_url(
+    url: &str,
+    diagnostics: &OnceLock<String>,
+) -> Option<SocketAddr> {
+    BrokerEndpoint::Directory(url.to_owned()).resolve(diagnostics)
+}
+
+/// Parse a trimmed broker directory response body into a socket address.
 fn parse_global_server_address(text: &str) -> Result<SocketAddr, String> {
     text.trim()
         .parse()
@@ -280,6 +280,63 @@ impl GraphwarServerBrokerHandler {
     /// Whether the room table is empty.
     pub fn is_empty(&self) -> bool {
         self.rooms.is_empty()
+    }
+}
+
+/// Resolve a broker directory URL through the production `reqwest` client and parser pipeline,
+/// returning the failure stage when resolution fails.
+#[cfg(feature = "gdext-bindings")]
+pub fn resolve_global_server_address_from_url(
+    url: &str,
+    diagnostics: &OnceLock<String>,
+) -> Result<SocketAddr, BrokerDirectoryStage> {
+    resolve_global_server_address_with_transport(
+        url,
+        diagnostics,
+        |target| reqwest::blocking::get(target),
+        reqwest::blocking::Response::text,
+    )
+}
+
+/// Resolve a broker directory URL through the production fetch-and-parse pipeline using an
+/// injected HTTP transport.
+pub fn resolve_global_server_address_with_transport<R, E1, E2>(
+    url: &str,
+    diagnostics: &OnceLock<String>,
+    get: impl FnOnce(&str) -> Result<R, E1>,
+    text: impl FnOnce(R) -> Result<String, E2>,
+) -> Result<SocketAddr, BrokerDirectoryStage>
+where
+    E1: std::fmt::Display,
+    E2: std::fmt::Display,
+{
+    let fetch_error = |source: BrokerFailure, err: &dyn std::fmt::Display| {
+        source.report(
+            diagnostics,
+            format!("{} {err}", crate::graphwar_backend::MSG_NO_GLOBAL_ADDR),
+        );
+    };
+    let response = match get(url) {
+        Ok(response) => response,
+        Err(err) => {
+            fetch_error(BrokerFailure::Get, &err);
+            return Err(BrokerDirectoryStage::Get);
+        }
+    };
+    let body = match text(response) {
+        Ok(body) => body,
+        Err(err) => {
+            fetch_error(BrokerFailure::Text, &err);
+            return Err(BrokerDirectoryStage::Text);
+        }
+    };
+    // Preserve the untrimmed body for error reporting if parsing fails.
+    match parse_global_server_address(&body) {
+        Ok(addr) => Ok(addr),
+        Err(err) => {
+            BrokerFailure::Parse(&body).report(diagnostics, err);
+            Err(BrokerDirectoryStage::Parse)
+        }
     }
 }
 

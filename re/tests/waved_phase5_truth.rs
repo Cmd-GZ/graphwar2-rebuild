@@ -10,17 +10,21 @@ mod server_io;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::io;
+use std::io::{self, BufRead, BufReader, Write};
+#[cfg(not(feature = "gdext-bindings"))]
+use std::io::Read;
 use std::mem::{offset_of, size_of};
-use std::net::SocketAddr;
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::thread;
 use std::time::Duration;
 
 use gw2_rebuild::_scaffold::offline_evolution::ScoringContext;
 use gw2_rebuild::_scaffold::rng::ChaCha12;
-use gw2_rebuild::graphwar_backend::{GraphwarBackend, GLOBAL_SERVER_URL};
+use gw2_rebuild::graphwar_backend::{GraphwarBackend, GLOBAL_SERVER_URL, MSG_NO_GLOBAL_ADDR};
 use gw2_rebuild::graphwar_campaign_control::{
     CampaignFileAccess, CampaignFileMode, CampaignLevelNodes, CampaignSave,
     GraphwarCampaignControl, CAMPAIGN_LEVEL_COUNT, CAMPAIGN_SAVE_PATH,
@@ -48,7 +52,15 @@ use gw2_rebuild::graphwar_plane_pos_manager::{
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
 use gw2_rebuild::graphwar_remote_event_handler::assemble_remote_modules;
 use gw2_rebuild::graphwar_root_node::Args;
-use gw2_rebuild::graphwar_server_broker_handler::{DEFAULT_BROKER_PORT, DEFAULT_BROKER_URL};
+#[cfg(feature = "gdext-bindings")]
+use gw2_rebuild::graphwar_server_broker_handler::{
+    fetch_and_parse_global_server_address_from_url, resolve_global_server_address_from_url,
+};
+#[cfg(not(feature = "gdext-bindings"))]
+use gw2_rebuild::graphwar_server_broker_handler::resolve_global_server_address_with_transport;
+use gw2_rebuild::graphwar_server_broker_handler::{
+    BrokerDirectoryStage, DEFAULT_BROKER_PORT, DEFAULT_BROKER_URL,
+};
 use gw2_rebuild::graphwar_shot_calculator::settle::Target;
 use gw2_rebuild::graphwar_shot_calculator::{
     GraphwarShotCalculator, GraphwarShotResult, ShotConfig,
@@ -1818,6 +1830,233 @@ fn waved_ai_obstacles_passthrough_and_target_independence_match_unicorn() {
     );
 }
 
+#[derive(Clone, Copy)]
+enum LoopbackHttpAction {
+    Respond {
+        status: &'static str,
+        body: &'static str,
+    },
+    TruncatedBody {
+        advertised_len: usize,
+        partial: &'static str,
+    },
+    CloseImmediately,
+}
+
+struct LoopbackHttpServer {
+    addr: SocketAddr,
+    hits: Arc<AtomicUsize>,
+    requests: Arc<Mutex<Vec<String>>>,
+    stop: Arc<AtomicBool>,
+    handle: Option<thread::JoinHandle<()>>,
+}
+
+impl LoopbackHttpServer {
+    fn start(action: LoopbackHttpAction) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind 127.0.0.1 loopback listener");
+        let addr = listener.local_addr().expect("loopback local_addr");
+        assert!(addr.ip().is_loopback(), "broker test server must bind loopback");
+        let hits = Arc::new(AtomicUsize::new(0));
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+
+        let hits_bg = Arc::clone(&hits);
+        let reqs_bg = Arc::clone(&requests);
+        let stop_bg = Arc::clone(&stop);
+        let handle = thread::spawn(move || {
+            for incoming in listener.incoming() {
+                if stop_bg.load(Ordering::Acquire) {
+                    break;
+                }
+                let Ok(mut stream) = incoming else {
+                    break;
+                };
+                if stop_bg.load(Ordering::Acquire) {
+                    break;
+                }
+                hits_bg.fetch_add(1, Ordering::SeqCst);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+
+                let mut first_line = String::new();
+                {
+                    let mut reader = BufReader::new(&stream);
+                    if reader.read_line(&mut first_line).is_ok() {
+                        let trimmed = first_line.trim_end_matches(['\r', '\n']).to_owned();
+                        if !trimmed.is_empty() {
+                            reqs_bg.lock().unwrap().push(trimmed);
+                        }
+                        loop {
+                            let mut hdr = String::new();
+                            match reader.read_line(&mut hdr) {
+                                Ok(0) | Err(_) => break,
+                                Ok(_) if hdr == "\r\n" || hdr == "\n" => break,
+                                Ok(_) => {}
+                            }
+                        }
+                    }
+                }
+
+                match action {
+                    LoopbackHttpAction::Respond { status, body } => {
+                        let resp = format!(
+                            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                        let _ = stream.flush();
+                    }
+                    LoopbackHttpAction::TruncatedBody {
+                        advertised_len,
+                        partial,
+                    } => {
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {advertised_len}\r\nConnection: close\r\n\r\n{partial}"
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                        let _ = stream.flush();
+                    }
+                    LoopbackHttpAction::CloseImmediately => {}
+                }
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+        });
+
+        Self {
+            addr,
+            hits,
+            requests,
+            stop,
+            handle: Some(handle),
+        }
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("http://{}{path}", self.addr)
+    }
+
+    fn finish(mut self) -> (usize, Vec<String>) {
+        self.stop.store(true, Ordering::Release);
+        let _ = TcpStream::connect_timeout(&self.addr, Duration::from_secs(1));
+        if let Some(handle) = self.handle.take() {
+            handle.join().expect("join loopback http server");
+        }
+        let hits = self.hits.load(Ordering::SeqCst);
+        let reqs = self.requests.lock().unwrap().clone();
+        (hits, reqs)
+    }
+}
+
+#[cfg(not(feature = "gdext-bindings"))]
+struct LoopbackHttpResponse {
+    reader: BufReader<TcpStream>,
+    content_length: Option<usize>,
+}
+
+#[cfg(not(feature = "gdext-bindings"))]
+fn loopback_http_get(url: &str) -> Result<LoopbackHttpResponse, String> {
+    let rest = url
+        .strip_prefix("http://")
+        .ok_or_else(|| format!("non-http url: {url}"))?;
+    let (host_port, path) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, "/"),
+    };
+    let addr: SocketAddr = host_port
+        .parse()
+        .map_err(|e| format!("invalid loopback address {host_port}: {e}"))?;
+    assert!(
+        addr.ip().is_loopback(),
+        "loopback HTTP transport must never contact external host {addr}"
+    );
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
+        .map_err(|e| format!("connect {addr}: {e}"))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    let req = format!("GET {path} HTTP/1.1\r\nHost: {host_port}\r\nConnection: close\r\n\r\n");
+    stream
+        .write_all(req.as_bytes())
+        .and_then(|_| stream.flush())
+        .map_err(|e| format!("write request: {e}"))?;
+
+    let mut reader = BufReader::new(stream);
+    let mut status_line = String::new();
+    let n = reader
+        .read_line(&mut status_line)
+        .map_err(|e| format!("read status line: {e}"))?;
+    if n == 0 || !status_line.starts_with("HTTP/1.") {
+        return Err(format!("incomplete HTTP status line: {status_line:?}"));
+    }
+    let mut content_length = None;
+    loop {
+        let mut line = String::new();
+        let n = reader
+            .read_line(&mut line)
+            .map_err(|e| format!("read header: {e}"))?;
+        if n == 0 {
+            return Err("unexpected EOF while reading HTTP headers".to_owned());
+        }
+        if line == "\r\n" || line == "\n" {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("content-length") {
+                content_length = v.trim().parse::<usize>().ok();
+            }
+        }
+    }
+    Ok(LoopbackHttpResponse {
+        reader,
+        content_length,
+    })
+}
+
+#[cfg(not(feature = "gdext-bindings"))]
+fn loopback_http_text(mut resp: LoopbackHttpResponse) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    resp.reader
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("read body: {e}"))?;
+    if let Some(expected) = resp.content_length {
+        if bytes.len() < expected {
+            return Err(format!(
+                "unexpected EOF: read {} of {expected} advertised bytes",
+                bytes.len()
+            ));
+        }
+    }
+    String::from_utf8(bytes).map_err(|e| format!("utf8 body decode: {e}"))
+}
+
+fn broker_fetch_via_endpoint(url: &str) -> (Option<SocketAddr>, Option<String>) {
+    let diag = OnceLock::new();
+    #[cfg(feature = "gdext-bindings")]
+    let resolved = fetch_and_parse_global_server_address_from_url(url, &diag);
+    #[cfg(not(feature = "gdext-bindings"))]
+    let resolved = resolve_global_server_address_with_transport(
+        url,
+        &diag,
+        loopback_http_get,
+        loopback_http_text,
+    )
+    .ok();
+    (resolved, diag.into_inner())
+}
+
+fn broker_fetch_stage(url: &str) -> (Result<SocketAddr, BrokerDirectoryStage>, Option<String>) {
+    let diag = OnceLock::new();
+    #[cfg(feature = "gdext-bindings")]
+    let resolved = resolve_global_server_address_from_url(url, &diag);
+    #[cfg(not(feature = "gdext-bindings"))]
+    let resolved = resolve_global_server_address_with_transport(
+        url,
+        &diag,
+        loopback_http_get,
+        loopback_http_text,
+    );
+    (resolved, diag.into_inner())
+}
+
 #[test]
 fn waved_network_broker_port_and_server_bind_match_unicorn() {
     let rows = parse_jsonl(WAVED_FIXTURE);
@@ -1857,12 +2096,73 @@ fn waved_network_broker_port_and_server_bind_match_unicorn() {
                 assert!(logs.is_empty());
             }
             "fetched_valid" => {
-                let body = "192.0.2.123:42970\n";
-                let parsed = body.trim().parse::<SocketAddr>().ok();
-                assert_eq!(parsed.map(|a| a.to_string()).as_deref(), target);
                 assert_eq!(case["url"].as_str().unwrap(), GLOBAL_SERVER_URL);
+
+                // Exercise the real production HTTP fetch + trim + SocketAddr parse path over 127.0.0.1.
+                let server = LoopbackHttpServer::start(LoopbackHttpAction::Respond {
+                    status: "200 OK",
+                    body: "192.0.2.123:42970\n",
+                });
+                let url = server.url("/graphwar_II_ip.txt");
+                let (parsed, diag) = broker_fetch_via_endpoint(&url);
+                let (hits, reqs) = server.finish();
+                assert_eq!(hits, 1, "valid fetch must issue exactly 1 HTTP request");
+                assert_eq!(reqs, vec!["GET /graphwar_II_ip.txt HTTP/1.1"]);
+                assert_eq!(parsed.map(|a| a.to_string()).as_deref(), target);
+                assert!(diag.is_none(), "valid HTTP 200 fetch must not log error: {diag:?}");
+
+                // Also prove non-42970 ports with leading/trailing whitespace parse directly from HTTP body.
+                let server = LoopbackHttpServer::start(LoopbackHttpAction::Respond {
+                    status: "200 OK",
+                    body: " \r\t198.51.100.2:80 \n",
+                });
+                let url = server.url("/graphwar_II_ip.txt");
+                let (stage_res, diag) = broker_fetch_stage(&url);
+                let (hits, reqs) = server.finish();
+                assert_eq!(hits, 1);
+                assert_eq!(reqs, vec!["GET /graphwar_II_ip.txt HTTP/1.1"]);
+                assert_eq!(stage_res, Ok("198.51.100.2:80".parse().unwrap()));
+                assert!(diag.is_none());
             }
             "fetched_missing_port_no_fallback" => {
+                assert!(target.is_none());
+
+                // HTTP 200 body missing a port must fail at Parse with zero implicit 42970 fallback.
+                let server = LoopbackHttpServer::start(LoopbackHttpAction::Respond {
+                    status: "200 OK",
+                    body: "127.0.0.1",
+                });
+                let url = server.url("/graphwar_II_ip.txt");
+                let (parsed, diag) = broker_fetch_via_endpoint(&url);
+                let (hits, reqs) = server.finish();
+                assert_eq!(hits, 1, "missing-port fetch must issue exactly 1 HTTP request");
+                assert_eq!(reqs, vec!["GET /graphwar_II_ip.txt HTTP/1.1"]);
+                assert!(
+                    parsed.is_none(),
+                    "HTTP 200 missing port must return None without inventing 42970"
+                );
+                let diag_msg = diag.expect("missing-port response must record parse diagnostic");
+                assert!(
+                    diag_msg.starts_with("Failed to parse global server address:"),
+                    "unexpected diagnostic for missing-port HTTP body: {diag_msg}"
+                );
+
+                // Verify exact failure stage is `Parse` on the same production pipeline.
+                let server = LoopbackHttpServer::start(LoopbackHttpAction::Respond {
+                    status: "200 OK",
+                    body: "127.0.0.1",
+                });
+                let url = server.url("/graphwar_II_ip.txt");
+                let (stage_res, stage_diag) = broker_fetch_stage(&url);
+                let (hits, _) = server.finish();
+                assert_eq!(hits, 1);
+                assert_eq!(stage_res, Err(BrokerDirectoryStage::Parse));
+                assert!(stage_diag
+                    .as_deref()
+                    .unwrap_or("")
+                    .starts_with("Failed to parse global server address:"));
+
+                // Keep CLI `--broker-address` missing-port rejection check intact as well.
                 let mut logs = Vec::new();
                 let opts = Args::startup_from(
                     vec![
@@ -1872,17 +2172,114 @@ fn waved_network_broker_port_and_server_bind_match_unicorn() {
                     ],
                     |_, msg| logs.push(msg),
                 );
-                assert!(opts.broker_address.is_none(), "missing port must not fallback to 42970");
-                assert!("127.0.0.1".trim().parse::<SocketAddr>().is_err());
-                assert!(target.is_none());
+                assert!(
+                    opts.broker_address.is_none(),
+                    "CLI missing port must not fallback to 42970"
+                );
             }
             "fetched_get_error_no_fallback" => {
+                assert!(target.is_none());
+
+                // 1) HTTP 500 error page: original binary reads Response::text() without error_for_status()
+                //    and rejects the non-SocketAddr body at Parse, returning None with zero fallback.
+                let server = LoopbackHttpServer::start(LoopbackHttpAction::Respond {
+                    status: "500 Internal Server Error",
+                    body: "Internal Server Error",
+                });
+                let url = server.url("/graphwar_II_ip.txt");
+                let (parsed, diag) = broker_fetch_via_endpoint(&url);
+                let (hits, reqs) = server.finish();
+                assert_eq!(hits, 1, "HTTP 500 must issue exactly 1 request with no retry");
+                assert_eq!(reqs, vec!["GET /graphwar_II_ip.txt HTTP/1.1"]);
+                assert!(parsed.is_none(), "HTTP 500 must return None without fallback to 42970");
+                assert!(diag
+                    .as_deref()
+                    .unwrap_or("")
+                    .starts_with("Failed to parse global server address:"));
+
+                let server = LoopbackHttpServer::start(LoopbackHttpAction::Respond {
+                    status: "500 Internal Server Error",
+                    body: "Internal Server Error",
+                });
+                let url = server.url("/graphwar_II_ip.txt");
+                let (stage_res, _) = broker_fetch_stage(&url);
+                let (hits, _) = server.finish();
+                assert_eq!(hits, 1);
+                assert_eq!(stage_res, Err(BrokerDirectoryStage::Parse));
+
+                // 2) Truncated HTTP 200 body: fails at Text stage, returns None with MSG_NO_GLOBAL_ADDR.
+                let server = LoopbackHttpServer::start(LoopbackHttpAction::TruncatedBody {
+                    advertised_len: 64,
+                    partial: "192.0.2",
+                });
+                let url = server.url("/graphwar_II_ip.txt");
+                let (parsed, diag) = broker_fetch_via_endpoint(&url);
+                let (hits, reqs) = server.finish();
+                assert_eq!(hits, 1, "truncated body must issue exactly 1 request");
+                assert_eq!(reqs, vec!["GET /graphwar_II_ip.txt HTTP/1.1"]);
+                assert!(parsed.is_none(), "truncated body must return None");
+                assert!(diag.as_deref().unwrap_or("").starts_with(MSG_NO_GLOBAL_ADDR));
+
+                let server = LoopbackHttpServer::start(LoopbackHttpAction::TruncatedBody {
+                    advertised_len: 64,
+                    partial: "192.0.2",
+                });
+                let url = server.url("/graphwar_II_ip.txt");
+                let (stage_res, stage_diag) = broker_fetch_stage(&url);
+                let (hits, _) = server.finish();
+                assert_eq!(hits, 1);
+                assert_eq!(stage_res, Err(BrokerDirectoryStage::Text));
+                assert!(stage_diag
+                    .as_deref()
+                    .unwrap_or("")
+                    .starts_with(MSG_NO_GLOBAL_ADDR));
+
+                // 3) Socket closed immediately without HTTP response bytes: fails at Get stage.
+                let server = LoopbackHttpServer::start(LoopbackHttpAction::CloseImmediately);
+                let url = server.url("/graphwar_II_ip.txt");
+                let (parsed, diag) = broker_fetch_via_endpoint(&url);
+                let (hits, reqs) = server.finish();
+                assert_eq!(hits, 1, "closed socket must issue exactly 1 request");
+                assert_eq!(reqs, vec!["GET /graphwar_II_ip.txt HTTP/1.1"]);
+                assert!(parsed.is_none(), "closed socket must return None without fallback");
+                assert!(diag.as_deref().unwrap_or("").starts_with(MSG_NO_GLOBAL_ADDR));
+
+                let server = LoopbackHttpServer::start(LoopbackHttpAction::CloseImmediately);
+                let url = server.url("/graphwar_II_ip.txt");
+                let (stage_res, stage_diag) = broker_fetch_stage(&url);
+                let (hits, _) = server.finish();
+                assert_eq!(hits, 1);
+                assert_eq!(stage_res, Err(BrokerDirectoryStage::Get));
+                assert!(stage_diag
+                    .as_deref()
+                    .unwrap_or("")
+                    .starts_with(MSG_NO_GLOBAL_ADDR));
+
+                // 4) Connection refused on closed ephemeral loopback port: fails at Get stage.
+                let dead_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let dead_addr = dead_listener.local_addr().unwrap();
+                drop(dead_listener);
+                let dead_url = format!("http://{dead_addr}/graphwar_II_ip.txt");
+                let (parsed, diag) = broker_fetch_via_endpoint(&dead_url);
+                assert!(
+                    parsed.is_none(),
+                    "connection refused must return None without fallback to 42970"
+                );
+                assert!(diag.as_deref().unwrap_or("").starts_with(MSG_NO_GLOBAL_ADDR));
+
+                let (stage_res, stage_diag) = broker_fetch_stage(&dead_url);
+                assert_eq!(stage_res, Err(BrokerDirectoryStage::Get));
+                assert!(stage_diag
+                    .as_deref()
+                    .unwrap_or("")
+                    .starts_with(MSG_NO_GLOBAL_ADDR));
+
+                // 5) Direct live-handler API with `None` still refuses to invent a fallback port.
                 let mut backend = GraphwarBackend::default();
                 assert!(
                     !backend.start_server_broker_handler_live(None),
                     "None broker addr must not invent a hardcoded fallback port"
                 );
-                assert!(target.is_none());
             }
             other => panic!("unexpected broker case {other}"),
         }
