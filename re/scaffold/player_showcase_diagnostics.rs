@@ -1,4 +1,5 @@
 // 开发版 Godot 自测接口。通过 include! 与节点共用模块和私有字段。
+use crate::_scaffold::player_showcase_model as psm;
 use godot::classes::Sprite2D;
 
 #[godot_api(secondary)]
@@ -78,10 +79,10 @@ impl PlayerShowcase {
     #[func]
     fn layer_count(&self) -> i64 {
         let flags = self.available_flags();
-        ps::draw_plan(0.0, 0.0, flags).len() as i64
+        psm::draw_plan(0.0, 0.0, flags).len() as i64
     }
 
-    /// 哪几层有贴图（按 [`ps::DRAW_ORDER`] 的顺序，`0` / `1` 各一项）。
+    /// 哪几层有贴图（按 [`psm::DRAW_ORDER`] 的顺序，`0` / `1` 各一项）。
     #[func]
     fn available_layers(&self) -> PackedInt32Array {
         let mut out = PackedInt32Array::new();
@@ -102,7 +103,7 @@ impl PlayerShowcase {
             return self.demo_children;
         }
         let mut made = 0i64;
-        for kind in ps::DRAW_ORDER {
+        for kind in psm::DRAW_ORDER {
             let name = appearance_name(&self.config, kind).to_string();
             let Some(texture) = solid_texture(self.texture_size as i32, LAYER_COLORS[layer_index(kind)])
             else {

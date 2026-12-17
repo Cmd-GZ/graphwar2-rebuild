@@ -1,4 +1,5 @@
     use super::*;
+    use crate::_scaffold::level_catalog::*;
 
     #[test]
     fn original_layout_callbacks_and_probe_sequences() {

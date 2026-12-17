@@ -1,7 +1,8 @@
 //! 拿 replay 还原出来的真实局面，比较"真游戏发射的函数"与"我们自己 AI 找到的最优"。
 //!
 //! 用法: `cargo run --release --example replay_compare -- <state.txt> <等级>`
-use gw2_rebuild::graphwar_function_evolutionator::{self, Individual, ScoringContext, VarMode};
+use gw2_rebuild::_scaffold::offline_evolution::{self, ScoringContext};
+use gw2_rebuild::graphwar_function_evolutionator::{self, Individual, VarMode};
 use gw2_rebuild::math_function::parse;
 use gw2_rebuild::plane::{empty_mask, rasterize};
 use gw2_rebuild::_scaffold::rng::ChaCha12;
@@ -99,7 +100,7 @@ fn main() {
         mask: &mask, targets: &targets, limit: p.limit,
         shooter_id: 0, teams: &[(0, 0)],
     };
-    let real_score = graphwar_function_evolutionator::fitness(&real_tokens, &ctx);
+    let real_score = offline_evolution::fitness(&real_tokens, &ctx);
 
     println!("局面: {} 个障碍、{} 个目标、射手在 ({:.2}, {:.2}) flip={}",
              obstacles.len(), targets.len(), shooter.0, shooter.1, flip);

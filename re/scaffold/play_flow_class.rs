@@ -42,6 +42,9 @@ use godot::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::_scaffold::offline_game_rules::{
+    LevelKind, LevelRules, MatchState, PlannedKill, ShotEvent, ShotLifecycle, Verdict, TARGET_TEAM,
+};
 use crate::_scaffold::root_wiring::{
     install_kernel_bus, kernel_bus, ClientConnection, Wired, DEMO_LOCAL_PROFILE,
 };
@@ -51,7 +54,6 @@ use crate::graphwar_computer_player_manager::ComputerPlayers;
 use crate::graphwar_effect_manager::GraphwarEffectManager;
 use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
 use crate::graphwar_function_manager::GraphwarFunctionManager;
-use crate::graphwar_game_state_manager::{PlannedKill, ShotEvent, ShotLifecycle};
 use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
 use crate::graphwar_life_manager::LifeState;
 use crate::graphwar_local_player_manager::{GraphwarLocalPlayerManager, LocalPlayerProfile};
@@ -66,9 +68,7 @@ use crate::graphwar_soldier_manager::SoldierTable;
 use crate::graphwar_target_manager::GraphwarTargetManager;
 use crate::graphwar_team_manager::TeamTable;
 use crate::graphwar_tick_handler::GraphwarTickHandler;
-use crate::graphwar_play_screen_control::{
-    BotTurn, LevelKind, LevelRules, MatchState, TurnAction, TurnClock, TARGET_TEAM,
-};
+use crate::graphwar_play_screen_control::{BotTurn, TurnAction, TurnClock};
 use crate::graphwar_shot_calculator::settle::{resolve_points_owned, Target};
 use crate::_scaffold::turn_probe::TurnProbe as TurnManager;
 use crate::graphwar_turn_manager::{
@@ -357,7 +357,7 @@ impl GwLevelRules {
 /// 它是从 [`crate::turnstate::winner_byte`] 的同一张表来的（`0x478133`–`0x478236`），
 /// 但 [`crate::graphwar_play_screen_control::Verdict`] 只保留界面要的四项，所以这里
 /// 再算一次给诊断/断言看 —— **不是**第二条判定路径。
-fn verdict_byte(v: &crate::graphwar_play_screen_control::Verdict) -> i64 {
+fn verdict_byte(v: &Verdict) -> i64 {
     match (v.over, v.human_won, v.reason) {
         (false, ..) => -1,
         // 界面四项 + reason 足以还原这张表：没人赢的两种收场 reason 都是它。

@@ -7,6 +7,7 @@
 //! 地址口径：全文件 **ELF 虚地址**（`objdump`），Ghidra = 本值 + `0x100000`。
 //! arm64 地址只用于定名，**不在**断言里当 x86 地址用。
 
+use gw2_rebuild::_scaffold::player_showcase_model as psm;
 use gw2_rebuild::player_showcase as ps;
 
 // ---------------------------------------------------------------------------
@@ -358,23 +359,23 @@ fn string_layout_is_cap_ptr_len() {
 #[test]
 fn draw_layers_are_skin_face_hat_over_the_full_rect() {
     assert_eq!(
-        ps::DRAW_ORDER,
+        psm::DRAW_ORDER,
         [
             ps::TextureKind::Skin,
             ps::TextureKind::Face,
             ps::TextureKind::Hat
         ]
     );
-    let plan = ps::draw_plan(120.0, 80.0, [true, true, true]);
+    let plan = psm::draw_plan(120.0, 80.0, [true, true, true]);
     assert_eq!(plan.len(), 3);
     assert_eq!(plan[0].kind, ps::TextureKind::Skin);
     assert_eq!(plan[2].kind, ps::TextureKind::Hat);
     for call in &plan {
-        assert_eq!(call.rect, ps::Rect2 { x: 0.0, y: 0.0, w: 120.0, h: 80.0 });
-        assert_eq!(call.rect, ps::Rect2::from_size(120.0, 80.0));
+        assert_eq!(call.rect, psm::Rect2 { x: 0.0, y: 0.0, w: 120.0, h: 80.0 });
+        assert_eq!(call.rect, psm::Rect2::from_size(120.0, 80.0));
         assert!(!call.tile, "tile 实参恒 false");
         assert!(!call.transpose, "transpose 实参恒 false");
-        assert_eq!(call.modulate, ps::WHITE);
+        assert_eq!(call.modulate, psm::WHITE);
         assert_eq!(call.modulate, [1.0, 1.0, 1.0, 1.0]);
     }
     assert_eq!(ps::DRAW_COLOR_RODATA, 0x19ed00);
@@ -383,11 +384,11 @@ fn draw_layers_are_skin_face_hat_over_the_full_rect() {
 /// 判据 15：缺贴图的那层**不画**（`if let Some`），且没有兜底图元。
 #[test]
 fn missing_textures_are_skipped_not_substituted() {
-    assert!(ps::draw_plan(10.0, 10.0, [false, false, false]).is_empty());
-    let only_hat = ps::draw_plan(10.0, 10.0, [false, false, true]);
+    assert!(psm::draw_plan(10.0, 10.0, [false, false, false]).is_empty());
+    let only_hat = psm::draw_plan(10.0, 10.0, [false, false, true]);
     assert_eq!(only_hat.len(), 1);
     assert_eq!(only_hat[0].kind, ps::TextureKind::Hat);
-    let skin_hat = ps::draw_plan(10.0, 10.0, [true, false, true]);
+    let skin_hat = psm::draw_plan(10.0, 10.0, [true, false, true]);
     assert_eq!(
         skin_hat.iter().map(|c| c.kind).collect::<Vec<_>>(),
         vec![ps::TextureKind::Skin, ps::TextureKind::Hat]
@@ -463,26 +464,26 @@ fn no_color_manager_involvement() {
 /// **先** `queue_redraw()` 再写回 `[self+0x18]`。
 #[test]
 fn process_polls_the_change_counter_behind_a_visibility_gate() {
-    assert_eq!(ps::Showcase::LAST_COUNTER_OFFSET, 0x18);
-    let mut s = ps::Showcase::new();
+    assert_eq!(psm::Showcase::LAST_COUNTER_OFFSET, 0x18);
+    let mut s = psm::Showcase::new();
     assert_eq!(s.last_counter, 0);
 
     // 不可见 ⇒ 直接返回，连计数器都不看
-    assert_eq!(s.tick(false, 7), ps::ProcessOutcome::NotVisible);
+    assert_eq!(s.tick(false, 7), psm::ProcessOutcome::NotVisible);
     assert_eq!(s.last_counter, 0, "不可见时不该更新计数器");
 
     // 可见 + 未变 ⇒ 什么都不做
-    assert_eq!(s.tick(true, 0), ps::ProcessOutcome::Unchanged);
+    assert_eq!(s.tick(true, 0), psm::ProcessOutcome::Unchanged);
 
     // 可见 + 变了 ⇒ 要求重画，并记住新值
-    assert_eq!(s.tick(true, 1), ps::ProcessOutcome::QueueRedraw);
+    assert_eq!(s.tick(true, 1), psm::ProcessOutcome::QueueRedraw);
     assert_eq!(s.last_counter, 1);
-    assert_eq!(s.tick(true, 1), ps::ProcessOutcome::Unchanged);
-    assert_eq!(s.tick(true, 2), ps::ProcessOutcome::QueueRedraw);
+    assert_eq!(s.tick(true, 1), psm::ProcessOutcome::Unchanged);
+    assert_eq!(s.tick(true, 2), psm::ProcessOutcome::QueueRedraw);
 
-    assert!(ps::Showcase::gate(true));
-    assert!(!ps::Showcase::gate(false));
-    assert_eq!(ps::Showcase::default(), ps::Showcase::new());
+    assert!(psm::Showcase::gate(true));
+    assert!(!psm::Showcase::gate(false));
+    assert_eq!(psm::Showcase::default(), psm::Showcase::new());
 }
 
 // ---------------------------------------------------------------------------
@@ -492,12 +493,12 @@ fn process_polls_the_change_counter_behind_a_visibility_gate() {
 /// 判据 19：`on_text_change` 写名字 → `save()` → 计数器 `+1`（顺序是先存档再加计数）。
 #[test]
 fn on_text_change_writes_saves_and_bumps_the_counter() {
-    let e = ps::on_text_change_effect("新名字");
+    let e = psm::on_text_change_effect("新名字");
     assert_eq!(e.new_name, "新名字");
     assert!(e.saved, "必须调 GraphwarPlayerConfig::save()");
     assert_eq!(e.counter_delta, 1);
     // 空名字也是合法的（原版没有长度校验）
-    assert_eq!(ps::on_text_change_effect("").new_name, "");
+    assert_eq!(psm::on_text_change_effect("").new_name, "");
 }
 
 // ---------------------------------------------------------------------------

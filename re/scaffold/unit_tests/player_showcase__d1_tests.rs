@@ -1,10 +1,11 @@
     use super::*;
+    use crate::_scaffold::player_showcase_model as psm;
 
     /// 绘制顺序是**皮肤 → 脸 → 帽子**（后画的盖住先画的），三层颜色互不相同。
     #[test]
     fn draw_order_is_skin_face_hat_and_colors_are_distinct() {
         assert_eq!(
-            ps::DRAW_ORDER,
+            psm::DRAW_ORDER,
             [TextureKind::Skin, TextureKind::Face, TextureKind::Hat]
         );
         assert_eq!(layer_index(TextureKind::Skin), 0);
@@ -18,39 +19,39 @@
     /// 三次绘制铺满自身矩形、`tile` / `transpose` 恒 false、`modulate` 恒纯白（`0x19ed00`）。
     #[test]
     fn draw_plan_is_three_white_rects_filling_the_control() {
-        let plan = ps::draw_plan(120.0, 160.0, [true, true, true]);
+        let plan = psm::draw_plan(120.0, 160.0, [true, true, true]);
         assert_eq!(plan.len(), 3);
         for (i, call) in plan.iter().enumerate() {
-            assert_eq!(call.kind, ps::DRAW_ORDER[i]);
+            assert_eq!(call.kind, psm::DRAW_ORDER[i]);
             assert_eq!((call.rect.x, call.rect.y), (0.0, 0.0), "原点恒 (0,0)");
             assert_eq!((call.rect.w, call.rect.h), (120.0, 160.0));
             assert!(!call.tile);
             assert!(!call.transpose);
-            assert_eq!(call.modulate, ps::WHITE);
+            assert_eq!(call.modulate, psm::WHITE);
         }
         // 缺一层就不画那一层（`if let Some(t)`）。
-        let only_hat = ps::draw_plan(1.0, 1.0, [false, false, true]);
+        let only_hat = psm::draw_plan(1.0, 1.0, [false, false, true]);
         assert_eq!(only_hat.len(), 1);
         assert_eq!(only_hat[0].kind, TextureKind::Hat);
-        assert!(ps::draw_plan(1.0, 1.0, [false, false, false]).is_empty());
+        assert!(psm::draw_plan(1.0, 1.0, [false, false, false]).is_empty());
     }
 
     /// `process` 的三道闸门：不可见 ⇒ 不碰档案；没变 ⇒ 不动；变了 ⇒ 要重画。
     #[test]
     fn process_outcome_follows_the_visibility_gate_and_counter() {
-        let mut s = ps::Showcase::new();
-        assert_eq!(s.tick(false, 5), ps::ProcessOutcome::NotVisible);
+        let mut s = psm::Showcase::new();
+        assert_eq!(s.tick(false, 5), psm::ProcessOutcome::NotVisible);
         assert_eq!(s.last_counter, 0, "不可见时计数器都不该被记下来");
-        assert_eq!(s.tick(true, 0), ps::ProcessOutcome::Unchanged);
-        assert_eq!(s.tick(true, 5), ps::ProcessOutcome::QueueRedraw);
+        assert_eq!(s.tick(true, 0), psm::ProcessOutcome::Unchanged);
+        assert_eq!(s.tick(true, 5), psm::ProcessOutcome::QueueRedraw);
         assert_eq!(s.last_counter, 5, "重画之后才记计数器");
-        assert_eq!(s.tick(true, 5), ps::ProcessOutcome::Unchanged);
+        assert_eq!(s.tick(true, 5), psm::ProcessOutcome::Unchanged);
     }
 
     /// `on_text_change` 的语义：名字改了、存档**真的**发生、计数器 +1（顺序：先存档再加计数）。
     #[test]
     fn text_change_updates_name_saves_and_increments() {
-        let e = ps::on_text_change_effect("Alice");
+        let e = psm::on_text_change_effect("Alice");
         assert_eq!(e.new_name, "Alice");
         assert!(e.saved);
         assert_eq!(e.counter_delta, 1);

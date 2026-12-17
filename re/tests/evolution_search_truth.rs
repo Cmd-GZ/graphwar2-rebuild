@@ -9,8 +9,9 @@ use gw2_rebuild::graphwar_computer_player_manager::{
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
+use gw2_rebuild::_scaffold::offline_evolution::ScoringContext;
 use gw2_rebuild::graphwar_function_evolutionator::{
-    Evaluation, GraphwarFunctionEvolutionator as AI, Individual, Phase, ScoringContext, VarMode,
+    Evaluation, GraphwarFunctionEvolutionator as AI, Individual, Phase, VarMode,
 };
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
 use gw2_rebuild::graphwar_life_manager::GraphwarLifeManager;

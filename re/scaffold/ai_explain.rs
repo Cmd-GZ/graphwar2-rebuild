@@ -32,7 +32,8 @@ use crate::graphwar_function_evolutionator::{
     DIST_SENTINEL, FINE_RANKS, FINE_STEP,
 };
 use crate::math_function::{to_text, MathFunction};
-use crate::graphwar_function_evolutionator::{GraphwarFunctionEvolutionator, ScoringContext};
+use crate::graphwar_function_evolutionator::GraphwarFunctionEvolutionator;
+use crate::_scaffold::offline_evolution::ScoringContext;
 use crate::graphwar_shot_calculator::settle::Target;
 use crate::plane::{rasterize, EMPTY};
 use crate::_scaffold::rng::ChaCha12;

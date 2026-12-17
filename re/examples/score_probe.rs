@@ -23,7 +23,7 @@
 //! `ai_*`（`ai_explain::evaluate` 的 4 个分量）。**本程序不判对错**，只报读数。
 
 use gw2_rebuild::_scaffold::ai_explain::{self, Entity, Situation};
-use gw2_rebuild::graphwar_function_evolutionator::{self, ScoringContext};
+use gw2_rebuild::_scaffold::offline_evolution::{self, ScoringContext};
 use gw2_rebuild::graphwar_shot_calculator::settle::Target;
 use gw2_rebuild::graphwar_shot_calculator::{correction, shifted_tokens};
 use gw2_rebuild::graphwar_path_calculator::{calculate, Mode};
@@ -123,7 +123,7 @@ fn main() {
             shooter_id,
             teams: &teams,
         };
-        let ev = graphwar_function_evolutionator::fitness_eval(&tokens, &ctx);
+        let ev = offline_evolution::fitness_eval(&tokens, &ctx);
 
         // ---- ai_explain::evaluate ----
         let mut sit = Situation::empty(x0, y0, flip, shooter_team, limit);

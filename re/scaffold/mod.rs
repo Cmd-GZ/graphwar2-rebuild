@@ -23,6 +23,9 @@ pub mod ai_explain;
 pub mod api;
 pub mod events;
 pub mod history_probe;
+pub mod level_catalog;
+pub mod offline_evolution;
+pub mod offline_game_rules;
 pub mod offline_match;
 pub mod plane;
 pub mod receive_probe;
@@ -34,6 +37,7 @@ pub(crate) mod elf_math;
 pub mod obstacle_probe;
 pub mod player_config_file;
 pub mod player_screen_host;
+pub mod player_showcase_model;
 // ⚠️ **这不是原版的东西**：原版 Windows 构建把 x87 的 `exp`/`log`/`pow` 静态链进 DLL
 // （UCRT 与 MinGW 在取整、整数幂、NaN 载荷上不同），这里是 mingw-w64 v12.0.0
 // `math/x86/*.def.h` 的 Rust/x87 内联汇编移植，用来让数值本机逐位对上原版。

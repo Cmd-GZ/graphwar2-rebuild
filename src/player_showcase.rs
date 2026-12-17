@@ -37,145 +37,6 @@ pub enum TextureKind {
     Hat,
 }
 
-/// Redraw polling state tracking the last observed player config change counter.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Showcase {
-    /// Last profile change counter value that triggered a redraw.
-    pub last_counter: u32,
-}
-
-impl Showcase {
-    /// Byte offset of `last_counter` within the `PlayerShowcase` instance.
-    pub const LAST_COUNTER_OFFSET: usize = 0x18;
-
-    /// Creates a new state initialized to counter `0`.
-    pub const fn new() -> Self {
-        Self { last_counter: 0 }
-    }
-
-    /// Returns whether `process` should inspect the profile counter.
-    pub const fn gate(visible_in_tree: bool) -> bool {
-        visible_in_tree
-    }
-
-    /// Returns whether the profile change counter differs from the last drawn value.
-    pub const fn should_redraw(&self, counter: u32) -> bool {
-        self.last_counter != counter
-    }
-
-    /// Records the counter value after requesting a redraw.
-    pub fn note_redrawn(&mut self, counter: u32) {
-        self.last_counter = counter;
-    }
-
-    /// Evaluates one `process` frame: checks tree visibility, polls the profile change
-    /// counter, and requests a redraw only when the counter changes.
-    pub fn tick(&mut self, visible_in_tree: bool, counter: u32) -> ProcessOutcome {
-        if !Self::gate(visible_in_tree) {
-            return ProcessOutcome::NotVisible;
-        }
-        if !self.should_redraw(counter) {
-            return ProcessOutcome::Unchanged;
-        }
-        self.note_redrawn(counter);
-        ProcessOutcome::QueueRedraw
-    }
-}
-
-/// Outcome of a single `PlayerShowcase::process` frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProcessOutcome {
-    /// Control is not visible in the scene tree; profile state is not read.
-    NotVisible,
-    /// Profile change counter has not changed since the last redraw.
-    Unchanged,
-    /// Profile change counter changed; a redraw should be queued.
-    QueueRedraw,
-}
-
-/// Axis-aligned rectangle matching Godot's `Rect2` layout.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Rect2 {
-    pub x: f32,
-    pub y: f32,
-    pub w: f32,
-    pub h: f32,
-}
-
-impl Rect2 {
-    /// Builds a rectangle anchored at `(0, 0)` covering the control's full size.
-    pub const fn from_size(w: f32, h: f32) -> Self {
-        Self {
-            x: 0.0,
-            y: 0.0,
-            w,
-            h,
-        }
-    }
-}
-
-/// RGBA color components matching Godot's `Color`.
-pub type Color = [f32; 4];
-
-/// Opaque white modulate color used when drawing each avatar texture layer.
-pub const WHITE: Color = [1.0, 1.0, 1.0, 1.0];
-
-/// Parameters for a single `CanvasItem::draw_texture_rect` call.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct DrawCall {
-    pub kind: TextureKind,
-    pub rect: Rect2,
-    pub tile: bool,
-    pub modulate: Color,
-    pub transpose: bool,
-}
-
-/// Layer draw order from back to front: skin, face, then hat.
-pub const DRAW_ORDER: [TextureKind; 3] = [
-    TextureKind::Skin,
-    TextureKind::Face,
-    TextureKind::Hat,
-];
-
-/// Computes the texture draw calls for a control of size `(w, h)` given which
-/// layers resolved to a loaded texture in [`DRAW_ORDER`].
-pub fn draw_plan(w: f32, h: f32, available: [bool; 3]) -> Vec<DrawCall> {
-    let rect = Rect2::from_size(w, h);
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < DRAW_ORDER.len() {
-        if available[i] {
-            out.push(DrawCall {
-                kind: DRAW_ORDER[i],
-                rect,
-                tile: false,
-                modulate: WHITE,
-                transpose: false,
-            });
-        }
-        i += 1;
-    }
-    out
-}
-
-/// Profile mutation produced by `on_text_change`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TextChangeEffect {
-    pub new_name: String,
-    pub saved: bool,
-    pub counter_delta: u32,
-}
-
-/// Computes the profile update for `on_text_change`: updates the name, saves
-/// immediately, and increments the change counter by `1`.
-pub fn on_text_change_effect(new_text: &str) -> TextChangeEffect {
-    TextChangeEffect {
-        new_name: new_text.to_string(),
-        saved: true,
-        counter_delta: 1,
-    }
-}
-
 #[cfg(feature = "gdext-bindings")]
 mod node_class {
     use std::cell::RefCell;
@@ -196,7 +57,7 @@ mod node_class {
     pub const DEFAULT_TEXTURE_SIZE: i32 = 8;
 
     /// Fallback RGBA colors for standalone tests without a live `GraphwarRootNode`,
-    /// ordered to match [`ps::DRAW_ORDER`].
+    /// ordered back-to-front (skin, face, hat).
     const LAYER_COLORS: [(f32, f32, f32, f32); 3] = [
         (0.93, 0.76, 0.62, 1.0), // Skin
         (1.00, 1.00, 1.00, 1.0), // Face
@@ -230,12 +91,13 @@ mod node_class {
         Some(texture.upcast::<Texture2D>())
     }
 
-    /// Maps a [`TextureKind`] to its index in [`ps::DRAW_ORDER`].
+    /// Maps a [`TextureKind`] to its back-to-front layer index.
     fn layer_index(kind: TextureKind) -> usize {
-        ps::DRAW_ORDER
-            .iter()
-            .position(|k| *k == kind)
-            .unwrap_or(0)
+        match kind {
+            TextureKind::Skin => 0,
+            TextureKind::Face => 1,
+            TextureKind::Hat => 2,
+        }
     }
 
     /// Returns the configured appearance identifier for `kind`.
@@ -266,8 +128,8 @@ mod node_class {
         /// Shared texture loader borrowed from `GraphwarRootNode` in live scenes.
         live_textures: Option<Rc<RefCell<GodotTextureLoader>>>,
 
-        /// Change-counter state polled each frame in `process`.
-        showcase: ps::Showcase,
+        /// Last player config change counter observed in `process`.
+        last_counter: u32,
 
         /// Whether a fallback `PlayerNameLineEdit` child has already been created.
         edit_created: bool,
@@ -298,7 +160,7 @@ mod node_class {
                 config,
                 live_config: None,
                 live_textures: None,
-                showcase: ps::Showcase::new(),
+                last_counter: 0,
                 edit_created: false,
                 draw_calls: 0,
                 rect_total: 0,
@@ -376,15 +238,18 @@ mod node_class {
         fn process(&mut self, _delta: f64) {
             self.process_calls += 1;
 
-            let visible = self.base().is_visible_in_tree();
+            if !self.base().is_visible_in_tree() {
+                return;
+            }
             let counter = self
                 .live_config
                 .as_ref()
                 .map(|cfg| cfg.borrow().change_counter)
                 .unwrap_or(self.config.change_counter);
-            if self.showcase.tick(visible, counter) == ps::ProcessOutcome::QueueRedraw {
+            if self.last_counter != counter {
                 self.redraw_requests += 1;
                 self.base_mut().queue_redraw();
+                self.last_counter = counter;
             }
         }
 
@@ -393,48 +258,31 @@ mod node_class {
             self.draw_calls += 1;
 
             let size = self.base().get_size();
-            let (available, textures): ([bool; 3], [Option<Gd<Texture2D>>; 3]) =
+            let textures: [Option<Gd<Texture2D>>; 3] =
                 if let (Some(cfg_rc), Some(tex_rc)) = (&self.live_config, &self.live_textures) {
                     let cfg = cfg_rc.borrow();
                     let loader = tex_rc.borrow();
-                    let skin = loader.get_skin_texture(&cfg.skin);
-                    let face = loader.get_face_texture(&cfg.face);
-                    let hat = loader.get_hat_texture(&cfg.hat);
-                    (
-                        [skin.is_some(), face.is_some(), hat.is_some()],
-                        [skin, face, hat],
-                    )
+                    [
+                        loader.get_skin_texture(&cfg.skin),
+                        loader.get_face_texture(&cfg.face),
+                        loader.get_hat_texture(&cfg.hat),
+                    ]
                 } else {
-                    let flags = self.available_flags();
-                    let texs = [
+                    [
                         self.texture_for(TextureKind::Skin),
                         self.texture_for(TextureKind::Face),
                         self.texture_for(TextureKind::Hat),
-                    ];
-                    (flags, texs)
+                    ]
                 };
 
-            let plan = ps::draw_plan(size.x, size.y, available);
+            let rect = Rect2::new(Vector2::ZERO, size);
             let mut drawn = 0i64;
             {
                 let mut base = self.base_mut();
-                for call in &plan {
-                    let Some(texture) = &textures[layer_index(call.kind)] else {
-                        continue;
-                    };
-                    let rect = Rect2::new(
-                        Vector2::new(call.rect.x, call.rect.y),
-                        Vector2::new(call.rect.w, call.rect.h),
-                    );
-                    let modulate = Color::from_rgba(
-                        call.modulate[0],
-                        call.modulate[1],
-                        call.modulate[2],
-                        call.modulate[3],
-                    );
-                    base.draw_texture_rect_ex(texture, rect, call.tile)
-                        .modulate(modulate)
-                        .transpose(call.transpose)
+                for texture in textures.iter().flatten() {
+                    base.draw_texture_rect_ex(texture, rect, false)
+                        .modulate(Color::WHITE)
+                        .transpose(false)
                         .done();
                     drawn += 1;
                 }
@@ -467,12 +315,13 @@ mod node_class {
         }
 
         /// Returns which layers have a non-empty appearance identifier in standalone mode.
+        #[cfg(not(feature = "player-build"))]
         fn available_flags(&self) -> [bool; 3] {
-            let mut out = [false; 3];
-            for (i, kind) in ps::DRAW_ORDER.iter().enumerate() {
-                out[i] = !appearance_name(&self.config, *kind).is_empty();
-            }
-            out
+            [
+                !appearance_name(&self.config, TextureKind::Skin).is_empty(),
+                !appearance_name(&self.config, TextureKind::Face).is_empty(),
+                !appearance_name(&self.config, TextureKind::Hat).is_empty(),
+            ]
         }
 
         /// Builds a fallback solid-color texture for `kind` when its name is non-empty.
@@ -493,12 +342,8 @@ mod node_class {
                 cfg.set_name(text.to_string(), &mut file);
                 return;
             }
-            let effect = ps::on_text_change_effect(&text.to_string());
-            self.config.name = effect.new_name;
-            self.config.change_counter = self
-                .config
-                .change_counter
-                .wrapping_add(effect.counter_delta);
+            self.config.name = text.to_string();
+            self.config.change_counter = self.config.change_counter.wrapping_add(1);
         }
     }
 

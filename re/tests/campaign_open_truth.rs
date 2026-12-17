@@ -12,7 +12,7 @@ use gw2_rebuild::graphwar_effect_manager::EffectType;
 use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
 use gw2_rebuild::graphwar_event::GraphwarEvent;
 use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
-use gw2_rebuild::graphwar_level_manager::{SETUPS, LEVELS};
+use gw2_rebuild::_scaffold::level_catalog::{LEVELS, SETUPS};
 use gw2_rebuild::graphwar_life_manager::LifeState;
 use gw2_rebuild::graphwar_mode_manager::{GraphwarModeManager, TimeMode};
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;

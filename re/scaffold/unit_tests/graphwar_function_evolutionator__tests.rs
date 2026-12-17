@@ -1,4 +1,7 @@
     use super::*;
+    use crate::_scaffold::offline_evolution::{
+        fitness_eval, score_prepared_tokens, ScoringContext, SoldierEvolver, SoldierFunctions,
+    };
     use crate::_scaffold::rng::ChaCha12;
 
     /// Windows RVA 0x307e0 与 ELF / Mach-O 各阶段逐次对照。

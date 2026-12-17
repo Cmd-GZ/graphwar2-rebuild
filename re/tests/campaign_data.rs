@@ -17,7 +17,7 @@
 
 use gw2_rebuild::graphwar_campaign_control as cc;
 use gw2_rebuild::graphwar_level_generator as lg;
-use gw2_rebuild::graphwar_level_manager as lm;
+use gw2_rebuild::_scaffold::level_catalog as lm;
 
 // ===========================================================================
 // 1. 文档 §7.1 的 21 行，逐字段抄下来（关号 1..21 = index+1）

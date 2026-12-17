@@ -11,10 +11,13 @@
 //! core, and save the uncorrected candidate (`source_len`) to the population.
 
 use gw2_rebuild::_scaffold::ai_explain::{self, Entity, Situation};
+use gw2_rebuild::_scaffold::offline_evolution::{
+    fitness_eval, fitness_eval_mode, score_prepared_tokens, ScoringContext, SoldierEvolver,
+    SoldierFunctions,
+};
 use gw2_rebuild::graphwar_function_evolutionator::{
-    fitness_eval, fitness_eval_mode, prepare_score_tokens, score_from_terms, score_prepared_tokens,
-    Evaluation, GraphwarFunctionEvolutionator, Individual, Params, Phase, ScoringContext,
-    SoldierEvolver, SoldierFunctions, VarMode, COARSE_STEP, DIST_SENTINEL, FINE_STEP,
+    prepare_score_tokens, score_from_terms, Evaluation, GraphwarFunctionEvolutionator, Individual,
+    Params, Phase, VarMode, COARSE_STEP, DIST_SENTINEL, FINE_STEP,
 };
 use gw2_rebuild::graphwar_shot_calculator::settle::Target;
 use gw2_rebuild::math_function::{eval, parse, MathFunction};

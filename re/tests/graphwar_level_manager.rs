@@ -7,7 +7,10 @@
 //! 那张表的 `S` 列是开场臂里的立即数、`C` 列是闭包预设、`R` 列是 385 份回放的运行时事件，
 //! 三路互不依赖，21/21 一致。本文件把它逐行抄成断言。
 
+use gw2_rebuild::_scaffold::level_catalog::*;
 use gw2_rebuild::graphwar_level_manager::*;
+use gw2_rebuild::graphwar_mode_manager::FunctionMode;
+use gw2_rebuild::graphwar_turn_manager::TurnMode;
 
 /// 权威表的一行（不含模式，模式单独用 `imm32` 检查）。
 struct DocRow {

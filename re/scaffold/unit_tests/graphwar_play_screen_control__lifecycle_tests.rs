@@ -4,6 +4,9 @@
     //! 这三条流程；`GDExtension` 那一层由 `client/tools/play_flow_check.gd` 覆盖。
 
     use super::*;
+    use crate::_scaffold::offline_game_rules::{
+        LifecycleSnapshot, PlannedKill, ShotEvent, ShotLifecycle, ShotPhase,
+    };
 
     // ===================================================================
     // T59 真值（**冻结语料 403 份快照**的实测值）—— 观测档

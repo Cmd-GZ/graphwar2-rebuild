@@ -1,8 +1,10 @@
 //! Match setup controller (`GraphwarSetupControl`) managing room options, team player rows,
 //! leader permissions, chat overlay state, and local IP display on the `GameSetup` screen.
 
-use crate::graphwar_level_manager::{self, AxisMode, FunctionMode, LevelModes, TurnMode};
+use crate::graphwar_campaign_control::LEVEL_INFO;
+use crate::graphwar_mode_manager::{AxisMode, FunctionMode};
 use crate::graphwar_root_node::Screen;
+use crate::graphwar_turn_manager::TurnMode;
 
 /// Button icon resource paths for `AxisMode` variants (`0..=3`).
 pub const AXIS_ICONS: [&str; 4] = [
@@ -231,13 +233,30 @@ impl SetupOptions {
 
     /// Builds the four-mode configuration for campaign level `index`.
     pub fn from_level(index: usize) -> Option<SetupOptions> {
-        let info = graphwar_level_manager::level_info(index)?;
-        let modes: LevelModes = info.modes;
+        let info = LEVEL_INFO.get(index)?;
+        let m = info.modes;
+        let axis = match m.axis() {
+            0 => AxisMode::NoAxis,
+            1 => AxisMode::OnlyMain,
+            2 => AxisMode::EveryFive,
+            3 => AxisMode::EveryUnit,
+            _ => return None,
+        };
+        let function = match m.function() {
+            0 => FunctionMode::NormalFunction,
+            1 => FunctionMode::DiffEqFunction,
+            _ => return None,
+        };
+        let turns = match m.turn() {
+            0 => TurnMode::SequentialTurns,
+            1 => TurnMode::SimultaneousTurns,
+            _ => return None,
+        };
         Some(SetupOptions {
-            axis: modes.axis,
-            function: modes.function,
-            turns: modes.turns,
-            time: TimeMode::from_level_byte(modes.time_byte)?,
+            axis,
+            function,
+            turns,
+            time: TimeMode::from_level_byte(m.time())?,
         })
     }
 
@@ -381,12 +400,12 @@ impl PlayerEntry {
 
 /// Returns the player soldier count configured for campaign level `index`.
 pub fn campaign_soldier_count(index: usize) -> Option<u32> {
-    graphwar_level_manager::level_setup(index).map(|s| s.soldiers)
+    LEVEL_INFO.get(index).map(|l| l.soldiers)
 }
 
 /// Returns the optional turn limit configured for campaign level `index` (`Some(None)` if unlimited).
 pub fn campaign_turn_limit(index: usize) -> Option<Option<u32>> {
-    graphwar_level_manager::level_setup(index).map(|s| s.turn_limit)
+    LEVEL_INFO.get(index).map(|l| l.turn_limit)
 }
 
 /// Screen transition outcome triggered by setup start, cancel, or exit controls.
@@ -1720,10 +1739,11 @@ use std::rc::Rc;
 use godot::classes::{Control, IControl, LineEdit, PackedScene, RichTextLabel};
 use godot::prelude::*;
 
-use crate::graphwar_level_manager::{AxisMode, FunctionMode, TurnMode};
+use crate::graphwar_mode_manager::{AxisMode, FunctionMode};
 use crate::graphwar_setup_control::{
     self as setup, PlayerEntry, SetupOptions, Team, TimeMode, ROOM_DEFAULT_OPTIONS,
 };
+use crate::graphwar_turn_manager::TurnMode;
 
 /// All 11 scene node names queried during `GraphwarSetupControl::ready`.
 pub const ALL_GET_NODE_NAMES: [&str; 11] = [

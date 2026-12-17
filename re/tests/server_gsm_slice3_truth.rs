@@ -35,9 +35,11 @@ use gw2_rebuild::graphwar_game_server::{
 use gw2_rebuild::graphwar_game_state_manager::{
     ENDING_TO_SETUP_DELAY_TICKS,
 };
+use gw2_rebuild::_scaffold::level_catalog::{
+    runtime_config, runtime_config_by_name, setup_level_by_name, LEVELS, SETUPS,
+};
 use gw2_rebuild::graphwar_level_manager::{
-    GraphwarLevelManager, C04_TARGET_RESET_FLAGS, C04_TARGET_RESET_LEVELS, LEVELS, LEVEL_COUNT,
-    SETUPS,
+    C04_TARGET_RESET_FLAGS, C04_TARGET_RESET_LEVELS, LEVEL_COUNT,
 };
 use gw2_rebuild::graphwar_life_manager::LifeState;
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
@@ -84,7 +86,7 @@ fn c04_target_reset_flags_match_windows_fixture_and_three_platform_truth() {
             C04_TARGET_RESET_FLAGS[i], expected,
             "C04_TARGET_RESET_FLAGS[{i}] mismatch"
         );
-        let cfg = GraphwarLevelManager::runtime_config(i).expect("runtime_config");
+        let cfg = runtime_config(i).expect("runtime_config");
         assert_eq!(cfg.target_reset, expected, "runtime_config({i}) mismatch");
         if expected {
             enabled_indices.push(i);
@@ -105,19 +107,18 @@ fn c04_target_reset_flags_match_windows_fixture_and_three_platform_truth() {
 
 #[test]
 fn all_21_level_keys_and_campaign_settings() {
-    assert!(GraphwarLevelManager::setup_level_by_name("level_21").is_none());
-    assert!(GraphwarLevelManager::setup_level_by_name("level_0\n").is_none());
-    assert!(GraphwarLevelManager::setup_level_by_name("").is_none());
+    assert!(setup_level_by_name("level_21").is_none());
+    assert!(setup_level_by_name("level_0\n").is_none());
+    assert!(setup_level_by_name("").is_none());
 
     let bot_levels = [5usize, 9, 11, 14, 15, 18, 19, 20];
     let expected_bot_soldiers = [(5, 2), (9, 3), (11, 3), (14, 4), (15, 5), (18, 3), (19, 4), (20, 5)];
 
     for i in 0..LEVEL_COUNT {
         let key = format!("level_{i}");
-        let (idx, setup) =
-            GraphwarLevelManager::setup_level_by_name(&key).expect("valid level key");
+        let (idx, setup) = setup_level_by_name(&key).expect("valid level key");
         assert_eq!(idx, i);
-        let cfg = GraphwarLevelManager::runtime_config_by_name(&key).expect("runtime_config");
+        let cfg = runtime_config_by_name(&key).expect("runtime_config");
         assert_eq!(cfg.title, LEVELS[i].title);
         assert_eq!(cfg.modes, LEVELS[i].modes);
 

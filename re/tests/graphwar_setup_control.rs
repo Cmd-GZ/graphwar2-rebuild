@@ -6,9 +6,12 @@
 //!
 //! 地址口径：本文件的 `0x…` 一律 **ELF 虚拟地址**；REA/Ghidra = 本值 + `0x100000`。
 
-use gw2_rebuild::graphwar_level_manager::{self, AxisMode, FunctionMode, TurnMode};
+use gw2_rebuild::_scaffold::level_catalog;
+use gw2_rebuild::graphwar_level_manager;
+use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode};
 use gw2_rebuild::graphwar_root_node::Screen;
 use gw2_rebuild::graphwar_setup_control::*;
+use gw2_rebuild::graphwar_turn_manager::TurnMode;
 
 /// `fixtures/module_funcs.tsv` 里本模块的行（`tools/module_map.py` 生成）。
 fn fixture_funcs() -> Vec<u64> {
@@ -331,7 +334,7 @@ fn new_room_defaults_match_the_capture_and_the_keypress_experiment() {
 #[test]
 fn campaign_levels_take_their_four_cells_from_the_level_data() {
     for i in 0..graphwar_level_manager::LEVEL_COUNT {
-        let info = graphwar_level_manager::level_info(i).unwrap();
+        let info = level_catalog::level_info(i).unwrap();
         let opts = SetupOptions::from_level(i).expect("每关都该能换算四格");
         assert_eq!(opts.axis, info.modes.axis, "第 {i} 关 axis");
         assert_eq!(opts.function, info.modes.function, "第 {i} 关 function");

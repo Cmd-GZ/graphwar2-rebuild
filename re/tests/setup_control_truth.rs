@@ -14,7 +14,8 @@ use gw2_rebuild::graphwar_client_connection_handler::GraphwarClientConnectionHan
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
-use gw2_rebuild::graphwar_level_manager::{AxisMode, FunctionMode, TurnMode};
+use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode};
+use gw2_rebuild::graphwar_turn_manager::TurnMode;
 use gw2_rebuild::graphwar_setup_control::{
     chat_font_size_for_width, is_leader_local_from_players, lock_option_icon_path,
     make_chat_message_event_callback, make_chat_toggle_callback, make_game_state_event_callback,

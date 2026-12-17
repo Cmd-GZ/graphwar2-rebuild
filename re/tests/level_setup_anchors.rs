@@ -13,9 +13,12 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use gw2_rebuild::graphwar_level_manager::{
-    level_setup, GraphwarLevelManager, LevelSetup, ObstaclePreset, LEVEL_COUNT, SETUPS,
+use gw2_rebuild::_scaffold::level_catalog::{
+    level_setup, setup_level_by_name, LevelSetup, ObstaclePreset, LEVEL_0, LEVEL_1, LEVEL_10,
+    LEVEL_11, LEVEL_12, LEVEL_13, LEVEL_14, LEVEL_15, LEVEL_16, LEVEL_17, LEVEL_18, LEVEL_19,
+    LEVEL_2, LEVEL_20, LEVEL_3, LEVEL_4, LEVEL_5, LEVEL_6, LEVEL_7, LEVEL_8, LEVEL_9, SETUPS,
 };
+use gw2_rebuild::graphwar_level_manager::LEVEL_COUNT;
 
 /// 台账里一行。
 #[derive(Debug, Clone)]
@@ -134,27 +137,9 @@ fn anchor_ledger_covers_all_twenty_one_levels() {
 fn each_level_description_matches_the_binary_anchors() {
     let rows = load_anchors();
     let levels: [LevelSetup; LEVEL_COUNT] = [
-        GraphwarLevelManager::LEVEL_0,
-        GraphwarLevelManager::LEVEL_1,
-        GraphwarLevelManager::LEVEL_2,
-        GraphwarLevelManager::LEVEL_3,
-        GraphwarLevelManager::LEVEL_4,
-        GraphwarLevelManager::LEVEL_5,
-        GraphwarLevelManager::LEVEL_6,
-        GraphwarLevelManager::LEVEL_7,
-        GraphwarLevelManager::LEVEL_8,
-        GraphwarLevelManager::LEVEL_9,
-        GraphwarLevelManager::LEVEL_10,
-        GraphwarLevelManager::LEVEL_11,
-        GraphwarLevelManager::LEVEL_12,
-        GraphwarLevelManager::LEVEL_13,
-        GraphwarLevelManager::LEVEL_14,
-        GraphwarLevelManager::LEVEL_15,
-        GraphwarLevelManager::LEVEL_16,
-        GraphwarLevelManager::LEVEL_17,
-        GraphwarLevelManager::LEVEL_18,
-        GraphwarLevelManager::LEVEL_19,
-        GraphwarLevelManager::LEVEL_20,
+        LEVEL_0, LEVEL_1, LEVEL_2, LEVEL_3, LEVEL_4, LEVEL_5, LEVEL_6, LEVEL_7, LEVEL_8, LEVEL_9,
+        LEVEL_10, LEVEL_11, LEVEL_12, LEVEL_13, LEVEL_14, LEVEL_15, LEVEL_16, LEVEL_17, LEVEL_18,
+        LEVEL_19, LEVEL_20,
     ];
     assert_eq!(levels.len(), LEVEL_COUNT);
     for (lv, got) in levels.iter().enumerate() {
@@ -192,11 +177,7 @@ fn each_level_description_matches_the_binary_anchors() {
 #[test]
 fn setups_table_is_indexed_by_level_name() {
     let dispatch = (0..LEVEL_COUNT)
-        .map(|i| {
-            GraphwarLevelManager::setup_level_by_name(&format!("level_{i}"))
-                .unwrap()
-                .1
-        })
+        .map(|i| setup_level_by_name(&format!("level_{i}")).unwrap().1)
         .collect::<Vec<_>>();
     for (i, want) in dispatch.iter().enumerate() {
         let from_table = &SETUPS[i];
@@ -231,14 +212,14 @@ fn setups_table_is_indexed_by_level_name() {
 fn dispatch_covers_exactly_the_twenty_one_levels() {
     for i in 0..LEVEL_COUNT {
         assert!(
-            GraphwarLevelManager::setup_level_by_name(&format!("level_{}", i)).is_some(),
+            setup_level_by_name(&format!("level_{}", i)).is_some(),
             "关 {i} 的臂丢了"
         );
     }
     assert!(
-        GraphwarLevelManager::setup_level_by_name(&format!("level_{}", LEVEL_COUNT)).is_none(),
+        setup_level_by_name(&format!("level_{}", LEVEL_COUNT)).is_none(),
         "第 22 关不该有臂"
     );
-    assert!(GraphwarLevelManager::setup_level_by_name(&format!("level_{}", 9999)).is_none());
+    assert!(setup_level_by_name(&format!("level_{}", 9999)).is_none());
     assert!(level_setup(LEVEL_COUNT).is_none());
 }

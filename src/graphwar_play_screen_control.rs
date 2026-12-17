@@ -156,14 +156,6 @@ pub const VICTORY_LABELS: [&str; 2] = ["TeamVictoryLabel", "SelfVictoryLabel"];
 pub const VICTORY_ICONS: [&str; 3] = ["SkinIcon", "FaceIcon", "HatIcon"];
 
 use crate::graphwar_game_state_manager::GraphwarGameResult;
-pub use crate::graphwar_game_state_manager::{
-    LevelKind, LevelRules, MatchState, Verdict, TARGET_TEAM,
-};
-
-#[cfg(all(test, not(feature = "player-build")))]
-use crate::graphwar_game_state_manager::{
-    LifecycleSnapshot, PlannedKill, ShotEvent, ShotLifecycle, ShotPhase,
-};
 
 /// Outcome of a single turn-clock check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

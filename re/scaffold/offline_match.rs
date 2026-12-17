@@ -65,7 +65,10 @@
 //! [`crate::graphwar_game_state_manager`]。顺序和同时回合均有原版房间对拍。
 
 use crate::graphwar_computer_player_manager::SoldierBotData;
-use crate::graphwar_function_evolutionator::{self, SoldierEvolver, SoldierFunctions, SoldierTurn, VarMode};
+use crate::graphwar_function_evolutionator::{self, VarMode};
+use crate::_scaffold::offline_evolution::{
+    ScoringContext, SoldierEvolver, SoldierFunctions, SoldierTurn,
+};
 use crate::graphwar_life_manager::LifeState;
 use crate::graphwar_mode_manager::FunctionMode;
 use crate::graphwar_path_calculator::Mode;
@@ -1247,7 +1250,7 @@ impl OfflineMatch {
             let team_pairs: Vec<(i64, u8)> = teams.iter().filter_map(|(&id, &wire)| {
                 graphwar_turn_manager::Team::from_id(wire).map(|t| (id, u8::from(t.flip())))
             }).collect();
-            let ctx = graphwar_function_evolutionator::ScoringContext {
+            let ctx = ScoringContext {
                 x0,
                 y0,
                 flip,
