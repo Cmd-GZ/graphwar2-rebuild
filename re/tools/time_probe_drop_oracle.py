@@ -21,6 +21,7 @@ PRINT_SLOT = 0x9ba770
 DEALLOC_SLOT = 0x9ba5a0
 STRING_FMT_SHIM = 0x497500
 F64_FMT_SLOT = 0x9bad00
+FMT_WRITE = 0x924da0
 TEMPLATE_ADDR = 0x1b7989
 TEMPLATE_BYTES = b'\xc0\x05: dt:\xc0\x01\n\x00'
 THRESHOLD_ADDR = 0x19fdc0
@@ -44,11 +45,61 @@ class TimeProbeDropOracle(LinuxOracle):
         self.active_probe = None
         self.printed = []
         self.deallocs = []
+        self._fmt_out = bytearray()
+
+        # Synthetic dyn core::fmt::Write vtable: [drop, size, align, write_str, write_char, write_fmt].
+        self._write_str_stub = self.alloc(16)
+        self._write_char_stub = self.alloc(16)
+        self._unexpected_fmt_stub = self.alloc(16)
+        self.wr(self._write_str_stub, b'\xc3' * 16)
+        self.wr(self._write_char_stub, b'\xc3' * 16)
+        self.wr(self._unexpected_fmt_stub, b'\xc3' * 16)
+        self._fmt_vtable = self.alloc(48)
+        self.wr(
+            self._fmt_vtable,
+            struct.pack(
+                '<6Q',
+                self._unexpected_fmt_stub,
+                8,
+                8,
+                self._write_str_stub,
+                self._write_char_stub,
+                self._unexpected_fmt_stub,
+            ),
+        )
+        self._fmt_writer = self.alloc(8)
 
         self.trace(ENTRY, lambda _uc, pc: self.visits.append(pc))
         self.hook(self.rq(ELAPSED_SLOT), self._elapsed)
         self.hook(self.rq(PRINT_SLOT), self._print)
         self.hook(self.rq(DEALLOC_SLOT), self._dealloc)
+        self.hook(self._write_str_stub, self._fmt_write_str)
+        self.hook(self._write_char_stub, self._fmt_write_char)
+        self.hook(self._unexpected_fmt_stub, self._fmt_unexpected)
+
+    def _fmt_write_str(self, uc):
+        ptr = uc.reg_read(SI)
+        length = uc.reg_read(DX)
+        if length:
+            self._fmt_out.extend(self.rd(ptr, length))
+        return 0
+
+    def _fmt_write_char(self, uc):
+        self._fmt_out.extend(chr(uc.reg_read(SI) & 0xffffffff).encode('utf-8'))
+        return 0
+
+    def _fmt_unexpected(self, _uc):
+        raise AssertionError('unexpected dyn core::fmt::Write vtable call')
+
+    def _render_args(self, tmpl, str_ptr, str_fmt, dt_raw, dt_fmt):
+        dt_slot = self.alloc(8)
+        self.wr(dt_slot, dt_raw)
+        args_slot = self.alloc(32)
+        self.wr(args_slot, struct.pack('<4Q', str_ptr, str_fmt, dt_slot, dt_fmt))
+        self._fmt_out.clear()
+        rc = self.invoke(FMT_WRITE, self._fmt_writer, self._fmt_vtable, tmpl, args_slot)
+        assert (rc & 0xff) == 0, f'core::fmt::write returned err {rc:#x}'
+        return self._fmt_out.decode('utf-8')
 
     def _elapsed(self, uc):
         assert uc.reg_read(DI) == self.active_probe + 0x18
@@ -68,11 +119,15 @@ class TimeProbeDropOracle(LinuxOracle):
         dt_raw = self.rd(dt_ptr, 8)
         dt = struct.unpack('<d', dt_raw)[0]
         self.printed.append(dict(
+            tmpl=tmpl,
+            str_ptr=str_ptr,
+            str_fmt=str_fmt,
+            dt_fmt=dt_fmt,
             name=text,
             cap=cap,
             dt=dt,
+            dt_raw=dt_raw,
             dt_bits=dt_raw.hex(),
-            formatted=f'{text}: dt:{dt}\n',
         ))
 
     def _dealloc(self, uc):
@@ -113,7 +168,11 @@ class TimeProbeDropOracle(LinuxOracle):
         assert bool(self.printed) == expected_print
         if expected_print:
             assert len(self.printed) == 1
-            assert self.printed[0]['dt_bits'] == struct.pack('<d', expected_dt).hex()
+            rec = self.printed[0]
+            assert rec['dt_bits'] == struct.pack('<d', expected_dt).hex()
+            rec['formatted'] = self._render_args(
+                rec['tmpl'], rec['str_ptr'], rec['str_fmt'], rec['dt_raw'], rec['dt_fmt']
+            )
 
         return dict(
             case=case_name,
