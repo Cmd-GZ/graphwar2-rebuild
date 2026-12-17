@@ -9,7 +9,7 @@ use crate::{
     Token, STEP_DEFAULT, LENGTH_TOL, MAX_ABS_X, MAX_ABS_Y, MAX_BISECT_STEPS, TOTAL_LEN,
 };
 
-#[doc(hidden)]
+#[cfg(not(feature = "player-build"))] #[doc(hidden)]
 pub use crate::_scaffold::shot_settle as settle;
 
 /// Computes the vertical offset `c = y0 - f(+/-x0)` so that `f(x) + c` passes through `(x0, y0)`.
@@ -157,7 +157,7 @@ impl GraphwarShotCalculator {
     ) -> Vec<(f64, f64)> {
         use crate::math_function::hypot;
         let evaluate = |x, y| {
-            #[cfg(test)]
+            #[cfg(all(test, not(feature = "player-build")))]
             crate::_scaffold::sampler::truth::record(x, y, 0.0);
             function.evaluate(x, y, 0.0)
         };

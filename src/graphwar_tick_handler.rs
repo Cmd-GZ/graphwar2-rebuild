@@ -93,10 +93,10 @@ impl Default for GraphwarTickHandler {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "player-build")))]
 use crate::_scaffold::replay::player_truth::read_clock;
 
-#[cfg(not(test))]
+#[cfg(any(not(test), feature = "player-build"))]
 fn read_clock() -> Instant {
     Instant::now()
 }

@@ -2,7 +2,7 @@
 //! Coordinates lobby setup, turn deadlines, function calculation/synchronization, trajectory execution, and win/draw resolution.
 
 use crate::events::Event;
-#[cfg(test)]
+#[cfg(all(test, not(feature = "player-build")))]
 use crate::game::Match;
 use crate::graphwar_color_manager::GraphwarColorManager;
 use crate::graphwar_effect_manager::{EffectInfo, EffectType, GraphwarEffectManager};
@@ -35,13 +35,6 @@ use self::GraphwarGameState as GameState;
 #[cfg(not(feature = "player-build"))]
 #[doc(hidden)]
 pub use crate::_scaffold::re_meta::graphwar_game_state_manager::*;
-#[cfg(feature = "player-build")]
-#[doc(hidden)]
-#[path = "../re/scaffold/re_meta/graphwar_game_state_manager.rs"]
-mod _re_meta_player_compat;
-#[cfg(feature = "player-build")]
-#[doc(hidden)]
-pub use _re_meta_player_compat::SUBSCRIBED_EVENTS;
 
 /// Eight-phase room and match lifecycle shared across server, client, and protocol events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -75,10 +68,12 @@ impl GraphwarGameState {
         Self::Disconnected,
     ];
 
+    /// Returns the zero-based state index (`0..=7`).
     pub const fn index(self) -> u8 {
         self.as_u8()
     }
 
+    /// Converts a raw discriminant byte into a `GraphwarGameState`.
     pub const fn from_u8(raw: u8) -> Option<Self> {
         if (raw as usize) < Self::VARIANTS.len() {
             Some(Self::VARIANTS[raw as usize])
@@ -112,6 +107,7 @@ impl GraphwarGameState {
         }
     }
 
+    /// Parses a wire protocol state name into a `GraphwarGameState`.
     pub fn from_str(s: &str) -> Option<Self> {
         Self::VARIANTS.into_iter().find(|state| state.as_str() == s)
     }
@@ -185,16 +181,18 @@ pub const fn time_mode_turn_ticks(mode: TimeMode) -> Option<u32> {
     }
 }
 
+/// Alias for [`crate::graphwar_shot_calculator::GraphwarShotResult`].
 pub use crate::graphwar_shot_calculator::GraphwarShotResult as ShotResult;
 
 /// Scheduled callback invoked on a target simulation tick.
 pub type TickTrigger = Box<dyn FnMut(&mut GraphwarGameStateManager)>;
 
-pub use crate::_scaffold::offline_events::GsmEvents;
+#[cfg(not(feature = "player-build"))] pub use crate::_scaffold::offline_events::GsmEvents;
 
 /// Authoritative or mirrored room and match state manager.
 #[repr(C)]
 pub struct GraphwarGameStateManager {
+    /// Current room display name.
     pub game_name: String,
     /// Admitted connection IDs tracked for synchronization and `-skip` voting.
     pub players: Vec<u32>,
@@ -212,6 +210,7 @@ pub struct GraphwarGameStateManager {
     pub disconnection_reason: Option<String>,
     /// Target tick after which the server automatically transitions from `EndingGame` back to `Setup`.
     pub return_to_setup_tick: Option<u32>,
+    /// Optional maximum turn limit for campaign or timed matches.
     pub turn_limit: Option<u32>,
     self_weak: Weak<RefCell<Self>>,
     event_queue: Rc<RefCell<GraphwarEventQueue>>,
@@ -226,6 +225,7 @@ pub struct GraphwarGameStateManager {
     pub lock: bool,
     /// Decided match result once `EndingGame` is entered.
     pub winner: Option<GraphwarGameResult>,
+    /// Current room and match lifecycle phase.
     pub state: GraphwarGameState,
 }
 

@@ -1,5 +1,12 @@
 //! Type-erased module registry (`GraphwarModuleContainer`) storing shared
 //! `Rc<RefCell<M>>` game managers keyed by `TypeId`.
+//!
+//! Both client and embedded server containers own their manager singletons through
+//! this table while managers hold a `Weak<RefCell<Self>>` back-reference for
+//! cross-manager lookups without forming strong reference cycles.
+//!
+//! Managers are registered once during container initialization and queried by concrete type.
+//! Lookups downcast the type-erased `Rc<dyn Any>` handle back to `Rc<RefCell<M>>`.
 
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
@@ -10,17 +17,10 @@ use std::rc::{Rc, Weak};
 #[doc(hidden)]
 pub use crate::_scaffold::re_meta::graphwar_module_container::*;
 
-#[cfg(feature = "player-build")]
-#[doc(hidden)]
-#[path = "../re/scaffold/re_meta/graphwar_module_container.rs"]
-mod _player_build_re_meta;
-#[cfg(feature = "player-build")]
-#[doc(hidden)]
-pub use _player_build_re_meta::*;
-
 /// Type-erased registry mapping each manager type `M` to its shared `Rc<RefCell<M>>`.
 #[derive(Default)]
 pub struct GraphwarModuleContainer {
+    /// Registered manager instances indexed by concrete `TypeId`.
     modules: HashMap<TypeId, Rc<dyn Any>>,
 }
 

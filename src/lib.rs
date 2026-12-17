@@ -133,5 +133,14 @@ pub use function_token::FunctionToken as Token;
 pub mod _scaffold;
 #[doc(hidden)]
 pub use _scaffold::token::Function;
+#[cfg(not(feature = "player-build"))]
 #[doc(hidden)]
 pub use _scaffold::{events, offline_match as game, plane, server, turnstate};
+#[cfg(feature = "player-build")]
+#[doc(hidden)]
+pub use _scaffold::{events, plane, turnstate};
+#[cfg(feature = "player-build")]
+#[doc(hidden)]
+pub mod game {
+    pub use crate::graphwar_game_state_manager::GraphwarGameStateManager;
+}

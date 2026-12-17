@@ -94,7 +94,7 @@ impl GraphwarReplayPlayer {
     // Updates cursor before cloning and delivering the event to the target.
     fn dispatch<T: ReplayInjectTarget>(&mut self, index: usize, target: &mut T) {
         self.cursor = Some(index);
-        #[cfg(test)]
+        #[cfg(all(test, not(feature = "player-build")))]
         crate::_scaffold::replay::player_truth::observe(self, target);
         target.dispatch_replay_event(&self.events[index]);
     }
@@ -205,6 +205,98 @@ impl GraphwarReplayPlayer {
         if target.tick_handler_base_nanos() == crate::graphwar_tick_handler::NANOS_PER_SECOND {
             target.freeze_tick_handler();
         }
+    }
+}
+
+/// Target interface driven by [`GraphwarReplayPlayer`] during playback and checkpoint seeks.
+pub trait ReplayInjectTarget {
+    /// Dispatches a recorded server event without pumping the local event handler.
+    fn dispatch_replay_event(&mut self, ev: &EventInfo);
+    /// Pumps queued local events through the client event handler.
+    fn process_replay_events(&mut self);
+    /// Returns the current `GraphwarGameState` discriminant byte.
+    fn game_state_byte(&self) -> u8;
+    /// Returns the current simulation tick without sampling the wall clock.
+    fn tick_handler_tick(&self) -> u32;
+    /// Sets the tick counter directly without modifying accumulated duration or clock base.
+    fn set_tick_handler_tick(&mut self, tick: u32);
+    /// Advances the tick handler by one tick regardless of pause state without pumping events.
+    fn tick_handler_step(&mut self);
+    /// Runs a single game client simulation step during seek catch-up.
+    fn game_client_step(&mut self);
+    /// Re-anchors the clock base to the current monotonic time while preserving pause state.
+    fn sync_tick_clock(&mut self);
+    /// Returns the pause sentinel nanos (`NANOS_PER_SECOND` when unpaused).
+    fn tick_handler_base_nanos(&self) -> u32;
+    /// Freezes the tick handler at the current monotonic instant.
+    fn freeze_tick_handler(&mut self);
+    /// Toggles pause state while preserving sub-tick phase across pause intervals.
+    fn toggle_tick_clock(&mut self);
+}
+
+impl ReplayInjectTarget for crate::graphwar_game_client::GraphwarGameClient {
+    fn dispatch_replay_event(&mut self, ev: &EventInfo) {
+        self.inject_event(ev.event.clone());
+    }
+
+    fn process_replay_events(&mut self) {
+        self.process_events();
+    }
+
+    fn game_state_byte(&self) -> u8 {
+        self.get_module::<crate::graphwar_game_state_manager::GraphwarGameStateManager>()
+            .borrow()
+            .game_state() as u8
+    }
+
+    fn tick_handler_tick(&self) -> u32 {
+        self.get_module::<crate::graphwar_tick_handler::GraphwarTickHandler>()
+            .borrow()
+            .current_tick()
+    }
+
+    fn set_tick_handler_tick(&mut self, tick: u32) {
+        self.get_module::<crate::graphwar_tick_handler::GraphwarTickHandler>()
+            .borrow_mut()
+            .set_tick(tick);
+    }
+
+    fn tick_handler_step(&mut self) {
+        self.get_module::<crate::graphwar_tick_handler::GraphwarTickHandler>()
+            .borrow_mut()
+            .tick();
+    }
+
+    fn game_client_step(&mut self) {
+        self.tick();
+    }
+
+    fn sync_tick_clock(&mut self) {
+        self.get_module::<crate::graphwar_tick_handler::GraphwarTickHandler>()
+            .borrow_mut()
+            .sync_to_now();
+    }
+
+    fn tick_handler_base_nanos(&self) -> u32 {
+        let tick = self.get_module::<crate::graphwar_tick_handler::GraphwarTickHandler>();
+        let clock = tick.borrow();
+        clock
+            .frozen_now
+            .map_or(crate::graphwar_tick_handler::NANOS_PER_SECOND, |now| {
+                now.saturating_duration_since(clock.base).subsec_nanos()
+            })
+    }
+
+    fn freeze_tick_handler(&mut self) {
+        self.get_module::<crate::graphwar_tick_handler::GraphwarTickHandler>()
+            .borrow_mut()
+            .pause();
+    }
+
+    fn toggle_tick_clock(&mut self) {
+        self.get_module::<crate::graphwar_tick_handler::GraphwarTickHandler>()
+            .borrow_mut()
+            .toggle_pause();
     }
 }
 

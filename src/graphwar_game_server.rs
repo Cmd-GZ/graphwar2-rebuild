@@ -1,34 +1,33 @@
 //! Embedded local game server thread, 20-manager 60 Hz event loop, room info snapshot publisher,
 //! and standalone single-connection match server harness.
 
-use crate::_scaffold::protocol::{parse_message, Frame, RawMessage};
 use crate::_scaffold::rng::ChaCha12;
-use crate::game::{AiConfig, GraphwarGameStateManager, Match, PopScope, TurnStart};
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
-use crate::graphwar_function_evolutionator::VarMode;
 use crate::graphwar_game_info::GameInfo;
-use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
-use crate::graphwar_level_generator;
+use crate::graphwar_game_state_manager::{GraphwarGameState as GameState, GraphwarGameStateManager};
 use crate::graphwar_mode_manager::GraphwarModeManager;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_player_manager::GraphwarPlayerManager;
 use crate::graphwar_server_connection_handler::{GraphwarServerConnectionHandler, ServerListener};
-use crate::graphwar_shot_calculator::settle::Target;
-use crate::graphwar_turn_manager::{SkipReason, Team, TurnManager};
-use crate::server::{on_new_connection, on_tick_request, RoomState};
+use crate::graphwar_turn_manager::TurnManager;
 
 use std::cell::RefCell;
-use std::io::{Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::rc::Rc;
 use std::str::FromStr;
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::Instant;
-
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_game_server::*;
+#[cfg(not(feature = "player-build"))] #[doc(hidden)] pub use crate::_scaffold::re_meta::graphwar_game_server::*;
+#[cfg(not(feature = "player-build"))] pub use standalone_harness::*;
+#[cfg(not(feature = "player-build"))] mod standalone_harness {
+    use crate::_scaffold::{protocol::{parse_message, Frame, RawMessage}, rng::ChaCha12};
+    use crate::game::{AiConfig, Match, PopScope, TurnStart};
+    use crate::graphwar_function_evolutionator::VarMode;
+    use crate::graphwar_level_generator;
+    use crate::graphwar_shot_calculator::settle::Target;
+    use crate::graphwar_turn_manager::{SkipReason, Team};
+    use crate::server::{on_new_connection, on_tick_request, RoomState};
+    use std::io::{Read, Write}; use std::net::{TcpListener, TcpStream}; use std::time::Instant;
 
 /// Configuration for the standalone single-connection match server harness.
 pub struct Config {
@@ -656,6 +655,7 @@ fn serve(sock: &mut TcpStream, cfg: &Config, addr: String) -> std::io::Result<(S
     }
     eprintln!("DONE");
     Ok((addr, log))
+}
 }
 
 /// Error message logged when the server thread exits before sending its bound port.

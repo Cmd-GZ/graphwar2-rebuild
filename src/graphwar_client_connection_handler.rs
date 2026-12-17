@@ -9,14 +9,14 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crate::game::GraphwarGameStateManager;
+use crate::graphwar_game_state_manager::GraphwarGameStateManager;
 use crate::graphwar_event::{self as ge, ConnectionRemovedEvent, GraphwarEvent};
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_remote_event_handler::GraphwarRemoteEventHandler;
-#[cfg(test)]
+#[cfg(all(test, not(feature = "player-build")))]
 use crate::graphwar_remote_event_handler::ModuleContainerRemoteHost;
 use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead};
 use crate::weak_caller::WeakCaller;
@@ -24,13 +24,6 @@ use crate::weak_caller::WeakCaller;
 #[cfg(not(feature = "player-build"))]
 #[doc(hidden)]
 pub use crate::_scaffold::re_meta::graphwar_client_connection_handler::*;
-#[cfg(feature = "player-build")]
-#[doc(hidden)]
-#[path = "../re/scaffold/re_meta/graphwar_client_connection_handler.rs"]
-mod _re_meta_player_compat;
-#[cfg(feature = "player-build")]
-#[doc(hidden)]
-pub use _re_meta_player_compat::Link;
 
 /// Four-state client transport lifecycle stored inside `Arc<Mutex<ConnectionState>>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +40,7 @@ pub enum ConnectionState {
 }
 
 impl ConnectionState {
+    /// Number of valid `ConnectionState` discriminants.
     pub const COUNT: u8 = 4;
 
     /// Converts a raw state byte (`0..=3`) into a `ConnectionState`.
@@ -60,6 +54,7 @@ impl ConnectionState {
         }
     }
 
+    /// Returns the raw discriminant byte (`0..=3`).
     pub const fn as_u8(self) -> u8 {
         self as u8
     }
@@ -124,9 +119,11 @@ pub const SUBSCRIBED_EVENT_COUNT: usize = FORWARDED_REQUEST_EVENTS.len() + 2;
 
 /// Stream abstraction supporting timed connection establishment and non-blocking reads/writes.
 pub trait Transport: PeekRead + Write {
+    /// Connects to `addr` with a bounded timeout.
     fn connect_timeout(addr: &SocketAddr, timeout: Duration) -> io::Result<Self>
     where
         Self: Sized;
+    /// Configures non-blocking I/O mode on the stream.
     fn set_nonblocking(&mut self, nonblocking: bool) -> io::Result<()>;
 }
 
@@ -143,8 +140,11 @@ impl Transport for TcpStream {
 /// Environment captured by the background connection thread spawned in `connect()`.
 #[repr(C)]
 pub struct ConnectThreadEnv<S> {
+    /// Target server socket address.
     pub addr: SocketAddr,
+    /// Shared framed stream slot populated on success.
     pub stream: Arc<Mutex<Option<GraphwarStreamBuffer<S>>>>,
+    /// Shared connection state updated by the connect worker.
     pub state: Arc<Mutex<ConnectionState>>,
 }
 

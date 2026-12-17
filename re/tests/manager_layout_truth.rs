@@ -370,6 +370,7 @@ fn core_non_gdext_structs_have_exact_or_documented_layouts_and_zero_diagnostic_b
 }
 
 #[test]
+#[cfg(not(feature = "player-build"))]
 fn backend_sidecar_diagnostics_isolate_instances_and_clean_up_on_drop() {
     let mut a = GraphwarBackend::default();
     let b = GraphwarBackend::default();

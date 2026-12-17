@@ -19,24 +19,33 @@
 
 #[cfg(not(feature = "player-build"))]
 pub mod re_meta;
+#[cfg(not(feature = "player-build"))]
 pub mod ai_explain;
+#[cfg(not(feature = "player-build"))]
 pub mod api;
 pub mod events;
 pub mod history_probe;
+#[cfg(not(feature = "player-build"))]
 pub mod level_catalog;
+#[cfg(not(feature = "player-build"))]
 pub mod offline_evolution;
+#[cfg(not(feature = "player-build"))]
 pub mod offline_game_rules;
+#[cfg(not(feature = "player-build"))]
 pub mod offline_match;
 pub mod plane;
 pub mod receive_probe;
+#[cfg(not(feature = "player-build"))]
 pub mod server;
 pub mod server_scope;
+#[cfg(not(feature = "player-build"))]
 pub mod shot_settle;
 #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
 pub(crate) mod elf_math;
 pub mod obstacle_probe;
 pub mod player_config_file;
 pub mod player_screen_host;
+#[cfg(not(feature = "player-build"))]
 pub mod player_showcase_model;
 // ⚠️ **这不是原版的东西**：原版 Windows 构建把 x87 的 `exp`/`log`/`pow` 静态链进 DLL
 // （UCRT 与 MinGW 在取整、整数幂、NaN 载荷上不同），这里是 mingw-w64 v12.0.0
@@ -61,7 +70,9 @@ pub(crate) mod function_math {
 // （`0x50a080` @`0x4bf6c3`）+ 归一化 `32767.0f`（`0x4c08f6`）。这里复现 hound 所需子集：只收 PCM 16-bit 单声道，其余显式报错。
 // 纯逻辑、无 gdext ⇒ `cargo test` 直接测（文件末尾有 6 条）。
 pub mod audio_wav;
+#[cfg(not(feature = "player-build"))]
 pub mod axis_drawer_class;
+#[cfg(not(feature = "player-build"))]
 pub mod broker;
 pub mod room_server_room_provider;
 pub mod server_broker_http_handler;
@@ -69,12 +80,15 @@ pub mod server_broker_provider_connection;
 pub mod server_broker_room_provider_handler;
 pub mod server_broker_request_connection;
 pub mod server_broker_room_request_handler;
+#[cfg(not(feature = "player-build"))]
 pub(crate) mod broker_runtime;
 pub mod lan_runtime;
+#[cfg(not(feature = "player-build"))]
 pub mod capi;
+#[cfg(not(feature = "player-build"))]
 pub mod diffconv;
 // 棋盘持有两个普通 Rust 绘制器。供 GDScript 验收的读写接口集中在这里。
-#[cfg(feature = "gdext-bindings")]
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 pub mod plane_probes;
 // T57：`entity_drawer_class` 的 gdext 节点类已搬回 `src/entity_drawer.rs` —— 原版把 `#[derive(GodotClass)]`
 // struct 与方法体写在同一个 `entity_drawer.rs` 里（`panic::Location` 为证）。
@@ -101,9 +115,10 @@ pub mod plane_probes;
 // 打开 `gdext-bindings` 时用官方 gdext 那份（`gdext_mod.rs`），关掉手写这份。
 #[cfg(not(feature = "gdext-bindings"))]
 pub mod gdext;
+#[cfg(not(feature = "player-build"))]
 pub mod gdext_class;
 // 官方 gdext 版的绑定层骨架（`docs/18-build.md` §10）。默认不编译，不引入任何依赖。
-#[cfg(feature = "gdext-bindings")]
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 pub mod gdext_mod;
 
 #[cfg(feature = "gdext-bindings")]
@@ -175,16 +190,19 @@ pub mod protocol;
 pub mod remote;
 // 模块容器装载器 + 3 个 manager 的真装配（`docs/16-client.md` §38）：按 `TypeId` 把
 // `GameStateManager` / `TurnManager` / `PlayerManager` 装进 `GraphwarModuleContainer`。
-#[cfg(feature = "gdext-bindings")]
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 pub mod root_wiring;
+#[cfg(not(feature = "player-build"))]
 pub(crate) mod tick_probe;
 // Offline delta-driven playback used by analysis and regression tests.
 // The live root uses GraphwarBackend, GraphwarReplayPlayer and the client clock.
+#[cfg(not(feature = "player-build"))]
 pub mod replay_driver;
 // 旧 `GwReplayDriver` 的 GDExtension 测试入口。只在
 // `gdext-bindings` 下编译。
 #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 pub mod replay_driver_class;
+#[cfg(not(feature = "player-build"))]
 pub mod recording;
 pub mod replay;
 pub mod replay_inflate;
@@ -192,9 +210,46 @@ pub mod replay_store;
 pub mod replay_screen;
 // 回放**列表行**的元数据（关卡名 / 四个模式 / 文件名时间戳），纯逻辑，
 // `cargo test` 直接测。Wave 4 Slice 3A 已退役 `replay_meta_class`（实时 `LiveReplayScreenControl` 已接管）。
+#[cfg(not(feature = "player-build"))]
 pub mod replay_meta;
+#[cfg(not(feature = "player-build"))]
 pub mod replaydiff;
+#[cfg(feature = "player-build")]
+pub mod replaydiff {
+    /// Minimal IEEE CRC-32 helper retained for `gw2-re --features player-build` replay truth checks
+    /// while isolating the full offline replaydiff engine from `player-build`.
+    pub mod gz {
+        fn crc32_table() -> &'static [u32; 256] {
+            static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
+            TABLE.get_or_init(|| {
+                let mut t = [0u32; 256];
+                for (i, slot) in t.iter_mut().enumerate() {
+                    let mut c = i as u32;
+                    for _ in 0..8 {
+                        c = if c & 1 != 0 {
+                            0xEDB8_8320 ^ (c >> 1)
+                        } else {
+                            c >> 1
+                        };
+                    }
+                    *slot = c;
+                }
+                t
+            })
+        }
+
+        pub fn crc32(data: &[u8]) -> u32 {
+            let t = crc32_table();
+            let mut c = 0xFFFF_FFFFu32;
+            for &b in data {
+                c = t[((c ^ b as u32) & 0xFF) as usize] ^ (c >> 8);
+            }
+            c ^ 0xFFFF_FFFF
+        }
+    }
+}
 pub mod id_probe;
+#[cfg(not(feature = "player-build"))]
 pub mod offline_events;
 pub mod offline_handshake;
 
@@ -206,5 +261,5 @@ pub mod token;
 pub mod turn_probe;
 pub mod turnstate;
 
-#[cfg(feature = "gdext-bindings")]
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 pub(crate) mod lan_vbox_probe;

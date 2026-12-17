@@ -4,16 +4,22 @@
 //! 客户端加载走 `GraphwarReplayReader`，播放走 `GraphwarReplayPlayer`。
 //! 离线时钟的倍速、快照和跳转行为不用于推断原版逻辑。
 
+#[cfg(not(feature = "player-build"))]
 use crate::graphwar_game_recorder::EventInfo;
-use crate::graphwar_replay_player::GAME_STATE_GATE_LIMIT;
+#[cfg(not(feature = "player-build"))]
+use crate::graphwar_replay_player::{ReplayInjectTarget, GAME_STATE_GATE_LIMIT};
+#[cfg(not(feature = "player-build"))]
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(not(feature = "player-build"))]
 use std::path::Path;
 
 use crate::_scaffold::protocol::{self, RawMessage};
 
+#[cfg(not(feature = "player-build"))]
 pub use crate::_scaffold::replay_inflate::{gunzip, is_gzip, InflateError};
 
 /// gzip 解压 / 文件读取层面失败的原因。
+#[cfg(not(feature = "player-build"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplayError {
     /// 读不到文件。
@@ -26,6 +32,7 @@ pub enum ReplayError {
     Empty,
 }
 
+#[cfg(not(feature = "player-build"))]
 impl ReplayError {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -99,6 +106,7 @@ impl ReplayEvent {
 }
 
 /// 解析出来的一局回放。
+#[cfg(not(feature = "player-build"))]
 #[derive(Debug, Clone, Default)]
 pub struct Replay {
     /// 按**文件顺序**（不排序）的事件序列。
@@ -115,6 +123,7 @@ pub struct Replay {
     pub targets: BTreeSet<i64>,
 }
 
+#[cfg(not(feature = "player-build"))]
 impl Replay {
     /// 从原始字节解析（自动识别 gzip / 明文）。
     pub fn parse_bytes(bytes: &[u8]) -> Result<Replay, ReplayError> {
@@ -208,6 +217,7 @@ impl Replay {
 // ---------------------------------------------------------------------------
 
 /// 一个圆（障碍 / 洞 / 实体位置）。`r` = 半径（棋盘单位）。
+#[cfg(not(feature = "player-build"))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Circle {
     pub x: f64,
@@ -216,6 +226,7 @@ pub struct Circle {
 }
 
 /// 一次开火（`FunctionPoints`）—— 回放里**没有**完整弹道点序列，只有起点与 `end_x`。
+#[cfg(not(feature = "player-build"))]
 #[derive(Debug, Clone, PartialEq)]
 pub struct FiredShot {
     pub tick: i64,
@@ -229,6 +240,7 @@ pub struct FiredShot {
 }
 
 /// 一条特效（`EffectInfo`）。
+#[cfg(not(feature = "player-build"))]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Effect {
     pub tick: i64,
@@ -241,6 +253,7 @@ pub struct Effect {
 /// 某一 tick 的局面。
 ///
 /// 诊断状态按 [`ReplayState::apply`] 推进，名字、归属和靶子集合由文件预扫描提供。
+#[cfg(not(feature = "player-build"))]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ReplayState {
     pub tick: i64,
@@ -292,6 +305,7 @@ pub struct ReplayState {
     pub names: BTreeMap<i64, String>,
 }
 
+#[cfg(not(feature = "player-build"))]
 impl ReplayState {
     pub fn new(
         names: &BTreeMap<i64, String>,
@@ -646,6 +660,7 @@ pub fn parse_line(line: &str) -> Option<ReplayEvent> {
 // ---------------------------------------------------------------------------
 
 /// tick 时钟（`docs/35` §2：**精确 60 ticks/秒**）。
+#[cfg(not(feature = "player-build"))]
 pub const TICKS_PER_SECOND: i64 = 60;
 
 /// 按 tick 推进的播放器：游标 + 累加局面。
@@ -655,6 +670,7 @@ pub const TICKS_PER_SECOND: i64 = 60;
 /// * 把 `事件.tick <= tick` 的事件按**文件顺序**逐条 apply，并记录本帧消费了哪些下标；
 /// * 跳到任意 tick = 从头重放（1500 条事件，代价可忽略），换来"状态永远等于
 ///   [`Replay::state_at`]"，不会有增量重放的漂移。
+#[cfg(not(feature = "player-build"))]
 #[derive(Debug, Clone)]
 pub struct ReplayPlayer {
     pub replay: Replay,
@@ -679,6 +695,7 @@ pub struct ReplayPlayer {
     last_tick: i64,
 }
 
+#[cfg(not(feature = "player-build"))]
 impl ReplayPlayer {
     pub fn new(replay: Replay) -> Self {
         let (first, last) = replay.tick_range();
@@ -828,104 +845,15 @@ impl ReplayPlayer {
     }
 }
 
-/// 注入时需要的那半套对局对象 —— **我方抽象，不是原版类型**。
-///
-/// 原版 `inject_events` 直接对着 `GraphwarGameClient` 与它的 `Rc<RefCell<GraphwarModuleContainer>>`
-/// 操作（`get_module::<GraphwarTickHandler>` = x86 `0x46aa50` / `get_module::<GraphwarGameStateManager>`
-/// = `0x46be70`）。本仓库 headless 没有那套 gdext 对象图，所以把"注入目标"抽成 trait；
-/// **函数体逻辑逐条照反汇编**，trait 本身是接线层。
-pub trait ReplayInjectTarget {
-    /// 仅分发远端事件：`handle_server_remote_event`（Windows `0x18019b180`）。
-    /// 正常 `process` 不泵事件；注入路径在此调用后显式调用 `process_replay_events`。
-    fn dispatch_replay_event(&mut self, ev: &EventInfo);
-    /// 泵待处理事件：`GraphwarEventHandler::process_events`（Windows `0x180134690`）。
-    fn process_replay_events(&mut self);
-    /// `GraphwarGameStateManager` 的 `+0x138` 字节（Windows `0x18018e077` 读）。
-    fn game_state_byte(&self) -> u8;
-    /// 读取 TickHandler 的 u32 计数器，不采样/推进墙钟（Windows `0x18018f158`）。
-    fn tick_handler_tick(&self) -> u32;
-    /// 仅写 TickHandler 的 u32 计数器，不改累积时间或时钟基（Windows `0x18018e08f`）。
-    fn set_tick_handler_tick(&mut self, tick: u32);
-    /// 强制 TickHandler 单步：推进计数器、累积时间并排队 tick 事件；忽略暂停。
-    /// 不在这里泵事件（Windows `0x18018e112/e151/e0a3` 的内联 tick + 独立事件泵）。
-    fn tick_handler_step(&mut self);
-    /// `GraphwarGameClient::tick`（Windows `0x1801331d0`）：注入尾段的客户端单步。
-    /// 必须推进 TickHandler 计数器；调用后仍由注入器显式泵事件。
-    fn game_client_step(&mut self);
-    /// 时钟 base = raw_now - accum；已暂停时另采样一次刷新 frozen_now。
-    /// 对应 Windows `0x18018e351..e37f`；不改 tick 计数器或累积时间。
-    fn sync_tick_clock(&mut self);
-    /// 暂停覆盖值 frozen_now 的 nanos（`1e9` ⇔ 未暂停，原版 `+0x40`）。
-    /// 为兼容保留接口名；这里读的不是时钟 base 的 nanos。
-    fn tick_handler_base_nanos(&self) -> u32;
-    /// 冻结当前时刻（写 `Instant::now()` 到 `+0x38/+0x40`）。
-    fn freeze_tick_handler(&mut self);
-    /// 切换暂停；恢复时移动时钟 base，保留暂停前的时间相位。
-    fn toggle_tick_clock(&mut self);
-}
-
-use crate::graphwar_tick_handler::{GraphwarTickHandler, NANOS_PER_SECOND};
-
-/// 直接借用后端里的客户端。场景需要观测事件和步数时再在外层加 LiveTarget。
-impl ReplayInjectTarget for crate::graphwar_game_client::GraphwarGameClient {
-    fn dispatch_replay_event(&mut self, ev: &EventInfo) {
-        self.inject_event(ev.event.clone());
-    }
-
-    fn process_replay_events(&mut self) {
-        self.process_events();
-    }
-
-    fn game_state_byte(&self) -> u8 {
-        self.get_module::<crate::graphwar_game_state_manager::GraphwarGameStateManager>()
-            .borrow()
-            .game_state() as u8
-    }
-
-    fn tick_handler_tick(&self) -> u32 {
-        self.get_module::<GraphwarTickHandler>().borrow().current_tick()
-    }
-
-    fn set_tick_handler_tick(&mut self, tick: u32) {
-        self.get_module::<GraphwarTickHandler>().borrow_mut().set_tick(tick);
-    }
-
-    fn tick_handler_step(&mut self) {
-        self.get_module::<GraphwarTickHandler>().borrow_mut().tick();
-    }
-
-    fn game_client_step(&mut self) {
-        self.tick();
-    }
-
-    fn sync_tick_clock(&mut self) {
-        self.get_module::<GraphwarTickHandler>().borrow_mut().sync_to_now();
-    }
-
-    fn tick_handler_base_nanos(&self) -> u32 {
-        let tick = self.get_module::<GraphwarTickHandler>();
-        let clock = tick.borrow();
-        clock.frozen_now.map_or(NANOS_PER_SECOND, |now| {
-            now.saturating_duration_since(clock.base).subsec_nanos()
-        })
-    }
-
-    fn freeze_tick_handler(&mut self) {
-        self.get_module::<GraphwarTickHandler>().borrow_mut().pause();
-    }
-
-    fn toggle_tick_clock(&mut self) {
-        self.get_module::<GraphwarTickHandler>().borrow_mut().toggle_pause();
-    }
-}
-
 /// 仅供验证后端装配顺序的空目标，不能用于实际播放。
 ///
 /// 计数器返回 `u32::MAX` 以跳过追赶循环；其余操作为空，暂停哨兵始终为已冻结。
 /// 这些选择只用于缩短空目标路径，**不是**原版对局行为。
+#[cfg(not(feature = "player-build"))]
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoInjectTarget;
 
+#[cfg(not(feature = "player-build"))]
 impl ReplayInjectTarget for NoInjectTarget {
     fn dispatch_replay_event(&mut self, _ev: &EventInfo) {}
     fn process_replay_events(&mut self) {}
@@ -950,13 +878,17 @@ impl ReplayInjectTarget for NoInjectTarget {
 // 对外 C ABI（供 ctypes / 离线对拍；GDScript 不走这条路）
 // ---------------------------------------------------------------------------
 
+#[cfg(not(feature = "player-build"))]
 use std::os::raw::c_char;
 
 /// 缓冲区不足（与 `src/_scaffold/capi.rs` 的约定一致）。
+#[cfg(not(feature = "player-build"))]
 pub const E_BUFFER_SMALL: i64 = -1;
 /// 参数非法（空指针 / 非 UTF-8 / 文件打不开）。
+#[cfg(not(feature = "player-build"))]
 pub const E_BAD_ARGS: i64 = -2;
 
+#[cfg(not(feature = "player-build"))]
 fn c_path(path: *const c_char) -> Option<std::path::PathBuf> {
     if path.is_null() {
         return None;
@@ -970,6 +902,7 @@ fn c_path(path: *const c_char) -> Option<std::path::PathBuf> {
 ///
 /// # Safety
 /// `path` 必须是有效的 NUL 结尾 C 字符串。
+#[cfg(not(feature = "player-build"))]
 #[no_mangle]
 pub unsafe extern "C" fn gw2_replay_event_count(path: *const c_char) -> i64 {
     let Some(path) = c_path(path) else { return -1 };
@@ -988,6 +921,7 @@ pub unsafe extern "C" fn gw2_replay_event_count(path: *const c_char) -> i64 {
 ///
 /// # Safety
 /// `path` 有效 NUL 结尾 C 字符串；`out` 至少 `cap` 字节可写。
+#[cfg(not(feature = "player-build"))]
 #[no_mangle]
 pub unsafe extern "C" fn gw2_replay_state_at(
     path: *const c_char,
@@ -1014,7 +948,7 @@ pub unsafe extern "C" fn gw2_replay_state_at(
     bytes.len() as i64
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "player-build")))]
 mod tests {
     use super::*;
 
@@ -1333,5 +1267,5 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "player-build")))]
 pub(crate) mod player_truth;
