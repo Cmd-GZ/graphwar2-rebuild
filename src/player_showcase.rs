@@ -140,6 +140,34 @@ mod node_class {
     };
 
     #[godot_api]
+    impl PlayerShowcase {
+        /// Looks up the active `GraphwarRootNode` when attached to the scene tree.
+        fn live_root(&self) -> Option<Gd<GraphwarRootNode>> {
+            if !self.base().is_inside_tree() {
+                return None;
+            }
+            GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
+                self.base().clone().upcast::<Node>(),
+                ps::NODE_ROOT,
+            )
+        }
+
+        /// Persists the edited player name and increments the profile change counter.
+        #[func]
+        fn on_text_change(&mut self, text: GString) {
+            if let Some(root) = self.live_root() {
+                let mut file = GodotPlayerConfigFile::default();
+                let cfg_rc = root.bind().player_config();
+                let mut cfg = cfg_rc.borrow_mut();
+                cfg.set_name(text.to_string(), &mut file);
+                return;
+            }
+            #[cfg(not(feature = "player-build"))]
+            self.diag_on_text_change(text.to_string());
+        }
+    }
+
+    #[godot_api]
     impl IControl for PlayerShowcase {
         fn init(base: Base<Control>) -> Self {
             #[cfg(not(feature = "player-build"))]
@@ -271,34 +299,6 @@ mod node_class {
         #[cfg(not(feature = "player-build"))]
         fn on_set(&mut self, property: StringName, value: Variant) -> bool {
             self.diag_on_set(property, value)
-        }
-    }
-
-    #[godot_api]
-    impl PlayerShowcase {
-        /// Looks up the active `GraphwarRootNode` when attached to the scene tree.
-        fn live_root(&self) -> Option<Gd<GraphwarRootNode>> {
-            if !self.base().is_inside_tree() {
-                return None;
-            }
-            GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
-                self.base().clone().upcast::<Node>(),
-                ps::NODE_ROOT,
-            )
-        }
-
-        /// Persists the edited player name and increments the profile change counter.
-        #[func]
-        fn on_text_change(&mut self, text: GString) {
-            if let Some(root) = self.live_root() {
-                let mut file = GodotPlayerConfigFile::default();
-                let cfg_rc = root.bind().player_config();
-                let mut cfg = cfg_rc.borrow_mut();
-                cfg.set_name(text.to_string(), &mut file);
-                return;
-            }
-            #[cfg(not(feature = "player-build"))]
-            self.diag_on_text_change(text.to_string());
         }
     }
 

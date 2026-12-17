@@ -963,54 +963,6 @@ pub fn soldier_slot_visibility(
 #[cfg(not(feature = "gdext-bindings"))]
 pub use SetupControlCore as GraphwarSetupControl;
 
-impl GraphwarSetupControl {
-    /// Removes cached team rows whose player is no longer present or has switched teams.
-    fn remove_old_players<H: SetupControlHost>(host: &mut H) {
-        use crate::graphwar_player_manager::GraphwarPlayerManager;
-        use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
-
-        let backend = host.setup_backend().clone();
-        let backend = backend.borrow();
-        let Some(client) = &backend.client else {
-            // Offline host fallback when no live `GraphwarGameClient` is attached.
-            let active: std::collections::HashMap<_, _> = host.all_players().into_iter()
-                .filter_map(|(id, _)| host.player_team(id).map(|team| (id, team)))
-                .collect();
-            for team in [Team::One, Team::Two] {
-                host.retain_entries(team, |id| active.get(&id) == Some(&team));
-            }
-            return;
-        };
-        let players = client.get_module::<GraphwarPlayerManager>();
-        let players = players.borrow();
-        let teams = client.get_module::<GraphwarTeamManager>();
-        let teams = teams.borrow();
-        host.retain_entries(Team::One, |id| {
-            players.is_player(id) && teams.get_team(id) == Some(GraphwarTeam::Team1)
-        });
-        host.retain_entries(Team::Two, |id| {
-            players.is_player(id) && teams.get_team(id) == Some(GraphwarTeam::Team2)
-        });
-    }
-
-    /// Returns `true` if the first player on the lowest active `connection_id` belongs to the local client.
-    pub fn is_leader_local(client: &crate::graphwar_game_client::GraphwarGameClient) -> bool {
-        use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
-        use crate::graphwar_player_manager::GraphwarPlayerManager;
-
-        let players = client.get_module::<GraphwarPlayerManager>();
-        let players = players.borrow();
-        let local = client.get_module::<GraphwarLocalPlayerManager>();
-        let local = local.borrow();
-        // Match the lowest connection ID and inspect the first matching player in map order without sorting IDs.
-        let Some(connection) = players.get_leader_connection_id() else {
-            return false;
-        };
-        players.get_players_from_connection(connection).first()
-            .is_some_and(|player| local.is_local_player(*player))
-    }
-}
-
 /// Offline equivalent of [`GraphwarSetupControl::is_leader_local`]; `players` must preserve map iteration order.
 pub fn is_leader_local_from_players(players: &[(u32, u32)], local_player_ids: &[u32]) -> bool {
     let Some(min_conn) = players.iter().map(|&(_, conn)| conn).min() else {
@@ -1731,21 +1683,15 @@ pub fn make_chat_message_event_callback<H: SetupControlHost + 'static>(
 }
 
 #[cfg(feature = "gdext-bindings")]
+#[macro_use]
 mod node_class {
 use crate::graphwar_event::{self as ge, GraphwarEvent};
 use std::cell::RefCell;
-use std::rc::Rc;
 
-use godot::classes::{Control, IControl, LineEdit, PackedScene, RichTextLabel};
+use godot::classes::{Control, PackedScene};
 use godot::prelude::*;
 
-#[cfg(not(feature = "player-build"))]
-use crate::graphwar_mode_manager::{AxisMode, FunctionMode};
-#[cfg(not(feature = "player-build"))]
-use crate::graphwar_setup_control::{PlayerEntry, SetupOptions, TimeMode, ROOM_DEFAULT_OPTIONS};
 use crate::graphwar_setup_control::{self as setup, Team};
-#[cfg(not(feature = "player-build"))]
-use crate::graphwar_turn_manager::TurnMode;
 
 /// All 11 scene node names queried during `GraphwarSetupControl::ready`.
 pub const ALL_GET_NODE_NAMES: [&str; 11] = [
@@ -1772,169 +1718,30 @@ pub struct GraphwarSetupControlStateMarker;
 #[derive(GodotClass)]
 #[class(base = Control)]
 pub struct GraphwarSetupControl {
-    base: Base<Control>,
+    pub(super) base: Base<Control>,
     /// Preloaded `team1_entry.tscn` and `team2_entry.tscn` scenes retained across the node's lifetime.
-    entry_scenes: [Gd<PackedScene>; 2],
+    pub(super) entry_scenes: [Gd<PackedScene>; 2],
 
     /// Shared controller core managing player rows, chat state, and dirty flags.
-    core: setup::SetupControlCore,
+    pub(super) core: setup::SetupControlCore,
 
     /// Weak handle to the live scene host when mounted under `GraphwarRootNode`.
-    live_host: Option<std::rc::Weak<RefCell<crate::graphwar_setup_control::godot_host::LiveSetupControl>>>,
+    pub(super) live_host: Option<std::rc::Weak<RefCell<crate::graphwar_setup_control::godot_host::LiveSetupControl>>>,
 }
 
 /// Wrapper for a single chat message payload emitted to GDScript.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatMessage(pub String);
 
-#[godot_api]
-impl IControl for GraphwarSetupControl {
-    fn init(base: Base<Control>) -> Self {
-        #[cfg(not(feature = "player-build"))]
-        reset_setup_diagnostics(base.obj_sys() as usize);
-        Self {
-            base,
-            entry_scenes: [
-                load(setup::TEAM1_ENTRY_SCENE_PATH),
-                load(setup::TEAM2_ENTRY_SCENE_PATH),
-            ],
-            core: setup::SetupControlCore::new(),
-            live_host: None,
-        }
-    }
-
-    /// Drives per-frame row, icon, chat, and local IP synchronization when attached to a live host.
-    fn process(&mut self, _delta: f64) {
-        if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
-            self.core.process(&mut live.borrow_mut().adapter(&self.entry_scenes));
-        }
-    }
-
-    /// Registers with `GraphwarRootNode` when mounted in the live scene tree, or wires standalone signals.
-    fn ready(&mut self) {
-        #[cfg(not(feature = "player-build"))]
-        self.diag_inc_ready();
-        use setup::SetupSignalSource::{Child, ParentDescendant, SelfNode};
-        let myself = self.to_gd();
-        // Standalone test fixtures without a live `GraphwarRootNode` ancestor skip backend registration.
-        if myself.get_name() == StringName::from("GraphwarSetupControl") {
-            use crate::graphwar_nodes::GraphwarNodes;
-            use crate::graphwar_root_node::GraphwarRootNode;
-            let node = myself.clone().upcast::<Node>();
-            let control = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
-                node.clone(), "GraphwarRootNode",
-            )
-            .filter(|root| root.is_ancestor_of(&node))
-            .and_then(|mut root| root.bind_mut().register_setup_control(myself.clone()));
-            if let Some(control) = control {
-                self.live_host = Some(Rc::downgrade(&control));
-                let connected = self.core.ready(&mut control.borrow_mut().adapter(&self.entry_scenes));
-                #[cfg(not(feature = "player-build"))]
-                self.diag_record_connected(connected);
-                #[cfg(feature = "player-build")]
-                let _ = connected;
-                return;
-            }
-        }
-        for (source, signal, handler) in setup::READY_SIGNAL_WIRINGS {
-            let (name, target) = match source {
-                SelfNode => ("self", Some(myself.clone().upcast::<Node>())),
-                Child(name) | ParentDescendant(name) => {
-                    let entry = crate::graphwar_nodes::GraphwarNodes::get_node_by_name::<LineEdit>(
-                        myself.clone().upcast::<Node>(), name,
-                    );
-                    (name, entry.map(|edit| edit.upcast::<Node>()))
-                }
-            };
-            let Some(mut node) = target else {
-                #[cfg(not(feature = "player-build"))]
-                self.diag_push_missing(name.to_owned());
-                #[cfg(feature = "player-build")]
-                let _ = name;
-                continue;
-            };
-            let callable = myself.callable(handler);
-            let err = node.connect(signal, &callable);
-            if err == godot::global::Error::OK {
-                #[cfg(not(feature = "player-build"))]
-                self.diag_inc_wired();
-            } else {
-                #[cfg(not(feature = "player-build"))]
-                self.diag_push_missing(format!("{name}.{signal}: {err:?}"));
-                #[cfg(feature = "player-build")]
-                let _ = (name, err);
-            }
-        }
-    }
-}
-
-
-#[godot_api]
 impl GraphwarSetupControl {
-    /// Emitted in diagnostic builds when any of the four room mode options changes.
-    #[cfg(not(feature = "player-build"))]
-    #[signal]
-    fn options_changed(axis: i64, function: i64, turns: i64, time: i64);
-
-    /// Emitted in diagnostic builds when a standalone match start succeeds.
-    #[cfg(not(feature = "player-build"))]
-    #[signal]
-    fn start_requested();
-
-    /// Emitted in diagnostic builds when exiting setup.
-    #[cfg(not(feature = "player-build"))]
-    #[signal]
-    fn exit_requested();
-
-    /// Emitted in diagnostic builds when a chat message is submitted.
-    #[cfg(not(feature = "player-build"))]
-    #[signal]
-    fn chat_message(text: GString);
-
     /// Delegates `update_name` to [`setup::SetupControlCore`].
     pub fn update_name<H: setup::SetupControlHost>(&self, host: &mut H, team: Team, player_id: u32) {
         self.core.update_name(host, team, player_id);
     }
 
-    /// Handles `GraphwarSetupControl.visibility_changed` by deferring `force_title_update` to the next idle frame.
-    #[func]
-    fn on_visibility_change(&mut self) {
-        #[cfg(not(feature = "player-build"))]
-        self.diag_inc_visibility_change();
-        let deferred = self.to_gd().callable(setup::DEFERRED_FORCE_TITLE_UPDATE);
-        let _ = deferred.call_deferred(&[]);
-    }
-
     /// Delegates `update_rank` to [`setup::SetupControlCore`].
     pub fn update_rank<H: setup::SetupControlHost>(&self, host: &mut H, team: Team, player_id: u32) {
         self.core.update_rank(host, team, player_id);
-    }
-
-    /// Enables or disables `ChatButtonPlay` (`set_disabled(!enabled)`).
-    pub fn enable_play_chat_button(&mut self, enabled: bool) {
-        if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
-            self.core.enable_play_chat_button(&mut live.borrow_mut().adapter(&self.entry_scenes), enabled);
-            return;
-        }
-        let Some(node) = self
-            .base()
-            .find_child_ex(setup::PLAY_CHAT_BUTTON_NODE)
-            .owned(false)
-            .done()
-        else {
-            #[cfg(not(feature = "player-build"))]
-            self.diag_push_missing(setup::PLAY_CHAT_BUTTON_NODE.to_owned());
-            return;
-        };
-        let Ok(mut button) = node.try_cast::<godot::classes::BaseButton>() else {
-            #[cfg(not(feature = "player-build"))]
-            self.diag_push_missing(format!(
-                "{}: not a BaseButton",
-                setup::PLAY_CHAT_BUTTON_NODE
-            ));
-            return;
-        };
-        button.set_disabled(setup::play_chat_button_disabled(enabled));
     }
 
     /// Toggles chat popup visibility and updates the pressed chat button's icon.
@@ -2008,6 +1815,129 @@ impl GraphwarSetupControl {
         player_id: u32,
     ) {
         self.core.connect_entry_buttons(host, team, player_id);
+    }
+}
+}
+
+#[cfg(feature = "gdext-bindings")]
+pub use node_class::*;
+
+impl GraphwarSetupControl {
+    /// Removes cached team rows whose player is no longer present or has switched teams.
+    fn remove_old_players<H: SetupControlHost>(host: &mut H) {
+        use crate::graphwar_player_manager::GraphwarPlayerManager;
+        use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
+
+        let backend = host.setup_backend().clone();
+        let backend = backend.borrow();
+        let Some(client) = &backend.client else {
+            // Offline host fallback when no live `GraphwarGameClient` is attached.
+            let active: std::collections::HashMap<_, _> = host.all_players().into_iter()
+                .filter_map(|(id, _)| host.player_team(id).map(|team| (id, team)))
+                .collect();
+            for team in [Team::One, Team::Two] {
+                host.retain_entries(team, |id| active.get(&id) == Some(&team));
+            }
+            return;
+        };
+        let players = client.get_module::<GraphwarPlayerManager>();
+        let players = players.borrow();
+        let teams = client.get_module::<GraphwarTeamManager>();
+        let teams = teams.borrow();
+        host.retain_entries(Team::One, |id| {
+            players.is_player(id) && teams.get_team(id) == Some(GraphwarTeam::Team1)
+        });
+        host.retain_entries(Team::Two, |id| {
+            players.is_player(id) && teams.get_team(id) == Some(GraphwarTeam::Team2)
+        });
+    }
+
+    /// Returns `true` if the first player on the lowest active `connection_id` belongs to the local client.
+    pub fn is_leader_local(client: &crate::graphwar_game_client::GraphwarGameClient) -> bool {
+        use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
+        use crate::graphwar_player_manager::GraphwarPlayerManager;
+
+        let players = client.get_module::<GraphwarPlayerManager>();
+        let players = players.borrow();
+        let local = client.get_module::<GraphwarLocalPlayerManager>();
+        let local = local.borrow();
+        // Match the lowest connection ID and inspect the first matching player in map order without sorting IDs.
+        let Some(connection) = players.get_leader_connection_id() else {
+            return false;
+        };
+        players.get_players_from_connection(connection).first()
+            .is_some_and(|player| local.is_local_player(*player))
+    }
+}
+
+#[cfg(feature = "gdext-bindings")]
+mod live {
+#[cfg(not(feature = "player-build"))]
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use godot::classes::{Control, IControl, LineEdit, RichTextLabel};
+use godot::prelude::*;
+
+use super::*;
+use crate::graphwar_setup_control as setup;
+
+#[godot_api]
+impl GraphwarSetupControl {
+    /// Emitted in diagnostic builds when any of the four room mode options changes.
+    #[cfg(not(feature = "player-build"))]
+    #[signal]
+    fn options_changed(axis: i64, function: i64, turns: i64, time: i64);
+
+    /// Emitted in diagnostic builds when a standalone match start succeeds.
+    #[cfg(not(feature = "player-build"))]
+    #[signal]
+    fn start_requested();
+
+    /// Emitted in diagnostic builds when exiting setup.
+    #[cfg(not(feature = "player-build"))]
+    #[signal]
+    fn exit_requested();
+
+    /// Emitted in diagnostic builds when a chat message is submitted.
+    #[cfg(not(feature = "player-build"))]
+    #[signal]
+    fn chat_message(text: GString);
+
+    /// Handles `GraphwarSetupControl.visibility_changed` by deferring `force_title_update` to the next idle frame.
+    #[func]
+    fn on_visibility_change(&mut self) {
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_visibility_change();
+        let deferred = self.to_gd().callable(setup::DEFERRED_FORCE_TITLE_UPDATE);
+        let _ = deferred.call_deferred(&[]);
+    }
+
+    /// Enables or disables `ChatButtonPlay` (`set_disabled(!enabled)`).
+    pub fn enable_play_chat_button(&mut self, enabled: bool) {
+        if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
+            self.core.enable_play_chat_button(&mut live.borrow_mut().adapter(&self.entry_scenes), enabled);
+            return;
+        }
+        let Some(node) = self
+            .base()
+            .find_child_ex(setup::PLAY_CHAT_BUTTON_NODE)
+            .owned(false)
+            .done()
+        else {
+            #[cfg(not(feature = "player-build"))]
+            self.diag_push_missing(setup::PLAY_CHAT_BUTTON_NODE.to_owned());
+            return;
+        };
+        let Ok(mut button) = node.try_cast::<godot::classes::BaseButton>() else {
+            #[cfg(not(feature = "player-build"))]
+            self.diag_push_missing(format!(
+                "{}: not a BaseButton",
+                setup::PLAY_CHAT_BUTTON_NODE
+            ));
+            return;
+        };
+        button.set_disabled(setup::play_chat_button_disabled(enabled));
     }
 
     /// Handles `RoomNameLineEdit.text_changed`.
@@ -2121,6 +2051,87 @@ impl GraphwarSetupControl {
     }
 }
 
+#[godot_api]
+impl IControl for GraphwarSetupControl {
+    fn init(base: Base<Control>) -> Self {
+        #[cfg(not(feature = "player-build"))]
+        reset_setup_diagnostics(base.obj_sys() as usize);
+        Self {
+            base,
+            entry_scenes: [
+                load(setup::TEAM1_ENTRY_SCENE_PATH),
+                load(setup::TEAM2_ENTRY_SCENE_PATH),
+            ],
+            core: setup::SetupControlCore::new(),
+            live_host: None,
+        }
+    }
+
+    /// Registers with `GraphwarRootNode` when mounted in the live scene tree, or wires standalone signals.
+    fn ready(&mut self) {
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_ready();
+        use setup::SetupSignalSource::{Child, ParentDescendant, SelfNode};
+        let myself = self.to_gd();
+        // Standalone test fixtures without a live `GraphwarRootNode` ancestor skip backend registration.
+        if myself.get_name() == StringName::from("GraphwarSetupControl") {
+            use crate::graphwar_nodes::GraphwarNodes;
+            use crate::graphwar_root_node::GraphwarRootNode;
+            let node = myself.clone().upcast::<Node>();
+            let control = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
+                node.clone(), "GraphwarRootNode",
+            )
+            .filter(|root| root.is_ancestor_of(&node))
+            .and_then(|mut root| root.bind_mut().register_setup_control(myself.clone()));
+            if let Some(control) = control {
+                self.live_host = Some(Rc::downgrade(&control));
+                let connected = self.core.ready(&mut control.borrow_mut().adapter(&self.entry_scenes));
+                #[cfg(not(feature = "player-build"))]
+                self.diag_record_connected(connected);
+                #[cfg(feature = "player-build")]
+                let _ = connected;
+                return;
+            }
+        }
+        for (source, signal, handler) in setup::READY_SIGNAL_WIRINGS {
+            let (name, target) = match source {
+                SelfNode => ("self", Some(myself.clone().upcast::<Node>())),
+                Child(name) | ParentDescendant(name) => {
+                    let entry = crate::graphwar_nodes::GraphwarNodes::get_node_by_name::<LineEdit>(
+                        myself.clone().upcast::<Node>(), name,
+                    );
+                    (name, entry.map(|edit| edit.upcast::<Node>()))
+                }
+            };
+            let Some(mut node) = target else {
+                #[cfg(not(feature = "player-build"))]
+                self.diag_push_missing(name.to_owned());
+                #[cfg(feature = "player-build")]
+                let _ = name;
+                continue;
+            };
+            let callable = myself.callable(handler);
+            let err = node.connect(signal, &callable);
+            if err == godot::global::Error::OK {
+                #[cfg(not(feature = "player-build"))]
+                self.diag_inc_wired();
+            } else {
+                #[cfg(not(feature = "player-build"))]
+                self.diag_push_missing(format!("{name}.{signal}: {err:?}"));
+                #[cfg(feature = "player-build")]
+                let _ = (name, err);
+            }
+        }
+    }
+
+    /// Drives per-frame row, icon, chat, and local IP synchronization when attached to a live host.
+    fn process(&mut self, _delta: f64) {
+        if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
+            self.core.process(&mut live.borrow_mut().adapter(&self.entry_scenes));
+        }
+    }
+}
+
 #[cfg(not(feature = "player-build"))]
 include!("../re/scaffold/graphwar_setup_control_diagnostics.rs");
 
@@ -2148,9 +2159,6 @@ fn cycle_probe() -> (AxisMode, FunctionMode, TurnMode, TimeMode) {
 #[cfg(all(test, not(feature = "player-build")))]
 mod tests { include!("../re/scaffold/unit_tests/graphwar_setup_control__d1_tests.rs"); }
 }
-
-#[cfg(feature = "gdext-bindings")]
-pub use node_class::*;
 
 /// Live Godot scene host adapter binding `GraphwarSetupControl` to `game_setup.tscn`,
 /// `play_screen.tscn`, and `chat_pop_up.tscn`.

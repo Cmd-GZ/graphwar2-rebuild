@@ -1022,33 +1022,6 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
     parsed
 }
 
-impl GraphwarRootNode {
-    /// Saves campaign progress when leaving `EndingGame` if `Team1` won the selected level.
-    pub fn check_save_level<N: crate::graphwar_campaign_control::CampaignLevelNodes>(
-        state: &RootControlState,
-        backend: &std::cell::RefCell<crate::graphwar_backend::GraphwarBackend>,
-        campaign: Option<&std::cell::RefCell<crate::graphwar_campaign_control::GraphwarCampaignControl<N>>>,
-        file: &mut impl crate::graphwar_campaign_control::CampaignFileAccess,
-    ) {
-        use crate::graphwar_game_state_manager::{GraphwarGameResult, GraphwarGameStateManager};
-        let Some(level) = state.selected_level.as_deref() else { return };
-        if state.previous_game_state != Some(GraphwarGameState::EndingGame) {
-            return;
-        }
-        {
-            let backend = backend.borrow();
-            let Some(client) = backend.client.as_ref() else { return };
-            let manager = client.get_module::<GraphwarGameStateManager>();
-            if manager.borrow().winner != Some(GraphwarGameResult::Team1) {
-                return;
-            }
-        }
-        if let Some(ctrl) = campaign {
-            ctrl.borrow_mut().save_current_level(level, file);
-        }
-    }
-}
-
 /// Outcome payload delivered to `GraphwarRootNode::request_permissions_result`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PermissionsResult {
@@ -1250,6 +1223,7 @@ mod t71_tests;
 
 
 #[cfg(feature = "gdext-bindings")]
+#[macro_use]
 mod node_class {
 //! Godot `Node` implementation for `GraphwarRootNode`, binding scene screens,
 //! UI controllers, live match/replay runtimes, audio, and deferred ad callbacks.
@@ -1257,15 +1231,17 @@ mod node_class {
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender};
 
 use godot::classes::{
-    Button, Control, DirAccess, DisplayServer, Image, INode, Os,
+    Button, Control, DirAccess, DisplayServer, Image, Os,
     Label, LineEdit, Node, ProjectSettings, TextEdit, VBoxContainer,
 };
 use godot::prelude::*;
 
-use crate::_scaffold::player_config_file::{GodotPlayerConfigEnv, GodotPlayerConfigFile};
+#[cfg(not(feature = "player-build"))]
+use crate::_scaffold::player_config_file::GodotPlayerConfigEnv;
+use crate::_scaffold::player_config_file::GodotPlayerConfigFile;
 use crate::button_manager::ButtonManager;
 use crate::function_button_manager::FunctionButtonManager;
 use crate::graphwar_button::GraphwarButton;
@@ -1285,7 +1261,7 @@ use crate::graphwar_game_server::ServerThreadConfig;
 use crate::graphwar_lan_vbox::RoomSnapshot;
 use crate::graphwar_level_manager::GraphwarLevelManager;
 use crate::graphwar_lobby_control::godot_host::LiveLobbyControl;
-use crate::graphwar_logger::{self, GraphwarLogger};
+use crate::graphwar_logger::GraphwarLogger;
 use crate::graphwar_server_broker_handler::{BrokerEndpoint, DEFAULT_BROKER_URL};
 #[cfg(not(feature = "player-build"))]
 use crate::graphwar_module_container::{self, MODULES};
@@ -1324,7 +1300,7 @@ use crate::graphwar_ad_switch::GraphwarAdSwitch;
 use crate::graphwar_plane::GraphwarPlane;
 #[cfg(not(feature = "player-build"))]
 use crate::_scaffold::root_wiring::{RootWiring, DEMO_SOLDIERS};
-use crate::graphwar_root_node::{MediaCaptureHost, MediaPathHost, AD_VIEW_METHODS, PermissionsResult};
+use crate::graphwar_root_node::{MediaCaptureHost, MediaPathHost};
 
 /// Scene node names of the three top-level holder nodes queried during `ready`.
 pub const HOLDER_NAMES: [&str; 3] = ["ScreensControl", "IAP_holder", "Ad_holder"];
@@ -1348,7 +1324,7 @@ pub const PLANE_NODE_NAME: &str = "GraphwarPlane";
 /// Default viewport dimensions used when instantiating a standalone synthetic scene graph.
 pub const VIEWPORT_SIZE: (f32, f32) = (1600.0, 900.0);
 
-type ScreenMap = HashMap<String, Gd<Control>>;
+pub(super) type ScreenMap = HashMap<String, Gd<Control>>;
 
 /// No-op campaign node sink used when saving progress outside an attached scene tree.
 struct NoopCampaignNodes;
@@ -2204,92 +2180,92 @@ fn button_command_tag(cmd: ButtonCommand<'_>) -> &'static str {
 #[derive(GodotClass)]
 #[class(base = Node)]
 pub struct GraphwarRootNode {
-    base: Base<Node>,
+    pub(super) base: Base<Node>,
 
     /// Screen and popup `Control` nodes collected under `ScreensControl`.
-    screens: ScreenMap,
+    pub(super) screens: ScreenMap,
 
     /// Shared texture loader handle initialized in `init`.
-    texture_loader: Rc<RefCell<GodotTextureLoader>>,
+    pub(super) texture_loader: Rc<RefCell<GodotTextureLoader>>,
 
     /// Shared player configuration handle (`user://player.config`) initialized in `init`.
-    player_config: Rc<RefCell<GraphwarPlayerConfig>>,
+    pub(super) player_config: Rc<RefCell<GraphwarPlayerConfig>>,
 
     /// Player customization screen controller mounted in `ready`.
-    player_screen_control: Option<Rc<RefCell<GraphwarPlayerScreenControl>>>,
+    pub(super) player_screen_control: Option<Rc<RefCell<GraphwarPlayerScreenControl>>>,
 
     /// Campaign level metadata table initialized in `init`.
-    level_manager: GraphwarLevelManager,
+    pub(super) level_manager: GraphwarLevelManager,
 
     /// Campaign progress and level-button controller mounted in `ready`.
-    campaign_control: Option<Rc<RefCell<LiveCampaignControl>>>,
+    pub(super) campaign_control: Option<Rc<RefCell<LiveCampaignControl>>>,
 
     /// Active match HUD and end-game popup controller mounted in `ready`.
-    play_screen_control: Option<Rc<RefCell<GodotPlayScreenHost>>>,
+    pub(super) play_screen_control: Option<Rc<RefCell<GodotPlayScreenHost>>>,
 
     /// Match audio and mute controller mounted in `ready`.
-    audio_control: Option<Rc<RefCell<GodotAudioControl>>>,
+    pub(super) audio_control: Option<Rc<RefCell<GodotAudioControl>>>,
 
     /// Shared backend managing sessions, LAN UDP discovery, and global broker connections.
     pub(crate) backend: Rc<RefCell<GraphwarBackend>>,
 
     /// Multiplayer lobby source toggle controller mounted in `ready`.
-    lobby_control: Option<Rc<RefCell<LiveLobbyControl>>>,
+    pub(super) lobby_control: Option<Rc<RefCell<LiveLobbyControl>>>,
 
     /// Replay browser controller loading replay entries incrementally per frame.
-    replay_screen_control: Option<LiveReplayScreenControl>,
+    pub(super) replay_screen_control: Option<LiveReplayScreenControl>,
 
     /// Room setup and chat controller registered during `GraphwarSetupControl::ready`.
-    setup_control: Option<Rc<RefCell<LiveSetupControl>>>,
+    pub(super) setup_control: Option<Rc<RefCell<LiveSetupControl>>>,
 
     /// Channels receiving loaded replay events and file paths from `ReplayLobby`.
-    replay_events_rx: Option<Receiver<LoadedGame>>,
-    replay_path_rx: Option<Receiver<String>>,
+    pub(super) replay_events_rx: Option<Receiver<LoadedGame>>,
+    pub(super) replay_path_rx: Option<Receiver<String>>,
 
     /// Active LAN UDP discovery broadcast/listen port.
-    lan_listen_port: u16,
+    pub(super) lan_listen_port: u16,
 
     /// Optional crash report collector endpoint parsed from CLI options.
     #[allow(dead_code)]
-    crash_report_address: Option<std::net::SocketAddr>,
+    pub(super) crash_report_address: Option<std::net::SocketAddr>,
 
     /// Optional global broker directory URL or direct TCP socket address.
-    broker_endpoint: Option<BrokerEndpoint>,
+    pub(super) broker_endpoint: Option<BrokerEndpoint>,
 
     /// Optional local server listen port requested via `--server-port`.
-    requested_server_port: Option<u16>,
+    pub(super) requested_server_port: Option<u16>,
 
     /// Live 60 Hz game client runtime covering campaign, host, join, and replay sessions.
-    live_client: Option<LiveGameClient>,
+    pub(super) live_client: Option<LiveGameClient>,
 
     /// Live `GraphwarPlane` node inside `PlayScreen`.
-    play_plane: Option<Gd<GraphwarPlane>>,
+    pub(super) play_plane: Option<Gd<GraphwarPlane>>,
 
     /// Scene-wide button manager forwarding commands to `button_tx`.
-    button_manager: Option<Rc<RefCell<ButtonManager<Gd<GraphwarButton>>>>>,
+    pub(super) button_manager: Option<Rc<RefCell<ButtonManager<Gd<GraphwarButton>>>>>,
     /// Math keypad button manager scoped to `PlayScreen` descendants.
-    function_button_manager: Option<Rc<RefCell<FunctionButtonManager<Gd<GraphwarButton>, Gd<GraphwarFunctionInput>>>>>,
+    pub(super) function_button_manager: Option<Rc<RefCell<FunctionButtonManager<Gd<GraphwarButton>, Gd<GraphwarFunctionInput>>>>>,
 
     /// Sender cloned into `ButtonManager` callbacks.
-    button_tx: Sender<String>,
+    pub(super) button_tx: Sender<String>,
 
     /// Receiver drained each frame in `process` and routed through `process_button_pressed`.
-    button_rx: Receiver<String>,
+    pub(super) button_rx: Receiver<String>,
 
     /// Core UI mode, game-state transition, and media-capture state.
-    control_state: RootControlState,
+    pub(super) control_state: RootControlState,
     #[cfg(feature = "video-codecs")]
-    video_writer: Option<GraphwarVideoWriter>,
+    pub(super) video_writer: Option<GraphwarVideoWriter>,
 
     /// Ad banner container (`Ad_holder`) and purchase ownership node (`GraphwarAdSwitch`).
-    ad_holder: Option<Gd<Control>>,
-    ad_switch: Option<Gd<GraphwarAdSwitch>>,
+    pub(super) ad_holder: Option<Gd<Control>>,
+    pub(super) ad_switch: Option<Gd<GraphwarAdSwitch>>,
 
     /// Whether scene-tree screen discovery or synthetic graph assembly has completed.
-    built: bool,
+    pub(super) built: bool,
 
     /// Shared HTTP debug logger instance also registered as `GLOBAL_LOGGER`.
-    logger: Rc<RefCell<GraphwarLogger>>,
+    pub(super) logger: Rc<RefCell<GraphwarLogger>>,
 }
 
 impl GraphwarRootNode {
@@ -2312,7 +2288,7 @@ impl GraphwarRootNode {
 
     /// Discovers existing `ScreensControl` and `Ad_holder` nodes in `main.tscn`, or constructs
     /// a synthetic scene graph when `GraphwarRootNode` is instantiated standalone in tests.
-    fn ensure_scene_graph(&mut self) -> i64 {
+    pub(super) fn ensure_scene_graph(&mut self) -> i64 {
         if self.built {
             return self.child_slot_count();
         }
@@ -2376,7 +2352,7 @@ impl GraphwarRootNode {
     }
 
     /// Mounts `GodotPlayScreenHost` and the live `GraphwarPlane` drawers when `PlayScreen` is present.
-    fn mount_play_screen_control_if_present(&mut self) {
+    pub(super) fn mount_play_screen_control_if_present(&mut self) {
         if self.play_screen_control.is_some() || self.has_demo_wiring() {
             return;
         }
@@ -2402,7 +2378,7 @@ impl GraphwarRootNode {
     }
 
     /// Mounts `GodotAudioControl`, binds `MuteButton`, and applies the persisted mute setting.
-    fn mount_audio_control_if_present(&mut self) {
+    pub(super) fn mount_audio_control_if_present(&mut self) {
         if self.audio_control.is_some() || self.has_demo_wiring() {
             return;
         }
@@ -2447,7 +2423,7 @@ impl GraphwarRootNode {
     }
 
     /// Mounts `LiveCampaignControl` and loads unlocked campaign level visibility from disk.
-    fn mount_campaign_control_if_present(&mut self) {
+    pub(super) fn mount_campaign_control_if_present(&mut self) {
         if self.campaign_control.is_some() {
             return;
         }
@@ -2462,7 +2438,7 @@ impl GraphwarRootNode {
     }
 
     /// Populates `VersionLabel` on the main menu with the compiled game version string.
-    fn apply_version_label_if_present(&self) {
+    pub(super) fn apply_version_label_if_present(&self) {
         let self_node = self.to_gd().upcast::<Node>();
         let Some(mut label) =
             GraphwarNodes::get_node_by_name_rec::<Label>(self_node, "VersionLabel")
@@ -2474,7 +2450,7 @@ impl GraphwarRootNode {
     }
 
     /// Mounts `LiveLobbyControl` binding the LAN/global lobby source buttons.
-    fn mount_lobby_control_if_present(&mut self) {
+    pub(super) fn mount_lobby_control_if_present(&mut self) {
         if self.lobby_control.is_some() || self.has_demo_wiring() {
             return;
         }
@@ -2486,7 +2462,7 @@ impl GraphwarRootNode {
     }
 
     /// Mounts `LiveReplayScreenControl` for incremental replay browser loading.
-    fn mount_replay_screen_if_present(&mut self) {
+    pub(super) fn mount_replay_screen_if_present(&mut self) {
         if self.replay_screen_control.is_some() || self.has_demo_wiring() {
             return;
         }
@@ -2547,7 +2523,7 @@ impl GraphwarRootNode {
     }
 
     /// Dispatches a button command through the 39 + 2 command bus and applies resulting runtime operations.
-    fn dispatch_command_collecting_actions(
+    pub(super) fn dispatch_command_collecting_actions(
         &mut self,
         cmd: &str,
         from_button_channel: bool,
@@ -2864,7 +2840,7 @@ impl GraphwarRootNode {
         self.live_client = Some(client);
     }
 
-    fn start_live_replay_events(&mut self, events: LoadedGame, path: Option<String>) -> bool {
+    pub(super) fn start_live_replay_events(&mut self, events: LoadedGame, path: Option<String>) -> bool {
         self.ensure_scene_graph();
         self.mount_play_screen_control_if_present();
         self.mount_audio_control_if_present();
@@ -3202,7 +3178,7 @@ impl GraphwarRootNode {
         self.pump_audio_frame();
     }
 
-    fn pump_live_backend_frame(&mut self) -> u32 {
+    pub(super) fn pump_live_backend_frame(&mut self) -> u32 {
         let mut host = LiveRootBackendHost {
             live_client: &mut self.live_client,
             ticks_stepped: 0,
@@ -3306,7 +3282,7 @@ impl GraphwarRootNode {
     }
 
     /// Mounts `GraphwarPlayerScreenControl`, loads cosmetic item grids, and connects `IAP_holder` signals.
-    fn mount_player_screen_if_present(&mut self) {
+    pub(super) fn mount_player_screen_if_present(&mut self) {
         if self.player_screen_control.is_some() {
             return;
         }
@@ -3360,14 +3336,60 @@ impl GraphwarRootNode {
         dispatch_button_pressed(state, host, cmd)
     }
 
+    /// Strips an optional directory `prefix` from `raw`, returning `None` if empty.
+    fn strip_asset_prefix<'a>(raw: &'a str, prefix: &str) -> Option<&'a str> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let short = trimmed.strip_prefix(prefix).unwrap_or(trimmed);
+        if short.is_empty() {
+            None
+        } else {
+            Some(short)
+        }
+    }
+
+    /// Returns whether entity name labels are currently enabled on `PlayScreen`.
+    pub(crate) fn play_screen_show_names(&self) -> bool {
+        self.play_screen_control
+            .as_ref()
+            .map(|p| p.borrow().show_names())
+            .unwrap_or(true)
+    }
+
     /// Returns the number of direct child nodes under `GraphwarRootNode`.
     fn child_slot_count(&self) -> i64 {
         self.base().get_child_count() as i64
     }
+
+    pub(super) fn is_demo_wired(&self) -> bool {
+        self.has_demo_wiring()
+    }
+
+    #[cfg(not(feature = "player-build"))]
+    pub(super) fn record_diag_ready(&self) {
+        self.diag_inc_ready();
+    }
+
+    #[cfg(not(feature = "player-build"))]
+    pub(super) fn record_diag_process(&self) {
+        self.diag_inc_process();
+    }
+
+    #[cfg(not(feature = "player-build"))]
+    pub(super) fn record_diag_play_func_input(&self, input: Option<Gd<GraphwarFunctionInput>>) {
+        self.diag_set_play_func_input(input);
+    }
+}
+
+#[cfg(not(feature = "player-build"))]
+pub(super) fn reset_diagnostics_for_base(base: &Base<Node>) {
+    reset_root_diagnostics(base.obj_sys() as usize);
 }
 
 /// Filters diagnostic harness flags out of user arguments before parsing game CLI options.
-fn initial_options(mut argv: Vec<String>) -> (super::StartupOptions, bool) {
+pub(super) fn initial_options(mut argv: Vec<String>) -> (super::StartupOptions, bool) {
     let before = argv.len();
     argv.retain(|arg| {
         arg != "--selftest" && arg != "--dump-tree" && !arg.starts_with("--shots=")
@@ -3380,7 +3402,7 @@ fn initial_options(mut argv: Vec<String>) -> (super::StartupOptions, bool) {
 }
 
 /// Resolves the initial global broker endpoint, defaulting headless diagnostic runs to offline.
-fn initial_broker_endpoint(
+pub(super) fn initial_broker_endpoint(
     address: Option<std::net::SocketAddr>,
     configured: Option<&str>,
     directory: Option<&str>,
@@ -3398,32 +3420,166 @@ fn initial_broker_endpoint(
     (!offline).then(|| BrokerEndpoint::Directory(DEFAULT_BROKER_URL.to_owned()))
 }
 
-#[godot_api]
-impl INode for GraphwarRootNode {
-    fn init(base: Base<Node>) -> Self {
+#[cfg(not(feature = "player-build"))]
+include!("../re/scaffold/graphwar_root_node_diagnostics.rs");
+
+#[cfg(all(test, not(feature = "player-build")))]
+mod tests { include!("../re/scaffold/unit_tests/graphwar_root_node__d1_tests.rs"); }
+}
+
+#[cfg(feature = "gdext-bindings")]
+pub use node_class::*;
+
+impl GraphwarRootNode {
+    /// Saves campaign progress when leaving `EndingGame` if `Team1` won the selected level.
+    pub fn check_save_level<N: crate::graphwar_campaign_control::CampaignLevelNodes>(
+        state: &RootControlState,
+        backend: &std::cell::RefCell<crate::graphwar_backend::GraphwarBackend>,
+        campaign: Option<&std::cell::RefCell<crate::graphwar_campaign_control::GraphwarCampaignControl<N>>>,
+        file: &mut impl crate::graphwar_campaign_control::CampaignFileAccess,
+    ) {
+        use crate::graphwar_game_state_manager::{GraphwarGameResult, GraphwarGameStateManager};
+        let Some(level) = state.selected_level.as_deref() else { return };
+        if state.previous_game_state != Some(GraphwarGameState::EndingGame) {
+            return;
+        }
+        {
+            let backend = backend.borrow();
+            let Some(client) = backend.client.as_ref() else { return };
+            let manager = client.get_module::<GraphwarGameStateManager>();
+            if manager.borrow().winner != Some(GraphwarGameResult::Team1) {
+                return;
+            }
+        }
+        if let Some(ctrl) = campaign {
+            ctrl.borrow_mut().save_current_level(level, file);
+        }
+    }
+}
+
+#[cfg(feature = "gdext-bindings")]
+#[godot::prelude::godot_api]
+impl GraphwarRootNode {
+    /// Callback invoked by `MainLoop.on_request_permissions_result`.
+    #[func]
+    pub fn request_permissions_result(&mut self, permission: godot::builtin::GString, granted: bool) {
+        self.control_state.finish_permissions_request(
+            |line| self.logger.borrow_mut().log(line),
+            &chrono::Utc::now().to_string(),
+            &PermissionsResult { permission: permission.to_string(), granted },
+        );
+    }
+
+    /// Appends `message` to the global debug logger without re-borrowing `GraphwarRootNode`.
+    #[func(gd_self)]
+    fn log(_this: godot::obj::Gd<Self>, message: String) {
+        crate::graphwar_logger::log_global(&message);
+    }
+
+    /// Unlocks cosmetic items, persists unlock state, updates `GraphwarAdSwitch`, and destroys active ad views.
+    #[func]
+    fn purchase_confirmed(&mut self) {
+        self.ensure_scene_graph();
+        if let Some(psc) = &self.player_screen_control {
+            let mut ctrl = psc.borrow_mut();
+            let mut host = crate::_scaffold::player_screen_host::GodotPlayerScreenHost::new(&ctrl, None);
+            ctrl.unlock(&mut host);
+        }
+        self.player_config.borrow_mut().unlock();
+        if let Some(switch) = &mut self.ad_switch {
+            switch.bind_mut().write_owned(true);
+        }
+        if let Some(holder) = &mut self.ad_holder {
+            if holder.has_method(AD_VIEW_METHODS[1]) {
+                holder.call_deferred(AD_VIEW_METHODS[1], &[]);
+            }
+        }
+    }
+
+    /// Displays `PendingBlock` on the player customization screen and locks cosmetic submission.
+    #[func]
+    fn purchase_pending(&mut self) {
+        self.ensure_scene_graph();
+        if let Some(psc) = &self.player_screen_control {
+            let mut ctrl = psc.borrow_mut();
+            let mut host = crate::_scaffold::player_screen_host::GodotPlayerScreenHost::new(&ctrl, None);
+            ctrl.pending(&mut host);
+        }
+        self.player_config.borrow_mut().lock();
+    }
+
+    /// Locks cosmetic items, persists locked state, and clears `GraphwarAdSwitch`.
+    #[func]
+    fn purchase_denied(&mut self) {
+        self.ensure_scene_graph();
+        if let Some(psc) = &self.player_screen_control {
+            let mut ctrl = psc.borrow_mut();
+            let mut host = crate::_scaffold::player_screen_host::GodotPlayerScreenHost::new(&ctrl, None);
+            ctrl.lock(&mut host);
+        }
+        self.player_config.borrow_mut().lock();
+        if let Some(switch) = &mut self.ad_switch {
+            switch.bind_mut().write_owned(false);
+        }
+    }
+}
+
+impl GraphwarRootNode {
+    /// Resolves and logs the output directory used for saving screenshots and video clips.
+    pub fn get_media_storage_path<H: MediaPathHost + ?Sized>(host: &mut H) -> String {
+        let mut dir = host.system_dir(PICTURES_SYSTEM_DIR, false);
+        let stamp = host.utc_now_text();
+        host.media_log(format!(
+            "[{stamp}] src/graphwar_root_node.rs:904 - save_path = {dir}."
+        ));
+        if host.os_name() == IOS_OS_NAME {
+            host.globalize_media_dir(IOS_MEDIA_DIR)
+        } else {
+            dir.push_str(MEDIA_DIR_SUFFIX);
+            dir
+        }
+    }
+}
+
+#[cfg(feature = "gdext-bindings")]
+#[godot::prelude::godot_api]
+impl godot::classes::INode for GraphwarRootNode {
+    fn init(base: godot::obj::Base<godot::classes::Node>) -> Self {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use std::sync::mpsc;
+        use godot::classes::DisplayServer;
+        use godot::obj::Singleton;
+        use crate::_scaffold::player_config_file::{GodotPlayerConfigEnv, GodotPlayerConfigFile};
+        use crate::graphwar_backend::GraphwarBackend;
+        use crate::graphwar_level_manager::GraphwarLevelManager;
+        use crate::graphwar_logger::GraphwarLogger;
+        use crate::graphwar_player_config::GraphwarPlayerConfig;
+        use crate::graphwar_texture_loader::GodotTextureLoader;
+
         let mut cfg_file = GodotPlayerConfigFile::default();
         let mut cfg_env = GodotPlayerConfigEnv;
         let player_config = Rc::new(RefCell::new(GraphwarPlayerConfig::new(
             &mut cfg_file,
             &mut cfg_env,
         )));
-        let (options, diagnostic) = initial_options(Self::user_args());
+        let (options, diagnostic) = node_class::initial_options(Self::user_args());
         let logger = Rc::new(RefCell::new(GraphwarLogger::new(options.logger_port)));
-        graphwar_logger::set_global_logger(Rc::clone(&logger));
-        let screens = ScreenMap::new();
+        crate::graphwar_logger::set_global_logger(Rc::clone(&logger));
+        let screens = node_class::ScreenMap::new();
         let backend = Rc::new(RefCell::new(GraphwarBackend::new(Rc::clone(&player_config))));
         let level_manager = GraphwarLevelManager::new();
         let texture_loader = Rc::new(RefCell::new(GodotTextureLoader::new()));
 
         let (button_tx, button_rx) = mpsc::channel();
-        let broker_endpoint = initial_broker_endpoint(
+        let broker_endpoint = node_class::initial_broker_endpoint(
             options.broker_address,
             std::env::var("GW2_BROKER_ADDR").ok().as_deref(),
             std::env::var("GW2_BROKER_URL").ok().as_deref(),
             diagnostic || DisplayServer::singleton().get_name().to_string() == "headless",
         );
         #[cfg(not(feature = "player-build"))]
-        reset_root_diagnostics(base.obj_sys() as usize);
+        node_class::reset_diagnostics_for_base(&base);
         Self {
             base,
             screens,
@@ -3460,45 +3616,16 @@ impl INode for GraphwarRootNode {
         }
     }
 
-    /// Per-frame driver handling media capture, queued UI button commands, replay selection,
-    /// the 60 Hz backend runtime, state transitions, and HTTP debug logger polling.
-    fn process(&mut self, _delta: f64) {
-        #[cfg(not(feature = "player-build"))]
-        self.diag_inc_process();
-        if self.control_state.capture_active
-            || self.control_state.video_end_tick.is_some()
-            || self.control_state.clear_media_message_at.is_some()
-        {
-            Self::process_capture(self);
-            #[cfg(feature = "video-codecs")]
-            Self::process_video_capture(self);
-        }
-
-        while let Ok(cmd) = self.button_rx.try_recv() {
-            let _ = self.dispatch_command_collecting_actions(&cmd, true);
-        }
-
-        while let Some(events) = self
-            .replay_events_rx
-            .as_ref()
-            .and_then(|rx| rx.try_recv().ok())
-        {
-            let path = self
-                .replay_path_rx
-                .as_ref()
-                .and_then(|rx| rx.try_recv().ok());
-            self.start_live_replay_events(events, path);
-        }
-
-        if !self.has_demo_wiring() {
-            let _ = self.pump_live_backend_frame();
-        }
-        self.logger.borrow_mut().process();
-    }
-
     /// Installs the panic log hook, connects permissions callbacks, discovers `ScreensControl` children,
     /// wires `ButtonManager` and `FunctionButtonManager`, and mounts all screen controllers.
     fn ready(&mut self) {
+        use godot::classes::{Node, Os, ProjectSettings};
+        use godot::obj::{Singleton, WithBaseField};
+        use crate::button_manager::ButtonManager;
+        use crate::function_button_manager::FunctionButtonManager;
+        use crate::graphwar_function_input::GraphwarFunctionInput;
+        use crate::graphwar_nodes::GraphwarNodes;
+
         crate::backtracer::Backtracer::install_panic_log_hook(
             ProjectSettings::singleton().globalize_path(crate::backtracer::USER_LOG_PATH).to_string(),
             Os::singleton().get_name().to_string(),
@@ -3514,9 +3641,9 @@ impl INode for GraphwarRootNode {
             }
         }
         #[cfg(not(feature = "player-build"))]
-        self.diag_inc_ready();
+        self.record_diag_ready();
         self.ensure_scene_graph();
-        if !self.has_demo_wiring() && self.button_manager.is_none() {
+        if !self.is_demo_wired() && self.button_manager.is_none() {
             let play_screen = self.screens.get(Screen::PlayScreen.name()).cloned();
             let mut play_input = play_screen.as_ref().and_then(|screen| {
                 GraphwarNodes::get_node_by_name_rec::<GraphwarFunctionInput>(
@@ -3535,7 +3662,7 @@ impl INode for GraphwarRootNode {
                 }));
             }
             #[cfg(not(feature = "player-build"))]
-            self.diag_set_play_func_input(play_input.clone());
+            self.record_diag_play_func_input(play_input.clone());
             let tx = self.button_tx.clone();
             self.button_manager = Some(ButtonManager::new(
                 self.to_gd().upcast::<Node>(),
@@ -3562,122 +3689,43 @@ impl INode for GraphwarRootNode {
         self.mount_replay_screen_if_present();
         self.apply_version_label_if_present();
     }
-}
 
-#[godot_api]
-impl GraphwarRootNode {
-    /// Callback invoked by `MainLoop.on_request_permissions_result`.
-    #[func]
-    pub fn request_permissions_result(&mut self, permission: GString, granted: bool) {
-        self.control_state.finish_permissions_request(
-            |line| self.logger.borrow_mut().log(line),
-            &chrono::Utc::now().to_string(),
-            &PermissionsResult { permission: permission.to_string(), granted },
-        );
-    }
+    /// Per-frame driver handling media capture, queued UI button commands, replay selection,
+    /// the 60 Hz backend runtime, state transitions, and HTTP debug logger polling.
+    fn process(&mut self, _delta: f64) {
+        #[cfg(not(feature = "player-build"))]
+        self.record_diag_process();
+        if self.control_state.capture_active
+            || self.control_state.video_end_tick.is_some()
+            || self.control_state.clear_media_message_at.is_some()
+        {
+            Self::process_capture(self);
+            #[cfg(feature = "video-codecs")]
+            Self::process_video_capture(self);
+        }
 
-    /// Appends `message` to the global debug logger without re-borrowing `GraphwarRootNode`.
-    #[func(gd_self)]
-    fn log(_this: Gd<Self>, message: String) {
-        graphwar_logger::log_global(&message);
-    }
+        while let Ok(cmd) = self.button_rx.try_recv() {
+            let _ = self.dispatch_command_collecting_actions(&cmd, true);
+        }
 
-    /// Unlocks cosmetic items, persists unlock state, updates `GraphwarAdSwitch`, and destroys active ad views.
-    #[func]
-    fn purchase_confirmed(&mut self) {
-        self.ensure_scene_graph();
-        if let Some(psc) = &self.player_screen_control {
-            let mut ctrl = psc.borrow_mut();
-            let mut host = GodotPlayerScreenHost::new(&ctrl, None);
-            ctrl.unlock(&mut host);
-        }
-        self.player_config.borrow_mut().unlock();
-        if let Some(switch) = &mut self.ad_switch {
-            switch.bind_mut().write_owned(true);
-        }
-        if let Some(holder) = &mut self.ad_holder {
-            if holder.has_method(AD_VIEW_METHODS[1]) {
-                holder.call_deferred(AD_VIEW_METHODS[1], &[]);
-            }
-        }
-    }
-
-    /// Locks cosmetic items, persists locked state, and clears `GraphwarAdSwitch`.
-    #[func]
-    fn purchase_denied(&mut self) {
-        self.ensure_scene_graph();
-        if let Some(psc) = &self.player_screen_control {
-            let mut ctrl = psc.borrow_mut();
-            let mut host = GodotPlayerScreenHost::new(&ctrl, None);
-            ctrl.lock(&mut host);
-        }
-        self.player_config.borrow_mut().lock();
-        if let Some(switch) = &mut self.ad_switch {
-            switch.bind_mut().write_owned(false);
-        }
-    }
-
-    /// Displays `PendingBlock` on the player customization screen and locks cosmetic submission.
-    #[func]
-    fn purchase_pending(&mut self) {
-        self.ensure_scene_graph();
-        if let Some(psc) = &self.player_screen_control {
-            let mut ctrl = psc.borrow_mut();
-            let mut host = GodotPlayerScreenHost::new(&ctrl, None);
-            ctrl.pending(&mut host);
-        }
-        self.player_config.borrow_mut().lock();
-    }
-
-    /// Strips an optional directory `prefix` from `raw`, returning `None` if empty.
-    fn strip_asset_prefix<'a>(raw: &'a str, prefix: &str) -> Option<&'a str> {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            return None;
-        }
-        let short = trimmed.strip_prefix(prefix).unwrap_or(trimmed);
-        if short.is_empty() {
-            None
-        } else {
-            Some(short)
-        }
-    }
-
-    /// Returns whether entity name labels are currently enabled on `PlayScreen`.
-    pub(crate) fn play_screen_show_names(&self) -> bool {
-        self.play_screen_control
+        while let Some(events) = self
+            .replay_events_rx
             .as_ref()
-            .map(|p| p.borrow().show_names())
-            .unwrap_or(true)
-    }
-}
-
-#[cfg(not(feature = "player-build"))]
-include!("../re/scaffold/graphwar_root_node_diagnostics.rs");
-
-#[cfg(all(test, not(feature = "player-build")))]
-mod tests { include!("../re/scaffold/unit_tests/graphwar_root_node__d1_tests.rs"); }
-}
-
-impl GraphwarRootNode {
-    /// Resolves and logs the output directory used for saving screenshots and video clips.
-    pub fn get_media_storage_path<H: MediaPathHost + ?Sized>(host: &mut H) -> String {
-        let mut dir = host.system_dir(PICTURES_SYSTEM_DIR, false);
-        let stamp = host.utc_now_text();
-        host.media_log(format!(
-            "[{stamp}] src/graphwar_root_node.rs:904 - save_path = {dir}."
-        ));
-        if host.os_name() == IOS_OS_NAME {
-            host.globalize_media_dir(IOS_MEDIA_DIR)
-        } else {
-            dir.push_str(MEDIA_DIR_SUFFIX);
-            dir
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            let path = self
+                .replay_path_rx
+                .as_ref()
+                .and_then(|rx| rx.try_recv().ok());
+            self.start_live_replay_events(events, path);
         }
+
+        if !self.is_demo_wired() {
+            let _ = self.pump_live_backend_frame();
+        }
+        self.logger.borrow_mut().process();
     }
 }
-
-#[cfg(feature = "gdext-bindings")]
-pub use node_class::*;
 
 /// Target visibility passed to `CanvasItem::set_visible` when opening an overlay popup.
 pub const SHOW_POP_UP_VISIBLE: bool = true;

@@ -585,216 +585,6 @@ mod node_class {
         game_client_present: PhantomVar<bool>,
     }
 
-    #[godot_api]
-    impl IControl for GraphwarPlane {
-        fn init(base: Base<Control>) -> Self {
-            let mut axis_drawer = AxisDrawer::new_alloc();
-            let mut entity_drawer = EntityDrawer::new_alloc();
-            let mut effect_drawer = EffectDrawer::new_alloc();
-            let mut parent = base.to_init_gd();
-            parent.add_child(&axis_drawer);
-            parent.add_child(&entity_drawer);
-            parent.add_child(&effect_drawer);
-            parent.set_clip_contents(true);
-            axis_drawer.set_z_index(parent.get_z_index() + gp::Z_OFFSET_AXIS);
-            let line_z = parent.get_z_index() + gp::Z_OFFSET_FUNCTION;
-            entity_drawer.set_z_index(parent.get_z_index() + gp::Z_OFFSET_ENTITY);
-            effect_drawer.set_z_index(parent.get_z_index() + gp::Z_OFFSET_EFFECT);
-            let function_drawer = FunctionDrawer::new(parent, line_z);
-            let obstacle_drawer = ObstacleDrawer::new();
-            let mut partial_updates = Vec::new();
-            gp::reset_partial_updates(&mut partial_updates);
-            Self {
-                obstacle_drawer,
-                partial_updates,
-                base,
-                function_drawer,
-                axis_drawer,
-                entity_drawer,
-                effect_drawer,
-                backend: None,
-                #[cfg(not(feature = "player-build"))]
-                board_scale: PhantomVar::default(),
-                #[cfg(not(feature = "player-build"))]
-                flip_y: PhantomVar::default(),
-                #[cfg(not(feature = "player-build"))]
-                mirror_x: PhantomVar::default(),
-                #[cfg(not(feature = "player-build"))]
-                board_fill: PhantomVar::default(),
-                #[cfg(not(feature = "player-build"))]
-                game_client_present: PhantomVar::default(),
-            }
-        }
-
-        /// Sets the board canvas transform, updates `FunctionDrawer` transform, draws the hollow board frame,
-        /// and synchronizes active function trajectories when a client session is active.
-        fn draw(&mut self) {
-            #[cfg(not(feature = "player-build"))]
-            self.diag_inc_draw_calls();
-
-            let size = self.base().get_size();
-            let ((x, y), s) = board_transform_args(size);
-            #[cfg(not(feature = "player-build"))]
-            let (fallback_scale, flip_y, draw_fill, standalone_present) =
-                self.diag_draw_config();
-            #[cfg(feature = "player-build")]
-            let (fallback_scale, flip_y, draw_fill, standalone_present) =
-                (DEFAULT_BOARD_SCALE, true, false, false);
-            let s = if s > 0.0 { s } else { fallback_scale as f32 };
-            let flip = self.effective_mirror_x();
-            let (sx, sy) = board_scale_xy(s, flip, flip_y);
-            let draw_frame = match &self.backend {
-                Some(backend) => backend
-                    .upgrade()
-                    .is_some_and(|b| b.borrow().client.is_some()),
-                None => standalone_present,
-            };
-            #[cfg(not(feature = "player-build"))]
-            let mut extra_rects = 0i64;
-
-            {
-                let mut base = self.to_gd().upcast::<Control>();
-                base.draw_set_transform_ex(Vector2::new(x, y))
-                    .rotation(0.0)
-                    .scale(Vector2::new(sx, sy))
-                    .done();
-
-                self.apply_update_transform((x, y), s, flip);
-                if draw_frame {
-                    let rect = Rect2::new(
-                        Vector2::new(gp::BOARD_RECT.0, gp::BOARD_RECT.1),
-                        Vector2::new(gp::BOARD_RECT.2, gp::BOARD_RECT.3),
-                    );
-                    let color = Color::from_rgba(
-                        gp::BOARD_COLOR.0,
-                        gp::BOARD_COLOR.1,
-                        gp::BOARD_COLOR.2,
-                        gp::BOARD_COLOR.3,
-                    );
-                    base.draw_rect_ex(rect, color)
-                        .filled(gp::BOARD_FILLED)
-                        .width(gp::BOARD_WIDTH)
-                        .antialiased(gp::BOARD_ANTIALIASED)
-                        .done();
-                }
-
-                if draw_fill {
-                    let fill = Rect2::new(
-                        Vector2::new(gp::BOARD_RECT.0, gp::BOARD_RECT.1),
-                        Vector2::new(gp::BOARD_RECT.2, gp::BOARD_RECT.3),
-                    );
-                    let c = Color::from_rgba(
-                        BOARD_FILL_COLOR.0,
-                        BOARD_FILL_COLOR.1,
-                        BOARD_FILL_COLOR.2,
-                        BOARD_FILL_COLOR.3,
-                    );
-                    base.draw_rect_ex(fill, c)
-                        .filled(true)
-                        .width(BOARD_FILL_WIDTH)
-                        .antialiased(false)
-                        .done();
-                    #[cfg(not(feature = "player-build"))]
-                    {
-                        extra_rects += 1;
-                    }
-                }
-            }
-            #[cfg(not(feature = "player-build"))]
-            {
-                let frame_rects: i64 = if draw_frame { 1 } else { 0 };
-                self.diag_add_rects(frame_rects + extra_rects);
-            }
-            if draw_frame {
-                self.feed_functions();
-                let mut canvas = self.to_gd().upcast::<Control>();
-                self.function_drawer.draw(&mut canvas);
-            } else {
-                self.function_drawer.clear_functions();
-            }
-        }
-
-        /// Connects `resized`, performs initial child sizing, and subscribes to backend obstacle events.
-        fn ready(&mut self) {
-            use crate::graphwar_nodes::GraphwarNodes;
-            use crate::graphwar_root_node::GraphwarRootNode;
-
-            #[cfg(not(feature = "player-build"))]
-            self.diag_inc_ready_calls();
-            let callable = self.to_gd().callable(gp::RESIZED_HANDLER);
-            let err = self.base_mut().connect(gp::RESIZED_SIGNAL, &callable);
-            if err != godot::global::Error::OK {
-                godot_warn!("GraphwarPlane::ready failed to connect {}: {err:?}", gp::RESIZED_SIGNAL);
-            }
-            self.on_resized();
-
-            let node = self.to_gd().upcast::<godot::classes::Node>();
-            if node.get_owner().is_none() {
-                return;
-            }
-            let Some(root) =
-                GraphwarNodes::get_node_by_name::<GraphwarRootNode>(node.clone(), "GraphwarRootNode")
-                    .filter(|root| root.is_ancestor_of(&node))
-            else {
-                return;
-            };
-            let backend = root.bind().get_graphwar_backend();
-            self.backend = Some(Rc::downgrade(&backend));
-            let mut backend = backend.borrow_mut();
-            let mut add = self.to_gd();
-            backend.subscribe_to_event(gp::PLANE_READY_EVENTS[0], move |event| {
-                add.bind_mut().obstacle_partial_update_event(event);
-            });
-            let mut destroy = self.to_gd();
-            backend.subscribe_to_event(gp::PLANE_READY_EVENTS[1], move |event| {
-                destroy.bind_mut().obstacle_partial_update_event(event);
-            });
-            let mut clear = self.to_gd();
-            backend.subscribe_to_event(gp::PLANE_READY_EVENTS[2], move |_| {
-                gp::reset_partial_updates(&mut clear.bind_mut().partial_updates);
-            });
-        }
-
-        /// Requests a canvas redraw every frame and flushes pending obstacle dirty rectangles into `ObstacleDrawer`.
-        fn process(&mut self, _delta: f64) {
-            #[cfg(not(feature = "player-build"))]
-            {
-                self.diag_inc_process_calls();
-                if self.has_revealing_function() {
-                    self.diag_inc_reveal_redraws();
-                }
-                crate::_scaffold::plane_probes::begin_frame(self.diag_key());
-            }
-            self.base_mut().queue_redraw();
-            let count = self.partial_updates.len();
-            if count == 0 {
-                return;
-            }
-            let manager = self.obstacle_manager();
-            let flip = self.effective_mirror_x();
-            let mut parent = self.to_gd().upcast::<Control>();
-            #[cfg(not(feature = "player-build"))]
-            let key = self.diag_key();
-            let updated = gp::flush_obstacle_updates(
-                &mut self.partial_updates,
-                || Some((manager?, flip)),
-                |manager, rect, flip| {
-                    let ok =
-                        self.obstacle_drawer
-                            .update(&mut parent, &manager.borrow(), rect, flip);
-                    #[cfg(not(feature = "player-build"))]
-                    crate::_scaffold::plane_probes::record_upload(key, ok);
-                    #[cfg(feature = "player-build")]
-                    let _ = ok;
-                },
-            );
-            #[cfg(not(feature = "player-build"))]
-            self.diag_record_flush(updated as i64, count as i64);
-            #[cfg(feature = "player-build")]
-            let _ = updated;
-        }
-    }
-
     impl GraphwarPlane {
         fn obstacle_partial_update_event(&mut self, event: &crate::graphwar_event::GraphwarEvent) {
             self.partial_updates.push(gp::queued_obstacle_rect(event));
@@ -1082,6 +872,216 @@ mod node_class {
         #[func]
         fn diag_set_game_client_present(&mut self, value: bool) {
             self.diag_write_game_client_present(value);
+        }
+    }
+
+    #[godot_api]
+    impl IControl for GraphwarPlane {
+        fn init(base: Base<Control>) -> Self {
+            let mut axis_drawer = AxisDrawer::new_alloc();
+            let mut entity_drawer = EntityDrawer::new_alloc();
+            let mut effect_drawer = EffectDrawer::new_alloc();
+            let mut parent = base.to_init_gd();
+            parent.add_child(&axis_drawer);
+            parent.add_child(&entity_drawer);
+            parent.add_child(&effect_drawer);
+            parent.set_clip_contents(true);
+            axis_drawer.set_z_index(parent.get_z_index() + gp::Z_OFFSET_AXIS);
+            let line_z = parent.get_z_index() + gp::Z_OFFSET_FUNCTION;
+            entity_drawer.set_z_index(parent.get_z_index() + gp::Z_OFFSET_ENTITY);
+            effect_drawer.set_z_index(parent.get_z_index() + gp::Z_OFFSET_EFFECT);
+            let function_drawer = FunctionDrawer::new(parent, line_z);
+            let obstacle_drawer = ObstacleDrawer::new();
+            let mut partial_updates = Vec::new();
+            gp::reset_partial_updates(&mut partial_updates);
+            Self {
+                obstacle_drawer,
+                partial_updates,
+                base,
+                function_drawer,
+                axis_drawer,
+                entity_drawer,
+                effect_drawer,
+                backend: None,
+                #[cfg(not(feature = "player-build"))]
+                board_scale: PhantomVar::default(),
+                #[cfg(not(feature = "player-build"))]
+                flip_y: PhantomVar::default(),
+                #[cfg(not(feature = "player-build"))]
+                mirror_x: PhantomVar::default(),
+                #[cfg(not(feature = "player-build"))]
+                board_fill: PhantomVar::default(),
+                #[cfg(not(feature = "player-build"))]
+                game_client_present: PhantomVar::default(),
+            }
+        }
+
+        /// Connects `resized`, performs initial child sizing, and subscribes to backend obstacle events.
+        fn ready(&mut self) {
+            use crate::graphwar_nodes::GraphwarNodes;
+            use crate::graphwar_root_node::GraphwarRootNode;
+
+            #[cfg(not(feature = "player-build"))]
+            self.diag_inc_ready_calls();
+            let callable = self.to_gd().callable(gp::RESIZED_HANDLER);
+            let err = self.base_mut().connect(gp::RESIZED_SIGNAL, &callable);
+            if err != godot::global::Error::OK {
+                godot_warn!("GraphwarPlane::ready failed to connect {}: {err:?}", gp::RESIZED_SIGNAL);
+            }
+            self.on_resized();
+
+            let node = self.to_gd().upcast::<godot::classes::Node>();
+            if node.get_owner().is_none() {
+                return;
+            }
+            let Some(root) =
+                GraphwarNodes::get_node_by_name::<GraphwarRootNode>(node.clone(), "GraphwarRootNode")
+                    .filter(|root| root.is_ancestor_of(&node))
+            else {
+                return;
+            };
+            let backend = root.bind().get_graphwar_backend();
+            self.backend = Some(Rc::downgrade(&backend));
+            let mut backend = backend.borrow_mut();
+            let mut add = self.to_gd();
+            backend.subscribe_to_event(gp::PLANE_READY_EVENTS[0], move |event| {
+                add.bind_mut().obstacle_partial_update_event(event);
+            });
+            let mut destroy = self.to_gd();
+            backend.subscribe_to_event(gp::PLANE_READY_EVENTS[1], move |event| {
+                destroy.bind_mut().obstacle_partial_update_event(event);
+            });
+            let mut clear = self.to_gd();
+            backend.subscribe_to_event(gp::PLANE_READY_EVENTS[2], move |_| {
+                gp::reset_partial_updates(&mut clear.bind_mut().partial_updates);
+            });
+        }
+
+        /// Requests a canvas redraw every frame and flushes pending obstacle dirty rectangles into `ObstacleDrawer`.
+        fn process(&mut self, _delta: f64) {
+            #[cfg(not(feature = "player-build"))]
+            {
+                self.diag_inc_process_calls();
+                if self.has_revealing_function() {
+                    self.diag_inc_reveal_redraws();
+                }
+                crate::_scaffold::plane_probes::begin_frame(self.diag_key());
+            }
+            self.base_mut().queue_redraw();
+            let count = self.partial_updates.len();
+            if count == 0 {
+                return;
+            }
+            let manager = self.obstacle_manager();
+            let flip = self.effective_mirror_x();
+            let mut parent = self.to_gd().upcast::<Control>();
+            #[cfg(not(feature = "player-build"))]
+            let key = self.diag_key();
+            let updated = gp::flush_obstacle_updates(
+                &mut self.partial_updates,
+                || Some((manager?, flip)),
+                |manager, rect, flip| {
+                    let ok =
+                        self.obstacle_drawer
+                            .update(&mut parent, &manager.borrow(), rect, flip);
+                    #[cfg(not(feature = "player-build"))]
+                    crate::_scaffold::plane_probes::record_upload(key, ok);
+                    #[cfg(feature = "player-build")]
+                    let _ = ok;
+                },
+            );
+            #[cfg(not(feature = "player-build"))]
+            self.diag_record_flush(updated as i64, count as i64);
+            #[cfg(feature = "player-build")]
+            let _ = updated;
+        }
+
+        /// Sets the board canvas transform, updates `FunctionDrawer` transform, draws the hollow board frame,
+        /// and synchronizes active function trajectories when a client session is active.
+        fn draw(&mut self) {
+            #[cfg(not(feature = "player-build"))]
+            self.diag_inc_draw_calls();
+
+            let size = self.base().get_size();
+            let ((x, y), s) = board_transform_args(size);
+            #[cfg(not(feature = "player-build"))]
+            let (fallback_scale, flip_y, draw_fill, standalone_present) =
+                self.diag_draw_config();
+            #[cfg(feature = "player-build")]
+            let (fallback_scale, flip_y, draw_fill, standalone_present) =
+                (DEFAULT_BOARD_SCALE, true, false, false);
+            let s = if s > 0.0 { s } else { fallback_scale as f32 };
+            let flip = self.effective_mirror_x();
+            let (sx, sy) = board_scale_xy(s, flip, flip_y);
+            let draw_frame = match &self.backend {
+                Some(backend) => backend
+                    .upgrade()
+                    .is_some_and(|b| b.borrow().client.is_some()),
+                None => standalone_present,
+            };
+            #[cfg(not(feature = "player-build"))]
+            let mut extra_rects = 0i64;
+
+            {
+                let mut base = self.to_gd().upcast::<Control>();
+                base.draw_set_transform_ex(Vector2::new(x, y))
+                    .rotation(0.0)
+                    .scale(Vector2::new(sx, sy))
+                    .done();
+
+                self.apply_update_transform((x, y), s, flip);
+                if draw_frame {
+                    let rect = Rect2::new(
+                        Vector2::new(gp::BOARD_RECT.0, gp::BOARD_RECT.1),
+                        Vector2::new(gp::BOARD_RECT.2, gp::BOARD_RECT.3),
+                    );
+                    let color = Color::from_rgba(
+                        gp::BOARD_COLOR.0,
+                        gp::BOARD_COLOR.1,
+                        gp::BOARD_COLOR.2,
+                        gp::BOARD_COLOR.3,
+                    );
+                    base.draw_rect_ex(rect, color)
+                        .filled(gp::BOARD_FILLED)
+                        .width(gp::BOARD_WIDTH)
+                        .antialiased(gp::BOARD_ANTIALIASED)
+                        .done();
+                }
+
+                if draw_fill {
+                    let fill = Rect2::new(
+                        Vector2::new(gp::BOARD_RECT.0, gp::BOARD_RECT.1),
+                        Vector2::new(gp::BOARD_RECT.2, gp::BOARD_RECT.3),
+                    );
+                    let c = Color::from_rgba(
+                        BOARD_FILL_COLOR.0,
+                        BOARD_FILL_COLOR.1,
+                        BOARD_FILL_COLOR.2,
+                        BOARD_FILL_COLOR.3,
+                    );
+                    base.draw_rect_ex(fill, c)
+                        .filled(true)
+                        .width(BOARD_FILL_WIDTH)
+                        .antialiased(false)
+                        .done();
+                    #[cfg(not(feature = "player-build"))]
+                    {
+                        extra_rects += 1;
+                    }
+                }
+            }
+            #[cfg(not(feature = "player-build"))]
+            {
+                let frame_rects: i64 = if draw_frame { 1 } else { 0 };
+                self.diag_add_rects(frame_rects + extra_rects);
+            }
+            if draw_frame {
+                self.feed_functions();
+                let mut canvas = self.to_gd().upcast::<Control>();
+                self.function_drawer.draw(&mut canvas);
+            } else {
+                self.function_drawer.clear_functions();
+            }
         }
     }
 
