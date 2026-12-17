@@ -1192,7 +1192,7 @@ def cmd_tsv2(p, args):
         note = "；".join(bad or ok)
         note += "｜0x5041b0 解码的九字段位置、地址格式与数值边界见 docs/06 §29"
         rows.append([name,
-                     "%s（`GameInfo`，**唯一结构体定义**；`_scaffold/protocol.rs` 里是同一类型的 `pub use` + serde 进出口，`Broadcast` = 别名）" % ours_path,
+                     "%s（`GameInfo`，**唯一结构体定义**；`re/scaffold/protocol.rs` 里是同一类型的 `pub use` + serde 进出口，`Broadcast` = 别名）" % ours_path,
                      "%d 字段：%s" % (len(ofields), ",".join("%s:%s" % (f, t) for f, t in mine[2]) if mine else "?"),
                      "E1 slot=%s→%s N=%s；E2 ser=%s；E3 值偏移见括号；E5 单态：%s" % (
                          fmt(slot), fmt(sva), k, fmt(serf),
@@ -1986,7 +1986,7 @@ VALUETYPE_OK = {
 
 
 def _wire_spec():
-    """我方 `WIRE_SPEC`（`src/_scaffold/protocol.rs`）：{事件名: (行号, [(字段, ValType)])}"""
+    """我方 `WIRE_SPEC`（`re/scaffold/protocol.rs`）：{事件名: (行号, [(字段, ValType)])}"""
     path = os.path.join(REPO, "scaffold", "protocol.rs")
     out = {}
     for i, ln in enumerate(open(path, encoding="utf-8").read().splitlines(), 1):
@@ -2140,7 +2140,8 @@ def _layout_rows(p, rows):
     ))
     if not ok:
         raise ValueError("评分与种群布局引文失配：" + detail)
-    paths = ['src/graphwar_function_evolutionator.rs', 'src/math_function.rs']
+    paths = ['src/graphwar_function_evolutionator.rs', 'src/math_function.rs',
+             're/scaffold/offline_evolution.rs']
     defs = {name: (loc, members) for name, loc, members in
             rust_structs([os.path.join(REPO_ROOT, path) for path in paths])}
     ev_ok, ind_ok = _scoring_layout(defs)
@@ -2209,7 +2210,7 @@ def cmd_tsv(p, args):
             note = "类型冲突：" + "; ".join(bad_type)
         elif not bnames:
             note = "空体事件：没有 `struct … with N elements` 串（0 字段结构体走 `expecting` 短形式）"
-        rows.append([sname, "%s + src/_scaffold/protocol.rs:%s（WIRE_SPEC/%s）" % (location, nl, wname),
+        rows.append([sname, "%s + re/scaffold/protocol.rs:%s（WIRE_SPEC/%s）" % (location, nl, wname),
                      ",".join(onames) or "（0 字段）",
                      "%s; E2 ser=%s: %s" % (
                          e1txt, fmt(e["func"]),

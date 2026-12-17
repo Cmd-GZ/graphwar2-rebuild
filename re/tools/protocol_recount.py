@@ -569,12 +569,40 @@ def parse_wire_spec(path):
 
 
 ROW_RE = re.compile(r"^\| `(\w+)` \| `(\d+)` \| (.+?) \| (.+?) \|$")
+DOC_FIELD_RE = re.compile(r"^`(\w+)`\s*:.+$")
 
 
 def parse_doc33(path):
+    """Parse the 74-event table in `re/docs/07-protocol.md` (§2 current 5-col, or legacy §3.3 4-col)."""
     out = {}
     for line in open(path, encoding="utf-8"):
-        m = ROW_RE.match(line.strip())
+        s = line.strip()
+        if not s.startswith("|"):
+            continue
+        # Current 5-column §2 format:
+        # | Tag | `EventName` | `internal_name` | `field`: type, ... (or `{}`) | evidence |
+        # Split on unescaped `|` so `str\|null` and `u32\|null` stay inside column 4.
+        cols = [c.strip() for c in re.split(r"(?<!\\)\|", s)[1:-1]]
+        if len(cols) == 5 and cols[0].isdigit():
+            nm = re.fullmatch(r"`(\w+)`", cols[1])
+            if nm:
+                tag = int(cols[0])
+                name = nm.group(1)
+                body = cols[3]
+                if body == "`{}`" or "空体" in body:
+                    fields = []
+                else:
+                    fields = []
+                    for chunk in body.split(", "):
+                        chunk = chunk.strip()
+                        if not chunk:
+                            continue
+                        fm = DOC_FIELD_RE.match(chunk)
+                        fields.append(fm.group(1) if fm else chunk)
+                out[name] = dict(tag=tag, body=body, fields=fields, nfields=len(fields))
+                continue
+        # Legacy 4-column §3.3 format fallback:
+        m = ROW_RE.match(s)
         if not m:
             continue
         name, tag, body = m.group(1), int(m.group(2)), m.group(3).strip()
@@ -582,7 +610,7 @@ def parse_doc33(path):
             fields = []
         else:
             fields = [c for c in body.split(", ") if c.strip()]
-        out[name] = dict(tag=tag, body=body, nfields=len(fields))
+        out[name] = dict(tag=tag, body=body, fields=None, nfields=len(fields))
     return out
 
 
@@ -615,7 +643,10 @@ def build():
                 checks.append(("A键序==B键序", af == bf))
         if a:
             checks.append(("A==WIRE_SPEC", a["N"] == len(wf)))
-            checks.append(("A==§3.3", a["N"] == d.get("nfields")))
+            doc_ok = (a["N"] == d.get("nfields")
+                      and (d.get("fields") is None or af == d["fields"])
+                      and (w.get("tag") is None or d.get("tag") == w["tag"]))
+            checks.append(("A==§3.3", doc_ok))
         if nstr:
             checks.append(("N串==A", nstr["N"] == a["N"] if a else None))
             checks.append(("N串==WIRE_SPEC", nstr["N"] == len(wf)))

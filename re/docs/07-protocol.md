@@ -40,7 +40,7 @@
 ## 2. 74 个事件权威目录（按判别值升序）
 
 类型记号：`str|null` = `Option<String>`，`u32|null` = `Option<u32>`，`enum(str)` = 线上序列化为字符串的枚举（完整值域见 §4）。
-“实机流量”列指该事件是否已在 401 份冻结回放或官服实机抓包（`fixtures/protocol_live_frames.jsonl`，1,717 帧）中观测到真实报文；全部 74 行的键名与键序均已从二进制 `Serialize` 逐位核对（`re/tools/wire_fields.py --verify`、`re/tools/protocol_recount.py`）。
+“证据等级”列中的“+ 观测”/“无抓包”指该事件是否已在 401 份冻结回放或官服实机抓包（`re/fixtures/protocol_live_frames.jsonl`，1,717 帧）中观测到真实报文；全部 74 行的键名与键序均已从二进制 `Serialize` 逐位核对（`re/tools/wire_fields.py --verify`、`re/tools/protocol_recount.py`）。
 
 | Tag | 线上事件名 | 内部事件名（`0x3d38f0`） | 线上字段（按序列化顺序） | 证据等级 |
 |---:|---|---|---|---|
