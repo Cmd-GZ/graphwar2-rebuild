@@ -4288,3 +4288,41 @@ python3 re/fixtures/guide_debt_recount.py --check
 .reference/venv/bin/python re/tools/check_evidence_ledgers.py --check
 .reference/venv/bin/python re/tools/test_check_evidence_ledgers.py -v
 ```
+
+## 147. Wave G Group E 同一输入双端试点验证（原版 2.0.60 vs 复原玩家版）
+
+〔观测〕本节沿用 [§144](#144-战役回合上限实测与攻略第五章边界函数探针) 的 Xvfb OpenGL3 实机驱动框架，新增可复跑双端对拍工具 [dual_end_pilot.py](../tools/dual_end_pilot.py) 与真值夹具 [dual_end_pilot_truth.jsonl](../fixtures/dual_end_pilot_truth.jsonl)（4 行，sha256 `a24baddbd75b9cf5d3a1b946c1a1d910cff1f9f76f31a56588c1b5cedf12dd49`），在同一套输入序列、同一 Godot 4.7.2 引擎（`Godot_v4.7.2-stable_linux.x86_64`）、同一视口（`1920×1160`）、同一软件渲染器（`Xvfb` + `--rendering-driver opengl3` + Mesa `llvmpipe`、`--max-fps 60`）、独立临时用户目录与离线回环网络（`net=['lo']`、`GW2_BROKER_ADDR=off`、`USER=USERNAME=pilot`）下，逐阶段实测对比以下两侧产物，全程不触碰冻结回放目录：
+
+- **原版侧**：未修改 Linux 2.0.60 `libgraphwarrust.so`（sha256 `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187`）+ `Graphwar.pck`（sha256 `24fe9ec5c61415eb1ddcd3441c47bea84739a6a916e18817d660b1d54d9bbe7a`）。
+- **复原玩家侧**：由 `cargo build --frozen --release -p gw2-rebuild --lib --no-default-features --features player-build` 在基线 `0d342545` 实建的 `libgw2_rebuild.so`（本轮实测 sha256 `c19f10d19f368e1e2fbd480d10f30d22556e14ed6c8ff7033a40667b154fedda`），经 `build_client.stage_views` 与 `extract_assets.prepare_assets` 从同一份已校验 `Graphwar.pck` 解包并挂载到隔离 `client/` 临时目录完成 `--import` 后运行。
+
+### 147.1 四组受控试点场景与逐字段对拍汇总
+
+每个场景均按严格时间顺序采样 9 个阶段（`boot` → `campaign_open` → `level_start` → `play_turns` → `endgame_popup` → `render_popup` → `return_timing` → `after_return` → `restart`，共 177 项确定性结构字段），并把原版与复原玩家版的原始差异逐条保留在 `divergences`（首条即 `first_divergence`），绝不弱化断言：
+
+| 场景 | 输入与路径 | 命中字段 / 总字段 | 差异数 | 首个偏离（`first_divergence`） | 弹窗文案与渲染面板 RGBA SHA-256（原版 vs 复原） | 退回与重开关键观测 |
+|---|---|---:|---:|---|---|---|
+| `level7_auto_restart` | `save_init="level_6"`，`level_7`（`turn_limit=1`）交 `sqrt(x)` → 自动退回 → 重开 `level_7` | `172 / 177` | `5` | `endgame_popup.slots[0].face`：原版 `null` vs 复原 `res://assets/faces/no_face.ctex` | `YOU lOST` / `Team 2 Victory!`，`TimerLabel` `["  1  ","  0  "]`，`OffsetLabel` `" + NaN "`；双方面板裁剪 `[495,247,932,667]` 逐位一致 `ed79d783fbf35bbade6898965eb14af2c6a4048c9b7dba7a048d9244a398d5ca` | 自动退回 `ms_from_submit` 原版 `7269 ms` / 复原 `7266 ms`；`save_after="level_6"`、`level_8` 仍隐；重开 `TimerLabel="  1  "`、输入框保留旧式且初始只读（`input_retained=true, input_editable=false`） |
+| `level7_exit_restart` | `save_init="level_6"`，`level_7` 交远离目标的 `±20*x` → 手点 `exit_play` → 重开 `level_7` | `172 / 177` | `5` | `endgame_popup.slots[0].face`：原版 `null` vs 复原 `res://assets/faces/no_face.ctex` | `YOU lOST` / `Team 2 Victory!`，`TimerLabel` `["  1  ","  0  "]`，`OffsetLabel` 有限值格式；双方裁剪逐位一致 `ed79d783fbf35bbade6898965eb14af2c6a4048c9b7dba7a048d9244a398d5ca` | 手动退出 `ms_from_submit` 原版 `3267 ms` / 复原 `2686 ms`（均落在 `1..=60` 帧 / `≤3000 ms` 窗口）；`save_after="level_6"`、`level_8` 仍隐；重开状态双方逐字段一致 |
+| `level1_multiturn_auto` | `save_init="level_0"`，`level_1`（`turn_limit=5`）连交 5 发 `sqrt(x)` → 自动退回 → 重开 `level_1` | `172 / 177` | `5` | `endgame_popup.slots[0].face`：原版 `null` vs 复原 `res://assets/faces/no_face.ctex` | `YOU lOST` / `Team 2 Victory!`，`TimerLabel` `["  5  ","  4  ","  3  ","  2  ","  1  ","  0  "]`；双方裁剪逐位一致 `ed79d783fbf35bbade6898965eb14af2c6a4048c9b7dba7a048d9244a398d5ca` | 自动退回 `ms_from_submit` 原版 `7236 ms` / 复原 `7260 ms`；`save_after="level_0"`、`level_2` 仍隐；重开 `TimerLabel="  5  "`、输入框清空且可编辑（`input_empty=true, input_editable=true`） |
+| `level0_hit_win_auto_restart` | 无初始存档，`level_0`（无限回合）按实时单位坐标交精确命中式 `%.7f*x` → 击中胜出 → 自动退回 → 重开 `level_0` | `174 / 177` | `3` | `endgame_popup.slots[0].face`：原版 `res://faces/regular_eyes.svg` vs 复原 `res://assets/faces/regular_eyes.ctex` | `YOU WON` / `Team 1 Victory!`，`TimerLabel` `["     ","     "]`；双方裁剪 `[495,247,932,667]` 逐位一致 `1014e2db5be659f8264c5d04e1fd3f4c3f15a1a9119b6b6a914f58a161ffd9d2`（6,461 黄 / 2,767 白 / 144,703 绿底采样） | 弹窗期间 `save_during_popup=null`、`level_1` 未解锁；自动退回（`9255 ms` vs `9065 ms`）后 `save_after="level_0"`、`level_1` 变为可见；重开 `level_0` 双方保留旧式且初始只读 |
+
+### 147.2 诚实偏离分析与可操作根因
+
+四组试点中，`boot`、`campaign_open`、`level_start`、`play_turns`、`endgame_popup` 的标签/按钮/矩形/存档时机/2–10 号槽、`render_popup` 面板像素哈希与采样计数、`return_timing`、`after_return` 与 `restart` 全部逐项一致；暴露出的全部差异集中于 `endgame_popup.slots[0]`，明确分为两类：
+
+1. **真实运行时场景树行为偏离（场景 1–3 共 4 项字段，面向 Group D / Root 的可操作缺陷）**：
+   - **现象**：打靶关由 Team 2（靶标实体）获胜进入 `EndGamePopUp` 实体兜底路径时，原版 `0x3da130 → 0x3d9910` 仅给 `VictoryPlayerContainer1/SkinIcon` 绑定靶标贴图，**`FaceIcon.texture` 与 `HatIcon.texture` 保持 `null`**（`face=null, face_loaded=false, hat=null, hat_loaded=false`）；复原玩家版却加载并绑定了 `res://assets/faces/no_face.ctex` 与 `res://assets/hats/no_hat.ctex`（`face_loaded=true, hat_loaded=true`）。
+   - **代码根因**：`src/graphwar_game_client.rs:1659-1670` 对 `is_target == true` 在 `GraphwarGraphicsManager` 缺失脸/帽记录时人工补入了默认串 `"no_face"` / `"no_hat"`，随后 `src/graphwar_root_node.rs:3064-3079` 将其解析为真实 `Texture2D`，且 `src/graphwar_play_screen_control.rs:2199` 的 `has_cached_texture` 恒返回 `true`，导致对 `FaceIcon`/`HatIcon` 执行了原版未调用的 `set_texture`。由于 `no_face.ctex` 与 `no_hat.ctex` 像素全透明，渲染面板的 RGBA 哈希仍逐位一致（`ed79d783fbf35bbade6898965eb14af2c6a4048c9b7dba7a048d9244a398d5ca`），仅靠像素对比会漏掉这一真实节点状态差异。
+2. **解包资产容器路径差异（全部 4 组场景）**：
+   - **现象**：已加载的皮肤/脸/帽贴图在原版 `.pck` 中 `resource_path` 为 `res://{skins,faces,hats}/<name>.svg`，在复原客户端临时挂载目录中为 `res://assets/{skins,faces,hats}/<name>.ctex`（场景 1–3 为 `slots[0].skin`，场景 4 为 `slots[0].{skin,face,hat}` 共 3 项）。
+   - **原因**：复原仓库不提交版权 `.svg` 源码，由 `re/tools/extract_assets.py` 从正版 `.pck` 提取 `.ctex` 至 `assets/` 加载；与之对照，`EndGamePopUp` 的 `ClipButton` / `LongPressButton` 按钮图标因 `client/return.svg.import` 重映射，双方 `icon` 路径已完全一致（`res://return.svg`）。
+
+### 147.3 覆盖边界与可复跑命令
+
+本试点覆盖离线本地单人战役的回合耗尽失败、手动退出、多回合倒计时与命中通关解锁/存档/重开全链路，**不替代** `GameSetup` 多人/迟到 `TeamInfo`/机器人行验证、联机对局或 Broker HTTP 真实传输层测试。复跑以下两条命令将实时同时拉起原版二进制与复原 `player-build` 客户端，并对照 [dual_end_pilot_truth.jsonl](../fixtures/dual_end_pilot_truth.jsonl) 校验全部确定性字段与已登记偏离（默认在 `orig_so_sha256`、`pck_sha256`、全部观测字段及 `divergences`/`first_divergence` 上逐项严格比对；加 `--strict-rebuilt-sha` 可同时要求 `rebuilt_so_sha256` 逐字节一致）：
+
+```bash
+.reference/venv/bin/python re/tools/dual_end_pilot.py --help
+.reference/venv/bin/python re/tools/dual_end_pilot.py --check
+```
