@@ -1,7 +1,7 @@
 # Reverse-Engineering Annotations: `src/graphwar_shot_calculator/settle.rs`
 
 - **Baseline source**: `master @ 670cee9f` (`src/graphwar_shot_calculator/settle.rs`)
-- **Current location**: `src/graphwar_shot_calculator/settle.rs`
+- **Current location**: `re/scaffold/shot_settle.rs (legacy scaffold moved out of src/)`
 - **Migrated comment lines**: 177 full-line comments (27 evidence-bearing lines)
 
 > Verbatim reverse-engineering comments (addresses, disassembly, constant bit patterns,

@@ -1138,7 +1138,7 @@
 //                      → 重新解析刚写的串、`inc edx`、`call 0x418820(self, n+1)` @`0x4186d9`
 ```
 
-### `L2064` — const CAMPAIGN_SAVE_PATH: &str = "user:
+### `L2064` — const CAMPAIGN_SAVE_PATH: &str = "user://campaign.save"
 
 ```rust
 /// `campaign.save` 的路径常量（`.rodata 0x1bfe28`，长度 `0x14` = 20）。

@@ -129,7 +129,7 @@
 /// 名字 → 路径（`res://<dir>/<name>.svg`）。
 ```
 
-### `L113` — const NO_HAT_TYPO_PATH: &str = "res:
+### `L113` — const NO_HAT_TYPO_PATH: &str = "res://hats//no_hat.svg"
 
 ```rust
 /// 原版 `.rodata` 里确实出现过的**第二条** `no_hat` 路径（双斜杠笔误）。
@@ -313,7 +313,7 @@
 // ---------------------------------------------------------------------------
 ```
 
-### `L453` — const DEFAULT_ASSETS_ROOT: &str = "res:
+### `L453` — const DEFAULT_ASSETS_ROOT: &str = "res://assets"
 - Scope: `mod godot_loader`
 
 ```rust

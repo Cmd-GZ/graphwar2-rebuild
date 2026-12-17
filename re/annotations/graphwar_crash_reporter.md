@@ -88,7 +88,7 @@
 
 ## Item & Inline Reverse-Engineering Comments
 
-### `L59–L61` — const CRASH_LOG_PATH: &str = "user:
+### `L59–L61` — const CRASH_LOG_PATH: &str = "user://crash_log.txt"
 
 ```rust
 /// 崩溃日志落盘位置。`逐位`：`.rodata` 字面量 `user://crash_log.txt`；
@@ -102,7 +102,7 @@
 /// 上报端口。`逐位`：`resolve_default_address` 里 `mov w8,#0xa7dc`（42972）。
 ```
 
-### `L67` — const GLOBAL_SERVER_URL: &str = "https:
+### `L67` — const GLOBAL_SERVER_URL: &str = "https://graphwar.com/graphwar_II_ip.txt"
 
 ```rust
 /// 全局服务器地址的来源（`BROKER_ADDRESS` 与崩溃上报共用）。`逐位`：`.rodata` 39 字节字面量。

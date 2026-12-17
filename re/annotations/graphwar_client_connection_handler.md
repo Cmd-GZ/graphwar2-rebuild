@@ -1252,7 +1252,7 @@
 ```
 
 ### `L1156–L1157` — fn forward_event_dispatches_connection_removed_only_on_write_failure_while_connected()
-- Scope: `mod function_bodies_tests > fn disconnect_sends_tag6_only_after_handshake_and_keeps_the_id()`
+- Scope: `mod function_bodies_tests`
 
 ```rust
 /// `0x459700 test rax,rax`（写成功）与 `0x459705 cmp byte [r14],0`（未握手）
@@ -1260,21 +1260,21 @@
 ```
 
 ### `L1181` — fn get_connection_state_returns_the_raw_byte()
-- Scope: `mod function_bodies_tests > fn disconnect_sends_tag6_only_after_handshake_and_keeps_the_id()`
+- Scope: `mod function_bodies_tests`
 
 ```rust
 /// `0x45987e movzx eax,byte [r14+0x15]` —— **原样**返回，不做合法性映射。
 ```
 
 ### `L1196` — fn tick_idles_for_state_below_2()
-- Scope: `mod function_bodies_tests > fn disconnect_sends_tag6_only_after_handshake_and_keeps_the_id()`
+- Scope: `mod function_bodies_tests`
 
 ```rust
 /// `0x459f46 cmp al,2 / jb`：状态 0/1 ⇒ 什么都不做（闩锁也不置）。
 ```
 
 ### `L1208–L1210` — fn tick_connected_branch_latches_once_and_queues_new_connection_request()
-- Scope: `mod function_bodies_tests > fn disconnect_sends_tag6_only_after_handshake_and_keeps_the_id()`
+- Scope: `mod function_bodies_tests`
 
 ```rust
 /// state == 2（`0x459f51 cmp eax,2 / jne`）：闩锁置 1 + 入队一条
@@ -1283,14 +1283,14 @@
 ```
 
 ### `L1226` — fn tick_failed_branch_sets_game_state_once()
-- Scope: `mod function_bodies_tests > fn disconnect_sends_tag6_only_after_handshake_and_keeps_the_id()`
+- Scope: `mod function_bodies_tests`
 
 ```rust
 /// 0x45a030。失败只触发一次，即使下一个 tick 之前已切回 Setup。
 ```
 
 ### `L1243–L1244` — fn tick_read_loop_dispatches_frames_until_pending()
-- Scope: `mod function_bodies_tests > fn disconnect_sends_tag6_only_after_handshake_and_keeps_the_id()`
+- Scope: `mod function_bodies_tests`
 
 ```rust
 /// `0x45a0dc call 0x3d86a0` 的读循环：完整帧 ⇒ 派发并继续；
@@ -1303,7 +1303,7 @@
 // 只看读循环（闩锁已在别的测试里覆盖）
 ```
 
-### `L1250` — `mod function_bodies_tests > fn disconnect_sends_tag6_only_after_handshake_and_keeps_the_id() > fn tick_read_loop_dispatches_frames_until_pending()`
+### `L1250` — `mod function_bodies_tests > fn tick_read_loop_dispatches_frames_until_pending()`
 
 ```rust
 // 两整帧 + 一个只有**头**的残帧（帧层会把残帧判成 Pending）

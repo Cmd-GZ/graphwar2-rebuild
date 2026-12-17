@@ -251,12 +251,6 @@
 /// 本文件的复核口径注记。
 ```
 
-### `L155` — inline: `'SkinsVbox'/'res:`
-
-```rust
-//shop_button_entry.tscn' 的函数），而真正引用该 Location 的指令是
-```
-
 ### `L159` — enum Grade
 
 ```rust

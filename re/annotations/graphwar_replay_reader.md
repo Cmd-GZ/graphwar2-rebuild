@@ -33,7 +33,7 @@
 
 ## Item & Inline Reverse-Engineering Comments
 
-### `L24` — const REPLAY_DIR: &str = "user:
+### `L24` — const REPLAY_DIR: &str = "user://replays/"
 
 ```rust
 /// 档位：**逐位**（arm64 `.rodata 0x19bdef` + `mov w1,#0xf`；x86 `0x1bf7d7` + `mov $0xf`）。

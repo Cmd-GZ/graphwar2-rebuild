@@ -321,7 +321,7 @@
 /// `0x3d9000` 的真实语义别名：`GraphwarPlayScreenControl::add_tie_icon`。档位：**观测**。
 ```
 
-### `L263` — const EMPTY_SET_ICON_PATH: &str = "res:
+### `L263` — const EMPTY_SET_ICON_PATH: &str = "res://empty_set.svg"
 
 ```rust
 /// `add_tie_icon` 所使用的平局图标资源路径（`TextureLoader+0x290` / RcBox `+0x2a8`）。档位：**观测**。

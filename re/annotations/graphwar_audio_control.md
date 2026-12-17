@@ -150,31 +150,31 @@
 /// `res://sounds/explosion.mp3`（`.rodata` 里无 NUL，长度 26）。
 ```
 
-### `L132` — const SFX_SQUASH: &str = "res:
+### `L132` — const SFX_SQUASH: &str = "res://sounds/squash.mp3"
 
 ```rust
 /// `res://sounds/squash.mp3`（长度 23）。
 ```
 
-### `L134` — const SFX_SPARK: &str = "res:
+### `L134` — const SFX_SPARK: &str = "res://sounds/spark.mp3"
 
 ```rust
 /// `res://sounds/spark.mp3`（长度 22）。
 ```
 
-### `L136` — const SFX_POP: &str = "res:
+### `L136` — const SFX_POP: &str = "res://sounds/pop.mp3"
 
 ```rust
 /// `res://sounds/pop.mp3`（长度 20）。
 ```
 
-### `L138` — const SFX_UNPOP: &str = "res:
+### `L138` — const SFX_UNPOP: &str = "res://sounds/unpop.mp3"
 
 ```rust
 /// `res://sounds/unpop.mp3`（长度 22）。
 ```
 
-### `L140` — const SFX_HUMM: &str = "res:
+### `L140` — const SFX_HUMM: &str = "res://sounds/humm.wav"
 
 ```rust
 /// `res://sounds/humm.wav`（长度 21，Rust 侧自己读 + hound 解析）。
@@ -437,13 +437,13 @@
 /// `new` 中查找静音按钮的节点名。档位：**观测**。
 ```
 
-### `L296` — const MUTE_ICON_PATH: &str = "res:
+### `L296` — const MUTE_ICON_PATH: &str = "res://mute.svg"
 
 ```rust
 /// 静音图标资源路径（`TextureLoader+0x120`，`muted == true`）。档位：**观测**。
 ```
 
-### `L298` — const UNMUTE_ICON_PATH: &str = "res:
+### `L298` — const UNMUTE_ICON_PATH: &str = "res://unmute.svg"
 
 ```rust
 /// 非静音图标资源路径（`TextureLoader+0x120`，`muted == false`）。档位：**观测**。

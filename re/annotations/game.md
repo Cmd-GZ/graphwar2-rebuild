@@ -1,7 +1,7 @@
 # Reverse-Engineering Annotations: `src/game.rs`
 
 - **Baseline source**: `master @ 670cee9f` (`src/game.rs`)
-- **Current location**: `re/scaffold/game.rs (legacy scaffold moved out of src/)`
+- **Current location**: `re/scaffold/offline_match.rs (legacy scaffold moved out of src/)`
 - **Migrated comment lines**: 1069 full-line comments (312 evidence-bearing lines)
 
 > Verbatim reverse-engineering comments (addresses, disassembly, constant bit patterns,
@@ -1985,7 +1985,7 @@
 ```
 
 ### `L2153–L2155` — fn diffeq_room_hole_point_is_the_stop()
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim()`
+- Scope: `mod tests`
 
 ```rust
 /// 微分方程局挖洞点 = 停点（不重算）。Normal 局才会用印刷版修正文本回代。
@@ -1993,47 +1993,53 @@
 /// 只在 `G09` 的统计里出现（无法把某一发的两个数拆开验"不重算"）⇒ 契约断言。
 ```
 
-### `L2161` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn diffeq_room_hole_point_is_the_stop()`
+### `L2161` — `mod tests > fn diffeq_room_hole_point_is_the_stop()`
 
 ```rust
 // Normal：`end_x` 相同、`y` 用修正文本重算（与 `diffconv::explosion_point` 同源）
 ```
 
+### `L2178` — inline: `&msg[2..msg.find('"').unwrap_or(2)]`
+
+```rust
+// 简易取键名
+```
+
 ### `L2190` — fn fire_emits_captured_turn_sequence()
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim()`
+- Scope: `mod tests`
 
 ```rust
 /// 报文顺序必须与真实抓包一致（docs/43）。
 ```
 
-### `L2193` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn fire_emits_captured_turn_sequence()`
+### `L2193` — `mod tests > fn fire_emits_captured_turn_sequence()`
 
 ```rust
 // 一个"被障碍挡住、没打死人"的回合（与抓包里那一回合同形）
 ```
 
-### `L2210` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn fire_emits_captured_turn_sequence()`
+### `L2210` — `mod tests > fn fire_emits_captured_turn_sequence()`
 
 ```rust
 // 状态名也要对
 ```
 
 ### `L2231–L2232` — fn tick_comes_from_the_clock()
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim()`
+- Scope: `mod tests`
 
 ```rust
 /// T59 真值（派生）：真语料 60 s 档 = 3600 tick ⇒ **1 s = 60 tick**（与 `docs/06-verification.md` (6-44) 实测一致）。
 /// 但"`5 + 1000 ms → 65`"这个具体算式仍是我方接口的约定（毫秒→tick 的取整位置没有真报文可观测）。
 ```
 
-### `L2237` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn tick_comes_from_the_clock()`
+### `L2237` — `mod tests > fn tick_comes_from_the_clock()`
 
 ```rust
 // Execution tick is 5 + 60 = 65; launch announcement is scheduled at A = T + 60 = 125.
 ```
 
 ### `L2245–L2247` — fn blocked_shot_also_queues_obstacle_destruction()
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim()`
+- Scope: `mod tests`
 
 ```rust
 /// T59 真值（观测）：真语料 294 个批里有 `DestroyObstacle`（503 条），而 `QueueDestroyObstacle`
@@ -2042,7 +2048,7 @@
 ```
 
 ### `L2255` — fn full_turn_sequence_matches_capture()
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction()`
+- Scope: `mod tests`
 
 ```rust
 /// 一整回合的报文种类序列，必须与抓包一致（docs/43）。
@@ -2066,19 +2072,19 @@
 // 回合结束
 ```
 
-### `L2288` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn end_turn_counts_and_detects_annihilation()`
+### `L2288` — `mod tests > fn end_turn_counts_and_detects_annihilation()`
 
 ```rust
 // 第一回合：没人死，只推进计数
 ```
 
-### `L2292` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn end_turn_counts_and_detects_annihilation()`
+### `L2292` — `mod tests > fn end_turn_counts_and_detects_annihilation()`
 
 ```rust
 // 打死 2 号（Team2 全灭）
 ```
 
-### `L2305` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks()`
+### `L2305` — `mod tests > fn destroy_is_delayed_by_measured_ticks()`
 
 ```rust
 // 基准 (tick=0, ms=0)，fire 在 1000ms 处 -> 当时 tick = 60
@@ -2090,14 +2096,14 @@
 // tick_at(0, 0, 1000)
 ```
 
-### `L2323` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks()`
+### `L2323` — `mod tests > fn destroy_is_delayed_by_measured_ticks()`
 
 ```rust
 // Keep the frozen corpus aggregate, comparing the dynamic index-derived delay.
 ```
 
 ### `L2335–L2339` — fn end_x_of(msg: &str) -> Option<f64>
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks()`
+- Scope: `mod tests`
 
 ```rust
 /// 从一条 `FunctionPoints` 报文里取 `end_x`。
@@ -2108,20 +2114,20 @@
 ```
 
 ### `L2351–L2352` — fn blocked_shot_punches_a_hole_in_the_mask()
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks()`
+- Scope: `mod tests`
 
 ```rust
 /// T59：**部分换真值** —— 真语料里"撞障碍后弹道继续"体现为同一批的 `DestroyObstacle` +
 /// `ExplosionEffect`（294 批）；具体停点 x 的我方数值没有逐发真值 ⇒ 保留为契约断言。
 ```
 
-### `L2362` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask()`
+### `L2362` — `mod tests > fn blocked_shot_punches_a_hole_in_the_mask()`
 
 ```rust
 // Only real due ticks carve the first hole.
 ```
 
-### `L2373–L2377` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask()`
+### `L2373–L2377` — `mod tests`
 
 ```rust
 /// **挖洞点 = 爆炸点**，不是采样停点（`docs/14-turn.md` §12）。
@@ -2132,7 +2138,7 @@
 ```
 
 ### `L2379–L2381` — fn hole_point_is_the_explosion_point_not_the_sampled_stop()
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask()`
+- Scope: `mod tests`
 
 ```rust
 /// T59 真值（观测）：真语料 1291 条 `FunctionPoints` 里 **1050** 条 `ExplosionEffect.pos_x`
@@ -2140,19 +2146,19 @@
 /// 是真报文的行为，不是我方口径选择。
 ```
 
-### `L2389` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn hole_point_is_the_explosion_point_not_the_sampled_stop()`
+### `L2389` — `mod tests > fn hole_point_is_the_explosion_point_not_the_sampled_stop()`
 
 ```rust
 // DiffEq 局不重算：`corrected_function == function`，爆炸点就是停点
 ```
 
-### `L2391` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn hole_point_is_the_explosion_point_not_the_sampled_stop()`
+### `L2391` — `mod tests > fn hole_point_is_the_explosion_point_not_the_sampled_stop()`
 
 ```rust
 // T59 真值：真报文里爆炸点 x 与 end_x 的关系（1050 逐位 / 1179 在 1e-4 内 / 1291 总数）
 ```
 
-### `L2397–L2399` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask()`
+### `L2397–L2399` — `mod tests`
 
 ```rust
 // -----------------------------------------------------------------------
@@ -2161,7 +2167,7 @@
 ```
 
 ### `L2401–L2407` — fn settle_order_switch_preserves_historical_matrix_and_defaults_to_original_sample_order()
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask()`
+- Scope: `mod tests`
 
 ```rust
 /// 六档的短名/解析必须闭合，默认档必须是**扫出来的那一档**。
@@ -2173,20 +2179,20 @@
 /// "先落命中/挖洞、再落到达"这条顺序在真报文里成立。
 ```
 
-### `L2410` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn settle_order_switch_preserves_historical_matrix_and_defaults_to_original_sample_order()`
+### `L2410` — `mod tests > fn settle_order_switch_preserves_historical_matrix_and_defaults_to_original_sample_order()`
 
 ```rust
 // T59 真值：真语料的批内种类序列（前四名，逐条计数）
 ```
 
-### `L2417` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn settle_order_switch_preserves_historical_matrix_and_defaults_to_original_sample_order()`
+### `L2417` — `mod tests > fn settle_order_switch_preserves_historical_matrix_and_defaults_to_original_sample_order()`
 
 ```rust
 // 挖洞档：S3/S4/S5/S6；S1/S2 不挖（洞由 `execute_results` ③ 事后落地）
 ```
 
 ### `L2430–L2442` — fn arrival_order_makes_earlier_holes_visible()
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask()`
+- Scope: `mod tests`
 
 ```rust
 /// **同批更早爆炸那一发挖的洞，对后解算的那一发可见**（`docs/06-verification.md` (6-39.4) 的机制）。
@@ -2204,56 +2210,56 @@
 /// * **S3**（到达序 + 逐发挖洞）：1 号先解、在墙上挖洞，2 号从洞里穿过去 ⇒ 停得更靠左。
 ```
 
-### `L2445` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn arrival_order_makes_earlier_holes_visible()`
+### `L2445` — `mod tests > fn arrival_order_makes_earlier_holes_visible()`
 
 ```rust
 // 墙：x = 0 上从 y=-3 到 3 排一串半径 1 的圆盘（`rasterize` 的单位是棋盘单位）
 ```
 
-### `L2463` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn arrival_order_makes_earlier_holes_visible()`
+### `L2463` — `mod tests > fn arrival_order_makes_earlier_holes_visible()`
 
 ```rust
 // ① 两发都必须真的撞在墙上（否则这个几何什么都没量到）
 ```
 
-### `L2465` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn arrival_order_makes_earlier_holes_visible()`
+### `L2465` — `mod tests > fn arrival_order_makes_earlier_holes_visible()`
 
 ```rust
 // ② 顺序对几何没有任何影响（S2 == S1，逐位）
 ```
 
-### `L2468` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn arrival_order_makes_earlier_holes_visible()`
+### `L2468` — `mod tests > fn arrival_order_makes_earlier_holes_visible()`
 
 ```rust
 // ③ 1 号是**先到**的那一发：它在 S1 里就停在同一处（洞对挖洞者自己不可见）
 ```
 
-### `L2470` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn arrival_order_makes_earlier_holes_visible()`
+### `L2470` — `mod tests > fn arrival_order_makes_earlier_holes_visible()`
 
 ```rust
 // ④ 2 号解得更晚 ⇒ 它看得见 1 号的洞 ⇒ 停点必须变，而且停得更靠左（洞挖穿了墙）
 ```
 
-### `L2478` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn arrival_order_makes_earlier_holes_visible()`
+### `L2478` — `mod tests > fn arrival_order_makes_earlier_holes_visible()`
 
 ```rust
 // ⑤ 报文序给洞（S6 = 55 号的 `prefix`）：2 号排在前面 ⇒ 它**看不到** 1 号的洞
 ```
 
-### `L2480` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn arrival_order_makes_earlier_holes_visible()`
+### `L2480` — `mod tests > fn arrival_order_makes_earlier_holes_visible()`
 
 ```rust
 // ⑥ S4（整数 tick 序）与 S3 同一序（两发的飞行 tick 不同）⇒ 停点相同
 ```
 
-### `L2482` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn arrival_order_makes_earlier_holes_visible()`
+### `L2482` — `mod tests > fn arrival_order_makes_earlier_holes_visible()`
 
 ```rust
 // ⑦ 两发的点列**一字节都没变**（洞只改停点，不改弹道采样）
 ```
 
 ### `L2486–L2490` — fn queued_and_expired_destroy_points_are_identical()
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask()`
+- Scope: `mod tests`
 
 ```rust
 /// 排队点与到期点必须是**同一个点**（原版 503/503 逐位相同），
@@ -2263,14 +2269,14 @@
 /// （`REAL_DESTROY_DELAY`）。
 ```
 
-### `L2494–L2495` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical()`
+### `L2494–L2495` — `mod tests > fn queued_and_expired_destroy_points_are_identical()`
 
 ```rust
 // 起点 y 取一个"印出来会被截断"的值：0.123456 ⇒ 修正文本 `" + 0.123"`。
 // 弹道是常数 `0.00 + c`，所以整条线都在 y=0.123456，必然撞上 (-5,0) 半径 1 的障碍。
 ```
 
-### `L2512–L2513` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical()`
+### `L2512–L2513` — `mod tests > fn queued_and_expired_destroy_points_are_identical()`
 
 ```rust
 // 挖洞点 y = 印出来的修正文本（`" + 0.123"`）算出来的 0.123；
@@ -2278,7 +2284,7 @@
 ```
 
 ### `L2518–L2521` — fn friendly_fire_kills_teammates_in_path_order()
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical()`
+- Scope: `mod tests`
 
 ```rust
 /// 友军误伤（用户游戏内实测：会致死），且按弹道**先后顺序**结算。
@@ -2305,25 +2311,25 @@
 // 敌人（Team2）
 ```
 
-### `L2533` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn friendly_fire_kills_teammates_in_path_order()`
+### `L2533` — `mod tests > fn friendly_fire_kills_teammates_in_path_order()`
 
 ```rust
 // 水平直线向右：先穿过队友 2，再穿过敌人 3
 ```
 
-### `L2550` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn killed_soldiers_leave_the_field()`
+### `L2550` — `mod tests > fn killed_soldiers_leave_the_field()`
 
 ```rust
 // 第二个射手再打同一位置，不应重复记录同一个人
 ```
 
-### `L2569` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself()`
+### `L2569` — `mod tests > fn shooter_never_kills_itself()`
 
 ```rust
 // T59 真值：真语料 950 个单射手批里，射手 id 出现在死亡集合的次数 = 0
 ```
 
-### `L2573–L2575` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself()`
+### `L2573–L2575` — `mod tests`
 
 ```rust
 // -----------------------------------------------------------------
@@ -2332,69 +2338,69 @@
 ```
 
 ### `L2577–L2578` — fn wired(ai: AiConfig, bots: &[i64]) -> Match
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself()`
+- Scope: `mod tests`
 
 ```rust
 /// 无遮挡的四人局面。坐标与 `graphwar_game_server` 的固定布局一致，但**没有障碍**，
 /// 所以"哪一发打死谁"是确定的，可以写死在断言里。
 ```
 
-### `L2589` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn wired(ai: AiConfig, bots: &[i64]) -> Match`
+### `L2589` — `mod tests > fn wired(ai: AiConfig, bots: &[i64]) -> Match`
 
 ```rust
 // 士兵顺序原样给（`docs/98` §6-C：顺序不是我推的，是调用方给的）。
 ```
 
 ### `L2598` — fn replay_ai() -> AiConfig
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself()`
+- Scope: `mod tests`
 
 ```rust
 /// 不限时的 AI 配置（可复现；墙钟截断属 `docs/06-verification.md` (6-17.2) 的 B 类）。
 ```
 
-### `L2610` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn turn_rotation_decides_the_shooter()`
+### `L2610` — `mod tests > fn turn_rotation_decides_the_shooter()`
 
 ```rust
 // 游标初值 0 + "先自增再取"（`docs/109` §2.2）⇒ 先手是 `soldiers[1]`，不是 `[0]`。
 ```
 
-### `L2615` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn turn_rotation_decides_the_shooter()`
+### `L2615` — `mod tests > fn turn_rotation_decides_the_shooter()`
 
 ```rust
 // `flip` 由**队伍**决定（`docs/105`），接口里没有坐标。
 ```
 
-### `L2620` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn turn_rotation_decides_the_shooter()`
+### `L2620` — `mod tests > fn turn_rotation_decides_the_shooter()`
 
 ```rust
 // 回绕到各自的下一位（游标是**每玩家**一份）。
 ```
 
-### `L2629` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn dead_soldier_is_skipped_by_the_rotation()`
+### `L2629` — `mod tests > fn dead_soldier_is_skipped_by_the_rotation()`
 
 ```rust
 // 231 在 (-10,0) 朝 +x 打水平线，穿过 (10,0) 的 233。
 ```
 
-### `L2633` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn dead_soldier_is_skipped_by_the_rotation()`
+### `L2633` — `mod tests > fn dead_soldier_is_skipped_by_the_rotation()`
 
 ```rust
 // 玩家 230 的游标仍是 0 ⇒ 先自增到 1 = 233（死）⇒ 再自增回绕到 0 = 232。
 ```
 
-### `L2636` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn dead_soldier_is_skipped_by_the_rotation()`
+### `L2636` — `mod tests > fn dead_soldier_is_skipped_by_the_rotation()`
 
 ```rust
 // 232 活着 ⇒ 下一次还是它（跳过只对死者发生）。
 ```
 
-### `L2655` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn all_dead_roster_still_announces_zero()`
+### `L2655` — `mod tests > fn all_dead_roster_still_announces_zero()`
 
 ```rust
 // `Some(0)`：**仍然**广播 `TurnInfo{p,0}`（`0x463fd0`，`docs/109` §2.4）。
 ```
 
-### `L2664–L2666` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn timeout_skips_the_player_without_moving_the_cursor()`
+### `L2664–L2666` — `mod tests > fn timeout_skips_the_player_without_moving_the_cursor()`
 
 ```rust
 // ⚠️ "回合超时 = 跳过该玩家"是**用户口述、未独立验证**的规则
@@ -2402,46 +2408,46 @@
 // 不是"真游戏就是这么做的"。
 ```
 
-### `L2677` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn timeout_skips_the_player_without_moving_the_cursor()`
+### `L2677` — `mod tests > fn timeout_skips_the_player_without_moving_the_cursor()`
 
 ```rust
 // 游标**不推进**（本实现的取法；真行为未定，见 `docs/109` §2.7 第 1 条）。
 ```
 
-### `L2692` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn ai_evolves_only_for_computer_players_and_only_its_own_soldier()`
+### `L2692` — `mod tests > fn ai_evolves_only_for_computer_players_and_only_its_own_soldier()`
 
 ```rust
 // 没有电脑玩家 ⇒ 一次都不跑（`computer_player_manager` 只服务电脑玩家）。
 ```
 
-### `L2697` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn ai_evolves_only_for_computer_players_and_only_its_own_soldier()`
+### `L2697` — `mod tests > fn ai_evolves_only_for_computer_players_and_only_its_own_soldier()`
 
 ```rust
 // 标成电脑玩家 ⇒ 只为**轮转判出来的那个**士兵进化一次。
 ```
 
-### `L2704` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn ai_evolves_only_for_computer_players_and_only_its_own_soldier()`
+### `L2704` — `mod tests > fn ai_evolves_only_for_computer_players_and_only_its_own_soldier()`
 
 ```rust
 // 同一玩家的另一个士兵、另一个玩家的士兵都不该被动过（`docs/98` §3.3）。
 ```
 
 ### `L2732–L2733` — fn wiring_is_deterministic_for_the_same_seed()
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself()`
+- Scope: `mod tests`
 
 ```rust
 /// 同一 seed + 同一串回合 + 不限时 ⇒ 函数槽**逐位相同**
 /// （`docs/06-verification.md` (6-17.1) 的"给定同一串消息，状态转移函数逐位"）。
 ```
 
-### `L2760–L2761` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn ai_budget_defaults_to_the_game_value()`
+### `L2760–L2761` — `mod tests > fn ai_budget_defaults_to_the_game_value()`
 
 ```rust
 // 真游戏 25 s（`0x51b7cf cmp $0x19`，`docs/93`）。此前 `evolve()` 传的是 `None`，
 // 上限**实际没生效**；接线后默认必须接上。
 ```
 
-### `L2769–L2771` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself()`
+### `L2769–L2771` — `mod tests`
 
 ```rust
 // -----------------------------------------------------------------
@@ -2450,79 +2456,79 @@
 ```
 
 ### `L2773` — fn ai_info(st: &TurnStart) -> Option<crate::_scaffold::protocol::RawMessage>
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself()`
+- Scope: `mod tests`
 
 ```rust
 /// 本回合 AI 报的那条 `FunctionInfo`（键盘名 + 字段都过一遍协议解析器）。
 ```
 
 ### `L2782–L2783` — fn ai_turn_broadcasts_its_function_as_text()
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn ai_info(st: &TurnStart) -> Option<crate::_scaffold::protocol::RawMessage>`
+- Scope: `mod tests`
 
 ```rust
 /// **接线验收（内核层）**：电脑玩家的回合里必须有一条 `FunctionInfo`，
 /// `owner_id` 是 **soldier_id**、文本是槽里 token 的 `to_text`、修正字段是 `null`。
 ```
 
-### `L2789` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn ai_info(st: &TurnStart) -> Option<crate::_scaffold::protocol::RawMessage> > fn ai_turn_broadcasts_its_function_as_text()`
+### `L2789` — `mod tests > fn ai_turn_broadcasts_its_function_as_text()`
 
 ```rust
 // 回合头三条 + AI 的一条，顺序照真实抓包（`FunctionInfo` 在 `WaitingForFunctions` 之后）。
 ```
 
-### `L2800` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn ai_info(st: &TurnStart) -> Option<crate::_scaffold::protocol::RawMessage> > fn ai_turn_broadcasts_its_function_as_text()`
+### `L2800` — `mod tests > fn ai_turn_broadcasts_its_function_as_text()`
 
 ```rust
 // 文本**只**来自槽里的 token（不是常量、不是客户端给的那条 "0.00"）。
 ```
 
-### `L2804` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn ai_info(st: &TurnStart) -> Option<crate::_scaffold::protocol::RawMessage> > fn ai_turn_broadcasts_its_function_as_text()`
+### `L2804` — `mod tests > fn ai_turn_broadcasts_its_function_as_text()`
 
 ```rust
 // 提交时没有修正文本（抓包帧 135/158/200）。
 ```
 
-### `L2807` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn ai_info(st: &TurnStart) -> Option<crate::_scaffold::protocol::RawMessage> > fn ai_turn_broadcasts_its_function_as_text()`
+### `L2807` — `mod tests > fn ai_turn_broadcasts_its_function_as_text()`
 
 ```rust
 // 与 `TurnStart.evolution`（同一份 token）同源。
 ```
 
 ### `L2812` — fn human_turns_do_not_speak()
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn ai_info(st: &TurnStart) -> Option<crate::_scaffold::protocol::RawMessage>`
+- Scope: `mod tests`
 
 ```rust
 /// 人类玩家的回合**一条都不多**（不替人类编函数）。
 ```
 
 ### `L2821` — fn each_ai_speaks_for_its_own_soldier()
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn ai_info(st: &TurnStart) -> Option<crate::_scaffold::protocol::RawMessage>`
+- Scope: `mod tests`
 
 ```rust
 /// 多个 AI：各说各的，`owner_id` 各自是自己的 `soldier_id`，文本各自对应自己的槽。
 ```
 
-### `L2835` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn ai_info(st: &TurnStart) -> Option<crate::_scaffold::protocol::RawMessage> > fn each_ai_speaks_for_its_own_soldier()`
+### `L2835` — `mod tests > fn each_ai_speaks_for_its_own_soldier()`
 
 ```rust
 // 互换就说明写串了：各自的文本必须等于各自槽里的 token 转出来那份。
 ```
 
 ### `L2841` — fn ai_function_info_owner_is_the_soldier_not_the_player()
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn ai_info(st: &TurnStart) -> Option<crate::_scaffold::protocol::RawMessage>`
+- Scope: `mod tests`
 
 ```rust
 /// `owner_id` 不是 `player_id`：玩家 229 的射手是 231，报文里必须是 231。
 ```
 
-### `L2849` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn ai_info(st: &TurnStart) -> Option<crate::_scaffold::protocol::RawMessage> > fn ai_function_info_owner_is_the_soldier_not_the_player()`
+### `L2849` — `mod tests > fn ai_function_info_owner_is_the_soldier_not_the_player()`
 
 ```rust
 // `Match::fire` 那条（修正版）也是同一个 owner_id。
 ```
 
 ### `L2859–L2860` — fn empty_slot_speaks_the_captured_empty_form()
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn ai_info(st: &TurnStart) -> Option<crate::_scaffold::protocol::RawMessage>`
+- Scope: `mod tests`
 
 ```rust
 /// 空槽（还没进化过）也得能发：与抓包里那条空 `FunctionInfo` 同形；
@@ -2530,7 +2536,7 @@
 ```
 
 ### `L2875–L2876` — fn ai_text_round_trips_through_the_parser()
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn ai_info(st: &TurnStart) -> Option<crate::_scaffold::protocol::RawMessage>`
+- Scope: `mod tests`
 
 ```rust
 /// AI 的文本**能被 `parse` 吃回去**（`docs/119` §5：`to_text` 不是单射，
@@ -2538,14 +2544,14 @@
 ```
 
 ### `L2902` — fn population_scope_is_explicit()
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn ai_info(st: &TurnStart) -> Option<crate::_scaffold::protocol::RawMessage>`
+- Scope: `mod tests`
 
 ```rust
 /// 独立对局工具的显式缓存选项。原版按玩家下的士兵区分。
 ```
 
 ### `L2918–L2921` — fn player_info_message_matches_the_captured_bytes()
-- Scope: `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn ai_info(st: &TurnStart) -> Option<crate::_scaffold::protocol::RawMessage>`
+- Scope: `mod tests`
 
 ```rust
 /// `PlayerInfo` 的报文文本必须与抓包**逐字节**相同（`docs/139` §4）。
@@ -2554,13 +2560,13 @@
 /// 所以这条测试同时钉住"字段名 / 顺序 / 没有空白"三件事。
 ```
 
-### `L2929` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn ai_info(st: &TurnStart) -> Option<crate::_scaffold::protocol::RawMessage> > fn player_info_message_matches_the_captured_bytes()`
+### `L2929` — `mod tests > fn player_info_message_matches_the_captured_bytes()`
 
 ```rust
 // 第二个样本（同一个 connection_id 上的第二名玩家）也走同一个函数。
 ```
 
-### `L2934` — `mod tests > fn diffeq_room_emits_the_function_text_verbatim() > fn blocked_shot_also_queues_obstacle_destruction() > fn destroy_is_delayed_by_measured_ticks() > fn blocked_shot_punches_a_hole_in_the_mask() > fn queued_and_expired_destroy_points_are_identical() > fn shooter_never_kills_itself() > fn ai_info(st: &TurnStart) -> Option<crate::_scaffold::protocol::RawMessage> > fn player_info_message_matches_the_captured_bytes()`
+### `L2934` — `mod tests > fn player_info_message_matches_the_captured_bytes()`
 
 ```rust
 // 解析回来仍然是一条单键消息，键名 = `PlayerInfo`（客户端按它分派）。

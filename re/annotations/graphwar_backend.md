@@ -325,7 +325,7 @@
 /// LAN 广播者的本地地址常量 `::1`（同上，3 字节）。
 ```
 
-### `L222–L226` — const GLOBAL_SERVER_URL: &str = "https:
+### `L222–L226` — const GLOBAL_SERVER_URL: &str = "https://graphwar.com/graphwar_II_ip.txt"
 
 ```rust
 /// 全局服务器地址的文本来源（39 字节）。
@@ -335,7 +335,7 @@
 /// `"Failed to get global server address."`（36 字节，日志）。见 `docs/09-network.md` §4.2。
 ```
 
-### `L229` — const LOCAL_IP_CACHE: &str = "user:
+### `L229` — const LOCAL_IP_CACHE: &str = "user://local_ip.config"
 
 ```rust
 /// `GraphwarSetupControl::process` 为本机 IP 查询写入的崩溃标志，见 docs/10-campaign.md §2.3。

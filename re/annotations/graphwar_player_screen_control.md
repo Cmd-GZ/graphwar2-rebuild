@@ -551,7 +551,7 @@
 // ---------------------------------------------------------------------------
 ```
 
-### `L519–L520` — const SHOP_BUTTON_ENTRY_SCENE: &str = "res:
+### `L519–L520` — const SHOP_BUTTON_ENTRY_SCENE: &str = "res://shop_button_entry.tscn"
 
 ```rust
 /// `load_items` 里 `godot_core::tools::save_load::load` 的实参。**观测**：

@@ -663,7 +663,7 @@
 // ---------------------------------------------------------------------------
 ```
 
-### `L451–L454` — const NAME_LABEL_SCENE: &str = "res:
+### `L451–L454` — const NAME_LABEL_SCENE: &str = "res://name_label.tscn"
 
 ```rust
 /// 名字标签场景路径（x86 `0x1c2bb9`，`0x4baa29` 取址）。
@@ -1233,7 +1233,7 @@
 /// 纯色只在"取不到真贴图"时出现，边长是**我方选择**。
 ```
 
-### `L1365` — const DEFAULT_ASSETS_ROOT: &str = "res:
+### `L1365` — const DEFAULT_ASSETS_ROOT: &str = "res://assets"
 - Scope: `mod node_class`
 
 ```rust

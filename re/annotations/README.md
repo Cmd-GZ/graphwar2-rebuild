@@ -1,11 +1,13 @@
 # Reverse-Engineering Source Annotations (Migrated from `master`)
 
-This directory preserves 100% of the reverse-engineering comments (addresses, instructions, constant bit patterns, behavioral derivations, and evidence grades) from `master @ 670cee9f` across all **89** non-scaffold `src/*.rs` files (**25422** full-line comments, including **12182** evidence-bearing lines).
+This directory preserves 100% of the reverse-engineering comments (addresses, instructions, constant bit patterns, behavioral derivations, and evidence grades) from `master @ 670cee9f` across all **91** preserved baseline `src/*.rs` files (89 non-scaffold + 2 promoted/archived scaffold; **25516** full-line comments, including **12202** evidence-bearing lines).
 
 Generated and verified by `re/tools/extract_annotations.py` (`--write` / `--check`).
 
 | Module (`master`) | Current Location | Full Comments | Evidence Lines | Annotation File |
 |---|---|---:|---:|---|
+| `src/_scaffold/gdext_mod.rs` | `re/scaffold/gdext_mod.rs (baseline scaffold archive)` | 88 | 16 | [`_scaffold_gdext_mod.md`](_scaffold_gdext_mod.md) |
+| `src/_scaffold/server_broker_request_connection.rs` | `src/server_broker_request_connection.rs (promoted from src/_scaffold/; re-exported by re/scaffold/server_broker_request_connection.rs)` | 6 | 4 | [`_scaffold_server_broker_request_connection.md`](_scaffold_server_broker_request_connection.md) |
 | `src/axis_drawer.rs` | `src/axis_drawer.rs` | 197 | 84 | [`axis_drawer.md`](axis_drawer.md) |
 | `src/backtracer.rs` | `src/backtracer.rs` | 14 | 12 | [`backtracer.md`](backtracer.md) |
 | `src/button_manager.rs` | `src/button_manager.rs` | 32 | 21 | [`button_manager.md`](button_manager.md) |
@@ -16,7 +18,7 @@ Generated and verified by `re/tools/extract_annotations.py` (`--write` / `--chec
 | `src/function_drawer.rs` | `src/function_drawer.rs` | 239 | 102 | [`function_drawer.md`](function_drawer.md) |
 | `src/function_history_recorder.rs` | `src/function_history_recorder.rs` | 169 | 94 | [`function_history_recorder.md`](function_history_recorder.md) |
 | `src/function_token.rs` | `src/function_token.rs` | 24 | 15 | [`function_token.md`](function_token.md) |
-| `src/game.rs` | `re/scaffold/game.rs (legacy scaffold moved out of src/)` | 1069 | 312 | [`game.md`](game.md) |
+| `src/game.rs` | `re/scaffold/offline_match.rs (legacy scaffold moved out of src/)` | 1069 | 312 | [`game.md`](game.md) |
 | `src/graphwar_ad_switch.rs` | `src/graphwar_ad_switch.rs` | 331 | 150 | [`graphwar_ad_switch.md`](graphwar_ad_switch.md) |
 | `src/graphwar_audio_control.rs` | `src/graphwar_audio_control.rs` | 389 | 228 | [`graphwar_audio_control.md`](graphwar_audio_control.md) |
 | `src/graphwar_backend.rs` | `src/graphwar_backend.rs` | 598 | 361 | [`graphwar_backend.md`](graphwar_backend.md) |
@@ -74,7 +76,7 @@ Generated and verified by `re/tools/extract_annotations.py` (`--write` / `--chec
 | `src/graphwar_server_connection_handler.rs` | `src/graphwar_server_connection_handler.rs` | 46 | 40 | [`graphwar_server_connection_handler.md`](graphwar_server_connection_handler.md) |
 | `src/graphwar_setup_control.rs` | `src/graphwar_setup_control.rs` | 1262 | 615 | [`graphwar_setup_control.md`](graphwar_setup_control.md) |
 | `src/graphwar_shot_calculator.rs` | `src/graphwar_shot_calculator.rs` | 447 | 182 | [`graphwar_shot_calculator.md`](graphwar_shot_calculator.md) |
-| `src/graphwar_shot_calculator/settle.rs` | `src/graphwar_shot_calculator/settle.rs` | 177 | 27 | [`graphwar_shot_calculator_settle.md`](graphwar_shot_calculator_settle.md) |
+| `src/graphwar_shot_calculator/settle.rs` | `re/scaffold/shot_settle.rs (legacy scaffold moved out of src/)` | 177 | 27 | [`graphwar_shot_calculator_settle.md`](graphwar_shot_calculator_settle.md) |
 | `src/graphwar_soldier_manager.rs` | `src/graphwar_soldier_manager.rs` | 194 | 90 | [`graphwar_soldier_manager.md`](graphwar_soldier_manager.md) |
 | `src/graphwar_stream_buffer.rs` | `src/graphwar_stream_buffer.rs` | 129 | 71 | [`graphwar_stream_buffer.md`](graphwar_stream_buffer.md) |
 | `src/graphwar_target_manager.rs` | `src/graphwar_target_manager.rs` | 145 | 63 | [`graphwar_target_manager.md`](graphwar_target_manager.md) |

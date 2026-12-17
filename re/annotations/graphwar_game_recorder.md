@@ -88,7 +88,7 @@
 
 ## Item & Inline Reverse-Engineering Comments
 
-### `L85` — const REPLAY_DIR: &str = "user:
+### `L85` — const REPLAY_DIR: &str = "user://replays/"
 
 ```rust
 /// 录像目录（含结尾斜杠，长度 15）。

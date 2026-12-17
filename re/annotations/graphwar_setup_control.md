@@ -294,7 +294,7 @@
 /// 路径字面量在 `0x1c2efd`/`0x1c2f14`/`0x1c2f2b`/`0x1c2f42`，长度立即数全 `0x17`（23）。
 ```
 
-### `L169–L170` — const FUNCTION_MODE_ICONS: [&str; 2] = ["res:
+### `L169–L170` — const FUNCTION_MODE_ICONS: [&str; 2] = ["res://fx_option.svg", "res://dx_dy_option.svg"]
 
 ```rust
 /// `FunctionMode` 的两个图标（id 0/1）。档位：**逐位**
@@ -2083,31 +2083,31 @@
 //   `ChatPopUp`；原版三构建均不清空内部 `chat_messages` 向量（逐位）。
 ```
 
-### `L1648` — const TEAM1_ENTRY_SCENE_PATH: &str = "res:
+### `L1648` — const TEAM1_ENTRY_SCENE_PATH: &str = "res://team1_entry.tscn"
 
 ```rust
 /// 队伍 1 玩家行场景路径（`GraphwarSetupControl::init` 加载，逐位）。
 ```
 
-### `L1650` — const TEAM2_ENTRY_SCENE_PATH: &str = "res:
+### `L1650` — const TEAM2_ENTRY_SCENE_PATH: &str = "res://team2_entry.tscn"
 
 ```rust
 /// 队伍 2 玩家行场景路径（`GraphwarSetupControl::init` 加载，逐位）。
 ```
 
-### `L1653` — const LOCAL_IP_CONFIG_PATH: &str = "user:
+### `L1653` — const LOCAL_IP_CONFIG_PATH: &str = "user://local_ip.config"
 
 ```rust
 /// `GameIpLabel` 本地局域网 IP 探测崩溃金丝雀文件路径（`GraphwarSetupControl::process`，逐位）。
 ```
 
-### `L1656` — const LOCK_ICON_PATH: &str = "res:
+### `L1656` — const LOCK_ICON_PATH: &str = "res://lock.svg"
 
 ```rust
 /// `LockButton` 锁定态图标路径（`GraphwarTextureLoader::get_lock_option_texture(true)`，逐位）。
 ```
 
-### `L1658` — const UNLOCK_ICON_PATH: &str = "res:
+### `L1658` — const UNLOCK_ICON_PATH: &str = "res://unlock.svg"
 
 ```rust
 /// `LockButton` 未锁定态图标路径（`GraphwarTextureLoader::get_lock_option_texture(false)`，逐位）。

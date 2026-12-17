@@ -1548,7 +1548,7 @@
 /// 0x3b0305..0x3b031f 比较三字节。
 ```
 
-### `L1776` — const MEDIA_DIR: &str = "user:
+### `L1776` — const MEDIA_DIR: &str = "user://graphwar_media/"
 - Scope: `mod media_path`
 
 ```rust

@@ -81,7 +81,7 @@
 /// 四个模式按钮的控件名（`.rodata` 相邻字面量，逐位）。
 ```
 
-### `L78` — const ENTRY_SCENE: &str = "res:
+### `L78` — const ENTRY_SCENE: &str = "res://replay_entry.tscn"
 
 ```rust
 /// 条目场景路径（逐位）。

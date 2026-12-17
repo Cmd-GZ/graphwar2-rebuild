@@ -275,7 +275,7 @@
 /// 原版源文件名（`panic::Location` 的 `file` 段）。档位：**观测**。
 ```
 
-### `L255–L256` — const ROW_SCENE: &str = "res:
+### `L255–L256` — const ROW_SCENE: &str = "res://game_room_entry.tscn"
 
 ```rust
 /// 行场景的路径字面量。档位：**观测**（arm64 `.rodata` `0x19dd52` / x86 `0x1c43e5`；
