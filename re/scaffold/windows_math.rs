@@ -519,5 +519,5 @@ pub(crate) fn pow(value: f64, exponent: f64) -> f64 {
 }
 
 #[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
-#[path = "../../tests/support/windows_kernels.rs"]
+#[path = "../tests/support/windows_kernels.rs"]
 mod tests;

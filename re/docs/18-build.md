@@ -13,10 +13,10 @@
 1. `re/tools/build_client.py` 在 `.gw2-build/` 中创建临时工程。即使 Git 把 45 个符号链接检出为普通文本，也从 `client/src/views/` 和 `client/tools/recovered_ad_holder_stub.gd` 复制真实脚本。无需修改 Git 全局设置。
 2. 按[原始清单与客户端清单](17-resources.md)准备资源。ZIP 只读取唯一的 `Graphwar.exe` 或 `Graphwar.pck` 成员，目录其他内容不会写到磁盘。
 3. Windows 首次启动用 PowerShell 获取 [Python 3.14.11 嵌入包](https://www.python.org/downloads/release/python-31411/)。本机无合适 Rust 或传入 `--portable` 时，在项目内准备 [Rust 1.99.0 GNU](https://static.rust-lang.org/dist/channel-rust-1.99.0.toml) 的 cargo、rustc、rust-std、rust-mingw 和 llvm-tools。扩展用 `rust-lld` 链接，导入库使用 LLVM 的 dlltool 入口。Linux 使用本机 Rust、Cargo 和 `cc`。工具包下载后校验 SHA-256，[Godot 4.7.2](https://godotengine.org/download/archive/4.7.2-stable/) 另按[官方 SHA-512 清单](https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/SHA512-SUMS.txt)核对。
-4. `cargo build --locked --release --lib --no-default-features --features player-build` 构建实际加载的控制器。`player-build` 启用官方绑定，并从 Godot 类表中去掉自测接口。工具指定目标三元组和独立的 `.gw2-build/target`。一键构建默认不要求 C++ 和 libclang。加 `--video-codecs` 时同时启用 `player-build,video-codecs`。常规 Cargo 默认功能含视频编码。Cargo 解析锁文件时仍可能需要读取可选依赖 `minimp4.rs` 的 Git 仓库。
+4. `cargo build --locked --release -p gw2-rebuild --lib --no-default-features --features player-build` 构建实际加载的控制器。`player-build` 启用官方绑定，并从 Godot 类表中去掉自测接口。由于根工作区 `Cargo.toml` 默认同时包含 `gw2-rebuild` 与测试包 `gw2-re`，构建玩家库须显式指定 `-p gw2-rebuild`；`re/Cargo.toml` 已关闭对根包的默认特性继承（`default-features = false`），故工作区或 `-p gw2-re` 传入 `--no-default-features --features player-build` 也不会再带入 `minimp4`、`openh264` 与 `openh264-sys2`，但 `re/Cargo.toml` 仍为 `serde_json` 启用 `arbitrary_precision`，两者的依赖特性图不能视作相同构建（未推断该特性会改变游戏结果）。工具指定目标三元组和独立的 `.gw2-build/target`。一键构建默认不要求 C++ 和 libclang。加 `--video-codecs` 时同时启用 `player-build,video-codecs`。常规 Cargo 默认功能含视频编码。Cargo 解析锁文件时仍可能需要读取可选依赖 `minimp4.rs` 的 Git 仓库。
 5. 放入 DLL 或 SO 后运行 `--headless --import`，再由 `re/tools/client_smoke.gd` 实例化主场景，检查 Rust 类、主菜单、实体绘制节点、贴图和字体。五个 MP3 在检查前应已被资源缓存，另从 WAV 文件验证能解码出非空嗡鸣音轨。后者不检查 Rust 内部 PCM 缓冲或实际发声。仅当退出码为零、没有错误或崩溃标记且出现 `GW2_CLIENT_READY` 时，替换 `.gw2-build/client/`。若换入失败则恢复旧工程。`--play` 校验资源后直接启动，不编译。
 
-**下载与校验**　Windows 的 `build.cmd` 只为引导脚本的 PowerShell 子进程指定 `-ExecutionPolicy Bypass`，不会改写机器或用户的执行策略。`re/tools/bootstrap_python.ps1` 先检查缓存，再依次尝试 python.org、[阿里云](https://mirrors.aliyun.com/python-release/windows/)和[华为云](https://mirrors.huaweicloud.com/python/3.14.11/)。响应和每次读数据各等待至多 15 秒，单站限时 120 秒。只有 SHA-256 正确才替换 ZIP，并在临时目录解压。`--offline` 与 `--play` 禁止引导脚本联网。`GW2_PYTHON` 或已装好的本地解释器优先。
+**下载与校验**　Windows 的 `build.cmd` 只为引导脚本的 PowerShell 子进程指定 `-ExecutionPolicy Bypass`，不会改写机器或用户的执行策略，并显式传入根目录的 `-WorkDir "%CD%\.gw2-build"`。`re/tools/bootstrap_python.ps1` 单独运行时也会从 `re/tools` 上退两层定位仓库根 `.gw2-build`（绝不写入 `re/.gw2-build`），已有有效 `python.exe` 时保持幂等；若目标目录损坏或被冲突文件占用，则报明具体路径并退出，不自动删除用户缓存。下载阶段先检查缓存，再依次尝试 python.org、[阿里云](https://mirrors.aliyun.com/python-release/windows/)和[华为云](https://mirrors.huaweicloud.com/python/3.14.11/)。响应和每次读数据各等待至多 15 秒，单站限时 120 秒。只有 SHA-256 正确才替换 ZIP，并在临时目录解压。`--offline` 与 `--play` 禁止引导脚本联网。`GW2_PYTHON` 或已装好的本地解释器优先。
 
 **GitHub 回退范围**　`re/tools/client_toolchain.py` 支持 `GW2_GITHUB=auto`（默认）、`direct` 和 `proxy`，用法见[玩家指南](../../client/README.md#mirror--proxy-fallbacks)。仅 Godot Release ZIP 和锁定的公开 Git 仓库使用 [gh-proxy.org](https://gh-proxy.org/)。
 
@@ -57,6 +57,7 @@ GW2_TEST_ZIP="/path/to/GraphwarII-Win.zip" \
 python3 re/tools/test_client_build.py -v
 # 仅监听本机回环，需要 Windows PowerShell 或 pwsh
 python3 re/tools/test_bootstrap_python.py -v
+python3 re/tools/test_feature_isolation.py -v
 ./build.sh --build-only "/path/to/Graphwar.pck"
 ./build.sh --offline --build-only
 ```
@@ -75,9 +76,11 @@ python3 re/tools/test_bootstrap_python.py -v
 
 | 构建模式 | 命令 | 特点与用途 |
 |---|---|---|
-| 默认（手写 FFI） | `cargo build --release --offline` | `re/scaffold/gdext.rs` 实现 `gdext_rust_init`。协议、数学解析、时间与回放使用 `serde`、`serde_json`、`regex`、`chrono` 和 `flate2`。游戏参数使用 `clap`，退出路径使用 `libc` |
-| 官方 gdext 绑定 | `cargo build --release --offline --features gdext-bindings` | `re/scaffold/gdext_mod.rs` 使用 `godot` crate 0.5.x，启用客户端、Godot 文件接口和开发自测入口 |
-| 官方绑定的玩家构建 | `cargo build --release --offline --lib --no-default-features --features player-build` | 一键构建采用此配置。开发自测仍使用上一行。两者的可见成员差异见[玩家构建与屏表](06-verification.md#101-玩家构建与屏表) |
+| 默认（手写 FFI） | `cargo build --release --offline -p gw2-rebuild` | `re/scaffold/gdext.rs` 实现 `gdext_rust_init`。协议、数学解析、时间与回放使用 `serde`、`serde_json`、`regex`、`chrono` 和 `flate2`。游戏参数使用 `clap`，退出路径使用 `libc` |
+| 官方 gdext 绑定 | `cargo build --release --offline -p gw2-rebuild --features gdext-bindings` | `re/scaffold/gdext_mod.rs` 使用 `godot` crate 0.5.x，启用客户端、Godot 文件接口和开发自测入口 |
+| 官方绑定的玩家构建 | `cargo build --release --offline -p gw2-rebuild --lib --no-default-features --features player-build` | 一键构建采用此配置。开发自测仍使用上一行。两者的可见成员差异见[玩家构建与屏表](06-verification.md#101-玩家构建与屏表) |
+
+工作区默认成员同时包含库包 `-p gw2-rebuild` 与逆向验证包 `-p gw2-re`（`Cargo.toml` 与 `re/Cargo.toml`）。构建玩家库或核对生产依赖时应显式指定 `-p gw2-rebuild`；运行集成真值测试或 CLI 工具时指定 `-p gw2-re`。`re/Cargo.toml` 通过 `gw2-rebuild = { path = "..", default-features = false }` 保持编解码器特性隔离，但 `re/Cargo.toml` 第 23 行仍为 `serde_json` 启用 `arbitrary_precision`，因此工作区构建与独立 `-p gw2-rebuild` 的依赖特性图并不相同。依赖图正负核验见 `re/tools/test_feature_isolation.py`。
 
 离线构建需先备齐 `Cargo.lock` 中的依赖。若本地缓存缺包，在下方导出变量后联网执行 `cargo fetch --locked`。回放压缩使用 `flate2 1.0.30` 与锁文件中的 `miniz_oxide 0.7.4`。调整版本时复跑[录制和读取对拍](06-verification.md#30-回放录制与读取)。
 
@@ -233,8 +236,8 @@ $env:CARGO_HOME = "$base\cargo-home"
 $env:CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = "rust-lld.exe"
 $common = @("--target-dir","$base\target","--release","--locked","--offline","--no-default-features","--features","player-build","--target",$triple)
 $env:GW2_WINDOWS_MATH_ORACLE = "dll"
-cargo test @common --lib matches_the_direct_original_windows_math_oracle -- --include-ignored --nocapture
-cargo test @common --test function_token_truth --test replay_function_truth --test windows_broker_truth -- --include-ignored --test-threads=1 --nocapture
+cargo test @common -p gw2-rebuild --lib matches_the_direct_original_windows_math_oracle -- --include-ignored --nocapture
+cargo test @common -p gw2-re --test function_token_truth --test replay_function_truth --test windows_broker_truth -- --include-ignored --test-threads=1 --nocapture
 Remove-Item Env:GW2_WINDOWS_MATH_ORACLE
 ```
 

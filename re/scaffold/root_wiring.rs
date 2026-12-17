@@ -2325,7 +2325,6 @@ pub fn uninstall_kernel_bus() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graphwar_team_manager::{EVENT_REMOVE_TEAM, EVENT_TEAM_INFO};
 
     /// 22 个名字都必须能在原版 25 型台账里查到（名字不是我们编的），
     /// 且 `SLOTS` 与 `Wired::ALL` 一一对应、尺寸与 25 型台账一致。
@@ -3079,10 +3078,12 @@ mod tests {
             let team = wiring.team_manager().unwrap();
             let mut t = team.borrow_mut();
             let _ = t.take_outbox();
+            assert_eq!(Event::TeamInfo as u16, 24, "original TeamInfo tag");
+            assert_eq!(Event::RemoveTeam as u16, 25, "original RemoveTeam tag");
             t.add_to_team(9106, GraphwarTeam::Team1);
-            assert_eq!(t.take_outbox(), vec![EVENT_TEAM_INFO as u16], "TeamInfo(24)");
+            assert_eq!(t.take_outbox(), vec![Event::TeamInfo as u16], "TeamInfo(24)");
             t.remove_from_team(9106);
-            assert_eq!(t.take_outbox().last(), Some(&(EVENT_REMOVE_TEAM as u16)), "RemoveTeam(25)");
+            assert_eq!(t.take_outbox().last(), Some(&(Event::RemoveTeam as u16)), "RemoveTeam(25)");
         }
         {
             let mode = wiring.mode_manager().unwrap();

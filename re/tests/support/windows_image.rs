@@ -21,12 +21,24 @@ extern "system" {
     fn LoadLibraryExW(path: *const u16, file: *mut c_void, flags: u32) -> *const u8;
 }
 
+fn repo_root() -> std::path::PathBuf {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    if manifest_dir.file_name().is_some_and(|name| name == "re") {
+        if let Some(parent) = manifest_dir.parent() {
+            if parent.join("Cargo.toml").is_file() {
+                return parent.to_path_buf();
+            }
+        }
+    }
+    manifest_dir.to_path_buf()
+}
+
 pub(super) fn image() -> *const u8 {
     let rel = ".reference/windows/graphwarrust-2.0.60.dll";
     let candidate = if std::path::Path::new(rel).exists() {
         std::path::PathBuf::from(rel)
     } else {
-        gw2_re::repo_root().join(rel)
+        repo_root().join(rel)
     };
     let path = fs::canonicalize(candidate).unwrap();
     let data = fs::read(&path).unwrap();

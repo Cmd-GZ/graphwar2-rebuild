@@ -13,7 +13,7 @@ gdext-bindings = ["gw2-rebuild/gdext-bindings", "dep:godot", "dep:reqwest"]
 player-build = ["gw2-rebuild/player-build", "gdext-bindings"]
 
 [dependencies]
-gw2-rebuild = { path = ".." }
+gw2-rebuild = { path = "..", default-features = false }
 regex = "1"
 clap = { version = "=4.5.11", features = ["derive"] }
 libc = "0.2"
