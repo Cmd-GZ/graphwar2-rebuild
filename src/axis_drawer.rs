@@ -372,15 +372,13 @@ mod node_class {
     use godot::obj::WithBaseField;
     use godot::prelude::{godot_api, Base, GodotClass, Vector2};
 
+    #[repr(C)]
     #[derive(GodotClass)]
     #[class(base = Control)]
     pub struct AxisDrawer {
         base: Base<Control>,
         #[cfg_attr(not(feature = "player-build"), export)]
         pub(crate) axis_mode: u8,
-        // Diagnostic counters tracking emitted draw passes and lines for client selftests.
-        draw_call_count: i64,
-        drawn_line_total: i64,
     }
 
     #[godot_api]
@@ -392,15 +390,14 @@ mod node_class {
             Self {
                 base,
                 axis_mode: AxisMode::NoAxis as u8,
-                draw_call_count: 0,
-                drawn_line_total: 0,
             }
         }
 
         fn process(&mut self, _delta: f64) {}
 
         fn draw(&mut self) {
-            self.draw_call_count += 1;
+            #[cfg(not(feature = "player-build"))]
+            self.diag_record_draw_call();
             let size = self.base().get_size();
             let core = AxisDrawerCore {
                 axis_mode: AxisMode::from_raw(self.axis_mode),
@@ -442,7 +439,8 @@ mod node_class {
                 .width(width)
                 .antialiased(aa)
                 .done();
-            self.drawn_line_total += 1;
+            #[cfg(not(feature = "player-build"))]
+            self.diag_record_draw_line();
         }
     }
 

@@ -434,9 +434,9 @@ mod node_class {
     //! Godot `Control` subclass implementing `EffectDrawer`.
 
     use crate::effect_drawer::runtime::EffectRuntime;
-    use crate::effect_drawer::{
-        self, Color as FxColor, EffectGroup, Particle, Phase, Primitive, Vec2D,
-    };
+    #[cfg(not(feature = "player-build"))]
+    use crate::effect_drawer::{self, EffectGroup, Particle, Phase, Vec2D};
+    use crate::effect_drawer::{Color as FxColor, Primitive};
     use crate::graphwar_backend::GraphwarBackend;
     use godot::classes::{Control, IControl};
     use godot::prelude::*;
@@ -454,30 +454,8 @@ mod node_class {
         Vector2::new(p.0, p.1)
     }
 
-    const MAX_PHASE_BYTE: i64 = (Phase::COUNT - 1) as i64;
-
-    /// Standalone scheduled single-particle entry used by diagnostic harnesses.
-    struct ScheduledEffect {
-        id: i64,
-        data: Particle,
-        announced: bool,
-    }
-
-    impl ScheduledEffect {
-        fn visible_at(&self, tick: u32) -> bool {
-            tick >= self.data.start_tick && self.data.is_alive_at(tick)
-        }
-    }
-
-    fn shared_integer_tick() -> Option<u32> {
-        let bus = crate::_scaffold::root_wiring::kernel_bus()?;
-        let slot = bus.borrow().wiring().tick_handler()?;
-        let tick = slot.borrow().current_tick;
-        Some(tick)
-    }
-
-    /// Leading fields match the original layout (`pending_effects`, `base`, `runtime`);
-    /// trailing fields support host wiring and standalone diagnostics.
+    /// Leading fields match the original layout (`pending_effects`, `base`, `runtime`),
+    /// followed by the weak `GraphwarBackend` handle used by live gameplay.
     #[derive(GodotClass)]
     #[class(base = Control)]
     #[repr(C)]
@@ -485,58 +463,30 @@ mod node_class {
         pending_effects: Vec<u32>,
         base: Base<Control>,
         pub(crate) runtime: EffectRuntime,
-
         backend: Option<Weak<RefCell<GraphwarBackend>>>,
-        actual_tick_steps: i64,
-        #[cfg_attr(not(feature = "player-build"), export)]
-        pub(crate) flip_y: bool,
-
-        spawned_counts: [i64; 4],
-        effects: Vec<EffectGroup>,
-        scheduled: Vec<ScheduledEffect>,
-        local_effect_id: u32,
-        shared_clock: bool,
-        now_tick: u32,
-
-        draw_calls: i64,
-        process_calls: i64,
-        ready_calls: i64,
-
-        transform_total: i64,
-        circle_total: i64,
-        polygon_total: i64,
-        line_total: i64,
+        #[cfg(not(feature = "player-build"))]
+        #[export]
+        #[var(get = diag_get_flip_y, set = diag_set_flip_y)]
+        flip_y: PhantomVar<bool>,
     }
 
     #[godot_api]
     impl IControl for EffectDrawer {
         fn init(base: Base<Control>) -> Self {
             Self {
-                base,
-                flip_y: false,
-                spawned_counts: [0; 4],
-                effects: Vec::new(),
-                scheduled: Vec::new(),
                 pending_effects: Vec::new(),
+                base,
                 runtime: EffectRuntime::default(),
                 backend: None,
-                actual_tick_steps: 0,
-                local_effect_id: u32::MAX,
-                shared_clock: false,
-                now_tick: 0,
-                draw_calls: 0,
-                process_calls: 0,
-                ready_calls: 0,
-                transform_total: 0,
-                circle_total: 0,
-                polygon_total: 0,
-                line_total: 0,
+                #[cfg(not(feature = "player-build"))]
+                flip_y: PhantomVar::default(),
             }
         }
 
         /// Subscribes to `effect_info_event` followed by `tick_event` on the root backend.
         fn ready(&mut self) {
-            self.ready_calls += 1;
+            #[cfg(not(feature = "player-build"))]
+            self.diag_inc_ready_calls();
             use crate::graphwar_nodes::GraphwarNodes;
             use crate::graphwar_root_node::GraphwarRootNode;
 
@@ -565,7 +515,8 @@ mod node_class {
                 move |_| {
                     let mut drawer = tick.bind_mut();
                     if drawer.runtime.on_tick().is_some() {
-                        drawer.actual_tick_steps += 1;
+                        #[cfg(not(feature = "player-build"))]
+                        drawer.diag_inc_actual_tick_steps();
                     }
                 },
             );
@@ -574,37 +525,32 @@ mod node_class {
         /// Spawns ready pending effects, prunes expired groups while unpaused, and queues a redraw.
         fn process(&mut self, delta: f64) {
             let _probe = crate::time_probe::TimeProbe::new("src/effect_drawer.rs:507", false);
-            self.process_calls += 1;
-            if self.backend.is_none() {
-                self.step(delta);
+            #[cfg(not(feature = "player-build"))]
+            {
+                self.diag_inc_process_calls();
+                if self.backend.is_none() {
+                    self.step(delta);
+                }
             }
+            #[cfg(feature = "player-build")]
+            let _ = delta;
             self.process_groups();
-            let now = self.now_tick() as u32;
             #[cfg(not(feature = "player-build"))]
-            let started: Vec<i64> = self
-                .scheduled
-                .iter_mut()
-                .filter_map(|effect| {
-                    if !effect.announced && effect.visible_at(now) {
-                        effect.announced = true;
-                        Some(effect.id)
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            self.scheduled.retain(|effect| effect.data.is_alive_at(now));
-            #[cfg(not(feature = "player-build"))]
-            for id in started {
-                self.signals().effect_started().emit(id);
+            {
+                let started = self.diag_advance_scheduled(self.now_tick() as u32);
+                for id in started {
+                    self.signals().effect_started().emit(id);
+                }
             }
             self.base_mut().queue_redraw();
         }
 
         /// Queries the active client for team orientation and integer tick, then issues canvas primitives.
         fn draw(&mut self) {
-            self.draw_calls += 1;
+            #[cfg(not(feature = "player-build"))]
+            self.diag_inc_draw_calls();
             let size = self.base().get_size();
+            #[cfg_attr(feature = "player-build", allow(unused_mut))]
             let (now, mut primitives) = if let Some(backend) = &self.backend {
                 let Some(backend) = backend.upgrade() else {
                     return;
@@ -618,36 +564,36 @@ mod node_class {
                 };
                 frame
             } else {
-                let now = self.now_tick() as u32;
-                let t = effect_drawer::draw_transform(size.x, size.y, self.flip_y);
-                let mut out = vec![Primitive::SetTransform(t)];
-                self.runtime.append_groups(now, &mut out);
-                (now, out)
-            };
-            for group in &self.effects {
-                primitives.extend(group.primitives(now));
-            }
-            for effect in &self.scheduled {
-                if effect.visible_at(now) {
-                    primitives.extend(effect_drawer::particles::primitive(
-                        Vec2D::ZERO,
-                        &effect.data,
-                        now,
-                    ));
+                #[cfg(not(feature = "player-build"))]
+                {
+                    let now = self.now_tick() as u32;
+                    let t = effect_drawer::draw_transform(size.x, size.y, self.diag_get_flip_y());
+                    let mut out = vec![Primitive::SetTransform(t)];
+                    self.runtime.append_groups(now, &mut out);
+                    (now, out)
                 }
-            }
+                #[cfg(feature = "player-build")]
+                {
+                    return;
+                }
+            };
+            #[cfg(not(feature = "player-build"))]
+            self.diag_append_standalone_primitives(now, &mut primitives);
+            #[cfg(feature = "player-build")]
+            let _ = now;
 
-            let mut transform = 0i64;
-            let mut circle = 0i64;
-            let mut polygon = 0i64;
-            let mut line = 0i64;
+            #[cfg(not(feature = "player-build"))]
+            let (mut transform, mut circle, mut polygon, mut line) = (0i64, 0i64, 0i64, 0i64);
 
             {
                 let mut base = self.base_mut();
                 for prim in &primitives {
                     match prim {
                         Primitive::SetTransform(t) => {
-                            transform += 1;
+                            #[cfg(not(feature = "player-build"))]
+                            {
+                                transform += 1;
+                            }
                             base.draw_set_transform_ex(v2(t.position))
                                 .rotation(t.rotation)
                                 .scale(v2(t.scale))
@@ -661,7 +607,10 @@ mod node_class {
                             width,
                             antialiased,
                         } => {
-                            circle += 1;
+                            #[cfg(not(feature = "player-build"))]
+                            {
+                                circle += 1;
+                            }
                             base.draw_circle_ex(v2(*center), *radius, color_of(*color))
                                 .filled(*filled)
                                 .width(*width)
@@ -675,14 +624,20 @@ mod node_class {
                             width,
                             antialiased,
                         } => {
-                            line += 1;
+                            #[cfg(not(feature = "player-build"))]
+                            {
+                                line += 1;
+                            }
                             base.draw_line_ex(v2(*from), v2(*to), color_of(*color))
                                 .width(*width)
                                 .antialiased(*antialiased)
                                 .done();
                         }
                         Primitive::Polygon { points, colors } => {
-                            polygon += 1;
+                            #[cfg(not(feature = "player-build"))]
+                            {
+                                polygon += 1;
+                            }
                             let mut pts = PackedVector2Array::new();
                             for &point in points {
                                 pts.push(v2(point));
@@ -697,16 +652,21 @@ mod node_class {
                 }
             }
 
-            self.transform_total += transform;
-            self.circle_total += circle;
-            self.polygon_total += polygon;
-            self.line_total += line;
+            #[cfg(not(feature = "player-build"))]
+            self.diag_add_draw_totals(transform, circle, polygon, line);
         }
     }
 
     impl EffectDrawer {
         pub fn effect_info_event(&mut self, event: &crate::graphwar_event::GraphwarEvent) {
             self.pending_effects.push(EffectRuntime::effect_id(event));
+        }
+
+        pub(crate) fn set_flip_y(&mut self, value: bool) {
+            #[cfg(not(feature = "player-build"))]
+            self.diag_set_flip_y(value);
+            #[cfg(feature = "player-build")]
+            let _ = value;
         }
 
         fn process_groups(&mut self) {
@@ -719,25 +679,13 @@ mod node_class {
                     .process(&mut self.pending_effects, client, || rng.gen::<f64>());
                 return;
             }
-            let now = self.now_tick() as u32;
-            self.runtime
-                .groups
-                .retain(|_, group| group.is_retained_at(now));
-        }
-
-        fn visible_data(&self, index: i64) -> Option<&Particle> {
-            let index = usize::try_from(index).ok()?;
-            let now = self.now_tick() as u32;
-            self.effects
-                .iter()
-                .filter_map(|group| group.particles.first())
-                .chain(
-                    self.scheduled
-                        .iter()
-                        .filter(|e| e.visible_at(now))
-                        .map(|e| &e.data),
-                )
-                .nth(index)
+            #[cfg(not(feature = "player-build"))]
+            {
+                let now = self.now_tick() as u32;
+                self.runtime
+                    .groups
+                    .retain(|_, group| group.is_retained_at(now));
+            }
         }
     }
 
@@ -747,42 +695,16 @@ mod node_class {
         #[signal]
         fn effect_started(effect_id: i64);
 
-        fn now_tick(&self) -> i64 {
-            let now = if self.backend.is_some() {
-                self.runtime.now()
-            } else if self.shared_clock {
-                shared_integer_tick()
-            } else {
-                None
-            };
-            i64::from(now.unwrap_or(self.now_tick))
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_get_flip_y(&self) -> bool {
+            self.diag_read_flip_y()
         }
 
-        /// Advances standalone drawer instances manually; disabled when attached to a live backend.
-        fn step(&mut self, delta_seconds: f64) -> i64 {
-            if self.backend.is_some() || self.shared_clock {
-                return self.now_tick();
-            }
-            self.now_tick = self
-                .now_tick
-                .saturating_add(effect_drawer::ticks_for_delta(delta_seconds));
-            let now = self.now_tick;
-            for group in &mut self.effects {
-                group.step_effect(now, delta_seconds, |_| false);
-            }
-            let obstacle = crate::_scaffold::root_wiring::kernel_bus()
-                .and_then(|bus| bus.borrow().wiring().obstacle_manager());
-            if let Some(obstacle) = obstacle {
-                let obstacle = obstacle.borrow();
-                for group in self.runtime.groups.values_mut() {
-                    EffectDrawer::step_effect(group, &obstacle, now, delta_seconds);
-                }
-            } else {
-                for group in self.runtime.groups.values_mut() {
-                    group.step_effect(now, delta_seconds, |_| false);
-                }
-            }
-            now as i64
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_set_flip_y(&mut self, value: bool) {
+            self.diag_write_flip_y(value);
         }
     }
 

@@ -1,17 +1,15 @@
 //! GDScript probes address the same two Rust fields as the live plane.
 //! These helpers neither register drawer classes nor allocate substitute nodes.
+#![cfg(not(feature = "player-build"))]
 
 use crate::graphwar_obstacle_manager::{GraphwarObstacleData, GraphwarObstacleManager};
-#[cfg(not(feature = "player-build"))]
 use crate::graphwar_plane::{GraphwarPlane, FULL_CANVAS_RECT};
 use crate::plane::{CANVAS_H, CANVAS_W, EMPTY};
-#[cfg(not(feature = "player-build"))]
 use godot::classes::{Control, Sprite2D};
-#[cfg(not(feature = "player-build"))]
 use godot::obj::EngineEnum;
-#[cfg(not(feature = "player-build"))]
 use godot::prelude::*;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 fn new_obstacle_manager() -> Rc<RefCell<GraphwarObstacleManager>> {
@@ -24,8 +22,8 @@ fn new_obstacle_manager() -> Rc<RefCell<GraphwarObstacleManager>> {
 }
 
 #[derive(Default)]
-pub(crate) struct PlaneProbes {
-    pub(crate) manager: Option<Rc<RefCell<GraphwarObstacleManager>>>,
+struct PlaneProbes {
+    manager: Option<Rc<RefCell<GraphwarObstacleManager>>>,
     edits: i64,
     uploads: i64,
     attempts: i64,
@@ -40,12 +38,12 @@ pub(crate) struct PlaneProbes {
 }
 
 impl PlaneProbes {
-    pub(crate) fn begin_frame(&mut self) {
+    fn begin_frame(&mut self) {
         self.frame_attempts = 0;
         self.frame_uploads = 0;
     }
 
-    pub(crate) fn record_upload(&mut self, ok: bool) {
+    fn record_upload(&mut self, ok: bool) {
         self.attempts += 1;
         self.frame_attempts += 1;
         self.uploads += i64::from(ok);
@@ -61,13 +59,41 @@ impl PlaneProbes {
     }
 }
 
-#[cfg(not(feature = "player-build"))]
+thread_local! {
+    static PLANE_PROBES: RefCell<HashMap<usize, PlaneProbes>> = RefCell::new(HashMap::new());
+}
+
+pub(crate) fn remove(key: usize) {
+    let _ = PLANE_PROBES.try_with(|map| {
+        map.borrow_mut().remove(&key);
+    });
+}
+
+pub(crate) fn begin_frame(key: usize) {
+    PLANE_PROBES.with(|map| {
+        map.borrow_mut().entry(key).or_default().begin_frame();
+    });
+}
+
+pub(crate) fn record_upload(key: usize, ok: bool) {
+    PLANE_PROBES.with(|map| {
+        map.borrow_mut().entry(key).or_default().record_upload(ok);
+    });
+}
+
+pub(crate) fn manager(key: usize) -> Option<Rc<RefCell<GraphwarObstacleManager>>> {
+    PLANE_PROBES.with(|map| map.borrow().get(&key).and_then(|p| p.manager.clone()))
+}
+
 #[godot_api(secondary)]
 impl GraphwarPlane {
     #[func]
     fn update_function(&mut self, player_id: i64, points: PackedVector2Array, color: i64) -> i64 {
+        let key = self.diag_key();
         let Ok(id) = i32::try_from(player_id) else {
-            self.probes.rejected += 1;
+            PLANE_PROBES.with(|map| {
+                map.borrow_mut().entry(key).or_default().rejected += 1;
+            });
             return -1;
         };
         let pts: Vec<_> = points
@@ -75,11 +101,16 @@ impl GraphwarPlane {
             .iter()
             .map(|p| (f64::from(p.x), f64::from(p.y)))
             .collect();
-        self.probes.created += i64::from(self.function_drawer.line(id).is_none());
+        let created = i64::from(self.function_drawer.line(id).is_none());
         let count = self
             .function_drawer
             .update_function(id, &pts, pts.len(), color as u32) as i64;
-        self.probes.appended += count;
+        PLANE_PROBES.with(|map| {
+            let mut map = map.borrow_mut();
+            let probes = map.entry(key).or_default();
+            probes.created += created;
+            probes.appended += count;
+        });
         count
     }
 
@@ -87,8 +118,13 @@ impl GraphwarPlane {
     fn remove_function(&mut self, player_id: i64) -> bool {
         let removed =
             i32::try_from(player_id).is_ok_and(|id| self.function_drawer.remove_function(id));
-        self.probes.rejected += i64::from(!removed);
-        self.probes.removed += i64::from(removed);
+        let key = self.diag_key();
+        PLANE_PROBES.with(|map| {
+            let mut map = map.borrow_mut();
+            let probes = map.entry(key).or_default();
+            probes.rejected += i64::from(!removed);
+            probes.removed += i64::from(removed);
+        });
         removed
     }
 
@@ -97,15 +133,23 @@ impl GraphwarPlane {
         let result = i32::try_from(player_id)
             .ok()
             .and_then(|id| self.function_drawer.update_function_fade(id, alpha));
-        self.probes.rejected += i64::from(result.is_none());
-        self.probes.faded += i64::from(result.is_some());
+        let key = self.diag_key();
+        PLANE_PROBES.with(|map| {
+            let mut map = map.borrow_mut();
+            let probes = map.entry(key).or_default();
+            probes.rejected += i64::from(result.is_none());
+            probes.faded += i64::from(result.is_some());
+        });
         result.unwrap_or(-1.0)
     }
 
     #[func]
     fn update_transform(&mut self, x: f32, y: f32, scale: f32, flip: bool) -> i64 {
         let count = self.function_drawer.update_transform(x, y, scale, flip);
-        self.probes.transformed += count;
+        let key = self.diag_key();
+        PLANE_PROBES.with(|map| {
+            map.borrow_mut().entry(key).or_default().transformed += count;
+        });
         count
     }
 
@@ -148,61 +192,89 @@ impl GraphwarPlane {
 
     #[func]
     fn add_point_total(&self) -> i64 {
-        self.probes.appended + self.function_point_total()
+        let key = self.diag_key();
+        let appended = PLANE_PROBES.with(|map| map.borrow().get(&key).map_or(0, |p| p.appended));
+        appended + self.function_point_total()
     }
 
     #[func]
     fn created_line_total(&self) -> i64 {
-        self.probes.created
+        let key = self.diag_key();
+        PLANE_PROBES.with(|map| map.borrow().get(&key).map_or(0, |p| p.created))
     }
 
     #[func]
     fn removed_line_total(&self) -> i64 {
-        self.probes.removed
+        let key = self.diag_key();
+        PLANE_PROBES.with(|map| map.borrow().get(&key).map_or(0, |p| p.removed))
     }
 
     #[func]
     fn rejected_call_total(&self) -> i64 {
-        self.probes.rejected
+        let key = self.diag_key();
+        PLANE_PROBES.with(|map| map.borrow().get(&key).map_or(0, |p| p.rejected))
     }
 
     #[func]
     fn transform_line_total(&self) -> i64 {
-        self.probes.transformed
+        let key = self.diag_key();
+        PLANE_PROBES.with(|map| map.borrow().get(&key).map_or(0, |p| p.transformed))
     }
 
     #[func]
     fn fade_call_total(&self) -> i64 {
-        self.probes.faded
+        let key = self.diag_key();
+        PLANE_PROBES.with(|map| map.borrow().get(&key).map_or(0, |p| p.faded))
     }
 
     #[func]
     fn add_obstacle(&mut self, x: f64, y: f64, radius: f64) -> i64 {
-        self.probes.edit(|data| data.add_obstacle([x, y], radius))
+        let key = self.diag_key();
+        PLANE_PROBES.with(|map| {
+            map.borrow_mut()
+                .entry(key)
+                .or_default()
+                .edit(|data| data.add_obstacle([x, y], radius))
+        })
     }
 
     #[func]
     fn carve_hole(&mut self, x: f64, y: f64, radius: f64) -> i64 {
-        self.probes
-            .edit(|data| data.destroy_obstacle([x, y], radius))
+        let key = self.diag_key();
+        PLANE_PROBES.with(|map| {
+            map.borrow_mut()
+                .entry(key)
+                .or_default()
+                .edit(|data| data.destroy_obstacle([x, y], radius))
+        })
     }
 
     #[func]
     fn clear_obstacles(&mut self) -> i64 {
-        self.probes.manager = Some(new_obstacle_manager());
-        self.probes.edits += 1;
+        let key = self.diag_key();
+        PLANE_PROBES.with(|map| {
+            let mut map = map.borrow_mut();
+            let probes = map.entry(key).or_default();
+            probes.manager = Some(new_obstacle_manager());
+            probes.edits += 1;
+        });
         0
     }
 
     #[func]
     fn update_obstacles(&mut self, flip_x: bool) -> bool {
-        self.probes.begin_frame();
-        let manager = self.probes.manager.get_or_insert_with(new_obstacle_manager).clone();
+        let key = self.diag_key();
+        let manager = PLANE_PROBES.with(|map| {
+            let mut map = map.borrow_mut();
+            let probes = map.entry(key).or_default();
+            probes.begin_frame();
+            probes.manager.get_or_insert_with(new_obstacle_manager).clone()
+        });
         let mut parent = self.to_gd().upcast::<Control>();
         let ok = self
             .obstacle_drawer
             .update(&mut parent, &manager.borrow(), FULL_CANVAS_RECT, flip_x);
-        self.probes.record_upload(ok);
+        record_upload(key, ok);
         ok
     }
 
@@ -217,7 +289,10 @@ impl GraphwarPlane {
     #[func]
     fn occupied_pixels(&self) -> i64 {
         self.obstacle_manager().map_or(0, |manager| {
-            manager.borrow().data.lock()
+            manager
+                .borrow()
+                .data
+                .lock()
                 .unwrap()
                 .cells
                 .iter()
@@ -278,27 +353,32 @@ impl GraphwarPlane {
 
     #[func]
     fn update_call_count(&self) -> i64 {
-        self.probes.attempts
+        let key = self.diag_key();
+        PLANE_PROBES.with(|map| map.borrow().get(&key).map_or(0, |p| p.attempts))
     }
 
     #[func]
     fn texture_update_count(&self) -> i64 {
-        self.probes.uploads
+        let key = self.diag_key();
+        PLANE_PROBES.with(|map| map.borrow().get(&key).map_or(0, |p| p.uploads))
     }
 
     #[func]
     fn mask_edit_count(&self) -> i64 {
-        self.probes.edits
+        let key = self.diag_key();
+        PLANE_PROBES.with(|map| map.borrow().get(&key).map_or(0, |p| p.edits))
     }
 
     #[func]
     fn updates_per_frame(&self) -> i64 {
-        self.probes.frame_attempts
+        let key = self.diag_key();
+        PLANE_PROBES.with(|map| map.borrow().get(&key).map_or(0, |p| p.frame_attempts))
     }
 
     #[func]
     fn images_per_frame(&self) -> i64 {
-        self.probes.frame_uploads
+        let key = self.diag_key();
+        PLANE_PROBES.with(|map| map.borrow().get(&key).map_or(0, |p| p.frame_uploads))
     }
 
     #[func]

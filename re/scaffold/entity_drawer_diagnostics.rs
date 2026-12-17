@@ -4,8 +4,845 @@ use crate::graphwar_life_manager::MISSING_STATE;
 use crate::graphwar_plane_pos_manager::PosDef;
 use crate::graphwar_turn_manager::{Team, TurnMode};
 
+/// Cosmetic texture names (`skin`, `face`, `hat`) for standalone preview entities.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct EntityLook {
+    skin: String,
+    face: String,
+    hat: String,
+}
+
+impl EntityLook {
+    fn default_look() -> Self {
+        Self {
+            skin: DEFAULT_SKIN.to_string(),
+            face: DEFAULT_FACE.to_string(),
+            hat: DEFAULT_HAT.to_string(),
+        }
+    }
+
+    fn name_for(&self, kind: EntityChildNode) -> Option<&str> {
+        match kind {
+            EntityChildNode::SkinSprite => Some(&self.skin),
+            EntityChildNode::FaceSprite => Some(&self.face),
+            EntityChildNode::HatSprite => Some(&self.hat),
+            EntityChildNode::NameLabel => None,
+        }
+    }
+}
+
+fn texture_kind(kind: EntityChildNode) -> Option<TextureKind> {
+    match kind {
+        EntityChildNode::SkinSprite => Some(TextureKind::Skin),
+        EntityChildNode::FaceSprite => Some(TextureKind::Face),
+        EntityChildNode::HatSprite => Some(TextureKind::Hat),
+        EntityChildNode::NameLabel => None,
+    }
+}
+
+/// Solid RGBA fallback colors for `[Skin, Face, Hat]` layers when unpacked assets are unavailable.
+const LAYER_COLORS: [(f32, f32, f32, f32); 3] = [
+    (0.93, 0.76, 0.62, 1.0),
+    (1.00, 1.00, 1.00, 1.0),
+    (0.20, 0.32, 0.62, 1.0),
+];
+
+/// Builds an `edge x edge` solid-color `ImageTexture` from normalized RGBA components.
+fn solid_texture(edge: i32, rgba: (f32, f32, f32, f32)) -> Option<Gd<Texture2D>> {
+    let edge = edge.max(1);
+    let bytes_per_pixel = 4usize;
+    let pixel_count = (edge as usize) * (edge as usize);
+
+    let channel = |v: f32| -> u8 { (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8 };
+    let pixel = [
+        channel(rgba.0),
+        channel(rgba.1),
+        channel(rgba.2),
+        channel(rgba.3),
+    ];
+
+    let mut data = PackedByteArray::new();
+    data.resize(pixel_count * bytes_per_pixel);
+    for i in 0..pixel_count {
+        for (k, &b) in pixel.iter().enumerate() {
+            data[i * bytes_per_pixel + k] = b;
+        }
+    }
+
+    let image = Image::create_from_data(edge, edge, false, Format::RGBA8, &data)?;
+    let texture = ImageTexture::create_from_image(&image)?;
+    Some(texture.upcast::<Texture2D>())
+}
+
+fn layer_color(texture_method: &str) -> (f32, f32, f32, f32) {
+    let index = entity_drawer::ENTITY_CHILD_NODES
+        .iter()
+        .filter(|k| k.is_sprite())
+        .position(|k| k.texture_method() == Some(texture_method));
+    let index = match index {
+        Some(i) if i < LAYER_COLORS.len() => i,
+        _ => 0,
+    };
+    LAYER_COLORS[index]
+}
+
+/// Loads a `Texture2D` from `assets_root` if any candidate file exists, avoiding engine error logs on missing assets.
+fn load_asset_texture(assets_root: &str, res_path: &str) -> Option<(String, Gd<Texture2D>)> {
+    if assets_root.is_empty() {
+        return None;
+    }
+    for candidate in asset_candidates(assets_root, res_path) {
+        let path = GString::from(candidate.as_str());
+        if !FileAccess::file_exists(&path) {
+            continue;
+        }
+        let mut loader = ResourceLoader::singleton();
+        let Some(resource) = loader.load(&path) else {
+            continue;
+        };
+        if let Ok(texture) = resource.try_cast::<Texture2D>() {
+            return Some((candidate, texture));
+        }
+    }
+    None
+}
+
+/// Standalone display state for headless/preview checks when no live backend is attached.
+struct EntityDisplay {
+    ring_color: Option<entity_drawer::Color>,
+    look: EntityLook,
+    board: BoardVec2,
+    name: GString,
+    dead_ticks: Option<u32>,
+}
+
+/// Explicit ring parameters used by standalone diagnostic nodes without a live client.
+#[derive(Clone, Copy, Debug)]
+struct PrepRing {
+    board: BoardVec2,
+    pos_radius: f64,
+    v: f64,
+    base: Option<f64>,
+}
+
+/// Cached `LifeManager` and `TurnManager` handles for standalone draw-gate verification.
+#[derive(Clone)]
+struct GateManagers {
+    life: Rc<RefCell<LifeState>>,
+    turn: Rc<RefCell<TurnManager>>,
+}
+
+impl GateManagers {
+    fn passes(&self, entity_id: i64) -> bool {
+        let Ok(id) = u32::try_from(entity_id) else {
+            return false;
+        };
+        if self.life.borrow().get_alive(id) == Some(false) {
+            return false;
+        }
+        self.turn.borrow().is_on_turn(entity_id)
+    }
+}
+
+/// Recorded single-precision `draw_arc` arguments captured for diagnostic assertions.
+#[derive(Clone, Copy, Debug)]
+struct ArcRecord {
+    center: (f32, f32),
+    radius: f32,
+    start_angle: f32,
+    end_angle: f32,
+    point_count: i32,
+    width: f32,
+    antialiased: bool,
+    color: (f32, f32, f32, f32),
+}
+
+struct EntityDiagnostics {
+    show_names: bool,
+    team_color: i64,
+    team_overview: i64,
+    texture_size: i64,
+    assets_root: GString,
+    pos_table_enabled: bool,
+    gate_query_enabled: bool,
+    show_ring_arrows: bool,
+    entities: BTreeMap<i64, EntityDisplay>,
+    loader: GraphwarTextureLoader,
+    textures: BTreeMap<(u8, String), Gd<Texture2D>>,
+    loaded_textures: i64,
+    fallback_textures: i64,
+    missing_assets: Vec<String>,
+    prep: BTreeMap<i64, PrepRing>,
+    pos_manager: Rc<RefCell<GraphwarPlanePosManager>>,
+    gate_managers: Option<GateManagers>,
+    gate_source: &'static str,
+    gate_queried: i64,
+    last_drawn_ids: Vec<i64>,
+    draw_calls: i64,
+    arc_total: i64,
+    polygon_total: i64,
+    last_arcs: Vec<ArcRecord>,
+    last_polys: Vec<Vec<Vector2>>,
+    last_transform: [f64; 4],
+    ready_calls: i64,
+    process_calls: i64,
+    resized_calls: i64,
+    kernel_subscriptions: i64,
+    kernel_pumps: i64,
+    kernel_events: i64,
+    kernel_pulls: i64,
+    kernel_pulled: i64,
+    kernel_graphics_applied: i64,
+    kernel_last_tags: Vec<i64>,
+}
+
+impl Default for EntityDiagnostics {
+    fn default() -> Self {
+        Self {
+            show_names: true,
+            team_color: DEFAULT_TEAM_COLOR,
+            team_overview: 0,
+            texture_size: DEFAULT_TEXTURE_SIZE as i64,
+            assets_root: GString::from(DEFAULT_ASSETS_ROOT),
+            pos_table_enabled: true,
+            gate_query_enabled: true,
+            show_ring_arrows: true,
+            entities: BTreeMap::new(),
+            loader: GraphwarTextureLoader::new(),
+            textures: BTreeMap::new(),
+            loaded_textures: 0,
+            fallback_textures: 0,
+            missing_assets: Vec::new(),
+            prep: BTreeMap::new(),
+            pos_manager: GraphwarPlanePosManager::with_queue(Rc::new(RefCell::new(
+                GraphwarEventQueue::new(),
+            ))),
+            gate_managers: None,
+            gate_source: "prep",
+            gate_queried: 0,
+            last_drawn_ids: Vec::new(),
+            draw_calls: 0,
+            arc_total: 0,
+            polygon_total: 0,
+            last_arcs: Vec::new(),
+            last_polys: Vec::new(),
+            last_transform: [0.0; 4],
+            ready_calls: 0,
+            process_calls: 0,
+            resized_calls: 0,
+            kernel_subscriptions: 0,
+            kernel_pumps: 0,
+            kernel_events: 0,
+            kernel_pulls: 0,
+            kernel_pulled: 0,
+            kernel_graphics_applied: 0,
+            kernel_last_tags: Vec::new(),
+        }
+    }
+}
+
+thread_local! {
+    static ENTITY_DIAG: RefCell<HashMap<usize, EntityDiagnostics>> = RefCell::new(HashMap::new());
+}
+
+impl Drop for EntityDrawer {
+    fn drop(&mut self) {
+        let key = self.diag_key();
+        let _ = ENTITY_DIAG.try_with(|map| {
+            map.borrow_mut().remove(&key);
+        });
+    }
+}
+
+impl EntityDrawer {
+    fn diag_key(&self) -> usize {
+        self as *const Self as usize
+    }
+
+    fn diag_inc_ready_calls(&self) {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().ready_calls += 1;
+        });
+    }
+
+    fn diag_inc_process_calls(&self) {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().process_calls += 1;
+        });
+    }
+
+    fn diag_inc_draw_calls(&self) {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().draw_calls += 1;
+        });
+    }
+
+    fn diag_inc_resized_calls(&self) {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().resized_calls += 1;
+        });
+    }
+
+    fn diag_inc_kernel_subscriptions(&self) {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().kernel_subscriptions += 1;
+        });
+    }
+
+    fn diag_sync_live_state(&self, team_overview: i64, show_names: bool) {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let diag = map.entry(key).or_default();
+            diag.team_overview = team_overview;
+            diag.show_names = show_names;
+        });
+    }
+
+    fn diag_clear_last_draw(&self) {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            if let Some(diag) = map.borrow_mut().get_mut(&key) {
+                diag.last_drawn_ids.clear();
+                diag.last_arcs.clear();
+                diag.last_polys.clear();
+            }
+        });
+    }
+
+    fn diag_begin_draw_record(&self, transform: [f64; 4]) {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let diag = map.entry(key).or_default();
+            diag.last_transform = transform;
+            diag.last_arcs.clear();
+            diag.last_polys.clear();
+            diag.last_drawn_ids.clear();
+        });
+    }
+
+    fn diag_push_drawn_id(&self, id: i64) {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().last_drawn_ids.push(id);
+        });
+    }
+
+    fn diag_push_arc(&self, arc: ArcRecord) {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().last_arcs.push(arc);
+        });
+    }
+
+    fn diag_push_poly(&self, points: Vec<Vector2>) {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().last_polys.push(points);
+        });
+    }
+
+    fn diag_finish_draw_record(&self) {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let diag = map.entry(key).or_default();
+            diag.arc_total += diag.last_arcs.len() as i64;
+            diag.polygon_total += diag.last_polys.len() as i64;
+        });
+    }
+
+    fn diag_entity_name(&self, id: i64) -> Option<GString> {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            map.borrow()
+                .get(&key)
+                .and_then(|d| d.entities.get(&id).map(|e| e.name.clone()))
+        })
+    }
+
+    fn diag_entity_look_name(&self, id: i64, kind: EntityChildNode) -> Option<String> {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            map.borrow()
+                .get(&key)
+                .and_then(|d| d.entities.get(&id)?.look.name_for(kind).map(str::to_owned))
+        })
+    }
+
+    fn diag_pos_manager(&self) -> Rc<RefCell<GraphwarPlanePosManager>> {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| Rc::clone(&map.borrow_mut().entry(key).or_default().pos_manager))
+    }
+
+    fn diag_standalone_rings(&mut self) -> (u32, Vec<(i64, entity_drawer::EntityRingInput, bool)>) {
+        let key = self.diag_key();
+        let (packed, team_color, show_ring_arrows) = ENTITY_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let diag = map.entry(key).or_default();
+            (
+                diag.team_overview as u32,
+                diag.team_color as u32,
+                diag.show_ring_arrows,
+            )
+        });
+        let fallback = entity_drawer::Color::from_packed_rgb(team_color);
+        let frame_rings = self.rings_for_frame();
+        let rings = ENTITY_DIAG.with(|map| {
+            let map = map.borrow();
+            let diag = map.get(&key);
+            frame_rings
+                .into_iter()
+                .map(|(id, prep)| {
+                    let color = diag
+                        .and_then(|d| d.entities.get(&id))
+                        .and_then(|e| e.ring_color)
+                        .unwrap_or(fallback);
+                    let input = entity_drawer::EntityRingInput {
+                        center: prep.board,
+                        pos_radius: prep.pos_radius,
+                        v: prep.v,
+                        base: prep.base,
+                        color,
+                    };
+                    (id, input, show_ring_arrows)
+                })
+                .collect()
+        });
+        (packed, rings)
+    }
+
+    /// Immediately repositions all standalone preview entities without waiting for `_process`.
+    fn relayout(&mut self) {
+        self.layout_entities(true);
+    }
+
+    fn layout_entities(&mut self, dirty: bool) {
+        if self.backend.is_some() {
+            self.kernel_dirty = dirty;
+        }
+        let key = self.diag_key();
+        let (pos_table_enabled, pos_manager, team_overview, show_names, snapshot) =
+            ENTITY_DIAG.with(|map| {
+                let mut map = map.borrow_mut();
+                let diag = map.entry(key).or_default();
+                let snapshot: Vec<(i64, BoardVec2, Option<u32>)> = diag
+                    .entities
+                    .iter()
+                    .map(|(&id, e)| (id, e.board, e.dead_ticks))
+                    .collect();
+                (
+                    diag.pos_table_enabled,
+                    Rc::clone(&diag.pos_manager),
+                    diag.team_overview as u32,
+                    diag.show_names,
+                    snapshot,
+                )
+            });
+        let table = if self.backend.is_none() && pos_table_enabled {
+            pos_manager.borrow().positions_sorted()
+        } else {
+            Vec::new()
+        };
+        for (id, entity_board, dead_ticks) in snapshot {
+            let board = table
+                .iter()
+                .find(|(key, _)| i64::from(*key) == id)
+                .map(|(_, pos)| BoardVec2::new(pos[0], pos[1]))
+                .unwrap_or(entity_board);
+            self.layout_entity(id, board, dead_ticks, dirty, team_overview, show_names, None);
+        }
+    }
+
+    /// Resolves active ring inputs for standalone diagnostic nodes from either `pos_manager` or `prep`.
+    fn rings_for_frame(&mut self) -> Vec<(i64, PrepRing)> {
+        let key = self.diag_key();
+        let (pos_table_enabled, gate_query_enabled, pos_manager, gate_managers) =
+            ENTITY_DIAG.with(|map| {
+                let mut map = map.borrow_mut();
+                let diag = map.entry(key).or_default();
+                (
+                    diag.pos_table_enabled,
+                    diag.gate_query_enabled,
+                    Rc::clone(&diag.pos_manager),
+                    diag.gate_managers.clone(),
+                )
+            });
+        if pos_table_enabled {
+            let table = pos_manager.borrow().positions_sorted();
+            if !table.is_empty() {
+                let gating = if gate_query_enabled {
+                    gate_managers
+                } else {
+                    None
+                };
+                let clock = if gating.is_some() {
+                    self.kernel_clock()
+                } else {
+                    0.0
+                };
+                let mut queried = 0i64;
+                let source = if gating.is_some() { "managers" } else { "prep" };
+                let out = ENTITY_DIAG.with(|map| {
+                    let map = map.borrow();
+                    let diag = map.get(&key);
+                    let mut out = Vec::with_capacity(table.len());
+                    for (id, pos) in table {
+                        let id = i64::from(id);
+                        let prep = diag.and_then(|d| d.prep.get(&id).copied());
+                        let (visible, v) = match &gating {
+                            Some(gate) => {
+                                queried += 1;
+                                (gate.passes(id), clock)
+                            }
+                            None => {
+                                let Some(known) = prep else {
+                                    continue;
+                                };
+                                (true, known.v)
+                            }
+                        };
+                        if !visible {
+                            continue;
+                        }
+                        out.push((
+                            id,
+                            PrepRing {
+                                board: BoardVec2::new(pos[0], pos[1]),
+                                pos_radius: pos[2],
+                                v,
+                                base: prep.and_then(|p| p.base),
+                            },
+                        ));
+                    }
+                    out
+                });
+                ENTITY_DIAG.with(|map| {
+                    let mut map = map.borrow_mut();
+                    let diag = map.entry(key).or_default();
+                    diag.gate_source = source;
+                    diag.gate_queried += queried;
+                });
+                return out;
+            }
+        }
+        let gating = if gate_query_enabled {
+            gate_managers
+        } else {
+            None
+        };
+        let prep_snapshot: Vec<(i64, PrepRing)> = ENTITY_DIAG.with(|map| {
+            map.borrow()
+                .get(&key)
+                .map(|d| d.prep.iter().map(|(&id, &prep)| (id, prep)).collect())
+                .unwrap_or_default()
+        });
+        let Some(gate) = gating else {
+            ENTITY_DIAG.with(|map| {
+                map.borrow_mut().entry(key).or_default().gate_source = "prep";
+            });
+            return prep_snapshot;
+        };
+        let mut queried = 0i64;
+        let mut out = Vec::with_capacity(prep_snapshot.len());
+        for (id, prep) in prep_snapshot {
+            queried += 1;
+            if gate.passes(id) {
+                out.push((id, prep));
+            }
+        }
+        ENTITY_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let diag = map.entry(key).or_default();
+            diag.gate_source = "managers/prep";
+            diag.gate_queried += queried;
+        });
+        out
+    }
+
+    fn kernel_clock(&self) -> f64 {
+        match crate::_scaffold::root_wiring::kernel_bus() {
+            Some(bus) => bus.borrow().fractional_tick(),
+            None => 0.0,
+        }
+    }
+
+    fn apply_look(&mut self, id: i64, look: EntityLook) -> bool {
+        let key = self.diag_key();
+        let found = ENTITY_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let Some(diag) = map.get_mut(&key) else {
+                return false;
+            };
+            let Some(entity) = diag.entities.get_mut(&id) else {
+                return false;
+            };
+            entity.look = look;
+            true
+        });
+        if !found {
+            return false;
+        }
+        self.refresh_textures(id);
+        self.relayout();
+        true
+    }
+
+    fn refresh_textures(&mut self, id: i64) {
+        let Ok(key_id) = u32::try_from(id) else {
+            return;
+        };
+        for kind in entity_drawer::ENTITY_CHILD_NODES {
+            let Some(i) = kind.sprite_index() else {
+                continue;
+            };
+            let Some(mut sprite) = self.sprites[i].get(&key_id).cloned() else {
+                continue;
+            };
+            let Some(name) = self.diag_entity_look_name(id, kind) else {
+                continue;
+            };
+            if let Some(texture) = self.texture_for(kind, &name) {
+                sprite.set_texture(&texture);
+            }
+        }
+    }
+
+    /// Loads and caches a texture for `(kind, name)`, falling back to a generated solid-color texture if missing.
+    fn texture_for(&mut self, kind: EntityChildNode, name: &str) -> Option<Gd<Texture2D>> {
+        let texture_kind = texture_kind(kind)?;
+        let cache_key = (texture_kind as u8, name.to_string());
+        let key = self.diag_key();
+        let (cached, res_path, assets_root, texture_size) = ENTITY_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let diag = map.entry(key).or_default();
+            if let Some(texture) = diag.textures.get(&cache_key) {
+                return (
+                    Some(texture.clone()),
+                    None,
+                    String::new(),
+                    diag.texture_size,
+                );
+            }
+            let res_path = match texture_kind {
+                TextureKind::Skin => diag.loader.get_skin_texture(name),
+                TextureKind::Face => diag.loader.get_face_texture(name),
+                TextureKind::Hat => diag.loader.get_hat_texture(name),
+            };
+            (None, res_path, diag.assets_root.to_string(), diag.texture_size)
+        });
+        if let Some(texture) = cached {
+            return Some(texture);
+        }
+
+        let mut texture = None;
+        if let Some(res_path) = res_path {
+            if let Some((_path, loaded)) = load_asset_texture(&assets_root, &res_path) {
+                ENTITY_DIAG.with(|map| {
+                    map.borrow_mut().entry(key).or_default().loaded_textures += 1;
+                });
+                texture = Some(loaded);
+            } else {
+                self.note_missing(&res_path);
+            }
+        } else {
+            self.note_missing_unknown(texture_kind, name);
+        }
+
+        let texture = texture.unwrap_or_else(|| {
+            ENTITY_DIAG.with(|map| {
+                map.borrow_mut().entry(key).or_default().fallback_textures += 1;
+            });
+            solid_texture(
+                texture_size as i32,
+                layer_color(kind.texture_method().unwrap_or("")),
+            )
+            .unwrap_or_else(|| {
+                godot_error!(
+                    "EntityDrawer: failed to create fallback solid ImageTexture (texture_size = {})",
+                    texture_size
+                );
+                ImageTexture::new_gd().upcast::<Texture2D>()
+            })
+        });
+
+        ENTITY_DIAG.with(|map| {
+            map.borrow_mut()
+                .entry(key)
+                .or_default()
+                .textures
+                .insert(cache_key, texture.clone());
+        });
+        Some(texture)
+    }
+
+    /// Records a missing asset stem once and logs a single warning.
+    fn note_missing(&mut self, res_path: &str) {
+        let rel = res_path
+            .strip_prefix("res://")
+            .unwrap_or(res_path)
+            .strip_suffix(".svg")
+            .unwrap_or(res_path.strip_prefix("res://").unwrap_or(res_path));
+        let key = self.diag_key();
+        let root_str = ENTITY_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let diag = map.entry(key).or_default();
+            if diag.missing_assets.iter().any(|m| m == rel) {
+                return None;
+            }
+            diag.missing_assets.push(rel.to_string());
+            Some(diag.assets_root.to_string())
+        });
+        if let Some(assets_root) = root_str {
+            if assets_root.is_empty() {
+                godot_warn!(
+                    "EntityDrawer: assets_root is empty; using solid fallback for {rel} (restore \"{DEFAULT_ASSETS_ROOT}\" after extracting assets)"
+                );
+            } else {
+                godot_warn!(
+                    "EntityDrawer: missing texture asset {rel} under {assets_root}; using solid fallback"
+                );
+            }
+        }
+    }
+
+    /// Records an unrecognized texture name not registered in `GraphwarTextureLoader`.
+    fn note_missing_unknown(&mut self, kind: TextureKind, name: &str) {
+        let dir = match kind {
+            TextureKind::Skin => "skins",
+            TextureKind::Face => "faces",
+            TextureKind::Hat => "hats",
+        };
+        let rel = format!("{dir}/{name}");
+        let key = self.diag_key();
+        let added = ENTITY_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let diag = map.entry(key).or_default();
+            if diag.missing_assets.iter().any(|m| m == &rel) {
+                return false;
+            }
+            diag.missing_assets.push(rel);
+            true
+        });
+        if added {
+            godot_warn!(
+                "EntityDrawer: unknown {dir} texture name {name:?}; using solid fallback"
+            );
+        }
+    }
+
+    fn is_kernel_event(tag: u16) -> bool {
+        entity_drawer::READY_EVENTS.iter().any(|name| {
+            crate::events::Event::from_dispatch_name(name)
+                .is_some_and(|event| event.wire_tag() == tag)
+        })
+    }
+    fn diag_read_team_color(&self) -> i64 {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            map.borrow()
+                .get(&key)
+                .map_or(DEFAULT_TEAM_COLOR, |d| d.team_color)
+        })
+    }
+
+    fn diag_write_team_color(&mut self, value: i64) {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().team_color = value;
+        });
+    }
+
+    fn diag_read_team_overview(&self) -> i64 {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.team_overview))
+    }
+
+    fn diag_write_team_overview(&mut self, value: i64) {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().team_overview = value;
+        });
+    }
+
+    fn diag_read_texture_size(&self) -> i64 {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            map.borrow()
+                .get(&key)
+                .map_or(DEFAULT_TEXTURE_SIZE as i64, |d| d.texture_size)
+        })
+    }
+
+    fn diag_write_texture_size(&mut self, value: i64) {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().texture_size = value;
+        });
+    }
+
+    fn diag_read_assets_root(&self) -> GString {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            map.borrow()
+                .get(&key)
+                .map_or_else(|| GString::from(DEFAULT_ASSETS_ROOT), |d| d.assets_root.clone())
+        })
+    }
+
+    fn diag_write_assets_root(&mut self, value: GString) {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().assets_root = value;
+        });
+    }
+
+    fn diag_read_pos_table_enabled(&self) -> bool {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| map.borrow().get(&key).map_or(true, |d| d.pos_table_enabled))
+    }
+
+    fn diag_write_pos_table_enabled(&mut self, value: bool) {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().pos_table_enabled = value;
+        });
+    }
+
+    fn diag_read_gate_query_enabled(&self) -> bool {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| map.borrow().get(&key).map_or(true, |d| d.gate_query_enabled))
+    }
+
+    fn diag_write_gate_query_enabled(&mut self, value: bool) {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().gate_query_enabled = value;
+        });
+    }
+
+    fn diag_read_show_ring_arrows(&self) -> bool {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| map.borrow().get(&key).map_or(true, |d| d.show_ring_arrows))
+    }
+
+    fn diag_write_show_ring_arrows(&mut self, value: bool) {
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().show_ring_arrows = value;
+        });
+    }
+}
+
 #[godot_api(secondary)]
 impl EntityDrawer {
+
     /// 给一个实体建 **4 个子节点**（3 个 `Sprite2D` + 1 个 `RichTextLabel`）并摆好位置。
     ///
     /// 幂等：同一个 `id` 再调一次不会重复建节点（原版也是"懒建 + 复用"，见
@@ -18,16 +855,21 @@ impl EntityDrawer {
             return 0;
         }
         let board = BoardVec2::new(x, y);
-        self.entities
-            .entry(id)
-            .and_modify(|existing| existing.board = board)
-            .or_insert_with(|| EntityDisplay {
-                ring_color: None,
-                look: EntityLook::default_look(),
-                board,
-                name: GString::new(),
-                dead_ticks: None,
-            });
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let diag = map.entry(key).or_default();
+            diag.entities
+                .entry(id)
+                .and_modify(|existing| existing.board = board)
+                .or_insert_with(|| EntityDisplay {
+                    ring_color: None,
+                    look: EntityLook::default_look(),
+                    board,
+                    name: GString::new(),
+                    dead_ticks: None,
+                });
+        });
         self.relayout();
         4
     }
@@ -36,21 +878,32 @@ impl EntityDrawer {
     /// （0x444468、0x444658 → 0x3c62b0），queue_free 在帧末释放节点。
     #[func]
     fn remove_entity(&mut self, id: i64) -> bool {
-        let Ok(key) = u32::try_from(id) else {
+        let Ok(key_id) = u32::try_from(id) else {
             return false;
         };
-        if self.entities.remove(&id).is_none() {
+        let key = self.diag_key();
+        let (removed, prep_removed) = ENTITY_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let Some(diag) = map.get_mut(&key) else {
+                return (false, false);
+            };
+            if diag.entities.remove(&id).is_none() {
+                return (false, false);
+            }
+            (true, diag.prep.remove(&id).is_some())
+        });
+        if !removed {
             return false;
         }
         for table in &mut self.sprites {
-            if let Some(mut sprite) = table.remove(&key) {
+            if let Some(mut sprite) = table.remove(&key_id) {
                 sprite.queue_free();
             }
         }
-        if let Some(mut label) = self.name_labels.remove(&key) {
+        if let Some(mut label) = self.name_labels.remove(&key_id) {
             label.queue_free();
         }
-        if self.prep.remove(&id).is_some() {
+        if prep_removed {
             self.base_mut().queue_redraw();
         }
         true
@@ -61,19 +914,32 @@ impl EntityDrawer {
     fn entity_count(&self) -> i64 {
         if let Some(backend) = self.backend.as_ref().and_then(|weak| weak.upgrade()) {
             return backend.borrow().client.as_ref().map_or(0, |client| {
-                client.get_module::<GraphwarPlanePosManager>().borrow().get_all_positions().len() as i64
+                client
+                    .get_module::<GraphwarPlanePosManager>()
+                    .borrow()
+                    .get_all_positions()
+                    .len() as i64
             });
         }
-        self.entities.len() as i64
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.entities.len() as i64))
     }
 
     /// 独立检查显式给名字，文本变化后立即重排。
     #[func]
     fn set_entity_name(&mut self, id: i64, name: GString) {
-        let Some(entity) = self.entities.get_mut(&id) else {
+        let key = self.diag_key();
+        let found = ENTITY_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let Some(entity) = map.get_mut(&key).and_then(|d| d.entities.get_mut(&id)) else {
+                return false;
+            };
+            entity.name = name.clone();
+            true
+        });
+        if !found {
             return;
-        };
-        entity.name = name.clone();
+        }
         if let Some(mut label) = self.get_entity_name_label(id) {
             label.set_text(&name);
         }
@@ -83,10 +949,18 @@ impl EntityDrawer {
     /// 独立检查的队色设置。实机由 0x4baa8c 对应的 push_color 传入。
     #[func]
     fn set_entity_name_color(&mut self, id: i64, color: Color) {
-        let Some(entity) = self.entities.get_mut(&id) else {
+        let key = self.diag_key();
+        let found = ENTITY_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let Some(entity) = map.get_mut(&key).and_then(|d| d.entities.get_mut(&id)) else {
+                return false;
+            };
+            entity.ring_color = Some(entity_drawer::Color::new(color.r, color.g, color.b, 1.0));
+            true
+        });
+        if !found {
             return;
-        };
-        entity.ring_color = Some(entity_drawer::Color::new(color.r, color.g, color.b, 1.0));
+        }
         if let Some(mut label) = self.get_entity_name_label(id) {
             label.add_theme_color_override(&StringName::from("default_color"), color);
         }
@@ -99,11 +973,17 @@ impl EntityDrawer {
     #[func]
     fn set_entity_dead_ticks(&mut self, id: i64, ticks: i64) -> f64 {
         let dead_ticks = if ticks < 0 { None } else { Some(ticks as u32) };
-        {
-            let Some(entity) = self.entities.get_mut(&id) else {
-                return 1.0;
+        let key = self.diag_key();
+        let found = ENTITY_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let Some(entity) = map.get_mut(&key).and_then(|d| d.entities.get_mut(&id)) else {
+                return false;
             };
             entity.dead_ticks = dead_ticks;
+            true
+        });
+        if !found {
+            return 1.0;
         }
         self.relayout();
         match dead_ticks {
@@ -115,7 +995,8 @@ impl EntityDrawer {
     /// `_ready` 被引擎调用过几次。
     #[func]
     fn ready_call_count(&self) -> i64 {
-        self.ready_calls
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.ready_calls))
     }
 
     /// 往位置表写一格：`set_position(id, (x, y, radius))`（原版 x86 `0x3c64c0`）。
@@ -132,7 +1013,8 @@ impl EntityDrawer {
             return false;
         };
         let pos = PosDef { pos_x: x, pos_y: y, radius };
-        self.pos_manager.borrow().set_position(id, pos);
+        let pos_manager = self.diag_pos_manager();
+        pos_manager.borrow().set_position(id, pos);
         self.base_mut().queue_redraw();
         true
     }
@@ -145,9 +1027,12 @@ impl EntityDrawer {
         let Ok(id) = u32::try_from(id) else {
             return false;
         };
-        let removed = self.pos_manager.borrow().get_position(id).is_some();
-        self.pos_manager.borrow_mut().handle_entity_removed_event(
-            &crate::graphwar_event::GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: id }),
+        let pos_manager = self.diag_pos_manager();
+        let removed = pos_manager.borrow().get_position(id).is_some();
+        pos_manager.borrow_mut().handle_entity_removed_event(
+            &crate::graphwar_event::GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+                entity_id: id,
+            }),
         );
         if removed {
             self.base_mut().queue_redraw();
@@ -158,7 +1043,9 @@ impl EntityDrawer {
     /// 位置表里有几个实体（= `get_all_positions().len()`）。
     #[func]
     fn pos_count(&self) -> i64 {
-        self.pos_manager.borrow().get_all_positions().len() as i64
+        let pos_manager = self.diag_pos_manager();
+        let count = pos_manager.borrow().get_all_positions().len() as i64;
+        count
     }
 
     /// `get_all_positions()` 的**原序**（散列序，`未知`）—— 只用于**观测**"原版那个顺序"，
@@ -166,7 +1053,8 @@ impl EntityDrawer {
     #[func]
     fn pos_ids_raw(&self) -> PackedInt64Array {
         let mut out = PackedInt64Array::new();
-        for id in self.pos_manager.borrow().get_all_positions() {
+        let pos_manager = self.diag_pos_manager();
+        for id in pos_manager.borrow().get_all_positions() {
             out.push(id as i64);
         }
         out
@@ -176,7 +1064,8 @@ impl EntityDrawer {
     #[func]
     fn pos_ids_sorted(&self) -> PackedInt64Array {
         let mut out = PackedInt64Array::new();
-        for id in self.pos_manager.borrow().get_all_positions_sorted() {
+        let pos_manager = self.diag_pos_manager();
+        for id in pos_manager.borrow().get_all_positions_sorted() {
             out.push(id as i64);
         }
         out
@@ -189,7 +1078,8 @@ impl EntityDrawer {
         let Ok(id) = u32::try_from(id) else {
             return out;
         };
-        if let Some(pos) = self.pos_manager.borrow().get_position(id) {
+        let pos_manager = self.diag_pos_manager();
+        if let Some(pos) = pos_manager.borrow().get_position(id) {
             for v in [pos.pos_x, pos.pos_y, pos.radius] {
                 out.push(v);
             }
@@ -201,39 +1091,25 @@ impl EntityDrawer {
     #[func]
     fn pos_drawn_ids(&self) -> PackedInt64Array {
         let mut out = PackedInt64Array::new();
-        for id in &self.last_drawn_ids {
-            out.push(*id);
-        }
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            if let Some(diag) = map.borrow().get(&key) {
+                for id in &diag.last_drawn_ids {
+                    out.push(*id);
+                }
+            }
+        });
         out
     }
 
     /// 位置表那条事件队列里积了几条（`set_position` 每条 +1，tag 26 `PosInfo`）。
     #[func]
     fn pos_event_count(&self) -> i64 {
-        self.pos_manager.borrow().event_queue.borrow().len() as i64
+        let pos_manager = self.diag_pos_manager();
+        let count = pos_manager.borrow().event_queue.borrow().len() as i64;
+        count
     }
 
-    // -----------------------------------------------------------------------
-    // 门控（任务 46）：`get_alive`(0x454950) + `is_on_turn`(0x462b50) 的真查询
-    // -----------------------------------------------------------------------
-    //
-    // 原版 `EntityDrawer::draw` 的循环体（x86 `0x4b3130`–`0x4b34c3`）：
-    //
-    // ```text
-    // 0x4b3199  call 0x454950      ; get_alive(id)  → 状态字节（1 活 / 0 死 / 2 查不到）
-    // 0x4b319e  mov  r14d, eax
-    // 0x4b31ac  call 0x462b50      ; is_on_turn(id) → bool
-    // 0x4b31b1  mov  ebx, eax
-    // 0x4b32e2  test r14b, r14b    ; 门 1：== 0（死）⇒ 跳过（**2 "查不到" 也算过**）
-    // 0x4b34c3  test bl, bl        ; 门 2：false ⇒ 跳过
-    // ```
-    //
-    // 两个 manager 原版从 `[root+0x1668] → backend+0x238 → get_module` 取
-    // （Life `0x46c2c0` / Turn `0x46b740`）；本层经 `KernelBus` 的容器取回**同一类型**的那一份
-    // （[`Self::gate_attach`]）。**拿不到**（没装通道 / 容器里没有）⇒ `gate_managers = None`
-    // ⇒ `_draw` 的门回落 `prep` 成员近似 —— 上一轮的行为一条没删。
-    //
-    // 开发自测显式写入管理器，实际对局由客户端事件分派更新。
     /// 从 `KernelBus` 的容器里**按类型取回** `LifeManager` + `TurnManager`（= 原版 `draw` 里
     /// 那两次 `get_module`，x86 `0x46c2c0` / `0x46b740`），缓存到本类。
     ///
@@ -250,7 +1126,11 @@ impl EntityDrawer {
         };
         match (life, turn) {
             (Some(life), Some(turn)) => {
-                self.gate_managers = Some(GateManagers { life, turn });
+                let key = self.diag_key();
+                ENTITY_DIAG.with(|map| {
+                    map.borrow_mut().entry(key).or_default().gate_managers =
+                        Some(GateManagers { life, turn });
+                });
                 true
             }
             _ => false,
@@ -262,25 +1142,32 @@ impl EntityDrawer {
     /// 之后 `_draw` 的门回落 `prep`（验收脚本用它断言回落分支）。
     #[func]
     fn gate_detach(&mut self) -> bool {
-        self.gate_managers.take().is_some()
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            map.borrow_mut()
+                .get_mut(&key)
+                .and_then(|d| d.gate_managers.take())
+                .is_some()
+        })
     }
 
     /// 有没有 attach 到两份 manager。
     #[func]
     fn gate_available(&self) -> bool {
-        self.gate_managers.is_some()
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| map.borrow().get(&key).is_some_and(|d| d.gate_managers.is_some()))
     }
 
     /// 开关当前值（= 导出属性 `gate_query_enabled`）。
     #[func]
     fn gate_enabled(&self) -> bool {
-        self.gate_query_enabled
+        self.diag_get_gate_query_enabled()
     }
 
     /// 改开关，返回改完的值。`false` ⇒ 即使 attach 过也一律走 `prep` 近似。
     #[func]
     fn gate_set_enabled(&mut self, on: bool) -> bool {
-        self.gate_query_enabled = on;
+        self.diag_set_gate_query_enabled(on);
         self.base_mut().queue_redraw();
         on
     }
@@ -288,46 +1175,52 @@ impl EntityDrawer {
     /// 最近一次 `_draw` 的门数据源：`"managers"`（真查询）/ `"prep"`（回落/近似）。
     #[func]
     fn gate_source(&self) -> GString {
-        GString::from(self.gate_source)
+        let key = self.diag_key();
+        let src = ENTITY_DIAG.with(|map| map.borrow().get(&key).map_or("prep", |d| d.gate_source));
+        GString::from(src)
     }
 
     /// 累计"用真查询判过的 id"次数（观测点：>0 才证明门真的走了 manager）。
     #[func]
     fn gate_queried(&self) -> i64 {
-        self.gate_queried
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.gate_queried))
     }
 
     /// `LifeManager::get_alive`（x86 `0x454950`）的**原始状态字节**：`1` 活 / `0` 死 /
     /// `2` 查不到（`MISSING_STATE`）。拿不到 manager ⇒ `-1`。
     #[func]
     fn gate_alive(&self, id: i64) -> i64 {
-        let Some(gate) = &self.gate_managers else {
+        let key = self.diag_key();
+        let gate = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.gate_managers.clone()));
+        let Some(gate) = gate else {
             return -1;
         };
         let Ok(id) = u32::try_from(id) else {
             return -1;
         };
-        i64::from(gate.life.borrow().get_alive(id).map_or(MISSING_STATE, u8::from))
+        let state = i64::from(gate.life.borrow().get_alive(id).map_or(MISSING_STATE, u8::from));
+        state
     }
 
     /// `TurnManager::is_on_turn`（x86 `0x462b50`）= `id ∈ 当前士兵 ∪ 本回合玩家`。
     #[func]
     fn gate_on_turn(&self, id: i64) -> bool {
-        match &self.gate_managers {
+        let key = self.diag_key();
+        let gate = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.gate_managers.clone()));
+        match gate {
             Some(gate) => gate.turn.borrow().is_on_turn(id),
             None => false,
         }
     }
 
     /// `GraphwarTurnData::get_current_turn_players`（x86 `0x4627c0`）。
-    ///
-    /// 按 `TurnData[+0x58]` 分两支（任务 50）：同时回合 = 玩家表全部键；顺序回合 = 当前玩家一个
-    /// （出场序表 `[+0x8]/[+0x10]` 的第 `[+0x18]` 个）。顺序支缺状态时见
-    /// [`TurnManager::sequential_fallback`]（默认回落 = 旧行为）。
     #[func]
     fn gate_current_players(&self) -> PackedInt64Array {
         let mut out = PackedInt64Array::new();
-        if let Some(gate) = &self.gate_managers {
+        let key = self.diag_key();
+        let gate = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.gate_managers.clone()));
+        if let Some(gate) = gate {
             for id in gate.turn.borrow().get_current_turn_players() {
                 out.push(id);
             }
@@ -336,13 +1229,12 @@ impl EntityDrawer {
     }
 
     /// `GraphwarTurnData::get_current_turn_soldiers`（x86 `0x4628d0`）。
-    ///
-    /// 同时回合 = 每玩家 `soldiers[cursor]`；顺序回合 = **当前玩家**的 `soldiers[cursor]`
-    /// （`0x4629de`–`0x462ab4`；该玩家不在玩家表里 ⇒ 空集，不换人）。
     #[func]
     fn gate_current_soldiers(&self) -> PackedInt64Array {
         let mut out = PackedInt64Array::new();
-        if let Some(gate) = &self.gate_managers {
+        let key = self.diag_key();
+        let gate = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.gate_managers.clone()));
+        if let Some(gate) = gate {
             for id in gate.turn.borrow().get_current_turn_soldiers() {
                 out.push(id);
             }
@@ -351,25 +1243,22 @@ impl EntityDrawer {
     }
 
     /// `GraphwarTurnManager::get_turn_mode`（x86 `0x462c10`）：`TurnData[+0x58]` 那个字节。
-    ///
-    /// `0` = 顺序回合、`1` = 同时回合（判别值与名字见 `graphwar_turn_manager` 模块文档 §7.1）。
-    /// 拿不到 manager ⇒ `-1`。
     #[func]
     fn gate_turn_mode(&self) -> i64 {
-        match &self.gate_managers {
+        let key = self.diag_key();
+        let gate = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.gate_managers.clone()));
+        match gate {
             Some(gate) => i64::from(gate.turn.borrow().get_turn_mode().byte()),
             None => -1,
         }
     }
 
     /// **验收用的生产者**：真调 `GraphwarTurnManager::set_turn_mode`（x86 `0x462d20`）。
-    ///
-    /// 只收 `0` / `1`（严格版；二进制本身不校验，非 0 一律当同时回合）。原版这条写操作在
-    /// 远端事件处理器（`TurnModeInfo`，`0x3e41ae`）、游戏服（`0x4500c0`）与 `game_state_manager`
-    /// 的两态翻转（`0x476730`）里；本层还没有那些模块。
     #[func]
     fn gate_set_turn_mode(&mut self, mode: i64) -> bool {
-        let Some(gate) = self.gate_managers.clone() else {
+        let key = self.diag_key();
+        let gate = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.gate_managers.clone()));
+        let Some(gate) = gate else {
             return false;
         };
         let Ok(byte) = u8::try_from(mode) else {
@@ -383,13 +1272,12 @@ impl EntityDrawer {
         true
     }
 
-    /// **验收用的生产者**：真调 `GraphwarTurnData::set_turn`（x86 `0x4638f0`）——
-    /// 公告"这个玩家现在用这个士兵"，同时把**当前玩家游标**移到它身上。
-    ///
-    /// `soldier_id == 0` ⇒ 删掉该玩家的整条记录（`0x463a8b`），出场序表不动。
+    /// **验收用的生产者**：真调 `GraphwarTurnData::set_turn`（x86 `0x4638f0`）。
     #[func]
     fn gate_announce_turn(&mut self, player_id: i64, soldier_id: i64) -> bool {
-        let Some(gate) = self.gate_managers.clone() else {
+        let key = self.diag_key();
+        let gate = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.gate_managers.clone()));
+        let Some(gate) = gate else {
             return false;
         };
         gate.turn.borrow_mut().set_turn(player_id, soldier_id);
@@ -401,7 +1289,9 @@ impl EntityDrawer {
     #[func]
     fn gate_turn_order(&self) -> PackedInt64Array {
         let mut out = PackedInt64Array::new();
-        if let Some(gate) = &self.gate_managers {
+        let key = self.diag_key();
+        let gate = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.gate_managers.clone()));
+        if let Some(gate) = gate {
             for id in gate.turn.borrow().turn_order() {
                 out.push(*id);
             }
@@ -412,17 +1302,20 @@ impl EntityDrawer {
     /// 当前玩家游标指向谁（`TurnData[+0x18]` 那一格）；`-1` = 没有（序表空 / 拿不到 manager）。
     #[func]
     fn gate_current_player(&self) -> i64 {
-        match &self.gate_managers {
+        let key = self.diag_key();
+        let gate = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.gate_managers.clone()));
+        match gate {
             Some(gate) => gate.turn.borrow().current_player().unwrap_or(-1),
             None => -1,
         }
     }
 
     /// 顺序支需要的状态齐不齐（模式 = 顺序 **且** 游标指得到一个玩家）。
-    /// `false` + 顺序模式 ⇒ 走回落开关那条路。
     #[func]
     fn gate_sequential_state(&self) -> bool {
-        match &self.gate_managers {
+        let key = self.diag_key();
+        let gate = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.gate_managers.clone()));
+        match gate {
             Some(gate) => gate.turn.borrow().sequential_state_available(),
             None => false,
         }
@@ -431,7 +1324,9 @@ impl EntityDrawer {
     /// 回落开关当前值（`TurnManager::sequential_fallback`，默认 `true`）。
     #[func]
     fn gate_sequential_fallback(&self) -> bool {
-        match &self.gate_managers {
+        let key = self.diag_key();
+        let gate = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.gate_managers.clone()));
+        match gate {
             Some(gate) => gate.turn.borrow().sequential_fallback(),
             None => false,
         }
@@ -440,7 +1335,9 @@ impl EntityDrawer {
     /// 改回落开关，返回改完的值。`false` ⇒ 顺序支缺状态时按二进制返回**空集**。
     #[func]
     fn gate_set_sequential_fallback(&mut self, on: bool) -> bool {
-        let Some(gate) = self.gate_managers.clone() else {
+        let key = self.diag_key();
+        let gate = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.gate_managers.clone()));
+        let Some(gate) = gate else {
             return false;
         };
         let on = gate.turn.borrow_mut().set_sequential_fallback(on);
@@ -449,12 +1346,11 @@ impl EntityDrawer {
     }
 
     /// **验收用的生产者**：真调 `GraphwarLifeManager::set_alive`（x86 `0x454b40`）。
-    ///
-    /// 原版这条写操作在远端事件处理器里（`life_info_event` 那条链）；本层还没有那个模块。
-    /// 拿不到 manager ⇒ `false`。
     #[func]
     fn gate_set_alive(&mut self, id: i64, alive: bool) -> bool {
-        let Some(gate) = self.gate_managers.clone() else {
+        let key = self.diag_key();
+        let gate = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.gate_managers.clone()));
+        let Some(gate) = gate else {
             return false;
         };
         let Ok(id) = u32::try_from(id) else {
@@ -466,11 +1362,11 @@ impl EntityDrawer {
     }
 
     /// **验收用的生产者**：在那个 `TurnManager` 上登记一个玩家（`player_id` + 轮转士兵表）。
-    ///
-    /// 游标从 0 起（[`crate::graphwar_turn_manager::PlayerTurns::new`] 的口径）。
     #[func]
     fn gate_set_turn(&mut self, player_id: i64, soldiers: PackedInt64Array) -> bool {
-        let Some(gate) = self.gate_managers.clone() else {
+        let key = self.diag_key();
+        let gate = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.gate_managers.clone()));
+        let Some(gate) = gate else {
             return false;
         };
         let ids: Vec<i64> = (0..soldiers.len()).map(|i| soldiers[i]).collect();
@@ -479,18 +1375,15 @@ impl EntityDrawer {
         true
     }
 
-    /// **验收用的生产者**：推进该玩家的游标到**下一个活着的士兵**（= `next_turn` `0x463da0`
-    /// 的轮转那一半，存活谓词就是 `life_manager` 状态字节 `& 1`，`0x463fbb`）。
-    ///
-    /// 返回新的"当前士兵"，`-1` = 拿不到 manager / 没有该玩家。
+    /// **验收用的生产者**：推进该玩家的游标到**下一个活着的士兵**。
     #[func]
     fn gate_advance_turn(&mut self, player_id: i64) -> i64 {
-        let Some(gate) = self.gate_managers.clone() else {
+        let key = self.diag_key();
+        let gate = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.gate_managers.clone()));
+        let Some(gate) = gate else {
             return -1;
         };
         let life = Rc::clone(&gate.life);
-        // `TurnManager::next_shooter` 收的是**状态字节**（`& 1` 判活由它内部做，
-        // 与 `0x463fbb` 的 `test $0x1` 同一个谓词）；越界 id 按"查不到"（2）处理。
         let next = gate.turn.borrow_mut().next_shooter(player_id, |soldier_id| {
             match u32::try_from(soldier_id) {
                 Ok(id) => life.borrow().get_alive(id).map_or(MISSING_STATE, u8::from),
@@ -504,33 +1397,38 @@ impl EntityDrawer {
     /// 独立检查显式指定棋盘坐标、半径和小数 tick，保留手动设置的闭合起点。
     #[func]
     fn set_ring(&mut self, id: i64, x: f64, y: f64, pos_radius: f64, v: f64) {
-        // 更新时**保留**已有的 base：原版 `map[i]` 是"该士兵的起始量"，不随每帧调用而变。
-        let base = self.prep.get(&id).and_then(|p| p.base);
-        self.prep.insert(
-            id,
-            PrepRing {
-                board: BoardVec2::new(x, y),
-                pos_radius,
-                v,
-                base,
-            },
-        );
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let diag = map.entry(key).or_default();
+            let base = diag.prep.get(&id).and_then(|p| p.base);
+            diag.prep.insert(
+                id,
+                PrepRing {
+                    board: BoardVec2::new(x, y),
+                    pos_radius,
+                    v,
+                    base,
+                },
+            );
+        });
         self.base_mut().queue_redraw();
     }
 
-    /// 对应 `0x4b34e0`–`0x4b34e6` 的**查表命中**：哈希表里有这具士兵的起始量
-    /// ⇒ `H = min(π/6 + (V − base)/60, 1.0733774899765125)`。
-    ///
-    /// 没标成准备态（没调过 [`Self::set_ring`]）时返回 `false` 且什么也不做。
+    /// 对应 `0x4b34e0`–`0x4b34e6` 的**查表命中**：哈希表里有这具士兵的起始量。
     #[func]
     fn set_ring_base(&mut self, id: i64, base: f64) -> bool {
-        let ok = match self.prep.get_mut(&id) {
-            Some(prep) => {
-                prep.base = Some(base);
-                true
+        let key = self.diag_key();
+        let ok = ENTITY_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            match map.get_mut(&key).and_then(|d| d.prep.get_mut(&id)) {
+                Some(prep) => {
+                    prep.base = Some(base);
+                    true
+                }
+                None => false,
             }
-            None => false,
-        };
+        });
         if ok {
             self.base_mut().queue_redraw();
         }
@@ -540,13 +1438,17 @@ impl EntityDrawer {
     /// 对应 `0x4b34e6 je 0x4b35b4`：**查不到** ⇒ `H` 恒为 `π/6`（60° 单段）。
     #[func]
     fn clear_ring_base(&mut self, id: i64) -> bool {
-        let ok = match self.prep.get_mut(&id) {
-            Some(prep) => {
-                prep.base = None;
-                true
+        let key = self.diag_key();
+        let ok = ENTITY_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            match map.get_mut(&key).and_then(|d| d.prep.get_mut(&id)) {
+                Some(prep) => {
+                    prep.base = None;
+                    true
+                }
+                None => false,
             }
-            None => false,
-        };
+        });
         if ok {
             self.base_mut().queue_redraw();
         }
@@ -556,7 +1458,13 @@ impl EntityDrawer {
     /// 删除独立节点的准备圈输入，返回删除前是否存在。
     #[func]
     fn clear_ring(&mut self, id: i64) -> bool {
-        let removed = self.prep.remove(&id).is_some();
+        let key = self.diag_key();
+        let removed = ENTITY_DIAG.with(|map| {
+            map.borrow_mut()
+                .get_mut(&key)
+                .and_then(|d| d.prep.remove(&id))
+                .is_some()
+        });
         if removed {
             self.base_mut().queue_redraw();
         }
@@ -567,75 +1475,81 @@ impl EntityDrawer {
     #[func]
     fn ring_count(&self) -> i64 {
         if let Some(backend) = &self.backend {
-            let Some(backend) = backend.upgrade() else { return 0 };
+            let Some(backend) = backend.upgrade() else {
+                return 0;
+            };
             let backend = backend.borrow();
-            let Some(client) = &backend.client else { return 0 };
+            let Some(client) = &backend.client else {
+                return 0;
+            };
             let modules = client.modules.borrow();
             let pos = modules.get_module::<GraphwarPlanePosManager>().unwrap();
-            let turns = modules.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>().unwrap();
+            let turns = modules
+                .get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>()
+                .unwrap();
             let life = modules.get_module::<LifeState>().unwrap();
             let ids = pos.borrow().get_all_positions();
-            return ids.into_iter().filter(|&id| {
-                life.borrow().get_alive(id) != Some(false) && turns.borrow().is_on_turn(id)
-            }).count() as i64;
+            return ids
+                .into_iter()
+                .filter(|&id| {
+                    life.borrow().get_alive(id) != Some(false) && turns.borrow().is_on_turn(id)
+                })
+                .count() as i64;
         }
-        self.prep.len() as i64
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.prep.len() as i64))
     }
 
     /// `_draw` 被引擎调用过几次（观测点）。
     #[func]
     fn draw_call_count(&self) -> i64 {
-        self.draw_calls
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.draw_calls))
     }
 
     /// 累计发出过几条 `draw_arc`（观测点）。
     #[func]
     fn drawn_arc_total(&self) -> i64 {
-        self.arc_total
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.arc_total))
     }
 
     /// 累计发出过几个 `draw_polygon`（箭头，观测点）。
     #[func]
     fn drawn_polygon_total(&self) -> i64 {
-        self.polygon_total
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.polygon_total))
     }
 
     /// 最近一次 `_draw` 发了几条弧（一具准备态士兵恒 `3`）。
     #[func]
     fn last_arc_count(&self) -> i64 {
-        self.last_arcs.len() as i64
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.last_arcs.len() as i64))
     }
 
-    /// 最近一次 `_draw` 用的 `draw_set_transform` 实参 `[pos.x, pos.y, scale.x, scale.y]`
-    /// （`rotation` 恒 0 ⇒ 不返回；还没画过 ⇒ 四个 0）。
-    ///
-    /// 期望值 = [`ring_transform`]：`pos = size × 0.5`、`scale = (mirror ? -k : k, -k)`、
-    /// `k = size.x / 50`。
+    /// 最近一次 `_draw` 用的 `draw_set_transform` 实参 `[pos.x, pos.y, scale.x, scale.y]`。
     #[func]
     fn last_transform(&self) -> PackedFloat64Array {
         let mut out = PackedFloat64Array::new();
-        for v in self.last_transform {
+        let key = self.diag_key();
+        let vals = ENTITY_DIAG.with(|map| map.borrow().get(&key).map_or([0.0; 4], |d| d.last_transform));
+        for v in vals {
             out.push(v);
         }
         out
     }
 
-    /// 最近一次 `_draw` 的第 `index` 条弧的**全部实参**，按 `draw_arc` 的形参序：
-    ///
-    /// ```text
-    /// [cx, cy, radius, start_angle, end_angle, point_count, width, antialiased, r, g, b, a]
-    /// ```
-    ///
-    /// 都是 **f32 加宽成 f64**的值 = 引擎真正收到的数。⚠️ 单位是**棋盘单位**（不是画布像素）：
-    /// 原版把投影交给 `draw_set_transform`（见 [`ring_transform`]），所以 `cx/cy` 就是
-    /// `PosInfo` 的 x/y 原值、`radius = pos_radius × 1.5`、`width = 0.3`。越界返回空数组。
+    /// 最近一次 `_draw` 的第 `index` 条弧的全部实参。
     #[func]
     fn last_arc(&self, index: i64) -> PackedFloat64Array {
         let mut out = PackedFloat64Array::new();
         let Ok(index) = usize::try_from(index) else {
             return out;
         };
-        let Some(a) = self.last_arcs.get(index) else {
+        let key = self.diag_key();
+        let arc = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.last_arcs.get(index).copied()));
+        let Some(a) = arc else {
             return out;
         };
         for v in [
@@ -657,47 +1571,39 @@ impl EntityDrawer {
         out
     }
 
-    /// 最近一次 `_draw` 的第 `index` 个箭头多边形的顶点（**画布像素**）。
-    ///
-    /// 3 个顶点，按原版 push 顺序：尖端（半径 `r` 上）、底边（半径 `r+0.5`、`θ−6°`）、
-    /// 底边（`θ+6°`）。越界返回空数组。
+    /// 最近一次 `_draw` 的第 `index` 个箭头多边形的顶点（画布像素）。
     #[func]
     fn last_polygon(&self, index: i64) -> PackedVector2Array {
         let mut out = PackedVector2Array::new();
         let Ok(index) = usize::try_from(index) else {
             return out;
         };
-        let Some(points) = self.last_polys.get(index) else {
-            return out;
-        };
-        for p in points {
-            out.push(*p);
-        }
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            if let Some(points) = map.borrow().get(&key).and_then(|d| d.last_polys.get(index)) {
+                for p in points {
+                    out.push(*p);
+                }
+            }
+        });
         out
     }
 
     /// `_process` 被引擎调用过几次。
     #[func]
     fn process_call_count(&self) -> i64 {
-        self.process_calls
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.process_calls))
     }
 
     /// `on_resized` 被引擎调用过几次（`resized` 信号真的连上了吗）。
     #[func]
     fn resized_call_count(&self) -> i64 {
-        self.resized_calls
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.resized_calls))
     }
 
     /// 换一个实体的外观（三张贴图的名字），返回 `false` = 没有这个实体。
-    ///
-    /// **这是我方接线**：原版没有这个 `#[func]`。原版的名字**不在** `EntityDrawer` 的任何字段里——
-    /// `get_entity_{skin,face,hat}_sprite` 缓存未命中时才 `get_module::<GraphwarGraphicsManager>`
-    /// 再查那三张表（`+0x18/+0x48/+0x78`，键 = 实体 id），见 `docs/16-client.md` §46.3。
-    /// 实机每层精灵第一次创建时读取名字。此接口用于独立预览，允许直接换图。
-    ///
-    /// 名字就是 `GraphwarTextureLoader` 三张表的键：皮肤 23 个、脸 17 个、帽子 28 个
-    /// （`src/graphwar_texture_loader.rs` 的 `SKINS` / `FACES` / `HATS`）。靶子用
-    /// `("target", "no_face", "no_hat")`——`res://skins/target.svg` 就在皮肤表里。
     #[func]
     fn set_entity_look(&mut self, id: i64, skin: GString, face: GString, hat: GString) -> bool {
         self.apply_look(
@@ -717,9 +1623,18 @@ impl EntityDrawer {
         if let Some(backend) = self.backend.as_ref().and_then(|weak| weak.upgrade()) {
             use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
             let backend = backend.borrow();
-            let Some(client) = backend.client.as_ref() else { return out };
-            let Ok(key) = u32::try_from(id) else { return out };
-            if client.get_module::<GraphwarPlanePosManager>().borrow().get_position(key).is_none() {
+            let Some(client) = backend.client.as_ref() else {
+                return out;
+            };
+            let Ok(key) = u32::try_from(id) else {
+                return out;
+            };
+            if client
+                .get_module::<GraphwarPlanePosManager>()
+                .borrow()
+                .get_position(key)
+                .is_none()
+            {
                 return out;
             }
             let graphics = client.get_module::<GraphwarGraphicsManager>();
@@ -729,20 +1644,18 @@ impl EntityDrawer {
             }
             return out;
         }
-        let Some(entity) = self.entities.get(&id) else {
-            return out;
-        };
-        out.push(&GString::from(entity.look.skin.as_str()));
-        out.push(&GString::from(entity.look.face.as_str()));
-        out.push(&GString::from(entity.look.hat.as_str()));
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            if let Some(entity) = map.borrow().get(&key).and_then(|d| d.entities.get(&id)) {
+                out.push(&GString::from(entity.look.skin.as_str()));
+                out.push(&GString::from(entity.look.face.as_str()));
+                out.push(&GString::from(entity.look.hat.as_str()));
+            }
+        });
         out
     }
 
     /// 某个实体第 `layer` 层（0 皮肤 / 1 脸 / 2 帽子）贴图的 `resource_path`。
-    ///
-    /// 真贴图 ⇒ `res://assets/skins/yellow.ctex` 这种；**纯色兜底 ⇒ 空串**
-    /// （`ImageTexture::create_from_image` 造出来的资源没有路径）。验收脚本就靠这一条
-    /// 区分"真贴图"与"退化"。
     #[func]
     fn sprite_texture_path(&self, id: i64, layer: i64) -> GString {
         let empty = GString::new();
@@ -766,9 +1679,15 @@ impl EntityDrawer {
     #[func]
     fn texture_stats(&self) -> PackedInt64Array {
         let mut out = PackedInt64Array::new();
-        out.push(self.loaded_textures);
-        out.push(self.fallback_textures);
-        out.push(self.missing_assets.len() as i64);
+        let key = self.diag_key();
+        let (loaded, fallback, missing) = ENTITY_DIAG.with(|map| {
+            map.borrow().get(&key).map_or((0, 0, 0), |d| {
+                (d.loaded_textures, d.fallback_textures, d.missing_assets.len() as i64)
+            })
+        });
+        out.push(loaded);
+        out.push(fallback);
+        out.push(missing);
         out
     }
 
@@ -776,29 +1695,29 @@ impl EntityDrawer {
     #[func]
     fn missing_assets(&self) -> PackedStringArray {
         let mut out = PackedStringArray::new();
-        for missing in &self.missing_assets {
-            out.push(&GString::from(missing.as_str()));
-        }
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            if let Some(diag) = map.borrow().get(&key) {
+                for missing in &diag.missing_assets {
+                    out.push(&GString::from(missing.as_str()));
+                }
+            }
+        });
         out
     }
 
     /// 资产目录就绪吗（`<assets_root>/MANIFEST.tsv` 在不在）。
-    ///
-    /// 判据与 `client/src/ui/assets.gd` 的 `GwAssets::available()` 一致：以清单文件为准，
-    /// "解了一半的目录不算就绪"。`assets_root` 为空串 ⇒ `false`。
     #[func]
     fn assets_available(&self) -> bool {
-        if self.assets_root.is_empty() {
+        let assets_root = self.diag_get_assets_root();
+        if assets_root.is_empty() {
             return false;
         }
-        let manifest = format!("{}/{}", self.assets_root, ASSETS_MANIFEST);
+        let manifest = format!("{}/{}", assets_root, ASSETS_MANIFEST);
         FileAccess::file_exists(&GString::from(manifest.as_str()))
     }
 
     /// 订阅那 6 条事件（= 原版 `ready` 里的 6 次 `GraphwarBackend::subscribe_to_event`）。
-    ///
-    /// 返回真的订上去几条（原版 = 6）。第一次调用会**装**一条内核事件通道
-    /// （[`crate::_scaffold::root_wiring::install_kernel_bus`]，幂等）。
     #[func]
     fn kernel_subscribe(&mut self) -> i64 {
         let bus = crate::_scaffold::root_wiring::install_kernel_bus();
@@ -809,14 +1728,14 @@ impl EntityDrawer {
                 n += 1;
             }
         }
-        self.kernel_subscriptions = n;
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().kernel_subscriptions = n;
+        });
         n
     }
 
     /// 往位置表里写一格：真调 `GraphwarPlanePosManager::set_position`（x86 `0x3c64c0`）。
-    ///
-    /// **这是给验收脚本用的生产端入口**（原版这条调用在 `graphwar_remote_event_handler`
-    /// x86 `0x3e2830` 的 `0x3e3347`，本 crate 还没有那个模块）。返回 `false` = 通道没装。
     #[func]
     fn kernel_push_position(&mut self, id: i64, x: f64, y: f64, radius: f64) -> bool {
         let Ok(id) = u32::try_from(id) else {
@@ -829,9 +1748,6 @@ impl EntityDrawer {
     }
 
     /// 往外观表里写一格：真调 `GraphwarGraphicsManager::set_{skin,face,hat}_graphics`。
-    ///
-    /// `layer`：0 皮肤 / 1 脸 / 2 帽子（对应三张表 `+0x18` / `+0x48` / `+0x78`）。
-    /// **验收用的生产端入口**（原版调用点在远端事件处理器与 game_state_manager，见 §46.3）。
     #[func]
     fn kernel_push_graphics(&mut self, id: i64, layer: i64, name: GString) -> bool {
         let Ok(id) = u32::try_from(id) else {
@@ -850,103 +1766,115 @@ impl EntityDrawer {
     }
 
     /// **一帧的通道处理**：先投递（只置脏），脏了就回表里拉（位置 + 外观）。
-    ///
-    /// 返回这一次投递给本类的订阅事件条数（`-1` = 通道没装）。
-    /// 拉的动作与返回值分开记（[`Self::kernel_pulled`] / [`Self::ring_count`]），
-    /// 因为原版这两步在**不同函数**里（`process_events` 置脏、`process`/`draw` 拉）。
     #[func]
     fn kernel_pump(&mut self) -> i64 {
         let Some(bus) = crate::_scaffold::root_wiring::kernel_bus() else {
             return -1;
         };
 
-        // ① 投递：原版 `GraphwarEventHandler::process_events`（arm64 `0x486970`）→ 六条闭包
         let delivered = {
             let mut bus = bus.borrow_mut();
             bus.pump()
         };
+        let key = self.diag_key();
         let mut mine = 0i64;
-        for event in &delivered {
-            let tag = event.wire_tag();
-            self.kernel_last_tags.push(i64::from(tag));
-            if Self::is_kernel_event(tag) {
-                mine += 1;
+        ENTITY_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let diag = map.entry(key).or_default();
+            for event in &delivered {
+                let tag = event.wire_tag();
+                diag.kernel_last_tags.push(i64::from(tag));
+                if Self::is_kernel_event(tag) {
+                    mine += 1;
+                }
             }
-        }
-        // 观测口只留最近 64 条（长会话里别无限长）
-        if self.kernel_last_tags.len() > 64 {
-            let drop = self.kernel_last_tags.len() - 64;
-            self.kernel_last_tags.drain(..drop);
-        }
-        self.kernel_pumps += 1;
-        self.kernel_events += mine;
+            if diag.kernel_last_tags.len() > 64 {
+                let drop = diag.kernel_last_tags.len() - 64;
+                diag.kernel_last_tags.drain(..drop);
+            }
+            diag.kernel_pumps += 1;
+            diag.kernel_events += mine;
+        });
         if mine > 0 {
-            // 原版闭包唯一的一句：`self[+0x108] = 1`
             self.kernel_dirty = true;
         }
 
-        // ② 拉位置表（原版 `draw` 0x4b2e32/0x4b314b、`process` 0x4b4f24/0x4b5004）
-        //
-        // ⚠️ **每次都拉**，不是"脏了才拉"：原版 `draw` 里 `get_all_positions` / `get_position`
-        // 是无条件调用的（`0x4b2e32` / `0x4b314b` 在直线代码上，前面没有拿 `+0x108` 做分支）；
-        // `+0x108` 那个脏标志在 `process` 里只管"要不要建新实体节点"那一段（`0x4b5044`）。
         let positions = bus.borrow().positions();
         let clock = bus.borrow().fractional_tick();
-        let mut live: Vec<i64> = Vec::with_capacity(positions.len());
-        for (id, pos) in positions {
-            let id = i64::from(id);
-            live.push(id);
-            // `map[i]`（`base`）照旧由 `set_ring_base` 那条路给，拉的时候**保留**（独立检查）
-            let base = self.prep.get(&id).and_then(|p| p.base);
-            self.prep.insert(
-                id,
-                PrepRing {
-                    board: BoardVec2::new(pos[0], pos[1]),
-                    pos_radius: pos[2],
-                    v: clock,
-                    base,
-                },
-            );
-        }
-        // 表里没有的 ⇒ 不再画。原版 `draw` 遍历的就是这张表的**全部键**（`get_all_positions`）。
-        self.prep.retain(|id, _| live.contains(id));
-        self.kernel_pulled += live.len() as i64;
+        ENTITY_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let diag = map.entry(key).or_default();
+            let mut live: Vec<i64> = Vec::with_capacity(positions.len());
+            for (id, pos) in positions {
+                let id = i64::from(id);
+                live.push(id);
+                let base = diag.prep.get(&id).and_then(|p| p.base);
+                diag.prep.insert(
+                    id,
+                    PrepRing {
+                        board: BoardVec2::new(pos[0], pos[1]),
+                        pos_radius: pos[2],
+                        v: clock,
+                        base,
+                    },
+                );
+            }
+            diag.prep.retain(|id, _| live.contains(id));
+            diag.kernel_pulled += live.len() as i64;
+        });
 
-        // ③ 拉外观表（原版 `get_entity_{skin,face,hat}_sprite` 里那三次 `get_module` + 内联查表）
-        let skins = bus.borrow().graphics(crate::graphwar_graphics_manager::GraphicsKind::Skin);
-        let faces = bus.borrow().graphics(crate::graphwar_graphics_manager::GraphicsKind::Face);
-        let hats = bus.borrow().graphics(crate::graphwar_graphics_manager::GraphicsKind::Hat);
+        let skins = bus
+            .borrow()
+            .graphics(crate::graphwar_graphics_manager::GraphicsKind::Skin);
+        let faces = bus
+            .borrow()
+            .graphics(crate::graphwar_graphics_manager::GraphicsKind::Face);
+        let hats = bus
+            .borrow()
+            .graphics(crate::graphwar_graphics_manager::GraphicsKind::Hat);
         let mut looks: BTreeMap<i64, EntityLook> = BTreeMap::new();
         for (id, name) in skins {
-            looks.entry(i64::from(id)).or_insert_with(EntityLook::default_look).skin = name;
+            looks
+                .entry(i64::from(id))
+                .or_insert_with(EntityLook::default_look)
+                .skin = name;
         }
         for (id, name) in faces {
-            looks.entry(i64::from(id)).or_insert_with(EntityLook::default_look).face = name;
+            looks
+                .entry(i64::from(id))
+                .or_insert_with(EntityLook::default_look)
+                .face = name;
         }
         for (id, name) in hats {
-            looks.entry(i64::from(id)).or_insert_with(EntityLook::default_look).hat = name;
+            looks
+                .entry(i64::from(id))
+                .or_insert_with(EntityLook::default_look)
+                .hat = name;
         }
         for (id, look) in looks {
-            let changed = self.entities.get(&id).is_some_and(|entity| entity.look != look);
+            let changed = ENTITY_DIAG.with(|map| {
+                map.borrow()
+                    .get(&key)
+                    .and_then(|d| d.entities.get(&id))
+                    .is_some_and(|entity| entity.look != look)
+            });
             if changed {
                 self.apply_look(id, look);
-                self.kernel_graphics_applied += 1;
+                ENTITY_DIAG.with(|map| {
+                    map.borrow_mut().entry(key).or_default().kernel_graphics_applied += 1;
+                });
             }
         }
 
-        // ④ 每帧末尾清脏（原版 `process` x86 `0x4b5409` `mov byte [rbx+0x108],0`）——
-        //    标志只活到"这一帧处理完"，所以 `kernel_dirty()` 读的是"上一次 pump 之后有没有新事件"。
         self.kernel_dirty = false;
-        self.kernel_pulls += 1;
+        ENTITY_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().kernel_pulls += 1;
+        });
         self.base_mut().queue_redraw();
         mine
     }
 
     /// 摆虚拟时钟（`V` = 原版 `draw` 里 `0x4b2e10 call 0x519530` 那个读数）。
-    ///
-    /// **我方接线口**（同 `crate::graphwar_plane` 的 `set_fractional_tick`）：
-    /// 容器里那个 `GraphwarTickHandler` 的基准是 `(0, 0)`，真读数会是 epoch 量级；
-    /// 验收要可复现的角度就必须能把时钟摆到指定读数。`NaN` = 恢复读 tick handler。
     #[func]
     fn kernel_set_clock(&mut self, tick: f64) -> bool {
         let Some(bus) = crate::_scaffold::root_wiring::kernel_bus() else {
@@ -978,46 +1906,57 @@ impl EntityDrawer {
     /// `kernel_subscribe()` 真的订上去几条（原版 = 6）。
     #[func]
     fn kernel_subscriptions(&self) -> i64 {
-        self.kernel_subscriptions
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.kernel_subscriptions))
     }
 
     /// `kernel_pump()` 被调过几次。
     #[func]
     fn kernel_pumps(&self) -> i64 {
-        self.kernel_pumps
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.kernel_pumps))
     }
 
     /// 累计**投递给本类**的订阅事件条数。
     #[func]
     fn kernel_events(&self) -> i64 {
-        self.kernel_events
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.kernel_events))
     }
 
     /// 累计"因为脏了而回表里拉"的次数。
     #[func]
     fn kernel_pulls(&self) -> i64 {
-        self.kernel_pulls
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.kernel_pulls))
     }
 
     /// 累计从位置表里拉到的条目数（每次拉累加这个 ID 的总条数）。
     #[func]
     fn kernel_pulled(&self) -> i64 {
-        self.kernel_pulled
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.kernel_pulled))
     }
 
     /// 累计因为外观表变了而重贴图的实体数。
     #[func]
     fn kernel_graphics_applied(&self) -> i64 {
-        self.kernel_graphics_applied
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.kernel_graphics_applied))
     }
 
     /// 最近若干次投递的事件判别值（按投递顺序，最多保留 64 条）。
     #[func]
     fn kernel_last_tags(&self) -> PackedInt64Array {
         let mut out = PackedInt64Array::new();
-        for tag in self.kernel_last_tags.iter().rev().take(64).rev() {
-            out.push(*tag);
-        }
+        let key = self.diag_key();
+        ENTITY_DIAG.with(|map| {
+            if let Some(diag) = map.borrow().get(&key) {
+                for tag in diag.kernel_last_tags.iter().rev().take(64).rev() {
+                    out.push(*tag);
+                }
+            }
+        });
         out
     }
 

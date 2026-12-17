@@ -163,8 +163,6 @@ mod node_class {
         input_text: GString,
         #[export]
         long_press_input_text: GString,
-        #[cfg(not(feature = "player-build"))]
-        diagnostics: ButtonDiagnostics,
     }
 
     #[cfg(target_pointer_width = "64")]
@@ -183,9 +181,7 @@ mod node_class {
         if !cfg!(debug_assertions) {
             assert!(extra == 0);
         }
-        if cfg!(feature = "player-build") {
-            assert!(size_of::<B>() == 0x98 + 3 * extra);
-        }
+        assert!(size_of::<B>() == 0x98 + 3 * extra);
     };
 
     impl GraphwarButton {
@@ -214,16 +210,12 @@ mod node_class {
                 base,
                 input_text: GString::new(),
                 long_press_input_text: GString::new(),
-                #[cfg(not(feature = "player-build"))]
-                diagnostics: ButtonDiagnostics::default(),
             }
         }
 
         fn ready(&mut self) {
             #[cfg(not(feature = "player-build"))]
-            {
-                self.diagnostics.ready_calls += 1;
-            }
+            self.diag_inc_ready();
             let myself = self.to_gd();
             for signal in ["pressed", "button_up", "button_down"] {
                 let callable = myself.callable(signal);
@@ -238,9 +230,7 @@ mod node_class {
         // Empty long-press text leaves `pressed_at` intact; otherwise consume the press before notifying subscribers.
         fn process(&mut self, _delta: f64) {
             #[cfg(not(feature = "player-build"))]
-            {
-                self.diagnostics.process_calls += 1;
-            }
+            self.diag_inc_process();
             if self.long_press_input_text.is_empty() || self.pressed_at.take().is_none() {
                 return;
             }
@@ -248,9 +238,9 @@ mod node_class {
                 callback(&self.long_press_input_text.to_string());
             }
             #[cfg(not(feature = "player-build"))]
-            if !self.subscribers.is_empty() || !self.diagnostics.callables.is_empty() {
-                self.diagnostics.dispatch(&self.long_press_input_text);
-                self.diagnostics.long_press_emits += 1;
+            if !self.subscribers.is_empty() || self.diag_has_callables() {
+                self.diag_dispatch(&self.long_press_input_text);
+                self.diag_inc_long_press_emits();
                 self.signals().long_press_finished().emit();
             }
         }
@@ -269,9 +259,7 @@ mod node_class {
         #[func]
         fn button_down(&mut self) {
             #[cfg(not(feature = "player-build"))]
-            {
-                self.diagnostics.button_down_calls += 1;
-            }
+            self.diag_inc_button_down();
             self.pressed_at = Some(Instant::now());
             if let Some(animation) = &mut self.long_press_animation {
                 let mut animation = animation.bind_mut();
@@ -283,16 +271,14 @@ mod node_class {
         #[func]
         fn pressed(&mut self) {
             #[cfg(not(feature = "player-build"))]
-            {
-                self.diagnostics.pressed_calls += 1;
-            }
+            self.diag_inc_pressed();
             for callback in &mut self.subscribers {
                 callback(&self.input_text.to_string());
             }
             #[cfg(not(feature = "player-build"))]
             {
-                self.diagnostics.dispatch(&self.input_text);
-                self.diagnostics.input_selected_emits += 1;
+                self.diag_dispatch(&self.input_text);
+                self.diag_inc_input_selected_emits();
                 let text = self.input_text.clone();
                 self.signals().input_selected().emit(&text);
             }
@@ -301,9 +287,7 @@ mod node_class {
         #[func]
         fn button_up(&mut self) {
             #[cfg(not(feature = "player-build"))]
-            {
-                self.diagnostics.button_up_calls += 1;
-            }
+            self.diag_inc_button_up();
             self.pressed_at = None;
             if let Some(animation) = &mut self.long_press_animation {
                 let mut animation = animation.bind_mut();

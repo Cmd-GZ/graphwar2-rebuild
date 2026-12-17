@@ -271,8 +271,6 @@ mod node_class {
     pub struct GraphwarLongPressAnimation {
         base: Base<Control>,
         started: Option<Instant>,
-        #[cfg(not(feature = "player-build"))]
-        diagnostics: AnimationDiagnostics,
     }
 
     #[cfg(target_pointer_width = "64")]
@@ -285,9 +283,7 @@ mod node_class {
         if !cfg!(debug_assertions) {
             assert!(extra == 0);
         }
-        if cfg!(feature = "player-build") {
-            assert!(size_of::<A>() == 0x28 + extra);
-        }
+        assert!(size_of::<A>() == 0x28 + extra);
     };
 
     #[godot_api]
@@ -296,8 +292,6 @@ mod node_class {
             Self {
                 base,
                 started: None,
-                #[cfg(not(feature = "player-build"))]
-                diagnostics: AnimationDiagnostics::default(),
             }
         }
 
@@ -315,9 +309,7 @@ mod node_class {
         /// Samples elapsed time, draws the black outline and white progress arcs, and clears `started` once `angle > 2 * pi`.
         fn draw(&mut self) {
             #[cfg(not(feature = "player-build"))]
-            {
-                self.diagnostics.draw_calls += 1;
-            }
+            self.diag_inc_draw_calls();
 
             let Some(started) = self.started else { return };
             let pos = self.base().get_parent().unwrap().cast::<Control>().get_position();
@@ -326,7 +318,7 @@ mod node_class {
             let global_x = self.base().get_global_position().x;
             let geometry = lpa::geometry((pos.x, pos.y), (size.x, size.y), window_width, global_x);
             #[cfg(not(feature = "player-build"))]
-            let probe = self.diagnostics.probe_elapsed.map(split_secs);
+            let probe = self.diag_probe_elapsed().map(split_secs);
             #[cfg(feature = "player-build")]
             let probe: Option<(u64, u32)> = None;
             let (secs, nanos) = probe.unwrap_or_else(|| {
@@ -334,11 +326,7 @@ mod node_class {
                 (elapsed.as_secs(), elapsed.subsec_nanos())
             });
             #[cfg(not(feature = "player-build"))]
-            {
-                self.diagnostics.last_center = Vector2::new(geometry.v8, geometry.y);
-                self.diagnostics.elapsed = lpa::elapsed_secs(SpinState::started(0, 0), secs, nanos);
-                self.diagnostics.last_angle = lpa::spin_angle(self.diagnostics.elapsed);
-            }
+            self.diag_record_frame(Vector2::new(geometry.v8, geometry.y), secs, nanos);
             let frame = lpa::draw_frame(SpinState::started(0, 0), secs, nanos, geometry);
             let finished = matches!(frame, Frame::Finished(_));
 
@@ -362,18 +350,14 @@ mod node_class {
                             .done();
                     }
                     #[cfg(not(feature = "player-build"))]
-                    {
-                        self.diagnostics.arc_total += plan.len() as i64;
-                    }
+                    self.diag_add_arcs(plan.len() as i64);
                 }
             }
 
             if finished {
                 self.started = None;
                 #[cfg(not(feature = "player-build"))]
-                {
-                    self.diagnostics.finished_count += 1;
-                }
+                self.diag_inc_finished();
             }
         }
     }
@@ -391,11 +375,7 @@ mod node_class {
         pub(crate) fn begin_press(&mut self, started: Instant) {
             self.started = Some(started);
             #[cfg(not(feature = "player-build"))]
-            {
-                self.diagnostics.probe_elapsed = None;
-                self.diagnostics.elapsed = 0.0;
-                self.diagnostics.last_angle = 0.0;
-            }
+            self.diag_reset_press();
         }
 
         pub(crate) fn release(&mut self) {

@@ -780,27 +780,35 @@ mod node_class {
     //! Godot `Control` subclass implementing `EntityDrawer`.
 
     use std::cell::RefCell;
-    use std::collections::{BTreeMap, HashMap};
+    #[cfg(not(feature = "player-build"))]
+    use std::collections::BTreeMap;
+    use std::collections::HashMap;
     use std::rc::Rc;
 
+    #[cfg(not(feature = "player-build"))]
     use godot::classes::image::Format;
+    #[cfg(not(feature = "player-build"))]
+    use godot::classes::{FileAccess, Image, ImageTexture, ResourceLoader, Texture2D};
     use godot::classes::{
-        canvas_item::TextureFilter, Control, FileAccess, IControl, Image, ImageTexture,
-        PackedScene, ResourceLoader, RichTextLabel, Sprite2D, Texture2D,
+        canvas_item::TextureFilter, Control, IControl, PackedScene, RichTextLabel, Sprite2D,
     };
+    #[cfg(not(feature = "player-build"))]
     use godot::obj::Singleton;
     use godot::prelude::*;
 
+    #[cfg(not(feature = "player-build"))]
     use crate::_scaffold::turn_probe::TurnProbe as TurnManager;
     use crate::entity_drawer::{self, EntityChildNode, Vec2 as BoardVec2};
+    #[cfg(not(feature = "player-build"))]
     use crate::graphwar_event_queue::GraphwarEventQueue;
     use crate::graphwar_game_client::GraphwarGameClient;
     use crate::graphwar_life_manager::LifeState;
     use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
     use crate::graphwar_root_node::GraphwarRootNode;
-    use crate::graphwar_texture_loader::{
-        GodotTextureLoader, GraphwarTextureLoader, TextureKind,
-    };
+    use crate::graphwar_texture_loader::GodotTextureLoader;
+    #[cfg(not(feature = "player-build"))]
+    use crate::graphwar_texture_loader::{GraphwarTextureLoader, TextureKind};
+    #[cfg(not(feature = "player-build"))]
     use crate::player_showcase::{DEFAULT_FACE, DEFAULT_HAT, DEFAULT_SKIN};
 
     /// Edge length in pixels for generated solid-color fallback textures when asset files are absent.
@@ -815,42 +823,6 @@ mod node_class {
     /// Candidate container extensions probed when resolving `res://<dir>/<name>.svg` under `assets_root`.
     pub const TEXTURE_EXTS: [&str; 4] = ["ctex", "png", "webp", "svg"];
 
-    /// Cosmetic texture names (`skin`, `face`, `hat`) for standalone preview entities.
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    struct EntityLook {
-        skin: String,
-        face: String,
-        hat: String,
-    }
-
-    impl EntityLook {
-        fn default_look() -> Self {
-            Self {
-                skin: DEFAULT_SKIN.to_string(),
-                face: DEFAULT_FACE.to_string(),
-                hat: DEFAULT_HAT.to_string(),
-            }
-        }
-
-        fn name_for(&self, kind: EntityChildNode) -> Option<&str> {
-            match kind {
-                EntityChildNode::SkinSprite => Some(&self.skin),
-                EntityChildNode::FaceSprite => Some(&self.face),
-                EntityChildNode::HatSprite => Some(&self.hat),
-                EntityChildNode::NameLabel => None,
-            }
-        }
-    }
-
-    fn texture_kind(kind: EntityChildNode) -> Option<TextureKind> {
-        match kind {
-            EntityChildNode::SkinSprite => Some(TextureKind::Skin),
-            EntityChildNode::FaceSprite => Some(TextureKind::Face),
-            EntityChildNode::HatSprite => Some(TextureKind::Hat),
-            EntityChildNode::NameLabel => None,
-        }
-    }
-
     /// Maps a canonical `res://<dir>/<name>.svg` path to candidate asset files under `assets_root`.
     pub fn asset_candidates(assets_root: &str, res_path: &str) -> Vec<String> {
         let rel = res_path.strip_prefix("res://").unwrap_or(res_path);
@@ -863,82 +835,6 @@ mod node_class {
 
     /// Default packed RGB color (opaque red) used by standalone ring previews when no entity color is bound.
     pub const DEFAULT_TEAM_COLOR: i64 = 0x0000_00ff;
-
-    /// Solid RGBA fallback colors for `[Skin, Face, Hat]` layers when unpacked assets are unavailable.
-    const LAYER_COLORS: [(f32, f32, f32, f32); 3] = [
-        (0.93, 0.76, 0.62, 1.0),
-        (1.00, 1.00, 1.00, 1.0),
-        (0.20, 0.32, 0.62, 1.0),
-    ];
-
-    /// Builds an `edge x edge` solid-color `ImageTexture` from normalized RGBA components.
-    fn solid_texture(edge: i32, rgba: (f32, f32, f32, f32)) -> Option<Gd<Texture2D>> {
-        let edge = edge.max(1);
-        let bytes_per_pixel = 4usize;
-        let pixel_count = (edge as usize) * (edge as usize);
-
-        let channel = |v: f32| -> u8 { (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8 };
-        let pixel = [
-            channel(rgba.0),
-            channel(rgba.1),
-            channel(rgba.2),
-            channel(rgba.3),
-        ];
-
-        let mut data = PackedByteArray::new();
-        data.resize(pixel_count * bytes_per_pixel);
-        for i in 0..pixel_count {
-            for (k, &b) in pixel.iter().enumerate() {
-                data[i * bytes_per_pixel + k] = b;
-            }
-        }
-
-        let image = Image::create_from_data(edge, edge, false, Format::RGBA8, &data)?;
-        let texture = ImageTexture::create_from_image(&image)?;
-        Some(texture.upcast::<Texture2D>())
-    }
-
-    fn layer_color(texture_method: &str) -> (f32, f32, f32, f32) {
-        let index = entity_drawer::ENTITY_CHILD_NODES
-            .iter()
-            .filter(|k| k.is_sprite())
-            .position(|k| k.texture_method() == Some(texture_method));
-        let index = match index {
-            Some(i) if i < LAYER_COLORS.len() => i,
-            _ => 0,
-        };
-        LAYER_COLORS[index]
-    }
-
-    /// Loads a `Texture2D` from `assets_root` if any candidate file exists, avoiding engine error logs on missing assets.
-    fn load_asset_texture(assets_root: &str, res_path: &str) -> Option<(String, Gd<Texture2D>)> {
-        if assets_root.is_empty() {
-            return None;
-        }
-        for candidate in asset_candidates(assets_root, res_path) {
-            let path = GString::from(candidate.as_str());
-            if !FileAccess::file_exists(&path) {
-                continue;
-            }
-            let mut loader = ResourceLoader::singleton();
-            let Some(resource) = loader.load(&path) else {
-                continue;
-            };
-            if let Ok(texture) = resource.try_cast::<Texture2D>() {
-                return Some((candidate, texture));
-            }
-        }
-        None
-    }
-
-    /// Standalone display state for headless/preview checks when no live backend is attached.
-    struct EntityDisplay {
-        ring_color: Option<entity_drawer::Color>,
-        look: EntityLook,
-        board: BoardVec2,
-        name: GString,
-        dead_ticks: Option<u32>,
-    }
 
     /// Total primitive count emitted per local human on-turn soldier (3 arcs + 3 arrows).
     pub const RING_PRIMITIVES_PER_ENTITY: usize = 6;
@@ -965,47 +861,6 @@ mod node_class {
         Color::from_rgba(c.r, c.g, c.b, c.a)
     }
 
-    /// Explicit ring parameters used by standalone diagnostic nodes without a live client.
-    #[derive(Clone, Copy, Debug)]
-    struct PrepRing {
-        board: BoardVec2,
-        pos_radius: f64,
-        v: f64,
-        base: Option<f64>,
-    }
-
-    /// Cached `LifeManager` and `TurnManager` handles for standalone draw-gate verification.
-    #[derive(Clone)]
-    struct GateManagers {
-        life: Rc<RefCell<LifeState>>,
-        turn: Rc<RefCell<TurnManager>>,
-    }
-
-    impl GateManagers {
-        fn passes(&self, entity_id: i64) -> bool {
-            let Ok(id) = u32::try_from(entity_id) else {
-                return false;
-            };
-            if self.life.borrow().get_alive(id) == Some(false) {
-                return false;
-            }
-            self.turn.borrow().is_on_turn(entity_id)
-        }
-    }
-
-    /// Recorded single-precision `draw_arc` arguments captured for diagnostic assertions.
-    #[derive(Clone, Copy, Debug)]
-    struct ArcRecord {
-        center: (f32, f32),
-        radius: f32,
-        start_angle: f32,
-        end_angle: f32,
-        point_count: i32,
-        width: f32,
-        antialiased: bool,
-        color: (f32, f32, f32, f32),
-    }
-
     /// Manages 3 `Sprite2D` layers and 1 `RichTextLabel` per positioned entity, and draws turn rings/arrows.
     #[derive(GodotClass)]
     #[class(base = Control)]
@@ -1016,64 +871,35 @@ mod node_class {
         sprites: [HashMap<u32, Gd<Sprite2D>>; 3],
         name_labels: HashMap<u32, Gd<RichTextLabel>>,
         pub(crate) kernel_dirty: bool,
-
         backend: Option<std::rc::Weak<RefCell<crate::graphwar_backend::GraphwarBackend>>>,
-        show_names: bool,
-
-        #[cfg_attr(not(feature = "player-build"), export)]
-        team_color: i64,
-
-        #[cfg_attr(not(feature = "player-build"), export)]
-        team_overview: i64,
-
-        #[cfg_attr(not(feature = "player-build"), export)]
-        texture_size: i64,
-
-        #[cfg_attr(not(feature = "player-build"), export)]
-        assets_root: GString,
-
-        #[cfg_attr(not(feature = "player-build"), export)]
-        pos_table_enabled: bool,
-
-        #[cfg_attr(not(feature = "player-build"), export)]
-        gate_query_enabled: bool,
-
-        #[cfg_attr(not(feature = "player-build"), export)]
-        show_ring_arrows: bool,
-
-        entities: BTreeMap<i64, EntityDisplay>,
-        loader: GraphwarTextureLoader,
-        textures: BTreeMap<(u8, String), Gd<Texture2D>>,
-
-        loaded_textures: i64,
-        fallback_textures: i64,
-        missing_assets: Vec<String>,
-
-        prep: BTreeMap<i64, PrepRing>,
-        pos_manager: Rc<RefCell<GraphwarPlanePosManager>>,
-        gate_managers: Option<GateManagers>,
-        gate_source: &'static str,
-        gate_queried: i64,
-
-        last_drawn_ids: Vec<i64>,
-        draw_calls: i64,
-        arc_total: i64,
-        polygon_total: i64,
-        last_arcs: Vec<ArcRecord>,
-        last_polys: Vec<Vec<Vector2>>,
-        last_transform: [f64; 4],
-
-        ready_calls: i64,
-        process_calls: i64,
-        resized_calls: i64,
-
-        kernel_subscriptions: i64,
-        kernel_pumps: i64,
-        kernel_events: i64,
-        kernel_pulls: i64,
-        kernel_pulled: i64,
-        kernel_graphics_applied: i64,
-        kernel_last_tags: Vec<i64>,
+        #[cfg(not(feature = "player-build"))]
+        #[export]
+        #[var(get = diag_get_team_color, set = diag_set_team_color)]
+        team_color: PhantomVar<i64>,
+        #[cfg(not(feature = "player-build"))]
+        #[export]
+        #[var(get = diag_get_team_overview, set = diag_set_team_overview)]
+        team_overview: PhantomVar<i64>,
+        #[cfg(not(feature = "player-build"))]
+        #[export]
+        #[var(get = diag_get_texture_size, set = diag_set_texture_size)]
+        texture_size: PhantomVar<i64>,
+        #[cfg(not(feature = "player-build"))]
+        #[export]
+        #[var(get = diag_get_assets_root, set = diag_set_assets_root)]
+        assets_root: PhantomVar<GString>,
+        #[cfg(not(feature = "player-build"))]
+        #[export]
+        #[var(get = diag_get_pos_table_enabled, set = diag_set_pos_table_enabled)]
+        pos_table_enabled: PhantomVar<bool>,
+        #[cfg(not(feature = "player-build"))]
+        #[export]
+        #[var(get = diag_get_gate_query_enabled, set = diag_set_gate_query_enabled)]
+        gate_query_enabled: PhantomVar<bool>,
+        #[cfg(not(feature = "player-build"))]
+        #[export]
+        #[var(get = diag_get_show_ring_arrows, set = diag_set_show_ring_arrows)]
+        show_ring_arrows: PhantomVar<bool>,
     }
 
     #[cfg(target_pointer_width = "64")]
@@ -1085,6 +911,8 @@ mod node_class {
         assert!(offset_of!(EntityDrawer, sprites) == base + 0x30);
         assert!(offset_of!(EntityDrawer, name_labels) == base + 0xc0);
         assert!(offset_of!(EntityDrawer, kernel_dirty) == base + 0xf0);
+        assert!(offset_of!(EntityDrawer, backend) == base + 0xf8);
+        assert!(size_of::<EntityDrawer>() == base + 0x100);
     };
 
     #[godot_api]
@@ -1097,50 +925,27 @@ mod node_class {
                 name_labels: HashMap::new(),
                 kernel_dirty: true,
                 backend: None,
-                show_names: true,
-                team_color: DEFAULT_TEAM_COLOR,
-                team_overview: 0,
-                texture_size: DEFAULT_TEXTURE_SIZE as i64,
-                assets_root: GString::from(DEFAULT_ASSETS_ROOT),
-                pos_table_enabled: true,
-                gate_query_enabled: true,
-                show_ring_arrows: true,
-                entities: BTreeMap::new(),
-                loader: GraphwarTextureLoader::new(),
-                textures: BTreeMap::new(),
-                loaded_textures: 0,
-                fallback_textures: 0,
-                missing_assets: Vec::new(),
-                prep: BTreeMap::new(),
-                pos_manager: GraphwarPlanePosManager::with_queue(Rc::new(RefCell::new(
-                    GraphwarEventQueue::new(),
-                ))),
-                gate_managers: None,
-                gate_source: "prep",
-                gate_queried: 0,
-                last_drawn_ids: Vec::new(),
-                draw_calls: 0,
-                arc_total: 0,
-                polygon_total: 0,
-                last_arcs: Vec::new(),
-                last_polys: Vec::new(),
-                last_transform: [0.0; 4],
-                ready_calls: 0,
-                process_calls: 0,
-                resized_calls: 0,
-                kernel_subscriptions: 0,
-                kernel_pumps: 0,
-                kernel_events: 0,
-                kernel_pulls: 0,
-                kernel_pulled: 0,
-                kernel_graphics_applied: 0,
-                kernel_last_tags: Vec::new(),
+                #[cfg(not(feature = "player-build"))]
+                team_color: PhantomVar::default(),
+                #[cfg(not(feature = "player-build"))]
+                team_overview: PhantomVar::default(),
+                #[cfg(not(feature = "player-build"))]
+                texture_size: PhantomVar::default(),
+                #[cfg(not(feature = "player-build"))]
+                assets_root: PhantomVar::default(),
+                #[cfg(not(feature = "player-build"))]
+                pos_table_enabled: PhantomVar::default(),
+                #[cfg(not(feature = "player-build"))]
+                gate_query_enabled: PhantomVar::default(),
+                #[cfg(not(feature = "player-build"))]
+                show_ring_arrows: PhantomVar::default(),
             }
         }
 
         /// Updates sprite layers on dirty frames, fades dead name labels every frame, frees removed entities, and queues a redraw.
         fn process(&mut self, _delta: f64) {
-            self.process_calls += 1;
+            #[cfg(not(feature = "player-build"))]
+            self.diag_inc_process_calls();
             if let Some(backend) = self.backend.as_ref() {
                 let Some(backend) = backend.upgrade() else {
                     return;
@@ -1153,70 +958,63 @@ mod node_class {
                     return;
                 };
                 let loader = root.bind().get_texture_loader();
-                self.show_names = root.bind().play_screen_show_names();
-                self.layout_live_entities(client, &loader.borrow());
+                let show_names = root.bind().play_screen_show_names();
+                self.layout_live_entities(client, &loader.borrow(), show_names);
             } else {
-                self.layout_entities(true);
-                self.kernel_dirty = false;
+                #[cfg(not(feature = "player-build"))]
+                {
+                    self.layout_entities(true);
+                    self.kernel_dirty = false;
+                }
             }
             self.base_mut().queue_redraw();
         }
 
         /// Draws three rotating arcs for each active soldier, followed by three directional arrows for local human soldiers.
         fn draw(&mut self) {
-            self.draw_calls += 1;
+            #[cfg(not(feature = "player-build"))]
+            self.diag_inc_draw_calls();
             let size = self.base().get_size();
-            let mut packed = self.team_overview as u32;
-            let rings = if let Some(backend) = self.backend.as_ref() {
+            let (packed, rings) = if let Some(backend) = self.backend.as_ref() {
                 let Some(backend) = backend.upgrade() else {
                     return;
                 };
                 let backend = backend.borrow();
                 let Some(client) = backend.client.as_ref() else {
-                    self.last_drawn_ids.clear();
-                    self.last_arcs.clear();
-                    self.last_polys.clear();
+                    #[cfg(not(feature = "player-build"))]
+                    self.diag_clear_last_draw();
                     return;
                 };
-                packed = crate::graphwar_draw_util::GraphwarDrawUtil::get_team_overview(Some(
+                let packed = crate::graphwar_draw_util::GraphwarDrawUtil::get_team_overview(Some(
                     client,
                 ))
                 .packed();
-                self.live_rings(client, size, packed)
+                let rings = self.live_rings(client, size, packed);
+                (packed, rings)
             } else {
-                let fallback = entity_drawer::Color::from_packed_rgb(self.team_color as u32);
-                self.rings_for_frame()
-                    .into_iter()
-                    .map(|(id, prep)| {
-                        let color = self
-                            .entities
-                            .get(&id)
-                            .and_then(|e| e.ring_color)
-                            .unwrap_or(fallback);
-                        let input = entity_drawer::EntityRingInput {
-                            center: prep.board,
-                            pos_radius: prep.pos_radius,
-                            v: prep.v,
-                            base: prep.base,
-                            color,
-                        };
-                        (id, input, self.show_ring_arrows)
-                    })
-                    .collect()
+                #[cfg(not(feature = "player-build"))]
+                {
+                    self.diag_standalone_rings()
+                }
+                #[cfg(feature = "player-build")]
+                {
+                    return;
+                }
             };
 
             let (tx, ty, sx, sy) = ring_transform(size, packed);
-            self.last_transform = [tx as f64, ty as f64, sx as f64, sy as f64];
+            #[cfg(not(feature = "player-build"))]
+            self.diag_begin_draw_record([tx as f64, ty as f64, sx as f64, sy as f64]);
             self.base_mut()
                 .draw_set_transform_ex(Vector2::new(tx, ty))
                 .rotation(0.0)
                 .scale(Vector2::new(sx, sy))
                 .done();
-            self.last_arcs.clear();
-            self.last_polys.clear();
-            self.last_drawn_ids.clear();
             for (id, input, arrows) in rings {
-                self.last_drawn_ids.push(id);
+                #[cfg(not(feature = "player-build"))]
+                self.diag_push_drawn_id(id);
+                #[cfg(feature = "player-build")]
+                let _ = id;
                 for primitive in entity_drawer::ring_primitives(input) {
                     let entity_drawer::Primitive::Arc {
                         center,
@@ -1231,7 +1029,20 @@ mod node_class {
                     else {
                         continue;
                     };
-                    let arc = ArcRecord {
+                    self.base_mut()
+                        .draw_arc_ex(
+                            Vector2::new(center.x as f32, center.y as f32),
+                            radius as f32,
+                            start_angle as f32,
+                            end_angle as f32,
+                            point_count as i32,
+                            color_of(color),
+                        )
+                        .width(width as f32)
+                        .antialiased(antialiased)
+                        .done();
+                    #[cfg(not(feature = "player-build"))]
+                    self.diag_push_arc(ArcRecord {
                         center: (center.x as f32, center.y as f32),
                         radius: radius as f32,
                         start_angle: start_angle as f32,
@@ -1240,20 +1051,7 @@ mod node_class {
                         width: width as f32,
                         antialiased,
                         color: (color.r, color.g, color.b, color.a),
-                    };
-                    self.base_mut()
-                        .draw_arc_ex(
-                            Vector2::new(arc.center.0, arc.center.1),
-                            arc.radius,
-                            arc.start_angle,
-                            arc.end_angle,
-                            arc.point_count,
-                            color_of(color),
-                        )
-                        .width(arc.width)
-                        .antialiased(arc.antialiased)
-                        .done();
-                    self.last_arcs.push(arc);
+                    });
                 }
                 if arrows {
                     // Arrow radius multiplies in `f64`, whereas arc radius multiplies in `f32`.
@@ -1263,13 +1061,14 @@ mod node_class {
                     }
                 }
             }
-            self.arc_total += self.last_arcs.len() as i64;
-            self.polygon_total += self.last_polys.len() as i64;
+            #[cfg(not(feature = "player-build"))]
+            self.diag_finish_draw_record();
         }
 
         /// Connects `resized` -> `on_resized`, marks the drawer dirty, and subscribes to the six [`READY_EVENTS`].
         fn ready(&mut self) {
-            self.ready_calls += 1;
+            #[cfg(not(feature = "player-build"))]
+            self.diag_inc_ready_calls();
 
             let myself = self.to_gd();
             let callable = myself.callable(entity_drawer::RESIZED_HANDLER);
@@ -1291,7 +1090,8 @@ mod node_class {
                 backend.subscribe_to_event(event, move |_| {
                     drawer.bind_mut().kernel_dirty = true;
                 });
-                self.kernel_subscriptions += 1;
+                #[cfg(not(feature = "player-build"))]
+                self.diag_inc_kernel_subscriptions();
             }
         }
     }
@@ -1308,7 +1108,12 @@ mod node_class {
 
         /// Synchronizes all live entities from the client's `GraphwarPlanePosManager`, clears the dirty flag,
         /// and frees cached sprites and labels whose entity IDs are no longer in the position table.
-        fn layout_live_entities(&mut self, client: &GraphwarGameClient, loader: &GodotTextureLoader) {
+        fn layout_live_entities(
+            &mut self,
+            client: &GraphwarGameClient,
+            loader: &GodotTextureLoader,
+            show_names: bool,
+        ) {
             use crate::graphwar_tick_handler::GraphwarTickHandler;
 
             let positions = client.get_module::<GraphwarPlanePosManager>();
@@ -1317,10 +1122,11 @@ mod node_class {
                 .get_module::<GraphwarTickHandler>()
                 .borrow()
                 .current_tick();
-            self.team_overview = i64::from(
+            let team_overview =
                 crate::graphwar_draw_util::GraphwarDrawUtil::get_team_overview(Some(client))
-                    .packed(),
-            );
+                    .packed();
+            #[cfg(not(feature = "player-build"))]
+            self.diag_sync_live_state(i64::from(team_overview), show_names);
             let positions = positions.borrow();
             let life = life.borrow();
             for id in positions.get_all_positions() {
@@ -1337,6 +1143,8 @@ mod node_class {
                     BoardVec2::new(pos.pos_x, pos.pos_y),
                     dead_ticks,
                     self.kernel_dirty,
+                    team_overview,
+                    show_names,
                     Some((client, loader)),
                 );
             }
@@ -1441,7 +1249,7 @@ mod node_class {
         }
 
         /// Positions, scales, makes visible, and sets horizontal flip on an entity `Sprite2D`.
-        fn update_sprite(&self, sprite: &mut Gd<Sprite2D>, board: BoardVec2) {
+        fn update_sprite(&self, sprite: &mut Gd<Sprite2D>, board: BoardVec2, team_overview: u32) {
             let size = self.base().get_size();
             let tex_width = sprite
                 .get_texture()
@@ -1449,7 +1257,7 @@ mod node_class {
                 .unwrap_or(1);
             let transform = entity_drawer::sprite_transform(
                 BoardVec2::new(size.x as f64, size.y as f64),
-                self.team_overview as u32,
+                team_overview,
                 tex_width,
                 board.x,
                 board.y,
@@ -1467,13 +1275,19 @@ mod node_class {
         }
 
         /// Positions a soldier's `RichTextLabel` above (or below near the top edge) and sets its fade alpha.
-        fn update_name_label(&self, label: &mut Gd<RichTextLabel>, board: BoardVec2, alpha: f64) {
+        fn update_name_label(
+            &self,
+            label: &mut Gd<RichTextLabel>,
+            board: BoardVec2,
+            alpha: f64,
+            team_overview: u32,
+        ) {
             let size = self.base().get_size();
             let min_size = label.get_minimum_size();
             let layout = entity_drawer::name_label_layout(
                 BoardVec2::new(size.x as f64, size.y as f64),
                 BoardVec2::new(min_size.x as f64, min_size.y as f64),
-                self.team_overview as u32,
+                team_overview,
                 board.x,
                 board.y,
                 alpha,
@@ -1499,44 +1313,21 @@ mod node_class {
             let vertices = PackedVector2Array::from(&points[..]);
             let colors = PackedColorArray::from(&[color_of(color); 3][..]);
             self.base_mut().draw_polygon(&vertices, &colors);
-            self.last_polys.push(points.to_vec());
+            #[cfg(not(feature = "player-build"))]
+            self.diag_push_poly(points.to_vec());
         }
     }
 
     #[godot_api]
     impl EntityDrawer {
-        /// Immediately repositions all standalone preview entities without waiting for `_process`.
-        fn relayout(&mut self) {
-            self.layout_entities(true);
-        }
-
-        fn layout_entities(&mut self, dirty: bool) {
-            if self.backend.is_some() {
-                self.kernel_dirty = dirty;
-            }
-            let table = if self.backend.is_none() && self.pos_table_enabled {
-                self.pos_manager.borrow().positions_sorted()
-            } else {
-                Vec::new()
-            };
-            let ids: Vec<_> = self.entities.keys().copied().collect();
-            for id in ids {
-                let entity = &self.entities[&id];
-                let board = table
-                    .iter()
-                    .find(|(key, _)| i64::from(*key) == id)
-                    .map(|(_, pos)| BoardVec2::new(pos[0], pos[1]))
-                    .unwrap_or(entity.board);
-                self.layout_entity(id, board, entity.dead_ticks, dirty, None);
-            }
-        }
-
         fn layout_entity(
             &mut self,
             id: i64,
             board: BoardVec2,
             dead_ticks: Option<u32>,
             dirty: bool,
+            team_overview: u32,
+            show_names: bool,
             live: Option<(&GraphwarGameClient, &GodotTextureLoader)>,
         ) {
             if dirty {
@@ -1550,7 +1341,7 @@ mod node_class {
                     if dead_ticks.is_some() {
                         sprite.set_visible(false);
                     } else {
-                        self.update_sprite(&mut sprite, board);
+                        self.update_sprite(&mut sprite, board, team_overview);
                     }
                 }
             }
@@ -1562,105 +1353,30 @@ mod node_class {
             };
             match dead_ticks {
                 Some(t) if t < entity_drawer::DEATH_FADE_TICKS => {
-                    self.update_name_label(&mut label, board, entity_drawer::death_alpha(t));
+                    self.update_name_label(
+                        &mut label,
+                        board,
+                        entity_drawer::death_alpha(t),
+                        team_overview,
+                    );
                 }
-                None if self.show_names => self.update_name_label(&mut label, board, 1.0),
+                None if show_names => {
+                    self.update_name_label(&mut label, board, 1.0, team_overview)
+                }
                 _ if label.is_visible() => label.set_visible(false),
                 _ => {}
             }
         }
 
-        /// Resolves active ring inputs for standalone diagnostic nodes from either `pos_manager` or `prep`.
-        fn rings_for_frame(&mut self) -> Vec<(i64, PrepRing)> {
-            if self.pos_table_enabled {
-                let table = self.pos_manager.borrow().positions_sorted();
-                if !table.is_empty() {
-                    let gating = if self.gate_query_enabled {
-                        self.gate_managers.clone()
-                    } else {
-                        None
-                    };
-                    self.gate_source = if gating.is_some() { "managers" } else { "prep" };
-                    let clock = if gating.is_some() {
-                        self.kernel_clock()
-                    } else {
-                        0.0
-                    };
-                    let mut out = Vec::with_capacity(table.len());
-                    for (id, pos) in table {
-                        let id = i64::from(id);
-                        let (visible, v) = match &gating {
-                            Some(gate) => {
-                                self.gate_queried += 1;
-                                (gate.passes(id), clock)
-                            }
-                            None => {
-                                let Some(known) = self.prep.get(&id) else {
-                                    continue;
-                                };
-                                (true, known.v)
-                            }
-                        };
-                        if !visible {
-                            continue;
-                        }
-                        out.push((
-                            id,
-                            PrepRing {
-                                board: BoardVec2::new(pos[0], pos[1]),
-                                pos_radius: pos[2],
-                                v,
-                                base: self.prep.get(&id).and_then(|p| p.base),
-                            },
-                        ));
-                    }
-                    return out;
-                }
-            }
-            let gating = if self.gate_query_enabled {
-                self.gate_managers.clone()
-            } else {
-                None
-            };
-            let Some(gate) = gating else {
-                self.gate_source = "prep";
-                return self.prep.iter().map(|(id, prep)| (*id, *prep)).collect();
-            };
-            self.gate_source = "managers/prep";
-            let mut out = Vec::with_capacity(self.prep.len());
-            for (id, prep) in &self.prep {
-                self.gate_queried += 1;
-                if gate.passes(*id) {
-                    out.push((*id, *prep));
-                }
-            }
-            out
-        }
-
-        fn kernel_clock(&self) -> f64 {
-            match crate::_scaffold::root_wiring::kernel_bus() {
-                Some(bus) => bus.borrow().fractional_tick(),
-                None => 0.0,
-            }
-        }
-
         #[func]
         fn on_resized(&mut self) {
-            self.resized_calls += 1;
+            #[cfg(not(feature = "player-build"))]
+            self.diag_inc_resized_calls();
             self.kernel_dirty = true;
+            #[cfg(not(feature = "player-build"))]
             if self.backend.is_none() {
                 self.relayout();
             }
-        }
-
-        fn apply_look(&mut self, id: i64, look: EntityLook) -> bool {
-            let Some(entity) = self.entities.get_mut(&id) else {
-                return false;
-            };
-            entity.look = look;
-            self.refresh_textures(id);
-            self.relayout();
-            true
         }
 
         /// Lazily fetches or creates the cached skin `Sprite2D` for entity `id`.
@@ -1722,8 +1438,28 @@ mod node_class {
             } else {
                 None
             };
+            #[cfg(feature = "player-build")]
+            let content = content?;
+            #[cfg(not(feature = "player-build"))]
+            let standalone_name = if content.is_none() {
+                Some(self.diag_entity_name(id)?)
+            } else {
+                None
+            };
             let mut label = load::<PackedScene>(entity_drawer::NAME_LABEL_SCENE)
                 .instantiate_as::<RichTextLabel>();
+            #[cfg(feature = "player-build")]
+            {
+                label.push_color(color_of(content.color));
+                label.push_font_size(content.font_size);
+                label.push_outline_size(content.outline_size);
+                label.push_outline_color(color_of(content.outline_color));
+                label.append_text(&GString::from(content.text.as_str()));
+                label.pop();
+                label.pop();
+                label.pop();
+            }
+            #[cfg(not(feature = "player-build"))]
             if let Some(content) = content {
                 label.push_color(color_of(content.color));
                 label.push_font_size(content.font_size);
@@ -1733,8 +1469,8 @@ mod node_class {
                 label.pop();
                 label.pop();
                 label.pop();
-            } else {
-                label.set_text(&self.entities.get(&id)?.name);
+            } else if let Some(name) = standalone_name {
+                label.set_text(&name);
             }
             self.base_mut().add_child(&label);
             self.name_labels.insert(key, label.clone());
@@ -1769,8 +1505,15 @@ mod node_class {
                     EntityChildNode::NameLabel => None,
                 }?
             } else {
-                let name = self.entities.get(&id)?.look.name_for(kind)?.to_owned();
-                self.texture_for(kind, &name)?
+                #[cfg(not(feature = "player-build"))]
+                {
+                    let name = self.diag_entity_look_name(id, kind)?;
+                    self.texture_for(kind, &name)?
+                }
+                #[cfg(feature = "player-build")]
+                {
+                    return None;
+                }
             };
             let mut sprite = Sprite2D::new_alloc();
             sprite.set_texture(&texture);
@@ -1781,118 +1524,88 @@ mod node_class {
             Some(sprite)
         }
 
-        fn refresh_textures(&mut self, id: i64) {
-            let Ok(key) = u32::try_from(id) else {
-                return;
-            };
-            for kind in entity_drawer::ENTITY_CHILD_NODES {
-                let Some(i) = kind.sprite_index() else {
-                    continue;
-                };
-                let Some(mut sprite) = self.sprites[i].get(&key).cloned() else {
-                    continue;
-                };
-                let Some(name) = self.entities[&id].look.name_for(kind) else {
-                    continue;
-                };
-                if let Some(texture) = self.texture_for(kind, &name.to_owned()) {
-                    sprite.set_texture(&texture);
-                }
-            }
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_get_team_color(&self) -> i64 {
+            self.diag_read_team_color()
         }
 
-        /// Loads and caches a texture for `(kind, name)`, falling back to a generated solid-color texture if missing.
-        fn texture_for(&mut self, kind: EntityChildNode, name: &str) -> Option<Gd<Texture2D>> {
-            let texture_kind = texture_kind(kind)?;
-            let cache_key = (texture_kind as u8, name.to_string());
-            if let Some(texture) = self.textures.get(&cache_key) {
-                return Some(texture.clone());
-            }
-
-            let res_path = match texture_kind {
-                TextureKind::Skin => self.loader.get_skin_texture(name),
-                TextureKind::Face => self.loader.get_face_texture(name),
-                TextureKind::Hat => self.loader.get_hat_texture(name),
-            };
-
-            let mut texture = None;
-            if let Some(res_path) = res_path {
-                if let Some((_path, loaded)) =
-                    load_asset_texture(&self.assets_root.to_string(), &res_path)
-                {
-                    self.loaded_textures += 1;
-                    texture = Some(loaded);
-                } else {
-                    self.note_missing(&res_path);
-                }
-            } else {
-                self.note_missing_unknown(texture_kind, name);
-            }
-
-            let texture = texture.unwrap_or_else(|| {
-                self.fallback_textures += 1;
-                solid_texture(
-                    self.texture_size as i32,
-                    layer_color(kind.texture_method().unwrap_or("")),
-                )
-                .unwrap_or_else(|| {
-                    godot_error!(
-                        "EntityDrawer: failed to create fallback solid ImageTexture (texture_size = {})",
-                        self.texture_size
-                    );
-                    ImageTexture::new_gd().upcast::<Texture2D>()
-                })
-            });
-
-            self.textures.insert(cache_key, texture.clone());
-            Some(texture)
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_set_team_color(&mut self, value: i64) {
+            self.diag_write_team_color(value);
         }
 
-        /// Records a missing asset stem once and logs a single warning.
-        fn note_missing(&mut self, res_path: &str) {
-            let rel = res_path
-                .strip_prefix("res://")
-                .unwrap_or(res_path)
-                .strip_suffix(".svg")
-                .unwrap_or(res_path.strip_prefix("res://").unwrap_or(res_path));
-            if self.missing_assets.iter().any(|m| m == rel) {
-                return;
-            }
-            self.missing_assets.push(rel.to_string());
-            if self.assets_root.is_empty() {
-                godot_warn!(
-                    "EntityDrawer: assets_root is empty; using solid fallback for {rel} (restore \"{DEFAULT_ASSETS_ROOT}\" after extracting assets)"
-                );
-            } else {
-                godot_warn!(
-                    "EntityDrawer: missing texture asset {rel} under {}; using solid fallback",
-                    self.assets_root
-                );
-            }
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_get_team_overview(&self) -> i64 {
+            self.diag_read_team_overview()
         }
 
-        /// Records an unrecognized texture name not registered in `GraphwarTextureLoader`.
-        fn note_missing_unknown(&mut self, kind: TextureKind, name: &str) {
-            let dir = match kind {
-                TextureKind::Skin => "skins",
-                TextureKind::Face => "faces",
-                TextureKind::Hat => "hats",
-            };
-            let rel = format!("{dir}/{name}");
-            if self.missing_assets.iter().any(|m| m == &rel) {
-                return;
-            }
-            self.missing_assets.push(rel.clone());
-            godot_warn!(
-                "EntityDrawer: unknown {dir} texture name {name:?}; using solid fallback"
-            );
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_set_team_overview(&mut self, value: i64) {
+            self.diag_write_team_overview(value);
         }
 
-        fn is_kernel_event(tag: u16) -> bool {
-            entity_drawer::READY_EVENTS.iter().any(|name| {
-                crate::events::Event::from_dispatch_name(name)
-                    .is_some_and(|event| event.wire_tag() == tag)
-            })
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_get_texture_size(&self) -> i64 {
+            self.diag_read_texture_size()
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_set_texture_size(&mut self, value: i64) {
+            self.diag_write_texture_size(value);
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_get_assets_root(&self) -> GString {
+            self.diag_read_assets_root()
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_set_assets_root(&mut self, value: GString) {
+            self.diag_write_assets_root(value);
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_get_pos_table_enabled(&self) -> bool {
+            self.diag_read_pos_table_enabled()
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_set_pos_table_enabled(&mut self, value: bool) {
+            self.diag_write_pos_table_enabled(value);
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_get_gate_query_enabled(&self) -> bool {
+            self.diag_read_gate_query_enabled()
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_set_gate_query_enabled(&mut self, value: bool) {
+            self.diag_write_gate_query_enabled(value);
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_get_show_ring_arrows(&self) -> bool {
+            self.diag_read_show_ring_arrows()
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_set_show_ring_arrows(&mut self, value: bool) {
+            self.diag_write_show_ring_arrows(value);
         }
     }
 

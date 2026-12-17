@@ -444,7 +444,6 @@ mod tests;
 mod node_class {
     //! Godot `Control` node implementation for `GraphwarPlane`.
 
-    use crate::_scaffold::plane_probes::PlaneProbes;
     use crate::axis_drawer::AxisDrawer;
     use crate::effect_drawer::EffectDrawer;
     use crate::entity_drawer::EntityDrawer;
@@ -550,91 +549,40 @@ mod node_class {
         (n, acc)
     }
 
-    /// Standalone trajectory entry used by isolated single-node diagnostic probes.
-    #[derive(Debug, Clone)]
-    struct FunctionEntry {
-        points: Vec<(f64, f64)>,
-        active_tick: i64,
-        /// Packed 24-bit BGR curve color.
-        color: u32,
-        active_tick_writes: u32,
-    }
-
-    /// Packs a `PixelRect`'s four corner coordinates `[min_x, min_y, max_x, max_y]` into a `PackedInt32Array`.
-    fn pixels_of(r: PixelRect) -> PackedInt32Array {
-        let mut out = PackedInt32Array::new();
-        out.push(r.min_x);
-        out.push(r.min_y);
-        out.push(r.max_x);
-        out.push(r.max_y);
-        out
-    }
-
     /// Godot `Control` node hosting the battlefield axes, obstacles, trajectories, entities, and effects.
+    #[repr(C)]
     #[derive(GodotClass)]
     #[class(base = Control)]
     pub struct GraphwarPlane {
-        base: Base<Control>,
-
-        /// Fallback pixels-per-unit scale when control layout size is zero.
-        #[cfg_attr(not(feature = "player-build"), export)]
-        board_scale: f64,
-
-        /// Negates the vertical scale so positive world `y` points upward on the Godot canvas.
-        #[cfg_attr(not(feature = "player-build"), export)]
-        flip_y: bool,
-
-        /// Horizontal mirror state derived from team overview flags.
-        #[cfg_attr(not(feature = "player-build"), export)]
-        mirror_x: bool,
-
-        /// Optional diagnostic toggle to draw a white background fill directly on the plane node.
-        #[cfg_attr(not(feature = "player-build"), export)]
-        board_fill: bool,
-
-        /// Standalone probe flag simulating an active game client when no backend is attached.
-        #[cfg_attr(not(feature = "player-build"), export)]
-        game_client_present: bool,
-
-        plane: gp::PlaneIntent,
         pub(crate) obstacle_drawer: ObstacleDrawer,
+        partial_updates: Vec<PixelRect>,
+        base: Base<Control>,
         pub(crate) function_drawer: FunctionDrawer,
         axis_drawer: Gd<AxisDrawer>,
         entity_drawer: Gd<EntityDrawer>,
         effect_drawer: Gd<EffectDrawer>,
-        pub(crate) probes: PlaneProbes,
-        draw_calls: i64,
-        rect_total: i64,
-        process_calls: i64,
-        obstacle_update_total: i64,
-        ready_calls: i64,
-        resized_calls: i64,
-        flushed_total: i64,
-        dirty_redraws: i64,
-
         /// Weak handle to the root `GraphwarBackend` resolved during `ready`.
         backend: Option<Weak<RefCell<GraphwarBackend>>>,
-        /// Optional synthetic trajectory table used only by standalone single-node probes.
-        probe_functions: Option<std::collections::BTreeMap<i32, FunctionEntry>>,
-
-        /// Standalone probe clock allowing sub-tick inspection outside a live client session.
-        tick_source: GraphwarTickHandler,
-        probe_time: bool,
-
-        transform_total: i64,
-        last_transform: (f64, f64, f64, bool),
-        function_write_total: i64,
-        function_fade_total: i64,
-        last_fade_alpha: f64,
-        frame_sub_nanos: u64,
-        frame_drive_total: i64,
-        frame_tick_total: i64,
-        function_point_total: i64,
-        removed_function_total: i64,
-        reveal_redraws: i64,
-        frame_tick_requests: i64,
-        tick_requests_total: i64,
-        tick_events_total: i64,
+        #[cfg(not(feature = "player-build"))]
+        #[export]
+        #[var(get = diag_get_board_scale, set = diag_set_board_scale)]
+        board_scale: PhantomVar<f64>,
+        #[cfg(not(feature = "player-build"))]
+        #[export]
+        #[var(get = diag_get_flip_y, set = diag_set_flip_y)]
+        flip_y: PhantomVar<bool>,
+        #[cfg(not(feature = "player-build"))]
+        #[export]
+        #[var(get = diag_get_mirror_x, set = diag_set_mirror_x)]
+        mirror_x: PhantomVar<bool>,
+        #[cfg(not(feature = "player-build"))]
+        #[export]
+        #[var(get = diag_get_board_fill, set = diag_set_board_fill)]
+        board_fill: PhantomVar<bool>,
+        #[cfg(not(feature = "player-build"))]
+        #[export]
+        #[var(get = diag_get_game_client_present, set = diag_set_game_client_present)]
+        game_client_present: PhantomVar<bool>,
     }
 
     #[godot_api]
@@ -654,69 +602,54 @@ mod node_class {
             effect_drawer.set_z_index(parent.get_z_index() + gp::Z_OFFSET_EFFECT);
             let function_drawer = FunctionDrawer::new(parent, line_z);
             let obstacle_drawer = ObstacleDrawer::new();
-            let mut plane = gp::PlaneIntent::new();
-            plane.entity_drawer = Some(entity_drawer.instance_id().to_i64() as u64);
-            gp::reset_partial_updates(&mut plane.partial_updates);
+            let mut partial_updates = Vec::new();
+            gp::reset_partial_updates(&mut partial_updates);
             Self {
-                base,
-                board_scale: DEFAULT_BOARD_SCALE,
-                flip_y: true,
-                board_fill: false,
-                mirror_x: false,
-                game_client_present: true,
-                plane,
                 obstacle_drawer,
+                partial_updates,
+                base,
                 function_drawer,
                 axis_drawer,
                 entity_drawer,
                 effect_drawer,
-                probes: PlaneProbes::default(),
-                draw_calls: 0,
-                rect_total: 0,
-                process_calls: 0,
-                obstacle_update_total: 0,
-                ready_calls: 0,
-                resized_calls: 0,
-                flushed_total: 0,
-                dirty_redraws: 0,
                 backend: None,
-                probe_functions: None,
-                tick_source: GraphwarTickHandler::default(),
-                probe_time: false,
-                transform_total: 0,
-                last_transform: (0.0, 0.0, 0.0, false),
-                function_write_total: 0,
-                function_fade_total: 0,
-                last_fade_alpha: 1.0,
-                frame_sub_nanos: 0,
-                frame_drive_total: 0,
-                frame_tick_total: 0,
-                function_point_total: 0,
-                removed_function_total: 0,
-                reveal_redraws: 0,
-                frame_tick_requests: 0,
-                tick_requests_total: 0,
-                tick_events_total: 0,
+                #[cfg(not(feature = "player-build"))]
+                board_scale: PhantomVar::default(),
+                #[cfg(not(feature = "player-build"))]
+                flip_y: PhantomVar::default(),
+                #[cfg(not(feature = "player-build"))]
+                mirror_x: PhantomVar::default(),
+                #[cfg(not(feature = "player-build"))]
+                board_fill: PhantomVar::default(),
+                #[cfg(not(feature = "player-build"))]
+                game_client_present: PhantomVar::default(),
             }
         }
 
         /// Sets the board canvas transform, updates `FunctionDrawer` transform, draws the hollow board frame,
         /// and synchronizes active function trajectories when a client session is active.
         fn draw(&mut self) {
-            self.draw_calls += 1;
+            #[cfg(not(feature = "player-build"))]
+            self.diag_inc_draw_calls();
 
             let size = self.base().get_size();
             let ((x, y), s) = board_transform_args(size);
-            let s = if s > 0.0 { s } else { self.board_scale as f32 };
-            let flip = self.mirror_x;
-            let (sx, sy) = board_scale_xy(s, flip, self.flip_y);
-            let draw_fill = self.board_fill;
+            #[cfg(not(feature = "player-build"))]
+            let (fallback_scale, flip_y, draw_fill, standalone_present) =
+                self.diag_draw_config();
+            #[cfg(feature = "player-build")]
+            let (fallback_scale, flip_y, draw_fill, standalone_present) =
+                (DEFAULT_BOARD_SCALE, true, false, false);
+            let s = if s > 0.0 { s } else { fallback_scale as f32 };
+            let flip = self.effective_mirror_x();
+            let (sx, sy) = board_scale_xy(s, flip, flip_y);
             let draw_frame = match &self.backend {
                 Some(backend) => backend
                     .upgrade()
                     .is_some_and(|b| b.borrow().client.is_some()),
-                None => self.game_client_present,
+                None => standalone_present,
             };
+            #[cfg(not(feature = "player-build"))]
             let mut extra_rects = 0i64;
 
             {
@@ -761,11 +694,17 @@ mod node_class {
                         .width(BOARD_FILL_WIDTH)
                         .antialiased(false)
                         .done();
-                    extra_rects += 1;
+                    #[cfg(not(feature = "player-build"))]
+                    {
+                        extra_rects += 1;
+                    }
                 }
             }
-            let frame_rects: i64 = if draw_frame { 1 } else { 0 };
-            self.rect_total += frame_rects + extra_rects;
+            #[cfg(not(feature = "player-build"))]
+            {
+                let frame_rects: i64 = if draw_frame { 1 } else { 0 };
+                self.diag_add_rects(frame_rects + extra_rects);
+            }
             if draw_frame {
                 self.feed_functions();
                 let mut canvas = self.to_gd().upcast::<Control>();
@@ -780,12 +719,12 @@ mod node_class {
             use crate::graphwar_nodes::GraphwarNodes;
             use crate::graphwar_root_node::GraphwarRootNode;
 
-            self.ready_calls += 1;
-            let ((signal, handler), events) = self.plane.ready_plan();
-            let callable = self.to_gd().callable(handler);
-            let err = self.base_mut().connect(signal, &callable);
+            #[cfg(not(feature = "player-build"))]
+            self.diag_inc_ready_calls();
+            let callable = self.to_gd().callable(gp::RESIZED_HANDLER);
+            let err = self.base_mut().connect(gp::RESIZED_SIGNAL, &callable);
             if err != godot::global::Error::OK {
-                godot_warn!("GraphwarPlane::ready failed to connect {signal}: {err:?}");
+                godot_warn!("GraphwarPlane::ready failed to connect {}: {err:?}", gp::RESIZED_SIGNAL);
             }
             self.on_resized();
 
@@ -803,66 +742,100 @@ mod node_class {
             self.backend = Some(Rc::downgrade(&backend));
             let mut backend = backend.borrow_mut();
             let mut add = self.to_gd();
-            backend.subscribe_to_event(events[0], move |event| {
+            backend.subscribe_to_event(gp::PLANE_READY_EVENTS[0], move |event| {
                 add.bind_mut().obstacle_partial_update_event(event);
             });
             let mut destroy = self.to_gd();
-            backend.subscribe_to_event(events[1], move |event| {
+            backend.subscribe_to_event(gp::PLANE_READY_EVENTS[1], move |event| {
                 destroy.bind_mut().obstacle_partial_update_event(event);
             });
             let mut clear = self.to_gd();
-            backend.subscribe_to_event(events[2], move |_| {
-                gp::reset_partial_updates(&mut clear.bind_mut().plane.partial_updates);
+            backend.subscribe_to_event(gp::PLANE_READY_EVENTS[2], move |_| {
+                gp::reset_partial_updates(&mut clear.bind_mut().partial_updates);
             });
         }
 
         /// Requests a canvas redraw every frame and flushes pending obstacle dirty rectangles into `ObstacleDrawer`.
         fn process(&mut self, _delta: f64) {
-            self.process_calls += 1;
-            self.base_mut().queue_redraw();
-            if self.has_revealing_function() {
-                self.reveal_redraws += 1;
+            #[cfg(not(feature = "player-build"))]
+            {
+                self.diag_inc_process_calls();
+                if self.has_revealing_function() {
+                    self.diag_inc_reveal_redraws();
+                }
+                crate::_scaffold::plane_probes::begin_frame(self.diag_key());
             }
-            self.probes.begin_frame();
-            let count = self.plane.partial_updates.len();
+            self.base_mut().queue_redraw();
+            let count = self.partial_updates.len();
             if count == 0 {
                 return;
             }
             let manager = self.obstacle_manager();
+            let flip = self.effective_mirror_x();
             let mut parent = self.to_gd().upcast::<Control>();
-            self.obstacle_update_total += gp::flush_obstacle_updates(
-                &mut self.plane.partial_updates,
-                || Some((manager?, self.mirror_x)),
+            #[cfg(not(feature = "player-build"))]
+            let key = self.diag_key();
+            let updated = gp::flush_obstacle_updates(
+                &mut self.partial_updates,
+                || Some((manager?, flip)),
                 |manager, rect, flip| {
                     let ok =
                         self.obstacle_drawer
                             .update(&mut parent, &manager.borrow(), rect, flip);
-                    self.probes.record_upload(ok);
+                    #[cfg(not(feature = "player-build"))]
+                    crate::_scaffold::plane_probes::record_upload(key, ok);
+                    #[cfg(feature = "player-build")]
+                    let _ = ok;
                 },
-            ) as i64;
-            self.flushed_total += count as i64;
-            self.dirty_redraws += 1;
+            );
+            #[cfg(not(feature = "player-build"))]
+            self.diag_record_flush(updated as i64, count as i64);
+            #[cfg(feature = "player-build")]
+            let _ = updated;
         }
     }
 
     impl GraphwarPlane {
         fn obstacle_partial_update_event(&mut self, event: &crate::graphwar_event::GraphwarEvent) {
-            self.plane
-                .partial_updates
-                .push(gp::queued_obstacle_rect(event));
+            self.partial_updates.push(gp::queued_obstacle_rect(event));
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        pub(crate) fn diag_key(&self) -> usize {
+            self as *const Self as usize
         }
 
         pub(crate) fn obstacle_manager(&self) -> Option<Rc<RefCell<GraphwarObstacleManager>>> {
             if self.backend.is_none() {
-                return self
-                    .probes
-                    .manager
-                    .clone()
-                    .filter(|_| self.game_client_present);
+                #[cfg(not(feature = "player-build"))]
+                return crate::_scaffold::plane_probes::manager(self.diag_key())
+                    .filter(|_| self.diag_get_game_client_present());
+                #[cfg(feature = "player-build")]
+                return None;
             }
             let modules = self.live_modules()?;
             let manager = modules.borrow().get_module::<GraphwarObstacleManager>();
             manager
+        }
+
+        fn effective_mirror_x(&self) -> bool {
+            if let Some(backend) = self.backend.as_ref().and_then(Weak::upgrade) {
+                if let Some(client) = backend.borrow().client.as_ref() {
+                    let overview = crate::graphwar_draw_util::GraphwarDrawUtil::get_team_overview(
+                        Some(client),
+                    )
+                    .packed();
+                    return crate::entity_drawer::team_mirror(overview);
+                }
+            }
+            #[cfg(not(feature = "player-build"))]
+            {
+                self.diag_get_mirror_x()
+            }
+            #[cfg(feature = "player-build")]
+            {
+                false
+            }
         }
     }
 
@@ -874,7 +847,7 @@ mod node_class {
             self.axis_drawer.set_mouse_filter(MouseFilter::IGNORE);
             self.entity_drawer.set_mouse_filter(MouseFilter::IGNORE);
             self.effect_drawer.set_mouse_filter(MouseFilter::IGNORE);
-            self.effect_drawer.bind_mut().flip_y = true;
+            self.effect_drawer.bind_mut().set_flip_y(true);
             self.sync_live_drawer_sizes();
             self.live_drawers_ready()
         }
@@ -901,8 +874,12 @@ mod node_class {
             let size = self.base().get_size();
             if size.x > 1.0 {
                 let ((x, y), s) = board_transform_args(size);
-                let s = if s > 0.0 { s } else { self.board_scale as f32 };
-                let flip = self.mirror_x;
+                #[cfg(not(feature = "player-build"))]
+                let fallback_scale = self.diag_get_board_scale();
+                #[cfg(feature = "player-build")]
+                let fallback_scale = DEFAULT_BOARD_SCALE;
+                let s = if s > 0.0 { s } else { fallback_scale as f32 };
+                let flip = self.effective_mirror_x();
                 self.apply_update_transform((x, y), s, flip);
             }
             self.base_mut().queue_redraw();
@@ -910,19 +887,21 @@ mod node_class {
         }
 
         pub(crate) fn begin_live_frame(&mut self, mirror_x: bool) {
-            self.mirror_x = mirror_x;
-            self.probe_time = false;
+            #[cfg(not(feature = "player-build"))]
+            self.diag_begin_live_frame(mirror_x);
+            #[cfg(feature = "player-build")]
+            let _ = mirror_x;
         }
 
         fn read_ticks(&self, clock: &GraphwarTickHandler) -> (u32, f64) {
-            let time = if self.probe_time {
-                &self.tick_source
-            } else {
-                clock
-            };
-            (clock.current_tick(), time.get_fractional_tick())
+            #[cfg(not(feature = "player-build"))]
+            if let Some(ftick) = self.diag_probe_fractional_tick() {
+                return (clock.current_tick(), ftick);
+            }
+            (clock.current_tick(), clock.get_fractional_tick())
         }
 
+        #[cfg(not(feature = "player-build"))]
         fn frame_ticks(&self) -> (u32, f64) {
             if let Some(modules) = self.live_modules() {
                 let clock = modules
@@ -931,7 +910,7 @@ mod node_class {
                     .unwrap();
                 return self.read_ticks(&clock.borrow());
             }
-            self.read_ticks(&self.tick_source)
+            self.diag_standalone_ticks()
         }
 
         /// Resolves the active client's module container dynamically so session switches do not retain stale containers.
@@ -956,21 +935,22 @@ mod node_class {
                     .map(|id| id as i32)
                     .collect();
             }
-            self.probe_functions
-                .iter()
-                .flatten()
-                .filter_map(|(&id, entry)| {
-                    is_active_function(i64::from(tick), entry.active_tick, entry.points.len())
-                        .then_some(id)
-                })
-                .collect()
+            #[cfg(not(feature = "player-build"))]
+            {
+                self.diag_probe_visible_ids(tick)
+            }
+            #[cfg(feature = "player-build")]
+            {
+                Vec::new()
+            }
         }
 
         /// Removes any `Line2D` curves in `FunctionDrawer` whose owner IDs are no longer active.
         fn retain_lines(&mut self, active: &[i32]) {
             for id in self.function_drawer.get_all_functions() {
                 if !active.contains(&id) && self.function_drawer.remove_function(id) {
-                    self.removed_function_total += 1;
+                    #[cfg(not(feature = "player-build"))]
+                    self.diag_inc_removed_function();
                 }
             }
         }
@@ -1014,51 +994,94 @@ mod node_class {
                     appended += self
                         .function_drawer
                         .update_function(id, points, count, color);
-                    self.function_write_total += 1;
                     let alpha = data.get_function_fade_on_tick(id as u32, tick);
-                    self.last_fade_alpha = self
+                    let faded = self
                         .function_drawer
                         .update_function_fade(id, alpha)
                         .expect("updated line missing");
-                    self.function_fade_total += 1;
+                    #[cfg(not(feature = "player-build"))]
+                    self.diag_record_function_update(faded);
+                    #[cfg(feature = "player-build")]
+                    let _ = faded;
                 }
-            } else if self.probe_functions.is_some() {
-                let (tick, ftick) = self.frame_ticks();
-                let active = self.visible_ids(tick);
-                self.retain_lines(&active);
-                let table = self.probe_functions.as_ref().unwrap();
-                for id in active {
-                    let entry = &table[&id];
-                    let count = revealed_points(ftick, entry.active_tick, entry.points.len());
-                    appended += self.function_drawer.update_function(
-                        id,
-                        &entry.points,
-                        count,
-                        entry.color,
-                    );
-                    self.function_write_total += 1;
-                    let alpha = crate::graphwar_function_manager::function_fade_on_tick(
-                        tick,
-                        entry.active_tick as u32,
-                        entry.points.len(),
-                    );
-                    self.last_fade_alpha = self
-                        .function_drawer
-                        .update_function_fade(id, alpha)
-                        .expect("updated line missing");
-                    self.function_fade_total += 1;
+            } else {
+                #[cfg(not(feature = "player-build"))]
+                {
+                    appended += self.diag_feed_probe_functions();
                 }
             }
-            self.function_point_total += appended as i64;
+            #[cfg(not(feature = "player-build"))]
+            self.diag_add_function_points(appended as i64);
             appended as i64
         }
 
         /// Handles `resized` by syncing child drawer sizes and resetting obstacle dirty updates to the full canvas.
         #[func]
         fn on_resized(&mut self) {
-            self.resized_calls += 1;
+            #[cfg(not(feature = "player-build"))]
+            self.diag_inc_resized_calls();
             self.sync_live_drawer_sizes();
-            gp::reset_partial_updates(&mut self.plane.partial_updates);
+            gp::reset_partial_updates(&mut self.partial_updates);
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_get_board_scale(&self) -> f64 {
+            self.diag_read_board_scale()
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_set_board_scale(&mut self, value: f64) {
+            self.diag_write_board_scale(value);
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_get_flip_y(&self) -> bool {
+            self.diag_read_flip_y()
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_set_flip_y(&mut self, value: bool) {
+            self.diag_write_flip_y(value);
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_get_mirror_x(&self) -> bool {
+            self.diag_read_mirror_x()
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_set_mirror_x(&mut self, value: bool) {
+            self.diag_write_mirror_x(value);
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_get_board_fill(&self) -> bool {
+            self.diag_read_board_fill()
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_set_board_fill(&mut self, value: bool) {
+            self.diag_write_board_fill(value);
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_get_game_client_present(&self) -> bool {
+            self.diag_read_game_client_present()
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        #[func]
+        fn diag_set_game_client_present(&mut self, value: bool) {
+            self.diag_write_game_client_present(value);
         }
     }
 
@@ -1076,13 +1099,14 @@ mod node_class {
             self.update_entities();
             self.effect_drawer.bind_mut().runtime.groups = std::collections::HashMap::new();
             self.function_drawer.clear_functions();
-            self.probe_functions = None;
-            gp::reset_partial_updates(&mut self.plane.partial_updates);
+            #[cfg(not(feature = "player-build"))]
+            self.diag_clear_probe_functions();
+            gp::reset_partial_updates(&mut self.partial_updates);
         }
 
         fn apply_update_transform(&mut self, (x, y): (f32, f32), s: f32, flip: bool) -> i64 {
-            self.transform_total += 1;
-            self.last_transform = (x as f64, y as f64, s as f64, flip);
+            #[cfg(not(feature = "player-build"))]
+            self.diag_record_transform((x as f64, y as f64, s as f64, flip));
             self.function_drawer.update_transform(x, y, s, flip)
         }
 
@@ -1091,27 +1115,6 @@ mod node_class {
             self.axis_drawer.set_size(size);
             self.entity_drawer.set_size(size);
             self.effect_drawer.set_size(size);
-        }
-
-        fn has_revealing_function(&self) -> bool {
-            let (tick, ftick) = self.frame_ticks();
-            let tick = i64::from(tick);
-            let pending = |id: i32, start, len| {
-                let written = self.function_drawer.written(id).unwrap_or(0);
-                is_active_function(tick, start, len) && revealed_points(ftick, start, len) > written
-            };
-            if let Some(manager) = self.function_manager() {
-                let functions = manager.borrow();
-                let data = functions.data.lock().expect("function data mutex poisoned");
-                return data.functions.iter().any(|(&id, state)| {
-                    matches!((state.active_tick, &state.points), (Some(start), Some(points))
-                        if pending(id as i32, i64::from(start), points.len()))
-                });
-            }
-            self.probe_functions
-                .iter()
-                .flatten()
-                .any(|(&id, e)| pending(id, e.active_tick, e.points.len()))
         }
     }
 

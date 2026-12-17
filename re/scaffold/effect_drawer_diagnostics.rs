@@ -1,8 +1,262 @@
 // 开发版 Godot 自测接口。通过 include! 与节点共用模块和私有字段。
 use crate::graphwar_effect_manager::EffectType;
+use std::collections::HashMap;
+
+const MAX_PHASE_BYTE: i64 = (Phase::COUNT - 1) as i64;
+
+/// Standalone scheduled single-particle entry used by diagnostic harnesses.
+struct ScheduledEffect {
+    id: i64,
+    data: Particle,
+    announced: bool,
+}
+
+impl ScheduledEffect {
+    fn visible_at(&self, tick: u32) -> bool {
+        tick >= self.data.start_tick && self.data.is_alive_at(tick)
+    }
+}
+
+fn shared_integer_tick() -> Option<u32> {
+    let bus = crate::_scaffold::root_wiring::kernel_bus()?;
+    let slot = bus.borrow().wiring().tick_handler()?;
+    let tick = slot.borrow().current_tick;
+    Some(tick)
+}
+
+struct EffectDiagnostics {
+    actual_tick_steps: i64,
+    flip_y: bool,
+    spawned_counts: [i64; 4],
+    effects: Vec<EffectGroup>,
+    scheduled: Vec<ScheduledEffect>,
+    local_effect_id: u32,
+    shared_clock: bool,
+    now_tick: u32,
+    draw_calls: i64,
+    process_calls: i64,
+    ready_calls: i64,
+    transform_total: i64,
+    circle_total: i64,
+    polygon_total: i64,
+    line_total: i64,
+}
+
+impl Default for EffectDiagnostics {
+    fn default() -> Self {
+        Self {
+            actual_tick_steps: 0,
+            flip_y: false,
+            spawned_counts: [0; 4],
+            effects: Vec::new(),
+            scheduled: Vec::new(),
+            local_effect_id: u32::MAX,
+            shared_clock: false,
+            now_tick: 0,
+            draw_calls: 0,
+            process_calls: 0,
+            ready_calls: 0,
+            transform_total: 0,
+            circle_total: 0,
+            polygon_total: 0,
+            line_total: 0,
+        }
+    }
+}
+
+thread_local! {
+    static EFFECT_DIAG: RefCell<HashMap<usize, EffectDiagnostics>> = RefCell::new(HashMap::new());
+}
+
+impl Drop for EffectDrawer {
+    fn drop(&mut self) {
+        let key = self.diag_key();
+        let _ = EFFECT_DIAG.try_with(|map| {
+            map.borrow_mut().remove(&key);
+        });
+    }
+}
+
+impl EffectDrawer {
+    fn diag_key(&self) -> usize {
+        self as *const Self as usize
+    }
+
+    fn diag_inc_ready_calls(&self) {
+        let key = self.diag_key();
+        EFFECT_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().ready_calls += 1;
+        });
+    }
+
+    fn diag_inc_process_calls(&self) {
+        let key = self.diag_key();
+        EFFECT_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().process_calls += 1;
+        });
+    }
+
+    fn diag_inc_draw_calls(&self) {
+        let key = self.diag_key();
+        EFFECT_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().draw_calls += 1;
+        });
+    }
+
+    fn diag_inc_actual_tick_steps(&self) {
+        let key = self.diag_key();
+        EFFECT_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().actual_tick_steps += 1;
+        });
+    }
+
+    fn diag_advance_scheduled(&self, now: u32) -> Vec<i64> {
+        let key = self.diag_key();
+        EFFECT_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let Some(diag) = map.get_mut(&key) else {
+                return Vec::new();
+            };
+            let started: Vec<i64> = diag
+                .scheduled
+                .iter_mut()
+                .filter_map(|effect| {
+                    if !effect.announced && effect.visible_at(now) {
+                        effect.announced = true;
+                        Some(effect.id)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            diag.scheduled.retain(|effect| effect.data.is_alive_at(now));
+            started
+        })
+    }
+
+    fn diag_append_standalone_primitives(&self, now: u32, primitives: &mut Vec<Primitive>) {
+        let key = self.diag_key();
+        EFFECT_DIAG.with(|map| {
+            let map = map.borrow();
+            let Some(diag) = map.get(&key) else {
+                return;
+            };
+            for group in &diag.effects {
+                primitives.extend(group.primitives(now));
+            }
+            for effect in &diag.scheduled {
+                if effect.visible_at(now) {
+                    primitives.extend(effect_drawer::particles::primitive(
+                        Vec2D::ZERO,
+                        &effect.data,
+                        now,
+                    ));
+                }
+            }
+        });
+    }
+
+    fn diag_add_draw_totals(&self, transform: i64, circle: i64, polygon: i64, line: i64) {
+        let key = self.diag_key();
+        EFFECT_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let diag = map.entry(key).or_default();
+            diag.transform_total += transform;
+            diag.circle_total += circle;
+            diag.polygon_total += polygon;
+            diag.line_total += line;
+        });
+    }
+
+    fn now_tick(&self) -> i64 {
+        let key = self.diag_key();
+        let (shared_clock, local_tick) = EFFECT_DIAG.with(|map| {
+            map.borrow()
+                .get(&key)
+                .map_or((false, 0), |d| (d.shared_clock, d.now_tick))
+        });
+        let now = if self.backend.is_some() {
+            self.runtime.now()
+        } else if shared_clock {
+            shared_integer_tick()
+        } else {
+            None
+        };
+        i64::from(now.unwrap_or(local_tick))
+    }
+
+    /// Advances standalone drawer instances manually; disabled when attached to a live backend.
+    fn step(&mut self, delta_seconds: f64) -> i64 {
+        let key = self.diag_key();
+        let shared_clock = EFFECT_DIAG.with(|map| {
+            map.borrow().get(&key).is_some_and(|d| d.shared_clock)
+        });
+        if self.backend.is_some() || shared_clock {
+            return self.now_tick();
+        }
+        let now = EFFECT_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let diag = map.entry(key).or_default();
+            diag.now_tick = diag
+                .now_tick
+                .saturating_add(effect_drawer::ticks_for_delta(delta_seconds));
+            let now = diag.now_tick;
+            for group in &mut diag.effects {
+                group.step_effect(now, delta_seconds, |_| false);
+            }
+            now
+        });
+        let obstacle = crate::_scaffold::root_wiring::kernel_bus()
+            .and_then(|bus| bus.borrow().wiring().obstacle_manager());
+        if let Some(obstacle) = obstacle {
+            let obstacle = obstacle.borrow();
+            for group in self.runtime.groups.values_mut() {
+                EffectDrawer::step_effect(group, &obstacle, now, delta_seconds);
+            }
+        } else {
+            for group in self.runtime.groups.values_mut() {
+                group.step_effect(now, delta_seconds, |_| false);
+            }
+        }
+        now as i64
+    }
+
+    fn visible_data_copy(&self, index: i64) -> Option<Particle> {
+        let index = usize::try_from(index).ok()?;
+        let now = self.now_tick() as u32;
+        let key = self.diag_key();
+        EFFECT_DIAG.with(|map| {
+            let map = map.borrow();
+            let diag = map.get(&key)?;
+            diag.effects
+                .iter()
+                .filter_map(|group| group.particles.first())
+                .chain(
+                    diag.scheduled
+                        .iter()
+                        .filter(|e| e.visible_at(now))
+                        .map(|e| &e.data),
+                )
+                .nth(index)
+                .copied()
+        })
+    }
+    fn diag_read_flip_y(&self) -> bool {
+        let key = self.diag_key();
+        EFFECT_DIAG.with(|map| map.borrow().get(&key).is_some_and(|d| d.flip_y))
+    }
+
+    fn diag_write_flip_y(&mut self, value: bool) {
+        let key = self.diag_key();
+        EFFECT_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().flip_y = value;
+        });
+    }
+}
 
 #[godot_api(secondary)]
 impl EffectDrawer {
+
     /// Explicit local preview entry. Network/replay groups originate from the
     /// typed EffectInfo manager notification, not a phase/lifetime mapping.
     #[func]
@@ -10,8 +264,14 @@ impl EffectDrawer {
         let Some(kind) = u8::try_from(kind).ok().and_then(EffectType::from_code) else {
             return -1;
         };
-        let id = self.local_effect_id;
-        self.local_effect_id = id.wrapping_sub(1);
+        let key = self.diag_key();
+        let id = EFFECT_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let diag = map.entry(key).or_default();
+            let id = diag.local_effect_id;
+            diag.local_effect_id = id.wrapping_sub(1);
+            id
+        });
         let tick = self.now_tick() as u32;
         let mut rng = rand::thread_rng();
         self.runtime.groups.insert(
@@ -91,19 +351,24 @@ impl EffectDrawer {
 
     #[func]
     fn actual_particle_tick_steps(&self) -> i64 {
-        self.actual_tick_steps
+        let key = self.diag_key();
+        EFFECT_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.actual_tick_steps))
     }
 
     /// Authoritative sessions/replays read the installed shared counter. Legacy
     /// local/test spawn_effect callers retain their existing explicit clock API.
     #[func]
     fn use_shared_clock(&mut self, enabled: bool) {
-        self.shared_clock = enabled;
-        if enabled {
-            if let Some(tick) = shared_integer_tick() {
-                self.now_tick = tick;
+        let shared = if enabled { shared_integer_tick() } else { None };
+        let key = self.diag_key();
+        EFFECT_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let diag = map.entry(key).or_default();
+            diag.shared_clock = enabled;
+            if let Some(tick) = shared {
+                diag.now_tick = tick;
             }
-        }
+        });
     }
 
     /// 只用于诊断单粒子的绝对起始时刻和信号。
@@ -124,24 +389,35 @@ impl EffectDrawer {
         ) else {
             return -1;
         };
-        self.scheduled.push(ScheduledEffect {
-            id: effect_id,
-            data: Particle::new(Vec2D::new(x, y), start_tick, duration_ticks, phase),
-            announced: false,
+        let key = self.diag_key();
+        let len = EFFECT_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let diag = map.entry(key).or_default();
+            diag.scheduled.push(ScheduledEffect {
+                id: effect_id,
+                data: Particle::new(Vec2D::new(x, y), start_tick, duration_ticks, phase),
+                announced: false,
+            });
+            diag.scheduled.len() as i64
         });
         self.base_mut().queue_redraw();
-        self.scheduled.len() as i64
+        len
     }
 
     #[func]
     fn visible_effect_ids(&self) -> PackedInt64Array {
         let now = self.now_tick() as u32;
+        let key = self.diag_key();
         let mut ids = PackedInt64Array::new();
-        for effect in &self.scheduled {
-            if effect.visible_at(now) {
-                ids.push(effect.id);
+        EFFECT_DIAG.with(|map| {
+            if let Some(diag) = map.borrow().get(&key) {
+                for effect in &diag.scheduled {
+                    if effect.visible_at(now) {
+                        ids.push(effect.id);
+                    }
+                }
             }
-        }
+        });
         for &id in self.runtime.groups.keys() {
             ids.push(i64::from(id));
         }
@@ -150,7 +426,11 @@ impl EffectDrawer {
 
     #[func]
     fn scheduled_count(&self) -> i64 {
-        (self.scheduled.len() + self.pending_effects.len()) as i64
+        let key = self.diag_key();
+        let scheduled_len = EFFECT_DIAG.with(|map| {
+            map.borrow().get(&key).map_or(0, |d| d.scheduled.len())
+        });
+        (scheduled_len + self.pending_effects.len()) as i64
     }
 
     /// 仅为诊断创建一个单粒子组。
@@ -171,16 +451,22 @@ impl EffectDrawer {
         };
         let duration_ticks = duration_ticks.clamp(0, u32::MAX as i64) as u32;
         let center = Vec2D::new(x, y);
-        let particle = Particle::new(center, self.now_tick, duration_ticks, phase);
-        self.effects.push(EffectGroup::single_particle(
-            Vec2D::ZERO,
-            particle,
-            self.now_tick,
-            0,
-            duration_ticks,
-        ));
+        let key = self.diag_key();
+        let len = EFFECT_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let diag = map.entry(key).or_default();
+            let particle = Particle::new(center, diag.now_tick, duration_ticks, phase);
+            diag.effects.push(EffectGroup::single_particle(
+                Vec2D::ZERO,
+                particle,
+                diag.now_tick,
+                0,
+                duration_ticks,
+            ));
+            diag.effects.len() as i64
+        });
         self.base_mut().queue_redraw();
-        self.effects.len() as i64
+        len
     }
 
     /// 按原版协议特效名生成统一粒子组，同时维护按种类统计的计数。
@@ -193,44 +479,64 @@ impl EffectDrawer {
             "AshEffect" => 3usize,
             _ => return -1,
         };
-        self.spawned_counts[code] += 1;
+        let key = self.diag_key();
+        EFFECT_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().spawned_counts[code] += 1;
+        });
         self.spawn_group(x, y, code as i64)
     }
 
     /// 返回本局按种类累计的特效生成次数快照。
     #[func]
     pub fn spawned_counts(&self) -> VarDictionary {
+        let key = self.diag_key();
+        let counts = EFFECT_DIAG.with(|map| {
+            map.borrow().get(&key).map_or([0; 4], |d| d.spawned_counts)
+        });
         let mut d = VarDictionary::new();
-        let total: i64 = self.spawned_counts.iter().sum();
+        let total: i64 = counts.iter().sum();
         d.set("total", total);
-        d.set("ExplosionEffect", self.spawned_counts[0]);
-        d.set("DeathEffect", self.spawned_counts[1]);
-        d.set("SparkEffect", self.spawned_counts[2]);
-        d.set("AshEffect", self.spawned_counts[3]);
+        d.set("ExplosionEffect", counts[0]);
+        d.set("DeathEffect", counts[1]);
+        d.set("SparkEffect", counts[2]);
+        d.set("AshEffect", counts[3]);
         d
     }
 
     /// 清空所有特效元素。
     #[func]
     pub fn clear_effects(&mut self) {
-        self.effects.clear();
-        self.scheduled.clear();
+        let key = self.diag_key();
+        EFFECT_DIAG.with(|map| {
+            if let Some(diag) = map.borrow_mut().get_mut(&key) {
+                diag.effects.clear();
+                diag.scheduled.clear();
+                diag.spawned_counts = [0; 4];
+            }
+        });
         self.runtime.groups.clear();
         self.pending_effects.clear();
-        self.spawned_counts = [0; 4];
         self.base_mut().queue_redraw();
     }
 
     /// Drawable elements only; future authoritative births are scheduled, not visible.
     #[func]
     fn effect_count(&self) -> i64 {
-        self.effects.len() as i64 + self.visible_effect_ids().len() as i64
+        let key = self.diag_key();
+        let effects_len = EFFECT_DIAG.with(|map| {
+            map.borrow().get(&key).map_or(0, |d| d.effects.len() as i64)
+        });
+        effects_len + self.visible_effect_ids().len() as i64
     }
 
     /// 直接把当前 tick 设成某个值（验收脚本用它对齐期望值）。
     #[func]
     fn set_now_tick(&mut self, tick: i64) {
-        self.now_tick = tick.clamp(0, u32::MAX as i64) as u32;
+        let key = self.diag_key();
+        EFFECT_DIAG.with(|map| {
+            map.borrow_mut().entry(key).or_default().now_tick =
+                tick.clamp(0, u32::MAX as i64) as u32;
+        });
         self.base_mut().queue_redraw();
     }
 
@@ -238,19 +544,29 @@ impl EffectDrawer {
     #[func]
     fn retain_alive(&mut self) -> i64 {
         let now = self.now_tick() as u32;
-        self.effects
-            .retain(|g| g.particles.first().is_some_and(|p| p.is_alive_at(now)));
-        self.scheduled.retain(|e| e.data.is_alive_at(now));
+        let key = self.diag_key();
+        EFFECT_DIAG.with(|map| {
+            if let Some(diag) = map.borrow_mut().get_mut(&key) {
+                diag.effects
+                    .retain(|g| g.particles.first().is_some_and(|p| p.is_alive_at(now)));
+                diag.scheduled.retain(|e| e.data.is_alive_at(now));
+            }
+        });
         if self.backend.is_none() {
             self.process_groups();
         }
-        (self.effects.len() + self.scheduled.len() + self.runtime.groups.len()) as i64
+        let local_len = EFFECT_DIAG.with(|map| {
+            map.borrow()
+                .get(&key)
+                .map_or(0, |d| d.effects.len() + d.scheduled.len())
+        });
+        (local_len + self.runtime.groups.len()) as i64
     }
 
     /// 第 `index` 个元素现在的相位字节（越界返回 `-1`）。
     #[func]
     fn effect_phase(&self, index: i64) -> i64 {
-        self.visible_data(index)
+        self.visible_data_copy(index)
             .map(|e| e.phase as i64)
             .unwrap_or(-1)
     }
@@ -258,11 +574,11 @@ impl EffectDrawer {
     /// 独立诊断元素的透明度。以相同的图元生成器读取最终值。
     #[func]
     fn effect_alpha(&self, index: i64) -> f64 {
-        let Some(e) = self.visible_data(index) else {
+        let Some(e) = self.visible_data_copy(index) else {
             return -1.0;
         };
         let now = self.now_tick() as u32;
-        match effect_drawer::particles::primitive(Vec2D::ZERO, e, now) {
+        match effect_drawer::particles::primitive(Vec2D::ZERO, &e, now) {
             Some(Primitive::Circle { color, .. } | Primitive::Line { color, .. }) => {
                 f64::from(color.a)
             }
@@ -274,43 +590,50 @@ impl EffectDrawer {
     /// `_draw` 被引擎调用过几次。
     #[func]
     fn draw_call_count(&self) -> i64 {
-        self.draw_calls
+        let key = self.diag_key();
+        EFFECT_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.draw_calls))
     }
 
     /// `_process` 被引擎调用过几次。
     #[func]
     fn process_call_count(&self) -> i64 {
-        self.process_calls
+        let key = self.diag_key();
+        EFFECT_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.process_calls))
     }
 
     /// `_ready` 被引擎调用过几次。
     #[func]
     fn ready_call_count(&self) -> i64 {
-        self.ready_calls
+        let key = self.diag_key();
+        EFFECT_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.ready_calls))
     }
 
     /// 累计发出过几条 `draw_set_transform`。
     #[func]
     fn drawn_transform_total(&self) -> i64 {
-        self.transform_total
+        let key = self.diag_key();
+        EFFECT_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.transform_total))
     }
 
     /// 累计发出过几个 `draw_circle`。
     #[func]
     fn drawn_circle_total(&self) -> i64 {
-        self.circle_total
+        let key = self.diag_key();
+        EFFECT_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.circle_total))
     }
 
     /// 累计发出过几个 `draw_polygon`。
     #[func]
     fn drawn_polygon_total(&self) -> i64 {
-        self.polygon_total
+        let key = self.diag_key();
+        EFFECT_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.polygon_total))
     }
 
     /// 累计发出过几条 `draw_line`。
     #[func]
     fn drawn_line_total(&self) -> i64 {
-        self.line_total
+        let key = self.diag_key();
+        EFFECT_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.line_total))
     }
 
     #[func(rename = now_tick)]
