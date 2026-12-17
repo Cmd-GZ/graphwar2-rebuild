@@ -71,17 +71,18 @@ pub struct GraphwarModuleContainer {
 本仓库实行**复原源码区（`src/`、`client/`）与逆向验证工作区（`re/`）物理隔离**：
 - `src/` 根目录下**严格只保留 `lib.rs` 与原版 82 个扁平 `.rs` 模块文件**（1:1 对应 `coverage-matrix.tsv` 中的 82 个模块，零子目录、零非原版文件）；
 - 先前暂驻于 `src/` 的离线模拟与编号辅助文件（`game.rs`、`events.rs`、`plane.rs`、`server.rs`、`graphwar_shot_calculator/settle.rs`）已全部迁入 `re/scaffold/`，`src/math_function/to_text.rs` 已按原版单文件边界并回 `src/math_function.rs`；
-- Windows x64 DLL 额外保留的 5 个目录服务端模块（`room_server_room_provider`、`server_broker_http_handler`、`server_broker_provider_connection`、`server_broker_room_request_handler`、`server_broker_room_provider_handler`）及 `server_broker_request_connection` 的服务端半部均隔离于 `re/scaffold/`，不增减 Android 82 模块分母。
+- Windows x64 DLL 额外保留的 5 个目录服务端模块（`room_server_room_provider`、`server_broker_http_handler`、`server_broker_provider_connection`、`server_broker_room_request_handler`、`server_broker_room_provider_handler`）均隔离于 `re/scaffold/`，不增减 Android 82 模块分母；`server_broker_request_connection.rs` 的客户端半部位于 `src/`，服务端半部分布于 `src/server_broker_request_connection.rs` 与 `re/scaffold/server_broker_room_request_handler.rs`。
 
-原版 82 个模块文件内部仍待进一步剥离测试辅助类型的条目如下：
+原版 82 个模块文件内部早期遗留的离线辅助类型收敛状态如下（Phase 4 Wave 1 已完成四模块剥离）：
 
-| 仓库文件 | 模块内剩余待收敛项 | 当前状态与说明 |
+| 仓库文件 | 已剥离至 `re/scaffold/` 的离线辅助 | 当前状态与说明 |
 |---|---|---|
-| `src/graphwar_function_evolutionator.rs` | 进化器本体 + 离线接线辅助（`SoldierEvolver`/`FunctionSlot`） | 实时 Bot 已由 `src/graphwar_computer_player_manager.rs` 驱动，离线演化辅助供 `re/` 对拍复用。 |
-| `src/graphwar_level_manager.rs` | 关卡开局分派、预览表构造与查表 + 早期静态视图 | 实时客户端与服务端均已走 `GraphwarLevelManager::new/get_level_data/setup_level`。 |
-| `src/graphwar_game_state_manager.rs` | 296 B 实时状态管理器 + 早期 `ShotLifecycle`/`LevelRules` 模型 | 实时四模式均走 296 B `GraphwarGameStateManager` 本体。 |
+| `src/graphwar_function_evolutionator.rs` | `SoldierEvolver` / `FunctionSlot` → `re/scaffold/offline_evolution.rs` | 仅保留进化器本体；实时 Bot 由 `src/graphwar_computer_player_manager.rs` 驱动。 |
+| `src/graphwar_level_manager.rs` | 早期静态关卡视图与目录表 → `re/scaffold/level_catalog.rs` | 仅保留关卡开局分派、预览表构造与查表（`GraphwarLevelManager::new/get_level_data/setup_level`）。 |
+| `src/graphwar_game_state_manager.rs` | 早期 `ShotLifecycle` / `LevelRules` 模型 → `re/scaffold/offline_game_rules.rs` | 仅保留 296 B 实时 `GraphwarGameStateManager` 本体。 |
+| `src/player_showcase.rs` | 离线展示模型辅助 → `re/scaffold/player_showcase_model.rs` | 仅保留原版玩家展示控制器本体。 |
 
-> 文件内函数顺序对照见 `fixtures/file_structure.tsv`（基于 `Location` 源码行号），共识别出 8 处我方文件内函数排列与原版顺序不同（主要在 `graphwar_game_client.rs`、`graphwar_turn_manager.rs`、`graphwar_function_input.rs`）。
+> 文件内函数顺序对照见 `fixtures/file_structure.tsv`（基于 `Location` 源码行号），共识别出 9 处我方文件内函数排列与原版顺序不同（分布在 `graphwar_root_node.rs`、`graphwar_setup_control.rs`、`entity_drawer.rs`、`graphwar_game_state_manager.rs`、`graphwar_plane.rs`、`player_showcase.rs`）。
 
 ## 6. 归属表外 12,736 个起点的跨构建匹配结论
 

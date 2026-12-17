@@ -109,26 +109,26 @@
 | `graphwar_color_manager.rs` | 4 | 6 | `src/graphwar_color_manager.rs` | 30 | 观测 |
 | `graphwar_computer_player_manager.rs` | 5 | 27 | `src/graphwar_computer_player_manager.rs` | 47 | 观测 |
 | `graphwar_crash_reporter.rs` | 0 | 0 | `src/graphwar_crash_reporter.rs` | 18 | 观测 |
-| `graphwar_draw_util.rs` | 1 | 4 | `src/graphwar_draw_util.rs` | 6 | 观测 |
+| `graphwar_draw_util.rs` | 1 | 4 | `src/graphwar_draw_util.rs` | 4 | 观测 |
 | `graphwar_effect_manager.rs` | 1 | 3 | `src/graphwar_effect_manager.rs` | 15 | 观测 |
 | `graphwar_entity_effect_manager.rs` | 3 | 4 | `src/graphwar_entity_effect_manager.rs` | 17 | 观测 |
 | `graphwar_event.rs` | 0 | 0 | `src/graphwar_event.rs` | 3 | 观测 |
 | `graphwar_event_handler.rs` | 2 | 4 | `src/graphwar_event_handler.rs` | 14 | 观测 |
 | `graphwar_event_queue.rs` | 0 | 0 | `src/graphwar_event_queue.rs` | 13 | 观测 |
-| `graphwar_function_evolutionator.rs` | 16 | 25 | `src/graphwar_function_evolutionator.rs` | 92 | 观测 |
+| `graphwar_function_evolutionator.rs` | 16 | 25 | `src/graphwar_function_evolutionator.rs` | 68 | 观测 |
 | `graphwar_function_input.rs` | 13 | 33 | `src/graphwar_function_input.rs` | 103 | 观测 |
 | `graphwar_function_manager.rs` | 7 | 12 | `src/graphwar_function_manager.rs` | 58 | 观测 |
 | `graphwar_game_client.rs` | 36 | 59 | `src/graphwar_game_client.rs` | 141 | 观测 |
 | `graphwar_game_info.rs` | 0 | 0 | `src/graphwar_game_info.rs` | 1 | 观测 |
 | `graphwar_game_recorder.rs` | 2 | 4 | `src/graphwar_game_recorder.rs` | 22 | 观测 |
 | `graphwar_game_server.rs` | 3 | 86 | `src/graphwar_game_server.rs` | 44 | 逐位 |
-| `graphwar_game_state_manager.rs` | 33 | 207 | `src/graphwar_game_state_manager.rs` | 103 | 逐位 |
+| `graphwar_game_state_manager.rs` | 33 | 207 | `src/graphwar_game_state_manager.rs` | 66 | 逐位 |
 | `graphwar_graphics_manager.rs` | 6 | 8 | `src/graphwar_graphics_manager.rs` | 22 | 观测 |
 | `graphwar_id_maker.rs` | 0 | 0 | `src/graphwar_id_maker.rs` | 1 | 逐位 |
 | `graphwar_lan_broadcaster_v6.rs` | 4 | 4 | `src/graphwar_lan_broadcaster_v6.rs` | 23 | 观测 |
 | `graphwar_lan_vbox.rs` | 11 | 19 | `src/graphwar_lan_vbox.rs` | 57 | 观测 |
 | `graphwar_level_generator.rs` | 4 | 26 | `src/graphwar_level_generator.rs` | 19 | 逐位 |
-| `graphwar_level_manager.rs` | 40 | 590 | `src/graphwar_level_manager.rs` | 63 | 观测 |
+| `graphwar_level_manager.rs` | 40 | 590 | `src/graphwar_level_manager.rs` | 48 | 观测 |
 | `graphwar_life_manager.rs` | 9 | 12 | `src/graphwar_life_manager.rs` | 28 | 逐位 |
 | `graphwar_lobby_control.rs` | 1 | 6 | `src/graphwar_lobby_control.rs` | 17 | 观测 |
 | `graphwar_local_player_manager.rs` | 3 | 15 | `src/graphwar_local_player_manager.rs` | 19 | 观测 |
@@ -181,7 +181,7 @@
 | `function_token.rs` | 0 | 0 | `src/function_token.rs` | 4 | 逐位 |
 | `math_function.rs` | 7 | 15 | `src/math_function.rs` | 45 | 逐位 |
 | `obstacle_drawer.rs` | 2 | 7 | `src/obstacle_drawer.rs` | 16 | 观测 |
-| `player_showcase.rs` | 10 | 18 | `src/player_showcase.rs` | 20 | 观测 |
+| `player_showcase.rs` | 10 | 18 | `src/player_showcase.rs` | 12 | 观测 |
 | `polish_notation_converter.rs` | 1 | 2 | `src/polish_notation_converter.rs` | 4 | 逐位 |
 | `server_broker_request_connection.rs` | 0 | 1 | `src/server_broker_request_connection.rs` | 6 | 观测 |
 | `time_probe.rs` | 0 | 0 | `src/time_probe.rs` | 4 | 观测 |
@@ -261,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（83 个文件、3047 条 `fn`） | `a1cc557322111f05d88b8577ddfa737f4d741797ffdba8699c122fd5e9e74f22` |
+| `src/` 树（83 个文件、2961 条 `fn`） | `ed452d6c2396ac03d8606152236a3edd5f78d3d6012880039dd0d0c4f5c95e22` |
 

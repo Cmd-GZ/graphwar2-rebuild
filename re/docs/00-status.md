@@ -136,7 +136,7 @@ python3 tools/removal_replays.py --snapshot "$R" --json f.jsonl b.jsonl c.jsonl 
 | 60 Hz tick 时钟与服务端循环 | 逐位 | 113 条真实 `TickReply` 样本一致；真 TCP 跑通整局 | [09-network.md](09-network.md)、[14-turn.md](14-turn.md) |
 | 关卡生成与 21 关战役 | 逐位 | 13/13 障碍坐标逐位预测；21/21 关参数与描述完整 | [10-campaign.md](10-campaign.md)、[11-levelgen.md](11-levelgen.md) |
 | AI 搜索 | 逐位 / 观测 | 71 组参数、67 组随机化及 30 组 Linux 完整线程输入，覆盖普通和微分方程两种模式 | [13-ai.md](13-ai.md) |
-| GDExtension 15 类注册 | 观测 | Godot 4.7.2 真引擎注册通过，原版 12 类全部节点化 | [18-build.md](18-build.md) |
+| GDExtension 12 类注册 | 观测 | Godot 4.7.2 真引擎注册通过，原版 12 类全部节点化 | [18-build.md](18-build.md) |
 | 客户端 15 界面 | 入口场景逐字节核对，画面为观测 | Wave 4 Slice 3B 的 Linux OpenGL 样本中，9 屏差异为 0 px。回放播放、回放结束和实局飞行的差异分别为 0.0384%、0.0506% 和 0.0723%。桌面抗锯齿另测。 | [客户端 §58、§89](16-client.md) |
 
 ## 5. 明确未知与不可复现项
