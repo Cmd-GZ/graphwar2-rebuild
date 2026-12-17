@@ -797,7 +797,7 @@ mod node_class {
     use godot::prelude::*;
 
     #[cfg(not(feature = "player-build"))]
-    use crate::_scaffold::turn_probe::TurnProbe as TurnManager;
+    use crate::graphwar_turn_manager::GraphwarTurnManager;
     use crate::entity_drawer::{self, EntityChildNode, Vec2 as BoardVec2};
     #[cfg(not(feature = "player-build"))]
     use crate::graphwar_event_queue::GraphwarEventQueue;

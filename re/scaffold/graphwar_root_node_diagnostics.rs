@@ -1676,9 +1676,13 @@ impl GraphwarRootNode {
             let Some(turns) = w.turn_manager() else {
                 return -1;
             };
+            let Ok(pid) = u32::try_from(player_id) else {
+                return -1;
+            };
             let turns = turns.borrow();
-            match turns.player(player_id) {
-                Some(entry) => entry.turns.len() as i64,
+            let data = turns.data.lock().unwrap();
+            match data.players.get(&pid) {
+                Some(entry) => entry.soldiers.len() as i64,
                 None => -1,
             }
         })

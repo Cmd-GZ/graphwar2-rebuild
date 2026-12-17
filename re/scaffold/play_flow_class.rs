@@ -48,7 +48,7 @@ use crate::_scaffold::offline_game_rules::{
 use crate::_scaffold::root_wiring::{
     install_kernel_bus, kernel_bus, ClientConnection, Wired, DEMO_LOCAL_PROFILE,
 };
-use crate::function_history_recorder::History;
+use crate::function_history_recorder::FunctionHistoryRecorder;
 use crate::graphwar_color_manager::GraphwarColorManager;
 use crate::graphwar_computer_player_manager::ComputerPlayers;
 use crate::graphwar_effect_manager::GraphwarEffectManager;
@@ -70,9 +70,8 @@ use crate::graphwar_team_manager::TeamTable;
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::graphwar_play_screen_control::{BotTurn, TurnAction, TurnClock};
 use crate::graphwar_shot_calculator::settle::{resolve_points_owned, Target};
-use crate::_scaffold::turn_probe::TurnProbe as TurnManager;
 use crate::graphwar_turn_manager::{
-    PlayerTurns, RoundCollection, SubmitResult, TurnMode, SOLDIER_ID_NONE,
+    GraphwarTurnManager, PlayerTurns, RoundCollection, SubmitResult, TurnMode, SOLDIER_ID_NONE,
 };
 use crate::turnstate::{GameState, TurnEvent};
 
@@ -455,11 +454,12 @@ struct OnlineTurnSnapshot {
 /// 否则说明这台实例不是"等着 `set_turn` 来填"的那种（原版 `new` 里也没有任何玩家数据）。
 fn register_fresh_online_turn_manager() -> (TurnMode, i64, Result<(), String>) {
     let bus = install_kernel_bus();
-    let container = bus.borrow().wiring().container();
+    let wiring = bus.borrow().wiring().clone();
+    let container = wiring.container();
     // ① 旧实例（演示装配 / 上一局）：只读模式与玩家条数，别的什么都不带过去。
     let (mode, players) = {
         let guard = container.borrow();
-        match guard.get_module::<TurnManager>() {
+        match guard.get_module::<GraphwarTurnManager>() {
             Some(tm) => {
                 let tm = tm.borrow();
                 (tm.get_turn_mode(), tm.get_current_turn_players().len() as i64)
@@ -467,18 +467,19 @@ fn register_fresh_online_turn_manager() -> (TurnMode, i64, Result<(), String>) {
             None => (TurnMode::default(), 0),
         }
     };
-    // ② 新的空表（`TurnManager::new()` = `0x463790` 的语义：订 2 条事件、不写玩家表）。
-    let mut fresh = TurnManager::new();
-    fresh.set_turn_mode(mode);
+    // ② 新的空表（`GraphwarTurnManager::new` = `0x463790` 的语义：订 2 条事件、不写玩家表）。
+    let fresh = wiring.fresh_turns();
+    fresh.borrow().data.lock().unwrap().mode = mode;
     // ③ 注册（`0x517cc9 add_module::<GraphwarTurnManager>`）。
-    container.borrow_mut().add_module(Rc::new(RefCell::new(fresh)));
+    container.borrow_mut().add_module(fresh);
     // ④ 自检：取得回来 + 空表。
     let check = {
         let guard = container.borrow();
-        match guard.get_module::<TurnManager>() {
+        match guard.get_module::<GraphwarTurnManager>() {
             Some(tm) => {
                 let tm = tm.borrow();
-                if tm.turn_order().is_empty() && tm.get_current_turn_players().is_empty() {
+                let order_empty = tm.data.lock().unwrap().order.is_empty();
+                if order_empty && tm.get_current_turn_players().is_empty() {
                     Ok(())
                 } else {
                     Err(String::from("注册后的实例不是空表"))
@@ -490,19 +491,25 @@ fn register_fresh_online_turn_manager() -> (TurnMode, i64, Result<(), String>) {
     (mode, players, check)
 }
 
-/// 读容器里那一台 `TurnManager`（`None` = 容器没装 / 容器里没有这一型）。
+/// 读容器里那一台 `GraphwarTurnManager`（`None` = 容器没装 / 容器里没有这一型）。
 fn read_online_turn_snapshot() -> Option<OnlineTurnSnapshot> {
     let bus = kernel_bus()?;
     let container = bus.borrow().wiring().container();
     let guard = container.borrow();
-    let tm = guard.get_module::<TurnManager>()?;
+    let tm = guard.get_module::<GraphwarTurnManager>()?;
     let tm = tm.borrow();
+    let data = tm.data.lock().unwrap();
+    let players = data.get_current_turn_players().into_iter().map(i64::from).collect();
+    let soldiers = data.get_current_turn_soldiers().into_iter().map(i64::from).collect();
+    let order = data.order.iter().copied().map(i64::from).collect();
+    let current_player = data.order.get(data.current).map_or(-1, |&id| i64::from(id));
+    let mode_byte = data.mode.byte();
     Some(OnlineTurnSnapshot {
-        players: tm.get_current_turn_players(),
-        soldiers: tm.get_current_turn_soldiers(),
-        order: tm.turn_order().to_vec(),
-        current_player: tm.current_player().unwrap_or(-1),
-        mode_byte: tm.get_turn_mode().byte(),
+        players,
+        soldiers,
+        order,
+        current_player,
+        mode_byte,
     })
 }
 
@@ -862,10 +869,16 @@ fn register_fresh_online_match_modules() -> OnlineModules {
     // ---- ⑲ FunctionHistoryRecorder（`new` 0x3f10a0：1 条 subscribe function_info_event）-
     // 只写不删的 `Vec<FunctionData>`：跨局复用 = 上一局的函数历史一直带着。
     {
-        let before = read_of::<History, _, _>(&container, |m| m.len() as i64);
-        let ok = rereg(&container, History::new());
-        let after = read_of::<History, _, _>(&container, |m| m.len() as i64);
-        out.resets.push(ModuleReset { name: "FunctionHistoryRecorder", before, after, ok });
+        let count = |m: &FunctionHistoryRecorder| m.entries().len() as i64;
+        let before = read_of::<FunctionHistoryRecorder, _, _>(&container, count);
+        container.borrow_mut().add_module(wiring.fresh_history());
+        let after = read_of::<FunctionHistoryRecorder, _, _>(&container, count);
+        out.resets.push(ModuleReset {
+            name: "FunctionHistoryRecorder",
+            before,
+            after,
+            ok: after == Some(0),
+        });
     }
 
     // ---- ⑳ GraphwarNameManager（`new` 0x519100：2 条 subscribe）-------------------------
@@ -1124,13 +1137,12 @@ impl GwTurnDriver {
     #[func]
     fn online_begin_match(&mut self) -> bool {
         self.online.match_id += 1;
+        // T120：先按注册序替换其余 21 槽并重建 DemoSession，再替换第 13 槽，
+        // 使 GraphwarTurnManager 的 2 条订阅绑定到本局新的事件处理器上。
+        self.online.modules = register_fresh_online_match_modules();
         let (mode, players, check) = register_fresh_online_turn_manager();
         self.online.carried_mode = mode;
         self.online.replaced_players = players;
-        // T120：同一时刻把**另外 21 台**也换成本局的（原版 22 条 `add_module` 全在
-        // `GraphwarGameClient::new` 里，见本文件 §"每局一次的全部模块重建"）。
-        // 顺序不影响语义（`add_module` 进的是 `HashMap`），各自都是独立的 `Rc`。
-        self.online.modules = register_fresh_online_match_modules();
         // 台账口径：`TurnManager` 那一行由上面那支负责，这里把它的读数补进去，
         // 使 22 行都能看到"改前/改后"。
         for reset in self.online.modules.resets.iter_mut() {
@@ -1255,15 +1267,18 @@ impl GwTurnDriver {
     /// 验收脚本断言"容器那一台现在认为谁在回合内"用的。
     #[func]
     fn online_on_turn(&self, id: i64) -> bool {
+        let Ok(entity_id) = u32::try_from(id) else {
+            return false;
+        };
         let Some(bus) = kernel_bus() else {
             return false;
         };
         let container = bus.borrow().wiring().container();
         let guard = container.borrow();
-        let Some(tm) = guard.get_module::<TurnManager>() else {
+        let Some(tm) = guard.get_module::<GraphwarTurnManager>() else {
             return false;
         };
-        let on_turn = tm.borrow().is_on_turn(id);
+        let on_turn = tm.borrow().is_on_turn(entity_id);
         on_turn
     }
 
@@ -1558,14 +1573,16 @@ mod tests {
     #[test]
     fn online_registration_replaces_the_demo_turn_manager_with_an_empty_one() {
         use super::{read_online_turn_snapshot, register_fresh_online_turn_manager};
-        use crate::_scaffold::turn_probe::TurnProbe as TurnManager;
-        use crate::graphwar_turn_manager::TurnMode;
+        use crate::graphwar_turn_manager::{GraphwarTurnManager, TurnMode};
 
         let bus = fresh_bus();
         // ① 演示装配：把模式拨到同时回合（这样 `players` 会返回**全部键**，污染可见）
         {
             let container = bus.borrow().wiring().container();
-            let tm = container.borrow().get_module::<TurnManager>().expect("演示装配里应有 TurnManager");
+            let tm = container
+                .borrow()
+                .get_module::<GraphwarTurnManager>()
+                .expect("演示装配里应有 TurnManager");
             tm.borrow_mut().set_turn_mode(TurnMode::SimultaneousTurns);
         }
         let demo = read_online_turn_snapshot().expect("演示装配里应有 TurnManager");
@@ -1597,25 +1614,31 @@ mod tests {
     #[test]
     fn set_turn_lands_in_the_container_instance_after_registration() {
         use super::{read_online_turn_snapshot, register_fresh_online_turn_manager};
-        use crate::_scaffold::turn_probe::TurnProbe as TurnManager;
-        use crate::graphwar_turn_manager::TurnMode;
+        use crate::graphwar_turn_manager::{GraphwarTurnManager, TurnMode};
 
         let bus = fresh_bus();
         {
             let container = bus.borrow().wiring().container();
-            let tm = container.borrow().get_module::<TurnManager>().expect("演示装配里应有 TurnManager");
+            let tm = container
+                .borrow()
+                .get_module::<GraphwarTurnManager>()
+                .expect("演示装配里应有 TurnManager");
             tm.borrow_mut().set_turn_mode(TurnMode::SimultaneousTurns);
             // 改前形态：演示那一台收一条线上 `TurnInfo` ⇒ 同时回合支把 1/2 一起返回
             tm.borrow_mut().set_turn(229, 230);
         }
-        let polluted = read_online_turn_snapshot().expect("演示那一台");
+        let mut polluted = read_online_turn_snapshot().expect("演示那一台");
+        polluted.players.sort_unstable();
         assert_eq!(polluted.players, vec![1, 2, 229], "改前：演示玩家泄漏（P3-2 的改前读数）");
 
         // 注册（局开始）⇒ 同一对载荷再走一次
         let _ = register_fresh_online_turn_manager();
         {
             let container = bus.borrow().wiring().container();
-            let tm = container.borrow().get_module::<TurnManager>().expect("注册后的那一台");
+            let tm = container
+                .borrow()
+                .get_module::<GraphwarTurnManager>()
+                .expect("注册后的那一台");
             tm.borrow_mut().set_turn(229, 230);
         }
         let clean = read_online_turn_snapshot().expect("注册后的那一台");
@@ -1687,7 +1710,7 @@ mod tests {
         // 玩家表**全部键** ⇒ 演示玩家可见（T117 §161.5.1 用的就是这条口径）。
         {
             let g = container.borrow();
-            g.get_module::<crate::_scaffold::turn_probe::TurnProbe>()
+            g.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>()
                 .expect("演示装配里应有 TurnManager")
                 .borrow_mut()
                 .set_turn_mode(crate::graphwar_turn_manager::TurnMode::SimultaneousTurns);
@@ -1699,7 +1722,7 @@ mod tests {
                 Wired::SoldierManager => g.get_module::<SoldierTable>()?.borrow().len() as i64,
                 Wired::TeamManager => g.get_module::<TeamTable>()?.borrow().len() as i64,
                 Wired::TurnManager => g
-                    .get_module::<crate::_scaffold::turn_probe::TurnProbe>()?
+                    .get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>()?
                     .borrow()
                     .get_current_turn_players()
                     .len() as i64,
@@ -1846,9 +1869,9 @@ mod tests {
     // 期望值是从两个 getter 的分支语义（顺序支 `0x462ab4` 一具 / 同时支 `0x4629bc` 每玩家一具）
     // 读出来的。
 
-    /// 容器里那一台 `TurnManager`（新注册的、空表）。
+    /// 容器里那一台 `GraphwarTurnManager`（新注册的、空表）。
     fn fresh_online_turn_manager() -> std::rc::Rc<std::cell::RefCell<
-        crate::_scaffold::turn_probe::TurnProbe,
+        crate::graphwar_turn_manager::GraphwarTurnManager,
     >> {
         use super::register_fresh_online_turn_manager;
         let bus = fresh_bus();
@@ -1856,7 +1879,7 @@ mod tests {
         let container = bus.borrow().wiring().container();
         let tm = container
             .borrow()
-            .get_module::<crate::_scaffold::turn_probe::TurnProbe>()
+            .get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>()
             .expect("注册后容器里必须有 TurnManager");
         tm
     }
@@ -1908,7 +1931,7 @@ mod tests {
     fn simultaneous_turns_put_one_soldier_per_player_on_turn_and_move_them() {
         use crate::graphwar_turn_manager::TurnMode;
 
-        fn sorted(mut v: Vec<i64>) -> Vec<i64> {
+        fn sorted(mut v: Vec<u32>) -> Vec<u32> {
             v.sort_unstable();
             v
         }

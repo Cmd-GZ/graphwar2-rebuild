@@ -155,5 +155,5 @@ python3 tools/removal_replays.py --snapshot "$R" --json f.jsonl b.jsonl c.jsonl 
 
 - **已完成的切换**。Wave 1–4 的控制器切换及 C-15 已收官，分阶段记录见[客户端台账](16-client.md)。实际界面还需按具体场景检验。曲线边缘的采样结果见[验证 §45](06-verification.md#45-函数曲线的实际渲染结果)，准备页分帧和大厅来源见[验证 §52–55](06-verification.md#52-准备页消息分帧)。
 - **源码边界与行为**。按[交接 P2–P4](HANDOVER.md)复核共享落点、调用链和类型不一致项，继续核查表外入口与跨平台证据。F2 已为零。玩家反馈作为定位线索，结论按相应场景的物证更新。
-- **管理器槽位接线**。实际客户端按原版次序安装 22 个管理器、69/69 条订阅。`_scaffold/root_wiring.rs` 的 22 槽演示验收另计，回合、历史两槽使用独立探针。第 4、5、7 槽分别恢复玩家、士兵与房间状态，见 [管理器台账](161-manager-gaps.md) 和 [房间轨迹](06-verification.md#23-房间状态出手与结算)。
+- **管理器槽位接线**。实际客户端按原版次序安装 22 个管理器、69/69 条订阅。`re/scaffold/root_wiring.rs` 的 22 槽演示容器也已全部使用原版复原管理器类型（`22 / 22` `RealType`、`0` 探针槽，含第 13 槽 `GraphwarTurnManager` 与第 19 槽 `FunctionHistoryRecorder`）。第 4、5、7 槽分别恢复玩家、士兵与房间状态，见 [管理器台账](161-manager-gaps.md) 和 [房间轨迹](06-verification.md#23-房间状态出手与结算)。
 - **构建与实机验证**。资源由玩家在本地提供。Windows x64 用 `build.cmd` 选择 2.0.60 的 `Graphwar.exe`、原版 ZIP 或独立 `Graphwar.pck`，以后用 `play.cmd` 启动。Linux x86_64 可用 `./build.sh "/path/to/Graphwar.pck"`。见[试玩说明](../../client/README.md)和[构建记录](18-build.md)。Windows 11 和 Wine 在同一处理器上的对照见[验证 §137](06-verification.md#137-windows-11-与-wine-的同机数值对照)。C-12 仍缺历史主机的 `ln` 中间值。

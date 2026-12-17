@@ -38,7 +38,7 @@ pub struct FunctionData {
 /// Client module recording all corrected function submissions in arrival order without deduplication or capacity cap.
 #[repr(C)]
 pub struct FunctionHistoryRecorder {
-    entries: Vec<FunctionData>,
+    pub(crate) entries: Vec<FunctionData>,
     self_weak: Weak<RefCell<Self>>,
     event_queue: Rc<RefCell<GraphwarEventQueue>>,
     container: Weak<RefCell<GraphwarModuleContainer>>,

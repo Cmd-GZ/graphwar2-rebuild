@@ -2,7 +2,7 @@
 use crate::graphwar_event as ge;
 use crate::graphwar_life_manager::MISSING_STATE;
 use crate::graphwar_plane_pos_manager::PosDef;
-use crate::graphwar_turn_manager::{Team, TurnMode};
+use crate::graphwar_turn_manager::{TurnHolder, TurnMode};
 
 /// Cosmetic texture names (`skin`, `face`, `hat`) for standalone preview entities.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,10 +129,47 @@ struct PrepRing {
 #[derive(Clone)]
 struct GateManagers {
     life: Rc<RefCell<LifeState>>,
-    turn: Rc<RefCell<TurnManager>>,
+    turn: Rc<RefCell<GraphwarTurnManager>>,
+    sequential_fallback: bool,
 }
 
 impl GateManagers {
+    fn use_sequential_fallback(&self, data: &crate::graphwar_turn_manager::GraphwarTurnData) -> bool {
+        self.sequential_fallback && data.mode.is_sequential() && data.order.is_empty()
+    }
+
+    fn current_players(&self) -> Vec<u32> {
+        let turn = self.turn.borrow();
+        let data = turn.data.lock().unwrap();
+        if self.use_sequential_fallback(&data) {
+            return data.players.keys().copied().collect();
+        }
+        data.get_current_turn_players()
+    }
+
+    fn current_soldiers(&self) -> Vec<u32> {
+        let turn = self.turn.borrow();
+        let data = turn.data.lock().unwrap();
+        if self.use_sequential_fallback(&data) {
+            return data
+                .players
+                .values()
+                .filter_map(|holder| holder.soldiers.get(holder.current).copied())
+                .collect();
+        }
+        data.get_current_turn_soldiers()
+    }
+
+    fn is_on_turn(&self, entity_id: i64) -> bool {
+        let Ok(id) = u32::try_from(entity_id) else {
+            return false;
+        };
+        if self.current_soldiers().contains(&id) {
+            return true;
+        }
+        self.current_players().contains(&id)
+    }
+
     fn passes(&self, entity_id: i64) -> bool {
         let Ok(id) = u32::try_from(entity_id) else {
             return false;
@@ -140,7 +177,7 @@ impl GateManagers {
         if self.life.borrow().get_alive(id) == Some(false) {
             return false;
         }
-        self.turn.borrow().is_on_turn(entity_id)
+        self.is_on_turn(entity_id)
     }
 }
 
@@ -1128,8 +1165,11 @@ impl EntityDrawer {
             (Some(life), Some(turn)) => {
                 let key = self.diag_key();
                 ENTITY_DIAG.with(|map| {
-                    map.borrow_mut().entry(key).or_default().gate_managers =
-                        Some(GateManagers { life, turn });
+                    map.borrow_mut().entry(key).or_default().gate_managers = Some(GateManagers {
+                        life,
+                        turn,
+                        sequential_fallback: true,
+                    });
                 });
                 true
             }
@@ -1209,7 +1249,7 @@ impl EntityDrawer {
         let key = self.diag_key();
         let gate = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.gate_managers.clone()));
         match gate {
-            Some(gate) => gate.turn.borrow().is_on_turn(id),
+            Some(gate) => gate.is_on_turn(id),
             None => false,
         }
     }
@@ -1221,8 +1261,8 @@ impl EntityDrawer {
         let key = self.diag_key();
         let gate = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.gate_managers.clone()));
         if let Some(gate) = gate {
-            for id in gate.turn.borrow().get_current_turn_players() {
-                out.push(id);
+            for id in gate.current_players() {
+                out.push(i64::from(id));
             }
         }
         out
@@ -1235,8 +1275,8 @@ impl EntityDrawer {
         let key = self.diag_key();
         let gate = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.gate_managers.clone()));
         if let Some(gate) = gate {
-            for id in gate.turn.borrow().get_current_turn_soldiers() {
-                out.push(id);
+            for id in gate.current_soldiers() {
+                out.push(i64::from(id));
             }
         }
         out
@@ -1280,6 +1320,9 @@ impl EntityDrawer {
         let Some(gate) = gate else {
             return false;
         };
+        let (Ok(player_id), Ok(soldier_id)) = (u32::try_from(player_id), u32::try_from(soldier_id)) else {
+            return false;
+        };
         gate.turn.borrow_mut().set_turn(player_id, soldier_id);
         self.base_mut().queue_redraw();
         true
@@ -1292,8 +1335,10 @@ impl EntityDrawer {
         let key = self.diag_key();
         let gate = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.gate_managers.clone()));
         if let Some(gate) = gate {
-            for id in gate.turn.borrow().turn_order() {
-                out.push(*id);
+            let turn = gate.turn.borrow();
+            let data = turn.data.lock().unwrap();
+            for &id in &data.order {
+                out.push(i64::from(id));
             }
         }
         out
@@ -1305,7 +1350,11 @@ impl EntityDrawer {
         let key = self.diag_key();
         let gate = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.gate_managers.clone()));
         match gate {
-            Some(gate) => gate.turn.borrow().current_player().unwrap_or(-1),
+            Some(gate) => {
+                let turn = gate.turn.borrow();
+                let data = turn.data.lock().unwrap();
+                data.order.get(data.current).map_or(-1, |&id| i64::from(id))
+            }
             None => -1,
         }
     }
@@ -1316,31 +1365,42 @@ impl EntityDrawer {
         let key = self.diag_key();
         let gate = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.gate_managers.clone()));
         match gate {
-            Some(gate) => gate.turn.borrow().sequential_state_available(),
+            Some(gate) => {
+                let turn = gate.turn.borrow();
+                let data = turn.data.lock().unwrap();
+                data.mode.is_sequential() && data.order.get(data.current).is_some()
+            }
             None => false,
         }
     }
 
-    /// 回落开关当前值（`TurnManager::sequential_fallback`，默认 `true`）。
+    /// 回落开关当前值（诊断门控开关，默认 `true`）。
     #[func]
     fn gate_sequential_fallback(&self) -> bool {
         let key = self.diag_key();
-        let gate = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.gate_managers.clone()));
-        match gate {
-            Some(gate) => gate.turn.borrow().sequential_fallback(),
-            None => false,
-        }
+        ENTITY_DIAG.with(|map| {
+            map.borrow()
+                .get(&key)
+                .and_then(|d| d.gate_managers.as_ref())
+                .is_some_and(|g| g.sequential_fallback)
+        })
     }
 
     /// 改回落开关，返回改完的值。`false` ⇒ 顺序支缺状态时按二进制返回**空集**。
     #[func]
     fn gate_set_sequential_fallback(&mut self, on: bool) -> bool {
         let key = self.diag_key();
-        let gate = ENTITY_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.gate_managers.clone()));
-        let Some(gate) = gate else {
+        let updated = ENTITY_DIAG.with(|map| {
+            let mut map = map.borrow_mut();
+            let Some(gate) = map.get_mut(&key).and_then(|d| d.gate_managers.as_mut()) else {
+                return None;
+            };
+            gate.sequential_fallback = on;
+            Some(on)
+        });
+        let Some(on) = updated else {
             return false;
         };
-        let on = gate.turn.borrow_mut().set_sequential_fallback(on);
         self.base_mut().queue_redraw();
         on
     }
@@ -1369,8 +1429,28 @@ impl EntityDrawer {
         let Some(gate) = gate else {
             return false;
         };
-        let ids: Vec<i64> = (0..soldiers.len()).map(|i| soldiers[i]).collect();
-        gate.turn.borrow_mut().add_player(player_id, Team::One, ids);
+        let Ok(pid) = u32::try_from(player_id) else {
+            return false;
+        };
+        let mut ids = Vec::with_capacity(soldiers.len());
+        for i in 0..soldiers.len() {
+            let Ok(sid) = u32::try_from(soldiers[i]) else {
+                return false;
+            };
+            if sid == 0 {
+                return false;
+            }
+            ids.push(sid);
+        }
+        {
+            let turn = gate.turn.borrow();
+            let mut data = turn.data.lock().unwrap();
+            if ids.is_empty() {
+                data.players.remove(&pid);
+            } else {
+                data.players.insert(pid, TurnHolder { soldiers: ids, current: 0 });
+            }
+        }
         self.base_mut().queue_redraw();
         true
     }
@@ -1383,13 +1463,28 @@ impl EntityDrawer {
         let Some(gate) = gate else {
             return -1;
         };
+        let Ok(pid) = u32::try_from(player_id) else {
+            return -1;
+        };
         let life = Rc::clone(&gate.life);
-        let next = gate.turn.borrow_mut().next_shooter(player_id, |soldier_id| {
-            match u32::try_from(soldier_id) {
-                Ok(id) => life.borrow().get_alive(id).map_or(MISSING_STATE, u8::from),
-                Err(_) => MISSING_STATE,
-            }
-        });
+        let next = {
+            let turn = gate.turn.borrow();
+            let mut data = turn.data.lock().unwrap();
+            data.players.get_mut(&pid).and_then(|holder| {
+                let n = holder.soldiers.len();
+                if n == 0 {
+                    return None;
+                }
+                for _ in 0..n {
+                    holder.current = holder.current.wrapping_add(1) % n;
+                    let sid = holder.soldiers[holder.current];
+                    if life.borrow().get_alive(sid) == Some(true) {
+                        return Some(i64::from(sid));
+                    }
+                }
+                Some(0)
+            })
+        };
         self.base_mut().queue_redraw();
         next.unwrap_or(-1)
     }

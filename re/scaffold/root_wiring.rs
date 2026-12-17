@@ -31,13 +31,13 @@
 //! | 10 | `GraphwarTeamManager` | 32 | `0x49960c` | [`TeamTable`] | `wired` | 类型**观测**；事件流**指令级**（任务 40，§50） |
 //! | 11 | `GraphwarLifeManager` | 72 | `0x4977b8` | [`LifeState`] | `wired` | 类型**观测** |
 //! | 12 | `GraphwarObstacleManager` | 80 | `0x426300` | [`GraphwarObstacleManager`] | `wired` | 〔观测〕Linux `0x3f2360`、`0x3f20f0` |
-//! | 13 | `GraphwarTurnManager` | 32 | `0x49adf8` | [`TurnManager`] | `wired` | 类型**观测**；事件流**指令级**（任务 40，§50） |
+//! | 13 | `GraphwarTurnManager` | 32 | `0x49adf8` | [`GraphwarTurnManager`] | `wired` | 类型**观测**；布局 32 B；事件流**指令级**（任务 40，§50） |
 //! | 14 | `GraphwarEffectManager` | 72 | `0x40bc0c` | [`GraphwarEffectManager`] | `wired` | 类型**观测**；事件流**指令级**（任务 40，§50） |
 //! | 15 | `GraphwarModeManager` | 32 | `0x498090` | [`GraphwarModeManager`] | `wired` | 类型**观测**；布局**新解**（32 B，§50） |
 //! | 16 | `GraphwarGraphicsManager` | 168 | `0x49e394` | [`GraphwarGraphicsManager`] | `wired` | 类型**观测**；布局**逐字段观测**（168 = 0x18 头 + 3×0x30，模块 §2.2）；事件流**指令级**（x86 `0x469390`，第三处重播 tag = 55） |
 //! | 17 | `GraphwarEntityEffectManager` | 72 | `0x3e9f40` | [`GraphwarEntityEffectManager`] | `wired` | 类型**观测**；事件流**指令级**（任务 40，§50） |
 //! | 18 | `GraphwarComputerPlayerManager` | 72 | `0x4b02a4` | [`ComputerPlayers`] | `wired` | 任务 79：3 订阅 + 5 发布 + `state` 3/1 写入点 + 10 条交互 |
-//! | 19 | `FunctionHistoryRecorder` | 48 | `0x49d9a0` | [`History`] | `wired` | 类型**观测**；布局**逐字段观测**（48 = Vec + 弱自句柄 + 通道 + 容器弱引用）；事件流**指令级**（x86 `0x3f10a0`/`0x3f0e40`，**发 0 条**）；33/35 已裁决 |
+//! | 19 | `FunctionHistoryRecorder` | 48 | `0x49d9a0` | [`FunctionHistoryRecorder`] | `wired` | 类型**观测**；布局**逐字段观测**（48 = Vec + 弱自句柄 + 通道 + 容器弱引用）；事件流**指令级**（x86 `0x3f10a0`/`0x3f0e40`，**发 0 条**）；33/35 已裁决 |
 //! | 20 | `GraphwarNameManager` | 72 | `0x40af68` | [`GraphwarNameManager`] | `wired` | 类型**观测**；布局**逐字段观测**（72 B 全解，`docs/16` §54.3）；事件流**指令级**（x86 `0x519100`） |
 //! | 21 | `GraphwarColorManager` | 120 | `0x49cbe8` | [`GraphwarColorManager`] | `wired` | 类型**观测**；布局**逐字段观测**（120 = 0x18 头 + 2×0x30，模块 §6）；事件流**指令级**（x86 `0x465620`） |
 //! | 22 | `GraphwarRankManager` | 72 | `0x498d2c` | [`GraphwarRankManager`] | `wired` | 类型**观测**；事件流**指令级**（x86 `0x454f30`）；`+0x08` 序列化口径仍**推断** |
@@ -55,9 +55,10 @@
 //! # 演示容器与实时客户端
 //!
 //! `wired` 记录可用类型取回、收发方向有指令依据并有最小交互检查的槽。
-//! 此处的 22 槽演示检查保留回合与历史两个独立探针，分别登记为
-//! [`SlotKind::Stub`]。真实客户端 [`crate::graphwar_game_client::GraphwarGameClient`]
-//! 统一使用 22 个具体类型，与该演示容器分别构造。
+//! 此处的 22 槽演示容器全部使用原版复原管理器类型（`22` [`SlotKind::RealType`]、
+//! `0` [`SlotKind::Stub`]），含第 13 槽 [`GraphwarTurnManager`] 与第 19 槽
+//! [`FunctionHistoryRecorder`]。真实客户端 [`crate::graphwar_game_client::GraphwarGameClient`]
+//! 同样统一使用 22 个具体类型，与该演示容器分别构造。
 //!
 //! 演示时钟、连接、状态、函数和障碍管理器共用一条本地事件队列。位置管理器
 //! 向外层 KernelBus 发布。其余独立探针保留原有测试数据及各自的收集入口。
@@ -78,7 +79,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::events::Event;
-use crate::function_history_recorder::History;
+use crate::function_history_recorder::FunctionHistoryRecorder;
 use crate::game::GraphwarGameStateManager;
 use crate::graphwar_color_manager::GraphwarColorManager;
 use crate::graphwar_computer_player_manager::ComputerPlayers;
@@ -101,8 +102,7 @@ use crate::graphwar_soldier_manager::SoldierTable;
 use crate::graphwar_target_manager::GraphwarTargetManager;
 use crate::graphwar_team_manager::{GraphwarTeam, TeamTable};
 use crate::graphwar_tick_handler::GraphwarTickHandler;
-use crate::_scaffold::turn_probe::TurnProbe as TurnManager;
-use crate::graphwar_turn_manager::{Team};
+use crate::graphwar_turn_manager::{GraphwarTurnManager, Team, TurnHolder, TurnMode};
 use crate::server::RoomState;
 use crate::graphwar_client_connection_handler::{ConnectionState, GraphwarClientConnectionHandler};
 use crate::graphwar_function_manager::GraphwarFunctionManager;
@@ -147,7 +147,7 @@ pub enum Wired {
     LifeManager,
     /// 80 B，按精确 tick 销毁障碍。
     ObstacleManager,
-    /// `GraphwarTurnManager`（32 字节）⇔ [`TurnManager`]。
+    /// `GraphwarTurnManager`（32 字节）⇔ [`GraphwarTurnManager`]。
     TurnManager,
     /// `GraphwarEffectManager`（72 字节）⇔ [`GraphwarEffectManager`]。
     EffectManager,
@@ -159,7 +159,7 @@ pub enum Wired {
     EntityEffectManager,
     /// `GraphwarComputerPlayerManager`（72 字节）⇔ [`ComputerPlayers`]。
     ComputerPlayerManager,
-    /// `FunctionHistoryRecorder`（48 字节）⇔ [`History`]。
+    /// `FunctionHistoryRecorder`（48 字节）⇔ [`FunctionHistoryRecorder`]。
     FunctionHistoryRecorder,
     /// `GraphwarNameManager`（72 字节）⇔ [`GraphwarNameManager`]。
     NameManager,
@@ -267,7 +267,7 @@ pub const SLOTS: [Slot; Wired::COUNT] = [
            our_type: "graphwar_obstacle_manager::GraphwarObstacleManager", kind: SlotKind::RealType },
     Slot { wired: Wired::TurnManager, type_name: "GraphwarTurnManager",
            module_path: "graphwar_turn_manager", size: 32, arm64_new: 0x49adf8,
-           our_type: "_scaffold::turn_probe::TurnProbe", kind: SlotKind::Stub },
+           our_type: "graphwar_turn_manager::GraphwarTurnManager", kind: SlotKind::RealType },
     Slot { wired: Wired::EffectManager, type_name: "GraphwarEffectManager",
            module_path: "graphwar_effect_manager", size: 72, arm64_new: 0x40bc0c,
            our_type: "graphwar_effect_manager::GraphwarEffectManager", kind: SlotKind::RealType },
@@ -288,7 +288,7 @@ pub const SLOTS: [Slot; Wired::COUNT] = [
            kind: SlotKind::RealType },
     Slot { wired: Wired::FunctionHistoryRecorder, type_name: "FunctionHistoryRecorder",
            module_path: "function_history_recorder", size: 48, arm64_new: 0x49d9a0,
-           our_type: "_scaffold::history_probe::History", kind: SlotKind::Stub },
+           our_type: "function_history_recorder::FunctionHistoryRecorder", kind: SlotKind::RealType },
     Slot { wired: Wired::NameManager, type_name: "GraphwarNameManager",
            module_path: "graphwar_name_manager", size: 72, arm64_new: 0x40af68,
            our_type: "graphwar_name_manager::GraphwarNameManager", kind: SlotKind::RealType },
@@ -347,10 +347,10 @@ impl Wired {
     /// 本层装了几个（**= 原版 `GraphwarGameClient::new` 的 22 条 `add_module`**）。
     pub const COUNT: usize = 22;
 
-    /// 演示容器里直接取回的复原类型。实时客户端的类型清单见 game_client_truth。
-    pub const REAL_COUNT: usize = 20;
+    /// 演示容器里直接取回的复原类型（22/22 全部为原版复原管理器类型）。
+    pub const REAL_COUNT: usize = 22;
 
-    /// 两个演示探针仍按其自身类型存取。
+    /// 演示容器中剩余探针槽数（当前为 0）。
     pub const STUB_COUNT: usize = Wired::COUNT - Wired::REAL_COUNT;
 
     /// 全部 22 个，顺序 = **原版注册序**（`docs/16-client.md` §41 的表）。
@@ -437,10 +437,8 @@ impl Wired {
 
     /// 这一槽的**容器类型来源**（真类型 / `_scaffold` 包装）——**不是档位**，见 [`SlotKind`]。
     pub const fn kind(self) -> SlotKind {
-        match self {
-            Wired::TurnManager | Wired::FunctionHistoryRecorder => SlotKind::Stub,
-            _ => SlotKind::RealType,
-        }
+        let _ = self;
+        SlotKind::RealType
     }
 
     /// 各槽的交互检查档位。新增类型必须在下方穷举。
@@ -705,6 +703,16 @@ impl RootWiring {
         GraphwarObstacleManager::new(handler, queue.clone(), Rc::downgrade(&self.container))
     }
 
+    pub(crate) fn fresh_turns(&self) -> Rc<RefCell<GraphwarTurnManager>> {
+        let DemoSession { handler, queue } = &mut *self.session.borrow_mut();
+        GraphwarTurnManager::new(handler, queue.clone(), Rc::downgrade(&self.container))
+    }
+
+    pub(crate) fn fresh_history(&self) -> Rc<RefCell<FunctionHistoryRecorder>> {
+        let DemoSession { handler, queue } = &mut *self.session.borrow_mut();
+        FunctionHistoryRecorder::new(handler, queue.clone(), Rc::downgrade(&self.container))
+    }
+
     pub(crate) fn session_queue(&self) -> Rc<RefCell<GraphwarEventQueue>> {
         self.session.borrow().queue.clone()
     }
@@ -782,12 +790,23 @@ impl RootWiring {
 
         c.add_module(wiring.fresh_obstacles());
 
-        // ⑬ GraphwarTurnManager —— 直接 `TurnManager::new()` + 2 个玩家。
-        let mut turns = TurnManager::new();
-        for p in DEMO_PLAYERS {
-            turns.add_player(p.player_id, p.team, p.soldiers.to_vec());
+        // ⑬ GraphwarTurnManager —— 直接构造原版 GraphwarTurnManager + 2 个演示玩家。
+        let turns = wiring.fresh_turns();
+        {
+            let turns_ref = turns.borrow();
+            let mut data = turns_ref.data.lock().unwrap();
+            for p in DEMO_PLAYERS {
+                if let Ok(player_id) = u32::try_from(p.player_id) {
+                    let soldiers = p
+                        .soldiers
+                        .iter()
+                        .filter_map(|&s| u32::try_from(s).ok())
+                        .collect();
+                    data.players.insert(player_id, TurnHolder { soldiers, current: 0 });
+                }
+            }
         }
-        add(&mut c, turns);
+        c.add_module(turns);
 
         // ⑭ GraphwarEffectManager —— 效果表（空表）。
         c.add_module(wiring.fresh_effects());
@@ -813,8 +832,8 @@ impl RootWiring {
         // ⑱ GraphwarComputerPlayerManager —— 电脑玩家表（空表：演示没有 bot）。
         add(&mut c, ComputerPlayers::default());
 
-        // ⑲ FunctionHistoryRecorder —— 只写不删的 `Vec<FunctionData>`（空）。
-        add(&mut c, History::new());
+        // ⑲ FunctionHistoryRecorder —— 原版只写不删的 `Vec<FunctionData>`（1 条订阅，发 0 条）。
+        c.add_module(wiring.fresh_history());
 
         // ⑳ GraphwarNameManager —— 名字表（空表）。
         add(&mut c, GraphwarNameManager::default());
@@ -863,13 +882,13 @@ impl RootWiring {
             Wired::TeamManager => c.contains::<TeamTable>(),
             Wired::LifeManager => c.contains::<LifeState>(),
             Wired::ObstacleManager => c.contains::<GraphwarObstacleManager>(),
-            Wired::TurnManager => c.contains::<TurnManager>(),
+            Wired::TurnManager => c.contains::<GraphwarTurnManager>(),
             Wired::EffectManager => c.contains::<GraphwarEffectManager>(),
             Wired::ModeManager => c.contains::<GraphwarModeManager>(),
             Wired::GraphicsManager => c.contains::<GraphwarGraphicsManager>(),
             Wired::EntityEffectManager => c.contains::<GraphwarEntityEffectManager>(),
             Wired::ComputerPlayerManager => c.contains::<ComputerPlayers>(),
-            Wired::FunctionHistoryRecorder => c.contains::<History>(),
+            Wired::FunctionHistoryRecorder => c.contains::<FunctionHistoryRecorder>(),
             Wired::NameManager => c.contains::<GraphwarNameManager>(),
             Wired::ColorManager => c.contains::<GraphwarColorManager>(),
             Wired::RankManager => c.contains::<GraphwarRankManager>(),
@@ -896,13 +915,13 @@ impl RootWiring {
             Wired::TeamManager => c.get_module::<TeamTable>().is_some(),
             Wired::LifeManager => c.get_module::<LifeState>().is_some(),
             Wired::ObstacleManager => c.get_module::<GraphwarObstacleManager>().is_some(),
-            Wired::TurnManager => c.get_module::<TurnManager>().is_some(),
+            Wired::TurnManager => c.get_module::<GraphwarTurnManager>().is_some(),
             Wired::EffectManager => c.get_module::<GraphwarEffectManager>().is_some(),
             Wired::ModeManager => c.get_module::<GraphwarModeManager>().is_some(),
             Wired::GraphicsManager => c.get_module::<GraphwarGraphicsManager>().is_some(),
             Wired::EntityEffectManager => c.get_module::<GraphwarEntityEffectManager>().is_some(),
             Wired::ComputerPlayerManager => c.get_module::<ComputerPlayers>().is_some(),
-            Wired::FunctionHistoryRecorder => c.get_module::<History>().is_some(),
+            Wired::FunctionHistoryRecorder => c.get_module::<FunctionHistoryRecorder>().is_some(),
             Wired::NameManager => c.get_module::<GraphwarNameManager>().is_some(),
             Wired::ColorManager => c.get_module::<GraphwarColorManager>().is_some(),
             Wired::RankManager => c.get_module::<GraphwarRankManager>().is_some(),
@@ -935,14 +954,14 @@ impl RootWiring {
         self.registered().into_iter().map(|w| w.type_name()).collect()
     }
 
-    /// 装配序里"容器里装的是原版模块类型本身"的几个（[`SlotKind::RealType`]，20 个）。
+    /// 装配序里"容器里装的是原版模块类型本身"的几个（[`SlotKind::RealType`]，22 个）。
     ///
-    /// ⚠️ **不是**档位 `assembled` 的那 1 个；档位看 [`Wired::status`]。
+    /// ⚠️ **不是**档位 `assembled`；档位看 [`Wired::status`]。
     pub fn real_managers(&self) -> Vec<Wired> {
         self.registered().into_iter().filter(|w| w.kind() == SlotKind::RealType).collect()
     }
 
-    /// 演示用回合和历史探针。
+    /// 演示容器中仍用独立探针的槽（当前为 0 个）。
     pub fn stub_managers(&self) -> Vec<Wired> {
         self.registered().into_iter().filter(|w| w.kind() == SlotKind::Stub).collect()
     }
@@ -954,9 +973,9 @@ impl RootWiring {
             .get_module::<GraphwarGameStateManager>()
     }
 
-    /// `get_module::<TurnManager>()`（原版 arm64 `0x49fd34`）。
-    pub fn turn_manager(&self) -> Option<Rc<RefCell<TurnManager>>> {
-        self.container.borrow().get_module::<TurnManager>()
+    /// `get_module::<GraphwarTurnManager>()`（原版 arm64 `0x49fd34`）。
+    pub fn turn_manager(&self) -> Option<Rc<RefCell<GraphwarTurnManager>>> {
+        self.container.borrow().get_module::<GraphwarTurnManager>()
     }
 
     /// `get_module::<PlayerManager>()`（原版 arm64 `0x4a0244`）。
@@ -1058,8 +1077,8 @@ impl RootWiring {
     }
 
     /// `get_module::<FunctionHistoryRecorder>()`。构造点 `0x517690` + `call 0x3f10a0` @`0x517e27`。
-    pub fn history(&self) -> Option<Rc<RefCell<History>>> {
-        self.container.borrow().get_module::<History>()
+    pub fn history(&self) -> Option<Rc<RefCell<FunctionHistoryRecorder>>> {
+        self.container.borrow().get_module::<FunctionHistoryRecorder>()
     }
 
     // ---- 一次最小交互：18 个 manager 各走一遍"从容器取回 → 写 → 读回" ----
@@ -1258,31 +1277,89 @@ impl RootWiring {
         }
 
         if let Some(turn) = self.turn_manager() {
-            let mut turn = turn.borrow_mut();
-            let _ = turn.take_outbox();
-            // 固定 id 的临时玩家（`add_player` 是覆盖 ⇒ 重复调用不会长表）
-            turn.add_player(9021, Team::One, vec![9022, 9023]);
-            let alive = |_id: i64| 1u8;
-            let decided = turn.begin_turn(9021, alive, false);
+            self.pump_session();
+            let saved = {
+                let t = turn.borrow();
+                let mut data = t.data.lock().unwrap();
+                let saved = (
+                    data.order.clone(),
+                    data.current,
+                    data.mode,
+                    data.timer_on,
+                    data.end_of_turn_tick,
+                );
+                data.mode = TurnMode::SequentialTurns;
+                data.order = vec![9021];
+                data.current = 0;
+                data.players.insert(
+                    9021,
+                    TurnHolder {
+                        soldiers: vec![9022, 9023],
+                        current: 0,
+                    },
+                );
+                saved
+            };
+            if let Some(life) = self.life_manager() {
+                let mut l = life.borrow_mut();
+                l.set_alive(9022, true, None);
+                l.set_alive(9023, true, None);
+                let _ = l.take_outbox();
+            }
+            turn.borrow().next_turn();
+            let events = self.pump_session();
+            let soldier = events.iter().find_map(|ev| match ev {
+                GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
+                    player_id: 9021,
+                    soldier_id,
+                }) => Some(*soldier_id),
+                _ => None,
+            });
+            let emitted_tags = events
+                .iter()
+                .map(|ev| ev.wire_tag().to_string())
+                .collect::<Vec<_>>()
+                .join(",");
             out.push((
                 "turn.soldier",
-                match decided.soldier_id() {
+                match soldier {
                     Some(s) => s.to_string(),
                     None => "none".to_string(),
                 },
             ));
-            out.push((
-                "turn.flip",
-                match decided.flip() {
-                    Some(f) => f.to_string(),
-                    None => "none".to_string(),
-                },
-            ));
-            out.push(("turn.emitted", turn.outbox_len().to_string()));
-            out.push(("turn.subs", turn.subscribed.len().to_string()));
-            out.push(("turn.removed", turn.handle_entity_removed_event(9021).to_string()));
-            out.push(("turn.present_after", turn.player(9021).is_some().to_string()));
-            let _ = turn.take_outbox();
+            out.push(("turn.on_turn", turn.borrow().is_on_turn(9023).to_string()));
+            out.push(("turn.emitted", emitted_tags));
+            out.push(("turn.subs", (Rc::weak_count(&turn) - 1).to_string()));
+            let was_present = turn.borrow().data.lock().unwrap().players.contains_key(&9021);
+            turn.borrow_mut()
+                .handle_entity_removed_event(&GraphwarEvent::EntityRemoved(
+                    ge::EntityRemovedEvent { entity_id: 9021 },
+                ));
+            let present_after = turn.borrow().data.lock().unwrap().players.contains_key(&9021);
+            out.push(("turn.removed", (was_present && !present_after).to_string()));
+            out.push(("turn.present_after", present_after.to_string()));
+            {
+                let t = turn.borrow();
+                let mut data = t.data.lock().unwrap();
+                (
+                    data.order,
+                    data.current,
+                    data.mode,
+                    data.timer_on,
+                    data.end_of_turn_tick,
+                ) = saved;
+            }
+            if let Some(life) = self.life_manager() {
+                let mut l = life.borrow_mut();
+                l.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(
+                    ge::EntityRemovedEvent { entity_id: 9022 },
+                ));
+                l.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(
+                    ge::EntityRemovedEvent { entity_id: 9023 },
+                ));
+                let _ = l.take_outbox();
+            }
+            self.pump_session();
         }
 
         // ⑦ PlayerManager：`add_player` → `connection_of` 读回；级联一条 `ConnectionRemoved`(6)
@@ -1671,61 +1748,78 @@ impl RootWiring {
             let _ = m.take_outbox();
         }
 
-        // ⑲ FunctionHistoryRecorder（任务 77）：三道闸（tag 35 / None 文本 / 入库）各走一次，
-        //     **发 0 条**（`0x3f0e40` 体内零 add_event）。
+        // ⑲ FunctionHistoryRecorder（任务 77）：三道闸（tag 35 / None 文本 / 入库）经真实
+        //     `DemoSession` 事件泵走一遍，**发 0 条**（`0x3f0e40` 体内零 add_event）。
         //
-        // 幂等：末尾 `clear_for_probe()`（原版这条 Vec 只写不删，见模块文档）。
+        // 幂等：末尾清空演示条并撤销临时士兵归属（原版这条 Vec 只写不删，见模块文档）。
         if let Some(history) = self.history() {
-            let mut m = history.borrow_mut();
-            m.clear_for_probe();
-            let _ = m.take_outbox();
-            // Windows 0x180102230 的两道闸：先判 `corrected_function` 是 `Some`，再用
-            // SoldierManager 的实际归属把 `soldier_id` 换成 `player_id`（查不到直接返回 false）。
-            // 这条**探针**的第三实参仍是固定 double：它的输出 `history.first=x,0xff0000,9045`
-            // 被 `client/tools/assemble_check.gd` 逐字钉住。
-            // 实际客户端在 LiveGameClient::build_client_container 中装配 FunctionHistoryRecorder。
-            let probe_owner = |_soldier_id: u32| Some(0x00ff_0000u32);
-            let ok = m.handle_function_info_event(
-                9045,
-                Some("x".to_string()),
-                probe_owner,
-                crate::function_history_recorder::EVENT_FUNCTION_INFO_TAG,
-            );
-            out.push(("history.recorded", ok.to_string()));
-            out.push(("history.len", m.len().to_string()));
+            history.borrow_mut().entries.clear();
+            self.pump_session();
+            if let Some(soldier) = self.soldier_manager() {
+                let mut s = soldier.borrow_mut();
+                s.add_soldier(9045, 0x00ff_0000);
+                let _ = s.take_outbox();
+            }
+            // ① 合法 tag 35（function_info_event）且 corrected_function = Some("x") ⇒ 入表
+            self.session_queue()
+                .borrow_mut()
+                .add_event(GraphwarEvent::FunctionInfo(ge::FunctionInfoEvent {
+                    owner_id: 9045,
+                    function: "x".to_string(),
+                    corrected_function: Some("x".to_string()),
+                }));
+            let pumped_ok = self.pump_session().len();
+            let recorded = history.borrow().entries().len() == 1;
+            out.push(("history.recorded", recorded.to_string()));
+            out.push(("history.len", history.borrow().entries().len().to_string()));
             out.push((
                 "history.first",
-                match m.entries().first() {
-                    // `player_id`/`soldier_id` 就是 Windows 写进 entry+0x18/+0x1c 的两格；
-                    // 旧名 `color`/`player` 是推断错的（见 function_history_recorder 模块文档）。
+                match history.borrow().entries().first() {
                     Some(e) => format!("{},{:#08x},{}", e.text, e.player_id, e.soldier_id),
                     None => "none".to_string(),
                 },
             ));
+            // ② 错 tag：tag 33（function_fire_event）不在订阅表里 ⇒ 不记录
+            self.session_queue()
+                .borrow_mut()
+                .add_event(GraphwarEvent::FunctionFire(ge::FunctionFireEvent {
+                    soldier_id: 9045,
+                }));
+            let pumped_wrong = self.pump_session().len();
             out.push((
                 "history.wrong_tag",
-                m.handle_function_info_event(
-                    9045,
-                    Some("x".to_string()),
-                    probe_owner,
-                    0x8000_0000_0000_0021,
-                )
-                .to_string(),
+                (history.borrow().entries().len() > 1).to_string(),
             ));
+            // ③ tag 35 但 corrected_function = None ⇒ 被门挡住，不记录
+            self.session_queue()
+                .borrow_mut()
+                .add_event(GraphwarEvent::FunctionInfo(ge::FunctionInfoEvent {
+                    owner_id: 9045,
+                    function: "x".to_string(),
+                    corrected_function: None,
+                }));
+            let pumped_none = self.pump_session().len();
             out.push((
                 "history.none_text",
-                m.handle_function_info_event(
-                    9045,
-                    None,
-                    probe_owner,
-                    crate::function_history_recorder::EVENT_FUNCTION_INFO_TAG,
-                )
-                .to_string(),
+                (history.borrow().entries().len() > 1).to_string(),
             ));
-            out.push(("history.len_after_rejected", m.len().to_string()));
-            out.push(("history.emitted", m.outbox_len().to_string()));
-            out.push(("history.subs", m.subscribed.len().to_string()));
-            m.clear_for_probe();
+            out.push((
+                "history.len_after_rejected",
+                history.borrow().entries().len().to_string(),
+            ));
+            let emitted = (pumped_ok - 1) + (pumped_wrong - 1) + (pumped_none - 1);
+            out.push(("history.emitted", emitted.to_string()));
+            out.push(("history.subs", (Rc::weak_count(&history) - 1).to_string()));
+            history.borrow_mut().entries.clear();
+            if let Some(soldier) = self.soldier_manager() {
+                let mut s = soldier.borrow_mut();
+                s.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(
+                    ge::EntityRemovedEvent {
+                        entity_id: 0x00ff_0000,
+                    },
+                ));
+                let _ = s.take_outbox();
+            }
         }
 
         // ⑳ ComputerPlayerManager（任务 79）：建档发 5 条身份请求（59/50/52/54/66）→
@@ -2379,7 +2473,7 @@ mod tests {
             .into_iter()
             .filter(|w| w.kind() == SlotKind::Stub)
             .collect::<Vec<_>>();
-        assert_eq!(probes, [Wired::TurnManager, Wired::FunctionHistoryRecorder]);
+        assert!(probes.is_empty(), "全部 22 槽均已切换为真实管理器类型，0 个 Stub 槽");
         for slot in SLOTS {
             assert_eq!(slot.wired.kind(), slot.kind, "{}", slot.wired.type_name());
         }
@@ -2449,8 +2543,15 @@ mod tests {
         let game = wiring.game_state().expect("GameStateManager 取不回来");
         assert_eq!(game.borrow().state, crate::turnstate::GameState::Connecting);
         let turns = wiring.turn_manager().expect("TurnManager 取不回来");
-        assert_eq!(turns.borrow().player(1).map(|p| p.turns.len()), Some(2));
-        assert_eq!(turns.borrow().player(2).map(|p| p.turns.len()), Some(1));
+        assert_eq!(std::mem::size_of_val(&*turns.borrow()), 32, "原版 GraphwarTurnManager 32 字节");
+        {
+            let turns_ref = turns.borrow();
+            let data = turns_ref.data.lock().unwrap();
+            assert_eq!(data.players.get(&1).map(|p| p.soldiers.len()), Some(2));
+            assert_eq!(data.players.get(&2).map(|p| p.soldiers.len()), Some(1));
+        }
+        let history = wiring.history().expect("FunctionHistoryRecorder 取不回来");
+        assert_eq!(std::mem::size_of_val(&*history.borrow()), 48, "原版 FunctionHistoryRecorder 48 字节");
         let players = wiring.player_manager().expect("PlayerManager 取不回来");
         assert_eq!(players.borrow().len(), DEMO_PLAYERS.len());
         assert_eq!(players.borrow().get_player_connection_id(1), Some(1));
@@ -2569,10 +2670,10 @@ mod tests {
             ("connection.id", "92"),
             ("connection.sync", "true"),
             ("connection.state", "0"),
-            // ⑥ TurnManager（任务 40）：begin_turn → Announce → TurnInfo(43)
+            // ⑥ TurnManager（原版 GraphwarTurnManager）：next_turn → TurnInfo(43) + EndOfTurnInfo(49)
             ("turn.soldier", "9023"),
-            ("turn.flip", "false"),
-            ("turn.emitted", "1"),
+            ("turn.on_turn", "true"),
+            ("turn.emitted", "43,49"),
             ("turn.subs", "2"),
             ("turn.removed", "true"),
             ("turn.present_after", "false"),
@@ -2930,20 +3031,35 @@ mod tests {
         // 订阅方向：名字与条数
         {
             let turn = wiring.turn_manager().unwrap();
-            let mut t = turn.borrow_mut();
-            assert_eq!(t.subscribed, vec!["new_connection_event", "entity_removed_event"]);
-            let _ = t.take_outbox();
-            t.add_player(9101, Team::One, vec![9102, 9103]);
-            let _ = t.begin_turn(9101, |_| 1u8, false);
-            assert_eq!(t.outbox_len(), 1, "begin_turn 发 TurnInfo(43)");
-            assert!(t.handle_entity_removed_event(9101));
+            assert_eq!(Rc::weak_count(&turn) - 1, 2, "原版订阅 2 条：new_connection / entity_removed");
             assert_eq!(
-                t.take_local_events(),
+                crate::graphwar_turn_manager::SUBSCRIBED_EVENTS,
+                ["new_connection_event", "entity_removed_event"]
+            );
+            wiring.pump_session();
+            {
+                let mut t = turn.borrow_mut();
+                t.set_turn(9101, 9103);
+            }
+            assert_eq!(
+                wiring.pump_session(),
                 [GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
                     player_id: 9101,
                     soldier_id: 9103,
                 })],
-                "0x463580 保留待发的 TurnInfo，未追加事件"
+                "set_turn 发 TurnInfo(43)"
+            );
+            turn.borrow_mut()
+                .handle_entity_removed_event(&GraphwarEvent::EntityRemoved(
+                    ge::EntityRemovedEvent { entity_id: 9101 },
+                ));
+            assert!(
+                !turn.borrow().data.lock().unwrap().players.contains_key(&9101),
+                "0x463580 删掉玩家表条目"
+            );
+            assert!(
+                wiring.pump_session().is_empty(),
+                "0x463580 不追加事件"
             );
         }
         {
@@ -3005,15 +3121,32 @@ mod tests {
     fn the_new_read_back_values_track_the_written_state() {
         let wiring = RootWiring::assemble_demo();
 
-        // TurnManager：换单人名单 ⇒ 第一次 begin_turn 拿到的就是那一个
+        // TurnManager：换单人名单 ⇒ 第一次 rotate 拿到的就是那一个
         {
             let turn = wiring.turn_manager().unwrap();
-            let mut t = turn.borrow_mut();
-            t.add_player(9110, Team::Two, vec![9111]);
-            let decided = t.begin_turn(9110, |_| 1u8, false);
-            assert_eq!(decided.soldier_id(), Some(9111));
-            assert_eq!(decided.flip(), Some(true), "Team2 朝 -x（flip = true）");
-            assert!(t.handle_entity_removed_event(9110));
+            let mut announced = Vec::new();
+            {
+                let t = turn.borrow();
+                let mut data = t.data.lock().unwrap();
+                data.mode = TurnMode::SequentialTurns;
+                data.order = vec![9110];
+                data.current = 0;
+                data.players.insert(
+                    9110,
+                    TurnHolder {
+                        soldiers: vec![9111],
+                        current: 0,
+                    },
+                );
+                data.rotate(|_| true, |pid, sid| announced.push((pid, sid)));
+            }
+            assert_eq!(announced, vec![(9110, 9111)]);
+            assert!(turn.borrow().is_on_turn(9111));
+            turn.borrow_mut()
+                .handle_entity_removed_event(&GraphwarEvent::EntityRemoved(
+                    ge::EntityRemovedEvent { entity_id: 9110 },
+                ));
+            assert!(!turn.borrow().data.lock().unwrap().players.contains_key(&9110));
         }
         // ModeManager：换一个模式，读回来的就是那个
         {

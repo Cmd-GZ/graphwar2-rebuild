@@ -124,11 +124,8 @@ const WIRED_TIER := [
 ]
 ## 四档现值计数（顺序固定：wired / layout / assembled / stub；合计 = 22）。
 const TIER_TALLY := {"wired": 22, "layout": 0, "assembled": 0, "stub": 0}
-## 只有演示入口这两个槽仍从独立探针读值。实时客户端另由 GraphwarGameClient 装配。
-const PACKAGED := {
-	"GraphwarTurnManager": "_scaffold::turn_probe::TurnProbe",
-	"FunctionHistoryRecorder": "_scaffold::history_probe::History",
-}
+## 演示容器 22 槽已全部使用原版复原管理器类型（0 个独立探针槽）。
+const PACKAGED := {}
 ## 客户端**不**注册的那 3 型（25 − 22；服务端线程 / backend 才装）：
 ## 容器里查不到，`module_slot_status` 必须是 `placeholder`。
 const NOT_WIRED := ["GraphwarBanList", "GraphwarServerConnectionHandler", "GraphwarGameRecorder"]
@@ -348,8 +345,8 @@ func _initialize() -> void:
 		"tick.delta=1", "tick.event_tag=0", "tick.at_500ms=30", "tick.subs=1",
 		"connection.subs=26", "connection.first=1", "connection.repeat=0",
 		"connection.id=92", "connection.sync=true", "connection.state=0",
-		# ⑥ TurnManager（任务 40）：begin_turn → Announce → TurnInfo(43)
-		"turn.soldier=9023", "turn.flip=false", "turn.emitted=1", "turn.subs=2",
+		# ⑥ TurnManager（原版 GraphwarTurnManager）：next_turn → TurnInfo(43) + EndOfTurnInfo(49)
+		"turn.soldier=9023", "turn.on_turn=true", "turn.emitted=43,49", "turn.subs=2",
 		"turn.removed=true", "turn.present_after=false",
 		# ⑦ PlayerManager：add_player → connection_of；级联 ConnectionRemoved(6)
 		"player.conn=9025", "player.emitted=1", "player.subs=2", "player.replayed=3",
@@ -441,7 +438,9 @@ func _initialize() -> void:
 	# ⚠️ 这些值同样是"写进去 → 从被写的那张表读回来"，不是常量：Rust 侧
 	# `the_new_read_back_values_track_the_written_state` 换输入读回值跟着变。
 	ok(String(root_node.call("manager_probe", "turn.soldier")) == "9023",
-		"TurnManager：begin_turn(玩家 9021, 士兵 [9022,9023]) 先自增再取 ⇒ 射手 9023")
+		"TurnManager：next_turn(玩家 9021, 士兵 [9022,9023]) 先自增再取 ⇒ 射手 9023")
+	ok(String(root_node.call("manager_probe", "turn.emitted")) == "43,49",
+		"TurnManager：next_turn 依次发出 TurnInfo(43) + EndOfTurnInfo(49)")
 	ok(String(root_node.call("manager_probe", "turn.subs")) == "2",
 		"TurnManager：订阅 2 条（new_connection_event / entity_removed_event，0x4637fc / 0x46384d）")
 	ok(String(root_node.call("manager_probe", "player.conn")) == "9025",
@@ -549,10 +548,11 @@ func _initialize() -> void:
 		and String(root_node.call("manager_probe", "game_state.connection_removed")) == REMOVAL_WITH_SETTLEMENT,
 		"GameStateManager「chat_message / connection_removed」-skip 投票达成。最小连接断开且同步表为空时依次发出 EntityRemoved(14)、GameStateInfo(30)、ClearBansRequest(73)")
 
-	# 逐个确认保留的两个探针，不能用 wired 数量代替类型检查。
-	for type_name in PACKAGED:
-		ok(String(root_node.call("manager_impl_type", type_name)) == PACKAGED[type_name],
-			"%s 使用记录中的探针类型" % type_name)
+	# 确认第 13 / 19 槽均已直接注册原版复原管理器类型（22/22 RealType，0 Stub）。
+	ok(String(root_node.call("manager_impl_type", "GraphwarTurnManager")) == "graphwar_turn_manager::GraphwarTurnManager",
+		"GraphwarTurnManager 直接注册原版类型 graphwar_turn_manager::GraphwarTurnManager")
+	ok(String(root_node.call("manager_impl_type", "FunctionHistoryRecorder")) == "function_history_recorder::FunctionHistoryRecorder",
+		"FunctionHistoryRecorder 直接注册原版类型 function_history_recorder::FunctionHistoryRecorder")
 	ok(int(tally["stub"]) == 0,
 		"22 个槽里**一个真 stub 都不剩**（最后一个 PlanePosManager 任务 36 升 wired），不是 5 个")
 
