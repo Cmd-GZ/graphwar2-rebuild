@@ -254,14 +254,19 @@ impl GraphwarPlayerScreenControl {
         self.config.borrow()
     }
 
-    /// Updates the player's selected hat in `GraphwarPlayerConfig`.
-    pub fn hat_button_pressed<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H, value: &str) {
-        self.config.borrow_mut().set_hat(value, host);
-    }
-
-    /// Updates the player's selected face in `GraphwarPlayerConfig`.
-    pub fn face_button_pressed<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H, value: &str) {
-        self.config.borrow_mut().set_face(value, host);
+    /// Populates the skin, face, and hat grids and refreshes face/hat backgrounds using `saved_skin`.
+    pub fn load_items<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H) -> LoadItemsReport {
+        let buttons = [
+            self.load_skins(host),
+            self.load_faces(host),
+            self.load_hats(host),
+        ];
+        let skin = self.config.borrow().saved_skin.clone();
+        let background_updated = self.update_buttons_background(host, &skin);
+        LoadItemsReport {
+            buttons,
+            background_updated,
+        }
     }
 
     /// Updates the player's selected skin and refreshes all face and hat button backgrounds.
@@ -271,25 +276,14 @@ impl GraphwarPlayerScreenControl {
         self.update_buttons_background(host, value);
     }
 
-    /// Shows `SkinBlock` and hides `PendingBlock`.
-    pub fn lock<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H) {
-        for (block, visible) in BlockState::Locked.blocks() {
-            host.set_block_visible(block, visible).expect(block);
-        }
+    /// Updates the player's selected face in `GraphwarPlayerConfig`.
+    pub fn face_button_pressed<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H, value: &str) {
+        self.config.borrow_mut().set_face(value, host);
     }
 
-    /// Hides `SkinBlock` and shows `PendingBlock`.
-    pub fn pending<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H) {
-        for (block, visible) in BlockState::Pending.blocks() {
-            host.set_block_visible(block, visible).expect(block);
-        }
-    }
-
-    /// Hides both `SkinBlock` and `PendingBlock`.
-    pub fn unlock<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H) {
-        for (block, visible) in BlockState::Unlocked.blocks() {
-            host.set_block_visible(block, visible).expect(block);
-        }
+    /// Updates the player's selected hat in `GraphwarPlayerConfig`.
+    pub fn hat_button_pressed<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H, value: &str) {
+        self.config.borrow_mut().set_hat(value, host);
     }
 
     /// Applies the texture for `skin` to every `SkinBackgroundButton` in `FacesVbox` and `HatsVbox`.
@@ -306,6 +300,20 @@ impl GraphwarPlayerScreenControl {
             Self::update_buttons_background_in_vbox(host, vbox, &tex);
         }
         true
+    }
+
+    /// Shows `SkinBlock` and hides `PendingBlock`.
+    pub fn lock<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H) {
+        for (block, visible) in BlockState::Locked.blocks() {
+            host.set_block_visible(block, visible).expect(block);
+        }
+    }
+
+    /// Hides `SkinBlock` and shows `PendingBlock`.
+    pub fn pending<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H) {
+        for (block, visible) in BlockState::Pending.blocks() {
+            host.set_block_visible(block, visible).expect(block);
+        }
     }
 
     /// Places `button` into the first row with fewer than [`BUTTONS_PER_ROW`] children,
@@ -341,18 +349,10 @@ impl GraphwarPlayerScreenControl {
         painted
     }
 
-    /// Populates the skin, face, and hat grids and refreshes face/hat backgrounds using `saved_skin`.
-    pub fn load_items<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H) -> LoadItemsReport {
-        let buttons = [
-            self.load_skins(host),
-            self.load_faces(host),
-            self.load_hats(host),
-        ];
-        let skin = self.config.borrow().saved_skin.clone();
-        let background_updated = self.update_buttons_background(host, &skin);
-        LoadItemsReport {
-            buttons,
-            background_updated,
+    /// Hides both `SkinBlock` and `PendingBlock`.
+    pub fn unlock<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H) {
+        for (block, visible) in BlockState::Unlocked.blocks() {
+            host.set_block_visible(block, visible).expect(block);
         }
     }
 

@@ -525,10 +525,10 @@ def attribute(rows):
         seg = segs[0]
         if binpath == "src/lib.rs":
             if seg == "_scaffold" and len(segs) > 1:
-                src = "src/_scaffold/%s.rs" % segs[1]
+                src = "re/scaffold/%s.rs" % segs[1]
             else:
                 src = None
-                for cand in ("src/%s.rs" % seg, "src/_scaffold/%s.rs" % seg):
+                for cand in ("src/%s.rs" % seg, "re/scaffold/%s.rs" % seg):
                     if os.path.exists(cand):
                         src = cand
                         break

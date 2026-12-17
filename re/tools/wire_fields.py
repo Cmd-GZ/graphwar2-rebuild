@@ -92,6 +92,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(REPO)
 GHIDRA_DELTA = 0x100000
 
 # SysV 里 (ptr, len) 的合法寄存器配对：lea 用的寄存器 -> 长度用的立即数寄存器
@@ -116,7 +117,7 @@ def find_upstream():
     for _ in range(4):
         cands.append(d)
         d = os.path.dirname(d)
-    for base in (os.path.join(REPO, ".reference"), REPO, os.path.dirname(REPO)):
+    for base in (os.path.join(REPO_ROOT, ".reference"), REPO, os.path.dirname(REPO)):
         cands += [os.path.join(base, "upstream"), os.path.join(base, "game"),
                   os.path.join(base, "analysis-repo"), base]
     sodir = next((c for c in cands if c and os.path.exists(os.path.join(c, "libgraphwarrust.so"))), None)

@@ -1077,22 +1077,6 @@ pub trait MediaPathHost {
 #[cfg(not(feature = "gdext-bindings"))]
 pub struct GraphwarRootNode;
 
-impl GraphwarRootNode {
-    /// Resolves and logs the output directory used for saving screenshots and video clips.
-    pub fn get_media_storage_path<H: MediaPathHost + ?Sized>(host: &mut H) -> String {
-        let mut dir = host.system_dir(PICTURES_SYSTEM_DIR, false);
-        let stamp = host.utc_now_text();
-        host.media_log(format!(
-            "[{stamp}] src/graphwar_root_node.rs:904 - save_path = {dir}."
-        ));
-        if host.os_name() == IOS_OS_NAME {
-            host.globalize_media_dir(IOS_MEDIA_DIR)
-        } else {
-            dir.push_str(MEDIA_DIR_SUFFIX);
-            dir
-        }
-    }
-}
 
 /// Host interface for screenshot capture and media status banner expiration.
 pub trait MediaCaptureHost: MediaPathHost {
@@ -2352,16 +2336,8 @@ impl GraphwarRootNode {
         Rc::clone(&self.player_config)
     }
 
-    pub fn get_play_screen_control(&self) -> Option<Rc<RefCell<GodotPlayScreenHost>>> {
-        self.play_screen_control.as_ref().map(Rc::clone)
-    }
-
     pub fn get_graphwar_backend(&self) -> Rc<RefCell<GraphwarBackend>> {
         Rc::clone(&self.backend)
-    }
-
-    pub fn process_replay_button_pressed(&mut self, events: LoadedGame) {
-        self.start_live_replay_events(events, None);
     }
 
     /// Discovers existing `ScreensControl` and `Ad_holder` nodes in `main.tscn`, or constructs
@@ -3594,6 +3570,41 @@ impl INode for GraphwarRootNode {
         }
     }
 
+    /// Per-frame driver handling media capture, queued UI button commands, replay selection,
+    /// the 60 Hz backend runtime, state transitions, and HTTP debug logger polling.
+    fn process(&mut self, _delta: f64) {
+        self.process_calls += 1;
+        if self.control_state.capture_active
+            || self.control_state.video_end_tick.is_some()
+            || self.control_state.clear_media_message_at.is_some()
+        {
+            Self::process_capture(self);
+            #[cfg(feature = "video-codecs")]
+            Self::process_video_capture(self);
+        }
+
+        while let Ok(cmd) = self.button_rx.try_recv() {
+            let _ = self.dispatch_command_collecting_actions(&cmd, true);
+        }
+
+        while let Some(events) = self
+            .replay_events_rx
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            let path = self
+                .replay_path_rx
+                .as_ref()
+                .and_then(|rx| rx.try_recv().ok());
+            self.start_live_replay_events(events, path);
+        }
+
+        if self.wiring.is_none() {
+            let _ = self.pump_live_backend_frame();
+        }
+        self.logger.borrow_mut().process();
+    }
+
     /// Installs the panic log hook, connects permissions callbacks, discovers `ScreensControl` children,
     /// wires `ButtonManager` and `FunctionButtonManager`, and mounts all screen controllers.
     fn ready(&mut self) {
@@ -3658,41 +3669,6 @@ impl INode for GraphwarRootNode {
         self.mount_lobby_control_if_present();
         self.mount_replay_screen_if_present();
         self.apply_version_label_if_present();
-    }
-
-    /// Per-frame driver handling media capture, queued UI button commands, replay selection,
-    /// the 60 Hz backend runtime, state transitions, and HTTP debug logger polling.
-    fn process(&mut self, _delta: f64) {
-        self.process_calls += 1;
-        if self.control_state.capture_active
-            || self.control_state.video_end_tick.is_some()
-            || self.control_state.clear_media_message_at.is_some()
-        {
-            Self::process_capture(self);
-            #[cfg(feature = "video-codecs")]
-            Self::process_video_capture(self);
-        }
-
-        while let Ok(cmd) = self.button_rx.try_recv() {
-            let _ = self.dispatch_command_collecting_actions(&cmd, true);
-        }
-
-        while let Some(events) = self
-            .replay_events_rx
-            .as_ref()
-            .and_then(|rx| rx.try_recv().ok())
-        {
-            let path = self
-                .replay_path_rx
-                .as_ref()
-                .and_then(|rx| rx.try_recv().ok());
-            self.start_live_replay_events(events, path);
-        }
-
-        if self.wiring.is_none() {
-            let _ = self.pump_live_backend_frame();
-        }
-        self.logger.borrow_mut().process();
     }
 }
 
@@ -3789,6 +3765,23 @@ include!("../re/scaffold/graphwar_root_node_diagnostics.rs");
 
 #[cfg(all(test, not(feature = "player-build")))]
 mod tests { include!("../re/scaffold/unit_tests/graphwar_root_node__d1_tests.rs"); }
+}
+
+impl GraphwarRootNode {
+    /// Resolves and logs the output directory used for saving screenshots and video clips.
+    pub fn get_media_storage_path<H: MediaPathHost + ?Sized>(host: &mut H) -> String {
+        let mut dir = host.system_dir(PICTURES_SYSTEM_DIR, false);
+        let stamp = host.utc_now_text();
+        host.media_log(format!(
+            "[{stamp}] src/graphwar_root_node.rs:904 - save_path = {dir}."
+        ));
+        if host.os_name() == IOS_OS_NAME {
+            host.globalize_media_dir(IOS_MEDIA_DIR)
+        } else {
+            dir.push_str(MEDIA_DIR_SUFFIX);
+            dir
+        }
+    }
 }
 
 #[cfg(feature = "gdext-bindings")]

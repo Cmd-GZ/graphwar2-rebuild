@@ -40,6 +40,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(ROOT)
 
 FN_RE = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)")
 TEST_RE = re.compile(r"^#\[cfg\(test\)\]", re.M)
@@ -114,7 +115,7 @@ def split_fns(text):
 
 def src_files():
     out = []
-    base = os.path.join(ROOT, "src")
+    base = os.path.join(REPO_ROOT, "src")
     for dirpath, _dirs, files in os.walk(base):
         for name in sorted(files):
             if name.endswith(".rs"):

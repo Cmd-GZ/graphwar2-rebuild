@@ -17,10 +17,11 @@ from unicorn.x86_const import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / '.reference/analysis-repo/analysis'))
+REPO_ROOT = ROOT.parent
+sys.path.insert(0, str(REPO_ROOT / '.reference/analysis-repo/analysis'))
 import emu
 
-emu.SO = str(ROOT / '.reference/upstream/libgraphwarrust.so')
+emu.SO = str(REPO_ROOT / '.reference/upstream/libgraphwarrust.so')
 SHA256 = '9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187'
 
 

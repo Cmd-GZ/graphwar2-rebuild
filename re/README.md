@@ -35,7 +35,7 @@ All numbers below are reproducible via the verification commands at the bottom o
 | **Function attribution** | A `426/527 (80.8%)`, B (excl. `na`) `426/426 (100.0%)`, B′ (excl. strong `na`) `426/433 (98.4%)`, D_A `426/659 (64.6%)` | Strict type match `M1_strict = 424/527 (80.5%)`; deduplicated source sites `M1_1to1 = 311/527 (59.0%)`. See [`docs/00-status.md`](docs/00-status.md#21-函数级进度). |
 | **Bucket breakdown** | `F1 = 426` / `F2 = 0` / `F3 = 101` / `F4 = 0`, `na = 101` | Includes 2 historical C-23 registration misattributions preserved for frozen-denominator comparability ([`docs/CONFLICTS.md`](docs/CONFLICTS.md)). |
 | **Module coverage** | `82 / 82` original modules (`66 scope=graphwar + 16 scope=other`) | Verified against unstripped Android 2.0.60 `.symtab`; 1-to-1 flat files in `../src/`. |
-| **Unattributed entries** | Linux global ledger records 552 implemented entries (426 + 124 + 2) and 247 candidates to audit. Android has 132 no-Location source groups: 131 same-type methods, 1 free function, 0 layered anchors, 0 pending review. | Cross-platform units are distinct and must not be summed directly; see [`docs/00-status.md`](docs/00-status.md). |
+| **Unattributed entries** | Linux global ledger records 549 implemented entries (426 + 121 + 2) and 248 candidates to audit. Android has 132 no-Location source groups: 131 same-type methods, 1 free function, 0 layered anchors, 0 pending review. | Cross-platform units are distinct and must not be summed directly; see [`docs/00-status.md`](docs/00-status.md). |
 | **3-axis replay parity** | Content match `fire` 652 / `batch` 652 / `batch_conv` 652 (each out of 1080 batches); kind sequence `1080/1080` across all three; delayed deaths `fire` `368/380`, `batch` `368/380`, `batch_conv` `348/380`; crater coordinates `207/294` across all three. | Evaluated on the frozen 401-replay corpus (`../.reference/replays/gw2-replays-snapshot/replays`). |
 
 ---
@@ -72,3 +72,5 @@ cargo run --release --offline -q --example replay_attrib -- --dir $R --drive fir
 cargo run --release --offline -q --example replay_attrib -- --dir $R --drive batch --policy default --json .agent-work/b.jsonl
 cargo run --release --offline -q --example batch_conv    -- --dir $R --policy strict --drive batch --json .agent-work/c.jsonl
 ```
+
+- `annotations/`: Per-module reverse-engineering comments migrated verbatim from `master` (verified by `re/tools/extract_annotations.py --check`).

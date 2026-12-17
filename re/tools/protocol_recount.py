@@ -77,6 +77,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(REPO)
 
 IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 CALLD = re.compile(r"^0x([0-9a-f]+)$")
@@ -96,7 +97,7 @@ def _walk_refs():
     env = os.environ.get("GW2_UPSTREAM")
     if env:
         out.append(env)
-    for base in (os.path.join(REPO, ".reference"), REPO, os.path.dirname(REPO)):
+    for base in (os.path.join(REPO_ROOT, ".reference"), REPO, os.path.dirname(REPO)):
         out += [os.path.join(base, "upstream"), os.path.join(base, "game"), base,
                 os.path.join(base, "analysis-repo")]
     return out
@@ -593,7 +594,7 @@ def build():
     ma, dup_a = method_a(b)
     mb = method_b(b)
     mc = method_c(b)
-    wire = parse_wire_spec(os.path.join(REPO, "src", "_scaffold", "protocol.rs"))
+    wire = parse_wire_spec(os.path.join(REPO_ROOT, "src", "_scaffold", "protocol.rs"))
     doc = parse_doc33(os.path.join(REPO, "docs", "07-protocol.md"))
 
     names = sorted(set(wire) | set(doc) | set(ma) | set(mb["events"]))

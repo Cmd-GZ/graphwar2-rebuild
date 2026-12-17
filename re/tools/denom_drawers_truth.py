@@ -34,7 +34,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAIN = os.path.abspath(os.path.join(HERE, ".."))
-REF = os.path.join(MAIN, ".reference")
+REPO_ROOT = os.path.dirname(MAIN)
+REF = os.path.join(REPO_ROOT, ".reference")
 OUT = os.path.join(MAIN, "fixtures", "denom_drawers_math_truth.tsv")
 sys.path.insert(0, HERE)
 import crossarch_emu as ce  # noqa: E402

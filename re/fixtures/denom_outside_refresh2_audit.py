@@ -26,6 +26,7 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO_ROOT = os.path.dirname(ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 DENOM_TSV = os.path.join(ROOT, "fixtures", "denom_outside.tsv")
@@ -115,7 +116,7 @@ def _fn_hits(name):
     """全 `src/` 递归找 `fn <name>` 定义行（跳过注释行）；返回 ["src/x.rs:123", …]。"""
     pat = re.compile(r"\bfn\s+" + re.escape(name) + r"\s*(?:<|\()")
     hits = []
-    for dirpath, _dirs, files in os.walk(os.path.join(ROOT, "src")):
+    for dirpath, _dirs, files in os.walk(os.path.join(REPO_ROOT, "src")):
         for fn in sorted(files):
             if not fn.endswith(".rs"):
                 continue

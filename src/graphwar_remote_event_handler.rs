@@ -37,14 +37,17 @@ impl GraphwarRemoteEventHandler {
         manager.get_leader_connection_id() == Some(connection_id)
     }
 
-    /// Dispatch a server-to-client [`GraphwarEvent`] against the live client module container and event queue.
-    pub fn handle_server_remote_event(
+    /// Dispatch a client-to-server [`GraphwarEvent`] against the live server module container,
+    /// event queue, and reply stream.
+    pub fn handle_client_remote_event<S: std::io::Write>(
+        connection_id: u32,
         event: GraphwarEvent,
+        stream: &mut crate::graphwar_stream_buffer::GraphwarStreamBuffer<S>,
         event_queue: &Rc<RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
         modules: &Weak<RefCell<GraphwarModuleContainer>>,
     ) {
-        let mut host = ServerResponse { event_queue, modules };
-        Self::dispatch_server_response(event, &mut host);
+        let mut host = StreamRequest { stream, event_queue, modules };
+        Self::dispatch_client_request(connection_id, event, &mut host);
     }
 
     /// Apply a server-to-client event across the 41 explicit broadcast arms and 33 diagnostic fallback arms.
@@ -222,17 +225,14 @@ impl GraphwarRemoteEventHandler {
         host.function_set_points(owner_id, points);
     }
 
-    /// Dispatch a client-to-server [`GraphwarEvent`] against the live server module container,
-    /// event queue, and reply stream.
-    pub fn handle_client_remote_event<S: std::io::Write>(
-        connection_id: u32,
+    /// Dispatch a server-to-client [`GraphwarEvent`] against the live client module container and event queue.
+    pub fn handle_server_remote_event(
         event: GraphwarEvent,
-        stream: &mut crate::graphwar_stream_buffer::GraphwarStreamBuffer<S>,
         event_queue: &Rc<RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
         modules: &Weak<RefCell<GraphwarModuleContainer>>,
     ) {
-        let mut host = StreamRequest { stream, event_queue, modules };
-        Self::dispatch_client_request(connection_id, event, &mut host);
+        let mut host = ServerResponse { event_queue, modules };
+        Self::dispatch_server_response(event, &mut host);
     }
 
     /// Validate permissions/ownership and apply a client-to-server request across the 25 explicit

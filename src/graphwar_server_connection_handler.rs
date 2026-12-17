@@ -220,76 +220,6 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
             }));
     }
 
-    /// Broadcasts `event` to every active connection, queueing [`ConnectionRemovedEvent`] on write failure.
-    pub fn forward_event(&mut self, event: &GraphwarEvent) {
-        for (&connection_id, info) in &mut self.connections {
-            if !Self::send(&mut info.stream, event) {
-                self.event_queue
-                    .borrow_mut()
-                    .add_event(GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
-                        connection_id,
-                        reason: None,
-                    }));
-            }
-        }
-    }
-
-    /// Sends a connection-targeted event (`NewConnection`, `BotAdded`, or `ConnectionRemoved`)
-    /// only to the specified recipient if still connected.
-    pub fn forward_connection_specific_event(&mut self, event: &GraphwarEvent) {
-        let id = match *event {
-            GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id })
-            | GraphwarEvent::BotAdded(ge::BotAddedEvent { connection_id, .. })
-            | GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent { connection_id, .. }) => connection_id,
-            _ => panic!("explicit panic"),
-        };
-        let Some(info) = self.connections.get_mut(&id) else {
-            return;
-        };
-        if !Self::send(&mut info.stream, event) {
-            self.queue_removal(id);
-        }
-    }
-
-    /// Forwards the removal notice to the client, shuts down its socket, and clears per-connection state.
-    pub fn handle_connection_removed_event(&mut self, event: &GraphwarEvent) {
-        let GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
-            connection_id: id, ..
-        }) = *event
-        else {
-            panic!("explicit panic")
-        };
-        self.forward_connection_specific_event(event);
-        if let Some(info) = self.connections.remove(&id) {
-            let _ = info.stream.shutdown(Shutdown::Both);
-        }
-        self.last_received.remove(&id);
-        self.ban_list().borrow_mut().by_connection.remove(&id);
-    }
-
-    /// Clears the banned IP set while keeping active `connection_id -> IpAddr` mappings intact.
-    pub fn handle_clear_bans_request_event(&mut self, _event: &GraphwarEvent) {
-        self.ban_list().borrow_mut().banned.clear();
-    }
-
-    /// Adds the target connection's IP address to the ban list unless it matches the leader's IP.
-    pub fn handle_ban_connection_request_event(&mut self, event: &GraphwarEvent) {
-        let GraphwarEvent::BanConnectionRequest(ge::BanConnectionRequestEvent {
-            player_connection_id,
-            leader_connection_id,
-        }) = event
-        else {
-            panic!("explicit panic")
-        };
-        let list = self.ban_list();
-        let mut list = list.borrow_mut();
-        if let Some(&address) = list.by_connection.get(player_connection_id) {
-            if list.by_connection.get(leader_connection_id) != Some(&address) {
-                list.banned.insert(address);
-            }
-        }
-    }
-
     /// Accepts pending connections, drains complete inbound event frames, and disconnects timed-out peers.
     pub fn tick(&mut self) {
         loop {
@@ -346,6 +276,76 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
                 if now > last.wrapping_add(CONNECTION_TIMEOUT) {
                     self.queue_removal(id);
                 }
+            }
+        }
+    }
+
+    /// Forwards the removal notice to the client, shuts down its socket, and clears per-connection state.
+    pub fn handle_connection_removed_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
+            connection_id: id, ..
+        }) = *event
+        else {
+            panic!("explicit panic")
+        };
+        self.forward_connection_specific_event(event);
+        if let Some(info) = self.connections.remove(&id) {
+            let _ = info.stream.shutdown(Shutdown::Both);
+        }
+        self.last_received.remove(&id);
+        self.ban_list().borrow_mut().by_connection.remove(&id);
+    }
+
+    /// Adds the target connection's IP address to the ban list unless it matches the leader's IP.
+    pub fn handle_ban_connection_request_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::BanConnectionRequest(ge::BanConnectionRequestEvent {
+            player_connection_id,
+            leader_connection_id,
+        }) = event
+        else {
+            panic!("explicit panic")
+        };
+        let list = self.ban_list();
+        let mut list = list.borrow_mut();
+        if let Some(&address) = list.by_connection.get(player_connection_id) {
+            if list.by_connection.get(leader_connection_id) != Some(&address) {
+                list.banned.insert(address);
+            }
+        }
+    }
+
+    /// Clears the banned IP set while keeping active `connection_id -> IpAddr` mappings intact.
+    pub fn handle_clear_bans_request_event(&mut self, _event: &GraphwarEvent) {
+        self.ban_list().borrow_mut().banned.clear();
+    }
+
+    /// Sends a connection-targeted event (`NewConnection`, `BotAdded`, or `ConnectionRemoved`)
+    /// only to the specified recipient if still connected.
+    pub fn forward_connection_specific_event(&mut self, event: &GraphwarEvent) {
+        let id = match *event {
+            GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id })
+            | GraphwarEvent::BotAdded(ge::BotAddedEvent { connection_id, .. })
+            | GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent { connection_id, .. }) => connection_id,
+            _ => panic!("explicit panic"),
+        };
+        let Some(info) = self.connections.get_mut(&id) else {
+            return;
+        };
+        if !Self::send(&mut info.stream, event) {
+            self.queue_removal(id);
+        }
+    }
+
+    /// Broadcasts `event` to every active connection, queueing [`ConnectionRemovedEvent`] on write failure.
+    pub fn forward_event(&mut self, event: &GraphwarEvent) {
+        for (&connection_id, info) in &mut self.connections {
+            if !Self::send(&mut info.stream, event) {
+                self.event_queue
+                    .borrow_mut()
+                    .add_event(GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
+                        connection_id,
+                        reason: None,
+                    }));
             }
         }
     }

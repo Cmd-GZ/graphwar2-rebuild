@@ -505,7 +505,7 @@ def main():
     ap.add_argument('--replay', action='append', default=None,
                     help='与 --run 一一对应的冻结回放名；不给就按文件名猜（默认 1793897298）')
     ap.add_argument('--replay-dir',
-                    default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                    default=os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
                                          '.reference', 'replays', 'gw2-replays-snapshot', 'replays'))
     ap.add_argument('--label', action='append', default=None,
                     help='每轮的短标签（可重复；缺省用 JSONL 的父目录名）。'

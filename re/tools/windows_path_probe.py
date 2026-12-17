@@ -254,14 +254,14 @@ def build_adapter(rlib, output, rustc, linker=None):
         command += ["-L", search_path]
     command += ["-o", str(output.resolve())]
     output.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(command, check=True, cwd=ROOT)
+    subprocess.run(command, check=True, cwd=REPO_ROOT)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--original", type=Path, default=ROOT / "gw2/graphwarrust.dll")
+    parser.add_argument("--original", type=Path, default=REPO_ROOT / ".reference/windows/graphwarrust-2.0.60.dll")
     parser.add_argument("--candidate", type=Path, help="compiled isolated windows_path_probe.rs DLL")
-    parser.add_argument("--build-from", type=Path, nargs="?", const=ROOT / "target/release/libgw2_rebuild.rlib",
+    parser.add_argument("--build-from", type=Path, nargs="?", const=REPO_ROOT / "target/release/libgw2_rebuild.rlib",
                         help="link adapter using existing production rlib; defaults to target/release/libgw2_rebuild.rlib")
     parser.add_argument("--rustc", type=Path, default=Path.home() / ".cargo/bin/rustc.exe")
     parser.add_argument("--linker", help="rustc linker for --build-from, e.g. rust-lld.exe with portable Rust")

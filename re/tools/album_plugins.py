@@ -10,12 +10,13 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = ROOT.parent
 ANDROID = '40da25b0e4150be2c15ce97b303f4da4501d7fbb'
 IOS = 'f386a0b4b735d1d2b2201b3dfcf4f8f8903fffc8'
 
 
 def pinned(rev, name, digest):
-    path = ROOT / '.reference/plugins' / rev / name
+    path = REPO_ROOT / '.reference/plugins' / rev / name
     raw = path.read_bytes()
     if sha256(raw).hexdigest() != digest:
         raise ValueError('plugin source hash differs: ' + str(path))
@@ -25,13 +26,13 @@ def pinned(rev, name, digest):
 def check_holder(node, singleton, methods):
     filename = node + '.gd'
     scene = (ROOT / 'recovered-src/main.tscn').read_bytes()
-    assert (ROOT / 'client/scenes/main.tscn').read_bytes() == scene
+    assert (REPO_ROOT / 'client/scenes/main.tscn').read_bytes() == scene
     resource, = re.findall(r'\[ext_resource type="Script" path="res://' + re.escape(filename)
                            + r'" id="([^"]+)"\]', scene.decode())
     block = scene.decode().split(f'[node name="{node}" type="Control" parent="."]\n')[1].split('\n\n')[0]
     assert f'script = ExtResource("{resource}")' in block
     gd = (ROOT / 'recovered-src' / filename).read_bytes()
-    assert (ROOT / 'client/src/views' / filename).read_bytes() == gd
+    assert (REPO_ROOT / 'client/src/views' / filename).read_bytes() == gd
     source = gd.decode()
     assert f'Engine.has_singleton("{singleton}")' in source
     var, = re.findall(r'(\w+) = Engine\.get_singleton\("' + singleton + r'"\)', source)

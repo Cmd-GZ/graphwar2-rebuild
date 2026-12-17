@@ -38,16 +38,17 @@ import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SNAP_DEFAULT = os.path.join(ROOT, ".reference/replays/gw2-replays-snapshot/replays")
+REPO_ROOT = os.path.dirname(ROOT)
+SNAP_DEFAULT = os.path.join(REPO_ROOT, ".reference/replays/gw2-replays-snapshot/replays")
 LIVE = os.path.join(ROOT, "fixtures/protocol_live_frames.jsonl")
 OUT_DEFAULT = os.path.join(ROOT, "fixtures/test_expectation_truth4.tsv")
 
 # x86-64 目标（2026-08-28，stripped；`.text` 的 vaddr - fileoff = 0x1000）
-X86 = os.path.join(ROOT, ".reference/game/libgraphwarrust.so")
+X86 = os.path.join(REPO_ROOT, ".reference/game/libgraphwarrust.so")
 # GraphwarGameStateManager::get_alive_teams（`fixtures/boundary_audit.tsv` v2 唯一锚，640 字节）
 A_ALIVE_TEAMS = 0x473520
 # arm64 Android 2.0.60（未 strip）
-ARM64 = os.path.join(ROOT, ".reference/steam/android-2.0.60/libgraphwarrust.so")
+ARM64 = os.path.join(REPO_ROOT, ".reference/steam/android-2.0.60/libgraphwarrust.so")
 # GraphwarCrashReporter::resolve_default_address（.symtab 真名；980 字节）
 A_RESOLVE = 0x4CA8B4
 # 函数体里两条 `mov w8/w10,#0xa7dc`（llvm-objdump 读出）

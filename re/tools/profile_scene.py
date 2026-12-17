@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from godot_pair import ROOT, isolated_home, pair
+from godot_pair import ROOT, REPO_ROOT, isolated_home, pair
 
 SCRIPT = r'''extends SceneTree
 
@@ -99,7 +99,7 @@ def check(work, program, label, text, variables):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', required=True)
-    parser.add_argument('--client', type=Path, default=ROOT / 'client')
+    parser.add_argument('--client', type=Path, default=REPO_ROOT / 'client')
     args = parser.parse_args()
     with pair(args.client) as (work, original, player):
         (work / 'profile.gd').write_text(SCRIPT)

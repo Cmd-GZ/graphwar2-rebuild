@@ -39,6 +39,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAIN = os.path.abspath(os.path.join(HERE, ".."))
+REPO_ROOT = os.path.dirname(MAIN)
 PLAN = os.path.join(MAIN, "fixtures", "crossarch_plan.txt")
 OUT = os.path.join(MAIN, "fixtures", "crossarch_tables.tsv")
 sys.path.insert(0, HERE)
@@ -228,11 +229,11 @@ def cmp_bytes(lin_bytes, got):
 # --------------------------------------------------------------------------- 主流程
 def run(do_print=False):
     bins_raw, tables, funcs, ctrls = parse_plan()
-    if not all(os.path.exists(os.path.join(MAIN, b['path'])) for b in bins_raw):
+    if not all(os.path.exists(os.path.join(REPO_ROOT, b['path'])) for b in bins_raw):
         raise SystemExit('缺原版二进制（%s）' % MAIN)
     bins = {}
     for b in bins_raw:
-        path = os.path.join(MAIN, b['path'])
+        path = os.path.join(REPO_ROOT, b['path'])
         real = hashlib.sha256(open(path, 'rb').read()).hexdigest()
         if real != b['sha256']:
             raise SystemExit('%s sha256 与预注册不符：%s != %s' % (b['id'], real, b['sha256']))
@@ -441,7 +442,7 @@ def run_controls(L, A, bins):
     t1b = dict(bytes=L.data[off:off + t1['length']])
     r = find_table(L, dict(bytes=t1b['bytes']), A)
     base_diff = cmp_bytes(t1b['bytes'], A.data[r['off']:r['off'] + t1['length']])[0]
-    tmpdir = os.path.join(MAIN, '.agent-work', 'cg', 'wt-t9', '.agent-work', 'ctrl')
+    tmpdir = os.path.join(REPO_ROOT, '.agent-work', 'cg', 'wt-t9', '.agent-work', 'ctrl')
     os.makedirs(tmpdir, exist_ok=True)
     apath = os.path.join(tmpdir, 'libgraphwarrust.ctrl.so')
     shutil.copyfile(A.path, apath)
@@ -486,7 +487,7 @@ def main():
         bins_raw, tables, funcs, ctrls = parse_plan()
         bins = {}
         for b in bins_raw:
-            bins[b['id']] = Bin(b['id'], os.path.join(MAIN, b['path']), b['role'])
+            bins[b['id']] = Bin(b['id'], os.path.join(REPO_ROOT, b['path']), b['role'])
         for c in run_controls(bins['L'], bins['A'], bins):
             print('%s  %-40s 期望=%-30s 实测=%-40s %s' % (c['id'], c['desc'], c['expect'], c['result'], c['verdict']))
         return

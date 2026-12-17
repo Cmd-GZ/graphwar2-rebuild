@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from godot_pair import ROOT, isolated_home, pair
+from godot_pair import ROOT, REPO_ROOT, isolated_home, pair
 
 SCRIPT = Path(__file__).resolve().with_suffix('.gd')
 FIXTURE = ROOT / 'fixtures/input_room_live.jsonl'
@@ -111,7 +111,7 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--check', action='store_true')
     mode.add_argument('--write', action='store_true', help='update the fixture from the Linux original')
-    parser.add_argument('--client', type=Path, default=ROOT / 'client')
+    parser.add_argument('--client', type=Path, default=REPO_ROOT / 'client')
     args = parser.parse_args()
     with pair(args.client) as (work, original, client):
         truth = observe(work, original, True)

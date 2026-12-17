@@ -15,12 +15,13 @@ from unicorn import Uc, UC_ARCH_X86, UC_MODE_64, UC_HOOK_CODE
 from unicorn.x86_const import UC_X86_REG_RDI, UC_X86_REG_RSI, UC_X86_REG_RSP
 
 ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = ROOT.parent
 FIXTURE = ROOT / 'fixtures/entry_change_team_truth.tsv'
 SHA256 = '9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187'
 
 
 def original_code():
-    data = (ROOT / '.reference/upstream/libgraphwarrust.so').read_bytes()
+    data = (REPO_ROOT / '.reference/upstream/libgraphwarrust.so').read_bytes()
     assert hashlib.sha256(data).hexdigest() == SHA256, 'wrong original binary'
     phoff = struct.unpack_from('<Q', data, 32)[0]
     phsize, phnum = struct.unpack_from('<HH', data, 54)

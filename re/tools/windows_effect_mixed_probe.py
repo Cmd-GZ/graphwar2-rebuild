@@ -256,7 +256,7 @@ def parent(sample, fixture, record):
         command = [sys.executable, "-I", "-X", "utf8", str(Path(__file__).resolve()),
                    "--worker", str(kind), "--sample", str(sample.resolve())]
         completed = subprocess.run(command, check=False, capture_output=True,
-                                   text=True, encoding="utf-8", timeout=60, cwd=ROOT)
+                                   text=True, encoding="utf-8", timeout=60, cwd=REPO_ROOT)
         if completed.returncode:
             raise RuntimeError("isolated kind%d worker failed exit=%d stdout=%s stderr=%s" %
                                (kind, completed.returncode, completed.stdout[-4000:], completed.stderr[-4000:]))
@@ -315,7 +315,7 @@ def parent(sample, fixture, record):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--sample", type=Path, default=ROOT / "gw2/graphwarrust.dll")
+    parser.add_argument("--sample", type=Path, default=REPO_ROOT / ".reference/windows/graphwarrust-2.0.60.dll")
     parser.add_argument("--fixture", type=Path, default=FIXTURE)
     parser.add_argument("--record", action="store_true", help="create only the new mixed-uniform fixture after all checks pass")
     parser.add_argument("--worker", type=int, choices=range(4), help=argparse.SUPPRESS)

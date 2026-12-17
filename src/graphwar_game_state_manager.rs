@@ -350,49 +350,46 @@ impl GraphwarGameStateManager {
             .current_tick
     }
 
-    /// Checks `LifeState` and `TeamTable` to determine whether `(Team1, Team2)` each have at least one living entity.
-    /// Both soldiers and targets are tracked in `LifeState` and keep their assigned team alive.
-    pub fn get_alive_teams(&self) -> (bool, bool) {
-        let teams = self.get_module::<TeamTable>();
-        let life = self.get_module::<LifeState>();
-        let ids = life.borrow().get_all_entities();
-        let mut alive = [false; 2];
-        for id in ids {
-            let life = life.borrow();
-            if life.get_alive(id) == Some(true) {
-                if let Some(team) = teams.borrow().get_team(id) {
-                    alive[team.as_byte() as usize] = true;
-                }
-            }
-        }
-        (alive[0], alive[1])
+    /// Updates `turn_limit` and emits `TurnLimitInfo`.
+    pub fn set_turn_limit(&mut self, limit: Option<u32>) {
+        self.turn_limit = limit;
+        self.emit(GraphwarEvent::TurnLimitInfo(ge::TurnLimitInfoEvent {
+            turn_limit: limit,
+        }));
     }
 
-    /// Fires callbacks scheduled for `current_tick`, triggers server auto-fire on turn timeout,
-    /// and returns the server from `EndingGame` to `Setup` once `return_to_setup_tick` elapses.
-    pub fn handle_tick(&mut self, event: &GraphwarEvent) {
-        let &GraphwarEvent::Tick(ge::TickEvent { current_tick }) = event else {
-            panic!()
-        };
-        if let Some(callbacks) = self.pending_tick_triggers.remove(&current_tick) {
-            for mut callback in callbacks {
-                callback(self);
-            }
-        }
-        if self.state == GameState::WaitingForFunctions {
-            let end = self.get_module::<TurnManager>().borrow().server_deadline();
-            if end.is_some_and(|end| current_tick >= end) && self.is_server {
-                self.fire_functions();
-            }
-        }
-        if self.is_server
-            && self
-                .return_to_setup_tick
-                .is_some_and(|end| current_tick > end)
-        {
-            self.return_to_setup_tick = None;
-            self.set_state(GameState::Setup);
-        }
+    /// Schedules the end-of-turn callback at `trigger_tick` to increment turn count, evaluate win/limit
+    /// conditions, optionally revive surviving target sets, or advance to the next turn.
+    pub fn queue_end_turn_trigger(&mut self, trigger_tick: u32) {
+        self.pending_tick_triggers
+            .entry(trigger_tick)
+            .or_default()
+            .push(Box::new(|gsm| {
+                gsm.set_turn_count(gsm.turn_count.wrapping_add(1));
+                let at_limit = gsm.turn_limit.is_some_and(|limit| gsm.turn_count >= limit);
+                let (first, second) = gsm.get_alive_teams();
+                if at_limit || !first || !second {
+                    gsm.set_state(GameState::EndingGame);
+                    gsm.return_to_setup_tick =
+                        Some(gsm.current_tick().wrapping_add(ENDING_TO_SETUP_DELAY_TICKS));
+                    return;
+                }
+                if gsm.reset_targets_on_partial_hit {
+                    let targets = gsm.get_module::<GraphwarTargetManager>();
+                    let life = gsm.get_module::<LifeState>();
+                    let any_alive = targets
+                        .borrow()
+                        .get_all_targets()
+                        .any(|&id| life.borrow().get_alive(id) == Some(true));
+                    if any_alive {
+                        for &id in targets.borrow().get_all_targets() {
+                            life.borrow_mut().set_alive(id, true, None);
+                        }
+                    }
+                }
+                gsm.get_module::<TurnManager>().borrow().next_turn();
+                gsm.set_state(GameState::WaitingForFunctions);
+            }));
     }
 
     /// Handles a lobby start request when currently in `Setup`.
@@ -402,17 +399,33 @@ impl GraphwarGameStateManager {
         }
     }
 
-    /// Generates a new random level and starts the match if both teams are populated and no removals are pending.
-    pub fn setup_and_start_game(&mut self) {
-        if !self.can_start() {
+    /// Admits a new connection during unlocked `Setup` if below `MAX_PLAYERS` (sending `GameStateInfo`
+    /// and `GameNameInfo`), kicks it with `ConnectionRemoved` if locked or not in `Setup`, and silently
+    /// ignores it when the room already has 10 players.
+    pub fn handle_new_connection_event(&mut self, event: &GraphwarEvent) {
+        let &GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id }) = event else {
+            panic!()
+        };
+        if self.state != GameState::Setup || self.lock {
+            self.emit(GraphwarEvent::ConnectionRemoved(
+                ge::ConnectionRemovedEvent {
+                    connection_id,
+                    reason: None,
+                },
+            ));
             return;
         }
-        let generator = crate::graphwar_level_generator::GraphwarLevelGenerator {
-            container: self.container.clone(),
-            event_queue: self.event_queue.clone(),
-        };
-        generator.generate_level();
-        self.start_game();
+        let players = self.get_module::<GraphwarPlayerManager>();
+        if players.borrow().get_num_players() >= MAX_PLAYERS as u32 {
+            return;
+        }
+        self.emit(GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent {
+            game_state: self.state,
+        }));
+        self.emit(GraphwarEvent::GameNameInfo(ge::GameNameInfoEvent {
+            game_name: self.game_name.clone(),
+        }));
+        self.players.push(connection_id);
     }
 
     /// Resets entity life states, clears functions, initializes player and soldier turn queues, and enters `WaitingForFunctions`.
@@ -447,26 +460,18 @@ impl GraphwarGameStateManager {
         let turns = self.get_module::<TurnManager>();
         {
             let mut turns = turns.borrow_mut();
-            turns.initialize_players_turns();
-            turns.initialize_soldiers_turns();
+            turns.initialize_turns();
             turns.next_turn();
         }
         self.set_state(GameState::WaitingForFunctions);
     }
 
-    pub fn fire_functions(&mut self) -> FireFunctionsPlan {
-        self.fire_functions_on_container(
-            self.current_tick(),
-            &self.get_module::<TurnManager>().borrow(),
-            &self.get_module::<TeamTable>().borrow(),
-            &self.get_module::<GraphwarPlanePosManager>().borrow(),
-            &mut self.get_module::<GraphwarObstacleManager>().borrow_mut(),
-            &mut self.get_module::<LifeState>().borrow_mut(),
-            &mut self.get_module::<GraphwarFunctionManager>().borrow_mut(),
-            &self.get_module::<GraphwarModeManager>().borrow(),
-            &self.get_module::<GraphwarEntityEffectManager>().borrow(),
-            &mut self.get_module::<GraphwarEffectManager>().borrow_mut(),
-        )
+    /// Updates the room name and emits `GameNameInfo`.
+    pub fn set_name(&mut self, name: String) {
+        self.game_name = name;
+        self.emit(GraphwarEvent::GameNameInfo(ge::GameNameInfoEvent {
+            game_name: self.game_name.clone(),
+        }));
     }
 
     /// Records `FunctionsCalculated` confirmation from `connection_id` during `SynchronizingResults`,
@@ -479,16 +484,30 @@ impl GraphwarGameStateManager {
         self.sync_waiting.is_empty().then(|| self.execute_results())
     }
 
-    pub fn execute_results(&mut self) -> ExecuteResultsPlan {
-        self.execute_results_on_container(
-            self.current_tick(),
-            &mut self.get_module::<GraphwarFunctionManager>().borrow_mut(),
-            &mut self.get_module::<GraphwarObstacleManager>().borrow_mut(),
-            &mut self.get_module::<LifeState>().borrow_mut(),
-            &self.get_module::<GraphwarPlanePosManager>().borrow(),
-            &self.get_module::<GraphwarEntityEffectManager>().borrow(),
-            &mut self.get_module::<GraphwarEffectManager>().borrow_mut(),
-        )
+    /// Updates the game state, emits `GameStateInfo`, refreshes `pending_fire` on `WaitingForFunctions`
+    /// and `SynchronizingResults`, and computes `winner` on `EndingGame`.
+    pub fn set_state(&mut self, state: GraphwarGameState) {
+        self.state = state;
+        self.emit(GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent {
+            game_state: state,
+        }));
+        match state {
+            GameState::WaitingForFunctions | GameState::SynchronizingResults => {
+                self.pending_fire = self
+                    .get_module::<TurnManager>()
+                    .borrow()
+                    .get_current_turn_soldiers();
+            }
+            GameState::EndingGame => {
+                let (a, b) = self.get_alive_teams();
+                self.winner = Some(GraphwarGameResult::from_alive(
+                    a,
+                    b,
+                    self.turn_limit.is_some(),
+                ));
+            }
+            _ => {}
+        }
     }
 
     fn get_module<M: 'static>(&self) -> Rc<RefCell<M>> {
@@ -548,30 +567,19 @@ impl GraphwarGameStateManager {
         self.state
     }
 
-    /// Updates the game state, emits `GameStateInfo`, refreshes `pending_fire` on `WaitingForFunctions`
-    /// and `SynchronizingResults`, and computes `winner` on `EndingGame`.
-    pub fn set_state(&mut self, state: GraphwarGameState) {
-        self.state = state;
-        self.emit(GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent {
-            game_state: state,
-        }));
-        match state {
-            GameState::WaitingForFunctions | GameState::SynchronizingResults => {
-                self.pending_fire = self
-                    .get_module::<TurnManager>()
-                    .borrow()
-                    .get_current_turn_soldiers();
-            }
-            GameState::EndingGame => {
-                let (a, b) = self.get_alive_teams();
-                self.winner = Some(GraphwarGameResult::from_alive(
-                    a,
-                    b,
-                    self.turn_limit.is_some(),
-                ));
-            }
-            _ => {}
-        }
+    pub fn fire_functions(&mut self) -> FireFunctionsPlan {
+        self.fire_functions_on_container(
+            self.current_tick(),
+            &self.get_module::<TurnManager>().borrow(),
+            &self.get_module::<TeamTable>().borrow(),
+            &self.get_module::<GraphwarPlanePosManager>().borrow(),
+            &mut self.get_module::<GraphwarObstacleManager>().borrow_mut(),
+            &mut self.get_module::<LifeState>().borrow_mut(),
+            &mut self.get_module::<GraphwarFunctionManager>().borrow_mut(),
+            &self.get_module::<GraphwarModeManager>().borrow(),
+            &self.get_module::<GraphwarEntityEffectManager>().borrow(),
+            &mut self.get_module::<GraphwarEffectManager>().borrow_mut(),
+        )
     }
 
     /// Sets the disconnection reason without emitting an event.
@@ -584,12 +592,16 @@ impl GraphwarGameStateManager {
         self.disconnection_reason()
     }
 
-    /// Updates `turn_limit` and emits `TurnLimitInfo`.
-    pub fn set_turn_limit(&mut self, limit: Option<u32>) {
-        self.turn_limit = limit;
-        self.emit(GraphwarEvent::TurnLimitInfo(ge::TurnLimitInfoEvent {
-            turn_limit: limit,
-        }));
+    pub fn execute_results(&mut self) -> ExecuteResultsPlan {
+        self.execute_results_on_container(
+            self.current_tick(),
+            &mut self.get_module::<GraphwarFunctionManager>().borrow_mut(),
+            &mut self.get_module::<GraphwarObstacleManager>().borrow_mut(),
+            &mut self.get_module::<LifeState>().borrow_mut(),
+            &self.get_module::<GraphwarPlanePosManager>().borrow(),
+            &self.get_module::<GraphwarEntityEffectManager>().borrow(),
+            &mut self.get_module::<GraphwarEffectManager>().borrow_mut(),
+        )
     }
 
     pub fn turn_limit_opt(&self) -> Option<u32> {
@@ -608,138 +620,229 @@ impl GraphwarGameStateManager {
         self.turn_count
     }
 
+    /// Fires callbacks scheduled for `current_tick`, triggers server auto-fire on turn timeout,
+    /// and returns the server from `EndingGame` to `Setup` once `return_to_setup_tick` elapses.
+    pub fn handle_tick(&mut self, event: &GraphwarEvent) {
+        let &GraphwarEvent::Tick(ge::TickEvent { current_tick }) = event else {
+            panic!()
+        };
+        if let Some(callbacks) = self.pending_tick_triggers.remove(&current_tick) {
+            for mut callback in callbacks {
+                callback(self);
+            }
+        }
+        if self.state == GameState::WaitingForFunctions {
+            let end = self.get_module::<TurnManager>().borrow().server_deadline();
+            if end.is_some_and(|end| current_tick >= end) && self.is_server {
+                self.fire_functions();
+            }
+        }
+        if self.is_server
+            && self
+                .return_to_setup_tick
+                .is_some_and(|end| current_tick > end)
+        {
+            self.return_to_setup_tick = None;
+            self.set_state(GameState::Setup);
+        }
+    }
+
+    /// Allocates a new player entity for `connection_id` during `Setup` if below `MAX_PLAYERS`,
+    /// assigning them to the less-populated team and allocating a team color.
+    pub fn request_new_player(&mut self, connection_id: u32) -> Option<u32> {
+        if self.state != GameState::Setup {
+            return None;
+        }
+        let players = self.get_module::<GraphwarPlayerManager>();
+        if players.borrow().get_num_players() >= MAX_PLAYERS as u32 {
+            return None;
+        }
+        let id = players.borrow_mut().add_new_player(connection_id);
+        let teams = self.get_module::<TeamTable>();
+        let team = teams.borrow().get_most_empty_team();
+        teams.borrow_mut().add_to_team(id, team);
+        let colors = self.get_module::<GraphwarColorManager>();
+        colors.borrow_mut().add_team_color(id, team);
+        Some(id)
+    }
+
+    /// Switches `player_id` and all of their soldiers to the opposing team and assigns a new team color during `Setup`.
+    pub fn request_change_team(&mut self, player_id: u32) {
+        if self.state != GameState::Setup {
+            return;
+        }
+        let teams = self.get_module::<TeamTable>();
+        let Some(team) = teams.borrow_mut().get_team(player_id) else {
+            return;
+        };
+        let to = team.other();
+        teams.borrow_mut().add_to_team(player_id, to);
+        let colors = self.get_module::<GraphwarColorManager>();
+        colors.borrow_mut().add_team_color(player_id, to);
+        let soldiers = self.get_module::<SoldierTable>();
+        for id in soldiers.borrow().get_soldiers_from_owner(player_id) {
+            teams.borrow_mut().add_to_team(id, to);
+        }
+    }
+
+    /// Removes `player_id` during `Setup`, emitting `BanConnectionRequest` if owned by a non-leader connection.
+    pub fn request_remove_player(&mut self, player_id: u32) {
+        if self.state != GameState::Setup {
+            return;
+        }
+        let players = self.get_module::<GraphwarPlayerManager>();
+        let owner = players.borrow().get_player_connection_id(player_id);
+        let leader = players.borrow().get_leader_connection_id();
+        if let (Some(conn), Some(min)) = (owner, leader) {
+            if conn != min {
+                self.emit(GraphwarEvent::BanConnectionRequest(
+                    ge::BanConnectionRequestEvent {
+                        player_connection_id: conn,
+                        leader_connection_id: min,
+                    },
+                ));
+            }
+        }
+        self.removed_entities.push(player_id);
+        self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+            entity_id: player_id,
+        }));
+    }
+
+    /// Adjusts `player_id`'s soldier count to `want` during `Setup` by adding or removing soldiers.
+    pub fn set_player_num_soldiers(&mut self, player_id: u32, want: u32) {
+        if self.state != GameState::Setup {
+            return;
+        }
+        let soldiers = self.get_module::<SoldierTable>();
+        let have = soldiers.borrow().get_soldiers_from_owner(player_id).len();
+        let want = want as usize;
+        for _ in have..want {
+            self.add_soldier_to_player(player_id);
+        }
+        for _ in want..have {
+            self.remove_soldier_from_player(player_id);
+        }
+    }
+
+    /// Cycles the axis display mode during `Setup`.
+    pub fn request_axis_mode_change(&mut self) {
+        if self.state != GameState::Setup {
+            return;
+        }
+        let modes = self.get_module::<GraphwarModeManager>();
+        let next = AXIS_MODE_CHANGE[modes.borrow().get_axis_mode() as usize];
+        modes.borrow_mut().set_axis_mode(next);
+    }
+
+    /// Toggles between normal and differential-equation function modes during `Setup`.
+    pub fn request_function_mode_change(&mut self) {
+        if self.state != GameState::Setup {
+            return;
+        }
+        let modes = self.get_module::<GraphwarModeManager>();
+        let next = match modes.borrow().get_function_mode() {
+            FunctionMode::NormalFunction => FunctionMode::DiffEqFunction,
+            FunctionMode::DiffEqFunction => FunctionMode::NormalFunction,
+        };
+        modes.borrow_mut().set_function_mode(next);
+    }
+
+    /// Returns `true` if both teams have at least one soldier or target and `removed_entities` is empty.
+    pub(crate) fn can_start(&self) -> bool {
+        let teams = self.get_module::<TeamTable>();
+        let soldiers = self.get_module::<SoldierTable>();
+        let targets = self.get_module::<GraphwarTargetManager>();
+        let mut present = [false; 2];
+        let mut visit = |id| {
+            if let Some(team) = teams.borrow().get_team(id) {
+                present[team as usize] = true;
+            }
+        };
+        for &id in soldiers.borrow().get_all_soldiers() {
+            visit(id);
+        }
+        for &id in targets.borrow().get_all_targets() {
+            visit(id);
+        }
+        drop((targets, soldiers, teams));
+        present[0] && present[1] && self.removed_entities.is_empty()
+    }
+
+    /// Toggles between sequential and simultaneous turns during `Setup`.
+    pub fn request_turn_mode_change(&mut self) {
+        if self.state != GameState::Setup {
+            return;
+        }
+        let turns = self.get_module::<TurnManager>();
+        let next = match turns.borrow().get_turn_mode() {
+            TurnMode::SequentialTurns => TurnMode::SimultaneousTurns,
+            TurnMode::SimultaneousTurns => TurnMode::SequentialTurns,
+        };
+        turns.borrow_mut().set_turn_mode(next);
+    }
+
+    /// Cycles the turn timer mode during `Setup`.
+    pub fn request_time_mode_change(&mut self) {
+        if self.state != GameState::Setup {
+            return;
+        }
+        let modes = self.get_module::<GraphwarModeManager>();
+        let next = TIME_MODE_CHANGE[modes.borrow().get_time_mode() as usize];
+        modes.borrow_mut().set_time_mode(next);
+    }
+
     /// Updates the room lock flag and emits `LockInfo` unconditionally.
     pub fn set_lock(&mut self, lock: bool) {
         self.lock = lock;
         self.emit(GraphwarEvent::LockInfo(ge::LockInfoEvent { lock }));
     }
 
-    /// Updates the room name and emits `GameNameInfo`.
-    pub fn set_name(&mut self, name: String) {
-        self.game_name = name;
-        self.emit(GraphwarEvent::GameNameInfo(ge::GameNameInfoEvent {
-            game_name: self.game_name.clone(),
-        }));
-    }
-
-    /// Assigns `EffectType::Ash` to all soldiers owned by `entity_id` when its skin has the bot prefix.
-    pub fn handle_graphics_info(&mut self, event: &GraphwarEvent) {
-        let GraphwarEvent::SkinGraphicsInfo(ge::SkinGraphicsInfoEvent {
-            entity_id,
-            graphics_str,
-        }) = event
-        else {
-            panic!()
-        };
-        if !graphics_str.starts_with(BOT_SKIN_PREFIX) {
+    /// Generates a new random level and starts the match if both teams are populated and no removals are pending.
+    pub fn setup_and_start_game(&mut self) {
+        if !self.can_start() {
             return;
         }
-        let soldiers = self.get_module::<SoldierTable>();
-        let effects = self.get_module::<GraphwarEntityEffectManager>();
-        let soldiers = soldiers.borrow();
-        for sid in soldiers.get_soldiers_from_owner(*entity_id) {
-            effects.borrow_mut().set_entity_effect(sid, EffectType::Ash);
-        }
-    }
-
-    /// Cleans up `removed_entities`, spawns `Death` effects for living soldiers owned by `entity_id`,
-    /// removes `entity_id` from `pending_fire`, and triggers `fire_functions` if no pending shooters remain.
-    pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
-        let &GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
-            panic!()
+        let generator = crate::graphwar_level_generator::GraphwarLevelGenerator {
+            container: self.container.clone(),
+            event_queue: self.event_queue.clone(),
         };
-        self.removed_entities.retain(|&id| id != entity_id);
-        let soldiers = self.get_module::<SoldierTable>();
-        let life = self.get_module::<LifeState>();
-        let effects = self.get_module::<GraphwarEffectManager>();
-        let positions = self.get_module::<GraphwarPlanePosManager>();
-        let clock = self.get_module::<GraphwarTickHandler>();
-        {
-            let soldiers = soldiers.borrow();
-            for sid in soldiers.get_soldiers_from_owner(entity_id) {
-                let life = life.borrow();
-                if life.get_alive(sid) != Some(true) {
-                    continue;
-                }
-                let positions = positions.borrow();
-                if let Some(pos) = positions.get_position(sid) {
-                    let tick = clock.borrow().current_tick;
-                    let mut effects = effects.borrow_mut();
-                    effects.add_new_effect((pos.pos_x, pos.pos_y), EffectType::Death, tick);
-                }
-            }
-        }
-        self.pending_fire.retain(|&id| id != entity_id);
-        if self.pending_fire.is_empty()
-            && self.is_server
-            && self.state == GameState::WaitingForFunctions
-        {
-            self.fire_functions();
-        }
+        generator.generate_level();
+        self.start_game();
     }
-
-    /// Schedules the end-of-turn callback at `trigger_tick` to increment turn count, evaluate win/limit
-    /// conditions, optionally revive surviving target sets, or advance to the next turn.
-    pub fn queue_end_turn_trigger(&mut self, trigger_tick: u32) {
-        self.pending_tick_triggers
-            .entry(trigger_tick)
-            .or_default()
-            .push(Box::new(|gsm| {
-                gsm.set_turn_count(gsm.turn_count.wrapping_add(1));
-                let at_limit = gsm.turn_limit.is_some_and(|limit| gsm.turn_count >= limit);
-                let (first, second) = gsm.get_alive_teams();
-                if at_limit || !first || !second {
-                    gsm.set_state(GameState::EndingGame);
-                    gsm.return_to_setup_tick =
-                        Some(gsm.current_tick().wrapping_add(ENDING_TO_SETUP_DELAY_TICKS));
-                    return;
-                }
-                if gsm.reset_targets_on_partial_hit {
-                    let targets = gsm.get_module::<GraphwarTargetManager>();
-                    let life = gsm.get_module::<LifeState>();
-                    let any_alive = targets
-                        .borrow()
-                        .get_all_targets()
-                        .any(|&id| life.borrow().get_alive(id) == Some(true));
-                    if any_alive {
-                        for &id in targets.borrow().get_all_targets() {
-                            life.borrow_mut().set_alive(id, true, None);
-                        }
-                    }
-                }
-                gsm.get_module::<TurnManager>().borrow().next_turn();
-                gsm.set_state(GameState::WaitingForFunctions);
+    /// Queues `EntityRemoved` for every currently registered player entity.
+    pub fn remove_all_players(&mut self, players: &GraphwarPlayerManager) -> Vec<Event> {
+        let ids: Vec<u32> = players.get_all_players().copied().collect();
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            self.removed_entities.push(id);
+            self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+                entity_id: id,
             }));
+            out.push(Event::EntityRemoved);
+        }
+        out
     }
 
-    /// Admits a new connection during unlocked `Setup` if below `MAX_PLAYERS` (sending `GameStateInfo`
-    /// and `GameNameInfo`), kicks it with `ConnectionRemoved` if locked or not in `Setup`, and silently
-    /// ignores it when the room already has 10 players.
-    pub fn handle_new_connection_event(&mut self, event: &GraphwarEvent) {
-        let &GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id }) = event else {
-            panic!()
-        };
-        if self.state != GameState::Setup || self.lock {
-            self.emit(GraphwarEvent::ConnectionRemoved(
-                ge::ConnectionRemovedEvent {
-                    connection_id,
-                    reason: None,
-                },
-            ));
-            return;
+    pub(crate) fn register_skip_vote(&mut self, entity_id: u32, message: &str) -> SkipVote {
+        if message != "-skip" || !self.is_server {
+            return SkipVote::Ignored;
         }
-        let players = self.get_module::<GraphwarPlayerManager>();
-        if players.borrow().get_num_players() >= MAX_PLAYERS as u32 {
-            return;
+        if !self.skip_votes.contains(&entity_id) {
+            self.skip_votes.push(entity_id);
         }
-        self.emit(GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent {
-            game_state: self.state,
-        }));
-        self.emit(GraphwarEvent::GameNameInfo(ge::GameNameInfoEvent {
-            game_name: self.game_name.clone(),
-        }));
-        self.players.push(connection_id);
+        if self.players.iter().all(|p| self.skip_votes.contains(p))
+            && self.state == GameState::WaitingForFunctions
+            && !self.game_name.starts_with("Level")
+        {
+            SkipVote::AllVoted
+        } else {
+            SkipVote::Recorded
+        }
     }
+}
+
+impl GraphwarGameStateManager {
 
     /// Removes all players owned by a disconnected connection, advances synchronization if no awaited
     /// connections remain, and emits `ClearBansRequest` if the departing connection was the room leader.
@@ -771,273 +874,10 @@ impl GraphwarGameStateManager {
         }
     }
 
-    /// Returns `true` if both teams have at least one soldier or target and `removed_entities` is empty.
-    pub(crate) fn can_start(&self) -> bool {
-        let teams = self.get_module::<TeamTable>();
-        let soldiers = self.get_module::<SoldierTable>();
-        let targets = self.get_module::<GraphwarTargetManager>();
-        let mut present = [false; 2];
-        let mut visit = |id| {
-            if let Some(team) = teams.borrow().get_team(id) {
-                present[team as usize] = true;
-            }
-        };
-        for &id in soldiers.borrow().get_all_soldiers() {
-            visit(id);
-        }
-        for &id in targets.borrow().get_all_targets() {
-            visit(id);
-        }
-        drop((targets, soldiers, teams));
-        present[0] && present[1] && self.removed_entities.is_empty()
-    }
-
-    /// Cycles the axis display mode during `Setup`.
-    pub fn request_axis_mode_change(&mut self) {
-        if self.state != GameState::Setup {
-            return;
-        }
-        let modes = self.get_module::<GraphwarModeManager>();
-        let next = AXIS_MODE_CHANGE[modes.borrow().get_axis_mode() as usize];
-        modes.borrow_mut().set_axis_mode(next);
-    }
-
-    /// Cycles the turn timer mode during `Setup`.
-    pub fn request_time_mode_change(&mut self) {
-        if self.state != GameState::Setup {
-            return;
-        }
-        let modes = self.get_module::<GraphwarModeManager>();
-        let next = TIME_MODE_CHANGE[modes.borrow().get_time_mode() as usize];
-        modes.borrow_mut().set_time_mode(next);
-    }
-
-    /// Toggles between sequential and simultaneous turns during `Setup`.
-    pub fn request_turn_mode_change(&mut self) {
-        if self.state != GameState::Setup {
-            return;
-        }
-        let turns = self.get_module::<TurnManager>();
-        let next = match turns.borrow().get_turn_mode() {
-            TurnMode::SequentialTurns => TurnMode::SimultaneousTurns,
-            TurnMode::SimultaneousTurns => TurnMode::SequentialTurns,
-        };
-        turns.borrow_mut().set_turn_mode(next);
-    }
-
-    /// Toggles between normal and differential-equation function modes during `Setup`.
-    pub fn request_function_mode_change(&mut self) {
-        if self.state != GameState::Setup {
-            return;
-        }
-        let modes = self.get_module::<GraphwarModeManager>();
-        let next = match modes.borrow().get_function_mode() {
-            FunctionMode::NormalFunction => FunctionMode::DiffEqFunction,
-            FunctionMode::DiffEqFunction => FunctionMode::NormalFunction,
-        };
-        modes.borrow_mut().set_function_mode(next);
-    }
-
-    /// Processes `-skip` chat votes on the server and regenerates/restarts the match once all players agree.
-    pub fn handle_chat_message(&mut self, event: &GraphwarEvent) {
-        let GraphwarEvent::ChatMessage(ge::ChatMessageEvent { entity_id, message }) = event else {
-            panic!()
-        };
-        if self.register_skip_vote(*entity_id, message) == SkipVote::AllVoted {
-            self.setup_and_start_game();
-        }
-    }
-
-    pub(crate) fn register_skip_vote(&mut self, entity_id: u32, message: &str) -> SkipVote {
-        if message != "-skip" || !self.is_server {
-            return SkipVote::Ignored;
-        }
-        if !self.skip_votes.contains(&entity_id) {
-            self.skip_votes.push(entity_id);
-        }
-        if self.players.iter().all(|p| self.skip_votes.contains(p))
-            && self.state == GameState::WaitingForFunctions
-            && !self.game_name.starts_with("Level")
-        {
-            SkipVote::AllVoted
-        } else {
-            SkipVote::Recorded
-        }
-    }
-}
-
-impl GraphwarGameStateManager {
-    /// Queues `EntityRemoved` for every currently registered player entity.
-    pub fn remove_all_players(&mut self, players: &GraphwarPlayerManager) -> Vec<Event> {
-        let ids: Vec<u32> = players.get_all_players().copied().collect();
-        let mut out = Vec::with_capacity(ids.len());
-        for id in ids {
-            self.removed_entities.push(id);
-            self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
-                entity_id: id,
-            }));
-            out.push(Event::EntityRemoved);
-        }
-        out
-    }
-
     /// Removes one soldier from `player_id` when in `Setup`.
     pub fn request_remove_soldier(&mut self, player_id: u32) {
         if self.state == GameState::Setup {
             self.remove_soldier_from_player(player_id);
-        }
-    }
-
-    /// Queues `EntityRemoved` for the last soldier collected for `player_id`, if any.
-    pub fn remove_soldier_from_player(&mut self, player_id: u32) {
-        let soldiers = self.get_module::<SoldierTable>();
-        let owned = soldiers.borrow().get_soldiers_from_owner(player_id);
-        if let Some(&last) = owned.last() {
-            self.removed_entities.push(last);
-            self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
-                entity_id: last,
-            }));
-        }
-    }
-
-    /// Adjusts `player_id`'s soldier count to `want` during `Setup` by adding or removing soldiers.
-    pub fn set_player_num_soldiers(&mut self, player_id: u32, want: u32) {
-        if self.state != GameState::Setup {
-            return;
-        }
-        let soldiers = self.get_module::<SoldierTable>();
-        let have = soldiers.borrow().get_soldiers_from_owner(player_id).len();
-        let want = want as usize;
-        for _ in have..want {
-            self.add_soldier_to_player(player_id);
-        }
-        for _ in want..have {
-            self.remove_soldier_from_player(player_id);
-        }
-    }
-
-    /// Removes `player_id` during `Setup`, emitting `BanConnectionRequest` if owned by a non-leader connection.
-    pub fn request_remove_player(&mut self, player_id: u32) {
-        if self.state != GameState::Setup {
-            return;
-        }
-        let players = self.get_module::<GraphwarPlayerManager>();
-        let owner = players.borrow().get_player_connection_id(player_id);
-        let leader = players.borrow().get_leader_connection_id();
-        if let (Some(conn), Some(min)) = (owner, leader) {
-            if conn != min {
-                self.emit(GraphwarEvent::BanConnectionRequest(
-                    ge::BanConnectionRequestEvent {
-                        player_connection_id: conn,
-                        leader_connection_id: min,
-                    },
-                ));
-            }
-        }
-        self.removed_entities.push(player_id);
-        self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
-            entity_id: player_id,
-        }));
-    }
-
-    /// Marks all pending shooters owned by `player_id` as fired during `WaitingForFunctions`
-    /// and triggers `fire_functions` on the server once `pending_fire` becomes empty.
-    pub fn request_fire_function(&mut self, player_id: u32) -> bool {
-        if self.state != GameState::WaitingForFunctions {
-            return false;
-        }
-        let soldiers = self.get_module::<SoldierTable>();
-        self.pending_fire.retain(|&soldier_id| {
-            let soldiers = soldiers.borrow();
-            if soldiers.get_soldier_owner(soldier_id) != Some(player_id) {
-                return true;
-            }
-            self.event_queue
-                .borrow_mut()
-                .add_event(GraphwarEvent::FunctionFire(ge::FunctionFireEvent {
-                    soldier_id,
-                }));
-            false
-        });
-
-        if self.pending_fire.is_empty() && self.is_server {
-            self.fire_functions();
-            true
-        } else {
-            false
-        }
-    }
-
-    /// Removes `owner_id` from `pending_fire` when `FunctionPoints` arrives during result calculation
-    /// or synchronization, emitting `FunctionsCalculated` once all expected trajectories are received.
-    pub fn handle_function_points(&mut self, event: &GraphwarEvent) {
-        let &GraphwarEvent::FunctionPoints(ge::FunctionPointsEvent { owner_id, .. }) = event else {
-            panic!()
-        };
-        if matches!(
-            self.state,
-            GameState::CalculatingResults | GameState::SynchronizingResults
-        ) {
-            self.pending_fire.retain(|&id| id != owner_id);
-            if self.pending_fire.is_empty() {
-                self.emit(GraphwarEvent::FunctionsCalculated(
-                    ge::FunctionsCalculatedEvent {},
-                ));
-            }
-        }
-    }
-
-    /// Removes `soldier_id` from `pending_fire` and unconditionally broadcasts `FunctionFire`.
-    pub fn report_fired_function(&mut self, soldier_id: u32) -> Vec<Event> {
-        self.pending_fire.retain(|&x| x != soldier_id);
-        self.emit(GraphwarEvent::FunctionFire(ge::FunctionFireEvent {
-            soldier_id,
-        }));
-        vec![Event::FunctionFire]
-    }
-
-    /// Switches `player_id` and all of their soldiers to the opposing team and assigns a new team color during `Setup`.
-    pub fn request_change_team(&mut self, player_id: u32) {
-        if self.state != GameState::Setup {
-            return;
-        }
-        let teams = self.get_module::<TeamTable>();
-        let Some(team) = teams.borrow_mut().get_team(player_id) else {
-            return;
-        };
-        let to = team.other();
-        teams.borrow_mut().add_to_team(player_id, to);
-        let colors = self.get_module::<GraphwarColorManager>();
-        colors.borrow_mut().add_team_color(player_id, to);
-        let soldiers = self.get_module::<SoldierTable>();
-        for id in soldiers.borrow().get_soldiers_from_owner(player_id) {
-            teams.borrow_mut().add_to_team(id, to);
-        }
-    }
-
-    /// Allocates a new player entity for `connection_id` during `Setup` if below `MAX_PLAYERS`,
-    /// assigning them to the less-populated team and allocating a team color.
-    pub fn request_new_player(&mut self, connection_id: u32) -> Option<u32> {
-        if self.state != GameState::Setup {
-            return None;
-        }
-        let players = self.get_module::<GraphwarPlayerManager>();
-        if players.borrow().get_num_players() >= MAX_PLAYERS as u32 {
-            return None;
-        }
-        let id = players.borrow_mut().add_new_player(connection_id);
-        let teams = self.get_module::<TeamTable>();
-        let team = teams.borrow().get_most_empty_team();
-        teams.borrow_mut().add_to_team(id, team);
-        let colors = self.get_module::<GraphwarColorManager>();
-        colors.borrow_mut().add_team_color(id, team);
-        Some(id)
-    }
-
-    /// Adds a soldier to `player_id` when in `Setup`.
-    pub fn request_add_soldier(&mut self, player_id: u32) {
-        if self.state == GameState::Setup {
-            self.add_soldier_to_player(player_id);
         }
     }
 
@@ -1081,21 +921,15 @@ impl GraphwarGameStateManager {
         effects.borrow_mut().set_entity_effect(id, effect);
     }
 
-    /// Updates the raw function expression for all active-turn soldiers owned by `player_id`.
-    pub fn request_update_function(&mut self, player_id: u32, function: &str) {
-        if self.state != GameState::WaitingForFunctions {
-            return;
-        }
-        let turns = self.get_module::<TurnManager>();
+    /// Queues `EntityRemoved` for the last soldier collected for `player_id`, if any.
+    pub fn remove_soldier_from_player(&mut self, player_id: u32) {
         let soldiers = self.get_module::<SoldierTable>();
-        let turns = turns.borrow();
-        for sid in turns.get_current_turn_soldiers() {
-            let soldiers = soldiers.borrow();
-            if soldiers.get_soldier_owner(sid) == Some(player_id) {
-                self.get_module::<GraphwarFunctionManager>()
-                    .borrow_mut()
-                    .set_function(sid, function, None);
-            }
+        let owned = soldiers.borrow().get_soldiers_from_owner(player_id);
+        if let Some(&last) = owned.last() {
+            self.removed_entities.push(last);
+            self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+                entity_id: last,
+            }));
         }
     }
 
@@ -1123,6 +957,171 @@ impl GraphwarGameStateManager {
         let targets = self.get_module::<GraphwarTargetManager>();
         for &id in targets.borrow().get_all_targets() {
             life.borrow_mut().set_alive(id, true, None);
+        }
+    }
+
+    /// Updates the raw function expression for all active-turn soldiers owned by `player_id`.
+    pub fn request_update_function(&mut self, player_id: u32, function: &str) {
+        if self.state != GameState::WaitingForFunctions {
+            return;
+        }
+        let turns = self.get_module::<TurnManager>();
+        let soldiers = self.get_module::<SoldierTable>();
+        let turns = turns.borrow();
+        for sid in turns.get_current_turn_soldiers() {
+            let soldiers = soldiers.borrow();
+            if soldiers.get_soldier_owner(sid) == Some(player_id) {
+                self.get_module::<GraphwarFunctionManager>()
+                    .borrow_mut()
+                    .set_function(sid, function, None);
+            }
+        }
+    }
+
+    /// Removes `soldier_id` from `pending_fire` and unconditionally broadcasts `FunctionFire`.
+    pub fn report_fired_function(&mut self, soldier_id: u32) -> Vec<Event> {
+        self.pending_fire.retain(|&x| x != soldier_id);
+        self.emit(GraphwarEvent::FunctionFire(ge::FunctionFireEvent {
+            soldier_id,
+        }));
+        vec![Event::FunctionFire]
+    }
+
+    /// Marks all pending shooters owned by `player_id` as fired during `WaitingForFunctions`
+    /// and triggers `fire_functions` on the server once `pending_fire` becomes empty.
+    pub fn request_fire_function(&mut self, player_id: u32) -> bool {
+        if self.state != GameState::WaitingForFunctions {
+            return false;
+        }
+        let soldiers = self.get_module::<SoldierTable>();
+        self.pending_fire.retain(|&soldier_id| {
+            let soldiers = soldiers.borrow();
+            if soldiers.get_soldier_owner(soldier_id) != Some(player_id) {
+                return true;
+            }
+            self.event_queue
+                .borrow_mut()
+                .add_event(GraphwarEvent::FunctionFire(ge::FunctionFireEvent {
+                    soldier_id,
+                }));
+            false
+        });
+
+        if self.pending_fire.is_empty() && self.is_server {
+            self.fire_functions();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Checks `LifeState` and `TeamTable` to determine whether `(Team1, Team2)` each have at least one living entity.
+    /// Both soldiers and targets are tracked in `LifeState` and keep their assigned team alive.
+    pub fn get_alive_teams(&self) -> (bool, bool) {
+        let teams = self.get_module::<TeamTable>();
+        let life = self.get_module::<LifeState>();
+        let ids = life.borrow().get_all_entities();
+        let mut alive = [false; 2];
+        for id in ids {
+            let life = life.borrow();
+            if life.get_alive(id) == Some(true) {
+                if let Some(team) = teams.borrow().get_team(id) {
+                    alive[team.as_byte() as usize] = true;
+                }
+            }
+        }
+        (alive[0], alive[1])
+    }
+
+    /// Adds a soldier to `player_id` when in `Setup`.
+    pub fn request_add_soldier(&mut self, player_id: u32) {
+        if self.state == GameState::Setup {
+            self.add_soldier_to_player(player_id);
+        }
+    }
+
+    /// Cleans up `removed_entities`, spawns `Death` effects for living soldiers owned by `entity_id`,
+    /// removes `entity_id` from `pending_fire`, and triggers `fire_functions` if no pending shooters remain.
+    pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
+        let &GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
+            panic!()
+        };
+        self.removed_entities.retain(|&id| id != entity_id);
+        let soldiers = self.get_module::<SoldierTable>();
+        let life = self.get_module::<LifeState>();
+        let effects = self.get_module::<GraphwarEffectManager>();
+        let positions = self.get_module::<GraphwarPlanePosManager>();
+        let clock = self.get_module::<GraphwarTickHandler>();
+        {
+            let soldiers = soldiers.borrow();
+            for sid in soldiers.get_soldiers_from_owner(entity_id) {
+                let life = life.borrow();
+                if life.get_alive(sid) != Some(true) {
+                    continue;
+                }
+                let positions = positions.borrow();
+                if let Some(pos) = positions.get_position(sid) {
+                    let tick = clock.borrow().current_tick;
+                    let mut effects = effects.borrow_mut();
+                    effects.add_new_effect((pos.pos_x, pos.pos_y), EffectType::Death, tick);
+                }
+            }
+        }
+        self.pending_fire.retain(|&id| id != entity_id);
+        if self.pending_fire.is_empty()
+            && self.is_server
+            && self.state == GameState::WaitingForFunctions
+        {
+            self.fire_functions();
+        }
+    }
+
+    /// Removes `owner_id` from `pending_fire` when `FunctionPoints` arrives during result calculation
+    /// or synchronization, emitting `FunctionsCalculated` once all expected trajectories are received.
+    pub fn handle_function_points(&mut self, event: &GraphwarEvent) {
+        let &GraphwarEvent::FunctionPoints(ge::FunctionPointsEvent { owner_id, .. }) = event else {
+            panic!()
+        };
+        if matches!(
+            self.state,
+            GameState::CalculatingResults | GameState::SynchronizingResults
+        ) {
+            self.pending_fire.retain(|&id| id != owner_id);
+            if self.pending_fire.is_empty() {
+                self.emit(GraphwarEvent::FunctionsCalculated(
+                    ge::FunctionsCalculatedEvent {},
+                ));
+            }
+        }
+    }
+
+    /// Assigns `EffectType::Ash` to all soldiers owned by `entity_id` when its skin has the bot prefix.
+    pub fn handle_graphics_info(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::SkinGraphicsInfo(ge::SkinGraphicsInfoEvent {
+            entity_id,
+            graphics_str,
+        }) = event
+        else {
+            panic!()
+        };
+        if !graphics_str.starts_with(BOT_SKIN_PREFIX) {
+            return;
+        }
+        let soldiers = self.get_module::<SoldierTable>();
+        let effects = self.get_module::<GraphwarEntityEffectManager>();
+        let soldiers = soldiers.borrow();
+        for sid in soldiers.get_soldiers_from_owner(*entity_id) {
+            effects.borrow_mut().set_entity_effect(sid, EffectType::Ash);
+        }
+    }
+
+    /// Processes `-skip` chat votes on the server and regenerates/restarts the match once all players agree.
+    pub fn handle_chat_message(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::ChatMessage(ge::ChatMessageEvent { entity_id, message }) = event else {
+            panic!()
+        };
+        if self.register_skip_vote(*entity_id, message) == SkipVote::AllVoted {
+            self.setup_and_start_game();
         }
     }
 
@@ -1314,12 +1313,12 @@ impl GraphwarGameStateManager {
         // Carve obstacles only on a cloned mask during calculation; live obstacle destructions apply at execution ticks.
         let cfg = ShotConfig {
             step: SHOT_STEP,
-            mask: Arc::new(Mutex::new(obstacles.data.lock().unwrap().cells.clone())),
-            positions: Arc::clone(&positions.data),
-            life: Arc::clone(&life.data),
-            turn: Arc::clone(&turns.data),
-            functions: Arc::clone(&functions.data),
-            teams: Arc::clone(&teams.data),
+            mask: Arc::new(Mutex::new(obstacles.get_data().lock().unwrap().cells.clone())),
+            positions: positions.get_data(),
+            life: life.get_data(),
+            turn: turns.get_data(),
+            functions: functions.get_data(),
+            teams: teams.get_data(),
             rasterize_obstacles: true,
             function_mode: modes.function_mode,
             enabled: true,

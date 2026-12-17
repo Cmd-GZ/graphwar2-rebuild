@@ -67,6 +67,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(ROOT)
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
@@ -101,7 +102,7 @@ def die(msg):
 
 
 def cache_dir():
-    d = os.environ.get("UNNAMED_CACHE") or os.path.join(ROOT, ".agent-work/unnamed_attrib")
+    d = os.environ.get("UNNAMED_CACHE") or os.path.join(REPO_ROOT, ".agent-work/unnamed_attrib")
     os.makedirs(d, exist_ok=True)
     return d
 

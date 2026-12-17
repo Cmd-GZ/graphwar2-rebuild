@@ -19,7 +19,7 @@ from zipfile import ZipFile
 
 from build_client import check_engine_output
 from classdb_scene import OUT, SCRIPT, compare, definitions
-from godot_pair import ROOT, isolated_home
+from godot_pair import ROOT, REPO_ROOT, isolated_home
 from itch_reference import check_archive
 from logger_scene import SCRIPT as LOG_SCRIPT
 
@@ -135,7 +135,7 @@ def main():
     args = parser.parse_args()
     if not __debug__ or {name for _, name in socket.if_nameindex()} != {'lo'}:
         raise SystemExit('Use a private loopback-only network namespace and enable assertions.')
-    staging = ROOT / '.agent-work'
+    staging = REPO_ROOT / '.agent-work'
     staging.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=staging, prefix='check-win-') as path:
         base = Path(path)

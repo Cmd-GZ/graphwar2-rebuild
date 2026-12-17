@@ -41,11 +41,11 @@ python3 tools/function_coverage.py --stats
 |---|---|---|
 | Linux `fixtures/function_coverage.tsv` 的 `na` 列，527 个归属起点 | `419` 条 `real-missing`，7 条 `unknown`，101 条 `na:*` | 在排除审查中没有归入免手写类别。是否已指认另看 F1–F4 分档，当前 419 条均为 F1。 |
 | Android `fixtures/denom_outside.tsv`，194 个无项目行号的机器码入口归并为 132 个源码组 | T105 含人工裁决，`real-missing` 为 `0/132`。132 组本模块同名，0 组跨模块同名，0 组分层锚点 | 〔观测〕`verdict` 记录检索结果。按模块、类型、方法归组后，同名检索仍能命中不同类型或自由函数。〔推断〕仅凭 Android 缺项目行号，无法逐一确定 Linux 情况。 |
-| Linux `fixtures/global_triage.tsv`，13,263 个 `.text` 起点 | `247` 条候选，区域推断 111、邻居传播 136、字符串线索 0 | 〔推断〕可能属于游戏逻辑的起点。尚需排除泛型副本、内部切段等，候选数不能直接换算成缺失源码函数数。 |
+| Linux `fixtures/global_triage.tsv`，13,263 个 `.text` 起点 | `248` 条候选，区域推断 111、邻居传播 136、字符串线索 1 | 〔推断〕可能属于游戏逻辑的起点。尚需排除泛型副本、内部切段等，候选数不能直接换算成缺失源码函数数。 |
 
 **Android 类型复核**　〔观测〕`subclass` 把 132 组分为 131 组同类型方法、1 组自由函数、0 组分层锚点、0 组待核查。最后一个分层标记已由[崩溃钩子实装](06-verification.md#83-崩溃日志与编译期版本)取代。`ours_src` 指向本模块唯一匹配的定义，此处的待核查只指落点归属，不能据此断定已有等价实现。普通与微分方程的机器人线程见[验证记录](06-verification.md#62-机器人计算线程与结果交付)。原来跨模块误配的构造函数已由双端执行确认，见 [C-22](CONFLICTS.md)。
 
-Linux 全局表的 `implemented = 552` 由 426 条 F1、124 个 `entry:no-loc` 和 2 个 `entry:split-loc` 组成。后两类记录独立入口，后者的行号在另一个切段里。它们不进 F1，也不能与 Android 的源码组数相加。对照[关卡入口核算](06-verification.md#56-安卓源码组归属与关卡预览表)和[后续核对](06-verification.md#116-随机障碍与正态分布)。可用 `python3 tools/check_status.py` 从台账复核。
+Linux 全局表的 `implemented = 549` 由 426 条 F1、121 个 `entry:no-loc` 和 2 个 `entry:split-loc` 组成。后两类记录独立入口，后者的行号在另一个切段里。它们不进 F1，也不能与 Android 的源码组数相加。对照[关卡入口核算](06-verification.md#56-安卓源码组归属与关卡预览表)和[后续核对](06-verification.md#116-随机障碍与正态分布)。可用 `python3 tools/check_status.py` 从台账复核。
 
 #### 指认与调用证据
 
@@ -88,7 +88,7 @@ python3 tools/coverage_matrix.py --check
 
 | 维度 | 现状 | 分母 | 剩余差距 |
 |---|---|---|---|
-| 函数身份归属 | 527 个有项目行号归属，另有 126 个独立实现入口 | 13,263 个 `.text` 起点 | 归属含 101 条排除项。独立实现、内部分段与未定身份分列，见 §2.1 |
+| 函数身份归属 | 527 个有项目行号归属，另有 123 个独立实现入口 | 13,263 个 `.text` 起点 | 归属含 101 条排除项。独立实现、内部分段与未定身份分列，见 §2.1 |
 | 符号命名 | 当前取名来源为 v2 锚定 312 条、Android 补名 52 条 | `fixtures/function_coverage.tsv` 的 527 个起点 | 其余来源含预测及未命名。T87 的 179 条是当时的输入集，含 52 条位置键补名、21 条非游戏符号和 106 条未定，见 `fixtures/naming_android.tsv`。 |
 | 离线回放行为对拍 | `fire` / `batch` / `batch_conv` 内容命中均为 `652 / 1080` | 401 份冻结回放中 282 份有发射，共 1080 个非空结算批 | 428 批仍有字段差异。离线复现上限未知，见 [C-13](CONFLICTS.md) |
 | 客户端源码化 | 20 份屏幕与条目场景、入口 `main.tscn` 和 `name_label.tscn`，另有 44 份视图 `.gd`。入口和名字标签与回收文本逐字节一致。15/15 屏、5 绘制器、输入框和四模式 60 Hz 运行时使用 Rust | 原版 Rust 控制器 | `client/src/` 已无仿制 GDScript 控制器（C-15 关闭）。实体绘制的实机路径与结构差异见 [§87](16-client.md) |
@@ -156,4 +156,4 @@ python3 tools/removal_replays.py --snapshot "$R" --json f.jsonl b.jsonl c.jsonl 
 - **已完成的切换**。Wave 1–4 的控制器切换及 C-15 已收官，分阶段记录见[客户端台账](16-client.md)。实际界面还需按具体场景检验。曲线边缘的采样结果见[验证 §45](06-verification.md#45-函数曲线的实际渲染结果)，准备页分帧和大厅来源见[验证 §52–55](06-verification.md#52-准备页消息分帧)。
 - **源码边界与行为**。按[交接 P2–P4](HANDOVER.md)复核共享落点、调用链和类型不一致项，继续核查表外入口与跨平台证据。F2 已为零。玩家反馈作为定位线索，结论按相应场景的物证更新。
 - **管理器槽位接线**。实际客户端按原版次序安装 22 个管理器、69/69 条订阅。`_scaffold/root_wiring.rs` 的 22 槽演示验收另计，回合、历史两槽使用独立探针。第 4、5、7 槽分别恢复玩家、士兵与房间状态，见 [管理器台账](161-manager-gaps.md) 和 [房间轨迹](06-verification.md#23-房间状态出手与结算)。
-- **构建与实机验证**。资源由玩家在本地提供。Windows x64 用 `build.cmd` 选择 2.0.60 的 `Graphwar.exe`、原版 ZIP 或独立 `Graphwar.pck`，以后用 `play.cmd` 启动。Linux x86_64 可用 `./build.sh "/path/to/Graphwar.pck"`。见[试玩说明](../client/README.md)和[构建记录](18-build.md)。Windows 11 和 Wine 在同一处理器上的对照见[验证 §137](06-verification.md#137-windows-11-与-wine-的同机数值对照)。C-12 仍缺历史主机的 `ln` 中间值。
+- **构建与实机验证**。资源由玩家在本地提供。Windows x64 用 `build.cmd` 选择 2.0.60 的 `Graphwar.exe`、原版 ZIP 或独立 `Graphwar.pck`，以后用 `play.cmd` 启动。Linux x86_64 可用 `./build.sh "/path/to/Graphwar.pck"`。见[试玩说明](../../client/README.md)和[构建记录](18-build.md)。Windows 11 和 Wine 在同一处理器上的对照见[验证 §137](06-verification.md#137-windows-11-与-wine-的同机数值对照)。C-12 仍缺历史主机的 `ln` 中间值。

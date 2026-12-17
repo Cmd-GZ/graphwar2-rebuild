@@ -32,7 +32,8 @@ from unicorn.x86_const import UC_X86_REG_XMM0
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAIN = os.path.abspath(os.path.join(HERE, ".."))
-REF = os.path.join(MAIN, ".reference")
+REPO_ROOT = os.path.dirname(MAIN)
+REF = os.path.join(REPO_ROOT, ".reference")
 ANALYSIS = os.path.join(REF, "analysis-repo", "analysis")
 
 SO_LINUX = os.path.join(REF, "game", "libgraphwarrust.so")

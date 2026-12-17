@@ -42,13 +42,14 @@ from capstone.x86 import (
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAIN = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(MAIN)
 sys.path.insert(0, HERE)
 from loc_xrefs import Elf, parse_eh_frame  # noqa: E402
 
 SO_CANDIDATES = [
-    os.path.join(MAIN, ".reference", "game", "libgraphwarrust.so"),
-    os.path.join(MAIN, ".reference", "analysis-repo", "libgraphwarrust.so"),
-    os.path.join(MAIN, ".reference", "steam", "2026-08-28", "libgraphwarrust.so"),
+    os.path.join(REPO_ROOT, ".reference", "game", "libgraphwarrust.so"),
+    os.path.join(REPO_ROOT, ".reference", "analysis-repo", "libgraphwarrust.so"),
+    os.path.join(REPO_ROOT, ".reference", "steam", "2026-08-28", "libgraphwarrust.so"),
 ]
 NAME_TSV = os.path.join(MAIN, "fixtures", "name_to_addr_v2.tsv")
 

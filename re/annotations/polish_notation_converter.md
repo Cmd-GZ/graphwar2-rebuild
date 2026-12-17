@@ -1,0 +1,235 @@
+# Reverse-Engineering Annotations: `src/polish_notation_converter.rs`
+
+- **Baseline source**: `master @ 670cee9f` (`src/polish_notation_converter.rs`)
+- **Current location**: `src/polish_notation_converter.rs`
+- **Migrated comment lines**: 61 full-line comments (32 evidence-bearing lines)
+
+> Verbatim reverse-engineering comments (addresses, disassembly, constant bit patterns,
+> behavioral derivations, and evidence grades) preserved from `master` so `src/*.rs`
+> can remain concise English source code without losing any analytical evidence.
+
+## Module Header Documentation
+
+### `L1–L8`
+
+```rust
+//! 原版 `PolishNotationConverter::reorder_recursive`（Linux `0x4f5450`，Android `0x44db78`）。
+//! [`crate::math_function::MathFunction::new`] 在 `0x4edd1f` / `0x4471b4` 对非空中缀向量调用。
+//! 输入在 +0，输出在 +24。进入这里时乘号和一元负号已经由上一阶段写入。
+//!
+//! 扫描闭区间，先按有符号括号深度取最浅层，再按 [`PRECEDENCE`] 选根。
+//! 同级二元运算取右侧，幂也左结合。一元同级保留先出现者。
+//! 一元根只消费右段，因此 `sin-x` 的中缀 `14 5 0` 产出 `5 0`，而 `sin(-x)` 保留 sin。
+//! 二元根递归左右两段，只有加减在空分支补常数 0。双平台轨迹见 `tools/math_function_oracle.py`。
+```
+
+## Item & Inline Reverse-Engineering Comments
+
+### `L12`
+
+```rust
+// 同一张表由 FunctionToken::precedes 使用。0x1c4888 只重复前 18 项。
+```
+
+### `L15–L19` — const MASK_NOT_BINARY: u64 = 0x3fe27
+
+```rust
+/// `bt` 的掩码 1：**不是二元操作符**的 tag 集合。
+///
+/// 逐值取自 x86 `0x4f554f` `mov $0x3fe27,%ebx`：`{0,1,2,5,9,10,11,12,13,14,15,16,17}`。
+/// 换句话说：原子（0/1/2）、一元负号（5）、一元函数（9..=16）、常量（17）。
+/// **`+ - * / ^`（3/4/6/7/8）不在里面**，括号（18/19）也不在。
+```
+
+### `L22–L25` — const MASK_NOT_BINARY_OR_BRACKET: u64 = 0xffe27
+
+```rust
+/// `bt` 的掩码 2：掩码 1 **加上括号**。
+///
+/// 取自 x86 `0x4f555a` `mov $0xffe27,%ebx` = `{0,1,2,5,9..=17,18,19}`。
+/// 用途是判"当前最优是不是二元操作符"——是，就走左结合的 `>=` 分支。
+```
+
+### `L28–L30` — const MASK_LEAF: u64 = 0xe0007
+
+```rust
+/// "原子/常量，选到它就收工"掩码。
+///
+/// 取自 x86 `0x4f5688` `mov $0xe0007,%ecx` = `{0,1,2,17,18,19}`。
+```
+
+### `L33` — struct PolishNotationConverter
+
+```rust
+/// `0x4edcc9..0x4edd1f` 就地构造的两个 Vec。校验见解析器阶段真值测试。
+```
+
+### `L36` — `struct PolishNotationConverter`
+
+```rust
+/// 相邻改写后的**中缀** token 序列（含 tag 18/19）。
+```
+
+### `L38` — `struct PolishNotationConverter`
+
+```rust
+/// 转换产物：**前缀**（波兰）序列，**不含**括号 token。
+```
+
+### `L43–L45` — fn to_polish_notation(input: Vec<Token>) -> Vec<Token>
+- Scope: `impl PolishNotationConverter`
+
+```rust
+/// Windows RVA `0x546c0`。接收中缀 Vec，构造临时转换器并移出前缀 Vec。
+/// `0x5471b..0x54734` 根据原容量释放输入，长度为零也可能有分配。
+/// Linux `0x4edd0d` 与 Windows `0x546f4` 都在空输入时跳过递归。
+```
+
+### `L54–L58` — fn reorder_recursive(&mut self, mut start: usize, end: usize)
+- Scope: `impl PolishNotationConverter`
+
+```rust
+/// 原版 `PolishNotationConverter::reorder_recursive`（x86 `0x4f5450`，arm64 `0x44db78`）。
+///
+/// `start` / `end` 都是**下标**且 `end` 是**闭区间上界**（`0x4edd12` 的 `dec %rdx`
+/// 把 `len` 变成 `len-1` 就是这个意思）。`start > end` 直接返回
+/// （`0x4f545e` `cmp %rdx,%rsi ; jbe` 之后走 `0x4f5463` 的出口）。
+```
+
+### `L64` — `impl PolishNotationConverter > fn reorder_recursive(&mut self, mut start: usize, end: usize)`
+
+```rust
+// 0x4f54ca: 只跟 **len** 比（不是 end）
+```
+
+### `L69` — `impl PolishNotationConverter > fn reorder_recursive(&mut self, mut start: usize, end: usize)`
+
+```rust
+// ---- 扫描 [start, end]：挑"最浅一层里结合最松"的那个当根 ----
+```
+
+### `L71` — inline: `let mut best_depth: i32 = i32::MAX;`
+
+```rust
+// 0x4f54d7 mov $0x7fffffff
+```
+
+### `L72` — inline: `let mut depth: i32 = 0;`
+
+```rust
+// xor %eax,%eax
+```
+
+### `L74–L75` — `impl PolishNotationConverter > fn reorder_recursive(&mut self, mut start: usize, end: usize)`
+
+```rust
+// **闭区间**：机器码的出口判据在"处理完 token 之后"（0x4f5590
+// `cmp %r15,%rdi ; jae`），所以 `i == end` 那个 token 也会被扫到。
+```
+
+### `L77` — `impl PolishNotationConverter > fn reorder_recursive(&mut self, mut start: usize, end: usize)`
+
+```rust
+// 0x4f5590: cmp %r15,%rdi ; jae 结束扫描
+```
+
+### `L80` — `impl PolishNotationConverter > fn reorder_recursive(&mut self, mut start: usize, end: usize)`
+
+```rust
+// 0x4f550c/0x4f5510: cmp $0x12 ; je → inc %eax
+```
+
+### `L82` — `impl PolishNotationConverter > fn reorder_recursive(&mut self, mut start: usize, end: usize)`
+
+```rust
+// 0x4f5512/0x4f5518: cmp $0x13 ; → dec %eax
+```
+
+### `L85` — `impl PolishNotationConverter > fn reorder_recursive(&mut self, mut start: usize, end: usize)`
+
+```rust
+// 0x4f5533: cmp %r9d,%eax ; jge → 只看 == 的分支
+```
+
+### `L101` — `impl PolishNotationConverter > fn reorder_recursive(&mut self, mut start: usize, end: usize)`
+
+```rust
+// ---- 0x4f5610: 没挑到东西（比如整段只有括号）就收工 ----
+```
+
+### `L104` — `impl PolishNotationConverter > fn reorder_recursive(&mut self, mut start: usize, end: usize)`
+
+```rust
+// ---- 0x4f5490: push root ----
+```
+
+### `L108` — `impl PolishNotationConverter > fn reorder_recursive(&mut self, mut start: usize, end: usize)`
+
+```rust
+// ---- 0x4f54b4: tag-9 < 8 ⇒ 一元函数，接着扫右边（不递归） ----
+```
+
+### `L110` — `impl PolishNotationConverter > fn reorder_recursive(&mut self, mut start: usize, end: usize)`
+
+```rust
+// 0x4f54c0: r13 = r12+1 ; cmp %r15,%r12 ; jae 出口
+```
+
+### `L118` — `impl PolishNotationConverter > fn reorder_recursive(&mut self, mut start: usize, end: usize)`
+
+```rust
+// ---- 0x4f5688: 原子/常量（含理论上的括号）⇒ 本层结束 ----
+```
+
+### `L123` — `impl PolishNotationConverter > fn reorder_recursive(&mut self, mut start: usize, end: usize)`
+
+```rust
+// ---- 二元：左边、右边各递归一次；`+`/`-` 补 CONST 0 ----
+```
+
+### `L127` — inline: `self.reorder_recursive(start, root - 1);`
+
+```rust
+// 0x4f56b3
+```
+
+### `L130` — `impl PolishNotationConverter > fn reorder_recursive(&mut self, mut start: usize, end: usize)`
+
+```rust
+// 0x4f56f7: movq $0x11,(%rax,%rbx,1) —— tag 17 = CONST，值 0.0
+```
+
+### `L134` — inline: `self.reorder_recursive(root + 1, end);`
+
+```rust
+// 0x4f5721
+```
+
+### `L136` — `impl PolishNotationConverter > fn reorder_recursive(&mut self, mut start: usize, end: usize)`
+
+```rust
+// 0x4f575f: 同上，右边也补
+```
+
+### `L144–L145` — fn is_unary_function(tag: Function) -> bool
+
+```rust
+/// `sqrt log ln exp abs sin cos tan`（tag `9..=16`）—— 机器码里是 `lea -0x9(%rax),%ecx ;
+/// cmp $0x8,%ecx ; jae` 即 `tag-9 < 8`（`0x4f54b4`）。
+```
+
+### `L150–L160` — fn take_new(best: &Token, new: &Token) -> bool
+
+```rust
+/// 平级时"要不要用新 token 顶掉当前最优"——x86 `0x4f5547..0x4f55d0` 的全部判据。
+///
+/// 三条互斥路径，照机器码的分支顺序写：
+///
+/// 1. **新的是原子/一元/常量**（掩码 [`MASK_NOT_BINARY`]）⇒ `PRECEDENCE[best] < PRECEDENCE[new]`
+///    才换（`0x4f557b` 的 `jb`）。一元函数平级时 `3 < 3` 不成立 ⇒ **保留先出现的** ⇒ 右结合。
+/// 2. **新的和当前最优都是二元** ⇒ 按新 tag 分三档比较
+///    （`0x4f55b8` `+`/`-` 用 7、`0x4f55d2` `*`//`/` 用 6、`0x4f55ec` `^` 用 4），
+///    判据是 `档位 >= PRECEDENCE[best]` 的 **`>=`**（`jae`）⇒ 平级换新的 ⇒ **左结合**。
+/// 3. 其余（新的是二元、最优是一元/原子）⇒ 回到路径 1 的严格小于
+///    （`0x4f555f` `bt` 命中 ⇒ 不跳 `0x4f55a3`，直接落到 `0x4f5565`）。
+```

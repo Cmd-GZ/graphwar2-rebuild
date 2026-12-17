@@ -13,10 +13,10 @@ import sys
 import zlib
 
 from game_recorder_oracle import Recorder, DI, DX, SI
-from linux_oracle import LinuxOracle, ROOT, jsonl
+from linux_oracle import LinuxOracle, ROOT, REPO_ROOT, jsonl
 
 OUT = ROOT / 'fixtures/replay_reader_truth.jsonl'
-SNAPSHOT = ROOT / '.reference/replays/gw2-replays-snapshot/replays'
+SNAPSHOT = REPO_ROOT / '.reference/replays/gw2-replays-snapshot/replays'
 
 
 class Directory(LinuxOracle):

@@ -94,129 +94,6 @@ pub struct FunctionRandomizer {
     pub diff_eq: bool,
 }
 
-impl FunctionRandomizer {
-    /// Repair a token sequence into a single complete prefix tree by truncating trailing tokens
-    /// or appending random leaf operands.
-    pub fn adjust_tokens(self, mut tokens: Vec<Token>, rng: &mut impl FunctionRng) -> Vec<Token> {
-        let mut missing = 1i32;
-        for (i, t) in tokens.iter().enumerate() {
-            missing += TOKEN_ARITY[t.tag() as usize];
-            if missing == 0 {
-                tokens.truncate(i + 1);
-                return tokens;
-            }
-        }
-        for _ in 0..missing {
-            tokens.push(match rng.word() % 50 {
-                0..=24 => CONST(rng.normal(0.0, ADJUST_CONST_RANGE)),
-                42..=49 if self.diff_eq => VAR_Y,
-                _ => VAR_X,
-            });
-        }
-        tokens
-    }
-
-    /// Generate a raw unadjusted slice of random tokens with length drawn from `Normal(10.0, 5.0)`.
-    pub fn create_random_region(self, rng: &mut impl FunctionRng) -> Vec<Token> {
-        let len = rng.normal(10.0, 5.0) as i32;
-        (0..len).map(|_| self.draw_token(rng)).collect()
-    }
-
-    /// Generate a complete random [`MathFunction`] by creating a random region, repairing arity,
-    /// and applying one fine-tune mutation pass.
-    pub fn create_random_function(&self, rng: &mut impl FunctionRng) -> MathFunction {
-        let region = self.create_random_region(rng);
-        let tokens = self.adjust_tokens(region, rng);
-        MathFunction { tokens: Self::mutate_fine_tune(tokens, rng) }
-    }
-
-    pub(crate) fn draw_token(self, rng: &mut impl FunctionRng) -> Token {
-        let tag = self.draw_tag(rng.word());
-        if tag == Function::Const {
-            CONST(rng.normal(0.0, ADJUST_CONST_RANGE))
-        } else {
-            Token::op(tag)
-        }
-    }
-
-    pub(crate) fn draw_tag(self, word: u32) -> Function {
-        match word % 85 {
-            0..=10 => Function::Const,
-            11..=16 => Function::VarX,
-            17..=20 if self.diff_eq => Function::VarY,
-            17..=20 => Function::VarX,
-            21..=30 => Function::Add,
-            31..=35 => Function::Sub,
-            36..=46 => Function::Mul,
-            47..=53 => Function::Divide,
-            54..=55 => Function::Pow,
-            56 => Function::Sqrt,
-            57 => Function::Log,
-            58 => Function::Ln,
-            59..=64 => Function::Exp,
-            65..=71 => Function::Abs,
-            72..=78 => Function::Sin,
-            79..=83 => Function::Cos,
-            _ => Function::Tan,
-        }
-    }
-
-    /// Perturb one randomly chosen leaf (`CONST`, `VAR_X`, or `VAR_Y`) in `tokens`.
-    pub fn mutate_fine_tune(mut tokens: Vec<Token>, rng: &mut impl FunctionRng) -> Vec<Token> {
-        let leaves = tokens.iter().enumerate()
-            .filter(|(_, t)| matches!(t, VAR_X | VAR_Y | CONST(_)));
-        let count = leaves.clone().count();
-        if count == 0 {
-            return tokens;
-        }
-        let (i, leaf) = leaves.into_iter().nth(rng.index() % count).unwrap();
-        if let CONST(value) = *leaf {
-            tokens[i] = CONST(if (rng.word() as i32) < 0 {
-                rng.normal(0.0, ADJUST_CONST_RANGE)
-            } else {
-                value * (1.0 + rng.normal(0.0, 1.0))
-            });
-        } else {
-            let c = rng.normal(0.0, ADJUST_CONST_RANGE);
-            let op = if (rng.word() as i32) >= 0 {
-                ADD
-            } else if (rng.word() as i32) >= 0 {
-                DIVIDE
-            } else {
-                MULTIPLY
-            };
-            tokens.splice(i..i, [op, CONST(c)]);
-        }
-        tokens
-    }
-
-    /// Mutate `tokens` either by fine-tuning a leaf or by replacing a random token subrange.
-    pub fn mutate_function(&self, tokens: Vec<Token>, rng: &mut impl FunctionRng) -> Vec<Token> {
-        if (rng.word() as i32) < 0 {
-            Self::mutate_fine_tune(tokens, rng)
-        } else {
-            self.replace_region(tokens, rng)
-        }
-    }
-
-    /// Splice a random token region (or an empty slice when `tokens.len() >= 20`) into `tokens`
-    /// and repair prefix arity.
-    pub(crate) fn replace_region(self, mut tokens: Vec<Token>, rng: &mut impl FunctionRng) -> Vec<Token> {
-        let replacement = if tokens.len() < 20 {
-            self.create_random_region(rng)
-        } else {
-            Vec::new()
-        };
-        if tokens.is_empty() {
-            tokens = replacement;
-        } else {
-            let first = rng.index() % tokens.len();
-            let end = first + rng.index() % (tokens.len() - first);
-            tokens.splice(first..end, replacement);
-        }
-        self.adjust_tokens(tokens, rng)
-    }
-}
 
 pub(crate) use m_hypot as hypot;
 
@@ -420,6 +297,130 @@ impl MathFunction {
         out.extend_from_slice(&left);
         out.extend_from_slice(&right);
         out
+    }
+}
+
+impl FunctionRandomizer {
+    /// Repair a token sequence into a single complete prefix tree by truncating trailing tokens
+    /// or appending random leaf operands.
+    pub fn adjust_tokens(self, mut tokens: Vec<Token>, rng: &mut impl FunctionRng) -> Vec<Token> {
+        let mut missing = 1i32;
+        for (i, t) in tokens.iter().enumerate() {
+            missing += TOKEN_ARITY[t.tag() as usize];
+            if missing == 0 {
+                tokens.truncate(i + 1);
+                return tokens;
+            }
+        }
+        for _ in 0..missing {
+            tokens.push(match rng.word() % 50 {
+                0..=24 => CONST(rng.normal(0.0, ADJUST_CONST_RANGE)),
+                42..=49 if self.diff_eq => VAR_Y,
+                _ => VAR_X,
+            });
+        }
+        tokens
+    }
+
+    /// Generate a raw unadjusted slice of random tokens with length drawn from `Normal(10.0, 5.0)`.
+    pub fn create_random_region(self, rng: &mut impl FunctionRng) -> Vec<Token> {
+        let len = rng.normal(10.0, 5.0) as i32;
+        (0..len).map(|_| self.draw_token(rng)).collect()
+    }
+
+    /// Generate a complete random [`MathFunction`] by creating a random region, repairing arity,
+    /// and applying one fine-tune mutation pass.
+    pub fn create_random_function(&self, rng: &mut impl FunctionRng) -> MathFunction {
+        let region = self.create_random_region(rng);
+        let tokens = self.adjust_tokens(region, rng);
+        MathFunction { tokens: Self::mutate_fine_tune(tokens, rng) }
+    }
+
+    pub(crate) fn draw_token(self, rng: &mut impl FunctionRng) -> Token {
+        let tag = self.draw_tag(rng.word());
+        if tag == Function::Const {
+            CONST(rng.normal(0.0, ADJUST_CONST_RANGE))
+        } else {
+            Token::op(tag)
+        }
+    }
+
+    pub(crate) fn draw_tag(self, word: u32) -> Function {
+        match word % 85 {
+            0..=10 => Function::Const,
+            11..=16 => Function::VarX,
+            17..=20 if self.diff_eq => Function::VarY,
+            17..=20 => Function::VarX,
+            21..=30 => Function::Add,
+            31..=35 => Function::Sub,
+            36..=46 => Function::Mul,
+            47..=53 => Function::Divide,
+            54..=55 => Function::Pow,
+            56 => Function::Sqrt,
+            57 => Function::Log,
+            58 => Function::Ln,
+            59..=64 => Function::Exp,
+            65..=71 => Function::Abs,
+            72..=78 => Function::Sin,
+            79..=83 => Function::Cos,
+            _ => Function::Tan,
+        }
+    }
+
+    /// Perturb one randomly chosen leaf (`CONST`, `VAR_X`, or `VAR_Y`) in `tokens`.
+    pub fn mutate_fine_tune(mut tokens: Vec<Token>, rng: &mut impl FunctionRng) -> Vec<Token> {
+        let leaves = tokens.iter().enumerate()
+            .filter(|(_, t)| matches!(t, VAR_X | VAR_Y | CONST(_)));
+        let count = leaves.clone().count();
+        if count == 0 {
+            return tokens;
+        }
+        let (i, leaf) = leaves.into_iter().nth(rng.index() % count).unwrap();
+        if let CONST(value) = *leaf {
+            tokens[i] = CONST(if (rng.word() as i32) < 0 {
+                rng.normal(0.0, ADJUST_CONST_RANGE)
+            } else {
+                value * (1.0 + rng.normal(0.0, 1.0))
+            });
+        } else {
+            let c = rng.normal(0.0, ADJUST_CONST_RANGE);
+            let op = if (rng.word() as i32) >= 0 {
+                ADD
+            } else if (rng.word() as i32) >= 0 {
+                DIVIDE
+            } else {
+                MULTIPLY
+            };
+            tokens.splice(i..i, [op, CONST(c)]);
+        }
+        tokens
+    }
+
+    /// Mutate `tokens` either by fine-tuning a leaf or by replacing a random token subrange.
+    pub fn mutate_function(&self, tokens: Vec<Token>, rng: &mut impl FunctionRng) -> Vec<Token> {
+        if (rng.word() as i32) < 0 {
+            Self::mutate_fine_tune(tokens, rng)
+        } else {
+            self.replace_region(tokens, rng)
+        }
+    }
+
+    /// Splice a random token region (or an empty slice when `tokens.len() >= 20`) into `tokens`
+    /// and repair prefix arity.
+    pub(crate) fn replace_region(self, mut tokens: Vec<Token>, rng: &mut impl FunctionRng) -> Vec<Token> {
+        let replacement = if tokens.len() < 20 {
+            self.create_random_region(rng)
+        } else {
+            Vec::new()
+        };
+        if tokens.is_empty() {
+            tokens = replacement;
+        } else {
+            let first = rng.index() % tokens.len();
+            let end = first + rng.index() % (tokens.len() - first);
+            tokens.splice(first..end, replacement);
+        }
+        self.adjust_tokens(tokens, rng)
     }
 }
 

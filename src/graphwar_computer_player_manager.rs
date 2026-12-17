@@ -612,12 +612,35 @@ impl GraphwarComputerPlayerManager {
         self.bots.contains_key(&player_id)
     }
 
-    /// Removes a bot entry when its player entity is removed.
-    pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
-        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
-            panic!()
-        };
-        self.bots.retain(|id, _| id != entity_id);
+    /// Polls active bot workers on each tick, recording finished populations and queueing update and fire requests.
+    pub fn handle_tick(&mut self, _event: &GraphwarEvent) {
+        for (&player_id, bot) in &mut self.bots {
+            let Some(thread) = bot.thread.as_ref() else {
+                continue;
+            };
+            let Ok(population) = thread.receiver.try_recv() else {
+                continue;
+            };
+            let soldier = thread.soldier_id;
+            let winner = population.first().unwrap();
+            let function = winner.function.to_string();
+            bot.remember(soldier, population);
+            {
+                let mut queue = self.event_queue.borrow_mut();
+                queue.add_event(GraphwarEvent::FunctionUpdateRequest(
+                    ge::FunctionUpdateRequestEvent {
+                        player_id,
+                        function,
+                    },
+                ));
+                queue.add_event(GraphwarEvent::FunctionFireRequest(
+                    ge::FunctionFireRequestEvent { player_id },
+                ));
+            }
+            if let Some(handle) = bot.thread.take().unwrap().handle.take() {
+                handle.join().unwrap();
+            }
+        }
     }
 
     pub fn get(&self, player_id: u32) -> Option<&BotData> {
@@ -780,35 +803,12 @@ impl GraphwarComputerPlayerManager {
         let _ = sender.send(result);
     }
 
-    /// Polls active bot workers on each tick, recording finished populations and queueing update and fire requests.
-    pub fn handle_tick(&mut self, _event: &GraphwarEvent) {
-        for (&player_id, bot) in &mut self.bots {
-            let Some(thread) = bot.thread.as_ref() else {
-                continue;
-            };
-            let Ok(population) = thread.receiver.try_recv() else {
-                continue;
-            };
-            let soldier = thread.soldier_id;
-            let winner = population.first().unwrap();
-            let function = winner.function.to_string();
-            bot.remember(soldier, population);
-            {
-                let mut queue = self.event_queue.borrow_mut();
-                queue.add_event(GraphwarEvent::FunctionUpdateRequest(
-                    ge::FunctionUpdateRequestEvent {
-                        player_id,
-                        function,
-                    },
-                ));
-                queue.add_event(GraphwarEvent::FunctionFireRequest(
-                    ge::FunctionFireRequestEvent { player_id },
-                ));
-            }
-            if let Some(handle) = bot.thread.take().unwrap().handle.take() {
-                handle.join().unwrap();
-            }
-        }
+    /// Removes a bot entry when its player entity is removed.
+    pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
+            panic!()
+        };
+        self.bots.retain(|id, _| id != entity_id);
     }
 
     pub fn ready_count(&self) -> usize {

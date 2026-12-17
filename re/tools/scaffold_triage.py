@@ -125,7 +125,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-SCAFFOLD = os.path.join(ROOT, "src", "_scaffold")
+REPO_ROOT = os.path.dirname(ROOT)
+SCAFFOLD = os.path.join(ROOT, "scaffold")
 
 FN_RE = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)\s*[<(]")
 CFG_TEST_RE = re.compile(r"^#\[cfg\(test\)\]", re.M)
@@ -587,7 +588,7 @@ def cmd_control(files):
     # 正对照 2 / 反面对照：entity_drawer_class（历史版）
     try:
         hist = subprocess.run(
-            ["git", "-C", ROOT, "show", "cda427c^:src/_scaffold/entity_drawer_class.rs"],
+            ["git", "-C", REPO_ROOT, "show", "cda427c^:src/_scaffold/entity_drawer_class.rs"],
             capture_output=True, text=True, check=True).stdout
     except (subprocess.CalledProcessError, FileNotFoundError) as exc:
         print("FAIL: 取历史版 entity_drawer_class.rs 失败（%s）" % exc)

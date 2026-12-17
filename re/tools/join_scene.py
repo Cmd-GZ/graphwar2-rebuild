@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from godot_pair import ROOT, isolated_home, pair
+from godot_pair import ROOT, REPO_ROOT, isolated_home, pair
 
 SCRIPT = ROOT / 'tools/join_scene.gd'
 CASES = ('cancel', 'refused', 'decline', 'eof', 'setup', 'global')
@@ -67,7 +67,7 @@ def check(case, rows):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--check', required=True, action='store_true')
-    ap.add_argument('--client', type=Path, default=ROOT / 'client')
+    ap.add_argument('--client', type=Path, default=REPO_ROOT / 'client')
     args = ap.parse_args()
     with pair(args.client) as (work, original, client):
         for case in CASES:

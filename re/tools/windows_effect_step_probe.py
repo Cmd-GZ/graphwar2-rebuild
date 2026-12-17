@@ -315,7 +315,7 @@ def probe(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--sample", type=Path, default=ROOT / "gw2/graphwarrust.dll")
+    parser.add_argument("--sample", type=Path, default=REPO_ROOT / ".reference/windows/graphwarrust-2.0.60.dll")
     parser.add_argument("--fixture", type=Path, default=TRUTH)
     parser.add_argument("--record", action="store_true")
     args = parser.parse_args()

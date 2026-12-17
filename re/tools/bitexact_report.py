@@ -22,6 +22,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(ROOT)
 MAIN = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(HERE))))
 if not os.path.exists(os.path.join(MAIN, ".reference")):
     MAIN = os.path.dirname(ROOT)
@@ -37,7 +38,7 @@ def ours_exe():
     global OURS_EXE
     if OURS_EXE:
         return OURS_EXE
-    base = os.environ.get("CARGO_TARGET_DIR") or os.path.join(ROOT, "target")
+    base = os.environ.get("CARGO_TARGET_DIR") or os.path.join(REPO_ROOT, "target")
     p = os.path.join(base, "release", "examples", "bitexact_harness")
     if not os.path.exists(p):
         raise SystemExit("找不到 %s；先 cargo build --release --offline --example bitexact_harness" % p)

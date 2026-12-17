@@ -1,0 +1,690 @@
+# Reverse-Engineering Annotations: `src/graphwar_color_manager.rs`
+
+- **Baseline source**: `master @ 670cee9f` (`src/graphwar_color_manager.rs`)
+- **Current location**: `src/graphwar_color_manager.rs`
+- **Migrated comment lines**: 274 full-line comments (119 evidence-bearing lines)
+
+> Verbatim reverse-engineering comments (addresses, disassembly, constant bit patterns,
+> behavioral derivations, and evidence grades) preserved from `master` so `src/*.rs`
+> can remain concise English source code without losing any analytical evidence.
+
+## Module Header Documentation
+
+### `L1–L193`
+
+```rust
+//! 颜色：`GraphwarColor`（3 字节 r/g/b）+ `GraphwarColorManager`（两张 6 色队池 + 一张占用表）。
+//!
+//! 本模块回答四件事：**`docs/10` 那两张 6 色表和本模块是什么关系**（→ 就是
+//! `init_team_colors` 里的两个字面量 `Vec`，§2）、**颜色按什么分配**（→ 队号选池 +
+//! 随机起点 + 线性探测，§3，**不是**进房顺序、**不是** `player_id` 取模）、
+//! **谁设颜色**（→ 本地只在两个"请求"入口挑，服务端的 (61) 走 `set_color` 覆盖，§4）、
+//! **`ColorInfo` 的载荷**（§5）。
+//!
+//! 证据分级沿用仓库约定：**逐位验证** / **观测** / **推断** / **未知**。
+//! 地址一律 **vaddr**（Ghidra = vaddr + `0x100000`）。
+//!
+//! ## 1. 函数清单（7 个，全部已定位）
+//!
+//! | 函数 | x86 vaddr / 字节 | arm64 vaddr / 字节 | 源码行 | 职责 | 等级 |
+//! |---|---|---|---|---|---|
+//! | `new` | `0x465620` / 345（FDE） | `0x49cbe8` / 396 | 46 | 订阅 `new_connection_event` + `entity_removed_event`，池子由 `Rc::new_cyclic_in` 的初始化闭包建 | 逐位（两个闭包） |
+//! | `init_team_colors` | `0x465070` / 1006（FDE） | `0x49c660` / 944 | — | **两张 6 色表**（`HashMap<GraphwarTeam, Vec<GraphwarColor>>`，键 0/1） | 逐位 |
+//! | `add_team_color` | `0x464d10` / 849（FDE） | `0x49c244` / 1052 | 92, 99 | 选色 + 发 `ColorInfo`(61) + 写占用表 | 逐位 |
+//! | `set_color` | 内联进 `0x3e2830` | `0x49cd74` / 168 | 114 | 服务端说了算：发 (61) + 写占用表 | 逐位 |
+//! | `send_all_info_events` | `0x465460` / 257（FDE） | `0x49ca10` / 260 | 124 | 遍历占用表逐条发 (61) | 逐位 |
+//! | `handle_entity_removed_event` | `0x465570` / 102（FDE） | `0x49cb14` / 120 | 134 | 从占用表删（颜色**回到池子**） | 逐位 |
+//! | `GraphwarColor::serialize` | `0x464c00` | `0x49c0e8` / 348 | — | 三个字段名 `r`/`g`/`b`，各 1 字节 | 逐位 |
+//!
+//! 〔观测〕Linux `0x465620 → 0x524140` 的 `Rc::new_cyclic` 实例在 `0x5241e9`
+//! 调 `0x465070`，Android `0x4190c4` 在 `0x419148` 调 `0x49c660`。
+//! `tools/color_selection.py` 独立执行两处初始化与 Mac 2.0.57/60 双架构同名函数，
+//! 并与全部十份映像的 `new` 对拍。六次 push 后两池长度均为 6，容量均为 8。
+//!
+//! ## 2. `docs/10` §10 的两张 6 色表 = `init_team_colors` 里的两个字面量（逐位，独立复算）
+//!
+//! `GraphwarColor` 是 **3 字节**（`Serialize` 三个 `serialize_field`，名 `r`/`g`/`b`），
+//! 所以 `vec![...]` 的六次 push 全部落在 `strb`/`sturh` 这种 1/2 字节写：
+//!
+//! ```text
+//! ; Team1（键 0）
+//! mov w10,#0x2aba ; strh w10,[x8]      ; 0xba 0x2a → (186, 42, …)
+//! mov w9,#0x20    ; strb w9,[x8,#2]    ; 0x20      → (…, …, 32)
+//! …
+//! ```
+//!
+//! 逐元素复算结果与 `docs/10` §10 一字不差：
+//!
+//! | 队 | 键 | 表（索引 0 → 5） |
+//! |---|---|---|
+//! | `Team1` | `0` | `(186,42,32) (238,114,0) (125,104,0) (122,160,0) (149,5,62) (234,0,219)` |
+//! | `Team2` | `1` | `(107,0,234) (17,0,108) (21,83,221) (0,203,163) (0,116,26) (2,85,63)` |
+//!
+//! 两表**不相交**（12 个值两两不同）——本模块不强制"全局唯一"，唯一性只是"两个池子
+//! 各管各的"的副产品。
+//!
+//! 〔观测〕四版 Mac 的双架构 `hashbrown::map::HashMap<GraphwarTeam,
+//! Vec<GraphwarColor>, RandomState>::insert` 单态给出键型。ARM64 `sturb w2`
+//! 只给出判别值的存储宽度，`2` 是 `Option<GraphwarTeam>::None` 的表示。
+//!
+//! ## 3. 分配算法（逐位，`add_team_color` 全函数）
+//!
+//! ```text
+//! fn add_team_color(self, entity_id: u32, team: GraphwarTeam)            ; w1 / w2
+//!     let pool = self.pools.get(&team) else -> random_rgb      ; 没这个队 ⇒ 兜底
+//!     let n = pool.len()                                       ; = 6
+//!     // 合成空池会在取随机数后因 % 0 panic，正常构造没有空池。
+//!     let base = rand::random::<usize>() % n                     ; udiv + msub
+//!     for k in 0..n {
+//!         let c = pool[base]                                   ; 3 字节，r/g/b 三取
+//!         if !self.used.values().any(|u| *u == c) {            ; 线性扫占用表
+//!             emit(ColorInfo { entity_id, color: c })          ; tag 61
+//!             self.used.insert(entity_id, c)
+//!             return
+//!         }
+//!         base = (base + 1) % n                                ; cmp + csinc
+//!     }
+//!     random_rgb:                                              ; 6 个都被占
+//!     let r = rand::random::<u8>() % 180                       ; ← 见下
+//!     let g = …; let b = …                                     ; 三次独立取值
+//!     emit(ColorInfo { … }); self.used.insert(entity_id, c)
+//! ```
+//!
+//! 兜底那三行的**机器码形状**值得记住（这是判 `% 180` 而不是 `gen_range` 的关键）：
+//!
+//! ```text
+//! and  w8, w21, #0xff      ; b = x & 0xff
+//! add  w9, w21, #0x4c      ; b + 76
+//! cmp  w8, #0xb4           ; b < 180 ?
+//! csel w22, w21, w9, lo    ; lo ⇒ b，否则 b+76（= b-180，取低字节）
+//! ```
+//!
+//! 对 `u8` 来说 `b % 180` 正好就是"`b<180` 取 `b`，否则取 `b-180`"，
+//! 所以这是 `rand::random::<u8>() % 180`，与 `docs/10` §10 的
+//! `(r8()%180, r8()%180, r8()%180)` **同一件事**。
+//!
+//! 三条排他的可能（本模块**否定**它们）：
+//!
+//! * **不是进房顺序**：分配时唯一的输入是 `team` 与随机数；`entity_id` 只当 key。
+//! * **不是 `player_id` 取模**：`%` 的左边是 `rand::random::<usize>()`，右边是**池长 6**。
+//! * **不是每局/每队固定**：起点每次重新抽（所以同一队第 2 个人拿到的颜色不是"索引 1"）。
+//!
+//! ## 4. 谁设颜色（逐位，`bl` 全扫）
+//!
+//! | 调用点 | 所在函数 | 含义 |
+//! |---|---|---|
+//! | `0x4a9b58` | `game_state_manager::request_new_player` | 玩家加入（按目标队的池子挑） |
+//! | `0x4aa044` | `game_state_manager::request_change_team` | 换队（用**新队**的池子重挑） |
+//! | `0x3e7e9c` | `remote_event_handler::handle_server_remote_event` → `set_color` | 服务端 (61) 到达：**直接采纳**，不重新挑 |
+//!
+//! ⇒ **权威在服务端**：本地只在"加入/换队"两个请求处挑一次；收到 (61) 一律以
+//! `set_color` 覆盖本地占用表（`set_color` 是"发 + 写"，不查池子、不判重）。
+//! 这与 `docs/10` §10 的"颜色绑在玩家实体 id 上、换队才重算"一致，并把"谁发起"
+//! 定到了**两个具体函数**上（`docs/10` §10 只给了地址 `0x473b4c` / `0x473f29`）。
+//!
+//! ## 5. `ColorInfo`(61) 的载荷：`u32` + 3 字节颜色（逐位）
+//!
+//! ```text
+//! ; set_color(self, entity_id: u32 = w1, color: GraphwarColor = w2)
+//! lsr  w9, w2, #16        ; b
+//! str  w1, [sp, #0x10]    ; 载荷 +0x00 = entity_id  （事件基址 sp+0x8）
+//! strh w2, [sp, #0x14]    ; 载荷 +0x04/+0x05 = r, g
+//! strb w9, [sp, #0x16]    ; 载荷 +0x06 = b
+//! ```
+//!
+//! ⇒ 载荷 = `{ entity_id: u32 @+0x00, r @+0x04, g @+0x05, b @+0x06 }`，共 8 字节
+//! （颜色按 **3 字节 struct** 传参，寄存器里是 `r | g<<8 | b<<16`）。
+//! **先发事件、后写占用表**（`add_event` 在 `0x49c564`，`insert` 在 `0x49c580`）——
+//! 顺序在 `set_color` 里同样是"先发后写"。
+//!
+//! ## 6. 头部三个字与 `+0x10` 的语义（任务 77 把 G2 结案）
+//!
+//! 120 B 的切法：`+0x00/+0x08/+0x10` 三个字（**0x18 的头**）+ 两张各 0x30 的表
+//! = `0x18 + 0x30 + 0x30 = 0x78 = 120`（逐位，见下面的写入点）。三者的身份：
+//!
+//! | 偏移 | 是什么 | 逐位证据（x86） |
+//! |---|---|---|
+//! | `+0x00` | 弱自句柄（`Weak<RcInner<Self>>`，值 = 盒基） | 建盒 `0x52422f`：`mov [rbx+0x18], rbx`；`new` 读它 `0x465652 mov r15,[rbx+0x18]`，随后 `0x46565c inc [r15+8]`（**弱**计数 +1） |
+//! | `+0x08` | 事件通道 `Rc<RefCell<GraphwarEventQueue>>` | 建盒 `0x524233`：`mov [rbx+0x20], r14`；调用点 `0x517e83 inc [r14]`（**强**计数 +1）= 传进来的是 `Rc`；`send_all_info_events` 读 `0x465480 mov r12,[rdi+8]` 之后 `0x4654ca cmp [r12+0x10],0` / `0x4654e0 mov [r12+0x10],-1` / `0x46554a call [0x9bac80]` 收到 `lea rdi,[r12+0x18]`（= `Rc` 盒的 RefCell 值） |
+//! | `+0x10` | **容器弱引用** `Weak<RefCell<GraphwarModuleContainer>>` | 建盒 `0x524237`：`mov [rbx+0x28], r15`（= `M+0x10`）；调用点 `0x517e8c inc [r15+8]`（**弱**计数 +1）；此外**本模块 4 个函数体内对 `M+0x10` 的读点 = 0**（下条） |
+//!
+//! ### 6.1 `+0x10` 的读点普查（**有界否定**，带正对照）
+//!
+//! 把本模块 4 个函数的反汇编按内存操作数过滤（`addr_probe.py dis` 四份输出）：
+//!
+//! ```text
+//! 0x464d10 add_team_color           +0x10 操作数全部落在 r12 = 事件通道盒（RefCell 借用字）
+//!                                   +0x28 操作数：0 条
+//! 0x465460 send_all_info_events     同上（rbp = 桶地址、r12 = 事件通道盒）
+//! 0x465570 handle_entity_removed    +0x10 / +0x28 操作数：0 条
+//! 0x465620 new                      [rax+0x10]/[rbx+0x10] = RefCell 借用字（0 → -1 → 0）
+//! ```
+//!
+//! **正对照**：同一次扫描能看到 `+0x18`（占用表 ctrl）、`+0x30`（items）、`+0x38`（hasher）、
+//! `+0x48`（队池表基）、`+0x60`（队池 items）、`+0x68`（队池 hasher）的读写 ——
+//! 所以"`+0x10` 零读点"不是扫法坏了。
+//!
+//! ### 6.2 为什么判"容器弱引用"而不是"别的 `Weak`"
+//!
+//! 同一个构造实参（`0x517690` 里第三条 `mov rdx, r15`：`0x517e9c` / `0x517e27` …，
+//! 22 个 manager 全部同款）也被 `FunctionHistoryRecorder` 存在 `+0x28` 并在
+//! 处理器 `0x3f0e40` 里**升级**（`0x3f0e7f add rdi,0x28` → `call 0x46e580`）；
+//! `0x46e580` 的 `panic::Location` 落在 **`src/graphwar_module_container.rs:30:28`**
+//! （`addr_probe.py locs 0x46e580`），即它是容器的 `get_module_wk` 一族。
+//! ⇒ 这个 `Weak` 指向**模块容器**；容器里取出来的模块再按 `+0x18` 那张表查 `player_id`。
+//!
+//! ## 7. 随机流与证据边界
+//!
+//! 〔观测〕新玩家使用 `get_most_empty_team`，换队使用原队取反。Mac 2.0.60 arm64
+//! `0x843c0` 调 `rand::random::<usize>`。十份 64 位映像按 64 种占用 × 6 种起点
+//! × 2 队对拍，常规命中、全占、缺池分别消耗 2、5、3 个 32 位字。旧色在选色时仍占用。
+//! 〔未知〕整场真实随机流的初值与其他消费者的交织。复原端显式传入随机源供回放。
+//!
+//! ## 8. 事件流接线（任务 77 逐条复核，x86；`wired` 的第二件）
+//!
+//! ```text
+//! new 0x465620
+//!   0x46568c lea rsi,[0x1c18ad] 'new_connection_event' + 0x46569a mov edx,0x14
+//!   0x465693 lea r8,<0x957dc0>   +0x20 = 0x465600 → lea rsi,[0x465460] send_all_info_events
+//!   0x4656a5 call [0x9bac88] → 0x3d38f0   == subscribe_to_event
+//!   0x4656dd lea rsi,[0x1c18c1] 'entity_removed_event' + 0x4656eb mov edx,0x14
+//!   0x4656e4 lea r8,<0x957de8>   +0x20 = 0x4655e0 → lea rsi,[0x465570] handle_entity_removed_event
+//!   0x4656f6 call [0x9bac88] → 0x3d38f0
+//!
+//! 发（两处，tag word 0x8000_0000_0000_003d = 61）
+//!   add_team_color 0x464d10: 0x464fa2 movabs …3d ; 0x464fb6 call [0x9bac80] → 0x3d3530
+//!   send_all_info_events 0x465460: 0x465501 movabs …3d ; 0x465517 call [0x9bac80]
+//!   handle_entity_removed_event 0x465570: 0x465577 断言 tag 14；体内**零** add_event
+//! ```
+//!
+//! ## 9. 复跑
+//!
+//! ```bash
+//! ../.venv/bin/python tools/addr_probe.py dis 0x465620   # 2 条订阅（+ 闭包槽 0x957dc0/0x957de8）
+//! ../.venv/bin/python tools/addr_probe.py dis 0x524140   # 建盒：0x90 = 16+8+120、+0x08/+0x10 的写入点
+//! ../.venv/bin/python tools/addr_probe.py dis 0x465070   # init_team_colors（两份 6 色表）
+//! ../.venv/bin/python tools/addr_probe.py dis 0x464d10   # 发 61（0x464fb6）
+//! ../.venv/bin/python tools/addr_probe.py dis 0x465460   # 整表重播 61（0x465517）
+//! ```
+```
+
+## Item & Inline Reverse-Engineering Comments
+
+### `L195` — const EVENT_COLOR_INFO: u16 = 61
+
+```rust
+/// `color_info_event` 的判别值。
+```
+
+### `L197` — const EVENT_NEW_CONNECTION: u16 = 5
+
+```rust
+/// `new_connection_event` 的判别值（订阅 1）。
+```
+
+### `L199` — const EVENT_ENTITY_REMOVED: u16 = 14
+
+```rust
+/// `entity_removed_event` 的判别值（订阅 2）。
+```
+
+### `L202` — const SELF_WEAK_OFFSET: usize = 0x00
+
+```rust
+/// 弱自句柄在 `self` 里的偏移（`Weak<RcInner<Self>>`，值 = 盒基）。
+```
+
+### `L204` — const EVENT_QUEUE_OFFSET: usize = 0x08
+
+```rust
+/// 事件通道在 `self` 里的偏移（`Rc<RefCell<GraphwarEventQueue>>`）。
+```
+
+### `L206` — const CONTAINER_WEAK_OFFSET: usize = 0x10
+
+```rust
+/// 容器弱引用在 `self` 里的偏移（`Weak<RefCell<GraphwarModuleContainer>>`，见模块文档 §6）。
+```
+
+### `L208` — const HEADER_SIZE: usize = 0x18
+
+```rust
+/// 三个字的头 —— 两张表从 [`USED_MAP_OFFSET`] 起。
+```
+
+### `L210` — const USED_MAP_OFFSET: usize = 0x18
+
+```rust
+/// 占用表在 `self` 里的起始偏移。
+```
+
+### `L212` — const USED_MAP_HASHER_OFFSET: usize = 0x20
+
+```rust
+/// 占用表 hasher 相对表基的偏移（`hash(self + 0x38)`）。
+```
+
+### `L214` — const POOL_MAP_OFFSET: usize = 0x48
+
+```rust
+/// 队池表在 `self` 里的起始偏移。
+```
+
+### `L216` — const POOL_MAP_HASHER_OFFSET: usize = 0x20
+
+```rust
+/// 队池表 hasher 相对表基的偏移（`hash(self + 0x68)`）。
+```
+
+### `L218` — const TEAM_POOL_LEN: usize = 6
+
+```rust
+/// 一张队池的固定长度。
+```
+
+### `L220` — const RANDOM_COLOR_MODULO: u8 = 180
+
+```rust
+/// 兜底随机色的取值范围分母（`b % 180`）。
+```
+
+### `L223` — const COLOR_INFO_ENTITY_OFFSET: usize = 0x00
+
+```rust
+/// `ColorInfo`(61) 载荷里 `entity_id` 的偏移。
+```
+
+### `L225` — const COLOR_INFO_R_OFFSET: usize = 0x04
+
+```rust
+/// `ColorInfo`(61) 载荷里颜色 `r` 的偏移。
+```
+
+### `L227` — const COLOR_INFO_G_OFFSET: usize = 0x05
+
+```rust
+/// `ColorInfo`(61) 载荷里颜色 `g` 的偏移。
+```
+
+### `L229` — const COLOR_INFO_B_OFFSET: usize = 0x06
+
+```rust
+/// `ColorInfo`(61) 载荷里颜色 `b` 的偏移。
+```
+
+### `L232` — struct Subscription
+
+```rust
+/// 一条订阅。
+```
+
+### `L235` — `struct Subscription`
+
+```rust
+/// 事件名。
+```
+
+### `L237` — `struct Subscription`
+
+```rust
+/// 判别值。
+```
+
+### `L239` — `struct Subscription`
+
+```rust
+/// 处理方法名。
+```
+
+### `L243` — const SUBSCRIPTIONS: [Subscription; 2] = [
+
+```rust
+/// `GraphwarColorManager::new` 的两条订阅（逐位，见模块文档 §1）。
+```
+
+### `L257` — struct GraphwarColor
+
+```rust
+/// 一个颜色：**3 字节**，字段序 `r` / `g` / `b`（`graphics_manager` 那边不是它）。
+```
+
+### `L260` — `struct GraphwarColor`
+
+```rust
+/// 红。
+```
+
+### `L262` — `struct GraphwarColor`
+
+```rust
+/// 绿。
+```
+
+### `L264` — `struct GraphwarColor`
+
+```rust
+/// 蓝。
+```
+
+### `L269` — fn new(r: u8, g: u8, b: u8) -> Self
+- Scope: `impl GraphwarColor`
+
+```rust
+/// 构造。
+```
+
+### `L274` — const SIZE: usize = 3
+- Scope: `impl GraphwarColor`
+
+```rust
+/// 结构体字节数。
+```
+
+### `L276` — const FIELD_NAMES: [&'static str; 3] = ["r", "g", "b"]
+- Scope: `impl GraphwarColor`
+
+```rust
+/// `Serialize` 的字段名（顺序即写出顺序，见模块文档 §1 末行）。
+```
+
+### `L279` — fn to_u32(self) -> u32
+- Scope: `impl GraphwarColor`
+
+```rust
+/// 打包成寄存器里的 `r | g<<8 | b<<16`（原版按 3 字节 struct 传参）。
+```
+
+### `L284` — fn from_u32(v: u32) -> Self
+- Scope: `impl GraphwarColor`
+
+```rust
+/// 从 `r | g<<8 | b<<16` 解回。
+```
+
+### `L293` — fn triple(self) -> (u8, u8, u8)
+- Scope: `impl GraphwarColor`
+
+```rust
+/// 三元组（`docs/10` §10 的写法）。
+```
+
+### `L299` — const TEAM1_COLORS: [GraphwarColor; TEAM_POOL_LEN] = [
+
+```rust
+/// `Team1`（键 `0`）的 6 色表 —— **逐位**，见模块文档 §2。
+```
+
+### `L309` — const TEAM2_COLORS: [GraphwarColor; TEAM_POOL_LEN] = [
+
+```rust
+/// `Team2`（键 `1`）的 6 色表 —— **逐位**，见模块文档 §2。
+```
+
+### `L319` — const TEAM1_KEY: GraphwarTeam = GraphwarTeam::Team1
+
+```rust
+/// `init_team_colors` 的两个键：`0` = Team1、`1` = Team2。
+```
+
+### `L321` — const TEAM2_KEY: GraphwarTeam = GraphwarTeam::Team2
+
+```rust
+/// 见 [`TEAM1_KEY`]。
+```
+
+### `L324` — struct ColorInfo
+
+```rust
+/// `color_info_event`(61) 的载荷。
+```
+
+### `L327` — `struct ColorInfo`
+
+```rust
+/// 载荷 `+0x00`：实体（玩家）id。
+```
+
+### `L329` — `struct ColorInfo`
+
+```rust
+/// 载荷 `+0x04..+0x07`：颜色（3 字节）。
+```
+
+### `L334` — const TAG: u16 = EVENT_COLOR_INFO
+- Scope: `impl ColorInfo`
+
+```rust
+/// 事件判别值。
+```
+
+### `L336` — const PAYLOAD_SIZE: usize = 8
+- Scope: `impl ColorInfo`
+
+```rust
+/// 载荷字节数（u32 + 3 字节颜色 + 1 字节对齐）。
+```
+
+### `L338` — fn tag_word() -> u64
+- Scope: `impl ColorInfo`
+
+```rust
+/// 完整 tag word。
+```
+
+### `L344–L346` — trait ColorRng
+
+```rust
+/// 原版取随机数用的两口子集（都是 `rand` 的**线程局部** ChaCha 流）。
+///
+/// 测试和回放通过该接口提供固定随机流。
+```
+
+### `L348` — fn next_usize(&mut self) -> usize
+- Scope: `trait ColorRng`
+
+```rust
+/// 等价 `rand::random::<usize>()`（起点用一次）。
+```
+
+### `L350` — fn next_u8(&mut self) -> u8
+- Scope: `trait ColorRng`
+
+```rust
+/// 等价 `rand::random::<u8>()`（兜底随机色用三次）。
+```
+
+### `L354–L355` — impl ColorRng for crate::_scaffold::rng::ChaCha12
+
+```rust
+/// 0x464de3 取 64 位起点。颜色池耗尽时 0x464f2b..0x464f52 连取
+/// 三次 u8，每次消耗同一流的一个 32 位字。见 server_connection_truth 的 palette。
+```
+
+### `L366` — struct SeqRng
+
+```rust
+/// 可复现的替身：按预设序列吐数，只为测试与原版的**判定规则**对齐。
+```
+
+### `L369` — `struct SeqRng`
+
+```rust
+/// 依次返回的 `u64`（用尽后回绕到 0）。
+```
+
+### `L371` — `struct SeqRng`
+
+```rust
+/// 依次返回的 `u8`（用尽后回绕到 0）。
+```
+
+### `L373` — `struct SeqRng`
+
+```rust
+/// `u64` 已取个数。
+```
+
+### `L375` — `struct SeqRng`
+
+```rust
+/// `u8` 已取个数。
+```
+
+### `L380` — fn new(u64s: Vec<u64>, u8s: Vec<u8>) -> Self
+- Scope: `impl SeqRng`
+
+```rust
+/// 用给定序列造一个替身。
+```
+
+### `L410` — struct GraphwarColorManager
+
+```rust
+/// 〔观测〕Linux `0x465620`。头部三个指针和数据表共 120 B。
+```
+
+### `L467` — fn init_team_colors() -> std::collections::HashMap<GraphwarTeam, Vec<GraphwarColor>>
+- Scope: `impl GraphwarColorManager`
+
+```rust
+/// `init_team_colors`：两份固定字面量，键 `0`/`1`。
+```
+
+### `L483` — fn pool(&self, team: GraphwarTeam) -> Option<&[GraphwarColor]>
+- Scope: `impl GraphwarColorManager`
+
+```rust
+/// 取某队的池子（没有就是 `None`）。
+```
+
+### `L488` — fn add_team_color(&mut self, entity_id: u32, team: GraphwarTeam)
+- Scope: `impl GraphwarColorManager`
+
+```rust
+/// Linux 0x464d10。先查池子，选色期间本人的旧色仍参与判重。
+```
+
+### `L494` — fn add_team_color_with_rng<R: ColorRng>(
+- Scope: `impl GraphwarColorManager`
+
+```rust
+/// 为选色和耗字对拍提供指定的随机序列，游戏请求走上面的入口。
+```
+
+### `L502` — `impl GraphwarColorManager > fn add_team_color_with_rng<R: ColorRng>(`
+
+```rust
+// 0x464de3 早于 0x464dfe 的零长度检查。缺键才会跳过这次取数。
+```
+
+### `L515` — fn random_color<R: ColorRng>(rng: &mut R) -> GraphwarColor
+- Scope: `impl GraphwarColorManager`
+
+```rust
+/// 兜底随机色：三个独立的 `random::<u8>() % 180`。
+```
+
+### `L533–L536` — fn set_color(&mut self, entity_id: u32, color: GraphwarColor)
+- Scope: `impl GraphwarColorManager`
+
+```rust
+/// `set_color(entity_id, color)`：发 (61) + 写占用表（不查池子、不判重）。
+///
+/// 逐位：**先发后写**（`add_event` 在 `0x464fb6`，`insert` 在它之后；`set_color`
+/// 内联进 `0x3e2830` 时同序）。本实现同样先 push 再 insert。
+```
+
+### `L542` — fn send_all_info_events(&mut self)
+- Scope: `impl GraphwarColorManager`
+
+```rust
+/// 0x465460。遍历的是已占用颜色，直接发布 61。
+```
+
+### `L549` — fn handle_entity_removed_event(&mut self, event: &GraphwarEvent)
+- Scope: `impl GraphwarColorManager`
+
+```rust
+/// 0x465570。只删占用表。标签不符在 0x4655d0 显式 panic。
+```
+
+### `L557` — fn take_outbox(&mut self) -> Vec<crate::events::Event>
+- Scope: `impl GraphwarColorManager`
+
+```rust
+/// 仅供独立测试取走私有队列。
+```
+
+### `L567` — fn outbox_len(&self) -> usize
+- Scope: `impl GraphwarColorManager`
+
+```rust
+/// 队列长度。
+```
+
+### `L572` — fn get_color(&self, entity_id: u32) -> Option<&GraphwarColor>
+- Scope: `impl GraphwarColorManager`
+
+```rust
+/// Windows 0x4d320。0x4d3e7 返回桶内偏移 +4 的 RGB，缺项返回空指针。
+```
+
+### `L577` — fn len(&self) -> usize
+- Scope: `impl GraphwarColorManager`
+
+```rust
+/// 当前有多少条占用。
+```
+
+### `L582` — fn is_empty(&self) -> bool
+- Scope: `impl GraphwarColorManager`
+
+```rust
+/// 占用表是否为空。
+```
+
+### `L626` — fn header_is_three_words_before_the_two_tables()
+- Scope: `mod inline_tests`
+
+```rust
+/// 头部三个字：弱自句柄 / 事件通道 / 容器弱引用（模块文档 §6）。
+```
+
+### `L633` — `mod inline_tests > fn header_is_three_words_before_the_two_tables()`
+
+```rust
+// 120 = 0x18 头 + 0x30 占用表 + 0x30 队池表 —— 逐位（建盒 `0x524140` 的 alloc 是 0x90）
+```
+
+### `L639` — fn new_subscribes_the_two_events()
+- Scope: `mod inline_tests`
+
+```rust
+/// 订阅：两条，名字/长度/处理器与 `0x4656a5` / `0x4656f6` 那两条一致。
+```
+
+### `L657–L658` — fn outbox_tracks_the_two_emitters()
+- Scope: `mod inline_tests`
+
+```rust
+/// 发方向两处：`set_color`/`add_team_color` 各一条 (61)，整表重播 N 条，
+/// `handle_entity_removed_event` **一条都不发**（`0x465570` 体内零 `add_event`）。
+```
+
+### `L666` — `mod inline_tests > fn outbox_tracks_the_two_emitters()`
+
+```rust
+// `add_team_color` 走同一条 `set_color` ⇒ 同样一条
+```
+
+### `L670` — `mod inline_tests > fn outbox_tracks_the_two_emitters()`
+
+```rust
+// 整表重播：两行 ⇒ 两条
+```
+
+### `L673` — `mod inline_tests > fn outbox_tracks_the_two_emitters()`
+
+```rust
+// 删一条不发事件
+```

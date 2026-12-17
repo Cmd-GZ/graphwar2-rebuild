@@ -8,8 +8,9 @@ import socket
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-GAME = ROOT / '.reference/game'
-GODOT = ROOT / '.reference/godot/Godot_v4.7.2-stable_linux.x86_64'
+REPO_ROOT = ROOT.parent
+GAME = REPO_ROOT / '.reference/game'
+GODOT = REPO_ROOT / '.reference/godot/Godot_v4.7.2-stable_linux.x86_64'
 FILES = {
     'Graphwar.pck': '24fe9ec5c61415eb1ddcd3441c47bea84739a6a916e18817d660b1d54d9bbe7a',
     'libgraphwarrust.so': '9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187',
@@ -26,10 +27,10 @@ def isolated_home(directory):
 
 
 @contextmanager
-def pair(client=ROOT / 'client'):
+def pair(client=REPO_ROOT / 'client'):
     if not __debug__ or {n for _, n in socket.if_nameindex()} != {'lo'}:
         raise SystemExit('Use a private loopback-only network namespace and enable assertions.')
-    staging = ROOT / '.agent-work'
+    staging = REPO_ROOT / '.agent-work'
     staging.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=staging, prefix='godot-pair-') as location:
         work = Path(location)

@@ -397,7 +397,7 @@ class Verifier:
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", nargs="?", default="verify", choices=["verify"])
-    parser.add_argument("--original", type=Path, default=ROOT / "gw2/graphwarrust.dll")
+    parser.add_argument("--original", type=Path, default=REPO_ROOT / ".reference/windows/graphwarrust-2.0.60.dll")
     parser.add_argument("--fixture", type=Path, default=ROOT / "fixtures/windows_execution_timing_truth.json")
     parser.add_argument("--json", action="store_true", help="print full verification report to stdout")
     mode = parser.add_mutually_exclusive_group()

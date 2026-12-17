@@ -37,6 +37,7 @@ re/                逆向工程与验证工作区（与复原源码严格物理�
   tests/           对齐真二进制与回放夹具的验收测试套件（Cargo workspace 成员 gw2-re）
   examples/        命令行分析工具（serve_match / replay_attrib / batch_conv / ai_explain 等）
   recovered-src/   由 re/tools/pck_extract.py 从正版 .pck 回收的原始文本参考件（164 个）
+  annotations/     从 master 完整迁移的按模块逆向注释归档（地址/指令/位型/推导/证据等级，由 re/tools/extract_annotations.py --check 校验）
   docs/            逆向技术文档（总索引见 re/docs/INDEX.md，冲突表见 re/docs/CONFLICTS.md）
   docs/guide/      面向攻略作者的机制手册（每条结论附四档证据标记）
 rsc/               本地解包产物（gitignore）

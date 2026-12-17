@@ -9,13 +9,14 @@ import ctypes, glob, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SUB = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(SUB)
 ROOT = os.path.dirname(SUB)
 sys.path.insert(0, ROOT)
 import graphwar_curve as pc
 
 def find_so():
     pats = [os.path.join(ROOT, ".cargo-home/target/release/libgw2_rebuild.so"),
-            os.path.join(SUB, "target/release/libgw2_rebuild.so")]
+            os.path.join(REPO_ROOT, "target/release/libgw2_rebuild.so")]
     for p in pats:
         if os.path.exists(p): return p
     g = glob.glob(os.path.join(ROOT, "**/libgw2_rebuild.so"), recursive=True)

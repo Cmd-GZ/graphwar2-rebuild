@@ -34,7 +34,8 @@ import struct
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SNAP_DEFAULT = os.path.join(ROOT, ".reference/replays/gw2-replays-snapshot/replays")
+REPO_ROOT = os.path.dirname(ROOT)
+SNAP_DEFAULT = os.path.join(REPO_ROOT, ".reference/replays/gw2-replays-snapshot/replays")
 TOOLS = os.path.join(ROOT, "tools")
 
 # 真二进制函数地址（ELF vaddr，与 tools/ai_gen_parity.py 同一口径）

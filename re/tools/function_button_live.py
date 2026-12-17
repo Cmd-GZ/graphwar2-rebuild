@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from godot_pair import ROOT, isolated_home, pair
+from godot_pair import ROOT, REPO_ROOT, isolated_home, pair
 
 SCRIPT = Path(__file__).resolve().with_suffix('.gd')
 
@@ -102,7 +102,7 @@ def observe(base, program, extra, events):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--client', type=Path, default=ROOT / 'client')
+    parser.add_argument('--client', type=Path, default=REPO_ROOT / 'client')
     args = parser.parse_args()
     with pair(args.client) as (work, original, client):
         extra = work / 'positions.json'

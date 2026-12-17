@@ -6,9 +6,9 @@ import json
 from pathlib import Path
 import subprocess
 
-from godot_pair import ROOT, isolated_home, pair
+from godot_pair import ROOT, REPO_ROOT, isolated_home, pair
 
-SNAPSHOT = ROOT / '.reference/replays/gw2-replays-snapshot/replays'
+SNAPSHOT = REPO_ROOT / '.reference/replays/gw2-replays-snapshot/replays'
 CASES = ('1782640359', '1782640520', '1782640836')
 
 OPEN = r'''extends SceneTree
@@ -175,7 +175,7 @@ def check_life(work, original, rebuilt):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--client', type=Path, default=ROOT / 'client')
+    parser.add_argument('--client', type=Path, default=REPO_ROOT / 'client')
     parser.add_argument('--check', action='store_true', required=True)
     parser.add_argument('--check-life', action='store_true', help='also isolate the LifeInfo visibility gate')
     parser.add_argument('--check-teardown', action='store_true',

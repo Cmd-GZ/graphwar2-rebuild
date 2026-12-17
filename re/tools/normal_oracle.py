@@ -15,7 +15,7 @@ from collections import Counter
 
 from unicorn.x86_const import UC_X86_REG_RDI, UC_X86_REG_RSP
 
-from linux_oracle import LinuxOracle, ROOT, fixture_mode, jsonl
+from linux_oracle import LinuxOracle, ROOT, REPO_ROOT, fixture_mode, jsonl
 
 OUT = ROOT / 'fixtures/normal_truth.jsonl'
 TABLES = {'ZIG_NORM_X': 0x25b428, 'ZIG_NORM_F': 0x25ac20}
@@ -26,12 +26,12 @@ PATH = {0x4625f8: 'x', 0x462663: 'f', 0x4626e8: 'a', 0x46270d: 'b'}
 
 def crate_tables():
     """Verify the downloaded crate against the lockfile, without extracting it."""
-    lock = (ROOT / 'Cargo.lock').read_text()
+    lock = (REPO_ROOT / 'Cargo.lock').read_text()
     package, = [p for p in lock.split('[[package]]') if '\nname = "rand_distr"\n' in p]
     assert 'version = "0.4.3"' in package
     digest = re.search(r'checksum = "([0-9a-f]{64})"', package)[1]
     home = Path(os.environ.get('CARGO_HOME', Path.home() / '.cargo'))
-    for path in (home, ROOT / '.reference/cargo-home'):
+    for path in (home, REPO_ROOT / '.reference/cargo-home'):
         for archive in (path / 'registry/cache').glob('*/rand_distr-0.4.3.crate'):
             if hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
                 continue

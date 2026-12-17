@@ -99,6 +99,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(ROOT)
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import rust_sym  # noqa: E402  「哪条符号属于 graphwarrust」的唯一判据（结构解析，非子串）
@@ -761,7 +762,7 @@ CACHE_VERSION = "v4-bsig"
 
 
 def cache_dir():
-    d = os.environ.get("SYM_MATCH_CACHE") or os.path.join(ROOT, ".agent-work/symmatch/cache")
+    d = os.environ.get("SYM_MATCH_CACHE") or os.path.join(REPO_ROOT, ".agent-work/symmatch/cache")
     os.makedirs(d, exist_ok=True)
     return d
 

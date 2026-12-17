@@ -41,6 +41,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(ROOT)
 MAIN = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(HERE))))
 if not os.path.exists(os.path.join(MAIN, ".reference")):
     MAIN = os.path.dirname(ROOT)
@@ -224,7 +225,7 @@ def mode_real(mode, lines):
 
 def mode_ours(mode, src_file, in_file, out_file):
     exe = os.path.join(os.environ.get("CARGO_TARGET_DIR",
-                                      os.path.join(ROOT, "target")),
+                                      os.path.join(REPO_ROOT, "target")),
                        "release", "examples", "bitexact_harness")
     if not os.path.exists(exe):
         raise SystemExit("找不到 %s；先跑 cargo build --release --offline --example bitexact_harness" % exe)

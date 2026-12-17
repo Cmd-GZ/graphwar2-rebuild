@@ -858,6 +858,14 @@ pub struct GameServerData {
     pub running: bool,
 }
 
+/// Run the embedded 20-manager 60 Hz game server thread until stopped.
+pub fn game_server_thread(
+    config: ServerThreadConfig,
+    channels: ServerThreadChannels,
+) -> ServerThreadSummary {
+    game_server_thread_with(config, channels, |addr| TcpListener::bind(addr))
+}
+
 impl GameServerData {
     fn module<M: 'static>(&self) -> Rc<RefCell<M>> {
         self.modules.borrow().get_module().expect("server module")
@@ -1199,13 +1207,6 @@ pub struct ServerThreadSummary {
     pub final_room_info: GameInfo,
 }
 
-/// Run the embedded 20-manager 60 Hz game server thread until stopped.
-pub fn game_server_thread(
-    config: ServerThreadConfig,
-    channels: ServerThreadChannels,
-) -> ServerThreadSummary {
-    game_server_thread_with(config, channels, |addr| TcpListener::bind(addr))
-}
 
 /// Run the game server thread using a custom listener bind callback.
 #[inline(always)]

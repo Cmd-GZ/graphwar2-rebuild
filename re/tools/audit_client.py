@@ -24,6 +24,7 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO_ROOT = os.path.dirname(ROOT)
 OUT = os.path.join(ROOT, "fixtures", "source_audit_client.tsv")
 
 # ---------------------------------------------------------------------------

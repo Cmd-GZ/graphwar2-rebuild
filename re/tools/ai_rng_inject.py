@@ -36,8 +36,9 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-SO = os.path.join(ROOT, ".reference/game/libgraphwarrust.so")
-EMU_REPO = os.environ.get("EMU", os.path.join(ROOT, ".reference/analysis-repo"))
+REPO_ROOT = os.path.dirname(ROOT)
+SO = os.path.join(REPO_ROOT, ".reference/game/libgraphwarrust.so")
+EMU_REPO = os.environ.get("EMU", os.path.join(REPO_ROOT, ".reference/analysis-repo"))
 
 GOT_RNG_STATE = 0x9BB290      # GOT 槽 → 0x750180（thread-local RNG 状态访问器）
 A_RANDOM_FUNCTION = 0x4EF020 # random_function(sret *Vec<Token>, mode: u8)

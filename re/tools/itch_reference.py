@@ -77,7 +77,7 @@ def button_font(data):
 
 def check_resources(paths):
     from extract_assets import plan
-    sys.path.insert(0, str(ROOT / "client/src/audio"))
+    sys.path.insert(0, str(REPO_ROOT / "client/src/audio"))
     import extract_audio
 
     linux = resources(paths["linux"])

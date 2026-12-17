@@ -10,7 +10,7 @@
 
 ## 1. PCK v4 解包与资源构成
 
-游戏资源不随仓库分发。`rsc/` 仅跟踪 `MANIFEST.tsv`，原始工件留在本地。玩家请使用[一键构建](../client/README.md)。下列开发命令分别用于全量解包、准备开发用客户端和复核本地资源。
+游戏资源不随仓库分发。`rsc/` 仅跟踪 `MANIFEST.tsv`，原始工件留在本地。玩家请使用[一键构建](../../client/README.md)。下列开发命令分别用于全量解包、准备开发用客户端和复核本地资源。
 
 ```bash
 python3 tools/pck_extract.py --pck /path/to/Graphwar.pck --verify

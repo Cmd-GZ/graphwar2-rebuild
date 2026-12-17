@@ -10,14 +10,14 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: d2c39c4ce58a5736a283b0e5727aa1acca9e7c46e25397b0ce546cbdefd7e538
+# src_tree_sha256: a1cc557322111f05d88b8577ddfa737f4d741797ffdba8699c122fd5e9e74f22
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
 # src_files: 83
-# src_fns: 3050
+# src_fns: 3047
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	14	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
@@ -72,7 +72,7 @@ graphwar_remote_event_handler.rs	graphwar	3	1	171	src/graphwar_remote_event_hand
 graphwar_replay_control.rs	graphwar	2	0	9	src/graphwar_replay_control.rs	12	观测	0x4c6b40 构造 160 字节控制器，0x4c6cc0 刷新，0x4c6f40 逐帧加载。0x4c69a0 重读后交根节点 0x3a6dd8 逐项启动	4
 graphwar_replay_player.rs	graphwar	5	5	18	src/graphwar_replay_player.rs	14	观测	0x3d6d70 接管 Vec<EventInfo>，0x515dc0 每帧先 0x3d7380 再 0x518400。普通播放 <=，0x3d61a0 跳转用 <。离线时钟与 C ABI 已分离	9
 graphwar_replay_reader.rs	graphwar	0	0	0	src/graphwar_replay_reader.rs	13	观测	Linux 0x3d76f0 保存目录列表，0x3d7950 读取，单成员 gzip，按行解码 80 字节 EventInfo。tools/replay_reader_oracle.py 跑读取与重新保存	2
-graphwar_root_node.rs	graphwar	23	3	178	src/graphwar_root_node.rs	277	观测	15 屏，0x3b0830 根节点 38 个固定键和 level_ 子串、0x514a10 后端 2 键。0x3a5760 按帧处理后端、状态迁移与日志，局部控制流见 docs/16 §15、§113。	24
+graphwar_root_node.rs	graphwar	23	3	178	src/graphwar_root_node.rs	275	观测	15 屏，0x3b0830 根节点 38 个固定键和 level_ 子串、0x514a10 后端 2 键。0x3a5760 按帧处理后端、状态迁移与日志，局部控制流见 docs/16 §15、§113。	24
 graphwar_server_broker_handler.rs	graphwar	3	1	5	src/graphwar_server_broker_handler.rs	20	观测	0x4585e0 构造 Arc 与房间表，0x4587f0 启动 0x437ce0，0x4588d0 收包，0x458030 按地址查 104 字节桶，0x4586d0 关流（docs/09 §4.2）	5
 graphwar_server_connection_handler.rs	graphwar	6	0	24	src/graphwar_server_connection_handler.rs	22	逐位	Linux 0x45a560/6b0/7b0/ab0/ad0/b020 六个入口与 43 条订阅已接入。128 B 数据区含两张表、监听流、端口与单连接检查位。服务端原版队列、帧字节和移除路径见 docs/06-verification.md §24。固定握手样例在 _scaffold/offline_handshake.rs。	12
 graphwar_setup_control.rs	graphwar	21	8	70	src/graphwar_setup_control.rs	291	观测	70 锚 -> 37 函数（矩阵的 21 是压平口径）；四格模式/时间档/玩家条目/Start-Cancel 已落码（docs/16 §16），原版初始化与清理见 docs/06 §36，按钮与信号见 §66，房主权限、聊天和房名框见 §74	27
@@ -89,7 +89,7 @@ graphwar_video_writer.rs	graphwar	3	0	4	src/graphwar_video_writer.rs	9	观测	3�
 axis_drawer.rs	other	6	0	3	src/axis_drawer.rs	30	观测	3 个 pub fn / 24 常量：四档轴模式与全部数值逐条登记（docs/16 §21）	4
 backtracer.rs	other	0	0	0	src/backtracer.rs	5	观测	panic 钩子写 user://crash_log.txt；两侧都**没有** Backtrace::capture（名字误导）（docs/16 §33）	2
 button_manager.rs	other	2	0	3	src/button_manager.rs	9	观测	0x3a2e10 是根节点 ready，内联 ButtonManager::new。0x3aaca0 收集全树按钮，0x3aae60/0x3b70b0 是同一订阅的 FnMut/FnOnce 入口（docs/16 §32.2）	2
-effect_drawer.rs	other	11	3	17	src/effect_drawer.rs	76	观测	0x4e25b0 在 ready 中订阅效果 ID 和 tick（docs/06 §72），0x4e2f80 查询管理器再补建组。Linux 0x4ea690 / 0x4eb450 固定随机输入逐字节核对 56 B 组和 48 B 粒子的已知字段，见 docs/06 §34。现场种子未知	6
+effect_drawer.rs	other	11	3	17	src/effect_drawer.rs	75	观测	0x4e25b0 在 ready 中订阅效果 ID 和 tick（docs/06 §72），0x4e2f80 查询管理器再补建组。Linux 0x4ea690 / 0x4eb450 固定随机输入逐字节核对 56 B 组和 48 B 粒子的已知字段，见 docs/06 §34。现场种子未知	6
 entity_drawer.rs	other	14	6	36	src/entity_drawer.rs	87	观测	10 个函数定位：draw/ready/process/update_sprite/update_name_label/draw_offset_triangle/get_entity_{hat,name_label,face,skin}。**士兵/靶子不是图元而是子节点**——3 个 Sprite2D（skin/face/hat 贴图）+ 1 个 RichTextLabel（res://name_label.tscn），懒建缓存于 4 张 HashMap，由 process 每帧摆位置；draw() 只画准星（3 弧 + 3 箭头）。0x4b347a 按实体取色，视角另从 0x4be6e0 取得，见 docs/16 §23.3、§24	13
 function_button_manager.rs	other	2	0	3	src/function_button_manager.rs	5	观测	0x3f00b0 收集 PlayScreen 后代，0x3f0270 构造，0x3f06b0 追加的回调分发 8 种输入操作、fire 或忽略。原版 ELF 与双端 Godot 场景复核见 docs/16 §32.2	3
 function_drawer.rs	other	1	0	1	src/function_drawer.rs	47	观测	5 方法（x86 落 4，唯一锚 0x498c70 = update_function）。**自己不画图元**：持 HashMap<i32(player id), (Gd<Line2D>, 已写入点数)>，GraphwarPlane::init 建 3 个并 add_child；update_function 仅在 new_len > 已写入数时，对 points[written..new_len] 逐点 Line2D::add_point（16B/点，两个 f64）=> **增量追加，不是整条重画**；变短时一点不加（docs/16 §36）	5

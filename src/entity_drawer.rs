@@ -1138,34 +1138,6 @@ mod node_class {
             }
         }
 
-        /// Connects `resized` -> `on_resized`, marks the drawer dirty, and subscribes to the six [`READY_EVENTS`].
-        fn ready(&mut self) {
-            self.ready_calls += 1;
-
-            let myself = self.to_gd();
-            let callable = myself.callable(entity_drawer::RESIZED_HANDLER);
-            let err = self
-                .base_mut()
-                .connect(entity_drawer::RESIZED_SIGNAL, &callable);
-            if err != godot::global::Error::OK {
-                godot_warn!("EntityDrawer::ready: failed to connect resized signal: {err:?}");
-            }
-            self.kernel_dirty = true;
-            let Some(root) = self.scene_root() else {
-                return;
-            };
-            let backend = root.bind().backend.clone();
-            self.backend = Some(Rc::downgrade(&backend));
-            let mut backend = backend.borrow_mut();
-            for event in entity_drawer::READY_EVENTS {
-                let mut drawer = self.to_gd();
-                backend.subscribe_to_event(event, move |_| {
-                    drawer.bind_mut().kernel_dirty = true;
-                });
-                self.kernel_subscriptions += 1;
-            }
-        }
-
         /// Updates sprite layers on dirty frames, fades dead name labels every frame, frees removed entities, and queues a redraw.
         fn process(&mut self, _delta: f64) {
             self.process_calls += 1;
@@ -1293,6 +1265,34 @@ mod node_class {
             }
             self.arc_total += self.last_arcs.len() as i64;
             self.polygon_total += self.last_polys.len() as i64;
+        }
+
+        /// Connects `resized` -> `on_resized`, marks the drawer dirty, and subscribes to the six [`READY_EVENTS`].
+        fn ready(&mut self) {
+            self.ready_calls += 1;
+
+            let myself = self.to_gd();
+            let callable = myself.callable(entity_drawer::RESIZED_HANDLER);
+            let err = self
+                .base_mut()
+                .connect(entity_drawer::RESIZED_SIGNAL, &callable);
+            if err != godot::global::Error::OK {
+                godot_warn!("EntityDrawer::ready: failed to connect resized signal: {err:?}");
+            }
+            self.kernel_dirty = true;
+            let Some(root) = self.scene_root() else {
+                return;
+            };
+            let backend = root.bind().backend.clone();
+            self.backend = Some(Rc::downgrade(&backend));
+            let mut backend = backend.borrow_mut();
+            for event in entity_drawer::READY_EVENTS {
+                let mut drawer = self.to_gd();
+                backend.subscribe_to_event(event, move |_| {
+                    drawer.bind_mut().kernel_dirty = true;
+                });
+                self.kernel_subscriptions += 1;
+            }
         }
     }
 

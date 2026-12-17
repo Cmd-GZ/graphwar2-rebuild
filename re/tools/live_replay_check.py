@@ -8,7 +8,8 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-GODOT = ROOT / '.reference/godot/Godot_v4.7.2-stable_linux.x86_64'
+REPO_ROOT = ROOT.parent
+GODOT = REPO_ROOT / '.reference/godot/Godot_v4.7.2-stable_linux.x86_64'
 
 
 def prepare_menu(home):
@@ -31,14 +32,14 @@ def prepare_menu(home):
 
 def check(home):
     prepare_menu(home)
-    snapshot = ROOT / '.reference/replays/gw2-replays-snapshot/replays'
+    snapshot = REPO_ROOT / '.reference/replays/gw2-replays-snapshot/replays'
     env = dict(os.environ, HOME=str(home), GW2_TEMP_REPLAY_HOME=str(home),
                GW2_SCREEN_SNAPSHOT=str(snapshot) if snapshot.is_dir() else "",
                XDG_DATA_HOME=str(home / 'data'), XDG_CONFIG_HOME=str(home / 'config'),
                XDG_CACHE_HOME=str(home / 'cache'), LIBGL_ALWAYS_SOFTWARE='1')
-    run = subprocess.run([env.get('GODOT') or str(GODOT), '--headless', '--path', str(ROOT / 'client'),
+    run = subprocess.run([env.get('GODOT') or str(GODOT), '--headless', '--path', str(REPO_ROOT / 'client'),
                           '--script', str(ROOT / 'tools/replay_roundtrip.gd')],
-                         env=env, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         env=env, cwd=REPO_ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          timeout=70, text=True)
     log = run.stdout
     print(log, end='')
@@ -84,7 +85,7 @@ def check(home):
 if __name__ == '__main__':
     if not __debug__:
         raise RuntimeError('Checks require assertions')
-    work = ROOT / '.agent-work'
+    work = REPO_ROOT / '.agent-work'
     work.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='recording-', dir=work) as tmp:
         check(Path(tmp))

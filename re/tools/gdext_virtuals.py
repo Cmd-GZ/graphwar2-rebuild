@@ -16,7 +16,7 @@ from unicorn import UC_HOOK_CODE, arm64_const as arm, x86_const as x86
 from arm64_sym import Elf, find_so
 import classdb_sites
 from gdext_registration import OUT as REGISTRATIONS, initialize, player, targets
-from linux_oracle import ROOT
+from linux_oracle import ROOT, REPO_ROOT
 
 OUT = ROOT / 'fixtures/gdext_virtuals.tsv'
 FORMAT = {'linux': 0x8aa5c0, 'android': 0x7c65b4, 'windows': 0x18099f040,
@@ -27,7 +27,7 @@ LOOKUP = ('default_get_virtual', 'get_virtual')
 def inputs():
     # Query the union on *each* class, including names with the right hash
     # but the wrong spelling or owner. _ready, _draw and _enter_tree share one.
-    cargo = Path(os.environ.get('CARGO_HOME', ROOT / '.reference/cargo-home'))
+    cargo = Path(os.environ.get('CARGO_HOME', REPO_ROOT / '.reference/cargo-home'))
     path, = cargo.glob('registry/src/*/gdextension-api-0.5.1/src/4.7/extension_api.json')
     classes = {c['name']: c for c in json.loads(path.read_text())['classes']}
     methods = {}

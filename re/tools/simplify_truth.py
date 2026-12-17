@@ -36,6 +36,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(ROOT)
 sys.path.insert(0, HERE)
 
 import crossarch_emu as ce  # noqa: E402
@@ -587,7 +588,7 @@ def control_n4():
     for pat, why in (("simplify", "simplify 相关标识符"),
                      ("fn fold", "名为 fold 的函数"),
                      ("常量折叠", "注释里的常量折叠")):
-        p = subprocess.run(["grep", "-rn", "--include=*.rs", pat, os.path.join(ROOT, "src")],
+        p = subprocess.run(["grep", "-rn", "--include=*.rs", pat, os.path.join(REPO_ROOT, "src")],
                            capture_output=True, text=True)
         for ln in p.stdout.splitlines():
             hits.append((pat, why, ln))
@@ -686,7 +687,7 @@ def main():
         hits = control_n4()
         # 落码之后本文件自己也会被扫到（`simplify_recursive`/`evaluate_token` 就在里面），
         # 所以按文件拆两半报：**只有「本轮之外」那半才能回答"我方是不是早就有一份"**。
-        mine = [h for h in hits if os.path.join(ROOT, "src", "math_function.rs") in h[2]]
+        mine = [h for h in hits if os.path.join(REPO_ROOT, "src", "math_function.rs") in h[2]]
         other = [h for h in hits if h not in mine]
         print("  总命中 %d 行 = 本轮落码的 src/math_function.rs %d 行 + **本轮之外 %d 行**"
               % (len(hits), len(mine), len(other)))

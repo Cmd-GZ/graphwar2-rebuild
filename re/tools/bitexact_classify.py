@@ -53,7 +53,7 @@ MAIN = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(HERE))))
 if not os.path.exists(os.path.join(MAIN, ".reference")):
     MAIN = os.path.dirname(ROOT)
 os.environ.setdefault("COVERAGE_MATRIX_UPSTREAM", os.path.join(MAIN, ".reference", "upstream"))
-sys.path.insert(0, os.path.join(MAIN, "tools"))
+sys.path.insert(0, HERE)
 
 import coverage_matrix as CM  # noqa: E402  （复用 Elf/Location/归属，不改它）
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64  # noqa: E402

@@ -32,8 +32,9 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-SO = os.path.join(ROOT, ".reference/game/libgraphwarrust.so")
-EMU_REPO = os.environ.get("EMU", os.path.join(ROOT, ".reference/analysis-repo"))
+REPO_ROOT = os.path.dirname(ROOT)
+SO = os.path.join(REPO_ROOT, ".reference/game/libgraphwarrust.so")
+EMU_REPO = os.environ.get("EMU", os.path.join(REPO_ROOT, ".reference/analysis-repo"))
 RUNS_TSV = os.path.join(ROOT, "fixtures/ai_behaviour_runs.tsv")
 
 #: 预算块（起点是循环头，终点两条出口）

@@ -59,10 +59,11 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)                       # 仓库根
+ROOT = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(ROOT)                       # 仓库根
 MATRIX_PATH = os.path.join(ROOT, "fixtures", "parse_matrix.jsonl")
 TRUTH_PATH = os.path.join(ROOT, "fixtures", "parse_matrix_truth.tsv")
-WORK = os.environ.get("GW2_MX_WORK", os.path.join(ROOT, ".agent-work", "parse-matrix"))
+WORK = os.environ.get("GW2_MX_WORK", os.path.join(REPO_ROOT, ".agent-work", "parse-matrix"))
 
 # Only these evaluated pairs differed when rerun on x86-64 hardware.
 # Any other changed NaN payload, sign or matrix coordinate is a regression.
@@ -420,7 +421,7 @@ def run_ours(matrix, out_path):
     cmd = ["cargo", "run", "--release", "--offline", "-q", "--example", "parse_matrix",
            "--", "--xy", XY_SPEC]
     t0 = time.time()
-    p = subprocess.run(cmd, cwd=ROOT, input="\n".join(texts) + "\n",
+    p = subprocess.run(cmd, cwd=REPO_ROOT, input="\n".join(texts) + "\n",
                        capture_output=True, text=True, encoding="utf-8")
     if p.returncode != 0:
         raise SystemExit("ours 侧失败（rc=%d）：\n%s" % (p.returncode, p.stderr[-4000:]))

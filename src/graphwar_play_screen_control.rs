@@ -545,20 +545,184 @@ impl GraphwarPlayScreenControl {
         self.view_functions
     }
 
-    /// Switches the five layout widgets to replay mode (`(false, false, false, true, true)`).
-    pub fn enable_replay_buttons<S>(sink: &mut S) -> usize
+    /// Populates `EndGamePopUp` banner labels and winning player/target/tie icons for the finished match result.
+    pub fn update_end_game_pop_up<H>(&self, host: &mut H) -> Option<EndGamePopUpResult>
     where
-        S: WidgetSink + ?Sized,
+        H: EndGamePopUpHost + ?Sized,
     {
-        apply_widget_flags(sink, UiMode::Replay)
-    }
+        let team_label = host
+            .get_node_by_name_rec(VICTORY_LABELS[0])
+            .expect("TeamVictoryLabel");
+        let self_label = host
+            .get_node_by_name_rec(VICTORY_LABELS[1])
+            .expect("SelfVictoryLabel");
 
-    /// Switches the five layout widgets to live play mode (`(true, true, true, false, false)`).
-    pub fn disable_replay_buttons<S>(sink: &mut S) -> usize
+        let overview = host.team_overview();
+        let winner = host.game_result()?;
+        let (team_text, self_text) = end_game_banner_texts(winner, overview);
+        host.set_label_text(team_label, team_text);
+        host.set_label_text(self_label, self_text);
+
+        // Reset slots 1..=10 by hiding each container and clearing all three icon textures.
+        let mut slots_reset = 0usize;
+        for slot in 1..=VICTORY_SLOT_COUNT {
+            let container_name = format!("{}{}", VICTORY_SLOT_PREFIX, slot);
+            let container = host
+                .get_node_by_name_rec(&container_name)
+                .expect("VictoryPlayerContainer{1..=10}");
+            let skin = host
+                .get_child_icon(container, VICTORY_ICON_NODES[0])
+                .expect("SkinIcon");
+            let face = host
+                .get_child_icon(container, VICTORY_ICON_NODES[1])
+                .expect("FaceIcon");
+            let hat = host
+                .get_child_icon(container, VICTORY_ICON_NODES[2])
+                .expect("HatIcon");
+            host.set_visible(container, false);
+            host.clear_texture(skin);
+            host.clear_texture(face);
+            host.clear_texture(hat);
+            slots_reset += 1;
+        }
+
+        let mut slot_index: u32 = 1;
+        let mut added_any = false;
+        let mut victory_icons_added = Vec::new();
+        let mut used_position_fallback = false;
+        let mut tie_icon_added = false;
+
+        // First pass: populate winning players from PlayerManager (or show tie icon immediately on Draw).
+        for player_id in host.player_ids() {
+            let Some(team) = host.team_of(player_id) else {
+                continue;
+            };
+            match winner {
+                GraphwarGameResult::Team1 => {
+                    if team == 0 {
+                        let mut adapter = EndGameVictoryAdapter {
+                            host,
+                            last_container: None,
+                        };
+                        Self::add_player_victory_icon(&mut adapter, player_id, slot_index);
+                        victory_icons_added.push((player_id, slot_index));
+                        slot_index += 1;
+                        added_any = true;
+                    }
+                }
+                GraphwarGameResult::Team2 => {
+                    if team == 1 {
+                        let mut adapter = EndGameVictoryAdapter {
+                            host,
+                            last_container: None,
+                        };
+                        Self::add_player_victory_icon(&mut adapter, player_id, slot_index);
+                        victory_icons_added.push((player_id, slot_index));
+                        slot_index += 1;
+                        added_any = true;
+                    }
+                }
+                GraphwarGameResult::Draw => {
+                    let mut adapter = EndGameTieAdapter {
+                        host,
+                        container: None,
+                    };
+                    self.add_tie_icon(&mut adapter);
+                    tie_icon_added = true;
+                    return Some(EndGamePopUpResult {
+                        team_text,
+                        self_text,
+                        slots_reset,
+                        victory_icons_added,
+                        used_position_fallback,
+                        tie_icon_added,
+                    });
+                }
+            }
+        }
+
+        // Fallback pass: if no winning player matched (e.g. target-only level won by Team2), scan PlanePosManager entities.
+        if !added_any {
+            used_position_fallback = true;
+            for entity_id in host.all_position_entity_ids() {
+                let Some(team) = host.team_of(entity_id) else {
+                    continue;
+                };
+                match winner {
+                    GraphwarGameResult::Team1 => {
+                        if team == 0 {
+                            let mut adapter = EndGameVictoryAdapter {
+                                host,
+                                last_container: None,
+                            };
+                            Self::add_player_victory_icon(&mut adapter, entity_id, slot_index);
+                            victory_icons_added.push((entity_id, slot_index));
+                            break;
+                        }
+                    }
+                    GraphwarGameResult::Team2 => {
+                        if team == 1 {
+                            let mut adapter = EndGameVictoryAdapter {
+                                host,
+                                last_container: None,
+                            };
+                            Self::add_player_victory_icon(&mut adapter, entity_id, slot_index);
+                            victory_icons_added.push((entity_id, slot_index));
+                            break;
+                        }
+                    }
+                    GraphwarGameResult::Draw => {
+                        let mut adapter = EndGameTieAdapter {
+                            host,
+                            container: None,
+                        };
+                        self.add_tie_icon(&mut adapter);
+                        tie_icon_added = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        Some(EndGamePopUpResult {
+            team_text,
+            self_text,
+            slots_reset,
+            victory_icons_added,
+            used_position_fallback,
+            tie_icon_added,
+        })
+    }
+    /// Shows `VictoryPlayerContainer{index}` and applies cached skin, face, and hat textures for `graphics_id`.
+    pub fn add_player_victory_icon<S>(sink: &mut S, graphics_id: u32, index: u32) -> usize
     where
-        S: WidgetSink + ?Sized,
+        S: VictoryIconSink + ?Sized,
     {
-        apply_widget_flags(sink, UiMode::Play)
+        let container_name = format!("{}{}", VICTORY_SLOT_PREFIX, index);
+        let container = sink
+            .get_node_by_name_rec(&container_name)
+            .expect("VictoryPlayerContainer{n}");
+        let mut icons = [None; 3];
+        for (i, name) in VICTORY_ICON_NODES.iter().enumerate() {
+            icons[i] = Some(
+                sink.get_node_by_name_rec(name)
+                    .unwrap_or_else(|| panic!("{}", name)),
+            );
+        }
+        sink.set_visible(container, true);
+        let mut applied = 0;
+        for (i, kind) in VictoryTextureKind::ALL.iter().enumerate() {
+            let node = icons[i].expect("icon node");
+            if !sink.has_cached_texture(*kind, graphics_id) {
+                continue;
+            }
+            let Some(texture) = sink.get_texture(*kind, graphics_id) else {
+                continue;
+            };
+            sink.call_set_texture(node, texture);
+            applied += 1;
+        }
+        applied
     }
 }
 
@@ -632,66 +796,128 @@ pub enum ButtonSlot {
 }
 
 impl GraphwarPlayScreenControl {
-    /// Shows `VictoryPlayerContainer{index}` and applies cached skin, face, and hat textures for `graphics_id`.
-    pub fn add_player_victory_icon<S>(sink: &mut S, graphics_id: u32, index: u32) -> usize
+    /// Makes `VictoryPlayerContainer1` visible and sets its `SkinIcon` texture to `res://empty_set.svg`.
+    pub fn add_tie_icon<S>(&self, sink: &mut S) -> bool
     where
-        S: VictoryIconSink + ?Sized,
+        S: TieIconSink + ?Sized,
     {
-        let container_name = format!("{}{}", VICTORY_SLOT_PREFIX, index);
         let container = sink
-            .get_node_by_name_rec(&container_name)
-            .expect("VictoryPlayerContainer{n}");
-        let mut icons = [None; 3];
-        for (i, name) in VICTORY_ICON_NODES.iter().enumerate() {
-            icons[i] = Some(
-                sink.get_node_by_name_rec(name)
-                    .unwrap_or_else(|| panic!("{}", name)),
-            );
-        }
+            .get_node_by_name_rec(TIE_SLOT_CONTAINER)
+            .expect("VictoryPlayerContainer1");
+        let skin_icon = sink
+            .get_node_by_name_rec(VICTORY_ICON_NODES[0])
+            .expect("SkinIcon");
         sink.set_visible(container, true);
-        let mut applied = 0;
-        for (i, kind) in VictoryTextureKind::ALL.iter().enumerate() {
-            let node = icons[i].expect("icon node");
-            if !sink.has_cached_texture(*kind, graphics_id) {
-                continue;
+        if let Some(tex) = sink.empty_set_texture() {
+            sink.call_set_texture(skin_icon, tex);
+            true
+        } else {
+            false
+        }
+    }
+    /// Synchronizes `TimerLabel`, `ViewFunctionsLabel` (pending + reverse-chronological history), `PlayPauseButton`, and `YButton` when a game client is active.
+    pub fn process<H>(&mut self, host: &mut H) -> ProcessReport
+    where
+        H: PlayScreenProcessHost + ?Sized,
+    {
+        let mut report = ProcessReport::default();
+        if !host.has_game_client() {
+            return report;
+        }
+        report.ran = true;
+
+        // --- Section A: TimerLabel ---
+        let now_tick = host.now_tick();
+        let timer_text = format_timer_label(
+            now_tick,
+            host.end_of_turn_tick(),
+            host.turn_limit(),
+            host.turn_count(),
+        );
+        host.set_timer_text(&timer_text);
+        report.timer_text = Some(timer_text);
+
+        // --- Section B: ViewFunctionsLabel ---
+        let game_state = host.game_state();
+        let refresh_due = self.refresh_tick.is_some_and(|t| now_tick >= t);
+        let dirty = self.function_event_dirty
+            || game_state != self.last_game_state
+            || self.view_functions_toggle_dirty
+            || refresh_due;
+
+        if dirty {
+            report.view_functions_refreshed = true;
+            self.last_game_state = game_state;
+            self.view_functions_toggle_dirty = false;
+            self.function_event_dirty = false;
+
+            let mut rt = ProcessRichTextAdapter(host);
+            Self::clear_state(&mut rt);
+
+            if self.view_functions {
+                let is_derivative = host.function_mode() == DIFF_EQ_FUNCTION_MODE;
+
+                if game_state == WAITING_FOR_FUNCTIONS_STATE {
+                    let soldiers = host.current_turn_soldiers();
+                    for sid in soldiers {
+                        let Some(owner) = host.soldier_owner(sid) else {
+                            continue;
+                        };
+                        let Some(fn_text) = host.function_text(sid) else {
+                            continue;
+                        };
+                        let Some(name) = host.player_name(owner) else {
+                            continue;
+                        };
+                        let color = rgb_to_entry_color(host.player_color(owner));
+                        let mut rt = ProcessRichTextAdapter(host);
+                        Self::append_function_entry(&mut rt, name, fn_text, is_derivative, color);
+                        report.pending_entries_appended += 1;
+                    }
+                }
+
+                // Append recorded history in reverse chronological order across all game states.
+                let history_snapshot: Vec<crate::function_history_recorder::FunctionData> =
+                    host.function_history().to_vec();
+                for entry in history_snapshot.into_iter().rev() {
+                    let Some(name) = host.player_name(entry.player_id) else {
+                        continue;
+                    };
+                    let color = rgb_to_entry_color(host.player_color(entry.player_id));
+                    let mut rt = ProcessRichTextAdapter(host);
+                    Self::append_function_entry(&mut rt, name, entry.text, is_derivative, color);
+                    report.history_entries_appended += 1;
+                }
             }
-            let Some(texture) = sink.get_texture(*kind, graphics_id) else {
-                continue;
-            };
-            sink.call_set_texture(node, texture);
-            applied += 1;
         }
-        applied
+
+        // --- Section C: PlayPauseButton ---
+        let desired_icon = if play_pause_is_paused(host.tick_override_nanos()) {
+            PlayPauseIcon::Play
+        } else {
+            PlayPauseIcon::Pause
+        };
+        if host.current_play_pause_icon() != Some(desired_icon) {
+            host.set_play_pause_icon(desired_icon);
+            report.play_pause_icon_updated = Some(desired_icon);
+        }
+
+        // --- Section D: YButton ---
+        let desired_disabled = y_button_disabled_for_function_mode(host.function_mode());
+        if host.y_button_is_disabled() != desired_disabled {
+            host.set_y_button_disabled(desired_disabled);
+            report.y_button_disabled_updated = Some(desired_disabled);
+        }
+
+        report
     }
 
-    /// Updates the `ShowNames` button icon for `icon_index`, returning `true` if an icon was applied.
-    pub fn update_names_button_texture<S>(sink: &mut S, icon_index: u8) -> bool
+    /// Switches the five layout widgets to replay mode (`(false, false, false, true, true)`).
+    pub fn enable_replay_buttons<S>(sink: &mut S) -> usize
     where
-        S: ButtonIconSink + ?Sized,
+        S: WidgetSink + ?Sized,
     {
-        if sink.icon_table_is_empty(IconTable::Names) {
-            return false;
-        }
-        let Some(icon) = sink.icon_for_index(IconTable::Names, icon_index) else {
-            return false;
-        };
-        sink.set_button_icon(ButtonSlot::Names, icon);
-        true
-    }
-
-    /// Updates the `ViewFunctionButton` icon for `icon_index`, returning `true` if an icon was applied.
-    pub fn update_view_function_button_texture<S>(sink: &mut S, icon_index: u8) -> bool
-    where
-        S: ButtonIconSink + ?Sized,
-    {
-        if sink.icon_table_is_empty(IconTable::ViewFunction) {
-            return false;
-        }
-        let Some(icon) = sink.icon_for_index(IconTable::ViewFunction, icon_index) else {
-            return false;
-        };
-        sink.set_button_icon(ButtonSlot::ViewFunction, icon);
-        true
+        apply_widget_flags(sink, UiMode::Replay)
     }
 }
 
@@ -1040,173 +1266,28 @@ impl<H: EndGamePopUpHost + ?Sized> VictoryIconSink for EndGameVictoryAdapter<'_,
 }
 
 impl GraphwarPlayScreenControl {
-    /// Makes `VictoryPlayerContainer1` visible and sets its `SkinIcon` texture to `res://empty_set.svg`.
-    pub fn add_tie_icon<S>(&self, sink: &mut S) -> bool
+
+    /// Switches the five layout widgets to live play mode (`(true, true, true, false, false)`).
+    pub fn disable_replay_buttons<S>(sink: &mut S) -> usize
     where
-        S: TieIconSink + ?Sized,
+        S: WidgetSink + ?Sized,
     {
-        let container = sink
-            .get_node_by_name_rec(TIE_SLOT_CONTAINER)
-            .expect("VictoryPlayerContainer1");
-        let skin_icon = sink
-            .get_node_by_name_rec(VICTORY_ICON_NODES[0])
-            .expect("SkinIcon");
-        sink.set_visible(container, true);
-        if let Some(tex) = sink.empty_set_texture() {
-            sink.call_set_texture(skin_icon, tex);
-            true
-        } else {
-            false
-        }
+        apply_widget_flags(sink, UiMode::Play)
     }
 
-    /// Populates `EndGamePopUp` banner labels and winning player/target/tie icons for the finished match result.
-    pub fn update_end_game_pop_up<H>(&self, host: &mut H) -> Option<EndGamePopUpResult>
+    /// Updates the `ViewFunctionButton` icon for `icon_index`, returning `true` if an icon was applied.
+    pub fn update_view_function_button_texture<S>(sink: &mut S, icon_index: u8) -> bool
     where
-        H: EndGamePopUpHost + ?Sized,
+        S: ButtonIconSink + ?Sized,
     {
-        let team_label = host
-            .get_node_by_name_rec(VICTORY_LABELS[0])
-            .expect("TeamVictoryLabel");
-        let self_label = host
-            .get_node_by_name_rec(VICTORY_LABELS[1])
-            .expect("SelfVictoryLabel");
-
-        let overview = host.team_overview();
-        let winner = host.game_result()?;
-        let (team_text, self_text) = end_game_banner_texts(winner, overview);
-        host.set_label_text(team_label, team_text);
-        host.set_label_text(self_label, self_text);
-
-        // Reset slots 1..=10 by hiding each container and clearing all three icon textures.
-        let mut slots_reset = 0usize;
-        for slot in 1..=VICTORY_SLOT_COUNT {
-            let container_name = format!("{}{}", VICTORY_SLOT_PREFIX, slot);
-            let container = host
-                .get_node_by_name_rec(&container_name)
-                .expect("VictoryPlayerContainer{1..=10}");
-            let skin = host
-                .get_child_icon(container, VICTORY_ICON_NODES[0])
-                .expect("SkinIcon");
-            let face = host
-                .get_child_icon(container, VICTORY_ICON_NODES[1])
-                .expect("FaceIcon");
-            let hat = host
-                .get_child_icon(container, VICTORY_ICON_NODES[2])
-                .expect("HatIcon");
-            host.set_visible(container, false);
-            host.clear_texture(skin);
-            host.clear_texture(face);
-            host.clear_texture(hat);
-            slots_reset += 1;
+        if sink.icon_table_is_empty(IconTable::ViewFunction) {
+            return false;
         }
-
-        let mut slot_index: u32 = 1;
-        let mut added_any = false;
-        let mut victory_icons_added = Vec::new();
-        let mut used_position_fallback = false;
-        let mut tie_icon_added = false;
-
-        // First pass: populate winning players from PlayerManager (or show tie icon immediately on Draw).
-        for player_id in host.player_ids() {
-            let Some(team) = host.team_of(player_id) else {
-                continue;
-            };
-            match winner {
-                GraphwarGameResult::Team1 => {
-                    if team == 0 {
-                        let mut adapter = EndGameVictoryAdapter {
-                            host,
-                            last_container: None,
-                        };
-                        Self::add_player_victory_icon(&mut adapter, player_id, slot_index);
-                        victory_icons_added.push((player_id, slot_index));
-                        slot_index += 1;
-                        added_any = true;
-                    }
-                }
-                GraphwarGameResult::Team2 => {
-                    if team == 1 {
-                        let mut adapter = EndGameVictoryAdapter {
-                            host,
-                            last_container: None,
-                        };
-                        Self::add_player_victory_icon(&mut adapter, player_id, slot_index);
-                        victory_icons_added.push((player_id, slot_index));
-                        slot_index += 1;
-                        added_any = true;
-                    }
-                }
-                GraphwarGameResult::Draw => {
-                    let mut adapter = EndGameTieAdapter {
-                        host,
-                        container: None,
-                    };
-                    self.add_tie_icon(&mut adapter);
-                    tie_icon_added = true;
-                    return Some(EndGamePopUpResult {
-                        team_text,
-                        self_text,
-                        slots_reset,
-                        victory_icons_added,
-                        used_position_fallback,
-                        tie_icon_added,
-                    });
-                }
-            }
-        }
-
-        // Fallback pass: if no winning player matched (e.g. target-only level won by Team2), scan PlanePosManager entities.
-        if !added_any {
-            used_position_fallback = true;
-            for entity_id in host.all_position_entity_ids() {
-                let Some(team) = host.team_of(entity_id) else {
-                    continue;
-                };
-                match winner {
-                    GraphwarGameResult::Team1 => {
-                        if team == 0 {
-                            let mut adapter = EndGameVictoryAdapter {
-                                host,
-                                last_container: None,
-                            };
-                            Self::add_player_victory_icon(&mut adapter, entity_id, slot_index);
-                            victory_icons_added.push((entity_id, slot_index));
-                            break;
-                        }
-                    }
-                    GraphwarGameResult::Team2 => {
-                        if team == 1 {
-                            let mut adapter = EndGameVictoryAdapter {
-                                host,
-                                last_container: None,
-                            };
-                            Self::add_player_victory_icon(&mut adapter, entity_id, slot_index);
-                            victory_icons_added.push((entity_id, slot_index));
-                            break;
-                        }
-                    }
-                    GraphwarGameResult::Draw => {
-                        let mut adapter = EndGameTieAdapter {
-                            host,
-                            container: None,
-                        };
-                        self.add_tie_icon(&mut adapter);
-                        tie_icon_added = true;
-                        break;
-                    }
-                }
-            }
-        }
-
-        Some(EndGamePopUpResult {
-            team_text,
-            self_text,
-            slots_reset,
-            victory_icons_added,
-            used_position_fallback,
-            tie_icon_added,
-        })
+        let Some(icon) = sink.icon_for_index(IconTable::ViewFunction, icon_index) else {
+            return false;
+        };
+        sink.set_button_icon(ButtonSlot::ViewFunction, icon);
+        true
     }
 }
 
@@ -1369,101 +1450,20 @@ impl<H: PlayScreenProcessHost + ?Sized> RichTextDebugSink for ProcessRichTextAda
 }
 
 impl GraphwarPlayScreenControl {
-    /// Synchronizes `TimerLabel`, `ViewFunctionsLabel` (pending + reverse-chronological history), `PlayPauseButton`, and `YButton` when a game client is active.
-    pub fn process<H>(&mut self, host: &mut H) -> ProcessReport
+
+    /// Updates the `ShowNames` button icon for `icon_index`, returning `true` if an icon was applied.
+    pub fn update_names_button_texture<S>(sink: &mut S, icon_index: u8) -> bool
     where
-        H: PlayScreenProcessHost + ?Sized,
+        S: ButtonIconSink + ?Sized,
     {
-        let mut report = ProcessReport::default();
-        if !host.has_game_client() {
-            return report;
+        if sink.icon_table_is_empty(IconTable::Names) {
+            return false;
         }
-        report.ran = true;
-
-        // --- Section A: TimerLabel ---
-        let now_tick = host.now_tick();
-        let timer_text = format_timer_label(
-            now_tick,
-            host.end_of_turn_tick(),
-            host.turn_limit(),
-            host.turn_count(),
-        );
-        host.set_timer_text(&timer_text);
-        report.timer_text = Some(timer_text);
-
-        // --- Section B: ViewFunctionsLabel ---
-        let game_state = host.game_state();
-        let refresh_due = self.refresh_tick.is_some_and(|t| now_tick >= t);
-        let dirty = self.function_event_dirty
-            || game_state != self.last_game_state
-            || self.view_functions_toggle_dirty
-            || refresh_due;
-
-        if dirty {
-            report.view_functions_refreshed = true;
-            self.last_game_state = game_state;
-            self.view_functions_toggle_dirty = false;
-            self.function_event_dirty = false;
-
-            let mut rt = ProcessRichTextAdapter(host);
-            Self::clear_state(&mut rt);
-
-            if self.view_functions {
-                let is_derivative = host.function_mode() == DIFF_EQ_FUNCTION_MODE;
-
-                if game_state == WAITING_FOR_FUNCTIONS_STATE {
-                    let soldiers = host.current_turn_soldiers();
-                    for sid in soldiers {
-                        let Some(owner) = host.soldier_owner(sid) else {
-                            continue;
-                        };
-                        let Some(fn_text) = host.function_text(sid) else {
-                            continue;
-                        };
-                        let Some(name) = host.player_name(owner) else {
-                            continue;
-                        };
-                        let color = rgb_to_entry_color(host.player_color(owner));
-                        let mut rt = ProcessRichTextAdapter(host);
-                        Self::append_function_entry(&mut rt, name, fn_text, is_derivative, color);
-                        report.pending_entries_appended += 1;
-                    }
-                }
-
-                // Append recorded history in reverse chronological order across all game states.
-                let history_snapshot: Vec<crate::function_history_recorder::FunctionData> =
-                    host.function_history().to_vec();
-                for entry in history_snapshot.into_iter().rev() {
-                    let Some(name) = host.player_name(entry.player_id) else {
-                        continue;
-                    };
-                    let color = rgb_to_entry_color(host.player_color(entry.player_id));
-                    let mut rt = ProcessRichTextAdapter(host);
-                    Self::append_function_entry(&mut rt, name, entry.text, is_derivative, color);
-                    report.history_entries_appended += 1;
-                }
-            }
-        }
-
-        // --- Section C: PlayPauseButton ---
-        let desired_icon = if play_pause_is_paused(host.tick_override_nanos()) {
-            PlayPauseIcon::Play
-        } else {
-            PlayPauseIcon::Pause
+        let Some(icon) = sink.icon_for_index(IconTable::Names, icon_index) else {
+            return false;
         };
-        if host.current_play_pause_icon() != Some(desired_icon) {
-            host.set_play_pause_icon(desired_icon);
-            report.play_pause_icon_updated = Some(desired_icon);
-        }
-
-        // --- Section D: YButton ---
-        let desired_disabled = y_button_disabled_for_function_mode(host.function_mode());
-        if host.y_button_is_disabled() != desired_disabled {
-            host.set_y_button_disabled(desired_disabled);
-            report.y_button_disabled_updated = Some(desired_disabled);
-        }
-
-        report
+        sink.set_button_icon(ButtonSlot::Names, icon);
+        true
     }
 }
 

@@ -50,6 +50,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(ROOT)
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
@@ -954,7 +955,7 @@ def cmd_apply(a):
     names = build_name_index(W)
     recs = {r["addr"]: r for r in build_rows(W, names)}
     # 1) 让 T121 的 cmd_run 写到临时文件（不改它的脚本）
-    tmp = os.path.join(ROOT, ".agent-work/f3_unjudgeable.t123base.tsv")
+    tmp = os.path.join(REPO_ROOT, ".agent-work/f3_unjudgeable.t123base.tsv")
     os.makedirs(os.path.dirname(tmp), exist_ok=True)
     old_out = T121.OUT_TSV
     T121.OUT_TSV = tmp

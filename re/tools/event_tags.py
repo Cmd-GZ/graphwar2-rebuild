@@ -41,7 +41,8 @@ from capstone.x86 import X86_REG_RIP
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-SO = os.path.join(ROOT, ".reference", "upstream", "libgraphwarrust.so")
+REPO_ROOT = os.path.dirname(ROOT)
+SO = os.path.join(REPO_ROOT, ".reference", "upstream", "libgraphwarrust.so")
 
 FUNC = 0x3D38F0          # 名字分派函数入口
 FUNC_END = 0x3D4FB0      # 0x16b0 字节函数体的安全上界

@@ -84,7 +84,7 @@
 | 读取横幅尺寸 | 容器刷新时检查 `ad_view`，有实例才向它查询像素宽高 | [加载回调](../recovered-src/Ad_holder.gd#L57-L62) 将像素宽高写进 `ad_size` 后发 `ad_loaded`，[销毁已有视图时](../recovered-src/Ad_holder.gd#L34-L41) 清零。容器仅取缓存 |
 | 刷新入口 | `visibility_changed` 和 `ad_loaded` 都直连 `_update_size`，另定义延迟刷新的 `_on_visibility_changed` | [容器脚本](../recovered-src/AdContainer.gd#L4-L19) 保留这两处连接和单独的方法。定义方法本身不能证明信号接到了它 |
 
-〔观测〕[双端信号检查](../tools/scene_signals.py) 在 Linux 原版和复原端各找到 12 个容器。每个都接了上述两条直接连接，均未把 `visibility_changed` 接给 `_on_visibility_changed`。探针写入 (123, 45) 后触发加载信号，再写入 (67, 89) 后触发可见性信号，12 个控件的最小尺寸都当场更新。只清缓存，下一帧仍是 (67, 89)，再发加载信号才归零。复原端用[桌面占位脚本](../client/tools/recovered_ad_holder_stub.gd)。这里只核对连接和尺寸，未加载移动广告。复跑见[验证 §19](06-verification.md#19-函数键盘输入框与后端回调)。
+〔观测〕[双端信号检查](../tools/scene_signals.py) 在 Linux 原版和复原端各找到 12 个容器。每个都接了上述两条直接连接，均未把 `visibility_changed` 接给 `_on_visibility_changed`。探针写入 (123, 45) 后触发加载信号，再写入 (67, 89) 后触发可见性信号，12 个控件的最小尺寸都当场更新。只清缓存，下一帧仍是 (67, 89)，再发加载信号才归零。复原端用[桌面占位脚本](../../client/tools/recovered_ad_holder_stub.gd)。这里只核对连接和尺寸，未加载移动广告。复跑见[验证 §19](06-verification.md#19-函数键盘输入框与后端回调)。
 
 〔观测〕作者 [7 月 6 日将问题关联到修复](https://github.com/poingstudios/godot-admob-android/issues/230#issuecomment-2211741796)。上游于 9 月 2 日合并 [PR #233](https://github.com/poingstudios/godot-admob-android/pull/233)，其中[提交 `36fcbc7`](https://github.com/catabriga/godot-admob-android/commit/36fcbc71f865ce405b7765d105c59fac5d72fbb1) 让四个尺寸查询在 `mAdSize` 未初始化时返回 0。PCK 内的 [Godot 插件配置](../recovered-src/addons/admob/plugin.cfg#L6) 标作 `v3.1.1`。〔未知〕该配置不能确定发行 APK 所含 Android 原生插件的提交，也不能把脚本改动归因于这次崩溃。旧节点路径未给出 Rust 类型名，日志进程名也不能单独确认发行包 ID。
 
@@ -226,8 +226,8 @@ python3 tools/test_macos_symbols.py
 
 [函数台账](../fixtures/function_coverage.tsv) 的 `0x444fd0` 和 `0x438880` 均靠地址指认，原名栏为 `—`。严格检查把空类型段和实现中的具名 `impl` 比较，结果为 `tight-mismatch`。两项均维持原判，严格同类型数仍为 424。以下补充各自的调用关系。
 
-- 〔观测〕Linux `0x4556d0` 在 `0x4556f4` 调 `0x444fd0`，Android `0x49d4d4` 对应调用 `0x468224`。macOS 53 的 `GraphwarSoldierManager::handle_entity_removed_event` 在 x86_64 `0xc8bf9 → 0xae2c0`、arm64 `0xcca28 → 0x13931c` 调 `HashMap::retain`，泛型参数具名为该方法的 `{closure#0}`。54 同样有 `0x3b6a9 → 0x23e00` 和 `0x39efc → 0x24024`。60 仍有该特化，分别在 `0x1071e0`、`0xa8f80`。〔推断〕Linux 子入口对应携带删除回调的集合遍历，保留在 [士兵管理器](../src/graphwar_soldier_manager.rs) 的 `owners.retain` 内。
-- 〔观测〕Linux `0x518377 → 0x45a340`，后者在 `0x45a41e` 调 `0x439e80`，`0x43b101` 引用指向 `0x438880` 的 `0x9bb940` 槽。macOS 60 的 `GraphwarClientConnectionHandler::connect` 在 x86_64 `0x378de → 0x2bd20`、arm64 `0x14db20 → 0x145894` 调 `spawn_unchecked`，类型参数是 `connect::{closure#0}`。Linux 对拍分开拦截线程创建、用捕获的环境执行工作入口，未运行宿主线程调度。〔推断〕[连接处理器](../src/graphwar_client_connection_handler.rs) 的 `connect_thread` 表达该闭包。原源码是否另有同名方法仍未知。
+- 〔观测〕Linux `0x4556d0` 在 `0x4556f4` 调 `0x444fd0`，Android `0x49d4d4` 对应调用 `0x468224`。macOS 53 的 `GraphwarSoldierManager::handle_entity_removed_event` 在 x86_64 `0xc8bf9 → 0xae2c0`、arm64 `0xcca28 → 0x13931c` 调 `HashMap::retain`，泛型参数具名为该方法的 `{closure#0}`。54 同样有 `0x3b6a9 → 0x23e00` 和 `0x39efc → 0x24024`。60 仍有该特化，分别在 `0x1071e0`、`0xa8f80`。〔推断〕Linux 子入口对应携带删除回调的集合遍历，保留在 [士兵管理器](../../src/graphwar_soldier_manager.rs) 的 `owners.retain` 内。
+- 〔观测〕Linux `0x518377 → 0x45a340`，后者在 `0x45a41e` 调 `0x439e80`，`0x43b101` 引用指向 `0x438880` 的 `0x9bb940` 槽。macOS 60 的 `GraphwarClientConnectionHandler::connect` 在 x86_64 `0x378de → 0x2bd20`、arm64 `0x14db20 → 0x145894` 调 `spawn_unchecked`，类型参数是 `connect::{closure#0}`。Linux 对拍分开拦截线程创建、用捕获的环境执行工作入口，未运行宿主线程调度。〔推断〕[连接处理器](../../src/graphwar_client_connection_handler.rs) 的 `connect_thread` 表达该闭包。原源码是否另有同名方法仍未知。
 
 ### 7.3. 复核
 
@@ -279,4 +279,4 @@ python3 tools/test_macos_closures.py
 
 〔观测〕2024-06-18，catabriga 在 [minimp4.rs #6](https://github.com/darkskygit/minimp4.rs/issues/6) 报告 Rust 1.79.0 配合旧版 `bindgen` 编译失败，改用 Git 主分支后能编译。6 月 19 日 03:07 UTC，[维护者另提到 `fdk-aac-sys` 有平台编译问题](https://github.com/darkskygit/minimp4.rs/issues/6#issuecomment-2177459256)。03:17 的[上游提交 `f528d5d`](https://github.com/darkskygit/minimp4.rs/commit/f528d5dba523f926b575c1f1f60274233890d0c7) 将 `aac` 改成默认关闭，仍可显式启用。两件事涉及不同依赖。
 
-〔观测〕Android 2.0.60 的 Rust 库中，`packages/minimp4/src/lib.rs` 和 `writer.rs` 两条检出路径均含 `f528d5d`。[Cargo.lock](../Cargo.lock) 将 `minimp4` 和 `minimp4-sys` 锁在上述完整提交。〔未知〕这段时间线不能确定作者选版的理由或发行包实际启用的全部 feature。作者的同名分支仍只作线索。
+〔观测〕Android 2.0.60 的 Rust 库中，`packages/minimp4/src/lib.rs` 和 `writer.rs` 两条检出路径均含 `f528d5d`。[Cargo.lock](../../Cargo.lock) 将 `minimp4` 和 `minimp4-sys` 锁在上述完整提交。〔未知〕这段时间线不能确定作者选版的理由或发行包实际启用的全部 feature。作者的同名分支仍只作线索。

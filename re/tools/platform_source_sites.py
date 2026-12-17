@@ -12,8 +12,9 @@ import win_names
 from windows_pe_check import DEFAULT_DLL, ORIGINAL_SHA256
 
 ROOT = Path(__file__).resolve().parents[1]
-LINUX = ROOT / '.reference/game/libgraphwarrust.so'
-ANDROID = ROOT / '.reference/steam/android-2.0.60/libgraphwarrust.so'
+REPO_ROOT = ROOT.parent
+LINUX = REPO_ROOT / '.reference/game/libgraphwarrust.so'
+ANDROID = REPO_ROOT / '.reference/steam/android-2.0.60/libgraphwarrust.so'
 
 
 def pinned(image, digest):

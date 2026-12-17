@@ -19,9 +19,10 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO_ROOT = os.path.dirname(ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
-ANDROID_SO = os.path.join(ROOT, ".reference/steam/android-2.0.60/libgraphwarrust.so")
+ANDROID_SO = os.path.join(REPO_ROOT, ".reference/steam/android-2.0.60/libgraphwarrust.so")
 DENOM_TSV = os.path.join(ROOT, "fixtures/denom_outside.tsv")
 BA_TSV = os.path.join(ROOT, "fixtures/boundary_audit.tsv")
 FC_TSV = os.path.join(ROOT, "fixtures/function_coverage.tsv")
@@ -235,7 +236,7 @@ def mode_contradictions(verbose=True):
 def _src_fn_index():
     names = set()
     pat = re.compile(r"\bfn\s+([A-Za-z0-9_]+)\s*(?:<|\()")
-    for dp, _dn, fns in os.walk(os.path.join(ROOT, "src")):
+    for dp, _dn, fns in os.walk(os.path.join(REPO_ROOT, "src")):
         for fn in fns:
             if not fn.endswith(".rs"):
                 continue
@@ -310,7 +311,7 @@ def mode_serde(verbose=True):
 # ---------------------------------------------------------------------------
 def mode_impl(verbose=True):
     files = []
-    for dp, _dn, fns in os.walk(os.path.join(ROOT, "src")):
+    for dp, _dn, fns in os.walk(os.path.join(REPO_ROOT, "src")):
         for fn in sorted(fns):
             if fn.endswith(".rs"):
                 p = os.path.join(dp, fn)

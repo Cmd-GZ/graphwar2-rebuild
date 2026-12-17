@@ -229,7 +229,7 @@ def verify(sample, fixture):
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--sample", type=Path, default=ROOT / "gw2/graphwarrust.dll",
+    parser.add_argument("--sample", type=Path, default=REPO_ROOT / ".reference/windows/graphwarrust-2.0.60.dll",
                         help="fixed-hash original Windows DLL (default: %(default)s)")
     parser.add_argument("--fixture", type=Path, default=ROOT / "fixtures/windows_normal_fitness_truth.json",
                         help="native truth JSON to verify without changing it (default: %(default)s)")

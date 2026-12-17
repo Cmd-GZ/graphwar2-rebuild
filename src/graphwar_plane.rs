@@ -700,75 +700,6 @@ mod node_class {
             }
         }
 
-        /// Connects `resized`, performs initial child sizing, and subscribes to backend obstacle events.
-        fn ready(&mut self) {
-            use crate::graphwar_nodes::GraphwarNodes;
-            use crate::graphwar_root_node::GraphwarRootNode;
-
-            self.ready_calls += 1;
-            let ((signal, handler), events) = self.plane.ready_plan();
-            let callable = self.to_gd().callable(handler);
-            let err = self.base_mut().connect(signal, &callable);
-            if err != godot::global::Error::OK {
-                godot_warn!("GraphwarPlane::ready failed to connect {signal}: {err:?}");
-            }
-            self.on_resized();
-
-            let node = self.to_gd().upcast::<godot::classes::Node>();
-            if node.get_owner().is_none() {
-                return;
-            }
-            let Some(root) =
-                GraphwarNodes::get_node_by_name::<GraphwarRootNode>(node.clone(), "GraphwarRootNode")
-                    .filter(|root| root.is_ancestor_of(&node))
-            else {
-                return;
-            };
-            let backend = root.bind().backend.clone();
-            self.backend = Some(Rc::downgrade(&backend));
-            let mut backend = backend.borrow_mut();
-            let mut add = self.to_gd();
-            backend.subscribe_to_event(events[0], move |event| {
-                add.bind_mut().obstacle_partial_update_event(event);
-            });
-            let mut destroy = self.to_gd();
-            backend.subscribe_to_event(events[1], move |event| {
-                destroy.bind_mut().obstacle_partial_update_event(event);
-            });
-            let mut clear = self.to_gd();
-            backend.subscribe_to_event(events[2], move |_| {
-                gp::reset_partial_updates(&mut clear.bind_mut().plane.partial_updates);
-            });
-        }
-
-        /// Requests a canvas redraw every frame and flushes pending obstacle dirty rectangles into `ObstacleDrawer`.
-        fn process(&mut self, _delta: f64) {
-            self.process_calls += 1;
-            self.base_mut().queue_redraw();
-            if self.has_revealing_function() {
-                self.reveal_redraws += 1;
-            }
-            self.probes.begin_frame();
-            let count = self.plane.partial_updates.len();
-            if count == 0 {
-                return;
-            }
-            let manager = self.obstacle_manager();
-            let mut parent = self.to_gd().upcast::<Control>();
-            self.obstacle_update_total += gp::flush_obstacle_updates(
-                &mut self.plane.partial_updates,
-                || Some((manager?, self.mirror_x)),
-                |manager, rect, flip| {
-                    let ok =
-                        self.obstacle_drawer
-                            .update(&mut parent, &manager.borrow(), rect, flip);
-                    self.probes.record_upload(ok);
-                },
-            ) as i64;
-            self.flushed_total += count as i64;
-            self.dirty_redraws += 1;
-        }
-
         /// Sets the board canvas transform, updates `FunctionDrawer` transform, draws the hollow board frame,
         /// and synchronizes active function trajectories when a client session is active.
         fn draw(&mut self) {
@@ -842,6 +773,75 @@ mod node_class {
             } else {
                 self.function_drawer.clear_functions();
             }
+        }
+
+        /// Connects `resized`, performs initial child sizing, and subscribes to backend obstacle events.
+        fn ready(&mut self) {
+            use crate::graphwar_nodes::GraphwarNodes;
+            use crate::graphwar_root_node::GraphwarRootNode;
+
+            self.ready_calls += 1;
+            let ((signal, handler), events) = self.plane.ready_plan();
+            let callable = self.to_gd().callable(handler);
+            let err = self.base_mut().connect(signal, &callable);
+            if err != godot::global::Error::OK {
+                godot_warn!("GraphwarPlane::ready failed to connect {signal}: {err:?}");
+            }
+            self.on_resized();
+
+            let node = self.to_gd().upcast::<godot::classes::Node>();
+            if node.get_owner().is_none() {
+                return;
+            }
+            let Some(root) =
+                GraphwarNodes::get_node_by_name::<GraphwarRootNode>(node.clone(), "GraphwarRootNode")
+                    .filter(|root| root.is_ancestor_of(&node))
+            else {
+                return;
+            };
+            let backend = root.bind().backend.clone();
+            self.backend = Some(Rc::downgrade(&backend));
+            let mut backend = backend.borrow_mut();
+            let mut add = self.to_gd();
+            backend.subscribe_to_event(events[0], move |event| {
+                add.bind_mut().obstacle_partial_update_event(event);
+            });
+            let mut destroy = self.to_gd();
+            backend.subscribe_to_event(events[1], move |event| {
+                destroy.bind_mut().obstacle_partial_update_event(event);
+            });
+            let mut clear = self.to_gd();
+            backend.subscribe_to_event(events[2], move |_| {
+                gp::reset_partial_updates(&mut clear.bind_mut().plane.partial_updates);
+            });
+        }
+
+        /// Requests a canvas redraw every frame and flushes pending obstacle dirty rectangles into `ObstacleDrawer`.
+        fn process(&mut self, _delta: f64) {
+            self.process_calls += 1;
+            self.base_mut().queue_redraw();
+            if self.has_revealing_function() {
+                self.reveal_redraws += 1;
+            }
+            self.probes.begin_frame();
+            let count = self.plane.partial_updates.len();
+            if count == 0 {
+                return;
+            }
+            let manager = self.obstacle_manager();
+            let mut parent = self.to_gd().upcast::<Control>();
+            self.obstacle_update_total += gp::flush_obstacle_updates(
+                &mut self.plane.partial_updates,
+                || Some((manager?, self.mirror_x)),
+                |manager, rect, flip| {
+                    let ok =
+                        self.obstacle_drawer
+                            .update(&mut parent, &manager.borrow(), rect, flip);
+                    self.probes.record_upload(ok);
+                },
+            ) as i64;
+            self.flushed_total += count as i64;
+            self.dirty_redraws += 1;
         }
     }
 

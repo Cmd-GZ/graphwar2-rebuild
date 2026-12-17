@@ -62,11 +62,12 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(ROOT)
 sys.path.insert(0, HERE)
 
-X86_SO = os.environ.get("GW2_SO", os.path.join(ROOT, ".reference/game/libgraphwarrust.so"))
+X86_SO = os.environ.get("GW2_SO", os.path.join(REPO_ROOT, ".reference/game/libgraphwarrust.so"))
 A64_SO = os.environ.get(
-    "GW2_A64_SO", os.path.join(ROOT, ".reference/steam/android-2.0.60/libgraphwarrust.so"))
+    "GW2_A64_SO", os.path.join(REPO_ROOT, ".reference/steam/android-2.0.60/libgraphwarrust.so"))
 
 DOCS = [
     "docs/144-lobby-fixes.md",

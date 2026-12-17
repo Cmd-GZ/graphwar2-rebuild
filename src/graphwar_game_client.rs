@@ -198,10 +198,13 @@ impl GraphwarGameClient {
         ));
     }
 
-    /// Advance [`GraphwarTickHandler`] by one 60 Hz step after releasing the container borrow.
-    pub fn tick(&self) {
-        let tick = self.get_module::<GraphwarTickHandler>();
-        tick.borrow_mut().tick();
+    /// Start the asynchronous TCP connection via [`GraphwarClientConnectionHandler::connect`].
+    pub fn connect(&self) {
+        let handler = self.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
+        handler
+            .try_borrow_mut()
+            .expect(MSG_ALREADY_MUTABLY_BORROWED)
+            .connect();
     }
 
     /// Dispatch a single inbound server [`GraphwarEvent`] into the client managers without pumping the queue.
@@ -227,9 +230,35 @@ impl GraphwarGameClient {
         self.event_handler.subscribe_to_event(name, callback);
     }
 
-    /// Run the 60 Hz fixed-step catch-up loop, ticking and pumping events while ticks are due.
-    pub fn process(&mut self) -> FrameTicks {
-        self.process_with(Self::process_events)
+    /// Poll `process` with a 1 ms `sleep` interval until at least one player is registered
+    /// under the local connection's `connection_id`, or until `process` returns `false`.
+    pub fn wait_for_players<S: Transport + Send + 'static>(
+        &mut self,
+        mut process: impl FnMut(&mut Self) -> bool,
+        mut sleep: impl FnMut(std::time::Duration),
+    ) -> bool {
+        use crate::graphwar_player_manager::GraphwarPlayerManager;
+
+        loop {
+            let connection = self.get_module::<GraphwarClientConnectionHandler<S>>();
+            {
+                let handler = connection.borrow_mut();
+                if let Some(connection_id) = handler.connection_id {
+                    let players = self.get_module::<GraphwarPlayerManager>();
+                    if !players
+                        .borrow_mut()
+                        .get_players_from_connection(connection_id)
+                        .is_empty()
+                    {
+                        return true;
+                    }
+                }
+            }
+            if !process(self) {
+                return false;
+            }
+            sleep(std::time::Duration::from_millis(1));
+        }
     }
 
     /// Shared 60 Hz catch-up loop invoking `pump` immediately after each due tick.
@@ -329,15 +358,6 @@ impl GraphwarGameClient {
             .get_connection_state()
     }
 
-    /// Start the asynchronous TCP connection via [`GraphwarClientConnectionHandler::connect`].
-    pub fn connect(&self) {
-        let handler = self.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
-        handler
-            .try_borrow_mut()
-            .expect(MSG_ALREADY_MUTABLY_BORROWED)
-            .connect();
-    }
-
     /// Close the active TCP connection via [`GraphwarClientConnectionHandler::disconnect`].
     pub fn disconnect(&self) {
         let handler = self.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
@@ -345,6 +365,11 @@ impl GraphwarGameClient {
             .try_borrow_mut()
             .expect(MSG_ALREADY_MUTABLY_BORROWED)
             .disconnect();
+    }
+
+    /// Run the 60 Hz fixed-step catch-up loop, ticking and pumping events while ticks are due.
+    pub fn process(&mut self) -> FrameTicks {
+        self.process_with(Self::process_events)
     }
 }
 
@@ -371,51 +396,33 @@ impl GraphwarGameClient {
         self.modules.borrow().get_module::<M>().unwrap()
     }
 
-    /// Queue a `NewBotRequest` with `level` if the client connection has an assigned `connection_id`.
-    pub fn request_add_bot(&mut self, level: u32) -> bool {
-        let handler = self.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
-        let handler = handler.borrow_mut();
-        let Some(connection_id) = handler.connection_id else { return false };
-        self.event_queue.borrow_mut().add_event(
-            GraphwarEvent::NewBotRequest(ge::NewBotRequestEvent {
-                connection_id,
-                level,
-            }),
-        );
-        true
+    /// Advance [`GraphwarTickHandler`] by one 60 Hz step after releasing the container borrow.
+    pub fn tick(&self) {
+        let tick = self.get_module::<GraphwarTickHandler>();
+        tick.borrow_mut().tick();
     }
 
-    /// Queue a `GameNameRequest` to change the room name.
-    pub fn request_game_name_change(&mut self, game_name: &str) {
-        self.event_queue.borrow_mut().add_event(
-            GraphwarEvent::GameNameRequest(ge::GameNameRequestEvent {
-                game_name: game_name.to_owned(),
-            }),
-        );
-    }
-
-    /// Queue a `LockRequest` toggling the current room lock state in `GraphwarGameStateManager`.
-    pub fn request_lock_change(&mut self) {
-        use crate::graphwar_game_state_manager::GraphwarGameStateManager;
-        let state = self.get_module::<GraphwarGameStateManager>();
-        let state = state.borrow_mut();
-        self.event_queue.borrow_mut().add_event(
-            GraphwarEvent::LockRequest(ge::LockRequestEvent { lock: !state.lock }),
-        );
-    }
-
-    /// Queue a `ChatMessageRequest` tagged with the local `connection_id` if connected.
-    pub fn send_chat_message(&mut self, message: String) -> bool {
-        let handler = self.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
-        let handler = handler.borrow_mut();
-        let Some(connection_id) = handler.connection_id else { return false };
-        self.event_queue.borrow_mut().add_event(
-            GraphwarEvent::ChatMessageRequest(ge::ChatMessageRequestEvent {
-                entity_id: connection_id,
-                message,
-            }),
-        );
-        true
+    /// Send [`Self::update_function`] followed by a `FunctionFireRequest` for the first active local human player.
+    pub fn fire_function(&mut self, function: &str) -> bool {
+        use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
+        use crate::graphwar_turn_manager::GraphwarTurnManager;
+        self.update_function(function);
+        let turns = self.get_module::<GraphwarTurnManager>();
+        let local = self.get_module::<GraphwarLocalPlayerManager>();
+        let bots = self.get_module::<GraphwarComputerPlayerManager>();
+        let players = turns.borrow().get_current_turn_players();
+        for player_id in players {
+            if !local.borrow().is_local_player(player_id) || bots.borrow().is_computer_player(player_id) {
+                continue;
+            }
+            self.event_queue
+                .borrow_mut()
+                .add_event(GraphwarEvent::FunctionFireRequest(
+                    ge::FunctionFireRequestEvent { player_id },
+                ));
+            return true;
+        }
+        false
     }
 
     /// Queue a `FunctionUpdateRequest` for the first current-turn player that is local and not a bot.
@@ -443,58 +450,51 @@ impl GraphwarGameClient {
         false
     }
 
-    /// Send [`Self::update_function`] followed by a `FunctionFireRequest` for the first active local human player.
-    pub fn fire_function(&mut self, function: &str) -> bool {
-        use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
-        use crate::graphwar_turn_manager::GraphwarTurnManager;
-        self.update_function(function);
-        let turns = self.get_module::<GraphwarTurnManager>();
-        let local = self.get_module::<GraphwarLocalPlayerManager>();
-        let bots = self.get_module::<GraphwarComputerPlayerManager>();
-        let players = turns.borrow().get_current_turn_players();
-        for player_id in players {
-            if !local.borrow().is_local_player(player_id) || bots.borrow().is_computer_player(player_id) {
-                continue;
-            }
-            self.event_queue
-                .borrow_mut()
-                .add_event(GraphwarEvent::FunctionFireRequest(
-                    ge::FunctionFireRequestEvent { player_id },
-                ));
-            return true;
-        }
-        false
+    /// Queue a `NewBotRequest` with `level` if the client connection has an assigned `connection_id`.
+    pub fn request_add_bot(&mut self, level: u32) -> bool {
+        let handler = self.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
+        let handler = handler.borrow_mut();
+        let Some(connection_id) = handler.connection_id else { return false };
+        self.event_queue.borrow_mut().add_event(
+            GraphwarEvent::NewBotRequest(ge::NewBotRequestEvent {
+                connection_id,
+                level,
+            }),
+        );
+        true
     }
 
-    /// Poll `process` with a 1 ms `sleep` interval until at least one player is registered
-    /// under the local connection's `connection_id`, or until `process` returns `false`.
-    pub fn wait_for_players<S: Transport + Send + 'static>(
-        &mut self,
-        mut process: impl FnMut(&mut Self) -> bool,
-        mut sleep: impl FnMut(std::time::Duration),
-    ) -> bool {
-        use crate::graphwar_player_manager::GraphwarPlayerManager;
+    /// Queue a `ChatMessageRequest` tagged with the local `connection_id` if connected.
+    pub fn send_chat_message(&mut self, message: String) -> bool {
+        let handler = self.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
+        let handler = handler.borrow_mut();
+        let Some(connection_id) = handler.connection_id else { return false };
+        self.event_queue.borrow_mut().add_event(
+            GraphwarEvent::ChatMessageRequest(ge::ChatMessageRequestEvent {
+                entity_id: connection_id,
+                message,
+            }),
+        );
+        true
+    }
 
-        loop {
-            let connection = self.get_module::<GraphwarClientConnectionHandler<S>>();
-            {
-                let handler = connection.borrow_mut();
-                if let Some(connection_id) = handler.connection_id {
-                    let players = self.get_module::<GraphwarPlayerManager>();
-                    if !players
-                        .borrow_mut()
-                        .get_players_from_connection(connection_id)
-                        .is_empty()
-                    {
-                        return true;
-                    }
-                }
-            }
-            if !process(self) {
-                return false;
-            }
-            sleep(std::time::Duration::from_millis(1));
-        }
+    /// Queue a `LockRequest` toggling the current room lock state in `GraphwarGameStateManager`.
+    pub fn request_lock_change(&mut self) {
+        use crate::graphwar_game_state_manager::GraphwarGameStateManager;
+        let state = self.get_module::<GraphwarGameStateManager>();
+        let state = state.borrow_mut();
+        self.event_queue.borrow_mut().add_event(
+            GraphwarEvent::LockRequest(ge::LockRequestEvent { lock: !state.lock }),
+        );
+    }
+
+    /// Queue a `GameNameRequest` to change the room name.
+    pub fn request_game_name_change(&mut self, game_name: &str) {
+        self.event_queue.borrow_mut().add_event(
+            GraphwarEvent::GameNameRequest(ge::GameNameRequestEvent {
+                game_name: game_name.to_owned(),
+            }),
+        );
     }
 }
 

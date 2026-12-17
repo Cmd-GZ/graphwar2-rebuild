@@ -71,6 +71,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(ROOT)
 
 def find_ref(rel):
     """`<repo>/.reference/...` —— 分支工作区比仓库根深几层，逐级向上找（与 tools/sym_match.py 同法）。"""
@@ -1031,7 +1032,7 @@ def cmd_print_config(args):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--work", default=os.path.join(ROOT, ".agent-work/seqalign93"))
+    ap.add_argument("--work", default=os.path.join(REPO_ROOT, ".agent-work/seqalign93"))
     sub = ap.add_subparsers(dest="cmd", required=True)
     t = sub.add_parser("truth")
     t.set_defaults(fn=cmd_truth)

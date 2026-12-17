@@ -17,6 +17,7 @@ ENTRYPOINTS = {
     "pow": 0x1375A50,
 }
 REPO = Path(__file__).resolve().parent.parent
+REPO_ROOT = REPO.parent
 
 
 def bits(number):
@@ -106,7 +107,7 @@ def pow_inputs():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--original", type=Path, default=REPO / "gw2" / "graphwarrust.dll")
+    parser.add_argument("--original", type=Path, default=REPO_ROOT / ".reference/windows/graphwarrust-2.0.60.dll")
     parser.add_argument("--candidate", type=Path, help="Compiled tools/windows_math_probe.rs adapter")
     parser.add_argument("--out", type=Path, help="Write truth only after all candidates match bitwise")
     parser.add_argument("--functions", nargs="+", choices=tuple(ENTRYPOINTS),

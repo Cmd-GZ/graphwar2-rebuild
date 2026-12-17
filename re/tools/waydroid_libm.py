@@ -20,7 +20,7 @@ import crossarch_funcs as cf
 
 ROOT = Path(ce.MAIN)
 OUT = ROOT / 'fixtures/waydroid_libm.tsv'
-SAMPLE = ROOT / '.reference/waydroid/arm64/libm.so'
+SAMPLE = Path(ce.REPO_ROOT) / '.reference/waydroid/arm64/libm.so'
 SYSTEM = Path('/var/lib/waydroid/overlay/system/lib64/arm64/libm.so')
 SHA = 'd5348e97648de62112f1625a70e87a93771ba641d1ee0c3f61f47e0858dec1e8'
 GAME = '8a612e954a030f86184667e88ec25797c9af538c2ab28b63549fe2b46b9554df'

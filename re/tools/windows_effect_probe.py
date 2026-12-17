@@ -332,7 +332,7 @@ def probe(sample, fixture_path, record):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--sample", type=Path, default=ROOT / "gw2/graphwarrust.dll")
+    parser.add_argument("--sample", type=Path, default=REPO_ROOT / ".reference/windows/graphwarrust-2.0.60.dll")
     parser.add_argument("--fixture", type=Path, default=ROOT / "fixtures/windows_effect_construction.json")
     parser.add_argument("--record", action="store_true", help="record measured outputs in the new effect fixture after all checks pass")
     args = parser.parse_args()

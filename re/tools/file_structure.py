@@ -212,24 +212,29 @@ def parse_rust_fns(path):
         if pending is not None and "{" in s:
             stack.append((depth, pending[0], pending[1]))
             pending = None
+        elif pending is not None and ";" in s:
+            pending = None
         m_mod = MOD_RE.match(s)
         m_impl = IMPL_RE.match(s)
         m_trait = TRAIT_RE.match(s)
         if m_mod:
+            mname = m_mod.group(1)
             if "{" in s:
-                stack.append((depth, "mod", m_mod.group(1)))
-            else:
-                pending = ("mod", m_mod.group(1))
+                if mname not in ("node_class", "live"):
+                    stack.append((depth, "mod", mname))
+            elif ";" not in s:
+                if mname not in ("node_class", "live"):
+                    pending = ("mod", mname)
         elif m_impl and not s.lstrip().startswith("impl<"):
             lab = _impl_target(m_impl.group(1))
             if "{" in s:
                 stack.append((depth, "impl", lab))
-            else:
+            elif ";" not in s:
                 pending = ("impl", lab)
         elif m_trait:
             if "{" in s:
                 stack.append((depth, "trait", m_trait.group(1)))
-            else:
+            elif ";" not in s:
                 pending = ("trait", m_trait.group(1))
         mf = FN_RE.match(s)
         if mf:

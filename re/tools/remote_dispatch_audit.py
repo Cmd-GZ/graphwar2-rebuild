@@ -18,7 +18,8 @@ from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
 from addr_probe import Ctx, dis_list
 
 ROOT = Path(__file__).resolve().parents[1]
-SO = ROOT / '.reference/upstream/libgraphwarrust.so'
+REPO_ROOT = ROOT.parent
+SO = REPO_ROOT / '.reference/upstream/libgraphwarrust.so'
 OUT = ROOT / 'fixtures/remote_dispatch_entries.tsv'
 SHA256 = '9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187'
 BASE = 1 << 63

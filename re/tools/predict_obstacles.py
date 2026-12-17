@@ -12,7 +12,8 @@ from pathlib import Path
 import struct
 
 ROOT = Path(__file__).resolve().parents[1]
-ELF = ROOT / '.reference/game/libgraphwarrust.so'
+REPO_ROOT = ROOT.parent
+ELF = REPO_ROOT / '.reference/game/libgraphwarrust.so'
 FIXTURES = ROOT / 'fixtures'
 SHA256 = '9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187'
 

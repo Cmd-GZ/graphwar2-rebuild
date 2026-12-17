@@ -113,6 +113,38 @@ impl GraphwarReplayPlayer {
         self.tick = captured_tick;
     }
 
+    /// Seeks from event 0 to the first checkpoint (or tick 0 if empty) and pauses playback.
+    pub fn go_to_first_checkpoint<T: ReplayInjectTarget>(&mut self, target: &mut T) {
+        let tick = self.checkpoints.first().copied().unwrap_or(0);
+        target.set_tick_handler_tick(tick);
+        self.inject_events(0, tick, target);
+        self.freeze_tick_clock_if_running(target);
+    }
+
+    /// Seeks from event 0 to the checkpoint immediately preceding `self.tick` (clamping to the first checkpoint) and pauses.
+    pub fn go_to_previous_checkpoint<T: ReplayInjectTarget>(&mut self, target: &mut T) {
+        let idx = self
+            .checkpoints
+            .partition_point(|&c| c < self.tick)
+            .saturating_sub(1);
+        if let Some(&until) = self.checkpoints.get(idx) {
+            // Reset the tick counter to the initial checkpoint before re-injecting from event 0.
+            target.set_tick_handler_tick(self.checkpoints[0]);
+            self.inject_events(0, until, target);
+        }
+        self.freeze_tick_clock_if_running(target);
+    }
+
+    /// Seeks forward from the next unconsumed event to the first checkpoint strictly greater than `self.tick`, then pauses.
+    pub fn go_to_next_checkpoint<T: ReplayInjectTarget>(&mut self, target: &mut T) {
+        let idx = self.checkpoints.partition_point(|&c| c <= self.tick);
+        if let Some(&until) = self.checkpoints.get(idx) {
+            let from = self.next_index();
+            self.inject_events(from, until, target);
+        }
+        self.freeze_tick_clock_if_running(target);
+    }
+
     /// Injects consecutive events starting at `from` with `event.tick < until_tick`, stepping and pumping
     /// the simulation clock up to `until_tick` and synchronizing the tick clock afterward.
     pub fn inject_events<T: ReplayInjectTarget>(
@@ -146,38 +178,6 @@ impl GraphwarReplayPlayer {
         }
         self.tick = until_tick;
         target.sync_tick_clock();
-    }
-
-    /// Seeks from event 0 to the first checkpoint (or tick 0 if empty) and pauses playback.
-    pub fn go_to_first_checkpoint<T: ReplayInjectTarget>(&mut self, target: &mut T) {
-        let tick = self.checkpoints.first().copied().unwrap_or(0);
-        target.set_tick_handler_tick(tick);
-        self.inject_events(0, tick, target);
-        self.freeze_tick_clock_if_running(target);
-    }
-
-    /// Seeks forward from the next unconsumed event to the first checkpoint strictly greater than `self.tick`, then pauses.
-    pub fn go_to_next_checkpoint<T: ReplayInjectTarget>(&mut self, target: &mut T) {
-        let idx = self.checkpoints.partition_point(|&c| c <= self.tick);
-        if let Some(&until) = self.checkpoints.get(idx) {
-            let from = self.next_index();
-            self.inject_events(from, until, target);
-        }
-        self.freeze_tick_clock_if_running(target);
-    }
-
-    /// Seeks from event 0 to the checkpoint immediately preceding `self.tick` (clamping to the first checkpoint) and pauses.
-    pub fn go_to_previous_checkpoint<T: ReplayInjectTarget>(&mut self, target: &mut T) {
-        let idx = self
-            .checkpoints
-            .partition_point(|&c| c < self.tick)
-            .saturating_sub(1);
-        if let Some(&until) = self.checkpoints.get(idx) {
-            // Reset the tick counter to the initial checkpoint before re-injecting from event 0.
-            target.set_tick_handler_tick(self.checkpoints[0]);
-            self.inject_events(0, until, target);
-        }
-        self.freeze_tick_clock_if_running(target);
     }
 
     /// Advances playback by a single tick without changing the pause state.

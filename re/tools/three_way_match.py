@@ -55,6 +55,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(ROOT)
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
@@ -103,7 +104,7 @@ def rel(path):
 
 
 def cache_dir():
-    d = os.environ.get("THREEWAY_CACHE") or os.path.join(ROOT, ".agent-work/threeway/cache")
+    d = os.environ.get("THREEWAY_CACHE") or os.path.join(REPO_ROOT, ".agent-work/threeway/cache")
     os.makedirs(d, exist_ok=True)
     return d
 

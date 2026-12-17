@@ -83,7 +83,8 @@ from dataclasses import dataclass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
-TOOLS = os.environ.get("GW2_AUDIT_TOOLS") or os.path.join(REPO, "client", "tools")
+REPO_ROOT = os.path.dirname(REPO)
+TOOLS = os.environ.get("GW2_AUDIT_TOOLS") or os.path.join(REPO_ROOT, "client", "tools")
 #: 想审计**历史版本**（例如修复前的 `238cc1c`）就把这 14 份脚本 checkout 到别的目录，再
 #: `GW2_AUDIT_TOOLS=/path/to/those/gd python3 tools/headless_audit.py`。
 #: 本轮修复前的读数就是这么量的：`git show 238cc1c:client/tools/<f>.gd` 写进临时目录。

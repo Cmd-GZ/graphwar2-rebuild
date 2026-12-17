@@ -12,10 +12,10 @@ import json
 import re
 from collections import Counter
 
-from linux_oracle import LinuxOracle, ROOT, fixture_mode, jsonl
+from linux_oracle import LinuxOracle, ROOT, REPO_ROOT, fixture_mode, jsonl
 
 DIR = ROOT / 'fixtures'
-REPLAYS = ROOT / '.reference/replays/gw2-replays-snapshot/replays'
+REPLAYS = REPO_ROOT / '.reference/replays/gw2-replays-snapshot/replays'
 OUT = DIR / 'event_codec_truth.jsonl'
 FLOAT = re.compile(rb'"(pos_x|pos_y|radius|start_x|start_y|end_x)":(-?[0-9.eE+-]+)')
 

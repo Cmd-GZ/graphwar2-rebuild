@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import check_status
+import function_coverage as fc
 import global_triage as gt
 
 
@@ -23,7 +24,7 @@ def entry(owner="Widget", method="new", trait=None):
 
 class OwnerTests(unittest.TestCase):
     def resolve(self, source, *rows):
-        with tempfile.TemporaryDirectory() as root, patch.object(gt, "ROOT", root):
+        with tempfile.TemporaryDirectory() as root, patch.object(gt, "REPO_ROOT", root), patch.object(fc, "REPO_ROOT", root):
             path = Path(root, "src/sample.rs")
             path.parent.mkdir()
             path.write_text(source, encoding="utf-8")
@@ -90,10 +91,10 @@ fn new() {}
             self.assertEqual(r["subclass"], "no-loc:inherent")
             filename, line = r["ours_src"].rsplit(":", 1)
             self.assertEqual(filename, f"src/{module}.rs")
-            source = (check_status.ROOT / filename).read_text().splitlines()
+            source = (check_status.ROOT.parent / filename).read_text().splitlines()
             self.assertIn(f"fn {method}(", source[int(line) - 1])
             self.assertIn("impl " + r["owner"] + " {", next(
-                s for s in reversed(source[:int(line)]) if s.startswith("impl ")))
+                s for s in reversed(source[:int(line)]) if s.lstrip().startswith("impl ")))
 
 
 class StatusTests(unittest.TestCase):

@@ -40,9 +40,10 @@ import struct
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SNAP_DEFAULT = os.path.join(ROOT, ".reference/replays/gw2-replays-snapshot/replays")
+REPO_ROOT = os.path.dirname(ROOT)
+SNAP_DEFAULT = os.path.join(REPO_ROOT, ".reference/replays/gw2-replays-snapshot/replays")
 LIVE = os.path.join(ROOT, "fixtures/protocol_live_frames.jsonl")
-PROTOCOL_RS = os.path.join(ROOT, "src/_scaffold/protocol.rs")
+PROTOCOL_RS = os.path.join(ROOT, "scaffold/protocol.rs")
 TOOLS = os.path.join(ROOT, "tools")
 OUT_DEFAULT = os.path.join(ROOT, "fixtures/test_expectation_truth3.tsv")
 
@@ -417,7 +418,7 @@ def build_reorder_section(rows):
         rows.append((sec, key, str(value), src, note))
 
     sys.path.insert(0, TOOLS)
-    sys.path.insert(0, os.path.join(ROOT, ".reference/analysis-repo/analysis"))
+    sys.path.insert(0, os.path.join(REPO_ROOT, ".reference/analysis-repo/analysis"))
     from bitexact_run import Real  # noqa: E402
 
     SRC = "unicorn 直调真二进制：解析器 0x4ed670 / PolishNotationConverter::reorder_recursive 0x4f5450"

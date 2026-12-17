@@ -8,7 +8,7 @@
 
 ## 试玩构建与验收
 
-[玩家指南](../client/README.md)介绍 `build.cmd`、`play.cmd` 和 `build.sh` 的日常用法。全新目录无需 `.reference/`。本节说明构建边界和复核方法，§1–4 保留开发者的离线编译与部署流程。
+[玩家指南](../../client/README.md)介绍 `build.cmd`、`play.cmd` 和 `build.sh` 的日常用法。全新目录无需 `.reference/`。本节说明构建边界和复核方法，§1–4 保留开发者的离线编译与部署流程。
 
 1. `tools/build_client.py` 在 `.gw2-build/` 中创建临时工程。即使 Git 把 45 个符号链接检出为普通文本，也从 `client/src/views/` 和 `client/tools/recovered_ad_holder_stub.gd` 复制真实脚本。无需修改 Git 全局设置。
 2. 按[原始清单与客户端清单](17-resources.md)准备资源。ZIP 只读取唯一的 `Graphwar.exe` 或 `Graphwar.pck` 成员，目录其他内容不会写到磁盘。
@@ -18,7 +18,7 @@
 
 **下载与校验**　Windows 的 `build.cmd` 只为引导脚本的 PowerShell 子进程指定 `-ExecutionPolicy Bypass`，不会改写机器或用户的执行策略。`tools/bootstrap_python.ps1` 先检查缓存，再依次尝试 python.org、[阿里云](https://mirrors.aliyun.com/python-release/windows/)和[华为云](https://mirrors.huaweicloud.com/python/3.14.11/)。响应和每次读数据各等待至多 15 秒，单站限时 120 秒。只有 SHA-256 正确才替换 ZIP，并在临时目录解压。`--offline` 与 `--play` 禁止引导脚本联网。`GW2_PYTHON` 或已装好的本地解释器优先。
 
-**GitHub 回退范围**　`tools/client_toolchain.py` 支持 `GW2_GITHUB=auto`（默认）、`direct` 和 `proxy`，用法见[玩家指南](../client/README.md#网络慢或下载失败)。仅 Godot Release ZIP 和锁定的公开 Git 仓库使用 [gh-proxy.org](https://gh-proxy.org/)。
+**GitHub 回退范围**　`tools/client_toolchain.py` 支持 `GW2_GITHUB=auto`（默认）、`direct` 和 `proxy`，用法见[玩家指南](../../client/README.md#mirror--proxy-fallbacks)。仅 Godot Release ZIP 和锁定的公开 Git 仓库使用 [gh-proxy.org](https://gh-proxy.org/)。
 
 - ZIP 两个来源共享文件名和固定 SHA-512。联网时套接字超时设为 15 秒，读取过程中检查单站 10 分钟的总时长。网络错误或摘要不符会触发自动回退。
 - Cargo 更新锁定的 Git 仓库失败时才切换代理。`tools/cargo-github-proxy.toml` 由单次 Cargo 命令通过 `--config` 加载，两个源指定相同的完整提交号。升级该依赖时同步修改代理配置并复跑构建测试。

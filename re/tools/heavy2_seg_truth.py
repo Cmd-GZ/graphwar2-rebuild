@@ -40,8 +40,9 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAIN = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(MAIN)
 OUT = os.path.join(MAIN, "fixtures", "f3_heavy2_segtruth.tsv")
-CACHE = os.path.join(MAIN, ".agent-work", "t115", "segtruth_cache.tsv")
+CACHE = os.path.join(REPO_ROOT, ".agent-work", "t115", "segtruth_cache.tsv")
 sys.path.insert(0, HERE)
 
 SEGS = {

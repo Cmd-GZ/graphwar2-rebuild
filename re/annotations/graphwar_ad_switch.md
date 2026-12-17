@@ -1,0 +1,717 @@
+# Reverse-Engineering Annotations: `src/graphwar_ad_switch.rs`
+
+- **Baseline source**: `master @ 670cee9f` (`src/graphwar_ad_switch.rs`)
+- **Current location**: `src/graphwar_ad_switch.rs`
+- **Migrated comment lines**: 331 full-line comments (150 evidence-bearing lines)
+
+> Verbatim reverse-engineering comments (addresses, disassembly, constant bit patterns,
+> behavioral derivations, and evidence grades) preserved from `master` so `src/*.rs`
+> can remain concise English source code without losing any analytical evidence.
+
+## Module Header Documentation
+
+### `L1–L70`
+
+```rust
+//! `graphwar_ad_switch.rs` —— **广告开关**（原版 `GraphwarAdSwitch`）。
+//!
+//! # 这个模块是什么
+//!
+//! 一个只有 **2 个导出方法**、**1 个字段**的 `Control` 派生类（C-18 已定案：原版
+//! `recovered-src/main.tscn` 中 `[node name="GraphwarAdSwitch" type="GraphwarAdSwitch" parent="Ad_holder"]`
+//! 带有 `layout_mode = 3` / `anchors_preset = 0` / `offset_*` 等 `Control` 专有属性）：
+//!
+//! * `are_ads_enabled() -> bool`，桌面端返回 false，Android 返回 `!owned`；
+//! * `get_ad_unit_id() -> GString` —— 返回一个 **38 字节** 的 AdMob 单元 id 字面量。
+//!
+//! 它**不是**联机层：`graphwar_backend.rs` 与广告无关（`docs/19-android.md` 已更正
+//! `docs/02-module-map.md` §14.4 的旧归类）。真正的"广告什么时候出现"由
+//! `GraphwarRootNode` 的命令链决定：命令 → `0x3af850` →
+//! `call_deferred("create_ad_view")` / `call_deferred("destroy_ad_view")`
+//! （`docs/16-client.md` §15）。本模块只提供**两个只读判据**给 GDScript 用。
+//!
+//! # 地址约定
+//!
+//! 本文件所有地址是 **ELF 虚地址（vaddr，`objdump` 口径）**；
+//! Ghidra / REA 地址 = 本文件地址 + `0x100000`。
+//! ⚠️ `docs/19-android.md` 里的地址是 **Android arm64** 的，**不能**当 x86 用；
+//! 下面凡是引自 `docs/19` 的结论都标了「arm64」。
+//!
+//! # 证据档位（`AGENTS.md` §0 第 3 条）
+//!
+//! * **观测** —— 能指到具体指令 / `.rodata` 字节；
+//! * **推断** —— 有依据但没证，写明缺什么；
+//! * **未知** —— 没解出来。
+//!
+//! # 名字与地址
+//!
+//! `fixtures/name_to_addr.tsv` 里本模块**只有一个**方法级记录
+//! （`__register_constants`，标「歧义」，候选 4 个），两个真方法名来自
+//! **扩展 API 导出表**（`docs/18-build.md` §6.5）与 **注册闭包引用的 `.rodata` 字面量**
+//! ——两条互相独立、结论一致：
+//!
+//! | 方法 | 名字字面量 | 长度 | 注册闭包 A / B | trampoline A / B | 档位 |
+//! |---|---|---|---|---|---|
+//! | `are_ads_enabled` | `0x1c4425` | 15 | `0x4f02b0` / `0x4f0520` | `0x422ab0` / `0x42b7e0` | 观测 |
+//! | `get_ad_unit_id` | `0x1c4434` | 14 | `0x4f0370` / `0x4f0430` | `0x42e920` / `0x42e500` | 观测 |
+//!
+//! 类名字面量 `0x19e6a0`（长度 `0x10` = 16 = `"GraphwarAdSwitch"`），
+//! 被全部 4 个方法注册闭包引用（`0x4f02d2` / `0x4f0392` / `0x4f045f` / `0x4f054f`）。
+//!
+//! # 注册入口
+//!
+//! 〔观测〕原版两种架构的六个入口按实际登记和读写配对，见 `fixtures/gdext_registration.tsv`。
+//!
+//! | Linux vaddr | Location | 原版行为 |
+//! |---|---|---|
+//! | `0x4e5100` | `14:1` | `__register_methods` 调用 `0x500b60` 登记两个 getter |
+//! | `0x4e5280` | `14:1` | `__register_constants` 调用空回调 `0x500570` |
+//! | `0x4e9730` | `14:1` | 将两个回调写入 `0x9c1040` 下的两张表 |
+//! | `0x4e98e0` | `7:10` | 登记 Struct |
+//! | `0x4e9af0` | `14:1` | 登记 InherentImpl，入口 `0x40e690` |
+//! | `0x4e9c90` | `45:1` | 登记 ITraitImpl |
+//!
+//! # 唯一的字段：`owned`，偏移 `+0x18`
+//!
+//! 档位：**逐位（arm64）+ 推断（"该字节就是 owned"）**，见 `docs/19-android.md` §2.10。
+//!
+//! * `are_ads_enabled` 的 ptrcall 实例 `0x377cf4`（arm64）是
+//!   `borrow_mut` → `ldrb w22,[obj+0x18]` → `eor w8,w22,#1` → 写回 out 参数；
+//! * 初值 `1`（`create` 里 `mov w8,#0x1` 写进该槽；跨类判别器：
+//!   另一个 Control 派生类在同槽写 `3`，所以该槽是**按类不同的实例字段**）；
+//! * 全 `.text` 里落在 `[reg,#0x18]` 的字节写共 167 处，**只有 2 处**触及本类：
+//!   `GraphwarRootNode::purchase_confirmed`（写 `1`）与 `purchase_denied`（写 `0`）；
+//! * 〔观测〕Linux 的写点在 0x3aff26 和 0x3afb8e。两个 getter 的成功分支都
+//!   返回 0。ClassDB 没有注册 `owned` 属性或 setter。
+```
+
+### `L72–L76`
+
+```rust
+//! # 38 字节的 AdMob 单元 id
+//!
+//! 〔逐位〕Linux `0x1c43ff`、Windows 和两种 Mac 架构的 38 字节相同，
+//! Android `0x19dd6c` 是另一个值。桌面端的两个调用入口都写常量 false。
+//! Android 从字段读取并取反。见 docs/06-verification.md §96。
+```
+
+### `L343–L437`
+
+```rust
+//! **不是原版的东西**：把复原的 [`crate::graphwar_ad_switch`] 挂成**真 Godot 节点类**的绑定外壳。
+//!
+//! # 为什么会有这一份
+//!
+//! 原版 `GraphwarAdSwitch` 是 12 个 GDExtension 类之一（`docs/02-module-map.md` §16.2 第 10 项），
+//! 全模块只有 **2 个导出方法**、**1 个字段**、**6 个函数**（`docs/16-client.md` §20）。
+//! `src/graphwar_ad_switch.rs` 已经把语义（平台相关的 `are_ads_enabled`）、字面量（38 字节 AdMob 单元 id）、
+//! 字段偏移（`+0x18`）和 6 条注册驱动的地址全复原出来了，但它按约定**不碰引擎**。
+//!
+//! 本文件只做一件事：让那 2 个 getter 真的出现在 Godot 的**方法表**里，
+//! 并让 `owned` 真的落在一个 Godot 节点实例上。**算术本体只有一份**，仍在
+//! `src/graphwar_ad_switch.rs` 里（[`graphwar_ad_switch::ads_enabled_from_owned`] / [`AdSwitch`]）。
+//!
+//! # 基类：`Node`（**推断**，不是观测 —— 本批的主要未决项）
+//!
+//! 这一条是本轮**花时间最多、结论最弱**的一处，所以把证据与缺口都写全（`AGENTS.md` §0 第 3 条）：
+//!
+//! | 问题 | 结论 | 档位 |
+//! |---|---|---|
+//! | 它是不是 Godot 类？ | **是**。见下面 6 条 arm64 `.symtab` 证据 | 观测 |
+//! | 它的基类是什么？ | **定不出来**。`Node` 是沿用模块文档的既有说法 | **推断** |
+//!
+//! ## ① 它**是** Godot 类：arm64 2.0.60 `.symtab` 的 6 条证据
+//!
+//! `readelf -sW libgraphwarrust.so | c++filt | grep ad_switch` 逐条读出来的：
+//!
+//! | # | 符号（未缩写） | 意义 |
+//! |---|---|---|
+//! | 1 | `<…GraphwarAdSwitch as godot_core::obj::traits::GodotClass>::class_id::CLASS_ID::h66e2…`（`.data` `0x8b40c0`，8 B） | `GodotClass` 的**关联常量**就定义在 `impl GodotClass for GraphwarAdSwitch` 里 ⇒ 该 impl 存在 |
+//! | 2 | `<… as godot_core::obj::traits::cap::ImplementsGodotApi>::__register_methods`（`0x43fb5c`，400 B） | 方法表注册驱动 |
+//! | 3 | `<… as ImplementsGodotApi>::__register_constants`（`0x43fcec`，400 B） | 常量表注册驱动 |
+//! | 4 | `<… as cap::ImplementsGodotVirtual>::__virtual_call::virtual_fn`（`0x4410f4`，156 B） | 虚方法派发 |
+//! | 5 | `<… as UserClass>::__default_virtual_call::virtual_fn`（`0x438194`，156 B） | 未覆写虚方法时的默认派发 |
+//! | 6 | `graphwar_ad_switch::GraphwarAdSwitch::__registration_storage::STORAGE`（`.data` `0x8b41e8`，56 B） | 惰性注册库的存储 |
+//!
+//! 另外还有 `drop_in_place<GraphwarAdSwitch>`（`0x3ae8cc`）与 4 个
+//! `graphwar_ad_switch::_::__init::__inner_init`（`0x4439a4` / `0x443b50` / `0x443d48` / `0x443f08`）。
+//! 第 2–6 条都是 **`GodotClass` 的 supertrait / 关联项**：没有 `impl GodotClass` 就编不出来。
+//! ⇒ 「它不是 Godot 类」这条可能**被证否**。
+//!
+//! ⚠️ 容易误判的一点：`<… as GodotClass>::class_id` 这个**函数**符号确实**不在**表里
+//! （全二进制 12 个类只留下 11 个 `class_id` 函数），但它**内部的 `CLASS_ID` 静态**在
+//! （第 1 条）。所以「只有 11 个 `impl GodotClass`」是把**函数符号**当成了 impl 计数，
+//! 真实情况是第 12 个 impl 在、只是 `class_id()` 被内联/裁掉了。
+//!
+//! ## ② 基类**定不出来**，原因是「它一个虚方法都没覆写」
+//!
+//! 这份 `.symtab` 里唯一**按类**携带基类信息的东西是 `<T as I<Base>>` 这一族 impl 符号，
+//! 例如（同一份 `.symtab`，观测）：
+//!
+//! ```text
+//! <GraphwarRootNode as godot_core::gen::classes::node::re_export::INode>::ready    → 基类 Node
+//! <GraphwarLanVBox  as godot_core::gen::classes::v_box_container::re_export::IVBoxContainer>::process → 基类 VBoxContainer
+//! ```
+//!
+//! 12 个类里 **11 个**有这族符号；`GraphwarAdSwitch` **一个都没有** ——
+//! 因为它**不覆写任何虚方法**（`docs/16` §20.5：6 个函数全是惰性注册驱动，没有独立方法体）。
+//! 一个空的 `impl INode for GraphwarAdSwitch {}` 与「不写这个 impl」在机器码上是同一件事，
+//! 所以**符号表里不存在能区分基类的东西**。
+//!
+//! **缺的证据（两条，任一即可定案）**：
+//!
+//! 1. **静态**：`classdb_register_extension_class` 调用点上传的 `parent_class_name` 实参。
+//!    本轮扫过整个 `.text`（`adrp`+`add`/`ldr` 全解），**没有任何一条指令**指向
+//!    `.rodata` 里那 4 处 `"GraphwarAdSwitch"` 字节（它们是 `type_name` 游程的一部分，
+//!    不以 NUL 结尾）；类的注册走 `.init_array` → `.data.rel.ro` 的函数指针表，
+//!    基类名是一个 4–13 字节的合并池短串（`"Node"` / `"Control"` / `"VBoxContainer"`），
+//!    **无法**在不跟表的情况下归属到某个类。
+//! 2. **运行时**：真机 / headless 里 `ClassDB.get_parent_class("GraphwarAdSwitch")` 一行就够
+//!    （本次没有能跑原版 `.so` 的 Godot 4.0 环境）。
+//!
+//! ## ③ 为什么选 `Node` 而不是别的
+//!
+//! * 模块文档 [`crate::graphwar_ad_switch`] 与 `docs/02` §16.2 / `docs/16` §20 一直写 `Node`
+//!   （同样是**推断**，没有指到字节）；
+//! * 它的**实例布局**能对上 `Node` 基类的那种写法（`docs/19` §2.10，**逐位（arm64）**）：
+//!   `owned` 在 `+0x18`，而 gdext 的 `Base<T>` 是 24 字节且**排在结构体第一个字段**
+//!   ⇒ 源码形状就是 `struct GraphwarAdSwitch { base: Base<…>, owned: bool }`；
+//!   这与 `GraphwarLanVBox` 的 `Base<VBoxContainer>`（`+0x20`，同样 24 B，`docs/09` §10.4）一致，
+//!   但**24 字节对所有 gdext 基类都一样**，因此它**区分不了**基类；
+//! * 它不覆写虚方法 ⇒ 基类只影响 `classdb_register_extension_class` 的父类名与
+//!   「能不能挂到某个父节点下」。`Node` 是这一族里最宽的基类，**行为上没有可观测差别**。
+//!
+//! ⇒ 原先暂定 `Node`（推断）；**C-18 已定案**：原版 `recovered-src/main.tscn` 中 `GraphwarAdSwitch`
+//! 带 `layout_mode = 3` / `anchors_preset = 0` / `offset_*` 等 `Control` 专有属性，故已切回
+//! **`Control`（`IControl`，观测）**；`GraphwarAdSwitch` 是否需要注册 = **需要**（它不是纯 Rust 模块）。
+//!
+//! # 与原版的差别（逐条，别当成"已复原"）
+//!
+//! | 项 | 原版 | 本文件 | 档位 |
+//! |---|---|---|---|
+//! | 基类 | `Control`（`recovered-src/main.tscn` 中带 `layout_mode = 3` / `offset_*`） | `Control`（`IControl`） | **观测**（C-18 已关闭） |
+//! | `are_ads_enabled` | 桌面 false，Android `!owned` | 调 `graphwar_ad_switch::ads_enabled_from_owned` | 观测（arm64 逐指令） |
+//! | `get_ad_unit_id` | 返回 `.rodata` 的 38 字节字面量 | 返回 [`graphwar_ad_switch::AD_UNIT_ID`] | 观测 |
+//! | `owned` 的可见性 | 私有字段，ClassDB 无属性 | 根节点调用 `write_owned` | 观测 |
+```
+
+### `L439–L463`
+
+```rust
+//! # 怎么打开
+//!
+//! ```text
+//! cargo build --release --features gdext-bindings
+//! cp $CARGO_TARGET_DIR/release/libgw2_rebuild.so client/libgw2_rebuild.so
+//! godot --headless --path client --import
+//! godot --headless --path client --script res://tools/base_classes_check.gd
+//! ```
+//!
+//! 节点绑定需要 `gdext-bindings`，纯判据也可单独验证。
+//!
+//! # 暴露给 GDScript 的契约
+//!
+//! ```text
+//! GraphwarAdSwitch : Control
+//!   are_ads_enabled() -> bool     # 桌面 false，Android !owned
+//!   get_ad_unit_id() -> String    # 38 字节 AdMob 单元 id（原版）
+//!   owned_raw() -> bool           # 观测点：字段当前值
+//! ```
+//!
+//! ⚠️ 本类**故意不实现任何虚方法**（`ready` / `process` 都没有）：原版证据里就没有
+//! （这正是基类定不出来的原因）。想在 headless 里区分「引擎没回调」和「回调了没干活」，
+//! 请用 [`crate::graphwar_root_node::GraphwarRootNode`]（它有 `INode` 的
+//! `ready` / `process`）与 [`crate::graphwar_lan_vbox::GraphwarLanVBox`]
+//! （它有 `IVBoxContainer` 的 `process`）。
+```
+
+## Item & Inline Reverse-Engineering Comments
+
+### `L78–L80`
+
+```rust
+// ---------------------------------------------------------------------------
+// 1. 常量与字面量
+// ---------------------------------------------------------------------------
+```
+
+### `L82` — const CLASS: &str = "GraphwarAdSwitch"
+
+```rust
+/// 原版类名（`.rodata` `0x19e6a0`，长度 `0x10` = 16）。档位：**观测**。
+```
+
+### `L85` — const SOURCE_FILE: &str = "src/graphwar_ad_switch.rs"
+
+```rust
+/// 原版源文件名（`panic::Location` 的 `file` 段）。档位：**观测**。
+```
+
+### `L88` — const CLASS_LITERAL: u64 = 0x19e6_a0
+
+```rust
+/// 类名字面量地址。档位：**观测**（`0x4f02d2` 等 4 处 `lea` + `movq $0x10,0x28(%rsp)`）。
+```
+
+### `L91` — const CLASS_LEN: u32 = 16
+
+```rust
+/// 类名字面量长度。档位：**观测**。
+```
+
+### `L94–L101` — const AD_UNIT_ID: &str = "ca-app-pub-3940256099942544/6300978111"
+
+```rust
+/// `get_ad_unit_id()` 返回的那个 38 字节字面量（`.rodata` `0x1c43ff`）。
+///
+/// 档位：**观测**（唯一引用它的两个函数 `0x42e500` / `0x42e920` 正是
+/// `get_ad_unit_id` 的两个 trampoline；长度 38 = `docs/19-android.md` §3.0.3 的 38）。
+///
+/// ⚠️ 这是 **Google 官方的测试广告单元**（`ca-app-pub-3940256099942544/...`）。
+/// 原版没有为正式发布换 id —— 所以"游戏靠广告赚钱"这件事在 2.0.60 的 Linux 构建里
+/// **没有证据**；`are_ads_enabled()` 的返回值才是闸门。
+```
+
+### `L104` — const ANDROID_AD_UNIT_ID: &str = "ca-app-pub-2005941169362714/5433871375"
+
+```rust
+/// Android 2.0.60 字面量。验证只比较返回值，不请求广告。
+```
+
+### `L111` — const AD_UNIT_ID_LITERAL: u64 = 0x1c43_ff
+
+```rust
+/// 上面那条字面量的地址。档位：**观测**。
+```
+
+### `L114` — const AD_UNIT_ID_LEN: u32 = 38
+
+```rust
+/// 上面那条字面量的字节数。档位：**观测**。
+```
+
+### `L117–L119` — const AD_UNIT_ID_REFS: [u64; 2] = [0x42e5_00, 0x42e9_20]
+
+```rust
+/// 全 `.text` 里**唯一**引用 [`AD_UNIT_ID_LITERAL`] 的两条指令所属函数 ——
+/// 正是 `get_ad_unit_id` 的两个 trampoline（`0x4f0430`/`0x4f0370` 两个注册闭包调用的
+/// 就是它们）。档位：**观测**（穷举 `.rodata` 交叉引用）。
+```
+
+### `L122` — const OWNED_FIELD_OFFSET: usize = 0x18
+
+```rust
+/// `owned` 字段在实例结构里的偏移（`docs/19-android.md` §2.10①，arm64 逐位）。档位：**观测**。
+```
+
+### `L125` — const DEFAULT_OWNED: bool = true
+
+```rust
+/// `owned` 的初值。档位：**观测**（`create` 里写 `1`；跨类判别器见 `docs/19` §2.10②）。
+```
+
+### `L128–L130`
+
+```rust
+// ---------------------------------------------------------------------------
+// 2. 函数表
+// ---------------------------------------------------------------------------
+```
+
+### `L132` — const FUNCTIONS: [FunctionEntry; 6] = [
+
+```rust
+/// 6 个函数的地址（`panic::Location` 归属，档位 **观测**）。
+```
+
+### `L142` — struct FunctionEntry
+
+```rust
+/// 单条函数的证据记录。
+```
+
+### `L145` — `struct FunctionEntry`
+
+```rust
+/// ELF 虚地址（Ghidra = 本值 + `0x100000`）。
+```
+
+### `L147` — `struct FunctionEntry`
+
+```rust
+/// 线性"下一个起点表"给出的跨度（`analysis/funcstarts_ghidra_va.pkl`）。
+```
+
+### `L149` — `struct FunctionEntry`
+
+```rust
+/// 它引用的 `src/graphwar_ad_switch.rs` 的 `(line, col)`。
+```
+
+### `L153` — fn function_at(vaddr: u64) -> Option<&'static FunctionEntry>
+
+```rust
+/// 按地址找记录。
+```
+
+### `L158` — fn ghidra(vaddr: u64) -> u64
+
+```rust
+/// Ghidra / REA 地址（= vaddr + `0x100000`）。
+```
+
+### `L163` — const ANCHOR_LINES: [(u32, u32); 3] = [(7, 10), (14, 1), (45, 1)]
+
+```rust
+/// 这个文件只有三个 Location，都在这里。档位：**观测**。
+```
+
+### `L166–L168`
+
+```rust
+// ---------------------------------------------------------------------------
+// 3. 两个导出方法
+// ---------------------------------------------------------------------------
+```
+
+### `L170–L171` — struct MethodRegistration
+
+```rust
+/// 一个导出方法的注册记录。字段口径同
+/// [`crate::graphwar_function_input::MethodRegistration`]（A/B 不硬指 ptrcall/varcall）。
+```
+
+### `L174` — `struct MethodRegistration`
+
+```rust
+/// Godot 侧名字。
+```
+
+### `L176` — `struct MethodRegistration`
+
+```rust
+/// 名字字面量 vaddr。
+```
+
+### `L178` — `struct MethodRegistration`
+
+```rust
+/// 指令里的长度。
+```
+
+### `L180` — `struct MethodRegistration`
+
+```rust
+/// 第一个注册闭包。
+```
+
+### `L182` — `struct MethodRegistration`
+
+```rust
+/// 第二个注册闭包。
+```
+
+### `L184` — `struct MethodRegistration`
+
+```rust
+/// `closure_a` 调用的 trampoline。
+```
+
+### `L186` — `struct MethodRegistration`
+
+```rust
+/// `closure_b` 调用的 trampoline。
+```
+
+### `L190` — const EXPORTS: [MethodRegistration; 2] = [
+
+```rust
+/// **导出方法 2 个**。档位：**观测**（字面量 + 长度 + 4 个闭包 + 4 个 trampoline）。
+```
+
+### `L212` — fn export(name: &str) -> Option<&'static MethodRegistration>
+
+```rust
+/// 按名字查注册记录。
+```
+
+### `L217–L219`
+
+```rust
+// ---------------------------------------------------------------------------
+// 4. 各平台的 getter
+// ---------------------------------------------------------------------------
+```
+
+### `L221–L222` — fn ads_enabled_from_owned(owned: bool) -> bool
+
+```rust
+/// 〔观测〕Linux 0x422b26 / 0x42ba2a、Windows 与 Mac 的两条入口都写 0。
+/// Android 0x377d64..0x377d88 读取 +0x18 并取反。其他平台保留旧推断。
+```
+
+### `L231–L234` — struct AdSwitch
+
+```rust
+/// 持有 `owned` 的类的最小模型。
+///
+/// 只有**一个**字段（`+0x18`）、**两个**只读导出方法、**没有** Rust 内部写点
+/// ——这三条都能指到证据，见模块头。
+```
+
+### `L241` — fn new() -> Self
+- Scope: `impl AdSwitch`
+
+```rust
+/// `#[class(init)]` 的初值：`owned = true`（档位：**观测**，见 [`DEFAULT_OWNED`]）。
+```
+
+### `L246–L247` — fn with_owned(owned: bool) -> Self
+- Scope: `impl AdSwitch`
+
+```rust
+/// 指定 `owned` 构造（测试与"存档恢复"用；原版**没有**从存档读 `owned` 的路径，
+/// 见 `docs/19-android.md` §2.10③）。
+```
+
+### `L252` — fn are_ads_enabled(&self) -> bool
+- Scope: `impl AdSwitch`
+
+```rust
+/// 与目标平台的两个注册入口使用同一个判据。
+```
+
+### `L257` — fn get_ad_unit_id(&self) -> &'static str
+- Scope: `impl AdSwitch`
+
+```rust
+/// `get_ad_unit_id()`：返回那个 38 字节字面量。档位：**观测**。
+```
+
+### `L262` — fn owned(&self) -> bool
+- Scope: `impl AdSwitch`
+
+```rust
+/// 当前 `owned`。
+```
+
+### `L267–L270` — fn purchase_confirmed(&mut self)
+- Scope: `impl AdSwitch`
+
+```rust
+/// `GraphwarRootNode.purchase_confirmed()` 的效果：`owned = 1`。
+///
+/// 档位：**观测**（arm64 `0x3a658c` `strb w10(=1),[x8,#0x18]`；
+/// `docs/19-android.md` §2.10③）。Linux 0x3aff26 同样写 1。
+```
+
+### `L275–L277` — fn purchase_denied(&mut self)
+- Scope: `impl AdSwitch`
+
+```rust
+/// `GraphwarRootNode.purchase_denied()` 的效果：`owned = 0`。
+///
+/// 档位：**观测**（arm64 `0x3a61b0` `strb wzr,[x8,#0x18]`）。Linux 0x3afb8e 同样写 0。
+```
+
+### `L289–L291` — const OWNED_WRITERS: [(&str, bool, u64); 2] = [
+
+```rust
+/// 全二进制里**唯一**两个改 `owned` 的地方（`docs/19-android.md` §2.10③ 的穷举结论）。
+///
+/// 档位：**观测**（arm64；穷举 `[reg,#0x18]` 的 167 处字节写，只有这两处属于本类）。
+```
+
+### `L293`
+
+```rust
+// (写者, 写进去的值, arm64 指令地址)
+```
+
+### `L298–L301` — const MODULE_HAS_NO_OWNED_WRITER: bool = true
+
+```rust
+/// 本模块自己**没有**写 `owned` 的函数。档位：**观测**（同一份穷举）。
+///
+/// ⇒ 想把"已买断"状态灌进去，只能走 GDScript 调
+/// `GraphwarRootNode.purchase_confirmed()`；Rust 启动流程里**没有**"重新查单"的代码。
+```
+
+### `L304–L310` — const AD_VIEW_CHAIN: (&str, &str, u64) = ("create_ad_view", "destroy_ad_view", 0x3af_850)
+
+```rust
+/// 广告视图的真正开关链（**不在**本模块里）。
+///
+/// 命令 → `0x3af850` → `call_deferred("create_ad_view" | "destroy_ad_view")`
+/// （`docs/16-client.md` §15）。两个 `call_deferred` 的字面量在
+/// `0x1bd9c1` / `0x1bd9cf`（`docs/16-client.md` §15 记的地址）。
+///
+/// 档位：`docs/16-client.md` §15 的**观测**；本文件不复述它的细节。
+```
+
+### `L313–L315`
+
+```rust
+// ---------------------------------------------------------------------------
+// 5. 未知
+// ---------------------------------------------------------------------------
+```
+
+### `L317` — const UNKNOWNS: [&str; 2] = [
+
+```rust
+/// 未解清单。写文档时照抄。
+```
+
+### `L326–L341` — `mod node_class`
+
+```rust
+// ---------------------------------------------------------------------------
+// 10. 原版节点类 `GraphwarAdSwitch`（T63 从 `src/_scaffold/graphwar_ad_switch_class.rs` 搬回）
+// ---------------------------------------------------------------------------
+//
+// 原版把 `#[derive(GodotClass)]` 的 struct 与方法体**写在同一个 `graphwar_ad_switch.rs` 里**，
+// 证据是 `panic::Location`：`_::__init::__inner_init 0x4e9c90` 落本文件 `45:1`
+// （`fixtures/name_to_addr_v2.tsv` + `tools/addr_probe.py locs 0x4e9c90`）。我方原来把它拆成
+// 「纯逻辑在本文件 + 节点类在 `src/_scaffold/graphwar_ad_switch_class.rs`」——那是我方分层，
+// 不是原版的（`AGENTS.md` §4「文件名就是证据」）。
+//
+// **本仓唯一的结构差异（诚实登记）**：原版整个 crate 都是 gdext 扩展，不需要 `cfg`；本仓
+// `cargo test`（不带 `gdext-bindings`）必须能编 ⇒ 这一层挂在
+// `#[cfg(feature = "gdext-bindings")] mod node_class` 下，由 `pub use node_class::*;`
+// 把对外路径抬平 ⇒ `crate::graphwar_ad_switch::GraphwarAdSwitch` 与原版一致（T57 的 11 处同款）。
+//
+// 当前导出签名由 ClassDB 对照，平台条件见 §96。
+```
+
+### `L470–L472` — const DEFAULT_OWNED: bool = graphwar_ad_switch::DEFAULT_OWNED
+- Scope: `mod node_class`
+
+```rust
+/// 属性 `owned` 的初值：**`true` = 首次启动不显示广告**。
+///
+/// 档位：**观测**（arm64 `create` 里往 `+0x18` 写 `1`，`docs/19` §2.10②）。
+```
+
+### `L475–L478` — struct GraphwarAdSwitch
+- Scope: `mod node_class`
+
+```rust
+/// `GraphwarAdSwitch`：只有 2 个只读 getter + 1 个 bool 字段的 `Control`。
+///
+/// 字段形状照 `docs/19` §2.10 的实例布局：`Base<Control>`（24 B）在前、`owned` 在 `+0x18`。
+/// gdext 里 `base` 字段必须叫 `base`，它会自动被识别成基类持有者。
+```
+
+### `L484` — `mod node_class > struct GraphwarAdSwitch`
+
+```rust
+/// 2.0.60 +0x18。原版 ClassDB 没有导出属性。
+```
+
+### `L489–L494` — fn write_owned(&mut self, owned: bool)
+- Scope: `mod node_class > impl GraphwarAdSwitch`
+
+```rust
+/// `owned` 的 Rust 侧写入口（**不是** `#[func]`）。
+///
+/// 原版里改这个字节的只有两处，都在 `GraphwarRootNode` 上（arm64 `0x3a658c` 写 1、
+/// `0x3a61b0` 写 0）—— 那两条在 `docs/19` §2.10③ 的穷举里是**唯一**两个写点。
+/// 所以这里也**不**导出成方法，只让根节点在 Rust 侧写。
+///
+```
+
+### `L502` — fn init(base: Base<Control>) -> Self
+- Scope: `mod node_class > impl IControl for GraphwarAdSwitch`
+
+```rust
+/// `#[class(init)]` 的等价物：唯一的字段取 [`DEFAULT_OWNED`]。
+```
+
+### `L510` — `mod node_class > impl IControl for GraphwarAdSwitch`
+
+```rust
+// 故意**不**写 `ready` / `process`：原版没有（见文件头 ②）。
+```
+
+### `L515` — fn are_ads_enabled(&mut self) -> bool
+- Scope: `mod node_class > impl GraphwarAdSwitch`
+
+```rust
+/// 两个 getter 在 2.0.60 ClassDB 中的 flags 都是 1。Android 入口有可变借用。
+```
+
+### `L521` — fn get_ad_unit_id(&mut self) -> GString
+- Scope: `mod node_class > impl GraphwarAdSwitch`
+
+```rust
+/// 每个平台返回固定的 38 字节字符串。
+```
+
+### `L531–L535` — mod tests
+- Scope: `mod node_class`
+
+```rust
+// ---------------------------------------------------------------------------
+// 单测（**不碰引擎**：只测「类里没有第二份算术」）
+// ---------------------------------------------------------------------------
+//
+// 真正的验收在 `client/tools/base_classes_check.gd`（headless，真引擎）。
+```
+
+### `L541` — fn default_owned_means_ads_off()
+- Scope: `mod node_class > mod tests`
+
+```rust
+/// 默认值：首次启动 `owned = true` ⇒ **不显示广告**。
+```
+
+### `L549` — fn getter_is_the_module_formula()
+- Scope: `mod node_class > mod tests`
+
+```rust
+/// 类里那个 getter 与纯逻辑是同一条式子（拿模型对一遍）。
+```
+
+### `L562` — fn field_offset_and_id_length_match_the_evidence()
+- Scope: `mod node_class > mod tests`
+
+```rust
+/// 字段偏移与 arm64 逐位证据一致；单元 id 是 38 字节。
+```
+
+### `L585` — `mod tests > fn six_functions_match_the_arm64_count()`
+
+```rust
+// docs/19 §3.0.3：「全二进制只有 6 条 FUNC 符号」——x86 侧同样是 6
+```
+
+### `L601` — `mod tests > fn spans_are_the_same_multiset_as_the_function_input_drivers()`
+
+```rust
+// 两组 gdext 单态化被两个类各实例化一次：跨度多重集相同
+```
+
+### `L621` — `mod tests > fn anchors_are_exactly_three_lines()`
+
+```rust
+// 45 行 ⇒ 原版这个文件很短（docs/02 §18 A 表：7–45）
+```
+
+### `L651` — `mod tests > fn enabled_depends_on_build_and_owned()`
+
+```rust
+// 初值 true（arm64 create 写 1）⇒ 首次启动「广告关闭」
+```
+
+### `L667` — `mod tests > fn only_the_root_node_writes_owned()`
+
+```rust
+// 写者的效果与 AdSwitch 的两个方法一致
+```
+
+### `L682` — inline: `assert_eq!(CLASS_LEN, 16);`
+
+```rust
+// 0x10，指令立即数
+```

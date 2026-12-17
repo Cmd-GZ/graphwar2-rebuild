@@ -29,8 +29,9 @@ import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SUB = os.path.dirname(HERE)                     # gw2-rebuild/
-REF = os.path.join(SUB, ".reference")
+SUB = os.path.dirname(HERE)                     # re/
+REPO_ROOT = os.path.dirname(SUB)
+REF = os.path.join(REPO_ROOT, ".reference")
 OUT = os.path.join(SUB, "fixtures", "test_expectation_truth.tsv")
 SNAPSHOT = os.path.join(REF, "replays", "gw2-replays-snapshot", "replays")
 

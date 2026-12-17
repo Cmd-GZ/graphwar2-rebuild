@@ -59,11 +59,12 @@ from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_OP_REG, X86_REG_RIP, X86_RE
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(REPO)
 sys.path.insert(0, HERE)
 
 import loc_xrefs  # noqa: E402
 
-SO_DEFAULT = os.path.join(REPO, ".reference", "steam", "2026-08-28", "libgraphwarrust.so")
+SO_DEFAULT = os.path.join(REPO_ROOT, ".reference", "steam", "2026-08-28", "libgraphwarrust.so")
 RE_SERDE = re.compile(rb"^struct ([A-Za-z_][A-Za-z0-9_]*) with (\d+) elements?$")
 IDENT = re.compile(rb"^[a-z_][A-Za-z0-9_]*$")
 
@@ -578,7 +579,7 @@ def cmd_tables(p, args):
 
 def cmd_rust(p, args):
     paths = args.path or sorted(
-        os.path.join(REPO, "src", f) for f in os.listdir(os.path.join(REPO, "src"))
+        os.path.join(REPO_ROOT, "src", f) for f in os.listdir(os.path.join(REPO_ROOT, "src"))
         if f.endswith(".rs"))
     if args.path and os.path.isdir(args.path[0]):
         d = args.path[0]
@@ -602,8 +603,8 @@ def cmd_check(p, args):
         if m:
             want.append(m.group(1))
     serde = {n: (k, v) for n, k, v in p.serde_names()}
-    ours = {r[0]: r for r in rust_structs([os.path.join(REPO, "src", f)
-                                           for f in os.listdir(os.path.join(REPO, "src"))
+    ours = {r[0]: r for r in rust_structs([os.path.join(REPO_ROOT, "src", f)
+                                           for f in os.listdir(os.path.join(REPO_ROOT, "src"))
                                            if f.endswith(".rs")])}
     print("# 结构体\tE1字段数\tE2字段名表\t我方定义\t我方字段数")
     for name in want:
@@ -1145,7 +1146,7 @@ def _struct_window(p, va, min_off=4):
 
 def cmd_tsv2(p, args):
     rows = []
-    allsrc = [os.path.join(REPO, "src", f) for f in sorted(os.listdir(os.path.join(REPO, "src")))
+    allsrc = [os.path.join(REPO_ROOT, "src", f) for f in sorted(os.listdir(os.path.join(REPO_ROOT, "src")))
               if f.endswith(".rs")]
     ours_struct = {r[0]: r for r in rust_structs(allsrc)}
     ours_enum = {}
@@ -1495,7 +1496,7 @@ def _width_window(p, va, base=None):
 def cmd_tsv4(p, args):
     """写/校验 `fixtures/struct_audit4.tsv`（T78 第四轮：6 条遗留的结案表）。"""
     import csv  # noqa: F401  （保持与 tsv2 相同的解析口径）
-    src = os.path.join(REPO, "src")
+    src = os.path.join(REPO_ROOT, "src")
     files = [os.path.join(src, f) for f in sorted(os.listdir(src)) if f.endswith(".rs")]
 
     def enum_defs(name):
@@ -1641,7 +1642,7 @@ def cmd_tsv4(p, args):
     rows.append([
         "⑥ `GameInfo.address` 身份",
         "src/graphwar_game_info.rs 的 GameInfo.address（%s）" %
-        dict(_ours_layout(os.path.join(REPO, "src", "graphwar_game_info.rs"), "GameInfo")[1]).get("address", "?"),
+        dict(_ours_layout(os.path.join(REPO_ROOT, "src", "graphwar_game_info.rs"), "GameInfo")[1]).get("address", "?"),
         "E3 0x5060d0 的 address@+24 至 current_player_count@+56 占 32 B。"
         "0x5041b0 以 0/1 区分 IPv4 和 IPv6，0x504500 保留数值 scope ID，规范化 IPv6 写法。",
         "推断",
@@ -1986,7 +1987,7 @@ VALUETYPE_OK = {
 
 def _wire_spec():
     """我方 `WIRE_SPEC`（`src/_scaffold/protocol.rs`）：{事件名: (行号, [(字段, ValType)])}"""
-    path = os.path.join(REPO, "src", "_scaffold", "protocol.rs")
+    path = os.path.join(REPO, "scaffold", "protocol.rs")
     out = {}
     for i, ln in enumerate(open(path, encoding="utf-8").read().splitlines(), 1):
         m = re.match(r'\s*WireEvent \{ name: "([A-Za-z0-9_]+)", tag: ([^,]+), '
@@ -2044,7 +2045,7 @@ def _event_info_serialization(p):
             raise ValueError("EventInfo field load changed at %s" % fmt(lea))
         address = key.address + key.size + key.operands[1].mem.disp
         fields.append(p.elf.read(address, size.operands[1].imm).decode())
-    path = os.path.join(REPO, "src/graphwar_game_recorder.rs")
+    path = os.path.join(REPO_ROOT, "src/graphwar_game_recorder.rs")
     ours = _ours_layout(path, "EventInfo")
     matches = ours and ours[1] == [("event", "GraphwarEvent"), ("tick", "u32")]
     return fields, bool(matches)
@@ -2178,7 +2179,7 @@ def cmd_tsv(p, args):
     rows = []
     ours = _wire_spec()
     payloads = {name: (loc, fields) for name, loc, fields in rust_structs(
-        [os.path.join(REPO, "src", "graphwar_event.rs")])}
+        [os.path.join(REPO_ROOT, "src", "graphwar_event.rs")])}
     wf = _wire_fields_json(p)
     e1 = {n: (k, v, s) for n, k, v, s in p.serde_names()}
     for e in wf["events"]:

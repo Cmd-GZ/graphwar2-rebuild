@@ -1851,7 +1851,7 @@ cargo run --release --offline -q --example replay_diff -- --dir "$R" --quiet
 
 〔逐位〕本机 glibc 2.44 下仅 `1783428287 / 2` 与 `1783428358 / 0` 无相容候选。对这两发微分方程，`tools/recording_math.py` 把相同原版 ELF 分别绑定到 Steam Runtime sniper 的 libm 2.31 和本机数学库。前者从开局候选与已提交文本采样至边界，后者按解码后的终点重算。两发的爆炸坐标和录像末点均逐位吻合。首发样例前者产出 4,078 点，后者保留 4,079 点。统一换为 2.31 会改变另外三批，前向 `placement` 为 1,008/1,080，相容 1,076/1,080。五例均为独立采样对照，无障碍和房间时序。〔未知〕各局实际数学库、出生随机数与录制平台无法从这些对照唯一确定，不按结果切换实现。
 
-`P` 为仓库虚拟环境，`D` 选本地输出目录。可选的旧数学库只用于两个离线进程和独立的原版实例。本次本机 `libm.so.6` SHA-256 为 `3f8e6b51b408826f4c48e537e5fd5fe955bfc3a78905516994de0d8ff14f9ff9`，跨主机需复核。沿用 [AGENTS.md §3](../AGENTS.md) 的 Cargo 环境。
+`P` 为仓库虚拟环境，`D` 选本地输出目录。可选的旧数学库只用于两个离线进程和独立的原版实例。本次本机 `libm.so.6` SHA-256 为 `3f8e6b51b408826f4c48e537e5fd5fe955bfc3a78905516994de0d8ff14f9ff9`，跨主机需复核。沿用 [AGENTS.md §3](../../AGENTS.md) 的 Cargo 环境。
 
 ```bash
 P=$PWD/.reference/venv/bin/python
@@ -2517,7 +2517,7 @@ GW2_ORACLE_PYTHON=$PWD/$P cargo test --offline --test client_connection_truth --
 
 〔观测〕Linux 和 Android 的空任务可用 3 表示。Mac 探针用全 1，2.0.60 的 `handle_tick` 在 x86_64 `0x190b1d` 比较低 32 位，arm64 `0x95210` 比较 64 位。此处只验证跳过空任务和析构，未在 Mac 运行真实工作线程。
 
-复原端输出诊断由 [receive_probe.rs](../src/_scaffold/receive_probe.rs) 在事件泵调用期间临时启用，按线程和队列弱指针隔离。入站读取与写失败时的本地断开仍在持锁时记录。实机联网和回放基础构造均检查 69 个环境的大小和顺序，诊断没有增加订阅。回放仍禁用电脑工作线程，固定调度的对拍器仍可注入启动器。探针和禁用策略都属于宿主选择。
+复原端输出诊断由 [receive_probe.rs](../scaffold/receive_probe.rs) 在事件泵调用期间临时启用，按线程和队列弱指针隔离。入站读取与写失败时的本地断开仍在持锁时记录。实机联网和回放基础构造均检查 69 个环境的大小和顺序，诊断没有增加订阅。回放仍禁用电脑工作线程，固定调度的对拍器仍可注入启动器。探针和禁用策略都属于宿主选择。
 
 ## 91. 对局状态的七个入口与四种模式
 
@@ -2586,7 +2586,7 @@ cargo test --offline --test value_tables_truth --test graphwar_effect_manager --
 
 〔逐位〕[六条记录](../fixtures/server_tick.jsonl)的前五条控制时钟，在每次窥读两字节帧头时推进。按散列表实际访问顺序比较，两个种子的读数一致。起点 5、8 的两条连接分别直接回复 6、7 和 9、10，收包表仍为 5、8。第二轮起点 17、20，末读数 618，只移除第一条。剩余一条在未开启单连接检查时收到半帧不刷新，下一次 EOF 移除。第六条保留原版格式化后的五行日志，逐字节比较 UTC 时间字段之后的部分。默认分支打印 `Discriminant(n)`，版本不兼容在源码行号 155 后直接换行。
 
-〔观测〕复原端上行入口直接接收流和共享对象引用，`TickReply` 写失败不另排断线。Rust 测试按原版安装顺序核对服务端前 20 个管理器的 79 个订阅，每个闭包环境 8 B，含连接处理器的 43 项。另 9 个房间信息回调单独计算。[服务线程辅助](../src/_scaffold/server_scope.rs)仅为可复现随机流和统计提供作用域。〔未知〕真实系统调度间隔，不能由受控窥读时钟反推网络延迟。
+〔观测〕复原端上行入口直接接收流和共享对象引用，`TickReply` 写失败不另排断线。Rust 测试按原版安装顺序核对服务端前 20 个管理器的 79 个订阅，每个闭包环境 8 B，含连接处理器的 43 项。另 9 个房间信息回调单独计算。[服务线程辅助](../scaffold/server_scope.rs)仅为可复现随机流和统计提供作用域。〔未知〕真实系统调度间隔，不能由受控窥读时钟反推网络延迟。
 
 ```bash
 for name in server_tick_oracle server_connection_oracle subscriber_slots server_lifetime_oracle client_remote_dispatch_oracle id_maker_oracle campaign_open_oracle campaign_cycle_oracle; do

@@ -33,8 +33,9 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(ROOT)
 
-DEFAULT_SO = os.path.join(ROOT, ".reference/game/libgraphwarrust.so")
+DEFAULT_SO = os.path.join(REPO_ROOT, ".reference/game/libgraphwarrust.so")
 SO_SHA256 = "9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187"
 
 # ---- 二进制里的关键地址（全部 vaddr） -------------------------------------
@@ -838,8 +839,8 @@ class Rows:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--so", default=DEFAULT_SO)
-    ap.add_argument("--src", default=os.path.join(ROOT, "src/graphwar_function_evolutionator.rs"))
-    ap.add_argument("--lib", default=os.path.join(ROOT, "src/lib.rs"))
+    ap.add_argument("--src", default=os.path.join(REPO_ROOT, "src/graphwar_function_evolutionator.rs"))
+    ap.add_argument("--lib", default=os.path.join(REPO_ROOT, "src/lib.rs"))
     ap.add_argument("--tsv", default=os.path.join(ROOT, "fixtures/ai_params_crosscheck.tsv"))
     ap.add_argument("--stdout", action="store_true", help="只打印不写文件")
     args = ap.parse_args()

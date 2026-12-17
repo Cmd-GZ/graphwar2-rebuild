@@ -1032,7 +1032,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 ## 51. 60 Hz 定步 `process` 循环落进内核
 
 - 〔观测〕`GraphwarGameClient::process` 驱动同名 `tick` 与处理器。`LiveGameClient` 的联机和战役路径在同一到期条件下逐步交付收到的载荷。未到期时不读流，不限制单帧追赶步数。`GraphwarTickHandler` 的基准与覆盖值为单调时钟 `Instant`，累计量使用 `Duration`。每步 16,666,666 ns，计数自增后若为 60 的倍数则额外发起 `TickRequest`，回绕到 0 也成立。
-- 〔逐位〕时钟边界及事件序列见 [验证方法 §20](06-verification.md#20-客户端构造事件队列与连接路由)。演示总线 `KernelBus` 和 [`ProcessLoop`](../src/_scaffold/tick_probe.rs) 供固定时间的接线测试使用。实机由 `GraphwarGameClient::process` 查询时钟。等待结果为 `None` 时才推进，`Some(Duration::ZERO)` 也会退出。各平台原版空值的寄存器表示见[时钟查询](06-verification.md#115-时钟查询和空值表示)。
+- 〔逐位〕时钟边界及事件序列见 [验证方法 §20](06-verification.md#20-客户端构造事件队列与连接路由)。演示总线 `KernelBus` 和 [`ProcessLoop`](../scaffold/tick_probe.rs) 供固定时间的接线测试使用。实机由 `GraphwarGameClient::process` 查询时钟。等待结果为 `None` 时才推进，`Some(Duration::ZERO)` 也会退出。各平台原版空值的寄存器表示见[时钟查询](06-verification.md#115-时钟查询和空值表示)。
 
 ### 51.5 剩余差异
 
@@ -1666,7 +1666,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 〔观测〕片段和摘要写完后都按 iOS、Android 的顺序判断是否调用[相册脚本](19-android.md#9-移动平台相册桥与版本线索)，再释放写入器和显示结果。即使写入报错仍会查找节点并向存在的节点传路径。`python3 tools/album_scene.py` 在 Linux 临时构建中替换媒体路径所见的系统名，使用原脚本和测试用单例对象。〔未知〕真实系统的相册权限和发布结果。
 
-〔观测〕[窗口测试](../client/tools/media_capture_check.gd) 加载一份合成回放，设置普通检查点 23、27、30 和剪辑点 8、26、30。从 tick 22 开始录制，片段含 22–26 的 5 帧，摘要含 3 张各持续 30 帧的画面。实际读出并解码的两路视频都是 H.264、60 fps。Linux Godot 4.7.2 开发库与一键构建发布库在 Xvfb 下各得到 640×480。Windows x64 发布 DLL 经 Wine 运行 Windows Godot，得到 640×454。分辨率来自各自视口。没有据此比较两端整帧像素。
+〔观测〕[窗口测试](../../client/tools/media_capture_check.gd) 加载一份合成回放，设置普通检查点 23、27、30 和剪辑点 8、26、30。从 tick 22 开始录制，片段含 22–26 的 5 帧，摘要含 3 张各持续 30 帧的画面。实际读出并解码的两路视频都是 H.264、60 fps。Linux Godot 4.7.2 开发库与一键构建发布库在 Xvfb 下各得到 640×480。Windows x64 发布 DLL 经 Wine 运行 Windows Godot，得到 640×454。分辨率来自各自视口。没有据此比较两端整帧像素。
 
 〔观测〕复原端在无可读视口或未编入 `video-codecs` 时提示原因并恢复控件。录制中途改变视口尺寸会终止本次写入并提示。〔未知〕原版遇到上述异常环境时的完整处理、其他系统及原生 Windows 上的导出表现。
 
@@ -1675,7 +1675,7 @@ bash client/tools/media_capture_check.sh
 GW2_MEDIA_CLIENT="$PWD/.gw2-build/client" bash client/tools/media_capture_check.sh
 ```
 
-第一行用已部署的开发库，第二行用 [一键构建](../client/README.md#保存回放视频)生成的客户端。默认要求编入视频功能。若测试精简版，另设 `GW2_TEST_NO_CODECS=1`。脚本隔离图片目录，检测到 `ffprobe` 时还会解码计帧。
+第一行用已部署的开发库，第二行用 [一键构建](../../client/README.md#replay-video-export-mp4)生成的客户端。默认要求编入视频功能。若测试精简版，另设 `GW2_TEST_NO_CODECS=1`。脚本隔离图片目录，检测到 `ffprobe` 时还会解码计帧。
 
 ## 98. 启动参数
 
@@ -1687,7 +1687,7 @@ GW2_MEDIA_CLIENT="$PWD/.gw2-build/client" bash client/tools/media_capture_check.
 
 ## 99. 玩家页商品加载与刷新
 
-〔观测〕`GraphwarRootNode` 持有 `Rc<RefCell<GraphwarPlayerScreenControl>>`。按钮回调持有控制器的弱引用，配置与根节点共享。实机和离线测试共用 [控制器](../src/graphwar_player_screen_control.rs)，Godot 访问由 [宿主](../src/_scaffold/player_screen_host.rs) 实现。桌面挂载时隐藏锁定和挂起遮罩。首次刷新读取 `saved_skin`，点击皮肤读取按钮文字，即便购买选项锁定也能预览。
+〔观测〕`GraphwarRootNode` 持有 `Rc<RefCell<GraphwarPlayerScreenControl>>`。按钮回调持有控制器的弱引用，配置与根节点共享。实机和离线测试共用 [控制器](../../src/graphwar_player_screen_control.rs)，Godot 访问由 [宿主](../scaffold/player_screen_host.rs) 实现。桌面挂载时隐藏锁定和挂起遮罩。首次刷新读取 `saved_skin`，点击皮肤读取按钮文字，即便购买选项锁定也能预览。
 
 〔观测〕原版从 `SkinsVbox`、`FacesVbox`、`HatsVbox` 依次加载商品。皮肤先分配按钮再查图标，脸和帽子先查图标，再逐个加载 `res://shop_button_entry.tscn`、实例化并寻找 `Button`。同一路径的 42 次加载可能命中资源缓存。每个容器按子节点顺序找第一行未满三格的位置，新建行时先接收控件，再挂到容器。
 
@@ -1755,7 +1755,7 @@ python3 tools/frame_diff.py --orig "$D/original" --mine "$D/ours" --screens play
 
 〔推断〕用场景所有者和祖先检查隔离动态演示与脱离场景的探针。这两类节点仍用手动输入和时钟。原版对这种人为构造的场景是否有同样的保护未知。
 
-[场景检查](../client/tools/drawer_subscriptions_check.gd)在同一场景依次打开两份合成回放，分别在首帧处理特效之前和之后回退。原版 `clear_state` 对粒子组和待处理编号的区别见 [状态样本](../fixtures/plane_state_truth.jsonl)。两轮都检查完整刷新、增删障碍、清空后再添加、每次交付只增加一个编号、三刻推进和更换客户端时旧粒子组的清除。该测试用于防止接线回退。
+[场景检查](../../client/tools/drawer_subscriptions_check.gd)在同一场景依次打开两份合成回放，分别在首帧处理特效之前和之后回退。原版 `clear_state` 对粒子组和待处理编号的区别见 [状态样本](../fixtures/plane_state_truth.jsonl)。两轮都检查完整刷新、增删障碍、清空后再添加、每次交付只增加一个编号、三刻推进和更换客户端时旧粒子组的清除。该测试用于防止接线回退。
 
 ```bash
 GW2_BROKER_ADDR=off .reference/godot/Godot_v4.7.2-stable_linux.x86_64 \
@@ -1822,9 +1822,9 @@ cmp "$(find "$D/original/home" -name player.config)" "$(find "$D/ours/home" -nam
 
 〔观测〕创建本地房间后，根节点在正常帧中处理 `Connecting` 和 `Setup`。`add_bot_0` 到 `add_bot_5` 交给后端的 `request_add_bot`。客户端不存在或连接号尚未确定时，准备页不会自行编造机器人。单人点开始仍提交请求。离开房间时释放客户端与服务端，隐藏的玩家行留到下次准备页可见时，由 `remove_old_players` 对照新房间处理。原版指令、按钮输入和三次开房的屏幕顺序见[验证 §112](06-verification.md#112-本地开房与按帧收包)。
 
-〔观测〕[开发检查](../client/tools/host_room.gd)等到本地段位、队伍、姓名、士兵和行数就绪才继续操作，超时向调用者报告失败。等待仅用于测试。`server_lifetime_check.gd` 对系统分配端口以及先占用 35245 再放开重试的情形分别检查握手、房间广播、退出释放和战役重用。
+〔观测〕[开发检查](../../client/tools/host_room.gd)等到本地段位、队伍、姓名、士兵和行数就绪才继续操作，超时向调用者报告失败。等待仅用于测试。`server_lifetime_check.gd` 对系统分配端口以及先占用 35245 再放开重试的情形分别检查握手、房间广播、退出释放和战役重用。
 
-〔观测〕本机 `xvfb-run` 默认创建 640×480 屏幕。原版视图脚本 `MarginContainer.gd` 会根据 `DisplayServer.get_display_safe_area()` 设置四边留白。仅扩大游戏窗口，得到的 PNG 可能足够大，准备页左侧和下半部仍受裁切。[截图脚本](../client/tools/shots.sh)将 Xvfb 和窗口同时设为 1280×720，逐张检查尺寸并核对主容器和显示器安全区域。此设置只作用于开发截图，未改玩家项目的窗口与渲染器配置。
+〔观测〕本机 `xvfb-run` 默认创建 640×480 屏幕。原版视图脚本 `MarginContainer.gd` 会根据 `DisplayServer.get_display_safe_area()` 设置四边留白。仅扩大游戏窗口，得到的 PNG 可能足够大，准备页左侧和下半部仍受裁切。[截图脚本](../../client/tools/shots.sh)将 Xvfb 和窗口同时设为 1280×720，逐张检查尺寸并核对主容器和显示器安全区域。此设置只作用于开发截图，未改玩家项目的窗口与渲染器配置。
 
 ## 114. 入房时的弹窗
 

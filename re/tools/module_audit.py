@@ -37,7 +37,8 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SUB = os.path.dirname(HERE)          # gw2-rebuild/
+SUB = os.path.dirname(HERE)          # re/
+REPO_ROOT = os.path.dirname(SUB)
 ROOT = os.path.dirname(SUB)          # 上游分析仓库（只读用它的函数表）
 
 # 十六进制地址；排除明显不是代码地址的长串（md5、时间戳等）
@@ -83,7 +84,7 @@ def collect_src_modules():
     """src/*.rs 里用注释引用过的模块名 —— 说明这块被实现时参考过。"""
     names = set()
     mod_re = re.compile(r"graphwar_[a-z0-9_]+\.rs")
-    srcdir = os.path.join(SUB, "src")
+    srcdir = os.path.join(REPO_ROOT, "src")
     for name in os.listdir(srcdir):
         if not name.endswith(".rs"):
             continue

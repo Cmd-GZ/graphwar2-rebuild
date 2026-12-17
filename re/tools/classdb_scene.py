@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from godot_pair import GODOT, ROOT, isolated_home, pair
+from godot_pair import GODOT, ROOT, REPO_ROOT, isolated_home, pair
 
 OUT = ROOT / 'fixtures/classdb_truth.jsonl'
 SCRIPT = r'''extends SceneTree
@@ -189,7 +189,7 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--write', action='store_true')
     mode.add_argument('--check', action='store_true')
-    parser.add_argument('--client', type=Path, default=ROOT / 'client')
+    parser.add_argument('--client', type=Path, default=REPO_ROOT / 'client')
     parser.add_argument('--exact', action='store_true', help='also reject extra classes and members')
     args = parser.parse_args()
     if args.write and args.exact:

@@ -77,7 +77,8 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)                 # gw2-rebuild/
+ROOT = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(ROOT)                 # gw2-rebuild/
 sys.path.insert(0, HERE)
 
 # ---------------------------------------------------------------------------
@@ -437,7 +438,7 @@ def citations(rows):
     """返回 [(我方文件, 引用数, 本文件命中, {别的模块: (引用数, {addr...})})]。"""
     per = {int(r["addr"], 16): r for r in rows}
     out = []
-    for dirpath, _dirs, files in os.walk(os.path.join(ROOT, "src")):
+    for dirpath, _dirs, files in os.walk(os.path.join(REPO_ROOT, "src")):
         for fn in sorted(files):
             if not fn.endswith(".rs"):
                 continue

@@ -560,8 +560,7 @@ mod node_class {
             self.runtime.subscribe(
                 &mut backend.borrow_mut(),
                 move |event| {
-                    let id = EffectRuntime::effect_id(event);
-                    info.bind_mut().pending_effects.push(id);
+                    info.bind_mut().effect_info_event(event);
                 },
                 move |_| {
                     let mut drawer = tick.bind_mut();
@@ -706,10 +705,6 @@ mod node_class {
     }
 
     impl EffectDrawer {
-        pub fn clear_state(&mut self) {
-            self.runtime.groups = std::collections::HashMap::new();
-        }
-
         pub fn effect_info_event(&mut self, event: &crate::graphwar_event::GraphwarEvent) {
             self.pending_effects.push(EffectRuntime::effect_id(event));
         }

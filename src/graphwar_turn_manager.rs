@@ -275,28 +275,6 @@ impl GraphwarTurnManager {
         }));
     }
 
-    /// Remove an entity from the active player table while leaving `order` and other rosters untouched.
-    pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
-        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
-            panic!()
-        };
-        self.data.lock().unwrap().players.remove(entity_id);
-    }
-
-    /// Rebroadcast `TurnModeInfo` on a new connection.
-    pub fn send_all_info_events(&mut self) {
-        let data = self.data.lock().unwrap();
-        self.event_queue
-            .borrow_mut()
-            .add_event(GraphwarEvent::TurnModeInfo(ge::TurnModeInfoEvent {
-                turn_mode: data.mode,
-            }));
-    }
-
-    pub fn get_turn_mode(&self) -> TurnMode {
-        self.data.lock().unwrap().mode
-    }
-
     /// Update the turn mode and emit `TurnModeInfo` unconditionally.
     pub fn set_turn_mode(&mut self, mode: TurnMode) {
         let mut data = self.data.lock().unwrap();
@@ -308,15 +286,38 @@ impl GraphwarTurnManager {
             }));
     }
 
-    /// Update player and soldier cursors from an incoming `TurnInfo` announcement and re-emit it.
-    pub fn set_turn(&mut self, player_id: u32, soldier_id: u32) {
+    pub fn get_turn_mode(&self) -> TurnMode {
+        self.data.lock().unwrap().mode
+    }
+
+    /// Advance to the next turn, emit `TurnInfo` announcements, and schedule `EndOfTurnInfo`.
+    pub fn next_turn(&self) {
+        let life = GraphwarModuleContainer::get_module_wk::<LifeState>(&self.container).unwrap();
+        self.data.lock().unwrap().rotate(
+            |sid| life.borrow().get_alive(sid) == Some(true),
+            |player_id, soldier_id| {
+                self.event_queue
+                    .borrow_mut()
+                    .add_event(GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
+                        player_id,
+                        soldier_id,
+                    }));
+            },
+        );
+        drop(life);
+        let tick =
+            GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.container).unwrap();
+        let now = tick.borrow().current_tick;
+        let modes =
+            GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(&self.container).unwrap();
+        let mode = modes.borrow().time_mode;
         let mut data = self.data.lock().unwrap();
-        data.announce(player_id, soldier_id);
+        let deadline = data.start_timer(now, mode);
         self.event_queue
             .borrow_mut()
-            .add_event(GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
-                player_id,
-                soldier_id,
+            .add_event(GraphwarEvent::EndOfTurnInfo(ge::EndOfTurnInfoEvent {
+                end_of_turn_tick: deadline.unwrap_or(0),
+                time_mode: mode,
             }));
     }
 
@@ -326,12 +327,6 @@ impl GraphwarTurnManager {
 
     pub fn get_current_turn_soldiers(&self) -> Vec<u32> {
         self.data.lock().unwrap().get_current_turn_soldiers()
-    }
-
-    /// Check whether `entity_id` is an active soldier or active player on the current turn.
-    pub fn is_on_turn(&self, entity_id: u32) -> bool {
-        self.get_current_turn_soldiers().contains(&entity_id)
-            || self.get_current_turn_players().contains(&entity_id)
     }
 
     /// Store the end-of-turn timer flag and deadline tick, then broadcast `EndOfTurnInfo`.
@@ -352,10 +347,38 @@ impl GraphwarTurnManager {
             }));
     }
 
+    /// Update player and soldier cursors from an incoming `TurnInfo` announcement and re-emit it.
+    pub fn set_turn(&mut self, player_id: u32, soldier_id: u32) {
+        let mut data = self.data.lock().unwrap();
+        data.announce(player_id, soldier_id);
+        self.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
+                player_id,
+                soldier_id,
+            }));
+    }
+
+    /// Check whether `entity_id` is an active soldier or active player on the current turn.
+    pub fn is_on_turn(&self, entity_id: u32) -> bool {
+        self.get_current_turn_soldiers().contains(&entity_id)
+            || self.get_current_turn_players().contains(&entity_id)
+    }
+
     /// Return `Some(end_of_turn_tick)` when the low bit of `timer_on` is set.
     pub fn get_end_of_turn_tick(&self) -> Option<u32> {
         let data = self.data.lock().unwrap();
         (data.timer_on & 1 != 0).then_some(data.end_of_turn_tick)
+    }
+
+    /// Rebroadcast `TurnModeInfo` on a new connection.
+    pub fn send_all_info_events(&mut self) {
+        let data = self.data.lock().unwrap();
+        self.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::TurnModeInfo(ge::TurnModeInfoEvent {
+                turn_mode: data.mode,
+            }));
     }
 
     pub(crate) fn server_deadline(&self) -> Option<u32> {
@@ -439,35 +462,12 @@ impl GraphwarTurnManager {
         }
     }
 
-    /// Advance to the next turn, emit `TurnInfo` announcements, and schedule `EndOfTurnInfo`.
-    pub fn next_turn(&self) {
-        let life = GraphwarModuleContainer::get_module_wk::<LifeState>(&self.container).unwrap();
-        self.data.lock().unwrap().rotate(
-            |sid| life.borrow().get_alive(sid) == Some(true),
-            |player_id, soldier_id| {
-                self.event_queue
-                    .borrow_mut()
-                    .add_event(GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
-                        player_id,
-                        soldier_id,
-                    }));
-            },
-        );
-        drop(life);
-        let tick =
-            GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.container).unwrap();
-        let now = tick.borrow().current_tick;
-        let modes =
-            GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(&self.container).unwrap();
-        let mode = modes.borrow().time_mode;
-        let mut data = self.data.lock().unwrap();
-        let deadline = data.start_timer(now, mode);
-        self.event_queue
-            .borrow_mut()
-            .add_event(GraphwarEvent::EndOfTurnInfo(ge::EndOfTurnInfoEvent {
-                end_of_turn_tick: deadline.unwrap_or(0),
-                time_mode: mode,
-            }));
+    /// Remove an entity from the active player table while leaving `order` and other rosters untouched.
+    pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
+            panic!()
+        };
+        self.data.lock().unwrap().players.remove(entity_id);
     }
 }
 

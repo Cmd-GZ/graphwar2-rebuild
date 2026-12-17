@@ -15,6 +15,7 @@ if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from windows_path_probe import Oracle, ROOT, bits
+REPO_ROOT = ROOT.parent
 
 OUTPUT = ROOT / 'fixtures/windows_campaign_paths.jsonl'
 
@@ -69,7 +70,7 @@ def rows(oracle):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--original', type=Path,
-                        default=ROOT / '.reference/windows/graphwarrust-2.0.60.dll')
+                        default=REPO_ROOT / '.reference/windows/graphwarrust-2.0.60.dll')
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument('--check', action='store_true')
     action.add_argument('--write', action='store_true')

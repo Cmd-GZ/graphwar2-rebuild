@@ -53,9 +53,10 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SUB = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(SUB)
 
-ENV_EMU = os.environ.get("EMU", os.path.join(SUB, ".reference/analysis-repo"))
-ENV_SO = os.environ.get("SO", os.path.join(SUB, ".reference/upstream/libgraphwarrust.so"))
+ENV_EMU = os.environ.get("EMU", os.path.join(REPO_ROOT, ".reference/analysis-repo"))
+ENV_SO = os.environ.get("SO", os.path.join(REPO_ROOT, ".reference/upstream/libgraphwarrust.so"))
 
 
 def linux_math_symbol(libm, name, arity=1):

@@ -755,9 +755,21 @@ impl GraphwarFunctionEvolutionator {
         )
     }
 
-    /// Simulates firing `prepared` from `owner` with sampling `step` and returns its [`Evaluation`].
-    pub fn score_function(&mut self, prepared: &MathFunction, owner: u32, step: f64) -> Evaluation {
-        self.score_with_contacts(prepared, owner, step).0
+    /// Runs normal-mode multi-slot evolution for `turn.soldier_id` under [`GAME_TIME_BUDGET_SECS`].
+    pub fn calculate_functions(
+        &mut self,
+        turn: TurnInfo,
+        previous: Vec<Individual>,
+        p: &Params,
+        next: &mut dyn FnMut() -> u64,
+        now: &mut dyn FnMut() -> std::time::Duration,
+    ) -> Vec<Individual> {
+        let owner = turn.soldier_id;
+        let (origin, flip) = self.shooter_origin(owner);
+        Self::calculate_functions_with_score(
+            previous, p, self.mode, origin, flip, next, now,
+            |tokens, phase| self.score_function(tokens, owner, phase.step()),
+        )
     }
 
     /// Scores `prepared` while also returning raw `(enemy_hits, friendly_hits)` counts for diagnostics.
@@ -814,23 +826,6 @@ impl GraphwarFunctionEvolutionator {
         self.score_function(&prepared, owner, phase.step())
     }
 
-    /// Runs normal-mode multi-slot evolution for `turn.soldier_id` under [`GAME_TIME_BUDGET_SECS`].
-    pub fn calculate_functions(
-        &mut self,
-        turn: TurnInfo,
-        previous: Vec<Individual>,
-        p: &Params,
-        next: &mut dyn FnMut() -> u64,
-        now: &mut dyn FnMut() -> std::time::Duration,
-    ) -> Vec<Individual> {
-        let owner = turn.soldier_id;
-        let (origin, flip) = self.shooter_origin(owner);
-        Self::calculate_functions_with_score(
-            previous, p, self.mode, origin, flip, next, now,
-            |tokens, phase| self.score_function(tokens, owner, phase.step()),
-        )
-    }
-
     /// Runs single-incumbent evolution (used for differential-equation mode) starting from the
     /// shooter's current formula in the function table.
     pub fn calculate_functions_old(
@@ -848,6 +843,11 @@ impl GraphwarFunctionEvolutionator {
             initial, p, self.mode, origin, flip, next, now,
             |tokens, phase| self.score_function(tokens, owner, phase.step()),
         )
+    }
+
+    /// Simulates firing `prepared` from `owner` with sampling `step` and returns its [`Evaluation`].
+    pub fn score_function(&mut self, prepared: &MathFunction, owner: u32, step: f64) -> Evaluation {
+        self.score_with_contacts(prepared, owner, step).0
     }
 
     /// Runs normal-mode evolution with an injected scorer and monotonic clock under [`GAME_TIME_BUDGET_SECS`].

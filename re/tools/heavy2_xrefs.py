@@ -30,11 +30,12 @@ from capstone.x86 import X86_OP_MEM, X86_REG_RIP
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAIN = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(MAIN)
 sys.path.insert(0, HERE)
 from loc_xrefs import Elf  # noqa: E402
 
-SO = os.path.join(MAIN, ".reference", "game", "libgraphwarrust.so")
-CACHE = os.path.join(MAIN, ".agent-work", "t115", "xrefs_index.pkl")
+SO = os.path.join(REPO_ROOT, ".reference", "game", "libgraphwarrust.so")
+CACHE = os.path.join(REPO_ROOT, ".agent-work", "t115", "xrefs_index.pkl")
 
 
 def build(so=SO, cache=CACHE):

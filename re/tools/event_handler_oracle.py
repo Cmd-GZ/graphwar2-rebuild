@@ -18,6 +18,7 @@ from windows_machine import WindowsMachine
 
 
 ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = ROOT.parent
 HANDLER = ('graphwar_event_handler', 'GraphwarEventHandler')
 QUEUE = ('graphwar_event_queue', 'GraphwarEventQueue')
 EVENT = ('graphwar_event', 'GraphwarEvent')
@@ -357,7 +358,7 @@ def main():
     parser.add_argument('--check', action='store_true', required=True)
     parser.add_argument('--history', action='store_true', help='also run the earlier Steam macOS archives')
     args = parser.parse_args()
-    image = event_tags.Image(ROOT / '.reference/upstream/libgraphwarrust.so')
+    image = event_tags.Image(REPO_ROOT / '.reference/upstream/libgraphwarrust.so')
     names = sorted((r['disc'], r['name']) for r in event_tags.Decoder(image).decode())
     assert [tag for tag, _ in names] == [i for i in range(74) if i not in (63, 65)]
     rows = [json.loads(line) for line in (ROOT / 'fixtures/event_layout_truth.jsonl').read_text().splitlines()]

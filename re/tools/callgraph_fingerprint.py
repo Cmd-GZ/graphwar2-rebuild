@@ -103,6 +103,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(ROOT)
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
@@ -731,7 +732,7 @@ def scan_arm64(obj, universe, locs, verbose=True):
 # 3. 一份构建 = 一个 FP（指纹库）
 # ===========================================================================
 def cache_dir():
-    d = os.environ.get("CFGFP_CACHE") or os.path.join(ROOT, ".agent-work/cfgfp")
+    d = os.environ.get("CFGFP_CACHE") or os.path.join(REPO_ROOT, ".agent-work/cfgfp")
     os.makedirs(d, exist_ok=True)
     return d
 

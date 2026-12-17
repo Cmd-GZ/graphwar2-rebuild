@@ -1824,6 +1824,13 @@ impl IControl for GraphwarSetupControl {
         }
     }
 
+    /// Drives per-frame row, icon, chat, and local IP synchronization when attached to a live host.
+    fn process(&mut self, _delta: f64) {
+        if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
+            self.core.process(&mut live.borrow_mut().adapter(&self.entry_scenes));
+        }
+    }
+
     /// Registers with `GraphwarRootNode` when mounted in the live scene tree, or wires standalone signals.
     fn ready(&mut self) {
         self.ready_calls += 1;
@@ -1881,14 +1888,8 @@ impl IControl for GraphwarSetupControl {
             }
         }
     }
-
-    /// Drives per-frame row, icon, chat, and local IP synchronization when attached to a live host.
-    fn process(&mut self, _delta: f64) {
-        if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
-            self.core.process(&mut live.borrow_mut().adapter(&self.entry_scenes));
-        }
-    }
 }
+
 
 #[godot_api]
 impl GraphwarSetupControl {
@@ -1912,20 +1913,9 @@ impl GraphwarSetupControl {
     #[signal]
     fn chat_message(text: GString);
 
-    /// Handles `RoomNameLineEdit.text_changed`.
-    #[func]
-    fn on_text_change(&mut self, text: GString) {
-        self.text_change_calls += 1;
-        let text_str = text.to_string();
-        self.room_name = text;
-        if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
-            if let Ok(mut guard) = live.try_borrow_mut() {
-                self.core.on_text_change(&mut guard.adapter(&self.entry_scenes), &text_str);
-            }
-        } else {
-            // Standalone signal fixture without a client or a room.
-            self.force_title_update();
-        }
+    /// Delegates `update_name` to [`setup::SetupControlCore`].
+    pub fn update_name<H: setup::SetupControlHost>(&self, host: &mut H, team: Team, player_id: u32) {
+        self.core.update_name(host, team, player_id);
     }
 
     /// Handles `GraphwarSetupControl.visibility_changed` by deferring `force_title_update` to the next idle frame.
@@ -1936,23 +1926,9 @@ impl GraphwarSetupControl {
         let _ = deferred.call_deferred(&[]);
     }
 
-    /// Handles `ChatLineEdit.text_submitted`, sending the message over the active client and clearing the input.
-    #[func]
-    fn on_chat_submitted(&mut self, text: GString) {
-        self.chat_submitted_calls += 1;
-        let text_str = text.to_string();
-        if self.chat_log.len() >= 8 {
-            self.chat_log.remove(0);
-        }
-        self.chat_log.push(text_str.clone());
-        if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
-            if let Ok(mut guard) = live.try_borrow_mut() {
-                self.core.on_chat_submitted(&mut guard.adapter(&self.entry_scenes), &text_str);
-            }
-        }
-
-        #[cfg(not(feature = "player-build"))]
-        self.emit_chat_message(&text);
+    /// Delegates `update_rank` to [`setup::SetupControlCore`].
+    pub fn update_rank<H: setup::SetupControlHost>(&self, host: &mut H, team: Team, player_id: u32) {
+        self.core.update_rank(host, team, player_id);
     }
 
     /// Enables or disables `ChatButtonPlay` (`set_disabled(!enabled)`).
@@ -2035,16 +2011,6 @@ impl GraphwarSetupControl {
         (&mut self.core, &self.entry_scenes)
     }
 
-    /// Delegates `update_name` to [`setup::SetupControlCore`].
-    pub fn update_name<H: setup::SetupControlHost>(&self, host: &mut H, team: Team, player_id: u32) {
-        self.core.update_name(host, team, player_id);
-    }
-
-    /// Delegates `update_rank` to [`setup::SetupControlCore`].
-    pub fn update_rank<H: setup::SetupControlHost>(&self, host: &mut H, team: Team, player_id: u32) {
-        self.core.update_rank(host, team, player_id);
-    }
-
     /// Delegates `update_soldiers` to [`setup::SetupControlCore`].
     pub fn update_soldiers<H: setup::SetupControlHost>(
         &self,
@@ -2063,6 +2029,35 @@ impl GraphwarSetupControl {
         player_id: u32,
     ) {
         self.core.connect_entry_buttons(host, team, player_id);
+    }
+
+    /// Handles `RoomNameLineEdit.text_changed`.
+    #[func]
+    fn on_text_change(&mut self, text: GString) {
+        self.text_change_calls += 1;
+        let text_str = text.to_string();
+        self.room_name = text;
+        if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
+            if let Ok(mut guard) = live.try_borrow_mut() {
+                self.core.on_text_change(&mut guard.adapter(&self.entry_scenes), &text_str);
+            }
+        } else {
+            // Standalone signal fixture without a client or a room.
+            self.force_title_update();
+        }
+    }
+
+    /// Refreshes the room title / `RoomNameLineEdit` text from the current room configuration.
+    #[func]
+    fn force_title_update(&mut self) {
+        self.title_update_calls += 1;
+        let names = self.options.names();
+        self.title = GString::from(names.join(" ").as_str());
+        if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
+            if let Ok(mut guard) = live.try_borrow_mut() {
+                self.core.force_title_update(&mut guard.adapter(&self.entry_scenes));
+            }
+        }
     }
 
     /// Runs the 9-stage `process` synchronization against an explicit `host`.
@@ -2100,17 +2095,23 @@ impl GraphwarSetupControl {
         assert_eq!(reset, setup::CLEAR_STATE_ICON_BUTTON_OFFSETS.len());
     }
 
-    /// Refreshes the room title / `RoomNameLineEdit` text from the current room configuration.
+    /// Handles `ChatLineEdit.text_submitted`, sending the message over the active client and clearing the input.
     #[func]
-    fn force_title_update(&mut self) {
-        self.title_update_calls += 1;
-        let names = self.options.names();
-        self.title = GString::from(names.join(" ").as_str());
+    fn on_chat_submitted(&mut self, text: GString) {
+        self.chat_submitted_calls += 1;
+        let text_str = text.to_string();
+        if self.chat_log.len() >= 8 {
+            self.chat_log.remove(0);
+        }
+        self.chat_log.push(text_str.clone());
         if let Some(live) = self.live_host.as_ref().and_then(std::rc::Weak::upgrade) {
             if let Ok(mut guard) = live.try_borrow_mut() {
-                self.core.force_title_update(&mut guard.adapter(&self.entry_scenes));
+                self.core.on_chat_submitted(&mut guard.adapter(&self.entry_scenes), &text_str);
             }
         }
+
+        #[cfg(not(feature = "player-build"))]
+        self.emit_chat_message(&text);
     }
 
     /// Updates `title` and emits `options_changed` in diagnostic builds, returning the current axis discriminant.

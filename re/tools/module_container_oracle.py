@@ -10,14 +10,14 @@ import re
 import struct
 
 from crossarch_emu import A64, MAGIC, a64c
-from linux_oracle import LinuxOracle, ROOT, fixture_mode, jsonl
+from linux_oracle import LinuxOracle, ROOT, REPO_ROOT, fixture_mode, jsonl
 
 OUT = ROOT / 'fixtures/module_container_truth.jsonl'
 ANDROID = '8a612e954a030f86184667e88ec25797c9af538c2ab28b63549fe2b46b9554df'
 
 
 def targets(arch):
-    source = (ROOT / 'src/graphwar_module_container.rs').read_text()
+    source = (ROOT / 'scaffold/re_meta/graphwar_module_container.rs').read_text()
     entries = source.split('pub const MODULES:', 1)[1].split('];', 1)[0].split('ModuleEntry {')[1:]
     assert len(entries) == 25
     for entry in entries:

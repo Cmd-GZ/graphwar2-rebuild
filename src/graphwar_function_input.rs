@@ -473,112 +473,6 @@ mod node_class {
         }
     }
 
-    #[godot_api]
-    impl ILineEdit for GraphwarFunctionInput {
-        fn init(base: Base<LineEdit>) -> Self {
-            Self {
-                base,
-                offset_label: None,
-                fx_button: None,
-                active_soldier: None,
-                last_turn_number: None,
-                update_callback: None,
-                button_callback: None,
-                last_fx_mode: None,
-                #[cfg(not(feature = "player-build"))]
-                diagnostics: InputDiagnostics::default(),
-            }
-        }
-
-        fn ready(&mut self) {
-            #[cfg(not(feature = "player-build"))]
-            {
-                self.diagnostics.ready_calls += 1;
-            }
-
-            self.connect_input_signal("size_changed", "on_size_changed");
-            self.update_sizes();
-            self.connect_input_signal("text_changed", "on_text_change");
-            self.connect_input_signal("text_submitted", "on_text_submitted");
-        }
-
-        /// Synchronizes active soldier selection, read-only spectator text, local new-turn focus,
-        /// and the function mode icon button each frame.
-        fn process(&mut self, _delta: f64) {
-            #[cfg(not(feature = "player-build"))]
-            {
-                self.diagnostics.process_calls += 1;
-            }
-            let Some(root) = self.root_node() else {
-                return;
-            };
-            let root = root.bind();
-            let backend = &root.backend;
-            let (soldier, local, waiting, number, text) = {
-                let backend = backend.borrow();
-                let Some(client) = backend.client.as_ref() else {
-                    return;
-                };
-                let (soldier, local, waiting, number) = finput::live_input_turn(client);
-                let text = if !local || (waiting && self.last_turn_number != Some(number)) {
-                    soldier.map(|sid| {
-                        client
-                            .get_module::<GraphwarFunctionManager>()
-                            .borrow()
-                            .get_function_text(sid)
-                            .unwrap_or_default()
-                    })
-                } else {
-                    None
-                };
-                (soldier, local, waiting, number, text)
-            };
-            self.active_soldier = soldier;
-            let mut last = self.last_turn_number;
-            finput::process_turn(self, &mut last, number, waiting, local, text.as_deref());
-            self.last_turn_number = last;
-            if self.fx_button.is_none() {
-                return;
-            }
-            let mode = {
-                let backend = backend.borrow();
-                let Some(client) = backend.client.as_ref() else {
-                    return;
-                };
-                client
-                    .get_module::<GraphwarModeManager>()
-                    .borrow()
-                    .function_mode
-            };
-            self.sync_fx_button(mode, &root);
-        }
-
-        /// Intercepts dead-key carets and 43 composed circumflex/superscript characters,
-        /// inserting `^` or `^<ascii>` and accepting the key event.
-        fn gui_input(&mut self, event: Gd<InputEvent>) {
-            #[cfg(not(feature = "player-build"))]
-            {
-                self.diagnostics.gui_input_calls += 1;
-            }
-
-            let Ok(key) = event.try_cast::<InputEventKey>() else {
-                return;
-            };
-            if let Some(text) = finput::read_key(
-                key.is_pressed(),
-                || key.is_echo(),
-                || key.get_key_label().ord() as u32,
-                || key.get_unicode(),
-            ) {
-                self.insert_text_at_caret(&text);
-                #[cfg(not(feature = "player-build"))]
-                {
-                    self.diagnostics.insert_count += 1;
-                }
-                self.base_mut().accept_event();
-            }
-        }
-    }
 
     // Borrows the input exclusively across the eight on-screen keyboard editing actions;
     // deferred calls execute after the mutable `Gd` guard drops.
@@ -624,6 +518,13 @@ mod node_class {
             self.delete_chars_at_caret(n);
         }
 
+        /// Moves the caret one function token (or character) to the right.
+        fn move_caret_right(&mut self) {
+            let col = self.base().get_caret_column() as usize;
+            let n = finput::token_len_after_caret(&self.base().get_text().to_string(), col);
+            self.base_mut().set_caret_column((col + n.max(1)) as i32);
+        }
+
         /// Advances the caret past the next token and queues `n` deferred backspace calls.
         fn delete_token_after_caret(&mut self) {
             let col = self.base().get_caret_column() as usize;
@@ -641,13 +542,6 @@ mod node_class {
                 let n = finput::token_len_at_caret(&self.base().get_text().to_string(), col);
                 self.base_mut().set_caret_column((col - n) as i32);
             }
-        }
-
-        /// Moves the caret one function token (or character) to the right.
-        fn move_caret_right(&mut self) {
-            let col = self.base().get_caret_column() as usize;
-            let n = finput::token_len_after_caret(&self.base().get_text().to_string(), col);
-            self.base_mut().set_caret_column((col + n.max(1)) as i32);
         }
 
         /// Moves the caret to column `0`.
@@ -762,6 +656,113 @@ mod node_class {
             let font_size = finput::update_sizes(&text, input_width, viewport_width);
             self.base_mut()
                 .add_theme_font_size_override("font_size", font_size);
+        }
+    }
+
+    #[godot_api]
+    impl ILineEdit for GraphwarFunctionInput {
+        fn init(base: Base<LineEdit>) -> Self {
+            Self {
+                base,
+                offset_label: None,
+                fx_button: None,
+                active_soldier: None,
+                last_turn_number: None,
+                update_callback: None,
+                button_callback: None,
+                last_fx_mode: None,
+                #[cfg(not(feature = "player-build"))]
+                diagnostics: InputDiagnostics::default(),
+            }
+        }
+
+        fn ready(&mut self) {
+            #[cfg(not(feature = "player-build"))]
+            {
+                self.diagnostics.ready_calls += 1;
+            }
+
+            self.connect_input_signal("size_changed", "on_size_changed");
+            self.update_sizes();
+            self.connect_input_signal("text_changed", "on_text_change");
+            self.connect_input_signal("text_submitted", "on_text_submitted");
+        }
+
+        /// Synchronizes active soldier selection, read-only spectator text, local new-turn focus,
+        /// and the function mode icon button each frame.
+        fn process(&mut self, _delta: f64) {
+            #[cfg(not(feature = "player-build"))]
+            {
+                self.diagnostics.process_calls += 1;
+            }
+            let Some(root) = self.root_node() else {
+                return;
+            };
+            let root = root.bind();
+            let backend = &root.backend;
+            let (soldier, local, waiting, number, text) = {
+                let backend = backend.borrow();
+                let Some(client) = backend.client.as_ref() else {
+                    return;
+                };
+                let (soldier, local, waiting, number) = finput::live_input_turn(client);
+                let text = if !local || (waiting && self.last_turn_number != Some(number)) {
+                    soldier.map(|sid| {
+                        client
+                            .get_module::<GraphwarFunctionManager>()
+                            .borrow()
+                            .get_function_text(sid)
+                            .unwrap_or_default()
+                    })
+                } else {
+                    None
+                };
+                (soldier, local, waiting, number, text)
+            };
+            self.active_soldier = soldier;
+            let mut last = self.last_turn_number;
+            finput::process_turn(self, &mut last, number, waiting, local, text.as_deref());
+            self.last_turn_number = last;
+            if self.fx_button.is_none() {
+                return;
+            }
+            let mode = {
+                let backend = backend.borrow();
+                let Some(client) = backend.client.as_ref() else {
+                    return;
+                };
+                client
+                    .get_module::<GraphwarModeManager>()
+                    .borrow()
+                    .function_mode
+            };
+            self.sync_fx_button(mode, &root);
+        }
+
+        /// Intercepts dead-key carets and 43 composed circumflex/superscript characters,
+        /// inserting `^` or `^<ascii>` and accepting the key event.
+        fn gui_input(&mut self, event: Gd<InputEvent>) {
+            #[cfg(not(feature = "player-build"))]
+            {
+                self.diagnostics.gui_input_calls += 1;
+            }
+
+            let Ok(key) = event.try_cast::<InputEventKey>() else {
+                return;
+            };
+            if let Some(text) = finput::read_key(
+                key.is_pressed(),
+                || key.is_echo(),
+                || key.get_key_label().ord() as u32,
+                || key.get_unicode(),
+            ) {
+                self.insert_text_at_caret(&text);
+                #[cfg(not(feature = "player-build"))]
+                {
+                    self.diagnostics.insert_count += 1;
+                }
+                self.base_mut().accept_event();
+            }
         }
     }
 

@@ -11,9 +11,10 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-SO = ROOT / '.reference/upstream/libgraphwarrust.so'
+REPO_ROOT = ROOT.parent
+SO = REPO_ROOT / '.reference/upstream/libgraphwarrust.so'
 SHA256 = '9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187'
-sys.path.insert(0, str(ROOT / '.reference/analysis-repo/analysis'))
+sys.path.insert(0, str(REPO_ROOT / '.reference/analysis-repo/analysis'))
 import emu
 emu.SO = str(SO)
 from unicorn import UcError
