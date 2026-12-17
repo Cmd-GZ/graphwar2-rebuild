@@ -101,7 +101,7 @@
 |---|---|---|---|---|---|
 | `graphwar_ad_switch.rs` | 6 | 3 | `src/graphwar_ad_switch.rs` | 14 | 观测 |
 | `graphwar_audio_control.rs` | 7 | 16 | `src/graphwar_audio_control.rs` | 99 | 观测 |
-| `graphwar_backend.rs` | 6 | 12 | `src/graphwar_backend.rs` | 87 | 观测 |
+| `graphwar_backend.rs` | 6 | 12 | `src/graphwar_backend.rs` | 97 | 观测 |
 | `graphwar_ban_list.rs` | 0 | 0 | `src/graphwar_ban_list.rs` | 2 | 观测 |
 | `graphwar_button.rs` | 6 | 3 | `src/graphwar_button.rs` | 21 | 观测 |
 | `graphwar_campaign_control.rs` | 1 | 1 | `src/graphwar_campaign_control.rs` | 50 | 观测 |
@@ -140,7 +140,7 @@
 | `graphwar_nodes.rs` | 11 | 1 | `src/graphwar_nodes.rs` | 11 | 观测 |
 | `graphwar_obstacle_manager.rs` | 8 | 14 | `src/graphwar_obstacle_manager.rs` | 19 | 逐位 |
 | `graphwar_path_calculator.rs` | 1 | 9 | `src/graphwar_path_calculator.rs` | 1 | 逐位 |
-| `graphwar_plane.rs` | 10 | 19 | `src/graphwar_plane.rs` | 70 | 观测 |
+| `graphwar_plane.rs` | 10 | 19 | `src/graphwar_plane.rs` | 80 | 观测 |
 | `graphwar_plane_pos_manager.rs` | 6 | 9 | `src/graphwar_plane_pos_manager.rs` | 18 | 观测 |
 | `graphwar_play_screen_control.rs` | 10 | 64 | `src/graphwar_play_screen_control.rs` | 220 | 观测 |
 | `graphwar_player_config.rs` | 0 | 0 | `src/graphwar_player_config.rs` | 12 | 观测 |
@@ -173,15 +173,15 @@
 | `axis_drawer.rs` | 6 | 3 | `src/axis_drawer.rs` | 30 | 观测 |
 | `backtracer.rs` | 0 | 0 | `src/backtracer.rs` | 5 | 观测 |
 | `button_manager.rs` | 2 | 3 | `src/button_manager.rs` | 9 | 观测 |
-| `effect_drawer.rs` | 11 | 17 | `src/effect_drawer.rs` | 75 | 观测 |
-| `entity_drawer.rs` | 14 | 36 | `src/entity_drawer.rs` | 87 | 观测 |
+| `effect_drawer.rs` | 11 | 17 | `src/effect_drawer.rs` | 73 | 观测 |
+| `entity_drawer.rs` | 14 | 36 | `src/entity_drawer.rs` | 84 | 观测 |
 | `function_button_manager.rs` | 2 | 3 | `src/function_button_manager.rs` | 5 | 观测 |
 | `function_drawer.rs` | 1 | 1 | `src/function_drawer.rs` | 47 | 观测 |
 | `function_history_recorder.rs` | 1 | 3 | `src/function_history_recorder.rs` | 5 | 观测 |
 | `function_token.rs` | 0 | 0 | `src/function_token.rs` | 4 | 逐位 |
 | `math_function.rs` | 7 | 15 | `src/math_function.rs` | 45 | 逐位 |
 | `obstacle_drawer.rs` | 2 | 7 | `src/obstacle_drawer.rs` | 16 | 观测 |
-| `player_showcase.rs` | 10 | 18 | `src/player_showcase.rs` | 12 | 观测 |
+| `player_showcase.rs` | 10 | 18 | `src/player_showcase.rs` | 11 | 观测 |
 | `polish_notation_converter.rs` | 1 | 2 | `src/polish_notation_converter.rs` | 4 | 逐位 |
 | `server_broker_request_connection.rs` | 0 | 1 | `src/server_broker_request_connection.rs` | 6 | 观测 |
 | `time_probe.rs` | 0 | 0 | `src/time_probe.rs` | 4 | 观测 |
@@ -261,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（83 个文件、2961 条 `fn`） | `b8ee3deff8c6a32d1b6cce62baedd03fe2ebe4ce8b9e15be2ea0538ec604d43a` |
+| `src/` 树（83 个文件、2975 条 `fn`） | `28d5755a96ebf1bcbc25b10f2476a2d9d2c12613365b20e6dd8f5e4fe818d75e` |
 

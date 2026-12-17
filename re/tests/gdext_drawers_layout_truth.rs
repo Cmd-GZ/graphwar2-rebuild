@@ -10,13 +10,13 @@
 //!
 //! | Class                      | Orig box (`__rust_dealloc`) | Orig `T` (`box - 0x30`) | Linux / Android anchors     | Ours (release) | Delta vs orig |
 //! |----------------------------|-----------------------------|-------------------------|-----------------------------|----------------|---------------|
-//! | `GraphwarAdSwitch`         | `0x50` (80 B)               | `0x20` (32 B)           | `0x3a1416` / `0x3997f8`     | `0x20` (32 B)  | `0 B`         |
-//! | `AxisDrawer`               | `0x50` (80 B)               | `0x20` (32 B)           | `0x3a1416` / `0x3997f8`     | `0x20` (32 B)  | `0 B`         |
-//! | `GraphwarLongPressAnimation`| `0x58` (88 B)              | `0x28` (40 B)           | `0x3a17fb` / `0x398a70`     | `0x28` (40 B)  | `0 B`         |
-//! | `GraphwarButton`           | `0xc8` (200 B)              | `0x98` (152 B)          | `0x3a1cee` / `0x39960c`     | `0x98` (152 B) | `0 B`         |
-//! | `EffectDrawer`             | `0xa0` (160 B)              | `0x70` (112 B)          | `0x3a124e` / `0x398e5c`     | `0x78` (120 B) | `+8 B` (`backend: Option<Weak<...>>`) |
-//! | `EntityDrawer`             | `0x140` (320 B)             | `0x110` (272 B)         | `0x3a1eae` / `0x399234`     | `0x118` (280 B)| `+8 B` (`backend: Option<Weak<...>>`) |
-//! | `GraphwarPlane`            | `0x140` (320 B)             | `0x110` (272 B)         | `0x3a206e` / `0x399be4`     | `0x118` (280 B)| `+8 B` (`backend: Option<Weak<...>>`) |
+//! | `GraphwarAdSwitch`         | `0x50` (80 B)               | `0x20` (32 B)           | `0x3a13f0` / `0x3997f8`     | `0x20` (32 B)  | `0 B`         |
+//! | `AxisDrawer`               | `0x50` (80 B)               | `0x20` (32 B)           | `0x3a13f0` / `0x3997f8`     | `0x20` (32 B)  | `0 B`         |
+//! | `GraphwarLongPressAnimation`| `0x58` (88 B)              | `0x28` (40 B)           | `0x3a17d5` / `0x398a70`     | `0x28` (40 B)  | `0 B`         |
+//! | `GraphwarButton`           | `0xc8` (200 B)              | `0x98` (152 B)          | `0x3a1cc8` / `0x39960c`     | `0x98` (152 B) | `0 B`         |
+//! | `EffectDrawer`             | `0xa0` (160 B)              | `0x70` (112 B)          | `0x3a1228` / `0x398e5c`     | `0x78` (120 B) | `+8 B` (`backend: Option<Weak<...>>`) |
+//! | `EntityDrawer`             | `0x140` (320 B)             | `0x110` (272 B)         | `0x3a1e88` / `0x399234`     | `0x118` (280 B)| `+8 B` (`backend: Option<Weak<...>>`) |
+//! | `GraphwarPlane`            | `0x140` (320 B)             | `0x110` (272 B)         | `0x3a2048` / `0x399be4`     | `0x118` (280 B)| `+8 B` (`backend: Option<Weak<...>>`) |
 //!
 //! No artificial padding is added anywhere; the `+8 B` delta on the three live
 //! battlefield drawers is honestly accounted for by their cached weak backend
