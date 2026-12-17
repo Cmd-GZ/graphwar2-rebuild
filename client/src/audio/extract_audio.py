@@ -56,7 +56,7 @@ import sys
 
 CLIENT = Path(__file__).resolve().parents[2]
 DEFAULT_OUT = CLIENT / "assets/sounds"
-sys.path.insert(0, str(CLIENT.parent / "tools"))
+sys.path.insert(0, str(CLIENT.parent / "re" / "tools"))
 from client_assets import (DEFAULT_PCK, SOUNDS, PackError, check_assets, import_map,
                            read_entry, verified_pack, write_assets)
 

@@ -38,6 +38,7 @@ import struct
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = ROOT.parent
 ORIGINAL_SHA256 = "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8"
 SCORE_ENTRY_RVA = 0x136E10
 SCORE_TAIL_RVA = 0x1376A7

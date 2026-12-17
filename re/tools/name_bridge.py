@@ -61,6 +61,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(os.path.dirname(HERE))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import rust_sym  # noqa: E402  「哪条符号属于 graphwarrust」的唯一判据（结构解析，非子串）
@@ -83,8 +84,8 @@ BOILERPLATE = {
 TRAILING_NOISE = {"ptrcall_fn", "varcall_fn", "virtual_fn",
                   "panic_cold_explicit", "panic_cold_dispatch", "__inner_init", "__init"}
 
-DEFAULT_ARM64 = "/home/user/MyProject/gw2/.rea-work/apk/arm64/lib/arm64-v8a/libgraphwarrust.so"
-DEFAULT_X86 = "/home/user/MyProject/gw2/.reference/steam/2026-08-28/libgraphwarrust.so"
+DEFAULT_ARM64 = os.path.join(REPO_ROOT, ".reference", "steam", "android-2.0.60", "libgraphwarrust.so")
+DEFAULT_X86 = os.path.join(REPO_ROOT, ".reference", "steam", "2026-08-28", "libgraphwarrust.so")
 
 
 def warn(m):
@@ -666,9 +667,14 @@ def resolve_funcstarts(p):
     here = os.path.dirname(os.path.abspath(__file__))
     d = here
     for _ in range(6):
-        cand = os.path.join(d, "analysis", "funcstarts_ghidra_va.pkl")
-        if os.path.exists(cand):
-            return cand
+        for rel in (
+            os.path.join(".reference", "upstream", "analysis", "funcstarts_ghidra_va.pkl"),
+            os.path.join(".reference", "analysis-repo", "analysis", "funcstarts_ghidra_va.pkl"),
+            os.path.join("analysis", "funcstarts_ghidra_va.pkl"),
+        ):
+            cand = os.path.join(d, rel)
+            if os.path.exists(cand):
+                return cand
         d = os.path.dirname(d)
     sys.exit("找不到 analysis/funcstarts_ghidra_va.pkl：用 --funcstarts 指定。\n"
              "⚠ 不要用 analysis/funcstarts.pkl（.eh_frame 解析，表是错的，见 AGENTS.md）。")

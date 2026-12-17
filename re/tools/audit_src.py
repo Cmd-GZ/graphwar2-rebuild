@@ -58,7 +58,8 @@ GENERIC = {
 
 
 def read(path):
-    with open(os.path.join(ROOT, path), encoding="utf-8", errors="replace") as fh:
+    base = REPO_ROOT if path.startswith(("src/", "client/")) else ROOT
+    with open(os.path.join(base, path), encoding="utf-8", errors="replace") as fh:
         return fh.read()
 
 
@@ -119,7 +120,7 @@ def src_files():
     for dirpath, _dirs, files in os.walk(base):
         for name in sorted(files):
             if name.endswith(".rs"):
-                out.append(os.path.relpath(os.path.join(dirpath, name), ROOT).replace(os.sep, "/"))
+                out.append(os.path.relpath(os.path.join(dirpath, name), REPO_ROOT).replace(os.sep, "/"))
     return sorted(out)
 
 

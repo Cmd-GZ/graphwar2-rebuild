@@ -24,12 +24,39 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SUB = os.path.dirname(HERE)
-ROOT = os.path.dirname(SUB)
+REPO_ROOT = os.path.dirname(SUB)
+
+
+def _find_analysis_root():
+    for env in ("EMU", "GW2_ROOT"):
+        val = os.environ.get(env)
+        if val and os.path.isfile(os.path.join(val, "analysis", "elf.py")):
+            return val
+    d = REPO_ROOT
+    for _ in range(8):
+        for cand in (os.path.join(d, ".reference", "analysis-repo"), d):
+            if os.path.isfile(os.path.join(cand, "analysis", "elf.py")):
+                return cand
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
+    return os.path.join(REPO_ROOT, ".reference", "analysis-repo")
+
+
+ROOT = _find_analysis_root()
 
 sys.path.insert(0, os.path.join(ROOT, "analysis"))
 from elf import Elf                     # noqa: E402
 
-SO = os.path.join(ROOT, "libgraphwarrust.so")
+SO = next(
+    (p for p in (
+        os.path.join(ROOT, "libgraphwarrust.so"),
+        os.path.join(REPO_ROOT, ".reference", "upstream", "libgraphwarrust.so"),
+        os.path.join(REPO_ROOT, ".reference", "steam", "2026-08-28", "libgraphwarrust.so"),
+    ) if os.path.exists(p)),
+    os.path.join(ROOT, "libgraphwarrust.so"),
+)
 PATTERN = re.compile(rb"src/((?:graphwar_)?[a-z0-9_]+\.rs)(?::(\d+))?")
 
 

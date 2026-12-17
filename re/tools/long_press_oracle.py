@@ -130,4 +130,5 @@ def cases():
 
 
 if __name__ == '__main__':
-    jsonl(OUT, cases(), fixture_mode(__doc__))
+    write = fixture_mode(__doc__)
+    jsonl(OUT, cases(), write)

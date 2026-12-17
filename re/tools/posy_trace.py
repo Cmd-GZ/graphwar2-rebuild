@@ -21,14 +21,15 @@ import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REF = os.path.abspath(os.path.join(HERE, "..", "..", "..", "..", ".reference"))
-sys.path.insert(0, os.path.abspath(os.path.join(REF, "analysis-repo", "analysis")))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+from posy_unicorn import ANALYSIS, Real, load_batches, bits, STEP  # noqa: E402
+if ANALYSIS not in sys.path:
+    sys.path.insert(0, ANALYSIS)
 import struct as _s  # noqa: E402
 from unicorn import Uc, UC_HOOK_MEM_WRITE, UC_PROT_ALL  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_RIP, UC_X86_REG_XMM0  # noqa: E402
 from gwemu import Gw  # noqa: E402
-
-from posy_unicorn import Real, load_batches, bits, STEP  # noqa: E402
 
 
 def main():

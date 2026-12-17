@@ -248,7 +248,7 @@ class X86:
                     plausible=all(r[1] for r in reps), libm=sorted(set(self.libm_calls)))
 
     def _plausible(self, raw):
-        return _plausible(self, raw)
+        return _norm_sret(self, raw)[1]
 
     def parse(self, text):
         """真解析器 0x4ed670（`posy_unicorn.py::Real.parse` 同款）：文本 → [(tag, f64)]"""
@@ -589,7 +589,7 @@ class A64:
                     libm=sorted(set(k for k in self.call_counts if k in MATH_IMPORTS)))
 
     def _plausible(self, raw):
-        return _plausible(self, raw)
+        return _norm_sret(self, raw)[1]
 
     def parse(self, text, addr=0x446C4C):
         """真解析器 `MathFunction::new`（arm64 未 strip 的符号名）→ [(tag, f64)]。

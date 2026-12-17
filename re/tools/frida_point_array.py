@@ -227,6 +227,7 @@ def _parse_one(src_path, label, notes=None):
     shots, pend = [], []
     cur = None
     for r in rows:
+        p = r
         t = r.get('type')
         if t == 'calc_array':
             pend.append(r)

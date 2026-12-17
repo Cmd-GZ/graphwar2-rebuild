@@ -481,7 +481,7 @@ def rust_structs(paths):
                 if depth <= 0 and k > j:
                     break
                 k += 1
-            out.append((name, "%s:%d" % (os.path.relpath(path, REPO), start), fields))
+            out.append((name, "%s:%d" % (os.path.relpath(path, REPO_ROOT), start), fields))
             i = k + 1
     return out
 
@@ -1060,7 +1060,7 @@ def _ours_layout(path, name):
         if not pat.match(ln):
             continue
         if re.search(r";\s*(?://.*)?$", ln):
-            return ("%s:%d" % (os.path.relpath(path, REPO), i + 1), [])
+            return ("%s:%d" % (os.path.relpath(path, REPO_ROOT), i + 1), [])
         fields, j, depth = [], i, 0
         while j < len(lines) and "{" not in lines[j]:
             j += 1
@@ -1074,7 +1074,7 @@ def _ours_layout(path, name):
             if depth <= 0 and k >= j:
                 break
             k += 1
-        return ("%s:%d" % (os.path.relpath(path, REPO), i + 1), fields)
+        return ("%s:%d" % (os.path.relpath(path, REPO_ROOT), i + 1), fields)
     return None
 
 
@@ -1112,7 +1112,7 @@ def rust_enums(paths):
                 if depth <= 0 and k > j:
                     break
                 k += 1
-            out.append((name, "%s:%d" % (os.path.relpath(path, REPO), start), vs))
+            out.append((name, "%s:%d" % (os.path.relpath(path, REPO_ROOT), start), vs))
             i = k + 1
     return out
 
@@ -1158,7 +1158,7 @@ def cmd_tsv2(p, args):
     for name, ours_path, ours_ty, serf in AUDIT2_SERDE:
         lay = serde_layout(p, serf)
         bnames = [r["name"] for r in lay]
-        mine = next((r for r in rust_structs([os.path.join(REPO, ours_path)]) if r[0] == ours_ty), None)
+        mine = next((r for r in rust_structs([os.path.join(REPO_ROOT, ours_path)]) if r[0] == ours_ty), None)
         ofields = [f for f, _ in mine[2]] if mine else []
         otypes = dict(mine[2]) if mine else {}
         k, sva, slot = e1.get(name, (None, None, None))
@@ -1299,7 +1299,7 @@ def cmd_tsv2(p, args):
         actual = current_names.get(name, name)
         if name == "PatternSegment":
             actual, ours_path = "Particle", "src/effect_drawer.rs"
-        mine = _ours_layout(os.path.join(REPO, ours_path), actual)
+        mine = _ours_layout(os.path.join(REPO_ROOT, ours_path), actual)
         oline = mine[0] if mine else "-"
         ofields = mine[1] if mine else []
         nf = len(ofields)
@@ -1308,7 +1308,7 @@ def cmd_tsv2(p, args):
                 raise ValueError(f"{name} 对应的 {actual} 在 {ours_path} 未找到")
             oline += f" {actual}"
         if mine is None:
-            modfile = os.path.join(REPO, ours_path)
+            modfile = os.path.join(REPO_ROOT, ours_path)
             cands = [r[0] for r in rust_structs([modfile])] if os.path.exists(modfile) else []
             oline = "（我方该文件**没有**名为 `%s` 的结构体；该文件内 pub struct：%s）" % (
                 name, ", ".join(cands) or "无")
@@ -1504,7 +1504,7 @@ def cmd_tsv4(p, args):
         return [loc for nm, loc, _vs in rust_enums(files) if nm == name]
 
     def struct_of(path, name):
-        lay = _ours_layout(os.path.join(REPO, path), name)
+        lay = _ours_layout(os.path.join(REPO_ROOT, path), name)
         if lay is None:
             return None, "（该文件**没有**名为 `%s` 的结构体）" % name
         loc, fields = lay
@@ -1665,7 +1665,7 @@ def cmd_tsv4(p, args):
         "0x4eb475|lea r15, [rax + rax*2]",
     ]
     path = "src/effect_drawer.rs"
-    fields = _ours_layout(os.path.join(REPO, path), "Particle")[1]
+    fields = _ours_layout(os.path.join(REPO_ROOT, path), "Particle")[1]
     expected = [("pos", "Vec2D"), ("vel", "Vec2D"), ("start_tick", "u32"),
                 ("duration_ticks", "u32"), ("phase", "Phase")]
     rows.append([
@@ -2098,7 +2098,7 @@ def _payload_rows(p, rows):
 
 def _ours_fields(path, name):
     """从我方源码里读某个 `pub struct` 的字段名（顺序）——用 `tools/struct_audit.py rust` 的同一个解析器。"""
-    for nm, loc, fields in rust_structs([os.path.join(REPO, path)]):
+    for nm, loc, fields in rust_structs([os.path.join(REPO_ROOT, path)]):
         if nm == name:
             return loc.split(":")[-1], [f for f, _ in fields]
     return None, []
@@ -2142,7 +2142,7 @@ def _layout_rows(p, rows):
         raise ValueError("评分与种群布局引文失配：" + detail)
     paths = ['src/graphwar_function_evolutionator.rs', 'src/math_function.rs']
     defs = {name: (loc, members) for name, loc, members in
-            rust_structs([os.path.join(REPO, path) for path in paths])}
+            rust_structs([os.path.join(REPO_ROOT, path) for path in paths])}
     ev_ok, ind_ok = _scoring_layout(defs)
 
     def source(name):

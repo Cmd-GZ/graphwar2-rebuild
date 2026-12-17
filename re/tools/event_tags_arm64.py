@@ -378,13 +378,17 @@ def find_so(explicit):
     if env and os.path.isfile(env):
         return env
     here = os.path.dirname(os.path.abspath(__file__))
-    sample = os.path.join(os.path.dirname(here), ".reference", "steam",
+    repo_root = os.path.dirname(os.path.dirname(here))
+    sample = os.path.join(repo_root, ".reference", "steam",
                           "android-2.0.60", "libgraphwarrust.so")
     if os.path.isfile(sample):
         return sample
     p = here
     for _ in range(8):
-        for rel in (".rea-work/apk/arm64/lib/arm64-v8a/libgraphwarrust.so",):
+        for rel in (
+            ".reference/steam/android-2.0.60/libgraphwarrust.so",
+            ".rea-work/apk/arm64/lib/arm64-v8a/libgraphwarrust.so",
+        ):
             cand = os.path.join(p, rel)
             if os.path.isfile(cand):
                 return cand

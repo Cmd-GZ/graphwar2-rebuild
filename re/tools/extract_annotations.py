@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""Migrate and verify all reverse-engineering source comments from `master` into `re/annotations/`.
+"""Migrate and verify all reverse-engineering source comments from the pinned
+pre-split `master` baseline commit into `re/annotations/`.
 
 Preserves 100% of original addresses, instruction traces, constant bit patterns,
-behavioral derivations, and evidence grades from `master:src/*.rs` (excluding
+behavioral derivations, and evidence grades from commit
+`670cee9fdfe4eacc649052221342cfc9e31d899f` (`src/*.rs`, excluding
 `src/_scaffold/`), organized per module under `re/annotations/`.
+
+The baseline commit SHA is pinned explicitly so `--check` remains reproducible
+after `gemini` merges into `master` (never queries the movable `master` ref).
 
 Usage:
   python3 re/tools/extract_annotations.py --write
@@ -19,6 +24,11 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 REPO_ROOT = ROOT.parent
 OUT_DIR = ROOT / "annotations"
+
+# Pinned immutable pre-split `master` baseline commit so `--check` does not
+# depend on the movable `master` branch ref after `gemini` merges into `master`.
+BASELINE_COMMIT = "670cee9fdfe4eacc649052221342cfc9e31d899f"
+BASELINE_SHORT = BASELINE_COMMIT[:8]
 
 EV_RE = re.compile(
     r"0x[0-9a-fA-F]{4,}|逐位|观测|推断|实测|反汇编|指令|位移|位型|偏移|\+0x[0-9a-fA-F]+"
@@ -43,24 +53,36 @@ LEGACY_MAP = {
 }
 
 
-def git_master_sha() -> str:
-    return subprocess.check_output(
-        ["git", "-C", str(REPO_ROOT), "rev-parse", "--short", "master"],
-        text=True,
-    ).strip()
+def baseline_short_sha() -> str:
+    try:
+        resolved = subprocess.check_output(
+            ["git", "-C", str(REPO_ROOT), "rev-parse", "--verify", f"{BASELINE_COMMIT}^{{commit}}"],
+            text=True,
+            stderr=subprocess.PIPE,
+        ).strip()
+    except subprocess.CalledProcessError as exc:
+        raise SystemExit(
+            f"FAIL: pinned baseline commit {BASELINE_COMMIT} is not present in git history "
+            f"(fetch full history, not a shallow clone): {exc.stderr.strip()}"
+        ) from exc
+    if resolved != BASELINE_COMMIT:
+        raise SystemExit(
+            f"FAIL: pinned baseline commit resolved to {resolved!r}, expected {BASELINE_COMMIT!r}"
+        )
+    return BASELINE_SHORT
 
 
-def master_src_files() -> list[str]:
+def baseline_src_files() -> list[str]:
     out = subprocess.check_output(
-        ["git", "-C", str(REPO_ROOT), "ls-tree", "-r", "--name-only", "master", "--", "src/"],
+        ["git", "-C", str(REPO_ROOT), "ls-tree", "-r", "--name-only", BASELINE_COMMIT, "--", "src/"],
         text=True,
     ).splitlines()
     return sorted(f for f in out if f.endswith(".rs") and not f.startswith("src/_scaffold/"))
 
 
-def read_master_file(rel: str) -> str:
+def read_baseline_file(rel: str) -> str:
     return subprocess.check_output(
-        ["git", "-C", str(REPO_ROOT), "show", f"master:{rel}"],
+        ["git", "-C", str(REPO_ROOT), "show", f"{BASELINE_COMMIT}:{rel}"],
         text=True,
         errors="replace",
     )
@@ -305,14 +327,14 @@ def main() -> int:
     mode.add_argument("--check", action="store_true")
     args = ap.parse_args()
 
-    sha = git_master_sha()
-    files = master_src_files()
+    sha = baseline_short_sha()
+    files = baseline_src_files()
     rows = []
     expected_files = {}
     total_missing = 0
 
     for rel in files:
-        text = read_master_file(rel)
+        text = read_baseline_file(rel)
         fname = annotation_filename(rel)
         md, cl, el = render_module_md(rel, sha, text)
         miss = verify_preservation(rel, text, md)
@@ -351,7 +373,10 @@ def main() -> int:
     if diffs or extras:
         print(f"FAIL: drifted={diffs[:10]} extras={extras[:10]}", file=sys.stderr)
         return 1
-    print(f"OK: re/annotations/ matches master @ {sha} ({len(rows)} modules, 0 missing comment lines)")
+    print(
+        f"OK: re/annotations/ matches pinned baseline {BASELINE_COMMIT} "
+        f"({len(rows)} modules, 0 missing comment lines)"
+    )
     return 0
 
 

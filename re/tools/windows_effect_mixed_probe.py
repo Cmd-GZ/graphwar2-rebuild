@@ -29,6 +29,7 @@ import struct
 import subprocess
 
 ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = ROOT.parent
 FIXTURE = ROOT / "fixtures/windows_effect_mixed_uniform_truth.json"
 ORIGINAL_SHA256 = "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8"
 CONSTRUCTOR_RANGE = (0xC7400, 0xC7F80)

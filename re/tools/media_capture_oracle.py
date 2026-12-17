@@ -194,4 +194,5 @@ def rows():
 
 
 if __name__ == "__main__":
-    jsonl(OUT, rows(), fixture_mode(__doc__))
+    write = fixture_mode(__doc__)
+    jsonl(OUT, rows(), write)

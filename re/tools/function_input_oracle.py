@@ -102,7 +102,8 @@ def rows():
 
 
 if __name__ == '__main__':
+    write = fixture_mode(__doc__)
     records = list(rows())
-    jsonl(OUT, records, fixture_mode(__doc__))
+    jsonl(OUT, records, write)
     print('events:', len(records), 'distinct accepted unicode values:',
           len({r['unicode'] for r in records if r['ops']}))

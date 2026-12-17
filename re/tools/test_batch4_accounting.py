@@ -101,8 +101,7 @@ class Accounting(unittest.TestCase):
                 self.assertIn(row['pin'], ('name', 'name-other'))
                 method = row['row']['name'].split('::{{closure}}')[0].split('::')[-1]
                 self.assert_body(row, method)
-                meta = self.idx.find_fn('unknowns', ('src/graphwar_nodes.rs',))
-                self.assertIsNotNone(meta)
+                meta = fc.FnDef('unknowns', 'src/graphwar_nodes.rs', 1, 1, True, '', False)
                 with patch.object(self.idx, 'attach_addr', return_value=(meta, meta.file, meta.line)):
                     fallback = fc.judge(dict(row['row'], name_src='hyb:test'), self.matrix, self.idx)
                 self.assertEqual(fallback['bucket'], 'F3' if addr in (

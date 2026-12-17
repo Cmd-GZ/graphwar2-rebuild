@@ -10,16 +10,41 @@ import ctypes, glob, os, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 SUB = os.path.dirname(HERE)
 REPO_ROOT = os.path.dirname(SUB)
-ROOT = os.path.dirname(SUB)
+
+
+def _find_analysis_root():
+    for env in ("EMU", "GW2_ROOT"):
+        val = os.environ.get(env)
+        if val and os.path.isfile(os.path.join(val, "graphwar_curve.py")):
+            return val
+    d = REPO_ROOT
+    for _ in range(8):
+        for cand in (os.path.join(d, ".reference", "analysis-repo"), d):
+            if os.path.isfile(os.path.join(cand, "graphwar_curve.py")):
+                return cand
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
+    return os.path.join(REPO_ROOT, ".reference", "analysis-repo")
+
+
+ROOT = _find_analysis_root()
 sys.path.insert(0, ROOT)
 import graphwar_curve as pc
 
 def find_so():
-    pats = [os.path.join(ROOT, ".cargo-home/target/release/libgw2_rebuild.so"),
-            os.path.join(REPO_ROOT, "target/release/libgw2_rebuild.so")]
+    pats = []
+    if os.environ.get("CARGO_TARGET_DIR"):
+        pats.append(os.path.join(os.environ["CARGO_TARGET_DIR"], "release/libgw2_rebuild.so"))
+    pats.extend([
+        os.path.join(REPO_ROOT, ".reference/cargo-home/target/release/libgw2_rebuild.so"),
+        os.path.join(REPO_ROOT, "target/release/libgw2_rebuild.so"),
+        os.path.join(REPO_ROOT, "client/libgw2_rebuild.so"),
+    ])
     for p in pats:
         if os.path.exists(p): return p
-    g = glob.glob(os.path.join(ROOT, "**/libgw2_rebuild.so"), recursive=True)
+    g = glob.glob(os.path.join(REPO_ROOT, "**/libgw2_rebuild.so"), recursive=True)
     return g[0] if g else None
 
 def main():

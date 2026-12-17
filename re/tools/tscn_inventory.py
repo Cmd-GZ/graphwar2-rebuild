@@ -587,7 +587,7 @@ def main(argv):
     if not targets:
         ap.error("pass --scene FILE or --all DIR")
     scene_dirs = sorted({os.path.dirname(os.path.abspath(t)) for t in targets})
-    scene_dirs.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "rsc")))
+    scene_dirs.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "rsc")))
 
     model, md_chunks = [], []
     total_nodes = 0

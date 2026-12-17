@@ -23,9 +23,9 @@ def prepare(work):
     env = dict(os.environ, CARGO_TARGET_DIR=str(TARGET))
     env.setdefault('CARGO_HOME', str(REPO_ROOT / '.reference/cargo-home'))
     for filename in ('Cargo.toml', 'Cargo.lock'):
-        shutil.copyfile(ROOT / filename, work / filename)
+        shutil.copyfile(REPO_ROOT / filename, work / filename)
     shutil.copytree(REPO_ROOT / 'src', work / 'src')
-    (work / 'fixtures').symlink_to(ROOT / 'fixtures', target_is_directory=True)
+    (work / 're').symlink_to(ROOT, target_is_directory=True)
     file = work / 'src/graphwar_root_node.rs'
     text = file.read_text()
     start = text.index('impl MediaPathHost for GraphwarRootNode {')
@@ -49,7 +49,7 @@ def exercise(client):
         env = dict(os.environ, GW2_MEDIA_CLIENT=str(client), GW2_ALBUM_TEST_OS=platform,
                    GW2_TEST_NO_CODECS='0')
         subprocess.run(['bash', str(REPO_ROOT / 'client/tools/media_capture_check.sh')],
-                       cwd=ROOT, check=True, timeout=120, env=env)
+                       cwd=REPO_ROOT, check=True, timeout=120, env=env)
 
 
 if __name__ == '__main__':

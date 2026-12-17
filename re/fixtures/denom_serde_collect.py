@@ -10,7 +10,7 @@
 判据（P1–P6 与判决规则）见 fixtures/denom_serde_plan.txt §1，本脚本只做机械判定，
 不写任何语义解释。
 """
-import argparse, collections, re, struct, sys
+import argparse, collections, os, re, struct, sys
 
 try:
     from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
@@ -137,10 +137,11 @@ def is_serde_impl(n):
 
 
 def main():
+    here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser()
     ap.add_argument("--so", required=True)
-    ap.add_argument("--ledger", default="fixtures/denom_outside.tsv")
-    ap.add_argument("--out", default="fixtures/denom_serde_evidence.tsv")
+    ap.add_argument("--ledger", default=os.path.join(here, "denom_outside.tsv"))
+    ap.add_argument("--out", default=os.path.join(here, "denom_serde_evidence.tsv"))
     a = ap.parse_args()
 
     elf = Elf(a.so)

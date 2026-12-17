@@ -344,7 +344,7 @@ class GlobalEntryChecks(unittest.TestCase):
     def test_trait_method_owner(self):
         def draw(header):
             lines = [header + " {", "    fn draw(&mut self) {}", "}"]
-            path = Path(gt.ROOT) / "src/function_drawer.rs"
+            path = Path(gt.REPO_ROOT) / "src/function_drawer.rs"
             index = {"function_drawer": [(str(path), 2, lines[1])]}
             with mock.patch.object(gt, "_denom_read_src", return_value=lines):
                 return gt._denom_typed_lookup("function_drawer", "FunctionDrawer", "draw", index, index)

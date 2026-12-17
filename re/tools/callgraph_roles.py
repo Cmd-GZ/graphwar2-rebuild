@@ -1074,7 +1074,7 @@ def cmd_match(g, lin, names, modmap, vocab, verbose=True):
         fam = re.sub(r"\d+", "N", meth)
         tier = tier_of(tags, primary, ev)
         ok = bool(exps and (exps & set(tags)))
-        exps_v1 = expect_of(method)[0] if False else None
+        exps_v1 = None
         if exps:
             for pat, _t, why in EXPECT:
                 if re.match(pat, meth):

@@ -443,7 +443,7 @@ def citations(rows):
             if not fn.endswith(".rs"):
                 continue
             path = os.path.join(dirpath, fn)
-            rel = os.path.relpath(path, ROOT)
+            rel = os.path.relpath(path, REPO_ROOT)
             src = open(path, encoding="utf-8", errors="replace").read()
             cnt = collections.Counter()
             addrs = collections.defaultdict(set)

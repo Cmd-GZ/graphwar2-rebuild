@@ -22,7 +22,7 @@ class ConfigBoundary(unittest.TestCase):
             index = {m: [(str(root / 'src' / (m + '.rs')), i, line)
                          for i, line in enumerate(s.splitlines(), 1)] for m, s in files.items()}
             fn_index = {m: triage._denom_fn_index(rows) for m, rows in index.items()}
-            with patch.object(triage, 'ROOT', str(root)):
+            with patch.object(triage, 'REPO_ROOT', str(root)):
                 for method in ('new', 'load'):
                     for args in ((), (fn_index, fn_index)):
                         self.assertEqual(triage._denom_ours_lookup(

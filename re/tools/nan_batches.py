@@ -49,11 +49,17 @@ from multiprocessing import Pool
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(REPO)
 
 WS = os.environ.get("EMU")
 if not WS:
-    raise SystemExit("请先 export EMU=<含 analysis/emu.py 的仓库根>（见 tools/eval_oracle.py 头部）")
-os.environ.setdefault("SO", "/home/CG/Myprojects/graphwar2-rebuild/.reference/steam/2026-08-28/libgraphwarrust.so")
+    default_emu = os.path.join(REPO_ROOT, ".reference", "analysis-repo")
+    if os.path.isfile(os.path.join(default_emu, "analysis", "emu.py")):
+        WS = default_emu
+        os.environ["EMU"] = WS
+    else:
+        raise SystemExit("请先 export EMU=<含 analysis/emu.py 的仓库根>（见 re/tools/eval_oracle.py 头部）")
+os.environ.setdefault("SO", os.path.join(REPO_ROOT, ".reference", "steam", "2026-08-28", "libgraphwarrust.so"))
 sys.path.insert(0, HERE)
 
 import eval_oracle as EO  # noqa: E402

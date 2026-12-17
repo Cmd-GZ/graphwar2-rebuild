@@ -389,7 +389,7 @@ def classify_tier(path):
     """
     if os.path.splitext(path)[1].lower() in BIN_EXT:
         return TIER_BINARY
-    if path.startswith("fixtures/") and os.path.splitext(path)[1].lower() in FIXTURE_TEXT_EXT:
+    if (path.startswith("re/fixtures/") or path.startswith("fixtures/")) and os.path.splitext(path)[1].lower() in FIXTURE_TEXT_EXT:
         return TIER_FIXTURE
     return TIER_CODE
 
@@ -615,7 +615,7 @@ def section_d(repo, mb, cg, args, state):
         guard_cmds.append((
             "③ 护栏 %s" % ax,
             replay,
-            [py, "tools/bit_exact_attrib.py", "--json", json_p,
+            [py, "re/tools/bit_exact_attrib.py", "--json", json_p,
              "--check-baseline", "--axis", ax,
              # 语料指纹必须一起比：语料变了，护栏数字全不可比（任务书 68 §0-B）
              "--snapshot", args.snapshot or "<快照>"],
@@ -623,8 +623,8 @@ def section_d(repo, mb, cg, args, state):
 
     cmds = [
         ("① cargo test", ["cargo", "test", "--offline"], None),
-        ("② coverage", [py, "tools/coverage_matrix.py", "--check"], None),
-        ("② docrefs", [py, "tools/check_doc_refs.py"], None),
+        ("② coverage", [py, "re/tools/coverage_matrix.py", "--check"], None),
+        ("② docrefs", [py, "re/tools/check_doc_refs.py"], None),
         # ③ 分母外台账（fixtures/denom_outside.tsv）的**只读新鲜度闸**（T137，lead 2026-11-29 授权接线）。
         #    为什么加：这份台账决定第四口径 `D_A` 的**分母**（527 + X），而它已经**连续两次静默过期**
         #    （T110 刷过一次；t113/t126 落码后又过期了）。靠"人记得重跑"证明不管用 ⇒ 机器抓。
@@ -634,14 +634,14 @@ def section_d(repo, mb, cg, args, state):
         #    ⚠️ 代价是设计意图：任何"让分母外某个函数从 real-missing 变 implemented"的分支都会被它挡住
         #    —— 修法是在**自己的分支**里重跑 `--denom-outside` 并提交台账（与 coverage_matrix.tsv /
         #    function_coverage.tsv 同纪律，见 AGENTS.md「合并纪律」A.0）。
-        ("③ denomout", [_pick_denom_py(repo, py), "tools/global_triage.py",
+        ("③ denomout", [_pick_denom_py(repo, py), "re/tools/global_triage.py",
                         "--denom-outside", "--check-ledger"], None),
         # ③ 函数级台账的自校验（C1/C2/C3：F1 里混着"未入 na 台账"的行、527 行缺台账行、
         #    F1 里混着宏族形态却没标 na ⇒ 任一非 0 就 rc=2）。
         #    加这一步的原因：2026-11-29 T127 发现 na 台账**只审过 F3 行**，于是 10 条 gdext 宏产物
         #    一直以 F1 计在分子里（招牌虚高）。t127 已把台账扩到全 527 行并加了闸，但那道闸
         #    **当时不在四件套里** ⇒ 谁重跑生成物才撞闸、合并流程发现不了。这一行就是补可达性。
-        ("③ funccov", [py, "tools/function_coverage.py", "--check"], None),
+        ("③ funccov", [py, "re/tools/function_coverage.py", "--check"], None),
     ]
 
     head("D", "四件套" + ("" if args.run_tests else "（未跑；加 --run-tests 才跑）"))
@@ -667,8 +667,8 @@ def section_d(repo, mb, cg, args, state):
             if "denomout" in label:
                 # 这一闸红了**不是环境问题**，是"你的分支改了分母外实现/分类但没重跑台账"（T137）
                 bullet(paint("修法：在**你自己的分支**里重跑并提交台账 —— "
-                             "$PY tools/global_triage.py --denom-outside"
-                             "（判据 fixtures/denom_refresh2_plan.txt §4；"
+                             "$PY re/tools/global_triage.py --denom-outside"
+                             "（判据 re/fixtures/denom_refresh2_plan.txt §4；"
                              "台账是生成物，与 coverage_matrix.tsv / function_coverage.tsv 同纪律）", YEL))
 
     for label, replay, check in guard_cmds:

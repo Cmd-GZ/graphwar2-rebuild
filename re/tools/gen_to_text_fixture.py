@@ -25,14 +25,16 @@ REPO = os.path.dirname(HERE)                # gw2-rebuild/
 
 
 def _find_root():
-    """分析仓库根：有 `analysis/gwemu.py` 的那一级。可用 GW2_ROOT 覆盖。"""
-    env = os.environ.get("GW2_ROOT")
-    if env:
-        return env
-    d = REPO
+    """分析仓库根：有 `analysis/gwemu.py` 的那一级。可用 GW2_ROOT/EMU 覆盖。"""
+    for env in ("GW2_ROOT", "EMU"):
+        val = os.environ.get(env)
+        if val:
+            return val
+    d = os.path.dirname(REPO)
     while True:
-        if os.path.exists(os.path.join(d, "analysis", "gwemu.py")):
-            return d
+        for cand in (os.path.join(d, ".reference", "analysis-repo"), d):
+            if os.path.exists(os.path.join(cand, "analysis", "gwemu.py")):
+                return cand
         parent = os.path.dirname(d)
         if parent == d:
             raise SystemExit("找不到含 analysis/gwemu.py 的分析仓库根（用 GW2_ROOT=... 指定）")

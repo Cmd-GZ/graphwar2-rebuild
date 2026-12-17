@@ -129,9 +129,11 @@ def _default_pck():
 
 def _default_godot():
     return (os.environ.get("GODOT_BIN")
+            or _search_glob(".reference/godot/Godot_v*-stable_linux.x86_64")
+            or _search_glob("re/tools/Godot_v*-stable_linux.x86_64")
             or _search_glob("tools/Godot_v*-stable_linux.x86_64")
             or _search_glob("Godot_v*-stable_linux.x86_64")
-            or os.path.join(WS, "tools", "Godot_v4.7.2-stable_linux.x86_64"))
+            or os.path.join(WS, ".reference", "godot", "Godot_v4.7.2-stable_linux.x86_64"))
 
 
 def _default_gdre():

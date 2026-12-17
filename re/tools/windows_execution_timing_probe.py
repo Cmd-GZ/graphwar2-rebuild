@@ -29,6 +29,7 @@ from pathlib import Path
 import struct
 
 ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = ROOT.parent
 MASK = 0xFFFF_FFFF
 
 

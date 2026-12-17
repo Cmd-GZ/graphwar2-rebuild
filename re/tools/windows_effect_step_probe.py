@@ -24,6 +24,7 @@ import struct
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = ROOT.parent
 TRUTH = ROOT / "fixtures/windows_effect_step_truth.json"
 STEP_RVA = 0xC7F80
 OBSTACLE_RVA = 0x1038D0

@@ -18,7 +18,7 @@ class EventBoundary(unittest.TestCase):
             lines = [(str(path), i, text) for i, text in enumerate(source.splitlines(), 1)]
             index = {'graphwar_event': lines}
             row = dict(ident=('graphwar_event', owner, operation), d=symbol)
-            with patch.object(triage, 'ROOT', str(root)):
+            with patch.object(triage, 'REPO_ROOT', str(root)):
                 names = {'graphwar_event': triage._denom_fn_index(lines)}
                 plain = triage._denom_event_lookup(row, index, index, None, None)
                 indexed = triage._denom_event_lookup(row, index, index, names, names)

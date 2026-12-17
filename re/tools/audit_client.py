@@ -78,7 +78,8 @@ RUST_CONTROLLERS = {
 
 
 def p(rel):
-    return os.path.join(ROOT, rel)
+    base = ROOT if rel == "recovered-src" or rel.startswith(("recovered-src/", "fixtures/", "docs/", "tools/", "scaffold/")) else REPO_ROOT
+    return os.path.join(base, rel)
 
 
 def read(rel):
@@ -98,7 +99,7 @@ def wc(rel):
 
 
 def rel_of(abs_path):
-    return os.path.relpath(abs_path, ROOT)
+    return os.path.relpath(abs_path, REPO_ROOT)
 
 
 # ---------------------------------------------------------------------------

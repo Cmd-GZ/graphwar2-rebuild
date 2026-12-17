@@ -13,7 +13,28 @@ oracle 侧（三段全部调真二进制）：
 import ctypes, os, random, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SUB = os.path.dirname(HERE); ROOT = os.path.dirname(SUB)
+SUB = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(SUB)
+
+
+def _find_analysis_root():
+    for env in ("EMU", "GW2_ROOT"):
+        val = os.environ.get(env)
+        if val and os.path.isfile(os.path.join(val, "analysis", "gwemu.py")):
+            return val
+    d = REPO_ROOT
+    for _ in range(8):
+        for cand in (os.path.join(d, ".reference", "analysis-repo"), d):
+            if os.path.isfile(os.path.join(cand, "analysis", "gwemu.py")):
+                return cand
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
+    return os.path.join(REPO_ROOT, ".reference", "analysis-repo")
+
+
+ROOT = _find_analysis_root()
 sys.path.insert(0, os.path.join(ROOT, "analysis"))
 sys.path.insert(0, ROOT)
 from gwemu import Gw                                  # noqa: E402
@@ -21,7 +42,14 @@ from unicorn.x86_const import UC_X86_REG_RAX          # noqa: E402
 import graphwar_curve as pc                           # noqa: E402
 
 N = 1000 * 600
-SO = os.path.join(ROOT, ".cargo-home/target/release/libgw2_rebuild.so")
+SO = next(
+    (p for p in (
+        os.path.join(os.environ.get("CARGO_TARGET_DIR", ""), "release/libgw2_rebuild.so") if os.environ.get("CARGO_TARGET_DIR") else "",
+        os.path.join(REPO_ROOT, ".reference/cargo-home/target/release/libgw2_rebuild.so"),
+        os.path.join(REPO_ROOT, "target/release/libgw2_rebuild.so"),
+    ) if p and os.path.exists(p)),
+    os.path.join(REPO_ROOT, ".reference/cargo-home/target/release/libgw2_rebuild.so"),
+)
 
 
 class Oracle:

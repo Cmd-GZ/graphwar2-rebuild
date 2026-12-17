@@ -594,7 +594,7 @@ def build():
     ma, dup_a = method_a(b)
     mb = method_b(b)
     mc = method_c(b)
-    wire = parse_wire_spec(os.path.join(REPO_ROOT, "src", "_scaffold", "protocol.rs"))
+    wire = parse_wire_spec(os.path.join(REPO, "scaffold", "protocol.rs"))
     doc = parse_doc33(os.path.join(REPO, "docs", "07-protocol.md"))
 
     names = sorted(set(wire) | set(doc) | set(ma) | set(mb["events"]))

@@ -24,12 +24,12 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SUB = os.path.dirname(HERE)
-ROOT = os.path.dirname(SUB)
 
 sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(ROOT, "analysis"))
 
 import module_map                      # noqa: E402  复用字符串/段定位逻辑
+ROOT = module_map.ROOT
+sys.path.insert(0, os.path.join(ROOT, "analysis"))
 from elf import Elf                    # noqa: E402
 
 ROUNDS = 3

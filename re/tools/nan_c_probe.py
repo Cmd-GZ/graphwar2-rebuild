@@ -33,11 +33,12 @@ REPO = os.path.dirname(HERE)
 
 
 def find_analysis_repo(start):
-    """往上找含 `analysis/emu.py` 的仓库根（本地 clone 可能嵌在 `.agent-work/` 里）。"""
+    """往上找含 `analysis/emu.py` 的仓库根（含 `.reference/analysis-repo` 或旧嵌套目录）。"""
     d = start
     for _ in range(8):
-        if os.path.exists(os.path.join(d, "analysis", "emu.py")):
-            return d
+        for cand in (os.path.join(d, ".reference", "analysis-repo"), d):
+            if os.path.exists(os.path.join(cand, "analysis", "emu.py")):
+                return cand
         nxt = os.path.dirname(d)
         if nxt == d:
             break

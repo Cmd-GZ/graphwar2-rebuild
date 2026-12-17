@@ -29,8 +29,28 @@ import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REF = os.path.join(HERE, "..", "..", "..", "..", ".reference")
-ANALYSIS = os.path.abspath(os.path.join(REF, "analysis-repo", "analysis"))
+
+
+def _find_analysis_dir():
+    env = os.environ.get("EMU") or os.environ.get("GW2_ROOT")
+    if env and os.path.isdir(os.path.join(env, "analysis")):
+        return os.path.join(env, "analysis")
+    d = os.path.dirname(os.path.dirname(HERE))
+    for _ in range(8):
+        for cand in (
+            os.path.join(d, ".reference", "analysis-repo", "analysis"),
+            os.path.join(d, "analysis"),
+        ):
+            if os.path.isfile(os.path.join(cand, "gwemu.py")):
+                return cand
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
+    return os.path.abspath(os.path.join(HERE, "..", "..", ".reference", "analysis-repo", "analysis"))
+
+
+ANALYSIS = _find_analysis_dir()
 sys.path.insert(0, ANALYSIS)
 from gwemu import Gw  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_XMM0  # noqa: E402

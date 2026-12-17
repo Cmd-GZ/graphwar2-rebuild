@@ -43,6 +43,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = ROOT.parent
 ORIGINAL_SHA256 = "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8"
 RVA = {"evaluate_recursive": 0x2CBD0, "evaluate": 0x2F4F0,
        "simplify_recursive": 0x2CE80, "sample": 0x11D000,

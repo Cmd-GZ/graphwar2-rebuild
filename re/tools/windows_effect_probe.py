@@ -40,6 +40,7 @@ import struct
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = ROOT.parent
 ORIGINAL_SHA256 = "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8"
 RVA = {"constructor": 0xC7400, "sample_f64": 0x67810,
        "dealloc": 0x1E3160, "sincos": 0x13753D0}

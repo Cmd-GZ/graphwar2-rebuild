@@ -24,8 +24,28 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SUB = os.path.dirname(HERE)                 # gw2-rebuild/
-ROOT = os.path.dirname(SUB)                 # 分析仓库根（含 graphwar_curve.py）
+SUB = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(SUB)
+
+
+def _find_analysis_root():
+    for env in ("EMU", "GW2_ROOT"):
+        val = os.environ.get(env)
+        if val and os.path.isfile(os.path.join(val, "graphwar_curve.py")):
+            return val
+    d = REPO_ROOT
+    for _ in range(8):
+        for cand in (os.path.join(d, ".reference", "analysis-repo"), d):
+            if os.path.isfile(os.path.join(cand, "graphwar_curve.py")):
+                return cand
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
+    return os.path.join(REPO_ROOT, ".reference", "analysis-repo")
+
+
+ROOT = _find_analysis_root()                # 分析仓库根（含 graphwar_curve.py）
 sys.path.insert(0, ROOT)
 
 import graphwar_curve as G                  # noqa: E402

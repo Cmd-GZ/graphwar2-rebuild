@@ -34,8 +34,9 @@ import os
 import struct
 import zlib
 
+HERE = os.path.dirname(os.path.abspath(__file__))
 SNAPSHOT = ".reference/replays/gw2-replays-snapshot/replays"
-LIVE = "fixtures/protocol_live_frames.jsonl"
+LIVE = os.path.join(HERE, "protocol_live_frames.jsonl")
 RECORDED_TYPES = 32  # 原版录制器订阅的 32 类事件（见 docs/guide/08 §2 表）
 
 
