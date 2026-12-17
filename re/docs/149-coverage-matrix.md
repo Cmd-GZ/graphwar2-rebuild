@@ -152,7 +152,7 @@
 | `graphwar_replay_player.rs` | 5 | 18 | `src/graphwar_replay_player.rs` | 14 | 观测 |
 | `graphwar_replay_reader.rs` | 0 | 0 | `src/graphwar_replay_reader.rs` | 13 | 观测 |
 | `graphwar_root_node.rs` | 23 | 178 | `src/graphwar_root_node.rs` | 280 | 观测 |
-| `graphwar_server_broker_handler.rs` | 3 | 5 | `src/graphwar_server_broker_handler.rs` | 20 | 观测 |
+| `graphwar_server_broker_handler.rs` | 3 | 5 | `src/graphwar_server_broker_handler.rs` | 23 | 观测 |
 | `graphwar_server_connection_handler.rs` | 6 | 24 | `src/graphwar_server_connection_handler.rs` | 22 | 逐位 |
 | `graphwar_setup_control.rs` | 21 | 70 | `src/graphwar_setup_control.rs` | 291 | 观测 |
 | `graphwar_shot_calculator.rs` | 1 | 12 | `src/graphwar_shot_calculator.rs` | 20 | 逐位 |
@@ -261,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（83 个文件、2980 条 `fn`） | `43edb1c28f585af430a200630ad1373a5e96e4e201f7d42722972a2340392a4d` |
+| `src/` 树（83 个文件、2983 条 `fn`） | `e005f0f4c65bf3ea85ad34a4bf3e1eba4a37afc07193b9046f96d8798b01a71f` |
 
