@@ -19,7 +19,7 @@ from zipfile import ZipFile
 
 from build_client import check_engine_output
 from classdb_scene import OUT, SCRIPT, compare, definitions
-from godot_pair import ROOT, REPO_ROOT, isolated_home
+from godot_pair import REPO_ROOT, isolated_home
 from itch_reference import check_archive
 from logger_scene import SCRIPT as LOG_SCRIPT
 
@@ -129,7 +129,7 @@ def main():
     parser.add_argument('--engine', type=Path, required=True)
     parser.add_argument('--dll', type=Path, required=True)
     parser.add_argument('--runtime', type=Path, help='llvm-mingw runtime folder for the video build')
-    parser.add_argument('--client', type=Path, default=ROOT / '.gw2-build/client')
+    parser.add_argument('--client', type=Path, default=REPO_ROOT / '.gw2-build/client')
     parser.add_argument('--zip', type=Path, default=Path.home() / 'Downloads/Graphwar_II_windows.zip')
     parser.add_argument('--reference-scene', action='store_true', help='also run original callbacks in Wine')
     args = parser.parse_args()

@@ -82,7 +82,7 @@ pub struct GraphwarModuleContainer {
 | `src/graphwar_game_state_manager.rs` | 早期 `ShotLifecycle` / `LevelRules` 模型 → `re/scaffold/offline_game_rules.rs` | 仅保留 296 B 实时 `GraphwarGameStateManager` 本体。 |
 | `src/player_showcase.rs` | 离线展示模型辅助 → `re/scaffold/player_showcase_model.rs` | 仅保留原版玩家展示控制器本体。 |
 
-> 文件内函数顺序对照见 `fixtures/file_structure.tsv`（基于 `Location` 源码行号），共识别出 9 处我方文件内函数排列与原版顺序不同（分布在 `graphwar_root_node.rs`、`graphwar_setup_control.rs`、`entity_drawer.rs`、`graphwar_game_state_manager.rs`、`graphwar_plane.rs`、`player_showcase.rs`）。
+> 文件内函数顺序对照见 `fixtures/file_structure.tsv`（基于 `Location` 源码行号），共识别出 5 处我方文件内函数排列与原版顺序不同（分布在 `graphwar_game_state_manager.rs`、`graphwar_root_node.rs`、`entity_drawer.rs`〔2 处〕、`player_showcase.rs`）。
 
 ## 6. 归属表外 12,736 个起点的跨构建匹配结论
 
