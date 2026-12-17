@@ -4186,3 +4186,40 @@ python3 re/tools/shared_entries.py --check
 .reference/venv/bin/python re/tools/time_probe_drop_oracle.py --check
 .reference/venv/bin/python re/tools/entity_ring_oracle.py --check
 ```
+
+## 144. 战役回合上限实测与攻略第五章边界函数探针
+
+本节记录两项面向原版 Linux 2.0.60 二进制（`libgraphwarrust.so` sha256 `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` 与 `Graphwar.pck` sha256 `24fe9ec5c61415eb1ddcd3441c47bea84739a6a916e18817d660b1d54d9bbe7a`）的可复跑受控实验，全部临时目录与截图均隔离在 `.agent-work/phase5-exp/`，不触碰冻结回放目录。
+
+### 144.1 战役回合上限耗尽弹窗、自动退回与重开流程（实验 A）
+
+〔观测〕`re/tools/phase5_campaign_turnlimit_exp.py` 在隔离用户目录下联跑两套原版实验并将真值归档至 [phase5_campaign_turnlimit_truth.jsonl](../fixtures/phase5_campaign_turnlimit_truth.jsonl)（5 行，sha256 `827438cd5ad4aa5339c28a1dc3909d5d1d0864664903db3472e6624fabd72320`）：
+
+1. **Unicorn 原版服务端状态机**（`0x4759f0` / `0x4780c0`，2 组）：`level_7`（`turn_limit=1`）提交 1 发 `sqrt(x)`、`level_1`（`turn_limit=5`）连交 5 发 `sqrt(x)`。两例均在用尽回合上限时测得两队均存活（`teams_alive=[1,1]`）、`at_limit=true`、`winner_byte=1`（`Team2`）、`phase=6`（`EndingGame`），且 `back_to_setup_tick = ending_tick + 300`（`phase` 在 `back` 仍为 6、`back + 1` 切回 `1`/`Setup`，耗时恰为 301 tick）。
+2. **Xvfb 1920×1160 OpenGL3 原版活体客户端**（3 组：`level_7` `sqrt(x)` 自动退回重开、`level_7` `±20*x` 手点退出重开、`level_1` 5 发 `sqrt(x)` 自动退回重开）：
+   - **倒计时与偏移标签**：`level_7` 的 `TimerLabel` 由 `"  1  "` 降为 `"  0  "`，`level_1` 逐回合依次显示 `["  5  ", "  4  ", "  3  ", "  2  ", "  1  ", "  0  "]`；输入 `sqrt(x)` 时右下 `OffsetLabel` 实时显示 `" + NaN "`。
+   - **结算弹窗文案与图标**：`EndGamePopUp` 覆盖棋盘居中显示（`Panel` 矩形 `[483, 235, 956, 691]`），子节点仅含 2 个 `Label`（`SelfVictoryLabel="YOU lOST"`、`TeamVictoryLabel="Team 2 Victory!"`）与 0 个 `RichTextLabel`，无额外回合上限提示文本。因打靶关 Team 2 无玩家条目，`0x3da130` 走实体兜底路径仅打开 `VictoryPlayerContainer1` 并加载 `SkinIcon = res://skins/target.svg`（`FaceIcon`/`HatIcon` 为 `null`，2–10 槽 `visible=false`）。三组随机生成地图下，`EndGamePopUp` 面板内部裁剪区 `[495, 247, 932, 667]` 的 RGBA 像素哈希完全一致（sha256 `ed79d783fbf35bbade6898965eb14af2c6a4048c9b7dba7a048d9244a398d5ca`，含 1,381 红 / 6,928 蓝靶标像素与 6,056 白色文字像素）。
+   - **按钮与退出/重开流程**：弹窗内**不存在 `Restart` 或 `Next` 按钮**，仅有左上角 `ExitButtonContainer` 下的 `ClipButton`（`input_text=""`）与 `LongPressButton`（`input_text="exit_play"`，图标 `res://return.svg`）。点击 `exit_play` 后 2 帧即退回 `Campaign`；不点击则在 290–293 帧（对应服务端 301 tick ≈ 5 秒）后自动退回 `Campaign`。两种路径下 `user://campaign.save` 保持不变（`level_6` / `level_0`）、下一关按钮保持隐藏。重开必须从 `Campaign` 重新点击关卡与 `start_level`：`level_7` 重进后 `TimerLabel` 复位为 `"  1  "`，因 `turn_count=0` 匹配输入框保留的上次记录而保留旧式且初始只读（与 §105.1 同源）；`level_1` 因末回合为第 4 轮（`0≠4`），重进后 `TimerLabel` 复位为 `"  5  "`、输入框清空且可编辑。
+
+### 144.2 攻略第五章边界函数与自伤边界原版探针（实验 B）
+
+〔逐位〕`re/tools/phase5_guide05_boundary_oracle.py` 使用真实 `libm.so.6@GLIBC_2.2.5`（避免 Python `math` 吞异常失真）在 Unicorn 中直调原版 Linux `MathFunction::new`（`0x4ed670`）、`evaluate_recursive`（`0x4eb9d0`）、`calculate_corrected_function`（`0x3c5c50`）、`calculate_path`（`0x3c2530`，`step=0.01`）与 `calculate_shot_results`（`0x3c2bc0`，`step=0.01`），结果归档至 [phase5_guide05_boundary_truth.jsonl](../fixtures/phase5_guide05_boundary_truth.jsonl)（64 行：22 条求值 + 37 条轨迹 + 5 条结算，sha256 `6492e2098cdaa153083fdeec9085516d52b5b2ec7e13ea96ac93b865ea535006`）。关键实测结论如下：
+
+| 类别 | 原版输入与实测输出 | 结论 |
+|---|---|---|
+| 奇点与 NaN/±inf 哑弹 | `1/0`→`+inf`、`0/0`/`sqrt(-1)`/`sqrt(x)`（`x0=-10`）/`x^0.5`→`-qNaN`、`ln(0)`/`log(0)`→`-inf`、`exp(1000)`→`+inf`；经 `0x3c5c50` 与 `0x3c2530` 全部仅输出 1 点 `(-10,0)`；ODE 模式 `1/0`/`sqrt(-1)` 亦仅 1 点 | 起点非有限求值恒退化为单点哑弹〔逐位〕 |
+| `1/x` 垂直渐近线 | 从 `(-10,0)` 起步：`1/x` 2,399 点停 `(-0.0662,-14.998)`、`0.001/x` 2,564 点停 `(-6.7e-5,-14.997)`、`0.00001/x` 2,572 点停 `(-1e-6,-14.993)`、`ln(abs(x))` 2,289 点停 `(-3e-6,-14.993)` | 二分自适应逼近并在 `x=0` 前撞下界 `|y|>15` 截断，不跨过极点〔逐位〕 |
+| 阶跃、`atan` 陷阱与 sigmoid | `abs(x+5)/(x+5)` 仅 534 点停在 `(-5.003,0)`；`atan(x)` 在词法正则中被静默丢弃 `a`、按 `tan(x)` 解析（`x=1` 求值 `1.557407724655`），`atan(20*(x+5))` 仅走 `Δx=0.049`（1,503 点）即撞 `y=15`；sigmoid `2/(1+exp(-20*(x+5)))`（3,895 点）与 `k=100`（3,923 点）均平稳跨过 `x=-5` 至 `x≈25` | 证伪旧攻略「用 `atan` 近似阶跃」推断；`exp` 构造的 sigmoid 可完整穿场〔逐位〕 |
+| `sqrt`/`tan` 修正与 `tan(pi/2)` | `sqrt(x)` 在 `(0,0)` 实得 2,735 点至 `(24.995,5.000)`（并非 1 点，旧注误将 `x0<0` 归因于导数无穷）；平移 `sqrt(x+1)`（2,692 点）与 `sqrt(x+26)`（从 `(-10,0)` 得 3,734 点）均穿场；`tan(x)` 从 `(0,0)` 得 1,535 点停 `(1.504,14.998)`，缩放 `tan(0.05*x)` 得 3,757 点穿场；常数 `tan(pi/2)` 因 `f64` 近似求值 `1.633123935319537e16` 经 `c` 抵消为 3,734 点水平线 | 平移定义域与缩放频率在原版采样器上均逐位成立〔逐位〕 |
+| 边界裁剪与大幅/高频截断 | 水平线 `0` 起于 `(-10,15.0)` 得 3,734 点，`(-10,15.001)` 与 `(25.0,0)` 均仅 1 点；`100*sin(x)`（1,453 点，停 `x=-9.830`）、`-23.81*x`（1,613 点，停 `x=-9.370`）、`1000000*x`（1,573 点，停 `x=-9.999985`）均撞 `|y|>15`；`3*sin(50*x)` 达 20,001 点弧长上限停 `x=-7.899`；ODE `100*y` 1,401 点撞 `y=15`、`-0.5*y` 4,305 点趋 `0`、`y'` 3,734 点水平线 | 棋盘裁剪为闭区间 `[-25,25]×[-15,15]`，ODE 中 `y'` 恒 `0`〔逐位〕 |
+| 自伤免疫与零首点保护（`0x3c2bc0`） | 射手 `101` 于 `(-10,0)` 发 `0`，重合敌方 `102`（`(-10,0)`）与贴身友军 `103`（`(-9.9,0)`）均在下标 `0` 命中、射手 `101` 未中；发 1 点 `sqrt(x)` 哑弹仍于下标 `0` 命中重合单位 `102`、对远端 `104` 记未命中 `dist=20.0`；三靶共线全部击中且轨迹继续至 3,734 点；同时回合对射双方均于下标 801 互杀 | 自伤免疫严格按 `entity_id`，无首点保护窗口〔逐位〕 |
+
+〔推断〕`re/docs/guide/05-武器与技巧.md` 中的实战战术与胜率建议（队友误伤概率、多杀选型、穿洞实用性、对阵 Bot 及战役清场策略）未做实战对局对照，仍保持 `[推断]`；网格是否影响判定的负命题及 `01-对局规则.md` §9 #6 的实机 Frida 断点计数仍诚实保持 `[未知]`。
+
+```bash
+.reference/venv/bin/python re/tools/phase5_campaign_turnlimit_exp.py --help
+.reference/venv/bin/python re/tools/phase5_campaign_turnlimit_exp.py --check
+.reference/venv/bin/python re/tools/phase5_guide05_boundary_oracle.py --help
+.reference/venv/bin/python re/tools/phase5_guide05_boundary_oracle.py --check
+python3 re/fixtures/guide_debt_recount.py --check
+```
