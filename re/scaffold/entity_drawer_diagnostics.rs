@@ -461,7 +461,8 @@ impl EntityDrawer {
     }
 
     fn layout_entities(&mut self, dirty: bool) {
-        if self.backend.is_some() {
+        let live_attached = self.scene_root().is_some();
+        if live_attached {
             self.kernel_dirty = dirty;
         }
         let key = self.diag_key();
@@ -482,7 +483,7 @@ impl EntityDrawer {
                     snapshot,
                 )
             });
-        let table = if self.backend.is_none() && pos_table_enabled {
+        let table = if !live_attached && pos_table_enabled {
             pos_manager.borrow().positions_sorted()
         } else {
             Vec::new()
@@ -949,7 +950,7 @@ impl EntityDrawer {
     /// 当前持有几个实体。
     #[func]
     fn entity_count(&self) -> i64 {
-        if let Some(backend) = self.backend.as_ref().and_then(|weak| weak.upgrade()) {
+        if let Some(backend) = self.live_backend() {
             return backend.borrow().client.as_ref().map_or(0, |client| {
                 client
                     .get_module::<GraphwarPlanePosManager>()
@@ -977,7 +978,7 @@ impl EntityDrawer {
         if !found {
             return;
         }
-        if let Some(mut label) = self.get_entity_name_label(id) {
+        if let Some(mut label) = self.get_entity_name_label(id, None) {
             label.set_text(&name);
         }
         self.relayout();
@@ -998,7 +999,7 @@ impl EntityDrawer {
         if !found {
             return;
         }
-        if let Some(mut label) = self.get_entity_name_label(id) {
+        if let Some(mut label) = self.get_entity_name_label(id, None) {
             label.add_theme_color_override(&StringName::from("default_color"), color);
         }
     }
@@ -1569,10 +1570,7 @@ impl EntityDrawer {
     /// 现在有几具士兵处于准备态（`_draw` 只画这些）。
     #[func]
     fn ring_count(&self) -> i64 {
-        if let Some(backend) = &self.backend {
-            let Some(backend) = backend.upgrade() else {
-                return 0;
-            };
+        if let Some(backend) = self.live_backend() {
             let backend = backend.borrow();
             let Some(client) = &backend.client else {
                 return 0;
@@ -1715,7 +1713,7 @@ impl EntityDrawer {
     #[func]
     fn entity_look(&self, id: i64) -> PackedStringArray {
         let mut out = PackedStringArray::new();
-        if let Some(backend) = self.backend.as_ref().and_then(|weak| weak.upgrade()) {
+        if let Some(backend) = self.live_backend() {
             use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
             let backend = backend.borrow();
             let Some(client) = backend.client.as_ref() else {

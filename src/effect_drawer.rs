@@ -441,10 +441,7 @@ mod node_class {
     use godot::classes::{Control, IControl};
     use godot::prelude::*;
     use rand::Rng;
-    use std::{
-        cell::RefCell,
-        rc::{Rc, Weak},
-    };
+    use std::{cell::RefCell, rc::Rc};
 
     fn color_of(c: FxColor) -> Color {
         Color::from_rgba(c.r, c.g, c.b, c.a)
@@ -454,8 +451,8 @@ mod node_class {
         Vector2::new(p.0, p.1)
     }
 
-    /// Leading fields match the original layout (`pending_effects`, `base`, `runtime`),
-    /// followed by the weak `GraphwarBackend` handle used by live gameplay.
+    /// Exact original layout (`pending_effects`, `base`, `runtime`); accesses `GraphwarBackend`
+    /// dynamically through `GraphwarRootNode` in the scene tree.
     #[derive(GodotClass)]
     #[class(base = Control)]
     #[repr(C)]
@@ -463,12 +460,22 @@ mod node_class {
         pending_effects: Vec<u32>,
         base: Base<Control>,
         pub(crate) runtime: EffectRuntime,
-        backend: Option<Weak<RefCell<GraphwarBackend>>>,
         #[cfg(not(feature = "player-build"))]
         #[export]
         #[var(get = diag_get_flip_y, set = diag_set_flip_y)]
         flip_y: PhantomVar<bool>,
     }
+
+    #[cfg(target_pointer_width = "64")]
+    const _: () = {
+        use std::mem::{offset_of, size_of};
+        let base = size_of::<Base<Control>>();
+        assert!(matches!(base, 24 | 32));
+        assert!(offset_of!(EffectDrawer, pending_effects) == 0);
+        assert!(offset_of!(EffectDrawer, base) == 0x18);
+        assert!(offset_of!(EffectDrawer, runtime) == 0x18 + base);
+        assert!(size_of::<EffectDrawer>() == 0x58 + base);
+    };
 
     #[godot_api]
     impl IControl for EffectDrawer {
@@ -477,7 +484,6 @@ mod node_class {
                 pending_effects: Vec::new(),
                 base,
                 runtime: EffectRuntime::default(),
-                backend: None,
                 #[cfg(not(feature = "player-build"))]
                 flip_y: PhantomVar::default(),
             }
@@ -487,24 +493,9 @@ mod node_class {
         fn ready(&mut self) {
             #[cfg(not(feature = "player-build"))]
             self.diag_inc_ready_calls();
-            use crate::graphwar_nodes::GraphwarNodes;
-            use crate::graphwar_root_node::GraphwarRootNode;
-
-            let node = self.to_gd().upcast::<godot::classes::Node>();
-            // Standalone preview boards lack a scene owner and keep using a manual clock.
-            if node.get_parent().and_then(|plane| plane.get_owner()).is_none() {
-                return;
-            }
-            let Some(root) = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
-                node.clone(),
-                "GraphwarRootNode",
-            )
-            .filter(|root| root.is_ancestor_of(&node))
-            else {
+            let Some(backend) = self.live_backend() else {
                 return;
             };
-            let backend = root.bind().get_graphwar_backend();
-            self.backend = Some(Rc::downgrade(&backend));
             let mut info = self.to_gd();
             let mut tick = self.to_gd();
             self.runtime.subscribe(
@@ -525,16 +516,17 @@ mod node_class {
         /// Spawns ready pending effects, prunes expired groups while unpaused, and queues a redraw.
         fn process(&mut self, delta: f64) {
             let _probe = crate::time_probe::TimeProbe::new("src/effect_drawer.rs:507", false);
+            let backend = self.live_backend();
             #[cfg(not(feature = "player-build"))]
             {
                 self.diag_inc_process_calls();
-                if self.backend.is_none() {
+                if backend.is_none() {
                     self.step(delta);
                 }
             }
             #[cfg(feature = "player-build")]
             let _ = delta;
-            self.process_groups();
+            self.process_groups(backend.as_ref());
             #[cfg(not(feature = "player-build"))]
             {
                 let started = self.diag_advance_scheduled(self.now_tick() as u32);
@@ -551,10 +543,7 @@ mod node_class {
             self.diag_inc_draw_calls();
             let size = self.base().get_size();
             #[cfg_attr(feature = "player-build", allow(unused_mut))]
-            let (now, mut primitives) = if let Some(backend) = &self.backend {
-                let Some(backend) = backend.upgrade() else {
-                    return;
-                };
+            let (now, mut primitives) = if let Some(backend) = self.live_backend() {
                 let backend = backend.borrow();
                 let Some(frame) = self
                     .runtime
@@ -669,11 +658,29 @@ mod node_class {
             let _ = value;
         }
 
-        fn process_groups(&mut self) {
-            if let Some(backend) = &self.backend {
-                let backend = backend.upgrade();
-                let backend = backend.as_ref().map(|b| b.borrow());
-                let client = backend.as_ref().and_then(|b| b.client.as_ref());
+        fn live_backend(&self) -> Option<Rc<RefCell<GraphwarBackend>>> {
+            use crate::graphwar_nodes::GraphwarNodes;
+            use crate::graphwar_root_node::GraphwarRootNode;
+
+            let node = self.to_gd().upcast::<godot::classes::Node>();
+            if !node.is_inside_tree() {
+                return None;
+            }
+            // Standalone preview boards lack a scene owner and keep using a manual clock.
+            node.get_parent()?.get_owner()?;
+            let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
+                node.clone(),
+                "GraphwarRootNode",
+            )
+            .filter(|root| root.is_ancestor_of(&node))?;
+            let backend = root.bind().get_graphwar_backend();
+            Some(backend)
+        }
+
+        fn process_groups(&mut self, backend: Option<&Rc<RefCell<GraphwarBackend>>>) {
+            if let Some(backend) = backend {
+                let backend = backend.borrow();
+                let client = backend.client.as_ref();
                 let mut rng = rand::thread_rng();
                 self.runtime
                     .process(&mut self.pending_effects, client, || rng.gen::<f64>());

@@ -175,7 +175,7 @@ impl EffectDrawer {
                 .get(&key)
                 .map_or((false, 0), |d| (d.shared_clock, d.now_tick))
         });
-        let now = if self.backend.is_some() {
+        let now = if self.live_backend().is_some() {
             self.runtime.now()
         } else if shared_clock {
             shared_integer_tick()
@@ -191,7 +191,7 @@ impl EffectDrawer {
         let shared_clock = EFFECT_DIAG.with(|map| {
             map.borrow().get(&key).is_some_and(|d| d.shared_clock)
         });
-        if self.backend.is_some() || shared_clock {
+        if self.live_backend().is_some() || shared_clock {
             return self.now_tick();
         }
         let now = EFFECT_DIAG.with(|map| {
@@ -552,8 +552,8 @@ impl EffectDrawer {
                 diag.scheduled.retain(|e| e.data.is_alive_at(now));
             }
         });
-        if self.backend.is_none() {
-            self.process_groups();
+        if self.live_backend().is_none() {
+            self.process_groups(None);
         }
         let local_len = EFFECT_DIAG.with(|map| {
             map.borrow()

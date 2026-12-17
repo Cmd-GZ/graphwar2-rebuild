@@ -129,8 +129,8 @@
                 offset_of!(EffectDrawer, pending_effects),
                 offset_of!(EffectDrawer, base),
                 offset_of!(EffectDrawer, runtime),
-                offset_of!(EffectDrawer, backend)
             ],
-            [0, 24, 24 + base, 88 + base],
+            [0, 24, 24 + base],
         );
+        assert_eq!(size_of::<EffectDrawer>(), 88 + base);
     }

@@ -871,7 +871,6 @@ mod node_class {
         sprites: [HashMap<u32, Gd<Sprite2D>>; 3],
         name_labels: HashMap<u32, Gd<RichTextLabel>>,
         pub(crate) kernel_dirty: bool,
-        backend: Option<std::rc::Weak<RefCell<crate::graphwar_backend::GraphwarBackend>>>,
         #[cfg(not(feature = "player-build"))]
         #[export]
         #[var(get = diag_get_team_color, set = diag_set_team_color)]
@@ -911,8 +910,7 @@ mod node_class {
         assert!(offset_of!(EntityDrawer, sprites) == base + 0x30);
         assert!(offset_of!(EntityDrawer, name_labels) == base + 0xc0);
         assert!(offset_of!(EntityDrawer, kernel_dirty) == base + 0xf0);
-        assert!(offset_of!(EntityDrawer, backend) == base + 0xf8);
-        assert!(size_of::<EntityDrawer>() == base + 0x100);
+        assert!(size_of::<EntityDrawer>() == base + 0xf8);
     };
 
     #[godot_api]
@@ -924,7 +922,6 @@ mod node_class {
                 sprites: Default::default(),
                 name_labels: HashMap::new(),
                 kernel_dirty: true,
-                backend: None,
                 #[cfg(not(feature = "player-build"))]
                 team_color: PhantomVar::default(),
                 #[cfg(not(feature = "player-build"))]
@@ -946,19 +943,19 @@ mod node_class {
         fn process(&mut self, _delta: f64) {
             #[cfg(not(feature = "player-build"))]
             self.diag_inc_process_calls();
-            if let Some(backend) = self.backend.as_ref() {
-                let Some(backend) = backend.upgrade() else {
-                    return;
+            if let Some(root) = self.scene_root() {
+                let (backend, loader, show_names) = {
+                    let r = root.bind();
+                    (
+                        r.get_graphwar_backend(),
+                        r.get_texture_loader(),
+                        r.play_screen_show_names(),
+                    )
                 };
                 let backend = backend.borrow();
                 let Some(client) = backend.client.as_ref() else {
                     return;
                 };
-                let Some(root) = self.scene_root() else {
-                    return;
-                };
-                let loader = root.bind().get_texture_loader();
-                let show_names = root.bind().play_screen_show_names();
                 self.layout_live_entities(client, &loader.borrow(), show_names);
             } else {
                 #[cfg(not(feature = "player-build"))]
@@ -975,10 +972,7 @@ mod node_class {
             #[cfg(not(feature = "player-build"))]
             self.diag_inc_draw_calls();
             let size = self.base().get_size();
-            let (packed, rings) = if let Some(backend) = self.backend.as_ref() {
-                let Some(backend) = backend.upgrade() else {
-                    return;
-                };
+            let (packed, rings) = if let Some(backend) = self.live_backend() {
                 let backend = backend.borrow();
                 let Some(client) = backend.client.as_ref() else {
                     #[cfg(not(feature = "player-build"))]
@@ -1079,11 +1073,9 @@ mod node_class {
                 godot_warn!("EntityDrawer::ready: failed to connect resized signal: {err:?}");
             }
             self.kernel_dirty = true;
-            let Some(root) = self.scene_root() else {
+            let Some(backend) = self.live_backend() else {
                 return;
             };
-            let backend = root.bind().get_graphwar_backend();
-            self.backend = Some(Rc::downgrade(&backend));
             let mut backend = backend.borrow_mut();
             for event in entity_drawer::READY_EVENTS {
                 let mut drawer = self.to_gd();
@@ -1101,9 +1093,18 @@ mod node_class {
             use crate::graphwar_nodes::GraphwarNodes;
 
             let node = self.to_gd().upcast::<godot::classes::Node>();
+            if !node.is_inside_tree() {
+                return None;
+            }
             node.get_parent()?.get_owner()?;
             GraphwarNodes::get_node_by_name::<GraphwarRootNode>(node.clone(), "GraphwarRootNode")
                 .filter(|root| root.is_ancestor_of(&node))
+        }
+
+        fn live_backend(&self) -> Option<Rc<RefCell<crate::graphwar_backend::GraphwarBackend>>> {
+            let root = self.scene_root()?;
+            let backend = root.bind().get_graphwar_backend();
+            Some(backend)
         }
 
         /// Synchronizes all live entities from the client's `GraphwarPlanePosManager`, clears the dirty flag,
@@ -1348,7 +1349,8 @@ mod node_class {
             if !dirty && dead_ticks.is_none() {
                 return;
             }
-            let Some(mut label) = self.get_entity_name_label(id) else {
+            let Some(mut label) = self.get_entity_name_label(id, live.map(|(client, _)| client))
+            else {
                 return;
             };
             match dead_ticks {
@@ -1374,7 +1376,7 @@ mod node_class {
             self.diag_inc_resized_calls();
             self.kernel_dirty = true;
             #[cfg(not(feature = "player-build"))]
-            if self.backend.is_none() {
+            if self.scene_root().is_none() {
                 self.relayout();
             }
         }
@@ -1408,21 +1410,23 @@ mod node_class {
 
         /// Fetches or rebuilds the `RichTextLabel` name label for entity `id` (`res://name_label.tscn`).
         /// Rebuilds the node on dirty live frames so text, color, and font size stay synchronized.
-        fn get_entity_name_label(&mut self, id: i64) -> Option<Gd<RichTextLabel>> {
+        fn get_entity_name_label(
+            &mut self,
+            id: i64,
+            live_client: Option<&GraphwarGameClient>,
+        ) -> Option<Gd<RichTextLabel>> {
             let key = u32::try_from(id).ok()?;
             if let Some(label) = self.name_labels.get(&key) {
-                if self.backend.is_none() || !self.kernel_dirty {
+                if live_client.is_none() || !self.kernel_dirty {
                     return Some(label.clone());
                 }
                 self.name_labels.remove(&key)?.queue_free();
             }
 
-            let content = if let Some(backend) = &self.backend {
+            let content = if let Some(client) = live_client {
                 use crate::graphwar_color_manager::GraphwarColorManager;
                 use crate::graphwar_name_manager::GraphwarNameManager;
-                let backend = backend.upgrade()?;
-                let backend = backend.borrow();
-                let modules = backend.client.as_ref()?.modules.borrow();
+                let modules = client.modules.borrow();
                 let soldiers =
                     modules.get_module::<crate::graphwar_soldier_manager::SoldierTable>()?;
                 let names = modules.get_module::<GraphwarNameManager>()?;

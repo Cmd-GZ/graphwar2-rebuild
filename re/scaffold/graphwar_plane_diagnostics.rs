@@ -54,6 +54,7 @@ struct PlaneDiagnostics {
     frame_tick_requests: i64,
     tick_requests_total: i64,
     tick_events_total: i64,
+    pending_reconcile_ticks: Vec<u32>,
 }
 
 impl Default for PlaneDiagnostics {
@@ -89,6 +90,7 @@ impl Default for PlaneDiagnostics {
             frame_tick_requests: 0,
             tick_requests_total: 0,
             tick_events_total: 0,
+            pending_reconcile_ticks: Vec::new(),
         }
     }
 }
@@ -296,8 +298,30 @@ impl GraphwarPlane {
         PLANE_DIAG.with(|map| {
             if let Some(diag) = map.borrow_mut().get_mut(&key) {
                 diag.probe_functions = None;
+                diag.pending_reconcile_ticks.clear();
             }
         });
+    }
+
+    fn diag_defer_reconcile_tick(&self, previous_tick: u32) {
+        let key = self.diag_key();
+        PLANE_DIAG.with(|map| {
+            map.borrow_mut()
+                .entry(key)
+                .or_default()
+                .pending_reconcile_ticks
+                .push(previous_tick);
+        });
+    }
+
+    fn diag_take_pending_reconcile_ticks(&self) -> Vec<u32> {
+        let key = self.diag_key();
+        PLANE_DIAG.with(|map| {
+            map.borrow_mut()
+                .get_mut(&key)
+                .map(|d| std::mem::take(&mut d.pending_reconcile_ticks))
+                .unwrap_or_default()
+        })
     }
 
     fn diag_record_transform(&self, params: (f64, f64, f64, bool)) {
@@ -987,7 +1011,9 @@ impl GraphwarPlane {
 
     #[func(rename = feed_and_sync_transform)]
     fn inspect_feed_and_sync_transform(&mut self) -> i64 {
-        self.feed_and_sync_transform()
+        let appended = self.feed_functions();
+        let _ = self.feed_and_sync_transform();
+        appended
     }
 
     #[func(rename = live_drawers_ready)]

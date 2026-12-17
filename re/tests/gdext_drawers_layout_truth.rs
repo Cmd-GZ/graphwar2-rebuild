@@ -8,24 +8,28 @@
 //! size minus the fixed `0x30`-byte `InstanceStorage` header (`add x0, x20, #0x30`
 //! / `lea rdi, [r15 + 0x30]`):
 //!
-//! | Class                      | Orig box (`__rust_dealloc`) | Orig `T` (`box - 0x30`) | Linux / Android anchors     | Ours (release) | Delta vs orig |
-//! |----------------------------|-----------------------------|-------------------------|-----------------------------|----------------|---------------|
-//! | `GraphwarAdSwitch`         | `0x50` (80 B)               | `0x20` (32 B)           | `0x3a13f0` / `0x3997f8`     | `0x20` (32 B)  | `0 B`         |
-//! | `AxisDrawer`               | `0x50` (80 B)               | `0x20` (32 B)           | `0x3a13f0` / `0x3997f8`     | `0x20` (32 B)  | `0 B`         |
-//! | `GraphwarLongPressAnimation`| `0x58` (88 B)              | `0x28` (40 B)           | `0x3a17d5` / `0x398a70`     | `0x28` (40 B)  | `0 B`         |
-//! | `GraphwarButton`           | `0xc8` (200 B)              | `0x98` (152 B)          | `0x3a1cc8` / `0x39960c`     | `0x98` (152 B) | `0 B`         |
-//! | `EffectDrawer`             | `0xa0` (160 B)              | `0x70` (112 B)          | `0x3a1228` / `0x398e5c`     | `0x78` (120 B) | `+8 B` (`backend: Option<Weak<...>>`) |
-//! | `EntityDrawer`             | `0x140` (320 B)             | `0x110` (272 B)         | `0x3a1e88` / `0x399234`     | `0x118` (280 B)| `+8 B` (`backend: Option<Weak<...>>`) |
-//! | `GraphwarPlane`            | `0x140` (320 B)             | `0x110` (272 B)         | `0x3a2048` / `0x399be4`     | `0x118` (280 B)| `+8 B` (`backend: Option<Weak<...>>`) |
+//! | Class                        | Orig box (`__rust_dealloc`) | Orig `T` (`box - 0x30`) | Linux / Android anchors | Ours (release) | Delta vs orig |
+//! |------------------------------|-----------------------------|-------------------------|-------------------------|----------------|---------------|
+//! | `GraphwarAdSwitch`           | `0x50` (80 B)               | `0x20` (32 B)           | `0x3a13f0` / `0x3997f8` | `0x20` (32 B)  | `0 B`         |
+//! | `AxisDrawer`                 | `0x50` (80 B)               | `0x20` (32 B)           | `0x3a13f0` / `0x3997f8` | `0x20` (32 B)  | `0 B`         |
+//! | `GraphwarLongPressAnimation` | `0x58` (88 B)               | `0x28` (40 B)           | `0x3a17d5` / `0x398a70` | `0x28` (40 B)  | `0 B`         |
+//! | `GraphwarButton`             | `0xc8` (200 B)              | `0x98` (152 B)          | `0x3a1cc8` / `0x39960c` | `0x98` (152 B) | `0 B`         |
+//! | `EffectDrawer`               | `0xa0` (160 B)              | `0x70` (112 B)          | `0x3a1b08` / `0x398e5c` | `0x70` (112 B) | `0 B`         |
+//! | `EntityDrawer`               | `0x140` (320 B)             | `0x110` (272 B)         | `0x3a1e88` / `0x399234` | `0x110` (272 B)| `0 B`         |
+//! | `GraphwarPlane`              | `0x140` (320 B)             | `0x110` (272 B)         | `0x3a2048` / `0x399be4` | `0x110` (272 B)| `0 B`         |
 //!
-//! No artificial padding is added anywhere; the `+8 B` delta on the three live
-//! battlefield drawers is honestly accounted for by their cached weak backend
-//! handle (`Option<Weak<RefCell<GraphwarBackend>>>`). Every diagnostic counter,
-//! recorder, probe table, and standalone preview field lives in sidecar registries
-//! inside `re/scaffold/*_diagnostics.rs` and `re/scaffold/plane_probes.rs`, so
-//! default builds and `--features player-build` have identical `size_of::<T>()`.
+//! No artificial padding is added anywhere, and none of the three live battlefield
+//! drawers caches a `Weak<RefCell<GraphwarBackend>>` field: matching both original
+//! binaries (`GraphwarNodes::get_node_by_name::<GraphwarRootNode>` at Linux
+//! `0x3ab590` / Android `0x3a238c`), `EffectDrawer`, `EntityDrawer`, and
+//! `GraphwarPlane` resolve `GraphwarRootNode` dynamically in `ready`/`process`/`draw`
+//! and drop the `GdRef` immediately after cloning `Rc<RefCell<GraphwarBackend>>`.
+//! Every diagnostic counter, recorder, probe table, and standalone preview field
+//! lives in sidecar registries inside `re/scaffold/*_diagnostics.rs` and
+//! `re/scaffold/plane_probes.rs`, so default builds and `--features player-build`
+//! have identical `size_of::<T>()`.
 
-use std::mem::{align_of, size_of};
+use std::mem::{offset_of, size_of};
 
 #[test]
 fn non_gdext_drawer_core_and_data_layouts() {
@@ -51,23 +55,59 @@ fn non_gdext_drawer_core_and_data_layouts() {
         }
     );
     assert_eq!(size_of::<Particle>(), 48);
+    assert_eq!(
+        [
+            offset_of!(Particle, pos),
+            offset_of!(Particle, vel),
+            offset_of!(Particle, start_tick),
+            offset_of!(Particle, duration_ticks),
+            offset_of!(Particle, phase),
+        ],
+        [0, 16, 32, 36, 40]
+    );
     assert_eq!(size_of::<EffectData>(), 56);
+    assert_eq!(
+        [
+            offset_of!(EffectData, particles),
+            offset_of!(EffectData, center),
+            offset_of!(EffectData, source_start_tick),
+            offset_of!(EffectData, raw_group_2c),
+            offset_of!(EffectData, raw_group_30),
+        ],
+        [0, 24, 40, 44, 48]
+    );
     assert_eq!(size_of::<EffectRuntime>(), 64);
+    assert_eq!(
+        [
+            offset_of!(EffectRuntime, groups),
+            offset_of!(EffectRuntime, obstacles),
+            offset_of!(EffectRuntime, clock),
+        ],
+        [0, 48, 56]
+    );
     assert!(EntityDrawerCore::new().dirty);
 }
 
 #[cfg(all(feature = "gdext-bindings", target_pointer_width = "64"))]
 mod gdext_layout {
     use super::*;
-    use godot::classes::{Button, ColorRect, Control};
+    use godot::classes::{Button, ColorRect, Control, RichTextLabel, Sprite2D};
     use godot::prelude::{Base, GString, Gd, PhantomVar};
     use gw2_rebuild::axis_drawer::AxisDrawer;
+    use gw2_rebuild::effect_drawer::runtime::EffectRuntime;
     use gw2_rebuild::effect_drawer::EffectDrawer;
     use gw2_rebuild::entity_drawer::EntityDrawer;
+    use gw2_rebuild::function_drawer::FunctionDrawer;
     use gw2_rebuild::graphwar_ad_switch::GraphwarAdSwitch;
+    use gw2_rebuild::graphwar_backend::GraphwarBackend;
     use gw2_rebuild::graphwar_button::GraphwarButton;
     use gw2_rebuild::graphwar_long_press_animation::GraphwarLongPressAnimation;
-    use gw2_rebuild::graphwar_plane::GraphwarPlane;
+    use gw2_rebuild::graphwar_plane::{GraphwarPlane, PixelRect};
+    use gw2_rebuild::obstacle_drawer::ObstacleDrawer;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::mem::align_of;
+    use std::rc::Weak;
 
     /// Original Linux x86-64 and Android arm64 `size_of::<T>()` (both platforms agree identically).
     const ORIG_AD_SWITCH: usize = 0x20;
@@ -77,9 +117,6 @@ mod gdext_layout {
     const ORIG_EFFECT_DRAWER: usize = 0x70;
     const ORIG_ENTITY_DRAWER: usize = 0x110;
     const ORIG_PLANE: usize = 0x110;
-
-    /// Cached weak `GraphwarBackend` reference retained on the three live battlefield drawers.
-    const LIVE_BACKEND_WEAK_BYTES: usize = 8;
 
     fn gd_debug_extra() -> usize {
         let extra = size_of::<Gd<Control>>() - 16;
@@ -106,13 +143,13 @@ mod gdext_layout {
         assert_eq!(align_of::<PhantomVar<GString>>(), 1);
     }
 
-    /// Asserts exact `size_of::<T>()` unconditionally across BOTH default (`gdext-bindings`)
-    /// and `--features player-build` builds: zero conditional field bloat.
+    /// Asserts exact `0 B` delta vs original Linux x86-64 / Android arm64 release binaries
+    /// unconditionally across BOTH default (`gdext-bindings`) and `--features player-build`
+    /// builds: zero conditional field bloat and zero cached weak backend fields.
     #[test]
     fn default_and_player_build_sizes_match_without_parasitic_fields() {
         let extra = gd_debug_extra();
 
-        // Exact 0 B delta vs original Linux x86-64 / Android arm64 release binaries:
         assert_eq!(size_of::<GraphwarAdSwitch>(), ORIG_AD_SWITCH + extra);
         assert_eq!(size_of::<AxisDrawer>(), ORIG_AXIS_DRAWER + extra);
         assert_eq!(
@@ -122,24 +159,15 @@ mod gdext_layout {
         // GraphwarButton owns 3 Gd/Base handles: Option<Gd<ColorRect>>, Option<Gd<LPA>>, Base<Button>.
         assert_eq!(size_of::<GraphwarButton>(), ORIG_BUTTON + 3 * extra);
 
-        // Honest +8 B delta vs original binary (cached weak GraphwarBackend handle only):
-        assert_eq!(
-            size_of::<EffectDrawer>(),
-            ORIG_EFFECT_DRAWER + extra + LIVE_BACKEND_WEAK_BYTES
-        );
-        assert_eq!(
-            size_of::<EntityDrawer>(),
-            ORIG_ENTITY_DRAWER + extra + LIVE_BACKEND_WEAK_BYTES
-        );
+        // Exact 0 B delta on all three live battlefield drawers:
+        assert_eq!(size_of::<EffectDrawer>(), ORIG_EFFECT_DRAWER + extra);
+        assert_eq!(size_of::<EntityDrawer>(), ORIG_ENTITY_DRAWER + extra);
         // GraphwarPlane owns 8 Gd/Base handles:
         //   ObstacleDrawer (3: texture, sprite, image)
         // + Base<Control> (1)
         // + FunctionDrawer (1: parent)
         // + axis_drawer / entity_drawer / effect_drawer (3).
-        assert_eq!(
-            size_of::<GraphwarPlane>(),
-            ORIG_PLANE + 8 * extra + LIVE_BACKEND_WEAK_BYTES
-        );
+        assert_eq!(size_of::<GraphwarPlane>(), ORIG_PLANE + 8 * extra);
 
         // Verify natural 8-byte alignment for all 7 classes on 64-bit targets.
         for align in [
@@ -153,5 +181,55 @@ mod gdext_layout {
         ] {
             assert_eq!(align, 8);
         }
+    }
+
+    /// Negative check proving the exact original byte budgets leave zero slack for
+    /// a cached 8-byte `Option<Weak<RefCell<GraphwarBackend>>>` field or fake padding.
+    #[test]
+    fn battlefield_drawer_field_budgets_exclude_cached_backend_and_padding() {
+        let extra = gd_debug_extra();
+        let weak_backend_size = size_of::<Option<Weak<RefCell<GraphwarBackend>>>>();
+        assert_eq!(weak_backend_size, 8);
+
+        // EffectDrawer: Vec<u32> (24) + Base<Control> (24+e) + EffectRuntime (64) = 112+e.
+        let effect_fields =
+            size_of::<Vec<u32>>() + size_of::<Base<Control>>() + size_of::<EffectRuntime>();
+        assert_eq!(effect_fields, size_of::<EffectDrawer>());
+        assert_eq!(
+            size_of::<EffectDrawer>() + weak_backend_size,
+            ORIG_EFFECT_DRAWER + extra + 8
+        );
+
+        // EntityDrawer: Base<Control> (24+e) + 5 HashMaps (5*48=240) + bool+7B tail (8) = 272+e.
+        let entity_fields = size_of::<Base<Control>>()
+            + size_of::<HashMap<u32, f64>>()
+            + 3 * size_of::<HashMap<u32, Gd<Sprite2D>>>()
+            + size_of::<HashMap<u32, Gd<RichTextLabel>>>()
+            + 8;
+        assert_eq!(entity_fields, size_of::<EntityDrawer>());
+        assert_eq!(
+            size_of::<EntityDrawer>() + weak_backend_size,
+            ORIG_ENTITY_DRAWER + extra + 8
+        );
+
+        // GraphwarPlane: ObstacleDrawer (80+3e) + Vec<PixelRect> (24) + Base<Control> (24+e)
+        // + FunctionDrawer (72+e) + 3 user Gd handles (3*(24+e)) = 272+8e.
+        assert_eq!(size_of::<ObstacleDrawer>(), 0x50 + 3 * extra);
+        assert_eq!(size_of::<FunctionDrawer>(), 0x48 + extra);
+        assert_eq!(size_of::<Gd<AxisDrawer>>(), 0x18 + extra);
+        assert_eq!(size_of::<Gd<EntityDrawer>>(), 0x18 + extra);
+        assert_eq!(size_of::<Gd<EffectDrawer>>(), 0x18 + extra);
+        let plane_fields = size_of::<ObstacleDrawer>()
+            + size_of::<Vec<PixelRect>>()
+            + size_of::<Base<Control>>()
+            + size_of::<FunctionDrawer>()
+            + size_of::<Gd<AxisDrawer>>()
+            + size_of::<Gd<EntityDrawer>>()
+            + size_of::<Gd<EffectDrawer>>();
+        assert_eq!(plane_fields, size_of::<GraphwarPlane>());
+        assert_eq!(
+            size_of::<GraphwarPlane>() + weak_backend_size,
+            ORIG_PLANE + 8 * extra + 8
+        );
     }
 }

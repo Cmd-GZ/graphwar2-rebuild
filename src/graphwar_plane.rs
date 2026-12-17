@@ -460,7 +460,7 @@ mod node_class {
     use godot::classes::{Control, IControl};
     use godot::prelude::*;
     use std::cell::RefCell;
-    use std::rc::{Rc, Weak};
+    use std::rc::Rc;
 
     /// Fallback pixels-per-unit scale when the control has not yet received a non-zero layout size.
     const DEFAULT_BOARD_SCALE: f64 = gp::PX_PER_UNIT;
@@ -561,8 +561,6 @@ mod node_class {
         axis_drawer: Gd<AxisDrawer>,
         entity_drawer: Gd<EntityDrawer>,
         effect_drawer: Gd<EffectDrawer>,
-        /// Weak handle to the root `GraphwarBackend` resolved during `ready`.
-        backend: Option<Weak<RefCell<GraphwarBackend>>>,
         #[cfg(not(feature = "player-build"))]
         #[export]
         #[var(get = diag_get_board_scale, set = diag_set_board_scale)]
@@ -585,6 +583,31 @@ mod node_class {
         game_client_present: PhantomVar<bool>,
     }
 
+    #[cfg(target_pointer_width = "64")]
+    const _: () = {
+        use std::mem::{offset_of, size_of};
+        let extra = size_of::<Gd<Control>>() - 16;
+        assert!(extra == 0 || extra == 8);
+        let obs = size_of::<ObstacleDrawer>();
+        let base = size_of::<Base<Control>>();
+        let func = size_of::<FunctionDrawer>();
+        let user_gd = size_of::<Gd<AxisDrawer>>();
+        assert!(obs == 0x50 + 3 * extra);
+        assert!(base == 0x18 + extra);
+        assert!(func == 0x48 + extra);
+        assert!(user_gd == 0x18 + extra);
+        assert!(offset_of!(GraphwarPlane, obstacle_drawer) == 0);
+        assert!(offset_of!(GraphwarPlane, partial_updates) == obs);
+        assert!(offset_of!(GraphwarPlane, base) == obs + 0x18);
+        assert!(offset_of!(GraphwarPlane, function_drawer) == obs + 0x18 + base);
+        assert!(offset_of!(GraphwarPlane, axis_drawer) == obs + 0x18 + base + func);
+        assert!(offset_of!(GraphwarPlane, entity_drawer) == obs + 0x18 + base + func + user_gd);
+        assert!(
+            offset_of!(GraphwarPlane, effect_drawer) == obs + 0x18 + base + func + 2 * user_gd
+        );
+        assert!(size_of::<GraphwarPlane>() == 0x110 + 8 * extra);
+    };
+
     impl GraphwarPlane {
         fn obstacle_partial_update_event(&mut self, event: &crate::graphwar_event::GraphwarEvent) {
             self.partial_updates.push(gp::queued_obstacle_rect(event));
@@ -595,21 +618,56 @@ mod node_class {
             self as *const Self as usize
         }
 
-        pub(crate) fn obstacle_manager(&self) -> Option<Rc<RefCell<GraphwarObstacleManager>>> {
-            if self.backend.is_none() {
+        fn scene_root(&self) -> Option<Gd<crate::graphwar_root_node::GraphwarRootNode>> {
+            use crate::graphwar_nodes::GraphwarNodes;
+            use crate::graphwar_root_node::GraphwarRootNode;
+
+            let node = self.to_gd().upcast::<godot::classes::Node>();
+            if !node.is_inside_tree() {
+                return None;
+            }
+            node.get_owner()?;
+            GraphwarNodes::get_node_by_name::<GraphwarRootNode>(node.clone(), "GraphwarRootNode")
+                .filter(|root| root.is_ancestor_of(&node))
+        }
+
+        fn live_backend(&self) -> Option<Rc<RefCell<GraphwarBackend>>> {
+            let root = self.scene_root()?;
+            let backend = root.bind().get_graphwar_backend();
+            Some(backend)
+        }
+
+        fn modules_from(
+            backend: Option<&Rc<RefCell<GraphwarBackend>>>,
+        ) -> Option<Rc<RefCell<GraphwarModuleContainer>>> {
+            let backend = backend?.borrow();
+            Some(Rc::clone(&backend.client.as_ref()?.modules))
+        }
+
+        fn obstacle_manager_from(
+            &self,
+            backend: Option<&Rc<RefCell<GraphwarBackend>>>,
+        ) -> Option<Rc<RefCell<GraphwarObstacleManager>>> {
+            if backend.is_none() {
                 #[cfg(not(feature = "player-build"))]
                 return crate::_scaffold::plane_probes::manager(self.diag_key())
                     .filter(|_| self.diag_get_game_client_present());
                 #[cfg(feature = "player-build")]
                 return None;
             }
-            let modules = self.live_modules()?;
+            let modules = Self::modules_from(backend)?;
             let manager = modules.borrow().get_module::<GraphwarObstacleManager>();
             manager
         }
 
-        fn effective_mirror_x(&self) -> bool {
-            if let Some(backend) = self.backend.as_ref().and_then(Weak::upgrade) {
+        #[cfg(not(feature = "player-build"))]
+        pub(crate) fn obstacle_manager(&self) -> Option<Rc<RefCell<GraphwarObstacleManager>>> {
+            let backend = self.live_backend();
+            self.obstacle_manager_from(backend.as_ref())
+        }
+
+        fn effective_mirror_x_from(&self, backend: Option<&Rc<RefCell<GraphwarBackend>>>) -> bool {
+            if let Some(backend) = backend {
                 if let Some(client) = backend.borrow().client.as_ref() {
                     let overview = crate::graphwar_draw_util::GraphwarDrawUtil::get_team_overview(
                         Some(client),
@@ -658,9 +716,8 @@ mod node_class {
             self.axis_drawer.queue_redraw();
         }
 
-        /// Synchronizes active function points and board transform immediately, then queues a redraw.
+        /// Synchronizes board transform immediately and queues a redraw so active curves feed on draw.
         pub fn feed_and_sync_transform(&mut self) -> i64 {
-            let appended = self.feed_functions();
             let size = self.base().get_size();
             if size.x > 1.0 {
                 let ((x, y), s) = board_transform_args(size);
@@ -669,11 +726,14 @@ mod node_class {
                 #[cfg(feature = "player-build")]
                 let fallback_scale = DEFAULT_BOARD_SCALE;
                 let s = if s > 0.0 { s } else { fallback_scale as f32 };
-                let flip = self.effective_mirror_x();
+                #[cfg(not(feature = "player-build"))]
+                let flip = self.diag_get_mirror_x();
+                #[cfg(feature = "player-build")]
+                let flip = false;
                 self.apply_update_transform((x, y), s, flip);
             }
             self.base_mut().queue_redraw();
-            appended
+            0
         }
 
         pub(crate) fn begin_live_frame(&mut self, mirror_x: bool) {
@@ -703,21 +763,29 @@ mod node_class {
             self.diag_standalone_ticks()
         }
 
-        /// Resolves the active client's module container dynamically so session switches do not retain stale containers.
+        /// Resolves the active client's module container dynamically via the scene root.
+        #[cfg(not(feature = "player-build"))]
         fn live_modules(&self) -> Option<Rc<RefCell<GraphwarModuleContainer>>> {
-            let backend = self.backend.as_ref()?.upgrade()?;
-            let backend = backend.borrow();
-            Some(Rc::clone(&backend.client.as_ref()?.modules))
+            let backend = self.live_backend()?;
+            Self::modules_from(Some(&backend))
         }
 
+        #[cfg(not(feature = "player-build"))]
         fn function_manager(&self) -> Option<Rc<RefCell<GraphwarFunctionManager>>> {
             self.live_modules()?
                 .borrow()
                 .get_module::<GraphwarFunctionManager>()
         }
 
-        fn visible_ids(&self, tick: u32) -> Vec<i32> {
-            if let Some(manager) = self.function_manager() {
+        #[cfg(not(feature = "player-build"))]
+        fn visible_ids_from(
+            &self,
+            backend: Option<&Rc<RefCell<GraphwarBackend>>>,
+            tick: u32,
+        ) -> Vec<i32> {
+            if let Some(manager) = Self::modules_from(backend)
+                .and_then(|modules| modules.borrow().get_module::<GraphwarFunctionManager>())
+            {
                 return manager
                     .borrow()
                     .get_active_functions_on_tick(tick)
@@ -725,14 +793,13 @@ mod node_class {
                     .map(|id| id as i32)
                     .collect();
             }
-            #[cfg(not(feature = "player-build"))]
-            {
-                self.diag_probe_visible_ids(tick)
-            }
-            #[cfg(feature = "player-build")]
-            {
-                Vec::new()
-            }
+            self.diag_probe_visible_ids(tick)
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        fn visible_ids(&self, tick: u32) -> Vec<i32> {
+            let backend = self.live_backend();
+            self.visible_ids_from(backend.as_ref(), tick)
         }
 
         /// Removes any `Line2D` curves in `FunctionDrawer` whose owner IDs are no longer active.
@@ -745,15 +812,23 @@ mod node_class {
             }
         }
 
-        /// Prunes curves that were inactive at `previous_tick` before a replay seek jump.
+        /// Records a pre-jump tick so curves inactive before a replay seek are pruned on the next draw.
+        #[cfg(not(feature = "player-build"))]
         pub(crate) fn reconcile_replay_seek(&mut self, previous_tick: u32) {
-            self.retain_lines(&self.visible_ids(previous_tick));
+            self.diag_defer_reconcile_tick(previous_tick);
+            self.base_mut().queue_redraw();
         }
 
         /// Prunes inactive curves and feeds revealed points and fade alphas into `FunctionDrawer`.
+        #[cfg(not(feature = "player-build"))]
         fn feed_functions(&mut self) -> i64 {
+            let backend = self.live_backend();
+            self.feed_functions_from(backend.as_ref())
+        }
+
+        fn feed_functions_from(&mut self, backend: Option<&Rc<RefCell<GraphwarBackend>>>) -> i64 {
             let mut appended = 0;
-            if let Some(modules) = self.live_modules() {
+            if let Some(modules) = Self::modules_from(backend) {
                 let modules = modules.borrow();
                 let functions = modules.get_module::<GraphwarFunctionManager>().unwrap();
                 let soldiers = modules.get_module::<SoldierTable>().unwrap();
@@ -902,7 +977,6 @@ mod node_class {
                 axis_drawer,
                 entity_drawer,
                 effect_drawer,
-                backend: None,
                 #[cfg(not(feature = "player-build"))]
                 board_scale: PhantomVar::default(),
                 #[cfg(not(feature = "player-build"))]
@@ -918,9 +992,6 @@ mod node_class {
 
         /// Connects `resized`, performs initial child sizing, and subscribes to backend obstacle events.
         fn ready(&mut self) {
-            use crate::graphwar_nodes::GraphwarNodes;
-            use crate::graphwar_root_node::GraphwarRootNode;
-
             #[cfg(not(feature = "player-build"))]
             self.diag_inc_ready_calls();
             let callable = self.to_gd().callable(gp::RESIZED_HANDLER);
@@ -930,18 +1001,9 @@ mod node_class {
             }
             self.on_resized();
 
-            let node = self.to_gd().upcast::<godot::classes::Node>();
-            if node.get_owner().is_none() {
-                return;
-            }
-            let Some(root) =
-                GraphwarNodes::get_node_by_name::<GraphwarRootNode>(node.clone(), "GraphwarRootNode")
-                    .filter(|root| root.is_ancestor_of(&node))
-            else {
+            let Some(backend) = self.live_backend() else {
                 return;
             };
-            let backend = root.bind().get_graphwar_backend();
-            self.backend = Some(Rc::downgrade(&backend));
             let mut backend = backend.borrow_mut();
             let mut add = self.to_gd();
             backend.subscribe_to_event(gp::PLANE_READY_EVENTS[0], move |event| {
@@ -972,8 +1034,9 @@ mod node_class {
             if count == 0 {
                 return;
             }
-            let manager = self.obstacle_manager();
-            let flip = self.effective_mirror_x();
+            let backend = self.live_backend();
+            let manager = self.obstacle_manager_from(backend.as_ref());
+            let flip = self.effective_mirror_x_from(backend.as_ref());
             let mut parent = self.to_gd().upcast::<Control>();
             #[cfg(not(feature = "player-build"))]
             let key = self.diag_key();
@@ -1002,6 +1065,7 @@ mod node_class {
             #[cfg(not(feature = "player-build"))]
             self.diag_inc_draw_calls();
 
+            let backend = self.live_backend();
             let size = self.base().get_size();
             let ((x, y), s) = board_transform_args(size);
             #[cfg(not(feature = "player-build"))]
@@ -1011,12 +1075,10 @@ mod node_class {
             let (fallback_scale, flip_y, draw_fill, standalone_present) =
                 (DEFAULT_BOARD_SCALE, true, false, false);
             let s = if s > 0.0 { s } else { fallback_scale as f32 };
-            let flip = self.effective_mirror_x();
+            let flip = self.effective_mirror_x_from(backend.as_ref());
             let (sx, sy) = board_scale_xy(s, flip, flip_y);
-            let draw_frame = match &self.backend {
-                Some(backend) => backend
-                    .upgrade()
-                    .is_some_and(|b| b.borrow().client.is_some()),
+            let draw_frame = match &backend {
+                Some(backend) => backend.borrow().client.is_some(),
                 None => standalone_present,
             };
             #[cfg(not(feature = "player-build"))]
@@ -1029,7 +1091,6 @@ mod node_class {
                     .scale(Vector2::new(sx, sy))
                     .done();
 
-                self.apply_update_transform((x, y), s, flip);
                 if draw_frame {
                     let rect = Rect2::new(
                         Vector2::new(gp::BOARD_RECT.0, gp::BOARD_RECT.1),
@@ -1076,10 +1137,17 @@ mod node_class {
                 self.diag_add_rects(frame_rects + extra_rects);
             }
             if draw_frame {
-                self.feed_functions();
+                #[cfg(not(feature = "player-build"))]
+                for previous_tick in self.diag_take_pending_reconcile_ticks() {
+                    let active = self.visible_ids_from(backend.as_ref(), previous_tick);
+                    self.retain_lines(&active);
+                }
+                self.feed_functions_from(backend.as_ref());
+                self.apply_update_transform((x, y), s, flip);
                 let mut canvas = self.to_gd().upcast::<Control>();
                 self.function_drawer.draw(&mut canvas);
             } else {
+                self.apply_update_transform((x, y), s, flip);
                 self.function_drawer.clear_functions();
             }
         }
