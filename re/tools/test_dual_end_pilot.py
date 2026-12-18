@@ -232,14 +232,48 @@ class PlayerBuildIdentityGateTest(unittest.TestCase):
                     with self.assertRaises(pilot.PlayerBuildIdentityError):
                         pilot.verify_player_build_so(bad)
 
-    def test_real_original_linux_so_passes_identity_gate_when_present(self):
+    def test_original_linux_so_rejected_as_rebuilt_but_accepted_by_positive_abi_helper(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_orig = make_fake_elf(Path(tmp) / 'libgraphwarrust.so')
+            nm_out = (
+                '00000000004dc6d0 T __cxa_thread_atexit_impl\n'
+                '00000000004dc6e0 T gdext_rust_init\n'
+            )
+            fake_proc = subprocess.CompletedProcess(['nm'], 0, stdout=nm_out, stderr='')
+            with (
+                mock.patch.object(pilot, 'sha256_file', return_value=pilot.ORIG_SO_SHA256),
+                mock.patch.object(pilot.subprocess, 'run', return_value=fake_proc),
+            ):
+                with self.assertRaises(pilot.PlayerBuildIdentityError) as ctx:
+                    pilot.verify_player_build_so(fake_orig)
+                self.assertIn(pilot.ORIG_SO_SHA256, str(ctx.exception))
+                abi = pilot.verify_player_build_abi(fake_orig)
+                self.assertTrue(abi['exports_verified'])
+                self.assertEqual(abi['sha256'], pilot.ORIG_SO_SHA256)
+                self.assertEqual(
+                    abi['defined_exports'],
+                    ['__cxa_thread_atexit_impl', 'gdext_rust_init'],
+                )
+
+            with (
+                mock.patch.object(pilot, 'verify_loopback_only_net', return_value=['lo']),
+                mock.patch.object(pilot, 'verify_original_assets', return_value=(pilot.ORIG_SO_SHA256, pilot.PCK_SHA256)),
+                mock.patch.object(pilot, 'sha256_file', return_value=pilot.ORIG_SO_SHA256),
+                mock.patch.object(pilot.subprocess, 'run', return_value=fake_proc),
+                mock.patch.object(pilot, 'stage_rebuilt', side_effect=AssertionError('must not stage original .so')),
+            ):
+                self.assertNotEqual(pilot.main(['--check', '--rebuilt-so', str(fake_orig)]), 0)
+                self.assertNotEqual(room_truth.main(['--rebuilt-so', str(fake_orig)]), 0)
+
         orig_so = pilot.GAME_DIR / 'libgraphwarrust.so'
-        if not orig_so.is_file():
-            self.skipTest('reference original libgraphwarrust.so not present')
-        ident = pilot.verify_player_build_so(orig_so)
-        self.assertTrue(ident['exports_verified'])
-        self.assertEqual(ident['sha256'], pilot.ORIG_SO_SHA256)
-        self.assertEqual(ident['defined_exports'], ['__cxa_thread_atexit_impl', 'gdext_rust_init'])
+        if orig_so.is_file():
+            with self.assertRaises(pilot.PlayerBuildIdentityError) as ctx:
+                pilot.verify_player_build_so(orig_so)
+            self.assertIn(pilot.ORIG_SO_SHA256, str(ctx.exception))
+            ident = pilot.verify_player_build_abi(orig_so)
+            self.assertTrue(ident['exports_verified'])
+            self.assertEqual(ident['sha256'], pilot.ORIG_SO_SHA256)
+            self.assertEqual(ident['defined_exports'], ['__cxa_thread_atexit_impl', 'gdext_rust_init'])
 
     def test_cli_hard_fails_before_staging_on_dev_so(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -262,6 +296,295 @@ class PlayerBuildIdentityGateTest(unittest.TestCase):
             self.assertNotEqual(rc_pilot, 0)
             self.assertNotEqual(rc_room, 0)
             self.assertNotEqual(rc_room_client, 0)
+
+
+STOCK_PROJECT_GODOT = (
+    'config_version=5\n\n'
+    '[application]\n'
+    'config/name="Graphwar II — Client Rebuild"\n'
+    'run/main_scene="res://scenes/main.tscn"\n'
+)
+
+
+def make_stock_gdextension(linux_path: str = 'res://libgw2_rebuild.so', extra_lines: str = '') -> str:
+    return (
+        '[configuration]\n'
+        'entry_symbol = "gdext_rust_init"\n'
+        'compatibility_minimum = 4.1\n\n'
+        '[libraries]\n'
+        f'linux.debug.x86_64 = "{linux_path}"\n'
+        f'linux.release.x86_64 = "{linux_path}"\n'
+        'windows.debug.x86_64 = "res://gw2_rebuild.dll"\n'
+        'windows.release.x86_64 = "res://gw2_rebuild.dll"\n'
+        'macos.debug = "res://libgw2_rebuild.dylib"\n'
+        'macos.release = "res://libgw2_rebuild.dylib"\n'
+        'android.debug.arm64 = "res://android/arm64-v8a/libgw2_rebuild.so"\n'
+        'android.release.arm64 = "res://android/arm64-v8a/libgw2_rebuild.so"\n'
+        + extra_lines
+    )
+
+
+def make_fake_client_dir(
+    root: Path,
+    *,
+    linux_path: str = 'res://libgw2_rebuild.so',
+    extra_gdext_lines: str = '',
+    with_extension_list: bool = True,
+) -> tuple[Path, Path]:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / 'project.godot').write_text(STOCK_PROJECT_GODOT, encoding='utf-8')
+    (root / 'gw2rebuild.gdextension').write_text(
+        make_stock_gdextension(linux_path=linux_path, extra_lines=extra_gdext_lines),
+        encoding='utf-8',
+    )
+    so_path = make_fake_elf(root / 'libgw2_rebuild.so')
+    if with_extension_list:
+        godot_dir = root / '.godot'
+        godot_dir.mkdir(exist_ok=True)
+        (godot_dir / 'extension_list.cfg').write_text(
+            'res://gw2rebuild.gdextension\n', encoding='utf-8'
+        )
+    return root, so_path
+
+
+class ClientGdextensionBindingTest(unittest.TestCase):
+    def _mock_nm_by_filename(self, dev_names: set[str]):
+        def _fake_run(cmd, **kwargs):
+            target = Path(cmd[-1]).name
+            lines = [
+                '00000000001 T __cxa_thread_atexit_impl',
+                '00000000002 T gdext_rust_init',
+            ]
+            if target in dev_names:
+                lines.extend(
+                    f'0000000000{i + 3:x} T {sym}' for i, sym in enumerate(DEV_GW2_EXPORTS)
+                )
+            return subprocess.CompletedProcess(cmd, 0, stdout='\n'.join(lines) + '\n', stderr='')
+
+        return _fake_run
+
+    def test_accepts_clean_stock_client_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client_dir, so_path = make_fake_client_dir(Path(tmp) / 'client')
+            with mock.patch.object(
+                pilot.subprocess, 'run', side_effect=self._mock_nm_by_filename(set())
+            ):
+                binding = pilot.verify_client_gdextension_binding(client_dir)
+            self.assertEqual(binding['requested_library'], 'res://libgw2_rebuild.so')
+            self.assertEqual(binding['resolved_library'], so_path.resolve())
+            self.assertTrue(binding['identity']['exports_verified'])
+            self.assertEqual(
+                binding['linux_library_keys'],
+                ['linux.debug.x86_64', 'linux.release.x86_64'],
+            )
+
+    def test_rejects_custom_gdextension_mapping_to_dev_so_with_untouched_player_so(self):
+        # Exact check_client_binding.py bypass scenario: valid libgw2_rebuild.so remains in
+        # place while gw2rebuild.gdextension maps Linux x86-64 to res://local_dev.so!
+        with tempfile.TemporaryDirectory() as tmp:
+            client_dir, _player_so = make_fake_client_dir(
+                Path(tmp) / 'client', linux_path='res://local_dev.so'
+            )
+            make_fake_elf(client_dir / 'local_dev.so')
+            with (
+                mock.patch.object(pilot, 'verify_loopback_only_net', return_value=['lo']),
+                mock.patch.object(
+                    pilot, 'verify_original_assets',
+                    return_value=(pilot.ORIG_SO_SHA256, pilot.PCK_SHA256),
+                ),
+                mock.patch.object(
+                    pilot.subprocess, 'run',
+                    side_effect=self._mock_nm_by_filename({'local_dev.so'}),
+                ),
+                mock.patch.object(
+                    room_truth, 'pair',
+                    side_effect=AssertionError('must reject dev-mapped --client before launching Godot'),
+                ),
+            ):
+                with self.assertRaises(pilot.PlayerBuildIdentityError) as ctx:
+                    pilot.verify_client_gdextension_binding(client_dir)
+                self.assertIn('local_dev.so', str(ctx.exception))
+                self.assertIn('gw2_parse_len', str(ctx.exception))
+                rc = room_truth.main(['--client', str(client_dir)])
+            self.assertNotEqual(rc, 0)
+
+    def test_rejects_mixed_override_tags_extra_gdext_symlinks_and_bad_configs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+
+            # 1. Mixed debug vs release mapping
+            c1, _ = make_fake_client_dir(base / 'c1')
+            make_fake_elf(c1 / 'alt_player.so')
+            (c1 / 'gw2rebuild.gdextension').write_text(
+                '[configuration]\nentry_symbol = "gdext_rust_init"\n\n'
+                '[libraries]\n'
+                'linux.debug.x86_64 = "res://alt_player.so"\n'
+                'linux.release.x86_64 = "res://libgw2_rebuild.so"\n',
+                encoding='utf-8',
+            )
+            with mock.patch.object(pilot.subprocess, 'run', side_effect=self._mock_nm_by_filename(set())):
+                with self.assertRaises(pilot.PlayerBuildIdentityError):
+                    pilot.verify_client_gdextension_binding(c1)
+
+            # 2. Extra Linux-matching override keys (editor, linuxbsd, x86_64, debug)
+            for tag in ('linux.editor.x86_64', 'linuxbsd.debug.x86_64', 'x86_64', 'debug'):
+                with self.subTest(override_tag=tag):
+                    c_ov, _ = make_fake_client_dir(
+                        base / f'ov_{tag.replace(".", "_")}',
+                        extra_gdext_lines=f'{tag} = "res://local_dev.so"\n',
+                    )
+                    make_fake_elf(c_ov / 'local_dev.so')
+                    with mock.patch.object(
+                        pilot.subprocess, 'run', side_effect=self._mock_nm_by_filename({'local_dev.so'})
+                    ):
+                        with self.assertRaises(pilot.PlayerBuildIdentityError):
+                            pilot.verify_client_gdextension_binding(c_ov)
+
+            # 3. Extra .gdextension file in root or subdir
+            for extra_rel in ('extra.gdextension', 'sub/override.gdextension'):
+                with self.subTest(extra_gdext=extra_rel):
+                    c_ex, _ = make_fake_client_dir(base / f'ex_{extra_rel.replace("/", "_")}')
+                    extra_p = c_ex / extra_rel
+                    extra_p.parent.mkdir(parents=True, exist_ok=True)
+                    extra_p.write_text(make_stock_gdextension(), encoding='utf-8')
+                    with self.assertRaises(pilot.PlayerBuildIdentityError):
+                        pilot.verify_client_gdextension_binding(c_ex)
+
+            # 4. Symlinked gw2rebuild.gdextension, project.godot, or extension_list.cfg
+            c_sym, _ = make_fake_client_dir(base / 'c_sym')
+            real_ext = base / 'external.gdextension'
+            real_ext.write_text(make_stock_gdextension(), encoding='utf-8')
+            (c_sym / 'gw2rebuild.gdextension').unlink()
+            (c_sym / 'gw2rebuild.gdextension').symlink_to(real_ext)
+            with self.assertRaises(pilot.PlayerBuildIdentityError):
+                pilot.verify_client_gdextension_binding(c_sym)
+
+            c_sym_proj, _ = make_fake_client_dir(base / 'c_sym_proj')
+            real_proj = base / 'external_project.godot'
+            real_proj.write_text(STOCK_PROJECT_GODOT, encoding='utf-8')
+            (c_sym_proj / 'project.godot').unlink()
+            (c_sym_proj / 'project.godot').symlink_to(real_proj)
+            with self.assertRaises(pilot.PlayerBuildIdentityError):
+                pilot.verify_client_gdextension_binding(c_sym_proj)
+
+            c_ext_list, _ = make_fake_client_dir(base / 'c_ext_list')
+            (c_ext_list / '.godot' / 'extension_list.cfg').write_text(
+                'res://gw2rebuild.gdextension\nres://other.gdextension\n',
+                encoding='utf-8',
+            )
+            with self.assertRaises(pilot.PlayerBuildIdentityError):
+                pilot.verify_client_gdextension_binding(c_ext_list)
+
+            # 5. Path traversal, absolute path, Linux [dependencies], duplicate keys
+            c_trav, _ = make_fake_client_dir(base / 'c_trav', linux_path='res://../libgw2_rebuild.so')
+            with self.assertRaises(pilot.PlayerBuildIdentityError):
+                pilot.verify_client_gdextension_binding(c_trav)
+
+            c_deps, _ = make_fake_client_dir(
+                base / 'c_deps',
+                extra_gdext_lines='\n[dependencies]\nlinux.debug.x86_64 = {"res://extra.so": ""}\n',
+            )
+            with self.assertRaises(pilot.PlayerBuildIdentityError):
+                pilot.verify_client_gdextension_binding(c_deps)
+
+            # 6. Original binary SHA mapped inside --client
+            c_orig, _ = make_fake_client_dir(base / 'c_orig')
+            with (
+                mock.patch.object(pilot, 'sha256_file', return_value=pilot.ORIG_SO_SHA256),
+                mock.patch.object(pilot.subprocess, 'run', side_effect=self._mock_nm_by_filename(set())),
+            ):
+                with self.assertRaises(pilot.PlayerBuildIdentityError):
+                    pilot.verify_client_gdextension_binding(c_orig)
+
+    def test_runtime_library_probe_accepts_clean_and_rejects_dev_or_extra_mappings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client_dir = Path(tmp) / 'client'
+            client_dir.mkdir()
+            player_so = make_fake_elf(client_dir / 'libgw2_rebuild.so')
+            player_sha = pilot.sha256_file(player_so)
+            extra_dev_so = make_fake_elf(Path(tmp) / 'external_dev.so')
+
+            clean_probe = {
+                'has_graphwar_root_node': True,
+                'has_dev_diagnostics': False,
+                'maps_readable': True,
+                'mapped_exec_paths': [str(player_so.resolve())],
+            }
+            res = pilot.verify_runtime_library_probe(
+                clean_probe,
+                side='rebuilt',
+                expected_so=player_so,
+                expected_sha256=player_sha,
+                project_dir=client_dir,
+            )
+            self.assertEqual(res['actual_loaded_so_path'], str(player_so.resolve()))
+            self.assertEqual(res['actual_loaded_so_sha256'], player_sha)
+            self.assertFalse(res['runtime_classdb_dev_diagnostics'])
+            self.assertTrue(res['runtime_maps_verified'])
+
+            # Reject dev diagnostics method in ClassDB
+            with self.assertRaises(pilot.PlayerBuildIdentityError):
+                pilot.verify_runtime_library_probe(
+                    dict(clean_probe, has_dev_diagnostics=True),
+                    side='rebuilt',
+                    expected_so=player_so,
+                    expected_sha256=player_sha,
+                    project_dir=client_dir,
+                )
+
+            # Reject unreadable /proc/self/maps
+            with self.assertRaises(pilot.PlayerBuildIdentityError):
+                pilot.verify_runtime_library_probe(
+                    dict(clean_probe, maps_readable=False),
+                    side='rebuilt',
+                    expected_so=player_so,
+                    expected_sha256=player_sha,
+                    project_dir=client_dir,
+                )
+
+            # Reject missing expected library from /proc/self/maps
+            with self.assertRaises(pilot.PlayerBuildIdentityError):
+                pilot.verify_runtime_library_probe(
+                    dict(clean_probe, mapped_exec_paths=[]),
+                    side='rebuilt',
+                    expected_so=player_so,
+                    expected_sha256=player_sha,
+                    project_dir=client_dir,
+                )
+
+            # Reject extra library mapped inside project dir
+            local_dev = make_fake_elf(client_dir / 'local_dev.so')
+            with self.assertRaises(pilot.PlayerBuildIdentityError):
+                pilot.verify_runtime_library_probe(
+                    dict(clean_probe, mapped_exec_paths=[str(player_so.resolve()), str(local_dev.resolve())]),
+                    side='rebuilt',
+                    expected_so=player_so,
+                    expected_sha256=player_sha,
+                    project_dir=client_dir,
+                )
+
+            # Reject external mapped library exporting gw2_*
+            with mock.patch.object(
+                pilot.subprocess, 'run', side_effect=self._mock_nm_by_filename({'external_dev.so'})
+            ):
+                with self.assertRaises(pilot.PlayerBuildIdentityError):
+                    pilot.verify_runtime_library_probe(
+                        dict(clean_probe, mapped_exec_paths=[str(player_so.resolve()), str(extra_dev_so.resolve())]),
+                        side='rebuilt',
+                        expected_so=player_so,
+                        expected_sha256=player_sha,
+                        project_dir=client_dir,
+                    )
+
+            # Reject SHA mismatch
+            with self.assertRaises(pilot.PlayerBuildIdentityError):
+                pilot.verify_runtime_library_probe(
+                    clean_probe,
+                    side='rebuilt',
+                    expected_so=player_so,
+                    expected_sha256='0' * 64,
+                    project_dir=client_dir,
+                )
 
 
 class LoopbackIsolationGateTest(unittest.TestCase):
@@ -408,6 +731,96 @@ class FixedInputComparatorTest(unittest.TestCase):
             )['ok']
         )
 
+    def test_rejects_partial_entities_non_numeric_bool_coords_blank_formula_empty_frames_and_bad_requests(self):
+        base = {
+            'initial_entities': [
+                {'entity_id': 71, 'pos_x': -4.0, 'pos_y': 2.0, 'radius': 0.4},
+            ],
+            'submitted_expressions': ['0.5*x'],
+            'scripted_frames': [{'GameStateInfo': {'game_state': 'EndingGame'}}],
+        }
+        self.assertTrue(pilot.verify_fixed_input_pair(base, copy.deepcopy(base))['ok'])
+
+        negative_patches = [
+            ('only-id', {'initial_entities': [{'entity_id': 71}]}),
+            ('string-x-missing-radius', {'initial_entities': [{'entity_id': 71, 'pos_x': 'missing', 'pos_y': 2.0}]}),
+            ('string-x-with-radius', {'initial_entities': [{'entity_id': 71, 'pos_x': 'missing', 'pos_y': 2.0, 'radius': 0.4}]}),
+            ('bool-entity-id', {'initial_entities': [{'entity_id': True, 'pos_x': -4.0, 'pos_y': 2.0, 'radius': 0.4}]}),
+            ('bool-pos-x', {'initial_entities': [{'entity_id': 71, 'pos_x': False, 'pos_y': 2.0, 'radius': 0.4}]}),
+            ('bool-pair-coord', {'initial_entities': [[True, 2.0]]}),
+            ('string-pair-coord', {'initial_entities': [['1.0', 2.0]]}),
+            ('inf-coord', {'initial_entities': [{'entity_id': 71, 'pos_x': float('inf'), 'pos_y': 2.0, 'radius': 0.4}]}),
+            ('zero-radius', {'initial_entities': [{'entity_id': 71, 'pos_x': -4.0, 'pos_y': 2.0, 'radius': 0.0}]}),
+            ('negative-radius', {'initial_entities': [{'entity_id': 71, 'pos_x': -4.0, 'pos_y': 2.0, 'radius': -0.4}]}),
+            ('blank-formula', {'submitted_expressions': ['']}),
+            ('whitespace-formula', {'submitted_expressions': ['   ']}),
+            ('empty-frames', {'scripted_frames': []}),
+            ('empty-frame-dict', {'scripted_frames': [{}]}),
+            ('non-dict-frame', {'scripted_frames': ['GameStateInfo']}),
+        ]
+        for label, patch in negative_patches:
+            with self.subTest(case=label):
+                sample = dict(base, **patch)
+                res = pilot.verify_fixed_input_pair(sample, copy.deepcopy(sample))
+                self.assertFalse(res['ok'], f'{label} must be rejected')
+                self.assertEqual(res['input_parity'], pilot.INPUT_PARITY_DIVERGENT)
+
+        # Even with require_expressions=False (cosmetics suite), [""] is rejected while [] is allowed.
+        blank_cosmetic = dict(base, submitted_expressions=[''])
+        self.assertFalse(
+            pilot.verify_fixed_input_pair(
+                blank_cosmetic, copy.deepcopy(blank_cosmetic), require_expressions=False
+            )['ok']
+        )
+        empty_cosmetic = dict(base, submitted_expressions=[])
+        self.assertTrue(
+            pilot.verify_fixed_input_pair(
+                empty_cosmetic, copy.deepcopy(empty_cosmetic),
+                require_expressions=False, require_scripted_frames=True, require_room_entities=True,
+            )['ok']
+        )
+
+        # require_scripted_frames=True rejects omitted scripted_frames; default allows omitting for non-room flows.
+        no_frames = {
+            'initial_entities': [[1.0, 2.0], [3.0, 4.0]],
+            'submitted_expressions': ['0.5*x'],
+        }
+        self.assertTrue(pilot.verify_fixed_input_pair(no_frames, copy.deepcopy(no_frames))['ok'])
+        self.assertFalse(
+            pilot.verify_fixed_input_pair(
+                no_frames, copy.deepcopy(no_frames), require_scripted_frames=True
+            )['ok']
+        )
+
+        # Outbound update + fire requests validation
+        valid_reqs = [
+            {'FunctionUpdateRequest': {'player_id': 70, 'function': '0.5*x'}},
+            {'FunctionFireRequest': {'player_id': 70}},
+        ]
+        with_reqs = dict(base, outbound_requests=valid_reqs)
+        self.assertTrue(
+            pilot.verify_fixed_input_pair(
+                with_reqs, copy.deepcopy(with_reqs),
+                require_expressions=True, require_scripted_frames=True,
+                require_room_entities=True, require_outbound_requests=True,
+            )['ok']
+        )
+        for bad_label, bad_reqs in (
+            ('empty-reqs', []),
+            ('missing-fire', [{'FunctionUpdateRequest': {'player_id': 70, 'function': '0.5*x'}}]),
+            ('missing-update', [{'FunctionFireRequest': {'player_id': 70}}]),
+            ('blank-update-fn', [{'FunctionUpdateRequest': {'player_id': 70, 'function': ' '}}, {'FunctionFireRequest': {'player_id': 70}}]),
+            ('wrong-formula', [{'FunctionUpdateRequest': {'player_id': 70, 'function': 'x'}}, {'FunctionFireRequest': {'player_id': 70}}]),
+        ):
+            with self.subTest(outbound_case=bad_label):
+                sample = dict(base, outbound_requests=bad_reqs)
+                self.assertFalse(
+                    pilot.verify_fixed_input_pair(
+                        sample, copy.deepcopy(sample),
+                        require_expressions=True, require_outbound_requests=True,
+                    )['ok']
+                )
+
 
 class RawVsNormalizedAndFixtureCheckTest(unittest.TestCase):
     def test_cross_directory_check_ignores_path_and_raw_obs_but_enforces_strict_sha(self):
@@ -475,6 +888,93 @@ class RawVsNormalizedAndFixtureCheckTest(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 pilot.check_fixture([bad_raw], strict_rebuilt_sha=False, fixture_path=fixture)
 
+    def test_check_fixture_bidirectional_validation_rejects_expected_and_live_contract_tampering(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / 'pilot_truth.jsonl'
+            good = make_sample_row(rebuilt_sha='b' * 64)
+
+            # 1. Missing raw_observations in expected fixture MUST be rejected (both strict & non-strict)
+            exp_no_raw = copy.deepcopy(good)
+            exp_no_raw.pop('raw_observations')
+            fixture.write_text(pilot.dump_jsonl([exp_no_raw]), encoding='utf-8')
+            for strict in (False, True):
+                with self.assertRaises(AssertionError):
+                    pilot.check_fixture([copy.deepcopy(good)], strict_rebuilt_sha=strict, fixture_path=fixture)
+
+            # 2. Missing raw_observations in live row MUST be rejected
+            fixture.write_text(pilot.dump_jsonl([good]), encoding='utf-8')
+            got_no_raw = copy.deepcopy(good)
+            got_no_raw.pop('raw_observations')
+            with self.assertRaises(AssertionError):
+                pilot.check_fixture([got_no_raw], strict_rebuilt_sha=True, fixture_path=fixture)
+
+            # 3. Changing ONLY nested artifact_identity.rebuilt_so_sha256 in expected fixture MUST be rejected
+            exp_bad_nested = copy.deepcopy(good)
+            exp_bad_nested['artifact_identity']['rebuilt_so_sha256'] = '0' * 64
+            fixture.write_text(pilot.dump_jsonl([exp_bad_nested]), encoding='utf-8')
+            for strict in (False, True):
+                with self.assertRaises(AssertionError):
+                    pilot.check_fixture([copy.deepcopy(good)], strict_rebuilt_sha=strict, fixture_path=fixture)
+
+            # 4. Changing top-level rebuilt_so_sha256 in expected fixture (even with nested matching) rejected in strict mode
+            exp_bad_top = copy.deepcopy(good)
+            exp_bad_top['rebuilt_so_sha256'] = '0' * 64
+            exp_bad_top['artifact_identity']['rebuilt_so_sha256'] = '0' * 64
+            fixture.write_text(pilot.dump_jsonl([exp_bad_top]), encoding='utf-8')
+            with self.assertRaises(AssertionError):
+                pilot.check_fixture([copy.deepcopy(good)], strict_rebuilt_sha=True, fixture_path=fixture)
+
+            # 5. ORIG_SO_SHA256 used as rebuilt_so_sha256 in expected or live row MUST be rejected
+            exp_orig_sha = copy.deepcopy(good)
+            exp_orig_sha['rebuilt_so_sha256'] = pilot.ORIG_SO_SHA256
+            exp_orig_sha['artifact_identity']['rebuilt_so_sha256'] = pilot.ORIG_SO_SHA256
+            fixture.write_text(pilot.dump_jsonl([exp_orig_sha]), encoding='utf-8')
+            with self.assertRaises(AssertionError):
+                pilot.check_fixture([copy.deepcopy(good)], strict_rebuilt_sha=False, fixture_path=fixture)
+            fixture.write_text(pilot.dump_jsonl([good]), encoding='utf-8')
+            with self.assertRaises(AssertionError):
+                pilot.check_fixture([exp_orig_sha], strict_rebuilt_sha=False, fixture_path=fixture)
+
+            # 6. Tampered input_parity or comparison_mode on expected fixture MUST be rejected
+            exp_bad_parity = copy.deepcopy(good)
+            exp_bad_parity['input_parity'] = pilot.INPUT_PARITY_IDENTICAL
+            fixture.write_text(pilot.dump_jsonl([exp_bad_parity]), encoding='utf-8')
+            with self.assertRaises(AssertionError):
+                pilot.check_fixture([copy.deepcopy(good)], strict_rebuilt_sha=False, fixture_path=fixture)
+
+            exp_bad_mode = copy.deepcopy(good)
+            exp_bad_mode['comparison_mode'] = 'fixed_input_room'
+            fixture.write_text(pilot.dump_jsonl([exp_bad_mode]), encoding='utf-8')
+            with self.assertRaises(AssertionError):
+                pilot.check_fixture([copy.deepcopy(good)], strict_rebuilt_sha=False, fixture_path=fixture)
+
+            # 7. Legacy fixture (missing comparison_mode/raw_observations) rejected by default,
+            # accepted only with explicit allow_legacy_fixture=True
+            legacy_exp = copy.deepcopy(good)
+            for k in ('comparison_mode', 'input_parity', 'artifact_identity', 'raw_observations'):
+                legacy_exp.pop(k, None)
+            fixture.write_text(pilot.dump_jsonl([legacy_exp]), encoding='utf-8')
+            with self.assertRaises(AssertionError):
+                pilot.check_fixture([copy.deepcopy(good)], strict_rebuilt_sha=False, fixture_path=fixture)
+            pilot.check_fixture(
+                [copy.deepcopy(good)],
+                strict_rebuilt_sha=False,
+                fixture_path=fixture,
+                allow_legacy_fixture=True,
+            )
+
+            # 8. Mismatched optional actual_loaded_so_sha256 or dev diagnostics flag rejected
+            fixture.write_text(pilot.dump_jsonl([good]), encoding='utf-8')
+            bad_loaded = copy.deepcopy(good)
+            bad_loaded['artifact_identity']['actual_loaded_so_sha256'] = 'f' * 64
+            with self.assertRaises(AssertionError):
+                pilot.check_fixture([bad_loaded], strict_rebuilt_sha=False, fixture_path=fixture)
+
+            bad_diag = copy.deepcopy(good)
+            bad_diag['artifact_identity']['runtime_classdb_dev_diagnostics'] = True
+            with self.assertRaises(AssertionError):
+                pilot.check_fixture([bad_diag], strict_rebuilt_sha=False, fixture_path=fixture)
+
     def test_default_resolve_invokes_incremental_player_build_with_portable_toolchain(self):
         with tempfile.TemporaryDirectory() as tmp:
             target_dir = Path(tmp) / 'target'
@@ -537,6 +1037,7 @@ class RawVsNormalizedAndFixtureCheckTest(unittest.TestCase):
             '--check',
             '--write',
             '--strict-rebuilt-sha',
+            '--allow-legacy-fixture',
             '--rebuilt-so',
             '--build',
             '--no-build',

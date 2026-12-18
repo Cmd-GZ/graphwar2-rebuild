@@ -54,9 +54,51 @@ var pending := PackedByteArray()
 var rx_kinds: Array = []
 var fn_packets: Array = []
 var scripted_frames: Array = []
+var runtime_probe: Dictionary = {}
 
 func _initialize():
 	start.call_deferred()
+
+func inspect_runtime_library() -> Dictionary:
+	var mapped_exec_paths: Array = []
+	var seen := {}
+	var maps_readable := false
+	var f = FileAccess.open("/proc/self/maps", FileAccess.READ)
+	if f != null:
+		maps_readable = true
+		var exe_path := OS.get_executable_path()
+		while not f.eof_reached():
+			var line := f.get_line()
+			if line == "":
+				continue
+			var sp1 := line.find(" ")
+			if sp1 <= 0:
+				continue
+			var sp2 := line.find(" ", sp1 + 1)
+			if sp2 <= sp1 + 1:
+				continue
+			var perms := line.substr(sp1 + 1, sp2 - sp1 - 1)
+			if not perms.contains("x"):
+				continue
+			var slash := line.find("/", sp2 + 1)
+			if slash < 0:
+				continue
+			var path := line.substr(slash).strip_edges()
+			if path == exe_path:
+				continue
+			if path.begins_with("/usr/") or path.begins_with("/lib/") or path.begins_with("/lib64/"):
+				continue
+			if not seen.has(path):
+				seen[path] = true
+				mapped_exec_paths.append(path)
+		f.close()
+	mapped_exec_paths.sort()
+	return {
+		"has_graphwar_root_node": ClassDB.class_exists("GraphwarRootNode"),
+		"has_dev_diagnostics": ClassDB.class_has_method("GraphwarRootNode", "live_state_snapshot"),
+		"maps_readable": maps_readable,
+		"mapped_exec_paths": mapped_exec_paths,
+	}
 
 func stop_test(msg):
 	print("FAIL ", msg)
@@ -126,6 +168,7 @@ func connect_loopback_room() -> bool:
 	scene = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
 	root.add_child(scene)
 	current_scene = scene
+	runtime_probe = inspect_runtime_library()
 	play = scene.find_child("PlayScreen", true, false)
 	edit = play.find_child("GraphwarFunctionInput", true, false)
 	if net.listen(0, "127.0.0.1") != OK:
@@ -238,6 +281,7 @@ func run_victory_case(kind: String) -> void:
 			items,
 		],
 		"self_label": self_label.text if self_label else null,
+		"runtime_probe": runtime_probe,
 	}
 	print("ROOM_REPORT ", JSON.stringify(report))
 
@@ -394,6 +438,7 @@ func run_play_fixed_formula(formula: String) -> void:
 			"initial_entities": initial_entities,
 			"submitted_expressions": submitted_expressions,
 			"scripted_frames": scripted_frames,
+			"outbound_requests": outbound_after_submit,
 		},
 		"observations": {
 			"initial_waiting": initial_state,
@@ -403,6 +448,7 @@ func run_play_fixed_formula(formula: String) -> void:
 			"executing_turn": executing_state,
 			"endgame_popup": endgame_state,
 		},
+		"runtime_probe": runtime_probe,
 	}
 	print("ROOM_REPORT ", JSON.stringify(report))
 
@@ -430,7 +476,11 @@ def _run_probe(
     tag: str,
     mode: str,
     param: str,
-) -> dict:
+    side: str,
+    expected_so: Path,
+    expected_sha256: str,
+    project_dir: Path,
+) -> tuple[dict, dict]:
     home = work / f'home-{tag}'
     env = dict(
         isolated_home(home),
@@ -474,7 +524,15 @@ def _run_probe(
     required = {'NewConnectionRequest', 'NewPlayerRequest', 'TickRequest'}
     if not (required <= handshake):
         raise RuntimeError(f'incomplete handshake in {tag}: {sorted(handshake)}')
-    return rep
+    runtime_info = pilot.verify_runtime_library_probe(
+        rep.get('runtime_probe'),
+        side=side,
+        expected_so=expected_so,
+        expected_sha256=expected_sha256,
+        project_dir=project_dir,
+        godot_exe=Path(program[0]),
+    )
+    return rep, runtime_info
 
 
 def _compare_dict_fields(orig_obs: dict, rebuilt_obs: dict) -> list[dict]:
@@ -493,21 +551,43 @@ def _compare_dict_fields(orig_obs: dict, rebuilt_obs: dict) -> list[dict]:
     return diffs
 
 
-def run_suite_a(work: Path, original: list, rebuilt: list, script_path: Path) -> list[dict]:
+def run_suite_a(
+    work: Path,
+    original: list,
+    rebuilt: list,
+    script_path: Path,
+    *,
+    orig_so_sha: str,
+    client_dir: Path,
+    rebuilt_so: Path,
+    rebuilt_so_sha: str,
+) -> tuple[list[dict], list[dict]]:
     results = []
+    rebuilt_runtimes = []
     for case in VICTORY_CASES:
-        orig_rep = _run_probe(
+        orig_rep, _orig_rt = _run_probe(
             work, original, script_path,
             tag=f'victory-{case}-original', mode='victory', param=case,
+            side='original',
+            expected_so=work / 'libgraphwarrust.so',
+            expected_sha256=orig_so_sha,
+            project_dir=work,
         )
-        rebuilt_rep = _run_probe(
+        rebuilt_rep, rebuilt_rt = _run_probe(
             work, rebuilt, script_path,
             tag=f'victory-{case}-rebuilt', mode='victory', param=case,
+            side='rebuilt',
+            expected_so=rebuilt_so,
+            expected_sha256=rebuilt_so_sha,
+            project_dir=client_dir,
         )
+        rebuilt_runtimes.append(rebuilt_rt)
         input_check = pilot.verify_fixed_input_pair(
             orig_rep['raw_inputs'],
             rebuilt_rep['raw_inputs'],
             require_expressions=False,
+            require_scripted_frames=True,
+            require_room_entities=True,
         )
         orig_tuple = orig_rep['tuple']
         rebuilt_tuple = rebuilt_rep['tuple']
@@ -534,22 +614,43 @@ def run_suite_a(work: Path, original: list, rebuilt: list, script_path: Path) ->
             f'  rebuilt:  {rebuilt_tuple}',
             flush=True,
         )
-    return results
+    return results, rebuilt_runtimes
 
 
-def run_suite_b(work: Path, original: list, rebuilt: list, script_path: Path) -> list[dict]:
-    orig_rep = _run_probe(
+def run_suite_b(
+    work: Path,
+    original: list,
+    rebuilt: list,
+    script_path: Path,
+    *,
+    orig_so_sha: str,
+    client_dir: Path,
+    rebuilt_so: Path,
+    rebuilt_so_sha: str,
+) -> tuple[list[dict], list[dict]]:
+    orig_rep, _orig_rt = _run_probe(
         work, original, script_path,
         tag='play-fixed-original', mode='play', param=SUITE_B_FORMULA,
+        side='original',
+        expected_so=work / 'libgraphwarrust.so',
+        expected_sha256=orig_so_sha,
+        project_dir=work,
     )
-    rebuilt_rep = _run_probe(
+    rebuilt_rep, rebuilt_rt = _run_probe(
         work, rebuilt, script_path,
         tag='play-fixed-rebuilt', mode='play', param=SUITE_B_FORMULA,
+        side='rebuilt',
+        expected_so=rebuilt_so,
+        expected_sha256=rebuilt_so_sha,
+        project_dir=client_dir,
     )
     input_check = pilot.verify_fixed_input_pair(
         orig_rep['raw_inputs'],
         rebuilt_rep['raw_inputs'],
         require_expressions=True,
+        require_scripted_frames=True,
+        require_room_entities=True,
+        require_outbound_requests=True,
     )
     orig_obs = orig_rep['observations']
     rebuilt_obs = rebuilt_rep['observations']
@@ -620,7 +721,7 @@ def run_suite_b(work: Path, original: list, rebuilt: list, script_path: Path) ->
             f'  DIVERGENCE {d["field"]}: orig={d["orig_value"]!r} rebuilt={d["rebuilt_value"]!r}',
             flush=True,
         )
-    return [entry]
+    return [entry], [rebuilt_rt]
 
 
 def resolve_client_and_identity(
@@ -629,20 +730,33 @@ def resolve_client_and_identity(
     rebuilt_so_arg: Path | None,
     no_build: bool,
 ):
-    """Validate player-build identity and prepare either an existing or freshly staged client."""
+    """Validate player-build identity & GDExtension binding and prepare client directory."""
     if client_arg is not None:
-        client_dir = client_arg.resolve()
-        so_path = client_dir / 'libgw2_rebuild.so'
-        identity = pilot.verify_player_build_so(so_path)
+        binding = pilot.verify_client_gdextension_binding(client_arg)
+        identity = binding['identity']
         artifact_identity = pilot.build_artifact_identity(
-            identity, source='explicit_client_dir', strict_rebuilt_sha=False,
+            identity,
+            source='explicit_client_dir',
+            strict_rebuilt_sha=False,
+            requested_client=str(binding['client_dir']),
+            requested_library=binding['requested_library'],
+            resolved_gdextension_library=str(binding['resolved_library']),
+            used_controlled_stage_copy=False,
         )
-        return nullcontext(client_dir), identity, artifact_identity
+        return (
+            nullcontext((binding['client_dir'], binding['resolved_library'])),
+            identity,
+            artifact_identity,
+        )
 
     so_path, source = pilot.resolve_rebuilt_so(rebuilt_so_arg, no_build=no_build)
     identity = pilot.verify_player_build_so(so_path)
     artifact_identity = pilot.build_artifact_identity(
-        identity, source=source, strict_rebuilt_sha=False,
+        identity,
+        source=source,
+        strict_rebuilt_sha=False,
+        requested_library=str(so_path),
+        used_controlled_stage_copy=True,
     )
 
     class _StagedClient:
@@ -650,7 +764,17 @@ def resolve_client_and_identity(
             WORK_BASE.mkdir(parents=True, exist_ok=True)
             self._tmp = tempfile.TemporaryDirectory(dir=WORK_BASE, prefix='stage-')
             work = Path(self._tmp.name).resolve()
-            return pilot.stage_rebuilt(work, so_path)
+            staged_dir = pilot.stage_rebuilt(work, so_path)
+            staged_binding = pilot.verify_client_gdextension_binding(staged_dir)
+            if staged_binding['identity']['sha256'] != identity['sha256']:
+                raise pilot.PlayerBuildIdentityError(
+                    f'staged client library sha256 mismatch: '
+                    f'{staged_binding["identity"]["sha256"]} != {identity["sha256"]}'
+                )
+            artifact_identity['resolved_gdextension_library'] = str(
+                staged_binding['resolved_library']
+            )
+            return staged_dir, staged_binding['resolved_library']
 
         def __exit__(self, exc_type, exc, tb):
             self._tmp.cleanup()
@@ -671,7 +795,10 @@ def build_parser() -> argparse.ArgumentParser:
         '--client',
         type=Path,
         default=None,
-        help='Path to an already-imported client directory (validates <dir>/libgw2_rebuild.so first)',
+        help=(
+            'Path to an already-imported client directory (validates project.godot, '
+            'gw2rebuild.gdextension Linux mapping, player-build ELF/exports, and live /proc/self/maps)'
+        ),
     )
     parser.add_argument(
         '--build',
@@ -731,19 +858,69 @@ def main(argv: list[str] | None = None) -> int:
         f'platform={artifact_identity["platform"]} '
         f'exports={artifact_identity["defined_exports"]} '
         f'exports_verified={artifact_identity["exports_verified"]} '
+        f'requested_client={artifact_identity.get("requested_client")} '
+        f'requested_library={artifact_identity.get("requested_library")} '
+        f'resolved_gdextension_library={artifact_identity.get("resolved_gdextension_library")} '
+        f'used_controlled_stage_copy={artifact_identity.get("used_controlled_stage_copy")} '
         f'net={net_ifaces}',
         flush=True,
     )
 
     all_results: list[dict] = []
-    with client_ctx as client_dir:
-        with pair(client_dir) as (work, original, rebuilt):
-            script_path = work / 'room_truth.gd'
-            script_path.write_text(ROOM_TRUTH_GD, encoding='utf-8')
-            if args.suite in ('all', 'victory'):
-                all_results.extend(run_suite_a(work, original, rebuilt, script_path))
-            if args.suite in ('all', 'play'):
-                all_results.extend(run_suite_b(work, original, rebuilt, script_path))
+    rebuilt_runtimes: list[dict] = []
+    try:
+        with client_ctx as (client_dir, expected_rebuilt_so):
+            with pair(client_dir) as (work, original, rebuilt):
+                script_path = work / 'room_truth.gd'
+                script_path.write_text(ROOM_TRUTH_GD, encoding='utf-8')
+                if args.suite in ('all', 'victory'):
+                    res_a, rt_a = run_suite_a(
+                        work, original, rebuilt, script_path,
+                        orig_so_sha=orig_so_sha,
+                        client_dir=client_dir,
+                        rebuilt_so=expected_rebuilt_so,
+                        rebuilt_so_sha=identity['sha256'],
+                    )
+                    all_results.extend(res_a)
+                    rebuilt_runtimes.extend(rt_a)
+                if args.suite in ('all', 'play'):
+                    res_b, rt_b = run_suite_b(
+                        work, original, rebuilt, script_path,
+                        orig_so_sha=orig_so_sha,
+                        client_dir=client_dir,
+                        rebuilt_so=expected_rebuilt_so,
+                        rebuilt_so_sha=identity['sha256'],
+                    )
+                    all_results.extend(res_b)
+                    rebuilt_runtimes.extend(rt_b)
+    except (pilot.PlayerBuildIdentityError, pilot.NetworkIsolationError, FileNotFoundError) as exc:
+        print(f'[room-truth] ERROR: {exc}', file=sys.stderr, flush=True)
+        return 1
+
+    if not rebuilt_runtimes:
+        print('[room-truth] ERROR: no rebuilt probes executed', file=sys.stderr, flush=True)
+        return 1
+    loaded_paths = {rt['actual_loaded_so_path'] for rt in rebuilt_runtimes}
+    loaded_shas = {rt['actual_loaded_so_sha256'] for rt in rebuilt_runtimes}
+    if len(loaded_paths) != 1 or loaded_shas != {identity['sha256']}:
+        print(
+            f'[room-truth] ERROR: inconsistent runtime loaded libraries across probes: '
+            f'paths={sorted(loaded_paths)} shas={sorted(loaded_shas)}',
+            file=sys.stderr,
+            flush=True,
+        )
+        return 1
+    artifact_identity.update(rebuilt_runtimes[0])
+    artifact_identity['runtime_verified_probes'] = len(rebuilt_runtimes)
+    print(
+        '[room-truth] RUNTIME_VERIFIED '
+        f'actual_loaded_so_path={artifact_identity["actual_loaded_so_path"]} '
+        f'actual_loaded_so_sha256={artifact_identity["actual_loaded_so_sha256"]} '
+        f'runtime_classdb_dev_diagnostics={artifact_identity["runtime_classdb_dev_diagnostics"]} '
+        f'runtime_maps_verified={artifact_identity["runtime_maps_verified"]} '
+        f'probes={artifact_identity["runtime_verified_probes"]}',
+        flush=True,
+    )
 
     passed = [r for r in all_results if r['match']]
     failed = [r for r in all_results if not r['match']]

@@ -68,6 +68,22 @@ PLAYER_BUILD_PLATFORM = 'linux-x86_64-elf64-dyn'
 COMPARISON_MODE_SAME_POLICY = 'same_policy_flow'
 INPUT_PARITY_IDENTICAL = 'identical_fixed_input'
 INPUT_PARITY_DIVERGENT = 'same_policy_divergent_inputs'
+REQUIRED_LINUX_X86_64_GDEXT_KEYS = (
+    'linux.debug.x86_64',
+    'linux.release.x86_64',
+)
+NON_LINUX_X86_64_GDEXT_TAGS = frozenset({
+    'windows', 'win32', 'win64',
+    'macos', 'osx',
+    'android', 'ios', 'visionos',
+    'web', 'javascript', 'wasm32',
+    'uwp',
+    'bsd', 'freebsd', 'netbsd', 'openbsd',
+    'arm32', 'arm64', 'armv7', 'armv8',
+    'x86_32', 'x86', '32',
+    'riscv64', 'ppc32', 'ppc64', 's390x', 'loongarch64',
+})
+ROOM_ENTITY_REQUIRED_KEYS = ('entity_id', 'pos_x', 'pos_y', 'radius')
 
 
 class PlayerBuildIdentityError(RuntimeError):
@@ -325,6 +341,47 @@ func submit_expr(field, expr):
         await process_frame
     field.emit_signal("text_submitted", field.text)
 
+func inspect_runtime_library():
+    var mapped_exec_paths = []
+    var seen = {}
+    var maps_readable = false
+    var f = FileAccess.open("/proc/self/maps", FileAccess.READ)
+    if f != null:
+        maps_readable = true
+        var exe_path = OS.get_executable_path()
+        while not f.eof_reached():
+            var line = f.get_line()
+            if line == "":
+                continue
+            var sp1 = line.find(" ")
+            if sp1 <= 0:
+                continue
+            var sp2 = line.find(" ", sp1 + 1)
+            if sp2 <= sp1 + 1:
+                continue
+            var perms = line.substr(sp1 + 1, sp2 - sp1 - 1)
+            if not perms.contains("x"):
+                continue
+            var slash = line.find("/", sp2 + 1)
+            if slash < 0:
+                continue
+            var path = line.substr(slash).strip_edges()
+            if path == exe_path:
+                continue
+            if path.begins_with("/usr/") or path.begins_with("/lib/") or path.begins_with("/lib64/"):
+                continue
+            if not seen.has(path):
+                seen[path] = true
+                mapped_exec_paths.append(path)
+        f.close()
+    mapped_exec_paths.sort()
+    return {
+        "has_graphwar_root_node": ClassDB.class_exists("GraphwarRootNode"),
+        "has_dev_diagnostics": ClassDB.class_has_method("GraphwarRootNode", "live_state_snapshot"),
+        "maps_readable": maps_readable,
+        "mapped_exec_paths": mapped_exec_paths,
+    }
+
 func run():
     cfg = JSON.parse_string(OS.get_environment("PILOT_CFG"))
     var save_init = cfg["save_init"]
@@ -343,6 +400,7 @@ func run():
     var scene_path := "res://main.tscn" if FileAccess.file_exists("res://Graphwar.gdextension") else "res://scenes/main.tscn"
     node = load(scene_path).instantiate()
     root.add_child(node)
+    var runtime_probe = inspect_runtime_library()
     play = node.find_child("PlayScreen", true, false)
     popup = node.find_child("EndGamePopUp", true, false)
     campaign = node.find_child("Campaign", true, false)
@@ -530,6 +588,7 @@ func run():
             "submitted_expressions": submitted_expressions,
             "raw_offset_label": offset_before_return,
         },
+        "runtime_probe": runtime_probe,
     }
     print("PILOT_RESULT ", JSON.stringify(result))
     node.queue_free()
@@ -647,11 +706,26 @@ def read_nm_defined_exports(so_path: Path) -> set[str]:
     return parse_nm_defined_exports(proc.stdout)
 
 
-def verify_player_build_so(so_path: Path) -> dict:
+def _is_sha256_hex(val) -> bool:
+    return (
+        isinstance(val, str)
+        and len(val) == 64
+        and all(ch in '0123456789abcdef' for ch in val)
+    )
+
+
+def verify_player_build_so(so_path: Path, *, allow_original_sha: bool = False) -> dict:
     p = Path(so_path).resolve()
     if not p.is_file():
         raise PlayerBuildIdentityError(f'rebuilt shared object not found: {p}')
     sha = sha256_file(p)
+    if not allow_original_sha and sha == ORIG_SO_SHA256:
+        raise PlayerBuildIdentityError(
+            f'REJECTED original Linux 2.0.60 binary passed as rebuilt player-build: {p}\n'
+            f'  sha256: {sha}\n'
+            '  reason: sha256 matches known original libgraphwarrust.so (ORIG_SO_SHA256); '
+            'identical dynamic ABI exports alone do not prove rebuilt provenance'
+        )
     verify_elf64_x86_64_shared_object(p, sha256_hex=sha)
     exports = read_nm_defined_exports(p)
     gw2_exports = sorted(s for s in exports if s.startswith('gw2_'))
@@ -685,8 +759,401 @@ def verify_player_build_so(so_path: Path) -> dict:
     }
 
 
-def build_artifact_identity(identity: dict, source: str, strict_rebuilt_sha: bool) -> dict:
+def verify_player_build_abi(so_path: Path) -> dict:
+    """Verify ELF64 x86-64 player-build dynamic ABI without rejecting ORIG_SO_SHA256.
+
+    Intended strictly for positive ABI controls against the reference original
+    `libgraphwarrust.so`. Rebuilt artifact gates must call `verify_player_build_so`.
+    """
+    return verify_player_build_so(so_path, allow_original_sha=True)
+
+
+def _parse_godot_config_sections(path: Path, *, label: str) -> dict[str, dict[str, str]]:
+    try:
+        text = path.read_text(encoding='utf-8')
+    except (OSError, UnicodeDecodeError) as exc:
+        raise PlayerBuildIdentityError(f'cannot read {label} ({path}): {exc}') from exc
+    sections: dict[str, dict[str, str]] = {}
+    current: str | None = None
+    for lineno, raw_line in enumerate(text.splitlines(), 1):
+        line = raw_line.strip()
+        if not line or line.startswith(';') or line.startswith('#'):
+            continue
+        if line.startswith('[') and line.endswith(']'):
+            sec_name = line[1:-1].strip()
+            if not sec_name or '[' in sec_name or ']' in sec_name:
+                raise PlayerBuildIdentityError(
+                    f'malformed section header in {label} ({path}:{lineno}): {raw_line!r}'
+                )
+            if sec_name in sections:
+                raise PlayerBuildIdentityError(
+                    f'duplicate section [{sec_name}] in {label} ({path}:{lineno})'
+                )
+            sections[sec_name] = {}
+            current = sec_name
+            continue
+        if '=' not in line:
+            raise PlayerBuildIdentityError(
+                f'malformed line in {label} ({path}:{lineno}): {raw_line!r}'
+            )
+        key, val = line.split('=', 1)
+        key = key.strip()
+        val = val.strip()
+        if not key:
+            raise PlayerBuildIdentityError(
+                f'empty key in {label} ({path}:{lineno}): {raw_line!r}'
+            )
+        if current is None:
+            # Top-level keys such as config_version=5 in project.godot.
+            top = sections.setdefault('', {})
+            if key in top:
+                raise PlayerBuildIdentityError(
+                    f'duplicate top-level key {key!r} in {label} ({path}:{lineno})'
+                )
+            top[key] = val
+            continue
+        if key in sections[current]:
+            raise PlayerBuildIdentityError(
+                f'duplicate key {key!r} in [{current}] of {label} ({path}:{lineno})'
+            )
+        sections[current][key] = val
+    return sections
+
+
+def _parse_godot_quoted_string(raw_val: str, *, context: str) -> str:
+    s = raw_val.strip()
+    if len(s) < 2 or not (s.startswith('"') and s.endswith('"')):
+        raise PlayerBuildIdentityError(f'expected quoted string for {context}, got {raw_val!r}')
+    try:
+        parsed = json.loads(s)
+    except json.JSONDecodeError as exc:
+        raise PlayerBuildIdentityError(
+            f'malformed quoted string for {context}: {raw_val!r} ({exc})'
+        ) from exc
+    if not isinstance(parsed, str) or not parsed.strip():
+        raise PlayerBuildIdentityError(f'empty string for {context}: {raw_val!r}')
+    return parsed
+
+
+def _is_linux_x86_64_gdext_key(key: str, *, context: str) -> bool:
+    tags = key.split('.')
+    if not tags or any(not t or any(ch.isspace() for ch in t) for t in tags):
+        raise PlayerBuildIdentityError(f'malformed GDExtension feature key {key!r} in {context}')
+    return set(tags).isdisjoint(NON_LINUX_X86_64_GDEXT_TAGS)
+
+
+def _resolve_client_library_path(client_dir: Path, raw_value: str, *, key: str) -> tuple[str, Path]:
+    val = _parse_godot_quoted_string(raw_value, context=f'gw2rebuild.gdextension [libraries].{key}')
+    if '\\' in val or '\n' in val or '\r' in val:
+        raise PlayerBuildIdentityError(
+            f'disallowed path characters in [libraries].{key}: {val!r}'
+        )
+    if val.startswith('res://'):
+        rel = val[len('res://'):]
+        if not rel or rel.startswith('/'):
+            raise PlayerBuildIdentityError(f'invalid res:// path in [libraries].{key}: {val!r}')
+        rel_path = Path(rel)
+    elif '://' in val:
+        raise PlayerBuildIdentityError(
+            f'unsupported URI scheme in [libraries].{key}: {val!r} (must use res://)'
+        )
+    else:
+        rel_path = Path(val)
+        if rel_path.is_absolute():
+            raise PlayerBuildIdentityError(
+                f'absolute path disallowed in [libraries].{key}: {val!r} (must map inside client)'
+            )
+    if '..' in rel_path.parts:
+        raise PlayerBuildIdentityError(
+            f'path traversal disallowed in [libraries].{key}: {val!r}'
+        )
+    candidate = client_dir / rel_path
+    if not candidate.exists():
+        raise PlayerBuildIdentityError(
+            f'GDExtension [libraries].{key} points to missing file: {val!r} ({candidate})'
+        )
+    resolved = candidate.resolve(strict=True)
+    if not resolved.is_file():
+        raise PlayerBuildIdentityError(
+            f'GDExtension [libraries].{key} does not resolve to a regular file: {val!r} ({resolved})'
+        )
+    return val, resolved
+
+
+def verify_client_gdextension_binding(client_dir: Path) -> dict:
+    """Strictly verify a Godot client directory's Linux x86-64 GDExtension library binding.
+
+    Parses `project.godot`, checks `.godot/extension_list.cfg` (when present), ensures
+    `gw2rebuild.gdextension` is the sole non-symlink `.gdextension` file in the project,
+    resolves all Linux x86-64 candidate `[libraries]` entries to a single verified
+    rebuilt `player-build` shared object, and rejects dev builds, original binaries,
+    ambiguous/mixed mappings, extra `.gdextension` files, or symlinked config files.
+    """
+    raw_dir = Path(client_dir)
+    if not raw_dir.is_dir():
+        raise PlayerBuildIdentityError(f'client directory not found: {raw_dir}')
+    resolved_client = raw_dir.resolve()
+
+    project_godot = resolved_client / 'project.godot'
+    if project_godot.is_symlink():
+        raise PlayerBuildIdentityError(f'project.godot must not be a symlink: {project_godot}')
+    if not project_godot.is_file():
+        raise PlayerBuildIdentityError(f'client directory missing project.godot: {project_godot}')
+    proj_sections = _parse_godot_config_sections(project_godot, label='project.godot')
+    if 'gdnative' in proj_sections:
+        raise PlayerBuildIdentityError(
+            f'unexpected [gdnative] section in project.godot: {project_godot}'
+        )
+    app_sec = proj_sections.get('application')
+    if not isinstance(app_sec, dict) or 'run/main_scene' not in app_sec:
+        raise PlayerBuildIdentityError(
+            f'project.godot missing [application] run/main_scene: {project_godot}'
+        )
+    main_scene = _parse_godot_quoted_string(
+        app_sec['run/main_scene'], context='project.godot [application].run/main_scene'
+    )
+    if not main_scene.startswith('res://') or '..' in Path(main_scene[len('res://'):]).parts:
+        raise PlayerBuildIdentityError(
+            f'invalid project.godot run/main_scene: {main_scene!r}'
+        )
+
+    gdext_files: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(resolved_client, followlinks=False):
+        cur = Path(dirpath)
+        kept_dirs: list[str] = []
+        for d in sorted(dirnames):
+            if d in ('.godot', '.git'):
+                continue
+            dp = cur / d
+            if dp.is_symlink():
+                raise PlayerBuildIdentityError(
+                    f'disallowed symlinked directory in client project: {dp}'
+                )
+            kept_dirs.append(d)
+        dirnames[:] = kept_dirs
+        for fname in sorted(filenames):
+            if fname.lower().endswith('.gdextension'):
+                fp = cur / fname
+                gdext_files.append(fp.relative_to(resolved_client).as_posix())
+
+    if gdext_files != ['gw2rebuild.gdextension']:
+        raise PlayerBuildIdentityError(
+            f'client project must contain exactly one GDExtension file '
+            f'("gw2rebuild.gdextension"), found {gdext_files!r} in {resolved_client}'
+        )
+
+    ext_path = resolved_client / 'gw2rebuild.gdextension'
+    if ext_path.is_symlink():
+        raise PlayerBuildIdentityError(
+            f'gw2rebuild.gdextension must not be a symlink: {ext_path}'
+        )
+    if not ext_path.is_file():
+        raise PlayerBuildIdentityError(f'missing gw2rebuild.gdextension: {ext_path}')
+
+    ext_list_cfg = resolved_client / '.godot' / 'extension_list.cfg'
+    if ext_list_cfg.exists() or ext_list_cfg.is_symlink():
+        if ext_list_cfg.is_symlink():
+            raise PlayerBuildIdentityError(
+                f'.godot/extension_list.cfg must not be a symlink: {ext_list_cfg}'
+            )
+        try:
+            entries = [
+                ln.strip()
+                for ln in ext_list_cfg.read_text(encoding='utf-8').splitlines()
+                if ln.strip() and not ln.strip().startswith(('#', ';'))
+            ]
+        except (OSError, UnicodeDecodeError) as exc:
+            raise PlayerBuildIdentityError(
+                f'cannot read .godot/extension_list.cfg ({ext_list_cfg}): {exc}'
+            ) from exc
+        if entries != ['res://gw2rebuild.gdextension']:
+            raise PlayerBuildIdentityError(
+                f'unexpected .godot/extension_list.cfg entries in {ext_list_cfg}: '
+                f'{entries!r} (expected ["res://gw2rebuild.gdextension"])'
+            )
+
+    ext_sections = _parse_godot_config_sections(ext_path, label='gw2rebuild.gdextension')
+    cfg_sec = ext_sections.get('configuration')
+    if not isinstance(cfg_sec, dict) or 'entry_symbol' not in cfg_sec:
+        raise PlayerBuildIdentityError(
+            f'gw2rebuild.gdextension missing [configuration].entry_symbol: {ext_path}'
+        )
+    entry_symbol = _parse_godot_quoted_string(
+        cfg_sec['entry_symbol'], context='gw2rebuild.gdextension [configuration].entry_symbol'
+    )
+    if entry_symbol != 'gdext_rust_init':
+        raise PlayerBuildIdentityError(
+            f'unexpected gw2rebuild.gdextension entry_symbol: {entry_symbol!r} '
+            '(expected "gdext_rust_init")'
+        )
+
+    deps_sec = ext_sections.get('dependencies')
+    if isinstance(deps_sec, dict):
+        linux_dep_keys = sorted(
+            k for k in deps_sec
+            if _is_linux_x86_64_gdext_key(k, context='gw2rebuild.gdextension [dependencies]')
+        )
+        if linux_dep_keys:
+            raise PlayerBuildIdentityError(
+                f'unexpected Linux x86-64 [dependencies] entries in {ext_path}: {linux_dep_keys}'
+            )
+
+    libs_sec = ext_sections.get('libraries')
+    if not isinstance(libs_sec, dict) or not libs_sec:
+        raise PlayerBuildIdentityError(
+            f'gw2rebuild.gdextension missing [libraries] section: {ext_path}'
+        )
+
+    missing_std = [k for k in REQUIRED_LINUX_X86_64_GDEXT_KEYS if k not in libs_sec]
+    if missing_std:
+        raise PlayerBuildIdentityError(
+            f'gw2rebuild.gdextension missing required Linux x86-64 [libraries] keys '
+            f'{missing_std} in {ext_path}'
+        )
+
+    linux_mappings: dict[str, tuple[str, Path]] = {}
+    for key, raw_val in libs_sec.items():
+        if _is_linux_x86_64_gdext_key(key, context='gw2rebuild.gdextension [libraries]'):
+            linux_mappings[key] = _resolve_client_library_path(
+                resolved_client, raw_val, key=key
+            )
+
+    unique_resolved = {resolved for _, resolved in linux_mappings.values()}
+    if len(unique_resolved) != 1:
+        detail = {k: f'{raw} -> {res}' for k, (raw, res) in sorted(linux_mappings.items())}
+        raise PlayerBuildIdentityError(
+            f'ambiguous Linux x86-64 GDExtension mapping in {ext_path}: '
+            f'candidate keys resolve to {len(unique_resolved)} distinct files: {detail}'
+        )
+
+    resolved_so = next(iter(unique_resolved))
+    unique_raw_values = sorted({raw for raw, _ in linux_mappings.values()})
+    requested_library = unique_raw_values[0] if len(unique_raw_values) == 1 else ','.join(unique_raw_values)
+    identity = verify_player_build_so(resolved_so)
+
     return {
+        'client_dir': resolved_client,
+        'project_godot': project_godot,
+        'gdextension_path': ext_path,
+        'requested_library': requested_library,
+        'linux_library_keys': sorted(linux_mappings.keys()),
+        'resolved_library': resolved_so,
+        'identity': identity,
+    }
+
+
+def verify_runtime_library_probe(
+    runtime_probe: dict,
+    *,
+    side: str,
+    expected_so: Path,
+    expected_sha256: str,
+    project_dir: Path,
+    godot_exe: Path | None = None,
+) -> dict:
+    """Verify same-process ClassDB and Linux `/proc/self/maps` library loading."""
+    if not isinstance(runtime_probe, dict):
+        raise PlayerBuildIdentityError(f'{side}: missing runtime_probe in Godot output')
+    if runtime_probe.get('has_graphwar_root_node') is not True:
+        raise PlayerBuildIdentityError(
+            f'{side}: GraphwarRootNode class not registered in Godot ClassDB: {runtime_probe!r}'
+        )
+    if runtime_probe.get('has_dev_diagnostics') is not False:
+        raise PlayerBuildIdentityError(
+            f'{side}: REJECTED runtime dev diagnostics method '
+            f'GraphwarRootNode.live_state_snapshot detected in live Godot process!'
+        )
+    if runtime_probe.get('maps_readable') is not True:
+        raise PlayerBuildIdentityError(
+            f'{side}: /proc/self/maps was not readable inside Godot process; '
+            'cannot verify actual loaded shared library'
+        )
+    mapped_exec = runtime_probe.get('mapped_exec_paths')
+    if not isinstance(mapped_exec, list) or not all(isinstance(p, str) for p in mapped_exec):
+        raise PlayerBuildIdentityError(f'{side}: malformed mapped_exec_paths: {mapped_exec!r}')
+
+    expected_real = str(Path(expected_so).resolve())
+    project_real = str(Path(project_dir).resolve())
+    ignored_exes = {str(GODOT_BIN.resolve())}
+    if godot_exe is not None:
+        ignored_exes.add(str(Path(godot_exe).resolve()))
+
+    deleted_hits = [
+        p for p in mapped_exec
+        if p.endswith(' (deleted)') and (expected_real in p or p.startswith(project_real + '/'))
+    ]
+    if deleted_hits:
+        raise PlayerBuildIdentityError(
+            f'{side}: deleted executable mapping detected in Godot process: {deleted_hits}'
+        )
+    if expected_real not in mapped_exec:
+        raise PlayerBuildIdentityError(
+            f'{side}: expected library {expected_real} not found in live Godot '
+            f'/proc/self/maps executable mappings: {mapped_exec}'
+        )
+
+    actual_sha = sha256_file(Path(expected_real))
+    if actual_sha != expected_sha256:
+        raise PlayerBuildIdentityError(
+            f'{side}: loaded library sha256 changed or mismatched: '
+            f'expected {expected_sha256}, observed {actual_sha} ({expected_real})'
+        )
+    if side == 'rebuilt' and actual_sha == ORIG_SO_SHA256:
+        raise PlayerBuildIdentityError(
+            f'{side}: REJECTED original Linux 2.0.60 binary loaded on rebuilt side: {expected_real}'
+        )
+
+    for other in mapped_exec:
+        if other == expected_real or other in ignored_exes:
+            continue
+        if other.startswith(project_real + '/'):
+            raise PlayerBuildIdentityError(
+                f'{side}: unexpected extra executable mapped from project directory: {other}'
+            )
+        other_path = Path(other)
+        if not other_path.is_file():
+            continue
+        try:
+            with other_path.open('rb') as fh:
+                magic = fh.read(4)
+        except OSError:
+            continue
+        if magic != b'\x7fELF':
+            continue
+        try:
+            exports = read_nm_defined_exports(other_path)
+        except PlayerBuildIdentityError:
+            continue
+        gw2_syms = sorted(s for s in exports if s.startswith('gw2_'))
+        if 'gdext_rust_init' in exports or gw2_syms:
+            raise PlayerBuildIdentityError(
+                f'{side}: unexpected extra GDExtension/dev library loaded in Godot process: '
+                f'{other} (gdext_rust_init={"gdext_rust_init" in exports}, gw2={gw2_syms})'
+            )
+
+    return {
+        'actual_loaded_so_path': expected_real,
+        'actual_loaded_so_sha256': actual_sha,
+        'runtime_classdb_dev_diagnostics': False,
+        'runtime_maps_verified': True,
+    }
+
+
+def build_artifact_identity(
+    identity: dict,
+    source: str,
+    strict_rebuilt_sha: bool,
+    *,
+    requested_client: str | None = None,
+    requested_library: str | None = None,
+    resolved_gdextension_library: str | None = None,
+    actual_loaded_so_path: str | None = None,
+    actual_loaded_so_sha256: str | None = None,
+    runtime_classdb_dev_diagnostics: bool | None = None,
+    runtime_maps_verified: bool | None = None,
+    used_controlled_stage_copy: bool | None = None,
+) -> dict:
+    out = {
         'rebuilt_so_path': identity['label'],
         'rebuilt_so_sha256': identity['sha256'],
         'rebuilt_so_source': source,
@@ -695,27 +1162,63 @@ def build_artifact_identity(identity: dict, source: str, strict_rebuilt_sha: boo
         'exports_verified': bool(identity['exports_verified']),
         'strict_rebuilt_sha': bool(strict_rebuilt_sha),
     }
+    if requested_client is not None:
+        out['requested_client'] = requested_client
+    if requested_library is not None:
+        out['requested_library'] = requested_library
+    if resolved_gdextension_library is not None:
+        out['resolved_gdextension_library'] = resolved_gdextension_library
+    if actual_loaded_so_path is not None:
+        out['actual_loaded_so_path'] = actual_loaded_so_path
+    if actual_loaded_so_sha256 is not None:
+        out['actual_loaded_so_sha256'] = actual_loaded_so_sha256
+    if runtime_classdb_dev_diagnostics is not None:
+        out['runtime_classdb_dev_diagnostics'] = bool(runtime_classdb_dev_diagnostics)
+    if runtime_maps_verified is not None:
+        out['runtime_maps_verified'] = bool(runtime_maps_verified)
+    if used_controlled_stage_copy is not None:
+        out['used_controlled_stage_copy'] = bool(used_controlled_stage_copy)
+    return out
 
 
 def _normalize_coord_value(val):
     if isinstance(val, bool) or not isinstance(val, (int, float)):
         return None
     f = float(val)
-    if math.isnan(f) or math.isinf(f):
+    if not math.isfinite(f):
         return None
     return 0.0 if f == 0.0 else f
 
 
-def _normalize_entity(ent):
+def _normalize_entity(ent, *, require_room_entity: bool = False):
     if isinstance(ent, (list, tuple)) and len(ent) == 2:
+        if require_room_entity:
+            return None
         x = _normalize_coord_value(ent[0])
         y = _normalize_coord_value(ent[1])
         if x is None or y is None:
             return None
         return [x, y]
-    if isinstance(ent, dict) and ent:
-        out = {}
+    if isinstance(ent, dict):
+        if any(k not in ent for k in ROOM_ENTITY_REQUIRED_KEYS):
+            return None
+        eid = ent['entity_id']
+        if isinstance(eid, bool) or not isinstance(eid, int):
+            return None
+        pos_x = _normalize_coord_value(ent['pos_x'])
+        pos_y = _normalize_coord_value(ent['pos_y'])
+        radius = _normalize_coord_value(ent['radius'])
+        if pos_x is None or pos_y is None or radius is None or radius <= 0.0:
+            return None
+        out = {
+            'entity_id': eid,
+            'pos_x': pos_x,
+            'pos_y': pos_y,
+            'radius': radius,
+        }
         for k in sorted(ent.keys()):
+            if k in out:
+                continue
             v = ent[k]
             if isinstance(v, (int, float)) and not isinstance(v, bool):
                 nv = _normalize_coord_value(v)
@@ -728,16 +1231,79 @@ def _normalize_entity(ent):
     return None
 
 
-def _normalize_entities(entities):
+def _normalize_entities(entities, *, require_room_entity: bool = False):
     if not isinstance(entities, list) or not entities:
         return None
     norm = []
+    kind = None
     for ent in entities:
-        item = _normalize_entity(ent)
+        item = _normalize_entity(ent, require_room_entity=require_room_entity)
         if item is None:
+            return None
+        item_kind = dict if isinstance(item, dict) else list
+        if kind is None:
+            kind = item_kind
+        elif kind is not item_kind:
             return None
         norm.append(item)
     return norm
+
+
+def _validate_expressions_side(exprs, *, require_non_empty: bool) -> bool:
+    if not isinstance(exprs, list):
+        return False
+    if not all(isinstance(s, str) and s.strip() != '' for s in exprs):
+        return False
+    if require_non_empty and not exprs:
+        return False
+    return True
+
+
+def _validate_scripted_frames_side(frames) -> bool:
+    if not isinstance(frames, list) or not frames:
+        return False
+    for frame in frames:
+        if not isinstance(frame, dict) or not frame:
+            return False
+        if not all(isinstance(k, str) and k.strip() != '' for k in frame.keys()):
+            return False
+    return True
+
+
+def _validate_outbound_requests_side(
+    reqs,
+    *,
+    require_non_empty: bool,
+    submitted_expressions: list[str] | None = None,
+) -> tuple[bool, str | None]:
+    if not isinstance(reqs, list):
+        return False, 'must be a list'
+    if not all(isinstance(r, dict) and r for r in reqs):
+        return False, 'entries must be non-empty dicts'
+    if not require_non_empty:
+        return True, None
+    if not reqs:
+        return False, 'empty outbound_requests'
+    update_fns: list[str] = []
+    has_fire = False
+    for r in reqs:
+        upd = r.get('FunctionUpdateRequest')
+        if isinstance(upd, dict):
+            fn = upd.get('function')
+            if isinstance(fn, str) and fn.strip() != '':
+                update_fns.append(fn)
+        fire = r.get('FunctionFireRequest')
+        if isinstance(fire, dict):
+            has_fire = True
+    if not update_fns:
+        return False, 'missing non-empty FunctionUpdateRequest'
+    if not has_fire:
+        return False, 'missing FunctionFireRequest'
+    if submitted_expressions:
+        missing = [expr for expr in submitted_expressions if expr not in update_fns]
+        if missing:
+            return False, f'outbound FunctionUpdateRequest missing submitted expressions {missing!r}'
+    return True, None
 
 
 def verify_fixed_input_pair(
@@ -745,15 +1311,18 @@ def verify_fixed_input_pair(
     rebuilt_raw: dict,
     *,
     require_expressions: bool = True,
+    require_scripted_frames: bool = False,
+    require_room_entities: bool = False,
+    require_outbound_requests: bool = False,
     raise_on_mismatch: bool = False,
 ) -> dict:
     """Verify whether original and rebuilt sides ran on identical fixed inputs.
 
     Rejects (returns ``ok=False`` with explicit ``reasons``, or raises
     ``FixedInputMismatchError`` when ``raise_on_mismatch=True``) whenever initial
-    entity coordinates, submitted expressions, or optional scripted room frames
-    differ or are missing across sides, regardless of whether normalized flow
-    outputs matched.
+    entity coordinates, submitted expressions, scripted room frames, or outbound
+    room requests differ, are malformed, or are missing across sides, regardless
+    of whether normalized flow outputs matched.
     """
     reasons: list[str] = []
     if not isinstance(orig_raw, dict) or not isinstance(rebuilt_raw, dict):
@@ -765,8 +1334,12 @@ def verify_fixed_input_pair(
     else:
         orig_entities = orig_raw.get('initial_entities')
         rebuilt_entities = rebuilt_raw.get('initial_entities')
-        norm_orig_ent = _normalize_entities(orig_entities)
-        norm_rebuilt_ent = _normalize_entities(rebuilt_entities)
+        norm_orig_ent = _normalize_entities(
+            orig_entities, require_room_entity=require_room_entities
+        )
+        norm_rebuilt_ent = _normalize_entities(
+            rebuilt_entities, require_room_entity=require_room_entities
+        )
         if norm_orig_ent is None or norm_rebuilt_ent is None:
             reasons.append(
                 f'missing or malformed initial_entities: orig={orig_entities!r}, '
@@ -779,36 +1352,97 @@ def verify_fixed_input_pair(
 
         orig_exprs = orig_raw.get('submitted_expressions')
         rebuilt_exprs = rebuilt_raw.get('submitted_expressions')
-        exprs_valid = (
-            isinstance(orig_exprs, list)
-            and isinstance(rebuilt_exprs, list)
-            and all(isinstance(s, str) for s in orig_exprs)
-            and all(isinstance(s, str) for s in rebuilt_exprs)
+        orig_exprs_ok = _validate_expressions_side(
+            orig_exprs, require_non_empty=require_expressions
         )
-        if not exprs_valid:
+        rebuilt_exprs_ok = _validate_expressions_side(
+            rebuilt_exprs, require_non_empty=require_expressions
+        )
+        if not (orig_exprs_ok and rebuilt_exprs_ok):
             reasons.append(
-                f'missing or malformed submitted_expressions: orig={orig_exprs!r}, '
+                f'missing, empty, or malformed submitted_expressions: orig={orig_exprs!r}, '
                 f'rebuilt={rebuilt_exprs!r}'
-            )
-        elif require_expressions and (not orig_exprs or not rebuilt_exprs):
-            reasons.append(
-                f'empty submitted_expressions: orig={orig_exprs!r}, rebuilt={rebuilt_exprs!r}'
             )
         elif orig_exprs != rebuilt_exprs:
             reasons.append(
                 f'submitted_expressions differ: orig={orig_exprs!r} vs rebuilt={rebuilt_exprs!r}'
             )
 
-        if 'scripted_frames' in orig_raw or 'scripted_frames' in rebuilt_raw:
+        if (
+            require_scripted_frames
+            or 'scripted_frames' in orig_raw
+            or 'scripted_frames' in rebuilt_raw
+        ):
             orig_frames = orig_raw.get('scripted_frames')
             rebuilt_frames = rebuilt_raw.get('scripted_frames')
-            if not isinstance(orig_frames, list) or not isinstance(rebuilt_frames, list):
-                reasons.append('scripted_frames must be lists on both sides when supplied')
+            if not (
+                _validate_scripted_frames_side(orig_frames)
+                and _validate_scripted_frames_side(rebuilt_frames)
+            ):
+                reasons.append(
+                    f'missing, empty, or malformed scripted_frames: '
+                    f'orig={orig_frames!r}, rebuilt={rebuilt_frames!r}'
+                )
             elif orig_frames != rebuilt_frames:
                 reasons.append(
                     f'scripted_frames differ (orig={len(orig_frames)} frames vs '
                     f'rebuilt={len(rebuilt_frames)} frames)'
                 )
+
+        has_combined_reqs = (
+            require_outbound_requests
+            or 'outbound_requests' in orig_raw
+            or 'outbound_requests' in rebuilt_raw
+        )
+        if has_combined_reqs:
+            orig_reqs = orig_raw.get('outbound_requests')
+            rebuilt_reqs = rebuilt_raw.get('outbound_requests')
+            o_ok, o_err = _validate_outbound_requests_side(
+                orig_reqs,
+                require_non_empty=require_expressions,
+                submitted_expressions=orig_exprs if orig_exprs_ok else None,
+            )
+            r_ok, r_err = _validate_outbound_requests_side(
+                rebuilt_reqs,
+                require_non_empty=require_expressions,
+                submitted_expressions=rebuilt_exprs if rebuilt_exprs_ok else None,
+            )
+            if not (o_ok and r_ok):
+                reasons.append(
+                    f'invalid outbound_requests: orig={o_err or "ok"}, rebuilt={r_err or "ok"}'
+                )
+            elif orig_reqs != rebuilt_reqs:
+                reasons.append(
+                    f'outbound_requests differ: orig={orig_reqs!r} vs rebuilt={rebuilt_reqs!r}'
+                )
+
+        if (
+            'function_update_requests' in orig_raw
+            or 'function_update_requests' in rebuilt_raw
+            or 'function_fire_requests' in orig_raw
+            or 'function_fire_requests' in rebuilt_raw
+        ):
+            orig_upd = orig_raw.get('function_update_requests')
+            rebuilt_upd = rebuilt_raw.get('function_update_requests')
+            orig_fire = orig_raw.get('function_fire_requests')
+            rebuilt_fire = rebuilt_raw.get('function_fire_requests')
+            split_valid = (
+                isinstance(orig_upd, list)
+                and isinstance(rebuilt_upd, list)
+                and isinstance(orig_fire, list)
+                and isinstance(rebuilt_fire, list)
+                and all(isinstance(x, dict) and x for x in orig_upd + rebuilt_upd + orig_fire + rebuilt_fire)
+            )
+            if not split_valid:
+                reasons.append('malformed function_update_requests / function_fire_requests')
+            elif require_expressions and (
+                not orig_upd or not rebuilt_upd or not orig_fire or not rebuilt_fire
+            ):
+                reasons.append(
+                    'empty function_update_requests or function_fire_requests when submission is required'
+                )
+            elif orig_upd != rebuilt_upd or orig_fire != rebuilt_fire:
+                reasons.append('function_update_requests or function_fire_requests differ across sides')
 
     ok = not reasons
     parity = INPUT_PARITY_IDENTICAL if ok else INPUT_PARITY_DIVERGENT
@@ -847,13 +1481,13 @@ def validate_raw_observations(raw_obs: dict, scenario: str, expected_turns: int 
             raise AssertionError(f'{scenario}: raw_observations[{side!r}] missing or not a dict')
         if _normalize_entities(rec.get('initial_entities')) is None:
             raise AssertionError(
-                f'{scenario}: raw_observations[{side!r}].initial_entities missing or empty: '
+                f'{scenario}: raw_observations[{side!r}].initial_entities missing or malformed: '
                 f'{rec.get("initial_entities")!r}'
             )
         exprs = rec.get('submitted_expressions')
-        if not isinstance(exprs, list) or not exprs or not all(isinstance(x, str) and x for x in exprs):
+        if not _validate_expressions_side(exprs, require_non_empty=True):
             raise AssertionError(
-                f'{scenario}: raw_observations[{side!r}].submitted_expressions missing or empty: '
+                f'{scenario}: raw_observations[{side!r}].submitted_expressions missing, empty, or malformed: '
                 f'{exprs!r}'
             )
         if expected_turns is not None and len(exprs) != expected_turns:
@@ -861,10 +1495,11 @@ def validate_raw_observations(raw_obs: dict, scenario: str, expected_turns: int 
                 f'{scenario}: raw_observations[{side!r}].submitted_expressions count '
                 f'{len(exprs)} != expected turns {expected_turns}'
             )
-        if not isinstance(rec.get('raw_offset_label'), str):
+        raw_offset = rec.get('raw_offset_label')
+        if not isinstance(raw_offset, str) or raw_offset == '':
             raise AssertionError(
-                f'{scenario}: raw_observations[{side!r}].raw_offset_label must be str: '
-                f'{rec.get("raw_offset_label")!r}'
+                f'{scenario}: raw_observations[{side!r}].raw_offset_label must be non-empty str: '
+                f'{raw_offset!r}'
             )
         timing = rec.get('raw_timing')
         if not isinstance(timing, dict):
@@ -1008,6 +1643,9 @@ def run_side_case(
     case_id: str,
     cfg: dict,
     png_dir: Path | None,
+    *,
+    expected_so: Path | None = None,
+    expected_sha256: str | None = None,
 ):
     home = work_dir / f'home_{side}_{case_id}'
     for d in ('data', 'config', 'cache'):
@@ -1032,9 +1670,10 @@ def run_side_case(
         'GALLIUM_DRIVER': 'llvmpipe',
     })
     if side == 'original':
+        godot_exe = side_dir / 'Graphwar.x86_64'
         cmd = [
             'xvfb-run', '-a', '-s', '-screen 0 1920x1160x24 -nolisten tcp',
-            str(side_dir / 'Graphwar.x86_64'),
+            str(godot_exe),
             '--main-pack', str(side_dir / 'Graphwar.pck'),
             '--rendering-driver', 'opengl3',
             '--resolution', '1920x1160',
@@ -1043,9 +1682,10 @@ def run_side_case(
             '--script', str(script_path),
         ]
     else:
+        godot_exe = GODOT_BIN
         cmd = [
             'xvfb-run', '-a', '-s', '-screen 0 1920x1160x24 -nolisten tcp',
-            str(GODOT_BIN),
+            str(godot_exe),
             '--path', str(side_dir),
             '--rendering-driver', 'opengl3',
             '--resolution', '1920x1160',
@@ -1070,6 +1710,17 @@ def run_side_case(
             f'{side}/{case_id} failed (rc={proc.returncode}):\n' + proc.stdout[-3000:]
         )
     raw = json.loads(result_lines[0])
+    if expected_so is not None and expected_sha256 is not None:
+        runtime_info = verify_runtime_library_probe(
+            raw.get('runtime_probe'),
+            side=side,
+            expected_so=expected_so,
+            expected_sha256=expected_sha256,
+            project_dir=side_dir,
+            godot_exe=godot_exe,
+        )
+    else:
+        runtime_info = None
     stages = raw['stages']
     timing = raw['timing']
     raw_from_gd = raw.get('raw_observations') or {}
@@ -1091,6 +1742,8 @@ def run_side_case(
     stages['return_timing'] = evaluate_return_timing(timing, cfg['exit_mode'])
 
     ordered_stages = {k: stages[k] for k in STAGE_ORDER}
+    if runtime_info is not None:
+        return ordered_stages, raw_obs, runtime_info
     return ordered_stages, raw_obs
 
 
@@ -1156,6 +1809,8 @@ def collect(
         identity,
         source=rebuilt_so_source,
         strict_rebuilt_sha=strict_rebuilt_sha,
+        requested_library=str(rebuilt_so),
+        used_controlled_stage_copy=True,
     )
 
     print(
@@ -1166,6 +1821,7 @@ def collect(
         f'exports={artifact_identity["defined_exports"]} '
         f'exports_verified={artifact_identity["exports_verified"]} '
         f'strict_rebuilt_sha={artifact_identity["strict_rebuilt_sha"]} '
+        f'used_controlled_stage_copy={artifact_identity["used_controlled_stage_copy"]} '
         f'net={net_ifaces}',
         flush=True,
     )
@@ -1188,12 +1844,31 @@ def collect(
         work = Path(tmp).resolve()
         orig_dir = stage_original(work)
         rebuilt_dir = stage_rebuilt(work, rebuilt_so)
+        staged_binding = verify_client_gdextension_binding(rebuilt_dir)
+        if staged_binding['identity']['sha256'] != rebuilt_so_sha:
+            raise PlayerBuildIdentityError(
+                f'staged client library sha256 mismatch: '
+                f'{staged_binding["identity"]["sha256"]} != {rebuilt_so_sha}'
+            )
+        staged_so = staged_binding['resolved_library']
+        artifact_identity['resolved_gdextension_library'] = str(staged_so)
         script_path = work / 'pilot.gd'
         script_path.write_text(GD_SCRIPT, encoding='utf-8')
 
         for cid, cfg in selected:
-            orig_stages, orig_raw = run_side_case('original', orig_dir, script_path, work, cid, cfg, png_dir)
-            rebuilt_stages, rebuilt_raw = run_side_case('rebuilt', rebuilt_dir, script_path, work, cid, cfg, png_dir)
+            orig_stages, orig_raw, _orig_rt = run_side_case(
+                'original', orig_dir, script_path, work, cid, cfg, png_dir,
+                expected_so=orig_dir / 'libgraphwarrust.so',
+                expected_sha256=orig_so_sha,
+            )
+            rebuilt_stages, rebuilt_raw, rebuilt_rt = run_side_case(
+                'rebuilt', rebuilt_dir, script_path, work, cid, cfg, png_dir,
+                expected_so=staged_so,
+                expected_sha256=rebuilt_so_sha,
+            )
+            row_artifact_identity = dict(artifact_identity)
+            row_artifact_identity.update(rebuilt_rt)
+            artifact_identity.update(rebuilt_rt)
             matched, divergences, first_div = compare_sides(orig_stages, rebuilt_stages)
             input_parity = classify_input_parity(orig_raw, rebuilt_raw)
             raw_observations = {'orig': orig_raw, 'rebuilt': rebuilt_raw}
@@ -1205,7 +1880,7 @@ def collect(
                 'scenario': cid,
                 'comparison_mode': COMPARISON_MODE_SAME_POLICY,
                 'input_parity': input_parity,
-                'artifact_identity': dict(artifact_identity),
+                'artifact_identity': row_artifact_identity,
                 'viewport': [1920, 1160],
                 'renderer': 'opengl3',
                 'orig_so_sha256': orig_so_sha,
@@ -1283,7 +1958,127 @@ def dump_jsonl(rows: list[dict]) -> str:
     return ''.join(json.dumps(r, sort_keys=True, separators=(',', ':')) + '\n' for r in rows)
 
 
-def check_fixture(rows: list[dict], strict_rebuilt_sha: bool, fixture_path: Path = OUT) -> None:
+def validate_pilot_row(
+    row: dict,
+    idx: int,
+    *,
+    side_label: str,
+    allow_legacy_schema: bool = False,
+) -> bool:
+    """Validate a single pilot truth row (either expected fixture or live run) before stripping.
+
+    Returns True iff the row uses the pre-Wave-I legacy schema (only allowed when
+    ``allow_legacy_schema=True``). Raises AssertionError on any contract violation.
+    """
+    if not isinstance(row, dict):
+        raise AssertionError(f'row {idx} [{side_label}]: row must be a JSON object')
+    scenario = row.get('scenario')
+    if not isinstance(scenario, str) or not scenario.strip():
+        raise AssertionError(f'row {idx} [{side_label}]: missing or invalid scenario: {scenario!r}')
+    cfg = row.get('config')
+    if not isinstance(cfg, dict):
+        raise AssertionError(f'row {idx} ({scenario}) [{side_label}]: missing config dict')
+    turns = cfg.get('turns')
+    if isinstance(turns, bool) or not isinstance(turns, int) or turns <= 0:
+        raise AssertionError(
+            f'row {idx} ({scenario}) [{side_label}]: invalid config.turns: {turns!r}'
+        )
+    if row.get('orig_so_sha256') != ORIG_SO_SHA256:
+        raise AssertionError(
+            f'row {idx} ({scenario}) [{side_label}]: orig_so_sha256 mismatch: '
+            f'{row.get("orig_so_sha256")!r}'
+        )
+    if row.get('pck_sha256') != PCK_SHA256:
+        raise AssertionError(
+            f'row {idx} ({scenario}) [{side_label}]: pck_sha256 mismatch: '
+            f'{row.get("pck_sha256")!r}'
+        )
+    top_sha = row.get('rebuilt_so_sha256')
+    if not _is_sha256_hex(top_sha):
+        raise AssertionError(
+            f'row {idx} ({scenario}) [{side_label}]: invalid rebuilt_so_sha256: {top_sha!r}'
+        )
+    if top_sha == ORIG_SO_SHA256:
+        raise AssertionError(
+            f'row {idx} ({scenario}) [{side_label}]: rebuilt_so_sha256 must not equal '
+            f'ORIG_SO_SHA256 ({ORIG_SO_SHA256})'
+        )
+
+    if 'comparison_mode' not in row:
+        if allow_legacy_schema:
+            return True
+        raise AssertionError(
+            f'row {idx} ({scenario}) [{side_label}]: missing current-schema field '
+            '"comparison_mode" (pass --allow-legacy-fixture only for pre-Wave-I fixtures)'
+        )
+
+    if row.get('comparison_mode') != COMPARISON_MODE_SAME_POLICY:
+        raise AssertionError(
+            f'row {idx} ({scenario}) [{side_label}]: invalid comparison_mode: '
+            f'{row.get("comparison_mode")!r} (expected {COMPARISON_MODE_SAME_POLICY!r})'
+        )
+
+    ai = row.get('artifact_identity')
+    if not isinstance(ai, dict):
+        raise AssertionError(
+            f'row {idx} ({scenario}) [{side_label}]: missing or invalid artifact_identity: {ai!r}'
+        )
+    defined_exports = ai.get('defined_exports')
+    nested_sha = ai.get('rebuilt_so_sha256')
+    if (
+        ai.get('exports_verified') is not True
+        or ai.get('platform') != PLAYER_BUILD_PLATFORM
+        or not isinstance(defined_exports, list)
+        or len(defined_exports) != len(EXPECTED_PLAYER_BUILD_EXPORTS)
+        or set(defined_exports) != EXPECTED_PLAYER_BUILD_EXPORTS
+        or not _is_sha256_hex(nested_sha)
+        or nested_sha == ORIG_SO_SHA256
+        or nested_sha != top_sha
+        or not isinstance(ai.get('rebuilt_so_path'), str)
+        or not ai['rebuilt_so_path'].strip()
+        or not isinstance(ai.get('rebuilt_so_source'), str)
+        or not ai['rebuilt_so_source'].strip()
+    ):
+        raise AssertionError(
+            f'row {idx} ({scenario}) [{side_label}]: invalid or inconsistent artifact_identity '
+            f'(top_sha={top_sha!r}, nested_sha={nested_sha!r}): {ai!r}'
+        )
+    if 'actual_loaded_so_sha256' in ai and ai['actual_loaded_so_sha256'] is not None:
+        loaded_sha = ai['actual_loaded_so_sha256']
+        if not _is_sha256_hex(loaded_sha) or loaded_sha != top_sha or loaded_sha == ORIG_SO_SHA256:
+            raise AssertionError(
+                f'row {idx} ({scenario}) [{side_label}]: actual_loaded_so_sha256 '
+                f'{loaded_sha!r} disagrees with rebuilt_so_sha256 {top_sha!r}'
+            )
+    if 'runtime_classdb_dev_diagnostics' in ai and ai['runtime_classdb_dev_diagnostics'] is not False:
+        raise AssertionError(
+            f'row {idx} ({scenario}) [{side_label}]: runtime_classdb_dev_diagnostics must be False'
+        )
+
+    validate_raw_observations(
+        row.get('raw_observations'),
+        f'{scenario} [{side_label}]',
+        expected_turns=turns,
+    )
+    computed_parity = classify_input_parity(
+        row['raw_observations']['orig'],
+        row['raw_observations']['rebuilt'],
+    )
+    if row.get('input_parity') != computed_parity:
+        raise AssertionError(
+            f'row {idx} ({scenario}) [{side_label}] input_parity inconsistent: '
+            f'recorded {row.get("input_parity")!r}, computed {computed_parity!r}'
+        )
+    return False
+
+
+def check_fixture(
+    rows: list[dict],
+    strict_rebuilt_sha: bool,
+    fixture_path: Path = OUT,
+    *,
+    allow_legacy_fixture: bool = False,
+) -> None:
     if not fixture_path.is_file():
         raise FileNotFoundError(f'truth fixture missing: {fixture_path}')
     expected = [
@@ -1295,47 +2090,33 @@ def check_fixture(rows: list[dict], strict_rebuilt_sha: bool, fixture_path: Path
         raise AssertionError(f'row count mismatch: expected {len(expected)}, got {len(rows)}')
     legacy_schema = False
     for idx, (exp, got) in enumerate(zip(expected, rows)):
-        if got['orig_so_sha256'] != ORIG_SO_SHA256:
-            raise AssertionError(f'row {idx}: got orig_so_sha256 mismatch: {got["orig_so_sha256"]}')
-        if got['pck_sha256'] != PCK_SHA256:
-            raise AssertionError(f'row {idx}: got pck_sha256 mismatch: {got["pck_sha256"]}')
-        if exp['orig_so_sha256'] != ORIG_SO_SHA256:
-            raise AssertionError(f'row {idx}: fixture orig_so_sha256 mismatch: {exp["orig_so_sha256"]}')
-        if exp['pck_sha256'] != PCK_SHA256:
-            raise AssertionError(f'row {idx}: fixture pck_sha256 mismatch: {exp["pck_sha256"]}')
-        if len(got['rebuilt_so_sha256']) != 64:
-            raise AssertionError(f'row {idx}: invalid rebuilt_so_sha256: {got["rebuilt_so_sha256"]!r}')
-        ai = got.get('artifact_identity')
-        if (
-            not isinstance(ai, dict)
-            or ai.get('exports_verified') is not True
-            or ai.get('platform') != PLAYER_BUILD_PLATFORM
-            or set(ai.get('defined_exports') or []) != EXPECTED_PLAYER_BUILD_EXPORTS
-            or ai.get('rebuilt_so_sha256') != got['rebuilt_so_sha256']
-        ):
-            raise AssertionError(f'row {idx} ({got["scenario"]}): invalid artifact_identity: {ai!r}')
-        validate_raw_observations(
-            got.get('raw_observations'),
-            got['scenario'],
-            expected_turns=int(got['config']['turns']),
+        exp_is_legacy = validate_pilot_row(
+            exp, idx, side_label='fixture', allow_legacy_schema=allow_legacy_fixture
         )
-        expected_parity = classify_input_parity(
-            got['raw_observations']['orig'],
-            got['raw_observations']['rebuilt'],
+        validate_pilot_row(
+            got, idx, side_label='live', allow_legacy_schema=False
         )
-        if got.get('input_parity') != expected_parity:
+        if exp['scenario'] != got['scenario']:
             raise AssertionError(
-                f"row {idx} ({got['scenario']}) input_parity inconsistent: "
-                f"got {got.get('input_parity')!r}, computed {expected_parity!r}"
+                f'row {idx}: scenario mismatch: expected {exp["scenario"]!r}, got {got["scenario"]!r}'
             )
-        if strict_rebuilt_sha and got['rebuilt_so_sha256'] != exp['rebuilt_so_sha256']:
-            raise AssertionError(
-                f"row {idx} ({got['scenario']}) rebuilt_so_sha256 mismatch: "
-                f"expected {exp['rebuilt_so_sha256']}, got {got['rebuilt_so_sha256']}"
-            )
+        if strict_rebuilt_sha:
+            if got['rebuilt_so_sha256'] != exp['rebuilt_so_sha256']:
+                raise AssertionError(
+                    f"row {idx} ({got['scenario']}) rebuilt_so_sha256 mismatch: "
+                    f"expected {exp['rebuilt_so_sha256']}, got {got['rebuilt_so_sha256']}"
+                )
+            if not exp_is_legacy:
+                exp_nested = exp['artifact_identity']['rebuilt_so_sha256']
+                got_nested = got['artifact_identity']['rebuilt_so_sha256']
+                if got_nested != exp_nested or exp_nested != exp['rebuilt_so_sha256']:
+                    raise AssertionError(
+                        f"row {idx} ({got['scenario']}) nested artifact_identity.rebuilt_so_sha256 mismatch: "
+                        f"expected {exp_nested}, got {got_nested}"
+                    )
         exp_cmp = strip_nondeterministic(exp)
         got_cmp = strip_nondeterministic(got)
-        if 'comparison_mode' not in exp_cmp:
+        if exp_is_legacy:
             legacy_schema = True
             for k in ('comparison_mode', 'input_parity', 'artifact_identity'):
                 got_cmp.pop(k, None)
@@ -1352,7 +2133,7 @@ def check_fixture(rows: list[dict], strict_rebuilt_sha: bool, fixture_path: Path
     if legacy_schema:
         print(
             f'[dual-end] NOTE: fixture {fixture_path.name} uses pre-Wave-I schema '
-            '(missing comparison_mode/input_parity/artifact_identity); run --write to upgrade',
+            '(allowed explicitly via --allow-legacy-fixture); run --write to upgrade',
             flush=True,
         )
     print(
@@ -1429,6 +2210,11 @@ def build_parser() -> argparse.ArgumentParser:
         help='Also require rebuilt_so_sha256 to match fixture byte-for-byte in --check',
     )
     parser.add_argument(
+        '--allow-legacy-fixture',
+        action='store_true',
+        help='Allow checking against a pre-Wave-I fixture missing comparison_mode/raw_observations',
+    )
+    parser.add_argument(
         '--out',
         type=Path,
         default=OUT,
@@ -1478,7 +2264,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f'[dual-end] wrote {out_path} ({len(rows)} rows, sha256={digest})', flush=True)
     elif args.check:
         try:
-            check_fixture(rows, strict_rebuilt_sha=args.strict_rebuilt_sha, fixture_path=out_path)
+            check_fixture(
+                rows,
+                strict_rebuilt_sha=args.strict_rebuilt_sha,
+                fixture_path=out_path,
+                allow_legacy_fixture=args.allow_legacy_fixture,
+            )
         except (AssertionError, FileNotFoundError) as exc:
             print(f'[dual-end] CHECK FAIL: {exc}', file=sys.stderr, flush=True)
             return 1
