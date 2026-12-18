@@ -476,11 +476,14 @@ def _run_probe(
     tag: str,
     mode: str,
     param: str,
-    side: str,
-    expected_so: Path,
-    expected_sha256: str,
-    project_dir: Path,
-) -> tuple[dict, dict]:
+) -> dict:
+    """Run one headless room probe and return the parsed ROOM_REPORT dict.
+
+    All `dual_end_room_truth.py` suites invoke `_run_verified_probe` below so
+    runtime library identity is always checked against `/proc/self/maps` and
+    ClassDB; keeping `_run_probe` focused on subprocess execution preserves
+    compatibility for standalone probes that patch `ROOM_TRUTH_GD`.
+    """
     home = work / f'home-{tag}'
     env = dict(
         isolated_home(home),
@@ -524,6 +527,30 @@ def _run_probe(
     required = {'NewConnectionRequest', 'NewPlayerRequest', 'TickRequest'}
     if not (required <= handshake):
         raise RuntimeError(f'incomplete handshake in {tag}: {sorted(handshake)}')
+    return rep
+
+
+def _run_verified_probe(
+    work: Path,
+    program: list,
+    script_path: Path,
+    *,
+    tag: str,
+    mode: str,
+    param: str,
+    side: str,
+    expected_so: Path,
+    expected_sha256: str,
+    project_dir: Path,
+) -> tuple[dict, dict]:
+    rep = _run_probe(
+        work,
+        program,
+        script_path,
+        tag=tag,
+        mode=mode,
+        param=param,
+    )
     runtime_info = pilot.verify_runtime_library_probe(
         rep.get('runtime_probe'),
         side=side,
@@ -565,7 +592,7 @@ def run_suite_a(
     results = []
     rebuilt_runtimes = []
     for case in VICTORY_CASES:
-        orig_rep, _orig_rt = _run_probe(
+        orig_rep, _orig_rt = _run_verified_probe(
             work, original, script_path,
             tag=f'victory-{case}-original', mode='victory', param=case,
             side='original',
@@ -573,7 +600,7 @@ def run_suite_a(
             expected_sha256=orig_so_sha,
             project_dir=work,
         )
-        rebuilt_rep, rebuilt_rt = _run_probe(
+        rebuilt_rep, rebuilt_rt = _run_verified_probe(
             work, rebuilt, script_path,
             tag=f'victory-{case}-rebuilt', mode='victory', param=case,
             side='rebuilt',
@@ -628,7 +655,7 @@ def run_suite_b(
     rebuilt_so: Path,
     rebuilt_so_sha: str,
 ) -> tuple[list[dict], list[dict]]:
-    orig_rep, _orig_rt = _run_probe(
+    orig_rep, _orig_rt = _run_verified_probe(
         work, original, script_path,
         tag='play-fixed-original', mode='play', param=SUITE_B_FORMULA,
         side='original',
@@ -636,7 +663,7 @@ def run_suite_b(
         expected_sha256=orig_so_sha,
         project_dir=work,
     )
-    rebuilt_rep, rebuilt_rt = _run_probe(
+    rebuilt_rep, rebuilt_rt = _run_verified_probe(
         work, rebuilt, script_path,
         tag='play-fixed-rebuilt', mode='play', param=SUITE_B_FORMULA,
         side='rebuilt',
