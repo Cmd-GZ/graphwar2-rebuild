@@ -1,0 +1,520 @@
+#!/usr/bin/env python3
+"""Unit and fault-injection tests for `re/tools/self_audit.py`."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+TOOLS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = TOOLS_DIR.parents[1]
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+import self_audit as sa  # noqa: E402
+
+
+def _make_ctx(
+    tmp_dir: Path,
+    *,
+    dry_run: bool = False,
+    auto_unshare: bool = False,
+    net_ifaces: list[str] | None = None,
+) -> sa.AuditContext:
+    return sa.AuditContext(
+        repo_root=REPO_ROOT,
+        ref_dir=sa.resolve_reference_dir(REPO_ROOT),
+        venv_python=sys.executable,
+        sys_python=sys.executable,
+        target_dir=tmp_dir / "target",
+        base_ref="HEAD~1",
+        auto_unshare=auto_unshare,
+        dry_run=dry_run,
+        net_ifaces_fn=(lambda: list(net_ifaces)) if net_ifaces is not None else None,
+    )
+
+
+class TestDryRunRegistries(unittest.TestCase):
+    def test_dry_run_quick_full_and_only_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            quick_json = tmp_path / "quick.json"
+            quick_md = tmp_path / "quick.md"
+            proc_q = subprocess.run(
+                [
+                    sys.executable,
+                    str(TOOLS_DIR / "self_audit.py"),
+                    "--mode",
+                    "quick",
+                    "--dry-run",
+                    "--json-out",
+                    str(quick_json),
+                    "--md-out",
+                    str(quick_md),
+                ],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_q.returncode, 0, proc_q.stderr)
+            q_data = json.loads(quick_json.read_text(encoding="utf-8"))
+            self.assertTrue(q_data["dry_run"])
+            self.assertTrue(q_data["overall_ok"])
+            self.assertEqual(q_data["selected_groups"], list(sa.QUICK_GROUPS))
+            q_groups = {s["group"] for s in q_data["steps"]}
+            self.assertEqual(q_groups, set(sa.QUICK_GROUPS))
+            self.assertTrue(all(s["status"] == "skip" for s in q_data["steps"]))
+            self.assertIn("# Self-Audit Report (DRY-RUN)", quick_md.read_text(encoding="utf-8"))
+
+            full_json = tmp_path / "full.json"
+            proc_f = subprocess.run(
+                [
+                    sys.executable,
+                    str(TOOLS_DIR / "self_audit.py"),
+                    "--mode",
+                    "full",
+                    "--dry-run",
+                    "--json-out",
+                    str(full_json),
+                ],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_f.returncode, 0, proc_f.stderr)
+            f_data = json.loads(full_json.read_text(encoding="utf-8"))
+            self.assertEqual(f_data["selected_groups"], list(sa.FULL_GROUPS))
+            f_groups = {s["group"] for s in f_data["steps"]}
+            self.assertEqual(f_groups, set(sa.ALL_GROUPS))
+            # Verify negative controls in full registry declare expected_rc == "nonzero"
+            neg_steps = [
+                s for s in f_data["steps"]
+                if s["group"] == "negatives" and s["name"].startswith("neg_")
+            ]
+            self.assertGreaterEqual(len(neg_steps), 10)
+            self.assertTrue(all(s["expected_rc"] == "nonzero" for s in neg_steps))
+
+            only_json = tmp_path / "only.json"
+            proc_o = subprocess.run(
+                [
+                    sys.executable,
+                    str(TOOLS_DIR / "self_audit.py"),
+                    "--only",
+                    "docs,layout_archive",
+                    "--dry-run",
+                    "--json-out",
+                    str(only_json),
+                ],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_o.returncode, 0, proc_o.stderr)
+            o_data = json.loads(only_json.read_text(encoding="utf-8"))
+            self.assertEqual(o_data["selected_groups"], ["docs", "layout_archive"])
+            self.assertEqual({s["group"] for s in o_data["steps"]}, {"docs", "layout_archive"})
+
+    def test_invalid_cli_flags_rejected(self) -> None:
+        for bad_args in (
+            ["--only", "nonexistent_group", "--dry-run"],
+            ["--mode", "quick", "--only", "docs", "--dry-run"],
+        ):
+            with self.subTest(args=bad_args):
+                proc = subprocess.run(
+                    [sys.executable, str(TOOLS_DIR / "self_audit.py"), *bad_args],
+                    cwd=REPO_ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 2)
+
+
+class TestErrorPropagationAndNegativeInversion(unittest.TestCase):
+    def test_single_failing_step_fails_entire_audit_and_cli_exit_1(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ctx = _make_ctx(tmp_path)
+            steps = [
+                sa.StepSpec(
+                    name="pass_one",
+                    group="merge",
+                    cmd=(sys.executable, "-c", "print('ok-1')"),
+                ),
+                sa.StepSpec(
+                    name="injected_failure",
+                    group="merge",
+                    cmd=(sys.executable, "-c", "import sys; print('boom-err', file=sys.stderr); sys.exit(1)"),
+                ),
+                sa.StepSpec(
+                    name="pass_two",
+                    group="merge",
+                    cmd=(sys.executable, "-c", "print('ok-2')"),
+                ),
+            ]
+            report = sa.run_audit_steps(
+                ctx, steps, mode_label="fault-test", selected_groups=["merge"], quiet=True
+            )
+            self.assertFalse(report["overall_ok"])
+            self.assertEqual(report["counts"], {"total": 3, "pass": 2, "fail": 1, "skip": 0})
+            by_name = {s["name"]: s for s in report["steps"]}
+            self.assertEqual(by_name["pass_one"]["status"], "pass")
+            self.assertEqual(by_name["pass_one"]["rc"], 0)
+            self.assertEqual(by_name["injected_failure"]["status"], "fail")
+            self.assertEqual(by_name["injected_failure"]["rc"], 1)
+            self.assertIn("boom-err", by_name["injected_failure"]["summary_tail"])
+            self.assertEqual(by_name["pass_two"]["status"], "pass")
+
+            # Verify CLI main() returns exit code 1 when a step fails
+            out_json = tmp_path / "fail.json"
+            out_md = tmp_path / "fail.md"
+            with mock.patch.object(sa, "build_step_plan", return_value=steps):
+                rc = sa.main(["--only", "merge", "--json-out", str(out_json), "--md-out", str(out_md)])
+            self.assertEqual(rc, 1)
+            written = json.loads(out_json.read_text(encoding="utf-8"))
+            self.assertFalse(written["overall_ok"])
+            md = out_md.read_text(encoding="utf-8")
+            self.assertIn("# Self-Audit Report (FAIL)", md)
+            self.assertIn("## Failures", md)
+            self.assertIn("injected_failure", md)
+
+    def test_handler_exception_and_dishonest_pass_cannot_swallow_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = _make_ctx(Path(tmp))
+
+            def exploding_handler(_ctx: sa.AuditContext, _spec: sa.StepSpec) -> sa.StepResult:
+                raise RuntimeError("kaboom inside handler")
+
+            def dishonest_handler(_ctx: sa.AuditContext, spec: sa.StepSpec) -> sa.StepResult:
+                # Deliberately returns status="pass" with rc=1 to test anti-swallow guard
+                return sa.StepResult(
+                    name=spec.name,
+                    group=spec.group,
+                    cmd="fake",
+                    rc=1,
+                    duration_s=0.01,
+                    status="pass",
+                    summary_tail="tried to hide failure",
+                )
+
+            steps = [
+                sa.StepSpec(name="exploding", group="merge", handler=exploding_handler),
+                sa.StepSpec(name="dishonest", group="merge", handler=dishonest_handler),
+            ]
+            report = sa.run_audit_steps(
+                ctx, steps, mode_label="anti-swallow", selected_groups=["merge"], quiet=True
+            )
+            self.assertFalse(report["overall_ok"])
+            self.assertEqual(report["counts"]["fail"], 2)
+            self.assertIn("kaboom inside handler", report["steps"][0]["summary_tail"])
+            self.assertEqual(report["steps"][1]["status"], "fail")
+            self.assertIn("INVARIANT VIOLATION", report["steps"][1]["summary_tail"])
+
+    def test_negative_control_inversion_passes_on_rc1_and_fails_on_rc0(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = _make_ctx(Path(tmp))
+
+            # Negative control returning rc=1 -> PASS and overall_ok=True
+            neg_pass_steps = [
+                sa.StepSpec(
+                    name="neg_reject_ok",
+                    group="negatives",
+                    cmd=(sys.executable, "-c", "import sys; print('rejected'); sys.exit(1)"),
+                    expected_rc="nonzero",
+                ),
+            ]
+            rep_ok = sa.run_audit_steps(
+                ctx, neg_pass_steps, mode_label="neg-ok", selected_groups=["negatives"], quiet=True
+            )
+            self.assertTrue(rep_ok["overall_ok"])
+            self.assertEqual(rep_ok["steps"][0]["status"], "pass")
+            self.assertEqual(rep_ok["steps"][0]["rc"], 1)
+            self.assertIn("EXPECTED NONZERO PASS", rep_ok["steps"][0]["summary_tail"])
+
+            # Negative control returning rc=0 -> FAIL and overall_ok=False (CLI exit 1)
+            neg_fail_steps = [
+                sa.StepSpec(
+                    name="neg_false_accept",
+                    group="negatives",
+                    cmd=(sys.executable, "-c", "import sys; print('oops accepted'); sys.exit(0)"),
+                    expected_rc="nonzero",
+                ),
+            ]
+            rep_bad = sa.run_audit_steps(
+                ctx, neg_fail_steps, mode_label="neg-bad", selected_groups=["negatives"], quiet=True
+            )
+            self.assertFalse(rep_bad["overall_ok"])
+            self.assertEqual(rep_bad["steps"][0]["status"], "fail")
+            self.assertEqual(rep_bad["steps"][0]["rc"], 0)
+            self.assertIn("NEGATIVE CONTROL FAILED", rep_bad["steps"][0]["summary_tail"])
+
+            with mock.patch.object(sa, "build_step_plan", return_value=neg_fail_steps):
+                cli_rc = sa.main(["--only", "negatives"])
+            self.assertEqual(cli_rc, 1)
+
+            # Negative control returning rc=1 for the WRONG reason (missing required token) -> MUST FAIL
+            wrong_reason_steps = [
+                sa.StepSpec(
+                    name="neg_wrong_reason",
+                    group="negatives",
+                    cmd=(sys.executable, "-c", "import sys; print('FileNotFoundError: typo'); sys.exit(1)"),
+                    expected_rc="nonzero",
+                    expected_output_substrings=("REJECTED", "ORIG_SO_SHA256"),
+                ),
+            ]
+            rep_wrong = sa.run_audit_steps(
+                ctx, wrong_reason_steps, mode_label="neg-wrong", selected_groups=["negatives"], quiet=True
+            )
+            self.assertFalse(rep_wrong["overall_ok"])
+            self.assertEqual(rep_wrong["steps"][0]["status"], "fail")
+            self.assertIn("NEGATIVE CONTROL WRONG REASON", rep_wrong["steps"][0]["summary_tail"])
+
+
+class TestLoopbackNamespaceEnforcement(unittest.TestCase):
+    def test_non_loopback_fails_strictly_without_auto_unshare(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = _make_ctx(Path(tmp), auto_unshare=False, net_ifaces=["eth0", "lo"])
+            step = sa.StepSpec(
+                name="live_step",
+                group="dual_end_live",
+                cmd=(sys.executable, "-c", "print('should never run')"),
+                needs_loopback=True,
+            )
+            res = sa.execute_step(ctx, step)
+            self.assertEqual(res.status, "fail")
+            self.assertEqual(res.rc, 1)
+            self.assertIn("loopback-only network namespace required", res.summary_tail)
+            self.assertIn("--auto-unshare", res.summary_tail)
+
+    def test_loopback_only_runs_directly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = _make_ctx(Path(tmp), auto_unshare=False, net_ifaces=["lo"])
+            step = sa.StepSpec(
+                name="live_step",
+                group="dual_end_live",
+                cmd=(sys.executable, "-c", "print('ran-in-lo')"),
+                needs_loopback=True,
+            )
+            res = sa.execute_step(ctx, step)
+            self.assertEqual(res.status, "pass")
+            self.assertEqual(res.rc, 0)
+            self.assertIn("ran-in-lo", res.summary_tail)
+
+    def test_auto_unshare_wraps_command_in_dry_run_and_exec(self) -> None:
+        wrapped = sa.wrap_with_unshare(["python3", "foo.py", "--flag"])
+        self.assertEqual(wrapped[:5], ["unshare", "--user", "--map-root-user", "--net", "bash"])
+        self.assertEqual(wrapped[-3:], ["python3", "foo.py", "--flag"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx_dry = _make_ctx(Path(tmp), dry_run=True, auto_unshare=True)
+            step = sa.StepSpec(
+                name="live_step",
+                group="dual_end_live",
+                cmd=("python3", "foo.py"),
+                needs_loopback=True,
+            )
+            res = sa.execute_step(ctx_dry, step)
+            self.assertEqual(res.status, "skip")
+            self.assertEqual(res.cmd[:4], ["unshare", "--user", "--map-root-user", "--net"])
+
+
+class TestDynamicRustStructParser(unittest.TestCase):
+    def _synth_live_game_client(self, count: int) -> str:
+        lines = [
+            "// Fake comment: pub struct LiveGameClient { bogus: u8 }",
+            'const DOC: &str = "pub struct LiveGameClient { fake: u32 }";',
+            "/* nested /* pub struct LiveGameClient { nested: bool } */ comment */",
+            "pub mod live_runtime {",
+            "    pub struct LiveGameClient {",
+        ]
+        for idx in range(count):
+            if idx == 0:
+                lines.append("        /// Doc comment about mode")
+                lines.append("        pub mode: LiveClientMode,")
+            elif idx == 1:
+                lines.append("        #[allow(dead_code)]")
+                lines.append("        pub(crate) map_field: HashMap<\n            u32,\n            Vec<String>,\n        >,")
+            elif idx == 2:
+                lines.append('        #[cfg_attr(not(feature = "player-build"), allow(dead_code))]')
+                lines.append("        pub(super) arr_field: [Option<Rc<RefCell<u32>>>; 3],")
+            elif idx == 3:
+                lines.append("        // inline comment with : colon and , comma")
+                lines.append('        #[cfg(feature = "video-codecs")]')
+                lines.append("        gated_opt: Option<u64>, /* trailing comment */")
+            else:
+                lines.append(f"        field_{idx}: u64,")
+        lines.extend([
+            "    }",
+            "}",
+        ])
+        return "\n".join(lines)
+
+    def test_parses_31_18_and_8_fields_dynamically(self) -> None:
+        for expected_count in (31, 18, 8):
+            with self.subTest(field_count=expected_count):
+                src = self._synth_live_game_client(expected_count)
+                fields = sa.parse_rust_struct_fields(src, "LiveGameClient")
+                self.assertEqual(len(fields), expected_count)
+                self.assertEqual(fields[0], sa.ParsedField("mode", "LiveClientMode", ()))
+                self.assertEqual(fields[1].name, "map_field")
+                self.assertEqual(fields[1].ty, "HashMap< u32, Vec<String>, >")
+                self.assertEqual(fields[1].cfgs, ())
+                # `#[cfg_attr(...)]` must NOT be misclassified as `#[cfg(...)]`
+                self.assertEqual(fields[2].name, "arr_field")
+                self.assertEqual(fields[2].cfgs, ())
+                # Real `#[cfg(...)]` must be preserved verbatim
+                self.assertEqual(fields[3].name, "gated_opt")
+                self.assertEqual(fields[3].cfgs, ('#[cfg(feature = "video-codecs")]',))
+
+    def test_unit_struct_before_braced_struct_is_skipped(self) -> None:
+        src = """
+        #[cfg(not(feature = "gdext-bindings"))]
+        pub struct GraphwarRootNode;
+
+        #[cfg(feature = "gdext-bindings")]
+        pub struct GraphwarRootNode {
+            pub(super) base: Base<Node>,
+            #[cfg(feature = "video-codecs")]
+            pub(super) video_writer: Option<GraphwarVideoWriter>,
+        }
+        """
+        fields = sa.parse_rust_struct_fields(src, "GraphwarRootNode")
+        self.assertEqual([f.name for f in fields], ["base", "video_writer"])
+        self.assertEqual(fields[0].cfgs, ())
+        self.assertEqual(fields[1].cfgs, ('#[cfg(feature = "video-codecs")]',))
+
+    def test_parasitic_player_build_field_detection(self) -> None:
+        clean = [
+            sa.ParsedField("base", "Base<Control>", ()),
+            sa.ParsedField("flip_y", "PhantomVar<bool>", ('#[cfg(not(feature = "player-build"))]',)),
+            sa.ParsedField("video_writer", "Option<GraphwarVideoWriter>", ('#[cfg(feature = "video-codecs")]',)),
+        ]
+        self.assertEqual(sa.find_parasitic_player_build_fields("EffectDrawer", clean), [])
+
+        parasitic = [
+            sa.ParsedField("base", "Base<Control>", ()),
+            sa.ParsedField("diag_buf", "Vec<String>", ('#[cfg(not(feature = "player-build"))]',)),
+        ]
+        errs = sa.find_parasitic_player_build_fields("LiveGameClient", parasitic)
+        self.assertEqual(len(errs), 1)
+        self.assertIn("LiveGameClient.diag_buf", errs[0])
+
+    def test_parses_all_12_real_repo_target_structs_cleanly(self) -> None:
+        for rel_path, struct_name, _, _, _ in sa.LAYOUT_TARGETS:
+            with self.subTest(struct=struct_name):
+                src = (REPO_ROOT / rel_path).read_text(encoding="utf-8")
+                fields = sa.parse_rust_struct_fields(src, struct_name)
+                self.assertGreater(len(fields), 0, f"no fields parsed for {struct_name}")
+                self.assertEqual(sa.find_parasitic_player_build_fields(struct_name, fields), [])
+
+    def test_injected_layout_test_uses_valid_rust_format_braces(self) -> None:
+        snippet = sa._build_injected_layout_test(
+            "LiveGameClient",
+            [
+                sa.ParsedField("backend", "Rc<RefCell<GraphwarBackend>>", ()),
+                sa.ParsedField("video_writer", "Option<GraphwarVideoWriter>", ('#[cfg(feature = "video-codecs")]',)),
+            ],
+        )
+        self.assertIn('@@GW2_LAYOUT {{\\"struct\\":\\"LiveGameClient\\"', snippet)
+        self.assertIn('\\"fields\\":[{}]}}', snippet)
+        self.assertIn('#[cfg(feature = "video-codecs")]', snippet)
+        self.assertIn("::core::mem::offset_of!(LiveGameClient, backend)", snippet)
+
+
+class TestReportsAndFileSizeBudget(unittest.TestCase):
+    def test_json_and_markdown_reports_with_layout_table(self) -> None:
+        sample_layout = {
+            "player_build": {
+                "GraphwarRootNode": {"struct": "GraphwarRootNode", "size": 888, "align": 8, "option_size": 888, "field_count": 29, "fields": [["base", 0], ["live_client", 88]]},
+                "LiveGameClient": {"struct": "LiveGameClient", "size": 336, "align": 8, "option_size": 336, "field_count": 18, "fields": [["backend", 0], ["mode", 8]]},
+            },
+            "gdext_bindings": {
+                "GraphwarRootNode": {"struct": "GraphwarRootNode", "size": 6264, "align": 8, "option_size": 6264, "field_count": 30, "fields": [["base", 0], ["live_client", 88], ["video_writer", 608]]},
+                "LiveGameClient": {"struct": "LiveGameClient", "size": 336, "align": 8, "option_size": 336, "field_count": 18, "fields": [["backend", 0], ["mode", 8]]},
+                "GraphwarVideoWriter": {"struct": "GraphwarVideoWriter", "size": 5376, "align": 8, "option_size": 5376, "field_count": 10, "fields": [["stream", 0], ["yuv", 24], ["encoder", 64], ["summary", 5368]]},
+            },
+        }
+        report = {
+            "schema_version": 1,
+            "mode": "only:layout_archive",
+            "dry_run": False,
+            "selected_groups": ["layout_archive"],
+            "head_sha": "1618ad3ff3392727667b0eb5f7391e2a20abf151",
+            "base_ref": "HEAD~1",
+            "overall_ok": True,
+            "duration_s": 1.23,
+            "counts": {"total": 1, "pass": 1, "fail": 0, "skip": 0},
+            "steps": [
+                {
+                    "name": "layout_archive_probe",
+                    "group": "layout_archive",
+                    "cmd": "git archive HEAD",
+                    "expected_rc": "zero",
+                    "rc": 0,
+                    "duration_s": 1.23,
+                    "status": "pass",
+                    "summary_tail": "12 structs verified",
+                }
+            ],
+            "layout_measurements": sample_layout,
+        }
+        # Round-trip JSON validity
+        encoded = json.dumps(report, indent=2, sort_keys=True)
+        self.assertEqual(json.loads(encoded)["overall_ok"], True)
+
+        md = sa.render_markdown_report(report)
+        self.assertIn("# Self-Audit Report (PASS)", md)
+        self.assertIn("`GraphwarRootNode`", md)
+        self.assertIn("`video_writer=+0x260`", md)
+        self.assertIn("`LiveGameClient` Measured Field Offsets", md)
+
+    def test_owned_files_strictly_under_100kb_tier1_limit(self) -> None:
+        for rel in ("re/tools/self_audit.py", "re/tools/test_self_audit.py"):
+            path = REPO_ROOT / rel
+            size = path.stat().st_size
+            self.assertLess(
+                size,
+                sa.TIER1_CODE_LIMIT_BYTES,
+                f"{rel} is {size} B >= 100 KB merge_check Tier 1 cap",
+            )
+
+    def test_stage_godot_repo_links_exposes_re_src_and_reference(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stage_root = Path(tmp) / "stage"
+            stage_root.mkdir()
+            ref_dir = sa.resolve_reference_dir(REPO_ROOT)
+            sa._stage_godot_repo_links(REPO_ROOT, ref_dir, stage_root)
+            self.assertTrue((stage_root / "re" / "fixtures" / "replay_player84.txt").is_file())
+            self.assertTrue((stage_root / "re" / "recovered-src").is_dir())
+            self.assertTrue((stage_root / "src" / "lib.rs").is_file())
+            if ref_dir.exists():
+                self.assertTrue((stage_root / ".reference").is_symlink())
+
+    def test_selftest_coverage_parser_detects_full_and_degraded_runs(self) -> None:
+        full_out = (
+            "SELFTEST ok\n"
+            "@@SELFTEST_COVERAGE groups=34 checks=780 expected=780 missing=0(claimed 0 / degraded 0 / silent 0)\n"
+        )
+        cov = sa.parse_selftest_coverage(full_out)
+        self.assertEqual(cov, {"groups": 34, "checks": 780, "expected": 780, "missing": 0})
+
+        degraded_out = (
+            "@@SELFTEST_COVERAGE groups=34 checks=719 expected=780 missing=61(claimed 61 / degraded 0 / silent 0)\n"
+        )
+        dcov = sa.parse_selftest_coverage(degraded_out)
+        self.assertIsNotNone(dcov)
+        assert dcov is not None
+        self.assertEqual(dcov["missing"], 61)
+        self.assertNotEqual(dcov["checks"], dcov["expected"])
+        self.assertIsNone(sa.parse_selftest_coverage("no coverage line here"))
+
+
+if __name__ == "__main__":
+    unittest.main()
