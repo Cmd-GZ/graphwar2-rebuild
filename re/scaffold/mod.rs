@@ -28,6 +28,8 @@ pub mod history_probe;
 #[cfg(not(feature = "player-build"))]
 pub mod level_catalog;
 #[cfg(not(feature = "player-build"))]
+pub(crate) mod live_client_diagnostics;
+#[cfg(not(feature = "player-build"))]
 pub mod offline_evolution;
 #[cfg(not(feature = "player-build"))]
 pub mod offline_game_rules;

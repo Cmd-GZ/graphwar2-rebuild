@@ -1,0 +1,72 @@
+//! Dev-only pure-observation diagnostics sidecar for `LiveGameClient`, excluded from `player-build`.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+
+#[derive(Default)]
+pub(crate) struct LiveClientDiagnostics {
+    pub(crate) frames_received: u64,
+    pub(crate) frames_sent: u64,
+    pub(crate) state_sync_seen: HashSet<u16>,
+    pub(crate) event_counts: HashMap<String, u32>,
+    pub(crate) last_function_points: Option<(u32, f64, f64, f64)>,
+    pub(crate) last_corrected_function: String,
+    pub(crate) effect_spawn_counts: HashMap<String, u32>,
+    pub(crate) last_effect_pos: Option<(f64, f64)>,
+    pub(crate) last_fired_expression: String,
+    pub(crate) last_fired_soldier: Option<u32>,
+    pub(crate) current_obstacles: Vec<(f64, f64, f64)>,
+}
+
+impl LiveClientDiagnostics {
+    /// Clears the seven per-shot, obstacle, and effect caches on replay rewind while
+    /// keeping cumulative frame, event, and state-sync counters intact.
+    pub(crate) fn reset_for_replay_rewind(&mut self) {
+        self.last_fired_expression.clear();
+        self.last_fired_soldier = None;
+        self.last_function_points = None;
+        self.last_corrected_function.clear();
+        self.effect_spawn_counts.clear();
+        self.last_effect_pos = None;
+        self.current_obstacles.clear();
+    }
+}
+
+thread_local! {
+    static LIVE_CLIENT_DIAG: RefCell<HashMap<usize, LiveClientDiagnostics>> =
+        RefCell::new(HashMap::new());
+}
+
+pub(crate) fn init(key: usize) {
+    LIVE_CLIENT_DIAG.with(|map| {
+        map.borrow_mut().insert(key, LiveClientDiagnostics::default());
+    });
+}
+
+pub(crate) fn remove(key: usize) {
+    let _ = LIVE_CLIENT_DIAG.try_with(|map| {
+        if let Ok(mut guard) = map.try_borrow_mut() {
+            guard.remove(&key);
+        }
+    });
+}
+
+pub(crate) fn with<R>(key: usize, f: impl FnOnce(&LiveClientDiagnostics) -> R) -> Option<R> {
+    LIVE_CLIENT_DIAG.with(|map| map.borrow().get(&key).map(f))
+}
+
+pub(crate) fn with_mut<R>(key: usize, f: impl FnOnce(&mut LiveClientDiagnostics) -> R) -> R {
+    LIVE_CLIENT_DIAG.with(|map| {
+        let mut guard = map.borrow_mut();
+        let entry = guard.entry(key).or_default();
+        f(entry)
+    })
+}
+
+pub(crate) fn reset_for_replay_rewind(key: usize) {
+    with_mut(key, LiveClientDiagnostics::reset_for_replay_rewind);
+}
+
+pub(crate) fn entry_count() -> usize {
+    LIVE_CLIENT_DIAG.with(|map| map.borrow().len())
+}

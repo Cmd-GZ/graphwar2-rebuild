@@ -270,13 +270,13 @@ fn live_bot_turns_use_the_queue_and_independent_receivers() {
         assert!(pump_until(&mut [&mut host], 4000, |cs| {
             cs[0].turn_mode() == TurnMode::SimultaneousTurns && cs[0].function_mode() == mode
                 && bots.borrow().len() == 2 && cs[0].player_names_map().len() >= 3
-        }), "missing BotAdded or identity messages, {:?}", host.event_counts);
+        }), "missing BotAdded or identity messages, {:?}", host.event_counts());
         assert!(host.send_start_game());
         assert!(pump_until(&mut [&mut host], 4000, |cs| {
             cs[0].game_state() == GameState::WaitingForFunctions
                 && cs[0].active_local_human_turn().is_some()
                 && cs[0].current_turn_soldiers().len() == 3
-        }), "missing turns, {:?}", host.event_counts);
+        }), "missing turns, {:?}", host.event_counts());
         let soldiers = host.module::<SoldierTable>();
         let owners: Vec<_> = host.current_turn_soldiers().into_iter()
             .map(|s| (soldiers.borrow().get_soldier_owner(s).unwrap(), s)).collect();
@@ -298,9 +298,9 @@ fn live_bot_turns_use_the_queue_and_independent_receivers() {
         assert!(host.send_function_fire("0"));
         let history = host.module::<FunctionHistoryRecorder>();
         assert!(pump_until(&mut [&mut host], 5000, |cs| {
-            cs[0].event_counts.get("FunctionPoints").copied().unwrap_or(0) >= 3
+            cs[0].event_count("FunctionPoints") >= 3
                 && history.borrow().entries().len() >= 3
-        }), "missing grouped results in {mode:?}, {:?}", host.event_counts);
+        }), "missing grouped results in {mode:?}, {:?}", host.event_counts());
         for (player, soldier) in owners {
             assert!(history.borrow().entries().iter().any(|row| {
                 row.player_id == player && row.soldier_id == soldier
@@ -348,10 +348,10 @@ fn connection_id_and_bot_worker_belong_to_the_target_peer() {
     }));
     assert!(peer.players_snapshot().iter().any(|p| p.player_id == bot.player_id));
     assert!(!peer.module::<ComputerPlayers>().borrow().is_computer_player(bot.player_id));
-    assert_eq!(owner.event_counts.get("BotAdded"), Some(&1));
-    assert_eq!(peer.event_counts.get("BotAdded"), None);
-    assert_eq!(owner.event_counts.get("NewConnection"), Some(&1));
-    assert_eq!(peer.event_counts.get("NewConnection"), Some(&1));
+    assert_eq!(owner.event_counts().get("BotAdded"), Some(&1));
+    assert_eq!(peer.event_counts().get("BotAdded"), None);
+    assert_eq!(owner.event_counts().get("NewConnection"), Some(&1));
+    assert_eq!(peer.event_counts().get("NewConnection"), Some(&1));
     peer.disconnect();
     owner.disconnect();
     server.stop();
@@ -380,7 +380,7 @@ fn multiplayer_terrain(seed: Option<[u8; 32]>) -> [Vec<[u64; 3]>; 2] {
     }));
 
     let mut terrains = [Vec::new(), Vec::new()];
-    let starts = |c: &LiveGameClient| c.event_counts.get("GameNameInfo").copied().unwrap_or(0);
+    let starts = |c: &LiveGameClient| c.event_count("GameNameInfo");
     for (round, obstacles) in terrains.iter_mut().enumerate() {
         let before = [starts(&host), starts(&peer)];
         let mut received = [Vec::new(), Vec::new()];
@@ -410,7 +410,7 @@ fn multiplayer_terrain(seed: Option<[u8; 32]>) -> [Vec<[u64; 3]>; 2] {
                 starts(c) > before[i] && c.game_state() == GameState::WaitingForFunctions
                     && c.entities_snapshot().len() >= 2 && !received[i].is_empty()
             })
-        }), "round {round}, host {:?}, peer {:?}", host.event_counts, peer.event_counts);
+        }), "round {round}, host {:?}, peer {:?}", host.event_counts(), peer.event_counts());
         let [local, remote] = received;
         assert_eq!(local, remote, "host and guest disagree on round {round}");
         *obstacles = local;
@@ -534,8 +534,8 @@ fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
     assert!(fired, "active client should fire successfully");
     assert!(
         pump_until(&mut [&mut host, &mut peer], 4000, |cs| {
-            cs[0].event_counts.get("FunctionPoints").copied().unwrap_or(0) >= 1
-                && cs[1].event_counts.get("FunctionPoints").copied().unwrap_or(0) >= 1
+            cs[0].event_count("FunctionPoints") >= 1
+                && cs[1].event_count("FunctionPoints") >= 1
         }),
         "both clients must receive FunctionPoints from live embedded server"
     );
@@ -545,9 +545,9 @@ fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
         let history = history.borrow();
         assert_eq!(history.entries().len(), 1, "one correction, not one row per edit");
         let entry = &history.entries()[0];
-        assert_eq!(entry.text, client.last_corrected_function);
-        assert_eq!(Some(entry.soldier_id), client.last_fired_soldier);
-        assert_eq!(client.last_fired_expression, "0");
+        assert_eq!(entry.text, client.last_corrected_function());
+        assert_eq!(Some(entry.soldier_id), client.last_fired_soldier());
+        assert_eq!(client.last_fired_expression(), "0");
         assert_eq!(client.module::<SoldierTable>()
             .borrow().get_soldier_owner(entry.soldier_id), Some(entry.player_id));
     }
@@ -666,7 +666,7 @@ fn live_replay_history_keeps_correction_across_seek_and_rewind() {
             &history.entries()[before.len()..],
             [FunctionData::new("sin(x) - 6.101", 367950, 367951)]
         );
-        assert_eq!(client.last_fired_expression, "sin(x)");
+        assert_eq!(client.last_fired_expression(), "sin(x)");
         assert_eq!(client.module::<GraphwarFunctionManager>().borrow()
             .get_function_text(367951).as_deref(), Some("sin(x)"));
     }
@@ -767,7 +767,7 @@ fn live_replay_player_normal_and_diffeq_snapshot_replays() {
     let mut client = LiveGameClient::from_replay(events, None, test_profile("ReplayViewer"));
     assert!(client.is_replay());
     assert!(client.is_paused(), "replay starts paused at first checkpoint");
-    assert_eq!(client.last_fired_expression, "x+2sin(20x)");
+    assert_eq!(client.last_fired_expression(), "x+2sin(20x)");
 
     client.replay_seek_tick(2168);
     assert!(

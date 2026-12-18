@@ -3153,7 +3153,6 @@ impl GraphwarRootNode {
 
         if let Some(client) = self.live_client.as_mut() {
             client.pending_chat_messages.clear();
-            client.setup_state_dirty = false;
         }
 
         if self.live_client.is_some() {

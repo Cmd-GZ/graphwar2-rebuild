@@ -194,7 +194,7 @@ fn run(session: Session, through_backend: bool) -> bool {
             assert_eq!(event.wire_tag(), tag, "{context}");
             *dispatched.entry(format!("{event:?}")).or_default() += 1;
         }
-        assert_eq!(client.event_counts, dispatched, "{context}");
+        assert_eq!(client.event_counts(), dispatched, "{context}");
         assert_eq!(
             client.module::<GraphwarGameStateManager>().borrow().pending_fire,
             s.pending_fire,

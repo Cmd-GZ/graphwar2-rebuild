@@ -248,6 +248,41 @@ fn ui_structs_have_zero_player_build_gated_fields_and_expected_field_counts() {
 }
 
 #[test]
+fn live_game_client_has_zero_player_build_cfg_fields_and_exact_336_byte_layout() {
+    use gw2_rebuild::graphwar_game_client::live_runtime::LiveGameClient;
+
+    let src = include_str!("../../src/graphwar_game_client.rs");
+    let body = extract_struct_body(src, "LiveGameClient");
+    assert!(
+        !body.contains("cfg(not(feature = \"player-build\"))"),
+        "src/graphwar_game_client.rs `LiveGameClient` must not contain `#[cfg(not(feature = \"player-build\"))]` struct fields"
+    );
+    assert!(
+        !body.contains("cfg(feature = \"player-build\")"),
+        "src/graphwar_game_client.rs `LiveGameClient` must not contain `#[cfg(feature = \"player-build\")]` struct fields"
+    );
+    assert_eq!(
+        count_struct_fields(body),
+        18,
+        "LiveGameClient must have exact 18 fields after Wave K (11 pure-observation moved to sidecar + 2 dead bools deleted)"
+    );
+    #[cfg(target_pointer_width = "64")]
+    {
+        assert_eq!(
+            size_of::<LiveGameClient>(),
+            0x150,
+            "LiveGameClient must be exact 336 B (0x150) in BOTH default and player-build"
+        );
+        assert_eq!(
+            size_of::<Option<LiveGameClient>>(),
+            0x150,
+            "Option<LiveGameClient> must keep exact 336 B (0x150) via Rc niche optimization"
+        );
+        assert_eq!(align_of::<LiveGameClient>(), 8);
+    }
+}
+
+#[test]
 fn ui_modules_have_no_inline_test_bodies() {
     let files: [(&str, &str); 6] = [
         ("src/graphwar_root_node.rs", include_str!("../../src/graphwar_root_node.rs")),
@@ -578,10 +613,10 @@ mod gdext_layout_truth {
         //
         // | Config (`gw2-rebuild`)      | `extra` | Measured `size_of`   | Delta vs orig `0x1708` (5896 B) | `video_writer` in Root |
         // |-----------------------------|--------:|---------------------:|--------------------------------:|------------------------|
-        // | `video-codecs` OFF, release |       0 | `0x04a8` (1192 B)    |                         -4704 B | absent (`player-build`)|
-        // | `video-codecs` OFF, debug   |       8 | `0x04c8` (1224 B)    |                         -4672 B | absent (`player-build`)|
-        // | `video-codecs` ON,  release |       0 | `0x19a8` (6568 B)    |                          +672 B | `+0x0390` (orig `+0xc8`)|
-        // | `video-codecs` ON,  debug   |       8 | `0x19c8` (6600 B)    |                          +704 B | shifted by debug RTTI  |
+        // | `video-codecs` OFF, release |       0 | `0x0378` (888 B)     |                         -5008 B | absent (`player-build`)|
+        // | `video-codecs` OFF, debug   |       8 | `0x0398` (920 B)     |                         -4976 B | absent (`player-build`)|
+        // | `video-codecs` ON,  release |       0 | `0x1878` (6264 B)    |                          +368 B | `+0x0260` (orig `+0xc8`)|
+        // | `video-codecs` ON,  debug   |       8 | `0x1898` (6296 B)    |                          +400 B | shifted by debug RTTI  |
         //
         // Strictly separate three independent layout properties for `GraphwarRootNode` and
         // `GraphwarVideoWriter` (original Linux `0x4116b2` / arm64 `0x38ce50` `0x1708` = 5896 B):
@@ -601,21 +636,21 @@ mod gdext_layout_truth {
         //     - Original Linux 2.0.60 (`0x1708` = 5896 B): `Option<GraphwarVideoWriter>` at `+0x00c8`
         //       (`+0x00c8..+0x15c8`), with `0x208` (520 B) of non-video fields (`+0x0000..+0x00c8`
         //       and `+0x15c8..+0x1708`).
-        //     - Rebuilt 64-bit release with `video-codecs` ON (`0x19a8` = 6568 B): `video_writer`
-        //       sits at `+0x0390` (`+0x0390..+0x1890`, `+0x02c8` / `+712 B` past original `+0x00c8`)
-        //       because our 29 non-video fields total `0x04a8` (1192 B, `+672 B` vs original 520 B:
-        //       inline `live_client`, inline `replay_screen_control`, richer `level_manager`,
+        //     - Rebuilt 64-bit release with `video-codecs` ON (`0x1878` = 6264 B): `video_writer`
+        //       sits at `+0x0260` (`+0x0260..+0x1760`, `+0x0198` / `+408 B` past original `+0x00c8`)
+        //       because our 29 non-video fields total `0x0378` (888 B, `+368 B` vs original 520 B:
+        //       inline `live_client` 336 B, inline `replay_screen_control`, richer `level_manager`,
         //       `broker_endpoint`, `button_tx`, `replay_path_rx`, etc.) and `repr(Rust)` orders them
         //       around `video_writer`.
         //     - Rebuilt 64-bit release `player-build` (`video-codecs` OFF): `video_writer` is absent
-        //       and `GraphwarRootNode` is `0x04a8` (1192 B).
+        //       and `GraphwarRootNode` is `0x0378` (888 B).
         //     - `GraphwarRootNode.video_writer` is `pub(super)`, so `offset_of!(GraphwarRootNode, video_writer)`
         //       is not callable from this external crate; this test verifies the real `size_of` split
-        //       between the `0x1500` writer field and the `0x04a8 + 4*extra` non-video remainder.
+        //       between the `0x1500` writer field and the `0x0378 + 4*extra` non-video remainder.
         const ORIG_ROOT_VIDEO_WRITER_SIZE: usize = 0x1500;
         const ORIG_ROOT_NON_VIDEO_SIZE: usize = ORIG_ROOT_NODE_SIZE - ORIG_ROOT_VIDEO_WRITER_SIZE;
-        const ROOT_BASE_RELEASE_SIZE: usize = 0x04a8;
-        const ROOT_WITH_VIDEO_RELEASE_SIZE: usize = 0x19a8;
+        const ROOT_BASE_RELEASE_SIZE: usize = 0x0378;
+        const ROOT_WITH_VIDEO_RELEASE_SIZE: usize = 0x1878;
         const ROOT_DIRECT_GD_FIELDS: usize = 4;
 
         // Verify the 4 direct Gd/Base fields on `GraphwarRootNode` each grow by `extra` in debug
@@ -645,7 +680,7 @@ mod gdext_layout_truth {
             assert_eq!(
                 raw_sz, ORIG_ROOT_VIDEO_WRITER_SIZE,
                 "GraphwarVideoWriter field size must match 0x1500 (5376 B); intra-field offsets are \
-                 tracked in §94.2 and Root-internal offset (+0x0390 vs orig +0x00c8) is separate"
+                 tracked in §94.2 and Root-internal offset (+0x0260 vs orig +0x00c8) is separate"
             );
             assert_eq!(align_of::<GraphwarVideoWriter>(), 8);
             assert_eq!(
@@ -682,15 +717,15 @@ mod gdext_layout_truth {
         );
 
         // Separate the non-video portion of `GraphwarRootNode` (`actual - writer_field_size`) from
-        // the `0x1500` writer field so Root's non-video +672 B release delta is never conflated
+        // the `0x1500` writer field so Root's non-video +368 B release delta is never conflated
         // with `GraphwarVideoWriter` field size.
         let non_video_actual = actual - measured_video_writer_size;
         assert_eq!(non_video_actual, ROOT_BASE_RELEASE_SIZE + ROOT_DIRECT_GD_FIELDS * extra);
         let non_video_delta_vs_orig = non_video_actual as isize - ORIG_ROOT_NON_VIDEO_SIZE as isize;
         assert_eq!(
             non_video_delta_vs_orig,
-            672 + (ROOT_DIRECT_GD_FIELDS * extra) as isize,
-            "non-video Root fields must honestly report +672 B release / +704 B debug vs original 0x208 (520 B)"
+            368 + (ROOT_DIRECT_GD_FIELDS * extra) as isize,
+            "non-video Root fields must honestly report +368 B release / +400 B debug vs original 0x208 (520 B)"
         );
 
         // Record and assert the honest signed total delta against original `0x1708` (5896 B) using
@@ -698,20 +733,20 @@ mod gdext_layout_truth {
         let delta_vs_orig = actual as isize - ORIG_ROOT_NODE_SIZE as isize;
         match (has_codecs, extra) {
             (true, 8) => {
-                assert_eq!(actual, ROOT_WITH_VIDEO_RELEASE_SIZE + ROOT_DIRECT_GD_FIELDS * 8); // 0x19c8 = 6600 B
-                assert_eq!(delta_vs_orig, 704);
+                assert_eq!(actual, ROOT_WITH_VIDEO_RELEASE_SIZE + ROOT_DIRECT_GD_FIELDS * 8); // 0x1898 = 6296 B
+                assert_eq!(delta_vs_orig, 400);
             }
             (true, 0) => {
-                assert_eq!(actual, ROOT_WITH_VIDEO_RELEASE_SIZE); // 0x19a8 = 6568 B (`video_writer` at +0x0390, not +0x00c8)
-                assert_eq!(delta_vs_orig, 672);
+                assert_eq!(actual, ROOT_WITH_VIDEO_RELEASE_SIZE); // 0x1878 = 6264 B (`video_writer` at +0x0260, not +0x00c8)
+                assert_eq!(delta_vs_orig, 368);
             }
             (false, 8) => {
-                assert_eq!(actual, ROOT_BASE_RELEASE_SIZE + ROOT_DIRECT_GD_FIELDS * 8); // 0x04c8 = 1224 B (`video_writer` absent)
-                assert_eq!(delta_vs_orig, -4672);
+                assert_eq!(actual, ROOT_BASE_RELEASE_SIZE + ROOT_DIRECT_GD_FIELDS * 8); // 0x0398 = 920 B (`video_writer` absent)
+                assert_eq!(delta_vs_orig, -4976);
             }
             (false, 0) => {
-                assert_eq!(actual, ROOT_BASE_RELEASE_SIZE); // 0x04a8 = 1192 B (`player-build`, `video_writer` absent)
-                assert_eq!(delta_vs_orig, -4704);
+                assert_eq!(actual, ROOT_BASE_RELEASE_SIZE); // 0x0378 = 888 B (`player-build`, `video_writer` absent)
+                assert_eq!(delta_vs_orig, -5008);
             }
             (codecs, other_extra) => panic!(
                 "unexpected gdext RawGd extra={other_extra} (dep_video_codecs={codecs}, actual={actual})"

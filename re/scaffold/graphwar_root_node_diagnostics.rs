@@ -1975,8 +1975,8 @@ impl GraphwarRootNode {
         );
         d.set("winner_byte", i64::from(client.winner_byte()));
         d.set("mirror_x", client.mirror_x());
-        d.set("frames_sent", client.frames_sent as i64);
-        d.set("frames_received", client.frames_received as i64);
+        d.set("frames_sent", client.frames_sent() as i64);
+        d.set("frames_received", client.frames_received() as i64);
         d.set("server_port", i64::from(self.backend.borrow().local_server_port().unwrap_or_default()));
         d.set("can_fire", client.active_local_human_turn().is_some());
         d.set("state_sync_count", client.state_sync_progress() as i64);
@@ -1987,17 +1987,20 @@ impl GraphwarRootNode {
                 .map(|p| p.borrow().show_names())
                 .unwrap_or(true),
         );
+        let last_fired_expression = client.last_fired_expression();
         d.set(
             "last_fired_expression",
-            &GString::from(client.last_fired_expression.as_str()),
+            &GString::from(last_fired_expression.as_str()),
         );
+        let last_corrected_function = client.last_corrected_function();
         d.set(
             "last_corrected_function",
-            &GString::from(client.last_corrected_function.as_str()),
+            &GString::from(last_corrected_function.as_str()),
         );
-        d.set("obstacle_count", client.current_obstacles.len() as i64);
+        let current_obstacles = client.current_obstacles();
+        d.set("obstacle_count", current_obstacles.len() as i64);
         let mut obs_arr = VarArray::new();
-        for &(ox, oy, orad) in &client.current_obstacles {
+        for &(ox, oy, orad) in &current_obstacles {
             let mut od = VarDictionary::new();
             od.set("x", ox);
             od.set("y", oy);
@@ -2007,21 +2010,21 @@ impl GraphwarRootNode {
         d.set("obstacles", &obs_arr);
 
         let mut ev_counts = VarDictionary::new();
-        for (k, &v) in &client.event_counts {
+        for (k, v) in client.event_counts() {
             ev_counts.set(k.as_str(), i64::from(v));
         }
         d.set("event_counts", &ev_counts);
 
         let mut eff_counts = VarDictionary::new();
-        for (k, &v) in &client.effect_spawn_counts {
+        for (k, v) in client.effect_spawn_counts() {
             eff_counts.set(k.as_str(), i64::from(v));
         }
         d.set("effect_counts", &eff_counts);
-        if let Some((ex, ey)) = client.last_effect_pos {
+        if let Some((ex, ey)) = client.last_effect_pos() {
             d.set("last_effect_x", ex);
             d.set("last_effect_y", ey);
         }
-        if let Some((owner_id, sx, sy, ex)) = client.last_function_points {
+        if let Some((owner_id, sx, sy, ex)) = client.last_function_points() {
             let mut fp_d = VarDictionary::new();
             fp_d.set("owner_id", i64::from(owner_id));
             fp_d.set("start_x", sx);
