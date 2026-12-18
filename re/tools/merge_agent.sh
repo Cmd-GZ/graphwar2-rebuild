@@ -5,7 +5,7 @@
 # - 合并前拒绝脏索引、脏工作区、已有 MERGE_HEAD、未解冲突、非法基线与 no-op 合并；
 # - 绝不自动 `git checkout --ours` 覆盖文档或静默重写生成台账；
 # - 任何必需检查脚本缺失或非零退出均立即终止，绝不使用 `|| true` 吞错；
-# - 绝不使用 `git add -A` 或 `-c user.name=...`，`--stage` 仅接受显式字面相对文件路径（拒绝目录、通配符与 pathspec 魔法）；
+# - 绝不使用 `git add -A` 或 `-c user.name=...`，`--stage` 仅接受显式字面相对文件路径（拒绝目录、目录符号链接、穿越符号链接子路径、通配符与 pathspec 魔法；显式仓库相对文件符号链接按 120000 链接对象本身暂存，不沿链接递归）；
 # - 全程使用 `core.quotePath=false` + NUL 分隔（`-z`）+ `--no-renames` 核对变更，保留已暂存删除/改名，并在提交前复核最终索引；
 # - 使用 `mktemp` 临时文件并在退出时清理，不使用共享 `/tmp/merge_out.txt`。
 #
@@ -236,11 +236,53 @@ read_nul_records() {
   return "$_rc"
 }
 
+reject_stage_symlink_ancestors() {
+  local p="$1"
+  local phase="${2:-pre-merge}"
+  local parent="${p%/*}"
+  if [ "$parent" = "$p" ]; then
+    return 0
+  fi
+  local rest="$parent"
+  local cur=""
+  local seg=""
+  while [ -n "$rest" ]; do
+    if [[ "$rest" == */* ]]; then
+      seg="${rest%%/*}"
+      rest="${rest#*/}"
+    else
+      seg="$rest"
+      rest=""
+    fi
+    cur="${cur:+$cur/}$seg"
+    if [ -L "$cur" ]; then
+      echo "✗ --stage 路径经过符号链接目录 '$cur'，拒绝经由符号链接暂存子路径：'$p'" >&2
+      if [ "$phase" = "post-merge" ]; then
+        git merge --abort >&2
+      fi
+      exit 2
+    fi
+  done
+}
+
 reject_stage_nonfile_on_disk() {
+  local phase="${1:-pre-merge}"
   local p
   for p in "${STAGE_PATHS[@]}"; do
-    if [ -e "$p" ] && [ ! -L "$p" ] && [ ! -f "$p" ]; then
+    reject_stage_symlink_ancestors "$p" "$phase"
+    if [ -L "$p" ]; then
+      if [ -d "$p" ]; then
+        echo "✗ --stage 路径是指向目录的符号链接，拒绝目录级符号链接：'$p'" >&2
+        if [ "$phase" = "post-merge" ]; then
+          git merge --abort >&2
+        fi
+        exit 2
+      fi
+    elif [ -e "$p" ] && [ ! -f "$p" ]; then
       echo "✗ --stage 路径指向目录或非常规文件，拒绝目录级暂存（仅接受逐个字面文件路径）：'$p'" >&2
+      if [ "$phase" = "post-merge" ]; then
+        git merge --abort >&2
+      fi
       exit 2
     fi
   done
@@ -399,7 +441,17 @@ fi
 echo "== 3/5 可选 docs/06 插节（不自动覆盖文档） =="
 if [ -n "$TITLE_MATCH" ]; then
   require_file "re/tools/doc06_insert.py"
-  python3 re/tools/doc06_insert.py --from-ref "$TARGET_SHA" --title-match "$TITLE_MATCH"
+  doc06_rc=0
+  if python3 re/tools/doc06_insert.py --from-ref "$TARGET_SHA" --base-ref "$BASE_SHA" --title-match "$TITLE_MATCH"; then
+    doc06_rc=0
+  else
+    doc06_rc=$?
+  fi
+  if [ "$doc06_rc" -ne 0 ]; then
+    echo "✗ doc06_insert.py 失败（exit $doc06_rc），中止本次未提交合并以清理 MERGE_HEAD" >&2
+    git merge --abort >&2
+    exit "$doc06_rc"
+  fi
 else
   echo "（未给 --title-match，跳过插节）"
 fi
@@ -424,7 +476,7 @@ python3 re/tools/docsec.py check re/docs/16-client.md
 python3 re/tools/check_doc_refs.py
 
 echo "== 5/5 显式审阅路径暂存与提交 =="
-reject_stage_nonfile_on_disk
+reject_stage_nonfile_on_disk post-merge
 
 read_nul_records POST_TRACKED_UNDER_STAGE \
   git --literal-pathspecs -c core.quotePath=false ls-files -z -- "${STAGE_DIR_PREFIXES[@]}"
@@ -463,7 +515,11 @@ for p in "${STAGE_PATHS[@]}"; do
   if in_array "$p" ${UNSTAGED_PATHS[@]+"${UNSTAGED_PATHS[@]}"}; then
     PATHS_TO_ADD+=("$p")
   elif in_array "$p" ${UNTRACKED_PATHS[@]+"${UNTRACKED_PATHS[@]}"}; then
-    if [ -f "$p" ] || [ -L "$p" ]; then
+    if [ -L "$p" ] && [ -d "$p" ]; then
+      echo "✗ --stage 路径是指向目录的符号链接，拒绝目录级符号链接：'$p'" >&2
+      git merge --abort >&2
+      exit 2
+    elif [ -f "$p" ] || [ -L "$p" ]; then
       PATHS_TO_ADD+=("$p")
       EXPECTED_ADDED_UNTRACKED+=("$p")
     else

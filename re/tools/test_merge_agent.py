@@ -29,6 +29,7 @@ from pathlib import Path
 TOOLS_DIR = Path(__file__).resolve().parent
 MERGE_SCRIPT = TOOLS_DIR / "merge_agent.sh"
 MERGE_CHECK_SCRIPT = TOOLS_DIR / "merge_check.py"
+DOC06_INSERT_SCRIPT = TOOLS_DIR / "doc06_insert.py"
 
 BASE_BRANCH = "gemini"
 BASE_SHA = "4b4333d8c255690f90a5241fd44810dc4a14e08e"
@@ -161,6 +162,11 @@ if len(args) >= 6 and args[:5] == ["--literal-pathspecs", "-c", "core.quotePath=
 
 if len(args) >= 8 and args[:6] == ["--literal-pathspecs", "-c", "core.quotePath=false", "ls-tree", "-r", "--name-only"]:
     write_nul(cfg.get("target_dir_children", ""))
+    sys.exit(0)
+
+if args == ["merge", "--abort"]:
+    state["merged"] = False
+    save_state()
     sys.exit(0)
 
 if len(args) >= 4 and args[:3] == ["merge", "--no-commit", "--no-ff"]:
@@ -566,7 +572,16 @@ class TestMergeAgent(unittest.TestCase):
                 ["git", "merge", "--no-commit", "--no-ff", TARGET_SHA],
                 ["git", "-c", "core.quotePath=false", "diff", "--name-only", "--diff-filter=U", "-z"],
                 ["git", "rev-parse", "--verify", "--quiet", "MERGE_HEAD"],
-                ["python3", "re/tools/doc06_insert.py", "--from-ref", TARGET_SHA, "--title-match", "T99"],
+                [
+                    "python3",
+                    "re/tools/doc06_insert.py",
+                    "--from-ref",
+                    TARGET_SHA,
+                    "--base-ref",
+                    BASE_SHA,
+                    "--title-match",
+                    "T99",
+                ],
                 ["python3", "re/tools/coverage_matrix.py", "--check"],
                 ["python3", "re/tools/function_coverage.py", "--check"],
                 ["python3", "re/tools/docsec.py", "check", "re/docs/06-verification.md"],
@@ -848,6 +863,8 @@ class TestMergeAgentRealGit(unittest.TestCase):
             (root / "re/tools" / noop).write_text("pass\n", encoding="utf-8")
         if doc06_script is not None:
             (root / "re/tools/doc06_insert.py").write_text(doc06_script, encoding="utf-8")
+        else:
+            shutil.copy2(DOC06_INSERT_SCRIPT, root / "re/tools/doc06_insert.py")
         for doc in ("06-verification.md", "16-client.md"):
             (root / "re/docs" / doc).write_text("fixture\n", encoding="utf-8")
 
@@ -1126,6 +1143,481 @@ class TestMergeAgentRealGit(unittest.TestCase):
             self.assertEqual(proc.returncode, 12, proc.stdout + proc.stderr)
             self.assertEqual(self._committed_paths(root, base_sha), [])
             self.assertEqual(self._git(root, "rev-parse", "HEAD"), base_sha)
+
+    def _has_merge_head(self, root: Path) -> bool:
+        return (root / ".git/MERGE_HEAD").exists()
+
+    def _ls_tree_mode(self, root: Path, path: str) -> str:
+        out = self._run_cmd(
+            root,
+            ["git", "-c", "core.quotePath=false", "ls-tree", "HEAD", "--", path],
+            check=True,
+        ).stdout.strip()
+        return out.split(" ", 1)[0] if out else "-"
+
+    def test_real_protected_chinese_paths_quotepath_true_and_false(self) -> None:
+        protected = "client/src/面板.gd"
+        for quote_path in (True, False):
+            with self.subTest(quote_path=quote_path, allowed=False):
+                root, base_sha = self._init_repo(quote_path=quote_path)
+                self._git(root, "switch", "-qc", "codex/topic")
+                (root / protected).parent.mkdir(parents=True, exist_ok=True)
+                (root / protected).write_text("# panel\n", encoding="utf-8")
+                self._git(root, "add", "--", protected)
+                self._git(root, "commit", "-qm", "add chinese protected file")
+                self._git(root, "switch", "-q", "codex/integration")
+
+                # Literal --stage MUST NOT bypass missing --allow.
+                proc = self._run_merge(root, base_sha=base_sha, stage=[protected])
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertEqual(self._git(root, "rev-parse", "HEAD"), base_sha)
+                self.assertFalse(self._has_merge_head(root))
+                self.assertEqual(self._committed_paths(root, base_sha), [])
+
+            with self.subTest(quote_path=quote_path, allowed=True):
+                root, base_sha = self._init_repo(quote_path=quote_path)
+                self._git(root, "switch", "-qc", "codex/topic")
+                (root / protected).parent.mkdir(parents=True, exist_ok=True)
+                (root / protected).write_text("# panel\n", encoding="utf-8")
+                self._git(root, "add", "--", protected)
+                self._git(root, "commit", "-qm", "add chinese protected file")
+                self._git(root, "switch", "-q", "codex/integration")
+
+                proc = self._run_merge(
+                    root,
+                    base_sha=base_sha,
+                    stage=[protected],
+                    extra=["--allow", protected],
+                )
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertEqual(self._committed_paths(root, base_sha), [protected])
+                self.assertFalse(self._has_merge_head(root))
+
+    def test_real_tab_filename_normal_and_protected(self) -> None:
+        for quote_path in (True, False):
+            with self.subTest(kind="normal", quote_path=quote_path):
+                fname = "note\tfile.txt"
+                root, base_sha = self._init_repo(
+                    initial_files={fname: "base\n"}, quote_path=quote_path
+                )
+                self._git(root, "switch", "-qc", "codex/topic")
+                (root / fname).write_text("edited\n", encoding="utf-8")
+                self._git(root, "add", "--", fname)
+                self._git(root, "commit", "-qm", "edit tab file")
+                self._git(root, "switch", "-q", "codex/integration")
+
+                proc = self._run_merge(root, base_sha=base_sha, stage=[fname])
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertEqual(self._committed_paths(root, base_sha), [fname])
+
+            with self.subTest(kind="protected", quote_path=quote_path):
+                fname = "client/src/tab\t面板.gd"
+                root, base_sha = self._init_repo(quote_path=quote_path)
+                self._git(root, "switch", "-qc", "codex/topic")
+                (root / fname).parent.mkdir(parents=True, exist_ok=True)
+                (root / fname).write_text("# tab protected\n", encoding="utf-8")
+                self._git(root, "add", "--", fname)
+                self._git(root, "commit", "-qm", "add tab protected file")
+                self._git(root, "switch", "-q", "codex/integration")
+
+                blocked = self._run_merge(root, base_sha=base_sha, stage=[fname])
+                self.assertEqual(blocked.returncode, 1, blocked.stdout + blocked.stderr)
+                self.assertEqual(self._git(root, "rev-parse", "HEAD"), base_sha)
+                self.assertFalse(self._has_merge_head(root))
+
+                allowed = self._run_merge(
+                    root,
+                    base_sha=base_sha,
+                    stage=[fname],
+                    extra=["--allow", fname],
+                )
+                self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+                self.assertEqual(self._committed_paths(root, base_sha), [fname])
+
+    def test_real_protected_move_out_into_and_same_dir_rename(self) -> None:
+        # 1) Move OUT OF protected zone: client/src/panel.gd -> moved.gd
+        for quote_path in (True, False):
+            with self.subTest(case="move-out", quote_path=quote_path):
+                root, base_sha = self._init_repo(
+                    initial_files={"client/src/panel.gd": "# panel\n" * 20},
+                    quote_path=quote_path,
+                )
+                self._git(root, "switch", "-qc", "codex/topic")
+                self._git(root, "mv", "client/src/panel.gd", "moved.gd")
+                self._git(root, "commit", "-qm", "move out of protected")
+                self._git(root, "switch", "-q", "codex/integration")
+
+                # No --allow -> must block BEFORE merge.
+                proc = self._run_merge(
+                    root, base_sha=base_sha, stage=["client/src/panel.gd", "moved.gd"]
+                )
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertEqual(self._git(root, "rev-parse", "HEAD"), base_sha)
+                self.assertFalse(self._has_merge_head(root))
+
+                # Wrong-end --allow (only destination) -> still blocked.
+                proc_wrong = self._run_merge(
+                    root,
+                    base_sha=base_sha,
+                    stage=["client/src/panel.gd", "moved.gd"],
+                    extra=["--allow", "moved.gd"],
+                )
+                self.assertEqual(proc_wrong.returncode, 1, proc_wrong.stdout + proc_wrong.stderr)
+                self.assertEqual(self._git(root, "rev-parse", "HEAD"), base_sha)
+                self.assertFalse(self._has_merge_head(root))
+
+                # Explicit --allow on protected old path -> succeeds.
+                proc_ok = self._run_merge(
+                    root,
+                    base_sha=base_sha,
+                    stage=["client/src/panel.gd", "moved.gd"],
+                    extra=["--allow", "client/src/panel.gd"],
+                )
+                self.assertEqual(proc_ok.returncode, 0, proc_ok.stdout + proc_ok.stderr)
+                self.assertEqual(
+                    self._committed_paths(root, base_sha),
+                    ["client/src/panel.gd", "moved.gd"],
+                )
+
+        # 2) Move INTO protected zone: outside.gd -> client/src/面板.gd
+        with self.subTest(case="move-into-chinese"):
+            root, base_sha = self._init_repo(
+                initial_files={"outside.gd": "# outside\n" * 20}, quote_path=True
+            )
+            self._git(root, "switch", "-qc", "codex/topic")
+            (root / "client/src").mkdir(parents=True, exist_ok=True)
+            self._git(root, "mv", "outside.gd", "client/src/面板.gd")
+            self._git(root, "commit", "-qm", "move into protected")
+            self._git(root, "switch", "-q", "codex/integration")
+
+            blocked = self._run_merge(
+                root, base_sha=base_sha, stage=["outside.gd", "client/src/面板.gd"]
+            )
+            self.assertEqual(blocked.returncode, 1, blocked.stdout + blocked.stderr)
+            self.assertEqual(self._git(root, "rev-parse", "HEAD"), base_sha)
+            self.assertFalse(self._has_merge_head(root))
+
+            wrong_end = self._run_merge(
+                root,
+                base_sha=base_sha,
+                stage=["outside.gd", "client/src/面板.gd"],
+                extra=["--allow", "outside.gd"],
+            )
+            self.assertEqual(wrong_end.returncode, 1, wrong_end.stdout + wrong_end.stderr)
+            self.assertFalse(self._has_merge_head(root))
+
+            allowed = self._run_merge(
+                root,
+                base_sha=base_sha,
+                stage=["outside.gd", "client/src/面板.gd"],
+                extra=["--allow", "client/src/面板.gd"],
+            )
+            self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+            self.assertEqual(
+                self._committed_paths(root, base_sha),
+                ["client/src/面板.gd", "outside.gd"],
+            )
+
+        # 3) Same-dir rename INSIDE protected zone (single-end --allow MUST fail!)
+        for old_p, new_p in (
+            ("client/src/old.gd", "client/src/new.gd"),
+            ("client/src/面板旧.gd", "client/src/面板新.gd"),
+        ):
+            with self.subTest(case="same-dir-protected-rename", old=old_p, new=new_p):
+                root, base_sha = self._init_repo(
+                    initial_files={old_p: "# same dir\n" * 20}, quote_path=True
+                )
+                self._git(root, "switch", "-qc", "codex/topic")
+                self._git(root, "mv", old_p, new_p)
+                self._git(root, "commit", "-qm", "rename inside protected")
+                self._git(root, "switch", "-q", "codex/integration")
+
+                for extra_allow in ([], ["--allow", old_p], ["--allow", new_p]):
+                    proc = self._run_merge(
+                        root, base_sha=base_sha, stage=[old_p, new_p], extra=extra_allow
+                    )
+                    self.assertEqual(
+                        proc.returncode,
+                        1,
+                        f"expected rc=1 for allow={extra_allow!r}: {proc.stdout}\n{proc.stderr}",
+                    )
+                    self.assertEqual(self._git(root, "rev-parse", "HEAD"), base_sha)
+                    self.assertFalse(self._has_merge_head(root))
+
+                both_ok = self._run_merge(
+                    root,
+                    base_sha=base_sha,
+                    stage=[old_p, new_p],
+                    extra=["--allow", old_p, "--allow", new_p],
+                )
+                self.assertEqual(both_ok.returncode, 0, both_ok.stdout + both_ok.stderr)
+                self.assertEqual(
+                    sorted(self._committed_paths(root, base_sha)), sorted([old_p, new_p])
+                )
+
+    def test_real_copy_from_protected_not_flagged_as_deleted(self) -> None:
+        body = "# shared widget script\n" * 40
+        for renames_cfg in (None, "copies"):
+            with self.subTest(case="copy-out-untouched-source", diff_renames=renames_cfg):
+                root, base_sha = self._init_repo(
+                    initial_files={"client/src/panel.gd": body}, quote_path=True
+                )
+                if renames_cfg:
+                    self._git(root, "config", "--local", "diff.renames", renames_cfg)
+                self._git(root, "switch", "-qc", "codex/topic")
+                (root / "copied.gd").write_text(body, encoding="utf-8")
+                self._git(root, "add", "--", "copied.gd")
+                self._git(root, "commit", "-qm", "copy protected file outside")
+                self._git(root, "switch", "-q", "codex/integration")
+
+                proc = self._run_merge(root, base_sha=base_sha, stage=["copied.gd"])
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertEqual(self._committed_paths(root, base_sha), ["copied.gd"])
+                self.assertTrue((root / "client/src/panel.gd").is_file())
+
+        with self.subTest(case="copy-into-protected-still-blocked"):
+            root, base_sha = self._init_repo(
+                initial_files={"outside.gd": body}, quote_path=True
+            )
+            self._git(root, "config", "--local", "diff.renames", "copies")
+            self._git(root, "switch", "-qc", "codex/topic")
+            (root / "client/src").mkdir(parents=True, exist_ok=True)
+            (root / "client/src/copied.gd").write_text(body, encoding="utf-8")
+            self._git(root, "add", "--", "client/src/copied.gd")
+            self._git(root, "commit", "-qm", "copy into protected")
+            self._git(root, "switch", "-q", "codex/integration")
+
+            blocked = self._run_merge(
+                root, base_sha=base_sha, stage=["client/src/copied.gd"]
+            )
+            self.assertEqual(blocked.returncode, 1, blocked.stdout + blocked.stderr)
+            self.assertEqual(self._git(root, "rev-parse", "HEAD"), base_sha)
+            self.assertFalse(self._has_merge_head(root))
+
+            allowed = self._run_merge(
+                root,
+                base_sha=base_sha,
+                stage=["client/src/copied.gd"],
+                extra=["--allow", "client/src/copied.gd"],
+            )
+            self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+            self.assertEqual(
+                self._committed_paths(root, base_sha), ["client/src/copied.gd"]
+            )
+
+    def test_real_title_match_idempotent_and_failure_modes(self) -> None:
+        doc = "re/docs/06-verification.md"
+        base_doc = "# Demo\n\n## 1. Base\n\nFirst.\n"
+
+        # 1) Clean idempotent merge keeps 1 section, rc=0, committed, no MERGE_HEAD.
+        with self.subTest("clean-idempotent-merge"):
+            root, base_sha = self._init_repo(initial_files={doc: base_doc})
+            self._git(root, "switch", "-qc", "codex/topic")
+            (root / doc).write_text(
+                base_doc + "\n## 2. New section\n\nSecond.\n", encoding="utf-8"
+            )
+            self._git(root, "add", "--", doc)
+            self._git(root, "commit", "-qm", "add new section")
+            self._git(root, "switch", "-q", "codex/integration")
+
+            proc = self._run_merge(
+                root,
+                base_sha=base_sha,
+                stage=[doc],
+                extra=["--title-match", "New section"],
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertNotEqual(self._git(root, "rev-parse", "HEAD"), base_sha)
+            self.assertFalse(self._has_merge_head(root))
+            self.assertEqual((root / doc).read_text(encoding="utf-8").count("New section"), 1)
+
+        # 2) Missing section fails non-zero and aborts MERGE_HEAD.
+        with self.subTest("missing-section-aborts"):
+            root, base_sha = self._init_repo(initial_files={doc: base_doc})
+            self._git(root, "switch", "-qc", "codex/topic")
+            (root / doc).write_text(
+                base_doc + "\n## 2. Actual section\n\nSecond.\n", encoding="utf-8"
+            )
+            self._git(root, "add", "--", doc)
+            self._git(root, "commit", "-qm", "add actual section")
+            self._git(root, "switch", "-q", "codex/integration")
+
+            for pattern in ("Nonexistent", "Base"):
+                proc = self._run_merge(
+                    root,
+                    base_sha=base_sha,
+                    stage=[doc],
+                    extra=["--title-match", pattern],
+                )
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertEqual(self._git(root, "rev-parse", "HEAD"), base_sha)
+                self.assertFalse(self._has_merge_head(root))
+
+        # 3) Ambiguous multiple matching added sections in source fails & aborts.
+        with self.subTest("ambiguous-source-aborts"):
+            root, base_sha = self._init_repo(initial_files={doc: base_doc})
+            self._git(root, "switch", "-qc", "codex/topic")
+            (root / doc).write_text(
+                base_doc
+                + "\n## 2. New section alpha\n\nAlpha.\n"
+                + "\n## 3. New section beta\n\nBeta.\n",
+                encoding="utf-8",
+            )
+            self._git(root, "add", "--", doc)
+            self._git(root, "commit", "-qm", "add two matching sections")
+            self._git(root, "switch", "-q", "codex/integration")
+
+            proc = self._run_merge(
+                root,
+                base_sha=base_sha,
+                stage=[doc],
+                extra=["--title-match", "New section"],
+            )
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            self.assertEqual(self._git(root, "rev-parse", "HEAD"), base_sha)
+            self.assertFalse(self._has_merge_head(root))
+
+        # 4) Differing body under same title (non-conflicting clean merge) fails & aborts.
+        with self.subTest("differing-body-same-title-aborts"):
+            padded_base = (
+                "# Demo\n\n## 1. Base\n\nLine 1.\nLine 2.\nLine 3.\nLine 4.\nLine 5.\n"
+                "\n## 2. Middle\n\nMid 1.\nMid 2.\nMid 3.\nMid 4.\nMid 5.\n"
+            )
+            root, _ = self._init_repo(initial_files={doc: padded_base})
+            self._git(root, "switch", "-qc", "codex/topic")
+            (root / doc).write_text(
+                padded_base + "\n## 3. Shared title\n\nTopic body.\n", encoding="utf-8"
+            )
+            self._git(root, "add", "--", doc)
+            self._git(root, "commit", "-qm", "topic adds shared title at end")
+            self._git(root, "switch", "-q", "codex/integration")
+            # Integration adds same title with DIFFERENT body near top so git merges cleanly.
+            int_doc = padded_base.replace(
+                "## 2. Middle",
+                "## 9. Shared title\n\nIntegration body.\n\n## 2. Middle",
+            )
+            (root / doc).write_text(int_doc, encoding="utf-8")
+            self._git(root, "add", "--", doc)
+            self._git(root, "commit", "-qm", "integration adds shared title with different body")
+            base_sha = self._git(root, "rev-parse", "HEAD")
+
+            proc = self._run_merge(
+                root,
+                base_sha=base_sha,
+                stage=[doc],
+                extra=["--title-match", "Shared title"],
+            )
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            self.assertEqual(self._git(root, "rev-parse", "HEAD"), base_sha)
+            self.assertFalse(self._has_merge_head(root))
+
+        # 5) Real Git merge conflict in 06-verification.md stops at rc=3 (never auto-resolved).
+        with self.subTest("real-merge-conflict-never-auto-resolved"):
+            root, _ = self._init_repo(initial_files={doc: base_doc})
+            self._git(root, "switch", "-qc", "codex/topic")
+            (root / doc).write_text(
+                base_doc + "\n## 2. New section\n\nTopic text.\n", encoding="utf-8"
+            )
+            self._git(root, "add", "--", doc)
+            self._git(root, "commit", "-qm", "topic section")
+            self._git(root, "switch", "-q", "codex/integration")
+            (root / doc).write_text(
+                base_doc + "\n## 2. New section\n\nIntegration text.\n", encoding="utf-8"
+            )
+            self._git(root, "add", "--", doc)
+            self._git(root, "commit", "-qm", "integration conflicting section")
+            base_sha = self._git(root, "rev-parse", "HEAD")
+
+            proc = self._run_merge(
+                root,
+                base_sha=base_sha,
+                stage=[doc],
+                extra=["--title-match", "New section"],
+            )
+            self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+            self.assertEqual(self._git(root, "rev-parse", "HEAD"), base_sha)
+
+    def test_real_symlink_policy_and_non_recursion(self) -> None:
+        # 1) Valid repo-relative file symlink committed on topic branch as mode 120000.
+        with self.subTest("valid-topic-file-symlink-120000"):
+            root, base_sha = self._init_repo(initial_files={"readme.txt": "fixture\n"})
+            self._git(root, "switch", "-qc", "codex/topic")
+            (root / "alias.txt").symlink_to("readme.txt")
+            self._git(root, "add", "--", "alias.txt")
+            self._git(root, "commit", "-qm", "add valid symlink")
+            self._git(root, "switch", "-q", "codex/integration")
+
+            proc = self._run_merge(root, base_sha=base_sha, stage=["alias.txt"])
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(self._ls_tree_mode(root, "alias.txt"), "120000")
+            self.assertEqual(self._committed_paths(root, base_sha), ["alias.txt"])
+            self.assertFalse(self._has_merge_head(root))
+
+        # 2) Explicit untracked file symlink stages ONLY the 120000 link (never target).
+        with self.subTest("untracked-file-symlink-does-not-stage-target"):
+            root, base_sha = self._init_repo()
+            self._git(root, "switch", "-qc", "codex/topic")
+            (root / "reviewed.txt").write_text("edited\n", encoding="utf-8")
+            self._git(root, "add", "--", "reviewed.txt")
+            self._git(root, "commit", "-qm", "edit reviewed")
+            self._git(root, "switch", "-q", "codex/integration")
+            (root / "notes").mkdir()
+            (root / "notes/secret.txt").write_text("untracked secret\n", encoding="utf-8")
+            (root / "alias.txt").symlink_to("notes/secret.txt")
+
+            proc = self._run_merge(
+                root, base_sha=base_sha, stage=["reviewed.txt", "alias.txt"]
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(self._ls_tree_mode(root, "alias.txt"), "120000")
+            self.assertEqual(
+                self._committed_paths(root, base_sha), ["alias.txt", "reviewed.txt"]
+            )
+            self.assertTrue((root / "notes/secret.txt").is_file())
+            self.assertEqual(self._ls_tree_mode(root, "notes/secret.txt"), "-")
+
+        # 3) Untracked directory symlink on disk rejected BEFORE merge (no recursion).
+        with self.subTest("untracked-dir-symlink-rejected-pre-merge"):
+            root, base_sha = self._init_repo()
+            self._git(root, "switch", "-qc", "codex/topic")
+            (root / "reviewed.txt").write_text("edited\n", encoding="utf-8")
+            self._git(root, "add", "--", "reviewed.txt")
+            self._git(root, "commit", "-qm", "edit reviewed")
+            self._git(root, "switch", "-q", "codex/integration")
+            (root / "notes").mkdir()
+            (root / "notes/secret.txt").write_text("secret\n", encoding="utf-8")
+            (root / "linkdir").symlink_to("notes")
+
+            proc = self._run_merge(
+                root, base_sha=base_sha, stage=["reviewed.txt", "linkdir"]
+            )
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            self.assertEqual(self._git(root, "rev-parse", "HEAD"), base_sha)
+            self.assertFalse(self._has_merge_head(root))
+
+            # Path traversing through directory symlink also rejected before merge.
+            proc_child = self._run_merge(
+                root, base_sha=base_sha, stage=["reviewed.txt", "linkdir/secret.txt"]
+            )
+            self.assertEqual(proc_child.returncode, 2, proc_child.stdout + proc_child.stderr)
+            self.assertEqual(self._git(root, "rev-parse", "HEAD"), base_sha)
+            self.assertFalse(self._has_merge_head(root))
+
+        # 4) Directory symlink committed on topic branch rejected cleanly (aborts MERGE_HEAD).
+        with self.subTest("topic-dir-symlink-rejected-and-aborted"):
+            root, base_sha = self._init_repo(
+                initial_files={"notes/tracked.txt": "inside\n"}
+            )
+            self._git(root, "switch", "-qc", "codex/topic")
+            (root / "linkdir").symlink_to("notes")
+            self._git(root, "add", "--", "linkdir")
+            self._git(root, "commit", "-qm", "add dir symlink")
+            self._git(root, "switch", "-q", "codex/integration")
+
+            proc = self._run_merge(root, base_sha=base_sha, stage=["linkdir"])
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            self.assertEqual(self._git(root, "rev-parse", "HEAD"), base_sha)
+            self.assertFalse(self._has_merge_head(root))
 
 
 if __name__ == "__main__":

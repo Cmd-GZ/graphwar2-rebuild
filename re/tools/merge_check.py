@@ -96,6 +96,18 @@ def git(repo, *args, check=True):
     return p
 
 
+def git_bytes(repo, *args, check=True):
+    """Run git and return raw stdout/stderr bytes (required for `-z` NUL-delimited records)."""
+    p = subprocess.run(
+        ["git", "-C", str(repo)] + list(args),
+        capture_output=True,
+    )
+    if check and p.returncode != 0:
+        err = (p.stderr or b"").decode("utf-8", errors="replace").strip()
+        raise EnvError("git %s 失败：%s" % (" ".join(args), err))
+    return p
+
+
 def find_repo(start):
     p = subprocess.run(
         ["git", "-C", str(start), "rev-parse", "--show-toplevel"],
@@ -149,13 +161,17 @@ SELF_RE = re.compile(
 
 def latest_report(repo, cg, reports_dir):
     """分支上最新的一份报告：先看文件名日期，再看最后一次提交时间。"""
-    out = git(repo, "ls-tree", "-r", "--name-only", cg, "--", reports_dir).stdout
-    files = [p for p in out.splitlines() if p.endswith(".md")]
+    raw = git_bytes(
+        repo, "-c", "core.quotePath=false",
+        "ls-tree", "-r", "--name-only", "-z", cg, "--", reports_dir,
+    ).stdout
+    files = [b.decode("utf-8", errors="replace") for b in raw.split(b"\x00") if b]
+    files = [p for p in files if p.endswith(".md")]
     if not files:
         return None, []
     rows = []
     for p in files:
-        r = git(repo, "log", "-1", "--format=%ct", cg, "--", p, check=False)
+        r = git(repo, "--literal-pathspecs", "log", "-1", "--format=%ct", cg, "--", p, check=False)
         ctime = int(r.stdout.strip() or 0)
         m = re.search(r"(\d{4})-(\d{2})-(\d{2})", p)
         fdate = (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else (0, 0, 0)
@@ -287,19 +303,80 @@ def is_allowed(path, allow, report_lines):
     return None
 
 
-def changed_files(repo, mb, cg):
-    p = git(repo, "diff", "--name-status", "-M", "--no-color", "%s..%s" % (mb, cg))
+def parse_name_status_z(raw):
+    """Parse NUL-delimited `git diff --name-status -z` bytes into `(status, path, old_path)`.
+
+    - For `R*` (rename) and `C*` (copy), Git emits `<status>\\0<old>\\0<new>\\0`; we return
+      `(status, new_path, old_path)`.
+    - For single-path statuses (`A`, `M`, `D`, `T`, `U`, ...), Git emits `<status>\\0<path>\\0`;
+      we return `(status, path, None)`.
+    """
+    if not raw:
+        return []
+    tokens = raw.split(b"\x00")
+    if tokens and tokens[-1] == b"":
+        tokens.pop()
     rows = []
-    for ln in p.stdout.splitlines():
-        if not ln.strip():
+    i = 0
+    n = len(tokens)
+    while i < n:
+        st = tokens[i].decode("utf-8", errors="replace")
+        i += 1
+        if not st:
             continue
-        parts = ln.split("\t")
-        st = parts[0]
         if st[:1] in ("R", "C"):
-            rows.append((st, parts[2], parts[1]))
+            if i + 1 >= n:
+                raise EnvError("git diff --name-status -z 记录截断（status=%s）" % st)
+            old_p = tokens[i].decode("utf-8", errors="replace")
+            new_p = tokens[i + 1].decode("utf-8", errors="replace")
+            i += 2
+            rows.append((st, new_p, old_p))
         else:
-            rows.append((st, parts[1], None))
+            if i >= n:
+                raise EnvError("git diff --name-status -z 记录截断（status=%s）" % st)
+            p = tokens[i].decode("utf-8", errors="replace")
+            i += 1
+            rows.append((st, p, None))
     return rows
+
+
+def changed_files(repo, mb, cg):
+    p = git_bytes(
+        repo, "-c", "core.quotePath=false",
+        "diff", "--name-status", "-M", "--no-color", "-z", mb, cg, "--",
+    )
+    return parse_name_status_z(p.stdout)
+
+
+def affected_paths_for_row(st, path, old_path):
+    """Return `[(affected_path, status_label), ...]` that protected-path policy must check.
+
+    - Rename (`R*`): check BOTH `old_path` (moved out) and `path` (moved in).
+    - Copy (`C*`): check ONLY `path` (destination); untouched `old_path` is not deleted/modified.
+    - Other statuses (`A`, `M`, `D`, `T`, ...): check `path`.
+    """
+    if st[:1] == "R" and old_path:
+        if old_path == path:
+            return [(path, st)]
+        return [
+            (old_path, "%s 源路径→%s" % (st, path)),
+            (path, "%s 目标路径←%s" % (st, old_path)),
+        ]
+    return [(path, st)]
+
+
+def collect_forbidden_hits(rows, allow, report_lines):
+    """Collect protected-path hits `(path, why, allowed_reason_or_none, status_label)`."""
+    hits = []
+    for st, p, old in rows:
+        for target_path, st_label in affected_paths_for_row(st, p, old):
+            for rx, why in FORBIDDEN:
+                if not rx.search(target_path):
+                    continue
+                # 目录级禁区（client/src/**）按文件逐个判，方便精确声明
+                hits.append((target_path, why, is_allowed(target_path, allow, report_lines), st_label))
+                break
+    return hits
 
 
 GROUP_ORDER = ["src", "client", "docs", "fixtures", "tools", "tests", "examples",
@@ -323,15 +400,15 @@ def section_b(repo, mb, cg, args, report_lines, state):
     counts = {}
     for st, p, _o in rows:
         g = group_of(p)
-        c = counts.setdefault(g, {"A": 0, "M": 0, "D": 0, "R": 0, "other": 0})
+        c = counts.setdefault(g, {"A": 0, "M": 0, "D": 0, "R": 0, "C": 0, "other": 0})
         key = st[:1]
-        c[key if key in ("A", "M", "D") else ("R" if key == "R" else "other")] += 1
+        c[key if key in ("A", "M", "D", "R", "C") else "other"] += 1
     for g in order:
         if g not in counts:
             continue
         c = counts[g]
         bits = ["%s %d" % ({"A": "新增", "M": "改", "D": "删", "R": "改名",
-                            "other": "其它"}[k], v)
+                            "C": "复制", "other": "其它"}[k], v)
                 for k, v in c.items() if v]
         print("  %-10s %3d 个（%s）" % (g + "/", sum(c.values()), " / ".join(bits)))
         if args.verbose:
@@ -339,15 +416,9 @@ def section_b(repo, mb, cg, args, report_lines, state):
                 if group_of(p) == g:
                     print(paint("      %-3s %s%s" % (st, p, "  ← " + old if old else ""), DIM))
 
-    # 禁区
-    blockers, hits = [], []
-    for st, p, _old in rows:
-        for rx, why in FORBIDDEN:
-            if not rx.search(p):
-                continue
-            # 目录级禁区（client/src/**）按文件逐个判，方便精确声明
-            hits.append((p, why, is_allowed(p, args.allow, report_lines), st))
-            break
+    # 禁区（对改名同时检查旧路径与新路径；复制仅检查目标路径，不误报未改动源路径）
+    blockers = []
+    hits = collect_forbidden_hits(rows, args.allow, report_lines)
     if hits:
         print()
         for p, why, how, st in hits:
@@ -416,23 +487,73 @@ def match_allow_large(path, patterns):
     return None
 
 
-def blob_sizes(repo, ref):
+def parse_ls_tree_l_z(raw):
+    """Parse NUL-delimited `git ls-tree -r -l -z` bytes into `{path: size_bytes}`."""
     sizes = {}
-    for ln in git(repo, "ls-tree", "-r", "-l", ref).stdout.splitlines():
-        meta, _, path = ln.partition("\t")
-        f = meta.split()
+    if not raw:
+        return sizes
+    for rec in raw.split(b"\x00"):
+        if not rec:
+            continue
+        meta_b, sep, path_b = rec.partition(b"\t")
+        if not sep:
+            continue
+        f = meta_b.split()
         if len(f) >= 4 and f[3].isdigit():
-            sizes[path] = int(f[3])
+            sizes[path_b.decode("utf-8", errors="replace")] = int(f[3])
     return sizes
 
 
-def git_binary_paths(repo, mb, cg):
+def blob_sizes(repo, ref):
+    raw = git_bytes(
+        repo, "-c", "core.quotePath=false", "ls-tree", "-r", "-l", "-z", ref,
+    ).stdout
+    return parse_ls_tree_l_z(raw)
+
+
+def parse_numstat_binary_z(raw):
+    """Parse NUL-delimited `git diff --numstat -z` bytes and return binary paths.
+
+    Normal record: `<added>\\t<deleted>\\t<path>\\0` (path may contain tabs/newlines/UTF-8).
+    Rename/copy record: `<added>\\t<deleted>\\t\\0<old_path>\\0<new_path>\\0`.
+    """
     out = set()
-    for ln in git(repo, "diff", "--numstat", "-M", "%s..%s" % (mb, cg)).stdout.splitlines():
-        parts = ln.split("\t")
-        if len(parts) >= 3 and parts[0] == "-" and parts[1] == "-":
-            out.add(parts[2])
+    if not raw:
+        return out
+    tokens = raw.split(b"\x00")
+    if tokens and tokens[-1] == b"":
+        tokens.pop()
+    i = 0
+    n = len(tokens)
+    while i < n:
+        rec = tokens[i]
+        i += 1
+        if not rec:
+            continue
+        parts = rec.split(b"\t", 2)
+        if len(parts) != 3:
+            continue
+        added_b, deleted_b, path_b = parts
+        if path_b == b"":
+            if i + 1 >= n:
+                raise EnvError("git diff --numstat -z 记录截断")
+            _old_b = tokens[i]
+            new_b = tokens[i + 1]
+            i += 2
+            target_path = new_b.decode("utf-8", errors="replace")
+        else:
+            target_path = path_b.decode("utf-8", errors="replace")
+        if added_b == b"-" and deleted_b == b"-":
+            out.add(target_path)
     return out
+
+
+def git_binary_paths(repo, mb, cg):
+    raw = git_bytes(
+        repo, "-c", "core.quotePath=false",
+        "diff", "--numstat", "-M", "-z", mb, cg, "--",
+    ).stdout
+    return parse_numstat_binary_z(raw)
 
 
 def _fmt_kb(size):
@@ -441,7 +562,11 @@ def _fmt_kb(size):
 
 def section_c(repo, mb, cg, rows, args, state):
     head("C", "污染检查（大文件三档 / 二进制 / dispatch）")
-    added = [p for st, p, _o in rows if st.startswith("A")]
+    added = [
+        p for st, p, old in rows
+        if st[:1] in ("A", "C")
+        or (st[:1] == "R" and old and classify_tier(old) != classify_tier(p))
+    ]
     sizes = blob_sizes(repo, cg)
     allow_large = parse_allow_large(args.allow_large)
 
