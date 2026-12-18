@@ -262,7 +262,7 @@ impl GraphwarGameClient {
     }
 
     /// Shared 60 Hz catch-up loop invoking `pump` immediately after each due tick.
-    fn process_with(&mut self, mut pump: impl FnMut(&mut Self)) -> FrameTicks {
+    pub(crate) fn process_with(&mut self, mut pump: impl FnMut(&mut Self)) -> FrameTicks {
         let tick = self.get_module::<GraphwarTickHandler>();
         let mut frame = FrameTicks::default();
         loop {
@@ -602,7 +602,7 @@ pub mod live_runtime {
     /// Lightweight summary of inbound events observed during a frame.
     #[derive(Default)]
     #[allow(dead_code)]
-    struct ReceiveSummary {
+    pub(crate) struct ReceiveSummary {
         tags: Vec<Event>,
         expression: Option<String>,
         corrected: Option<String>,
@@ -612,7 +612,7 @@ pub mod live_runtime {
 
     #[cfg(not(feature = "player-build"))]
     impl ReceiveSummary {
-        fn observe(&mut self, event: &GraphwarEvent) {
+        pub(crate) fn observe(&mut self, event: &GraphwarEvent) {
             self.tags.push(event.event());
             match event {
                 GraphwarEvent::FunctionInfo(info) => {
@@ -633,6 +633,329 @@ pub mod live_runtime {
                 _ => {}
             }
         }
+    }
+
+    #[cfg(not(feature = "player-build"))]
+    pub(crate) fn flush_receive_summary(
+        received: &mut ReceiveSummary,
+        diag: &mut crate::_scaffold::live_client_diagnostics::LiveClientDiagnostics,
+        from_network: bool,
+    ) {
+        if from_network {
+            diag.frames_received = diag
+                .frames_received
+                .wrapping_add(received.tags.len() as u64);
+        }
+        for tag in received.tags.drain(..) {
+            diag.state_sync_seen.insert(tag.wire_tag());
+            *diag.event_counts.entry(format!("{tag:?}")).or_insert(0) += 1;
+        }
+        if let Some(expression) = received.expression.take() {
+            diag.last_fired_expression = expression;
+        }
+        if let Some(corrected) = received.corrected.take() {
+            diag.last_corrected_function = corrected;
+        }
+        if let Some(soldier) = received.soldier.take() {
+            diag.last_fired_soldier = Some(soldier);
+        }
+        if let Some(points) = received.points.take() {
+            diag.last_function_points = Some(points);
+        }
+    }
+
+    #[cfg(not(feature = "player-build"))]
+    pub(crate) fn observe_dispatched_event(
+        core: &GraphwarGameClient,
+        entry: &GraphwarEvent,
+        is_replay: bool,
+        diag: &mut crate::_scaffold::live_client_diagnostics::LiveClientDiagnostics,
+    ) {
+        match entry {
+            GraphwarEvent::LifeInfo(ge::LifeInfoEvent { entity_id, alive }) => {
+                if *alive {
+                    diag.dead_since_tick.remove(entity_id);
+                } else {
+                    let tick = core
+                        .get_module::<LifeState>()
+                        .borrow()
+                        .get_death_tick(*entity_id)
+                        .unwrap_or_else(|| {
+                            core.get_module::<GraphwarTickHandler>()
+                                .borrow()
+                                .current_tick()
+                        });
+                    diag.dead_since_tick.entry(*entity_id).or_insert(tick);
+                }
+            }
+            GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) => {
+                diag.dead_since_tick.remove(entity_id);
+            }
+            GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {}) => {
+                diag.current_obstacles.clear();
+            }
+            GraphwarEvent::AddObstacle(ge::AddObstacleEvent {
+                pos_x,
+                pos_y,
+                radius,
+            }) => {
+                diag.current_obstacles.push((*pos_x, *pos_y, *radius));
+            }
+            GraphwarEvent::EffectInfo(ge::EffectInfoEvent {
+                effect_id,
+                pos_x,
+                pos_y,
+                effect_type,
+                start_tick,
+            }) => {
+                *diag
+                    .effect_spawn_counts
+                    .entry(effect_type.name().to_owned())
+                    .or_insert(0) += 1;
+                diag.last_effect_pos = Some((*pos_x, *pos_y));
+                diag.pending_effect_spawns.push(LiveEffectSpawn {
+                    effect_id: *effect_id,
+                    pos_x: *pos_x,
+                    pos_y: *pos_y,
+                    effect_type: *effect_type,
+                    start_tick: *start_tick,
+                });
+            }
+            GraphwarEvent::ChatMessage(ge::ChatMessageEvent { entity_id, message }) => {
+                diag.pending_chat_messages.push((*entity_id, message.clone()));
+            }
+            event if !is_replay && event.is_client_request() => {
+                diag.frames_sent = diag.frames_sent.wrapping_add(1);
+            }
+            _ => {}
+        }
+    }
+
+    #[cfg(not(feature = "player-build"))]
+    pub(crate) fn state_sync_progress_from_diag(
+        diag: &crate::_scaffold::live_client_diagnostics::LiveClientDiagnostics,
+    ) -> usize {
+        const SYNC_EVENTS: [Event; 7] = [
+            Event::NewConnection,
+            Event::TurnModeInfo,
+            Event::GameStateInfo,
+            Event::GameNameInfo,
+            Event::AxisModeInfo,
+            Event::FunctionModeInfo,
+            Event::TimeModeInfo,
+        ];
+        SYNC_EVENTS
+            .iter()
+            .filter(|ev| diag.state_sync_seen.contains(&ev.wire_tag()))
+            .count()
+    }
+
+    #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
+    pub(crate) fn fractional_tick_from(core: &GraphwarGameClient) -> f64 {
+        let th = core.get_module::<GraphwarTickHandler>();
+        let guard = th.borrow();
+        let elapsed = guard.now().saturating_duration_since(guard.base);
+        let rem = elapsed.saturating_sub(guard.elapsed);
+        f64::from(guard.current_tick)
+            + rem.as_secs_f64() / crate::graphwar_tick_handler::tick_seconds()
+    }
+
+    #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
+    pub(crate) fn active_local_human_turn_from(
+        core: &GraphwarGameClient,
+        is_replay: bool,
+    ) -> Option<(u32, u32)> {
+        let state = core
+            .get_module::<GraphwarGameStateManager>()
+            .borrow()
+            .game_state();
+        if is_replay || state != GameState::WaitingForFunctions {
+            return None;
+        }
+        let turns = core.get_module::<TurnManager>();
+        let soldiers = core.get_module::<SoldierTable>();
+        let bots = core.get_module::<ComputerPlayers>();
+        let life = core.get_module::<LifeState>();
+        let local = core.get_module::<GraphwarLocalPlayerManager>();
+        let cur_soldiers = turns.borrow().get_current_turn_soldiers();
+        let sm = soldiers.borrow();
+        let bm = bots.borrow();
+        let lm = life.borrow();
+        let lpm = local.borrow();
+        for sid in cur_soldiers {
+            if lm.get_alive(sid) != Some(true) {
+                continue;
+            }
+            let Some(owner) = sm.get_soldier_owner(sid) else {
+                continue;
+            };
+            if bm.is_computer_player(owner) {
+                continue;
+            }
+            if lpm.is_local_player(owner) {
+                return Some((owner, sid));
+            }
+        }
+        None
+    }
+
+    #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
+    pub(crate) fn entities_snapshot_from(core: &GraphwarGameClient) -> Vec<LiveEntityRecord> {
+        let pos = core.get_module::<GraphwarPlanePosManager>();
+        let soldiers = core.get_module::<SoldierTable>();
+        let targets = core.get_module::<GraphwarTargetManager>();
+        let teams = core.get_module::<GraphwarTeamManager>();
+        let life = core.get_module::<LifeState>();
+        let names = core.get_module::<GraphwarNameManager>();
+        let graphics = core.get_module::<GraphwarGraphicsManager>();
+        let colors = core.get_module::<GraphwarColorManager>();
+
+        let sm = soldiers.borrow();
+        let tgt = targets.borrow();
+        let tm = teams.borrow();
+        let lm = life.borrow();
+        let nm = names.borrow();
+        let gm = graphics.borrow();
+        let cm = colors.borrow();
+
+        let mut out = Vec::new();
+        for (eid, coords) in pos.borrow().positions_sorted() {
+            let is_target = tgt.contains(eid);
+            let owner = sm.get_soldier_owner(eid);
+            if !is_target && owner.is_none() {
+                continue;
+            }
+            let team = match tm.get_team(eid) {
+                Some(GraphwarTeam::Team2) => 1u8,
+                _ => 0u8,
+            };
+            let alive = lm.get_alive(eid) != Some(false);
+            let look_owner = owner.unwrap_or(eid);
+            let name = if is_target {
+                String::new()
+            } else {
+                nm.get_name(eid)
+                    .or_else(|| nm.get_name(look_owner))
+                    .unwrap_or_default()
+            };
+            let (skin, face, hat) = if is_target {
+                (
+                    gm.get_skin_graphics(eid)
+                        .cloned()
+                        .unwrap_or_else(|| "target".to_string()),
+                    gm.get_face_graphics(eid).cloned().unwrap_or_default(),
+                    gm.get_hat_graphics(eid).cloned().unwrap_or_default(),
+                )
+            } else {
+                (
+                    gm.get_skin_graphics(eid)
+                        .or_else(|| gm.get_skin_graphics(look_owner))
+                        .cloned()
+                        .unwrap_or_else(|| "yellow".to_string()),
+                    gm.get_face_graphics(eid)
+                        .or_else(|| gm.get_face_graphics(look_owner))
+                        .cloned()
+                        .unwrap_or_else(|| "regular_eyes".to_string()),
+                    gm.get_hat_graphics(eid)
+                        .or_else(|| gm.get_hat_graphics(look_owner))
+                        .cloned()
+                        .unwrap_or_else(|| "soldier_helmet".to_string()),
+                )
+            };
+            let color = cm
+                .get_color(eid)
+                .or_else(|| cm.get_color(look_owner))
+                .copied()
+                .unwrap_or_else(|| {
+                    if team == 1 {
+                        GraphwarColor::new(180, 40, 40)
+                    } else {
+                        GraphwarColor::new(30, 120, 210)
+                    }
+                });
+            out.push(LiveEntityRecord {
+                entity_id: eid,
+                owner_player_id: owner,
+                is_target,
+                team,
+                pos_x: coords[0],
+                pos_y: coords[1],
+                radius: coords[2],
+                alive,
+                dead_since_tick: lm.get_death_tick(eid),
+                name,
+                skin,
+                face,
+                hat,
+                color,
+            });
+        }
+        out
+    }
+
+    #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
+    pub(crate) fn players_snapshot_from(core: &GraphwarGameClient) -> Vec<LivePlayerRecord> {
+        let pm = core.get_module::<GraphwarPlayerManager>();
+        let sm = core.get_module::<SoldierTable>();
+        let tm = core.get_module::<GraphwarTeamManager>();
+        let nm = core.get_module::<GraphwarNameManager>();
+        let gm = core.get_module::<GraphwarGraphicsManager>();
+        let cm = core.get_module::<GraphwarColorManager>();
+        let rm = core.get_module::<GraphwarRankManager>();
+        let bm = core.get_module::<ComputerPlayers>();
+
+        let players = pm.borrow();
+        let soldiers = sm.borrow();
+        let teams = tm.borrow();
+        let names = nm.borrow();
+        let graphics = gm.borrow();
+        let colors = cm.borrow();
+        let ranks = rm.borrow();
+        let bots = bm.borrow();
+
+        let mut soldier_counts: BTreeMap<u32, u8> = BTreeMap::new();
+        for (_, owner) in soldiers.pairs() {
+            let c = soldier_counts.entry(owner).or_insert(0);
+            *c = c.saturating_add(1);
+        }
+
+        let mut pids: Vec<(u32, u32)> = players.players.iter().map(|(&p, &c)| (p, c)).collect();
+        pids.sort_by_key(|&(p, _)| p);
+        let mut out = Vec::with_capacity(pids.len());
+        for (pid, cid) in pids {
+            let is_bot = bots.is_computer_player(pid)
+                || graphics
+                    .skins
+                    .get(&pid)
+                    .is_some_and(|s| s.starts_with("bot_"));
+            let bot_tier = bots
+                .get(pid)
+                .map(|b| i32::from(b.params.tier()))
+                .unwrap_or_else(|| if is_bot { 0 } else { -1 });
+            out.push(LivePlayerRecord {
+                player_id: pid,
+                connection_id: cid,
+                is_bot,
+                bot_tier,
+                team: teams.get_team(pid),
+                soldiers: soldier_counts.get(&pid).copied().unwrap_or(0),
+                name: names.get_name(pid),
+                skin: graphics.get_skin_graphics(pid).cloned(),
+                face: graphics.get_face_graphics(pid).cloned(),
+                hat: graphics.get_hat_graphics(pid).cloned(),
+                color: colors.get_color(pid).copied(),
+                rank: ranks.get_rank(pid),
+            });
+        }
+        out
+    }
+
+    #[cfg(feature = "gdext-bindings")]
+    pub(crate) fn team_overview_from(
+        core: &GraphwarGameClient,
+    ) -> crate::graphwar_draw_util::TeamOverview {
+        let container = core.modules.borrow();
+        crate::graphwar_draw_util::GraphwarDrawUtil::from_modules(&container)
     }
 
     /// Returns the number of active thread-local diagnostic sidecar entries for `LiveGameClient`.
@@ -1061,21 +1384,10 @@ pub mod live_runtime {
 
         #[cfg(not(feature = "player-build"))]
         pub fn state_sync_progress(&self) -> usize {
-            const SYNC_EVENTS: [Event; 7] = [
-                Event::NewConnection,
-                Event::TurnModeInfo,
-                Event::GameStateInfo,
-                Event::GameNameInfo,
-                Event::AxisModeInfo,
-                Event::FunctionModeInfo,
-                Event::TimeModeInfo,
-            ];
-            crate::_scaffold::live_client_diagnostics::with(self.diag_key(), |d| {
-                SYNC_EVENTS
-                    .iter()
-                    .filter(|ev| d.state_sync_seen.contains(&ev.wire_tag()))
-                    .count()
-            })
+            crate::_scaffold::live_client_diagnostics::with(
+                self.diag_key(),
+                state_sync_progress_from_diag,
+            )
             .unwrap_or(0)
         }
 
@@ -1505,27 +1817,7 @@ pub mod live_runtime {
         fn update_receive_summary(&mut self, from_network: bool) {
             let mut received = self.received.borrow_mut();
             crate::_scaffold::live_client_diagnostics::with_mut(self.diag_key(), |diag| {
-                if from_network {
-                    diag.frames_received = diag
-                        .frames_received
-                        .wrapping_add(received.tags.len() as u64);
-                }
-                for tag in received.tags.drain(..) {
-                    diag.state_sync_seen.insert(tag.wire_tag());
-                    *diag.event_counts.entry(format!("{tag:?}")).or_insert(0) += 1;
-                }
-                if let Some(expression) = received.expression.take() {
-                    diag.last_fired_expression = expression;
-                }
-                if let Some(corrected) = received.corrected.take() {
-                    diag.last_corrected_function = corrected;
-                }
-                if let Some(soldier) = received.soldier.take() {
-                    diag.last_fired_soldier = Some(soldier);
-                }
-                if let Some(points) = received.points.take() {
-                    diag.last_function_points = Some(points);
-                }
+                flush_receive_summary(&mut received, diag, from_network);
             });
         }
 
@@ -1576,87 +1868,21 @@ pub mod live_runtime {
             while let Some((entry, _)) = core.event_handler.process_next_event_if(|event| {
                 request || !matches!(event, GraphwarEvent::NewPlayerRequest(_))
             }) {
-                match entry {
-                    GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state })
-                        if !is_replay && game_state == crate::graphwar_game_state_manager::GraphwarGameState::Setup =>
+                if let GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state }) = &entry
+                {
+                    if !is_replay
+                        && *game_state
+                            == crate::graphwar_game_state_manager::GraphwarGameState::Setup
                     {
-                        self.module::<ComputerPlayers>().borrow_mut().cancel_pending();
+                        self.module::<ComputerPlayers>()
+                            .borrow_mut()
+                            .cancel_pending();
                     }
-                    // Track only committed LifeInfo transitions emitted by LifeState.
-                    #[cfg(not(feature = "player-build"))]
-                    GraphwarEvent::LifeInfo(ge::LifeInfoEvent { entity_id, alive }) => {
-                        if alive {
-                            crate::_scaffold::live_client_diagnostics::with_mut(self.diag_key(), |diag| {
-                                diag.dead_since_tick.remove(&entity_id);
-                            });
-                        } else {
-                            let tick = self.module::<LifeState>().borrow().get_death_tick(entity_id)
-                                .unwrap_or_else(|| self.current_tick());
-                            crate::_scaffold::live_client_diagnostics::with_mut(self.diag_key(), |diag| {
-                                diag.dead_since_tick.entry(entity_id).or_insert(tick);
-                            });
-                        }
-                    }
-                    #[cfg(not(feature = "player-build"))]
-                    GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) => {
-                        crate::_scaffold::live_client_diagnostics::with_mut(self.diag_key(), |diag| {
-                            diag.dead_since_tick.remove(&entity_id);
-                        });
-                    }
-                    #[cfg(not(feature = "player-build"))]
-                    GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {}) => {
-                        crate::_scaffold::live_client_diagnostics::with_mut(self.diag_key(), |diag| {
-                            diag.current_obstacles.clear();
-                        });
-                    }
-                    #[cfg(not(feature = "player-build"))]
-                    GraphwarEvent::AddObstacle(ge::AddObstacleEvent {
-                        pos_x,
-                        pos_y,
-                        radius,
-                    }) => {
-                        crate::_scaffold::live_client_diagnostics::with_mut(self.diag_key(), |diag| {
-                            diag.current_obstacles.push((pos_x, pos_y, radius));
-                        });
-                    }
-                    #[cfg(not(feature = "player-build"))]
-                    GraphwarEvent::EffectInfo(ge::EffectInfoEvent {
-                        effect_id,
-                        pos_x,
-                        pos_y,
-                        effect_type,
-                        start_tick,
-                    }) => {
-                        crate::_scaffold::live_client_diagnostics::with_mut(self.diag_key(), |diag| {
-                            *diag
-                                .effect_spawn_counts
-                                .entry(effect_type.name().to_owned())
-                                .or_insert(0) += 1;
-                            diag.last_effect_pos = Some((pos_x, pos_y));
-                            diag.pending_effect_spawns.push(LiveEffectSpawn {
-                                effect_id,
-                                pos_x,
-                                pos_y,
-                                effect_type,
-                                start_tick,
-                            });
-                        });
-                    }
-                    #[cfg(not(feature = "player-build"))]
-                    GraphwarEvent::ChatMessage(ge::ChatMessageEvent { entity_id, message }) => {
-                        crate::_scaffold::live_client_diagnostics::with_mut(self.diag_key(), |diag| {
-                            diag.pending_chat_messages.push((entity_id, message));
-                        });
-                    }
-                    // Wire transmission happens via GraphwarClientConnectionHandler's weak subscription.
-                    #[cfg(not(feature = "player-build"))]
-                    event if !is_replay && event.is_client_request() => {
-                        crate::_scaffold::live_client_diagnostics::with_mut(self.diag_key(), |diag| {
-                            diag.frames_sent = diag.frames_sent.wrapping_add(1);
-                        });
-                    }
-                    _ => {}
                 }
+                #[cfg(not(feature = "player-build"))]
+                crate::_scaffold::live_client_diagnostics::with_mut(self.diag_key(), |diag| {
+                    observe_dispatched_event(core, &entry, is_replay, diag);
+                });
             }
             #[cfg(not(feature = "player-build"))]
             if !is_replay {

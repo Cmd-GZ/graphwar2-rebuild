@@ -1293,3 +1293,360 @@ fn replay_start_rewind_resubscribe_and_no_campaign_save() {
         "dropping replay client must clean up its sidecar entry"
     );
 }
+
+#[test]
+fn direct_backend_session_lifecycle_without_live_client_wrapper() {
+    use gw2_rebuild::graphwar_backend::BackendProcessHost;
+    use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
+    use gw2_rebuild::graphwar_life_manager::GraphwarLifeManager;
+    use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
+    use gw2_rebuild::graphwar_replay_player::{GraphwarReplayPlayer, ReplayInjectTarget};
+    use gw2_rebuild::graphwar_soldier_manager::GraphwarSoldierManager;
+    use gw2_rebuild::graphwar_target_manager::GraphwarTargetManager;
+    use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
+
+    struct DirectReplayTarget<'a> {
+        core: &'a mut GraphwarGameClient,
+    }
+
+    impl ReplayInjectTarget for DirectReplayTarget<'_> {
+        fn dispatch_replay_event(&mut self, ev: &EventInfo) {
+            self.core.inject_event(ev.event.clone());
+        }
+        fn process_replay_events(&mut self) {
+            while self.core.event_handler.process_next_event().is_some() {}
+        }
+        fn game_state_byte(&self) -> u8 {
+            self.core.game_state_byte()
+        }
+        fn tick_handler_tick(&self) -> u32 {
+            self.core.tick_handler_tick()
+        }
+        fn set_tick_handler_tick(&mut self, tick: u32) {
+            self.core.set_tick_handler_tick(tick);
+        }
+        fn tick_handler_step(&mut self) {
+            self.core.tick_handler_step();
+        }
+        fn game_client_step(&mut self) {
+            self.core.tick();
+        }
+        fn sync_tick_clock(&mut self) {
+            self.core.sync_tick_clock();
+        }
+        fn tick_handler_base_nanos(&self) -> u32 {
+            self.core.tick_handler_base_nanos()
+        }
+        fn freeze_tick_handler(&mut self) {
+            self.core.freeze_tick_handler();
+        }
+        fn toggle_tick_clock(&mut self) {
+            self.core.toggle_tick_clock();
+        }
+    }
+
+    struct DirectBackendHost;
+
+    impl BackendProcessHost for DirectBackendHost {
+        fn process_replay_player(
+            &mut self,
+            player: &mut GraphwarReplayPlayer,
+            core: &mut GraphwarGameClient,
+        ) {
+            player.process(&mut DirectReplayTarget { core });
+        }
+
+        fn process_game_client(&mut self, core: &mut GraphwarGameClient) {
+            let _ = core.process();
+        }
+    }
+
+    let backend = new_backend("DirectRoot");
+    let state_events: Rc<RefCell<Vec<GraphwarGameState>>> = Rc::new(RefCell::new(Vec::new()));
+    let obs_hits = Rc::new(RefCell::new(0usize));
+    let tick_values: Rc<RefCell<Vec<u32>>> = Rc::new(RefCell::new(Vec::new()));
+    {
+        let states = state_events.clone();
+        backend
+            .borrow_mut()
+            .subscribe_to_event("game_state_info_event", move |ev| {
+                if let GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state }) = ev {
+                    states.borrow_mut().push(*game_state);
+                }
+            });
+        let obs = obs_hits.clone();
+        backend
+            .borrow_mut()
+            .subscribe_to_event("add_obstacle_event", move |_| *obs.borrow_mut() += 1);
+        let ticks = tick_values.clone();
+        backend
+            .borrow_mut()
+            .subscribe_to_event("tick_event", move |ev| {
+                if let GraphwarEvent::Tick(ge::TickEvent { current_tick }) = ev {
+                    ticks.borrow_mut().push(*current_tick);
+                }
+            });
+    }
+
+    let pump_backend = |backend: &Rc<RefCell<GraphwarBackend>>,
+                        timeout_ms: u64,
+                        mut pred: Box<dyn FnMut(&GraphwarGameClient) -> bool>|
+     -> bool {
+        let mut pump_host = DirectBackendHost;
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        while Instant::now() < deadline {
+            backend.borrow_mut().process(&mut pump_host);
+            if let Some(client) = backend.borrow().client.as_ref() {
+                if pred(client) {
+                    return true;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        backend
+            .borrow()
+            .client
+            .as_ref()
+            .is_some_and(|c| pred(c))
+    };
+
+    // 1. Direct Campaign session via `GraphwarBackend` (ZERO `LiveGameClient`).
+    let mut host = LifecycleHost::new(backend.clone(), MockCampaignFile::default());
+    let mut state = RootControlState::new();
+    state.app_mode = AppMode::Campaign;
+    state.selected_level = Some("level_0".to_string());
+    state.previous_game_state = None;
+
+    {
+        let mut b = backend.borrow_mut();
+        b.start_server(
+            None,
+            ServerThreadConfig {
+                room_name: "Direct Campaign".to_string(),
+                seed: Some(make_seed(0xEE00_0001)),
+                virtual_clock: false,
+                max_sleep_ms: 0,
+                ..ServerThreadConfig::default()
+            },
+        );
+        let port = b
+            .server
+            .as_mut()
+            .and_then(GraphwarGameServer::get_server_port)
+            .expect("embedded server bound port");
+        let addr: SocketAddr = (std::net::Ipv6Addr::LOCALHOST, port).into();
+        let mut client = GraphwarGameClient::with_transport::<TcpStream>(
+            Some(addr),
+            Some(b.player_config.clone()),
+            Some(Box::new(|| Some(0))),
+        );
+        client.start_game_recorder();
+        client.connect();
+        b.client = Some(client);
+        assert!(b.resubscribe_to_events() >= 3);
+        assert!(b.setup_level("level_0", |core| {
+            let _ = core.process();
+            true
+        }));
+    }
+
+    assert!(
+        pump_backend(
+            &backend,
+            4000,
+            Box::new(|c| {
+                c.get_module::<GraphwarGameStateManager>().borrow().game_state()
+                    == GraphwarGameState::WaitingForFunctions
+                    && c.get_module::<GraphwarPlanePosManager>().borrow().positions_sorted().len() >= 2
+            }),
+        ),
+        "direct backend campaign level_0 must reach WaitingForFunctions"
+    );
+
+    let slope = {
+        let b = backend.borrow();
+        let c = b.client.as_ref().expect("campaign client active");
+        let pos = c.get_module::<GraphwarPlanePosManager>();
+        let tgt = c.get_module::<GraphwarTargetManager>();
+        let life = c.get_module::<GraphwarLifeManager>();
+        let soldiers = c.get_module::<GraphwarSoldierManager>();
+        let pm = pos.borrow();
+        let tm = tgt.borrow();
+        let lm = life.borrow();
+        let sm = soldiers.borrow();
+        let mut shooter = None;
+        let mut target = None;
+        for (eid, coords) in pm.positions_sorted() {
+            if lm.get_alive(eid) == Some(false) {
+                continue;
+            }
+            if tm.contains(eid) {
+                target = Some(coords);
+            } else if sm.get_soldier_owner(eid).is_some() {
+                shooter = Some(coords);
+            }
+        }
+        let s = shooter.expect("alive campaign shooter");
+        let t = target.expect("alive campaign target");
+        (t[1] - s[1]) / (t[0] - s[0])
+    };
+    {
+        let mut b = backend.borrow_mut();
+        assert!(b.function_text_update(&format!("{slope:.6}*x")));
+        b.button_pressed("fire");
+    }
+
+    assert!(
+        pump_backend(
+            &backend,
+            10_000,
+            Box::new(|c| {
+                c.get_module::<GraphwarGameStateManager>().borrow().game_state()
+                    == GraphwarGameState::EndingGame
+            }),
+        ),
+        "direct backend shot must finish level_0 in EndingGame"
+    );
+    process_game_state_transition(&mut state, &mut host, Some(GraphwarGameState::EndingGame));
+    process_game_state_transition(&mut state, &mut host, Some(GraphwarGameState::Setup));
+    assert_eq!(host.save_file.writes, vec!["level_0"]);
+    assert!(backend.borrow().client.is_none());
+    assert!(backend.borrow().server.is_none());
+
+    // 2. Direct Remote Join session via `GraphwarBackend` (reusing persistent subscriptions).
+    let mut remote_server = start_server(ServerThreadConfig {
+        bind_addr: "127.0.0.1:0".to_string(),
+        room_name: "Direct Remote".to_string(),
+        seed: Some(make_seed(0xEE00_0002)),
+        max_sleep_ms: 0,
+        ..ServerThreadConfig::default()
+    });
+    let remote_addr = ipv4_endpoint(&mut remote_server);
+    state_events.borrow_mut().clear();
+    {
+        let mut b = backend.borrow_mut();
+        let mut client = GraphwarGameClient::with_transport::<TcpStream>(
+            Some(remote_addr),
+            Some(b.player_config.clone()),
+            Some(Box::new(|| Some(0))),
+        );
+        client.start_game_recorder();
+        client.connect();
+        b.client = Some(client);
+        assert!(b.resubscribe_to_events() >= 3);
+    }
+    assert!(
+        pump_backend(
+            &backend,
+            3000,
+            Box::new(|c| {
+                c.get_module::<GraphwarGameStateManager>().borrow().game_state()
+                    == GraphwarGameState::Setup
+                    && c
+                        .get_module::<GraphwarLocalPlayerManager>()
+                        .borrow()
+                        .my_player_id()
+                        .is_some()
+            }),
+        ),
+        "direct backend remote client must connect and receive Setup"
+    );
+    assert!(
+        state_events.borrow().contains(&GraphwarGameState::Setup),
+        "persistent backend subscription must receive remote Setup event"
+    );
+    backend.borrow_mut().stop_client();
+    remote_server.stop();
+    assert!(backend.borrow().client.is_none());
+
+    // 3. Direct Replay start + forward seek + rewind + `resubscribe_to_events()` + 0 campaign saves.
+    *obs_hits.borrow_mut() = 0;
+    tick_values.borrow_mut().clear();
+    let replay_events = build_synthetic_campaign_victory_replay();
+    {
+        let mut b = backend.borrow_mut();
+        let steps = b.start_client_to_replay(replay_events, |core| DirectReplayTarget { core });
+        assert!(!steps.is_empty());
+        assert!(b.is_replay_active());
+        assert!(b.is_paused());
+    }
+    assert_eq!(*obs_hits.borrow(), 2);
+
+    // Seek forward to explosion+9 checkpoint (tick 29, ExecutingResults), then to final tick 30 (EndingGame).
+    backend
+        .borrow_mut()
+        .go_to_next_replay_checkpoint(|core| DirectReplayTarget { core });
+    {
+        let b = backend.borrow();
+        let c = b.client.as_ref().expect("replay client active");
+        assert_eq!(
+            c.get_module::<GraphwarGameStateManager>().borrow().game_state(),
+            GraphwarGameState::ExecutingResults
+        );
+        assert_eq!(c.get_module::<GraphwarTickHandler>().borrow().current_tick(), 29);
+    }
+    backend
+        .borrow_mut()
+        .go_to_next_replay_checkpoint(|core| DirectReplayTarget { core });
+    {
+        let mut b = backend.borrow_mut();
+        let GraphwarBackend { replay, client, .. } = &mut *b;
+        let mut target = DirectReplayTarget {
+            core: client.as_mut().unwrap(),
+        };
+        replay.as_mut().unwrap().process(&mut target);
+        target.process_replay_events();
+    }
+    {
+        let b = backend.borrow();
+        let c = b.client.as_ref().expect("replay client active");
+        assert_eq!(
+            c.get_module::<GraphwarGameStateManager>().borrow().game_state(),
+            GraphwarGameState::EndingGame
+        );
+        assert!(c.get_module::<GraphwarTickHandler>().borrow().current_tick() >= 30);
+    }
+
+    // Rewind by rebuilding `backend.client` + calling `resubscribe_to_events()` (matching Root rewind).
+    let old_gsm = {
+        let b = backend.borrow();
+        Rc::downgrade(&b.client.as_ref().unwrap().get_module::<GraphwarGameStateManager>())
+    };
+    *obs_hits.borrow_mut() = 0;
+    tick_values.borrow_mut().clear();
+    {
+        let mut b = backend.borrow_mut();
+        b.client = Some(GraphwarGameClient::new(None, Some(b.player_config.clone())));
+        assert!(b.resubscribe_to_events() >= 3);
+        let GraphwarBackend { replay, client, .. } = &mut *b;
+        let player = replay.as_mut().unwrap();
+        let core = client.as_mut().unwrap();
+        player.cursor = None;
+        player.tick = 0;
+        let mut target = DirectReplayTarget { core };
+        player.go_to_first_checkpoint(&mut target);
+    }
+    assert!(old_gsm.upgrade().is_none(), "old manager must drop on direct backend rewind");
+    assert_eq!(*obs_hits.borrow(), 2, "resubscribed obstacle callback must fire once per obstacle");
+    {
+        let ticks = tick_values.borrow();
+        assert!(!ticks.is_empty());
+        for pair in ticks.windows(2) {
+            assert!(pair[1] > pair[0], "strictly increasing tick_event after direct rewind: {ticks:?}");
+        }
+    }
+
+    // Replay exit must never trigger extra campaign writes.
+    state.app_mode = AppMode::Replay;
+    state.selected_level = None;
+    process_game_state_transition(&mut state, &mut host, Some(GraphwarGameState::EndingGame));
+    process_game_state_transition(&mut state, &mut host, Some(GraphwarGameState::Setup));
+    assert_eq!(
+        host.save_file.writes,
+        vec!["level_0"],
+        "replay teardown must not add any campaign save writes"
+    );
+    backend.borrow_mut().stop_client();
+    assert!(backend.borrow().client.is_none());
+    assert!(!backend.borrow().is_replay_active());
+}

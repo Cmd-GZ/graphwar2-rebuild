@@ -1,31 +1,44 @@
 // 开发版 Godot 自测接口。通过 include! 与节点共用模块，诊断状态存于侧挂表不占节点布局。
+use crate::_scaffold::live_client_diagnostics::LiveClientDiagnostics;
 use crate::_scaffold::protocol::Broadcast;
+use crate::_scaffold::receive_probe::ReceiveProbe;
 use crate::_scaffold::root_wiring::{self, Wired};
 use crate::function_history_recorder::{FunctionData, FunctionHistoryRecorder};
 use crate::graphwar_audio_control::{GraphwarAudioControl, SoundSlot, HUM_BUFFER_LENGTH, HUM_MIX_RATE, MASTER_BUS, PCM_FULL_SCALE, SFX_HUMM};
+use crate::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
+use crate::graphwar_function_manager::GraphwarFunctionManager;
+use crate::graphwar_game_client::live_runtime::{
+    active_local_human_turn_from, entities_snapshot_from, flush_receive_summary,
+    fractional_tick_from, observe_dispatched_event, players_snapshot_from,
+    state_sync_progress_from_diag, ReceiveSummary,
+};
 use crate::graphwar_lan_broadcaster_v6::local_broadcast_address;
+use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_play_screen_control::{
     PendingFunctionEntry, PlayPauseIcon, PlayScreenFrameSnapshot, TeamOverview, VictoryTextureKind,
 };
 use crate::graphwar_replay_reader::parse_event_lines;
-use crate::graphwar_root_node::{encode_optional_game_state, GraphwarGameState};
+use crate::graphwar_root_node::encode_optional_game_state;
 use crate::graphwar_setup_control::ChatButtonSlot;
 use crate::graphwar_setup_control::godot_host::DEFAULT_LOCAL_SERVER_PORT;
-use crate::graphwar_turn_manager::TurnMode;
+use crate::graphwar_turn_manager::{TurnManager, TurnMode};
 use crate::player_showcase::NODE_NAME_EDIT;
 
-#[derive(Default)]
 struct RootNodeDiagnostics {
     screen_order: Vec<String>,
     last_selected_replay_path: String,
+    replay_path_rx: Option<Receiver<String>>,
     audio_tick: u32,
     audio_plays: Vec<AudioPlayedRecord>,
     manual_audio_functions: Vec<ActiveFunctionSnapshot>,
-    play_func_input: Option<Gd<GraphwarFunctionInput>>,
     last_disconnect_reason: String,
     backend_process_calls: i64,
     live_ticks_total: i64,
+    request_player_on_connect: bool,
+    session_received: Rc<RefCell<ReceiveSummary>>,
+    session_receive_probe: Option<ReceiveProbe>,
+    session_diag: LiveClientDiagnostics,
     wiring: Option<RootWiring>,
     setup_screen: Option<Gd<GraphwarSetupControl>>,
     plane: Option<Gd<GraphwarPlane>>,
@@ -37,6 +50,37 @@ struct RootNodeDiagnostics {
     inspected_logs: usize,
     last_queried: GString,
     last_command: GString,
+}
+
+impl Default for RootNodeDiagnostics {
+    fn default() -> Self {
+        Self {
+            screen_order: Vec::new(),
+            last_selected_replay_path: String::new(),
+            replay_path_rx: None,
+            audio_tick: 0,
+            audio_plays: Vec::new(),
+            manual_audio_functions: Vec::new(),
+            last_disconnect_reason: String::new(),
+            backend_process_calls: 0,
+            live_ticks_total: 0,
+            request_player_on_connect: true,
+            session_received: Rc::new(RefCell::new(ReceiveSummary::default())),
+            session_receive_probe: None,
+            session_diag: LiveClientDiagnostics::default(),
+            wiring: None,
+            setup_screen: None,
+            plane: None,
+            entity_drawer: None,
+            deferred_log: Vec::new(),
+            ready_calls: 0,
+            process_calls: 0,
+            visibility_writes: 0,
+            inspected_logs: 0,
+            last_queried: GString::new(),
+            last_command: GString::new(),
+        }
+    }
 }
 
 thread_local! {
@@ -77,6 +121,81 @@ fn record_root_show_screen(key: usize, writes: i64, name: &str) {
         entry.visibility_writes += writes;
         entry.last_queried = GString::from(name);
     });
+}
+
+fn diag_session_receive_probe(key: usize) -> Option<ReceiveProbe> {
+    ROOT_DIAGNOSTICS.with(|map| {
+        map.borrow()
+            .get(&key)
+            .and_then(|d| d.session_receive_probe.clone())
+    })
+}
+
+fn diag_session_request_player(key: usize) -> bool {
+    ROOT_DIAGNOSTICS.with(|map| {
+        map.borrow()
+            .get(&key)
+            .map_or(true, |d| d.request_player_on_connect)
+    })
+}
+
+fn diag_record_client_tick(key: usize) {
+    ROOT_DIAGNOSTICS.with(|map| {
+        let mut guard = map.borrow_mut();
+        let entry = guard.entry(key).or_default();
+        entry.session_diag.ticks_processed = entry.session_diag.ticks_processed.wrapping_add(1);
+    });
+}
+
+fn diag_observe_replay_event(key: usize, event: &GraphwarEvent) {
+    let received = ROOT_DIAGNOSTICS.with(|map| {
+        let mut guard = map.borrow_mut();
+        let entry = guard.entry(key).or_default();
+        entry.session_received.clone()
+    });
+    received.borrow_mut().observe(event);
+    let mut rec = received.borrow_mut();
+    ROOT_DIAGNOSTICS.with(|map| {
+        let mut guard = map.borrow_mut();
+        let entry = guard.entry(key).or_default();
+        flush_receive_summary(&mut rec, &mut entry.session_diag, false);
+    });
+}
+
+fn drain_root_client_events_diag(
+    key: usize,
+    is_replay: bool,
+    core: &mut GraphwarGameClient,
+) {
+    let request = diag_session_request_player(key);
+    while let Some((entry, _)) = core.event_handler.process_next_event_if(|event| {
+        request || !matches!(event, GraphwarEvent::NewPlayerRequest(_))
+    }) {
+        if let GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state }) = &entry {
+            if !is_replay && *game_state == GraphwarGameState::Setup {
+                core.get_module::<ComputerPlayers>()
+                    .borrow_mut()
+                    .cancel_pending();
+            }
+        }
+        ROOT_DIAGNOSTICS.with(|map| {
+            let mut guard = map.borrow_mut();
+            let diag = &mut guard.entry(key).or_default().session_diag;
+            observe_dispatched_event(core, &entry, is_replay, diag);
+        });
+    }
+    if !is_replay {
+        let received = ROOT_DIAGNOSTICS.with(|map| {
+            let mut guard = map.borrow_mut();
+            guard.entry(key).or_default().session_received.clone()
+        });
+        let mut rec = received.borrow_mut();
+        ROOT_DIAGNOSTICS.with(|map| {
+            let mut guard = map.borrow_mut();
+            let diag = &mut guard.entry(key).or_default().session_diag;
+            flush_receive_summary(&mut rec, diag, true);
+        });
+    }
 }
 
 impl Drop for GraphwarRootNode {
@@ -171,8 +290,56 @@ impl GraphwarRootNode {
         self.with_diag_mut(|d| d.ready_calls += 1);
     }
 
-    fn diag_set_play_func_input(&self, input: Option<Gd<GraphwarFunctionInput>>) {
-        self.with_diag_mut(|d| d.play_func_input = input);
+    fn diag_set_replay_path_rx(&self, rx: Receiver<String>) {
+        self.with_diag_mut(|d| d.replay_path_rx = Some(rx));
+    }
+
+    pub(super) fn diag_try_recv_replay_path(&self) -> Option<String> {
+        self.with_diag_mut(|d| d.replay_path_rx.as_ref().and_then(|rx| rx.try_recv().ok()))
+    }
+
+    fn diag_attach_live_session(&self, request_player: bool) {
+        let received = Rc::new(RefCell::new(ReceiveSummary::default()));
+        let probe = {
+            let backend = self.backend.borrow();
+            backend.client.as_ref().map(|core| {
+                let summary = received.clone();
+                ReceiveProbe::new(&core.event_queue, move |event| {
+                    summary.borrow_mut().observe(event);
+                })
+            })
+        };
+        self.with_diag_mut(|d| {
+            d.request_player_on_connect = request_player;
+            d.session_received = received;
+            d.session_receive_probe = probe;
+            d.session_diag = LiveClientDiagnostics::default();
+        });
+    }
+
+    fn diag_init_replay_session(&self) {
+        self.with_diag_mut(|d| {
+            d.request_player_on_connect = true;
+            d.session_received = Rc::new(RefCell::new(ReceiveSummary::default()));
+            d.session_receive_probe = None;
+            d.session_diag = LiveClientDiagnostics::default();
+        });
+    }
+
+    fn diag_clear_session(&self) {
+        self.with_diag_mut(|d| {
+            d.request_player_on_connect = true;
+            d.session_received = Rc::new(RefCell::new(ReceiveSummary::default()));
+            d.session_receive_probe = None;
+            d.session_diag = LiveClientDiagnostics::default();
+        });
+    }
+
+    fn diag_reset_for_replay_rewind(&self) {
+        self.with_diag_mut(|d| {
+            d.session_received = Rc::new(RefCell::new(ReceiveSummary::default()));
+            d.session_diag.reset_for_replay_rewind();
+        });
     }
 
     fn build_synthetic_scene_graph(&mut self) -> i64 {
@@ -218,9 +385,10 @@ impl GraphwarRootNode {
         self.base_mut()
             .add_child(&screens_control.upcast::<Node>());
 
-        let mut iap = Node::new_alloc();
+        let mut iap = Control::new_alloc();
         iap.set_name(&StringName::from(HOLDER_NAMES[1]));
-        self.base_mut().add_child(&iap.upcast::<Node>());
+        self.base_mut().add_child(&iap.clone().upcast::<Node>());
+        self.iap_holder = Some(iap);
 
         let mut holder = Control::new_alloc();
         holder.set_name(&StringName::from(HOLDER_NAMES[2]));
@@ -240,7 +408,6 @@ impl GraphwarRootNode {
         }
         self.base_mut().add_child(&container.upcast::<Node>());
 
-        self.built = true;
         self.child_slot_count()
     }
 
@@ -380,7 +547,7 @@ impl GraphwarRootNode {
     /// 当前主模式编码（`AppMode`：`0=MainMenu, 1=Campaign, 2=Multiplayer, 3=PlayerSettings, 4=Replay`）。
     #[func]
     fn app_mode(&self) -> i64 {
-        self.control_state.app_mode.as_u8() as i64
+        self.app_mode.as_u8() as i64
     }
 
     /// 同步执行一条 39 + 2 命令总线指令，返回待过渡桥 `/root/App` 消费的动作数组。
@@ -637,8 +804,8 @@ impl GraphwarRootNode {
     fn replay_set_scan_dir(&mut self, dir: GString) {
         self.ensure_scene_graph();
         self.mount_replay_screen_if_present();
-        if let Some(ctrl) = &mut self.replay_screen_control {
-            ctrl.set_scan_dir(&dir.to_string());
+        if let Some(ctrl) = self.replay_screen_control.clone() {
+            ctrl.borrow_mut().set_scan_dir(&dir.to_string());
         }
     }
 
@@ -646,8 +813,8 @@ impl GraphwarRootNode {
     fn replay_update(&mut self) {
         self.ensure_scene_graph();
         self.mount_replay_screen_if_present();
-        if let Some(ctrl) = &mut self.replay_screen_control {
-            ctrl.update();
+        if let Some(ctrl) = self.replay_screen_control.clone() {
+            ctrl.borrow_mut().update();
         }
     }
 
@@ -655,7 +822,7 @@ impl GraphwarRootNode {
     fn replay_entry_count(&self) -> i64 {
         self.replay_screen_control
             .as_ref()
-            .map(|c| c.entry_count() as i64)
+            .map(|c| c.borrow().entry_count() as i64)
             .unwrap_or(0)
     }
 
@@ -663,7 +830,7 @@ impl GraphwarRootNode {
     fn replay_pending_count(&self) -> i64 {
         self.replay_screen_control
             .as_ref()
-            .map(|c| c.pending_count() as i64)
+            .map(|c| c.borrow().pending_count() as i64)
             .unwrap_or(0)
     }
 
@@ -842,14 +1009,13 @@ impl GraphwarRootNode {
     /// 当前选中的战役关卡键（如 `"level_0"`；未选中返回空串）。
     #[func]
     fn campaign_selected_level(&self) -> GString {
-        GString::from(self.control_state.selected_level.as_deref().unwrap_or(""))
+        GString::from(self.selected_level.as_deref().unwrap_or(""))
     }
 
     /// 当前选中的战役关卡下标（未选中或非法键返回 `-1`）。
     #[func]
     fn campaign_selected_level_index(&self) -> i64 {
-        self.control_state
-            .selected_level
+        self.selected_level
             .as_deref()
             .and_then(GraphwarCampaignControl::get_level_as_int)
             .map(|n| n as i64)
@@ -871,7 +1037,7 @@ impl GraphwarRootNode {
     /// 上一帧客户端对局状态的 1 字节编码（`0..=7` 对应 8 态，`8` 表示 `Option::None`）。
     #[func]
     fn previous_game_state_raw(&self) -> i64 {
-        encode_optional_game_state(self.control_state.previous_game_state) as i64
+        encode_optional_game_state(self.previous_game_state) as i64
     }
 
     /// `call_deferred` 的方法名流水（顺序 = 原版的先后：`call_deferred` 先于 `set_visible`）。
@@ -1884,7 +2050,7 @@ impl GraphwarRootNode {
 
     #[func]
     fn live_client_active(&self) -> bool {
-        self.live_client.is_some()
+        self.backend.borrow().has_client()
     }
 
     #[func]
@@ -1900,18 +2066,16 @@ impl GraphwarRootNode {
     #[func]
     fn live_game_state(&self) -> GString {
         let name = self
-            .live_client
-            .as_ref()
-            .map(|c| c.game_state().as_str())
+            .live_backend_game_state()
+            .map(|s| s.as_str())
             .unwrap_or("None");
         GString::from(name)
     }
 
     #[func]
     fn live_game_state_byte(&self) -> i64 {
-        self.live_client
-            .as_ref()
-            .map(|c| i64::from(c.game_state_byte()))
+        self.live_backend_game_state()
+            .map(|s| i64::from(s.as_u8()))
             .unwrap_or(-1)
     }
 
@@ -1933,12 +2097,32 @@ impl GraphwarRootNode {
     #[func]
     fn live_state_snapshot(&self) -> VarDictionary {
         let mut d = VarDictionary::new();
-        let Some(client) = &self.live_client else {
+        let backend = self.backend.borrow();
+        let Some(client) = backend.client.as_ref() else {
             d.set("active", false);
             return d;
         };
+        let is_replay = backend.replay.is_some();
+        let paused = if is_replay {
+            backend.is_paused()
+        } else {
+            client.get_module::<GraphwarTickHandler>().borrow().is_paused()
+        };
+        let current_tick = client
+            .get_module::<GraphwarTickHandler>()
+            .borrow()
+            .current_tick();
+        let gsm_rc = client.get_module::<GraphwarGameStateManager>();
+        let gsm = gsm_rc.borrow();
+        let game_state = gsm.game_state();
+        let mode_rc = client.get_module::<GraphwarModeManager>();
+        let modes = mode_rc.borrow();
+        let turns_rc = client.get_module::<TurnManager>();
+        let turns = turns_rc.borrow();
+
         d.set("active", true);
-        let bots = client.module::<crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager>();
+        let bots = client
+            .get_module::<crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager>();
         let searching = bots
             .borrow()
             .iter()
@@ -1946,40 +2130,82 @@ impl GraphwarRootNode {
             .filter(|thread| thread.worker_is_running())
             .count();
         d.set("searching_bots", searching as i64);
-        d.set("game_state", &GString::from(client.game_state().as_str()));
-        d.set("game_state_byte", i64::from(client.game_state_byte()));
-        d.set("is_replay", client.is_replay());
-        d.set("paused", client.is_paused());
-        d.set("tick", i64::from(client.current_tick()));
-        d.set("fractional_tick", client.fractional_tick());
-        d.set("replay_end_tick", i64::from(client.replay_end_tick()));
-        d.set("replay_event_count", client.replay_event_count() as i64);
-        d.set("turn_count", i64::from(client.turn_count()));
+        d.set("game_state", &GString::from(game_state.as_str()));
+        d.set("game_state_byte", i64::from(game_state.as_u8()));
+        d.set("is_replay", is_replay);
+        d.set("paused", paused);
+        d.set("tick", i64::from(current_tick));
+        d.set("fractional_tick", fractional_tick_from(client));
+        let replay_end_tick = backend
+            .replay
+            .as_ref()
+            .and_then(|p| p.events.last())
+            .map_or(0, |e| e.tick);
+        let replay_event_count = backend.replay.as_ref().map_or(0, |p| p.events.len());
+        d.set("replay_end_tick", i64::from(replay_end_tick));
+        d.set("replay_event_count", replay_event_count as i64);
+        d.set("turn_count", i64::from(gsm.turn_count_u32()));
         d.set(
             "turn_limit",
-            client.turn_limit().map(i64::from).unwrap_or(-1),
+            gsm.turn_limit_opt().map(i64::from).unwrap_or(-1),
         );
         d.set(
             "end_of_turn_tick",
-            client.end_of_turn_tick().map(i64::from).unwrap_or(-1),
+            turns.get_end_of_turn_tick().map(i64::from).unwrap_or(-1),
         );
-        d.set("room_name", &GString::from(client.room_name().as_str()));
-        d.set("locked", client.is_locked());
-        d.set("axis_mode", i64::from(client.axis_mode().as_u8()));
-        d.set("function_mode", i64::from(client.function_mode().as_u8()));
-        d.set("turn_mode", i64::from(client.turn_mode().as_u8()));
-        d.set("time_mode", i64::from(client.time_mode().as_u8()));
+        d.set("room_name", &GString::from(gsm.game_name.as_str()));
+        d.set("locked", gsm.lock);
+        d.set("axis_mode", i64::from(modes.axis_mode.as_u8()));
+        d.set("function_mode", i64::from(modes.function_mode.as_u8()));
+        d.set("turn_mode", i64::from(turns.get_turn_mode().as_u8()));
+        d.set("time_mode", i64::from(modes.time_mode.as_u8()));
+        let conn_id = client
+            .get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>()
+            .borrow()
+            .connection_id;
+        d.set("connection_id", conn_id.map(i64::from).unwrap_or(-1));
+        let winner_byte = gsm.winner.map_or(3u8, |w| w as u8);
+        d.set("winner_byte", i64::from(winner_byte));
+        let mirror_x = crate::entity_drawer::team_mirror(team_overview_from(client).packed());
+        d.set("mirror_x", mirror_x);
+
+        let (
+            frames_sent,
+            frames_received,
+            state_sync_count,
+            last_fired_expression,
+            last_corrected_function,
+            current_obstacles,
+            event_counts,
+            effect_spawn_counts,
+            last_effect_pos,
+            last_function_points,
+        ) = self.with_diag(|diag| {
+            let sd = &diag.session_diag;
+            (
+                sd.frames_sent,
+                sd.frames_received,
+                state_sync_progress_from_diag(sd),
+                sd.last_fired_expression.clone(),
+                sd.last_corrected_function.clone(),
+                sd.current_obstacles.clone(),
+                sd.event_counts.clone(),
+                sd.effect_spawn_counts.clone(),
+                sd.last_effect_pos,
+                sd.last_function_points,
+            )
+        });
+        d.set("frames_sent", frames_sent as i64);
+        d.set("frames_received", frames_received as i64);
+        d.set("server_port", i64::from(backend.local_server_port().unwrap_or_default()));
+        drop(turns);
+        drop(modes);
+        drop(gsm);
         d.set(
-            "connection_id",
-            client.local_connection_id().map(i64::from).unwrap_or(-1),
+            "can_fire",
+            active_local_human_turn_from(client, is_replay).is_some(),
         );
-        d.set("winner_byte", i64::from(client.winner_byte()));
-        d.set("mirror_x", client.mirror_x());
-        d.set("frames_sent", client.frames_sent() as i64);
-        d.set("frames_received", client.frames_received() as i64);
-        d.set("server_port", i64::from(self.backend.borrow().local_server_port().unwrap_or_default()));
-        d.set("can_fire", client.active_local_human_turn().is_some());
-        d.set("state_sync_count", client.state_sync_progress() as i64);
+        d.set("state_sync_count", state_sync_count as i64);
         d.set(
             "show_names",
             self.play_screen_control
@@ -1987,17 +2213,14 @@ impl GraphwarRootNode {
                 .map(|p| p.borrow().show_names())
                 .unwrap_or(true),
         );
-        let last_fired_expression = client.last_fired_expression();
         d.set(
             "last_fired_expression",
             &GString::from(last_fired_expression.as_str()),
         );
-        let last_corrected_function = client.last_corrected_function();
         d.set(
             "last_corrected_function",
             &GString::from(last_corrected_function.as_str()),
         );
-        let current_obstacles = client.current_obstacles();
         d.set("obstacle_count", current_obstacles.len() as i64);
         let mut obs_arr = VarArray::new();
         for &(ox, oy, orad) in &current_obstacles {
@@ -2010,21 +2233,21 @@ impl GraphwarRootNode {
         d.set("obstacles", &obs_arr);
 
         let mut ev_counts = VarDictionary::new();
-        for (k, v) in client.event_counts() {
+        for (k, v) in event_counts {
             ev_counts.set(k.as_str(), i64::from(v));
         }
         d.set("event_counts", &ev_counts);
 
         let mut eff_counts = VarDictionary::new();
-        for (k, v) in client.effect_spawn_counts() {
+        for (k, v) in effect_spawn_counts {
             eff_counts.set(k.as_str(), i64::from(v));
         }
         d.set("effect_counts", &eff_counts);
-        if let Some((ex, ey)) = client.last_effect_pos() {
+        if let Some((ex, ey)) = last_effect_pos {
             d.set("last_effect_x", ex);
             d.set("last_effect_y", ey);
         }
-        if let Some((owner_id, sx, sy, ex)) = client.last_function_points() {
+        if let Some((owner_id, sx, sy, ex)) = last_function_points {
             let mut fp_d = VarDictionary::new();
             fp_d.set("owner_id", i64::from(owner_id));
             fp_d.set("start_x", sx);
@@ -2034,33 +2257,49 @@ impl GraphwarRootNode {
         }
         d.set(
             "history_count",
-            client.module::<FunctionHistoryRecorder>().borrow().entries().len() as i64,
+            client
+                .get_module::<FunctionHistoryRecorder>()
+                .borrow()
+                .entries()
+                .len() as i64,
         );
         d.set(
             "active_function_count",
-            client.active_function_count() as i64,
+            client
+                .get_module::<GraphwarFunctionManager>()
+                .borrow()
+                .get_active_functions_on_tick(current_tick)
+                .len() as i64,
         );
 
         let mut local_ids = PackedInt64Array::new();
-        for &pid in client.local_player_ids().iter() {
+        let local_mgr = client.get_module::<GraphwarLocalPlayerManager>();
+        for &pid in &local_mgr.borrow().player_ids {
             local_ids.push(i64::from(pid));
         }
         d.set("local_player_ids", &local_ids);
 
         let mut turn_ids = PackedInt64Array::new();
-        for sid in client.current_turn_soldiers() {
+        for sid in turns_rc
+            .borrow()
+            .get_current_turn_soldiers()
+            .into_iter()
+            .filter(|&id| id > 0)
+        {
             turn_ids.push(i64::from(sid));
         }
         d.set("turn_soldiers", &turn_ids);
 
         let mut checkpoints = PackedInt64Array::new();
-        for cp in client.replay_checkpoints() {
-            checkpoints.push(i64::from(cp));
+        if let Some(player) = backend.replay.as_ref() {
+            for &cp in &player.checkpoints {
+                checkpoints.push(i64::from(cp));
+            }
         }
         d.set("replay_checkpoints", &checkpoints);
 
         let mut ents = VarArray::new();
-        for e in client.entities_snapshot() {
+        for e in entities_snapshot_from(client) {
             let mut ed = VarDictionary::new();
             ed.set("id", i64::from(e.entity_id));
             ed.set(
@@ -2082,7 +2321,7 @@ impl GraphwarRootNode {
         d.set("entities", &ents);
 
         let mut players = VarArray::new();
-        for p in client.players_snapshot() {
+        for p in players_snapshot_from(client) {
             let mut pd = VarDictionary::new();
             pd.set("player_id", i64::from(p.player_id));
             pd.set("connection_id", i64::from(p.connection_id));
@@ -2129,8 +2368,8 @@ impl GraphwarRootNode {
         self.mount_play_screen_control_if_present();
         self.mount_audio_control_if_present();
         self.stop_live_session();
-        self.control_state.app_mode = AppMode::Multiplayer;
-        self.control_state.selected_level = None;
+        self.app_mode = AppMode::Multiplayer;
+        self.selected_level = None;
         self.start_live_remote_session(parsed, request_player);
         true
     }
@@ -2148,11 +2387,11 @@ impl GraphwarRootNode {
 
     #[func]
     fn live_replay_toggle_pause(&mut self) -> bool {
-        let paused = self
-            .live_client
-            .as_mut()
-            .map(|c| c.replay_toggle_pause())
-            .unwrap_or(false);
+        let paused = {
+            let mut backend = self.backend.borrow_mut();
+            backend.toggle_replay_pause();
+            backend.is_paused()
+        };
         if let Some(audio) = &self.audio_control {
             audio.borrow_mut().set_hidden_muted(paused);
         }
@@ -2162,11 +2401,15 @@ impl GraphwarRootNode {
 
     #[func]
     fn live_replay_set_paused(&mut self, paused: bool) -> bool {
-        let now_paused = self
-            .live_client
-            .as_mut()
-            .map(|c| c.replay_set_paused(paused))
-            .unwrap_or(false);
+        let now_paused = {
+            let mut backend = self.backend.borrow_mut();
+            if paused {
+                backend.pause_replay();
+            } else if backend.is_paused() {
+                backend.toggle_replay_pause();
+            }
+            backend.is_paused()
+        };
         if let Some(audio) = &self.audio_control {
             audio.borrow_mut().set_hidden_muted(now_paused);
         }
@@ -2176,13 +2419,10 @@ impl GraphwarRootNode {
 
     #[func]
     fn live_replay_next_checkpoint(&mut self) -> i64 {
-        if let Some(client) = self.live_client.as_mut() {
-            client.replay_next_checkpoint();
-        }
+        self.replay_next_checkpoint_live();
         self.sync_live_client_to_scene();
-        self.live_client
-            .as_ref()
-            .map(|c| i64::from(c.current_tick()))
+        self.live_backend_current_tick()
+            .map(i64::from)
             .unwrap_or(-1)
     }
 
@@ -2194,38 +2434,81 @@ impl GraphwarRootNode {
             RootRuntimeOp::ReplayPrevCheckpoint,
             RootRuntimeOp::PlaneQueueRedraw,
         ]);
-        self.live_client
-            .as_ref()
-            .map(|c| i64::from(c.current_tick()))
+        self.live_backend_current_tick()
+            .map(i64::from)
             .unwrap_or(-1)
     }
 
     #[func]
     fn live_replay_seek(&mut self, target_tick: i64) -> i64 {
         let target = target_tick.max(0) as u32;
-        let previous = self.live_client.as_ref().map(LiveGameClient::current_tick);
+        let previous = self.live_backend_current_tick();
         if previous.is_some_and(|t| target < t) {
             self.clear_live_play_visuals();
         }
-        if let Some(client) = self.live_client.as_mut() {
-            client.replay_seek_tick(target);
+        if self.backend.borrow().is_replay_active() {
+            let root_key = self.base.obj_sys() as usize;
+            let current = previous.unwrap_or(0);
+            if target < current {
+                {
+                    let mut backend = self.backend.borrow_mut();
+                    backend.client = Some(GraphwarGameClient::new(
+                        None,
+                        Some(backend.player_config.clone()),
+                    ));
+                    backend.resubscribe_to_events();
+                }
+                self.diag_reset_for_replay_rewind();
+            }
+            {
+                let mut backend = self.backend.borrow_mut();
+                let GraphwarBackend { replay, client, .. } = &mut *backend;
+                if let (Some(player), Some(core)) = (replay.as_mut(), client.as_mut()) {
+                    let mut target_host = RootReplayTarget { root_key, core };
+                    if target < current {
+                        player.cursor = None;
+                        player.tick = 0;
+                        let first_tick = player.events.first().map_or(0, |e| e.tick);
+                        target_host.set_tick_handler_tick(first_tick.min(target));
+                    }
+                    if target != current {
+                        player.inject_events(player.next_index(), target, &mut target_host);
+                    }
+                    player.process(&mut target_host);
+                    if target != current {
+                        player.pause(&mut target_host);
+                    }
+                    target_host.process_replay_events();
+                }
+            }
         }
         self.sync_replay_jump(previous);
-        self.live_client
-            .as_ref()
-            .map(|c| i64::from(c.current_tick()))
+        self.live_backend_current_tick()
+            .map(i64::from)
             .unwrap_or(-1)
     }
 
     #[func]
     fn live_replay_step_ticks(&mut self, ticks: i64) -> i64 {
-        let previous = self.live_client.as_ref().map(LiveGameClient::current_tick);
+        let previous = self.live_backend_current_tick();
         let count = ticks.clamp(0, 10_000) as u32;
-        let ran = self
-            .live_client
-            .as_mut()
-            .map(|c| c.replay_advance_ticks(count))
-            .unwrap_or(0);
+        let root_key = self.base.obj_sys() as usize;
+        let ran = {
+            let mut backend = self.backend.borrow_mut();
+            let GraphwarBackend { replay, client, .. } = &mut *backend;
+            if let (Some(player), Some(core)) = (replay.as_mut(), client.as_mut()) {
+                let mut target_host = RootReplayTarget { root_key, core };
+                for _ in 0..count {
+                    target_host.game_client_step();
+                    player.process(&mut target_host);
+                    target_host.process_replay_events();
+                }
+                target_host.sync_tick_clock();
+                count
+            } else {
+                0
+            }
+        };
         self.sync_replay_jump(previous);
         i64::from(ran)
     }
@@ -2233,13 +2516,17 @@ impl GraphwarRootNode {
     #[func]
     fn live_fire_expression(&mut self, expr: GString) -> bool {
         let s = expr.to_string();
-        if let Some(mut input) = self.with_diag(|d| d.play_func_input.clone()) {
+        if let Some(mut input) = self.function_input.clone() {
             input.bind_mut().set_text_from_root(self, expr);
         }
-        let sent = self
-            .live_client
-            .as_mut()
-            .is_some_and(|c| c.send_function_fire(&s));
+        let sent = {
+            let mut backend = self.backend.borrow_mut();
+            !backend.is_replay_active()
+                && backend
+                    .client
+                    .as_mut()
+                    .is_some_and(|c| c.fire_function(&s))
+        };
         self.sync_live_client_to_scene();
         sent
     }
@@ -2247,34 +2534,41 @@ impl GraphwarRootNode {
     #[func]
     fn live_fire_current(&mut self) -> bool {
         let expr = self
-            .with_diag(|d| d.play_func_input.clone())
+            .function_input
             .as_ref()
             .map(|i| i.get_text().to_string())
             .unwrap_or_default();
-        self.live_client
-            .as_mut()
-            .is_some_and(|c| c.send_function_fire(&expr))
+        let mut backend = self.backend.borrow_mut();
+        !backend.is_replay_active()
+            && backend
+                .client
+                .as_mut()
+                .is_some_and(|c| c.fire_function(&expr))
     }
 
     #[func]
     fn live_send_start_game(&mut self) -> bool {
-        self.live_client
-            .as_mut()
-            .is_some_and(|c| c.send_start_game())
+        let mut backend = self.backend.borrow_mut();
+        !backend.is_replay_active()
+            && backend.button_pressed("start_game")
+                == crate::graphwar_backend::BackendButtonAction::GameStartRequest
     }
 
     #[func]
     fn live_send_add_bot(&mut self, strength: i64) -> bool {
-        self.live_client
-            .as_mut()
-            .is_some_and(|c| c.send_add_bot(strength.max(0) as u32))
+        self.backend
+            .borrow_mut()
+            .request_add_bot(strength.max(0) as u32)
     }
 
     #[func]
     fn live_send_chat(&mut self, message: GString) -> bool {
-        self.live_client
-            .as_mut()
-            .is_some_and(|c| c.send_chat(&message.to_string()))
+        let mut backend = self.backend.borrow_mut();
+        !backend.is_replay_active()
+            && backend
+                .client
+                .as_mut()
+                .is_some_and(|c| c.send_chat_message(message.to_string()))
     }
 
     #[func]
@@ -2365,16 +2659,24 @@ impl GraphwarRootNode {
 
     /// 两个分析接口可以在同一次场景同步内跨过多帧。原版回放按钮仍走播放器。
     fn sync_replay_jump(&mut self, previous: Option<u32>) {
-        if let (Some(plane), Some(client), Some(old)) =
-            (&mut self.play_plane, self.live_client.as_ref(), previous)
-        {
-            if client.is_replay() && client.current_tick() < old {
+        let replay_tick = {
+            let backend = self.backend.borrow();
+            if backend.is_replay_active() {
+                backend.client.as_ref().map(|c| {
+                    c.get_module::<GraphwarTickHandler>().borrow().current_tick()
+                })
+            } else {
+                None
+            }
+        };
+        if let (Some(plane), Some(cur), Some(old)) = (&mut self.play_plane, replay_tick, previous) {
+            if cur < old {
                 // 分析接口回跳可能停在首个函数事件之前，清掉上一个客户端的标签。
                 if let Some(screen) = &self.play_screen_control {
                     screen.borrow_mut().reset_for_match();
                 }
             }
-            if client.is_replay() && client.current_tick().saturating_sub(old) > 1 {
+            if cur.saturating_sub(old) > 1 {
                 plane.bind_mut().reconcile_replay_seek(old);
             }
         }

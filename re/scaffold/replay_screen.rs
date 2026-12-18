@@ -267,7 +267,7 @@ pub mod godot_host {
         pub fn mount(
             root: &Gd<Node>,
             texture_loader: Rc<RefCell<GodotTextureLoader>>,
-        ) -> Option<(Self, Receiver<LoadedGame>, Receiver<String>)> {
+        ) -> Option<(Rc<RefCell<Self>>, Receiver<LoadedGame>, Receiver<String>)> {
             let (selected_path_tx, path_rx) = mpsc::channel();
             let mut host = GodotReplayHost {
                 directory: Directory(REPLAY_DIR.to_owned()),
@@ -275,7 +275,7 @@ pub mod godot_host {
                 selected_path_tx,
             };
             let (control, rx) = Control::new(root.clone(), &mut host)?;
-            Some((Self { control, host }, rx, path_rx))
+            Some((Rc::new(RefCell::new(Self { control, host })), rx, path_rx))
         }
 
         pub fn set_scan_dir(&mut self, dir: &str) {

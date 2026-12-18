@@ -89,26 +89,51 @@ fn parse_struct_fields(body: &str) -> Vec<(String, String, Option<String>)> {
     fields
 }
 
-/// Expected `GraphwarRootNode` field table in exact declaration order (29 unconditional + 1 `video-codecs`).
-const EXPECTED_ROOT_FIELDS: [(&str, &str, Option<&str>); 30] = [
+/// Expected `GraphwarRootNode` field table in exact declaration order (34 unconditional + 1 `video-codecs`).
+const EXPECTED_ROOT_FIELDS: [(&str, &str, Option<&str>); 35] = [
     ("base", "Base<Node>", None),
-    ("screens", "ScreenMap", None),
-    ("texture_loader", "Rc<RefCell<GodotTextureLoader>>", None),
-    ("player_config", "Rc<RefCell<GraphwarPlayerConfig>>", None),
+    ("function_input", "Option<Gd<GraphwarFunctionInput>>", None),
+    ("play_plane", "Option<Gd<GraphwarPlane>>", None),
+    ("iap_holder", "Option<Gd<Control>>", None),
+    ("ad_holder", "Option<Gd<Control>>", None),
+    ("ad_switch", "Option<Gd<GraphwarAdSwitch>>", None),
     (
-        "player_screen_control",
-        "Option<Rc<RefCell<GraphwarPlayerScreenControl>>>",
+        "button_manager",
+        "Option<Rc<RefCell<ButtonManager<Gd<GraphwarButton>>>>>",
         None,
     ),
-    ("level_manager", "GraphwarLevelManager", None),
+    ("button_rx", "Option<Receiver<String>>", None),
+    ("replay_events_rx", "Option<Receiver<LoadedGame>>", None),
+    (
+        "function_button_manager",
+        "Option<Rc<RefCell<FunctionButtonManager<Gd<GraphwarButton>, Gd<GraphwarFunctionInput>>>>>",
+        None,
+    ),
+    ("screens", "ScreenMap", None),
+    ("backend", "Rc<RefCell<GraphwarBackend>>", None),
+    (
+        "play_screen_control",
+        "Option<Rc<RefCell<LivePlayScreenControl>>>",
+        None,
+    ),
     (
         "campaign_control",
         "Option<Rc<RefCell<LiveCampaignControl>>>",
         None,
     ),
     (
-        "play_screen_control",
-        "Option<Rc<RefCell<LivePlayScreenControl>>>",
+        "lobby_control",
+        "Option<Rc<RefCell<LiveLobbyControl>>>",
+        None,
+    ),
+    (
+        "player_screen_control",
+        "Option<Rc<RefCell<GraphwarPlayerScreenControl>>>",
+        None,
+    ),
+    (
+        "replay_screen_control",
+        "Option<Rc<RefCell<LiveReplayScreenControl>>>",
         None,
     ),
     (
@@ -116,50 +141,30 @@ const EXPECTED_ROOT_FIELDS: [(&str, &str, Option<&str>); 30] = [
         "Option<Rc<RefCell<GodotAudioControl>>>",
         None,
     ),
-    ("backend", "Rc<RefCell<GraphwarBackend>>", None),
-    (
-        "lobby_control",
-        "Option<Rc<RefCell<LiveLobbyControl>>>",
-        None,
-    ),
-    (
-        "replay_screen_control",
-        "Option<LiveReplayScreenControl>",
-        None,
-    ),
-    ("replay_events_rx", "Option<Receiver<LoadedGame>>", None),
-    ("replay_path_rx", "Option<Receiver<String>>", None),
-    ("lan_listen_port", "u16", None),
-    (
-        "crash_report_address",
-        "Option<std::net::SocketAddr>",
-        None,
-    ),
-    ("broker_endpoint", "Option<BrokerEndpoint>", None),
-    ("requested_server_port", "Option<u16>", None),
-    ("live_client", "Option<LiveGameClient>", None),
-    ("play_plane", "Option<Gd<GraphwarPlane>>", None),
-    (
-        "button_manager",
-        "Option<Rc<RefCell<ButtonManager<Gd<GraphwarButton>>>>>",
-        None,
-    ),
-    (
-        "function_button_manager",
-        "Option<Rc<RefCell<FunctionButtonManager<Gd<GraphwarButton>, Gd<GraphwarFunctionInput>>>>>",
-        None,
-    ),
-    ("button_tx", "Sender<String>", None),
-    ("button_rx", "Receiver<String>", None),
-    ("control_state", "RootControlState", None),
+    ("selected_level", "Option<String>", None),
+    ("level_manager", "GraphwarLevelManager", None),
+    ("texture_loader", "Rc<RefCell<GodotTextureLoader>>", None),
+    ("player_config", "Rc<RefCell<GraphwarPlayerConfig>>", None),
     (
         "video_writer",
         "Option<GraphwarVideoWriter>",
         Some("#[cfg(feature = \"video-codecs\")]"),
     ),
-    ("ad_holder", "Option<Gd<Control>>", None),
-    ("ad_switch", "Option<Gd<GraphwarAdSwitch>>", None),
-    ("built", "bool", None),
+    ("capture_countdown", "Option<u32>", None),
+    ("clear_media_message_at", "Option<std::time::Instant>", None),
+    ("broker_endpoint", "Option<BrokerEndpoint>", None),
+    (
+        "crash_report_address",
+        "Option<std::net::SocketAddr>",
+        None,
+    ),
+    ("requested_server_port", "Option<u16>", None),
+    ("video_end_tick", "u32", None),
+    ("lan_listen_port", "u16", None),
+    ("is_saving_summary", "bool", None),
+    ("waiting_for_permissions", "bool", None),
+    ("app_mode", "AppMode", None),
+    ("previous_game_state", "Option<GraphwarGameState>", None),
     ("logger", "Rc<RefCell<GraphwarLogger>>", None),
 ];
 
@@ -194,7 +199,7 @@ fn ui_structs_have_zero_player_build_gated_fields_and_expected_field_counts() {
             "src/graphwar_root_node.rs",
             include_str!("../../src/graphwar_root_node.rs"),
             "GraphwarRootNode",
-            30, // 29 core live fields + 1 `#[cfg(feature = "video-codecs")] video_writer` (setup_control removed)
+            35, // exact original 34 non-video fields + 1 `#[cfg(feature = "video-codecs")] video_writer`
         ),
         (
             "src/graphwar_setup_control.rs",
@@ -351,7 +356,7 @@ fn root_control_state_field_offsets_and_size_are_build_invariant() {
     );
 
     // Real `offset_of!` presence and non-overlap checks across all 9 fields of RootControlState
-    // (embedded inline inside `GraphwarRootNode.control_state`).
+    // (pure-Rust state machine mirror; `GraphwarRootNode` stores the 8 original flat fields inline).
     assert_disjoint_offsets(
         "RootControlState",
         total,
@@ -616,15 +621,15 @@ mod gdext_layout_truth {
         let extra = gd_extra();
 
         // Measured 64-bit `GraphwarRootNode` size table (ZERO fake padding, ZERO `player-build`
-        // field divergence — `size_of` alone NEVER implies whole-struct memory layout equality or
-        // matching Root-internal field offsets against the original binary):
+        // field divergence — `size_of` alone NEVER implies whole-struct memory layout equality;
+        // Root-internal field offsets are checked separately by `self_audit.py --only layout_archive`):
         //
         // | Config (`gw2-rebuild`)      | `extra` | Measured `size_of`   | Delta vs orig `0x1708` (5896 B) | `video_writer` in Root |
         // |-----------------------------|--------:|---------------------:|--------------------------------:|------------------------|
-        // | `video-codecs` OFF, release |       0 | `0x0268` (616 B)     |                         -5280 B | absent (`player-build`)|
-        // | `video-codecs` OFF, debug   |       8 | `0x0288` (648 B)     |                         -5248 B | absent (`player-build`)|
-        // | `video-codecs` ON,  release |       0 | `0x1768` (5992 B)    |                           +96 B | `+0x0110` (orig `+0xc8`)|
-        // | `video-codecs` ON,  debug   |       8 | `0x1788` (6024 B)    |                          +128 B | shifted by debug RTTI  |
+        // | `video-codecs` OFF, release |       0 | `0x0208` (520 B)     |                         -5376 B | absent (`player-build`)|
+        // | `video-codecs` OFF, debug   |       8 | `0x0238` (568 B)     |                         -5328 B | absent (`player-build`)|
+        // | `video-codecs` ON,  release |       0 | `0x1708` (5896 B)    |                             0 B | verified via probe     |
+        // | `video-codecs` ON,  debug   |       8 | `0x1738` (5944 B)    |                           +48 B | shifted by debug RTTI  |
         //
         // Strictly separate three independent layout properties for `GraphwarRootNode` and
         // `GraphwarVideoWriter` (original Linux `0x4116b2` / arm64 `0x38ce50` `0x1708` = 5896 B):
@@ -640,39 +645,39 @@ mod gdext_layout_truth {
         //     `width +0x14e8`, `height +0x14ec`, `frame_width +0x14f0`, `frame_height +0x14f4`,
         //     `summary +0x14f8`.
         //
-        // (c) Offset inside `GraphwarRootNode` (DIFFERS from original):
-        //     - Original Linux 2.0.60 (`0x1708` = 5896 B): `Option<GraphwarVideoWriter>` at `+0x00c8`
-        //       (`+0x00c8..+0x15c8`), with `0x208` (520 B) of non-video fields (`+0x0000..+0x00c8`
-        //       and `+0x15c8..+0x1708`).
-        //     - Rebuilt 64-bit release with `video-codecs` ON (`0x1768` = 5992 B): `video_writer`
-        //       sits at `+0x0110` (`+0x0110..+0x1610`, `+0x0048` / `+72 B` past original `+0x00c8`)
-        //       because our 29 non-video fields total `0x0268` (616 B, `+96 B` vs original 520 B:
-        //       inline `live_client` 64 B, inline `replay_screen_control`, richer `level_manager`,
-        //       `broker_endpoint`, `button_tx`, `replay_path_rx`, etc.) and `repr(Rust)` orders them
-        //       around `video_writer`.
-        //     - Rebuilt 64-bit release `player-build` (`video-codecs` OFF): `video_writer` is absent
-        //       and `GraphwarRootNode` is `0x0268` (616 B).
+        // (c) Non-video fields (`0x0208` = 520 B release, `0 B` delta vs original `0x3a22f0`/`0x3ba4c0`):
+        //     - Wave M dissolved `live_client: Option<LiveGameClient>` (-64 B), boxed
+        //       `replay_screen_control` into `Option<Rc<RefCell<...>>>` (-48 B), removed `button_tx`
+        //       (-16 B), `replay_path_rx` (-16 B), and `built` (-1 B), flattened `control_state`
+        //       into the 8 original inline fields, and added the 2 missing original Godot handles
+        //       (`function_input: Option<Gd<GraphwarFunctionInput>>` +32 B,
+        //       `iap_holder: Option<Gd<Control>>` +24 B).
         //     - `GraphwarRootNode.video_writer` is `pub(super)`, so `offset_of!(GraphwarRootNode, video_writer)`
-        //       is not callable from this external crate; this test verifies the real `size_of` split
-        //       between the `0x1500` writer field and the `0x0268 + 4*extra` non-video remainder.
+        //       is measured by `self_audit.py --only layout_archive`; this test verifies the exact
+        //       `size_of` split between the `0x1500` writer field and the `0x0208 + 6*extra` non-video
+        //       remainder.
         const ORIG_ROOT_VIDEO_WRITER_SIZE: usize = 0x1500;
         const ORIG_ROOT_NON_VIDEO_SIZE: usize = ORIG_ROOT_NODE_SIZE - ORIG_ROOT_VIDEO_WRITER_SIZE;
-        const ROOT_BASE_RELEASE_SIZE: usize = 0x0268;
-        const ROOT_WITH_VIDEO_RELEASE_SIZE: usize = 0x1768;
-        const ROOT_DIRECT_GD_FIELDS: usize = 4;
+        const ROOT_BASE_RELEASE_SIZE: usize = 0x0208;
+        const ROOT_WITH_VIDEO_RELEASE_SIZE: usize = 0x1708;
+        const ROOT_DIRECT_GD_FIELDS: usize = 6;
 
-        // Verify the 4 direct Gd/Base fields on `GraphwarRootNode` each grow by `extra` in debug
+        // Verify the 6 direct Gd/Base fields on `GraphwarRootNode` each grow by `extra` in debug
         // (`Gd<UserClass>` carries an 8-byte storage pointer, so `Option<Gd<UserClass>>` is 32 + extra).
         let base_sz = size_of::<Base<Node>>();
+        let fn_input_sz = size_of::<Option<Gd<GraphwarFunctionInput>>>();
         let play_plane_sz = size_of::<Option<Gd<GraphwarPlane>>>();
+        let iap_holder_sz = size_of::<Option<Gd<Control>>>();
         let ad_holder_sz = size_of::<Option<Gd<Control>>>();
         let ad_switch_sz = size_of::<Option<Gd<GraphwarAdSwitch>>>();
         assert_eq!(base_sz, 24 + extra);
+        assert_eq!(fn_input_sz, 32 + extra);
         assert_eq!(play_plane_sz, 32 + extra);
+        assert_eq!(iap_holder_sz, 24 + extra);
         assert_eq!(ad_holder_sz, 24 + extra);
         assert_eq!(ad_switch_sz, 32 + extra);
 
-        // Verify key inline sub-structs embedded inside `GraphwarRootNode` contribute real size.
+        // Verify key inline sub-structs contribute real size.
         let level_mgr_sz = size_of::<GraphwarLevelManager>();
         let ctrl_state_sz = size_of::<RootControlState>();
         assert!(level_mgr_sz > 0, "GraphwarLevelManager must be non-empty");
@@ -688,7 +693,7 @@ mod gdext_layout_truth {
             assert_eq!(
                 raw_sz, ORIG_ROOT_VIDEO_WRITER_SIZE,
                 "GraphwarVideoWriter field size must match 0x1500 (5376 B); intra-field offsets are \
-                 tracked in §94.2 and Root-internal offset (+0x0110 vs orig +0x00c8) is separate"
+                 tracked in §94.2 and Root-internal offset is measured via layout_archive"
             );
             assert_eq!(align_of::<GraphwarVideoWriter>(), 8);
             assert_eq!(
@@ -708,7 +713,14 @@ mod gdext_layout_truth {
         let actual = size_of::<GraphwarRootNode>();
         assert_eq!(align_of::<GraphwarRootNode>(), 8);
         assert!(
-            actual > level_mgr_sz + ctrl_state_sz + base_sz + play_plane_sz + ad_holder_sz + ad_switch_sz,
+            actual
+                > level_mgr_sz
+                    + base_sz
+                    + fn_input_sz
+                    + play_plane_sz
+                    + iap_holder_sz
+                    + ad_holder_sz
+                    + ad_switch_sz,
             "GraphwarRootNode ({actual} B) must exceed sum of key inline subfields"
         );
 
@@ -725,44 +737,39 @@ mod gdext_layout_truth {
         );
 
         // Separate the non-video portion of `GraphwarRootNode` (`actual - writer_field_size`) from
-        // the `0x1500` writer field so Root's non-video +96 B release delta is never conflated
-        // with `GraphwarVideoWriter` field size.
+        // the `0x1500` writer field.
         let non_video_actual = actual - measured_video_writer_size;
         assert_eq!(non_video_actual, ROOT_BASE_RELEASE_SIZE + ROOT_DIRECT_GD_FIELDS * extra);
         let non_video_delta_vs_orig = non_video_actual as isize - ORIG_ROOT_NON_VIDEO_SIZE as isize;
         assert_eq!(
             non_video_delta_vs_orig,
-            96 + (ROOT_DIRECT_GD_FIELDS * extra) as isize,
-            "non-video Root fields must honestly report +96 B release / +128 B debug vs original 0x208 (520 B)"
+            (ROOT_DIRECT_GD_FIELDS * extra) as isize,
+            "non-video Root fields must match original 0x208 (520 B) release / +48 B debug RTTI"
         );
 
         // Record and assert the honest signed total delta against original `0x1708` (5896 B) using
-        // the real measured `actual` size (never comparing two compile-time constants).
+        // the real measured `actual` size.
         let delta_vs_orig = actual as isize - ORIG_ROOT_NODE_SIZE as isize;
         match (has_codecs, extra) {
             (true, 8) => {
-                assert_eq!(actual, ROOT_WITH_VIDEO_RELEASE_SIZE + ROOT_DIRECT_GD_FIELDS * 8); // 0x1788 = 6024 B
-                assert_eq!(delta_vs_orig, 128);
+                assert_eq!(actual, ROOT_WITH_VIDEO_RELEASE_SIZE + ROOT_DIRECT_GD_FIELDS * 8); // 0x1738 = 5944 B
+                assert_eq!(delta_vs_orig, 48);
             }
             (true, 0) => {
-                assert_eq!(actual, ROOT_WITH_VIDEO_RELEASE_SIZE); // 0x1768 = 5992 B (`video_writer` at +0x0110, not +0x00c8)
-                assert_eq!(delta_vs_orig, 96);
+                assert_eq!(actual, ORIG_ROOT_NODE_SIZE); // 0x1708 = 5896 B (exact 0 B release delta)
+                assert_eq!(delta_vs_orig, 0);
             }
             (false, 8) => {
-                assert_eq!(actual, ROOT_BASE_RELEASE_SIZE + ROOT_DIRECT_GD_FIELDS * 8); // 0x0288 = 648 B (`video_writer` absent)
-                assert_eq!(delta_vs_orig, -5248);
+                assert_eq!(actual, ROOT_BASE_RELEASE_SIZE + ROOT_DIRECT_GD_FIELDS * 8); // 0x0238 = 568 B (`video_writer` absent)
+                assert_eq!(delta_vs_orig, -5328);
             }
             (false, 0) => {
-                assert_eq!(actual, ROOT_BASE_RELEASE_SIZE); // 0x0268 = 616 B (`player-build`, `video_writer` absent)
-                assert_eq!(delta_vs_orig, -5280);
+                assert_eq!(actual, ROOT_BASE_RELEASE_SIZE); // 0x0208 = 520 B (`player-build`, `video_writer` absent)
+                assert_eq!(delta_vs_orig, -5376);
             }
             (codecs, other_extra) => panic!(
                 "unexpected gdext RawGd extra={other_extra} (dep_video_codecs={codecs}, actual={actual})"
             ),
         }
-        assert_ne!(
-            actual, ORIG_ROOT_NODE_SIZE,
-            "honest layout delta vs original 0x1708 (5896 B) must remain explicit without fake padding"
-        );
     }
 }

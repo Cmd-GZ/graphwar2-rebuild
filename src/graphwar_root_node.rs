@@ -1231,7 +1231,7 @@ mod node_class {
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::Receiver;
 
 use godot::classes::{
     Button, Control, DirAccess, DisplayServer, Image, Os,
@@ -1253,14 +1253,19 @@ use crate::graphwar_campaign_control::{
     CampaignLevelNodes, GodotCampaignFileAccess, GraphwarCampaignControl, LiveCampaignControl,
     CAMPAIGN_LEVEL_COUNT,
 };
+use crate::graphwar_client_connection_handler::ConnectionState;
+use crate::graphwar_computer_player_manager::ComputerPlayers;
+use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_function_input::GraphwarFunctionInput;
 use crate::graphwar_game_client::GraphwarGameClient;
-use crate::graphwar_game_client::live_runtime::{LiveClientMode, LiveGameClient};
+use crate::graphwar_game_client::live_runtime::team_overview_from;
 use crate::graphwar_game_server::ServerThreadConfig;
+use crate::graphwar_game_state_manager::{GraphwarGameState, GraphwarGameStateManager};
 use crate::graphwar_lan_vbox::RoomSnapshot;
 use crate::graphwar_level_manager::GraphwarLevelManager;
 use crate::graphwar_lobby_control::godot_host::LiveLobbyControl;
 use crate::graphwar_logger::GraphwarLogger;
+use crate::graphwar_mode_manager::GraphwarModeManager;
 use crate::graphwar_server_broker_handler::{BrokerEndpoint, DEFAULT_BROKER_URL};
 #[cfg(not(feature = "player-build"))]
 use crate::graphwar_module_container::{self, MODULES};
@@ -1273,7 +1278,7 @@ use crate::_scaffold::player_screen_host::GodotPlayerScreenHost;
 use crate::graphwar_player_screen_control::{GraphwarPlayerScreenControl, SKINS_VBOX};
 use crate::_scaffold::replay_screen::godot_host::LiveReplayScreenControl;
 use crate::graphwar_replay_control::LoadedGame;
-use crate::graphwar_replay_player::GraphwarReplayPlayer;
+use crate::graphwar_replay_player::{GraphwarReplayPlayer, ReplayInjectTarget};
 use crate::graphwar_replay_reader::load_game_at;
 use crate::graphwar_root_node::{
     screen_swap, process_button_pressed as dispatch_button_pressed,
@@ -1285,6 +1290,7 @@ use crate::graphwar_root_node::{
 use crate::graphwar_root_node::ALL_SCREENS;
 use crate::graphwar_setup_control::GraphwarSetupControl;
 use crate::graphwar_texture_loader::GodotTextureLoader;
+use crate::graphwar_tick_handler::GraphwarTickHandler;
 
 #[cfg(not(feature = "player-build"))]
 use crate::entity_drawer::EntityDrawer;
@@ -1352,27 +1358,135 @@ enum RootRuntimeOp {
     SaveGame,
 }
 
-/// Connects the live replay and game client event pumps to `GraphwarBackend::process`.
-struct LiveRootBackendHost<'a> {
-    live_client: &'a mut Option<LiveGameClient>,
+/// Drains queued client events directly on `GraphwarGameClient`, cancelling pending bot workers
+/// on return to `Setup` and forwarding dev-only observations into the diagnostics sidecar.
+pub(super) fn drain_root_client_events(
+    root_key: usize,
+    is_replay: bool,
+    core: &mut GraphwarGameClient,
+) {
+    #[cfg(feature = "player-build")]
+    {
+        let _ = root_key;
+        while let Some((entry, _)) = core.event_handler.process_next_event_if(|_| true) {
+            if !is_replay
+                && matches!(
+                    entry,
+                    GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent {
+                        game_state: GraphwarGameState::Setup,
+                    })
+                )
+            {
+                core.get_module::<ComputerPlayers>()
+                    .borrow_mut()
+                    .cancel_pending();
+            }
+        }
+    }
+    #[cfg(not(feature = "player-build"))]
+    {
+        let probe = diag_session_receive_probe(root_key);
+        if let Some(probe) = probe {
+            probe.during(|| drain_root_client_events_diag(root_key, is_replay, core));
+        } else {
+            drain_root_client_events_diag(root_key, is_replay, core);
+        }
+    }
+}
+
+/// Runs one 60 Hz catch-up step on `core`, draining events after each tick.
+pub(super) fn process_root_client_frame(
+    root_key: usize,
+    is_replay: bool,
+    core: &mut GraphwarGameClient,
+) -> u32 {
+    core.process_with(|client| {
+        #[cfg(not(feature = "player-build"))]
+        diag_record_client_tick(root_key);
+        drain_root_client_events(root_key, is_replay, client);
+    })
+    .ticks
+}
+
+/// Direct [`ReplayInjectTarget`] wrapper over `GraphwarGameClient` for `GraphwarBackend`.
+pub(super) struct RootReplayTarget<'a> {
+    pub(super) root_key: usize,
+    pub(super) core: &'a mut GraphwarGameClient,
+}
+
+impl ReplayInjectTarget for RootReplayTarget<'_> {
+    fn dispatch_replay_event(&mut self, ev: &crate::graphwar_game_recorder::EventInfo) {
+        #[cfg(not(feature = "player-build"))]
+        diag_observe_replay_event(self.root_key, &ev.event);
+        self.core.inject_event(ev.event.clone());
+    }
+
+    fn process_replay_events(&mut self) {
+        drain_root_client_events(self.root_key, true, self.core);
+    }
+
+    fn game_state_byte(&self) -> u8 {
+        self.core.game_state_byte()
+    }
+
+    fn tick_handler_tick(&self) -> u32 {
+        self.core.tick_handler_tick()
+    }
+
+    fn set_tick_handler_tick(&mut self, tick: u32) {
+        self.core.set_tick_handler_tick(tick);
+    }
+
+    fn tick_handler_step(&mut self) {
+        self.core.tick_handler_step();
+        #[cfg(not(feature = "player-build"))]
+        diag_record_client_tick(self.root_key);
+    }
+
+    fn game_client_step(&mut self) {
+        self.core.tick();
+        #[cfg(not(feature = "player-build"))]
+        diag_record_client_tick(self.root_key);
+    }
+
+    fn sync_tick_clock(&mut self) {
+        self.core.sync_tick_clock();
+    }
+
+    fn tick_handler_base_nanos(&self) -> u32 {
+        self.core.tick_handler_base_nanos()
+    }
+
+    fn freeze_tick_handler(&mut self) {
+        self.core.freeze_tick_handler();
+    }
+
+    fn toggle_tick_clock(&mut self) {
+        self.core.toggle_tick_clock();
+    }
+}
+
+/// Connects the live replay and game client event pumps directly to `GraphwarBackend::process`.
+struct LiveRootBackendHost {
+    root_key: usize,
+    is_replay: bool,
     ticks_stepped: u32,
 }
 
-impl BackendProcessHost for LiveRootBackendHost<'_> {
+impl BackendProcessHost for LiveRootBackendHost {
     fn process_replay_player(
         &mut self,
         player: &mut GraphwarReplayPlayer,
         core: &mut GraphwarGameClient,
     ) {
-        if let Some(client) = self.live_client.as_mut() {
-            client.process_replay_player(player, core);
-        }
+        player.process(&mut RootReplayTarget {
+            root_key: self.root_key,
+            core,
+        });
     }
 
     fn process_game_client(&mut self, core: &mut GraphwarGameClient) {
-        if let Some(client) = self.live_client.as_mut() {
-            self.ticks_stepped = client.process_game_client(core);
-        }
+        self.ticks_stepped = process_root_client_frame(self.root_key, self.is_replay, core);
     }
 }
 
@@ -1629,6 +1743,7 @@ fn populate_join_level_popup_nodes(
 struct LiveCommandBusHost<'a> {
     self_node: Gd<Node>,
     screens: &'a mut ScreenMap,
+    iap_holder: Option<Gd<Control>>,
     ad_holder: Option<Gd<Control>>,
     root_key: usize,
     texture_loader: &'a Rc<RefCell<GodotTextureLoader>>,
@@ -1637,13 +1752,12 @@ struct LiveCommandBusHost<'a> {
     backend: &'a Rc<RefCell<GraphwarBackend>>,
     campaign_control: Option<&'a RefCell<LiveCampaignControl>>,
     lobby_control: Option<&'a Rc<RefCell<LiveLobbyControl>>>,
-    replay_screen_control: Option<&'a mut LiveReplayScreenControl>,
+    replay_screen_control: Option<&'a RefCell<LiveReplayScreenControl>>,
     play_screen_control: Option<&'a Rc<RefCell<LivePlayScreenControl>>>,
     audio_control: Option<&'a Rc<RefCell<GodotAudioControl>>>,
     lan_listen_port: u16,
     broker_endpoint: Option<&'a BrokerEndpoint>,
     from_button_channel: bool,
-    live_client: Option<&'a LiveGameClient>,
     live_replay_paused: bool,
     logger: &'a RefCell<GraphwarLogger>,
     actions: Vec<AppBridgeAction>,
@@ -1692,25 +1806,50 @@ impl MediaPathHost for GraphwarRootNode {
     }
 }
 
-impl MediaCaptureHost for GraphwarRootNode {
+/// Short-lived proxy adapting `GraphwarRootNode`'s flat control fields to [`MediaCaptureHost`] and [`VideoCaptureHost`].
+struct RootCaptureProxy<'a> {
+    root: &'a mut GraphwarRootNode,
+    state: RootControlState,
+}
+
+impl MediaPathHost for RootCaptureProxy<'_> {
+    fn media_log(&mut self, line: String) {
+        self.root.media_log(line);
+    }
+
+    fn system_dir(&mut self, dir: i32, shared_storage: bool) -> String {
+        self.root.system_dir(dir, shared_storage)
+    }
+
+    fn utc_now_text(&mut self) -> String {
+        self.root.utc_now_text()
+    }
+
+    fn os_name(&mut self) -> String {
+        self.root.os_name()
+    }
+
+    fn globalize_media_dir(&mut self, path: &str) -> String {
+        self.root.globalize_media_dir(path)
+    }
+}
+
+impl MediaCaptureHost for RootCaptureProxy<'_> {
     type Image = Gd<Image>;
 
     fn capture_state(&mut self) -> &mut RootControlState {
-        &mut self.control_state
+        &mut self.state
     }
 
     fn call_album_holder(&mut self, holder: &str, method: &str, path: &str) {
-        let root = self.to_gd().upcast::<Node>();
+        let root = self.root.to_gd().upcast::<Node>();
         if let Some(mut node) = GraphwarNodes::get_node_by_name::<Control>(root, holder) {
             node.call_deferred(method, &[path.to_variant()]);
         }
     }
 
     fn viewport_image(&mut self) -> Option<Self::Image> {
-        if DisplayServer::singleton().get_name() == "headless" {
-            return None;
-        }
-        self.screens.get(Screen::PlayScreen.name())?.get_viewport()?.get_texture()?.get_image()
+        self.root.viewport_image_live()
     }
 
     fn make_directory(&mut self, dir: &str) {
@@ -1729,21 +1868,17 @@ impl MediaCaptureHost for GraphwarRootNode {
     }
 
     fn show_save_result(&mut self, message: String) {
-        if let Some(panel) = self.play_screen_control.as_ref() {
-            let mut panel = panel.borrow_mut();
-            panel.clear_state_live();
-            panel.append_debug_text(message);
-        }
+        self.root.show_save_result_live(message);
     }
 
     fn enable_replay_buttons(&mut self) {
-        if let Some(panel) = self.play_screen_control.as_ref() {
+        if let Some(panel) = self.root.play_screen_control.as_ref() {
             panel.borrow_mut().enable_replay_buttons();
         }
     }
 
     fn clear_message(&mut self) {
-        if let Some(panel) = self.play_screen_control.as_ref() {
+        if let Some(panel) = self.root.play_screen_control.as_ref() {
             panel.borrow_mut().clear_state_live();
         }
     }
@@ -1754,9 +1889,77 @@ impl MediaCaptureHost for GraphwarRootNode {
 }
 
 impl GraphwarRootNode {
+    fn viewport_image_live(&self) -> Option<Gd<Image>> {
+        if DisplayServer::singleton().get_name() == "headless" {
+            return None;
+        }
+        self.screens
+            .get(Screen::PlayScreen.name())?
+            .get_viewport()?
+            .get_texture()?
+            .get_image()
+    }
+
+    fn show_save_result_live(&self, message: String) {
+        if let Some(panel) = self.play_screen_control.as_ref() {
+            let mut panel = panel.borrow_mut();
+            panel.clear_state_live();
+            panel.append_debug_text(message);
+        }
+    }
+
+    fn has_video_writer(&self) -> bool {
+        #[cfg(feature = "video-codecs")]
+        {
+            self.video_writer.is_some()
+        }
+        #[cfg(not(feature = "video-codecs"))]
+        {
+            false
+        }
+    }
+
+    fn take_control_state(&mut self) -> RootControlState {
+        #[cfg(feature = "video-codecs")]
+        let video_end_tick = self.video_writer.is_some().then_some(self.video_end_tick);
+        #[cfg(not(feature = "video-codecs"))]
+        let video_end_tick = None;
+        RootControlState {
+            app_mode: self.app_mode,
+            previous_game_state: self.previous_game_state,
+            selected_level: self.selected_level.take(),
+            is_saving_summary: self.is_saving_summary,
+            video_end_tick,
+            waiting_for_permissions: self.waiting_for_permissions,
+            capture_active: self.capture_countdown.is_some(),
+            capture_countdown: self.capture_countdown.unwrap_or(0),
+            clear_media_message_at: self.clear_media_message_at,
+        }
+    }
+
+    fn restore_control_state(&mut self, state: RootControlState) {
+        self.app_mode = state.app_mode;
+        self.previous_game_state = state.previous_game_state;
+        self.selected_level = state.selected_level;
+        self.is_saving_summary = state.is_saving_summary;
+        self.video_end_tick = state.video_end_tick.unwrap_or(0);
+        self.waiting_for_permissions = state.waiting_for_permissions;
+        self.capture_countdown = state.capture_active.then_some(state.capture_countdown);
+        self.clear_media_message_at = state.clear_media_message_at;
+    }
+
+    fn finish_capture_live(&mut self) {
+        self.clear_media_message_at =
+            Some(std::time::Instant::now() + std::time::Duration::from_secs(3));
+        if let Some(panel) = self.play_screen_control.as_ref() {
+            panel.borrow_mut().enable_replay_buttons();
+        }
+        self.capture_countdown = None;
+    }
+
     #[cfg(feature = "video-codecs")]
     fn start_video(&mut self, summary: bool) -> Result<(), &'static str> {
-        let image = self.viewport_image().ok_or("No viewport image")?;
+        let image = self.viewport_image_live().ok_or("No viewport image")?;
         let writer = GraphwarVideoWriter::new(image.get_width(), image.get_height(), summary)
             .map_err(|_| "Could not initialize video encoder")?;
         self.video_writer = Some(writer);
@@ -1770,12 +1973,16 @@ impl GraphwarRootNode {
 }
 
 #[cfg(feature = "video-codecs")]
-impl super::VideoCaptureHost for GraphwarRootNode {
+impl super::VideoCaptureHost for RootCaptureProxy<'_> {
     fn add_video_frame(&mut self, image: &Self::Image) -> std::io::Result<()> {
         let Some(format) = FrameFormat::from_godot(image.get_format().ord()) else {
             return Ok(());
         };
-        let writer = self.video_writer.as_mut().ok_or_else(|| std::io::Error::other("No video writer"))?;
+        let writer = self
+            .root
+            .video_writer
+            .as_mut()
+            .ok_or_else(|| std::io::Error::other("No video writer"))?;
         writer
             .add_frame(
                 format,
@@ -1787,47 +1994,49 @@ impl super::VideoCaptureHost for GraphwarRootNode {
     }
 
     fn current_tick(&self) -> u32 {
-        self.live_client.as_ref().map_or(0, |c| c.current_tick())
+        self.root.live_backend_current_tick().unwrap_or(0)
     }
 
     fn next_checkpoint(&mut self) {
-        if let Some(client) = self.live_client.as_mut() {
-            client.replay_next_checkpoint();
-        }
+        self.root.replay_next_checkpoint_live();
     }
 
     fn next_tick(&mut self) {
-        if let Some(client) = self.live_client.as_mut() {
-            client.replay_next_tick();
-        }
+        self.root.replay_next_tick_live();
     }
 
     fn write_video(&mut self, path: &str) -> std::io::Result<()> {
         use godot::classes::{file_access::ModeFlags, FileAccess};
-        let writer = self.video_writer.as_ref().ok_or_else(|| std::io::Error::other("No video writer"))?;
-        writer.write_video(path, |path, bytes| {
-            if let Some(mut file) = FileAccess::open(path, ModeFlags::WRITE) {
-                let _ = file.store_buffer(&PackedByteArray::from(bytes));
-                let error = file.get_error();
-                if error.ord() != 0 {
-                    return Err(error.as_str().to_owned());
+        let writer = self
+            .root
+            .video_writer
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("No video writer"))?;
+        writer
+            .write_video(path, |path, bytes| {
+                if let Some(mut file) = FileAccess::open(path, ModeFlags::WRITE) {
+                    let _ = file.store_buffer(&PackedByteArray::from(bytes));
+                    let error = file.get_error();
+                    if error.ord() != 0 {
+                        return Err(error.as_str().to_owned());
+                    }
                 }
-            }
-            let error = FileAccess::get_open_error();
-            if error.ord() == 0 {
-                Ok(())
-            } else {
-                Err(error.as_str().to_owned())
-            }
-        }).map_err(std::io::Error::other)
+                let error = FileAccess::get_open_error();
+                if error.ord() == 0 {
+                    Ok(())
+                } else {
+                    Err(error.as_str().to_owned())
+                }
+            })
+            .map_err(std::io::Error::other)
     }
 
     fn drop_writer(&mut self) {
-        self.video_writer = None;
+        self.root.video_writer = None;
     }
 
     fn set_hidden_muted(&mut self, hidden: bool) {
-        if let Some(audio) = self.audio_control.as_ref() {
+        if let Some(audio) = self.root.audio_control.as_ref() {
             audio.borrow_mut().set_hidden_muted(hidden);
         }
     }
@@ -2013,8 +2222,8 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_replay_update(&mut self) {
-        if let Some(replay_ctrl) = self.replay_screen_control.as_deref_mut() {
-            replay_ctrl.update();
+        if let Some(replay_ctrl) = self.replay_screen_control {
+            replay_ctrl.borrow_mut().update();
         }
         self.actions.push(AppBridgeAction::ReplayUpdate);
     }
@@ -2123,9 +2332,10 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_iap_unlock_skins(&mut self) {
-        if let Some(mut iap) =
+        let holder = self.iap_holder.clone().map(Gd::upcast::<Node>).or_else(|| {
             GraphwarNodes::get_node_by_name_rec::<Node>(self.self_node.clone(), HOLDER_NAMES[1])
-        {
+        });
+        if let Some(mut iap) = holder {
             if iap.has_method("purchase_graphwar_support") {
                 iap.call_deferred("purchase_graphwar_support", &[]);
             }
@@ -2200,10 +2410,61 @@ fn button_command_tag(cmd: ButtonCommand<'_>) -> &'static str {
 #[derive(GodotClass)]
 #[class(base = Node)]
 pub struct GraphwarRootNode {
+    /// Base Godot `Node` handle.
     pub(super) base: Base<Node>,
+
+    /// Live `GraphwarFunctionInput` node inside `PlayScreen`.
+    pub(super) function_input: Option<Gd<GraphwarFunctionInput>>,
+
+    /// Live `GraphwarPlane` node inside `PlayScreen`.
+    pub(super) play_plane: Option<Gd<GraphwarPlane>>,
+
+    /// In-app purchase holder (`IAP_holder`), ad banner container (`Ad_holder`), and ownership node (`GraphwarAdSwitch`).
+    pub(super) iap_holder: Option<Gd<Control>>,
+    pub(super) ad_holder: Option<Gd<Control>>,
+    pub(super) ad_switch: Option<Gd<GraphwarAdSwitch>>,
+
+    /// Scene-wide button manager forwarding commands to `button_rx`.
+    pub(super) button_manager: Option<Rc<RefCell<ButtonManager<Gd<GraphwarButton>>>>>,
+
+    /// Receiver drained each frame in `process` and routed through `process_button_pressed`.
+    pub(super) button_rx: Option<Receiver<String>>,
+
+    /// Channel receiving loaded replay events from `ReplayLobby`.
+    pub(super) replay_events_rx: Option<Receiver<LoadedGame>>,
+
+    /// Math keypad button manager scoped to `PlayScreen` descendants.
+    pub(super) function_button_manager: Option<Rc<RefCell<FunctionButtonManager<Gd<GraphwarButton>, Gd<GraphwarFunctionInput>>>>>,
 
     /// Screen and popup `Control` nodes collected under `ScreensControl`.
     pub(super) screens: ScreenMap,
+
+    /// Shared backend managing sessions, LAN UDP discovery, and global broker connections.
+    pub(crate) backend: Rc<RefCell<GraphwarBackend>>,
+
+    /// Active match HUD and end-game popup controller mounted in `ready`.
+    pub(super) play_screen_control: Option<Rc<RefCell<LivePlayScreenControl>>>,
+
+    /// Campaign progress and level-button controller mounted in `ready`.
+    pub(super) campaign_control: Option<Rc<RefCell<LiveCampaignControl>>>,
+
+    /// Multiplayer lobby source toggle controller mounted in `ready`.
+    pub(super) lobby_control: Option<Rc<RefCell<LiveLobbyControl>>>,
+
+    /// Player customization screen controller mounted in `ready`.
+    pub(super) player_screen_control: Option<Rc<RefCell<GraphwarPlayerScreenControl>>>,
+
+    /// Replay browser controller loading replay entries incrementally per frame.
+    pub(super) replay_screen_control: Option<Rc<RefCell<LiveReplayScreenControl>>>,
+
+    /// Match audio and mute controller mounted in `ready`.
+    pub(super) audio_control: Option<Rc<RefCell<GodotAudioControl>>>,
+
+    /// Currently selected campaign level key (for example, `"level_0"`).
+    pub(super) selected_level: Option<String>,
+
+    /// Campaign level metadata table initialized in `init`.
+    pub(super) level_manager: GraphwarLevelManager,
 
     /// Shared texture loader handle initialized in `init`.
     pub(super) texture_loader: Rc<RefCell<GodotTextureLoader>>,
@@ -2211,75 +2472,43 @@ pub struct GraphwarRootNode {
     /// Shared player configuration handle (`user://player.config`) initialized in `init`.
     pub(super) player_config: Rc<RefCell<GraphwarPlayerConfig>>,
 
-    /// Player customization screen controller mounted in `ready`.
-    pub(super) player_screen_control: Option<Rc<RefCell<GraphwarPlayerScreenControl>>>,
+    /// Active video encoder while recording a clip or match summary.
+    #[cfg(feature = "video-codecs")]
+    pub(super) video_writer: Option<GraphwarVideoWriter>,
 
-    /// Campaign level metadata table initialized in `init`.
-    pub(super) level_manager: GraphwarLevelManager,
+    /// Remaining frame delay before capturing a screenshot or summary frame.
+    pub(super) capture_countdown: Option<u32>,
 
-    /// Campaign progress and level-button controller mounted in `ready`.
-    pub(super) campaign_control: Option<Rc<RefCell<LiveCampaignControl>>>,
+    /// Deadline after which the media save status message is cleared.
+    pub(super) clear_media_message_at: Option<std::time::Instant>,
 
-    /// Active match HUD and end-game popup controller mounted in `ready`.
-    pub(super) play_screen_control: Option<Rc<RefCell<LivePlayScreenControl>>>,
-
-    /// Match audio and mute controller mounted in `ready`.
-    pub(super) audio_control: Option<Rc<RefCell<GodotAudioControl>>>,
-
-    /// Shared backend managing sessions, LAN UDP discovery, and global broker connections.
-    pub(crate) backend: Rc<RefCell<GraphwarBackend>>,
-
-    /// Multiplayer lobby source toggle controller mounted in `ready`.
-    pub(super) lobby_control: Option<Rc<RefCell<LiveLobbyControl>>>,
-
-    /// Replay browser controller loading replay entries incrementally per frame.
-    pub(super) replay_screen_control: Option<LiveReplayScreenControl>,
-
-    /// Channels receiving loaded replay events and file paths from `ReplayLobby`.
-    pub(super) replay_events_rx: Option<Receiver<LoadedGame>>,
-    pub(super) replay_path_rx: Option<Receiver<String>>,
-
-    /// Active LAN UDP discovery broadcast/listen port.
-    pub(super) lan_listen_port: u16,
+    /// Optional global broker directory URL or direct TCP socket address.
+    pub(super) broker_endpoint: Option<BrokerEndpoint>,
 
     /// Optional crash report collector endpoint parsed from CLI options.
     #[allow(dead_code)]
     pub(super) crash_report_address: Option<std::net::SocketAddr>,
 
-    /// Optional global broker directory URL or direct TCP socket address.
-    pub(super) broker_endpoint: Option<BrokerEndpoint>,
-
     /// Optional local server listen port requested via `--server-port`.
     pub(super) requested_server_port: Option<u16>,
 
-    /// Live 60 Hz game client runtime covering campaign, host, join, and replay sessions.
-    pub(super) live_client: Option<LiveGameClient>,
+    /// Target end tick for the active video clip or summary export.
+    pub(super) video_end_tick: u32,
 
-    /// Live `GraphwarPlane` node inside `PlayScreen`.
-    pub(super) play_plane: Option<Gd<GraphwarPlane>>,
+    /// Active LAN UDP discovery broadcast/listen port.
+    pub(super) lan_listen_port: u16,
 
-    /// Scene-wide button manager forwarding commands to `button_tx`.
-    pub(super) button_manager: Option<Rc<RefCell<ButtonManager<Gd<GraphwarButton>>>>>,
-    /// Math keypad button manager scoped to `PlayScreen` descendants.
-    pub(super) function_button_manager: Option<Rc<RefCell<FunctionButtonManager<Gd<GraphwarButton>, Gd<GraphwarFunctionInput>>>>>,
+    /// Whether a summary video export is currently running.
+    pub(super) is_saving_summary: bool,
 
-    /// Sender cloned into `ButtonManager` callbacks.
-    pub(super) button_tx: Sender<String>,
+    /// Whether screenshot or video capture is awaiting an OS permissions callback.
+    pub(super) waiting_for_permissions: bool,
 
-    /// Receiver drained each frame in `process` and routed through `process_button_pressed`.
-    pub(super) button_rx: Receiver<String>,
+    /// Active top-level application mode.
+    pub(super) app_mode: AppMode,
 
-    /// Core UI mode, game-state transition, and media-capture state.
-    pub(super) control_state: RootControlState,
-    #[cfg(feature = "video-codecs")]
-    pub(super) video_writer: Option<GraphwarVideoWriter>,
-
-    /// Ad banner container (`Ad_holder`) and purchase ownership node (`GraphwarAdSwitch`).
-    pub(super) ad_holder: Option<Gd<Control>>,
-    pub(super) ad_switch: Option<Gd<GraphwarAdSwitch>>,
-
-    /// Whether scene-tree screen discovery or synthetic graph assembly has completed.
-    pub(super) built: bool,
+    /// Client game state observed on the previous frame.
+    pub(super) previous_game_state: Option<GraphwarGameState>,
 
     /// Shared HTTP debug logger instance also registered as `GLOBAL_LOGGER`.
     pub(super) logger: Rc<RefCell<GraphwarLogger>>,
@@ -2303,10 +2532,10 @@ impl GraphwarRootNode {
         Rc::clone(&self.backend)
     }
 
-    /// Discovers existing `ScreensControl` and `Ad_holder` nodes in `main.tscn`, or constructs
+    /// Discovers existing `ScreensControl`, `IAP_holder`, and `Ad_holder` nodes in `main.tscn`, or constructs
     /// a synthetic scene graph when `GraphwarRootNode` is instantiated standalone in tests.
     pub(super) fn ensure_scene_graph(&mut self) -> i64 {
-        if self.built {
+        if !self.screens.is_empty() {
             return self.child_slot_count();
         }
 
@@ -2327,13 +2556,18 @@ impl GraphwarRootNode {
                     self.screens.insert(name, ctrl);
                 }
             }
+            self.iap_holder = GraphwarNodes::get_node_by_name_rec::<Control>(
+                self_node.clone(),
+                HOLDER_NAMES[1],
+            );
             self.ad_holder = GraphwarNodes::get_node_by_name_rec::<Control>(
-                self_node.clone(), HOLDER_NAMES[2],
+                self_node.clone(),
+                HOLDER_NAMES[2],
             );
             self.ad_switch = GraphwarNodes::get_node_by_name_rec::<GraphwarAdSwitch>(
-                self_node, AD_HOLDER_CLASS,
+                self_node,
+                AD_HOLDER_CLASS,
             );
-            self.built = true;
             return self.child_slot_count();
         }
 
@@ -2343,7 +2577,6 @@ impl GraphwarRootNode {
         }
         #[cfg(feature = "player-build")]
         {
-            self.built = true;
             self.child_slot_count()
         }
     }
@@ -2420,12 +2653,15 @@ impl GraphwarRootNode {
             {
                 let (audio_tick, manual_funcs) = self.diag_audio_snapshot();
                 let mut played = Vec::new();
-                audio.borrow_mut().process(
-                    &self.backend.borrow(),
-                    (self.live_client.is_none() || !manual_funcs.is_empty()).then_some(audio_tick),
-                    &manual_funcs,
-                    &mut played,
-                );
+                {
+                    let backend = self.backend.borrow();
+                    audio.borrow_mut().process(
+                        &backend,
+                        (!backend.has_client() || !manual_funcs.is_empty()).then_some(audio_tick),
+                        &manual_funcs,
+                        &mut played,
+                    );
+                }
                 if !played.is_empty() {
                     self.diag_extend_audio_plays(played);
                 }
@@ -2433,7 +2669,9 @@ impl GraphwarRootNode {
             #[cfg(feature = "player-build")]
             {
                 let mut played = Vec::new();
-                audio.borrow_mut().process(&self.backend.borrow(), None, &[], &mut played);
+                audio
+                    .borrow_mut()
+                    .process(&self.backend.borrow(), None, &[], &mut played);
             }
         }
     }
@@ -2490,7 +2728,10 @@ impl GraphwarRootNode {
         };
         self.replay_screen_control = Some(ctrl);
         self.replay_events_rx = Some(events_rx);
-        self.replay_path_rx = Some(path_rx);
+        #[cfg(not(feature = "player-build"))]
+        self.diag_set_replay_path_rx(path_rx);
+        #[cfg(feature = "player-build")]
+        let _ = path_rx;
     }
 
     /// Resolves the live `GraphwarSetupControl` node directly from the scene tree.
@@ -2551,15 +2792,14 @@ impl GraphwarRootNode {
         }
         let self_node = self.to_gd().upcast::<Node>();
         let lan_listen_port = self.lan_listen_port;
-        let live_replay_paused = self
-            .live_client
-            .as_ref()
-            .is_some_and(|c| c.is_paused());
+        let live_replay_paused = self.backend.borrow().is_paused();
         let root_key = self.base.obj_sys() as usize;
+        let mut state = self.take_control_state();
         let (matched_tag, actions, runtime_ops) = {
             let mut host = LiveCommandBusHost {
                 self_node,
                 screens: &mut self.screens,
+                iap_holder: self.iap_holder.clone(),
                 ad_holder: self.ad_holder.clone(),
                 root_key,
                 texture_loader: &self.texture_loader,
@@ -2568,21 +2808,21 @@ impl GraphwarRootNode {
                 backend: &self.backend,
                 campaign_control: self.campaign_control.as_deref(),
                 lobby_control: self.lobby_control.as_ref(),
-                replay_screen_control: self.replay_screen_control.as_mut(),
+                replay_screen_control: self.replay_screen_control.as_deref(),
                 play_screen_control: self.play_screen_control.as_ref(),
                 audio_control: self.audio_control.as_ref(),
                 lan_listen_port,
                 broker_endpoint: self.broker_endpoint.as_ref(),
                 from_button_channel,
-                live_client: self.live_client.as_ref(),
                 live_replay_paused,
                 logger: &self.logger,
                 actions: Vec::new(),
                 runtime_ops: Vec::new(),
             };
-            let matched = dispatch_button_pressed(&mut self.control_state, &mut host, cmd);
+            let matched = dispatch_button_pressed(&mut state, &mut host, cmd);
             (button_command_tag(matched), host.actions, host.runtime_ops)
         };
+        self.restore_control_state(state);
         #[cfg(not(feature = "player-build"))]
         self.diag_set_last_command(matched_tag);
         #[cfg(feature = "player-build")]
@@ -2682,24 +2922,115 @@ impl GraphwarRootNode {
         {
             self.video_writer = None;
         }
-        self.control_state.video_end_tick = None;
-        if self.control_state.is_saving_summary {
-            self.control_state.capture_active = false;
-            self.control_state.is_saving_summary = false;
+        self.video_end_tick = 0;
+        if self.is_saving_summary {
+            self.capture_countdown = None;
+            self.is_saving_summary = false;
         }
+    }
+
+    fn live_backend_current_tick(&self) -> Option<u32> {
+        let backend = self.backend.borrow();
+        let client = backend.client.as_ref()?;
+        Some(client.get_module::<GraphwarTickHandler>().borrow().current_tick())
+    }
+
+    fn live_backend_game_state(&self) -> Option<GraphwarGameState> {
+        let backend = self.backend.borrow();
+        let client = backend.client.as_ref()?;
+        Some(
+            client
+                .get_module::<GraphwarGameStateManager>()
+                .borrow()
+                .game_state(),
+        )
+    }
+
+    fn save_live_game(&self) {
+        let recorder = {
+            let backend = self.backend.borrow();
+            if backend.is_replay_active() {
+                return;
+            }
+            let Some(client) = backend.client.as_ref() else {
+                return;
+            };
+            client.get_module::<crate::graphwar_game_recorder::GraphwarGameRecorder>()
+        };
+        recorder
+            .borrow_mut()
+            .save_game(&crate::_scaffold::replay_store::GameFiles);
+    }
+
+    fn replay_first_checkpoint_live(&self) {
+        let root_key = self.base.obj_sys() as usize;
+        self.backend
+            .borrow_mut()
+            .go_to_first_replay_checkpoint(|core| RootReplayTarget { root_key, core });
+    }
+
+    fn replay_next_checkpoint_live(&self) {
+        let root_key = self.base.obj_sys() as usize;
+        self.backend
+            .borrow_mut()
+            .go_to_next_replay_checkpoint(|core| RootReplayTarget { root_key, core });
+    }
+
+    fn replay_prev_checkpoint_live(&self) {
+        let root_key = self.base.obj_sys() as usize;
+        self.backend
+            .borrow_mut()
+            .go_to_previous_replay_checkpoint(|core| RootReplayTarget { root_key, core });
+    }
+
+    #[cfg(feature = "video-codecs")]
+    fn replay_next_tick_live(&self) {
+        let root_key = self.base.obj_sys() as usize;
+        self.backend
+            .borrow_mut()
+            .advance_replay_tick(|core| RootReplayTarget { root_key, core });
+    }
+
+    fn wait_failed(root_key: usize, core: &GraphwarGameClient) -> bool {
+        #[cfg(not(feature = "player-build"))]
+        if !diag_session_request_player(root_key) {
+            return true;
+        }
+        #[cfg(feature = "player-build")]
+        let _ = root_key;
+        matches!(
+            core.get_connection_state(),
+            ConnectionState::Disconnected | ConnectionState::Failed
+        ) || core
+            .get_module::<GraphwarGameStateManager>()
+            .borrow()
+            .disconnection_reason
+            .is_some()
+    }
+
+    fn process_wait_frame(root_key: usize, core: &mut GraphwarGameClient) -> bool {
+        if Self::wait_failed(root_key, core) {
+            return false;
+        }
+        process_root_client_frame(root_key, false, core) == 0 || !Self::wait_failed(root_key, core)
     }
 
     fn stop_live_session(&mut self) {
         self.discard_video();
-        if let Some(client) = self.live_client.take() {
-            client.cancel_pending();
-        }
-        self.backend.borrow_mut().stop_client();
         {
             let mut backend = self.backend.borrow_mut();
+            if let Some(client) = backend.client.as_ref() {
+                client
+                    .get_module::<ComputerPlayers>()
+                    .borrow_mut()
+                    .cancel_pending();
+            }
+            backend.stop_client();
             backend.stop_server();
             let _ = backend.clear_live_lan_room_info();
         }
+        #[cfg(not(feature = "player-build"))]
+        self.diag_clear_session();
         if let Some(mut setup) = self.find_setup_control() {
             setup.bind_mut().on_root_session_stopped();
         }
@@ -2711,7 +3042,7 @@ impl GraphwarRootNode {
             a.set_hidden_muted(false);
         }
         self.clear_live_play_visuals();
-        self.control_state.previous_game_state = None;
+        self.previous_game_state = None;
     }
 
     fn diagnostic_campaign_seed(&self, level_idx: usize) -> Option<[u8; 32]> {
@@ -2744,8 +3075,8 @@ impl GraphwarRootNode {
             return false;
         };
         self.stop_live_session();
-        self.control_state.app_mode = AppMode::Campaign;
-        self.control_state.selected_level = Some(level_key.to_owned());
+        self.app_mode = AppMode::Campaign;
+        self.selected_level = Some(level_key.to_owned());
 
         let cfg = ServerThreadConfig {
             room_name: format!("Level {level_idx}"),
@@ -2753,27 +3084,47 @@ impl GraphwarRootNode {
             virtual_clock: false,
             ..ServerThreadConfig::default()
         };
-        self.backend.borrow_mut().start_server(self.requested_server_port, cfg);
-        let Some(mut client) = LiveGameClient::connect_on(
-            self.backend.clone(),
-            None,
-            LiveClientMode::Campaign {
-                level_key: level_key.to_owned(),
-            },
-            None,
-            true,
-            None,
-        ) else {
-            self.backend.borrow_mut().stop_server();
-            return false;
+        let root_key = self.base.obj_sys() as usize;
+        let connected = {
+            let mut backend = self.backend.borrow_mut();
+            backend.start_server(self.requested_server_port, cfg);
+            let mut connected = false;
+            backend.start_client_to_local_server(|addr, config| {
+                connected = true;
+                let mut client = GraphwarGameClient::new(Some(addr), Some(config));
+                client.start_game_recorder();
+                client.connect();
+                client
+            });
+            if !connected {
+                backend.stop_server();
+            }
+            connected
         };
-        let ready = self.backend.borrow_mut().setup_level(level_key, |core| {
-            client.process_wait_frame(core)
-        });
+        if !connected {
+            return false;
+        }
+        #[cfg(not(feature = "player-build"))]
+        self.diag_attach_live_session(true);
+
+        let ready = self
+            .backend
+            .borrow_mut()
+            .setup_level(level_key, |core| Self::process_wait_frame(root_key, core));
         if !ready {
-            client.cancel_pending();
-            self.backend.borrow_mut().stop_client();
-            self.backend.borrow_mut().stop_server();
+            {
+                let mut backend = self.backend.borrow_mut();
+                if let Some(client) = backend.client.as_ref() {
+                    client
+                        .get_module::<ComputerPlayers>()
+                        .borrow_mut()
+                        .cancel_pending();
+                }
+                backend.stop_client();
+                backend.stop_server();
+            }
+            #[cfg(not(feature = "player-build"))]
+            self.diag_clear_session();
             return false;
         }
 
@@ -2787,8 +3138,6 @@ impl GraphwarRootNode {
         if let Some(mut setup) = self.find_setup_control() {
             setup.bind_mut().enable_play_chat_button(false);
         }
-
-        self.live_client = Some(client);
         true
     }
 
@@ -2798,23 +3147,30 @@ impl GraphwarRootNode {
         self.mount_audio_control_if_present();
 
         self.stop_live_session();
-        self.control_state.app_mode = AppMode::Multiplayer;
-        self.control_state.selected_level = None;
+        self.app_mode = AppMode::Multiplayer;
+        self.selected_level = None;
 
-        self.backend.borrow_mut().start_server(
-            self.requested_server_port, ServerThreadConfig::default(),
-        );
-        let Some(client) = LiveGameClient::connect_on(
-            self.backend.clone(),
-            None,
-            LiveClientMode::MultiplayerHost,
-            None,
-            true,
-            None,
-        ) else {
-            self.backend.borrow_mut().stop_server();
-            return false;
+        let connected = {
+            let mut backend = self.backend.borrow_mut();
+            backend.start_server(self.requested_server_port, ServerThreadConfig::default());
+            let mut connected = false;
+            backend.start_client_to_local_server(|addr, config| {
+                connected = true;
+                let mut client = GraphwarGameClient::new(Some(addr), Some(config));
+                client.start_game_recorder();
+                client.connect();
+                client
+            });
+            if !connected {
+                backend.stop_server();
+            }
+            connected
         };
+        if !connected {
+            return false;
+        }
+        #[cfg(not(feature = "player-build"))]
+        self.diag_attach_live_session(true);
 
         if let Some(psc) = &self.play_screen_control {
             psc.borrow_mut().disable_replay_buttons();
@@ -2822,8 +3178,6 @@ impl GraphwarRootNode {
         if let Some(mut setup) = self.find_setup_control() {
             setup.bind_mut().enable_play_chat_button(true);
         }
-
-        self.live_client = Some(client);
         true
     }
 
@@ -2832,19 +3186,19 @@ impl GraphwarRootNode {
         self.start_live_remote_session(addr, true);
     }
 
-    fn start_live_remote_session(
-        &mut self,
-        addr: std::net::SocketAddr,
-        request_player: bool,
-    ) {
-        let client = LiveGameClient::connect_on(
-            self.backend.clone(),
-            None,
-            LiveClientMode::MultiplayerJoin,
-            Some(addr),
-            request_player,
-            None,
-        ).expect("remote client always installs its endpoint");
+    fn start_live_remote_session(&mut self, addr: std::net::SocketAddr, request_player: bool) {
+        self.backend
+            .borrow_mut()
+            .start_client_to_remote_server(&addr, |endpoint, config| {
+                let mut client = GraphwarGameClient::new(Some(endpoint), Some(config));
+                client.start_game_recorder();
+                client.connect();
+                client
+            });
+        #[cfg(not(feature = "player-build"))]
+        self.diag_attach_live_session(request_player);
+        #[cfg(feature = "player-build")]
+        let _ = request_player;
 
         if let Some(psc) = &self.play_screen_control {
             psc.borrow_mut().disable_replay_buttons();
@@ -2852,7 +3206,6 @@ impl GraphwarRootNode {
         if let Some(mut setup) = self.find_setup_control() {
             setup.bind_mut().enable_play_chat_button(true);
         }
-        self.live_client = Some(client);
     }
 
     pub(super) fn start_live_replay_events(&mut self, events: LoadedGame, path: Option<String>) -> bool {
@@ -2860,26 +3213,36 @@ impl GraphwarRootNode {
         self.mount_play_screen_control_if_present();
         self.mount_audio_control_if_present();
 
-        if self.live_client.as_ref().is_some_and(LiveGameClient::is_replay) {
+        if self.backend.borrow().is_replay_active() {
             self.clear_live_play_visuals();
         } else {
             self.stop_live_session();
         }
-        self.control_state.app_mode = AppMode::Replay;
-        self.control_state.selected_level = None;
+        self.app_mode = AppMode::Replay;
+        self.selected_level = None;
         #[cfg(not(feature = "player-build"))]
-        if let Some(p) = &path {
-            self.diag_set_last_selected_replay_path(p);
+        {
+            if let Some(p) = &path {
+                self.diag_set_last_selected_replay_path(p);
+            }
+            self.diag_init_replay_session();
         }
         #[cfg(feature = "player-build")]
         let _ = path;
 
-        let client = LiveGameClient::from_replay_on(
-            self.backend.clone(),
-            None,
-            events,
-        );
-        let _ = self.backend.borrow_mut().clear_live_lan_room_info();
+        let root_key = self.base.obj_sys() as usize;
+        let (paused, cur_state) = {
+            let mut backend = self.backend.borrow_mut();
+            backend.start_client_to_replay(events, |core| RootReplayTarget { root_key, core });
+            let _ = backend.clear_live_lan_room_info();
+            let paused = backend.is_paused();
+            let cur_state = backend.client.as_ref().map(|c| {
+                c.get_module::<GraphwarGameStateManager>()
+                    .borrow()
+                    .game_state()
+            });
+            (paused, cur_state)
+        };
         if let Some(psc) = &self.play_screen_control {
             psc.borrow_mut().enable_replay_buttons();
         }
@@ -2887,12 +3250,10 @@ impl GraphwarRootNode {
             setup.bind_mut().enable_play_chat_button(false);
         }
         if let Some(audio) = &self.audio_control {
-            audio.borrow_mut().set_hidden_muted(client.is_paused());
+            audio.borrow_mut().set_hidden_muted(paused);
         }
 
-        let cur_state = Some(client.game_state());
-        self.live_client = Some(client);
-        self.control_state.previous_game_state = cur_state;
+        self.previous_game_state = cur_state;
         self.switch_to(Screen::PlayScreen.name());
         self.sync_live_client_to_scene();
         true
@@ -2935,18 +3296,16 @@ impl GraphwarRootNode {
                 }
                 RootRuntimeOp::StartVideo { summary } => {
                     if let Err(reason) = self.start_video(summary) {
-                        self.control_state.video_end_tick = None;
-                        self.control_state.is_saving_summary = false;
-                        self.show_save_result(reason.to_owned());
-                        Self::finish_capture(self);
+                        self.video_end_tick = 0;
+                        self.is_saving_summary = false;
+                        self.show_save_result_live(reason.to_owned());
+                        self.finish_capture_live();
                         return;
                     }
                 }
                 RootRuntimeOp::DropVideoWriter => self.discard_video(),
                 RootRuntimeOp::ReplayPause => {
-                    if let Some(client) = self.live_client.as_mut() {
-                        client.replay_set_paused(true);
-                    }
+                    self.backend.borrow_mut().pause_replay();
                 }
                 RootRuntimeOp::PlayScreenQueueRedraw => {
                     if let Some(screen) = self.screens.get_mut(Screen::PlayScreen.name()) {
@@ -2954,28 +3313,22 @@ impl GraphwarRootNode {
                     }
                 }
                 RootRuntimeOp::ReplayNextCheckpoint => {
-                    if let Some(client) = self.live_client.as_mut() {
-                        client.replay_next_checkpoint();
-                    }
+                    self.replay_next_checkpoint_live();
                     self.sync_live_client_to_scene();
                 }
                 RootRuntimeOp::ReplayFirstCheckpoint => {
-                    if let Some(client) = self.live_client.as_mut() {
-                        client.replay_first_checkpoint();
-                    }
+                    self.replay_first_checkpoint_live();
                 }
                 RootRuntimeOp::ReplayPrevCheckpoint => {
-                    if let Some(client) = self.live_client.as_mut() {
-                        client.replay_prev_checkpoint();
-                    }
+                    self.replay_prev_checkpoint_live();
                     self.sync_live_client_to_scene();
                 }
                 RootRuntimeOp::ReplayTogglePause => {
-                    let paused = self
-                        .live_client
-                        .as_mut()
-                        .map(|c| c.replay_toggle_pause())
-                        .unwrap_or(false);
+                    let paused = {
+                        let mut backend = self.backend.borrow_mut();
+                        backend.toggle_replay_pause();
+                        backend.is_paused()
+                    };
                     if let Some(audio) = &self.audio_control {
                         audio.borrow_mut().set_hidden_muted(paused);
                     }
@@ -3010,9 +3363,7 @@ impl GraphwarRootNode {
                     }
                 }
                 RootRuntimeOp::SaveGame => {
-                    if let Some(client) = &self.live_client {
-                        client.save_game();
-                    }
+                    self.save_live_game();
                 }
             }
         }
@@ -3035,17 +3386,21 @@ impl GraphwarRootNode {
     }
 
     fn sync_live_client_to_scene(&mut self) {
-        if self.live_client.is_none() {
+        let Some((now_tick, is_replay, axis_mode, overview)) = ({
+            let backend = self.backend.borrow();
+            backend.client.as_ref().map(|client| {
+                (
+                    client
+                        .get_module::<GraphwarTickHandler>()
+                        .borrow()
+                        .current_tick(),
+                    backend.replay.is_some(),
+                    client.get_module::<GraphwarModeManager>().borrow().axis_mode,
+                    team_overview_from(client).packed(),
+                )
+            })
+        }) else {
             return;
-        }
-        let (now_tick, is_replay, axis_mode, overview) = {
-            let client = self.live_client.as_ref().expect("checked above");
-            (
-                client.current_tick(),
-                client.is_replay(),
-                client.axis_mode(),
-                client.team_overview().packed(),
-            )
         };
 
         // Update board transform and the five drawing layers (Axis, Obstacle, Entity, Function, Effect).
@@ -3063,8 +3418,7 @@ impl GraphwarRootNode {
             if let Some(mut fire_btn) = GraphwarNodes::get_node_by_name_rec::<Button>(
                 play_node.upcast::<Node>(),
                 "FireButton",
-            )
-            {
+            ) {
                 fire_btn.set_disabled(is_replay);
             }
         }
@@ -3087,8 +3441,11 @@ impl GraphwarRootNode {
     }
 
     pub(super) fn pump_live_backend_frame(&mut self) -> u32 {
+        let root_key = self.base.obj_sys() as usize;
+        let is_replay = self.backend.borrow().is_replay_active();
         let mut host = LiveRootBackendHost {
-            live_client: &mut self.live_client,
+            root_key,
+            is_replay,
             ticks_stepped: 0,
         };
         let _steps = self.backend.borrow_mut().process(&mut host);
@@ -3096,23 +3453,28 @@ impl GraphwarRootNode {
         #[cfg(not(feature = "player-build"))]
         self.diag_record_backend_pump(ticks_stepped);
 
-        if let Some(replay_ctrl) = &mut self.replay_screen_control {
-            replay_ctrl.process();
+        if let Some(replay_ctrl) = self.replay_screen_control.clone() {
+            replay_ctrl.borrow_mut().process();
         }
 
-        let current_state = self
-            .live_client
-            .as_ref()
-            .map(|c| c.game_state());
+        let (current_state, disconnect_reason) = {
+            let backend = self.backend.borrow();
+            match backend.client.as_ref() {
+                Some(client) => {
+                    let gsm = client.get_module::<GraphwarGameStateManager>();
+                    let gsm = gsm.borrow();
+                    (Some(gsm.game_state()), gsm.disconnection_reason.clone())
+                }
+                None => (None, None),
+            }
+        };
         let mut collector = TransitionActions {
-            disconnect_reason: self
-                .live_client
-                .as_ref()
-                .and_then(|c| c.disconnect_reason()),
+            disconnect_reason,
             ..TransitionActions::default()
         };
+        let mut state = self.take_control_state();
         let transitioned = process_game_state_transition(
-            &mut self.control_state,
+            &mut state,
             &mut TransitionCollector {
                 actions: &mut collector,
                 backend: &self.backend,
@@ -3120,6 +3482,7 @@ impl GraphwarRootNode {
             },
             current_state,
         );
+        self.restore_control_state(state);
         if transitioned {
             if collector.plane_clear_state {
                 self.clear_plane_state();
@@ -3128,9 +3491,7 @@ impl GraphwarRootNode {
                 self.populate_live_endgame_popup();
             }
             if collector.save_game {
-                if let Some(client) = &self.live_client {
-                    client.save_game();
-                }
+                self.save_live_game();
             }
             if let Some(reason) = collector.disconnected_label {
                 self.set_disconnected_label_text(&reason);
@@ -3151,7 +3512,7 @@ impl GraphwarRootNode {
             }
         }
 
-        if self.live_client.is_some() {
+        if self.backend.borrow().has_client() {
             self.sync_live_client_to_scene();
         } else if let Some(audio) = &self.audio_control {
             #[cfg(not(feature = "player-build"))]
@@ -3195,9 +3556,10 @@ impl GraphwarRootNode {
         }
         self.player_screen_control = Some(psc);
 
-        if let Some(mut iap) =
+        let iap_holder = self.iap_holder.clone().map(Gd::upcast::<Node>).or_else(|| {
             GraphwarNodes::get_node_by_name_rec::<Node>(self_node, HOLDER_NAMES[1])
-        {
+        });
+        if let Some(mut iap) = iap_holder {
             let myself = self.to_gd();
             for sig in ["purchase_confirmed", "purchase_denied", "purchase_pending"] {
                 if iap.has_signal(sig) {
@@ -3210,14 +3572,21 @@ impl GraphwarRootNode {
         }
     }
 
-    /// Returns shared read-only access to the root control state.
-    pub fn control_state(&self) -> &RootControlState {
-        &self.control_state
-    }
-
-    /// Returns mutable access to the root control state.
-    pub fn control_state_mut(&mut self) -> &mut RootControlState {
-        &mut self.control_state
+    /// Runs pending screenshot and video capture processing for the current frame.
+    pub(super) fn process_media_capture_frame(&mut self) {
+        if self.capture_countdown.is_none()
+            && !self.has_video_writer()
+            && self.clear_media_message_at.is_none()
+        {
+            return;
+        }
+        let state = self.take_control_state();
+        let mut proxy = RootCaptureProxy { root: self, state };
+        Self::process_capture(&mut proxy);
+        #[cfg(feature = "video-codecs")]
+        Self::process_video_capture(&mut proxy);
+        let state = proxy.state;
+        self.restore_control_state(state);
     }
 
     /// Associated-function entry point for `GraphwarRootNode::process_button_pressed`.
@@ -3254,11 +3623,6 @@ impl GraphwarRootNode {
     #[cfg(not(feature = "player-build"))]
     pub(super) fn record_diag_process(&self) {
         self.diag_inc_process();
-    }
-
-    #[cfg(not(feature = "player-build"))]
-    pub(super) fn record_diag_play_func_input(&self, input: Option<Gd<GraphwarFunctionInput>>) {
-        self.diag_set_play_func_input(input);
     }
 }
 
@@ -3342,11 +3706,14 @@ impl GraphwarRootNode {
     /// Callback invoked by `MainLoop.on_request_permissions_result`.
     #[func]
     pub fn request_permissions_result(&mut self, permission: godot::builtin::GString, granted: bool) {
-        self.control_state.finish_permissions_request(
-            |line| self.logger.borrow_mut().log(line),
-            &chrono::Utc::now().to_string(),
-            &PermissionsResult { permission: permission.to_string(), granted },
-        );
+        self.logger.borrow_mut().log(format!(
+            "[{}] src/graphwar_root_node.rs:861 - {}{} = {}.",
+            chrono::Utc::now(),
+            PERMISSIONS_RESULT_PREFIX,
+            permission,
+            granted
+        ));
+        self.waiting_for_permissions = false;
     }
 
     /// Appends `message` to the global debug logger without re-borrowing `GraphwarRootNode`.
@@ -3426,7 +3793,6 @@ impl godot::classes::INode for GraphwarRootNode {
     fn init(base: godot::obj::Base<godot::classes::Node>) -> Self {
         use std::cell::RefCell;
         use std::rc::Rc;
-        use std::sync::mpsc;
         use godot::classes::DisplayServer;
         use godot::obj::Singleton;
         use crate::_scaffold::player_config_file::{GodotPlayerConfigEnv, GodotPlayerConfigFile};
@@ -3450,7 +3816,6 @@ impl godot::classes::INode for GraphwarRootNode {
         let level_manager = GraphwarLevelManager::new();
         let texture_loader = Rc::new(RefCell::new(GodotTextureLoader::new()));
 
-        let (button_tx, button_rx) = mpsc::channel();
         let broker_endpoint = node_class::initial_broker_endpoint(
             options.broker_address,
             std::env::var("GW2_BROKER_ADDR").ok().as_deref(),
@@ -3461,35 +3826,40 @@ impl godot::classes::INode for GraphwarRootNode {
         node_class::reset_diagnostics_for_base(&base);
         Self {
             base,
-            screens,
-            texture_loader,
-            player_config,
-            player_screen_control: None,
-            level_manager,
-            campaign_control: None,
-            play_screen_control: None,
-            audio_control: None,
-            backend,
-            lobby_control: None,
-            replay_screen_control: None,
-            replay_events_rx: None,
-            replay_path_rx: None,
-            lan_listen_port: options.broadcast_port,
-            crash_report_address: options.crash_report_address,
-            broker_endpoint,
-            requested_server_port: options.server_port,
-            live_client: None,
-            play_plane: None,
             button_manager: None,
+            button_rx: None,
+            replay_events_rx: None,
             function_button_manager: None,
-            button_tx,
-            button_rx,
-            control_state: RootControlState::new(),
-            #[cfg(feature = "video-codecs")]
-            video_writer: None,
+            screens,
+            backend,
+            play_screen_control: None,
+            campaign_control: None,
+            lobby_control: None,
+            player_screen_control: None,
+            replay_screen_control: None,
+            audio_control: None,
+            function_input: None,
+            play_plane: None,
+            iap_holder: None,
             ad_holder: None,
             ad_switch: None,
-            built: false,
+            selected_level: None,
+            level_manager,
+            texture_loader,
+            player_config,
+            broker_endpoint,
+            crash_report_address: options.crash_report_address,
+            #[cfg(feature = "video-codecs")]
+            video_writer: None,
+            capture_countdown: None,
+            clear_media_message_at: None,
+            requested_server_port: options.server_port,
+            video_end_tick: 0,
+            lan_listen_port: options.broadcast_port,
+            is_saving_summary: false,
+            waiting_for_permissions: false,
+            app_mode: AppMode::DEFAULT_INIT,
+            previous_game_state: None,
             logger,
         }
     }
@@ -3497,6 +3867,7 @@ impl godot::classes::INode for GraphwarRootNode {
     /// Installs the panic log hook, connects permissions callbacks, discovers `ScreensControl` children,
     /// wires `ButtonManager` and `FunctionButtonManager`, and mounts all screen controllers.
     fn ready(&mut self) {
+        use std::sync::mpsc;
         use godot::classes::{Node, Os, ProjectSettings};
         use godot::obj::{Singleton, WithBaseField};
         use crate::button_manager::ButtonManager;
@@ -3539,9 +3910,9 @@ impl godot::classes::INode for GraphwarRootNode {
                     backend.borrow_mut().button_pressed(command);
                 }));
             }
-            #[cfg(not(feature = "player-build"))]
-            self.record_diag_play_func_input(play_input.clone());
-            let tx = self.button_tx.clone();
+            self.function_input = play_input.clone();
+            let (tx, rx) = mpsc::channel();
+            self.button_rx = Some(rx);
             self.button_manager = Some(ButtonManager::new(
                 self.to_gd().upcast::<Node>(),
                 Box::new(move |command| {
@@ -3573,28 +3944,29 @@ impl godot::classes::INode for GraphwarRootNode {
     fn process(&mut self, _delta: f64) {
         #[cfg(not(feature = "player-build"))]
         self.record_diag_process();
-        if self.control_state.capture_active
-            || self.control_state.video_end_tick.is_some()
-            || self.control_state.clear_media_message_at.is_some()
-        {
-            Self::process_capture(self);
-            #[cfg(feature = "video-codecs")]
-            Self::process_video_capture(self);
-        }
+        self.process_media_capture_frame();
 
-        while let Ok(cmd) = self.button_rx.try_recv() {
+        let mut pending_cmds = Vec::new();
+        if let Some(rx) = &self.button_rx {
+            while let Ok(cmd) = rx.try_recv() {
+                pending_cmds.push(cmd);
+            }
+        }
+        for cmd in pending_cmds {
             let _ = self.dispatch_command_collecting_actions(&cmd, true);
         }
 
-        while let Some(events) = self
-            .replay_events_rx
-            .as_ref()
-            .and_then(|rx| rx.try_recv().ok())
-        {
-            let path = self
-                .replay_path_rx
-                .as_ref()
-                .and_then(|rx| rx.try_recv().ok());
+        let mut pending_replays = Vec::new();
+        if let Some(rx) = &self.replay_events_rx {
+            while let Ok(events) = rx.try_recv() {
+                #[cfg(not(feature = "player-build"))]
+                let path = self.diag_try_recv_replay_path();
+                #[cfg(feature = "player-build")]
+                let path = None;
+                pending_replays.push((events, path));
+            }
+        }
+        for (events, path) in pending_replays {
             self.start_live_replay_events(events, path);
         }
 
