@@ -1747,13 +1747,12 @@ pub fn extract_backend_endgame_data(
     };
 
     let winner = state_mod.and_then(|m| m.borrow().winner);
-    let mut players: Vec<u32> = player_mod
+    let players: Vec<u32> = player_mod
         .map(|m| m.borrow().get_all_players().copied().collect())
         .unwrap_or_default();
-    players.sort_unstable();
 
     let positions: Vec<u32> = pos_mod
-        .map(|m| m.borrow().get_all_positions_sorted())
+        .map(|m| m.borrow().get_all_positions())
         .unwrap_or_default();
 
     let mut teams = HashMap::new();

@@ -1295,7 +1295,8 @@ fn end_game_popup_team_campaign_fallback_and_tie_via_real_backend() {
         Some("res://hats/crown.svg")
     );
 
-    // 3. Team 2 victory -> exact lowercase 'l' in "YOU lOST", populates slots 1 & 2 (player 2 & 3).
+    // 3. Team 2 victory -> exact lowercase 'l' in "YOU lOST", populates slots 1 & 2 in live
+    //    GraphwarPlayerManager iteration order (players 2 & 3).
     backend
         .client
         .as_ref()
@@ -1303,28 +1304,59 @@ fn end_game_popup_team_campaign_fallback_and_tie_via_real_backend() {
         .get_module::<GraphwarGameStateManager>()
         .borrow_mut()
         .winner = Some(GraphwarGameResult::Team2);
+    let expected_t2_order: Vec<u32> = {
+        let client = backend.client.as_ref().unwrap();
+        let pm = client.get_module::<GraphwarPlayerManager>();
+        let tm = client.get_module::<GraphwarTeamManager>();
+        let t_guard = tm.borrow();
+        let out = pm
+            .borrow()
+            .get_all_players()
+            .copied()
+            .filter(|&id| t_guard.get_team(id) == Some(GraphwarTeam::Team2))
+            .collect();
+        out
+    };
+    assert_eq!(expected_t2_order.len(), 2);
+    assert!(expected_t2_order.contains(&2) && expected_t2_order.contains(&3));
+    let expected_t2_slots: Vec<(u32, u32)> = expected_t2_order
+        .iter()
+        .enumerate()
+        .map(|(idx, &id)| (id, (idx + 1) as u32))
+        .collect();
     eg.reload_from_backend(&backend);
     let r_t2 = ctrl.update_end_game_pop_up(&mut eg).unwrap();
     assert_eq!(r_t2.team_text, "Team 2 Victory!");
     assert_eq!(r_t2.self_text, "YOU lOST");
-    assert_eq!(r_t2.victory_icons_added, vec![(2, 1), (3, 2)]);
-    assert_eq!(
-        eg.slot_textures
-            .get("VictoryPlayerContainer1/SkinIcon")
-            .and_then(|v| v.as_deref()),
-        Some("res://skins/bot_1.svg")
-    );
-    // Player 2 has no face/hat -> cleared during slot reset and skipped cleanly.
-    assert_eq!(
-        eg.slot_textures.get("VictoryPlayerContainer1/FaceIcon"),
-        Some(&None)
-    );
-    assert_eq!(
-        eg.slot_textures
-            .get("VictoryPlayerContainer2/SkinIcon")
-            .and_then(|v| v.as_deref()),
-        Some("res://skins/red.svg")
-    );
+    assert_eq!(r_t2.victory_icons_added, expected_t2_slots);
+    assert_eq!(eg.slot_visible.get("VictoryPlayerContainer1"), Some(&true));
+    assert_eq!(eg.slot_visible.get("VictoryPlayerContainer2"), Some(&true));
+    assert_eq!(eg.slot_visible.get("VictoryPlayerContainer3"), Some(&false));
+    for (player_id, slot_idx) in &expected_t2_slots {
+        let (exp_skin, exp_face) = match *player_id {
+            2 => (Some("res://skins/bot_1.svg"), None),
+            3 => (Some("res://skins/red.svg"), Some("res://faces/cat_eyes.svg")),
+            other => panic!("unexpected Team 2 player id {other}"),
+        };
+        assert_eq!(
+            eg.slot_textures
+                .get(&format!("VictoryPlayerContainer{slot_idx}/SkinIcon"))
+                .and_then(|v| v.as_deref()),
+            exp_skin
+        );
+        // Player 2 has no face/hat -> cleared during slot reset and skipped cleanly.
+        assert_eq!(
+            eg.slot_textures
+                .get(&format!("VictoryPlayerContainer{slot_idx}/FaceIcon"))
+                .and_then(|v| v.as_deref()),
+            exp_face
+        );
+        assert_eq!(
+            eg.slot_textures
+                .get(&format!("VictoryPlayerContainer{slot_idx}/HatIcon")),
+            Some(&None)
+        );
+    }
 
     // 4. Draw -> ("Tie!", "YOU DID NOT WIN") + empty_set.svg on VictoryPlayerContainer1/SkinIcon.
     backend
@@ -1377,13 +1409,27 @@ fn end_game_popup_team_campaign_fallback_and_tie_via_real_backend() {
         gs.borrow_mut().state = GraphwarGameState::EndingGame;
         gs.borrow_mut().winner = Some(GraphwarGameResult::Team2);
     }
+    let expected_camp_target: u32 = {
+        let client = backend.client.as_ref().unwrap();
+        let pos = client.get_module::<GraphwarPlanePosManager>();
+        let tm = client.get_module::<GraphwarTeamManager>();
+        let t_guard = tm.borrow();
+        let out = pos
+            .borrow()
+            .get_all_positions()
+            .into_iter()
+            .find(|&id| t_guard.get_team(id) == Some(GraphwarTeam::Team2))
+            .expect("Team 2 target entity");
+        out
+    };
+    assert!(expected_camp_target == 501 || expected_camp_target == 502);
     let mut eg_camp = RecordingEndGameHarness::from_backend(&backend).unwrap();
     let r_camp = ctrl.update_end_game_pop_up(&mut eg_camp).unwrap();
     assert_eq!(r_camp.team_text, "Team 2 Victory!");
     assert_eq!(r_camp.self_text, "YOU lOST");
     assert!(r_camp.used_position_fallback);
-    // Position fallback breaks after the first matching Team 2 entity.
-    assert_eq!(r_camp.victory_icons_added, vec![(501, 1)]);
+    // Position fallback breaks after the first matching Team 2 entity in manager iteration order.
+    assert_eq!(r_camp.victory_icons_added, vec![(expected_camp_target, 1)]);
     assert_eq!(
         eg_camp
             .slot_textures
@@ -1660,6 +1706,462 @@ fn end_game_victory_slot_uses_own_id_and_never_borrows_soldier_cosmetics() {
         eg_win.slot_textures.get("VictoryPlayerContainer1/HatIcon"),
         Some(&Some("res://hats/soldier_helmet.svg".to_owned()))
     );
+}
+
+#[test]
+fn end_game_popup_preserves_non_ascending_host_candidate_order_without_sorting() {
+    let ctrl = GraphwarPlayScreenControl::default();
+
+    // 1. Fixed non-ascending winning-player sequence: controller must preserve caller's exact
+    //    input order while skipping non-winning-team and unteamed players.
+    let mut host = RecordingEndGameHarness {
+        loader: GraphwarTextureLoader::new(),
+        nodes: Vec::new(),
+        textures: Vec::new(),
+        labels: BTreeMap::new(),
+        slot_visible: BTreeMap::new(),
+        slot_textures: BTreeMap::new(),
+        cleared_count: 0,
+        overview: TeamOverview {
+            has_local_team1: true,
+            ..TeamOverview::default()
+        },
+        winner: Some(GraphwarGameResult::Team1),
+        players: vec![84, 99, 73, 76, 70, 78],
+        positions: Vec::new(),
+        teams: HashMap::from([
+            (84, GraphwarTeam::Team1.as_byte()),
+            (73, GraphwarTeam::Team2.as_byte()),
+            (76, GraphwarTeam::Team1.as_byte()),
+            (70, GraphwarTeam::Team1.as_byte()),
+            (78, GraphwarTeam::Team1.as_byte()),
+        ]),
+        graphics: HashMap::from([
+            (84, (Some("green".into()), None, None)),
+            (73, (Some("purple".into()), None, None)),
+            (76, (Some("yellow".into()), None, None)),
+            (70, (Some("blue".into()), None, None)),
+            (78, (Some("red".into()), None, None)),
+        ]),
+    };
+
+    let r_multi = ctrl.update_end_game_pop_up(&mut host).unwrap();
+    assert_eq!(r_multi.team_text, "Team 1 Victory!");
+    assert_eq!(r_multi.self_text, "YOU WON");
+    assert!(!r_multi.used_position_fallback);
+    assert_eq!(
+        r_multi.victory_icons_added,
+        vec![(84, 1), (76, 2), (70, 3), (78, 4)]
+    );
+    let expected_skins = [
+        (1, "res://skins/green.svg"),
+        (2, "res://skins/yellow.svg"),
+        (3, "res://skins/blue.svg"),
+        (4, "res://skins/red.svg"),
+    ];
+    for (slot, skin_path) in expected_skins {
+        assert_eq!(
+            host.slot_visible
+                .get(&format!("VictoryPlayerContainer{slot}")),
+            Some(&true)
+        );
+        assert_eq!(
+            host.slot_textures
+                .get(&format!("VictoryPlayerContainer{slot}/SkinIcon"))
+                .and_then(|v| v.as_deref()),
+            Some(skin_path)
+        );
+    }
+    for slot in 5..=10 {
+        assert_eq!(
+            host.slot_visible
+                .get(&format!("VictoryPlayerContainer{slot}")),
+            Some(&false)
+        );
+        assert_eq!(
+            host.slot_textures
+                .get(&format!("VictoryPlayerContainer{slot}/SkinIcon")),
+            Some(&None)
+        );
+    }
+
+    // 2. Fixed non-ascending position fallback with a lower-ID non-winning-team entity (12) and
+    //    unteamed entity (15) ahead of multiple Team 2 entities (87, 74, 80): must skip 12 & 15,
+    //    select FIRST winning-team entity 87 (NOT min ID 74), populate ONLY slot 1, and wipe
+    //    stale textures from slots 2..=4.
+    host.winner = Some(GraphwarGameResult::Team2);
+    host.players = vec![70];
+    host.positions = vec![12, 15, 87, 74, 80];
+    host.teams = HashMap::from([
+        (70, GraphwarTeam::Team1.as_byte()),
+        (12, GraphwarTeam::Team1.as_byte()),
+        (87, GraphwarTeam::Team2.as_byte()),
+        (74, GraphwarTeam::Team2.as_byte()),
+        (80, GraphwarTeam::Team2.as_byte()),
+    ]);
+    host.graphics = HashMap::from([
+        (12, (Some("blue".into()), None, None)),
+        (87, (Some("red".into()), None, None)),
+        (
+            74,
+            (
+                Some("yellow".into()),
+                Some("regular_eyes".into()),
+                Some("soldier_helmet".into()),
+            ),
+        ),
+        (80, (Some("green".into()), None, None)),
+    ]);
+    let r_fb = ctrl.update_end_game_pop_up(&mut host).unwrap();
+    assert_eq!(r_fb.team_text, "Team 2 Victory!");
+    assert_eq!(r_fb.self_text, "YOU lOST");
+    assert!(r_fb.used_position_fallback);
+    assert_eq!(r_fb.victory_icons_added, vec![(87, 1)]);
+    assert_eq!(host.slot_visible.get("VictoryPlayerContainer1"), Some(&true));
+    assert_eq!(
+        host.slot_textures
+            .get("VictoryPlayerContainer1/SkinIcon")
+            .and_then(|v| v.as_deref()),
+        Some("res://skins/red.svg")
+    );
+    assert_eq!(
+        host.slot_textures.get("VictoryPlayerContainer1/FaceIcon"),
+        Some(&None)
+    );
+    assert_eq!(
+        host.slot_textures.get("VictoryPlayerContainer1/HatIcon"),
+        Some(&None)
+    );
+    for slot in 2..=10 {
+        assert_eq!(
+            host.slot_visible
+                .get(&format!("VictoryPlayerContainer{slot}")),
+            Some(&false)
+        );
+        assert_eq!(
+            host.slot_textures
+                .get(&format!("VictoryPlayerContainer{slot}/SkinIcon")),
+            Some(&None)
+        );
+    }
+
+    // 3. First eligible fallback entity (87) has NO graphics while later winning-team entities
+    //    (74, 80) and lower-ID non-winner (12) do: controller must still pick 87, keep slot 1
+    //    visible with (None, None, None), clear previous slot 1 skin, and NOT skip to 74.
+    host.graphics.remove(&87);
+    let r_missing = ctrl.update_end_game_pop_up(&mut host).unwrap();
+    assert_eq!(r_missing.team_text, "Team 2 Victory!");
+    assert!(r_missing.used_position_fallback);
+    assert_eq!(r_missing.victory_icons_added, vec![(87, 1)]);
+    assert_eq!(host.slot_visible.get("VictoryPlayerContainer1"), Some(&true));
+    assert_eq!(
+        host.slot_textures.get("VictoryPlayerContainer1/SkinIcon"),
+        Some(&None)
+    );
+    assert_eq!(
+        host.slot_textures.get("VictoryPlayerContainer1/FaceIcon"),
+        Some(&None)
+    );
+    assert_eq!(
+        host.slot_textures.get("VictoryPlayerContainer1/HatIcon"),
+        Some(&None)
+    );
+    for slot in 2..=10 {
+        assert_eq!(
+            host.slot_visible
+                .get(&format!("VictoryPlayerContainer{slot}")),
+            Some(&false)
+        );
+    }
+}
+
+#[test]
+fn end_game_popup_manager_multi_winner_and_fallback_follow_live_table_order() {
+    let ctrl = GraphwarPlayScreenControl::default();
+
+    // 1. Multi-winner Team 1 (4 winners: 70 blue, 78 red, 76 yellow, 84 green) with conflicting
+    //    soldier cosmetics on soldiers 71/79/77/85 -> exact live GraphwarPlayerManager order and
+    //    own-ID-only graphics lookup.
+    let mut backend = GraphwarBackend::default();
+    start_fresh_backend_client(&mut backend);
+    let winner_skins: HashMap<u32, &str> =
+        HashMap::from([(70, "blue"), (78, "red"), (76, "yellow"), (84, "green")]);
+    {
+        let client = backend.client.as_ref().unwrap();
+        let lp = client.get_module::<GraphwarLocalPlayerManager>();
+        lp.borrow_mut().connection_id = Some(11);
+        lp.borrow_mut().player_ids = vec![70];
+
+        let pm = client.get_module::<GraphwarPlayerManager>();
+        let sm = client.get_module::<GraphwarSoldierManager>();
+        let tm = client.get_module::<GraphwarTeamManager>();
+        let gm = client.get_module::<GraphwarGraphicsManager>();
+
+        for (&pid, &skin) in &winner_skins {
+            let sid = pid + 1;
+            pm.borrow_mut().add_player(pid, if pid == 70 { 11 } else { pid + 20 });
+            sm.borrow_mut().set_silent(sid, pid);
+            tm.borrow_mut().add_to_team(pid, GraphwarTeam::Team1);
+            tm.borrow_mut().add_to_team(sid, GraphwarTeam::Team1);
+            gm.borrow_mut().set_skin_graphics(pid, skin.into());
+            // Give each soldier a conflicting skin/face/hat to confirm no cross-borrowing.
+            gm.borrow_mut().set_skin_graphics(sid, "purple".into());
+            gm.borrow_mut().set_face_graphics(sid, "regular_eyes".into());
+            gm.borrow_mut().set_hat_graphics(sid, "soldier_helmet".into());
+        }
+        pm.borrow_mut().add_player(73, 12);
+        tm.borrow_mut().add_to_team(73, GraphwarTeam::Team2);
+        gm.borrow_mut().set_skin_graphics(73, "pink".into());
+
+        let gs = client.get_module::<GraphwarGameStateManager>();
+        gs.borrow_mut().state = GraphwarGameState::EndingGame;
+        gs.borrow_mut().winner = Some(GraphwarGameResult::Team1);
+    }
+
+    // Read the SAME live GraphwarPlayerManager instance's iteration order right before extraction.
+    let (raw_players, expected_t1_winners): (Vec<u32>, Vec<u32>) = {
+        let client = backend.client.as_ref().unwrap();
+        let pm = client.get_module::<GraphwarPlayerManager>();
+        let tm = client.get_module::<GraphwarTeamManager>();
+        let t_guard = tm.borrow();
+        let raw: Vec<u32> = pm.borrow().get_all_players().copied().collect();
+        let winners: Vec<u32> = raw
+            .iter()
+            .copied()
+            .filter(|&id| t_guard.get_team(id) == Some(GraphwarTeam::Team1))
+            .collect();
+        (raw, winners)
+    };
+    assert_eq!(expected_t1_winners.len(), 4);
+    let extracted_multi = extract_backend_endgame_data(&backend).expect("active client");
+    assert_eq!(
+        extracted_multi.players, raw_players,
+        "extract_backend_endgame_data must preserve GraphwarPlayerManager iteration order"
+    );
+
+    let mut eg_multi = RecordingEndGameHarness::from_backend(&backend).unwrap();
+    let r_multi = ctrl.update_end_game_pop_up(&mut eg_multi).unwrap();
+    let expected_slots: Vec<(u32, u32)> = expected_t1_winners
+        .iter()
+        .enumerate()
+        .map(|(idx, &id)| (id, (idx + 1) as u32))
+        .collect();
+    assert_eq!(r_multi.team_text, "Team 1 Victory!");
+    assert_eq!(r_multi.self_text, "YOU WON");
+    assert!(!r_multi.used_position_fallback);
+    assert_eq!(r_multi.victory_icons_added, expected_slots);
+    for (pid, slot) in &expected_slots {
+        let exp_skin = format!("res://skins/{}.svg", winner_skins[pid]);
+        assert_eq!(
+            eg_multi
+                .slot_visible
+                .get(&format!("VictoryPlayerContainer{slot}")),
+            Some(&true)
+        );
+        assert_eq!(
+            eg_multi
+                .slot_textures
+                .get(&format!("VictoryPlayerContainer{slot}/SkinIcon"))
+                .and_then(|v| v.as_deref()),
+            Some(exp_skin.as_str())
+        );
+        assert_eq!(
+            eg_multi
+                .slot_textures
+                .get(&format!("VictoryPlayerContainer{slot}/FaceIcon")),
+            Some(&None)
+        );
+        assert_eq!(
+            eg_multi
+                .slot_textures
+                .get(&format!("VictoryPlayerContainer{slot}/HatIcon")),
+            Some(&None)
+        );
+    }
+    for slot in 5..=10 {
+        assert_eq!(
+            eg_multi
+                .slot_visible
+                .get(&format!("VictoryPlayerContainer{slot}")),
+            Some(&false)
+        );
+    }
+
+    // 2. Multi-target Team 2 position fallback with lower-ID Team 1 entity (10) plus three Team 2
+    //    positioned entities (74 yellow, 80 green, 87 red) and ZERO Team 2 players.
+    start_fresh_backend_client(&mut backend);
+    let target_skins: HashMap<u32, &str> =
+        HashMap::from([(74, "yellow"), (80, "green"), (87, "red")]);
+    {
+        let client = backend.client.as_ref().unwrap();
+        let lp = client.get_module::<GraphwarLocalPlayerManager>();
+        lp.borrow_mut().connection_id = Some(11);
+        lp.borrow_mut().player_ids = vec![70];
+
+        client
+            .get_module::<GraphwarPlayerManager>()
+            .borrow_mut()
+            .add_player(70, 11);
+
+        let pos = client.get_module::<GraphwarPlanePosManager>();
+        let tm = client.get_module::<GraphwarTeamManager>();
+        let gm = client.get_module::<GraphwarGraphicsManager>();
+
+        // Lower-ID non-winning-team entity must be skipped even when present in PlanePosManager.
+        pos.borrow_mut()
+            .set_position(10, PosDef::from([-4.0, 0.0, 0.4]));
+        tm.borrow_mut().add_to_team(70, GraphwarTeam::Team1);
+        tm.borrow_mut().add_to_team(10, GraphwarTeam::Team1);
+        gm.borrow_mut().set_skin_graphics(10, "blue".into());
+
+        for (&tid, &skin) in &target_skins {
+            pos.borrow_mut()
+                .set_position(tid, PosDef::from([6.0, f64::from(tid % 10), 0.4]));
+            tm.borrow_mut().add_to_team(tid, GraphwarTeam::Team2);
+            gm.borrow_mut().set_skin_graphics(tid, skin.into());
+        }
+
+        let gs = client.get_module::<GraphwarGameStateManager>();
+        gs.borrow_mut().state = GraphwarGameState::EndingGame;
+        gs.borrow_mut().winner = Some(GraphwarGameResult::Team2);
+    }
+
+    let (raw_positions, expected_first_target): (Vec<u32>, u32) = {
+        let client = backend.client.as_ref().unwrap();
+        let pos = client.get_module::<GraphwarPlanePosManager>();
+        let tm = client.get_module::<GraphwarTeamManager>();
+        let t_guard = tm.borrow();
+        let raw = pos.borrow().get_all_positions();
+        let first = raw
+            .iter()
+            .copied()
+            .find(|&id| t_guard.get_team(id) == Some(GraphwarTeam::Team2))
+            .expect("Team 2 target entity");
+        (raw, first)
+    };
+    assert!(target_skins.contains_key(&expected_first_target));
+    let extracted_fb = extract_backend_endgame_data(&backend).expect("active client");
+    assert_eq!(
+        extracted_fb.positions, raw_positions,
+        "extract_backend_endgame_data must preserve GraphwarPlanePosManager iteration order"
+    );
+
+    let mut eg_fb = RecordingEndGameHarness::from_backend(&backend).unwrap();
+    let r_fb = ctrl.update_end_game_pop_up(&mut eg_fb).unwrap();
+    assert_eq!(r_fb.team_text, "Team 2 Victory!");
+    assert_eq!(r_fb.self_text, "YOU lOST");
+    assert!(r_fb.used_position_fallback);
+    assert_eq!(r_fb.victory_icons_added, vec![(expected_first_target, 1)]);
+    assert_eq!(eg_fb.slot_visible.get("VictoryPlayerContainer1"), Some(&true));
+    assert_eq!(
+        eg_fb
+            .slot_textures
+            .get("VictoryPlayerContainer1/SkinIcon")
+            .and_then(|v| v.as_deref()),
+        Some(format!("res://skins/{}.svg", target_skins[&expected_first_target]).as_str())
+    );
+    assert_eq!(
+        eg_fb.slot_textures.get("VictoryPlayerContainer1/FaceIcon"),
+        Some(&None)
+    );
+    assert_eq!(
+        eg_fb.slot_textures.get("VictoryPlayerContainer1/HatIcon"),
+        Some(&None)
+    );
+    for slot in 2..=10 {
+        assert_eq!(
+            eg_fb
+                .slot_visible
+                .get(&format!("VictoryPlayerContainer{slot}")),
+            Some(&false)
+        );
+    }
+
+    // 3. First eligible fallback entity in live GraphwarPlanePosManager lacks graphics while all
+    //    other positioned entities have full graphics: must keep slot 1 visible with (None, None,
+    //    None), clear stale skin from prior popup, and NOT skip to the second Team 2 entity.
+    start_fresh_backend_client(&mut backend);
+    {
+        let client = backend.client.as_ref().unwrap();
+        client
+            .get_module::<GraphwarPlayerManager>()
+            .borrow_mut()
+            .add_player(70, 11);
+        let pos = client.get_module::<GraphwarPlanePosManager>();
+        let tm = client.get_module::<GraphwarTeamManager>();
+        pos.borrow_mut()
+            .set_position(10, PosDef::from([-4.0, 0.0, 0.4]));
+        tm.borrow_mut().add_to_team(70, GraphwarTeam::Team1);
+        tm.borrow_mut().add_to_team(10, GraphwarTeam::Team1);
+        for tid in [74u32, 80, 87] {
+            pos.borrow_mut()
+                .set_position(tid, PosDef::from([6.0, f64::from(tid % 10), 0.4]));
+            tm.borrow_mut().add_to_team(tid, GraphwarTeam::Team2);
+        }
+        let gs = client.get_module::<GraphwarGameStateManager>();
+        gs.borrow_mut().state = GraphwarGameState::EndingGame;
+        gs.borrow_mut().winner = Some(GraphwarGameResult::Team2);
+    }
+
+    let first_missing_target: u32 = {
+        let client = backend.client.as_ref().unwrap();
+        let pos = client.get_module::<GraphwarPlanePosManager>();
+        let tm = client.get_module::<GraphwarTeamManager>();
+        let t_guard = tm.borrow();
+        let out = pos
+            .borrow()
+            .get_all_positions()
+            .into_iter()
+            .find(|&id| t_guard.get_team(id) == Some(GraphwarTeam::Team2))
+            .expect("Team 2 target entity");
+        out
+    };
+    {
+        let client = backend.client.as_ref().unwrap();
+        let gm = client.get_module::<GraphwarGraphicsManager>();
+        gm.borrow_mut().set_skin_graphics(10, "blue".into());
+        gm.borrow_mut().set_face_graphics(10, "regular_eyes".into());
+        gm.borrow_mut().set_hat_graphics(10, "soldier_helmet".into());
+        for (&tid, &skin) in &target_skins {
+            if tid == first_missing_target {
+                continue;
+            }
+            gm.borrow_mut().set_skin_graphics(tid, skin.into());
+            gm.borrow_mut().set_face_graphics(tid, "regular_eyes".into());
+            gm.borrow_mut().set_hat_graphics(tid, "soldier_helmet".into());
+        }
+    }
+
+    // Reuse `eg_fb` to verify stale slot 1 skin is cleared when the first eligible target has none.
+    eg_fb.reload_from_backend(&backend);
+    let r_fb_missing = ctrl.update_end_game_pop_up(&mut eg_fb).unwrap();
+    assert_eq!(r_fb_missing.team_text, "Team 2 Victory!");
+    assert!(r_fb_missing.used_position_fallback);
+    assert_eq!(
+        r_fb_missing.victory_icons_added,
+        vec![(first_missing_target, 1)]
+    );
+    assert_eq!(eg_fb.slot_visible.get("VictoryPlayerContainer1"), Some(&true));
+    assert_eq!(
+        eg_fb.slot_textures.get("VictoryPlayerContainer1/SkinIcon"),
+        Some(&None)
+    );
+    assert_eq!(
+        eg_fb.slot_textures.get("VictoryPlayerContainer1/FaceIcon"),
+        Some(&None)
+    );
+    assert_eq!(
+        eg_fb.slot_textures.get("VictoryPlayerContainer1/HatIcon"),
+        Some(&None)
+    );
+    for slot in 2..=10 {
+        assert_eq!(
+            eg_fb
+                .slot_visible
+                .get(&format!("VictoryPlayerContainer{slot}")),
+            Some(&false)
+        );
+    }
 }
 
 #[test]
