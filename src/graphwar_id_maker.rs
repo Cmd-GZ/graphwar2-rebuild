@@ -9,8 +9,11 @@ impl GraphwarIdMaker {
     /// Returns the next unique ID, starting at `1` and wrapping on `u32` overflow.
     pub fn get_unique_id() -> u32 {
         static CURRENT_ID: AtomicU32 = AtomicU32::new(1);
-        crate::_scaffold::id_probe::take()
-            .unwrap_or_else(|| CURRENT_ID.fetch_add(1, Ordering::Relaxed))
+        #[cfg(any(not(feature = "player-build"), target_os = "windows"))]
+        if let Some(id) = crate::_scaffold::id_probe::take() {
+            return id;
+        }
+        CURRENT_ID.fetch_add(1, Ordering::Relaxed)
     }
 }
 

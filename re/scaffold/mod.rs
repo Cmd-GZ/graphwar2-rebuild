@@ -24,6 +24,7 @@ pub mod ai_explain;
 #[cfg(not(feature = "player-build"))]
 pub mod api;
 pub mod events;
+#[cfg(not(feature = "player-build"))]
 pub mod history_probe;
 #[cfg(not(feature = "player-build"))]
 pub mod level_catalog;
@@ -44,6 +45,7 @@ pub mod server_scope;
 pub mod shot_settle;
 #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
 pub(crate) mod elf_math;
+#[cfg(not(feature = "player-build"))]
 pub mod obstacle_probe;
 pub mod player_config_file;
 pub mod player_screen_host;
@@ -76,11 +78,17 @@ pub mod audio_wav;
 pub mod axis_drawer_class;
 #[cfg(not(feature = "player-build"))]
 pub mod broker;
+#[cfg(any(not(feature = "player-build"), target_os = "windows"))]
 pub mod room_server_room_provider;
+#[cfg(any(not(feature = "player-build"), target_os = "windows"))]
 pub mod server_broker_http_handler;
+#[cfg(any(not(feature = "player-build"), target_os = "windows"))]
 pub mod server_broker_provider_connection;
+#[cfg(any(not(feature = "player-build"), target_os = "windows"))]
 pub mod server_broker_room_provider_handler;
+#[cfg(any(not(feature = "player-build"), target_os = "windows"))]
 pub mod server_broker_request_connection;
+#[cfg(any(not(feature = "player-build"), target_os = "windows"))]
 pub mod server_broker_room_request_handler;
 #[cfg(not(feature = "player-build"))]
 pub(crate) mod broker_runtime;
@@ -250,9 +258,11 @@ pub mod replaydiff {
         }
     }
 }
+#[cfg(any(not(feature = "player-build"), target_os = "windows"))]
 pub mod id_probe;
 #[cfg(not(feature = "player-build"))]
 pub mod offline_events;
+#[cfg(not(feature = "player-build"))]
 pub mod offline_handshake;
 
 pub mod rng;
@@ -260,6 +270,7 @@ pub mod server_clock;
 pub mod sampler;
 pub mod token;
 
+#[cfg(not(feature = "player-build"))]
 pub mod turn_probe;
 pub mod turnstate;
 

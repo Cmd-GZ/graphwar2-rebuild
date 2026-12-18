@@ -18,6 +18,7 @@ use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead};
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::weak_caller::WeakCaller;
 
+#[cfg(not(feature = "player-build"))]
 pub use crate::_scaffold::offline_handshake::{RoomState, on_new_connection, to_wire};
 
 #[cfg(not(feature = "player-build"))]

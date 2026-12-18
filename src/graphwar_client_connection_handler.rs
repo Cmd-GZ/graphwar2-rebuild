@@ -339,6 +339,7 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     }
 
     fn dispatch(&self, event: GraphwarEvent) {
+        #[cfg(not(feature = "player-build"))]
         crate::_scaffold::receive_probe::record(&self.event_queue, &event);
         GraphwarRemoteEventHandler::handle_server_remote_event(
             event,

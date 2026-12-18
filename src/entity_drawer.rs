@@ -913,181 +913,6 @@ mod node_class {
         assert!(size_of::<EntityDrawer>() == base + 0xf8);
     };
 
-    #[godot_api]
-    impl IControl for EntityDrawer {
-        fn init(base: Base<Control>) -> Self {
-            Self {
-                base,
-                closing_ticks: HashMap::new(),
-                sprites: Default::default(),
-                name_labels: HashMap::new(),
-                kernel_dirty: true,
-                #[cfg(not(feature = "player-build"))]
-                team_color: PhantomVar::default(),
-                #[cfg(not(feature = "player-build"))]
-                team_overview: PhantomVar::default(),
-                #[cfg(not(feature = "player-build"))]
-                texture_size: PhantomVar::default(),
-                #[cfg(not(feature = "player-build"))]
-                assets_root: PhantomVar::default(),
-                #[cfg(not(feature = "player-build"))]
-                pos_table_enabled: PhantomVar::default(),
-                #[cfg(not(feature = "player-build"))]
-                gate_query_enabled: PhantomVar::default(),
-                #[cfg(not(feature = "player-build"))]
-                show_ring_arrows: PhantomVar::default(),
-            }
-        }
-
-        /// Updates sprite layers on dirty frames, fades dead name labels every frame, frees removed entities, and queues a redraw.
-        fn process(&mut self, _delta: f64) {
-            #[cfg(not(feature = "player-build"))]
-            self.diag_inc_process_calls();
-            if let Some(root) = self.scene_root() {
-                let (backend, loader, show_names) = {
-                    let r = root.bind();
-                    (
-                        r.get_graphwar_backend(),
-                        r.get_texture_loader(),
-                        r.play_screen_show_names(),
-                    )
-                };
-                let backend = backend.borrow();
-                let Some(client) = backend.client.as_ref() else {
-                    return;
-                };
-                self.layout_live_entities(client, &loader.borrow(), show_names);
-            } else {
-                #[cfg(not(feature = "player-build"))]
-                {
-                    self.layout_entities(true);
-                    self.kernel_dirty = false;
-                }
-            }
-            self.base_mut().queue_redraw();
-        }
-
-        /// Draws three rotating arcs for each active soldier, followed by three directional arrows for local human soldiers.
-        fn draw(&mut self) {
-            #[cfg(not(feature = "player-build"))]
-            self.diag_inc_draw_calls();
-            let size = self.base().get_size();
-            let (packed, rings) = if let Some(backend) = self.live_backend() {
-                let backend = backend.borrow();
-                let Some(client) = backend.client.as_ref() else {
-                    #[cfg(not(feature = "player-build"))]
-                    self.diag_clear_last_draw();
-                    return;
-                };
-                let packed = crate::graphwar_draw_util::GraphwarDrawUtil::get_team_overview(Some(
-                    client,
-                ))
-                .packed();
-                let rings = self.live_rings(client, size, packed);
-                (packed, rings)
-            } else {
-                #[cfg(not(feature = "player-build"))]
-                {
-                    self.diag_standalone_rings()
-                }
-                #[cfg(feature = "player-build")]
-                {
-                    return;
-                }
-            };
-
-            let (tx, ty, sx, sy) = ring_transform(size, packed);
-            #[cfg(not(feature = "player-build"))]
-            self.diag_begin_draw_record([tx as f64, ty as f64, sx as f64, sy as f64]);
-            self.base_mut()
-                .draw_set_transform_ex(Vector2::new(tx, ty))
-                .rotation(0.0)
-                .scale(Vector2::new(sx, sy))
-                .done();
-            for (id, input, arrows) in rings {
-                #[cfg(not(feature = "player-build"))]
-                self.diag_push_drawn_id(id);
-                #[cfg(feature = "player-build")]
-                let _ = id;
-                for primitive in entity_drawer::ring_primitives(input) {
-                    let entity_drawer::Primitive::Arc {
-                        center,
-                        radius,
-                        start_angle,
-                        end_angle,
-                        point_count,
-                        color,
-                        width,
-                        antialiased,
-                    } = primitive
-                    else {
-                        continue;
-                    };
-                    self.base_mut()
-                        .draw_arc_ex(
-                            Vector2::new(center.x as f32, center.y as f32),
-                            radius as f32,
-                            start_angle as f32,
-                            end_angle as f32,
-                            point_count as i32,
-                            color_of(color),
-                        )
-                        .width(width as f32)
-                        .antialiased(antialiased)
-                        .done();
-                    #[cfg(not(feature = "player-build"))]
-                    self.diag_push_arc(ArcRecord {
-                        center: (center.x as f32, center.y as f32),
-                        radius: radius as f32,
-                        start_angle: start_angle as f32,
-                        end_angle: end_angle as f32,
-                        point_count: point_count as i32,
-                        width: width as f32,
-                        antialiased,
-                        color: (color.r, color.g, color.b, color.a),
-                    });
-                }
-                if arrows {
-                    // Arrow radius multiplies in `f64`, whereas arc radius multiplies in `f32`.
-                    let r = input.pos_radius * entity_drawer::RADIUS_SCALE;
-                    for angle in entity_drawer::segment_angles(input.v) {
-                        self.draw_offset_triangle(input.center, r, angle, input.color);
-                    }
-                }
-            }
-            #[cfg(not(feature = "player-build"))]
-            self.diag_finish_draw_record();
-        }
-
-        /// Connects `resized` -> `on_resized`, marks the drawer dirty, and subscribes to the six [`READY_EVENTS`].
-        fn ready(&mut self) {
-            #[cfg(not(feature = "player-build"))]
-            self.diag_inc_ready_calls();
-
-            let myself = self.to_gd();
-            let callable = myself.callable(entity_drawer::RESIZED_HANDLER);
-            let err = self
-                .base_mut()
-                .connect(entity_drawer::RESIZED_SIGNAL, &callable);
-            if err != godot::global::Error::OK {
-                godot_warn!("EntityDrawer::ready: failed to connect resized signal: {err:?}");
-            }
-            self.kernel_dirty = true;
-            let Some(backend) = self.live_backend() else {
-                return;
-            };
-            let mut backend = backend.borrow_mut();
-            for event in entity_drawer::READY_EVENTS {
-                let mut drawer = self.to_gd();
-                backend.subscribe_to_event(event, move |_| {
-                    drawer.bind_mut().kernel_dirty = true;
-                });
-                #[cfg(not(feature = "player-build"))]
-                self.diag_inc_kernel_subscriptions();
-            }
-        }
-    }
-
     impl EntityDrawer {
         fn scene_root(&self) -> Option<Gd<GraphwarRootNode>> {
             use crate::graphwar_nodes::GraphwarNodes;
@@ -1610,6 +1435,181 @@ mod node_class {
         #[func]
         fn diag_set_show_ring_arrows(&mut self, value: bool) {
             self.diag_write_show_ring_arrows(value);
+        }
+    }
+
+    #[godot_api]
+    impl IControl for EntityDrawer {
+        fn init(base: Base<Control>) -> Self {
+            Self {
+                base,
+                closing_ticks: HashMap::new(),
+                sprites: Default::default(),
+                name_labels: HashMap::new(),
+                kernel_dirty: true,
+                #[cfg(not(feature = "player-build"))]
+                team_color: PhantomVar::default(),
+                #[cfg(not(feature = "player-build"))]
+                team_overview: PhantomVar::default(),
+                #[cfg(not(feature = "player-build"))]
+                texture_size: PhantomVar::default(),
+                #[cfg(not(feature = "player-build"))]
+                assets_root: PhantomVar::default(),
+                #[cfg(not(feature = "player-build"))]
+                pos_table_enabled: PhantomVar::default(),
+                #[cfg(not(feature = "player-build"))]
+                gate_query_enabled: PhantomVar::default(),
+                #[cfg(not(feature = "player-build"))]
+                show_ring_arrows: PhantomVar::default(),
+            }
+        }
+
+        /// Connects `resized` -> `on_resized`, marks the drawer dirty, and subscribes to the six [`READY_EVENTS`].
+        fn ready(&mut self) {
+            #[cfg(not(feature = "player-build"))]
+            self.diag_inc_ready_calls();
+
+            let myself = self.to_gd();
+            let callable = myself.callable(entity_drawer::RESIZED_HANDLER);
+            let err = self
+                .base_mut()
+                .connect(entity_drawer::RESIZED_SIGNAL, &callable);
+            if err != godot::global::Error::OK {
+                godot_warn!("EntityDrawer::ready: failed to connect resized signal: {err:?}");
+            }
+            self.kernel_dirty = true;
+            let Some(backend) = self.live_backend() else {
+                return;
+            };
+            let mut backend = backend.borrow_mut();
+            for event in entity_drawer::READY_EVENTS {
+                let mut drawer = self.to_gd();
+                backend.subscribe_to_event(event, move |_| {
+                    drawer.bind_mut().kernel_dirty = true;
+                });
+                #[cfg(not(feature = "player-build"))]
+                self.diag_inc_kernel_subscriptions();
+            }
+        }
+
+        /// Updates sprite layers on dirty frames, fades dead name labels every frame, frees removed entities, and queues a redraw.
+        fn process(&mut self, _delta: f64) {
+            #[cfg(not(feature = "player-build"))]
+            self.diag_inc_process_calls();
+            if let Some(root) = self.scene_root() {
+                let (backend, loader, show_names) = {
+                    let r = root.bind();
+                    (
+                        r.get_graphwar_backend(),
+                        r.get_texture_loader(),
+                        r.play_screen_show_names(),
+                    )
+                };
+                let backend = backend.borrow();
+                let Some(client) = backend.client.as_ref() else {
+                    return;
+                };
+                self.layout_live_entities(client, &loader.borrow(), show_names);
+            } else {
+                #[cfg(not(feature = "player-build"))]
+                {
+                    self.layout_entities(true);
+                    self.kernel_dirty = false;
+                }
+            }
+            self.base_mut().queue_redraw();
+        }
+
+        /// Draws three rotating arcs for each active soldier, followed by three directional arrows for local human soldiers.
+        fn draw(&mut self) {
+            #[cfg(not(feature = "player-build"))]
+            self.diag_inc_draw_calls();
+            let size = self.base().get_size();
+            let (packed, rings) = if let Some(backend) = self.live_backend() {
+                let backend = backend.borrow();
+                let Some(client) = backend.client.as_ref() else {
+                    #[cfg(not(feature = "player-build"))]
+                    self.diag_clear_last_draw();
+                    return;
+                };
+                let packed = crate::graphwar_draw_util::GraphwarDrawUtil::get_team_overview(Some(
+                    client,
+                ))
+                .packed();
+                let rings = self.live_rings(client, size, packed);
+                (packed, rings)
+            } else {
+                #[cfg(not(feature = "player-build"))]
+                {
+                    self.diag_standalone_rings()
+                }
+                #[cfg(feature = "player-build")]
+                {
+                    return;
+                }
+            };
+
+            let (tx, ty, sx, sy) = ring_transform(size, packed);
+            #[cfg(not(feature = "player-build"))]
+            self.diag_begin_draw_record([tx as f64, ty as f64, sx as f64, sy as f64]);
+            self.base_mut()
+                .draw_set_transform_ex(Vector2::new(tx, ty))
+                .rotation(0.0)
+                .scale(Vector2::new(sx, sy))
+                .done();
+            for (id, input, arrows) in rings {
+                #[cfg(not(feature = "player-build"))]
+                self.diag_push_drawn_id(id);
+                #[cfg(feature = "player-build")]
+                let _ = id;
+                for primitive in entity_drawer::ring_primitives(input) {
+                    let entity_drawer::Primitive::Arc {
+                        center,
+                        radius,
+                        start_angle,
+                        end_angle,
+                        point_count,
+                        color,
+                        width,
+                        antialiased,
+                    } = primitive
+                    else {
+                        continue;
+                    };
+                    self.base_mut()
+                        .draw_arc_ex(
+                            Vector2::new(center.x as f32, center.y as f32),
+                            radius as f32,
+                            start_angle as f32,
+                            end_angle as f32,
+                            point_count as i32,
+                            color_of(color),
+                        )
+                        .width(width as f32)
+                        .antialiased(antialiased)
+                        .done();
+                    #[cfg(not(feature = "player-build"))]
+                    self.diag_push_arc(ArcRecord {
+                        center: (center.x as f32, center.y as f32),
+                        radius: radius as f32,
+                        start_angle: start_angle as f32,
+                        end_angle: end_angle as f32,
+                        point_count: point_count as i32,
+                        width: width as f32,
+                        antialiased,
+                        color: (color.r, color.g, color.b, color.a),
+                    });
+                }
+                if arrows {
+                    // Arrow radius multiplies in `f64`, whereas arc radius multiplies in `f32`.
+                    let r = input.pos_radius * entity_drawer::RADIUS_SCALE;
+                    for angle in entity_drawer::segment_angles(input.v) {
+                        self.draw_offset_triangle(input.center, r, angle, input.color);
+                    }
+                }
+            }
+            #[cfg(not(feature = "player-build"))]
+            self.diag_finish_draw_record();
         }
     }
 

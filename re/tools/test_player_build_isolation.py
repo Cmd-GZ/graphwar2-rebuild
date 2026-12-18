@@ -84,9 +84,22 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
         clean_set = sorted(iso.REQUIRED_KEEP_RUNTIME_LINUX)
         self.assertEqual(iso.check_scaffold_dep_info(clean_set), [])
 
-        leaked = [*clean_set, "re/scaffold/capi.rs"]
-        errs_leaked = iso.check_scaffold_dep_info(leaked)
-        self.assertTrue(any("capi.rs" in e for e in errs_leaked), errs_leaked)
+        for leaked_file in (
+            "re/scaffold/capi.rs",
+            "re/scaffold/history_probe.rs",
+            "re/scaffold/id_probe.rs",
+            "re/scaffold/obstacle_probe.rs",
+            "re/scaffold/offline_handshake.rs",
+            "re/scaffold/turn_probe.rs",
+            "re/scaffold/room_server_room_provider.rs",
+            "re/scaffold/server_broker_http_handler.rs",
+        ):
+            with self.subTest(leaked_file=leaked_file):
+                errs_leaked = iso.check_scaffold_dep_info([*clean_set, leaked_file])
+                self.assertTrue(
+                    any(leaked_file in e for e in errs_leaked),
+                    errs_leaked,
+                )
 
         missing_rt = [f for f in clean_set if f != "re/scaffold/rng.rs"]
         errs_rt = iso.check_scaffold_dep_info(missing_rt)
@@ -101,12 +114,34 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
         for mod_name in (
             "capi",
             "broker_runtime",
+            "history_probe",
+            "obstacle_probe",
+            "offline_handshake",
             "offline_match",
             "replaydiff",
             "root_wiring",
             "tick_probe",
+            "turn_probe",
         ):
-            self.assertIn(f"pub mod {mod_name};" if mod_name not in ("broker_runtime", "tick_probe") else f"pub(crate) mod {mod_name};", mod_rs)
+            decl = (
+                f"pub(crate) mod {mod_name};"
+                if mod_name in ("broker_runtime", "tick_probe")
+                else f"pub mod {mod_name};"
+            )
+            self.assertIn(f'#[cfg(not(feature = "player-build"))]\n{decl}' if mod_name not in ("root_wiring",) else decl, mod_rs)
+        for win_only_mod in (
+            "id_probe",
+            "room_server_room_provider",
+            "server_broker_http_handler",
+            "server_broker_provider_connection",
+            "server_broker_room_provider_handler",
+            "server_broker_request_connection",
+            "server_broker_room_request_handler",
+        ):
+            self.assertIn(
+                f'#[cfg(any(not(feature = "player-build"), target_os = "windows"))]\npub mod {win_only_mod};',
+                mod_rs,
+            )
         replay_rs = (REPO_ROOT / "re" / "scaffold" / "replay.rs").read_text(encoding="utf-8")
         self.assertIn('#[cfg(not(feature = "player-build"))]\n#[no_mangle]\npub unsafe extern "C" fn gw2_replay_event_count', replay_rs)
         self.assertIn('#[cfg(not(feature = "player-build"))]\n#[no_mangle]\npub unsafe extern "C" fn gw2_replay_state_at', replay_rs)
@@ -114,6 +149,31 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
         backend_rs = (REPO_ROOT / "src" / "graphwar_backend.rs").read_text(encoding="utf-8")
         self.assertIn('#[cfg(not(feature = "player-build"))]\nfn backend_diagnostics_table()', backend_rs)
         self.assertIn('#[cfg(not(feature = "player-build"))]\nimpl Drop for GraphwarBackend', backend_rs)
+
+        self.assertIn(
+            '#[cfg(not(feature = "player-build"))]\npub use crate::_scaffold::history_probe::{FunctionRecorderEvent, History};',
+            (REPO_ROOT / "src" / "function_history_recorder.rs").read_text(encoding="utf-8"),
+        )
+        self.assertIn(
+            '#[cfg(any(not(feature = "player-build"), target_os = "windows"))]\n        if let Some(id) = crate::_scaffold::id_probe::take()',
+            (REPO_ROOT / "src" / "graphwar_id_maker.rs").read_text(encoding="utf-8"),
+        )
+        self.assertIn(
+            '#[cfg(not(feature = "player-build"))]\npub use crate::_scaffold::obstacle_probe::ObstacleTable;',
+            (REPO_ROOT / "src" / "graphwar_obstacle_manager.rs").read_text(encoding="utf-8"),
+        )
+        self.assertIn(
+            '#[cfg(not(feature = "player-build"))]\npub use crate::_scaffold::turn_probe::{',
+            (REPO_ROOT / "src" / "graphwar_turn_manager.rs").read_text(encoding="utf-8"),
+        )
+        self.assertIn(
+            '#[cfg(not(feature = "player-build"))]\npub use crate::_scaffold::offline_handshake::{RoomState, on_new_connection, to_wire};',
+            (REPO_ROOT / "src" / "graphwar_server_connection_handler.rs").read_text(encoding="utf-8"),
+        )
+        self.assertIn(
+            '#[cfg(not(feature = "player-build"))]\n        crate::_scaffold::receive_probe::record(&self.event_queue, &event);',
+            (REPO_ROOT / "src" / "graphwar_client_connection_handler.rs").read_text(encoding="utf-8"),
+        )
 
     def test_cli_help_exits_zero(self):
         res = subprocess.run(

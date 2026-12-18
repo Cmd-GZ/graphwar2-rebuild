@@ -21,6 +21,7 @@ pub const EVENT_FUNCTION_INFO_TAG: u64 = 0x8000_0000_0000_0023;
 /// Event name subscribed to by [`FunctionHistoryRecorder`].
 pub const SUBSCRIPTION_NAME: &str = "function_info_event";
 
+#[cfg(not(feature = "player-build"))]
 pub use crate::_scaffold::history_probe::{FunctionRecorderEvent, History};
 
 /// Recorded function entry storing corrected function text and resolved entity IDs.

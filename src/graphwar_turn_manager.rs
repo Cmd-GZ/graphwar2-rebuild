@@ -17,6 +17,7 @@ use crate::graphwar_team_manager::{GraphwarTeam, TeamTable};
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::weak_caller::WeakCaller;
 
+#[cfg(not(feature = "player-build"))]
 pub use crate::_scaffold::turn_probe::{
     life_state_of, EmptyRoster, PlayerEntry, PlayerTurns, RoundCollection, SkipReason,
     SubmitResult, Team, TurnDecision, SOLDIER_ID_NONE,

@@ -26,7 +26,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 ORIG_LINUX_SO = REPO_ROOT / ".reference" / "game" / "libgraphwarrust.so"
 
 BASELINE_LINUX_SCAFFOLD_COUNT = 63
-MAX_LINUX_SCAFFOLD_COUNT = 35
+MAX_LINUX_SCAFFOLD_COUNT = 24
 
 EXPECTED_PLAYER_EXPORTS = frozenset({
     "__cxa_thread_atexit_impl",
@@ -75,11 +75,15 @@ FORBIDDEN_ISOLATED_RESEARCH = frozenset({
     "re/scaffold/diffconv.rs",
     "re/scaffold/gdext_class.rs",
     "re/scaffold/gdext_mod.rs",
+    "re/scaffold/history_probe.rs",
+    "re/scaffold/id_probe.rs",
     "re/scaffold/lan_vbox_probe.rs",
     "re/scaffold/level_catalog.rs",
+    "re/scaffold/obstacle_probe.rs",
     "re/scaffold/offline_events.rs",
     "re/scaffold/offline_evolution.rs",
     "re/scaffold/offline_game_rules.rs",
+    "re/scaffold/offline_handshake.rs",
     "re/scaffold/offline_match.rs",
     "re/scaffold/plane_probes.rs",
     "re/scaffold/player_showcase_model.rs",
@@ -90,10 +94,17 @@ FORBIDDEN_ISOLATED_RESEARCH = frozenset({
     "re/scaffold/replay_driver.rs",
     "re/scaffold/replay_meta.rs",
     "re/scaffold/replaydiff.rs",
+    "re/scaffold/room_server_room_provider.rs",
     "re/scaffold/root_wiring.rs",
     "re/scaffold/server.rs",
+    "re/scaffold/server_broker_http_handler.rs",
+    "re/scaffold/server_broker_provider_connection.rs",
+    "re/scaffold/server_broker_request_connection.rs",
+    "re/scaffold/server_broker_room_provider_handler.rs",
+    "re/scaffold/server_broker_room_request_handler.rs",
     "re/scaffold/shot_settle.rs",
     "re/scaffold/tick_probe.rs",
+    "re/scaffold/turn_probe.rs",
 })
 
 
