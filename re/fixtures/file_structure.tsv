@@ -119,20 +119,20 @@ src/graphwar_game_state_manager.rs	1147	GraphwarGameStateManager::handle_graphic
 src/graphwar_game_state_manager.rs	1187	GraphwarGameStateManager::handle_chat_message	src/graphwar_game_state_manager.rs:1119	33	40	顺序一致	32	1	1187..1187	1	是	0x473d00	S	—
 src/graphwar_root_node.rs	114	—	—	1	0	未匹配	—	1	114..114	1	是	0x3b5ac0	—	—
 src/graphwar_root_node.rs	161	—	—	2	47	同锚组不可定序	46	1	161..161	4	否	0x3aa6a0,0x3aa820,0x3b5910,0x3b5ce0	—	—
-src/graphwar_root_node.rs	225	GraphwarRootNode::process_button_pressed	src/graphwar_root_node.rs:3229	3	64	顺序一致	63	84	225..851	1	是	0x3b0830	S	—
-src/graphwar_root_node.rs	635	GraphwarRootNode::process	src/graphwar_root_node.rs:3578	4	410	交叠(G2)	0	47	635..1445	1	是	0x3a5760	S	—
-src/graphwar_root_node.rs	656	GraphwarRootNode::check_save_level	src/graphwar_root_node.rs:3319	5	21	交叠(G2)	0	3	656..676	1	是	0x3afcf0	S	—
-src/graphwar_root_node.rs	861	GraphwarRootNode::request_permissions_result	src/graphwar_root_node.rs:3349	6	205	顺序一致	184	1	861..861	1	是	0x3b4ec0	S	—
-src/graphwar_root_node.rs	868	GraphwarRootNode::purchase_confirmed	src/graphwar_root_node.rs:3365	7	7	顺序一致	6	2	868..870	1	是	0x3afe90	S	—
+src/graphwar_root_node.rs	225	GraphwarRootNode::process_button_pressed	src/graphwar_root_node.rs:3228	3	64	顺序一致	63	84	225..851	1	是	0x3b0830	S	—
+src/graphwar_root_node.rs	635	GraphwarRootNode::process	src/graphwar_root_node.rs:3577	4	410	交叠(G2)	0	47	635..1445	1	是	0x3a5760	S	—
+src/graphwar_root_node.rs	656	GraphwarRootNode::check_save_level	src/graphwar_root_node.rs:3318	5	21	交叠(G2)	0	3	656..676	1	是	0x3afcf0	S	—
+src/graphwar_root_node.rs	861	GraphwarRootNode::request_permissions_result	src/graphwar_root_node.rs:3348	6	205	顺序一致	184	1	861..861	1	是	0x3b4ec0	S	—
+src/graphwar_root_node.rs	868	GraphwarRootNode::purchase_confirmed	src/graphwar_root_node.rs:3364	7	7	顺序一致	6	2	868..870	1	是	0x3afe90	S	—
 src/graphwar_root_node.rs	884	—	—	8	16	同锚组不可定序	13	2	884..886	2	否	0x426430,0x433c00	—	—
-src/graphwar_root_node.rs	892	GraphwarRootNode::purchase_denied	src/graphwar_root_node.rs:3397	9	8	顺序一致	5	2	892..894	1	是	0x3afb00	S	—
-src/graphwar_root_node.rs	904	GraphwarRootNode::get_media_storage_path	src/graphwar_root_node.rs:3413	10	12	顺序一致	9	1	904..904	1	是	0x3b00d0	S	—
+src/graphwar_root_node.rs	892	GraphwarRootNode::purchase_denied	src/graphwar_root_node.rs:3396	9	8	顺序一致	5	2	892..894	1	是	0x3afb00	S	—
+src/graphwar_root_node.rs	904	GraphwarRootNode::get_media_storage_path	src/graphwar_root_node.rs:3412	10	12	顺序一致	9	1	904..904	1	是	0x3b00d0	S	—
 src/graphwar_root_node.rs	1246	—	—	11	342	未匹配	341	1	1246..1246	1	是	0x3b56c0	—	—
-src/graphwar_root_node.rs	1302	GraphwarRootNode::ready	src/graphwar_root_node.rs:3504	12	56	顺序一致	55	12	1302..1402	1	是	0x3a2e10	S	—
-src/graphwar_root_node.rs	1319	GraphwarRootNode::ready	—	13	17	交叠(G2)	0	1	1319..1319	2	否	0x3a54e0,0x3b6ed0	—	hyb:fp:推断同源:score=0.5867:margin=0.2221 src/graphwar_root_node.rs:3504
-src/graphwar_root_node.rs	1324	GraphwarRootNode::ready	—	14	5	同锚组不可定序	4	1	1324..1324	2	否	0x3a55e0,0x3b7020	—	hyb:fp:未知:score=0.3133:margin=0.0000 src/graphwar_root_node.rs:3504
-src/graphwar_root_node.rs	1338	GraphwarRootNode::ready	src/graphwar_root_node.rs:3504	15	14	顺序错	13	1	1338..1338	1	是	0x3a5660	W	—
-src/graphwar_root_node.rs	1348	GraphwarRootNode::ready	—	16	10	同锚组不可定序	9	1	1348..1348	2	否	0x3a5620,0x3b6e00	—	hyb:fp:未知:score=0.3133:margin=0.0000 src/graphwar_root_node.rs:3504
+src/graphwar_root_node.rs	1302	GraphwarRootNode::ready	src/graphwar_root_node.rs:3503	12	56	顺序一致	55	12	1302..1402	1	是	0x3a2e10	S	—
+src/graphwar_root_node.rs	1319	GraphwarRootNode::ready	—	13	17	交叠(G2)	0	1	1319..1319	2	否	0x3a54e0,0x3b6ed0	—	hyb:fp:推断同源:score=0.5867:margin=0.2221 src/graphwar_root_node.rs:3503
+src/graphwar_root_node.rs	1324	GraphwarRootNode::ready	—	14	5	同锚组不可定序	4	1	1324..1324	2	否	0x3a55e0,0x3b7020	—	hyb:fp:未知:score=0.3133:margin=0.0000 src/graphwar_root_node.rs:3503
+src/graphwar_root_node.rs	1338	GraphwarRootNode::ready	src/graphwar_root_node.rs:3503	15	14	顺序错	13	1	1338..1338	1	是	0x3a5660	W	—
+src/graphwar_root_node.rs	1348	GraphwarRootNode::ready	—	16	10	同锚组不可定序	9	1	1348..1348	2	否	0x3a5620,0x3b6e00	—	hyb:fp:未知:score=0.3133:margin=0.0000 src/graphwar_root_node.rs:3503
 src/graphwar_remote_event_handler.rs	135	GraphwarRemoteEventHandler::is_leader	src/graphwar_remote_event_handler.rs:34	1	0	顺序一致	—	2	135..136	1	是	0x3e5910	S	—
 src/graphwar_remote_event_handler.rs	143	GraphwarRemoteEventHandler::handle_client_remote_event	src/graphwar_remote_event_handler.rs:42	2	8	顺序一致	6	80	143..435	1	是	0x3dee00	S	—
 src/graphwar_remote_event_handler.rs	444	GraphwarRemoteEventHandler::handle_server_remote_event	src/graphwar_remote_event_handler.rs:229	3	301	顺序一致	8	88	444..871	1	是	0x3e2830	S	—
