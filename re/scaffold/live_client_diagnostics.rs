@@ -3,10 +3,13 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+use crate::graphwar_game_client::live_runtime::LiveEffectSpawn;
+
 #[derive(Default)]
 pub(crate) struct LiveClientDiagnostics {
     pub(crate) frames_received: u64,
     pub(crate) frames_sent: u64,
+    pub(crate) ticks_processed: u64,
     pub(crate) state_sync_seen: HashSet<u16>,
     pub(crate) event_counts: HashMap<String, u32>,
     pub(crate) last_function_points: Option<(u32, f64, f64, f64)>,
@@ -16,11 +19,14 @@ pub(crate) struct LiveClientDiagnostics {
     pub(crate) last_fired_expression: String,
     pub(crate) last_fired_soldier: Option<u32>,
     pub(crate) current_obstacles: Vec<(f64, f64, f64)>,
+    pub(crate) pending_effect_spawns: Vec<LiveEffectSpawn>,
+    pub(crate) pending_chat_messages: Vec<(u32, String)>,
+    pub(crate) dead_since_tick: HashMap<u32, u32>,
 }
 
 impl LiveClientDiagnostics {
-    /// Clears the seven per-shot, obstacle, and effect caches on replay rewind while
-    /// keeping cumulative frame, event, and state-sync counters intact.
+    /// Clears per-shot, obstacle, effect, chat, and death caches on replay rewind while
+    /// keeping cumulative frame, tick, event, and state-sync counters intact.
     pub(crate) fn reset_for_replay_rewind(&mut self) {
         self.last_fired_expression.clear();
         self.last_fired_soldier = None;
@@ -29,6 +35,9 @@ impl LiveClientDiagnostics {
         self.effect_spawn_counts.clear();
         self.last_effect_pos = None;
         self.current_obstacles.clear();
+        self.pending_effect_spawns.clear();
+        self.pending_chat_messages.clear();
+        self.dead_since_tick.clear();
     }
 }
 

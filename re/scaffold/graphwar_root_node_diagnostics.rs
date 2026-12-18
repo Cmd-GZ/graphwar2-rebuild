@@ -1971,7 +1971,7 @@ impl GraphwarRootNode {
         d.set("time_mode", i64::from(client.time_mode().as_u8()));
         d.set(
             "connection_id",
-            client.local_connection_id.map(i64::from).unwrap_or(-1),
+            client.local_connection_id().map(i64::from).unwrap_or(-1),
         );
         d.set("winner_byte", i64::from(client.winner_byte()));
         d.set("mirror_x", client.mirror_x());

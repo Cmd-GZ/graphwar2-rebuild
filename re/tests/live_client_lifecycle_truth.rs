@@ -1,5 +1,6 @@
-//! Wave K Track 1 lifecycle truth suite for `LiveGameClient` session ownership,
-//! sidecar isolation/cleanup, reconnect resubscription, replay rewind, and campaign save guards.
+//! Wave K + L Track 1 lifecycle truth suite for `LiveGameClient` session ownership,
+//! sidecar isolation/cleanup, reconnect resubscription, replay rewind, live connection_id
+//! querying, and campaign save guards.
 //!
 //! Compiles and passes in BOTH `default` (`not(player-build)`) and
 //! `--no-default-features --features player-build`.
@@ -268,6 +269,17 @@ fn run_campaign_level0_to_ending_game(
     .expect("local campaign client connects to embedded server");
 
     assert!(client.wait_for_players());
+    assert!(!client.is_replay());
+    let conn_id = client
+        .local_connection_id()
+        .expect("connected campaign client reports live connection_id");
+    assert_eq!(
+        client
+            .module::<GraphwarClientConnectionHandler<TcpStream>>()
+            .borrow()
+            .connection_id,
+        Some(conn_id)
+    );
     assert!(host
         .backend
         .borrow()
@@ -440,28 +452,64 @@ fn create_join_and_no_cross_room_queue_leakage() {
         cs[0].game_state() == GameState::Setup && !cs[0].local_player_ids().is_empty()
     }));
 
-    let mut peer_a = LiveGameClient::connect_network(
+    let peer_a_backend = new_backend("AlphaPeer");
+    let peer_a_chats: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    {
+        let chats = peer_a_chats.clone();
+        peer_a_backend
+            .borrow_mut()
+            .subscribe_to_event("chat_message_event", move |ev| {
+                if let GraphwarEvent::ChatMessage(ge::ChatMessageEvent { message, .. }) = ev {
+                    chats.borrow_mut().push(message.clone());
+                }
+            });
+    }
+    let mut peer_a = LiveGameClient::connect_with_backend(
+        peer_a_backend.clone(),
         LiveClientMode::MultiplayerJoin,
-        addr_a,
-        test_profile("AlphaPeer"),
+        Some(addr_a),
         true,
         None,
-    );
+    )
+    .expect("peer_a connects to Room A");
     assert!(pump_until(&mut [&mut host_a, &mut peer_a], 3000, |cs| {
         cs.iter()
             .all(|c| c.players_snapshot().len() == 2 && !c.local_player_ids().is_empty())
     }));
 
+    let host_a_conn = host_a.local_connection_id().expect("host_a connection_id");
+    let peer_a_conn = peer_a.local_connection_id().expect("peer_a connection_id");
+    assert_ne!(host_a_conn, peer_a_conn);
+    assert_eq!(
+        host_a
+            .module::<GraphwarClientConnectionHandler<TcpStream>>()
+            .borrow()
+            .connection_id,
+        Some(host_a_conn)
+    );
+    assert_eq!(
+        peer_a
+            .module::<GraphwarClientConnectionHandler<TcpStream>>()
+            .borrow()
+            .connection_id,
+        Some(peer_a_conn)
+    );
+
     #[cfg(not(feature = "player-build"))]
     assert_eq!(live_client_diag_entry_count(), baseline + 2);
 
     assert!(host_a.send_chat("alpha-only-chat"));
-    assert!(pump_until(&mut [&mut host_a, &mut peer_a], 3000, |cs| {
-        cs[1]
-            .pending_chat_messages
-            .iter()
-            .any(|(_, msg)| msg == "alpha-only-chat")
+    assert!(pump_until(&mut [&mut host_a, &mut peer_a], 3000, |_| {
+        peer_a_chats.borrow().iter().any(|msg| msg == "alpha-only-chat")
     }));
+    #[cfg(not(feature = "player-build"))]
+    assert!(
+        peer_a
+            .pending_chat_messages()
+            .iter()
+            .any(|(_, msg)| msg == "alpha-only-chat"),
+        "dev sidecar must observe Room A chat message"
+    );
 
     assert!(host_a.send_start_game());
     assert!(pump_until(&mut [&mut host_a, &mut peer_a], 4000, |cs| {
@@ -488,10 +536,12 @@ fn create_join_and_no_cross_room_queue_leakage() {
         assert!(!room_a_obstacles.is_empty(), "Room A must populate current_obstacles");
         assert_eq!(host_a.last_fired_expression(), "0");
         assert!(host_a.frames_received() > 0 && host_a.frames_sent() > 0);
+        assert!(host_a.ticks_processed() > 0);
     }
 
     // Leave Room A completely and drop both clients -> sidecar entries must drop to baseline.
     peer_a.disconnect();
+    peer_a_backend.borrow_mut().stop_client();
     host_a.disconnect();
     drop(peer_a);
     drop(host_a);
@@ -556,22 +606,26 @@ fn create_join_and_no_cross_room_queue_leakage() {
             "Room A players must never leak into Room B: {names:?}"
         );
         assert!(
-            client
-                .pending_chat_messages
-                .iter()
-                .all(|(_, msg)| msg != "alpha-only-chat"),
-            "Room A chat must never leak into Room B"
-        );
-        assert!(
-            client.pending_effect_spawns.is_empty(),
-            "Room A pending effects must never leak into Room B"
-        );
-        assert!(
             client.module::<FunctionHistoryRecorder>().borrow().entries().is_empty(),
             "Room A shot history must never leak into Room B"
         );
         #[cfg(not(feature = "player-build"))]
         {
+            assert!(
+                client
+                    .pending_chat_messages()
+                    .iter()
+                    .all(|(_, msg)| msg != "alpha-only-chat"),
+                "Room A chat must never leak into Room B"
+            );
+            assert!(
+                client.pending_effect_spawns().is_empty(),
+                "Room A pending effects must never leak into Room B"
+            );
+            assert!(
+                client.dead_since_tick().is_empty(),
+                "Room A death ticks must never leak into Room B"
+            );
             assert!(client.current_obstacles().is_empty());
             assert!(client.last_fired_expression().is_empty());
             assert!(client.last_corrected_function().is_empty());
@@ -674,6 +728,19 @@ fn reconnect_rejoin_resubscribe_clean() {
             .all(|c| c.players_snapshot().len() == 2 && !c.local_player_ids().is_empty())
     }));
 
+    let host_conn_id = host.local_connection_id().expect("host has live connection_id");
+    let peer1_conn_id = peer1
+        .local_connection_id()
+        .expect("peer1 has live connection_id");
+    assert_ne!(peer1_conn_id, host_conn_id);
+    assert_eq!(
+        peer1
+            .module::<GraphwarClientConnectionHandler<TcpStream>>()
+            .borrow()
+            .connection_id,
+        Some(peer1_conn_id)
+    );
+
     let old_gsm = Rc::downgrade(&peer1.module::<GraphwarGameStateManager>());
     let old_local = Rc::downgrade(&peer1.module::<GraphwarLocalPlayerManager>());
     let old_history = Rc::downgrade(&peer1.module::<FunctionHistoryRecorder>());
@@ -696,9 +763,20 @@ fn reconnect_rejoin_resubscribe_clean() {
         "connection 1 persistent lock callback must fire exactly once"
     );
 
-    // Explicit disconnect + stop_client + drop(peer1) must release all old managers.
+    // Explicit disconnect + stop_client must drop GraphwarClientConnectionHandler immediately
+    // (Wave L2 removed the redundant strong `conn_handler` Rc on LiveGameClient) and leave
+    // `local_connection_id()` safely returning `None`.
     peer1.disconnect();
     peer_backend.borrow_mut().stop_client();
+    assert!(
+        old_conn.upgrade().is_none(),
+        "ClientConnectionHandler must drop on stop_client without LiveGameClient pinning it"
+    );
+    assert_eq!(
+        peer1.local_connection_id(),
+        None,
+        "local_connection_id() must return None cleanly after stop_client"
+    );
     drop(peer1);
     assert!(pump_until(&mut [&mut host], 3000, |cs| {
         cs[0].players_snapshot().len() == 1
@@ -729,6 +807,21 @@ fn reconnect_rejoin_resubscribe_clean() {
         cs.iter()
             .all(|c| c.players_snapshot().len() == 2 && !c.local_player_ids().is_empty())
     }));
+    let peer2_conn_id = peer2
+        .local_connection_id()
+        .expect("reconnected peer2 must query live connection_id");
+    assert_ne!(peer2_conn_id, host_conn_id);
+    assert_ne!(
+        peer2_conn_id, peer1_conn_id,
+        "reconnecting peer must receive a fresh server-assigned connection_id"
+    );
+    assert_eq!(
+        peer2
+            .module::<GraphwarClientConnectionHandler<TcpStream>>()
+            .borrow()
+            .connection_id,
+        Some(peer2_conn_id)
+    );
 
     lock_log.borrow_mut().clear();
     assert!(host.send_chat("conn2-alpha"));
@@ -779,6 +872,18 @@ fn reconnect_rejoin_resubscribe_clean() {
     assert!(pump_until(&mut [&mut host, &mut peer3], 3000, |cs| {
         !cs[1].local_player_ids().is_empty() && cs[1].game_state() == GameState::Setup
     }));
+    let peer3_conn_id = peer3
+        .local_connection_id()
+        .expect("in-place replaced peer3 must query live connection_id");
+    assert_ne!(peer3_conn_id, host_conn_id);
+    assert_ne!(peer3_conn_id, peer2_conn_id);
+    assert_eq!(
+        peer3
+            .module::<GraphwarClientConnectionHandler<TcpStream>>()
+            .borrow()
+            .connection_id,
+        Some(peer3_conn_id)
+    );
 
     assert!(host.send_chat("conn3-gamma"));
     assert!(pump_until(&mut [&mut host, &mut peer3], 3000, |_| {
@@ -923,6 +1028,10 @@ fn build_synthetic_campaign_victory_replay() -> Vec<EventInfo> {
             effect_type: EffectType::Explosion,
             start_tick: 20,
         })),
+        ev(20, GraphwarEvent::ChatMessage(ge::ChatMessageEvent {
+            entity_id: 10,
+            message: "replay-shot-chat".to_string(),
+        })),
         ev(30, GraphwarEvent::LifeInfo(ge::LifeInfoEvent { entity_id: 12, alive: false })),
         ev(30, GraphwarEvent::EffectInfo(ge::EffectInfoEvent {
             effect_id: 101,
@@ -944,6 +1053,7 @@ fn replay_start_rewind_resubscribe_and_no_campaign_save() {
     let obs_hits = Rc::new(RefCell::new(0usize));
     let eff_hits = Rc::new(RefCell::new(0usize));
     let fn_hits = Rc::new(RefCell::new(0usize));
+    let chat_hits = Rc::new(RefCell::new(0usize));
     let tick_values: Rc<RefCell<Vec<u32>>> = Rc::new(RefCell::new(Vec::new()));
     {
         let obs = obs_hits.clone();
@@ -958,6 +1068,10 @@ fn replay_start_rewind_resubscribe_and_no_campaign_save() {
         backend
             .borrow_mut()
             .subscribe_to_event("function_info_event", move |_| *funcs.borrow_mut() += 1);
+        let chats = chat_hits.clone();
+        backend
+            .borrow_mut()
+            .subscribe_to_event("chat_message_event", move |_| *chats.borrow_mut() += 1);
         let ticks = tick_values.clone();
         backend
             .borrow_mut()
@@ -972,6 +1086,25 @@ fn replay_start_rewind_resubscribe_and_no_campaign_save() {
     let mut client = LiveGameClient::from_replay_with_backend(backend.clone(), events, None);
     assert!(client.is_replay());
     assert!(client.is_paused(), "replay starts paused at first checkpoint");
+    // Synthetic replay opens with `NewConnection(1)` at tick 0 -> `ConnectedToServer(1)`.
+    assert_eq!(client.local_connection_id(), Some(1));
+    assert_eq!(
+        client
+            .module::<GraphwarClientConnectionHandler<TcpStream>>()
+            .borrow()
+            .connection_id,
+        Some(1)
+    );
+    // An empty replay without `NewConnection` reports `local_connection_id() == None`.
+    let empty_replay = LiveGameClient::from_replay(Vec::new(), None, test_profile("EmptyReplay"));
+    assert_eq!(empty_replay.local_connection_id(), None);
+    drop(empty_replay);
+    // Wave L2: `!self.is_replay()` guards all outbound write helpers in replay mode.
+    assert!(!client.send_start_game());
+    assert!(!client.send_lock(true));
+    assert!(!client.send_chat("blocked-in-replay"));
+    assert!(!client.send_function_update("x"));
+    assert!(!client.send_function_fire("x"));
 
     #[cfg(not(feature = "player-build"))]
     let before_key = client.diag_key_id();
@@ -981,24 +1114,35 @@ fn replay_start_rewind_resubscribe_and_no_campaign_save() {
     // Initial checkpoint auto-advances to tick 10 (2 obstacles delivered once each).
     assert_eq!(*obs_hits.borrow(), 2);
 
-    // Seek forward past tick 20 shot + effect (not yet EndingGame at tick 30).
-    client.replay_seek_tick(25);
+    // Seek forward past tick 20 shot/chat/explosion AND tick 30 death/EndingGame.
+    client.replay_seek_tick(32);
     assert_eq!(*obs_hits.borrow(), 2);
     assert_eq!(*fn_hits.borrow(), 1);
-    assert_eq!(*eff_hits.borrow(), 1);
+    assert_eq!(*eff_hits.borrow(), 2);
+    assert_eq!(*chat_hits.borrow(), 1);
 
     #[cfg(not(feature = "player-build"))]
-    let sync_before_rewind = {
+    let (sync_before_rewind, ticks_before_rewind) = {
         assert_eq!(client.last_fired_expression(), "0.5*x");
         assert_eq!(client.last_corrected_function(), "0.5*x + 5.0");
         assert_eq!(client.last_fired_soldier(), Some(11));
         assert_eq!(client.last_function_points(), Some((11, -10.0, 0.0, 10.0)));
         assert_eq!(client.effect_spawn_counts().get("ExplosionEffect"), Some(&1));
+        assert_eq!(client.effect_spawn_counts().get("DeathEffect"), Some(&1));
         assert_eq!(client.last_effect_pos(), Some((10.0, 0.0)));
         assert_eq!(client.current_obstacles().len(), 2);
+        assert_eq!(client.pending_effect_spawns().len(), 2);
+        assert_eq!(
+            client.pending_chat_messages(),
+            vec![(10, "replay-shot-chat".to_string())]
+        );
+        // `inject_events` dispatches tick-30 `LifeInfo` while `current_tick` is still at the
+        // preceding event tick (20), before advancing `tick_handler_tick` to 30.
+        assert_eq!(client.dead_since_tick().get(&12), Some(&20));
         assert_eq!(client.event_count("FunctionInfo"), 1);
         assert!(client.state_sync_progress() >= 3);
-        client.state_sync_progress()
+        assert!(client.ticks_processed() > 0);
+        (client.state_sync_progress(), client.ticks_processed())
     };
 
     // Capture Weak handles to pre-rewind managers.
@@ -1007,11 +1151,12 @@ fn replay_start_rewind_resubscribe_and_no_campaign_save() {
     let old_obs = Rc::downgrade(&client.module::<GraphwarObstacleManager>());
     let old_local = Rc::downgrade(&client.module::<GraphwarLocalPlayerManager>());
 
-    // Backward seek to tick 5 (< 25) triggers `reset_managers_for_replay_rewind()`.
-    // Only tick-0 events (Setup, no obstacles/shots/effects) are replayed up to tick 5.
+    // Backward seek to tick 5 (< 32) triggers `reset_managers_for_replay_rewind()`.
+    // Only tick-0 events (Setup, no obstacles/shots/effects/chats/deaths) are replayed up to tick 5.
     *obs_hits.borrow_mut() = 0;
     *eff_hits.borrow_mut() = 0;
     *fn_hits.borrow_mut() = 0;
+    *chat_hits.borrow_mut() = 0;
     tick_values.borrow_mut().clear();
 
     client.replay_seek_tick(5);
@@ -1023,6 +1168,7 @@ fn replay_start_rewind_resubscribe_and_no_campaign_save() {
     assert_eq!(*obs_hits.borrow(), 0);
     assert_eq!(*fn_hits.borrow(), 0);
     assert_eq!(*eff_hits.borrow(), 0);
+    assert_eq!(*chat_hits.borrow(), 0);
 
     #[cfg(not(feature = "player-build"))]
     {
@@ -1032,7 +1178,8 @@ fn replay_start_rewind_resubscribe_and_no_campaign_save() {
             "rewind must preserve move-safe sidecar key"
         );
         assert_eq!(live_client_diag_entry_count(), baseline + 1);
-        // Exact 7 per-shot/obstacle/effect fields cleared by `reset_for_replay_rewind`:
+        // Exact 10 per-shot/obstacle/effect/chat/death fields cleared by `reset_for_replay_rewind`
+        // (Wave L1 fixed the rewind gap by clearing `pending_chat_messages` alongside effects & deaths):
         assert!(client.last_fired_expression().is_empty());
         assert!(client.last_fired_soldier().is_none());
         assert!(client.last_function_points().is_none());
@@ -1040,14 +1187,18 @@ fn replay_start_rewind_resubscribe_and_no_campaign_save() {
         assert!(client.effect_spawn_counts().is_empty());
         assert!(client.last_effect_pos().is_none());
         assert!(client.current_obstacles().is_empty());
+        assert!(client.pending_effect_spawns().is_empty());
+        assert!(client.pending_chat_messages().is_empty());
+        assert!(client.dead_since_tick().is_empty());
         // Cumulative counters preserved across rewind:
         assert_eq!(client.state_sync_progress(), sync_before_rewind);
         assert_eq!(client.event_count("FunctionInfo"), 1);
+        assert!(client.ticks_processed() >= ticks_before_rewind);
         assert_eq!(client.frames_received(), 0);
         assert_eq!(client.frames_sent(), 0);
     }
 
-    // Forward seek again through obstacles (10), shot (20), and EndingGame (30).
+    // Forward seek again through obstacles (10), shot/chat (20), and death/EndingGame (30).
     tick_values.borrow_mut().clear();
     client.replay_seek_tick(35);
 
@@ -1065,6 +1216,11 @@ fn replay_start_rewind_resubscribe_and_no_campaign_save() {
         *eff_hits.borrow(),
         2,
         "resubscribed effect_info_event must fire exactly once per effect"
+    );
+    assert_eq!(
+        *chat_hits.borrow(),
+        1,
+        "resubscribed chat_message_event must fire exactly once"
     );
 
     // Every tick_event delivered during forward seek must have a strictly increasing tick
@@ -1090,6 +1246,14 @@ fn replay_start_rewind_resubscribe_and_no_campaign_save() {
         assert_eq!(client.effect_spawn_counts().get("DeathEffect"), Some(&1));
         assert_eq!(client.last_effect_pos(), Some((10.0, 0.0)));
         assert_eq!(client.current_obstacles().len(), 2);
+        assert_eq!(client.pending_effect_spawns().len(), 2);
+        assert_eq!(
+            client.pending_chat_messages(),
+            vec![(10, "replay-shot-chat".to_string())]
+        );
+        // `inject_events` dispatches tick-30 `LifeInfo` while `current_tick` is still at the
+        // preceding event tick (20), before advancing `tick_handler_tick` to 30.
+        assert_eq!(client.dead_since_tick().get(&12), Some(&20));
     }
 
     // Verify replay ending (even with Team1 victory) performs 0 campaign saves.

@@ -326,14 +326,14 @@ fn connection_id_and_bot_worker_belong_to_the_target_peer() {
         LiveClientMode::MultiplayerHost, addr, test_profile("Owner"), true, None,
     );
     assert!(pump_until(&mut [&mut owner], 3000, |cs| !cs[0].local_player_ids().is_empty()));
-    let first_id = owner.local_connection_id.unwrap();
+    let first_id = owner.local_connection_id().unwrap();
     let mut peer = LiveGameClient::connect_network(
         LiveClientMode::MultiplayerJoin, addr, test_profile("Peer"), true, None,
     );
     assert!(pump_until(&mut [&mut owner, &mut peer], 3000, |cs| {
         cs.iter().all(|c| c.players_snapshot().len() == 2)
     }));
-    assert_eq!(owner.local_connection_id, Some(first_id));
+    assert_eq!(owner.local_connection_id(), Some(first_id));
     assert!(owner.send_add_bot(1));
     assert!(pump_until(&mut [&mut owner, &mut peer], 3000, |cs| {
         cs.iter().all(|c| c.players_snapshot().len() == 3)
@@ -344,7 +344,7 @@ fn connection_id_and_bot_worker_belong_to_the_target_peer() {
     // 发送后续消息并等有序流越过 BotAdded，排除另一端尚未收齐的假阴性。
     assert!(owner.send_chat("after bot"));
     assert!(pump_until(&mut [&mut owner, &mut peer], 3000, |cs| {
-        cs[1].pending_chat_messages.iter().any(|(_, text)| text == "after bot")
+        cs[1].pending_chat_messages().iter().any(|(_, text)| text == "after bot")
     }));
     assert!(peer.players_snapshot().iter().any(|p| p.player_id == bot.player_id));
     assert!(!peer.module::<ComputerPlayers>().borrow().is_computer_player(bot.player_id));
@@ -463,7 +463,7 @@ fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
         "host must join Setup room over dual-stack bind addr ({host_addr})"
     );
 
-    let host_id = host.local_connection_id.unwrap();
+    let host_id = host.local_connection_id().unwrap();
     let host_players = host.local_player_ids().to_vec();
     let mut peer = LiveGameClient::connect_network(
         LiveClientMode::MultiplayerJoin,
@@ -482,13 +482,13 @@ fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
     );
 
     // Host mutates room name (truncated to 12 chars per original binary), lock, and sends chat
-    assert_eq!(host.local_connection_id, Some(host_id));
+    assert_eq!(host.local_connection_id(), Some(host_id));
     // Linux server 0x45a560 redistributes the host's PlayerInfo when another
     // peer joins. Feeding those bytes into 0x3e2830 → 0x519f40 appends it again
     // (server_connection_truth.jsonl, joining). The table remains keyed by ID.
     assert_eq!(host_players.len(), 1);
     assert_eq!(&*host.local_player_ids(), &host_players.repeat(2));
-    assert_ne!(peer.local_connection_id, Some(host_id));
+    assert_ne!(peer.local_connection_id(), Some(host_id));
     assert!(host.send_game_name("Slice3A Live Room"));
     assert!(host.send_lock(true));
     assert!(host.send_chat("hello peer"));
@@ -496,7 +496,7 @@ fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
         pump_until(&mut [&mut host, &mut peer], 3000, |cs| {
             cs[1].room_name() == "Slice3A Live"
                 && cs[1].is_locked()
-                && !cs[1].pending_chat_messages.is_empty()
+                && !cs[1].pending_chat_messages().is_empty()
         }),
         "remote peer must receive room name (12-char truncated), lock, and chat updates"
     );
@@ -587,7 +587,7 @@ fn replay_life_events_respect_pending_deaths_and_id_reuse() {
         }));
     }
     client.drain_client_events();
-    assert!(client.dead_since_tick.is_empty());
+    assert!(client.dead_since_tick().is_empty());
     assert_eq!(life.borrow().pending_count(), 4);
     client.dispatch_inbound_event(GraphwarEvent::EntityRemoved(EntityRemovedEvent { entity_id: 17 }));
     client.drain_client_events();
@@ -596,12 +596,13 @@ fn replay_life_events_respect_pending_deaths_and_id_reuse() {
     client.dispatch_inbound_event(GraphwarEvent::LifeInfo(LifeInfoEvent { entity_id: 17, alive: true }));
     client.drain_client_events();
     assert_eq!(client.replay_advance_ticks(1), 1);
-    assert!(client.dead_since_tick.is_empty());
+    assert!(client.dead_since_tick().is_empty());
     assert_eq!(client.replay_advance_ticks(2), 2);
     assert_eq!(life.borrow().get_alive(17), Some(true));
     assert_eq!(life.borrow().get_death_tick(33), Some(due));
-    assert_eq!(client.dead_since_tick.get(&33), Some(&due));
-    assert_eq!(client.dead_since_tick.len(), 1);
+    let dead_ticks = client.dead_since_tick();
+    assert_eq!(dead_ticks.get(&33), Some(&due));
+    assert_eq!(dead_ticks.len(), 1);
 }
 
 #[test]
@@ -880,10 +881,10 @@ fn check_departure(client: &LiveGameClient, departed: &[LiveEntityRecord]) {
     use gw2_rebuild::graphwar_effect_manager::EffectType;
     let active = client.entities_snapshot();
     let mut counts = Vec::new();
+    let pending_effects = client.pending_effect_spawns();
     for soldier in departed {
         assert!(!active.iter().any(|e| e.entity_id == soldier.entity_id));
-        let at_position = client
-            .pending_effect_spawns
+        let at_position = pending_effects
             .iter()
             .filter(|effect| {
                 effect.effect_type == EffectType::Death
@@ -901,8 +902,7 @@ fn check_departure(client: &LiveGameClient, departed: &[LiveEntityRecord]) {
     );
     assert_eq!(
         counts.iter().sum::<usize>(),
-        client
-            .pending_effect_spawns
+        pending_effects
             .iter()
             .filter(|effect| effect.effect_type == EffectType::Death)
             .count()
@@ -970,7 +970,7 @@ fn live_server_entity_removed_auto_fires_sequential() {
     };
 
     let departed = departing_soldiers(survivor, departing_sid);
-    survivor.pending_effect_spawns.clear();
+    survivor.clear_pending_effect_spawns();
     departing.disconnect();
 
     // 0x4759f0 会在默认 60 s 截止前结算。死亡特效依赖同一 tag 14
@@ -987,7 +987,7 @@ fn live_server_entity_removed_auto_fires_sequential() {
         "surviving peer must observe immediate auto_fire -> EndingGame (state={:?}, turns={}, effects={:?})",
         survivor.game_state(),
         survivor.turn_count(),
-        survivor.pending_effect_spawns,
+        survivor.pending_effect_spawns(),
     );
 
     check_departure(survivor, &departed);
@@ -1057,7 +1057,7 @@ fn live_server_entity_removed_simultaneous_auto_fires_remaining_shot() {
         cs[0].game_state() == GameState::WaitingForFunctions
     }));
 
-    host.pending_effect_spawns.clear();
+    host.clear_pending_effect_spawns();
     peer.disconnect();
 
     // peer 断线后，GSM 移除处理器摘空 pending_fire 触发 auto_fire，

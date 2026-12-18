@@ -504,11 +504,13 @@ mod f3_landing_tests;
 
 /// Unified 60 Hz live client runtime driving campaign, LAN/online multiplayer, and replay sessions.
 pub mod live_runtime {
-    use super::{GraphwarGameClient, GraphwarPlayerConfig};
+    use super::{
+        GraphwarEventQueue, GraphwarGameClient, GraphwarModuleContainer, GraphwarPlayerConfig,
+    };
     use std::cell::RefCell;
     use std::collections::{BTreeMap, HashMap};
     use std::net::{SocketAddr, TcpStream};
-    use std::rc::Rc;
+    use std::rc::{Rc, Weak};
 
     use crate::events::Event;
     use crate::game::GraphwarGameStateManager;
@@ -535,7 +537,6 @@ pub mod live_runtime {
     use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
     use crate::graphwar_player_manager::GraphwarPlayerManager;
     use crate::graphwar_rank_manager::GraphwarRankManager;
-    use crate::graphwar_remote_event_handler::ModuleContainerRemoteHost;
     use crate::graphwar_replay_player::{GraphwarReplayPlayer, ReplayInjectTarget};
     use crate::graphwar_soldier_manager::SoldierTable;
     use crate::graphwar_target_manager::GraphwarTargetManager;
@@ -640,29 +641,53 @@ pub mod live_runtime {
         crate::_scaffold::live_client_diagnostics::entry_count()
     }
 
+    /// Minimal handle to the active client's shared event queue and weak module container.
+    pub struct LiveRemoteHost {
+        event_queue: Rc<RefCell<GraphwarEventQueue>>,
+        modules: Weak<RefCell<GraphwarModuleContainer>>,
+    }
+
+    impl LiveRemoteHost {
+        pub(crate) fn new(
+            event_queue: Rc<RefCell<GraphwarEventQueue>>,
+            modules: Weak<RefCell<GraphwarModuleContainer>>,
+        ) -> Self {
+            Self {
+                event_queue,
+                modules,
+            }
+        }
+
+        pub fn event_queue(&self) -> &Rc<RefCell<GraphwarEventQueue>> {
+            &self.event_queue
+        }
+
+        pub fn modules(&self) -> &Weak<RefCell<GraphwarModuleContainer>> {
+            &self.modules
+        }
+
+        pub fn try_get_module<M: 'static>(&self) -> Option<Rc<RefCell<M>>> {
+            GraphwarModuleContainer::get_module_wk::<M>(&self.modules)
+        }
+
+        pub fn get_module<M: 'static>(&self) -> Rc<RefCell<M>> {
+            self.try_get_module::<M>().unwrap()
+        }
+    }
+
     pub struct LiveGameClient {
-        pub mode: LiveClientMode,
         backend: Rc<RefCell<GraphwarBackend>>,
-        pub remote_host: ModuleContainerRemoteHost,
+        pub remote_host: LiveRemoteHost,
         pub local_player_mgr: Rc<RefCell<GraphwarLocalPlayerManager>>,
-        pub conn_handler: Option<Rc<RefCell<GraphwarClientConnectionHandler<TcpStream>>>>,
         // Standalone clients and the UI share the same owner; GraphwarBackend stores only its client slot.
-        pub replay_path: Option<String>,
-        pub remote_addr: Option<SocketAddr>,
-        pub local_connection_id: Option<u32>,
         pub request_player_on_connect: bool,
-        pub handshake_sent: bool,
+        is_replay: bool,
         #[allow(dead_code)]
         received: Rc<RefCell<ReceiveSummary>>,
         #[allow(dead_code)]
         receive_probe: Option<ReceiveProbe>,
-        pub ticks_processed: u64,
         pub last_frame_ticks: u32,
         plane_events: Option<PlaneEvents>,
-        pub pending_effect_spawns: Vec<LiveEffectSpawn>,
-        /// Observed chat messages for standalone network probes (`GraphwarSetupControl` subscribes directly via `GraphwarBackend`).
-        pub pending_chat_messages: Vec<(u32, String)>,
-        pub dead_since_tick: HashMap<u32, u32>,
     }
 
     #[cfg(not(feature = "player-build"))]
@@ -673,12 +698,11 @@ pub mod live_runtime {
     }
 
     impl LiveGameClient {
-        fn attach_host(client: &GraphwarGameClient) -> ModuleContainerRemoteHost {
-            ModuleContainerRemoteHost::new(
+        fn attach_host(client: &GraphwarGameClient) -> LiveRemoteHost {
+            LiveRemoteHost::new(
                 client.event_queue.clone(),
                 Rc::downgrade(&client.modules),
             )
-            .with_diagnostic_output(|line| println!("{line}"))
         }
 
         fn standalone_backend(
@@ -693,12 +717,10 @@ pub mod live_runtime {
             backend: Rc<RefCell<GraphwarBackend>>,
             plane_events: Option<PlaneEvents>,
             core: &GraphwarGameClient,
-            mode: LiveClientMode,
+            is_replay: bool,
         ) -> Self {
-            let is_replay = mode == LiveClientMode::Replay;
             let remote_host = Self::attach_host(core);
             let local_player_mgr = remote_host.get_module();
-            let conn_handler = (!is_replay).then(|| remote_host.get_module());
             let received = Rc::new(RefCell::new(ReceiveSummary::default()));
             #[cfg(not(feature = "player-build"))]
             let receive_probe = {
@@ -716,24 +738,15 @@ pub mod live_runtime {
                 probe.reset();
             }
             Self {
-                mode,
                 backend,
                 remote_host,
                 local_player_mgr,
-                conn_handler,
                 received,
                 receive_probe,
-                replay_path: None,
-                remote_addr: None,
-                local_connection_id: None,
                 request_player_on_connect: false,
-                handshake_sent: false,
-                ticks_processed: 0,
+                is_replay,
                 last_frame_ticks: 0,
                 plane_events,
-                pending_effect_spawns: Vec::new(),
-                pending_chat_messages: Vec::new(),
-                dead_since_tick: HashMap::new(),
             }
         }
 
@@ -797,9 +810,9 @@ pub mod live_runtime {
             request_player_on_connect: bool,
             level_override: Option<Box<dyn Fn() -> Option<u32>>>,
         ) -> Option<Self> {
-            let mut connected = None;
+            let mut connected = false;
             let connect = |addr, config| {
-                connected = Some(addr);
+                connected = true;
                 let mut client = match level_override {
                     None => GraphwarGameClient::new(Some(addr), Some(config)),
                     Some(level) => GraphwarGameClient::with_transport::<TcpStream>(
@@ -816,53 +829,53 @@ pub mod live_runtime {
             } else {
                 b.start_client_to_local_server(connect);
             }
-            let addr = connected?;
+            if !connected {
+                return None;
+            }
             let mut live = Self::attach(
                 backend.clone(),
                 plane_events,
                 b.client.as_ref().unwrap(),
-                mode,
+                mode == LiveClientMode::Replay,
             );
-            live.remote_addr = Some(addr);
             live.request_player_on_connect = request_player_on_connect;
             Some(live)
         }
 
         pub fn from_replay(
             events: Vec<EventInfo>,
-            replay_path: Option<String>,
+            _replay_path: Option<String>,
             profile: LocalPlayerProfile,
         ) -> Self {
             Self::from_replay_with_config(
                 events,
-                replay_path,
+                None,
                 Rc::new(RefCell::new(profile.into())),
             )
         }
 
         pub fn from_replay_with_config(
             events: Vec<EventInfo>,
-            replay_path: Option<String>,
+            _replay_path: Option<String>,
             config: Rc<RefCell<GraphwarPlayerConfig>>,
         ) -> Self {
             let (backend, plane_events) = Self::standalone_backend(config);
-            Self::from_replay_on(backend, Some(plane_events), events, replay_path)
+            Self::from_replay_on(backend, Some(plane_events), events)
         }
 
         /// Starts replay playback on an existing shared [`GraphwarBackend`], preserving persistent subscriptions.
         pub fn from_replay_with_backend(
             backend: Rc<RefCell<GraphwarBackend>>,
             events: Vec<EventInfo>,
-            replay_path: Option<String>,
+            _replay_path: Option<String>,
         ) -> Self {
-            Self::from_replay_on(backend, None, events, replay_path)
+            Self::from_replay_on(backend, None, events)
         }
 
         pub(crate) fn from_replay_on(
             backend: Rc<RefCell<GraphwarBackend>>,
             plane_events: Option<PlaneEvents>,
             events: Vec<EventInfo>,
-            replay_path: Option<String>,
         ) -> Self {
             let mut session = None;
             backend.borrow_mut().start_client_to_replay(events, |core| {
@@ -870,9 +883,8 @@ pub mod live_runtime {
                     backend.clone(),
                     plane_events,
                     core,
-                    LiveClientMode::Replay,
+                    true,
                 ));
-                live.replay_path = replay_path;
                 LiveTarget { live, core }
             });
             session.unwrap()
@@ -892,12 +904,28 @@ pub mod live_runtime {
         }
 
         pub fn is_replay(&self) -> bool {
-            self.mode == LiveClientMode::Replay
+            self.is_replay
+        }
+
+        /// Query the server-assigned connection id directly from `GraphwarClientConnectionHandler`.
+        pub fn local_connection_id(&self) -> Option<u32> {
+            let handler = self
+                .remote_host
+                .try_get_module::<GraphwarClientConnectionHandler<TcpStream>>()?;
+            let id = handler.borrow().connection_id;
+            id
         }
 
         #[cfg(not(feature = "player-build"))]
         fn diag_key(&self) -> usize {
             Rc::as_ptr(&self.received) as usize
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        fn record_tick_processed(&self) {
+            crate::_scaffold::live_client_diagnostics::with_mut(self.diag_key(), |diag| {
+                diag.ticks_processed = diag.ticks_processed.wrapping_add(1);
+            });
         }
 
         #[cfg(not(feature = "player-build"))]
@@ -915,6 +943,50 @@ pub mod live_runtime {
         pub fn frames_sent(&self) -> u64 {
             crate::_scaffold::live_client_diagnostics::with(self.diag_key(), |d| d.frames_sent)
                 .unwrap_or(0)
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        pub fn ticks_processed(&self) -> u64 {
+            crate::_scaffold::live_client_diagnostics::with(self.diag_key(), |d| d.ticks_processed)
+                .unwrap_or(0)
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        pub fn pending_effect_spawns(&self) -> Vec<LiveEffectSpawn> {
+            crate::_scaffold::live_client_diagnostics::with(self.diag_key(), |d| {
+                d.pending_effect_spawns.clone()
+            })
+            .unwrap_or_default()
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        pub fn clear_pending_effect_spawns(&self) {
+            crate::_scaffold::live_client_diagnostics::with_mut(self.diag_key(), |d| {
+                d.pending_effect_spawns.clear();
+            });
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        pub fn pending_chat_messages(&self) -> Vec<(u32, String)> {
+            crate::_scaffold::live_client_diagnostics::with(self.diag_key(), |d| {
+                d.pending_chat_messages.clone()
+            })
+            .unwrap_or_default()
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        pub fn clear_pending_chat_messages(&self) {
+            crate::_scaffold::live_client_diagnostics::with_mut(self.diag_key(), |d| {
+                d.pending_chat_messages.clear();
+            });
+        }
+
+        #[cfg(not(feature = "player-build"))]
+        pub fn dead_since_tick(&self) -> HashMap<u32, u32> {
+            crate::_scaffold::live_client_diagnostics::with(self.diag_key(), |d| {
+                d.dead_since_tick.clone()
+            })
+            .unwrap_or_default()
         }
 
         #[cfg(not(feature = "player-build"))]
@@ -1299,21 +1371,21 @@ pub mod live_runtime {
         }
 
         pub fn send_function_update(&mut self, expr: &str) -> bool {
-            if self.is_replay() || self.conn_handler.is_none() {
+            if self.is_replay() {
                 return false;
             }
             self.backend.borrow_mut().client.as_mut().is_some_and(|c| c.update_function(expr))
         }
 
         pub fn send_function_fire(&mut self, expr: &str) -> bool {
-            if self.is_replay() || self.conn_handler.is_none() {
+            if self.is_replay() {
                 return false;
             }
             self.backend.borrow_mut().client.as_mut().is_some_and(|c| c.fire_function(expr))
         }
 
         pub fn send_start_game(&mut self) -> bool {
-            !self.is_replay() && self.conn_handler.is_some()
+            !self.is_replay()
                 && self.backend.borrow_mut().button_pressed("start_game")
                     == crate::graphwar_backend::BackendButtonAction::GameStartRequest
         }
@@ -1323,53 +1395,53 @@ pub mod live_runtime {
         }
 
         pub fn send_change_team(&mut self, player_id: u32) -> bool {
-            !self.is_replay() && self.conn_handler.is_some()
+            !self.is_replay()
                 && self.backend.borrow_mut().request_team_change(player_id)
         }
 
         pub fn send_remove_player(&mut self, player_id: u32) -> bool {
-            !self.is_replay() && self.conn_handler.is_some()
+            !self.is_replay()
                 && self.backend.borrow_mut().request_remove_player(player_id)
         }
 
         pub fn send_add_soldier(&mut self, player_id: u32) -> bool {
-            !self.is_replay() && self.conn_handler.is_some()
+            !self.is_replay()
                 && self.backend.borrow_mut().request_add_soldier(player_id)
         }
 
         pub fn send_remove_soldier(&mut self, player_id: u32) -> bool {
-            !self.is_replay() && self.conn_handler.is_some()
+            !self.is_replay()
                 && self.backend.borrow_mut().request_remove_soldier(player_id)
         }
 
         pub fn send_axis_mode_change(&mut self) -> bool {
-            !self.is_replay() && self.conn_handler.is_some()
+            !self.is_replay()
                 && self.backend.borrow_mut().request_axis_mode_change()
         }
 
         pub fn send_function_mode_change(&mut self) -> bool {
-            !self.is_replay() && self.conn_handler.is_some()
+            !self.is_replay()
                 && self.backend.borrow_mut().request_function_mode_change()
         }
 
         pub fn send_turn_mode_change(&mut self) -> bool {
-            !self.is_replay() && self.conn_handler.is_some()
+            !self.is_replay()
                 && self.backend.borrow_mut().request_turn_mode_change()
         }
 
         pub fn send_time_mode_change(&mut self) -> bool {
-            !self.is_replay() && self.conn_handler.is_some()
+            !self.is_replay()
                 && self.backend.borrow_mut().request_time_mode_change()
         }
 
         pub fn send_game_name(&mut self, name: &str) -> bool {
-            !self.is_replay() && self.conn_handler.is_some()
+            !self.is_replay()
                 && self.backend.borrow_mut().set_game_name(name.to_owned())
         }
 
         /// Queue an explicit `LockRequest` (used by standalone network probes; UI toggles via `GraphwarBackend`).
         pub fn send_lock(&mut self, lock: bool) -> bool {
-            if self.is_replay() || self.conn_handler.is_none() {
+            if self.is_replay() {
                 return false;
             }
             self.remote_host
@@ -1380,15 +1452,17 @@ pub mod live_runtime {
         }
 
         pub fn send_chat(&mut self, message: &str) -> bool {
-            !self.is_replay() && self.conn_handler.is_some()
+            !self.is_replay()
                 && self.backend.borrow_mut().client.as_mut()
                     .is_some_and(|c| c.send_chat_message(message.to_owned()))
         }
 
         /// Close the active client connection and cancel pending bot worker tasks.
         pub fn disconnect(&mut self) {
-            if self.conn_handler.is_some() {
-                self.backend.borrow().client.as_ref().unwrap().disconnect();
+            if !self.is_replay() {
+                if let Some(client) = self.backend.borrow().client.as_ref() {
+                    client.disconnect();
+                }
             }
             self.cancel_pending();
         }
@@ -1420,7 +1494,8 @@ pub mod live_runtime {
 
         pub(crate) fn process_game_client(&mut self, core: &mut GraphwarGameClient) -> u32 {
             self.last_frame_ticks = core.process_with(|client| {
-                self.ticks_processed = self.ticks_processed.wrapping_add(1);
+                #[cfg(not(feature = "player-build"))]
+                self.record_tick_processed();
                 self.drain_events(client);
             }).ticks;
             self.last_frame_ticks
@@ -1456,7 +1531,8 @@ pub mod live_runtime {
 
         fn step_single_tick(&mut self, core: &GraphwarGameClient) {
             core.tick();
-            self.ticks_processed = self.ticks_processed.wrapping_add(1);
+            #[cfg(not(feature = "player-build"))]
+            self.record_tick_processed();
         }
 
         /// Inject an inbound [`GraphwarEvent`] directly into the underlying client for standalone probes.
@@ -1501,33 +1577,31 @@ pub mod live_runtime {
                 request || !matches!(event, GraphwarEvent::NewPlayerRequest(_))
             }) {
                 match entry {
-                    // Track only committed LifeInfo transitions emitted by LifeState.
-                    GraphwarEvent::LifeInfo(ge::LifeInfoEvent { entity_id, alive }) => {
-                        if alive {
-                            self.dead_since_tick.remove(&entity_id);
-                        } else {
-                            let tick = self.module::<LifeState>().borrow().get_death_tick(entity_id)
-                                .unwrap_or_else(|| self.current_tick());
-                            self.dead_since_tick.entry(entity_id).or_insert(tick);
-                        }
-                    }
                     GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state })
                         if !is_replay && game_state == crate::graphwar_game_state_manager::GraphwarGameState::Setup =>
                     {
                         self.module::<ComputerPlayers>().borrow_mut().cancel_pending();
                     }
-                    GraphwarEvent::NewConnectionRequest(_) if !is_replay => {
-                        self.handshake_sent = true;
-                        #[cfg(not(feature = "player-build"))]
-                        crate::_scaffold::live_client_diagnostics::with_mut(self.diag_key(), |diag| {
-                            diag.frames_sent = diag.frames_sent.wrapping_add(1);
-                        });
+                    // Track only committed LifeInfo transitions emitted by LifeState.
+                    #[cfg(not(feature = "player-build"))]
+                    GraphwarEvent::LifeInfo(ge::LifeInfoEvent { entity_id, alive }) => {
+                        if alive {
+                            crate::_scaffold::live_client_diagnostics::with_mut(self.diag_key(), |diag| {
+                                diag.dead_since_tick.remove(&entity_id);
+                            });
+                        } else {
+                            let tick = self.module::<LifeState>().borrow().get_death_tick(entity_id)
+                                .unwrap_or_else(|| self.current_tick());
+                            crate::_scaffold::live_client_diagnostics::with_mut(self.diag_key(), |diag| {
+                                diag.dead_since_tick.entry(entity_id).or_insert(tick);
+                            });
+                        }
                     }
-                    GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent { connection_id }) => {
-                        self.local_connection_id = Some(connection_id);
-                    }
+                    #[cfg(not(feature = "player-build"))]
                     GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) => {
-                        self.dead_since_tick.remove(&entity_id);
+                        crate::_scaffold::live_client_diagnostics::with_mut(self.diag_key(), |diag| {
+                            diag.dead_since_tick.remove(&entity_id);
+                        });
                     }
                     #[cfg(not(feature = "player-build"))]
                     GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {}) => {
@@ -1545,6 +1619,7 @@ pub mod live_runtime {
                             diag.current_obstacles.push((pos_x, pos_y, radius));
                         });
                     }
+                    #[cfg(not(feature = "player-build"))]
                     GraphwarEvent::EffectInfo(ge::EffectInfoEvent {
                         effect_id,
                         pos_x,
@@ -1552,24 +1627,26 @@ pub mod live_runtime {
                         effect_type,
                         start_tick,
                     }) => {
-                        #[cfg(not(feature = "player-build"))]
                         crate::_scaffold::live_client_diagnostics::with_mut(self.diag_key(), |diag| {
                             *diag
                                 .effect_spawn_counts
                                 .entry(effect_type.name().to_owned())
                                 .or_insert(0) += 1;
                             diag.last_effect_pos = Some((pos_x, pos_y));
-                        });
-                        self.pending_effect_spawns.push(LiveEffectSpawn {
-                            effect_id,
-                            pos_x,
-                            pos_y,
-                            effect_type,
-                            start_tick,
+                            diag.pending_effect_spawns.push(LiveEffectSpawn {
+                                effect_id,
+                                pos_x,
+                                pos_y,
+                                effect_type,
+                                start_tick,
+                            });
                         });
                     }
+                    #[cfg(not(feature = "player-build"))]
                     GraphwarEvent::ChatMessage(ge::ChatMessageEvent { entity_id, message }) => {
-                        self.pending_chat_messages.push((entity_id, message));
+                        crate::_scaffold::live_client_diagnostics::with_mut(self.diag_key(), |diag| {
+                            diag.pending_chat_messages.push((entity_id, message));
+                        });
                     }
                     // Wire transmission happens via GraphwarClientConnectionHandler's weak subscription.
                     #[cfg(not(feature = "player-build"))]
@@ -1604,8 +1681,6 @@ pub mod live_runtime {
             self.local_player_mgr = self.module::<GraphwarLocalPlayerManager>();
             #[cfg(not(feature = "player-build"))]
             crate::_scaffold::live_client_diagnostics::reset_for_replay_rewind(self.diag_key());
-            self.dead_since_tick.clear();
-            self.pending_effect_spawns.clear();
         }
 
         fn with_player<R>(
@@ -1951,7 +2026,8 @@ pub mod live_runtime {
 
         fn tick_handler_step(&mut self) {
             self.core.tick_handler_step();
-            self.live.ticks_processed = self.live.ticks_processed.wrapping_add(1);
+            #[cfg(not(feature = "player-build"))]
+            self.live.record_tick_processed();
         }
 
         fn game_client_step(&mut self) {

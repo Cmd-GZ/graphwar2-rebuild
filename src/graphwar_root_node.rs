@@ -2871,12 +2871,13 @@ impl GraphwarRootNode {
         if let Some(p) = &path {
             self.diag_set_last_selected_replay_path(p);
         }
+        #[cfg(feature = "player-build")]
+        let _ = path;
 
         let client = LiveGameClient::from_replay_on(
             self.backend.clone(),
             None,
             events,
-            path,
         );
         let _ = self.backend.borrow_mut().clear_live_lan_room_info();
         if let Some(psc) = &self.play_screen_control {
@@ -3038,8 +3039,7 @@ impl GraphwarRootNode {
             return;
         }
         let (now_tick, is_replay, axis_mode, overview) = {
-            let client = self.live_client.as_mut().expect("checked above");
-            client.pending_effect_spawns.clear();
+            let client = self.live_client.as_ref().expect("checked above");
             (
                 client.current_tick(),
                 client.is_replay(),
@@ -3149,10 +3149,6 @@ impl GraphwarRootNode {
             for pop in collector.show_popups {
                 self.open_popup(pop.name());
             }
-        }
-
-        if let Some(client) = self.live_client.as_mut() {
-            client.pending_chat_messages.clear();
         }
 
         if self.live_client.is_some() {

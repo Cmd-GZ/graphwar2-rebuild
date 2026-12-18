@@ -124,7 +124,7 @@ fn run(session: Session, through_backend: bool) -> bool {
     NOW.set(Some(now));
     let backend = Rc::new(RefCell::new(GraphwarBackend::default()));
     let events = crate::_scaffold::plane_events::PlaneEvents::subscribe(&mut backend.borrow_mut());
-    let mut client = LiveGameClient::from_replay_on(backend.clone(), Some(events), row_data, None);
+    let mut client = LiveGameClient::from_replay_on(backend.clone(), Some(events), row_data);
     let modules = client.remote_host.modules().upgrade().unwrap();
     let mut ticks = 0;
     let mut dispatched = HashMap::<String, u32>::new();
@@ -201,7 +201,7 @@ fn run(session: Session, through_backend: bool) -> bool {
             "{context} pending soldiers"
         );
         ticks += (s.calls.matches('I').count() + s.calls.matches('T').count()) as u64;
-        assert_eq!(client.ticks_processed, ticks, "{context}");
+        assert_eq!(client.ticks_processed(), ticks, "{context}");
         let clock = client.module::<GraphwarTickHandler>();
         let clock = clock.borrow();
         assert_eq!(clock.current_tick, s.clock, "{context}");
