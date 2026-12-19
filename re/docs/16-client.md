@@ -1831,3 +1831,9 @@ cmp "$(find "$D/original/home" -name player.config)" "$(find "$D/ours/home" -nam
 〔观测〕手动加入时，`join_join_ip` 在地址解析成功后提交连接，保留 `JoinIpPopUp` 和输入内容。列表行点击则先投递地址，`GraphwarLanVBox::process` 收到后经 `GraphwarRootNode::process_join_button_pressed` 提交。两条路径由游戏状态变化显示 `ConnectingPopUp`。手动连接失败时，`DisconnectedPopUp` 出现在大厅、输入框和连接提示上方。`ok_disconnected` 确认后切回大厅，`cancel_connecting` 也回到大厅。收到准备状态时则只显示 `GameSetup`。详见[原版调用点与实际按钮对照](06-verification.md#114-手动与列表入房)。
 
 〔观测〕开发版 `live_connect_remote` 辅助入口能从空场景开始，先安装节点、清理旧会话并设置多人模式。它跳过手动输入框，不能用来核对手动入房的弹窗层数。真实按钮路径不执行这段开发准备逻辑。
+
+## 115. 回放结束态弹窗门控与 Wave L–N 客户端运行期收敛
+
+〔观测〕在 `AppMode::Replay` 回放模式下到达 `GraphwarGameState::EndingGame` 时，原版 Linux 2.0.60 在 `0x3a6f50..0x3a6f5e -> 0x3a8a09` 显式限定仅 `AppMode::Campaign(1)` 与 `AppMode::Multiplayer(2)` 才调用 `update_end_game_pop_up`（`0x3da130`）并弹出 `EndGamePopUp`；回放模式保持 `EndGamePopUp` 隐藏（`popup_visible=False`）。Wave N 在 `src/graphwar_root_node.rs` 补齐该 `matches!(state.app_mode, AppMode::Campaign | AppMode::Multiplayer)` 门控，经实机双端回放套件 [dual_end_replay_truth.py](../tools/dual_end_replay_truth.py) 在冻结语料 `1783012445`（`US Room 1`）上 5 阶段全过（`divergences=0`，CP 4 两侧 `popup_visible=False`）。
+
+〔观测〕经 Wave L–N 收口，客户端原版 Rust 控制器与宿主层的 `player-build` 运行期边界进一步收敛：`re/scaffold/player_screen_host.rs` 与 `re/scaffold/replay_screen.rs` 已消解入 `src/graphwar_player_screen_control.rs` 与 `src/graphwar_replay_control.rs`，全部 12 项 GDExtension 类（含 `GraphwarRootNode` `520 B / 5,896 B`）、10 项根节点非 GDExt 控制器与 `GraphwarBackend`（`608 B`）在 64 位 release 下均与原版 Linux/Android 2.0.60 达成 `0 B` 字节差，`player-build` 的 `re/scaffold` 依赖数由 `63` 依次压降至 `24`（Wave L）与 `19`（Wave N），`nm -D` 保持精确 2 项原版导出。跨端实机验证覆盖详情见 [06-verification.md 第 152–154 节](06-verification.md#154-wave-n-控制器与后端零差布局实机多维双端真值与全仓零告警收口)。

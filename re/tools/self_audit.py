@@ -38,6 +38,18 @@ from typing import Any, Callable, Sequence
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
 RE_ROOT = HERE.parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import self_audit_live  # noqa: E402
+from self_audit_live import (  # noqa: E402
+    SELFTEST_COVERAGE_RE,
+    _run_tampered_client_negative,
+    _stage_godot_repo_links,
+    find_free_display_num,
+    parse_selftest_coverage,
+    run_godot_suite,
+)
 
 ALL_GROUPS: tuple[str, ...] = (
     "merge",
@@ -71,7 +83,7 @@ LAYOUT_MARKER = "@@GW2_LAYOUT "
 # (relative_src_path, struct_name, feature_gated_optional, orig_release_size_or_none, orig_note)
 LAYOUT_TARGETS: tuple[tuple[str, str, bool, int | None, str], ...] = (
     ("src/graphwar_root_node.rs", "GraphwarRootNode", False, 0x1708, "orig 0x1708 (5896 B; video_writer @ +0x00c8)"),
-    ("src/graphwar_game_client.rs", "LiveGameClient", False, None, "slimmed across Waves K-M (default == player-build)"),
+    ("src/graphwar_game_client.rs", "LiveGameClient", False, None, "slimmed across Waves K-N (48 B, 7 fields, default == player-build)"),
     ("src/graphwar_setup_control.rs", "GraphwarSetupControl", False, 0x200, "orig 0x200 (512 B)"),
     ("src/graphwar_play_screen_control.rs", "LivePlayScreenControl", False, 0x90, "orig 0x90 (144 B)"),
     ("src/graphwar_video_writer.rs", "GraphwarVideoWriter", True, 0x1500, "orig 0x1500 (5376 B; video-codecs only)"),
@@ -994,6 +1006,10 @@ def run_layout_archive_probe(ctx: AuditContext, spec: StepSpec) -> StepResult:
                     f"GraphwarRootNode gdext-player delta ({root_g['size']} - {root_p['size']} = {diff}) "
                     f"!= Option<GraphwarVideoWriter> ({vw_opt})"
                 )
+            if root_g["size"] != 0x1708:
+                errors.append(f"GraphwarRootNode gdext size {root_g['size']} != expected original 5896 (0x1708)")
+            if root_p["size"] != 0x208:
+                errors.append(f"GraphwarRootNode player-build size {root_p['size']} != expected 520 (0x208)")
             p_fields = dict(root_p["fields"])
             g_fields = dict(root_g["fields"])
             if "video_writer" in p_fields:
@@ -1001,12 +1017,58 @@ def run_layout_archive_probe(ctx: AuditContext, spec: StepSpec) -> StepResult:
             if "video_writer" not in g_fields:
                 errors.append("GraphwarRootNode.video_writer missing in gdext-bindings")
 
+        # Also run `non_gdext_controller_layout_truth` and `manager_layout_truth` inside the same
+        # out-of-repo `git archive HEAD` directory to verify GraphwarBackend (608 B) and all 9
+        # non-GDExt controllers (0 B delta) under both release `player-build` and `gdext-bindings`.
+        archive_suite_configs = (
+            (
+                "archive_player_controllers_and_managers",
+                [
+                    "cargo", "test", "--frozen", "--release", "-p", "gw2-re",
+                    "--no-default-features", "--features", "player-build",
+                    "--test", "non_gdext_controller_layout_truth",
+                    "--test", "manager_layout_truth",
+                ],
+            ),
+            (
+                "archive_gdext_controllers_and_managers",
+                [
+                    "cargo", "test", "--frozen", "--release", "-p", "gw2-re",
+                    "--features", "gdext-bindings",
+                    "--test", "non_gdext_controller_layout_truth",
+                    "--test", "manager_layout_truth",
+                ],
+            ),
+        )
+        archive_suites: dict[str, dict[str, Any]] = {}
+        for suite_name, suite_cmd in archive_suite_configs:
+            sproc = subprocess.run(
+                suite_cmd,
+                cwd=archive_dir,
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            archive_suites[suite_name] = {
+                "rc": sproc.returncode,
+                "tail": summarize_output(sproc.stdout, sproc.stderr, max_lines=4, max_chars=260),
+            }
+            if sproc.returncode != 0:
+                errors.append(
+                    f"[{suite_name}] archive layout test failed (rc={sproc.returncode}): "
+                    + summarize_output(sproc.stdout, sproc.stderr, max_lines=4, max_chars=240)
+                )
+
         layout_payload = {
             "archive_dir": str(archive_dir),
             "kept_archive": ctx.keep_archive,
             "parsed_field_counts": {k: len(v) for k, v in parsed_fields.items()},
             "player_build": player,
             "gdext_bindings": gdext,
+            "archive_suites": archive_suites,
             "errors": errors,
         }
         ctx.layout_report = layout_payload
@@ -1028,10 +1090,10 @@ def run_layout_archive_probe(ctx: AuditContext, spec: StepSpec) -> StepResult:
         lc_p = player["LiveGameClient"]
         vw_off = dict(root_g["fields"]).get("video_writer")
         summary = (
-            f"12 structs verified (out-of-repo git archive HEAD): "
+            f"12 structs verified + non_gdext_controller_layout_truth & manager_layout_truth (out-of-repo git archive HEAD): "
             f"Root={root_p['size']} B (player) / {root_g['size']} B (gdext, video_writer=+0x{vw_off:x}), "
             f"LiveGameClient={lc_p['size']} B ({lc_p['field_count']} fields), "
-            f"Setup=512 B, PlayScreen=144 B, VideoWriter=5376 B, 7/7 drawers exact 0 B delta"
+            f"Backend=608 B, 9/9 non-GDExt controllers + 7/7 drawers exact 0 B delta"
         )
         return StepResult(
             name=spec.name,
@@ -1261,267 +1323,6 @@ def _run_subprocess_step(
     )
 
 
-def _run_tampered_client_negative(tool_rel: str) -> Callable[[AuditContext, StepSpec], StepResult]:
-    def _handler(ctx: AuditContext, spec: StepSpec) -> StepResult:
-        dev_so = ctx.dev_so_path()
-        if not dev_so.is_file():
-            return StepResult(
-                name=spec.name,
-                group=spec.group,
-                cmd=spec.display_cmd or tool_rel,
-                rc=1,
-                duration_s=0.0,
-                status="fail",
-                expected_rc=spec.expected_rc,
-                summary_tail=f"dev .so missing for tampered-client probe: {dev_so}",
-            )
-        work_root = ctx.repo_root / ".agent-work" / "self-audit-neg"
-        work_root.mkdir(parents=True, exist_ok=True)
-        tmp_dir = Path(tempfile.mkdtemp(prefix="tampered-client-", dir=work_root))
-        try:
-            client_dir = tmp_dir / "client"
-            client_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(ctx.repo_root / "client" / "project.godot", client_dir / "project.godot")
-            local_dev = client_dir / "local_dev.so"
-            shutil.copy2(dev_so, local_dev)
-            gdext_text = (
-                "[configuration]\n"
-                'entry_symbol = "gdext_rust_init"\n'
-                "compatibility_minimum = 4.1\n\n"
-                "[libraries]\n"
-                'linux.debug.x86_64 = "res://local_dev.so"\n'
-                'linux.release.x86_64 = "res://local_dev.so"\n'
-            )
-            (client_dir / "gw2rebuild.gdextension").write_text(gdext_text, encoding="utf-8")
-            cmd = [ctx.venv_python, str(ctx.repo_root / tool_rel), "--client", str(client_dir)]
-            return _run_subprocess_step(ctx, spec, cmd)
-        finally:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-
-    return _handler
-
-
-SELFTEST_COVERAGE_RE = re.compile(
-    r"@@SELFTEST_COVERAGE\s+groups=(\d+)\s+checks=(\d+)\s+expected=(\d+)\s+missing=(\d+)\("
-)
-
-
-def parse_selftest_coverage(output: str) -> dict[str, int] | None:
-    """Parse the `@@SELFTEST_COVERAGE` line emitted by `client/tools/selftest.gd`."""
-    match = None
-    for m in SELFTEST_COVERAGE_RE.finditer(output):
-        match = m
-    if match is None:
-        return None
-    return {
-        "groups": int(match.group(1)),
-        "checks": int(match.group(2)),
-        "expected": int(match.group(3)),
-        "missing": int(match.group(4)),
-    }
-
-
-def _stage_godot_repo_links(repo_root: Path, ref_dir: Path, stage_root: Path) -> None:
-    """Symlink repo-root sibling directories so `res://../re/...`, `../src`, and `../.reference` resolve."""
-    for name in ("re", "src", "rsc"):
-        src_path = (repo_root / name).resolve()
-        dst_path = stage_root / name
-        if src_path.exists() and not dst_path.exists():
-            os.symlink(src_path, dst_path)
-    if ref_dir.exists():
-        dst_ref = stage_root / ".reference"
-        if not dst_ref.exists():
-            os.symlink(ref_dir.resolve(), dst_ref)
-
-
-def run_godot_suite(ctx: AuditContext, spec: StepSpec) -> StepResult:
-    """Run all 24 headless `client/tools/*_check.gd` scripts + `selftest` against a fresh staged debug build."""
-    t0 = time.monotonic()
-    godot = ctx.godot_bin_path()
-    if not godot.is_file():
-        return StepResult(
-            name=spec.name,
-            group=spec.group,
-            cmd="headless Godot 24/24 + selftest",
-            rc=1,
-            duration_s=time.monotonic() - t0,
-            status="fail",
-            summary_tail=f"Godot binary not found: {godot}",
-        )
-    dev_so = ctx.dev_so_path()
-    serve_match = ctx.target_dir / "debug" / "examples" / "serve_match"
-    if not dev_so.is_file() or not serve_match.is_file():
-        return StepResult(
-            name=spec.name,
-            group=spec.group,
-            cmd="headless Godot 24/24 + selftest",
-            rc=1,
-            duration_s=time.monotonic() - t0,
-            status="fail",
-            summary_tail=f"missing fresh debug artifacts: so={dev_so.is_file()} serve_match={serve_match.is_file()}",
-        )
-
-    work_root = ctx.repo_root / ".agent-work" / "self-audit-godot"
-    work_root.mkdir(parents=True, exist_ok=True)
-    stage_root = Path(tempfile.mkdtemp(prefix="run-", dir=work_root))
-    try:
-        staged_client = stage_root / "client"
-        shutil.copytree(
-            ctx.repo_root / "client",
-            staged_client,
-            ignore=shutil.ignore_patterns(".godot", "*.so", "*.dll", "*.dylib", "assets"),
-        )
-        _stage_godot_repo_links(ctx.repo_root, ctx.ref_dir, stage_root)
-        shutil.copy2(dev_so, staged_client / "libgw2_rebuild.so")
-        repo_assets = ctx.repo_root / "client" / "assets"
-        if repo_assets.is_dir():
-            os.symlink(repo_assets.resolve(), staged_client / "assets")
-        else:
-            pck = ctx.ref_dir / "game" / "Graphwar.pck"
-            if pck.is_file():
-                ex = subprocess.run(
-                    [ctx.sys_python, str(ctx.repo_root / "re/tools/extract_assets.py"), "--pck", str(pck), "--out", str(staged_client / "assets")],
-                    cwd=ctx.repo_root,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                if ex.returncode != 0:
-                    return StepResult(
-                        name=spec.name,
-                        group=spec.group,
-                        cmd="extract_assets for staged godot",
-                        rc=ex.returncode,
-                        duration_s=time.monotonic() - t0,
-                        status="fail",
-                        summary_tail=summarize_output(ex.stdout, ex.stderr),
-                    )
-
-        def _mk_env(tag: str) -> dict[str, str]:
-            home = stage_root / f"home-{tag}"
-            data = home / "data"
-            cfg = home / "config"
-            cache = home / "cache"
-            pics = home / "pictures"
-            for d in (home, data, cfg, cache, pics):
-                d.mkdir(parents=True, exist_ok=True)
-            (cfg / "user-dirs.dirs").write_text(f'XDG_PICTURES_DIR="{pics}"\n', encoding="utf-8")
-            env = ctx.cargo_env()
-            env.update({
-                "HOME": str(home),
-                "XDG_DATA_HOME": str(data),
-                "XDG_CONFIG_HOME": str(cfg),
-                "XDG_CACHE_HOME": str(cache),
-                "GW2_NET_SERVER": str(serve_match),
-                "GW2_SERVE_MATCH": str(serve_match),
-                "GW2_SNAPSHOT": str(ctx.replays_dir_path()),
-                "GW2_BROKER_ADDR": "off",
-                "GW2_CAPTURE_TEST_DIR": str(pics),
-            })
-            return env
-
-        imp = subprocess.run(
-            [str(godot), "--headless", "--path", str(staged_client), "--import"],
-            cwd=ctx.repo_root,
-            env=_mk_env("import"),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if imp.returncode != 0:
-            return StepResult(
-                name=spec.name,
-                group=spec.group,
-                cmd="godot --headless --import",
-                rc=imp.returncode,
-                duration_s=time.monotonic() - t0,
-                status="fail",
-                summary_tail=summarize_output(imp.stdout, imp.stderr),
-            )
-
-        scripts = sorted((staged_client / "tools").glob("*_check.gd"))
-        failures: list[str] = []
-        passed = 0
-        for sc in scripts:
-            extra_args: list[str] = []
-            if sc.name == "lan_broadcast_check.gd":
-                extra_args = ["--", "--broadcast-port=0"]
-            elif sc.name == "server_lifetime_check.gd":
-                extra_args = ["--", "--broadcast-port=0", "--server-port=35245"]
-            cmd = [str(godot), "--headless", "--path", str(staged_client), "--script", f"res://tools/{sc.name}", *extra_args]
-            proc = subprocess.run(
-                cmd,
-                cwd=ctx.repo_root,
-                env=_mk_env(sc.stem),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-            )
-            if proc.returncode == 0:
-                passed += 1
-            else:
-                failures.append(f"{sc.name} (rc={proc.returncode}): {summarize_output(proc.stdout, proc.stderr, max_lines=3, max_chars=220)}")
-
-        # Run selftest and enforce strict @@SELFTEST_COVERAGE missing=0 (reject degraded runs even if rc=0)
-        st_cmd = [str(godot), "--headless", "--path", str(staged_client), "--script", "res://tools/selftest_runner.gd", "--", "--selftest"]
-        st = subprocess.run(
-            st_cmd,
-            cwd=ctx.repo_root,
-            env=_mk_env("selftest"),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
-        cov = parse_selftest_coverage(f"{st.stdout}\n{st.stderr}")
-        selftest_ok = (
-            st.returncode == 0
-            and cov is not None
-            and cov["missing"] == 0
-            and cov["checks"] == cov["expected"]
-            and cov["checks"] > 0
-        )
-        if not selftest_ok:
-            if st.returncode != 0:
-                failures.append(f"selftest (rc={st.returncode}): {summarize_output(st.stdout, st.stderr, max_lines=4, max_chars=260)}")
-            elif cov is None:
-                failures.append("selftest returned rc=0 but @@SELFTEST_COVERAGE line was missing")
-            else:
-                failures.append(
-                    f"selftest degraded (rc=0 rejected): checks={cov['checks']} expected={cov['expected']} "
-                    f"missing={cov['missing']} groups={cov['groups']}"
-                )
-
-        cov_str = (
-            f"{cov['checks']}/{cov['expected']} (groups={cov['groups']}, missing={cov['missing']})"
-            if cov is not None
-            else "missing @@SELFTEST_COVERAGE"
-        )
-        summary = f"headless *_check.gd: {passed}/{len(scripts)} passed; selftest={'PASS' if selftest_ok else 'FAIL'} {cov_str}"
-        if failures:
-            summary += "\n" + "\n".join(failures)
-        return StepResult(
-            name=spec.name,
-            group=spec.group,
-            cmd=f"godot --headless ({len(scripts)} *_check.gd + selftest)",
-            rc=1 if failures else 0,
-            duration_s=time.monotonic() - t0,
-            status="fail" if failures else "pass",
-            summary_tail=summary,
-            details={
-                "check_scripts_total": len(scripts),
-                "check_scripts_passed": passed,
-                "selftest_ok": selftest_ok,
-                "selftest_coverage": cov,
-            },
-        )
-    finally:
-        shutil.rmtree(stage_root, ignore_errors=True)
-
-
 # ---------------------------------------------------------------------------
 # Step Registry & Execution Engine
 # ---------------------------------------------------------------------------
@@ -1531,7 +1332,7 @@ def build_step_plan(ctx: AuditContext, selected_groups: Sequence[str]) -> list[S
     py, vpy, root = ctx.sys_python, ctx.venv_python, ctx.repo_root
     replay_out = root / ".agent-work" / "self-audit-replays"
     replays_dir = ctx.replays_dir_path()
-    player_so, dev_so, orig_so = ctx.player_so_path(), ctx.dev_so_path(), ctx.orig_so_path()
+    player_so, dev_so = ctx.player_so_path(), ctx.dev_so_path()
     plan: list[StepSpec] = []
 
     def add(name: str, group: str, cmd: tuple[str, ...] | None = None, **kw: Any) -> None:
@@ -1547,6 +1348,9 @@ def build_step_plan(ctx: AuditContext, selected_groups: Sequence[str]) -> list[S
     if "dual_end_unit" in group_set:
         add("test_dual_end_pilot", "dual_end_unit", (vpy, str(root / "re/tools/test_dual_end_pilot.py"), "-v"))
         add("test_dual_end_physics_room", "dual_end_unit", (vpy, str(root / "re/tools/test_dual_end_physics_room.py"), "-v"))
+        add("test_dual_end_diffeq_room", "dual_end_unit", (vpy, str(root / "re/tools/test_dual_end_diffeq_room.py"), "-v"))
+        add("test_dual_end_replay_truth", "dual_end_unit", (vpy, str(root / "re/tools/test_dual_end_replay_truth.py"), "-v"))
+        add("test_dual_end_bot_profile_truth", "dual_end_unit", (vpy, str(root / "re/tools/test_dual_end_bot_profile_truth.py"), "-v"))
 
     if "ledgers" in group_set:
         add("coverage_matrix_check", "ledgers", (vpy, str(root / "re/tools/coverage_matrix.py"), "--check"))
@@ -1580,36 +1384,14 @@ def build_step_plan(ctx: AuditContext, selected_groups: Sequence[str]) -> list[S
             "layout_archive_probe",
             "layout_archive",
             handler=run_layout_archive_probe,
-            display_cmd="git archive HEAD -> out-of-repo temp dir -> dynamic size_of/offset_of! (player-build + gdext-bindings)",
+            display_cmd="git archive HEAD -> out-of-repo temp dir -> dynamic size_of/offset_of! + non_gdext_controller_layout_truth & manager_layout_truth",
         )
 
     if "dual_end_live" in group_set:
-        if ctx.rebuilt_so_override is None:
-            add("build_player_release_so", "dual_end_live",
-                ("cargo", "build", "--frozen", "--release", "-p", "gw2-rebuild", "--lib", "--no-default-features", "--features", "player-build"))
-        add("dual_end_room_truth", "dual_end_live", (vpy, str(root / "re/tools/dual_end_room_truth.py"), "--rebuilt-so", str(player_so)), needs_loopback=True)
-        add("dual_end_physics_room", "dual_end_live", (vpy, str(root / "re/tools/dual_end_physics_room.py"), "--rebuilt-so", str(player_so)), needs_loopback=True)
-        add("multi_candidate_victory_check", "dual_end_live", (vpy, str(root / "re/tools/multi_candidate_victory_check.py"), "--rebuilt-so", str(player_so)), needs_loopback=True)
-        add("dual_end_pilot_strict_check", "dual_end_live",
-            (vpy, str(root / "re/tools/dual_end_pilot.py"), "--check", "--strict-rebuilt-sha", "--rebuilt-so", str(player_so)), needs_loopback=True)
+        self_audit_live.build_dual_end_live_steps(ctx, add)
 
     if "negatives" in group_set:
-        if ctx.dev_so_override is None:
-            add("build_dev_gdext_so", "negatives", ("cargo", "build", "--frozen", "-p", "gw2-rebuild", "--lib", "--features", "gdext-bindings"))
-        for tag, rel_tool, extra in (
-            ("pilot", "re/tools/dual_end_pilot.py", ("--run",)),
-            ("room_truth", "re/tools/dual_end_room_truth.py", ()),
-            ("physics_room", "re/tools/dual_end_physics_room.py", ()),
-            ("multi_victory", "re/tools/multi_candidate_victory_check.py", ()),
-        ):
-            add(f"neg_{tag}_reject_dev_so", "negatives", (vpy, str(root / rel_tool), *extra, "--rebuilt-so", str(dev_so)),
-                expected_rc="nonzero", expected_output_substrings=("REJECTED", "gw2_"), needs_loopback=True)
-            add(f"neg_{tag}_reject_orig_so", "negatives", (vpy, str(root / rel_tool), *extra, "--rebuilt-so", str(orig_so)),
-                expected_rc="nonzero", expected_output_substrings=("REJECTED", "ORIG_SO_SHA256"), needs_loopback=True)
-        for tag, rel_tool in (("room_truth", "re/tools/dual_end_room_truth.py"), ("physics_room", "re/tools/dual_end_physics_room.py")):
-            add(f"neg_tampered_client_{tag}", "negatives", handler=_run_tampered_client_negative(rel_tool),
-                expected_rc="nonzero", expected_output_substrings=("REJECTED", "gw2_"), needs_loopback=True,
-                display_cmd=f"{vpy} {rel_tool} --client <tampered-dev-gdextension>")
+        self_audit_live.build_negative_steps(ctx, add)
 
     if "cross_target" in group_set:
         for name, target in (
@@ -1632,11 +1414,13 @@ def build_step_plan(ctx: AuditContext, selected_groups: Sequence[str]) -> list[S
         add("cargo_test_release_player_suites", "rust", (
             "cargo", "test", "--release", "--offline", "-p", "gw2-re", "--no-default-features", "--features", "player-build",
             "--test", "gdext_ui_layout_truth", "--test", "gdext_drawers_layout_truth", "--test", "setup_control_ownership_truth",
-            "--test", "play_screen_ownership_truth", "--test", "manager_layout_truth", "--test", "live_client_lifecycle_truth",
+            "--test", "play_screen_ownership_truth", "--test", "manager_layout_truth", "--test", "non_gdext_controller_layout_truth",
+            "--test", "live_client_lifecycle_truth",
         ))
         add("cargo_test_release_gdext_suites", "rust", (
             "cargo", "test", "--release", "--offline", "-p", "gw2-re", "--features", "gdext-bindings",
             "--test", "gdext_ui_layout_truth", "--test", "gdext_drawers_layout_truth",
+            "--test", "manager_layout_truth", "--test", "non_gdext_controller_layout_truth",
         ))
 
     if "godot" in group_set:
@@ -1715,7 +1499,7 @@ def _headline(summary_tail: str, *, expected_rc: str = "zero", max_chars: int = 
         return ""
     # For negative controls or multi-line error headers, line 0 carries the verdict;
     # for normal subprocess output tails, the final line carries the verdict.
-    chosen = lines[0] if (expected_rc == "nonzero" or lines[0].startswith(("UNHANDLED", "INVARIANT", "loopback-only", "12 structs verified", "src/*.rs=", "headless ", "parasitic ", "layout verification"))) else lines[-1]
+    chosen = lines[0] if (expected_rc == "nonzero" or lines[0].startswith(("UNHANDLED", "INVARIANT", "loopback-only", "12 structs verified", "src/*.rs=", "headless ", "parasitic ", "layout verification", "LIVE JSON", "MISSING REQUIRED", "INVALID JSON"))) else lines[-1]
     return chosen if len(chosen) <= max_chars else chosen[: max_chars - 3] + "..."
 
 

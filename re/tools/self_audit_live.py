@@ -1,0 +1,663 @@
+#!/usr/bin/env python3
+"""Live runtime, Xvfb, Godot headless, and negative-control helpers for `self_audit.py`.
+
+Split out of `re/tools/self_audit.py` to keep both modules cleanly under the
+100 KB Tier 1 code budget while preserving the strict non-swallowing audit
+contract across all live dual-end tools (`dual_end_diffeq_room`,
+`dual_end_replay_truth`, `dual_end_bot_profile_truth`, etc.).
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from typing import TYPE_CHECKING, Any, Callable
+
+if TYPE_CHECKING:
+    from self_audit import AuditContext, StepResult, StepSpec
+
+SELFTEST_COVERAGE_RE = re.compile(
+    r"@@SELFTEST_COVERAGE\s+groups=(\d+)\s+checks=(\d+)\s+expected=(\d+)\s+missing=(\d+)\("
+)
+
+
+def find_free_display_num(start: int = 91, end: int = 180) -> int:
+    """Return the first unused X11 display number in `[start, end)`."""
+    for num in range(start, end):
+        lock = Path(f"/tmp/.X{num}-lock")
+        sock = Path(f"/tmp/.X11-unix/X{num}")
+        if not lock.exists() and not sock.exists():
+            return num
+    raise RuntimeError(f"no free Xvfb display number in [{start}, {end})")
+
+
+def parse_selftest_coverage(output: str) -> dict[str, int] | None:
+    """Parse the `@@SELFTEST_COVERAGE` line emitted by `client/tools/selftest.gd`."""
+    match = None
+    for m in SELFTEST_COVERAGE_RE.finditer(output):
+        match = m
+    if match is None:
+        return None
+    return {
+        "groups": int(match.group(1)),
+        "checks": int(match.group(2)),
+        "expected": int(match.group(3)),
+        "missing": int(match.group(4)),
+    }
+
+
+def _stage_godot_repo_links(repo_root: Path, ref_dir: Path, stage_root: Path) -> None:
+    """Symlink repo-root sibling directories so `res://../re/...`, `../src`, and `../.reference` resolve."""
+    for name in ("re", "src", "rsc"):
+        src_path = (repo_root / name).resolve()
+        dst_path = stage_root / name
+        if src_path.exists() and not dst_path.exists():
+            os.symlink(src_path, dst_path)
+    if ref_dir.exists():
+        dst_ref = stage_root / ".reference"
+        if not dst_ref.exists():
+            os.symlink(ref_dir.resolve(), dst_ref)
+
+
+def _run_tampered_client_negative(tool_rel: str) -> Callable[[AuditContext, StepSpec], StepResult]:
+    def _handler(ctx: AuditContext, spec: StepSpec) -> StepResult:
+        import self_audit as sa
+
+        dev_so = ctx.dev_so_path()
+        if not dev_so.is_file():
+            return sa.StepResult(
+                name=spec.name,
+                group=spec.group,
+                cmd=spec.display_cmd or tool_rel,
+                rc=1,
+                duration_s=0.0,
+                status="fail",
+                expected_rc=spec.expected_rc,
+                summary_tail=f"dev .so missing for tampered-client probe: {dev_so}",
+            )
+        work_root = ctx.repo_root / ".agent-work" / "self-audit-neg"
+        work_root.mkdir(parents=True, exist_ok=True)
+        tmp_dir = Path(tempfile.mkdtemp(prefix="tampered-client-", dir=work_root))
+        try:
+            client_dir = tmp_dir / "client"
+            client_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ctx.repo_root / "client" / "project.godot", client_dir / "project.godot")
+            local_dev = client_dir / "local_dev.so"
+            shutil.copy2(dev_so, local_dev)
+            gdext_text = (
+                "[configuration]\n"
+                'entry_symbol = "gdext_rust_init"\n'
+                "compatibility_minimum = 4.1\n\n"
+                "[libraries]\n"
+                'linux.debug.x86_64 = "res://local_dev.so"\n'
+                'linux.release.x86_64 = "res://local_dev.so"\n'
+            )
+            (client_dir / "gw2rebuild.gdextension").write_text(gdext_text, encoding="utf-8")
+            cmd = [ctx.venv_python, str(ctx.repo_root / tool_rel), "--client", str(client_dir)]
+            return sa._run_subprocess_step(ctx, spec, cmd)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    return _handler
+
+
+def validate_diffeq_report(data: dict[str, Any]) -> tuple[list[str], dict[str, Any], str]:
+    """Validate emitted `dual_end_diffeq_room.py` JSON report and summarize key metrics."""
+    errors: list[str] = []
+    if data.get("ok") is not True:
+        errors.append(f"report ok={data.get('ok')!r} != True")
+    if data.get("function_mode") != "DiffEqFunction":
+        errors.append(f"function_mode={data.get('function_mode')!r} != 'DiffEqFunction'")
+    results = data.get("results") or []
+    if len(results) != 2:
+        errors.append(f"expected 2 DiffEq interop scenarios, found {len(results)}")
+    cmp = data.get("cross_run_comparison") or {}
+    if cmp.get("orig_rk4_oracle_all_ok") is not True:
+        errors.append("orig_rk4_oracle_all_ok != True")
+    if cmp.get("intra_room_client_parity_all_ok") is not True:
+        errors.append("intra_room_client_parity_all_ok != True")
+    for entry in results:
+        name = entry.get("scenario", "?")
+        if entry.get("match") is not True:
+            errors.append(f"scenario {name} match != True")
+        tap = entry.get("wire_tap") or {}
+        if tap.get("injected_frames", 1) != 0 or tap.get("modified_frames", 1) != 0:
+            errors.append(f"scenario {name} wire tap non-zero injection/modification: {tap}")
+        if entry.get("contract_errors"):
+            errors.append(f"scenario {name} contract_errors: {entry['contract_errors']}")
+    details = {
+        "total_scenarios": len(results),
+        "passed_scenarios": data.get("passed_scenarios", 0),
+        "orig_rk4_oracle_all_ok": cmp.get("orig_rk4_oracle_all_ok"),
+        "rebuilt_so_sha256": (data.get("artifact_identity") or {}).get("actual_loaded_so_sha256"),
+    }
+    summary = (
+        f"DiffEq RK4 3-way bit-exact: {details['passed_scenarios']}/{details['total_scenarios']} "
+        f"scenarios PASS (orig_rk4_oracle_all_ok={details['orig_rk4_oracle_all_ok']})"
+    )
+    return errors, details, summary
+
+
+def validate_replay_report(data: dict[str, Any]) -> tuple[list[str], dict[str, Any], str]:
+    """Validate emitted `dual_end_replay_truth.py` JSON report (including CP 4 suppression)."""
+    errors: list[str] = []
+    if data.get("ok") is not True:
+        errors.append(f"report ok={data.get('ok')!r} != True")
+    parity = data.get("parity") or {}
+    if parity.get("ok") is not True or parity.get("divergence_count") != 0:
+        errors.append(f"replay parity failed: ok={parity.get('ok')!r}, divergences={parity.get('divergence_count')!r}")
+    orig_cp4 = (data.get("original") or {}).get("checkpoint_4_endgame") or {}
+    reb_cp4 = (data.get("rebuilt") or {}).get("checkpoint_4_endgame") or {}
+    if orig_cp4.get("popup_visible") is not False:
+        errors.append(f"original CP 4 EndingGame popup_visible={orig_cp4.get('popup_visible')!r} != False")
+    if reb_cp4.get("popup_visible") is not False:
+        errors.append(f"rebuilt CP 4 EndingGame popup_visible={reb_cp4.get('popup_visible')!r} != False")
+    orig_cp1 = ((data.get("original") or {}).get("checkpoint_1_after_vf") or {}).get("line_summary", {}).get("lines") or [{}]
+    orig_cp3 = ((data.get("original") or {}).get("checkpoint_3_turn2") or {}).get("line_summary", {}).get("lines") or [{}]
+    details = {
+        "replay": (data.get("replay") or {}).get("filename"),
+        "divergence_count": parity.get("divergence_count"),
+        "cp1_points": orig_cp1[0].get("point_count", 0),
+        "cp3_points": orig_cp3[0].get("point_count", 0),
+        "cp4_orig_popup_visible": orig_cp4.get("popup_visible"),
+        "cp4_rebuilt_popup_visible": reb_cp4.get("popup_visible"),
+        "rebuilt_so_sha256": (data.get("artifact_identity") or {}).get("actual_loaded_so_sha256"),
+    }
+    summary = (
+        f"Replay 5-phase PASS (replay={details['replay']}, divergences={details['divergence_count']}, "
+        f"cp1_pts={details['cp1_points']}, cp3_pts={details['cp3_points']}, "
+        f"cp4_popup=False/False)"
+    )
+    return errors, details, summary
+
+
+def validate_bot_profile_report(data: dict[str, Any]) -> tuple[list[str], dict[str, Any], str]:
+    """Validate emitted `dual_end_bot_profile_truth.py` JSON report (Suites A & B)."""
+    errors: list[str] = []
+    if data.get("ok") is not True:
+        errors.append(f"report ok={data.get('ok')!r} != True")
+    bots = data.get("suite_a_bot_interop") or []
+    if len(bots) != 2:
+        errors.append(f"expected 2 Suite A bot interop scenarios, found {len(bots)}")
+    for entry in bots:
+        sc = entry.get("scenario", "?")
+        if entry.get("match") is not True:
+            errors.append(f"Suite A {sc} match != True")
+        tap = entry.get("wire_tap") or {}
+        if tap.get("injected_bytes", 1) != 0 or tap.get("modified_bytes", 1) != 0:
+            errors.append(f"Suite A {sc} wire tap non-zero bytes: {tap}")
+        shot = entry.get("bot_shot") or {}
+        if shot.get("line_sha256_bit_exact") is not True:
+            errors.append(f"Suite A {sc} bot_shot line_sha256_bit_exact != True")
+    prof = data.get("suite_b_profile_audio")
+    if not isinstance(prof, dict) or prof.get("match") is not True:
+        errors.append(f"Suite B profile/audio match != True ({prof!r})")
+        cfg_eq = False
+        prof_divs = None
+    else:
+        par = prof.get("parity") or {}
+        cfg_eq = bool((par.get("disk_player_config") or {}).get("byte_identical"))
+        prof_divs = par.get("divergence_count")
+        if not cfg_eq:
+            errors.append("Suite B player.config byte_identical != True")
+        if prof_divs != 0:
+            errors.append(f"Suite B divergence_count={prof_divs!r} != 0")
+    details = {
+        "bot_passed": sum(1 for r in bots if r.get("match") is True),
+        "bot_total": len(bots),
+        "profile_match": isinstance(prof, dict) and prof.get("match") is True,
+        "player_config_byte_identical": cfg_eq,
+        "profile_divergences": prof_divs,
+        "rebuilt_so_sha256": (data.get("artifact_identity") or {}).get("actual_loaded_so_sha256"),
+    }
+    summary = (
+        f"Bot AI + PlayerScreen/Audio PASS (bot={details['bot_passed']}/{details['bot_total']} bit-exact, "
+        f"player.config_byte_eq={cfg_eq}, profile_divs={prof_divs})"
+    )
+    return errors, details, summary
+
+
+def make_live_json_step_handler(
+    *,
+    tool_rel: str,
+    validator: Callable[[dict[str, Any]], tuple[list[str], dict[str, Any], str]],
+    use_xvfb_display: bool = False,
+    display_start: int = 91,
+) -> Callable[[AuditContext, StepSpec], StepResult]:
+    """Build a handler running a live dual-end tool with `--out-json` and strict JSON validation."""
+    def _handler(ctx: AuditContext, spec: StepSpec) -> StepResult:
+        import self_audit as sa
+
+        live_dir = ctx.repo_root / ".agent-work" / "self-audit-live"
+        live_dir.mkdir(parents=True, exist_ok=True)
+        out_json = live_dir / f"{spec.name}.json"
+        if out_json.exists():
+            out_json.unlink()
+
+        cmd = [
+            ctx.venv_python,
+            str(ctx.repo_root / tool_rel),
+            "--rebuilt-so",
+            str(ctx.player_so_path()),
+            "--out-json",
+            str(out_json),
+        ]
+        if use_xvfb_display:
+            disp = find_free_display_num(start=display_start)
+            cmd.extend(["--display-num", str(disp)])
+
+        res = sa._run_subprocess_step(ctx, spec, cmd)
+        if res.status != "pass":
+            return res
+
+        if not out_json.is_file():
+            res.status = "fail"
+            res.rc = 1
+            res.summary_tail = f"MISSING REQUIRED JSON REPORT: {out_json}\n{res.summary_tail}"
+            return res
+
+        try:
+            data = json.loads(out_json.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001
+            res.status = "fail"
+            res.rc = 1
+            res.summary_tail = f"INVALID JSON REPORT ({out_json}): {exc}\n{res.summary_tail}"
+            return res
+
+        errors, details, summary = validator(data)
+        details["out_json"] = str(out_json)
+        res.details.update(details)
+        if errors:
+            res.status = "fail"
+            res.rc = 1
+            res.summary_tail = (
+                "LIVE JSON CONTRACT VALIDATION FAILED:\n"
+                + "\n".join(errors)
+                + "\n"
+                + res.summary_tail
+            )
+            return res
+
+        res.summary_tail = f"{res.summary_tail}\n{summary}"
+        return res
+
+    return _handler
+
+
+def build_dual_end_live_steps(ctx: AuditContext, add: Callable[..., None]) -> None:
+    """Register all live dual-end verification steps (reusing release `player-build` `.so`)."""
+    vpy, root = ctx.venv_python, ctx.repo_root
+    player_so = ctx.player_so_path()
+    live_dir = root / ".agent-work" / "self-audit-live"
+
+    if ctx.rebuilt_so_override is None:
+        add(
+            "build_player_release_so",
+            "dual_end_live",
+            (
+                "cargo",
+                "build",
+                "--frozen",
+                "--release",
+                "-p",
+                "gw2-rebuild",
+                "--lib",
+                "--no-default-features",
+                "--features",
+                "player-build",
+            ),
+        )
+    add(
+        "dual_end_room_truth",
+        "dual_end_live",
+        (vpy, str(root / "re/tools/dual_end_room_truth.py"), "--rebuilt-so", str(player_so)),
+        needs_loopback=True,
+    )
+    add(
+        "dual_end_physics_room",
+        "dual_end_live",
+        (vpy, str(root / "re/tools/dual_end_physics_room.py"), "--rebuilt-so", str(player_so)),
+        needs_loopback=True,
+    )
+    add(
+        "dual_end_diffeq_room",
+        "dual_end_live",
+        handler=make_live_json_step_handler(
+            tool_rel="re/tools/dual_end_diffeq_room.py",
+            validator=validate_diffeq_report,
+            use_xvfb_display=False,
+        ),
+        needs_loopback=True,
+        display_cmd=(
+            f"{vpy} re/tools/dual_end_diffeq_room.py --rebuilt-so {player_so} "
+            f"--out-json {live_dir / 'dual_end_diffeq_room.json'}"
+        ),
+    )
+    add(
+        "dual_end_replay_truth",
+        "dual_end_live",
+        handler=make_live_json_step_handler(
+            tool_rel="re/tools/dual_end_replay_truth.py",
+            validator=validate_replay_report,
+            use_xvfb_display=True,
+            display_start=92,
+        ),
+        needs_loopback=True,
+        display_cmd=(
+            f"{vpy} re/tools/dual_end_replay_truth.py --rebuilt-so {player_so} "
+            f"--display-num <free> --out-json {live_dir / 'dual_end_replay_truth.json'}"
+        ),
+    )
+    add(
+        "dual_end_bot_profile_truth",
+        "dual_end_live",
+        handler=make_live_json_step_handler(
+            tool_rel="re/tools/dual_end_bot_profile_truth.py",
+            validator=validate_bot_profile_report,
+            use_xvfb_display=True,
+            display_start=94,
+        ),
+        needs_loopback=True,
+        display_cmd=(
+            f"{vpy} re/tools/dual_end_bot_profile_truth.py --rebuilt-so {player_so} "
+            f"--display-num <free> --out-json {live_dir / 'dual_end_bot_profile_truth.json'}"
+        ),
+    )
+    add(
+        "multi_candidate_victory_check",
+        "dual_end_live",
+        (vpy, str(root / "re/tools/multi_candidate_victory_check.py"), "--rebuilt-so", str(player_so)),
+        needs_loopback=True,
+    )
+    add(
+        "dual_end_pilot_strict_check",
+        "dual_end_live",
+        (
+            vpy,
+            str(root / "re/tools/dual_end_pilot.py"),
+            "--check",
+            "--strict-rebuilt-sha",
+            "--rebuilt-so",
+            str(player_so),
+        ),
+        needs_loopback=True,
+    )
+
+
+def build_negative_steps(ctx: AuditContext, add: Callable[..., None]) -> None:
+    """Register all adversarial negative controls (dev `.so`, orig `.so`, tampered `--client`)."""
+    vpy, root = ctx.venv_python, ctx.repo_root
+    dev_so, orig_so = ctx.dev_so_path(), ctx.orig_so_path()
+
+    if ctx.dev_so_override is None:
+        add(
+            "build_dev_gdext_so",
+            "negatives",
+            ("cargo", "build", "--frozen", "-p", "gw2-rebuild", "--lib", "--features", "gdext-bindings"),
+        )
+    for tag, rel_tool, extra in (
+        ("pilot", "re/tools/dual_end_pilot.py", ("--run",)),
+        ("room_truth", "re/tools/dual_end_room_truth.py", ()),
+        ("physics_room", "re/tools/dual_end_physics_room.py", ()),
+        ("diffeq_room", "re/tools/dual_end_diffeq_room.py", ()),
+        ("replay_truth", "re/tools/dual_end_replay_truth.py", ()),
+        ("bot_profile_truth", "re/tools/dual_end_bot_profile_truth.py", ()),
+        ("multi_victory", "re/tools/multi_candidate_victory_check.py", ()),
+    ):
+        add(
+            f"neg_{tag}_reject_dev_so",
+            "negatives",
+            (vpy, str(root / rel_tool), *extra, "--rebuilt-so", str(dev_so)),
+            expected_rc="nonzero",
+            expected_output_substrings=("REJECTED", "gw2_"),
+            needs_loopback=True,
+        )
+        add(
+            f"neg_{tag}_reject_orig_so",
+            "negatives",
+            (vpy, str(root / rel_tool), *extra, "--rebuilt-so", str(orig_so)),
+            expected_rc="nonzero",
+            expected_output_substrings=("REJECTED", "ORIG_SO_SHA256"),
+            needs_loopback=True,
+        )
+    for tag, rel_tool in (
+        ("room_truth", "re/tools/dual_end_room_truth.py"),
+        ("physics_room", "re/tools/dual_end_physics_room.py"),
+        ("diffeq_room", "re/tools/dual_end_diffeq_room.py"),
+        ("replay_truth", "re/tools/dual_end_replay_truth.py"),
+        ("bot_profile_truth", "re/tools/dual_end_bot_profile_truth.py"),
+    ):
+        add(
+            f"neg_tampered_client_{tag}",
+            "negatives",
+            handler=_run_tampered_client_negative(rel_tool),
+            expected_rc="nonzero",
+            expected_output_substrings=("REJECTED", "gw2_"),
+            needs_loopback=True,
+            display_cmd=f"{vpy} {rel_tool} --client <tampered-dev-gdextension>",
+        )
+
+
+def run_godot_suite(ctx: AuditContext, spec: StepSpec) -> StepResult:
+    """Run all 24 headless `client/tools/*_check.gd` scripts + `selftest` against a fresh staged debug build."""
+    import self_audit as sa
+
+    t0 = time.monotonic()
+    godot = ctx.godot_bin_path()
+    if not godot.is_file():
+        return sa.StepResult(
+            name=spec.name,
+            group=spec.group,
+            cmd="headless Godot 24/24 + selftest",
+            rc=1,
+            duration_s=time.monotonic() - t0,
+            status="fail",
+            summary_tail=f"Godot binary not found: {godot}",
+        )
+    dev_so = ctx.dev_so_path()
+    serve_match = ctx.target_dir / "debug" / "examples" / "serve_match"
+    if not dev_so.is_file() or not serve_match.is_file():
+        return sa.StepResult(
+            name=spec.name,
+            group=spec.group,
+            cmd="headless Godot 24/24 + selftest",
+            rc=1,
+            duration_s=time.monotonic() - t0,
+            status="fail",
+            summary_tail=f"missing fresh debug artifacts: so={dev_so.is_file()} serve_match={serve_match.is_file()}",
+        )
+
+    work_root = ctx.repo_root / ".agent-work" / "self-audit-godot"
+    work_root.mkdir(parents=True, exist_ok=True)
+    stage_root = Path(tempfile.mkdtemp(prefix="run-", dir=work_root))
+    try:
+        staged_client = stage_root / "client"
+        shutil.copytree(
+            ctx.repo_root / "client",
+            staged_client,
+            ignore=shutil.ignore_patterns(".godot", "*.so", "*.dll", "*.dylib", "assets"),
+        )
+        _stage_godot_repo_links(ctx.repo_root, ctx.ref_dir, stage_root)
+        shutil.copy2(dev_so, staged_client / "libgw2_rebuild.so")
+        repo_assets = ctx.repo_root / "client" / "assets"
+        if repo_assets.is_dir():
+            os.symlink(repo_assets.resolve(), staged_client / "assets")
+        else:
+            pck = ctx.ref_dir / "game" / "Graphwar.pck"
+            if pck.is_file():
+                ex = subprocess.run(
+                    [
+                        ctx.sys_python,
+                        str(ctx.repo_root / "re/tools/extract_assets.py"),
+                        "--pck",
+                        str(pck),
+                        "--out",
+                        str(staged_client / "assets"),
+                    ],
+                    cwd=ctx.repo_root,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if ex.returncode != 0:
+                    return sa.StepResult(
+                        name=spec.name,
+                        group=spec.group,
+                        cmd="extract_assets for staged godot",
+                        rc=ex.returncode,
+                        duration_s=time.monotonic() - t0,
+                        status="fail",
+                        summary_tail=sa.summarize_output(ex.stdout, ex.stderr),
+                    )
+
+        def _mk_env(tag: str) -> dict[str, str]:
+            home = stage_root / f"home-{tag}"
+            data = home / "data"
+            cfg = home / "config"
+            cache = home / "cache"
+            pics = home / "pictures"
+            for d in (home, data, cfg, cache, pics):
+                d.mkdir(parents=True, exist_ok=True)
+            (cfg / "user-dirs.dirs").write_text(f'XDG_PICTURES_DIR="{pics}"\n', encoding="utf-8")
+            env = ctx.cargo_env()
+            env.update({
+                "HOME": str(home),
+                "XDG_DATA_HOME": str(data),
+                "XDG_CONFIG_HOME": str(cfg),
+                "XDG_CACHE_HOME": str(cache),
+                "GW2_NET_SERVER": str(serve_match),
+                "GW2_SERVE_MATCH": str(serve_match),
+                "GW2_SNAPSHOT": str(ctx.replays_dir_path()),
+                "GW2_BROKER_ADDR": "off",
+                "GW2_CAPTURE_TEST_DIR": str(pics),
+            })
+            return env
+
+        imp = subprocess.run(
+            [str(godot), "--headless", "--path", str(staged_client), "--import"],
+            cwd=ctx.repo_root,
+            env=_mk_env("import"),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if imp.returncode != 0:
+            return sa.StepResult(
+                name=spec.name,
+                group=spec.group,
+                cmd="godot --headless --import",
+                rc=imp.returncode,
+                duration_s=time.monotonic() - t0,
+                status="fail",
+                summary_tail=sa.summarize_output(imp.stdout, imp.stderr),
+            )
+
+        scripts = sorted((staged_client / "tools").glob("*_check.gd"))
+        failures: list[str] = []
+        passed = 0
+        for sc in scripts:
+            extra_args: list[str] = []
+            if sc.name == "lan_broadcast_check.gd":
+                extra_args = ["--", "--broadcast-port=0"]
+            elif sc.name == "server_lifetime_check.gd":
+                extra_args = ["--", "--broadcast-port=0", "--server-port=35245"]
+            cmd = [
+                str(godot),
+                "--headless",
+                "--path",
+                str(staged_client),
+                "--script",
+                f"res://tools/{sc.name}",
+                *extra_args,
+            ]
+            proc = subprocess.run(
+                cmd,
+                cwd=ctx.repo_root,
+                env=_mk_env(sc.stem),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            if proc.returncode == 0:
+                passed += 1
+            else:
+                failures.append(
+                    f"{sc.name} (rc={proc.returncode}): "
+                    f"{sa.summarize_output(proc.stdout, proc.stderr, max_lines=3, max_chars=220)}"
+                )
+
+        # Run selftest and enforce strict @@SELFTEST_COVERAGE missing=0 (reject degraded runs even if rc=0)
+        st_cmd = [
+            str(godot),
+            "--headless",
+            "--path",
+            str(staged_client),
+            "--script",
+            "res://tools/selftest_runner.gd",
+            "--",
+            "--selftest",
+        ]
+        st = subprocess.run(
+            st_cmd,
+            cwd=ctx.repo_root,
+            env=_mk_env("selftest"),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        cov = parse_selftest_coverage(f"{st.stdout}\n{st.stderr}")
+        selftest_ok = (
+            st.returncode == 0
+            and cov is not None
+            and cov["missing"] == 0
+            and cov["checks"] == cov["expected"]
+            and cov["checks"] > 0
+        )
+        if not selftest_ok:
+            if st.returncode != 0:
+                failures.append(
+                    f"selftest (rc={st.returncode}): "
+                    f"{sa.summarize_output(st.stdout, st.stderr, max_lines=4, max_chars=260)}"
+                )
+            elif cov is None:
+                failures.append("selftest returned rc=0 but @@SELFTEST_COVERAGE line was missing")
+            else:
+                failures.append(
+                    f"selftest degraded (rc=0 rejected): checks={cov['checks']} expected={cov['expected']} "
+                    f"missing={cov['missing']} groups={cov['groups']}"
+                )
+
+        cov_str = (
+            f"{cov['checks']}/{cov['expected']} (groups={cov['groups']}, missing={cov['missing']})"
+            if cov is not None
+            else "missing @@SELFTEST_COVERAGE"
+        )
+        summary = f"headless *_check.gd: {passed}/{len(scripts)} passed; selftest={'PASS' if selftest_ok else 'FAIL'} {cov_str}"
+        if failures:
+            summary += "\n" + "\n".join(failures)
+        return sa.StepResult(
+            name=spec.name,
+            group=spec.group,
+            cmd=f"godot --headless ({len(scripts)} *_check.gd + selftest)",
+            rc=1 if failures else 0,
+            duration_s=time.monotonic() - t0,
+            status="fail" if failures else "pass",
+            summary_tail=summary,
+            details={
+                "check_scripts_total": len(scripts),
+                "check_scripts_passed": passed,
+                "selftest_ok": selftest_ok,
+                "selftest_coverage": cov,
+            },
+        )
+    finally:
+        shutil.rmtree(stage_root, ignore_errors=True)

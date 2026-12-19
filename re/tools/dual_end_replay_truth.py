@@ -1290,19 +1290,20 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     parity = compare_replay_reports(orig_rep, rebuilt_rep)
-    cp1_o = orig_rep['checkpoint_1_after_vf']['line_summary']['lines'][0]
-    cp1_r = rebuilt_rep['checkpoint_1_after_vf']['line_summary']['lines'][0]
-    cp3_o = orig_rep['checkpoint_3_turn2']['line_summary']['lines'][0]
-    cp3_r = rebuilt_rep['checkpoint_3_turn2']['line_summary']['lines'][0]
+    cp1_o = (orig_rep.get('checkpoint_1_after_vf', {}).get('line_summary', {}).get('lines') or [{}])[0]
+    cp1_r = (rebuilt_rep.get('checkpoint_1_after_vf', {}).get('line_summary', {}).get('lines') or [{}])[0]
+    cp3_o = (orig_rep.get('checkpoint_3_turn2', {}).get('line_summary', {}).get('lines') or [{}])[0]
+    cp3_r = (rebuilt_rep.get('checkpoint_3_turn2', {}).get('line_summary', {}).get('lines') or [{}])[0]
+    lobby_entry = (orig_rep.get('replay_lobby', {}).get('entries') or [{}])[0]
     print(
         f'[replay-truth] replay={args.replay} sha256={orig_seed["sha256"]} '
-        f'lobby={orig_rep["replay_lobby"]["entries"][0]["game_name"]!r}/'
-        f'{orig_rep["replay_lobby"]["entries"][0]["replay_name"]!r} '
-        f'cp1_pts={cp1_o["point_count"]}/{cp1_r["point_count"]} '
-        f'cp1_sha_eq={cp1_o["points_sha256"] == cp1_r["points_sha256"]} '
-        f'cp3_pts={cp3_o["point_count"]}/{cp3_r["point_count"]} '
-        f'cp3_sha_eq={cp3_o["points_sha256"] == cp3_r["points_sha256"]} '
-        f'endgame={orig_rep["checkpoint_4_endgame"]["team_label"]!r} '
+        f'lobby={lobby_entry.get("game_name")!r}/'
+        f'{lobby_entry.get("replay_name")!r} '
+        f'cp1_pts={cp1_o.get("point_count", 0)}/{cp1_r.get("point_count", 0)} '
+        f'cp1_sha_eq={bool(cp1_o.get("points_sha256")) and cp1_o.get("points_sha256") == cp1_r.get("points_sha256")} '
+        f'cp3_pts={cp3_o.get("point_count", 0)}/{cp3_r.get("point_count", 0)} '
+        f'cp3_sha_eq={bool(cp3_o.get("points_sha256")) and cp3_o.get("points_sha256") == cp3_r.get("points_sha256")} '
+        f'endgame={orig_rep.get("checkpoint_4_endgame", {}).get("team_label")!r} '
         f'divergences={parity["divergence_count"]} ok={parity["ok"]}',
         flush=True,
     )

@@ -2,8 +2,11 @@
 """Unit and negative-control tests for `dual_end_replay_truth.py`."""
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
+import io
+import json
 from pathlib import Path
 import struct
 import subprocess
@@ -359,6 +362,96 @@ class ReplayCliAndSecurityGateTest(unittest.TestCase):
             ):
                 rc = rt.main(['--client', str(cdir)])
             self.assertNotEqual(rc, 0)
+
+    def test_cli_missing_line2d_writes_out_json_and_logs_validation_error_without_index_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_so = make_fake_elf(root / 'libgw2_player.so')
+            out_json = root / 'replay_fail.json'
+            orig_rep = make_valid_replay_side()
+            rebuilt_rep = make_valid_replay_side()
+            rebuilt_rep['checkpoint_1_after_vf']['line_summary'] = {
+                'line_count': 0, 'total_points': 0, 'lines': [],
+            }
+            rebuilt_rep['checkpoint_3_turn2']['line_summary'] = {
+                'line_count': 0, 'total_points': 0, 'lines': [],
+            }
+            orig_rep['replay_lobby']['entries'] = []
+            orig_rep['replay_lobby']['entry_count'] = 0
+
+            fake_seed = {
+                'sha256': rt.PINNED_REPLAY_SHA256,
+                'size_bytes': 1234,
+                'seeded_path': str(root / '1783012445'),
+            }
+            orig_rt = {
+                'actual_loaded_so_path': '/orig/libgraphwarrust.so',
+                'actual_loaded_so_sha256': pilot.ORIG_SO_SHA256,
+                'runtime_classdb_dev_diagnostics': False,
+                'runtime_maps_verified': True,
+            }
+            rebuilt_rt = {
+                'actual_loaded_so_path': str(fake_so),
+                'actual_loaded_so_sha256': 'b' * 64,
+                'runtime_classdb_dev_diagnostics': False,
+                'runtime_maps_verified': True,
+            }
+            fake_identity = {
+                'path': str(fake_so),
+                'sha256': 'b' * 64,
+            }
+            fake_artifact_identity = {
+                'rebuilt_so_path': str(fake_so),
+                'rebuilt_so_source': 'reuse-so',
+                'platform': 'linux.x86_64',
+                'defined_exports': ['__cxa_thread_atexit_impl', 'gdext_rust_init'],
+                'exports_verified': True,
+            }
+
+            @contextlib.contextmanager
+            def fake_client_ctx():
+                yield (root / 'client', fake_so)
+
+            @contextlib.contextmanager
+            def fake_display():
+                yield ':99'
+
+            buf = io.StringIO()
+            with (
+                mock.patch.object(pilot, 'verify_loopback_only_net', return_value=['lo']),
+                mock.patch.object(
+                    rt,
+                    'verify_original_assets_at',
+                    return_value=(pilot.ORIG_SO_SHA256, pilot.PCK_SHA256, Path('/o.so'), Path('/o.pck'), Path('/g')),
+                ),
+                mock.patch.object(
+                    rt,
+                    'resolve_client_and_identity',
+                    return_value=(fake_client_ctx(), fake_identity, fake_artifact_identity),
+                ),
+                mock.patch.object(rt, 'xvfb_display', return_value=fake_display()),
+                mock.patch.object(rt, 'stage_original_at', return_value=root / 'orig'),
+                mock.patch.object(
+                    rt,
+                    '_run_side_replay_probe',
+                    side_effect=[
+                        (orig_rep, orig_rt, fake_seed),
+                        (rebuilt_rep, rebuilt_rt, fake_seed),
+                    ],
+                ),
+                contextlib.redirect_stdout(buf),
+            ):
+                rc = rt.main(['--reuse-so', str(fake_so), '--out-json', str(out_json)])
+
+            self.assertEqual(rc, 1)
+            stdout = buf.getvalue()
+            self.assertIn('REBUILT_VALIDATION_ERROR', stdout)
+            self.assertIn('ORIG_VALIDATION_ERROR', stdout)
+            self.assertTrue(out_json.is_file())
+            written = json.loads(out_json.read_text(encoding='utf-8'))
+            self.assertFalse(written['ok'])
+            self.assertTrue(written['parity']['rebuilt_validation_errors'])
+            self.assertTrue(written['parity']['orig_validation_errors'])
 
 
 if __name__ == '__main__':

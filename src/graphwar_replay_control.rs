@@ -392,6 +392,13 @@ impl<N: Clone, C> GraphwarReplayScreenControl<N, C> {
     }
 }
 
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
+impl<N, C> Drop for GraphwarReplayScreenControl<N, C> {
+    fn drop(&mut self) {
+        godot_host::remove_diag(self.self_weak.as_ptr() as usize);
+    }
+}
+
 #[cfg(feature = "gdext-bindings")]
 pub mod godot_host {
     use std::cell::RefCell;
@@ -447,6 +454,15 @@ pub mod godot_host {
     #[cfg(not(feature = "player-build"))]
     fn prune_dead_diag(map: &mut HashMap<usize, ReplayDiagEntry>) {
         map.retain(|_, entry| entry.owner.strong_count() > 0);
+    }
+
+    #[cfg(not(feature = "player-build"))]
+    pub(super) fn remove_diag(key: usize) {
+        let _ = REPLAY_DIAG.try_with(|map| {
+            if let Ok(mut map) = map.try_borrow_mut() {
+                map.remove(&key);
+            }
+        });
     }
 
     #[derive(Clone)]
@@ -620,6 +636,7 @@ pub mod godot_host {
     }
 
     impl LiveReplayScreenControl {
+        #[cfg(not(feature = "player-build"))]
         fn diag_key(&self) -> usize {
             self.self_weak.as_ptr() as usize
         }

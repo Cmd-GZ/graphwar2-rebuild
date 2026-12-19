@@ -16,6 +16,7 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 import self_audit as sa  # noqa: E402
+import self_audit_live as sal  # noqa: E402
 
 
 def _make_ctx(
@@ -92,12 +93,35 @@ class TestDryRunRegistries(unittest.TestCase):
             self.assertEqual(f_data["selected_groups"], list(sa.FULL_GROUPS))
             f_groups = {s["group"] for s in f_data["steps"]}
             self.assertEqual(f_groups, set(sa.ALL_GROUPS))
-            # Verify negative controls in full registry declare expected_rc == "nonzero"
+            # Verify Wave N dual_end_unit, dual_end_live, rust, and negative controls in full registry
+            step_names = {s["name"] for s in f_data["steps"]}
+            for expected_unit in (
+                "test_dual_end_pilot",
+                "test_dual_end_physics_room",
+                "test_dual_end_diffeq_room",
+                "test_dual_end_replay_truth",
+                "test_dual_end_bot_profile_truth",
+            ):
+                self.assertIn(expected_unit, step_names)
+            for expected_live in (
+                "dual_end_room_truth",
+                "dual_end_physics_room",
+                "dual_end_diffeq_room",
+                "dual_end_replay_truth",
+                "dual_end_bot_profile_truth",
+                "multi_candidate_victory_check",
+                "dual_end_pilot_strict_check",
+            ):
+                self.assertIn(expected_live, step_names)
+            rust_by_name = {s["name"]: s for s in f_data["steps"] if s["group"] == "rust"}
+            self.assertIn("non_gdext_controller_layout_truth", rust_by_name["cargo_test_release_player_suites"]["cmd"])
+            self.assertIn("non_gdext_controller_layout_truth", rust_by_name["cargo_test_release_gdext_suites"]["cmd"])
+
             neg_steps = [
                 s for s in f_data["steps"]
                 if s["group"] == "negatives" and s["name"].startswith("neg_")
             ]
-            self.assertGreaterEqual(len(neg_steps), 10)
+            self.assertGreaterEqual(len(neg_steps), 19)
             self.assertTrue(all(s["expected_rc"] == "nonzero" for s in neg_steps))
 
             only_json = tmp_path / "only.json"
@@ -476,7 +500,7 @@ class TestReportsAndFileSizeBudget(unittest.TestCase):
         self.assertIn("`LiveGameClient` Measured Field Offsets", md)
 
     def test_owned_files_strictly_under_100kb_tier1_limit(self) -> None:
-        for rel in ("re/tools/self_audit.py", "re/tools/test_self_audit.py"):
+        for rel in ("re/tools/self_audit.py", "re/tools/self_audit_live.py", "re/tools/test_self_audit.py"):
             path = REPO_ROOT / rel
             size = path.stat().st_size
             self.assertLess(
@@ -484,6 +508,78 @@ class TestReportsAndFileSizeBudget(unittest.TestCase):
                 sa.TIER1_CODE_LIMIT_BYTES,
                 f"{rel} is {size} B >= 100 KB merge_check Tier 1 cap",
             )
+
+    def test_live_json_validators_accept_valid_and_reject_regressions(self) -> None:
+        good_diffeq = {
+            "ok": True,
+            "function_mode": "DiffEqFunction",
+            "passed_scenarios": 2,
+            "cross_run_comparison": {
+                "orig_rk4_oracle_all_ok": True,
+                "intra_room_client_parity_all_ok": True,
+            },
+            "artifact_identity": {"actual_loaded_so_sha256": "a" * 64},
+            "results": [
+                {"scenario": "orig_server_rebuilt_peer", "match": True, "wire_tap": {"injected_frames": 0, "modified_frames": 0}, "contract_errors": []},
+                {"scenario": "rebuilt_server_orig_peer", "match": True, "wire_tap": {"injected_frames": 0, "modified_frames": 0}, "contract_errors": []},
+            ],
+        }
+        errs, det, _ = sal.validate_diffeq_report(good_diffeq)
+        self.assertEqual(errs, [])
+        self.assertEqual(det["passed_scenarios"], 2)
+
+        bad_diffeq = json.loads(json.dumps(good_diffeq))
+        bad_diffeq["results"][0]["wire_tap"]["injected_frames"] = 1
+        errs_bad, _, _ = sal.validate_diffeq_report(bad_diffeq)
+        self.assertTrue(errs_bad)
+
+        good_replay = {
+            "ok": True,
+            "replay": {"filename": "1783012445"},
+            "parity": {"ok": True, "divergence_count": 0},
+            "original": {
+                "checkpoint_1_after_vf": {"line_summary": {"lines": [{"point_count": 16372}]}},
+                "checkpoint_3_turn2": {"line_summary": {"lines": [{"point_count": 6808}]}},
+                "checkpoint_4_endgame": {"popup_visible": False},
+            },
+            "rebuilt": {"checkpoint_4_endgame": {"popup_visible": False}},
+            "artifact_identity": {"actual_loaded_so_sha256": "b" * 64},
+        }
+        r_errs, r_det, _ = sal.validate_replay_report(good_replay)
+        self.assertEqual(r_errs, [])
+        self.assertFalse(r_det["cp4_rebuilt_popup_visible"])
+
+        bad_replay = json.loads(json.dumps(good_replay))
+        bad_replay["rebuilt"]["checkpoint_4_endgame"]["popup_visible"] = True
+        r_errs_bad, _, _ = sal.validate_replay_report(bad_replay)
+        self.assertTrue(any("popup_visible" in e for e in r_errs_bad))
+
+        good_bot = {
+            "ok": True,
+            "artifact_identity": {"actual_loaded_so_sha256": "c" * 64},
+            "suite_a_bot_interop": [
+                {"scenario": "bot_orig_server_rebuilt_peer", "match": True, "wire_tap": {"injected_bytes": 0, "modified_bytes": 0}, "bot_shot": {"line_sha256_bit_exact": True}},
+                {"scenario": "bot_rebuilt_server_orig_peer", "match": True, "wire_tap": {"injected_bytes": 0, "modified_bytes": 0}, "bot_shot": {"line_sha256_bit_exact": True}},
+            ],
+            "suite_b_profile_audio": {
+                "match": True,
+                "parity": {"divergence_count": 0, "disk_player_config": {"byte_identical": True}},
+            },
+        }
+        b_errs, b_det, _ = sal.validate_bot_profile_report(good_bot)
+        self.assertEqual(b_errs, [])
+        self.assertEqual(b_det["bot_passed"], 2)
+        self.assertTrue(b_det["player_config_byte_identical"])
+
+        bad_bot = json.loads(json.dumps(good_bot))
+        bad_bot["suite_b_profile_audio"]["parity"]["disk_player_config"]["byte_identical"] = False
+        b_errs_bad, _, _ = sal.validate_bot_profile_report(bad_bot)
+        self.assertTrue(any("player.config" in e for e in b_errs_bad))
+
+    def test_find_free_display_num_returns_int_in_range(self) -> None:
+        disp = sal.find_free_display_num(start=120, end=180)
+        self.assertGreaterEqual(disp, 120)
+        self.assertLess(disp, 180)
 
     def test_stage_godot_repo_links_exposes_re_src_and_reference(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
