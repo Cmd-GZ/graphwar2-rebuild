@@ -97,3 +97,15 @@ impl<B: ButtonHandle, I: FunctionButtonInput> FunctionButtonManager<B, I> {
         self.buttons.len()
     }
 }
+
+impl<B, I> FunctionButtonManager<B, I> {
+    /// Returns `(field_name, byte_offset, byte_size)` for layout truth verification.
+    pub const fn field_layout() -> [(&'static str, usize, usize); 3] {
+        use std::mem::{offset_of, size_of};
+        [
+            ("buttons", offset_of!(Self, buttons), size_of::<Vec<B>>()),
+            ("backend", offset_of!(Self, backend), size_of::<Subscriber>()),
+            ("input", offset_of!(Self, input), size_of::<I>()),
+        ]
+    }
+}

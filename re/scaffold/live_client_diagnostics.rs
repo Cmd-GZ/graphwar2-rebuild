@@ -3,6 +3,8 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+use crate::_scaffold::plane_events::PlaneEvents;
+use crate::_scaffold::receive_probe::ReceiveProbe;
 use crate::graphwar_game_client::live_runtime::LiveEffectSpawn;
 
 #[derive(Default)]
@@ -22,6 +24,8 @@ pub(crate) struct LiveClientDiagnostics {
     pub(crate) pending_effect_spawns: Vec<LiveEffectSpawn>,
     pub(crate) pending_chat_messages: Vec<(u32, String)>,
     pub(crate) dead_since_tick: HashMap<u32, u32>,
+    pub(crate) receive_probe: Option<ReceiveProbe>,
+    pub(crate) plane_events: Option<PlaneEvents>,
 }
 
 impl LiveClientDiagnostics {

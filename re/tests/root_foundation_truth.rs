@@ -254,13 +254,40 @@ fn game_state_transitions_match_eight_arm_process_table() {
     );
     assert_eq!(rec.ops, vec!["screen:PlayScreen"]);
 
-    // EndingGame -> update_end_game + EndGamePopUp
+    // EndingGame (Multiplayer) -> update_end_game + EndGamePopUp
     rec.ops.clear();
     process_game_state_transition(&mut st, &mut rec, Some(GraphwarGameState::EndingGame));
     assert_eq!(rec.ops, vec!["update_end_game", "popup:EndGamePopUp"]);
 
+    // EndingGame (Campaign) -> update_end_game + EndGamePopUp
+    st.app_mode = AppMode::Campaign;
+    st.previous_game_state = Some(GraphwarGameState::ExecutingResults);
+    rec.ops.clear();
+    process_game_state_transition(&mut st, &mut rec, Some(GraphwarGameState::EndingGame));
+    assert_eq!(rec.ops, vec!["update_end_game", "popup:EndGamePopUp"]);
+
+    // EndingGame (Replay / MainMenu / PlayerSettings) -> keep EndGamePopUp hidden
+    // (Linux 2.0.60 `0x3a6f50..0x3a6f5e`: `dec %al; cmp $0x2, %al; jae 0x3a8a09`).
+    for mode in [AppMode::Replay, AppMode::MainMenu, AppMode::PlayerSettings] {
+        st.app_mode = mode;
+        st.previous_game_state = Some(GraphwarGameState::ExecutingResults);
+        rec.ops.clear();
+        assert!(process_game_state_transition(
+            &mut st,
+            &mut rec,
+            Some(GraphwarGameState::EndingGame)
+        ));
+        assert!(
+            rec.ops.is_empty(),
+            "EndingGame in {mode:?} must not emit update_end_game or EndGamePopUp, got {:?}",
+            rec.ops
+        );
+        assert_eq!(st.previous_game_state, Some(GraphwarGameState::EndingGame));
+    }
+
     // Campaign: EndingGame -> Setup 触发 check_save_level + 停服 + 回 Campaign + plane_clear
     st.app_mode = AppMode::Campaign;
+    st.previous_game_state = Some(GraphwarGameState::EndingGame);
     rec.ops.clear();
     process_game_state_transition(&mut st, &mut rec, Some(GraphwarGameState::Setup));
     assert_eq!(

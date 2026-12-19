@@ -320,9 +320,11 @@ fn occupied_ipv6_port_then_retry_through_backend() {
     backend.start_server(Some(port), Default::default());
     assert!(!backend.connect_local_server().is_empty());
     assert_eq!(backend.local_server_port(), Some(port));
+    let client = backend.client.as_ref().expect("local client installed");
+    let conn = client.get_module::<gw2_rebuild::graphwar_client_connection_handler::GraphwarClientConnectionHandler<std::net::TcpStream>>();
     assert_eq!(
-        backend.client_addr,
-        Some((std::net::Ipv6Addr::LOCALHOST.octets(), port))
+        conn.borrow().addr,
+        std::net::SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port))
     );
     backend.stop_client();
     backend.stop_server();

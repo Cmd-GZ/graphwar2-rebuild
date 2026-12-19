@@ -48,7 +48,7 @@
         assert_eq!(offset_of!(GraphwarBackend, function_text), 0xe0);
         assert_eq!(offset_of!(GraphwarBackend, room_name), 0xf8);
         assert_eq!(offset_of!(GraphwarBackend, lan_broadcaster), 0x110);
-        // PE 0x12fed7, 0x12ff12..0x12ff3d. The trailing address is host state.
+        // PE 0x12fed7, 0x12ff12..0x12ff3d. Exact native layout (0 B delta).
         let (config, subscriptions, client, broker, end) = if cfg!(windows) {
             (0x1d8, 0x1e0, 0x1e8, 0x230, 0x268)
         } else {
@@ -58,7 +58,7 @@
         assert_eq!(offset_of!(GraphwarBackend, subscriptions), subscriptions);
         assert_eq!(offset_of!(GraphwarBackend, client), client);
         assert_eq!(offset_of!(GraphwarBackend, broker), broker);
-        assert_eq!(offset_of!(GraphwarBackend, client_addr), end);
+        assert_eq!(size_of::<GraphwarBackend>(), end);
     }
     #[test]
     fn subscription_layout_and_ownership() {

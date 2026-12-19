@@ -355,18 +355,11 @@ fn core_non_gdext_structs_have_exact_or_documented_layouts_and_zero_diagnostic_b
     assert_eq!(size_of::<GraphwarFunctionEvolutionator>(), 96);
 
     // GraphwarBackend:
-    // Original Linux x86-64 / arm64 layout spans 0x000..0x260 (608 B; Windows 616 B).
-    // Parasitic `LanDiagnostics` (16 B) and `BrokerDiagnostics` (24 B) were moved out to a
-    // Drop-cleaned sidecar, shrinking `GraphwarBackend` from 672 B -> 632 B (Linux).
-    // Known remaining delta (+24 B): trailing `pub client_addr: Option<([u8; 16], u16)>`
-    // retained for public API & existing test assertions (`offset_of == 0x260`).
+    // Exact original Linux x86-64 / arm64 layout spans 0x000..0x260 (608 B; Windows 616 B).
+    // All 9 original fields match exact native offsets with 0 B delta across default,
+    // `gdext-bindings`, and `player-build`.
     let orig_backend_size = if cfg!(windows) { 616 } else { 608 };
-    let known_client_addr_delta = 24;
-    assert_eq!(offset_of!(GraphwarBackend, client_addr), orig_backend_size);
-    assert_eq!(
-        size_of::<GraphwarBackend>(),
-        orig_backend_size + known_client_addr_delta
-    );
+    assert_eq!(size_of::<GraphwarBackend>(), orig_backend_size);
 }
 
 #[test]

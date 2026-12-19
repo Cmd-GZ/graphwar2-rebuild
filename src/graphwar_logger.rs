@@ -43,12 +43,21 @@ pub fn log_global(message: &str) {
     });
 }
 
+#[repr(C)]
 pub struct GraphwarLogger {
     lines: Vec<String>,
     server: Server,
 }
 
 impl GraphwarLogger {
+    /// Returns `(field_name, byte_offset, byte_size)` for layout truth verification.
+    pub const fn field_layout() -> [(&'static str, usize, usize); 2] {
+        use std::mem::{offset_of, size_of};
+        [
+            ("lines", offset_of!(Self, lines), size_of::<Vec<String>>()),
+            ("server", offset_of!(Self, server), size_of::<Server>()),
+        ]
+    }
     /// Binds an HTTP server on `0.0.0.0:{port}`, falling back to an OS-assigned port if busy.
     pub fn new(port: u16) -> Self {
         let server = Server::http(format!("0.0.0.0:{port}"))

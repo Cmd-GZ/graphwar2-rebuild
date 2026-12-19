@@ -157,6 +157,7 @@ struct LifecycleHost {
     campaign: RefCell<GraphwarCampaignControl<MockCampaignNodes>>,
     save_file: MockCampaignFile,
     check_save_calls: usize,
+    endgame_updates: usize,
     screens: Vec<Screen>,
     popups: Vec<Screen>,
 }
@@ -169,6 +170,7 @@ impl LifecycleHost {
             campaign: RefCell::new(GraphwarCampaignControl::new(MockCampaignNodes::default())),
             save_file,
             check_save_calls: 0,
+            endgame_updates: 0,
             screens: Vec::new(),
             popups: Vec::new(),
         }
@@ -189,6 +191,10 @@ impl GameStateTransitionHost for LifecycleHost {
 
     fn on_show_pop_up(&mut self, popup: Screen) {
         self.popups.push(popup);
+    }
+
+    fn on_update_end_game_pop_up(&mut self) {
+        self.endgame_updates += 1;
     }
 
     fn on_check_save_level(&mut self, state: &RootControlState) {
@@ -1267,6 +1273,14 @@ fn replay_start_rewind_resubscribe_and_no_campaign_save() {
     state.selected_level = None;
 
     process_game_state_transition(&mut state, &mut host, Some(GraphwarGameState::EndingGame));
+    assert!(
+        !host.popups.contains(&Screen::EndGamePopUp),
+        "EndingGame in AppMode::Replay must keep EndGamePopUp hidden (Linux 2.0.60 0x3a6f50..0x3a6f5e)"
+    );
+    assert_eq!(
+        host.endgame_updates, 0,
+        "EndingGame in AppMode::Replay must not call on_update_end_game_pop_up"
+    );
     process_game_state_transition(&mut state, &mut host, Some(GraphwarGameState::Setup));
     // Direct check_save_level call also short-circuits cleanly on `selected_level == None`.
     GraphwarRootNode::check_save_level(
@@ -1508,6 +1522,14 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
         "direct backend shot must finish level_0 in EndingGame"
     );
     process_game_state_transition(&mut state, &mut host, Some(GraphwarGameState::EndingGame));
+    assert!(
+        host.popups.contains(&Screen::EndGamePopUp),
+        "EndingGame in AppMode::Campaign must open EndGamePopUp"
+    );
+    assert_eq!(
+        host.endgame_updates, 1,
+        "EndingGame in AppMode::Campaign must call on_update_end_game_pop_up"
+    );
     process_game_state_transition(&mut state, &mut host, Some(GraphwarGameState::Setup));
     assert_eq!(host.save_file.writes, vec!["level_0"]);
     assert!(backend.borrow().client.is_none());
@@ -1636,10 +1658,20 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
         }
     }
 
-    // Replay exit must never trigger extra campaign writes.
+    // Replay exit must never trigger extra campaign writes or EndGamePopUp.
+    host.popups.clear();
+    host.endgame_updates = 0;
     state.app_mode = AppMode::Replay;
     state.selected_level = None;
     process_game_state_transition(&mut state, &mut host, Some(GraphwarGameState::EndingGame));
+    assert!(
+        !host.popups.contains(&Screen::EndGamePopUp),
+        "EndingGame in AppMode::Replay must keep EndGamePopUp hidden (Linux 2.0.60 0x3a6f50..0x3a6f5e)"
+    );
+    assert_eq!(
+        host.endgame_updates, 0,
+        "EndingGame in AppMode::Replay must not call on_update_end_game_pop_up"
+    );
     process_game_state_transition(&mut state, &mut host, Some(GraphwarGameState::Setup));
     assert_eq!(
         host.save_file.writes,

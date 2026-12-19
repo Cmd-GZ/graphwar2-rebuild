@@ -564,7 +564,16 @@ fn backend_process_enforces_client_gate_replay_gate_lan_setup_gate_and_broker_ta
             LocalClientStartStep::QueueGameNameRequest,
         ]
     );
-    assert_eq!(backend.client_addr, Some((LOCAL_SERVER_IP, 35245)));
+    let conn = backend
+        .client
+        .as_ref()
+        .expect("local client installed")
+        .get_module::<GraphwarClientConnectionHandler<TcpStream>>();
+    assert_eq!(
+        conn.borrow().addr,
+        SocketAddr::from((std::net::Ipv6Addr::from(LOCAL_SERVER_IP), 35245))
+    );
+    assert_eq!(backend.local_server_port(), Some(35245));
     assert_eq!(DEFAULT_ROOM_NAME, "Graphwar Game");
     assert!(backend.has_client());
     assert!(!backend.is_replay_active());
@@ -648,7 +657,12 @@ fn backend_remote_client_and_button_pressed_dispatch_follow_binary_guards() {
             RemoteClientStartStep::Resubscribe,
         ]
     );
-    assert_eq!(backend.client_addr, Some((LOCAL_SERVER_IP, 45000)));
+    let conn = backend
+        .client
+        .as_ref()
+        .expect("remote client installed")
+        .get_module::<GraphwarClientConnectionHandler<TcpStream>>();
+    assert_eq!(conn.borrow().addr, remote);
     assert_eq!(
         backend.client.as_ref().unwrap().event_handler.subscribers().iter()
             .map(|(_, count)| count).sum::<usize>(),

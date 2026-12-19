@@ -814,7 +814,7 @@ impl GraphwarRootNode {
         self.ensure_scene_graph();
         self.mount_replay_screen_if_present();
         if let Some(ctrl) = self.replay_screen_control.clone() {
-            ctrl.borrow_mut().update();
+            ctrl.borrow_mut().update_live();
         }
     }
 

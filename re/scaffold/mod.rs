@@ -37,6 +37,7 @@ pub mod offline_game_rules;
 #[cfg(not(feature = "player-build"))]
 pub mod offline_match;
 pub mod plane;
+#[cfg(not(feature = "player-build"))]
 pub mod receive_probe;
 #[cfg(not(feature = "player-build"))]
 pub mod server;
@@ -48,7 +49,6 @@ pub(crate) mod elf_math;
 #[cfg(not(feature = "player-build"))]
 pub mod obstacle_probe;
 pub mod player_config_file;
-pub mod player_screen_host;
 #[cfg(not(feature = "player-build"))]
 pub mod player_showcase_model;
 // ⚠️ **这不是原版的东西**：原版 Windows 构建把 x87 的 `exp`/`log`/`pow` 静态链进 DLL
@@ -57,6 +57,10 @@ pub mod player_showcase_model;
 // 文件头保留完整的 ZPL-2.1 正文 + 修改声明（那是正当的第三方声明，与仓库 `UNLICENSED`
 // 不冲突：它只覆盖这个**移植文件**本身，不覆盖任何复原出来的原版模块）。
 // 逐位真值见 PR #1 的 `fixtures/windows_math_truth.tsv`。
+#[cfg(any(
+    not(feature = "player-build"),
+    all(target_os = "windows", target_arch = "x86_64")
+))]
 pub(crate) mod windows_math;
 
 // The numerical ABI is part of the build. Windows x64 uses the DLL's x87
@@ -65,9 +69,33 @@ pub(crate) mod windows_math;
 pub(crate) mod function_math {
     #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
     pub(crate) use super::elf_math::{exp, ln, pow};
+    #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
+    #[inline]
+    pub(crate) fn sin(value: f64) -> f64 {
+        value.sin()
+    }
+    #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
+    #[inline]
+    pub(crate) fn cos(value: f64) -> f64 {
+        value.cos()
+    }
+    #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
+    #[inline]
+    pub(crate) fn tan(value: f64) -> f64 {
+        value.tan()
+    }
+    #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
+    #[inline]
+    pub(crate) fn log10(value: f64) -> f64 {
+        value.log10()
+    }
+    #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
+    #[inline]
+    pub(crate) fn sin_cos_turn(value: f64) -> (f64, f64) {
+        value.sin_cos()
+    }
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-    pub(crate) use super::windows_math::{exp, ln, pow};
-    pub(crate) use super::windows_math::{cos, log10, sin, sin_cos_turn, tan};
+    pub(crate) use super::windows_math::{cos, exp, ln, log10, pow, sin, sin_cos_turn, tan};
 }
 
 // `humm.wav` 的 RIFF/PCM 解析 + 归一化（T58）：原版这一步是第三方 **hound**
@@ -194,6 +222,7 @@ pub mod root_node_class;
 #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 pub mod play_flow_class;
 // Wave 4 Slice 3A 已退役：`flow_clock_class` 已由实时 `GraphwarGameClient` + `GraphwarTickHandler` 接管。
+#[cfg(not(feature = "player-build"))]
 pub(crate) mod plane_events;
 pub mod protocol;
 /// 远端事件的借用上下文与离线管理器探针。
@@ -217,7 +246,6 @@ pub mod recording;
 pub mod replay;
 pub mod replay_inflate;
 pub mod replay_store;
-pub mod replay_screen;
 // 回放**列表行**的元数据（关卡名 / 四个模式 / 文件名时间戳），纯逻辑，
 // `cargo test` 直接测。Wave 4 Slice 3A 已退役 `replay_meta_class`（实时 `LiveReplayScreenControl` 已接管）。
 #[cfg(not(feature = "player-build"))]

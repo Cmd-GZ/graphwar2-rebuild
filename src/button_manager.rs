@@ -59,6 +59,17 @@ impl<B: ButtonHandle> ButtonManager<B> {
     }
 }
 
+impl<B> ButtonManager<B> {
+    /// Returns `(field_name, byte_offset, byte_size)` for layout truth verification.
+    pub const fn field_layout() -> [(&'static str, usize, usize); 2] {
+        use std::mem::{offset_of, size_of};
+        [
+            ("buttons", offset_of!(Self, buttons), size_of::<Vec<B>>()),
+            ("send", offset_of!(Self, send), size_of::<Subscriber>()),
+        ]
+    }
+}
+
 #[cfg(feature = "gdext-bindings")]
 mod godot_host {
     use super::{ButtonHandle, ButtonTree, Subscriber};

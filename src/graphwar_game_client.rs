@@ -552,7 +552,9 @@ pub mod live_runtime {
         Replay,
     }
 
+    #[cfg(not(feature = "player-build"))]
     use crate::_scaffold::plane_events::PlaneEvents;
+    #[cfg(not(feature = "player-build"))]
     use crate::_scaffold::receive_probe::ReceiveProbe;
 
     #[derive(Debug, Clone, PartialEq)]
@@ -1007,10 +1009,7 @@ pub mod live_runtime {
         is_replay: bool,
         #[allow(dead_code)]
         received: Rc<RefCell<ReceiveSummary>>,
-        #[allow(dead_code)]
-        receive_probe: Option<ReceiveProbe>,
         pub last_frame_ticks: u32,
-        plane_events: Option<PlaneEvents>,
     }
 
     #[cfg(not(feature = "player-build"))]
@@ -1028,17 +1027,25 @@ pub mod live_runtime {
             )
         }
 
+        #[cfg(not(feature = "player-build"))]
         fn standalone_backend(
             config: Rc<RefCell<GraphwarPlayerConfig>>,
-        ) -> (Rc<RefCell<GraphwarBackend>>, PlaneEvents) {
+        ) -> (Rc<RefCell<GraphwarBackend>>, Option<PlaneEvents>) {
             let mut backend = GraphwarBackend::new(config);
             let events = PlaneEvents::subscribe(&mut backend);
-            (Rc::new(RefCell::new(backend)), events)
+            (Rc::new(RefCell::new(backend)), Some(events))
+        }
+
+        #[cfg(feature = "player-build")]
+        fn standalone_backend(
+            config: Rc<RefCell<GraphwarPlayerConfig>>,
+        ) -> Rc<RefCell<GraphwarBackend>> {
+            Rc::new(RefCell::new(GraphwarBackend::new(config)))
         }
 
         fn attach(
             backend: Rc<RefCell<GraphwarBackend>>,
-            plane_events: Option<PlaneEvents>,
+            #[cfg(not(feature = "player-build"))] plane_events: Option<PlaneEvents>,
             core: &GraphwarGameClient,
             is_replay: bool,
         ) -> Self {
@@ -1046,30 +1053,31 @@ pub mod live_runtime {
             let local_player_mgr = remote_host.get_module();
             let received = Rc::new(RefCell::new(ReceiveSummary::default()));
             #[cfg(not(feature = "player-build"))]
-            let receive_probe = {
-                crate::_scaffold::live_client_diagnostics::init(Rc::as_ptr(&received) as usize);
-                (!is_replay).then(|| {
+            {
+                let key = Rc::as_ptr(&received) as usize;
+                crate::_scaffold::live_client_diagnostics::init(key);
+                let receive_probe = (!is_replay).then(|| {
                     let summary = received.clone();
                     ReceiveProbe::new(&core.event_queue, move |event| {
                         summary.borrow_mut().observe(event);
                     })
-                })
-            };
-            #[cfg(feature = "player-build")]
-            let receive_probe = None;
-            if let Some(probe) = &plane_events {
-                probe.reset();
+                });
+                if let Some(probe) = &plane_events {
+                    probe.reset();
+                }
+                crate::_scaffold::live_client_diagnostics::with_mut(key, |diag| {
+                    diag.receive_probe = receive_probe;
+                    diag.plane_events = plane_events;
+                });
             }
             Self {
                 backend,
                 remote_host,
                 local_player_mgr,
                 received,
-                receive_probe,
                 request_player_on_connect: false,
                 is_replay,
                 last_frame_ticks: 0,
-                plane_events,
             }
         }
 
@@ -1096,10 +1104,14 @@ pub mod live_runtime {
             request_player_on_connect: bool,
             current_level: impl Fn() -> Option<u32> + 'static,
         ) -> Self {
+            #[cfg(not(feature = "player-build"))]
             let (backend, plane_events) = Self::standalone_backend(config);
+            #[cfg(feature = "player-build")]
+            let backend = Self::standalone_backend(config);
             Self::connect_on(
                 backend,
-                Some(plane_events),
+                #[cfg(not(feature = "player-build"))]
+                plane_events,
                 mode,
                 Some(addr),
                 request_player_on_connect,
@@ -1117,6 +1129,7 @@ pub mod live_runtime {
         ) -> Option<Self> {
             Self::connect_on(
                 backend,
+                #[cfg(not(feature = "player-build"))]
                 None,
                 mode,
                 remote,
@@ -1127,7 +1140,7 @@ pub mod live_runtime {
 
         pub(crate) fn connect_on(
             backend: Rc<RefCell<GraphwarBackend>>,
-            plane_events: Option<PlaneEvents>,
+            #[cfg(not(feature = "player-build"))] plane_events: Option<PlaneEvents>,
             mode: LiveClientMode,
             remote: Option<SocketAddr>,
             request_player_on_connect: bool,
@@ -1157,6 +1170,7 @@ pub mod live_runtime {
             }
             let mut live = Self::attach(
                 backend.clone(),
+                #[cfg(not(feature = "player-build"))]
                 plane_events,
                 b.client.as_ref().unwrap(),
                 mode == LiveClientMode::Replay,
@@ -1182,8 +1196,16 @@ pub mod live_runtime {
             _replay_path: Option<String>,
             config: Rc<RefCell<GraphwarPlayerConfig>>,
         ) -> Self {
+            #[cfg(not(feature = "player-build"))]
             let (backend, plane_events) = Self::standalone_backend(config);
-            Self::from_replay_on(backend, Some(plane_events), events)
+            #[cfg(feature = "player-build")]
+            let backend = Self::standalone_backend(config);
+            Self::from_replay_on(
+                backend,
+                #[cfg(not(feature = "player-build"))]
+                plane_events,
+                events,
+            )
         }
 
         /// Starts replay playback on an existing shared [`GraphwarBackend`], preserving persistent subscriptions.
@@ -1192,18 +1214,24 @@ pub mod live_runtime {
             events: Vec<EventInfo>,
             _replay_path: Option<String>,
         ) -> Self {
-            Self::from_replay_on(backend, None, events)
+            Self::from_replay_on(
+                backend,
+                #[cfg(not(feature = "player-build"))]
+                None,
+                events,
+            )
         }
 
         pub(crate) fn from_replay_on(
             backend: Rc<RefCell<GraphwarBackend>>,
-            plane_events: Option<PlaneEvents>,
+            #[cfg(not(feature = "player-build"))] plane_events: Option<PlaneEvents>,
             events: Vec<EventInfo>,
         ) -> Self {
             let mut session = None;
             backend.borrow_mut().start_client_to_replay(events, |core| {
                 let live = session.insert(Self::attach(
                     backend.clone(),
+                    #[cfg(not(feature = "player-build"))]
                     plane_events,
                     core,
                     true,
@@ -1853,7 +1881,12 @@ pub mod live_runtime {
 
         fn drain_events(&mut self, core: &mut GraphwarGameClient) {
             #[cfg(not(feature = "player-build"))]
-            if let Some(probe) = self.receive_probe.clone() {
+            if let Some(probe) = crate::_scaffold::live_client_diagnostics::with(
+                self.diag_key(),
+                |diag| diag.receive_probe.clone(),
+            )
+            .flatten()
+            {
                 probe.during(|| self.process_pending(core));
                 return;
             }
@@ -1901,7 +1934,13 @@ pub mod live_runtime {
             backend.resubscribe_to_events();
             let core = backend.client.as_mut().unwrap();
             self.remote_host = Self::attach_host(core);
-            if let Some(probe) = &self.plane_events {
+            #[cfg(not(feature = "player-build"))]
+            if let Some(probe) = crate::_scaffold::live_client_diagnostics::with(
+                self.diag_key(),
+                |diag| diag.plane_events.clone(),
+            )
+            .flatten()
+            {
                 probe.reset();
             }
             self.local_player_mgr = self.module::<GraphwarLocalPlayerManager>();
@@ -2209,7 +2248,20 @@ pub mod live_runtime {
 
         /// Drain captured plane refresh events for headless probes.
         pub fn take_plane_events(&self) -> Vec<GraphwarEvent> {
-            self.plane_events.as_ref().map(PlaneEvents::take).unwrap_or_default()
+            #[cfg(not(feature = "player-build"))]
+            {
+                crate::_scaffold::live_client_diagnostics::with(self.diag_key(), |diag| {
+                    diag.plane_events
+                        .as_ref()
+                        .map(PlaneEvents::take)
+                        .unwrap_or_default()
+                })
+                .unwrap_or_default()
+            }
+            #[cfg(feature = "player-build")]
+            {
+                Vec::new()
+            }
         }
 
         pub fn team_overview(&self) -> crate::graphwar_draw_util::TeamOverview {

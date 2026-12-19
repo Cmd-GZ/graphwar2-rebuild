@@ -90,10 +90,35 @@ impl ChatTextures {
     pub const ALL: [Self; 3] = [Self::ClosedNoUnread, Self::Open, Self::ClosedUnread];
 }
 
+/// Storage slot abstraction for the six direct icon fields on [`GraphwarTextureLoader`].
+/// Allows headless string loaders to keep `Option<String>` while Godot builds store a
+/// nullable raw handle matching the original 16-byte `Gd<Texture2D>` layout.
+pub trait TextureSlot<T>: Sized {
+    fn from_opt(value: Option<T>) -> Self;
+    fn to_opt(&self) -> Option<T>;
+    fn is_present(&self) -> bool;
+}
+
+impl<T: Clone> TextureSlot<T> for Option<T> {
+    fn from_opt(value: Option<T>) -> Self {
+        value
+    }
+
+    fn to_opt(&self) -> Option<T> {
+        self.clone()
+    }
+
+    fn is_present(&self) -> bool {
+        self.is_some()
+    }
+}
+
 /// Holds the 12 texture lookup maps and 6 direct icon slots in field layout order.
-/// Generic over `T` so offline path inspection and live Godot `Gd<Texture2D>` handles share construction logic.
+/// Generic over `T` (and direct slot representation `S`) so offline path inspection
+/// and live Godot `Gd<Texture2D>` handles share construction logic.
+#[repr(C)]
 #[derive(Debug)]
-pub struct GraphwarTextureLoader<T = String> {
+pub struct GraphwarTextureLoader<T = String, S = Option<T>> {
     pub axis: HashMap<AxisMode, T>,
     pub function: HashMap<FunctionMode, T>,
     pub turns: HashMap<TurnMode, T>,
@@ -106,12 +131,12 @@ pub struct GraphwarTextureLoader<T = String> {
     pub hat: HashMap<String, T>,
     pub ranks: HashMap<u32, T>,
     pub chat: HashMap<ChatTextures, T>,
-    pub play: Option<T>,
-    pub pause: Option<T>,
-    pub lock: Option<T>,
-    pub unlock: Option<T>,
-    pub empty: Option<T>,
-    pub empty_set: Option<T>,
+    pub play: S,
+    pub pause: S,
+    pub lock: S,
+    pub unlock: S,
+    pub empty: S,
+    pub empty_set: S,
 }
 
 impl GraphwarTextureLoader {
@@ -121,14 +146,20 @@ impl GraphwarTextureLoader {
     }
 }
 
-impl<T> Default for GraphwarTextureLoader<T> {
-    fn default() -> Self {
-        Self::load_with(|_| None)
+impl<T: Clone> GraphwarTextureLoader<T> {
+    pub fn load_with(load: impl FnMut(&str) -> Option<T>) -> Self {
+        Self::load_with_slot(load)
     }
 }
 
-impl<T> GraphwarTextureLoader<T> {
-    pub fn load_with(mut load: impl FnMut(&str) -> Option<T>) -> Self {
+impl<T, S: TextureSlot<T>> Default for GraphwarTextureLoader<T, S> {
+    fn default() -> Self {
+        Self::load_with_slot(|_| None)
+    }
+}
+
+impl<T, S: TextureSlot<T>> GraphwarTextureLoader<T, S> {
+    pub fn load_with_slot(mut load: impl FnMut(&str) -> Option<T>) -> Self {
         fn table<K: Eq + std::hash::Hash, T>(
             keys: impl IntoIterator<Item = K>,
             mut get: impl FnMut(&K) -> Option<T>,
@@ -169,12 +200,12 @@ impl<T> GraphwarTextureLoader<T> {
         let ranks = table(0..RANKS.len() as u32, |rank| {
             load(&rank_icon_path(RANKS[*rank as usize]))
         });
-        let play = load("res://play_option.svg");
-        let pause = load("res://pause_option.svg");
-        let lock = load("res://lock.svg");
-        let unlock = load("res://unlock.svg");
-        let empty = load(NO_HAT_TYPO_PATH);
-        let empty_set = load("res://empty_set.svg");
+        let play = S::from_opt(load("res://play_option.svg"));
+        let pause = S::from_opt(load("res://pause_option.svg"));
+        let lock = S::from_opt(load("res://lock.svg"));
+        let unlock = S::from_opt(load("res://unlock.svg"));
+        let empty = S::from_opt(load(NO_HAT_TYPO_PATH));
+        let empty_set = S::from_opt(load("res://empty_set.svg"));
         let chat = table(ChatTextures::ALL, |state| load(state.icon_path()));
         Self {
             axis,
@@ -199,7 +230,7 @@ impl<T> GraphwarTextureLoader<T> {
     }
 }
 
-impl<T: Clone> GraphwarTextureLoader<T> {
+impl<T: Clone, S: TextureSlot<T>> GraphwarTextureLoader<T, S> {
     pub fn get_skin_texture(&self, name: &str) -> Option<T> {
         self.skin.get(name).cloned()
     }
@@ -250,27 +281,27 @@ impl<T: Clone> GraphwarTextureLoader<T> {
     }
 
     pub fn get_play_option_texture(&self) -> Option<T> {
-        self.play.clone()
+        self.play.to_opt()
     }
 
     pub fn get_pause_option_texture(&self) -> Option<T> {
-        self.pause.clone()
+        self.pause.to_opt()
     }
 
     pub fn get_lock_option_texture(&self, locked: bool) -> Option<T> {
         if locked {
-            self.lock.clone()
+            self.lock.to_opt()
         } else {
-            self.unlock.clone()
+            self.unlock.to_opt()
         }
     }
 
     pub fn get_empty_texture(&self) -> Option<T> {
-        self.empty.clone()
+        self.empty.to_opt()
     }
 
     pub fn get_empty_set_texture(&self) -> Option<T> {
-        self.empty_set.clone()
+        self.empty_set.to_opt()
     }
 
     /// Resolves a UI icon slot by stem name without maintaining a separate string table.
@@ -314,7 +345,7 @@ impl<T: Clone> GraphwarTextureLoader<T> {
     }
 }
 
-impl<T> GraphwarTextureLoader<T> {
+impl<T, S: TextureSlot<T>> GraphwarTextureLoader<T, S> {
     /// Total count of entries across the three cosmetic tables (`skin`, `face`, `hat`).
     pub fn len(&self) -> usize {
         self.skin.len() + self.face.len() + self.hat.len()
@@ -344,7 +375,7 @@ impl<T> GraphwarTextureLoader<T> {
             + self.len()
             + self.ranks.len()
             + self.chat.len()
-            + direct.iter().filter(|slot| slot.is_some()).count()
+            + direct.iter().filter(|slot| slot.is_present()).count()
     }
 }
 
@@ -433,12 +464,40 @@ pub fn rank_icon_path(name: &str) -> String {
 #[cfg(feature = "gdext-bindings")]
 mod godot_loader {
     use godot::classes::{FileAccess, ResourceLoader, Texture2D};
+    use godot::meta::GodotType;
     use godot::prelude::*;
 
     use super::{
-        AxisMode, ChatTextures, FunctionMode, GraphwarTextureLoader, TimeMode, TurnMode,
-        ViewFunctionMode, RANKS,
+        AxisMode, ChatTextures, FunctionMode, GraphwarTextureLoader, TextureSlot, TimeMode,
+        TurnMode, ViewFunctionMode, RANKS,
     };
+
+    type RawTexture = <Option<Gd<Texture2D>> as GodotType>::Ffi;
+
+    /// Nullable raw Godot texture handle occupying the exact same size as `Gd<Texture2D>`.
+    #[repr(transparent)]
+    #[derive(Debug, Clone)]
+    pub struct TextureHandle(RawTexture);
+
+    impl Default for TextureHandle {
+        fn default() -> Self {
+            Self(Option::<Gd<Texture2D>>::None.into_ffi())
+        }
+    }
+
+    impl TextureSlot<Gd<Texture2D>> for TextureHandle {
+        fn from_opt(value: Option<Gd<Texture2D>>) -> Self {
+            Self(value.into_ffi())
+        }
+
+        fn to_opt(&self) -> Option<Gd<Texture2D>> {
+            Option::<Gd<Texture2D>>::from_ffi(self.0.clone())
+        }
+
+        fn is_present(&self) -> bool {
+            self.to_opt().is_some()
+        }
+    }
 
     /// Default root directory for locally extracted texture assets.
     pub const DEFAULT_ASSETS_ROOT: &str = "res://assets";
@@ -474,11 +533,29 @@ mod godot_loader {
     }
 
     /// Godot runtime texture loader holding cloned `Gd<Texture2D>` references.
+    #[repr(transparent)]
     #[derive(Debug, Default)]
-    pub struct GodotTextureLoader(GraphwarTextureLoader<Gd<Texture2D>>);
+    pub struct GodotTextureLoader(GraphwarTextureLoader<Gd<Texture2D>, TextureHandle>);
+
+    #[cfg(target_pointer_width = "64")]
+    const _: () = {
+        use std::mem::{offset_of, size_of};
+        type Inner = GraphwarTextureLoader<Gd<Texture2D>, TextureHandle>;
+        let handle = size_of::<Gd<Texture2D>>();
+        assert!(size_of::<TextureHandle>() == handle);
+        assert!(size_of::<GodotTextureLoader>() == 576 + 6 * handle);
+        assert!(offset_of!(Inner, chat) == 528);
+        assert!(offset_of!(Inner, play) == 576);
+        assert!(offset_of!(Inner, empty_set) == 576 + 5 * handle);
+        if !cfg!(debug_assertions) {
+            assert!(handle == 16);
+            assert!(size_of::<GodotTextureLoader>() == 672);
+            assert!(size_of::<std::cell::RefCell<GodotTextureLoader>>() + 16 == 696);
+        }
+    };
 
     impl std::ops::Deref for GodotTextureLoader {
-        type Target = GraphwarTextureLoader<Gd<Texture2D>>;
+        type Target = GraphwarTextureLoader<Gd<Texture2D>, TextureHandle>;
 
         fn deref(&self) -> &Self::Target {
             &self.0
@@ -486,6 +563,34 @@ mod godot_loader {
     }
 
     impl GodotTextureLoader {
+        /// Returns `(field_name, byte_offset, byte_size)` for all 18 loader fields.
+        pub const fn field_layout() -> [(&'static str, usize, usize); 18] {
+            use std::collections::HashMap;
+            use std::mem::{offset_of, size_of};
+            type Inner = GraphwarTextureLoader<Gd<Texture2D>, TextureHandle>;
+            let map_sz = size_of::<HashMap<u32, Gd<Texture2D>>>();
+            let slot_sz = size_of::<TextureHandle>();
+            [
+                ("axis", offset_of!(Inner, axis), map_sz),
+                ("function", offset_of!(Inner, function), map_sz),
+                ("turns", offset_of!(Inner, turns), map_sz),
+                ("time", offset_of!(Inner, time), map_sz),
+                ("view", offset_of!(Inner, view), map_sz),
+                ("names", offset_of!(Inner, names), map_sz),
+                ("mute", offset_of!(Inner, mute), map_sz),
+                ("skin", offset_of!(Inner, skin), map_sz),
+                ("face", offset_of!(Inner, face), map_sz),
+                ("hat", offset_of!(Inner, hat), map_sz),
+                ("ranks", offset_of!(Inner, ranks), map_sz),
+                ("chat", offset_of!(Inner, chat), map_sz),
+                ("play", offset_of!(Inner, play), slot_sz),
+                ("pause", offset_of!(Inner, pause), slot_sz),
+                ("lock", offset_of!(Inner, lock), slot_sz),
+                ("unlock", offset_of!(Inner, unlock), slot_sz),
+                ("empty", offset_of!(Inner, empty), slot_sz),
+                ("empty_set", offset_of!(Inner, empty_set), slot_sz),
+            ]
+        }
         pub fn new_empty() -> Self {
             Self::default()
         }
@@ -495,7 +600,7 @@ mod godot_loader {
         }
 
         pub fn with_assets_root(assets_root: &str) -> Self {
-            Self(GraphwarTextureLoader::load_with(|path| {
+            Self(GraphwarTextureLoader::load_with_slot(|path| {
                 load_texture_resource(assets_root, path)
             }))
         }

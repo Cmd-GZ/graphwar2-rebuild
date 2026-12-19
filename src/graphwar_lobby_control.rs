@@ -102,6 +102,30 @@ impl<H: LobbyControlHost> GraphwarLobbyControl<H> {
     pub fn lan_vbox(&self) -> H::List {
         self.lan_vbox.clone()
     }
+
+    /// Returns `(field_name, byte_offset, byte_size)` for all 5 fields of this controller.
+    pub const fn field_layout() -> [(&'static str, usize, usize); 5] {
+        use std::mem::{offset_of, size_of};
+        [
+            (
+                "self_weak",
+                offset_of!(Self, self_weak),
+                size_of::<Weak<RefCell<Self>>>(),
+            ),
+            ("scope", offset_of!(Self, scope), size_of::<H>()),
+            (
+                "show_local_btn",
+                offset_of!(Self, show_local_btn),
+                size_of::<H::Button>(),
+            ),
+            (
+                "show_global_btn",
+                offset_of!(Self, show_global_btn),
+                size_of::<H::Button>(),
+            ),
+            ("lan_vbox", offset_of!(Self, lan_vbox), size_of::<H::List>()),
+        ]
+    }
 }
 
 #[cfg(feature = "gdext-bindings")]

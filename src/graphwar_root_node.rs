@@ -521,8 +521,10 @@ pub fn process_game_state_transition<H: GameStateTransitionHost + ?Sized>(
             }
         }
         Some(GraphwarGameState::EndingGame) => {
-            host.on_update_end_game_pop_up();
-            host.on_show_pop_up(Screen::EndGamePopUp);
+            if matches!(state.app_mode, AppMode::Campaign | AppMode::Multiplayer) {
+                host.on_update_end_game_pop_up();
+                host.on_show_pop_up(Screen::EndGamePopUp);
+            }
         }
         Some(GraphwarGameState::Disconnected) => {
             let in_playable_mode = matches!(state.app_mode, AppMode::Campaign | AppMode::Multiplayer);
@@ -1274,10 +1276,10 @@ use crate::graphwar_play_screen_control::{
     extract_backend_endgame_data, LivePlayScreenControl,
 };
 use crate::graphwar_player_config::GraphwarPlayerConfig;
-use crate::_scaffold::player_screen_host::GodotPlayerScreenHost;
-use crate::graphwar_player_screen_control::{GraphwarPlayerScreenControl, SKINS_VBOX};
-use crate::_scaffold::replay_screen::godot_host::LiveReplayScreenControl;
-use crate::graphwar_replay_control::LoadedGame;
+use crate::graphwar_player_screen_control::{
+    GodotPlayerScreenHost, GraphwarPlayerScreenControl, SKINS_VBOX,
+};
+use crate::graphwar_replay_control::{LiveReplayScreenControl, LoadedGame};
 use crate::graphwar_replay_player::{GraphwarReplayPlayer, ReplayInjectTarget};
 use crate::graphwar_replay_reader::load_game_at;
 use crate::graphwar_root_node::{
@@ -2223,7 +2225,7 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
 
     fn on_replay_update(&mut self) {
         if let Some(replay_ctrl) = self.replay_screen_control {
-            replay_ctrl.borrow_mut().update();
+            replay_ctrl.borrow_mut().update_live();
         }
         self.actions.push(AppBridgeAction::ReplayUpdate);
     }
@@ -2721,17 +2723,16 @@ impl GraphwarRootNode {
             return;
         }
         let self_node = self.to_gd().upcast::<Node>();
-        let Some((ctrl, events_rx, path_rx)) =
-            LiveReplayScreenControl::mount(&self_node, Rc::clone(&self.texture_loader))
-        else {
+        let Some((ctrl, events_rx)) = LiveReplayScreenControl::mount(&self_node) else {
             return;
         };
+        #[cfg(not(feature = "player-build"))]
+        {
+            let path_rx = ctrl.borrow().install_path_channel();
+            self.diag_set_replay_path_rx(path_rx);
+        }
         self.replay_screen_control = Some(ctrl);
         self.replay_events_rx = Some(events_rx);
-        #[cfg(not(feature = "player-build"))]
-        self.diag_set_replay_path_rx(path_rx);
-        #[cfg(feature = "player-build")]
-        let _ = path_rx;
     }
 
     /// Resolves the live `GraphwarSetupControl` node directly from the scene tree.
@@ -3454,7 +3455,7 @@ impl GraphwarRootNode {
         self.diag_record_backend_pump(ticks_stepped);
 
         if let Some(replay_ctrl) = self.replay_screen_control.clone() {
-            replay_ctrl.borrow_mut().process();
+            replay_ctrl.borrow_mut().process_live(&self.texture_loader);
         }
 
         let (current_state, disconnect_reason) = {
@@ -3728,7 +3729,7 @@ impl GraphwarRootNode {
         self.ensure_scene_graph();
         if let Some(psc) = &self.player_screen_control {
             let mut ctrl = psc.borrow_mut();
-            let mut host = crate::_scaffold::player_screen_host::GodotPlayerScreenHost::new(&ctrl, None);
+            let mut host = crate::graphwar_player_screen_control::GodotPlayerScreenHost::new(&ctrl, None);
             ctrl.unlock(&mut host);
         }
         self.player_config.borrow_mut().unlock();
@@ -3748,7 +3749,7 @@ impl GraphwarRootNode {
         self.ensure_scene_graph();
         if let Some(psc) = &self.player_screen_control {
             let mut ctrl = psc.borrow_mut();
-            let mut host = crate::_scaffold::player_screen_host::GodotPlayerScreenHost::new(&ctrl, None);
+            let mut host = crate::graphwar_player_screen_control::GodotPlayerScreenHost::new(&ctrl, None);
             ctrl.pending(&mut host);
         }
         self.player_config.borrow_mut().lock();
@@ -3760,7 +3761,7 @@ impl GraphwarRootNode {
         self.ensure_scene_graph();
         if let Some(psc) = &self.player_screen_control {
             let mut ctrl = psc.borrow_mut();
-            let mut host = crate::_scaffold::player_screen_host::GodotPlayerScreenHost::new(&ctrl, None);
+            let mut host = crate::graphwar_player_screen_control::GodotPlayerScreenHost::new(&ctrl, None);
             ctrl.lock(&mut host);
         }
         self.player_config.borrow_mut().lock();

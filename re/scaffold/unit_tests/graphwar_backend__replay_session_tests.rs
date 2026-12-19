@@ -18,7 +18,13 @@
             ],
             "第一次进入时播放器槽为空，跳过 DropOldPlayer"
         );
-        assert_eq!(b.client_addr, Some(REPLAY_CLIENT_ADDR));
+        let client = b.client.as_ref().expect("replay client installed");
+        assert!(b.replay.is_some(), "replay player installed");
+        let conn = client.get_module::<crate::graphwar_client_connection_handler::GraphwarClientConnectionHandler<std::net::TcpStream>>();
+        assert_eq!(
+            conn.borrow().addr,
+            std::net::SocketAddr::from((std::net::Ipv6Addr::from(REPLAY_CLIENT_ADDR.0), REPLAY_CLIENT_ADDR.1))
+        );
         assert_eq!(
             REPLAY_CLIENT_ADDR.0[15], 1,
             "IPv6 环回 ::1（0x19d440 的 16 字节）"

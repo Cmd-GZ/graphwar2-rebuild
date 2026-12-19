@@ -253,11 +253,11 @@ fn ui_structs_have_zero_player_build_gated_fields_and_expected_field_counts() {
 }
 
 #[test]
-fn live_game_client_has_zero_player_build_cfg_fields_and_exact_64_byte_layout() {
+fn live_game_client_has_zero_player_build_cfg_fields_and_exact_48_byte_layout() {
     use gw2_rebuild::graphwar_game_client::live_runtime::{LiveGameClient, LiveRemoteHost};
 
     let src = include_str!("../../src/graphwar_game_client.rs");
-    for (name, expected_fields) in [("LiveRemoteHost", 2usize), ("LiveGameClient", 9usize)] {
+    for (name, expected_fields) in [("LiveRemoteHost", 2usize), ("LiveGameClient", 7usize)] {
         let body = extract_struct_body(src, name);
         assert!(
             !body.contains("cfg(not(feature = \"player-build\"))"),
@@ -270,7 +270,7 @@ fn live_game_client_has_zero_player_build_cfg_fields_and_exact_64_byte_layout() 
         assert_eq!(
             count_struct_fields(body),
             expected_fields,
-            "{name} field count mismatch after Wave L (L1: 4 moved to sidecar; L2: 3 dead + local_connection_id + conn_handler removed; L3: mode -> is_replay, remote_host -> 16 B LiveRemoteHost)"
+            "{name} field count mismatch (receive_probe and plane_events moved to dev-only sidecar)"
         );
     }
     #[cfg(target_pointer_width = "64")]
@@ -283,13 +283,13 @@ fn live_game_client_has_zero_player_build_cfg_fields_and_exact_64_byte_layout() 
         assert_eq!(align_of::<LiveRemoteHost>(), 8);
         assert_eq!(
             size_of::<LiveGameClient>(),
-            0x40,
-            "LiveGameClient must be exact 64 B (0x40) in BOTH default and player-build"
+            0x30,
+            "LiveGameClient must be exact 48 B (0x30) in BOTH default and player-build"
         );
         assert_eq!(
             size_of::<Option<LiveGameClient>>(),
-            0x40,
-            "Option<LiveGameClient> must keep exact 64 B (0x40) via Rc niche optimization"
+            0x30,
+            "Option<LiveGameClient> must keep exact 48 B (0x30) via Rc niche optimization"
         );
         assert_eq!(align_of::<LiveGameClient>(), 8);
     }

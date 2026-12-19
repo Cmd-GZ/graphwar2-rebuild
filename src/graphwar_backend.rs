@@ -115,12 +115,10 @@ pub struct GraphwarBackend {
     pub client: Option<GraphwarGameClient>,
     /// Inline TCP directory broker handler for global room listings.
     pub broker: Option<GraphwarServerBrokerHandler>,
-    /// Target `(ipv6_octets, port)` recorded when creating the current client.
-    pub client_addr: Option<([u8; 16], u16)>,
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<GraphwarBackend>() == if cfg!(windows) { 640 } else { 632 });
+const _: () = assert!(std::mem::size_of::<GraphwarBackend>() == if cfg!(windows) { 616 } else { 608 });
 
 /// Per-frame network polling summary returned by [`GraphwarBackend::process_live_network`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -173,7 +171,6 @@ impl std::fmt::Debug for GraphwarBackend {
         f.debug_struct("GraphwarBackend")
             .field("has_client", &self.client.is_some())
             .field("has_replay", &self.replay.is_some())
-            .field("client_addr", &self.client_addr)
             .finish_non_exhaustive()
     }
 }
@@ -195,7 +192,6 @@ impl GraphwarBackend {
             subscriptions: Rc::default(),
             client: None,
             server: None,
-            client_addr: None,
             lan_broadcaster: None,
             broker: None,
         }
@@ -634,7 +630,6 @@ impl GraphwarBackend {
         let mut steps = Vec::with_capacity(7);
 
         let client = GraphwarGameClient::new(None, Some(self.player_config.clone()));
-        self.client_addr = Some(REPLAY_CLIENT_ADDR);
         steps.push(ReplayStartStep::NewClient);
 
         let replay = crate::graphwar_replay_player::GraphwarReplayPlayer::new(events);
@@ -779,7 +774,6 @@ impl GraphwarBackend {
             (std::net::Ipv6Addr::LOCALHOST, port).into(),
             self.player_config.clone(),
         );
-        self.client_addr = Some((LOCAL_SERVER_IP, port));
         steps.push(LocalClientStartStep::NewClient);
         steps.push(LocalClientStartStep::AttachRecorder);
         steps.push(LocalClientStartStep::Connect);
@@ -823,12 +817,7 @@ impl GraphwarBackend {
         ) -> GraphwarGameClient,
     ) -> Vec<RemoteClientStartStep> {
         let mut steps = Vec::new();
-        let ip_bytes = match addr.ip() {
-            std::net::IpAddr::V6(v6) => v6.octets(),
-            std::net::IpAddr::V4(v4) => v4.to_ipv6_mapped().octets(),
-        };
         let client = connect(*addr, self.player_config.clone());
-        self.client_addr = Some((ip_bytes, addr.port()));
         steps.push(RemoteClientStartStep::NewClient);
         steps.push(RemoteClientStartStep::AttachRecorder);
         steps.push(RemoteClientStartStep::Connect);

@@ -6,8 +6,8 @@ Checks three invariants on Linux x86-64:
    symbols (`__cxa_thread_atexit_impl`, `gdext_rust_init`) and zero `gw2_*`
    research C-ABI symbols (matching `.reference/game/libgraphwarrust.so` when present).
 2. Release `player-build` `dep-info` `re/scaffold/**/*.rs` input count drops cleanly
-   from the Wave F baseline (63) with zero forbidden research modules and all 18
-   runtime-critical `keep-runtime` modules intact.
+   from the Wave F baseline (63) to <= 19 with zero forbidden research modules and all
+   15 runtime-critical `keep-runtime` modules intact.
 3. Dev-build (`--features gdext-bindings`) `libgw2_rebuild.so` retains all 8
    `gw2_*` C-ABI exports required by Python ctypes oracles (`capi_check.py`, etc.).
 """
@@ -26,7 +26,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 ORIG_LINUX_SO = REPO_ROOT / ".reference" / "game" / "libgraphwarrust.so"
 
 BASELINE_LINUX_SCAFFOLD_COUNT = 63
-MAX_LINUX_SCAFFOLD_COUNT = 24
+MAX_LINUX_SCAFFOLD_COUNT = 19
 
 EXPECTED_PLAYER_EXPORTS = frozenset({
     "__cxa_thread_atexit_impl",
@@ -53,16 +53,13 @@ REQUIRED_KEEP_RUNTIME_LINUX = frozenset({
     "re/scaffold/lan_runtime.rs",
     "re/scaffold/plane.rs",
     "re/scaffold/player_config_file.rs",
-    "re/scaffold/player_screen_host.rs",
     "re/scaffold/remote.rs",
     "re/scaffold/replay_inflate.rs",
-    "re/scaffold/replay_screen.rs",
     "re/scaffold/replay_store.rs",
     "re/scaffold/rng.rs",
     "re/scaffold/server_clock.rs",
     "re/scaffold/server_scope.rs",
     "re/scaffold/token.rs",
-    "re/scaffold/windows_math.rs",
 })
 
 FORBIDDEN_ISOLATED_RESEARCH = frozenset({
@@ -85,11 +82,13 @@ FORBIDDEN_ISOLATED_RESEARCH = frozenset({
     "re/scaffold/offline_game_rules.rs",
     "re/scaffold/offline_handshake.rs",
     "re/scaffold/offline_match.rs",
+    "re/scaffold/plane_events.rs",
     "re/scaffold/plane_probes.rs",
     "re/scaffold/player_showcase_model.rs",
     "re/scaffold/re_meta/graphwar_client_connection_handler.rs",
     "re/scaffold/re_meta/graphwar_game_state_manager.rs",
     "re/scaffold/re_meta/graphwar_module_container.rs",
+    "re/scaffold/receive_probe.rs",
     "re/scaffold/recording.rs",
     "re/scaffold/replay_driver.rs",
     "re/scaffold/replay_meta.rs",
@@ -105,6 +104,7 @@ FORBIDDEN_ISOLATED_RESEARCH = frozenset({
     "re/scaffold/shot_settle.rs",
     "re/scaffold/tick_probe.rs",
     "re/scaffold/turn_probe.rs",
+    "re/scaffold/windows_math.rs",
 })
 
 

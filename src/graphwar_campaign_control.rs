@@ -561,6 +561,7 @@ pub trait CampaignLevelNodes {
 }
 
 /// Campaign progress and level-button visibility controller attached to `GraphwarRootNode`.
+#[repr(C)]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct GraphwarCampaignControl<N = ()> {
     pub root_node: N,
@@ -709,6 +710,7 @@ mod godot_host {
     }
 
     /// Godot scene-tree adapter locating `level_0..=level_20` buttons via `GraphwarNodes::get_node_by_name`.
+    #[repr(transparent)]
     pub struct GodotCampaignLevelNodes {
         root_node: Gd<Node>,
     }
@@ -732,6 +734,16 @@ mod godot_host {
     pub type LiveCampaignControl = GraphwarCampaignControl<GodotCampaignLevelNodes>;
 
     impl LiveCampaignControl {
+        /// Returns `(field_name, byte_offset, byte_size)` for layout truth verification.
+        pub const fn field_layout() -> [(&'static str, usize, usize); 1] {
+            use std::mem::{offset_of, size_of};
+            [(
+                "root_node",
+                offset_of!(Self, root_node),
+                size_of::<GodotCampaignLevelNodes>(),
+            )]
+        }
+
         pub fn new_live(root_node: Gd<Node>) -> Self {
             Self::new(GodotCampaignLevelNodes::new(root_node))
         }
