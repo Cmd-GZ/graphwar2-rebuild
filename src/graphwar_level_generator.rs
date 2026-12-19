@@ -5,9 +5,9 @@ use crate::_scaffold::function_math::sin_cos_turn;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "player-build")))]
 use crate::_scaffold::rng::normal;
-#[cfg(test)]
+#[cfg(all(test, not(feature = "player-build")))]
 use crate::graphwar_event as ge;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;

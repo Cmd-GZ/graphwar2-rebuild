@@ -163,7 +163,7 @@ fn main() {
                  st.map(|p| (p.0 * 1000.0).round() / 1000.0),
                  sr.map(|p| (p.0 * 1000.0).round() / 1000.0),
                  real_end_x);
-        let mut stop_pt = st;
+        let stop_pt = st;
         let end_x_ours = stop_pt.map(|p| p.0).unwrap_or_else(|| pts.last().map(|p| p.0).unwrap_or(f64::NAN));
         println!("  几何校验: replay 记录的终点 x = {:.3}，我们算的 = {:.3}（差 {:.3}）",
                  end_x_real, end_x_ours, (end_x_real - end_x_ours).abs());

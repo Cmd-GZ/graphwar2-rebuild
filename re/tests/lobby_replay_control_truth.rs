@@ -1168,7 +1168,6 @@ fn replay_control_parses_real_replay_jsonl_end_to_end() {
 fn replay_list_and_clicks_match_supplied_controller() {
     use gw2_rebuild::graphwar_replay_reader::load_game;
     use serde::Deserialize;
-    use std::path::Path;
     use std::rc::Rc;
 
     #[derive(Deserialize)]

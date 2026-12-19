@@ -210,12 +210,12 @@ mod live {
     use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
     use crate::graphwar_plane::PixelRect;
     use crate::obstacle_drawer::{self as od, sprite_transform};
-    #[cfg(test)]
+    #[cfg(all(test, not(feature = "player-build")))]
     use crate::obstacle_drawer::{
         alpha_of, fill_pixels, BYTES_PER_PIXEL, EMPTY_LUMA, IMAGE_BYTES, IMAGE_FORMAT_LA8,
         OBSTACLE_LUMA,
     };
-    #[cfg(test)]
+    #[cfg(all(test, not(feature = "player-build")))]
     use crate::plane::EMPTY;
     use crate::plane::{CANVAS_H, CANVAS_W};
 

@@ -17,7 +17,6 @@
 //! 口径与 `examples/posy_probe.rs` 的 `c_obs_h1` 完全一致（同一配对规则、同一个 x），
 //! 只是多了 `tokens` 与 `ours_bits`，让 oracle 侧能**用真解析器 + 真求值器**重跑一遍。
 use gw2_rebuild::_scaffold::diffconv::mode_of;
-use gw2_rebuild::_scaffold::replaydiff::wire::Kind;
 use gw2_rebuild::_scaffold::replaydiff::{split_batches, Inputs, Msg, Replay, StateMask};
 use gw2_rebuild::graphwar_path_calculator::Mode;
 use gw2_rebuild::math_function::{eval, parse};
@@ -37,10 +36,6 @@ fn jnum(v: f64) -> String {
 
 fn jbits(v: f64) -> String {
     format!("\"{:016x}\"", v.to_bits())
-}
-
-fn is_dead(m: &Msg) -> bool {
-    matches!(m.get("alive").map(|v| v.kind.clone()), Some(Kind::Bool(false)))
 }
 
 fn main() {

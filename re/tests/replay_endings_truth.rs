@@ -7,7 +7,6 @@ use gw2_rebuild::graphwar_life_manager::LifeState;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, TeamTable};
 use serde::Deserialize;
 use serde_json::json;
-use std::path::Path;
 
 #[derive(Deserialize)]
 struct Ending {

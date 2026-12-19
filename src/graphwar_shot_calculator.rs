@@ -3,7 +3,7 @@
 
 use crate::graphwar_mode_manager::FunctionMode;
 use crate::math_function::{eval, MathFunction};
-#[cfg(test)]
+#[cfg(all(test, not(feature = "player-build")))]
 use crate::Function;
 use crate::{
     Token, STEP_DEFAULT, LENGTH_TOL, MAX_ABS_X, MAX_ABS_Y, MAX_BISECT_STEPS, TOTAL_LEN,

@@ -1986,7 +1986,7 @@ mod tests {
         );
 
         // ② 与内核逐位相同（两边都调 `game::settle_in_order_with_holes`）
-        let mut kernel = crate::game::Match::new(room(), obstacles.clone(), Vec::new(), (0, 0));
+        let kernel = crate::game::Match::new(room(), obstacles.clone(), Vec::new(), (0, 0));
         let subs: Vec<crate::game::Submission<'_>> = shots
             .iter()
             .map(|s| crate::game::Submission {

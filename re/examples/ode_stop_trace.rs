@@ -68,10 +68,8 @@ fn trace(
         let mut lo = x;
         let mut hi = x + step;
         let mut accepted = false;
-        let mut used = 0u32;
-        let mut last_resid = f64::NAN;
         for k in 0..MAX_BISECT {
-            used = k as u32 + 1;
+            let used = k as u32 + 1;
             let mid = (lo + hi) * HALF;
             let (cand_y, chord) = match mode {
                 Mode::Ode => {
@@ -88,7 +86,7 @@ fn trace(
                     (fm, hypot(mid - x, fm - y))
                 }
             };
-            last_resid = (chord - step).abs();
+            let last_resid = (chord - step).abs();
             if !(LENGTH_TOL > last_resid) {
                 if chord > step || chord.is_nan() {
                     hi = mid;

@@ -3,7 +3,6 @@
 use gw2_rebuild::graphwar_backend::GraphwarBackend;
 use gw2_rebuild::graphwar_replay_player::GraphwarReplayPlayer;
 use gw2_rebuild::graphwar_replay_reader::load_game;
-use std::path::Path;
 
 #[derive(serde::Deserialize)]
 struct Tables {

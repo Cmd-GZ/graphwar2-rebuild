@@ -126,12 +126,11 @@ impl<L: ServerListener> ServerBrokerRoomRequestHandler<L> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows, target_pointer_width = "64"))]
 mod tests {
     use super::*;
 
     #[test]
-    #[cfg(all(windows, target_pointer_width = "64"))]
     fn inline_pe_slots_and_bucket_strides() {
         use std::mem::{offset_of, size_of};
         type Handler = ServerBrokerRoomRequestHandler;

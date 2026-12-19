@@ -10,7 +10,6 @@
 
 use gw2_rebuild::graphwar_game_state_manager::GraphwarGameResult;
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use gw2_rebuild::function_history_recorder::FunctionData;
 use gw2_rebuild::graphwar_audio_control::{

@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+pub use gw2_rebuild;
+
 /// Returns the repository root directory (`..` from `re/`).
 pub fn repo_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))

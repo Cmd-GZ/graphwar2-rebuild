@@ -5,7 +5,7 @@ use crate::function_token::FunctionToken::*;
 use crate::function_token::{FunctionToken, TOKEN_PATTERN};
 use crate::polish_notation_converter::PolishNotationConverter;
 use crate::Function;
-#[cfg(test)]
+#[cfg(all(test, not(feature = "player-build")))]
 use crate::Function::*;
 use crate::Token;
 use regex::Regex;

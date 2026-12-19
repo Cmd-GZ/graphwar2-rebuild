@@ -238,13 +238,6 @@ fn jopt(v: Option<f64>) -> String {
     }
 }
 
-fn jopt_i(v: Option<i64>) -> String {
-    match v {
-        Some(x) => x.to_string(),
-        None => "null".into(),
-    }
-}
-
 /// 批内按 owner 取回放读数（`FunctionPoints` + `FunctionActive`→`ExplosionEffect` 配对）。
 fn observed(window: &[Msg]) -> Vec<Obs> {
     let mut out: Vec<Obs> = Vec::new();
