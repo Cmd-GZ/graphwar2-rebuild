@@ -41,6 +41,7 @@ RE_ROOT = HERE.parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import merge_check  # noqa: E402
 import self_audit_live  # noqa: E402
 from self_audit_live import (  # noqa: E402
     SELFTEST_COVERAGE_RE,
@@ -198,6 +199,7 @@ class AuditContext:
     dry_run: bool = False
     net_ifaces_fn: Callable[[], list[str]] | None = None
     layout_report: dict[str, Any] | None = None
+    merge_allow: tuple[str, ...] = ()
 
     def player_so_path(self) -> Path:
         if self.rebuilt_so_override is not None:
@@ -296,6 +298,13 @@ def resolve_default_base(repo_root: Path, requested: str | None = None) -> str:
         return requested
     rc_head, head_sha, _ = _git_stdout(repo_root, "rev-parse", "--verify", "HEAD^{commit}")
     rc_gem, gem_sha, _ = _git_stdout(repo_root, "rev-parse", "--verify", "gemini^{commit}")
+    # At the integration tip, review the whole unpublished range, not just its
+    # last (often ledger-only) commit. Pin the fork point for both checks.
+    if rc_head == 0 and rc_gem == 0 and head_sha == gem_sha:
+        for branch in ("master", "main"):
+            rc, base, _ = _git_stdout(repo_root, "merge-base", branch, head_sha)
+            if rc == 0 and base != head_sha:
+                return base
     if rc_head == 0 and rc_gem == 0 and head_sha != gem_sha:
         rc_anc, _, _ = _git_stdout(repo_root, "merge-base", "--is-ancestor", gem_sha, head_sha)
         if rc_anc == 0:
@@ -1162,6 +1171,7 @@ def run_git_hygiene(ctx: AuditContext, spec: StepSpec) -> StepResult:
     # 1. git diff --check (commit range + working tree)
     for label, git_args in (
         (f"{ctx.base_ref}..HEAD", ("diff", "--check", f"{ctx.base_ref}..HEAD")),
+        ("index", ("diff", "--cached", "--check")),
         ("working-tree", ("diff", "--check")),
     ):
         rc, out, err = _git_stdout(ctx.repo_root, *git_args)
@@ -1193,31 +1203,32 @@ def run_git_hygiene(ctx: AuditContext, spec: StepSpec) -> StepResult:
         errors.append(f"raw 0xXXXX address comments in src/*.rs ({len(hex_hits)}): {hex_hits[:8]}")
 
     # 4. Tracked git index cleanliness (no .agent-work/ or binaries)
-    rc_ls, tracked_out, tracked_err = _git_stdout(ctx.repo_root, "ls-files")
-    if rc_ls != 0:
-        errors.append(f"git ls-files failed: {tracked_err}")
-    else:
-        tracked = [p for p in tracked_out.splitlines() if p]
+    try:
+        raw = merge_check.git_bytes(ctx.repo_root, "ls-files", "-z").stdout
+        tracked = [os.fsdecode(p) for p in raw.split(b"\0") if p]
         bad_aw = [p for p in tracked if p.startswith(".agent-work/") or "/.agent-work/" in p]
         bad_bin = [p for p in tracked if p.lower().endswith(FORBIDDEN_TRACKED_EXTS)]
         if bad_aw:
             errors.append(f"tracked .agent-work files: {bad_aw[:8]}")
         if bad_bin:
             errors.append(f"tracked forbidden binary files: {bad_bin[:8]}")
+    except merge_check.EnvError as exc:
+        errors.append(str(exc))
 
-    # 5. Tier 1 size check (<100 KB) on newly added non-fixture files in base..HEAD
-    #    (existing >100 KB docs such as re/docs/06-verification.md are policed by merge_check.py)
-    rc_chg, chg_out, _ = _git_stdout(
-        ctx.repo_root, "diff", "--name-only", "--diff-filter=A", f"{ctx.base_ref}..HEAD"
-    )
+    # Measure the committed blob, even if the worktree copy has since changed.
     oversized: list[str] = []
-    if rc_chg == 0:
-        for rel in chg_out.splitlines():
-            if not rel or rel.startswith("re/fixtures/"):
+    try:
+        sizes = merge_check.blob_sizes(ctx.repo_root, "HEAD")
+        for status, rel, _ in merge_check.changed_files(ctx.repo_root, ctx.base_ref, "HEAD"):
+            if status != "A" or merge_check.classify_tier(rel) != merge_check.TIER_CODE:
                 continue
-            fp = ctx.repo_root / rel
-            if fp.is_file() and fp.stat().st_size > TIER1_CODE_LIMIT_BYTES:
-                oversized.append(f"{rel} ({fp.stat().st_size} B > {TIER1_CODE_LIMIT_BYTES} B)")
+            size = sizes.get(rel)
+            if size is None:
+                errors.append(f"missing blob size for {rel!r}")
+            elif size > TIER1_CODE_LIMIT_BYTES:
+                oversized.append(f"{rel} ({size} B > {TIER1_CODE_LIMIT_BYTES} B)")
+    except merge_check.EnvError as exc:
+        errors.append(str(exc))
     if oversized:
         errors.append(f"Tier 1 (>100 KB) newly added code/doc files: {oversized}")
 
@@ -1339,7 +1350,10 @@ def build_step_plan(ctx: AuditContext, selected_groups: Sequence[str]) -> list[S
         plan.append(StepSpec(name=name, group=group, cmd=cmd, **kw))
 
     if "merge" in group_set:
-        add("merge_check", "merge", (py, str(root / "re/tools/merge_check.py"), "--base", ctx.base_ref, "--branch", "HEAD", "--no-report"))
+        add("merge_check", "merge", (
+            py, str(root / "re/tools/merge_check.py"), "--base", ctx.base_ref, "--branch", "HEAD", "--no-report",
+            *(f"--allow={path}" for path in ctx.merge_allow),
+        ))
         add("test_merge_check", "merge", (vpy, str(root / "re/tools/test_merge_check.py"), "-v"))
         add("test_merge_agent", "merge", (vpy, str(root / "re/tools/test_merge_agent.py"), "-v"))
         add("git_hygiene", "merge", handler=run_git_hygiene,
@@ -1634,7 +1648,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--base",
         default=None,
-        help="Base git ref for merge_check.py and diff hygiene (default: gemini if ahead, else HEAD~1)",
+        help="Git base for merge and hygiene checks (gemini tip uses its fork point with master/main)",
+    )
+    parser.add_argument(
+        "--allow",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="Forward a reviewed protected path to merge_check.py (repeatable, no default grants)",
     )
     parser.add_argument(
         "--json-out",
@@ -1724,6 +1745,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys_python=sys.executable,
         target_dir=target_dir,
         base_ref=base_ref,
+        merge_allow=tuple(args.allow),
         auto_unshare=args.auto_unshare,
         keep_archive=args.keep_archive,
         fresh_archive_target=args.fresh_archive_target,

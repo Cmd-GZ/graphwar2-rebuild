@@ -1156,7 +1156,7 @@ def module_denominator_audit(rows, loc_lit, android=None, legacy=None):
             verdict = "一致（模块存在、我方无文件，%s）" % rec["status"]
         else:
             verdict = "一致"
-        note = notes.get(module, "")
+        note = notes.get(module) or "-"
         lines.append((module, "yes", (rec["scope"] if rec else "-"), "yes" if src_top else "no",
                       verdict, j1, loc_lit.get(module, 0),
                       (rec["orig_funcs"] if rec else ""),
@@ -1165,7 +1165,7 @@ def module_denominator_audit(rows, loc_lit, android=None, legacy=None):
         rec = matrix[module]
         lines.append((module, "no", rec["scope"], "yes" if os.path.exists(
             os.path.join(src_dir, module)) else "no", "⚠ 矩阵有、原版该版无",
-            "-", loc_lit.get(module, 0), rec["orig_funcs"], rec["sym_funcs"], ""))
+            "-", loc_lit.get(module, 0), rec["orig_funcs"], rec["sym_funcs"], "-"))
 
     summary = dict(available=True, controls=controls, n_android=len(android),
                    n_matrix=len(matrix), n_src_top=sum(1 for m in matrix
@@ -1189,7 +1189,7 @@ def module_denominator_audit(rows, loc_lit, android=None, legacy=None):
         "# 列：module | android=J1'（任意路径出现）| matrix=矩阵 scope | src_top=src/<模块> 顶层同名文件"
         " | verdict=判定 | android_j1=J1 定义路径的 FUNC/OBJECT 条数"
         " | loc_lit=Linux .so alloc 段里 `src/<模块>.rs` 字面量次数（0 = 旧 Location 口径的盲区）"
-        " | orig_funcs=矩阵的 Location 可归属函数数 | sym_funcs=Android FUNC 条数 | note=其它观察",
+        " | orig_funcs=矩阵的 Location 可归属函数数 | sym_funcs=Android FUNC 条数 | note=其它观察（- 表示无）",
         "# 三读：N_2.0.60(J1')=%d；N_2.0.60(J1)=%d（差 = %s）；N_union(J1')=%s"
         % (len(android), summary["j1"],
            sorted(m for m, v in android.items() if not v["j1"]) or "∅",

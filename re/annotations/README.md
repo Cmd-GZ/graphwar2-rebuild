@@ -12,13 +12,13 @@ Generated and verified by `re/tools/extract_annotations.py` (`--write` / `--chec
 | `src/backtracer.rs` | `src/backtracer.rs` | 14 | 12 | [`backtracer.md`](backtracer.md) |
 | `src/button_manager.rs` | `src/button_manager.rs` | 32 | 21 | [`button_manager.md`](button_manager.md) |
 | `src/effect_drawer.rs` | `src/effect_drawer.rs` | 380 | 189 | [`effect_drawer.md`](effect_drawer.md) |
-| `src/entity_drawer.rs` | `src/entity_drawer.rs` | 1117 | 476 | [`entity_drawer.md`](entity_drawer.md) |
+| `src/entity_drawer.rs` | `src/entity_drawer.rs` | 1117 | 476 | [`entity_drawer.md`](entity_drawer.md) · [`entity_drawer.part2.md`](entity_drawer.part2.md) |
 | `src/events.rs` | `re/scaffold/events.rs (legacy scaffold moved out of src/)` | 160 | 31 | [`events.md`](events.md) |
 | `src/function_button_manager.rs` | `src/function_button_manager.rs` | 38 | 22 | [`function_button_manager.md`](function_button_manager.md) |
 | `src/function_drawer.rs` | `src/function_drawer.rs` | 239 | 102 | [`function_drawer.md`](function_drawer.md) |
 | `src/function_history_recorder.rs` | `src/function_history_recorder.rs` | 169 | 94 | [`function_history_recorder.md`](function_history_recorder.md) |
 | `src/function_token.rs` | `src/function_token.rs` | 24 | 15 | [`function_token.md`](function_token.md) |
-| `src/game.rs` | `re/scaffold/offline_match.rs (legacy scaffold moved out of src/)` | 1069 | 312 | [`game.md`](game.md) |
+| `src/game.rs` | `re/scaffold/offline_match.rs (legacy scaffold moved out of src/)` | 1069 | 312 | [`game.md`](game.md) · [`game.part2.md`](game.part2.md) |
 | `src/graphwar_ad_switch.rs` | `src/graphwar_ad_switch.rs` | 331 | 150 | [`graphwar_ad_switch.md`](graphwar_ad_switch.md) |
 | `src/graphwar_audio_control.rs` | `src/graphwar_audio_control.rs` | 389 | 228 | [`graphwar_audio_control.md`](graphwar_audio_control.md) |
 | `src/graphwar_backend.rs` | `src/graphwar_backend.rs` | 598 | 361 | [`graphwar_backend.md`](graphwar_backend.md) |
@@ -42,7 +42,7 @@ Generated and verified by `re/tools/extract_annotations.py` (`--write` / `--chec
 | `src/graphwar_game_info.rs` | `src/graphwar_game_info.rs` | 73 | 31 | [`graphwar_game_info.md`](graphwar_game_info.md) |
 | `src/graphwar_game_recorder.rs` | `src/graphwar_game_recorder.rs` | 119 | 65 | [`graphwar_game_recorder.md`](graphwar_game_recorder.md) |
 | `src/graphwar_game_server.rs` | `src/graphwar_game_server.rs` | 436 | 193 | [`graphwar_game_server.md`](graphwar_game_server.md) |
-| `src/graphwar_game_state_manager.rs` | `src/graphwar_game_state_manager.rs` | 1122 | 623 | [`graphwar_game_state_manager.md`](graphwar_game_state_manager.md) |
+| `src/graphwar_game_state_manager.rs` | `src/graphwar_game_state_manager.rs` | 1122 | 623 | [`graphwar_game_state_manager.md`](graphwar_game_state_manager.md) · [`graphwar_game_state_manager.part2.md`](graphwar_game_state_manager.part2.md) |
 | `src/graphwar_graphics_manager.rs` | `src/graphwar_graphics_manager.rs` | 199 | 108 | [`graphwar_graphics_manager.md`](graphwar_graphics_manager.md) |
 | `src/graphwar_id_maker.rs` | `src/graphwar_id_maker.rs` | 19 | 8 | [`graphwar_id_maker.md`](graphwar_id_maker.md) |
 | `src/graphwar_lan_broadcaster_v6.rs` | `src/graphwar_lan_broadcaster_v6.rs` | 104 | 69 | [`graphwar_lan_broadcaster_v6.md`](graphwar_lan_broadcaster_v6.md) |
@@ -62,7 +62,7 @@ Generated and verified by `re/tools/extract_annotations.py` (`--write` / `--chec
 | `src/graphwar_path_calculator.rs` | `src/graphwar_path_calculator.rs` | 30 | 12 | [`graphwar_path_calculator.md`](graphwar_path_calculator.md) |
 | `src/graphwar_plane.rs` | `src/graphwar_plane.rs` | 635 | 297 | [`graphwar_plane.md`](graphwar_plane.md) |
 | `src/graphwar_plane_pos_manager.rs` | `src/graphwar_plane_pos_manager.rs` | 342 | 200 | [`graphwar_plane_pos_manager.md`](graphwar_plane_pos_manager.md) |
-| `src/graphwar_play_screen_control.rs` | `src/graphwar_play_screen_control.rs` | 1176 | 517 | [`graphwar_play_screen_control.md`](graphwar_play_screen_control.md) |
+| `src/graphwar_play_screen_control.rs` | `src/graphwar_play_screen_control.rs` | 1176 | 517 | [`graphwar_play_screen_control.md`](graphwar_play_screen_control.md) · [`graphwar_play_screen_control.part2.md`](graphwar_play_screen_control.part2.md) |
 | `src/graphwar_player_config.rs` | `src/graphwar_player_config.rs` | 41 | 22 | [`graphwar_player_config.md`](graphwar_player_config.md) |
 | `src/graphwar_player_manager.rs` | `src/graphwar_player_manager.rs` | 158 | 71 | [`graphwar_player_manager.md`](graphwar_player_manager.md) |
 | `src/graphwar_player_screen_control.rs` | `src/graphwar_player_screen_control.rs` | 372 | 197 | [`graphwar_player_screen_control.md`](graphwar_player_screen_control.md) |
@@ -71,10 +71,10 @@ Generated and verified by `re/tools/extract_annotations.py` (`--write` / `--chec
 | `src/graphwar_replay_control.rs` | `src/graphwar_replay_control.rs` | 113 | 51 | [`graphwar_replay_control.md`](graphwar_replay_control.md) |
 | `src/graphwar_replay_player.rs` | `src/graphwar_replay_player.rs` | 178 | 126 | [`graphwar_replay_player.md`](graphwar_replay_player.md) |
 | `src/graphwar_replay_reader.rs` | `src/graphwar_replay_reader.rs` | 37 | 15 | [`graphwar_replay_reader.md`](graphwar_replay_reader.md) |
-| `src/graphwar_root_node.rs` | `src/graphwar_root_node.rs` | 1068 | 570 | [`graphwar_root_node.md`](graphwar_root_node.md) |
+| `src/graphwar_root_node.rs` | `src/graphwar_root_node.rs` | 1068 | 570 | [`graphwar_root_node.md`](graphwar_root_node.md) · [`graphwar_root_node.part2.md`](graphwar_root_node.part2.md) |
 | `src/graphwar_server_broker_handler.rs` | `src/graphwar_server_broker_handler.rs` | 122 | 61 | [`graphwar_server_broker_handler.md`](graphwar_server_broker_handler.md) |
 | `src/graphwar_server_connection_handler.rs` | `src/graphwar_server_connection_handler.rs` | 46 | 40 | [`graphwar_server_connection_handler.md`](graphwar_server_connection_handler.md) |
-| `src/graphwar_setup_control.rs` | `src/graphwar_setup_control.rs` | 1262 | 615 | [`graphwar_setup_control.md`](graphwar_setup_control.md) |
+| `src/graphwar_setup_control.rs` | `src/graphwar_setup_control.rs` | 1262 | 615 | [`graphwar_setup_control.md`](graphwar_setup_control.md) · [`graphwar_setup_control.part2.md`](graphwar_setup_control.part2.md) |
 | `src/graphwar_shot_calculator.rs` | `src/graphwar_shot_calculator.rs` | 447 | 182 | [`graphwar_shot_calculator.md`](graphwar_shot_calculator.md) |
 | `src/graphwar_shot_calculator/settle.rs` | `re/scaffold/shot_settle.rs (legacy scaffold moved out of src/)` | 177 | 27 | [`graphwar_shot_calculator_settle.md`](graphwar_shot_calculator_settle.md) |
 | `src/graphwar_soldier_manager.rs` | `src/graphwar_soldier_manager.rs` | 194 | 90 | [`graphwar_soldier_manager.md`](graphwar_soldier_manager.md) |

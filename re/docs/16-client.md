@@ -1687,7 +1687,7 @@ GW2_MEDIA_CLIENT="$PWD/.gw2-build/client" bash client/tools/media_capture_check.
 
 ## 99. 玩家页商品加载与刷新
 
-〔观测〕`GraphwarRootNode` 持有 `Rc<RefCell<GraphwarPlayerScreenControl>>`。按钮回调持有控制器的弱引用，配置与根节点共享。实机和离线测试共用 [控制器](../../src/graphwar_player_screen_control.rs)，Godot 访问由 [宿主](../scaffold/player_screen_host.rs) 实现。桌面挂载时隐藏锁定和挂起遮罩。首次刷新读取 `saved_skin`，点击皮肤读取按钮文字，即便购买选项锁定也能预览。
+〔观测〕`GraphwarRootNode` 持有 `Rc<RefCell<GraphwarPlayerScreenControl>>`。按钮回调持有控制器的弱引用，配置与根节点共享。实机和离线测试共用 [控制器](../../src/graphwar_player_screen_control.rs)，Godot 访问由同一模块中的 `live::GodotPlayerScreenHost` 实现。桌面挂载时隐藏锁定和挂起遮罩。首次刷新读取 `saved_skin`，点击皮肤读取按钮文字，即便购买选项锁定也能预览。
 
 〔观测〕原版从 `SkinsVbox`、`FacesVbox`、`HatsVbox` 依次加载商品。皮肤先分配按钮再查图标，脸和帽子先查图标，再逐个加载 `res://shop_button_entry.tscn`、实例化并寻找 `Button`。同一路径的 42 次加载可能命中资源缓存。每个容器按子节点顺序找第一行未满三格的位置，新建行时先接收控件，再挂到容器。
 

@@ -85,6 +85,21 @@ class _RealGitMixin(unittest.TestCase):
 
 
 class TestMergeCheckNulAndPolicy(_RealGitMixin):
+    def test_all_oversized_paths_count_even_when_preview_is_shortened(self) -> None:
+        root = self._init_repo()
+        self._git(root, "commit", "--allow-empty", "-qm", "baseline")
+        for n in range(6):
+            (root / f"page-{n}.md").write_bytes(b"x" * (100 * 1024 + 1))
+        self._git(root, "add", "--", *(f"page-{n}.md" for n in range(6)))
+        self._git(root, "commit", "-qm", "six large pages")
+        proc = self._run(root, [
+            sys.executable, str(MERGE_CHECK_SCRIPT), "--repo", str(root),
+            "--base", "HEAD^", "--branch", "HEAD", "--no-report", "--color", "never",
+        ], check=False)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("6 个阻断项", proc.stdout)
+        self.assertIn("page-5.md", proc.stdout)
+
     def test_parse_name_status_z_copy_vs_rename_with_real_git_bytes(self) -> None:
         root = self._init_repo(quote_path=True)
         shared_a = "# protected panel script A\n" * 40

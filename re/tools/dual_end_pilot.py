@@ -1958,6 +1958,23 @@ def dump_jsonl(rows: list[dict]) -> str:
     return ''.join(json.dumps(r, sort_keys=True, separators=(',', ':')) + '\n' for r in rows)
 
 
+def dump_fixture(rows: list[dict]) -> str:
+    """Keep the live paths for diagnostics, but store only portable identities in Git."""
+    portable = []
+    for index, row in enumerate(rows):
+        validate_pilot_row(row, index, side_label='write')
+        ai = dict(row['artifact_identity'])
+        label = Path(ai['rebuilt_so_path'])
+        if label.is_absolute() or '.agent-work' in label.parts or '..' in label.parts:
+            label = Path(label.name)
+        ai['rebuilt_so_path'] = ai['requested_library'] = label.as_posix()
+        # Both names were checked before making the project path relative.
+        staged = 'res://' + Path(ai['actual_loaded_so_path']).name
+        ai['resolved_gdextension_library'] = ai['actual_loaded_so_path'] = staged
+        portable.append(dict(row, artifact_identity=ai))
+    return dump_jsonl(portable)
+
+
 def validate_pilot_row(
     row: dict,
     idx: int,
@@ -2043,16 +2060,24 @@ def validate_pilot_row(
             f'row {idx} ({scenario}) [{side_label}]: invalid or inconsistent artifact_identity '
             f'(top_sha={top_sha!r}, nested_sha={nested_sha!r}): {ai!r}'
         )
-    if 'actual_loaded_so_sha256' in ai and ai['actual_loaded_so_sha256'] is not None:
-        loaded_sha = ai['actual_loaded_so_sha256']
-        if not _is_sha256_hex(loaded_sha) or loaded_sha != top_sha or loaded_sha == ORIG_SO_SHA256:
-            raise AssertionError(
-                f'row {idx} ({scenario}) [{side_label}]: actual_loaded_so_sha256 '
-                f'{loaded_sha!r} disagrees with rebuilt_so_sha256 {top_sha!r}'
-            )
-    if 'runtime_classdb_dev_diagnostics' in ai and ai['runtime_classdb_dev_diagnostics'] is not False:
+    # These attestations are emitted on every staged campaign run. Check each
+    # side independently before ignoring machine-local paths in the comparison.
+    loaded = ai.get('actual_loaded_so_path')
+    requested = ai.get('requested_library')
+    if (
+        ai.get('runtime_maps_verified') is not True
+        or ai.get('used_controlled_stage_copy') is not True
+        or ai.get('runtime_classdb_dev_diagnostics') is not False
+        or ai.get('actual_loaded_so_sha256') != top_sha
+        or not isinstance(loaded, str)
+        or Path(loaded).name != 'libgw2_rebuild.so'
+        or loaded != ai.get('resolved_gdextension_library')
+        or not isinstance(requested, str)
+        or not requested.strip()
+        or Path(requested).name != Path(ai['rebuilt_so_path']).name
+    ):
         raise AssertionError(
-            f'row {idx} ({scenario}) [{side_label}]: runtime_classdb_dev_diagnostics must be False'
+            f'row {idx} ({scenario}) [{side_label}]: missing or inconsistent runtime library evidence: {ai!r}'
         )
 
     validate_raw_observations(
@@ -2257,7 +2282,7 @@ def main(argv: list[str] | None = None) -> int:
 
     out_path = args.out
     if args.write:
-        text = dump_jsonl(rows)
+        text = dump_fixture(rows)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(text, encoding='utf-8')
         digest = hashlib.sha256(text.encode('utf-8')).hexdigest()

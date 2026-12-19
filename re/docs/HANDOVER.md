@@ -145,3 +145,4 @@ python3 re/tools/frame_diff.py --orig .agent-work/cap_original --mine .agent-wor
 7. **冻结语料只读**：`.reference/replays/gw2-replays-snapshot/replays`（401 份回放 + `MANIFEST.tsv` + `SHA256SUMS`）严禁混入新样本；新录制样本统一另放临时目录。
 8. **临时产物与 `/tmp`**：`.agent-work/` 为可丢弃临时工作区，文档中不得引用其中的路径作为长期证据；跨命令文件不要放在逐命令隔离的 `/tmp`。
 9. **提交前校验**：修改 `src/` 后需同步重跑五份派生台账与文档引用校验，确保无悬空引用与未同步台账（详见 `AGENTS.md` §5）。
+10. **合并审查范围**。合入前固定 `git merge-base master gemini` 的结果并传给 `self_audit.py --base`。合入后两分支可能同指一个提交，重放应使用保存的起点。只有逐项审阅过的受保护路径才传 `--allow`，每个路径单列一次。首次迁移的范围见 [整分支复核](06-verification.md) §155。

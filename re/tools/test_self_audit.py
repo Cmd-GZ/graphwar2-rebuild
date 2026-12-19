@@ -40,6 +40,31 @@ def _make_ctx(
 
 
 class TestDryRunRegistries(unittest.TestCase):
+    def test_integration_tip_finds_fork_and_forwards_only_explicit_reviews(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def git(*args: str) -> str:
+                return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+
+            git("init", "-q", "-b", "master")
+            git("config", "--local", "core.hooksPath", str(root / ".git/no-hooks"))
+            git("config", "--local", "commit.gpgsign", "false")
+            git("config", "--local", "user.name", "Audit Test")
+            git("config", "--local", "user.email", "audit@example.invalid")
+            git("commit", "--allow-empty", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            git("switch", "-q", "-c", "gemini")
+            git("commit", "--allow-empty", "-qm", "source")
+            git("commit", "--allow-empty", "-qm", "ledgers")
+            self.assertEqual(sa.resolve_default_base(root), base)
+            self.assertEqual(sa.resolve_default_base(root, "HEAD^"), "HEAD^")
+            ctx = _make_ctx(root)
+            self.assertFalse(any("--allow" in s for s in sa.build_step_plan(ctx, ["merge"])[0].cmd))
+            ctx.merge_allow = ("src/game.rs", "client/src/面板.gd")
+            cmd = sa.build_step_plan(ctx, ["merge"])[0].cmd
+            self.assertEqual(cmd[-2:], ("--allow=src/game.rs", "--allow=client/src/面板.gd"))
+
     def test_dry_run_quick_full_and_only_cli(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

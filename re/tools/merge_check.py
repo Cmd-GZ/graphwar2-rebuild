@@ -608,7 +608,7 @@ def section_c(repo, mb, cg, rows, args, state):
         bullets = "，".join("%s %s" % (p, _fmt_kb(s)) for p, s in code_big[:5])
         bullet(paint("❌ %s：%d 个超限（%s）—— 这一档**不放宽**，超了就得搬到 fixtures/ 或删"
                      % (TIER_NAME[TIER_CODE], len(code_big), bullets), RED))
-        state["blockers"] += ["大文件(①代码/文档) %s" % p for p, _s in code_big[:5]]
+        state["blockers"] += ["大文件(①代码/文档) %s" % p for p, _s in code_big]
     else:
         bullet("%s：无超限" % TIER_NAME[TIER_CODE])
 
@@ -618,7 +618,7 @@ def section_c(repo, mb, cg, rows, args, state):
         bullet(paint("❌ %s：%d 个超 %d MB（%s）—— 要 --allow-large 'PATTERN=理由' 显式放行"
                      % (TIER_NAME[TIER_FIXTURE], len(fix_big), FIXTURE_TEXT_MAX_KB // 1024,
                         "，".join("%s %s" % (p, _fmt_kb(s)) for p, s in fix_big[:5])), RED))
-        state["blockers"] += ["大文件(②fixtures>8MB) %s" % p for p, _s in fix_big[:5]]
+        state["blockers"] += ["大文件(②fixtures>8MB) %s" % p for p, _s in fix_big]
     if allowed:
         bullet("%s：%d 个超 %d MB，已用 --allow-large 放行（理由见下）"
                % (TIER_NAME[TIER_FIXTURE], len(allowed), FIXTURE_TEXT_MAX_KB // 1024))

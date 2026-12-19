@@ -103,6 +103,13 @@ def make_sample_row(
         'input_parity': pilot.classify_input_parity(orig_raw, rebuilt_raw),
         'artifact_identity': {
             'rebuilt_so_path': rebuilt_so_path,
+            'requested_library': rebuilt_so_path,
+            'resolved_gdextension_library': '/staging/libgw2_rebuild.so',
+            'actual_loaded_so_path': '/staging/libgw2_rebuild.so',
+            'actual_loaded_so_sha256': rebuilt_sha,
+            'runtime_maps_verified': True,
+            'used_controlled_stage_copy': True,
+            'runtime_classdb_dev_diagnostics': False,
             'rebuilt_so_sha256': rebuilt_sha,
             'rebuilt_so_source': rebuilt_so_source,
             'platform': pilot.PLAYER_BUILD_PLATFORM,
@@ -823,6 +830,40 @@ class FixedInputComparatorTest(unittest.TestCase):
 
 
 class RawVsNormalizedAndFixtureCheckTest(unittest.TestCase):
+    def test_portable_dump_preserves_raw_inputs_and_checks_paths_before_rewriting(self):
+        row = make_sample_row()
+        saved = json.loads(pilot.dump_fixture([row]))
+        identity = saved['artifact_identity']
+        self.assertEqual(identity['requested_library'], 'libgw2_rebuild.so')
+        self.assertEqual(identity['actual_loaded_so_path'], 'res://libgw2_rebuild.so')
+        self.assertEqual(saved['raw_observations'], row['raw_observations'])
+        self.assertEqual(row['artifact_identity']['actual_loaded_so_path'], '/staging/libgw2_rebuild.so')
+        self.assertEqual(pilot.dump_fixture([saved]), pilot.dump_fixture([row]))
+        row['artifact_identity']['actual_loaded_so_path'] = '/other/libgw2_rebuild.so'
+        with self.assertRaises(AssertionError):
+            pilot.dump_fixture([row])
+
+    def test_missing_or_contradictory_runtime_evidence_never_passes_either_side(self):
+        good = make_sample_row()
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / 'pilot.jsonl'
+            for key, invalid in (
+                ('runtime_maps_verified', False), ('actual_loaded_so_sha256', None),
+                ('actual_loaded_so_path', 'local_dev.so'), ('runtime_classdb_dev_diagnostics', None),
+                ('used_controlled_stage_copy', False), ('resolved_gdextension_library', None),
+                ('requested_library', 'different.so'),
+            ):
+                bad = copy.deepcopy(good)
+                if invalid is None:
+                    del bad['artifact_identity'][key]
+                else:
+                    bad['artifact_identity'][key] = invalid
+                for side, exp, got in [('fixture', bad, good), ('live', good, bad)]:
+                    with self.subTest(key=key, side=side):
+                        fixture.write_text(pilot.dump_jsonl([exp]), encoding='utf-8')
+                        with self.assertRaisesRegex(AssertionError, 'runtime library evidence'):
+                            pilot.check_fixture([got], strict_rebuilt_sha=True, fixture_path=fixture)
+
     def test_cross_directory_check_ignores_path_and_raw_obs_but_enforces_strict_sha(self):
         with tempfile.TemporaryDirectory() as tmp:
             fixture = Path(tmp) / 'pilot_truth.jsonl'
@@ -963,7 +1004,7 @@ class RawVsNormalizedAndFixtureCheckTest(unittest.TestCase):
                 allow_legacy_fixture=True,
             )
 
-            # 8. Mismatched optional actual_loaded_so_sha256 or dev diagnostics flag rejected
+            # 8. Reject a mismatched loaded SHA or positive dev diagnostics flag.
             fixture.write_text(pilot.dump_jsonl([good]), encoding='utf-8')
             bad_loaded = copy.deepcopy(good)
             bad_loaded['artifact_identity']['actual_loaded_so_sha256'] = 'f' * 64

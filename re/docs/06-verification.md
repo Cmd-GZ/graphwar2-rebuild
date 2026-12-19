@@ -743,7 +743,7 @@ cargo test --offline --test replay_player_truth -- --nocapture
 | 80 | 文件名到行节点的哈希表，桶步长 40 字节 | `0x4c6d0e`、`0x4c7d71` |
 | 128、144 | 根节点和列表容器，各占 16 字节 | `0x523617..0x52362c` |
 
-〔观测〕正式构建中控制器占 160 字节，按上表存储节点。离线宿主以两个字标识节点。Godot 调试构建可带附加类型检查字段。生产控制器直接持有节点，调试目录、路径报告及 Godot 调用留在 `re/scaffold/replay_screen.rs`。`ReplayEntryInfo` 在 `0x4c7023..0x4c7083` 从栈 `+0x90` 起初始化，三个字符串依次为文件名、UTC 时间和对局名，条目 `+72` 为可选回合上限，`+80..+83` 依次为函数、回合、坐标和时间模式。只对照可识别字段，未比较空选项的无效载荷或填充字节。
+〔观测〕正式构建中控制器占 160 字节，按上表存储节点。离线宿主以两个字标识节点。Godot 调试构建可带附加类型检查字段。生产控制器直接持有节点，当时调试目录、路径报告及 Godot 调用位于 `re/scaffold/replay_screen.rs`。Wave N 后的 [Godot 宿主](../../src/graphwar_replay_control.rs) 位于 `godot_host`。`ReplayEntryInfo` 在 `0x4c7023..0x4c7083` 从栈 `+0x90` 起初始化，三个字符串依次为文件名、UTC 时间和对局名，条目 `+72` 为可选回合上限，`+80..+83` 依次为函数、回合、坐标和时间模式。只对照可识别字段，未比较空选项的无效载荷或填充字节。
 
 〔观测〕`fixtures/struct_audit2.tsv` 的历史键 `ReplayControl` 保留原扫描口径的 `unknown`。该行按 `0x4c6f40` 内的 `r14` 聚合偏移。`0x4c6fd8` 先保存第二实参，`0x4c7cf3` 取回至 `r14`，`0x4c7fd6`、`0x4c8197`、`0x4c8359` 和 `0x4c85db` 依次读四张纹理表。这个窗口不能用来判断控制器的尺寸。上表来自 `0x523427` 的分配、字段写入和原版构造结果。`0x523410` 仍按标准库单态化登记。
 
@@ -4471,7 +4471,7 @@ unshare --user --map-root-user --net bash -ec 'ip link set lo up; .reference/ven
 
 1. **直连 `self.backend` 会话架构与 35 字段精准收口**：
    - **拆解 `GraphwarRootNode.live_client`（`-64 B`）**：移除 Root 节点上非原版封装字段 `live_client: Option<LiveGameClient>`，战役、本地建房、远程入房与回放四类会话全部直接经 `self.backend: Rc<RefCell<GraphwarBackend>>` 驱动（对齐原版 Linux `0x3a22f0` / `0x3ba4c0` / `0x3a5760`）；同时在 `src/graphwar_game_client.rs` 抽取共享 `pub(crate)` 接收/快照辅助逻辑，并原样保留独立的 `LiveGameClient`（9 字段、`64 B`）供独立生命周期回归套件复用。
-   - **装箱 `replay_screen_control`（`-48 B`）**：[replay_screen.rs](../scaffold/replay_screen.rs) 中 `LiveReplayScreenControl::mount` 改为返回 `Rc<RefCell<Self>>`，Root 节点改为 `Option<Rc<RefCell<LiveReplayScreenControl>>>`（`8 B`），与原版 `+0x16b8..+0x16f0` 处全部 8 项控制器槽位（`button_manager`、`function_button_manager`、`play_screen_control`、`campaign_control`、`lobby_control`、`player_screen_control`、`replay_screen_control`、`audio_control`）逐槽对齐。
+   - **装箱 `replay_screen_control`（`-48 B`）**：原 `replay_screen.rs`（现已并入 [graphwar_replay_control.rs](../../src/graphwar_replay_control.rs)）中 `LiveReplayScreenControl::mount` 改为返回 `Rc<RefCell<Self>>`，Root 节点改为 `Option<Rc<RefCell<LiveReplayScreenControl>>>`（`8 B`），与原版 `+0x16b8..+0x16f0` 处全部 8 项控制器槽位（`button_manager`、`function_button_manager`、`play_screen_control`、`campaign_control`、`lobby_control`、`player_screen_control`、`replay_screen_control`、`audio_control`）逐槽对齐。
    - **移除非原版字段并迁移开发态诊断旁路**：删除 `button_tx`（`-16 B`）、`replay_path_rx`（`-16 B`）与 `built`（`-1 B`）；将开发/诊断期使用的 `replay_path_rx`、`request_player_on_connect`、接收探针/摘要、`LiveClientDiagnostics` 与合成 `IAP_holder` 节点统一迁入 [graphwar_root_node_diagnostics.rs](../scaffold/graphwar_root_node_diagnostics.rs) 的 `RootNodeDiagnostics` 旁路（含 `Drop` 自动清理，在 `player-build` 下零编译侵入）。
    - **展平 `control_state` 并补全 2 项原版 Godot 句柄**：将原 `control_state: RootControlState` 展平为原版 8 项内联字段（`selected_level`、`capture_countdown: Option<u32>`、`clear_media_message_at`、`video_end_tick: u32`、`is_saving_summary`、`waiting_for_permissions`、`app_mode`、`previous_game_state`，对齐 `0x3a2b30 mov dword [r15+0x1702], 0x8010000`），并补齐原版 2 项 Godot 节点句柄：`function_input: Option<Gd<GraphwarFunctionInput>>`（`+32 B`，`+0x0000`）与 `iap_holder: Option<Gd<Control>>`（`+24 B`，`+0x0040`）。
 2. **35 字段实测布局与两处诚实技术注记**：
@@ -4513,4 +4513,24 @@ cargo test --release --offline -p gw2-re --no-default-features --features player
 .reference/venv/bin/python re/tools/dual_end_replay_truth.py --rebuilt-so .reference/cargo-home/target/release/libgw2_rebuild.so --display-num 92
 .reference/venv/bin/python re/tools/dual_end_bot_profile_truth.py --rebuilt-so .reference/cargo-home/target/release/libgw2_rebuild.so --display-num 94
 cargo test --release --offline -p gw2-re --no-default-features --features player-build --test non_gdext_controller_layout_truth --test manager_layout_truth
+```
+
+## 155. Wave N 后的整分支复核
+
+〔观测〕分支起点 `670cee9f` 到 `9286b5b3` 共 64 次提交。§154 的全量测试沿用当时记录，其中合并检查默认只比较最后一次提交。以分叉点重跑时，6 份注释档案超过单文件 100 KiB 限额，且模块表的空尾列触发 `git diff --check`。按完整注释块分页后，逐块与 `9286b5b3` 对照，6 份档案的 2,303 块内容及次序均相同。模块表用 `-` 表示无附注。
+
+〔观测〕核过三个受保护路径的变化。`client/src/audio/extract_audio.py` 跟随工具移到 `re/tools` 调整导入，`src/game.rs` 的离线驱动移到 `re/scaffold/offline_match.rs`，`src/lib.rs` 接回扩展注册入口。下列授权仅针对本次迁移，后续改动需重新审阅。
+
+〔观测〕[战役校验器](../tools/dual_end_pilot.py) 现在分别检查基准和本次运行的装载记录。必须实际验证映射、拷贝、库路径、哈希与诊断接口状态。持久化时把暂存库路径记为 `res://libgw2_rebuild.so`。§154 所列文件指纹对应改写路径前的快照。四条战役观测和原版、复原版库的哈希均未改动。
+
+〔未知〕§153、§154 的尺寸差为零只说明相应构建的对象大小一致。以根节点为例，§102.1 与 §153 中两个地址的对应关系仍需单独核对。对象总长不能证明字段类型、偏移、源码边界或未执行的行为分支。
+
+在合入点复查时显式指定旧主分支起点，使用 [交接文档](HANDOVER.md) §2 的环境和冻结语料。
+
+```bash
+.reference/venv/bin/python re/tools/self_audit.py --mode full --auto-unshare \
+  --base 670cee9fdfe4eacc649052221342cfc9e31d899f \
+  --allow client/src/audio/extract_audio.py --allow src/game.rs --allow src/lib.rs
+python3 re/tools/extract_annotations.py --check
+.reference/venv/bin/python re/tools/root_init_oracle.py --check
 ```

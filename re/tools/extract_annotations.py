@@ -30,6 +30,7 @@ OUT_DIR = ROOT / "annotations"
 # depend on the movable `master` branch ref after `gemini` merges into `master`.
 BASELINE_COMMIT = "670cee9fdfe4eacc649052221342cfc9e31d899f"
 BASELINE_SHORT = BASELINE_COMMIT[:8]
+PAGE_LIMIT = 100 * 1024
 
 EV_RE = re.compile(
     r"0x[0-9a-fA-F]{4,}|逐位|观测|推断|实测|反汇编|指令|位移|位型|偏移|\+0x[0-9a-fA-F]+"
@@ -458,6 +459,33 @@ def render_module_md(rel: str, sha: str, text: str):
     return "\n".join(out).rstrip() + "\n", len(full_comment_lines), len(ev_lines)
 
 
+def module_pages(fname: str, markdown: str, limit: int = PAGE_LIMIT) -> dict[str, str]:
+    """Keep the original entry URL and split only between complete comment blocks."""
+    if len(markdown.encode()) <= limit:
+        return {fname: markdown}
+
+    chunks = re.split(r"(?<=\n```\n\n)(?=## |### `L)", markdown)
+    stem = pathlib.Path(fname).stem
+    pages = {}
+    name = fname
+    body = ""
+    for index, chunk in enumerate(chunks):
+        next_name = f"{stem}.part{len(pages) + 2}.md"
+        footer = f"[Continue]({next_name})\n"
+        suffix = footer if index + 1 < len(chunks) else ""
+        if len((body + chunk + suffix).encode()) > limit:
+            if not body:
+                raise ValueError(f"{fname}: comment block exceeds {limit} bytes")
+            pages[name] = body + footer
+            name = next_name
+            body = f"# [{stem}]({fname}) · Part {len(pages) + 1}\n\n"
+        body += chunk
+    pages[name] = body
+    if any(len(page.encode()) > limit for page in pages.values()):
+        raise ValueError(f"{fname}: comment block exceeds {limit} bytes")
+    return pages
+
+
 def render_index(sha: str, rows: list) -> str:
     total_c = sum(r[3] for r in rows)
     total_e = sum(r[4] for r in rows)
@@ -479,8 +507,9 @@ def render_index(sha: str, rows: list) -> str:
         "| Module (`master`) | Current Location | Full Comments | Evidence Lines | Annotation File |",
         "|---|---|---:|---:|---|",
     ]
-    for rel, current, fname, cl, el in rows:
-        out.append(f"| `{rel}` | `{current}` | {cl} | {el} | [`{fname}`]({fname}) |")
+    for rel, current, names, cl, el in rows:
+        links = " · ".join(f"[`{name}`]({name})" for name in names)
+        out.append(f"| `{rel}` | `{current}` | {cl} | {el} | {links} |")
     out.append("")
     return "\n".join(out)
 
@@ -524,12 +553,15 @@ def main() -> int:
         text = read_baseline_file(rel)
         fname = annotation_filename(rel)
         md, cl, el = render_module_md(rel, sha, text)
-        miss = verify_preservation(rel, text, md)
+        pages = module_pages(fname, md)
+        miss = verify_preservation(rel, text, "".join(pages.values()))
         if miss:
             total_missing += len(miss)
             print(f"ERROR: {rel} missing {len(miss)} comment lines (e.g. L{miss[0][0]}: {miss[0][1][:80]})", file=sys.stderr)
-        expected_files[fname] = md
-        rows.append((rel, LEGACY_MAP.get(rel, rel), fname, cl, el))
+        if expected_files.keys() & pages.keys():
+            raise ValueError(f"duplicate annotation path for {rel}")
+        expected_files.update(pages)
+        rows.append((rel, LEGACY_MAP.get(rel, rel), list(pages), cl, el))
 
     expected_files["README.md"] = render_index(sha, rows)
 
