@@ -122,6 +122,20 @@ class GlobalEntryChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gt.ownership_collector(self.ctx, altered)
 
+    def test_trajectory_collectors(self):
+        sites = gt.function_collectors.linux_sites(self.ctx)
+        self.assertEqual(set(sites), {0x3be540, 0x3bf620})
+        for start, name in sites.items():
+            row = self.rows[start]
+            self.assertEqual((row["cls"], row["layer"]), (gt.CLS_STD, "L6-collect"))
+            self.assertIn(f"GraphwarFunctionManager::{name} 的", row["evid"])
+            with mock.patch.dict(gt.function_collectors.DIGESTS, {start: "0" * 64}), self.assertRaises(ValueError):
+                gt.function_collectors.linux_sites(self.ctx)
+        calls, rips = self.ctx.index()[:2]
+        for table, pc in [(calls, 0x456df0), (calls, 0x3bf620), (rips, 0x9bac98)]:
+            with mock.patch.dict(table, {pc: []}), self.assertRaises(ValueError):
+                gt.function_collectors.linux_sites(self.ctx)
+
     def test_retain_specializations(self):
         entries = gt.read_tsv(gt.retain_sites.OUT, False)
         actual = gt.retain_entries(self.ctx, self.starts, self.cov, entries)

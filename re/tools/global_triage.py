@@ -95,6 +95,7 @@ import contact_sites  # noqa: E402
 import turn_sites  # noqa: E402
 import value_sites  # noqa: E402
 import time_probe_sites  # noqa: E402
+import function_collectors  # noqa: E402
 import server_table_sites  # noqa: E402
 import ban_sites  # noqa: E402
 import media_drop_sites  # noqa: E402
@@ -1027,6 +1028,15 @@ def observed_entries(ctx, starts, cov):
     if 0x3bf230 in out or 0x3bf230 not in starts or 0x3bf230 in cov or 0x455660 not in out:
         raise ValueError("归属表查询与现有入口冲突")
     out[0x3bf230] = query
+    for start, method in function_collectors.linux_sites(ctx).items():
+        if start in out or start not in starts or start in cov:
+            raise ValueError(f"{start:#x} 轨迹收集器与已有指认冲突")
+        out[start] = dict(
+            cls=CLS_STD, sub="spec-from-iter", layer="L6-collect",
+            name="alloc::vec::spec_from_iter_nested::SpecFromIterNested::from_iter",
+            module="—", attributed="entry",
+            evid=f"观测 GraphwarFunctionManager::{method} 的键值对筛选和取键。"
+                 "Linux 与 Android 同种子逐项核对，Mac Intel 保留两层闭包类型。见 tools/function_collectors.py")
     retained = retain_entries(ctx, starts, cov, read_tsv(retain_sites.OUT, False))
     if set(retained).intersection(out):
         raise ValueError("retain 特化与其它 L6 证据重叠")
@@ -1935,7 +1945,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L6-diagnostic 为错误接口与原版诊断输出使用的格式化器，见 tools/diagnostic_sites.py。\n")
         fh.write("# L6-rng 为线程随机源的 u32、u64 取数入口，见 tools/random_stream_oracle.py。\n")
         fh.write("# L6-classdb 为方法注册、虚方法包装、占位实例报错及切段，见 classdb_bindings.tsv。\n")
-        fh.write("# L6-collect 为两种归属查询共用的标准库收集器，见 owner_queries.tsv。\n")
+        fh.write("# L6-collect 为归属查询及两条轨迹筛选路径的标准库收集器，见 owner_queries.tsv 和 tools/function_collectors.py。\n")
         fh.write("# L6-cyclic 为 Rc::new_cyclic_in 的 13 个表外特化，见 cyclic_sites.tsv。\n")
         fh.write("# L6-retain 为容器特化或逐元素谓词适配器，见 retain_sites.tsv。\n")
         fh.write("# L6-contact 为目标扫描所用的排序和哈希函数，见 contact_sites.tsv。\n")
@@ -3937,7 +3947,8 @@ def cmd_write_diff(old_path, path=None):
         elif n["layer"] == "L6-turn":
             add("std-mono", a, n["evid"], "fixtures/turn_sites.tsv")
         elif n["layer"] == "L6-collect":
-            add("std-mono", a, n["evid"], "fixtures/owner_queries.tsv")
+            source = "tools/function_collectors.py" if a in function_collectors.DIGESTS else "fixtures/owner_queries.tsv"
+            add("std-mono", a, n["evid"], source)
         elif n["layer"] == "L6-replay":
             add("callback" if n["sub"] == "closure-in-fn" else "vtable-shim",
                 a, n["evid"], "fixtures/replay_callback.tsv")

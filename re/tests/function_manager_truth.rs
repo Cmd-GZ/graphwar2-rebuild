@@ -295,3 +295,58 @@ fn table_copies_and_fade_match_the_two_client_libraries() {
         }
     }
 }
+
+#[test]
+fn active_ids_follow_live_bucket_order_for_both_native_windows() {
+    use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
+
+    type Output = (usize, Vec<u32>);
+    #[derive(serde::Deserialize)]
+    struct Run {
+        cases: Vec<Case>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Case {
+        mode: String,
+        entries: Vec<(u32, Option<u32>, Option<usize>)>,
+        samples: Vec<(u32, Output, Output)>,
+    }
+
+    let mut checks = 0;
+    for line in include_str!("../fixtures/function_collectors.jsonl").lines() {
+        let run: Run = serde_json::from_str(line).unwrap();
+        for case in run.cases {
+            let client = GraphwarGameClient::new(None, None);
+            let manager = client
+                .modules
+                .borrow()
+                .get_module::<GraphwarFunctionManager>()
+                .unwrap();
+            let mut fm = manager.borrow_mut();
+            for &(id, active, length) in &case.entries {
+                fm.set_function(id, "raw", Some("x"));
+                fm.set_function_points(id, length.map(|n| vec![(0.0, 0.0); n]));
+                fm.set_function_active_tick(id, active);
+            }
+            // RandomState differs across processes. Use the live map's own bucket order.
+            let order: Vec<_> = fm.data.lock().unwrap().functions.keys().copied().collect();
+            for (tick, visible, revealing) in case.samples {
+                for (actual, (capacity, ids)) in [
+                    (fm.get_active_functions_on_tick(tick), visible),
+                    (fm.get_active_functions_on_tick_no_fade(tick), revealing),
+                ] {
+                    let expected: Vec<_> = order
+                        .iter()
+                        .copied()
+                        .filter(|key| ids.contains(key))
+                        .collect();
+                    assert_eq!(expected.len(), ids.len());
+                    assert_eq!(actual, expected, "{} {tick}", case.mode);
+                    assert_eq!(actual.capacity(), capacity, "{} {tick}", case.mode);
+                    checks += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(checks, 204);
+}

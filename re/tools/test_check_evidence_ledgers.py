@@ -74,7 +74,7 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
         self.assertEqual(summary["c08_rows"], 261)
         self.assertEqual(summary["t248_rows"], 248)
         self.assertEqual(summary["gte_rows"], 132)
-        self.assertEqual(summary["gt_real_missing"], 244)
+        self.assertEqual(summary["gt_real_missing"], 242)
         self.assertEqual(summary["cph_rows"], 24)
 
     def test_helper_locations_must_point_to_the_named_source(self) -> None:
@@ -184,9 +184,22 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x37f7f0", "cls", "unknown")
             mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x47e180", "cls", "real-missing")
             errors, summary = cel.validate_ledgers(fx, self.elf_index)
-            self.assertEqual(summary["gt_real_missing"], 244)
+            self.assertEqual(summary["gt_real_missing"], 242)
             self.assertTrue(any("missing_in_gt=['0x37f7f0']" in e for e in errors), errors)
             self.assertTrue(any("library addresses still" in e for e in errors), errors)
+
+    def test_swapped_trajectory_and_owner_collectors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            path = fx / "global_triage.tsv"
+            mutate_tsv_row(path, "addr", "0x3be540", "evid",
+                           "GraphwarFunctionManager::get_active_functions_on_tick_no_fade 的 tools/function_collectors.py")
+            mutate_tsv_row(path, "addr", "0x3bf620", "layer", "L4-prop")
+            mutate_tsv_row(path, "addr", "0x3bf230", "sub", "spec-hash")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            for fragment in ("collector identity at 0x3be540", "Unexpected L6-collect starts",
+                             "collector identity at 0x3bf230"):
+                self.assertTrue(any(fragment in e for e in errors), errors)
 
     def test_ban_lookup_and_helper_identities(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

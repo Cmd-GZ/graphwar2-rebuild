@@ -5051,7 +5051,7 @@ cargo test --offline --test client_remote_dispatch_truth --test gsm_c2s_e2e_trut
 
 〔逐位〕每份映像 168 次入队，56 次拒绝的 21 字节理由均为 `You have been kicked.`。对照[六组原表和拒绝列表](../fixtures/ban_lookup_truth.jsonl)。〔观测〕61 与 42 共用 IPv6，62 与 43 共用 IPv4。移除 42 后 61 仍被拒。63 使用映射 IPv6 `::ffff:192.0.2.3`，与 43 的 IPv4 区分。〔未知〕实际双栈套接字如何提供地址取决于接入环境。本实验止于入队，不能由未知连接号在此步未被拒绝推论其能进房。
 
-〔观测〕`0x43de50` 是地址集合的 `contains_key`。`0x43de6c` 与插入、扩容的三处调用共用库特化 `0x47e180`。Linux 记录到插入点 `0x43f568` 17 次、扩容点 `0x48cc31` 24 次，`0x48cdbd` 只核到静态调用。相对 `5ad58ae6` 全局表只改变上述游戏入口与两条库记录。[§146](#146-wave-f-机器证据复核历史勘误与台账校验器) 的 248 个历史起点保持不动，现按地址分为 244 条启发式候选、1 条已复核入表的库特化与 3 条已登记游戏入口。新增的 `0x44e820` 原先在这 248 条之外。登记表的 132 条中 129 条有 Android 配对，另 3 条仅登记 Linux。与 Android 132 个无行号源码组分列。
+〔观测〕`0x43de50` 是地址集合的 `contains_key`。`0x43de6c` 与插入、扩容的三处调用共用库特化 `0x47e180`。Linux 记录到插入点 `0x43f568` 17 次、扩容点 `0x48cc31` 24 次，`0x48cdbd` 只核到静态调用。相对 `5ad58ae6` 全局表只改变上述游戏入口与两条库记录。[§146](#146-wave-f-机器证据复核历史勘误与台账校验器) 的 248 个历史起点保持不动，本节登记后按地址分为 244 条启发式候选、1 条已复核入表的库特化与 3 条已登记游戏入口。后续两条轨迹收集器的归类见 [§212](#212-轨迹编号的筛选与顺序)。新增的 `0x44e820` 原先在这 248 条之外。登记表的 132 条中 129 条有 Android 配对，另 3 条仅登记 Linux。与 Android 132 个无行号源码组分列。
 
 ```bash
 P=.reference/venv/bin/python
@@ -6324,4 +6324,27 @@ P=.reference/venv/bin/python
 unshare -Urn bash -ec 'ip link set lo up
   .reference/venv/bin/python re/tools/replay_rows_scene.py --check --check-narrow
   .reference/venv/bin/python re/tools/replay_rows_scene.py --check --check-narrow --player --release --client .gw2-build/client'
+```
+
+## 212. 轨迹编号的筛选与顺序
+
+〔观测〕2.0.60 的绘制与音频都先锁定函数表，随后按桶顺序返回实体编号。Linux 和 Android 下列调用点分别进入标准库 `SpecFromIterNested::from_iter`。Mac Intel 保留完整泛型名，绘制侧的外层管理器在该处已内联。
+
+| 用途 | Linux 前端 → 管理器，调用点 → 收集器 | Android 管理器，调用点 → 收集器 | Mac Intel 调用点 → 收集器 |
+|---|---|---|---|
+| 含淡出 `get_active_functions_on_tick` | `0x4b6339 → 0x456df0`，`0x456e8f → 0x3be540` | `0x489858`，`0x4898e8 → 0x3b4554` | `0x150b46 → 0xe32e0` |
+| 无淡出 `get_active_functions_on_tick_no_fade` | `0x4bff08 → 0x456f80`，`0x45701f → 0x3bf620` | `0x4899f8`，`0x489a88 → 0x3b4940` | `0x13fa80 → 0xe3550` |
+
+〔观测〕两种迭代器都是 `Map<Filter<hash_map::Iter<u32, FunctionState>, closure#0>, closure#1>`，两个闭包的父级均为 `GraphwarFunctionManager` 的对应方法。由此更正 [§143 归档](../fixtures/triage_248_audit.tsv) #015、#019 的 `Values` 推测。旧复原端在 `GraphwarFunctionData` 内用单个 `FilterMap`，只核对返回集合无法识别这处差异。现在两个方法在管理器内先筛选再取键，带符号的开发库和玩家库均能核对完整迭代器类型。Linux 两个起点从 `L4-prop` 转为 `na:std-mono / L6-collect`，没有增加游戏函数计数。
+
+〔逐位〕[检查器](../tools/function_collectors.py) 仅在空表写入两组指定哈希种子，再调用原版写入接口。每端分别查询 2 组种子 × 3 种表状态（空、19 条同起点、混合）× 17 个 tick × 2 条路径。Linux 与 Android 同种子的 [204 组结果](../fixtures/function_collectors.jsonl) 中，向量长度、容量及未排序的每个 `u32` 一致。两组种子的满表顺序不同。〔观测〕在收集器入口和回到调用方时锁字均为 1，管理器返回后为 0。覆盖无点列、零点、缺起始时刻、刚好走完及 `30 × (tick − active_tick)` 乘法回绕。214 点从 100 激活时，音频在 108 退出，绘制在 168 退出。
+
+〔未知〕未固定正常启动时各进程取得的哈希种子，无法据此预测任意两局的绝对编号顺序。Rust 回归按当前表的桶顺序核对成员及容量，不在游戏中写入测试种子。类型能确定适配器嵌套，不能确定原文的变量名和写法。
+
+复跑时用带符号的开发库或玩家调试库替换 `--library` 的参数。
+
+```bash
+.reference/venv/bin/python re/tools/function_collectors.py --check --library client/libgw2_rebuild.so
+.reference/venv/bin/python re/tools/global_triage.py --self-check
+cargo test --offline --test function_manager_truth
 ```

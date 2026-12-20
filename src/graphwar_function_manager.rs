@@ -112,32 +112,6 @@ impl GraphwarFunctionData {
         };
         function_fade_on_tick(tick, active_tick, points.len())
     }
-
-    /// Collects all entity IDs whose trajectories are currently revealing or fading out at `tick`.
-    pub fn get_active_functions_on_tick(&self, tick: u32) -> Vec<u32> {
-        self.functions
-            .iter()
-            .filter_map(|(&id, st)| {
-                let (Some(active), Some(pts)) = (st.active_tick, st.points.as_ref()) else {
-                    return None;
-                };
-                is_active_on_tick(tick, active, pts.len()).then_some(id)
-            })
-            .collect()
-    }
-
-    /// Collects all entity IDs whose trajectories are still actively revealing (excluding the fade tail) at `tick`.
-    pub fn get_active_functions_on_tick_no_fade(&self, tick: u32) -> Vec<u32> {
-        self.functions
-            .iter()
-            .filter_map(|(&id, st)| {
-                let (Some(active), Some(pts)) = (st.active_tick, st.points.as_ref()) else {
-                    return None;
-                };
-                is_active_on_tick_no_fade(tick, active, pts.len()).then_some(id)
-            })
-            .collect()
-    }
 }
 
 /// Manages soldier function expressions, trajectory points, and active/fade queries across client and server modules.
@@ -337,7 +311,16 @@ impl GraphwarFunctionManager {
         self.data
             .lock()
             .expect("function data mutex poisoned")
-            .get_active_functions_on_tick(tick)
+            .functions
+            .iter()
+            .filter(|(_, state)| {
+                let (Some(active), Some(points)) = (state.active_tick, &state.points) else {
+                    return false;
+                };
+                is_active_on_tick(tick, active, points.len())
+            })
+            .map(|(&id, _)| id)
+            .collect()
     }
 
     /// Collects all entity IDs whose trajectories are still actively revealing at `tick`.
@@ -345,7 +328,16 @@ impl GraphwarFunctionManager {
         self.data
             .lock()
             .expect("function data mutex poisoned")
-            .get_active_functions_on_tick_no_fade(tick)
+            .functions
+            .iter()
+            .filter(|(_, state)| {
+                let (Some(active), Some(points)) = (state.active_tick, &state.points) else {
+                    return false;
+                };
+                is_active_on_tick_no_fade(tick, active, points.len())
+            })
+            .map(|(&id, _)| id)
+            .collect()
     }
 
     /// Returns the curve opacity (`0.0..=1.0`) for `owner_id` at `tick`.
