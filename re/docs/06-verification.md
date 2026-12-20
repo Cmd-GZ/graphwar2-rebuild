@@ -6348,3 +6348,18 @@ unshare -Urn bash -ec 'ip link set lo up
 .reference/venv/bin/python re/tools/global_triage.py --self-check
 cargo test --offline --test function_manager_truth
 ```
+
+## 213. 已有曲线的编号和删除顺序
+
+〔观测〕绘制器持有的线条表和 §212 中的函数表分开存在。`GraphwarPlane::draw` 先读含淡出的活动编号，再从 `FunctionDrawer` 取出所有已绘制的编号。按第二张表的桶顺序逐个处理，仅删除不在活动集合内的线。Mac 2.0.60 两个架构都保留 `Map<hash_map::Keys<u32, function_drawer::FunctionData>, FunctionDrawer::get_all_functions::{closure#0}>` 的完整类型。Mac Intel `0x150bc3 → 0xe3bd0`、ARM64 `0x12d290 → 0xa2ce0` 均从绘制方法直调。Linux `0x4b63a2 → 0x3bf010` 与 Android `0x4bca18 → 0x3b3324` 在相同位置收集键，`0x4b6418 → 0x498b70` 与 `0x4bca4c → 0x390a2c` 移除线条。历史审计 #018 的 `Iter` 泛称据此细化，转入 `L6-collect`。
+
+〔逐位〕[两端执行器](../tools/line_collector_oracle.py) 用原版初始化和插入代码建表，固定初始种子，替代 Godot 调用。Linux 跑完整 `draw`。Android 从 `0x4bc9c0` 传入真实函数管理器和 tick，执行到 `0x4bcac8`，覆盖活动查询、取键、比对、移除。两个场景初始有 10 或 27 条线，tick 101 各保留 4 或 19 条，168 全部到期，169 再查空表。[六组结果](../fixtures/line_collector.jsonl) 的返回容量与长度相等，编号、移除参数和传给 `queue_free` 的测试句柄按原顺序一致。初始桶宽 48 字节，键位于 +0，句柄位于 +8，颜色位于 +24，已写点数位于 +40。已核对各键和句柄、四个颜色分量位型及点数，未比较填充字节或真实 Godot 对象地址。
+
+〔观测〕正式配置下 `FunctionData` 为 40 字节，`FunctionDrawer` 为 72 字节。调试构建的 Godot 句柄多 8 字节，单独检查。旧复原绘制器以 `i32` 作键，调用前后转换能保留 32 位位型，但开发接口拒收高位为 1 的正整数。现直接传递 `u32`，开发版 `active_function_ids` 改用 `PackedInt64Array`。`curve_on_screen_check.gd` 和 `function_drawer_check.gd` 在真实节点上覆盖 0、`0x80000000`、`0xffffffff` 和越界输入。〔未知〕没有证据表明普通对局曾因旧转换画错曲线，也没有把固定种子下的具体桶序推广到随机启动。
+
+```bash
+.reference/venv/bin/python re/tools/line_collector.py --check --library client/libgw2_rebuild.so
+cargo test --offline --test plane_drawers_slice2_truth line_reconciliation
+godot --headless --path client --script res://tools/function_drawer_check.gd
+godot --headless --path client --script res://tools/curve_on_screen_check.gd
+```

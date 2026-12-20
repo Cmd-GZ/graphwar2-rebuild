@@ -10,14 +10,14 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: 90ca28c8a89244288f2171abb4c2a413f5fd1909531d94ad30fd3ce77e4a317f
+# src_tree_sha256: 095d9cab4d559d42da5257306a4bc0c218a79664e26036224e279840d76a0797
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
 # src_files: 83
-# src_fns: 2664
+# src_fns: 2601
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	14	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
@@ -61,7 +61,7 @@ graphwar_name_manager.rs	graphwar	3	0	3	src/graphwar_name_manager.rs	12	观测	4
 graphwar_nodes.rs	graphwar	11	0	1	src/graphwar_nodes.rs	11	观测	11 个按名入口、17 个按名递归、1 个按类型递归。Linux 80 个直接调用点含 42 个不同的固定名字。ClassId 和调试库类型检查见 tools/graphwar_nodes_oracle.py 及 docs/16 §25	29
 graphwar_obstacle_manager.rs	graphwar	8	0	14	src/graphwar_obstacle_manager.rs	19	逐位	80 B 管理器内含 24 B 网格的 Arc 与按 tick 分桶的待销毁表。Linux 0x3f11e0 绘制，0x3f2360 订阅。42 步网格与事件对拍见 tools/obstacle_manager_oracle.py。0x3f1e50 的采样、清图顺序与圆参数另见 tools/scatter_platforms.py，锁顺序为观测。	10
 graphwar_path_calculator.rs	graphwar	1	0	9	src/graphwar_path_calculator.rs	1	逐位	0x467530 通过容器 Weak 取位置和障碍，0x468639 读取默认开局的有序可达列表。见 docs/08 与 docs/06。	1
-graphwar_plane.rs	graphwar	10	1	19	src/graphwar_plane.rs	72	观测	0x4b7a70 订阅 40/41/39，三张表共享两对回调入口（docs/06 §72）。0x4be3e0 半径先 ceil 后换算，0x4b83f0 无条件重画且每个矩形只调用一次更新。tools/plane_oracle.py 核对 35 组矩形与异常、7 组逐帧转发。Godot 调用以外部桩记录，见 docs/16 §23.3	10
+graphwar_plane.rs	graphwar	10	1	19	src/graphwar_plane.rs	44	观测	0x4b7a70 订阅 40/41/39，三张表共享两对回调入口（docs/06 §72）。0x4be3e0 半径先 ceil 后换算，0x4b83f0 无条件重画且每个矩形只调用一次更新。tools/plane_oracle.py 核对 35 组矩形与异常、7 组逐帧转发。Godot 调用以外部桩记录，见 docs/16 §23.3	10
 graphwar_plane_pos_manager.rs	graphwar	6	0	9	src/graphwar_plane_pos_manager.rs	18	观测	位置表。set_position 发布 PosInfo(26)，载荷由 emit_pos_info 统一写出。原版 24 B 对象的字段与发报链见 docs/16 §47.2	8
 graphwar_play_screen_control.rs	graphwar	10	3	64	src/graphwar_play_screen_control.rs	168	观测	docs/14-turn.md §9 与 docs/16-client.md §103。Linux 0x3dc7f0 构造、按钮更新和两条后端订阅经 tools/play_subscription_oracle.py 核对，真实事件驱动 +0x8b 刷新。	13
 graphwar_player_config.rs	graphwar	0	0	0	src/graphwar_player_config.rs	12	观测	七个 String/计数/双 bool；六函数状态及存档文本经原版机器码夹具验收；new/load 与 Godot 宿主待复原（docs/16 §26.4）	8
@@ -92,7 +92,7 @@ button_manager.rs	other	2	0	3	src/button_manager.rs	10	观测	0x3a2e10 是根节
 effect_drawer.rs	other	11	3	17	src/effect_drawer.rs	56	观测	0x4e25b0 在 ready 中订阅效果 ID 和 tick（docs/06 §72），0x4e2f80 查询管理器再补建组。Linux 0x4ea690 / 0x4eb450 固定随机输入逐字节核对 56 B 组和 48 B 粒子的已知字段，见 docs/06 §34。现场种子未知	6
 entity_drawer.rs	other	14	6	36	src/entity_drawer.rs	61	观测	10 个函数定位：draw/ready/process/update_sprite/update_name_label/draw_offset_triangle/get_entity_{hat,name_label,face,skin}。**士兵/靶子不是图元而是子节点**——3 个 Sprite2D（skin/face/hat 贴图）+ 1 个 RichTextLabel（res://name_label.tscn），懒建缓存于 4 张 HashMap，由 process 每帧摆位置；draw() 只画准星（3 弧 + 3 箭头）。0x4b347a 按实体取色，视角另从 0x4be6e0 取得，见 docs/16 §23.3、§24	13
 function_button_manager.rs	other	2	0	3	src/function_button_manager.rs	6	观测	0x3f00b0 收集 PlayScreen 后代，0x3f0270 构造，0x3f06b0 追加的回调分发 8 种输入操作、fire 或忽略。原版 ELF 与双端 Godot 场景复核见 docs/16 §32.2	3
-function_drawer.rs	other	1	0	1	src/function_drawer.rs	47	观测	5 方法（x86 落 4，唯一锚 0x498c70 = update_function）。**自己不画图元**：持 HashMap<i32(player id), (Gd<Line2D>, 已写入点数)>，GraphwarPlane::init 建 3 个并 add_child；update_function 仅在 new_len > 已写入数时，对 points[written..new_len] 逐点 Line2D::add_point（16B/点，两个 f64）=> **增量追加，不是整条重画**；变短时一点不加（docs/16 §36）	5
+function_drawer.rs	other	1	0	1	src/function_drawer.rs	12	观测	Linux 5 个独立方法中只有 update_function（0x498c70）有源码行号。GraphwarPlane 内嵌 1 个绘制器，按需创建 Line2D。HashMap<u32, FunctionData> 保存节点、颜色与已写点数，仅追加新增点。draw（0x4993c0）绘制彗头圆。已有线条按键表顺序收集和删除，见 docs/06 §213、tools/line_collector.py。	5
 function_history_recorder.rs	other	1	0	3	src/function_history_recorder.rs	5	观测	0x3f10a0 订阅 FunctionInfo(35)，0x3f0e40 按士兵查玩家，追加修正文本、玩家 ID 和士兵 ID。PlayScreen 逆序读取，见 docs/16 §32.4	3
 function_token.rs	other	0	0	0	src/function_token.rs	4	逐位	FunctionToken::new 0x47fd60 / 0x3c0da0，42 个片段的 tag 与常量位逐一对拍，含无效值 20。0x47ffb0 / 0x3c10fc 给出 20 个枚举名和 CONST 的 f64 载荷，见 docs/06 §40。Windows RVA 0x4a330 precedes 比较全部 400 对变体，见 §41。完整公式另受 77 B 正则限制，见 docs/03 §2	1
 math_function.rs	other	7	0	15	src/math_function.rs	45	逐位	MathFunction::new 0x4ed670 与 evaluate_recursive 0x4eb9d0。双平台分词、前缀和求值游标。0x4eb920 单词元与 0x4ec160 各层 String 容量、文本和游标见 docs/06 §40。Windows 的 add_offset、evaluate、simplify、to_string 和两种 x87 精度的数值对照见 §41。FunctionRandomizer 四个入口同流对拍见 docs/13。模拟器 NaN 与 CPU 差异见 docs/03 §7 和 docs/06 §17	10

@@ -95,7 +95,7 @@ func _point_at(k: int) -> Vector2:
 # ---------------------------------------------------------------------------
 
 ## `active_function_ids()` 的返回集（单独包一层，免得 `int(...)` 拿到整数再 `.size()`）。
-func _active_ids(plane: Object) -> PackedInt32Array:
+func _active_ids(plane: Object) -> PackedInt64Array:
 	return plane.call("active_function_ids")
 
 func _line_of(plane: Control, player_id: int) -> Line2D:
@@ -154,7 +154,7 @@ func _check_reveal(plane: Control) -> void:
 	ok(int(plane.call("function_point_count", 7)) == TOTAL, "function_point_count(7) == %d" % TOTAL)
 	ok(int(plane.call("function_point_count", 99)) == -1, "没有的 id：function_point_count(99) == -1")
 	ok(int(plane.call("set_function_points", 1 << 40, pts, 10, COLOR_A)) == -1,
-		"player_id 超出 i32 ⇒ set_function_points 返回 -1")
+		"player_id 超出 u32 ⇒ set_function_points 返回 -1")
 
 	ok(is_equal_approx(float(plane.call("set_fractional_tick", 12.0)), 12.0),
 		"set_fractional_tick(12.0) 返回 12.0")
@@ -368,6 +368,27 @@ func _check_edges(plane: Control) -> void:
 	plane.call("set_function_points", 6, _make_points(), 4294967294, COLOR_A)
 	ok(_active_ids(plane).size() == 1, "tick 超过 u32 ⇒ 夹到 u32::MAX（仍能判在场）")
 
+func _check_unsigned_ids(plane: Control) -> void:
+	plane.call("clear_function_points")
+	plane.call("set_fractional_tick", 12.0)
+	plane.call("feed_functions")
+	var keys := PackedInt64Array([0, 0x80000000, 0xffffffff])
+	for id in keys:
+		ok(int(plane.call("set_function_points", id, _make_points(), 10, COLOR_A)) == TOTAL,
+			"编号 %d 可注入轨迹" % id)
+	for invalid_id in [-1, 0x100000000]:
+		ok(int(plane.call("set_function_points", invalid_id, _make_points(), 20, COLOR_A)) == -1,
+			"编号 %d 不会截断或覆盖有效轨迹" % invalid_id)
+	var ids := _active_ids(plane)
+	ids.sort()
+	ok(ids == keys, "0 和两个高位编号在活动表中保持原值")
+	ok(int(plane.call("feed_functions")) == 3 * 60, "三条轨迹各追加 60 点")
+	for id in keys:
+		ok(int(plane.call("point_count", id)) == 60, "线条 %d 的点数可按原编号读取" % id)
+	plane.call("set_fractional_tick", 74.0)
+	plane.call("feed_functions")
+	ok(int(plane.call("line_count")) == 0, "淡出结束后高位编号的线条也被移除")
+
 func _initialize() -> void:
 	print("=== GraphwarPlane 曲线喂点验收（docs/16-client.md §41）")
 	var plane := _check_surface()
@@ -377,6 +398,7 @@ func _initialize() -> void:
 		_check_window(c)
 		_check_two_players(c)
 		_check_edges(c)
+		_check_unsigned_ids(c)
 		c.queue_free()
 		await process_frame
 	await _check_in_tree()

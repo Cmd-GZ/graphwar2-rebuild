@@ -839,7 +839,9 @@ mod("axis_drawer.rs", "other", ("src/axis_drawer.rs",), "观测",
 mod("obstacle_drawer.rs", "other", ("src/obstacle_drawer.rs",), "观测",
     "0x3ee190 由 r8 收矩形。首次整幅构造 LA8，后续裁剪闭区间、只改 alpha 并建新图。原版执行到 Image::create_from_data，见 docs/08 §6")
 mod("function_drawer.rs", "other", ("src/function_drawer.rs",), "观测",
-    "5 方法（x86 落 4，唯一锚 0x498c70 = update_function）。**自己不画图元**：持 HashMap<i32(player id), (Gd<Line2D>, 已写入点数)>，GraphwarPlane::init 建 3 个并 add_child；update_function 仅在 new_len > 已写入数时，对 points[written..new_len] 逐点 Line2D::add_point（16B/点，两个 f64）=> **增量追加，不是整条重画**；变短时一点不加（docs/16 §36）")
+    "Linux 5 个独立方法中只有 update_function（0x498c70）有源码行号。GraphwarPlane 内嵌 1 个绘制器，按需创建 Line2D。"
+    "HashMap<u32, FunctionData> 保存节点、颜色与已写点数，仅追加新增点。draw（0x4993c0）绘制彗头圆。"
+    "已有线条按键表顺序收集和删除，见 docs/06 §213、tools/line_collector.py。")
 mod("button_manager.rs", "other", ("src/button_manager.rs",), "观测",
     "0x3a2e10 是根节点 ready，内联 ButtonManager::new。0x3aaca0 收集全树按钮，0x3aae60/0x3b70b0 是同一订阅的 FnMut/FnOnce 入口（docs/16 §32.2）")
 mod("function_button_manager.rs", "other", ("src/function_button_manager.rs",), "观测",

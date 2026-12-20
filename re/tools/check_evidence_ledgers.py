@@ -20,7 +20,7 @@ xrefs + Capstone-verified RIP-relative LEA code refs):
    - Non-dash `hard` addresses lie inside `[linux, end)`.
 4. Three-table cross-linkage (`global_triage.tsv` <-> `triage_248_audit.tsv` <->
    `global_triage_entries.tsv`):
-   - The 248 historical starts partition into 242 current candidates, three
+   - The 248 historical starts partition into 241 current candidates, four
      library specializations and three promoted game functions.
    - All 3 promoted game functions appear in `global_triage_entries.tsv` (132) and are
      classified `implemented / entry:no-loc / L6-entry` in `global_triage.tsv`;
@@ -65,15 +65,16 @@ POSITIVE_LEA_CALLER = 0x454770
 
 EXPECTED_PROMOTED_GAME_FNS = {0x4581D0, 0x4F8770, 0x501D50}
 TRAJECTORY_COLLECTORS = {
-    0x3BE540: "GraphwarFunctionManager::get_active_functions_on_tick",
-    0x3BF620: "GraphwarFunctionManager::get_active_functions_on_tick_no_fade",
+    0x3BE540: ("GraphwarFunctionManager::get_active_functions_on_tick", "tools/function_collectors.py"),
+    0x3BF620: ("GraphwarFunctionManager::get_active_functions_on_tick_no_fade", "tools/function_collectors.py"),
+    0x3BF010: ("FunctionDrawer::get_all_functions", "tools/line_collector.py"),
 }
 CONFIRMED_LIBRARY_STARTS = {0x47E180, *TRAJECTORY_COLLECTORS}
 EXPECTED_C08_ROWS = 261
 EXPECTED_T248_ROWS = 248
 EXPECTED_GTE_ROWS = 132
 EXPECTED_GT_ROWS = 13263
-EXPECTED_GT_REAL_MISSING = 242
+EXPECTED_GT_REAL_MISSING = 241
 EXPECTED_CPH_COUNTS = {
     "target-2.0.60-standalone": 2,
     "target-2.0.60-confirmed-inline": 1,
@@ -637,11 +638,11 @@ def validate_three_table_linkage(
         errors.append(f"Unexpected L6-collect starts: {sorted(hex(a) for a in collectors ^ expected)}")
     for addr in expected:
         row = gt_by_addr.get(addr, {})
-        source = "tools/function_collectors.py" if addr in TRAJECTORY_COLLECTORS else "fixtures/owner_queries.tsv"
+        owner, source = TRAJECTORY_COLLECTORS.get(addr, (None, "fixtures/owner_queries.tsv"))
         if (row.get("name") != "alloc::vec::spec_from_iter_nested::SpecFromIterNested::from_iter"
                 or row.get("cls") != "na:std-mono" or row.get("sub") != "spec-from-iter"
                 or source not in row.get("evid", "")
-                or (addr in TRAJECTORY_COLLECTORS and TRAJECTORY_COLLECTORS[addr] + " 的" not in row.get("evid", ""))):
+                or (owner and owner + " 的" not in row.get("evid", ""))):
             errors.append(f"3-table linkage mismatch: incorrect collector identity at {addr:#x}")
 
     if gt_real_missing & CONFIRMED_LIBRARY_STARTS:

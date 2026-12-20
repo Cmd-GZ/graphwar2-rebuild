@@ -524,7 +524,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ### 23.7 落码清单
 
-- 〔观测〕实际场景执行 `src/graphwar_plane.rs` 的 `GraphwarPlane`。`GraphwarPlaneCore` 和 `PlaneHost` 用于离线核对，[测试](../tests/plane_drawers_slice2_truth.rs)不经过 Godot 节点。开发版手动刷新入口位于[诊断脚本](../scaffold/graphwar_plane_diagnostics.rs)。注册及回调地址见[注册表](../fixtures/gdext_registration.tsv)和[绘制回调](../fixtures/drawer_callbacks.tsv)。
+- 〔观测〕实际场景执行 `src/graphwar_plane.rs` 的 `GraphwarPlane`。[棋盘模型](../scaffold/graphwar_plane_model.rs) 中的 `GraphwarPlaneCore`、`PlaneHost` 和[曲线模型](../scaffold/function_drawer_model.rs) 用于离线核对，[测试](../tests/plane_drawers_slice2_truth.rs)不经过 Godot 节点。开发版手动刷新入口位于[诊断脚本](../scaffold/graphwar_plane_diagnostics.rs)。注册及回调地址见[注册表](../fixtures/gdext_registration.tsv)和[绘制回调](../fixtures/drawer_callbacks.tsv)。
 - **〔Wave 4 Slice 2 活体切换〕**：`GraphwarPlane`（5 绘制器 + `GwTargetSet`）与 `GraphwarFunctionInput`（43 项折字表、死键 `^`、`OffsetLabel`/`FxTextureButton` 同步、C-07 零上下键）已全量活体挂载至 `play_screen.tscn` 与 `GraphwarRootNode`，删除 **5 个文件共 644 行**（`play/{function_input.gd 264 + .uid, keyboard_input.gd 80}`、`game/{effect_layer.gd 151, target_set.gd 149}`），`play_screen.gd` 由 3,772 行精简至 **3,407 行（−365 行，总计 −1,009 行 GDScript，零命令式画布绘制残留）**；13 项 Godot 无头检查 **1,926/0** 与三轴回放 `647/647/647` 全过。Xvfb 1920×1160 对原版 Linux 2.0.60（`--rendering-driver opengl3`）实测：
 
 | 画面 | L1 / L2 | 掩膜像素差（占比） | 原始像素差（占比） | 备注 |
@@ -1576,7 +1576,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 〔观测〕Linux `GraphwarPlane::draw` 在 `0x4b61e5..0x4b62e2` 依次向当前客户端查询函数、士兵、颜色和时钟模块。四个单态化入口为 `0x46bb90`、`0x46a770`、`0x46b5d0`、`0x46aa50`。`0x4b6317` 读整数刻，`0x4b631a` 调 `0x519530` 读小数刻。整数刻决定是否还在场，小数刻决定本帧应显示几个点。淡出期仍然在场，详见 §88。
 
-〔观测〕`0x4b6339` 取得活跃 ID。`0x4b6354..0x4b63a2` 从棋盘 `+0x80` 的绘制器收集已有线条的键。`0x3bf010` 按 48 字节桶读出每个四字节 ID。逐个比对后，`0x4b6418` 调 `0x498b70` 释放退出集合的线。这样即使管理器刚刚删掉某条记录，棋盘仍能找到对应的旧线。断开时 `0x4b6b26` 调 `0x4971e0` 清表并保留容量。Windows 2.0.60 COFF 符号与 macOS 闭包路径确认这两个方法名分别为 `FunctionDrawer::get_all_functions` 与 `FunctionDrawer::clear_functions`〔观测〕。
+〔观测〕`0x4b6339` 取得活跃 ID。`0x4b6354..0x4b63a2` 从棋盘 `+0x80` 的绘制器收集已有线条的键。`0x3bf010` 从 48 字节桶按遍历顺序取出 `u32` 键。Mac 双架构均保留 `Keys<u32, FunctionData>` 类型，见[编号和删除顺序的验证](06-verification.md#213-已有曲线的编号和删除顺序)。逐个比对后，`0x4b6418` 调 `0x498b70` 释放退出集合的线。这样即使管理器刚刚删掉某条记录，棋盘仍能找到对应的旧线。断开时 `0x4b6b26` 调 `0x4971e0` 清表并保留容量。Windows 2.0.60 COFF 符号与 macOS 闭包路径确认这两个方法名分别为 `FunctionDrawer::get_all_functions` 与 `FunctionDrawer::clear_functions`〔观测〕。
 
 〔观测〕更新每条曲线时，`0x4b6590` 取锁，`0x4b66e9..0x4b66f9` 读取原始点列的指针和长度。`0x4b6842..0x4b69d1` 经士兵查所属玩家，再查玩家颜色。缺少任一记录时取红色（`0x0000ff`，低字节是红）。`0x4b69ec` 传入完整的 f64 切片与独立的显示长度，`0x498fab` 只追加新增点。随后 `0x4b69fe` 经槽 `0x9bbd08` 调 `0x455a40` 算透明度，`0x4b6a0e` 调 `0x4992b0` 写回。
 

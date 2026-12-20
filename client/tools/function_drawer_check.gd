@@ -283,7 +283,7 @@ func _check_transform(drawer: Object) -> void:
 		ok(line.get_point_count() == 10, "update_transform 不动点（还是 10 个）")
 
 # ---------------------------------------------------------------------------
-# 6. 边界：空数组会建节点；超 i32 的 id 被拒
+# 6. 边界：空数组会建节点；超 u32 的 id 被拒
 # ---------------------------------------------------------------------------
 
 func _check_edges(drawer: Object) -> void:
@@ -300,12 +300,27 @@ func _check_edges(drawer: Object) -> void:
 	var huge := 1 << 40
 	var before: int = int(drawer.call("rejected_call_total"))
 	ok(int(drawer.call("update_function", huge, _make_points(0.0, 3), PACKED_COLOR)) == -1,
-		"player_id 超出 i32 ⇒ update_function 返回 -1")
+		"player_id 超出 u32 ⇒ update_function 返回 -1")
 	ok(is_equal_approx(float(drawer.call("update_function_fade", huge, 0.5)), -1.0),
-		"player_id 超出 i32 ⇒ update_function_fade 返回 -1.0")
+		"player_id 超出 u32 ⇒ update_function_fade 返回 -1.0")
 	ok(bool(drawer.call("remove_function", huge)) == false,
-		"player_id 超出 i32 ⇒ remove_function 返回 false")
+		"player_id 超出 u32 ⇒ remove_function 返回 false")
 	ok(int(drawer.call("rejected_call_total")) == before + 3, "三次越界都被计入 rejected")
+	var short_line := _make_points(0.0, 3)
+	for id in [0x80000000, 0xffffffff]:
+		ok(int(drawer.call("update_function", id, short_line, PACKED_COLOR)) == 3,
+			"高位编号 %d 能创建曲线" % id)
+		ok(int(drawer.call("written", id)) == 3, "编号 %d 已写入 3 个点" % id)
+		ok(is_equal_approx(float(drawer.call("update_function_fade", id, 0.25)), 0.25),
+			"高位编号 %d 可单独更新透明度" % id)
+	ok(int(drawer.call("line_instance_id", 0x80000000)) != int(drawer.call("line_instance_id", 0xffffffff)),
+		"两个高位编号分别拥有独立的 Line2D")
+	for invalid_id in [-1, 0x100000000]:
+		ok(int(drawer.call("update_function", invalid_id, short_line, PACKED_COLOR)) == -1,
+			"拒绝有符号别名或截断编号 %d" % invalid_id)
+		ok(not bool(drawer.call("remove_function", invalid_id)), "越界编号不能删除已有线条")
+	for id in [0xffffffff, 0x80000000]:
+		ok(bool(drawer.call("remove_function", id)), "高位编号 %d 可按原值删除" % id)
 	await process_frame
 	ok(_count_lines(c) == 2, "删掉空线、拒绝越界之后线条数仍是 2（实际 %d）"
 		% _count_lines(c))

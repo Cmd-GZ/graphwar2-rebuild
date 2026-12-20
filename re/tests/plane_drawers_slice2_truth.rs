@@ -855,6 +855,65 @@ fn plane_draw_without_client_matches_linux_after_clear_and_reuse() {
 // 2. FunctionDrawer::draw (0x4993c0 / Win 0x15c030 / arm64 0x3911b4) 真值
 // ===========================================================================
 
+#[test]
+fn line_reconciliation_frees_the_right_handles_in_bucket_order() {
+    #[derive(serde::Deserialize)]
+    struct Run {
+        extra: Vec<u32>,
+        active: Vec<u32>,
+        frames: Vec<Frame>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Frame {
+        tick: u32,
+        keys: Vec<u32>,
+        removed: Vec<u32>,
+        freed: Vec<u64>,
+        kept: Vec<u32>,
+    }
+
+    let corpus = include_str!("../fixtures/line_collector.jsonl");
+    assert_eq!(corpus.lines().count(), 2);
+    for line in corpus.lines() {
+        let run: Run = serde_json::from_str(line).unwrap();
+        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        let modules = gw2_rebuild::graphwar_remote_event_handler::assemble_remote_modules(queue);
+        let functions = modules.borrow().get_module::<GraphwarFunctionManager>().unwrap();
+        let mut manager = functions.borrow_mut();
+        let mut drawer = FunctionDrawerCore::new();
+        let mut host = RecordingFunctionHost { next_handle: 23, ..Default::default() };
+        for &id in std::iter::once(&210).chain(&run.extra) {
+            drawer.update_function(id, &[(1., -3.)], usize::from(id == 210), 0xff00ff, &mut host);
+        }
+        for id in run.active {
+            manager.set_function(id, "raw", Some("x"));
+            manager.set_function_points(id, Some(vec![(0., 0.); 214]));
+            manager.set_function_active_tick(id, Some(100));
+        }
+        assert_eq!(run.frames.len(), 3);
+        for frame in run.frames {
+            // Translate the native key-to-handle pairs to this process's RandomState.
+            let order = drawer.get_all_functions();
+            assert_eq!(order.len(), frame.keys.len());
+            assert!(order.iter().all(|key| frame.keys.contains(key)));
+            assert_eq!(frame.removed.len(), frame.freed.len());
+            let expected: Vec<_> = order.iter().filter_map(|id| {
+                frame.removed.iter().position(|key| key == id).map(|i| frame.freed[i])
+            }).collect();
+            host.freed.clear();
+            drawer.sync_from_function_manager(
+                &manager, &SoldierTable::default(), &GraphwarColorManager::default(),
+                frame.tick, f64::from(frame.tick) + 0.25, &mut host,
+            );
+            assert_eq!(host.freed, expected);
+            assert_eq!(drawer.line_count(), frame.kept.len());
+            for id in frame.kept {
+                assert_eq!(drawer.written_points(id), Some(37));
+            }
+        }
+    }
+}
+
 /// tools/function_drawer_oracle.py 用一个持续存在的原版表记录五个入口的引擎调用。
 #[test]
 fn function_drawer_matches_linux_engine_calls() {

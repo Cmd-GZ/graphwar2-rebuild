@@ -136,6 +136,18 @@ class GlobalEntryChecks(unittest.TestCase):
             with mock.patch.dict(table, {pc: []}), self.assertRaises(ValueError):
                 gt.function_collectors.linux_sites(self.ctx)
 
+    def test_line_collector(self):
+        row = self.rows[0x3bf010]
+        self.assertEqual((row["cls"], row["layer"]), (gt.CLS_STD, "L6-collect"))
+        self.assertIn("FunctionDrawer::get_all_functions 的", row["evid"])
+        gt.line_collector.verify_site(self.ctx)
+        with mock.patch.object(gt.line_collector, "DIGEST", "0" * 64), self.assertRaises(ValueError):
+            gt.line_collector.verify_site(self.ctx)
+        calls = self.ctx.index()[0]
+        for pc in [0x3bf010, 0x498b70]:
+            with mock.patch.dict(calls, {pc: []}), self.assertRaises(ValueError):
+                gt.line_collector.verify_site(self.ctx)
+
     def test_retain_specializations(self):
         entries = gt.read_tsv(gt.retain_sites.OUT, False)
         actual = gt.retain_entries(self.ctx, self.starts, self.cov, entries)

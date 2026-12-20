@@ -41,7 +41,7 @@ struct PlaneDiagnostics {
     resized_calls: i64,
     flushed_total: i64,
     dirty_redraws: i64,
-    probe_functions: Option<BTreeMap<i32, FunctionEntry>>,
+    probe_functions: Option<BTreeMap<u32, FunctionEntry>>,
     tick_source: GraphwarTickHandler,
     probe_time: bool,
     transform_total: i64,
@@ -138,9 +138,6 @@ impl GraphwarPlane {
                 client.get_module::<GraphwarFunctionManager>()
                     .borrow()
                     .get_active_functions_on_tick(tick)
-                    .into_iter()
-                    .map(|id| id as i32)
-                    .collect()
             } else {
                 self.diag_probe_visible_ids(tick)
             };
@@ -263,16 +260,12 @@ impl GraphwarPlane {
             .filter(|_| self.diag_get_game_client_present())
     }
 
-    fn visible_ids(&self, tick: u32) -> Vec<i32> {
+    fn visible_ids(&self, tick: u32) -> Vec<u32> {
         let Some(manager) = self.function_manager() else {
             return self.diag_probe_visible_ids(tick);
         };
         let manager = manager.borrow();
-        manager
-            .get_active_functions_on_tick(tick)
-            .into_iter()
-            .map(|id| id as i32)
-            .collect()
+        manager.get_active_functions_on_tick(tick)
     }
 
     fn feed_functions(&mut self) -> i64 {
@@ -342,7 +335,7 @@ impl GraphwarPlane {
         })
     }
 
-    fn diag_probe_visible_ids(&self, tick: u32) -> Vec<i32> {
+    fn diag_probe_visible_ids(&self, tick: u32) -> Vec<u32> {
         let key = self.diag_key();
         PLANE_DIAG.with(|map| {
             map.borrow()
@@ -392,7 +385,7 @@ impl GraphwarPlane {
         let (tick, ftick) = self.frame_ticks();
         let active = self.visible_ids(tick);
         self.retain_lines(&active);
-        let entries: Vec<(i32, FunctionEntry)> = PLANE_DIAG.with(|map| {
+        let entries: Vec<(u32, FunctionEntry)> = PLANE_DIAG.with(|map| {
             let map = map.borrow();
             let Some(table) = map.get(&key).and_then(|d| d.probe_functions.as_ref()) else {
                 return Vec::new();
@@ -473,7 +466,7 @@ impl GraphwarPlane {
     fn has_revealing_function(&self) -> bool {
         let (tick, ftick) = self.frame_ticks();
         let tick = i64::from(tick);
-        let pending = |id: i32, start, len| {
+        let pending = |id: u32, start, len| {
             let written = self.function_drawer.written(id).unwrap_or(0);
             is_active_function(tick, start, len) && revealed_points(ftick, start, len) > written
         };
@@ -482,7 +475,7 @@ impl GraphwarPlane {
             let data = functions.data.lock().expect("function data mutex poisoned");
             return data.functions.iter().any(|(&id, state)| {
                 matches!((state.active_tick, &state.points), (Some(start), Some(points))
-                    if pending(id as i32, i64::from(start), points.len()))
+                    if pending(id, i64::from(start), points.len()))
             });
         }
         let key = self.diag_key();
@@ -593,7 +586,7 @@ impl GraphwarPlane {
 
     #[func]
     pub fn curve_points(&self, player_id: i64) -> PackedVector2Array {
-        i32::try_from(player_id)
+        u32::try_from(player_id)
             .ok()
             .and_then(|id| self.function_drawer.line(id))
             .map(|line| line.get_points())
@@ -848,8 +841,8 @@ impl GraphwarPlane {
         active_tick: i64,
         color: i64,
     ) -> i64 {
-        let Ok(id) = i32::try_from(player_id) else {
-            godot_warn!("GraphwarPlane::set_function_points player_id {player_id} 超出 i32");
+        let Ok(id) = u32::try_from(player_id) else {
+            godot_warn!("GraphwarPlane::set_function_points player_id {player_id} 超出 u32");
             return -1;
         };
         let flat = points.as_slice();
@@ -883,8 +876,8 @@ impl GraphwarPlane {
     /// 原版 `GraphwarFunctionManager::set_function_active_tick`（x86 **`0x456b80`**）。
     #[func]
     fn set_function_active_tick(&mut self, player_id: i64, active_tick: i64) -> i64 {
-        let Ok(id) = i32::try_from(player_id) else {
-            godot_warn!("GraphwarPlane::set_function_active_tick player_id {player_id} 超出 i32");
+        let Ok(id) = u32::try_from(player_id) else {
+            godot_warn!("GraphwarPlane::set_function_active_tick player_id {player_id} 超出 u32");
             return -1;
         };
         let key = self.diag_key();
@@ -921,8 +914,11 @@ impl GraphwarPlane {
     }
 
     #[func]
-    fn active_function_ids(&self) -> PackedInt32Array {
-        PackedInt32Array::from(self.visible_ids(self.frame_ticks().0).as_slice())
+    fn active_function_ids(&self) -> PackedInt64Array {
+        self.visible_ids(self.frame_ticks().0)
+            .into_iter()
+            .map(i64::from)
+            .collect()
     }
 
     /// 存着几条函数。
@@ -953,7 +949,7 @@ impl GraphwarPlane {
                 .and_then(|id| data.get_function_points(id))
                 .map_or(-1, |points| points.len() as i64);
         }
-        let Ok(id) = i32::try_from(player_id) else {
+        let Ok(id) = u32::try_from(player_id) else {
             return -1;
         };
         let key = self.diag_key();
@@ -989,7 +985,7 @@ impl GraphwarPlane {
     /// 某条函数的 `active_tick` 被 `set_function_active_tick` 改过几次。
     #[func]
     fn function_active_tick_writes(&self, player_id: i64) -> i64 {
-        let Ok(id) = i32::try_from(player_id) else {
+        let Ok(id) = u32::try_from(player_id) else {
             return -1;
         };
         let key = self.diag_key();
@@ -1010,7 +1006,7 @@ impl GraphwarPlane {
                 .and_then(|id| manager.borrow().get_function_active_tick(id))
                 .map_or(-1, i64::from);
         }
-        let Ok(id) = i32::try_from(player_id) else {
+        let Ok(id) = u32::try_from(player_id) else {
             return -1;
         };
         let key = self.diag_key();

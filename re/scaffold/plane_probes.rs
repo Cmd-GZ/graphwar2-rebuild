@@ -90,7 +90,7 @@ impl GraphwarPlane {
     #[func]
     fn update_function(&mut self, player_id: i64, points: PackedVector2Array, color: i64) -> i64 {
         let key = self.diag_key();
-        let Ok(id) = i32::try_from(player_id) else {
+        let Ok(id) = u32::try_from(player_id) else {
             PLANE_PROBES.with(|map| {
                 map.borrow_mut().entry(key).or_default().rejected += 1;
             });
@@ -117,7 +117,7 @@ impl GraphwarPlane {
     #[func]
     fn remove_function(&mut self, player_id: i64) -> bool {
         let removed =
-            i32::try_from(player_id).is_ok_and(|id| self.function_drawer.remove_function(id));
+            u32::try_from(player_id).is_ok_and(|id| self.function_drawer.remove_function(id));
         let key = self.diag_key();
         PLANE_PROBES.with(|map| {
             let mut map = map.borrow_mut();
@@ -130,7 +130,7 @@ impl GraphwarPlane {
 
     #[func]
     fn update_function_fade(&mut self, player_id: i64, alpha: f64) -> f64 {
-        let result = i32::try_from(player_id)
+        let result = u32::try_from(player_id)
             .ok()
             .and_then(|id| self.function_drawer.update_function_fade(id, alpha));
         let key = self.diag_key();
@@ -160,7 +160,7 @@ impl GraphwarPlane {
 
     #[func]
     pub(crate) fn point_count(&self, player_id: i64) -> i64 {
-        i32::try_from(player_id)
+        u32::try_from(player_id)
             .ok()
             .and_then(|id| self.function_drawer.line(id))
             .map_or(-1, |line| i64::from(line.get_point_count()))
@@ -168,7 +168,7 @@ impl GraphwarPlane {
 
     #[func]
     fn line_instance_id(&self, player_id: i64) -> i64 {
-        i32::try_from(player_id)
+        u32::try_from(player_id)
             .ok()
             .and_then(|id| self.function_drawer.line(id))
             .map_or(-1, |line| line.instance_id().to_i64())
@@ -176,7 +176,7 @@ impl GraphwarPlane {
 
     #[func]
     fn written(&self, player_id: i64) -> i64 {
-        i32::try_from(player_id)
+        u32::try_from(player_id)
             .ok()
             .and_then(|id| self.function_drawer.written(id))
             .map_or(-1, |n| n as i64)
@@ -184,7 +184,7 @@ impl GraphwarPlane {
 
     #[func]
     fn stored_alpha(&self, player_id: i64) -> f64 {
-        i32::try_from(player_id)
+        u32::try_from(player_id)
             .ok()
             .and_then(|id| self.function_drawer.alpha(id))
             .map_or(-1.0, f64::from)
