@@ -186,6 +186,11 @@ impl GraphwarReplayPlayer {
         self.inject_events(from, self.tick.wrapping_add(1), target);
     }
 
+    /// Toggles the pause state of the target's tick clock.
+    pub fn toggle_pause<T: ReplayInjectTarget>(&self, target: &mut T) {
+        target.toggle_tick_clock();
+    }
+
     /// Freezes the tick clock if it is currently running.
     pub fn pause<T: ReplayInjectTarget>(&self, target: &mut T) {
         self.freeze_tick_clock_if_running(target);
@@ -194,11 +199,6 @@ impl GraphwarReplayPlayer {
     /// Returns `true` when the tick handler's freeze timestamp is active.
     pub fn is_paused<T: ReplayInjectTarget>(&self, target: &T) -> bool {
         target.tick_handler_base_nanos() != crate::graphwar_tick_handler::NANOS_PER_SECOND
-    }
-
-    /// Toggles the pause state of the target's tick clock.
-    pub fn toggle_pause<T: ReplayInjectTarget>(&self, target: &mut T) {
-        target.toggle_tick_clock();
     }
 
     fn freeze_tick_clock_if_running<T: ReplayInjectTarget>(&self, target: &mut T) {

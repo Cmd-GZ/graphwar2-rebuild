@@ -84,6 +84,8 @@ pub struct GraphwarModuleContainer {
 
 > 〔观测〕[文件内顺序表](../fixtures/file_structure.tsv) 以 `panic::Location` 的最早锚点排序。按 S/W 主口径，21 个模块中可比较的 136 个相邻对有 130 对一致。其余 6 对的行号跨度均重叠，能否据此确定源码先后仍未知。并列处理和旧数字的差别见[验证 §157](06-verification.md#157-文件内顺序检查的并列与交叠)。
 
+> 〔观测〕[具名方法的跨平台检查](06-verification.md#208-同一类型内的独立行号区间)按同一类型取全部方法对。268 个方法提供 847 对互不重叠的本文件区间，另有 212 对起始行相同或区间重叠。样本和上表取法不同，勿相加。
+
 ## 6. 归属表外 12,736 个起点的跨构建匹配结论
 
 Linux `.so` 的 13,263 个 `.text` 起点中，12,736 个未进 527 行项目行号归属表。切段会把行号与入口分开，完整函数仍可能引用项目行号。独立入口与候选的区分见[统计口径](00-status.md#21-函数级进度)。项目已系统评估了多种跨构建匹配方法（工具 `tools/callgraph_fingerprint.py`、`tools/hybrid_names.py`，台账 `fixtures/callgraph_fingerprint.tsv`、`fixtures/hybrid_names.tsv`），核心结论如下：

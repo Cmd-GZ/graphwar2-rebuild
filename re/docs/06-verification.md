@@ -6227,3 +6227,33 @@ unshare --user --map-root-user --net bash -ec '
 python3 re/tools/test_audio_frame_scene.py
 cargo test --offline --test denom_rest_p4 audio_
 ```
+
+## 208. 同一类型内的独立行号区间
+
+〔观测〕[具名方法检查](../tools/named_method_order.py)扫描复原端 82 个模块，入口依据为[跨平台索引](../fixtures/name_to_addr_v2.tsv)的 312 个 `outer`。§157 按文件取相邻对，§164 专查旧样本里发生逆序的重叠区间。本节另按同一模块和类型取所有方法对，三者不相加。
+
+- 37 个入口没有明确类型或包含嵌套名，2 个首锚在别的文件（`GraphwarBackend::button_pressed`、`GraphwarPlane::init`）。3 个缺唯一 Android 同名目标（`GraphwarTargetManager::send_all_info_events`、`GraphwarTeamManager::get_most_empty_team`、`ServerBrokerRequestConnectionClient::new`）。
+- `MathFunction::remove_offset` 的 `0x4eb86a` 在 `0x4eb830..0x4eb920` 内。`to_string_recursive` 的 `0x4eccb3` 在 `0x4ec160..0x4ed66e` 内。这两处未用作独立 Linux FDE 起点。
+- 其余 268 个方法来自 60 个模块、63 个类型。按 Linux FDE 和 Android 同名符号范围分别取本文件的 `panic::Location` 行列集合，逐项相等。还要求复原端同文件、同类型、同方法的函数体唯一，所在行等于 F1 实际落点。覆盖表的文件候选列表可能只列内联来源，例如 `GraphwarReplayPlayer::toggle_pause`。
+- 〔观测〕Windows 2.0.60 以 COFF 同名符号及 `.pdata` 独立核对，263 个集合一致。四个方法在这次查找中没有对应符号（特效和服务端连接处理器的 `tick`，函数管理器的两个活动列表查询）。`GraphwarTargetManager::new` 缺少另两端的 `35:24`。
+
+〔观测〕共 1,059 对。最早行相同 13 对，最早行不同但跨度重叠 199 对，均保留未判。其余 847 对中，834 对的两个方法还有 Windows 同样的行列集合。`c4c12639` 在以下四个类型中有 12 对逆序，全部具备三端证据。表中数字为原版行号。
+
+| 类型 | 参与逆序的方法及行号，按原版最早行排列 | 逆序对 |
+|---|---|---:|
+| `GraphwarBackend` | `process` 79–93、`start_client_to_replay` 173、`subscribe_to_event` 344、`resubscribe_to_events` 350 | 5 |
+| `GraphwarClientConnectionHandler` | `get_connection_state` 161、`tick` 190–206、`handle_connected_to_server` 249、`forward_event` 255 | 4 |
+| `GraphwarLanBroadcasterV6` | `process` 86、`set_room_info` 141 | 1 |
+| `GraphwarReplayPlayer` | `toggle_pause` 244、`pause` 249–250、`is_paused` 256 | 2 |
+
+〔推断〕按这些锚点整理函数次序。原版声明行本身仍未知，跨平台共同内联也会带入同样的行号。〔观测〕调整前后 268 个方法的原版证据和排除项完全相同，847 对中逆序降至 0。〔逐位〕四个文件各自的代码行多重集不变，扫描到的 84、16、23、25 个带函数体定义均能在调整前找到出现次数相同的原文字节。不能据此判断其他函数的次序、行为或全项目完成度。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/named_method_order.py --json
+python3 re/tools/test_named_method_order.py
+for t in backend_frame backend_lan backend_subscription client_connection lan_entry lan_lifetime replay_player
+do
+  "$P" "re/tools/${t}_oracle.py" --check
+done
+```

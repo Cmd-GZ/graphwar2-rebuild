@@ -134,6 +134,54 @@ impl GraphwarBackend {
         }
     }
 
+    /// Advance the replay before the client. Publish the resulting setup state
+    /// before polling LAN and the broker, even if no new room is available.
+    pub fn process(
+        &mut self,
+        replay_frame: impl FnOnce(
+            &mut crate::graphwar_replay_player::GraphwarReplayPlayer,
+            &mut GraphwarGameClient,
+        ),
+        client_frame: impl FnOnce(&mut GraphwarGameClient, bool),
+    ) {
+        use crate::graphwar_game_state_manager::{GraphwarGameState, GraphwarGameStateManager};
+        use crate::graphwar_mode_manager::GraphwarModeManager;
+        use crate::graphwar_player_manager::GraphwarPlayerManager;
+        use crate::graphwar_turn_manager::TurnManager;
+
+        if let Some(client) = &mut self.client {
+            if let Some(player) = &mut self.replay {
+                replay_frame(player, client);
+            }
+            client_frame(client, self.replay.is_some());
+        }
+        if let (Some(lan), Some(server), Some(client)) =
+            (&mut self.lan_broadcaster, &mut self.server, &self.client)
+        {
+            let state = client.get_module::<GraphwarGameStateManager>();
+            if state.borrow().game_state() == GraphwarGameState::Setup {
+                let modes = client.get_module::<GraphwarModeManager>();
+                let turns = client.get_module::<TurnManager>();
+                let players = client.get_module::<GraphwarPlayerManager>();
+                // The exclusive borrow covers only the room name copy.
+                let name = state.borrow_mut().game_name.clone();
+                let locked = state.borrow().lock;
+                let count = players.borrow().len() as u32;
+                if let Some(port) = server.get_server_port() {
+                    let axis = modes.borrow().axis_mode;
+                    let function = modes.borrow().function_mode;
+                    let turn = turns.borrow().get_turn_mode();
+                    let time = modes.borrow().time_mode;
+                    lan.set_room_info(
+                        name, GraphwarGameState::Setup, count, port, axis, function, turn, time, locked,
+                    );
+                }
+            }
+        }
+        self.process_lan(None);
+        self.process_broker();
+    }
+
     // Dev diagnostics live in a sidecar table gated out of `player-build`.
     /// Returns `(subscription_id, event_name)` pairs sorted by ID for inspection.
     pub fn subscription_names(&self) -> Vec<(u32, String)> {
@@ -145,24 +193,6 @@ impl GraphwarBackend {
             .collect::<Vec<_>>();
         names.sort_unstable_by_key(|v| v.0);
         names
-    }
-
-    /// Allocates a subscription ID, records `(name, callback)` in `self.subscriptions`, and attaches a proxy to `self.client` if active.
-    pub fn subscribe_to_event(
-        &mut self,
-        name: &str,
-        callback: impl FnMut(&GraphwarEvent) + 'static,
-    ) -> bool {
-        let id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
-        self.subscriptions
-            .borrow_mut()
-            .insert(id, (name.to_owned(), Box::new(callback)));
-        Self::subscribe_to_event_with_id(
-            Rc::clone(&self.subscriptions),
-            self.client.as_mut(),
-            name,
-            id,
-        )
     }
 
     /// Waits for local players on the active client, then configures `level` on the embedded server.
@@ -208,6 +238,20 @@ impl GraphwarBackend {
         let mut server = GraphwarGameServer::new(port, false);
         server.start();
         self.server = Some(server);
+    }
+
+    /// Initializes an offline client and replay player for `events`, re-subscribes UI listeners, and advances to the first checkpoint.
+    pub fn start_client_to_replay<'a, T: ReplayInjectTarget>(
+        &'a mut self,
+        events: Vec<crate::graphwar_game_recorder::EventInfo>,
+        attach: impl FnOnce(&'a mut GraphwarGameClient) -> T,
+    ) {
+        let client = GraphwarGameClient::new(None, Some(self.player_config.clone()));
+        let replay = crate::graphwar_replay_player::GraphwarReplayPlayer::new(events);
+        self.client = Some(client);
+        self.replay = Some(replay);
+        self.resubscribe_to_events();
+        self.go_to_next_replay_checkpoint(attach);
     }
 
     /// Returns the first clip checkpoint strictly greater than `current`, or `None` if no replay player is active.
@@ -514,6 +558,24 @@ impl GraphwarBackend {
         }
     }
 
+    /// Allocates a subscription ID, records `(name, callback)` in `self.subscriptions`, and attaches a proxy to `self.client` if active.
+    pub fn subscribe_to_event(
+        &mut self,
+        name: &str,
+        callback: impl FnMut(&GraphwarEvent) + 'static,
+    ) -> bool {
+        let id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
+        self.subscriptions
+            .borrow_mut()
+            .insert(id, (name.to_owned(), Box::new(callback)));
+        Self::subscribe_to_event_with_id(
+            Rc::clone(&self.subscriptions),
+            self.client.as_mut(),
+            name,
+            id,
+        )
+    }
+
     /// Re-attaches every subscription in `self.subscriptions` to `self.client`, returning how many were installed.
     pub fn resubscribe_to_events(&mut self) -> usize {
         let mut installed = 0;
@@ -549,68 +611,6 @@ impl GraphwarBackend {
             }),
         );
         true
-    }
-
-    /// Initializes an offline client and replay player for `events`, re-subscribes UI listeners, and advances to the first checkpoint.
-    pub fn start_client_to_replay<'a, T: ReplayInjectTarget>(
-        &'a mut self,
-        events: Vec<crate::graphwar_game_recorder::EventInfo>,
-        attach: impl FnOnce(&'a mut GraphwarGameClient) -> T,
-    ) {
-        let client = GraphwarGameClient::new(None, Some(self.player_config.clone()));
-        let replay = crate::graphwar_replay_player::GraphwarReplayPlayer::new(events);
-        self.client = Some(client);
-        self.replay = Some(replay);
-        self.resubscribe_to_events();
-        self.go_to_next_replay_checkpoint(attach);
-    }
-
-    /// Advance the replay before the client. Publish the resulting setup state
-    /// before polling LAN and the broker, even if no new room is available.
-    pub fn process(
-        &mut self,
-        replay_frame: impl FnOnce(
-            &mut crate::graphwar_replay_player::GraphwarReplayPlayer,
-            &mut GraphwarGameClient,
-        ),
-        client_frame: impl FnOnce(&mut GraphwarGameClient, bool),
-    ) {
-        use crate::graphwar_game_state_manager::{GraphwarGameState, GraphwarGameStateManager};
-        use crate::graphwar_mode_manager::GraphwarModeManager;
-        use crate::graphwar_player_manager::GraphwarPlayerManager;
-        use crate::graphwar_turn_manager::TurnManager;
-
-        if let Some(client) = &mut self.client {
-            if let Some(player) = &mut self.replay {
-                replay_frame(player, client);
-            }
-            client_frame(client, self.replay.is_some());
-        }
-        if let (Some(lan), Some(server), Some(client)) =
-            (&mut self.lan_broadcaster, &mut self.server, &self.client)
-        {
-            let state = client.get_module::<GraphwarGameStateManager>();
-            if state.borrow().game_state() == GraphwarGameState::Setup {
-                let modes = client.get_module::<GraphwarModeManager>();
-                let turns = client.get_module::<TurnManager>();
-                let players = client.get_module::<GraphwarPlayerManager>();
-                // The exclusive borrow covers only the room name copy.
-                let name = state.borrow_mut().game_name.clone();
-                let locked = state.borrow().lock;
-                let count = players.borrow().len() as u32;
-                if let Some(port) = server.get_server_port() {
-                    let axis = modes.borrow().axis_mode;
-                    let function = modes.borrow().function_mode;
-                    let turn = turns.borrow().get_turn_mode();
-                    let time = modes.borrow().time_mode;
-                    lan.set_room_info(
-                        name, GraphwarGameState::Setup, count, port, axis, function, turn, time, locked,
-                    );
-                }
-            }
-        }
-        self.process_lan(None);
-        self.process_broker();
     }
 
     #[cfg(feature = "gdext-bindings")]

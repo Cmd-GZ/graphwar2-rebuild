@@ -262,36 +262,9 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
         *self.state.lock().unwrap() = ConnectionState::Disconnected;
     }
 
-    /// Serializes and writes an outbound request event to the stream, dispatching a local disconnect event on I/O failure.
-    fn forward_event(&mut self, event: &GraphwarEvent) {
-        let mut guard = self.stream.lock().unwrap();
-        let Some(buffer) = guard.as_mut() else { return };
-        if buffer.write_event(event).is_err() {
-            if let Some(connection_id) = self.connection_id {
-                self.dispatch(Self::connection_removed(connection_id));
-            }
-        }
-    }
-
-    fn connection_removed(connection_id: u32) -> GraphwarEvent {
-        GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
-            connection_id,
-            reason: None,
-        })
-    }
-
     /// Reads the current `ConnectionState`.
     pub fn get_connection_state(&self) -> ConnectionState {
         *self.state.lock().unwrap()
-    }
-
-    /// Records the server-assigned `connection_id` from `ConnectedToServer`.
-    pub fn handle_connected_to_server(&mut self, event: &GraphwarEvent) {
-        let GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent { connection_id }) = *event
-        else {
-            panic!("explicit panic");
-        };
-        self.connection_id = Some(connection_id);
     }
 
     /// Handles post-connection state transitions once per attempt and drains all available inbound frames.
@@ -336,6 +309,33 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
                 }
             }
         }
+    }
+
+    /// Records the server-assigned `connection_id` from `ConnectedToServer`.
+    pub fn handle_connected_to_server(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent { connection_id }) = *event
+        else {
+            panic!("explicit panic");
+        };
+        self.connection_id = Some(connection_id);
+    }
+
+    /// Serializes and writes an outbound request event to the stream, dispatching a local disconnect event on I/O failure.
+    fn forward_event(&mut self, event: &GraphwarEvent) {
+        let mut guard = self.stream.lock().unwrap();
+        let Some(buffer) = guard.as_mut() else { return };
+        if buffer.write_event(event).is_err() {
+            if let Some(connection_id) = self.connection_id {
+                self.dispatch(Self::connection_removed(connection_id));
+            }
+        }
+    }
+
+    fn connection_removed(connection_id: u32) -> GraphwarEvent {
+        GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
+            connection_id,
+            reason: None,
+        })
     }
 
     fn dispatch(&self, event: GraphwarEvent) {

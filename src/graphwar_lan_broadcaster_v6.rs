@@ -130,6 +130,50 @@ impl GraphwarLanBroadcasterV6 {
         self.room_info.as_ref()
     }
 
+    /// Polls at most one incoming datagram, prunes expired entries, and sends a due announcement.
+    pub fn process(&mut self) -> LanTickSummary {
+        self.process_with_clock(Instant::now)
+    }
+
+    pub(crate) fn process_with_clock(&mut self, now: impl Fn() -> Instant) -> LanTickSummary {
+        self.process_io(now, UdpSocket::recv_from, |s, data, addr| {
+            s.send_to(data, addr)
+        })
+    }
+
+    fn process_io(
+        &mut self,
+        now: impl Fn() -> Instant,
+        recv: impl FnOnce(&UdpSocket, &mut [u8]) -> io::Result<(usize, SocketAddr)>,
+        send: impl FnOnce(&UdpSocket, &[u8], SocketAddr) -> io::Result<usize>,
+    ) -> LanTickSummary {
+        let mut summary = LanTickSummary::default();
+        let Some(socket) = &self.socket else {
+            return summary;
+        };
+        let mut buf = [0; RECV_BUF];
+        match recv(socket, &mut buf) {
+            Ok((n, from)) => summary.received = usize::from(self.receive(from, &buf[..n], &now)),
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+            Err(_) => {
+                self.stop();
+                summary.socket_closed_on_error = true;
+                return summary;
+            }
+        }
+
+        summary.expired = self.expire(&now);
+        if let Some(info) = &self.room_info {
+            if self.due_to_broadcast(now()) {
+                let data = info.to_json();
+                summary.broadcast_sent =
+                    send(self.socket.as_ref().unwrap(), data.as_bytes(), self.group).is_ok();
+                self.last_broadcast = now();
+            }
+        }
+        summary
+    }
+
     /// Updates the local room metadata to broadcast, storing `port` as the game server port.
     #[allow(clippy::too_many_arguments)]
     pub fn set_room_info(
@@ -224,50 +268,6 @@ impl GraphwarLanBroadcasterV6 {
     /// Closes the active UDP socket while preserving cached rooms, local room metadata, and timer state.
     pub fn stop(&mut self) {
         self.socket = None;
-    }
-
-    /// Polls at most one incoming datagram, prunes expired entries, and sends a due announcement.
-    pub fn process(&mut self) -> LanTickSummary {
-        self.process_with_clock(Instant::now)
-    }
-
-    pub(crate) fn process_with_clock(&mut self, now: impl Fn() -> Instant) -> LanTickSummary {
-        self.process_io(now, UdpSocket::recv_from, |s, data, addr| {
-            s.send_to(data, addr)
-        })
-    }
-
-    fn process_io(
-        &mut self,
-        now: impl Fn() -> Instant,
-        recv: impl FnOnce(&UdpSocket, &mut [u8]) -> io::Result<(usize, SocketAddr)>,
-        send: impl FnOnce(&UdpSocket, &[u8], SocketAddr) -> io::Result<usize>,
-    ) -> LanTickSummary {
-        let mut summary = LanTickSummary::default();
-        let Some(socket) = &self.socket else {
-            return summary;
-        };
-        let mut buf = [0; RECV_BUF];
-        match recv(socket, &mut buf) {
-            Ok((n, from)) => summary.received = usize::from(self.receive(from, &buf[..n], &now)),
-            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
-            Err(_) => {
-                self.stop();
-                summary.socket_closed_on_error = true;
-                return summary;
-            }
-        }
-
-        summary.expired = self.expire(&now);
-        if let Some(info) = &self.room_info {
-            if self.due_to_broadcast(now()) {
-                let data = info.to_json();
-                summary.broadcast_sent =
-                    send(self.socket.as_ref().unwrap(), data.as_bytes(), self.group).is_ok();
-                self.last_broadcast = now();
-            }
-        }
-        summary
     }
 }
 
