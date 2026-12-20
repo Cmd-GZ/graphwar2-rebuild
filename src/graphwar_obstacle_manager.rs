@@ -213,30 +213,33 @@ impl GraphwarObstacleManager {
             }));
     }
 
-    /// Clears the board and populates random circular obstacles using the supplied 64-bit RNG stream.
-    pub fn generate_obstacles(&self, next: &mut dyn FnMut() -> u64, min_count: i32) {
+    /// Clears the board and scatters at least `min_count` circular obstacles.
+    pub fn generate_obstacles(&self, min_count: i32) {
+        #[cfg(feature = "player-build")]
+        use rand::thread_rng;
+        #[cfg(not(feature = "player-build"))]
+        let thread_rng = crate::_scaffold::server_scope::level_stream(&self.event_queue);
+
         self.clear_obstacles();
-        for obstacle in Self::scatter(next, min_count) {
+        for obstacle in Self::scatter(thread_rng, min_count) {
             self.add_obstacle([obstacle.x, obstacle.y], obstacle.r);
         }
     }
 
-    pub(crate) fn scatter<'a>(
-        next: &'a mut dyn FnMut() -> u64,
+    pub(crate) fn scatter<R: rand::Rng>(
+        mut thread_rng: impl FnMut() -> R,
         min_count: i32,
-    ) -> impl Iterator<Item = crate::graphwar_level_generator::Obstacle> + 'a {
-        use crate::_scaffold::rng::WordRng;
+    ) -> impl Iterator<Item = crate::graphwar_level_generator::Obstacle> {
         use crate::graphwar_level_generator::Obstacle;
-        use rand::Rng;
         use rand_distr::{Distribution, Normal};
 
-        let mut rng = WordRng(next);
-        let count = Normal::new(15.0_f64, 7.0).unwrap().sample(&mut rng) as i32;
+        // Each sample owns one handle across all rejection attempts.
+        let count = Normal::new(15.0_f64, 7.0).unwrap().sample(&mut thread_rng()) as i32;
         let radius = Normal::new(2.6_f64, 1.6).unwrap();
         (0..count.max(min_count)).map(move |_| {
-            let r = radius.sample(&mut rng).max(0.8);
-            let x = (2.0 * r + 25.0) * (2.0 * rng.gen::<f64>() - 1.0);
-            let y = (2.0 * r + 15.0) * (2.0 * rng.gen::<f64>() - 1.0);
+            let r = radius.sample(&mut thread_rng()).max(0.8);
+            let x = (2.0 * r + 25.0) * (2.0 * thread_rng().gen::<f64>() - 1.0);
+            let y = (2.0 * r + 15.0) * (2.0 * thread_rng().gen::<f64>() - 1.0);
             Obstacle { x, y, r }
         })
     }

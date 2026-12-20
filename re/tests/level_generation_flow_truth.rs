@@ -15,6 +15,7 @@ use gw2_rebuild::graphwar_path_calculator::GraphwarPathCalculator;
 use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_target_manager::GraphwarTargetManager;
+use gw2_rebuild::_scaffold::server_scope::ServerScope;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use serde::Deserialize;
 
@@ -88,14 +89,14 @@ fn linux_generation_both_callbacks_and_buffered_retries() {
             m.add_module(obstacles);
         }
         let mut words = flow.words.into_iter();
-        let mut next = || words.next().expect("extra RNG draw during generation");
+        let n = words.len();
+        let scope = ServerScope::with_level_words(&queue, move || {
+            words.next().expect("extra RNG draw during generation")
+        });
         if let Some(accept_on) = flow.accept_on {
             let mut checkpoints = Vec::new();
-            generator.generate_level_custom(
-                &mut next,
-                Box::new(|next| {
-                    GraphwarLevelGenerator::generate_terrain(generator.container.clone(), 5, next)
-                }),
+            scope.during(|| generator.generate_level_custom(
+                Box::new(|| GraphwarLevelGenerator::generate_terrain(generator.container.clone(), 5)),
                 Box::new(|| {
                     let q = queue.borrow();
                     assert!(q.is_buffering());
@@ -103,15 +104,15 @@ fn linux_generation_both_callbacks_and_buffered_retries() {
                     checkpoints.push(q.staged_len());
                     checkpoints.len() == accept_on
                 }),
-            );
+            ));
             assert_eq!(checkpoints, flow.staged);
         } else {
-            generator.generate_level_with_rng(&mut next);
+            scope.during(|| generator.generate_level());
             let actual = GraphwarPathCalculator::calculate_paths(&generator.container);
             assert_eq!(actual, flow.paths.into_iter().collect::<HashMap<_, _>>());
             assert_eq!(flow.staged, [flow.events.len() - 1]);
         }
-        assert_eq!(words.len(), 0);
+        assert_eq!(scope.level_draws(), vec![1; n]);
         assert!(!queue.borrow().is_buffering());
         assert_eq!(queue.borrow().staged_len(), 0);
         let events: Vec<_> = queue

@@ -1,41 +1,27 @@
     use super::*;
+    use crate::graphwar_event as ge;
     use crate::graphwar_event_queue::GraphwarEventQueue;
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    /// 固定 draw 序列 + 调用计数（计数用来证明"一次随机数都没取"这类结论）。
-    struct Draws {
-        vals: Vec<u64>,
-        i: usize,
-        calls: usize,
-    }
-
-    impl Draws {
-        fn new(vals: &[u64]) -> Self {
-            Self { vals: vals.to_vec(), i: 0, calls: 0 }
-        }
-        /// 序列用完就一直重复最后一个（模拟"每轮取两个"的无限流）。
-        fn next(&mut self) -> u64 {
-            self.calls += 1;
-            let v = *self.vals.get(self.i).or_else(|| self.vals.last()).expect("空序列");
-            self.i += 1;
-            v
-        }
-    }
-
-    fn pull(d: &mut Draws) -> u64 {
-        d.next()
-    }
+    use super::generation_flow_tests::test_generator;
+    use crate::_scaffold::server_scope::ServerScope;
 
     fn place(
         teams: &TeamTable,
         positions: &Rc<RefCell<GraphwarPlanePosManager>>,
         obstacles: &Rc<RefCell<GraphwarObstacleManager>>,
         id: u32,
-        next: &mut dyn FnMut() -> u64,
-    ) -> bool {
+        mut words: impl Iterator<Item = u64> + 'static,
+    ) -> (bool, usize) {
         let (_world, generator) = test_generator(teams, positions, obstacles, &[], &[]);
-        generator.place_entity(id, next)
+        let scope = ServerScope::with_level_words(&generator.event_queue, move || {
+            words.next().expect("extra placement draw")
+        });
+        let gave_up = scope.during(|| generator.place_entity(id));
+        let handles = scope.level_draws();
+        assert!(handles.iter().all(|&n| n == 1));
+        (gave_up, handles.len())
     }
 
     fn pos_mgr() -> Rc<RefCell<GraphwarPlanePosManager>> {
@@ -135,10 +121,9 @@
         let pos = pos_mgr();
         let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
         let obs = &probe.manager;
-        let mut d = Draws::new(&[DRAW_HALF]);
-        let ok = place(&teams, &pos, obs, 7, &mut || pull(&mut d));
+        let (ok, calls) = place(&teams, &pos, obs, 7, std::iter::repeat(DRAW_HALF));
         assert!(!ok, "get_team=空 ⇒ 返回 false（0x465aeb je 0x465f8e 那条出口）");
-        assert_eq!(d.calls, 0, "这条出口一次随机数都不取（0x465af1 之前就跳走了）");
+        assert_eq!(calls, 0, "这条出口一次随机数都不取（0x465af1 之前就跳走了）");
         assert!(pos.borrow().get_all_positions().is_empty(), "也不许写位置表");
     }
 
@@ -151,10 +136,9 @@
             let pos = pos_mgr();
             let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
             let obs = &probe.manager;
-            let mut d = Draws::new(&[DRAW_HALF, DRAW_HALF]);
-            let gave_up = place(&teams, &pos, obs, 7, &mut || pull(&mut d));
+            let (gave_up, calls) = place(&teams, &pos, obs, 7, std::iter::repeat(DRAW_HALF));
             assert!(!gave_up, "{team:?}：空表 + 空障碍 ⇒ 第一次就该落点成功（返回 false）");
-            assert_eq!(d.calls, 2, "{team:?}：一次成功只取 2 个随机数（先 x 后 y）");
+            assert_eq!(calls, 2, "{team:?}：一次成功只取 2 个随机数（先 x 后 y）");
             let p = pos.borrow().get_position(7).expect("必须写进位置表");
             assert_eq!(p.pos_x, want_x, "{team:?}：x 的符号由队伍决定");
             assert_eq!(p.pos_y, Y_HALF, "{team:?}：y 与队伍无关");
@@ -172,10 +156,9 @@
         pos.borrow().set_position(1, [-13.5, Y_HALF, 0.5].into());
         let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
         let obs = &probe.manager;
-        let mut d = Draws::new(&[DRAW_HALF, DRAW_HALF]); // 序列用完会一直重复 ⇒ 每轮都是同一个落点
-        let gave_up = place(&teams, &pos, obs, 7, &mut || pull(&mut d));
+        let (gave_up, calls) = place(&teams, &pos, obs, 7, std::iter::repeat(DRAW_HALF));
         assert!(gave_up, "每次都被判太近 ⇒ 100 轮后返回 true（0x465f2b mov bl,1）");
-        assert_eq!(d.calls, 2 * PLACE_ENTITY_MAX_TRIES as usize, "100 轮 × 每轮 2 个随机数");
+        assert_eq!(calls, 2 * PLACE_ENTITY_MAX_TRIES as usize, "100 轮 × 每轮 2 个随机数");
         assert!(pos.borrow().get_position(7).is_none(), "放弃时不许写位置表");
     }
 
@@ -188,8 +171,7 @@
         pos.borrow().set_position(1, [-8.0, Y_HALF, 0.5].into()); // dx = 4.5, dy = 0
         let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
         let obs = &probe.manager;
-        let mut d = Draws::new(&[DRAW_HALF, DRAW_HALF]);
-        let gave_up = place(&teams, &pos, obs, 7, &mut || pull(&mut d));
+        let (gave_up, _) = place(&teams, &pos, obs, 7, std::iter::repeat(DRAW_HALF));
         assert!(!gave_up);
         let p = pos.borrow().get_position(7).expect("必须落点");
         assert_eq!((p.pos_x, p.pos_y), (-X_ABS_HALF, Y_HALF));
@@ -209,9 +191,7 @@
         let obs = &probe.manager;
         obs.borrow().add_obstacle([-11.5, Y_HALF], 0.1);
         let pos = pos_mgr();
-        let mut d = Draws::new(&[DRAW_HALF, DRAW_HALF]);
-        let gave_up =
-            place(&teams, &pos, obs, 7, &mut || pull(&mut d));
+        let (gave_up, _) = place(&teams, &pos, obs, 7, std::iter::repeat(DRAW_HALF));
         assert!(gave_up, "探针 (x+1.0, y) 上有障碍 ⇒ 每一轮都被挡 ⇒ 放弃");
 
         // (b) 障碍在 Δx=+1.5（超出 1.0 的探针环）⇒ 16 个角度 × 3 个探针都不碰它 ⇒ 通过
@@ -219,9 +199,7 @@
         let obs2 = &probe.manager;
         obs2.borrow().add_obstacle([-11.0, Y_HALF], 0.1);
         let pos2 = pos_mgr();
-        let mut d2 = Draws::new(&[DRAW_HALF, DRAW_HALF]);
-        let gave_up2 =
-            place(&teams, &pos2, obs2, 7, &mut || pull(&mut d2));
+        let (gave_up2, _) = place(&teams, &pos2, obs2, 7, std::iter::repeat(DRAW_HALF));
         assert!(!gave_up2, "障碍在探针环之外 ⇒ 不该被挡");
         assert!(pos2.borrow().get_position(7).is_some());
     }
@@ -292,7 +270,7 @@
                 if row.team == Some(0) { x = -x; }
                 let y = place_entity_y(&mut || *w2);
                 let mut actual = Vec::new();
-                if !position_too_close(&pos.borrow(), x, y) {
+                if !position_too_close(&pos, x, y) {
                     placement_blocked(|xy| {
                         actual.push(xy.map(f64::to_bits));
                         probe.manager.borrow().is_obstacle(xy)
@@ -300,12 +278,10 @@
                 }
                 assert_eq!(&actual, probes, "probe coordinates in {name}");
             }
-            let mut draws = draws.into_iter();
-            let gave_up = place(&teams, &pos, &probe.manager, 7, &mut || {
-                draws.next().unwrap_or_else(|| panic!("extra draw in {name}"))
-            });
+            let n = draws.len();
+            let (gave_up, consumed) = place(&teams, &pos, &probe.manager, 7, draws.into_iter());
             assert_eq!(gave_up, row.gave_up, "{name}");
-            assert_eq!(draws.len(), 0, "unconsumed draws in {name}");
+            assert_eq!(consumed, n, "unconsumed draws in {name}");
             let mut events = Vec::new();
             for ev in queue.borrow_mut().drain_entries() {
                 let GraphwarEvent::PosInfo(ge::PosInfoEvent {
@@ -332,10 +308,10 @@
         teams.add_to_team(7, GraphwarTeam::Team2);
         let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
         let pos = pos_mgr();
-        assert!(!place(&teams, &pos, &probe.manager, 7, &mut || 0));
+        assert!(!place(&teams, &pos, &probe.manager, 7, [0, 0].into_iter()).0);
         assert_eq!(pos.borrow().get_position(7), Some([1.0, -14.0, 0.5].into()));
         let pos = pos_mgr();
-        let mut top = [0, u64::MAX].into_iter().cycle();
-        assert!(place(&teams, &pos, &probe.manager, 7, &mut || top.next().unwrap()));
+        let top = [0, u64::MAX].into_iter().cycle();
+        assert!(place(&teams, &pos, &probe.manager, 7, top).0);
         assert!(pos.borrow().get_position(7).is_none());
     }

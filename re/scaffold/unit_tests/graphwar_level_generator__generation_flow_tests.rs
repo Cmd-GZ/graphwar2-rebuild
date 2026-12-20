@@ -1,6 +1,32 @@
     use super::*;
+    use crate::_scaffold::rng::ChaCha12;
+    use crate::graphwar_event as ge;
+    use crate::_scaffold::server_scope::ServerScope;
     use crate::{events::Event, graphwar_event_queue::GraphwarEventQueue};
     use std::{cell::RefCell, rc::Rc};
+
+    pub(super) fn test_generator(
+        teams: &TeamTable,
+        positions: &Rc<RefCell<GraphwarPlanePosManager>>,
+        obstacles: &Rc<RefCell<GraphwarObstacleManager>>,
+        soldiers: &[u32],
+        targets: &[u32],
+    ) -> (Rc<RefCell<GraphwarModuleContainer>>, GraphwarLevelGenerator) {
+        let mut container = GraphwarModuleContainer::new();
+        let mut sm = SoldierTable::default();
+        let mut tm = GraphwarTargetManager::default();
+        for &id in soldiers { sm.set_silent(id, 7); }
+        for &id in targets { tm.add_target(id); }
+        container.add_module(Rc::new(RefCell::new(sm)));
+        container.add_module(Rc::new(RefCell::new(tm)));
+        container.add_module(Rc::new(RefCell::new(TeamTable { data: teams.data.clone(), ..TeamTable::default() })));
+        container.add_module(positions.clone());
+        container.add_module(obstacles.clone());
+        let event_queue = positions.borrow().event_queue.clone();
+        let container = Rc::new(RefCell::new(container));
+        let generator = GraphwarLevelGenerator { container: Rc::downgrade(&container), event_queue };
+        (container, generator)
+    }
 
     fn positions() -> Rc<RefCell<GraphwarPlanePosManager>> {
         GraphwarPlanePosManager::with_queue(Rc::new(RefCell::new(GraphwarEventQueue::new())))
@@ -16,9 +42,9 @@
         let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(p.borrow().event_queue.clone());
         let mut rng = ChaCha12::from_seed(&[7; 32]);
         let (_world, generator) = test_generator(&teams, &p, &probe.manager, &[1], &[2]);
-        generator.generate_level_custom(
-            &mut || rng.next_u64(),
-            Box::new(|_| probe.manager.borrow().clear_obstacles()),
+        let scope = ServerScope::with_level_words(&generator.event_queue, move || rng.next_u64());
+        scope.during(|| generator.generate_level_custom(
+            Box::new(|| probe.manager.borrow().clear_obstacles()),
             Box::new(|| {
                 let p = p.borrow();
                 assert!(p.get_position(99).is_none());
@@ -30,7 +56,7 @@
                 assert_eq!(queue.staged_len(), 3);
                 true
             }),
-        );
+        ));
         let manager = p.borrow();
         let mut queue = manager.event_queue.borrow_mut();
         assert!(!queue.is_buffering());
@@ -59,16 +85,16 @@
         let mut terrain_calls = 0;
         let mut candidates = Vec::new();
         let (_world, generator) = test_generator(&teams, &p, &probe.manager, &[1], &[]);
-        generator.generate_level_custom(
-            &mut || rng.next_u64(),
-            Box::new(|_| { terrain_calls += 1; probe.manager.borrow().clear_obstacles(); }),
+        let scope = ServerScope::with_level_words(&generator.event_queue, move || rng.next_u64());
+        scope.during(|| generator.generate_level_custom(
+            Box::new(|| { terrain_calls += 1; probe.manager.borrow().clear_obstacles(); }),
             Box::new(|| {
                 let p = p.borrow();
                 assert_eq!(p.get_all_positions().len(), 1);
                 candidates.push(<[f64; 3]>::from(p.get_position(1).unwrap()));
                 candidates.len() == 3
             }),
-        );
+        ));
         assert_eq!(terrain_calls, 1);
         assert_ne!(candidates[0], candidates[1]);
         // 原版同一地形内不清失败布局的缓冲。
@@ -91,11 +117,11 @@
         let mut terrain_calls = 0;
         let mut accepted_calls = 0;
         let (_world, generator) = test_generator(&TeamTable::default(), &p, &probe.manager, &[], &[]);
-        generator.generate_level_custom(
-            &mut || panic!("empty entity lists consume no placement RNG"),
-            Box::new(|_| { terrain_calls += 1; probe.manager.borrow().clear_obstacles(); }),
+        let scope = ServerScope::with_level_words(&generator.event_queue, || panic!("unexpected placement"));
+        scope.during(|| generator.generate_level_custom(
+            Box::new(|| { terrain_calls += 1; probe.manager.borrow().clear_obstacles(); }),
             Box::new(|| { accepted_calls += 1; accepted_calls == 6 }),
-        );
+        ));
         assert_eq!((terrain_calls, accepted_calls), (2, 6));
         let batch = p.borrow().event_queue.borrow_mut().drain_tags();
         assert_eq!(batch, [Event::ClearObstacles]);
@@ -109,20 +135,20 @@
         let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(p.borrow().event_queue.clone());
         let mut terrain_calls = 0;
         let mut accept_calls = 0;
-        let mut draws = 0;
         let half = 1u64 << 63;
         let (_world, generator) = test_generator(&teams, &p, &probe.manager, &[1], &[]);
-        generator.generate_level_custom(
-            &mut || { draws += 1; half },
-            Box::new(|_| {
+        let scope = ServerScope::with_level_words(&generator.event_queue, move || half);
+        scope.during(|| generator.generate_level_custom(
+            Box::new(|| {
                 let o = probe.manager.borrow();
                 terrain_calls += 1;
                 o.clear_obstacles();
                 if terrain_calls == 1 { o.add_obstacle([0.0, 0.0], 100.0); }
             }),
             Box::new(|| { accept_calls += 1; true }),
-        );
-        assert_eq!((terrain_calls, accept_calls, draws), (2, 1, 5 * 100 * 2 + 2));
+        ));
+        assert_eq!((terrain_calls, accept_calls), (2, 1));
+        assert_eq!(scope.level_draws(), vec![1; 5 * 100 * 2 + 2]);
         let batch = p.borrow().event_queue.borrow_mut().drain_tags();
         assert_eq!(batch, [Event::ClearObstacles, Event::PosInfo]);
     }
@@ -156,17 +182,21 @@
         let mut rng = ChaCha12::from_seed(&[13; 32]);
         let (world, generator) = test_generator(&teams, &p, &probe.manager, &[1, 2], &[]);
         let before = Rc::weak_count(&world);
-        let mut weak_counts = Vec::new();
-        generator.generate_level_with_rng(&mut || {
+        let counts = Rc::new(RefCell::new(Vec::new()));
+        let weak_counts = counts.clone();
+        let observed = world.clone();
+        let scope = ServerScope::with_level_words(&generator.event_queue, move || {
             // 0x474807..0x47486a。地形返回后释放按值传入的 Weak，
             // 验收闭包借用的那一份要保留到生成器返回。
-            let current = Rc::weak_count(&world);
+            let current = Rc::weak_count(&observed);
+            let mut weak_counts = weak_counts.borrow_mut();
             if weak_counts.last() != Some(&current) {
                 weak_counts.push(current);
             }
             rng.next_u64()
         });
-        assert!(weak_counts.starts_with(&[before + 2, before + 1]));
+        scope.during(|| generator.generate_level());
+        assert!(counts.borrow().starts_with(&[before + 2, before + 1]));
         assert_eq!(Rc::weak_count(&world), before);
         let batch = p.borrow().event_queue.borrow_mut().drain_tags();
         assert_eq!(batch[0], Event::ClearObstacles);
@@ -200,9 +230,9 @@
         let terrain = Capture(&log, "terrain", &queue);
         let layout = Capture(&log, "layout", &queue);
         let mut attempts = 0;
-        generator.generate_level_custom(
-            &mut || unreachable!(),
-            Box::new(move |_| {
+        let scope = ServerScope::with_level_words(&queue, || unreachable!());
+        scope.during(|| generator.generate_level_custom(
+            Box::new(move || {
                 let _keep = &terrain;
                 probe.manager.borrow().clear_obstacles();
             }),
@@ -211,7 +241,7 @@
                 attempts += 1;
                 attempts == 6
             }),
-        );
+        ));
         assert!(!queue.borrow().is_buffering());
         assert_eq!(*log.borrow(), ["layout", "terrain"]);
     }
@@ -230,4 +260,51 @@
         assert!(GraphwarLevelGenerator::accept_level_paths(&soldiers, &teams, &paths));
         paths.get_mut(&0).unwrap().retain(|&id| id != 2);
         assert!(!GraphwarLevelGenerator::accept_level_paths(&soldiers, &teams, &paths));
+    }
+
+    #[test]
+    fn placement_borrows_one_roster_and_keeps_the_team_lookup_alive() {
+        let p = positions();
+        let queue = p.borrow().event_queue.clone();
+        let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(queue.clone());
+        let mut teams = TeamTable::default();
+        teams.add_to_team(1, GraphwarTeam::Team1);
+        teams.add_to_team(2, GraphwarTeam::Team2);
+        let (world, generator) = test_generator(&teams, &p, &probe.manager, &[1], &[2]);
+        let teams = world.borrow().get_module::<TeamTable>().unwrap();
+        let soldiers = world.borrow().get_module::<SoldierTable>().unwrap();
+        let targets = world.borrow().get_module::<GraphwarTargetManager>().unwrap();
+        let state = Rc::new(move || {
+            let owners = [
+                Rc::strong_count(&teams), Rc::strong_count(&p),
+                Rc::strong_count(&soldiers), Rc::strong_count(&targets),
+            ];
+            let borrowed = [
+                teams.try_borrow_mut().is_err(), p.try_borrow_mut().is_err(),
+                soldiers.try_borrow_mut().is_err(), targets.try_borrow_mut().is_err(),
+            ];
+            (owners, borrowed)
+        });
+        let (base, unlocked) = state();
+        assert_eq!(unlocked, [false; 4]);
+        let observe = state.clone();
+        let mut draw = 0;
+        let scope = ServerScope::with_level_words(&queue, move || {
+            let soldier = draw < 2;
+            let (owners, borrowed) = observe();
+            assert_eq!(std::array::from_fn::<_, 4, _>(|i| owners[i] - base[i]),
+                [1, 1, usize::from(soldier), usize::from(!soldier)]);
+            assert_eq!(borrowed, [true, false, soldier, !soldier]);
+            draw += 1;
+            1 << 63
+        });
+        scope.during(|| generator.generate_level_custom(
+            Box::new(|| probe.manager.borrow_mut().clear_obstacles()),
+            Box::new(|| {
+                assert_eq!(state(), (base, unlocked));
+                true
+            }),
+        ));
+        assert_eq!(scope.level_draws(), [1; 4]);
+        assert_eq!(state(), (base, unlocked));
     }

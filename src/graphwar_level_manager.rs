@@ -9,7 +9,7 @@ use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_game_state_manager::GraphwarGameStateManager;
-use crate::graphwar_level_generator::{self, GraphwarLevelGenerator};
+use crate::graphwar_level_generator::GraphwarLevelGenerator;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
@@ -203,11 +203,23 @@ fn obstacles(modules: &Modules) -> Rc<RefCell<GraphwarObstacleManager>> {
     modules.borrow().get_module().expect("campaign obstacles")
 }
 
-fn center_obstacle(modules: &Modules, next: &mut dyn FnMut() -> u64) {
-    let handle = obstacles(modules);
-    let obstacles = handle.borrow();
-    obstacles.clear_obstacles();
-    obstacles.add_obstacle([0.0, 0.0], graphwar_level_generator::center_radius(next));
+fn clear_terrain(modules: &Modules) -> Rc<RefCell<GraphwarObstacleManager>> {
+    let obstacles = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
+    obstacles.borrow_mut().clear_obstacles();
+    obstacles
+}
+
+fn center_obstacle(modules: &Modules) {
+    use rand::Rng;
+    #[cfg(feature = "player-build")]
+    use rand::thread_rng;
+
+    let obstacles = clear_terrain(modules);
+    #[cfg(not(feature = "player-build"))]
+    let thread_rng = || crate::_scaffold::server_scope::level_stream(&obstacles.borrow().event_queue)();
+
+    let radius = thread_rng().gen::<f64>() * 5.0 + 3.0;
+    obstacles.borrow_mut().add_obstacle([0.0, 0.0], radius);
 }
 
 fn path_lookup(modules: &Modules) -> impl Fn(u32, &[u32]) -> Option<bool> {
@@ -369,26 +381,14 @@ impl CampaignSetup<'_> {
 
     fn generate_and_start(
         &mut self,
-        terrain: impl FnMut(&mut dyn FnMut() -> u64),
+        terrain: impl FnMut(),
         accept: impl FnMut() -> bool,
     ) {
         let generator = GraphwarLevelGenerator {
             container: Rc::downgrade(self.modules),
             event_queue: self.queue.clone(),
         };
-        #[cfg(not(feature = "player-build"))]
-        let stream = crate::_scaffold::server_scope::generator(self.queue);
-        generator.generate_level_custom(
-            &mut || {
-                #[cfg(not(feature = "player-build"))]
-                if let Some(rng) = &stream {
-                    return rng.borrow_mut().next_u64();
-                }
-                rand::random()
-            },
-            Box::new(terrain),
-            Box::new(accept),
-        );
+        generator.generate_level_custom(Box::new(terrain), Box::new(accept));
         self.module::<GraphwarGameStateManager>()
             .borrow_mut()
             .start_game();
@@ -450,7 +450,7 @@ impl GraphwarLevelManager {
         room.add_targets(1);
         room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
         room.generate_and_start(
-            |_| obstacles(modules).borrow().clear_obstacles(),
+            || { clear_terrain(modules); },
             || TargetAttempt::read(&targets, &soldiers, &positions).slope(),
         );
         Some(())
@@ -467,7 +467,7 @@ impl GraphwarLevelManager {
             .borrow_mut()
             .set_turn_limit(Some(5));
         room.generate_and_start(
-            |_| obstacles(modules).borrow().clear_obstacles(),
+            || { clear_terrain(modules); },
             || TargetAttempt::read(&targets, &soldiers, &positions).slope(),
         );
         Some(())
@@ -484,7 +484,7 @@ impl GraphwarLevelManager {
             .borrow_mut()
             .set_turn_limit(Some(5));
         room.generate_and_start(
-            |next| center_obstacle(modules, next),
+            || center_obstacle(modules),
             || {
                 TargetAttempt::read(&targets, &soldiers, &positions)
                     .barrier(modules, Barrier::Reachable)
@@ -502,7 +502,7 @@ impl GraphwarLevelManager {
         room.module::<GraphwarGameStateManager>()
             .borrow_mut()
             .set_turn_limit(Some(10));
-        room.generate_and_start(|next| center_obstacle(modules, next), || true);
+        room.generate_and_start(|| center_obstacle(modules), || true);
         Some(())
     }
 
@@ -517,7 +517,7 @@ impl GraphwarLevelManager {
             .borrow_mut()
             .set_turn_limit(Some(10));
         room.generate_and_start(
-            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 15, next),
+            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 15),
             || {
                 TargetAttempt::read(&targets, &soldiers, &positions)
                     .barrier(modules, Barrier::Beyond(15.0))
@@ -534,7 +534,7 @@ impl GraphwarLevelManager {
         let bot = room.add_bot(3, 2)?;
         room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
         room.generate_and_start(
-            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5, next),
+            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5),
             || versus(&soldiers, modules, human, bot),
         );
         Some(())
@@ -554,7 +554,7 @@ impl GraphwarLevelManager {
             .borrow_mut()
             .set_turn_limit(Some(6));
         room.generate_and_start(
-            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10, next),
+            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10),
             || {
                 let attempt = TargetAttempt::read(&targets, &soldiers, &positions);
                 let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
@@ -575,7 +575,7 @@ impl GraphwarLevelManager {
             .borrow_mut()
             .set_turn_limit(Some(1));
         room.generate_and_start(
-            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 6, next),
+            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 6),
             || {
                 TargetAttempt::read(&targets, &soldiers, &positions)
                     .barrier(modules, Barrier::Beyond(10.0))
@@ -598,7 +598,7 @@ impl GraphwarLevelManager {
             .borrow_mut()
             .set_turn_limit(Some(6));
         room.generate_and_start(
-            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10, next),
+            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10),
             || {
                 let attempt = TargetAttempt::read(&targets, &soldiers, &positions);
                 let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
@@ -616,7 +616,7 @@ impl GraphwarLevelManager {
         let bot = room.add_bot(25, 3)?;
         room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
         room.generate_and_start(
-            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5, next),
+            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5),
             || versus(&soldiers, modules, human, bot),
         );
         Some(())
@@ -639,7 +639,7 @@ impl GraphwarLevelManager {
             .borrow_mut()
             .set_turn_limit(Some(6));
         room.generate_and_start(
-            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10, next),
+            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10),
             || {
                 let attempt = TargetAttempt::read(&targets, &soldiers, &positions);
                 let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
@@ -663,7 +663,7 @@ impl GraphwarLevelManager {
             .borrow_mut()
             .set_turn_mode(TurnMode::SimultaneousTurns);
         room.generate_and_start(
-            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5, next),
+            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5),
             || versus(&soldiers, modules, human, bot),
         );
         Some(())
@@ -683,7 +683,7 @@ impl GraphwarLevelManager {
             .borrow_mut()
             .set_turn_limit(Some(5));
         room.generate_and_start(
-            |next| center_obstacle(modules, next),
+            || center_obstacle(modules),
             || {
                 TargetAttempt::read(&targets, &soldiers, &positions)
                     .barrier(modules, Barrier::HitOnly)
@@ -709,7 +709,7 @@ impl GraphwarLevelManager {
             .borrow_mut()
             .set_turn_limit(Some(5));
         room.generate_and_start(
-            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10, next),
+            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10),
             || {
                 let attempt = TargetAttempt::read(&targets, &soldiers, &positions);
                 let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
@@ -733,7 +733,7 @@ impl GraphwarLevelManager {
             .borrow_mut()
             .set_turn_mode(TurnMode::SimultaneousTurns);
         room.generate_and_start(
-            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5, next),
+            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5),
             || versus(&soldiers, modules, human, bot),
         );
         Some(())
@@ -751,7 +751,7 @@ impl GraphwarLevelManager {
             .borrow_mut()
             .set_turn_mode(TurnMode::SequentialTurns);
         room.generate_and_start(
-            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10, next),
+            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10),
             || versus(&soldiers, modules, human, bot),
         );
         Some(())
@@ -768,7 +768,7 @@ impl GraphwarLevelManager {
             .borrow_mut()
             .set_function_mode(FunctionMode::DiffEqFunction);
         room.generate_and_start(
-            |_| obstacles(modules).borrow().clear_obstacles(),
+            || { clear_terrain(modules); },
             || TargetAttempt::read(&targets, &soldiers, &positions).slope(),
         );
         Some(())
@@ -791,7 +791,7 @@ impl GraphwarLevelManager {
             .borrow_mut()
             .set_turn_limit(Some(6));
         room.generate_and_start(
-            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10, next),
+            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10),
             || {
                 let attempt = TargetAttempt::read(&targets, &soldiers, &positions);
                 let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
@@ -812,7 +812,7 @@ impl GraphwarLevelManager {
             .borrow_mut()
             .set_function_mode(FunctionMode::DiffEqFunction);
         room.generate_and_start(
-            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10, next),
+            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10),
             || versus(&soldiers, modules, human, bot),
         );
         Some(())
@@ -832,7 +832,7 @@ impl GraphwarLevelManager {
             .borrow_mut()
             .set_function_mode(FunctionMode::DiffEqFunction);
         room.generate_and_start(
-            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10, next),
+            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10),
             || versus(&soldiers, modules, human, bot),
         );
         Some(())
@@ -850,7 +850,7 @@ impl GraphwarLevelManager {
             .borrow_mut()
             .set_function_mode(FunctionMode::DiffEqFunction);
         room.generate_and_start(
-            |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 15, next),
+            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 15),
             || versus(&soldiers, modules, human, bot),
         );
         Some(())

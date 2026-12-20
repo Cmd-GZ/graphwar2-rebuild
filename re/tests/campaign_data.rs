@@ -577,7 +577,7 @@ fn table_matches_level_manager_copy() {
             }
             (x, y) => panic!("level_{i}：障碍模式不一致 {x:?} vs {y:?}"),
         }
-        // `graphwar_level_generator.rs` 的那张障碍参数表（同一份数据的 third copy）
+        // 离线参数表从 SETUPS 派生。按关卡核对控制器预览字段。
         let params = lg::params_for_level(i).expect("21 关都必须有障碍参数");
         assert_eq!(
             params.min_count, a.min_count as i32,

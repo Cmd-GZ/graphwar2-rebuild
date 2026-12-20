@@ -1,21 +1,23 @@
 //! Generates level terrain obstacles, places soldier and target entities on
 //! team-specific board halves, and validates cross-team path reachability.
 
-use crate::_scaffold::function_math::sin_cos_turn;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
-#[cfg(all(test, not(feature = "player-build")))]
-use crate::_scaffold::rng::normal;
-#[cfg(all(test, not(feature = "player-build")))]
-use crate::graphwar_event as ge;
+use crate::_scaffold::function_math::sin_cos_turn;
+#[cfg(not(feature = "player-build"))]
+pub use crate::_scaffold::level_catalog::{
+    generate, generate_center, obstacles_from_seed, params_for_level, place_entity_x_abs,
+    place_entity_y, ObstacleParams, LEVEL_OBSTACLE_PARAMS, TWO_M53,
+};
+pub use crate::graphwar_campaign_control::ObstacleMode;
 use crate::graphwar_event_queue::GraphwarEventQueue;
+pub use crate::graphwar_level_manager::LEVEL_COUNT;
 use crate::graphwar_module_container::GraphwarModuleContainer;
-use crate::graphwar_soldier_manager::SoldierTable;
-use crate::graphwar_target_manager::GraphwarTargetManager;
-use crate::_scaffold::rng::ChaCha12;
 use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
 use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
+use crate::graphwar_soldier_manager::SoldierTable;
+use crate::graphwar_target_manager::GraphwarTargetManager;
 use crate::graphwar_team_manager::{GraphwarTeam, TeamTable};
 
 /// Circular terrain obstacle in board coordinates.
@@ -24,25 +26,6 @@ pub struct Obstacle {
     pub x: f64,
     pub y: f64,
     pub r: f64,
-}
-
-/// Generates a scattered obstacle layout with at least `min_count` obstacles.
-pub fn generate(next: &mut dyn FnMut() -> u64, min_count: i32) -> Vec<Obstacle> {
-    GraphwarObstacleManager::scatter(next, min_count).collect()
-}
-
-/// Generates a single obstacle centered at the origin with radius in `[3.0, 8.0)`.
-pub fn generate_center(next: &mut dyn FnMut() -> u64) -> Vec<Obstacle> {
-    vec![Obstacle {
-        x: 0.0,
-        y: 0.0,
-        r: center_radius(next),
-    }]
-}
-
-pub(crate) fn center_radius(next: &mut dyn FnMut() -> u64) -> f64 {
-    let u = ((next() >> 11) as f64) * (1.0 / 9007_199_254_740_992.0);
-    u * 5.0 + 3.0
 }
 
 /// Coordinates terrain generation, entity placement retries, and connectivity checks.
@@ -60,34 +43,33 @@ impl GraphwarLevelGenerator {
     /// Once all entities fit and `accept()` returns `true`, buffered events are flushed.
     pub fn generate_level_custom(
         &self,
-        next: &mut dyn FnMut() -> u64,
-        mut terrain: Box<dyn FnMut(&mut dyn FnMut() -> u64) + '_>,
+        mut terrain: Box<dyn FnMut() + '_>,
         mut accept: Box<dyn FnMut() -> bool + '_>,
     ) {
         self.event_queue.borrow_mut().set_buffering(true);
         loop {
             self.event_queue.borrow_mut().clear_buffer();
-            terrain(next);
+            terrain();
             'layout: for _ in 0..5 {
-                let positions = GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(
-                    &self.container,
-                ).unwrap();
-                positions.borrow().data.lock().unwrap().positions.clear();
+                {
+                    let positions = GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(
+                        &self.container,
+                    ).unwrap();
+                    positions.borrow_mut().data.lock().unwrap().positions.clear();
+                }
 
-                // Hash-table iteration order determines RNG consumption per entity.
-                let soldiers = GraphwarModuleContainer::get_module_wk::<SoldierTable>(
-                    &self.container,
-                ).unwrap();
-                for &id in soldiers.borrow().get_all_soldiers() {
-                    if self.place_entity(id, next) {
+                // Visit each roster in hash order and release it before the next stage.
+                for &id in GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container)
+                    .unwrap().borrow().get_all_soldiers()
+                {
+                    if self.place_entity(id) {
                         continue 'layout;
                     }
                 }
-                let targets = GraphwarModuleContainer::get_module_wk::<GraphwarTargetManager>(
-                    &self.container,
-                ).unwrap();
-                for &id in targets.borrow().get_all_targets() {
-                    if self.place_entity(id, next) {
+                for &id in GraphwarModuleContainer::get_module_wk::<GraphwarTargetManager>(&self.container)
+                    .unwrap().borrow().get_all_targets()
+                {
+                    if self.place_entity(id) {
                         continue 'layout;
                     }
                 }
@@ -104,22 +86,9 @@ impl GraphwarLevelGenerator {
     /// Generates a standard multiplayer/skirmish level with scattered terrain (`min_count = 5`)
     /// and balanced cross-team reachability validation.
     pub fn generate_level(&self) {
-        #[cfg(not(feature = "player-build"))]
-        if let Some(rng) = crate::_scaffold::server_scope::generator(&self.event_queue) {
-            return self.generate_level_with_rng(&mut || rng.borrow_mut().next_u64());
-        }
-        self.generate_level_with_rng(&mut rand::random);
-    }
-
-    /// Generates a standard level drawing random words from `next`.
-    pub fn generate_level_with_rng(&self, next: &mut dyn FnMut() -> u64) {
-        let terrain = Box::new(|next: &mut dyn FnMut() -> u64| {
-            Self::generate_terrain(self.container.clone(), 5, next)
-        });
         let container = self.container.clone();
         self.generate_level_custom(
-            next,
-            terrain,
+            Box::new(|| Self::generate_terrain(self.container.clone(), 5)),
             Box::new(|| {
                 let paths = crate::graphwar_path_calculator::GraphwarPathCalculator::calculate_paths(
                     &container,
@@ -177,12 +146,11 @@ impl GraphwarLevelGenerator {
     pub fn generate_terrain(
         container: Weak<RefCell<GraphwarModuleContainer>>,
         min_count: i32,
-        next: &mut dyn FnMut() -> u64,
     ) {
         let obstacles = GraphwarModuleContainer::get_module_wk::<GraphwarObstacleManager>(
             &container,
         ).unwrap();
-        obstacles.borrow_mut().generate_obstacles(next, min_count);
+        obstacles.borrow_mut().generate_obstacles(min_count);
     }
 
     /// Attempts up to 100 random candidate positions for `id` on its team's half of the board.
@@ -190,50 +158,53 @@ impl GraphwarLevelGenerator {
     /// Entities without a team assignment are skipped immediately (returning `false`).
     /// Returns `false` once a valid non-overlapping, unobstructed position is recorded,
     /// or `true` if all 100 placement attempts fail (signaling the caller to retry the layout).
-    pub fn place_entity(&self, id: u32, next: &mut dyn FnMut() -> u64) -> bool {
+    pub fn place_entity(&self, id: u32) -> bool {
+        use rand::Rng;
+        #[cfg(feature = "player-build")]
+        use rand::thread_rng;
+        #[cfg(not(feature = "player-build"))]
+        let thread_rng = crate::_scaffold::server_scope::level_stream(&self.event_queue);
+
         let teams = GraphwarModuleContainer::get_module_wk::<TeamTable>(&self.container).unwrap();
         let positions = GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(
             &self.container,
         ).unwrap();
-        let Some(team) = teams.borrow().get_team(id) else {
+        let teams = teams.borrow();
+        let Some(team) = teams.get_team(id) else {
             return false;
         };
-        let mut tries: u32 = 0;
-        loop {
-            if tries == PLACE_ENTITY_MAX_TRIES {
-                return true;
-            }
-            tries += 1;
-
-            let mut x = place_entity_x_abs(next);
-            let y = place_entity_y(next);
+        for _ in 0..PLACE_ENTITY_MAX_TRIES {
+            let mut x = thread_rng().gen::<f64>() * 23.0 + 1.0;
+            let u = thread_rng().gen::<f64>();
+            let y = (u + u) * 14.0 - 14.0;
             if team == GraphwarTeam::Team1 {
                 x = -x;
             }
 
-            let current = GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(
-                &self.container,
-            ).unwrap();
-            if position_too_close(&current.borrow(), x, y) {
-                continue;
+            {
+                let current = GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(
+                    &self.container,
+                ).unwrap();
+                if position_too_close(&current, x, y) {
+                    continue;
+                }
+            }
+            {
+                let obstacles = GraphwarModuleContainer::get_module_wk::<GraphwarObstacleManager>(
+                    &self.container,
+                ).unwrap();
+                let obstacles = obstacles.borrow();
+                if placement_blocked(|xy| obstacles.is_obstacle(xy), x, y) {
+                    continue;
+                }
             }
 
-            let obstacles = GraphwarModuleContainer::get_module_wk::<GraphwarObstacleManager>(
-                &self.container,
-            ).unwrap();
-            let obstacles = obstacles.borrow();
-            if placement_blocked(|xy| obstacles.is_obstacle(xy), x, y) {
-                continue;
-            }
-
-            positions.borrow().set_position(id, [x, y, PLACE_ENTITY_RADIUS].into());
+            positions.borrow_mut().set_position(id, [x, y, PLACE_ENTITY_RADIUS].into());
             return false;
         }
+        true
     }
 }
-
-/// Scale factor `2^-53` converting a 53-bit integer into a uniform `[0.0, 1.0)` `f64`.
-pub const TWO_M53: f64 = f64::from_bits(0x3ca0_0000_0000_0000);
 
 /// Default collision radius assigned to entities placed by [`GraphwarLevelGenerator::place_entity`].
 pub const PLACE_ENTITY_RADIUS: f64 = 0.5;
@@ -254,9 +225,9 @@ pub const PLACE_ENTITY_ANGLE_STEP: f64 = 0.0625;
 pub const PLACE_ENTITY_ANGLE_LIMIT: i32 = 32;
 
 /// Returns `true` if `(x, y)` lies closer than `other.radius + 0.5 + 2.0` to any existing entity.
-fn position_too_close(positions: &GraphwarPlanePosManager, x: f64, y: f64) -> bool {
-    for other in positions.get_all_positions() {
-        let Some(p) = positions.get_position(other) else { continue };
+fn position_too_close(positions: &RefCell<GraphwarPlanePosManager>, x: f64, y: f64) -> bool {
+    for other in positions.borrow().get_all_positions() {
+        let Some(p) = positions.borrow().get_position(other) else { continue };
         let d = entity_distance(p.pos_x - x, p.pos_y - y);
         if d < p.radius + PLACE_ENTITY_GAP_HALF + PLACE_ENTITY_GAP_BIG {
             return true;
@@ -283,18 +254,6 @@ fn placement_blocked(mut occupied: impl FnMut([f64; 2]) -> bool, x: f64, y: f64)
     false
 }
 
-/// Samples an unsigned horizontal coordinate `|x| = u * 23.0 + 1.0` in `[1.0, 24.0)`.
-pub fn place_entity_x_abs(next: &mut dyn FnMut() -> u64) -> f64 {
-    let t = ((next() >> 11) as f64) * TWO_M53;
-    t * 23.0 + 1.0
-}
-
-/// Samples a vertical coordinate `y = (u + u) * 14.0 + (-14.0)` in `[-14.0, 14.0)`.
-pub fn place_entity_y(next: &mut dyn FnMut() -> u64) -> f64 {
-    let t = ((next() >> 11) as f64) * TWO_M53;
-    (t + t) * 14.0 + (-14.0)
-}
-
 /// Computes Euclidean distance as `sqrt(dx * dx + dy * dy)` matching direct squared-sum evaluation.
 pub fn entity_distance(dx: f64, dy: f64) -> f64 {
     (dx * dx + dy * dy).sqrt()
@@ -311,110 +270,6 @@ pub fn probe_offset(cos: f64, sin: f64, k: f64) -> (f64, f64) {
         }
         _ => unreachable!("place_entity only uses probe radii 1.0, 0.5, and 0.25"),
     }
-}
-
-/// Obstacle generation preset used across the 21 campaign levels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ObstacleMode {
-    /// Empty terrain with zero obstacles.
-    None,
-    /// Single obstacle at `(0.0, 0.0)` with radius in `[3.0, 8.0)`.
-    Center,
-    /// Randomly scattered obstacles clamped to a minimum count.
-    Scatter,
-}
-
-/// Obstacle preset and minimum scatter count for a campaign level.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ObstacleParams {
-    pub mode: ObstacleMode,
-    /// Minimum obstacle count for [`ObstacleMode::Scatter`]; `0` for other modes.
-    pub min_count: i32,
-}
-
-/// Obstacle generation parameters for all 21 campaign levels (`level_0` through `level_20`).
-pub const LEVEL_OBSTACLE_PARAMS: [ObstacleParams; 21] = [
-    ObstacleParams { mode: ObstacleMode::None, min_count: 0 },
-    ObstacleParams { mode: ObstacleMode::None, min_count: 0 },
-    ObstacleParams { mode: ObstacleMode::Center, min_count: 0 },
-    ObstacleParams { mode: ObstacleMode::Center, min_count: 0 },
-    ObstacleParams { mode: ObstacleMode::Scatter, min_count: 15 },
-    ObstacleParams { mode: ObstacleMode::Scatter, min_count: 5 },
-    ObstacleParams { mode: ObstacleMode::Scatter, min_count: 10 },
-    ObstacleParams { mode: ObstacleMode::Scatter, min_count: 6 },
-    ObstacleParams { mode: ObstacleMode::Scatter, min_count: 10 },
-    ObstacleParams { mode: ObstacleMode::Scatter, min_count: 5 },
-    ObstacleParams { mode: ObstacleMode::Scatter, min_count: 10 },
-    ObstacleParams { mode: ObstacleMode::Scatter, min_count: 5 },
-    ObstacleParams { mode: ObstacleMode::Center, min_count: 0 },
-    ObstacleParams { mode: ObstacleMode::Scatter, min_count: 10 },
-    ObstacleParams { mode: ObstacleMode::Scatter, min_count: 5 },
-    ObstacleParams { mode: ObstacleMode::Scatter, min_count: 10 },
-    ObstacleParams { mode: ObstacleMode::None, min_count: 0 },
-    ObstacleParams { mode: ObstacleMode::Scatter, min_count: 10 },
-    ObstacleParams { mode: ObstacleMode::Scatter, min_count: 10 },
-    ObstacleParams { mode: ObstacleMode::Scatter, min_count: 10 },
-    ObstacleParams { mode: ObstacleMode::Scatter, min_count: 15 },
-];
-
-/// Total number of campaign levels.
-pub const LEVEL_COUNT: usize = LEVEL_OBSTACLE_PARAMS.len();
-
-/// Expands a 64-bit seed into a 32-byte ChaCha key using SplitMix64.
-fn seed_key(seed: u64) -> [u8; 32] {
-    let mut out = [0u8; 32];
-    let mut s = seed;
-    for chunk in out.chunks_mut(8) {
-        s = s.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = s;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^= z >> 31;
-        chunk.copy_from_slice(&z.to_le_bytes());
-    }
-    out
-}
-
-/// Returns the obstacle parameters for `level_index`, or `None` if out of range.
-pub fn params_for_level(level_index: usize) -> Option<ObstacleParams> {
-    LEVEL_OBSTACLE_PARAMS.get(level_index).copied()
-}
-
-/// Deterministically generates campaign obstacles for `(level_index, seed)`.
-pub fn obstacles_from_seed(level_index: usize, seed: u64) -> Option<Vec<Obstacle>> {
-    let params = params_for_level(level_index)?;
-    let mut rng = ChaCha12::from_seed(&seed_key(seed));
-    let mut next = || rng.next_u64();
-    let out = match params.mode {
-        ObstacleMode::None => Vec::new(),
-        ObstacleMode::Center => generate_center(&mut next),
-        ObstacleMode::Scatter => generate(&mut next, params.min_count),
-    };
-    Some(out)
-}
-
-#[cfg(test)]
-fn test_generator(
-    teams: &TeamTable,
-    positions: &Rc<RefCell<GraphwarPlanePosManager>>,
-    obstacles: &Rc<RefCell<GraphwarObstacleManager>>,
-    soldiers: &[u32],
-    targets: &[u32],
-) -> (Rc<RefCell<GraphwarModuleContainer>>, GraphwarLevelGenerator) {
-    let mut container = GraphwarModuleContainer::new();
-    let mut sm = SoldierTable::default();
-    let mut tm = GraphwarTargetManager::default();
-    for &id in soldiers { sm.set_silent(id, 7); }
-    for &id in targets { tm.add_target(id); }
-    container.add_module(Rc::new(RefCell::new(sm)));
-    container.add_module(Rc::new(RefCell::new(tm)));
-    container.add_module(Rc::new(RefCell::new(TeamTable { data: teams.data.clone(), ..TeamTable::default() })));
-    container.add_module(positions.clone());
-    container.add_module(obstacles.clone());
-    let event_queue = positions.borrow().event_queue.clone();
-    let container = Rc::new(RefCell::new(container));
-    let generator = GraphwarLevelGenerator { container: Rc::downgrade(&container), event_queue };
-    (container, generator)
 }
 
 #[cfg(all(test, not(feature = "player-build")))]

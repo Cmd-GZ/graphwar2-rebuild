@@ -6556,3 +6556,29 @@ P=.reference/venv/bin/python
 "$P" re/tools/startup_sites.py --check
 "$P" re/tools/check_evidence_ledgers.py --check
 ```
+
+## 222. 地形采样与布点期间的管理器借用
+
+〔观测〕Linux 2.0.60 的 `0x466d20` 接收生成器和两份带虚表的回调。地形在 `0x466dee` 调用，布局验收在 `0x46716a` 调用。两者各取虚表 `+32` 的入口。[探针](../tools/level_sampling.py)沿用 [§63](#63-关卡开场和普通对局的生成回调) 的回调映射。供给随机字时替换 `thread_rng` 和 `next_u64`，在每次申请时检查前一份引用已归还，每次取字时检查参数为同一对象的 `+16` 且恰好多一个强引用。正态算法仍由原版执行，`exp/log/sincos` 用宿主数学库。
+
+| 原版采样位置 | 观测 |
+|---|---|
+| `0x3f1e68 / 0x3f1f58 / 0x3f1fa4 / 0x3f2010` | 散布先清空，再取总数。每个障碍按半径、横坐标、纵坐标分别取得句柄。障碍管理器始终处于可变借用。 |
+| `0x49f223 / 0x49f3d3 / 0x4a5ee3` | 零基 2、3、12 关先取得障碍管理器，分别在清空与添加时可变借用，抽取半径时无借用。0、1、16 关只清空，地形回调不读随机字。 |
+| `0x465b1e / 0x465b75` | 每次放置尝试给 x、y 各取一个句柄，队伍缺失时跳过。每个句柄只读一个字。 |
+
+〔逐位〕[16 组输入](../fixtures/level_sampling.jsonl)包含 3 组空地形、9 组中心障碍、4 组散布。`groups` 每项给出一个句柄的用途与取字路径。`x` 表示选桶，`f` 表示楔形判定，`a/b` 表示尾部的一对随机数，`u` 表示均匀取值。复原端逐个比较句柄内耗字数及 `ClearObstacles / AddObstacle` 的顺序、坐标和半径位型。含同一句柄重试 `xabab` 和重新选桶 `xfx`。另核 19 组单实体与 4 组完整生成。布局尝试 1、3、6、26 次时分别取得 20、28、56、200 个句柄，这四组恰好每个只取一字。
+
+〔观测〕对照强引用数和 `RefCell` 借用标志，扣除容器和驱动各一份常驻引用。`0x466fe1 / 0x4670f1` 放置士兵和靶子时只保留当前名单的额外引用与共享借用。进入验收时两者都已释放。`0x465ae1` 查询队伍后，共享借用持续至布点结束。位置管理器保留一个句柄，`0x465bef` 再取一个。`0x465c32` 枚举位置时有一份共享借用，`0x465ca4` 逐个读取时有两份。查障碍前已归还第二个句柄，`0x465f85` 写位置时独占位置管理器，障碍管理器已释放。
+
+〔推断〕据调用边界，复原端将测试用的取数回调移到开发版 `ServerScope::with_level_words`。正式入口 `generate_level_custom` 接受两个无参回调，`generate_level`、`generate_terrain`、`generate_obstacles`、`place_entity` 均不再要求取数参数。离线种子与参数查询留在 [level_catalog.rs](../scaffold/level_catalog.rs)。〔未知〕原作者取句柄的具体 Rust 表达式。实验没有证明旧写法在同一字流下必然产生不同地图。
+
+```bash
+P=.reference/venv/bin/python
+for t in level_sampling level_generator_oracle obstacle_manager_oracle normal_oracle campaign_callbacks campaign_open_oracle
+do
+    "$P" "re/tools/$t.py" --check
+done
+cargo test --offline -p gw2-rebuild --lib graphwar_level_
+GW2_ORACLE_PYTHON="$P" cargo test --offline -p gw2-re --test level_generation_flow_truth --test obstacle_manager_truth
+```

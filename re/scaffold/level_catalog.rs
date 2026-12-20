@@ -4,7 +4,11 @@
 //! `GraphwarLevelManager` (`new`, `get_level_data`, `setup_level`, and `setup_level_0..=20`)
 //! and its terrain-acceptance predicates.
 
-use crate::graphwar_level_generator::{self, Obstacle};
+use crate::_scaffold::rng::{ChaCha12, WordRng};
+use crate::graphwar_campaign_control::ObstacleMode;
+use crate::graphwar_level_generator::Obstacle;
+use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
+use std::cell::RefCell;
 use crate::graphwar_level_manager::{LEVEL_COUNT, MAX_LEVEL_INDEX};
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode};
 use crate::graphwar_turn_manager::TurnMode;
@@ -582,8 +586,8 @@ pub fn generate_obstacles(index: usize, next: &mut dyn FnMut() -> u64) -> Option
     let setup = level_setup(index)?;
     Some(match setup.preset {
         ObstaclePreset::None => Vec::new(),
-        ObstaclePreset::CentreSingle => graphwar_level_generator::generate_center(next),
-        ObstaclePreset::Scatter { min_count } => graphwar_level_generator::generate(next, min_count),
+        ObstaclePreset::CentreSingle => generate_center(next),
+        ObstaclePreset::Scatter { min_count } => generate(next, min_count),
     })
 }
 
@@ -648,4 +652,88 @@ pub fn refresh_index(new_level: u32) -> u32 {
 /// Returns `true` if zero-based `level` is unlocked when the saved progress index is `saved`.
 pub fn is_unlocked(saved: u32, level: usize) -> bool {
     level as u32 <= saved
+}
+
+/// Generates a scattered obstacle layout with at least `min_count` obstacles.
+pub fn generate(next: &mut dyn FnMut() -> u64, min_count: i32) -> Vec<Obstacle> {
+    let read = RefCell::new(next);
+    GraphwarObstacleManager::scatter(|| WordRng(|| read.borrow_mut()()), min_count).collect()
+}
+
+/// Generates a single obstacle centered at the origin with radius in `[3.0, 8.0)`.
+pub fn generate_center(next: &mut dyn FnMut() -> u64) -> Vec<Obstacle> {
+    vec![Obstacle {
+        x: 0.0,
+        y: 0.0,
+        r: center_radius(next),
+    }]
+}
+
+fn center_radius(next: &mut dyn FnMut() -> u64) -> f64 {
+    let u = ((next() >> 11) as f64) * (1.0 / 9007_199_254_740_992.0);
+    u * 5.0 + 3.0
+}
+
+/// Scale factor `2^-53` converting a 53-bit integer into a uniform `[0.0, 1.0)` `f64`.
+pub const TWO_M53: f64 = f64::from_bits(0x3ca0_0000_0000_0000);
+
+/// Samples an unsigned horizontal coordinate `|x| = u * 23.0 + 1.0` in `[1.0, 24.0)`.
+pub fn place_entity_x_abs(next: &mut dyn FnMut() -> u64) -> f64 {
+    let t = ((next() >> 11) as f64) * TWO_M53;
+    t * 23.0 + 1.0
+}
+
+/// Samples a vertical coordinate `y = (u + u) * 14.0 + (-14.0)` in `[-14.0, 14.0)`.
+pub fn place_entity_y(next: &mut dyn FnMut() -> u64) -> f64 {
+    let t = ((next() >> 11) as f64) * TWO_M53;
+    (t + t) * 14.0 + (-14.0)
+}
+
+/// Obstacle preset and minimum scatter count for a campaign level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObstacleParams {
+    pub mode: ObstacleMode,
+    /// Minimum obstacle count for [`ObstacleMode::Scatter`]; `0` for other modes.
+    pub min_count: i32,
+}
+
+/// Offline view of the campaign setup table.
+pub const LEVEL_OBSTACLE_PARAMS: [ObstacleParams; LEVEL_COUNT] = {
+    let mut levels = [ObstacleParams { mode: ObstacleMode::None, min_count: 0 }; LEVEL_COUNT];
+    let mut i = 0;
+    while i < LEVEL_COUNT {
+        levels[i] = match SETUPS[i].preset {
+            ObstaclePreset::None => ObstacleParams { mode: ObstacleMode::None, min_count: 0 },
+            ObstaclePreset::CentreSingle => ObstacleParams { mode: ObstacleMode::Center, min_count: 0 },
+            ObstaclePreset::Scatter { min_count } => ObstacleParams { mode: ObstacleMode::Scatter, min_count },
+        };
+        i += 1;
+    }
+    levels
+};
+
+/// Expands a 64-bit seed into a 32-byte ChaCha key using SplitMix64.
+pub(crate) fn seed_key(seed: u64) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    let mut s = seed;
+    for chunk in out.chunks_mut(8) {
+        s = s.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = s;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        chunk.copy_from_slice(&z.to_le_bytes());
+    }
+    out
+}
+
+/// Returns the obstacle parameters for `level_index`, or `None` if out of range.
+pub fn params_for_level(level_index: usize) -> Option<ObstacleParams> {
+    LEVEL_OBSTACLE_PARAMS.get(level_index).copied()
+}
+
+/// Deterministically generates campaign obstacles for `(level_index, seed)`.
+pub fn obstacles_from_seed(level_index: usize, seed: u64) -> Option<Vec<Obstacle>> {
+    let mut rng = ChaCha12::from_seed(&seed_key(seed));
+    generate_obstacles(level_index, &mut || rng.next_u64())
 }

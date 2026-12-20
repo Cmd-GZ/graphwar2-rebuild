@@ -362,3 +362,60 @@
         assert!(is_unlocked(20, 20));
         assert!(!is_unlocked(20, 21));
     }
+
+    #[test]
+    fn linux_terrain_handles_and_obstacle_bits() {
+        use crate::_scaffold::server_scope::ServerScope;
+
+        #[derive(serde::Deserialize)]
+        struct Terrain {
+            level: Option<u8>,
+            floor: Option<i32>,
+            words: Vec<u64>,
+            groups: Vec<(String, String)>,
+            events: Vec<Vec<u64>>,
+        }
+
+        let mut cases = 0;
+        for line in include_str!("../../fixtures/level_sampling.jsonl").lines() {
+            let Terrain { level, floor, words, groups, events } = serde_json::from_str(line).unwrap();
+            let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+            let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+            let mut handler = GraphwarEventHandler::new(queue.clone());
+            let manager = GraphwarObstacleManager::new(&mut handler, queue.clone(), Rc::downgrade(&modules));
+            modules.borrow_mut().add_module(manager.clone());
+
+            let mut stream = words.into_iter();
+            let expected = stream.len();
+            let observed = manager.clone();
+            let owners = Rc::strong_count(&manager);
+            let scope = ServerScope::with_level_words(&queue, move || {
+                assert_eq!(Rc::strong_count(&observed), owners + 1);
+                // Scattered terrain keeps the manager borrowed. The center draw is between borrows.
+                assert_eq!(observed.try_borrow().is_err(), floor.is_some());
+                assert_eq!(observed.try_borrow_mut().is_err(), floor.is_some());
+                stream.next().expect("extra terrain draw")
+            });
+            scope.during(|| match (level, floor) {
+                (Some(0 | 1 | 16), None) => { clear_terrain(&modules); }
+                (Some(2 | 3 | 12), None) => center_obstacle(&modules),
+                (None, Some(min)) => GraphwarLevelGenerator::generate_terrain(Rc::downgrade(&modules), min),
+                _ => panic!("unexpected preset {line}"),
+            });
+            assert_eq!(Rc::strong_count(&manager), owners);
+            assert!(manager.try_borrow_mut().is_ok());
+            let sizes = scope.level_draws();
+            assert_eq!(sizes.iter().sum::<usize>(), expected);
+            assert_eq!(sizes, groups.iter().map(|(_, path)| path.len()).collect::<Vec<_>>());
+            let actual = queue.borrow_mut().drain_entries().into_iter().map(|event| match event {
+                GraphwarEvent::ClearObstacles(_) => vec![39],
+                GraphwarEvent::AddObstacle(ge::AddObstacleEvent { pos_x, pos_y, radius }) => {
+                    vec![40, pos_x.to_bits(), pos_y.to_bits(), radius.to_bits()]
+                }
+                _ => panic!("unexpected terrain event"),
+            }).collect::<Vec<_>>();
+            assert_eq!(actual, events, "{line}");
+            cases += 1;
+        }
+        assert_eq!(cases, 16);
+    }

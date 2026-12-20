@@ -7,9 +7,9 @@ use rand_chacha::ChaCha12Rng;
 
 /// 让原版依赖直接读取已录制的 next_u64 流。用于注入障碍和 AI 的 f64
 /// 采样，整数分支仍由各自的随机字游标处理。
-pub(crate) struct WordRng<'a>(pub &'a mut dyn FnMut() -> u64);
+pub(crate) struct WordRng<F>(pub F);
 
-impl RngCore for WordRng<'_> {
+impl<F: FnMut() -> u64> RngCore for WordRng<F> {
     fn next_u64(&mut self) -> u64 {
         (self.0)()
     }

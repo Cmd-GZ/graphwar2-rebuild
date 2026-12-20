@@ -8,6 +8,7 @@ use std::rc::{Rc, Weak};
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
+use gw2_rebuild::_scaffold::server_scope::ServerScope;
 use gw2_rebuild::graphwar_level_generator::GraphwarLevelGenerator;
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_obstacle_manager::{GraphwarObstacleData, GraphwarObstacleManager};
@@ -123,13 +124,18 @@ fn linux_grid_pending_buckets_and_event_stream() {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .map(|v| v.as_u64().unwrap());
-                GraphwarLevelGenerator::generate_terrain(
+                    .map(|v| v.as_u64().unwrap())
+                    .collect::<Vec<_>>()
+                    .into_iter();
+                let n = words.len();
+                let scope = ServerScope::with_level_words(&queue, move || {
+                    words.next().expect("excess RNG consumption")
+                });
+                scope.during(|| GraphwarLevelGenerator::generate_terrain(
                     Rc::downgrade(&modules),
                     op[1].as_i64().unwrap() as i32,
-                    &mut || words.next().expect("excess RNG consumption"),
-                );
-                assert_eq!(words.next(), None, "{op}");
+                ));
+                assert_eq!(scope.level_draws().iter().sum::<usize>(), n, "{op}");
             }
             _ => panic!("unknown case {op}"),
         }

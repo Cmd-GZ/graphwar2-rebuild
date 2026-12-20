@@ -1,4 +1,6 @@
     use super::*;
+    use crate::_scaffold::{level_catalog::seed_key, rng::{normal, ChaCha12}};
+    use crate::graphwar_event as ge;
 
     // ===================================================================
     // T59 真值（**真实抓包**）—— `fixtures/levelgen_draws.txt`（120 个真实 ChaCha 值，
@@ -47,13 +49,21 @@
     }
 
     /// 真实随机流 → 真实障碍，必须逐位一致（T59 已补 sha256 出处与统计真值）。
-    fn terrain_events(next: &mut dyn FnMut() -> u64, min_count: i32) -> Vec<Obstacle> {
+    fn terrain_events(min_count: i32) -> Vec<Obstacle> {
         use crate::graphwar_event::GraphwarEvent;
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
         let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(queue.clone());
         let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
         modules.borrow_mut().add_module(probe.manager.clone());
-        GraphwarLevelGenerator::generate_terrain(Rc::downgrade(&modules), min_count, next);
+        let d = draws();
+        let mut i = 3;
+        let scope = crate::_scaffold::server_scope::ServerScope::with_level_words(&queue, move || {
+            let v = d[i.min(d.len() - 1)];
+            assert!(i < d.len() || min_count == 40);
+            i += 1;
+            v
+        });
+        scope.during(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(&modules), min_count));
         let mut events = queue.borrow_mut().drain_entries().into_iter();
         assert!(matches!(events.next(), Some(GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {}))));
         events.map(|event| match event {
@@ -103,15 +113,8 @@
     /// 不是自洽断言：`min_count = 0` 时必须逐位复现真实发布的 13 个障碍。
     #[test]
     fn generate_terrain_takes_min_count_as_the_floor_and_keeps_the_stream_prefix() {
-        let d = draws();
-        // ① min_count = 0 ⇒ 与真实抓包逐位相同（13 个障碍）
-        let mut i = 3usize; // 关卡生成从第 3 个随机数开始（docs/56）
-        let mut next = || {
-            let v = d[i];
-            i += 1;
-            v
-        };
-        let base = terrain_events(&mut next, 0);
+        // ① min_count = 0，真实随机流从索引 3 开始。
+        let base = terrain_events(0);
         let want = obstacles();
         assert_eq!(base.len(), REAL_OBSTACLE_COUNT, "min_count=0 时条数 = 抓包条数");
         for (k, (a, b)) in base.iter().zip(want.iter()).enumerate() {
@@ -119,17 +122,11 @@
             assert_eq!(a.y.to_bits(), b.y.to_bits(), "#{k} y");
             assert_eq!(a.r.to_bits(), b.r.to_bits(), "#{k} r");
         }
-        // ② min_count = 15（`setup_level_4..7` 的立即数 `mov w1,#0xf`）⇒ 条数被抬到 15，
+        // ② min_count = 15（第 4、20 关的零基配置）⇒ 条数被抬到 15，
         //    而**前 13 个与 ① 逐个逐位相同**（同一个流、同一个循环，只是多跑两轮）
         let (n0, want_count) = (REAL_OBSTACLE_COUNT, 15usize);
         assert!(n0 < want_count, "抓包那局是 13 个，低于 15 才有抬高的余地");
-        let mut i = 3usize;
-        let mut next = || {
-            let v = d[i];
-            i += 1;
-            v
-        };
-        let raised = terrain_events(&mut next, want_count as i32);
+        let raised = terrain_events(want_count as i32);
         assert_eq!(raised.len(), want_count, "n = max(n, min_count)");
         for (k, (a, b)) in raised.iter().zip(base.iter()).enumerate() {
             assert_eq!(a.x.to_bits(), b.x.to_bits(), "#{k} x（前缀必须不变）");
@@ -137,13 +134,7 @@
             assert_eq!(a.r.to_bits(), b.r.to_bits(), "#{k} r（前缀必须不变）");
         }
         // ③ 反面对照：min_count 高到超过随机流能产出的条数时，条数就是 min_count
-        let mut i = 3usize;
-        let mut next = || {
-            let v = d[i.min(d.len() - 1)]; // 流不够就重复最后一个（只为把条数顶起来）
-            i += 1;
-            v
-        };
-        let big = terrain_events(&mut next, 40);
+        let big = terrain_events(40);
         assert!(big.len() >= 40, "min_count 是下限：{}, 期望 ≥ 40", big.len());
     }
 
