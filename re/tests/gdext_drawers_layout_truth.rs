@@ -36,7 +36,6 @@ fn non_gdext_drawer_core_and_data_layouts() {
     use gw2_rebuild::axis_drawer::AxisMode;
     use gw2_rebuild::effect_drawer::particles::{EffectData, Particle};
     use gw2_rebuild::effect_drawer::runtime::EffectRuntime;
-    use gw2_rebuild::entity_drawer::EntityDrawerCore;
     use gw2_rebuild::graphwar_ad_switch::{AdSwitch, DEFAULT_OWNED, OWNED_FIELD_OFFSET};
     use gw2_rebuild::graphwar_plane::{PixelRect, FULL_CANVAS_RECT};
 
@@ -85,7 +84,8 @@ fn non_gdext_drawer_core_and_data_layouts() {
         ],
         [0, 48, 56]
     );
-    assert!(EntityDrawerCore::new().dirty);
+    #[cfg(not(feature = "player-build"))]
+    assert!(gw2_rebuild::entity_drawer::EntityDrawerCore::new().dirty);
 }
 
 #[cfg(all(feature = "gdext-bindings", target_pointer_width = "64"))]

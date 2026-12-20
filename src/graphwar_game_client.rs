@@ -954,8 +954,7 @@ pub mod live_runtime {
     pub(crate) fn team_overview_from(
         core: &GraphwarGameClient,
     ) -> crate::graphwar_draw_util::TeamOverview {
-        let container = core.modules.borrow();
-        crate::graphwar_draw_util::GraphwarDrawUtil::from_modules(&container)
+        crate::graphwar_draw_util::GraphwarDrawUtil::get_team_overview(Some(core))
     }
 
     /// Returns the number of active thread-local diagnostic sidecar entries for `LiveGameClient`.
@@ -2246,8 +2245,7 @@ pub mod live_runtime {
 
         pub fn team_overview(&self) -> crate::graphwar_draw_util::TeamOverview {
             let modules = self.remote_host.modules().upgrade().unwrap();
-            let container = modules.borrow();
-            crate::graphwar_draw_util::GraphwarDrawUtil::from_modules(&container)
+            crate::graphwar_draw_util::GraphwarDrawUtil::from_modules(&modules)
         }
 
         pub fn mirror_x(&self) -> bool {

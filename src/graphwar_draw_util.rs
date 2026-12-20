@@ -49,15 +49,15 @@ impl GraphwarDrawUtil {
         let Some(client) = client else {
             return TeamOverview::default();
         };
-        Self::from_modules(&client.modules.borrow())
+        Self::from_modules(&client.modules)
     }
 
-    pub(crate) fn from_modules(modules: &GraphwarModuleContainer) -> TeamOverview {
+    pub(crate) fn from_modules(modules: &std::cell::RefCell<GraphwarModuleContainer>) -> TeamOverview {
         let mut overview = TeamOverview::default();
-        let local = modules.get_module::<GraphwarLocalPlayerManager>().unwrap();
-        let bots = modules.get_module::<ComputerPlayers>().unwrap();
-        let teams = modules.get_module::<GraphwarTeamManager>().unwrap();
-        let turns = modules.get_module::<GraphwarTurnManager>().unwrap();
+        let local = modules.borrow().get_module::<GraphwarLocalPlayerManager>().unwrap();
+        let bots = modules.borrow().get_module::<ComputerPlayers>().unwrap();
+        let teams = modules.borrow().get_module::<GraphwarTeamManager>().unwrap();
+        let turns = modules.borrow().get_module::<GraphwarTurnManager>().unwrap();
         let current = turns.borrow().get_current_turn_players();
         for &id in &local.borrow().player_ids {
             let team = teams.borrow().get_team(id);

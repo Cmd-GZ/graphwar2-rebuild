@@ -145,9 +145,70 @@ def frames(mode):
     yield 6010047.5, []
 
 
+
+class DrawScopes:
+    """Check the full borrow sequence, including the reverse releases on return."""
+
+    def __init__(self, ring):
+        from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
+
+        self.r = ring
+        self.writes, self.calls = [], []
+        self.managers = ['PlanePos', 'Life', 'Turn', 'LocalPlayer', 'ComputerPlayer',
+                         'Soldier', 'GameState', 'Color', 'Tick']
+        self.cells = {'backend': ring.owner, 'modules': ring.modules}
+        for _, add, _, rc in ring.registry:
+            name, _, _ = ring.types[add]
+            self.cells[name.removeprefix('Graphwar').removesuffix('Manager').removesuffix('Handler')] = rc
+        for key, rc in self.cells.items():
+            ring.uc.hook_add(UC_HOOK_MEM_WRITE, self.write, key, begin=rc + 16, end=rc + 16)
+        assert [ring.rq(addr) for addr in (0x9bac98, 0x9bb000, 0x9bc018, 0x9bc020)] == [
+            0x3c2530, 0x8925f0, 0x8ad940, 0x8abca0]
+        for addr in (0x8925f0, 0x4be6e0, 0x8ad940, 0x519530, 0x8abca0, 0x4b9a70):
+            ring.uc.hook_add(UC_HOOK_CODE, self.visit, begin=addr, end=addr)
+
+    def write(self, _, op, address, size, value, key):
+        assert size == 8
+        self.writes.append((key, value))
+
+    def visit(self, _, pc, *args):
+        active = {key: self.r.rq(rc + 16) for key, rc in self.cells.items() if self.r.rq(rc + 16)}
+        self.calls.append((pc, active))
+
+    def render(self, tick, local, connected=True):
+        self.writes.clear()
+        self.calls.clear()
+        out = self.r.render(tick)
+        assert all(self.r.rq(rc + 16) == 0 for rc in self.cells.values())
+        expected = [('backend', 1)]
+        calls = []
+        if connected:
+            lookup = [('modules', 1), ('modules', 0)]
+            expected += lookup * 4 + [('Turn', 1), ('Turn', 0), ('LocalPlayer', 1)]
+            for _ in local:
+                expected += [('Team', 1), ('Team', 0), ('ComputerPlayer', 1), ('ComputerPlayer', 0)]
+            expected.append(('LocalPlayer', 0))
+            for key in self.managers:
+                expected += lookup + [(key, 1)]
+            expected += [(key, 0) for key in reversed(self.managers)]
+            calls = [(pc, {'backend': 1}) for pc in (0x8925f0, 0x4be6e0, 0x8ad940)]
+            guards = dict.fromkeys(['backend', *self.managers], 1)
+            calls.append((0x519530, guards))
+            calls.extend((0x8abca0 if op == 'a' else 0x4b9a70, guards) for op in out['order'])
+        expected.append(('backend', 0))
+        assert self.writes == expected, (tick, self.writes, expected)
+        assert self.calls == calls, (tick, self.calls, calls)
+        return out
+
+
+
 def rows():
     for mode in ('SimultaneousTurns', 'SequentialTurns'):
         r = Ring()
+        scopes = DrawScopes(r)
+        r.wq(r.owner + 0x1f8, 0)
+        scopes.render(0, [], connected=False)
+        r.wr(r.owner + 0x1f8, r.rd(r.client, 72))
         for i, (tick, events) in enumerate(frames(mode)):
             if events:
                 r.feed(events)
@@ -155,7 +216,7 @@ def rows():
             if i == 1:
                 local, bots = [], []
             r.players(local, bots)
-            out = r.render(tick)
+            out = scopes.render(tick, local)
             assert all('points' in poly for poly in out['arrows'])
             yield dict(mode=mode, step=i, local=local, bots=bots,
                        events=[{name: data} for name, data in events], **out)
