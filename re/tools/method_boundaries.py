@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+"""Cross-check overlapping Linux panic-line ranges against named sibling functions.
+
+Linux bodies use .eh_frame and Location references. Sibling boundaries use
+Android symbol sizes, Windows .pdata and macOS LC_FUNCTION_STARTS. Only immediate
+transfers and x86-64 RIP-relative slots are counted. A dash is inconclusive
+for inlining or indirect calls and no row determines declaration order.
+"""
+import csv
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from hashlib import sha256
+from itertools import combinations, groupby
+from pathlib import Path
+from struct import iter_unpack, unpack_from
+import re
+import subprocess
+
+from capstone import Cs, CS_ARCH_ARM64, CS_ARCH_X86, CS_MODE_ARM, CS_MODE_64
+from capstone.arm64 import ARM64_OP_IMM
+from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
+
+from addr_probe import Ctx
+from linux_oracle import REPO_ROOT, ROOT, SHA256, fixture_mode
+from loc_xrefs import LocXrefs
+from macos_grid_check import references
+from macos_history import tsv
+from macos_symbols import images
+from module_container_oracle import ANDROID, AndroidOracle
+from windows_machine import DEFAULT_DLL, WindowsMachine, win_names
+
+LINUX = REPO_ROOT / '.reference/game/libgraphwarrust.so'
+DROID = REPO_ROOT / '.reference/steam/android-2.0.60/libgraphwarrust.so'
+FIX = ROOT / 'fixtures'
+OUT = FIX / 'method_boundaries.tsv'
+
+
+@dataclass(frozen=True)
+class Entry:
+    module: str
+    method: str
+    va: int
+    lines: frozenset[int]
+    rebuilt: int
+    tier: str
+
+
+def pairs(ix):
+    """Reproduce the S/W sequence and verify each source-line range at the instruction level."""
+    assert any(f == 'src/math_function.rs' for f, _, _ in ix.locs_of_func(0x4ed670))
+    with (FIX / 'file_structure.tsv').open() as f:
+        records = list(csv.reader((line for line in f if line.startswith('src/')), delimiter='\t'))
+    stats = Counter()
+    out = []
+    for path, group in groupby(records, key=lambda r: r[0]):
+        entries = []
+        for r in group:
+            if r[11] != '是' or r[13] not in ('S', 'W'):
+                continue
+            va = int(r[12], 16)
+            lines = frozenset(n for file, n, _ in ix.locs_of_func(va) if file == path)
+            assert (min(lines), max(lines), len(lines)) == (*map(int, r[9].split('..')), int(r[8])), r
+            file, rebuilt = r[3].rsplit(':', 1)
+            assert file == path and int(r[10]) == 1
+            entries.append(Entry(Path(path).stem, r[2], va, lines, int(rebuilt), r[13]))
+        stats['groups'] += len(entries)
+        for (i, a), (j, b) in combinations(enumerate(entries), 2):
+            assert min(a.lines) <= min(b.lines)
+            adjacent = j == i + 1
+            if adjacent:
+                key = ('original_tie' if min(a.lines) == min(b.lines) else
+                       'rebuilt_tie' if a.rebuilt == b.rebuilt else
+                       'forward' if a.rebuilt < b.rebuilt else 'inverted')
+                stats[key] += 1
+            stats['all'] += 1
+            if a.rebuilt > b.rebuilt:
+                assert max(a.lines) >= min(b.lines) and a.lines.isdisjoint(b.lines), (a, b)
+                out.append((a, b, adjacent))
+    expected = dict(groups=176, all=1285, original_tie=6, rebuilt_tie=13, forward=130, inverted=6)
+    assert stats == expected, stats
+    assert len(out) == 31 and sum(adj for _, _, adj in out) == 6
+    return out
+
+
+def elf_and_pe(owners, win):
+    """Read the function names independently, without choosing a match from the bridge."""
+    lengths = dict(win_names.PE(DEFAULT_DLL).pdata_funcs())
+    base = win.pe.image_base
+    elf, coff = [], []
+    for line in subprocess.check_output(['readelf', '-sW', DROID], text=True).splitlines():
+        t = line.split()
+        if len(t) == 8 and t[3] == 'FUNC' and t[6] != 'UND' and 'graphwarrust' in t[7]:
+            if any(owner in t[7] for owner in owners):
+                elf.append((int(t[1], 16), int(t[2]), t[7]))
+    for va, names in win.text.items():
+        if va - base in lengths:
+            for name in names:
+                if 'graphwarrust' in name and any(owner in name for owner in owners):
+                    coff.append((va, lengths[va - base] + base - va, name))
+    return symbols(elf), symbols(coff)
+
+
+def symbols(rows):
+    raw = ''.join(s + '\n' for _, _, s in rows)
+    names = subprocess.check_output(['c++filt', '-s', 'rust'], input=raw, text=True).splitlines()
+    table = defaultdict(set)
+    for (va, size, _), name in zip(rows, names, strict=True):
+        name = re.sub(r'::h[0-9a-f]{16}(?:\.llvm\.\d+)?$', '', name)
+        table[name].add((va, size))
+    return table
+
+
+def select(table, entry):
+    owner, method = entry.method.split('::')
+    kind = r'(?: as godot_core::gen::classes::\w+::re_export::I(?:Node|Control))?'
+    name = rf'<?graphwarrust::{entry.module}::{owner}{kind}>?::{method}'
+    matches = [k for k in table if re.fullmatch(name, k)]
+    assert len(matches) == 1, (entry, matches)
+    return matches[0]
+
+
+def decode(arm, raw, start):
+    md = Cs(CS_ARCH_ARM64, CS_MODE_ARM) if arm else Cs(CS_ARCH_X86, CS_MODE_64)
+    md.detail = True
+    code = list(md.disasm(raw, start))
+    assert code and code[-1].address + code[-1].size == start + len(raw), hex(start)
+    return code
+
+
+def transfers(arm, code, rel):
+    for ins in code:
+        if ins.mnemonic not in ('call', 'jmp', 'bl', 'b'):
+            continue
+        arg = ins.operands[0]
+        if arg.type == (ARM64_OP_IMM if arm else X86_OP_IMM):
+            yield ins.address, ins.mnemonic, arg.imm, None
+        elif not arm and arg.type == X86_OP_MEM and arg.mem.base == X86_REG_RIP:
+            addr = ins.address + ins.size + arg.mem.disp
+            if addr in rel:
+                yield ins.address, ins.mnemonic, rel[addr], addr
+
+
+def mac_tables(image):
+    """Exclude embedded jump tables. LC_FUNCTION_STARTS can span inline data."""
+    count, = unpack_from('<I', image.data, 16)
+    pos = 32
+    for _ in range(count):
+        cmd, size = unpack_from('<II', image.data, pos)
+        if cmd == 0x29:  # LC_DATA_IN_CODE
+            start, length = unpack_from('<II', image.data, pos + 8)
+            return list(iter_unpack('<IHH', image.data[start:start + length]))
+        pos += size
+    raise ValueError('LC_DATA_IN_CODE missing')
+
+
+def mac_code(image, start, tables):
+    raw = image.span(start)
+    for loc, size, _ in tables:
+        if start <= loc < start + len(raw):
+            # Only one such table intersects a selected body. Verify the tail
+            # is padding before bounding the linear decoder by the first entry.
+            assert (image.arch, loc, size) == ('x86_64', 0x13298c, 32)
+            padding = raw[loc + size - start:]
+            assert padding and all(i.mnemonic == 'nop' for i in decode(False, padding, loc + size))
+            return raw[:loc - start]
+    return raw
+
+
+def bodies(entries, ctx, arm, win, apple):
+    """Yield address and code for each endpoint. Use callback slots for the W match."""
+    owners = {entry.method.split('::')[0] for entry in entries}
+    elf, coff = elf_and_pe(owners, win)
+    command, = [r for r in tsv('button_callbacks.tsv') if r['consumer'] == 'command_sender']
+    closure = int(command['linux_body'], 16)
+    tables = {arch: mac_tables(m) for arch, m in apple.items()}
+    for entry in entries:
+        va = entry.va
+        assert entry.tier == ('W' if va == closure else 'S')
+        start, end = ctx.fde_extent(va)
+        assert start == va
+        yield 'linux', entry, va, ctx.read(va, end - va)
+        name = select(elf, entry)
+        assert name == select(coff, entry), entry
+        for machine, image, table in [('android', arm, elf), ('windows', win, coff)]:
+            if va == closure:
+                addr = (int(command['android_body'], 16) if machine == 'android'
+                        else win.rq(0x1814ead10 + 32))
+                (pc, size), = [(p, n) for p, n in table[name + '::{{closure}}'] if p == addr]
+            else:
+                (pc, size), = table[name]
+            yield machine, entry, pc, image.rd(pc, size)
+        for arch, m in apple.items():
+            mac = select(m.names, entry)
+            assert re.sub(r'^<([^<>]+)>', r'\1', mac) == re.sub(r'^<([^<>]+)>', r'\1', name)
+            if va == closure:
+                mac += '::{closure#2}'
+                assert m.one(mac) == int(command['mac_' + arch + '_body'], 16)
+            pc = m.one(mac)
+            yield 'mac_' + arch, entry, pc, mac_code(m, pc, tables[arch])
+
+def callbacks(machine, read, pointer, refset, starts, jumps):
+    """Validate FnOnce and FnMut slots independently of method-name matching."""
+    windows = machine == 'windows'
+    is_arm = machine in ('android', 'mac_arm64')
+    tables = {'command_sender': 0x1814ead10, 'add_obstacle_event': 0x1814d5668,
+              'destroy_obstacle_event': 0x1814d56a8, 'clear_obstacles_event': 0x1814d56e8}
+    plane = [r for r in tsv('drawer_callbacks.tsv')
+             if r['owner'] == 'GraphwarPlane' and r['method'] == 'ready']
+    command, = [r for r in tsv('button_callbacks.tsv') if r['consumer'] == 'command_sender']
+    assert {r['consumer'] for r in plane + [command]} == tables.keys()
+    for row in plane + [command]:
+        key = row['consumer']
+        parent = starts[int(row['linux_caller'], 16)]
+        vt = tables[key] if windows else int(row[machine + '_vt'], 16)
+        assert vt in refset[parent], (machine, key, hex(vt))
+        assert unpack_from('<QQ', read(vt + 8, 16)) == (int(row['capture_bytes']), 8)
+        once, body = pointer(vt + 24), pointer(vt + 32)
+        assert once != body
+        if not windows:
+            assert (once, body) == tuple(int(row[machine + col], 16) for col in ('_once', '_body'))
+        if key == 'command_sender':
+            assert body == starts[0x3a5660] and parent != body
+            continue
+        if windows:
+            assert read(vt + 40, len(key)) == key.encode()
+        if key == 'clear_obstacles_event':
+            assert once not in jumps and body not in jumps
+            continue
+        for addr in (once, body):
+            # One specific instruction in each callback, independently of the scan of draw.
+            pc = jumps[addr]
+            code = decode(is_arm, read(pc, 4 if is_arm else 5), pc)
+            assert list(transfers(is_arm, code, {})) == [
+                (pc, 'bl' if is_arm else 'call', starts[0x4be3e0], None)
+            ]
+
+
+def showcase(ctx):
+    """Resolve the typed and variant call paths into the Linux name-change method."""
+    def instruction(va):
+        start, end = ctx.fde_extent(va)
+        code = decode(False, ctx.read(start, end - start), start)
+        return next(i for i in code if i.address == va)
+
+    for pc, dest in ((0x4f0087, 0x4223f0), (0x42246b, 0x4efd70),
+                     (0x4f0168, 0x42af80), (0x42afe4, 0x41d5c0), (0x4352ad, 0x4efd70)):
+        assert list(transfers(False, [instruction(pc)], {})) == [(pc, 'call', dest, None)]
+    load = instruction(0x42afd6)
+    assert load.op_str.startswith('rsi,') and list(references([load], False)) == [0x435250]
+    spill = instruction(0x42afdd)
+    assert (spill.mnemonic, spill.op_str) == ('mov', 'qword ptr [rsp], rsi')
+    prologue = decode(False, ctx.read(0x41d5c0, 17), 0x41d5c0)
+    assert [ins.mnemonic for ins in prologue] == ['push'] * 6 + ['sub']
+    assert prologue[-1].op_str == 'rsp, 0xe8'
+    call = instruction(0x41d69b)
+    assert call.mnemonic == 'call' and call.op_str == f'qword ptr [rsp + {0xe8 + 6 * 8 + 8:#x}]'
+
+
+# FnOnce and FnMut slots of the partial obstacle update callback, with one callsite each.
+PARTIAL = {
+    'linux': {0x4d8e30: 0x4d8ebe, 0x4b8210: 0x4b829b},
+    'android': {0x4d56a0: 0x4d5728, 0x4be1ec: 0x4be270},
+    'windows': {0x1800e3780: 0x1800e3810, 0x1800c6800: 0x1800c688a},
+    'mac_x86_64': {0x13a260: 0x13a2f8, 0x137ca0: 0x137d39},
+    'mac_arm64': {0x117c24: 0x117cac, 0x1151a0: 0x115224},
+}
+
+def render(rows):
+    ctx = Ctx(str(LINUX))
+    control = decode(False, ctx.read(0x3c30c1, 6), 0x3c30c1)
+    assert list(transfers(False, control, ctx.rel)) == [(0x3c30c1, 'call', 0x3c2530, 0x9bac98)]
+    arm, win, apple = AndroidOracle(), WindowsMachine(), images()
+    entries = {entry.va: entry for a, b, _ in rows for entry in (a, b)}
+    starts, refs, calls = defaultdict(dict), defaultdict(dict), defaultdict(dict)
+    for machine, entry, va, raw in bodies(entries.values(), ctx, arm, win, apple):
+        a64 = machine in ('android', 'mac_arm64')
+        code = decode(a64, raw, va)
+        starts[machine][entry.va] = va
+        refs[machine][va] = set(references(code, a64))
+        calls[machine][va] = list(transfers(a64, code, ctx.rel if machine == 'linux' else {}))
+
+    assert starts.keys() == PARTIAL.keys()
+    showcase(ctx)
+    result = ['module\tleft\tright\trole\tadjacent\timage\tleft_va\tright_va\tleft_calls_right']
+    baseline = None
+    for machine, by_va in starts.items():
+        assert len(set(by_va.values())) == len(entries) == 32
+        if machine == 'linux':
+            read, pointer = ctx.read, ctx.rel.__getitem__
+        elif machine in ('android', 'windows'):
+            image = arm if machine == 'android' else win
+            read, pointer = image.rd, image.rq
+        else:
+            data = apple[machine[4:]].data
+            read = lambda p, n: data[p:p + n]
+            pointer = lambda p: unpack_from('<Q', data, p)[0]
+        callbacks(machine, read, pointer, refs[machine], by_va, PARTIAL[machine])
+        counts = []
+        for a, b, adj in rows:
+            x, y = by_va[a.va], by_va[b.va]
+            hits = [(p, op, slot) for p, op, dest, slot in calls[machine][x] if dest == y]
+            assert all(op in ('call', 'bl') and slot is None for _, op, slot in hits)
+            assert not any(dest == x for _, _, dest, _ in calls[machine][y])
+            counts.append(len(hits))
+            role = 'command_sender' if b.va == 0x3a5660 else 'method'
+            sites = ','.join(hex(pc) for pc, _, _ in hits) or '-'
+            result.append('\t'.join((a.module, a.method, b.method, role, str(int(adj)),
+                                     machine, hex(x), hex(y), sites)))
+        if baseline is None:
+            assert (sum(counts), counts.count(0)) == (31, 19)
+            baseline = counts
+        else:
+            assert counts == baseline, (machine, counts, baseline)
+        print(f'{machine}: 32 entries, {len(counts)} pairs, {sum(counts)} direct calls')
+    return '\n'.join(result) + '\n'
+
+
+def main():
+    if not __debug__:
+        raise SystemExit('Run with Python assertions enabled')
+    write = fixture_mode(__doc__)
+    assert sha256(LINUX.read_bytes()).hexdigest() == SHA256
+    assert sha256(DROID.read_bytes()).hexdigest() == ANDROID
+    data = render(pairs(LocXrefs(str(LINUX), verbose=False))).encode()
+    if write:
+        OUT.write_bytes(data)
+    elif OUT.read_bytes() != data:
+        raise SystemExit(f'{OUT.name} differs from the supplied binaries')
+    print(OUT.name, sha256(data).hexdigest())
+
+
+if __name__ == '__main__':
+    main()

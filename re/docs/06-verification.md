@@ -4751,3 +4751,32 @@ unshare -Urn sh -ec 'ip link set lo up; python3 re/tools/campaign_scene.py --che
 unshare -Urn sh -ec 'ip link set lo up; .reference/venv/bin/python re/tools/lan_return.py --check'
 unshare -Urn sh -ec 'ip link set lo up; .reference/venv/bin/python re/tools/lan_return.py --check --client .gw2-build/client'
 ```
+
+## 164. 用调用点核对行号跨度重叠的入口
+
+〔观测〕[边界检查](../tools/method_boundaries.py)沿用[文件内顺序](#157-文件内顺序检查的并列与交叠)的主口径。从 Linux 原版指令反查 176 组 S/W 入口引用的源码行集合，逐项检查起止行和行数。1,285 个同模块组合中有 31 对的首个锚点顺序与复原端相反，含 6 对相邻入口。31 对均有跨度重叠，但没有一对在本模块中共用同一行。这里统计二进制入口之间的关系，与[共享落点表](../fixtures/shared_entries.tsv)按复原端位置分组的 31 组分母不同。
+
+〔观测〕[逐对记录](../fixtures/method_boundaries.tsv)按映像列出两个入口及由左至右的直接调用地址。各取 Linux、Android、Windows、macOS Intel 和 Apple Silicon 的 2.0.60 样本。每份样本能区分 32 个入口，其中 31 个按方法名匹配，1 个按回调槽匹配。Linux 用 `.eh_frame` 取得机器码范围。Android、Windows 分别取 ELF 符号长度和 `.pdata` 区间，核对名称时保留类型和 trait。macOS 用 `LC_FUNCTION_STARTS` 给出上界，按 `LC_DATA_IN_CODE` 排除 Intel 版根节点状态分派的 32 字节跳转表 `0x13298c`。Linux 先验证 `0x3c30c1 → [0x9bac98] → 0x3c2530`，同时解析相对跳转和 RIP 相对槽。
+
+五份映像均有 12 对出现由左至右的直接调用，每份共 31 个静态地址。同一对的调用点可以处于互斥分支中。以下列出每个被调方法的静态地址数。
+
+| 调用者 | 被调方法与静态调用点数 | 实际路径 |
+|---|---|---|
+| `GraphwarRootNode::process` | `check_save_level` 1、`get_media_storage_path` 3 | [战役存档](#162-进入准备状态时的调用顺序)、[媒体控制](../tools/media_drop_sites.py) |
+| `GraphwarSetupControl::process` | `update_name`、`update_rank`、`update_soldiers` 各 4，`connect_entry_buttons`、`is_leader_local` 各 2 | [两队的新行和保留行](#158-准备页玩家行的四条刷新路径) |
+| `EntityDrawer::process` | `update_sprite` 3，皮肤、脸、帽子、名称标签的四个获取方法各 2 | [逐层布局](#159-实体贴图创建与布局的顺序) |
+
+〔观测〕另外 19 对未解出上述直连。以下三类关系可以从回调表或其他调用者复核。
+
+- `GraphwarRootNode::ready` 的主体是 `0x3a2e10`。W 档 `0x3a5660` 在[按钮表](../fixtures/button_callbacks.tsv)中是 `command_sender` 的 `FnMut` 槽，和主体共用复原端方法行号。Windows 的 `ready` 经 `0x1801c3f8f` 引用表 `0x1814ead10`，`+32` 指向 `0x1801c5bb0`。五份映像均核对了主体引用、捕获大小及两类入口。
+- `GraphwarPlane::obstacle_partial_update_event` 的调用者可追到 [`ready` 的两个障碍事件订阅](../fixtures/drawer_callbacks.tsv)。增加和破坏障碍的两个表共用 `FnOnce` 与 `FnMut` 入口，清空障碍另用一对。Windows 的前两个表为 `0x1814d5668/0x1814d56a8`，两条调用指令 `0x1800e3810/0x1800c688a` 均到 `0x1800cc5c0`。Linux 的两条指令为 `0x4d8ebe/0x4b829b`。
+- Linux `PlayerShowcase::on_text_change` 的 `ptrcall` 路径由 `0x4f0087` 进入 `0x4223f0`，在 `0x42246b` 调用 `0x4efd70`。`varcall` 路径由 `0x4f0168` 进入 `0x42af80`，把 `0x435250` 作为栈参数交给 `0x41d5c0`，经 `0x41d69b` 间接调用后在 `0x4352ad` 进入同一方法。实机名字变更见[外观预览](#160-名字编辑与外观预览)。
+
+〔未知〕表中的 `-` 只说明扫描范围内没有解析到选定的转移指令。寄存器派发、内联与方法原始定义顺序仍不能凭此判定。保留现有源码排列和顺序统计。
+
+```bash
+python3 re/tools/test_file_structure.py
+for t in button_callbacks drawer_callbacks player_showcase_oracle media_drop_sites method_boundaries; do
+  .reference/venv/bin/python "re/tools/$t.py" --check || exit 1
+done
+```
