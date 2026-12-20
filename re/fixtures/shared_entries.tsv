@@ -81,29 +81,29 @@ src/graphwar_root_node.rs:3104	0x3a5660	graphwar_root_node.rs	GraphwarRootNode::
 src/graphwar_root_node.rs:3104	0x3b6e00	graphwar_root_node.rs	GraphwarRootNode::ready	fn-once	keypad_fire @ 0x9513b8	fixtures/button_callbacks.tsv	—
 src/graphwar_root_node.rs:3104	0x3b6ed0	graphwar_root_node.rs	GraphwarRootNode::ready	fn-once	input_update @ 0x9512f8	fixtures/button_callbacks.tsv	—
 src/graphwar_root_node.rs:3104	0x3b7020	graphwar_root_node.rs	GraphwarRootNode::ready	fn-once	input_submit @ 0x951320	fixtures/button_callbacks.tsv	—
-src/graphwar_setup_control.rs:1738	0x4c4c20	graphwar_setup_control.rs	GraphwarSetupControl::connect_entry_buttons	method	0x95efd8	fixtures/button_callbacks.tsv	—
-src/graphwar_setup_control.rs:1738	0x4c5b50	graphwar_game_client.rs	GraphwarSetupControl::connect_entry_buttons	fn-mut	ChangeTeamButton @ 0x95efd8	fixtures/button_callbacks.tsv	—
-src/graphwar_setup_control.rs:1738	0x4c5c00	graphwar_game_client.rs	GraphwarSetupControl::connect_entry_buttons	fn-mut	AddSoldierButton @ 0x95f058	fixtures/button_callbacks.tsv	—
-src/graphwar_setup_control.rs:1738	0x4c5cb0	graphwar_game_client.rs	GraphwarSetupControl::connect_entry_buttons	fn-mut	RemoveSoldierButton @ 0x95f098	fixtures/button_callbacks.tsv	—
-src/graphwar_setup_control.rs:1738	0x4c5d60	graphwar_game_client.rs	GraphwarSetupControl::connect_entry_buttons	fn-mut	RemovePlayerButton @ 0x95f018	fixtures/button_callbacks.tsv	—
-src/graphwar_setup_control.rs:1738	0x4d8a00	graphwar_game_client.rs	GraphwarSetupControl::connect_entry_buttons	fn-once	RemoveSoldierButton @ 0x95f098	fixtures/button_callbacks.tsv	—
-src/graphwar_setup_control.rs:1738	0x4d8d30	graphwar_game_client.rs	GraphwarSetupControl::connect_entry_buttons	fn-once	ChangeTeamButton @ 0x95efd8	fixtures/button_callbacks.tsv	—
-src/graphwar_setup_control.rs:1738	0x4d9270	graphwar_game_client.rs	GraphwarSetupControl::connect_entry_buttons	fn-once	AddSoldierButton @ 0x95f058	fixtures/button_callbacks.tsv	—
-src/graphwar_setup_control.rs:1738	0x4d9370	graphwar_game_client.rs	GraphwarSetupControl::connect_entry_buttons	fn-once	RemovePlayerButton @ 0x95f018	fixtures/button_callbacks.tsv	—
-src/graphwar_setup_control.rs:2229	0x4cf670	graphwar_setup_control.rs	GraphwarSetupControl::ready	method	0x95f298	fixtures/button_callbacks.tsv	—
-src/graphwar_setup_control.rs:2229	0x4d1ca0	graphwar_game_client.rs	GraphwarSetupControl::ready	fn-mut	TurnTimeButton @ 0x95f310	fixtures/button_callbacks.tsv	—
-src/graphwar_setup_control.rs:2229	0x4d1d50	graphwar_game_client.rs	GraphwarSetupControl::ready	fn-mut	TurnModeButton @ 0x95f2e8	fixtures/button_callbacks.tsv	—
-src/graphwar_setup_control.rs:2229	0x4d1e00	graphwar_setup_control.rs	GraphwarSetupControl::ready	fn-mut	LockButton @ 0x95f338	fixtures/button_callbacks.tsv	—
-src/graphwar_setup_control.rs:2229	0x4d1e60	graphwar_game_client.rs	GraphwarSetupControl::ready	fn-mut	AxisModeButton @ 0x95f298	fixtures/button_callbacks.tsv	—
-src/graphwar_setup_control.rs:2229	0x4d1f10	graphwar_setup_control.rs	GraphwarSetupControl::ready	fn-mut	ChatButtonSetup+ChatButtonPlay @ 0x95f428	fixtures/button_callbacks.tsv	—
-src/graphwar_setup_control.rs:2229	0x4d2550	graphwar_game_client.rs	GraphwarSetupControl::ready	fn-mut	FunctionModeButton @ 0x95f2c0	fixtures/button_callbacks.tsv	—
-src/graphwar_setup_control.rs:2229	0x4d2600	graphwar_setup_control.rs	GraphwarSetupControl::ready	fn-mut	chat_message_event @ 0x95f3d0	fixtures/button_callbacks.tsv	—
-src/graphwar_setup_control.rs:2229	0x4d2f70	graphwar_setup_control.rs	GraphwarSetupControl::ready	fn-mut	game_state_info_event @ 0x95f3a8	fixtures/button_callbacks.tsv	—
-src/graphwar_setup_control.rs:2229	0x4d88b0	graphwar_setup_control.rs	GraphwarSetupControl::ready	fn-once	LockButton @ 0x95f338	fixtures/button_callbacks.tsv	—
-src/graphwar_setup_control.rs:2229	0x4d8ff0	graphwar_game_client.rs	GraphwarSetupControl::ready	fn-once	TurnModeButton @ 0x95f2e8	fixtures/button_callbacks.tsv	—
-src/graphwar_setup_control.rs:2229	0x4d9500	graphwar_game_client.rs	GraphwarSetupControl::ready	fn-once	TurnTimeButton @ 0x95f310	fixtures/button_callbacks.tsv	—
-src/graphwar_setup_control.rs:2229	0x4d95f0	graphwar_game_client.rs	GraphwarSetupControl::ready	fn-once	AxisModeButton @ 0x95f298	fixtures/button_callbacks.tsv	—
-src/graphwar_setup_control.rs:2229	0x4d96e0	graphwar_game_client.rs	GraphwarSetupControl::ready	fn-once	FunctionModeButton @ 0x95f2c0	fixtures/button_callbacks.tsv	—
+src/graphwar_setup_control.rs:1728	0x4c4c20	graphwar_setup_control.rs	GraphwarSetupControl::connect_entry_buttons	method	0x95efd8	fixtures/button_callbacks.tsv	—
+src/graphwar_setup_control.rs:1728	0x4c5b50	graphwar_game_client.rs	GraphwarSetupControl::connect_entry_buttons	fn-mut	ChangeTeamButton @ 0x95efd8	fixtures/button_callbacks.tsv	—
+src/graphwar_setup_control.rs:1728	0x4c5c00	graphwar_game_client.rs	GraphwarSetupControl::connect_entry_buttons	fn-mut	AddSoldierButton @ 0x95f058	fixtures/button_callbacks.tsv	—
+src/graphwar_setup_control.rs:1728	0x4c5cb0	graphwar_game_client.rs	GraphwarSetupControl::connect_entry_buttons	fn-mut	RemoveSoldierButton @ 0x95f098	fixtures/button_callbacks.tsv	—
+src/graphwar_setup_control.rs:1728	0x4c5d60	graphwar_game_client.rs	GraphwarSetupControl::connect_entry_buttons	fn-mut	RemovePlayerButton @ 0x95f018	fixtures/button_callbacks.tsv	—
+src/graphwar_setup_control.rs:1728	0x4d8a00	graphwar_game_client.rs	GraphwarSetupControl::connect_entry_buttons	fn-once	RemoveSoldierButton @ 0x95f098	fixtures/button_callbacks.tsv	—
+src/graphwar_setup_control.rs:1728	0x4d8d30	graphwar_game_client.rs	GraphwarSetupControl::connect_entry_buttons	fn-once	ChangeTeamButton @ 0x95efd8	fixtures/button_callbacks.tsv	—
+src/graphwar_setup_control.rs:1728	0x4d9270	graphwar_game_client.rs	GraphwarSetupControl::connect_entry_buttons	fn-once	AddSoldierButton @ 0x95f058	fixtures/button_callbacks.tsv	—
+src/graphwar_setup_control.rs:1728	0x4d9370	graphwar_game_client.rs	GraphwarSetupControl::connect_entry_buttons	fn-once	RemovePlayerButton @ 0x95f018	fixtures/button_callbacks.tsv	—
+src/graphwar_setup_control.rs:2240	0x4cf670	graphwar_setup_control.rs	GraphwarSetupControl::ready	method	0x95f298	fixtures/button_callbacks.tsv	—
+src/graphwar_setup_control.rs:2240	0x4d1ca0	graphwar_game_client.rs	GraphwarSetupControl::ready	fn-mut	TurnTimeButton @ 0x95f310	fixtures/button_callbacks.tsv	—
+src/graphwar_setup_control.rs:2240	0x4d1d50	graphwar_game_client.rs	GraphwarSetupControl::ready	fn-mut	TurnModeButton @ 0x95f2e8	fixtures/button_callbacks.tsv	—
+src/graphwar_setup_control.rs:2240	0x4d1e00	graphwar_setup_control.rs	GraphwarSetupControl::ready	fn-mut	LockButton @ 0x95f338	fixtures/button_callbacks.tsv	—
+src/graphwar_setup_control.rs:2240	0x4d1e60	graphwar_game_client.rs	GraphwarSetupControl::ready	fn-mut	AxisModeButton @ 0x95f298	fixtures/button_callbacks.tsv	—
+src/graphwar_setup_control.rs:2240	0x4d1f10	graphwar_setup_control.rs	GraphwarSetupControl::ready	fn-mut	ChatButtonSetup+ChatButtonPlay @ 0x95f428	fixtures/button_callbacks.tsv	—
+src/graphwar_setup_control.rs:2240	0x4d2550	graphwar_game_client.rs	GraphwarSetupControl::ready	fn-mut	FunctionModeButton @ 0x95f2c0	fixtures/button_callbacks.tsv	—
+src/graphwar_setup_control.rs:2240	0x4d2600	graphwar_setup_control.rs	GraphwarSetupControl::ready	fn-mut	chat_message_event @ 0x95f3d0	fixtures/button_callbacks.tsv	—
+src/graphwar_setup_control.rs:2240	0x4d2f70	graphwar_setup_control.rs	GraphwarSetupControl::ready	fn-mut	game_state_info_event @ 0x95f3a8	fixtures/button_callbacks.tsv	—
+src/graphwar_setup_control.rs:2240	0x4d88b0	graphwar_setup_control.rs	GraphwarSetupControl::ready	fn-once	LockButton @ 0x95f338	fixtures/button_callbacks.tsv	—
+src/graphwar_setup_control.rs:2240	0x4d8ff0	graphwar_game_client.rs	GraphwarSetupControl::ready	fn-once	TurnModeButton @ 0x95f2e8	fixtures/button_callbacks.tsv	—
+src/graphwar_setup_control.rs:2240	0x4d9500	graphwar_game_client.rs	GraphwarSetupControl::ready	fn-once	TurnTimeButton @ 0x95f310	fixtures/button_callbacks.tsv	—
+src/graphwar_setup_control.rs:2240	0x4d95f0	graphwar_game_client.rs	GraphwarSetupControl::ready	fn-once	AxisModeButton @ 0x95f298	fixtures/button_callbacks.tsv	—
+src/graphwar_setup_control.rs:2240	0x4d96e0	graphwar_game_client.rs	GraphwarSetupControl::ready	fn-once	FunctionModeButton @ 0x95f2c0	fixtures/button_callbacks.tsv	—
 src/graphwar_soldier_manager.rs:152	0x444fd0	graphwar_soldier_manager.rs	GraphwarSoldierManager::handle_entity_removed_event	retain	0x4556f4 -> retain	tools/soldier_manager_oracle.py	—
 src/graphwar_soldier_manager.rs:152	0x4556d0	graphwar_soldier_manager.rs	GraphwarSoldierManager::handle_entity_removed_event	method	event 14	tools/soldier_manager_oracle.py	—
 src/weak_caller.rs:15	0x3d10e0	weak_caller.rs	WeakCaller::call	generic	GraphwarPlayerScreenControl, &str	fixtures/weak_specializations.tsv	—

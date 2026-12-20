@@ -5683,3 +5683,35 @@ cargo build --release --frozen -p gw2-rebuild --lib --no-default-features --feat
 "$P" re/tools/setup_chat_scene.py --check
 "$P" re/tools/setup_mode_scene.py --check
 ```
+
+## 195. 准备页玩家行的两次扫描与按钮注册
+
+〔观测〕Linux 2.0.60 的 `GraphwarSetupControl::process` 有客户端且准备页可见时，先在 `0x4d33a8 / 0x4d3419` 取玩家和队伍。处理缓存时，先判断玩家还在不在，仍在时才查询队伍。对每队做两次相同的检查，第一次将失效行加入删除队列，第二次从缓存表中剔除它们。玩家还在但已无队伍时两遍都查队伍。玩家离开时两遍都跳过队伍查询。先处理完第一队的两遍，再处理第二队。
+
+| 表偏移 | 首遍查队伍 / 排队删除 | 调用 `retain` / 入口 | 次遍查玩家 / 查队伍 |
+|---|---|---|---|
+| `+0x170` | `0x4d35ea / 0x4d366b` | `0x4d3686 / 0x444760` | `0x444868 / 0x444917` |
+| `+0x1a0` | `0x4d37fa / 0x4d386b` | `0x4d3886 / 0x443de0` | `0x443ee8 / 0x443f97` |
+
+〔观测〕两次 `retain` 的闭包均属于 `remove_old_players`（[四版 Mac 双架构](../fixtures/macos_retain.tsv)）。释放两项管理器借用后，先借用贴图加载器，才在 `0x4d3929 / 0x4d3983` 再取玩家和队伍。新行插入缓存后经 `0x4d3f71 / 0x4d41d6` 传入玩家号和行控件。已有行直接刷新。名字写入走 `0x4c1fe2 / 0x4c2028 → 0x3ec130`，保留 `String` 引用直到写完。首个房主查询 `0x4d449d` 前释放以上三项借用，外层后端仍共享借用。
+
+〔观测〕`connect_entry_buttons` 在 `0x4c4cd1 / 0x4c4d0d` 重新查根并取后端。依次注册换队、移除玩家、增兵和减兵。每次查到按钮后立即注册，再查下一个。四个捕获各 16 B，原版中后端句柄在开头，玩家号在 `+8`。新增一行保留四个后端强引用。`0x4c537d` 在全部注册后才将 `+0x1f5` 设为 `None`。缺根或依次缺四个按钮时，原版 `unwrap` 行列为 `257:133 / 260:145 / 267:149 / 274:145 / 281:151`，只保留已完成的注册，原有房主标记不变。[指令探针](../tools/setup_rows_oracle.py)保留两轮扫描及真实注册，替代引擎对象和资源。[缺件探针](../tools/setup_request_oracle.py)在报错入口停止。
+
+〔观测〕[回环场景](../tools/setup_entry_scene.py)按空房、缺队伍、首次分队、重复分队、换队、撤销队伍、再分队、离开、同号再进共九个状态检查行身份和名字。只合并连续且完全相同的调用序列，在首个房主查询处截断。开发版和带符号玩家版均与原版对上 14 组、548 次调用及其借用值。`62e2f8a8` 对照的画面字段与请求相同，但在第二次取玩家时没有加载器借用，保留行少一次队伍查询，新增行少一次查根。〔逐位〕四行各触发四个 `pressed` 信号，连同握手共 17 条有序请求，长度帧解出的 UTF-8 正文逐条相同。另测去符号玩家版的行和请求。〔未知〕没有模拟外部提前释放控件、鼠标命中或公网时延。
+
+〔观测〕Windows 的 `get_child_node_by_name` 符号 `0x1d0d10` 转入按钮递归查找 `0x1cd280`。Linux 的标签、普通控件和横排容器走递归实例 `0x3ac770 / 0x3acb00 / 0x3adc50`。〔推断〕对这三类直接调用递归方法，消除 `62e2f8a8` 调试库多出的三个包装实例，仍保留按钮包装。优化前其他类型是否也曾写过包装调用未知。[结算场景](../tools/play_endgame_scene.py)在两端均按递归深度只记顶层查找，14 场的 1,586 次调用和借用对齐。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/macos_retain.py --check
+"$P" re/tools/graphwar_nodes_oracle.py --check --windows --library client/libgw2_rebuild.so
+"$P" re/tools/setup_rows_oracle.py --check
+"$P" re/tools/setup_request_oracle.py --check
+# Use the unstripped player build from the previous section.
+"$P" re/tools/setup_closure_layout.py --check --rebuilt-so "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+# Use a private network namespace with only loopback enabled.
+for probe in setup_entry_scene play_endgame_scene; do
+    "$P" re/tools/$probe.py --check
+    "$P" re/tools/$probe.py --check --ui-only --client .gw2-build/client
+done
+```

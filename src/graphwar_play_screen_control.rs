@@ -1890,12 +1890,12 @@ impl GraphwarPlayScreenControl {
         use crate::graphwar_player_manager::GraphwarPlayerManager;
         use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 
-        let mut team_label = GraphwarNodes::get_child_node_by_name::<Label>(
+        let mut team_label = GraphwarNodes::get_node_by_name_rec::<Label>(
             self.root_node.clone(),
             "TeamVictoryLabel",
         )
         .unwrap();
-        let mut self_label = GraphwarNodes::get_child_node_by_name::<Label>(
+        let mut self_label = GraphwarNodes::get_node_by_name_rec::<Label>(
             self.root_node.clone(),
             "SelfVictoryLabel",
         )
@@ -1913,19 +1913,19 @@ impl GraphwarPlayScreenControl {
         for index in 1..=VICTORY_SLOT_COUNT {
             let name = format!("{VICTORY_SLOT_PREFIX}{index}");
             let mut container =
-                GraphwarNodes::get_child_node_by_name::<Control>(self.root_node.clone(), &name)
+                GraphwarNodes::get_node_by_name_rec::<Control>(self.root_node.clone(), &name)
                     .unwrap();
-            let mut skin = GraphwarNodes::get_child_node_by_name::<Control>(
+            let mut skin = GraphwarNodes::get_node_by_name_rec::<Control>(
                 container.clone().upcast(),
                 "SkinIcon",
             )
             .unwrap();
-            let mut face = GraphwarNodes::get_child_node_by_name::<Control>(
+            let mut face = GraphwarNodes::get_node_by_name_rec::<Control>(
                 container.clone().upcast(),
                 "FaceIcon",
             )
             .unwrap();
-            let mut hat = GraphwarNodes::get_child_node_by_name::<Control>(
+            let mut hat = GraphwarNodes::get_node_by_name_rec::<Control>(
                 container.clone().upcast(),
                 "HatIcon",
             )
@@ -1987,20 +1987,15 @@ impl GraphwarPlayScreenControl {
 
         let name = format!("{VICTORY_SLOT_PREFIX}{index}");
         let mut container =
-            GraphwarNodes::get_child_node_by_name::<Control>(self.root_node.clone(), &name)
+            GraphwarNodes::get_node_by_name_rec::<Control>(self.root_node.clone(), &name).unwrap();
+        let mut skin =
+            GraphwarNodes::get_node_by_name_rec::<Control>(container.clone().upcast(), "SkinIcon")
                 .unwrap();
-        let mut skin = GraphwarNodes::get_child_node_by_name::<Control>(
-            container.clone().upcast(),
-            "SkinIcon",
-        )
-        .unwrap();
-        let mut face = GraphwarNodes::get_child_node_by_name::<Control>(
-            container.clone().upcast(),
-            "FaceIcon",
-        )
-        .unwrap();
+        let mut face =
+            GraphwarNodes::get_node_by_name_rec::<Control>(container.clone().upcast(), "FaceIcon")
+                .unwrap();
         let mut hat =
-            GraphwarNodes::get_child_node_by_name::<Control>(container.clone().upcast(), "HatIcon")
+            GraphwarNodes::get_node_by_name_rec::<Control>(container.clone().upcast(), "HatIcon")
                 .unwrap();
         let graphics = client.get_module::<GraphwarGraphicsManager>();
         let graphics = graphics.borrow();
@@ -2023,16 +2018,14 @@ impl GraphwarPlayScreenControl {
     }
 
     pub fn add_tie_icon(&mut self) {
-        let mut container = GraphwarNodes::get_child_node_by_name::<Control>(
+        let mut container = GraphwarNodes::get_node_by_name_rec::<Control>(
             self.root_node.clone(),
             TIE_SLOT_CONTAINER,
         )
         .unwrap();
-        let mut skin = GraphwarNodes::get_child_node_by_name::<Control>(
-            container.clone().upcast(),
-            "SkinIcon",
-        )
-        .unwrap();
+        let mut skin =
+            GraphwarNodes::get_node_by_name_rec::<Control>(container.clone().upcast(), "SkinIcon")
+                .unwrap();
         container.set_visible(true);
         if let Some(texture) = self.texture_loader.borrow().get_empty_set_texture() {
             skin.call(ICON_SET_TEXTURE, &[texture.to_variant()]);

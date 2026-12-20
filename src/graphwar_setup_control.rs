@@ -1519,22 +1519,25 @@ pub fn make_chat_message_event_callback<H: SetupControlHost + 'static>(
 mod node_class {
 #[cfg(not(feature = "player-build"))]
 use super::*;
+#[cfg(not(feature = "player-build"))]
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::net::TcpStream;
 #[cfg(not(feature = "player-build"))]
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+#[cfg(not(feature = "player-build"))]
 use std::rc::Rc;
 
 use godot::builtin::{Color, GString};
 #[cfg(not(feature = "player-build"))]
 use godot::builtin::{VarArray, VarDictionary};
 use godot::classes::{
-    BaseButton, Button, Control, HBoxContainer, IControl, Label, LineEdit, Node, PackedScene, RichTextLabel,
-    VBoxContainer,
+    BaseButton, Button, Control, HBoxContainer, IControl, Label, LineEdit, Node, PackedScene,
+    RichTextLabel, VBoxContainer,
 };
 use godot::prelude::*;
 
+#[cfg(not(feature = "player-build"))]
 use crate::graphwar_backend::GraphwarBackend;
 use crate::graphwar_button::GraphwarButton;
 #[cfg(not(feature = "player-build"))]
@@ -1630,14 +1633,12 @@ impl GraphwarSetupControl {
     /// Missing names leave the label untouched. An empty name clears it.
     pub fn update_name(client: &GraphwarGameClient, player_id: u32, row: &Gd<Control>) {
         let names = client.get_module::<GraphwarNameManager>();
-        let mut label = GraphwarNodes::get_child_node_by_name::<Label>(
-            row.clone().upcast(),
-            "PlayerNameLabel",
-        )
-        .unwrap();
+        let mut label =
+            GraphwarNodes::get_node_by_name_rec::<Label>(row.clone().upcast(), "PlayerNameLabel")
+                .unwrap();
         let names = names.borrow();
         if let Some(name) = names.get_name(player_id) {
-            label.set_text(&GString::from(name.as_str()));
+            label.set_text(&name);
         }
     }
 
@@ -1649,11 +1650,9 @@ impl GraphwarSetupControl {
         row: &Gd<Control>,
     ) {
         let ranks = client.get_module::<GraphwarRankManager>();
-        let mut icon = GraphwarNodes::get_child_node_by_name::<Control>(
-            row.clone().upcast(),
-            "RankIcon",
-        )
-        .unwrap();
+        let mut icon =
+            GraphwarNodes::get_node_by_name_rec::<Control>(row.clone().upcast(), "RankIcon")
+                .unwrap();
         let ranks = ranks.borrow();
         let texture = ranks
             .get_rank(player_id)
@@ -1682,18 +1681,15 @@ impl GraphwarSetupControl {
             GraphwarTeam::Team2 => Team::Two,
         });
         let count = soldiers.get_soldiers_from_owner(player_id).len();
-        let container = GraphwarNodes::get_child_node_by_name::<HBoxContainer>(
+        let container = GraphwarNodes::get_node_by_name_rec::<HBoxContainer>(
             row.clone().upcast(),
             "SoldierIconContainer",
         )
         .unwrap();
         let slots = container.get_children();
         for (slot, visible) in slots.iter_shared().zip(setup::soldier_slots(team, count)) {
-            let mut skin = GraphwarNodes::get_child_node_by_name::<Control>(
-                slot.clone(),
-                "SkinIcon",
-            )
-            .unwrap();
+            let mut skin =
+                GraphwarNodes::get_node_by_name_rec::<Control>(slot.clone(), "SkinIcon").unwrap();
             skin.set_visible(visible);
             if let Some(texture) = graphics
                 .get_skin_graphics(player_id)
@@ -1702,11 +1698,8 @@ impl GraphwarSetupControl {
                 skin.call("set_texture", &[texture.to_variant()]);
             }
 
-            let mut face = GraphwarNodes::get_child_node_by_name::<Control>(
-                slot.clone(),
-                "FaceIcon",
-            )
-            .unwrap();
+            let mut face =
+                GraphwarNodes::get_node_by_name_rec::<Control>(slot.clone(), "FaceIcon").unwrap();
             face.set_visible(visible);
             if let Some(texture) = graphics
                 .get_face_graphics(player_id)
@@ -1715,11 +1708,8 @@ impl GraphwarSetupControl {
                 face.call("set_texture", &[texture.to_variant()]);
             }
 
-            let mut hat = GraphwarNodes::get_child_node_by_name::<Control>(
-                slot.clone(),
-                "HatIcon",
-            )
-            .unwrap();
+            let mut hat =
+                GraphwarNodes::get_node_by_name_rec::<Control>(slot.clone(), "HatIcon").unwrap();
             hat.set_visible(visible);
             if let Some(texture) = graphics
                 .get_hat_graphics(player_id)
@@ -1728,69 +1718,90 @@ impl GraphwarSetupControl {
                 hat.call("set_texture", &[texture.to_variant()]);
             }
 
-            GraphwarNodes::get_child_node_by_name::<Control>(slot, "EmptyIcon")
+            GraphwarNodes::get_node_by_name_rec::<Control>(slot, "EmptyIcon")
                 .unwrap()
                 .set_visible(!visible);
         }
     }
 
-    /// Wires the four action buttons on a newly instantiated player row and invalidates leader gating.
-    pub fn connect_entry_buttons(
-        &mut self,
-        backend: &Rc<RefCell<GraphwarBackend>>,
-        player_id: u32,
-        row: &Gd<Control>,
-    ) {
-        let row_node = row.clone().upcast::<Node>();
-        for kind in setup::EntryButtonKind::ALL {
+    /// Bind each row action to the player and the backend present at registration.
+    pub fn connect_entry_buttons(&mut self, player_id: u32, row: Gd<Control>) {
+        let backend = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
+            self.to_gd().upcast(),
+            "GraphwarRootNode",
+        )
+        .unwrap()
+        .bind()
+        .get_graphwar_backend();
+
+        {
             let mut button = GraphwarNodes::get_child_node_by_name::<GraphwarButton>(
-                row_node.clone(),
-                kind.node_name(),
+                row.clone().upcast(),
+                "ChangeTeamButton",
             )
-            .unwrap_or_else(|| panic!("missing setup row button {}", kind.node_name()));
-            let b = backend.clone();
-            let cb: setup::SetupButtonCallback = match kind {
-                setup::EntryButtonKind::ChangeTeam => Box::new(move |_| {
-                    b.borrow_mut().request_team_change(player_id);
-                }),
-                setup::EntryButtonKind::RemovePlayer => Box::new(move |_| {
-                    b.borrow_mut().request_remove_player(player_id);
-                }),
-                setup::EntryButtonKind::AddSoldier => Box::new(move |_| {
-                    b.borrow_mut().request_add_soldier(player_id);
-                }),
-                setup::EntryButtonKind::RemoveSoldier => Box::new(move |_| {
-                    b.borrow_mut().request_remove_soldier(player_id);
-                }),
-            };
-            button.bind_mut().add_pressed_callback(cb);
+            .unwrap();
+            let backend = backend.clone();
+            button.bind_mut().add_pressed_callback(Box::new(move |_| {
+                backend.borrow_mut().request_team_change(player_id);
+            }));
+        }
+        {
+            let mut button = GraphwarNodes::get_child_node_by_name::<GraphwarButton>(
+                row.clone().upcast(),
+                "RemovePlayerButton",
+            )
+            .unwrap();
+            let backend = backend.clone();
+            button.bind_mut().add_pressed_callback(Box::new(move |_| {
+                backend.borrow_mut().request_remove_player(player_id);
+            }));
+        }
+        {
+            let mut button = GraphwarNodes::get_child_node_by_name::<GraphwarButton>(
+                row.clone().upcast(),
+                "AddSoldierButton",
+            )
+            .unwrap();
+            let backend = backend.clone();
+            button.bind_mut().add_pressed_callback(Box::new(move |_| {
+                backend.borrow_mut().request_add_soldier(player_id);
+            }));
+        }
+        {
+            let mut button = GraphwarNodes::get_child_node_by_name::<GraphwarButton>(
+                row.clone().upcast(),
+                "RemoveSoldierButton",
+            )
+            .unwrap();
+            let backend = backend.clone();
+            button.bind_mut().add_pressed_callback(Box::new(move |_| {
+                backend.borrow_mut().request_remove_soldier(player_id);
+            }));
         }
         self.prev_is_leader_local = None;
     }
 
-    /// Prunes cached team rows whose player was removed or moved to the opposing team.
+    /// Queue stale rows for deletion before pruning each team's map.
     pub(super) fn remove_old_players(&mut self, client: &GraphwarGameClient) {
         let players = client.get_module::<GraphwarPlayerManager>();
         let players = players.borrow();
         let teams = client.get_module::<GraphwarTeamManager>();
         let teams = teams.borrow();
-        self.team1_entries.retain(|&id, row| {
-            let valid = row.is_instance_valid();
-            let keep =
-                valid && players.is_player(id) && teams.get_team(id) == Some(GraphwarTeam::Team1);
-            if !keep && valid {
-                row.queue_free();
+        for (&id, row) in &self.team1_entries {
+            if !players.is_player(id) || teams.get_team(id) != Some(GraphwarTeam::Team1) {
+                row.clone().queue_free();
             }
-            keep
+        }
+        self.team1_entries.retain(|&id, _| {
+            players.is_player(id) && teams.get_team(id) == Some(GraphwarTeam::Team1)
         });
-        self.team2_entries.retain(|&id, row| {
-            let valid = row.is_instance_valid();
-            let keep =
-                valid && players.is_player(id) && teams.get_team(id) == Some(GraphwarTeam::Team2);
-            if !keep && valid {
-                row.queue_free();
+        for (&id, row) in &self.team2_entries {
+            if !players.is_player(id) || teams.get_team(id) != Some(GraphwarTeam::Team2) {
+                row.clone().queue_free();
             }
-            keep
+        }
+        self.team2_entries.retain(|&id, _| {
+            players.is_player(id) && teams.get_team(id) == Some(GraphwarTeam::Team2)
         });
     }
 
@@ -2397,16 +2408,15 @@ impl IControl for GraphwarSetupControl {
         let texture_loader = root.bind().get_texture_loader();
         if let Some(client) = backend_ref.client.as_ref() {
             if self.base().is_visible_in_tree() {
-                // 1. Prune stale rows across both teams before reading active players.
                 self.remove_old_players(client);
 
-                // 2. Retain both manager borrows until the last row has been updated.
+                // Retain the loader and both manager borrows across the entire player pass.
                 {
+                    let loader = texture_loader.borrow();
                     let players = client.get_module::<GraphwarPlayerManager>();
                     let players = players.borrow();
                     let teams = client.get_module::<GraphwarTeamManager>();
                     let teams = teams.borrow();
-                    let loader = texture_loader.borrow();
                     for &pid in players.players.keys() {
                         let (entries, scene, parent) = match teams.get_team(pid) {
                             Some(GraphwarTeam::Team1) => (
@@ -2432,7 +2442,7 @@ impl IControl for GraphwarSetupControl {
                             let row = scene.instantiate_as::<Control>();
                             container.add_child(&row);
                             entries.insert(pid, row.clone());
-                            self.connect_entry_buttons(&backend, pid, &row);
+                            self.connect_entry_buttons(pid, row.clone());
                             row
                         };
                         Self::update_soldiers(client, &loader, pid, &row);
@@ -2441,7 +2451,7 @@ impl IControl for GraphwarSetupControl {
                     }
                 }
 
-                // 3. Update the row buttons when leadership changes.
+                // Update the row buttons when leadership changes.
                 let leader = GraphwarSetupControl::is_leader_local(client);
                 if self.prev_is_leader_local != Some(leader) {
                     self.prev_is_leader_local = Some(leader);
@@ -2458,7 +2468,7 @@ impl IControl for GraphwarSetupControl {
                     }
                 }
 
-                // 4. Borrow modes across the four button updates.
+                // Borrow modes across the four button updates.
                 {
                     let loader = texture_loader.borrow();
                     let modes = client.get_module::<GraphwarModeManager>();
@@ -2502,7 +2512,7 @@ impl IControl for GraphwarSetupControl {
                     }
                 }
 
-                // 5. Only the leader may edit the room name.
+                // Only the leader may edit the room name.
                 if let Some(edit) = self.room_name_line_edit.as_mut() {
                     let leader_now = GraphwarSetupControl::is_leader_local(client);
                     edit.set_editable(leader_now);
@@ -2512,7 +2522,7 @@ impl IControl for GraphwarSetupControl {
                     }
                 }
 
-                // 6. Update the lock icon independently of the mode buttons.
+                // Update the lock icon independently of the mode buttons.
                 let loader = texture_loader.borrow();
                 if let Some(btn) = self.lock_button.as_mut() {
                     let state = client.get_module::<GraphwarGameStateManager>();
@@ -2526,7 +2536,7 @@ impl IControl for GraphwarSetupControl {
                 }
             }
 
-            // 7. Re-render `ChatBox` in reverse chronological order (runs even while setup is hidden).
+            // Re-render `ChatBox` in reverse chronological order (runs even while setup is hidden).
             if self.chat_dirty {
                 self.chat_dirty = false;
                 let font_size = setup::chat_font_size_for_width(self.base().get_size().x);
@@ -2591,7 +2601,7 @@ impl IControl for GraphwarSetupControl {
                 }
             }
 
-            // 8. An external popup close resets both icons.
+            // An external popup close resets both icons.
             let loader = texture_loader.borrow();
             if self.chat_pop_up.as_ref().is_some_and(|p| !p.is_visible())
                 && self.chat_icon_state == setup::ChatIconState::Open
@@ -2607,7 +2617,7 @@ impl IControl for GraphwarSetupControl {
             }
         }
 
-        // 9. Update `GameIpLabel` using the `user://local_ip.config` crash canary when hosting locally.
+        // Update `GameIpLabel` using the `user://local_ip.config` crash canary when hosting locally.
         if self.ip_dirty {
             if let (Some(mut label), Some(client)) = (
                 GraphwarNodes::get_node_by_name::<Label>(self_node, "GameIpLabel"),

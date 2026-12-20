@@ -58,3 +58,4 @@ if __name__ == "__main__":
     parser.add_argument("--rebuilt-so", type=Path, required=True, help="Unstripped Linux x86_64 release build.")
     args = parser.parse_args()
     check(args.rebuilt_so, "ready")
+    check(args.rebuilt_so, "connect_entry_buttons")

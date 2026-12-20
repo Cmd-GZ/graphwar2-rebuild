@@ -18,9 +18,14 @@ class MissingButton(Exception):
     pass
 
 
-def required_buttons():
-    for button in ("ChangeTeamButton", "RemovePlayerButton", "AddSoldierButton", "RemoveSoldierButton"):
-        q = Setup([button])
+def required_row_nodes():
+    nodes = ("GraphwarRootNode", "ChangeTeamButton", "RemovePlayerButton",
+             "AddSoldierButton", "RemoveSoldierButton")
+    for index, node in enumerate(nodes):
+        q = Setup([node])
+        q.wr(q.scene + 0x1f5, b"\x01")
+        if index == 0:
+            q.hook(0x3ab590, lambda uc: q.wq(uc.reg_read(DI), 0))
         q.hook(0x3ad570, q.lookup)
 
         def unwrap(uc):
@@ -33,9 +38,12 @@ def required_buttons():
         try:
             q.invoke_sparse(0x4c4c20, q.scene, 5, q.alloc(128), 2)
         except MissingButton as failure:
-            yield button, failure.args
+            wired = [key for p, key in q.nodes.items() if q.rq(p + 72)]
+            assert tuple(wired) == nodes[1:index]
+            assert q.rd(q.scene + 0x1f5, 1) == b"\x01"
+            yield node, failure.args
         else:
-            raise AssertionError(f"missing {button} did not enter the unwrap branch")
+            raise AssertionError(f"missing {node} did not enter the unwrap branch")
 
 
 class Requests(Setup):
@@ -149,10 +157,11 @@ def cases():
 
 if __name__ == "__main__":
     write = fixture_mode(__doc__)
-    required = dict(required_buttons())
+    required = dict(required_row_nodes())
     assert required == {
+        "GraphwarRootNode": (257, 133),
         "ChangeTeamButton": (260, 145), "RemovePlayerButton": (267, 149),
         "AddSoldierButton": (274, 145), "RemoveSoldierButton": (281, 151),
     }, required
-    print("missing row buttons enter unwrap at", required)
+    print("missing row nodes enter unwrap at", required)
     jsonl(OUT, list(cases()), write)

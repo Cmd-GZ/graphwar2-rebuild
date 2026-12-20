@@ -167,13 +167,14 @@ function note(name) {
 
 watch(sites.update, {
     onEnter(args) {
-        current = {tid:this.threadId, events:[], cells:{
+        current = {tid:this.threadId, events:[], depth:0, cells:{
             play:args[0].sub(24), backend:args[1].sub(0x1f8),
             loader:args[0].add(16).readPointer(), modules:args[1].add(64).readPointer()
         }};
         note('update');
     },
     onLeave() {
+        if (current.depth !== 0) throw new Error('unbalanced search');
         note('end');
         send(current.events);
         current = null;
@@ -198,17 +199,16 @@ for (const [name,off] of Object.entries(sites)) {
             if (!current || current.tid !== this.threadId) return;
             let action = name;
             if (name === "visible") action += ":" + (args[1].toInt32() & 1);
-            if (name === "control" && library === "libgraphwarrust.so") {
-                const pc = this.returnAddress.sub(base).toUInt32();
-                if (pc >= 0x3acb00 && pc < 0x3ad000) return;
-            }
-            if (name === "label" && library === "libgraphwarrust.so") {
-                const pc = this.returnAddress.sub(base).toUInt32();
-                if (pc >= 0x3ac770 && pc < 0x3acb00) return;
+            if (name === "control" || name === "label") {
+                this.search = current;
+                if (current.depth++ > 0) return;
             }
             if (name === "icon") action += ":" + args[1].toUInt32() + ":" + args[2].toUInt32();
             if (name === "team") action += ":" + args[1].toUInt32();
             note(action);
+        },
+        onLeave() {
+            if (this.search) this.search.depth--;
         }
     });
 }
@@ -232,7 +232,7 @@ def trace_source(client=None):
             assert len(hits) == 1, (suffix, owner, hits)
             return hits.pop()
 
-        child = "GraphwarNodes>::get_child_node_by_name::<"
+        child = "GraphwarNodes>::get_node_by_name_rec::<"
         sites = dict(
             update=unique("GraphwarPlayScreenControl>::update_end_game_pop_up"),
             icon=unique("GraphwarPlayScreenControl>::add_player_victory_icon"),
