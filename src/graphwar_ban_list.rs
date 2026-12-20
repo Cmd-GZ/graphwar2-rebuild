@@ -33,15 +33,9 @@ impl GraphwarBanList {
 
     /// Returns `true` if `connection` is mapped to an IP address currently present in `banned`.
     pub fn is_connection_banned(&self, connection: u32) -> bool {
-        if self.by_connection.is_empty() {
-            return false;
+        match self.by_connection.get(&connection) {
+            Some(target) => self.banned.contains(target),
+            None => false,
         }
-        let Some(target) = self.by_connection.get(&connection) else {
-            return false;
-        };
-        if self.banned.is_empty() {
-            return false;
-        }
-        self.banned.contains(target)
     }
 }

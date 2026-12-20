@@ -5031,3 +5031,34 @@ for t in client_remote_dispatch_oracle client_delivery_oracle client_delivery_tr
 done
 cargo test --offline --test client_remote_dispatch_truth --test gsm_c2s_e2e_truth --test function_request_truth
 ```
+
+## 172. 握手时查询封禁地址
+
+〔观测〕Linux 的上行入口 `0x3dee00` 在 `0x3df8b4` 取第 2 槽，`0x3e126d` 调 `GraphwarBanList::is_connection_banned`（`0x44e820..0x44e8e8`）。它先按连接号查当前地址。查不到时返回假。查到时即使封禁集合为空，也在 `0x44e8e3` 尾跳 `0x43de50`，空集短路在后者内部。复原端删去调用方重复的空集判断，原来的布尔结果不变。此处纠正了指纹和区域推断，见 [C-24](CONFLICTS.md)。
+
+〔观测〕Android `0x408460` 和 macOS 2.0.60 两架构 `0x169c10 / 0x642e8` 保留方法名。Windows 握手在 RVA `0x199c12` 直接调用集合查询。探针依照 RVA `0x1976ca` 把队列对象本身传入 R9，旧探针多传一层槽地址，之前的拒绝路径未消费队列。现在同时检查事件内容、入队数和借用归零。Mac 2.0.53、54、57 两架构只对照静态边和符号。
+
+〔观测〕Linux 原版从 `0x4500c0` 构造服务端，用内存监听器依次接入 24 条连接。在六个时点分别将两张原表及其桶内容重定位到 Linux、Windows、Android 和 Mac 双架构的 2.0.60 映像。每个映像用自己的模块容器、解码器和上行入口发起 28 次版本匹配的握手。四份另有独立查询入口的映像也直接调用该方法。
+
+| 原表时点 | 映射数 | 被封地址数 | 每份映像中拒绝数 |
+|---|---:|---:|---:|
+| 无连接 | 0 | 0 | 0 |
+| 接入 | 24 | 0 | 0 |
+| 对 42–58 依次请求封禁 | 24 | 17 | 19 |
+| 再请求封禁与房主 41 同址的 64 | 24 | 17 | 19 |
+| 移除 42 | 23 | 17 | 18 |
+| 清空名单 | 23 | 0 | 0 |
+
+〔逐位〕每份映像 168 次入队，56 次拒绝的 21 字节理由均为 `You have been kicked.`。对照[六组原表和拒绝列表](../fixtures/ban_lookup_truth.jsonl)。〔观测〕61 与 42 共用 IPv6，62 与 43 共用 IPv4。移除 42 后 61 仍被拒。63 使用映射 IPv6 `::ffff:192.0.2.3`，与 43 的 IPv4 区分。〔未知〕实际双栈套接字如何提供地址取决于接入环境。本实验止于入队，不能由未知连接号在此步未被拒绝推论其能进房。
+
+〔观测〕`0x43de50` 是地址集合的 `contains_key`。`0x43de6c` 与插入、扩容的三处调用共用库特化 `0x47e180`。Linux 记录到插入点 `0x43f568` 17 次、扩容点 `0x48cc31` 24 次，`0x48cdbd` 只核到静态调用。相对 `5ad58ae6` 全局表只改变上述游戏入口与两条库记录。[§146](#146-wave-f-机器证据复核历史勘误与台账校验器) 的 248 个历史起点保持不动，现按地址分为 244 条启发式候选、1 条已复核入表的库特化与 3 条已登记游戏入口。新增的 `0x44e820` 原先在这 248 条之外。登记表的 132 条中 129 条有 Android 配对，另 3 条仅登记 Linux。与 Android 132 个无行号源码组分列。
+
+```bash
+P=.reference/venv/bin/python
+$P re/tools/ban_lookup_oracle.py --check
+$P re/tools/remote_platforms.py --check
+$P re/tools/global_triage.py --check-entries
+$P re/tools/check_evidence_ledgers.py --check
+$P re/tools/test_check_evidence_ledgers.py
+cargo test --offline --test server_connection_truth ban_lookup
+```

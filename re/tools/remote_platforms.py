@@ -147,7 +147,8 @@ def check_leader(vm, args, client, server, leader, add, lookup, unwrap, borrow):
             observed.clear()
             if isinstance(vm, WindowsMachine):
                 vm.wq(vm.SP + 40, weak)
-                vm.invoke(client, connection, event, 0, queue)
+                # R9 carries the queue itself on Windows (see ban_lookup_oracle.py).
+                vm.invoke(client, connection, event, 0, vm.rq(queue))
             else:
                 vm.invoke(client, connection, event, 0, queue, weak)
             assert observed == call and vm.rq(vm.rq(queue) + 48) == n, observed

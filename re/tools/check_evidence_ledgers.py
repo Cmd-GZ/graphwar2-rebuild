@@ -15,16 +15,16 @@ xrefs + Capstone-verified RIP-relative LEA code refs):
    - `confirmed-fde-split` rows are strictly interior (`fde_start < addr < fde_end`);
      other rows satisfy `addr == fde_start`;
    - Any `FDE=` range or `src/<file>.rs:<line>` in `evidence_detail` matches ELF truth.
-3. `re/fixtures/global_triage_entries.tsv` (131 rows):
+3. `re/fixtures/global_triage_entries.tsv` (132 rows):
    - `linux` is an exact FDE start and `end` is its exact exclusive FDE end;
    - Non-dash `hard` addresses lie inside `[linux, end)`.
 4. Three-table cross-linkage (`global_triage.tsv` <-> `triage_248_audit.tsv` <->
    `global_triage_entries.tsv`):
-   - `global_triage.tsv` `real-missing` (245) + `triage_248_audit.tsv`
-     `confirmed-game-fn` (`{0x4581d0, 0x4f8770, 0x501d50}`) == `triage_248_audit.tsv` (248);
-   - All 3 promoted game functions appear in `global_triage_entries.tsv` (131) and are
+   - The 248 historical starts partition into 244 current candidates, one confirmed
+     library specialization (0x47e180) and three promoted game functions.
+   - All 3 promoted game functions appear in `global_triage_entries.tsv` (132) and are
      classified `implemented / entry:no-loc / L6-entry` in `global_triage.tsv`;
-   - All 131 `global_triage_entries.tsv` Linux starts exist in `global_triage.tsv`.
+   - All 132 `global_triage_entries.tsv` Linux starts exist in `global_triage.tsv`.
 5. `re/fixtures/cross_platform_helpers.tsv` (24 rows):
    - Exact bucket breakdown (`2` target-2.0.60-standalone, `1` target-2.0.60-confirmed-inline,
      `16` inferred-still-present-inlined, `5` historical-standalone) with non-empty
@@ -50,6 +50,8 @@ import subprocess
 import sys
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
+import ban_sites
+
 LINUX_SO_SHA256 = "9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187"
 EXPECTED_FDE_COUNT = 13430
 POSITIVE_GOT_SLOT = 0x9BAC98
@@ -60,11 +62,12 @@ POSITIVE_LEA_TARGET = 0x454420
 POSITIVE_LEA_CALLER = 0x454770
 
 EXPECTED_PROMOTED_GAME_FNS = {0x4581D0, 0x4F8770, 0x501D50}
+CONFIRMED_LIBRARY_STARTS = {0x47E180}
 EXPECTED_C08_ROWS = 261
 EXPECTED_T248_ROWS = 248
-EXPECTED_GTE_ROWS = 131
+EXPECTED_GTE_ROWS = 132
 EXPECTED_GT_ROWS = 13263
-EXPECTED_GT_REAL_MISSING = 245
+EXPECTED_GT_REAL_MISSING = 244
 EXPECTED_CPH_COUNTS = {
     "target-2.0.60-standalone": 2,
     "target-2.0.60-confirmed-inline": 1,
@@ -480,6 +483,8 @@ def validate_triage_248(
         all_addrs.add(addr)
 
         bucket = row["bucket"]
+        if addr in CONFIRMED_LIBRARY_STARTS and bucket != "confirmed-std-or-3p":
+            errors.append(f"{key} {addr:#x}: expected an audited library entry")
         buckets[bucket] += 1
         if bucket == "confirmed-game-fn":
             game_fns.add(addr)
@@ -548,6 +553,12 @@ def validate_global_triage_entries(
             continue
         addrs.add(start)
 
+        if start == ban_sites.LOOKUP and (
+            row["android"], row["module"], row["owner"], row["method"], row["probe"]
+        ) != ("0x408460", "graphwar_ban_list", "GraphwarBanList", "is_connection_banned",
+              "tools/ban_lookup_oracle.py"):
+            errors.append(f"{key} {start:#x}: wrong ban lookup identity")
+
         real_end = idx.frames.get(start)
         if real_end is None:
             errors.append(f"{key} {start:#x}: linux address is not an ELF FDE start")
@@ -604,28 +615,45 @@ def validate_three_table_linkage(
             f"got {len(gt_real_missing)}"
         )
 
-    if t248_non_game != gt_real_missing:
-        missing_in_gt = sorted(hex(a) for a in t248_non_game - gt_real_missing)
-        extra_in_gt = sorted(hex(a) for a in gt_real_missing - t248_non_game)
+    libraries = {addr for addr, row in gt_by_addr.items() if row["layer"] == "L6-ban"}
+    if libraries != set(ban_sites.NAMES):
+        errors.append(f"Unexpected L6-ban starts: {sorted(hex(a) for a in libraries ^ set(ban_sites.NAMES))}")
+    for addr, name in ban_sites.NAMES.items():
+        row = gt_by_addr.get(addr, {})
+        if (row.get("cls"), row.get("sub"), row.get("name"), row.get("attributed")) != (
+            "na:std-mono", "spec-hash", name, "entry"
+        ) or "tools/ban_lookup_oracle.py" not in row.get("evid", ""):
+            errors.append(f"3-table linkage mismatch: incorrect library identity at {addr:#x}")
+
+    if gt_real_missing & CONFIRMED_LIBRARY_STARTS:
+        errors.append("3-table linkage mismatch: library addresses still in real-missing")
+    non_game = gt_real_missing | CONFIRMED_LIBRARY_STARTS
+    if t248_non_game != non_game:
+        missing_in_gt = sorted(hex(a) for a in t248_non_game - non_game)
+        extra_in_gt = sorted(hex(a) for a in non_game - t248_non_game)
         errors.append(
             "3-table linkage mismatch between triage_248_audit non-game (245) and "
-            f"global_triage real-missing: missing_in_gt={missing_in_gt}, extra_in_gt={extra_in_gt}"
+            f"global_triage candidates + confirmed library: missing_in_gt={missing_in_gt}, extra_in_gt={extra_in_gt}"
         )
 
-    expected_union = gt_real_missing | EXPECTED_PROMOTED_GAME_FNS
+    expected_union = non_game | EXPECTED_PROMOTED_GAME_FNS
     if t248_all != expected_union:
         errors.append(
-            "3-table linkage mismatch: triage_248_audit != global_triage(real-missing) U "
+            "3-table linkage mismatch: triage_248_audit != candidates U libraries U "
             f"{{0x4581d0,0x4f8770,0x501d50}} (diff={sorted(hex(a) for a in t248_all ^ expected_union)})"
         )
 
-    if not t248_game.issubset(gte_addrs):
+    no_loc = t248_game | {ban_sites.LOOKUP}
+    lookup = gt_by_addr.get(ban_sites.LOOKUP, {})
+    if lookup.get("name") != "graphwar_ban_list.rs::GraphwarBanList::is_connection_banned":
+        errors.append(f"3-table linkage mismatch: wrong game identity at {ban_sites.LOOKUP:#x}")
+    if not no_loc.issubset(gte_addrs):
         errors.append(
             "3-table linkage mismatch: promoted game fns missing from global_triage_entries.tsv: "
-            f"{sorted(hex(a) for a in t248_game - gte_addrs)}"
+            f"{sorted(hex(a) for a in no_loc - gte_addrs)}"
         )
 
-    for addr in sorted(t248_game):
+    for addr in sorted(no_loc):
         gt_row = gt_by_addr.get(addr)
         if gt_row is None:
             errors.append(f"3-table linkage: promoted {addr:#x} missing from global_triage.tsv")

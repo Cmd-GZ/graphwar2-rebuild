@@ -73,8 +73,8 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
         self.assertEqual(summary["fdes"], 13430)
         self.assertEqual(summary["c08_rows"], 261)
         self.assertEqual(summary["t248_rows"], 248)
-        self.assertEqual(summary["gte_rows"], 131)
-        self.assertEqual(summary["gt_real_missing"], 245)
+        self.assertEqual(summary["gte_rows"], 132)
+        self.assertEqual(summary["gt_real_missing"], 244)
         self.assertEqual(summary["cph_rows"], 24)
 
     def test_negative_c08_fde_end_off_by_one_byte(self) -> None:
@@ -159,10 +159,32 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
     def test_negative_three_table_linkage_broken(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             fx = copy_ledgers(Path(tmp))
-            # Flip one real-missing address in global_triage.tsv to break 245 <-> 248 linkage
+            # Remove one member of the historical candidate set.
             mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x37f7f0", "cls", "unknown")
             errors, _ = cel.validate_ledgers(fx, self.elf_index)
             self.assertTrue(any("3-table linkage mismatch" in e for e in errors), errors)
+
+    def test_same_count_swap_with_library(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x37f7f0", "cls", "unknown")
+            mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x47e180", "cls", "real-missing")
+            errors, summary = cel.validate_ledgers(fx, self.elf_index)
+            self.assertEqual(summary["gt_real_missing"], 244)
+            self.assertTrue(any("missing_in_gt=['0x37f7f0']" in e for e in errors), errors)
+            self.assertTrue(any("library addresses still" in e for e in errors), errors)
+
+    def test_ban_lookup_and_helper_identities(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "global_triage_entries.tsv", "linux", "0x44e820", "android", "0x408464")
+            mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x44e820", "name", "get_chat_texture")
+            mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x43de50", "name", "contains")
+            mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x47e180", "layer", "L6-entry")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            for fragment in ("wrong ban lookup", "wrong game identity", "library identity at 0x43de50",
+                             "Unexpected L6-ban starts"):
+                self.assertTrue(any(fragment in e for e in errors), errors)
 
     def test_cli_help_and_negative_exit_code(self) -> None:
         help_res = subprocess.run(

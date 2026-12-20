@@ -18,6 +18,7 @@
 # L6-turn 为玩家表取键和 TurnHolder 的哈希表操作，见 turn_sites.tsv。
 # L6-media 为根节点、视频写入器析构、Rc 特化与 FDE 内切段，见 tools/media_drop_sites.py。
 # L6-socket 为连接、封禁及共用 u32 映射的哈希表特化，见 tools/server_table_sites.py。
+# L6-ban 为封禁地址集合的查询和键处理特化，见 tools/ban_sites.py。
 # L6-value 为位置、效果、队伍、生命表的共用或独立特化，见 tools/value_sites.py。
 # L6-subscriber 为服务端、房间来源按钮和玩家外观按钮中的 11 个闭包，见 subscriber_slots.tsv。
 # L6-manager 为管理器的 46 条闭包体和 1 条消费入口，见 manager_callbacks.tsv。
@@ -1153,7 +1154,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x43d920		0x100	0xf1	—	—	na:gdext-glue	prop:gdext	L4-prop	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x43da20		0x1f0	0x1e8	—	—	na:gdext-glue	prop:gdext	L4-prop	33	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x43dc10		0x240	0x236	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x43de50		0x170	0x162	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x43de50	<hashbrown::map::HashMap<core::net::ip_addr::IpAddr, (), std::hash::random::RandomState>>::contains_key::<core::net::ip_addr::IpAddr>	0x170	0x162	—	entry	na:std-mono	spec-hash	L6-ban	0	0	观测 Linux 尾跳 0x44e8e3。Mac 具名特化和五份原版握手见 tools/ban_lookup_oracle.py
 0x43dfc0		0x1c0	0x1b6	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x43e180		0x210	0x207	—	—	real-missing	prop:game	L4-prop	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x43e390	<hashbrown::map::HashMap<u32, (), std::hash::random::RandomState>>::insert	0x170	0x16d	—	entry	na:std-mono	spec-hash	L6-contact	4	0	观测 目标去重所用的共享哈希操作。26 组输入在 Linux 和 Mac 各切片分别访问 624 次。名称据 Mac 符号和调用路径指认，见 fixtures/contact_sites.tsv
@@ -1286,7 +1287,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x44dd60	graphwar_logger.rs::GraphwarLogger::new	0x630	0x62d	src/graphwar_logger.rs	hard	implemented	F1	L1-location	1	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x44e390	graphwar_logger.rs::GraphwarLogger::process	0x360	0x359	src/graphwar_logger.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x44e390..0x44e6e9，Android 0x45c208 GraphwarLogger::process，计于 0x44e390，执行见 tools/logger_oracle.py
 0x44e6f0	graphwar_version.rs::_::graphwar_version_get_full_version	0x130	0x121	src/graphwar_version.rs	entry	implemented	entry:no-loc	L6-entry	0	1	观测 FDE 0x44e6f0..0x44e811，Android 0x3913e4 _::graphwar_version_get_full_version，计于 0x44e6f0，执行见 tools/panic_hook_oracle.py
-0x44e820		0xd0	0xc8	—	—	na:gdext-glue	region:gdext	L5-region	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
+0x44e820	graphwar_ban_list.rs::GraphwarBanList::is_connection_banned	0xd0	0xc8	src/graphwar_ban_list.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x44e820..0x44e8e8，Android 0x408460 GraphwarBanList::is_connection_banned，计于 0x44e820，执行见 tools/ban_lookup_oracle.py
 0x44e8f0	graphwar_game_server.rs::GameServerData::subscribe_to_room_info_updates::{{closure}}	0x900	0x8f9	src/graphwar_game_server.rs	hard	implemented	F1	L1-location	1	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x44f1f0	graphwar_game_server.rs::GraphwarGameServer::setup_level	0xc0	0xb4	src/graphwar_game_server.rs	entry	implemented	entry:no-loc	L6-entry	0	0	观测 FDE 0x44f1f0..0x44f2a4，Android 0x48297c GraphwarGameServer::setup_level，计于 0x44f1f0，执行见 tools/server_lifetime_oracle.py
 0x44f2b0	graphwar_game_server.rs::GraphwarGameServer::get_server_port	0x2b0	0x2a8	src/graphwar_game_server.rs	entry	implemented	entry:no-loc	L6-entry	2	0	观测 FDE 0x44f2b0..0x44f558，Android 0x482a5c GraphwarGameServer::get_server_port，计于 0x44f2b0，执行见 tools/server_lifetime_oracle.py
@@ -1727,7 +1728,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x47dd60		0x160	0x156	—	—	real-missing	region:game	L5-region	8	0	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x47dec0	<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&u32>	0x160	0x154	—	entry	na:std-mono	spec-hash	L6-contact	228	0	观测 目标去重所用的共享哈希操作。26 组输入在 Linux 和 Mac 各切片分别访问 2656 次。名称据 Mac 符号和调用路径指认，见 fixtures/contact_sites.tsv
 0x47e020		0x160	0x156	—	—	real-missing	region:game	L5-region	25	0	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x47e180		0x1a0	0x194	—	—	real-missing	region:game	L5-region	4	0	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x47e180	<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&core::net::ip_addr::IpAddr>	0x1a0	0x194	—	entry	na:std-mono	spec-hash	L6-ban	4	0	观测 Linux 调用点 0x43de6c, 0x43f568, 0x48cc31, 0x48cdbd。Mac 具名特化和五份原版握手见 tools/ban_lookup_oracle.py
 0x47e320		0x170	0x16b	—	—	real-missing	region:game	L5-region	12	0	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x47e490		0x160	0x157	—	—	real-missing	region:game	L5-region	46	0	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x47e5f0		0x160	0x156	—	—	real-missing	region:game	L5-region	4	0	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**

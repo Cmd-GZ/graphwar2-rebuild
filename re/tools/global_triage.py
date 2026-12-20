@@ -95,6 +95,7 @@ import contact_sites  # noqa: E402
 import turn_sites  # noqa: E402
 import value_sites  # noqa: E402
 import server_table_sites  # noqa: E402
+import ban_sites  # noqa: E402
 import media_drop_sites  # noqa: E402
 import classdb_sites  # noqa: E402
 import diagnostic_sites  # noqa: E402
@@ -889,7 +890,7 @@ def observed_entries(ctx, starts, cov):
         android[row["android_addr"]].append(row)
     entries = read_tsv(ENTRIES, False)
     android_addrs = [r["android"] for r in entries if r["android"] != "—"]
-    if len(entries) != 131 or len(set(android_addrs)) != len(android_addrs):
+    if len(entries) != 132 or len(set(android_addrs)) != len(android_addrs):
         raise ValueError("直接调用输入表缺项或重复，新增入口须同步登记执行证据")
     # Linux-only verified entries inlined (or drop-glue-only) on Android.
     linux_only = {
@@ -1065,6 +1066,18 @@ def observed_entries(ctx, starts, cov):
             name=name, attributed="entry",
             evid=(f"观测 Linux 调用点 {', '.join(hex(pc) for pc in sites)}。"
                   "八份 Mac 特化名、Android BL 与 Linux 服务端读写见 tools/server_tick_oracle.py"))
+    if out.get(ban_sites.LOOKUP, {}).get("cls") != CLS_IMPL:
+        raise ValueError("缺少连接封禁查询入口")
+    for addr, name in ban_sites.validate(ctx).items():
+        if addr not in starts or addr in out or addr in cov:
+            raise ValueError(f"{addr:#x} 封禁地址集合查询与其他入口冲突")
+        sites = ban_sites.SITES[addr] or {ban_sites.TAIL: ban_sites.LOOKUP}
+        out[addr] = dict(
+            cls=CLS_STD, sub="spec-hash", layer="L6-ban", module="—",
+            name=name, attributed="entry",
+            evid=(f"观测 Linux {'尾跳' if addr == ban_sites.CONTAINS else '调用点'} "
+                  f"{', '.join(hex(pc) for pc in sites)}。"
+                  "Mac 具名特化和五份原版握手见 tools/ban_lookup_oracle.py"))
     for addr, (role, name, evidence) in media_drop_sites.validate(ctx, starts).items():
         if addr not in starts or addr in out or addr in cov:
             raise ValueError(f"{addr:#x} 根节点析构入口冲突")
@@ -1920,6 +1933,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L6-turn 为玩家表取键和 TurnHolder 的哈希表操作，见 turn_sites.tsv。\n")
         fh.write("# L6-media 为根节点、视频写入器析构、Rc 特化与 FDE 内切段，见 tools/media_drop_sites.py。\n")
         fh.write("# L6-socket 为连接、封禁及共用 u32 映射的哈希表特化，见 tools/server_table_sites.py。\n")
+        fh.write("# L6-ban 为封禁地址集合的查询和键处理特化，见 tools/ban_sites.py。\n")
         fh.write("# L6-value 为位置、效果、队伍、生命表的共用或独立特化，见 tools/value_sites.py。\n")
         fh.write("# L6-subscriber 为服务端、房间来源按钮和玩家外观按钮中的 11 个闭包，见 subscriber_slots.tsv。\n")
         fh.write("# L6-manager 为管理器的 46 条闭包体和 1 条消费入口，见 manager_callbacks.tsv。\n")
@@ -3902,6 +3916,8 @@ def cmd_write_diff(old_path, path=None):
                 a, n["evid"], "tools/media_drop_sites.py")
         elif n["layer"] == "L6-socket":
             add("std-mono", a, n["evid"], "tools/server_table_sites.py")
+        elif n["layer"] == "L6-ban":
+            add("std-mono", a, n["evid"], "tools/ban_sites.py")
         elif n["layer"] == "L6-value":
             add("std-mono", a, n["evid"], "tools/value_sites.py")
         elif n["layer"] == "L6-turn":

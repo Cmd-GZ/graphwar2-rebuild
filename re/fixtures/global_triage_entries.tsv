@@ -41,6 +41,7 @@ linux	end	android	module	owner	method	hard	probe
 0x44dcf0	0x44dd54	0x45bc5c	graphwar_logger	GraphwarLogger	log	—	tools/logger_oracle.py
 0x44e390	0x44e6e9	0x45c208	graphwar_logger	GraphwarLogger	process	—	tools/logger_oracle.py
 0x44e6f0	0x44e811	0x3913e4	graphwar_version	_	graphwar_version_get_full_version	—	tools/panic_hook_oracle.py
+0x44e820	0x44e8e8	0x408460	graphwar_ban_list	GraphwarBanList	is_connection_banned	—	tools/ban_lookup_oracle.py
 0x44f1f0	0x44f2a4	0x48297c	graphwar_game_server	GraphwarGameServer	setup_level	—	tools/server_lifetime_oracle.py
 0x44f2b0	0x44f558	0x482a5c	graphwar_game_server	GraphwarGameServer	get_server_port	—	tools/server_lifetime_oracle.py
 0x44f560	0x44f750	0x482cc4	graphwar_game_server	GraphwarGameServer	new	—	tools/server_lifetime_oracle.py

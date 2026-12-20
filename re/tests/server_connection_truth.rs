@@ -188,6 +188,121 @@ fn clearing_bans_ignores_the_payload_and_preserves_connected_addresses() {
 }
 
 #[test]
+fn ban_lookup_uses_current_connection_address_before_admission() {
+    use gw2_rebuild::graphwar_remote_event_handler::GraphwarRemoteEventHandler;
+    use gw2_rebuild::graphwar_stream_buffer::GraphwarStreamBuffer;
+    use std::collections::HashSet;
+    use std::net::IpAddr;
+
+    let listener = Listener::default();
+    let mut server = room(listener.clone(), false);
+    let list = module::<GraphwarBanList>(&server);
+    let ids = IdProbe::install(41);
+    let mut totals = (0, 0);
+    let mut stages = vec![];
+    for line in include_str!("../fixtures/ban_lookup_truth.jsonl").lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let stage = row["stage"].as_str().unwrap();
+        stages.push(stage.to_owned());
+        let connections: Vec<(u32, IpAddr)> =
+            serde_json::from_value(row["connections"].clone()).unwrap();
+        let addresses: HashSet<IpAddr> = serde_json::from_value(row["addresses"].clone()).unwrap();
+        let mut apply = |ev| {
+            server.event_queue.borrow_mut().add_event(ev);
+            server.event_handler.process_events();
+        };
+        let ban = |cid| {
+            GraphwarEvent::BanConnectionRequest(ge::BanConnectionRequestEvent {
+                player_connection_id: cid,
+                leader_connection_id: 41,
+            })
+        };
+        match stage {
+            "empty" => (),
+            "connected" => {
+                for (cid, ip) in &connections {
+                    listener.0.borrow_mut().accept.push_back((cid - 31, *ip));
+                }
+                apply(GraphwarEvent::Tick(ge::TickEvent { current_tick: 1 }));
+                assert_eq!(ids.cursor(), 65);
+            }
+            "populated" => {
+                for cid in 42..=58 {
+                    apply(ban(cid));
+                }
+            }
+            "same_as_leader" => apply(ban(64)),
+            "removed_v6" => apply(GraphwarEvent::ConnectionRemoved(
+                ge::ConnectionRemovedEvent {
+                    connection_id: 42,
+                    reason: Some("bye".into()),
+                },
+            )),
+            "cleared" => apply(GraphwarEvent::ClearBansRequest(
+                ge::ClearBansRequestEvent {},
+            )),
+            _ => panic!("unexpected stage {stage}"),
+        }
+        let snapshot = list.borrow();
+        assert_eq!(
+            snapshot.by_connection,
+            connections.into_iter().collect(),
+            "{stage}"
+        );
+        assert_eq!(snapshot.banned, addresses, "{stage}");
+        let denied: Vec<u32> = serde_json::from_value(row["denied"].clone()).unwrap();
+        for input in row["checked"].as_array().unwrap() {
+            let connection_id = number(input);
+            let expected = denied.contains(&connection_id);
+            assert_eq!(
+                snapshot.is_connection_banned(connection_id),
+                expected,
+                "{stage} {connection_id}"
+            );
+            let mut reply = Vec::<u8>::new();
+            GraphwarRemoteEventHandler::handle_client_remote_event(
+                connection_id,
+                GraphwarEvent::NewConnectionRequest(ge::NewConnectionRequestEvent {
+                    major_version: "2.0".into(),
+                    minor_version: "60".into(),
+                }),
+                &mut GraphwarStreamBuffer::new(&mut reply),
+                &server.event_queue,
+                &Rc::downgrade(&server.modules),
+            );
+            assert!(reply.is_empty());
+            let queued = if expected {
+                GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
+                    connection_id,
+                    reason: Some("You have been kicked.".into()),
+                })
+            } else {
+                GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id })
+            };
+            assert_eq!(
+                server.event_queue.borrow_mut().drain_entries(),
+                [queued],
+                "{stage} {connection_id}"
+            );
+            totals.0 += 1;
+            totals.1 += usize::from(expected);
+        }
+    }
+    assert_eq!(
+        stages,
+        [
+            "empty",
+            "connected",
+            "populated",
+            "same_as_leader",
+            "removed_v6",
+            "cleared"
+        ]
+    );
+    assert_eq!(totals, (168, 56));
+}
+
+#[test]
 fn campaign_owner_follows_the_first_occupied_connection_bucket() {
     let listener = Listener::default();
     let server = room(listener.clone(), false);
