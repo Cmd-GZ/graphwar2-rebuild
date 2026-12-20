@@ -75,6 +75,23 @@ class GlobalEntryChecks(unittest.TestCase):
                 self.assertNotIn(pc, self.cov)
                 self.assertEqual((row["cls"], row["sub"]), (gt.CLS_OTHER, "closure-in-fn"))
 
+    def test_level_adapters_use_the_callers_two_boxes(self):
+        shims = gt.level_shims
+        entries = shims.entries(self.ctx)
+        self.assertEqual(set(entries), {pc for pc, r in self.rows.items() if r["layer"] == "L6-level-once"})
+        self.assertIn("::setup_level_15::{closure#1}::", entries[0x4af550]["name"])
+        self.assertIn("terrain 6,8,10,13,15,17,18,19，", entries[0x4af5b0]["evid"])
+        self.assertIn("::generate_level::{closure#0}::", entries[0x47ae60]["name"])
+        for offset, wrong in ((24, 0x4af560), (32, 0x4a5e80)):
+            with mock.patch.dict(self.ctx.rel, {0x95d0c0 + offset: wrong}), self.assertRaises(ValueError):
+                shims.entries(self.ctx)
+        with mock.patch.dict(self.ctx.rel, {0xdeadbeef: 0x4af550}), self.assertRaises(ValueError):
+            shims.entries(self.ctx)
+        rows = shims.read(shims.ROOT / "campaign_callbacks.tsv")
+        rows[30]["linux_call"] = rows[32]["linux_call"]
+        with self.assertRaises(ValueError):
+            shims.linux(self.ctx, rows)
+
     def test_button_tables(self):
         self.assertEqual({pc for pc, r in self.rows.items() if r["layer"] == "L6-once"},
                          {0x3b6e90, 0x4008a0, 0x4d9470})

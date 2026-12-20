@@ -6582,3 +6582,32 @@ done
 cargo test --offline -p gw2-rebuild --lib graphwar_level_
 GW2_ORACLE_PYTHON="$P" cargo test --offline -p gw2-re --test level_generation_flow_truth --test obstacle_manager_truth
 ```
+
+## 223. 关卡回调的两个入口
+
+〔观测〕复核 [§63](#63-关卡开场和普通对局的生成回调) 的每处 `generate_level_custom` 调用，把 [44 个闭包实参](../fixtures/campaign_callbacks.tsv) 和 [44 张表](../fixtures/level_shims.tsv) 按关卡、角色对应。Linux `0x466d62/0x466d6b` 从两张表的 `+32` 取闭包体，`0x466dee` 调地形，`0x46716a` 调布局。`+24` 为对应的 `FnOnce::call_once` 虚表适配入口。每个版本的 44 张表在这两个槽位分别指向 33 个地址。普通房间与战役第 0–20 关各有一对表。布局 22 个入口不同，地形有 11 个入口，其中三组分别为 `4/20`、`5/9/11/14`、`6/8/10/13/15/17/18/19` 共用。
+
+〔观测〕Linux 校验调用前的两次取址、表内布局、全部消费入口的 FDE 和完整指令。20 个直接尾跳，7 个复制单个捕获后调用，5 个克隆弱引用后带最小障碍数跳转到 `0x466c40`，还有第 3 关的无捕获真值。先用 `0x3c262f → 0x4eb9d0` 与 `0x3c30c1 → 0x9bac98 → 0x3c2530` 作阳性对照，扫描中这 33 个入口只见 44 个 `+24` 重定位，未见直接调用或直接 RIP 引用。Windows `0x1800d7840` 的调用方将两张表放入 R8、`[rsp+0x20]`，COFF 可核对父方法及适配入口。Android 有具名 `vtable.shim`。macOS 两架构有完整的父方法、闭包序号和消费入口名。各端的分组及捕获大小、对齐均相符。以上均取 2.0.60，Windows 为首选 VA。
+
+〔观测〕[历史 248 条](../fixtures/triage_248_audit.tsv) 的 `#117/119/176–206` 原已判为适配代码。本次以调用点和具名符号复核，保留归档原文。以下六处具体归属按零基关号订正。例如 `0x4a7ec6` 的布局表 `0x95d0c0` 指向 `0x4af550/0x4a8320`。下一关 `0x4a8d30` 的布局闭包体才是 `0x4a91b0`。
+
+| 归档序号 | 消费入口 | 角色 | 旧表关号 | 调用点关号 |
+|---|---|---|---|---|
+| 176 | `0x4af550` | 布局 | 16 | 15 |
+| 182 | `0x4af5e0` | 布局 | 17 | 16 |
+| 184 | `0x4af600` | 地形 | 17 | 16 |
+| 195 | `0x4af6f0` | 布局 | 15 | 14 |
+| 199 | `0x4af730` | 布局 | 18 | 17 |
+| 206 | `0x4af7d0` | 布局 | 19 | 18 |
+
+〔观测〕在独立 Linux 模拟实例中各跑一次原始调用和一次受控替换。后者只在交参时让寄存器指向私有表，把对应 `+24` 地址填入副本的 `+32`。普通投票开局、21 个战役开局、第 4 关跳过 27 字后重试 61 次布局，共 23 对。每条路径调用地形 39 次、布局 106 次。原始运行没有进入消费入口，替换组的 145 次命中与角色顺序相符。两组战役的布点、重试决定、采样摘要、事件和下一随机字相同，普通开局的三次投票事件流、状态快照和下一随机字相同。普通地形适配体直接跳转，比较前另核对并剔除 `0x466c20` 外层计数。这个实验不证明原版正常运行会选择消费入口。
+
+〔观测〕现行 `L6-level-once` 把这 33 个起点从 `L5-region` 单列为 `na:other / vtable-shim`。`real-missing` 余 194 条，`implemented` 仍为 555，冻结 527 分母不变。复跑下列命令。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/campaign_callbacks.py --check
+"$P" re/tools/level_shims.py --check
+"$P" re/tools/global_triage.py --check-entries
+"$P" re/tools/check_evidence_ledgers.py --check
+```

@@ -126,7 +126,7 @@ def main():
           f"{layered} 组分层锚点", f"{review} 组待核查")
     check(status, "| Linux `fixtures/global_triage.tsv`", f"{len(linux):,} 个", f"`{sum(candidates.values())}`",
           f"区域推断 {candidates['region:game']}", f"邻居传播 {candidates['prop:game']}",
-          f"字符串线索 {candidates['str-game']}", f"登记 {games} 个游戏入口和 {libraries} 个库入口",
+          f"字符串线索 {candidates['str-game']}", f"登记 {games} 个游戏入口和 {libraries} 个库与编译器入口",
           f"其余 {old_libs} + {splits}")
     check(modules, "| 零锚函数簇", f"`implemented = {len(entries)}`", f"`real-missing = {sum(candidates.values())}`",
           f"{candidates['prop:game']} 条 `L4-prop`", f"{candidates['region:game']} 条 `L5-region`",
@@ -138,7 +138,7 @@ def main():
           f"{len(linux):,} 个 `.text` 起点", f"{excluded} 条排除项")
     check(readme, "| **Unattributed entries**", f"{len(entries)} implemented entries",
           f"({m} + {by_sub['entry:no-loc']} + {by_sub['entry:split-loc']})",
-          f"{len(archive)} historical candidates", f"{games} game functions and {libraries} library functions",
+          f"{len(archive)} historical candidates", f"{games} game functions and {libraries} library or compiler entries",
           f"The other {sum(pending.values())} comprise {old_libs} library labels and {splits} internal splits",
           f"{sum(candidates.values())} candidates", f"{x} no-Location source groups",
           f"{methods} same-type methods", f"{free} free function", f"{layered} layered anchors", f"{review} pending review")

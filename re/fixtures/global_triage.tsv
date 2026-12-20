@@ -28,6 +28,7 @@
 # L6-replay 为回放点击体和消费入口，见 replay_callback.tsv。
 # L6-drawer 为绘制事件的闭包体和消费适配入口，见 drawer_callbacks.tsv。
 # L6-once 为实测闭包表的消费入口，见 button_callbacks.tsv，按编译器适配入口单列。
+# L6-level-once 为关卡生成两个实参表的 +24 消费入口，见 level_shims.tsv，普通调用走 +32。
 # L6-callback 为原版调用实参确认的表外闭包，归入父方法，见 campaign_callbacks.tsv。
 # layer=L1-t93 的 49 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；
 #   证据 fixtures/gap_modcontainer.tsv + docs/06-verification.md (6-139、6-142.3)；表在 tools/global_triage.py::T93_MANUAL_NA
@@ -1696,9 +1697,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x47ac60		0x10	0xe	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x47ac70		0x20	0x9	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x47ac90		0x1d0	0x3	—	—	real-missing	region:game	L5-region	0	0	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x47ae60		0x330	0x1e	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x47ae60	graphwar_level_generator::GraphwarLevelGenerator::generate_level::{closure#0}::call_once::{shim:vtable#0}	0x330	0x1e	src/graphwar_level_generator.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 terrain default，首个调用点 0x474856，表 0x957f80 +24 消费入口，+32 闭包体 0x466c20。见 fixtures/level_shims.tsv
 0x47b190		0x320	0x5	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x47b4b0		0x100	0x12	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x47b4b0	graphwar_level_generator::GraphwarLevelGenerator::generate_level::{closure#1}::call_once::{shim:vtable#0}	0x100	0x12	src/graphwar_level_generator.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 layout default，首个调用点 0x474856，表 0x957fa8 +24 消费入口，+32 闭包体 0x4661a0。见 fixtures/level_shims.tsv
 0x47b5b0		0x30	0x2f	—	—	real-missing	region:game	L5-region	3	0	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x47b5e0		0x90	0x8e	—	—	real-missing	region:game	L5-region	5	0	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x47b670		0x2d0	0x84	—	—	real-missing	region:game	L5-region	1	0	布局局部性推断：region 0x470000 内硬证据 49 条里 43 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
@@ -1952,37 +1953,37 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4ac440	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_20	0xa00	0x9f9	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4ace40	graphwar_level_manager.rs::GraphwarLevelManager::setup_level_20::{{closure}}	0x540	0x53c	src/graphwar_level_manager.rs	hard	implemented	F1	L1-location	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x4ad380	graphwar_level_manager.rs::GraphwarLevelManager::new	0x21d0	0x21ca	src/graphwar_level_manager.rs	entry	implemented	entry:no-loc	L6-entry	1	0	观测 FDE 0x4ad380..0x4af54a，Android 0x404760 GraphwarLevelManager::new，计于 0x4ad380，执行见 tools/level_manager_oracle.py
-0x4af550		0x10	0x5	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af560		0x20	0x12	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af580		0x10	0x5	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af590		0x20	0x12	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af5b0		0x20	0x18	—	—	real-missing	region:game	L5-region	0	8	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af5d0		0x10	0x5	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af5e0		0x10	0x5	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af5f0		0x10	0x3	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af600		0x20	0x12	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af620		0x10	0x5	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af630		0x20	0x18	—	—	real-missing	region:game	L5-region	0	2	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af650		0x10	0x5	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af660		0x20	0x12	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af680		0x10	0x5	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af690		0x10	0x5	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af6a0		0x10	0x5	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af6b0		0x20	0x18	—	—	real-missing	region:game	L5-region	0	4	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af6d0		0x10	0x5	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af6e0		0x10	0x5	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af6f0		0x10	0x5	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af700		0x10	0x5	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af710		0x10	0x5	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af720		0x10	0x5	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af730		0x10	0x5	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af740		0x20	0x12	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af760		0x20	0x12	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af780		0x10	0x5	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af790		0x20	0x18	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af7b0		0x10	0x5	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af7c0		0x10	0x5	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
-0x4af7d0		0x10	0x5	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
+0x4af550	graphwar_level_manager::GraphwarLevelManager::setup_level_15::{closure#1}::call_once::{shim:vtable#0}	0x10	0x5	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 layout 15，首个调用点 0x4a7ec6，表 0x95d0c0 +24 消费入口，+32 闭包体 0x4a8320。见 fixtures/level_shims.tsv
+0x4af560	graphwar_level_manager::GraphwarLevelManager::setup_level_12::{closure#0}::call_once::{shim:vtable#0}	0x20	0x12	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 terrain 12，首个调用点 0x49b9a6，表 0x95c720 +24 消费入口，+32 闭包体 0x4a5e80。见 fixtures/level_shims.tsv
+0x4af580	graphwar_level_manager::GraphwarLevelManager::setup_level_20::{closure#1}::call_once::{shim:vtable#0}	0x10	0x5	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 layout 20，首个调用点 0x4aca2a，表 0x95deb0 +24 消费入口，+32 闭包体 0x4ace40。见 fixtures/level_shims.tsv
+0x4af590	graphwar_level_manager::GraphwarLevelManager::setup_level_0::{closure#0}::call_once::{shim:vtable#0}	0x20	0x12	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 terrain 0，首个调用点 0x499db5，表 0x95a350 +24 消费入口，+32 闭包体 0x49e570。见 fixtures/level_shims.tsv
+0x4af5b0	graphwar_level_manager::GraphwarLevelManager::setup_level_6::{closure#0}::call_once::{shim:vtable#0}	0x20	0x18	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	8	观测 terrain 6,8,10,13,15,17,18,19，首个调用点 0x4a1835，表 0x95b580 +24 消费入口，+32 闭包体 0x4a2410。见 fixtures/level_shims.tsv
+0x4af5d0	graphwar_level_manager::GraphwarLevelManager::setup_level_8::{closure#1}::call_once::{shim:vtable#0}	0x10	0x5	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 layout 8，首个调用点 0x4a3940，表 0x95bc18 +24 消费入口，+32 闭包体 0x4a3df0。见 fixtures/level_shims.tsv
+0x4af5e0	graphwar_level_manager::GraphwarLevelManager::setup_level_16::{closure#1}::call_once::{shim:vtable#0}	0x10	0x5	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 layout 16，首个调用点 0x4a8d30，表 0x95d380 +24 消费入口，+32 闭包体 0x4a91b0。见 fixtures/level_shims.tsv
+0x4af5f0	graphwar_level_manager::GraphwarLevelManager::setup_level_3::{closure#1}::call_once::{shim:vtable#0}	0x10	0x3	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 layout 3，首个调用点 0x49beee，表 0x95ad68 +24 消费入口，+32 闭包体 0x49f360。见 fixtures/level_shims.tsv
+0x4af600	graphwar_level_manager::GraphwarLevelManager::setup_level_16::{closure#0}::call_once::{shim:vtable#0}	0x20	0x12	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 terrain 16，首个调用点 0x4a8d30，表 0x95d358 +24 消费入口，+32 闭包体 0x4a93e0。见 fixtures/level_shims.tsv
+0x4af620	graphwar_level_manager::GraphwarLevelManager::setup_level_11::{closure#1}::call_once::{shim:vtable#0}	0x10	0x5	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 layout 11，首个调用点 0x49aed2，表 0x95c488 +24 消费入口，+32 闭包体 0x4a5940。见 fixtures/level_shims.tsv
+0x4af630	graphwar_level_manager::GraphwarLevelManager::setup_level_4::{closure#0}::call_once::{shim:vtable#0}	0x20	0x18	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	2	观测 terrain 4,20，首个调用点 0x49f9f3，表 0x95afe8 +24 消费入口，+32 闭包体 0x49fe80。见 fixtures/level_shims.tsv
+0x4af650	graphwar_level_manager::GraphwarLevelManager::setup_level_13::{closure#1}::call_once::{shim:vtable#0}	0x10	0x5	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 layout 13，首个调用点 0x49c4b5，表 0x95cb10 +24 消费入口，+32 闭包体 0x4a63d0。见 fixtures/level_shims.tsv
+0x4af660	graphwar_level_manager::GraphwarLevelManager::setup_level_2::{closure#0}::call_once::{shim:vtable#0}	0x20	0x12	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 terrain 2，首个调用点 0x49b409，表 0x95a9d8 +24 消费入口，+32 闭包体 0x49f1c0。见 fixtures/level_shims.tsv
+0x4af680	graphwar_level_manager::GraphwarLevelManager::setup_level_5::{closure#1}::call_once::{shim:vtable#0}	0x10	0x5	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 layout 5，首个调用点 0x4a09eb，表 0x95b330 +24 消费入口，+32 闭包体 0x4a0db0。见 fixtures/level_shims.tsv
+0x4af690	graphwar_level_manager::GraphwarLevelManager::setup_level_6::{closure#1}::call_once::{shim:vtable#0}	0x10	0x5	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 layout 6，首个调用点 0x4a1835，表 0x95b5a8 +24 消费入口，+32 闭包体 0x4a1cd0。见 fixtures/level_shims.tsv
+0x4af6a0	graphwar_level_manager::GraphwarLevelManager::setup_level_4::{closure#1}::call_once::{shim:vtable#0}	0x10	0x5	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 layout 4，首个调用点 0x49f9f3，表 0x95b010 +24 消费入口，+32 闭包体 0x49fea0。见 fixtures/level_shims.tsv
+0x4af6b0	graphwar_level_manager::GraphwarLevelManager::setup_level_5::{closure#0}::call_once::{shim:vtable#0}	0x20	0x18	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	4	观测 terrain 5,9,11,14，首个调用点 0x4a09eb，表 0x95b308 +24 消费入口，+32 闭包体 0x4a12f0。见 fixtures/level_shims.tsv
+0x4af6d0	graphwar_level_manager::GraphwarLevelManager::setup_level_7::{closure#1}::call_once::{shim:vtable#0}	0x10	0x5	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 layout 7，首个调用点 0x4a2913，表 0x95b8c8 +24 消费入口，+32 闭包体 0x4a2dc0。见 fixtures/level_shims.tsv
+0x4af6e0	graphwar_level_manager::GraphwarLevelManager::setup_level_12::{closure#1}::call_once::{shim:vtable#0}	0x10	0x5	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 layout 12，首个调用点 0x49b9a6，表 0x95c748 +24 消费入口，+32 闭包体 0x4a6020。见 fixtures/level_shims.tsv
+0x4af6f0	graphwar_level_manager::GraphwarLevelManager::setup_level_14::{closure#1}::call_once::{shim:vtable#0}	0x10	0x5	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 layout 14，首个调用点 0x4a6f59，表 0x95ce18 +24 消费入口，+32 闭包体 0x4a73b0。见 fixtures/level_shims.tsv
+0x4af700	graphwar_level_manager::GraphwarLevelManager::setup_level_19::{closure#1}::call_once::{shim:vtable#0}	0x10	0x5	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 layout 19，首个调用点 0x4abaea，表 0x95dc38 +24 消费入口，+32 闭包体 0x4abf00。见 fixtures/level_shims.tsv
+0x4af710	graphwar_level_manager::GraphwarLevelManager::setup_level_10::{closure#1}::call_once::{shim:vtable#0}	0x10	0x5	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 layout 10，首个调用点 0x49a389，表 0x95c180 +24 消费入口，+32 闭包体 0x4a5390。见 fixtures/level_shims.tsv
+0x4af720	graphwar_level_manager::GraphwarLevelManager::setup_level_1::{closure#1}::call_once::{shim:vtable#0}	0x10	0x5	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 layout 1，首个调用点 0x49a8bb，表 0x95a6b0 +24 消费入口，+32 闭包体 0x49e880。见 fixtures/level_shims.tsv
+0x4af730	graphwar_level_manager::GraphwarLevelManager::setup_level_17::{closure#1}::call_once::{shim:vtable#0}	0x10	0x5	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 layout 17，首个调用点 0x4a9a3f，表 0x95d6d0 +24 消费入口，+32 闭包体 0x4a9f00。见 fixtures/level_shims.tsv
+0x4af740	graphwar_level_manager::GraphwarLevelManager::setup_level_3::{closure#0}::call_once::{shim:vtable#0}	0x20	0x12	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 terrain 3，首个调用点 0x49beee，表 0x95ad40 +24 消费入口，+32 闭包体 0x49f370。见 fixtures/level_shims.tsv
+0x4af760	graphwar_level_manager::GraphwarLevelManager::setup_level_1::{closure#0}::call_once::{shim:vtable#0}	0x20	0x12	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 terrain 1，首个调用点 0x49a8bb，表 0x95a688 +24 消费入口，+32 闭包体 0x49eab0。见 fixtures/level_shims.tsv
+0x4af780	graphwar_level_manager::GraphwarLevelManager::setup_level_9::{closure#1}::call_once::{shim:vtable#0}	0x10	0x5	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 layout 9，首个调用点 0x4a48bb，表 0x95bf08 +24 消费入口，+32 闭包体 0x4a4c80。见 fixtures/level_shims.tsv
+0x4af790	graphwar_level_manager::GraphwarLevelManager::setup_level_7::{closure#0}::call_once::{shim:vtable#0}	0x20	0x18	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 terrain 7，首个调用点 0x4a2913，表 0x95b8a0 +24 消费入口，+32 闭包体 0x4a2da0。见 fixtures/level_shims.tsv
+0x4af7b0	graphwar_level_manager::GraphwarLevelManager::setup_level_0::{closure#1}::call_once::{shim:vtable#0}	0x10	0x5	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 layout 0，首个调用点 0x499db5，表 0x95a378 +24 消费入口，+32 闭包体 0x49e650。见 fixtures/level_shims.tsv
+0x4af7c0	graphwar_level_manager::GraphwarLevelManager::setup_level_2::{closure#1}::call_once::{shim:vtable#0}	0x10	0x5	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 layout 2，首个调用点 0x49b409，表 0x95aa00 +24 消费入口，+32 闭包体 0x49eb90。见 fixtures/level_shims.tsv
+0x4af7d0	graphwar_level_manager::GraphwarLevelManager::setup_level_18::{closure#1}::call_once::{shim:vtable#0}	0x10	0x5	src/graphwar_level_manager.rs	callback	na:other	vtable-shim	L6-level-once	0	1	观测 layout 18，首个调用点 0x4aabcc，表 0x95d9d8 +24 消费入口，+32 闭包体 0x4aafc0。见 fixtures/level_shims.tsv
 0x4af7e0		0x100	0x2f	—	—	real-missing	region:game	L5-region	3	0	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x4af8e0		0x48	0x48	—	—	real-missing	region:game	L5-region	21	0	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**
 0x4af928		0x38	0x33	—	—	real-missing	region:game	L5-region	0	1	布局局部性推断：region 0x4a0000 内硬证据 31 条里 30 条是 game（≥85%） ⇒ 该 region 的未定函数判 game；**是推断不是观测**

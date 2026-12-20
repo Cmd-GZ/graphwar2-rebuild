@@ -107,6 +107,7 @@ import classdb_sites  # noqa: E402
 import diagnostic_sites  # noqa: E402
 import enum_codec_sites  # noqa: E402
 import startup_sites  # noqa: E402
+import level_shims  # noqa: E402
 import parser_sites  # noqa: E402
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64  # noqa: E402
 from capstone.x86 import (  # noqa: E402
@@ -1004,6 +1005,10 @@ def observed_entries(ctx, starts, cov):
     if set(closures).intersection(out):
         raise ValueError("关卡闭包与独立入口重叠")
     out.update(closures)
+    for pc, details in level_shims.entries(ctx).items():
+        if pc not in starts or pc in cov or pc in out or pc in T93_MANUAL_NA:
+            raise ValueError(f"{pc:#x} 关卡 FnOnce 入口与其它证据重叠或未计入 Ghidra 起点")
+        out[pc] = details
     shims = button_entries(ctx, starts, cov, android, fc.button_callbacks())
     if set(shims).intersection(out):
         raise ValueError("按钮的 FnOnce 入口与其它 L6 证据重叠")
@@ -1990,6 +1995,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L6-replay 为回放点击体和消费入口，见 replay_callback.tsv。\n")
         fh.write("# L6-drawer 为绘制事件的闭包体和消费适配入口，见 drawer_callbacks.tsv。\n")
         fh.write("# L6-once 为实测闭包表的消费入口，见 button_callbacks.tsv，按编译器适配入口单列。\n")
+        fh.write("# L6-level-once 为关卡生成两个实参表的 +24 消费入口，见 level_shims.tsv，普通调用走 +32。\n")
         fh.write("# L6-callback 为原版调用实参确认的表外闭包，归入父方法，见 campaign_callbacks.tsv。\n")
         fh.write("# layer=L1-t93 的 %d 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；\n"
                  "#   证据 fixtures/gap_modcontainer.tsv + docs/06-verification.md (6-139、6-142.3)；表在 tools/global_triage.py::T93_MANUAL_NA\n"
@@ -3943,6 +3949,8 @@ def cmd_write_diff(old_path, path=None):
             continue
         if n["layer"] == "L6-once":
             add("vtable-shim", a, n["evid"], "fixtures/button_callbacks.tsv")
+        elif n["layer"] == "L6-level-once":
+            add("vtable-shim", a, n["evid"], "fixtures/level_shims.tsv")
         elif n["layer"] == "L6-subscriber":
             add("callback", a, n["evid"], "fixtures/subscriber_slots.tsv")
         elif n["layer"] == "L6-manager":

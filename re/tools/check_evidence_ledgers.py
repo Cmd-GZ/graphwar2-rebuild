@@ -20,8 +20,10 @@ xrefs + Capstone-verified RIP-relative LEA code refs):
    - Non-dash `hard` addresses lie inside `[linux, end)`.
 4. Three-table cross-linkage (`global_triage.tsv` <-> `triage_248_audit.tsv` <->
    `global_triage_entries.tsv`):
-   - The 248 historical starts partition into 239 current candidates, six
-     library specializations and three promoted game functions.
+   - The 248 historical starts partition into current candidates, verified
+     library or compiler entries and three promoted game functions.
+   - Level adapters match the parent, ordinal, slot and shared levels in
+     `level_shims.tsv` and `campaign_callbacks.tsv`.
    - All 3 promoted game functions appear in `global_triage_entries.tsv` (132) and are
      classified `implemented / entry:no-loc / L6-entry` in `global_triage.tsv`;
    - All 132 `global_triage_entries.tsv` Linux starts exist in `global_triage.tsv`.
@@ -54,6 +56,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 import argument_helpers
 import ban_sites
+import level_shims
 import mutation_sites
 
 LINUX_SO_SHA256 = "9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187"
@@ -79,6 +82,7 @@ ARG_COLLECTORS = {
 }
 CONFIRMED_LIBRARY_STARTS = {
     0x47E180, *ID_COLLECTORS, *ARG_COLLECTORS, *mutation_sites.NAMES, *argument_helpers.ARCHIVED,
+    *level_shims.ARCHIVED,
 }
 EXPECTED_C08_ROWS = 261
 EXPECTED_T248_ROWS = 248
@@ -676,6 +680,16 @@ def validate_three_table_linkage(
                 or row.get("cls") != "na:other" or row.get("sub") != argument_helpers.subtype(addr)
                 or row.get("attributed") != "entry" or "tools/argument_helpers.py" not in row.get("evid", "")):
             errors.append(f"3-table linkage mismatch: incorrect clap helper at {addr:#x}")
+    shims = {a for a, r in gt_by_addr.items() if r["layer"] == "L6-level-once"}
+    if shims != level_shims.ARCHIVED:
+        errors.append(f"Unexpected L6-level-once starts: {sorted(hex(a) for a in shims ^ level_shims.ARCHIVED)}")
+    try:
+        for addr, expected in level_shims.identities(global_triage_path.parent).items():
+            current = gt_by_addr.get(addr, {})
+            if any(current.get(k) != v for k, v in expected.items()):
+                errors.append(f"3-table linkage mismatch: incorrect level adapter at {addr:#x}")
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        errors.append(f"Invalid level adapters: {exc}")
     if gt_real_missing & CONFIRMED_LIBRARY_STARTS:
         errors.append("3-table linkage mismatch: library addresses still in real-missing")
     non_game = gt_real_missing | CONFIRMED_LIBRARY_STARTS
