@@ -82,7 +82,7 @@ pub struct GraphwarModuleContainer {
 | `src/graphwar_game_state_manager.rs` | 早期 `ShotLifecycle` / `LevelRules` 模型 → `re/scaffold/offline_game_rules.rs` | 仅保留 296 B 实时 `GraphwarGameStateManager` 本体。 |
 | `src/player_showcase.rs` | 离线展示模型辅助 → `re/scaffold/player_showcase_model.rs` | 仅保留原版玩家展示控制器本体。 |
 
-> 文件内函数顺序对照见 `fixtures/file_structure.tsv`（基于 `Location` 源码行号），共识别出 5 处我方文件内函数排列与原版顺序不同（分布在 `graphwar_game_state_manager.rs`、`graphwar_root_node.rs`、`entity_drawer.rs`〔2 处〕、`player_showcase.rs`）。
+> 〔观测〕[文件内顺序表](../fixtures/file_structure.tsv) 以 `panic::Location` 的最早锚点排序。按 S/W 主口径，21 个模块中可比较的 136 个相邻对有 130 对一致。其余 6 对的行号跨度均重叠，能否据此确定源码先后仍未知。并列处理和旧数字的差别见[验证 §157](06-verification.md#157-文件内顺序检查的并列与交叠)。
 
 ## 6. 归属表外 12,736 个起点的跨构建匹配结论
 

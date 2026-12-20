@@ -4521,7 +4521,7 @@ cargo test --release --offline -p gw2-re --no-default-features --features player
 
 〔观测〕核过三个受保护路径的变化。`client/src/audio/extract_audio.py` 跟随工具移到 `re/tools` 调整导入，`src/game.rs` 的离线驱动移到 `re/scaffold/offline_match.rs`，`src/lib.rs` 接回扩展注册入口。下列授权仅针对本次迁移，后续改动需重新审阅。
 
-〔观测〕[战役校验器](../tools/dual_end_pilot.py) 现在分别检查基准和本次运行的装载记录。必须实际验证映射、拷贝、库路径、哈希与诊断接口状态。持久化时把暂存库路径记为 `res://libgw2_rebuild.so`。§154 所列文件指纹对应改写路径前的快照。四条战役观测和原版、复原版库的哈希均未改动。
+〔观测〕[战役校验器](../tools/dual_end_pilot.py) 现在分别检查基准和本次运行的装载记录。必须实际验证映射、拷贝、库路径、哈希与诊断接口状态。持久化时把暂存库路径记为 `res://libgw2_rebuild.so`。§154 所列文件指纹对应改写路径前的快照。这次路径改写保留了当时的四条战役观测和两端库哈希。后续根节点修复重新采样，见 §156。
 
 〔未知〕§153、§154 的尺寸差为零只说明相应构建的对象大小一致。以根节点为例，§102.1 与 §153 中两个地址的偏移当时仍有出入。后续复核见 §156。对象总长不能证明字段类型、偏移、源码边界或未执行的行为分支。
 
@@ -4572,4 +4572,30 @@ unshare --user --map-root-user --net bash -ec '
       --rebuilt-so "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
 '
 "$PY" re/tools/self_audit.py --only layout_archive
+```
+
+## 157. 文件内顺序检查的并列与交叠
+
+〔观测〕[预先写定的判据](../fixtures/file_structure_plan.txt) 第 3.2 节要求相邻对两侧都能区分行号。§152–153 的 `136/142` 是当时脚本的结果。该版本跳过了复原端同行，却把原版最早锚点 `lo` 同行的 6 对全部计为顺序一致。地址只用来稳定输出，无法据此判断源码先后。
+
+〔观测〕按 [v2 脚本](../tools/file_structure.py) 重算 Linux 2.0.60 的 [21 个模块](../fixtures/file_structure.tsv)。239 个同锚组中，176 组只含一个二进制起点且能按 S/W 定位。按模块取这 176 组的相邻对，得到 155 对。
+
+| 相邻对 | 数量 | 核对方法 |
+|---|---:|---|
+| 原版最早锚点同行 | 6 | `graphwar_game_state_manager.rs:256` 的 3 组形成 2 对，`graphwar_game_client.rs:152` 的 5 组形成 4 对。 |
+| 复原端同行 | 13 | 关卡方法与生成回调 12 对，`GraphwarRootNode::ready` 与其闭包 1 对。 |
+| 可比较的相邻对 | 136 | 130 对一致，6 对逆序。全部逆序对的锚点跨度重叠。逐对地址和两侧行号见表头。 |
+
+〔观测〕全局指标沿用每个模块的全部两两组合。1,285 对中 31 对逆序，31 对的跨度均重叠。区间重叠只表示后一个最早锚点不晚于前一个最晚锚点。通过 [locs_of_func](../tools/loc_xrefs.py) 逐入口反查，这 31 对在各自主文件里均没有共同引用的行号。
+
+〔观测〕“判定”列先标 [G1/G2](../fixtures/file_structure_gaps.tsv)，再按包含同模块 A 档的扩展序列比较。因而不能用某一标签的行数推算主口径的逆序数。旧表 3 行“顺序错”中，`0x3a5660` 和 `0x3caa20` 分别与父方法同一落点。后者是 [地址表](../fixtures/addr_pins.tsv) 登记的 `retain` 实例，只进扩展口径。`PlayerShowcase::on_text_change` 的 31–33 行落在 `ready` 的 18–52 行之间。另外 5 对逆序在判定列中优先显示为交叠。
+
+〔观测〕以 `PlayerShowcase` 为例，[Mac 符号表](../fixtures/macos_symbols.tsv) 将 `ready` 归在 `IControl`，将 `on_text_change` 归在类型自身。Linux `ready` 在 `0x4e65eb`、`0x4e66e3` 两次调用同一个节点查询入口 `0x3ab490`，随后分支分别指向第 21 和 52 行的引用指令 `0x4e684d`、`0x4e686b`。加上第 18 和 22 行，实际引用集合为 {18, 21, 22, 52}。`on_text_change` 的 `0x4eff14` 和 `0x4eff61` 引用 {31, 33}。Android 的 [两个同名入口](../fixtures/denom_outside.tsv) `0x4408d8`、`0x448d10` 各自有相同的行号集合。
+
+〔未知〕仅有这些行号无法区分内联、宏展开、共享调用和源码定义顺序。保留这 6 对以便核对原版调用者、符号和闭包父方法。未据此移动 Rust 方法。
+
+```bash
+python3 re/tools/test_file_structure.py
+.reference/venv/bin/python re/tools/file_structure.py check --ours-so "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so"
+.reference/venv/bin/python re/tools/loc_xrefs.py func 0x4e6480 0x4efd70
 ```

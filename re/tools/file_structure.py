@@ -1,32 +1,30 @@
 #!/usr/bin/env python3
 """T34：用 `panic::Location` 的**行号**反推原版每个文件**内部**的函数顺序与"疑似缺口"。
 
-判据全部预注册在 `fixtures/file_structure_plan.txt`（**先写死再跑**）。本脚本只实现那份判据。
+主口径见 `re/fixtures/file_structure_plan.txt` §3.2，追加限制和同锚组见 §9。
 
 ## 这条证据为什么是新的
 
-`panic::Location` 一直只被当**文件级**证据用（"这个函数属于哪个模块"，见
-`tools/boundary_audit.py`）。但 Location 的结构体是 `{file: &'static str, line: u32, col: u32}`
-—— **line 是源码行号**。同一文件里两个函数的行号一比，就多出一条信息：
-**它们在原版文件里的先后**；相邻锚点之间行号跨度异常大，就说明**那一段里还有我们没归属的函数**。
+`panic::Location` 提供调用点行号，内联、宏展开和共享闭包可能让多个函数引用同一处。
+最早锚点可用于筛查顺序，锚点间的空白可作为缺口线索。两者都不能单独证明源码边界。
 
 ## 用法
 
-    .reference/venv/bin/python tools/file_structure.py control-a   # 正对照 A：两个已知函数 + LevelRules
-    .reference/venv/bin/python tools/file_structure.py control-b   # 正对照 B：拿我方自己的二进制做闭环（决定性）
-    .reference/venv/bin/python tools/file_structure.py build       # 先跑两级正对照，再生成两张 tsv（正对照失败则**不写**）
-    .reference/venv/bin/python tools/file_structure.py check       # 重算并与已入库 tsv 逐字节比对
-    .reference/venv/bin/python tools/file_structure.py both        # 只跑两级正对照
+    .reference/venv/bin/python re/tools/file_structure.py control-a   # 正对照 A：两个已知函数 + LevelRules
+    .reference/venv/bin/python re/tools/file_structure.py control-b   # 正对照 B：拿我方自己的二进制做闭环（决定性）
+    .reference/venv/bin/python re/tools/file_structure.py build       # 先跑两级正对照，再生成两张 tsv（正对照失败则**不写**）
+    .reference/venv/bin/python re/tools/file_structure.py check       # 重算并与已入库 tsv 逐字节比对
+    .reference/venv/bin/python re/tools/file_structure.py both        # 只跑两级正对照
 
-原版侧只读 `.so`（`.rela.dyn` + `.data.rel.ro` + `.eh_frame`，经 `tools/loc_xrefs.py`），
-**不读** `analysis/*.pkl`；我方侧只读 `src/**/*.rs` 文本 + `docs/coverage-matrix.tsv`。
+原版侧只读 `.so`（`.rela.dyn` + `.data.rel.ro` + `.eh_frame`，经 `re/tools/loc_xrefs.py`），
+**不读** `analysis/*.pkl`；我方侧只读 `src/**/*.rs` 文本 + `re/docs/coverage-matrix.tsv`。
 
-## 口径（与 `fixtures/file_structure_plan.txt` 一一对应）
+## 口径（与 `re/fixtures/file_structure_plan.txt` 一一对应）
 
 * 锚 = 一条 `(Location 槽 → 引用指令)`；三元组 `(文件,行,列)` + `ix.func_of(指令)`。
 * 只算 `原版文件 == src/<name>.rs`（原版自己的 crate）；第三方 crate / 子目录路径排除（plan §1.3）。
 * `main_file(F)` = F 引用到的 `src/*.rs` 里行数最多者（并列取字典序），与
-  `tools/coverage_matrix.py::attribute` 同规则（plan §1.4）。
+  `re/tools/coverage_matrix.py::attribute` 同规则（plan §1.4）。
 * `lo=min L`、`hi=max L`、`n=|L|`；`位置序` 按 `lo` 升序（plan §2）。
 * `τ_eff = max(200, ceil(p99(我方真实相邻 blank)))`（plan §4.1，由 `control-b` 标定）。
 * **行的单位 = 同锚组，不是 funcstart**（plan §9.3，这条是跑完才发现要改的）：
@@ -41,9 +39,9 @@
 |---|---|
 | **S** | v2 三向真名 `Type::method` 在我方该模块的文件里**唯一**命中，且类型名也对上 |
 | **W** | v2 真名，但只按 `method` 名在该模块文件里唯一命中（我方类型名与原版不同，如 `TeamTable` vs `GraphwarTeamManager`），或名字带 `::{{closure}}` 后缀 |
-| **A** | 我方 `src/*.rs` 注释里**自己点名**的原版地址（A1 紧邻 doc 块恰好一个 `0x…`；A2 表行）。**线索档**：与 Location 独立，可当匹配器但只进"扩展口径"（plan §9.2） |
+| **A** | `re/fixtures/addr_pins.tsv` 的地址登记（A0），兼读旧版注释（A1、A2）。同模块的唯一落点只进扩展口径（plan §9.2）。 |
 | **X** | 只能在我方**别的**文件里唯一命中（函数被搬到别的文件）——出行但不进顺序统计 |
-| **hyb** | 只有 `fixtures/hybrid_names.tsv` 的候选名 —— **线索**，不进主统计（它的成分含顺序轴对齐，拿来算顺序率是循环论证） |
+| **hyb** | 只有 `re/fixtures/hybrid_names.tsv` 的候选名 —— **线索**，不进主统计（它的成分含顺序轴对齐，拿来算顺序率是循环论证） |
 | **—** | 无 |
 """
 
@@ -78,7 +76,7 @@ OURS_SO = os.path.join(
     "libgw2_rebuild.so",
 )
 
-TOOL_VERSION = "1"
+TOOL_VERSION = "2"
 
 # plan §4.1 预注册阈值（先写死；control-b 给出 τ_eff 的标定）
 TAU_BASE = 200
@@ -177,12 +175,7 @@ def group_by_module(per_func):
 
 
 def module_clusters(funcs):
-    """按**锚点行集合**把 funcstart 聚类 ⇒ 一行 = 一个「原版源码函数位点」。
-
-    判据（plan §9 事后修正）：同一 `(文件, 行集合)` 的多个 funcstart 是同一个源码函数的
-    多个实例化（泛型单态化 / 宏展开 / 同一函数的 `.llvm.` 副本），它们共享 Location 行号。
-    聚类后：`insts` = 实例数，`addr` = 代表地址（最小），`lo/hi/n` 来自行集合。
-    """
+    """按文件和锚点行集合分组。insts 计函数起点，原始源码函数数目未知（plan §9.3）。"""
     groups = collections.defaultdict(list)
     for fn, lines in funcs.items():
         groups[frozenset(lines)].append(fn)
@@ -352,13 +345,12 @@ COMMENT_RE = re.compile(r"^\s*(///|//!|//)")
 
 
 def load_annotations(our_fns_by_file):
-    """我方源码注释里**自己点名**的原版地址 → 我方函数（plan §9 追加档 A）。
+    """地址登记或旧版注释 → 我方函数（plan §9 追加档 A）。
 
-    两形态（都要求注释里给出的地址**恰好一个**，避免拿一段散文里的地址硬配）：
+      A0 外置地址表：优先查限定名，再尝试文件内的唯一方法名。
       A1 紧邻 doc 块：`fn` 定义行之前连续注释块（≤30 行）里恰好一个 `0x…`；
       A2 表行：`| \\`name\\` | \\`0xADDR\\` |`，`name` 在**同一文件**里唯一命中我方 fn。
-    ⚠️ 这是**线索档**（我方文档可能过期），与 Location 行号证据相互独立 ⇒ 可以当匹配器，
-       但不能当"顺序"的证据；报告里与 S/W 分开统计。
+    仅用于筛选候选匹配，不能证明顺序。报告里与 S/W 分开统计。
     """
     out = collections.defaultdict(list)
     if os.path.exists(ADDR_PINS):
@@ -404,7 +396,7 @@ def match_ours(addr, v2, ours_by_qual, ours_by_method, module_files, all_files_s
     """原版函数 → 我方函数。返回 (档, 我方限定名, 我方文件, 我方行)。
 
     档：S（v2 真名，类型+方法唯一）/ W（v2 真名，只按方法名唯一）/ X（v2 真名，在别的文件）/
-        A（我方源码注解）/ — 。
+        A（地址登记或旧版注释）/ — 。
     """
     if addr in v2:
         _mod, typ, meth, _join = v2[addr]
@@ -422,7 +414,7 @@ def match_ours(addr, v2, ours_by_qual, ours_by_method, module_files, all_files_s
         cands = ours_by_method.get(base, [])
         if len(cands) == 1 and cands[0][0] in all_files_set:
             return ("X", cands[0][2], cands[0][0], cands[0][1])
-    # ④ A 档：我方源码注释里自己点名的地址
+    # ④ A 档：地址登记或旧版注释
     if annot and addr in annot:
         f, line, qual, _kind = annot[addr]
         return ("A", qual, f, line)
@@ -463,6 +455,37 @@ def hyb_module_index(hyb, per_func):
     for k in out:
         out[k].sort()
     return dict(out)
+
+
+def adjacent_verdict(lo_a, lo_b, line_a, line_b):
+    """§3.2 excludes a tie on either side. Do not use group size or RVA as source order."""
+    if lo_a == lo_b:
+        return "锚点同起行"
+    if line_a == line_b:
+        return "复原同行"
+    return "顺序一致" if line_a < line_b else "逆序线索"
+
+
+def order_stats(selected):
+    """Keep the historical all-pairs statistic separate from the adjacent-pair test."""
+    counts = collections.Counter()
+    reversed_pairs = []
+    for a, b in zip(selected, selected[1:]):
+        verdict = adjacent_verdict(a["lo"], b["lo"], a["our_line"], b["our_line"])
+        counts[verdict] += 1
+        if verdict == "逆序线索":
+            reversed_pairs.append((a, b))
+    inversions = overlapping = 0
+    for i, a in enumerate(selected):
+        for b in selected[i + 1:]:
+            if a["our_line"] > b["our_line"]:
+                inversions += 1
+                overlapping += b["lo"] <= a["hi"]
+    correct = counts["顺序一致"]
+    return dict(adj=correct, adj_tot=correct + len(reversed_pairs),
+                inv=inversions, inv_tot=math.comb(len(selected), 2), inv_overlap=overlapping,
+                lo_ties=counts["锚点同起行"], line_ties=counts["复原同行"],
+                reversed_pairs=reversed_pairs)
 
 
 def build_skeleton(per_func, line_funcs, slots_by_file, v2, hyb, matrix, ours_by_qual,
@@ -528,7 +551,7 @@ def build_skeleton(per_func, line_funcs, slots_by_file, v2, hyb, matrix, ours_by
                 elif qual:            # plan §4 预注册的灵敏度档：标出来，不进主口径
                     gaps.append(dict(mod=mod, kind="G1(灵敏度 τ=%d)" % max(qual),
                                      a=a, b=b, blank=blank))
-        # ---- G3（同一行被 ≥2 个**可定序**位点引用 ⇒ 真内联/共享 panic 点） ----
+        # ---- G3（同一行被 ≥2 个可定序位点引用，内联或共享位置待核） ----
         orderable_lines = collections.defaultdict(set)
         for i, g in enumerate(groups):
             if g["orderable"]:
@@ -547,26 +570,11 @@ def build_skeleton(per_func, line_funcs, slots_by_file, v2, hyb, matrix, ours_by
             if g["insts"] >= 3:
                 gaps.append(dict(mod=mod, kind="G4", a=g, b=None, blank=g["insts"] - 1))
         # ---- 顺序一致率（plan §3.2）：只用**可定序**组；主口径 S/W，扩展 +A ----
-        def order_stats(sel):
-            adj = adj_tot = inv = inv_tot = 0
-            for i in range(len(sel) - 1):
-                a, b = sel[i], sel[i + 1]
-                if a["our_line"] == b["our_line"]:
-                    continue
-                adj_tot += 1
-                adj += 1 if a["our_line"] < b["our_line"] else 0
-            for i in range(len(sel)):
-                for j in range(i + 1, len(sel)):
-                    inv_tot += 1
-                    inv += 1 if sel[i]["our_line"] > sel[j]["our_line"] else 0
-            return adj, adj_tot, inv, inv_tot
-
         strict = [g for g in groups if g["orderable"] and g["tier"] in ("S", "W")]
         ext = [g for g in groups if g["orderable"] and
                (g["tier"] in ("S", "W") or (g["tier"] == "A" and g["our_file"] in module_files))]
-        matched = ext or strict
-        adj, adj_tot, inv, inv_tot = order_stats(strict)
-        eadj, eadj_tot, einv, einv_tot = order_stats(ext)
+        primary = order_stats(strict)
+        expanded = order_stats(ext)
         # ---- 每行判定 ----
         g1_starts = {id(g["b"]) for g in gaps if g["kind"] == "G1" and g["mod"] == mod}
         g2_starts = {id(g["b"]) for g in gaps if g["kind"] == "G2" and g["mod"] == mod}
@@ -582,15 +590,15 @@ def build_skeleton(per_func, line_funcs, slots_by_file, v2, hyb, matrix, ours_by
                 verdict = "无我方文件"
             elif r["tier"] == "—":
                 verdict = "未匹配"
-            elif len(matched) < 2:
-                verdict = "孤立锚"
-            elif r["tier"] == "X":
+            elif r not in ext:
                 verdict = "他在别文件"
+            elif len(ext) < 2:
+                verdict = "孤立锚"
             elif prev_m is None:
-                verdict = "顺序一致"
+                verdict = "首个匹配"
             else:
-                verdict = "顺序一致" if prev_m["our_line"] < r["our_line"] else "顺序错"
-            if r in matched:
+                verdict = adjacent_verdict(prev_m["lo"], r["lo"], prev_m["our_line"], r["our_line"])
+            if r in ext:
                 prev_m = r
             prev = groups[r["pos"] - 2] if r["pos"] > 1 else None
             rows.append(dict(
@@ -612,13 +620,13 @@ def build_skeleton(per_func, line_funcs, slots_by_file, v2, hyb, matrix, ours_by
                           anchors=anchor_count(mod), funcs=len(groups),
                           funcstarts=sum(r["insts"] for r in groups),
                           orderable=sum(1 for r in groups if r["orderable"]),
-                          lo=groups[0]["lo"], hi=groups[-1]["hi"], matched=len(matched),
+                          lo=groups[0]["lo"], hi=max(g["hi"] for g in groups), matched=len(ext),
                           tier_s=sum(1 for r in groups if r["tier"] == "S"),
                           tier_w=sum(1 for r in groups if r["tier"] == "W"),
                           tier_x=sum(1 for r in groups if r["tier"] == "X"),
                           tier_a=sum(1 for r in groups if r["tier"] == "A"),
-                          adj=adj, adj_tot=adj_tot, inv=inv, inv_tot=inv_tot,
-                          eadj=eadj, eadj_tot=eadj_tot, einv=einv, einv_tot=einv_tot,
+                          **primary,
+                          **{"e" + k: expanded[k] for k in ("adj", "adj_tot", "inv", "inv_tot")},
                           g1=sum(1 for g in gaps if g["mod"] == mod and g["kind"] == "G1"),
                           g1s=sum(1 for g in gaps if g["mod"] == mod
                                   and g["kind"].startswith("G1(灵敏度")),
@@ -808,11 +816,11 @@ def cmd_control_b(so):
     adj = tot = 0
     for file, items in per_file.items():
         s = sorted(items, key=lambda t: t[0])
-        for i in range(len(s) - 1):
-            if s[i][2] == s[i + 1][2]:
-                continue
-            tot += 1
-            adj += 1 if s[i][2] < s[i + 1][2] else 0
+        for a, b in zip(s, s[1:]):
+            verdict = adjacent_verdict(a[0], b[0], a[2], b[2])
+            if verdict in ("顺序一致", "逆序线索"):
+                tot += 1
+                adj += verdict == "顺序一致"
     rate = 100.0 * adj / tot if tot else 0.0
     print("  相邻对顺序一致率 adj_rate_self = %d/%d = **%.2f%%**" % (adj, tot, rate))
     # τ 标定：我方**真实相邻**（源码里也相邻）函数之间的 blank = lo(B) − hi(A) − 1
@@ -860,27 +868,48 @@ GAP_COLS = ["原版文件", "行号区间", "已知两侧函数", "缺口行数"
             "缺什么证据", "形态"]
 
 
+def order_notes(stats):
+    """Report every reversed S/W pair even where the row itself is marked G2."""
+    same_lo = sum(s["lo_ties"] for s in stats)
+    same_line = sum(s["line_ties"] for s in stats)
+    adj = sum(s["adj"] for s in stats)
+    total = sum(s["adj_tot"] for s in stats)
+    yield (f"S/W 相邻对一致 {adj}/{total}，排除锚点同起行 {same_lo} 对、复原同行 {same_line} 对"
+           "（两侧同时并列只计前者）。")
+    yield (f"S/W 全部 {sum(s['inv_tot'] for s in stats)} 对中，"
+           f"{sum(s['inv'] for s in stats)} 对逆序，其中 {sum(s['inv_overlap'] for s in stats)} 对跨度重叠。"
+           "以下仅列相邻逆序对。")
+    for stat in stats:
+        for a, b in stat["reversed_pairs"]:
+            status = "跨度重叠" if b["lo"] <= a["hi"] else "跨度分离"
+            yield (f"逆序线索 {stat['module']} {a['addr']:#x} → {b['addr']:#x}  "
+                   f"{a['lo']}..{a['hi']} → {b['lo']}..{b['hi']}（{status}）  "
+                   f"{a['our_fn']}:{a['our_line']} → {b['our_fn']}:{b['our_line']}")
+
+
 def render_tsv(rows, stats, ix, tau_eff, ctl_b, dropped, sens=None, orig_meta=None):
     sens_line = ("—" if not sens else
                  " / ".join("%d:%d" % (t, sens[t]) for t in sorted(sens)))
     meta = orig_meta or describe_elf(ix.elf.path, ix.elf)
     head = [
-        "# file_structure.tsv —— 由 tools/file_structure.py build 生成，**不要手改**",
-        "# 重算：$MAIN/.reference/venv/bin/python tools/file_structure.py build",
-        "# 判据预注册：fixtures/file_structure_plan.txt（先写死再跑）；工具版本 " + TOOL_VERSION,
-        "# 一行 = 一个被 panic::Location 锚定的原版函数，在**它的主文件**里的位置",
+        "# file_structure.tsv —— 由 re/tools/file_structure.py build 生成，**不要手改**",
+        "# 重算：.reference/venv/bin/python re/tools/file_structure.py build",
+        "# 判据预注册：re/fixtures/file_structure_plan.txt（先写死再跑）；工具版本 " + TOOL_VERSION,
         "# 列：原版文件 | 行号(=lo) | 我方函数 | 我方文件:行 | 位置序 | 与前一锚行号差 | 判定",
         "#     | 与前锚无锚空白 | 锚点数 | 行号跨度(lo..hi) | 同锚组funcstart数 | 定序 | 函数地址(代表+组内)",
         "#     | 匹配档 | hyb 候选（线索）",
         "# ⚠️ 一行 = 一个**同锚组**（plan §9 事后修正）：同一 (文件, 行集合) 的 funcstart 归一组。",
         "#    组内 funcstart 数 >1 时**无法判定**它们是「同一泛型函数的多个单态化」还是「宏展开出的多个函数」",
         "#    还是「多个函数共享同一个内联 panic 点」—— 三者 Location 完全一样 ⇒ 该组 `定序=否`，不进顺序统计。",
-        "# 判定 ∈ {顺序一致, 顺序错, 疑似缺口, 疑似缺口, 交叠(G2), 孤立锚, 未匹配, 无我方文件,",
+        "# 判定 ∈ {首个匹配, 顺序一致, 逆序线索, 锚点同起行, 复原同行, 疑似缺口, 交叠(G2), 孤立锚, 未匹配, 无我方文件,",
         "#        他在别文件, 同锚组不可定序}（plan §3/§4）",
-        "#   疑似缺口 = 与前一个锚之间的无锚行数 ≥ τ_eff；孤立锚 = 该文件 S/W 档 <2，判不出顺序",
+        "#   判定列优先显示相邻锚点的 G1/G2，再按扩展匹配序列比较。孤立锚指该序列少于两组。",
+        "#   下面按主口径另列逆序对。区间重叠可能与内联或共享行有关，不能由此认定源码顺序有误。",
+        "#   全局一致沿用每个模块全部 C(k,2) 对。相邻对按 §3.2 排除任一侧的同行。",
         "# 匹配档 ∈ {S,W,A,X,hyb,—}（plan §3.1 + §9 追加档 A）：",
-        "#   S/W = v2 三向真名的强/弱匹配（**主统计口径**）；A = 我方源码注释里自己点名的原版地址（线索档，",
-        "#   扩展口径）；X = 我方把函数搬到了别的文件（出行、不进顺序统计）；hyb = 只有 hybrid 候选名（不进任何口径）",
+        "#   S/W = v2 限定名匹配 / 唯一方法名或闭包父方法匹配（主口径）。",
+        "#   A = re/fixtures/addr_pins.tsv 或旧注释的线索（仅同模块进扩展口径）。",
+        "#   X = v2 仅在别的文件命中。X 与 hyb 候选名均不计入顺序统计。",
         "# 地址口径：ELF vaddr（RVA），不是 Ghidra 的 +0x100000",
         "# 原版目标库：%s | arch=%s | size=%d B | symtab=%s | debuginfo=%s | sha256=%s"
         % (meta["artifact"], meta["arch"], meta["size"],
@@ -911,6 +940,7 @@ def render_tsv(rows, stats, ix, tau_eff, ctl_b, dropped, sens=None, orig_meta=No
                        s["tier_s"], s["tier_w"], s["tier_a"], s["tier_x"], adj, s["adj"],
                        s["adj_tot"], inv, eadj, s["eadj"], s["eadj_tot"],
                        s["g1"], s["g2"], s["g3"], s["g4"], s["g1s"], s["hyb_unmatched"]))
+    head.extend("# " + note for note in order_notes(stats))
     out = head + ["\t".join(TSV_COLS)]
     for r in rows:
         out.append("\t".join(str(x) for x in
@@ -922,18 +952,18 @@ def render_tsv(rows, stats, ix, tau_eff, ctl_b, dropped, sens=None, orig_meta=No
 
 def render_gaps(gaps, by_module, hyb_idx, tau_eff, ctl_b):
     head = [
-        "# file_structure_gaps.tsv —— 由 tools/file_structure.py build 生成，**不要手改**",
-        "# 重算：$MAIN/.reference/venv/bin/python tools/file_structure.py build",
+        "# file_structure_gaps.tsv —— 由 re/tools/file_structure.py build 生成，**不要手改**",
+        "# 重算：.reference/venv/bin/python re/tools/file_structure.py build",
         "# 用途：给后续「找回未归属函数」任务的输入 —— 这些行号区间里**疑似还有原版函数**",
         "# 形态：G1        = 相邻两锚之间无锚空白 ≥ τ_eff（τ_eff=%d，plan §4）——**主口径**" % tau_eff,
         "#       G1(灵敏度 τ=N) = 未达 τ_eff，但按 plan §4 预注册的灵敏度档 τ∈{100,200,400} 会命中；",
-        "#                      **只作参考，不进主数字**（本轮 τ_eff=%d 下一行都没有 ⇒ 主口径 G1 = 0）" % tau_eff,
-        "#       G2        = 两个不同位点的锚点区间交叠（内联 ⇒ 行号交错，不能仅按行号定序；plan §4 G2）",
-        "#       G3        = 同一 (文件,行) 被 ≥2 个**可定序**位点引用（真内联/共享 panic 点；plan §4 G3）",
+        "#                      **只作参考，不进主数字**（本轮 τ_eff=%d）" % tau_eff,
+        "#       G2        = 相邻锚点区间交叠，不能仅按行号定序（plan §4、§9.4）",
+        "#       G3        = 同一 (文件,行) 被 ≥2 个可定序位点引用，内联或共享位置待核（plan §4、§9.4）",
         "#       G4        = 同锚组里有 ≥3 个 funcstart（宏展开/泛型单态化/共享位点 ⇒ 我们分辨不出这些函数；",
         "#                   plan §9 事后追加）—— 对「找回未归属函数」是**最有用的输入**",
         "# ⚠️ G1 只有**行号空白**这一条证据，**不含地址证据**：别读成「这里确定有函数」",
-        "# 「可能是什么」列里的 hyb 是 `fixtures/hybrid_names.tsv` 的**候选名**（线索档，含顺序轴",
+        "# 「可能是什么」列里的 hyb 是 `re/fixtures/hybrid_names.tsv` 的**候选名**（线索档，含顺序轴",
         "#   对齐成分，不能当结论）；`—` = 连线索都没有",
     ]
     out = head + ["\t".join(GAP_COLS)]
@@ -945,9 +975,8 @@ def render_gaps(gaps, by_module, hyb_idx, tau_eff, ctl_b):
             rng = "交叠：A.hi=%d / B.lo=%d" % (a["hi"], b["lo"])
             sides = "0x%06x(lo=%d,hi=%d,锚点=%d) ↔ 0x%06x(lo=%d,hi=%d,锚点=%d)" % (
                 a["addr"], a["lo"], a["hi"], a["n"], b["addr"], b["lo"], b["hi"], b["n"])
-            guess = "内联：B 的锚点行落在 A 的行区间内（或反之）⇒ 两者在源码里交错，不能仅按行号定序"
-            want = ("逐指令确认 A/B 的内联关系（`fixtures/boundary_audit.tsv` 的 multi 那一类）；"
-                    "必要时用 `tools/loc_xrefs.py func <addr>` 看证据链")
+            guess = "B 的最早锚点落在 A 的跨度内，内联、宏展开或共享行均可能造成交叠"
+            want = "用 re/tools/loc_xrefs.py func <addr> 核对引用指令，再查调用者和符号"
             out.append("\t".join([mod, rng, sides, "0", guess, want, g["kind"]]))
             continue
         if g["kind"] == "G4":
@@ -960,7 +989,7 @@ def render_gaps(gaps, by_module, hyb_idx, tau_eff, ctl_b):
                                   "宏展开 / 泛型单态化 / 多个函数共享同一套 Location 行："
                                   "行号证据**无法**把它们分开",
                                   "每个 funcstart 各自的符号名或调用者（arm64 `.symtab` / 调用图）；"
-                                  "`fixtures/hybrid_names_pending` 里的候选名只能当线索", "G4"]))
+                                  "`re/fixtures/hybrid_names.tsv` 里的候选名只能当线索", "G4"]))
             continue
         if g["kind"].startswith("G1"):
             a, b = g["a"], g["b"]
@@ -976,11 +1005,11 @@ def render_gaps(gaps, by_module, hyb_idx, tau_eff, ctl_b):
                     "本轮只有行号空白")
             out.append("\t".join([mod, rng, sides, str(g["blank"]), guess, want, g["kind"]]))
         else:
-            sides = "行 %d 被 %d 个 funcstart 引用（去重后仍 ≥2 个位点 ⇒ 真内联/共享 Location）：%s" % (
+            sides = "行 %d 被 %d 个 funcstart 引用（至少两个可定序位点） %s" % (
                 g["line"], len(g["fns"]), ",".join("0x%06x" % x for x in g["fns"][:8]))
             out.append("\t".join([mod, "%d..%d" % (g["line"], g["line"]), sides, "0",
-                                  "内联：同一 (文件,行) 的 Location 被 ≥2 个**不同**位点引用",
-                                  "逐指令确认内联边界；与 `boundary_audit.tsv` 的 multi 交叉核对", "G3"]))
+                                  "同一行可有不同列号或不同调用位置",
+                                  "逐指令确认边界，与 `re/fixtures/boundary_audit.tsv` 的 multi 交叉核对", "G3"]))
     return "\n".join(out) + "\n"
 
 
@@ -1054,6 +1083,8 @@ def print_report(res):
              res["tau_eff"]))
     ver = collections.Counter(r["verdict"] for r in rows)
     print("判定分布：%s" % ", ".join("%s=%d" % kv for kv in ver.most_common()))
+    for note in order_notes(stats):
+        print(note)
 
 
 def main(argv):
