@@ -6,8 +6,8 @@ Checks three invariants on Linux x86-64:
    symbols (`__cxa_thread_atexit_impl`, `gdext_rust_init`) and zero `gw2_*`
    research C-ABI symbols (matching `.reference/game/libgraphwarrust.so` when present).
 2. Release `player-build` `dep-info` `re/scaffold/**/*.rs` input count drops cleanly
-   from the Wave F baseline (63) to <= 16 with zero forbidden research modules and all
-   12 runtime-critical `keep-runtime` modules intact.
+   from the Wave F baseline (63) to <= 15 with zero forbidden research modules and all
+   11 runtime-critical `keep-runtime` modules intact.
 3. Dev-build (`--features gdext-bindings`) `libgw2_rebuild.so` retains all 8
    `gw2_*` C-ABI exports required by Python ctypes oracles (`capi_check.py`, etc.).
 """
@@ -26,7 +26,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 ORIG_LINUX_SO = REPO_ROOT / ".reference" / "game" / "libgraphwarrust.so"
 
 BASELINE_LINUX_SCAFFOLD_COUNT = 63
-MAX_LINUX_SCAFFOLD_COUNT = 16
+MAX_LINUX_SCAFFOLD_COUNT = 15
 
 EXPECTED_PLAYER_EXPORTS = frozenset({
     "__cxa_thread_atexit_impl",
@@ -46,7 +46,6 @@ EXPECTED_DEV_GW2_EXPORTS = frozenset({
 
 REQUIRED_KEEP_RUNTIME_LINUX = frozenset({
     "re/scaffold/mod.rs",
-    "re/scaffold/audio_wav.rs",
     "re/scaffold/bot_workers.rs",
     "re/scaffold/elf_math.rs",
     "re/scaffold/events.rs",
@@ -61,6 +60,7 @@ REQUIRED_KEEP_RUNTIME_LINUX = frozenset({
 
 FORBIDDEN_ISOLATED_RESEARCH = frozenset({
     "re/scaffold/ai_explain.rs",
+    "re/scaffold/audio_wav.rs",
     "re/scaffold/api.rs",
     "re/scaffold/axis_drawer_class.rs",
     "re/scaffold/broker.rs",

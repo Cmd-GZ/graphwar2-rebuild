@@ -7,7 +7,7 @@ The save hook observes the state before the caller increments its counter.
 import struct
 from itertools import product
 
-from audio_control_oracle import Audio, DI, install_icons, seed_icons
+from audio_control_oracle import Audio, DI, DX, SI, install_icons, seed_icons
 
 
 def check_button():
@@ -46,6 +46,23 @@ def check_button():
     print('16 Linux button paths including missing control and mismatched preferences')
 
 
+def check_bus_index():
+    a = Audio()
+    calls = []
+
+    def index(uc):
+        a.master(uc)
+        return 0xffffffff
+
+    a.hook(0x4dd070, index)
+    a.hook(a.rq(0x9ba9a8), lambda uc: calls.append((uc.reg_read(SI), uc.reg_read(DX))))
+    for hidden in (False, True):
+        a.volume(hidden, True)
+        a.volume(hidden, False)
+    assert calls == [(0xffffffff, 1), (0xffffffff, 0)] * 2
+    print('4 Linux mute paths with a missing Master index')
+
+
 def check_windows():
     from windows_machine import WindowsMachine
 
@@ -71,10 +88,10 @@ def check_windows():
     def index(server, ptr, size, _):
         assert vm.rq(server) == 44 and vm.rd(ptr, size) == b'Master'
         calls.append(['index'])
-        return 17
+        return bus_id
 
     def mute(server, bus, value, _):
-        assert not vm.rq(loader + 16) and vm.rq(server + 8) == 55 and bus == 17
+        assert not vm.rq(loader + 16) and vm.rq(server + 8) == 55 and bus == bus_id
         calls.append(['mute', value])
 
     vm.hook(base + 0x160e10, lambda p, *_: (vm.rq(p), vm.rq(p + 8)))
@@ -85,7 +102,7 @@ def check_windows():
     vm.hook(base + 0x145540, index)
     vm.hook(base + 0x9bb400, mute)
 
-    for user, hidden in product((0, 1), repeat=2):
+    for bus_id, user, hidden in product((17, 0xffffffff), (0, 1), (0, 1)):
         calls.clear()
         vm.invoke(update, user, hidden)
         assert calls == [['index'], ['mute', user | hidden]], calls
@@ -97,9 +114,10 @@ def check_windows():
             assert vm.rd(ctrl + 0xd0, 2) == bytes(target)
             expected = [['icon', value]] if setter == user_set else []
             assert calls == expected + [['index'], ['mute', target[0] | target[1]]], calls
-    print('4 Windows update_muted flag pairs and 16 setter paths')
+    print('8 Windows update_muted cases and 32 setter paths including a missing Master index')
 
 
 if __name__ == '__main__':
     check_button()
+    check_bus_index()
     check_windows()

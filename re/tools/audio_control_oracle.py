@@ -93,23 +93,7 @@ class Audio(Functions):
         n = len(raw)
         wav = struct.pack('<4sI8sIHHIIHH4sI', b'RIFF', 36+n, b'WAVEfmt ', 16, 1, 1,
                           16000, 32000, 2, 16, b'data', n) + raw
-        ptr = self.alloc(len(wav))
-        self.wr(ptr, wav)
-        self.loader = self.rc(0x200)
-        self.hook(0x3ab390, self.mute_button)
-        tls = self.alloc(24)
-        self.wr(tls, struct.pack('<3Q', 2634, 2712, 1))
-        self.hook(0x94ecd0, lambda _: tls)
-        self.hook(0x4b1da0, self.load)
-        self.hook(0x3eaa00, self.read_wav)
-        for slot, result in [(0x9ba918, 0), (0x9ba818, 0), (0x9ba960, ptr),
-                             (0x9ba968, ptr), (0x9ba970, len(wav)), (0x9ba920, 0)]:
-            self.hook(self.rq(slot), lambda _, r=result: r)
-        # Real Backend registry and handler proxies. Capture FnMut, not the
-        # consuming FnOnce entry one slot earlier.
-        self.trace(0x514b40, self.registration)
-        self.trace(0x5238e4, self.allocation)
-        a = self.invoke(0x4bf550, 222, 333, self.owner, self.loader)
+        a = self.build_audio(wav)
         assert struct.unpack('<8Q', self.rd(a, 64)) == (1, 6, 0, 0, 8, 0, a, self.loader)
         assert self.rq(self.table + 48) == 4 and self.rq(self.table) == 5
         ctrl = a + 24
@@ -121,6 +105,26 @@ class Audio(Functions):
             assert self.rq(ctrl + off) == off
         assert self.rd(ctrl + 0xd0, 2) == bytes(2)
         return ctrl
+
+    def build_audio(self, wav):
+        ptr = self.alloc(max(1, len(wav)))
+        if wav:
+            self.wr(ptr, wav)
+        self.loader = self.rc(0x200)
+        self.hook(0x3ab390, self.mute_button)
+        tls = self.alloc(24)
+        self.wr(tls, struct.pack('<3Q', 2634, 2712, 1))
+        self.hook(0x94ecd0, lambda _: tls)
+        self.hook(0x4b1da0, self.load)
+        self.hook(0x3eaa00, self.read_wav)
+        for slot, result in [(0x9ba918, int(not wav)), (0x9ba818, 0), (0x9ba960, ptr),
+                             (0x9ba968, ptr), (0x9ba970, len(wav)), (0x9ba920, 0)]:
+            self.hook(self.rq(slot), lambda _, r=result: r)
+        # Real Backend registry and handler proxies. Capture FnMut, not the
+        # consuming FnOnce entry one slot earlier.
+        self.trace(0x514b40, self.registration)
+        self.trace(0x5238e4, self.allocation)
+        return self.invoke(0x4bf550, 222, 333, self.owner, self.loader)
 
     def allocation(self, uc, _):
         self.layout = [uc.reg_read(DI), uc.reg_read(SI)]

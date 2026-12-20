@@ -1812,7 +1812,7 @@ GW2_BROKER_ADDR=off .reference/godot/Godot_v4.7.2-stable_linux.x86_64 \
 
 ## 111. 音频控制器和播放器的所有权
 
-〔观测〕实机的 `GodotAudioControl` 是 `GraphwarAudioControl<Player, AudioResources>` 的类型别名。构造器把四个弱订阅交给后端，换客户端时由后端重装。无引擎的测试用 `GraphwarAudioControl::default()` 创建空控制器，录制宿主可提供自己的播放器类型。Linux 入口 `0x4bf550`、`0x4bfe10` 的落点分别指向现场构造和处理方法。
+〔观测〕实机的 `GodotAudioControl` 是 `GraphwarAudioControl<Player, AudioResources>` 的类型别名。`new(parent, backend, loader)` 在读完音效与嗡鸣样本后查找窗口内第一个同名 `Button`，随后把四个弱订阅交给后端，换客户端时由后端重装。原版与两份带符号库的构造次序、主音量和存档对照见[音频构造器](06-verification.md#199-音频构造器与静音按钮查找范围)。无引擎的测试用 `GraphwarAudioControl::default()` 创建空控制器，录制宿主可提供自己的播放器类型。Linux 入口 `0x4bf550`、`0x4bfe10` 的落点分别指向现场构造和处理方法。
 
 曲线音源由按士兵号索引的表拥有。一次性音效由队列元素拥有。删除记录时释放对应播放器，音效排队和实际启动分开统计。`audio_replay_check.gd` 从场景装入合成回放，核对原始增益、首个到期项、暂停、跳转、重复订阅和曲线尚可见时的音源移除。原版证据见[时钟与回调](06-verification.md#79-音频订阅和三次时钟查询)，听感的验证范围见[本章的士兵音效与曲线嗡鸣](#88-士兵音效和曲线嗡鸣何时播放)。
 

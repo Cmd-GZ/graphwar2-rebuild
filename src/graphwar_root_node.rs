@@ -24,7 +24,7 @@ use crate::{
     button_manager::ButtonManager,
     function_button_manager::FunctionButtonManager,
     graphwar_ad_switch::GraphwarAdSwitch,
-    graphwar_audio_control::{godot_host::GodotAudioControl, MUTE_BUTTON_NODE},
+    graphwar_audio_control::godot_host::GodotAudioControl,
     graphwar_backend::GraphwarBackend,
     graphwar_button::GraphwarButton,
     graphwar_campaign_control::{CampaignLevelNodes, GodotCampaignFileAccess, LiveCampaignControl},
@@ -2368,14 +2368,10 @@ impl GraphwarRootNode {
     }
 
     fn mount_audio_control(&mut self, self_node: Gd<Node>) {
-        let button =
-            GraphwarNodes::get_node_by_name_rec::<Button>(self_node.clone(), MUTE_BUTTON_NODE);
         let audio = GodotAudioControl::new(
-            Some(&mut self.backend.borrow_mut()),
             self_node,
+            &mut self.backend.borrow_mut(),
             self.texture_loader.clone(),
-            button,
-            None,
         );
         let audio = self.audio_control.insert(audio);
         audio

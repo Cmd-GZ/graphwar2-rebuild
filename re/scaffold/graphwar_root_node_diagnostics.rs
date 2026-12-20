@@ -6,7 +6,7 @@ use crate::_scaffold::root_wiring::{self, Wired};
 use crate::function_history_recorder::{FunctionData, FunctionHistoryRecorder};
 use crate::graphwar_campaign_control::CAMPAIGN_LEVEL_COUNT;
 use crate::_scaffold::server_clock::ServerThreadConfig;
-use crate::graphwar_audio_control::{GraphwarAudioControl, SoundSlot, HUM_BUFFER_LENGTH, HUM_MIX_RATE, MASTER_BUS, PCM_FULL_SCALE, SFX_HUMM};
+use crate::graphwar_audio_control::{GraphwarAudioControl, SoundSlot, HUM_BUFFER_LENGTH, HUM_MIX_RATE, MASTER_BUS, MUTE_BUTTON_NODE, PCM_FULL_SCALE, SFX_HUMM};
 use crate::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
 use crate::graphwar_function_manager::GraphwarFunctionManager;
 use crate::graphwar_game_client::live_runtime::{
@@ -1845,21 +1845,10 @@ impl GraphwarRootNode {
         arr
     }
 
-    /// 诊断：在隔离空父节点上探测指定资产目录缺失的音频列表（验证缺资产静默降级不崩）。
+    /// 开发工具单独检查目录，缺资源时不进入正式构造器。
     #[func]
-    fn audio_probe_missing_assets(&self, bogus_assets_root: GString) -> PackedStringArray {
-        let dummy = Node::new_alloc();
-        let probe = GodotAudioControl::new(
-            None,
-            dummy.clone(), self.texture_loader.clone(), None, Some(&bogus_assets_root.to_string()),
-        );
-        let mut out = PackedStringArray::new();
-        for p in probe.borrow().missing_assets() {
-            out.push(&GString::from(p.as_str()));
-        }
-        drop(probe);
-        dummy.free();
-        out
+    fn audio_probe_missing_assets(&self, assets_root: GString) -> PackedStringArray {
+        GodotAudioControl::probe_missing_assets(&assets_root.to_string())
     }
 
     /// 模块容器里有多少个**槽**（`graphwar_module_container::MODULES`，25 个模块类型）。

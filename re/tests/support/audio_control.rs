@@ -268,7 +268,7 @@ fn linux_callbacks_start_only_one_effect_and_stop_humm_before_visual_fade() {
             connected: true,
         }));
         let audio = Rc::new(RefCell::new(Control::with_resources(Output(host.clone()))));
-        Control::subscribe_to_events(Rc::downgrade(&audio), &mut backend);
+        Control::subscribe_to_events(&Rc::downgrade(&audio), &mut backend);
         assert_eq!(Rc::strong_count(&audio), 1);
         assert_eq!(Rc::weak_count(&audio), SUBSCRIPTIONS.len());
         for (n, step) in case["steps"].as_array().unwrap().iter().enumerate() {

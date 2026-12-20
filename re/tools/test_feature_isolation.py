@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify workspace and package feature isolation for video-codecs and serde_json."""
+"""Verify workspace and package feature isolation for codecs and serde_json."""
 import os
 from pathlib import Path
 import re
@@ -50,6 +50,18 @@ def extract_crates(tree_output):
 
 
 class FeatureIsolationTest(unittest.TestCase):
+    def test_pcm_reader_is_an_engine_dependency(self):
+        for target in TARGETS:
+            for features in ((), ("--features", "gdext-bindings"), ("--features", "player-build")):
+                with self.subTest(target=target, features=features):
+                    output = run_cargo_tree([
+                        "-p", "gw2-rebuild", "--target", target, "--no-default-features",
+                        *features, "-e", "normal", "--depth", "1",
+                    ])
+                    self.assertEqual("hound" in extract_crates(output), bool(features), output)
+                    if features:
+                        self.assertIn("hound v3.5.1", output)
+
     def test_player_build_excludes_video_codecs_across_all_scopes(self):
         for target in TARGETS:
             for scope_name, pkg_args in PACKAGE_SCOPES:

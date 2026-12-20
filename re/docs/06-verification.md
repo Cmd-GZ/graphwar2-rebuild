@@ -3679,7 +3679,7 @@ cargo test --offline --test state_callbacks_truth --test client_remote_dispatch_
 
 〔观测〕[按钮探针](../tools/audio_mute.py)在 Linux 构造器的实际返回对象上执行 `process_button_pressed("toggle_mute")`。组合控制器有无、用户位、隐式位、保存位共 16 路。`0x3b174f` 取不到控制器就返回。其余各路 `0x3b1782` 读音频 Rc 的 `+0xe8`，翻转后在 `0x3b179b` 调 `0x4c11d0`。先更新图标和 Master，再释放音频对象的可变借用，写玩家配置，在 `0x3b17c9` 调保存，返回后递增修改计数。保存钩子观测到旧计数和新用户位。两个偏好位冲突时以控制器为准，隐式位保持不变。另两次空纹理表调用仍更新总线。探针替代 Godot 和档案保存，写盘见下方场景对照。
 
-〔逐位〕Windows COFF 的 `GraphwarAudioControl::update_muted`（RVA `0xce7d0`）以两个标志为输入。四种组合均查找 `Master` 并把两者的或值传给同一索引。`set_muted`（`0xd0e10`）与 `set_hidden_muted`（`0xce940`）共 16 路，逐项核对两个字节与引擎调用次序，包括设为原值的情况。Linux 的 [55 步记录](../fixtures/audio_control_truth.jsonl)中 `master` 有 10 次总线写入和 5 次图标赋值。两平台都用原版散列与查表指令读取合成纹理。图标回调期间纹理加载器处于共享借用，查总线时已释放。〔推断〕两条设置路径内联了同一操作。〔未知〕独立入口在 Rust 源码里是否通过 `self` 取标志，无法从优化后的两个寄存器还原。
+〔逐位〕Windows COFF 的 `GraphwarAudioControl::update_muted`（RVA `0xce7d0`）以两个标志为输入。四种组合均查找 `Master` 并把两者的或值传给同一索引。`set_muted`（`0xd0e10`）与 `set_hidden_muted`（`0xce940`）在索引为 17 时共 16 路，逐项核对两个字节与引擎调用次序，包括设为原值的情况。Linux 的 [55 步记录](../fixtures/audio_control_truth.jsonl)中 `master` 有 10 次总线写入和 5 次图标赋值。两平台都用原版散列与查表指令读取合成纹理。图标回调期间纹理加载器处于共享借用，查总线时已释放。〔推断〕两条设置路径内联了同一操作。〔未知〕独立入口在 Rust 源码里是否通过 `self` 取标志，无法从优化后的两个寄存器还原。
 
 〔逐位〕[双端场景](../tools/profile_scene.py)在 Godot 4.7.2 隔离回环内分别比较原版与开发版、原版与玩家版。每轮 6 组配置，各取启动、进入玩家页、首次切换、改名、再次切换五个样本，核对静音读数、图标名主体、图像尺寸、格式、解码字节 SHA-256 和档案内容。两种图标均为 128×128。原版资源路径为 `.svg`，复原端直接加载 `.ctex`，保留这一差异。卸载后再核档案。该对照不测扬声器输出。
 
@@ -5860,4 +5860,37 @@ P=.reference/venv/bin/python
 "$P" re/tools/root_ready_scene.py --check
 "$P" re/tools/root_ready_scene.py --check --client .gw2-build/client --ui-only
 "$P" re/tools/replay_export_scene.py --check --trace-debug
+```
+
+## 199. 音频构造器与静音按钮查找范围
+
+〔观测〕Linux 2.0.60 的音频控制器在后端独占借用期间构造（`0x3a433d..0x3a43a4`）。[原版构造探针](../tools/audio_start_oracle.py)保留读取、分配、订阅和失败分支，给引擎提供合成 WAV 与句柄。原版场景中的真实文件另由下述两端进程读取。
+
+- `0x4bf58b / 0x4bf5b2 / 0x4bf5e3 / 0x4bf624 / 0x4bf655` 依次加载 [五个音效](17-resources.md#31-五条-mp3-音效与事件映射)。`0x4b1da0 → 0x40b8b0 → 0x448540` 的类型查询经 `0x9bb3b8 → 0x8b0c00`，执行注册闭包读到的目标类为 `AudioStreamMP3`。
+- `0x4bf681 → 0x3eaa00` 读 `humm.wav` 的原始字节，`0x4bf6c3 → 0x50a080` 解析 WAV，`0x4bf8d2 → 0x3bfdd0` 收集有符号 16 位样本。Linux 库内有 `hound-3.5.1/src/read.rs`。复原端由同版依赖解码。`read_humm` 是为独立验证提取的内联代码段，`sound_path` 兼容素材目录，均不新增原版方法指认。
+- `0x4bf9e0 → 0x5238c0` 在构造 `Rc` 时按名查找 `MuteButton`（`0x523a26 → 0x3ab390 → 0x3af0a0`）。从窗口搜索 `Button` 的类型见[节点记录](../fixtures/graphwar_nodes_truth.jsonl)。找不到就到 `0x523b51` 的 `Option::unwrap`。此时四条订阅均未注册。
+- `0x4bfa07` 独占借用控制器，`0x4bfa63 / 0x4bfab9 / 0x4bfb0f / 0x4bfb65` 各经 `0x9bb030 → 0x514b40` 注册一个监听器，`0x4bfb6b` 归还。四次进入时强计数为 1，含内部保留位的弱计数为 3、4、5、6。回调身份见[播放记录](../fixtures/audio_control_truth.jsonl)首行。
+- [静音探针](../tools/audio_mute.py)补测总线索引为 −1。Linux 两个设置入口和 Windows 更新及两个设置入口仍把索引传给 `set_bus_mute`。这是模拟引擎返回值，正常测试场景的 `Master` 索引为 0。
+
+**输入分界**
+
+〔逐位〕[13 条合成记录](../fixtures/audio_start_truth.jsonl)中五份正常 WAV 的输出与复原端一致。单声道和双声道均依次保留 `0, −1, 32767, −32768`，未混合声道。8 位 `0, 127, 128, 255` 转成 `−128, −1, 0, 127`。零长度数据块得到空向量。偶数长度的 `JUNK` 块后能读到样本。
+
+〔观测〕在原版的四份读头失败样本中，空文件、坏头、缺数据块、带填充的奇数长度 `JUNK` 块都先输出两条调试信息，后在原版 `graphwar_audio_control.rs:245:41` 失败。截断样本、24 位整数、32 位浮点在 `247:71` 失败。前述七份在复原端也都解码失败。第十三份只替换按钮查找结果，原版失败位置为 `255:90`。未在实际玩家进程强制触发退出。开发工具 `audio_probe_missing_assets` 只做目录预检，不能代表正式构造器可在缺资源时继续启动。
+
+**真实场景**
+
+〔观测〕[启动对照](../tools/audio_start_scene.py)在临时配置中分别写入静音和非静音，组合正常场景、先遇到同名标签、标签下另有同名按钮、先遇到主场景外按钮，共八组。在本地按钮触发两次 `pressed` 信号，分别在启动、发信号时及后续帧检查图标、总线和配置。`0eebbc18` 的开发库在普通场景对齐，两种外部按钮样本（分别预置静音、非静音）都误改了场内图标。现在三种构建各通过 40 组界面及存档快照。两份带符号库各核对每端 192 个步骤，包括加载路径、弱计数及后端、纹理、配置、音频四处借用计数。去符号版只比界面和存档。
+
+〔逐位〕两份带符号库与原版构造器返回时的 PCM 均为 130,109 个 `i16`，内存字节的 SHA-256 均为 `4143c0f915bed79a7fdb638750a7b429c7bfc07aac3339802134557a3ac7d9f0`，与本地 WAV 数据区一致。没有记录音频内容。〔未知〕最终设备输出、混音延迟与削波。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/audio_start_oracle.py --check
+"$P" re/tools/audio_control_oracle.py --check
+"$P" re/tools/audio_mute.py
+cargo test --offline -p gw2-rebuild --lib --features gdext-bindings wav_tests
+# 以下只开回环。带符号玩家版用 --client 指向独立工程。
+"$P" re/tools/audio_start_scene.py --check
+"$P" re/tools/audio_start_scene.py --check --client .gw2-build/client --ui-only
 ```

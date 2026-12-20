@@ -105,10 +105,6 @@ pub(crate) mod function_math {
     pub(crate) use super::windows_math::{cos, exp, ln, log10, pow, sin, sin_cos_turn, tan};
 }
 
-// `humm.wav` 的 RIFF/PCM 解析 + 归一化（T58）：原版这一步是第三方 **hound**
-// （`0x50a080` @`0x4bf6c3`）+ 归一化 `32767.0f`（`0x4c08f6`）。这里复现 hound 所需子集：只收 PCM 16-bit 单声道，其余显式报错。
-// 纯逻辑、无 gdext ⇒ `cargo test` 直接测（文件末尾有 6 条）。
-pub mod audio_wav;
 #[cfg(not(feature = "player-build"))]
 pub mod axis_drawer_class;
 #[cfg(not(feature = "player-build"))]

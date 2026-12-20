@@ -2394,7 +2394,7 @@ func _test_audio() -> void:
 		and int(humm_cfg.get("frames_per_buffer", 0)) == 1600,
 		"音频：humm 生成器常数 16000.0 / 0.1 / 32767.0 / 1600（Rust 逐位）")
 
-	# ---- 缺资产静默降级（隔离探测不存在的目录，6 条原版资源全报缺失且不崩）----
+	# ---- 开发工具预检不存在的目录，6 条原版资源全报缺失。正式构造器要求它们齐全。----
 	var bogus_missing: PackedStringArray = root.call(
 		"audio_probe_missing_assets", "res://assets/__no_such_audio_dir__")
 	_expect(bogus_missing.size() == 6,

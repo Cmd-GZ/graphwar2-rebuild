@@ -80,7 +80,7 @@ PCK 中共有 **11 个音频内容文件**（6 个 `.mp3str`、3 个 `.sample`�
 
 ## 3. 播放链路、音量常量与事件映射（`graphwar_audio_control`）
 
-〔观测〕`GraphwarRootNode` 在启动阶段构造 `GraphwarAudioControl`（Linux `0x3a439c → 0x4bf550`），挂到根对象 `+0x16f0`，从玩家配置取值后在 `0x3a4413` 设置静音。每帧由 `GraphwarAudioControl::process`（`0x4bfe10`）驱动播放。
+〔观测〕`GraphwarRootNode` 在启动阶段构造 `GraphwarAudioControl`（Linux `0x3a439c → 0x4bf550`），挂到根对象 `+0x16f0`，从玩家配置取值后在 `0x3a4413` 设置静音。每帧由 `GraphwarAudioControl::process`（`0x4bfe10`）驱动播放。原版与复原端先取五个 `AudioStreamMP3` 及一个 WAV，再从整个窗口查找 `MuteButton`。构造、失败分支及 PCM 全量摘要见[音频构造对照](06-verification.md#199-音频构造器与静音按钮查找范围)。
 
 〔观测〕预注册和早期音频观测台账里的 `SoundHandler` 是旧标签。Linux `0x73b5e0` 选中 `0x736f756e`（`soun`），`0x73b5e9` 引用 `0x1adeab` 的 `SoundHandler`，随后写入 `trak` 与 `tkhd`。锁定的 `minimp4.rs` 提交 `f528d5d` 中，`packages/minimp4-sys/minimp4.h` 第 656、1189、1303–1311 行给出了同一音轨描述和分支。它属于 MP4 写入逻辑。游戏侧的方法归属取自 Android 符号及 Windows COFF，见 [验证记录](06-verification.md) §125。
 

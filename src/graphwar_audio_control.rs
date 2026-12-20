@@ -372,7 +372,7 @@ impl<P, R> GraphwarAudioControl<P, R> {
 impl<P: 'static, R: AudioOutput<P> + 'static> GraphwarAudioControl<P, R> {
     /// Registers the four audio event listeners on `backend` via `WeakCaller`.
     pub fn subscribe_to_events(
-        weak: std::rc::Weak<std::cell::RefCell<Self>>,
+        weak: &std::rc::Weak<std::cell::RefCell<Self>>,
         backend: &mut crate::graphwar_backend::GraphwarBackend,
     ) {
         use crate::weak_caller::WeakCaller;
@@ -400,7 +400,7 @@ impl<P: 'static, R: AudioOutput<P> + 'static> GraphwarAudioControl<P, R> {
                 ev,
             );
         });
-        let caller = weak;
+        let caller = weak.clone();
         backend.subscribe_to_event(SUBSCRIPTIONS[3].name, move |ev| {
             WeakCaller::call(caller.clone(), Self::on_game_state, ev);
         });
@@ -730,27 +730,49 @@ pub mod godot_host {
     use std::rc::Rc;
 
     use godot::classes::{
-        AudioServer, AudioStream, AudioStreamGenerator, AudioStreamGeneratorPlayback,
-        AudioStreamPlayer, Button, FileAccess, Node, ResourceLoader,
+        AudioServer, AudioStreamGenerator, AudioStreamGeneratorPlayback, AudioStreamMp3,
+        AudioStreamPlayer, Button, FileAccess, Node,
     };
-    use godot::meta::GodotType;
     use godot::obj::Singleton;
     use godot::prelude::*;
 
     use super::{
         audio_asset_candidates, synthesize_humm_frames_i16, AudioControlHost, AudioOutput,
         AudioProcessReport, EffectAudioData, GraphwarAudioControl, HummStreamState, SoundSlot,
-        HUMM_RUNNING_NANOS, HUM_BUFFER_LENGTH, HUM_MIX_RATE, MASTER_BUS, SFX_HUMM,
+        HUMM_RUNNING_NANOS, HUM_BUFFER_LENGTH, HUM_MIX_RATE, MASTER_BUS, MUTE_BUTTON_NODE,
+        SFX_HUMM,
     };
     use crate::graphwar_backend::GraphwarBackend;
     use crate::graphwar_function_manager::GraphwarFunctionManager;
+    use crate::graphwar_nodes::GraphwarNodes;
     use crate::graphwar_texture_loader::GodotTextureLoader;
     use crate::graphwar_tick_handler::GraphwarTickHandler;
 
     const DEFAULT_ASSETS_ROOT: &str = "res://assets";
-    // Store nullable FFI handles directly so Option<Gd<T>> does not add an extra discriminant word.
-    type Stream = <Option<Gd<AudioStream>> as GodotType>::Ffi;
-    type MuteButton = <Option<Gd<Button>> as GodotType>::Ffi;
+
+    fn sound_path(path: &str) -> String {
+        // Extracted projects keep the original sound paths under assets/.
+        audio_asset_candidates(DEFAULT_ASSETS_ROOT, path)
+            .into_iter()
+            .find(|candidate| FileAccess::file_exists(candidate))
+            .unwrap_or_else(|| path.to_owned())
+    }
+
+    #[inline]
+    fn read_humm(bytes: &[u8]) -> Vec<i16> {
+        let reader = hound::WavReader::new(bytes);
+        if let Err(ref e) = reader {
+            dbg!("{:?}", e);
+        }
+        reader
+            .unwrap()
+            .samples::<i16>()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    #[cfg(not(feature = "player-build"))]
+    include!("../re/scaffold/audio_wav.rs");
 
     /// Owned wrapper around `Gd<AudioStreamPlayer>` that calls `queue_free()` on drop.
     #[repr(transparent)]
@@ -815,17 +837,10 @@ pub mod godot_host {
 
     impl EffectAudioData<Player> {
         /// Allocates an `AudioStreamPlayer`, attaches it to `parent`, assigns `stream`, and sets `gain`.
-        fn new(
-            parent: &mut Gd<Node>,
-            stream: Option<&Gd<AudioStream>>,
-            gain: f32,
-            value: u32,
-        ) -> Self {
+        fn new(parent: &mut Gd<Node>, stream: Gd<AudioStreamMp3>, gain: f32, value: u32) -> Self {
             let mut slot = AudioStreamPlayer::new_alloc();
             parent.add_child(&slot);
-            if let Some(stream) = stream {
-                slot.set_stream(stream);
-            }
+            slot.set_stream(&stream);
             slot.set_volume_db(gain);
             Self {
                 slot: Player(slot),
@@ -861,17 +876,14 @@ pub mod godot_host {
         humm_players: HashMap<u32, FunctionAudioData>,
         humm_pcm: Rc<Vec<i16>>,
         parent: Gd<Node>,
-        mute_button: MuteButton,
-        slot_streams: [Stream; 5],
+        mute_button: Gd<Button>,
+        slot_streams: [Gd<AudioStreamMp3>; 5],
     }
 
     impl AudioResources {
         fn slot_of(&self, player: &Gd<AudioStreamPlayer>) -> Option<SoundSlot> {
-            let stream = player.get_stream()?;
-            let i = self
-                .slot_streams
-                .iter()
-                .position(|s| GodotAudioControl::stream_handle(s).as_ref() == Some(&stream))?;
+            let stream = player.get_stream()?.try_cast::<AudioStreamMp3>().ok()?;
+            let i = self.slot_streams.iter().position(|s| s == &stream)?;
             Some(SoundSlot::ALL[i])
         }
     }
@@ -879,10 +891,9 @@ pub mod godot_host {
     impl AudioOutput<Player> for AudioResources {
         fn create_effect(&mut self, slot: SoundSlot, value: u32) -> EffectAudioData<Player> {
             let index = GodotAudioControl::slot_index(slot);
-            let stream = GodotAudioControl::stream_handle(&self.slot_streams[index]);
             EffectAudioData::<Player>::new(
                 &mut self.parent,
-                stream.as_ref(),
+                self.slot_streams[index].clone(),
                 slot.volume_db(),
                 value,
             )
@@ -895,14 +906,8 @@ pub mod godot_host {
         fn mute_icon(&mut self, muted: bool) {
             // Keep the texture loader borrow alive until set_button_icon finishes.
             let loader = self.loader.borrow();
-            let icon = loader.get_mute_button_texture(&muted);
-            if let (Some(mut button), Some(icon)) = (
-                Option::<Gd<Button>>::from_ffi(self.mute_button.clone()),
-                icon,
-            ) {
-                if button.is_instance_valid() {
-                    button.set_button_icon(&icon);
-                }
+            if let Some(icon) = loader.get_mute_button_texture(&muted) {
+                self.mute_button.set_button_icon(&icon);
             }
         }
     }
@@ -974,12 +979,12 @@ pub mod godot_host {
                 (
                     "mute_button",
                     res + offset_of!(AudioResources, mute_button),
-                    size_of::<MuteButton>(),
+                    size_of::<Gd<Button>>(),
                 ),
                 (
                     "slot_streams",
                     res + offset_of!(AudioResources, slot_streams),
-                    size_of::<[Stream; 5]>(),
+                    size_of::<[Gd<AudioStreamMp3>; 5]>(),
                 ),
                 ("muted", offset_of!(Self, muted), size_of::<bool>()),
                 (
@@ -990,123 +995,34 @@ pub mod godot_host {
             ]
         }
 
-        /// Loads all six audio assets, constructs the live controller, and subscribes to `backend` events.
+        /// Loads the effect streams and PCM before registering the four backend listeners.
         pub fn new(
-            backend: Option<&mut GraphwarBackend>,
             parent: Gd<Node>,
+            backend: &mut GraphwarBackend,
             loader: Rc<RefCell<GodotTextureLoader>>,
-            mute_button: Option<Gd<Button>>,
-            assets_root: Option<&str>,
         ) -> Rc<RefCell<Self>> {
-            let root = assets_root.unwrap_or(DEFAULT_ASSETS_ROOT);
-            let mut resources = ResourceLoader::singleton();
-            let slot_streams = SoundSlot::ALL.map(|slot| {
-                audio_asset_candidates(root, slot.path())
-                    .into_iter()
-                    .find_map(|path| {
-                        if !FileAccess::file_exists(&path) || !resources.exists(&path) {
-                            return None;
-                        }
-                        resources.load(&path)?.try_cast::<AudioStream>().ok()
-                    })
-            });
-            let mut samples = Vec::new();
-            for path in audio_asset_candidates(root, SFX_HUMM) {
-                if FileAccess::file_exists(&path) {
-                    let bytes = FileAccess::get_file_as_bytes(&path);
-                    if let Ok(pcm) = crate::_scaffold::audio_wav::decode_wav_i16(bytes.as_slice()) {
-                        samples = pcm.samples;
-                        break;
-                    }
-                }
-            }
+            let slot_streams =
+                SoundSlot::ALL.map(|slot| load::<AudioStreamMp3>(&sound_path(slot.path())));
+            let wav = FileAccess::get_file_as_bytes(&sound_path(SFX_HUMM));
+            let humm_pcm = Rc::new(read_humm(wav.as_slice()));
             let control = Rc::new_cyclic(|this| {
                 let resources = AudioResources {
                     weak_self: this.clone(),
                     loader,
+                    parent: parent.clone(),
+                    mute_button: GraphwarNodes::get_node_by_name::<Button>(
+                        parent.clone(),
+                        MUTE_BUTTON_NODE,
+                    )
+                    .unwrap(),
                     humm_players: HashMap::new(),
-                    humm_pcm: Rc::new(samples),
-                    parent,
-                    mute_button: mute_button.into_ffi(),
-                    slot_streams: slot_streams.map(GodotType::into_ffi),
+                    humm_pcm,
+                    slot_streams,
                 };
                 RefCell::new(Self::with_resources(resources))
             });
-            if let Some(backend) = backend {
-                Self::subscribe_to_events(control.borrow().resources.weak_self.clone(), backend);
-            }
+            Self::subscribe_to_events(&control.borrow_mut().resources.weak_self, backend);
             control
-        }
-
-        pub fn missing_assets(&self) -> Vec<String> {
-            let mut paths: Vec<_> = SoundSlot::ALL
-                .into_iter()
-                .filter(|s| !self.slot_loaded(*s))
-                .map(|s| s.path().to_owned())
-                .collect();
-            if !self.humm_loaded() {
-                paths.push(SFX_HUMM.to_owned());
-            }
-            paths
-        }
-
-        fn stream(&self, slot: SoundSlot) -> Option<Gd<AudioStream>> {
-            Self::stream_handle(&self.resources.slot_streams[Self::slot_index(slot)])
-        }
-
-        fn stream_handle(stream: &Stream) -> Option<Gd<AudioStream>> {
-            Option::<Gd<AudioStream>>::from_ffi(stream.clone())
-        }
-
-        pub fn slot_loaded(&self, slot: SoundSlot) -> bool {
-            self.stream(slot).is_some()
-        }
-
-        pub fn humm_loaded(&self) -> bool {
-            !self.resources.humm_pcm.is_empty()
-        }
-
-        pub fn humm_sample_count(&self) -> usize {
-            self.resources.humm_pcm.len()
-        }
-
-        pub fn loaded_asset_count(&self) -> usize {
-            SoundSlot::ALL
-                .iter()
-                .filter(|s| self.slot_loaded(**s))
-                .count()
-                + usize::from(self.humm_loaded())
-        }
-
-        pub fn has_active_humm_players(&self) -> bool {
-            !self.resources.humm_players.is_empty()
-        }
-
-        pub fn active_effect_player_volumes(&self) -> Vec<(SoundSlot, f32)> {
-            self.queue
-                .iter()
-                .filter_map(|data| {
-                    let p = &data.slot.0;
-                    if !p.is_instance_valid() {
-                        return None;
-                    }
-                    Some((self.resources.slot_of(p)?, p.get_volume_db()))
-                })
-                .collect()
-        }
-
-        pub fn stop_all(&mut self) {
-            for mut item in self.queue.drain(..) {
-                if item.slot.0.is_instance_valid() {
-                    item.slot.0.stop();
-                }
-            }
-            for entry in self.resources.humm_players.values_mut() {
-                if entry.player.is_instance_valid() {
-                    entry.player.stop();
-                }
-            }
-            self.resources.humm_players.clear();
         }
 
         fn slot_index(slot: SoundSlot) -> usize {
@@ -1116,9 +1032,7 @@ pub mod godot_host {
         fn apply_master_bus_mute(muted: bool) {
             let mut server = AudioServer::singleton();
             let bus = server.get_bus_index(MASTER_BUS);
-            if bus >= 0 {
-                server.set_bus_mute(bus, muted);
-            }
+            server.set_bus_mute(bus, muted);
         }
 
         /// Runs one frame of audio updates with staged `RefCell` borrows matching the client module container.
