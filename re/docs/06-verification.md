@@ -5089,3 +5089,30 @@ done
 cargo test --offline --lib remove_all_players
 cargo test --offline --test server_shutdown_truth --test server_loop_truth
 ```
+
+## 174. 战役房名与服务线程的启动闭包
+
+〔观测〕[启动本机服务端](#51-本机服务端与房间广播)时，Linux 2.0.60 的 `0x44f990` 在 `0x44fe9e` 调用 `0x43a460`。`0x43a6e7..0x43a71e` 从栈参数取指针，连续搬运四块各 16 字节和末尾 8 字节。与[服务线程](#38-服务端线程与时钟)合看，启动实参含通道、共享房间、端口和单连接开关。服务端在 `0x4500c0` 的装配阶段已有 `Graphwar Game` 这个默认房名。后端在本机玩家就绪后才发关卡键（`0x5147b0`）。
+
+〔观测〕从主菜单逐个进入 `level_0` 至 `level_20`，进入对局后立即经确认框退出。使用独立存档，新生成的回放只有一份。将其中的 `GameNameInfo.game_name` 按到达次序与回放列表首行的 `GameName` 对照，`N` 代表关卡号。
+
+| 实现 | 第一次 | 第二、三次 | 列表标题 |
+|---|---|---|---|
+| Linux 2.0.60 原版，21 关 | Graphwar Game | Level N | Level N |
+| `78bde203`，21 关 | Level N | Level N | Level N |
+| 撤去根节点启动前的预命名，开发版和玩家版各 21 关 | Graphwar Game | Level N | Level N |
+
+〔观测〕另查 401 份冻结回放，205 份至少有一条房名以 `Level ` 开头，全部满足原版这一序列，覆盖 21 个标题。仅凭标题无法证明房间的运行模式。复原端现在由 `CampaignSetup::prepare_player` 设置关卡名。列表使用最后的标题，单查界面会漏掉首条差异。这里比较的是房名和可见性，没有比较整局字节或随机地图。
+
+〔观测〕另用带调试信息的 Linux 本机库，按实际生成的 `start_on` 闭包符号定位 DWARF 类型，逐个读取七个通道组成员偏移以及 `run` 捕获。`78bde203` 普通启动占 176 字节，内含 104 字节的测试配置。修订后普通启动占 72 字节，开发版显式配置入口仍占 176 字节。玩家版只见前者。〔未知〕原始 Rust 闭包写法以及其他编译器对零尺寸成员的安排。
+
+在只启用回环的隔离环境中复跑。前两条使用已部署的开发库，第三条指向已准备好的玩家项目。带调试信息的玩家库单独读取，无需替换已部署的开发库。按旧库检查时，将相应命令的 `--check` 改为 `--baseline`。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/server_spawn_capture.py --check
+"$P" re/tools/campaign_recordings.py --check
+"$P" re/tools/campaign_recordings.py --check --client .gw2-build/client
+cargo build --offline -p gw2-rebuild --lib --features gdext-bindings,player-build
+"$P" re/tools/server_spawn_capture.py --check --player --lib "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so"
+```

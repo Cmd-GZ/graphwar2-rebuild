@@ -4,10 +4,8 @@ use gw2_rebuild::_scaffold::{replay_inflate::gunzip, replaydiff::gz::crc32};
 use gw2_rebuild::graphwar_event::GraphwarEvent;
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
-use gw2_rebuild::graphwar_remote_event_handler::ModuleContainerRemoteHost;
 use std::io::Read;
 use std::process::{Command, Stdio};
-use std::rc::Rc;
 
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 #[path = "support/windows_replay.rs"]
@@ -78,8 +76,6 @@ fn replay_endpoints_and_original_point_vectors() {
                 .expect("start pinned Linux point oracle")
         });
     let mut client = GraphwarGameClient::new(None, None);
-    let mut host =
-        ModuleContainerRemoteHost::new(client.event_queue.clone(), Rc::downgrade(&client.modules));
     let functions = client
         .modules
         .borrow()
@@ -119,8 +115,8 @@ fn replay_endpoints_and_original_point_vectors() {
             for source in [team, mode, info] {
                 assert!(source < index);
                 let event = GraphwarEvent::deserialize(events[source].as_bytes()).unwrap();
-                host.dispatch_graphwar_event(event);
-                client.event_handler.process_events();
+                client.inject_event(event);
+                client.process_events();
             }
             let event = GraphwarEvent::deserialize(events[index].as_bytes()).unwrap();
             let GraphwarEvent::FunctionPoints(ref p) = event else {
@@ -135,8 +131,8 @@ fn replay_endpoints_and_original_point_vectors() {
                 end.to_bits()
             );
             assert!(functions.borrow().get_function_points(sid).is_none());
-            host.dispatch_graphwar_event(event);
-            client.event_handler.process_events();
+            client.inject_event(event);
+            client.process_events();
             let points = functions.borrow().get_function_points(sid).unwrap();
             let data = point_bytes(&points);
             let label = format!("{replay}:{index} owner {sid}");
@@ -187,8 +183,8 @@ fn replay_endpoints_and_original_point_vectors() {
                 assert_ne!(end.to_bits(), p.end_x.to_bits(), "{label}");
                 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
                 let want = windows.project(events[index], sid, end, Some(p.end_x));
-                host.dispatch_graphwar_event(event);
-                client.event_handler.process_events();
+                client.inject_event(event);
+                client.process_events();
                 let ctrl = functions.borrow().get_function_points(sid).unwrap();
                 let control_bytes = point_bytes(&ctrl);
                 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]

@@ -3,7 +3,7 @@
 
 use super::server_broker_provider_connection::ServerBrokerProviderConnectionClient;
 use crate::graphwar_event::{GameHeartbeatEvent, GameInfoEvent, GameRemovedEvent, GraphwarEvent};
-use crate::graphwar_game_server::{GraphwarGameServer, ServerThreadConfig};
+use crate::graphwar_game_server::GraphwarGameServer;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_server_connection_handler::ServerStream;
 use crate::graphwar_turn_manager::TurnMode;
@@ -90,7 +90,7 @@ impl<S: ServerStream> RoomServerRoomProvider<S> {
 impl<S: Write> RoomServerRoomProvider<S> {
     pub fn process(&mut self) -> io::Result<()> {
         self.process_with(Instant::now, |room| {
-            room.start(ServerThreadConfig::default())
+            room.start()
         })
     }
 

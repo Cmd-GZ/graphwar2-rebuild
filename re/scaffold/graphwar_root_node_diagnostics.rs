@@ -4,6 +4,8 @@ use crate::_scaffold::protocol::Broadcast;
 use crate::_scaffold::receive_probe::ReceiveProbe;
 use crate::_scaffold::root_wiring::{self, Wired};
 use crate::function_history_recorder::{FunctionData, FunctionHistoryRecorder};
+use crate::graphwar_campaign_control::CAMPAIGN_LEVEL_COUNT;
+use crate::graphwar_game_server::ServerThreadConfig;
 use crate::graphwar_audio_control::{GraphwarAudioControl, SoundSlot, HUM_BUFFER_LENGTH, HUM_MIX_RATE, MASTER_BUS, PCM_FULL_SCALE, SFX_HUMM};
 use crate::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
 use crate::graphwar_function_manager::GraphwarFunctionManager;
@@ -24,6 +26,37 @@ use crate::graphwar_setup_control::ChatButtonSlot;
 use crate::graphwar_setup_control::godot_host::DEFAULT_LOCAL_SERVER_PORT;
 use crate::graphwar_turn_manager::{TurnManager, TurnMode};
 use crate::player_showcase::NODE_NAME_EDIT;
+
+impl GraphwarRootNode {
+    fn start_campaign_server(&self, backend: &mut GraphwarBackend, level_idx: usize) {
+        if let Some(seed) = self.diagnostic_campaign_seed(level_idx) {
+            let config = ServerThreadConfig { seed: Some(seed), ..Default::default() };
+            backend.start_server_with_config(self.requested_server_port, config);
+        } else {
+            backend.start_server(self.requested_server_port);
+        }
+    }
+
+    fn diagnostic_campaign_seed(&self, level_idx: usize) -> Option<[u8; 32]> {
+        let clamped = (level_idx as u64).min((CAMPAIGN_LEVEL_COUNT as u64).saturating_sub(1));
+        let base = 0x9e37_79b9u64.wrapping_mul(clamped + 1) & 0xffff_ffff;
+        let deterministic = godot::classes::Os::singleton()
+            .get_cmdline_user_args()
+            .as_slice()
+            .iter()
+            .any(|a| {
+                let s = a.to_string();
+                s == "--selftest" || s == "--dump-tree" || s.starts_with("--shots=")
+            });
+        deterministic.then(|| {
+            let mut seed = [0u8; 32];
+            for chunk in seed.chunks_exact_mut(8) {
+                chunk.copy_from_slice(&base.to_le_bytes());
+            }
+            seed
+        })
+    }
+}
 
 struct RootNodeDiagnostics {
     broker_disabled: bool,

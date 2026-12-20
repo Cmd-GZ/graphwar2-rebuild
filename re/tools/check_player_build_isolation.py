@@ -6,8 +6,8 @@ Checks three invariants on Linux x86-64:
    symbols (`__cxa_thread_atexit_impl`, `gdext_rust_init`) and zero `gw2_*`
    research C-ABI symbols (matching `.reference/game/libgraphwarrust.so` when present).
 2. Release `player-build` `dep-info` `re/scaffold/**/*.rs` input count drops cleanly
-   from the Wave F baseline (63) to <= 19 with zero forbidden research modules and all
-   15 runtime-critical `keep-runtime` modules intact.
+   from the Wave F baseline (63) to <= 18 with zero forbidden research modules and all
+   14 runtime-critical `keep-runtime` modules intact.
 3. Dev-build (`--features gdext-bindings`) `libgw2_rebuild.so` retains all 8
    `gw2_*` C-ABI exports required by Python ctypes oracles (`capi_check.py`, etc.).
 """
@@ -26,7 +26,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 ORIG_LINUX_SO = REPO_ROOT / ".reference" / "game" / "libgraphwarrust.so"
 
 BASELINE_LINUX_SCAFFOLD_COUNT = 63
-MAX_LINUX_SCAFFOLD_COUNT = 19
+MAX_LINUX_SCAFFOLD_COUNT = 18
 
 EXPECTED_PLAYER_EXPORTS = frozenset({
     "__cxa_thread_atexit_impl",
@@ -53,7 +53,6 @@ REQUIRED_KEEP_RUNTIME_LINUX = frozenset({
     "re/scaffold/lan_runtime.rs",
     "re/scaffold/plane.rs",
     "re/scaffold/player_config_file.rs",
-    "re/scaffold/remote.rs",
     "re/scaffold/replay_inflate.rs",
     "re/scaffold/replay_store.rs",
     "re/scaffold/rng.rs",
@@ -90,6 +89,7 @@ FORBIDDEN_ISOLATED_RESEARCH = frozenset({
     "re/scaffold/re_meta/graphwar_module_container.rs",
     "re/scaffold/receive_probe.rs",
     "re/scaffold/recording.rs",
+    "re/scaffold/remote.rs",
     "re/scaffold/replay_driver.rs",
     "re/scaffold/replay_meta.rs",
     "re/scaffold/replaydiff.rs",
@@ -436,10 +436,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"original .so     : {args.orig_so} ({len(orig_syms)} symbols, exact match={player_syms == orig_syms})")
         print(f"dev-build .so    : {dev_so}")
         print(f"  gw2_* exports   ({len(report['dev_gw2_exports'])}/8): {', '.join(report['dev_gw2_exports'])}")
+        present = len(REQUIRED_KEEP_RUNTIME_LINUX.intersection(scaffold_files))
         print(
             f"dep-info scaffold: {BASELINE_LINUX_SCAFFOLD_COUNT} -> {len(scaffold_files)} "
-            f"(-{BASELINE_LINUX_SCAFFOLD_COUNT - len(scaffold_files)} research files isolated; "
-            f"{len(REQUIRED_KEEP_RUNTIME_LINUX)} keep-runtime intact)"
+            f"({present}/{len(REQUIRED_KEEP_RUNTIME_LINUX)} required inputs present)"
         )
         if errors:
             for err in errors:

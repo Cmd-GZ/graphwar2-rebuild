@@ -61,7 +61,7 @@ fn new_backend(name: &str) -> Rc<RefCell<GraphwarBackend>> {
 
 fn start_server(config: ServerThreadConfig) -> GraphwarGameServer {
     let mut server = GraphwarGameServer::new(None, false);
-    server.start(config);
+    server.start_with_config(config);
     server
 }
 
@@ -262,7 +262,7 @@ fn run_campaign_level0_to_ending_game(
         max_sleep_ms: 0,
         ..ServerThreadConfig::default()
     };
-    host.backend.borrow_mut().start_server(None, cfg);
+    host.backend.borrow_mut().start_server_with_config(None, cfg);
     let mut client = LiveGameClient::connect_with_backend(
         host.backend.clone(),
         LiveClientMode::Campaign {
@@ -922,7 +922,7 @@ fn leave_cleanup_releases_managers_and_bots() {
     let baseline = live_client_diag_entry_count();
 
     let backend = new_backend("BotLeaveHost");
-    backend.borrow_mut().start_server(
+    backend.borrow_mut().start_server_with_config(
         None,
         ServerThreadConfig {
             room_name: "Bot Cleanup".to_string(),
@@ -1433,7 +1433,7 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
 
     {
         let mut b = backend.borrow_mut();
-        b.start_server(
+        b.start_server_with_config(
             None,
             ServerThreadConfig {
                 room_name: "Direct Campaign".to_string(),

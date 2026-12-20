@@ -9,7 +9,7 @@ use std::rc::Rc;
 use crate::_scaffold::lan_runtime::LanTickSummary;
 use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_game_client::{CommandAction, GraphwarGameClient};
-use crate::graphwar_game_server::{GraphwarGameServer, ServerThreadConfig};
+use crate::graphwar_game_server::GraphwarGameServer;
 use crate::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6;
 use crate::graphwar_player_config::GraphwarPlayerConfig;
 use crate::graphwar_replay_player::ReplayInjectTarget;
@@ -262,9 +262,9 @@ impl GraphwarBackend {
     }
 
     /// Spawns a new embedded server thread and installs it into `self.server`.
-    pub fn start_server(&mut self, port: Option<u16>, config: ServerThreadConfig) {
+    pub fn start_server(&mut self, port: Option<u16>) {
         let mut server = GraphwarGameServer::new(port, false);
-        server.start(config);
+        server.start();
         self.server = Some(server);
     }
 

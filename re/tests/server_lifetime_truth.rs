@@ -278,7 +278,7 @@ fn replaced_server_and_missing_sender_detach_without_stop() {
     );
     backend.server = Some(old);
     // Replace an active slot. Use an ephemeral port here to avoid binding a privileged port.
-    backend.start_server(Some(0), Default::default());
+    backend.start_server(Some(0));
     assert_eq!(
         rx.recv_timeout(Duration::from_secs(3)).unwrap(),
         Err(mpsc::RecvTimeoutError::Disconnected)
@@ -310,14 +310,14 @@ fn occupied_ipv6_port_then_retry_through_backend() {
     let block = TcpListener::bind("[::]:0").unwrap();
     let port = block.local_addr().unwrap().port();
     let mut backend = GraphwarBackend::default();
-    backend.start_server(Some(port), Default::default());
+    backend.start_server(Some(port));
     assert!(backend.connect_local_server().is_empty());
     assert!(backend.connect_local_server().is_empty());
     assert!(backend.client.is_none());
     assert_eq!(backend.local_server_port(), None);
     backend.stop_server();
     drop(block);
-    backend.start_server(Some(port), Default::default());
+    backend.start_server(Some(port));
     assert!(!backend.connect_local_server().is_empty());
     assert_eq!(backend.local_server_port(), Some(port));
     let client = backend.client.as_ref().expect("local client installed");

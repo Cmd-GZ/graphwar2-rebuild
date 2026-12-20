@@ -1247,14 +1247,12 @@ use crate::graphwar_audio_control::{godot_host::GodotAudioControl, MUTE_BUTTON_N
 use crate::graphwar_backend::{BackendProcessHost, GraphwarBackend};
 use crate::graphwar_campaign_control::{
     CampaignLevelNodes, GodotCampaignFileAccess, GraphwarCampaignControl, LiveCampaignControl,
-    CAMPAIGN_LEVEL_COUNT,
 };
 use crate::graphwar_client_connection_handler::ConnectionState;
 use crate::graphwar_computer_player_manager::ComputerPlayers;
 use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_function_input::GraphwarFunctionInput;
 use crate::graphwar_game_client::GraphwarGameClient;
-use crate::graphwar_game_server::ServerThreadConfig;
 use crate::graphwar_game_state_manager::{GraphwarGameState, GraphwarGameStateManager};
 use crate::graphwar_lan_vbox::RoomSnapshot;
 use crate::graphwar_level_manager::GraphwarLevelManager;
@@ -3014,49 +3012,26 @@ impl GraphwarRootNode {
         self.previous_game_state = None;
     }
 
-    fn diagnostic_campaign_seed(&self, level_idx: usize) -> Option<[u8; 32]> {
-        let clamped = (level_idx as u64).min((CAMPAIGN_LEVEL_COUNT as u64).saturating_sub(1));
-        let base = 0x9e37_79b9u64.wrapping_mul(clamped + 1) & 0xffff_ffff;
-        let deterministic = godot::classes::Os::singleton()
-            .get_cmdline_user_args()
-            .as_slice()
-            .iter()
-            .any(|a| {
-                let s = a.to_string();
-                s == "--selftest" || s == "--dump-tree" || s.starts_with("--shots=")
-            });
-        deterministic.then(|| {
-            let mut seed = [0u8; 32];
-            for chunk in seed.chunks_exact_mut(8) {
-                chunk.copy_from_slice(&base.to_le_bytes());
-            }
-            seed
-        })
-    }
-
     fn start_live_campaign_level(&mut self, level_key: &str) -> bool {
         self.ensure_scene_graph();
         self.mount_play_screen_control_if_present();
         self.mount_audio_control_if_present();
         self.mount_campaign_control_if_present();
 
-        let Some(level_idx) = GraphwarCampaignControl::get_level_as_int(level_key) else {
+        let Some(_level_idx) = GraphwarCampaignControl::get_level_as_int(level_key) else {
             return false;
         };
         self.stop_live_session();
         self.app_mode = AppMode::Campaign;
         self.selected_level = Some(level_key.to_owned());
 
-        let cfg = ServerThreadConfig {
-            room_name: format!("Level {level_idx}"),
-            seed: self.diagnostic_campaign_seed(level_idx as usize),
-            virtual_clock: false,
-            ..ServerThreadConfig::default()
-        };
         let root_key = self.base.obj_sys() as usize;
         let connected = {
             let mut backend = self.backend.borrow_mut();
-            backend.start_server(self.requested_server_port, cfg);
+            #[cfg(feature = "player-build")]
+            backend.start_server(self.requested_server_port);
+            #[cfg(not(feature = "player-build"))]
+            self.start_campaign_server(&mut backend, _level_idx as usize);
             let mut connected = false;
             backend.start_client_to_local_server(|addr, config| {
                 connected = true;
@@ -3110,7 +3085,7 @@ impl GraphwarRootNode {
 
         let connected = {
             let mut backend = self.backend.borrow_mut();
-            backend.start_server(self.requested_server_port, ServerThreadConfig::default());
+            backend.start_server(self.requested_server_port);
             let mut connected = false;
             backend.start_client_to_local_server(|addr, config| {
                 connected = true;

@@ -735,9 +735,9 @@ impl GraphwarGameServer {
     }
 
     /// Spawn the embedded [`game_server_thread`] and install its control and port channels.
-    pub fn start(&mut self, config: ServerThreadConfig) {
-        self.start_on(move |channels| {
-            game_server_thread(config, channels);
+    pub fn start(&mut self) {
+        self.start_on(|channels| {
+            game_server_thread(ServerThreadConfig::default(), channels);
         });
     }
 

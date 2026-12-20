@@ -29,7 +29,7 @@ use gw2_rebuild::turnstate::GameState;
 
 fn start_server(config: ServerThreadConfig) -> GraphwarGameServer {
     let mut server = GraphwarGameServer::new(None, false);
-    server.start(config);
+    server.start_with_config(config);
     server
 }
 

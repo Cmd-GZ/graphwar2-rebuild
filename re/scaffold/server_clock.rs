@@ -6,6 +6,27 @@ use crate::graphwar_game_server::GameServerData;
 use crate::graphwar_tick_handler::{GraphwarTickHandler, NANOS_PER_TICK};
 use std::time::Duration;
 
+#[cfg(not(feature = "player-build"))]
+use crate::graphwar_game_server::{game_server_thread, GraphwarGameServer, ServerThreadConfig};
+
+#[cfg(not(feature = "player-build"))]
+impl GraphwarGameServer {
+    pub fn start_with_config(&mut self, config: ServerThreadConfig) {
+        self.start_on(move |channels| {
+            game_server_thread(config, channels);
+        });
+    }
+}
+
+#[cfg(not(feature = "player-build"))]
+impl crate::graphwar_backend::GraphwarBackend {
+    pub fn start_server_with_config(&mut self, port: Option<u16>, config: ServerThreadConfig) {
+        let mut server = GraphwarGameServer::new(port, false);
+        server.start_with_config(config);
+        self.server = Some(server);
+    }
+}
+
 pub trait ServerClock {
     fn before_poll(&mut self, _data: &mut GameServerData) {}
     fn before_wait(&mut self, _clock: &mut GraphwarTickHandler) {}

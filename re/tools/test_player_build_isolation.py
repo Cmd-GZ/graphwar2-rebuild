@@ -91,6 +91,7 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
             "re/scaffold/obstacle_probe.rs",
             "re/scaffold/offline_handshake.rs",
             "re/scaffold/turn_probe.rs",
+            "re/scaffold/remote.rs",
             "re/scaffold/room_server_room_provider.rs",
             "re/scaffold/server_broker_http_handler.rs",
         ):
@@ -118,6 +119,7 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
             "obstacle_probe",
             "offline_handshake",
             "offline_match",
+            "remote",
             "replaydiff",
             "root_wiring",
             "tick_probe",
@@ -199,22 +201,7 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
             "--target-dir",
             str(target_dir),
         ]
-        # Reuse already-built release/debug artifacts if both are fresh and present.
-        player_so = target_dir / "release" / "libgw2_rebuild.so"
-        dev_so = target_dir / "debug" / "libgw2_rebuild.so"
-        dep_info = iso.resolve_dep_info_path(target_dir, None)
-        if player_so.is_file() and dev_so.is_file() and dep_info.is_file():
-            res = subprocess.run(
-                [*cmd, "--no-build"],
-                cwd=REPO_ROOT,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                check=False,
-            )
-            if res.returncode == 0:
-                self.assertIn("OK: player-build isolation checks passed.", res.stdout)
-                return
+        # Cargo must validate freshness even if a stale pair of libraries passes the checks.
         res = subprocess.run(
             cmd,
             cwd=REPO_ROOT,
