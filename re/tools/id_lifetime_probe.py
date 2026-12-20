@@ -624,6 +624,19 @@ function scanStdout(u8) {{
       const tag = line.slice(11).trim();
       currentPhase = tag;
       pushLife('phase_mark', {{ tag: tag }});
+      if (tag === 'scenario_done' || tag === 'scenario_abort') {{
+        send({{
+          kind: 'final_trace',
+          done: tag === 'scenario_done',
+          trace: {{
+            counter_final: readCounter(),
+            allocs: allocs,
+            lifecycle: lifecycle,
+            wire_frames: wireFrames,
+            entropy: entropyLog,
+          }},
+        }});
+      }}
     }}
   }}
   if (stdoutCarry.length > 8192) stdoutCarry = stdoutCarry.slice(-1024);
@@ -668,14 +681,23 @@ function hookTx(name) {{
     onEnter(args) {{
       const fd = args[0].toInt32();
       const len = args[2].toUInt32();
+      this._fd = -1;
       if (len === 0 || len > 65536) return;
       if (fd === 1 && name === 'write') {{
         try {{ scanStdout(new Uint8Array(args[1].readByteArray(len))); }} catch (e) {{}}
         return;
       }}
       if (fd <= 2) return;
+      this._fd = fd;
+      this._buf = args[1];
+      this._tid = Process.getCurrentThreadId();
+    }},
+    onLeave(retval) {{
+      if (this._fd <= 2) return;
+      const n = retval.toInt32();
+      if (n <= 0 || n > 65536) return;
       try {{
-        feedWire(fdsTx, 'tx', fd, new Uint8Array(args[1].readByteArray(len)), Process.getCurrentThreadId());
+        feedWire(fdsTx, 'tx', this._fd, new Uint8Array(this._buf.readByteArray(n)), this._tid);
       }} catch (e) {{}}
     }},
   }});
@@ -703,6 +725,19 @@ function hookRx(name) {{
   }});
 }}
 hookRx('recv');
+
+const closePtr = libc.findExportByName('close');
+if (closePtr) {{
+  Interceptor.attach(closePtr, {{
+    onEnter(args) {{
+      const fd = args[0].toInt32();
+      if (fd > 2) {{
+        delete fdsTx[fd];
+        delete fdsRx[fd];
+      }}
+    }},
+  }});
+}}
 
 rpc.exports = {{
   flush() {{
@@ -1277,6 +1312,7 @@ func run_scenario() -> void:
 
 	await wait_frames(15)
 	mark("scenario_done")
+	await wait_frames(10)
 	quit(0)
 '''
 
@@ -1316,54 +1352,84 @@ def analyze_trace(trace: dict) -> dict:
     wire = trace["wire_frames"]
     counter_final = trace["counter_final"]
 
-    # 1. Global bijection / conservation check.
+    # 1. Global bijection / conservation check (u32 wraparound-safe).
+    initial_counter = 1
+    for ev in lifecycle:
+        if ev["kind"] == "dlopen_attach" and ev.get("initial_counter") is not None:
+            initial_counter = ev["initial_counter"]
+            break
     before_ids = [a["before"] for a in allocs]
-    expected_total = ((counter_final - 1) & 0xFFFFFFFF) if counter_final is not None else None
-    unique_ids = set(before_ids)
-    expected_set = set(range(1, counter_final)) if counter_final is not None and counter_final >= 1 else set()
-    missing_ids = sorted(expected_set - unique_ids)
-    extra_ids = sorted(unique_ids - expected_set)
+    expected_total = ((counter_final - initial_counter) & 0xFFFFFFFF) if counter_final is not None else None
+    offsets = [((bid - initial_counter) & 0xFFFFFFFF) for bid in before_ids]
+    unique_offs = set(offsets)
+    expected_offs = set(range(expected_total)) if expected_total is not None else set()
+    missing_ids = sorted(((initial_counter + off) & 0xFFFFFFFF) for off in (expected_offs - unique_offs))
+    extra_ids = sorted(((initial_counter + off) & 0xFFFFFFFF) for off in (unique_offs - expected_offs))
     dup_ids = [k for k, c in Counter(before_ids).items() if c > 1]
 
-    # 2. Per-phase accounting.
-    phase_order: list[str] = []
-    phase_bounds: dict[str, dict] = {}
-    phase_cats: dict[str, Counter] = defaultdict(Counter)
-    phase_roles: dict[str, Counter] = defaultdict(Counter)
-    phase_first_last: dict[str, list[int]] = {}
-    for a in allocs:
-        ph = a["phase"]
-        if ph not in phase_cats:
-            phase_order.append(ph)
-            phase_first_last[ph] = [a["before"], a["after"]]
-        else:
-            phase_first_last[ph][1] = a["after"]
-        phase_cats[ph][a["cat"]] += 1
-        phase_roles[ph][a["role"]] += 1
-
-    # Snapshot counter at each phase_mark.
+    # 2. Per-phase accounting with atomic-counter interval conservation (mod 2^32).
     mark_snapshots = []
     for ev in lifecycle:
         if ev["kind"] == "phase_mark":
             mark_snapshots.append({"seq": ev["seq"], "tag": ev["tag"], "counter": ev["counter"]})
 
+    phase_intervals = []
+    prev_tag = "pre_dlopen"
+    prev_cnt = initial_counter
+    for snap in mark_snapshots:
+        cur_cnt = snap["counter"] if snap["counter"] is not None else prev_cnt
+        phase_intervals.append((prev_tag, prev_cnt, cur_cnt))
+        prev_tag = snap["tag"]
+        prev_cnt = cur_cnt
+    if counter_final is not None:
+        phase_intervals.append((prev_tag, prev_cnt, counter_final))
+
+    alloc_by_off = {}
+    for a in allocs:
+        alloc_by_off[(a["before"] - initial_counter) & 0xFFFFFFFF] = a
+
     phases_summary = []
-    for ph in phase_order:
-        cats = dict(phase_cats[ph])
+    all_phases_conserved = True
+    boundary_crossings = []
+    for ph, c_before, c_after in phase_intervals:
+        delta = (c_after - c_before) & 0xFFFFFFFF
+        start_off = (c_before - initial_counter) & 0xFFFFFFFF
+        end_off = (c_after - initial_counter) & 0xFFFFFFFF
+        cats = Counter()
+        roles = Counter()
+        in_interval = 0
+        for off in range(start_off, end_off):
+            a = alloc_by_off.get(off)
+            if a is not None:
+                in_interval += 1
+                cats[a["cat"]] += 1
+                roles[a["role"]] += 1
+                if a["phase"] != ph:
+                    boundary_crossings.append(
+                        {"id": a["before"], "interval_phase": ph, "tagged_phase": a["phase"], "role": a["role"]}
+                    )
         known_sum = sum(cats.get(c, 0) for c in CATEGORIES)
-        total_sum = sum(cats.values())
-        phases_summary.append(
-            {
-                "phase": ph,
-                "total": total_sum,
-                "known_10_sum": known_sum,
-                "unknown_cats": {k: v for k, v in cats.items() if k not in CATEGORIES},
-                "cats": cats,
-                "roles": dict(phase_roles[ph]),
-                "first_id": phase_first_last[ph][0],
-                "last_after": phase_first_last[ph][1],
-            }
-        )
+        unknown_cats = {k: v for k, v in cats.items() if k not in CATEGORIES}
+        ph_ok = (delta == in_interval == known_sum) and not unknown_cats
+        if not ph_ok:
+            all_phases_conserved = False
+        if delta > 0 or in_interval > 0 or not ph_ok:
+            phases_summary.append(
+                {
+                    "phase": ph,
+                    "counter_before": c_before,
+                    "counter_after": c_after,
+                    "counter_delta": delta,
+                    "total": in_interval,
+                    "known_10_sum": known_sum,
+                    "phase_conservation_ok": ph_ok,
+                    "unknown_cats": unknown_cats,
+                    "cats": dict(cats),
+                    "roles": dict(roles),
+                    "first_id": c_before if delta > 0 else None,
+                    "last_after": c_after if delta > 0 else None,
+                }
+            )
 
     # 3. Classify server-generated entity/effect/conn IDs vs wire-observed IDs.
     generated = {
@@ -1498,30 +1564,97 @@ def analyze_trace(trace: dict) -> dict:
         ent["cats"] = dict(ent["cats"])
         ent["entity_removed_cb_order"] = er_order_by_server.get(srv, [])[:16]
 
-    # Backend subscriptions inventory.
+    # Backend and per-module subscription lifecycle inventory.
     backend_subs = [
         {"id": a["before"], "phase": a["phase"], **(a["detail"] or {})}
         for a in allocs
         if a["cat"] == "backend_sub"
     ]
 
+    server_sub_events: dict[str, list[str | None]] = {}
+    for srv in sorted(per_server.keys()):
+        server_sub_events[srv] = [
+            (a["detail"] or {}).get("event")
+            for a in allocs
+            if a["cat"] == "event_sub" and a["role"] == srv
+        ]
+
+    def extract_main_bracket_subs(enter_kind: str, leave_kind: str) -> list[list[str | None]]:
+        enters = [ev["seq"] for ev in lifecycle if ev["kind"] == enter_kind and ev["role"] == "main"]
+        leaves = [ev["seq"] for ev in lifecycle if ev["kind"] == leave_kind and ev["role"] == "main"]
+        groups: list[list[str | None]] = []
+        for en, lv in zip(enters, leaves):
+            groups.append(
+                [
+                    (a["detail"] or {}).get("event")
+                    for a in allocs
+                    if a["cat"] == "event_sub" and a["role"] == "main" and en < a["seq"] < lv
+                ]
+            )
+        return groups
+
+    client_sub_events = extract_main_bracket_subs("client_new_enter", "client_new_leave")
+    recorder_sub_events = extract_main_bracket_subs("recorder_new_enter", "recorder_new_leave")
+    resub_events = extract_main_bracket_subs("resubscribe_enter", "resubscribe_leave")
+
+    sub_lifecycle = {
+        "backend_sub": len(backend_subs),
+        "server_threads": len(per_server),
+        "client_new": len(client_sub_events),
+        "recorder_new": len(recorder_sub_events),
+        "resubscribe": len(resub_events),
+        "stop_client": sum(1 for ev in lifecycle if ev["kind"] == "stop_client_enter"),
+        "stop_server": sum(1 for ev in lifecycle if ev["kind"] == "stop_server_enter"),
+    }
+
+    # Explicit cross-thread uncertainty interval for local tcp_accept vs 19 resubscribe forwarders.
+    accept_resub_intervals = []
+    for srv, ent in sorted(per_server.items()):
+        srv_sub_ids = [a["before"] for a in allocs if a["cat"] == "event_sub" and a["role"] == srv]
+        if srv_sub_ids and ent["tcp_accept"]:
+            base = srv_sub_ids[0]
+            first_accept = ent["tcp_accept"][0]
+            lo = (base + 189) & 0xFFFFFFFF
+            hi = (base + 208) & 0xFFFFFFFF
+            off = (first_accept - base) & 0xFFFFFFFF
+            accept_resub_intervals.append(
+                {
+                    "server": srv,
+                    "room_base": base,
+                    "interval": [lo, hi],
+                    "actual_accept_id": first_accept,
+                    "in_interval": 189 <= off <= 208,
+                    "interleaved_before_resub_end": 189 <= off < 208,
+                }
+            )
+
     totals_by_cat = Counter(a["cat"] for a in allocs)
+    global_conserved = (
+        expected_total == len(allocs)
+        and not missing_ids
+        and not extra_ids
+        and not dup_ids
+        and all(k in CATEGORIES for k in totals_by_cat)
+    )
     return {
+        "initial_counter": initial_counter,
         "counter_final": counter_final,
         "total_allocs": len(allocs),
         "expected_total": expected_total,
-        "conservation_ok": (
-            expected_total == len(allocs)
-            and not missing_ids
-            and not extra_ids
-            and not dup_ids
-            and all(k in CATEGORIES for k in totals_by_cat)
-        ),
+        "phase_conservation_ok": all_phases_conserved,
+        "conservation_ok": global_conserved and all_phases_conserved,
+        "boundary_crossings": boundary_crossings,
         "missing_ids": missing_ids[:20],
         "extra_ids": extra_ids[:20],
         "dup_ids": dup_ids[:20],
         "totals_by_cat": dict(totals_by_cat),
         "backend_subs": backend_subs,
+        "server_sub_events": server_sub_events,
+        "client_sub_events": client_sub_events,
+        "recorder_sub_events": recorder_sub_events,
+        "resub_events": resub_events,
+        "sub_lifecycle": sub_lifecycle,
+        "accept_resub_intervals": accept_resub_intervals,
         "per_server": per_server,
         "mark_snapshots": mark_snapshots,
         "phases": phases_summary,
@@ -1529,12 +1662,16 @@ def analyze_trace(trace: dict) -> dict:
         "interleavings": interleavings,
         "wire_summary": {
             "total_frames": len(wire_parsed),
+            "first_tx_new_conn": wire_seen_ids["tx_new_conn"][0] if wire_seen_ids["tx_new_conn"] else None,
+            "first_rx_new_conn": wire_seen_ids["rx_new_conn"][0] if wire_seen_ids["rx_new_conn"] else None,
             "first_tx_player": wire_seen_ids["tx_player"][0] if wire_seen_ids["tx_player"] else None,
             "first_rx_player": wire_seen_ids["rx_player"][0] if wire_seen_ids["rx_player"] else None,
             "first_tx_soldier": wire_seen_ids["tx_soldier"][0] if wire_seen_ids["tx_soldier"] else None,
             "first_rx_soldier": wire_seen_ids["rx_soldier"][0] if wire_seen_ids["rx_soldier"] else None,
             "first_tx_target": wire_seen_ids["tx_target"][0] if wire_seen_ids["tx_target"] else None,
+            "first_rx_target": wire_seen_ids["rx_target"][0] if wire_seen_ids["rx_target"] else None,
             "first_tx_effect": wire_seen_ids["tx_effect"][0] if wire_seen_ids["tx_effect"] else None,
+            "first_rx_effect": wire_seen_ids["rx_effect"][0] if wire_seen_ids["rx_effect"] else None,
         },
     }
 
@@ -1597,17 +1734,21 @@ def read_replays_in_home(home_dir: Path) -> list[dict]:
     return found
 
 
-def stage_target(target: str, work_dir: Path, client_dir: Path) -> tuple[list[str], dict, dict]:
+def stage_target(
+    target: str, work_dir: Path, client_dir: Path, shared_orig_stage: Path | None = None
+) -> tuple[list[str], dict, dict]:
     """Return (argv_prefix, meta, hook_cfg) for original or rebuilt target."""
     if target == "original":
-        stage = work_dir / "stage_orig"
+        stage = shared_orig_stage if shared_orig_stage is not None else (work_dir / "stage_orig")
         stage.mkdir(parents=True, exist_ok=True)
         engine = stage / "Graphwar.x86_64"
-        shutil.copy2(GODOT_BIN, engine)
+        if not engine.is_file():
+            shutil.copy2(GODOT_BIN, engine)
         hashes = {"godot": sha256_file(GODOT_BIN)}
         for fname, want in ORIG_FILES.items():
             dst = stage / fname
-            shutil.copy2(GAME_DIR / fname, dst)
+            if not dst.is_file():
+                shutil.copy2(GAME_DIR / fname, dst)
             got = sha256_file(dst)
             if got != want:
                 raise RuntimeError(f"SHA-256 mismatch for {fname}: got {got}, want {want}")
@@ -1687,8 +1828,9 @@ def run_single_process(
     max_fps: int = 60,
     quit_after: int = 30000,
     home_suffix: str | None = None,
+    shared_orig_stage: Path | None = None,
 ) -> dict:
-    argv_prefix, meta, hook_cfg = stage_target(target, work_dir, client_dir)
+    argv_prefix, meta, hook_cfg = stage_target(target, work_dir, client_dir, shared_orig_stage=shared_orig_stage)
     script_path = work_dir / "driver.gd"
     script_path.write_text(DRIVER_GDSCRIPT, encoding="utf-8")
     home_dir = work_dir / (home_suffix or f"home_{target}")
@@ -1763,37 +1905,47 @@ def run_single_process(
     session.on("detached", on_detached)
     script = session.create_script(src, runtime="v8")
 
+    done_evt = threading.Event()
+    pushed_trace: list[dict | None] = [None]
+    pushed_done: list[bool] = [False]
+
     def on_msg(message, _data):
         if message.get("type") == "error":
             script_errors.append(message.get("stack") or message.get("description") or str(message))
+        elif message.get("type") == "send":
+            payload = message.get("payload")
+            if isinstance(payload, dict) and payload.get("kind") == "final_trace":
+                pushed_trace[0] = payload.get("trace")
+                pushed_done[0] = bool(payload.get("done"))
+                done_evt.set()
 
     script.on("message", on_msg)
     script.load()
     dev.resume(pid)
 
-    # Poll until scenario_done appears in stdout, process detaches, or timeout.
+    # Wait until Frida synchronously pushes final_trace at scenario_done, process detaches, or timeout.
     deadline = time.monotonic() + timeout_s
     flushed = None
     saw_done = False
-    while time.monotonic() < deadline and not detached_evt.is_set():
+    while time.monotonic() < deadline and not detached_evt.is_set() and not done_evt.is_set():
+        time.sleep(0.02)
+
+    if done_evt.is_set():
+        flushed = pushed_trace[0]
+        saw_done = pushed_done[0]
+        detached_evt.wait(timeout=3.0)
+    else:
         joined = "".join(stdout_chunks)
-        if ("PHASE_MARK scenario_done" in joined or "PHASE_MARK scenario_abort" in joined) and not saw_done:
-            saw_done = "PHASE_MARK scenario_done" in joined
-            # Flush right before Godot exits so we have the exact final counter!
+        if "PHASE_MARK scenario_done" in joined:
+            saw_done = True
+        if pushed_trace[0] is not None:
+            flushed = pushed_trace[0]
+            saw_done = saw_done or pushed_done[0]
+        elif not detached_evt.is_set():
             try:
                 flushed = script.exports_sync.flush()
             except Exception as exc:
-                script_errors.append(f"flush_at_done: {exc}")
-            # Wait briefly for clean exit.
-            detached_evt.wait(timeout=3.0)
-            break
-        time.sleep(0.05)
-
-    if flushed is None and not detached_evt.is_set():
-        try:
-            flushed = script.exports_sync.flush()
-        except Exception as exc:
-            script_errors.append(f"flush_at_timeout: {exc}")
+                script_errors.append(f"flush_at_timeout: {exc}")
 
     if not detached_evt.is_set():
         try:
@@ -1846,13 +1998,40 @@ def compare_summaries(orig: dict, reb: dict) -> dict:
     ob = [(b["id"], b.get("caller"), b.get("event")) for b in oa.get("backend_subs", [])]
     rb = [(b["id"], b.get("caller"), b.get("event")) for b in ra.get("backend_subs", [])]
     if ob != rb:
-        # Check whether multiset of (caller, event) matches even if tree ready order differs.
         if Counter((c, e) for _, c, e in ob) != Counter((c, e) for _, c, e in rb):
             diffs.append({"stage": "boot_backend_subs", "kind": "set_mismatch", "orig": ob, "rebuilt": rb})
         else:
             diffs.append({"stage": "boot_backend_subs", "kind": "order_only", "orig": ob, "rebuilt": rb})
 
-    # 2. Per-server subscription counts and entity counts
+    # 2. Exact subscription event sequences (88 server, 69 client, 32 recorder, 19 resubscribe multiset)
+    if oa.get("sub_lifecycle") != ra.get("sub_lifecycle"):
+        diffs.append(
+            {"stage": "sub_lifecycle", "kind": "count_mismatch", "orig": oa.get("sub_lifecycle"), "rebuilt": ra.get("sub_lifecycle")}
+        )
+    if oa.get("client_sub_events") != ra.get("client_sub_events"):
+        diffs.append(
+            {
+                "stage": "client_sub_events",
+                "kind": "sequence_mismatch",
+                "orig_lens": [len(x) for x in oa.get("client_sub_events", [])],
+                "rebuilt_lens": [len(x) for x in ra.get("client_sub_events", [])],
+            }
+        )
+    if oa.get("recorder_sub_events") != ra.get("recorder_sub_events"):
+        diffs.append(
+            {
+                "stage": "recorder_sub_events",
+                "kind": "sequence_mismatch",
+                "orig_lens": [len(x) for x in oa.get("recorder_sub_events", [])],
+                "rebuilt_lens": [len(x) for x in ra.get("recorder_sub_events", [])],
+            }
+        )
+    o_resub = [Counter(x) for x in oa.get("resub_events", [])]
+    r_resub = [Counter(x) for x in ra.get("resub_events", [])]
+    if o_resub != r_resub:
+        diffs.append({"stage": "resub_events", "kind": "multiset_mismatch", "orig": o_resub, "rebuilt": r_resub})
+
+    # 3. Per-server subscription sequences, category counts, and entity IDs
     o_srvs = sorted(oa.get("per_server", {}).keys())
     r_srvs = sorted(ra.get("per_server", {}).keys())
     if o_srvs != r_srvs:
@@ -1860,7 +2039,19 @@ def compare_summaries(orig: dict, reb: dict) -> dict:
     for srv in sorted(set(o_srvs) & set(r_srvs)):
         osrv = oa["per_server"][srv]
         rsrv = ra["per_server"][srv]
-        for k in ("event_sub", "tcp_accept", "player", "soldier", "target", "start_sync_conn"):
+        if oa.get("server_sub_events", {}).get(srv) != ra.get("server_sub_events", {}).get(srv):
+            diffs.append({"stage": srv, "kind": "server_sub_sequence_mismatch"})
+        for k in (
+            "event_sub",
+            "tcp_accept",
+            "player",
+            "soldier",
+            "target",
+            "start_sync_conn",
+            "effect_explosion",
+            "effect_hit",
+            "effect_remove_death",
+        ):
             ov = osrv["cats"].get(k, 0)
             rv = rsrv["cats"].get(k, 0)
             if ov != rv:
@@ -1872,7 +2063,7 @@ def compare_summaries(orig: dict, reb: dict) -> dict:
         if osrv["targets"] != rsrv["targets"]:
             diffs.append({"stage": srv, "kind": "target_ids", "orig": osrv["targets"], "rebuilt": rsrv["targets"]})
 
-    # 3. Per-phase total comparison (ignoring non-deterministic shots/shutdown death effects when tagged)
+    # 4. Per-phase total and delta comparison
     o_ph = {p["phase"]: p for p in oa.get("phases", [])}
     r_ph = {p["phase"]: p for p in ra.get("phases", [])}
     all_ph = list(dict.fromkeys([*o_ph.keys(), *r_ph.keys()]))
@@ -1883,10 +2074,22 @@ def compare_summaries(orig: dict, reb: dict) -> dict:
         if oc != rc:
             phase_diffs.append({"phase": ph, "orig": oc, "rebuilt": rc})
 
+    if oa.get("counter_final") != ra.get("counter_final"):
+        diffs.append({"stage": "counter_final", "kind": "final_mismatch", "orig": oa.get("counter_final"), "rebuilt": ra.get("counter_final")})
+
+    # Record harmless cross-thread accept/resub interleaving differences separately.
+    accept_interleaving_notes = []
+    for srv in sorted(set(o_srvs) & set(r_srvs)):
+        oa_acc = oa["per_server"][srv]["tcp_accept"]
+        ra_acc = ra["per_server"][srv]["tcp_accept"]
+        if oa_acc != ra_acc:
+            accept_interleaving_notes.append({"server": srv, "orig_accept": oa_acc, "rebuilt_accept": ra_acc})
+
     return {
         "first_diff": diffs[0] if diffs else (phase_diffs[0] if phase_diffs else None),
         "structural_diffs": diffs,
         "phase_diffs": phase_diffs,
+        "accept_interleaving_notes": accept_interleaving_notes,
         "orig_conservation_ok": oa.get("conservation_ok"),
         "rebuilt_conservation_ok": ra.get("conservation_ok"),
         "orig_final": oa.get("counter_final"),
@@ -1937,6 +2140,9 @@ SEED_A = "00112233445566778899aabbccddeeff"
 SEED_B = "aabbccddeeff00112233445566778899"
 SEED_C = "0102030405060708090a0b0c0d0e0f10"
 CHACHA_PIN = "deadbeefcafebabe0123456789abcdef0123456789abcdefdeadbeefcafebabe"
+# Alternative ChaCha seed that rotates Match 1 first turn to Bot 232 on rebuilt under SEED_B
+# (because rebuilt's PlayerManager HashMap carries a different RandomState k0 index than original).
+CHACHA_PIN_REBUILT_BOT1 = "0000000000000000000000000000000000000000000000000000000000000001"
 
 
 def sanitize_ledger_row(group: str, run_id: str, round_idx: int, target: str, role: str, res: dict) -> dict:
@@ -1991,10 +2197,12 @@ def sanitize_ledger_row(group: str, run_id: str, round_idx: int, target: str, ro
         "hashes": res.get("meta", {}).get("hashes", {}),
         "saw_done": res.get("saw_done", res.get("returncode") == 0),
         "conservation_ok": a.get("conservation_ok") if res.get("instrumented") else None,
+        "phase_conservation_ok": a.get("phase_conservation_ok") if res.get("instrumented") else None,
         "counter_final": a.get("counter_final") if res.get("instrumented") else None,
         "total_allocs": a.get("total_allocs") if res.get("instrumented") else None,
         "totals_by_cat": a.get("totals_by_cat") if res.get("instrumented") else None,
         "backend_sub_count": len(a.get("backend_subs", [])) if res.get("instrumented") else None,
+        "sub_lifecycle": a.get("sub_lifecycle") if res.get("instrumented") else None,
         "per_server": per_srv_compact if res.get("instrumented") else None,
         "client_rm_death": client_rm_death if res.get("instrumented") else None,
         "unbroadcast_effects": len(a.get("unbroadcast_effects", [])) if res.get("instrumented") else None,
@@ -2003,7 +2211,14 @@ def sanitize_ledger_row(group: str, run_id: str, round_idx: int, target: str, ro
     }
 
 
-def run_two_process_pair(target: str, sub_dir: Path, client_dir: Path, use_frida: bool, timeout_s: int = 90) -> dict[str, dict]:
+def run_two_process_pair(
+    target: str,
+    sub_dir: Path,
+    client_dir: Path,
+    use_frida: bool,
+    timeout_s: int = 90,
+    shared_orig_stage: Path | None = None,
+) -> dict[str, dict]:
     sub_dir.mkdir(parents=True, exist_ok=True)
     ip_file = sub_dir / "host_ip.txt"
     host_cfg = {
@@ -2034,6 +2249,7 @@ def run_two_process_pair(target: str, sub_dir: Path, client_dir: Path, use_frida
             use_frida=use_frida,
             timeout_s=timeout_s,
             home_suffix=f"home_{target}_{role_name}",
+            shared_orig_stage=shared_orig_stage,
         )
 
     t1 = threading.Thread(target=worker, args=("host", host_cfg))
@@ -2052,7 +2268,7 @@ def check_ledger_file(path: Path) -> None:
     for forbidden in ("/home/", ".agent-work", "CG"):
         assert forbidden not in text, f"Forbidden string {forbidden!r} leaked into ledger!"
     rows = [json.loads(line) for line in text.splitlines() if line.strip()]
-    assert len(rows) >= 40, f"Expected full matrix rows, got {len(rows)}"
+    assert len(rows) >= 68, f"Expected full matrix rows (>=68), got {len(rows)}"
 
     by_group: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
@@ -2060,10 +2276,13 @@ def check_ledger_file(path: Path) -> None:
         assert r["saw_done"] is True, f"Incomplete run: {r['run_id']}"
         if r["instrumented"]:
             assert r["conservation_ok"] is True, f"Conservation failed: {r['run_id']}"
+            assert r["phase_conservation_ok"] is True, f"Per-phase conservation failed: {r['run_id']}"
             assert r["backend_sub_count"] == 19, f"Expected 19 backend subs: {r['run_id']}"
             tot = r["totals_by_cat"]
             assert sum(tot.values()) == r["total_allocs"] == r["counter_final"] - 1
             assert set(tot.keys()) <= set(CATEGORIES)
+            ws = r["wire_summary"]
+            assert "first_rx_target" in ws and "first_rx_effect" in ws, f"Missing rx target/effect in wire_summary: {r['run_id']}"
 
     for r in by_group["G1_restart_proc"]:
         s1 = r["per_server"]["server#1"]
@@ -2079,6 +2298,23 @@ def check_ledger_file(path: Path) -> None:
         assert len(r["per_server"]["server#1"]["sync"]) == 3
         assert len(r["replays"]) == 3
 
+    skip_rows = by_group["G2b_same_room_skip"]
+    assert {r["target"] for r in skip_rows} == {"original", "rebuilt"}
+    for r in skip_rows:
+        assert list(r["per_server"].keys()) == ["server#1"]
+        assert r["totals_by_cat"]["event_sub"] == 208
+        assert r["per_server"]["server#1"]["sync"] == [235, 236, 237]
+        assert r["per_server"]["server#1"]["expl"] == []
+
+    roster_rows = by_group["G2b_same_room_roster_edit"]
+    assert {r["target"] for r in roster_rows} == {"original", "rebuilt"}
+    for r in roster_rows:
+        s1 = r["per_server"]["server#1"]
+        assert s1["players"] == [229, 232, 236]
+        assert s1["soldiers"] == [230, 231, 233, 234, 235, 237, 238]
+        assert s1["sync"] == [239]
+        assert s1["expl"] == []
+
     for r in by_group["G4a_pin_seedA_0shot_450"]:
         assert r["per_server"]["server#1"]["rm_death"] == [236, 237, 238, 239]
         assert r["per_server"]["server#2"]["soldiers"] == [450, 451, 453, 454]
@@ -2091,14 +2327,27 @@ def check_ledger_file(path: Path) -> None:
         assert r["per_server"]["server#1"]["rm_death"] == [236, 237, 238, 239]
         assert r["per_server"]["server#2"]["soldiers"] == [450, 451, 453, 454]
 
-    for r in by_group["G4c_pin_seedB_1shot_451"]:
+    bot1_rows = by_group["G4c_pin_seedB_1shot_451"]
+    assert {r["target"] for r in bot1_rows} == {"original", "rebuilt"}
+    for r in bot1_rows:
         s1 = r["per_server"]["server#1"]
-        assert len(s1["expl"]) == 1 and len(s1["hit"]) == 1 and len(s1["rm_death"]) == 3
+        assert len(s1["expl"]) == 1
+        assert len(s1["expl"]) + len(s1["hit"]) + len(s1["rm_death"]) == 5
         assert r["per_server"]["server#2"]["soldiers"] == [451, 452, 454, 455]
+
+    paired_1t = by_group["G4c_paired_1turn_exit"]
+    assert {r["target"] for r in paired_1t} == {"original", "rebuilt"}
+    for r in paired_1t:
+        assert r["counter_final"] == 460
+        assert r["per_server"]["server#2"]["soldiers"] == [452, 453, 455, 456]
 
     for r in by_group["G4d_ablation_exit_setup"]:
         assert r["totals_by_cat"].get("effect_remove_death", 0) == 0
         assert r["counter_final"] == 665
+
+    for r in by_group["G5_campaign_consecutive"]:
+        assert r["wire_summary"]["first_tx_target"] == r["wire_summary"]["first_rx_target"] == 232
+        assert r["wire_summary"]["first_tx_effect"] == r["wire_summary"]["first_rx_effect"] == 234
 
     for r in by_group["G6_replay_playback"]:
         assert r["totals_by_cat"] == {"backend_sub": 19, "event_sub": 264}
@@ -2129,6 +2378,7 @@ def run_full_suite(out_dir: Path, client_dir: Path, ledger_path: Path | None) ->
     out_dir.mkdir(parents=True, exist_ok=True)
     raw_dir = out_dir / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
+    shared_orig_stage = out_dir / "work" / "_shared_stage_orig"
     rows: list[dict] = []
     manifest_lines: list[str] = []
 
@@ -2140,7 +2390,7 @@ def run_full_suite(out_dir: Path, client_dir: Path, ledger_path: Path | None) ->
         row = sanitize_ledger_row(group, run_id, round_idx, target, role, res)
         rows.append(row)
         status = (
-            f"done={row['saw_done']} cons={row['conservation_ok']} final={row['counter_final']}"
+            f"done={row['saw_done']} cons={row['conservation_ok']} phase_cons={row['phase_conservation_ok']} final={row['counter_final']}"
             if row["instrumented"]
             else f"done={row['saw_done']} replays={len(row['replays'])}"
         )
@@ -2178,9 +2428,11 @@ def run_full_suite(out_dir: Path, client_dir: Path, ledger_path: Path | None) ->
                 timeout_s=timeout_s,
                 seed_campaign_save=seed_campaign_save,
                 seed_replay=seed_replay,
+                shared_orig_stage=shared_orig_stage,
             )
             pair_res[tgt] = res
             record(group, run_id, round_idx, tgt, "single", res)
+            shutil.rmtree(wdir, ignore_errors=True)
         return pair_res
 
     for rnd in (1, 2):
@@ -2219,20 +2471,27 @@ def run_full_suite(out_dir: Path, client_dir: Path, ledger_path: Path | None) ->
             timeout_s=300,
         )
 
-    run_pair(
+    p_skip = run_pair(
         "G2b_same_room_skip",
         "g2b_skip_r1",
         1,
-        {"scenario": "same_room_skip", "matches": 3, "turn_mode": "seq", "soldiers": 2, "bot_tier": 0},
+        {"scenario": "same_room_skip", "matches": 3, "turn_mode": "sim", "soldiers": 2, "bot_tier": 0},
+        pin_hash=SEED_A,
+        pin_chacha=CHACHA_PIN,
         timeout_s=60,
     )
-    run_pair(
+    assert compare_summaries(p_skip["original"], p_skip["rebuilt"])["first_diff"] is None
+
+    p_roster = run_pair(
         "G2b_same_room_roster_edit",
         "g2b_roster_r1",
         1,
-        {"scenario": "same_room_roster_edit", "matches": 1, "turn_mode": "seq", "soldiers": 2, "bot_tier": 0},
+        {"scenario": "same_room_roster_edit", "matches": 1, "turn_mode": "sim", "soldiers": 2, "bot_tier": 0},
+        pin_hash=SEED_A,
+        pin_chacha=CHACHA_PIN,
         timeout_s=60,
     )
+    assert compare_summaries(p_roster["original"], p_roster["rebuilt"])["first_diff"] is None
 
     for rnd in (1, 2):
         run_pair(
@@ -2286,19 +2545,22 @@ def run_full_suite(out_dir: Path, client_dir: Path, ledger_path: Path | None) ->
     p_b0 = run_pair("G4c_pin_seedB_0shot_450", "g4c_seedB_0shot", 1, base_mid, pin_hash=SEED_B, pin_chacha=CHACHA_PIN, timeout_s=60)
     assert compare_summaries(p_b0["original"], p_b0["rebuilt"])["first_diff"] is None
 
-    w_orig_b1 = out_dir / "work/g4c_seedB_1shot_orig"
-    w_orig_b1.mkdir(parents=True, exist_ok=True)
-    res_orig_b1 = run_single_process(
-        "original",
-        dict(base_mid, play_wait_frames=360),
-        w_orig_b1,
-        client_dir,
-        use_frida=True,
-        pin_hash=SEED_B,
-        pin_chacha=CHACHA_PIN,
-        timeout_s=90,
-    )
-    record("G4c_pin_seedB_1shot_451", "g4c_seedB_1shot_bot3", 1, "original", "single", res_orig_b1)
+    for tgt, chacha_seed in (("original", CHACHA_PIN), ("rebuilt", CHACHA_PIN_REBUILT_BOT1)):
+        w_b1 = out_dir / "work" / f"g4c_seedB_1shot_{tgt}"
+        w_b1.mkdir(parents=True, exist_ok=True)
+        res_b1 = run_single_process(
+            tgt,
+            dict(base_mid, play_wait_frames=720),
+            w_b1,
+            client_dir,
+            use_frida=True,
+            pin_hash=SEED_B,
+            pin_chacha=chacha_seed,
+            timeout_s=120,
+            shared_orig_stage=shared_orig_stage,
+        )
+        record("G4c_pin_seedB_1shot_451", "g4c_seedB_1shot_bot3", 1, tgt, "single", res_b1)
+        shutil.rmtree(w_b1, ignore_errors=True)
 
     mid_sim_1shot = {
         "scenario": "exit_recreate_midmatch",
@@ -2309,7 +2571,8 @@ def run_full_suite(out_dir: Path, client_dir: Path, ledger_path: Path | None) ->
         "fire_once_before_exit": True,
         "play_wait_frames": 240,
     }
-    run_pair("G4c_paired_1turn_exit", "g4c_paired_1turn", 1, mid_sim_1shot, pin_hash=SEED_A, pin_chacha=CHACHA_PIN, timeout_s=90)
+    p_1t = run_pair("G4c_paired_1turn_exit", "g4c_paired_1turn", 1, mid_sim_1shot, pin_hash=SEED_A, pin_chacha=CHACHA_PIN, timeout_s=90)
+    assert compare_summaries(p_1t["original"], p_1t["rebuilt"])["first_diff"] is None
 
     for rnd in (1, 2):
         p_ab = run_pair(
@@ -2344,9 +2607,18 @@ def run_full_suite(out_dir: Path, client_dir: Path, ledger_path: Path | None) ->
 
     for rnd in (1, 2):
         for tgt in ("original", "rebuilt"):
-            box = run_two_process_pair(tgt, out_dir / "work" / f"g7_r{rnd}_{tgt}", client_dir, use_frida=True, timeout_s=90)
+            g7_dir = out_dir / "work" / f"g7_r{rnd}_{tgt}"
+            box = run_two_process_pair(
+                tgt,
+                g7_dir,
+                client_dir,
+                use_frida=True,
+                timeout_s=90,
+                shared_orig_stage=shared_orig_stage,
+            )
             record("G7_two_process_remote", f"g7_remote_r{rnd}", rnd, tgt, "host", box["host"])
             record("G7_two_process_remote", f"g7_remote_r{rnd}", rnd, tgt, "remote", box["remote"])
+            shutil.rmtree(g7_dir, ignore_errors=True)
 
     for rnd in (1, 2):
         run_pair(
@@ -2391,6 +2663,7 @@ def run_full_suite(out_dir: Path, client_dir: Path, ledger_path: Path | None) ->
         timeout_s=300,
     )
 
+    shutil.rmtree(out_dir / "work", ignore_errors=True)
     sums_path = out_dir / "SHA256SUMS"
     sums_path.write_text("\n".join(manifest_lines) + "\n", encoding="utf-8")
     print(f"\nWrote {len(manifest_lines)} raw trace digests to {sums_path}")

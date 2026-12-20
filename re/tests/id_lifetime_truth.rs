@@ -429,6 +429,242 @@ fn u32_wraparound_conservation_across_consecutive_rooms() {
 }
 
 #[test]
+fn executing_results_exit_before_queued_death_allocates_five_plus_hits() {
+    let ids = IdProbe::install(1);
+
+    // Unlike the post-death 1 + h + (4 - h) == 5 invariant, exiting during ExecutingResults
+    // AFTER execute_results() allocates Explosion + h hits and calls set_queued_death(),
+    // but BEFORE death_tick transitions `alive` to false, leaves all 4 soldiers alive.
+    // When GSM precedes SoldierManager, shutdown allocates +4 effect_remove_death -> total 5 + h.
+    for hits in 1..=2usize {
+        let mut saw_five_plus_hits = false;
+        let mut saw_one_plus_hits = false;
+        for _ in 0..64 {
+            let mut srv = assemble_test_server();
+            let conn = GraphwarIdMaker::get_unique_id();
+            let (_players, soldiers) = populate_two_players_four_soldiers(&mut srv, conn);
+            let pos = srv
+                .modules
+                .borrow()
+                .get_module::<GraphwarPlanePosManager>()
+                .unwrap();
+            for (i, &sid) in soldiers.iter().enumerate() {
+                pos.borrow_mut().set_position(
+                    sid,
+                    PosDef {
+                        pos_x: -10.0 + (i as f64) * 5.0,
+                        pos_y: 0.0,
+                        radius: 0.5,
+                    },
+                );
+            }
+            let gsm = srv
+                .modules
+                .borrow()
+                .get_module::<GraphwarGameStateManager>()
+                .unwrap();
+            gsm.borrow_mut().start_game();
+            srv.event_handler.process_events();
+
+            let after_start = ids.cursor();
+            let effects = srv
+                .modules
+                .borrow()
+                .get_module::<GraphwarEffectManager>()
+                .unwrap();
+            let life = srv.modules.borrow().get_module::<LifeState>().unwrap();
+            effects
+                .borrow_mut()
+                .add_new_effect((0.0, 0.0), EffectType::Explosion, 100);
+            for &sid in &soldiers[..hits] {
+                effects
+                    .borrow_mut()
+                    .add_new_effect((0.0, 0.0), EffectType::Death, 150);
+                // Queued death scheduled in the future: `alive` remains `true` until tick 150!
+                life.borrow_mut().set_queued_death(sid, 150);
+                assert_eq!(life.borrow().get_alive(sid), Some(true));
+            }
+            srv.event_handler.process_events();
+
+            gsm.borrow_mut().remove_all_players();
+            srv.event_handler.process_events();
+            let total_effects = ids.cursor().wrapping_sub(after_start);
+            let expected_gsm_first = 1 + hits as u32 + 4;
+            let expected_soldier_first = 1 + hits as u32;
+            assert!(
+                total_effects == expected_gsm_first || total_effects == expected_soldier_first,
+                "pre-death hits={hits} produced unexpected effect delta {total_effects}"
+            );
+            if total_effects == expected_gsm_first {
+                saw_five_plus_hits = true;
+            } else {
+                saw_one_plus_hits = true;
+            }
+            if saw_five_plus_hits && saw_one_plus_hits {
+                break;
+            }
+        }
+        assert!(
+            saw_five_plus_hits && saw_one_plus_hits,
+            "expected both HashMap orders for pre-death hits={hits}"
+        );
+    }
+}
+
+#[test]
+fn synchronizing_results_peer_disconnect_executes_results_before_entity_removed() {
+    let ids = IdProbe::install(1);
+    let mut saw_gsm_first = false;
+    let mut saw_soldier_first = false;
+
+    for _ in 0..64 {
+        let mut srv = assemble_test_server();
+        let conn1 = GraphwarIdMaker::get_unique_id();
+        let conn2 = GraphwarIdMaker::get_unique_id();
+        for c in [conn1, conn2] {
+            srv.event_queue
+                .borrow_mut()
+                .add_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent {
+                    connection_id: c,
+                }));
+        }
+        srv.event_handler.process_events();
+
+        let gsm = srv
+            .modules
+            .borrow()
+            .get_module::<GraphwarGameStateManager>()
+            .unwrap();
+        let p1 = gsm.borrow_mut().request_new_player(conn1).unwrap();
+        gsm.borrow_mut().add_soldier_to_player(p1);
+        gsm.borrow_mut().add_soldier_to_player(p1);
+        let p2 = gsm.borrow_mut().request_new_player(conn2).unwrap();
+        gsm.borrow_mut().add_soldier_to_player(p2);
+        gsm.borrow_mut().add_soldier_to_player(p2);
+        srv.event_handler.process_events();
+
+        let soldiers_mod = srv
+            .modules
+            .borrow()
+            .get_module::<gw2_rebuild::graphwar_soldier_manager::SoldierTable>()
+            .unwrap();
+        let p1_soldiers = soldiers_mod.borrow().get_soldiers_from_owner(p1);
+        let p2_soldiers = soldiers_mod.borrow().get_soldiers_from_owner(p2);
+        let pos = srv
+            .modules
+            .borrow()
+            .get_module::<GraphwarPlanePosManager>()
+            .unwrap();
+        // Place opposing soldiers directly across y=0 and y=5 so y="0" hits regardless of shooter.
+        for (i, &sid) in p1_soldiers.iter().enumerate() {
+            pos.borrow_mut().set_position(
+                sid,
+                PosDef {
+                    pos_x: -10.0,
+                    pos_y: (i as f64) * 5.0,
+                    radius: 0.5,
+                },
+            );
+        }
+        for (i, &sid) in p2_soldiers.iter().enumerate() {
+            pos.borrow_mut().set_position(
+                sid,
+                PosDef {
+                    pos_x: 10.0,
+                    pos_y: (i as f64) * 5.0,
+                    radius: 0.5,
+                },
+            );
+        }
+
+        gsm.borrow_mut().start_game();
+        srv.event_handler.process_events();
+        assert_eq!(gsm.borrow().game_state(), GraphwarGameState::WaitingForFunctions);
+
+        // Identify which connection owns the active turn vs the target player being shot at.
+        let turns = srv
+            .modules
+            .borrow()
+            .get_module::<gw2_rebuild::graphwar_turn_manager::TurnManager>()
+            .unwrap();
+        let shooter_sid = turns.borrow().get_current_turn_soldiers()[0];
+        let shooter_player = soldiers_mod.borrow().get_soldier_owner(shooter_sid).unwrap();
+        let (shooter_conn, victim_conn) = if shooter_player == p1 {
+            (conn1, conn2)
+        } else {
+            (conn2, conn1)
+        };
+
+        // Fire horizontal line "0" from shooter -> hits opposing soldier directly across.
+        gsm.borrow_mut().request_update_function(shooter_player, "0");
+        gsm.borrow_mut().request_fire_function(shooter_player);
+        srv.event_handler.process_events();
+        assert_eq!(gsm.borrow().game_state(), GraphwarGameState::SynchronizingResults);
+
+        // Shooter confirms synchronization; only victim_conn remains in sync_waiting.
+        gsm.borrow_mut().set_function_calculated(shooter_conn);
+        srv.event_handler.process_events();
+        assert_eq!(gsm.borrow().game_state(), GraphwarGameState::SynchronizingResults);
+
+        // Capture emitted EffectInfo events in chronological order (probe-isolated outside counter check).
+        let emitted: Rc<RefCell<Vec<(u32, EffectType)>>> = Rc::new(RefCell::new(Vec::new()));
+        let emitted_c = emitted.clone();
+        srv.event_handler.subscribe_to_event(
+            "effect_info_event",
+            Box::new(move |ev| {
+                if let GraphwarEvent::EffectInfo(info) = ev {
+                    emitted_c.borrow_mut().push((info.effect_id, info.effect_type));
+                }
+            }),
+        );
+
+        let before_disconnect = ids.cursor();
+        // Victim disconnects during SynchronizingResults: matches Linux 0x477540 -> 0x47791b -> 0x472470.
+        srv.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::ConnectionRemoved(
+                ge::ConnectionRemovedEvent {
+                    connection_id: victim_conn,
+                    reason: None,
+                },
+            ));
+        srv.event_handler.process_events();
+
+        assert_eq!(gsm.borrow().game_state(), GraphwarGameState::ExecutingResults);
+        let delta = ids.cursor().wrapping_sub(before_disconnect);
+        let evs = emitted.borrow();
+        // execute_results() allocates 1 Explosion + 1 Hit Death synchronously BEFORE EntityRemoved runs.
+        // Because the hit soldier's death is only queued (alive still true), GSM-first also allocates
+        // 2 Death effects on EntityRemoved(victim_player) with strictly higher IDs -> delta == 4.
+        match delta {
+            2 => {
+                assert_eq!(evs.len(), 2);
+                saw_soldier_first = true;
+            }
+            4 => {
+                assert_eq!(evs.len(), 4);
+                assert!(
+                    evs[0].0 < evs[2].0 && evs[1].0 < evs[2].0 && evs[2].0 < evs[3].0,
+                    "execute_results effects must precede EntityRemoved death effects: {:?}",
+                    *evs
+                );
+                assert_eq!(evs[2].1, EffectType::Death);
+                assert_eq!(evs[3].1, EffectType::Death);
+                saw_gsm_first = true;
+            }
+            other => panic!("unexpected SynchronizingResults mid-disconnect delta {other}: {:?}", *evs),
+        }
+        if saw_gsm_first && saw_soldier_first {
+            break;
+        }
+    }
+    assert!(
+        saw_gsm_first && saw_soldier_first,
+        "expected both HashMap orders on SynchronizingResults mid-disconnect"
+    );
+}
+
+#[test]
 fn committed_dual_binary_ledger_satisfies_conservation_and_parity() {
     let raw = include_str!("../fixtures/id_lifetime_ledger.jsonl");
     assert!(!raw.contains("/home/") && !raw.contains(".agent-work"));
@@ -437,15 +673,18 @@ fn committed_dual_binary_ledger_satisfies_conservation_and_parity() {
         .filter(|l| !l.trim().is_empty())
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert_eq!(rows.len(), 67);
+    assert_eq!(rows.len(), 68);
 
     let mut instrumented = 0usize;
     let mut uninstrumented = 0usize;
+    let mut skip_targets = Vec::new();
+    let mut bot451_targets = Vec::new();
     for row in &rows {
         assert_eq!(row["saw_done"], true, "row {}", row["run_id"]);
         if row["instrumented"] == true {
             instrumented += 1;
             assert_eq!(row["conservation_ok"], true, "row {}", row["run_id"]);
+            assert_eq!(row["phase_conservation_ok"], true, "row {}", row["run_id"]);
             assert_eq!(row["backend_sub_count"], 19, "row {}", row["run_id"]);
             let final_id = row["counter_final"].as_u64().unwrap();
             let total = row["total_allocs"].as_u64().unwrap();
@@ -457,12 +696,33 @@ fn committed_dual_binary_ledger_satisfies_conservation_and_parity() {
                 .sum();
             assert_eq!(cat_sum, total);
             assert_eq!(total + 1, final_id);
+            let ws = row["wire_summary"].as_object().unwrap();
+            assert!(ws.contains_key("first_rx_target") && ws.contains_key("first_rx_effect"));
+            if row["group"] == "G2b_same_room_skip" {
+                skip_targets.push(row["target"].as_str().unwrap().to_owned());
+                let sync = row["per_server"]["server#1"]["sync"].as_array().unwrap();
+                assert_eq!(sync.len(), 3, "G2b_same_room_skip must complete all 3 matches");
+            }
+            if row["group"] == "G4c_pin_seedB_1shot_451" {
+                bot451_targets.push(row["target"].as_str().unwrap().to_owned());
+                let m2_s: Vec<u64> = row["per_server"]["server#2"]["soldiers"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.as_u64().unwrap())
+                    .collect();
+                assert_eq!(m2_s, vec![451, 452, 454, 455]);
+            }
         } else {
             uninstrumented += 1;
             assert_eq!(row["replays"].as_array().unwrap().len(), 3);
         }
     }
-    assert_eq!(instrumented, 57);
+    skip_targets.sort();
+    bot451_targets.sort();
+    assert_eq!(skip_targets, vec!["original", "rebuilt"]);
+    assert_eq!(bot451_targets, vec!["original", "rebuilt"]);
+    assert_eq!(instrumented, 58);
     assert_eq!(uninstrumented, 10);
 }
 
