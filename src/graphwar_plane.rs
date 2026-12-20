@@ -619,15 +619,12 @@ mod node_class {
 
             let node = self.to_gd().upcast::<godot::classes::Node>();
             #[cfg(not(feature = "player-build"))]
-            if !node.is_inside_tree() || node.get_owner().is_none() {
+            if !node.is_inside_tree() {
                 return None;
             }
-            let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
-                node.clone(),
-                "GraphwarRootNode",
-            );
+            let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(node, "GraphwarRootNode");
             #[cfg(not(feature = "player-build"))]
-            let root = root.filter(|root| root.is_ancestor_of(&node))?;
+            let root = root?;
             #[cfg(feature = "player-build")]
             let root = root.unwrap();
             let backend = root.bind().get_graphwar_backend();

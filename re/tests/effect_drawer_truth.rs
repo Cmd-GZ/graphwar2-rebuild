@@ -16,6 +16,18 @@ use gw2_rebuild::graphwar_replay_player::NoInjectTarget;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use serde::Deserialize;
 
+#[test]
+fn missing_cached_clock_skips_the_obstacle_borrow() {
+    let client = gw2_rebuild::graphwar_game_client::GraphwarGameClient::new(None, None);
+    let obstacles = client.get_module::<GraphwarObstacleManager>();
+    let mut drawer = EffectRuntime {
+        obstacles: Some(obstacles.clone()),
+        ..Default::default()
+    };
+    let _exclusive = obstacles.borrow_mut();
+    assert_eq!(drawer.on_tick(), None);
+}
+
 #[derive(Deserialize)]
 struct Step {
     session: u32,

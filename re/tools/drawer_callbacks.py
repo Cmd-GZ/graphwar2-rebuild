@@ -33,6 +33,38 @@ PARENTS = {
 }
 
 
+def check_drawer_roots():
+    """Intercept unwrap_failed after the typed root lookup returns None."""
+    from entity_layout_oracle import Layout
+
+    class MissingRoot(Exception):
+        pass
+
+    def unwrap(uc):
+        loc = uc.reg_read(DI)
+        path = g.rd(g.rq(loc), g.rq(loc + 8))
+        raise MissingRoot(path, *struct.unpack('<II', g.rd(loc + 16, 8)))
+
+    for cls, pc, line, col in [
+            (Drawer, 0x4e25b0, 479, 129), (Drawer, 0x4e2f80, 509, 133), (Drawer, 0x4e1520, 530, 125),
+            (PlaneOracle, 0x4b4130, 532, 129), (Layout, 0x4b4b60, 587, 133), (Layout, 0x4b2890, 606, 133)]:
+        g = cls()
+        if cls == PlaneOracle:
+            g.hook(0x4b1800, g.plane_base)
+            g.hook(0x44b3c0, g.cast)
+            g.hook(0x409a10, g.plane_node)
+        g.hook(0x3ab590, lambda uc: g.wq(uc.reg_read(DI), 0))
+        g.hook(g.rq(0x9ba870), unwrap)
+        path = b'src/effect_drawer.rs' if cls == Drawer else b'src/entity_drawer.rs'
+        try:
+            g.invoke(pc, g.scene, xmm=[1./60.], max_steps=2000000)
+        except MissingRoot as error:
+            assert error.args == (path, line, col), error.args
+        else:
+            raise AssertionError(f'{pc:#x} ignored the missing root')
+    print('6 missing drawer roots matched Linux panic locations')
+
+
 def installed(g, key):
     captures = {}
 
@@ -184,6 +216,7 @@ if __name__ == '__main__':
     choice.add_argument('--check', action='store_true')
     parser.add_argument('--history', action='store_true')
     args = parser.parse_args()
+    check_drawer_roots()
     data = render_rows(list(rows()), args.history, events=True).encode()
     if args.write:
         OUT.write_bytes(data)

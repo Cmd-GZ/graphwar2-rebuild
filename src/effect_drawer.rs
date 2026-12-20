@@ -249,7 +249,6 @@ mod node_class {
     use crate::graphwar_backend::GraphwarBackend;
     use godot::classes::{Control, IControl};
     use godot::prelude::*;
-    use rand::Rng;
     use std::{cell::RefCell, rc::Rc};
 
     fn color_of(c: FxColor) -> Color {
@@ -325,17 +324,28 @@ mod node_class {
         /// Spawns ready pending effects, prunes expired groups while unpaused, and queues a redraw.
         fn process(&mut self, delta: f64) {
             let _probe = crate::time_probe::TimeProbe::new("src/effect_drawer.rs:507", false);
-            let backend = self.live_backend();
+            let link = self.live_backend();
+            let backend = link.as_ref().map(|b| b.borrow());
             #[cfg(not(feature = "player-build"))]
-            {
-                self.diag_inc_process_calls();
-                if backend.is_none() {
-                    self.step(delta);
-                }
-            }
+            self.diag_inc_process_calls();
             #[cfg(feature = "player-build")]
             let _ = delta;
-            self.process_groups(backend.as_ref());
+            if let Some(ref backend) = backend {
+                self.runtime.process(
+                    &mut self.pending_effects,
+                    backend.client.as_ref(),
+                    rand::random::<f64>,
+                );
+            } else {
+                #[cfg(not(feature = "player-build"))]
+                {
+                    self.step(delta);
+                    let now = self.now_tick() as u32;
+                    self.runtime
+                        .groups
+                        .retain(|_, group| group.is_retained_at(now));
+                }
+            }
             #[cfg(not(feature = "player-build"))]
             {
                 let started = self.diag_advance_scheduled(self.now_tick() as u32);
@@ -463,36 +473,18 @@ mod node_class {
             use crate::graphwar_root_node::GraphwarRootNode;
 
             let node = self.to_gd().upcast::<godot::classes::Node>();
+            #[cfg(not(feature = "player-build"))]
             if !node.is_inside_tree() {
                 return None;
             }
-            // Standalone preview boards lack a scene owner and keep using a manual clock.
-            node.get_parent()?.get_owner()?;
-            let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
-                node.clone(),
-                "GraphwarRootNode",
-            )
-            .filter(|root| root.is_ancestor_of(&node))?;
+            let root =
+                GraphwarNodes::get_node_by_name::<GraphwarRootNode>(node, "GraphwarRootNode");
+            #[cfg(not(feature = "player-build"))]
+            let root = root?;
+            #[cfg(feature = "player-build")]
+            let root = root.unwrap();
             let backend = root.bind().get_graphwar_backend();
             Some(backend)
-        }
-
-        fn process_groups(&mut self, backend: Option<&Rc<RefCell<GraphwarBackend>>>) {
-            if let Some(backend) = backend {
-                let backend = backend.borrow();
-                let client = backend.client.as_ref();
-                let mut rng = rand::thread_rng();
-                self.runtime
-                    .process(&mut self.pending_effects, client, || rng.gen::<f64>());
-                return;
-            }
-            #[cfg(not(feature = "player-build"))]
-            {
-                let now = self.now_tick() as u32;
-                self.runtime
-                    .groups
-                    .retain(|_, group| group.is_retained_at(now));
-            }
         }
     }
 
@@ -969,8 +961,11 @@ pub mod runtime {
 
         /// Steps all active particle groups using the cached obstacle manager and clock.
         pub fn on_tick(&mut self) -> Option<usize> {
-            let obstacles = self.obstacles.as_ref()?.borrow();
-            let now = self.now()?;
+            let obstacles = self.obstacles.as_ref()?;
+            let clock = self.clock.as_ref()?;
+            let obstacles = obstacles.borrow();
+            let clock = clock.borrow();
+            let now = clock.current_tick();
             for group in self.groups.values_mut() {
                 super::EffectDrawer::step_effect(group, &obstacles, now, TICK_DELTA_SECONDS);
             }

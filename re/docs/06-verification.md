@@ -5186,3 +5186,37 @@ unshare --user --map-root-user --net bash -ec '
   done
 '
 ```
+
+## 177. 动态棋盘的根节点与粒子步进
+
+〔观测〕[查找失败对照](../tools/drawer_callbacks.py)让 Linux 2.0.60 的类型查找 `0x3ab590` 返回空，在 `0x9ba870` 所指的错误处理入口读取实际 `panic::Location`。实体层和特效层的三个入口都要求能找到根节点。棋盘有单独的[缺根检查](../tools/plane_oracle.py)，其 `process` 只有在有待更新区域时才执行查找。
+
+| 源文件 | `ready` | `process` | `draw` |
+|---|---|---|---|
+| `effect_drawer.rs` | `0x4e25b0 → 479:129` | `0x4e2f80 → 509:133` | `0x4e1520 → 530:125` |
+| `entity_drawer.rs` | `0x4b4130 → 532:129` | `0x4b4b60 → 587:133` | `0x4b2890 → 606:133` |
+| `graphwar_plane.rs` | `0x4b7a70 → 218:129` | `0x4b83f0 → 254:133` | `0x4b5df0 → 274:129` |
+
+〔观测〕回放 `1782640359` 载入前动态添加两块 `owner == null` 的棋盘，分别挂在主场景内、与主场景同级的分支中。原版三块棋盘均能显示皮肤、脸、帽子和靶子，切换检查点后都仅隐藏靶子。比较每块棋盘的贴图名和自身可见性，忽略哈希表顺序。`945e5a45` 开发版和玩家版两块新增棋盘都缺全部四层。移除场景所有者与祖先过滤后，两版均通过[对照](../tools/replay_scene.py)。开发版仍允许没有游戏根节点的独立控件测试。
+
+〔逐位〕[清场测试](../tools/plane_state_oracle.py)在 Linux `0x4bded0` 和 Android `0x4c3408` 连续两次清场。五种输入的 20 行中，特效层头 48 字节和偏移 96 起的检查范围均保留，待处理向量仍为 `[91, 2, 91, 0xffffffff]`。〔观测〕清场重建的是活跃组表。`client/tools/drawer_subscriptions_check.gd` 同时检查了带待处理编号回退的情形。
+
+〔观测〕[原版步进](../tools/effect_drawer_oracle.py)的 75 步中，`0x4e2a30` 先检查缓存的障碍表和时钟是否都在，再依次借用。故意置空时钟并把障碍表标为已独占时正常跳过。在 `0x4e2b63` 的 47 次调用中，两者共享计数均为 1，障碍表地址和刻数均对应缓存，其中 2 次发生于更换客户端后、刷新缓存前。另 15 次步进来自建组时追赶进度。`0x4e35ec` 的 28 次重绘请求都持有后端共享借用，含 4 次无客户端的调用。到 `0x4e3600` 均已释放。
+
+〔观测〕Linux `0x9bb290 → 0x750180` 取得线程随机源。以爆炸为例，`0x4ea770/0x4ea7ae` 分别取得句柄，`0x4ea77d/0x4ea7bb` 各取一个随机字，`0x4ea7a0/0x4ea7de` 各释放一次。固定输入下 15 次构造共 3,296 个随机字，每次取句柄前引用数 8、读字时 9，每步结束回到 8。8 是模拟器夹具设定的基数。
+
+〔观测〕[实机调用对照](../tools/effect_process_scene.py)在单个回放中依次加入爆炸、死亡、火花、灰烬。原版及本次两种带符号构建的构造函数分别取得 160、192、384、192 次线程随机源，当前帧其余处理没有再取。`945e5a45` 开发版每帧取得一次，构造时均复用。旧版在请求重绘和逐组步进时分别提前释放了后端与时钟。新检查核对重绘时和每帧结束时的后端借用、步进时的障碍表与时钟借用、障碍表地址和传入的刻数。实际步进次数随帧调度变化，未把总数写成常量。〔未知〕未受控对局的随机数序列。
+
+```bash
+P=.reference/venv/bin/python
+for x in drawer_callbacks plane_oracle plane_state_oracle effect_drawer_oracle; do "$P" "re/tools/$x.py" --check; done
+cargo test --offline --test effect_drawer_truth
+unshare --user --map-root-user --net bash -ec '
+  ip link set lo up
+  P=.reference/venv/bin/python
+  "$P" re/tools/effect_process_scene.py --check
+  for c in client .gw2-build/client; do
+    "$P" re/tools/replay_scene.py --check --check-roots --client "$c"
+  done
+'
+```

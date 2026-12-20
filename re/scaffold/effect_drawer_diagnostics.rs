@@ -275,10 +275,9 @@ impl EffectDrawer {
             id
         });
         let tick = self.now_tick() as u32;
-        let mut rng = rand::thread_rng();
         self.runtime.groups.insert(
             id,
-            EffectGroup::new(Vec2D::new(x, y), kind, tick, || rng.gen::<f64>()),
+            EffectGroup::new(Vec2D::new(x, y), kind, tick, rand::random::<f64>),
         );
         self.base_mut().queue_redraw();
         i64::from(id)
@@ -555,7 +554,7 @@ impl EffectDrawer {
             }
         });
         if self.live_backend().is_none() {
-            self.process_groups(None);
+            self.runtime.groups.retain(|_, group| group.is_retained_at(now));
         }
         let local_len = EFFECT_DIAG.with(|map| {
             map.borrow()

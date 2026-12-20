@@ -206,6 +206,71 @@ def rows(data, factory=Drawer):
             yield dict(session=session, **row)
 
 
+class CheckedDrawer(Drawer):
+    """Observe the cached Rc guards independently of the serialized state."""
+
+    def __init__(self):
+        super().__init__()
+        self.counts = {'rng': 0, 'step': 0, 'stale': 0, 'redraw': 0}
+        for pc in (0x4e2b63, 0x4e2bb4, 0x4e35ec, 0x4e3600, 0x47f700, self.rq(0x9bb290)):
+            self.trace(pc, self.observe_guard)
+
+    def observe_guard(self, uc, pc):
+        if pc == self.rq(0x9bb290):
+            assert self.frame_ops is not None and self.rq(self.rng) == 8
+            self.counts['rng'] += 1
+            return
+        if pc == 0x47f700:
+            assert self.rq(self.rng) == 9 and uc.reg_read(DI) == self.rng + 16
+            return
+
+        obstacles, clock = (self.rq(self.scene + off) for off in (96, 104))
+        if pc == 0x4e2b63:
+            assert uc.reg_read(SI) == obstacles + 24
+            assert uc.reg_read(DX) == self.u32(clock + 88)
+            self.counts['step'] += 1
+            self.counts['stale'] += (obstacles, clock) != self.pairs[-1]
+        elif pc == 0x4e35ec:
+            self.counts['redraw'] += 1
+        for rc in (obstacles, clock):
+            if rc:
+                assert self.rq(rc + 16) == int(pc == 0x4e2b63)
+        assert self.rq(self.backend - 8) == int(pc == 0x4e35ec)
+
+
+def check_cache_gate():
+    """An absent clock bypasses even a conflicting obstacle guard."""
+    p = Drawer()
+    p.run('ready')
+    p.run('open')
+    p.run('frame')
+    dummy = p.rc(32)
+    p.wq(dummy + 16, MASK)
+    p.wq(p.scene + 96, dummy)
+    p.wq(p.scene + 104, 0)
+    p.visits.clear()
+    p.advance()
+    assert p.visits.count(0x4e2a30) == 1 and p.rq(dummy + 16) == MASK
+
+
+def checked_rows(data):
+    drawers = []
+
+    def factory():
+        drawers.append(CheckedDrawer())
+        return drawers[-1]
+
+    results = list(rows(data, factory))
+    for d in drawers:
+        assert d.counts['rng'] == d.draws
+        assert d.counts['redraw'] == d.redraw
+    counts = {key: sum(d.counts[key] for d in drawers) for key in drawers[0].counts}
+    assert counts == dict(rng=3296, step=47, stale=2, redraw=28), counts
+    print('cached guards and random handles', counts)
+    check_cache_gate()
+    return results
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -214,7 +279,7 @@ if __name__ == '__main__':
     parser.add_argument('--particle-bytes', type=Path)
     args = parser.parse_args()
     data = bytearray()
-    results = list(rows(data))
+    results = checked_rows(data)
     jsonl(OUT, results, args.write)
     if args.particle_bytes:
         args.particle_bytes.write_bytes(data)

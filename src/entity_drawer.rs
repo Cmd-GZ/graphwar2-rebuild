@@ -918,12 +918,14 @@ mod node_class {
             use crate::graphwar_nodes::GraphwarNodes;
 
             let node = self.to_gd().upcast::<godot::classes::Node>();
+            #[cfg(not(feature = "player-build"))]
             if !node.is_inside_tree() {
                 return None;
             }
-            node.get_parent()?.get_owner()?;
-            GraphwarNodes::get_node_by_name::<GraphwarRootNode>(node.clone(), "GraphwarRootNode")
-                .filter(|root| root.is_ancestor_of(&node))
+            let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(node, "GraphwarRootNode");
+            #[cfg(feature = "player-build")]
+            let root = Some(root.unwrap());
+            root
         }
 
         fn live_backend(&self) -> Option<Rc<RefCell<crate::graphwar_backend::GraphwarBackend>>> {

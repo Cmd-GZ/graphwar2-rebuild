@@ -244,16 +244,60 @@ def check_life(work, original, rebuilt):
         print(f'LifeInfo {variant}: layer creation order and both visibility checkpoints matched')
 
 
+DETACHED = r'''    var extra = []
+    for parent_node in [scene, root]:
+        var branch = Control.new()
+        parent_node.add_child(branch)
+        var board = ClassDB.instantiate("GraphwarPlane")
+        branch.add_child(board)
+        board.size = Vector2(720, 380)
+        extra.append(board)
+    var boards = [play.find_child("GraphwarPlane", true, false)] + extra
+'''
+BOARDS = r'''    for k in 2:
+        if k == 1: press(play, "⏭")
+        for i in 24: await process_frame
+        for board in boards:
+            var layers = {}
+            var drawer = board.find_children("*", "EntityDrawer", true, false)[0]
+            for ch in drawer.get_children():
+                if ch is Sprite2D:
+                    var key = ch.texture.resource_path.get_file().get_basename()
+                    if layers.has(key): push_error("Duplicate layer " + key)
+                    layers[key] = ch.visible
+            print("ROW ", JSON.stringify([k, board.owner != null, scene.is_ancestor_of(board), layers]))
+    # Keep the three boards alive until their shared backend stops.
+    extra[1].get_parent().reparent(scene)
+'''
+
+
+def check_roots(work, original, rebuilt):
+    """Add one ownerless plane under the main scene and one under its parent."""
+    (work / 'buttons.gd').write_text(OPEN + DETACHED + PLAY + BOARDS + CLOSE)
+    expected = []
+    for step in (0, 1):
+        layers = dict(yellow=True, regular_eyes=True, soldier_helmet=True, target=not step)
+        for owned, descendant in [(True, True), (False, True), (False, False)]:
+            expected.append([step, owned, descendant, layers])
+    for side, program in [('original', original), ('rebuilt', rebuilt)]:
+        observed = capture(work, program, f'{side}-roots', SNAPSHOT / CASES[0], fps=60)
+        assert observed == expected, (side, observed, expected)
+        print(f'{side}: three planes, four layers, two visibility checkpoints matched')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--client', type=Path, default=REPO_ROOT / 'client')
     parser.add_argument('--check', action='store_true', required=True)
+    parser.add_argument('--check-roots', action='store_true', help='also add two ownerless planes')
     parser.add_argument('--check-life', action='store_true', help='also isolate the LifeInfo visibility gate')
     parser.add_argument('--check-lines', action='store_true', help='inspect the first two Line2D frames')
     parser.add_argument('--check-teardown', action='store_true',
                         help='Repeat 1782640520 at four frame caps and check stream release')
     args = parser.parse_args()
     with pair(args.client) as (work, original, rebuilt):
+        if args.check_roots:
+            check_roots(work, original, rebuilt)
         if args.check_life:
             check_life(work, original, rebuilt)
         if args.check_lines:
