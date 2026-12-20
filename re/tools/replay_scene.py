@@ -11,7 +11,7 @@ from godot_pair import ROOT, REPO_ROOT, isolated_home, pair
 SNAPSHOT = REPO_ROOT / '.reference/replays/gw2-replays-snapshot/replays'
 CASES = ('1782640359', '1782640520', '1782640836')
 
-OPEN = r'''extends SceneTree
+LOBBY = r'''extends SceneTree
 var scene
 var play
 
@@ -38,8 +38,10 @@ func snap(key):
     var button = play.find_child("PlayPauseButton", true, false)
     var icon = button.icon.resource_path.get_file().get_basename() if button.icon else ""
     var plane = play.find_child("GraphwarPlane", true, false)
+    var fire = play.find_child("FireButton", true, false)
     print("ROW ", JSON.stringify([key, play.visible, timer.text, field.text, field.editable,
-        button.is_visible_in_tree(), icon, plane.get_child_count()]))
+        button.is_visible_in_tree(), icon, plane.get_child_count(), AudioServer.is_bus_mute(0),
+        fire.visible, fire.is_visible_in_tree(), fire.disabled]))
 
 func start():
     # The two packs can have different headless viewport defaults.
@@ -57,7 +59,12 @@ func start():
     for i in 6: await process_frame
     press(scene, "replay")
     for i in 15: await process_frame
-    if rows.get_child_count() != 1 or root.get_visible_rect().size != Vector2(1920, 1080):
+    if root.get_visible_rect().size != Vector2(1920, 1080):
+        quit(3)
+        return
+'''
+
+OPEN = LOBBY + r'''    if rows.get_child_count() != 1:
         quit(3)
         return
 '''
@@ -205,6 +212,8 @@ def observe(work, program, name, case, fps=120):
     rows = capture(work, program, name, SNAPSHOT / case, fps)
     assert len(rows) == 15 and all(r[1] and not r[4] and r[5] for r in rows), (name, case, rows)
     assert [r[6] for r in rows[7:11]] == ['play_option', 'pause_option', 'pause_option', 'play_option']
+    assert [r[8] for r in rows] == [False] * 10 + [True] * 5, (name, case, rows)
+    assert all(r[9:] == [True, False, False] for r in rows), (name, case, rows)
     if case == '1782640836':
         assert rows[0][3] == rows[6][3] == '-11.54' and rows[4][3] != rows[0][3]
     if case == '1782640520':

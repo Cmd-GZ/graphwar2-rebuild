@@ -3538,7 +3538,8 @@ func _test_replay_player() -> void:
 	_expect(input != null and input.text == "x+2sin(20x)",
 		"回放模式不接管键盘输入（函数框仍是录下来的 '%s'）" % (input.text if input != null else "<null>"))
 	var fire_button := _find_button(play, "FireButton")
-	_expect(fire_button != null and fire_button.disabled, "回放模式下 Fire 按钮被显式禁用")
+	_expect(fire_button != null and fire_button.visible and not fire_button.is_visible_in_tree()
+		and not fire_button.disabled, "回放模式隐藏 Fire 所在区域，按钮自身保持可用")
 	var fired_in_replay := bool(native_root.call("live_fire_current"))
 	_expect(not fired_in_replay, "回放模式下开火请求被拒绝")
 

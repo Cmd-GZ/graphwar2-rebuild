@@ -1197,20 +1197,17 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 - **结论**：按真帧与 `0x4c6f40` 的读法，回放屏控制器**不做时钟**（纯 UI，§65）⇒ `load()` 之后的时间推进由驱动层负责，界面只画。**档位**：观测。
 
-## 62. 客户端侧接线：回放屏载入即暂停 + 回放版式 + 底部只读函数框
+## 62. 回放的第一次暂停
 
-- **结论**：`_begin_replay()` **不 `play()`** —— 时钟放到"载入态"，曲线按 tick 揭示（`(fractional_tick − active_tick) × 30`，§69）；`_set_replay_layout(on)` 是一块开关，全部按 `play_screen.tscn` 的**静态结构**摆（不靠代码手算）。
-- **结论**：`GwFunctionInput.read_only` = 按"不可编辑"画（颜色 + 底色 + 光标），不是简单 `editable=false`。
-- **证据**：`client/src/screens/play_screen.gd` / `client/src/play/function_input.gd`；`re/tools/frame_capture.py --flow replay --seed-replays`（缺 seed 会给出假 0 px）。
-- **档位**：观测（版式对真帧）。
+〔观测〕点击回放后，`GraphwarBackend::start_client_to_replay` 把播放器推进到下一个检查点并暂停。根节点切换按钮版式，再走一次常规帧，按该帧的游戏状态决定页面。干净配置下此时 Master 仍开着。手动播放和暂停才根据切换后的状态写隐藏静音位。复跑见[启动过程](06-verification.md#168-点击回放后由谁决定切屏)和[全库对照](06-verification.md#169-初次暂停静音与整库回放入口)。
 
-### 62.2 `_set_replay_layout(on)`：一块开关，按 `play_screen.tscn` 的静态结构摆
+### 62.2 回放版式
 
-- 见 §86.3：**只动 5 个节点的 `visible`**（`LeftButtonGrid`/`RightButtonGrid`/`FireContainer` = false，`LeftReplaysButtonsGrid`/`RightReplaysButtonsGrid` = true），不要在 `RightControls` 上加"留行高"补丁（会压 48 px）。
+〔观测〕`LivePlayScreenControl` 写五个节点的可见性（§86）。其中 `FireContainer` 被隐藏，子按钮仍是本地可见且未禁用。两者同样能让使用者看不到发射键，但对应不同的控件属性。
 
-### 62.3 `GwFunctionInput.read_only`：只读态按"不可编辑"画
+### 62.3 只读函数框
 
-- 颜色 + 底色 + 光标三件按 `LineEdit` 的样式盒画（`client/src/play/function_input.gd`），不是禁用控件。
+〔观测〕回放旁观时 `GraphwarFunctionInput` 设 `editable=false`。同时行动时，输入框显示的函数可随本回合士兵的遍历次序变化。单一候选的录制可直接逐字核对，多候选需要单独检查归属。
 
 ## 63. 回放列表（S2）行结构按原版重做：五段
 
@@ -1234,7 +1231,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 ## 65. 回放列表与播放时钟
 
 - 〔观测〕主线程 `0x4c6b40` 建通道并返回控制器和接收端。`0x4c6cc0` 释放旧行并清空待处理队列，按目录逆序排入文件名。`0x4c6f40` 每帧取一份，扫描六类元数据，按对局名与重复文件名过滤。时间按钮的文字为空时才设图标。如有回合上限，再清图标写数字。完整字段、受控目录和 401 份回放见[验证 §32](06-verification.md#32-回放列表与点击回读)。
-- 〔观测〕按钮 `0x4c69a0` 点击时新建读取器重读文件，发送空表也会启动。根节点 `0x3a6dd8` 逐项接收，每次调用 `0x514f20`，随后执行后端和列表处理。复原端保留调试目录和路径报告。
+- 〔观测〕按钮 `0x4c69a0` 点击时新建读取器重读文件，发送空表也会启动。根节点 `0x3a6dd8` 逐项接收，每次调用 `0x514f20` 再切换按钮。队列取尽后按后端、对局面板、回放列表和音频的顺序处理，见 §62。复原端保留调试目录和路径报告。
 - **结论**：原版播放时基 = `GraphwarTickHandler` 墙钟（`Instant::now()`）驱动的定步，`delta` **从不被读**；一 tick = **`16_666_666 ns`**（与我方 `TICK_PERIOD_NS` 一致）。
 - **证据**：Linux `0x4c6b40`/`0x4c6cc0`/`0x4c6f40`/`0x4c69a0`、Win `0x180175db0`/`0x180175f30`/`0x180176190`、arm64 `0x4cadfc`/`0x4caeec`/`0x4cb138` 三平台核对；`0x4b5df0` 侧 `get_fractional_tick 0x519530` 喂点。
 - **档位**：逐位 / 观测（主线程每帧 1 条列表加载器、无时钟、定步形状）。
@@ -1512,9 +1509,11 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 - **档位**：逐位（5 条 `set_visible` 与名字表）/ 观测（48 px 的真帧量测）。
 - **教训**：`_scaffold` 式补丁在装上真 `.tscn` 之后都要重审一遍（补丁往往是在替一个本该由原版脚本做的决定）。
 
-### 86.3 现在的写法（`client/src/screens/play_screen.gd::_set_replay_layout()`）
+### 86.3 当前宿主与历史截图
 
-- **〔Wave 3 Batch 3B 已切换〕**：5 节点回放版式与 `TimerLabel` / `ViewFunctionsLabel` / `PlayPauseButton` / `YButton` 均已迁入挂载于 `GraphwarRootNode` 的活体 Rust `GodotPlayScreenHost`（`src/graphwar_play_screen_control.rs`），`play_screen.gd` 仅委托 `/root/GraphwarRootNode`；只写那 5 个节点的 `visible`（含 `FireContainer`），Xvfb 1920×1160 `--flow replay --seed-replays` 实测 `replay_play` / `replay_end` 保持 `856 px (0.0384%)` 冻结基线且顶/底/回放栏 `0 px` 差。量版式用**真窗口** + `GW2_REPLAY_LAYOUT_DUMP=1`（headless 量不到）。
+〔观测〕[对局控制器](../../src/graphwar_play_screen_control.rs)的 `LivePlayScreenControl` 直接处理回放版式、计时、函数列表与暂停图标。旧 `play_screen.gd` 已移除。[回放检查](../tools/replay_scene.py)核对按钮本身和祖先的显隐，运行时属性可在无窗口环境读取。
+
+〔观测〕Wave 3 Batch 3B 当时以 Xvfb 1920×1160 和 `--flow replay --seed-replays` 测得 `replay_play` 与 `replay_end` 各差 856 px，顶、底、回放栏差 0 px。该数字只描述当时的截图。重新量像素需用窗口和相同回放。
 
 ## 87. 准备圈、阵亡显示和场景清理
 

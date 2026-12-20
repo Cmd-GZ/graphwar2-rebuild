@@ -2158,7 +2158,7 @@ Linux `0x4d3180` 在 `0x4d33a8 / 0x4d3419` 获取玩家与队伍管理器。先�
 
 〔观测〕Linux 回放页 `process` 的展开信息覆盖 `[0x4c6f40,0x4c918b)`，共 8779 字节。`0x4c7c63` 分配 40 字节，`0x4c7cce` 安装 `0x95f150`。按钮实际收到表的 `+24` 消费入口 `0x4d9140`，`0x4d9147` 转调 `+32` 点击体 `0x4c69a0`。每次点击都重读目录和文件，`0x4c6a01` 发送事件向量。Android `0x4cac88` 与 Mac 具名点击体均指向 `GraphwarReplayScreenControl::update_replay_list` 的闭包。〔推断〕复原端把弹出文件名后的建行步骤放入这个父方法。未能从已内联的调用区间确定原始源文件中的精确起止行。
 
-[槽表](../fixtures/replay_callback.tsv)固定 2.0.60。两种 Mac 架构上，2.0.53、54 的点击体捕获区 48 字节，重读后借用根节点并调用 `process_replay_button_pressed`。2.0.57、60 捕获区 40 字节，改为 `Sender::send`。历史版本只用于辨别差异。
+[槽表](../fixtures/replay_callback.tsv)固定 2.0.60。两种 Mac 架构上，2.0.53、54 的点击体捕获区 48 字节，重读后借用根节点并调用 `process_replay_button_pressed`。2.0.57、60 捕获区 40 字节，改为 `Sender::send`。历史版本只用于辨别差异。消费和切屏顺序见[点击回放后由谁决定切屏](#168-点击回放后由谁决定切屏)。
 
 Linux 在 527 表外补记 `new` 和 `update` 的入口 `0x4c6b40 / 0x4c6cc0`。另将点击体和消费入口由邻居传播改为闭包及适配入口，两者不计入实现入口数。F1 与 Android 源码组分母均不变。
 
@@ -4888,4 +4888,76 @@ P=.reference/venv/bin/python
 "$P" re/tools/server_delivery_oracle.py --check
 cargo test --offline --test remote_dispatch_truth --test remote_manager_wiring --test remote_output_truth
 "$P" re/tools/server_delivery_trace.py --check
+```
+
+## 168. 点击回放后由谁决定切屏
+
+〔观测〕[回放按钮](../tools/replay_start_scene.py)用 2.0.60 的列表行点击发出事件，按帧记录根节点、后端、面板和音频。点击时仍是列表。一次启动准备好播放器和按钮，接下来的常规帧才根据客户机状态切屏。修复前的 `270a03e1` 会提前进入对局、清图并多做一轮同步。
+
+**启动和第一帧**
+
+- 〔观测〕Linux `GraphwarRootNode::process`（`0x3a5760`）先逐条取 `+0x90` 的命令（`0x3a6d50 → 0x3faf60`），在取下一条前处理（`0x3a6d7d → 0x3b0830`）。再逐条取 `+0xa0` 的已读回放（`0x3a6dd8 → 0x3fa4a0`）。每取到一份，以独占借用调用后端 `start_client_to_replay`（`0x3a6e3d` 经 `0x9ba948 → 0x514f20`），释放后对存在的对局面板调用 `enable_replay_buttons`（`0x3a6e69 → 0x3d9b50`），再取下一份。
+- 〔观测〕`0x514f6f` 经 `0x9bc458` 建客户端，`0x514f9a → 0x3d6d70` 建播放器。依次替换旧客户端和旧播放器（旧值析构 `0x5215a0 / 0x521930`），在 `0x51503c → 0x514d80` 重新订阅。两者具备才在 `0x515052 → 0x3d68b0` 前进到下一个检查点。复原端移除了仅为测试返回的启动步骤表，改查旧模块能否升级弱引用、订阅和实际时钟。
+- 〔观测〕首帧和后续帧依次进入 `0x515dc0` 后端、`0x3dcbb0` 对局面板、`0x4c6f40` 回放列表、`0x4bfe10` 音频（调用点 `0x3a6a4e / 0x3a6aaf / 0x3a6b0b / 0x3a6b67`）。随后读取新旧状态并走第 162 节的切屏分支。后端自身执行时独占，对局面板和音频执行时共享，列表执行时空闲。
+- 〔推断〕为根节点内的消费逻辑采用 `process_replay_button_pressed` 这个名字。第 75 节中的 Mac 2.0.53、54 有独立符号，但它们由旧点击体直接调用。2.0.57、60 已改发通道。不能从旧版推得 2.0.60 还保留同名独立函数，不增加指认数。
+
+**进入状态的区别**
+
+〔观测〕合成回放在 tick 10 给 `GameNameInfo`，从 11 起逐 tick 给状态。每个单状态一次，再测执行后结束、等待后结束同帧双击、执行同帧双击，共 11 组。每组观察按下当下和随后九次帧信号，原版和开发版另各取连续三次根节点处理。双击各启动两次，共用一次常规帧。执行后结束先停在执行检查点，等待后结束停在末条。
+
+| 首帧处理所得状态 | 从列表进入时观察到的页面和副作用 |
+|---|---|
+| `Connecting` | 列表仍在，连接弹窗可见 |
+| `Setup` | 进入 `PlayScreen`，随后清图 |
+| `WaitingForFunctions` 到 `ExecutingResults` | 进入 `PlayScreen` |
+| `EndingGame` | 保留列表和客户端 |
+| `Disconnected` | 保留列表，客户端槽已空。帧末前态为 7，下次处理后为空 |
+
+〔观测〕[探针](../tools/replay_start_scene.py)在自启子进程中读取原版入口与开发版调试符号，比较顺序、模式、前态、借用和客户端是否存在。断线析构按帧边界比较，原版有内联。无前态用各自菜单初值辨认（原版 8，本次开发版 255）。控件之间的显隐通知只比带次数的集合。玩家版仅核对场景和总线结果。〔未知〕内存布局不由这组调用证明，相同结果也不能证明析构代码逐条一致。
+
+〔观测〕同一个短回放在旧版 `remote_output_scene.py` 默认小窗口下加载超时，调试栈见棋盘调整尺寸。用桌面尺寸仍可见提前切屏。修复后两种构建通过未改动的短回放输出与四种断线原因检查。〔未知〕尚无证据把所有小窗口卡顿归到这条路径。
+
+**复跑**（场景工具在只有回环接口的网络空间内运行，开发库带调试符号）
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/replay_callback.py --history --check
+"$P" re/tools/backend_subscription_oracle.py --check
+"$P" re/tools/match_screen.py --history --check
+"$P" re/tools/replay_start_scene.py --check --trace-debug
+"$P" re/tools/replay_start_scene.py --check --client .gw2-build/client
+"$P" re/tools/remote_output_scene.py --check
+"$P" re/tools/remote_output_scene.py --check --client .gw2-build/client
+```
+
+## 169. 初次暂停、静音与整库回放入口
+
+**两个彼此独立的开关**
+
+〔观测〕原版启动时到达检查点并暂停，干净配置下 `Master` 仍开着。再次按播放、暂停，看到的静音位依次为 0、1。Linux `0x3b1535` 限定模式 4。`0x3b157c → 0x3d6080` 在可变后端借用内切换时钟，`0x3b1588` 释放。随后独占音频（`0x3b15a7`），共享后端（`0x3b15d3`），查询 `is_paused`（`0x3b15f7 → 0x3d7630`），调用一次 `set_hidden_muted`（`0x3b1603 → 0x4bf000`），依次释放（`0x3b1608 / 0x3b160c`）。用户静音位仍参与或运算。第 168 节的单击执行组跟踪了这两次按钮操作。
+
+〔观测〕[逐帧检查](../tools/replay_scene.py)在 `1782640359`、`1782640520`、`1782640836` 上各采 15 次。打开、前跳两次、后跳一次、播放、暂停、后跳、前跳。原版静音位串均为 `000000000011111`，旧开发版和玩家版均为 `111111110011111`。修复后与原版一致。回放版式隐藏 `FireContainer`，其子按钮本地可见、树内不可见、`disabled=false`。旧版多写了一次禁用。开发版自检另查 `live_fire_current` 在回放中返回假。这个辅助调用不能证明向隐藏按钮手动发信号的结果。〔未知〕总线状态不能说明每一刻都有音频输出，未比较设备录音。
+
+**每个文件独立启动**
+
+〔观测〕[全库工具](../tools/replay_openings.py)先核对冻结清单，每个文件、每种构建新建用户目录和进程。按回放按钮，等 15 帧，无行再等 15 帧。有行则检查可点击，发 `pressed`，记录当下和随后第 1、9 帧的页面与静音。第 10 帧若在棋盘，再比较精灵总数与可见数、计时文字、输入和发射、播放按钮。取的是 Godot 节点属性。
+
+| 原版入口 | 份数 | 修复前玩家版 `270a03e1` 的差异 |
+|---|---:|---|
+| 无可点条目 | 11 | 同样无行。2 份空记录，9 份缺对局名事件 |
+| 有条目，点击后仍在列表 | 14 | 进入棋盘并静音 |
+| 有条目，点击后进入棋盘 | 376 | 静音且发射按钮被禁用 |
+
+〔观测〕修复后两个构建均符合三组观测。376 份棋盘均为只读、显示播放图标。首次独立采样中，两种复原构建与原版分别有 38、44 份输入文本不同。逐份检查发现全部属于多候选。`1782642582`、`1782642880` 分别用原版与开发版各重开 12 次，各端都能看到 2、3 种文本，单候选对照 `1782640836` 均只有 1 种。
+
+〔观测〕Linux 原版 `GraphwarFunctionInput::process` 在 `0x4fd7ff → 0x463460` 取本回合士兵，查到主人时在 `0x4fd974 / 0x4fd97c` 覆写当前选择。旁观回放没有本地真人优先命中，遍历次序会影响最后的选择。〔推断〕候选按第一检查点和同刻开始处理的连续文件前缀计算，按 `TurnModeInfo` 区分顺序和同时行动，按 `TurnInfo`、`SoldierInfo`、`EntityRemoved` 筛选，使用 `FunctionInfo.function` 原文。297 份只有一种可显示文本，其余 79 份各有 2、3、4、5、8 种（分别为 60、11、3、1、4 份）。各端单独检查文本 SHA-256 属于该集合，其余字段逐项比较。〔未知〕不能由集合相同推得两次进程选择同一士兵、各候选等概率或整局重放相同。
+
+**复跑**（只有回环的环境，`--case` 可重复传入以缩小范围）
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/replay_openings.py --check --jobs 4 --client client --client .gw2-build/client
+"$P" re/tools/replay_scene.py --check --check-life --check-lines
+"$P" re/tools/replay_scene.py --check --check-life --check-lines --client .gw2-build/client
+"$P" re/tools/dual_end_replay_truth.py --headless --no-build --client .gw2-build/client
 ```

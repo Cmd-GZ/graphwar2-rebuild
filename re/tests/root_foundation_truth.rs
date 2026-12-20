@@ -520,8 +520,8 @@ impl CommandBusHost for BusRecorder {
         self.replay_paused = !self.replay_paused;
         self.ops.push("replay_toggle_pause".into());
     }
-    fn on_replay_is_paused(&self) -> bool {
-        self.replay_paused
+    fn on_update_replay_mute(&mut self) {
+        self.on_set_hidden_muted(self.replay_paused);
     }
     fn on_replay_next_checkpoint(&mut self) {
         self.ops.push("replay_next".into());

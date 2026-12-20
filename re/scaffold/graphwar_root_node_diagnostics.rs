@@ -8,7 +8,7 @@ use crate::graphwar_audio_control::{GraphwarAudioControl, SoundSlot, HUM_BUFFER_
 use crate::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
 use crate::graphwar_function_manager::GraphwarFunctionManager;
 use crate::graphwar_game_client::live_runtime::{
-    active_local_human_turn_from, entities_snapshot_from, flush_receive_summary,
+    active_local_human_turn_from, entities_snapshot_from, flush_receive_summary, team_overview_from,
     fractional_tick_from, observe_dispatched_event, players_snapshot_from,
     state_sync_progress_from_diag, ReceiveSummary,
 };
@@ -18,7 +18,7 @@ use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_play_screen_control::{
     PendingFunctionEntry, PlayPauseIcon, PlayScreenFrameSnapshot, TeamOverview, VictoryTextureKind,
 };
-use crate::graphwar_replay_reader::parse_event_lines;
+use crate::graphwar_replay_reader::{load_game_at, parse_event_lines};
 use crate::graphwar_root_node::encode_optional_game_state;
 use crate::graphwar_setup_control::ChatButtonSlot;
 use crate::graphwar_setup_control::godot_host::DEFAULT_LOCAL_SERVER_PORT;
@@ -300,8 +300,12 @@ impl GraphwarRootNode {
         self.with_diag_mut(|d| d.replay_path_rx = Some(rx));
     }
 
-    pub(super) fn diag_try_recv_replay_path(&self) -> Option<String> {
-        self.with_diag_mut(|d| d.replay_path_rx.as_ref().and_then(|rx| rx.try_recv().ok()))
+    pub(super) fn diag_record_replay_path(&self) {
+        self.with_diag_mut(|d| {
+            if let Some(path) = d.replay_path_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+                d.last_selected_replay_path = path;
+            }
+        });
     }
 
     fn diag_attach_live_session(&self, request_player: bool) {
@@ -321,6 +325,53 @@ impl GraphwarRootNode {
             d.session_receive_probe = probe;
             d.session_diag = LiveClientDiagnostics::default();
         });
+    }
+
+    fn start_live_replay_events(&mut self, events: LoadedGame, path: Option<String>) -> bool {
+        self.ensure_scene_graph();
+        self.mount_play_screen_control_if_present();
+        self.mount_audio_control_if_present();
+
+        if self.backend.borrow().is_replay_active() {
+            self.clear_live_play_visuals();
+        } else {
+            self.stop_live_session();
+        }
+        self.app_mode = AppMode::Replay;
+        self.selected_level = None;
+        if let Some(path) = path {
+            self.diag_set_last_selected_replay_path(&path);
+        }
+        self.process_replay_button_pressed(events);
+        self.pump_live_backend_frame();
+        true
+    }
+
+    fn start_live_replay_path(&mut self, path: &str) -> bool {
+        let global = ProjectSettings::singleton()
+            .globalize_path(&GString::from(path))
+            .to_string();
+        let Ok(bytes) = std::fs::read(&global).or_else(|_| std::fs::read(path)) else {
+            return false;
+        };
+        let Ok(events) = load_game_at(&global, &bytes) else {
+            return false;
+        };
+        self.start_live_replay_events(events, Some(path.to_owned()))
+    }
+
+    fn diag_prepare_frame(&self) {
+        if let Some(client) = self.backend.borrow().client.as_ref() {
+            if let Some(plane) = &self.play_plane {
+                let overview = team_overview_from(client).packed();
+                plane.bind().diag_begin_live_frame(crate::entity_drawer::team_mirror(overview));
+            }
+            if let Some(now_tick) = self.live_backend_current_tick() {
+                self.diag_set_audio_tick(now_tick);
+            }
+        } else if self.diag_has_manual_audio_functions() {
+            self.diag_inc_audio_tick();
+        }
     }
 
     fn diag_init_replay_session(&self) {
@@ -2398,7 +2449,7 @@ impl GraphwarRootNode {
         if let Some(audio) = &self.audio_control {
             audio.borrow_mut().set_hidden_muted(paused);
         }
-        self.sync_live_client_to_scene();
+        self.process_frame_controls();
         paused
     }
 
@@ -2416,14 +2467,14 @@ impl GraphwarRootNode {
         if let Some(audio) = &self.audio_control {
             audio.borrow_mut().set_hidden_muted(now_paused);
         }
-        self.sync_live_client_to_scene();
+        self.process_frame_controls();
         now_paused
     }
 
     #[func]
     fn live_replay_next_checkpoint(&mut self) -> i64 {
         self.replay_next_checkpoint_live();
-        self.sync_live_client_to_scene();
+        self.process_frame_controls();
         self.live_backend_current_tick()
             .map(i64::from)
             .unwrap_or(-1)
@@ -2530,7 +2581,7 @@ impl GraphwarRootNode {
                     .as_mut()
                     .is_some_and(|c| c.fire_function(&s))
         };
-        self.sync_live_client_to_scene();
+        self.process_frame_controls();
         sent
     }
 
@@ -2684,6 +2735,6 @@ impl GraphwarRootNode {
                 plane.bind_mut().reconcile_replay_seek(old);
             }
         }
-        self.sync_live_client_to_scene();
+        self.process_frame_controls();
     }
 }

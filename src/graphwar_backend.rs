@@ -133,18 +133,6 @@ pub struct BackendNetworkTickSummary {
 pub const REPLAY_CLIENT_ADDR: ([u8; 16], u16) =
     ([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], 0);
 
-/// Ordered steps performed by [`GraphwarBackend::start_client_to_replay`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReplayStartStep {
-    NewClient,
-    NewReplayPlayer,
-    DropOldPlayer,
-    InstallClient,
-    InstallPlayer,
-    Resubscribe,
-    GoToNextCheckpoint,
-}
-
 /// Ordered teardown steps performed by [`GraphwarBackend::stop_client`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopClientStep {
@@ -626,32 +614,13 @@ impl GraphwarBackend {
         &'a mut self,
         events: Vec<crate::graphwar_game_recorder::EventInfo>,
         attach: impl FnOnce(&'a mut GraphwarGameClient) -> T,
-    ) -> Vec<ReplayStartStep> {
-        let mut steps = Vec::with_capacity(7);
-
+    ) {
         let client = GraphwarGameClient::new(None, Some(self.player_config.clone()));
-        steps.push(ReplayStartStep::NewClient);
-
         let replay = crate::graphwar_replay_player::GraphwarReplayPlayer::new(events);
-        steps.push(ReplayStartStep::NewReplayPlayer);
         self.client = Some(client);
-        steps.push(ReplayStartStep::InstallClient);
-        if self.replay.is_some() {
-            steps.push(ReplayStartStep::DropOldPlayer);
-        }
         self.replay = Some(replay);
-        steps.push(ReplayStartStep::InstallPlayer);
-
         self.resubscribe_to_events();
-        steps.push(ReplayStartStep::Resubscribe);
-
-        let mut target = attach(self.client.as_mut().unwrap());
-        self.replay
-            .as_mut()
-            .unwrap()
-            .go_to_next_checkpoint(&mut target);
-        steps.push(ReplayStartStep::GoToNextCheckpoint);
-        steps
+        self.go_to_next_replay_checkpoint(attach);
     }
 
     /// Runs one 60 Hz frame across the replay player, game client, LAN broadcaster, and broker handler in fixed order.

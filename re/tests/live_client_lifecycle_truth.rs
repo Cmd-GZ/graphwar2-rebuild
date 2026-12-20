@@ -1587,8 +1587,11 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
     let replay_events = build_synthetic_campaign_victory_replay();
     {
         let mut b = backend.borrow_mut();
-        let steps = b.start_client_to_replay(replay_events, |core| DirectReplayTarget { core });
-        assert!(!steps.is_empty());
+        let len = replay_events.len();
+        b.start_client_to_replay(replay_events, |core| DirectReplayTarget { core });
+        let player = b.replay.as_ref().unwrap();
+        assert_eq!(player.events.len(), len);
+        assert_eq!(Some(&player.tick), player.checkpoints.first());
         assert!(b.is_replay_active());
         assert!(b.is_paused());
     }
