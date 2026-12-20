@@ -191,7 +191,7 @@
     // -- 12.7 wait_for_players ---------------------------------------------
 
     #[test]
-    fn wait_for_players_releases_borrows_and_honours_host_abort() {
+    fn wait_for_players_releases_borrows_and_sleeps_after_the_last_frame() {
         use std::net::TcpStream;
         use crate::graphwar_player_manager::GraphwarPlayerManager;
         let mut core = GraphwarGameClient::new(None, None);
@@ -199,13 +199,16 @@
         let players = core.get_module::<GraphwarPlayerManager>();
         let entry_count = Rc::strong_count(&handler);
         let mut slept = 0;
-        assert!(!core.wait_for_players::<TcpStream>(|_| {
-            assert!(handler.try_borrow_mut().is_ok());
-            assert!(players.try_borrow_mut().is_ok());
+        core.wait_for_players::<TcpStream>(|_| {
             assert_eq!(Rc::strong_count(&handler), entry_count + 1);
-            false
-        }, |_| slept += 1));
-        assert_eq!(slept, 0);
+            handler.borrow_mut().connection_id = Some(7);
+            assert_eq!(players.borrow_mut().players.insert(1, 7), None);
+        }, |duration| {
+            assert_eq!(duration, std::time::Duration::from_millis(1));
+            assert_eq!(Rc::strong_count(&handler), entry_count + 1);
+            slept += 1;
+        });
+        assert_eq!(slept, 1);
         assert_eq!(Rc::strong_count(&handler), entry_count);
     }
 
@@ -220,16 +223,15 @@
         new.borrow_mut().connection_id = Some(7);
         first.get_module::<GraphwarPlayerManager>().borrow_mut().players.insert(1, 7);
         let mut slept = 0;
-        assert!(first.wait_for_players::<TcpStream>(|core| {
+        first.wait_for_players::<TcpStream>(|core| {
             assert_eq!(Rc::strong_count(&old), 3);
             core.modules.borrow_mut().add_module(new.clone());
-            true
         }, |duration| {
             assert_eq!(duration, std::time::Duration::from_millis(1));
             assert_eq!(Rc::strong_count(&old), 2);
             slept += 1;
             assert_eq!(slept, 1);
-        }));
+        });
         assert_eq!(Rc::strong_count(&old), 1);
         assert_eq!(slept, 1);
     }

@@ -212,16 +212,16 @@ impl GraphwarBackend {
     pub fn setup_level(
         &mut self,
         level: &str,
-        process: impl FnMut(&mut GraphwarGameClient) -> bool,
-    ) -> bool {
+        process: impl FnMut(&mut GraphwarGameClient),
+    ) {
         let Some(server) = self.server.as_ref() else {
-            return false;
+            return;
         };
         let Some(client) = self.client.as_mut() else {
-            return false;
+            return;
         };
-        client.wait_for_players::<std::net::TcpStream>(process, std::thread::sleep)
-            && server.setup_level(level)
+        client.wait_for_players::<std::net::TcpStream>(process, std::thread::sleep);
+        server.setup_level(level);
     }
 
     /// Disconnects and drops the active client (if any), then drops the replay player (if any).

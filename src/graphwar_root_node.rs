@@ -1250,7 +1250,6 @@ use crate::graphwar_campaign_control::GraphwarCampaignControl;
 use crate::graphwar_campaign_control::{
     CampaignLevelNodes, GodotCampaignFileAccess, LiveCampaignControl,
 };
-use crate::graphwar_client_connection_handler::ConnectionState;
 use crate::graphwar_computer_player_manager::ComputerPlayers;
 use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_function_input::GraphwarFunctionInput;
@@ -2098,7 +2097,7 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
 
     fn on_setup_level(&mut self, level_key: &str) {
         self.backend.borrow_mut().setup_level(level_key, |core| {
-            GraphwarRootNode::process_wait_frame(self.root_key, core)
+            process_root_client_frame(self.root_key, false, core);
         });
         self.actions
             .push(AppBridgeAction::StartLevel(level_key.to_owned()));
@@ -2972,30 +2971,6 @@ impl GraphwarRootNode {
         self.backend
             .borrow_mut()
             .advance_replay_tick(|core| RootReplayTarget { root_key, core });
-    }
-
-    fn wait_failed(root_key: usize, core: &GraphwarGameClient) -> bool {
-        #[cfg(not(feature = "player-build"))]
-        if !diag_session_request_player(root_key) {
-            return true;
-        }
-        #[cfg(feature = "player-build")]
-        let _ = root_key;
-        matches!(
-            core.get_connection_state(),
-            ConnectionState::Disconnected | ConnectionState::Failed
-        ) || core
-            .get_module::<GraphwarGameStateManager>()
-            .borrow()
-            .disconnection_reason
-            .is_some()
-    }
-
-    fn process_wait_frame(root_key: usize, core: &mut GraphwarGameClient) -> bool {
-        if Self::wait_failed(root_key, core) {
-            return false;
-        }
-        process_root_client_frame(root_key, false, core) == 0 || !Self::wait_failed(root_key, core)
     }
 
     fn stop_live_client(backend: &RefCell<GraphwarBackend>) {

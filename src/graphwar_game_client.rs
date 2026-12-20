@@ -230,13 +230,13 @@ impl GraphwarGameClient {
         self.event_handler.subscribe_to_event(name, callback);
     }
 
-    /// Poll `process` with a 1 ms `sleep` interval until at least one player is registered
-    /// under the local connection's `connection_id`, or until `process` returns `false`.
+    /// Pump frames until a player belongs to this connection, even if the
+    /// game state changes before the player's entry arrives.
     pub fn wait_for_players<S: Transport + Send + 'static>(
         &mut self,
-        mut process: impl FnMut(&mut Self) -> bool,
+        mut process: impl FnMut(&mut Self),
         mut sleep: impl FnMut(std::time::Duration),
-    ) -> bool {
+    ) {
         use crate::graphwar_player_manager::GraphwarPlayerManager;
 
         loop {
@@ -250,13 +250,11 @@ impl GraphwarGameClient {
                         .get_players_from_connection(connection_id)
                         .is_empty()
                     {
-                        return true;
+                        return;
                     }
                 }
             }
-            if !process(self) {
-                return false;
-            }
+            process(self);
             sleep(std::time::Duration::from_millis(1));
         }
     }
@@ -1471,27 +1469,18 @@ pub mod live_runtime {
             guard.sync_to_now();
         }
 
-        /// Block until the local player joins the server's player table or connection fails.
+        /// Wait for this session's player. Spectators do not request one.
         pub fn wait_for_players(&mut self) -> bool {
+            if !self.request_player_on_connect {
+                return false;
+            }
             let backend = self.backend.clone();
             let mut backend = backend.borrow_mut();
             let Some(core) = backend.client.as_mut() else { return false };
-            core.wait_for_players::<TcpStream>(|client| self.process_wait_frame(client), std::thread::sleep)
-        }
-
-        /// Abort waiting if no local player was requested or if the connection closed or failed.
-        fn wait_failed(&self, core: &GraphwarGameClient) -> bool {
-            !self.request_player_on_connect
-                || matches!(core.get_connection_state(), ConnectionState::Disconnected | ConnectionState::Failed)
-                || self.disconnect_reason().is_some()
-        }
-
-        pub(crate) fn process_wait_frame(&mut self, core: &mut GraphwarGameClient) -> bool {
-            if self.wait_failed(core) {
-                return false;
-            }
-            // One pump may deliver both PlayerInfo and a subsequent disconnect.
-            self.process_game_client(core) == 0 || !self.wait_failed(core)
+            core.wait_for_players::<TcpStream>(|client| {
+                self.process_game_client(client);
+            }, std::thread::sleep);
+            true
         }
 
         pub fn connection_state(&self) -> ConnectionState {

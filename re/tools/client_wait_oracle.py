@@ -20,6 +20,7 @@ from macos_symbols import images
 from module_container_oracle import AndroidOracle, targets
 
 OUT = ROOT / 'fixtures/client_wait_truth.jsonl'
+INTERRUPTED = ROOT / 'fixtures/client_wait_disconnect.jsonl'
 HANDLER, PLAYERS = 'GraphwarClientConnectionHandler', 'GraphwarPlayerManager'
 U32 = 2**32 - 1
 MUT = 2**64 - 1
@@ -177,7 +178,35 @@ def stream_cases():
     yield 'catch-up', {0: hello + setup + other + own}, 75_000_000
 
 
-def network(name, chunks, start_ns, observe=None):
+class StopObservation(Exception):
+    pass
+
+
+def disconnect_cases():
+    hello = frame('NewConnection', connection_id=92)
+    setup = frame('GameStateInfo', game_state='Setup')
+    own = frame('PlayerInfo', player_id=100, connection_id=92)
+    other = frame('PlayerInfo', player_id=101, connection_id=77)
+    removed = frame('ConnectionRemoved', connection_id=92, reason='leave')
+    denied = frame('ConnectionRemoved', connection_id=92, reason='拒绝')
+    zero = frame('ConnectionRemoved', connection_id=92, reason='')
+    # The observation bound only stops the emulator. Never return a synthetic
+    # success from the game or substitute a connection after losing one.
+    for name, chunks, failure, limit in [
+        ('failed-worker', {}, True, 100),
+        ('eof-before-id', {0: None}, False, 100),
+        ('eof-after-id', {0: hello + setup, 19: None}, False, 100),
+        ('removed-empty', {0: hello + setup, 19: removed}, False, 100),
+        ('removed-other', {0: hello + setup, 19: removed, 44: other}, False, 100),
+        ('before-removal', {0: hello + setup + own + removed}, False, 100),
+        ('after-removal', {0: hello + setup + removed + own}, False, 100),
+        ('later-player', {0: hello + setup, 19: denied, 44: other + own}, False, 100),
+        ('later-empty-reason', {0: hello + setup, 19: zero, 69: own}, False, 100),
+    ]:
+        yield network(name, chunks, 0, failure=failure, limit=limit)
+
+
+def network(name, chunks, start_ns, observe=None, *, failure=False, limit=None):
     c = Connection()
     if observe:
         observe(c)
@@ -189,14 +218,14 @@ def network(name, chunks, start_ns, observe=None):
     c.client = backend + 0x1e0
     c.handler = c.client + 8
     c.invoke(0x518320, c.client)
-    c.success = True
+    c.success = not failure
     c.invoke(0x438880, c.worker)
     c.timer += start_ns
     c.bufs[FD] = chunks.get(0, b'')
     label = b'level_1'
     arg = c.alloc(len(label))
     c.wr(arg, label)
-    rounds, order = [], []
+    rounds, order, samples = [], [], []
     player, = [rc for _, add, _, rc in c.registry if c.types[add][0] == PLAYERS]
     assert c.rq(c.conn - 24) == c.rq(player) == 1
 
@@ -219,13 +248,36 @@ def network(name, chunks, start_ns, observe=None):
         assert c.rq(c.queue + 48) == c.rq(c.queue + 72) == 0 or not c.u32(c.tick + 64)
         order.append('sleep')
         rounds.append([c.u32(c.tick + 64), c.u32(c.conn), c.u32(c.conn + 4), c.rq(player + 72)])
-        assert len(rounds) <= 65
-        c.bufs[FD] += chunks.get(len(rounds), b'')
+        i = len(rounds)
+        if limit:
+            reason = None
+            if c.rq(c.gsm + 168) != 1 << 63:
+                reason = c.rd(c.rq(c.gsm + 176), c.rq(c.gsm + 184)).decode()
+            snapshot = rounds[-1] + [c.rd(c.state + 21, 1)[0], c.rd(c.gsm + 288, 1)[0], reason]
+            if not samples or samples[-1][1:] != snapshot:
+                samples.append([i, *snapshot])
+            if i == limit:
+                raise StopObservation
+        else:
+            assert i <= 65
+        if i in chunks:
+            c.bufs[FD] = None if chunks[i] is None else c.bufs[FD] + chunks[i]
         c.timer += 1_000_000
 
     c.hook(0x906f70, sleep)
     for pc in (0x517040, 0x518400, 0x44f1f0):
         c.trace(pc, stage)
+    if limit:
+        try:
+            c.invoke(0x5147b0, backend, arg, len(label), max_steps=10_000_000)
+            submitted = True
+        except StopObservation:
+            submitted = False
+        expected = ['check', 'process', 'sleep'] * len(rounds)
+        assert order == expected + (['check', 'level'] if submitted else [])
+        return dict(name=name, failure=failure,
+                    chunks=[[i, b.hex() if b is not None else None] for i, b in chunks.items()],
+                    submitted=submitted, sleeps=len(rounds), samples=samples)
     c.invoke(0x5147b0, backend, arg, len(label), max_steps=5_000_000)
     assert order == ['check', 'process', 'sleep'] * len(rounds) + ['check', 'level']
     assert not c.bufs[FD] and c.rq(c.queue + 48) == c.rq(c.queue + 72) == 0
@@ -266,3 +318,8 @@ if __name__ == '__main__':
         print(row['name'], len(row['rounds']), 'sleeps, final tick', row['rounds'][-1][0],
               'local IDs', row['local'])
     jsonl(OUT, reference + flows, args.write)
+    disconnects = list(disconnect_cases())
+    for row in disconnects:
+        status = 'level' if row['submitted'] else 'observation stopped'
+        print(row['name'], row['sleeps'], 'sleeps,', status)
+    jsonl(INTERRUPTED, disconnects, args.write)

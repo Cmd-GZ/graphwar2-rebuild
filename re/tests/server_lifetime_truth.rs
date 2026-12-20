@@ -79,12 +79,11 @@ fn server_and_capture_offsets() {
     );
 }
 
-fn enter_room(client: &mut GraphwarGameClient) -> bool {
+fn enter_room(client: &mut GraphwarGameClient) {
     let handler = client.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
     let players = client.get_module::<GraphwarPlayerManager>();
     handler.borrow_mut().connection_id = Some(17);
     assert_eq!(players.borrow_mut().players.insert(21, 17), None);
-    true
 }
 
 #[test]
@@ -92,16 +91,16 @@ fn backend_guards_and_unstarted_server() {
     let row = rows("constructor").next().unwrap();
     let mut backend = GraphwarBackend::default();
     backend.client = Some(GraphwarGameClient::new(None, None));
-    assert!(!backend.setup_level("no server", |_| unreachable!()));
+    backend.setup_level("no server", |_| unreachable!());
     backend.stop_server();
     let server = Server::new(Some(4242), true);
     compare(&server, &row["initial"]);
     backend.server = Some(server);
     let mut calls = 0;
-    assert!(!backend.setup_level("no sender", |core| {
+    backend.setup_level("no sender", |core| {
         calls += 1;
-        enter_room(core)
-    }));
+        enter_room(core);
+    });
     assert_eq!(calls, row["steps"].as_array().unwrap().len());
     backend.stop_server();
     assert!(backend.server.is_none());
@@ -149,9 +148,8 @@ fn actual_threads_match_port_cache_commands_and_stop() {
             row["steps"][0][1]
         );
         backend.server = Some(server);
-        assert!(!backend.setup_level("no client", |_| unreachable!()));
+        backend.setup_level("no client", |_| unreachable!());
         backend.client = Some(GraphwarGameClient::new(None, None));
-        assert!(!backend.setup_level("aborted", |_| false));
         let mut calls = 0;
         for cmd in ["level_1", "raw_中文", ""] {
             backend
@@ -162,10 +160,10 @@ fn actual_threads_match_port_cache_commands_and_stop() {
                 .borrow_mut()
                 .players
                 .clear();
-            assert!(backend.setup_level(cmd, |core| {
+            backend.setup_level(cmd, |core| {
                 calls += 1;
-                enter_room(core)
-            }));
+                enter_room(core);
+            });
         }
         assert_eq!(
             calls,
@@ -412,4 +410,50 @@ fn room_commands_and_stored_name_follow_the_original_channel_lifetime() {
         assert!(server.is_game_info_updated());
     }
     assert_eq!(stages, ["before", "live", "disconnected"]);
+}
+
+#[test]
+fn backend_queues_the_level_once_the_player_arrives_after_removal() {
+    use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
+    use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
+    let (tx, rx) = mpsc::channel();
+    let mut server = Server::new(None, false);
+    server.to_server = Some(tx);
+    let mut backend = GraphwarBackend::default();
+    backend.server = Some(server);
+    backend.client = Some(GraphwarGameClient::new(None, None));
+    let mut round = 0;
+    backend.setup_level("level_1", |core| {
+        assert!(rx.try_recv().is_err());
+        round += 1;
+        match round {
+            1 => {
+                core.get_module::<GraphwarClientConnectionHandler<TcpStream>>()
+                    .borrow_mut()
+                    .connection_id = Some(92);
+            }
+            2 => core.inject_event(GraphwarEvent::ConnectionRemoved(
+                ge::ConnectionRemovedEvent {
+                    connection_id: 92,
+                    reason: Some("leave".into()),
+                },
+            )),
+            3 => {
+                let state = core.get_module::<GraphwarGameStateManager>();
+                assert_eq!(
+                    state.borrow().disconnection_reason.as_deref(),
+                    Some("leave")
+                );
+                core.inject_event(GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent {
+                    player_id: 100,
+                    connection_id: 92,
+                }));
+            }
+            _ => panic!("owner not recognized"),
+        }
+        core.process_events();
+    });
+    assert_eq!(round, 3);
+    assert_eq!(rx.try_recv().unwrap().0, "level_1");
+    assert!(rx.try_recv().is_err());
 }

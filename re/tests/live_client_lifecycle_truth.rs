@@ -1459,10 +1459,11 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
         client.connect();
         b.client = Some(client);
         assert!(b.resubscribe_to_events() >= 3);
-        assert!(b.setup_level("level_0", |core| {
-            let _ = core.process();
-            true
-        }));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        b.setup_level("level_0", |core| {
+            assert!(Instant::now() < deadline, "level setup stalled");
+            core.process();
+        });
     }
 
     assert!(

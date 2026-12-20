@@ -495,20 +495,19 @@ fn wait_uses_the_current_connection_and_checks_its_players_before_each_frame() {
             assert_eq!(Rc::strong_count(&handler), refs.0 + 1);
             assert_eq!(Rc::strong_count(&players), refs.1);
         };
-        assert!(core.wait_for_players::<TcpStream>(
+        core.wait_for_players::<TcpStream>(
             |_| {
                 check();
                 trace.borrow_mut().push("process");
                 pos += 1;
                 apply(&states[pos]);
-                true
             },
             |duration| {
                 check();
                 assert_eq!(duration, Duration::from_millis(1));
                 trace.borrow_mut().push("sleep");
             }
-        ));
+        );
         assert_eq!(pos + 1, states.len(), "{}", row["name"]);
         let expected = row["events"]
             .as_array()
@@ -556,12 +555,11 @@ fn linux_wait_runs_the_real_clock_stream_and_managers_until_level_setup() {
         let expected = row["rounds"].as_array().unwrap();
         let mut i = 0;
         feed(i);
-        assert!(core.wait_for_players::<Stream>(
+        core.wait_for_players::<Stream>(
             |client| {
                 let frame = client.process();
                 assert_eq!(frame.probes, frame.ticks + 1);
                 assert_eq!(frame.pumps, frame.ticks);
-                true
             },
             |duration| {
                 assert_eq!(duration, Duration::from_millis(1));
@@ -580,7 +578,7 @@ fn linux_wait_runs_the_real_clock_stream_and_managers_until_level_setup() {
                 i += 1;
                 feed(i);
             },
-        ));
+        );
         assert_eq!(i as usize, expected.len());
         assert_eq!(json!(local.borrow().player_ids), row["local"]);
         let io = socket.lock().unwrap();
@@ -654,4 +652,89 @@ fn handshake_id_survives_transport_teardown_in_the_original_slots() {
         assert!(guard.stream.try_lock().unwrap().is_none());
         assert_eq!(Rc::weak_count(&c), 27);
     }
+}
+
+#[test]
+fn disconnects_do_not_decide_the_local_player_wait() {
+    use gw2_rebuild::graphwar_client_connection_handler::ConnectionState;
+    use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
+
+    let rows = include_str!("../fixtures/client_wait_disconnect.jsonl").lines();
+    let mut counts = [0, 0];
+    for line in rows {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let socket = Arc::new(Mutex::new(Socket::default()));
+        let mut core =
+            GraphwarGameClient::with_transport::<Stream>(Some(ADDR.parse().unwrap()), None, None);
+        let handler = module::<GraphwarClientConnectionHandler<Stream>>(&core);
+        let clock = module::<GraphwarTickHandler>(&core);
+        let players = module::<GraphwarPlayerManager>(&core);
+        let state = module::<GraphwarGameStateManager>(&core);
+        if row["failure"] == true {
+            *handler.borrow().state.lock().unwrap() = ConnectionState::Failed;
+        } else {
+            *handler.borrow().stream.lock().unwrap() =
+                Some(GraphwarStreamBuffer::new(Stream(socket.clone())));
+            *handler.borrow().state.lock().unwrap() = ConnectionState::Connected;
+        }
+        let feed = |i| {
+            for chunk in row["chunks"].as_array().unwrap() {
+                if chunk[0] == i {
+                    let mut io = socket.lock().unwrap();
+                    if chunk[1].is_null() {
+                        assert!(io.input.is_empty());
+                        io.eof = true;
+                    } else {
+                        io.input.extend(bytes(&chunk[1]));
+                    }
+                }
+            }
+            clock
+                .borrow_mut()
+                .set_elapsed_time(Duration::from_millis(i));
+        };
+        let submitted = row["submitted"].as_bool().unwrap();
+        counts[submitted as usize] += 1;
+        let bound = row["sleeps"].as_u64().unwrap();
+        let mut samples = row["samples"].as_array().unwrap().iter().peekable();
+        let mut expected = Value::Null;
+        let mut i = 0;
+        feed(i);
+        core.wait_for_players::<Stream>(
+            |client| {
+                client.process();
+            },
+            |duration| {
+                assert_eq!(duration, Duration::from_millis(1));
+                i += 1;
+                assert!(i <= bound, "wait exceeded {line}");
+                if samples.peek().is_some_and(|sample| sample[0] == i) {
+                    expected =
+                        Value::Array(samples.next().unwrap().as_array().unwrap()[1..].to_vec());
+                }
+                let id = handler.borrow().connection_id;
+                let actual = json!([
+                    clock.borrow().current_tick(),
+                    u32::from(id.is_some()),
+                    id.unwrap_or_default(),
+                    players.borrow().players.len(),
+                    handler.borrow().get_connection_state() as u8,
+                    state.borrow().game_state().as_u8(),
+                    state.borrow().disconnection_reason,
+                ]);
+                assert_eq!(actual, expected, "{} sleep {i}", row["name"]);
+                if !submitted && i == bound {
+                    // Release the Rust loop only after the last observed sleep. The
+                    // original was stopped at this point, with no level submission.
+                    handler.borrow_mut().connection_id = Some(999);
+                    players.borrow_mut().players.insert(999, 999);
+                } else {
+                    feed(i);
+                }
+            },
+        );
+        assert_eq!(i, bound, "{}", row["name"]);
+        assert!(samples.next().is_none());
+    }
+    assert_eq!(counts, [5, 4]);
 }

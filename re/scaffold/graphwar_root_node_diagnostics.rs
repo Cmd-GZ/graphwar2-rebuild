@@ -2469,8 +2469,7 @@ impl GraphwarRootNode {
         self.app_mode = AppMode::Campaign;
         self.selected_level = Some(format!("level_{clamped}"));
         self.dispatch_command_collecting_actions("start_level", false);
-        self.backend.borrow().client.as_ref()
-            .is_some_and(|core| !Self::wait_failed(self.diag_key(), core))
+        self.backend.borrow().has_client()
     }
 
     #[func]

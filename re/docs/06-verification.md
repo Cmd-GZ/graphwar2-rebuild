@@ -5250,3 +5250,34 @@ P=.reference/venv/bin/python
 "$P" re/tools/server_lifetime_oracle.py --check
 "$P" re/tools/lan_return.py --check
 ```
+
+## 179. 断开事件与战役关卡提交
+
+〔观测〕[等待玩家](#73-等待玩家与归属表查询)的入口来自 `GraphwarBackend::setup_level`（Linux `0x5147b0`）。在 `0x517122` 读到归属玩家向量长度，`0x517152..0x517155` 非零才走正常返回路径。没有连接号或向量为空时，`0x517189` 处理一帧，`0x517192` 请求睡眠 1 ms，随后释放连接管理器的强引用并回到 `0x517020`。调用方 `0x5147dc..0x5147ea` 把关卡键交给服务端入口 `0x44f1f0`。这段代码既不检查对局的 `Disconnected` 状态，也不检查断开原因。
+
+〔观测〕[新增的九组输入](../fixtures/client_wait_disconnect.jsonl)从后端入口执行原版 Linux 机器码。使用独立客户端，替代线程调度、系统套接字和时钟。首帧起每次睡眠推进 1 ms。连接号 92，本连接的玩家 100，另一连接的玩家 101。每行依次记录 `[sleep, tick, has_id, id, player_count, transport_state, game_state, reason]`，采样值变化时记录。
+
+| 输入 | 睡眠次数 | 原版结果 |
+|---|---:|---|
+| 连接线程报告失败 | 100 | 观察截止，未提交 |
+| 未收到连接号就读到 EOF | 100 | 观察截止，未提交 |
+| 收到连接号后读到 EOF | 100 | 观察截止，未提交 |
+| 收到移除消息，无玩家或只有其他连接的玩家 | 各 100 | 观察截止，未提交 |
+| 同刻先玩家再移除，或先移除再玩家 | 各 18 | 提交 `level_1`，保留 `leave` |
+| 先移除，第三刻收到两名玩家 | 51 | 提交 `level_1`，保留 `拒绝` |
+| 移除原因为空字符串，第五刻收到本连接玩家 | 85 | 提交 `level_1`，保留空字符串 |
+
+〔观测〕这里的提交只表示进入服务端设置函数，使用无发送通道的服务端，未据此判断关卡能否实际开局。测试 `server_lifetime_truth` 另用真实 Rust 通道确认移除后玩家迟到时恰好发送一次。`client_connection_truth` 逐次核对九组等待快照，只有五组截止样本在末次比对完毕后补入测试玩家，使测试循环退出。原机模拟在该点直接停止，100 不是原版超时常量。
+
+〔观测〕`b4d66fc1` 的根节点和独立 `LiveGameClient` 在处理前后都可能以断开信息终止等待。本机回环对照中，后者遇到上表四组带玩家的移除消息均提前返回失败，修正后四组与正常握手均返回成功。普通建房占用端口的分支没有安装客户端，不进入等待，见[开房失败后重试](#178-开房失败后重试)。
+
+〔未知〕本机已监听但握手后始终没有归属玩家时，完整应用是否另有路径结束等待。当前循环没有超时，异常情况下界面可能持续等待。未在官方服务器或其他系统的真实客户端上制造断连。macOS 四版双架构及 Android 的交叉检查仍限于 §73 的 12 组受控等待。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/client_wait_oracle.py --history --check
+"$P" re/tools/owner_queries.py --check
+"$P" re/tools/client_connection_oracle.py --check
+cargo test --offline --test client_connection_truth disconnects_do_not_decide
+cargo test --offline --test server_lifetime_truth backend_queues_the_level
+```
