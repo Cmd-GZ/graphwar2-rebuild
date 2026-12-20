@@ -129,6 +129,9 @@ class TestDryRunRegistries(unittest.TestCase):
             ):
                 self.assertIn(expected_unit, step_names)
             for expected_live in (
+                "broker_cli_probe",
+                "neg_broker_cli_reject_dev_so",
+                "neg_broker_cli_reject_orig_so",
                 "dual_end_room_truth",
                 "dual_end_physics_room",
                 "dual_end_diffeq_room",
@@ -475,6 +478,27 @@ class TestDynamicRustStructParser(unittest.TestCase):
         self.assertIn('\\"fields\\":[{}]}}', snippet)
         self.assertIn('#[cfg(feature = "video-codecs")]', snippet)
         self.assertIn("::core::mem::offset_of!(LiveGameClient, backend)", snippet)
+
+
+class TestRootOffsets(unittest.TestCase):
+    def test_swapped_or_missing_equal_size_addresses_fail(self) -> None:
+        offsets = dict(sa.ROOT_OFFSETS)
+        self.assertFalse(sa.root_layout_errors("release", list(offsets.items()), video=True))
+        offsets.update(broker_address=0x1600, crash_report_address=0x15E0)
+        errors = sa.root_layout_errors("release", list(offsets.items()), video=True)
+        self.assertEqual(len(errors), 2)
+        self.assertIn("broker_address", errors[0])
+        self.assertIn("crash_report_address", errors[1])
+        del offsets["broker_address"]
+        self.assertIn("missing", sa.root_layout_errors("release", list(offsets.items()), video=True)[0])
+
+    def test_player_without_video_projects_only_the_later_fields(self) -> None:
+        fields = [(key, value - 0x1500) for key, value in sa.ROOT_OFFSETS.items() if key != "video_writer"]
+        self.assertEqual(dict(fields)["broker_address"], 0xE0)
+        self.assertEqual(dict(fields)["crash_report_address"], 0x100)
+        self.assertFalse(sa.root_layout_errors("player", fields, video=False))
+        self.assertTrue(sa.root_layout_errors("player", fields + [("video_writer", 0xC8)], video=False))
+        self.assertTrue(sa.root_layout_errors("player", fields + fields[:1], video=False))
 
 
 class TestReportsAndFileSizeBudget(unittest.TestCase):

@@ -813,6 +813,48 @@ def inject_layout_probes_into_archive(archive_dir: Path) -> tuple[dict[str, list
     return parsed_by_struct, parasitic_errors
 
 
+# Linux 2.0.60 init/ready and the six broker starts. See §102.1 and §156.
+# Keep the binary offsets separate from the no-video projection.
+ROOT_VIDEO_OFFSET = 0xC8
+ROOT_VIDEO_SIZE = 0x1500
+ROOT_OFFSETS = {
+    "video_writer": ROOT_VIDEO_OFFSET,
+    "broker_address": 0x15E0,
+    "crash_report_address": 0x1600,
+    "base": 0x1620,
+    "screens": 0x1638,
+    "backend": 0x1668,
+    "level_manager": 0x1670,
+    "texture_loader": 0x16A0,
+    "player_config": 0x16A8,
+    "logger": 0x16B0,
+    "requested_server_port": 0x16F8,
+    "lan_listen_port": 0x1700,
+    "app_mode": 0x1704,
+    "previous_game_state": 0x1705,
+}
+
+
+def root_layout_errors(config: str, fields: Sequence[Sequence[Any]], *, video: bool) -> list[str]:
+    errors = []
+    offsets = dict(fields)
+    if len(offsets) != len(fields):
+        errors.append(f"{config}: duplicate GraphwarRootNode field")
+    for name, original in ROOT_OFFSETS.items():
+        if not video and name == "video_writer":
+            if name in offsets:
+                errors.append(f"{config}: unexpected GraphwarRootNode.video_writer")
+            continue
+        expected = original
+        if not video and original >= ROOT_VIDEO_OFFSET + ROOT_VIDEO_SIZE:
+            expected -= ROOT_VIDEO_SIZE
+        actual = offsets.get(name)
+        if actual != expected:
+            seen = f"+0x{actual:x}" if isinstance(actual, int) else "missing"
+            errors.append(f"{config}: GraphwarRootNode.{name} {seen}, expected +0x{expected:x}")
+    return errors
+
+
 def parse_layout_marker_lines(output: str) -> dict[str, dict[str, Any]]:
     records: dict[str, dict[str, Any]] = {}
     for raw in output.splitlines():
@@ -844,10 +886,7 @@ def format_layout_markdown(layout_data: dict[str, Any]) -> str:
         if name == "GraphwarRootNode" and g:
             fmap = dict(g["fields"])
             vw = fmap.get("video_writer")
-            lc = fmap.get("live_client")
-            parts = []
-            if lc is not None:
-                parts.append(f"`live_client=+0x{lc:x}`")
+            parts = [f"`{key}=+0x{fmap[key]:x}`" for key in ("broker_address", "crash_report_address") if key in fmap]
             if vw is not None:
                 parts.append(f"`video_writer=+0x{vw:x}` (orig `+0xc8`)")
             note = ", ".join(parts)
@@ -861,6 +900,10 @@ def format_layout_markdown(layout_data: dict[str, Any]) -> str:
             delta = g["size"] - orig_sz
             note = f"delta `{delta:+d} B`"
         lines.append(f"| `{name}` | {pf} / {gf} | {ps} | {gs} | {orig_str} | {note or orig_note} |")
+
+    root_video = layout_data.get("player_video", {}).get("GraphwarRootNode")
+    if root_video:
+        lines.extend(["", f"Player build with video codecs: GraphwarRootNode {root_video['size']} B."])
 
     lc_rec = player.get("LiveGameClient") or gdext.get("LiveGameClient")
     if lc_rec:
@@ -934,6 +977,14 @@ def run_layout_archive_probe(ctx: AuditContext, spec: StepSpec) -> StepResult:
                     "cargo", "test", "--frozen", "--release", "-p", "gw2-rebuild", "--lib",
                     "--no-default-features", "--features", "player-build",
                     "__gw2_self_audit_layout_", "--", "--nocapture", "--test-threads=1",
+                ],
+            ),
+            (
+                "player_video",
+                [
+                    "cargo", "test", "--frozen", "--release", "-p", "gw2-rebuild", "--lib",
+                    "--no-default-features", "--features", "player-build,video-codecs",
+                    "__gw2_self_audit_layout_graphwarrootnode", "--", "--nocapture", "--test-threads=1",
                 ],
             ),
             (
@@ -1019,12 +1070,14 @@ def run_layout_archive_probe(ctx: AuditContext, spec: StepSpec) -> StepResult:
                 errors.append(f"GraphwarRootNode gdext size {root_g['size']} != expected original 5896 (0x1708)")
             if root_p["size"] != 0x208:
                 errors.append(f"GraphwarRootNode player-build size {root_p['size']} != expected 520 (0x208)")
-            p_fields = dict(root_p["fields"])
-            g_fields = dict(root_g["fields"])
-            if "video_writer" in p_fields:
-                errors.append("GraphwarRootNode.video_writer unexpectedly present in player-build")
-            if "video_writer" not in g_fields:
-                errors.append("GraphwarRootNode.video_writer missing in gdext-bindings")
+        for config, records in measured.items():
+            root = records.get("GraphwarRootNode")
+            if root is None:
+                errors.append(f"{config}: missing GraphwarRootNode measurement")
+                continue
+            if config == "player_video" and root["size"] != 0x1708:
+                errors.append(f"{config}: GraphwarRootNode size {root['size']} != 5896")
+            errors.extend(root_layout_errors(config, root["fields"], video=config != "player_build"))
 
         # Also run `non_gdext_controller_layout_truth` and `manager_layout_truth` inside the same
         # out-of-repo `git archive HEAD` directory to verify GraphwarBackend (608 B) and all 9
@@ -1076,6 +1129,7 @@ def run_layout_archive_probe(ctx: AuditContext, spec: StepSpec) -> StepResult:
             "kept_archive": ctx.keep_archive,
             "parsed_field_counts": {k: len(v) for k, v in parsed_fields.items()},
             "player_build": player,
+            "player_video": measured["player_video"],
             "gdext_bindings": gdext,
             "archive_suites": archive_suites,
             "errors": errors,
@@ -1100,7 +1154,7 @@ def run_layout_archive_probe(ctx: AuditContext, spec: StepSpec) -> StepResult:
         vw_off = dict(root_g["fields"]).get("video_writer")
         summary = (
             f"12 structs verified + non_gdext_controller_layout_truth & manager_layout_truth (out-of-repo git archive HEAD): "
-            f"Root={root_p['size']} B (player) / {root_g['size']} B (gdext, video_writer=+0x{vw_off:x}), "
+            f"Root={root_p['size']} B (player) / {root_g['size']} B (player+video and gdext, video_writer=+0x{vw_off:x}), "
             f"LiveGameClient={lc_p['size']} B ({lc_p['field_count']} fields), "
             f"Backend=608 B, 9/9 non-GDExt controllers + 7/7 drawers exact 0 B delta"
         )
@@ -1360,6 +1414,7 @@ def build_step_plan(ctx: AuditContext, selected_groups: Sequence[str]) -> list[S
             display_cmd=f"builtin:git_hygiene (base={ctx.base_ref}, 83 src/*.rs, 0 subdirs, 0 CJK/0xXXXX, <100KB)")
 
     if "dual_end_unit" in group_set:
+        add("test_broker_cli_probe", "dual_end_unit", (vpy, str(root / "re/tools/test_broker_cli_probe.py"), "-v"))
         add("test_dual_end_pilot", "dual_end_unit", (vpy, str(root / "re/tools/test_dual_end_pilot.py"), "-v"))
         add("test_dual_end_physics_room", "dual_end_unit", (vpy, str(root / "re/tools/test_dual_end_physics_room.py"), "-v"))
         add("test_dual_end_diffeq_room", "dual_end_unit", (vpy, str(root / "re/tools/test_dual_end_diffeq_room.py"), "-v"))

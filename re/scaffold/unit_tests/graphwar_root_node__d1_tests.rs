@@ -5,7 +5,7 @@
     fn broadcast_port_is_read_after_the_engine_separator() {
         let port = |args: &[&str]| {
             let argv = crate::graphwar_root_node::user_args_from(args.iter().map(|s| s.to_string()));
-            initial_options(argv).0.broadcast_port
+            initial_options(argv).broadcast_port
         };
         assert_eq!(port(&["game"]), 42968);
         assert_eq!(port(&["game", "--broadcast-port", "65432"]), 42968);
@@ -18,7 +18,7 @@
     fn requested_server_port_keeps_zero_separate_from_no_argument() {
         let parse = |args: &[&str]| {
             let argv = crate::graphwar_root_node::user_args_from(args.iter().map(|s| s.to_string()));
-            initial_options(argv).0.server_port
+            initial_options(argv).server_port
         };
         assert_eq!(parse(&["game", "--server-port=42"]), None);
         assert_eq!(parse(&["game", "--", "--broadcast-port", "42"]), None);
@@ -27,11 +27,11 @@
     }
 
     #[test]
-    fn broker_source_is_selected_before_entering_the_lobby() {
+    fn direct_address_precedes_directory_and_diagnostic_fallback() {
         let endpoint = |args: &[&str], cfg: Option<&str>, url: Option<&str>, headless| {
             let argv = crate::graphwar_root_node::user_args_from(args.iter().map(|s| s.to_string()));
-            let (options, diagnostic) = initial_options(argv);
-            initial_broker_endpoint(options.broker_address, cfg, url, headless || diagnostic)
+            let diagnostic = argv.iter().any(|arg| diagnostic_arg(arg));
+            broker_endpoint(initial_options(argv).broker_address, cfg, url, || headless || diagnostic)
         };
         let directory = BrokerEndpoint::Directory(DEFAULT_BROKER_URL.to_owned());
         assert_eq!(endpoint(&["game"], None, None, false), Some(directory.clone()));
@@ -51,6 +51,19 @@
         ] {
             assert_eq!(endpoint(args, Some("off"), Some(url), true), Some(direct.clone()));
         }
+    }
+
+    #[test]
+    fn explicit_broker_options_never_require_display_or_diagnostic_state() {
+        let address = "[fe80::1%8]:9090".parse().unwrap();
+        let direct = Some(BrokerEndpoint::Direct(address));
+        let unexpected = || panic!("queried the default directory policy for an explicit endpoint");
+        assert_eq!(broker_endpoint(Some(address), Some("off"), None, unexpected), direct);
+        assert_eq!(broker_endpoint(None, Some(" [fe80::1%8]:9090 "), Some(""), unexpected), direct);
+        assert_eq!(broker_endpoint(None, Some("invalid"), Some("http://unused"), unexpected), None);
+        assert_eq!(broker_endpoint(None, None, Some("  "), unexpected), None);
+        assert_eq!(broker_endpoint(None, None, Some(" http://loopback "), unexpected),
+            Some(BrokerEndpoint::Directory("http://loopback".into())));
     }
 
     /// 三个 holder 名字就是 `READY_NODES`（不是重新编的）。

@@ -1683,7 +1683,7 @@ GW2_MEDIA_CLIENT="$PWD/.gw2-build/client" bash client/tools/media_capture_check.
 
 〔观测〕五个选项支持空格、等号和下划线别名。比如 `--server-port=0` 和 `--server_port 0` 都显式请求 0，两者同时使用算重复。参数未知、缺值、端口越界或重复会打印错误，保留游戏启动并重置整组参数。地址在下一步分别解析。地址无效只丢弃该地址，仍使用其他选项。IPv6 地址需加方括号，命令行地址不去首尾空白。目录文本的处理见[网络章节](09-network.md#42-global-broker-graphwar_server_broker_handler--server_broker_request_connection)。
 
-〔观测〕复原端保留了分析环境的 `GW2_BROKER_ADDR`、`GW2_BROKER_URL`、无窗口默认离线和自测参数。正常桌面缺少有效显式地址时走目录。`--logger-port` 设置 [HTTP 调试日志](06-verification.md#95-调试日志和线程本地槽)的首选端口。`--crash-report-address` 可解析，未启用自动读取并上传崩溃记录。[验证记录](06-verification.md#60-启动参数与崩溃报告)给出实测路径与限制。
+〔观测〕根节点在初始化时保存命令行的 Broker 地址，直连优先。复原端的辅助环境变量改为在每次新建处理器时读取。未指定直连时，先看 `GW2_BROKER_ADDR`（给出但无效或为空即停用），再看 `GW2_BROKER_URL`（空值停用）。均未设置时，普通桌面使用默认目录，无窗口及诊断模式默认离线。已有处理器不会因环境变化自动重连。`--logger-port` 设置 [HTTP 调试日志](06-verification.md#95-调试日志和线程本地槽)的首选端口。`--crash-report-address` 可解析，未启用自动读取并上传崩溃记录。[验证记录](06-verification.md#60-启动参数与崩溃报告)给出实测路径与限制。
 
 ## 99. 玩家页商品加载与刷新
 
@@ -1836,4 +1836,4 @@ cmp "$(find "$D/original/home" -name player.config)" "$(find "$D/ours/home" -nam
 
 〔观测〕在 `AppMode::Replay` 回放模式下到达 `GraphwarGameState::EndingGame` 时，原版 Linux 2.0.60 在 `0x3a6f50..0x3a6f5e -> 0x3a8a09` 显式限定仅 `AppMode::Campaign(1)` 与 `AppMode::Multiplayer(2)` 才调用 `update_end_game_pop_up`（`0x3da130`）并弹出 `EndGamePopUp`；回放模式保持 `EndGamePopUp` 隐藏（`popup_visible=False`）。Wave N 在 `src/graphwar_root_node.rs` 补齐该 `matches!(state.app_mode, AppMode::Campaign | AppMode::Multiplayer)` 门控，经实机双端回放套件 [dual_end_replay_truth.py](../tools/dual_end_replay_truth.py) 在冻结语料 `1783012445`（`US Room 1`）上 5 阶段全过（`divergences=0`，CP 4 两侧 `popup_visible=False`）。
 
-〔观测〕经 Wave L–N 收口，客户端原版 Rust 控制器与宿主层的 `player-build` 运行期边界进一步收敛：`re/scaffold/player_screen_host.rs` 与 `re/scaffold/replay_screen.rs` 已消解入 `src/graphwar_player_screen_control.rs` 与 `src/graphwar_replay_control.rs`，全部 12 项 GDExtension 类（含 `GraphwarRootNode` `520 B / 5,896 B`）、10 项根节点非 GDExt 控制器与 `GraphwarBackend`（`608 B`）在 64 位 release 下均与原版 Linux/Android 2.0.60 达成 `0 B` 字节差，`player-build` 的 `re/scaffold` 依赖数由 `63` 依次压降至 `24`（Wave L）与 `19`（Wave N），`nm -D` 保持精确 2 项原版导出。跨端实机验证覆盖详情见 [06-verification.md 第 152–154 节](06-verification.md#154-wave-n-控制器与后端零差布局实机多维双端真值与全仓零告警收口)。
+〔观测〕Wave N 将 `player_screen_host.rs` 和 `replay_screen.rs` 中的宿主并入 `src/graphwar_player_screen_control.rs` 与 `src/graphwar_replay_control.rs`。当时 Linux `player-build` 的 `re/scaffold` 依赖数从 63 经 24 降至 19，动态导出仍为 2 项。Linux x86-64 release 根节点在开启视频时为原版的 5,896 B，关闭视频时为 520 B。根节点两个地址及后端九个字段的偏移复核见 [验证记录](06-verification.md) §156。

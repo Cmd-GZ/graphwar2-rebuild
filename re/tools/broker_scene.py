@@ -64,7 +64,11 @@ def main():
     parser.add_argument('--check', required=True, action='store_true')
     parser.add_argument('--client', type=Path, default=REPO_ROOT / 'client')
     args = parser.parse_args()
-    with pair(args.client) as (work, original, client):
+    check_rooms(args.client)
+
+
+def check_rooms(project):
+    with pair(project) as (work, original, client):
         for test in ('direct', 'closed', 'proxy'):
             expected = run(work / ('original-' + test), original, test)
             result = run(work / ('client-' + test), client, test)

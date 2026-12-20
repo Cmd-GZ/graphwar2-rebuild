@@ -1235,9 +1235,9 @@ GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
 "$GODOT" --path client --script res://tools/global_broker_check.gd -- --public
 ```
 
-〔观测〕原版 Linux 含 `reqwest 0.12.5` 的构建路径。复原端锁定 `0.12.28`，Linux 使用 rustls，Windows 用系统 TLS 以保留便携 GNU 构建。〔未知〕原版与复原端在代理、证书链错误及请求超时时的全部差异。命令行桥仅接入了目录地址，未复原其余选项的完整解析行为。
+〔观测〕原版 Linux 含 `reqwest 0.12.5` 的构建路径。复原端锁定 `0.12.28`，Linux 使用 rustls，Windows 用系统 TLS 以保留便携 GNU 构建。〔未知〕原版与复原端在代理、证书链错误及请求超时时的全部差异。本节初测时命令行桥只接入目录地址。后续五项参数解析和两个地址的去向见 §60、§102.1 与 §156。
 
-〔推断〕Linux `0x4581d0` 使用的 Rust 名称暂按功能写为 `get_global_server_address`。Android 对应操作在 `0x48e130` 线程体内，未找到可配对的独立同名入口。全局分类仍保留该地址按字符串产生的 `real-missing` 推断，未把地址分支另计为一个已确认的源码函数。
+〔推断〕Linux `0x4581d0` 使用的 Rust 名称暂按功能写为 `get_global_server_address`。Android 对应操作在 `0x48e130` 线程体内，未找到可配对的独立同名入口。早期全局表将此项按字符串归入 `real-missing`。当前 [全局表](../fixtures/global_triage.tsv) 依据机器码执行将它登记为实现入口，原作者的命名仍待证。
 
 〔观测〕按 §42 对照 `06ab4a1`，本次只改动 §46 已执行过的四个曲线入口。`0x498b70`、`0x499050`、`0x4992b0`、`0x4993c0` 各从 `na:gdext-glue` 归入 `implemented`。`0x498c70` 已在 527 中，维持原计数。13,263 个起点中 `implemented` 为 448 行，含 426 行 F1、20 个无项目行号入口与 2 个切段入口。S3 控制差 49 行，S4 差 71 行，后者含 22 个实现代表及 47 + 2 个重复分段。
 
@@ -4523,7 +4523,7 @@ cargo test --release --offline -p gw2-re --no-default-features --features player
 
 〔观测〕[战役校验器](../tools/dual_end_pilot.py) 现在分别检查基准和本次运行的装载记录。必须实际验证映射、拷贝、库路径、哈希与诊断接口状态。持久化时把暂存库路径记为 `res://libgw2_rebuild.so`。§154 所列文件指纹对应改写路径前的快照。四条战役观测和原版、复原版库的哈希均未改动。
 
-〔未知〕§153、§154 的尺寸差为零只说明相应构建的对象大小一致。以根节点为例，§102.1 与 §153 中两个地址的对应关系仍需单独核对。对象总长不能证明字段类型、偏移、源码边界或未执行的行为分支。
+〔未知〕§153、§154 的尺寸差为零只说明相应构建的对象大小一致。以根节点为例，§102.1 与 §153 中两个地址的偏移当时仍有出入。后续复核见 §156。对象总长不能证明字段类型、偏移、源码边界或未执行的行为分支。
 
 在合入点复查时显式指定旧主分支起点，使用 [交接文档](HANDOVER.md) §2 的环境和冻结语料。
 
@@ -4533,4 +4533,43 @@ cargo test --release --offline -p gw2-re --no-default-features --features player
   --allow client/src/audio/extract_audio.py --allow src/game.rs --allow src/lib.rs
 python3 re/tools/extract_annotations.py --check
 .reference/venv/bin/python re/tools/root_init_oracle.py --check
+```
+
+## 156. 根节点地址字段与房间目录
+
+〔观测〕合入点 `6b39c7bb` 从 `670cee9f` 快进 65 次提交。§155 的整分支检查 72 项通过，包含 24 个 Godot 检查脚本与 34 组自测。401 份回放的 SHA-256 均相符，282 份含发射。按 [三轴命令](HANDOVER.md) §2，`fire/default` 和 `batch/default` 各有 652/1080 个结算批内容相同、368/380 个延迟死亡集合相同。`batch_conv/batch/strict` 分别为 652/1080、348/380。三轴事件种类顺序均为 1080/1080，挖洞点均为 207/294。基线未变，内容仍有 428 批差异。
+
+〔观测〕§153 留下的两个地址可由 Linux 2.0.60 的写入、读取和实参交叉识别。§102.1 的 [根节点初始化探针](../tools/root_init_oracle.py) 对照空值、IPv4、带作用域的 IPv6 及无效地址。`0x3a2b5d` 与 `0x3a2b88` 向两个槽首分别写入 16 位标签。
+
+| 字段 | Linux 根节点 | 读取及去向 |
+|---|---|---|
+| `broker_address` | `+0x15e0` | `0x3b18df / 0x3b3134 / 0x3b3747 / 0x3b37f4 / 0x3b3911 / 0x3b3dfe` 各取连续 32 字节，经 GOT `0x9baa50` 调用 `0x515500`。后端已有处理器时不重复启动，见 §49。 |
+| `crash_report_address` | `+0x1600` | `0x3a2e54..0x3a2e7e` 在 `ready` 中把后一个槽送入 `0x4c5fa0`。复原端继续保留地址，自动上传仍未启用，见 §60。 |
+
+〔观测〕原来的 `Option<BrokerEndpoint>` 可持有目录 URL。Linux x86-64 上用 rustc 1.99.1 量得它与 `Option<SocketAddr>` 均为 32 字节，对齐分别为 8、4。根节点改为保存两份 `Option<SocketAddr>`，目录策略在启动处理器时选择。未添加占位字段或指定结构布局。复原端扩展选项的读取时机见 [客户端说明](16-client.md)。
+
+| Linux x86-64 release | 根节点大小 | 视频写入器 | Broker / 报告地址 | 和原版的关系 |
+|---|---:|---|---|---|
+| `player-build`，关默认特性 | 520 B | 无 | `+0xe0 / +0x100` | 去除 `0x1500` 字节写入器后的预测位置 |
+| `player-build,video-codecs` | 5,896 B | `+0xc8` | `+0x15e0 / +0x1600` | 以上偏移与原版相同 |
+| `gdext-bindings`，开默认特性 | 5,896 B | `+0xc8` | `+0x15e0 / +0x1600` | 以上偏移与原版相同 |
+
+[归档探针](../tools/self_audit.py) 针对有视频的两种构建检查 14 个根节点字段，无视频版检查其中 13 个。[后端测试](../tests/manager_layout_truth.rs) 分别检查 9 个偏移。依次是 `replay +0x0`、`server +0x60`、`function_text +0xe0`、`room_name +0xf8`、`lan_broadcaster +0x110`、`player_config +0x1d0`、`subscriptions +0x1d8`、`client +0x1e0` 与 `broker +0x228`，依据见 §102.1、§49 和 [网络章节](09-network.md)。〔未知〕其余字段的全部语义、原版声明顺序和各工具链的排布稳定性。
+
+〔逐位〕[Battle 点击探针](../tools/broker_cli_probe.py) 在仅有回环的网络中，分别启动原版 Linux 客户端和已导入的复原玩家版。每个窗口核对进程实际映射的库路径、inode 和 SHA-256。8 组中，分开传值、等号、下划线别名和两种地址同时指定共 4 组，均发出相同的 `00 35` 和 Linux `VersionInfo`。缺省、分隔符前、重复参数和无效地址共 4 组，均向不转发的代理发出相同的首行 `CONNECT graphwar.com:443 HTTP/1.1`。两端使用各自的回环端口，逐位结论仅限捕获的报文。
+
+〔观测〕[房间列表探针](../tools/broker_scene.py) 再使用同一版 Godot 加载两个库。直连的 10 帧列表变化、端口拒连与代理失败对得上。额外在复原端检查本地 HTTP 目录返回正确地址、错误地址和截断正文。未访问公开目录。战役仍按相同操作策略对照，随机布局和 `.svg` / `.ctex` 资源路径差异保留在 [原始记录](../fixtures/dual_end_pilot_truth.jsonl)。
+
+```bash
+PY=.reference/venv/bin/python
+for oracle in root_args root_init broker_address broker_output broker_lifetime broker_events room_lookup; do
+    "$PY" "re/tools/${oracle}_oracle.py" --check || exit 1
+done
+cargo build --release --offline -p gw2-rebuild --lib --no-default-features --features player-build
+unshare --user --map-root-user --net bash -ec '
+    ip link set lo up
+    .reference/venv/bin/python re/tools/broker_cli_probe.py --check-rooms \
+      --rebuilt-so "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+'
+"$PY" re/tools/self_audit.py --only layout_archive
 ```

@@ -152,7 +152,7 @@ const EXPECTED_ROOT_FIELDS: [(&str, &str, Option<&str>); 35] = [
     ),
     ("capture_countdown", "Option<u32>", None),
     ("clear_media_message_at", "Option<std::time::Instant>", None),
-    ("broker_endpoint", "Option<BrokerEndpoint>", None),
+    ("broker_address", "Option<std::net::SocketAddr>", None),
     (
         "crash_report_address",
         "Option<std::net::SocketAddr>",

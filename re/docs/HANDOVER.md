@@ -42,7 +42,7 @@ P1 为已完成的迁移记录，行数与截图数据仅对应各批次。接�
      - **战役开局**。内嵌客户端先等待本连接的玩家，再提交 `level_n`。21 个 `setup_level_N` 分别设置房间和布阵。修改选色、回合洗牌或路径时复查同一条随机流，入口见 [06-verification.md](06-verification.md) §25。`level_4` 有第 61 次才通过的原版样本。
      - **实际客户端**。原版 22 槽和 69 条订阅已接回，机器码依据见 `re/fixtures/game_client_truth.jsonl`。原版第 4、5、7 槽和 18 条房间轨迹见 [06-verification.md](06-verification.md) §21、§23。不要恢复已删除的手工移除或 Tick 分发，否则会重复执行。
 
-   - **1.3 后续工作焦点**：P1 客户端切换、活体服务端 `EntityRemoved` GSM 接线与 **Wave L–N 结构布局与实机双端闭环**（`GraphwarRootNode` `520 / 5,896 B`、`GraphwarBackend` `608 B`、9/9 非 GDExt 控制器 `0 B` 差、`player-build` `dep-info 63 -> 19`、`0x3a6f50` `AppMode::Replay` `EndingGame` 弹窗抑制、DiffEq RK4 / `.gwr` 回放 / Bot AI + 玩家页音频实机双端套件、全工作区 0 告警及 `self_audit.py` + `self_audit_live.py` 对抗自审引擎，见[验证 §152–154](06-verification.md#154-wave-n-控制器与后端零差布局实机多维双端真值与全仓零告警收口)）均已收官；下一步聚焦下述 **P2（共享落点的源码边界、管理器的真实调用链）**、**P3（需 Windows 宿主机/真机的少量开放冲突）** 与 **P4（符号来源复核与攻略手册剩余 `[推断]`/`[未知]` 证据补全）**。
+   - **1.3 后续工作焦点**。P1 的控制器切换与 `EntityRemoved` 接线已经完成。Wave L–N 的对象总长、根节点地址修复与实机检查见 [验证记录](06-verification.md) §152–156。后续优先核对共享落点的源码边界和管理器调用链，再按可用设备复核跨平台冲突与攻略中标记为推断或未知的机制。
    - **1.4 地址审计**。`re/tools/impl_audit.py` 对 `pin=addr` 的 `keep` 仅表示保留落点。`0x438880` 和 `0x444fd0` 在 `re/fixtures/impl_mismatch.tsv` 中为 `keep`，在 `re/fixtures/function_coverage.tsv` 的严格类型检查中仍为 `tight-mismatch`，不能视作已证同类型。两项均无原名，已用 macOS 双架构核查 [`connect` 与 `retain` 的闭包归属](19-android.md#72-两条-linux-严格类型记录)。
 2. **P2 — 源码边界与调用关系**。31 个共享落点中，关卡部分的 17 个落点（35 条 F1）已按[生成器实参](06-verification.md#63-关卡开场和普通对局的生成回调)核对并恢复父方法内的闭包。[按钮与事件](06-verification.md#66-准备页请求与按钮闭包入口)的 5 个落点（35 条 F1）已按两类入口和父方法核对，准备页和[函数输入](06-verification.md#67-从输入闭包到客户端请求)已接入真实事件队列。[模块容器和客户端](06-verification.md#68-按类型读取模块和请求添加电脑玩家)的 2 个泛型落点（22 条 F1）已按类型参数和句柄身份核对。[弱引用回调](06-verification.md#70-弱引用回调的类型与生命周期)的 2 个落点（39 条 F1）已按实际闭包和 Mac 类型核对。[房间列表](06-verification.md#71-房间列表的构造与点击入口)的 1 个落点（4 条 F1）有 2 条 Join 入口和 2 条已证伪的注册器误配，见 C-23。其余 4 个落点（11 条 F1）为节点查询的 4 个泛型实例、后端代理 2 条入口、特效 3 条入口和士兵移除 2 条入口。见[逐项台账](06-verification.md#72-绘制事件与共享源码落点)。每轮改动后执行 `python3 re/tools/shared_entries.py --check`，若源码行号变化需在核对后用 `--write` 同步。战役入口已核实[等待时序和归属表](06-verification.md#73-等待玩家与归属表查询)。[准备页的消息归属与房主判定](06-verification.md#74-准备页的房主聊天与房名)已用两端实际场景复查。从 [Mac 闭包父方法表](19-android.md#8-从闭包实参找父方法)继续定位被内联的方法。已核对[准备页清行和回放按钮](06-verification.md#75-清理旧玩家行与回放列表点击)及[实体节点的四张表](06-verification.md#76-从位置记录到实体节点)。节点排除见 C-20。Android 无项目行号的 132 组已逐项区分归属，仍需核对行为。见[最初的八个待查组](06-verification.md#56-安卓源码组归属与关卡预览表)和[机器人线程](06-verification.md#62-机器人计算线程与结果交付)。C-22 的关卡构造与查表已关闭。查服务端、准备页、构造订阅、双端评分与大厅来源前，先读[验证 §51–55](06-verification.md#51-本机服务端与房间广播)和[管理器台账](161-manager-gaps.md)，按已观测路径划定缺口。
 3. **P3 — 证据冲突**。Windows 11 与 Wine 的同机复跑见[验证 §137](06-verification.md#137-windows-11-与-wine-的同机数值对照)。C-12 留下的 `ln` 差异需要另一处理器或历史主机的 80 位中间值。跨构建定名和回放字段差异见 C-08、C-13。C-10 的 12 类注册入口已按实际写入和派发配对，修改 Godot 宏后按[验证 §140](06-verification.md#140-类注册入口与回调表)复查玩家版。C-06 的显示、选人和碰撞已分开核对，见[验证 §138](06-verification.md#138-缺少生命记录时的显示与命中)。开放状态以[冲突表](CONFLICTS.md)为准。
@@ -98,7 +98,7 @@ done
 python3 re/tools/frame_diff.py --orig .agent-work/cap_original --mine .agent-work/cap_ours \
   --screens replay_play,replay_end --out .agent-work/frame_diff.tsv
 
-# 6. 一键本地对抗式全量自审（含仓外归档布局、实机双端 DiffEq/回放/Bot+玩家页、负对照与三轴回放）
+# 6. 本地全量检查（归档布局、回环目录与双端对照、负对照、三轴回放）
 .reference/venv/bin/python re/tools/self_audit.py --mode full --auto-unshare --json-out .agent-work/self_audit_full.json --md-out .agent-work/self_audit_full.md
 ```
 

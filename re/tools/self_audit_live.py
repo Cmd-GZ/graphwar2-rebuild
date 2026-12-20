@@ -313,6 +313,15 @@ def build_dual_end_live_steps(ctx: AuditContext, add: Callable[..., None]) -> No
             ),
         )
     add(
+        "broker_cli_probe",
+        "dual_end_live",
+        (
+            vpy, str(root / "re/tools/broker_cli_probe.py"), "--rebuilt-so", str(player_so),
+            "--display-num", str(find_free_display_num()), "--check-rooms",
+        ),
+        needs_loopback=True,
+    )
+    add(
         "dual_end_room_truth",
         "dual_end_live",
         (vpy, str(root / "re/tools/dual_end_room_truth.py"), "--rebuilt-so", str(player_so)),
@@ -402,6 +411,7 @@ def build_negative_steps(ctx: AuditContext, add: Callable[..., None]) -> None:
         )
     for tag, rel_tool, extra in (
         ("pilot", "re/tools/dual_end_pilot.py", ("--run",)),
+        ("broker_cli", "re/tools/broker_cli_probe.py", ()),
         ("room_truth", "re/tools/dual_end_room_truth.py", ()),
         ("physics_room", "re/tools/dual_end_physics_room.py", ()),
         ("diffeq_room", "re/tools/dual_end_diffeq_room.py", ()),

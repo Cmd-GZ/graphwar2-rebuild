@@ -1758,7 +1758,7 @@ struct LiveCommandBusHost<'a> {
     play_screen_control: Option<&'a Rc<RefCell<LivePlayScreenControl>>>,
     audio_control: Option<&'a Rc<RefCell<GodotAudioControl>>>,
     lan_listen_port: u16,
-    broker_endpoint: Option<&'a BrokerEndpoint>,
+    broker_address: Option<std::net::SocketAddr>,
     from_button_channel: bool,
     live_replay_paused: bool,
     logger: &'a RefCell<GraphwarLogger>,
@@ -2173,9 +2173,7 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_start_server_broker_handler(&mut self) {
-        if let Some(endpoint) = self.broker_endpoint {
-            self.backend.borrow_mut().start_broker_endpoint(endpoint);
-        }
+        start_broker(self.backend, self.broker_address, self.root_key);
     }
 
     fn on_stop_server_broker_handler(&mut self) {
@@ -2484,8 +2482,8 @@ pub struct GraphwarRootNode {
     /// Deadline after which the media save status message is cleared.
     pub(super) clear_media_message_at: Option<std::time::Instant>,
 
-    /// Optional global broker directory URL or direct TCP socket address.
-    pub(super) broker_endpoint: Option<BrokerEndpoint>,
+    /// A direct address bypasses global directory lookup.
+    pub(super) broker_address: Option<std::net::SocketAddr>,
 
     /// Optional crash report collector endpoint parsed from CLI options.
     #[allow(dead_code)]
@@ -2813,7 +2811,7 @@ impl GraphwarRootNode {
                 play_screen_control: self.play_screen_control.as_ref(),
                 audio_control: self.audio_control.as_ref(),
                 lan_listen_port,
-                broker_endpoint: self.broker_endpoint.as_ref(),
+                broker_address: self.broker_address,
                 from_button_channel,
                 live_replay_paused,
                 logger: &self.logger,
@@ -3632,25 +3630,45 @@ pub(super) fn reset_diagnostics_for_base(base: &Base<Node>) {
     reset_root_diagnostics(base.obj_sys() as usize);
 }
 
-/// Filters diagnostic harness flags out of user arguments before parsing game CLI options.
-pub(super) fn initial_options(mut argv: Vec<String>) -> (super::StartupOptions, bool) {
-    let before = argv.len();
-    argv.retain(|arg| {
-        arg != "--selftest" && arg != "--dump-tree" && !arg.starts_with("--shots=")
-    });
-    let diagnostic = before != argv.len();
-    let options = super::Args::startup_from(argv, |line, message| {
-        println!("[{}] src/graphwar_root_node.rs:{line} - {message}", chrono::Utc::now());
-    });
-    (options, diagnostic)
+fn diagnostic_arg(arg: &str) -> bool {
+    arg == "--selftest" || arg == "--dump-tree" || arg.starts_with("--shots=")
 }
 
-/// Resolves the initial global broker endpoint, defaulting headless diagnostic runs to offline.
-pub(super) fn initial_broker_endpoint(
+pub(super) fn initial_options(mut argv: Vec<String>) -> super::StartupOptions {
+    argv.retain(|arg| !diagnostic_arg(arg));
+    super::Args::startup_from(argv, |line, message| {
+        println!("[{}] src/graphwar_root_node.rs:{line} - {message}", chrono::Utc::now());
+    })
+}
+
+/// Only a missing direct address needs the directory policy.
+fn start_broker(
+    backend: &RefCell<GraphwarBackend>,
+    address: Option<std::net::SocketAddr>,
+    _root_key: usize,
+) -> bool {
+    #[cfg(not(feature = "player-build"))]
+    if broker_disabled(_root_key) {
+        return false;
+    }
+    if backend.borrow().live_broker_running() {
+        return true;
+    }
+    let endpoint = broker_endpoint(
+        address,
+        std::env::var("GW2_BROKER_ADDR").ok().as_deref(),
+        std::env::var("GW2_BROKER_URL").ok().as_deref(),
+        || DisplayServer::singleton().get_name() == "headless"
+            || GraphwarRootNode::user_args().iter().any(|arg| diagnostic_arg(arg)),
+    );
+    endpoint.is_some_and(|endpoint| backend.borrow_mut().start_broker_endpoint(&endpoint))
+}
+
+fn broker_endpoint(
     address: Option<std::net::SocketAddr>,
     configured: Option<&str>,
     directory: Option<&str>,
-    offline: bool,
+    offline: impl FnOnce() -> bool,
 ) -> Option<BrokerEndpoint> {
     if let Some(address) = address {
         return Some(BrokerEndpoint::Direct(address));
@@ -3661,7 +3679,7 @@ pub(super) fn initial_broker_endpoint(
     if let Some(url) = directory {
         return (!url.trim().is_empty()).then(|| BrokerEndpoint::Directory(url.trim().to_owned()));
     }
-    (!offline).then(|| BrokerEndpoint::Directory(DEFAULT_BROKER_URL.to_owned()))
+    (!offline()).then(|| BrokerEndpoint::Directory(DEFAULT_BROKER_URL.to_owned()))
 }
 
 #[cfg(not(feature = "player-build"))]
@@ -3794,8 +3812,6 @@ impl godot::classes::INode for GraphwarRootNode {
     fn init(base: godot::obj::Base<godot::classes::Node>) -> Self {
         use std::cell::RefCell;
         use std::rc::Rc;
-        use godot::classes::DisplayServer;
-        use godot::obj::Singleton;
         use crate::_scaffold::player_config_file::{GodotPlayerConfigEnv, GodotPlayerConfigFile};
         use crate::graphwar_backend::GraphwarBackend;
         use crate::graphwar_level_manager::GraphwarLevelManager;
@@ -3809,7 +3825,7 @@ impl godot::classes::INode for GraphwarRootNode {
             &mut cfg_file,
             &mut cfg_env,
         )));
-        let (options, diagnostic) = node_class::initial_options(Self::user_args());
+        let options = node_class::initial_options(Self::user_args());
         let logger = Rc::new(RefCell::new(GraphwarLogger::new(options.logger_port)));
         crate::graphwar_logger::set_global_logger(Rc::clone(&logger));
         let screens = node_class::ScreenMap::new();
@@ -3817,12 +3833,6 @@ impl godot::classes::INode for GraphwarRootNode {
         let level_manager = GraphwarLevelManager::new();
         let texture_loader = Rc::new(RefCell::new(GodotTextureLoader::new()));
 
-        let broker_endpoint = node_class::initial_broker_endpoint(
-            options.broker_address,
-            std::env::var("GW2_BROKER_ADDR").ok().as_deref(),
-            std::env::var("GW2_BROKER_URL").ok().as_deref(),
-            diagnostic || DisplayServer::singleton().get_name().to_string() == "headless",
-        );
         #[cfg(not(feature = "player-build"))]
         node_class::reset_diagnostics_for_base(&base);
         Self {
@@ -3848,7 +3858,7 @@ impl godot::classes::INode for GraphwarRootNode {
             level_manager,
             texture_loader,
             player_config,
-            broker_endpoint,
+            broker_address: options.broker_address,
             crash_report_address: options.crash_report_address,
             #[cfg(feature = "video-codecs")]
             video_writer: None,

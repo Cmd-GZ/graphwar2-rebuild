@@ -26,6 +26,7 @@ use crate::graphwar_turn_manager::{TurnManager, TurnMode};
 use crate::player_showcase::NODE_NAME_EDIT;
 
 struct RootNodeDiagnostics {
+    broker_disabled: bool,
     screen_order: Vec<String>,
     last_selected_replay_path: String,
     replay_path_rx: Option<Receiver<String>>,
@@ -55,6 +56,7 @@ struct RootNodeDiagnostics {
 impl Default for RootNodeDiagnostics {
     fn default() -> Self {
         Self {
+            broker_disabled: false,
             screen_order: Vec::new(),
             last_selected_replay_path: String::new(),
             replay_path_rx: None,
@@ -86,6 +88,10 @@ impl Default for RootNodeDiagnostics {
 thread_local! {
     static ROOT_DIAGNOSTICS: RefCell<HashMap<usize, RootNodeDiagnostics>> =
         RefCell::new(HashMap::new());
+}
+
+fn broker_disabled(key: usize) -> bool {
+    ROOT_DIAGNOSTICS.with(|map| map.borrow().get(&key).is_some_and(|diag| diag.broker_disabled))
 }
 
 fn reset_root_diagnostics(key: usize) {
@@ -746,17 +752,14 @@ impl GraphwarRootNode {
     fn set_broker_address(&mut self, addr: GString) -> bool {
         self.stop_broker();
         let text = addr.to_string();
-        self.broker_endpoint = text.trim().parse().ok().map(BrokerEndpoint::Direct);
+        self.broker_address = text.trim().parse().ok();
+        self.with_diag_mut(|diag| diag.broker_disabled = self.broker_address.is_none());
         text.trim().is_empty() || self.browse_global()
     }
 
     #[func]
     fn browse_global(&mut self) -> bool {
-        let Some(endpoint) = &self.broker_endpoint else {
-            return false;
-        };
-        let mut backend = self.backend.borrow_mut();
-        backend.live_broker_running() || backend.start_broker_endpoint(endpoint)
+        start_broker(&self.backend, self.broker_address, self.diag_key())
     }
 
     #[func]
