@@ -804,7 +804,7 @@ python3 re/tools/live_replay_check.py
 - 〔观测〕本地入口 `0x515590` 先检查 `+0x60` 是否等于 4，再由 `0x44f2b0` 取端口。缺任一项都不构造客户端。远端入口 `0x5159a0` 接收解析后的地址。
 - 〔观测〕网络路径先构造 22 个管理器，再创建和注册录制器，连接时已登记 69 + 32 条内部订阅。替换旧客户端后才装界面转发器。初始队列已有 30（Connecting），本地路径重写默认房名并追加 22。回放不装录制器。
 - 〔观测〕特殊输入让回放槽在切换到本地、远端时仍有播放器。两个入口都只替换客户端，播放器直至 `stop_client` 才释放。正常离开会话由根节点先停客户端。播放器替换的另一条路径见 §31。
-- 〔观测〕复原端 `GraphwarBackend` 直接持有客户端与播放器。`LiveGameClient` 借用同一客户端并保存界面观察值。平面的 40、41、39 通过后端登记表恢复。〔观测〕后端内联槽已逐项核对，见 §49–51。复原端仍有尾随的诊断字段。
+- 〔观测〕复原端 `GraphwarBackend` 直接持有客户端与播放器。`LiveGameClient` 借用同一客户端并保存界面观察值。平面的 40、41、39 通过后端登记表恢复。〔观测〕后端内联槽已逐项核对，见 §49–51。开发端诊断另存于按订阅表指针索引的表中。槽位编码与编译器版本的对照见[§178](#178-开房失败后重试)。
 
 ### 33.3 复跑
 
@@ -1367,7 +1367,7 @@ GW2_NET_SERVER="$CARGO_TARGET_DIR/debug/examples/serve_match" bash client/run.sh
 
 〔逐位〕`re/tools/backend_lan_oracle.py` 从 Linux `0x515dc0` 和 Android `0x407ef0` 进入。接管客户端单帧更新、模块查询、端口回报和 UDP，保留原版状态判断、字段复制和报文编码。两侧 12 帧中有 8 帧发送，报文字节、调用次序与 `fixtures/backend_lan_truth.jsonl` 一致。`tests/backend_lan_truth.rs` 用复原端真实 IPv6 回环接收这些报文。未在本轮覆盖跨设备投递。
 
-〔观测〕`re/tools/server_cli_probe.py` 在独立 Xvfb 下点击 Linux 原版和复原端的 Battle → Create 与战役首关。四次均在请求的端口看到了本进程的 IPv6 监听和回环连接两端，进程退出后重新绑定成功。目录只用回环替身。端口冲突和游戏内返回由复原端脚本另测，见[客户端](16-client.md#94-开房和战役端口)。
+〔观测〕`re/tools/server_cli_probe.py` 在独立 Xvfb 下点击 Linux 原版和复原端的 Battle → Create 与战役首关。四次均在请求的端口看到了本进程的 IPv6 监听和回环连接两端，进程退出后重新绑定成功。目录只用回环替身。端口冲突时两端的按钮与调用顺序见[§178](#178-开房失败后重试)，非零端口的客户端测试见[客户端](16-client.md#94-开房和战役端口)。
 
 ```bash
 PY=.reference/venv/bin/python
@@ -5219,4 +5219,34 @@ unshare --user --map-root-user --net bash -ec '
     "$P" re/tools/replay_scene.py --check --check-roots --client "$c"
   done
 '
+```
+
+## 178. 开房失败后重试
+
+〔观测〕在 Linux 2.0.60 的大厅与战役首关各选一个临时 TCP 端口。先用 Godot 的 `TCPServer` 占住 `[::]:port`，点击创建或开始，保持原页面。释放端口再点同一个按钮，进入准备页或对局，最后退出。使用同一 Godot 4.7.2 和独立空存档，网络仅回环。以下每行记一次槽位变化，数值是占用情况。
+
+| 帧末 | 服务端 | 客户端 | 大厅测试 | 战役测试 |
+|---|---:|---:|---|---|
+| 首次点击前 | 0 | 0 | LanLobby | Campaign 与 JoinLevelPopUp |
+| 占用端口时 | 1 | 0 | LanLobby | Campaign 与 JoinLevelPopUp |
+| 释放后重试 | 1 | 1 | GameSetup | PlayScreen |
+| 退出后 | 0 | 0 | LanLobby | Campaign |
+
+〔观测〕根节点 `0x3a5760` 通过 `+0x1668` 持有后端。每次点击都先 `start_server`（`0x5148a0`），再 `start_client_to_local_server`（`0x515590`）。战役两次都接着调用 `setup_level`（`0x5147b0`），首次在 `0x5147b6` 检查到客户端空槽而返回。三种调用的后端借用计数进出均为 −1，帧末释放。只在进入新局时观察到一次 `0x4bded0` 清场，退出时依次 `stop_client`（`0x5147f0`）、`stop_server`（`0x514860`）。两条路径都未观察到 `0x3d9e40` 禁用回放按钮。握手和首帧清场的相对时间取决于调度，脚本分别比对帧末变化和方法顺序。
+
+〔观测〕无服务端时本地连接直接返回。已有服务端但取不到端口时，绑定错误之后还有 `src/graphwar_backend.rs:142 - Server failed to start, cannot connect client.`。保留服务端槽供下一次启动替换，缓存端口仍为空。开发接口 `live_server_active` 仅报告槽位占用，实际监听另查端口和握手。订阅与请求顺序见 §33，返回大厅的广播见 §163。
+
+〔观测〕用 `44697d4e` 的开发库作反例，两次点击前都多出断开客户端、停服和清场，首次失败后又停服一次，丢失表中第二行。改后直接按按钮调用后端。开发库以 rustc 1.96.0、1.99.1 分别构建，均通过两组调用和页面检查。去符号玩家包只比较页面和错误日志。另以指定非零端口运行 `server_lifetime_check.gd`，31 项通过。
+
+〔观测〕原库 `.comment` 标记 `rustc 1.96.0 (ac68faa20 2026-05-25)`。后端服务端槽（`+0x60`）的空值首字在原库和 1.96.0 开发库均为 `4`，在 1.99.1 开发库为 `0xfffffffe`。两个开发库源码相同。测试先取本次启动的空值，再比较占用情况。〔未知〕其他编译器与目标平台的编码。对象总尺寸相同不能证明字段编码相同。
+
+在仅有回环接口的网络命名空间内从仓库根目录运行。可用 `--trace-debug --client <目录>` 指定另一套带 DWARF 的开发库对应的完整客户端。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/host_retry_scene.py --check --trace-debug
+"$P" re/tools/host_retry_scene.py --check --client .gw2-build/client
+"$P" re/tools/backend_subscription_oracle.py --check
+"$P" re/tools/server_lifetime_oracle.py --check
+"$P" re/tools/lan_return.py --check
 ```

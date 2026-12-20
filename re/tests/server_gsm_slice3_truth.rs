@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use gw2_rebuild::events::Event;
 use gw2_rebuild::game::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_backend::{
-    BackendButtonAction, GraphwarBackend, LocalClientStartStep, ProcessStep, RecordingBackendHost,
-    RemoteClientStartStep, DEFAULT_ROOM_NAME, LOCAL_SERVER_IP,
+    BackendButtonAction, GraphwarBackend, ProcessStep, RecordingBackendHost,
+    DEFAULT_ROOM_NAME, LOCAL_SERVER_IP,
 };
 use gw2_rebuild::graphwar_client_connection_handler::{
     ConnectionState, GraphwarClientConnectionHandler, EVENT_CONNECTED_TO_SERVER_NAME, EVENT_TICK,
@@ -549,21 +549,19 @@ fn backend_process_enforces_client_gate_replay_gate_lan_setup_gate_and_broker_ta
     assert_eq!(host.calls, steps);
     assert_eq!(host.last_lan_port, None);
 
-    // ② 根节点先停掉旧回放，再启动本地客户端。单独换客户端不会删除播放器。
+    // ② 显式结束旧回放，随后以离线接线检查本地客户端的安装、订阅和房名请求。
     backend.stop_client();
     host.calls.clear();
-    let local_steps = backend.connect_local_server();
-    assert_eq!(
-        local_steps,
-        vec![
-            LocalClientStartStep::NewClient,
-            LocalClientStartStep::AttachRecorder,
-            LocalClientStartStep::Connect,
-            LocalClientStartStep::InstallClient,
-            LocalClientStartStep::Resubscribe,
-            LocalClientStartStep::QueueGameNameRequest,
-        ]
-    );
+    assert!(backend.connect_local_server());
+    let core = backend.client.as_ref().unwrap();
+    assert!(core.modules.borrow().get_module::<
+        gw2_rebuild::graphwar_game_recorder::GraphwarGameRecorder
+    >().is_some());
+    let messages = core.event_queue.borrow_mut().drain_entries();
+    assert!(matches!(messages.as_slice(), [
+        GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state: GameState::Connecting }),
+        GraphwarEvent::GameNameRequest(ge::GameNameRequestEvent { game_name }),
+    ] if game_name == DEFAULT_ROOM_NAME));
     let conn = backend
         .client
         .as_ref()
@@ -628,10 +626,10 @@ fn backend_remote_client_and_button_pressed_dispatch_follow_binary_guards() {
     let mut backend = GraphwarBackend::default();
     backend.subscribe_to_event("game_state_info_event", |_| {});
 
-    // 无 server 或无 port 时 connect_local_server 必须空返回
-    assert!(backend.connect_local_server().is_empty());
+    // 无 server 或无 port 时均不安装客户端。
+    assert!(!backend.connect_local_server());
     backend.server = Some(GraphwarGameServer::new(None, false));
-    assert!(backend.connect_local_server().is_empty());
+    assert!(!backend.connect_local_server());
 
     // 无 client 时 button_pressed 全部忽略
     assert_eq!(
@@ -646,17 +644,11 @@ fn backend_remote_client_and_button_pressed_dispatch_follow_binary_guards() {
 
     // 直连远端已解析 SocketAddr
     let remote: SocketAddr = "[::1]:45000".parse().unwrap();
-    let rsteps = backend.connect_remote_server(&remote);
-    assert_eq!(
-        rsteps,
-        vec![
-            RemoteClientStartStep::NewClient,
-            RemoteClientStartStep::AttachRecorder,
-            RemoteClientStartStep::Connect,
-            RemoteClientStartStep::InstallClient,
-            RemoteClientStartStep::Resubscribe,
-        ]
-    );
+    backend.connect_remote_server(&remote);
+    let core = backend.client.as_ref().unwrap();
+    assert!(matches!(core.event_queue.borrow_mut().drain_entries().as_slice(), [
+        GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state: GameState::Connecting }),
+    ]));
     let conn = backend
         .client
         .as_ref()

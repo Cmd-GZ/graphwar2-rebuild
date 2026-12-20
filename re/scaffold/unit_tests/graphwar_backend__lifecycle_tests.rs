@@ -16,25 +16,27 @@
     /// `stop_client`：客户端那段是**有才拆**；播放器那段按判别字 2 决定 drop。
     #[test]
     fn stop_client_disconnects_then_clears_both_slots() {
-        // ① 两个槽都满：disconnect → drop client → drop player → 判别字=2
+        use crate::graphwar_client_connection_handler::{
+            ConnectionState, GraphwarClientConnectionHandler,
+        };
+        use std::net::TcpStream;
+
         let mut b = GraphwarBackend::default();
-        b.client = Some(GraphwarGameClient::new(None, None));
+        let client = GraphwarGameClient::new(None, None);
+        let modules = Rc::downgrade(&client.modules);
+        let conn = client.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
+        *conn.borrow().state.lock().unwrap() = ConnectionState::Connected;
+        b.client = Some(client);
         b.replay = Some(crate::graphwar_replay_player::GraphwarReplayPlayer::default());
-        assert_eq!(
-            b.stop_client(),
-            vec![
-                StopClientStep::DisconnectClient,
-                StopClientStep::DropClient,
-                StopClientStep::DropPlayer
-            ],
-            "0x406bc0 → 0x406bc8 → 0x406be0"
-        );
+        b.stop_client();
+        assert_eq!(conn.borrow().get_connection_state(), ConnectionState::Disconnected);
+        assert!(modules.upgrade().is_none(), "client modules released");
         assert!(b.client.is_none(), "0x406bd0 str xzr,[x19,#0x1e0]");
         assert!(b.replay.is_none(), "0x406be8");
 
         // ② 客户端为空：跳过前两步；播放器槽已经是 2 ⇒ 连 drop 也不做
-        let mut b = GraphwarBackend::default();
-        assert!(b.stop_client().is_empty(), "0x406bb8 cbz + 0x406bd8 b.eq 两条都命中");
+        b.stop_client();
+        assert!(b.client.is_none());
         assert!(b.replay.is_none());
     }
 

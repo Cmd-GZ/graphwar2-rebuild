@@ -133,14 +133,6 @@ pub struct BackendNetworkTickSummary {
 pub const REPLAY_CLIENT_ADDR: ([u8; 16], u16) =
     ([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], 0);
 
-/// Ordered teardown steps performed by [`GraphwarBackend::stop_client`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StopClientStep {
-    DisconnectClient,
-    DropClient,
-    DropPlayer,
-}
-
 impl GraphwarBackend {
     /// Classifies a UI button command into `"start_game"`, `"fire"`, or ignored.
     pub(crate) fn classify_button(name: &str) -> CommandAction {
@@ -233,19 +225,12 @@ impl GraphwarBackend {
     }
 
     /// Disconnects and drops the active client (if any), then drops the replay player (if any).
-    pub fn stop_client(&mut self) -> Vec<StopClientStep> {
-        let mut steps = Vec::new();
+    pub fn stop_client(&mut self) {
         if let Some(client) = &self.client {
             client.disconnect();
-            steps.push(StopClientStep::DisconnectClient);
-            steps.push(StopClientStep::DropClient);
-            self.client = None;
         }
-        if self.replay.is_some() {
-            steps.push(StopClientStep::DropPlayer);
-            self.replay = None;
-        }
-        steps
+        self.client = None;
+        self.replay = None;
     }
 
     /// Returns the cached port of the embedded local server without blocking.
@@ -708,17 +693,14 @@ impl GraphwarBackend {
         Some(port)
     }
 
-    /// Connects an offline-wired client to the embedded local server (`[::1]:port`), re-subscribes listeners, and queues the default room name.
-    pub fn connect_local_server(&mut self) -> Vec<LocalClientStartStep> {
-        self.start_client_to_local_server(Self::offline_client)
-    }
-
-    fn offline_client(
+    #[cfg(feature = "gdext-bindings")]
+    pub(crate) fn network_client(
         addr: std::net::SocketAddr,
         config: Rc<RefCell<GraphwarPlayerConfig>>,
     ) -> GraphwarGameClient {
         let mut client = GraphwarGameClient::new(Some(addr), Some(config));
         client.start_game_recorder();
+        client.connect();
         client
     }
 
@@ -729,32 +711,20 @@ impl GraphwarBackend {
             std::net::SocketAddr,
             Rc<RefCell<GraphwarPlayerConfig>>,
         ) -> GraphwarGameClient,
-    ) -> Vec<LocalClientStartStep> {
-        let mut steps = Vec::new();
-        let Some(port) = self
-            .server
-            .as_mut()
-            .and_then(GraphwarGameServer::get_server_port)
-        else {
-            return steps;
+    ) -> bool {
+        let Some(server) = self.server.as_mut() else {
+            return false;
+        };
+        let Some(port) = server.get_server_port() else {
+            eprintln!("src/graphwar_backend.rs:142 - Server failed to start, cannot connect client.");
+            return false;
         };
 
-        let client = connect(
+        self.client = Some(connect(
             (std::net::Ipv6Addr::LOCALHOST, port).into(),
             self.player_config.clone(),
-        );
-        steps.push(LocalClientStartStep::NewClient);
-        steps.push(LocalClientStartStep::AttachRecorder);
-        steps.push(LocalClientStartStep::Connect);
-
-        if self.client.is_some() {
-            steps.push(LocalClientStartStep::DropOldClient);
-        }
-        self.client = Some(client);
-        steps.push(LocalClientStartStep::InstallClient);
-
+        ));
         self.resubscribe_to_events();
-        steps.push(LocalClientStartStep::Resubscribe);
         self.room_name = DEFAULT_ROOM_NAME.to_owned();
         self.client
             .as_ref()
@@ -764,16 +734,7 @@ impl GraphwarBackend {
             .add_event(GraphwarEvent::GameNameRequest(ge::GameNameRequestEvent {
                 game_name: self.room_name.clone(),
             }));
-        steps.push(LocalClientStartStep::QueueGameNameRequest);
-        steps
-    }
-
-    /// Connects an offline-wired client to a pre-parsed remote `SocketAddr` and re-subscribes listeners.
-    pub fn connect_remote_server(
-        &mut self,
-        addr: &std::net::SocketAddr,
-    ) -> Vec<RemoteClientStartStep> {
-        self.start_client_to_remote_server(addr, Self::offline_client)
+        true
     }
 
     /// Connects a new client to `addr`, installs its game recorder, replaces any previous client, and re-subscribes events.
@@ -784,22 +745,9 @@ impl GraphwarBackend {
             std::net::SocketAddr,
             Rc<RefCell<GraphwarPlayerConfig>>,
         ) -> GraphwarGameClient,
-    ) -> Vec<RemoteClientStartStep> {
-        let mut steps = Vec::new();
-        let client = connect(*addr, self.player_config.clone());
-        steps.push(RemoteClientStartStep::NewClient);
-        steps.push(RemoteClientStartStep::AttachRecorder);
-        steps.push(RemoteClientStartStep::Connect);
-
-        if self.client.is_some() {
-            steps.push(RemoteClientStartStep::DropOldClient);
-        }
-        self.client = Some(client);
-        steps.push(RemoteClientStartStep::InstallClient);
-
+    ) {
+        self.client = Some(connect(*addr, self.player_config.clone()));
         self.resubscribe_to_events();
-        steps.push(RemoteClientStartStep::Resubscribe);
-        steps
     }
 
     /// Forwards an add-bot request for difficulty `level` to the active client.
@@ -1004,29 +952,6 @@ impl BackendProcessHost for RecordingBackendHost {
     }
 }
 
-/// Ordered steps executed by [`GraphwarBackend::start_client_to_local_server`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LocalClientStartStep {
-    NewClient,
-    AttachRecorder,
-    Connect,
-    DropOldClient,
-    InstallClient,
-    Resubscribe,
-    QueueGameNameRequest,
-}
-
-/// Ordered steps executed by [`GraphwarBackend::start_client_to_remote_server`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RemoteClientStartStep {
-    NewClient,
-    AttachRecorder,
-    Connect,
-    DropOldClient,
-    InstallClient,
-    Resubscribe,
-}
-
 /// Action dispatched by [`GraphwarBackend::button_pressed`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackendButtonAction {
@@ -1061,6 +986,25 @@ impl Drop for GraphwarBackend {
 
 #[cfg(not(feature = "player-build"))]
 impl GraphwarBackend {
+    fn offline_client(
+        addr: std::net::SocketAddr,
+        config: Rc<RefCell<GraphwarPlayerConfig>>,
+    ) -> GraphwarGameClient {
+        let mut client = GraphwarGameClient::new(Some(addr), Some(config));
+        client.start_game_recorder();
+        client
+    }
+
+    /// Exercise local installation without starting a TCP thread.
+    pub fn connect_local_server(&mut self) -> bool {
+        self.start_client_to_local_server(Self::offline_client)
+    }
+
+    /// Exercise remote installation without starting a TCP thread.
+    pub fn connect_remote_server(&mut self, addr: &std::net::SocketAddr) {
+        self.start_client_to_remote_server(addr, Self::offline_client)
+    }
+
     fn take_broker_error_slot(&self) -> std::sync::Arc<std::sync::OnceLock<String>> {
         self.reset_broker_diagnostics()
     }

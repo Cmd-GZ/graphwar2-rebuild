@@ -311,14 +311,14 @@ fn occupied_ipv6_port_then_retry_through_backend() {
     let port = block.local_addr().unwrap().port();
     let mut backend = GraphwarBackend::default();
     backend.start_server(Some(port));
-    assert!(backend.connect_local_server().is_empty());
-    assert!(backend.connect_local_server().is_empty());
+    assert!(!backend.connect_local_server());
+    assert!(!backend.connect_local_server());
     assert!(backend.client.is_none());
     assert_eq!(backend.local_server_port(), None);
     backend.stop_server();
     drop(block);
     backend.start_server(Some(port));
-    assert!(!backend.connect_local_server().is_empty());
+    assert!(backend.connect_local_server());
     assert_eq!(backend.local_server_port(), Some(port));
     let client = backend.client.as_ref().expect("local client installed");
     let conn = client.get_module::<gw2_rebuild::graphwar_client_connection_handler::GraphwarClientConnectionHandler<std::net::TcpStream>>();

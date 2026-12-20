@@ -1146,15 +1146,10 @@ pub mod live_runtime {
             request_player_on_connect: bool,
             level_override: Option<Box<dyn Fn() -> Option<u32>>>,
         ) -> Option<Self> {
-            let mut connected = false;
             let connect = |addr, config| {
-                connected = true;
-                let mut client = match level_override {
-                    None => GraphwarGameClient::new(Some(addr), Some(config)),
-                    Some(level) => GraphwarGameClient::with_transport::<TcpStream>(
-                        Some(addr), Some(config), Some(level),
-                    ),
-                };
+                let mut client = GraphwarGameClient::with_transport::<TcpStream>(
+                    Some(addr), Some(config), level_override,
+                );
                 client.start_game_recorder();
                 client.connect();
                 client
@@ -1162,10 +1157,7 @@ pub mod live_runtime {
             let mut b = backend.borrow_mut();
             if let Some(addr) = remote {
                 b.start_client_to_remote_server(&addr, connect);
-            } else {
-                b.start_client_to_local_server(connect);
-            }
-            if !connected {
+            } else if !b.start_client_to_local_server(connect) {
                 return None;
             }
             let mut live = Self::attach(

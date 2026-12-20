@@ -1245,8 +1245,10 @@ use crate::graphwar_button::GraphwarButton;
 use crate::graphwar_audio_control::godot_host::{ActiveFunctionSnapshot, AudioPlayedRecord};
 use crate::graphwar_audio_control::{godot_host::GodotAudioControl, MUTE_BUTTON_NODE};
 use crate::graphwar_backend::{BackendProcessHost, GraphwarBackend};
+#[cfg(not(feature = "player-build"))]
+use crate::graphwar_campaign_control::GraphwarCampaignControl;
 use crate::graphwar_campaign_control::{
-    CampaignLevelNodes, GodotCampaignFileAccess, GraphwarCampaignControl, LiveCampaignControl,
+    CampaignLevelNodes, GodotCampaignFileAccess, LiveCampaignControl,
 };
 use crate::graphwar_client_connection_handler::ConnectionState;
 use crate::graphwar_computer_player_manager::ComputerPlayers;
@@ -1329,10 +1331,6 @@ impl CampaignLevelNodes for NoopCampaignNodes {
 /// Deferred runtime operations executed on `GraphwarRootNode` after command dispatch completes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RootRuntimeOp {
-    StartServer,
-    ConnectLocalServer,
-    SetupLevel(String),
-    ConnectRemote(std::net::SocketAddr),
     ReplayNextCheckpoint,
     ReplayPrevCheckpoint,
     ReplayFirstCheckpoint,
@@ -1726,6 +1724,9 @@ struct LiveCommandBusHost<'a> {
     level_manager: &'a GraphwarLevelManager,
     player_config: &'a Rc<RefCell<GraphwarPlayerConfig>>,
     backend: &'a Rc<RefCell<GraphwarBackend>>,
+    requested_server_port: Option<u16>,
+    #[cfg(not(feature = "player-build"))]
+    campaign_index: Option<u32>,
     campaign_control: Option<&'a RefCell<LiveCampaignControl>>,
     lobby_control: Option<&'a Rc<RefCell<LiveLobbyControl>>>,
     replay_screen_control: Option<&'a RefCell<LiveReplayScreenControl>>,
@@ -2076,16 +2077,29 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_start_server(&mut self) {
-        self.runtime_ops.push(RootRuntimeOp::StartServer);
+        let mut backend = self.backend.borrow_mut();
+        #[cfg(not(feature = "player-build"))]
+        if let Some(index) = self.campaign_index {
+            return GraphwarRootNode::start_campaign_server(
+                &mut backend, self.requested_server_port, index as usize,
+            );
+        }
+        backend.start_server(self.requested_server_port);
     }
 
     fn on_start_client_to_local_server(&mut self) {
-        self.runtime_ops.push(RootRuntimeOp::ConnectLocalServer);
+        let _started = self.backend.borrow_mut()
+            .start_client_to_local_server(GraphwarBackend::network_client);
+        #[cfg(not(feature = "player-build"))]
+        if _started {
+            GraphwarRootNode::diag_attach_live_session(self.root_key, self.backend, true);
+        }
     }
 
     fn on_setup_level(&mut self, level_key: &str) {
-        self.runtime_ops
-            .push(RootRuntimeOp::SetupLevel(level_key.to_owned()));
+        self.backend.borrow_mut().setup_level(level_key, |core| {
+            GraphwarRootNode::process_wait_frame(self.root_key, core)
+        });
         self.actions
             .push(AppBridgeAction::StartLevel(level_key.to_owned()));
     }
@@ -2105,7 +2119,10 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_start_client_to_remote_server(&mut self, addr: std::net::SocketAddr) {
-        self.runtime_ops.push(RootRuntimeOp::ConnectRemote(addr));
+        self.backend.borrow_mut()
+            .start_client_to_remote_server(&addr, GraphwarBackend::network_client);
+        #[cfg(not(feature = "player-build"))]
+        GraphwarRootNode::diag_attach_live_session(self.root_key, self.backend, true);
         self.actions
             .push(AppBridgeAction::ConnectRemote(addr.to_string()));
     }
@@ -2773,6 +2790,11 @@ impl GraphwarRootNode {
                 level_manager: &self.level_manager,
                 player_config: &self.player_config,
                 backend: &self.backend,
+                requested_server_port: self.requested_server_port,
+                #[cfg(not(feature = "player-build"))]
+                campaign_index: state.selected_level.as_deref()
+                    .filter(|_| state.app_mode == AppMode::Campaign)
+                    .and_then(GraphwarCampaignControl::get_level_as_int),
                 campaign_control: self.campaign_control.as_deref(),
                 lobby_control: self.lobby_control.as_ref(),
                 replay_screen_control: self.replay_screen_control.as_deref(),
@@ -2875,17 +2897,6 @@ impl GraphwarRootNode {
     fn clear_plane_state(&mut self) {
         if let Some(plane) = &mut self.play_plane {
             plane.bind_mut().clear_state();
-        }
-    }
-
-    fn clear_live_play_visuals(&mut self) {
-        self.clear_plane_state();
-        if let Some(plane) = &mut self.play_plane {
-            let mut drawer = plane.bind().entity_drawer();
-            drawer.bind_mut().clear_live_nodes();
-        }
-        if let Some(psc) = &self.play_screen_control {
-            psc.borrow_mut().reset_for_match();
         }
     }
 
@@ -2995,150 +3006,12 @@ impl GraphwarRootNode {
         backend.stop_client();
     }
 
-    fn stop_live_session(&mut self) {
-        self.discard_video();
-        self.on_stop_client();
-        self.on_stop_server();
-        let _ = self.backend.borrow_mut().clear_live_lan_room_info();
-        if let Some(mut setup) = self.find_setup_control() {
-            setup.bind_mut().on_root_session_stopped();
-        }
-        if let Some(audio) = &self.audio_control {
-            let mut a = audio.borrow_mut();
-            a.stop_all();
-            a.set_hidden_muted(false);
-        }
-        self.clear_live_play_visuals();
-        self.previous_game_state = None;
-    }
-
-    fn start_live_campaign_level(&mut self, level_key: &str) -> bool {
-        self.ensure_scene_graph();
-        self.mount_play_screen_control_if_present();
-        self.mount_audio_control_if_present();
-        self.mount_campaign_control_if_present();
-
-        let Some(_level_idx) = GraphwarCampaignControl::get_level_as_int(level_key) else {
-            return false;
-        };
-        self.stop_live_session();
-        self.app_mode = AppMode::Campaign;
-        self.selected_level = Some(level_key.to_owned());
-
-        let root_key = self.base.obj_sys() as usize;
-        let connected = {
-            let mut backend = self.backend.borrow_mut();
-            #[cfg(feature = "player-build")]
-            backend.start_server(self.requested_server_port);
-            #[cfg(not(feature = "player-build"))]
-            self.start_campaign_server(&mut backend, _level_idx as usize);
-            let mut connected = false;
-            backend.start_client_to_local_server(|addr, config| {
-                connected = true;
-                let mut client = GraphwarGameClient::new(Some(addr), Some(config));
-                client.start_game_recorder();
-                client.connect();
-                client
-            });
-            if !connected {
-                backend.stop_server();
-            }
-            connected
-        };
-        if !connected {
-            return false;
-        }
-        #[cfg(not(feature = "player-build"))]
-        self.diag_attach_live_session(true);
-
-        let ready = self
-            .backend
-            .borrow_mut()
-            .setup_level(level_key, |core| Self::process_wait_frame(root_key, core));
-        if !ready {
-            self.on_stop_client();
-            self.on_stop_server();
-            return false;
-        }
-
-        {
-            let mut backend = self.backend.borrow_mut();
-            let _ = backend.clear_live_lan_room_info();
-        }
-        if let Some(psc) = &self.play_screen_control {
-            psc.borrow_mut().disable_replay_buttons();
-        }
-        if let Some(mut setup) = self.find_setup_control() {
-            setup.bind_mut().enable_play_chat_button(false);
-        }
-        true
-    }
-
-    fn start_live_host_session(&mut self) -> bool {
-        self.ensure_scene_graph();
-        self.mount_play_screen_control_if_present();
-        self.mount_audio_control_if_present();
-
-        self.stop_live_session();
-        self.app_mode = AppMode::Multiplayer;
-        self.selected_level = None;
-
-        let connected = {
-            let mut backend = self.backend.borrow_mut();
-            backend.start_server(self.requested_server_port);
-            let mut connected = false;
-            backend.start_client_to_local_server(|addr, config| {
-                connected = true;
-                let mut client = GraphwarGameClient::new(Some(addr), Some(config));
-                client.start_game_recorder();
-                client.connect();
-                client
-            });
-            if !connected {
-                backend.stop_server();
-            }
-            connected
-        };
-        if !connected {
-            return false;
-        }
-        #[cfg(not(feature = "player-build"))]
-        self.diag_attach_live_session(true);
-
-        if let Some(psc) = &self.play_screen_control {
-            psc.borrow_mut().disable_replay_buttons();
-        }
-        if let Some(mut setup) = self.find_setup_control() {
-            setup.bind_mut().enable_play_chat_button(true);
-        }
-        true
-    }
-
-    /// Connects a new client to a remote room server selected from the lobby list.
+    /// Connects to a room selected from the lobby list.
     pub(crate) fn process_join_button_pressed(&mut self, addr: std::net::SocketAddr) {
-        self.start_live_remote_session(addr, true);
-    }
-
-    fn start_live_remote_session(&mut self, addr: std::net::SocketAddr, request_player: bool) {
-        self.backend
-            .borrow_mut()
-            .start_client_to_remote_server(&addr, |endpoint, config| {
-                let mut client = GraphwarGameClient::new(Some(endpoint), Some(config));
-                client.start_game_recorder();
-                client.connect();
-                client
-            });
+        self.backend.borrow_mut()
+            .start_client_to_remote_server(&addr, GraphwarBackend::network_client);
         #[cfg(not(feature = "player-build"))]
-        self.diag_attach_live_session(request_player);
-        #[cfg(feature = "player-build")]
-        let _ = request_player;
-
-        if let Some(psc) = &self.play_screen_control {
-            psc.borrow_mut().disable_replay_buttons();
-        }
-        if let Some(mut setup) = self.find_setup_control() {
-            setup.bind_mut().enable_play_chat_button(true);
-        }
+        Self::diag_attach_live_session(self.diag_key(), &self.backend, true);
     }
 
     pub(super) fn process_replay_button_pressed(&mut self, events: LoadedGame) {
@@ -3154,24 +3027,8 @@ impl GraphwarRootNode {
     }
 
     fn apply_runtime_ops(&mut self, ops: Vec<RootRuntimeOp>) {
-        let mut wants_start_server = false;
-        let mut wants_connect_local = false;
-        let mut setup_level_key: Option<String> = None;
-
         for op in ops {
             match op {
-                RootRuntimeOp::StartServer => {
-                    wants_start_server = true;
-                }
-                RootRuntimeOp::ConnectLocalServer => {
-                    wants_connect_local = true;
-                }
-                RootRuntimeOp::SetupLevel(key) => {
-                    setup_level_key = Some(key);
-                }
-                RootRuntimeOp::ConnectRemote(addr) => {
-                    self.start_live_remote_session(addr, true);
-                }
                 RootRuntimeOp::StartVideo { summary } => {
                     if let Err(reason) = self.start_video(summary) {
                         self.video_end_tick = 0;
@@ -3223,12 +3080,6 @@ impl GraphwarRootNode {
                     }
                 }
             }
-        }
-
-        if let Some(level_key) = setup_level_key {
-            let _ = self.start_live_campaign_level(&level_key);
-        } else if wants_start_server && wants_connect_local {
-            let _ = self.start_live_host_session();
         }
     }
 

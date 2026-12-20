@@ -28,16 +28,44 @@ use crate::graphwar_turn_manager::{TurnManager, TurnMode};
 use crate::player_showcase::NODE_NAME_EDIT;
 
 impl GraphwarRootNode {
-    fn start_campaign_server(&self, backend: &mut GraphwarBackend, level_idx: usize) {
-        if let Some(seed) = self.diagnostic_campaign_seed(level_idx) {
-            let config = ServerThreadConfig { seed: Some(seed), ..Default::default() };
-            backend.start_server_with_config(self.requested_server_port, config);
-        } else {
-            backend.start_server(self.requested_server_port);
+    fn clear_live_play_visuals(&mut self) {
+        self.clear_plane_state();
+        if let Some(plane) = &mut self.play_plane {
+            let mut drawer = plane.bind().entity_drawer();
+            drawer.bind_mut().clear_live_nodes();
+        }
+        if let Some(psc) = &self.play_screen_control {
+            psc.borrow_mut().reset_for_match();
         }
     }
 
-    fn diagnostic_campaign_seed(&self, level_idx: usize) -> Option<[u8; 32]> {
+    fn stop_live_session(&mut self) {
+        self.discard_video();
+        self.on_stop_client();
+        self.on_stop_server();
+        let _ = self.backend.borrow_mut().clear_live_lan_room_info();
+        if let Some(mut setup) = self.find_setup_control() {
+            setup.bind_mut().on_root_session_stopped();
+        }
+        if let Some(audio) = &self.audio_control {
+            let mut a = audio.borrow_mut();
+            a.stop_all();
+            a.set_hidden_muted(false);
+        }
+        self.clear_live_play_visuals();
+        self.previous_game_state = None;
+    }
+
+    fn start_campaign_server(backend: &mut GraphwarBackend, port: Option<u16>, level_idx: usize) {
+        if let Some(seed) = Self::diagnostic_campaign_seed(level_idx) {
+            let config = ServerThreadConfig { seed: Some(seed), ..Default::default() };
+            backend.start_server_with_config(port, config);
+        } else {
+            backend.start_server(port);
+        }
+    }
+
+    fn diagnostic_campaign_seed(level_idx: usize) -> Option<[u8; 32]> {
         let clamped = (level_idx as u64).min((CAMPAIGN_LEVEL_COUNT as u64).saturating_sub(1));
         let base = 0x9e37_79b9u64.wrapping_mul(clamped + 1) & 0xffff_ffff;
         let deterministic = godot::classes::Os::singleton()
@@ -341,10 +369,10 @@ impl GraphwarRootNode {
         });
     }
 
-    fn diag_attach_live_session(&self, request_player: bool) {
+    fn diag_attach_live_session(key: usize, backend: &RefCell<GraphwarBackend>, request_player: bool) {
         let received = Rc::new(RefCell::new(ReceiveSummary::default()));
         let probe = {
-            let backend = self.backend.borrow();
+            let backend = backend.borrow();
             backend.client.as_ref().map(|core| {
                 let summary = received.clone();
                 ReceiveProbe::new(&core.event_queue, move |event| {
@@ -352,7 +380,9 @@ impl GraphwarRootNode {
                 })
             })
         };
-        self.with_diag_mut(|d| {
+        ROOT_DIAGNOSTICS.with(|map| {
+            let mut guard = map.borrow_mut();
+            let d = guard.entry(key).or_default();
             d.request_player_on_connect = request_player;
             d.session_received = received;
             d.session_receive_probe = probe;
@@ -2431,17 +2461,28 @@ impl GraphwarRootNode {
     #[func]
     fn live_start_campaign(&mut self, level_index: i64) -> bool {
         let clamped = level_index.clamp(0, (CAMPAIGN_LEVEL_COUNT as i64) - 1);
-        let key = format!("level_{clamped}");
-        self.start_live_campaign_level(&key)
+        self.ensure_scene_graph();
+        self.mount_play_screen_control_if_present();
+        self.mount_audio_control_if_present();
+        self.mount_campaign_control_if_present();
+        self.stop_live_session();
+        self.app_mode = AppMode::Campaign;
+        self.selected_level = Some(format!("level_{clamped}"));
+        self.dispatch_command_collecting_actions("start_level", false);
+        self.backend.borrow().client.as_ref()
+            .is_some_and(|core| !Self::wait_failed(self.diag_key(), core))
     }
 
     #[func]
     fn live_create_host(&mut self) -> i64 {
-        if self.start_live_host_session() {
-            i64::from(self.backend.borrow().local_server_port().unwrap_or_default())
-        } else {
-            -1
-        }
+        self.ensure_scene_graph();
+        self.mount_play_screen_control_if_present();
+        self.mount_audio_control_if_present();
+        self.stop_live_session();
+        self.app_mode = AppMode::Multiplayer;
+        self.selected_level = None;
+        self.dispatch_command_collecting_actions("create_game", false);
+        self.backend.borrow().local_server_port().map_or(-1, i64::from)
     }
 
     #[func]
@@ -2457,7 +2498,9 @@ impl GraphwarRootNode {
         self.stop_live_session();
         self.app_mode = AppMode::Multiplayer;
         self.selected_level = None;
-        self.start_live_remote_session(parsed, request_player);
+        self.backend.borrow_mut()
+            .start_client_to_remote_server(&parsed, GraphwarBackend::network_client);
+        Self::diag_attach_live_session(self.diag_key(), &self.backend, request_player);
         true
     }
 

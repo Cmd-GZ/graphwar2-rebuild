@@ -961,6 +961,7 @@ mod node_class {
         }
 
         /// Queues all cached sprites and name labels for deletion when the client disconnects.
+        #[cfg(not(feature = "player-build"))]
         pub(crate) fn clear_live_nodes(&mut self) {
             for table in &mut self.sprites {
                 for (_, mut sprite) in table.drain() {

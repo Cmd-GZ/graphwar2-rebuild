@@ -131,8 +131,8 @@ for (const [name, off] of Object.entries(symbols)) {
 '''
 
 
-def debug_symbols(library, extra_types=None):
-    """Read this development build's own member offsets and Rust symbols."""
+def debug_layout(library, extra_types=None):
+    """Read the actual member offsets from this development build's DWARF."""
     types = {
         "gw2_rebuild::graphwar_root_node::node_class::GraphwarRootNode":
             ("backend", "play_screen_control", "audio_control", "app_mode", "previous_game_state"),
@@ -150,6 +150,12 @@ def debug_symbols(library, extra_types=None):
         if line.startswith("FIELDS "):
             attrs.update(ast.literal_eval(line[7:]))
     assert attrs.keys() == set().union(*types.values()), attrs
+    return attrs
+
+
+def debug_symbols(library, extra_types=None):
+    """Find the live replay entry points in an unstripped development library."""
+    attrs = debug_layout(library, extra_types)
     pats = {
         "frame": ("GraphwarRootNode as ", "process"),
         "start": ("GraphwarBackend>", "start_client_to_replay"),
@@ -201,7 +207,7 @@ def write_replay(home, states):
 
 
 def trace_selection(home, cmd, env, go, source):
-    """Attach only to this run's child after its replay row has appeared."""
+    """Attach only to this run's child after its scene signals readiness."""
     rows = []
     with subprocess.Popen(cmd, cwd=home, env=env, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True) as proc:
@@ -211,7 +217,7 @@ def trace_selection(home, cmd, env, go, source):
                    and time.monotonic() < deadline):
                 time.sleep(0.03)
             if not go.with_suffix('.ok').exists():
-                raise RuntimeError(f"{home.name}: replay selection did not become ready")
+                raise RuntimeError(f"{home.name}: scene did not become ready")
             if source:
                 session = frida.attach(proc.pid)
                 trace = session.create_script(source)

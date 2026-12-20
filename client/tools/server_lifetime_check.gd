@@ -60,7 +60,7 @@ func exercise(requested: int) -> void:
 		if not check(busy.listen(requested, "::") == OK, "reserve port before create"):
 			return
 		await press("LanLobby", "CreateButton")
-		check(not main.call("live_server_active"), "failed start releases server")
+		check(main.call("live_server_active"), "failed start keeps server slot for replacement")
 		check(not main.call("live_client_active"), "failed start skips client")
 		check(main.call("live_server_port") == 0, "no false port after conflict")
 		busy.stop()

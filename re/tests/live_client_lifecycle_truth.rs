@@ -853,7 +853,7 @@ fn reconnect_rejoin_resubscribe_clean() {
         "reconnected lock callback must fire once (0 missed, 0 duplicated)"
     );
 
-    // ---- Connection 3 (direct replacement without stop_client, matching start_live_remote_session) ----
+    // ---- Connection 3 (direct replacement without stop_client, matching the remote join button) ----
     assert!(host.send_lock(false));
     assert!(pump_until(&mut [&mut host, &mut peer2], 3000, |cs| {
         cs.iter().all(|c| !c.is_locked())
