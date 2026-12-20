@@ -206,7 +206,53 @@ def openings():
         gc.collect()
 
 
-class Predicate(Campaign):
+class ControlledPaths:
+    """Supply path rows to the consumer in an isolated Linux guest."""
+
+    def prepare_paths(self, entities):
+        self.hook(0x467530, self.inject)
+        self.trace(0x47dec0, self.path_key)
+        self.path_hasher = None
+        self.hashes = {}
+        self.keys = struct.pack('<QQ', 12345, 45678)
+        ptr = self.alloc(24)
+        self.wr(ptr, self.keys)
+        for entity in entities:
+            self.wr(ptr + 16, words(entity))
+            self.hashes[entity] = self.invoke(0x47dec0, ptr, ptr + 16)
+
+    def path_key(self, uc, _):
+        if uc.reg_read(DI) == self.path_hasher:
+            self.lookups.append(self.u32(uc.reg_read(SI)))
+
+    def inject(self, uc):
+        # Controlled HashMap<u32, Vec<u32>>. Hash with the same Linux key
+        # function as the consumer. Use an empty row or omit it independently.
+        self.path_calls += 1
+        out = uc.reg_read(DI)
+        self.path_hasher = out + 32
+        self.wr(out, self.rd(0x953228, 32) + self.keys)
+        if not self.paths:
+            return out
+        assert len(self.paths) <= 56
+        ctrl = self.alloc(32 * 64 + 80) + 32 * 64
+        group = bytearray([255] * 64)
+        for entity, row in self.paths.items():
+            h = self.hashes[entity]
+            index = h & 63
+            while group[index] != 255:
+                index = (index + 1) & 63
+            group[index] = h >> 57
+            data = self.alloc(4 + len(row) * 4)
+            if row:
+                self.wr(data, words(*row))
+            self.wr(ctrl - (index + 1) * 32, struct.pack('<4Q', entity, len(row), data, len(row)))
+        self.wr(ctrl, group + group[:16])
+        self.wr(out, struct.pack('<4Q', ctrl, 63, 56 - len(self.paths), len(self.paths)))
+        return out
+
+
+class Predicate(Campaign, ControlledPaths):
     """Keep the original capture environment and call the layout callback alone."""
 
     def __init__(self, level, accept, seed=SEED):
@@ -215,22 +261,13 @@ class Predicate(Campaign):
         self.level = level
         self.hook(0x466d20, self.capture)
         self.hook(0x46f690, lambda _: None)
-        self.hook(0x467530, self.inject)
-        self.trace(0x47dec0, self.path_key)
-        self.path_hasher = None
         self.dispatch(f'level_{level}')
         self.soldiers, self.targets = self.roster()
         self.humans = self.owned(90)
         self.bots = [s for s in self.soldiers if s not in self.humans]
         self.positions = []
         self.trace(0x3c62b0, lambda u, _: self.positions.append(u.reg_read(DX) & 0xffffffff))
-        self.hashes = {}
-        self.keys = struct.pack('<QQ', 12345, 45678)
-        ptr = self.alloc(24)
-        self.wr(ptr, self.keys)
-        for entity in self.soldiers + self.targets:
-            self.wr(ptr + 16, words(entity))
-            self.hashes[entity] = self.invoke(0x47dec0, ptr, ptr + 16)
+        self.prepare_paths(self.soldiers + self.targets)
 
     def owned(self, player):
         return [self.u32(p) for p in self.buckets(self.managers[5] + 24, 8)
@@ -250,35 +287,6 @@ class Predicate(Campaign):
                 self.wq(self.arg + offset, saved)
             else:
                 assert ptr == self.server + 88
-
-    def path_key(self, uc, _):
-        if uc.reg_read(DI) == self.path_hasher:
-            self.lookups.append(self.u32(uc.reg_read(SI)))
-
-    def inject(self, uc):
-        # Controlled HashMap<u32, Vec<u32>>. Hash with the same Linux key
-        # function as the consumer. Use an empty row or omit it independently.
-        self.path_calls += 1
-        out = uc.reg_read(DI)
-        self.path_hasher = out + 32
-        self.wr(out, self.rd(0x953228, 32) + self.keys)
-        if not self.paths:
-            return out
-        ctrl = self.alloc(32 * 64 + 80) + 32 * 64
-        group = bytearray([255] * 64)
-        for entity, row in self.paths.items():
-            h = self.hashes[entity]
-            index = h & 63
-            while group[index] != 255:
-                index = (index + 1) & 63
-            group[index] = h >> 57
-            data = self.alloc(4 + len(row) * 4)
-            if row:
-                self.wr(data, words(*row))
-            self.wr(ctrl - (index + 1) * 32, struct.pack('<4Q', entity, len(row), data, len(row)))
-        self.wr(ctrl, group + group[:16])
-        self.wr(out, struct.pack('<4Q', ctrl, 63, 56 - len(self.paths), len(self.paths)))
-        return out
 
     def run(self, name, coords, paths, circle=None):
         self.paths, self.lookups, self.path_calls = paths, [], 0

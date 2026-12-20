@@ -153,6 +153,116 @@
         assert_eq!(batch, [Event::ClearObstacles, Event::PosInfo]);
     }
 
+    type Paths = std::collections::HashMap<u32, Vec<u32>>;
+
+    struct LayoutProbe {
+        slots: std::collections::VecDeque<Paths>,
+        positions: Vec<usize>,
+        queue: Rc<RefCell<GraphwarEventQueue>>,
+        weak: usize,
+    }
+
+    thread_local! {
+        static LAYOUT: RefCell<Option<LayoutProbe>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn path_rows(container: &Weak<RefCell<GraphwarModuleContainer>>, real: Paths) -> Paths {
+        LAYOUT.with_borrow_mut(|probe| {
+            let Some(probe) = probe else { return real };
+            assert_eq!(container.weak_count(), probe.weak + 3);
+            let queue = probe.queue.borrow();
+            assert!(queue.is_buffering());
+            probe.positions.push(queue.staged_positions());
+            probe.slots.pop_front().expect("unexpected layout retry")
+        })
+    }
+
+    fn layouts(
+        soldiers: &[u32],
+        targets: &[u32],
+        teams: &TeamTable,
+        slots: Vec<Paths>,
+    ) -> Vec<usize> {
+        let p = positions();
+        let obstacles = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(p.borrow().event_queue.clone());
+        let (world, generator) = test_generator(teams, &p, &obstacles.manager, soldiers, targets);
+        let queue = generator.event_queue.clone();
+        let weak = Rc::weak_count(&world);
+        assert!(LAYOUT.replace(Some(LayoutProbe {
+            slots: slots.into(), positions: Vec::new(), queue: queue.clone(), weak,
+        })).is_none());
+        let mut rng = ChaCha12::from_seed(&[13; 32]);
+        let scope = ServerScope::with_level_words(&queue, move || rng.next_u64());
+        scope.during(|| generator.generate_level());
+        let seen = LAYOUT.take().unwrap().positions;
+        assert_eq!(Rc::weak_count(&world), weak);
+        let mut queue = queue.borrow_mut();
+        assert!(!queue.is_buffering());
+        assert_eq!(queue.staged_len(), 0);
+        let batch = queue.drain_tags();
+        assert_eq!(batch.iter().filter(|&&t| t == Event::ClearObstacles).count(), 1);
+        assert_eq!(batch.iter().filter(|&&t| t == Event::PosInfo).count(), *seen.last().unwrap());
+        seen
+    }
+
+    fn first_layout(soldiers: &[u32], teams: &TeamTable, paths: &Paths) -> bool {
+        // An empty table accepts the second layout after a rejected first attempt.
+        layouts(soldiers, &[], teams, vec![paths.clone(), Paths::new()]).len() == 1
+    }
+
+    #[test]
+    fn ordinary_layout_matches_linux_for_missing_rows_and_balance_thresholds() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            name: String,
+            soldiers: Vec<u32>,
+            teams: std::collections::HashMap<u32, u8>,
+            paths: Paths,
+            accept: bool,
+        }
+
+        let mut checked = 0;
+        for line in include_str!("../../fixtures/level_balance.jsonl").lines() {
+            let row: serde_json::Value = serde_json::from_str(line).unwrap();
+            if row.get("paths").is_none() { continue; }
+            let case: Case = serde_json::from_str(line).unwrap();
+            let mut teams = TeamTable::default();
+            for (id, team) in case.teams {
+                teams.add_to_team(id, match team {
+                    0 => GraphwarTeam::Team1, 1 => GraphwarTeam::Team2, _ => unreachable!(),
+                });
+            }
+            assert_eq!(first_layout(&case.soldiers, &teams, &case.paths), case.accept, "{}", case.name);
+            checked += 1;
+        }
+        assert_eq!(checked, 20);
+    }
+
+    #[test]
+    fn ordinary_generation_retries_when_a_target_cannot_reach_an_opposing_soldier() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            name: String,
+            reject: usize,
+            staged: Vec<usize>,
+        }
+
+        let mut teams = TeamTable::default();
+        teams.add_to_team(172, GraphwarTeam::Team1);
+        teams.add_to_team(175, GraphwarTeam::Team2);
+        let mut checked = 0;
+        for line in include_str!("../../fixtures/level_balance.jsonl").lines() {
+            let row: serde_json::Value = serde_json::from_str(line).unwrap();
+            if row.get("reject").is_none() { continue; }
+            let case: Case = serde_json::from_str(line).unwrap();
+            let mut slots = vec![Paths::from([(172, vec![172]), (175, vec![175])]); case.reject];
+            slots.push(Paths::from([(172, vec![172]), (175, vec![175, 172])]));
+            assert_eq!(layouts(&[172], &[175], &teams, slots), case.staged, "{}", case.name);
+            checked += 1;
+        }
+        assert_eq!(checked, 5);
+    }
+
     #[test]
     fn default_checks_all_opponents_and_equal_team_internal_balance() {
         use std::collections::HashMap;
@@ -163,13 +273,13 @@
             (1, vec![1, 2, 3, 4]), (2, vec![1, 2, 3, 4]),
             (3, vec![1, 2, 3, 4]), (4, vec![1, 2, 3, 4]),
         ]);
-        assert!(GraphwarLevelGenerator::accept_level_paths(&[1, 2, 3, 4], &teams, &paths));
+        assert!(first_layout(&[1, 2, 3, 4], &teams, &paths));
         paths.get_mut(&1).unwrap().retain(|&id| id != 2);
-        assert!(!GraphwarLevelGenerator::accept_level_paths(&[1, 2, 3, 4], &teams, &paths));
+        assert!(!first_layout(&[1, 2, 3, 4], &teams, &paths));
         paths.get_mut(&3).unwrap().retain(|&id| id != 4);
-        assert!(GraphwarLevelGenerator::accept_level_paths(&[1, 2, 3, 4], &teams, &paths));
+        assert!(first_layout(&[1, 2, 3, 4], &teams, &paths));
         paths.get_mut(&1).unwrap().retain(|&id| id != 3);
-        assert!(!GraphwarLevelGenerator::accept_level_paths(&[1, 2, 3, 4], &teams, &paths));
+        assert!(!first_layout(&[1, 2, 3, 4], &teams, &paths));
     }
 
     #[test]
@@ -257,9 +367,9 @@
         let mut paths: HashMap<_, _> = soldiers.iter().map(|&id| (id, soldiers.clone())).collect();
         paths.get_mut(&0).unwrap().retain(|&id| id != 1);
         // 两队队内有向可达对数为 99 / 100：abs=1 <= max/100=1。
-        assert!(GraphwarLevelGenerator::accept_level_paths(&soldiers, &teams, &paths));
+        assert!(first_layout(&soldiers, &teams, &paths));
         paths.get_mut(&0).unwrap().retain(|&id| id != 2);
-        assert!(!GraphwarLevelGenerator::accept_level_paths(&soldiers, &teams, &paths));
+        assert!(!first_layout(&soldiers, &teams, &paths));
     }
 
     #[test]

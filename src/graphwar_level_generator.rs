@@ -83,63 +83,62 @@ impl GraphwarLevelGenerator {
         }
     }
 
-    /// Generates a standard multiplayer/skirmish level with scattered terrain (`min_count = 5`)
-    /// and balanced cross-team reachability validation.
+    /// Checks cross-team reachability and balances equally sized teams.
     pub fn generate_level(&self) {
+        use crate::graphwar_path_calculator::GraphwarPathCalculator;
+
         let container = self.container.clone();
         self.generate_level_custom(
             Box::new(|| Self::generate_terrain(self.container.clone(), 5)),
             Box::new(|| {
-                let paths = crate::graphwar_path_calculator::GraphwarPathCalculator::calculate_paths(
-                    &container,
-                );
-                let soldiers = GraphwarModuleContainer::get_module_wk::<SoldierTable>(
-                    &container,
-                ).unwrap();
-                let teams = GraphwarModuleContainer::get_module_wk::<TeamTable>(
-                    &container,
-                ).unwrap();
-                let ids: Vec<_> = soldiers.borrow().get_all_soldiers().copied().collect();
-                let teams = teams.borrow();
-                Self::accept_level_paths(&ids, &teams, &paths)
+                let modules = container.clone();
+                let calculator = modules.clone();
+                let paths = GraphwarPathCalculator::calculate_paths(&calculator);
+                #[cfg(all(test, not(feature = "player-build")))]
+                let paths = generation_flow_tests::path_rows(&calculator, paths);
+
+                let soldiers = GraphwarModuleContainer::get_module_wk::<SoldierTable>(&modules).unwrap();
+                let soldiers = soldiers.borrow();
+                let teams = GraphwarModuleContainer::get_module_wk::<TeamTable>(&modules).unwrap();
+                let mut team1 = Vec::new();
+                let mut team2 = Vec::new();
+                for &id in soldiers.get_all_soldiers() {
+                    match teams.borrow().get_team(id) {
+                        Some(GraphwarTeam::Team1) => team1.push(id),
+                        Some(GraphwarTeam::Team2) => team2.push(id),
+                        None => (),
+                    }
+                }
+
+                let mut valid = true;
+                for (&id, reachable) in &paths {
+                    let teams = teams.borrow();
+                    let opponents = match teams.get_team(id) {
+                        Some(GraphwarTeam::Team1) => &team2,
+                        Some(GraphwarTeam::Team2) => &team1,
+                        None => continue,
+                    };
+                    if opponents.iter().any(|other| !reachable.contains(other)) {
+                        valid = false;
+                        break;
+                    }
+                }
+
+                if team1.len() == team2.len() {
+                    // Count directed pairs, including each reachable soldier itself.
+                    let count = |ids: &[u32]| -> u32 {
+                        ids.iter()
+                            .filter_map(|id| paths.get(id))
+                            .map(|row| ids.iter().filter(|id| row.contains(id)).count() as u32)
+                            .fold(0, u32::wrapping_add)
+                    };
+                    let a = count(&team1);
+                    let b = count(&team2);
+                    valid &= a.abs_diff(b) <= a.max(b) / 100;
+                }
+                valid
             }),
         )
-    }
-
-    // Validates that every teamed entity can reach all opposing soldiers, and for equal-sized
-    // teams checks that intra-team directed reachability counts differ by at most 1%.
-    fn accept_level_paths(
-        soldiers: &[u32],
-        teams: &TeamTable,
-        paths: &std::collections::HashMap<u32, Vec<u32>>,
-    ) -> bool {
-        let team1: Vec<_> = soldiers.iter().copied()
-            .filter(|&id| teams.get_team(id) == Some(GraphwarTeam::Team1)).collect();
-        let team2: Vec<_> = soldiers.iter().copied()
-            .filter(|&id| teams.get_team(id) == Some(GraphwarTeam::Team2)).collect();
-        for (&id, reachable) in paths {
-            let opponents = match teams.get_team(id) {
-                Some(GraphwarTeam::Team1) => &team2,
-                Some(GraphwarTeam::Team2) => &team1,
-                None => continue,
-            };
-            if opponents.iter().any(|other| !reachable.contains(other)) {
-                return false;
-            }
-        }
-        if team1.len() == team2.len() {
-            let count = |ids: &[u32]| -> u32 {
-                ids.iter().filter_map(|id| paths.get(id))
-                    .map(|reachable| ids.iter().filter(|id| reachable.contains(id)).count() as u32)
-                    .fold(0u32, u32::wrapping_add)
-            };
-            let a = count(&team1);
-            let b = count(&team2);
-            if a.abs_diff(b) > a.max(b) / 100 {
-                return false;
-            }
-        }
-        true
     }
 
     /// Populates `GraphwarObstacleManager` with scattered obstacles having at least `min_count` entries.

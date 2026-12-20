@@ -730,7 +730,7 @@ mod("graphwar_lan_broadcaster_v6.rs", "graphwar", ("src/graphwar_lan_broadcaster
 mod("graphwar_lan_vbox.rs", "graphwar", ("src/graphwar_lan_vbox.rs",), "观测",
     "Android 13 个 FUNC。Linux 0x4f8e80 构造 112 B，0x4f90b0 按键复用行，处理器缺席则保留。0x4f01c0 / 0x500070 依次查 LAN、Global 并投递当前地址，process 在可见性判断前逐个取走。两处注册误配见 C-23。验证 §71。")
 mod("graphwar_level_generator.rs", "graphwar", ("src/graphwar_level_generator.rs",), "逐位",
-    "0x466c40 经弱容器取障碍管理器。0x466d20 暂存关卡事件。13 个抓包障碍、1035 个正态样本、19 组落点与 4 组整轮生成的指定输出逐位对拍。另核 16 组地形随机句柄和事件，见 tools/level_sampling.py。对象总长 16 B 为推断。")
+    "0x466c40 经弱容器取障碍管理器。0x466d20 暂存关卡事件。13 个抓包障碍、1035 个正态样本、19 组落点与 4 组整轮生成的指定输出逐位对拍。另核 16 组地形随机句柄和事件，见 tools/level_sampling.py。0x4661a0 的 20 组受控路径表判定、5 组重排暂存数见 tools/level_balance.py。对象总长 16 B 为推断。")
 mod("graphwar_level_manager.rs", "graphwar", ("src/graphwar_level_manager.rs",), "观测",
     "锚点最密（590 个 Location / 40 个函数）；LEVELS[21]+SETUPS[21]+campaign.save 逐位（docs/10 §12），"
     "Linux 0x499740 执行 21 个开局分支，0x46716a 验收斜率、障碍、距离与路径。全程及独立闭包见 tools/campaign_open_oracle.py、docs/10 §5。辅助类型的源码分组属推断")

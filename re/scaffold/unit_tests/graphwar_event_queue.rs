@@ -1,6 +1,12 @@
     use super::*;
     use crate::graphwar_event as ge;
 
+    impl GraphwarEventQueue {
+        pub(crate) fn staged_positions(&self) -> usize {
+            self.staged.iter().filter(|entry| entry.event() == Event::PosInfo).count()
+        }
+    }
+
     #[test]
     fn queue_layout_and_buffering_flag_match_linux() {
         use std::mem::{offset_of, size_of};
