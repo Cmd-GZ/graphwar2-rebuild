@@ -10,14 +10,14 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: ffe56780afcd2062df3a0b66baeba089dc3faac8bd91157475caec3d700dc2d4
+# src_tree_sha256: b434b1f37fedf1eab9a8025acd50616de61e980214b7e0460b794179ad8a4c5e
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
 # src_files: 83
-# src_fns: 2602
+# src_fns: 2601
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	14	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
@@ -83,7 +83,7 @@ graphwar_target_manager.rs	graphwar	3	0	4	src/graphwar_target_manager.rs	13	观�
 graphwar_team_manager.rs	graphwar	7	0	10	src/graphwar_team_manager.rs	21	观测	Linux 0x3c1fc0 的 32 B 管理器与两份弱订阅，0x3c1b40 平手进 Team1。0x3cbe80 直接写出 0→Team1、1→Team2。见 tools/life_team_oracle.py、docs/10 §6	9
 graphwar_texture_loader.rs	graphwar	1	0	1	src/graphwar_texture_loader.rs	53	观测	**4，不是 1**（旧记 1 是 Location 口径下限：三个 getter 从不 panic）。三张 HashMap<String,_> @ +0x150/+0x180/+0x1b0（步长 0x30、表项 0x28），按名字 memcmp，21KB 饿汉加载；唯一构造点 0x39a328 在 GraphwarRootNode 的 INode impl 里（docs/16 §31/§32）	4
 graphwar_tick_handler.rs	graphwar	2	0	3	src/graphwar_tick_handler.rs	28	逐位	docs/35：113 个真实样本，TickReply 逐字节一致	6
-graphwar_turn_manager.rs	graphwar	14	1	45	src/graphwar_turn_manager.rs	33	逐位	0x463790、0x463da0、0x462fe0 的原版样本见 tools/turn_manager_oracle.py。固定输入下核对游标、按玩家的生命查询、发出事件及截止 tick 两个 u32。同时模式按桶序发 43，先发 0 再删除无可用单位的项。跨进程哈希顺序不作逐位承诺（docs/14 §3）	17
+graphwar_turn_manager.rs	graphwar	14	1	45	src/graphwar_turn_manager.rs	32	逐位	0x463790、0x463da0、0x462fe0 的原版样本见 tools/turn_manager_oracle.py。固定输入下核对游标、按玩家的生命查询、发出事件及截止 tick 两个 u32。同时模式按桶序发 43，先发 0 再删除无可用单位的项。跨进程哈希顺序不作逐位承诺（docs/14 §3）	17
 graphwar_version.rs	graphwar	0	0	0	src/graphwar_version.rs	1	观测	**Android 2.0.60 `.symtab`: 1 FUNC**（`graphwar_version_get_full_version` 0x3913e4）。返回**编译期常量** "2.0.60"（4 处立即数拼 6 字节 + sret 3 字）。Linux `.so` 里该模块的 Location 串 **0 次**（T109 落码，T112 补行）	1
 graphwar_video_writer.rs	graphwar	3	0	4	src/graphwar_video_writer.rs	9	观测	3：**真的是录视频**——openh264::Encoder + minimp4（60 fps，轨道名 Graphwar Clip），FileAccess 一次写盘；尺寸向上取偶。本仓只做结构，不产 MP4（无 openh264 依赖）（docs/16 §32）	3
 axis_drawer.rs	other	6	0	3	src/axis_drawer.rs	30	观测	3 个 pub fn / 24 常量：四档轴模式与全部数值逐条登记（docs/16 §21）	4

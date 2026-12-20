@@ -2294,7 +2294,7 @@ cargo test --offline --features gdext-bindings --test graphwar_audio_control
 
 ## 81. 开局两次取键
 
-〔观测〕Linux `GraphwarGameStateManager::start_game` 在 `0x46fa55`、`0x46ff8f` 两次调 `0x3bea40`，另一个调用方是 `remove_all_players` 的 `0x473832`。八个 Mac 切片的同址符号都携带 `Keys<u32, u32>` 和这三个闭包所属的方法名。2.0.60 x86_64 的三处调用为 `0x1803a6`、`0x18090e`、`0x1840c2`，均指向 `0xe4200`。两份初始化放回 `GraphwarTurnManager`。Rust 使用 `keys().copied()` 取同一类键，原版符号为 `Map<Keys<…>, …>`。签名和迭代器写法属〔推断〕。
+〔观测〕Linux `GraphwarGameStateManager::start_game` 在 `0x46fa55`、`0x46ff8f` 两次调 `0x3bea40`，另一个调用方是 `remove_all_players` 的 `0x473832`。八个 Mac 切片的同址符号都携带 `Keys<u32, u32>` 和这三个闭包所属的方法名。2.0.60 x86_64 的三处调用为 `0x1803a6`、`0x18090e`、`0x1840c2`，均指向 `0xe4200`。两份初始化放回 `GraphwarTurnManager`。三个收集点现均使用 `Map<Keys<…>, …>`，见[开局如何使用线程随机数生成器](#219-开局如何使用线程随机数生成器)。闭包的原始拼写仍属〔推断〕。
 
 〔观测〕`.reference/venv/bin/python re/tools/turn_initialization_oracle.py --check` 记录了 [5 对连续开局](../fixtures/turn_initialization_truth.jsonl)。玩家表两次只在收集时共享借用。洗牌时未锁回合数据，42 次队伍查询和左旋取随机数时持锁。36 次士兵表扫描时未锁，36 次写入时重新持锁。`0x470266` 调用 `next_turn` 时回合管理器仍被可变借用，`0x47027c` 调用 `set_state` 时已释放。
 
@@ -6477,5 +6477,31 @@ GW2_ORACLE_PYTHON="$PWD/.reference/venv/bin/python" cargo test --offline --test 
 .reference/venv/bin/python re/tools/turn_manager_oracle.py --check
 .reference/venv/bin/python re/tools/turn_initialization_oracle.py --check
 .reference/venv/bin/python re/tools/start_conditions.py --check
+cargo test --offline --test turn_manager_truth
+```
+
+## 219. 开局如何使用线程随机数生成器
+
+〔观测〕2.0.60 Mac 的 `start_game` 先后直接调用取键、`<[u32] as rand::seq::SliceRandom>::shuffle::<rand::rngs::thread::ThreadRng>`、再次取键。洗牌点为 x86_64 `0x1803d0 → 0xddfb0`、arm64 `0x86e70 → 0x145d94`。玩家调试库出现相同的洗牌特化。§81 三个 `Map<Keys<u32, u32>, …>` 的 `SpecFromIterNested` 名称替换 crate 名后，在两种调试库中均能查到，闭包序号均为 0。开发版在 `re/scaffold/server_scope.rs` 适配线程、指定种子或逐字输入，测试通过 `ServerScope::with_turn_words` 调用同一个无参入口。
+
+〔观测〕[turn_shuffle.py](../tools/turn_shuffle.py) 固定 Linux 原版输入表与随机缓冲，拦截 `thread_rng` 返回同一对象，观察调用点、引用计数相对变化、借用计数、锁字和字游标。未运行真实的熵源。
+
+- `0x46fa68` 经 `0x9bb290` 取句柄。此时玩家表共享借用已结束。`0x46fa7e → 0x483290` 洗牌，`0x46fa98` 前已释放句柄，全程未锁回合表。
+- `0x46fd8e` 再取句柄，`0x46fda3 → 0x47f700` 读 `u64`，`0x46fdbb` 前已释放。两段计数各为 `N → N+1 → N`。第二段和后续旋转均持锁。
+- `0x46fdbb` 取高 53 位，乘 `2^-53` 与队列长度，转整数。每轮 `0x46fe82` 将余下元素向前搬移，`0x46fe62` 已将原队首放回末尾。复原端按次移首到尾。〔推断〕原始 Rust 表达式及局部变量写法仍未知。
+
+〔逐位〕[14 组原版输入](../fixtures/turn_shuffle_truth.jsonl)的 66 次洗牌交换共读 105 个 `u32`，随后各取一个 `u64`，总计移动 25 次队首。零人、一人均跳过交换。七人样本依次消耗 13 和 2 个字，旋转 5 格。四人固定洗牌后给 `2^63−1`、`2^63`、`2^63+2048`、`2^64−1`，依次移 1、2、2、3 格。测试仍按两张表的桶序重标实体，核对字流耗尽、锁内外取数、两次初始化后的出场表与首轮事件。复原端未逐指令比对中间搬移。
+
+〔观测〕用 [GDB 测试入口](../tools/turn_rng_trace.rs) 只计本地 `initialize_players_turns` 内的 `thread_rng` 调用。`2f2cfa39` 未固定熵，单次七人、二十人分别计 12、33 次，旧实现每取一个字就取一次句柄。改后十种人数各 2 次。两次测试未对齐随机输入，不据此推算先手偏差。
+
+〔未知〕在玩家表保留 1、2 而只登记 2 的队伍时，原版在 `0x46fb2d` 仍持锁，连续四次余项为 1、出场表为 `[2]`。探针至此截停。复原端保留无进展时跳出循环的保护，正常房间可达性见 [C-27](CONFLICTS.md)。
+
+```bash
+export CARGO_HOME=$PWD/.reference/cargo-home CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
+cargo build --offline -p gw2-rebuild --lib --features gdext-bindings,player-build
+.reference/venv/bin/python re/tools/turn_shuffle.py --check --library "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so"
+cargo build --offline -p gw2-rebuild --lib --features gdext-bindings
+.reference/venv/bin/python re/tools/turn_shuffle.py --check --library "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so" --rlib "$CARGO_TARGET_DIR/debug/libgw2_rebuild.rlib"
+.reference/venv/bin/python re/tools/turn_initialization_oracle.py --check
 cargo test --offline --test turn_manager_truth
 ```

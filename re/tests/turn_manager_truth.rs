@@ -1,4 +1,4 @@
-//! Native turn manager observations. See turn_manager_oracle.py and turn_lists.py.
+//! Native turn observations from turn_manager_oracle.py, turn_lists.py and turn_shuffle.py.
 
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
@@ -429,6 +429,7 @@ fn relabel(step: &mut Step, players: &BTreeMap<u32, u32>, soldiers: &BTreeMap<u3
 
 #[test]
 fn linux_opening_rounds_with_original_bucket_order_and_random_words() {
+    use gw2_rebuild::_scaffold::server_scope::ServerScope;
     use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
     use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
     use gw2_rebuild::graphwar_team_manager::GraphwarTeamManager;
@@ -436,7 +437,8 @@ fn linux_opening_rounds_with_original_bucket_order_and_random_words() {
     let openings = include_str!("../fixtures/turn_start_truth.jsonl")
         .lines()
         .chain(include_str!("../fixtures/turn_initialization_truth.jsonl").lines())
-        .chain(include_str!("../fixtures/turn_empty_start_truth.jsonl").lines());
+        .chain(include_str!("../fixtures/turn_empty_start_truth.jsonl").lines())
+        .chain(include_str!("../fixtures/turn_shuffle_truth.jsonl").lines());
     let mut swaps = 0;
     for line in openings {
         let case: Opening = serde_json::from_str(line).unwrap();
@@ -490,18 +492,20 @@ fn linux_opening_rounds_with_original_bucket_order_and_random_words() {
         assert_eq!(rig.drain(), [vec![47, case.mode as u32]]);
         for mut step in case.steps {
             relabel(&mut step, &players, &soldiers);
-            let mut source = step.words.iter().copied();
+            let source = Rc::new(RefCell::new(step.words.clone().into_iter()));
+            let words = source.clone();
             let mut turns = rig.turns.borrow_mut();
             let data = turns.data.clone();
-            let mut consumed = 0;
-            turns.initialize_players_turns_with_rng(&mut || {
-                assert!(pm.try_borrow_mut().is_ok());
+            let observed = pm.clone();
+            let scope = ServerScope::with_turn_words(&rig.queue, move || {
+                assert!(observed.try_borrow_mut().is_ok());
+                let mut words = words.borrow_mut();
                 // Only the last two words, which encode the rotation, are drawn under lock.
-                assert_eq!(data.try_lock().is_ok(), consumed + 2 < step.words.len());
-                consumed += 1;
-                source.next().expect("RNG overrun")
+                assert_eq!(data.try_lock().is_ok(), words.len() > 2);
+                words.next().expect("RNG overrun")
             });
-            assert_eq!(source.next(), None, "RNG underrun");
+            scope.during(|| turns.initialize_players_turns());
+            assert_eq!(source.borrow_mut().next(), None, "RNG underrun");
             if let Some([first, second]) = &step.reads {
                 assert_eq!(*first, case.players);
                 if first != second {
@@ -519,6 +523,35 @@ fn linux_opening_rounds_with_original_bucket_order_and_random_words() {
         }
     }
     assert_eq!(swaps, 2);
+}
+
+#[test]
+fn incomplete_roster_stops_and_does_not_replace_the_enclosing_room_stream() {
+    use gw2_rebuild::_scaffold::{rng::ChaCha12, server_scope::ServerScope};
+    use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
+    use gw2_rebuild::graphwar_team_manager::GraphwarTeamManager;
+
+    let rig = Rig::new();
+    let pm = Rc::new(RefCell::new(GraphwarPlayerManager::default()));
+    pm.borrow_mut().players.extend([(1, 21), (2, 22)]);
+    let mut teams = GraphwarTeamManager::default();
+    teams.add_to_team(2, GraphwarTeam::Team2);
+    rig.container.borrow_mut().add_module(pm.clone());
+    rig.container.borrow_mut().add_module(Rc::new(RefCell::new(teams)));
+
+    let rng = Rc::new(RefCell::new(ChaCha12::from_seed(&[7; 32])));
+    let mut expected = ChaCha12::from_seed(&[7; 32]);
+    ServerScope::new(&rig.queue, rng.clone()).during(|| {
+        // The native loop repeated without progress in this deliberately incomplete input.
+        // This assertion covers the local guard only.
+        let mut turns = rig.turns.borrow_mut();
+        ServerScope::with_turn_words(&rig.queue, || 0).during(|| turns.initialize_players_turns());
+        assert_eq!(turns.data.lock().unwrap().order, [2]);
+        pm.borrow_mut().players.remove(&1);
+        turns.initialize_players_turns();
+        expected.next_u64();
+        assert_eq!(rng.borrow_mut().next_u32(), expected.next_u32());
+    });
 }
 
 #[test]

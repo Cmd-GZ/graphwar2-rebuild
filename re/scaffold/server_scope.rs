@@ -7,11 +7,13 @@ use std::rc::{Rc, Weak};
 
 type Queue = RefCell<GraphwarEventQueue>;
 type Generator = Rc<RefCell<ChaCha12>>;
+type Words = Rc<RefCell<dyn FnMut() -> u32>>;
 
 struct Session {
     queue: Weak<Queue>,
     rng: Generator,
     accepted: Cell<u32>,
+    turn_words: Option<Words>,
 }
 
 #[derive(Clone)]
@@ -23,10 +25,21 @@ thread_local! {
 
 impl ServerScope {
     pub fn new(queue: &Rc<Queue>, rng: Generator) -> Self {
+        Self::create(queue, rng, None)
+    }
+
+    /// Feed one recorded u32 stream to both draws during turn initialization.
+    pub fn with_turn_words(queue: &Rc<Queue>, read: impl FnMut() -> u32 + 'static) -> Self {
+        let rng = Rc::new(RefCell::new(ChaCha12::Thread));
+        Self::create(queue, rng, Some(Rc::new(RefCell::new(read))))
+    }
+
+    fn create(queue: &Rc<Queue>, rng: Generator, turn_words: Option<Words>) -> Self {
         Self(Rc::new(Session {
             queue: Rc::downgrade(queue),
             rng,
             accepted: Cell::new(0),
+            turn_words,
         }))
     }
 
@@ -67,6 +80,59 @@ pub(crate) fn record_accept(queue: &Rc<Queue>) {
 
 pub(crate) fn generator(queue: &Rc<Queue>) -> Option<Generator> {
     ServerScope::current(queue).map(|s| s.0.rng.clone())
+}
+
+// Acquire the native handle at the call site, even when a shuffle is empty.
+pub(crate) fn turn_stream(queue: &Rc<Queue>) -> impl Fn() -> TurnStream + '_ {
+    move || {
+        if let Some(ServerScope(room)) = ServerScope::current(queue) {
+            if let Some(words) = &room.turn_words {
+                return TurnStream::Recorded(words.clone());
+            }
+            if matches!(*room.rng.borrow(), ChaCha12::Fixed(_)) {
+                return TurnStream::Seeded(room.rng.clone());
+            }
+        }
+        TurnStream::Thread(rand::thread_rng())
+    }
+}
+
+pub(crate) enum TurnStream {
+    Recorded(Words),
+    Seeded(Generator),
+    Thread(rand::rngs::ThreadRng),
+}
+
+impl rand::RngCore for TurnStream {
+    fn next_u32(&mut self) -> u32 {
+        match self {
+            Self::Recorded(words) => words.borrow_mut()(),
+            Self::Seeded(rng) => rng.borrow_mut().next_u32(),
+            Self::Thread(rng) => rng.next_u32(),
+        }
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        match self {
+            Self::Recorded(words) => {
+                let mut read = words.borrow_mut();
+                u64::from(read()) | (u64::from(read()) << 32)
+            }
+            Self::Seeded(rng) => rng.borrow_mut().next_u64(),
+            Self::Thread(rng) => rng.next_u64(),
+        }
+    }
+
+    fn fill_bytes(&mut self, out: &mut [u8]) {
+        for chunk in out.chunks_mut(4) {
+            chunk.copy_from_slice(&self.next_u32().to_le_bytes()[..chunk.len()]);
+        }
+    }
+
+    fn try_fill_bytes(&mut self, out: &mut [u8]) -> Result<(), rand::Error> {
+        self.fill_bytes(out);
+        Ok(())
+    }
 }
 
 #[cfg(test)]

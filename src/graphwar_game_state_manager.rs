@@ -942,7 +942,7 @@ impl GraphwarGameStateManager {
     /// Queues `EntityRemoved` for every currently registered player entity.
     pub fn remove_all_players(&mut self) {
         let players = self.get_module::<GraphwarPlayerManager>();
-        let ids: Vec<_> = players.borrow().get_all_players().copied().collect();
+        let ids: Vec<_> = players.borrow().get_all_players().map(|&id| id).collect();
         for id in ids {
             self.removed_entities.push(id);
             self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {

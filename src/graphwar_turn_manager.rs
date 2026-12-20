@@ -415,31 +415,16 @@ impl GraphwarTurnManager {
 
     /// Shuffle registered players, interleave teams, and rotate the starting offset.
     pub fn initialize_players_turns(&mut self) {
-        #[cfg(not(feature = "player-build"))]
-        if let Some(rng) = crate::_scaffold::server_scope::generator(&self.event_queue) {
-            return self.initialize_players_turns_with_rng(&mut || rng.borrow_mut().next_u32());
-        }
-        self.initialize_players_turns_with_rng(&mut rand::random);
-    }
+        #[cfg(feature = "player-build")]
+        use rand::thread_rng;
+        use rand::{seq::SliceRandom, Rng};
 
-    /// Shuffle and interleave player turn order using an explicit `u32` RNG stream.
-    pub fn initialize_players_turns_with_rng(&mut self, next_u32: &mut impl FnMut() -> u32) {
         let manager =
             GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.container).unwrap();
-        let mut players: Vec<_> = manager.borrow().get_all_players().copied().collect();
-
-        // Unbiased Lemire-style Fisher-Yates shuffle.
-        for n in (2..=players.len()).rev() {
-            let bound = n as u32;
-            let zone = (bound << bound.leading_zeros()).wrapping_sub(1);
-            loop {
-                let product = u64::from(next_u32()) * u64::from(bound);
-                if product as u32 <= zone {
-                    players.swap(n - 1, (product >> 32) as usize);
-                    break;
-                }
-            }
-        }
+        let mut players: Vec<_> = manager.borrow().get_all_players().map(|&id| id).collect();
+        #[cfg(not(feature = "player-build"))]
+        let thread_rng = crate::_scaffold::server_scope::turn_stream(&self.event_queue);
+        players.shuffle(&mut thread_rng());
 
         // Rebuild turn order by alternating Team1 and Team2 while preserving `data.current`.
         let mut data = self.data.lock().unwrap();
@@ -453,26 +438,28 @@ impl GraphwarTurnManager {
                     let team = teams.borrow().get_team(pid);
                     team == Some(side)
                 }) {
-                    data.order.push(players.remove(i));
+                    data.order.push(players[i]);
+                    players.remove(i);
                 }
             }
+            // Avoid spinning on an incomplete roster with no team assignment.
             if players.len() == prev {
                 break;
             }
         }
 
-        // Draw two 32-bit words to form a uniform [0, 1) f64 rotation offset.
-        let random_bits = u64::from(next_u32()) | (u64::from(next_u32()) << 32);
-        let angle = (random_bits >> 11) as f64 * (1.0 / (1u64 << 53) as f64);
-        let shift = (angle * data.order.len() as f64) as usize;
-        data.order.rotate_left(shift);
+        let shift = (thread_rng().gen::<f64>() * data.order.len() as f64) as usize;
+        for _ in 0..shift {
+            let player = data.order.remove(0);
+            data.order.push(player);
+        }
     }
 
     /// Populate each registered player's [`TurnHolder`] with their owned soldiers.
     pub fn initialize_soldiers_turns(&mut self) {
         let manager =
             GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.container).unwrap();
-        let players: Vec<_> = manager.borrow().get_all_players().copied().collect();
+        let players: Vec<_> = manager.borrow().get_all_players().map(|&id| id).collect();
         for pid in players {
             let owners =
                 GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container).unwrap();
