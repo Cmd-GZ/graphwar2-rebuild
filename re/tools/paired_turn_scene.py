@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Compare one simultaneous turn and the next bot submission in each of two local Linux rooms."""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import tempfile
+
+from bot_opening_scene import digest, inputs, worker_entry
+from godot_pair import REPO_ROOT, pair
+from id_lifetime_analysis import require, u32
+from id_lifetime_cases import CHACHA_PIN, SEED_A, matrix
+from id_lifetime_evidence import validate_capture, validate_result
+from id_lifetime_probe import DEFAULT_CLIENT, run_single_process
+from room_opening_scene import notifications
+
+
+OUT = REPO_ROOT / "re/fixtures/paired_turn_truth.jsonl"
+BASE, = [c.config for c in matrix() if c.run_id == "g4c_paired_1turn"]
+# A frame count alone does not prove the second bot actually submitted.
+CONFIG = dict(BASE, play_wait_frames=345)
+CASES = (1, 2)
+STATES = ["Setup", "WaitingForFunctions", "CalculatingResults", "SynchronizingResults",
+          "ExecutingResults", "WaitingForFunctions"]
+
+
+def play(stage, client, target, case, wire_only):
+    entry = 0x438780 if target == "original" else worker_entry(client / "libgw2_rebuild.so")
+    with tempfile.TemporaryDirectory(dir=stage) as tmp:
+        return run_single_process(target, CONFIG, Path(tmp), client, stage=stage, wire_only=wire_only,
+                                  pin_hash=SEED_A, pin_chacha=CHACHA_PIN, trace_ticks=True,
+                                  bot_test=(entry, inputs(case)[:4]))
+
+
+def messages(trace, room, *, outgoing):
+    """Cross-check both ends of the same connection before comparing clients."""
+    server = f"server#{room}"
+    sender, receiver = (server, "main") if outgoing else ("main", server)
+    frames = [x for x in trace["wire_frames"] if x["role"] == server or
+              (x["role"] == "main" and x["phase"].startswith(f"m{room}_"))]
+
+    def side(role, direction):
+        return [x for x in frames if x["role"] == role and x["dir"] == direction]
+
+    tx, rx = side(sender, "tx"), side(receiver, "rx")
+    pairs = []
+    for a, b in zip(tx, rx, strict=True):
+        require(a["raw"] == b["raw"], f"room {room}: unmatched send and receive")
+        (key, payload), = json.loads(a["raw"]).items()
+        pairs.append((key, payload, a, b))
+    return pairs
+
+
+def timing(active, execution, receipt, deadlines):
+    """Compare in the local server clock. Leave wall time and client ticks out of the equality test."""
+    start, finish = deadlines
+    for deadline, sent in deadlines:
+        require(deadline == u32(sent) + 3600, "timer does not start at the observed tick")
+    require(u32(receipt) == u32(execution) and active == execution + 60, "confirmation to activation")
+    require(start[1] < receipt and finish[1] > active, "turn clock order")
+    return finish[1] - active
+
+
+def relative(events, active):
+    offsets = dict(FunctionActive="active_tick", EffectInfo="start_tick", QueueDestroyObstacle="tick")
+    return [[k, dict(v, **{offsets[k]: v[offsets[k]] - active}) if k in offsets else v] for k, v in events]
+
+
+def inspect_room(trace, room, replay):
+    server = f"server#{room}"
+    requests = messages(trace, room, outgoing=False)
+    sent = messages(trace, room, outgoing=True)
+    events = notifications(trace["wire_frames"], room)
+
+    def values(key):
+        return [v for k, v in events if k == key]
+
+    require([e["game_state"] for e in values("GameStateInfo")] == STATES, "incomplete turn")
+    deadlines = [(v["end_of_turn_tick"], tx["last_tick"]) for k, v, tx, _ in sent if k == "EndOfTurnInfo"]
+    first_wait, _ = [rx for k, v, _, rx in sent if k == "GameStateInfo" and v["game_state"] == STATES[1]]
+    first_bot, human, next_bot = [(v, tx, rx) for k, v, tx, rx in requests if k == "FunctionFireRequest"]
+    (ack_tx, ack_rx), = [(tx, rx) for k, _, tx, rx in requests if k == "FunctionsCalculated"]
+    activation, _ = [tx for k, _, tx, _ in sent if k == "FunctionActive"]
+    results = [e for e in trace["lifecycle"] if e["role"] == server and e["kind"] == "execute_results_enter"
+               and ack_rx["seq"] < e["seq"] < activation["seq"]]
+    execute, = results
+    active, = {e["active_tick"] for e in values("FunctionActive")}
+    span = timing(active, execute["last_tick"], ack_rx["last_tick"], deadlines)
+
+    arrivals = [rx["seq"] for k, _, _, rx in sent if k == "TurnInfo"]
+    start1, start2 = max(arrivals[:2]), max(arrivals[2:])
+    draws = [e["seq"] for e in trace["lifecycle"] if e["kind"] == "search_input"
+             and e["phase"].startswith(f"m{room}_")]
+    require(len(draws) == 2 and start1 < draws[0] < first_bot[1]["seq"] < human[1]["seq"] <
+            ack_tx["seq"] < start2 < draws[1] < next_bot[1]["seq"], "search outside the expected turn")
+    bot, player = first_bot[0]["player_id"], human[0]["player_id"]
+    t1, t2 = [dict((v["player_id"], v["soldier_id"]) for v in part)
+              for part in (values("TurnInfo")[:2], values("TurnInfo")[2:])]
+    fired = [e["soldier_id"] for e in values("FunctionFire")]
+    require(next_bot[0]["player_id"] == bot and fired == [t1[bot], t1[player], t2[bot]],
+            "wrong simultaneous or subsequent shooter")
+    for k in ("FunctionPoints", "FunctionActive"):
+        require(sorted(e["owner_id"] for e in values(k)) == sorted(fired[:2]), f"wrong {k} owners")
+    roster = list(dict.fromkeys(e["soldier_id"] for e in values("SoldierInfo")))
+    effects = [[e["effect_id"], e["start_tick"] - active] for e in values("EffectInfo")]
+    require(not values("LifeQueuedDeath") and len(effects) == 2 and
+            all(e["effect_type"] == "ExplosionEffect" for e in values("EffectInfo")), "unexpected shot outcome")
+    require(roster == replay["soldiers"] and [e[0] for e in effects] == [e["id"] for e in replay["effects"]],
+            "recorded roster or effects differ")
+    commands = [[k, v] for k, v, _, _ in requests if k.startswith("Function")]
+    report = dict(room=room, soldiers=roster, fired=fired, effects=effects, next_turn=span,
+                  functions=[v["function"] for k, v in commands if k == "FunctionUpdateRequest" and
+                             v["player_id"] == bot], commands=digest(commands),
+                  notifications=len(events), sha256=digest(relative(events, active)))
+    clocks = [deadlines[0][1], first_wait["last_tick"], human[1]["last_tick"], human[2]["last_tick"],
+              ack_tx["last_tick"], ack_rx["last_tick"], execute["last_tick"], active]
+    return report, clocks
+
+
+def summarize(result, case, wire_only=False):
+    require(result["driver_cfg"] == CONFIG and result["pin_hash"] == SEED_A and
+            result["pin_chacha"] == CHACHA_PIN, "wrong room configuration")
+    validate = validate_capture if wire_only else validate_result
+    validate(result, search_inputs=inputs(case)[:4], draws_per_worker=1)
+    trace = result["trace"]
+    expected = Counter((role, kind) for role in ("server#1", "server#2") for kind in ("hash16", "chacha32"))
+    require(Counter((e["role"], e["kind"]) for e in trace["entropy"]) == expected, "different server inputs")
+    require(len(result["replays"]) == 2, "expected two room saves")
+    rooms, clocks = zip(*(inspect_room(trace, i, save) for i, save in enumerate(result["replays"], 1)))
+    row = dict(case=case, rooms=list(rooms))
+    if not wire_only:
+        a = result["analysis"]
+        exits = []
+        for room in rooms:
+            server = a["per_server"][f"server#{room['room']}"]
+            require(server["soldiers"] == room["soldiers"] and not server["effect_hit"] and
+                    server["effect_explosion"] == [e[0] for e in room["effects"]], "ID and packet disagreement")
+            order = server["entity_removed_cb_order"]
+            removed = server["effect_remove_death"]
+            require(sorted(order[:2]) == ["gsm", "soldier_mgr"] and order == order[:2] * (len(order) // 2)
+                    and len(removed) == (len(room["soldiers"]) if order[0] == "gsm" else 0),
+                    "unexpected removal callback order or effect count")
+            exits.append(dict(first=order[0], removed=removed))
+        row["allocations"] = dict(sha256=digest(a["allocation_order"]), final=a["counter_final"], exits=exits)
+    return row, list(clocks)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--client", type=Path, default=DEFAULT_CLIENT)
+    ap.add_argument("--wire-only", action="store_true", help="The optimized player inlines ID allocation")
+    mode = ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--write", action="store_true")
+    args = ap.parse_args()
+    if args.write and args.wire_only:
+        ap.error("use a debug build to verify allocation order before writing")
+    rows = []
+    print("Tick observations per room: start S/C, human fire C/S, confirmation C/S, execute S, active")
+    with pair(args.client, snapshot_client=True) as (stage, _, client):
+        for case in CASES:
+            for target in ("original", "rebuilt"):
+                wire = args.wire_only and target == "rebuilt"
+                result = play(stage, client[-1], target, case, wire)
+                row, clocks = summarize(result, case, wire)
+                print(case, target, clocks, flush=True)
+                if target == "original":
+                    rows.append(row)
+                else:
+                    expected = dict(rows[-1])
+                    if wire:
+                        del expected["allocations"]
+                    require(row == expected, f"case {case}: original {expected}, rebuilt {row}")
+    encoded = "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows)
+    if args.write:
+        OUT.write_text(encoded)
+    else:
+        require(OUT.read_text() == encoded, "observations differ from the reference")
+    count = sum(r["notifications"] for row in rows for r in row["rooms"])
+    print(f"{2 * len(rows)} rooms matched, {count} normalized notifications per build")
+
+
+if __name__ == "__main__":
+    main()

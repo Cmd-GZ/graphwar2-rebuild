@@ -19,6 +19,7 @@ let mainTid = null;
 let serverSeq = 0;
 let clientSeq = 0;
 const threadRoles = {{}};
+const lastTicks = {{}};
 
 const allocs = [];
 const lifecycle = [];
@@ -123,6 +124,21 @@ function attachLibrary(mod) {{
     }});
   }}
 
+  if (CFG.trace_ticks) {{
+    // Only retain the value, never a pointer to a clock from a previous room.
+    Interceptor.attach(modBase.add(H.tick), {{
+      onEnter(args) {{
+        this.clock = args[0].add(64);
+        this.before = this.clock.readU32();
+      }},
+      onLeave() {{
+        const after = this.clock.readU32();
+        if (after !== ((this.before + 1) >>> 0)) throw new Error('unexpected tick layout');
+        lastTicks[this.threadId] = after;
+      }},
+    }});
+  }}
+
   if (CFG.bot_test) {{
     // Only the local search worker may use this separate set of test inputs.
     Interceptor.attach(modBase.add(CFG.bot_test.entry), {{
@@ -136,6 +152,13 @@ function attachLibrary(mod) {{
         pushLife('search_leave');
         delete threadRoles[Process.getCurrentThreadId()];
       }},
+    }});
+  }}
+
+  if (H.execute_results && (!CFG.wire_only || CFG.trace_ticks)) {{
+    Interceptor.attach(modBase.add(H.execute_results), {{
+      onEnter() {{ pushLife('execute_results_enter', {{last_tick: lastTicks[this.threadId]}}); }},
+      onLeave() {{ pushLife('execute_results_leave'); }},
     }});
   }}
 
@@ -200,13 +223,6 @@ function attachLibrary(mod) {{
     Interceptor.attach(modBase.add(H.start_game), {{
       onEnter() {{ pushLife('start_game_enter'); }},
       onLeave() {{ pushLife('start_game_leave'); }},
-    }});
-  }}
-
-  if (H.execute_results) {{
-    Interceptor.attach(modBase.add(H.execute_results), {{
-      onEnter() {{ pushLife('execute_results_enter'); }},
-      onLeave() {{ pushLife('execute_results_leave'); }},
     }});
   }}
 
@@ -462,6 +478,7 @@ function feedWire(table, dir, fd, u8, tid) {{
       dir: dir,
       fd: fd,
       raw: txt,
+      last_tick: lastTicks[tid],
     }});
     off += 2 + len;
   }}

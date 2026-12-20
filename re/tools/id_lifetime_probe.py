@@ -69,6 +69,7 @@ ORIG_CONFIG = {
         "stop_server": 0x514860,
         "remove_all_players": 0x4737A0,
         "start_game": 0x46F690,
+        "tick": 0x519840,
         "execute_results": 0x472470,
         "soldier_entity_removed_cb": 0x455720,
         "gsm_entity_removed_cb": 0x477AE0,
@@ -200,6 +201,8 @@ def resolve_rebuilt_config(so_path: Path, *, wire_only: bool = False) -> dict:
         # Lifecycle hooks
         elif name.endswith("20graphwar_game_server18game_server_thread"):
             hooks["server_thread"] = st_value
+        elif name.endswith("19GraphwarTickHandler4tick"):
+            hooks["tick"] = st_value
         elif name.endswith("18GraphwarGameClient3new"):
             hooks["client_new"] = st_value
         elif name.endswith("18GraphwarGameClient19start_game_recorder"):
@@ -233,7 +236,7 @@ def resolve_rebuilt_config(so_path: Path, *, wire_only: bool = False) -> dict:
     if counter_rva is None or get_unique_id_rva is None:
         raise RuntimeError(f"Could not find get_unique_id/CURRENT_ID in {so_path}")
 
-    needed = (set(ORIG_CONFIG["hooks"]) - {"backend_sub_enter"}) | {"add_new_effect"}
+    needed = (set(ORIG_CONFIG["hooks"]) - {"backend_sub_enter", "tick"}) | {"add_new_effect"}
     require(needed <= hooks.keys() and backend_sub_entries,
             f"Missing required debug hooks {needed - hooks.keys()} or backend subscriptions")
     return {
@@ -318,8 +321,10 @@ def run_single_process(
     wire_only: bool = False,
     registration_sites: dict[str, int] | None = None,
     bot_test: tuple[int, tuple[str, ...]] | None = None,
+    trace_ticks: bool = False,
 ) -> dict:
     ensure_loopback_only()
+    require(not trace_ticks or use_frida, "clock observations require tracing")
     if bot_test is not None:
         entry, inputs = bot_test
         require(pin_hash and pin_chacha and entry > 0 and inputs and
@@ -381,6 +386,9 @@ def run_single_process(
         hook_cfg = dict(hook_cfg, registration_sites=registration_sites)
     if bot_test is not None:
         hook_cfg = dict(hook_cfg, bot_test=dict(entry=entry, inputs=inputs))
+    if trace_ticks:
+        require({"tick", "execute_results"} <= hook_cfg["hooks"].keys(), "missing turn clock hooks")
+        hook_cfg = dict(hook_cfg, trace_ticks=True)
     src = make_frida_source(target, hook_cfg, pin_hash, pin_chacha)
 
     # Spawn with Frida; capture stdio via Frida's stdio='pipe' so we also have full Godot output.
