@@ -1260,6 +1260,7 @@ use crate::graphwar_computer_player_manager::ComputerPlayers;
 use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_function_input::GraphwarFunctionInput;
 use crate::graphwar_game_client::GraphwarGameClient;
+#[cfg(not(feature = "player-build"))]
 use crate::graphwar_game_client::live_runtime::team_overview_from;
 use crate::graphwar_game_server::ServerThreadConfig;
 use crate::graphwar_game_state_manager::{GraphwarGameState, GraphwarGameStateManager};
@@ -1267,6 +1268,7 @@ use crate::graphwar_lan_vbox::RoomSnapshot;
 use crate::graphwar_level_manager::GraphwarLevelManager;
 use crate::graphwar_lobby_control::godot_host::LiveLobbyControl;
 use crate::graphwar_logger::GraphwarLogger;
+#[cfg(not(feature = "player-build"))]
 use crate::graphwar_mode_manager::GraphwarModeManager;
 use crate::graphwar_server_broker_handler::{BrokerEndpoint, DEFAULT_BROKER_URL};
 #[cfg(not(feature = "player-build"))]
@@ -3385,33 +3387,18 @@ impl GraphwarRootNode {
     }
 
     fn sync_live_client_to_scene(&mut self) {
-        let Some((now_tick, is_replay, axis_mode, overview)) = ({
+        let is_replay = {
             let backend = self.backend.borrow();
-            backend.client.as_ref().map(|client| {
-                (
-                    client
-                        .get_module::<GraphwarTickHandler>()
-                        .borrow()
-                        .current_tick(),
-                    backend.replay.is_some(),
-                    client.get_module::<GraphwarModeManager>().borrow().axis_mode,
-                    team_overview_from(client).packed(),
-                )
-            })
-        }) else {
-            return;
-        };
-
-        // Update board transform and the five drawing layers (Axis, Obstacle, Entity, Function, Effect).
-        if let Some(plane) = &mut self.play_plane {
-            let mirror_x = crate::entity_drawer::team_mirror(overview);
-            {
-                let mut board = plane.bind_mut();
-                board.begin_live_frame(mirror_x);
-                board.set_axis_mode(i64::from(axis_mode.as_u8()));
+            let Some(_client) = backend.client.as_ref() else {
+                return;
+            };
+            #[cfg(not(feature = "player-build"))]
+            if let Some(plane) = &self.play_plane {
+                let overview = team_overview_from(_client).packed();
+                plane.bind().diag_begin_live_frame(crate::entity_drawer::team_mirror(overview));
             }
-            plane.bind_mut().feed_and_sync_transform();
-        }
+            backend.replay.is_some()
+        };
 
         if let Some(play_node) = self.screens.get(GAME_SCREEN_NAME).cloned() {
             if let Some(mut fire_btn) = GraphwarNodes::get_node_by_name_rec::<Button>(
@@ -3433,9 +3420,9 @@ impl GraphwarRootNode {
 
         // Drain queued audio events once per frame.
         #[cfg(not(feature = "player-build"))]
-        self.diag_set_audio_tick(now_tick);
-        #[cfg(feature = "player-build")]
-        let _ = now_tick;
+        if let Some(now_tick) = self.live_backend_current_tick() {
+            self.diag_set_audio_tick(now_tick);
+        }
         self.pump_audio_frame();
     }
 

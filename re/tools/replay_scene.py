@@ -18,6 +18,13 @@ var play
 func _initialize():
     start.call_deferred()
 
+func active_generators():
+    var ids := []
+    for player in scene.find_children("*", "AudioStreamPlayer", true, false):
+        if player.playing and player.stream is AudioStreamGenerator:
+            ids.append(player.get_stream_playback().get_instance_id())
+    return ids
+
 func press(where, key):
     for b in where.find_children("*", "GraphwarButton", true, false):
         if b.input_text == key:
@@ -67,6 +74,42 @@ BUTTONS = r'''    snap("open")
         snap(k)
 '''
 
+LINE_WATCH = r'''    var plane = play.find_child("GraphwarPlane", true, false)
+    var axis = plane.find_children("*", "AxisDrawer", false, false)[0]
+    var draws := [0, 0]
+    var board_draw = func(): draws[0] += 1
+    var axis_draw = func(): draws[1] += 1
+    plane.draw.connect(board_draw)
+    axis.draw.connect(axis_draw)
+    var lines := []
+    var watch = func(child):
+        if child is Line2D and child.get_parent() == plane:
+            lines.append(child)
+    node_added.connect(watch)
+'''
+
+FIRST_LINE = r'''    # A new curve is added during draw. Read it before the next process
+    # and again one frame later. Point counts vary with the actual clock.
+    var initial = draws.duplicate()
+    press(play, "play_pause")
+    for i in 300:
+        await process_frame
+        if not lines.is_empty(): break
+    if lines.is_empty():
+        push_error("No new Line2D on the first shot")
+        quit(6)
+        return
+    var line: Line2D = lines[0]
+    for phase in ["new", "next"]:
+        print("ROW ", JSON.stringify([phase, line.position.x, line.position.y,
+            line.width, line.scale.x, line.scale.y, line.joint_mode, line.get_point_count(),
+            plane.size.x, plane.size.y, draws[0] - initial[0], initial[1], draws[1]]))
+        await process_frame
+    node_added.disconnect(watch)
+    plane.draw.disconnect(board_draw)
+    axis.draw.disconnect(axis_draw)
+'''
+
 WATCH = r'''    # This clip has a single soldier. Inspect each layer before the next one
     # enters the tree. A snapshot taken after process misses this distinction.
     var entered := []
@@ -104,7 +147,9 @@ LIFE = r'''    node_added.disconnect(watch)
         print("ROW ", JSON.stringify([step, play.visible, drawer.is_visible_in_tree(), layers]))
 '''
 
-CLOSE = r'''    press(play, "ask_exit_play")
+CLOSE = r'''    # A live shot may still have a generator in the audio mixer.
+    var playing = active_generators()
+    press(play, "ask_exit_play")
     for i in 5: await process_frame
     press(scene, "exit_play")
     for i in 5: await process_frame
@@ -122,13 +167,16 @@ CLOSE = r'''    press(play, "ask_exit_play")
         return
     scene.queue_free()
     var deadline := Time.get_ticks_msec() + 1500
-    while not sounds.is_empty():
+    while not sounds.is_empty() or not playing.is_empty():
         await process_frame
         for i in range(sounds.size() - 1, -1, -1):
             if not ResourceLoader.has_cached(sounds[i]):
                 sounds.remove_at(i)
-        if not sounds.is_empty() and Time.get_ticks_msec() >= deadline:
-            push_error("Effect streams still cached after scene teardown: " + str(sounds))
+        for i in range(playing.size() - 1, -1, -1):
+            if not is_instance_id_valid(playing[i]):
+                playing.remove_at(i)
+        if (not sounds.is_empty() or not playing.is_empty()) and Time.get_ticks_msec() >= deadline:
+            push_error("Live audio after teardown: " + str([sounds, playing.size()]))
             quit(5)
             return
     print("DONE")
@@ -162,6 +210,24 @@ def observe(work, program, name, case, fps=120):
     if case == '1782640520':
         assert [rows[i][2].strip() for i in (0, 4, 6, 14)] == ['5', '4', '5', '4']
     return rows
+
+
+def check_lines(work, original, rebuilt):
+    """The first new curve keeps the engine defaults through its creation frame."""
+    (work / 'buttons.gd').write_text(OPEN + LINE_WATCH + PLAY + FIRST_LINE + CLOSE)
+    for side, program in [('original', original), ('rebuilt', rebuilt)]:
+        first, next_frame = capture(work, program, side + '-line', SNAPSHOT / CASES[2], fps=60)
+        assert first[:7] == ['new', 0, 0, 10, 1, 1, 0], (side, first)
+        w, h = first[8:10]
+        assert w > 0 and h > 0 and next_frame[8:10] == [w, h], (side, first, next_frame)
+        assert next_frame[0] == 'next' and next_frame[6] == 2, (side, next_frame)
+        for value, expected in zip(next_frame[1:6], (w / 2, h / 2, .125, w / 50, -w / 50), strict=True):
+            assert abs(value - expected) < 1e-5, (side, next_frame, expected)
+        assert next_frame[7] >= first[7] >= 0 and next_frame[7] > 0, (side, first, next_frame)
+        assert next_frame[10] == first[10] + 1 and first[10] > 1
+        assert next_frame[11] > 0 and next_frame[11] == next_frame[12], (side, first, next_frame)
+        print(f'{side}: Line2D creation and next frame matched, '
+              f'{next_frame[10]} board draws, no extra axis redraws')
 
 
 def check_life(work, original, rebuilt):
@@ -208,12 +274,15 @@ def main():
     parser.add_argument('--client', type=Path, default=REPO_ROOT / 'client')
     parser.add_argument('--check', action='store_true', required=True)
     parser.add_argument('--check-life', action='store_true', help='also isolate the LifeInfo visibility gate')
+    parser.add_argument('--check-lines', action='store_true', help='inspect the first two Line2D frames')
     parser.add_argument('--check-teardown', action='store_true',
                         help='Repeat 1782640520 at four frame caps and check stream release')
     args = parser.parse_args()
     with pair(args.client) as (work, original, rebuilt):
         if args.check_life:
             check_life(work, original, rebuilt)
+        if args.check_lines:
+            check_lines(work, original, rebuilt)
         (work / 'buttons.gd').write_text(OPEN + PLAY + BUTTONS + CLOSE)
         for case in CASES:
             a = observe(work, original, 'original', case)

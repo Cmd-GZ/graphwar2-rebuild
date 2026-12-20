@@ -10,14 +10,14 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: 2289562ae162c87da2e5cb86f80f7b1a1e1f3777b203014b576520624aba86c6
+# src_tree_sha256: 68d2a84b8a206591c495f296bf94f8f6509bc2f9721d4521ae6130d237c97ae0
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
 # src_files: 83
-# src_fns: 3105
+# src_fns: 3094
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	14	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
@@ -61,7 +61,7 @@ graphwar_name_manager.rs	graphwar	3	0	3	src/graphwar_name_manager.rs	12	观测	4
 graphwar_nodes.rs	graphwar	11	0	1	src/graphwar_nodes.rs	11	观测	11 个按名入口、17 个按名递归、1 个按类型递归。Linux 80 个直接调用点含 42 个不同的固定名字。ClassId 和调试库类型检查见 tools/graphwar_nodes_oracle.py 及 docs/16 §25	29
 graphwar_obstacle_manager.rs	graphwar	8	0	14	src/graphwar_obstacle_manager.rs	19	逐位	80 B 管理器内含 24 B 网格的 Arc 与按 tick 分桶的待销毁表。Linux 0x3f11e0 绘制，0x3f2360 订阅。42 步网格与事件对拍见 tools/obstacle_manager_oracle.py。0x3f1e50 的采样、清图顺序与圆参数另见 tools/scatter_platforms.py，锁顺序为观测。	10
 graphwar_path_calculator.rs	graphwar	1	0	9	src/graphwar_path_calculator.rs	1	逐位	0x467530 通过容器 Weak 取位置和障碍，0x468639 读取默认开局的有序可达列表。见 docs/08 与 docs/06。	1
-graphwar_plane.rs	graphwar	10	1	19	src/graphwar_plane.rs	86	观测	0x4b7a70 订阅 40/41/39，三张表共享两对回调入口（docs/06 §72）。0x4be3e0 半径先 ceil 后换算，0x4b83f0 无条件重画且每个矩形只调用一次更新。tools/plane_oracle.py 核对 35 组矩形与异常、7 组逐帧转发。Godot 调用以外部桩记录，见 docs/16 §23.3	10
+graphwar_plane.rs	graphwar	10	1	19	src/graphwar_plane.rs	74	观测	0x4b7a70 订阅 40/41/39，三张表共享两对回调入口（docs/06 §72）。0x4be3e0 半径先 ceil 后换算，0x4b83f0 无条件重画且每个矩形只调用一次更新。tools/plane_oracle.py 核对 35 组矩形与异常、7 组逐帧转发。Godot 调用以外部桩记录，见 docs/16 §23.3	10
 graphwar_plane_pos_manager.rs	graphwar	6	0	9	src/graphwar_plane_pos_manager.rs	18	观测	位置表。set_position 发布 PosInfo(26)，载荷由 emit_pos_info 统一写出。原版 24 B 对象的字段与发报链见 docs/16 §47.2	8
 graphwar_play_screen_control.rs	graphwar	10	3	64	src/graphwar_play_screen_control.rs	239	观测	docs/14-turn.md §9 与 docs/16-client.md §103。Linux 0x3dc7f0 构造、按钮更新和两条后端订阅经 tools/play_subscription_oracle.py 核对，真实事件驱动 +0x8b 刷新。	13
 graphwar_player_config.rs	graphwar	0	0	0	src/graphwar_player_config.rs	12	观测	七个 String/计数/双 bool；六函数状态及存档文本经原版机器码夹具验收；new/load 与 Godot 宿主待复原（docs/16 §26.4）	8
@@ -96,7 +96,7 @@ function_drawer.rs	other	1	0	1	src/function_drawer.rs	47	观测	5 方法（x86 �
 function_history_recorder.rs	other	1	0	3	src/function_history_recorder.rs	5	观测	0x3f10a0 订阅 FunctionInfo(35)，0x3f0e40 按士兵查玩家，追加修正文本、玩家 ID 和士兵 ID。PlayScreen 逆序读取，见 docs/16 §32.4	3
 function_token.rs	other	0	0	0	src/function_token.rs	4	逐位	FunctionToken::new 0x47fd60 / 0x3c0da0，42 个片段的 tag 与常量位逐一对拍，含无效值 20。0x47ffb0 / 0x3c10fc 给出 20 个枚举名和 CONST 的 f64 载荷，见 docs/06 §40。Windows RVA 0x4a330 precedes 比较全部 400 对变体，见 §41。完整公式另受 77 B 正则限制，见 docs/03 §2	1
 math_function.rs	other	7	0	15	src/math_function.rs	45	逐位	MathFunction::new 0x4ed670 与 evaluate_recursive 0x4eb9d0。双平台分词、前缀和求值游标。0x4eb920 单词元与 0x4ec160 各层 String 容量、文本和游标见 docs/06 §40。Windows 的 add_offset、evaluate、simplify、to_string 和两种 x87 精度的数值对照见 §41。FunctionRandomizer 四个入口同流对拍见 docs/13。模拟器 NaN 与 CPU 差异见 docs/03 §7 和 docs/06 §17	10
-obstacle_drawer.rs	other	2	1	7	src/obstacle_drawer.rs	16	观测	0x3ee190 由 r8 收矩形。首次整幅构造 LA8，后续裁剪闭区间、只改 alpha 并建新图。原版执行到 Image::create_from_data，见 docs/08 §6	1
+obstacle_drawer.rs	other	2	1	7	src/obstacle_drawer.rs	17	观测	0x3ee190 由 r8 收矩形。首次整幅构造 LA8，后续裁剪闭区间、只改 alpha 并建新图。原版执行到 Image::create_from_data，见 docs/08 §6	1
 player_showcase.rs	other	10	0	18	src/player_showcase.rs	8	观测	10 个函数全解：ready 0x4e6480 / on_text_change 0x4efd70 / process 0x4e68f0 / draw 0x4e5400 + 6 个 gdext 生成物。**三次 draw_texture_rect_full**（皮肤→脸→帽），与颜色/段位无关；读根节点 +0x16a8 的 GraphwarPlayerConfig（名字+0x00/皮肤+0x60/脸+0x78/帽+0x90/变更计数+0xa8），process 轮询计数才重画（docs/16 §25）	7
 polish_notation_converter.rs	other	1	0	2	src/polish_notation_converter.rs	4	逐位	MathFunction::new 在 0x4edd1f / 0x4471b4 调 reorder_recursive。按有符号深度、优先级与二元同级规则选根，只有加减补零。双平台阶段对照见 docs/03 §3，直接转换器对照见 fixtures/bit_exact_sweep.tsv	1
 server_broker_request_connection.rs	other	0	0	1	src/server_broker_request_connection.rs	6	观测	0x4589e1 调用 0x3e5a80，读出一批事件或在 EOF 等错误时丢弃并返回空值。broker_events_oracle 实测（docs/09 §4.2）	1

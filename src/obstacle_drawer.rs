@@ -207,7 +207,10 @@ mod live {
     use godot::classes::{Control, Image, ImageTexture, Sprite2D};
     use godot::prelude::*;
 
+    use crate::graphwar_game_client::GraphwarGameClient;
     use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
+    use std::cell::RefCell;
+    use std::rc::Rc;
     use crate::graphwar_plane::PixelRect;
     use crate::obstacle_drawer::{self as od, sprite_transform};
     #[cfg(all(test, not(feature = "player-build")))]
@@ -248,11 +251,21 @@ mod live {
         pub(crate) fn update(
             &mut self,
             plane: &mut Gd<Control>,
-            manager: &GraphwarObstacleManager,
+            client: &GraphwarGameClient,
             rect: PixelRect,
             flip_x: bool,
         ) -> bool {
-            if self.texture.is_some() {
+            self.update_with(plane, rect, flip_x, || client.get_module::<GraphwarObstacleManager>())
+        }
+
+        pub(crate) fn update_with(
+            &mut self,
+            plane: &mut Gd<Control>,
+            rect: PixelRect,
+            flip_x: bool,
+            obstacles: impl FnOnce() -> Rc<RefCell<GraphwarObstacleManager>>,
+        ) -> bool {
+            if let Some(texture) = self.texture.as_mut() {
                 if let Some(sprite) = self.sprite.as_mut() {
                     let size = plane.get_size();
                     let (position, _) = sprite_transform((size.x, size.y), flip_x);
@@ -261,38 +274,42 @@ mod live {
                     let (_, scale) = sprite_transform((size.x, size.y), flip_x);
                     sprite.set_scale(Vector2::new(scale.0, scale.1));
                 }
+                let manager = obstacles();
+                let manager = manager.borrow();
                 let mask = manager.data.lock().expect("obstacle data mutex poisoned");
                 od::update_alpha(&mask.cells, self.pixels.as_mut_slice(), rect);
+                let image = Image::create_from_data(
+                    CANVAS_W as i32,
+                    CANVAS_H as i32,
+                    false,
+                    IMAGE_FORMAT,
+                    &self.pixels,
+                )
+                .unwrap();
+                texture.update(&image);
             } else {
-                // Snapshot the obstacle mask before resizing and populating the Godot byte array.
+                let manager = obstacles();
+                let manager = manager.borrow();
                 let mask = manager.get_image();
                 self.pixels.resize(mask.len() * od::BYTES_PER_PIXEL);
                 for (pixel, cell) in self.pixels.as_mut_slice().chunks_exact_mut(2).zip(mask) {
                     pixel.copy_from_slice(&[od::OBSTACLE_LUMA, od::alpha_of(cell)]);
                 }
-            }
-            let Some(image) = Image::create_from_data(
-                CANVAS_W as i32,
-                CANVAS_H as i32,
-                false,
-                IMAGE_FORMAT,
-                &self.pixels,
-            ) else {
-                godot_error!("ObstacleDrawer::update: Image::create_from_data returned null");
-                return false;
-            };
-            if let Some(texture) = self.texture.as_mut() {
-                texture.update(&image);
-            } else {
-                self.image = image;
+                self.image = Image::create_from_data(
+                    CANVAS_W as i32,
+                    CANVAS_H as i32,
+                    false,
+                    IMAGE_FORMAT,
+                    &self.pixels,
+                )
+                .unwrap();
                 self.texture = ImageTexture::create_from_image(&self.image);
                 let Some(texture) = self.texture.as_ref() else {
                     return false;
                 };
-                let mut sprite = Sprite2D::new_alloc();
+                let sprite = self.sprite.insert(Sprite2D::new_alloc());
                 sprite.set_texture(texture);
-                plane.add_child(&sprite);
-                self.sprite = Some(sprite);
+                plane.add_child(&*sprite);
             }
             true
         }

@@ -145,6 +145,7 @@ class PlaneOracle(DrawOracle):
 
     def draw(self, uc):
         assert uc.reg_read(DI) == self.scene and uc.reg_read(CX) == self.client
+        assert self.rq(self.owner + 16) == 1
         assert bool(uc.reg_read(SI)) == bool(uc.reg_read(DX)) == self.bound
         rect = struct.unpack('<4i', self.rd(uc.reg_read(R8), 16))
         self.draws.append([hex(self.rq(uc.reg_read(SP)) - 5), rect, uc.reg_read(R9)])
@@ -162,7 +163,13 @@ class PlaneOracle(DrawOracle):
         self.invoke(0x3d3630, self.handler)
         self.bound = bound
         self.capture = True
+        subscriptions, overviews = [], []
+        for pc in (0x44b7f0, 0x514b40):
+            self.trace(pc, lambda uc, pc: subscriptions.append((pc, self.rq(self.owner + 16))))
+        self.trace(0x4be6e0, lambda uc, _: overviews.append((uc.reg_read(DI), self.rq(self.owner + 16))))
         self.invoke(0x4b7a70, self.scene)
+        assert subscriptions == [(0x44b7f0, 0), (0x514b40, (1 << 64) - 1)] * 3
+        assert self.rq(self.owner + 16) == 0
         ready = self.rects()
         assert self.calls == ['on_resized', 'resized',
                               ['add_obstacle_event', '0x4b8210'],
@@ -191,7 +198,10 @@ class PlaneOracle(DrawOracle):
             self.redraw, self.draws = 0, []
             self.lookups.clear()
             self.turn_lists.clear()
+            overviews.clear()
             self.invoke(0x4b83f0, self.scene, xmm=[0.016])
+            assert overviews == ([(self.client if client else 0, 1)] if before else [])
+            assert self.rq(self.owner + 16) == 0
             assert self.redraw == 1 and not self.rects()
             if before and client:
                 self.validate(turn, mode)
@@ -221,6 +231,38 @@ class PlaneOracle(DrawOracle):
         return rows
 
 
+def check_missing_root():
+    """A failed signal connection is ignored. A missing root is required only on lookup."""
+    class Missing(PlaneOracle):
+        def node(self, uc):
+            self.wq(uc.reg_read(DI), 0)
+
+        def connect(self, uc):
+            super().connect(uc)
+            return 31
+
+        def unwrap(self, uc):
+            loc = uc.reg_read(DI)
+            assert self.rd(self.rq(loc), self.rq(loc + 8)) == b'src/graphwar_plane.rs'
+            raise BadEvent(*struct.unpack('<II', self.rd(loc + 16, 8)))
+
+    for pc, where in [(0x4b7a70, (218, 129)), (0x4b83f0, (254, 133)), (0x4b5df0, (274, 129))]:
+        o = Missing()
+        o.hook(o.rq(0x9ba870), o.unwrap)
+        if pc == 0x4b83f0:
+            o.invoke(pc, o.scene, xmm=[.016])
+            assert o.redraw == 1 and not o.rects()
+            o.invoke(0x4bddb0, o.scene)
+        try:
+            o.invoke(pc, o.scene, xmm=[.016])
+        except BadEvent as error:
+            assert error.args == where
+            if pc == 0x4b7a70:
+                assert o.calls == ['on_resized', 'resized'] and len(o.child_sizes) == 3
+        else:
+            raise AssertionError((hex(pc), where))
+
+
 def samples():
     for tag in [40, 41]:
         for x, y, r in [(5., 5., 1.5), (-5., -5., 0.5), (-25., 15., 2.25),
@@ -247,6 +289,7 @@ def cases():
 
 if __name__ == '__main__':
     write = fixture_mode(__doc__)
+    check_missing_root()
     events = PlaneOracle().event_cases()
     rows = [PlaneOracle().frame(*case) for case in cases()]
     jsonl(ROOT / 'fixtures/plane_event_truth.jsonl', events, write)

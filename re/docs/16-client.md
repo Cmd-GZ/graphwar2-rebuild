@@ -506,13 +506,13 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 〔观测〕`ready 0x4b7a70` 连接 `resized → on_resized` 并立即执行一次尺寸同步。`0x4bddb0` 对 `+0xc8/+0xe0/+0xf8` 调 `Control::set_size`。`0x514b40` 保存后端回调，`0x515320` 在当前客户端处理器上注册转发器，`0x5153f0` 再取原来的回调。40、41 的回调入口均为 `0x4b8210`，39 为 `0x4b8010`。`0x4b842b` 无条件请求重画，`0x4b843e` 在队列为空时跳过总览读取，`0x4b8592` 在客户端缺席时直接清队列。逐帧事件与矩形见 [08-plane.md](08-plane.md) §6。
 
-〔观测〕复原端挂载平面时向后端登记这三条订阅，网络客户端、回放客户端和分析用绝对回退都走同一张表。`PlaneEvents` 将 Godot 节点的可变借用延到事件泵返回后。新局初始化用的 `ClearObstacles` 属于宿主清场，不能把它计入实收事件。编号与重订阅见[验证 §33](06-verification.md#33-后端订阅与客户端替换)。
+〔观测〕复原端挂载平面时向后端登记这三条订阅，网络客户端、回放客户端和分析用绝对回退都走同一张表。Godot 节点在相应后端回调内直接借用并更新队列。`PlaneEvents` 只用于无场景探针。新局初始化用的 `ClearObstacles` 属于宿主清场，不能把它计入实收事件。编号与重订阅见[验证 §33](06-verification.md#33-后端订阅与客户端替换)。
 
 〔逐位〕`graphwar_draw_util::get_team_overview 0x4be6e0` 从客户端容器取本地玩家、电脑玩家、队伍、回合四个模块。`0x4be7f1` 获取当前行动者，`0x4be997` 查本地玩家的队伍，电脑玩家和无队伍的记录都不计入。`0x4beb95..0x4bebb6` 返回四个布尔字节，按低到高依次表示一队有本地真人、二队有本地真人、一队有本地真人在行动、二队有本地真人在行动。空客户端返回 0。
 
 〔观测〕只有二队有本地真人，或只有二队有正在行动的本地真人时，横向镜像生效。平面、精灵、名字、准备圈和特效共享这个判据。准备圈由实体查所属玩家，再取玩家颜色，缺值时为不透明黑色。
 
-〔推断〕当前桥接直接在客户端的事件处理器上订阅，等可变借用结束后向平面交付。重建客户端时补一次全幅刷新。订阅的完整跨客户端生命周期仍需与后端转发器对齐。Godot 侧原有的曲线和障碍辅助节点已移除，现状见 §92。引擎像素复核范围见 [06-verification.md](06-verification.md) §12。
+〔观测〕`draw` 先设置画布变换，再读取尺寸和队伍概览更新已有曲线。新曲线保留引擎默认变换，下一帧再居中。绘制彗星头后写 `AxisDrawer` 的模式。复原端已撤掉根节点每帧强制变换和要求坐标轴重绘的两次调用。回放的两帧对照、可见窗口及借用时点见[棋盘绘制与新曲线的第一帧](06-verification.md#161-棋盘绘制与新曲线的第一帧)。
 
 ### 23.4 悬案结案：弹道不是 `draw_line` 画的（有界穷举）
 
@@ -524,7 +524,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ### 23.7 落码清单
 
-- `src/graphwar_plane.rs`：7 个 `FN_*`（`draw`/`init`/`ready`/`closure`/`process`/`on_resized`/`clear_state`）与活体 `GraphwarPlaneCore` / `PlaneHost`；配套 5 个绘制器核（`axis_drawer` / `obstacle_drawer` / `function_drawer` / `entity_drawer` / `effect_drawer`）与 `graphwar_function_input::FunctionInputCore`，验收见 `tests/plane_drawers_slice2_truth.rs`。
+- 〔观测〕实际场景执行 `src/graphwar_plane.rs` 的 `GraphwarPlane`。`GraphwarPlaneCore` 和 `PlaneHost` 用于离线核对，[测试](../tests/plane_drawers_slice2_truth.rs)不经过 Godot 节点。开发版手动刷新入口位于[诊断脚本](../scaffold/graphwar_plane_diagnostics.rs)。注册及回调地址见[注册表](../fixtures/gdext_registration.tsv)和[绘制回调](../fixtures/drawer_callbacks.tsv)。
 - **〔Wave 4 Slice 2 活体切换〕**：`GraphwarPlane`（5 绘制器 + `GwTargetSet`）与 `GraphwarFunctionInput`（43 项折字表、死键 `^`、`OffsetLabel`/`FxTextureButton` 同步、C-07 零上下键）已全量活体挂载至 `play_screen.tscn` 与 `GraphwarRootNode`，删除 **5 个文件共 644 行**（`play/{function_input.gd 264 + .uid, keyboard_input.gd 80}`、`game/{effect_layer.gd 151, target_set.gd 149}`），`play_screen.gd` 由 3,772 行精简至 **3,407 行（−365 行，总计 −1,009 行 GDScript，零命令式画布绘制残留）**；13 项 Godot 无头检查 **1,926/0** 与三轴回放 `647/647/647` 全过。Xvfb 1920×1160 对原版 Linux 2.0.60（`--rendering-driver opengl3`）实测：
 
 | 画面 | L1 / L2 | 掩膜像素差（占比） | 原始像素差（占比） | 备注 |
@@ -1269,7 +1269,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 ## 69. 弹道不是绘图原语画的：`Line2D` 子节点 + 逐点 `add_point`
 
 - **结论**：弹道 = **`Line2D` 子节点 + 逐点 `add_point`**：`Line2D::add_point` 全 `.text` **只有 1 处引用**（`0x498f6e`），在 `FunctionDrawer::update_function`（**`0x498c70`**，Location 唯一锚）里。
-- **结论**：喂它的是 `GraphwarPlane::draw`（**`0x4b5df0`**）每帧调 `0x498c70` **+** `0x499050`（`update_transform`）/ `0x4992b0`（`update_function_fade`）/ **`0x4993c0`（已解出 = `FunctionDrawer::draw`，Win `0x15c030` / arm64 `0x3911b4`）**（三者都只有它一个直接调用者）。`FunctionDrawer::draw` 为每条弹道在索引 `count - 1 - 5*i`（`i = 0..5`，`< 0` 停止）处绘制最多 **5 枚彗星头实心圆**，半径依次 `[0.13, 0.12, 0.11, 0.10, 0.09]`、`filled = true`、`width = -1.0`、`antialiased = false`，继承曲线淡出 RGBA〔逐位〕。
+- **结论**：`GraphwarPlane::draw`（`0x4b5df0`）先调 `0x499050`（`update_transform`）。有客户端时再按可见轨迹调用 `0x498c70`（`update_function`）与 `0x4992b0`（`update_function_fade`），最后调 `0x4993c0`（`FunctionDrawer::draw`，Win `0x15c030` / arm64 `0x3911b4`）。`FunctionDrawer::draw` 为每条弹道在索引 `count - 1 - 5*i`（`i = 0..5`，`< 0` 停止）处绘制最多 **5 枚彗星头实心圆**，半径依次 `[0.13, 0.12, 0.11, 0.10, 0.09]`、`filled = true`、`width = -1.0`、`antialiased = false`，继承曲线淡出 RGBA〔逐位〕。
 - **结论**：**揭示量 = `(fractional_tick − active_tick) × 30`**（`0x4b5df0` 内 `0x4b67a0`–`0x4b6815`，即每 tick 揭示 30 个点）；线宽 `Line2D::set_width(**0.125**)`（f32 槽 `0x1baff8`）、`set_joint_mode(**2** = ROUND)`、颜色 = 打包 u32 三通道 `/255`。
 - **结论**：`EntityDrawer::draw`（`0x4b2890`）**不画弹道**：只画 `draw_arc` ×3 + 实心多边形 ×3（走 `0x4b9a70`），**零** `draw_line`/`add_point`。
 - **证据**：`# 绘图原语字面量`：`draw_line 0x29ef7a` / `draw_rect 0x29ef83` / `draw_circle 0x29ef8c` / `draw_polygon 0x29ef97` / `draw_texture_rect 0x29efd8` / `draw_set_transform 0x29efe9` / `draw_arc 0x19f9d0`（单独一片）/ `Line2D: add_point 0x29f39f, set_width 0x29f346, set_default_color 0x29f3c5, set_joint_mode 0x29f3a8, get_point_count 0x29f3b6`。
@@ -1753,7 +1753,7 @@ python3 re/tools/frame_diff.py --orig "$D/original" --mine "$D/ours" --screens p
 
 〔观测〕真实入口、捕获和派发见[绘制事件](06-verification.md#72-绘制事件与共享源码落点)。实机场景由 `GraphwarPlane::ready` 在更新尺寸后订阅三类障碍事件，`EffectDrawer::ready` 订阅编号与时钟。两者都经 `GraphwarNodes` 找到根节点。换客户端时由后端统一重订阅。根节点已移除障碍事件的第二次排队和逐帧转送。`_scaffold/plane_events.rs` 只为没有场景的独立探针记录事件。
 
-〔推断〕用场景所有者和祖先检查隔离动态演示与脱离场景的探针。这两类节点仍用手动输入和时钟。原版对这种人为构造的场景是否有同样的保护未知。
+〔观测〕三次转换节点句柄时后端均未借用，每一次登记回调只在该次订阅期间持有可变借用。`process` 先请求重绘，队列非空时才找根节点，在共享借用下读取概览并交付各矩形。对 Linux 2.0.60 的节点查找注入空结果，`ready / process / draw` 分别在 `graphwar_plane.rs` 第 218、254、274 行解包失败。开发版另用所有者及祖先检查隔离独立探针，玩家版按原版要求取得根节点。
 
 [场景检查](../../client/tools/drawer_subscriptions_check.gd)在同一场景依次打开两份合成回放，分别在首帧处理特效之前和之后回退。原版 `clear_state` 对粒子组和待处理编号的区别见 [状态样本](../fixtures/plane_state_truth.jsonl)。两轮都检查完整刷新、增删障碍、清空后再添加、每次交付只增加一个编号、三刻推进和更换客户端时旧粒子组的清除。该测试用于防止接线回退。
 

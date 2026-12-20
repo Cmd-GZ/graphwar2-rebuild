@@ -4672,3 +4672,31 @@ done
 unshare -Urn sh -ec 'ip link set lo up; python3 re/tools/classdb_scene.py --check'
 unshare -Urn sh -ec 'ip link set lo up; python3 re/tools/classdb_scene.py --check --exact --client .gw2-build/client'
 ```
+
+## 161. 棋盘绘制与新曲线的第一帧
+
+〔观测〕Linux 2.0.60 的 `GraphwarPlane::draw`（`0x4b5df0`）从 `0x4b5f23` 到 `0x4b6d26` 持有后端的可变借用。画布和曲线分别取控件尺寸（`0x4b5fbe / 0x4b60ce`）和队伍概览（`0x4b5fd3 / 0x4b60e3`）。`0x4b607d` 变换画布，`0x4b6147 → 0x499050` 变换已有曲线。没有客户端时清线，有客户端时才继续画边界和轨迹。
+
+〔逐位〕[8 组尺寸对](../fixtures/plane_transform_truth.jsonl) 先在原版建立一条线，再让两次取尺寸返回不同的值。`750×600` 与 `300×90` 分别得到中心 `(375,300)` 与 `(150,45)`，横向缩放为 15 与 6。Rust 对比中心与缩放的 f32 位型，包括正负零。负宽度只用作运算探针。
+
+〔观测〕[有客户端的探针](../tools/plane_draw_oracle.py) 让原版解码合成报文、采样 `y=0`，控制小数时刻和 Godot 接口。函数、士兵、颜色、时钟依次查找并借用，直到 `0x4b6bd8 → 0x4993c0` 画完彗星头才逆序释放。轨迹数据锁覆盖补点和淡出。随后 `0x4b6c83` 查模式，`0x4b6cee` 写坐标轴。四种模式值都做了检查。
+
+| 整数 tick | 该次调用记录（小数部分固定为 0.25） |
+|---|---|
+| 100 | 变换并移除初始化留下的线 |
+| 101 | 新建并写入 37 点，当次未对新线设置位置、宽度、缩放或连接方式 |
+| 102 | 先变换，再补 30 点 |
+| 108 | 补完余下的 147 点，共 214 点，已进入视觉淡出期 |
+| 168 | 先变换，再移除 |
+
+〔观测〕双端 headless 场景打开冻结回放 `1782640836` 并解除暂停。在第一条新 `Line2D` 入树后的两次 `process_frame` 读属性。原版第一帧仍在原点、宽 10、缩放 `(1,1)`，第二帧才居中、宽 0.125、缩放 `(w/50,-w/50)`。`f9ce0da9` 玩家构建第一帧就居中，坐标轴还随棋盘每帧重绘。修订后两类构建都与原版一致，布局稳定至第二次采样间棋盘持续绘制，坐标轴无额外重绘。点数受时钟影响，只检查已补点且不回退。退出时按实例 ID 等待仍在播放的生成器释放。〔未知〕未测首帧是否在特定 GPU 上可见。
+
+〔观测〕另核对 `ready` 的三次后端订阅各自借用、`process` 的共享借用、缺根节点和创建图像失败的原版路径，见[场景订阅](16-client.md#105-棋盘与特效的场景订阅)和[障碍图](08-plane.md)。局部更新事件由订阅回调交给 `0x4be3e0`，保留在队列中到 `process` 消费。§157 的源码行区间交叠不能推出 `draw` 与局部更新事件在文件里的先后。
+
+```bash
+for t in plane_draw_oracle plane_disconnect_oracle plane_oracle obstacle_drawer_oracle obstacle_lifetime_oracle drawer_callbacks; do
+  .reference/venv/bin/python "re/tools/$t.py" --check || exit 1
+done
+unshare -Urn sh -ec 'ip link set lo up; python3 re/tools/replay_scene.py --check --check-lines --check-life'
+unshare -Urn sh -ec 'ip link set lo up; python3 re/tools/replay_scene.py --check --check-lines --check-life --client .gw2-build/client'
+```

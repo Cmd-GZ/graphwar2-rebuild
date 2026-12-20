@@ -273,7 +273,7 @@ impl GraphwarPlane {
         let mut parent = self.to_gd().upcast::<Control>();
         let ok = self
             .obstacle_drawer
-            .update(&mut parent, &manager.borrow(), FULL_CANVAS_RECT, flip_x);
+            .update_with(&mut parent, FULL_CANVAS_RECT, flip_x, || manager);
         record_upload(key, ok);
         ok
     }

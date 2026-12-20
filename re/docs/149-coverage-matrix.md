@@ -140,7 +140,7 @@
 | `graphwar_nodes.rs` | 11 | 1 | `src/graphwar_nodes.rs` | 11 | 观测 |
 | `graphwar_obstacle_manager.rs` | 8 | 14 | `src/graphwar_obstacle_manager.rs` | 19 | 逐位 |
 | `graphwar_path_calculator.rs` | 1 | 9 | `src/graphwar_path_calculator.rs` | 1 | 逐位 |
-| `graphwar_plane.rs` | 10 | 19 | `src/graphwar_plane.rs` | 86 | 观测 |
+| `graphwar_plane.rs` | 10 | 19 | `src/graphwar_plane.rs` | 74 | 观测 |
 | `graphwar_plane_pos_manager.rs` | 6 | 9 | `src/graphwar_plane_pos_manager.rs` | 18 | 观测 |
 | `graphwar_play_screen_control.rs` | 10 | 64 | `src/graphwar_play_screen_control.rs` | 239 | 观测 |
 | `graphwar_player_config.rs` | 0 | 0 | `src/graphwar_player_config.rs` | 12 | 观测 |
@@ -180,7 +180,7 @@
 | `function_history_recorder.rs` | 1 | 3 | `src/function_history_recorder.rs` | 5 | 观测 |
 | `function_token.rs` | 0 | 0 | `src/function_token.rs` | 4 | 逐位 |
 | `math_function.rs` | 7 | 15 | `src/math_function.rs` | 45 | 逐位 |
-| `obstacle_drawer.rs` | 2 | 7 | `src/obstacle_drawer.rs` | 16 | 观测 |
+| `obstacle_drawer.rs` | 2 | 7 | `src/obstacle_drawer.rs` | 17 | 观测 |
 | `player_showcase.rs` | 10 | 18 | `src/player_showcase.rs` | 8 | 观测 |
 | `polish_notation_converter.rs` | 1 | 2 | `src/polish_notation_converter.rs` | 4 | 逐位 |
 | `server_broker_request_connection.rs` | 0 | 1 | `src/server_broker_request_connection.rs` | 6 | 观测 |
@@ -261,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（83 个文件、3105 条 `fn`） | `2289562ae162c87da2e5cb86f80f7b1a1e1f3777b203014b576520624aba86c6` |
+| `src/` 树（83 个文件、3094 条 `fn`） | `68d2a84b8a206591c495f296bf94f8f6509bc2f9721d4521ae6130d237c97ae0` |
 

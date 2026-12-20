@@ -40,8 +40,12 @@ class Oracle(LinuxOracle):
         self.hook(self.rq(0x9ba818), lambda uc: uc.reg_read(DI))
         self.hook(self.rq(0x9bb268), self.index)
         self.hook(self.rq(0x9bb240), self.image)
+        self.lookups = []
+        self.trace(0x3ee190, lambda uc, _: self.lookups.clear())
+        self.trace(0x46bd00, lambda uc, _: self.lookups.append(self.size_reads))
 
     def get_size(self, uc):
+        assert self.rq(self.manager + 16) == 0 and not self.lookups
         self.size_reads += 1
         uc.reg_write(X0, f32(self.dims[0]))
         uc.reg_write(X1, f32(self.dims[1]))
@@ -51,6 +55,7 @@ class Oracle(LinuxOracle):
                                      uc.reg_read(X1) & 0xffffffff])
 
     def append(self, uc):
+        assert self.rq(self.manager + 16) == 1 and self.u32(self.arc + 16) == 0
         assert uc.reg_read(DI) == self.drawer + 48
         tag, value = self.rd(uc.reg_read(SI), 2)
         assert tag == 0
@@ -64,6 +69,9 @@ class Oracle(LinuxOracle):
         return self.pixels + i
 
     def image(self, uc):
+        assert self.lookups == [self.size_reads]
+        assert self.rq(self.manager + 16) == 1
+        assert self.u32(self.arc + 16) == int(bool(self.rq(self.drawer)))
         assert [uc.reg_read(reg) for reg in (SI, DX, CX, R8, R9)] == [
             1000, 600, 0, 1, self.drawer + 48]
         self.site = self.rq(uc.reg_read(SP)) - 6
@@ -94,6 +102,27 @@ class Oracle(LinuxOracle):
         return row
 
 
+def check_missing_image():
+    class FailedImage(Oracle):
+        def image(self, uc):
+            self.wq(uc.reg_read(DI), 0)
+
+        def unwrap(self, uc):
+            loc = uc.reg_read(DI)
+            assert self.rd(self.rq(loc), self.rq(loc + 8)) == b'src/obstacle_drawer.rs'
+            raise ValueError(*struct.unpack('<II', self.rd(loc + 16, 8)))
+
+    for init, where in [(True, (62, 133)), (False, (128, 136))]:
+        o = FailedImage()
+        o.hook(o.rq(0x9ba870), o.unwrap)
+        try:
+            o.run('missing', [0, 0, 2, 2], [300., 90.], False, init=init)
+        except ValueError as error:
+            assert error.args == where, (init, error)
+        else:
+            raise AssertionError(('missing image', init))
+
+
 def cases():
     yield 'first', [3, 4, 5, 6], [500., 300.], False, True
     for flip in [False, True]:
@@ -107,5 +136,6 @@ def cases():
 
 if __name__ == '__main__':
     write = fixture_mode(__doc__)
+    check_missing_image()
     rows = [Oracle().run(*case) for case in cases()]
     jsonl(ROOT / 'fixtures/obstacle_drawer_truth.jsonl', rows, write)

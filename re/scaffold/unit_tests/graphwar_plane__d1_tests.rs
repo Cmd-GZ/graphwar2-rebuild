@@ -1,6 +1,25 @@
     use super::*;
 
     #[test]
+    fn canvas_and_curve_use_their_own_size_even_at_zero_width() {
+        use serde_json::{json, Value};
+
+        for line in include_str!("../../fixtures/plane_transform_truth.jsonl").lines() {
+            let row: Value = serde_json::from_str(line).unwrap();
+            let transform = |index: usize| {
+                let dims: [u32; 2] = serde_json::from_value(row["sizes"][index].clone()).unwrap();
+                let [w, h] = dims.map(f32::from_bits);
+                let ((x, y), s) = board_transform_args(Vector2::new(w, h));
+                let (sx, sy) = board_scale_xy(s, false, true);
+                [x, y, sx, sy].map(f32::to_bits)
+            };
+            let [x, y, sx, sy] = transform(0);
+            assert_eq!(row["canvas"], json!([x, y, 0, sx, sy]));
+            assert_eq!(row["curve"], json!(transform(1)));
+        }
+    }
+
+    #[test]
     fn child_classes_match_the_original_init_calls() {
         for row in include_str!("../../fixtures/plane_init_truth.jsonl").lines() {
             let value: serde_json::Value = serde_json::from_str(row).unwrap();

@@ -3,6 +3,10 @@ use crate::graphwar_color_manager::{GraphwarColor, TEAM1_COLORS, TEAM2_COLORS, T
 use crate::graphwar_tick_handler::{NANOS_PER_SECOND, NANOS_PER_TICK};
 use std::collections::{BTreeMap, HashMap};
 
+const DEFAULT_BOARD_SCALE: f64 = gp::PX_PER_UNIT;
+pub const BOARD_FILL_COLOR: (f32, f32, f32, f32) = (1.0, 1.0, 1.0, 1.0);
+pub const BOARD_FILL_WIDTH: f32 = -1.0;
+
 /// Standalone trajectory entry used by isolated single-node diagnostic probes.
 #[derive(Debug, Clone)]
 struct FunctionEntry {
@@ -128,6 +132,77 @@ impl GraphwarPlane {
         })
     }
 
+    fn diag_reconcile_lines(&mut self, client: Option<&GraphwarGameClient>) {
+        for tick in self.diag_take_pending_reconcile_ticks() {
+            let active = if let Some(client) = client {
+                client.get_module::<GraphwarFunctionManager>()
+                    .borrow()
+                    .get_active_functions_on_tick(tick)
+                    .into_iter()
+                    .map(|id| id as i32)
+                    .collect()
+            } else {
+                self.diag_probe_visible_ids(tick)
+            };
+            self.retain_lines(&active);
+        }
+    }
+
+    fn diag_draw_standalone(&mut self) {
+        let ((x, y), s) = board_transform_args(self.base().get_size());
+        let (fallback, flip_y, fill, present) = self.diag_draw_config();
+        let s = if s > 0.0 { s } else { fallback as f32 };
+        let flip = self.diag_get_mirror_x();
+        let (sx, sy) = board_scale_xy(s, flip, flip_y);
+        let mut canvas = self.to_gd().upcast::<Control>();
+        canvas.draw_set_transform_ex(Vector2::new(x, y))
+            .rotation(0.0)
+            .scale(Vector2::new(sx, sy))
+            .done();
+        self.apply_update_transform((x, y), s, flip);
+        if present {
+            Self::draw_border(&mut canvas);
+        }
+        if fill {
+            let rect = Rect2::new(
+                Vector2::new(gp::BOARD_RECT.0, gp::BOARD_RECT.1),
+                Vector2::new(gp::BOARD_RECT.2, gp::BOARD_RECT.3),
+            );
+            let (r, g, b, a) = BOARD_FILL_COLOR;
+            canvas.draw_rect_ex(rect, Color::from_rgba(r, g, b, a))
+                .filled(true)
+                .width(BOARD_FILL_WIDTH)
+                .antialiased(false)
+                .done();
+        }
+        self.diag_add_rects(i64::from(present) + i64::from(fill));
+        if present {
+            self.diag_reconcile_lines(None);
+            let added = self.diag_feed_probe_functions();
+            self.diag_add_function_points(added as i64);
+            self.function_drawer.draw(&mut canvas);
+        } else {
+            self.function_drawer.clear_functions();
+        }
+    }
+
+    fn diag_flush_obstacles(&mut self) {
+        let key = self.diag_key();
+        let count = self.partial_updates.len();
+        let manager = self.obstacle_manager();
+        let flip = self.diag_get_mirror_x();
+        let mut parent = self.to_gd().upcast::<Control>();
+        let updated = gp::flush_obstacle_updates(
+            &mut self.partial_updates,
+            || Some((manager?, flip)),
+            |manager, rect, flip| {
+                let ok = self.obstacle_drawer.update_with(&mut parent, rect, flip, || manager.clone());
+                crate::_scaffold::plane_probes::record_upload(key, ok);
+            },
+        );
+        self.diag_record_flush(updated as i64, count as i64);
+    }
+
     fn diag_add_rects(&self, count: i64) {
         let key = self.diag_key();
         PLANE_DIAG.with(|map| {
@@ -174,7 +249,68 @@ impl GraphwarPlane {
         });
     }
 
-    fn diag_begin_live_frame(&self, mirror_x: bool) {
+    fn live_modules(&self) -> Option<Rc<RefCell<GraphwarModuleContainer>>> {
+        let backend = self.live_backend()?;
+        let backend = backend.borrow();
+        Some(Rc::clone(&backend.client.as_ref()?.modules))
+    }
+
+    pub(crate) fn obstacle_manager(&self) -> Option<Rc<RefCell<GraphwarObstacleManager>>> {
+        if let Some(backend) = self.live_backend() {
+            return Some(backend.borrow().client.as_ref()?.get_module::<GraphwarObstacleManager>());
+        }
+        crate::_scaffold::plane_probes::manager(self.diag_key())
+            .filter(|_| self.diag_get_game_client_present())
+    }
+
+    fn visible_ids(&self, tick: u32) -> Vec<i32> {
+        let Some(manager) = self.function_manager() else {
+            return self.diag_probe_visible_ids(tick);
+        };
+        let manager = manager.borrow();
+        manager
+            .get_active_functions_on_tick(tick)
+            .into_iter()
+            .map(|id| id as i32)
+            .collect()
+    }
+
+    fn feed_functions(&mut self) -> i64 {
+        let backend = self.live_backend();
+        let borrowed = backend.as_ref().map(|b| b.borrow());
+        if let Some(client) = borrowed.as_ref().and_then(|b| b.client.as_ref()) {
+            self.feed_functions_from(client, None) as i64
+        } else {
+            let added = self.diag_feed_probe_functions();
+            self.diag_add_function_points(added as i64);
+            added as i64
+        }
+    }
+
+    fn frame_ticks(&self) -> (u32, f64) {
+        if let Some(modules) = self.live_modules() {
+            let clock = modules
+                .borrow()
+                .get_module::<GraphwarTickHandler>()
+                .unwrap();
+            return self.read_ticks(&clock.borrow());
+        }
+        self.diag_standalone_ticks()
+    }
+
+    fn function_manager(&self) -> Option<Rc<RefCell<GraphwarFunctionManager>>> {
+        self.live_modules()?
+            .borrow()
+            .get_module::<GraphwarFunctionManager>()
+    }
+
+    /// Records a pre-jump tick so curves inactive before a replay seek are pruned on the next draw.
+    pub(crate) fn reconcile_replay_seek(&mut self, previous_tick: u32) {
+        self.diag_defer_reconcile_tick(previous_tick);
+        self.base_mut().queue_redraw();
+    }
+
+    pub(crate) fn diag_begin_live_frame(&self, mirror_x: bool) {
         let key = self.diag_key();
         PLANE_DIAG.with(|map| {
             let mut map = map.borrow_mut();
@@ -1004,15 +1140,21 @@ impl GraphwarPlane {
         self.entity_drawer()
     }
 
-    #[func(rename = set_axis_mode)]
-    fn inspect_set_axis_mode(&mut self, mode: i64) {
-        self.set_axis_mode(mode)
+    #[func]
+    pub(crate) fn set_axis_mode(&mut self, mode: i64) {
+        self.axis_drawer.bind_mut().axis_mode = mode.clamp(0, 255) as u8;
+        self.axis_drawer.queue_redraw();
     }
 
     #[func(rename = feed_and_sync_transform)]
     fn inspect_feed_and_sync_transform(&mut self) -> i64 {
         let appended = self.feed_functions();
-        let _ = self.feed_and_sync_transform();
+        let size = self.base().get_size();
+        if size.x > 1.0 {
+            let (center, scale) = board_transform_args(size);
+            self.apply_update_transform(center, scale, self.diag_get_mirror_x());
+        }
+        self.base_mut().queue_redraw();
         appended
     }
 

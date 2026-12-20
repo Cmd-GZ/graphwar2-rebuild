@@ -3266,20 +3266,28 @@ func _test_fire_fx() -> void:
 	var snap_fx: Dictionary = native_root.call("live_state_snapshot")
 	var long_miss := _pick_miss_expr(snap_fx, _live_active_shooter(snap_fx))
 	var ticks_before := int(native_root.call("live_process_ticks_total"))
+	# 原版在补点之前变换已有的线。按入树时刻取样，点数由实时钟决定。
+	var new_lines: Array[Line2D] = []
+	var watch_line := func(child: Node):
+		if child is Line2D:
+			new_lines.append(child)
+	plane.child_entered_tree.connect(watch_line)
 	_expect(bool(native_root.call("live_fire_expression", long_miss)), "tick：开火进入实时 60 Hz 揭示")
+	await _wait_until_ms(func(): return not new_lines.is_empty(), 5000)
+	plane.child_entered_tree.disconnect(watch_line)
+	var line: Line2D = new_lines.front() if not new_lines.is_empty() else null
+	var first_width := line.width if is_instance_valid(line) else -1.0
+	_expect(new_lines.size() == 1 and is_instance_valid(line) and plane.call("line_count") == 1,
+		"开火后棋盘下有一条新建的 Line2D")
+	await _frames(1)
+	_expect(first_width == 10.0 and is_instance_valid(line) and line.width == 0.125,
+		"同一条曲线创建帧线宽为 10，下一帧为 0.125（实际 %s → %s）"
+			% [first_width, line.width if is_instance_valid(line) else -1.0])
 	var revealed_any := await _wait_until_ms(
 		func(): return (native_root.call("live_plane_points") as PackedVector2Array).size() > 1, 5000)
 	var pts1: PackedVector2Array = native_root.call("live_plane_points")
 	_expect(revealed_any and pts1.size() > 1,
 		"tick：实时 60 Hz 揭示出曲线第一段（%d 点）" % pts1.size())
-	var line: Object = null
-	for sub in plane.get_children():
-		if sub is Line2D:
-			line = sub
-			break
-	_expect(line != null and plane.call("line_count") == 1, "开火后棋盘下有一条 Line2D")
-	_expect(line != null and is_equal_approx(float(line.get("width")), 0.125),
-		"曲线：线宽 = 0.125（逐位常量）")
 	var grew := await _wait_until_ms(
 		func():
 			var cur_sz := (native_root.call("live_plane_points") as PackedVector2Array).size()

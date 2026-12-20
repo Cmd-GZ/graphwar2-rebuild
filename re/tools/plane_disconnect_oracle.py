@@ -12,7 +12,7 @@ from unicorn.x86_const import (
 
 from linux_oracle import ROOT, fixture_mode, jsonl
 from plane_init_oracle import Init
-from plane_oracle import PlaneOracle
+from plane_oracle import PlaneOracle, X1, f32
 
 
 class Lines(Init):
@@ -76,10 +76,32 @@ class Disconnect(PlaneOracle):
         yield self.frame_without_client()
 
 
+class Resize(Disconnect):
+    """Return different sizes to canvas and existing curve in the same draw."""
+    def get_size(self, uc):
+        assert self.rq(self.owner + 16) == (1 << 64) - 1
+        x, y = self.sizes_to_return.pop(0)
+        uc.reg_write(X0, f32(x))
+        uc.reg_write(X1, f32(y))
+
+    def transforms(self, first, second):
+        self.sizes_to_return = [first, second]
+        calls = self.frame_without_client()['calls']
+        assert not self.sizes_to_return
+        assert [r[0] for r in calls] == [
+            'canvas', 'position', 'width', 'scale', 'joint', 'queue_free', 'clear']
+        return dict(sizes=[[f32(x), f32(y)] for x, y in (first, second)],
+                    canvas=calls[0][1:], curve=calls[1][2:] + calls[3][2:])
+
+
 def main():
     write = fixture_mode(__doc__)
     rows = list(Disconnect().rows())
     jsonl(ROOT / 'fixtures/plane_disconnect_truth.jsonl', rows, write)
+    sizes = [(750., 600.), (300., 90.), (0., 300.), (-0., 1.), (1., 0.),
+             (712.25, 500.25), (-50., -30.), (1131., 128.)]
+    rows = [Resize().transforms(a, b) for a, b in zip(sizes, sizes[1:] + sizes[:1])]
+    jsonl(ROOT / 'fixtures/plane_transform_truth.jsonl', rows, write)
 
 
 if __name__ == '__main__':
