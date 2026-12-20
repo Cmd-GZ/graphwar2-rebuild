@@ -42,7 +42,7 @@
             VictoryTextureKind::Face,
             VictoryTextureKind::Hat,
         ];
-        let n = GraphwarPlayScreenControl::add_player_victory_icon(&mut s, 7, 42);
+        let n = PlayScreenState::add_player_victory_icon(&mut s, 7, 42);
         assert_eq!(n, 3);
         assert_eq!(
             s.nodes,
@@ -68,7 +68,7 @@
     fn missing_cache_entry_skips_that_block() {
         let mut s = FakeIcons::default();
         s.cached = vec![VictoryTextureKind::Hat];
-        let n = GraphwarPlayScreenControl::add_player_victory_icon(&mut s, 9, 0);
+        let n = PlayScreenState::add_player_victory_icon(&mut s, 9, 0);
         assert_eq!(n, 1);
         assert_eq!(s.set_textures, vec![(4u32, 102u32)], "只有 HatIcon 被刷");
         assert_eq!(s.textures, vec![(VictoryTextureKind::Hat, 9u32)]);
@@ -78,7 +78,7 @@
     #[test]
     fn container_name_uses_decimal_index() {
         let mut s = FakeIcons::default();
-        GraphwarPlayScreenControl::add_player_victory_icon(&mut s, 1, 255);
+        PlayScreenState::add_player_victory_icon(&mut s, 1, 255);
         assert_eq!(s.nodes[0], "VictoryPlayerContainer255");
     }
 

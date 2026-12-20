@@ -24,7 +24,7 @@ func press(command: String):
 
 '''
 
-ROOM = r'''func send(peer: StreamPeerTCP, events: Array):
+ROOM_SETUP = r'''func send(peer: StreamPeerTCP, events: Array):
     var data = PackedByteArray()
     for event in events:
         var packet = JSON.stringify(event).to_utf8_buffer()
@@ -57,7 +57,9 @@ func run():
     var setup = main.find_child("GameSetup", true, false)
     while not setup.is_visible_in_tree():
         await process_frame
-    send(peer, [{"TickRequest":{}}, {"NewPlayerRequest":{"connection_id":10}}])
+'''
+
+ROOM = ROOM_SETUP + r'''    send(peer, [{"TickRequest":{}}, {"NewPlayerRequest":{"connection_id":10}}])
     await create_timer(0.15).timeout
     var reason = JSON.parse_string(OS.get_environment("GW2_TEST_REASON"))
     send(peer, [{"ConnectionRemoved":{"connection_id":10,"reason":reason}}])

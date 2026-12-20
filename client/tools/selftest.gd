@@ -482,7 +482,7 @@ const GROUP_EXPECT := {
 	"game_setup": 44,
 	"pixel_truth_geometry": 28,
 	"play_screen": 34,
-	"endgame": 14,
+	"endgame": 16,
 	"fonts_and_icons": 3,
 	"assets_and_original_settings": 6,
 	"geometry_and_campaign_save": 48,
@@ -1960,6 +1960,15 @@ func _test_play_screen() -> void:
 	await _frames(2)
 	_expect(not _screen("ConfirmPlayExitPopUp").visible, "cancel_exit_play 关掉确认框")
 
+func _victory_layers(slot: Control) -> Array:
+	var layers := []
+	for key in ["SkinIcon", "FaceIcon", "HatIcon"]:
+		var part := slot.find_child(key, true, false) as TextureRect if slot else null
+		if part == null:
+			return []
+		layers.append(part.texture.resource_path.get_file().get_basename() if part.texture else "")
+	return layers
+
 func _test_endgame() -> void:
 	var native_root := _native_root()
 	_expect(not ClassDB.class_exists("GwEndGame"),
@@ -1967,10 +1976,8 @@ func _test_endgame() -> void:
 	if native_root != null:
 		native_root.call("update_end_game_pop_up", {
 			"winner_byte": 1,
-			"has_local_team1": true,
-			"has_local_team2": false,
 			"players": [
-				{"id": 1, "team": 0, "skin": "yellow", "face": "regular_eyes", "hat": "soldier_helmet"},
+				{"id": 1, "team": 0, "local": true, "skin": "yellow", "face": "regular_eyes", "hat": "soldier_helmet"},
 				{"id": 2, "team": 1, "skin": "skins/bot_2", "face": "faces/no_face", "hat": "hats/no_hat"},
 			],
 			"positions": [
@@ -1983,7 +1990,7 @@ func _test_endgame() -> void:
 	var popup := _screen("EndGamePopUp")
 	_expect(popup != null and popup.visible, "update_end_game_pop_up + show_pop_up → EndGamePopUp 可见")
 	_expect(popup != null and popup.get_script() == null,
-		"Batch 3B：EndGamePopUp 无仿制 GDScript（纯原版 .tscn + Rust GodotEndGamePopUpHost）")
+		"Batch 3B：EndGamePopUp 无仿制 GDScript（纯原版 .tscn + Rust GraphwarPlayScreenControl）")
 	if popup != null:
 		var self_label := popup.find_child("SelfVictoryLabel", true, false) as Label
 		_expect(self_label != null and self_label.text == "YOU lOST",
@@ -1996,57 +2003,62 @@ func _test_endgame() -> void:
 			slots += 1
 		_expect(slots == 10, "结算有 10 个展示槽（实际 %d）" % slots)
 		var slot1 := popup.find_child("VictoryPlayerContainer1", true, false) as Control
-		var slot2 := popup.find_child("VictoryPlayerContainer2", true, false) as Control
-		_expect(slot1 != null and slot1.visible and slot2 != null and not slot2.visible,
-			"单胜者时仅 VictoryPlayerContainer1 可见、2..10 复位隐藏")
+		_expect(slot1 != null and slot1.visible and _victory_layers(slot1) == ["", "", ""],
+			"带目录前缀的装扮名不命中贴图，胜者仍占一个槽")
+		var reset := true
+		for i in range(2, 11):
+			var other := popup.find_child("VictoryPlayerContainer%d" % i, true, false) as Control
+			reset = reset and other != null and not other.visible and _victory_layers(other) == ["", "", ""]
+		_expect(reset, "单胜者时第 2..10 槽全部隐藏并清空三层贴图")
 		if native_root != null:
 			# 胜利态
-			var win_res: Dictionary = native_root.call("update_end_game_pop_up", {
-				"winner_byte": 0, "has_local_team1": true, "has_local_team2": false,
-				"players": [{"id": 1, "team": 0, "skin": "yellow", "face": "regular_eyes", "hat": "soldier_helmet"}],
+			native_root.call("update_end_game_pop_up", {
+				"winner_byte": 0,
+				"players": [{"id": 1, "team": 0, "local": true, "skin": "yellow", "face": "regular_eyes", "hat": "soldier_helmet"}],
 				"positions": [],
 			})
-			_expect(bool(win_res.get("ok", false)) and self_label.text == "YOU WON"
+			_expect(self_label.text == "YOU WON"
 				and team_label.text == "Team 1 Victory!",
 				"Rust EndGamePopUp 胜方分支：YOU WON + Team 1 Victory!")
+			_expect(not _assets_ok or _victory_layers(slot1) == ["yellow", "regular_eyes", "soldier_helmet"],
+				"胜方玩家按原始装扮名填入三层贴图")
 			# Linux 0x3da2e9，未定值经 0x1bea50[3] 返回，不写标签也不重置头像。
 			var icon := slot1.find_child("SkinIcon", true, false) as TextureRect if slot1 else null
 			var saved_texture := icon.texture if icon else null
-			var pending: Dictionary = native_root.call("update_end_game_pop_up", {
+			native_root.call("update_end_game_pop_up", {
 				"winner_byte": 3, "players": [], "positions": [],
 			})
-			_expect(pending.get("ok") == false and self_label.text == "YOU WON"
+			_expect(self_label.text == "YOU WON"
 				and team_label.text == "Team 1 Victory!" and slot1 != null and slot1.visible
-				and saved_texture != null and icon.texture == saved_texture,
+				and (not _assets_ok or saved_texture != null) and icon != null and icon.texture == saved_texture,
 				"胜负未定时保留已有横幅和头像")
-			# 旁观/回放态（has_local_team1 == has_local_team2 ⇒ SelfVictoryLabel 空串）
+			# 旁观或回放时没有本地玩家
 			native_root.call("update_end_game_pop_up", {
-				"winner_byte": 0, "has_local_team1": false, "has_local_team2": false,
+				"winner_byte": 0,
 				"players": [{"id": 1, "team": 0, "skin": "yellow", "face": "regular_eyes", "hat": "soldier_helmet"}],
 				"positions": [],
 			})
 			_expect(self_label.text == "" and team_label.text == "Team 1 Victory!",
 				"Rust EndGamePopUp 旁观/回放分支：SelfVictoryLabel 为空串（实际 '%s'）" % self_label.text)
 			# 平局态（add_tie_icon：empty_set.svg 落在 VictoryPlayerContainer1 下的 SkinIcon）
-			var tie_res: Dictionary = native_root.call("update_end_game_pop_up", {
-				"winner_byte": 2, "has_local_team1": true, "has_local_team2": false,
-				"players": [{"id": 1, "team": 0, "skin": "yellow", "face": "", "hat": ""}],
+			native_root.call("update_end_game_pop_up", {
+				"winner_byte": 2,
+				"players": [{"id": 1, "team": 0, "local": true, "skin": "yellow", "face": "", "hat": ""}],
 				"positions": [],
 			})
-			var tie_skin := slot1.find_child("SkinIcon", true, false) as TextureRect if slot1 != null else null
-			_expect(bool(tie_res.get("tie_icon_added", false))
-				and self_label.text == "YOU DID NOT WIN" and team_label.text == "Tie!"
+			_expect(self_label.text == "YOU DID NOT WIN" and team_label.text == "Tie!"
 				and slot1 != null and slot1.visible
-				and (not _assets_ok or (tie_skin != null and tie_skin.texture != null)),
+				and (not _assets_ok or _victory_layers(slot1) == ["empty_set", "", ""]),
 				"Rust EndGamePopUp 平局分支：Tie! / YOU DID NOT WIN + VictoryPlayerContainer1/SkinIcon=empty_set")
 			# 纯打靶关 Team2 获胜回退（PlayerManager 无 Team2 玩家 ⇒ PlanePosManager 兜底 target）
-			var fb_res: Dictionary = native_root.call("update_end_game_pop_up", {
-				"winner_byte": 1, "has_local_team1": true, "has_local_team2": false,
-				"players": [{"id": 1, "team": 0, "skin": "yellow", "face": "", "hat": ""}],
+			native_root.call("update_end_game_pop_up", {
+				"winner_byte": 1,
+				"players": [{"id": 1, "team": 0, "local": true, "skin": "yellow", "face": "", "hat": ""}],
 				"positions": [{"id": 1000, "team": 1, "skin": "target", "face": "", "hat": ""}],
 			})
-			_expect(bool(fb_res.get("used_position_fallback", false))
-				and int(fb_res.get("victory_icons_count", 0)) == 1
+			var slot2 := popup.find_child("VictoryPlayerContainer2", true, false) as Control
+			_expect(slot1 != null and slot1.visible and slot2 != null and not slot2.visible
+				and (not _assets_ok or _victory_layers(slot1) == ["target", "", ""])
 				and self_label.text == "YOU lOST" and team_label.text == "Team 2 Victory!",
 				"Rust EndGamePopUp 纯靶子兜底：Team2 胜回退到 positions 靶子图标")
 	_command("exit_play")

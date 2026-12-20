@@ -5489,3 +5489,37 @@ P=.reference/venv/bin/python
 "$P" re/tools/play_layout_scene.py --check --client .gw2-build/client
 "$P" re/tools/replay_openings.py --check --jobs 4 --client client --client .gw2-build/client
 ```
+
+## 188. 结算时的客户端与头像槽
+
+〔观测〕Linux 2.0.60 的 `EndingGame` 在 `0x3a6f50` 限定战役或多人模式。面板在场时，`0x3a6f84` 独占后端，检查 `+0x1f8` 的客户端，`0x3a6fb3` 独占对局面板，`0x3a6fbf` 调 `update_end_game_pop_up`。返回后释放两处借用，再显示弹窗。回放模式仍按 §154 处理。
+
+| 原版入口 | 输入和调用次序 |
+|---|---|
+| `0x3da130` | 先在主场景下找两个 `Label`，再求本地队伍概览和胜负。`0x3da2e9` 读到 3 时保留旧文字、可见性和贴图。其余结果先写两个标签，随后逐槽复位 |
+| `0x3da6ab..0x3da9fe` | 从 1 到 10，各查容器和三层 `Control`，然后隐藏该槽，依次清空皮肤、脸、帽子。三个子控件在各自容器下查找 |
+| `0x3dac49..0x3dae1d` | 按玩家表顺序查队伍。胜方每人一槽，没有胜方玩家时才读取位置表，取首个合格实体。平局也需要至少一个有队伍的玩家或位置实体 |
+| `0x3db3e0` | 查四个控件，取图形管理器，显示容器。`0x3db8c1 / 0x3dbbf1 / 0x3dbf27` 以当前 ID 的装扮名逐层查表，每次命中时借用加载器直至写完该层 |
+| `0x3d9000` | 平局只查第一槽及其皮肤层，显示该槽并使用 `empty_set` |
+
+〔观测〕[原版执行](../tools/play_endgame_oracle.py)在活动客户端上输入事件和结果字节，以合成贴图表和引擎边界替身核对 64 种本地玩家、电脑与胜负组合，另查 12 种装扮、十人顺序及位置兜底。令一次必需读取返回空值，五次管理器缺失均落 `src/graphwar_game_client.rs:152:49`。逐次扣除控件的 48 例命中面板原行 119、120、219–222、233–236、265、266。前两行在写标签之前，某槽第四个控件缺失时该槽尚未隐藏。这些缺件条件由探针注入。
+
+〔观测〕[Godot 4.7.2 双端房间](../tools/play_endgame_scene.py)预填旧文字和贴图，在弹窗刚显示及下一帧分别读两个标签、十个容器和三十张贴图。`3ae325c1` 会剥掉 `skins/` 等前缀和空白，且优先从弹窗内取同名节点。原版按装扮名原文查表，从主场景开始按类型递归查找，忽略场景外的同名兄弟分支，也会跳过名字相同但类型错误的节点。§187 的回放按钮从整个窗口查找，两处起点不同。
+
+〔观测〕修订后，14 个房间逐项核对。双人和十人场景分别核对各进程的查队顺序、头像 ID、槽号和皮肤，再按访问次序比较调用。开发版与带调试符号的玩家版各与原版对照 1,586 条调用和借用记录，发行玩家版只比较界面字段。玩家本人无装扮时，所属士兵的皮肤和位置不会填入玩家头像。未对比窗口像素或要求跨进程哈希桶同序。
+
+〔观测〕`3ae325c1` 的整仓审计 75/76，战役夹具仍锁定早期玩家库 `f91f14cf…`，实载为 `181f416e…`。本节修订后用 `player-build` 从头采集四条战役记录，先与旧夹具比较全部确定字段，以新夹具另跑一遍，逐项检查实际装载库的指纹。三条失败流程各 176 项相符、一处靶子路径差异。通关流程 174 项相符，皮肤、脸、帽子三处路径不同。旧夹具中的六处差异全部保留，原版为 `res://…svg`，本地为 `res://assets/…ctex`。这些战役有随机开局，原始输入和计时分别记录。
+
+运行时由 `GraphwarPlayScreenControl` 直接读取客户端。旧结算快照仅留在离线测试。开发版自检为每组输入建临时客户端，比较实际控件，不用这条路径推断连续多局的取号顺序。
+
+双端场景与战役复跑须在只有本机回环接口的环境中执行。以下命令从仓库根目录运行。
+
+```bash
+export CARGO_HOME=$PWD/.reference/cargo-home CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
+P=.reference/venv/bin/python
+"$P" re/tools/play_endgame_oracle.py --check
+"$P" re/tools/play_endgame_scene.py --check
+"$P" re/tools/play_endgame_scene.py --check --client .gw2-build/client --ui-only
+cargo build --frozen --release -p gw2-rebuild --lib --no-default-features --features player-build
+"$P" re/tools/dual_end_pilot.py --check --strict-rebuilt-sha --rebuilt-so "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+```

@@ -39,7 +39,7 @@ use gw2_rebuild::graphwar_mode_manager::{FunctionMode, GraphwarModeManager};
 use gw2_rebuild::graphwar_name_manager::GraphwarNameManager;
 use gw2_rebuild::graphwar_plane_pos_manager::{GraphwarPlanePosManager, PosDef};
 use gw2_rebuild::graphwar_play_screen_control::{
-    extract_backend_endgame_data, extract_backend_frame_snapshot, ButtonIconSink, ButtonSlot,
+    extract_backend_frame_snapshot, ButtonIconSink, ButtonSlot,
     DebugLabelSink, EndGamePopUpHost, PlayScreenState, IconTable, PlayPauseIcon,
     PlayScreenFrameSnapshot, PlayScreenProcessHost, RichTextDebugSink, TeamOverview,
     VictoryTextureKind, WidgetSink, DEBUG_OUTLINE_COLOR, DEBUG_TEXT_COLOR, DEBUG_TEXT_POPS,
@@ -700,7 +700,7 @@ fn live_play_screen_control_matches_exact_144b_original_layout_and_offsets() {
 fn live_play_screen_control_contract2_api_surface_compiles_with_exact_signatures() {
     use godot::classes::Node;
     use godot::obj::Gd;
-    use gw2_rebuild::graphwar_play_screen_control::{EndGamePopUpResult, GraphwarPlayScreenControl};
+    use gw2_rebuild::graphwar_play_screen_control::GraphwarPlayScreenControl;
     use gw2_rebuild::graphwar_texture_loader::GodotTextureLoader;
 
     let _mount: fn(
@@ -716,10 +716,10 @@ fn live_play_screen_control_contract2_api_surface_compiles_with_exact_signatures
         &PlayScreenFrameSnapshot,
     ) -> gw2_rebuild::graphwar_play_screen_control::ProcessReport =
         GraphwarPlayScreenControl::process_snapshot;
-    let _endgame_live: fn(
-        &GraphwarPlayScreenControl,
-        &GraphwarBackend,
-    ) -> Option<EndGamePopUpResult> = GraphwarPlayScreenControl::update_end_game_pop_up_live;
+    let _endgame_live: fn(&mut GraphwarPlayScreenControl, &GraphwarGameClient) =
+        GraphwarPlayScreenControl::update_end_game_pop_up;
+    let _victory_icon: fn(&mut GraphwarPlayScreenControl, u32, u32, &GraphwarGameClient) =
+        GraphwarPlayScreenControl::add_player_victory_icon;
     let _clear_live: fn(&mut GraphwarPlayScreenControl) = GraphwarPlayScreenControl::clear_state;
     let _reset: fn(&mut GraphwarPlayScreenControl) = GraphwarPlayScreenControl::reset_for_match;
     let _append_debug: fn(&mut GraphwarPlayScreenControl, String) =
@@ -736,7 +736,7 @@ fn live_play_screen_control_contract2_api_surface_compiles_with_exact_signatures
     let _on_fn: fn(&mut GraphwarPlayScreenControl) = GraphwarPlayScreenControl::on_function_event;
     let _y_disabled: fn(&GraphwarPlayScreenControl) -> bool =
         GraphwarPlayScreenControl::y_button_is_disabled;
-    let _tie_icon: fn(&GraphwarPlayScreenControl) -> bool = GraphwarPlayScreenControl::add_tie_icon;
+    let _tie_icon: fn(&mut GraphwarPlayScreenControl) = GraphwarPlayScreenControl::add_tie_icon;
     let _get_rt: fn(&GraphwarPlayScreenControl) -> Option<u32> = GraphwarPlayScreenControl::refresh_tick;
     let _set_rt: fn(&mut GraphwarPlayScreenControl, Option<u32>) =
         GraphwarPlayScreenControl::set_refresh_tick;
@@ -2418,4 +2418,88 @@ fn clear_restart_and_drop_lifecycle_leaves_zero_stale_state_or_borrow_panics() {
         &mut backend,
         GraphwarEvent::FunctionFire(ge::FunctionFireEvent { soldier_id: 99 }),
     );
+}
+
+// Compare snapshots only in the offline harness.
+/// Extracted end-game popup state read from an active [`gw2_rebuild::graphwar_backend::GraphwarBackend`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BackendEndGameData {
+    overview: TeamOverview,
+    winner: Option<GraphwarGameResult>,
+    players: Vec<u32>,
+    positions: Vec<u32>,
+    teams: std::collections::HashMap<u32, u8>,
+    graphics: std::collections::HashMap<u32, (Option<String>, Option<String>, Option<String>)>,
+}
+
+/// Extracts end-game banner inputs, player/position rosters, team assignments, and cosmetic names from `backend.client`.
+fn extract_backend_endgame_data(
+    backend: &gw2_rebuild::graphwar_backend::GraphwarBackend,
+) -> Option<BackendEndGameData> {
+    use gw2_rebuild::graphwar_draw_util::GraphwarDrawUtil;
+    use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
+    use gw2_rebuild::graphwar_graphics_manager::GraphwarGraphicsManager;
+    use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
+    use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
+    use gw2_rebuild::graphwar_team_manager::GraphwarTeamManager;
+    use std::collections::HashMap;
+
+    let client = backend.client.as_ref()?;
+    let overview = GraphwarDrawUtil::get_team_overview(Some(client));
+
+    let (state_mod, player_mod, pos_mod, team_mod, graphics_mod) = {
+        let modules = client.modules.borrow();
+        (
+            modules.get_module::<GraphwarGameStateManager>(),
+            modules.get_module::<GraphwarPlayerManager>(),
+            modules.get_module::<GraphwarPlanePosManager>(),
+            modules.get_module::<GraphwarTeamManager>(),
+            modules.get_module::<GraphwarGraphicsManager>(),
+        )
+    };
+
+    let winner = state_mod.and_then(|m| m.borrow().winner);
+    let players: Vec<u32> = player_mod
+        .map(|m| m.borrow().get_all_players().copied().collect())
+        .unwrap_or_default();
+
+    let positions: Vec<u32> = pos_mod
+        .map(|m| m.borrow().get_all_positions())
+        .unwrap_or_default();
+
+    let mut teams = HashMap::new();
+    if let Some(tm) = team_mod.as_ref() {
+        let t_guard = tm.borrow();
+        for &id in players.iter().chain(positions.iter()) {
+            if let Some(team) = t_guard.get_team(id) {
+                teams.insert(id, team.as_byte());
+            }
+        }
+    }
+
+    // Look up cosmetics strictly by each player/position's own entity ID; never borrow soldier
+    // cosmetics onto an owner missing graphics events.
+    let mut graphics = HashMap::new();
+    if let Some(gm) = graphics_mod.as_ref() {
+        let g_guard = gm.borrow();
+        for &id in players.iter().chain(positions.iter()) {
+            let entry = (
+                g_guard.get_skin_graphics(id).cloned(),
+                g_guard.get_face_graphics(id).cloned(),
+                g_guard.get_hat_graphics(id).cloned(),
+            );
+            if entry.0.is_some() || entry.1.is_some() || entry.2.is_some() {
+                graphics.insert(id, entry);
+            }
+        }
+    }
+
+    Some(BackendEndGameData {
+        overview,
+        winner,
+        players,
+        positions,
+        teams,
+        graphics,
+    })
 }

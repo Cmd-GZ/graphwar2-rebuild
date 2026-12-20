@@ -1276,9 +1276,7 @@ use crate::graphwar_server_broker_handler::{BrokerEndpoint, DEFAULT_BROKER_URL};
 #[cfg(not(feature = "player-build"))]
 use crate::graphwar_module_container::{self, MODULES};
 use crate::graphwar_nodes::GraphwarNodes;
-use crate::graphwar_play_screen_control::{
-    extract_backend_endgame_data, GraphwarPlayScreenControl,
-};
+use crate::graphwar_play_screen_control::GraphwarPlayScreenControl;
 use crate::graphwar_player_config::GraphwarPlayerConfig;
 use crate::graphwar_player_screen_control::{
     GodotPlayerScreenHost, GraphwarPlayerScreenControl, SKINS_VBOX,
@@ -1486,7 +1484,12 @@ impl GameStateTransitionHost for GraphwarRootNode {
     }
 
     fn on_update_end_game_pop_up(&mut self) {
-        self.populate_live_endgame_popup();
+        if let Some(panel) = &self.play_screen_control {
+            let mut backend = self.backend.borrow_mut();
+            if let Some(client) = backend.client.as_mut() {
+                panel.borrow_mut().update_end_game_pop_up(client);
+            }
+        }
     }
 
     fn on_save_game(&mut self) {
@@ -2728,16 +2731,6 @@ impl GraphwarRootNode {
         if let Some(panel) = &self.play_screen_control {
             panel.borrow_mut().enable_replay_buttons();
         }
-    }
-
-    fn populate_live_endgame_popup(&mut self) {
-        let Some(psc) = self.play_screen_control.clone() else {
-            return;
-        };
-        let Some(data) = extract_backend_endgame_data(&self.backend.borrow()) else {
-            return;
-        };
-        let _ = psc.borrow().update_end_game_pop_up_from_data(data);
     }
 
     fn process_frame_controls(&mut self) {

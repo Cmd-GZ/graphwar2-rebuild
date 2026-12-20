@@ -151,7 +151,7 @@ pub mod plane_probes;
 
 // T57：`effect_drawer_class` 的 gdext 节点类已搬回 `src/effect_drawer.rs` —— 原版把 `#[derive(GodotClass)]`
 // struct 与方法体写在同一个 `effect_drawer.rs` 里（`panic::Location` 为证）。
-// Batch 3B 已退役：`endgame_class` 已由实时 `GodotEndGamePopUpHost` + `GraphwarRootNode` 接管。
+// Batch 3B 已退役：`endgame_class` 已由实时 `GraphwarPlayScreenControl` + `GraphwarRootNode` 接管。
 // 手写入口与 gdext 入口都导出 `gdext_rust_init`，一个 .so 里只能有一个：
 // 打开 `gdext-bindings` 时用官方 gdext 那份（`gdext_mod.rs`），关掉手写这份。
 #[cfg(not(feature = "gdext-bindings"))]

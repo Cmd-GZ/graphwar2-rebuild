@@ -18,7 +18,7 @@ use crate::graphwar_lan_broadcaster_v6::local_broadcast_address;
 use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_play_screen_control::{
-    PendingFunctionEntry, PlayPauseIcon, PlayScreenFrameSnapshot, TeamOverview, VictoryTextureKind,
+    PendingFunctionEntry, PlayPauseIcon, PlayScreenFrameSnapshot,
 };
 use crate::graphwar_replay_reader::{load_game_at, parse_event_lines};
 use crate::graphwar_root_node::encode_optional_game_state;
@@ -1493,119 +1493,66 @@ impl GraphwarRootNode {
         ))
     }
 
-    /// 驱动实时 `GodotEndGamePopUpHost` 填充 `EndGamePopUp` 节点树：
-    /// 重置 1..=10 槽、写入胜负横幅（含旁观/回放空串）、填充胜方玩家或靶子兜底或平局 `empty_set.svg`。
+    /// Populate a temporary client and exercise the real end-game panel.
     #[func]
-    fn update_end_game_pop_up(&mut self, payload: VarDictionary) -> VarDictionary {
+    fn update_end_game_pop_up(&mut self, payload: VarDictionary) {
+        use crate::graphwar_game_state_manager::GraphwarGameResult;
+        use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
+        use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
+        use crate::graphwar_player_manager::GraphwarPlayerManager;
+        use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
+
         self.ensure_scene_graph();
         self.mount_play_screen_control_if_present();
-        let mut out = VarDictionary::new();
-        let Some(psc) = self.play_screen_control.clone() else {
-            out.set("ok", false);
-            return out;
+        let Some(panel) = &self.play_screen_control else {
+            return;
         };
-
-        let winner = crate::graphwar_game_state_manager::GraphwarGameResult::from_u8(
+        let client = GraphwarGameClient::new(None, None);
+        let state = client.get_module::<GraphwarGameStateManager>();
+        state.borrow_mut().winner = GraphwarGameResult::from_u8(
             Self::dict_i64(&payload, "winner_byte", 2).clamp(0, 3) as u8,
         );
-        let overview = TeamOverview {
-            has_local_team1: Self::dict_bool(&payload, "has_local_team1", false),
-            has_local_team2: Self::dict_bool(&payload, "has_local_team2", false),
-            team1_on_turn: Self::dict_bool(&payload, "team1_on_turn", false),
-            team2_on_turn: Self::dict_bool(&payload, "team2_on_turn", false),
-        };
-
-        let mut players: Vec<u32> = Vec::new();
-        let mut positions: Vec<u32> = Vec::new();
-        let mut teams: HashMap<u32, u8> = HashMap::new();
-        let mut looks: HashMap<u32, (String, String, String)> = HashMap::new();
-
-        if let Some(arr) = payload
-            .get("players")
-            .and_then(|v| v.try_to::<VarArray>().ok())
-        {
-            for (idx, item) in arr.iter_shared().enumerate() {
-                if let Ok(d) = item.try_to::<VarDictionary>() {
-                    let id = Self::dict_i64(&d, "id", (idx as i64) + 1).max(0) as u32;
-                    let team = Self::dict_i64(&d, "team", -1);
-                    players.push(id);
-                    if team == 0 || team == 1 {
-                        teams.insert(id, team as u8);
+        let players = client.get_module::<GraphwarPlayerManager>();
+        let positions = client.get_module::<GraphwarPlanePosManager>();
+        let teams = client.get_module::<GraphwarTeamManager>();
+        let graphics = client.get_module::<GraphwarGraphicsManager>();
+        let local = client.get_module::<GraphwarLocalPlayerManager>();
+        for (name, offset) in [("players", 1), ("positions", 1000)] {
+            let Some(entries) = payload.get(name).and_then(|v| v.try_to::<VarArray>().ok()) else {
+                continue;
+            };
+            for (idx, item) in entries.iter_shared().enumerate() {
+                let Ok(entry) = item.try_to::<VarDictionary>() else {
+                    continue;
+                };
+                let id = Self::dict_i64(&entry, "id", offset + idx as i64).max(0) as u32;
+                if name == "players" {
+                    players.borrow_mut().add_player(id, id);
+                    if Self::dict_bool(&entry, "local", false) {
+                        local.borrow_mut().player_ids.push(id);
                     }
-                    looks.insert(
-                        id,
-                        (
-                            Self::dict_string(&d, "skin"),
-                            Self::dict_string(&d, "face"),
-                            Self::dict_string(&d, "hat"),
-                        ),
-                    );
+                } else {
+                    positions.borrow().set_position(id, [0., 0., 1.].into());
+                }
+                if let Some(team) = u8::try_from(Self::dict_i64(&entry, "team", -1))
+                    .ok()
+                    .and_then(GraphwarTeam::from_byte)
+                {
+                    teams.borrow_mut().add_to_team(id, team);
+                }
+                let mut g = graphics.borrow_mut();
+                if entry.contains_key("skin") {
+                    g.set_skin_graphics(id, Self::dict_string(&entry, "skin"));
+                }
+                if entry.contains_key("face") {
+                    g.set_face_graphics(id, Self::dict_string(&entry, "face"));
+                }
+                if entry.contains_key("hat") {
+                    g.set_hat_graphics(id, Self::dict_string(&entry, "hat"));
                 }
             }
         }
-
-        if let Some(arr) = payload
-            .get("positions")
-            .and_then(|v| v.try_to::<VarArray>().ok())
-        {
-            for (idx, item) in arr.iter_shared().enumerate() {
-                if let Ok(d) = item.try_to::<VarDictionary>() {
-                    let id = Self::dict_i64(&d, "id", 1000 + idx as i64).max(0) as u32;
-                    let team = Self::dict_i64(&d, "team", -1);
-                    positions.push(id);
-                    if team == 0 || team == 1 {
-                        teams.insert(id, team as u8);
-                    }
-                    looks.entry(id).or_insert_with(|| {
-                        (
-                            Self::dict_string(&d, "skin"),
-                            Self::dict_string(&d, "face"),
-                            Self::dict_string(&d, "hat"),
-                        )
-                    });
-                }
-            }
-        }
-
-        let loader_rc = self.texture_loader.clone();
-        let result = psc.borrow().update_end_game_pop_up(
-            overview,
-            winner,
-            players,
-            positions,
-            teams,
-            |kind, entity_id| {
-                let (skin, face, hat) = looks.get(&entity_id)?;
-                let loader = loader_rc.borrow();
-                match kind {
-                    VictoryTextureKind::Skin => {
-                        let short = Self::strip_asset_prefix(skin, "skins/")?;
-                        loader.get_skin_texture(short)
-                    }
-                    VictoryTextureKind::Face => {
-                        let short = Self::strip_asset_prefix(face, "faces/")?;
-                        loader.get_face_texture(short)
-                    }
-                    VictoryTextureKind::Hat => {
-                        let short = Self::strip_asset_prefix(hat, "hats/")?;
-                        loader.get_hat_texture(short)
-                    }
-                }
-            },
-        );
-
-        if let Some(res) = result {
-            out.set("ok", true);
-            out.set("team_text", &GString::from(res.team_text));
-            out.set("self_text", &GString::from(res.self_text));
-            out.set("slots_reset", res.slots_reset as i64);
-            out.set("victory_icons_count", res.victory_icons_added.len() as i64);
-            out.set("used_position_fallback", res.used_position_fallback);
-            out.set("tie_icon_added", res.tie_icon_added);
-        } else {
-            out.set("ok", false);
-        }
-        out
+        panel.borrow_mut().update_end_game_pop_up(&client);
     }
 
     /// `GodotAudioControl` 是否已在真场景树中挂载。
@@ -2785,19 +2732,6 @@ impl GraphwarRootNode {
 }
 
 impl GraphwarRootNode {
-    fn strip_asset_prefix<'a>(raw: &'a str, prefix: &str) -> Option<&'a str> {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            return None;
-        }
-        let short = trimmed.strip_prefix(prefix).unwrap_or(trimmed);
-        if short.is_empty() {
-            None
-        } else {
-            Some(short)
-        }
-    }
-
     fn sound_slot_hex_label(slot: SoundSlot) -> String {
         format!("0x{:02x}", slot.offset())
     }

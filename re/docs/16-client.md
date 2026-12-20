@@ -1344,7 +1344,8 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ## 76. `EndGamePopUp` 接通：联机收场从"什么都不弹"到面板区 0 px 差
 
-- **结论**：联机收场现在**会弹** `EndGamePopUp`，**面板区 0 px 差**（Wave 3 Batch 3B 已切至活体 Rust `GodotEndGamePopUpHost` + `GraphwarRootNode`，删除旧 `client/src/screens/endgame_pop_up.gd` 237 行与 `src/_scaffold/endgame_class.rs` 260 行，`EndGameTieAdapter` 按 `0x3d90aa`/`0x3d9130` 限定在 `VictoryPlayerContainer1` 下查找 `SkinIcon`；Xvfb 1920×1160 实测 `EndGamePopUp` 950×690 面板区 **`0 px (max|Δ|=0)`** 逐位一致）；根因更正：线上事件的**名字不是 `EndingGame`**（是这个弹窗自己的事件名）。
+- **现行结算入口**。〔观测〕`GraphwarPlayScreenControl::update_end_game_pop_up` 直接按当前客户端的玩家、队伍和位置顺序填槽。子节点的查找范围、装扮原名与双端房间对照见[结算页实测](06-verification.md#188-结算时的客户端与头像槽)。
+- **当时的截图结果**。联机收场显示 `EndGamePopUp`，当时样本的**面板区 0 px 差**（Wave 3 Batch 3B 已切至活体 Rust `GodotEndGamePopUpHost` + `GraphwarRootNode`，删除旧 `client/src/screens/endgame_pop_up.gd` 237 行与 `src/_scaffold/endgame_class.rs` 260 行，`EndGameTieAdapter` 按 `0x3d90aa`/`0x3d9130` 限定在 `VictoryPlayerContainer1` 下查找 `SkinIcon`；Xvfb 1920×1160 实测 `EndGamePopUp` 950×690 面板区 **`0 px (max|Δ|=0)`** 逐位一致）；根因更正：线上事件的**名字不是 `EndingGame`**（是这个弹窗自己的事件名）。
 - **当时的实现**从队伍存活态推导胜方字节并更新文字。现行管理器和显示端共享 `Option<GraphwarGameResult>`，见 §84.3。
 - **结论**：唯一的"版式以外"的坑是 **`z_index = 5`**（不加就被底图盖住）。
 - **证据**：`app/app.gd::online_result()`（新增路径）+ `screens/endgame_pop_up.gd` 的展示位；`SelfVictoryLabel`/`TeamVictoryLabel` 的字面量在 `src/graphwar_play_screen_control.rs::VICTORY_TEXTS`。
@@ -1511,7 +1512,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ### 86.3 当前宿主与历史截图
 
-〔观测〕[对局控制器](../../src/graphwar_play_screen_control.rs)的 [`GraphwarPlayScreenControl`](06-verification.md#186-对局控制器归属与暂停图标引用) 直接处理回放版式、计时、函数列表与暂停图标。旧 `play_screen.gd` 已移除。[回放检查](../tools/replay_scene.py)核对按钮本身和祖先的显隐，运行时属性可在无窗口环境读取。五个控件分别从根窗口按名字和 `Control` 类型查找，若切换途中场景树重新排序，后续写入会跟着变化。见[验证 §187](06-verification.md#187-回放版式逐次查找控件)。
+〔观测〕[对局控制器](../../src/graphwar_play_screen_control.rs)的 [`GraphwarPlayScreenControl`](06-verification.md#186-对局控制器归属与暂停图标引用) 直接处理回放版式、计时、函数列表与暂停图标。旧 `play_screen.gd` 已移除。[回放检查](../tools/replay_scene.py)核对按钮本身和祖先的显隐，运行时属性可在无窗口环境读取。五个控件分别从根窗口按名字和 `Control` 类型查找，若切换途中场景树重新排序，后续写入会跟着变化。见[回放版式实测](06-verification.md#187-回放版式逐次查找控件)。
 
 〔观测〕Wave 3 Batch 3B 当时以 Xvfb 1920×1160 和 `--flow replay --seed-replays` 测得 `replay_play` 与 `replay_end` 各差 856 px，顶、底、回放栏差 0 px。该数字只描述当时的截图。重新量像素需用窗口和相同回放。
 

@@ -108,7 +108,7 @@ pub fn subscribed_remote_events() -> Vec<&'static str> {
 /// Resource path for the empty-set icon displayed on a draw (`Tie!`).
 pub const EMPTY_SET_ICON_PATH: &str = "res://empty_set.svg";
 
-/// Slot container node populated by [`GraphwarPlayScreenControl::add_tie_icon`].
+/// Slot container node populated by [`PlayScreenState::add_tie_icon`].
 pub const TIE_SLOT_CONTAINER: &str = "VictoryPlayerContainer1";
 
 /// Total number of `VictoryPlayerContainer1..=10` avatar slots in `EndGamePopUp`.
@@ -596,7 +596,7 @@ impl PlayScreenState {
                             host,
                             last_container: None,
                         };
-                        GraphwarPlayScreenControl::add_player_victory_icon(&mut adapter, player_id, slot_index);
+                        PlayScreenState::add_player_victory_icon(&mut adapter, player_id, slot_index);
                         victory_icons_added.push((player_id, slot_index));
                         slot_index += 1;
                         added_any = true;
@@ -608,7 +608,7 @@ impl PlayScreenState {
                             host,
                             last_container: None,
                         };
-                        GraphwarPlayScreenControl::add_player_victory_icon(&mut adapter, player_id, slot_index);
+                        PlayScreenState::add_player_victory_icon(&mut adapter, player_id, slot_index);
                         victory_icons_added.push((player_id, slot_index));
                         slot_index += 1;
                         added_any = true;
@@ -647,7 +647,7 @@ impl PlayScreenState {
                                 host,
                                 last_container: None,
                             };
-                            GraphwarPlayScreenControl::add_player_victory_icon(&mut adapter, entity_id, slot_index);
+                            PlayScreenState::add_player_victory_icon(&mut adapter, entity_id, slot_index);
                             victory_icons_added.push((entity_id, slot_index));
                             break;
                         }
@@ -658,7 +658,7 @@ impl PlayScreenState {
                                 host,
                                 last_container: None,
                             };
-                            GraphwarPlayScreenControl::add_player_victory_icon(&mut adapter, entity_id, slot_index);
+                            PlayScreenState::add_player_victory_icon(&mut adapter, entity_id, slot_index);
                             victory_icons_added.push((entity_id, slot_index));
                             break;
                         }
@@ -1011,7 +1011,41 @@ impl PlayScreenState {
 #[path = "../re/scaffold/unit_tests/graphwar_play_screen_control__append_text_tests.rs"]
 mod append_text_tests;
 
-/// Host abstraction for [`GraphwarPlayScreenControl::add_tie_icon`].
+impl PlayScreenState {
+    /// Shows `VictoryPlayerContainer{index}` and applies cached skin, face, and hat textures for `graphics_id`.
+    pub fn add_player_victory_icon<S>(sink: &mut S, graphics_id: u32, index: u32) -> usize
+    where
+        S: VictoryIconSink + ?Sized,
+    {
+        let container_name = format!("{}{}", VICTORY_SLOT_PREFIX, index);
+        let container = sink
+            .get_node_by_name_rec(&container_name)
+            .expect("VictoryPlayerContainer{n}");
+        let mut icons = [None; 3];
+        for (i, name) in VICTORY_ICON_NODES.iter().enumerate() {
+            icons[i] = Some(
+                sink.get_node_by_name_rec(name)
+                    .unwrap_or_else(|| panic!("{}", name)),
+            );
+        }
+        sink.set_visible(container, true);
+        let mut applied = 0;
+        for (i, kind) in VictoryTextureKind::ALL.iter().enumerate() {
+            let node = icons[i].expect("icon node");
+            if !sink.has_cached_texture(*kind, graphics_id) {
+                continue;
+            }
+            let Some(texture) = sink.get_texture(*kind, graphics_id) else {
+                continue;
+            };
+            sink.call_set_texture(node, texture);
+            applied += 1;
+        }
+        applied
+    }
+}
+
+/// Host abstraction for [`PlayScreenState::add_tie_icon`].
 pub trait TieIconSink {
     type Node: Copy;
     type Texture: Copy;
@@ -1084,7 +1118,7 @@ pub const fn end_game_banner_texts(
     }
 }
 
-/// Host abstraction providing node lookups, texture operations, and manager queries for [`GraphwarPlayScreenControl::update_end_game_pop_up`].
+/// Host abstraction providing node lookups, texture operations, and manager queries for [`PlayScreenState::update_end_game_pop_up`].
 pub trait EndGamePopUpHost {
     type Node: Copy;
     type Texture: Copy;
@@ -1109,7 +1143,7 @@ pub trait EndGamePopUpHost {
     fn team_of(&self, entity_id: u32) -> Option<u8>;
 }
 
-/// Summary of nodes and icons updated by [`GraphwarPlayScreenControl::update_end_game_pop_up`].
+/// Summary of nodes and icons updated by [`PlayScreenState::update_end_game_pop_up`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EndGamePopUpResult {
     pub team_text: &'static str,
@@ -1419,17 +1453,6 @@ pub struct PlayScreenFrameSnapshot {
     pub history: Vec<crate::function_history_recorder::FunctionData>,
 }
 
-/// Extracted end-game popup state read from an active [`crate::graphwar_backend::GraphwarBackend`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BackendEndGameData {
-    pub overview: TeamOverview,
-    pub winner: Option<GraphwarGameResult>,
-    pub players: Vec<u32>,
-    pub positions: Vec<u32>,
-    pub teams: std::collections::HashMap<u32, u8>,
-    pub graphics: std::collections::HashMap<u32, (Option<String>, Option<String>, Option<String>)>,
-}
-
 fn read_backend_frame_header(
     client: &crate::graphwar_game_client::GraphwarGameClient,
 ) -> (u32, u32, Option<u32>, Option<u32>, u32, u8, u8) {
@@ -1656,78 +1679,6 @@ pub fn snapshot_from_backend(
     )
 }
 
-/// Extracts end-game banner inputs, player/position rosters, team assignments, and cosmetic names from `backend.client`.
-pub fn extract_backend_endgame_data(
-    backend: &crate::graphwar_backend::GraphwarBackend,
-) -> Option<BackendEndGameData> {
-    use crate::graphwar_draw_util::GraphwarDrawUtil;
-    use crate::graphwar_game_state_manager::GraphwarGameStateManager;
-    use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
-    use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
-    use crate::graphwar_player_manager::GraphwarPlayerManager;
-    use crate::graphwar_team_manager::GraphwarTeamManager;
-    use std::collections::HashMap;
-
-    let client = backend.client.as_ref()?;
-    let overview = GraphwarDrawUtil::get_team_overview(Some(client));
-
-    let (state_mod, player_mod, pos_mod, team_mod, graphics_mod) = {
-        let modules = client.modules.borrow();
-        (
-            modules.get_module::<GraphwarGameStateManager>(),
-            modules.get_module::<GraphwarPlayerManager>(),
-            modules.get_module::<GraphwarPlanePosManager>(),
-            modules.get_module::<GraphwarTeamManager>(),
-            modules.get_module::<GraphwarGraphicsManager>(),
-        )
-    };
-
-    let winner = state_mod.and_then(|m| m.borrow().winner);
-    let players: Vec<u32> = player_mod
-        .map(|m| m.borrow().get_all_players().copied().collect())
-        .unwrap_or_default();
-
-    let positions: Vec<u32> = pos_mod
-        .map(|m| m.borrow().get_all_positions())
-        .unwrap_or_default();
-
-    let mut teams = HashMap::new();
-    if let Some(tm) = team_mod.as_ref() {
-        let t_guard = tm.borrow();
-        for &id in players.iter().chain(positions.iter()) {
-            if let Some(team) = t_guard.get_team(id) {
-                teams.insert(id, team.as_byte());
-            }
-        }
-    }
-
-    // Look up cosmetics strictly by each player/position's own entity ID; never borrow soldier
-    // cosmetics onto an owner missing graphics events.
-    let mut graphics = HashMap::new();
-    if let Some(gm) = graphics_mod.as_ref() {
-        let g_guard = gm.borrow();
-        for &id in players.iter().chain(positions.iter()) {
-            let entry = (
-                g_guard.get_skin_graphics(id).cloned(),
-                g_guard.get_face_graphics(id).cloned(),
-                g_guard.get_hat_graphics(id).cloned(),
-            );
-            if entry.0.is_some() || entry.1.is_some() || entry.2.is_some() {
-                graphics.insert(id, entry);
-            }
-        }
-    }
-
-    Some(BackendEndGameData {
-        overview,
-        winner,
-        players,
-        positions,
-        teams,
-        graphics,
-    })
-}
-
 impl PlayScreenState {
     /// Resets transient match-overlay dirty flags and clears `ViewFunctionsLabel` without altering user toggles.
     pub fn reset_for_match<S>(&mut self, sink: &mut S)
@@ -1757,55 +1708,22 @@ impl PlayScreenState {
     }
 }
 
-/// Live Godot scene-tree bindings for [`GraphwarPlayScreenControl`], held by `GraphwarRootNode`.
-
+/// Keep the model available to callers built without Godot.
 #[cfg(not(feature = "gdext-bindings"))]
 pub use PlayScreenState as GraphwarPlayScreenControl;
 
 #[cfg(feature = "gdext-bindings")]
 use {
     crate::graphwar_backend::GraphwarBackend,
+    crate::graphwar_game_client::GraphwarGameClient,
     crate::graphwar_nodes::GraphwarNodes,
     crate::graphwar_texture_loader::GodotTextureLoader,
     crate::weak_caller::WeakCaller,
-    godot::classes::{Button, CanvasItem, Control, Label, Node, RichTextLabel, Texture2D},
+    godot::classes::{Button, Control, Label, Node, RichTextLabel},
     godot::prelude::{Color, Gd, ToGodot, Variant},
     std::cell::RefCell,
-    std::collections::HashMap,
     std::rc::{Rc, Weak},
 };
-
-#[cfg(feature = "gdext-bindings")]
-const END_GAME_POP_UP_NODE: &str = "EndGamePopUp";
-
-#[cfg(feature = "gdext-bindings")]
-fn lookup_cosmetic_texture(
-    loader: &GodotTextureLoader,
-    kind: VictoryTextureKind,
-    raw: &str,
-) -> Option<Gd<Texture2D>> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    match kind {
-        VictoryTextureKind::Skin => loader.get_skin_texture(trimmed).or_else(|| {
-            trimmed
-                .strip_prefix("skins/")
-                .and_then(|short| loader.get_skin_texture(short))
-        }),
-        VictoryTextureKind::Face => loader.get_face_texture(trimmed).or_else(|| {
-            trimmed
-                .strip_prefix("faces/")
-                .and_then(|short| loader.get_face_texture(short))
-        }),
-        VictoryTextureKind::Hat => loader.get_hat_texture(trimmed).or_else(|| {
-            trimmed
-                .strip_prefix("hats/")
-                .and_then(|short| loader.get_hat_texture(short))
-        }),
-    }
-}
 
 #[cfg(feature = "gdext-bindings")]
 /// Owns the play and replay widgets and their refresh state.
@@ -1929,126 +1847,160 @@ impl GraphwarPlayScreenControl {
         control
     }
 
-    fn end_game_search_root(&self) -> Gd<Node> {
-        find_node_rec(&self.root_node, END_GAME_POP_UP_NODE)
-            .unwrap_or_else(|| self.root_node.clone())
-    }
+    pub fn update_end_game_pop_up(&mut self, client: &GraphwarGameClient) {
+        use crate::graphwar_draw_util::GraphwarDrawUtil;
+        use crate::graphwar_game_state_manager::GraphwarGameStateManager;
+        use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
+        use crate::graphwar_player_manager::GraphwarPlayerManager;
+        use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 
-    /// Populates `EndGamePopUp` from pre-extracted [`BackendEndGameData`] without holding a backend borrow across Godot FFI.
-    pub fn update_end_game_pop_up_from_data(
-        &self,
-        data: BackendEndGameData,
-    ) -> Option<EndGamePopUpResult> {
-        let graphics = data.graphics;
-        self.update_end_game_pop_up(
-            data.overview,
-            data.winner,
-            data.players,
-            data.positions,
-            data.teams,
-            |kind, entity_id| {
-                let (skin, face, hat) = graphics.get(&entity_id)?;
-                let raw = match kind {
-                    VictoryTextureKind::Skin => skin.as_deref()?,
-                    VictoryTextureKind::Face => face.as_deref()?,
-                    VictoryTextureKind::Hat => hat.as_deref()?,
-                };
-                let loader = self.texture_loader.borrow();
-                lookup_cosmetic_texture(&loader, kind, raw)
-            },
+        let mut team_label = GraphwarNodes::get_child_node_by_name::<Label>(
+            self.root_node.clone(),
+            "TeamVictoryLabel",
         )
-    }
-
-    /// Populates `EndGamePopUp` directly from `backend` and the internal shared `texture_loader`.
-    pub fn update_end_game_pop_up_live(
-        &self,
-        backend: &GraphwarBackend,
-    ) -> Option<EndGamePopUpResult> {
-        let data = extract_backend_endgame_data(backend)?;
-        self.update_end_game_pop_up_from_data(data)
-    }
-
-    /// Runs `update_end_game_pop_up` against `EndGamePopUp` resolved from `root_node`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn update_end_game_pop_up<F>(
-        &self,
-        overview: TeamOverview,
-        winner: Option<GraphwarGameResult>,
-        players: Vec<u32>,
-        positions: Vec<u32>,
-        teams: HashMap<u32, u8>,
-        lookup_texture: F,
-    ) -> Option<EndGamePopUpResult>
-    where
-        F: FnMut(VictoryTextureKind, u32) -> Option<Gd<Texture2D>>,
-    {
-        let search_root = self.end_game_search_root();
-        find_node_rec(&search_root, VICTORY_LABELS[0])?;
-        let empty_set = self.texture_loader.borrow().get_empty_set_texture();
-        let mut host = GodotEndGamePopUpHost::from_node(
-            search_root,
-            empty_set,
-            overview,
-            winner,
-            players,
-            positions,
-            teams,
-            lookup_texture,
-        );
-        PlayScreenState::default().update_end_game_pop_up(&mut host)
-    }
-}
-
-impl GraphwarPlayScreenControl {
-    /// Shows `VictoryPlayerContainer{index}` and applies cached skin, face, and hat textures for `graphics_id`.
-    pub fn add_player_victory_icon<S>(sink: &mut S, graphics_id: u32, index: u32) -> usize
-    where
-        S: VictoryIconSink + ?Sized,
-    {
-        let container_name = format!("{}{}", VICTORY_SLOT_PREFIX, index);
-        let container = sink
-            .get_node_by_name_rec(&container_name)
-            .expect("VictoryPlayerContainer{n}");
-        let mut icons = [None; 3];
-        for (i, name) in VICTORY_ICON_NODES.iter().enumerate() {
-            icons[i] = Some(
-                sink.get_node_by_name_rec(name)
-                    .unwrap_or_else(|| panic!("{}", name)),
-            );
-        }
-        sink.set_visible(container, true);
-        let mut applied = 0;
-        for (i, kind) in VictoryTextureKind::ALL.iter().enumerate() {
-            let node = icons[i].expect("icon node");
-            if !sink.has_cached_texture(*kind, graphics_id) {
-                continue;
-            }
-            let Some(texture) = sink.get_texture(*kind, graphics_id) else {
-                continue;
-            };
-            sink.call_set_texture(node, texture);
-            applied += 1;
-        }
-        applied
-    }
-}
-
-#[cfg(feature = "gdext-bindings")]
-impl GraphwarPlayScreenControl {
-    /// Populates the tie icon on `EndGamePopUp` resolved from `root_node`.
-    pub fn add_tie_icon(&self) -> bool {
-        let search_root = self.end_game_search_root();
-        if find_node_rec(&search_root, TIE_SLOT_CONTAINER).is_none() {
-            return false;
-        }
-        let empty_set = self.texture_loader.borrow().get_empty_set_texture();
-        let mut sink = LiveTieIconSink {
-            root: search_root,
-            container: None,
-            empty_set,
-            nodes: Vec::new(),
+        .unwrap();
+        let mut self_label = GraphwarNodes::get_child_node_by_name::<Label>(
+            self.root_node.clone(),
+            "SelfVictoryLabel",
+        )
+        .unwrap();
+        let overview = GraphwarDrawUtil::get_team_overview(Some(client));
+        let state = client.get_module::<GraphwarGameStateManager>();
+        let state = state.borrow();
+        let Some(winner) = state.winner else {
+            return;
         };
-        PlayScreenState::default().add_tie_icon(&mut sink)
+        let (team_text, self_text) = end_game_banner_texts(winner, overview);
+        team_label.set_text(team_text);
+        self_label.set_text(self_text);
+
+        for index in 1..=VICTORY_SLOT_COUNT {
+            let name = format!("{VICTORY_SLOT_PREFIX}{index}");
+            let mut container =
+                GraphwarNodes::get_child_node_by_name::<Control>(self.root_node.clone(), &name)
+                    .unwrap();
+            let mut skin = GraphwarNodes::get_child_node_by_name::<Control>(
+                container.clone().upcast(),
+                "SkinIcon",
+            )
+            .unwrap();
+            let mut face = GraphwarNodes::get_child_node_by_name::<Control>(
+                container.clone().upcast(),
+                "FaceIcon",
+            )
+            .unwrap();
+            let mut hat = GraphwarNodes::get_child_node_by_name::<Control>(
+                container.clone().upcast(),
+                "HatIcon",
+            )
+            .unwrap();
+            container.set_visible(false);
+            skin.call(ICON_SET_TEXTURE, &[Variant::nil()]);
+            face.call(ICON_SET_TEXTURE, &[Variant::nil()]);
+            hat.call(ICON_SET_TEXTURE, &[Variant::nil()]);
+        }
+
+        let players = client.get_module::<GraphwarPlayerManager>();
+        let teams = client.get_module::<GraphwarTeamManager>();
+        let mut index = 1;
+        for &player in players.borrow().get_all_players() {
+            if let Some(team) = teams.borrow().get_team(player) {
+                match (winner, team) {
+                    (GraphwarGameResult::Team1, GraphwarTeam::Team1)
+                    | (GraphwarGameResult::Team2, GraphwarTeam::Team2) => {
+                        self.add_player_victory_icon(player, index, client);
+                        index += 1;
+                    }
+                    (GraphwarGameResult::Draw, _) => {
+                        self.add_tie_icon();
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        if index == 1 {
+            let positions = client.get_module::<GraphwarPlanePosManager>();
+            for entity_id in positions.borrow().get_all_positions() {
+                if let Some(team) = teams.borrow().get_team(entity_id) {
+                    match (winner, team) {
+                        (GraphwarGameResult::Team1, GraphwarTeam::Team1)
+                        | (GraphwarGameResult::Team2, GraphwarTeam::Team2) => {
+                            self.add_player_victory_icon(entity_id, index, client);
+                            break;
+                        }
+                        (GraphwarGameResult::Draw, _) => {
+                            self.add_tie_icon();
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn add_player_victory_icon(
+        &mut self,
+        entity_id: u32,
+        index: u32,
+        client: &GraphwarGameClient,
+    ) {
+        use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
+
+        let name = format!("{VICTORY_SLOT_PREFIX}{index}");
+        let mut container =
+            GraphwarNodes::get_child_node_by_name::<Control>(self.root_node.clone(), &name)
+                .unwrap();
+        let mut skin = GraphwarNodes::get_child_node_by_name::<Control>(
+            container.clone().upcast(),
+            "SkinIcon",
+        )
+        .unwrap();
+        let mut face = GraphwarNodes::get_child_node_by_name::<Control>(
+            container.clone().upcast(),
+            "FaceIcon",
+        )
+        .unwrap();
+        let mut hat =
+            GraphwarNodes::get_child_node_by_name::<Control>(container.clone().upcast(), "HatIcon")
+                .unwrap();
+        let graphics = client.get_module::<GraphwarGraphicsManager>();
+        let graphics = graphics.borrow();
+        container.set_visible(true);
+        if let Some(name) = graphics.get_skin_graphics(entity_id) {
+            if let Some(texture) = self.texture_loader.borrow().get_skin_texture(name) {
+                skin.call(ICON_SET_TEXTURE, &[texture.to_variant()]);
+            }
+        }
+        if let Some(name) = graphics.get_face_graphics(entity_id) {
+            if let Some(texture) = self.texture_loader.borrow().get_face_texture(name) {
+                face.call(ICON_SET_TEXTURE, &[texture.to_variant()]);
+            }
+        }
+        if let Some(name) = graphics.get_hat_graphics(entity_id) {
+            if let Some(texture) = self.texture_loader.borrow().get_hat_texture(name) {
+                hat.call(ICON_SET_TEXTURE, &[texture.to_variant()]);
+            }
+        }
+    }
+
+    pub fn add_tie_icon(&mut self) {
+        let mut container = GraphwarNodes::get_child_node_by_name::<Control>(
+            self.root_node.clone(),
+            TIE_SLOT_CONTAINER,
+        )
+        .unwrap();
+        let mut skin = GraphwarNodes::get_child_node_by_name::<Control>(
+            container.clone().upcast(),
+            "SkinIcon",
+        )
+        .unwrap();
+        container.set_visible(true);
+        if let Some(texture) = self.texture_loader.borrow().get_empty_set_texture() {
+            skin.call(ICON_SET_TEXTURE, &[texture.to_variant()]);
+        }
     }
 
     /// Update the four sections in order. Each one reads its own inputs.
@@ -2435,23 +2387,6 @@ impl GraphwarPlayScreenControl {
 include!("../re/scaffold/play_screen_snapshot.rs");
 
 #[cfg(feature = "gdext-bindings")]
-/// Depth-first node search by `name` matching `GraphwarNodes::get_node_by_name_rec`.
-pub fn find_node_rec(root: &Gd<Node>, name: &str) -> Option<Gd<Node>> {
-    if root.get_name().to_string() == name {
-        return Some(root.clone());
-    }
-    let count = root.get_child_count();
-    for i in 0..count {
-        if let Some(child) = root.get_child(i) {
-            if let Some(found) = find_node_rec(&child, name) {
-                return Some(found);
-            }
-        }
-    }
-    None
-}
-
-#[cfg(feature = "gdext-bindings")]
 struct LiveRichTextSink {
     label: Gd<RichTextLabel>,
 }
@@ -2502,188 +2437,5 @@ impl RichTextDebugSink for LiveRichTextSink {
 
     fn pop(&mut self, _label: ()) {
         self.label.pop();
-    }
-}
-
-#[cfg(feature = "gdext-bindings")]
-struct LiveTieIconSink {
-    root: Gd<Node>,
-    container: Option<Gd<Node>>,
-    empty_set: Option<Gd<Texture2D>>,
-    nodes: Vec<Gd<Node>>,
-}
-
-#[cfg(feature = "gdext-bindings")]
-impl TieIconSink for LiveTieIconSink {
-    type Node = usize;
-    type Texture = ();
-
-    fn get_node_by_name_rec(&mut self, name: &str) -> Option<usize> {
-        let search_root = if name == TIE_SLOT_CONTAINER {
-            &self.root
-        } else {
-            self.container.as_ref().unwrap_or(&self.root)
-        };
-        let node = find_node_rec(search_root, name)?;
-        if name == TIE_SLOT_CONTAINER {
-            self.container = Some(node.clone());
-        }
-        let idx = self.nodes.len();
-        self.nodes.push(node);
-        Some(idx)
-    }
-
-    fn set_visible(&mut self, node: usize, visible: bool) {
-        if let Some(n) = self.nodes.get(node) {
-            if let Ok(mut ci) = n.clone().try_cast::<CanvasItem>() {
-                ci.set_visible(visible);
-            }
-        }
-    }
-
-    fn empty_set_texture(&mut self) -> Option<()> {
-        self.empty_set.as_ref().map(|_| ())
-    }
-
-    fn call_set_texture(&mut self, node: usize, _texture: ()) {
-        if let (Some(n), Some(tex)) = (self.nodes.get_mut(node), self.empty_set.as_ref()) {
-            n.call(ICON_SET_TEXTURE, &[tex.to_variant()]);
-        }
-    }
-}
-
-#[cfg(feature = "gdext-bindings")]
-/// Adapts a live `EndGamePopUp` Godot control subtree to [`EndGamePopUpHost`].
-pub struct GodotEndGamePopUpHost<F> {
-    root: Gd<Node>,
-    nodes: Vec<Gd<Node>>,
-    textures: Vec<Gd<Texture2D>>,
-    empty_set: Option<Gd<Texture2D>>,
-    overview: TeamOverview,
-    winner: Option<GraphwarGameResult>,
-    players: Vec<u32>,
-    positions: Vec<u32>,
-    teams: std::collections::HashMap<u32, u8>,
-    lookup_texture: F,
-}
-
-#[cfg(feature = "gdext-bindings")]
-impl<F> GodotEndGamePopUpHost<F>
-where
-    F: FnMut(VictoryTextureKind, u32) -> Option<Gd<Texture2D>>,
-{
-    #[allow(clippy::too_many_arguments)]
-    pub fn from_node(
-        root: Gd<Node>,
-        empty_set: Option<Gd<Texture2D>>,
-        overview: TeamOverview,
-        winner: Option<GraphwarGameResult>,
-        players: Vec<u32>,
-        positions: Vec<u32>,
-        teams: std::collections::HashMap<u32, u8>,
-        lookup_texture: F,
-    ) -> Self {
-        Self {
-            root,
-            nodes: Vec::new(),
-            textures: Vec::new(),
-            empty_set,
-            overview,
-            winner,
-            players,
-            positions,
-            teams,
-            lookup_texture,
-        }
-    }
-}
-
-#[cfg(feature = "gdext-bindings")]
-impl<F> EndGamePopUpHost for GodotEndGamePopUpHost<F>
-where
-    F: FnMut(VictoryTextureKind, u32) -> Option<Gd<Texture2D>>,
-{
-    type Node = usize;
-    type Texture = usize;
-
-    fn get_node_by_name_rec(&mut self, name: &str) -> Option<usize> {
-        let node = find_node_rec(&self.root, name)?;
-        let idx = self.nodes.len();
-        self.nodes.push(node);
-        Some(idx)
-    }
-
-    fn get_child_icon(&mut self, container: usize, name: &str) -> Option<usize> {
-        let parent = self.nodes.get(container)?;
-        let node = find_node_rec(parent, name)?;
-        let idx = self.nodes.len();
-        self.nodes.push(node);
-        Some(idx)
-    }
-
-    fn set_label_text(&mut self, label: usize, text: &str) {
-        if let Some(n) = self.nodes.get(label) {
-            if let Ok(mut lbl) = n.clone().try_cast::<Label>() {
-                lbl.set_text(text);
-            }
-        }
-    }
-
-    fn set_visible(&mut self, node: usize, visible: bool) {
-        if let Some(n) = self.nodes.get(node) {
-            if let Ok(mut ci) = n.clone().try_cast::<CanvasItem>() {
-                ci.set_visible(visible);
-            }
-        }
-    }
-
-    fn clear_texture(&mut self, node: usize) {
-        if let Some(n) = self.nodes.get_mut(node) {
-            n.call(ICON_SET_TEXTURE, &[Variant::nil()]);
-        }
-    }
-
-    fn call_set_texture(&mut self, node: usize, texture: usize) {
-        if let (Some(n), Some(tex)) = (self.nodes.get_mut(node), self.textures.get(texture)) {
-            n.call(ICON_SET_TEXTURE, &[tex.to_variant()]);
-        }
-    }
-
-    fn has_cached_texture(&self, _kind: VictoryTextureKind, _entity_id: u32) -> bool {
-        true
-    }
-
-    fn get_texture(&mut self, kind: VictoryTextureKind, entity_id: u32) -> Option<usize> {
-        let tex = (self.lookup_texture)(kind, entity_id)?;
-        let idx = self.textures.len();
-        self.textures.push(tex);
-        Some(idx)
-    }
-
-    fn empty_set_texture(&mut self) -> Option<usize> {
-        let tex = self.empty_set.clone()?;
-        let idx = self.textures.len();
-        self.textures.push(tex);
-        Some(idx)
-    }
-
-    fn team_overview(&self) -> TeamOverview {
-        self.overview
-    }
-
-    fn game_result(&self) -> Option<GraphwarGameResult> {
-        self.winner
-    }
-
-    fn player_ids(&self) -> Vec<u32> {
-        self.players.clone()
-    }
-
-    fn all_position_entity_ids(&self) -> Vec<u32> {
-        self.positions.clone()
-    }
-
-    fn team_of(&self, entity_id: u32) -> Option<u8> {
-        self.teams.get(&entity_id).copied()
     }
 }
