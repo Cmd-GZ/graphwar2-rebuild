@@ -985,11 +985,11 @@ fn audio_process_pumps_humm_and_drains_effect_queue_by_start_tick() {
     };
 
     // 入队 3 个音效：#0 立即(pop, tick 0)，#1 tick 100(explosion)，#2 未来 tick 150(squash)
-    audio.soldier_info_event();
+    audio.on_soldier_info();
     host.effect_playing.push(false);
-    audio.effect_info_event(0, 100);
+    audio.on_effect_info(0, 100);
     host.effect_playing.push(false);
-    audio.effect_info_event(1, 150);
+    audio.on_effect_info(1, 150);
     host.effect_playing.push(false);
 
     // 帧 1（tick=100）：spawn humm #7、推送帧；只播 #0，#1 同轮到期后释放，#2 留到未来
@@ -1026,6 +1026,6 @@ fn audio_process_pumps_humm_and_drains_effect_queue_by_start_tick() {
     host.now_tick = 150;
     let r3 = audio.process(&mut host);
     assert_eq!(r3.effects_started, 1);
-    assert_eq!(audio.game_state_event(GAME_STATE_CLEAR), 1);
+    assert_eq!(audio.on_game_state_info(GAME_STATE_CLEAR), 1);
     assert_eq!(audio.pending(), 0);
 }

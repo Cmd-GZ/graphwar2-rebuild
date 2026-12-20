@@ -1655,7 +1655,7 @@ impl GraphwarRootNode {
         let tick_u32 = start_tick.max(0) as u32;
         let data = audio
             .borrow_mut()
-            .effect_info_event(kind.clamp(0, 255) as u8, tick_u32);
+            .on_effect_info(kind.clamp(0, 255) as u8, tick_u32);
         let loaded = audio.borrow().slot_loaded(data.slot);
         let audio_tick = self.with_diag_mut(|d| {
             d.manual_audio = true;
@@ -1683,7 +1683,7 @@ impl GraphwarRootNode {
             d.set("ok", false);
             return d;
         };
-        let data = audio.borrow_mut().soldier_info_event();
+        let data = audio.borrow_mut().on_soldier_info();
         let loaded = audio.borrow().slot_loaded(data.slot);
         self.with_diag_mut(|d| d.manual_audio = true);
         self.pump_audio_frame();
@@ -1705,7 +1705,7 @@ impl GraphwarRootNode {
             d.set("ok", false);
             return d;
         };
-        let data = audio.borrow_mut().entity_removed_event();
+        let data = audio.borrow_mut().on_entity_removed();
         let loaded = audio.borrow().slot_loaded(data.slot);
         self.with_diag_mut(|d| d.manual_audio = true);
         self.pump_audio_frame();
@@ -1725,7 +1725,7 @@ impl GraphwarRootNode {
         let Some(audio) = &self.audio_control else {
             return 0;
         };
-        audio.borrow_mut().game_state_event(state.clamp(0, 255) as u8) as i64
+        audio.borrow_mut().on_game_state_info(state.clamp(0, 255) as u8) as i64
     }
 
     /// 设置用户静音（更新 `MuteButton` 图标并同步 Master 总线为 `muted | hidden_muted`）。

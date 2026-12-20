@@ -1,7 +1,7 @@
 """Negative controls for the live audio observer. No engine or recorded audio required."""
 import unittest
 
-from audio_frame_scene import RUN, check_frame, check_ui, compare_pcm, unpack
+from audio_frame_scene import RUN, check_callbacks, check_frame, check_ui, compare_pcm, unpack
 
 
 def moving(tick=101, nanos=RUN):
@@ -32,6 +32,17 @@ def moving(tick=101, nanos=RUN):
 
 
 class AudioFrameTests(unittest.TestCase):
+    def test_complete_callback_sequence_and_weak_release(self):
+        counts = [[1, 6, 0], [1, 7, 0], [2, 7, -1], [1, 6, 0]]
+        states, soldiers, hits = [(3, counts)], [(1, counts)], [(0, counts)]
+        events = states * 3 + soldiers * 14 + states * 2 + hits * 3 + [(2, counts)] + states
+        check_callbacks(events)
+        for bad in (events[1:], events + states, events[:3] + hits + events[4:],
+                    [(3, counts[:-1] + [[1, 7, 0]])] + events[1:],
+                    [(3, counts[:2] + [[2, 7, 0]] + counts[3:])] + events[1:]):
+            with self.assertRaises(AssertionError):
+                check_callbacks(bad)
+
     def test_wrong_locks_owners_or_duplicate_start(self):
         self.assertEqual(check_frame(moving(), 100, end=108), (101, RUN, True, True, True))
         for name, index, wrong in (('playback', 8, 1), ('available', 7, 1), ('push', 8, 0),
@@ -82,7 +93,7 @@ class AudioFrameTests(unittest.TestCase):
         screens = dict(PlayScreen=True, master_mute=False)
         check_ui([True, states, screens])
         check_ui([True, states[:1] + states, screens])
-        for bad in ([states[0] * 2] + states[1:],
+        for bad in (states[1:], [states[0] * 2] + states[1:],
                     states[:2] + [[['squash.mp3', -15]]] + states[2:]):
             with self.assertRaises(AssertionError):
                 check_ui([True, bad, screens])

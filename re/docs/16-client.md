@@ -605,15 +605,16 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ## 27. `graphwar_audio_control.rs` 规格（音效 ↔ 游戏事件已解）
 
-- **结论**：事件 → 音效是逐位确定的（见 `docs/17-resources.md`）：三个处理方法按资源槽选音，槽 = `self+0x80/+0x90/+0xa0/+0xb0/+0xc0`；`effect_info_event` 按 payload `+0x20` 的 u8 分四臂落三槽；`game_state_info_event` 的 payload `+0x8 == 1` 时清空待播队列。
+- 〔观测〕`GraphwarAudioControl::subscribe_to_events` 把四个弱回调注册到后端。四个方法都接收完整的 `&GraphwarEvent`。订阅名 `game_state_info_event` 对应方法 `game_state_event`，仅在状态为 `Setup`（1）时清空一次性音效队列。实际方法指针和借用见[四个音频入口](06-verification.md#207-音频订阅的四个实际方法)。
 - 〔观测〕`+0xd0` 为用户静音，`+0xd1` 为隐式静音。`0x4bf000` 写入后者，两者相或控制 Master 总线。控制器值占 `0xd8` 字节，连同 `Rc<RefCell<_>>` 头共 `0xf0` 字节。队列元素占 `0x18` 字节。
 - **证据**：`soldier_info_event 0x4bf340`（`lea rdi,[rbx+0xb0]` = `pop` 槽）；`entity_removed_event 0x4bf480`（`lea rdi,[rbx+0xc0]` = `unpop` 槽 + `movss 0x1b9ba0` = `-5.0f`）；`EffectAudioData::new 0x4bed70`；Android `process 0x4c5040`（`humm` 的 PCM 泵，每帧）；`new 0x4c4964`（载 6 个资源 + 订阅 4 条）。
 - **档位**：逐位（槽位、分臂、静音、结构体尺寸）/ 观测（`new`/`process`）。
 
-### 27.4 事件 → 音效（详见 `docs/17-resources.md`）
+### 27.4 事件 → 音效
 
-- `effect_info_event` payload `+0x20` u8 四臂 → 三槽；`soldier_info_event` → `+0xb0`(`pop`)；`entity_removed_event` → `+0xc0`(`unpop`, `-5.0f`)；三条 `*_info_event` 走"取得资源 → 入队 → `process` 泵"。
-- **〔Wave 3 Batch 3B 已切换〕**：`GodotAudioControl` 已直接挂载至 `GraphwarRootNode`（由 `/root/GraphwarRootNode` 驱动 `process`、事件 SFX 触发、`user_muted | hidden_muted` 总线静音与 `MuteButton` 图标），旧 `client/src/audio/gw_audio.gd`（385 行）与 `src/_scaffold/audio_control_class.rs`（219 行）已删除（验收见 `tests/wave3b_cutover_truth.rs`）。
+- 〔观测〕`effect_info_event` 按事件 `+0x20` 的类型选择三个槽，`+0x1c` 给出起始 tick。`soldier_info_event` 选 `+0xb0`（`pop`），`entity_removed_event` 选 `+0xc0`（`unpop`）。[资源对应表](17-resources.md)给出各槽的音量。
+- 〔观测〕`GraphwarRootNode` 持有 `GodotAudioControl`。三类一次性音效共享队列，每次 `process` 至多启动一个，未播放且已到期的条目随即清除。移动函数的 `humm` 有独立的生成器，见[音频帧](06-verification.md#203-音频帧的时钟和锁)。
+- 开发版用 `on_effect_info(kind, tick)`、`on_soldier_info()`、`on_entity_removed()`、`on_game_state_info(state)` 构造合成事件。它们位于 [audio_control_host.rs](../scaffold/audio_control_host.rs)，玩家构建不含这些入口。
 
 ## 28. `graphwar_graphics_manager.rs` 规格 + `GraphwarTextureLoader` 到底在哪
 

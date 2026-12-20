@@ -6197,3 +6197,33 @@ unshare --user --map-root-user --net bash -ec '
   "$P" re/tools/result_scope_trace.py --check
 '
 ```
+
+## 207. 音频订阅的四个实际方法
+
+〔观测〕§44、§79 的订阅表给出四个闭包对应的方法。[控制器探针](../tools/audio_control_oracle.py)现在还在接收者存活时检查它们。Linux 2.0.60 的 `0x3d1df0` 收到的第二个实参就是方法地址，第三个实参是闭包收到的事件指针。`0x3d1e2c..0x3d1e33` 将接收者和该事件交给方法。
+
+| 订阅名 | Linux 方法 | 向方法直接传入另一类事件时 |
+|---|---|---|
+| `effect_info_event` | `0x4bf090` | 传状态，`0x4bf0a5` 的判别值检查失败，在 `0x4bf2e1` 触发显式 panic，位置记录 `0x95ea08` |
+| `soldier_info_event` | `0x4bf340` | 传状态，仍将 `pop` 排在 tick 0 |
+| `entity_removed_event` | `0x4bf480` | 传状态，仍将 `unpop` 排在 tick 0 |
+| `game_state_info_event` | `0x4bef20` | 传特效，`0x4bef33` 的检查失败，在 `0x4befbe` 触发显式 panic，位置记录 `0x95e9f0` |
+
+〔观测〕错类对照只在离线入口执行，截获 panic 调用即停。正常分发时，特效从 `+0x20` 读类型、`+0x1c` 读起始 tick。状态回调 `game_state_event` 在 `0x4bef38` 比较 `+8` 与 1（`Setup`），相等才清一次性队列。
+
+〔观测〕复跑 `a55b2e0f` 带符号玩家库的水平回放，24 次 `WeakCaller::call` 的目标为 `on_game_state` 6 次、`dispatch_effect_info` 3 次、两个内层闭包分别 14 次和 1 次。这次仍观测到五种音源依次进入播放状态。复原后四个方法直接接收 `&GraphwarEvent`。测试和手动调试用的 `on_*` 简写、队列说明、布局读取和离线采样器移到 `re/scaffold/`，保留在非玩家构建。
+
+〔观测〕[双端回放检查](../tools/audio_frame_scene.py)在水平和斜曲线各记录 24 次。原版、开发库和带符号玩家库的四个目标均为表中同名方法，各自进程内事件指针始终不变。按“强计数、含隐含项的弱计数、借用标志”记录，订阅闭包入口为 `(1,6,0)`，进入 `WeakCaller` 为 `(1,7,0)`，进入方法为 `(2,7,-1)`，闭包返回为 `(1,6,0)`。优化库只看引擎节点。
+
+〔逐位〕本轮每次在混音前比较两个声道的共同前缀。开发库水平、斜曲线分别为 4,991、12,415 帧，带符号玩家库分别为 4,991、10,879 帧。〔观测〕另一次水平回放两端分别生成 3,583、4,991 帧，前 3,583 帧的位型相同。缓冲区余量随调度变化，不能将长度写成固定值。
+
+〔观测〕旧观察程序在打开回放后跳过六帧，曾漏掉原版 `pop`。现在这六帧也采样，仍在同一时刻按播放键。单次对照在采完 `i == -3` 后插入 `OS.delay_msec(250)`。原版与优化库在 `i=-6..-3` 都看见播放中的 `pop`，`i=-2..1` 都看不到。仍要求完整五种启动记录。〔未知〕未录制设备输出。
+
+复跑实机命令沿用 §203 的隔离环境和构建组合，另执行以下检查。
+
+```bash
+.reference/venv/bin/python re/tools/weak_callbacks.py --check --history
+.reference/venv/bin/python re/tools/audio_control_oracle.py --check
+python3 re/tools/test_audio_frame_scene.py
+cargo test --offline --test denom_rest_p4 audio_
+```

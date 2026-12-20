@@ -1,7 +1,9 @@
 //! Client audio controller managing event-triggered one-shot sound effects, pitch-modulated
 //! `humm.wav` trajectory streaming, and Master bus mute state.
 
-use crate::graphwar_event as ge;
+use crate::graphwar_backend::GraphwarBackend;
+use crate::graphwar_event::GraphwarEvent;
+use crate::graphwar_game_state_manager::GraphwarGameState;
 
 /// Resource path for the explosion effect sound.
 pub const SFX_EXPLOSION: &str = "res://sounds/explosion.mp3";
@@ -131,36 +133,9 @@ pub const SUBSCRIPTIONS: [Subscription; 4] = [
     },
 ];
 
-/// Byte offset of the `u8` effect kind field within `effect_info_event`.
-pub const EFFECT_INFO_KIND_OFFSET: usize = 0x20;
-/// Byte offset of the `u32` scheduled tick field within `effect_info_event`.
-pub const EFFECT_INFO_VALUE_OFFSET: usize = 0x1c;
-/// Byte offset of the `u8` state field within `game_state_info_event`.
-pub const GAME_STATE_OFFSET: usize = 0x08;
-/// Game state value (`InGame` transition / setup clear) that flushes the pending effect queue.
-pub const GAME_STATE_CLEAR: u8 = 1;
-
-/// Byte offset of `queue` capacity within [`GraphwarAudioControl`].
-pub const QUEUE_CAP_OFFSET: usize = 0x00;
-/// Byte offset of `queue` pointer within [`GraphwarAudioControl`].
-pub const QUEUE_PTR_OFFSET: usize = 0x08;
-/// Byte offset of `queue` length within [`GraphwarAudioControl`].
-pub const QUEUE_LEN_OFFSET: usize = 0x10;
-
-/// Byte offset of the user `muted` flag within the live controller struct.
-pub const MUTED_OFFSET: usize = 0xd0;
-/// Byte offset of the implicit `hidden_muted` flag within the live controller struct.
-pub const HIDDEN_MUTED_OFFSET: usize = 0xd1;
-
 /// Godot audio bus name controlled by mute toggles.
 pub const MASTER_BUS: &str = "Master";
 
-/// Byte offset of the `GraphwarTextureLoader` handle within the live controller struct.
-pub const TEXTURE_LOADER_OFFSET: usize = 0x20;
-/// Byte offset of the parent `Node` for dynamically spawned `AudioStreamPlayer` instances.
-pub const SOUND_PARENT_OFFSET: usize = 0x60;
-/// Byte offset of the `MuteButton` handle within the live controller struct.
-pub const MUTE_BUTTON_OFFSET: usize = 0x70;
 /// Scene node name of the mute toggle button.
 pub const MUTE_BUTTON_NODE: &str = "MuteButton";
 /// Icon resource path displayed when audio is muted.
@@ -178,9 +153,6 @@ pub const HUM_HEIGHT_DIVISOR: f32 = 15.0;
 pub const HUM_MOD_DEPTH: f32 = 0.2;
 /// Trajectory sample points per game tick used to index active function points.
 pub const HUM_POINTS_PER_TICK: f32 = 30.0;
-/// Sentinel nanosecond value indicating that [`crate::graphwar_tick_handler::GraphwarTickHandler`] is unpaused.
-pub const HUMM_RUNNING_NANOS: u32 = crate::graphwar_tick_handler::NANOS_PER_SECOND;
-
 /// Queued one-shot sound effect entry awaiting its scheduled start tick or completion.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,34 +163,6 @@ pub struct EffectAudioData<P = SoundSlot> {
     pub value: u32,
     /// Whether `play` has already been triggered for this entry.
     pub started: bool,
-}
-
-impl EffectAudioData {
-    /// Element size in bytes in the 64-bit live build.
-    pub const SIZE: usize = 0x18;
-    /// Byte offset of `value` in the 64-bit live build.
-    pub const VALUE_OFFSET: usize = 0x10;
-    /// Byte offset of `started` in the 64-bit live build.
-    pub const STARTED_OFFSET: usize = 0x14;
-
-    /// Constructs a pure-logic queue entry for `slot` scheduled at `value`.
-    pub const fn from_slot(slot: SoundSlot, value: u32) -> Self {
-        Self {
-            slot,
-            value,
-            started: false,
-        }
-    }
-
-    /// Returns the sound resource path associated with this entry's slot.
-    pub const fn path(&self) -> &'static str {
-        self.slot.path()
-    }
-
-    /// Returns the playback volume in dB associated with this entry's slot.
-    pub const fn volume_db(&self) -> f32 {
-        self.slot.volume_db()
-    }
 }
 
 /// Maps an `effect_info_event` kind byte to its corresponding [`SoundSlot`].
@@ -253,18 +197,6 @@ pub trait AudioOutput<P> {
     fn master_mute(&mut self, _: bool) {}
 }
 
-impl AudioOutput<SoundSlot> for () {
-    fn create_effect(&mut self, slot: SoundSlot, value: u32) -> EffectAudioData {
-        EffectAudioData::from_slot(slot, value)
-    }
-}
-
-impl Default for GraphwarAudioControl {
-    fn default() -> Self {
-        Self::with_resources(())
-    }
-}
-
 impl<P, R> GraphwarAudioControl<P, R> {
     pub fn with_resources(resources: R) -> Self {
         Self {
@@ -275,35 +207,9 @@ impl<P, R> GraphwarAudioControl<P, R> {
         }
     }
 
-    pub fn pending(&self) -> usize {
-        self.queue.len()
-    }
-
     /// Returns `true` when either user mute or hidden mute is active.
     pub fn effective_mute(&self) -> bool {
         self.muted | self.hidden_muted
-    }
-}
-
-impl<P, R: AudioOutput<P>> GraphwarAudioControl<P, R> {
-    /// Updates the user mute flag, refreshes the mute button icon, and syncs the Master bus.
-    pub fn set_muted(&mut self, mute: bool) -> bool {
-        self.muted = mute;
-        self.resources.mute_icon(mute);
-        self.update_muted()
-    }
-
-    /// Updates the hidden mute flag and syncs the Master bus without altering the mute button icon.
-    pub fn set_hidden_muted(&mut self, hidden: bool) -> bool {
-        self.hidden_muted = hidden;
-        self.update_muted()
-    }
-
-    /// Applies `self.muted | self.hidden_muted` to the Master audio bus.
-    fn update_muted(&mut self) -> bool {
-        let effective = self.effective_mute();
-        self.resources.master_mute(effective);
-        effective
     }
 }
 
@@ -314,128 +220,13 @@ impl GraphwarAudioControl {
     pub const SIZE: usize = Self::RC_SIZE - 0x18;
 }
 
-impl<P, R: AudioOutput<P>> GraphwarAudioControl<P, R> {
-    fn enqueue(&mut self, slot: SoundSlot, value: u32) -> EffectAudioData {
-        self.queue.push(self.resources.create_effect(slot, value));
-        EffectAudioData::from_slot(slot, value)
-    }
-
-    /// Enqueues an explosion, squash, or spark sound effect scheduled for `value` (`start_tick`).
-    pub fn effect_info_event(&mut self, kind: u8, value: u32) -> EffectAudioData {
-        let slot = slot_for_effect_kind(kind);
-        self.enqueue(slot, value)
-    }
-
-    /// Alias for [`Self::effect_info_event`].
-    pub fn on_effect_info(&mut self, kind: u8, value: u32) -> EffectAudioData {
-        self.effect_info_event(kind, value)
-    }
-
-    /// Enqueues `pop.mp3` at `0.0 dB` with scheduled tick `0`.
-    pub fn soldier_info_event(&mut self) -> EffectAudioData {
-        self.enqueue(SoundSlot::Pop, 0)
-    }
-
-    /// Alias for [`Self::soldier_info_event`].
-    pub fn on_soldier_info(&mut self) -> EffectAudioData {
-        self.soldier_info_event()
-    }
-
-    /// Enqueues `unpop.mp3` at `-5.0 dB` with scheduled tick `0`.
-    pub fn entity_removed_event(&mut self) -> EffectAudioData {
-        self.enqueue(SoundSlot::Unpop, 0)
-    }
-
-    /// Alias for [`Self::entity_removed_event`].
-    pub fn on_entity_removed(&mut self) -> EffectAudioData {
-        self.entity_removed_event()
-    }
-}
-
-impl<P, R> GraphwarAudioControl<P, R> {
-    /// Clears all pending one-shot sound effects when `state == GAME_STATE_CLEAR`, returning the dropped count.
-    pub fn game_state_event(&mut self, state: u8) -> usize {
-        if state != GAME_STATE_CLEAR {
-            return 0;
-        }
-        let dropped = self.queue.len();
-        self.queue.clear();
-        dropped
-    }
-
-    /// Alias for [`Self::game_state_event`].
-    pub fn on_game_state_info(&mut self, state: u8) -> usize {
-        self.game_state_event(state)
-    }
-}
-
-impl<P: 'static, R: AudioOutput<P> + 'static> GraphwarAudioControl<P, R> {
-    /// Registers the four audio event listeners on `backend` via `WeakCaller`.
-    pub fn subscribe_to_events(
-        weak: &std::rc::Weak<std::cell::RefCell<Self>>,
-        backend: &mut crate::graphwar_backend::GraphwarBackend,
-    ) {
-        use crate::weak_caller::WeakCaller;
-        let caller = weak.clone();
-        backend.subscribe_to_event(SUBSCRIPTIONS[0].name, move |ev| {
-            WeakCaller::call(caller.clone(), Self::dispatch_effect_info, ev);
-        });
-        let caller = weak.clone();
-        backend.subscribe_to_event(SUBSCRIPTIONS[1].name, move |ev| {
-            WeakCaller::call(
-                caller.clone(),
-                |audio, _| {
-                    audio.soldier_info_event();
-                },
-                ev,
-            );
-        });
-        let caller = weak.clone();
-        backend.subscribe_to_event(SUBSCRIPTIONS[2].name, move |ev| {
-            WeakCaller::call(
-                caller.clone(),
-                |audio, _| {
-                    audio.entity_removed_event();
-                },
-                ev,
-            );
-        });
-        let caller = weak.clone();
-        backend.subscribe_to_event(SUBSCRIPTIONS[3].name, move |ev| {
-            WeakCaller::call(caller.clone(), Self::on_game_state, ev);
-        });
-    }
-
-    fn dispatch_effect_info(&mut self, event: &crate::graphwar_event::GraphwarEvent) {
-        let crate::graphwar_event::GraphwarEvent::EffectInfo(ge::EffectInfoEvent {
-            effect_type,
-            start_tick,
-            ..
-        }) = event
-        else {
-            panic!()
-        };
-        self.effect_info_event(effect_type.code(), *start_tick);
-    }
-
-    fn on_game_state(&mut self, event: &crate::graphwar_event::GraphwarEvent) {
-        let crate::graphwar_event::GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent {
-            game_state,
-        }) = event
-        else {
-            panic!()
-        };
-        self.game_state_event(game_state.index());
-    }
-}
-
 impl GraphwarAudioControl {
     /// Returns the number of stereo frames in a single `humm` generator buffer.
     pub const fn hum_frames_per_buffer() -> usize {
         HUM_FRAMES_PER_BUFFER
     }
 
-    /// Normalizes a 16-bit signed PCM sample into `[-1.0, 1.0]` using [`PCM_FULL_SCALE`].
+    /// Scale signed PCM by [`PCM_FULL_SCALE`].
     pub fn normalize_pcm(sample: i16) -> f32 {
         f32::from(sample) / PCM_FULL_SCALE
     }
@@ -489,28 +280,6 @@ impl<P, R> GraphwarAudioControl<P, R> {
     }
 }
 
-/// Phase and tick cursor state for a single active trajectory's `humm` generator stream.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct HummStreamState {
-    /// Floating-point read cursor into the `humm.wav` PCM sample buffer (wrapped modulo length).
-    pub phase: f32,
-    /// Integer game tick converted to `f32` when the player was spawned.
-    pub base_tick: f32,
-    /// Cumulative sample tick offset advanced by [`HUM_TICKS_PER_SAMPLE`] per generated frame.
-    pub sample_tick_offset: f32,
-}
-
-impl HummStreamState {
-    /// Initializes a stream state anchored at `base_tick`.
-    pub const fn new(base_tick: f32) -> Self {
-        Self {
-            phase: 0.0,
-            base_tick,
-            sample_tick_offset: 0.0,
-        }
-    }
-}
-
 /// Computes the pitch-modulated `humm.wav` phase step from two consecutive trajectory points:
 /// `((cur.y / 15.0) + (2.0 / (exp(-0.5 * slope) + 1.0) - 1.0)) * 0.2 + 1.0`.
 pub fn humm_phase_step(prev: (f64, f64), cur: (f64, f64)) -> f32 {
@@ -533,40 +302,6 @@ pub fn sample_humm_pcm_i16(samples: &[i16], phase: f32) -> f32 {
     (1.0_f32 - frac) * s0 + frac * s1
 }
 
-/// Linearly interpolates pre-normalized `f32` PCM samples with wrap-around.
-pub fn sample_humm_pcm_f32(samples: &[f32], phase: f32) -> f32 {
-    let len = samples.len();
-    if len == 0 {
-        return 0.0;
-    }
-    let idx = (phase.max(0.0) as usize) % len;
-    let frac = (phase - phase.trunc()).abs();
-    let next = if idx + 1 == len { 0 } else { idx + 1 };
-    (1.0_f32 - frac) * samples[idx] + frac * samples[next]
-}
-
-/// Synthesizes up to `frames_available` stereo `(v, v)` samples for an active trajectory from `i16` PCM data.
-pub fn synthesize_humm_frames_i16(
-    samples: &[i16],
-    points: &[(f64, f64)],
-    active_tick: u32,
-    state: &mut HummStreamState,
-    frames_available: usize,
-) -> Vec<(f32, f32)> {
-    let mut out = Vec::with_capacity(frames_available);
-    if samples.is_empty() || points.len() < 2 {
-        return out;
-    }
-    for _ in 0..frames_available {
-        state.sample_tick_offset += HUM_TICKS_PER_SAMPLE;
-        let t = state.base_tick + state.sample_tick_offset;
-        if let Some(v) = humm_sample(samples, &mut state.phase, t, points, active_tick) {
-            out.push((v, v));
-        }
-    }
-    out
-}
-
 fn humm_sample(
     samples: &[i16],
     phase: &mut f32,
@@ -580,34 +315,6 @@ fn humm_sample(
     }
     *phase += humm_phase_step(points[end - 2], points[end - 1]);
     Some(sample_humm_pcm_i16(samples, *phase))
-}
-
-/// Synthesizes up to `frames_available` stereo `(v, v)` samples for an active trajectory from normalized `f32` PCM data.
-pub fn synthesize_humm_frames_f32(
-    samples: &[f32],
-    points: &[(f64, f64)],
-    active_tick: u32,
-    state: &mut HummStreamState,
-    frames_available: usize,
-) -> Vec<(f32, f32)> {
-    let mut out = Vec::with_capacity(frames_available);
-    if samples.is_empty() || points.len() < 2 {
-        return out;
-    }
-    for _ in 0..frames_available {
-        state.sample_tick_offset += HUM_TICKS_PER_SAMPLE;
-        let t = state.base_tick + state.sample_tick_offset;
-        let pt_idx =
-            (((t - active_tick as f32).max(0.0) * HUM_POINTS_PER_TICK) as usize).min(points.len());
-        if pt_idx < 2 {
-            continue;
-        }
-        let step = humm_phase_step(points[pt_idx - 2], points[pt_idx - 1]);
-        state.phase += step;
-        let v = sample_humm_pcm_f32(samples, state.phase);
-        out.push((v, v));
-    }
-    out
 }
 
 /// Expands a `res://sounds/<file>` path into `[res_path, "{assets_root}/sounds/<file>"]` fallback candidates.
@@ -639,10 +346,8 @@ pub mod godot_host {
         MASTER_BUS, MUTE_BUTTON_NODE, SFX_HUMM,
     };
     use crate::graphwar_backend::GraphwarBackend;
-    use crate::graphwar_function_manager::GraphwarFunctionManager;
     use crate::graphwar_nodes::GraphwarNodes;
     use crate::graphwar_texture_loader::GodotTextureLoader;
-    use crate::graphwar_tick_handler::GraphwarTickHandler;
 
     const DEFAULT_ASSETS_ROOT: &str = "res://assets";
 
@@ -686,16 +391,16 @@ pub mod godot_host {
 
     /// Per-trajectory `AudioStreamGenerator` player and phase state.
     #[repr(C)]
-    struct FunctionAudioData {
+    pub(super) struct FunctionAudioData {
         pcm: Rc<Vec<i16>>,
         phase: f32,
-        player: Gd<AudioStreamPlayer>,
+        pub(super) player: Gd<AudioStreamPlayer>,
         base_tick: f32,
         sample_tick_offset: f32,
     }
 
     impl FunctionAudioData {
-        fn push<'a>(
+        pub(super) fn push<'a>(
             &mut self,
             playback: &mut Gd<AudioStreamGeneratorPlayback>,
             trajectory: impl Fn() -> Option<(&'a [(f64, f64)], u32)>,
@@ -744,7 +449,7 @@ pub mod godot_host {
     pub struct AudioResources {
         weak_self: std::rc::Weak<RefCell<GodotAudioControl>>,
         loader: Rc<RefCell<GodotTextureLoader>>,
-        humm_players: HashMap<u32, FunctionAudioData>,
+        pub(super) humm_players: HashMap<u32, FunctionAudioData>,
         humm_pcm: Rc<Vec<i16>>,
         parent: Gd<Node>,
         mute_button: Gd<Button>,
@@ -804,60 +509,6 @@ pub mod godot_host {
     };
 
     impl GraphwarAudioControl<Player, AudioResources> {
-        /// Returns `(field_name, byte_offset, byte_size)` for all 10 flattened controller fields.
-        pub const fn field_layout() -> [(&'static str, usize, usize); 10] {
-            use std::mem::{offset_of, size_of};
-            let res = offset_of!(Self, resources);
-            [
-                (
-                    "queue",
-                    offset_of!(Self, queue),
-                    size_of::<Vec<EffectAudioData<Player>>>(),
-                ),
-                (
-                    "weak_self",
-                    res + offset_of!(AudioResources, weak_self),
-                    size_of::<std::rc::Weak<RefCell<Self>>>(),
-                ),
-                (
-                    "loader",
-                    res + offset_of!(AudioResources, loader),
-                    size_of::<Rc<RefCell<GodotTextureLoader>>>(),
-                ),
-                (
-                    "humm_players",
-                    res + offset_of!(AudioResources, humm_players),
-                    size_of::<HashMap<u32, FunctionAudioData>>(),
-                ),
-                (
-                    "humm_pcm",
-                    res + offset_of!(AudioResources, humm_pcm),
-                    size_of::<Rc<Vec<i16>>>(),
-                ),
-                (
-                    "parent",
-                    res + offset_of!(AudioResources, parent),
-                    size_of::<Gd<Node>>(),
-                ),
-                (
-                    "mute_button",
-                    res + offset_of!(AudioResources, mute_button),
-                    size_of::<Gd<Button>>(),
-                ),
-                (
-                    "slot_streams",
-                    res + offset_of!(AudioResources, slot_streams),
-                    size_of::<[Gd<AudioStreamMp3>; 5]>(),
-                ),
-                ("muted", offset_of!(Self, muted), size_of::<bool>()),
-                (
-                    "hidden_muted",
-                    offset_of!(Self, hidden_muted),
-                    size_of::<bool>(),
-                ),
-            ]
-        }
-
         /// Loads the effect streams and PCM before registering the four backend listeners.
         pub fn new(
             parent: Gd<Node>,
@@ -896,46 +547,6 @@ pub mod godot_host {
             let mut server = AudioServer::singleton();
             let bus = server.get_bus_index(MASTER_BUS);
             server.set_bus_mute(bus, muted);
-        }
-
-        /// Synchronize players, fill running generators, then start due effects.
-        pub fn process(&mut self, backend: &GraphwarBackend) {
-            let Some(client) = &backend.client else {
-                return;
-            };
-            {
-                let functions = client.get_module::<GraphwarFunctionManager>();
-                let functions = functions.borrow();
-                let clock = client.get_module::<GraphwarTickHandler>();
-                let clock = clock.borrow();
-                let now = clock.current_tick();
-                let active = functions.get_active_functions_on_tick_no_fade(now);
-                Self::create_new_function_audios(&mut self.resources, &active, now);
-            }
-            {
-                let functions = client.get_module::<GraphwarFunctionManager>();
-                let functions = functions.borrow();
-                let clock = client.get_module::<GraphwarTickHandler>();
-                if !clock.borrow().is_paused() {
-                    for (&id, entry) in &mut self.resources.humm_players {
-                        let Some(playback) = entry.player.get_stream_playback() else {
-                            continue;
-                        };
-                        let mut playback = playback.cast::<AudioStreamGeneratorPlayback>();
-                        let data = functions.get_data();
-                        let data = data.lock().unwrap();
-                        entry.push(&mut playback, || {
-                            Some((
-                                data.get_function_points(id)?,
-                                data.get_function_active_tick(id)?,
-                            ))
-                        });
-                    }
-                }
-            }
-            let clock = client.get_module::<GraphwarTickHandler>();
-            let clock = clock.borrow();
-            Self::process_effect_audio(&mut self.queue, &mut self.resources, clock.current_tick());
         }
     }
 
@@ -977,6 +588,129 @@ pub mod godot_host {
             #[cfg(not(feature = "player-build"))]
             self.record_effect(data, _now);
         }
+    }
+}
+
+impl<P: 'static, R: AudioOutput<P> + 'static> GraphwarAudioControl<P, R> {
+    /// Subscribe the four weak callbacks in registration order.
+    pub fn subscribe_to_events(
+        weak: &std::rc::Weak<std::cell::RefCell<Self>>,
+        backend: &mut GraphwarBackend,
+    ) {
+        use crate::weak_caller::WeakCaller;
+
+        let caller = weak.clone();
+        backend.subscribe_to_event(SUBSCRIPTIONS[0].name, move |event| {
+            WeakCaller::call(caller.clone(), Self::effect_info_event, event);
+        });
+        let caller = weak.clone();
+        backend.subscribe_to_event(SUBSCRIPTIONS[1].name, move |event| {
+            WeakCaller::call(caller.clone(), Self::soldier_info_event, event);
+        });
+        let caller = weak.clone();
+        backend.subscribe_to_event(SUBSCRIPTIONS[2].name, move |event| {
+            WeakCaller::call(caller.clone(), Self::entity_removed_event, event);
+        });
+        let caller = weak.clone();
+        backend.subscribe_to_event(SUBSCRIPTIONS[3].name, move |event| {
+            WeakCaller::call(caller.clone(), Self::game_state_event, event);
+        });
+    }
+}
+
+impl<P, R: AudioOutput<P>> GraphwarAudioControl<P, R> {
+    pub fn effect_info_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::EffectInfo(effect) = event else {
+            panic!()
+        };
+        let slot = slot_for_effect_kind(effect.effect_type.code());
+        self.queue
+            .push(self.resources.create_effect(slot, effect.start_tick));
+    }
+
+    pub fn soldier_info_event(&mut self, _event: &GraphwarEvent) {
+        self.queue
+            .push(self.resources.create_effect(SoundSlot::Pop, 0));
+    }
+
+    pub fn entity_removed_event(&mut self, _event: &GraphwarEvent) {
+        self.queue
+            .push(self.resources.create_effect(SoundSlot::Unpop, 0));
+    }
+
+    pub fn game_state_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::GameStateInfo(state) = event else {
+            panic!()
+        };
+        if state.game_state == GraphwarGameState::Setup {
+            self.queue.clear();
+        }
+    }
+
+    /// Updates the user mute flag, refreshes the mute button icon, and syncs the Master bus.
+    pub fn set_muted(&mut self, mute: bool) -> bool {
+        self.muted = mute;
+        self.resources.mute_icon(mute);
+        self.update_muted()
+    }
+
+    /// Updates the hidden mute flag and syncs the Master bus without altering the mute button icon.
+    pub fn set_hidden_muted(&mut self, hidden: bool) -> bool {
+        self.hidden_muted = hidden;
+        self.update_muted()
+    }
+
+    /// Applies `self.muted | self.hidden_muted` to the Master audio bus.
+    fn update_muted(&mut self) -> bool {
+        let effective = self.effective_mute();
+        self.resources.master_mute(effective);
+        effective
+    }
+}
+
+#[cfg(feature = "gdext-bindings")]
+impl GraphwarAudioControl<godot_host::Player, godot_host::AudioResources> {
+    /// Synchronize players, fill running generators, then start due effects.
+    pub fn process(&mut self, backend: &GraphwarBackend) {
+        use crate::graphwar_function_manager::GraphwarFunctionManager;
+        use crate::graphwar_tick_handler::GraphwarTickHandler;
+        use godot::classes::AudioStreamGeneratorPlayback;
+        let Some(client) = &backend.client else {
+            return;
+        };
+        {
+            let functions = client.get_module::<GraphwarFunctionManager>();
+            let functions = functions.borrow();
+            let clock = client.get_module::<GraphwarTickHandler>();
+            let clock = clock.borrow();
+            let now = clock.current_tick();
+            let active = functions.get_active_functions_on_tick_no_fade(now);
+            Self::create_new_function_audios(&mut self.resources, &active, now);
+        }
+        {
+            let functions = client.get_module::<GraphwarFunctionManager>();
+            let functions = functions.borrow();
+            let clock = client.get_module::<GraphwarTickHandler>();
+            if !clock.borrow().is_paused() {
+                for (&id, entry) in &mut self.resources.humm_players {
+                    let Some(playback) = entry.player.get_stream_playback() else {
+                        continue;
+                    };
+                    let mut playback = playback.cast::<AudioStreamGeneratorPlayback>();
+                    let data = functions.get_data();
+                    let data = data.lock().unwrap();
+                    entry.push(&mut playback, || {
+                        Some((
+                            data.get_function_points(id)?,
+                            data.get_function_active_tick(id)?,
+                        ))
+                    });
+                }
+            }
+        }
+        let clock = client.get_module::<GraphwarTickHandler>();
+        let clock = clock.borrow();
+        Self::process_effect_audio(&mut self.queue, &mut self.resources, clock.current_tick());
     }
 }
 

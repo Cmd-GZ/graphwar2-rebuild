@@ -736,12 +736,12 @@ fn audio_control_slots_dual_mute_clear_and_process_match_original() {
     assert_eq!(host.mute_button_log, vec![true, false]);
 
     // Queue slots + game_state_event(1) clear vs non-1 preserve.
-    let e0 = ctrl.effect_info_event(0, 10);
-    let e1 = ctrl.effect_info_event(1, 20);
-    let e2 = ctrl.effect_info_event(2, 10);
-    let e3 = ctrl.effect_info_event(99, 10);
-    let pop = ctrl.soldier_info_event();
-    let unpop = ctrl.entity_removed_event();
+    let e0 = ctrl.on_effect_info(0, 10);
+    let e1 = ctrl.on_effect_info(1, 20);
+    let e2 = ctrl.on_effect_info(2, 10);
+    let e3 = ctrl.on_effect_info(99, 10);
+    let pop = ctrl.on_soldier_info();
+    let unpop = ctrl.on_entity_removed();
     assert_eq!(e0.slot, SoundSlot::Explosion);
     assert_eq!(e1.slot, SoundSlot::Squash);
     assert_eq!(e2.slot, SoundSlot::Spark);
@@ -750,14 +750,14 @@ fn audio_control_slots_dual_mute_clear_and_process_match_original() {
     assert_eq!(pop.value, 0);
     assert_eq!(unpop.slot, SoundSlot::Unpop);
     assert_eq!(unpop.value, 0);
-    assert_eq!(ctrl.game_state_event(2), 0);
+    assert_eq!(ctrl.on_game_state_info(2), 0);
     assert_eq!(ctrl.pending(), 6);
-    assert_eq!(ctrl.game_state_event(GAME_STATE_CLEAR), 6);
+    assert_eq!(ctrl.on_game_state_info(GAME_STATE_CLEAR), 6);
     assert_eq!(ctrl.pending(), 0);
 
     // Process pump: effect play/retain/free + humm spawn/pump/pause.
-    ctrl.effect_info_event(0, 10);
-    ctrl.effect_info_event(1, 50);
+    ctrl.on_effect_info(0, 10);
+    ctrl.on_effect_info(1, 50);
     host.effect_playing = vec![false, false];
     host.active_ids = vec![42];
     let traj: Vec<(f64, f64)> = (0..64).map(|i| (i as f64 * 0.1, (i as f64 * 0.1).sin())).collect();

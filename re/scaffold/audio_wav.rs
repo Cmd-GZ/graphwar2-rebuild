@@ -45,6 +45,60 @@ impl AudioResources {
 }
 
 impl GodotAudioControl {
+    /// Returns `(field_name, byte_offset, byte_size)` for all 10 flattened controller fields.
+    pub const fn field_layout() -> [(&'static str, usize, usize); 10] {
+        use std::mem::{offset_of, size_of};
+        let res = offset_of!(Self, resources);
+        [
+            (
+                "queue",
+                offset_of!(Self, queue),
+                size_of::<Vec<EffectAudioData<Player>>>(),
+            ),
+            (
+                "weak_self",
+                res + offset_of!(AudioResources, weak_self),
+                size_of::<std::rc::Weak<RefCell<Self>>>(),
+            ),
+            (
+                "loader",
+                res + offset_of!(AudioResources, loader),
+                size_of::<Rc<RefCell<GodotTextureLoader>>>(),
+            ),
+            (
+                "humm_players",
+                res + offset_of!(AudioResources, humm_players),
+                size_of::<HashMap<u32, FunctionAudioData>>(),
+            ),
+            (
+                "humm_pcm",
+                res + offset_of!(AudioResources, humm_pcm),
+                size_of::<Rc<Vec<i16>>>(),
+            ),
+            (
+                "parent",
+                res + offset_of!(AudioResources, parent),
+                size_of::<Gd<Node>>(),
+            ),
+            (
+                "mute_button",
+                res + offset_of!(AudioResources, mute_button),
+                size_of::<Gd<Button>>(),
+            ),
+            (
+                "slot_streams",
+                res + offset_of!(AudioResources, slot_streams),
+                size_of::<[Gd<AudioStreamMp3>; 5]>(),
+            ),
+            ("muted", offset_of!(Self, muted), size_of::<bool>()),
+            (
+                "hidden_muted",
+                offset_of!(Self, hidden_muted),
+                size_of::<bool>(),
+            ),
+        ]
+    }
+
     pub(crate) fn process_manual(&mut self, now: u32, entries: &[ActiveFunctionSnapshot]) {
         let active: Vec<_> = entries.iter().map(|f| f.id).collect();
         Self::create_new_function_audios(&mut self.resources, &active, now);

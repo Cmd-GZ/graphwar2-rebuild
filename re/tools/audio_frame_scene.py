@@ -15,11 +15,11 @@ SCENE = r'''
     for i in 3:
         await process_frame
     button.emit_signal("pressed")
-    for i in 6:
-        await process_frame
-    press("play_pause")
     var paused := false
-    for i in 430:
+    # The setup pop can finish during the six pre-roll frames.
+    for i in range(-6, 430):
+        if i == 0:
+            press("play_pause")
         await process_frame
         var tracks := []
         for n in main.get_children():
@@ -105,6 +105,33 @@ const watch = (name, handlers) => Interceptor.attach(base.add(sites[name]), hand
 const borrow = p => p ? p.add(16).readS64().toNumber() : null;
 const strong = p => p ? p.readU64().toNumber() : null;
 let frame, current;
+
+let relay = null;
+const counts = p => [strong(p), strong(p.add(8)), borrow(p)];
+for (const [i, addr] of sites.closures.entries()) {
+    Interceptor.attach(base.add(addr), {
+        onEnter(args) {
+            if (relay) throw Error("nested audio dispatch");
+            const owner = args[0].readPointer();
+            relay = {i, owner, event: ptr(args[1].toString()), n: [counts(owner)]};
+        },
+        onLeave() {
+            if (!relay || relay.i !== i || relay.n.length !== 3) throw Error("incomplete callback " + i);
+            send(["callback", i, relay.n.concat([counts(relay.owner)])]);
+            relay = null;
+        }
+    });
+    Interceptor.attach(base.add(sites.callbacks[i]), {onEnter(args) {
+        if (!relay || relay.i !== i || !args[0].equals(relay.owner.add(24)) ||
+            !args[1].equals(relay.event) || relay.n.length !== 2) throw Error("event mismatch " + i);
+        relay.n.push(counts(relay.owner));
+    }});
+}
+watch("weak", {onEnter(args) {
+    if (!relay || !args[2].equals(relay.event) || !args[0].equals(relay.owner) ||
+        !args[1].equals(base.add(sites.callbacks[relay.i]))) throw Error("bad callback target");
+    relay.n.push(counts(relay.owner));
+}});
 
 // The original 0x8a4d01 has just resolved PackedVector2Array.push_back.
 // Observe the same Godot builtin in both processes, without decoding CowData.
@@ -206,7 +233,9 @@ def hooks(client, offset):
     layout = dict(LINUX['layout'], data=24, current_tick=64, frozen_now=32)
     sites = dict(frame=LINUX['symbols']['frame'], audio=LINUX['symbols']['audio'], fm=0x46bb90,
                  clock=0x46aa50, no_fade=0x456f80, play=0x8ae4c0, is_playing=0x8adc70,
-                 playback=0x8ae1e0, available=0x8ba840, push=0x8ba630)
+                 playback=0x8ae1e0, available=0x8ba840, push=0x8ba630,
+                 weak=0x3d1df0, closures=[0x4bf400, 0x4bf420, 0x4bf460, 0x4bf440],
+                 callbacks=[0x4bf090, 0x4bf340, 0x4bf480, 0x4bef20])
     if client:
         lib = 'libgw2_rebuild.so'
         so = client / lib
@@ -232,6 +261,19 @@ def hooks(client, offset):
                      playback=address('AudioStreamPlayer>::get_stream_playback'),
                      available=address('AudioStreamGeneratorPlayback>::get_frames_available'),
                      push=address('AudioStreamGeneratorPlayback>::push_buffer'))
+        # The four closure numbers follow registration order on the pinned toolchain.
+        handlers = ('effect_info_event', 'soldier_info_event', 'entity_removed_event', 'game_state_event')
+        sites['callbacks'] = [address('::AudioResources>>::' + name, 'GraphwarAudioControl<')
+                              for name in handlers]
+        sites['weak'] = address('::AudioResources>, &gw2_rebuild::graphwar_event::GraphwarEvent>',
+                                'WeakCaller>::call::<gw2_rebuild::graphwar_audio_control::GraphwarAudioControl<')
+        sites['closures'] = []
+        for i in range(4):
+            suffix = '::AudioResources>>::subscribe_to_events::{closure#%d}' % i
+            entry, = [int(row.split()[0], 16) for row in names
+                      if ' t <gw2_rebuild::graphwar_audio_control::GraphwarAudioControl<' in row
+                      and row.endswith(suffix)]
+            sites['closures'].append(entry)
         for key, method in (('stream', 'get_stream'), ('volume', 'get_volume_db')):
             if any(row.endswith('AudioStreamPlayer>::' + method) for row in names):
                 sites[key] = address('AudioStreamPlayer>::' + method)
@@ -353,6 +395,15 @@ def check_trace(frames, *, end, **opts):
                        f'{len(pushes)} buffers at {min(pushes)}..{max(pushes)}, 9 paused frames')
 
 
+def check_callbacks(callbacks):
+    """Validate subscription order, direct method pointers and the observed Rc/RefCell transitions."""
+    order = [3] * 3 + [1] * 14 + [3, 3, 0, 0, 0, 2, 3]
+    assert [i for i, _ in callbacks] == order, callbacks
+    # Closure, WeakCaller, handler, return. Include the implicit weak reference.
+    for i, counts in callbacks:
+        assert counts == [[1, 6, 0], [1, 7, 0], [2, 7, -1], [1, 6, 0]], (i, counts)
+
+
 def unpack(rows):
     """Keep sample words in memory only. Every audio buffer belongs to the next pump record."""
     frames, words = [], []
@@ -407,7 +458,10 @@ def main():
                 states.append(check_ui(data))
                 print(case, name, states[-1][0])
                 if source:
-                    method, frames, samples = unpack(calls)
+                    callbacks = [c[1:] for c in calls if c[0] == 'callback']
+                    check_callbacks(callbacks)
+                    print(case, name, len(callbacks), 'direct weak callbacks with unchanged event pointers')
+                    method, frames, samples = unpack([c for c in calls if c[0] != 'callback'])
                     assert offset is None or offset == method
                     offset = method
                     start, report = check_trace(frames, diagnostics=bool(target and not args.player),

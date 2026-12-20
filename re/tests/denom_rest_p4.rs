@@ -71,7 +71,10 @@ fn level_data_matches_originals() {
         let level = manager.get_level_data(key).unwrap();
         assert_eq!(row["title"], level.title);
         assert_eq!(row["description_len"], level.description.len());
-        assert_eq!(row["description_crc32"], crc32(level.description.as_bytes()));
+        assert_eq!(
+            row["description_crc32"],
+            crc32(level.description.as_bytes())
+        );
         assert_eq!(row["turn_limit"], serde_json::json!(level.turn_limit));
         assert_eq!(row["mode_word"], level.modes.mode_word);
         let copy = key.to_owned();
@@ -128,7 +131,10 @@ fn server_port_once_only() {
 #[test]
 fn server_port_log_strings() {
     // 41 字节 = 0x482b00 mov w0,#0x29
-    assert_eq!(SERVER_THREAD_DIED, "Server thread died before reporting port.");
+    assert_eq!(
+        SERVER_THREAD_DIED,
+        "Server thread died before reporting port."
+    );
     assert_eq!(SERVER_THREAD_DIED.len(), 41);
     assert_eq!(SERVER_THREAD_DIED.len(), 0x29);
     assert_eq!(SERVER_BIND_FAILED_PREFIX, "Server failed to bind: ");
@@ -147,7 +153,12 @@ fn clear_defers_the_literal_method_name() {
 fn audio_real_names_match_the_aliases() {
     // 真名入口（0x4c46f4 / 0x4c488c）与旧名别名必须同语义
     let mut a = GraphwarAudioControl::default();
-    let pop = a.soldier_info_event();
+    use gw2_rebuild::graphwar_event::{EntityRemovedEvent, GraphwarEvent, SoldierInfoEvent};
+    a.soldier_info_event(&GraphwarEvent::SoldierInfo(SoldierInfoEvent {
+        soldier_id: 111,
+        player_id: 110,
+    }));
+    let pop = a.queue[0];
     assert_eq!(pop.slot, SoundSlot::Pop);
     assert_eq!(pop.value, 0);
     assert_eq!(SoundSlot::Pop.volume_db(), 0.0);
@@ -158,10 +169,51 @@ fn audio_real_names_match_the_aliases() {
     assert_eq!(pop2.slot, pop.slot, "别名与真名同槽");
 
     let mut c = GraphwarAudioControl::default();
-    let unpop = c.entity_removed_event();
+    c.entity_removed_event(&GraphwarEvent::EntityRemoved(EntityRemovedEvent {
+        entity_id: 111,
+    }));
+    let unpop = c.queue[0];
     assert_eq!(unpop.slot, SoundSlot::Unpop);
     assert_eq!(unpop.value, 0);
     assert_eq!(SoundSlot::Unpop.volume_db(), -5.0);
     let mut d = GraphwarAudioControl::default();
     assert_eq!(d.on_entity_removed().slot, unpop.slot);
+}
+
+#[test]
+fn audio_callbacks_distinguish_checked_events_from_notifications() {
+    use gw2_rebuild::graphwar_effect_manager::EffectType;
+    use gw2_rebuild::graphwar_event::{EffectInfoEvent, GameStateInfoEvent, GraphwarEvent};
+    use gw2_rebuild::graphwar_game_state_manager::GraphwarGameState;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    // Linux audio_control_oracle.py::check_callbacks routes the same two mismatches.
+    let state = GraphwarEvent::GameStateInfo(GameStateInfoEvent {
+        game_state: GraphwarGameState::Connecting,
+    });
+    let effect = GraphwarEvent::EffectInfo(EffectInfoEvent {
+        effect_id: 0,
+        effect_type: EffectType::Explosion,
+        start_tick: 0,
+        pos_x: 0.0,
+        pos_y: 0.0,
+    });
+    let mut audio = GraphwarAudioControl::default();
+    audio.soldier_info_event(&state);
+    audio.entity_removed_event(&state);
+    let queued = audio.queue.clone();
+    assert_eq!(queued.len(), 2);
+    assert_eq!(queued[0].slot, SoundSlot::Pop);
+    assert_eq!(queued[1].slot, SoundSlot::Unpop);
+    assert!(queued.iter().all(|s| s.value == 0 && !s.started));
+    assert!(catch_unwind(AssertUnwindSafe(|| audio.effect_info_event(&state))).is_err());
+    assert!(catch_unwind(AssertUnwindSafe(|| audio.game_state_event(&effect))).is_err());
+    assert_eq!(audio.queue, queued);
+
+    audio.game_state_event(&state);
+    assert_eq!(audio.queue, queued);
+    audio.game_state_event(&GraphwarEvent::GameStateInfo(GameStateInfoEvent {
+        game_state: GraphwarGameState::Setup,
+    }));
+    assert!(audio.queue.is_empty());
 }

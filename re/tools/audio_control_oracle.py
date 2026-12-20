@@ -312,6 +312,75 @@ def install_icons(a):
     a.hook(0x3ec6f0, icon)
 
 
+def check_callbacks():
+    """Follow the registered callables through WeakCaller and inject a mismatched event."""
+    a = Audio()
+    handlers = {
+        0x4bf400: (0x4bf090, 44),
+        0x4bf420: (0x4bf340, 15),
+        0x4bf460: (0x4bf480, 14),
+        0x4bf440: (0x4bef20, 30),
+    }
+    assert [int(r[2], 16) for r in a.callbacks] == list(handlers)
+    events, seen = [], []
+    obj = a.scene - 24
+
+    def visit(uc, pc):
+        target, arg = uc.reg_read(DI), uc.reg_read(SI)
+        if pc in handlers:
+            callback, tag = handlers[pc]
+            assert a.rq(target) == obj
+            assert a.rq(arg) == (1 << 63) + tag
+            assert a.rq(obj) == 1 and a.rq(obj+8) == 6 and a.rq(obj+16) == 0
+            assert not events
+            events.append((callback, arg))
+        elif pc == 0x3d1df0:
+            assert target == obj and events == [(arg, uc.reg_read(DX))]
+            assert a.rq(obj) == 1 and a.rq(obj+8) == 7 and a.rq(obj+16) == 0
+            events.append((arg, uc.reg_read(DX)))
+        else:
+            assert target == a.scene and events == [(pc, arg)] * 2
+            assert a.rq(obj) == 2 and a.rq(obj+8) == 7 and a.rq(obj+16) == (1 << 64) - 1
+            events.clear()
+            seen.append(pc)
+
+    for entry, (callback, _) in handlers.items():
+        a.trace(entry, visit)
+        a.trace(callback, visit)
+    a.trace(0x3d1df0, visit)
+    a.send([frame('GameStateInfo', game_state='Setup'), soldier(SID), effect(0, 90),
+            frame('EntityRemoved', entity_id=SID)])
+    assert seen == [0x4bef20, 0x4bf340, 0x4bf090, 0x4bf480] and not events, seen
+    assert a.rq(obj) == 1 and a.rq(obj+8) == 6 and a.rq(obj+16) == 0
+
+    class Reject(Exception):
+        pass
+
+    for _, (callback, tag) in handlers.items():
+        b = Audio()
+        arg = b.alloc(256)
+        b.wr(arg, bytes(256))
+        b.wq(arg, (1 << 63) + (30 if tag != 30 else 44))
+
+        def fail(uc):
+            assert b.rd(uc.reg_read(DI), uc.reg_read(SI)) == b'explicit panic'
+            raise Reject(hex(uc.reg_read(DX)))
+
+        b.hook(b.rq(0x9ba608), fail)
+        if tag in (44, 30):
+            try:
+                b.invoke(callback, b.scene, arg)
+            except Reject as err:
+                assert str(err) == {44: '0x95ea08', 30: '0x95e9f0'}[tag], err
+            else:
+                raise AssertionError(hex(callback))
+        else:
+            b.invoke(callback, b.scene, arg)
+            assert b.snapshot()['queue'] == [[1000, 0, 0]]
+            assert ['stream', 1000, {15: 0xb0, 14: 0xc0}[tag]] in b.actions
+    print('4 callback addresses and event identities, 4 mismatched dispatches verified')
+
+
 def check_tick_source():
     # In frida_audio_map.js the clock is cached on entry to TickHandler.tick.
     # Replay those four activation times with synthetic paths. Read both the
@@ -446,6 +515,7 @@ def rows(factory=Audio):
 
 if __name__ == '__main__':
     write = fixture_mode(__doc__)
+    check_callbacks()
     check_tick_source()
     check_buffer_access()
     samples = list(rows())

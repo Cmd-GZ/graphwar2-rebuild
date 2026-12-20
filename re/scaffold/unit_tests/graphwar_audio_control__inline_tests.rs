@@ -36,10 +36,10 @@
     #[test]
     fn effect_info_event_uses_the_four_arm_jump_table() {
         let mut a = GraphwarAudioControl::default();
-        assert_eq!(a.effect_info_event(0, 7).slot.offset(), 0x80);
-        assert_eq!(a.effect_info_event(1, 8).slot.offset(), 0x90);
-        assert_eq!(a.effect_info_event(2, 9).slot.offset(), 0xa0);
-        assert_eq!(a.effect_info_event(3, 10).slot.offset(), 0xa0);
+        assert_eq!(a.on_effect_info(0, 7).slot.offset(), 0x80);
+        assert_eq!(a.on_effect_info(1, 8).slot.offset(), 0x90);
+        assert_eq!(a.on_effect_info(2, 9).slot.offset(), 0xa0);
+        assert_eq!(a.on_effect_info(3, 10).slot.offset(), 0xa0);
         assert_eq!(a.pending(), 4);
         // 值字段原样带入（`0x4bf192 mov r9d,[r14+0x1c]`）。
         assert_eq!(a.queue[0].value, 7);
@@ -54,14 +54,14 @@
     #[test]
     fn game_state_event_clears_only_on_state_one() {
         let mut a = GraphwarAudioControl::default();
-        a.effect_info_event(0, 1);
-        a.effect_info_event(2, 2);
-        assert_eq!(a.game_state_event(0), 0, "state 0 不动队列");
+        a.on_effect_info(0, 1);
+        a.on_effect_info(2, 2);
+        assert_eq!(a.on_game_state_info(0), 0, "state 0 不动队列");
         assert_eq!(a.pending(), 2);
-        assert_eq!(a.game_state_event(2), 0, "state 2 也不动");
+        assert_eq!(a.on_game_state_info(2), 0, "state 2 也不动");
         assert_eq!(a.pending(), 2);
         assert_eq!(
-            a.game_state_event(GAME_STATE_CLEAR),
+            a.on_game_state_info(GAME_STATE_CLEAR),
             2,
             "state 1 清空并返回条数"
         );
