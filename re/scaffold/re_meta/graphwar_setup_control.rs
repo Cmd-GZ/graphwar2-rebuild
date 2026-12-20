@@ -37,9 +37,11 @@ pub const FN_ENABLE_PLAY_CHAT_BUTTON_ARM64_SIZE: u32 = 76;
 pub const FN_ON_VISIBILITY_CHANGE_ARM64: u64 = 0x4c_91e4;
 pub const FN_ON_VISIBILITY_CHANGE_ARM64_SIZE: u32 = 140;
 
-pub const FN_SETUP_INNER_INIT: u64 = 0x4b_d030;
-pub const FN_SETUP_INNER_INIT_V2: u64 = 0x4b_d280;
-pub const FN_SETUP_REGISTER_CONSTANTS_CANDIDATE: u64 = 0x4b_ce80;
+pub const FN_SETUP_TRAIT_IMPL: u64 = 0x4b_d030;
+pub const FN_SETUP_INHERENT_IMPL: u64 = 0x4b_d280;
+pub const FN_SETUP_CALLBACK_WRITER: u64 = 0x4b_ce80;
+pub const FN_SETUP_REGISTER_CONSTANTS: u64 = 0x4b_8a50;
+pub const MSG_UPCAST_FAILED: &str = "Upcast failed. This is a bug; please report it.";
 pub const FN_SETUP_LOCK_ONCE: u64 = 0x4d_88b0;
 
 pub const F3_ANCHORS: &[(u64, u64, u64, u32, &str, Evidence)] = &[
@@ -48,9 +50,9 @@ pub const F3_ANCHORS: &[(u64, u64, u64, u32, &str, Evidence)] = &[
     (0x4c_2b90, 0x4c_2b90, 0x4c_2ee2, 0x352, "GraphwarSetupControl::is_leader_local", Evidence::Observed),
     (0x4c_2ef0, 0x4c_2ef0, 0x4c_44a3, 0x15b3, "GraphwarSetupControl::update_soldiers", Evidence::Observed),
     (0x4c_4c20, 0x4c_4c20, 0x4c_5b43, 0xf23, "GraphwarSetupControl::connect_entry_buttons", Evidence::Observed),
-    (0x4b_d030, 0x4b_d030, 0x4b_d27f, 0x24f, "_::__init::__inner_init", Evidence::Observed),
-    (0x4b_d280, 0x4b_d280, 0x4b_d426, 0x1a6, "_::__init::__inner_init (实例 #2)", Evidence::Inferred),
-    (0x4b_ce80, 0x4b_ce80, 0x4b_d028, 0x1a8, "__register_constants（候选，未定）", Evidence::Unknown),
+    (0x4b_d030, 0x4b_d030, 0x4b_d27f, 0x24f, "_::__init::__inner_init (ITraitImpl)", Evidence::Observed),
+    (0x4b_d280, 0x4b_d280, 0x4b_d426, 0x1a6, "_::__init::__inner_init (InherentImpl)", Evidence::Observed),
+    (0x4b_ce80, 0x4b_ce80, 0x4b_d028, 0x1a8, "_::__init::__inner_init (callback writer)", Evidence::Observed),
     (0x4d_88b0, 0x4d_88b0, 0x4d_8957, 0xa7, "GraphwarSetupControl::ready::{closure#4} FnOnce", Evidence::Observed),
 ];
 
@@ -93,6 +95,6 @@ pub const INNER_INIT_SEQUENCE: &[(u64, u64, &str)] = &[
 
 pub const INNER_INIT_V1_PTRS: (u64, u64) = (0x40_d3a0, 0x41_5560);
 pub const INNER_INIT_V2_PTRS: (u64, u64) = (0x40_dac0, 0x40_e6c0);
-pub const REGISTER_CONSTANTS_PTRS: (u64, u64) = (0x4d_98d0, 0x4d_9820);
+pub const SETUP_CALLBACKS: (u64, u64) = (0x4d_98d0, 0x4d_9820);
 pub const LOCK_BUTTON_CLIENT_QUEUE_OFFSET: u64 = 0x1f8;
 pub const FN_REQUEST_LOCK_CHANGE: u64 = 0x51_7490;

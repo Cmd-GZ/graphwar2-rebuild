@@ -1,32 +1,44 @@
 #!/usr/bin/env python3
-"""Replay sender attribution and title changes in both Godot clients."""
+"""Check sender attribution, room titles and player rows in both Godot clients."""
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
 
 from godot_pair import ROOT, REPO_ROOT, isolated_home, pair
 from input_room_live import compare
 
-SCRIPT = REPO_ROOT / 'client/tools/setup_messages_check.gd'
-TRACE = ROOT / 'fixtures/setup_messages_truth.jsonl'
 TITLES = ROOT / 'fixtures/setup_titles.json'
 
 
-def observe(work, program, original):
-    home = work / ('reference' if original else 'client')
+def run(work, program, side, case, key, steps):
+    home = work / f'{side}-{case}'
+    script = REPO_ROOT / f'client/tools/setup_{case}_check.gd'
+    trace = ROOT / f'fixtures/setup_{case}_truth.jsonl'
+    env = isolated_home(home)
+    env[key] = str(trace)
     proc = subprocess.run(
         [*program, '--headless', '--max-fps', '120', '--quit-after', '3000',
-         '--script', SCRIPT, '--', '--broker-address=127.0.0.1:9', '--crash-report-address=127.0.0.1:9'],
+         '--script', script, '--', '--broker-address=127.0.0.1:9', '--crash-report-address=127.0.0.1:9'],
         cwd=work, timeout=35, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8',
-        env=dict(isolated_home(home), GW2_SETUP_TRACE=str(TRACE)))
-    if (proc.returncode or '0 failed, 21 steps' not in proc.stdout or
+        env=env)
+    result = re.findall(rf'^SETUP_{case.upper()} ([1-9]\d*) passed, 0 failed, {steps} steps$',
+                        proc.stdout, re.MULTILINE)
+    if (proc.returncode or len(result) != 1 or
             any(s in proc.stdout for s in ('ERROR:', 'panicked at'))):
-        raise ValueError(f'Room trace failed, original={original}\n{proc.stdout[-2400:]}')
-    rows, = [json.loads(s[7:]) for s in proc.stdout.splitlines() if s.startswith('TITLES ')]
+        raise ValueError(f'Room {case} failed, {side}\n{proc.stdout[-2400:]}')
+    print(f'{side}: {steps} {case} steps, {result[0]} checks')
+    return proc.stdout
+
+
+def observe(work, program, side):
+    run(work, program, side, 'rows', 'GW2_SETUP_ROWS', 60)
+    output = run(work, program, side, 'messages', 'GW2_SETUP_TRACE', 21)
+    rows, = [json.loads(s[7:]) for s in output.splitlines() if s.startswith('TITLES ')]
     if [row[0] for row in rows] != list(range(9)):
         raise ValueError('Missing title observations')
-    print(f'{"reference" if original else "rebuild"}: 21 sender and leader frames, {len(rows)} titles')
+    print(f'{side}: {len(rows)} titles')
     return json.dumps(rows, ensure_ascii=False, indent=2) + '\n'
 
 
@@ -38,9 +50,9 @@ if __name__ == '__main__':
     parser.add_argument('--client', type=Path, default=REPO_ROOT / 'client')
     args = parser.parse_args()
     with pair(args.client) as (work, original, client):
-        truth = observe(work, original, True)
+        truth = observe(work, original, 'reference')
         if args.write:
             TITLES.write_text(truth)
         else:
             compare(truth, TITLES.read_text(), 'fixture')
-        compare(truth, observe(work, client, False), 'rebuild')
+        compare(truth, observe(work, client, 'rebuild'), 'rebuild')

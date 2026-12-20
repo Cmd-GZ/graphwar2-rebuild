@@ -293,7 +293,6 @@ struct RealClientSceneHost {
     chat_line_edit_clears: usize,
     game_ip_text: String,
     local_ip_canary: Option<String>,
-    known_ranks: Vec<u32>,
 }
 
 impl RealClientSceneHost {
@@ -328,7 +327,6 @@ impl RealClientSceneHost {
             chat_line_edit_clears: 0,
             game_ip_text: String::new(),
             local_ip_canary: None,
-            known_ranks: (0..=20).collect(),
         }
     }
 
@@ -506,9 +504,9 @@ impl SetupControlHost for RealClientSceneHost {
     }
 
     fn rank_texture_path(&self, rank: u32) -> Option<String> {
-        self.known_ranks
-            .contains(&rank)
-            .then(|| format!("res://ranks/rank_{rank}.svg"))
+        gw2_rebuild::graphwar_texture_loader::RANKS
+            .get(rank as usize)
+            .map(|name| format!("res://ranks/{name}.svg"))
     }
 
     fn player_graphics(&self, player_id: u32) -> PlayerGraphicsNames {

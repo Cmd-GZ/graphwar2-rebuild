@@ -1377,10 +1377,11 @@ func _test_game_setup() -> void:
 		% [int(snap0.get("rank_requests_sent", 0)), int(snap0.get("local_rank", -1))])
 	var t1_container := screen.find_child("Team1Container", true, false)
 	var human_rank_rect: TextureRect = t1_container.find_child("RankIcon", true, false) as TextureRect if t1_container != null else null
-	_expect(human_rank_rect != null
-		and String(human_rank_rect.get_meta("rank_texture_path", "")).begins_with("res://ranks/rank_"),
-		"人类玩家行 RankIcon 绑定真实段位贴图（%s）"
-		% (String(human_rank_rect.get_meta("rank_texture_path", "")) if human_rank_rect != null else "<null>"))
+	var human_rank := human_rank_rect.texture if human_rank_rect != null else null
+	_expect(human_rank != null
+		and human_rank.resource_path.get_file().get_basename() == "rank_%d" % int(snap0.get("local_rank", -1)),
+		"人类玩家行 RankIcon 与收到的段位一致（%s）"
+		% (human_rank.resource_path if human_rank != null else "<null>"))
 
 	# 验证 user://local_ip.config 崩溃金丝雀与 GameIpLabel
 	var canary_file := FileAccess.open("user://local_ip.config", FileAccess.READ)
@@ -1540,10 +1541,10 @@ func _test_game_setup() -> void:
 	_expect(players_bot.size() == 2, "加 Bot 后玩家表 2 人（实际 %d）" % players_bot.size())
 	var t2_container := screen.find_child("Team2Container", true, false)
 	var bot_rank_rect: TextureRect = t2_container.find_child("RankIcon", true, false) as TextureRect if t2_container != null else null
-	_expect(bot_rank_rect != null
-		and String(bot_rank_rect.get_meta("rank_texture_path", "")) == "res://hats//no_hat.svg",
-		"Bot 行无段位，RankIcon 回退 res://hats//no_hat.svg（实际 %s）"
-		% (String(bot_rank_rect.get_meta("rank_texture_path", "")) if bot_rank_rect != null else "<null>"))
+	var bot_rank := bot_rank_rect.texture if bot_rank_rect != null else null
+	_expect(bot_rank != null and bot_rank.resource_path.get_file().get_basename() == "no_hat",
+		"Bot 行无段位，RankIcon 使用空白贴图（实际 %s）"
+		% (bot_rank.resource_path if bot_rank != null else "<null>"))
 	_expect(not bot_popup.visible, "加完 Bot 关掉 AddBotPopUp")
 	var has_t1 := false
 	var has_t2 := false

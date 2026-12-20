@@ -29,7 +29,8 @@ class Setup(Subscriptions):
         self.nodes = {}
         self.signals = []
         self.draw = []
-        self.loader = self.rc(0x280)
+        # Include both standalone textures following the rank and chat tables.
+        self.loader = self.rc(0x2a0)
         self.wq(self.root + 0x16a0, self.loader)
         self.textures()
         for addr in (0x4066c0, 0x406840, 0x4068f0, 0x407100, 0x4071d0,

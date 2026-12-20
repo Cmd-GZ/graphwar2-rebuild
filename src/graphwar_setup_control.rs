@@ -478,205 +478,6 @@ pub const fn play_chat_button_disabled(enabled: bool) -> bool {
 /// Deferred method name invoked by `on_visibility_change`.
 pub const DEFERRED_FORCE_TITLE_UPDATE: &str = "force_title_update";
 
-/// Panic message emitted when a GDExtension `upcast_ref` check fails.
-pub const MSG_UPCAST_FAILED: &str = "Upcast failed. This is a bug; please report it.";
-
-/// Standard panic message emitted on `Option::unwrap()` of `None`.
-pub const MSG_OPTION_UNWRAP: &str = "called `Option::unwrap()` on a `None` value";
-
-/// Panic message emitted on a conflicting `RefCell::borrow_mut`.
-pub const MSG_ALREADY_MUTABLY_BORROWED: &str = "already mutably borrowed";
-
-/// Abstract two-word `Gd<T>` handle (`obj` pointer paired with cached `rtti`) for headless seam tests.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct GdHandle {
-    /// Engine object pointer.
-    pub obj: usize,
-    /// Cached RTTI pointer.
-    pub rtti: usize,
-}
-
-impl GdHandle {
-    /// Null object handle.
-    pub const NULL: GdHandle = GdHandle { obj: 0, rtti: 0 };
-
-    pub const fn new(obj: usize, rtti: usize) -> GdHandle {
-        GdHandle { obj, rtti }
-    }
-
-    pub const fn is_null(&self) -> bool {
-        self.obj == 0
-    }
-}
-
-/// Opaque three-word value returned by manager lookup seams.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct OpaqueValue {
-    pub a: usize,
-    pub b: usize,
-    pub c: usize,
-}
-
-/// Named handle representing a module retrieved from `GraphwarModuleContainer`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ModuleSlot(pub &'static str);
-
-/// Abstract Godot engine operations invoked by [`SetupControlIntent`] row helpers.
-pub trait SetupEngine {
-    fn gd_clone(&mut self, src: GdHandle) -> Option<GdHandle>;
-
-    fn upcast_ref(&mut self, src: GdHandle) -> Option<GdHandle>;
-
-    fn get_node_by_name(&mut self, base: GdHandle, name: &str) -> Option<GdHandle>;
-
-    fn to_godot(&mut self, src: GdHandle) -> Option<GdHandle>;
-
-    fn set_texture(&mut self, icon: GdHandle, tex: GdHandle);
-
-    fn gd_touch(&mut self, src: GdHandle);
-}
-
-/// Abstract module-container lookups invoked by [`SetupControlIntent`] row helpers.
-pub trait SetupModules {
-    fn name_manager(&mut self) -> Option<ModuleSlot>;
-    fn rank_manager(&mut self) -> Option<ModuleSlot>;
-    fn soldier_manager(&mut self) -> Option<ModuleSlot>;
-    fn team_manager(&mut self) -> Option<ModuleSlot>;
-    fn graphics_manager(&mut self) -> Option<ModuleSlot>;
-
-    fn name_row(&mut self, mgr: ModuleSlot, index: i32) -> Option<OpaqueValue>;
-
-    fn rank_row(&mut self, mgr: ModuleSlot, rank_id: u32) -> Option<OpaqueValue>;
-
-    fn get_team(&mut self, mgr: ModuleSlot, team_id: u32) -> Option<ModuleSlot>;
-
-    fn soldier_slots(&mut self, mgr: ModuleSlot, team: ModuleSlot) -> Vec<bool>;
-
-    fn apply_name_row(&mut self, label: GdHandle, row: OpaqueValue);
-}
-
-/// Child icon lookup order inside each slot of `SoldierIconContainer`.
-pub const SOLDIER_ICON_ORDER: [&str; 4] = ["SkinIcon", "FaceIcon", "HatIcon", "EmptyIcon"];
-
-/// Headless seam model for associated row-update functions on `GraphwarSetupControl`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SetupControlIntent;
-
-/// Number of texture update stages executed on `RankIcon` in the seam model.
-pub const RANK_ICON_LAYERS: usize = 3;
-
-/// Button node names wired on each player entry row in registration order.
-pub const ENTRY_BUTTONS: [&str; 4] = [
-    "ChangeTeamButton",
-    "RemovePlayerButton",
-    "AddSoldierButton",
-    "RemoveSoldierButton",
-];
-
-impl SetupControlIntent {
-    /// Looks up `PlayerNameLabel` on `label` and applies the player's name entry if present.
-    pub fn update_name<E: SetupEngine + ?Sized, M: SetupModules + ?Sized>(
-        engine: &mut E,
-        modules: &mut M,
-        index: i32,
-        label: GdHandle,
-    ) {
-        let names = modules.name_manager().expect(MSG_OPTION_UNWRAP);
-        let mut owned = label;
-        if !label.is_null() && label.rtti != 0 {
-            owned = engine.gd_clone(label).expect(MSG_OPTION_UNWRAP);
-        }
-        let up = engine.upcast_ref(owned).expect(MSG_UPCAST_FAILED);
-        let node = engine
-            .get_node_by_name(up, "PlayerNameLabel")
-            .expect(MSG_OPTION_UNWRAP);
-        if let Some(row) = modules.name_row(names, index) {
-            engine.gd_touch(node);
-            modules.apply_name_row(node, row);
-        }
-    }
-
-    /// Looks up `RankIcon` on `node` and updates its rank texture layers.
-    pub fn update_rank<E: SetupEngine + ?Sized, M: SetupModules + ?Sized>(
-        engine: &mut E,
-        modules: &mut M,
-        rank_id: u32,
-        node: GdHandle,
-    ) {
-        let ranks = modules.rank_manager().expect(MSG_OPTION_UNWRAP);
-        let mut owned = node;
-        if !node.is_null() && node.rtti != 0 {
-            owned = engine.gd_clone(node).expect(MSG_OPTION_UNWRAP);
-        }
-        let up = engine.upcast_ref(owned).expect(MSG_UPCAST_FAILED);
-        let icon = engine
-            .get_node_by_name(up, "RankIcon")
-            .expect(MSG_OPTION_UNWRAP);
-        let _ = modules.rank_row(ranks, rank_id);
-        for _layer in 0..RANK_ICON_LAYERS {
-            let tex = engine.upcast_ref(icon).expect(MSG_UPCAST_FAILED);
-            engine.gd_touch(tex);
-            let gd = engine.to_godot(tex).expect(MSG_OPTION_UNWRAP);
-            engine.set_texture(icon, gd);
-        }
-    }
-
-    /// Looks up `SoldierIconContainer` on `node` and refreshes its four layered icon nodes.
-    pub fn update_soldiers<E: SetupEngine + ?Sized, M: SetupModules + ?Sized>(
-        engine: &mut E,
-        modules: &mut M,
-        team_id: u32,
-        node: GdHandle,
-    ) {
-        let soldiers = modules.soldier_manager().expect(MSG_OPTION_UNWRAP);
-        let teams = modules.team_manager().expect(MSG_OPTION_UNWRAP);
-        let _graphics = modules.graphics_manager().expect(MSG_OPTION_UNWRAP);
-        let team = modules.get_team(teams, team_id).expect(MSG_OPTION_UNWRAP);
-        let mut owned = node;
-        if !node.is_null() && node.rtti != 0 {
-            owned = engine.gd_clone(node).expect(MSG_OPTION_UNWRAP);
-        }
-        let up = engine.upcast_ref(owned).expect(MSG_UPCAST_FAILED);
-        let container = engine
-            .get_node_by_name(up, "SoldierIconContainer")
-            .expect(MSG_OPTION_UNWRAP);
-        let _occupied = modules.soldier_slots(soldiers, team);
-        for name in SOLDIER_ICON_ORDER {
-            let icon = engine
-                .get_node_by_name(container, name)
-                .expect(MSG_OPTION_UNWRAP);
-            let tex = engine.upcast_ref(icon).expect(MSG_UPCAST_FAILED);
-            engine.gd_touch(tex);
-            let gd = engine.to_godot(tex).expect(MSG_OPTION_UNWRAP);
-            engine.set_texture(icon, gd);
-        }
-    }
-}
-
-impl SetupControlIntent {
-    /// Models GDExtension trait registration storage initialization.
-    pub fn init(registration: &mut dyn SetupEngine, init_a: u64, init_b: u64) {
-        let slot = GdHandle::new(init_a as usize, init_b as usize);
-        registration.gd_touch(slot);
-    }
-}
-
-/// Models one-time GDExtension callback-table registration guarded by `done`.
-pub fn register_constants_candidate(
-    engine: &mut dyn SetupEngine,
-    done: &mut bool,
-    ptr_a: u64,
-    ptr_b: u64,
-) {
-    if *done {
-        return;
-    }
-    engine.gd_touch(GdHandle::new(ptr_a as usize, 0x9c_0e88));
-    engine.gd_touch(GdHandle::new(ptr_b as usize, 0x9c_0ea0));
-    *done = true;
-    engine.gd_touch(GdHandle::new(0x9c_0e80, 0x9c_0e84));
-}
-
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_setup_control__time_mode_convergence_tests.rs"]
 mod time_mode_convergence_tests;
@@ -938,26 +739,26 @@ pub fn chat_font_size_for_width(width: f32) -> i32 {
     (width / CHAT_FONT_SIZE_DIVISOR) as i32
 }
 
-/// Computes per-slot soldier icon visibility across `slot_count` slots.
-///
-/// `Team::One` right-aligns occupied slots (`counter = soldier_count - 4`, step `+1`);
-/// `Team::Two` (or `None`) left-aligns occupied slots (`counter = soldier_count`, step `-1`).
-/// Each slot displays `SkinIcon`/`FaceIcon`/`HatIcon` when `counter > 0` and `EmptyIcon` otherwise.
+/// Team one fills from the right edge of a five-slot row, team two from the left.
+fn soldier_slots(team: Option<Team>, soldier_count: usize) -> impl Iterator<Item = bool> {
+    let is_team1 = matches!(team, Some(Team::One));
+    let n = soldier_count as i32;
+    let mut counter = if is_team1 { n.wrapping_sub(4) } else { n };
+    let step: i32 = if is_team1 { 1 } else { -1 };
+    std::iter::repeat_with(move || {
+        let visible = counter > 0;
+        counter = counter.saturating_add(step);
+        visible
+    })
+}
+
+#[cfg(not(feature = "player-build"))]
 pub fn soldier_slot_visibility(
     team: Option<Team>,
     soldier_count: usize,
     slot_count: usize,
 ) -> Vec<bool> {
-    let is_team1 = matches!(team, Some(Team::One));
-    let n = soldier_count as i32;
-    let mut counter = if is_team1 { n.wrapping_sub(4) } else { n };
-    let step: i32 = if is_team1 { 1 } else { -1 };
-    let mut out = Vec::with_capacity(slot_count);
-    for _ in 0..slot_count {
-        out.push(counter > 0);
-        counter = counter.saturating_add(step);
-    }
-    out
+    soldier_slots(team, soldier_count).take(slot_count).collect()
 }
 
 #[cfg(not(feature = "gdext-bindings"))]
@@ -1409,12 +1210,12 @@ impl SetupControlCore {
         let actual_team = host.player_team(player_id);
         let soldier_count = host.player_soldier_count(player_id);
         let slot_count = host.entry_soldier_slot_count(team, player_id);
-        let visibility = soldier_slot_visibility(actual_team, soldier_count, slot_count);
+        let visibility = soldier_slots(actual_team, soldier_count).take(slot_count);
         let gfx = host.player_graphics(player_id);
         let skin_tex = gfx.skin.as_deref().and_then(|s| host.skin_texture_path(s));
         let face_tex = gfx.face.as_deref().and_then(|f| host.face_texture_path(f));
         let hat_tex = gfx.hat.as_deref().and_then(|h| host.hat_texture_path(h));
-        for (slot_index, visible) in visibility.into_iter().enumerate() {
+        for (slot_index, visible) in visibility.enumerate() {
             host.set_entry_soldier_slot(
                 team,
                 player_id,
@@ -1727,8 +1528,8 @@ use godot::builtin::{Color, GString};
 #[cfg(not(feature = "player-build"))]
 use godot::builtin::{VarArray, VarDictionary};
 use godot::classes::{
-    BaseButton, Button, CanvasItem, Control, HBoxContainer, Label, LineEdit, Node, PackedScene,
-    RichTextLabel, TextureRect, VBoxContainer,
+    BaseButton, Button, Control, HBoxContainer, Label, LineEdit, Node, PackedScene, RichTextLabel,
+    VBoxContainer,
 };
 use godot::prelude::*;
 
@@ -1822,17 +1623,6 @@ pub struct GraphwarSetupControl {
 /// Wrapper for a single chat message payload emitted to GDScript.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatMessage(pub String);
-
-fn find_typed<T>(root: &Gd<impl godot::obj::Inherits<Node>>, name: &str) -> Option<Gd<T>>
-where
-    T: godot::obj::Inherits<Node>,
-{
-    GraphwarNodes::get_node_by_name_rec::<T>(root.clone().upcast::<Node>(), name)
-}
-
-fn find_icon(root: &Gd<impl godot::obj::Inherits<Node>>, name: &str) -> Option<Gd<TextureRect>> {
-    find_typed::<Control>(root, name)?.try_cast().ok()
-}
 
 impl GraphwarSetupControl {
     /// Returns `true` when at least one of the 11 scene control handles has been bound.
@@ -2005,20 +1795,21 @@ impl GraphwarSetupControl {
         connected
     }
 
-    /// Updates `PlayerNameLabel` on `row` only when `GraphwarNameManager` has a name for `player_id`.
+    /// Missing names leave the label untouched. An empty name clears it.
     pub fn update_name(client: &GraphwarGameClient, player_id: u32, row: &Gd<Control>) {
-        let name = client
-            .get_module::<GraphwarNameManager>()
-            .borrow()
-            .get_name(player_id);
-        if let Some(name) = name {
-            if let Some(mut label) = find_typed::<Label>(row, "PlayerNameLabel") {
-                label.set_text(&GString::from(name.as_str()));
-            }
+        let names = client.get_module::<GraphwarNameManager>();
+        let mut label = GraphwarNodes::get_child_node_by_name::<Label>(
+            row.clone().upcast(),
+            "PlayerNameLabel",
+        )
+        .unwrap();
+        let names = names.borrow();
+        if let Some(name) = names.get_name(player_id) {
+            label.set_text(&GString::from(name.as_str()));
         }
     }
 
-    /// Updates `RankIcon` on `row`, falling back to the empty icon when `player_id` has no rank.
+    /// Missing ranks and ranks without a loaded icon share the empty texture.
     pub fn update_rank(
         client: &GraphwarGameClient,
         loader: &GodotTextureLoader,
@@ -2026,74 +1817,88 @@ impl GraphwarSetupControl {
         row: &Gd<Control>,
     ) {
         let ranks = client.get_module::<GraphwarRankManager>();
-        let rank = ranks.borrow().get_rank(player_id);
-        let texture_path = setup::resolve_rank_icon(rank, |r| {
-            loader
-                .get_rank_texture(r)
-                .map(|_| format!("res://ranks/rank_{r}.svg"))
-        });
-        if let Some(mut rank_rect) = find_icon(row, "RankIcon") {
-            if let Some(tex) = godot_host::resolve_setup_texture(loader, &texture_path) {
-                rank_rect.set_texture(&tex);
-            }
-            rank_rect.set_meta(
-                "rank_texture_path",
-                &GString::from(texture_path.as_str()).to_variant(),
-            );
+        let mut icon = GraphwarNodes::get_child_node_by_name::<Control>(
+            row.clone().upcast(),
+            "RankIcon",
+        )
+        .unwrap();
+        let ranks = ranks.borrow();
+        let texture = ranks
+            .get_rank(player_id)
+            .and_then(|rank| loader.get_rank_texture(rank))
+            .or_else(|| loader.get_empty_texture());
+        if let Some(texture) = texture {
+            icon.call("set_texture", &[texture.to_variant()]);
         }
     }
 
-    /// Refreshes soldier icon slot visibility and cosmetic layer textures on `row`.
+    /// Each slot keeps its previous textures until the new graphics are available.
     pub fn update_soldiers(
         client: &GraphwarGameClient,
         loader: &GodotTextureLoader,
         player_id: u32,
         row: &Gd<Control>,
     ) {
+        let soldiers = client.get_module::<SoldierTable>();
+        let soldiers = soldiers.borrow();
         let teams = client.get_module::<GraphwarTeamManager>();
-        let actual_team = teams.borrow().get_team(player_id).map(|t| match t {
+        let teams = teams.borrow();
+        let graphics = client.get_module::<GraphwarGraphicsManager>();
+        let graphics = graphics.borrow();
+        let team = teams.get_team(player_id).map(|team| match team {
             GraphwarTeam::Team1 => Team::One,
             GraphwarTeam::Team2 => Team::Two,
         });
-        let soldiers = client.get_module::<SoldierTable>();
-        let soldier_count = soldiers.borrow().get_soldiers_from_owner(player_id).len();
-        let Some(container) = find_typed::<Node>(row, "SoldierIconContainer") else {
-            return;
-        };
-        let slot_count = container.get_child_count().max(0) as usize;
-        let visibility = setup::soldier_slot_visibility(actual_team, soldier_count, slot_count);
-
-        let graphics = client.get_module::<GraphwarGraphicsManager>();
-        let gfx = graphics.borrow();
-        let skin_tex = gfx
-            .get_skin_graphics(player_id)
-            .and_then(|name| loader.get_skin_texture(name));
-        let face_tex = gfx
-            .get_face_graphics(player_id)
-            .and_then(|name| loader.get_face_texture(name));
-        let hat_tex = gfx
-            .get_hat_graphics(player_id)
-            .and_then(|name| loader.get_hat_texture(name));
-
-        for (slot_index, visible) in visibility.into_iter().enumerate() {
-            let Some(slot_node) = container.get_child(slot_index as i32) else {
-                continue;
-            };
-            for (icon, texture) in [
-                ("SkinIcon", skin_tex.as_ref()),
-                ("FaceIcon", face_tex.as_ref()),
-                ("HatIcon", hat_tex.as_ref()),
-            ] {
-                if let Some(mut rect) = find_icon(&slot_node, icon) {
-                    rect.upcast_mut::<CanvasItem>().set_visible(visible);
-                    if let Some(tex) = texture {
-                        rect.set_texture(tex);
-                    }
-                }
+        let count = soldiers.get_soldiers_from_owner(player_id).len();
+        let container = GraphwarNodes::get_child_node_by_name::<HBoxContainer>(
+            row.clone().upcast(),
+            "SoldierIconContainer",
+        )
+        .unwrap();
+        let slots = container.get_children();
+        for (slot, visible) in slots.iter_shared().zip(setup::soldier_slots(team, count)) {
+            let mut skin = GraphwarNodes::get_child_node_by_name::<Control>(
+                slot.clone(),
+                "SkinIcon",
+            )
+            .unwrap();
+            skin.set_visible(visible);
+            if let Some(texture) = graphics
+                .get_skin_graphics(player_id)
+                .and_then(|name| loader.get_skin_texture(name))
+            {
+                skin.call("set_texture", &[texture.to_variant()]);
             }
-            if let Some(mut empty_rect) = find_icon(&slot_node, "EmptyIcon") {
-                empty_rect.upcast_mut::<CanvasItem>().set_visible(!visible);
+
+            let mut face = GraphwarNodes::get_child_node_by_name::<Control>(
+                slot.clone(),
+                "FaceIcon",
+            )
+            .unwrap();
+            face.set_visible(visible);
+            if let Some(texture) = graphics
+                .get_face_graphics(player_id)
+                .and_then(|name| loader.get_face_texture(name))
+            {
+                face.call("set_texture", &[texture.to_variant()]);
             }
+
+            let mut hat = GraphwarNodes::get_child_node_by_name::<Control>(
+                slot.clone(),
+                "HatIcon",
+            )
+            .unwrap();
+            hat.set_visible(visible);
+            if let Some(texture) = graphics
+                .get_hat_graphics(player_id)
+                .and_then(|name| loader.get_hat_texture(name))
+            {
+                hat.call("set_texture", &[texture.to_variant()]);
+            }
+
+            GraphwarNodes::get_child_node_by_name::<Control>(slot, "EmptyIcon")
+                .unwrap()
+                .set_visible(!visible);
         }
     }
 
@@ -2350,61 +2155,46 @@ impl GraphwarSetupControl {
                     // 1. Prune stale rows across both teams before reading active players.
                     self.remove_old_players(client);
 
-                    // 2. Instantiate missing rows and refresh soldiers, names, and rank icons.
-                    let mut team1_container = GraphwarNodes::get_node_by_name::<VBoxContainer>(
-                        self_node.clone(),
-                        "Team1Container",
-                    );
-                    let mut team2_container = GraphwarNodes::get_node_by_name::<VBoxContainer>(
-                        self_node.clone(),
-                        "Team2Container",
-                    );
-                    let player_ids: Vec<u32> = {
+                    // 2. Retain both manager borrows until the last row has been updated.
+                    {
                         let players = client.get_module::<GraphwarPlayerManager>();
-                        let ids = players.borrow().players.keys().copied().collect();
-                        ids
-                    };
-                    let teams_mod = client.get_module::<GraphwarTeamManager>();
-                    let loader = texture_loader.borrow();
-                    for pid in player_ids {
-                        let team = teams_mod.borrow().get_team(pid);
-                        match team {
-                            Some(GraphwarTeam::Team1) => {
-                                if !self.team1_entries.contains_key(&pid) {
-                                    let Some(container) = team1_container.as_mut() else {
-                                        continue;
-                                    };
-                                    let row = self.team1_entry_scene.instantiate_as::<Control>();
-                                    container.add_child(&row);
-                                    self.team1_entries.insert(pid, row.clone());
-                                    self.connect_entry_buttons(backend, pid, &row);
-                                }
-                                if let Some(row) = self.team1_entries.get(&pid).cloned() {
-                                    Self::update_soldiers(client, &loader, pid, &row);
-                                    Self::update_name(client, pid, &row);
-                                    Self::update_rank(client, &loader, pid, &row);
-                                }
-                            }
-                            Some(GraphwarTeam::Team2) => {
-                                if !self.team2_entries.contains_key(&pid) {
-                                    let Some(container) = team2_container.as_mut() else {
-                                        continue;
-                                    };
-                                    let row = self.team2_entry_scene.instantiate_as::<Control>();
-                                    container.add_child(&row);
-                                    self.team2_entries.insert(pid, row.clone());
-                                    self.connect_entry_buttons(backend, pid, &row);
-                                }
-                                if let Some(row) = self.team2_entries.get(&pid).cloned() {
-                                    Self::update_soldiers(client, &loader, pid, &row);
-                                    Self::update_name(client, pid, &row);
-                                    Self::update_rank(client, &loader, pid, &row);
-                                }
-                            }
-                            None => {}
+                        let players = players.borrow();
+                        let teams = client.get_module::<GraphwarTeamManager>();
+                        let teams = teams.borrow();
+                        let loader = texture_loader.borrow();
+                        for &pid in players.players.keys() {
+                            let (entries, scene, parent) = match teams.get_team(pid) {
+                                Some(GraphwarTeam::Team1) => (
+                                    &mut self.team1_entries,
+                                    &self.team1_entry_scene,
+                                    "Team1Container",
+                                ),
+                                Some(GraphwarTeam::Team2) => (
+                                    &mut self.team2_entries,
+                                    &self.team2_entry_scene,
+                                    "Team2Container",
+                                ),
+                                None => continue,
+                            };
+                            let row = if let Some(row) = entries.get(&pid) {
+                                row.clone()
+                            } else {
+                                let mut container = GraphwarNodes::get_node_by_name::<VBoxContainer>(
+                                    self_node.clone(),
+                                    parent,
+                                )
+                                .unwrap();
+                                let row = scene.instantiate_as::<Control>();
+                                container.add_child(&row);
+                                entries.insert(pid, row.clone());
+                                self.connect_entry_buttons(backend, pid, &row);
+                                row
+                            };
+                            Self::update_soldiers(client, &loader, pid, &row);
+                            Self::update_name(client, pid, &row);
+                            Self::update_rank(client, &loader, pid, &row);
                         }
                     }
-                    drop(loader);
 
                     // 3. Apply leader button gating whenever leader ownership changes or a row was added.
                     let leader = GraphwarSetupControl::is_leader_local(client);

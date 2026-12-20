@@ -4,9 +4,9 @@
 use gw2_rebuild::{
     graphwar_event::GraphwarEvent,
     graphwar_game_client::live_runtime::LiveGameClient,
-    graphwar_setup_control::{soldier_slot_visibility, Team},
+    graphwar_setup_control::{resolve_rank_icon, soldier_slot_visibility, Team},
     graphwar_team_manager::GraphwarTeam,
-    graphwar_texture_loader::{FACES, HATS, SKINS},
+    graphwar_texture_loader::{GraphwarTextureLoader, FACES, HATS, SKINS},
 };
 use serde::Deserialize;
 
@@ -16,6 +16,7 @@ struct Row {
     team: u8,
     visible: Vec<bool>,
     name: Option<String>,
+    rank_icon: String,
     textures: [Option<String>; 3],
 }
 
@@ -28,6 +29,7 @@ struct Frame {
 #[test]
 fn delayed_player_fields_match_the_original_setup_pass() {
     let mut client = LiveGameClient::from_replay(Vec::new(), None, Default::default());
+    let loader = GraphwarTextureLoader::new();
     let trace = include_str!("../fixtures/setup_rows_truth.jsonl");
     for (i, text) in trace.lines().enumerate() {
         let mut frame: Frame = serde_json::from_str(text).unwrap();
@@ -56,6 +58,7 @@ fn delayed_player_fields_match_the_original_setup_pass() {
                 pid: p.player_id,
                 team: team.as_byte(),
                 name: p.name,
+                rank_icon: resolve_rank_icon(p.rank, |rank| loader.get_rank_texture(rank)),
                 visible: soldier_slot_visibility(Some(side), usize::from(p.soldiers), 5),
                 textures: [
                     p.skin.filter(|s| SKINS.contains(&s.as_str())),
@@ -67,5 +70,46 @@ fn delayed_player_fields_match_the_original_setup_pass() {
         frame.rows.sort_by_key(|r| r.pid);
         assert_eq!(rows, frame.rows, "frame {}", i + 1);
     }
-    assert_eq!(trace.lines().count(), 24);
+    assert_eq!(trace.lines().count(), 60);
+}
+
+#[test]
+fn each_setup_entry_template_has_the_original_required_children() {
+    let expected = [
+        ("PlayerNameLabel", "Label", 1),
+        ("RankIcon", "TextureRect", 1),
+        ("SoldierIconContainer", "HBoxContainer", 1),
+        ("SkinIcon", "TextureRect", 5),
+        ("FaceIcon", "TextureRect", 5),
+        ("HatIcon", "TextureRect", 5),
+        ("EmptyIcon", "TextureRect", 5),
+    ];
+    let setups = [
+        include_str!("../recovered-src/GameSetup.tscn"),
+        include_str!("../../client/scenes/screens/game_setup.tscn"),
+    ];
+    for (team, original, rebuilt) in [
+        (
+            "Team1",
+            include_str!("../recovered-src/team1_entry.tscn"),
+            include_str!("../../client/scenes/screens/team1_entry.tscn"),
+        ),
+        (
+            "Team2",
+            include_str!("../recovered-src/team2_entry.tscn"),
+            include_str!("../../client/scenes/screens/team2_entry.tscn"),
+        ),
+    ] {
+        for setup in setups {
+            assert!(setup.contains(&format!(
+                r#"[node name="{team}Container" type="VBoxContainer""#
+            )));
+        }
+        for (node, class, count) in expected {
+            let key = format!(r#"[node name="{node}" type="{class}""#);
+            for scene in [original, rebuilt] {
+                assert_eq!(scene.matches(&key).count(), count, "{team} {node}");
+            }
+        }
+    }
 }

@@ -2,16 +2,31 @@
 """Drive Linux setup rows from independently timed server messages.
 
 Run the original client and the visible row pass of 0x4d3180, including both
-maps, team changes, soldier counts and the name/graphics lookups. Substitute
-the scene, resource handles, row-button registration and unrelated rank
-refresh. Stop at the first leader query, outside the row loop.
+maps, team changes, soldier counts and the name, graphics and rank lookups.
+Substitute the scene, resource handles and row-button registration. Stop
+at the first leader query, outside the row loop.
 """
+import json
 import struct
 
 from unicorn import x86_const as x86
 
 from linux_oracle import ROOT, fixture_mode, jsonl
 from setup_control_oracle import Setup, DI, SI, DX, CX, R8
+
+
+# Static call sites in process, indexed by (team, newly created).
+ROW_CALLS = {
+    (0, True):  (0x4d3fb7, 0x4d3ff5, 0x4d3a67),
+    (1, True):  (0x4d421c, 0x4d425a, 0x4d42a0),
+    (0, False): (0x4d42d8, 0x4d431c, 0x4d4362),
+    (1, False): (0x4d439a, 0x4d43de, 0x4d4424),
+}
+RANK_WRITES = {0x4c2380: 'no_rank', 0x4c252a: 'no_texture', 0x4c265a: 'hit'}
+
+
+def call_site(probe, uc):
+    return probe.rq(uc.reg_read(x86.UC_X86_REG_RSP)) - 5  # call rel32
 
 
 class Rows(Setup):
@@ -24,8 +39,10 @@ class Rows(Setup):
         self.hook(0x4061a0, lambda _: 0)
         self.hook(0x3ec130, self.label)
         self.setup_icons()
+        self.setup_ranks()
         self.setup_rows()
         self.modules = self.rq(self.client + 64)
+        self.coverage = set()
 
     def label(self, uc):
         p, s = self.rq(uc.reg_read(DI)), uc.reg_read(SI)
@@ -70,7 +87,43 @@ class Rows(Setup):
     def apply(self, uc):
         prop = self.rd(uc.reg_read(DX), uc.reg_read(CX))
         assert prop == b'set_texture'
-        self.record["icons"].append([self.slot, self.nodes[self.rq(uc.reg_read(SI))], self.tex])
+        node = self.nodes[self.rq(uc.reg_read(SI))]
+        if node == 'RankIcon':
+            branch = RANK_WRITES[call_site(self, uc)]
+            assert 'rank_icon' not in self.record
+            assert (branch == 'hit') == (self.tex != self.empty_icon)
+            self.record['rank_icon'] = self.tex
+            self.coverage.add((*self.row_kind, branch))
+        else:
+            self.record["icons"].append([self.slot, node, self.tex])
+
+    def setup_ranks(self):
+        # Use the original loader's keys/paths and the ELF's u32 hash. Gd
+        # handles are distinct even when two source paths name the same file.
+        entries = (ROOT / 'fixtures/resource_truth.jsonl').read_text().splitlines()
+        textures = [json.loads(s) for s in entries]
+        ranks = {r['key']: r['path'] for r in textures if r.get('offset') == 0x1e0}
+        assert sorted(ranks) == list(range(22))
+        self.empty_icon, = [r['path'] for r in textures if r.get('offset') == 0x280]
+        base = self.loader + 24
+        self.tnames[201] = self.empty_icon
+        self.wr(base + 0x280, struct.pack('<2Q', 201, 2))
+        table = base + 0x1e0
+        self.wr(table + 32, struct.pack('<2Q', 12345, 67890))
+        key = self.alloc(4)
+        ctrl = self.alloc(32 * 24 + 48) + 32 * 24
+        group = bytearray([255] * 32)
+        for rank, path in ranks.items():
+            self.wr(key, struct.pack('<I', rank))
+            h = self.invoke_sparse(0x47dec0, table + 32, key)
+            i = h & 31
+            while group[i] != 255:
+                i = (i + 1) & 31
+            group[i] = h >> 57
+            self.wr(ctrl - 24 * (i + 1), struct.pack('<3Q', rank, 301 + rank, 2))
+            self.tnames[301 + rank] = path
+        self.wr(ctrl, group + group[:16])
+        self.wr(table, struct.pack('<4Q', ctrl, 31, 28 - len(ranks), len(ranks)))
 
     def texture_table(self, offset, names):
         p = self.loader + 24 + offset
@@ -100,19 +153,22 @@ class Rows(Setup):
             self.wr(self.scene + offset, struct.pack('<6Q', ctrl, 15, 14, 0, 12345, 67890))
         self.hook(self.rq(0x9bc168), lambda uc: 1)
         self.hook(0x3aafa0, self.container)
-        for p in (0x406df0, 0x406b00, self.rq(0x9bb260), 0x4c2140):
+        for p in (0x406df0, 0x406b00, self.rq(0x9bb260)):
             self.hook(p, lambda uc: 0)
         self.hook(0x40ca50, self.instantiate)
         self.hook(0x4c4c20, self.connect_row)
         self.hook(self.rq(0x9bad70), self.release_row)
         self.trace(0x4c2ef0, self.scope)
         self.trace(0x4c1e40, self.scope)
+        self.trace(0x4c2140, self.scope)
         self.trace(0x4d449d, self.done)
         self.rows = {}
 
     def container(self, uc):
         name = self.rd(uc.reg_read(CX), uc.reg_read(R8))
         self.team = [b'Team1Container', b'Team2Container'].index(name)
+        assert call_site(self, uc) == (0x4d3dff, 0x4d4064)[self.team]
+        self.containers.append(self.team)
         self.lookup(uc)
 
     def instantiate(self, uc):
@@ -134,10 +190,16 @@ class Rows(Setup):
         assert uc.reg_read(DI) == pid and uc.reg_read(CX) == self.modules
         if pc == 0x4c2ef0:
             assert uc.reg_read(R8) == self.loader + 24
+            self.row_kind = (team, ['add', team, pid] in self.changes)
+            self.calls_seen = []
             self.record = dict(team=team, pid=pid, names=[], icons=[])
             self.writes.append(self.record)
         else:
             assert (team, pid) == (self.record['team'], self.record['pid'])
+        self.calls_seen.append(call_site(self, uc))
+        if pc == 0x4c2140:
+            assert uc.reg_read(R8) == self.loader + 24
+            assert tuple(self.calls_seen) == ROW_CALLS[self.row_kind]
 
     def done(self, uc, pc):
         raise RowsComplete
@@ -146,7 +208,7 @@ class Rows(Setup):
         for event in events:
             (tag, fields), = event.items()
             self.remote_event(tag, **fields)
-        self.changes, self.writes = [], []
+        self.changes, self.writes, self.containers = [], [], []
         # The rest of process normally releases two Rc clones and a backend borrow.
         counters = (self.loader, self.backend - 24, self.backend - 8)
         before = [self.rq(p) for p in counters]
@@ -158,8 +220,10 @@ class Rows(Setup):
                 self.wq(p, old)
         else:
             raise AssertionError("did not reach end of player pass")
+        assert self.containers == [t for action, t, _ in self.changes if action == 'add']
         assert sorted(self.rows.values()) == sorted((r['team'], r['pid']) for r in self.writes)
         for r in self.writes:
+            assert 'rank_icon' in r
             # Compress actual writes, asserting their order and the three visibility
             # bits in every slot. Null texture/name means no setter was called.
             icons = iter(r.pop('icons'))
@@ -193,15 +257,28 @@ class RowsComplete(Exception):
 
 
 class RetainRows(Rows):
-    """Check both per-team retain closures, including PM misses, before repopulation."""
-    def __init__(self):
-        super().__init__()
+    """Check the two retain closures and the borrow spans of the next player pass."""
+    def __init__(self, missing=()):
+        super().__init__(missing)
         registry = {self.types[add][0]: rc for _, add, _, rc in self.registry}
         self.players = registry['GraphwarPlayerManager']
         self.teams = registry['GraphwarTeamManager']
+        self.watched = [registry['Graphwar' + name + 'Manager'] for name in
+                        ('Player', 'Team', 'Soldier', 'Graphics', 'Name', 'Rank')]
+        for pc in (0x4d3dff, 0x4d4064, 0x4c4c20, 0x4c2ef0, 0x4c3029, 0x4c30f8,
+                   0x4c32ca, 0x4c1e40, 0x4c1efe, 0x4c2028, 0x4c2140, 0x4c2208, *RANK_WRITES):
+            self.trace(pc, self.check_borrows)
         for pc in (0x4d33a8, 0x4d3419, 0x4d3538, 0x4d3739, 0x4d35ea, 0x4d37fa,
                    0x4d35ef, 0x4d37ff, 0x4d3929, 0x4d3983, 0x4d3acd):
             self.trace(pc, self.visit)
+
+    def check_borrows(self, uc, pc):
+        # Node lookup precedes the name/rank borrow, which covers the setter.
+        icons = int(pc in (0x4c3029, 0x4c30f8, 0x4c32ca))
+        borrows = [self.rq(rc + 16) for rc in self.watched]
+        assert borrows == [1, 1 + icons, icons, icons, int(pc == 0x4c2028),
+                           int(pc in RANK_WRITES)], (hex(pc), borrows)
+        assert self.rq(self.loader + 16) == 1
 
     def visit(self, uc, pc):
         refs = self.rq(self.players + 16), self.rq(self.teams + 16)
@@ -242,6 +319,7 @@ class RetainRows(Rows):
         row = super().step(*events)
         assert self.seen == [0x4d33a8, 0x4d3419, 0x4d3929, 0x4d3983]
         assert self.scanned == self.ids
+        assert all(self.rq(rc + 16) == 0 for rc in self.watched)
         return row
 
 
@@ -262,6 +340,35 @@ def mixed_rows():
     assert len(g.expected_frees) == 4 and len(g.queried) == 4
     assert g.step(team(7, 1))['changes'] == [['add', 1, 7]]
     assert g.step()['changes'] == []
+
+
+def required_nodes():
+    # Missing scene nodes and absent player data take different branches.
+    class MissingNode(Exception):
+        pass
+
+    for node, line, col in (
+        ('Team1Container', 144, 149), ('Team2Container', 161, 149),
+        ('PlayerNameLabel', 178, 127), ('RankIcon', 187, 121),
+        ('SoldierIconContainer', 212, 148), ('SkinIcon', 227, 120),
+        ('FaceIcon', 235, 120), ('HatIcon', 243, 118), ('EmptyIcon', 251, 122),
+    ):
+        q = RetainRows([node])
+
+        def unwrap(uc):
+            loc = uc.reg_read(DI)
+            assert q.rd(q.rq(loc), q.rq(loc + 8)) == b'src/graphwar_setup_control.rs'
+            raise MissingNode(q.u32(loc + 16), q.u32(loc + 20))
+
+        q.hook(q.rq(0x9ba870), unwrap)
+        team = 'Team2' if node == 'Team2Container' else 'Team1'
+        try:
+            q.step({'PlayerInfo': dict(player_id=7, connection_id=8)},
+                   {'TeamInfo': dict(entity_id=7, team=team)})
+        except MissingNode as e:
+            assert e.args == (line, col), (node, e.args)
+        else:
+            raise AssertionError(f'{node} was not required')
 
 
 def frames():
@@ -295,11 +402,37 @@ def frames():
                  {'TeamInfo': dict(entity_id=b, team='Team1')})
     yield x.step({'NameInfo': dict(entity_id=b, name='new')})
 
+    def rank(value):
+        return {'RankInfo': dict(entity_id=b, rank=value)}
+
+    def move(team):
+        return {'TeamInfo': dict(entity_id=b, team=team)}
+
+    for value in range(22):
+        yield x.step(rank(value))
+    yield x.step(rank(22))
+    yield x.step(move('Team2'))
+    yield x.step({'NameInfo': dict(entity_id=b, name='保留')})
+    yield x.step(move('Team1'))
+    yield x.step(rank(7), move('Team2'))
+    yield x.step(rank(21))
+    yield x.step(move('Team1'))
+    yield x.step(rank(None))
+    yield x.step(move('Team2'))
+    yield x.step(rank(None))
+    yield x.step(rank(0xffffffff), {'NameInfo': dict(entity_id=b, name='')})
+    yield x.step({'EntityRemoved': dict(entity_id=b)})
+    yield x.step(rank(3), move('Team1'), {'NameInfo': dict(entity_id=b, name='先到')})
+    yield x.step({'PlayerInfo': dict(player_id=b, connection_id=47)})
+    assert x.coverage == {(*route, branch) for route in ROW_CALLS for branch in RANK_WRITES.values()}
+
 
 def main():
     write = fixture_mode(__doc__)
     mixed_rows()
+    required_nodes()
     rows = list(frames())
+    print(f'{sum(len(r["rows"]) for r in rows)} row refreshes, 4 routes × 3 rank branches, 9 missing nodes')
     jsonl(ROOT / 'fixtures/setup_rows_truth.jsonl', rows, write)
 
 

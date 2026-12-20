@@ -1385,6 +1385,8 @@ GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
 
 ## 52. 准备页消息分帧
 
+以下保留最初 24 步实验的条件和计数。现行探针还执行段位刷新并扩到 60 步，见 [§158](#158-准备页玩家行的四条刷新路径)。
+
 〔观测〕`re/tools/setup_rows_oracle.py` 构造 Linux 原版客户端，按 24 个观察点单独供应消息。每条消息经原版 `0x5041b0 → 0x3e2830 → 0x3d3630`，每组之后执行准备页 `0x4d3180` 到 `0x4d449d`，在房主判断前截断。保留行哈希表、事件处理器、五槽循环和名字、外观查询。替代场景、贴图句柄、按钮注册及段位刷新。截断后归还尚未释放的两份引用和一次后端借用。未模拟玩家反馈当天的报文时序。
 
 - `0x4d3acd → 0x3c2120` 查队伍，结果 2 从 `0x4d3ae4` 跳到下一个玩家。两张表分别在 `+0x170/+0x1a0`。原版实测新行和已存在的行均先更新士兵再更新名字。
@@ -4598,4 +4600,31 @@ unshare --user --map-root-user --net bash -ec '
 python3 re/tools/test_file_structure.py
 .reference/venv/bin/python re/tools/file_structure.py check --ours-so "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so"
 .reference/venv/bin/python re/tools/loc_xrefs.py func 0x4e6480 0x4efd70
+```
+
+## 158. 准备页玩家行的四条刷新路径
+
+〔观测〕[Linux 2.0.60 探针](../tools/setup_rows_oracle.py) 从 `0x4d3180` 运行到首次房主查询 `0x4d449d`，保留 §52 的报文入口。下表给出 `process` 调用三个方法的指令地址。一次更新只走其中一行。玩家没有队伍时跳过，只有新建行才查找队伍容器、挂树和绑定按钮。
+
+| 行 | `update_soldiers` | `update_name` | `update_rank` |
+|---|---|---|---|
+| 一队新增 | `0x4d3fb7` | `0x4d3ff5` | `0x4d3a67` |
+| 二队新增 | `0x4d421c` | `0x4d425a` | `0x4d42a0` |
+| 一队保留 | `0x4d42d8` | `0x4d431c` | `0x4d4362` |
+| 二队保留 | `0x4d439a` | `0x4d43de` | `0x4d4424` |
+
+〔观测〕刷新行时同时持有玩家和队伍管理器的读借用。士兵槽更新期间队伍读计数增到 2，名字与段位的节点查询先于各自的读借用，写控件时仍持有借用。到 `0x4d449d` 时抽查的六个管理器读计数均归零。缺 `NameInfo` 时跳过写值，收到空串则清空标签。逐一撤去九个必需节点，原版均进入 `unwrap` 失败路径，位置分别为 `src/graphwar_setup_control.rs` 第 144、161、178、187、212、227、235、243、251 行。
+
+〔观测〕在 `0x4c2140` 内，`RankIcon` 按 `Control` 查询。段位缺失、段位无贴图、正常命中分别在 `0x4c2380`、`0x4c252a`、`0x4c265a` 调用一次 `set_texture`。前两种使用 `res://hats//no_hat.svg`。四条行路径各自覆盖三种结果。探针替代了场景树、资源句柄和按钮注册，段位表用[资源记录](../fixtures/resource_truth.jsonl)的 22 个键和原版哈希函数构造。
+
+〔逐位〕[60 步记录](../fixtures/setup_rows_truth.jsonl)共 63 次行刷新。前 24 步除新增段位字段外，原有字段逐项不变。记录含 `0..=21`、`22`、`u32::MAX`、`None`、换队、离队重用编号及先发段位后发玩家。〔观测〕[双端检查](../tools/setup_room_live.py)通过界面加入回环房间，以每批消息末尾的唯一房名在屏幕上更新作为同步条件，读取真实行实例、标签、可见位和贴图资源名。Linux 原版、复原开发版和玩家版各通过 2,848 项行检查，另复跑了 21 步消息和 9 个房名状态。〔未知〕不同平台的调度时序、像素一致性以及仅凭相交行号无法确认的源码声明顺序。
+
+〔观测〕[启动注册记录](../fixtures/gdext_registration.tsv)还区分了同一模块的宏产物。`0x4bd030` 和 `0x4bd280` 分别提交 `ITraitImpl` 与 `InherentImpl`。`0x4bce80` 写方法和常量两个回调，`__register_constants` 本身在 `0x4b8a50`。已修订[旧锚点表](../fixtures/setup_control_anchors.tsv)，删除按旧假设手写的重复模拟。
+
+```bash
+for t in setup_rows_oracle setup_control_oracle graphwar_nodes_oracle resource_oracle gdext_registration; do
+  .reference/venv/bin/python "re/tools/$t.py" --check || exit 1
+done
+cargo test --offline --test setup_rows_truth --test setup_control_ownership_truth
+unshare -Urn sh -ec 'ip link set lo up; python3 re/tools/setup_room_live.py --check'
 ```

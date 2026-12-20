@@ -1,62 +1,5 @@
     use super::*;
 
-    /// 一个记录型的假引擎：把每次调用按顺序记下来，值都透传。
-    #[derive(Default)]
-    struct FakeEngine {
-        trace: Vec<String>,
-        fail_upcast: bool,
-    }
-
-    impl SetupEngine for FakeEngine {
-        fn gd_clone(&mut self, src: GdHandle) -> Option<GdHandle> {
-            self.trace.push(format!("clone({:#x})", src.obj));
-            Some(src)
-        }
-        fn upcast_ref(&mut self, src: GdHandle) -> Option<GdHandle> {
-            self.trace.push(format!("upcast_ref({:#x})", src.obj));
-            if self.fail_upcast { None } else { Some(src) }
-        }
-        fn get_node_by_name(&mut self, _base: GdHandle, name: &str) -> Option<GdHandle> {
-            self.trace.push(format!("get_node({name})"));
-            Some(GdHandle::new(0x1000, 0x2000))
-        }
-        fn to_godot(&mut self, src: GdHandle) -> Option<GdHandle> {
-            self.trace.push("to_godot".into());
-            Some(src)
-        }
-        fn set_texture(&mut self, icon: GdHandle, _tex: GdHandle) {
-            self.trace.push(format!("set_texture({:#x})", icon.obj));
-        }
-        fn gd_touch(&mut self, _src: GdHandle) {
-            self.trace.push("touch".into());
-        }
-    }
-
-    /// 假模块容器，表查找按构造给值。
-    #[derive(Default)]
-    struct FakeModules {
-        name_rows: Vec<(i32, OpaqueValue)>,
-        empty_name_table: bool,
-    }
-
-    impl SetupModules for FakeModules {
-        fn name_manager(&mut self) -> Option<ModuleSlot> { Some(ModuleSlot("name")) }
-        fn rank_manager(&mut self) -> Option<ModuleSlot> { Some(ModuleSlot("rank")) }
-        fn soldier_manager(&mut self) -> Option<ModuleSlot> { Some(ModuleSlot("soldier")) }
-        fn team_manager(&mut self) -> Option<ModuleSlot> { Some(ModuleSlot("team")) }
-        fn graphics_manager(&mut self) -> Option<ModuleSlot> { Some(ModuleSlot("graphics")) }
-        fn name_row(&mut self, _m: ModuleSlot, index: i32) -> Option<OpaqueValue> {
-            if self.empty_name_table { return None; }
-            self.name_rows.iter().find(|(k, _)| *k == index).map(|(_, v)| *v)
-        }
-        fn rank_row(&mut self, _m: ModuleSlot, _rank: u32) -> Option<OpaqueValue> { Some(OpaqueValue::default()) }
-        fn get_team(&mut self, _m: ModuleSlot, _t: u32) -> Option<ModuleSlot> { Some(ModuleSlot("team")) }
-        fn soldier_slots(&mut self, _m: ModuleSlot, _t: ModuleSlot) -> Vec<bool> {
-            vec![true, true, false, false, false]
-        }
-        fn apply_name_row(&mut self, _label: GdHandle, _row: OpaqueValue) {}
-    }
-
     /// FDE 表逐条自洽：`fde_hi - fde_lo == size`，且 9 条地址互不相同。
     #[test]
     fn f3_anchor_table_is_self_consistent() {
@@ -90,64 +33,12 @@
         assert_eq!(MSG_UPCAST_FAILED.len(), 47);
     }
 
-    /// `update_name` 的节点名必须是 `PlayerNameLabel`（`0x4c1ef3` + 15 字节立即数）。
-    #[test]
-    fn update_name_asks_for_the_player_name_label() {
-        let mut e = FakeEngine::default();
-        let mut m = FakeModules { name_rows: vec![(2, OpaqueValue::default())], ..Default::default() };
-        SetupControlIntent::update_name(&mut e, &mut m, 2, GdHandle::new(0x10, 0x20));
-        assert!(e.trace.iter().any(|s| s == "get_node(PlayerNameLabel)"), "{:?}", e.trace);
-        // 0x4c1ebe "clone"(5) 先于 0x4c1ef3 get_node
-        let clone_at = e.trace.iter().position(|s| s.starts_with("clone")).unwrap();
-        let node_at = e.trace.iter().position(|s| s == "get_node(PlayerNameLabel)").unwrap();
-        assert!(clone_at < node_at);
-    }
-
-    /// 空表（`0x4c1f37 cmp qword [r14+0x48],0`）⇒ 不往下走、也不 panic。
-    #[test]
-    fn update_name_with_empty_name_table_does_nothing_extra() {
-        let mut e = FakeEngine::default();
-        let mut m = FakeModules { empty_name_table: true, ..Default::default() };
-        SetupControlIntent::update_name(&mut e, &mut m, 0, GdHandle::new(0x10, 0x20));
-        assert!(!e.trace.iter().any(|s| s == "touch"), "{:?}", e.trace);
-    }
-
-    /// `update_rank` 的 `set_texture` 必须**恰好 3 次**（`0x4c235f`/`0x4c2509`/`0x4c2639`）。
-    #[test]
-    fn update_rank_sets_three_texture_layers() {
-        let mut e = FakeEngine::default();
-        let mut m = FakeModules::default();
-        SetupControlIntent::update_rank(&mut e, &mut m, 5, GdHandle::new(0x10, 0x20));
-        assert_eq!(e.trace.iter().filter(|s| s.starts_with("set_texture")).count(), 3);
-        assert_eq!(RANK_ICON_LAYERS, 3);
-        assert!(e.trace.iter().any(|s| s == "get_node(RankIcon)"));
-    }
-
-    /// `update_soldiers` 取的容器与 4 个图标名（顺序 = `.rodata` 顺序）。
-    #[test]
-    fn update_soldiers_walks_the_four_icon_names_in_order() {
-        let mut e = FakeEngine::default();
-        let mut m = FakeModules::default();
-        SetupControlIntent::update_soldiers(&mut e, &mut m, 1, GdHandle::new(0x10, 0x20));
-        let names: Vec<&str> = e.trace.iter().filter_map(|s| s.strip_prefix("get_node(").and_then(|r| r.strip_suffix(')'))).collect();
-        assert_eq!(names.first().copied(), Some("SoldierIconContainer"));
-        let icons: Vec<&str> = names.iter().skip(1).copied().collect();
-        assert_eq!(icons, vec!["SkinIcon", "FaceIcon", "HatIcon", "EmptyIcon"]);
-        assert_eq!(SOLDIER_ICON_ORDER.to_vec(), icons);
-    }
-
     #[test]
     fn entry_buttons_follow_registration_order() {
-        assert_eq!(EntryButtonKind::ALL.map(EntryButtonKind::node_name), ENTRY_BUTTONS);
-    }
-
-    /// `upcast_ref` 失败 ⇒ 原版走 `MSG_UPCAST_FAILED` 的 panic 臂（`0x4c208a`）。
-    #[test]
-    #[should_panic(expected = "Upcast failed")]
-    fn upcast_failure_panics_with_the_binary_message() {
-        let mut e = FakeEngine { fail_upcast: true, ..Default::default() };
-        let mut m = FakeModules::default();
-        SetupControlIntent::update_name(&mut e, &mut m, 0, GdHandle::new(0x10, 0x20));
+        assert_eq!(
+            EntryButtonKind::ALL.map(EntryButtonKind::node_name),
+            ["ChangeTeamButton", "RemovePlayerButton", "AddSoldierButton", "RemoveSoldierButton"]
+        );
     }
 
     /// `clear_state` 的**纯逻辑**部分：聊天日志清空 + 两个图标键复位到 `0_u8`。
@@ -225,12 +116,29 @@
         );
     }
 
-    /// 三条宏产物 / 未定名的常量：`.text` 里的内嵌函数指针与 GOT 槽被调者。
     #[test]
-    fn macro_generated_and_unknown_entries_keep_their_instruction_evidence() {
+    fn setup_registration_roles_match_the_executed_callbacks() {
+        let linux = include_str!("../../fixtures/gdext_registration.tsv")
+            .lines()
+            .find(|row| row.starts_with("linux\tgraphwar_setup_control\tGraphwarSetupControl\t"))
+            .unwrap();
+        let fields: Vec<_> = linux.split('\t').collect();
+        let address = |i: usize| u64::from_str_radix(fields[i].strip_prefix("0x").unwrap(), 16).unwrap();
+        assert_eq!(address(4), FN_SETUP_INHERENT_IMPL);
+        assert_eq!(address(5), FN_SETUP_TRAIT_IMPL);
+        assert_eq!(address(6), FN_SETUP_CALLBACK_WRITER);
+        assert_eq!(address(10), FN_SETUP_REGISTER_CONSTANTS);
+        assert_ne!(address(6), address(10));
+        assert_eq!((address(11), address(12)), SETUP_CALLBACKS);
+        assert_eq!((address(19), address(18)), INNER_INIT_V1_PTRS);
+        assert_eq!((address(13), address(8)), INNER_INIT_V2_PTRS);
+    }
+
+    #[test]
+    fn macro_generated_entries_keep_their_instruction_evidence() {
         assert_eq!(INNER_INIT_V1_PTRS, (0x40_d3a0, 0x41_5560));
         assert_eq!(INNER_INIT_V2_PTRS, (0x40_dac0, 0x40_e6c0));
-        assert_eq!(REGISTER_CONSTANTS_PTRS, (0x4d_98d0, 0x4d_9820));
+        assert_eq!(SETUP_CALLBACKS, (0x4d_98d0, 0x4d_9820));
         assert_eq!(FN_REQUEST_LOCK_CHANGE, 0x51_7490);
         assert_eq!(LOCK_BUTTON_CLIENT_QUEUE_OFFSET, 0x1f8);
         assert_eq!(INNER_INIT_SEQUENCE.len(), 4);

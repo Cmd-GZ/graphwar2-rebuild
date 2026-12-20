@@ -5,6 +5,7 @@ extends SceneTree
 const LAYERS := ["SkinIcon", "FaceIcon", "HatIcon"]
 var main: Node
 var setup: Node
+var room: LineEdit
 var peer: StreamPeerTCP
 var server := TCPServer.new()
 var failures := 0
@@ -36,9 +37,20 @@ func until(predicate: Callable) -> bool:
 	return true
 
 
+func press(cmd: String) -> bool:
+	for node in main.find_children("*", "GraphwarButton", true, false):
+		if node.input_text == cmd:
+			node.emit_signal("pressed")
+			return true
+	return check(false, "missing " + cmd)
+
+
 func send(events: Array) -> bool:
+	# No leader is present. The title written after these events is a visible
+	# frame boundary even on clients without the diagnostic packet counter.
+	var title := "row step %d" % step
 	var data := PackedByteArray()
-	for event in events:
+	for event in events + [{"GameNameInfo": {"game_name": title}}]:
 		# Godot parses integer JSON as float. Restore u32 field types on the wire.
 		var fields: Dictionary = event.values()[0]
 		for key in fields:
@@ -48,14 +60,14 @@ func send(events: Array) -> bool:
 		data.append(bytes.size() >> 8)
 		data.append(bytes.size() & 255)
 		data.append_array(bytes)
-	var total := int(main.call("live_state_snapshot").get("frames_received", 0)) + events.size()
 	if not check(peer.put_data(data) == OK, "send frames"):
 		return false
-	var arrived := await until(func():
-		return int(main.call("live_state_snapshot").get("frames_received", 0)) >= total)
+	if not check(await until(func(): return room.text == title), "missing " + title):
+		return false
+	# Let queue_free complete before checking instance IDs.
 	await process_frame
-	await process_frame
-	return check(arrived, "client processed " + str(events))
+	peer.poll()
+	return check(peer.get_status() == StreamPeerTCP.STATUS_CONNECTED, "room disconnected")
 
 
 func inspect_row(row: Node, expected: Dictionary) -> void:
@@ -74,6 +86,11 @@ func inspect_row(row: Node, expected: Dictionary) -> void:
 	if step == 3:
 		names[pid] = "延迟到达"
 		label.text = names[pid]
+	var rank := row.find_child("RankIcon", true, false) as TextureRect
+	var key_rank := String(expected.rank_icon).get_file().get_basename()
+	if check(rank != null and rank.texture != null, "rank texture %d" % pid):
+		check(rank.texture.resource_path.get_file().get_basename() == key_rank,
+			"rank %d got %s wanted %s" % [pid, rank.texture.resource_path, key_rank])
 	var slots := row.find_child("SoldierIconContainer", true, false)
 	if not check(slots.get_child_count() == expected.visible.size(), "soldier slot count"):
 		return
@@ -114,14 +131,22 @@ func inspect(trace: Dictionary) -> void:
 
 
 func exercise() -> void:
-	var path := ProjectSettings.globalize_path("res://").path_join("../re/fixtures/setup_rows_truth.jsonl").simplify_path()
+	var path := OS.get_environment("GW2_SETUP_ROWS")
+	if path.is_empty():
+		path = ProjectSettings.globalize_path("res://").path_join("../re/fixtures/setup_rows_truth.jsonl").simplify_path()
 	var trace := FileAccess.open(path, FileAccess.READ)
 	if not check(trace != null, "missing " + path):
 		return
 	if not check(server.listen(0, "127.0.0.1") == OK, "listen"):
 		return
 	var addr := "127.0.0.1:%d" % server.get_local_port()
-	if not check(main.call("live_connect_remote", addr, true), "connect"):
+	if not press("multiplayer") or not press("join_ip"):
+		return
+	var ip := main.find_child("JoinIpIpLineEdit", true, false) as LineEdit
+	if not check(await until(ip.is_visible_in_tree), "IP entry visible"):
+		return
+	ip.text = addr
+	if not press("join_join_ip"):
 		return
 	if not check(await until(server.is_connection_available), "accept"):
 		return
@@ -130,7 +155,6 @@ func exercise() -> void:
 	if not await send([
 		{"TurnModeInfo": {"turn_mode": "SequentialTurns"}},
 		{"GameStateInfo": {"game_state": "Setup"}},
-		{"GameNameInfo": {"game_name": "setup trace"}},
 		{"AxisModeInfo": {"axis_mode": "EveryUnit"}},
 		{"FunctionModeInfo": {"function_mode": "NormalFunction"}},
 		{"TimeModeInfo": {"time_mode": "Timer1m"}},
@@ -145,19 +169,21 @@ func exercise() -> void:
 		if not await send(record.events):
 			break
 		inspect(record)
-	check(step == 24, "complete trace")
+	check(step == 60, "complete trace")
 
 
 func run() -> void:
 	OS.set_environment("GW2_BROKER_ADDR", "off")
-	preload("res://tools/selftest_runner.gd").prepare_window(root)
-	main = load("res://scenes/main.tscn").instantiate()
+	main = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
 	root.add_child(main)
+	current_scene = main
 	await process_frame
 	await process_frame
 	setup = main.find_child("GameSetup", true, false)
+	room = setup.find_child("RoomNameLineEdit", true, false) as LineEdit
 	await exercise()
-	main.call("live_disconnect")
+	if main.has_method("live_disconnect"):
+		main.call("live_disconnect")
 	if peer:
 		peer.disconnect_from_host()
 	server.stop()
