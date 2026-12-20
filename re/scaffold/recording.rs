@@ -91,6 +91,15 @@ pub fn recording_views(
 /// This is a bounded inference for generated positions, not a claim of
 /// uniqueness over arbitrary f64 inputs, other versions or custom maps.
 pub fn placement_candidates(observed: f64, vertical: bool) -> Vec<f64> {
+    placement_preimages(observed, vertical)
+        .into_iter()
+        .map(|(coordinate, _)| coordinate)
+        .collect()
+}
+
+/// Distinct coordinates in generation order, with the number of k values
+/// mapping to each one. This does not model position rejection or RNG state.
+pub fn placement_preimages(observed: f64, vertical: bool) -> Vec<(f64, u32)> {
     const DEN: u64 = 1 << 53;
     const RANGE: u64 = 32;
     let t = if vertical {
@@ -102,7 +111,7 @@ pub fn placement_candidates(observed: f64, vertical: bool) -> Vec<f64> {
         return vec![];
     }
     let center = (t * DEN as f64).round() as u64;
-    let mut values = Vec::new();
+    let mut values: Vec<(f64, u32)> = Vec::new();
     for k in center.saturating_sub(RANGE)..=(center + RANGE).min(DEN - 1) {
         let mut next = || k << 11;
         let value = if vertical {
@@ -112,9 +121,16 @@ pub fn placement_candidates(observed: f64, vertical: bool) -> Vec<f64> {
         };
         let bytes = serde_json::to_vec(&value).unwrap();
         let received: f64 = serde_json::from_slice(&bytes).unwrap();
-        if received.to_bits() == observed.to_bits() && values.last() != Some(&value) {
-            values.push(value);
+        if received.to_bits() != observed.to_bits() {
+            continue;
         }
+        if let Some((last, count)) = values.last_mut() {
+            if last.to_bits() == value.to_bits() {
+                *count += 1;
+                continue;
+            }
+        }
+        values.push((value, 1));
     }
     values
 }

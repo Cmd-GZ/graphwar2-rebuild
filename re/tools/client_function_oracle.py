@@ -22,6 +22,7 @@ SID = 210
 class Functions(Connection):
     def __init__(self, stream):
         super().__init__()
+        self.bind_function_math()
         self.output = stream
         self.history = self.registry[18][3] + ALLOCATION
         self.fm = self.registry[7][3] + ALLOCATION

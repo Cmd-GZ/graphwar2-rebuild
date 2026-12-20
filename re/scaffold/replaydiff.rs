@@ -1511,21 +1511,35 @@ impl Predictor {
     }
 
     pub(super) fn from_inputs(r: &Replay, inputs: Inputs, policy: Policy) -> Result<Self, String> {
-        // 录到的出手已经选定射手。目标集合为空也能生成轨迹（原版 owner_missing）。
-        if inputs.pos.is_empty() {
-            return Err("回放里没有可用的 PosInfo，建不出局面".into());
-        }
         let base_tick = r.msgs.get(inputs.cursor).map_or(1, |m| m.tick);
-        let model = inputs.offline_match(base_tick);
-        let updates = inputs.into_updates(r);
-        let execution_origins = split_batches(r)
+        let mut predictor = Self::from_setup(&inputs, policy, base_tick)?;
+        predictor.updates = inputs.into_updates(r);
+        predictor.execution_origins = split_batches(r)
             .iter()
             .filter_map(|batch| {
                 captured_execution_tick(&r.msgs[batch.start..=batch.end])
                     .map(|tick| (batch.start, tick))
             })
             .collect();
-        Ok(Predictor { model, policy, updates, execution_origins })
+        Ok(predictor)
+    }
+
+    /// Start from a setup snapshot without access to a recorded shot or clock.
+    pub fn from_setup(inputs: &Inputs, policy: Policy, base_tick: i64) -> Result<Self, String> {
+        // 录到的出手已经选定射手。目标集合为空也能生成轨迹（原版 owner_missing）。
+        if inputs.pos.is_empty() {
+            return Err("回放里没有可用的 PosInfo，建不出局面".into());
+        }
+        Ok(Self {
+            model: inputs.offline_match(base_tick),
+            policy,
+            updates: ReplayUpdates::default(),
+            execution_origins: BTreeMap::new(),
+        })
+    }
+
+    pub fn apply_input(&mut self, event: ReplayInput) {
+        event.apply(&mut self.model, true);
     }
 
     /// 预测一批：**批内 ≥2 发**时一次 `Match::fire_batch`，单发批仍走 `Match::fire`。

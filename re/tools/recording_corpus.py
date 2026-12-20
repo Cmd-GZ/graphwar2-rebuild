@@ -36,30 +36,42 @@ class Native:
         self.serialize = ct.CFUNCTYPE(None, Ptr, Ptr)(self.client.image.base + 0x504500)
 
     @lru_cache(maxsize=16384)
-    def receive(self, value):
-        """One native encode followed by one native decode of an f64 field."""
+    def receive(self, value, *, position_axis=None):
+        """Round-trip FunctionPoints.start_x or one PosInfo coordinate."""
+        assert position_axis in (None, 0, 1)
+        tag = 37 if position_axis is None else 26
+        offset = 8 if position_axis is None else 8 + position_axis * 8
         event, vec = Event(), (Word * 3)()
-        event[0], event[4] = HIGH + 37, 7
-        ct.c_double.from_address(ct.addressof(event) + 8).value = value
+        event[0], event[4] = HIGH + tag, 7
+        struct.pack_into("<d", event, offset, value)
         self.serialize(vec, event)
         cap, ptr, length = vec
         assert 0 < length <= cap <= 1024
         raw = ct.string_at(ptr, length)
         self.client.image.dealloc(ptr, cap, 1)
-        out = self.client.decode_event(raw, 37)
-        return ct.c_double.from_address(ct.addressof(out) + 8).value
+        out = self.client.decode_event(raw, tag)
+        return struct.unpack_from("<d", out, offset)[0]
 
     @lru_cache(maxsize=None)
-    def candidates(self, observed, vertical):
+    def preimages(self, observed, vertical, *, check_position=False):
         """Recheck Rust's ±32 search with a wider window and the native codec."""
         center = round(((observed + 14) / 28 if vertical else (abs(observed) - 1) / 23) * DEN)
         values = {}
         for k in range(max(0, center - 128), min(DEN, center + 129)):
             t = k / DEN
             value = (t + t) * 14 - 14 if vertical else math.copysign(t * 23 + 1, observed)
-            if bits(self.receive(value)) == bits(observed):
-                values[bits(value)] = value
+            received = bits(self.receive(value))
+            if check_position:
+                pos = bits(self.receive(value, position_axis=int(vertical)))
+                assert pos == received
+            if received == bits(observed):
+                key = bits(value)
+                count = values[key][1] if key in values else 0
+                values[key] = value, count + 1
         return tuple(values.values())
+
+    def candidates(self, observed, vertical):
+        return tuple(value for value, _ in self.preimages(observed, vertical))
 
     def counts(self, x, y):
         return [len(self.candidates(x, False)), len(self.candidates(y, True))]

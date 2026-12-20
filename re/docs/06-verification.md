@@ -1845,7 +1845,7 @@ cargo run --release --offline -q --example replay_diff -- --dir "$R" --quiet
 | `recorded` | 923 | 再经复原客户端和录像订阅，逐批隔离 |
 | `placement` | 1010 | 在上一行基础上，仅替换能从开局唯一反推的坐标分量 |
 
-〔推断〕Linux `0x465b4b` 的生成式取 `t=k/2^53`，`abs(x)=23t+1`、`y=(t+t)×14−14`。从开局 `PosInfo` 逆算中心，在 ±32 个整数内正算并按收包位型过滤。原版编解码器独立扩大到 ±128，按不同 f64 计数。1,088 发两轴各有一个候选，179 发仅横轴有两个，13 发仅纵轴有两个，10 发两轴都有两个。平局或无解的分量保留观测值。仅计射手的两轴都唯一的批次，命中 888/889。候选范围不证明隐藏随机种子，也不适用于任意自定义摆位。
+〔推断〕Linux `0x465b4b` 的生成式取 `t=k/2^53`，`abs(x)=23t+1`、`y=(t+t)×14−14`。从开局 `PosInfo` 逆算中心，在 ±32 个整数内正算并按收包位型过滤。原版编解码器独立扩大到 ±128，按不同 f64 计数。1,088 发两轴各有一个候选，179 发仅横轴有两个，13 发仅纵轴有两个，10 发两轴都有两个。平局或无解的分量保留观测值。仅计射手的两轴都唯一的批次，命中 888/889。候选范围不证明隐藏随机种子，也不适用于任意自定义摆位。独立输入和支持数实验见[§165](#165-在结算之前预测录像字段)。
 
 〔观测〕`placement_envelope` 将全部实体的候选笛卡尔积逐一用于整局，保留批间状态，超过 4,096 套会报错。282 局共 2,745 套、37,421 次发射模拟。226 局所有候选都吻合，280 局至少一套能解释整局。按批分别为 959 和 1,078。这里用实测结果筛选，**不能计为前向预测命中**。详见 `fixtures/recording_corpus.json`。原版同一接收坐标对应两个服务端起点的反例见[函数攻略 §7](guide/02-函数与弹道.md)。
 
@@ -4778,5 +4778,54 @@ unshare -Urn sh -ec 'ip link set lo up; .reference/venv/bin/python re/tools/lan_
 python3 re/tools/test_file_structure.py
 for t in button_callbacks drawer_callbacks player_showcase_oracle media_drop_sites method_boundaries; do
   .reference/venv/bin/python "re/tools/$t.py" --check || exit 1
+done
+```
+
+## 165. 在结算之前预测录像字段
+
+### 165.1. 输入边界
+
+〔观测〕[§65](#65-房间终点与录像终点) 的旧驱动按已知 `FunctionPoints` 切批并从 `FunctionActive` 推回执行时刻。这里单独做一次前向实验。`re/tools/prefire_corpus.py` 按文件顺序读到 `CalculatingResults` 就发出输入请求。`prefire --predict` 的标准输入只有以下内容。
+
+- 开局白名单字段，包括模式、队伍、士兵、位置、初始生命、皮肤和障碍。后续只传已发生的实体移除和逐批出手。模式、位置等若中途更新，这个驱动会拒绝继续。
+- 自上次 `TurnCountInfo` 开始，按 `TurnInfo` 公告顺序跳过士兵 0 并剔除已移除的士兵。每名射手取该回合最后一个 `FunctionInfo.function`。明确的空字符串有效，缺记录报错。每批从相对时刻 0 开始调度，死亡和挖洞由各自的模型推进。
+
+〔观测〕预测进程退出后再由 `--grade` 读原始窗口。文件名、修正文本、端点、墙钟、实测死亡和弹坑都不传给预测进程。已知回合边界、轮到谁和提交原文，不预测玩家操作、服务器时间或谁能活到下一回合。比较沿用 `fire/default` 的字段投影和块内比较器。
+
+〔逐位〕401 份录像中 287 份出现结算起点。1,089 次请求包括 8 个完整空窗口和 `1782762445` 截至同步阶段的一发。剩下 282 局、1,080 批的 1,290 发，顺序、原文和起点均与事后读到的值一致。130 个多人批中 86 批不是编号升序。〔观测〕有 6 发原文为空，另有 15 条 `FunctionFire` 在窗口内才出现。仅看提前提交的公告会漏人。见 Linux `0x470eb0` 进入计算后逐个发布剩余提交及 §37。
+
+### 165.2. 固定整局的两种位置假设
+
+〔推断〕沿用 §65 的出生式和 ±32 搜索。对每个接收分量保留所有不同的服务端 f64，并数出各自对应多少个 `k`。对照组只替换唯一候选。另一组取支持数最大的候选，并列时选最接近接收值的，再并列取数值较小者。每局第一次出手前固定所有位置，整局不换。〔未知〕实际随机输入、拒绝采样的条件分布及各局平台。支持数仅是均匀取样假设下的权重。
+
+〔逐位〕Linux `0x504500 → 0x5041b0` 扩到 ±128，分别走 `PosInfo.pos_x/pos_y` 和 `FunctionPoints.start_x`。1,588 个实体的 3,176 个坐标分量，两条通路的接收值相同，候选位型、计数及两组选择与 Rust 一致。282 个分量有多解，85 个分量的候选支持数不等。45 个分量的选择发生变化。共有 49 批至少一名射手的起点选择不同。
+
+| 固定规则 | 内容吻合 / 1080 | 两轴均唯一 / 889 | 变更射手 / 49 | 每批都吻合的局 / 282 |
+|---|---:|---:|---:|---:|
+| 唯一候选 | 1010 | 888 | 15 | 249 |
+| 按支持数 | 1032 | 888 | 37 | 257 |
+
+〔观测〕[汇总](../fixtures/prefire_corpus.json)中对照组逐批复现 §65 的 `placement` 内容、顺序和种类判定。支持数规则新增命中 25 批，丢失 3 批。其中 13 个新增命中来自同一局，整局新增 9 局、丢失 1 局。两组都在同一冻结语料上测量，不能换算成新录像的预期准确率或源码完成率。三轴护栏不变。
+
+### 165.3. 原版两端复查
+
+〔观测〕旧探针在 Python 数学函数异常时以 NaN 代替结果。`1782641048/0` 的 170 字节原文含指数上溢，旧探针生成 `+ NaN` 和 1 个点。房间与接收端分别按 ELF 要求绑定 `exp/log/log10/sin/cos/tan/pow@GLIBC_2.2.5`，保留宿主原始返回值。只在这些模拟器实例内改动导入，未改上游。发送侧生成 `+ 1.537` 和 5,833 个点。只改发送侧时，重算后的录像末点仍错。长表达式在 `0x3dee00` 和 `0x3d3630` 用稀疏跟踪，检查超时及返回地址。
+
+〔逐位〕`re/tools/prefire_native.py` 事后复核所有改变命中判定的 28 批。13 名射手、45 对合成输入字由原版 `0x465a70` 在无障碍、无其他实体时生成对应位置。每批分别将两组起点和原提交送入 §65.1 的原版房间和接收端。使用开局障碍及各自模型**此前预测**的弹坑，隔离本发，不复制原局的其他射手及同步时序。56 次运行的修正文本、起点两轴、录像末点横坐标、爆炸两轴分别与对应预测吻合。`1783011910/2` 略去旧洞时采 6,372 点，加回各自预测的洞后采 6,404 点。`1782641048/0`、`1784121654/1`、`1793884817/2` 三批均为加权后失配，保留为反例。原版复查只检验分歧路径，不加入前向计分。
+
+沿用 [AGENTS.md §3](../../AGENTS.md) 的 Cargo 环境和 §65.3 的宿主数学库。`--original-jobs` 启用事后原版抽取，省略时仍重算匿名预测、原版编解码和全量评分。
+
+```bash
+P=$PWD/.reference/venv/bin/python
+B=$CARGO_TARGET_DIR/release/examples
+R=.reference/replays/gw2-replays-snapshot/replays
+D=$(mktemp -d)
+python3 re/tools/test_prefire.py
+cargo test --offline --example prefire
+cargo build --release --offline --example prefire --example replay_attrib
+"$B/replay_attrib" --dir "$R" --drive fire --policy default --recording --json "$D/control"
+"$P" re/tools/prefire_corpus.py --binary "$B/prefire" --json "$D/control" --original-jobs 3 --check
+for x in room_cycle input_room function_request removal client_function recording_endpoint plane_draw audio_control; do
+    "$P" "re/tools/${x}_oracle.py" --check || exit 1
 done
 ```

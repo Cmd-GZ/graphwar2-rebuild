@@ -72,6 +72,7 @@ class RoomSnapshot:
 class Room(RoomSnapshot, Probe):
     def __init__(self, right, ode, wall, height, start, omit_pos=False, *, both=False, seed=77):
         super().__init__(seed)
+        self.bind_function_math()
         self.invoke = functools.partial(self.invoke, max_steps=60_000_000)
         self.imports.pop(self.rq(0x9bbed0))
         self.hook(self.rq(0x9bbed0), Oracle.sincos.__get__(self))

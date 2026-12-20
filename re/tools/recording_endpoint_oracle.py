@@ -18,9 +18,18 @@ from linux_oracle import ROOT, fixture_mode, jsonl
 from room_cycle_oracle import Room, digest, words
 
 OUT = ROOT / "fixtures/recording_endpoints.jsonl"
+# A 20,001-point ODE can make hundreds of thousands of native math calls.
+SHOT_TIMEOUT_US = 180_000_000
 
 
 class Source(Room):
+    def invoke(self, addr, *args, xmm=None, max_steps=1_000_000):
+        # Long submitted expressions can exceed the instruction-count limit
+        # during sampling. Keep the same import/trace callbacks and return check.
+        if addr in (0x3dee00, 0x3d3630) and not xmm:
+            return self.invoke_sparse(addr, *args, timeout_us=SHOT_TIMEOUT_US)
+        return super().invoke(addr, *args, xmm=xmm, max_steps=max_steps)
+
     def wire(self, data):
         # Same 72-byte input as Sync.wire; keep the actual serialization too.
         raw, out = self.alloc(72), self.alloc(24)
@@ -53,8 +62,12 @@ class Source(Room):
 
 
 class Destination(Recorder):
+    def __init__(self):
+        super().__init__()
+        self.bind_function_math()
+
     def process_events(self):
-        self.invoke_sparse(0x3d3630, self.handler)
+        self.invoke_sparse(0x3d3630, self.handler, timeout_us=SHOT_TIMEOUT_US)
 
     def receive(self, packets):
         for op in ("tick", "start", "success", "tick"):
@@ -71,10 +84,14 @@ class Destination(Recorder):
         return row["remote"], result["plain"], digest(self.files[-1])
 
 
-def exercise(name, x, text="0", *, y=0., ode=False, wall=0.):
+def exercise(name, x, text="0", *, y=0., ode=False, wall=0., obstacles=(), holes=()):
     right = x > 0.
     sid = 74 if right else 71
     room = Source(right, ode, wall, 5., 100)
+    for cx, cy, radius in obstacles:
+        room.step(40, struct.pack("<ddd", cx, cy, radius))
+    for cx, cy, radius in holes:
+        room.step(41, struct.pack("<ddd", cx, cy, radius))
     path = room.submit(12 if right else 11, sid, x, y, text)
     setup = [
         frame("GameStateInfo", game_state="Setup"),

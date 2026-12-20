@@ -1,0 +1,54 @@
+{
+  "corpus": {
+    "batches": 1080,
+    "changed_shooter_batches": 49,
+    "control_starts": 1290,
+    "empty": 8,
+    "empty_text": 6,
+    "files": 401,
+    "gained": 25,
+    "gained_games": 9,
+    "games": 282,
+    "incomplete": 1,
+    "incomplete_shots": 1,
+    "late_fire": 15,
+    "lost": 3,
+    "lost_games": 1,
+    "most_gains_in_one_game": 13,
+    "multishot": 130,
+    "openings": 287,
+    "predicted": 1089,
+    "shots": 1290,
+    "unique_shooter_batches": 889,
+    "unsorted": 86,
+    "weighted_starts": 1290
+  },
+  "initial_coordinates": {
+    "ambiguous": 282,
+    "axes": 3176,
+    "changed": 45,
+    "entities": 1588,
+    "observed_absent": 0,
+    "unequal_support": 85,
+    "words": 3986
+  },
+  "scores": {
+    "control": {
+      "changed": 15,
+      "content": 1010,
+      "games": 249,
+      "kind": 1080,
+      "order": 1010,
+      "unique": 888
+    },
+    "weighted": {
+      "changed": 37,
+      "content": 1032,
+      "games": 257,
+      "kind": 1080,
+      "order": 1032,
+      "unique": 888
+    }
+  },
+  "verdict_sha256": "544525a49770bb2429a475b79231225e1b99636ff3545f5a151d9f81575a3093"
+}

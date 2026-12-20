@@ -34,6 +34,35 @@ class LinuxOracle(emu.Emu):
             raise ValueError('Linux ELF does not match ' + SHA256)
         assert self.rq(0x9bac98) == 0x3c2530  # relocation control
 
+    def bind_function_math(self):
+        """Resolve the seven scalar imports used by the evaluator in this image.
+
+        Python's exceptions replace e.g. exp(1000) with NaN in the upstream
+        emulator. Keep the override local: other images may be testing another ABI.
+        """
+        import ctypes
+        from eval_oracle import linux_math_symbol
+
+        self._function_libm = ctypes.CDLL("libm.so.6")
+        names = {"exp", "log", "log10", "sin", "cos", "tan", "pow"}
+        resolved = set()
+        for address, symbol in list(self.imports.items()):
+            name = symbol.split("@")[0]
+            if name not in names:
+                continue
+            arity = 2 if name == "pow" else 1
+            native = linux_math_symbol(self._function_libm, name, arity)
+
+            def run(_uc, call=native, count=arity):
+                args = [self.xmm_get(i) for i in range(count)]
+                self.xmm_set(0, call(*args))
+
+            assert address not in self.hook_funcs
+            del self.imports[address]
+            self.hook(address, run)
+            resolved.add(name)
+        assert resolved == names
+
     def invoke(self, addr, *args, xmm=None, max_steps=1000000):
         # Upstream Emu.call returns *(u64*)rax even for void or integer results.
         try:
