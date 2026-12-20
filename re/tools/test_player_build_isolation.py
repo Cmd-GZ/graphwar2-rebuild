@@ -96,6 +96,7 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
             "re/scaffold/serve_match.rs",
             "re/scaffold/effect_drawer_model.rs",
             "re/scaffold/entity_drawer_model.rs",
+            "re/scaffold/play_screen_snapshot.rs",
             "re/scaffold/server_clock.rs",
             "re/scaffold/server_scope.rs",
             "re/scaffold/server_broker_http_handler.rs",

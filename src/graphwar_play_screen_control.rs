@@ -1834,9 +1834,9 @@ pub mod godot_host {
     pub use super::{BackendEndGameData, PendingFunctionEntry, PlayScreenFrameSnapshot};
 
     use super::{
-        extract_backend_endgame_data, snapshot_from_backend, DebugLabelSink, EndGamePopUpResult,
-        GraphwarGameResult, GraphwarPlayScreenControl, PlayPauseIcon, PlayScreenProcessHost,
-        ProcessReport, RichTextDebugSink, TeamOverview, TieIconSink, VictoryTextureKind,
+        extract_backend_endgame_data, DebugLabelSink, EndGamePopUpResult,
+        GraphwarGameResult, GraphwarPlayScreenControl, PlayPauseIcon, RichTextDebugSink,
+        TeamOverview, TieIconSink, VictoryTextureKind,
         WidgetSink, ICON_SET_TEXTURE, INITIAL_LAST_GAME_STATE, SUBSCRIBED_SIGNALS,
         TIE_SLOT_CONTAINER, VICTORY_LABELS, VIEW_FUNCTIONS_LABEL_Z_INDEX,
     };
@@ -2134,52 +2134,112 @@ pub mod godot_host {
                 .unwrap_or_else(|| self.root_node.clone())
         }
 
-        /// Snapshots `backend` according to this controller's dirty state so callers can drop backend borrows before Godot FFI.
-        pub fn snapshot_for_backend(&self, backend: &GraphwarBackend) -> PlayScreenFrameSnapshot {
-            snapshot_from_backend(
-                backend,
-                self.view_functions,
-                self.view_functions_toggle_dirty,
-                self.function_event_dirty,
-                self.last_game_state,
-                self.refresh_tick,
-            )
-        }
+        /// Update the four sections in order. Each one reads its own inputs.
+        pub fn process_live(&mut self, backend: &GraphwarBackend) {
+            use crate::function_history_recorder::FunctionHistoryRecorder;
+            use crate::graphwar_color_manager::GraphwarColorManager;
+            use crate::graphwar_function_manager::GraphwarFunctionManager;
+            use crate::graphwar_game_state_manager::GraphwarGameStateManager;
+            use crate::graphwar_mode_manager::GraphwarModeManager;
+            use crate::graphwar_name_manager::GraphwarNameManager;
+            use crate::graphwar_soldier_manager::GraphwarSoldierManager;
+            use crate::graphwar_tick_handler::GraphwarTickHandler;
+            use crate::graphwar_turn_manager::GraphwarTurnManager;
 
-        /// Synchronizes `TimerLabel`, `ViewFunctionsLabel`, `PlayPauseButton`, and `YButton` directly from `backend`.
-        pub fn process_live(&mut self, backend: &GraphwarBackend) -> ProcessReport {
-            if backend.client.is_none() {
-                return ProcessReport::default();
-            }
-            let snapshot = self.snapshot_for_backend(backend);
-            self.process_snapshot(&snapshot)
-        }
-
-        /// Drives all four sections of [`GraphwarPlayScreenControl::process`] from a pre-extracted frame snapshot.
-        pub fn process_snapshot(&mut self, snapshot: &PlayScreenFrameSnapshot) -> ProcessReport {
-            let mut state = GraphwarPlayScreenControl {
-                weak_self: Weak::new(),
-                refresh_tick: self.refresh_tick,
-                view_functions: self.view_functions,
-                show_names: self.show_names,
-                view_functions_toggle_dirty: self.view_functions_toggle_dirty,
-                function_event_dirty: self.function_event_dirty,
-                last_game_state: self.last_game_state,
+            let Some(client) = &backend.client else {
+                return;
             };
-            let report = {
-                let mut adapter = LiveControlProcessAdapter {
-                    control: self,
-                    snapshot,
+            {
+                let clock = client.get_module::<GraphwarTickHandler>();
+                let now = clock.borrow().current_tick;
+                let turns = client.get_module::<GraphwarTurnManager>();
+                let end = turns.borrow().get_end_of_turn_tick();
+                let game = end
+                    .is_none()
+                    .then(|| client.get_module::<GraphwarGameStateManager>());
+                let (limit, count) = if let Some(game) = &game {
+                    let game = game.borrow();
+                    (game.turn_limit, game.turn_count)
+                } else {
+                    (None, 0)
                 };
-                state.process(&mut adapter)
-            };
-            self.refresh_tick = state.refresh_tick;
-            self.view_functions = state.view_functions;
-            self.show_names = state.show_names;
-            self.view_functions_toggle_dirty = state.view_functions_toggle_dirty;
-            self.function_event_dirty = state.function_event_dirty;
-            self.last_game_state = state.last_game_state;
-            report
+                let timer = super::format_timer_label(now, end, limit, count);
+                self.timer_label.set_text(timer.as_str());
+            }
+            {
+                let clock = client.get_module::<GraphwarTickHandler>();
+                let now = clock.borrow().current_tick;
+                let game = client.get_module::<GraphwarGameStateManager>();
+                let state = game.borrow().state.as_u8();
+                if self.function_event_dirty
+                    || state != self.last_game_state
+                    || self.view_functions_toggle_dirty
+                    || self.refresh_tick.is_some_and(|tick| now >= tick)
+                {
+                    self.last_game_state = state;
+                    self.view_functions_toggle_dirty = false;
+                    self.function_event_dirty = false;
+                    if self.view_functions {
+                        let functions = client.get_module::<GraphwarFunctionManager>();
+                        let history = client.get_module::<FunctionHistoryRecorder>();
+                        let turns = client.get_module::<GraphwarTurnManager>();
+                        let soldiers = client.get_module::<GraphwarSoldierManager>();
+                        let mode = client.get_module::<GraphwarModeManager>();
+                        let names = client.get_module::<GraphwarNameManager>();
+                        let colors = client.get_module::<GraphwarColorManager>();
+                        let derivative =
+                            mode.borrow().function_mode.as_u8() == super::DIFF_EQ_FUNCTION_MODE;
+                        self.view_functions_label.clear();
+                        let mut sink = LiveRichTextSink {
+                            label: self.view_functions_label.clone(),
+                        };
+                        let mut append = |player_id, text| {
+                            if let Some(name) = names.borrow().get_name(player_id) {
+                                let rgb = colors
+                                    .borrow()
+                                    .get_color(player_id)
+                                    .map(|c| [c.r, c.g, c.b]);
+                                GraphwarPlayScreenControl::append_function_entry(
+                                    &mut sink,
+                                    name,
+                                    text,
+                                    derivative,
+                                    super::rgb_to_entry_color(rgb),
+                                );
+                            }
+                        };
+                        if state == super::WAITING_FOR_FUNCTIONS_STATE {
+                            for sid in turns.borrow().get_current_turn_soldiers() {
+                                if let Some(owner) = soldiers.borrow().get_soldier_owner(sid) {
+                                    if let Some(text) = functions.borrow().get_function_text(sid) {
+                                        append(owner, text);
+                                    }
+                                }
+                            }
+                        }
+                        for entry in history.borrow().entries().iter().rev() {
+                            append(entry.player_id, entry.text.clone());
+                        }
+                    } else {
+                        self.view_functions_label.clear();
+                    }
+                }
+            }
+            {
+                let clock = client.get_module::<GraphwarTickHandler>();
+                let paused = clock.borrow().is_paused();
+                self.sync_play_pause_icon(if paused {
+                    PlayPauseIcon::Play
+                } else {
+                    PlayPauseIcon::Pause
+                });
+            }
+            let mode = client.get_module::<GraphwarModeManager>();
+            let disabled =
+                super::y_button_disabled_for_function_mode(mode.borrow().function_mode.as_u8());
+            if self.y_button.is_disabled() != disabled {
+                self.y_button.set_disabled(disabled);
+            }
         }
 
         /// Populates `EndGamePopUp` from pre-extracted [`BackendEndGameData`] without holding a backend borrow across Godot FFI.
@@ -2376,164 +2436,10 @@ pub mod godot_host {
             }
         }
 
-        fn current_play_pause_icon(&self) -> Option<PlayPauseIcon> {
-            let (pause_tex, play_tex) = {
-                let loader = self.texture_loader.borrow();
-                (
-                    loader.get_play_pause_texture(false),
-                    loader.get_play_pause_texture(true),
-                )
-            };
-            let cur_id = self.play_pause_button.get_button_icon()?.instance_id();
-            if play_tex
-                .as_ref()
-                .is_some_and(|tex| tex.instance_id() == cur_id)
-            {
-                Some(PlayPauseIcon::Play)
-            } else if pause_tex
-                .as_ref()
-                .is_some_and(|tex| tex.instance_id() == cur_id)
-            {
-                Some(PlayPauseIcon::Pause)
-            } else {
-                None
-            }
-        }
     }
 
-    struct LiveControlProcessAdapter<'a> {
-        control: &'a mut LivePlayScreenControl,
-        snapshot: &'a PlayScreenFrameSnapshot,
-    }
-
-    impl PlayScreenProcessHost for LiveControlProcessAdapter<'_> {
-        type Label = ();
-
-        fn has_game_client(&self) -> bool {
-            self.snapshot.has_game_client
-        }
-
-        fn now_tick(&self) -> u32 {
-            self.snapshot.now_tick
-        }
-
-        fn end_of_turn_tick(&self) -> Option<u32> {
-            self.snapshot.end_of_turn_tick
-        }
-
-        fn turn_limit(&self) -> Option<u32> {
-            self.snapshot.turn_limit
-        }
-
-        fn turn_count(&self) -> u32 {
-            self.snapshot.turn_count
-        }
-
-        fn set_timer_text(&mut self, text: &str) {
-            self.control.timer_label.set_text(text);
-        }
-
-        fn game_state(&self) -> u8 {
-            self.snapshot.game_state
-        }
-
-        fn function_mode(&self) -> u8 {
-            self.snapshot.function_mode
-        }
-
-        fn current_turn_soldiers(&self) -> Vec<u32> {
-            self.snapshot.pending.iter().map(|p| p.soldier_id).collect()
-        }
-
-        fn soldier_owner(&self, soldier_id: u32) -> Option<u32> {
-            self.snapshot
-                .pending
-                .iter()
-                .find(|p| p.soldier_id == soldier_id)
-                .map(|p| p.player_id)
-        }
-
-        fn function_text(&self, soldier_id: u32) -> Option<String> {
-            self.snapshot
-                .pending
-                .iter()
-                .find(|p| p.soldier_id == soldier_id)
-                .map(|p| p.text.clone())
-        }
-
-        fn player_name(&self, player_id: u32) -> Option<String> {
-            self.snapshot.player_names.get(&player_id).cloned()
-        }
-
-        fn player_color(&self, player_id: u32) -> Option<[u8; 3]> {
-            self.snapshot.player_colors.get(&player_id).copied()
-        }
-
-        fn function_history(&self) -> &[crate::function_history_recorder::FunctionData] {
-            &self.snapshot.history
-        }
-
-        fn view_functions_label(&mut self) -> () {}
-
-        fn rich_text_clear(&mut self, _label: ()) {
-            self.control.view_functions_label.clear();
-        }
-
-        fn rich_text_push_color(&mut self, _label: (), color: [f32; 4]) {
-            self.control
-                .view_functions_label
-                .push_color(Color::from_rgba(color[0], color[1], color[2], color[3]));
-        }
-
-        fn rich_text_get_size(&mut self, _label: ()) -> (f32, f32) {
-            let sz = self.control.view_functions_label.get_size();
-            (sz.x, sz.y)
-        }
-
-        fn rich_text_push_font_size(&mut self, _label: (), size: i32) {
-            self.control.view_functions_label.push_font_size(size);
-        }
-
-        fn rich_text_push_outline_size(&mut self, _label: (), size: i32) {
-            self.control.view_functions_label.push_outline_size(size);
-        }
-
-        fn rich_text_push_outline_color(&mut self, _label: (), color: [f32; 4]) {
-            self.control
-                .view_functions_label
-                .push_outline_color(Color::from_rgba(color[0], color[1], color[2], color[3]));
-        }
-
-        fn rich_text_append_text(&mut self, _label: (), text: &str) {
-            self.control.view_functions_label.append_text(text);
-        }
-
-        fn rich_text_pop(&mut self, _label: ()) {
-            self.control.view_functions_label.pop();
-        }
-
-        fn tick_override_nanos(&self) -> u32 {
-            self.snapshot.tick_override_nanos
-        }
-
-        fn current_play_pause_icon(&self) -> Option<PlayPauseIcon> {
-            self.control.current_play_pause_icon()
-        }
-
-        fn set_play_pause_icon(&mut self, icon: PlayPauseIcon) {
-            self.control.sync_play_pause_icon(icon);
-        }
-
-        fn y_button_is_disabled(&self) -> bool {
-            self.control.y_button.is_disabled()
-        }
-
-        fn set_y_button_disabled(&mut self, disabled: bool) {
-            if self.control.y_button.is_disabled() != disabled {
-                self.control.y_button.set_disabled(disabled);
-            }
-        }
-    }
+    #[cfg(not(feature = "player-build"))]
+    include!("../re/scaffold/play_screen_snapshot.rs");
 
     /// Depth-first node search by `name` matching `GraphwarNodes::get_node_by_name_rec`.
     pub fn find_node_rec(root: &Gd<Node>, name: &str) -> Option<Gd<Node>> {

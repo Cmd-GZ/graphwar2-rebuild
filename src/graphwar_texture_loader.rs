@@ -503,11 +503,11 @@ mod godot_loader {
     pub const DEFAULT_ASSETS_ROOT: &str = "res://assets";
 
     /// Loads a `Texture2D` from `res_path` if present, falling back to extracted container formats under `assets_root`.
-    /// Checks `FileAccess::file_exists` first so headless runs without unpacked assets do not log engine errors.
+    /// A scene may already hold the imported texture even when the source SVG is absent.
     pub fn load_texture_resource(assets_root: &str, res_path: &str) -> Option<Gd<Texture2D>> {
         let mut loader = ResourceLoader::singleton();
         let orig = GString::from(res_path);
-        if FileAccess::file_exists(&orig) && loader.exists(&orig) {
+        if loader.has_cached(&orig) || (FileAccess::file_exists(&orig) && loader.exists(&orig)) {
             if let Some(res) = loader.load(&orig) {
                 if let Ok(tex) = res.try_cast::<Texture2D>() {
                     return Some(tex);
