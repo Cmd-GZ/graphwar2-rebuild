@@ -1302,7 +1302,7 @@ pub fn game_server_thread_on<L: ServerListener>(
             if current % SERVER_PERIODIC_TICK_MODULO == 0 {
                 periodic_checks = periodic_checks.wrapping_add(1);
                 let players = data.module::<GraphwarPlayerManager>();
-                let count = u32::try_from(players.borrow().len()).unwrap();
+                let count = players.borrow().get_num_players();
                 if count != 0 {
                     let connections = data.module::<GraphwarServerConnectionHandler<L>>();
                     drop(connections.borrow());
@@ -1340,11 +1340,13 @@ pub fn game_server_thread_on<L: ServerListener>(
     }
 
     eprintln!("{SERVER_STOP_LOG_MSG}");
-    let removed = data
-        .module::<GraphwarGameStateManager>()
-        .borrow_mut()
-        .remove_all_players(&data.module::<GraphwarPlayerManager>().borrow());
-    let removed_players_on_shutdown = removed.len();
+    let state = data.module::<GraphwarGameStateManager>();
+    let removed_players_on_shutdown = {
+        let mut state = state.borrow_mut();
+        let before = state.removed_entities.len();
+        state.remove_all_players();
+        state.removed_entities.len() - before
+    };
     scope.during(|| data.event_handler.process_events());
     let final_room_info = channels
         .room_info

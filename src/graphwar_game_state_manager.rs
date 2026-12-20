@@ -938,18 +938,17 @@ impl GraphwarGameStateManager {
         generator.generate_level();
         self.start_game();
     }
+
     /// Queues `EntityRemoved` for every currently registered player entity.
-    pub fn remove_all_players(&mut self, players: &GraphwarPlayerManager) -> Vec<Event> {
-        let ids: Vec<u32> = players.get_all_players().copied().collect();
-        let mut out = Vec::with_capacity(ids.len());
+    pub fn remove_all_players(&mut self) {
+        let players = self.get_module::<GraphwarPlayerManager>();
+        let ids: Vec<_> = players.borrow().get_all_players().copied().collect();
         for id in ids {
             self.removed_entities.push(id);
             self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
                 entity_id: id,
             }));
-            out.push(Event::EntityRemoved);
         }
-        out
     }
 
     pub(crate) fn register_skip_vote(&mut self, entity_id: u32, message: &str) -> SkipVote {

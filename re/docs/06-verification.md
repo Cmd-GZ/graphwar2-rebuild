@@ -5062,3 +5062,30 @@ $P re/tools/check_evidence_ledgers.py --check
 $P re/tools/test_check_evidence_ledgers.py
 cargo test --offline --test server_connection_truth ban_lookup
 ```
+
+## 173. 房主停止时收集玩家与排空事件
+
+〔观测〕[线程时钟](#38-服务端线程与时钟)的九组输入中，停服时最多有一名玩家。[本组](../fixtures/server_shutdown_truth.jsonl)从同一个 Linux `0x4500c0` 入口装配 20 个管理器，驱动零、一、两条内存连接。先握手，每拍只让一条流提交建人请求，最后一拍落在计数 300，同批发送 `stop`、`name_A`。使用原版的协议编解码、命令处理、队列、订阅和关服逻辑，外部时钟、通道与流用脚本提供输入。
+
+| 原版位置 | 借用与事件 |
+|---|---|
+| `0x45275a → 0x45278e` | 取状态管理器，独占借用后经 `0x9bbd00` 调 `remove_all_players`。 |
+| `0x4737bb → 0x46d8c0` | 由状态管理器内部的弱引用取玩家表。 |
+| `0x473832 → 0x3bea40` | 共享借用计数为 1，按键迭代顺序收集全部玩家编号。返回后释放借用，保留管理器强引用。 |
+| `0x4738a4 → 0x4738d4` | 先将编号写入待移除表，再发送 `EntityRemoved`。发布时玩家表借用为 0，队列和状态管理器均为独占借用。 |
+| `0x452794 → 0x45279b → 0x4527a1` | 释放状态管理器借用，强引用仍为 2。最后一次派发从尚未处理的 `GameNameInfo("A")` 开始，先前入队的玩家移除都排在递归产生的事件之前。 |
+
+〔观测〕15 组共 74 名玩家、474 条停服事件。单连接请求 11、12、16 人时均登记 10 人。最后一名玩家被移除的连接会收到一条本地 `ConnectionRemoved`。未登记玩家的连接不产生此事件。本组未见 `ClearBansRequest`，不能据此推断正常运行中房主断线的行为。控制组预置一个已有玩家编号与 `u32::MAX`，原版再次追加已有编号。队列排空后仅余 `u32::MAX`。
+
+〔观测〕另测 5 个边界。空弱引用及玩家表已被独占借用分别触发 `0x473942 / 0x47394f`，共享借用照常推进。队列被共享借用且没有玩家时正常返回，有一名玩家时已写入编号，随后触发 `0x473933`。只记录走到的 panic 调用点。
+
+〔观测〕`289527e2` 的复原代码在相同测试中已能给出相符的事件，但由外层查表，74 次发布均多占一次玩家表共享借用。15 次最终派发时状态管理器的强引用数均少 1。现由方法内部查表和收集，不再返回一份额外的事件标签数组。调试测试在本轮选定的 164 个调用点复查引用、借用和列表长度，玩家管理器指针自收集时可观测。先分别按各进程实际键序核对玩家移除前缀，递归后缀比较完整载荷和重数，并逐个核对实体移除先于移出队伍。〔未知〕不同哈希种子下互不依赖的回调全序以及原始 Rust 的局部变量写法。
+
+```bash
+P=.reference/venv/bin/python
+for t in server_shutdown_oracle server_loop_oracle turn_initialization_oracle server_shutdown_trace; do
+    "$P" "re/tools/$t.py" --check || exit 1
+done
+cargo test --offline --lib remove_all_players
+cargo test --offline --test server_shutdown_truth --test server_loop_truth
+```

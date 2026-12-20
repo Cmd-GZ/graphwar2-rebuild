@@ -9,28 +9,54 @@
 
     #[test]
     fn remove_all_players_emits_one_entity_removed_per_player() {
-        let mut m = match_new();
-        let mut pm = GraphwarPlayerManager::default();
-        pm.add_player(10, 100);
-        pm.add_player(20, 50);
-        pm.add_player(30, 200);
-        let _ = pm.take_outbox();
+        let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+        let players = Rc::new(RefCell::new(GraphwarPlayerManager::default()));
+        container.borrow_mut().add_module(players.clone());
+        let mut state = match_new();
+        state.container = Rc::downgrade(&container);
+        let queue = state.event_queue.clone();
+        // 0x473857. With no keys there is no attempt to borrow the queue.
+        let held = queue.borrow();
+        state.remove_all_players();
+        assert!(held.is_empty());
+        assert!(state.removed_entities.is_empty());
+        drop(held);
 
-        let out = m.remove_all_players(&pm);
-        // 3 个玩家 ⇒ 3 条（循环形状），且判别值都是 14
-        assert_eq!(out, vec![Event::EntityRemoved; 3]);
-        assert_eq!(m.take_outbox(), vec![Event::EntityRemoved; 3]);
-        // `+0x90` 那张 `Vec<u32>` 也推进了 3 条（`0x473879..0x4738a4` 的 push）
-        let mut ids = m.removed_entities.clone();
-        ids.sort_unstable();
-        assert_eq!(ids, vec![10, 20, 30]);
-        assert_eq!(m.removed_entities.len(), 3);
+        for (id, owner) in [(10, 100), (20, 50), (30, 200)] {
+            players.borrow_mut().add_player(id, owner);
+        }
+        let shared = players.borrow();
+        let ids: Vec<_> = shared.get_all_players().copied().collect();
+        state.remove_all_players();
+        assert_eq!(state.removed_entities, ids);
+        assert_eq!(state.take_outbox(), vec![Event::EntityRemoved; 3]);
+    }
 
-        // 空表 ⇒ 收集长度 0 ⇒ `0x473857 je 0x4738e7` 跳过整段循环（一条都不发）
-        let mut m2 = match_new();
-        let empty = GraphwarPlayerManager::default();
-        assert!(m2.remove_all_players(&empty).is_empty());
-        assert!(m2.removed_entities.is_empty());
+    #[test]
+    fn remove_all_players_stops_at_the_first_failed_lookup_or_borrow() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+
+        let mut state = match_new();
+        let fails = |m: &mut GraphwarGameStateManager| {
+            assert!(catch_unwind(AssertUnwindSafe(|| m.remove_all_players())).is_err());
+        };
+        fails(&mut state);
+        let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+        let players = Rc::new(RefCell::new(GraphwarPlayerManager::default()));
+        container.borrow_mut().add_module(players.clone());
+        state.container = Rc::downgrade(&container);
+        let exclusive = players.borrow_mut();
+        fails(&mut state);
+        assert!(state.removed_entities.is_empty());
+        drop(exclusive);
+
+        // 0x4738a4 precedes the queue guard at 0x4738b2.
+        players.borrow_mut().add_player(1234, 89);
+        let queue = state.event_queue.clone();
+        let held = queue.borrow();
+        fails(&mut state);
+        assert_eq!(state.removed_entities, [1234]);
+        assert!(held.is_empty());
     }
 
     /// `remove_soldier_from_player`（`0x476830`）：**只播最后一条**，且收集为空时一条不发。
