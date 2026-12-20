@@ -52,6 +52,7 @@ import subprocess
 import sys
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
+import argument_helpers
 import ban_sites
 import mutation_sites
 
@@ -76,7 +77,9 @@ ARG_COLLECTORS = {
     0x3C0030: "Vec<String>::from_iter(std::env::Args)",
     0x3BFB50: "Vec<String>::from_iter(Chain<Once<String>, IntoIter<String>>)",
 }
-CONFIRMED_LIBRARY_STARTS = {0x47E180, *ID_COLLECTORS, *ARG_COLLECTORS, *mutation_sites.NAMES}
+CONFIRMED_LIBRARY_STARTS = {
+    0x47E180, *ID_COLLECTORS, *ARG_COLLECTORS, *mutation_sites.NAMES, *argument_helpers.ARCHIVED,
+}
 EXPECTED_C08_ROWS = 261
 EXPECTED_T248_ROWS = 248
 EXPECTED_GTE_ROWS = 132
@@ -667,6 +670,12 @@ def validate_three_table_linkage(
                 or row.get("cls") != "na:std-mono" or row.get("sub") != "spec-from-iter"
                 or "tools/root_arg_collectors.py" not in row.get("evid", "")):
             errors.append(f"3-table linkage mismatch: incorrect startup collector at {addr:#x}")
+    for addr, name in argument_helpers.NAMES.items():
+        row = gt_by_addr.get(addr, {})
+        if (row.get("name") != name or row.get("layer") != "L6-startup"
+                or row.get("cls") != "na:other" or row.get("sub") != argument_helpers.subtype(addr)
+                or row.get("attributed") != "entry" or "tools/argument_helpers.py" not in row.get("evid", "")):
+            errors.append(f"3-table linkage mismatch: incorrect clap helper at {addr:#x}")
     if gt_real_missing & CONFIRMED_LIBRARY_STARTS:
         errors.append("3-table linkage mismatch: library addresses still in real-missing")
     non_game = gt_real_missing | CONFIRMED_LIBRARY_STARTS

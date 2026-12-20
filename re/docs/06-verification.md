@@ -6532,3 +6532,27 @@ cargo test --offline --test turn_manager_truth
 .reference/venv/bin/python re/tools/start_roster.py --check
 cargo test --offline --test server_connection_truth queued_changes
 ```
+
+## 221. 命令行参数的设置和清理
+
+〔观测〕[参数探针](../tools/argument_helpers.py)用 Linux 2.0.60 原版的 9 段 FDE、完整段摘要和全部直接调用点核对入口。先用 `0x3c262f` 和 `0x9bac98` 验证直接调用与重定位索引。沿用 [§214](#214-进程参数与用户参数的两次收集) 的 23 组启动参数，运行帮助预检及适用的 Root 初始化路径。
+
+| Linux 入口 | 实际路径与对象 |
+|---|---|
+| `0x3c0a30` | `Args::augment_args` 五次传入单元素的显示名数组，依次为 `BROKER_ADDRESS`、`BROADCAST_PORT`、`LOGGER_PORT`、`SERVER_PORT`、`CRASH_REPORT_ADDRESS`。返回的 `Arg` 在 `+0x158` 保存一个元素。 |
+| `0x3c0b00 / 0x3c0be0` | 两个地址字段写 `ValueParser`，三个端口字段装箱 `RangedI64ValueParser<u16>`。〔逐位〕比对 `Arg+0x50` 的写入、移入的 32 B 范围值 `(0,0,0,65535)` 和这次调用其余未改的字节。填充字节不用于推断类型。 |
+| `0x3bac20 / 0x3b8b40` | 共 41 次解析。16 次成功在 `0x3aac35` 清理刚交给 `from_arg_matches_mut` 的同一份 `ArgMatches`。20 次普通错误按返回指针和 `+0xdd` 错误种类追到 `Error` 清理，最后释放 224 B、对齐 8。另 5 次帮助或版本提前退出。 |
+| `0x3c9280 / 0x3c88c0` | `0x3c1046` 清理传给匹配器的 `Command`。每次顺序析构五个配置项及 `help`、`version`，共 287 个 `Arg`。参数步长 `0x228`，容量 8。另一个步长 `0x2c8` 对应子命令。旧 `struct:sortmono` 规则误认了两处递归。 |
+| `0x3b9320` | 解析器和参数构造器的清理分支也有一份 `Command` 析构。本批常规启动没有进入它。另取默认、帮助、版本、未知选项、端口越界五组命令，在各自独立的模拟进程中接管待清理对象，分别调用两个入口。〔逐位〕每组参数地址及各次释放的指针、尺寸、对齐和先后完全一致。 |
+| `0x3cca90` | 两份命令析构都清理扩展项。单独传入容量 4、长度 0/1/3 的合成向量，Linux 和两种 Mac 架构只释放有效的装箱元素，底层数组另由外层处理。样本用无自定义析构的虚表，未验证异常展开。 |
+
+〔观测〕Windows COFF 和 Android 符号验证两个方法名，另用默认参数核对 5 次名称设置及 2、3 次解析器设置的顺序。Mac x86_64 的完整泛型名可区分三种实例，arm64 单独核对两种解析器。Mac x86_64 有两份、arm64 有三份具名 `Command` 析构，每份各有两处调用参数析构、两处调用命令析构、一处调用 `Vec<BoxedExtension> as Drop`。〔推断〕Linux 已去符号，表中泛型写法按实参和跨平台具名路径登记。〔未知〕原始编译单元划分和本批未执行的异常路径。
+
+[历史审计](../fixtures/triage_248_audit.tsv)的 `#009/010/014/023–025/031/044` 保留原文，现行 [Linux 台账](../fixtures/global_triage.tsv) 从 `L4-prop` 转出 8 条库入口。另 1 条来自 `L2-struct`，不在 248 条内。9 条均不增加游戏实现数。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/argument_helpers.py --check
+"$P" re/tools/startup_sites.py --check
+"$P" re/tools/check_evidence_ledgers.py --check
+```

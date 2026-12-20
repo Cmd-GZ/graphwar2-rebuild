@@ -289,8 +289,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3b89a0		0x80	0x5c	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3b8a20		0x70	0x41	—	—	na:gdext-glue	prop:gdext	L4-prop	6	2	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x3b8a90		0xb0	0xac	—	—	real-missing	prop:game	L4-prop	11	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x3b8b40		0x7e0	0x19c	—	—	real-missing	prop:game	L4-prop	23	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x3b9320		0x580	0x575	—	—	real-missing	prop:game	L4-prop	9	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x3b8b40	core::ptr::drop_in_place<clap_builder::error::Error>	0x7e0	0x19c	—	entry	na:other	drop-glue	L6-startup	23	0	观测 预检和 Root 对普通错误各清一次，含 224 B 的 ErrorInner。复核 tools/argument_helpers.py。见 tools/startup_sites.py
+0x3b9320	core::ptr::drop_in_place<clap_builder::builder::command::Command>	0x580	0x575	—	entry	na:other	drop-glue	L6-startup	9	0	观测 清理分支。单独喂入五个解析后的 Command，与 0x3c9280 的释放记录相同。复核 tools/argument_helpers.py。见 tools/startup_sites.py
 0x3b98a0		0x60	0x2c	—	—	real-missing	prop:game	L4-prop	17	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3b9900		0x1f0	0x1e3	—	—	na:gdext-glue	prop:gdext	L4-prop	1	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x3b9af0		0x2d0	0x268	—	—	real-missing	prop:game	L4-prop	2	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
@@ -301,7 +301,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3ba3e0		0xe0	0xdc	—	—	na:gdext-glue	prop:gdext	L4-prop	1	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x3ba4c0	core::ptr::drop_in_place<graphwarrust::graphwar_root_node::GraphwarRootNode>	0x570	0x570	—	entry	na:other	drop-glue	L6-media	1	1	观测 根节点析构，Rc 顺序一致，+0xc8 经 0x3ba77e 调用 0x3b7860，见 tools/media_drop_sites.py
 0x3baa30		0x1f0	0x1eb	—	—	na:gdext-glue	prop:gdext	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
-0x3bac20		0x1d0	0x99	—	—	real-missing	prop:game	L4-prop	5	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x3bac20	core::ptr::drop_in_place<clap_builder::parser::matches::arg_matches::ArgMatches>	0x1d0	0x99	—	entry	na:other	drop-glue	L6-startup	5	0	观测 0x3aac35 清理提取后的 ArgMatches，地址同提取函数的可变借用。复核 tools/argument_helpers.py。见 tools/startup_sites.py
 0x3badf0		0x3d0	0x2e7	—	—	na:gdext-glue	prop:gdext	L4-prop	2	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x3bb1c0		0x10	0xa	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3bb1d0		0x4b0	0x101	—	—	unknown	no-evidence	L-none	6	1	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -334,9 +334,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3c03b0	alloc::vec::spec_from_iter_nested::SpecFromIterNested::from_iter	0x210	0x20e	—	entry	na:std-mono	spec-from-iter	L6-collect	1	0	观测 GraphwarTurnData::get_current_turn_players 的同时回合玩家编号收集。Mac 双架构保留 Keys<u32, TurnHolder> 映射类型，五份映像逐项核对编号和容量。见 tools/turn_lists.py
 0x3c05c0		0x200	0x1f2	—	—	na:other	third-party	L1-location	2	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/util/flat_map.rs
 0x3c07c0		0x270	0x261	—	—	na:other	third-party	L1-location	2	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/util/flat_map.rs
-0x3c0a30		0xd0	0xc3	—	—	real-missing	prop:game	L4-prop	5	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x3c0b00		0xe0	0xd6	—	—	real-missing	prop:game	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x3c0be0		0x120	0x113	—	—	real-missing	prop:game	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x3c0a30	<clap_builder::builder::arg::Arg>::value_names::<clap_builder::builder::str::Str, [clap_builder::builder::str::Str; 1: usize]>	0xd0	0xc3	—	entry	na:other	third-party	L6-startup	5	0	观测 augment_args 五处传单元素名称数组，写 Arg+0x158。复核 tools/argument_helpers.py。见 tools/startup_sites.py
+0x3c0b00	<clap_builder::builder::arg::Arg>::value_parser::<clap_builder::builder::value_parser::ValueParser>	0xe0	0xd6	—	entry	na:other	third-party	L6-startup	2	0	观测 两处地址字段，写 Arg+0x50。Mac 具名 ValueParser。复核 tools/argument_helpers.py。见 tools/startup_sites.py
+0x3c0be0	<clap_builder::builder::arg::Arg>::value_parser::<clap_builder::builder::value_parser::RangedI64ValueParser<u16>>	0x120	0x113	—	entry	na:other	third-party	L6-startup	3	0	观测 三处端口字段，装箱 0..=65535 的解析器。Mac 具名 RangedI64ValueParser<u16>。复核 tools/argument_helpers.py。见 tools/startup_sites.py
 0x3c0d00		0x400	0x3f5	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x3c1100	clap_builder::builder::command::Command::new	0x1c0	0x1c0	—	entry	na:other	third-party	L6-startup	2	0	观测 0x3aab43、0x3aabfa 构造 Graphwar II，Android 0x3a1884、0x3a192c。见 tools/startup_sites.py
 0x3c12c0		0x510	0x50f	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -373,9 +373,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3c7cb0	drop_glue::<Map<Matches, create_regular_notation_tokens::{closure#0}>>	0x8e0	0x8d9	—	entry	na:other	drop-glue	L6-parser	4	0	观测 MathFunction::new 内 81 条表达式，Linux 0x3bf565×79 / 0x3bf59b×2 / 0x3bf5d4×0 / 0x3bf5eb×0。八个 Mac 具名实例、Linux 与 Android 调用顺序见 tools/macos_parser.py
 0x3c8590		0x260	0xb8	—	—	unknown	no-evidence	L-none	9	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3c87f0		0xd0	0xc8	—	—	unknown	no-evidence	L-none	4	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x3c88c0		0x5b0	0x5af	—	—	real-missing	prop:game	L4-prop	12	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x3c88c0	core::ptr::drop_in_place<clap_builder::builder::arg::Arg>	0x5b0	0x5af	—	entry	na:other	drop-glue	L6-startup	12	0	观测 Command 连续析构五项配置和 help、version，步长 0x228。复核 tools/argument_helpers.py。见 tools/startup_sites.py
 0x3c8e70		0x410	0x384	—	—	real-missing	prop:game	L4-prop	8	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x3c9280		0x5d0	0x566	—	—	na:std-mono	struct:sortmono	L2-struct	17	0	std 单态化特征 A：自递归 2/步长 0x228,0x2c8/比较器 0+0/搬运 0/cmov 0/尺寸成对 True（0x5d0 字节）
+0x3c9280	core::ptr::drop_in_place<clap_builder::builder::command::Command>	0x5d0	0x566	—	entry	na:other	drop-glue	L6-startup	17	0	观测 0x3c1046 清理传入的 Command。递归步长与参数步长曾命中排序启发式。复核 tools/argument_helpers.py。见 tools/startup_sites.py
 0x3c9850		0x100	0xf3	—	—	unknown	no-evidence	L-none	4	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3c9950		0xe0	0xd4	—	—	unknown	no-evidence	L-none	61	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3c9a30		0x50	0x4f	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -415,7 +415,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3cc940		0x40	0x39	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3cc980		0x50	0x49	—	—	real-missing	prop:game	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3cc9d0		0xc0	0xbb	—	—	unknown	no-evidence	L-none	9	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x3cca90		0xc0	0xbb	—	—	real-missing	prop:game	L4-prop	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x3cca90	<alloc::vec::Vec<clap_builder::builder::ext::BoxedExtension> as core::ops::drop::Drop>::drop	0xc0	0xbb	—	entry	na:other	drop-glue	L6-startup	4	0	观测 两份 Command 均清理扩展项，Mac 双架构具名。只析构元素，调用者回收底层数组。复核 tools/argument_helpers.py。见 tools/startup_sites.py
 0x3ccb50		0x630	0x622	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3cd180		0xa0	0x99	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3cd220		0x100	0x6b	—	—	real-missing	prop:game	L4-prop	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**

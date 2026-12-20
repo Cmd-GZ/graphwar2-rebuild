@@ -167,6 +167,19 @@ class GlobalEntryChecks(unittest.TestCase):
             with mock.patch.dict(gt.mutation_sites.DIGESTS, {pc: "0" * 64}), self.assertRaises(ValueError):
                 gt.mutation_sites.validate(self.ctx)
 
+    def test_clap_setters_and_drop_glue(self):
+        helpers = gt.startup_sites.argument_helpers
+        calls = self.ctx.index()[0]
+        self.assertEqual(set(helpers.ARCHIVED), set(helpers.NAMES) - {0x3c9280})
+        for pc, name in helpers.NAMES.items():
+            row = self.rows[pc]
+            self.assertEqual((row["cls"], row["layer"], row["name"]), (gt.CLS_OTHER, "L6-startup", name))
+            with mock.patch.dict(calls, {pc: calls[pc][1:]}), self.assertRaises(ValueError):
+                gt.startup_sites.entries(self.ctx)
+            end, _, sites = helpers.BOUNDS[pc]
+            with mock.patch.dict(helpers.BOUNDS, {pc: (end, "0" * 64, sites)}), self.assertRaises(ValueError):
+                gt.startup_sites.entries(self.ctx)
+
     def test_user_args_collectors(self):
         gt.startup_sites.entries(self.ctx)
         for pc, adapter in ((0x3c0030, "std::env::Args"), (0x3bfb50, "Chain<Once<String>, IntoIter<String>>")):

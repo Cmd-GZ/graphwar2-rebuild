@@ -7,6 +7,7 @@ import json
 import struct
 
 from addr_probe import Ctx, SO_DEFAULT
+import argument_helpers
 
 # Linux FDE ends (exclusive) and direct call sites in that image.
 BOUNDS = {
@@ -56,6 +57,7 @@ def entries(ctx):
             or 0x3aab8c not in calls.get(0x3c0d00, ())):
         raise ValueError('lost command name or match parser')
     return {
+        **argument_helpers.entries(ctx),
         0x3aab20: ('third-party', 'clap_builder::derive::Parser::try_parse_from',
                    '帮助预检、Root 初始化分别调用。Windows COFF、Android、Mach-O 同路径'),
         0x3bb8b0: ('macro-derive', '<Args as clap_builder::derive::Args>::augment_args',
