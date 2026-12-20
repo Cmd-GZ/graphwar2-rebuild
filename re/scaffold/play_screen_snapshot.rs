@@ -1,7 +1,6 @@
 // Drive the control from synthetic snapshots in the development client.
-use super::{snapshot_from_backend, PlayScreenProcessHost, ProcessReport};
 
-impl LivePlayScreenControl {
+impl GraphwarPlayScreenControl {
     /// Snapshots `backend` according to this controller's dirty state so callers can drop backend borrows before Godot FFI.
     pub fn snapshot_for_backend(&self, backend: &GraphwarBackend) -> PlayScreenFrameSnapshot {
         snapshot_from_backend(
@@ -14,9 +13,9 @@ impl LivePlayScreenControl {
         )
     }
 
-    /// Drives all four sections of [`GraphwarPlayScreenControl::process`] from a pre-extracted frame snapshot.
+    /// Drives all four sections of [`PlayScreenState::process`] from a pre-extracted frame snapshot.
     pub fn process_snapshot(&mut self, snapshot: &PlayScreenFrameSnapshot) -> ProcessReport {
-        let mut state = GraphwarPlayScreenControl {
+        let mut state = PlayScreenState {
             weak_self: Weak::new(),
             refresh_tick: self.refresh_tick,
             view_functions: self.view_functions,
@@ -67,7 +66,7 @@ impl LivePlayScreenControl {
 }
 
 struct LiveControlProcessAdapter<'a> {
-    control: &'a mut LivePlayScreenControl,
+    control: &'a mut GraphwarPlayScreenControl,
     snapshot: &'a PlayScreenFrameSnapshot,
 }
 

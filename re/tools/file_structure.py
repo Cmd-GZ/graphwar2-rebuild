@@ -215,7 +215,8 @@ def parse_rust_fns(path):
     """返回 [(起始行, method, 限定名)]；跳过 `mod tests` 等内部模块里的 fn。"""
     out = []
     try:
-        lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+        with open(path, encoding="utf-8", errors="replace") as source:
+            lines = source.read().splitlines()
     except OSError:
         return out
     depth = 0

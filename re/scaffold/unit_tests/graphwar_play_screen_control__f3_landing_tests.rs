@@ -40,7 +40,7 @@
     #[test]
     fn enable_replay_buttons_sets_the_five_flags_in_order() {
         let mut s = FakeSink::default();
-        assert_eq!(GraphwarPlayScreenControl::enable_replay_buttons(&mut s), 5);
+        assert_eq!(PlayScreenState::enable_replay_buttons(&mut s), 5);
         assert_eq!(
             s.flags,
             vec![(0, false), (1, false), (2, false), (3, true), (4, true)]
@@ -63,8 +63,8 @@
     fn disable_replay_buttons_is_the_exact_complement() {
         let mut a = FakeSink::default();
         let mut b = FakeSink::default();
-        GraphwarPlayScreenControl::enable_replay_buttons(&mut a);
-        GraphwarPlayScreenControl::disable_replay_buttons(&mut b);
+        PlayScreenState::enable_replay_buttons(&mut a);
+        PlayScreenState::disable_replay_buttons(&mut b);
         assert_eq!(a.nodes, b.nodes, "取节点顺序必须一样");
         assert_eq!(b.flags, vec![(0, true), (1, true), (2, true), (3, false), (4, false)]);
         for ((_, va), (_, vb)) in a.flags.iter().zip(b.flags.iter()) {
@@ -87,5 +87,5 @@
             }
             fn set_flag(&mut self, _node: usize, _value: bool) {}
         }
-        GraphwarPlayScreenControl::enable_replay_buttons(&mut Empty);
+        PlayScreenState::enable_replay_buttons(&mut Empty);
     }

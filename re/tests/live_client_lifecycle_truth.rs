@@ -7,7 +7,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -25,6 +25,7 @@ use gw2_rebuild::graphwar_game_client::live_runtime::{LiveClientMode, LiveGameCl
 #[cfg(not(feature = "player-build"))]
 use gw2_rebuild::graphwar_game_client::live_runtime::live_client_diag_entry_count;
 use gw2_rebuild::graphwar_game_recorder::EventInfo;
+#[cfg(not(feature = "player-build"))]
 use gw2_rebuild::_scaffold::server_clock::ServerThreadConfig;
 use gw2_rebuild::graphwar_game_server::GraphwarGameServer;
 use gw2_rebuild::graphwar_game_state_manager::{GraphwarGameState, GraphwarGameStateManager};
@@ -39,6 +40,7 @@ use gw2_rebuild::graphwar_team_manager::GraphwarTeam;
 use gw2_rebuild::graphwar_turn_manager::TurnMode;
 use gw2_rebuild::turnstate::GameState;
 
+#[cfg(not(feature = "player-build"))]
 fn make_seed(v: u64) -> [u8; 32] {
     let mut seed = [0u8; 32];
     seed[..8].copy_from_slice(&v.to_le_bytes());
@@ -60,14 +62,57 @@ fn new_backend(name: &str) -> Rc<RefCell<GraphwarBackend>> {
     Rc::new(RefCell::new(GraphwarBackend::new(cfg)))
 }
 
-fn start_server(config: ServerThreadConfig) -> GraphwarGameServer {
+// The player binary has no deterministic clock or RNG override.
+#[cfg(feature = "player-build")]
+fn name_room(server: &mut GraphwarGameServer, name: &str) {
+    server.set_name(name);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while server.get_game_info(true).room_name != name {
+        assert!(Instant::now() < deadline, "room did not publish {name}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn start_server(name: &str, _seed: u64) -> GraphwarGameServer {
     let mut server = GraphwarGameServer::new(None, false);
-    server.start_with_config(config);
+    #[cfg(not(feature = "player-build"))]
+    server.start_with_config(ServerThreadConfig {
+        bind_addr: "127.0.0.1:0".to_string(),
+        room_name: name.to_string(),
+        seed: Some(make_seed(_seed)),
+        ..ServerThreadConfig::default()
+    });
+    #[cfg(feature = "player-build")]
+    {
+        server.start();
+        name_room(&mut server, name);
+    }
     server
 }
 
-fn ipv4_endpoint(server: &mut GraphwarGameServer) -> SocketAddr {
-    (Ipv4Addr::LOCALHOST, server.get_server_port().unwrap()).into()
+fn start_local(backend: &mut GraphwarBackend, name: &str, _seed: u64) {
+    #[cfg(not(feature = "player-build"))]
+    backend.start_server_with_config(
+        None,
+        ServerThreadConfig {
+            room_name: name.to_string(),
+            seed: Some(make_seed(_seed)),
+            ..ServerThreadConfig::default()
+        },
+    );
+    #[cfg(feature = "player-build")]
+    {
+        backend.start_server(None);
+        name_room(backend.server.as_mut().unwrap(), name);
+    }
+}
+
+fn room_endpoint(server: &mut GraphwarGameServer) -> SocketAddr {
+    #[cfg(feature = "player-build")]
+    let local = std::net::Ipv6Addr::LOCALHOST;
+    #[cfg(not(feature = "player-build"))]
+    let local = std::net::Ipv4Addr::LOCALHOST;
+    (local, server.get_server_port().unwrap()).into()
 }
 
 fn pump_until(
@@ -256,14 +301,7 @@ fn run_campaign_level0_to_ending_game(
     state.selected_level = Some("level_0".to_string());
     state.previous_game_state = None;
 
-    let cfg = ServerThreadConfig {
-        room_name: "Level 0".to_string(),
-        seed: Some(make_seed(seed)),
-        virtual_clock: false,
-        max_sleep_ms: 0,
-        ..ServerThreadConfig::default()
-    };
-    host.backend.borrow_mut().start_server_with_config(None, cfg);
+    start_local(&mut host.backend.borrow_mut(), "Level 0", seed);
     let mut client = LiveGameClient::connect_with_backend(
         host.backend.clone(),
         LiveClientMode::Campaign {
@@ -439,14 +477,8 @@ fn create_join_and_no_cross_room_queue_leakage() {
     let baseline = live_client_diag_entry_count();
 
     // ---- Room A ----
-    let mut server_a = start_server(ServerThreadConfig {
-        bind_addr: "127.0.0.1:0".to_string(),
-        room_name: "Room Alpha".to_string(),
-        seed: Some(make_seed(0xAA00_0001)),
-        max_sleep_ms: 0,
-        ..ServerThreadConfig::default()
-    });
-    let addr_a = ipv4_endpoint(&mut server_a);
+    let mut server_a = start_server("Room Alpha", 0xAA00_0001);
+    let addr_a = room_endpoint(&mut server_a);
 
     let mut host_a = LiveGameClient::connect_network(
         LiveClientMode::MultiplayerHost,
@@ -562,14 +594,8 @@ fn create_join_and_no_cross_room_queue_leakage() {
     );
 
     // ---- Room B ----
-    let mut server_b = start_server(ServerThreadConfig {
-        bind_addr: "127.0.0.1:0".to_string(),
-        room_name: "Room Beta".to_string(),
-        seed: Some(make_seed(0xBB00_0002)),
-        max_sleep_ms: 0,
-        ..ServerThreadConfig::default()
-    });
-    let addr_b = ipv4_endpoint(&mut server_b);
+    let mut server_b = start_server("Room Beta", 0xBB00_0002);
+    let addr_b = room_endpoint(&mut server_b);
 
     let mut host_b = LiveGameClient::connect_network(
         LiveClientMode::MultiplayerHost,
@@ -678,14 +704,8 @@ fn reconnect_rejoin_resubscribe_clean() {
     #[cfg(not(feature = "player-build"))]
     let baseline = live_client_diag_entry_count();
 
-    let mut server = start_server(ServerThreadConfig {
-        bind_addr: "127.0.0.1:0".to_string(),
-        room_name: "Rejoin Room".to_string(),
-        seed: Some(make_seed(0xCC00_0003)),
-        max_sleep_ms: 0,
-        ..ServerThreadConfig::default()
-    });
-    let addr = ipv4_endpoint(&mut server);
+    let mut server = start_server("Rejoin Room", 0xCC00_0003);
+    let addr = room_endpoint(&mut server);
 
     let mut host = LiveGameClient::connect_network(
         LiveClientMode::MultiplayerHost,
@@ -923,15 +943,7 @@ fn leave_cleanup_releases_managers_and_bots() {
     let baseline = live_client_diag_entry_count();
 
     let backend = new_backend("BotLeaveHost");
-    backend.borrow_mut().start_server_with_config(
-        None,
-        ServerThreadConfig {
-            room_name: "Bot Cleanup".to_string(),
-            seed: Some(make_seed(0xDD00_0004)),
-            max_sleep_ms: 0,
-            ..ServerThreadConfig::default()
-        },
-    );
+    start_local(&mut backend.borrow_mut(), "Bot Cleanup", 0xDD00_0004);
     let mut host = LiveGameClient::connect_with_backend(
         backend.clone(),
         LiveClientMode::MultiplayerHost,
@@ -1419,16 +1431,7 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
 
     {
         let mut b = backend.borrow_mut();
-        b.start_server_with_config(
-            None,
-            ServerThreadConfig {
-                room_name: "Direct Campaign".to_string(),
-                seed: Some(make_seed(0xEE00_0001)),
-                virtual_clock: false,
-                max_sleep_ms: 0,
-                ..ServerThreadConfig::default()
-            },
-        );
+        start_local(&mut b, "Direct Campaign", 0xEE00_0001);
         let port = b
             .server
             .as_mut()
@@ -1523,14 +1526,8 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
     assert!(backend.borrow().server.is_none());
 
     // 2. Direct Remote Join session via `GraphwarBackend` (reusing persistent subscriptions).
-    let mut remote_server = start_server(ServerThreadConfig {
-        bind_addr: "127.0.0.1:0".to_string(),
-        room_name: "Direct Remote".to_string(),
-        seed: Some(make_seed(0xEE00_0002)),
-        max_sleep_ms: 0,
-        ..ServerThreadConfig::default()
-    });
-    let remote_addr = ipv4_endpoint(&mut remote_server);
+    let mut remote_server = start_server("Direct Remote", 0xEE00_0002);
+    let remote_addr = room_endpoint(&mut remote_server);
     state_events.borrow_mut().clear();
     {
         let mut b = backend.borrow_mut();

@@ -10,7 +10,7 @@
 
 #![allow(dead_code)]
 
-use gw2_rebuild::graphwar_play_screen_control::{DebugLabelSink, GraphwarPlayScreenControl};
+use gw2_rebuild::graphwar_play_screen_control::{DebugLabelSink, PlayScreenState};
 use gw2_rebuild::graphwar_root_node::{
     classify_cli_error, show_pop_up, HelpOutcome, PopUpHost, CLAP_ERROR_INNER_SIZE,
     CLAP_ERROR_KIND_OFFSET, CLAP_PRINT_KINDS_EQ, CLAP_PRINT_KINDS_MASK,
@@ -41,7 +41,7 @@ fn clear_state_clears_the_debug_label() {
         label: 0x38,
         ..Default::default()
     };
-    assert_eq!(GraphwarPlayScreenControl::clear_state(&mut sink), 1);
+    assert_eq!(PlayScreenState::clear_state(&mut sink), 1);
     assert_eq!(sink.cleared, vec![0x38], "只清 +0x38 那个标签，且只清一次");
 }
 

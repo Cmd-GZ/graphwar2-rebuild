@@ -143,6 +143,21 @@ def expect(view, redraw, waiting, ode, timer, paused, icon, disabled):
     return result
 
 
+def check_clock_icons():
+    case = Panel()
+    case.feed(list(initial()))
+    for nanos, selected in [(0, 0x258), (1, 0x258), (16_666_667, 0x258),
+                            (999_999_999, 0x258), (10**9, 0x268)]:
+        case.wr(case.tick + 40, struct.pack("<I", nanos))
+        for current in (0, 0x258, 0x268):
+            events = case.run(icon=current)
+            assert [v[0] for k, v, _ in events if k == "clone"] == [selected, selected]
+            assert [v[0] for k, v, _ in events if k == "set_icon"] == (
+                [] if current == selected else [selected]
+            )
+    print("5 clock encodings x 3 current icons matched")
+
+
 def matrix():
     from itertools import product
 
@@ -234,6 +249,7 @@ if __name__ == "__main__":
         raise SystemExit("Enable assertion checks")
     print("PlayScreen: %d frames, %d observations" % matrix())
     boundaries()
+    check_clock_icons()
     for site in SITES:
         assert missing(site) == ("src/graphwar_game_client.rs", 152, 49)
     print("14 required lookups, no client, missing/empty names, repeated refresh OK")

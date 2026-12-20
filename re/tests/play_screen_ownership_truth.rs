@@ -1,11 +1,11 @@
 //! PlayScreenControl ownership, 144 B original layout alignment, and full four-state
-//! lifecycle truth tests (`GraphwarPlayScreenControl` and `LivePlayScreenControl`).
+//! lifecycle truth tests (`PlayScreenState` and `GraphwarPlayScreenControl`).
 //!
 //! Covers:
-//! 1. Unified `LivePlayScreenControl` exact 144 B (`0x90`) release layout & all 15 original
+//! 1. Unified `GraphwarPlayScreenControl` exact 144 B (`0x90`) release layout & all 15 original
 //!    field offsets (`0x52235b..0x5223f7`), `default == player-build` invariance, zero fake
 //!    padding, removal of legacy `GodotPlayScreenHost` / `PlayScreenButtonTextures`, and honest
-//!    standalone comparison against pure-state `GraphwarPlayScreenControl` (24 B).
+//!    standalone comparison against pure-state `PlayScreenState` (24 B).
 //! 2. Turn progression (`TimerLabel` `MM:SS`, `TimerInf` + `turn_limit` `"{:^5}"`, 5-space blank,
 //!    turn-change clear, steady-state suppression, and `refresh_tick` trigger).
 //! 3. Display-name toggle (`toggle_names` / `show_names`) & `view_functions` reverse-order
@@ -40,11 +40,11 @@ use gw2_rebuild::graphwar_name_manager::GraphwarNameManager;
 use gw2_rebuild::graphwar_plane_pos_manager::{GraphwarPlanePosManager, PosDef};
 use gw2_rebuild::graphwar_play_screen_control::{
     extract_backend_endgame_data, extract_backend_frame_snapshot, ButtonIconSink, ButtonSlot,
-    DebugLabelSink, EndGamePopUpHost, GraphwarPlayScreenControl, IconTable, PlayPauseIcon,
+    DebugLabelSink, EndGamePopUpHost, PlayScreenState, IconTable, PlayPauseIcon,
     PlayScreenFrameSnapshot, PlayScreenProcessHost, RichTextDebugSink, TeamOverview,
     VictoryTextureKind, WidgetSink, DEBUG_OUTLINE_COLOR, DEBUG_TEXT_COLOR, DEBUG_TEXT_POPS,
     DEFAULT_ENTRY_COLOR, EMPTY_SET_ICON_PATH, INITIAL_LAST_GAME_STATE, OUTLINE_SIZE,
-    PAUSED_TICK_SENTINEL, PLAY_WIDGET_NODES, REPLAY_WIDGET_NODES, TIMER_BLANK_TEXT,
+    RUNNING_TICK_NANOS, PLAY_WIDGET_NODES, REPLAY_WIDGET_NODES, TIMER_BLANK_TEXT,
     WAITING_FOR_FUNCTIONS_STATE,
 };
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
@@ -199,7 +199,7 @@ struct SnapshotProcessHarness {
 impl SnapshotProcessHarness {
     fn sync_from_backend(
         &mut self,
-        ctrl: &mut GraphwarPlayScreenControl,
+        ctrl: &mut PlayScreenState,
         backend: &GraphwarBackend,
     ) -> gw2_rebuild::graphwar_play_screen_control::ProcessReport {
         self.snapshot = ctrl.snapshot_for_backend(backend);
@@ -562,12 +562,12 @@ fn play_screen_source_has_zero_player_build_gated_fields_padding_cjk_or_hex() {
         "legacy PlayScreenButtonTextures bridge must be removed after Root cutover"
     );
 
-    let pure_body = extract_struct_body(src, "GraphwarPlayScreenControl");
-    let live_body = extract_struct_body(src, "LivePlayScreenControl");
+    let pure_body = extract_struct_body(src, "PlayScreenState");
+    let live_body = extract_struct_body(src, "GraphwarPlayScreenControl");
 
     for (name, body) in [
-        ("GraphwarPlayScreenControl", pure_body),
-        ("LivePlayScreenControl", live_body),
+        ("PlayScreenState", pure_body),
+        ("GraphwarPlayScreenControl", live_body),
     ] {
         assert!(
             !body.contains("player-build"),
@@ -579,7 +579,18 @@ fn play_screen_source_has_zero_player_build_gated_fields_padding_cjk_or_hex() {
         );
     }
 
-    assert_eq!(parse_struct_field_names(pure_body).len(), 7);
+    assert_eq!(
+        parse_struct_field_names(pure_body),
+        vec![
+            "weak_self",
+            "refresh_tick",
+            "view_functions",
+            "show_names",
+            "view_functions_toggle_dirty",
+            "function_event_dirty",
+            "last_game_state",
+        ]
+    );
     assert_eq!(
         parse_struct_field_names(live_body),
         vec![
@@ -602,9 +613,9 @@ fn play_screen_source_has_zero_player_build_gated_fields_padding_cjk_or_hex() {
     );
 
     // Pure-state core size is measured honestly on its own (24 B; delta = -120 B vs 144 B).
-    let pure_size = size_of::<GraphwarPlayScreenControl>();
+    let pure_size = size_of::<PlayScreenState>();
     assert_eq!(pure_size, 24);
-    assert_eq!(align_of::<GraphwarPlayScreenControl>(), 8);
+    assert_eq!(align_of::<PlayScreenState>(), 8);
     assert_eq!(pure_size as isize - ORIG_PLAY_SCREEN_CONTROL_SIZE as isize, -120);
 }
 
@@ -613,7 +624,7 @@ fn play_screen_source_has_zero_player_build_gated_fields_padding_cjk_or_hex() {
 fn live_play_screen_control_matches_exact_144b_original_layout_and_offsets() {
     use godot::classes::{Button, Label, Node, RichTextLabel};
     use godot::obj::Gd;
-    use gw2_rebuild::graphwar_play_screen_control::LivePlayScreenControl;
+    use gw2_rebuild::graphwar_play_screen_control::GraphwarPlayScreenControl;
 
     let extra = size_of::<Gd<Node>>() - 16;
     if !cfg!(debug_assertions) {
@@ -622,16 +633,16 @@ fn live_play_screen_control_matches_exact_144b_original_layout_and_offsets() {
         assert_eq!(extra, 8, "debug Gd<T> carries 8 B godot-rust RTTI");
     }
 
-    let live_size = size_of::<LivePlayScreenControl>();
+    let live_size = size_of::<GraphwarPlayScreenControl>();
     let expected_live = ORIG_PLAY_SCREEN_CONTROL_SIZE + 7 * extra;
     assert_eq!(
         live_size, expected_live,
-        "LivePlayScreenControl must be 144 B release / 200 B debug in BOTH default and player-build"
+        "GraphwarPlayScreenControl must be 144 B release / 200 B debug in BOTH default and player-build"
     );
-    assert_eq!(align_of::<LivePlayScreenControl>(), 8);
+    assert_eq!(align_of::<GraphwarPlayScreenControl>(), 8);
 
-    // RcBox<RefCell<LivePlayScreenControl>> = 16 B strong/weak + RefCell<T> (8 B borrow + T).
-    let rcbox_size = 16 + size_of::<RefCell<LivePlayScreenControl>>();
+    // RcBox<RefCell<GraphwarPlayScreenControl>> = 16 B strong/weak + RefCell<T> (8 B borrow + T).
+    let rcbox_size = 16 + size_of::<RefCell<GraphwarPlayScreenControl>>();
     assert_eq!(rcbox_size, ORIG_PLAY_SCREEN_RCBOX_SIZE + 7 * extra);
 
     let delta_vs_orig = live_size as isize - ORIG_PLAY_SCREEN_CONTROL_SIZE as isize;
@@ -666,7 +677,7 @@ fn live_play_screen_control_matches_exact_144b_original_layout_and_offsets() {
         ("function_event_dirty", 139 + 7 * extra, 1),
         ("last_game_state", 140 + 7 * extra, 1),
     ];
-    let actual_fields = LivePlayScreenControl::field_layout();
+    let actual_fields = GraphwarPlayScreenControl::field_layout();
     assert_eq!(actual_fields, expected_fields);
 
     // Every field is disjoint and strictly in bounds (natural 3 B tail alignment to 8 B).
@@ -679,7 +690,7 @@ fn live_play_screen_control_matches_exact_144b_original_layout_and_offsets() {
     assert!(last_off + last_sz <= live_size);
 
     // Pure-state core remains 24 B for offline non-gdext tests alongside the 144 B live type.
-    let pure_size = size_of::<GraphwarPlayScreenControl>();
+    let pure_size = size_of::<PlayScreenState>();
     assert_eq!(pure_size, 24);
     assert!(pure_size < live_size);
 }
@@ -689,47 +700,49 @@ fn live_play_screen_control_matches_exact_144b_original_layout_and_offsets() {
 fn live_play_screen_control_contract2_api_surface_compiles_with_exact_signatures() {
     use godot::classes::Node;
     use godot::obj::Gd;
-    use gw2_rebuild::graphwar_play_screen_control::{
-        EndGamePopUpResult, LivePlayScreenControl, ProcessReport,
-    };
+    use gw2_rebuild::graphwar_play_screen_control::{EndGamePopUpResult, GraphwarPlayScreenControl};
     use gw2_rebuild::graphwar_texture_loader::GodotTextureLoader;
 
     let _mount: fn(
         Gd<Node>,
         Rc<RefCell<GraphwarBackend>>,
         Rc<RefCell<GodotTextureLoader>>,
-    ) -> Rc<RefCell<LivePlayScreenControl>> = LivePlayScreenControl::new;
-    let _process_live: fn(&mut LivePlayScreenControl, &GraphwarBackend) =
-        LivePlayScreenControl::process_live;
-    let _process_snap: fn(&mut LivePlayScreenControl, &PlayScreenFrameSnapshot) -> ProcessReport =
-        LivePlayScreenControl::process_snapshot;
+    ) -> Rc<RefCell<GraphwarPlayScreenControl>> = GraphwarPlayScreenControl::new;
+    let _process_live: fn(&mut GraphwarPlayScreenControl, &GraphwarBackend) =
+        GraphwarPlayScreenControl::process;
+    #[cfg(not(feature = "player-build"))]
+    let _process_snap: fn(
+        &mut GraphwarPlayScreenControl,
+        &PlayScreenFrameSnapshot,
+    ) -> gw2_rebuild::graphwar_play_screen_control::ProcessReport =
+        GraphwarPlayScreenControl::process_snapshot;
     let _endgame_live: fn(
-        &LivePlayScreenControl,
+        &GraphwarPlayScreenControl,
         &GraphwarBackend,
-    ) -> Option<EndGamePopUpResult> = LivePlayScreenControl::update_end_game_pop_up_live;
-    let _clear_live: fn(&mut LivePlayScreenControl) = LivePlayScreenControl::clear_state_live;
-    let _reset: fn(&mut LivePlayScreenControl) = LivePlayScreenControl::reset_for_match;
-    let _append_debug: fn(&mut LivePlayScreenControl, String) =
-        LivePlayScreenControl::append_debug_text;
-    let _set_replay: fn(&mut LivePlayScreenControl, bool) -> usize =
-        LivePlayScreenControl::set_replay_buttons;
-    let _enable_replay: fn(&mut LivePlayScreenControl) -> usize =
-        LivePlayScreenControl::enable_replay_buttons;
-    let _disable_replay: fn(&mut LivePlayScreenControl) -> usize =
-        LivePlayScreenControl::disable_replay_buttons;
-    let _toggle_names: fn(&mut LivePlayScreenControl) -> bool = LivePlayScreenControl::toggle_names;
-    let _toggle_view: fn(&mut LivePlayScreenControl) -> bool =
-        LivePlayScreenControl::toggle_view_functions;
-    let _show_names: fn(&LivePlayScreenControl) -> bool = LivePlayScreenControl::show_names;
-    let _view_functions: fn(&LivePlayScreenControl) -> bool = LivePlayScreenControl::view_functions;
-    let _on_fn: fn(&mut LivePlayScreenControl) = LivePlayScreenControl::on_function_event;
-    let _y_disabled: fn(&LivePlayScreenControl) -> bool =
-        LivePlayScreenControl::y_button_is_disabled;
-    let _tie_icon: fn(&LivePlayScreenControl) -> bool = LivePlayScreenControl::add_tie_icon;
-    let _get_rt: fn(&LivePlayScreenControl) -> Option<u32> = LivePlayScreenControl::refresh_tick;
-    let _set_rt: fn(&mut LivePlayScreenControl, Option<u32>) =
-        LivePlayScreenControl::set_refresh_tick;
-    let _last_gs: fn(&LivePlayScreenControl) -> u8 = LivePlayScreenControl::last_game_state;
+    ) -> Option<EndGamePopUpResult> = GraphwarPlayScreenControl::update_end_game_pop_up_live;
+    let _clear_live: fn(&mut GraphwarPlayScreenControl) = GraphwarPlayScreenControl::clear_state;
+    let _reset: fn(&mut GraphwarPlayScreenControl) = GraphwarPlayScreenControl::reset_for_match;
+    let _append_debug: fn(&mut GraphwarPlayScreenControl, String) =
+        GraphwarPlayScreenControl::append_debug_text;
+    let _set_replay: fn(&mut GraphwarPlayScreenControl, bool) -> usize =
+        GraphwarPlayScreenControl::set_replay_buttons;
+    let _enable_replay: fn(&mut GraphwarPlayScreenControl) -> usize =
+        GraphwarPlayScreenControl::enable_replay_buttons;
+    let _disable_replay: fn(&mut GraphwarPlayScreenControl) -> usize =
+        GraphwarPlayScreenControl::disable_replay_buttons;
+    let _toggle_names: fn(&mut GraphwarPlayScreenControl) -> bool = GraphwarPlayScreenControl::toggle_names;
+    let _toggle_view: fn(&mut GraphwarPlayScreenControl) -> bool =
+        GraphwarPlayScreenControl::toggle_view_functions;
+    let _show_names: fn(&GraphwarPlayScreenControl) -> bool = GraphwarPlayScreenControl::show_names;
+    let _view_functions: fn(&GraphwarPlayScreenControl) -> bool = GraphwarPlayScreenControl::view_functions;
+    let _on_fn: fn(&mut GraphwarPlayScreenControl) = GraphwarPlayScreenControl::on_function_event;
+    let _y_disabled: fn(&GraphwarPlayScreenControl) -> bool =
+        GraphwarPlayScreenControl::y_button_is_disabled;
+    let _tie_icon: fn(&GraphwarPlayScreenControl) -> bool = GraphwarPlayScreenControl::add_tie_icon;
+    let _get_rt: fn(&GraphwarPlayScreenControl) -> Option<u32> = GraphwarPlayScreenControl::refresh_tick;
+    let _set_rt: fn(&mut GraphwarPlayScreenControl, Option<u32>) =
+        GraphwarPlayScreenControl::set_refresh_tick;
+    let _last_gs: fn(&GraphwarPlayScreenControl) -> u8 = GraphwarPlayScreenControl::last_game_state;
 }
 
 // ---------------------------------------------------------------------------
@@ -740,7 +753,7 @@ fn live_play_screen_control_contract2_api_surface_compiles_with_exact_signatures
 fn turn_progression_timer_countdown_turn_limit_blank_and_turn_change_clear() {
     let mut backend = GraphwarBackend::default();
     let mut buttons = RecordingButtonSink::default();
-    let ctrl = GraphwarPlayScreenControl::new(&mut backend, &mut buttons);
+    let ctrl = PlayScreenState::new(&mut backend, &mut buttons);
     let mut harness = SnapshotProcessHarness::default();
 
     // No client installed yet -> process is a strict no-op and preserves initial sentinel state.
@@ -911,7 +924,7 @@ fn turn_progression_timer_countdown_turn_limit_blank_and_turn_change_clear() {
 fn display_name_toggle_and_view_functions_reverse_history_via_real_backend() {
     let mut backend = GraphwarBackend::default();
     let mut buttons = RecordingButtonSink::default();
-    let ctrl = GraphwarPlayScreenControl::new(&mut backend, &mut buttons);
+    let ctrl = PlayScreenState::new(&mut backend, &mut buttons);
     assert_eq!(
         buttons.calls,
         vec![(ButtonSlot::ViewFunction, 0), (ButtonSlot::Names, 1)]
@@ -1084,7 +1097,7 @@ fn waiting_active_shot_replay_button_visibility_and_pause_transitions() {
     // 1. Exact 5-widget play vs replay visibility order.
     let mut replay_sink = RecordingWidgetSink::default();
     assert_eq!(
-        GraphwarPlayScreenControl::enable_replay_buttons(&mut replay_sink),
+        PlayScreenState::enable_replay_buttons(&mut replay_sink),
         5
     );
     assert_eq!(
@@ -1100,7 +1113,7 @@ fn waiting_active_shot_replay_button_visibility_and_pause_transitions() {
 
     let mut play_sink = RecordingWidgetSink::default();
     assert_eq!(
-        GraphwarPlayScreenControl::disable_replay_buttons(&mut play_sink),
+        PlayScreenState::disable_replay_buttons(&mut play_sink),
         5
     );
     assert_eq!(
@@ -1117,7 +1130,7 @@ fn waiting_active_shot_replay_button_visibility_and_pause_transitions() {
     // 2. Waiting vs active-shot (Calculating/Synchronizing/Executing/EndingGame) & pause icon sync.
     let mut backend = GraphwarBackend::default();
     let mut buttons = RecordingButtonSink::default();
-    let ctrl = GraphwarPlayScreenControl::new(&mut backend, &mut buttons);
+    let ctrl = PlayScreenState::new(&mut backend, &mut buttons);
     start_fresh_backend_client(&mut backend);
 
     {
@@ -1165,7 +1178,7 @@ fn waiting_active_shot_replay_button_visibility_and_pause_transitions() {
     assert_eq!(r_wait.history_entries_appended, 1);
     assert_eq!(r_wait.play_pause_icon_updated, Some(PlayPauseIcon::Pause));
     assert_eq!(harness.snapshot.game_state, WAITING_FOR_FUNCTIONS_STATE);
-    assert_eq!(harness.snapshot.tick_override_nanos, 0);
+    assert_eq!(harness.snapshot.tick_override_nanos, RUNNING_TICK_NANOS);
 
     // Steady-state frame: zero redundant PlayPause / YButton / ViewFunctions updates.
     let r_steady = harness.sync_from_backend(&mut ctrl.borrow_mut(), &backend);
@@ -1173,13 +1186,24 @@ fn waiting_active_shot_replay_button_visibility_and_pause_transitions() {
     assert_eq!(r_steady.play_pause_icon_updated, None);
     assert_eq!(r_steady.y_button_disabled_updated, None);
 
-    // Pause replay clock via GraphwarBackend::pause_replay -> sentinel switches icon to Play.
+    // Pause replay clock via GraphwarBackend::pause_replay -> a valid time switches the icon to Play.
     backend.pause_replay();
     assert!(backend.is_paused());
     let snap_paused = extract_backend_frame_snapshot(&backend, false).unwrap();
-    assert_eq!(snap_paused.tick_override_nanos, PAUSED_TICK_SENTINEL);
+    assert!(snap_paused.tick_override_nanos < RUNNING_TICK_NANOS);
     let r_pause = harness.sync_from_backend(&mut ctrl.borrow_mut(), &backend);
     assert_eq!(r_pause.play_pause_icon_updated, Some(PlayPauseIcon::Play));
+
+    let clock = backend.client.as_ref().unwrap().get_module::<GraphwarTickHandler>();
+    for nanos in [0, 1, 16_666_667, 999_999_999] {
+        clock
+            .borrow_mut()
+            .set_elapsed_time(std::time::Duration::from_nanos(nanos as u64));
+        let frozen = extract_backend_frame_snapshot(&backend, false).unwrap();
+        assert_eq!(frozen.tick_override_nanos, nanos);
+        let report = harness.sync_from_backend(&mut ctrl.borrow_mut(), &backend);
+        assert_eq!(report.play_pause_icon_updated, None);
+    }
 
     // Active-shot and post-shot states omit pending functions while preserving history.
     for state in [
@@ -1219,7 +1243,7 @@ fn waiting_active_shot_replay_button_visibility_and_pause_transitions() {
 #[test]
 fn end_game_popup_team_campaign_fallback_and_tie_via_real_backend() {
     let mut backend = GraphwarBackend::default();
-    let ctrl = GraphwarPlayScreenControl::default();
+    let ctrl = PlayScreenState::default();
     start_fresh_backend_client(&mut backend);
 
     // Configure local human player 1 (Team 1) vs bot player 2 (Team 2, same local connection)
@@ -1468,7 +1492,7 @@ fn end_game_popup_team_campaign_fallback_and_tie_via_real_backend() {
 
 #[test]
 fn end_game_victory_slot_uses_own_id_and_never_borrows_soldier_cosmetics() {
-    let ctrl = GraphwarPlayScreenControl::default();
+    let ctrl = PlayScreenState::default();
 
     // Cases mirroring live TCP room verification (`check_victory.py`):
     // - Player 70 is on Team 1; soldier 71 owned by player 70 has green/regular_eyes/soldier_helmet.
@@ -1710,7 +1734,7 @@ fn end_game_victory_slot_uses_own_id_and_never_borrows_soldier_cosmetics() {
 
 #[test]
 fn end_game_popup_preserves_non_ascending_host_candidate_order_without_sorting() {
-    let ctrl = GraphwarPlayScreenControl::default();
+    let ctrl = PlayScreenState::default();
 
     // 1. Fixed non-ascending winning-player sequence: controller must preserve caller's exact
     //    input order while skipping non-winning-team and unteamed players.
@@ -1877,7 +1901,7 @@ fn end_game_popup_preserves_non_ascending_host_candidate_order_without_sorting()
 
 #[test]
 fn end_game_popup_manager_multi_winner_and_fallback_follow_live_table_order() {
-    let ctrl = GraphwarPlayScreenControl::default();
+    let ctrl = PlayScreenState::default();
 
     // 1. Multi-winner Team 1 (4 winners: 70 blue, 78 red, 76 yellow, 84 green) with conflicting
     //    soldier cosmetics on soldiers 71/79/77/85 -> exact live GraphwarPlayerManager order and
@@ -2168,7 +2192,7 @@ fn end_game_popup_manager_multi_winner_and_fallback_follow_live_table_order() {
 fn clear_restart_and_drop_lifecycle_leaves_zero_stale_state_or_borrow_panics() {
     let mut backend = GraphwarBackend::default();
     let mut buttons = RecordingButtonSink::default();
-    let mut ctrl_opt = Some(GraphwarPlayScreenControl::new(&mut backend, &mut buttons));
+    let mut ctrl_opt = Some(PlayScreenState::new(&mut backend, &mut buttons));
     let mut harness = SnapshotProcessHarness::default();
 
     // User toggles both preferences before Match 1.

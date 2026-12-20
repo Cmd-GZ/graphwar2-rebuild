@@ -60,7 +60,7 @@
             size: (100.0, 40.0),
             ..Default::default()
         };
-        GraphwarPlayScreenControl::default().append_debug_text(&mut s, "hello".into());
+        PlayScreenState::default().append_debug_text(&mut s, "hello".into());
         assert_eq!(
             s.ops,
             vec![
@@ -99,7 +99,7 @@
             size: (50.0, 10.0),
             ..Default::default()
         };
-        GraphwarPlayScreenControl::default().append_debug_text(&mut s, "x".into());
+        PlayScreenState::default().append_debug_text(&mut s, "x".into());
         assert_eq!(s.ops.iter().filter(|o| *o == "pop").count(), DEBUG_TEXT_POPS);
         assert_eq!(DEBUG_TEXT_POPS, 3);
 

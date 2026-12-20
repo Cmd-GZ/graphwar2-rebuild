@@ -111,11 +111,11 @@ def source(client=None):
             "pause": find(r"::GraphwarReplayPlayer>?::pause::.*GraphwarGameClient>$"),
             "hidden": find(r"::GraphwarAudioControl<.*>::set_hidden_muted$"),
             "plane": find(r"::GraphwarPlane>?::clear_state$"),
-            "text": find(r"::LivePlayScreenControl>?::clear_state_live$"),
-            "reset": find(r"::LivePlayScreenControl>?::reset_for_match$"),
+            "text": find(r"::GraphwarPlayScreenControl>?::clear_state$"),
+            "reset": find(r"::GraphwarPlayScreenControl>?::reset_for_match$"),
         }
         for method in ("enable", "disable"):
-            sites[method] = find(r"::GraphwarPlayScreenControl>?::" + method + r"_replay_buttons::<.*>$")
+            sites[method] = find(r"::GraphwarPlayScreenControl>?::" + method + r"_replay_buttons$")
         for method in ("previous", "next", "first"):
             sites[method] = find(r"::GraphwarReplayPlayer>?::go_to_" + method + r"_checkpoint::<.*RootReplayTarget>$")
     return "const {lib, offset, sites} = " + json.dumps(dict(lib=lib, offset=offset, sites=sites)) + ";\n" + TRACE

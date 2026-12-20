@@ -5401,7 +5401,7 @@ P=.reference/venv/bin/python
 
 〔观测〕原场景使用 `res://play_option.svg`。本地存在导入映射但无 SVG 原文件，直接载入对应 `.ctex` 会拿到不同的实例，首帧多换一次图标。加载器现在先检查引擎缓存。两次切换均只换一次。`pause_option` 在本地没有 SVG 映射，保留 `.ctex` 路径，测试按同名资源核对，不宣称全路径相同。
 
-〔观测〕根节点实际调用 `LivePlayScreenControl::process_live`，已去掉帧快照和控制器状态副本。`GraphwarPlayScreenControl::process` 仍是无引擎模型的同名方法，函数台账的名称落点不能单独说明生产路径。模型用 `PAUSED_TICK_SENTINEL` 表示暂停，含义和原版时钟原始纳秒字段相反，实机路径直接读 `is_paused()`。
+〔观测〕在 `d96f984e`，根节点实际调用 `LivePlayScreenControl::process_live`，已去掉帧快照和控制器状态副本。`GraphwarPlayScreenControl::process` 仍是无引擎模型的同名方法，函数台账的名称落点不能单独说明生产路径。模型用 `PAUSED_TICK_SENTINEL` 表示暂停，含义和原版时钟原始纳秒字段相反，实机路径直接读 `is_paused()`。控制器归属和模型时钟的后续修订见 §186。
 
 ```bash
 P=.reference/venv/bin/python
@@ -5434,4 +5434,25 @@ P=.reference/venv/bin/python
 "$P" re/tools/subscriber_slots.py --check
 "$P" re/tools/play_mount_scene.py --check
 "$P" re/tools/play_mount_scene.py --check --client .gw2-build/client --ui-only
+```
+
+## 186. 对局控制器归属与暂停图标引用
+
+〔观测〕在 `7bc666f4`，带控件的控制器叫 `LivePlayScreenControl`。同名查找会命中 24 B 的离线模型。现在启用 GDExtension 时，根节点持有的 15 字段类型为 `GraphwarPlayScreenControl`，Linux x86-64 release 仍为 144 B，debug 为 200 B。离线模型改为 `PlayScreenState`，无引擎构建保留兼容别名。生产实现放回模块顶层，按原版行号锚排列。
+
+〔观测〕`file_structure.tsv` 的 10 行对应 9 个面板方法。行 71 和行 79 对应 `new` 与其环形初始化闭包。两个扫描器还交叉核对了 `clear_state`、`append_debug_text`、`append_function_entry`，共 12 个方法，所属类型和实现起始行一致。〔未知〕这只能定位待复核的实现。结算、文本和版式仍有委托给本地适配层的部分，不能由方法同名认定源码边界已还原。
+
+〔观测〕Linux 2.0.60 的 `0x3ddcdb` 比较时钟对象 `+0x40` 的纳秒字段与十亿。分别写入 0、1、16,666,667、999,999,999，均选播放图标（加载器槽 `+0x258`）。十亿表示时钟运行，选暂停图标（`+0x268`）。每个值与当前无图标、播放、暂停三种状态交叉，只有不同时才设置。旧离线模型把十亿解释为暂停。现在诊断快照用冻结时长的亚秒部分表示有效值，只复现分支，不重建 `Instant` 内存。生产代码读 `is_paused()`。
+
+〔观测〕两条分支分别在 `0x3ddd17 / 0x3ddebc` 持加载器借用复制纹理引用，释放借用后于 `0x3ddd55 / 0x3ddefa` 读当前图标，再于 `0x3ddd63 / 0x3ddf08` 复制引用比较。旧代码比较实例 ID，少一次复制。差异路径还会在 `0x3de10a` 调用设置接口。§184 的 373 处记录没有计入纹理复制。本轮跟踪原版 `0x41ce80` 与复原端 `RawGd<Texture2D>::clone`，30 帧共 62 次，含两次传入设置接口。开发库及带符号的 `player-build` 分别与原版对上扩展后的 435 处记录。发行玩家库另验八个界面状态。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/play_screen_process_oracle.py --check
+"$P" re/tools/play_screen_scene.py --check
+"$P" re/tools/test_file_structure.py
+for flags in "--no-default-features --features player-build" "--features gdext-bindings"; do
+  cargo test --release --offline -p gw2-re $flags \
+    --test play_screen_ownership_truth --test live_client_lifecycle_truth
+done
 ```

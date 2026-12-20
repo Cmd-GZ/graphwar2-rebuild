@@ -1,7 +1,7 @@
 //! Struct-layout truth tests for the six Wave C GDExtension UI classes:
 //! - `GraphwarRootNode`
 //! - `GraphwarSetupControl`
-//! - `GraphwarPlayScreenControl` (and `LivePlayScreenControl`)
+//! - `GraphwarPlayScreenControl` and its offline model `PlayScreenState`
 //! - `GraphwarFunctionInput`
 //! - `GraphwarLanVBox`
 //! - `PlayerShowcase`
@@ -113,7 +113,7 @@ const EXPECTED_ROOT_FIELDS: [(&str, &str, Option<&str>); 35] = [
     ("backend", "Rc<RefCell<GraphwarBackend>>", None),
     (
         "play_screen_control",
-        "Option<Rc<RefCell<LivePlayScreenControl>>>",
+        "Option<Rc<RefCell<GraphwarPlayScreenControl>>>",
         None,
     ),
     (
@@ -194,7 +194,7 @@ fn assert_disjoint_offsets(type_name: &str, total_size: usize, fields: &[(&str, 
 
 #[test]
 fn ui_structs_have_zero_player_build_gated_fields_and_expected_field_counts() {
-    let cases: [(&str, &str, &str, usize); 6] = [
+    let cases: [(&str, &str, &str, usize); 7] = [
         (
             "src/graphwar_root_node.rs",
             include_str!("../../src/graphwar_root_node.rs"),
@@ -211,6 +211,12 @@ fn ui_structs_have_zero_player_build_gated_fields_and_expected_field_counts() {
             "src/graphwar_play_screen_control.rs",
             include_str!("../../src/graphwar_play_screen_control.rs"),
             "GraphwarPlayScreenControl",
+            15, // seven handles, texture loader, weak self, refresh tick and five state bytes
+        ),
+        (
+            "src/graphwar_play_screen_control.rs",
+            include_str!("../../src/graphwar_play_screen_control.rs"),
+            "PlayScreenState",
             7, // weak_self, refresh_tick, view_functions, show_names, 2 dirty flags, last_game_state
         ),
         (
@@ -408,50 +414,50 @@ fn root_control_state_field_offsets_and_size_are_build_invariant() {
 
 #[test]
 fn play_screen_control_pure_state_layout_is_build_invariant() {
-    use gw2_rebuild::graphwar_play_screen_control::GraphwarPlayScreenControl;
+    use gw2_rebuild::graphwar_play_screen_control::PlayScreenState;
 
     // Pure-Rust state machine (7 fields: Weak<RefCell<Self>> + Option<u32> + 4 bools + u8).
     // Identical across default, gdext-bindings, and player-build.
     // Honest binary comparison: original Linux/arm64 `GraphwarPlayScreenControl` is 144 B (`0x90`,
     // `RcBox` 168 B `0xa8`) because it stores `texture_loader` and 7 `Gd<Node>` handles inline
-    // alongside these 7 state fields; `LivePlayScreenControl` matches that exact 144 B release
+    // alongside these 7 state fields; `GraphwarPlayScreenControl` matches that exact 144 B release
     // layout under `gdext-bindings`, while this 24 B pure-Rust state machine supports offline tests.
-    let actual = size_of::<GraphwarPlayScreenControl>();
+    let actual = size_of::<PlayScreenState>();
     assert_eq!(actual, 24);
-    assert_eq!(align_of::<GraphwarPlayScreenControl>(), 8);
+    assert_eq!(align_of::<PlayScreenState>(), 8);
     assert!(actual < ORIG_PLAY_SCREEN_CONTROL_SIZE);
     assert_disjoint_offsets(
-        "GraphwarPlayScreenControl",
+        "PlayScreenState",
         actual,
         &[
             (
                 "refresh_tick",
-                offset_of!(GraphwarPlayScreenControl, refresh_tick),
+                offset_of!(PlayScreenState, refresh_tick),
                 size_of::<Option<u32>>(),
             ),
             (
                 "view_functions",
-                offset_of!(GraphwarPlayScreenControl, view_functions),
+                offset_of!(PlayScreenState, view_functions),
                 size_of::<bool>(),
             ),
             (
                 "show_names",
-                offset_of!(GraphwarPlayScreenControl, show_names),
+                offset_of!(PlayScreenState, show_names),
                 size_of::<bool>(),
             ),
             (
                 "view_functions_toggle_dirty",
-                offset_of!(GraphwarPlayScreenControl, view_functions_toggle_dirty),
+                offset_of!(PlayScreenState, view_functions_toggle_dirty),
                 size_of::<bool>(),
             ),
             (
                 "function_event_dirty",
-                offset_of!(GraphwarPlayScreenControl, function_event_dirty),
+                offset_of!(PlayScreenState, function_event_dirty),
                 size_of::<bool>(),
             ),
             (
                 "last_game_state",
-                offset_of!(GraphwarPlayScreenControl, last_game_state),
+                offset_of!(PlayScreenState, last_game_state),
                 size_of::<u8>(),
             ),
         ],
@@ -468,8 +474,8 @@ mod gdext_layout_truth {
     use gw2_rebuild::graphwar_lan_vbox::GraphwarLanVBox;
     use gw2_rebuild::graphwar_level_manager::GraphwarLevelManager;
     use gw2_rebuild::graphwar_plane::GraphwarPlane;
+    use gw2_rebuild::graphwar_play_screen_control::PlayScreenState;
     use gw2_rebuild::graphwar_play_screen_control::GraphwarPlayScreenControl;
-    use gw2_rebuild::graphwar_play_screen_control::LivePlayScreenControl;
     use gw2_rebuild::graphwar_root_node::{GraphwarRootNode, RootControlState};
     use gw2_rebuild::graphwar_setup_control::GraphwarSetupControl;
     use gw2_rebuild::player_showcase::PlayerShowcase;
@@ -565,7 +571,7 @@ mod gdext_layout_truth {
     fn live_play_screen_control_layout_matches_original_144_bytes_in_release() {
         let extra = gd_extra();
 
-        // `LivePlayScreenControl` (`#[repr(C)]`) matches both the total size (`0x90` = 144 B release,
+        // `GraphwarPlayScreenControl` (`#[repr(C)]`) matches both the total size (`0x90` = 144 B release,
         // `RcBox<RefCell<...>>` = `0xa8` = 168 B) and all 15 intra-field offsets from Linux
         // `0x52235b..0x5223f7`:
         // - `refresh_tick: Option<u32>` (8 B)
@@ -575,25 +581,25 @@ mod gdext_layout_truth {
         // - 5 1-byte state flags (`5 B` + `3 B` natural tail alignment = `8 B`)
         // Total = `144 + 7 * extra` (144 B release / 200 B debug), identical in default and `player-build`.
         let expected_live = ORIG_PLAY_SCREEN_CONTROL_SIZE + 7 * extra;
-        assert_eq!(size_of::<GraphwarPlayScreenControl>(), 24);
+        assert_eq!(size_of::<PlayScreenState>(), 24);
         assert_eq!(
-            size_of::<LivePlayScreenControl>(),
+            size_of::<GraphwarPlayScreenControl>(),
             expected_live,
-            "LivePlayScreenControl size must be identical in default and player-build"
+            "GraphwarPlayScreenControl size must be identical in default and player-build"
         );
-        assert_eq!(align_of::<LivePlayScreenControl>(), 8);
+        assert_eq!(align_of::<GraphwarPlayScreenControl>(), 8);
         assert_eq!(
-            16 + size_of::<std::cell::RefCell<LivePlayScreenControl>>(),
+            16 + size_of::<std::cell::RefCell<GraphwarPlayScreenControl>>(),
             168 + 7 * extra,
-            "RcBox<RefCell<LivePlayScreenControl>> must match original 0xa8 (168 B) in release"
+            "RcBox<RefCell<GraphwarPlayScreenControl>> must match original 0xa8 (168 B) in release"
         );
-        let fields = LivePlayScreenControl::field_layout();
-        assert_disjoint_offsets("LivePlayScreenControl", expected_live, &fields);
+        let fields = GraphwarPlayScreenControl::field_layout();
+        assert_disjoint_offsets("GraphwarPlayScreenControl", expected_live, &fields);
         assert_eq!(fields[0], ("refresh_tick", 0, 8));
         assert_eq!(fields[3], ("root_node", 24, 16 + extra));
         assert_eq!(fields[14], ("last_game_state", 140 + 7 * extra, 1));
         if extra == 0 {
-            assert_eq!(size_of::<LivePlayScreenControl>(), ORIG_PLAY_SCREEN_CONTROL_SIZE);
+            assert_eq!(size_of::<GraphwarPlayScreenControl>(), ORIG_PLAY_SCREEN_CONTROL_SIZE);
         }
     }
 

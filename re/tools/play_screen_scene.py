@@ -33,7 +33,7 @@ SCENE = REPLAY_READY + r'''
 ''' + AUDIO_CLEANUP
 
 SITES = dict(play=0x3dcbb0, timer=0x3ec130, blank=0x3ec410, clear=0x8b2f10, entry=0x3d9590,
-             icon=0x8af910, set_icon=0x3ec6f0, disabled=0x89a2d0, set_disabled=0x89a820)
+             clone=0x41ce80, icon=0x8af910, set_icon=0x3ec6f0, disabled=0x89a2d0, set_disabled=0x89a820)
 
 JS = r'''
 const base = Process.getModuleByName(library).base;
@@ -90,10 +90,11 @@ def symbols(path):
         assert len(hits) == 1, (text, hits[:2])
         return int(hits[0].split()[0], 16)
 
-    at = dict(play=find("LivePlayScreenControl>::process_live"),
+    at = dict(play=find("GraphwarPlayScreenControl>::process"),
               timer=find("::Label>::set_text::<&str>"),
               clear=find("::RichTextLabel>::clear"),
-              entry=find("::append_function_entry::<gw2_rebuild::graphwar_play_screen_control::godot_host::LiveRichTextSink>"),
+              entry=find("::append_function_entry::<gw2_rebuild::graphwar_play_screen_control::LiveRichTextSink>"),
+              clone=find("<godot_core::obj::raw_gd::RawGd<godot_core::gen::classes::texture_2d::re_export::Texture2D> as core::clone::Clone>::clone"),
               icon=find("::Button>::get_button_icon"), set_icon=find("::Button>::set_button_icon::<&godot_core::obj::gd::Gd<godot_core::gen::classes::texture_2d::re_export::Texture2D>>"),
               disabled=find("::BaseButton>::is_disabled"), set_disabled=find("::BaseButton>::set_disabled"))
     get = {}
@@ -184,6 +185,9 @@ def compare(ref, got, ui_only):
     if ui_only:
         return
     assert len(frames) == len(actual) == 30, (len(frames), len(actual))
+    # Read one handle from the loader, clone it for comparison, and pass
+    # a handle to set_button_icon only when the texture has changed.
+    assert sum(e[0] == "clone" for row in frames for e in row) == 62
     assert sum(e[0] == "set_icon" for row in frames for e in row) == 2
     assert sum(e[0] == "entry" for row in frames for e in row) == 6
     for n, (a, b) in enumerate(zip(frames, actual)):

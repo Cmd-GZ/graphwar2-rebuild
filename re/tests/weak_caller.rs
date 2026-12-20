@@ -18,7 +18,7 @@ use std::rc::{Rc, Weak};
 #[path = "support/lobby.rs"]
 mod lobby;
 use gw2_rebuild::graphwar_lobby_control::GraphwarLobbyControl;
-use gw2_rebuild::graphwar_play_screen_control::GraphwarPlayScreenControl;
+use gw2_rebuild::graphwar_play_screen_control::PlayScreenState;
 use gw2_rebuild::weak_caller::WeakCaller;
 use serde_json::{json, Value};
 
@@ -219,7 +219,7 @@ fn linux_entries_match_original_fdes() {
             (Method::Call, None) => {
                 assert_eq!(m.addr, 0x3d22a0);
                 assert!(row["callback"].is_null());
-                let (screen, handler) = live(GraphwarPlayScreenControl::default());
+                let (screen, handler) = live(PlayScreenState::default());
                 WeakCaller::call(handler, |s, _| s.on_function_event(), words[0]);
                 assert_eq!(row["writes"], json!([[0x8b, screen.borrow().function_event_dirty as u8]]));
                 continue;

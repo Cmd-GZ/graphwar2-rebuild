@@ -130,11 +130,11 @@ def debug(library):
         assert len(hits) == 1, (text, hits[:2])
         return int(hits[0].split()[0], 16)
 
-    at = dict(mount=find("LivePlayScreenControl>::new"),
-              view=find("LivePlayScreenControl>::update_view_function_button_texture"),
-              names=find("LivePlayScreenControl>::update_names_button_texture"),
+    at = dict(mount=find("GraphwarPlayScreenControl>::new"),
+              view=find("GraphwarPlayScreenControl>::update_view_function_button_texture"),
+              names=find("GraphwarPlayScreenControl>::update_names_button_texture"),
               subscribe=[int(s.split()[0], 16) for s in rows if "GraphwarBackend>::subscribe_to_event::" in s
-                         and "LivePlayScreenControl>" in s and " t <gw2_rebuild::graphwar_backend" in s],
+                         and "GraphwarPlayScreenControl>" in s and " t <gw2_rebuild::graphwar_backend" in s],
               clear=find("::RichTextLabel>::clear"),
               set_icon=find("::Button>::set_button_icon::<&godot_core::obj::gd::Gd<godot_core::gen::classes::texture_2d::re_export::Texture2D>>"))
     assert len(at["subscribe"]) == 2, at

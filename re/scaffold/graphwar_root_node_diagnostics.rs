@@ -1318,7 +1318,7 @@ impl GraphwarRootNode {
         self.apply_mute_state(muted);
     }
 
-    /// `LivePlayScreenControl` 是否已在真场景树中挂载。
+    /// `GraphwarPlayScreenControl` 是否已在真场景树中挂载。
     #[func]
     fn play_screen_control_mounted(&self) -> bool {
         self.play_screen_control.is_some()
@@ -1364,9 +1364,9 @@ impl GraphwarRootNode {
         }
     }
 
-    /// 驱动实时 `GraphwarPlayScreenControl::process` 四段同步：
+    /// 用合成快照驱动 `PlayScreenState::process` 四段同步：
     /// A `TimerLabel`（含 5 空格空白）、B `ViewFunctionsLabel`（二态 + 逆序历史）、
-    /// C `PlayPauseButton`（暂停哨兵图标）、D `YButton`（微分方程模式启用）。
+    /// C `PlayPauseButton`（无冻结时间时显示暂停图标）、D `YButton`（微分方程模式启用）。
     #[func]
     fn play_screen_sync_widgets(&mut self, state: VarDictionary) -> VarDictionary {
         self.ensure_scene_graph();
@@ -1387,7 +1387,12 @@ impl GraphwarRootNode {
             turn_count: Self::dict_i64(&state, "turn_count", 0).max(0) as u32,
             game_state: Self::dict_i64(&state, "game_state", 2).clamp(0, 255) as u8,
             function_mode: Self::dict_i64(&state, "function_mode", 0).clamp(0, 255) as u8,
-            tick_override_nanos: Self::dict_i64(&state, "tick_override_nanos", 0).max(0) as u32,
+            tick_override_nanos: Self::dict_i64(
+                &state,
+                "tick_override_nanos",
+                crate::graphwar_play_screen_control::RUNNING_TICK_NANOS as i64,
+            )
+            .max(0) as u32,
             pending: Vec::new(),
             player_names: HashMap::new(),
             player_colors: HashMap::new(),

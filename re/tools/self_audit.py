@@ -86,7 +86,7 @@ LAYOUT_TARGETS: tuple[tuple[str, str, bool, int | None, str], ...] = (
     ("src/graphwar_root_node.rs", "GraphwarRootNode", False, 0x1708, "orig 0x1708 (5896 B; video_writer @ +0x00c8)"),
     ("src/graphwar_game_client.rs", "LiveGameClient", False, None, "slimmed across Waves K-N (48 B, 7 fields, default == player-build)"),
     ("src/graphwar_setup_control.rs", "GraphwarSetupControl", False, 0x200, "orig 0x200 (512 B)"),
-    ("src/graphwar_play_screen_control.rs", "LivePlayScreenControl", False, 0x90, "orig 0x90 (144 B)"),
+    ("src/graphwar_play_screen_control.rs", "GraphwarPlayScreenControl", False, 0x90, "orig 0x90 (144 B)"),
     ("src/graphwar_video_writer.rs", "GraphwarVideoWriter", True, 0x1500, "orig 0x1500 (5376 B; video-codecs only)"),
     ("src/graphwar_ad_switch.rs", "GraphwarAdSwitch", False, 0x20, "orig 0x20 (32 B)"),
     ("src/axis_drawer.rs", "AxisDrawer", False, 0x20, "orig 0x20 (32 B)"),
@@ -99,7 +99,7 @@ LAYOUT_TARGETS: tuple[tuple[str, str, bool, int | None, str], ...] = (
 
 EXACT_PARITY_STRUCTS: dict[str, int] = {
     "GraphwarSetupControl": 0x200,
-    "LivePlayScreenControl": 0x90,
+    "GraphwarPlayScreenControl": 0x90,
     "GraphwarVideoWriter": 0x1500,
     "GraphwarAdSwitch": 0x20,
     "AxisDrawer": 0x20,
@@ -113,7 +113,7 @@ EXACT_PARITY_STRUCTS: dict[str, int] = {
 BUILD_INVARIANT_STRUCTS: tuple[str, ...] = (
     "LiveGameClient",
     "GraphwarSetupControl",
-    "LivePlayScreenControl",
+    "GraphwarPlayScreenControl",
     "GraphwarAdSwitch",
     "AxisDrawer",
     "GraphwarLongPressAnimation",

@@ -30,6 +30,27 @@ def skeleton(definitions, annotations=None):
 
 
 class FileOrderTest(unittest.TestCase):
+    def test_play_screen_methods_resolve_to_the_same_owner_in_both_scanners(self):
+        # A same-named offline method used to shadow the live controller.
+        import function_coverage as fc
+
+        module = "src/graphwar_play_screen_control.rs"
+        owner = "GraphwarPlayScreenControl"
+        methods = [name for _, ty, name, _ in fs.load_v2().values() if ty == owner]
+        self.assertEqual(len(set(methods)), 9)
+        methods += ["clear_state", "append_debug_text", "append_function_entry"]
+        structure = fs.parse_rust_fns(Path(fs.REPO_ROOT) / module)
+        coverage, _, _ = fc.scan_file(module)
+        for method in methods:
+            with self.subTest(method=method):
+                qualified = f"{owner}::{method}"
+                starts = [line for line, _, name in structure if name == qualified]
+                self.assertEqual(len(starts), 1)
+                self.assertEqual(starts, [
+                    f.line for f in coverage if f.impl_type == owner and f.name == method
+                    and f.has_body and not f.is_test
+                ])
+
     def test_same_first_anchor_does_not_reward_the_address_tiebreak(self):
         for x, y in ((10, 20), (20, 10), (10, 10)):
             with self.subTest(x=x, y=y):

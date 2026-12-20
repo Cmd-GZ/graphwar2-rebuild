@@ -1,5 +1,5 @@
 //! Struct-layout truth tests for all 9 remaining non-GDExtension controllers owned by
-//! `GraphwarRootNode` (excluding `GraphwarPlayScreenControl` / `LivePlayScreenControl`,
+//! `GraphwarRootNode` (excluding `PlayScreenState` / `GraphwarPlayScreenControl`,
 //! which is pinned in `gdext_ui_layout_truth.rs`):
 //! 1. `GraphwarCampaignControl` / `LiveCampaignControl`
 //! 2. `GraphwarLobbyControl` / `LiveLobbyControl`

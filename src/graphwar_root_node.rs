@@ -1277,7 +1277,7 @@ use crate::graphwar_server_broker_handler::{BrokerEndpoint, DEFAULT_BROKER_URL};
 use crate::graphwar_module_container::{self, MODULES};
 use crate::graphwar_nodes::GraphwarNodes;
 use crate::graphwar_play_screen_control::{
-    extract_backend_endgame_data, LivePlayScreenControl,
+    extract_backend_endgame_data, GraphwarPlayScreenControl,
 };
 use crate::graphwar_player_config::GraphwarPlayerConfig;
 use crate::graphwar_player_screen_control::{
@@ -1691,7 +1691,7 @@ impl MediaCaptureHost for RootCaptureProxy<'_> {
 
     fn clear_message(&mut self) {
         if let Some(panel) = self.root.play_screen_control.as_ref() {
-            panel.borrow_mut().clear_state_live();
+            panel.borrow_mut().clear_state();
         }
     }
 
@@ -1715,7 +1715,7 @@ impl GraphwarRootNode {
     fn show_save_result_live(&self, message: String) {
         if let Some(panel) = self.play_screen_control.as_ref() {
             let mut panel = panel.borrow_mut();
-            panel.clear_state_live();
+            panel.clear_state();
             panel.append_debug_text(message);
         }
     }
@@ -2075,13 +2075,13 @@ impl super::CommandBusHost for GraphwarRootNode {
 
     fn on_enable_replay_buttons(&mut self) {
         if let Some(panel) = &self.play_screen_control {
-            panel.borrow_mut().set_replay_buttons(true);
+            panel.borrow_mut().enable_replay_buttons();
         }
     }
 
     fn on_disable_replay_buttons(&mut self) {
         if let Some(panel) = &self.play_screen_control {
-            panel.borrow_mut().set_replay_buttons(false);
+            panel.borrow_mut().disable_replay_buttons();
         }
     }
 
@@ -2113,7 +2113,7 @@ impl super::CommandBusHost for GraphwarRootNode {
 
     fn on_play_screen_clear_state(&mut self) {
         if let Some(panel) = &self.play_screen_control {
-            panel.borrow_mut().clear_state_live();
+            panel.borrow_mut().clear_state();
         }
     }
 
@@ -2222,7 +2222,7 @@ pub struct GraphwarRootNode {
     pub(crate) backend: Rc<RefCell<GraphwarBackend>>,
 
     /// Active match HUD and end-game popup controller mounted in `ready`.
-    pub(super) play_screen_control: Option<Rc<RefCell<LivePlayScreenControl>>>,
+    pub(super) play_screen_control: Option<Rc<RefCell<GraphwarPlayScreenControl>>>,
 
     /// Campaign progress and level-button controller mounted in `ready`.
     pub(super) campaign_control: Option<Rc<RefCell<LiveCampaignControl>>>,
@@ -2371,7 +2371,7 @@ impl GraphwarRootNode {
     }
 
     /// Returns a shared handle to the active `PlayScreen` HUD controller, if mounted.
-    pub fn play_screen_control(&self) -> Option<Rc<RefCell<LivePlayScreenControl>>> {
+    pub fn play_screen_control(&self) -> Option<Rc<RefCell<GraphwarPlayScreenControl>>> {
         self.play_screen_control.clone()
     }
 
@@ -2380,7 +2380,7 @@ impl GraphwarRootNode {
         self.audio_control.clone()
     }
 
-    /// Mounts `LivePlayScreenControl` and the live `GraphwarPlane` drawers when `PlayScreen` is present.
+    /// Mounts `GraphwarPlayScreenControl` and the live `GraphwarPlane` drawers when `PlayScreen` is present.
     pub(super) fn mount_play_screen_control_if_present(&mut self) {
         if self.play_screen_control.is_some() || self.has_demo_wiring() {
             return;
@@ -2395,7 +2395,7 @@ impl GraphwarRootNode {
             plane.bind_mut().mount_live_drawers();
             self.play_plane = Some(plane);
         }
-        self.play_screen_control = Some(LivePlayScreenControl::new(
+        self.play_screen_control = Some(GraphwarPlayScreenControl::new(
             self.to_gd().upcast::<Node>(),
             self.backend.clone(),
             self.texture_loader.clone(),
@@ -2744,7 +2744,7 @@ impl GraphwarRootNode {
         #[cfg(not(feature = "player-build"))]
         self.diag_prepare_frame();
         if let Some(panel) = &self.play_screen_control {
-            panel.borrow_mut().process_live(&self.backend.borrow());
+            panel.borrow_mut().process(&self.backend.borrow());
         }
         if let Some(lobby) = &self.replay_screen_control {
             lobby.borrow_mut().process_live(&self.texture_loader);

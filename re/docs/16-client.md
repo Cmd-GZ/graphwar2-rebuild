@@ -1203,7 +1203,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ### 62.2 回放版式
 
-〔观测〕`LivePlayScreenControl` 写五个节点的可见性（§86）。其中 `FireContainer` 被隐藏，子按钮仍是本地可见且未禁用。两者同样能让使用者看不到发射键，但对应不同的控件属性。
+〔观测〕`GraphwarPlayScreenControl` 写五个节点的可见性（§86）。其中 `FireContainer` 被隐藏，子按钮仍是本地可见且未禁用。两者同样能让使用者看不到发射键，但对应不同的控件属性。
 
 ### 62.3 只读函数框
 
@@ -1511,7 +1511,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ### 86.3 当前宿主与历史截图
 
-〔观测〕[对局控制器](../../src/graphwar_play_screen_control.rs)的 `LivePlayScreenControl` 直接处理回放版式、计时、函数列表与暂停图标。旧 `play_screen.gd` 已移除。[回放检查](../tools/replay_scene.py)核对按钮本身和祖先的显隐，运行时属性可在无窗口环境读取。
+〔观测〕[对局控制器](../../src/graphwar_play_screen_control.rs)的 [`GraphwarPlayScreenControl`](06-verification.md#186-对局控制器归属与暂停图标引用) 直接处理回放版式、计时、函数列表与暂停图标。旧 `play_screen.gd` 已移除。[回放检查](../tools/replay_scene.py)核对按钮本身和祖先的显隐，运行时属性可在无窗口环境读取。
 
 〔观测〕Wave 3 Batch 3B 当时以 Xvfb 1920×1160 和 `--flow replay --seed-replays` 测得 `replay_play` 与 `replay_end` 各差 856 px，顶、底、回放栏差 0 px。该数字只描述当时的截图。重新量像素需用窗口和相同回放。
 

@@ -1,11 +1,10 @@
 //! Wave 2A PlayScreen Slice 1 外部真值验收测试：
-//! 覆盖 `GraphwarPlayScreenControl`（`new` / `add_tie_icon` / `update_end_game_pop_up` /
+//! 覆盖 `PlayScreenState`（`new` / `add_tie_icon` / `update_end_game_pop_up` /
 //! `toggle_names` / `toggle_view_functions` / `enable/disable_replay_buttons` / `clear_state` /
 //! `process` A–D 四段）与 `GraphwarAudioControl`（5 槽静态音量 / 静音双标志与 `MuteButton` /
 //! `process` `humm` 音高调制 PCM 泵与 `EffectAudioData` 队列泵）。
 //!
-//! 所有期望值均来自 Linux `libgraphwarrust.so`、Android arm64 `.symtab` 与 Windows 2.0.60 DLL
-//! 的跨平台反汇编观测/逐位模板（详见板帖 #12 与两模块文档）。
+//! 离线界面用例只回归模型。实机控制器、时钟和图标的原版观测见验证文档 §184–186。
 
 use gw2_rebuild::graphwar_game_state_manager::GraphwarGameResult;
 use gw2_rebuild::graphwar_event as ge;
@@ -23,17 +22,17 @@ use gw2_rebuild::graphwar_audio_control::{
 use gw2_rebuild::graphwar_play_screen_control::{
     compute_team_overview, end_game_banner_texts, format_timer_label, play_pause_is_paused,
     rgb_to_entry_color, y_button_disabled_for_function_mode, ButtonIconSink, ButtonSlot,
-    EndGamePlayer, EndGamePopUpHost, GraphwarPlayScreenControl, IconTable, PlayPauseIcon,
+    EndGamePlayer, EndGamePopUpHost, PlayScreenState, IconTable, PlayPauseIcon,
     PlayScreenProcessHost, TeamOverview, TieIconSink, VictoryTextureKind, DEFAULT_ENTRY_COLOR,
     DIFF_EQ_FUNCTION_MODE, EMPTY_SET_ICON_PATH, FN_ADD_TIE_ICON, FN_READY_LABELS,
     FUNCTION_EVENT_DIRTY_OFFSET, INITIAL_LAST_GAME_STATE, LAST_GAME_STATE_OFFSET,
-    PAUSED_TICK_SENTINEL, RCBOX_SIZE, REFRESH_TICK_OFFSET, SHOW_NAMES_OFFSET, STRUCT_SIZE,
+    RUNNING_TICK_NANOS, RCBOX_SIZE, REFRESH_TICK_OFFSET, SHOW_NAMES_OFFSET, STRUCT_SIZE,
     TIE_SLOT_CONTAINER, TIMER_BLANK_TEXT, VICTORY_SLOT_COUNT, VIEW_FUNCTIONS_LABEL_Z_INDEX,
     VIEW_FUNCTIONS_OFFSET, VIEW_FUNCTIONS_TOGGLE_DIRTY_OFFSET, WAITING_FOR_FUNCTIONS_STATE,
 };
 
 // ---------------------------------------------------------------------------
-// 1. GraphwarPlayScreenControl: 144 B 布局与构造初值
+// 1. 原版 144 B 布局常量与离线模型构造初值
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -53,7 +52,7 @@ fn play_screen_control_layout_and_defaults_match_binary() {
     assert_eq!(TIE_SLOT_CONTAINER, "VictoryPlayerContainer1");
     assert_eq!(VICTORY_SLOT_COUNT, 10);
 
-    let ctrl = GraphwarPlayScreenControl::default();
+    let ctrl = PlayScreenState::default();
     assert_eq!(ctrl.refresh_tick, None);
     assert!(!ctrl.view_functions, "+0x88 初值 false");
     assert!(ctrl.show_names, "+0x89 初值 true");
@@ -98,7 +97,7 @@ impl TieIconSink for MockTieSink {
 
 #[test]
 fn add_tie_icon_unhides_slot_one_and_sets_empty_set_on_skin_icon() {
-    let ctrl = GraphwarPlayScreenControl::default();
+    let ctrl = PlayScreenState::default();
     let mut sink = MockTieSink {
         has_empty_set: true,
         ..Default::default()
@@ -254,7 +253,7 @@ fn team_and_personal_labels_match_the_original_writes() {
         local: u8,
         labels: Vec<String>,
     }
-    let ctrl = GraphwarPlayScreenControl::default();
+    let ctrl = PlayScreenState::default();
     let rows = include_str!("../fixtures/game_result_labels.jsonl");
     assert_eq!(rows.lines().count(), 16);
     for (id, line) in rows.lines().enumerate() {
@@ -284,7 +283,7 @@ fn team_and_personal_labels_match_the_original_writes() {
 #[test]
 fn undecided_game_returns_before_changing_labels_or_icons() {
     // ELF 0x1bea50[3] -> 0x3daea6 drops the borrow and returns.
-    let ctrl = GraphwarPlayScreenControl::default();
+    let ctrl = PlayScreenState::default();
     let mut host = MockEndGameHost { players: vec![1], ..Default::default() };
     assert!(ctrl.update_end_game_pop_up(&mut host).is_none());
     assert!(host.labels.is_empty());
@@ -295,7 +294,7 @@ fn undecided_game_returns_before_changing_labels_or_icons() {
 
 #[test]
 fn update_end_game_pop_up_resets_ten_slots_and_populates_winning_players() {
-    let ctrl = GraphwarPlayScreenControl::default();
+    let ctrl = PlayScreenState::default();
     let mut host = MockEndGameHost {
         overview: TeamOverview { has_local_team1: true, ..Default::default() },
         winner: Some(GraphwarGameResult::Team1),
@@ -341,7 +340,7 @@ fn update_end_game_pop_up_resets_ten_slots_and_populates_winning_players() {
 
 #[test]
 fn update_end_game_pop_up_target_only_team2_win_uses_plane_pos_fallback() {
-    let ctrl = GraphwarPlayScreenControl::default();
+    let ctrl = PlayScreenState::default();
     // 纯打靶关：PlayerManager 只有人类 Team1，回合上限用尽 ⇒ Team2(靶子) 获胜
     let mut host = MockEndGameHost {
         overview: TeamOverview { has_local_team1: true, ..Default::default() },
@@ -363,7 +362,7 @@ fn update_end_game_pop_up_target_only_team2_win_uses_plane_pos_fallback() {
 
 #[test]
 fn update_end_game_pop_up_tie_sets_empty_set_icon_in_both_paths() {
-    let ctrl = GraphwarPlayScreenControl::default();
+    let ctrl = PlayScreenState::default();
 
     // 路径 1：PlayerManager 非空时的平局
     let mut host = MockEndGameHost {
@@ -398,7 +397,7 @@ fn update_end_game_pop_up_tie_sets_empty_set_icon_in_both_paths() {
 
 #[test]
 fn update_end_game_pop_up_spectator_or_replay_leaves_self_label_empty() {
-    let ctrl = GraphwarPlayScreenControl::default();
+    let ctrl = PlayScreenState::default();
     let mut host = MockEndGameHost {
         overview: TeamOverview::default(), // 旁观/回放：has_local_team1 == false, has_local_team2 == false
         winner: Some(GraphwarGameResult::Team1),
@@ -450,7 +449,7 @@ fn play_screen_receives_function_events_across_replacement() {
     let _ids = IdProbe::install(1);
     let mut backend = GraphwarBackend::default();
     let mut sink = MockButtonSink::default();
-    let mut screen = Some(GraphwarPlayScreenControl::new(&mut backend, &mut sink));
+    let mut screen = Some(PlayScreenState::new(&mut backend, &mut sink));
     assert_eq!(sink.set_calls, [(ButtonSlot::ViewFunction, 0), (ButtonSlot::Names, 1)]);
     let lines = include_str!("../fixtures/play_subscriptions.jsonl");
     assert_eq!(lines.lines().count(), 10);
@@ -525,7 +524,7 @@ fn play_screen_receives_function_events_across_replacement() {
 
 #[test]
 fn toggles_are_binary_and_mark_dirty_flags_correctly() {
-    let mut ctrl = GraphwarPlayScreenControl::default();
+    let mut ctrl = PlayScreenState::default();
     let mut sink = MockButtonSink::default();
 
     // show_names 初值 true：翻转 false → true
@@ -555,7 +554,7 @@ fn toggles_are_binary_and_mark_dirty_flags_correctly() {
 }
 
 // ---------------------------------------------------------------------------
-// 5. GraphwarPlayScreenControl::process (0x3dcbb0) A/B/C/D 四段真值
+// 5. PlayScreenState::process 四段回归。原版对应 GraphwarPlayScreenControl::process (0x3dcbb0)。
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -585,10 +584,11 @@ fn y_button_and_play_pause_predicates_match_disassembly() {
     assert!(y_button_disabled_for_function_mode(0));
     assert!(!y_button_disabled_for_function_mode(DIFF_EQ_FUNCTION_MODE));
 
-    // PlayPauseButton：1_000_000_000 为暂停哨兵
-    assert!(play_pause_is_paused(PAUSED_TICK_SENTINEL));
-    assert!(!play_pause_is_paused(0));
-    assert!(!play_pause_is_paused(16_666_667));
+    // PlayPauseButton：1_000_000_000 表示无冻结时间
+    assert!(!play_pause_is_paused(RUNNING_TICK_NANOS));
+    assert!(play_pause_is_paused(0));
+    assert!(play_pause_is_paused(16_666_667));
+    assert!(play_pause_is_paused(999_999_999));
 
     // ColorManager 缺省色 = (50, 50, 50) / 255
     assert_eq!(rgb_to_entry_color(None), DEFAULT_ENTRY_COLOR);
@@ -706,7 +706,7 @@ impl PlayScreenProcessHost for MockProcessHost {
 
 #[test]
 fn process_respects_client_gate_and_runs_all_four_sections() {
-    let mut ctrl = GraphwarPlayScreenControl::default();
+    let mut ctrl = PlayScreenState::default();
     let mut host = MockProcessHost {
         has_client: false,
         now_tick: 120,
@@ -736,7 +736,7 @@ fn process_respects_client_gate_and_runs_all_four_sections() {
         FunctionData::new("x", 1, 101),
         FunctionData::new("sin(x)", 2, 202),
     ];
-    host.tick_override_nanos = PAUSED_TICK_SENTINEL;
+    host.tick_override_nanos = 16_666_667;
 
     // 首次 process（view_functions=false）：仍因 last_game_state(7) != 2 触发清空，但不追加条目
     let r1 = ctrl.process(&mut host);
@@ -788,7 +788,7 @@ fn process_respects_client_gate_and_runs_all_four_sections() {
     // 跳过待开火士兵，仍逆序渲染历史（前缀切换为 "f(x) = "），且 YButton 变回 disabled=true
     host.game_state = 3;
     host.function_mode = 0;
-    host.tick_override_nanos = 0; // 解除暂停
+    host.tick_override_nanos = RUNNING_TICK_NANOS; // 解除暂停
     host.rt_ops.clear();
     let r4 = ctrl.process(&mut host);
     assert!(r4.view_functions_refreshed);

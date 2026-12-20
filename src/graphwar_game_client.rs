@@ -1435,22 +1435,13 @@ pub mod live_runtime {
                 + rem.as_secs_f64() / crate::graphwar_tick_handler::tick_seconds()
         }
 
-        /// Return the frozen clock nanosecond field (`NANOS_PER_SECOND` sentinel when running).
+        /// Subsecond elapsed time at the frozen instant, or `NANOS_PER_SECOND` while running.
         pub fn tick_override_nanos(&self) -> u32 {
             let th = self.module::<GraphwarTickHandler>();
             let guard = th.borrow();
             match guard.frozen_now {
                 Some(now) => now.saturating_duration_since(guard.base).subsec_nanos(),
                 None => NANOS_PER_SECOND,
-            }
-        }
-
-        /// Return the UI pause sentinel (`NANOS_PER_SECOND` when paused, `0` when running).
-        pub fn ui_pause_override_nanos(&self) -> u32 {
-            if self.is_paused() {
-                NANOS_PER_SECOND
-            } else {
-                0
             }
         }
 

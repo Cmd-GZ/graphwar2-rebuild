@@ -1811,7 +1811,7 @@ func _test_play_screen() -> void:
 			"turn_count": 0,
 			"game_state": 2,
 			"function_mode": 1,
-			"tick_override_nanos": 0,
+			"tick_override_nanos": 1_000_000_000,
 		})
 		_expect(not y_button.disabled, "YButton(y) 在 DiffEqFunction(1) 模式下启用（function_mode ^ 1）")
 		var blank_timer := play.find_child("TimerLabel", true, false) as Label
@@ -1826,7 +1826,7 @@ func _test_play_screen() -> void:
 			"turn_count": 2,
 			"game_state": 2,
 			"function_mode": 0,
-			"tick_override_nanos": 0,
+			"tick_override_nanos": 1_000_000_000,
 		})
 		_expect(blank_timer != null and blank_timer.text == "  4  ",
 			"TimerLabel 回合上限模式居中宽 5 格式化（实际 '%s'）"
@@ -1857,17 +1857,19 @@ func _test_play_screen() -> void:
 		native_root.call("play_screen_sync_widgets", {
 			"has_game_client": true, "now_tick": 0, "end_of_turn_tick": -1,
 			"turn_limit": -1, "turn_count": 0, "game_state": 2, "function_mode": 0,
-			"tick_override_nanos": 1000000000,
+			"tick_override_nanos": 16_666_667,
 		})
 		var paused_icon := pp_btn.icon if pp_btn != null else null
 		native_root.call("play_screen_sync_widgets", {
 			"has_game_client": true, "now_tick": 0, "end_of_turn_tick": -1,
 			"turn_limit": -1, "turn_count": 0, "game_state": 2, "function_mode": 0,
-			"tick_override_nanos": 0,
+			"tick_override_nanos": 1_000_000_000,
 		})
 		var play_icon := pp_btn.icon if pp_btn != null else null
-		_expect(paused_icon != null and play_icon != null and paused_icon != play_icon,
-			"PlayPauseButton 依据暂停哨兵 1_000_000_000 切换 play_option / pause_option 图标")
+		_expect(paused_icon != null and play_icon != null and paused_icon != play_icon
+			and paused_icon.resource_path.get_file().get_basename() == "play_option"
+			and play_icon.resource_path.get_file().get_basename() == "pause_option",
+			"PlayPauseButton 冻结时显示播放图标，运行时（1_000_000_000）显示暂停图标")
 		var n_off := int(native_root.call("play_screen_set_replay_buttons", false))
 		_expect(n_off == 5 and left_grid.visible and right_grid.visible
 			and fire_box.visible and not rep_left.visible and not rep_right.visible,

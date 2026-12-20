@@ -110,16 +110,16 @@
 
         // 空表 ⇒ 一次都不设
         let mut b = FakeButtons { empty: vec![IconTable::Names, IconTable::ViewFunction], ..Default::default() };
-        assert!(!GraphwarPlayScreenControl::update_names_button_texture(&mut b, 3));
-        assert!(!GraphwarPlayScreenControl::update_view_function_button_texture(&mut b, 3));
+        assert!(!PlayScreenState::update_names_button_texture(&mut b, 3));
+        assert!(!PlayScreenState::update_view_function_button_texture(&mut b, 3));
         assert!(b.set.is_empty());
 
         // 缺键 ⇒ 不设；命中 ⇒ 设到正确的槽位
         let mut b = FakeButtons::default();
-        assert!(!GraphwarPlayScreenControl::update_names_button_texture(&mut b, 5));
+        assert!(!PlayScreenState::update_names_button_texture(&mut b, 5));
         b.present = vec![(IconTable::Names, 5u8), (IconTable::ViewFunction, 6u8)];
-        assert!(GraphwarPlayScreenControl::update_names_button_texture(&mut b, 5));
-        assert!(GraphwarPlayScreenControl::update_view_function_button_texture(&mut b, 6));
+        assert!(PlayScreenState::update_names_button_texture(&mut b, 5));
+        assert!(PlayScreenState::update_view_function_button_texture(&mut b, 6));
         assert_eq!(
             b.set,
             vec![(ButtonSlot::Names, 6u32), (ButtonSlot::ViewFunction, 7u32)],

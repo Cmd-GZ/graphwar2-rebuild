@@ -19,7 +19,7 @@ use gw2_rebuild::graphwar_audio_control::{
 };
 use gw2_rebuild::graphwar_play_screen_control::{
     ButtonIconSink, ButtonSlot, DIFF_EQ_FUNCTION_MODE, EndGamePlayer, EndGamePopUpHost,
-    GraphwarPlayScreenControl, IconTable, PAUSED_TICK_SENTINEL, PLAY_WIDGET_NODES,
+    PlayScreenState, IconTable, RUNNING_TICK_NANOS, PLAY_WIDGET_NODES,
     PlayPauseIcon, PlayScreenProcessHost, REPLAY_WIDGET_NODES, TIMER_BLANK_TEXT, TeamOverview,
     VICTORY_SLOT_COUNT, VICTORY_TEXTS, VictoryTextureKind, WAITING_FOR_FUNCTIONS_STATE,
     WidgetSink, ZERO_WIDTH_SPACE, compute_team_overview, end_game_banner_texts,
@@ -170,7 +170,7 @@ impl EndGamePopUpHost for MockEndGameHost {
 
 #[test]
 fn endgame_tie_adapter_scopes_skin_icon_under_victory_container_1() {
-    let ctrl = GraphwarPlayScreenControl::default();
+    let ctrl = PlayScreenState::default();
 
     // Case A: Tie triggered inside PlayerManager loop (players non-empty)
     let mut host = MockEndGameHost::new(
@@ -236,7 +236,7 @@ fn endgame_tie_adapter_scopes_skin_icon_under_victory_container_1() {
 
 #[test]
 fn endgame_popup_banners_slots_and_target_fallback_match_original() {
-    let ctrl = GraphwarPlayScreenControl::default();
+    let ctrl = PlayScreenState::default();
 
     // Bots on the local connection must NOT be counted as local human team members.
     let players = [
@@ -481,12 +481,12 @@ fn play_screen_control_widgets_process_and_two_state_toggles() {
     assert_eq!(TIMER_BLANK_TEXT, "     ");
     assert_eq!(TIMER_BLANK_TEXT.len(), 5);
 
-    assert!(play_pause_is_paused(PAUSED_TICK_SENTINEL));
-    assert!(!play_pause_is_paused(0));
+    assert!(!play_pause_is_paused(RUNNING_TICK_NANOS));
+    assert!(play_pause_is_paused(0));
     assert!(y_button_disabled_for_function_mode(0));
     assert!(!y_button_disabled_for_function_mode(DIFF_EQ_FUNCTION_MODE));
 
-    let mut ctrl = GraphwarPlayScreenControl::default();
+    let mut ctrl = PlayScreenState::default();
     let mut btn_sink = MockButtonSink::default();
 
     // Initial state: show_names=true, view_functions=false.
@@ -514,7 +514,7 @@ fn play_screen_control_widgets_process_and_two_state_toggles() {
         game_state: WAITING_FOR_FUNCTIONS_STATE,
         function_mode: DIFF_EQ_FUNCTION_MODE,
         current_soldiers: vec![7],
-        tick_override_nanos: PAUSED_TICK_SENTINEL,
+        tick_override_nanos: 0,
         y_disabled: true,
         ..Default::default()
     };
@@ -566,7 +566,7 @@ fn play_screen_control_widgets_process_and_two_state_toggles() {
 
     // Toggling view_functions off (2-state bool) clears label on next process.
     assert!(!ctrl.toggle_view_functions(&mut btn_sink));
-    host.tick_override_nanos = 0;
+    host.tick_override_nanos = RUNNING_TICK_NANOS;
     host.function_mode = 0;
     let rep3 = ctrl.process(&mut host);
     assert!(rep3.view_functions_refreshed);
@@ -595,7 +595,7 @@ fn replay_five_node_layout_complement_matches_original_order() {
     }
 
     let mut replay_sink = Sink::default();
-    assert_eq!(GraphwarPlayScreenControl::enable_replay_buttons(&mut replay_sink), 5);
+    assert_eq!(PlayScreenState::enable_replay_buttons(&mut replay_sink), 5);
     assert_eq!(
         replay_sink.0,
         vec![
@@ -608,7 +608,7 @@ fn replay_five_node_layout_complement_matches_original_order() {
     );
 
     let mut play_sink = Sink::default();
-    assert_eq!(GraphwarPlayScreenControl::disable_replay_buttons(&mut play_sink), 5);
+    assert_eq!(PlayScreenState::disable_replay_buttons(&mut play_sink), 5);
     assert_eq!(
         play_sink.0,
         vec![

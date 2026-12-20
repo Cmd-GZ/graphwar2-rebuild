@@ -1,6 +1,6 @@
 //! Compare the actual control's RichTextLabel calls with the two original ELF runs.
 use gw2_rebuild::graphwar_play_screen_control::{
-    GraphwarPlayScreenControl, RichTextDebugSink, ZERO_WIDTH_OPERATORS, ZERO_WIDTH_SPACE,
+    GraphwarPlayScreenControl, PlayScreenState, RichTextDebugSink, ZERO_WIDTH_OPERATORS, ZERO_WIDTH_SPACE,
 };
 use serde_json::{json, Value};
 
@@ -40,7 +40,7 @@ impl RichTextDebugSink for Label {
 
 #[test]
 fn play_text_matches_linux_and_android() {
-    let control = GraphwarPlayScreenControl::default();
+    let control = PlayScreenState::default();
     let cases = include_str!("../fixtures/play_text_truth.jsonl");
     assert_eq!(cases.lines().count(), 7);
     for line in cases.lines() {
