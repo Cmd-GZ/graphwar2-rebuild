@@ -5657,3 +5657,29 @@ P=.reference/venv/bin/python
 "$P" re/tools/setup_mode_scene.py --check --ui-only --client .gw2-build/client
 "$P" re/tools/setup_room_live.py --check
 ```
+
+## 194. 准备页注册顺序与聊天按钮的生命周期
+
+〔观测〕Linux 2.0.60 的 `GraphwarSetupControl` 在 `ready`、`process`、房名编辑、聊天提交、强制刷新房名时都从窗口查找 `GraphwarRootNode`。在[原版入口](../tools/setup_control_oracle.py)让本次查找失败，分别到 `652:127 / 813:137 / 462:133 / 494:133 / 474:133` 的解包失败分支。只让 `ready` 第 1、2、3 次取父节点失败，对应 `744:88 / 745:82 / 746:88`。只截到失败入口，不观察异常展开。
+
+- `0x4cf746` 取得根节点后分别借用两次，先取后端再取贴图加载器。找到房名框立即连接 `text_changed`，随后在控制器上连接 `visibility_changed`。轴线、函数、回合、限时、锁定逐个查找并注册。聊天先查两个按钮，再分别注册。
+- `0x4d070e / 0x4d07df / 0x4d08b0` 分别取父节点以查找弹窗、消息框、输入框。三个查询仍经场景树回到根窗口，找出首个名称和类型都匹配的节点。连接 `text_submitted` 后，`0x4d0a23..0x4d0a81` 和 `0x4d0c1c..0x4d0ce4` 分两次独占借用后端，依次订阅状态和聊天。`process` 的 `0x4d32a6` 在第二次借用根节点之前已持有后端共享借用。
+- [房名和聊天](../tools/setup_request_oracle.py)的字符串转换在后端独占借用内，分别见 `0x4c2946 / 0x4c4618`。无客户端仍转换并保存房名，聊天跳过转换和发送。两个分支均在聊天框存在时清空，`0x4c4676` 清空后 `0x4c467c` 才释放后端。
+
+〔观测〕按[注册表](../fixtures/button_callbacks.tsv)检查 `ready` 的八对 `FnOnce / FnMut` 入口。原版与本机 Linux 玩家版的八个捕获大小按源码顺序均为 `8, 8, 8, 8, 8, 56, 24, 96 B`。单击闭包持有被点按钮。聊天订阅持有两个可选按钮。原版探针对四种按钮组合在注册后清零控制器的 `+0xb8 / +0xd8` 两个槽，新消息和单击仍可更新先前注册的按钮，`clear_state` 只清聊天框、隐藏弹窗。此实验只改变模拟器里的控制器副本。捕获大小相同不能证明各字段的内存顺序一致。
+
+〔观测〕[实机场景](../tools/setup_binding_scene.py)在普通房间核对 29 次注册相关调用、离线和在线输入共 15 次调用，以及每帧的查根、取后端、取加载器和相应借用值。开发版与带符号玩家版通过。三种构建（另含去符号玩家版）均比较 6 种窗口布局的 31 个观察点。`3fa17003` 在控制器挂树前改名、挂树后改名、移至同窗口另一个父节点时会漏刷新。先放同名异型节点、再在其下放正确类型会选中后者。注册后再把另一套控件移到窗口最前面，仍操作初始控件。对照结束前把控制器移回原父节点，避免拆场时它仍在运行而根已退出。〔未知〕这些人工布置不代表正常游戏会改名或重挂节点。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/button_callbacks.py --history --check
+"$P" re/tools/setup_control_oracle.py --check
+"$P" re/tools/setup_request_oracle.py --check
+cargo build --release --frozen -p gw2-rebuild --lib --no-default-features --features player-build
+"$P" re/tools/setup_closure_layout.py --check --rebuilt-so "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+# Run in a private loopback-only network namespace.
+"$P" re/tools/setup_binding_scene.py --check
+"$P" re/tools/setup_binding_scene.py --check --ui-only --client .gw2-build/client
+"$P" re/tools/setup_chat_scene.py --check
+"$P" re/tools/setup_mode_scene.py --check
+```

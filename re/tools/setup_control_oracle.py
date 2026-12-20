@@ -260,6 +260,77 @@ def rows():
         yield row
 
 
+def required_lookups():
+    """Fail the root lookup or exactly one get_parent call, before any unwind."""
+    class Missing(Exception):
+        pass
+
+    pins = {0x4cf670: [(652, 127), (744, 88), (745, 82), (746, 88)],
+            0x4d3180: [(813, 137)], 0x4c27f0: [(462, 133)],
+            0x4c44b0: [(494, 133)], 0x4c4850: [(474, 133)]}
+    for method, sites in pins.items():
+        for index, expected in enumerate(sites):
+            q = Setup()
+            count = 0
+
+            def unwrap(uc):
+                pin = uc.reg_read(DI)
+                assert q.rd(q.rq(pin), q.rq(pin + 8)) == b'src/graphwar_setup_control.rs'
+                raise Missing(q.u32(pin + 16), q.u32(pin + 20))
+
+            def parent(uc):
+                nonlocal count
+                count += 1
+                if count == index:
+                    q.wr(uc.reg_read(DI), bytes(24))
+                else:
+                    q.parent(uc)
+
+            if index:
+                q.hook(q.rq(0x9bc158), parent)
+            else:
+                q.hook(0x3ab590, lambda uc: q.wq(uc.reg_read(DI), 0))
+            q.hook(q.rq(0x9ba870), unwrap)
+            try:
+                q.invoke_sparse(method, q.scene, 0)
+            except Missing as exc:
+                assert exc.args == expected and count == index, (hex(method), index, exc.args)
+                continue
+            raise AssertionError((hex(method), index, 'missing mandatory node accepted'))
+
+
+def captured_buttons():
+    """Callbacks keep their own handles. clear_state reads the controller anew."""
+    names = ('ChatButtonSetup', 'ChatButtonPlay')
+    for mask in range(4):
+        missing = [name for i, name in enumerate(names) if mask & (1 << i)]
+        q = Setup(missing)
+        q.ready_setup()
+        slots = q.scene + 0xb8
+        (_, _, state, _), (_, _, chat, _) = sorted(q.entries())
+        assert q.rd(chat + 72, 24) == q.rd(state, 24)
+        assert q.rq(chat + 64) == q.loader
+        present = []
+        for i, name in enumerate(names):
+            src, dst = slots + 32 * i, chat + 32 * i
+            if name in missing:
+                assert not q.rq(src) and not q.rq(dst)
+                continue
+            assert q.rd(src, 32) == q.rd(dst, 32)
+            node = q.rq(src + 8)
+            assert q.nodes[node] == name
+            click = q.rq(q.rq(node + 64))
+            assert q.rq(click) == q.loader and q.rd(click + 8, 24) == q.rd(state, 24)
+            assert q.rd(click + 32, 24) == q.rd(src + 8, 24)
+            present.append(name)
+        q.run('open')
+        q.wr(slots, bytes(64))
+        assert q.run('chat', (7, 'incoming'))['draw'] == [(name, 2) for name in present]
+        for i, name in enumerate(present):
+            assert q.run('click', name)['draw'] == [(name, 1 - i), ('ChatPopUp', 1 - i)]
+        assert q.run('clear')['draw'] == [('ChatBox', 0), ('ChatPopUp', 0)]
+
+
 def rejected():
     class Rejected(Exception):
         pass
@@ -285,6 +356,9 @@ def rejected():
 if __name__ == '__main__':
     write = fixture_mode(__doc__)
     rejected()
+    required_lookups()
+    captured_buttons()
+    print("8 mandatory lookups and 4 registered chat button combinations")
     data = list(rows())
     jsonl(OUT, data, write)
     print(sum(len(r['steps']) for r in data), 'steps, two explicit panics')

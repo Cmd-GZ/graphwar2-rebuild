@@ -149,8 +149,10 @@ def source(client=None):
 
         tick, = [int(r.split()[0], 16) for r in rows
                  if re.search(r"(?:GraphwarRootNode as .*INode|INode for .*GraphwarRootNode)>::process$", r)]
+        process, = [int(r.split()[0], 16) for r in rows
+                    if re.search(r"(?:GraphwarSetupControl as .*IControl|IControl for .*GraphwarSetupControl)>::process$", r)]
         ctrl = "GraphwarSetupControl>::"
-        methods = dict(frame=find(ctrl+"process_live_with_handles"), force=find(ctrl+"force_title_update"))
+        methods = dict(frame=process, force=find(ctrl+"force_title_update"))
         managers = {k: find(f"::Graphwar{v}Manager>", "GraphwarModuleContainer>::get_module::<")
                     for k, v in (("mode", "Mode"), ("turn", "Turn"), ("state", "GameState"))}
         texture = "godot_core::gen::classes::texture_2d::re_export::Texture2D"

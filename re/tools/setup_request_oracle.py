@@ -65,6 +65,7 @@ class Requests(Setup):
             self.rq(0x9bac80), 0x504500, 0x5041b0, 0x3e2830, 0x3d3630, 0x477fa0))
 
     def display(self, uc):
+        assert self.rq(self.backend - 8) == (1 << 64) - 1
         assert self.rq(uc.reg_read(DI)) == 0x31416
         raw = self.text.encode()
         ptr = self.alloc(len(raw) + 1)
@@ -75,6 +76,7 @@ class Requests(Setup):
         return 0
 
     def clear_input(self, uc):
+        assert self.rq(self.backend - 8) == (1 << 64) - 1
         assert uc.reg_read(DI) == self.scene + 0x130
         self.changes.append("clear")
 
@@ -112,9 +114,11 @@ class Requests(Setup):
             self.invoke_sparse(pc, box, 1, 0)
         assert self.rq(self.backend - 24) == refs - len(self.buttons) * int(once)
         self.invoke_sparse(0x4c27f0, self.scene, 0x31416)
+        assert self.rq(self.backend - 8) == 0
         p = self.backend + 0xf8
         room = self.rd(self.rq(p + 8), self.rq(p + 16)).decode()
         self.invoke_sparse(0x4c44b0, self.scene, 0x31416)
+        assert self.rq(self.backend - 8) == 0
         assert self.rq(self.backend - 8) == 0
         if present:
             assert self.rq(self.queue + 16) == 0 and self.rd(self.gsm + 0x11e, 1) == bytes([lock])

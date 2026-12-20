@@ -1,14 +1,14 @@
 // 开发版 Godot 自测接口。通过 include! 与节点共用模块，诊断状态存于侧挂表不占节点布局。
 use crate::_scaffold::api::join_text;
 use crate::graphwar_setup_control::SetupAction;
-use std::collections::HashMap;
 
 struct SetupControlDiagnostics {
     options: SetupOptions,
     entries: Vec<PlayerEntry>,
     room_name: GString,
     title: GString,
-    chat_log: Vec<String>,
+    chat_log: Vec<GString>,
+    live: bool,
     wired: i64,
     missing: Rc<RefCell<Vec<String>>>,
     ready_calls: i64,
@@ -27,6 +27,7 @@ impl Default for SetupControlDiagnostics {
             room_name: GString::new(),
             title: GString::new(),
             chat_log: Vec::new(),
+            live: false,
             wired: 0,
             missing: Rc::new(RefCell::new(Vec::new())),
             ready_calls: 0,
@@ -59,6 +60,117 @@ impl Drop for GraphwarSetupControl {
 }
 
 impl GraphwarSetupControl {
+    /// Returns `true` when at least one of the 11 scene control handles has been bound.
+    pub(crate) fn has_bound_live_nodes(&self) -> bool {
+        self.room_name_line_edit.is_some()
+            || self.axis_mode_button.is_some()
+            || self.function_mode_button.is_some()
+            || self.turn_mode_button.is_some()
+            || self.turn_time_button.is_some()
+            || self.lock_button.is_some()
+            || self.chat_button_setup.is_some()
+            || self.chat_button_play.is_some()
+            || self.chat_pop_up.is_some()
+            || self.chat_box.is_some()
+            || self.chat_line_edit.is_some()
+    }
+
+    fn live_root(&self) -> Option<Gd<GraphwarRootNode>> {
+        GraphwarNodes::get_node_by_name(self.to_gd().upcast(), "GraphwarRootNode")
+    }
+
+    fn live_root_handles(
+        &self,
+    ) -> Option<(Rc<RefCell<GraphwarBackend>>, Rc<RefCell<GodotTextureLoader>>)> {
+        let root = self.live_root()?;
+        let root = root.bind();
+        Some((root.get_graphwar_backend(), root.get_texture_loader()))
+    }
+
+    fn live_root_player_config(&self) -> Option<Rc<RefCell<GraphwarPlayerConfig>>> {
+        let root = self.live_root()?;
+        let root = root.bind();
+        Some(root.get_player_config())
+    }
+
+    fn diag_standalone(&self) -> bool {
+        self.with_diag(|d| !d.live)
+    }
+
+    fn diag_wire_standalone(&mut self, myself: &Gd<GraphwarSetupControl>) {
+        use setup::SetupSignalSource::{Child, ParentDescendant, SelfNode};
+        self.with_diag_mut(|d| d.live = false);
+        for (source, signal, handler) in setup::READY_SIGNAL_WIRINGS {
+            let (name, target) = match source {
+                SelfNode => ("self", Some(myself.clone().upcast::<Node>())),
+                Child(name) | ParentDescendant(name) => {
+                    let entry = crate::graphwar_nodes::GraphwarNodes::get_node_by_name::<LineEdit>(
+                        myself.clone().upcast::<Node>(),
+                        name,
+                    );
+                    (name, entry.map(|edit| edit.upcast::<Node>()))
+                }
+            };
+            let Some(mut node) = target else {
+                self.diag_push_missing(name.to_owned());
+                continue;
+            };
+            let callable = myself.callable(handler);
+            let err = node.connect(signal, &callable);
+            if err == godot::global::Error::OK {
+                self.diag_inc_wired();
+            } else {
+                self.diag_push_missing(format!("{name}.{signal}: {err:?}"));
+            }
+        }
+    }
+
+    /// A click changes the selected button only.
+    pub(crate) fn on_chat_button_pressed_live(
+        &mut self,
+        slot: setup::ChatButtonSlot,
+        texture_loader: &RefCell<GodotTextureLoader>,
+    ) {
+        let new_open = self.chat_icon_state.toggled_open();
+        let next_state = self.chat_icon_state.toggled_state();
+        let target = match slot {
+            setup::ChatButtonSlot::Setup => self.chat_button_setup.as_mut(),
+            setup::ChatButtonSlot::Play => self.chat_button_play.as_mut(),
+        };
+        if let Some(btn) = target {
+            btn.set_button_icon(&texture_loader.borrow().get_chat_texture(next_state));
+        }
+        self.chat_icon_state = next_state;
+        if let Some(popup) = self.chat_pop_up.as_mut() {
+            popup.set_visible(new_open);
+        }
+    }
+
+    /// The first unread message updates both buttons.
+    pub(crate) fn push_chat_message_live(
+        &mut self,
+        sender_connection_id: u32,
+        message: String,
+        texture_loader: &RefCell<GodotTextureLoader>,
+    ) {
+        self.chat_messages.push(setup::ChatMessageEntry {
+            sender_connection_id,
+            cached_sender_name: None,
+            text: message,
+        });
+        self.chat_dirty = true;
+        if self.chat_icon_state == setup::ChatIconState::ClosedNoUnread {
+            let unread = setup::ChatIconState::ClosedUnread;
+            if let Some(btn) = self.chat_button_setup.as_mut() {
+                btn.set_button_icon(&texture_loader.borrow().get_chat_texture(unread));
+            }
+            if let Some(btn) = self.chat_button_play.as_mut() {
+                btn.set_button_icon(&texture_loader.borrow().get_chat_texture(unread));
+            }
+            self.chat_icon_state = unread;
+        }
+    }
+
     fn diag_key(&self) -> usize {
         self.base.obj_sys() as usize
     }
@@ -81,8 +193,9 @@ impl GraphwarSetupControl {
         })
     }
 
-    fn diag_inc_ready(&self) {
+    fn diag_begin_ready(&self, root: Option<&Gd<GraphwarRootNode>>) -> bool {
         self.with_diag_mut(|d| d.ready_calls += 1);
+        root.is_none_or(|r| r.bind().is_demo_wired())
     }
 
     fn diag_inc_wired(&self) {
@@ -96,6 +209,7 @@ impl GraphwarSetupControl {
     fn diag_record_connected(&self, connected: [bool; 3]) {
         use setup::SetupSignalSource::{Child, ParentDescendant, SelfNode};
         self.with_diag_mut(|d| {
+            d.live = true;
             for ((source, _, _), ok) in setup::READY_SIGNAL_WIRINGS.into_iter().zip(connected) {
                 if ok {
                     d.wired += 1;
@@ -141,13 +255,13 @@ impl GraphwarSetupControl {
         self.prev_is_leader_local = None;
     }
 
-    fn diag_on_chat_submitted(&self, text_str: &str) {
+    fn diag_on_chat_submitted(&self, text: &GString) {
         self.with_diag_mut(|d| {
             d.chat_submitted_calls += 1;
             if d.chat_log.len() >= 8 {
                 d.chat_log.remove(0);
             }
-            d.chat_log.push(text_str.to_owned());
+            d.chat_log.push(text.clone());
         });
     }
 
@@ -291,7 +405,10 @@ impl GraphwarSetupControl {
     /// 聊天记录（`|` 分隔）。
     #[func]
     fn chat_log(&self) -> GString {
-        self.with_diag(|d| GString::from(join_text(&d.chat_log).as_str()))
+        self.with_diag(|d| {
+            let messages: Vec<_> = d.chat_log.iter().map(ToString::to_string).collect();
+            GString::from(join_text(&messages).as_str())
+        })
     }
 
     /// 轴模式循环到下一档（**推断**的点击循环；原版没给这个按钮连 `pressed`）。

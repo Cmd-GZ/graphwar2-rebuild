@@ -206,10 +206,19 @@ def source(client=None):
         frames = [int(r.split()[0], 16) for r in rows
                   if re.search(r"(?:GraphwarRootNode as .*INode|INode for .*GraphwarRootNode)>::process$", r)]
         tick, = frames
+        process, = [int(r.split()[0], 16) for r in rows
+                    if re.search(r"(?:GraphwarSetupControl as .*IControl|IControl for .*GraphwarSetupControl)>::process$", r)]
         ctrl = "GraphwarSetupControl>::"
-        methods = dict(click=site(ctrl+"on_chat_button_pressed_live"),
-                       message=site(ctrl+"push_chat_message_live"),
-                       clear=site(ctrl+"clear_state"), frame=site(ctrl+"process_live_with_handles"))
+
+        def callback(index):
+            (address,) = {
+                int(r.split()[0], 16) for r in rows if "GraphwarSetupControl" in r
+                and r.endswith(">::ready::{closure#" + str(index) + "}")
+            }
+            return address
+
+        methods = dict(click=callback(5), message=callback(7),
+                       clear=site(ctrl+"clear_state"), frame=process)
         texture = "godot_core::gen::classes::texture_2d::re_export::Texture2D"
         calls = dict(get=site("TextureHandle>>::get_chat_texture"),
                      clone=site(f"<godot_core::obj::raw_gd::RawGd<{texture}> as core::clone::Clone>::clone"),
