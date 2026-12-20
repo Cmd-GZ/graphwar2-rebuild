@@ -74,7 +74,7 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
         self.assertEqual(summary["c08_rows"], 261)
         self.assertEqual(summary["t248_rows"], 248)
         self.assertEqual(summary["gte_rows"], 132)
-        self.assertEqual(summary["gt_real_missing"], 241)
+        self.assertEqual(summary["gt_real_missing"], 239)
         self.assertEqual(summary["cph_rows"], 24)
 
     def test_helper_locations_must_point_to_the_named_source(self) -> None:
@@ -184,9 +184,20 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x37f7f0", "cls", "unknown")
             mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x47e180", "cls", "real-missing")
             errors, summary = cel.validate_ledgers(fx, self.elf_index)
-            self.assertEqual(summary["gt_real_missing"], 241)
+            self.assertEqual(summary["gt_real_missing"], 239)
             self.assertTrue(any("missing_in_gt=['0x37f7f0']" in e for e in errors), errors)
             self.assertTrue(any("library addresses still" in e for e in errors), errors)
+
+    def test_swapped_process_and_user_argument_collectors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            path = fx / "global_triage.tsv"
+            mutate_tsv_row(path, "addr", "0x3c0030", "name", cel.ARG_COLLECTORS[0x3BFB50])
+            mutate_tsv_row(path, "addr", "0x3bfb50", "name", cel.ARG_COLLECTORS[0x3C0030])
+            errors, summary = cel.validate_ledgers(fx, self.elf_index)
+            self.assertEqual(summary["gt_real_missing"], 239)
+            for addr in cel.ARG_COLLECTORS:
+                self.assertTrue(any(f"startup collector at {addr:#x}" in e for e in errors), errors)
 
     def test_swapped_trajectory_and_owner_collectors(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

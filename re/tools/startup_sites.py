@@ -2,6 +2,7 @@
 """Attribute CLI derive code, synchronous GET and trim without connecting to a server."""
 import argparse
 from collections import Counter
+from hashlib import sha256
 import json
 import struct
 
@@ -10,7 +11,10 @@ from addr_probe import Ctx, SO_DEFAULT
 # Linux FDE ends (exclusive) and direct call sites in that image.
 BOUNDS = {
     0x3aab20: (0x3aac92, [0x3a23b3, 0x3b52b6]),
+    0x3b5390: (0x3b56b8, [0x3a239e, 0x3b52a9]),
     0x3bb8b0: (0x3bd633, []),
+    0x3bfb50: (0x3bfdc1, [0x3b550e]),
+    0x3c0030: (0x3c03a1, [0x3b53bf]),
     0x3c1100: (0x3c12c0, [0x3aab43, 0x3aabfa]),
     0x4581d0: (0x4585d8, [0x437cff]),
     0x461680: (0x461763, [0x4581f5, 0x4c6545]),
@@ -19,6 +23,8 @@ BOUNDS = {
 }
 SLOTS = {
     0x9bac98: (0x3c2530, 0x3c30c1),  # positive control
+    0x9baae8: (0x9056a0, 0x3b53b1),
+    0x9ba8f0: (0x91e260, 0x3b55f1),
     0x9ba9f8: (0x3bb8b0, 0x3aab55, 0x3aac0c),
     0x9baa00: (0x3bd640, 0x3aabda),
     0x9bbe20: (0x599ab0, 0x46169f),
@@ -28,6 +34,11 @@ SLOTS = {
     0x9bbff0: (0x6b7dd0, 0x4af9cd),
     0x9bbff8: (0x558e90, 0x4afbbb),
     0x9bbd50: (0x52f450, 0x4582ea, 0x4c664c),
+}
+ARGUMENT_DIGESTS = {
+    0x3b5390: '779b75d53e92ef463cc41f3922b02b1901ebee7753bf766ffb945113341fa21b',
+    0x3c0030: '9f8861cfd9867a7c740844216c32de12eee32f507a47ab68639c66748bd9c7f0',
+    0x3bfb50: '62c87db009021af826c39f5c63ac1b219ead53d6b4dd21f44a84e900fd290f27',
 }
 
 
@@ -39,6 +50,8 @@ def entries(ctx):
     for pc, (end, sites) in BOUNDS.items():
         if ctx.fde_extent(pc) != (pc, end) or sorted(calls.get(pc, ())) != sites:
             raise ValueError(f'bad startup boundary {pc:#x}')
+        if pc in ARGUMENT_DIGESTS and sha256(ctx.read(pc, end - pc)).hexdigest() != ARGUMENT_DIGESTS[pc]:
+            raise ValueError(f'changed argument collection at {pc:#x}')
     if (ctx.read(0x1bdee0, 11) != b'Graphwar II' or 0x3aab32 not in refs.get(0x1bdee0, ())
             or 0x3aab8c not in calls.get(0x3c0d00, ())):
         raise ValueError('lost command name or match parser')
@@ -47,6 +60,10 @@ def entries(ctx):
                    '帮助预检、Root 初始化分别调用。Windows COFF、Android、Mach-O 同路径'),
         0x3bb8b0: ('macro-derive', '<Args as clap_builder::derive::Args>::augment_args',
                    'GOT 0x9ba9f8，五个字段。四平台具名入口和触发次数'),
+        0x3c0030: ('spec-from-iter', 'Vec<String>::from_iter(std::env::Args)',
+                   'GraphwarRootNode::user_args 在 0x3b53bf 收集全部参数。五端执行见 tools/root_arg_collectors.py'),
+        0x3bfb50: ('spec-from-iter', 'Vec<String>::from_iter(Chain<Once<String>, IntoIter<String>>)',
+                   'GraphwarRootNode::user_args 在 0x3b550e 串接程序名和参数副本。五端执行见 tools/root_arg_collectors.py'),
         0x3c1100: ('third-party', 'clap_builder::builder::command::Command::new',
                    '0x3aab43、0x3aabfa 构造 Graphwar II，Android 0x3a1884、0x3a192c'),
         0x461680: ('third-party', 'reqwest::blocking::get',

@@ -4,7 +4,7 @@
 # 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）
 # L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。
 # L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。
-# L6-startup 为 clap 派生、目录取址共用的 reqwest 和空白裁切，见 tools/startup_sites.py。
+# L6-startup 为进程参数收集、clap 派生、目录取址共用的 reqwest 和空白裁切，见 tools/startup_sites.py。
 # L6-codec 为 serde 派生、serde_json 特化与 FDE 内切段，见 enum_codecs.jsonl。
 # L6-diagnostic 为错误接口与原版诊断输出使用的格式化器，见 tools/diagnostic_sites.py。
 # L6-rng 为线程随机源的 u32、u64 取数入口，见 tools/random_stream_oracle.py。
@@ -327,9 +327,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3bf430	Vec<&str>::from_iter(Map<Matches, create_regular_notation_tokens::{closure#0}>)	0x1f0	0x1eb	—	entry	na:std-mono	spec-from-iter	L6-parser	1	0	观测 MathFunction::new 内 81 条表达式，Linux 0x4ed9f5×81。八个 Mac 具名实例、Linux 与 Android 调用顺序见 tools/macos_parser.py
 0x3bf620	alloc::vec::spec_from_iter_nested::SpecFromIterNested::from_iter	0x280	0x271	—	entry	na:std-mono	spec-from-iter	L6-collect	1	0	观测 GraphwarFunctionManager::get_active_functions_on_tick_no_fade 的键值对筛选和取键。Linux 与 Android 同种子逐项核对，Mac Intel 保留两层闭包类型。见 tools/function_collectors.py
 0x3bf8a0		0x2b0	0x2ab	—	—	na:std-mono	std:	L1-location	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x3bfb50		0x280	0x271	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x3bfb50	Vec<String>::from_iter(Chain<Once<String>, IntoIter<String>>)	0x280	0x271	—	entry	na:std-mono	spec-from-iter	L6-startup	1	0	观测 GraphwarRootNode::user_args 在 0x3b550e 串接程序名和参数副本。五端执行见 tools/root_arg_collectors.py。见 tools/startup_sites.py
 0x3bfdd0	—	0x260	0x25b	src/graphwar_audio_control.rs	hard	na:std-mono	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:std-mono
-0x3c0030		0x380	0x371	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x3c0030	Vec<String>::from_iter(std::env::Args)	0x380	0x371	—	entry	na:std-mono	spec-from-iter	L6-startup	1	0	观测 GraphwarRootNode::user_args 在 0x3b53bf 收集全部参数。五端执行见 tools/root_arg_collectors.py。见 tools/startup_sites.py
 0x3c03b0		0x210	0x20e	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3c05c0		0x200	0x1f2	—	—	na:other	third-party	L1-location	2	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/util/flat_map.rs
 0x3c07c0		0x270	0x261	—	—	na:other	third-party	L1-location	2	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/util/flat_map.rs

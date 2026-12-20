@@ -1140,7 +1140,7 @@ def observed_entries(ctx, starts, cov):
         if pc not in starts or pc in cov or pc in out:
             raise ValueError(f'{pc:#x}: startup entry collision')
         module = "src/graphwar_root_node.rs" if sub == "macro-derive" else "—"
-        out[pc] = dict(cls=CLS_STD if sub == "spec-trim" else CLS_OTHER, sub=sub,
+        out[pc] = dict(cls=CLS_STD if sub in ("spec-trim", "spec-from-iter") else CLS_OTHER, sub=sub,
                        layer="L6-startup", module=module, name=name, attributed="entry",
                        evid=f"观测 {note}。见 tools/startup_sites.py")
     for pc, (sub, module, name, note) in enum_codec_sites.entries(ctx).items():
@@ -1948,7 +1948,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）\n")
         fh.write("# L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。\n")
         fh.write("# L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。\n")
-        fh.write("# L6-startup 为 clap 派生、目录取址共用的 reqwest 和空白裁切，见 tools/startup_sites.py。\n")
+        fh.write("# L6-startup 为进程参数收集、clap 派生、目录取址共用的 reqwest 和空白裁切，见 tools/startup_sites.py。\n")
         fh.write("# L6-codec 为 serde 派生、serde_json 特化与 FDE 内切段，见 enum_codecs.jsonl。\n")
         fh.write("# L6-diagnostic 为错误接口与原版诊断输出使用的格式化器，见 tools/diagnostic_sites.py。\n")
         fh.write("# L6-rng 为线程随机源的 u32、u64 取数入口，见 tools/random_stream_oracle.py。\n")

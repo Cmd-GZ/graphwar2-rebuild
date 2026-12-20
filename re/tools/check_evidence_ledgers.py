@@ -20,7 +20,7 @@ xrefs + Capstone-verified RIP-relative LEA code refs):
    - Non-dash `hard` addresses lie inside `[linux, end)`.
 4. Three-table cross-linkage (`global_triage.tsv` <-> `triage_248_audit.tsv` <->
    `global_triage_entries.tsv`):
-   - The 248 historical starts partition into 241 current candidates, four
+   - The 248 historical starts partition into 239 current candidates, six
      library specializations and three promoted game functions.
    - All 3 promoted game functions appear in `global_triage_entries.tsv` (132) and are
      classified `implemented / entry:no-loc / L6-entry` in `global_triage.tsv`;
@@ -69,12 +69,16 @@ TRAJECTORY_COLLECTORS = {
     0x3BF620: ("GraphwarFunctionManager::get_active_functions_on_tick_no_fade", "tools/function_collectors.py"),
     0x3BF010: ("FunctionDrawer::get_all_functions", "tools/line_collector.py"),
 }
-CONFIRMED_LIBRARY_STARTS = {0x47E180, *TRAJECTORY_COLLECTORS}
+ARG_COLLECTORS = {
+    0x3C0030: "Vec<String>::from_iter(std::env::Args)",
+    0x3BFB50: "Vec<String>::from_iter(Chain<Once<String>, IntoIter<String>>)",
+}
+CONFIRMED_LIBRARY_STARTS = {0x47E180, *TRAJECTORY_COLLECTORS, *ARG_COLLECTORS}
 EXPECTED_C08_ROWS = 261
 EXPECTED_T248_ROWS = 248
 EXPECTED_GTE_ROWS = 132
 EXPECTED_GT_ROWS = 13263
-EXPECTED_GT_REAL_MISSING = 241
+EXPECTED_GT_REAL_MISSING = EXPECTED_T248_ROWS - len(CONFIRMED_LIBRARY_STARTS) - len(EXPECTED_PROMOTED_GAME_FNS)
 EXPECTED_CPH_COUNTS = {
     "target-2.0.60-standalone": 2,
     "target-2.0.60-confirmed-inline": 1,
@@ -645,6 +649,12 @@ def validate_three_table_linkage(
                 or (owner and owner + " 的" not in row.get("evid", ""))):
             errors.append(f"3-table linkage mismatch: incorrect collector identity at {addr:#x}")
 
+    for addr, name in ARG_COLLECTORS.items():
+        row = gt_by_addr.get(addr, {})
+        if (row.get("name") != name or row.get("layer") != "L6-startup"
+                or row.get("cls") != "na:std-mono" or row.get("sub") != "spec-from-iter"
+                or "tools/root_arg_collectors.py" not in row.get("evid", "")):
+            errors.append(f"3-table linkage mismatch: incorrect startup collector at {addr:#x}")
     if gt_real_missing & CONFIRMED_LIBRARY_STARTS:
         errors.append("3-table linkage mismatch: library addresses still in real-missing")
     non_game = gt_real_missing | CONFIRMED_LIBRARY_STARTS

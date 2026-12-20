@@ -4,6 +4,27 @@ use gw2_rebuild::graphwar_root_node::{classify_cli_error, user_args_from, Args, 
 use serde_json::{json, Value};
 
 #[test]
+fn user_args_match_the_native_argument_vectors() {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        case: String,
+        argv: Vec<String>,
+        cloned: usize,
+        capacity: usize,
+        user_args: Vec<String>,
+    }
+    let rows = include_str!("../fixtures/root_arg_collectors.jsonl");
+    assert_eq!(rows.lines().count(), 32);
+    for line in rows.lines() {
+        let row: Case = serde_json::from_str(line).unwrap();
+        let result = user_args_from(row.argv);
+        assert_eq!(result, row.user_args, "{}", row.case);
+        assert_eq!(result.len(), row.cloned + 1, "{}", row.case);
+        assert_eq!(result.capacity(), row.capacity, "{}", row.case);
+    }
+}
+
+#[test]
 fn both_argument_passes_match_linux() {
     for line in include_str!("../fixtures/root_args_truth.jsonl").lines() {
         let row: Value = serde_json::from_str(line).unwrap();

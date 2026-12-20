@@ -1632,7 +1632,7 @@ cargo test --offline --test graphwar_video_writer --test media_capture_truth
 
 ### 60.1. 两次解析
 
-〔观测〕Linux 2.0.60 的扩展初始化在 `0x420f3e` 或 `0x420f75` 调 `0x3b5290`。它先调用 `0x3b5390` 提取参数，再调 `0x3aab20`。对应 Android `0x3ab19c`、`0x3ab2bc` 的两个根节点方法。macOS x86_64 / arm64 的同名符号分别位于 `0x120f10 / 0x165060`、`0x120ff0 / 0x16515c`。旧版符号的缺失只用于定位版本差异。
+〔观测〕Linux 2.0.60 的扩展初始化在 `0x420f3e` 或 `0x420f75` 调 `0x3b5290`。它先调用 `0x3b5390` 提取参数（见[§214](#214-进程参数与用户参数的两次收集)），再调 `0x3aab20`。对应 Android `0x3ab19c`、`0x3ab2bc` 的两个根节点方法。macOS x86_64 / arm64 的同名符号分别位于 `0x120f10 / 0x165060`、`0x120ff0 / 0x16515c`。旧版符号的缺失只用于定位版本差异。
 
 〔逐位〕[原版执行样本](../fixtures/root_args_truth.jsonl)包含 23 组。写入合成 argc 和 argv 后，在 `0x3b52bb` 读到帮助的错误字节 `0x0c`，版本为 `0x0e`。两者通过 `(kind | 2) == 14` 的判定，输出后 `fflush(NULL)` 并 `_exit(0)`。原版 Linux 和复原端在管道捕获、禁用颜色时，扣除 godot-rust 初始化行，长短帮助的 881 字节及长短版本的 18 字节分别相同。命令行版本为 `Graphwar II 0.1.0`。另在 Wine 中用 itch.io Windows 包的 `Graphwar.exe` 和搭载复原 DLL 的 Windows Godot 执行 `--headless -- --help` 及 `--headless -- --version`。去除初始化行后，两个长选项在 Linux 与 Windows 的四份输出分别逐字节相同。Windows 目标的两个样本测试也在 Wine 通过，系统错误消息按宿主系统处理。未在原生 Windows 控制台验证。
 
@@ -6362,4 +6362,26 @@ cargo test --offline --test function_manager_truth
 cargo test --offline --test plane_drawers_slice2_truth line_reconciliation
 godot --headless --path client --script res://tools/function_drawer_check.gd
 godot --headless --path client --script res://tools/curve_on_screen_check.gd
+```
+
+## 214. 进程参数与用户参数的两次收集
+
+〔观测〕[§60 的启动入口](#60-启动参数与崩溃报告)中，`GraphwarRootNode::user_args` 先把 `std::env::Args` 收进向量。找到第一个完全等于 `--` 的元素后，逐个克隆其后的字符串。没有分隔符时尾部为空。第二次收集的迭代器为 `Chain<Once<String>, IntoIter<String>>`，开头固定为 `graphwar`。这两种完整泛型名可从两个 Mach-O 架构读取。[历史审计](../fixtures/triage_248_audit.tsv) 的 #020、#021 对适配器的猜测（`Skip`、`Map`）由下表更正。两个 Linux 收集器均归入 `L6-startup / na:std-mono`。
+
+| 2.0.60 | `user_args` | 全部进程参数 | 克隆调用点 | 拼接后的参数 |
+|---|---|---|---|---|
+| Linux | `0x3b5390` | `0x3c0030` | `0x3b55f1` | `0x3bfb50` |
+| Android ARM64 | `0x3ab2bc` | `0x3b39e8` | `0x3ab4ac` | `0x3b4b70` |
+| Windows x64 | `0x1801d6a80` | `0x180119640` | `0x1801d6cc1` | `0x1801181c0` |
+| Mac Intel | `0x120ff0` | `0xe2a10` | `0x121100` | `0xe8600` |
+| Mac ARM64 | `0x16515c` | `0xa2140` | `0x16534c` | `0xa7004` |
+
+〔逐位〕[检查器](../tools/root_arg_collectors.py) 在五份机器码上分别执行相同的 [32 组输入](../fixtures/root_arg_collectors.jsonl)。Linux 和 Android 写入运行库的 argc/argv，Mac 替代 `_NSGetArgc`、`_NSGetArgv` 和 `strlen`，Windows 将构造好的 UTF-16 命令行交给 `GetCommandLineW` 桩，保留原版宽字符拆分。覆盖前述 23 组及带空格的程序名、首元素为分隔符、空字符串、近似分隔符、引号、反斜杠、多字节字符和重复值。每个目标的输入字符串均按序读回，克隆源位置依次落在首个分隔符之后（每端合计 98 次）。非空副本不别名原缓冲，最终输出复用拼接输入的字符串缓冲。五端输出字节和元素顺序一致，所有样本的返回容量等于元素数。
+
+〔观测〕旧复原实现按进程参数总数加一预留。例如 `no_separator` 返回一个字符串，原版容量 1，旧版为 4。现保留输入向量、复制尾部并用 `once(...).chain(...)` 收集。`user_args_from` 仍是可传入测试参数的辅助入口。〔未知〕未确定原作者是否另写过被内联的参数助手。没有依据将这些样本中的容量规律推广至不同的 Rust 版本。
+
+```bash
+.reference/venv/bin/python re/tools/root_arg_collectors.py --check --library client/libgw2_rebuild.so
+.reference/venv/bin/python re/tools/startup_sites.py --check
+cargo test --offline --test root_args_truth
 ```

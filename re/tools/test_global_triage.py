@@ -136,6 +136,18 @@ class GlobalEntryChecks(unittest.TestCase):
             with mock.patch.dict(table, {pc: []}), self.assertRaises(ValueError):
                 gt.function_collectors.linux_sites(self.ctx)
 
+    def test_user_args_collectors(self):
+        gt.startup_sites.entries(self.ctx)
+        for pc, adapter in ((0x3c0030, "std::env::Args"), (0x3bfb50, "Chain<Once<String>, IntoIter<String>>")):
+            row = self.rows[pc]
+            self.assertEqual((row["cls"], row["layer"], row["sub"]), (gt.CLS_STD, "L6-startup", "spec-from-iter"))
+            self.assertIn(adapter, row["name"])
+            with mock.patch.dict(gt.startup_sites.ARGUMENT_DIGESTS, {pc: "f" * 64}), self.assertRaises(ValueError):
+                gt.startup_sites.entries(self.ctx)
+        for slot in (0x9baae8, 0x9ba8f0):
+            with mock.patch.dict(self.ctx.rel, {slot: 0}), self.assertRaises(ValueError):
+                gt.startup_sites.entries(self.ctx)
+
     def test_line_collector(self):
         row = self.rows[0x3bf010]
         self.assertEqual((row["cls"], row["layer"]), (gt.CLS_STD, "L6-collect"))

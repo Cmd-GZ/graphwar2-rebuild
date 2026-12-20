@@ -3102,12 +3102,13 @@ where
     I: IntoIterator<Item = String>,
 {
     let all: Vec<String> = argv.into_iter().collect();
-    let mut out: Vec<String> = Vec::with_capacity(1 + all.len());
-    out.push(USER_ARGS_PROGRAM_NAME.to_string());
-    if let Some(pos) = all.iter().position(|a| a == USER_ARGS_SEPARATOR) {
-        out.extend(all[pos + 1..].iter().cloned());
-    }
-    out
+    let args = match all.iter().position(|arg| arg == USER_ARGS_SEPARATOR) {
+        Some(pos) => all[pos + 1..].to_vec(),
+        None => Vec::new(),
+    };
+    std::iter::once(USER_ARGS_PROGRAM_NAME.to_owned())
+        .chain(args)
+        .collect()
 }
 
 /// Command-line arguments accepted after the Godot `--` user-argument separator.

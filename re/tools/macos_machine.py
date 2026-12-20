@@ -85,8 +85,8 @@ class MachMachine:
         return uc.reg_read(self.result)
 
 
-def mac_imports(e, *, random_bytes=None, mutexes=None, unary_math=None):
-    """Resolve memory stubs. TLS, mutexes and unary libm functions are opt-in."""
+def mac_imports(e, *, random_bytes=None, mutexes=None, unary_math=None, process_args=None):
+    """Resolve memory stubs. Process arguments, TLS, mutexes and unary math are opt-in."""
     stubs = subprocess.check_output(['llvm-objdump', '--macho', '--indirect-symbols', '-'],
                                     input=e.image.data).decode()
     stubs = stubs.split('(__TEXT,__stubs)')[1].split('Indirect symbols')[0]
@@ -102,7 +102,16 @@ def mac_imports(e, *, random_bytes=None, mutexes=None, unary_math=None):
     def library(uc, addr, size, symbol):
         a, b, c = [uc.reg_read(r) for r in e.args[:3]]
         result = 0
-        if unary_math is not None and symbol in unary_math:
+        if process_args is not None and symbol == '__NSGetArgc':
+            result = process_args[0]
+        elif process_args is not None and symbol == '__NSGetArgv':
+            result = process_args[1]
+        elif process_args is not None and symbol == '_strlen':
+            while result < 1024 and e.rd(a + result, 1) != b'\0':
+                result += 1
+            if result == 1024:
+                raise ValueError('unterminated or oversized argument')
+        elif unary_math is not None and symbol in unary_math:
             fp = arm.UC_ARM64_REG_D0 if e.arm else x86.UC_X86_REG_XMM0
             arg = struct.unpack('<d', struct.pack('<Q', uc.reg_read(fp) & ((1 << 64) - 1)))[0]
             uc.reg_write(fp, struct.unpack('<Q', struct.pack('<d', unary_math[symbol](arg)))[0])

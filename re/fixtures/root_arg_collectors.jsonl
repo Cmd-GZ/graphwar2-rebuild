@@ -1,0 +1,32 @@
+{"case":"no_separator","argv":["Graphwar.x86_64","--server-port=1","--version"],"cloned":0,"capacity":1,"user_args":["graphwar"]}
+{"case":"defaults","argv":["Graphwar.x86_64","--"],"cloned":0,"capacity":1,"user_args":["graphwar"]}
+{"case":"both_forms","argv":["Graphwar.x86_64","--headless","--","--broker-address=127.2.3.4:4321","--server-port","42","--broadcast-port=23","--logger-port","100","--crash-report-address=[::1]:3333"],"cloned":7,"capacity":8,"user_args":["graphwar","--broker-address=127.2.3.4:4321","--server-port","42","--broadcast-port=23","--logger-port","100","--crash-report-address=[::1]:3333"]}
+{"case":"reverse","argv":["Graphwar.x86_64","--","--broker-address","[fe80::1%8]:9090","--server-port=0","--logger-port=65535","--broadcast-port=0","--crash-report-address=127.2.3.4:4321"],"cloned":6,"capacity":7,"user_args":["graphwar","--broker-address","[fe80::1%8]:9090","--server-port=0","--logger-port=65535","--broadcast-port=0","--crash-report-address=127.2.3.4:4321"]}
+{"case":"bad_addresses","argv":["Graphwar.x86_64","--","--broker-address=example.invalid:80","--crash-report-address=::1","--server-port=65535","--logger-port=4"],"cloned":4,"capacity":5,"user_args":["graphwar","--broker-address=example.invalid:80","--crash-report-address=::1","--server-port=65535","--logger-port=4"]}
+{"case":"empty","argv":["Graphwar.x86_64","--","--broker-address=","--crash-report-address=","--broadcast-port=42"],"cloned":3,"capacity":4,"user_args":["graphwar","--broker-address=","--crash-report-address=","--broadcast-port=42"]}
+{"case":"whitespace","argv":["Graphwar.x86_64","--","--broker-address= 127.0.0.1:80 ","--crash-report-address=[::]:0"],"cloned":2,"capacity":3,"user_args":["graphwar","--broker-address= 127.0.0.1:80 ","--crash-report-address=[::]:0"]}
+{"case":"bad_port","argv":["Graphwar.x86_64","--","--logger-port=5","--broker-address=127.0.0.1:17","--server-port=65536"],"cloned":3,"capacity":4,"user_args":["graphwar","--logger-port=5","--broker-address=127.0.0.1:17","--server-port=65536"]}
+{"case":"negative","argv":["Graphwar.x86_64","--","--broadcast-port","-1"],"cloned":2,"capacity":3,"user_args":["graphwar","--broadcast-port","-1"]}
+{"case":"missing","argv":["Graphwar.x86_64","--","--logger-port"],"cloned":1,"capacity":2,"user_args":["graphwar","--logger-port"]}
+{"case":"repeated","argv":["Graphwar.x86_64","--","--server-port=2","--broadcast-port=8","--broadcast-port=7"],"cloned":3,"capacity":4,"user_args":["graphwar","--server-port=2","--broadcast-port=8","--broadcast-port=7"]}
+{"case":"aliases","argv":["Graphwar.x86_64","--","--server_port=33","--logger_port=50","--broadcast_port","7","--broker_address=127.0.0.1:8080","--crash_report_address","[::1]:9"],"cloned":7,"capacity":8,"user_args":["graphwar","--server_port=33","--logger_port=50","--broadcast_port","7","--broker_address=127.0.0.1:8080","--crash_report_address","[::1]:9"]}
+{"case":"mixed_repeat","argv":["Graphwar.x86_64","--","--server-port=42","--server_port=43"],"cloned":2,"capacity":3,"user_args":["graphwar","--server-port=42","--server_port=43"]}
+{"case":"unknown","argv":["Graphwar.x86_64","--","--server-port=33","--wat"],"cloned":2,"capacity":3,"user_args":["graphwar","--server-port=33","--wat"]}
+{"case":"suggestion","argv":["Graphwar.x86_64","--","--server-por=42"],"cloned":1,"capacity":2,"user_args":["graphwar","--server-por=42"]}
+{"case":"short_prefix","argv":["Graphwar.x86_64","--","--log=1"],"cloned":1,"capacity":2,"user_args":["graphwar","--log=1"]}
+{"case":"second_separator","argv":["Graphwar.x86_64","--","--","--help"],"cloned":2,"capacity":3,"user_args":["graphwar","--","--help"]}
+{"case":"help","argv":["Graphwar.x86_64","--","--help"],"cloned":1,"capacity":2,"user_args":["graphwar","--help"]}
+{"case":"short_help","argv":["Graphwar.x86_64","--","-h"],"cloned":1,"capacity":2,"user_args":["graphwar","-h"]}
+{"case":"version","argv":["Graphwar.x86_64","--","--version"],"cloned":1,"capacity":2,"user_args":["graphwar","--version"]}
+{"case":"short_version","argv":["Graphwar.x86_64","--","-V"],"cloned":1,"capacity":2,"user_args":["graphwar","-V"]}
+{"case":"bad_before_help","argv":["Graphwar.x86_64","--","--logger-port=oops","--help"],"cloned":2,"capacity":3,"user_args":["graphwar","--logger-port=oops","--help"]}
+{"case":"help_before_bad","argv":["Graphwar.x86_64","--","--help","--bogus"],"cloned":2,"capacity":3,"user_args":["graphwar","--help","--bogus"]}
+{"case":"exe_only","argv":["Graph war"],"cloned":0,"capacity":1,"user_args":["graphwar"]}
+{"case":"separator_first","argv":["--","--version"],"cloned":1,"capacity":2,"user_args":["graphwar","--version"]}
+{"case":"empty_after_separator","argv":["exe","--","","","last"],"cloned":3,"capacity":4,"user_args":["graphwar","","","last"]}
+{"case":"near_misses","argv":["exe"," -","---"," --","-- ","—","––"],"cloned":0,"capacity":1,"user_args":["graphwar"]}
+{"case":"mixed","argv":["路径/Graph war","--","--version","ø","空 白","🧮","\"1\\2\"","--",""],"cloned":7,"capacity":8,"user_args":["graphwar","--version","ø","空 白","🧮","\"1\\2\"","--",""]}
+{"case":"quotes","argv":["app","--headless","--","a b\\","\t","\"quoted\"","a\\\\b","--","END"],"cloned":6,"capacity":7,"user_args":["graphwar","a b\\","\t","\"quoted\"","a\\\\b","--","END"]}
+{"case":"long_prefix","argv":["exe","ignored","ignored","ignored","ignored","ignored","ignored","ignored","ignored","ignored","ignored","ignored","ignored","ignored","ignored","ignored","ignored","ignored","ignored","ignored","ignored","ignored","ignored","ignored","--","--help"],"cloned":1,"capacity":2,"user_args":["graphwar","--help"]}
+{"case":"repeated","argv":["exe","--","a","a","--","a","a","--","a","a","--","a","a","--","a","a","--","a","a","--","a","a","--","a","a","--"],"cloned":24,"capacity":25,"user_args":["graphwar","a","a","--","a","a","--","a","a","--","a","a","--","a","a","--","a","a","--","a","a","--","a","a","--"]}
+{"case":"case","argv":["exe","--HELP","--","--HELP","-v"],"cloned":2,"capacity":3,"user_args":["graphwar","--HELP","-v"]}
