@@ -1299,7 +1299,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 〔观测〕Linux 的 FDE 范围按左闭右开计。下行为 `0x3e2830..0x3e5909`，上行为 `0x3dee00..0x3e2824`，`is_leader` 为 `0x3e5910..0x3e5a78`。旧记录在 `0x3e5a35` 的正常返回处截断了两个 panic 分支。Android 下行为 `0x3e6df0..0x3e995c`，Windows DLL 下行为 RVA `0x19b180..0x19def0`。四端入口与复跑命令见[验证 §110](06-verification.md#110-远端事件与房主判定)。
 
-〔逐位〕完整 JSON 解码后，上行 49 个与下行 33 个默认分支在固定时刻输出的整行字节一致。专用处理的 Linux 场景见 [133 条下行记录](../fixtures/remote_dispatch_truth.jsonl)和[含房主判定的 177 条上行记录](../fixtures/client_remote_dispatch_truth.jsonl)。`net_events_class.rs` 和 `session.gd` 只属于旧客户端阶段。联机和回放均通过 Rust 事件入口。
+〔逐位〕完整 JSON 解码后，上行 49 个与下行 33 个默认分支在固定时刻输出的整行字节一致。专用处理的 Linux 场景见 [133 条下行记录](../fixtures/remote_dispatch_truth.jsonl)和[含房主判定的 177 条上行记录](../fixtures/client_remote_dispatch_truth.jsonl)。指定管理器返回值的探针与真实房主的区别见[上行复核](06-verification.md#171-房主处理上行请求的顺序与借用)。`net_events_class.rs` 和 `session.gd` 只属于旧客户端阶段。联机和回放均通过 Rust 事件入口。
 
 ## 72. 剩余 13 屏第一次有像素真值：四个小弹窗几乎逐像素相同
 

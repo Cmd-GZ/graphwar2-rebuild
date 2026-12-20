@@ -470,7 +470,10 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     // -----------------------------------------------------------------------
     server
         .dispatch_graphwar_event(10, GraphwarEvent::TickRequest(TickRequestEvent {}));
-    assert_eq!(server.stream_tick_replies, vec![500]);
+    assert_eq!(
+        GraphwarEvent::deserialize(&server.reply_bytes[2..]),
+        Some(GraphwarEvent::TickReply(TickReplyEvent { current_tick: 500 }))
+    );
 
     for conn in [10u32, 20u32] {
         server
@@ -791,7 +794,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
     // -----------------------------------------------------------------------
     server
         .dispatch_graphwar_event(10, GraphwarEvent::GameStartRequest(GameStartRequestEvent {}));
-    assert_eq!(server.setup_and_start_results, vec![true]);
+    assert_eq!(server.lookups, ["GraphwarPlayerManager", "GraphwarGameStateManager"]);
     assert_eq!(
         get_mod::<GraphwarGameStateManager>(server.modules())
             .borrow()
@@ -897,7 +900,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
                 player_id: active_player,
             }),
         );
-    assert_eq!(server.auto_fire_triggers, 1);
+    assert_eq!(server.lookups, ["GraphwarPlayerManager", "GraphwarGameStateManager"]);
     assert_eq!(
         get_mod::<GraphwarGameStateManager>(server.modules())
             .borrow()
@@ -970,7 +973,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
             GraphwarEvent::FunctionsCalculated(FunctionsCalculatedEvent {}),
         );
     assert_eq!(server.game_state_manager().borrow().sync_waiting, vec![20]);
-    assert_eq!(server.execute_results_triggers, 0);
+    assert_eq!(server.game_state_manager().borrow().game_state(), GameState::SynchronizingResults);
 
     server
         .dispatch_graphwar_event(
@@ -978,7 +981,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
             GraphwarEvent::FunctionsCalculated(FunctionsCalculatedEvent {}),
         );
     assert!(server.game_state_manager().borrow().sync_waiting.is_empty());
-    assert_eq!(server.execute_results_triggers, 1);
+    assert_eq!(server.lookups, ["GraphwarGameStateManager"]);
     assert_eq!(
         get_mod::<GraphwarGameStateManager>(server.modules())
             .borrow()

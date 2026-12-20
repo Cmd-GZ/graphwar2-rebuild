@@ -122,11 +122,11 @@ src/graphwar_game_state_manager.rs	607	GraphwarGameStateManager::set_all_alive	s
 src/graphwar_game_state_manager.rs	635	GraphwarGameStateManager::request_update_function	src/graphwar_game_state_manager.rs:1092	26	28	顺序一致	18	6	635..642	1	是	0x475f50	S	—
 src/graphwar_game_state_manager.rs	655	GraphwarGameStateManager::request_fire_function	src/graphwar_game_state_manager.rs:1119	27	20	顺序一致	12	1	655..655	1	是	0x4754c0	S	—
 src/graphwar_game_state_manager.rs	658	GraphwarGameStateManager::request_fire_function	src/graphwar_game_state_manager.rs:1119	28	3	复原同行	2	2	658..660	1	是	0x3caa20	A	—
-src/graphwar_game_state_manager.rs	867	GraphwarGameStateManager::get_alive_teams	src/graphwar_game_state_manager.rs:1147	29	209	顺序一致	206	5	867..876	1	是	0x473520	S	—
-src/graphwar_game_state_manager.rs	1064	GraphwarGameStateManager::handle_entity_removed_event	src/graphwar_game_state_manager.rs:1172	30	197	顺序一致	187	11	1064..1086	1	是	0x476a20	S	—
-src/graphwar_game_state_manager.rs	1129	GraphwarGameStateManager::handle_function_points	src/graphwar_game_state_manager.rs:1208	31	65	顺序一致	42	2	1129..1135	1	是	0x4758b0	S	—
-src/graphwar_game_state_manager.rs	1147	GraphwarGameStateManager::handle_graphics_info	src/graphwar_game_state_manager.rs:1226	32	18	顺序一致	11	5	1147..1154	1	是	0x4741a0	S	—
-src/graphwar_game_state_manager.rs	1187	GraphwarGameStateManager::handle_chat_message	src/graphwar_game_state_manager.rs:1246	33	40	顺序一致	32	1	1187..1187	1	是	0x473d00	S	—
+src/graphwar_game_state_manager.rs	867	GraphwarGameStateManager::get_alive_teams	src/graphwar_game_state_manager.rs:1144	29	209	顺序一致	206	5	867..876	1	是	0x473520	S	—
+src/graphwar_game_state_manager.rs	1064	GraphwarGameStateManager::handle_entity_removed_event	src/graphwar_game_state_manager.rs:1169	30	197	顺序一致	187	11	1064..1086	1	是	0x476a20	S	—
+src/graphwar_game_state_manager.rs	1129	GraphwarGameStateManager::handle_function_points	src/graphwar_game_state_manager.rs:1205	31	65	顺序一致	42	2	1129..1135	1	是	0x4758b0	S	—
+src/graphwar_game_state_manager.rs	1147	GraphwarGameStateManager::handle_graphics_info	src/graphwar_game_state_manager.rs:1223	32	18	顺序一致	11	5	1147..1154	1	是	0x4741a0	S	—
+src/graphwar_game_state_manager.rs	1187	GraphwarGameStateManager::handle_chat_message	src/graphwar_game_state_manager.rs:1243	33	40	顺序一致	32	1	1187..1187	1	是	0x473d00	S	—
 src/graphwar_root_node.rs	114	—	—	1	0	未匹配	—	1	114..114	1	是	0x3b5ac0	—	—
 src/graphwar_root_node.rs	161	—	—	2	47	同锚组不可定序	46	1	161..161	4	否	0x3aa6a0,0x3aa820,0x3b5910,0x3b5ce0	—	—
 src/graphwar_root_node.rs	225	GraphwarRootNode::process_button_pressed	src/graphwar_root_node.rs:3361	3	64	首个匹配	63	84	225..851	1	是	0x3b0830	S	—
@@ -143,9 +143,9 @@ src/graphwar_root_node.rs	1319	GraphwarRootNode::ready	—	13	17	交叠(G2)	0	1	
 src/graphwar_root_node.rs	1324	GraphwarRootNode::ready	—	14	5	同锚组不可定序	4	1	1324..1324	2	否	0x3a55e0,0x3b7020	—	hyb:fp:未知:score=0.3133:margin=0.0000 src/graphwar_root_node.rs:3641
 src/graphwar_root_node.rs	1338	GraphwarRootNode::ready	src/graphwar_root_node.rs:3641	15	14	复原同行	13	1	1338..1338	1	是	0x3a5660	W	—
 src/graphwar_root_node.rs	1348	GraphwarRootNode::ready	—	16	10	同锚组不可定序	9	1	1348..1348	2	否	0x3a5620,0x3b6e00	—	hyb:fp:未知:score=0.3133:margin=0.0000 src/graphwar_root_node.rs:3641
-src/graphwar_remote_event_handler.rs	135	GraphwarRemoteEventHandler::is_leader	src/graphwar_remote_event_handler.rs:58	1	0	首个匹配	—	2	135..136	1	是	0x3e5910	S	—
-src/graphwar_remote_event_handler.rs	143	GraphwarRemoteEventHandler::handle_client_remote_event	src/graphwar_remote_event_handler.rs:66	2	8	顺序一致	6	80	143..435	1	是	0x3dee00	S	—
-src/graphwar_remote_event_handler.rs	444	GraphwarRemoteEventHandler::handle_server_remote_event	src/graphwar_remote_event_handler.rs:117	3	301	顺序一致	8	88	444..871	1	是	0x3e2830	S	—
+src/graphwar_remote_event_handler.rs	135	GraphwarRemoteEventHandler::is_leader	src/graphwar_remote_event_handler.rs:57	1	0	首个匹配	—	2	135..136	1	是	0x3e5910	S	—
+src/graphwar_remote_event_handler.rs	143	GraphwarRemoteEventHandler::handle_client_remote_event	src/graphwar_remote_event_handler.rs:64	2	8	顺序一致	6	80	143..435	1	是	0x3dee00	S	—
+src/graphwar_remote_event_handler.rs	444	GraphwarRemoteEventHandler::handle_server_remote_event	src/graphwar_remote_event_handler.rs:380	3	301	顺序一致	8	88	444..871	1	是	0x3e2830	S	—
 src/graphwar_game_server.rs	130	GraphwarGameServer::start	src/graphwar_game_server.rs:738	1	0	首个匹配	—	1	130..130	1	是	0x44f990	S	—
 src/graphwar_game_server.rs	219	game_server_thread	src/graphwar_game_server.rs:862	2	89	顺序一致	88	54	219..429	1	是	0x4500c0	W	—
 src/graphwar_game_server.rs	264	GameServerData::subscribe_to_room_info_updates	src/graphwar_game_server.rs:1004	3	45	交叠(G2)	0	14	264..290	1	是	0x44e8f0	W	—

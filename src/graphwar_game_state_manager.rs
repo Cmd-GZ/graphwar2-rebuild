@@ -1116,9 +1116,9 @@ impl GraphwarGameStateManager {
 
     /// Marks all pending shooters owned by `player_id` as fired during `WaitingForFunctions`
     /// and triggers `fire_functions` on the server once `pending_fire` becomes empty.
-    pub fn request_fire_function(&mut self, player_id: u32) -> bool {
+    pub fn request_fire_function(&mut self, player_id: u32) {
         if self.state != GameState::WaitingForFunctions {
-            return false;
+            return;
         }
         let soldiers = self.get_module::<SoldierTable>();
         self.pending_fire.retain(|&soldier_id| {
@@ -1136,9 +1136,6 @@ impl GraphwarGameStateManager {
 
         if self.pending_fire.is_empty() && self.is_server {
             self.fire_functions();
-            true
-        } else {
-            false
         }
     }
 

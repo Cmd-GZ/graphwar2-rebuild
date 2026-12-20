@@ -4994,3 +4994,40 @@ P=.reference/venv/bin/python
 "$P" re/tools/function_turn_scene.py --check --trace-debug --multiple
 "$P" re/tools/function_turn_scene.py --check --client .gw2-build/client
 ```
+
+## 171. 房主处理上行请求的顺序与借用
+
+〔观测〕Linux 2.0.60 在 `0x3dee00..0x3e2824` 分派连接号、事件、回复流、队列与容器弱引用。上行有 25 种专用处理和 49 种默认诊断。原版的 `is_leader`（`0x3e5910`）共享借用玩家表，按最小连接号认定房主，空表没有房主。更新函数、提交、三种外观、名字和段位这七臂按玩家的所属连接检查，读取归属要求玩家表可以独占借用。
+
+### 171.1. 区分分派探针与完整房主
+
+〔观测〕[分派探针](../fixtures/client_remote_dispatch_truth.jsonl)保留 16 个房主判断、109 个专用请求、49 个默认和 3 个 `GameInfo` 编码变体。该探针可指定管理器返回值。`new_player_ok_non_setup` 和 `new_bot_leader_ok_non_setup` 强制创建成功，适合观察分派器在此条件下会做什么。用 `0x4500c0` 装配真实 20 个管理器，保持 `WaitingForFunctions` 时，`0x4739c0` 对这两组返回空，ID 游标停在 301、302，既不增兵也不发 `BotAdded`。另两组容量拒绝用十人满房触发。
+
+〔观测〕[完整房主记录](../fixtures/client_delivery_truth.jsonl)复用 109 组输入，再加 4 组等待发射的正反例。请求经过原版编解码器。玩家与士兵信息经过下行分派器，房间阶段、等待表和时钟按用例设置，封禁通过两个内存连接和房主自己的 `BanConnectionRequest` 登记。保留管理器真实副作用，在事件泵消费前读到 72 条就绪、15 条暂存事件，另有 18 次日志调用。样本中成功加机器人共十条，玩家、队伍和颜色共三条，两个士兵各有士兵、队伍和特效三条，最后才是 `BotAdded`。开启缓冲则整组暂存。
+
+〔逐位〕三个 `TickRequest` 在 `0x3deea7` 调用写流。0 和 12345 的两字节大端长度及 JSON 正文逐字节对齐。第三次传入 999，模拟底层写失败，双方均只尝试一次，无成功字节且不入队。〔观测〕单独设置的回合中，连接 20 为所属玩家 102 更新 `x+2` 后发出士兵 302 的 `FunctionInfo`，单独提交则发出 `FunctionFire(302)` 并留下 301。相同请求换成连接 10 后只有日志。
+
+### 171.2. 同一张表的多次访问
+
+〔观测〕针对 102 组请求的 149 个直接依赖，分别模拟缺失、已有共享借用和已有独占借用，共 447 次。每次重建房主，缺失只影响分派所查的槽，借用施加于实际管理器。下表只列与旧实现或隔离探针不同的路径。
+
+| 路径 | 原版行为 | `dbd21a39` 与完整房主的差异数 |
+|---|---|---:|
+| 请求时钟 | `0x3dee6d` 查表，`0x3dee83` 要求无借用，写流时已释放 | 6 |
+| 七种玩家归属检查 | 27 个玩家表依赖要求独占，后续调用时已释放 | 54 |
+| 不兼容主版本 | `0x3df8b4` 先查封禁表，版本不对时不借用。兼容时才经 `0x3e126d` 调 `0x44e820` | 6 |
+| 房主新增机器人成功，缓冲关或开 | 先共享借用判断房主，创建时又写入同一张表。隔离探针跳过第二次借用 | 0 |
+
+〔观测〕旧实现上述 66 处均在缺槽或借用冲突时触发。无冲突时 113 组对外结果已相符。复原端移除了上行 `ClientRemoteHost` 转发层，入口直接取管理器。首个玩家和两个初始士兵共享一次状态管理器查找，按顺序分别借用。外观先写玩家，释放图形管理器借用，再借士兵表。遍历时保持共享借用，沿用同一个图形管理器逐兵写入。双方各按自己的哈希表顺序核对，再按 ID 比完整载荷。
+
+〔观测〕调试构建对 113 次真实分派独立记录 272 次调用，其中 155 次模块查找。对比所选调用的管理器借用、ID、函数文本和回包 tick。`request_fire_function`（`0x4754c0`）在满足条件时于 `0x47552c` 直接转入求解。现在检查状态和事件，去掉了为记录触发次数而加的布尔返回。〔未知〕寄存器残值不能单独证明原 Rust 签名。缺失模块、借用冲突、固定随机输入与失败流都是人为设置，未在普通玩家对局中观察到这 66 项差异。
+
+**复跑**（仓库根目录，跟踪只启动本仓库的调试测试进程）
+
+```bash
+P=.reference/venv/bin/python
+for t in client_remote_dispatch_oracle client_delivery_oracle client_delivery_trace remote_dispatch_audit remote_output_oracle remote_platforms function_request_oracle server_connection_oracle; do
+    "$P" "re/tools/$t.py" --check || exit 1
+done
+cargo test --offline --test client_remote_dispatch_truth --test gsm_c2s_e2e_truth --test function_request_truth
+```

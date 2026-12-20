@@ -187,7 +187,8 @@
         for state in GameState::VARIANTS {
             if state != GameState::WaitingForFunctions {
                 m.state = state;
-                assert!(!m.request_fire_function(10));
+                m.request_fire_function(10);
+                assert_eq!(m.state, state);
             }
         }
         drop(locked);
@@ -196,7 +197,7 @@
 
         m.state = GameState::WaitingForFunctions;
         let buf = m.pending_fire.as_ptr();
-        assert!(!m.request_fire_function(10));
+        m.request_fire_function(10);
         assert_eq!(m.pending_fire.as_ptr(), buf);
         assert_eq!(m.pending_fire, vec![4, 3]);
         assert_eq!(
@@ -206,25 +207,26 @@
                 GraphwarEvent::FunctionFire(ge::FunctionFireEvent { soldier_id: 2 }),
             ]
         );
-        assert!(!m.request_fire_function(11));
+        m.request_fire_function(11);
         assert_eq!(m.pending_fire, vec![4]);
         assert_eq!(
             client.event_queue.borrow_mut().drain_entries(),
             vec![GraphwarEvent::FunctionFire(ge::FunctionFireEvent { soldier_id: 3 })]
         );
-        assert!(!m.request_fire_function(11));
+        m.request_fire_function(11);
         assert_eq!(m.pending_fire, vec![4]);
         assert!(client.event_queue.borrow().is_empty());
         soldiers.borrow_mut().set_silent(4, 99);
-        assert!(!m.request_fire_function(10));
+        m.request_fire_function(10);
         assert_eq!(m.pending_fire, vec![4]);
 
         m.pending_fire.clear();
         m.is_server = false;
-        assert!(!m.request_fire_function(10));
+        m.request_fire_function(10);
+        assert_eq!(m.state, GameState::WaitingForFunctions);
         assert!(client.event_queue.borrow().is_empty());
         m.is_server = true;
-        assert!(m.request_fire_function(10));
+        m.request_fire_function(10);
         assert_eq!(m.state, GameState::ExecutingResults);
     }
 

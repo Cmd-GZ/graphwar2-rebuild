@@ -225,7 +225,8 @@ pub mod play_flow_class;
 #[cfg(not(feature = "player-build"))]
 pub(crate) mod plane_events;
 pub mod protocol;
-/// 远端事件的借用上下文与离线管理器探针。
+/// 远端事件的离线管理器探针。
+#[cfg(not(feature = "player-build"))]
 pub mod remote;
 // 模块容器装载器 + 3 个 manager 的真装配（`docs/16-client.md` §38）：按 `TypeId` 把
 // `GameStateManager` / `TurnManager` / `PlayerManager` 装进 `GraphwarModuleContainer`。

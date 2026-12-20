@@ -62,8 +62,8 @@ fn remote_prints_preserve_tag_niches_and_optional_reason() {
         assert_eq!(actual.split_once("] ").unwrap().1, expected.split_once("] ").unwrap().1);
     }
     assert!(requests.diagnostics.is_empty());
-    assert!(requests.stream_tick_replies.is_empty());
-    assert!(requests.pushed_client_events.is_empty());
+    assert!(requests.reply_bytes.is_empty());
+    assert!(requests.event_queue().borrow().is_empty());
     assert_eq!(counts, [52, 7, 36]);
     assert!(host.connection_removed_logs.is_empty() && host.unhandled_events.is_empty());
 }

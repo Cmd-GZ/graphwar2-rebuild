@@ -3,16 +3,15 @@
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
-use crate::_scaffold::remote::{ClientRequestContext, StreamRequest};
 #[cfg(not(feature = "player-build"))]
 use crate::_scaffold::remote::server_probe;
 #[cfg(not(feature = "player-build"))]
-pub use crate::_scaffold::remote::ModuleContainerRemoteHost;
 pub use crate::_scaffold::remote::{
-    assemble_remote_modules, assemble_server_remote_modules, ClientRemoteHost,
-    ModuleContainerClientRemoteHost,
+    assemble_remote_modules, assemble_server_remote_modules, ModuleContainerClientRemoteHost,
+    ModuleContainerRemoteHost,
 };
 use crate::events::Event;
+use crate::graphwar_ban_list::GraphwarBanList;
 use crate::graphwar_color_manager::GraphwarColorManager;
 use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
 use crate::graphwar_effect_manager::GraphwarEffectManager;
@@ -56,22 +55,286 @@ impl GraphwarRemoteEventHandler {
     /// Return `true` when the player table is non-empty and `connection_id` equals the minimum
     /// connection ID currently registered in `GraphwarPlayerManager`.
     pub fn is_leader(modules: &Weak<RefCell<GraphwarModuleContainer>>, connection_id: u32) -> bool {
-        let manager = GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(modules).unwrap();
+        let manager = manager!(modules, GraphwarPlayerManager);
         let manager = manager.borrow();
         manager.get_leader_connection_id() == Some(connection_id)
     }
 
-    /// Dispatch a client-to-server [`GraphwarEvent`] against the live server module container,
-    /// event queue, and reply stream.
+    /// Dispatch an upstream request on the server's own queue and module table.
     pub fn handle_client_remote_event<S: std::io::Write>(
         connection_id: u32,
         event: GraphwarEvent,
         stream: &mut crate::graphwar_stream_buffer::GraphwarStreamBuffer<S>,
-        event_queue: &Rc<RefCell<crate::graphwar_event_queue::GraphwarEventQueue>>,
+        event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         modules: &Weak<RefCell<GraphwarModuleContainer>>,
     ) {
-        let mut host = StreamRequest { stream, event_queue, modules };
-        Self::dispatch_client_request(connection_id, event, &mut host);
+        macro_rules! require_owner {
+            ($request:ident, $id:expr) => {{
+                let owner = manager!(modules, GraphwarPlayerManager)
+                    .borrow_mut()
+                    .get_player_connection_id($id);
+                let Some(owner) = owner else { return };
+                if owner != connection_id {
+                    ClientRemoteLog::IncorrectPlayerId {
+                        event: Event::$request,
+                        connection_id,
+                        player_id: $id,
+                    }
+                    .emit();
+                    return;
+                }
+            }};
+        }
+        match event {
+            GraphwarEvent::TickRequest(_) => {
+                let current_tick = manager!(modules, GraphwarTickHandler)
+                    .borrow_mut()
+                    .current_tick();
+                let _ = stream.write_event(&GraphwarEvent::TickReply(ge::TickReplyEvent {
+                    current_tick,
+                }));
+            }
+            GraphwarEvent::NewConnectionRequest(e) => {
+                let bans = manager!(modules, GraphwarBanList);
+                let reply = if e.major_version != REQUIRED_MAJOR_VERSION {
+                    ClientRemoteLog::IncompatibleVersion.emit();
+                    GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
+                        connection_id,
+                        reason: Some(REASON_INCOMPATIBLE_VERSION.to_owned()),
+                    })
+                } else if bans.borrow().is_connection_banned(connection_id) {
+                    GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
+                        connection_id,
+                        reason: Some(REASON_KICKED.to_owned()),
+                    })
+                } else {
+                    GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id })
+                };
+                event_queue.borrow_mut().add_event(reply);
+            }
+            GraphwarEvent::ConnectionRemoved(_) => {
+                event_queue
+                    .borrow_mut()
+                    .add_event(GraphwarEvent::ConnectionRemoved(
+                        ge::ConnectionRemovedEvent {
+                            connection_id,
+                            reason: None,
+                        },
+                    ));
+            }
+            GraphwarEvent::NewPlayerRequest(e) => {
+                if e.connection_id != connection_id {
+                    ClientRemoteLog::IncorrectId {
+                        event: Event::NewPlayerRequest,
+                        connection_id,
+                        requested_id: e.connection_id,
+                    }
+                    .emit();
+                    return;
+                }
+                let state = manager!(modules, GraphwarGameStateManager);
+                let player = state.borrow_mut().request_new_player(connection_id);
+                if let Some(player_id) = player {
+                    for _ in 0..INITIAL_PLAYER_SOLDIERS {
+                        state.borrow_mut().request_add_soldier(player_id);
+                    }
+                }
+            }
+            GraphwarEvent::NewBotRequest(e) => {
+                if !Self::is_leader(modules, connection_id) {
+                    return;
+                }
+                if e.connection_id != connection_id {
+                    ClientRemoteLog::IncorrectId {
+                        event: Event::NewBotRequest,
+                        connection_id,
+                        requested_id: e.connection_id,
+                    }
+                    .emit();
+                    return;
+                }
+                let state = manager!(modules, GraphwarGameStateManager);
+                let player = state.borrow_mut().request_new_player(connection_id);
+                if let Some(player_id) = player {
+                    for _ in 0..INITIAL_PLAYER_SOLDIERS {
+                        state.borrow_mut().request_add_soldier(player_id);
+                    }
+                    event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(
+                        ge::BotAddedEvent {
+                            connection_id,
+                            player_id,
+                            level: e.level,
+                        },
+                    ));
+                }
+            }
+            GraphwarEvent::ChangeTeamRequest(e) => {
+                if Self::is_leader(modules, connection_id) {
+                    manager!(modules, GraphwarGameStateManager)
+                        .borrow_mut()
+                        .request_change_team(e.player_id);
+                }
+            }
+            GraphwarEvent::RemovePlayerRequest(e) => {
+                if Self::is_leader(modules, connection_id) {
+                    manager!(modules, GraphwarGameStateManager)
+                        .borrow_mut()
+                        .request_remove_player(e.player_id);
+                }
+            }
+            GraphwarEvent::AddSoldierRequest(e) => {
+                if Self::is_leader(modules, connection_id) {
+                    manager!(modules, GraphwarGameStateManager)
+                        .borrow_mut()
+                        .request_add_soldier(e.player_id);
+                }
+            }
+            GraphwarEvent::RemoveSoldierRequest(e) => {
+                if Self::is_leader(modules, connection_id) {
+                    manager!(modules, GraphwarGameStateManager)
+                        .borrow_mut()
+                        .request_remove_soldier(e.player_id);
+                }
+            }
+            GraphwarEvent::AxisModeChangeRequest(_) => {
+                if Self::is_leader(modules, connection_id) {
+                    manager!(modules, GraphwarGameStateManager)
+                        .borrow_mut()
+                        .request_axis_mode_change();
+                }
+            }
+            GraphwarEvent::FunctionModeChangeRequest(_) => {
+                if Self::is_leader(modules, connection_id) {
+                    manager!(modules, GraphwarGameStateManager)
+                        .borrow_mut()
+                        .request_function_mode_change();
+                }
+            }
+            GraphwarEvent::TurnModeChangeRequest(_) => {
+                if Self::is_leader(modules, connection_id) {
+                    manager!(modules, GraphwarGameStateManager)
+                        .borrow_mut()
+                        .request_turn_mode_change();
+                }
+            }
+            GraphwarEvent::TimeModeChangeRequest(_) => {
+                if Self::is_leader(modules, connection_id) {
+                    manager!(modules, GraphwarGameStateManager)
+                        .borrow_mut()
+                        .request_time_mode_change();
+                }
+            }
+            GraphwarEvent::GameNameRequest(e) => {
+                if Self::is_leader(modules, connection_id) {
+                    manager!(modules, GraphwarGameStateManager)
+                        .borrow_mut()
+                        .set_name(truncate_game_name(&e.game_name));
+                }
+            }
+            GraphwarEvent::GameStartRequest(_) => {
+                if Self::is_leader(modules, connection_id) {
+                    manager!(modules, GraphwarGameStateManager)
+                        .borrow_mut()
+                        .request_start_game();
+                }
+            }
+            GraphwarEvent::FunctionFireRequest(e) => {
+                require_owner!(FunctionFireRequest, e.player_id);
+                manager!(modules, GraphwarGameStateManager)
+                    .borrow_mut()
+                    .request_fire_function(e.player_id);
+            }
+            GraphwarEvent::FunctionUpdateRequest(e) => {
+                require_owner!(FunctionUpdateRequest, e.player_id);
+                manager!(modules, GraphwarGameStateManager)
+                    .borrow_mut()
+                    .request_update_function(e.player_id, &e.function);
+            }
+            GraphwarEvent::FunctionsCalculated(_) => {
+                manager!(modules, GraphwarGameStateManager)
+                    .borrow_mut()
+                    .set_function_calculated(connection_id);
+            }
+            GraphwarEvent::SkinGraphicsRequest(e) => {
+                require_owner!(SkinGraphicsRequest, e.entity_id);
+                let graphics = manager!(modules, GraphwarGraphicsManager);
+                graphics
+                    .borrow_mut()
+                    .set_skin_graphics(e.entity_id, e.graphics_str.clone());
+                let soldiers = manager!(modules, GraphwarSoldierManager);
+                for soldier_id in soldiers.borrow().get_soldiers_from_owner(e.entity_id) {
+                    graphics
+                        .borrow_mut()
+                        .set_skin_graphics(soldier_id, e.graphics_str.clone());
+                }
+            }
+            GraphwarEvent::FaceGraphicsRequest(e) => {
+                require_owner!(FaceGraphicsRequest, e.entity_id);
+                let graphics = manager!(modules, GraphwarGraphicsManager);
+                graphics
+                    .borrow_mut()
+                    .set_face_graphics(e.entity_id, e.graphics_str.clone());
+                let soldiers = manager!(modules, GraphwarSoldierManager);
+                for soldier_id in soldiers.borrow().get_soldiers_from_owner(e.entity_id) {
+                    graphics
+                        .borrow_mut()
+                        .set_face_graphics(soldier_id, e.graphics_str.clone());
+                }
+            }
+            GraphwarEvent::HatGraphicsRequest(e) => {
+                require_owner!(HatGraphicsRequest, e.entity_id);
+                let graphics = manager!(modules, GraphwarGraphicsManager);
+                graphics
+                    .borrow_mut()
+                    .set_hat_graphics(e.entity_id, e.graphics_str.clone());
+                let soldiers = manager!(modules, GraphwarSoldierManager);
+                for soldier_id in soldiers.borrow().get_soldiers_from_owner(e.entity_id) {
+                    graphics
+                        .borrow_mut()
+                        .set_hat_graphics(soldier_id, e.graphics_str.clone());
+                }
+            }
+            GraphwarEvent::NameRequest(e) => {
+                require_owner!(NameRequest, e.entity_id);
+                manager!(modules, GraphwarNameManager)
+                    .borrow_mut()
+                    .set_name(e.entity_id, e.name);
+            }
+            GraphwarEvent::RankRequest(e) => {
+                require_owner!(RankRequest, e.entity_id);
+                manager!(modules, GraphwarRankManager)
+                    .borrow_mut()
+                    .set_rank(e.entity_id, e.rank);
+            }
+            GraphwarEvent::LockRequest(e) => {
+                if Self::is_leader(modules, connection_id) {
+                    manager!(modules, GraphwarGameStateManager)
+                        .borrow_mut()
+                        .set_lock(e.lock);
+                }
+            }
+            GraphwarEvent::ChatMessageRequest(e) => {
+                if e.entity_id != connection_id {
+                    ClientRemoteLog::IncorrectId {
+                        event: Event::ChatMessageRequest,
+                        connection_id,
+                        requested_id: e.entity_id,
+                    }
+                    .emit();
+                } else {
+                    event_queue
+                        .borrow_mut()
+                        .add_event(GraphwarEvent::ChatMessage(ge::ChatMessageEvent {
+                            entity_id: connection_id,
+                            message: e.message,
+                        }));
+                }
+            }
+            other => ClientRemoteLog::UnhandledEvent {
+                event: other.event(),
+            }
+            .emit(),
+        }
     }
 
     fn handle_function_points_event(
@@ -338,254 +601,6 @@ impl GraphwarRemoteEventHandler {
             other => ServerRemoteLog::UnhandledEvent(other.event()).emit(),
         }
     }
-
-    /// Validate permissions/ownership and apply a client-to-server request across the 25 explicit
-    /// request arms and 49 diagnostic fallback arms.
-    pub fn dispatch_client_request<H: ClientRemoteHost>(
-        connection_id: u32,
-        event: GraphwarEvent,
-        host: &mut H,
-    ) {
-        match event {
-            GraphwarEvent::TickRequest(ge::TickRequestEvent {}) => {
-                let current_tick = host.tick_handler_get_current_tick();
-                host.stream_write_tick_reply(current_tick);
-            }
-            GraphwarEvent::NewConnectionRequest(ge::NewConnectionRequestEvent {
-                major_version,
-                minor_version: _,
-            }) => {
-                if major_version != REQUIRED_MAJOR_VERSION {
-                    host.log_diagnostic(ClientRemoteLog::IncompatibleVersion);
-                    host.push_event(GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
-                        connection_id,
-                        reason: Some(REASON_INCOMPATIBLE_VERSION.to_string()),
-                    }));
-                } else if host.ban_list_is_connection_banned(connection_id) {
-                    host.push_event(GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
-                        connection_id,
-                        reason: Some(REASON_KICKED.to_string()),
-                    }));
-                } else {
-                    host.push_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id }));
-                }
-            }
-            GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent { connection_id: _, reason: _ }) => {
-                host.push_event(GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
-                    connection_id,
-                    reason: None,
-                }));
-            }
-            GraphwarEvent::NewPlayerRequest(ge::NewPlayerRequestEvent { connection_id: requested_id }) => {
-                if requested_id != connection_id {
-                    host.log_diagnostic(ClientRemoteLog::IncorrectId {
-                        event: Event::NewPlayerRequest,
-                        connection_id,
-                        requested_id,
-                    });
-                } else if let Some(player_id) = host.gsm_request_new_player(connection_id) {
-                    for _ in 0..INITIAL_PLAYER_SOLDIERS {
-                        host.gsm_request_add_soldier(player_id);
-                    }
-                }
-            }
-            GraphwarEvent::NewBotRequest(ge::NewBotRequestEvent { connection_id: requested_id, level }) => {
-                if host.is_leader(connection_id) {
-                    if requested_id != connection_id {
-                        host.log_diagnostic(ClientRemoteLog::IncorrectId {
-                            event: Event::NewBotRequest,
-                            connection_id,
-                            requested_id,
-                        });
-                    } else if let Some(player_id) = host.gsm_request_new_player(connection_id) {
-                        for _ in 0..INITIAL_PLAYER_SOLDIERS {
-                            host.gsm_request_add_soldier(player_id);
-                        }
-                        host.push_event(GraphwarEvent::BotAdded(ge::BotAddedEvent {
-                            connection_id,
-                            player_id,
-                            level,
-                        }));
-                    }
-                }
-            }
-            GraphwarEvent::ChangeTeamRequest(ge::ChangeTeamRequestEvent { player_id }) => {
-                if host.is_leader(connection_id) {
-                    host.gsm_request_change_team(player_id);
-                }
-            }
-            GraphwarEvent::RemovePlayerRequest(ge::RemovePlayerRequestEvent { player_id }) => {
-                if host.is_leader(connection_id) {
-                    host.gsm_request_remove_player(player_id);
-                }
-            }
-            GraphwarEvent::AddSoldierRequest(ge::AddSoldierRequestEvent { player_id }) => {
-                if host.is_leader(connection_id) {
-                    host.gsm_request_add_soldier(player_id);
-                }
-            }
-            GraphwarEvent::RemoveSoldierRequest(ge::RemoveSoldierRequestEvent { player_id }) => {
-                if host.is_leader(connection_id) {
-                    host.gsm_request_remove_soldier(player_id);
-                }
-            }
-            GraphwarEvent::AxisModeChangeRequest(ge::AxisModeChangeRequestEvent {}) => {
-                if host.is_leader(connection_id) {
-                    host.gsm_request_axis_mode_change();
-                }
-            }
-            GraphwarEvent::FunctionModeChangeRequest(ge::FunctionModeChangeRequestEvent {}) => {
-                if host.is_leader(connection_id) {
-                    host.gsm_request_function_mode_change();
-                }
-            }
-            GraphwarEvent::TurnModeChangeRequest(ge::TurnModeChangeRequestEvent {}) => {
-                if host.is_leader(connection_id) {
-                    host.gsm_request_turn_mode_change();
-                }
-            }
-            GraphwarEvent::TimeModeChangeRequest(ge::TimeModeChangeRequestEvent {}) => {
-                if host.is_leader(connection_id) {
-                    host.gsm_request_time_mode_change();
-                }
-            }
-            GraphwarEvent::GameNameRequest(ge::GameNameRequestEvent { game_name }) => {
-                if host.is_leader(connection_id) {
-                    host.gsm_set_name(truncate_game_name(&game_name));
-                }
-            }
-            GraphwarEvent::GameStartRequest(ge::GameStartRequestEvent {}) => {
-                if host.is_leader(connection_id) {
-                    host.gsm_request_start_game();
-                }
-            }
-            GraphwarEvent::FunctionFireRequest(ge::FunctionFireRequestEvent { player_id }) => {
-                if let Some(owner_conn) = host.player_get_connection(player_id) {
-                    if owner_conn == connection_id {
-                        host.gsm_request_fire_function(player_id);
-                    } else {
-                        host.log_diagnostic(ClientRemoteLog::IncorrectPlayerId {
-                            event: Event::FunctionFireRequest,
-                            connection_id,
-                            player_id,
-                        });
-                    }
-                }
-            }
-            GraphwarEvent::FunctionUpdateRequest(ge::FunctionUpdateRequestEvent { player_id, function }) => {
-                if let Some(owner_conn) = host.player_get_connection(player_id) {
-                    if owner_conn == connection_id {
-                        host.gsm_request_update_function(player_id, &function);
-                    } else {
-                        host.log_diagnostic(ClientRemoteLog::IncorrectPlayerId {
-                            event: Event::FunctionUpdateRequest,
-                            connection_id,
-                            player_id,
-                        });
-                    }
-                }
-            }
-            GraphwarEvent::FunctionsCalculated(ge::FunctionsCalculatedEvent {}) => {
-                host.gsm_set_function_calculated(connection_id);
-            }
-            GraphwarEvent::SkinGraphicsRequest(ge::SkinGraphicsRequestEvent { entity_id, graphics_str }) => {
-                if let Some(owner_conn) = host.player_get_connection(entity_id) {
-                    if owner_conn == connection_id {
-                        host.graphics_set_skin(entity_id, graphics_str.clone());
-                        for soldier_id in host.soldier_get_by_owner(entity_id) {
-                            host.graphics_set_skin(soldier_id, graphics_str.clone());
-                        }
-                    } else {
-                        host.log_diagnostic(ClientRemoteLog::IncorrectPlayerId {
-                            event: Event::SkinGraphicsRequest,
-                            connection_id,
-                            player_id: entity_id,
-                        });
-                    }
-                }
-            }
-            GraphwarEvent::FaceGraphicsRequest(ge::FaceGraphicsRequestEvent { entity_id, graphics_str }) => {
-                if let Some(owner_conn) = host.player_get_connection(entity_id) {
-                    if owner_conn == connection_id {
-                        host.graphics_set_face(entity_id, graphics_str.clone());
-                        for soldier_id in host.soldier_get_by_owner(entity_id) {
-                            host.graphics_set_face(soldier_id, graphics_str.clone());
-                        }
-                    } else {
-                        host.log_diagnostic(ClientRemoteLog::IncorrectPlayerId {
-                            event: Event::FaceGraphicsRequest,
-                            connection_id,
-                            player_id: entity_id,
-                        });
-                    }
-                }
-            }
-            GraphwarEvent::HatGraphicsRequest(ge::HatGraphicsRequestEvent { entity_id, graphics_str }) => {
-                if let Some(owner_conn) = host.player_get_connection(entity_id) {
-                    if owner_conn == connection_id {
-                        host.graphics_set_hat(entity_id, graphics_str.clone());
-                        for soldier_id in host.soldier_get_by_owner(entity_id) {
-                            host.graphics_set_hat(soldier_id, graphics_str.clone());
-                        }
-                    } else {
-                        host.log_diagnostic(ClientRemoteLog::IncorrectPlayerId {
-                            event: Event::HatGraphicsRequest,
-                            connection_id,
-                            player_id: entity_id,
-                        });
-                    }
-                }
-            }
-            GraphwarEvent::NameRequest(ge::NameRequestEvent { entity_id, name }) => {
-                if let Some(owner_conn) = host.player_get_connection(entity_id) {
-                    if owner_conn == connection_id {
-                        host.name_set(entity_id, name);
-                    } else {
-                        host.log_diagnostic(ClientRemoteLog::IncorrectPlayerId {
-                            event: Event::NameRequest,
-                            connection_id,
-                            player_id: entity_id,
-                        });
-                    }
-                }
-            }
-            GraphwarEvent::RankRequest(ge::RankRequestEvent { entity_id, rank }) => {
-                if let Some(owner_conn) = host.player_get_connection(entity_id) {
-                    if owner_conn == connection_id {
-                        host.rank_set(entity_id, rank);
-                    } else {
-                        host.log_diagnostic(ClientRemoteLog::IncorrectPlayerId {
-                            event: Event::RankRequest,
-                            connection_id,
-                            player_id: entity_id,
-                        });
-                    }
-                }
-            }
-            GraphwarEvent::LockRequest(ge::LockRequestEvent { lock }) => {
-                if host.is_leader(connection_id) {
-                    host.gsm_set_lock(lock);
-                }
-            }
-            GraphwarEvent::ChatMessageRequest(ge::ChatMessageRequestEvent { entity_id, message }) => {
-                if entity_id != connection_id {
-                    host.log_diagnostic(ClientRemoteLog::IncorrectId {
-                        event: Event::ChatMessageRequest,
-                        connection_id,
-                        requested_id: entity_id,
-                    });
-                } else {
-                    host.push_event(GraphwarEvent::ChatMessage(ge::ChatMessageEvent {
-                        entity_id: connection_id,
-                        message,
-                    }));
-                }
-            }
-            other => {
-                host.log_diagnostic(ClientRemoteLog::UnhandledEvent { event: other.event() });
-            }
-        }
-    }
 }
 
 /// Ascending wire discriminants of the 25 explicit client-to-server request arms.
@@ -700,6 +715,14 @@ pub enum ClientRemoteLog {
 }
 
 impl ClientRemoteLog {
+    fn emit(self) {
+        #[cfg(not(feature = "player-build"))]
+        if server_probe::capture_client(&self) {
+            return;
+        }
+        println!("{}", self.format_line(&chrono::Utc::now().to_string()));
+    }
+
     /// Format a diagnostic line matching the original stdout log template.
     pub fn format_line(&self, utc: &str) -> String {
         let prefix = format!("[{utc}] src/graphwar_remote_event_handler.rs:{}", self.source_line());
@@ -740,176 +763,6 @@ impl ClientRemoteLog {
                 _ => 0,
             },
         }
-    }
-}
-
-impl<H: ClientRequestContext> ClientRemoteHost for H {
-    fn stream_write_tick_reply(&mut self, current_tick: u32) {
-        self.reply(current_tick);
-    }
-
-    fn push_event(&mut self, event: GraphwarEvent) {
-        if let Some(trace) = self.trace() {
-            trace.pushed_client_events.push(event.clone());
-        }
-        self.queue().borrow_mut().add_event(event);
-    }
-
-    fn log_diagnostic(&mut self, log: ClientRemoteLog) {
-        if let Some(trace) = self.trace() {
-            trace.diagnostics.push(log);
-        } else {
-            println!("{}", log.format_line(&chrono::Utc::now().to_string()));
-        }
-    }
-
-    fn is_leader(&mut self, connection_id: u32) -> bool {
-        GraphwarRemoteEventHandler::is_leader(self.registry(), connection_id)
-    }
-
-    fn tick_handler_get_current_tick(&mut self) -> u32 {
-        let th = self.get_module::<crate::graphwar_tick_handler::GraphwarTickHandler>();
-        let tick = th.borrow().current_tick();
-        tick
-    }
-
-    fn ban_list_is_connection_banned(&mut self, connection_id: u32) -> bool {
-        let bl = self.get_module::<crate::graphwar_ban_list::GraphwarBanList>();
-        let banned = bl.borrow().is_connection_banned(connection_id);
-        banned
-    }
-
-    fn player_get_connection(&mut self, player_id: u32) -> Option<u32> {
-        let pm = self.get_module::<crate::graphwar_player_manager::GraphwarPlayerManager>();
-        let conn = pm.borrow().get_player_connection_id(player_id);
-        conn
-    }
-
-    fn soldier_get_by_owner(&mut self, owner_id: u32) -> Vec<u32> {
-        let sm = self.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
-        let owned = sm.borrow().get_soldiers_from_owner(owner_id);
-        owned
-    }
-
-    fn gsm_request_new_player(&mut self, connection_id: u32) -> Option<u32> {
-        if let Some(trace) = self.trace() {
-            trace.pending_new_player_requests.push(connection_id);
-        }
-        self.game_state_manager().borrow_mut().request_new_player(connection_id)
-    }
-
-    fn gsm_request_add_soldier(&mut self, player_id: u32) {
-        let manager = self.game_state_manager();
-        if let Some(trace) = self.trace() {
-            if manager.borrow().game_state() == GameState::Setup {
-                trace.pending_add_soldier_requests.push(player_id);
-            }
-        }
-        manager.borrow_mut().request_add_soldier(player_id);
-    }
-
-    fn gsm_request_change_team(&mut self, player_id: u32) {
-        self.game_state_manager().borrow_mut().request_change_team(player_id);
-    }
-
-    fn gsm_request_remove_player(&mut self, player_id: u32) {
-        self.game_state_manager().borrow_mut().request_remove_player(player_id);
-    }
-
-    fn gsm_request_remove_soldier(&mut self, player_id: u32) {
-        self.game_state_manager()
-            .borrow_mut()
-            .request_remove_soldier(player_id);
-    }
-
-    fn gsm_request_axis_mode_change(&mut self) {
-        self.game_state_manager().borrow_mut().request_axis_mode_change();
-    }
-
-    fn gsm_request_function_mode_change(&mut self) {
-        self.game_state_manager().borrow_mut().request_function_mode_change();
-    }
-
-    fn gsm_request_turn_mode_change(&mut self) {
-        self.game_state_manager().borrow_mut().request_turn_mode_change();
-    }
-
-    fn gsm_request_time_mode_change(&mut self) {
-        self.game_state_manager().borrow_mut().request_time_mode_change();
-    }
-
-    fn gsm_set_name(&mut self, game_name: String) {
-        self.game_state_manager().borrow_mut().set_name(game_name);
-    }
-
-    fn gsm_request_start_game(&mut self) {
-        let manager = self.game_state_manager();
-        let mut manager = manager.borrow_mut();
-        match self.trace() {
-            Some(trace) => trace.trace_start_request(&mut manager),
-            None => manager.request_start_game(),
-        }
-    }
-
-    fn gsm_request_fire_function(&mut self, player_id: u32) {
-        if self
-            .game_state_manager()
-            .borrow_mut()
-            .request_fire_function(player_id)
-        {
-            if let Some(trace) = self.trace() {
-                trace.auto_fire_triggers += 1;
-            }
-        }
-    }
-
-    fn gsm_request_update_function(&mut self, player_id: u32, function: &str) {
-        if let Some(trace) = self.trace() {
-            trace.pending_function_updates.push((player_id, function.to_string()));
-        }
-        self.game_state_manager()
-            .borrow_mut()
-            .request_update_function(player_id, function);
-    }
-
-    fn gsm_set_function_calculated(&mut self, connection_id: u32) {
-        let manager = self.game_state_manager();
-        let mut manager = manager.borrow_mut();
-        match self.trace() {
-            Some(trace) => trace.trace_results_ack(&mut manager, connection_id),
-            None => manager.set_function_calculated(connection_id),
-        }
-    }
-
-    fn gsm_set_lock(&mut self, lock: bool) {
-        self.game_state_manager().borrow_mut().set_lock(lock);
-    }
-
-    fn graphics_set_skin(&mut self, entity_id: u32, graphics_str: String) {
-        let gm = self.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
-        gm.borrow_mut().set_skin_graphics(entity_id, graphics_str);
-    }
-
-    fn graphics_set_face(&mut self, entity_id: u32, graphics_str: String) {
-        let gm = self.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
-        gm.borrow_mut().set_face_graphics(entity_id, graphics_str);
-    }
-
-    fn graphics_set_hat(&mut self, entity_id: u32, graphics_str: String) {
-        let gm = self.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
-        gm.borrow_mut().set_hat_graphics(entity_id, graphics_str);
-    }
-
-    fn name_set(&mut self, entity_id: u32, name: String) {
-        let nm = self.get_module::<crate::graphwar_name_manager::GraphwarNameManager>();
-        nm.borrow_mut().set_name(entity_id, name);
-    }
-
-    fn rank_set(&mut self, entity_id: u32, rank: Option<u32>) {
-        use crate::graphwar_rank_manager::GraphwarRankManager;
-
-        let rm = self.get_module::<GraphwarRankManager>();
-        rm.borrow_mut().set_rank(entity_id, rank);
     }
 }
 

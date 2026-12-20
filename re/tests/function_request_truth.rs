@@ -114,7 +114,9 @@ fn retain_and_timeout_preserve_the_pending_allocation_and_event_order() {
         gsm.is_server = case.server;
         gsm.pending_fire = case.pending;
         let storage = (gsm.pending_fire.as_ptr(), gsm.pending_fire.capacity());
-        let calculated = gsm.request_fire_function(case.player);
+        let waiting = gsm.state == GameState::WaitingForFunctions;
+        gsm.request_fire_function(case.player);
+        let calculated = waiting && gsm.state != GameState::WaitingForFunctions;
         assert_eq!(
             calculated,
             case.observed.calls.iter().any(|s| s == "calculate")
