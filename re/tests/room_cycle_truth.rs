@@ -182,6 +182,177 @@ fn run(case: &Value, variants: &[Value]) {
     }
 }
 
+// Only the original probe can change the clock between two lookups in a
+// synchronous call. All other rows run with the given RefCell guards held.
+#[test]
+fn fire_uses_only_the_required_managers() {
+    check_result_scopes(true);
+}
+
+#[test]
+fn execution_uses_only_the_required_managers() {
+    check_result_scopes(false);
+}
+
+fn check_result_scopes(enter_fire: bool) {
+    use gw2_rebuild::graphwar_effect_manager::GraphwarEffectManager;
+    use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
+    use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
+    use gw2_rebuild::graphwar_game_state_manager::ShotResult::*;
+    use gw2_rebuild::graphwar_team_manager::TeamTable;
+    let cases: Vec<Value> = include_str!("../fixtures/result_scope.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(cases.len(), 14);
+    // result_scope_trace.py drives the tick reads in a separate test process.
+    let variable_clock = !enter_fire && std::env::var_os("GW2_RESULT_SCOPE_CLOCK").is_some();
+    let mut checked = 0;
+    for sample in &cases {
+        let name = sample["name"].as_str().unwrap();
+        if (name == "varying") != variable_clock || (sample["visits"][0][0] == "fire") != enter_fire {
+            continue;
+        }
+        let both = name == "paired";
+        let setup = json!({"wall":0., "start":120, "right":false, "height":0.,
+            "both":both, "omit_pos":name.starts_with("missing_"),
+            "ode":both || name == "missing_ode"});
+        let Room {
+            mut client,
+            mut host,
+            ids,
+            seen,
+        } = prepare(&setup);
+        let modules = client.modules.borrow();
+        let gsm = modules.get_module::<GraphwarGameStateManager>().unwrap();
+        let grid = modules.get_module::<GraphwarObstacleManager>().unwrap();
+        let pos = modules.get_module::<GraphwarPlanePosManager>().unwrap();
+        let life = modules.get_module::<LifeState>().unwrap();
+        let fx = modules.get_module::<GraphwarEffectManager>().unwrap();
+        let registered = modules.get_module::<GraphwarEntityEffectManager>().unwrap();
+        let functions = modules.get_module::<GraphwarFunctionManager>().unwrap();
+        let teams = modules.get_module::<TeamTable>().unwrap();
+        drop(modules);
+        let order = json!(&gsm.borrow().pending_fire);
+        let case = cases
+            .iter()
+            .find(|row| row["name"] == name && row["order"] == order)
+            .unwrap_or_else(|| panic!("{name}: unobserved initial order {order}"));
+        let fire = case["visits"][0][0] == "fire";
+        if name == "no_team" {
+            teams.borrow_mut().remove_from_team(71);
+        }
+        if name != "no_text" {
+            host.dispatch_graphwar_event(
+                11,
+                wire(&json!({"FunctionUpdateRequest":{"player_id":70,"function":"0"}})),
+            );
+        }
+        if both {
+            host.dispatch_graphwar_event(
+                12,
+                wire(&json!({"FunctionUpdateRequest":{"player_id":73,"function":"1"}})),
+            );
+        }
+        if !fire {
+            pos.borrow().set_position(501, [3., -4., 0.5].into());
+            let empty = Path {
+                owner: 71,
+                points: vec![],
+            };
+            let crater = Obstacle {
+                owner: 71,
+                x: 3.,
+                y: 4.,
+                index: 62,
+            };
+            let absent = Hit {
+                target: 999,
+                index: 91,
+            };
+            let silent = Hit {
+                target: 501,
+                index: 58,
+            };
+            let miss = Miss {
+                distance: 0.75,
+                owner: 71,
+                target: 74,
+            };
+            let count = Count {
+                owner: 71,
+                count: 1,
+            };
+            gsm.borrow_mut().shot_results = match name {
+                "empty_path" => vec![empty],
+                "wall" => vec![crater],
+                "no_position" => vec![absent],
+                "no_effect" => vec![silent],
+                "ignored" => vec![miss, count],
+                "all" | "varying" => vec![
+                    miss,
+                    empty,
+                    Path {
+                        owner: 99,
+                        points: vec![],
+                    },
+                    absent,
+                    silent,
+                    Hit {
+                        target: 74,
+                        index: 150,
+                    },
+                    crater,
+                    count,
+                    Path {
+                        owner: 71,
+                        points: vec![(1.25, -2.75); 30],
+                    },
+                ],
+                _ => panic!("{name}"),
+            };
+        }
+        client.event_handler.process_events();
+        seen.take();
+
+        {
+            let held = |slot| case["held"].as_array().unwrap().contains(&json!(slot));
+            let _pos = held(6).then(|| pos.borrow_mut());
+            let _functions = held(8).then(|| functions.borrow_mut());
+            let _life = held(11).then(|| life.borrow_mut());
+            let _grid = held(12).then(|| grid.borrow_mut());
+            let _fx = held(14).then(|| fx.borrow_mut());
+            let _registered = held(17).then(|| registered.borrow_mut());
+            if fire {
+                gsm.borrow_mut().fire_functions();
+            } else {
+                gsm.borrow_mut().execute_results();
+            }
+        }
+
+        let actual = snapshot(&gsm.borrow(), &grid.borrow(), &ids);
+        for key in ["phase", "sync", "triggers"] {
+            assert_eq!(actual[key], case[key], "{name} {key}");
+        }
+        assert_eq!(actual["pending"], case["waiting"], "{name}");
+        assert_eq!(actual["shots"], case["results"], "{name}");
+        client.event_handler.process_events();
+        let events: Vec<Value> = seen
+            .take()
+            .iter()
+            .map(|bytes| serde_json::from_slice(bytes).unwrap())
+            .collect();
+        assert_eq!(json!(events), case["stream"], "{name}");
+        checked += 1;
+    }
+    let expected = match (enter_fire, variable_clock) {
+        (true, _) => 7,
+        (false, false) => 6,
+        (false, true) => 1,
+    };
+    assert_eq!(checked, expected);
+}
+
 #[test]
 fn two_connections_through_shot_ack_execution_and_turn_or_lobby() {
     let cases = include_str!("../fixtures/room_cycle_truth.jsonl")

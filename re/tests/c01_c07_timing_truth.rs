@@ -5,23 +5,19 @@
 //! - `fixtures/windows_execution_timing_truth.json` (verified identical on Linux, Android arm64,
 //!   and Windows 2.0.60 binaries).
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use gw2_rebuild::function_history_recorder::{
     FunctionData, History, EVENT_FUNCTION_INFO_TAG, SUBSCRIPTION_NAME,
 };
 use gw2_rebuild::game::{self, GraphwarGameStateManager, Match, Submission};
-use gw2_rebuild::graphwar_effect_manager::GraphwarEffectManager;
+use gw2_rebuild::graphwar_event::GraphwarEvent;
 use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
-use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
+use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
 use gw2_rebuild::graphwar_game_state_manager::ShotResult;
 use gw2_rebuild::graphwar_life_manager::LifeState;
 use gw2_rebuild::graphwar_mode_manager::{FunctionMode, GraphwarModeManager};
-use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
-use gw2_rebuild::graphwar_obstacle_manager::ObstacleTable;
+use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
 use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use gw2_rebuild::graphwar_shot_calculator::settle::{self, Hit, Target};
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
@@ -385,76 +381,55 @@ fn c11_death_sort_is_stable_strictly_on_u32_sample_index_with_first_occurrence_d
     );
 }
 
-/// 6. GSM `fire_functions_on_container` retains `Obstacle`, `Hit`, `Miss` and `Path` matching binary.
+/// 6. GSM `fire_functions` retains `Obstacle`, `Hit`, `Miss` and `Path` matching binary.
 #[test]
-fn gsm_fire_functions_on_container_appends_hole_then_death_then_function_result() {
-    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-    let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
-    let mut handler = gw2_rebuild::graphwar_event_handler::GraphwarEventHandler::new(queue.clone());
-    let manager = GraphwarGameStateManager::new(
-        &mut handler, queue.clone(), Rc::downgrade(&container), true,
-    );
+fn gsm_fire_functions_appends_hole_then_death_then_function_result() {
+    let client = GraphwarGameClient::new(None, None);
+    let manager = client.get_module::<GraphwarGameStateManager>();
     let mut gsm = manager.borrow_mut();
+    gsm.is_server = true;
     gsm.players = vec![1, 2];
 
-    let mut turns = TurnManager::default();
-    turns.set_turn_mode(TurnMode::SimultaneousTurns);
-    turns.set_turn(1, 10);
-    turns.set_turn(2, 20);
+    let turns = client.get_module::<TurnManager>();
+    turns.borrow_mut().set_turn_mode(TurnMode::SimultaneousTurns);
+    turns.borrow_mut().set_turn(1, 10);
+    turns.borrow_mut().set_turn(2, 20);
+    let teams = client.get_module::<GraphwarTeamManager>();
+    teams.borrow_mut().add_to_team(10, GraphwarTeam::Team1);
+    teams.borrow_mut().add_to_team(20, GraphwarTeam::Team2);
+    teams.borrow_mut().add_to_team(30, GraphwarTeam::Team2);
 
-    let mut teams = GraphwarTeamManager::default();
-    teams.add_to_team(10, GraphwarTeam::Team1);
-    teams.add_to_team(20, GraphwarTeam::Team2);
-    teams.add_to_team(30, GraphwarTeam::Team2);
-
-    let positions = GraphwarPlanePosManager::with_queue(Rc::clone(&queue));
-    // Shot 10 goes +x from (-10, 0), hits victim 30 at (-5, 0) (I~500), then obstacle at (0, 0) (I~900).
-    // Shot 20 goes -x from (10, 4), hits obstacle at (5, 4) (I~400) earlier than shot 10's hole!
+    // Shot 20 hits the obstacle at (5, 4) before shot 10 crosses (-5, 0) and reaches (0, 0).
+    let positions = client.get_module::<GraphwarPlanePosManager>();
     positions.borrow().set_position(10, [-10.0, 0.0, 0.5].into());
     positions.borrow().set_position(20, [10.0, 4.0, 0.5].into());
     positions.borrow().set_position(30, [-5.0, 0.0, 0.5].into());
 
-    let mut life = LifeState::default();
-    life.set(10, true, None);
-    life.set(20, true, None);
-    life.set(30, true, None);
-
-    container.borrow_mut().add_module(Rc::new(RefCell::new(GraphwarTickHandler::default())));
-    let functions = GraphwarFunctionManager::new(Rc::clone(&queue), Rc::downgrade(&container));
+    let life = client.get_module::<LifeState>();
+    let effects = client.get_module::<GraphwarEntityEffectManager>();
+    for id in [10, 20, 30] {
+        life.borrow_mut().set_alive(id, true, None);
+        effects.borrow_mut().register_soldier(id, None);
+    }
+    client.get_module::<GraphwarTickHandler>().borrow_mut().set_tick(500);
+    let functions = client.get_module::<GraphwarFunctionManager>();
     functions.borrow_mut().set_function(10, "0.00", Some("0.00 + 0.000"));
     functions.borrow_mut().set_function(20, "0.00", Some("0.00 + 4.000"));
+    let obstacles = client.get_module::<GraphwarObstacleManager>();
+    obstacles.borrow().add_obstacle([0.0, 0.0], 1.0);
+    obstacles.borrow().add_obstacle([5.0, 4.0], 1.0);
+    client.get_module::<GraphwarModeManager>().borrow_mut().function_mode =
+        FunctionMode::NormalFunction;
 
-    let probe = ObstacleTable::with_queue(queue.clone());
-    let mut obstacles = probe.manager.borrow_mut();
-    obstacles.add_obstacle([0.0, 0.0], 1.0);
-    obstacles.add_obstacle([5.0, 4.0], 1.0);
-
-    let modes = GraphwarModeManager {
-        function_mode: FunctionMode::NormalFunction,
-        ..GraphwarModeManager::default()
-    };
-    let mut entity_effects = GraphwarEntityEffectManager::default();
-    entity_effects.register_soldier(10, None);
-    entity_effects.register_soldier(20, None);
-    entity_effects.register_soldier(30, None);
-    let mut effects = GraphwarEffectManager::default();
-
-    let turns = Rc::new(RefCell::new(turns));
-    container.borrow_mut().add_module(turns.clone());
-    let plan = gsm.fire_functions_on_container(
-        500,
-        &turns.borrow(),
-        &teams,
-        &positions.borrow(),
-        &mut obstacles,
-        &mut life,
-        &mut functions.borrow_mut(),
-        &modes,
-        &entity_effects,
-        &mut effects,
+    client.event_queue.borrow_mut().drain_entries();
+    gsm.fire_functions();
+    let events = client.event_queue.borrow_mut().drain_entries();
+    assert_eq!(
+        events.iter().filter(|e| matches!(e, GraphwarEvent::FunctionPoints(_))).count(),
+        2
     );
-    assert_eq!(plan.shot_count, 2);
-    assert_eq!(plan.next_state, GameState::SynchronizingResults);
+    assert_eq!(gsm.state, GameState::SynchronizingResults);
+    assert_eq!(gsm.sync_waiting, [1, 2]);
 
     // Two owners each probe the other two alive entities, including every miss.
     assert_eq!(gsm.shot_results.len(), 8, "got {:?}", gsm.shot_results);

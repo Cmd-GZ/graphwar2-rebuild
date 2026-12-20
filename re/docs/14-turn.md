@@ -129,22 +129,22 @@ Setup
 - 401 份回放的 **503/503** 条 `DestroyObstacle` 坐标与同批 `ExplosionEffect` **逐位相同**〔观测〕。
 - 真游戏带障碍动态实测（`fixtures/obstacle_destroy_pairs.jsonl`，8/8 撞障碍样本）证实：弹道点数组在撞到障碍点时被截断（`len == index + 1`），`calculate_shot_results`（`0x3c37e8` / `0x3c38ee`）将末点原样写入挖洞指令；`ExplosionEffect` 亦取同一点数组末点〔观测〕。
 - `execute_results`（`0x472470`）消费 0x20 字节结果记录（跳表基址 `.rodata 0x1c1800`）：
-  - `idx 0`（`0x472814`）：`Path` 块 → 调度 `FunctionActive`（`T + 60`，`0x4728ae`）与非空末点 `ExplosionEffect`（`T + 60 + ⌊L/30⌋`，`0x472902..0x47291e`）〔逐位〕；
+  - `idx 0`（`0x472814`）：`Path` 块 → 调度 `FunctionActive`（`T + 60`，`0x4728c9 → 0x456b80`）与非空末点 `ExplosionEffect`（`T + 60 + ⌊L/30⌋`，`0x472902..0x47291e`）〔逐位〕；
   - `idx 1`（`0x472c61`）：`Obstacle`（挖洞）块 → 计算 `H = wrapping_u32(T + 60 + ⌊Istop/30⌋)`（`0x472ce6..0x472cf7`），调用 `ObstacleManager::queue_destroy_obstacle`（`0x3f20f0`，写 `tag 42` 载荷 `(pos_x, pos_y, radius=0.5, tick=H)`）〔逐位〕；
-  - `idx 2`（`0x472a53`）：`Hit`（死亡）块 → 计算 `D = wrapping_u32(T + 60 + ⌊I/30⌋)`（`0x472aad..0x472ac0`），调用 `set_queued_death`（`0x456b80`）+ `EntityEffect` 门控死亡特效〔逐位〕。
+  - `idx 2`（`0x472a53`）：`Hit`（死亡）块 → 计算 `D = wrapping_u32(T + 60 + ⌊I/30⌋)`（`0x472aad..0x472ac0`），调用 `set_queued_death`（`0x472ad8 → 0x453de0`）+ `EntityEffect` 门控死亡特效〔逐位〕。
 
-〔观测〕同一向量也能存放 `Miss`（未命中的最近距离）和 `Count`（首个命中之前的障碍点数）。后两种不安排死亡或挖洞。双人房间的路径、命中与未命中记录见 [验证索引](06-verification.md) §23.2。
+〔观测〕上面三式的 `T` 取自该条结果的时钟读取。结束期限在循环前单独计算一次，详见[逐条计时](06-verification.md) §166。同一向量也能存放 `Miss`（未命中的最近距离）和 `Count`（首个命中之前的障碍点数）。后两种不安排死亡或挖洞。双人房间的路径、命中与未命中记录见 [验证索引](06-verification.md) §23.2。
 
 ### 4.2 重复两条 `DestroyObstacle` 的成因
 
-回放中 162 处同一坐标连续出现两条逐位相同的 `DestroyObstacle`（95% 紧邻），其成因**不是**单发产生两条指令，而是**服务端与客户端两个 `ObstacleManager` 实例各自入队一次**：服务端由 `execute_results`（`0x472d1e`）入队，客户端由 `RemoteEventHandler`（`0x3e36bf`）消费 `QueueDestroyObstacle`(42) 时入队；到期后两者的 `handle_tick_event`（`0x3f1d30`）分别调用 `destroy_obstacle`（`0x3f1b30`，tag 41）〔观测〕。
+回放中 162 处同一坐标连续出现两条逐位相同的 `DestroyObstacle`（95% 紧邻），其成因**不是**单发产生两条指令，而是**服务端与客户端两个 `ObstacleManager` 实例各自入队一次**：服务端由 `execute_results`（`0x472d19 → 0x3f20f0`）入队，客户端由 `RemoteEventHandler`（`0x3e36bf`）消费 `QueueDestroyObstacle`(42) 时入队；到期后两者的 `handle_tick_event`（`0x3f1d30`）分别调用 `destroy_obstacle`（`0x3f1b30`，tag 41）〔观测〕。
 
 ### 4.3 延迟 tick 公式与跨版本说明
 
 - `execute_results` 中死亡块（`0x472aad`）与挖洞块（`0x472ce6`）使用同一条整数除法魔术数 `0x88888889 / shr 0x24`（即 `/ 30`）：
   $$\text{tick} = T + 60 + \lfloor I_{\text{stop}} / 30 \rfloor$$
   （记录 `+0x18` 的 `u64` 为 `(u32 soldier_id, u32 point_index)`；Windows 2.0.60 DLL 同步验证 `A = T + 60`，`D = T + 60 + floor(I/30)`，`H = T + 60 + floor(I_stop/30)`，`E = T + 60 + floor(L/30)`）〔逐位 + 观测〕。
-- 早期 3 对 Linux 抓包测得的 `≈ 165 tick`（约 2.75 s）并非固定常量，而是动态公式在 `Istop ≈ 3,150..3,179` 时的具体值：**C-02 与 C-01 均已关闭（`逐位` + `观测`）**——Linux（`0x472ce6..0x472cf7`）、Android arm64（`0x4a8874..0x4a8898`）与 Windows（`0x1800581ea..0x1800581fb`）指令完全一致，401 份冻结回放 342 发匹配挖洞样本中 `H - T` 跨 `65..723`（215 值）、`342/342` 满足 `E - H ∈ {0, 1}`，精确 `H - T = 165` 的回放 `1782760707`/`1793906306` 实测 `Istop = 3153`/`3157`；我方容器侧 `execute_results_on_container` 与 `re/scaffold/offline_match.rs` 均已按精确动态公式延迟提交，生产路径中的遗留常量 `DESTROY_DELAY_TICKS = 165` 已退役。
+- 早期 3 对 Linux 抓包测得的 `≈ 165 tick`（约 2.75 s）并非固定常量，而是动态公式在 `Istop ≈ 3,150..3,179` 时的具体值：**C-02 与 C-01 均已关闭（`逐位` + `观测`）**——Linux（`0x472ce6..0x472cf7`）、Android arm64（`0x4a8874..0x4a8898`）与 Windows（`0x1800581ea..0x1800581fb`）指令完全一致，401 份冻结回放 342 发匹配挖洞样本中 `H - T` 跨 `65..723`（215 值）、`342/342` 满足 `E - H ∈ {0, 1}`，精确 `H - T = 165` 的回放 `1782760707`/`1793906306` 实测 `Istop = 3153`/`3157`；我方容器侧 `execute_results` 与 `re/scaffold/offline_match.rs` 均已按精确动态公式延迟提交，生产路径中的遗留常量 `DESTROY_DELAY_TICKS = 165` 已退役。
 
 ---
 
@@ -179,10 +179,10 @@ Setup
 | 5 | `start_game` | `0x46f690` | 4528 / 3996 | 初始化对局、函数槽与首回合 | `start_game` 和回合管理器的两次初始化，见 §2.1 与 [开局借用](06-verification.md) §128 |
 | 6 | `handle_tick` | `0x470840` | 816 / 784 | tick 转发 + 超时自动开火 + 回 `Setup` 计时 | `handle_tick` |
 | 7 | `set_all_alive` | `0x470b70` | 832 / 892 | 先士兵、后靶子，按各表桶序逐个登记存活 | `set_all_alive` |
-| 8 | `fire_functions` | `0x470eb0` | 5456 / 4864 | 计算当前回合弹道 → 调 `execute_results` | `fire_functions_on_container` |
+| 8 | `fire_functions` | `0x470eb0` | 5456 / 4864 | 计算弹道。空结果直接执行，非空则写点并等待同步 | `fire_functions` |
 | 9 | `set_turn_count` | 内联 | — / 124 | 写 `[+0x118]` 发 `TurnCountInfo`(58) | `set_turn_count` |
 | 10 | `set_turn_limit` | `0x472400` | 112 / 124 | 写 `[+0xc8/+0xcc]` 发 `TurnLimitInfo`(57) | `set_turn_limit` |
-| 11 | `execute_results` | `0x472470` | 4272 / 3712 | 排空事件队列：激活 tick / 计划死亡 / 排队挖洞 | `execute_results_on_container` |
+| 11 | `execute_results` | `0x472470` | 4272 / 3712 | 取走结果向量并按序安排激活、死亡和挖洞 | `execute_results` |
 | 12 | `get_alive_teams` | `0x473520` | 640 / 680 | 枚举生命表返回 `(t1_alive, t2_alive)` | `get_alive_teams` |
 | 13 | `remove_all_players` | `0x4737a0` | 544 / 532 | 清空房间玩家 | `remove_all_players` |
 | 14 | `request_new_player` | `0x4739c0` | 832 / 1356 | Setup 未满 10 人才取号，依次发 13、24、61，返回可选玩家 ID | `request_new_player` |

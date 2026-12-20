@@ -3,7 +3,7 @@
 //! 覆盖范围：
 //! 1. `GraphwarEvent::{NewConnection, ConnectionRemoved, BotAdded}` 完整载荷直接入队；
 //! 2. `GraphwarGameStateManager::{request_new_player, add_soldier_to_player, request_update_function,
-//!    execute_results_on_container, start_game, fire_functions_on_container}` 逐指令语义对拍
+//!    execute_results, start_game, fire_functions}` 逐指令语义对拍
 //!    （Linux / Android arm64 / Windows 2.0.60 三向反汇编，`逐位`）；
 //! 3. 完整 `Setup -> Join -> AddBot -> Customize -> StartGame -> UpdateFunction -> Fire ->
 //!    FunctionsCalculated -> ExecuteResults -> Chat -> Disconnect` 闭环：
@@ -17,7 +17,7 @@ use gw2_rebuild::events::Event;
 use gw2_rebuild::game::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_color_manager::GraphwarColorManager;
 use gw2_rebuild::graphwar_computer_player_manager::ComputerPlayers;
-use gw2_rebuild::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
+use gw2_rebuild::graphwar_effect_manager::EffectType;
 use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
 use gw2_rebuild::graphwar_event::*;
 use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
@@ -32,7 +32,7 @@ use gw2_rebuild::graphwar_life_manager::LifeState;
 use gw2_rebuild::graphwar_mode_manager::{GraphwarModeManager, TimeMode};
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_name_manager::GraphwarNameManager;
-use gw2_rebuild::graphwar_obstacle_manager::{GraphwarObstacleManager, ObstacleTable};
+use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
 use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
 use gw2_rebuild::graphwar_rank_manager::GraphwarRankManager;
@@ -46,13 +46,6 @@ use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnManager, TurnManager};
 use gw2_rebuild::_scaffold::id_probe::IdProbe;
 use gw2_rebuild::turnstate::GameState;
-
-fn new_gsm(name: &str, state: GameState) -> GraphwarGameStateManager {
-    let mut gsm = GraphwarGameStateManager::default();
-    gsm.game_name = name.into();
-    gsm.state = state;
-    gsm
-}
 
 fn get_mod<M: 'static>(
     weak: &std::rc::Weak<RefCell<GraphwarModuleContainer>>,
@@ -309,33 +302,33 @@ fn gsm_request_update_function_matches_three_platform_binary_truth() {
 }
 
 // ===========================================================================
-// 5. execute_results_on_container 三平台逐指令真值
+// 5. execute_results 三平台逐指令真值
 // ===========================================================================
 
 #[test]
 fn gsm_execute_results_matches_three_platform_binary_truth() {
-    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-    let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
-    container.borrow_mut().add_module(Rc::new(RefCell::new(GraphwarTickHandler::default())));
-    let func_mgr = GraphwarFunctionManager::new(Rc::clone(&queue), Rc::downgrade(&container));
-    let positions = GraphwarPlanePosManager::with_queue(Rc::clone(&queue));
-    let probe = ObstacleTable::with_queue(queue.clone());
-    let mut obstacles = probe.manager.borrow_mut();
-    let mut life = LifeState::default();
-    let mut entity_effects = GraphwarEntityEffectManager::default();
-    let mut effects = GraphwarEffectManager::default();
+    let client = gw2_rebuild::graphwar_game_client::GraphwarGameClient::new(None, None);
+    let queue = client.event_queue.clone();
+    let manager = client.get_module::<GraphwarGameStateManager>();
+    let clock = client.get_module::<GraphwarTickHandler>();
+    let func_mgr = client.get_module::<GraphwarFunctionManager>();
+    let positions = client.get_module::<GraphwarPlanePosManager>();
+    let obstacles = client.get_module::<GraphwarObstacleManager>();
+    let life = client.get_module::<LifeState>();
+    let entity_effects = client.get_module::<GraphwarEntityEffectManager>();
 
     // 预置两个函数槽与三个实体（其中 302 故意不登记 EntityEffect 以验证无默认回退）
     func_mgr.borrow_mut().set_function(201, "x", Some("x + 0.000"));
     func_mgr.borrow_mut().set_function(202, "", Some(""));
     positions.borrow().set_position(301, [5.0, 2.0, 0.5].into());
     positions.borrow().set_position(302, [8.0, -1.0, 0.5].into());
-    life.set_alive(301, true, None);
-    life.set_alive(302, true, None);
-    entity_effects.set_entity_effect(301, EffectType::Ash);
+    life.borrow_mut().set_alive(301, true, None);
+    life.borrow_mut().set_alive(302, true, None);
+    entity_effects.borrow_mut().set_entity_effect(301, EffectType::Ash);
     let _ = queue.borrow_mut().drain_tags();
 
-    let mut gsm = new_gsm("Match", GameState::SynchronizingResults);
+    let mut gsm = manager.borrow_mut();
+    gsm.state = GameState::SynchronizingResults;
     gsm.is_server = true;
     let ids = IdProbe::install(50);
     gsm.shot_results = vec![
@@ -366,81 +359,71 @@ fn gsm_execute_results_matches_three_platform_binary_truth() {
         .insert(999, vec![Box::new(|_| panic!("stale trigger"))]);
 
     let now = 1000u32;
-    let plan = gsm.execute_results_on_container(
-        now,
-        &mut func_mgr.borrow_mut(),
-        &mut obstacles,
-        &mut life,
-        &positions.borrow(),
-        &entity_effects,
-        &mut effects,
-    );
+    clock.borrow_mut().set_tick(now);
+    gsm.execute_results();
+    let events = queue.borrow_mut().drain_entries();
+    let [
+        GraphwarEvent::FunctionActive(a),
+        GraphwarEvent::EffectInfo(explosion),
+        GraphwarEvent::FunctionActive(b),
+        GraphwarEvent::QueueDestroyObstacle(hole),
+        GraphwarEvent::LifeQueuedDeath(first),
+        GraphwarEvent::EffectInfo(ash),
+        GraphwarEvent::LifeQueuedDeath(second),
+        GraphwarEvent::GameStateInfo(state),
+    ] = &events[..] else {
+        panic!("unexpected result order: {events:?}");
+    };
 
     // 1) 旧触发器清空，新 EndTurn = max(1001, 1000 + 120 + 305/30) = 1130
-    assert_eq!(plan.end_turn_tick, now + EXECUTION_END_TURN_OFFSET_TICKS + 305 / 30);
-    assert_eq!(plan.end_turn_tick, 1130);
-    assert!(!gsm.pending_tick_triggers.contains_key(&999));
-    assert_eq!(
-        gsm.pending_tick_triggers.get(&1130).map(Vec::len),
-        Some(1)
-    );
+    let end = now + EXECUTION_END_TURN_OFFSET_TICKS + 305 / 30;
+    assert_eq!(end, 1130);
+    assert_eq!(gsm.pending_tick_triggers.len(), 1);
+    assert_eq!(gsm.pending_tick_triggers.get(&end).map(Vec::len), Some(1));
     assert!(gsm.shot_results.is_empty());
+    assert_eq!(gsm.shot_results.capacity(), 0);
 
-    // 2) FunctionActive = now + 60 = 1060；爆炸 = 1060 + 305/30 = 1070（仅 201 非空点列产生）
-    assert_eq!(
-        plan.active_functions,
-        vec![(201, now + EXECUTION_LEAD_IN_TICKS), (202, now + EXECUTION_LEAD_IN_TICKS)]
-    );
+    // 2) 202 有空轨迹，仍然激活，只有 201 产生爆炸。
+    let active = now + EXECUTION_LEAD_IN_TICKS;
+    assert_eq!((a.owner_id, a.active_tick), (201, active));
+    assert_eq!((b.owner_id, b.active_tick), (202, active));
     assert_eq!(func_mgr.borrow().get_function_active_tick(201), Some(1060));
     assert_eq!(func_mgr.borrow().get_function_active_tick(202), Some(1060));
 
-    // 3) 障碍销毁：tick = 1000 + 304/30 + 60 = 1070，radius = 0.5
-    assert_eq!(plan.destroyed_obstacles.len(), 1);
-    assert_eq!(plan.destroyed_obstacles[0].tick, 1070);
-    assert_eq!(plan.destroyed_obstacles[0].radius, OBSTACLE_HOLE_RADIUS);
-    assert!(obstacles.is_destruction_queued([3.04, 1.25], 0.5));
+    // 3) 障碍销毁 tick = 1000 + 304/30 + 60 = 1070
+    assert_eq!(hole.tick, 1070);
+    assert_eq!(hole.radius, OBSTACLE_HOLE_RADIUS);
+    assert_eq!((hole.pos_x, hole.pos_y), (3.04, 1.25));
+    assert!(obstacles.borrow().is_destruction_queued([3.04, 1.25], 0.5));
 
-    // 4) 致死与特效：301 在 1000 + 95/30 + 60 = 1063 且有 AshEffect；302 在 1065 无 EffectInfo
-    assert_eq!(plan.queued_deaths.len(), 2);
-    assert_eq!(plan.queued_deaths[0].entity_id, 301);
-    assert_eq!(plan.queued_deaths[0].tick, 1063);
-    assert_eq!(plan.queued_deaths[1].entity_id, 302);
-    assert_eq!(plan.queued_deaths[1].tick, 1065);
-    assert!(life.has_pending_entity(301));
-    assert!(life.has_pending_entity(302));
-
-    assert_eq!(plan.effects.len(), 2);
-    assert_eq!(plan.effects[0].effect_id, 50);
-    assert_eq!(plan.effects[0].effect_type, EffectType::Explosion);
-    assert_eq!(plan.effects[0].start_tick, 1070);
-    assert!((plan.effects[0].pos_x - 3.04).abs() < 1e-12);
-    assert_eq!(plan.effects[1].effect_id, 51);
-    assert_eq!(plan.effects[1].effect_type, EffectType::Ash);
-    assert_eq!(plan.effects[1].start_tick, 1063);
+    // 4) 301 在 1063 有 Ash，302 在 1065 无 EffectInfo。
+    assert_eq!((first.entity_id, first.tick), (301, 1063));
+    assert_eq!((second.entity_id, second.tick), (302, 1065));
+    assert!(life.borrow().has_pending_entity(301));
+    assert!(life.borrow().has_pending_entity(302));
+    assert_eq!(explosion.effect_id, 50);
+    assert_eq!(explosion.effect_type, EffectType::Explosion);
+    assert_eq!(explosion.start_tick, 1070);
+    assert!((explosion.pos_x - 3.04).abs() < 1e-12);
+    assert_eq!(explosion.pos_y, 1.25);
+    assert_eq!(ash.effect_id, 51);
+    assert_eq!(ash.effect_type, EffectType::Ash);
+    assert_eq!(ash.start_tick, 1063);
+    assert_eq!((ash.pos_x, ash.pos_y), (5.0, 2.0));
     assert_eq!(
         Some(ids.cursor()),
         Some(52),
         "missing EntityEffect on 302 must not allocate an id"
     );
 
-    // 5) 状态切入 ExecutingResults
+    assert_eq!(state.game_state, GameState::ExecutingResults);
     assert_eq!(gsm.game_state(), GameState::ExecutingResults);
 
-    // 6) 空 shot_results 时 end_turn_tick == current_tick + 1
-    let empty_plan = gsm.execute_results_on_container(
-        2000,
-        &mut func_mgr.borrow_mut(),
-        &mut obstacles,
-        &mut life,
-        &positions.borrow(),
-        &entity_effects,
-        &mut effects,
-    );
-    assert_eq!(empty_plan.end_turn_tick, 2001);
-    assert_eq!(
-        gsm.pending_tick_triggers.get(&2001).map(Vec::len),
-        Some(1)
-    );
+    // 空结果只保留下一 tick 的 EndTurn。
+    clock.borrow_mut().set_tick(2000);
+    gsm.execute_results();
+    assert_eq!(gsm.pending_tick_triggers.len(), 1);
+    assert_eq!(gsm.pending_tick_triggers.get(&2001).map(Vec::len), Some(1));
 }
 
 // ===========================================================================

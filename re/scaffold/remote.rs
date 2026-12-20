@@ -357,8 +357,8 @@ pub fn assemble_server_remote_modules(event_queue: Queue) -> Rc<RefCell<Graphwar
 ///
 /// 全部 25 个上行 C2S 请求均经 `GraphwarModuleContainer::get_module_wk::<M>` 直接驱动真实管理器
 /// （包括 `GraphwarGameStateManager` 的 `request_new_player`、`add_soldier_to_player`、
-/// `request_update_function`、`execute_results_on_container`、`start_game` 与
-/// `fire_functions_on_container`），并将包含 tag 5 / 6 / 10 / 71 在内的完整载荷事件写入共享
+/// `request_update_function`、`execute_results`、`start_game` 与
+/// `fire_functions`），并将包含 tag 5 / 6 / 10 / 71 在内的完整载荷事件写入共享
 /// [`GraphwarEventQueue`]。
 ///
 /// [`Self::with_live_server_modules`] 和 [`Self::set_live_lifecycle`] 可开启自动建图与换图。
@@ -522,13 +522,18 @@ impl ModuleContainerClientRemoteHost {
         scope.during(|| self.game_state_manager().borrow_mut().start_game());
     }
 
-    /// 在容器全部真实管理器上执行 [`crate::game::GraphwarGameStateManager::execute_results`]，
-    /// 消费 `gsm.shot_results` 并广播 `FunctionActive`、`EffectInfo`、`QueueDestroyObstacle`、
-    /// `LifeQueuedDeath` 与 `GameStateInfo(ExecutingResults)`。
-    pub fn execute_results_now(
+    pub(crate) fn trace_results_ack(
         &mut self,
-    ) -> crate::graphwar_game_state_manager::ExecuteResultsPlan {
-        self.game_state_manager().borrow_mut().execute_results()
+        manager: &mut crate::game::GraphwarGameStateManager,
+        connection_id: u32,
+    ) {
+        let previous = manager.game_state();
+        manager.set_function_calculated(connection_id);
+        if previous == GameState::SynchronizingResults
+            && manager.game_state() == GameState::ExecutingResults
+        {
+            self.execute_results_triggers += 1;
+        }
     }
 }
 

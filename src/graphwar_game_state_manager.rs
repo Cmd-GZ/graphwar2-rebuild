@@ -5,7 +5,7 @@ use crate::events::Event;
 #[cfg(all(test, not(feature = "player-build")))]
 use crate::game::Match;
 use crate::graphwar_color_manager::GraphwarColorManager;
-use crate::graphwar_effect_manager::{EffectInfo, EffectType, GraphwarEffectManager};
+use crate::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
 use crate::graphwar_entity_effect_manager::{GraphwarEntityEffectManager, BOT_SKIN_PREFIX};
 use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_event_handler::GraphwarEventHandler;
@@ -476,12 +476,14 @@ impl GraphwarGameStateManager {
 
     /// Records `FunctionsCalculated` confirmation from `connection_id` during `SynchronizingResults`,
     /// advancing to `execute_results` once all awaited connections have confirmed.
-    pub fn set_function_calculated(&mut self, connection_id: u32) -> Option<ExecuteResultsPlan> {
+    pub fn set_function_calculated(&mut self, connection_id: u32) {
         if self.state != GameState::SynchronizingResults {
-            return None;
+            return;
         }
         self.sync_waiting.retain(|&id| id != connection_id);
-        self.sync_waiting.is_empty().then(|| self.execute_results())
+        if self.sync_waiting.is_empty() {
+            self.execute_results();
+        }
     }
 
     /// Updates the game state, emits `GameStateInfo`, refreshes `pending_fire` on `WaitingForFunctions`
@@ -567,19 +569,99 @@ impl GraphwarGameStateManager {
         self.state
     }
 
-    pub fn fire_functions(&mut self) -> FireFunctionsPlan {
-        self.fire_functions_on_container(
-            self.current_tick(),
-            &self.get_module::<TurnManager>().borrow(),
-            &self.get_module::<TeamTable>().borrow(),
-            &self.get_module::<GraphwarPlanePosManager>().borrow(),
-            &mut self.get_module::<GraphwarObstacleManager>().borrow_mut(),
-            &mut self.get_module::<LifeState>().borrow_mut(),
-            &mut self.get_module::<GraphwarFunctionManager>().borrow_mut(),
-            &self.get_module::<GraphwarModeManager>().borrow(),
-            &self.get_module::<GraphwarEntityEffectManager>().borrow(),
-            &mut self.get_module::<GraphwarEffectManager>().borrow_mut(),
-        )
+    /// Flush pending submissions and solve all active shots on a copy of the field.
+    pub fn fire_functions(&mut self) {
+        self.set_state(GameState::CalculatingResults);
+        for &soldier_id in &self.pending_fire {
+            self.emit(GraphwarEvent::FunctionFire(ge::FunctionFireEvent {
+                soldier_id,
+            }));
+        }
+        self.pending_fire.clear();
+
+        {
+            let turns = self.get_module::<TurnManager>();
+            let modes = self.get_module::<GraphwarModeManager>();
+            let turns = turns.borrow();
+            for owner in turns.get_current_turn_soldiers() {
+                let positions = self.get_module::<GraphwarPlanePosManager>();
+                let positions = positions.borrow();
+                let position = positions.get_position(owner);
+                let team = self.get_module::<TeamTable>().borrow().get_team(owner);
+                let functions = self.get_module::<GraphwarFunctionManager>();
+                let text = functions
+                    .borrow()
+                    .get_function_text(owner)
+                    .unwrap_or_default();
+
+                match modes.borrow().function_mode {
+                    FunctionMode::DiffEqFunction => {
+                        functions
+                            .borrow_mut()
+                            .set_function(owner, &text, Some(&text));
+                    }
+                    FunctionMode::NormalFunction => {
+                        if let (Some(pos), Some(team)) = (position, team) {
+                            let corrected = GraphwarShotCalculator::calculate_corrected_function(
+                                &text,
+                                &[pos.pos_x, pos.pos_y],
+                                team == GraphwarTeam::Team2,
+                            );
+                            functions
+                                .borrow_mut()
+                                .set_function(owner, &text, Some(&corrected));
+                        }
+                    }
+                }
+            }
+        }
+
+        let obstacles = self
+            .get_module::<GraphwarObstacleManager>()
+            .borrow()
+            .get_data();
+        let mask = obstacles.lock().unwrap().cells.clone();
+        let mask = Arc::new(Mutex::new(mask));
+        let positions = self
+            .get_module::<GraphwarPlanePosManager>()
+            .borrow()
+            .get_data();
+        let life = self.get_module::<LifeState>().borrow().get_data();
+        let turn = self.get_module::<TurnManager>().borrow().get_data();
+        let functions = self
+            .get_module::<GraphwarFunctionManager>()
+            .borrow()
+            .get_data();
+        let teams = self.get_module::<TeamTable>().borrow().get_data();
+        let function_mode = self.get_module::<GraphwarModeManager>().borrow().function_mode;
+        let cfg = ShotConfig {
+            step: SHOT_STEP,
+            mask,
+            positions,
+            life,
+            turn,
+            functions,
+            teams,
+            rasterize_obstacles: true,
+            function_mode,
+            enabled: true,
+            count_obstacles: false,
+        };
+        self.shot_results = GraphwarShotCalculator::calculate_shot_results(&cfg);
+        if self.shot_results.is_empty() {
+            self.execute_results();
+            return;
+        }
+
+        for result in &self.shot_results {
+            if let ShotResult::Path { owner, points } = result {
+                self.get_module::<GraphwarFunctionManager>()
+                    .borrow_mut()
+                    .set_function_points(*owner, Some(points.clone()));
+            }
+        }
+        self.sync_waiting = self.players.clone();
+        self.set_state(GameState::SynchronizingResults);
     }
 
     /// Sets the disconnection reason without emitting an event.
@@ -592,16 +674,70 @@ impl GraphwarGameStateManager {
         self.disconnection_reason()
     }
 
-    pub fn execute_results(&mut self) -> ExecuteResultsPlan {
-        self.execute_results_on_container(
-            self.current_tick(),
-            &mut self.get_module::<GraphwarFunctionManager>().borrow_mut(),
-            &mut self.get_module::<GraphwarObstacleManager>().borrow_mut(),
-            &mut self.get_module::<LifeState>().borrow_mut(),
-            &self.get_module::<GraphwarPlanePosManager>().borrow(),
-            &self.get_module::<GraphwarEntityEffectManager>().borrow(),
-            &mut self.get_module::<GraphwarEffectManager>().borrow_mut(),
-        )
+    /// Schedule the end of the turn, then publish each result in solver order.
+    pub fn execute_results(&mut self) {
+        self.pending_tick_triggers.clear();
+        let now = self.current_tick();
+        let mut end = now.wrapping_add(1);
+        for result in &self.shot_results {
+            if let ShotResult::Path { points, .. } = result {
+                let trigger = now
+                    .wrapping_add(EXECUTION_END_TURN_OFFSET_TICKS)
+                    .wrapping_add(points.len() as u32 / EXECUTION_POINTS_PER_TICK);
+                end = end.max(trigger);
+            }
+        }
+        self.queue_end_turn_trigger(end);
+
+        for result in std::mem::take(&mut self.shot_results) {
+            match result {
+                ShotResult::Path { owner, points } => {
+                    let active = self.current_tick().wrapping_add(EXECUTION_LEAD_IN_TICKS);
+                    self.get_module::<GraphwarFunctionManager>()
+                        .borrow_mut()
+                        .set_function_active_tick(owner, Some(active));
+                    if let Some(&point) = points.last() {
+                        let tick =
+                            active.wrapping_add(points.len() as u32 / EXECUTION_POINTS_PER_TICK);
+                        self.get_module::<GraphwarEffectManager>()
+                            .borrow_mut()
+                            .add_new_effect(point, EffectType::Explosion, tick);
+                    }
+                }
+                ShotResult::Obstacle { x, y, index, .. } => {
+                    let tick = self
+                        .current_tick()
+                        .wrapping_add(index / EXECUTION_POINTS_PER_TICK)
+                        .wrapping_add(EXECUTION_LEAD_IN_TICKS);
+                    self.get_module::<GraphwarObstacleManager>()
+                        .borrow_mut()
+                        .queue_destroy_obstacle([x, y], OBSTACLE_HOLE_RADIUS, tick);
+                }
+                ShotResult::Hit { target, index } => {
+                    let tick = self
+                        .current_tick()
+                        .wrapping_add(index / EXECUTION_POINTS_PER_TICK)
+                        .wrapping_add(EXECUTION_LEAD_IN_TICKS);
+                    self.get_module::<LifeState>()
+                        .borrow_mut()
+                        .set_queued_death(target, tick);
+                    let positions = self.get_module::<GraphwarPlanePosManager>();
+                    let positions = positions.borrow();
+                    if let Some(pos) = positions.get_position(target) {
+                        let registered = self.get_module::<GraphwarEntityEffectManager>();
+                        let effects = self.get_module::<GraphwarEffectManager>();
+                        let effect = registered.borrow().get_entity_effect(target);
+                        if let Some(kind) = effect {
+                            effects
+                                .borrow_mut()
+                                .add_new_effect((pos.pos_x, pos.pos_y), kind, tick);
+                        }
+                    }
+                }
+                ShotResult::Miss { .. } | ShotResult::Count { .. } => {}
+            }
+        }
+        self.set_state(GameState::ExecutingResults);
     }
 
     pub fn turn_limit_opt(&self) -> Option<u32> {
@@ -1124,286 +1260,6 @@ impl GraphwarGameStateManager {
             self.setup_and_start_game();
         }
     }
-
-    /// Consumes buffered `shot_results`, schedules the end-of-turn trigger, queues trajectory
-    /// activations, obstacle craters, entity deaths, and visual effects, and enters `ExecutingResults`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn execute_results_on_container(
-        &mut self,
-        current_tick: u32,
-        functions: &mut GraphwarFunctionManager,
-        obstacles: &mut GraphwarObstacleManager,
-        life: &mut LifeState,
-        positions: &GraphwarPlanePosManager,
-        entity_effects: &GraphwarEntityEffectManager,
-        effects: &mut GraphwarEffectManager,
-    ) -> ExecuteResultsPlan {
-        self.pending_tick_triggers.clear();
-
-        let mut end_turn_tick = current_tick.wrapping_add(1);
-        for res in &self.shot_results {
-            if let ShotResult::Path { points, .. } = res {
-                let candidate = current_tick
-                    .wrapping_add(EXECUTION_END_TURN_OFFSET_TICKS)
-                    .wrapping_add((points.len() as u32) / EXECUTION_POINTS_PER_TICK);
-                if candidate > end_turn_tick {
-                    end_turn_tick = candidate;
-                }
-            }
-        }
-        self.queue_end_turn_trigger(end_turn_tick);
-
-        let drained = std::mem::take(&mut self.shot_results);
-        let mut active_functions = Vec::new();
-        let mut emitted_effects = Vec::new();
-        let mut destroyed_obstacles = Vec::new();
-        let mut queued_deaths = Vec::new();
-        let mut events = Vec::new();
-
-        for item in drained {
-            match item {
-                ShotResult::Path {
-                    owner: owner_id,
-                    points,
-                } => {
-                    let active_tick = current_tick.wrapping_add(EXECUTION_LEAD_IN_TICKS);
-                    functions.set_function_active_tick(owner_id, Some(active_tick));
-                    active_functions.push((owner_id, active_tick));
-                    events.push(Event::FunctionActive);
-
-                    if let Some(&(end_x, end_y)) = points.last() {
-                        let explosion_tick = active_tick
-                            .wrapping_add((points.len() as u32) / EXECUTION_POINTS_PER_TICK);
-                        let effect_id = effects.add_new_effect(
-                            (end_x, end_y),
-                            EffectType::Explosion,
-                            explosion_tick,
-                        );
-                        emitted_effects.push(EffectInfo {
-                            pos_x: end_x,
-                            pos_y: end_y,
-                            effect_id,
-                            start_tick: explosion_tick,
-                            effect_type: EffectType::Explosion,
-                        });
-                        events.push(Event::EffectInfo);
-                    }
-                }
-                ShotResult::Obstacle {
-                    x: pos_x,
-                    y: pos_y,
-                    index: step_index,
-                    ..
-                } => {
-                    let destroy_tick = current_tick
-                        .wrapping_add(step_index / EXECUTION_POINTS_PER_TICK)
-                        .wrapping_add(EXECUTION_LEAD_IN_TICKS);
-                    obstacles.queue_destroy_obstacle(
-                        [pos_x, pos_y],
-                        OBSTACLE_HOLE_RADIUS,
-                        destroy_tick,
-                    );
-                    destroyed_obstacles.push(QueuedObstacleDestruction {
-                        pos_x,
-                        pos_y,
-                        radius: OBSTACLE_HOLE_RADIUS,
-                        tick: destroy_tick,
-                    });
-                    events.push(Event::QueueDestroyObstacle);
-                }
-                ShotResult::Miss { .. } | ShotResult::Count { .. } => {}
-                ShotResult::Hit {
-                    target: entity_id,
-                    index: step_index,
-                } => {
-                    let death_tick = current_tick
-                        .wrapping_add(step_index / EXECUTION_POINTS_PER_TICK)
-                        .wrapping_add(EXECUTION_LEAD_IN_TICKS);
-                    life.set_queued_death(entity_id, death_tick);
-                    queued_deaths.push(QueuedLifeDeath {
-                        entity_id,
-                        tick: death_tick,
-                    });
-                    events.push(Event::LifeQueuedDeath);
-
-                    if let Some(pos) = positions.get_position(entity_id) {
-                        if let Some(effect_type) = entity_effects.get_entity_effect(entity_id) {
-                            let effect_id = effects.add_new_effect(
-                                (pos.pos_x, pos.pos_y),
-                                effect_type,
-                                death_tick,
-                            );
-                            emitted_effects.push(EffectInfo {
-                                pos_x: pos.pos_x,
-                                pos_y: pos.pos_y,
-                                effect_id,
-                                start_tick: death_tick,
-                                effect_type,
-                            });
-                            events.push(Event::EffectInfo);
-                        }
-                    }
-                }
-            }
-        }
-
-        self.set_state(GameState::ExecutingResults);
-        events.push(Event::GameStateInfo);
-
-        ExecuteResultsPlan {
-            current_tick,
-            end_turn_tick,
-            active_functions,
-            effects: emitted_effects,
-            destroyed_obstacles,
-            queued_deaths,
-            events,
-        }
-    }
-
-    /// Transitions to `CalculatingResults`, flushes remaining `pending_fire` soldiers, computes
-    /// origin-corrected functions and shot trajectories on a cloned obstacle mask, and either executes
-    /// immediately (when no trajectories were produced) or enters `SynchronizingResults`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn fire_functions_on_container(
-        &mut self,
-        current_tick: u32,
-        turns: &TurnManager,
-        teams: &TeamTable,
-        positions: &GraphwarPlanePosManager,
-        obstacles: &mut GraphwarObstacleManager,
-        life: &mut LifeState,
-        functions: &mut GraphwarFunctionManager,
-        modes: &GraphwarModeManager,
-        entity_effects: &GraphwarEntityEffectManager,
-        effects: &mut GraphwarEffectManager,
-    ) -> FireFunctionsPlan {
-        self.set_state(GameState::CalculatingResults);
-
-        for &soldier_id in &self.pending_fire {
-            self.emit(GraphwarEvent::FunctionFire(ge::FunctionFireEvent {
-                soldier_id,
-            }));
-        }
-        self.pending_fire.clear();
-
-        let turn_soldiers: Vec<u32> = turns.get_current_turn_soldiers();
-
-        for &sid in &turn_soldiers {
-            let pos = positions.get_position(sid);
-            let team = teams.get_team(sid);
-            let raw_text = functions.get_function_text(sid).unwrap_or_default();
-            match modes.function_mode {
-                FunctionMode::DiffEqFunction => {
-                    functions.set_function(sid, &raw_text, Some(&raw_text));
-                }
-                FunctionMode::NormalFunction => {
-                    if let (Some(team), Some(pos)) = (team, pos) {
-                        let corrected = GraphwarShotCalculator::calculate_corrected_function(
-                            &raw_text,
-                            &[pos.pos_x, pos.pos_y],
-                            team == GraphwarTeam::Team2,
-                        );
-                        functions.set_function(sid, &raw_text, Some(&corrected));
-                    }
-                }
-            }
-        }
-
-        // Carve obstacles only on a cloned mask during calculation; live obstacle destructions apply at execution ticks.
-        let cfg = ShotConfig {
-            step: SHOT_STEP,
-            mask: Arc::new(Mutex::new(obstacles.get_data().lock().unwrap().cells.clone())),
-            positions: positions.get_data(),
-            life: life.get_data(),
-            turn: turns.get_data(),
-            functions: functions.get_data(),
-            teams: teams.get_data(),
-            rasterize_obstacles: true,
-            function_mode: modes.function_mode,
-            enabled: true,
-            count_obstacles: false,
-        };
-        self.shot_results = GraphwarShotCalculator::calculate_shot_results(&cfg);
-
-        if self.shot_results.is_empty() {
-            let exec = self.execute_results_on_container(
-                current_tick,
-                functions,
-                obstacles,
-                life,
-                positions,
-                entity_effects,
-                effects,
-            );
-            return FireFunctionsPlan {
-                shot_count: 0,
-                sync_waiting: Vec::new(),
-                next_state: GameState::ExecutingResults,
-                executed_immediately: Some(exec),
-            };
-        }
-
-        let mut shot_count = 0usize;
-        for res in &self.shot_results {
-            if let ShotResult::Path {
-                owner: owner_id,
-                points,
-            } = res
-            {
-                shot_count += 1;
-                functions.set_function_points(*owner_id, Some(points.clone()));
-            }
-        }
-
-        self.sync_waiting = self.players.clone();
-        let sync_waiting = self.sync_waiting.clone();
-        self.set_state(GameState::SynchronizingResults);
-
-        FireFunctionsPlan {
-            shot_count,
-            sync_waiting,
-            next_state: GameState::SynchronizingResults,
-            executed_immediately: None,
-        }
-    }
-}
-
-/// Obstacle destruction scheduled by `execute_results_on_container`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct QueuedObstacleDestruction {
-    pub pos_x: f64,
-    pub pos_y: f64,
-    pub radius: f64,
-    pub tick: u32,
-}
-
-/// Entity death scheduled by `execute_results_on_container`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct QueuedLifeDeath {
-    pub entity_id: u32,
-    pub tick: u32,
-}
-
-/// Summary receipt returned by `GraphwarGameStateManager::execute_results_on_container`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ExecuteResultsPlan {
-    pub current_tick: u32,
-    pub end_turn_tick: u32,
-    pub active_functions: Vec<(u32, u32)>,
-    pub effects: Vec<EffectInfo>,
-    pub destroyed_obstacles: Vec<QueuedObstacleDestruction>,
-    pub queued_deaths: Vec<QueuedLifeDeath>,
-    pub events: Vec<Event>,
-}
-
-/// Summary receipt returned by `GraphwarGameStateManager::fire_functions_on_container`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct FireFunctionsPlan {
-    pub shot_count: usize,
-    pub sync_waiting: Vec<u32>,
-    pub next_state: GameState,
-    pub executed_immediately: Option<ExecuteResultsPlan>,
 }
 
 #[cfg(all(test, not(feature = "player-build")))]

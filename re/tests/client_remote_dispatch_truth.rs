@@ -433,7 +433,8 @@ impl ClientRemoteHost for RecorderClientHost {
         let mut gsm = manager.borrow_mut();
         gsm.state = self.game_state;
         gsm.sync_waiting = std::mem::take(&mut self.sync_waiting);
-        if gsm.set_function_calculated(connection_id).is_some() {
+        gsm.set_function_calculated(connection_id);
+        if self.game_state == GameState::SynchronizingResults && gsm.game_state() == GameState::ExecutingResults {
             self.calls.push((
                 "GraphwarGameStateManager::execute_results".into(),
                 json!({}),

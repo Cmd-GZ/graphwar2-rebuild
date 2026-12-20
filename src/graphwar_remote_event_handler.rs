@@ -1036,9 +1036,11 @@ impl<H: ClientRequestContext> ClientRemoteHost for H {
     }
 
     fn gsm_set_function_calculated(&mut self, connection_id: u32) {
-        let plan = self.game_state_manager().borrow_mut().set_function_calculated(connection_id);
-        if let Some(trace) = self.trace() {
-            trace.execute_results_triggers += usize::from(plan.is_some());
+        let manager = self.game_state_manager();
+        let mut manager = manager.borrow_mut();
+        match self.trace() {
+            Some(trace) => trace.trace_results_ack(&mut manager, connection_id),
+            None => manager.set_function_calculated(connection_id),
         }
     }
 
