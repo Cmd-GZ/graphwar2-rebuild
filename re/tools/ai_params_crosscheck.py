@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """AI 进化器（`graphwar_function_evolutionator`）**参数/常量层逐位对表**。
 
+历史对表。F.* 等行的复原侧行为描述是当时手写的判断，不会随源码更新。
+当前变异与单父代区间替换见 function_mutation.py 和 re/docs/06-verification.md §215。
+
 真值侧 = `.reference/game/libgraphwarrust.so`
 （sha256 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187）；
 我方侧 = `src/graphwar_function_evolutionator.rs` + `src/lib.rs` 的 `Function` tag 号。

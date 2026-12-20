@@ -292,4 +292,4 @@ src/math_function.rs	52	—	—	1	0	未匹配	—	2	52..53	1	是	0x4eb830	—	�
 src/math_function.rs	75	MathFunction::new	src/math_function.rs:126	2	23	首个匹配	21	1	75..75	1	是	0x4ed670	S	—
 src/math_function.rs	184	MathFunction::simplify_recursive	src/math_function.rs:266	3	109	同锚组不可定序	108	1	184..184	3	否	0x4eb920,0x4eb9d0,0x4ebbe0	A	—
 src/math_function.rs	285	—	—	4	101	未匹配	100	1	285..285	1	是	0x4ec160	—	—
-src/math_function.rs	452	FunctionRandomizer::mutate_fine_tune	src/math_function.rs:371	5	167	顺序一致	166	10	452..478	1	是	0x4ee720	S	—
+src/math_function.rs	452	FunctionRandomizer::mutate_fine_tune	src/math_function.rs:375	5	167	顺序一致	166	10	452..478	1	是	0x4ee720	S	—

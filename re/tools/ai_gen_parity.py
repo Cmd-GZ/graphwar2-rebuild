@@ -16,19 +16,20 @@ T28 把内部改成“字流”（1 字/次）后，这条就能闭合了。本�
     非 const token 的 `value` 字段在二进制里是**上一枚常量的残值**（生成本来就不写它），
     所以夹具照抄但测试不比（见 TSV 里 `value_kind` 列）。
 
-被调的真二进制函数（vaddr）：
+被调的真二进制函数（vaddr）。下面只描述 Linux 机器码的传参位置。输入向量按地址传递，
+调用方交出其缓冲区，不能据此推断是 Rust 共享借用。替换与微调的内存跟踪见 function_mutation.py。
 
-| 名字 | vaddr | 签名（从指令读出） |
+| 夹具名 | vaddr | 调用约定 |
 |---|---|---|
 | `random_function` | `0x4ef020` | `fn(sret *mut Vec<Token>, mode: u8)`；**不补齐**，`n<=0` 返回空 Vec |
-| `assemble`（补齐） | `0x4ee0e0` | `fn(sret *mut Vec<Token>, mode: u8, src: &Vec<Token>)` |
-| `mutate` | `0x4ee720` | `fn(sret *mut Vec<Token>, src: &Vec<Token>)` |
-| `factory`（子代工厂） | `0x4ee3a0` | `fn(sret *mut Vec<Token>, mode: &u8, parent: &Vec<Token>)` |
+| `assemble`（补齐） | `0x4ee0e0` | `fn(sret *mut Vec<Token>, mode: u8, src: *mut Vec<Token>)` |
+| `mutate` | `0x4ee720` | `fn(sret *mut Vec<Token>, src: *mut Vec<Token>)` |
+| `factory`（子代工厂） | `0x4ee3a0` | `fn(sret *mut Vec<Token>, mode: *const u8, parent: *mut Vec<Token>)` |
 
 用法：
 
-    .reference/venv/bin/python tools/ai_gen_parity.py            # 写 fixtures/ai_gen_parity.tsv
-    .reference/venv/bin/python tools/ai_gen_parity.py --print    # 只打印
+    .reference/venv/bin/python re/tools/ai_gen_parity.py            # 写 re/fixtures/ai_gen_parity.tsv
+    .reference/venv/bin/python re/tools/ai_gen_parity.py --print    # 只打印
 
 ⚠️ 依赖 `.reference/analysis-repo` 的 `gwemu`（unicorn）与 `.reference/game/libgraphwarrust.so`。
 """

@@ -53,6 +53,7 @@ import sys
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 import ban_sites
+import mutation_sites
 
 LINUX_SO_SHA256 = "9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187"
 EXPECTED_FDE_COUNT = 13430
@@ -73,7 +74,7 @@ ARG_COLLECTORS = {
     0x3C0030: "Vec<String>::from_iter(std::env::Args)",
     0x3BFB50: "Vec<String>::from_iter(Chain<Once<String>, IntoIter<String>>)",
 }
-CONFIRMED_LIBRARY_STARTS = {0x47E180, *TRAJECTORY_COLLECTORS, *ARG_COLLECTORS}
+CONFIRMED_LIBRARY_STARTS = {0x47E180, *TRAJECTORY_COLLECTORS, *ARG_COLLECTORS, *mutation_sites.NAMES}
 EXPECTED_C08_ROWS = 261
 EXPECTED_T248_ROWS = 248
 EXPECTED_GTE_ROWS = 132
@@ -649,6 +650,15 @@ def validate_three_table_linkage(
                 or (owner and owner + " 的" not in row.get("evid", ""))):
             errors.append(f"3-table linkage mismatch: incorrect collector identity at {addr:#x}")
 
+    mutations = {addr for addr, row in gt_by_addr.items() if row["layer"] == "L6-mutation"}
+    if mutations != set(mutation_sites.NAMES):
+        errors.append(f"Unexpected L6-mutation starts: {sorted(hex(a) for a in mutations)}")
+    for addr, name in mutation_sites.NAMES.items():
+        row = gt_by_addr.get(addr, {})
+        kind = ("na:std-mono", "spec-from-iter") if addr == mutation_sites.COLLECT else ("na:other", "drop-glue")
+        if ((row.get("cls"), row.get("sub")) != kind or row.get("name") != name
+                or row.get("attributed") != "entry" or "tools/function_mutation.py" not in row.get("evid", "")):
+            errors.append(f"3-table linkage mismatch: incorrect mutation specialization at {addr:#x}")
     for addr, name in ARG_COLLECTORS.items():
         row = gt_by_addr.get(addr, {})
         if (row.get("name") != name or row.get("layer") != "L6-startup"

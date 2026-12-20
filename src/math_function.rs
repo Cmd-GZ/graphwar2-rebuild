@@ -325,7 +325,11 @@ impl FunctionRandomizer {
     /// Generate a raw unadjusted slice of random tokens with length drawn from `Normal(10.0, 5.0)`.
     pub fn create_random_region(self, rng: &mut impl FunctionRng) -> Vec<Token> {
         let len = rng.normal(10.0, 5.0) as i32;
-        (0..len).map(|_| self.draw_token(rng)).collect()
+        let mut tokens = Vec::new();
+        for _ in 0..len {
+            tokens.push(self.draw_token(rng));
+        }
+        tokens
     }
 
     /// Generate a complete random [`MathFunction`] by creating a random region, repairing arity,
@@ -383,7 +387,7 @@ impl FunctionRandomizer {
                 value * (1.0 + rng.normal(0.0, 1.0))
             });
         } else {
-            let c = rng.normal(0.0, ADJUST_CONST_RANGE);
+            tokens.insert(i, CONST(rng.normal(0.0, ADJUST_CONST_RANGE)));
             let op = if (rng.word() as i32) >= 0 {
                 ADD
             } else if (rng.word() as i32) >= 0 {
@@ -391,7 +395,7 @@ impl FunctionRandomizer {
             } else {
                 MULTIPLY
             };
-            tokens.splice(i..i, [op, CONST(c)]);
+            tokens.insert(i, op);
         }
         tokens
     }
@@ -418,7 +422,7 @@ impl FunctionRandomizer {
         } else {
             let first = rng.index() % tokens.len();
             let end = first + rng.index() % (tokens.len() - first);
-            tokens.splice(first..end, replacement);
+            drop(tokens.splice(first..end, replacement).collect::<Vec<_>>());
         }
         self.adjust_tokens(tokens, rng)
     }

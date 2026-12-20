@@ -6385,3 +6385,22 @@ godot --headless --path client --script res://tools/curve_on_screen_check.gd
 .reference/venv/bin/python re/tools/startup_sites.py --check
 cargo test --offline --test root_args_truth
 ```
+
+## 215. 词元替换与变量微调
+
+〔观测〕Linux `FunctionRandomizer::mutate_function` 在 `0x4ee5c9` 把区间、尾段、原向量和替换迭代器交给 `0x3be7d0`。收集器调用 `0x3c7630` 时移除区间的迭代器已经耗尽，替换迭代器仍在。返回时原向量已完成替换，收集结果只含移除的词元。非空时 `0x4ee5ec` 释放该结果，`0x4ee61d` 才把改好的向量交给 `adjust_tokens`。空父代直接采用新片段，跳过切点和收集器。
+
+〔观测〕[入口检查](../tools/mutation_sites.py) 核对 Linux 两个 FDE、调用点、字节摘要和 GOT。Android `0x447788 → 0x3b3d04` 内三处调用 `0x3b9270`，其名为 `drop_in_place<Splice<IntoIter<FunctionToken>>>`。Mac Intel `0x9bb28 → 0xe2d80 → 0xdb3c0`、ARM64 `0xc354c → 0xa2454 → 0x9ab64` 同时保留收集器和析构的完整类型。由此订正 [历史台账](../fixtures/triage_248_audit.tsv) 第 016、029 项的 `Drain` 归属，两项均为库或编译器入口。四个 Linux 析构调用点含清理路径，未人为触发展开。
+
+〔逐位〕[变异探针](../tools/function_mutation.py) 用 `00..1f` 种子连续执行 [128 次调用](../fixtures/function_mutation_truth.jsonl)。Linux 从受控熵源取得线程随机状态，其余四份机器码注入同种子的线程句柄。Android `0x4475fc` 和 Mac ARM64 用 `x8` 返回向量。Windows 用 COFF 定位 `RVA 0x2f820`。上述五份 2.0.60 机器码和 Rust 测试逐次比较结果容量、1,480 枚词元的标签、常数位型及累计游标，末次为 1,565 个 u32。非常数的无效载荷不比。样本含空向量、无可选叶子的非完整表达式，以及父代长 19、20、21 的空切口和实际删除。
+
+〔观测〕Linux 的 51 次区间替换包含 29 次空切口，另 22 次共移除 81 枚词元。5 次空父代直接补齐。微调包含常数 10 次、无叶子 12 次、变量 50 次。`x` 在 `0x4ee8df`、`y` 在 `0x4eec5d` 首次搬移尾段，抽运算符前常数已在选中位置。第二次从同一索引搬移再放入加、乘、除，分别观测到 26、12、12 次。`create_random_region` 在 `0x4ef2c5` 按需扩容并回到 `0x4ef0f0` 写元素。49 次新片段中有 42 次容量与长度不同。旧实现对第 2 个输入给出 13，实测为 16。现逐个追加，微调两次插入，区间替换收集后释放旧词元。
+
+〔推断〕向量移交符合按值传递，机器码中的地址参数不能单独证明源级形参。`replace_region` 保留为复原侧复用分支的辅助方法。〔未知〕上述实验没有测量真实分配耗时对限时搜索和出手选择的影响。
+
+```bash
+.reference/venv/bin/python re/tools/function_mutation.py --check --library client/libgw2_rebuild.so
+.reference/venv/bin/python re/tools/function_creation.py --check --history
+.reference/venv/bin/python re/tools/evolution_search_oracle.py --check
+cargo test --offline -p gw2-rebuild --lib mutation_vectors_and_cursor
+```

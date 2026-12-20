@@ -96,6 +96,7 @@ import turn_sites  # noqa: E402
 import value_sites  # noqa: E402
 import time_probe_sites  # noqa: E402
 import function_collectors  # noqa: E402
+import mutation_sites  # noqa: E402
 import line_collector  # noqa: E402
 import server_table_sites  # noqa: E402
 import ban_sites  # noqa: E402
@@ -1136,6 +1137,15 @@ def observed_entries(ctx, starts, cov):
     out.update(classdb_entries(ctx, starts, cov, out))
     out.update(rng_entries(ctx, starts, cov, out))
     out.update(diagnostic_entries(ctx, starts, cov, out))
+    for pc, name in mutation_sites.validate(ctx).items():
+        if pc not in starts or pc in cov or pc in out:
+            raise ValueError(f'{pc:#x}: mutation specialization collision')
+        collect = pc == mutation_sites.COLLECT
+        note = ("0x4ee5c9 收集旧区间，非空时在 0x4ee5ec 释放" if collect else
+                "0x3be7d0 内四个直接调用。处理替换迭代器并恢复尾段")
+        out[pc] = dict(cls=CLS_STD if collect else CLS_OTHER, sub="spec-from-iter" if collect else "drop-glue",
+                       layer="L6-mutation", module="—", name=name, attributed="entry",
+                       evid=f"观测 {note}。Android 析构符号与 Mac 双架构完整类型，见 tools/function_mutation.py")
     for pc, (sub, name, note) in startup_sites.entries(ctx).items():
         if pc not in starts or pc in cov or pc in out:
             raise ValueError(f'{pc:#x}: startup entry collision')
@@ -1962,6 +1972,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L6-turn 为玩家表取键和 TurnHolder 的哈希表操作，见 turn_sites.tsv。\n")
         fh.write("# L6-media 为根节点、视频写入器析构、Rc 特化与 FDE 内切段，见 tools/media_drop_sites.py。\n")
         fh.write("# L6-time 为 TimeProbe 析构副本，0x501d50 已单列，见 tools/time_probe_sites.py。\n")
+        fh.write("# L6-mutation 为 FunctionToken 的 Splice 收集与析构，见 tools/function_mutation.py。\n")
         fh.write("# L6-socket 为连接、封禁及共用 u32 映射的哈希表特化，见 tools/server_table_sites.py。\n")
         fh.write("# L6-ban 为封禁地址集合的查询和键处理特化，见 tools/ban_sites.py。\n")
         fh.write("# L6-value 为位置、效果、队伍、生命表的共用或独立特化，见 tools/value_sites.py。\n")
@@ -3943,6 +3954,8 @@ def cmd_write_diff(old_path, path=None):
                 a, n["evid"], "tools/macos_parser.py")
         elif n["layer"] == "L6-time":
             add("drop-glue", a, n["evid"], "tools/time_probe_drop_oracle.py")
+        elif n["layer"] == "L6-mutation":
+            add("std-mono" if n["cls"] == CLS_STD else "drop-glue", a, n["evid"], "tools/function_mutation.py")
         elif n["layer"] == "L6-media":
             add("std-mono" if n["cls"] == CLS_STD else "drop-glue",
                 a, n["evid"], "tools/media_drop_sites.py")

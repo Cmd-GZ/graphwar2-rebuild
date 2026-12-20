@@ -136,6 +136,17 @@ class GlobalEntryChecks(unittest.TestCase):
             with mock.patch.dict(table, {pc: []}), self.assertRaises(ValueError):
                 gt.function_collectors.linux_sites(self.ctx)
 
+    def test_mutation_collector_and_drop(self):
+        expected = gt.mutation_sites.validate(self.ctx)
+        actual = {pc: row["name"] for pc, row in self.rows.items() if row["layer"] == "L6-mutation"}
+        self.assertEqual(actual, expected)
+        calls = self.ctx.index()[0]
+        for pc in expected:
+            with mock.patch.dict(calls, {pc: list(calls[pc])[1:]}), self.assertRaises(ValueError):
+                gt.mutation_sites.validate(self.ctx)
+            with mock.patch.dict(gt.mutation_sites.DIGESTS, {pc: "0" * 64}), self.assertRaises(ValueError):
+                gt.mutation_sites.validate(self.ctx)
+
     def test_user_args_collectors(self):
         gt.startup_sites.entries(self.ctx)
         for pc, adapter in ((0x3c0030, "std::env::Args"), (0x3bfb50, "Chain<Once<String>, IntoIter<String>>")):

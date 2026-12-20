@@ -4,6 +4,67 @@
     };
     use crate::_scaffold::rng::ChaCha12;
 
+    fn formatted_tokens(tokens: &[Token]) -> String {
+        tokens.iter().map(|t| match t.tag() {
+            Function::Const => format!("17:{:016x}", t.value().to_bits()),
+            tag => (tag as u64).to_string(),
+        }).collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn mutation_vectors_and_cursor_follow_the_native_stream() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            mode: u8,
+            parent: String,
+            capacity: usize,
+            tokens: String,
+            result_cap: usize,
+            words: usize,
+            region: Option<String>,
+            region_cap: Option<usize>,
+        }
+        let seed = std::array::from_fn(|i| i as u8);
+        let mut rng = ChaCha12::from_seed(&seed);
+        let fetched = std::cell::Cell::new(0usize);
+        let mut next = || {
+            fetched.set(fetched.get() + 2);
+            rng.next_u64()
+        };
+        let mut stream = Words::new(&mut next);
+        let rows = include_str!("../../fixtures/function_mutation_truth.jsonl");
+        assert_eq!(rows.lines().count(), 128);
+        let mut consumed = 0;
+        for (i, line) in rows.lines().enumerate() {
+            let case: Case = serde_json::from_str(line).unwrap();
+            let randomizer = FunctionRandomizer { diff_eq: case.mode == 1 };
+            let mut parent = Vec::with_capacity(case.capacity);
+            for token in case.parent.split_whitespace() {
+                let (tag, bits) = token.split_once(':').unwrap_or((token, "0"));
+                parent.push(Token::from_parts(
+                    fn_of_tag(tag.parse().unwrap()),
+                    f64::from_bits(u64::from_str_radix(bits, 16).unwrap()),
+                ));
+            }
+            assert_eq!(parent.capacity(), case.capacity);
+            // Recreate this one intermediate after the branch draw, off the main stream.
+            if let Some(expected) = case.region {
+                let mut copy = ChaCha12::from_seed(&seed);
+                for _ in 0..=consumed {
+                    copy.next_u32();
+                }
+                let region = randomizer.create_random_region(&mut Words::new(&mut || copy.next_u64()));
+                assert_eq!(formatted_tokens(&region), expected, "region {i}");
+                assert_eq!(Some(region.capacity()), case.region_cap, "region capacity {i}");
+            }
+            let result = randomizer.mutate_function(parent, &mut stream);
+            assert_eq!(formatted_tokens(&result), case.tokens, "mutation {i}");
+            assert_eq!(result.capacity(), case.result_cap, "mutation capacity {i}");
+            consumed = fetched.get() - usize::from(stream.spare.is_some());
+            assert_eq!(consumed, case.words, "word cursor after mutation {i}");
+        }
+    }
+
     /// Windows RVA 0x307e0 与 ELF / Mach-O 各阶段逐次对照。
     /// 保留两次调用间未使用的高半字，单独比较每次生成结束的字游标。
     #[test]
@@ -28,11 +89,7 @@
             assert_eq!(case.mode as usize, i % 2);
             let randomizer = FunctionRandomizer { diff_eq: case.mode == 1 };
             let function = randomizer.create_random_function(&mut stream);
-            let tokens = function.tokens().iter().map(|t| match t.tag() {
-                Function::Const => format!("17:{:016x}", t.value().to_bits()),
-                tag => (tag as u64).to_string(),
-            }).collect::<Vec<_>>().join(" ");
-            assert_eq!(tokens, case.tokens, "candidate {i}");
+            assert_eq!(formatted_tokens(function.tokens()), case.tokens, "candidate {i}");
             let consumed = fetched.get() - usize::from(stream.spare.is_some());
             assert_eq!(consumed, case.words, "word cursor after candidate {i}");
         }

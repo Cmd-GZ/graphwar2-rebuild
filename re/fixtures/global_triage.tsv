@@ -18,6 +18,7 @@
 # L6-turn 为玩家表取键和 TurnHolder 的哈希表操作，见 turn_sites.tsv。
 # L6-media 为根节点、视频写入器析构、Rc 特化与 FDE 内切段，见 tools/media_drop_sites.py。
 # L6-time 为 TimeProbe 析构副本，0x501d50 已单列，见 tools/time_probe_sites.py。
+# L6-mutation 为 FunctionToken 的 Splice 收集与析构，见 tools/function_mutation.py。
 # L6-socket 为连接、封禁及共用 u32 映射的哈希表特化，见 tools/server_table_sites.py。
 # L6-ban 为封禁地址集合的查询和键处理特化，见 tools/ban_sites.py。
 # L6-value 为位置、效果、队伍、生命表的共用或独立特化，见 tools/value_sites.py。
@@ -318,7 +319,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3bdf00		0x430	0x421	—	—	na:other	third-party	L1-location	102	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.121/src/ser.rs
 0x3be330	Vec<u32>::from_iter(Map<Keys<u32, bool>, GraphwarLifeManager::get_all_entities::{closure#0}>)	0x210	0x208	—	entry	na:std-mono	spec-from-iter	L6-value	1	0	观测 Linux 调用点 0x453cf1。八份 Mac 特化名及两份 ELF 的写入和查询见 tools/value_tables_oracle.py
 0x3be540	alloc::vec::spec_from_iter_nested::SpecFromIterNested::from_iter	0x290	0x288	—	entry	na:std-mono	spec-from-iter	L6-collect	1	0	观测 GraphwarFunctionManager::get_active_functions_on_tick 的键值对筛选和取键。Linux 与 Android 同种子逐项核对，Mac Intel 保留两层闭包类型。见 tools/function_collectors.py
-0x3be7d0		0x270	0x26e	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x3be7d0	Vec<FunctionToken>::from_iter(Splice<IntoIter<FunctionToken>>)	0x270	0x26e	—	entry	na:std-mono	spec-from-iter	L6-mutation	1	0	观测 0x4ee5c9 收集旧区间，非空时在 0x4ee5ec 释放。Android 析构符号与 Mac 双架构完整类型，见 tools/function_mutation.py
 0x3bea40	Vec<u32>::from_iter(Map<Keys<u32, u32>, _>)	0x210	0x208	—	entry	na:std-mono	spec-from-iter	L6-turn	3	0	观测 initialize_players_turns / initialize_soldiers_turns / remove_all_players。Linux 直接调用或 GOT 调用共 24 次，Mac 具名实例与两份 ELF 的返回值检查见 tools/turn_initialization_oracle.py
 0x3bec50		0x210	0x208	—	—	real-missing	prop:game	L4-prop	5	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3bee60		0x1b0	0x1ac	—	—	na:std-mono	prop:std	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
@@ -367,7 +368,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3c7330		0x260	0x2f	—	—	na:std-mono	prop:std	L4-prop	9	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
 0x3c7590		0x50	0x41	—	—	unknown	no-evidence	L-none	4	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3c75e0		0x50	0x41	—	—	real-missing	prop:game	L4-prop	8	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
-0x3c7630		0x560	0x4b8	—	—	real-missing	prop:game	L4-prop	7	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x3c7630	core::ptr::drop_in_place<Splice<IntoIter<FunctionToken>>>	0x560	0x4b8	—	entry	na:other	drop-glue	L6-mutation	7	0	观测 0x3be7d0 内四个直接调用。处理替换迭代器并恢复尾段。Android 析构符号与 Mac 双架构完整类型，见 tools/function_mutation.py
 0x3c7b90		0x120	0x41	—	—	real-missing	prop:game	L4-prop	19	6	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3c7cb0	drop_glue::<Map<Matches, create_regular_notation_tokens::{closure#0}>>	0x8e0	0x8d9	—	entry	na:other	drop-glue	L6-parser	4	0	观测 MathFunction::new 内 81 条表达式，Linux 0x3bf565×79 / 0x3bf59b×2 / 0x3bf5d4×0 / 0x3bf5eb×0。八个 Mac 具名实例、Linux 与 Android 调用顺序见 tools/macos_parser.py
 0x3c8590		0x260	0xb8	—	—	unknown	no-evidence	L-none	9	0	无 Location、无结构证据、无可判串 ⇒ 判不了
