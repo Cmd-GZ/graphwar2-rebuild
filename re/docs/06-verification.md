@@ -5523,3 +5523,26 @@ P=.reference/venv/bin/python
 cargo build --frozen --release -p gw2-rebuild --lib --no-default-features --features player-build
 "$P" re/tools/dual_end_pilot.py --check --strict-rebuilt-sha --rebuilt-so "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
 ```
+
+## 189. 函数列表和保存提示使用的标签
+
+〔观测〕[§58 的文本记录](../fixtures/play_text_truth.jsonl)给出了 Linux 与 Android 的调用参数。继续核对 Linux 2.0.60 的实际接收对象。`clear_state 0x3d8fd0` 从面板本体加 `0x38` 直接清空标签。`process` 在 `0x3dd2de` 取同一字段，`0x3dd312` 保存地址，`0x3dd794` 和 `0x3ddad3` 取回。`0x3dd7b3` 和 `0x3ddaef` 调 `append_function_entry 0x3d9590` 时首参已是标签。`append_debug_text 0x3d93c0` 的首参是面板。
+
+〔观测〕截图和两类视频分两次独占面板。`0x3a5f4e`、`0x3a88e9` 调 `clear_state`，`0x3a7b33` 直接调引擎清空。`0x3a5f53`、`0x3a88ee`、`0x3a7b39` 分别归还借用，随后才重新借用并写保存结果。探针把直接清空也计入，只收面板字段本身。开发库从 DWARF 取字段偏移。
+
+〔观测〕`d9acfeba` 的文字与样式相同，但追加公式、清空状态和写保存提示经由 `LiveRichTextSink` 内复制的句柄。两份句柄仍指向同一个 Godot 节点。修订后回放列表刷新直接传可变标签引用，媒体操作分两次借用面板。无引擎模型和实际界面分别验证。
+
+| 同一引擎双端对照 | 观测字段 |
+|---|---|
+| 列表 7 组、91 处 | 六次公式条目，逐次核对接收地址相对面板的位置、借用、颜色、字号、描边、文字与四次弹栈 |
+| 媒体 11 组、38 处 | 两个视频和一张截图。提示分别指向本次生成的文件，独立核实文件存在和扩展名后略去各自的临时目录与时间戳。每条提示压栈四次、弹栈三次 |
+
+〔逐位〕使用 Godot 4.7.2，原版分别对照开发库和带调试符号的玩家库，上述调用中的 RGBA 四个 `f32` 位型、字号与描边整数一致。〔观测〕视频、截图分别解码为 4、89、1 帧。未比较编码文件内容或字形像素。以下命令用于已配置本地素材、带 `video-codecs` 和调试符号的构建，场景测试需隔离网络并启用回环。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/play_text_oracle.py --check
+"$P" re/tools/play_screen_scene.py --check
+"$P" re/tools/play_text_scene.py --check
+"$P" re/tools/replay_export_scene.py --check --trace-debug
+```

@@ -1717,9 +1717,8 @@ impl GraphwarRootNode {
 
     fn show_save_result_live(&self, message: String) {
         if let Some(panel) = self.play_screen_control.as_ref() {
-            let mut panel = panel.borrow_mut();
-            panel.clear_state();
-            panel.append_debug_text(message);
+            panel.borrow_mut().clear_state();
+            panel.borrow_mut().append_debug_text(message);
         }
     }
 

@@ -1,6 +1,6 @@
-//! Compare the actual control's RichTextLabel calls with the two original ELF runs.
+//! Compare the offline label model with both original ELF runs.
 use gw2_rebuild::graphwar_play_screen_control::{
-    GraphwarPlayScreenControl, PlayScreenState, RichTextDebugSink, ZERO_WIDTH_OPERATORS, ZERO_WIDTH_SPACE,
+    PlayScreenState, RichTextDebugSink, ZERO_WIDTH_OPERATORS, ZERO_WIDTH_SPACE,
 };
 use serde_json::{json, Value};
 
@@ -54,7 +54,7 @@ fn play_text_matches_linux_and_android() {
             let pairs = ZERO_WIDTH_OPERATORS
                 .map(|c| json!([c, format!("{ZERO_WIDTH_SPACE}{c}{ZERO_WIDTH_SPACE}")]));
             assert_eq!(row["replacements"], json!(pairs));
-            GraphwarPlayScreenControl::append_function_entry(
+            PlayScreenState::append_function_entry(
                 &mut label,
                 name.into(),
                 text,

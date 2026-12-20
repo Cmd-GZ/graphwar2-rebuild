@@ -832,7 +832,7 @@ impl PlayScreenState {
                         };
                         let color = rgb_to_entry_color(host.player_color(owner));
                         let mut rt = ProcessRichTextAdapter(host);
-                        GraphwarPlayScreenControl::append_function_entry(&mut rt, name, fn_text, is_derivative, color);
+                        Self::append_function_entry(&mut rt, name, fn_text, is_derivative, color);
                         report.pending_entries_appended += 1;
                     }
                 }
@@ -846,7 +846,7 @@ impl PlayScreenState {
                     };
                     let color = rgb_to_entry_color(host.player_color(entry.player_id));
                     let mut rt = ProcessRichTextAdapter(host);
-                    GraphwarPlayScreenControl::append_function_entry(&mut rt, name, entry.text, is_derivative, color);
+                    Self::append_function_entry(&mut rt, name, entry.text, is_derivative, color);
                     report.history_entries_appended += 1;
                 }
             }
@@ -985,6 +985,42 @@ pub fn wrap_operators_with_zero_width_space(text: &str) -> String {
         out = out.replace(op, replacement);
     }
     out
+}
+
+impl PlayScreenState {
+    /// Appends a player's colored, outlined function entry (`"{name}: f(x) = ..."` or `"dy/dx = ..."`) to `ViewFunctionsLabel`.
+    pub fn append_function_entry<S>(
+        sink: &mut S,
+        mut entry_label: String,
+        function_text: String,
+        is_derivative: bool,
+        color: [f32; 4],
+    ) where
+        S: RichTextDebugSink + ?Sized,
+    {
+        let label = sink.debug_text_label();
+        sink.push_color(label, color);
+        let (width, _height) = sink.get_size(label);
+        sink.push_font_size(label, font_size_for_width(width));
+        sink.push_outline_size(label, OUTLINE_SIZE);
+        sink.push_outline_color(label, DEBUG_OUTLINE_COLOR);
+        entry_label.push_str(ENTRY_LABEL_SUFFIX);
+        sink.append_text(label, &entry_label);
+        sink.append_text(
+            label,
+            if is_derivative {
+                DERIVATIVE_PREFIX
+            } else {
+                FUNCTION_PREFIX
+            },
+        );
+        let wrapped = wrap_operators_with_zero_width_space(&function_text);
+        sink.append_text(label, &wrapped);
+        sink.append_text(label, NEWLINE);
+        for _ in 0..FUNCTION_ENTRY_POPS {
+            sink.pop(label);
+        }
+    }
 }
 
 impl PlayScreenState {
@@ -2058,21 +2094,19 @@ impl GraphwarPlayScreenControl {
                     let colors = client.get_module::<GraphwarColorManager>();
                     let derivative = mode.borrow().function_mode.as_u8() == DIFF_EQ_FUNCTION_MODE;
                     self.view_functions_label.clear();
-                    let mut sink = LiveRichTextSink {
-                        label: self.view_functions_label.clone(),
-                    };
                     let mut append = |player_id, text| {
                         if let Some(name) = names.borrow().get_name(player_id) {
                             let rgb = colors
                                 .borrow()
                                 .get_color(player_id)
                                 .map(|c| [c.r, c.g, c.b]);
-                            GraphwarPlayScreenControl::append_function_entry(
-                                &mut sink,
+                            let [r, g, b, a] = rgb_to_entry_color(rgb);
+                            Self::append_function_entry(
+                                &mut self.view_functions_label,
                                 name,
                                 text,
                                 derivative,
-                                rgb_to_entry_color(rgb),
+                                Color::from_rgba(r, g, b, a),
                             );
                         }
                     };
@@ -2123,10 +2157,7 @@ impl GraphwarPlayScreenControl {
 
     /// Clears `ViewFunctionsLabel`.
     pub fn clear_state(&mut self) {
-        let mut sink = LiveRichTextSink {
-            label: self.view_functions_label.clone(),
-        };
-        PlayScreenState::clear_state(&mut sink);
+        self.view_functions_label.clear();
     }
 
     /// Resets overlay dirty flags and clears `ViewFunctionsLabel` when entering or leaving a match.
@@ -2138,47 +2169,46 @@ impl GraphwarPlayScreenControl {
         self.clear_state();
     }
 
-    /// Appends a white outlined debug/status line to `ViewFunctionsLabel`.
+    /// Leave the white text color on the stack until the next clear.
     pub fn append_debug_text(&mut self, text: String) {
-        let mut sink = LiveRichTextSink {
-            label: self.view_functions_label.clone(),
-        };
-        PlayScreenState::default().append_debug_text(&mut sink, text);
+        let label = &mut self.view_functions_label;
+        label.push_color(Color::WHITE);
+        let width = label.get_size().x;
+        label.push_font_size(font_size_for_width(width));
+        label.push_outline_size(OUTLINE_SIZE);
+        label.push_outline_color(Color::BLACK);
+        label.append_text(text.as_str());
+        label.append_text(NEWLINE);
+        for _ in 0..DEBUG_TEXT_POPS {
+            label.pop();
+        }
     }
-}
 
-impl GraphwarPlayScreenControl {
-    /// Appends a player's colored, outlined function entry (`"{name}: f(x) = ..."` or `"dy/dx = ..."`) to `ViewFunctionsLabel`.
-    pub fn append_function_entry<S>(
-        sink: &mut S,
-        mut entry_label: String,
-        function_text: String,
-        is_derivative: bool,
-        color: [f32; 4],
-    ) where
-        S: RichTextDebugSink + ?Sized,
-    {
-        let label = sink.debug_text_label();
-        sink.push_color(label, color);
-        let (width, _height) = sink.get_size(label);
-        sink.push_font_size(label, font_size_for_width(width));
-        sink.push_outline_size(label, OUTLINE_SIZE);
-        sink.push_outline_color(label, DEBUG_OUTLINE_COLOR);
-        entry_label.push_str(ENTRY_LABEL_SUFFIX);
-        sink.append_text(label, &entry_label);
-        sink.append_text(
-            label,
-            if is_derivative {
-                DERIVATIVE_PREFIX
-            } else {
-                FUNCTION_PREFIX
-            },
-        );
-        let wrapped = wrap_operators_with_zero_width_space(&function_text);
-        sink.append_text(label, &wrapped);
-        sink.append_text(label, NEWLINE);
+    /// Append a formula without leaving style tags on the label.
+    pub fn append_function_entry(
+        label: &mut Gd<RichTextLabel>,
+        mut name: String,
+        text: String,
+        derivative: bool,
+        color: Color,
+    ) {
+        label.push_color(color);
+        let width = label.get_size().x;
+        label.push_font_size(font_size_for_width(width));
+        label.push_outline_size(OUTLINE_SIZE);
+        label.push_outline_color(Color::BLACK);
+        name.push_str(ENTRY_LABEL_SUFFIX);
+        label.append_text(name.as_str());
+        label.append_text(if derivative {
+            DERIVATIVE_PREFIX
+        } else {
+            FUNCTION_PREFIX
+        });
+        let wrapped = wrap_operators_with_zero_width_space(&text);
+        label.append_text(wrapped.as_str());
+        label.append_text(NEWLINE);
         for _ in 0..FUNCTION_ENTRY_POPS {
-            sink.pop(label);
+            label.pop();
         }
     }
 }
@@ -2385,57 +2415,3 @@ impl GraphwarPlayScreenControl {
 
 #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 include!("../re/scaffold/play_screen_snapshot.rs");
-
-#[cfg(feature = "gdext-bindings")]
-struct LiveRichTextSink {
-    label: Gd<RichTextLabel>,
-}
-
-#[cfg(feature = "gdext-bindings")]
-impl DebugLabelSink for LiveRichTextSink {
-    type Label = ();
-
-    fn debug_text_label(&mut self) -> () {}
-
-    fn rich_text_clear(&mut self, _label: ()) {
-        self.label.clear();
-    }
-}
-
-#[cfg(feature = "gdext-bindings")]
-impl RichTextDebugSink for LiveRichTextSink {
-    type Label = ();
-
-    fn debug_text_label(&mut self) -> () {}
-
-    fn push_color(&mut self, _label: (), color: [f32; 4]) {
-        self.label
-            .push_color(Color::from_rgba(color[0], color[1], color[2], color[3]));
-    }
-
-    fn get_size(&mut self, _label: ()) -> (f32, f32) {
-        let sz = self.label.get_size();
-        (sz.x, sz.y)
-    }
-
-    fn push_font_size(&mut self, _label: (), size: i32) {
-        self.label.push_font_size(size);
-    }
-
-    fn push_outline_size(&mut self, _label: (), size: i32) {
-        self.label.push_outline_size(size);
-    }
-
-    fn push_outline_color(&mut self, _label: (), color: [f32; 4]) {
-        self.label
-            .push_outline_color(Color::from_rgba(color[0], color[1], color[2], color[3]));
-    }
-
-    fn append_text(&mut self, _label: (), text: &str) {
-        self.label.append_text(text);
-    }
-
-    fn pop(&mut self, _label: ()) {
-        self.label.pop();
-    }
-}

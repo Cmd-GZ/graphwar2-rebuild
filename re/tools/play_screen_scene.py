@@ -93,7 +93,7 @@ def symbols(path):
     at = dict(play=find("GraphwarPlayScreenControl>::process"),
               timer=find("::Label>::set_text::<&str>"),
               clear=find("::RichTextLabel>::clear"),
-              entry=find("::append_function_entry::<gw2_rebuild::graphwar_play_screen_control::LiveRichTextSink>"),
+              entry=find("GraphwarPlayScreenControl>::append_function_entry"),
               clone=find("<godot_core::obj::raw_gd::RawGd<godot_core::gen::classes::texture_2d::re_export::Texture2D> as core::clone::Clone>::clone"),
               icon=find("::Button>::get_button_icon"), set_icon=find("::Button>::set_button_icon::<&godot_core::obj::gd::Gd<godot_core::gen::classes::texture_2d::re_export::Texture2D>>"),
               disabled=find("::BaseButton>::is_disabled"), set_disabled=find("::BaseButton>::set_disabled"))
@@ -140,23 +140,22 @@ def recording(home):
     return path
 
 
-def run(home, program, script, ui_only, client=None):
+def run(home, program, script, ui_only, client=None, *, trace=None):
     env = isolated_home(home)
     go = home / "go"
     env.update(GW2_GO=str(go), GW2_REPLAY=str(recording(home)))
-    if ui_only:
-        library, at, get = None, {}, {}
-    elif client:
-        library = "libgw2_rebuild.so"
-        at, get = symbols(client / library)
-    else:
-        library = "libgraphwarrust.so"
-        at, get = SITES, LOOKUP
-    js = "const {library,at,get} = " + json.dumps(dict(library=library,at=at, get=get)) + ";\n" + JS
+    if not ui_only and trace is None:
+        if client:
+            library = "libgw2_rebuild.so"
+            at, get = symbols(client / library)
+        else:
+            library, at, get = "libgraphwarrust.so", SITES, LOOKUP
+        trace = "const {library,at,get} = " + json.dumps(
+            dict(library=library, at=at, get=get)) + ";\n" + JS
     cmd = [*program, "--headless", "--disable-crash-handler", "--script", script,
            "--max-fps", "60", "--", "--broker-address=127.0.0.1:9",
            "--logger-port=0", "--crash-report-address=127.0.0.1:9"]
-    messages, log, status = trace_selection(home, cmd, env, go, None if ui_only else js)
+    messages, log, status = trace_selection(home, cmd, env, go, None if ui_only else trace)
     if status or "ERROR:" in log or "panicked at" in log or "PANEL " not in log or "DONE" not in log:
         raise RuntimeError(f"{home.name} status={status} {log[-1300:]}")
     obs = json.loads(next(line[6:] for line in log.splitlines() if line.startswith("PANEL ")))

@@ -107,7 +107,7 @@
             size: (50.0, 10.0),
             ..Default::default()
         };
-        GraphwarPlayScreenControl::append_function_entry(
+        PlayScreenState::append_function_entry(
             &mut s, "A".into(), "x+1".into(), false, [0.0, 0.0, 0.0, 0.0],
         );
         assert_eq!(s.ops.iter().filter(|o| *o == "pop").count(), FUNCTION_ENTRY_POPS);
@@ -121,7 +121,7 @@
             size: (75.0, 10.0),
             ..Default::default()
         };
-        GraphwarPlayScreenControl::append_function_entry(
+        PlayScreenState::append_function_entry(
             &mut s, "3".into(), "x+1".into(), false, [1.0, 0.5, 0.25, 1.0],
         );
         assert_eq!(s.ops[1], "push_color([1.0, 0.5, 0.25, 1.0])"); // 颜色来自入参
@@ -139,7 +139,7 @@
             size: (75.0, 10.0),
             ..Default::default()
         };
-        GraphwarPlayScreenControl::append_function_entry(
+        PlayScreenState::append_function_entry(
             &mut s, "3".into(), "2x".into(), true, [0.0, 0.0, 0.0, 1.0],
         );
         assert_eq!(s.ops[7], format!("append_text({:?})", "dy/dx = "));

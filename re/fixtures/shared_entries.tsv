@@ -73,14 +73,14 @@ src/graphwar_nodes.rs:84	0x3aafa0	graphwar_nodes.rs	GraphwarNodes::get_node_by_n
 src/graphwar_nodes.rs:84	0x3ab0a0	graphwar_nodes.rs	GraphwarNodes::get_node_by_name	generic	GraphwarSetupControl	fixtures/graphwar_nodes_truth.jsonl	—
 src/graphwar_nodes.rs:84	0x3ab190	graphwar_nodes.rs	GraphwarNodes::get_node_by_name	generic	Control	fixtures/graphwar_nodes_truth.jsonl	—
 src/graphwar_nodes.rs:84	0x3ab590	graphwar_nodes.rs	GraphwarNodes::get_node_by_name	generic	GraphwarRootNode	fixtures/graphwar_nodes_truth.jsonl	—
-src/graphwar_root_node.rs:3095	0x3a2e10	graphwar_root_node.rs	GraphwarRootNode::ready	method	0x9512f8	fixtures/button_callbacks.tsv	—
-src/graphwar_root_node.rs:3095	0x3a54e0	graphwar_root_node.rs	GraphwarRootNode::ready	fn-mut	input_update @ 0x9512f8	fixtures/button_callbacks.tsv	—
-src/graphwar_root_node.rs:3095	0x3a55e0	graphwar_root_node.rs	GraphwarRootNode::ready	fn-mut	input_submit @ 0x951320	fixtures/button_callbacks.tsv	—
-src/graphwar_root_node.rs:3095	0x3a5620	graphwar_root_node.rs	GraphwarRootNode::ready	fn-mut	keypad_fire @ 0x9513b8	fixtures/button_callbacks.tsv	—
-src/graphwar_root_node.rs:3095	0x3a5660	graphwar_root_node.rs	GraphwarRootNode::ready	fn-mut	command_sender @ 0x951360	fixtures/button_callbacks.tsv	—
-src/graphwar_root_node.rs:3095	0x3b6e00	graphwar_root_node.rs	GraphwarRootNode::ready	fn-once	keypad_fire @ 0x9513b8	fixtures/button_callbacks.tsv	—
-src/graphwar_root_node.rs:3095	0x3b6ed0	graphwar_root_node.rs	GraphwarRootNode::ready	fn-once	input_update @ 0x9512f8	fixtures/button_callbacks.tsv	—
-src/graphwar_root_node.rs:3095	0x3b7020	graphwar_root_node.rs	GraphwarRootNode::ready	fn-once	input_submit @ 0x951320	fixtures/button_callbacks.tsv	—
+src/graphwar_root_node.rs:3094	0x3a2e10	graphwar_root_node.rs	GraphwarRootNode::ready	method	0x9512f8	fixtures/button_callbacks.tsv	—
+src/graphwar_root_node.rs:3094	0x3a54e0	graphwar_root_node.rs	GraphwarRootNode::ready	fn-mut	input_update @ 0x9512f8	fixtures/button_callbacks.tsv	—
+src/graphwar_root_node.rs:3094	0x3a55e0	graphwar_root_node.rs	GraphwarRootNode::ready	fn-mut	input_submit @ 0x951320	fixtures/button_callbacks.tsv	—
+src/graphwar_root_node.rs:3094	0x3a5620	graphwar_root_node.rs	GraphwarRootNode::ready	fn-mut	keypad_fire @ 0x9513b8	fixtures/button_callbacks.tsv	—
+src/graphwar_root_node.rs:3094	0x3a5660	graphwar_root_node.rs	GraphwarRootNode::ready	fn-mut	command_sender @ 0x951360	fixtures/button_callbacks.tsv	—
+src/graphwar_root_node.rs:3094	0x3b6e00	graphwar_root_node.rs	GraphwarRootNode::ready	fn-once	keypad_fire @ 0x9513b8	fixtures/button_callbacks.tsv	—
+src/graphwar_root_node.rs:3094	0x3b6ed0	graphwar_root_node.rs	GraphwarRootNode::ready	fn-once	input_update @ 0x9512f8	fixtures/button_callbacks.tsv	—
+src/graphwar_root_node.rs:3094	0x3b7020	graphwar_root_node.rs	GraphwarRootNode::ready	fn-once	input_submit @ 0x951320	fixtures/button_callbacks.tsv	—
 src/graphwar_setup_control.rs:1906	0x4c4c20	graphwar_setup_control.rs	GraphwarSetupControl::connect_entry_buttons	method	0x95efd8	fixtures/button_callbacks.tsv	—
 src/graphwar_setup_control.rs:1906	0x4c5b50	graphwar_game_client.rs	GraphwarSetupControl::connect_entry_buttons	fn-mut	ChangeTeamButton @ 0x95efd8	fixtures/button_callbacks.tsv	—
 src/graphwar_setup_control.rs:1906	0x4c5c00	graphwar_game_client.rs	GraphwarSetupControl::connect_entry_buttons	fn-mut	AddSoldierButton @ 0x95f058	fixtures/button_callbacks.tsv	—
