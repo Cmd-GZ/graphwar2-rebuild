@@ -53,6 +53,10 @@ pub(crate) mod elf_math;
 pub mod obstacle_probe;
 pub mod player_config_file;
 #[cfg(not(feature = "player-build"))]
+pub mod graphwar_button_model;
+#[cfg(not(feature = "player-build"))]
+pub mod graphwar_long_press_animation_model;
+#[cfg(not(feature = "player-build"))]
 pub mod player_showcase_model;
 // ⚠️ **这不是原版的东西**：原版 Windows 构建把 x87 的 `exp`/`log`/`pow` 静态链进 DLL
 // （UCRT 与 MinGW 在取整、整数幂、NaN 载荷上不同），这里是 mingw-w64 v12.0.0

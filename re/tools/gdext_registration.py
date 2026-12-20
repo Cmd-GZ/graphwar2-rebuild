@@ -23,6 +23,7 @@ from unicorn import arm64_const as arm, x86_const as x86
 import addr_probe
 from arm64_sym import Elf, find_so, pretty
 import classdb_sites
+from gdext_symbols import INIT, player_binding, player_initializers
 from linux_oracle import ROOT, LinuxOracle, emu
 from macos_machine import MachMachine, mac_imports
 from macos_symbols import images
@@ -30,7 +31,6 @@ from module_container_oracle import AndroidOracle
 from windows_machine import WindowsMachine
 
 OUT = ROOT / 'fixtures/gdext_registration.tsv'
-INIT = '::_::__init::__inner_init'
 CALLBACKS = (
     ((56, 'default_get_virtual'), (64, 'register_user_properties'), (72, 'free')),
     ((8, 'register_user_methods_constants'), (16, 'register_user_rpcs')),
@@ -150,12 +150,7 @@ def player(path):
     t = Target('player', v, reg + 16, cache + 24, names)
     section = addr_probe.Elf(str(path)).sec('.init_array')
     entries = [v.rq(section['addr'] + p) for p in range(0, section['size'], 8)]
-    symbols = {pc for name, pcs in names.items() if name.startswith('gw2_rebuild::')
-               and name.endswith(INIT) for pc in pcs}
-    pcs = [pc for pc in entries if pc in symbols]
-    if len(pcs) != 48 or len(symbols) != 48:
-        raise ValueError(f'expected 48 player initializers, found {len(pcs)} entries and {len(symbols)} symbols')
-    t.selected = pcs
+    t.selected = player_initializers(names, entries)
     return t
 
 
@@ -267,12 +262,12 @@ def audit(t, modules, sites):
     v = t.vm
     for cls, r in sorted(rows.items()):
         module, storage = modules[cls]
-        path = 'graphwarrust::' + module
         if t.system == 'player':
-            path = 'gw2_rebuild::' + module
-            if path + INIT not in t.symbols:
-                path += '::node_class'
-        owner = path + '::' + cls
+            owner, initializers = player_binding(t.symbols, module, cls, r[0])
+        else:
+            path = 'graphwarrust::' + module
+            owner = path + '::' + cls
+            initializers = t.symbols.get(path + INIT, set())
         if t.system == 'linux':
             drivers = {pc for pc in locs if locs[pc] == locs[r[1]] and pc not in pcs}
         else:
@@ -303,7 +298,7 @@ def audit(t, modules, sites):
             v.pc = r['register_user_properties']
             v.invoke(v.pc)
         else:
-            assert set(t.symbols[path + INIT]) == {r[0], r[1], r[2], writer}
+            assert initializers == {r[0], r[1], r[2], writer}, (cls, initializers)
             assert (m, c) == (methods, constants)
             if t.system == 'android':
                 assert base == storage

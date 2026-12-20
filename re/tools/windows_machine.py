@@ -15,12 +15,16 @@ class WindowsMachine:
     END, SP, HEAP = 0x100000, 0x180008, 0x190000
     ARGS = (x86.UC_X86_REG_RCX, x86.UC_X86_REG_RDX, x86.UC_X86_REG_R8, x86.UC_X86_REG_R9)
 
+    @staticmethod
+    def specimen():
+        return load_dll(DEFAULT_DLL)
+
     def __init__(self):
         if not __debug__:
             raise RuntimeError('Enable Python assertions')
-        pe = self.pe = load_dll(DEFAULT_DLL)
+        pe = self.pe = self.specimen()
         self.text = defaultdict(set)
-        coff = win_names.PE(DEFAULT_DLL)
+        coff = win_names.PE(pe.path)
         section = coff.sec('.text')
         for name, offset, index, *_ in coff.symbols():
             if index == section['idx']:

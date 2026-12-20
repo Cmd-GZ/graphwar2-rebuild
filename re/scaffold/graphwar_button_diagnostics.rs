@@ -36,6 +36,25 @@ impl Drop for GraphwarButton {
 }
 
 impl GraphwarButton {
+    pub fn input_text_native(&self) -> String {
+        self.input_text.to_string()
+    }
+
+    fn diag_notify_pressed(&mut self) {
+        self.diag_dispatch(&self.input_text);
+        self.diag_inc_input_selected_emits();
+        let text = self.input_text.clone();
+        self.signals().input_selected().emit(&text);
+    }
+
+    fn diag_notify_long_press(&mut self) {
+        if !self.subscribers.is_empty() || self.diag_has_callables() {
+            self.diag_dispatch(&self.long_press_input_text);
+            self.diag_inc_long_press_emits();
+            self.signals().long_press_finished().emit();
+        }
+    }
+
     fn diag_key(&self) -> usize {
         self as *const Self as usize
     }

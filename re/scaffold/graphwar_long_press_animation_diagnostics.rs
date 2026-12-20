@@ -1,6 +1,21 @@
 // 开发版 Godot 自测接口。通过 include! 与节点共用模块和私有字段。
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::time::Duration;
+
+use crate::_scaffold::graphwar_long_press_animation_model as lpa;
+
+/// Splits a non-negative `f64` elapsed duration into `(secs, nanos)` below `NANOS_PER_SEC`.
+fn split_secs(elapsed: f64) -> (u64, u32) {
+    if !(elapsed > 0.0) {
+        return (0, 0);
+    }
+    let secs = elapsed.floor();
+    let frac = elapsed - secs;
+    let nanos = (frac * f64::from(lpa::NANOS_PER_SEC)).round();
+    let nanos = nanos.clamp(0.0, f64::from(lpa::NANOS_PER_SEC - 1)) as u32;
+    (secs as u64, nanos)
+}
 
 #[derive(Default)]
 struct AnimationDiagnostics {
@@ -38,22 +53,23 @@ impl GraphwarLongPressAnimation {
         });
     }
 
-    fn diag_probe_elapsed(&self) -> Option<f64> {
-        let key = self.diag_key();
-        LPA_DIAG.with(|map| map.borrow().get(&key).and_then(|d| d.probe_elapsed))
-    }
-
-    fn diag_record_frame(&self, center: Vector2, secs: u64, nanos: u32) {
-        let elapsed = lpa::elapsed_secs(SpinState::started(0, 0), secs, nanos);
-        let angle = lpa::spin_angle(elapsed);
+    fn diag_elapsed(&self, started: Instant, center: Vector2) -> Duration {
         let key = self.diag_key();
         LPA_DIAG.with(|map| {
             let mut map = map.borrow_mut();
             let diag = map.entry(key).or_default();
+            let elapsed = match diag.probe_elapsed {
+                Some(t) => {
+                    let (secs, nanos) = split_secs(t);
+                    Duration::new(secs, nanos)
+                }
+                None => started.elapsed(),
+            };
             diag.last_center = center;
-            diag.elapsed = elapsed;
-            diag.last_angle = angle;
-        });
+            diag.elapsed = elapsed.as_secs_f64();
+            diag.last_angle = lpa::spin_angle(diag.elapsed);
+            elapsed
+        })
     }
 
     fn diag_add_arcs(&self, count: i64) {
@@ -84,11 +100,11 @@ impl GraphwarLongPressAnimation {
 
 #[godot_api(secondary)]
 impl GraphwarLongPressAnimation {
-    /// 脚本验收入口，按钮直接传第二个 Instant。
+    /// 显式开始一次测试，清除前一次的模拟时钟。
     #[func]
     fn press(&mut self) {
-        self.begin_press(Instant::now());
-        self.base_mut().queue_redraw();
+        self.diag_reset_press();
+        self.start();
     }
 
     /// 显式设置过模拟时间后，直至再次按下都只采样该时间。活体按钮不调用。
@@ -161,6 +177,6 @@ impl GraphwarLongPressAnimation {
 
     #[func(rename = release)]
     fn inspect_release(&mut self) {
-        self.release()
+        self.stop()
     }
 }

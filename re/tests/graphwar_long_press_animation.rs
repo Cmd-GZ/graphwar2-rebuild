@@ -10,7 +10,7 @@ use gw2_rebuild::graphwar_long_press_animation::*;
 
 /// `draw` 的唯一锚：4 个（两两成对）。
 #[test]
-fn draw_is_the_only_game_function() {
+fn draw_is_the_only_method_with_four_local_anchors() {
     assert_eq!(ORIG_FUNCS.len(), 7);
     assert_eq!(orig_fn(0x4d8100).unwrap().name, DRAW.name);
     assert_eq!(DRAW.vaddr, 0x4d8100);
@@ -27,9 +27,9 @@ fn draw_is_the_only_game_function() {
     }
 }
 
-/// 每行两个 `.expect()`（列 55/86 与 56/87），与 4 条 panic 出口一一对应。
+/// 每行两个 `.unwrap()`（列 55/86 与 56/87），与 4 条 panic 出口一一对应。
 #[test]
-fn four_expects_on_two_lines() {
+fn four_unwraps_on_two_lines() {
     let on52: Vec<u32> = SRC_ANCHORS
         .iter()
         .filter(|a| a.1 == 52)

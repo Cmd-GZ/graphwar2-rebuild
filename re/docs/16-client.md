@@ -406,7 +406,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 - 〔观测〕`+0x60/+0x68` 保存按压时刻。长按文本非空时，`process` 在第一次处理按压时先复位再派发，按压期间只发一次。`init` 写入 500 ms（`+0x50/+0x58`），上述六个方法没有用它筛掉短按。这一点在五份平台映像与 Linux 实际按钮上均可复验。Windows 的 `add_pressed_callback`、两种空值编码与信号观测见[docs/06 §104](06-verification.md#104-按钮的字段和回调顺序)。
 - **证据**：arm64 `2.0.60` `.symtab` 定名（`GraphwarButton::button_down @0x448470`(436 B) / `pressed @0x448624`(300 B) / `IButton::init @0x43eb08`(280) / `ready @0x43ec20`(868) / `process @0x43ef84`(336)）；属性表 = `0x4e4ac0`（640 B，`__register_exports` 成对给出）；`init` 另有 gdext 通用样板 `0x920850`。
 - **档位**：观测（偏移 + 立即数）/ 推断（**字段名**）。
-- **否证**：`fixtures/name_to_addr.tsv` 里这两个模块的 **5 条候选名全错**（冲突已登记）；而两个 `__register_constants` 各 4 个候选（button `0x4e0e60`/`0x4e0fe0`/`0x4e8230`/`0x4e83d0`，LPA `0x4bd650`/`0x4bda50`/`0x4d7bc0`/`0x4d7d40`）**全部正确**。
+- 〔观测〕历史 `name_to_addr.tsv` 为候选。[注册表](../fixtures/gdext_registration.tsv)实测按钮、动画的 `__register_methods` 分别为 `0x4e0e60/0x4d7bc0`，`__register_constants` 为 `0x4e0fe0/0x4d7d40`。`0x4e8230/0x4bd650` 登记 `InherentImpl`，`0x4e83d0/0x4bda50` 写入回调表。按钮的三个临时回调留到父树查找结束才逆序释放，见[docs/06 §197](06-verification.md#197-长按按钮与圆弧绘制的源码边界)。
 
 ### 19.7 `GraphwarLongPressAnimation::draw`（`0x4d8100`）
 
@@ -414,7 +414,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 〔观测〕纳秒槽等于 `10⁹` 时直接返回，连父节点也不读取。活动时两次取父节点并转为 `Control`，位置和尺寸分别取自父控件。四个错误出口为 `:52:55`、`:52:86`、`:53:56`、`:53:87`。主窗口宽度经 `0x9bc1b0 → 0x89da80` 读取，先做有符号整数除二，再同本节点的全局横坐标（`0x9bc1b8 → 0x8920e0`）比较。严格在中线左边时向右绘制，否则向左绘制。
 
-〔逐位〕`0x4d8485`、`0x4d84ed` 经 `0x9bc020 → 0x8abca0` 调用 `draw_arc`。黑白两弧均用 30 个点、关闭抗锯齿。白弧宽度为 `h/3`，半径为 `h/2 - (h/3)/2`，黑弧角度两端各加宽 `(0.2 × 白弧宽度) / 半径`。保留运算顺序和单精度舍入。角度由经过秒数乘 `4π` 得出，用双精度与 `2π` 比较。恰好 500 ms 仍绘制，严格超过时先画后停。`re/tools/long_press_oracle.py` 捕获每个实参，零高度的 NaN 仅比较类别。引擎光栅化结果不在此对拍范围。
+〔逐位〕`0x4d8485`、`0x4d84ed` 经 `0x9bc020 → 0x8abca0` 调用 `draw_arc`。黑白两弧均用 30 个点、关闭抗锯齿。白弧宽度为 `h/3`，半径为 `h/2 - (h/3)/2`，黑弧角度两端各加宽 `(0.2 × 白弧宽度) / 半径`。保留运算顺序和单精度舍入。角度由经过秒数乘 `4π` 得出，用双精度与 `2π` 比较。恰好 500 ms 仍绘制，严格超过时先画后停。`re/tools/long_press_oracle.py` 捕获每个实参，零高度的 NaN 仅比较类别。引擎光栅化结果不在此对拍范围。另以[同一引擎捕获实参](06-verification.md#1972-按压与动画各有时钟)核对两个方向、500 ms 及其前后 1 ns。
 
 ## 20. `graphwar_ad_switch.rs` 规格（2 个 getter / 1 个字段 / 6 个函数）
 

@@ -117,11 +117,110 @@ def run(vm, entries):
     print(f'{type(vm).__name__}: ready sets Z=10, process redraws iff active, timer unchanged')
 
 
+class EarlyWindows(WindowsMachine):
+    """Load the older COFF specimen only for its two named animation helpers."""
+    @staticmethod
+    def specimen():
+        from hashlib import sha256
+        from windows_pe_check import DEFAULT_DLL, PE
+
+        pe = PE(DEFAULT_DLL.with_name('graphwarrust-early2026.dll'))
+        digest = '05c1830b2449e92b48c036bcbab5213e393c7ec90c817ea44dc3f9cd743a0540'
+        if sha256(pe.data).hexdigest() != digest:
+            raise ValueError('Unexpected early Windows specimen')
+        return pe
+
+
+def historical_redraws():
+    vm = EarlyWindows()
+    base, obj = vm.pe.image_base, vm.alloc(32)
+    owner = ('graphwar_long_press_animation', CLASS)
+    start = vm.method(owner, 'start', 0x1ab050)
+    stop = vm.method(owner, 'stop', 0x1ab100)
+    calls = []
+    active = set()
+    clock = iter([(5, 0), (10, 999_999_999)])
+
+    def hook(rva, symbol, cb):
+        assert any(symbol in name for name in vm.text[base + rva]), (rva, symbol)
+        vm.hook(base + rva, cb)
+
+    def stamp():
+        # The early Windows base is 16 B. The 2.0.60 base is 24 B.
+        return struct.unpack('<QI', vm.rd(obj + 16, 12))
+
+    def now(*_):
+        calls.append('now')
+        return next(clock)
+
+    def borrow(guard, node, *_):
+        assert node == obj and not active
+        active.add(guard)
+        vm.wr(guard + 24, struct.pack('<QQ', 41, 42))
+        calls.append(('mut', stamp()))
+
+    def redraw(node, *_):
+        assert node - 24 in active
+        assert vm.rd(node, 16) == struct.pack('<QQ', 41, 42)
+        calls.append(('draw', stamp()))
+
+    def drop(guard, *_):
+        active.remove(guard)
+        calls.append('drop')
+
+    hook(0x13da080, 'Instant3now', now)
+    hook(0x1936f0, 'WithBaseField8base_mut', borrow)
+    hook(0x84d730, 'Control$u20$as', lambda *_: (0, 0))
+    hook(0xc784e0, 'ClassName6as_str', lambda *_: (0, 0))
+    hook(0xe23f20, 'ensure_object_alive', lambda *_: None)
+    hook(0xff9000, 'CanvasItem12queue_redraw', redraw)
+    hook(0xe4330, 'InaccessibleGuard', drop)
+    vm.wr(obj, b'\xa5' * 32)
+    vm.wr(obj + 16, struct.pack('<QI', 25, IDLE))
+    for method, expected in [(stop, (25, IDLE)), (start, (5, 0)), (start, (10, 999_999_999)),
+                             (stop, (10, IDLE)), (stop, (10, IDLE))]:
+        calls.clear()
+        vm.invoke(method, obj)
+        assert not active and stamp() == expected
+        assert calls == (['now'] if method == start else []) + [
+            ('mut', expected), ('draw', expected), 'drop'], calls
+        assert vm.rd(obj, 16) == b'\xa5' * 16 and vm.rd(obj + 28, 4) == b'\xa5' * 4
+    print('Early Windows: linked start/stop request one redraw each, including repeat calls')
+
+
+def verify_locations(player):
+    """Compare Linux release Location records separately from runtime behavior."""
+    from linux_oracle import emu
+    from name_bridge import Elf
+
+    def sites(path):
+        elf = Elf(path)
+        assert elf.em == 62, 'expected Linux x86_64'
+        rows = elf.locations().values()
+        return [sorted({(line, col) for name, line, col in rows if name == f'src/graphwar_{module}.rs'})
+                for module in ('long_press_animation', 'button')]
+
+    original, button = sites(emu.SO)
+    assert original == [(10, 10), (17, 1), (31, 1), (52, 55), (52, 86), (53, 56), (53, 87)]
+    assert button == [(14, 10), (83, 1), (111, 1)]
+    animation, rebuilt = sites(player)
+    assert animation == original, (animation, original)
+    assert [col for _, col in rebuilt] == [10, 1, 1], rebuilt
+    print('Animation release locations matched:', animation)
+    print('Button release locations (columns only):', button, 'vs', rebuilt)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', required=True)
     parser.add_argument('--windows', action='store_true')
+    parser.add_argument('--history', action='store_true', help='also run the early Windows start/stop bodies')
+    parser.add_argument('--player', help='compare Linux release source locations against this .so')
     options = parser.parse_args()
     run(LinuxOracle(), linux_entries)
     if options.windows:
         run(WindowsMachine(), windows_entries)
+    if options.history:
+        historical_redraws()
+    if options.player:
+        verify_locations(options.player)

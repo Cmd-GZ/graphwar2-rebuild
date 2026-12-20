@@ -3000,8 +3000,8 @@ $P re/tools/test_global_triage.py
 python3 re/tools/function_button_live.py
 python3 re/tools/function_button_live.py --client .gw2-build/client
 for name in input setup; do
-    python3 tools/${name}_room_live.py --check
-    python3 tools/${name}_room_live.py --check --client .gw2-build/client
+    python3 re/tools/${name}_room_live.py --check
+    python3 re/tools/${name}_room_live.py --check --client .gw2-build/client
 done
 ```
 
@@ -5766,4 +5766,38 @@ for mode in plain routed; do
     "$2" re/tools/setup_ip_scene.py --check "${opts[@]}" --ui-only --client .gw2-build/client
   ' _ "$mode" "$P"
 done
+```
+
+## 197. 长按按钮与圆弧绘制的源码边界
+
+### 197.1 三个回调保留到何时
+
+〔观测〕Linux 2.0.60 的 `GraphwarButton::ready`（`0x4e3f20`）依次连接 `pressed`、`button_up`、`button_down`。每次先取自身句柄再建 `Callable`（`0x4362f0`），随后 `base_mut`（`0x4dd630`）内部再取一次自身句柄，返回后连接（`0x3a0fb0`）。`0x4e3f40/0x4e3fb9/0x4e4032/0x4e40ab` 四处显式取句柄都到 `0x44b0b0`，最后一次用于读父节点。`0edaf9b4` 的循环只显式取一次，临时对象在循环体末尾释放。
+
+〔观测〕`0x4e40da` 取父节点，`0x4e40f4 → 0x447d10` 转为 `Node`，`0x4e411d → 0x3aed10` 递归寻找 `AnimationRect`。`0x4e414f/0x4e416b/0x4e4187` 经接口 `+0xb10` 释放三个本地 `Callable`。按连接时的指针追踪，次序为 `button_down`、`button_up`、`pressed`，节点的三个连接仍有效。三个场景分别没有该节点、直接有同名 `ColorRect`、同名 `Control` 内嵌同名 `ColorRect`，递归入口各经过 2、1、2 次。〔推断〕依据失败分支 `0x4e41df`、`0x95fad0` 指向的 `gd.rs:449:14` 和 `0x1c41f6` 的 `Upcast failed`，用 `upcast::<Node>()` 表达父节点转换。
+
+### 197.2 按压与动画各有时钟
+
+〔观测〕[按钮分支](#104-按钮的字段和回调顺序)中 `0x4ef39d` 读取按钮时刻，有动画句柄才在 `0x4ef3e2` 再读钟，`0x4ef417` 请求重绘。松开在 `0x4ef6e9` 清动画时刻、`0x4ef714` 请求重绘。早期 Windows 样本有独立 `start/stop`（VA `0x1801ab050/0x1801ab100`）。替代时钟和引擎边界执行停止、启动、启动、停止、停止，每次先写状态，再借控件、请求重绘、释放借用。早期时间在 `+0x10/+0x18`，目标 Linux 在 `+0x18/+0x20`。〔推断〕将一次重绘放回 [两个历史具名方法](../fixtures/cross_platform_helpers.tsv)，按钮仅调用它们。2.0.60 的独立方法边界及动画句柄在场景中的赋值来源仍〔未知〕。没有给发射按钮增挂动画。
+
+〔观测〕`0x4d8100` 的活动分支在 `0x4d8138/0x4d81e0/0x4d830a` 三次经 `0x44ac60` 取自身句柄，分别读取父控件位置、父控件尺寸和自身全局位置。`0x4d8485/0x4d84ed` 调 `0x8abca0` 画黑白两弧，`0x4d8503` 比较双精度角度。500 ms 恰好仍活动，多 1 ns 则画完再停。两次白弧的单精度终角相同。按钮长按文本在首次满足条件的处理帧就派发，不能用画完圆所需的时间推算按键延迟。
+
+〔逐位〕[双端场景](../tools/long_press_scene.py)用同一 Godot 4.7.2，在单独创建的控件上临时写启动时刻并替换 `elapsed` 返回值，返回前恢复该字段。两侧各取中线两边、空闲及八个时刻，共 18 次绘制。由 `0x89fa23 → 0x887f30` 使用的接口 `+0x410` 定位引擎 `object_method_bind_ptrcall`，在另一进程用同一引擎内偏移核对。开发版和带调试信息的玩家版分别与原版及[原版指令对照](../tools/long_press_oracle.py)一致。32 份实参包括圆心及颜色的单精度位、四个标量拓宽后的双精度位、点数和抗锯齿开关。无头窗口宽度为零，两侧用不同的全局横坐标触发。未比较光栅化像素或墙钟计时误差。
+
+### 197.3 能还原的源码位置
+
+〔观测〕两种 Linux release 玩家构建从 `.data.rel.ro` 和相对重定位还原出的动画位置均与原版七项相同。`10:10/17:1/31:1` 对应派生和两段实现，`52:55/52:86/53:56/53:87` 对应两次取父节点和转型的错误出口。按钮三处宏位置为原版 `14:10/83:1/111:1`、本轮 `13:10/65:1/108:1`，仅列号序列相符。调试构建另有 `58:63`（窗口宽度除二）等记录，不能混算。两类改用 Rust 默认布局，发布版分别检查按钮 152 B 和动画 40 B 及各字段偏移。离线状态模型留在 `re/scaffold/`，玩家版直接调用绘制接口。〔推断〕局部变量名和语句拼写。
+
+〔观测〕[注册检查](#140-类注册入口与回调表)原先假定结构体和两段实现同属一个 Rust 作用域。`0edaf9b4` 的根节点已经分居外层和 `node_class`。现从 `Struct` 入口定位类型，两个作用域各自的初始化地址须互斥，合并后须恰好等于三次登记与一次写表的地址。另核对初始化数组不缺项、不重复。前后两个发布构建均实际执行 48 个入口，12 个类、24 个表中回调符合，另核 744 次虚方法查询和同数错哈希。
+
+```bash
+P=.reference/venv/bin/python
+L=.gw2-build/client/libgw2_rebuild.so
+$P re/tools/long_press_callbacks.py --check --windows --history --player "$L"
+python3 re/tools/test_gdext_registration.py
+$P re/tools/gdext_registration.py --check --player "$L"
+$P re/tools/gdext_virtuals.py --check --player "$L"
+# 下列场景在仅开启回环的命名空间中执行。带符号玩家版可另传 --client。
+$P re/tools/long_press_scene.py --check
+$P re/tools/function_button_live.py --client .gw2-build/client
 ```
