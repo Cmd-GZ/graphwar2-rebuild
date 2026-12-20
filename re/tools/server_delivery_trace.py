@@ -73,7 +73,7 @@ def symbols(binary, expected):
             key = "trajectory"
         elif owner == "ShotCalculator" and method == "calculate_function" and not suffix:
             key = "calculate"
-        elif owner == "FunctionManager" and method == "set_function_points" and suffix.startswith("::<"):
+        elif owner == "FunctionManager" and method == "set_function_points" and not suffix:
             key = "store"
         elif owner == "ModuleContainer" and method == "get_module_wk":
             match = re.fullmatch(r"::<gw2_rebuild::\w+::(Graphwar\w+)>", suffix)

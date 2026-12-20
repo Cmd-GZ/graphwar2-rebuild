@@ -6146,3 +6146,54 @@ unshare --user --map-root-user --net bash -ec '
   "$P" re/tools/paired_turn_scene.py --check --wire-only --client .gw2-build/client
 '
 ```
+
+## 206. 位置、地形与函数入队时的锁
+
+### 206.1 写函数时保留时钟
+
+〔观测〕Linux 2.0.60 在 `GraphwarFunctionManager::set_function` 的 `0x455e5e` 取时钟，`0x455e85` 读 tick。空修正和非空修正分支都把句柄留在 `rbx`。函数表上锁在 `0x456117`，`0x45638f` 经槽 `0x9bac80` 进入 `0x3d3530` 入队，`0x4563c8` 解锁，`0x4563d4` 才减时钟强计数。
+
+〔观测〕[单独执行原版 81 步](../tools/function_manager_oracle.py)时，构造环境的时钟强计数从 9 起。14 次 `FunctionInfo` 入队时都是 10，6 次 `FunctionActive` 和 7 次 `FunctionPoints` 入队时都是 9。三种写入都持有函数表锁，时钟的 `RefCell` 借用计数均为 0。原有夹具字节未改。
+
+〔观测〕[本机双端房间](../tools/manager_write_scene.py)经真实连接依次送入原文 `x` 与修正后的 `x+2`。两次取得时钟时强计数为 4。开发库 `c549a9c8` 在入队时已降至 3，保存的事件内容仍与原版相同。现在保持时钟句柄到函数作用域结束。原版、开发库和带符号玩家库在入队时均为 4，写入返回后均为 3。对修正前的开发库做负对照，检查器在第一次文本入队处报出 3 与 4 的差异。
+
+### 206.2 写入顺序
+
+〔观测〕下表的解锁和入队地址按各自指令排列。单房共 10 次写入调用。9 次进入事件队列，进入时队列的借用计数均为 −1。另一次在函数尚不存在时设置激活时刻，直接返回。两种带符号复原库均与原版一致。
+
+| 写入 | Linux 解锁 | Linux 入队 | 入队时的数据锁 |
+|---|---|---|---|
+| 位置 | `0x3c655f` | `0x3c65ad` | 已释放 |
+| 清空障碍 | `0x3f1a53` | `0x3f1a35` | 持有 |
+| 增加障碍 | `0x3f1840` | `0x3f1884` | 已释放 |
+| 破坏障碍 | `0x3f1bd3` | `0x3f1c17` | 已释放 |
+| 函数文本 | `0x4563c8` | `0x45638f` | 持有 |
+| 激活 | `0x456d10` | `0x456ce1` | 持有 |
+| 非空轨迹 | `0x456a51` | `0x4569e1` | 持有 |
+
+〔观测〕排队破坏在 `0x3f20f0` 进入，入队时也未持有数据锁。重复发送一个与待破坏项完全相同的 `DestroyObstacle` 没有再次调用破坏方法。原版与三种复原构建各保存 15 条相同的事件载荷。来包要求的终点 x 为 1，写入回放的是采样结果 `0.9974999999999663`。优化构建只比保存结果。〔未知〕本实验未限定落盘的绝对 tick 或其他线程抢锁时的等待时间。
+
+### 206.3 方法边界与开发接口
+
+〔观测〕[Android 行号](../fixtures/denom_outside.tsv)与 Linux 同模块的 `panic::Location` 记录在三对方法上给出相同先后。`set_position` 的 111、112 在 `get_position` 的 116 前，`clear_obstacles` 的 252、254 在 `add_obstacle` 的 258、259 前，`set_function_active_tick` 的 181、186 在 `set_function_points` 的 192、199 前。〔推断〕按这些互不交叠的行号排列对应方法。行号没有确定函数首行或中间是否还有别的方法。
+
+〔观测〕Linux 在 `0x456983` 区分无轨迹，在 `0x45698c` 区分空数组。macOS 两种架构上[同名入口](../fixtures/macos_symbols.tsv)均无泛型参数。旧开发库有接收 `Vec` 和 `Option<Vec>` 的两个实例，前者只在离线工具和测试中直接使用。〔推断〕现在仅留 `set_function_points(id, Option<Vec<(f64, f64)>>)`，调用方传轨迹需包成 `Some(points)`。不能由内存表示唯一还原 Rust 类型拼写。
+
+旧接口 `FunctionTable`、独立构造与检查辅助已移到 [function_probe.rs](../scaffold/function_probe.rs)，普通开发构建沿用原导入路径。`player-build` 不再编入该文件。[分发检查](../tools/server_delivery_trace.py)按单一入口跟踪 98 条消息、121 次访问及借用，覆盖 6 次轨迹分派。执行结果的借用对照见 §166 和[取样脚本](../tools/result_scope_trace.py)。
+
+```bash
+export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
+P=.reference/venv/bin/python
+for x in function_manager_oracle function_data_oracle client_function_oracle server_delivery_oracle result_scope_oracle
+do
+  "$P" "re/tools/$x.py" --check
+done
+unshare --user --map-root-user --net bash -ec '
+  ip link set lo up
+  P=.reference/venv/bin/python
+  "$P" re/tools/manager_write_scene.py --check
+  "$P" re/tools/manager_write_scene.py --check --wire-only --client .gw2-build/client
+  "$P" re/tools/server_delivery_trace.py --check
+  "$P" re/tools/result_scope_trace.py --check
+'
+```

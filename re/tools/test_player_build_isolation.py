@@ -88,6 +88,7 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
             "re/scaffold/capi.rs",
             "re/scaffold/audio_control_host.rs",
             "re/scaffold/audio_wav.rs",
+            "re/scaffold/function_probe.rs",
             "re/scaffold/history_probe.rs",
             "re/scaffold/id_probe.rs",
             "re/scaffold/obstacle_probe.rs",
@@ -123,6 +124,7 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
         for mod_name in (
             "capi",
             "broker_runtime",
+            "function_probe",
             "history_probe",
             "obstacle_probe",
             "offline_handshake",

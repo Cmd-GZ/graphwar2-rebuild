@@ -1192,7 +1192,7 @@ impl RootWiring {
                         .contains(&9003)
                         .to_string(),
                 ));
-                f.set_function_points(9003, vec![(0.0, 0.0), (1.0, 1.0)]);
+                f.set_function_points(9003, Some(vec![(0.0, 0.0), (1.0, 1.0)]));
                 for (key, tick) in [
                     ("function.active_at_101", 101),
                     ("function.active_at_100", 100),
@@ -2967,7 +2967,7 @@ mod tests {
             f.set_function_active_tick(9014, Some(1000));
             assert_eq!(f.get_function_active_tick(9014), Some(1000));
             assert!(f.get_active_functions_on_tick(1001).is_empty());
-            f.set_function_points(9014, vec![(1.0, 2.0)]);
+            f.set_function_points(9014, Some(vec![(1.0, 2.0)]));
             assert!(f.get_active_functions_on_tick(1001).contains(&9014));
             assert!(f.get_active_functions_on_tick(1000).is_empty());
         }

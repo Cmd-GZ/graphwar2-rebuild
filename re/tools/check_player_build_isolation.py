@@ -70,6 +70,7 @@ FORBIDDEN_ISOLATED_RESEARCH = frozenset({
     "re/scaffold/diffconv.rs",
     "re/scaffold/gdext_class.rs",
     "re/scaffold/gdext_mod.rs",
+    "re/scaffold/function_probe.rs",
     "re/scaffold/history_probe.rs",
     "re/scaffold/id_probe.rs",
     "re/scaffold/lan_vbox_probe.rs",

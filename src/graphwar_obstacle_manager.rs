@@ -180,6 +180,15 @@ impl GraphwarObstacleManager {
         }
     }
 
+    /// Clears the obstacle grid without altering `pending_destroy` and emits `ClearObstacles` while holding the lock.
+    pub fn clear_obstacles(&self) {
+        let mut data = self.data.lock().unwrap();
+        data.cells.fill(CELL_EMPTY);
+        self.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {}));
+    }
+
     /// Rasterizes a new obstacle circle and emits `AddObstacle`.
     pub fn add_obstacle(&self, [x, y]: [f64; 2], radius: f64) {
         self.data.lock().unwrap().add_obstacle([x, y], radius);
@@ -190,15 +199,6 @@ impl GraphwarObstacleManager {
                 pos_y: y,
                 radius,
             }));
-    }
-
-    /// Clears the obstacle grid without altering `pending_destroy` and emits `ClearObstacles` while holding the lock.
-    pub fn clear_obstacles(&self) {
-        let mut data = self.data.lock().unwrap();
-        data.cells.fill(CELL_EMPTY);
-        self.event_queue
-            .borrow_mut()
-            .add_event(GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {}));
     }
 
     /// Carves a crater into the obstacle grid and emits `DestroyObstacle`.

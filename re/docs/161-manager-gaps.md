@@ -138,7 +138,7 @@
 ## 4. 不阻塞升档的零星遗留项
 
 1. **`GraphwarComputerPlayerManager`**。〔观测〕`0x438780 → 0x47a300`、两种搜索、Tick 收件和空种群失败分支已核。五份共享表已由工作线程依次复制。原版线程切换发生的确切时间未知。见 [06-verification.md](06-verification.md) §16–18。
-2. **`GraphwarFunctionManager` 的发布与派发**。〔观测〕已执行 Linux 七个方法及淡出、暂存刷新、历史订阅与处理器，确认 35/36/37 载荷及写表先后。原版地址、替身范围与复算命令见 [06-verification.md](06-verification.md) §10。并发收件次序仍需按具体运行核验。
+2. **`GraphwarFunctionManager` 的发布与派发**。〔观测〕已执行 Linux 七个方法及淡出、暂存刷新、历史订阅与处理器，确认 35/36/37 载荷及写表先后。原版地址、替身范围与复算命令见 [06-verification.md](06-verification.md) §10。另已对照[函数写入时的时钟和数据锁](06-verification.md#206-位置地形与函数入队时的锁)。并发收件次序仍需按具体运行核验。
 3. 〔观测〕`fixtures/name_to_addr.tsv` 的名字管理器构造已由早期人工复核定位到 `0x519100`。历史记录器构造没有可用的位置锚，在该生成表中保留原判。两端实际构造已将其定位到 `0x3f10a0 / 0x49d9a0`，登记在 `fixtures/global_triage_entries.tsv`，不计入 527。
 
 （注：原第 1 项 `FunctionHistoryRecorder` 消费点已随 [`CONFLICTS.md`](CONFLICTS.md) C-07 闭环——唯一消费端为 `GraphwarPlayScreenControl::process` `0x3dcbb0` 内的 `ViewFunctionsLabel` 逆序遍历，`GraphwarFunctionInput` 零上下键与零 `FunctionHistoryRecorder` 引用〔逐位〕。）

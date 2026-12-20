@@ -10,7 +10,7 @@ ownership and grows the history Vec. The history input is the real deque,
 never a Python reconstruction of FunctionInfo. The ELF also clones buffered
 events onto the real deque with GraphwarEventQueue::send_buffer.
 
-Run: .reference/venv/bin/python tools/function_manager_oracle.py --check
+Run: .reference/venv/bin/python re/tools/function_manager_oracle.py --check
 """
 import struct
 
@@ -48,6 +48,7 @@ class Oracle(LinuxOracle):
         assert self.u32(inner) == 1 and self.rq(inner + 16) == 0x955050
         self.fm = self.invoke(0x5236e0, self.queue, modules) + 24
         self.data = self.rq(self.fm + 24) + 24
+        self.tick_refs = self.rq(self.tick)
         self.out = self.alloc(24)
         self.calls = []
         self.clones = []
@@ -129,6 +130,8 @@ class Oracle(LinuxOracle):
         if self.op == 'fire':
             return
         # Observe the point at which each setter enters the real add_event.
+        assert self.rq(self.tick) == self.tick_refs + int(self.op == 'set')
+        assert self.rq(self.tick + 16) == 0
         assert self.u32(self.data - 8) == 1  # Mutex still locked
         slot = self.slot(self.sid)
         assert slot is not None
@@ -173,6 +176,7 @@ class Oracle(LinuxOracle):
             _, tick, raw, corrected = args
             self.wr(self.tick + 0x58, struct.pack('<I', tick))
             self.invoke(0x455e30, self.fm, sid, *self.text_arg(raw), *self.text_arg(corrected))
+            assert self.rq(self.tick) == self.tick_refs and self.rq(self.tick + 16) == 0
         elif op == 'points':
             pts = args[1]
             vec = self.alloc(24)

@@ -39,12 +39,12 @@ def symbols(binary):
         if owner == "GameStateManager" and method == "get_module":
             arg = re.fullmatch(r"::<gw2_rebuild::\w+::Graphwar(\w+)>", suffix)
             key = SLOTS.get(arg[1]) if arg else None
-        elif not suffix or (method == "set_function_points" and suffix.startswith("::<")):
+        elif not suffix:
             key = SITES.get(owner, {}).get(method)
         else:
             continue
         if key is not None:
-            assert key not in table, (key, line)
+            assert key not in table, (key, owner, method, suffix)
             table[key] = addr, size
     required = set(SLOTS.values()).union(*(d.values() for d in SITES.values()))
     assert set(table) == required, required - table.keys()

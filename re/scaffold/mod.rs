@@ -50,6 +50,8 @@ pub mod shot_settle;
 #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
 pub(crate) mod elf_math;
 #[cfg(not(feature = "player-build"))]
+pub mod function_probe;
+#[cfg(not(feature = "player-build"))]
 pub mod obstacle_probe;
 pub mod player_config_file;
 #[cfg(not(feature = "player-build"))]

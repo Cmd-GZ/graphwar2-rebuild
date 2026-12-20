@@ -735,10 +735,10 @@ fn plane_draw_live_functions_comet_fade_axis_mode_and_disconnect_clear() {
     let pts_a: Vec<(f64, f64)> = (0..100).map(|i| (i as f64 * 0.1, (i as f64).sin())).collect();
     let pts_b: Vec<(f64, f64)> = (0..10).map(|i| (-i as f64 * 0.1, 0.5)).collect();
     func_mgr.set_function(10, "sin(x)", Some("sin(x)"));
-    func_mgr.set_function_points(10, pts_a.clone());
+    func_mgr.set_function_points(10, Some(pts_a.clone()));
     func_mgr.set_function_active_tick(10, Some(100));
     func_mgr.set_function(20, "0.5", Some("0.5"));
-    func_mgr.set_function_points(20, pts_b.clone());
+    func_mgr.set_function_points(20, Some(pts_b.clone()));
     func_mgr.set_function_active_tick(20, Some(100));
 
     // tick = 101 => elapsed = 1.0 => revealed = 30（pts_a 揭 30 点，pts_b 封顶 10 点）

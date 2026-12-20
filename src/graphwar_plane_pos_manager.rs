@@ -130,11 +130,6 @@ impl GraphwarPlanePosManager {
         self.data.lock().unwrap()
     }
 
-    /// Returns the position of `id`, if present.
-    pub fn get_position(&self, id: u32) -> Option<PosDef> {
-        self.lock().get_position(id)
-    }
-
     /// Updates `id` to `pos`, releases the table lock, and enqueues a `PosInfo` event.
     pub fn set_position(&self, id: u32, pos: PosDef) {
         {
@@ -142,6 +137,11 @@ impl GraphwarPlanePosManager {
             data.positions.insert(id, pos);
         }
         self.emit_pos_info(id, pos);
+    }
+
+    /// Returns the position of `id`, if present.
+    pub fn get_position(&self, id: u32) -> Option<PosDef> {
+        self.lock().get_position(id)
     }
 
     /// Collects all positioned entity IDs in hash-table iteration order.
