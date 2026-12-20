@@ -320,27 +320,27 @@
         let mut m = match_with("gw2");
         // ① 命中：摘掉 + 发一条 33
         m.pending_fire = vec![1, 2];
-        assert_eq!(m.report_fired_function(1), vec![Event::FunctionFire]);
+        m.report_fired_function(1);
         assert_eq!(m.pending_fire, vec![2]);
         assert_eq!(m.take_outbox(), vec![Event::FunctionFire]);
 
         // ② 不在表里：表不动，但 33 **照发**（`0x4ab5f0` 那条空/扫完分支直达 add_event）
-        assert_eq!(m.report_fired_function(9), vec![Event::FunctionFire]);
+        m.report_fired_function(9);
         assert_eq!(m.pending_fire, vec![2], "不在表里 ⇒ 表一格不动");
         assert_eq!(m.take_outbox(), vec![Event::FunctionFire], "但 33 无条件发");
 
         // ③ 重复项：三向二进制均为 `Vec::retain(|&x| x != soldier_id)`，一次摘除全部重复项；
         //    但再次上报仍无条件发一条 33（不幂等）
         m.pending_fire = vec![4, 5, 4];
-        let _ = m.report_fired_function(4);
+        m.report_fired_function(4);
         assert_eq!(m.pending_fire, vec![5], "Vec::retain 摘除全部匹配项并保序");
-        let _ = m.report_fired_function(4);
+        m.report_fired_function(4);
         assert_eq!(m.pending_fire, vec![5]);
         assert_eq!(m.take_outbox().len(), 2, "两次调用 = 两条 33（不幂等）");
 
         // ④ 空表：表仍是空，33 照发
         m.pending_fire.clear();
-        assert_eq!(m.report_fired_function(4), vec![Event::FunctionFire]);
+        m.report_fired_function(4);
         assert!(m.pending_fire.is_empty());
         assert_eq!(m.take_outbox(), vec![Event::FunctionFire]);
     }

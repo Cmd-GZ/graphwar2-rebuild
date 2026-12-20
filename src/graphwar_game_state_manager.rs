@@ -525,14 +525,6 @@ impl GraphwarGameStateManager {
         assert_eq!(self.self_weak.strong_count(), 0);
         self.event_queue.borrow_mut().drain_tags()
     }
-
-    pub fn disconnection_reason(&self) -> Option<&str> {
-        self.disconnection_reason.as_deref()
-    }
-
-    pub fn set_disconnection_reason(&mut self, reason: Option<String>) {
-        self.disconnection_reason = reason;
-    }
 }
 
 /// Cyclic transition table for `request_axis_mode_change` (`NoAxis -> EveryUnit -> EveryFive -> OnlyMain -> NoAxis`).
@@ -666,12 +658,12 @@ impl GraphwarGameStateManager {
 
     /// Sets the disconnection reason without emitting an event.
     pub fn set_disconnect_reason(&mut self, reason: Option<String>) {
-        self.set_disconnection_reason(reason);
+        self.disconnection_reason = reason;
     }
 
     /// Returns the recorded disconnection reason, if any.
     pub fn get_disconnect_reason(&self) -> Option<&str> {
-        self.disconnection_reason()
+        self.disconnection_reason.as_deref()
     }
 
     /// Schedule the end of the turn, then publish each result in solver order.
@@ -1115,12 +1107,11 @@ impl GraphwarGameStateManager {
     }
 
     /// Removes `soldier_id` from `pending_fire` and unconditionally broadcasts `FunctionFire`.
-    pub fn report_fired_function(&mut self, soldier_id: u32) -> Vec<Event> {
+    pub fn report_fired_function(&mut self, soldier_id: u32) {
         self.pending_fire.retain(|&x| x != soldier_id);
         self.emit(GraphwarEvent::FunctionFire(ge::FunctionFireEvent {
             soldier_id,
         }));
-        vec![Event::FunctionFire]
     }
 
     /// Marks all pending shooters owned by `player_id` as fired during `WaitingForFunctions`

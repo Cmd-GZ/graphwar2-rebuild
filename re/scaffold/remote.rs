@@ -5,18 +5,14 @@
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
+#[cfg(not(feature = "player-build"))]
 use crate::events::Event;
-use crate::graphwar_color_manager::GraphwarColor;
-use crate::graphwar_effect_manager::EffectType;
 use crate::graphwar_event::GraphwarEvent;
 use crate::graphwar_event_queue::GraphwarEventQueue;
-use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_module_container::GraphwarModuleContainer;
-use crate::graphwar_remote_event_handler::{
-    ClientRemoteLog, GraphwarRemoteEventHandler, ServerRemoteLog,
-};
-use crate::graphwar_team_manager::GraphwarTeam;
-use crate::graphwar_turn_manager::TurnMode;
+use crate::graphwar_remote_event_handler::{ClientRemoteLog, GraphwarRemoteEventHandler};
+#[cfg(not(feature = "player-build"))]
+use crate::graphwar_remote_event_handler::ServerRemoteLog;
 use crate::turnstate::GameState;
 
 type Queue = Rc<RefCell<GraphwarEventQueue>>;
@@ -36,33 +32,108 @@ pub(crate) trait RemoteModules {
     }
 }
 
-pub(crate) struct ServerResponse<'a> {
-    pub event_queue: &'a Queue,
-    pub modules: &'a Registry,
+#[cfg(not(feature = "player-build"))]
+pub(crate) mod server_probe {
+    use super::*;
+    #[derive(Default)]
+    pub(super) struct Trace {
+        pub name_word: Option<u64>,
+        pub samples: Option<Vec<(f64, f64)>>,
+        pub lookups: Vec<&'static str>,
+        pub disconnects: Vec<Option<String>>,
+        pub unhandled: Vec<Event>,
+        pub output: Option<fn(&str)>,
+    }
+
+    thread_local! {
+        static ACTIVE: RefCell<Option<Trace>> = const { RefCell::new(None) };
+    }
+
+    struct Restore(Option<Trace>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            ACTIVE.set(self.0.take());
+        }
+    }
+
+    // Scope the test inputs to one synchronous delivery, also on panic or re-entry.
+    pub(super) fn observe(trace: Trace, run: impl FnOnce()) -> Trace {
+        let _previous = Restore(ACTIVE.replace(Some(trace)));
+        run();
+        ACTIVE.take().unwrap()
+    }
+
+    pub(crate) fn lookup(name: &'static str) {
+        ACTIVE.with_borrow_mut(|slot| {
+            if let Some(t) = slot {
+                t.lookups.push(name);
+            }
+        });
+    }
+
+    pub(crate) fn name_word() -> Option<u64> {
+        ACTIVE.with_borrow(|slot| slot.as_ref()?.name_word)
+    }
+
+    pub(crate) fn sampled(points: &mut Vec<(f64, f64)>) {
+        if let Some(input) = ACTIVE.with_borrow_mut(|slot| slot.as_mut()?.samples.take()) {
+            *points = input;
+        }
+    }
+
+    pub(crate) fn capture(log: &ServerRemoteLog<'_>) -> bool {
+        let output = ACTIVE.with_borrow_mut(|slot| {
+            let t = slot.as_mut()?;
+            if t.output.is_none() {
+                match log {
+                    ServerRemoteLog::ConnectionRemoved(reason) => {
+                        t.disconnects.push(reason.map(str::to_owned))
+                    }
+                    ServerRemoteLog::UnhandledEvent(event) => t.unhandled.push(*event),
+                }
+            }
+            Some(t.output)
+        });
+        if let Some(Some(print)) = output {
+            print(&log.format_line(&chrono::Utc::now().to_string()));
+        }
+        output.is_some()
+    }
+
+    #[test]
+    fn a_nested_or_panicking_observer_restores_the_outer_dispatch() {
+        let outer = Trace {
+            name_word: Some(29),
+            samples: Some(vec![(1.0, -1.0)]),
+            ..Default::default()
+        };
+        let result = observe(outer, || {
+            lookup("before");
+            let nested = observe(Trace::default(), || {
+                lookup("nested");
+                assert_eq!(name_word(), None);
+            });
+            assert_eq!(nested.lookups, ["nested"]);
+            let failure = std::panic::catch_unwind(|| {
+                observe(Trace::default(), || panic!("inner abort"));
+            });
+            assert!(failure.is_err());
+            assert_eq!(name_word(), Some(29));
+            let mut points = Vec::new();
+            sampled(&mut points);
+            assert_eq!(points, [(1.0, -1.0)]);
+            points.clear();
+            sampled(&mut points);
+            assert!(points.is_empty());
+            lookup("after");
+        });
+        assert_eq!(result.lookups, ["before", "after"]);
+        assert_eq!(name_word(), None);
+        assert!(!capture(&ServerRemoteLog::ConnectionRemoved(None)));
+    }
 }
 
-pub(crate) trait ServerResponseContext: RemoteModules {
-    fn bot_name_index(&self) -> Option<u64> {
-        None
-    }
-
-    fn report(&mut self, log: ServerRemoteLog<'_>) {
-        println!("{}", log.format_line(&chrono::Utc::now().to_string()));
-    }
-}
-
-impl RemoteModules for ServerResponse<'_> {
-    fn queue(&self) -> &Queue {
-        self.event_queue
-    }
-
-    fn registry(&self) -> &Registry {
-        self.modules
-    }
-}
-
-impl ServerResponseContext for ServerResponse<'_> {}
-
+#[cfg(not(feature = "player-build"))]
 impl RemoteModules for ModuleContainerRemoteHost {
     fn queue(&self) -> &Queue {
         &self.event_queue
@@ -71,127 +142,6 @@ impl RemoteModules for ModuleContainerRemoteHost {
     fn registry(&self) -> &Registry {
         &self.modules
     }
-}
-
-impl ServerResponseContext for ModuleContainerRemoteHost {
-    fn bot_name_index(&self) -> Option<u64> {
-        self.bot_name_index
-    }
-
-    fn report(&mut self, log: ServerRemoteLog<'_>) {
-        if let Some(print) = self.diagnostic_output {
-            print(&log.format_line(&chrono::Utc::now().to_string()));
-            return;
-        }
-        match log {
-            ServerRemoteLog::ConnectionRemoved(reason) => {
-                self.connection_removed_logs
-                    .push(reason.map(str::to_string));
-            }
-            ServerRemoteLog::UnhandledEvent(event) => self.unhandled_events.push(event),
-        }
-    }
-}
-
-/// `GraphwarRemoteEventHandler::dispatch_server_response` 所需的模块容器与事件队列接缝。
-///
-/// 每个方法严格对应原版 `handle_server_remote_event` 中通过 `get_module_wk::<M>()` 或
-/// `GraphwarEventQueue` 参数调用的一个操作（不引入原版不存在的旁路）。
-pub trait ServerRemoteHost {
-    fn push_event(&mut self, event: GraphwarEvent);
-    fn log_connection_removed(&mut self, reason: Option<&str>);
-    fn log_unhandled_event(&mut self, event: Event);
-
-    fn tick_handler_get_current_tick(&mut self) -> u32;
-    fn tick_handler_set_current_tick(&mut self, tick: u32);
-
-    fn gsm_get_state(&mut self) -> GameState;
-    fn gsm_set_state(&mut self, state: GameState);
-    fn gsm_set_disconnection_reason(&mut self, reason: Option<String>);
-    fn gsm_set_name(&mut self, name: String);
-    fn gsm_report_fired_function(&mut self, soldier_id: u32);
-    fn gsm_set_turn_limit(&mut self, turn_limit: Option<u32>);
-    fn gsm_set_turn_count(&mut self, turn_count: u32);
-    fn gsm_set_lock(&mut self, lock: bool);
-
-    fn computer_player_add(
-        &mut self,
-        player_id: u32,
-        level: u32,
-        elite_count: u32,
-        per_slot_individuals: u32,
-        limit: u32,
-    );
-    fn player_add(&mut self, player_id: u32, connection_id: u32);
-    fn soldier_add(&mut self, soldier_id: u32, player_id: u32);
-    fn target_add(&mut self, target_id: u32);
-
-    fn team_add(&mut self, entity_id: u32, team: GraphwarTeam);
-    fn team_remove(&mut self, entity_id: u32);
-    fn team_get(&mut self, entity_id: u32) -> Option<GraphwarTeam>;
-
-    fn plane_pos_set(&mut self, entity_id: u32, pos: [f64; 3]);
-
-    fn life_has_pending_death(&mut self, entity_id: u32) -> bool;
-    fn life_set_alive(&mut self, entity_id: u32, alive: bool, death_tick: Option<u32>);
-    fn life_set_queued_death(&mut self, entity_id: u32, tick: u32);
-
-    fn function_set(&mut self, owner_id: u32, function: &str, corrected_function: Option<&str>);
-    fn function_get(&mut self, owner_id: u32) -> Option<crate::math_function::MathFunction>;
-    fn function_set_active_tick(&mut self, owner_id: u32, active_tick: Option<u32>);
-    fn function_set_points(&mut self, owner_id: u32, points: Vec<(f64, f64)>);
-
-    /// 默认直接调用已逐位复原的 `GraphwarShotCalculator::calculate_function`。
-    fn calculate_function(
-        &mut self,
-        function: &crate::math_function::MathFunction,
-        team: GraphwarTeam,
-        mode: FunctionMode,
-        start_x: f64,
-        start_y: f64,
-        step: f64,
-    ) -> Vec<(f64, f64)> {
-        crate::graphwar_shot_calculator::GraphwarShotCalculator::calculate_function(
-            function,
-            team == GraphwarTeam::Team2,
-            mode,
-            start_x,
-            start_y,
-            step,
-        )
-    }
-
-    fn obstacle_clear(&mut self);
-    fn obstacle_add(&mut self, pos_x: f64, pos_y: f64, radius: f64);
-    fn obstacle_has_queued_destruction(&mut self, pos_x: f64, pos_y: f64, radius: f64) -> bool;
-    fn obstacle_destroy(&mut self, pos_x: f64, pos_y: f64, radius: f64);
-    fn obstacle_queue_destroy(&mut self, pos_x: f64, pos_y: f64, radius: f64, tick: u32);
-
-    fn turn_set(&mut self, player_id: u32, soldier_id: u32);
-    fn turn_set_mode(&mut self, mode: TurnMode);
-    fn turn_set_end_of_turn_tick(&mut self, end_of_turn_tick: Option<u32>);
-
-    fn effect_add(
-        &mut self,
-        effect_id: u32,
-        pos: (f64, f64),
-        effect_type: EffectType,
-        start_tick: u32,
-    );
-
-    fn mode_set_axis(&mut self, mode: AxisMode);
-    fn mode_set_function(&mut self, mode: FunctionMode);
-    fn mode_get_function(&mut self) -> FunctionMode;
-    fn mode_set_time(&mut self, mode: TimeMode);
-
-    fn graphics_set_skin(&mut self, entity_id: u32, graphics_str: String);
-    fn graphics_set_face(&mut self, entity_id: u32, graphics_str: String);
-    fn graphics_set_hat(&mut self, entity_id: u32, graphics_str: String);
-
-    fn entity_effect_set(&mut self, entity_id: u32, effect_type: EffectType);
-    fn name_set(&mut self, entity_id: u32, name: String);
-    fn color_set(&mut self, entity_id: u32, color: GraphwarColor);
-    fn rank_set(&mut self, entity_id: u32, rank: Option<u32>);
 }
 
 // ---------------------------------------------------------------------------
@@ -230,20 +180,20 @@ fn assemble_dispatch_modules(
     modules
 }
 
-/// 绑定真实 [`GraphwarModuleContainer`] 与
-/// [`GraphwarEventQueue`] 的 [`ServerRemoteHost`] 实现。
-///
-/// 每次分派都通过 `GraphwarModuleContainer::get_module_wk::<M>(&self.modules)` 查找真实管理器，
-/// 并把所有直接事件与管理器广播事件以完整 [`GraphwarEvent`] 载荷写入共享事件队列。
+/// 将观测限定在单次下行分派，沿用真实接收入口及模块表。
+#[cfg(not(feature = "player-build"))]
 pub struct ModuleContainerRemoteHost {
     event_queue: Queue,
     modules: Registry,
     bot_name_index: Option<u64>,
+    samples: Option<Vec<(f64, f64)>>,
+    pub lookups: Vec<&'static str>,
     diagnostic_output: Option<fn(&str)>,
     pub connection_removed_logs: Vec<Option<String>>,
     pub unhandled_events: Vec<Event>,
 }
 
+#[cfg(not(feature = "player-build"))]
 impl ModuleContainerRemoteHost {
     /// 绑定既有共享事件队列与模块容器弱句柄。
     pub fn new(event_queue: Queue, modules: Registry) -> Self {
@@ -251,6 +201,8 @@ impl ModuleContainerRemoteHost {
             event_queue,
             modules,
             bot_name_index: None,
+            samples: None,
+            lookups: Vec::new(),
             diagnostic_output: None,
             connection_removed_logs: Vec::new(),
             unhandled_events: Vec::new(),
@@ -293,10 +245,26 @@ impl ModuleContainerRemoteHost {
         self.bot_name_index = Some(index);
     }
 
-    /// 将完整的 [`GraphwarEvent`] 交给
-    /// [`GraphwarRemoteEventHandler::dispatch_server_response`] 处理。
+    /// 用指定点列验证裁剪。仅在下一次分派生效。
+    pub fn supply_samples(&mut self, points: Vec<(f64, f64)>) {
+        self.samples = Some(points);
+    }
+
     pub fn dispatch_graphwar_event(&mut self, event: GraphwarEvent) {
-        GraphwarRemoteEventHandler::dispatch_server_response(event, self);
+        let trace = server_probe::Trace {
+            name_word: self.bot_name_index,
+            samples: self.samples.take(),
+            output: self.diagnostic_output,
+            ..Default::default()
+        };
+        let result = server_probe::observe(trace, || {
+            GraphwarRemoteEventHandler::handle_server_remote_event(
+                event, &self.event_queue, &self.modules,
+            );
+        });
+        self.lookups = result.lookups;
+        self.connection_removed_logs.extend(result.disconnects);
+        self.unhandled_events.extend(result.unhandled);
     }
 
     pub(crate) fn get_module<M: 'static>(&self) -> Rc<RefCell<M>> {

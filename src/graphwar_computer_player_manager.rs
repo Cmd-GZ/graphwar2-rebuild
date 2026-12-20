@@ -592,10 +592,14 @@ impl GraphwarComputerPlayerManager {
             limit,
         );
         self.bots.insert(player_id, BotData::new(bot));
+        #[cfg(not(feature = "player-build"))]
+        let word = crate::_scaffold::remote::server_probe::name_word().unwrap_or_else(rand::random);
+        #[cfg(feature = "player-build")]
         let word = rand::random::<u64>();
         self.publish_profile(player_id, BotProfile::new(level, word));
     }
 
+    #[cfg(not(feature = "player-build"))]
     pub fn add_with_name_word(&mut self, bot: NewBot, word: u64) {
         self.bots.insert(bot.player_id, BotData::new(bot));
         self.publish_profile(bot.player_id, BotProfile::new(bot.level, word));

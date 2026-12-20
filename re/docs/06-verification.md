@@ -2206,7 +2206,7 @@ xvfb-run -a -s "$screen" python3 re/tools/entity_raster.py check "$work/new" --r
 
 〔观测〕下行 `FunctionPoints`(37) 经过两条路径。直接分派在 `GraphwarRemoteEventHandler::handle_function_points_event` 查函数和队伍。有任一项缺失时，两个查询仍然发生，随后停止。齐全时按模式算点，按队伍方向裁剪，写回函数表。另有订阅者 `GraphwarGameStateManager::handle_function_points`（Linux `0x4758b0`）在处理队列时按**士兵号**摘除 `pending_fire`。它只接受状态 3 和 4，表空就发 `FunctionsCalculated`(38)。
 
-〔逐位〕Linux `0x3e2d5a / 0x3e44aa → 0x3cae50`，Android `0x3e7234 / 0x3e8754 → 0x3bc244`。Mac 四版双架构均有两处调用，两个 `Vec<Vector2D<f64>>::retain` 闭包同址。2.0.60 x86_64 为 `0x18cf1d / 0x18e9bb → 0xd9f50`，arm64 为 `0x92060 / 0x93720 → 0x99c4c`。[十组输入](../fixtures/function_sync_truth.jsonl)在上述十份原版代码上得到相同的向量长度、点序和坐标位型。Team1 取 `start_x ≤ x ≤ end_x`，Team2 交换端点。反向区间、NaN 端点不留点，x 为 NaN 的点也被剔除。±0 相等，y 的 NaN 载荷原样保留。Rust 测试在两队各跑一遍。输入直接给裁剪器，另有 [Linux 完整分派](../fixtures/remote_dispatch_truth.jsonl)中的六例以受控采样结果核对查询、方向和写回。
+〔逐位〕Linux `0x3e2d5a / 0x3e44aa → 0x3cae50`，Android `0x3e7234 / 0x3e8754 → 0x3bc244`。Mac 四版双架构均有两处调用，两个 `Vec<Vector2D<f64>>::retain` 闭包同址。2.0.60 x86_64 为 `0x18cf1d / 0x18e9bb → 0xd9f50`，arm64 为 `0x92060 / 0x93720 → 0x99c4c`。[十组输入](../fixtures/function_sync_truth.jsonl)在上述十份原版代码上得到相同的向量长度、点序和坐标位型。Team1 取 `start_x ≤ x ≤ end_x`，Team2 交换端点。反向区间、NaN 端点不留点，x 为 NaN 的点也被剔除。±0 相等，y 的 NaN 载荷原样保留。Rust 测试在两队各跑一遍。输入直接给裁剪器，另有 [Linux 完整分派](../fixtures/remote_dispatch_truth.jsonl)中的六例以受控采样结果核对查询、方向和写回。原版常规计算器到客户端写回的对照见[§167](#167-客户端下行取用顺序与入队前后)。
 
 〔观测〕上行 38 的发送方由连接提供。`GraphwarGameStateManager::set_function_calculated` 只在状态 4 按**连接号**从 `sync_waiting` 去掉全部匹配项。Linux `0x3dfe70` 查状态，`0x3e1675` 写回长度，表空（含原本就空）在 `0x3e1688` 调 `execute_results`。[上行夹具](../fixtures/client_remote_dispatch_truth.jsonl)中的 14 例覆盖其他七个状态及留项、重复和空表。2.0.57、60 两架构的上行分派均直达带有该闭包名的 `Vec<u32>::retain`。2.0.60 x86_64 `0x189e14 → 0xda180`、arm64 `0x8f9e0 → 0x99e58`。其中还有断线、移除实体等别名，断线有独立的服务端条件。〔推断〕根据分派侧的列表偏移及使用者分配父方法。原始参数形式与是否返回值未知。两个闭包父方法没有单独计为 Linux 实现入口。
 
@@ -4861,4 +4861,31 @@ done
 .reference/venv/bin/python re/tools/result_scope_oracle.py --check
 cargo test --offline --test room_cycle_truth uses_only_the_required_managers
 .reference/venv/bin/python re/tools/result_scope_trace.py --check
+```
+
+## 167. 客户端下行取用顺序与入队前后
+
+〔观测〕Linux 2.0.60 的 `0x3e2830` 接收事件、队列和容器弱引用。复原端网络与回放共用这个入口，直接借用同一组管理器。去掉了把一次借用拆成多次查表的 `ServerRemoteHost` 和中转分派。保留 §77 所见的 `handle_function_points_event` 父方法。`ModuleContainerRemoteHost` 现在只在非玩家构建中用于观测。〔未知〕闭包父方法的精确参数声明。
+
+**两套输入各自回答什么问题**
+
+- 〔观测〕[原分派夹具](../fixtures/remote_dispatch_truth.jsonl)的 133 行覆盖显式、默认和特殊首字。原采集替换过管理器或给定采样结果。复原测试从真实队列与管理器状态回推可见效果，不能用这种回推证明每个调用点。保留人工点列以独立检查裁剪。
+- 〔观测〕[完整客户端](../tools/server_delivery_oracle.py)从其中取 97 行、41 个显式 tag，另给 `FunctionActive` 一次缺槽输入。每行新建原版 22 槽客户端。控制时钟、系统随机来源、线程与输出，分派、管理器、轨迹计算及入队走原版。在订阅者执行前取主队列 127 条、暂存区 3 条，以 `0x504500` 序列化。[98 行结果](../fixtures/server_delivery.jsonl)按解析后的载荷核对，未比较 JSON 键顺序。机器人取名用 `0x4790fe` 处记录的随机字复跑。
+- 〔观测〕另用原分派环境，逐个去掉直接依赖、预先只读借用、预先可写借用。112 个样本与类型组合共 336 次。缺模块全部到 `unwrap`。其余两列有 88 组两次都在可写借用失败，19 组通过后在只读借用失败，2 组两次通过，3 组分别在可写、只读借用失败。最后两类对应忽略校时和先查再写生命。仅比较中止种类，未把故意持有冲突借用解释成玩家现场崩溃。
+- 〔观测〕[独立跟踪](../tools/server_delivery_trace.py)只接入本机编译的测试子进程。由符号表取直接返回地址范围，检查管理器取回、求值与写回入口共 121 次及当时已取回对象的借用计数。6 次轨迹分派都经过父方法，其中 4 次进入计算器。`0x3e2c1a..0x3e4522` 可写借用第 8 槽，跨过队伍、模式、`0x3e2d35 → 0x9bac98 → 0x3c2530`、方向裁剪和 `0x456810`。左、右两队使用带斜率的修正式，普通模式和微分模式都取样。`0x3e2d3b` 的四列原始长度为 3201、2083、2241、2134。裁剪后为 961、1074、0、0。原版和复原端的各列长度及按小端坐标字节计算的 FNV-1a 64 摘要相同。反向区间写入空向量，缺函数或队伍则没有写回。摘要一致不能推广到未测函数。
+
+**差异复现**
+
+〔观测〕`4c4f4b4c` 在相同借用探针下有 28 项不同，涉及障碍 10、时钟 8、函数 8、位置 2。例如，`0x3e2893` 先取时钟，`0x3e28ac` 再查状态，状态 4、5 跳过时钟可写借用。生命在 `0x3e3912` 查待处理项，释放后才可能借时钟和写生命。重复障碍销毁在 `0x3e2ebb` 已经要求可写借用。
+
+〔观测〕同一旧版收到 `TimerInf` 和截止值 4500 后留下 `(0,0)`。原版 `0x3e3558..0x3e35a1 → 0x463170` 将开关和**收到的原值**都交给回合管理器，`0x4631be / 0x4631c2` 存为 `(0,4500)`。`0x4631fe..0x46321d` 重新发布的 49 号事件仍为 `(TimerInf,0)`。只看队列会漏掉字段差异。〔未知〕普通服务器是否会给无限时模式发送非零值。
+
+**复跑**（仓库根，Cargo 环境见交接）
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/remote_dispatch_oracle.py --check
+"$P" re/tools/server_delivery_oracle.py --check
+cargo test --offline --test remote_dispatch_truth --test remote_manager_wiring --test remote_output_truth
+"$P" re/tools/server_delivery_trace.py --check
 ```

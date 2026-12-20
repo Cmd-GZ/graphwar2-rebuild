@@ -6,15 +6,10 @@ substitutes ticks on return, locally to this process. Never attach to a game.
 """
 import argparse
 import json
-import os
-from pathlib import Path
 import re
-import subprocess
-import threading
 
-import frida
+from rust_test_trace import ROOT, build, functions, trace_test
 
-ROOT = Path(__file__).resolve().parents[1]
 SLOTS = {
     "TickHandler": 1, "PlanePosManager": 6, "FunctionManager": 8, "TeamManager": 10,
     "LifeManager": 11, "ObstacleManager": 12, "TurnManager": 13,
@@ -37,23 +32,10 @@ NORMALIZE = {"ode": "write", "normal": "write", "locate": "position",
              "explosion": "effect", "death_effect": "effect"}
 
 
-def build():
-    cmd = ["cargo", "test", "--offline", "--no-run", "--message-format=json",
-           "--test", "room_cycle_truth"]
-    data = subprocess.check_output(cmd, text=True, cwd=ROOT.parent)
-    binary, = [item["executable"] for item in map(json.loads, data.splitlines())
-               if item.get("executable") and item["target"]["name"] == "room_cycle_truth"]
-    return binary
-
-
 def symbols(binary):
     # nm and Frida must agree on the offsets of this PIC test binary.
     table = {}
-    for line in subprocess.check_output(["nm", "-C", "-S", binary], text=True).splitlines():
-        m = re.fullmatch(r"(\w+) (\w+) [tT] <gw2_rebuild::\w+::Graphwar(\w+)>::(\w+)(.*)", line)
-        if not m:
-            continue
-        addr, size, owner, method, suffix = m.groups()
+    for addr, size, owner, method, suffix in functions(binary):
         if owner == "GameStateManager" and method == "get_module":
             arg = re.fullmatch(r"::<gw2_rebuild::\w+::Graphwar(\w+)>", suffix)
             key = SLOTS.get(arg[1]) if arg else None
@@ -63,7 +45,7 @@ def symbols(binary):
             continue
         if key is not None:
             assert key not in table, (key, line)
-            table[key] = int(addr, 16), int(size, 16)
+            table[key] = addr, size
     required = set(SLOTS.values()).union(*(d.values() for d in SITES.values()))
     assert set(table) == required, required - table.keys()
     return table
@@ -119,42 +101,9 @@ for (const [key, [offset]] of Object.entries(sites)) {
 
 
 def run(binary, sites, test, vary):
-    env = os.environ.copy()
-    env.pop("GW2_RESULT_SCOPE_CLOCK", None)
-    if vary:
-        env["GW2_RESULT_SCOPE_CLOCK"] = "1"
-    device = frida.get_local_device()
-    stop = threading.Event()
-    exited = threading.Event()
-    messages, output = [], bytearray()
-
-    def receive(child, fd, data):
-        if child == pid:
-            output.extend(data)
-            if b"test result: ok. 1 passed" in output or b"test result: FAILED" in output:
-                stop.set()
-
-    pid = device.spawn([binary, "--exact", test, "--test-threads=1"], envp=env, stdio="pipe")
-    device.on("output", receive)
-    try:
-        session = device.attach(pid)
-        session.on("detached", lambda *args: exited.set())
-        code = f"const sites = {json.dumps(sites)}, vary = {json.dumps(vary)};\n"
-        script = session.create_script(code + TRACE)
-        script.on("message", lambda msg, data: messages.append(msg))
-        script.load()
-        device.resume(pid)
-        if not stop.wait(30) or b"test result: ok. 1 passed" not in output:
-            raise RuntimeError(output[-1800:])
-    finally:
-        device.off("output", receive)
-        if not exited.wait(2):
-            try:
-                device.kill(pid)
-            except frida.ProcessNotFoundError:
-                pass
-    assert all(m["type"] == "send" for m in messages), messages
-    return [m["payload"] for m in messages]
+    code = f"const sites = {json.dumps(sites)}, vary = {json.dumps(vary)};\n"
+    return trace_test(binary, test, code + TRACE,
+                      extra_env={"GW2_RESULT_SCOPE_CLOCK": "1"} if vary else None)
 
 
 def expected(case):
@@ -179,7 +128,7 @@ def main():
     parser.add_argument("--check", action="store_true", required=True)
     parser.parse_args()
     rows = list(map(json.loads, (ROOT / "fixtures/result_scope.jsonl").read_text().splitlines()))
-    binary = build()
+    binary = build("room_cycle_truth")
     table = symbols(binary)
     for name, fire, varying in [("fire", True, False), ("execution", False, False),
                                  ("execution", False, True)]:

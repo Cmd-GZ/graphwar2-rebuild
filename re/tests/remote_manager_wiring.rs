@@ -42,7 +42,7 @@ use gw2_rebuild::turnstate::GameState;
 
 fn dispatch(host: &mut ModuleContainerRemoteHost, ev: GraphwarEvent, covered: &mut BTreeSet<u16>) {
     covered.insert(ev.wire_tag());
-    GraphwarRemoteEventHandler::dispatch_server_response(ev, host);
+    host.dispatch_graphwar_event(ev);
 }
 
 #[test]
@@ -561,9 +561,8 @@ fn guarded_arms_and_edge_cases_match_binary_semantics() {
 
     // 1) TickReply guard across all 8 GameStates: skips ONLY SynchronizingResults(4) and ExecutingResults(5)
     for (idx, state) in GameState::VARIANTS.iter().copied().enumerate() {
-        GraphwarRemoteEventHandler::dispatch_server_response(
+        host.dispatch_graphwar_event(
             GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state: state }),
-            &mut host,
         );
         let before = container
             .borrow()
@@ -572,9 +571,8 @@ fn guarded_arms_and_edge_cases_match_binary_semantics() {
             .borrow()
             .current_tick();
         let next = 500 + idx as u32 * 10;
-        GraphwarRemoteEventHandler::dispatch_server_response(
+        host.dispatch_graphwar_event(
             GraphwarEvent::TickReply(ge::TickReplyEvent { current_tick: next }),
-            &mut host,
         );
         let after = container
             .borrow()
@@ -591,14 +589,12 @@ fn guarded_arms_and_edge_cases_match_binary_semantics() {
     let _ = host.event_queue().borrow_mut().drain_entries();
 
     // 2) LifeInfo guard: queued entity skips set_alive completely
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::LifeQueuedDeath(ge::LifeQueuedDeathEvent { entity_id: 50, tick: 999 }),
-        &mut host,
     );
     let _ = host.event_queue().borrow_mut().drain_entries();
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::LifeInfo(ge::LifeInfoEvent { entity_id: 50, alive: false }),
-        &mut host,
     );
     {
         let life = container.borrow().get_module::<LifeState>().unwrap();
@@ -608,24 +604,21 @@ fn guarded_arms_and_edge_cases_match_binary_semantics() {
     assert!(host.event_queue().borrow().is_empty(), "guarded LifeInfo must emit nothing");
 
     // 3) DestroyObstacle guard: exact IEEE-754 `==` match skips (-0.0 == 0.0, NaN != NaN)
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::AddObstacle(ge::AddObstacleEvent { pos_x: 0.0, pos_y: 0.0, radius: 2.0 }),
-        &mut host,
     );
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::QueueDestroyObstacle(ge::QueueDestroyObstacleEvent {
             pos_x: 0.0,
             pos_y: 0.0,
             radius: 1.0,
             tick: 700,
         }),
-        &mut host,
     );
     let _ = host.event_queue().borrow_mut().drain_entries();
     // -0.0 == +0.0 -> guarded skip!
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::DestroyObstacle(ge::DestroyObstacleEvent { pos_x: -0.0, pos_y: 0.0, radius: 1.0 }),
-        &mut host,
     );
     assert!(host.event_queue().borrow().is_empty(), "-0.0 == 0.0 must be skipped by guard");
     assert!(
@@ -633,9 +626,8 @@ fn guarded_arms_and_edge_cases_match_binary_semantics() {
         "obstacle must remain intact when destruction is queued"
     );
     // Different radius -> not guarded, destroys!
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::DestroyObstacle(ge::DestroyObstacleEvent { pos_x: 0.0, pos_y: 0.0, radius: 1.5 }),
-        &mut host,
     );
     assert!(
         !container.borrow().get_module::<GraphwarObstacleManager>().unwrap().borrow().is_obstacle([0.0, 0.0])
@@ -643,12 +635,11 @@ fn guarded_arms_and_edge_cases_match_binary_semantics() {
     let _ = host.event_queue().borrow_mut().drain_entries();
 
     // 4) EndOfTurnInfo with TimerInf -> None (payload_tick = 0, mode = TimerInf)
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::EndOfTurnInfo(ge::EndOfTurnInfoEvent {
             end_of_turn_tick: 12345,
             time_mode: TimeMode::TimerInf,
         }),
-        &mut host,
     );
     {
         let tm = container.borrow().get_module::<GraphwarTurnManager>().unwrap();
@@ -656,32 +647,28 @@ fn guarded_arms_and_edge_cases_match_binary_semantics() {
     }
 
     // 5) FunctionPoints with Team2 (reversed direction) and DiffEq mode + missing function/team no-op
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::FunctionModeInfo(ge::FunctionModeInfoEvent {
             function_mode: FunctionMode::DiffEqFunction,
         }),
-        &mut host,
     );
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::TeamInfo(ge::TeamInfoEvent { entity_id: 77, team: GraphwarTeam::Team2 }),
-        &mut host,
     );
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::FunctionInfo(ge::FunctionInfoEvent {
             owner_id: 77,
             function: "0".into(),
             corrected_function: Some("0".into()),
         }),
-        &mut host,
     );
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::FunctionPoints(ge::FunctionPointsEvent {
             owner_id: 77,
             start_x: 4.0,
             start_y: 1.0,
             end_x: -1.0,
         }),
-        &mut host,
     );
     {
         let fm = container.borrow().get_module::<GraphwarFunctionManager>().unwrap();
@@ -690,22 +677,20 @@ fn guarded_arms_and_edge_cases_match_binary_semantics() {
         assert!(pts.iter().all(|&(x, _)| (-1.0..=4.0).contains(&x)));
     }
     // Missing team for owner 88 -> FunctionPoints does not store points
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::FunctionInfo(ge::FunctionInfoEvent {
             owner_id: 88,
             function: "0".into(),
             corrected_function: Some("0".into()),
         }),
-        &mut host,
     );
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::FunctionPoints(ge::FunctionPointsEvent {
             owner_id: 88,
             start_x: 0.0,
             start_y: 0.0,
             end_x: 1.0,
         }),
-        &mut host,
     );
     assert_eq!(
         container
@@ -718,22 +703,18 @@ fn guarded_arms_and_edge_cases_match_binary_semantics() {
     );
 
     // 6) RankInfo(None) removes previously set rank; TurnLimitInfo(None) clears limit
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::RankInfo(ge::RankInfoEvent { entity_id: 9, rank: Some(2000) }),
-        &mut host,
     );
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::RankInfo(ge::RankInfoEvent { entity_id: 9, rank: None }),
-        &mut host,
     );
     assert_eq!(container.borrow().get_module::<GraphwarRankManager>().unwrap().borrow().get_rank(9), None);
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::TurnLimitInfo(ge::TurnLimitInfoEvent { turn_limit: Some(5) }),
-        &mut host,
     );
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::TurnLimitInfo(ge::TurnLimitInfoEvent { turn_limit: None }),
-        &mut host,
     );
     assert_eq!(
         container
@@ -755,9 +736,8 @@ fn guarded_arms_and_edge_cases_match_binary_semantics() {
         (306, 251, 50, 200),
     ];
     for (pid, lvl, elite, limit) in expected_tiers {
-        GraphwarRemoteEventHandler::dispatch_server_response(
+        host.dispatch_graphwar_event(
             GraphwarEvent::BotAdded(ge::BotAddedEvent { connection_id: 999, player_id: pid, level: lvl }),
-            &mut host,
         );
         let bots = container.borrow().get_module::<ComputerPlayers>().unwrap();
         let data = bots.borrow();
@@ -832,7 +812,7 @@ fn wire_json_round_trip_and_all_33_unhandled_tags() {
     let mut unhandled_count = 0usize;
     for ev in ALL_VARIANTS {
         if !explicit.contains(&ev.wire_tag()) {
-            GraphwarRemoteEventHandler::dispatch_server_response(event_sample(ev.wire_tag()), &mut host);
+            host.dispatch_graphwar_event(event_sample(ev.wire_tag()));
             unhandled_count += 1;
         }
     }
@@ -850,27 +830,22 @@ fn ending_game_winner_reads_live_container_life_and_team_managers() {
     let (_container, mut host) = ModuleContainerRemoteHost::with_default_modules();
 
     // Register Team1 entity 101 and Team2 entity 201 via live S2C events
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::TeamInfo(ge::TeamInfoEvent { entity_id: 101, team: GraphwarTeam::Team1 }),
-        &mut host,
     );
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::TeamInfo(ge::TeamInfoEvent { entity_id: 201, team: GraphwarTeam::Team2 }),
-        &mut host,
     );
 
     // 1) Team1 alive, Team2 dead -> winner = 0 (Team1)
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::LifeInfo(ge::LifeInfoEvent { entity_id: 101, alive: true }),
-        &mut host,
     );
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::LifeInfo(ge::LifeInfoEvent { entity_id: 201, alive: false }),
-        &mut host,
     );
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state: GameState::EndingGame }),
-        &mut host,
     );
     assert_eq!(
         host.game_state_manager().borrow().winner,
@@ -879,17 +854,14 @@ fn ending_game_winner_reads_live_container_life_and_team_managers() {
     );
 
     // 2) Both teams alive, no turn_limit -> winner = 2 (tie/none)
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::LifeInfo(ge::LifeInfoEvent { entity_id: 201, alive: true }),
-        &mut host,
     );
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::TurnLimitInfo(ge::TurnLimitInfoEvent { turn_limit: None }),
-        &mut host,
     );
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state: GameState::EndingGame }),
-        &mut host,
     );
     assert_eq!(
         host.game_state_manager().borrow().winner,
@@ -898,13 +870,11 @@ fn ending_game_winner_reads_live_container_life_and_team_managers() {
     );
 
     // 3) Both teams alive, turn_limit = Some(10) -> winner = 1 (Team2 wins on turn limit)
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::TurnLimitInfo(ge::TurnLimitInfoEvent { turn_limit: Some(10) }),
-        &mut host,
     );
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state: GameState::EndingGame }),
-        &mut host,
     );
     assert_eq!(
         host.game_state_manager().borrow().winner,
@@ -913,17 +883,14 @@ fn ending_game_winner_reads_live_container_life_and_team_managers() {
     );
 
     // 4) Team1 dead, Team2 alive -> winner = 1 (Team2)
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::LifeInfo(ge::LifeInfoEvent { entity_id: 101, alive: false }),
-        &mut host,
     );
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::TurnLimitInfo(ge::TurnLimitInfoEvent { turn_limit: None }),
-        &mut host,
     );
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state: GameState::EndingGame }),
-        &mut host,
     );
     assert_eq!(
         host.game_state_manager().borrow().winner,
@@ -932,13 +899,11 @@ fn ending_game_winner_reads_live_container_life_and_team_managers() {
     );
 
     // 5) Mutual wipe (both dead) -> winner = 2 (draw)
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::LifeInfo(ge::LifeInfoEvent { entity_id: 201, alive: false }),
-        &mut host,
     );
-    GraphwarRemoteEventHandler::dispatch_server_response(
+    host.dispatch_graphwar_event(
         GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state: GameState::EndingGame }),
-        &mut host,
     );
     assert_eq!(
         host.game_state_manager().borrow().winner,

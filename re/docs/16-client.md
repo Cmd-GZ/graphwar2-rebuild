@@ -1163,7 +1163,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ### 58.3 历史触发条件结案
 
-- 原三条触发条件已全部满足：`ModuleContainerRemoteHost` 生产写位置表、`GraphwarBackend::process` 统一 60 Hz 驱动且 `GraphwarReplayPlayer` 共享同一 `GraphwarTickHandler` 时基（单时钟源，无冲突）；`process_loop_check.gd`（67/0）与 `tests/wave4_slice3b_truth.rs` 验收通过。
+- 原三条触发条件已全部满足。下行分派直接写位置表（`ModuleContainerRemoteHost` 现只供测试），`GraphwarBackend::process` 统一 60 Hz 驱动且 `GraphwarReplayPlayer` 共享同一 `GraphwarTickHandler` 时基（单时钟源，无冲突）；`process_loop_check.gd`（67/0）与 `tests/wave4_slice3b_truth.rs` 验收通过。
 
 ## 59. 退役收尾：`replay_player.gd` 整份删除
 
@@ -1298,7 +1298,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ## 71. 客户端收到线上事件之后干什么：`GraphwarRemoteEventHandler` 是原版那一层
 
-〔观测〕Linux 下行处理器 `GraphwarRemoteEventHandler::handle_server_remote_event` 的六个调用点分别来自回放注入、播放、客户端连接转发和连接循环。它按 `tag - 2` 分派，41 种专用处理和 33 种默认诊断覆盖全部 74 个入口。5 号 `NewConnection` 产生 7 号 `ConnectedToServer`，14 号 `EntityRemoved` 与 71 号 `ChatMessage` 直接进入共享队列。其他分支涉及管理器调用、状态与守卫，参见[联机架构 §3.3](09-network.md#33-两个远端处理器的方向与分派边界)。
+〔观测〕Linux 下行处理器 `GraphwarRemoteEventHandler::handle_server_remote_event` 的六个调用点分别来自回放注入、播放、客户端连接转发和连接循环。它按 `tag - 2` 分派，41 种专用处理和 33 种默认诊断覆盖全部 74 个入口。5 号 `NewConnection` 产生 7 号 `ConnectedToServer`，14 号 `EntityRemoved` 与 71 号 `ChatMessage` 直接进入共享队列。原版全槽客户端的收包、访问顺序和借用检查见[客户端下行取用顺序](06-verification.md#167-客户端下行取用顺序与入队前后)。分派边界参见[联机架构的双向分派表](09-network.md#33-两个远端处理器的方向与分派边界)。
 
 〔观测〕Linux 的 FDE 范围按左闭右开计。下行为 `0x3e2830..0x3e5909`，上行为 `0x3dee00..0x3e2824`，`is_leader` 为 `0x3e5910..0x3e5a78`。旧记录在 `0x3e5a35` 的正常返回处截断了两个 panic 分支。Android 下行为 `0x3e6df0..0x3e995c`，Windows DLL 下行为 RVA `0x19b180..0x19def0`。四端入口与复跑命令见[验证 §110](06-verification.md#110-远端事件与房主判定)。
 
