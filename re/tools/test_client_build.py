@@ -405,6 +405,22 @@ class Installation(TempCase):
                     redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                 build.main(["--video-codecs", option])
 
+    def test_stage_texture_remaps(self):
+        stage = self.tmp / "client-stage"
+        build.stage_views(build.ROOT / "client", stage)
+        manifest = (build.ROOT / "rsc/MANIFEST.tsv").read_text(encoding="utf-8")
+        files = {line.split("\t", 1)[0] for line in manifest.splitlines()[1:]}
+        expected = {name for name in files if name.endswith(".svg.import") and not name.startswith("addons/")}
+        self.assertEqual(len(expected), 142)
+        self.assertEqual({p.relative_to(stage).as_posix() for p in stage.rglob("*.svg.import")}, expected)
+        for name in sorted(expected):
+            asset = name.removesuffix(".svg.import") + ".ctex"
+            content = (stage / name).read_text(encoding="utf-8").splitlines()
+            self.assertIn('type="CompressedTexture2D"', content, name)
+            self.assertEqual([line for line in content if line.startswith("path=")],
+                             [f'path="res://assets/{asset}"'], name)
+        self.assertFalse(list(stage.rglob("*.ctex")) or list(stage.rglob("*.svg")))
+
     def test_windows_text_checkout(self):
         source, stage = self.tmp / "client", self.tmp / "build"
         (source / "src/views").mkdir(parents=True)

@@ -147,8 +147,8 @@ def main():
                         help="use an unstripped build with video-codecs")
     parser.add_argument("--check", required=True, action="store_true")
     args = parser.parse_args()
-    original_js, candidate_js = source(), source(args.client)
-    with pair(args.client) as (work, original, rebuilt):
+    with pair(args.client, snapshot_client=True) as (work, original, rebuilt):
+        original_js, candidate_js = source(), source(rebuilt[-1])
         script = work / "panel.gd"
         script.write_text(panel.SCENE)
         a = panel.run(work / "functions-a", original, script, False, trace=original_js)

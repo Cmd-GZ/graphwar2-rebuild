@@ -463,7 +463,7 @@ pub fn rank_icon_path(name: &str) -> String {
 
 #[cfg(feature = "gdext-bindings")]
 mod godot_loader {
-    use godot::classes::{FileAccess, ResourceLoader, Texture2D};
+    use godot::classes::{Engine, FileAccess, ResourceLoader, Texture2D};
     use godot::meta::GodotType;
     use godot::prelude::*;
 
@@ -502,12 +502,13 @@ mod godot_loader {
     /// Default root directory for locally extracted texture assets.
     pub const DEFAULT_ASSETS_ROOT: &str = "res://assets";
 
-    /// Loads a `Texture2D` from `res_path` if present, falling back to extracted container formats under `assets_root`.
-    /// A scene may already hold the imported texture even when the source SVG is absent.
+    /// Imported textures can exist without a source SVG on disk.
     pub fn load_texture_resource(assets_root: &str, res_path: &str) -> Option<Gd<Texture2D>> {
         let mut loader = ResourceLoader::singleton();
         let orig = GString::from(res_path);
-        if loader.has_cached(&orig) || (FileAccess::file_exists(&orig) && loader.exists(&orig)) {
+        // The editor checks for a source file before reading import metadata on startup.
+        let can_import = !Engine::singleton().is_editor_hint() || FileAccess::file_exists(&orig);
+        if loader.has_cached(&orig) || (can_import && loader.exists(&orig)) {
             if let Some(res) = loader.load(&orig) {
                 if let Ok(tex) = res.try_cast::<Texture2D>() {
                     return Some(tex);

@@ -2,7 +2,7 @@
 """Check Godot reference counts before ready, with two owners and after free.
 
 Run inside a private loopback-only network namespace. Fixtures give original
-load paths. Map these to locally extracted assets on the rebuilt side.
+load paths. Both clients must keep the same logical resource names.
 """
 import argparse
 import json
@@ -89,13 +89,9 @@ def main():
     setup, *textures = map(json.loads, (ROOT / 'fixtures/resource_truth.jsonl').read_text().splitlines())
     original = {'GraphwarSetupControl': setup['scenes'],
                 'GraphwarRootNode': [row['path'] for row in textures]}
-    client = dict(original, GraphwarRootNode=[
-        'res://assets/' + path.removeprefix('res://').removesuffix('.svg') + '.ctex'
-        for path in original['GraphwarRootNode']
-    ])
     with pair(args.client) as (work, a, b):
         expected = check(work, a, original, 'original')
-        actual = check(work, b, client, 'rebuild')
+        actual = check(work, b, original, 'rebuild')
         assert actual == expected, 'absolute reference counts differ'
 
 

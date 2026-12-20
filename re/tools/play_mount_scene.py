@@ -58,8 +58,8 @@ func run():
             press(cmd)
             for i in 2:
                 await process_frame
-        results.append([label.z_index, label.get_parsed_text(), view.icon.resource_path.get_file() if view.icon else "",
-                        names.icon.resource_path.get_file() if names.icon else ""])
+        results.append([label.z_index, label.get_parsed_text(), view.icon.resource_path if view.icon else "",
+                        names.icon.resource_path if names.icon else ""])
     for i in 8:
         await process_frame
     press("replay")
@@ -75,11 +75,11 @@ func run():
     press("⏭")
     for i in 3:
         await process_frame
-    results.append([timer.text, pause.icon.resource_path.get_file() if pause.icon else "", y.disabled])
+    results.append([timer.text, pause.icon.resource_path if pause.icon else "", y.disabled])
     press("⏭")
     for i in 3:
         await process_frame
-    results.append([timer.text, pause.icon.resource_path.get_file() if pause.icon else "", y.disabled])
+    results.append([timer.text, pause.icon.resource_path if pause.icon else "", y.disabled])
     print("START ", JSON.stringify(results))
     await finish_audio(main, active_generators(main))
 ''' + AUDIO_CLEANUP
@@ -168,16 +168,10 @@ def compare(ref, got, ui_only):
     views = ["view_recent_functions", "view_all_functions"]
     names = ["hide_names", "view_names"]
     for i, (v, n) in enumerate([(0, 1), (1, 1), (1, 0), (0, 0), (0, 1)]):
-        assert expected[i] == [10, "Before ready", views[v]+".svg", names[n]+".svg"]
-        # Two textures have only the imported asset in the local project.
-        assert actual[i][:2] == expected[i][:2], actual
-        for icon, name in zip(actual[i][2:], (views[v], names[n]), strict=True):
-            allowed = [name+".svg"]
-            if name in ("view_all_functions", "hide_names"):
-                allowed.append(name+".ctex")
-            assert icon in allowed, (icon, name)
+        assert expected[i] == [10, "Before ready", f"res://{views[v]}.svg", f"res://{names[n]}.svg"]
+        assert actual[i] == expected[i], (i, actual[i], expected[i])
     assert expected[5:] == actual[5:] == [
-        ["00:59", "play_option.svg", False], ["     ", "play_option.svg", True]
+        ["00:59", "res://play_option.svg", False], ["     ", "res://play_option.svg", True]
     ]
     print("5 initialization and toggle checks, 2 playback states matched")
     if ui_only:

@@ -4316,7 +4316,7 @@ python3 re/fixtures/guide_debt_recount.py --check
 1. **已修复的真实运行时场景树行为偏离（Wave G 发现、Wave H `eb4b4180` 闭合，Wave I `a02b5f0a` 进一步收口缺外观玩家回归：场景 1–3 原 4 项 → 现 0 项）**：
    - **历史现象（Wave G）**：打靶关由 Team 2（靶标实体）获胜进入 `EndGamePopUp` 实体兜底路径时，原版 `0x3da130 → 0x3dadf3 → 0x3db3e0`（〔观测〕：`0x3dab92..0x3dac44` 按占用桶扫描获胜玩家，无获胜玩家时经 `0x3dad4c → 0x3c66a0` 按桶扫描位置实体；注：此前笔误 `0x3d9910` 实落在 `0x3d9590..0x3d9b4c` 的 `append_function_entry`）仅给 `VictoryPlayerContainer1/SkinIcon` 绑定靶标贴图，**`FaceIcon.texture` 与 `HatIcon.texture` 保持 `null`**（`face=null, face_loaded=false, hat=null, hat_loaded=false`）；Wave G 复原玩家版曾误绑定 `res://assets/faces/no_face.ctex` 与 `res://assets/hats/no_hat.ctex`（`face_loaded=true, hat_loaded=true`），使场景 1–3 记录为 `172/177`（5 项差异）。
    - **修复与复测结果（Wave H/I/J）**：`src/graphwar_game_client.rs:1659-1666` 停止对 `is_target == true` 人工补入 `"no_face"` / `"no_hat"`（改为 `unwrap_or_default()`），`GraphwarRootNode`（`src/graphwar_root_node.rs:3030-3033`）已切换至 `LivePlayScreenControl`（`src/graphwar_play_screen_control.rs:1724,2186`）直接按 `GraphwarGraphicsManager` 绑定贴图，Wave I 移除了玩家缺失图形事件时向士兵借图的代码（见 [§149](#149-wave-i-复查缺陷闭环与固定输入双端对拍)），Wave J 进一步移除了结算候选上的人工排序（见 [§150](#150-wave-j-合并预检双端库绑定合同与结算候选原序闭环)）。Wave J 实机复跑确认场景 1–3 保持 **`176 / 177`**、场景 4 保持 **`174 / 177`**，约定可比流程字段中的**真实运行时场景树行为偏离为 0**，渲染面板 RGBA 哈希维持逐位一致。
-2. **仅剩的解包资产容器路径差异（全部 4 组场景，结构性非行为差异）**：
+2. **Wave J 留下的贴图路径差异**。当时未比较资源实例，后续裁决见[验证 §190](#190-贴图路径与缓存对象)。
    - **现象**：已加载的皮肤/脸/帽贴图在原版 `.pck` 中 `resource_path` 为 `res://{skins,faces,hats}/<name>.svg`，在复原客户端临时挂载目录中为 `res://assets/{skins,faces,hats}/<name>.ctex`（场景 1–3 仅 `slots[0].skin` 1 项，场景 4 为 `slots[0].{face,hat,skin}` 3 项）。
    - **原因**：复原仓库不提交版权 `.svg` 源码，由 `re/tools/extract_assets.py` 从正版 `.pck` 提取 `.ctex` 至 `assets/` 加载；与之对照，`EndGamePopUp` 的 `ClipButton` / `LongPressButton` 按钮图标因 `client/return.svg.import` 重映射，双方 `icon` 路径已完全一致（`res://return.svg`）。
 
@@ -5399,7 +5399,7 @@ P=.reference/venv/bin/python
 
 〔观测〕`play_screen_scene.py` 用实际回放按钮打开列表、快进两次、关闭、回退、播放和暂停。八个检查点对照计时器、含零宽空格的列表文字、Y 键及图标。最后一个等待刻显示当前原始输入 `x+6`，随后倒序显示 `x+5`、`x+3`。`9a9aa855` 的前六个检查点文字相同，但 24 帧的调用与借用记录全部存在差异，原版 305 处、复原端 276 处。修订后开发库和带 `player-build` 的调试库各自与原版对照，八个检查点共 30 帧 373 处记录相同。正式玩家版另验八个界面状态，不读取内部符号。
 
-〔观测〕原场景使用 `res://play_option.svg`。本地存在导入映射但无 SVG 原文件，直接载入对应 `.ctex` 会拿到不同的实例，首帧多换一次图标。加载器现在先检查引擎缓存。两次切换均只换一次。`pause_option` 在本地没有 SVG 映射，保留 `.ctex` 路径，测试按同名资源核对，不宣称全路径相同。
+〔观测〕原场景使用 `res://play_option.svg`。本地存在导入映射但无 SVG 原文件，直接载入对应 `.ctex` 会拿到不同的实例，首帧多换一次图标。加载器现在先检查引擎缓存。两次切换均只换一次。本节测试时 `pause_option` 尚无 SVG 映射，只核对同名资源。补齐映射后核对了完整路径，见[验证 §190](#190-贴图路径与缓存对象)。
 
 〔观测〕在 `d96f984e`，根节点实际调用 `LivePlayScreenControl::process_live`，已去掉帧快照和控制器状态副本。`GraphwarPlayScreenControl::process` 仍是无引擎模型的同名方法，函数台账的名称落点不能单独说明生产路径。模型用 `PAUSED_TICK_SENTINEL` 表示暂停，含义和原版时钟原始纳秒字段相反，实机路径直接读 `is_paused()`。控制器归属和模型时钟的后续修订见 §186。
 
@@ -5425,7 +5425,7 @@ P=.reference/venv/bin/python
 
 〔观测〕`0x3dc8de → 0x3dc630` 更新查看模式，释放面板独占借用后 `0x3dc8f8 → 0x3dc470` 更新显示名字。两次均借用纹理加载器直到设置和释放临时图标之后。前者在 `0x3dc67d` 用查看模式哈希，后者在 `0x3dc4bd` 用布尔哈希。两表各四种键集合和四种按钮状态组成 64 组，缺键或空表时跳过设置。`0x3dc9a1 / 0x3dca3c` 分别订阅 `function_info_event` 和 `function_fire_event`，每次单独复制弱引用再独占后端，调用时弱计数依次为 3 和 4（含隐式弱引用）。原有两轮换客户端及失效弱引用的十条夹具未改。
 
-〔观测〕`play_mount_scene.py` 在 Godot 4.7.2 中运行正常层级和额外兄弟节点两组。第二组在主场景之前放六个同名异型节点，每个下面再放正确类型。原版和修订后的复原端均选中外层分支中的正确类型。`d96f984e` 只查主场景内部，清掉预填文字，图标设置时已释放加载器，第一次订阅的弱计数也是 4。现在预填文字保留，两次往返切换后图标复位。两次快进分别得到计时 `00:59` 与五个空格、Y 键启用与禁用。开发版和带符号的 `player-build` 在每种层级均与原版对上 14 处调用及借用记录。正式玩家版验证两组各七处界面状态。`view_all_functions` 和 `hide_names` 在本地可为同名 `.ctex`，没有比较像素。缺件异常只在原版机器码隔离调用中检查。
+〔观测〕`play_mount_scene.py` 在 Godot 4.7.2 中运行正常层级和额外兄弟节点两组。第二组在主场景之前放六个同名异型节点，每个下面再放正确类型。原版和修订后的复原端均选中外层分支中的正确类型。`d96f984e` 只查主场景内部，清掉预填文字，图标设置时已释放加载器，第一次订阅的弱计数也是 4。现在预填文字保留，两次往返切换后图标复位。两次快进分别得到计时 `00:59` 与五个空格、Y 键启用与禁用。开发版和带符号的 `player-build` 在每种层级均与原版对上 14 处调用及借用记录。正式玩家版验证两组各七处界面状态。此轮允许 `view_all_functions` 和 `hide_names` 使用同名 `.ctex`。后续核对完整路径和解码数据，见[验证 §190](#190-贴图路径与缓存对象)。缺件异常只在原版机器码隔离调用中检查。
 
 ```bash
 P=.reference/venv/bin/python
@@ -5508,7 +5508,7 @@ P=.reference/venv/bin/python
 
 〔观测〕修订后，14 个房间逐项核对。双人和十人场景分别核对各进程的查队顺序、头像 ID、槽号和皮肤，再按访问次序比较调用。开发版与带调试符号的玩家版各与原版对照 1,586 条调用和借用记录，发行玩家版只比较界面字段。玩家本人无装扮时，所属士兵的皮肤和位置不会填入玩家头像。未对比窗口像素或要求跨进程哈希桶同序。
 
-〔观测〕`3ae325c1` 的整仓审计 75/76，战役夹具仍锁定早期玩家库 `f91f14cf…`，实载为 `181f416e…`。本节修订后用 `player-build` 从头采集四条战役记录，先与旧夹具比较全部确定字段，以新夹具另跑一遍，逐项检查实际装载库的指纹。三条失败流程各 176 项相符、一处靶子路径差异。通关流程 174 项相符，皮肤、脸、帽子三处路径不同。旧夹具中的六处差异全部保留，原版为 `res://…svg`，本地为 `res://assets/…ctex`。这些战役有随机开局，原始输入和计时分别记录。
+〔观测〕`3ae325c1` 的整仓审计 75/76，战役夹具仍锁定早期玩家库 `f91f14cf…`，实载为 `181f416e…`。本节修订后用 `player-build` 从头采集四条战役记录，先与旧夹具比较全部确定字段，以新夹具另跑一遍，逐项检查实际装载库的指纹。三条失败流程各 176 项相符、一处靶子路径差异。通关流程 174 项相符，皮肤、脸、帽子三处路径不同。截至 `78f665e5` 仍保留六处路径差异，后续复测见[验证 §190](#190-贴图路径与缓存对象)。当时原版为 `res://…svg`，本地为 `res://assets/…ctex`。这些战役有随机开局，原始输入和计时分别记录。
 
 运行时由 `GraphwarPlayScreenControl` 直接读取客户端。旧结算快照仅留在离线测试。开发版自检为每组输入建临时客户端，比较实际控件，不用这条路径推断连续多局的取号顺序。
 
@@ -5545,4 +5545,43 @@ P=.reference/venv/bin/python
 "$P" re/tools/play_screen_scene.py --check
 "$P" re/tools/play_text_scene.py --check
 "$P" re/tools/replay_export_scene.py --check --trace-debug
+```
+
+## 190. 贴图路径与缓存对象
+
+〔观测〕[加载记录](../fixtures/resource_truth.jsonl)保留 119 次请求的原始字符串，包括 `res://hats//no_hat.svg`。重跑[构造与查询](#97-房间模板和贴图加载器)，Linux、Android、Windows 和四版 macOS 的双架构仍与同一份构造记录吻合。实际加载和解码只在 Linux 上比较。用同一 Godot 4.7.2、独立用户目录、Xvfb 与 Mesa 的兼容渲染器，按包清单中 142 条非插件 SVG 路径加一个别名查询。先做完所有缓存观测，再主动读图，以免测试改变缓存。
+
+| 阶段 | 原版命中数 | 复原端命中数 |
+|---|---:|---:|
+| 载入场景前 | 0 | 0 |
+| 载入 PackedScene | 30 | 30 |
+| 实例化主场景，未挂树 | 137 | 137 |
+| 挂树后 | 137 | 137 |
+| 再等三帧 | 137 | 137 |
+
+〔观测〕表中每一行检查路径集合。137 条包含双斜杠别名，对应 136 条规范路径。`basic_soldier`、`view_single_function`、`hide_extra_buttons`、`skins/cyan`、`skins/reference` 和 `faces/reference` 在此时尚未缓存，单独请求均成功。按原名再次读取全部返回同一对象，双斜杠路径与 `res://hats/no_hat.svg` 返回同一个实例。只构造两个根节点时，[六个时点的引用计数](../tools/resource_scene.py)现在直接使用双方相同的路径，仍为每份 119 个引用、118 个对象。
+
+〔逐位〕两端逐条比对逻辑路径、尺寸、格式、缩小层数，以及含缩小层的 `Image.get_data()` 所算 SHA-256。143 次请求均一致。范围限于该渲染器实际读回的图像，未比较整屏或其他 GPU。
+
+〔观测〕初始副本只带 36 份映射，实例化后命中 34 条。只补齐文本映射，143 条已可单独读取，启动仍只命中 34 条。加载器用源文件是否存在来决定是否尝试逻辑路径，本地只有导入后的容器。运行时改为查询 Godot 资源，编辑器启动阶段仍检查源文件。首次扫描注册扩展，已有缓存时再导入会更早构造对象。临时副本中直接在编辑器加载 119 个缺源文件的路径产生 357 行错误，修订后全新导入与再次导入都通过。换装检查也用同一路径取图，逐格比较 42 个对象的身份。
+
+〔观测〕[四次战役流程](../fixtures/dual_end_pilot_truth.jsonl)每次 177 项一致。与 `78f665e5` 相比，仅先前六个差异字段的值改为原版路径，其他确定字段及面板哈希不变。三次失败改的是 `skins/target`，通关改的是 `skins/yellow`、`faces/regular_eyes` 和 `hats/soldier_helmet`。保留各端实测时刻、出生点和实际提交式。这是相同策略下的流程比较，四行都属于 `same_policy_divergent_inputs`。固定输入用另一个脚本核对。
+
+〔观测〕运行两段标签检查时如果在两次启动之间替换开发库，后一次启动可能沿用早先的调试地址。已把[标签检查](../tools/play_text_scene.py)的符号读取与两次启动放在同一份临时副本上。
+
+在已启用回环的隔离网络执行，下例的 `CARGO_TARGET_DIR` 参见交接文档。开发库需带符号，玩家库由构建脚本导入。战役复查使用与夹具对应的不含视频编码器的发行库。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/resource_oracle.py --check
+"$P" re/tools/windows_resource_check.py --check
+"$P" re/tools/macos_resource_check.py --history --check
+"$P" re/tools/test_client_build.py Installation.test_stage_texture_remaps
+for c in client .gw2-build/client; do
+    "$P" re/tools/texture_paths_scene.py --check --client "$c" --reimport
+    "$P" re/tools/resource_scene.py --check --client "$c"
+done
+"$P" re/tools/dual_end_room_truth.py --suite all --client .gw2-build/client
+cargo build --frozen --release -p gw2-rebuild --lib --no-default-features --features player-build
+"$P" re/tools/dual_end_pilot.py --check --strict-rebuilt-sha --rebuilt-so "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
 ```

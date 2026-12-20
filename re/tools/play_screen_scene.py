@@ -27,7 +27,7 @@ SCENE = REPLAY_READY + r'''
             await process_frame
         var text = lines.get_parsed_text()
         var path = pause.icon.resource_path if pause.icon else ""
-        readings.append([cmd, timer.text, text, path.get_file(), y.disabled])
+        readings.append([cmd, timer.text, text, path, y.disabled])
     print("PANEL ", JSON.stringify(readings))
     await finish_audio(main, active_generators(main))
 ''' + AUDIO_CLEANUP
@@ -173,13 +173,9 @@ def compare(ref, got, ui_only):
         "", "Pilot: dy/dx = x+3\n", "Pilot: dy/dx = x+5\nPilot: dy/dx = x+3\n",
         "Pilot: f(x) = x+6\nPilot: f(x) = x+5\nPilot: f(x) = x+3\n", "", "", "", "",
     ]
-    for n, (a, b) in enumerate(zip(expected, observed)):
-        assert a[:3] == b[:3] and a[4] == b[4], (n, a, b)
-        if n == 6:
-            # The pause texture has no SVG import remap in the local project.
-            assert a[3] == "pause_option.svg" and b[3] in (a[3], "pause_option.ctex")
-        else:
-            assert a[3] == b[3] == "play_option.svg", (n, a, b)
+    for n, (a, b) in enumerate(zip(expected, observed, strict=True)):
+        assert a[3] == ("res://pause_option.svg" if n == 6 else "res://play_option.svg")
+        assert a == b, (n, a, b)
     print("8 panel checkpoints matched including timer, functions, Y and icon selection")
     if ui_only:
         return

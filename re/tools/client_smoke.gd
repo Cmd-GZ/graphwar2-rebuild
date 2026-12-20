@@ -36,7 +36,7 @@ func run() -> void:
 				and plane.get_child(0).is_class("AxisDrawer") \
 				and plane.get_child(1).is_class("EntityDrawer") \
 				and plane.get_child(2).is_class("EffectDrawer") \
-				and load("res://assets/basic_soldier.ctex") is Texture2D \
+				and load("res://basic_soldier.svg") is Texture2D \
 				and load("res://assets/button_font.res") is Font
 			main.queue_free()
 			await process_frame

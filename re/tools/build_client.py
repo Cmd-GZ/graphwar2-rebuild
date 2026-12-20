@@ -84,7 +84,8 @@ def stage_views(client, stage):
     """Use canonical sources even when Git checked out the aliases as text."""
     files = [client / s for s in ("project.godot", "gw2rebuild.gdextension",
                                  "gw2rebuild.gdextension.uid", "name_label.tscn")]
-    for pattern in ("*.remap", "*.import", "skins/*.import", "scenes/**/*.tscn", "scenes/**/*.tres"):
+    for pattern in ("*.remap", "*.import", "skins/*.import", "faces/*.import", "hats/*.import",
+                    "ranks/*.import", "scenes/**/*.tscn", "scenes/**/*.tres"):
         files.extend(client.glob(pattern))
     for src in files:
         dest = stage / src.relative_to(client)

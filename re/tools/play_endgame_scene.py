@@ -87,7 +87,7 @@ func read_slots(items):
             if tex == seed:
                 entry.append("old")
             else:
-                entry.append(tex.resource_path.get_file() if tex else "")
+                entry.append(tex.resource_path if tex else "")
         result.append(entry)
     return result
 
@@ -319,8 +319,13 @@ def check_ui(key, ui, title, winners):
     for i, (active, *names) in enumerate(actual[2:]):
         assert active == (i < len(winners)), (key, i, actual)
         if active:
-            assert all(not n or Path(n).suffix in (".svg", ".ctex") for n in names), (key, names)
-            looks.append([Path(n).stem for n in names])
+            stems = [Path(name).stem for name in names]
+            paths = [f"res://{folder}/{stem}.svg" if stem else ""
+                     for stem, folder in zip(stems, ("skins", "faces", "hats"), strict=True)]
+            if stems[0] == "empty_set":
+                paths[0] = "res://empty_set.svg"
+            assert names == paths, (key, names, paths)
+            looks.append(stems)
         else:
             assert names == ["", "", ""], (key, i, names)
     assert sorted(looks) == sorted(winners), (key, looks, winners)

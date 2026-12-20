@@ -302,6 +302,10 @@ func _check_assets_ready() -> bool:
 	return _assets_check(need).is_empty()
 
 func _assets_texture(rel: String) -> Texture2D:
+	# Use the same cache key as the live controls when checking identity.
+	if _assets_dir() == "res://assets":
+		var path := "res://%s.svg" % rel
+		return load(path) as Texture2D if ResourceLoader.exists(path) else null
 	var p := _assets_find(rel, _TEXTURE_EXTS)
 	if p == "":
 		return null
@@ -1916,7 +1920,7 @@ func _test_play_screen() -> void:
 	_expect(look0.size() == 3 and String(look0[0]) != "" and String(look0[1]) != "" and String(look0[2]) != "",
 		"外观：实时士兵三件套非空（sid=%d actual=%s）" % [first_human_sid, str(look0)])
 	var tex0 := String(ent.call("sprite_texture_path", first_human_sid, 0)) if (ent != null and first_human_sid >= 0) else ""
-	_expect(tex0.ends_with(".ctex") or tex0.ends_with(".svg"),
+	_expect(look0.size() == 3 and tex0 == "res://skins/%s.svg" % look0[0],
 		"外观：皮肤层贴图来自真资源（实际 %s）" % tex0)
 	var offset_label := play.find_child("OffsetLabel", true, false) as Label
 	_expect(offset_label != null and offset_label.text.strip_edges() != "",
@@ -1966,7 +1970,7 @@ func _victory_layers(slot: Control) -> Array:
 		var part := slot.find_child(key, true, false) as TextureRect if slot else null
 		if part == null:
 			return []
-		layers.append(part.texture.resource_path.get_file().get_basename() if part.texture else "")
+		layers.append(part.texture.resource_path if part.texture else "")
 	return layers
 
 func _test_endgame() -> void:
@@ -2020,7 +2024,9 @@ func _test_endgame() -> void:
 			_expect(self_label.text == "YOU WON"
 				and team_label.text == "Team 1 Victory!",
 				"Rust EndGamePopUp 胜方分支：YOU WON + Team 1 Victory!")
-			_expect(not _assets_ok or _victory_layers(slot1) == ["yellow", "regular_eyes", "soldier_helmet"],
+			_expect(not _assets_ok or _victory_layers(slot1) == [
+				"res://skins/yellow.svg", "res://faces/regular_eyes.svg", "res://hats/soldier_helmet.svg"
+			],
 				"胜方玩家按原始装扮名填入三层贴图")
 			# Linux 0x3da2e9，未定值经 0x1bea50[3] 返回，不写标签也不重置头像。
 			var icon := slot1.find_child("SkinIcon", true, false) as TextureRect if slot1 else null
@@ -2048,7 +2054,7 @@ func _test_endgame() -> void:
 			})
 			_expect(self_label.text == "YOU DID NOT WIN" and team_label.text == "Tie!"
 				and slot1 != null and slot1.visible
-				and (not _assets_ok or _victory_layers(slot1) == ["empty_set", "", ""]),
+				and (not _assets_ok or _victory_layers(slot1) == ["res://empty_set.svg", "", ""]),
 				"Rust EndGamePopUp 平局分支：Tie! / YOU DID NOT WIN + VictoryPlayerContainer1/SkinIcon=empty_set")
 			# 纯打靶关 Team2 获胜回退（PlayerManager 无 Team2 玩家 ⇒ PlanePosManager 兜底 target）
 			native_root.call("update_end_game_pop_up", {
@@ -2058,7 +2064,7 @@ func _test_endgame() -> void:
 			})
 			var slot2 := popup.find_child("VictoryPlayerContainer2", true, false) as Control
 			_expect(slot1 != null and slot1.visible and slot2 != null and not slot2.visible
-				and (not _assets_ok or _victory_layers(slot1) == ["target", "", ""])
+				and (not _assets_ok or _victory_layers(slot1) == ["res://skins/target.svg", "", ""])
 				and self_label.text == "YOU lOST" and team_label.text == "Team 2 Victory!",
 				"Rust EndGamePopUp 纯靶子兜底：Team2 胜回退到 positions 靶子图标")
 	_command("exit_play")

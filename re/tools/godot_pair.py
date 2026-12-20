@@ -27,7 +27,7 @@ def isolated_home(directory):
 
 
 @contextmanager
-def pair(client=REPO_ROOT / 'client'):
+def pair(client=REPO_ROOT / 'client', *, snapshot_client=False):
     if not __debug__ or {n for _, n in socket.if_nameindex()} != {'lo'}:
         raise SystemExit('Use a private loopback-only network namespace and enable assertions.')
     staging = REPO_ROOT / '.agent-work'
@@ -39,6 +39,11 @@ def pair(client=REPO_ROOT / 'client'):
         for filename, digest in FILES.items():
             local = Path(shutil.copy(GAME / filename, work / filename))
             assert sha256(local.read_bytes()).hexdigest() == digest, filename
+        if snapshot_client:
+            # Read symbols and launch every probe against one deployment.
+            if not (client / "project.godot").is_file() or client.resolve() in work.parents:
+                raise ValueError(f"Expected a Godot client directory, got {client}")
+            client = shutil.copytree(client, work / 'client')
         yield work, [engine, '--main-pack', work / 'Graphwar.pck'], [GODOT, '--path', client.resolve()]
 
 
