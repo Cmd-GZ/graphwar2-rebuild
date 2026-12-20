@@ -1130,6 +1130,23 @@ impl GraphwarPlane {
         self.feed_functions()
     }
 
+    /// Configures mouse-filter pass-through and vertical flip on the mounted child drawers.
+    pub(crate) fn mount_live_drawers(&mut self) -> bool {
+        use godot::classes::control::MouseFilter;
+        self.axis_drawer.set_mouse_filter(MouseFilter::IGNORE);
+        self.entity_drawer.set_mouse_filter(MouseFilter::IGNORE);
+        self.effect_drawer.set_mouse_filter(MouseFilter::IGNORE);
+        self.effect_drawer.bind_mut().diag_set_flip_y(true);
+        self.sync_live_drawer_sizes();
+        self.live_drawers_ready()
+    }
+
+    fn live_drawers_ready(&self) -> bool {
+        self.axis_drawer.is_instance_valid()
+            && self.entity_drawer.is_instance_valid()
+            && self.effect_drawer.is_instance_valid()
+    }
+
     #[func(rename = mount_live_drawers)]
     fn inspect_mount_live_drawers(&mut self) -> bool {
         self.mount_live_drawers()

@@ -77,6 +77,20 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
         self.assertEqual(summary["gt_real_missing"], 244)
         self.assertEqual(summary["cph_rows"], 24)
 
+    def test_helper_locations_must_point_to_the_named_source(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = copy_ledgers(Path(tmp)) / "cross_platform_helpers.tsv"
+            mutate_tsv_row(path, "method", "get_texture_loader", "rebuild_call_sites",
+                           "src/graphwar_root_node.rs:1, src/graphwar_setup_control.rs:999999")
+            mutate_tsv_row(path, "method", "get_player_config", "notes",
+                           "Defined at src/graphwar_root_node.rs:1")
+            mutate_tsv_row(path, "method", "get_graphwar_backend", "rebuild_status", "stale")
+            errors = []
+            cel.validate_cross_platform_helpers(path, errors, root=REPO_ROOT)
+            self.assertEqual(sum("stale call to get_texture_loader" in e for e in errors), 2)
+            self.assertTrue(any("stale definition for get_player_config" in e for e in errors))
+            self.assertTrue(any("rebuild_status=kept-wired" in e for e in errors))
+
     def test_negative_c08_fde_end_off_by_one_byte(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             fx = copy_ledgers(Path(tmp))

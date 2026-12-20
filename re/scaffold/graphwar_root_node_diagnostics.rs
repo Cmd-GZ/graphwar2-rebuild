@@ -21,7 +21,6 @@ use crate::graphwar_play_screen_control::{
     PendingFunctionEntry, PlayPauseIcon, PlayScreenFrameSnapshot,
 };
 use crate::graphwar_replay_reader::{load_game_at, parse_event_lines};
-use crate::graphwar_root_node::encode_optional_game_state;
 use crate::graphwar_setup_control::ChatButtonSlot;
 use crate::graphwar_setup_control::godot_host::DEFAULT_LOCAL_SERVER_PORT;
 use crate::graphwar_turn_manager::{TurnManager, TurnMode};
@@ -76,8 +75,8 @@ impl GraphwarRootNode {
 
     fn stop_live_session(&mut self) {
         self.discard_video();
-        self.on_stop_client();
-        self.on_stop_server();
+        GameStateTransitionHost::on_stop_client(self);
+        GameStateTransitionHost::on_stop_server(self);
         let _ = self.backend.borrow_mut().clear_live_lan_room_info();
         if let Some(mut setup) = self.find_setup_control() {
             setup.bind_mut().free_all_entry_rows();
@@ -398,7 +397,7 @@ impl GraphwarRootNode {
         self.with_diag_mut(|d| d.replay_path_rx = Some(rx));
     }
 
-    pub(super) fn diag_record_replay_path(&self) {
+    fn diag_record_replay_path(&self) {
         self.with_diag_mut(|d| {
             if let Some(path) = d.replay_path_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
                 d.last_selected_replay_path = path;
@@ -2547,10 +2546,10 @@ impl GraphwarRootNode {
 
     #[func]
     fn live_replay_prev_checkpoint(&mut self) -> i64 {
-        super::CommandBusHost::on_plane_clear_state(self);
-        super::CommandBusHost::on_play_screen_clear_state(self);
-        super::CommandBusHost::on_replay_prev_checkpoint(self);
-        super::CommandBusHost::on_plane_queue_redraw(self);
+        CommandBusHost::on_plane_clear_state(self);
+        CommandBusHost::on_play_screen_clear_state(self);
+        CommandBusHost::on_replay_prev_checkpoint(self);
+        CommandBusHost::on_plane_queue_redraw(self);
         self.live_backend_current_tick()
             .map(i64::from)
             .unwrap_or(-1)
@@ -2789,7 +2788,6 @@ impl GraphwarRootNode {
     }
 }
 
-use crate::graphwar_root_node::ButtonCommand;
 
 /// Bridge action record returned from diagnostic command dispatch calls.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2916,4 +2914,99 @@ fn button_command_tag(cmd: ButtonCommand<'_>) -> &'static str {
         ButtonCommand::BackendFire => "fire",
         ButtonCommand::Unhandled(_) => "unhandled",
     }
+}
+
+impl GraphwarRootNode {
+    fn ensure_scene_graph(&mut self) -> i64 {
+        if !self.screens.is_empty() {
+            return self.child_slot_count();
+        }
+        let root = self.to_gd().upcast::<Node>();
+        let Some(screens) = GraphwarNodes::get_node_by_name_rec::<Control>(
+            root.clone(), HOLDER_NAMES[0],
+        ) else {
+            return self.build_synthetic_scene_graph();
+        };
+        self.collect_screens(screens);
+        self.iap_holder = GraphwarNodes::get_node_by_name_rec(root.clone(), HOLDER_NAMES[1]);
+        self.ad_holder = GraphwarNodes::get_node_by_name_rec(root.clone(), HOLDER_NAMES[2]);
+        self.ad_switch = GraphwarNodes::get_node_by_name_rec(root, AD_HOLDER_CLASS);
+        self.child_slot_count()
+    }
+
+    /// Mounts `GraphwarPlayScreenControl` and the live `GraphwarPlane` drawers when `PlayScreen` is present.
+    fn mount_play_screen_control_if_present(&mut self) {
+        if self.play_screen_control.is_some() || self.has_demo_wiring() {
+            return;
+        }
+        let Some(play_screen) = self.screens.get(Screen::PlayScreen.name()).cloned() else {
+            return;
+        };
+        if let Some(mut plane) = GraphwarNodes::get_node_by_name_rec::<crate::graphwar_plane::GraphwarPlane>(
+            play_screen.clone().upcast::<Node>(),
+            "GraphwarPlane",
+        ) {
+            plane.bind_mut().mount_live_drawers();
+            self.play_plane = Some(plane);
+        }
+        self.play_screen_control = Some(GraphwarPlayScreenControl::new(
+            self.to_gd().upcast::<Node>(),
+            self.backend.clone(),
+            self.texture_loader.clone(),
+        ));
+    }
+
+    /// Mounts `GodotAudioControl`, binds `MuteButton`, and applies the persisted mute setting.
+    fn mount_audio_control_if_present(&mut self) {
+        if self.audio_control.is_some() || self.has_demo_wiring() {
+            return;
+        }
+        if !self.screens.contains_key(Screen::PlayScreen.name()) {
+            return;
+        }
+        let self_node = self.to_gd().upcast::<Node>();
+        self.mount_audio_control(self_node);
+    }
+
+    /// Mounts `LiveCampaignControl` and loads unlocked campaign level visibility from disk.
+    fn mount_campaign_control_if_present(&mut self) {
+        if self.campaign_control.is_some() {
+            return;
+        }
+        let self_node = self.to_gd().upcast::<Node>();
+        if GraphwarNodes::get_node_by_name_rec::<Button>(self_node.clone(), "level_0").is_none()
+        {
+            return;
+        }
+        let ctrl = Rc::new(RefCell::new(LiveCampaignControl::new_live(self_node)));
+        ctrl.borrow_mut().load_current_level_from_disk();
+        self.campaign_control = Some(ctrl);
+    }
+
+    /// Mounts `LiveLobbyControl` binding the LAN/global lobby source buttons.
+    fn mount_lobby_control_if_present(&mut self) {
+        if self.lobby_control.is_some() || self.has_demo_wiring() {
+            return;
+        }
+        let self_node = self.to_gd().upcast::<Node>();
+        let Some(ctrl) = LiveLobbyControl::new(self_node) else {
+            return;
+        };
+        self.lobby_control = Some(ctrl);
+    }
+
+    /// Mounts `LiveReplayScreenControl` for incremental replay browser loading.
+    fn mount_replay_screen_if_present(&mut self) {
+        if self.replay_screen_control.is_some() || self.has_demo_wiring() {
+            return;
+        }
+        let self_node = self.to_gd().upcast::<Node>();
+        self.mount_replay_screen(&self_node);
+    }
+
+    /// Returns the number of direct child nodes under `GraphwarRootNode`.
+    fn child_slot_count(&self) -> i64 {
+        self.base().get_child_count() as i64
+    }
+
 }

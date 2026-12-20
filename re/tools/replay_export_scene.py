@@ -13,7 +13,7 @@ import subprocess
 
 import frame_capture as frames
 from godot_pair import REPO_ROOT, isolated_home, pair
-from replay_start_scene import REPLAY_READY, debug_layout, trace_selection
+from replay_start_scene import ROOT_TYPE, REPLAY_READY, debug_layout, trace_selection
 from self_audit_live import find_free_display_num
 
 
@@ -92,7 +92,7 @@ def source(client=None):
         path = client / "libgw2_rebuild.so"
         lib = path.name
         offset = debug_layout(path, {
-            "gw2_rebuild::graphwar_root_node::node_class::GraphwarRootNode":
+            ROOT_TYPE:
                 ("backend", "play_screen_control", "audio_control",
                  "capture_countdown", "is_saving_summary", "video_end_tick"),
         })
@@ -112,8 +112,12 @@ def source(client=None):
             "hidden": find(r"::GraphwarAudioControl<.*>::set_hidden_muted$"),
             "plane": find(r"::GraphwarPlane>?::clear_state$"),
             "text": find(r"::GraphwarPlayScreenControl>?::clear_state$"),
-            "reset": find(r"::GraphwarPlayScreenControl>?::reset_for_match$"),
         }
+        # This extra call would be a regression. Only the diagnostic build
+        # has callers that keep the old reset helper in the linked library.
+        reset = r"::GraphwarPlayScreenControl>?::reset_for_match$"
+        if any(re.search(reset, line) for line in names):
+            sites["reset"] = find(reset)
         for method in ("enable", "disable"):
             sites[method] = find(r"::GraphwarPlayScreenControl>?::" + method + r"_replay_buttons$")
         for method in ("previous", "next", "first"):

@@ -3944,7 +3944,7 @@ cargo test --offline --test windows_broker_truth --test logger_truth
 
 〔逐位〕`--windows` 先复算 Linux 夹具，再从 PE 的子节点入口执行跳转、递归、名字比较分支和类型转换。引擎接口、字符串格式化、内存比较、类型成员关系和已初始化的类编号由探针提供。在同一棵七节点树上，逐项比较访问顺序、类型尝试和返回节点。首个成功为 7，全部不匹配返回空，只有最后一个同级节点成功时返回 6。三组均与 Linux `0x3ad570` 对应字段相同。
 
-〔推断〕按同族方法保留泛型签名。局域网与全局列表的加入按钮、房间玩家行的四个按钮使用该入口。原版 Windows 的 `0x3e10e`、`0x3e4c5`、`0x3f637`、`0x3f9f3` 和 `0xd52ed`、`0xd5473`、`0xd55f9`、`0xd577f` 直接调用递归体。原源码是否在这些调用点内联了外层入口仍未知。`--library` 单独核对 Linux 的 29 对方法和类型，加 `--windows` 再核对子节点入口与 `GraphwarButton` 这一对。Linux 分母和 C-20 的历史分类保持不变。
+〔推断〕按同族方法保留泛型签名。局域网与全局列表的加入按钮、房间玩家行的四个按钮使用该入口。原版 Windows 的 `0x3e10e`、`0x3e4c5`、`0x3f637`、`0x3f9f3` 和 `0xd52ed`、`0xd5473`、`0xd55f9`、`0xd577f` 直接调用递归体。原源码是否在这些调用点内联了外层入口仍未知。`--library` 核对 Linux 的 29 对独立方法和类型，并单列[根节点启动时的三次内联查找](#198-根节点启动时的窗口方向与控件绑定)。加 `--windows` 再核对子节点入口与 `GraphwarButton` 这一对。Linux 分母和 C-20 的历史分类保持不变。
 
 ```bash
 .reference/venv/bin/python re/tools/graphwar_nodes_oracle.py --check --windows --library client/libgw2_rebuild.so
@@ -4282,8 +4282,8 @@ python3 re/fixtures/guide_debt_recount.py --check
 1. `c08_adjudications.tsv`（261 行）结构化 `fde_start/fde_end/fde_size/locations/got_slots/callers` 及 `machine_evidence` 中的 `FDE=` 与 `src/*.rs:line`（含逗号简写续项）；
 2. `triage_248_audit.tsv`（248 行）与 `global_triage_entries.tsv`（131 行）全部精确 FDE 边界与 `hard` 包含关系；
 3. `global_triage.tsv`（`245 real-missing`）↔ `triage_248_audit.tsv`（`248 = 245 + {0x4581d0,0x4f8770,0x501d50}`）↔ `global_triage_entries.tsv`（`131`）三表精确地址集合连接；
-4. `cross_platform_helpers.tsv`（24 行）四档计数与正反证字段完整性；
-5. 单测包含 10 组正负用例，覆盖对 `fde_end` 改错 1 字节、`locations` / `machine_evidence` 行号改错 1 行、`got_slots`/`callers` 改错 1 字节及破坏三表连接时校验器与 CLI 子进程均必返回非零退出码（`1`）。
+4. `cross_platform_helpers.tsv`（24 行）四类计数与正反证字段完整性。后续另校验 19 个保留助手的定义和已登记调用行是否仍包含对应的方法名，不能仅据这一项确定接收者类型或编译后的行为；
+5. 当时的单测包含 10 组正负用例，覆盖对 `fde_end` 改错 1 字节、`locations` / `machine_evidence` 行号改错 1 行、`got_slots`/`callers` 改错 1 字节及破坏三表连接时校验器与 CLI 子进程均必返回非零退出码（`1`）。
 
 ```bash
 .reference/venv/bin/python re/tools/check_evidence_ledgers.py --help
@@ -5800,4 +5800,64 @@ $P re/tools/gdext_virtuals.py --check --player "$L"
 # 下列场景在仅开启回环的命名空间中执行。带符号玩家版可另传 --client。
 $P re/tools/long_press_scene.py --check
 $P re/tools/function_button_live.py --client .gw2-build/client
+```
+
+## 198. 根节点启动时的窗口方向与控件绑定
+
+### 198.1 先固定窗口布局，再找场景控件
+
+〔观测〕Linux 2.0.60 的 `GraphwarRootNode::ready` 先安装异常钩子。原版随后检查待发报告。复原端仍只在显式宿主中测试发送，见[启动与报告](#60-启动参数与崩溃报告)。`0x3a2f88` 取得一次可变基类借用，`0x3a2fac / 0x3a2fe8` 取树和窗口，窗口存在时才传 `LayoutDirection::LTR`。`0x3a302d` 释放这次借用，`0x3a303d` 再借基类，克隆用于控制器的节点。
+
+〔逐位〕[布局探针](../tools/root_layout_oracle.py)在下列原版中执行从取树到布局设置后的分支。引擎接口由探针替代，提供两字的树句柄和有、无窗口两种返回，核对两次转型前的句柄、字符串以及传入 setter 的整型。窗口存在时接收同一窗口的两个字和参数 `2`，为空时跳过窗口检查和 setter。地址按各文件的 VA，Windows 保留映像基址。
+
+| 2.0.60 | ready | 调用处 | Window::set_layout_direction |
+|---|---|---|---|
+| Linux x86_64 | `0x3a2e10` | `0x3a301f` | `0x8b3960` |
+| Windows x64 | `0x1801c3690` | `0x1801c389e` | `0x180e1e100` |
+| Android arm64 | `0x39a6f0` | `0x39a888` | `0x7ca040` |
+| macOS x86_64 | `0x12b240` | `0x12b44a` | `0x4fa8d0` |
+| macOS arm64 | `0x16cde4` | `0x16cf70` | `0x4663bc` |
+
+〔观测〕两种 Mac 架构都有相同的变化。在首次 `base_mut` 到调用具名函数框查找之前，2.0.53 各有五处调用，依次为借用、类型检查、释放、类型检查和转换。2.0.54 各有十三处，增加一次借用及其中的窗口方向设置，调用点为 `0x1150b5 / 0xa1860`。2.0.57 仍见 `0xc310a / 0xbc67c`。四份带设置的历史切片也执行了上述两个分支。〔未知〕这一改动在别的平台何时引入。无窗口的对照只到 setter 后，后面的全局查找仍要求窗口存在。
+
+### 198.2 查找与初始化顺序
+
+〔观测〕[场景树探针](../tools/graphwar_nodes_oracle.py)从 Linux 各处已取得节点的指令执行到选中或失败分支。七节点合成树上每种查找都选择先遇到的可转换后代。全部类型不符时，六处进入 `unwrap`，两处把空值留给后续逻辑。位置在原版 `src/graphwar_root_node.rs`。
+
+| 次序 | 根或子树 | 目标 | 递归体 | 未匹配 |
+|---|---|---|---|---|
+| 1 | 窗口 | GraphwarFunctionInput | `0x3ad900` | 1313:98 |
+| 2 | 窗口 | GraphwarPlane | `0x3adfe0` | 1329:90 |
+| 3 | 本节点 | PlayScreen，Node | `0x3abd20` | 1342:109 |
+| 4 | 本节点 | ScreensControl，Control | `0x3acb00` | 1352:128 |
+| 5、6 | 本节点 | IAP_holder、Ad_holder，Control | `0x3acb00` | 可空 |
+| 7 | 窗口 | GraphwarAdSwitch | `0x3ae320` | 1375:111 |
+| 8 | 本节点 | VersionLabel，Label | `0x3ac770` | 1402:132 |
+
+〔观测〕三次窗口查找另测根窗口为空，均在进入递归前到 `src/graphwar_nodes.rs:8:62`，与 11 个独立入口共用出处。2.0.53、54 的 Mac 双架构在 `ready` 中按相同顺序直接调用这三个类型的 [`get_node_by_name`](../fixtures/macos_history_delta.tsv)。〔推断〕复原端采用这三个泛型实例。`--library` 把它们与 Linux 的 29 组独立方法和类型分列，`--windows` 仍额外核对一个按钮包装。局部查找按[准备页的处理](#195-准备页玩家行的两次扫描与按钮注册)直接进递归。这一组没有新增 Linux 独立入口。
+
+〔观测〕Linux `0x3a3277 / 0x3a337b` 两次借函数框，随后绑定棋盘。`0x3a37be` 收普通按钮，`0x3a399a` 先在当前节点下找对局页，`0x3a3a7d` 创建键盘，`0x3a3b1c` 才取屏幕容器。只将直接子节点中能转成 `Control` 的项写入表。对局面板、战役存档与关卡显示、大厅、玩家页及商品、回放依次进入 `0x3a3dea / 0x3a3ec5 / 0x3a3eda / 0x3a3f14 / 0x3a3f8c / 0x3a4000 / 0x3a4046` 的调用。
+
+〔观测〕[玩家页构造探针](../tools/player_screen_new_oracle.py)在 `0x4f8770` 内部进入 `0x4f8990`，借用计数为 −1，隐藏两个遮挡层后返回。现在桌面端 `GraphwarPlayerScreenControl::new(node, config)` 在构造时调用 `unlock`，根节点保存实例后再 `load_items`。离线宿主用 `without_node(config)`。此处的 `unlock` 仅调整玩家页可见性。
+
+〔观测〕两次平台容器查找与广告开关就绪后，`0x3a439c / 0x3a4413` 创建音频控制器并应用静音偏好。然后连接权限回调。`0x3a45c8` 检查购买容器之前已经创建确认、待定、拒绝三个 callable，有容器才依次连接。最后查版本标签并写入 `2.0.60`。
+
+### 198.3 双端场景与反例
+
+〔观测〕[根节点场景](../tools/root_ready_scene.py)以同一 Godot 4.7.2 分别加载原版和本地库。五种英文、阿拉伯语和窗口初值组合，加六种树变体。带符号的开发版与玩家版各对齐十组 41 次及一组 38 次外层调用（各 448 次），不展开嵌套工作。缺购买容器的一组只少三次连接。去符号玩家版复核相同的界面字段。以下旧版对照使用 `7fe2bb8a` 的开发库。
+
+- 初始从右向左显示时，原版进入主菜单后恢复从左向右。在 1920 × 1160 的测试窗口，阿拉伯语默认方向下主菜单两列的横坐标为 156 和 962，旧版为 1004 和 198。此项只测布局，不推及文字塑形。
+- 主场景外更早的函数框、错类型同名父节点下的有效函数框都优先接收测试字符。额外的函数框禁用每帧处理。更早的 `PlayScreen` 只有在本根节点内才能接管键盘。在错误类型的 `ScreensControl` 后仍能找到正确容器并进入关卡，旧版在这一组未加载五个音效。
+- 六组经 `Window.push_input` 送入鼠标移动、按下和松开，经过主菜单、首关和开始按钮。棋盘上两处先命中 `ViewFunctionsLabel`。仅在测试副本中隐藏覆盖层后，原版的 `EffectDrawer` 收到按下和松开，旧版交给 `GraphwarPlane`。三个绘制器在原版启动和开局后都保留 `mouse_filter=0`，旧版统一写 `2`。这个强制设置现仅供合成场景显式调用。〔未知〕实体设备的触控路径。
+- 根节点结构体与两段 Godot 实现已同处原模块。引用它的场景探针从当前库的 DWARF 读取字段位置。回放导出时，若库中保留诊断用 `reset_for_match` 就继续监测额外调用。两份带符号库均对齐六次按键的 33 项记录，去符号版也检查实际导出的两段视频和截图。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/root_layout_oracle.py --check --history
+"$P" re/tools/graphwar_nodes_oracle.py --check --windows --library client/libgw2_rebuild.so
+"$P" re/tools/player_screen_new_oracle.py --check
+# 下列场景需仅启用回环。带符号玩家版可用 --client 指定独立客户端目录。
+"$P" re/tools/root_ready_scene.py --check
+"$P" re/tools/root_ready_scene.py --check --client .gw2-build/client --ui-only
+"$P" re/tools/replay_export_scene.py --check --trace-debug
 ```

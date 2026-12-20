@@ -7,7 +7,7 @@ ELF. Hooks provide the Godot API, the text handed back by StringName::fmt,
 class membership and the out-of-engine panic endpoint. The class name is
 observed when the actual initialization closure calls the class registry.
 
-.reference/venv/bin/python tools/graphwar_nodes_oracle.py --check
+.reference/venv/bin/python re/tools/graphwar_nodes_oracle.py --check
 Add --windows for the additional COFF child lookup and its GraphwarButton cast.
 """
 import argparse
@@ -21,7 +21,7 @@ from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP, X86_REG_RCX, X86_R
 from unicorn.x86_const import UC_X86_REG_RDI, UC_X86_REG_RSI, UC_X86_REG_RDX, UC_X86_REG_RSP
 
 from addr_probe import Ctx, SO_DEFAULT
-from linux_oracle import LinuxOracle, ROOT, jsonl
+from linux_oracle import LinuxOracle, ROOT, emu, jsonl
 
 OUT = ROOT / 'fixtures/graphwar_nodes_truth.jsonl'
 BY_TYPE = 0x3af430
@@ -325,7 +325,88 @@ def check_windows(rows):
     print('Windows 0x1d0d10 -> 0x1cd280 GraphwarButton: first/miss/last agree with ELF')
 
 
-def check_library(path, rows, windows):
+# name, recursive function, start (after cast), input and result stack offsets,
+# success PC, panic::Location on a miss; 0x90 input means get_tree/get_root.
+LOOKUPS = (
+    ("GraphwarFunctionInput", 0x3ad900, 0x3a3112, 0x90, 0x358, 0x3a31ce, (1313, 98)),
+    ("GraphwarPlane", 0x3adfe0, 0x3a34ac, 0x90, 0x378, 0x3a3568, (1329, 90)),
+    ("PlayScreen", 0x3abd20, 0x3a3982, 0x108, 0x100, 0x3a39ad, (1342, 109)),
+    ("ScreensControl", 0x3acb00, 0x3a3af7, 0x108, 0x100, 0x3a3b2f, (1352, 128)),
+    ("IAP_holder", 0x3acb00, 0x3a4119, 0x108, 0x100, 0x3a4143, None),
+    ("Ad_holder", 0x3acb00, 0x3a41ac, 0x108, 0x100, 0x3a41d6, None),
+    ("GraphwarAdSwitch", 0x3ae320, 0x3a424f, 0x90, 0x3a8, 0x3a430b, (1375, 111)),
+    ("VersionLabel", 0x3ac770, 0x3a46ca, 0x28, 0x20, 0x3a46f6, (1402, 132)),
+)
+
+
+class LookupResult(Exception):
+    pass
+
+
+class ReadyLookups(Oracle):
+    """Run the startup paths from their Node receiver through the lookup branch."""
+
+    def __init__(self):
+        super().__init__()
+        self.stack = (emu.STACK + emu.STACK_SZ - 0x1000) & -16
+        for row in LOOKUPS:
+            self.trace(row[5], self.reached)
+
+    def reached(self, uc, pc):
+        raise LookupResult(pc)
+
+    def unwrap_failed(self, uc):
+        loc = uc.reg_read(RDI)
+        path = self.rd(self.rq(loc), self.rq(loc + 8)).decode()
+        raise LookupResult(path, self.u32(loc + 16), self.u32(loc + 20))
+
+    def execute(self, row, target, hit, no_root=False):
+        name, rec, start, src, dst, stop, missing = row
+        self.no_root = no_root
+        self.names = {i: name for i in range(1, 8)}
+        self.compatible = {7} if hit else set()
+        self.visits, self.casts, self.entries = [], [], []
+        self.wr(self.stack, bytes([0xaa]) * 0x600)
+        obj = 6 if src == 0x90 else 1
+        self.wq(self.stack + src, obj)
+        self.wq(self.stack + src + 8, obj + 1000)
+        try:
+            self.invoke_sparse(start, stack=self.stack)
+        except LookupResult as exc:
+            result = exc.args
+        else:
+            raise AssertionError(name)
+        if no_root:
+            assert result == ('src/graphwar_nodes.rs', 8, 62) and not self.entries, (name, result)
+            return
+        assert self.entries[0] == [rec, 1] and all(a == rec for a, _ in self.entries)
+        assert {cls for _, cls in self.casts} == {target}
+        assert self.rq(self.stack + dst) == int(hit)
+        if hit:
+            assert self.rq(self.stack + dst + 8) == 7 and self.visits == [2, 4, 7]
+        else:
+            assert self.visits == [2, 4, 7, 3, 5, 6]
+        if hit or not missing:
+            assert result == (stop,), (name, result)
+        else:
+            assert result == ('src/graphwar_root_node.rs', *missing), (name, result)
+
+    def verify(self, rows):
+        targets = {int(r['rec'], 16): r['target'] for r in rows}
+        global_searches = set()
+        for row in LOOKUPS:
+            target = targets[row[1]]
+            self.execute(row, target, True)
+            self.execute(row, target, False)
+            if row[3] == 0x90:
+                self.execute(row, target, True, no_root=True)
+                global_searches.add(target)
+        assert global_searches == {'GraphwarPlane', 'GraphwarAdSwitch', 'GraphwarFunctionInput'}
+        print('Root startup: 8 hits, 6 required and 2 optional misses, 3 missing windows')
+        return global_searches
+
+
+def check_library(path, rows, windows, inlined):
     # Debug symbols provide an independent guard against a class only being
     # mentioned in a table or a generic method with no instantiated caller.
     symbols = subprocess.check_output(['nm', '-C', '--defined-only', path], text=True)
@@ -338,6 +419,10 @@ def check_library(path, rows, windows):
             expected['get_node_by_name', row['target']] += 1
         method = 'get_node_by_type_rec' if int(row['rec'], 16) == BY_TYPE else 'get_node_by_name_rec'
         expected[method, row['target']] += 1
+    # The three global searches in ready share graphwar_nodes.rs:8:62 with
+    # the 11 standalone wrappers. Count these separately from Linux entries.
+    assert all(('get_node_by_name', target) not in expected for target in inlined)
+    expected.update(('get_node_by_name', target) for target in inlined)
     if windows:
         live.update(re.findall(
             r'gw2_rebuild::graphwar_nodes::GraphwarNodes>?::(get_child_node_by_name)::<[^<>\n]*::(\w+)>',
@@ -345,7 +430,8 @@ def check_library(path, rows, windows):
         expected['get_child_node_by_name', 'GraphwarButton'] += 1
     if live != expected:
         raise SystemExit(f'GraphwarNodes debug symbols differ: missing={expected - live}, extra={live - expected}')
-    print(f'{path}: all {sum(live.values())} method/type pairs present')
+    print(f'{path}: {sum(live.values()) - len(inlined)} standalone + '
+          f'{len(inlined)} inlined method/type pairs present')
 
 
 def main():
@@ -358,11 +444,12 @@ def main():
     args = parser.parse_args()
     rows = Oracle().collect()
     assert len(rows) == 18 and sum(len(r.get('callsites', [])) for r in rows) == 80
+    inlined = ReadyLookups().verify(rows)
     if args.windows:
         check_windows(rows)
     jsonl(OUT, rows, args.write)
     if args.library:
-        check_library(args.library, rows, args.windows)
+        check_library(args.library, rows, args.windows, inlined)
 
 
 if __name__ == '__main__':

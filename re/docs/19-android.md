@@ -277,6 +277,8 @@ python3 re/tools/test_macos_closures.py
 
 〔观测〕[App Store 版本记录](https://apps.apple.com/us/app/graphwar-ii/id6517357575) 中，2.0.42 修正移除玩家或士兵后迅速开局的问题，2.0.51 修正回放导出，2.0.54 列有屏幕旋转、特定输入及从右向左显示的改动。Linux 2.0.60 的 `setup_and_start_game` 在 `0x474797` 检查移除队列，非空时 `0x47479f` 跳到 `0x4748bd` 返回，参见[验证 §23](06-verification.md#231-角色字段和订阅)。〔推断〕这道检查可能与 2.0.42 有关。需比对 2.0.41 和 2.0.42 才能定引入版本。Android 插件改动与 iOS 2.0.51 日期相近也不能证明修复原因。
 
+〔观测〕Mac 的 x86_64 和 arm64 切片在 2.0.53 到 2.0.54 之间新增窗口布局设置。Android arm64 2.0.60 在 `0x39a888` 同样传入 `2`，见[窗口布局分支对照](06-verification.md#198-根节点启动时的窗口方向与控件绑定)。〔未知〕各移动平台的首个生效版本及与上述更新记录的确切关系。
+
 〔观测〕2024-06-18，catabriga 在 [minimp4.rs #6](https://github.com/darkskygit/minimp4.rs/issues/6) 报告 Rust 1.79.0 配合旧版 `bindgen` 编译失败，改用 Git 主分支后能编译。6 月 19 日 03:07 UTC，[维护者另提到 `fdk-aac-sys` 有平台编译问题](https://github.com/darkskygit/minimp4.rs/issues/6#issuecomment-2177459256)。03:17 的[上游提交 `f528d5d`](https://github.com/darkskygit/minimp4.rs/commit/f528d5dba523f926b575c1f1f60274233890d0c7) 将 `aac` 改成默认关闭，仍可显式启用。两件事涉及不同依赖。
 
 〔观测〕Android 2.0.60 的 Rust 库中，`packages/minimp4/src/lib.rs` 和 `writer.rs` 两条检出路径均含 `f528d5d`。[Cargo.lock](../../Cargo.lock) 将 `minimp4` 和 `minimp4-sys` 锁在上述完整提交。〔未知〕这段时间线不能确定作者选版的理由或发行包实际启用的全部 feature。作者的同名分支仍只作线索。

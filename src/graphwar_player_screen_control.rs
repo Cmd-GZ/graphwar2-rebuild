@@ -278,7 +278,6 @@ type RawNode =
     <Option<godot::prelude::Gd<godot::classes::Node>> as godot::meta::GodotType>::Ffi;
 
 /// Controller managing the player customization screen and its shared `GraphwarPlayerConfig`.
-#[repr(C)]
 #[derive(Debug)]
 pub struct GraphwarPlayerScreenControl {
     pub config: Rc<RefCell<GraphwarPlayerConfig>>,
@@ -335,8 +334,8 @@ impl GraphwarPlayerScreenControl {
         ]
     }
 
-    /// Constructs a new `Rc<RefCell<GraphwarPlayerScreenControl>>` sharing `config`.
-    pub fn new(config: Rc<RefCell<GraphwarPlayerConfig>>) -> Rc<RefCell<Self>> {
+    /// Creates an unmounted controller for a host without a scene tree.
+    pub fn without_node(config: Rc<RefCell<GraphwarPlayerConfig>>) -> Rc<RefCell<Self>> {
         Rc::new_cyclic(|weak| {
             RefCell::new(Self {
                 config,
@@ -350,17 +349,24 @@ impl GraphwarPlayerScreenControl {
     }
 
     #[cfg(feature = "gdext-bindings")]
-    pub(crate) fn bind(
+    pub fn new(
         node: godot::prelude::Gd<godot::classes::Node>,
         config: Rc<RefCell<GraphwarPlayerConfig>>,
     ) -> Rc<RefCell<Self>> {
-        Rc::new_cyclic(|weak| {
+        let screen = Rc::new_cyclic(|weak| {
             RefCell::new(Self {
                 config,
                 weak_self: weak.clone(),
                 node: godot::meta::GodotType::into_ffi(Some(node)),
             })
-        })
+        });
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let mut ctrl = screen.borrow_mut();
+            let mut host = GodotPlayerScreenHost::new(&ctrl, None);
+            ctrl.unlock(&mut host);
+        }
+        screen
     }
 
     #[cfg(feature = "gdext-bindings")]

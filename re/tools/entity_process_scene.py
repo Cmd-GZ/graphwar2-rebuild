@@ -7,7 +7,7 @@ from pathlib import Path
 from entity_ring_scene import (SCENE, LOOKUPS as DRAW_GET, NATIVE as DRAW_AT,
                                SUFFIXES as DRAW_SYM, scenario, symbols, trace)
 from godot_pair import REPO_ROOT, pair
-from replay_start_scene import debug_layout
+from replay_start_scene import ROOT_TYPE, debug_layout
 
 SHARED = ("frame", "size", "overview", "position", "alive")
 LOOKUPS = {k: DRAW_GET[k] for k in ("PlanePos", "Life", "Tick", "Soldier", "Color")}
@@ -111,7 +111,7 @@ def run(home, program, script, client=None):
     if client:
         path = client / "libgw2_rebuild.so"
         offset = debug_layout(path, {
-            "gw2_rebuild::graphwar_root_node::node_class::GraphwarRootNode":
+            ROOT_TYPE:
                 ("backend", "texture_loader", "play_screen_control"),
             "gw2_rebuild::entity_drawer::node_class::EntityDrawer": ("kernel_dirty",),
         })

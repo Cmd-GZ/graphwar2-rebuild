@@ -803,7 +803,8 @@ fn player_screen_new_and_unlock_match_linux_unicorn_truth() {
         );
 
         let config = Rc::new(RefCell::new(GraphwarPlayerConfig::default()));
-        let ctrl = GraphwarPlayerScreenControl::new(Rc::clone(&config));
+        // The offline host replays the desktop unlock step explicitly below.
+        let ctrl = GraphwarPlayerScreenControl::without_node(Rc::clone(&config));
 
         // Initial Rc/RefCell counts and config pointer identity match rc_after / config_matches.
         assert_eq!(

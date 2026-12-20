@@ -10,7 +10,7 @@ import subprocess
 from godot_pair import AUDIO_CLEANUP, REPO_ROOT, pair
 from play_endgame_scene import run
 from remote_output_scene import COMMON, ROOM_SETUP
-from replay_start_scene import debug_layout
+from replay_start_scene import ROOT_TYPE, debug_layout
 
 
 SCENE = COMMON + r'''
@@ -178,7 +178,7 @@ def source(client=None):
         library = "libgw2_rebuild.so"
         path = client / library
         layout = debug_layout(path, {
-            "gw2_rebuild::graphwar_root_node::node_class::GraphwarRootNode": ("backend", "texture_loader")
+            ROOT_TYPE: ("backend", "texture_loader")
         })
         rows = subprocess.check_output(["nm", "-C", "--defined-only", path], text=True).splitlines()
 

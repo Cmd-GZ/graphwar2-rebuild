@@ -461,13 +461,6 @@ mod node_class {
             self.pending_effects.push(EffectRuntime::effect_id(event));
         }
 
-        pub(crate) fn set_flip_y(&mut self, value: bool) {
-            #[cfg(not(feature = "player-build"))]
-            self.diag_set_flip_y(value);
-            #[cfg(feature = "player-build")]
-            let _ = value;
-        }
-
         fn live_backend(&self) -> Option<Rc<RefCell<GraphwarBackend>>> {
             use crate::graphwar_nodes::GraphwarNodes;
             use crate::graphwar_root_node::GraphwarRootNode;
@@ -502,7 +495,7 @@ mod node_class {
 
         #[cfg(not(feature = "player-build"))]
         #[func]
-        fn diag_set_flip_y(&mut self, value: bool) {
+        pub(crate) fn diag_set_flip_y(&mut self, value: bool) {
             self.diag_write_flip_y(value);
         }
     }

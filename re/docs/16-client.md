@@ -275,7 +275,7 @@
 
 ### 15.10 实现侧（落码清单）
 
-`src/graphwar_root_node.rs` 已落入 `FN_CONSTRUCT`、`FN_READY`、`FN_SHOW_SCREEN`、`show_pop_up`（`0x3af700`）、`GraphwarRootNode::process_button_pressed`（`0x3b0830`，F1）、`AppMode`/`Option<GraphwarGameState>`（C-09）、`FN_CHECK_SAVE_LEVEL`、`FN_STATE_MACHINE`，以及节点类 `node_class::GraphwarRootNode` 的动态 `ScreensControl` 表与 `Rc<RefCell<GodotTextureLoader>>`（118/118 纹理）。
+〔观测〕`GraphwarRootNode` 直接定义于 `src/graphwar_root_node.rs`。主场景启动时设置窗口方向、查找函数框和棋盘、收集按钮与屏幕、创建各控制器，最后连接权限与购买信号并填写版本标签。空根节点合成场景的辅助方法在 `re/scaffold/`。顺序、输入去向和鼠标命中见[启动场景对照](06-verification.md#198-根节点启动时的窗口方向与控件绑定)。纹理路径和构造见[纹理构造对照](06-verification.md#191-纹理构造函数与按钮查表参数)。
 
 - **〔Wave 3 Batch 3A 已完成：MainMenu / Campaign / JoinLevelPopUp / 小弹窗整屏切换〕**：`GraphwarRootNode::ready` 按原版序挂载活体 `GraphwarCampaignControl`（`GodotCampaignFileAccess` 读写 `user://campaign.save` 无尾换行且开机不自动建文件；`GodotCampaignLevelNodes` 仅调用 `CanvasItem::set_visible`）与 `ButtonManager`（DFS 前序 `find_buttons` + `+0x40` 原生闭包推入 `mpsc` 通道，由 `GraphwarRootNode::process` 排空并分派 39+2 命令总线；`0x3aae60`/`0x3b70b0` 升至 F1），直接填充 `VersionLabel`（`"2.0.60"`）与 `JoinLevelPopUp`（含 `level_10` 弹窗 `Some(4)` 清图标特异点），经可重入安全的 `AppBridgeAction` 桥接尚未迁移的屏。已删除 10 个仿制 GDScript 文件共 **599 行**（`campaign.gd`、`join_level_pop_up.gd`、`app/campaign.gd`、`main_menu.gd`、`add_bot_pop_up.gd`、`confirm_exit_pop_up.gd`、`connect_popups.gd`、`connecting_pop_up.gd`、`disconnected_pop_up.gd`、`join_ip_pop_up.gd`），并从 `store.gd` 退役 `[campaign]`/`campaign.save` 与从 `app.gd` 退役命令分发。Xvfb 1920×1160 实测 `MainMenu` / `Campaign`（空档与 `level_9` 预置）/ `JoinLevelPopUp`（`level_0` 与 `level_10`）全屏 `tol>32: 0 px`，`JoinIpPopUp`/`ConnectingPopUp`/`DisconnectedPopUp`/`AddBotPopUp` 弹窗面板内 `tol>32: 0 px`，`user://campaign.save` 与原版 2.0.60 逐字节一致（验收见 `tests/campaign_cutover_truth.rs`）。
 - **〔Wave 3 Batch 3C 已完成：LanLobby / ReplayLobby / GameSetup / ChatPopUp + LAN UDP / Broker TCP 整屏切换〕**：已迁入纯文本 `recovered-src/{game_room_entry,team1_entry,team2_entry}.tscn` 与 `SoldierIconMarginContainer.gd`（及 `.remap`/`.svg.import`），删除 **13 个文件共 1,852 行**（`lan_lobby.gd 358`、`replay_lobby.gd 205`、`game_setup.gd 392`、`chat_pop_up.gd 75`、`net/discovery.gd 165`、`net/broker.gd 165`、`app/replay_index.gd 50`、`src/_scaffold/lan_v6_class.rs 437` 及 5 份 `.uid`；`src/_scaffold/replay_meta_class.rs` 因 Wave 4 `replay_file.gd:194` 暂留）；在 `GraphwarRootNode` 上挂载活体 `LiveLobbyControl` + `GraphwarLanVBox`（`res://game_room_entry.tscn`、`"  {n}  "` 计数、原生 `JoinButton` `+0x40` 闭包、`GraphwarBackend` 活体 UDP `42968` + Broker TCP `Setup` 过滤）、`LiveReplayScreenControl`（主线程每帧 1 条 `res://replay_entry.tscn` 加载器）与 `LiveSetupControl`（`team1_entry`/`team2_entry`、4 条目按钮闭包、3 信号、7 设置按钮、3 态聊天图标 + 逆序 `ChatBox`、`user://local_ip.config` 金丝雀、`RankRequest(66)->RankInfo(67)->res://ranks/rank_<n>.svg` / `res://hats//no_hat.svg`），并将 `GwThemeFactory.build()` 从 `Main` 移回 toast/debug 标签对齐 `recovered-src/main.tscn`（验收见 `tests/wave3c_cutover_truth.rs`）。当时的画面对比见 §6.1。
@@ -406,7 +406,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 - 〔观测〕`+0x60/+0x68` 保存按压时刻。长按文本非空时，`process` 在第一次处理按压时先复位再派发，按压期间只发一次。`init` 写入 500 ms（`+0x50/+0x58`），上述六个方法没有用它筛掉短按。这一点在五份平台映像与 Linux 实际按钮上均可复验。Windows 的 `add_pressed_callback`、两种空值编码与信号观测见[docs/06 §104](06-verification.md#104-按钮的字段和回调顺序)。
 - **证据**：arm64 `2.0.60` `.symtab` 定名（`GraphwarButton::button_down @0x448470`(436 B) / `pressed @0x448624`(300 B) / `IButton::init @0x43eb08`(280) / `ready @0x43ec20`(868) / `process @0x43ef84`(336)）；属性表 = `0x4e4ac0`（640 B，`__register_exports` 成对给出）；`init` 另有 gdext 通用样板 `0x920850`。
 - **档位**：观测（偏移 + 立即数）/ 推断（**字段名**）。
-- 〔观测〕历史 `name_to_addr.tsv` 为候选。[注册表](../fixtures/gdext_registration.tsv)实测按钮、动画的 `__register_methods` 分别为 `0x4e0e60/0x4d7bc0`，`__register_constants` 为 `0x4e0fe0/0x4d7d40`。`0x4e8230/0x4bd650` 登记 `InherentImpl`，`0x4e83d0/0x4bda50` 写入回调表。按钮的三个临时回调留到父树查找结束才逆序释放，见[docs/06 §197](06-verification.md#197-长按按钮与圆弧绘制的源码边界)。
+- 〔观测〕历史 `name_to_addr.tsv` 为候选。[注册表](../fixtures/gdext_registration.tsv)实测按钮、动画的 `__register_methods` 分别为 `0x4e0e60/0x4d7bc0`，`__register_constants` 为 `0x4e0fe0/0x4d7d40`。`0x4e8230/0x4bd650` 登记 `InherentImpl`，`0x4e83d0/0x4bda50` 写入回调表。按钮的三个临时回调留到父树查找结束才逆序释放，见[长按按钮的调用顺序](06-verification.md#197-长按按钮与圆弧绘制的源码边界)。
 
 ### 19.7 `GraphwarLongPressAnimation::draw`（`0x4d8100`）
 
@@ -556,9 +556,11 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ### 25.2 11 个入口与递归
 
-入口到递归、类型转换及其调用点数逐条见 `src/graphwar_nodes.rs` 中 `GraphwarNodes::get_node_by_name` 的表。按名查找从子节点开始深度优先遍历。名字相等且类型转换成功即返回，转换失败则继续进入该节点的子树。按类型递归收集全部符合条件的后代，本次确认目标为 `Button`。调试库可用 `--library` 检查实例集合，见 [06-verification.md](06-verification.md) §10。
+入口到递归、类型转换及其调用点逐条见[场景树查找夹具](../fixtures/graphwar_nodes_truth.jsonl)。按名查找从子节点开始深度优先遍历。名字相等且类型转换成功即返回，转换失败则继续进入该节点的子树。按类型递归收集全部符合条件的后代，本次确认目标为 `Button`。调试库可用 `--library` 检查实例集合，见 [06-verification.md](06-verification.md) §10。
 
 〔观测〕Windows 还保留了 [`get_child_node_by_name` 的按钮实例](06-verification.md#135-从指定节点查找后代)。房间行里查找同名按钮时从该行开始遍历，避免选到其他行的按钮。`--windows --library client/libgw2_rebuild.so` 可额外核对这个实例。
+
+〔观测〕根节点启动时的 `GraphwarFunctionInput`、`GraphwarPlane` 和 `GraphwarAdSwitch` 从窗口查找。三次缺窗口均落在同一处 `graphwar_nodes.rs:8:62`。〔推断〕另保留三个 `get_node_by_name` 泛型实例，调试库的符号检查将它们单列，不增加前述独立入口及 80 个调用点的计数。见[启动场景对照](06-verification.md#198-根节点启动时的窗口方向与控件绑定)。
 
 ### 25.3 固定名字与动态名字
 
@@ -568,7 +570,9 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 〔观测〕`0x3ab590` 的目标为 `GraphwarRootNode`，有 24 个直接调用点。`0x3aafa0` 与 `0x3ab190` 分别取 `VBoxContainer` 和 `Control`。大厅 `new 0x3ef990` 取两个按钮和 LAN 列表，注册 `0x3f0090` 与 `0x3f0070`，随后在 `0x3efd4b` 调本地按钮方法。两闭包经 `WeakCaller::call_0 0x3d2b50` 进入独立的 `0x3ef5f0` 与 `0x3ef7c0`，切换互斥状态并清除旧列表。见 `re/tools/weak_caller_oracle.py`。
 
-## 26. `graphwar_player_screen_control.rs` 规格（8 个函数；写 `GraphwarPlayerConfig` 的地方）
+## 26. `graphwar_player_screen_control.rs` 的构造与玩家配置
+
+〔观测〕下列八个带位置的函数之外，Linux 还有独立构造函数 `0x4f8770`。桌面版 `GraphwarPlayerScreenControl::new(node, config)` 在可变借用中调用 `unlock`，根节点保存实例后再加载物品。无场景的离线用例改用 `without_node(config)`。构造时的引用计数与可见性见[构造夹具](../fixtures/player_screen_new_truth.jsonl)。
 
 - **结论**：**它才是写 `GraphwarPlayerConfig` 的地方**：`skin_button_pressed` → `set_skin`（写 `+0x60`）、`face_button_pressed` → `set_face`（写 `+0x78`）、`hat_button_pressed` → `set_hat`（写 `+0x90`）；三条改档案的路径**两条独立证据**（Location 锚 + `set_*` 体内的写入偏移）。
 - **结论**：`lock` / `pending` / `unlock` 只改**可见性**（`call *0x9ba978(node,bool)`），不动档案；结构体 `+0x00` = 档案、`+0x10`/`+0x18` = 查找起点；`load_items` 里三个 loader 已被内联。
@@ -697,7 +701,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 - **结论**：`FunctionDrawer::set_z_index` 在 arm64 **有**、x86 **无** —— 但 `CanvasItem::set_z_index` 的调用**还在**，在 `update_function` 的"建节点"分支里（arm64 `0x390d04`）⇒ 最可能**被内联**（推断）。
 ### 32.1 两个管理器如何装配
 
-〔观测〕Linux `GraphwarRootNode::ready`（`0x3a2e10`）先内联构造 `ButtonManager`，再取 `PlayScreen` 的子树构造 `FunctionButtonManager`。在两棵树中都能找到的按钮先后得到两个回调。两次遍历均按子节点顺序先检查 `GraphwarButton` 类型，再递归访问该子树。遍历根本身跳过，类型检查失败也继续向下。
+〔观测〕Linux `GraphwarRootNode::ready`（`0x3a2e10`）先内联构造 `ButtonManager`，再从本根节点按名和 `Node` 类型查找 `PlayScreen`，以该子树构造 `FunctionButtonManager`。此时尚未建立屏幕表。函数框查找的起点为窗口。在两棵树中都能找到的按钮先后得到两个回调。两次遍历均按子节点顺序先检查 `GraphwarButton` 类型，再递归访问该子树。遍历根本身跳过，类型检查失败也继续向下。
 
 | 位置 | 普通管理器 | 函数管理器 |
 |---|---|---|

@@ -658,7 +658,7 @@ mod gdext_layout_truth {
         //       into the 8 original inline fields, and added the 2 missing original Godot handles
         //       (`function_input: Option<Gd<GraphwarFunctionInput>>` +32 B,
         //       `iap_holder: Option<Gd<Control>>` +24 B).
-        //     - `GraphwarRootNode.video_writer` is `pub(super)`, so `offset_of!(GraphwarRootNode, video_writer)`
+        //     - `GraphwarRootNode.video_writer` is private, so `offset_of!(GraphwarRootNode, video_writer)`
         //       is measured by `self_audit.py --only layout_archive`; this test verifies the exact
         //       `size_of` split between the `0x1500` writer field and the `0x0208 + 6*extra` non-video
         //       remainder.

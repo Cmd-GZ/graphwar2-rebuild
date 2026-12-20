@@ -131,10 +131,13 @@ for (const [name, off] of Object.entries(symbols)) {
 '''
 
 
+ROOT_TYPE = "gw2_rebuild::graphwar_root_node::GraphwarRootNode"
+
+
 def debug_layout(library, extra_types=None):
     """Read the actual member offsets from this development build's DWARF."""
     types = {
-        "gw2_rebuild::graphwar_root_node::node_class::GraphwarRootNode":
+        ROOT_TYPE:
             ("backend", "play_screen_control", "audio_control", "app_mode", "previous_game_state"),
         "gw2_rebuild::graphwar_backend::GraphwarBackend": ("client",),
     }

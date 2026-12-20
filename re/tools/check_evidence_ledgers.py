@@ -29,6 +29,8 @@ xrefs + Capstone-verified RIP-relative LEA code refs):
    - Exact bucket breakdown (`2` target-2.0.60-standalone, `1` target-2.0.60-confirmed-inline,
      `16` inferred-still-present-inlined, `5` historical-standalone) with non-empty
      `evidence_grade`, `target_2060_support`, and `target_2060_counter_evidence`.
+   - The source locations for retained methods still name the indicated definition and calls.
+     This is a line reference check only. It cannot resolve the receiver's Rust type.
 
 Usage:
     .reference/venv/bin/python re/tools/check_evidence_ledgers.py --check
@@ -677,7 +679,7 @@ def validate_three_table_linkage(
     return {"gt_rows": len(rows), "gt_real_missing": len(gt_real_missing)}
 
 
-def validate_cross_platform_helpers(path: Path, errors: List[str]) -> int:
+def validate_cross_platform_helpers(path: Path, errors: List[str], *, root: Path) -> int:
     headers, rows = read_tsv_rows(path)
     required = {
         "classification",
@@ -685,11 +687,30 @@ def validate_cross_platform_helpers(path: Path, errors: List[str]) -> int:
         "target_2060_support",
         "target_2060_counter_evidence",
         "rebuild_status",
+        "module",
+        "method",
+        "rebuild_call_sites",
+        "notes",
     }
     missing = required - set(headers)
     if missing:
         errors.append(f"{path.name}: missing required audit columns {sorted(missing)}")
         return len(rows)
+
+    files = {}
+
+    def source_line(ref: str) -> str:
+        match = re.fullmatch(r"((?:src|re/scaffold)/\w+\.rs):([1-9]\d*)", ref)
+        if not match:
+            return ""
+        filename, number = match.groups()
+        if filename not in files:
+            source = root / filename
+            files[filename] = source.read_text(encoding="utf-8").splitlines() if source.is_file() else []
+        lines = files[filename]
+        if int(number) > len(lines):
+            return ""
+        return lines[int(number) - 1].split("//", 1)[0]
 
     counts: Dict[str, int] = collections.Counter()
     for lineno, row in rows:
@@ -705,6 +726,18 @@ def validate_cross_platform_helpers(path: Path, errors: List[str]) -> int:
             or row["target_2060_counter_evidence"].strip() in ("-", "—")
         ):
             errors.append(f"{key}: empty target_2060_counter_evidence")
+        historical = cls == "historical-standalone"
+        status = "removed-historical-or-unused" if historical else "kept-wired"
+        if row["rebuild_status"] != status:
+            errors.append(f"{key}: {cls} requires rebuild_status={status} in this ledger")
+        if not historical:
+            name = re.escape(row["method"])
+            definition = re.search(rf"src/{re.escape(row['module'])}\.rs:\d+", row["notes"])
+            if not definition or not re.search(rf"\bfn\s+{name}\s*\(", source_line(definition[0])):
+                errors.append(f"{key}: stale definition for {row['method']} in notes")
+            for site in row["rebuild_call_sites"].split(","):
+                if not re.search(rf"(?:\.|::){name}\s*\(", source_line(site.strip())):
+                    errors.append(f"{key}: stale call to {row['method']} at {site.strip()}")
 
     if dict(counts) != EXPECTED_CPH_COUNTS:
         errors.append(
@@ -714,7 +747,7 @@ def validate_cross_platform_helpers(path: Path, errors: List[str]) -> int:
 
 
 def validate_ledgers(
-    fixtures_dir: Path, idx: ElfEvidenceIndex
+    fixtures_dir: Path, idx: ElfEvidenceIndex, *, root: Optional[Path] = None
 ) -> Tuple[List[str], Dict[str, int]]:
     errors: List[str] = []
     c08_stats = validate_c08_adjudications(fixtures_dir / "c08_adjudications.tsv", idx, errors)
@@ -733,7 +766,7 @@ def validate_ledgers(
         errors,
     )
     cph_rows = validate_cross_platform_helpers(
-        fixtures_dir / "cross_platform_helpers.tsv", errors
+        fixtures_dir / "cross_platform_helpers.tsv", errors, root=root or default_repo_root()
     )
     summary = {
         "fdes": len(idx.frames),
@@ -798,7 +831,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     tools_dir = Path(__file__).resolve().parent
 
     idx = load_elf_index(so_path, tools_dir)
-    errors, summary = validate_ledgers(fixtures_dir, idx)
+    errors, summary = validate_ledgers(fixtures_dir, idx, root=root)
     print(
         f"Linux SHA-256 {idx.sha256}, {summary['fdes']} FDEs | "
         f"c08={summary['c08_rows']} (prose_locs={summary['c08_prose_locs']}), "

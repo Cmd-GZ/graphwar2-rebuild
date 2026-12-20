@@ -202,7 +202,7 @@ fn static_shop_tables_are_verified_subsets_of_texture_loader() {
 fn unlocked_clicks_persist_five_line_player_config() {
     let mut cfg = GraphwarPlayerConfig::default();
     cfg.name = "tester".into();
-    let ctrl = GraphwarPlayerScreenControl::new(Rc::new(RefCell::new(cfg)));
+    let ctrl = GraphwarPlayerScreenControl::without_node(Rc::new(RefCell::new(cfg)));
     let mut host = TruthHost::default();
 
     ctrl.borrow_mut().skin_button_pressed(&mut host, "red");
@@ -251,7 +251,7 @@ fn grid_loading_checks_order_subscribers_and_stops_at_first_failed_lookup() {
         let mut cfg = GraphwarPlayerConfig::default();
         cfg.saved_skin = sample["saved"].as_str().unwrap().to_string();
         cfg.skin = "red".into();
-        let ctrl = GraphwarPlayerScreenControl::new(Rc::new(RefCell::new(cfg)));
+        let ctrl = GraphwarPlayerScreenControl::without_node(Rc::new(RefCell::new(cfg)));
         let result = catch_unwind(AssertUnwindSafe(|| ctrl.borrow_mut().load_items(&mut host)));
         assert_eq!(result.is_err(), !sample["panic"].is_null(), "{sample}");
         assert_eq!(host.raw, sample["raw"]);
@@ -304,7 +304,7 @@ fn click_registered(case: &str, total: usize) {
     cfg.name = "name".into();
     cfg.skin = "red".into();
     cfg.selection_unlocked = false;
-    let mut ctrl = Some(GraphwarPlayerScreenControl::new(Rc::new(RefCell::new(cfg))));
+    let mut ctrl = Some(GraphwarPlayerScreenControl::without_node(Rc::new(RefCell::new(cfg))));
     let caller = Rc::downgrade(ctrl.as_ref().unwrap());
     let config = ctrl.as_ref().unwrap().borrow().config.clone();
     let mut host = TruthHost::default();
