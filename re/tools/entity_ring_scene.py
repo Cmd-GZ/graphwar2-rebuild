@@ -104,9 +104,7 @@ for (const [name,off] of Object.entries(at)) {
 '''
 
 
-def debug(client, library):
-    path = client / library
-    offset = debug_layout(path)["backend"]
+def symbols(path, suffixes, lookups):
     names = subprocess.check_output(["nm", "-CS", "--defined-only", path], text=True).splitlines()
 
     def find(suffix):
@@ -114,19 +112,18 @@ def debug(client, library):
         assert len(lines) == 1, (suffix, lines)
         return int(lines[0], 16)
 
-    sites = {key: find(suffix) for key, suffix in SUFFIXES.items()}
+    sites = {key: find(suffix) for key, suffix in suffixes.items()}
     getters = {}
-    for key in LOOKUPS:
+    for key in lookups:
         typ = "Graphwar" + key + ("Handler" if key == "Tick" else "Manager")
         values = [line for line in names if "GraphwarModuleContainer>::get_module::<" in line
                   and line.endswith("::" + typ + ">")]
         assert len(values) == 1, (key, values)
         getters[key] = int(values[0].split()[0], 16)
-    return offset, sites, getters
+    return sites, getters
 
 
-def recording(home, mode):
-    path = home / "rings.gz"
+def scenario(mode):
     records = [
         {"GameNameInfo": {"game_name": "Rings"}},
         {"GameStateInfo": {"game_state": "Setup"}},
@@ -154,6 +151,11 @@ def recording(home, mode):
     if mode == "SequentialTurns":
         records.append({"TurnInfo": {"player_id": 7, "soldier_id": 107}})
     records.append({"GameStateInfo": {"game_state": "ExecutingResults"}})
+    return records
+
+
+def recording(home, records):
+    path = home / "rings.gz"
     with gzip.open(path, "wt", encoding="utf-8") as out:
         for i, event in enumerate(records):
             out.write(json.dumps(dict(event=event, tick=100+i), separators=(",", ":")) + "\n")
@@ -161,17 +163,23 @@ def recording(home, mode):
 
 
 def run(home, program, script, mode, client=None):
-    go = home / "go"
-    env = isolated_home(home)
-    env.update(GW2_GO=str(go), GW2_REPLAY=str(recording(home, mode)))
     if client:
         library = "libgw2_rebuild.so"
-        offset, at, get = debug(client, library)
+        path = client / library
+        offset = debug_layout(path)["backend"]
+        at, get = symbols(path, SUFFIXES, LOOKUPS)
     else:
         library = "libgraphwarrust.so"
         offset, at, get = 0x1668, NATIVE, LOOKUPS
     info = dict(library=library, offset=offset, at=at, get=get)
     js = "const {library,offset,at,get} = " + json.dumps(info) + ";\n" + JS
+    return trace(home, program, script, scenario(mode), js)
+
+
+def trace(home, program, script, records, js):
+    go = home / "go"
+    env = isolated_home(home)
+    env.update(GW2_GO=str(go), GW2_REPLAY=str(recording(home, records)))
     cmd = [*program, "--headless", "--disable-crash-handler", "--script", script,
            "--max-fps", "60", "--", "--broker-address=127.0.0.1:9",
            "--logger-port=0", "--crash-report-address=127.0.0.1:9"]

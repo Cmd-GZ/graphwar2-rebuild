@@ -208,6 +208,56 @@ def rows():
                    size=r.dimensions, overview=overview, **out)
 
 
+
+def process_boundaries():
+    """Measure the three root accesses, early exits and redraw in the Linux process."""
+    from itertools import product
+    from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
+
+    case = Layout()
+    assert [case.rq(s) for s in (0x9bac98, 0x9baa60)] == [0x3c2530, 0x8ab760]
+    root, redraw = 0x4095a0, 0x8ab760
+    counters = dict(backend=case.owner, loader=case.loader, play=case.play, modules=case.modules)
+    for _, add, _, rc in case.registry:
+        name = case.types[add][0]
+        if name in ('GraphwarPlanePosManager', 'GraphwarLifeManager', 'GraphwarTickHandler'):
+            counters[name.removeprefix('Graphwar').removesuffix('Manager').removesuffix('Handler')] = rc
+    visits = []
+
+    def observe(uc, pc, *unused):
+        active = {k: case.rq(rc + 16) for k, rc in counters.items() if case.rq(rc + 16)}
+        visits.append(('root' if pc == root else 'redraw', active))
+
+    def mark(uc, op, addr, size, value, key):
+        visits.append((key, None if key == 'names' else value))
+
+    for pc in (root, redraw):
+        case.uc.hook_add(UC_HOOK_CODE, observe, begin=pc, end=pc)
+    for k, rc in counters.items():
+        case.uc.hook_add(UC_HOOK_MEM_WRITE, mark, k, begin=rc + 16, end=rc + 16)
+    case.uc.hook_add(UC_HOOK_MEM_READ, mark, 'names', begin=case.play + 0xa1, end=case.play + 0xa1)
+    for client, panel, dirty in product((False, True), repeat=3):
+        case.wq(case.owner + 0x1f8, case.rq(case.client) if client else 0)
+        case.wq(case.root + 0x16c8, case.play if panel else 0)
+        case.wr(case.scene + 0x108, bytes([dirty]))
+        visits.clear()
+        case.invoke(0x4b4b60, case.scene, xmm=[1./60.], max_steps=2000000)
+        active = {'backend': 1}
+        expected = [('root', {}), ('backend', 1), ('root', active), ('root', active)]
+        if client and panel:
+            expected.extend([('loader', 1), ('play', 1), ('names', None)])
+            for key, n in (('PlanePos', 1), ('Life', 1), ('Tick', 0), ('PlanePos', 2)):
+                expected += [('modules', 1), ('modules', 0)]
+                if n:
+                    expected.append((key, n))
+            expected += [('PlanePos', 1), ('Life', 0), ('PlanePos', 0), ('play', 0),
+                         ('loader', 0), ('redraw', active)]
+        expected.append(('backend', 0))
+        assert visits == expected, (client, panel, dirty, visits)
+        assert all(case.rq(rc + 16) == 0 for rc in counters.values())
+        assert case.rd(case.scene + 0x108, 1) == bytes([dirty and not (client and panel)])
+
+
 def texture_boundaries():
     """After a successful getter, update_sprite requires a texture and uses its width as is."""
     class NoTexture(Exception):
@@ -239,6 +289,7 @@ def texture_boundaries():
 
 if __name__ == '__main__':
     write = fixture_mode(__doc__)
+    process_boundaries()
     texture_boundaries()
     jsonl(ROOT / 'fixtures/entity_layout_truth.jsonl', list(rows()), write)
     jsonl(ROOT / 'fixtures/entity_label_truth.jsonl', list(label_rows()), write)

@@ -1,5 +1,35 @@
 // Engine-free host and recorded primitives for the drawer tests.
 
+/// Styled `RichTextLabel` content built when a soldier's owning player has a registered `NameInfo`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NameLabelContent {
+    pub text: String,
+    pub color: Color,
+    pub font_size: i32,
+    pub outline_size: i32,
+    pub outline_color: Color,
+}
+
+impl NameLabelContent {
+    pub fn for_soldier(
+        id: u32,
+        width: f32,
+        soldiers: &crate::graphwar_soldier_manager::SoldierTable,
+        names: &crate::graphwar_name_manager::GraphwarNameManager,
+        colors: &crate::graphwar_color_manager::GraphwarColorManager,
+    ) -> Option<Self> {
+        let owner = soldiers.get_soldier_owner(id)?;
+        let name = names.get_name(owner)?;
+        Some(Self {
+            text: format!(" {name} "),
+            color: Color::from_packed_rgb(colors.get_color(owner).map_or(0, |c| c.to_u32())),
+            font_size: (width / PIXELS_PER_UNIT_DIVISOR) as i32,
+            outline_size: 2,
+            outline_color: Color::from_packed_rgb(0),
+        })
+    }
+}
+
 /// Canvas primitive emitted by `EntityDrawer::draw`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Primitive {

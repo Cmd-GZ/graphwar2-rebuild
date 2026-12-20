@@ -374,36 +374,6 @@ pub fn death_alpha(dead_ticks: u32) -> f64 {
     }
 }
 
-/// Styled `RichTextLabel` content built when a soldier's owning player has a registered `NameInfo`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct NameLabelContent {
-    pub text: String,
-    pub color: Color,
-    pub font_size: i32,
-    pub outline_size: i32,
-    pub outline_color: Color,
-}
-
-impl NameLabelContent {
-    pub fn for_soldier(
-        id: u32,
-        width: f32,
-        soldiers: &crate::graphwar_soldier_manager::SoldierTable,
-        names: &crate::graphwar_name_manager::GraphwarNameManager,
-        colors: &crate::graphwar_color_manager::GraphwarColorManager,
-    ) -> Option<Self> {
-        let owner = soldiers.get_soldier_owner(id)?;
-        let name = names.get_name(owner)?;
-        Some(Self {
-            text: format!(" {name} "),
-            color: Color::from_packed_rgb(colors.get_color(owner).map_or(0, |c| c.to_u32())),
-            font_size: (width / PIXELS_PER_UNIT_DIVISOR) as i32,
-            outline_size: 2,
-            outline_color: Color::from_packed_rgb(0),
-        })
-    }
-}
-
 #[cfg(not(feature = "player-build"))]
 include!("../re/scaffold/entity_drawer_model.rs");
 
@@ -703,7 +673,10 @@ mod node_class {
             if client.is_none() {
                 return self.diag_read_team_overview() as u32;
             }
-            crate::graphwar_draw_util::GraphwarDrawUtil::get_team_overview(client).packed()
+            let overview = crate::graphwar_draw_util::GraphwarDrawUtil::get_team_overview(client).packed();
+            #[cfg(not(feature = "player-build"))]
+            self.diag_write_team_overview(i64::from(overview));
+            overview
         }
 
         fn update_sprite(
@@ -896,20 +869,17 @@ mod node_class {
             let names = names.borrow();
             let colors = client.get_module::<crate::graphwar_color_manager::GraphwarColorManager>();
             let colors = colors.borrow();
-            let content = entity_drawer::NameLabelContent::for_soldier(
-                key,
-                self.base().get_size().x,
-                &soldiers,
-                &names,
-                &colors,
-            )?;
+            let owner = soldiers.get_soldier_owner(key)?;
+            let name = names.get_name(owner)?;
+            let rgb = colors.get_color(owner).map_or(0, |color| color.to_u32());
             let mut label = load::<PackedScene>(entity_drawer::NAME_LABEL_SCENE)
                 .instantiate_as::<RichTextLabel>();
-            label.push_color(color_of(content.color));
-            label.push_font_size(content.font_size);
-            label.push_outline_size(content.outline_size);
-            label.push_outline_color(color_of(content.outline_color));
-            label.append_text(&GString::from(content.text.as_str()));
+            label.push_color(color_of(entity_drawer::Color::from_packed_rgb(rgb)));
+            let width = self.base().get_size().x;
+            label.push_font_size((width / entity_drawer::PIXELS_PER_UNIT_DIVISOR) as i32);
+            label.push_outline_size(2);
+            label.push_outline_color(Color::BLACK);
+            label.append_text(&GString::from(format!(" {name} ").as_str()));
             label.pop();
             label.pop();
             label.pop();
@@ -1110,31 +1080,35 @@ mod node_class {
         fn process(&mut self, _delta: f64) {
             #[cfg(not(feature = "player-build"))]
             self.diag_inc_process_calls();
-            if let Some(root) = self.scene_root() {
+            let Some(root) = self.scene_root() else {
+                #[cfg(not(feature = "player-build"))]
+                {
+                    self.layout_entities(true);
+                    self.kernel_dirty = false;
+                    self.base_mut().queue_redraw();
+                }
+                return;
+            };
+            let backend = root.bind().get_graphwar_backend();
+            let backend = backend.borrow();
+            let loader = root.bind().get_texture_loader();
+            let play = root.bind().play_screen_control();
+            let (Some(client), Some(play)) = (backend.client.as_ref(), play) else {
+                return;
+            };
+            {
                 use crate::graphwar_tick_handler::GraphwarTickHandler;
 
-                let (backend, loader, play) = {
-                    let root = root.bind();
-                    (
-                        root.get_graphwar_backend(),
-                        root.get_texture_loader(),
-                        root.play_screen_control(),
-                    )
-                };
-                let backend = backend.borrow();
                 let loader = loader.borrow();
-                let play = play.as_ref().map(|screen| screen.borrow());
-                let show_names = play.as_ref().is_none_or(|screen| screen.show_names());
-                let Some(client) = backend.client.as_ref() else {
-                    return;
-                };
+                let play = play.borrow();
+                let show_names = play.show_names();
                 let positions = client.get_module::<GraphwarPlanePosManager>();
                 let positions = positions.borrow();
                 let life = client.get_module::<LifeState>();
                 let life = life.borrow();
                 let tick = client.get_module::<GraphwarTickHandler>().borrow().current_tick();
                 #[cfg(not(feature = "player-build"))]
-                self.diag_sync_live_state(i64::from(self.layout_team_overview(Some(client))), show_names);
+                self.diag_sync_show_names(show_names);
 
                 for id in positions.get_all_positions() {
                     let Some(pos) = positions.get_position(id) else {
@@ -1157,12 +1131,6 @@ mod node_class {
                     Self::remove_sprites_from_hashmap(table, &positions);
                 }
                 Self::remove_labels_from_hashmap(&mut self.name_labels, &positions);
-            } else {
-                #[cfg(not(feature = "player-build"))]
-                {
-                    self.layout_entities(true);
-                    self.kernel_dirty = false;
-                }
             }
             self.base_mut().queue_redraw();
         }

@@ -331,13 +331,10 @@ impl EntityDrawer {
         });
     }
 
-    fn diag_sync_live_state(&self, team_overview: i64, show_names: bool) {
+    fn diag_sync_show_names(&self, show_names: bool) {
         let key = self.diag_key();
         ENTITY_DIAG.with(|map| {
-            let mut map = map.borrow_mut();
-            let diag = map.entry(key).or_default();
-            diag.team_overview = team_overview;
-            diag.show_names = show_names;
+            map.borrow_mut().entry(key).or_default().show_names = show_names;
         });
     }
 
@@ -807,7 +804,7 @@ impl EntityDrawer {
         ENTITY_DIAG.with(|map| map.borrow().get(&key).map_or(0, |d| d.team_overview))
     }
 
-    fn diag_write_team_overview(&mut self, value: i64) {
+    fn diag_write_team_overview(&self, value: i64) {
         let key = self.diag_key();
         ENTITY_DIAG.with(|map| {
             map.borrow_mut().entry(key).or_default().team_overview = value;
