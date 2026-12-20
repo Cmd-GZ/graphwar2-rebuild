@@ -434,10 +434,7 @@ mod node_class {
             if self.last_fx_mode == Some(mode) {
                 return true;
             }
-            let texture = root
-                .texture_loader()
-                .borrow()
-                .get_function_mode_texture(mode.as_u8());
+            let texture = root.texture_loader().borrow().get_function_mode_texture(&mode);
             if let Some(texture) = &texture {
                 button.set_button_icon(texture);
             }

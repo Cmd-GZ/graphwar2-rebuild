@@ -245,7 +245,7 @@ impl Default for EntityDiagnostics {
             gate_query_enabled: true,
             show_ring_arrows: true,
             entities: BTreeMap::new(),
-            loader: GraphwarTextureLoader::new(),
+            loader: GraphwarTextureLoader::paths(),
             textures: BTreeMap::new(),
             loaded_textures: 0,
             fallback_textures: 0,

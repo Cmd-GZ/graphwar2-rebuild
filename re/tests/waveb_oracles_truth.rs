@@ -259,7 +259,7 @@ fn entity_drawer_init_matches_linux_unicorn_truth() {
             tick_handler.set_elapsed_time(Duration::ZERO);
             tick_handler.sync_to_now();
             tick_handler.set_tick(42);
-            let textures = GraphwarTextureLoader::new();
+            let textures = GraphwarTextureLoader::paths();
 
             soldiers.add_soldier(101, 1);
             names.set_name(1, "InitCheck".into());

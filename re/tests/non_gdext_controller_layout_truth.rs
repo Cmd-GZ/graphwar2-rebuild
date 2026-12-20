@@ -438,7 +438,7 @@ mod gdext_controllers_layout_truth {
         assert_eq!(psc.config().saved_skin, "yellow");
         drop(psc);
 
-        let loader = GodotTextureLoader::new_empty();
+        let loader = GodotTextureLoader::default();
         assert_eq!(loader.loaded_count(), 0);
         assert!(loader.get_play_option_texture().is_none());
         assert!(loader.get_pause_option_texture().is_none());

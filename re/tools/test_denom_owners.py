@@ -47,6 +47,29 @@ fn new() {}
         self.assertEqual(trait["ours_hint"], "src/sample.rs:2")
         self.assertEqual(free["ours_hint"], "src/sample.rs:3")
 
+    def test_nested_impl_types_do_not_own_the_outer_method(self):
+        source = """impl Widget<Gd<Picture>, api::Slot> { fn new() {} }
+impl<T: Fn() -> Option<Vec<u8>>> api::Factory<Vec<T>> for Widget<Gd<T>, Slot>
+    where T: Send { fn new() {} }
+"""
+        outer, trait = entry(), entry(trait="Factory")
+        self.assertEqual(self.resolve(source, outer), {"inherent": 1})
+        self.assertEqual(self.resolve(source, trait), {"trait": 1})
+        self.assertEqual(outer["ours_hint"], "src/sample.rs:1")
+        self.assertEqual(trait["ours_hint"], "src/sample.rs:3")
+        for inner in ("Gd", "Picture", "Slot", "Vec"):
+            with self.subTest(inner=inner):
+                self.assertEqual(self.resolve(source, entry(inner)), {"review": 1})
+
+    def test_live_texture_constructor(self):
+        row = next(r for r in check_status.rows("denom_outside") if r["android_addr"] == "0x40c2f4")
+        self.assertEqual((row["owner"], row["subclass"]), ("GraphwarTextureLoader", "no-loc:inherent"))
+        filename, line = row["ours_src"].rsplit(":", 1)
+        self.assertEqual(filename, "src/graphwar_texture_loader.rs")
+        source = (check_status.ROOT.parent / filename).read_text().splitlines()
+        self.assertIn("fn new(", source[int(line) - 1])
+        self.assertIn("impl GraphwarTextureLoader<Gd<Texture2D>", source[int(line) - 2])
+
     def test_dont_guess(self):
         for source in [
             "impl Vec2 { fn new() {} }",

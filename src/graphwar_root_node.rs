@@ -1538,13 +1538,25 @@ fn populate_join_level_popup_nodes(
     }
 
     let (axis_tex, func_tex, turn_tex, time_tex) = {
+        use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+        use crate::graphwar_turn_manager::TurnMode;
+
         let loader = texture_loader.borrow();
+        let modes = level.modes;
         (
-            loader.get_axis_mode_texture(level.modes.axis()),
-            loader.get_function_mode_texture(level.modes.function()),
-            loader.get_turn_mode_texture(level.modes.turn()),
+            AxisMode::ALL
+                .get(modes.axis() as usize)
+                .and_then(|mode| loader.get_axis_mode_texture(mode)),
+            FunctionMode::ALL
+                .get(modes.function() as usize)
+                .and_then(|mode| loader.get_function_mode_texture(mode)),
+            TurnMode::ALL
+                .get(modes.turn() as usize)
+                .and_then(|mode| loader.get_turn_mode_texture(mode)),
             if level.turn_limit.is_none() {
-                loader.get_time_mode_texture(level.modes.time())
+                TimeMode::ALL
+                    .get(modes.time() as usize)
+                    .and_then(|mode| loader.get_time_mode_texture(mode))
             } else {
                 None
             },
@@ -3031,7 +3043,7 @@ impl godot::classes::INode for GraphwarRootNode {
         use crate::graphwar_level_manager::GraphwarLevelManager;
         use crate::graphwar_logger::GraphwarLogger;
         use crate::graphwar_player_config::GraphwarPlayerConfig;
-        use crate::graphwar_texture_loader::GodotTextureLoader;
+        use crate::graphwar_texture_loader::GraphwarTextureLoader;
 
         let mut cfg_file = GodotPlayerConfigFile::default();
         let mut cfg_env = GodotPlayerConfigEnv;
@@ -3045,7 +3057,7 @@ impl godot::classes::INode for GraphwarRootNode {
         let screens = node_class::ScreenMap::new();
         let backend = Rc::new(RefCell::new(GraphwarBackend::new(Rc::clone(&player_config))));
         let level_manager = GraphwarLevelManager::new();
-        let texture_loader = Rc::new(RefCell::new(GodotTextureLoader::new()));
+        let texture_loader = Rc::new(RefCell::new(GraphwarTextureLoader::new()));
 
         #[cfg(not(feature = "player-build"))]
         node_class::reset_diagnostics_for_base(&base);

@@ -32,7 +32,7 @@ fn three_tables_have_the_rodata_counts() {
     assert_eq!(UI_ICONS.len(), 28);
 
     // 三个 getter 各自查自己的表。
-    let t = GraphwarTextureLoader::new();
+    let t = GraphwarTextureLoader::paths();
     assert_eq!(t.skin.len(), SKINS.len());
     assert_eq!(t.face.len(), FACES.len());
     assert_eq!(t.hat.len(), HATS.len());
@@ -49,7 +49,7 @@ fn name_maps_to_path() {
     assert_eq!(path_of(TextureKind::Face, "no_face"), "res://faces/no_face.svg");
     assert_eq!(path_of(TextureKind::Hat, "crown"), "res://hats/crown.svg");
 
-    let t = GraphwarTextureLoader::new();
+    let t = GraphwarTextureLoader::paths();
     // 靶子的皮肤就叫 target（`docs/123` §2.1 的 SkinGraphics="target"）。
     assert_eq!(t.get_skin_texture("target").unwrap(), "res://skins/target.svg");
     assert_eq!(t.get_hat_texture("no_hat").unwrap(), "res://hats/no_hat.svg");
@@ -70,7 +70,7 @@ fn no_hat_has_two_paths_in_the_binary() {
 
 #[test]
 fn miss_returns_none_no_fallback() {
-    let t = GraphwarTextureLoader::new();
+    let t = GraphwarTextureLoader::paths();
     // 未命中直接 None（`0x40c068` 写 0），兜底在调用方（entity_drawer）。
     assert!(t.get_skin_texture("no_such_skin").is_none());
     assert!(t.get_face_texture("no_face").is_none() == false);

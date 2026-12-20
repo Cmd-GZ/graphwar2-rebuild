@@ -29,7 +29,7 @@ struct Frame {
 #[test]
 fn delayed_player_fields_match_the_original_setup_pass() {
     let mut client = LiveGameClient::from_replay(Vec::new(), None, Default::default());
-    let loader = GraphwarTextureLoader::new();
+    let loader = GraphwarTextureLoader::paths();
     let trace = include_str!("../fixtures/setup_rows_truth.jsonl");
     for (i, text) in trace.lines().enumerate() {
         let mut frame: Frame = serde_json::from_str(text).unwrap();

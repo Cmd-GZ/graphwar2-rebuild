@@ -190,6 +190,16 @@ def check_startup():
             assert exc.args == (play.startup[:play.startup.index(name)+1], line, col)
         else:
             raise AssertionError(name)
+    hashes = []
+
+    def live_key(uc, pc):
+        # Ignore the separate hash calls used to build fixture buckets.
+        if play.rq(play.loader+16) == 1:
+            key = uc.reg_read(SI)
+            hashes.append((pc, uc.reg_read(DI)-play.loader, key-play.screen-24, play.rd(key, 1)[0]))
+
+    play.trace(0x47e020, live_key)
+    play.trace(0x47ef40, live_key)
     choices = ([], [0], [1], [0, 1])
     for v in choices:
         for n in choices:
@@ -198,6 +208,7 @@ def check_startup():
                 view, names = state & 1, state >> 1
                 play.wr(play.screen+24+136, bytes((view, names)))
                 play.startup.clear()
+                hashes.clear()
                 play.wq(play.screen+16, MASK)
                 expected = []
                 for fn, node, key, base, keys in [
@@ -210,6 +221,12 @@ def check_startup():
                     assert play.rq(play.loader+16) == 0
                 play.wq(play.screen+16, 0)
                 assert play.startup == expected
+                wanted = []
+                if v:
+                    wanted.append((0x47e020, 0xf8, 0x88, view))
+                if n:
+                    wanted.append((0x47ef40, 0x128, 0x89, names))
+                assert hashes == wanted, (v, n, hashes, wanted)
     print('6 required nodes, 2 icon guards, 2 weak captures and 64 texture cases matched')
 
 

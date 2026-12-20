@@ -610,7 +610,7 @@ impl GraphwarRootNode {
         }
         let node = self.to_gd().upcast::<Node>();
         if let Some(mut button) = GraphwarNodes::get_node_by_name_rec::<Button>(node, MUTE_BUTTON_NODE) {
-            if let Some(tex) = self.texture_loader.borrow().get_mute_button_texture(muted) {
+            if let Some(tex) = self.texture_loader.borrow().get_mute_button_texture(&muted) {
                 button.set_button_icon(&tex);
             }
         }

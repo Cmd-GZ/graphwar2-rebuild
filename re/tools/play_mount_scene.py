@@ -7,7 +7,7 @@ import subprocess
 
 from godot_pair import AUDIO_CLEANUP, REPO_ROOT, pair, isolated_home
 from remote_output_scene import COMMON
-from replay_start_scene import trace_selection
+from replay_start_scene import debug_layout, trace_selection
 from play_screen_scene import recording
 
 SCENE = COMMON + r'''
@@ -85,7 +85,8 @@ func run():
 ''' + AUDIO_CLEANUP
 
 SITES = dict(mount=0x3dc7f0, view=0x3dc630, names=0x3dc470, subscribe=[0x514b40],
-             set_icon=0x3ec6f0, clear=0x8b2f10)
+             set_icon=0x3ec6f0, clear=0x8b2f10,
+             keys={"view": (0x47e020, 0x88), "names": (0x47ef40, 0x89)}, arg=1)
 
 JS = r'''
 const base = Process.getModuleByName(library).base;
@@ -110,6 +111,12 @@ for (const k of ["view","names"]) {
         onLeave() { applying = null; }
     });
 }
+// Observe the original inline hash lookup or the debug build's typed getter.
+for (const [name, [pc, field]] of Object.entries(at.keys)) watch(pc, {onEnter(args) {
+    if (applying !== this.threadId) return;
+    const key = args[at.arg];
+    send(["key", name, key.equals(panel.add(24+field)), key.readU8(), guard(loader)]);
+}});
 watch(at.set_icon,{onEnter(){
     if (applying === this.threadId) emit("icon");
 }});
@@ -130,12 +137,18 @@ def debug(library):
         assert len(hits) == 1, (text, hits[:2])
         return int(hits[0].split()[0], 16)
 
+    layout = debug_layout(library, {
+        "gw2_rebuild::graphwar_play_screen_control::GraphwarPlayScreenControl":
+            ("view_functions", "show_names"),
+    })
     at = dict(mount=find("GraphwarPlayScreenControl>::new"),
               view=find("GraphwarPlayScreenControl>::update_view_function_button_texture"),
               names=find("GraphwarPlayScreenControl>::update_names_button_texture"),
               subscribe=[int(s.split()[0], 16) for s in rows if "GraphwarBackend>::subscribe_to_event::" in s
                          and "GraphwarPlayScreenControl>" in s and " t <gw2_rebuild::graphwar_backend" in s],
-              clear=find("::RichTextLabel>::clear"),
+              keys={"view": (find("TextureHandle>>::get_view_function_texture"), layout["view_functions"]),
+                    "names": (find("TextureHandle>>::get_names_button_texture"), layout["show_names"])},
+              arg=2, clear=find("::RichTextLabel>::clear"),
               set_icon=find("::Button>::set_button_icon::<&godot_core::obj::gd::Gd<godot_core::gen::classes::texture_2d::re_export::Texture2D>>"))
     assert len(at["subscribe"]) == 2, at
     return at
@@ -177,9 +190,9 @@ def compare(ref, got, ui_only):
     if ui_only:
         return
     events = []
-    for weak in (2, 4, 4):
-        for name in ("view", "names"):
-            events.extend([[name, weak, -1, 0, 0], ["icon", weak, -1, 1, 0]])
+    for weak, view, names in ((2, 0, 1), (4, 1, 0), (4, 0, 1)):
+        for name, value in (("view", view), ("names", names)):
+            events.extend([[name, weak, -1, 0, 0], ["key", name, True, value, 1], ["icon", weak, -1, 1, 0]])
         if weak == 2:
             events.extend([["subscribe", 3, 0, 0, -1], ["subscribe", 4, 0, 0, -1]])
     assert trace == events, trace

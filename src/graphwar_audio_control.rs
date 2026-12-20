@@ -895,7 +895,7 @@ pub mod godot_host {
         fn mute_icon(&mut self, muted: bool) {
             // Keep the texture loader borrow alive until set_button_icon finishes.
             let loader = self.loader.borrow();
-            let icon = loader.get_mute_button_texture(muted);
+            let icon = loader.get_mute_button_texture(&muted);
             if let (Some(mut button), Some(icon)) = (
                 Option::<Gd<Button>>::from_ffi(self.mute_button.clone()),
                 icon,

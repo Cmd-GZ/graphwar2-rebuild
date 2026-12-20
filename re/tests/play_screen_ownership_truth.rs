@@ -322,7 +322,7 @@ impl RecordingEndGameHarness {
     fn from_backend(backend: &GraphwarBackend) -> Option<Self> {
         let data = extract_backend_endgame_data(backend)?;
         Some(Self {
-            loader: GraphwarTextureLoader::new(),
+            loader: GraphwarTextureLoader::paths(),
             nodes: Vec::new(),
             textures: Vec::new(),
             labels: BTreeMap::new(),
@@ -1744,7 +1744,7 @@ fn end_game_popup_preserves_non_ascending_host_candidate_order_without_sorting()
     // 1. Fixed non-ascending winning-player sequence: controller must preserve caller's exact
     //    input order while skipping non-winning-team and unteamed players.
     let mut host = RecordingEndGameHarness {
-        loader: GraphwarTextureLoader::new(),
+        loader: GraphwarTextureLoader::paths(),
         nodes: Vec::new(),
         textures: Vec::new(),
         labels: BTreeMap::new(),

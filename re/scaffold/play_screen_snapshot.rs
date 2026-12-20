@@ -5,7 +5,7 @@ impl GraphwarPlayScreenControl {
     pub fn snapshot_for_backend(&self, backend: &GraphwarBackend) -> PlayScreenFrameSnapshot {
         snapshot_from_backend(
             backend,
-            self.view_functions,
+            self.view_functions(),
             self.view_functions_toggle_dirty,
             self.function_event_dirty,
             self.last_game_state,
@@ -18,7 +18,7 @@ impl GraphwarPlayScreenControl {
         let mut state = PlayScreenState {
             weak_self: Weak::new(),
             refresh_tick: self.refresh_tick,
-            view_functions: self.view_functions,
+            view_functions: self.view_functions(),
             show_names: self.show_names,
             view_functions_toggle_dirty: self.view_functions_toggle_dirty,
             function_event_dirty: self.function_event_dirty,
@@ -32,7 +32,11 @@ impl GraphwarPlayScreenControl {
             state.process(&mut adapter)
         };
         self.refresh_tick = state.refresh_tick;
-        self.view_functions = state.view_functions;
+        self.view_functions = if state.view_functions {
+            ViewFunctionMode::All
+        } else {
+            ViewFunctionMode::Recent
+        };
         self.show_names = state.show_names;
         self.view_functions_toggle_dirty = state.view_functions_toggle_dirty;
         self.function_event_dirty = state.function_event_dirty;
@@ -43,10 +47,7 @@ impl GraphwarPlayScreenControl {
     fn current_play_pause_icon(&self) -> Option<PlayPauseIcon> {
         let (pause_tex, play_tex) = {
             let loader = self.texture_loader.borrow();
-            (
-                loader.get_play_pause_texture(false),
-                loader.get_play_pause_texture(true),
-            )
+            (loader.get_pause_option_texture(), loader.get_play_option_texture())
         };
         let cur_id = self.play_pause_button.get_button_icon()?.instance_id();
         if play_tex

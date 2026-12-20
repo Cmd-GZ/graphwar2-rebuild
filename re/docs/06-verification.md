@@ -5585,3 +5585,28 @@ done
 cargo build --frozen --release -p gw2-rebuild --lib --no-default-features --features player-build
 "$P" re/tools/dual_end_pilot.py --check --strict-rebuilt-sha --rebuilt-so "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
 ```
+
+## 191. 纹理构造函数与按钮查表参数
+
+〔观测〕[§97](#97-房间模板和贴图加载器)的构造顺序在 Linux `0x4c9190`、Android `0x40c2f4`、Windows `0x1801791e0` 和四版 macOS 两架构复测一致。Windows 18 个具名入口包括构造函数和 17 个取图方法，复测中 295 次查询覆盖有图、无图与聊天键缺失时的异常。Mac 的表键分别含 `ViewFunctionMode`、`bool`。原版工件未给出所有源码中的类型别名或局部变量名。
+
+| 按钮 | Linux 2.0.60 取键地址和散列入口 | Windows 2.0.60 取键地址和散列入口 | 键所在位置 |
+|---|---|---|---|
+| 函数列表 | `0x3dc66c`、`0x47e020` | `0x180194f6a`、`0x180065f30` | 面板加 `0x88` |
+| 士兵姓名 | `0x3dc4ac`、`0x47ef40` | `0x180194d9a`、`0x180066ca0` | 面板加 `0x89` |
+
+〔观测〕[Linux 原版隔离执行](../tools/play_subscription_oracle.py)检查 4 种键组合乘两张表各 4 种占用情况。空表跳过散列，非空表用控件字段的地址查表。实机场景中，每种层级有 3 轮查询，键对依次为 `(0,1)`、`(1,0)`、`(0,1)`。原版在散列入口读引用，开发库与带符号的玩家库在对应类型的取图函数读引用，字段偏移由各自的 DWARF 给出。
+
+〔观测〕`b3be98fd` 在正常层级的六个键值均正确，却全部来自临时变量。此前同名 `GraphwarTextureLoader::new` 构造的是离线路径表，运行时另有 `GodotTextureLoader` 包装类型。修订后同名构造入口用于真实纹理，离线取路径用 `GraphwarTextureLoader::paths()`。`GodotTextureLoader` 只保留为特化的类型别名。按钮直接按面板枚举字段、布尔字段的引用查表。两种层级每组 20 处记录分别对上，原有 14 处之外新增 6 个查表参数。发行版的 12 张表与 6 个直接槽位仍占 672 字节。〔推断〕函数显示状态的字段类型采用与表键一致的两值枚举。直接地址与散列类型支持这一判断，单看大小不能恢复原始声明。
+
+〔观测〕复算还发现 `function_coverage.py` 只去了一层泛型，曾把 `GraphwarTextureLoader<Gd<Texture2D>, TextureHandle>` 的方法归到最后一个类型实参。对修订后的 `src/`、`re/scaffold/`、`re/tests/` 和 `re/examples/` 逐文件比较两版扫描器，只有 `new` 和 `field_layout` 的归属变化。原版分母和计数不变。新增反例要求嵌套泛型及带返回值的泛型约束均不能冒充外层类型，保留同一组中多个归属的人工复核。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/play_subscription_oracle.py --check
+"$P" re/tools/play_mount_scene.py --check
+"$P" re/tools/play_mount_scene.py --check --ui-only --client .gw2-build/client
+"$P" re/tools/test_denom_owners.py
+"$P" re/tools/global_triage.py --denom-outside --check-ledger
+cargo test --offline --features gdext-bindings --test graphwar_texture_loader --test play_screen_ownership_truth
+```

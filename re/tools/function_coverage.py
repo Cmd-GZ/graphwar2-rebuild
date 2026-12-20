@@ -435,11 +435,18 @@ def brace_match(text, open_pos):
     return len(text) - 1
 
 
+def _impl_head(header):
+    """Remove nested type arguments before identifying the owner and trait."""
+    head = re.split(r"\bwhere\b|\{", header, maxsplit=1)[0].replace("->", " ")
+    while True:
+        head, count = re.subn(r"<[^<>]*>", "", head)
+        if not count:
+            return head
+
+
 def _last_ident(header):
     """从 impl 头里取被实现的类型名：`impl<T> Foo<T> for Bar` -> Bar；`impl Foo` -> Foo。"""
-    h = re.sub(r"\{.*", "", header, flags=re.S)
-    h = re.sub(r"<[^<>]*>", "", h)
-    h = re.sub(r"\bwhere\b.*", "", h, flags=re.S)
+    h = _impl_head(header)
     ids = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", h)
     # 去掉 impl / for / trait 路径前缀等关键字；取最后一个标识符作为类型名
     idents = [x for x in ids if x not in ("impl", "for", "where", "unsafe", "const", "dyn", "mut")]
@@ -449,9 +456,7 @@ def _last_ident(header):
 
 def _impl_trait(header):
     """Return the trait's final identifier, leaving inherent impls unqualified."""
-    head = re.split(r"\bwhere\b", header, maxsplit=1)[0]
-    while re.search(r"<[^<>]*>", head):
-        head = re.sub(r"<[^<>]*>", "", head)
+    head = _impl_head(header)
     trait = re.search(r"(\w+)\s+for\b", head)
     return trait[1] if trait else ""
 

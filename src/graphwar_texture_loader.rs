@@ -2,6 +2,9 @@
 
 use std::collections::HashMap;
 
+#[cfg(feature = "gdext-bindings")]
+use godot::{classes::Texture2D, prelude::Gd};
+
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_play_screen_control::ViewFunctionMode;
 use crate::graphwar_turn_manager::TurnMode;
@@ -139,9 +142,16 @@ pub struct GraphwarTextureLoader<T = String, S = Option<T>> {
     pub empty_set: S,
 }
 
-impl GraphwarTextureLoader {
-    /// Constructs an offline loader storing the requested resource paths directly.
+#[cfg(feature = "gdext-bindings")]
+impl GraphwarTextureLoader<Gd<Texture2D>, godot_loader::TextureHandle> {
     pub fn new() -> Self {
+        Self::load_with_slot(|path| load_texture_resource(DEFAULT_ASSETS_ROOT, path))
+    }
+}
+
+impl GraphwarTextureLoader {
+    /// Record the requested paths instead of loading textures.
+    pub fn paths() -> Self {
         Self::load_with(|path| Some(path.to_owned()))
     }
 }
@@ -467,10 +477,7 @@ mod godot_loader {
     use godot::meta::GodotType;
     use godot::prelude::*;
 
-    use super::{
-        AxisMode, ChatTextures, FunctionMode, GraphwarTextureLoader, TextureSlot, TimeMode,
-        TurnMode, ViewFunctionMode, RANKS,
-    };
+    use super::{GraphwarTextureLoader, TextureSlot};
 
     type RawTexture = <Option<Gd<Texture2D>> as GodotType>::Ffi;
 
@@ -533,21 +540,17 @@ mod godot_loader {
         None
     }
 
-    /// Godot runtime texture loader holding cloned `Gd<Texture2D>` references.
-    #[repr(transparent)]
-    #[derive(Debug, Default)]
-    pub struct GodotTextureLoader(GraphwarTextureLoader<Gd<Texture2D>, TextureHandle>);
+    pub type GodotTextureLoader = GraphwarTextureLoader<Gd<Texture2D>, TextureHandle>;
 
     #[cfg(target_pointer_width = "64")]
     const _: () = {
         use std::mem::{offset_of, size_of};
-        type Inner = GraphwarTextureLoader<Gd<Texture2D>, TextureHandle>;
         let handle = size_of::<Gd<Texture2D>>();
         assert!(size_of::<TextureHandle>() == handle);
         assert!(size_of::<GodotTextureLoader>() == 576 + 6 * handle);
-        assert!(offset_of!(Inner, chat) == 528);
-        assert!(offset_of!(Inner, play) == 576);
-        assert!(offset_of!(Inner, empty_set) == 576 + 5 * handle);
+        assert!(offset_of!(GodotTextureLoader, chat) == 528);
+        assert!(offset_of!(GodotTextureLoader, play) == 576);
+        assert!(offset_of!(GodotTextureLoader, empty_set) == 576 + 5 * handle);
         if !cfg!(debug_assertions) {
             assert!(handle == 16);
             assert!(size_of::<GodotTextureLoader>() == 672);
@@ -555,117 +558,33 @@ mod godot_loader {
         }
     };
 
-    impl std::ops::Deref for GodotTextureLoader {
-        type Target = GraphwarTextureLoader<Gd<Texture2D>, TextureHandle>;
-
-        fn deref(&self) -> &Self::Target {
-            &self.0
-        }
-    }
-
-    impl GodotTextureLoader {
+    impl GraphwarTextureLoader<Gd<Texture2D>, TextureHandle> {
         /// Returns `(field_name, byte_offset, byte_size)` for all 18 loader fields.
         pub const fn field_layout() -> [(&'static str, usize, usize); 18] {
             use std::collections::HashMap;
             use std::mem::{offset_of, size_of};
-            type Inner = GraphwarTextureLoader<Gd<Texture2D>, TextureHandle>;
             let map_sz = size_of::<HashMap<u32, Gd<Texture2D>>>();
             let slot_sz = size_of::<TextureHandle>();
             [
-                ("axis", offset_of!(Inner, axis), map_sz),
-                ("function", offset_of!(Inner, function), map_sz),
-                ("turns", offset_of!(Inner, turns), map_sz),
-                ("time", offset_of!(Inner, time), map_sz),
-                ("view", offset_of!(Inner, view), map_sz),
-                ("names", offset_of!(Inner, names), map_sz),
-                ("mute", offset_of!(Inner, mute), map_sz),
-                ("skin", offset_of!(Inner, skin), map_sz),
-                ("face", offset_of!(Inner, face), map_sz),
-                ("hat", offset_of!(Inner, hat), map_sz),
-                ("ranks", offset_of!(Inner, ranks), map_sz),
-                ("chat", offset_of!(Inner, chat), map_sz),
-                ("play", offset_of!(Inner, play), slot_sz),
-                ("pause", offset_of!(Inner, pause), slot_sz),
-                ("lock", offset_of!(Inner, lock), slot_sz),
-                ("unlock", offset_of!(Inner, unlock), slot_sz),
-                ("empty", offset_of!(Inner, empty), slot_sz),
-                ("empty_set", offset_of!(Inner, empty_set), slot_sz),
+                ("axis", offset_of!(Self, axis), map_sz),
+                ("function", offset_of!(Self, function), map_sz),
+                ("turns", offset_of!(Self, turns), map_sz),
+                ("time", offset_of!(Self, time), map_sz),
+                ("view", offset_of!(Self, view), map_sz),
+                ("names", offset_of!(Self, names), map_sz),
+                ("mute", offset_of!(Self, mute), map_sz),
+                ("skin", offset_of!(Self, skin), map_sz),
+                ("face", offset_of!(Self, face), map_sz),
+                ("hat", offset_of!(Self, hat), map_sz),
+                ("ranks", offset_of!(Self, ranks), map_sz),
+                ("chat", offset_of!(Self, chat), map_sz),
+                ("play", offset_of!(Self, play), slot_sz),
+                ("pause", offset_of!(Self, pause), slot_sz),
+                ("lock", offset_of!(Self, lock), slot_sz),
+                ("unlock", offset_of!(Self, unlock), slot_sz),
+                ("empty", offset_of!(Self, empty), slot_sz),
+                ("empty_set", offset_of!(Self, empty_set), slot_sz),
             ]
-        }
-        pub fn new_empty() -> Self {
-            Self::default()
-        }
-
-        pub fn new() -> Self {
-            Self::with_assets_root(DEFAULT_ASSETS_ROOT)
-        }
-
-        pub fn with_assets_root(assets_root: &str) -> Self {
-            Self(GraphwarTextureLoader::load_with_slot(|path| {
-                load_texture_resource(assets_root, path)
-            }))
-        }
-
-        pub fn get_rank_texture_by_name(&self, name: &str) -> Option<Gd<Texture2D>> {
-            self.get_rank_texture(RANKS.iter().position(|k| *k == name)? as u32)
-        }
-
-        pub fn get_ui_texture(&self, name: &str) -> Option<Gd<Texture2D>> {
-            self.0.ui_by_name(name)
-        }
-
-        pub fn get_mute_button_texture(&self, muted: bool) -> Option<Gd<Texture2D>> {
-            self.0.get_mute_button_texture(&muted)
-        }
-
-        pub fn get_names_button_texture(&self, show_names: bool) -> Option<Gd<Texture2D>> {
-            self.0.get_names_button_texture(&show_names)
-        }
-
-        pub fn get_view_functions_button_texture(&self, view_all: bool) -> Option<Gd<Texture2D>> {
-            let mode = if view_all {
-                ViewFunctionMode::All
-            } else {
-                ViewFunctionMode::Recent
-            };
-            self.0.get_view_function_texture(&mode)
-        }
-
-        pub fn get_play_pause_texture(&self, paused: bool) -> Option<Gd<Texture2D>> {
-            if paused {
-                self.get_play_option_texture()
-            } else {
-                self.get_pause_option_texture()
-            }
-        }
-
-        pub fn get_axis_mode_texture(&self, mode: u8) -> Option<Gd<Texture2D>> {
-            self.0.get_axis_mode_texture(AxisMode::ALL.get(mode as usize)?)
-        }
-
-        pub fn get_function_mode_texture(&self, mode: u8) -> Option<Gd<Texture2D>> {
-            self.0
-                .get_function_mode_texture(FunctionMode::ALL.get(mode as usize)?)
-        }
-
-        pub fn get_turn_mode_texture(&self, mode: u8) -> Option<Gd<Texture2D>> {
-            self.0.get_turn_mode_texture(TurnMode::ALL.get(mode as usize)?)
-        }
-
-        pub fn get_time_mode_texture(&self, mode: u8) -> Option<Gd<Texture2D>> {
-            self.0.get_time_mode_texture(TimeMode::ALL.get(mode as usize)?)
-        }
-
-        pub fn get_lock_button_texture(&self, locked: bool) -> Option<Gd<Texture2D>> {
-            self.get_lock_option_texture(locked)
-        }
-
-        pub fn get_chat_button_texture(&self, state: u8) -> Option<Gd<Texture2D>> {
-            let key = *ChatTextures::ALL.get(state as usize)?;
-            self.0
-                .chat
-                .contains_key(&key)
-                .then(|| self.0.get_chat_texture(key))
         }
     }
 }

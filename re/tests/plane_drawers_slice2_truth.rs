@@ -1192,7 +1192,7 @@ fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
     tick_handler.set_elapsed_time(std::time::Duration::ZERO);
     tick_handler.sync_to_now();
     tick_handler.set_tick(200);
-    let textures = GraphwarTextureLoader::new();
+    let textures = GraphwarTextureLoader::paths();
 
     // 玩家 1（本地人类，士兵 101）与 玩家 2（AI，士兵 201），玩家 3（远端，士兵 301 死亡中）
     soldiers.add_soldier(101, 1);

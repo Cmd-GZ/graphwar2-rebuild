@@ -1775,7 +1775,7 @@ pub struct GraphwarPlayScreenControl {
     show_names_button: Gd<Button>,
     play_pause_button: Gd<Button>,
     y_button: Gd<Button>,
-    view_functions: bool,
+    view_functions: ViewFunctionMode,
     show_names: bool,
     view_functions_toggle_dirty: bool,
     function_event_dirty: bool,
@@ -1858,7 +1858,7 @@ impl GraphwarPlayScreenControl {
                 y_button: GraphwarNodes::get_node_by_name::<Button>(root_node.clone(), "YButton")
                     .unwrap(),
                 root_node,
-                view_functions: false,
+                view_functions: ViewFunctionMode::Recent,
                 show_names: true,
                 view_functions_toggle_dirty: false,
                 function_event_dirty: false,
@@ -2084,7 +2084,7 @@ impl GraphwarPlayScreenControl {
                 self.last_game_state = state;
                 self.view_functions_toggle_dirty = false;
                 self.function_event_dirty = false;
-                if self.view_functions {
+                if self.view_functions == ViewFunctionMode::All {
                     let functions = client.get_module::<GraphwarFunctionManager>();
                     let history = client.get_module::<FunctionHistoryRecorder>();
                     let turns = client.get_module::<GraphwarTurnManager>();
@@ -2146,7 +2146,10 @@ impl GraphwarPlayScreenControl {
     fn sync_play_pause_icon(&mut self, icon: PlayPauseIcon) {
         let target = {
             let loader = self.texture_loader.borrow();
-            loader.get_play_pause_texture(matches!(icon, PlayPauseIcon::Play))
+            match icon {
+                PlayPauseIcon::Play => loader.get_play_option_texture(),
+                PlayPauseIcon::Pause => loader.get_pause_option_texture(),
+            }
         };
         if let Some(tex) = target {
             if self.play_pause_button.get_button_icon() != Some(tex.clone()) {
@@ -2265,14 +2268,14 @@ impl GraphwarPlayScreenControl {
 
     fn update_view_function_button_texture(&mut self) {
         let loader = self.texture_loader.borrow();
-        if let Some(tex) = loader.get_view_functions_button_texture(self.view_functions) {
+        if let Some(tex) = loader.get_view_function_texture(&self.view_functions) {
             self.view_function_button.set_button_icon(&tex);
         }
     }
 
     fn update_names_button_texture(&mut self) {
         let loader = self.texture_loader.borrow();
-        if let Some(tex) = loader.get_names_button_texture(self.show_names) {
+        if let Some(tex) = loader.get_names_button_texture(&self.show_names) {
             self.show_names_button.set_button_icon(&tex);
         }
     }
@@ -2337,7 +2340,7 @@ impl GraphwarPlayScreenControl {
             (
                 "view_functions",
                 offset_of!(Self, view_functions),
-                size_of::<bool>(),
+                size_of::<ViewFunctionMode>(),
             ),
             (
                 "show_names",
@@ -2371,10 +2374,13 @@ impl GraphwarPlayScreenControl {
 
     /// Flips `view_functions`, marks the overlay dirty, and updates the `ViewFunctionButton` icon.
     pub fn toggle_view_functions(&mut self) -> bool {
-        self.view_functions = !self.view_functions;
+        self.view_functions = match self.view_functions {
+            ViewFunctionMode::Recent => ViewFunctionMode::All,
+            ViewFunctionMode::All => ViewFunctionMode::Recent,
+        };
         self.update_view_function_button_texture();
         self.view_functions_toggle_dirty = true;
-        self.view_functions
+        self.view_functions()
     }
 
     /// Returns whether soldier name labels are currently enabled.
@@ -2384,7 +2390,7 @@ impl GraphwarPlayScreenControl {
 
     /// Returns whether the function history overlay is currently enabled.
     pub fn view_functions(&self) -> bool {
-        self.view_functions
+        self.view_functions == ViewFunctionMode::All
     }
 
     /// Marks `ViewFunctionsLabel` dirty upon receiving a function info or fire event.

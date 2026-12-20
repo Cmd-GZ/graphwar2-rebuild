@@ -183,7 +183,7 @@ fn layers_hide_at_death_and_reappear_at_revival_like_linux_process() {
     let colors = scene.module::<GraphwarColorManager>();
     let soldiers = scene.module::<SoldierTable>();
     let clock = scene.module::<GraphwarTickHandler>();
-    let textures = GraphwarTextureLoader::new();
+    let textures = GraphwarTextureLoader::paths();
     let mut gfx = GraphwarGraphicsManager::default();
     let mut names = GraphwarNameManager::default();
     // The ELF's four child getters are supplied handles. Match that boundary
@@ -331,7 +331,7 @@ fn name_lookup_style_cache_and_retain_match_linux_getter() {
     let names = scene.module::<GraphwarNameManager>();
     let clock = scene.module::<GraphwarTickHandler>();
     let gfx = scene.module::<GraphwarGraphicsManager>();
-    let textures = GraphwarTextureLoader::new();
+    let textures = GraphwarTextureLoader::paths();
     for line in include_str!("../../fixtures/entity_label_truth.jsonl").lines() {
         let row: Value = serde_json::from_str(line).unwrap();
         scene.step(row["process"].as_f64().unwrap_or(0.), &row["events"]);
@@ -400,7 +400,7 @@ fn original_sprite_cache_and_four_retain_passes() {
     let colors = scene.module::<GraphwarColorManager>();
     let soldiers = scene.module::<SoldierTable>();
     let clock = scene.module::<GraphwarTickHandler>();
-    let textures = GraphwarTextureLoader::new();
+    let textures = GraphwarTextureLoader::paths();
     let mut nodes = std::collections::HashMap::new();
     for line in include_str!("../../fixtures/entity_sprite_truth.jsonl").lines() {
         let row: Value = serde_json::from_str(line).unwrap();

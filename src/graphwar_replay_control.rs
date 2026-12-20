@@ -596,21 +596,21 @@ pub mod godot_host {
         fn set_axis_mode_icon(&mut self, row: &Self::Node, mode: AxisMode) {
             let tex = self
                 .texture_loader
-                .and_then(|l| l.borrow().get_axis_mode_texture(mode as u8));
+                .and_then(|l| l.borrow().get_axis_mode_texture(&mode));
             mode_icon(&mut child(row, MODE_BUTTONS[0]), tex);
         }
 
         fn set_function_mode_icon(&mut self, row: &Self::Node, mode: FunctionMode) {
             let tex = self
                 .texture_loader
-                .and_then(|l| l.borrow().get_function_mode_texture(mode as u8));
+                .and_then(|l| l.borrow().get_function_mode_texture(&mode));
             mode_icon(&mut child(row, MODE_BUTTONS[1]), tex);
         }
 
         fn set_turn_mode_icon(&mut self, row: &Self::Node, mode: TurnMode) {
             let tex = self
                 .texture_loader
-                .and_then(|l| l.borrow().get_turn_mode_texture(mode as u8));
+                .and_then(|l| l.borrow().get_turn_mode_texture(&mode));
             mode_icon(&mut child(row, MODE_BUTTONS[2]), tex);
         }
 
@@ -625,7 +625,7 @@ pub mod godot_host {
         fn set_time_mode_icon(&mut self, button: &mut Self::Button, mode: TimeMode) {
             let tex = self
                 .texture_loader
-                .and_then(|l| l.borrow().get_time_mode_texture(mode as u8));
+                .and_then(|l| l.borrow().get_time_mode_texture(&mode));
             mode_icon(button, tex);
         }
 

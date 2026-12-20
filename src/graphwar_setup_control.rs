@@ -3068,11 +3068,15 @@ pub mod godot_host {
                 return Some(tex);
             }
         } else if let Some(key) = normalized.strip_prefix("ranks/") {
-            if let Some(tex) = loader.get_rank_texture_by_name(key) {
+            if let Some(tex) = crate::graphwar_texture_loader::RANKS
+                .iter()
+                .position(|&name| name == key)
+                .and_then(|rank| loader.get_rank_texture(rank as u32))
+            {
                 return Some(tex);
             }
         } else if !normalized.contains('/') {
-            if let Some(tex) = loader.get_ui_texture(&normalized) {
+            if let Some(tex) = loader.ui_by_name(&normalized) {
                 return Some(tex);
             }
         }

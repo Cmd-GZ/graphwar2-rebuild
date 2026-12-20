@@ -851,23 +851,30 @@ fn gdext_foundation_api_signatures_compile_cleanly() {
     let _b2: fn(&mut GraphwarButton, Box<dyn FnMut(&str)>) = GraphwarButton::add_pressed_callback;
 
     // GodotTextureLoader 空实例与全部 getter 签名检查
-    let empty = GodotTextureLoader::new_empty();
+    use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+    use gw2_rebuild::graphwar_play_screen_control::ViewFunctionMode;
+    use gw2_rebuild::graphwar_turn_manager::TurnMode;
+
+    use gw2_rebuild::graphwar_texture_loader::GraphwarTextureLoader;
+    let _construct: fn() -> GodotTextureLoader = GraphwarTextureLoader::new;
+    let empty = GodotTextureLoader::default();
     assert_eq!(empty.loaded_count(), 0);
     assert!(empty.get_skin_texture("yellow").is_none());
     assert!(empty.get_face_texture("regular_eyes").is_none());
     assert!(empty.get_hat_texture("crown").is_none());
     assert!(empty.get_rank_texture(0).is_none());
-    assert!(empty.get_mute_button_texture(true).is_none());
+    assert!(empty.get_mute_button_texture(&true).is_none());
     assert!(empty.get_empty_set_texture().is_none());
-    assert!(empty.get_names_button_texture(true).is_none());
-    assert!(empty.get_view_functions_button_texture(false).is_none());
-    assert!(empty.get_play_pause_texture(true).is_none());
-    assert!(empty.get_axis_mode_texture(3).is_none());
-    assert!(empty.get_function_mode_texture(0).is_none());
-    assert!(empty.get_turn_mode_texture(0).is_none());
-    assert!(empty.get_time_mode_texture(1).is_none());
-    assert!(empty.get_lock_button_texture(false).is_none());
-    assert!(empty.get_chat_button_texture(0).is_none());
+    assert!(empty.get_names_button_texture(&true).is_none());
+    assert!(empty.get_view_function_texture(&ViewFunctionMode::Recent).is_none());
+    assert!(empty.get_play_option_texture().is_none());
+    assert!(empty.get_pause_option_texture().is_none());
+    assert!(empty.get_axis_mode_texture(&AxisMode::EveryUnit).is_none());
+    assert!(empty.get_function_mode_texture(&FunctionMode::NormalFunction).is_none());
+    assert!(empty.get_turn_mode_texture(&TurnMode::ALL[0]).is_none());
+    assert!(empty.get_time_mode_texture(&TimeMode::Timer1m).is_none());
+    assert!(empty.get_lock_option_texture(false).is_none());
+    assert!(empty.chat.is_empty());
 
     // GraphwarRootNode 暴露 texture_loader 与 process_button_pressed
     let _r1: fn(&GraphwarRootNode) -> std::rc::Rc<std::cell::RefCell<GodotTextureLoader>> =

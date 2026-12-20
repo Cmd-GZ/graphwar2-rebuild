@@ -762,10 +762,10 @@ impl GraphwarLanVBox {
                 ));
             let textures = textures.borrow();
             for (name, icon) in ROW_NODE_NAMES[3..].iter().zip([
-                textures.get_axis_mode_texture(info.axis_mode as u8),
-                textures.get_function_mode_texture(info.function_mode as u8),
-                textures.get_turn_mode_texture(info.turn_mode as u8),
-                textures.get_time_mode_texture(info.time_mode as u8),
+                textures.get_axis_mode_texture(&info.axis_mode),
+                textures.get_function_mode_texture(&info.function_mode),
+                textures.get_turn_mode_texture(&info.turn_mode),
+                textures.get_time_mode_texture(&info.time_mode),
             ]) {
                 let mut button =
                     Nodes::get_node_by_name_rec::<Button>(row.clone(), name.0).unwrap();
