@@ -1669,15 +1669,14 @@ pub mod live_runtime {
             (t1, t2)
         }
 
-        /// Query `(active_soldier, is_local_human, function_text)` matching `GraphwarFunctionInput::process`.
+        #[cfg(not(feature = "player-build"))]
         pub fn function_input_turn_info(&self) -> (Option<u32>, bool, String) {
-            let backend = self.backend.borrow();
-            let Some(client) = backend.client.as_ref() else { return (None, false, String::new()) };
-            let (active, local, _, _) = crate::graphwar_function_input::live_input_turn(client);
-            let text = active.and_then(|sid| {
-                client.get_module::<GraphwarFunctionManager>().borrow().get_function_text(sid)
-            }).unwrap_or_default();
-            (active, local, text)
+            self.backend
+                .borrow()
+                .client
+                .as_ref()
+                .map(crate::_scaffold::live_client_diagnostics::function_input_turn_info)
+                .unwrap_or_default()
         }
 
         /// Return `(player_id, soldier_id)` of the local human player currently on turn, if any.

@@ -128,13 +128,14 @@ for (const [name, off] of Object.entries(symbols)) {
 '''
 
 
-def debug_symbols(library):
+def debug_symbols(library, extra_types=None):
     """Read this development build's own member offsets and Rust symbols."""
     types = {
         "gw2_rebuild::graphwar_root_node::node_class::GraphwarRootNode":
             ("backend", "play_screen_control", "audio_control", "app_mode", "previous_game_state"),
         "gw2_rebuild::graphwar_backend::GraphwarBackend": ("client",),
     }
+    types.update(extra_types or {})
     attrs = {}
     cmd = ["gdb", "-nx", "--batch", "-iex", "set auto-load off", "-ex", "set language rust"]
     for t, fields in types.items():
@@ -196,15 +197,8 @@ def write_replay(home, states):
     return path
 
 
-def run(home, program, script, states, clicks, target):
-    toggle = states == ["ExecutingResults"] and clicks == 1
-    go = home / "go"
-    env = dict(isolated_home(home), GW2_GO=str(go), GW2_CLICKS=str(clicks))
-    env['GW2_TOGGLE'] = "yes" if toggle else "no"
-    env['GW2_REPLAY'] = str(write_replay(home, states))
-    cmd = [*program, "--headless", "--disable-crash-handler", "--script", script,
-           "--max-fps", "60", "--", "--broker-address=127.0.0.1:9", "--logger-port=0",
-           "--crash-report-address=127.0.0.1:9"]
+def trace_selection(home, cmd, env, go, source):
+    """Attach only to this run's child after its replay row has appeared."""
     rows = []
     with subprocess.Popen(cmd, cwd=home, env=env, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True) as proc:
@@ -215,18 +209,31 @@ def run(home, program, script, states, clicks, target):
                 time.sleep(0.03)
             if not go.with_suffix('.ok').exists():
                 raise RuntimeError(f"{home.name}: replay selection did not become ready")
-            if target:
+            if source:
                 session = frida.attach(proc.pid)
-                trace = session.create_script(trace_source(target))
+                trace = session.create_script(source)
                 trace.on('message', lambda msg, data: rows.append(msg))
                 trace.load()
             go.touch()
-            log = proc.communicate(timeout=10)[0]
+            log = proc.communicate(timeout=15)[0]
         finally:
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
-    if proc.returncode or "ERROR:" in log or "panicked at" in log or "OPEN " not in log:
+    return rows, log, proc.returncode
+
+
+def run(home, program, script, states, clicks, target):
+    toggle = states == ["ExecutingResults"] and clicks == 1
+    go = home / "go"
+    env = dict(isolated_home(home), GW2_GO=str(go), GW2_CLICKS=str(clicks))
+    env['GW2_TOGGLE'] = "yes" if toggle else "no"
+    env['GW2_REPLAY'] = str(write_replay(home, states))
+    cmd = [*program, "--headless", "--disable-crash-handler", "--script", script,
+           "--max-fps", "60", "--", "--broker-address=127.0.0.1:9", "--logger-port=0",
+           "--crash-report-address=127.0.0.1:9"]
+    rows, log, status = trace_selection(home, cmd, env, go, trace_source(target) if target else None)
+    if status or "ERROR:" in log or "panicked at" in log or "OPEN " not in log:
         raise RuntimeError(f"{home.name}: {log[-1850:]}")
     data, = [json.loads(line[5:]) for line in log.splitlines() if line.startswith("OPEN ")]
     assert all(m['type'] == 'send' for m in rows), rows[:3]

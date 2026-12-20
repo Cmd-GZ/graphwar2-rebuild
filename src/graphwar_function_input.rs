@@ -281,13 +281,18 @@ mod node_class {
     use godot::classes::{Button, ILineEdit, InputEvent, InputEventKey, Label, LineEdit};
     use godot::prelude::*;
 
-    use crate::graphwar_function_input::{self as finput};
+    use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
+    use crate::graphwar_function_input as finput;
     use crate::graphwar_function_manager::GraphwarFunctionManager;
+    use crate::graphwar_game_state_manager::{GraphwarGameState, GraphwarGameStateManager};
+    use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
     use crate::graphwar_mode_manager::{FunctionMode, GraphwarModeManager};
     use crate::graphwar_nodes::GraphwarNodes;
     use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
     use crate::graphwar_root_node::GraphwarRootNode;
+    use crate::graphwar_soldier_manager::GraphwarSoldierManager;
     use crate::graphwar_team_manager::GraphwarTeamManager;
+    use crate::graphwar_turn_manager::GraphwarTurnManager;
 
     /// Godot `LineEdit` subclass handling function entry, token editing, and turn state sync.
     #[repr(C)]
@@ -683,44 +688,48 @@ mod node_class {
                 return;
             };
             let root = root.bind();
-            let backend = &root.backend;
-            let (soldier, local, waiting, number, text) = {
-                let backend = backend.borrow();
-                let Some(client) = backend.client.as_ref() else {
-                    return;
-                };
-                let (soldier, local, waiting, number) = finput::live_input_turn(client);
-                let text = if !local || (waiting && self.last_turn_number != Some(number)) {
-                    soldier.map(|sid| {
-                        client
-                            .get_module::<GraphwarFunctionManager>()
-                            .borrow()
-                            .get_function_text(sid)
-                            .unwrap_or_default()
-                    })
-                } else {
-                    None
-                };
-                (soldier, local, waiting, number, text)
-            };
-            self.active_soldier = soldier;
-            let mut last = self.last_turn_number;
-            finput::process_turn(self, &mut last, number, waiting, local, text.as_deref());
-            self.last_turn_number = last;
-            if self.fx_button.is_none() {
+            let backend = root.backend.borrow();
+            let Some(client) = backend.client.as_ref() else {
                 return;
-            }
-            let mode = {
-                let backend = backend.borrow();
-                let Some(client) = backend.client.as_ref() else {
-                    return;
-                };
-                client
+            };
+            let turns = client.get_module::<GraphwarTurnManager>();
+            let turns = turns.borrow();
+            let soldiers = client.get_module::<GraphwarSoldierManager>();
+            let soldiers = soldiers.borrow();
+            let local = client.get_module::<GraphwarLocalPlayerManager>();
+            let bots = client.get_module::<GraphwarComputerPlayerManager>();
+            let state = client.get_module::<GraphwarGameStateManager>();
+            let turn = {
+                let state = state.borrow();
+                (state.game_state() == GraphwarGameState::WaitingForFunctions)
+                    .then_some(state.turn_count_u32())
+            };
+            let human = finput::select_input_soldier(
+                &mut self.active_soldier,
+                &turns,
+                &soldiers,
+                |owner| {
+                    let ours = local.borrow().is_local_player(owner);
+                    ours && !bots.borrow().is_computer_player(owner)
+                },
+            );
+            let functions = client.get_module::<GraphwarFunctionManager>();
+            let functions = functions.borrow();
+            let text = finput::turn_text(
+                &functions,
+                self.active_soldier,
+                human,
+                turn,
+                &mut self.last_turn_number,
+            );
+            finput::process_turn(self, human, text.as_deref());
+            if self.fx_button.is_some() {
+                let mode = client
                     .get_module::<GraphwarModeManager>()
                     .borrow()
-                    .function_mode
-            };
-            self.sync_fx_button(mode, &root);
+                    .function_mode;
+                self.sync_fx_button(mode, &root);
+            }
         }
 
         /// Intercepts dead-key carets and 43 composed circumflex/superscript characters,
@@ -961,85 +970,66 @@ fn insert_and_refresh(host: &mut dyn FunctionInputHost, text: &str) {
     host.call_deferred(REFRESH_METHOD);
 }
 
-/// Selects the active soldier for the input field: returns the first current-turn soldier
-/// owned by a local human player, or falls back to the last owned soldier for spectator view.
-fn select_input_soldier(
+/// Pick the first local human or, for spectators, the last soldier with an owner.
+pub(crate) fn select_input_soldier(
+    active: &mut Option<u32>,
     turns: &crate::graphwar_turn_manager::GraphwarTurnManager,
-    soldiers: &crate::graphwar_soldier_manager::SoldierTable,
-    local: &[u32],
-    is_bot: impl Fn(u32) -> bool,
-) -> (Option<u32>, bool) {
-    let mut active = None;
+    soldiers: &crate::graphwar_soldier_manager::GraphwarSoldierManager,
+    local_human: impl Fn(u32) -> bool,
+) -> bool {
+    *active = None;
     for sid in turns.get_current_turn_soldiers() {
         let Some(owner) = soldiers.get_soldier_owner(sid) else {
             continue;
         };
-        active = Some(sid);
-        if local.contains(&owner) && !is_bot(owner) {
-            return (active, true);
+        *active = Some(sid);
+        if local_human(owner) {
+            return true;
         }
     }
-    (active, false)
+    false
 }
 
-/// Queries the active input soldier, local human ownership flag, waiting state, and turn count.
-pub(crate) fn live_input_turn(
-    client: &crate::graphwar_game_client::GraphwarGameClient,
-) -> (Option<u32>, bool, bool, u32) {
-    let turns = client.get_module::<crate::graphwar_turn_manager::GraphwarTurnManager>();
-    let soldiers = client.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
-    let local =
-        client.get_module::<crate::graphwar_local_player_manager::GraphwarLocalPlayerManager>();
-    let bots =
-        client.get_module::<crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager>();
-    let state =
-        client.get_module::<crate::graphwar_game_state_manager::GraphwarGameStateManager>();
-    let state = state.borrow();
-    let waiting = state.game_state()
-        == crate::graphwar_game_state_manager::GraphwarGameState::WaitingForFunctions;
-    let (active, human) = select_input_soldier(
-        &turns.borrow(),
-        &soldiers.borrow(),
-        &local.borrow().player_ids,
-        |id| bots.borrow().is_computer_player(id),
-    );
-    (active, human, waiting, state.turn_count_u32())
-}
-
-/// Applies per-frame read-only synchronization or local new-turn editable/focus state.
-fn process_turn(
-    host: &mut dyn FunctionInputHost,
-    last_turn: &mut Option<u32>,
-    number: u32,
-    waiting: bool,
+/// Preserve ongoing edits. An owned soldier with no formula resets the text.
+fn turn_text(
+    functions: &crate::graphwar_function_manager::GraphwarFunctionManager,
+    active: Option<u32>,
     local: bool,
-    target: Option<&str>,
-) {
-    if !local {
-        if let Some(text) = target {
-            if host.get_text() != text {
-                host.set_text(text);
-                host.queue_redraw();
-            }
-            host.set_editable(false);
-            host.move_caret_end();
-            host.call_deferred(REFRESH_METHOD);
-            host.queue_redraw();
-        } else {
-            host.set_editable(false);
+    waiting_turn: Option<u32>,
+    last_turn: &mut Option<u32>,
+) -> Option<String> {
+    let sid = active?;
+    if local {
+        let number = waiting_turn?;
+        if *last_turn == Some(number) {
+            return None;
         }
-    } else if waiting && *last_turn != Some(number) {
         *last_turn = Some(number);
-        if let Some(text) = target {
-            if host.get_text() != text {
-                host.set_text(text);
-                host.queue_redraw();
-            }
+    }
+    Some(functions.get_function_text(sid).unwrap_or_default())
+}
+
+fn process_turn(host: &mut dyn FunctionInputHost, local: bool, target: Option<&str>) {
+    let Some(text) = target else {
+        if !local {
+            host.set_editable(false);
         }
-        host.set_editable(false);
+        return;
+    };
+    if host.get_text() != text {
+        host.set_text(text);
+        host.queue_redraw();
+    }
+    host.set_editable(false);
+    if local {
         host.set_editable(true);
         host.grab_focus();
-        host.call_deferred(REFRESH_METHOD);
+    } else {
+        host.move_caret_end();
+    }
+    host.call_deferred(REFRESH_METHOD);
+    if !local {
+        host.queue_redraw();
     }
 }
 
@@ -1142,22 +1132,18 @@ impl FunctionInputCore {
         ctx: &FunctionInputProcessContext<'_>,
         host: &mut dyn FunctionInputHost,
     ) {
-        let (active_soldier, is_local_human) = select_input_soldier(
-            ctx.turns,
-            ctx.soldiers,
-            ctx.local_players,
-            |id| ctx.ai_players.contains(&id),
-        );
-        let target =
-            active_soldier.map(|sid| ctx.functions.get_function_text(sid).unwrap_or_default());
-        process_turn(
-            host,
+        let mut active = None;
+        let local = select_input_soldier(&mut active, ctx.turns, ctx.soldiers, |id| {
+            ctx.local_players.contains(&id) && !ctx.ai_players.contains(&id)
+        });
+        let text = turn_text(
+            ctx.functions,
+            active,
+            local,
+            (ctx.game_state == 2).then_some(ctx.turn_number),
             &mut self.last_turn_number,
-            ctx.turn_number,
-            ctx.game_state == 2,
-            is_local_human,
-            target.as_deref(),
         );
+        process_turn(host, local, text.as_deref());
         let mode = ctx.modes.function_mode;
         if self.last_function_mode != Some(mode) {
             host.set_fx_button_icon_mode(mode);

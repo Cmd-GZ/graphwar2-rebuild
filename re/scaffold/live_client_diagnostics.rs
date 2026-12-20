@@ -83,3 +83,34 @@ pub(crate) fn reset_for_replay_rewind(key: usize) {
 pub(crate) fn entry_count() -> usize {
     LIVE_CLIENT_DIAG.with(|map| map.borrow().len())
 }
+
+/// Sample the active input without touching a Godot node.
+pub(crate) fn function_input_turn_info(
+    client: &crate::graphwar_game_client::GraphwarGameClient,
+) -> (Option<u32>, bool, String) {
+    use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
+    use crate::graphwar_function_input::select_input_soldier;
+    use crate::graphwar_function_manager::GraphwarFunctionManager;
+    use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
+    use crate::graphwar_soldier_manager::GraphwarSoldierManager;
+    use crate::graphwar_turn_manager::GraphwarTurnManager;
+
+    let turns = client.get_module::<GraphwarTurnManager>();
+    let soldiers = client.get_module::<GraphwarSoldierManager>();
+    let local = client.get_module::<GraphwarLocalPlayerManager>();
+    let bots = client.get_module::<GraphwarComputerPlayerManager>();
+    let mut active = None;
+    let human = select_input_soldier(&mut active, &turns.borrow(), &soldiers.borrow(), |owner| {
+        let ours = local.borrow().is_local_player(owner);
+        ours && !bots.borrow().is_computer_player(owner)
+    });
+    let text = active
+        .and_then(|sid| {
+            client
+                .get_module::<GraphwarFunctionManager>()
+                .borrow()
+                .get_function_text(sid)
+        })
+        .unwrap_or_default();
+    (active, human, text)
+}

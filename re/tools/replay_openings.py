@@ -60,12 +60,12 @@ def corpus(snapshot):
     return names
 
 
-def field_choices(path):
+def turn_texts(path):
     """Function texts from active soldiers at the first processed checkpoint."""
     with gzip.open(path, "rt", encoding="utf-8") as stream:
         rows = [json.loads(line) for line in stream if line.strip()]
     if not rows:
-        return []
+        return {}
     stop = rows[-1]["tick"]
     for row in rows:
         event = row["event"]
@@ -99,8 +99,12 @@ def field_choices(path):
             soldiers.discard(entity)
             functions.pop(entity, None)
     eligible = turns.values() if simultaneous else [turns.get(current)]
-    texts = {functions.get(sid, "") for sid in eligible if sid in soldiers}
-    return sorted(hashlib.sha256(s.encode()).hexdigest() for s in texts or {""})
+    return {sid: hashlib.sha256(functions.get(sid, "").encode()).hexdigest()
+            for sid in eligible if sid in soldiers}
+
+
+def field_choices(path):
+    return sorted(set(turn_texts(path).values()) or {hashlib.sha256(b"").hexdigest()})
 
 
 def measure(work, program, side, path, choices):

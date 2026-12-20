@@ -1207,7 +1207,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ### 62.3 只读函数框
 
-〔观测〕回放旁观时 `GraphwarFunctionInput` 设 `editable=false`。同时行动时，输入框显示的函数可随本回合士兵的遍历次序变化。单一候选的录制可直接逐字核对，多候选需要单独检查归属。
+〔观测〕回放旁观时 `GraphwarFunctionInput` 设 `editable=false`。同时行动时，输入框显示的函数可随本回合士兵的遍历次序变化。找不到士兵归属时保留旧文本。已选中士兵但缺函数时清空。顺序与归属的逐帧对照见[输入框选择和写入时机](06-verification.md#170-输入框选择士兵和写入回合号的时机)。
 
 ## 63. 回放列表（S2）行结构按原版重做：五段
 
