@@ -500,13 +500,10 @@ pub fn process_game_state_transition<H: GameStateTransitionHost + ?Sized>(
                         host.on_show_screen(Screen::Campaign);
                     }
                 }
-                AppMode::Multiplayer => {
+                AppMode::Replay => host.on_show_screen(Screen::PlayScreen),
+                AppMode::MainMenu | AppMode::Multiplayer | AppMode::PlayerSettings => {
                     host.on_show_screen(Screen::GameSetup);
                 }
-                AppMode::Replay => {
-                    host.on_show_screen(Screen::PlayScreen);
-                }
-                AppMode::MainMenu | AppMode::PlayerSettings => {}
             }
             host.on_plane_clear_state();
         }
@@ -1344,7 +1341,6 @@ enum RootRuntimeOp {
     ConnectLocalServer,
     SetupLevel(String),
     ConnectRemote(std::net::SocketAddr),
-    StopSession,
     ReplayNextCheckpoint,
     ReplayPrevCheckpoint,
     ReplayFirstCheckpoint,
@@ -1358,8 +1354,6 @@ enum RootRuntimeOp {
     PlayScreenClearState,
     PlaneQueueRedraw,
     PlaneUpdateEntities,
-    SetHiddenMuted(bool),
-    SaveGame,
 }
 
 /// Drains queued client events directly on `GraphwarGameClient`, cancelling pending bot workers
@@ -1494,79 +1488,62 @@ impl BackendProcessHost for LiveRootBackendHost {
     }
 }
 
-/// Buffers state-transition side effects so multiple subsystems are not mutably borrowed simultaneously.
-#[derive(Default)]
-struct TransitionActions {
-    disconnect_reason: Option<String>,
-    show_screens: Vec<Screen>,
-    show_popups: Vec<Screen>,
-    save_game: bool,
-    stop_session: bool,
-    stop_lan_and_broker: bool,
-    plane_clear_state: bool,
-    update_endgame_popup: bool,
-    disconnected_label: Option<String>,
-}
-
-struct TransitionCollector<'a> {
-    actions: &'a mut TransitionActions,
-    backend: &'a RefCell<GraphwarBackend>,
-    campaign_control: Option<&'a RefCell<LiveCampaignControl>>,
-}
-
-impl GameStateTransitionHost for TransitionCollector<'_> {
+impl GameStateTransitionHost for GraphwarRootNode {
     fn on_show_screen(&mut self, screen: Screen) {
-        self.actions.show_screens.push(screen);
+        self.switch_to(screen.name());
     }
 
     fn on_show_pop_up(&mut self, popup: Screen) {
-        self.actions.show_popups.push(popup);
+        self.open_popup(popup.name());
     }
 
     fn on_check_save_level(&mut self, state: &RootControlState) {
-        GraphwarRootNode::check_save_level(
-            state, self.backend, self.campaign_control, &mut GodotCampaignFileAccess::new(),
+        Self::check_save_level(
+            state, &self.backend, self.campaign_control.as_deref(), &mut GodotCampaignFileAccess::new(),
         );
     }
 
     fn on_stop_client(&mut self) {
-        self.actions.stop_session = true;
+        Self::stop_live_client(&self.backend);
+        #[cfg(not(feature = "player-build"))]
+        {
+            self.diag_clear_session();
+            self.diag_clear_manual_audio_functions();
+        }
     }
 
     fn on_stop_server(&mut self) {
-        self.actions.stop_session = true;
+        self.backend.borrow_mut().stop_server();
     }
 
     fn on_stop_lan_broadcaster(&mut self) {
-        self.actions.stop_lan_and_broker = true;
+        self.backend.borrow_mut().stop_lan_broadcaster();
     }
 
     fn on_stop_server_broker_handler(&mut self) {
-        self.actions.stop_lan_and_broker = true;
-    }
-
-    fn on_drop_replay_player(&mut self) {
-        self.actions.stop_session = true;
+        let _ = self.backend.borrow_mut().stop_server_broker_handler();
     }
 
     fn on_plane_clear_state(&mut self) {
-        self.actions.plane_clear_state = true;
+        self.clear_plane_state();
     }
 
     fn on_update_end_game_pop_up(&mut self) {
-        self.actions.update_endgame_popup = true;
+        self.populate_live_endgame_popup();
     }
 
     fn on_save_game(&mut self) {
-        self.actions.save_game = true;
+        Self::save_live_game(&self.backend);
     }
 
     fn on_disconnect_reason(&self) -> Option<String> {
-        self.actions.disconnect_reason.clone()
+        let backend = self.backend.borrow();
+        let client = backend.client.as_ref()?;
+        client.get_module::<GraphwarGameStateManager>().borrow().disconnection_reason.clone()
     }
 
     fn on_set_disconnected_label(&mut self, text: &str) {
-        self.actions.disconnected_label = Some(text.to_owned());
+        self.set_disconnected_label_text(text);
     }
 }
 
@@ -1766,18 +1743,6 @@ struct LiveCommandBusHost<'a> {
     logger: &'a RefCell<GraphwarLogger>,
     actions: Vec<AppBridgeAction>,
     runtime_ops: Vec<RootRuntimeOp>,
-}
-
-impl LiveCommandBusHost<'_> {
-    fn push_stop_match_once(&mut self) {
-        // Coalesce paired `stop_client` and `stop_server` callbacks into a single session teardown.
-        if !matches!(self.runtime_ops.last(), Some(RootRuntimeOp::StopSession)) {
-            self.runtime_ops.push(RootRuntimeOp::StopSession);
-        }
-        if !matches!(self.actions.last(), Some(AppBridgeAction::StopMatch)) {
-            self.actions.push(AppBridgeAction::StopMatch);
-        }
-    }
 }
 
 #[cfg(feature = "video-codecs")]
@@ -2152,11 +2117,12 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_stop_client(&mut self) {
-        self.push_stop_match_once();
+        GraphwarRootNode::stop_live_client(self.backend);
+        self.actions.push(AppBridgeAction::StopMatch);
     }
 
     fn on_stop_server(&mut self) {
-        self.push_stop_match_once();
+        self.backend.borrow_mut().stop_server();
     }
 
     fn on_start_lan_broadcaster(&mut self) {
@@ -2278,11 +2244,13 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_set_hidden_muted(&mut self, hidden: bool) {
-        self.runtime_ops.push(RootRuntimeOp::SetHiddenMuted(hidden));
+        if let Some(audio) = self.audio_control {
+            audio.borrow_mut().set_hidden_muted(hidden);
+        }
     }
 
     fn on_save_game(&mut self) {
-        self.runtime_ops.push(RootRuntimeOp::SaveGame);
+        GraphwarRootNode::save_live_game(self.backend);
     }
 
     fn on_check_save_level(&mut self, state: &RootControlState) {
@@ -2825,7 +2793,13 @@ impl GraphwarRootNode {
         };
         self.restore_control_state(state);
         #[cfg(not(feature = "player-build"))]
-        self.diag_set_last_command(matched_tag);
+        {
+            self.diag_set_last_command(matched_tag);
+            if actions.contains(&AppBridgeAction::StopMatch) {
+                self.diag_clear_session();
+                self.diag_clear_manual_audio_functions();
+            }
+        }
         #[cfg(feature = "player-build")]
         let _ = matched_tag;
         self.apply_runtime_ops(runtime_ops);
@@ -2947,9 +2921,9 @@ impl GraphwarRootNode {
         )
     }
 
-    fn save_live_game(&self) {
+    fn save_live_game(backend: &RefCell<GraphwarBackend>) {
         let recorder = {
-            let backend = self.backend.borrow();
+            let backend = backend.borrow();
             if backend.is_replay_active() {
                 return;
             }
@@ -3016,27 +2990,22 @@ impl GraphwarRootNode {
         process_root_client_frame(root_key, false, core) == 0 || !Self::wait_failed(root_key, core)
     }
 
+    fn stop_live_client(backend: &RefCell<GraphwarBackend>) {
+        let mut backend = backend.borrow_mut();
+        if let Some(client) = &backend.client {
+            client.get_module::<ComputerPlayers>().borrow_mut().cancel_pending();
+        }
+        backend.stop_client();
+    }
+
     fn stop_live_session(&mut self) {
         self.discard_video();
-        {
-            let mut backend = self.backend.borrow_mut();
-            if let Some(client) = backend.client.as_ref() {
-                client
-                    .get_module::<ComputerPlayers>()
-                    .borrow_mut()
-                    .cancel_pending();
-            }
-            backend.stop_client();
-            backend.stop_server();
-            let _ = backend.clear_live_lan_room_info();
-        }
-        #[cfg(not(feature = "player-build"))]
-        self.diag_clear_session();
+        self.on_stop_client();
+        self.on_stop_server();
+        let _ = self.backend.borrow_mut().clear_live_lan_room_info();
         if let Some(mut setup) = self.find_setup_control() {
             setup.bind_mut().on_root_session_stopped();
         }
-        #[cfg(not(feature = "player-build"))]
-        self.diag_clear_manual_audio_functions();
         if let Some(audio) = &self.audio_control {
             let mut a = audio.borrow_mut();
             a.stop_all();
@@ -3113,19 +3082,8 @@ impl GraphwarRootNode {
             .borrow_mut()
             .setup_level(level_key, |core| Self::process_wait_frame(root_key, core));
         if !ready {
-            {
-                let mut backend = self.backend.borrow_mut();
-                if let Some(client) = backend.client.as_ref() {
-                    client
-                        .get_module::<ComputerPlayers>()
-                        .borrow_mut()
-                        .cancel_pending();
-                }
-                backend.stop_client();
-                backend.stop_server();
-            }
-            #[cfg(not(feature = "player-build"))]
-            self.diag_clear_session();
+            self.on_stop_client();
+            self.on_stop_server();
             return false;
         }
 
@@ -3292,9 +3250,6 @@ impl GraphwarRootNode {
                 RootRuntimeOp::ConnectRemote(addr) => {
                     self.start_live_remote_session(addr, true);
                 }
-                RootRuntimeOp::StopSession => {
-                    self.stop_live_session();
-                }
                 RootRuntimeOp::StartVideo { summary } => {
                     if let Err(reason) = self.start_video(summary) {
                         self.video_end_tick = 0;
@@ -3357,14 +3312,6 @@ impl GraphwarRootNode {
                     if let Some(plane) = &mut self.play_plane {
                         plane.bind_mut().update_entities();
                     }
-                }
-                RootRuntimeOp::SetHiddenMuted(hidden) => {
-                    if let Some(audio) = &self.audio_control {
-                        audio.borrow_mut().set_hidden_muted(hidden);
-                    }
-                }
-                RootRuntimeOp::SaveGame => {
-                    self.save_live_game();
                 }
             }
         }
@@ -3443,59 +3390,11 @@ impl GraphwarRootNode {
             replay_ctrl.borrow_mut().process_live(&self.texture_loader);
         }
 
-        let (current_state, disconnect_reason) = {
-            let backend = self.backend.borrow();
-            match backend.client.as_ref() {
-                Some(client) => {
-                    let gsm = client.get_module::<GraphwarGameStateManager>();
-                    let gsm = gsm.borrow();
-                    (Some(gsm.game_state()), gsm.disconnection_reason.clone())
-                }
-                None => (None, None),
-            }
-        };
-        let mut collector = TransitionActions {
-            disconnect_reason,
-            ..TransitionActions::default()
-        };
-        let mut state = self.take_control_state();
-        let transitioned = process_game_state_transition(
-            &mut state,
-            &mut TransitionCollector {
-                actions: &mut collector,
-                backend: &self.backend,
-                campaign_control: self.campaign_control.as_deref(),
-            },
-            current_state,
-        );
-        self.restore_control_state(state);
-        if transitioned {
-            if collector.plane_clear_state {
-                self.clear_plane_state();
-            }
-            if collector.update_endgame_popup {
-                self.populate_live_endgame_popup();
-            }
-            if collector.save_game {
-                self.save_live_game();
-            }
-            if let Some(reason) = collector.disconnected_label {
-                self.set_disconnected_label_text(&reason);
-            }
-            if collector.stop_session {
-                self.stop_live_session();
-            }
-            if collector.stop_lan_and_broker {
-                let mut backend = self.backend.borrow_mut();
-                backend.stop_lan_broadcaster();
-                let _ = backend.stop_server_broker_handler();
-            }
-            for scr in collector.show_screens {
-                self.switch_to(scr.name());
-            }
-            for pop in collector.show_popups {
-                self.open_popup(pop.name());
-            }
+        let current = self.live_backend_game_state();
+        if current != self.previous_game_state {
+            let mut state = self.take_control_state();
+            process_game_state_transition(&mut state, self, current);
+            self.restore_control_state(state);
         }
 
         if self.backend.borrow().has_client() {

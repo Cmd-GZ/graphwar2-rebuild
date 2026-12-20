@@ -4700,3 +4700,54 @@ done
 unshare -Urn sh -ec 'ip link set lo up; python3 re/tools/replay_scene.py --check --check-lines --check-life'
 unshare -Urn sh -ec 'ip link set lo up; python3 re/tools/replay_scene.py --check --check-lines --check-life --client .gw2-build/client'
 ```
+
+## 162. 进入准备状态时的调用顺序
+
+〔观测〕Linux 2.0.60 的 `GraphwarRootNode::process` 从 `0x3a6c0d` 取旧状态，到 `0x3a8a09` 才写回。进入 `Setup` 时，`0x3a6fdc..0x3a6fff` 把模式 1 分到战役，4 分到回放，0、2、3 共用 `0x3a72c6` 的房间准备页分支。战役先在 `0x3a7cd3` 调 `check_save_level`。只有旧状态为 `EndingGame` 时，才经 `0x3a7d03`、`0x3a7d33` 分别停客户端与服务器，再经 `0x3a899b` 切回选关页。两个停止调用各自持有后端的独占借用，到显示页面时已经释放。棋盘存在时，`0x3a89b5` 取得可变绑定，`0x3a89e7` 调 `GraphwarPlane::clear_state`，`0x3a89f8` 释放绑定。
+
+〔逐位〕[分支探针](../tools/match_screen.py)在 Linux、Android、Windows 与 macOS 双架构的 2.0.60 映像中各跑 5 种模式 × 9 种旧状态，逐项比对[调用序列](../fixtures/setup_transition_truth.jsonl)及写回字节。无客户端时的旧状态空值取自各自的加载路径，macOS 为 `0xff`，其余为 `8`。每行另跑一次无棋盘路径，少掉的是绑定、清场和释放。下表按有棋盘的单个映像统计。
+
+| 输入 | 行数 | 按执行顺序记录的操作 |
+|---|---:|---|
+| 旧状态已经是 `Setup` | 5 | 无 |
+| 战役从 `EndingGame` 返回 | 1 | 检查存档、停客户端、停服务器、显示 `Campaign`、清场 |
+| 战役从其余非 `Setup` 状态进入 | 7 | 检查存档、清场 |
+| 回放进入 | 8 | 显示 `PlayScreen`、清场 |
+| 其余模式进入 | 24 | 显示 `GameSetup`、清场 |
+
+〔观测〕同一探针重跑对局中的 180 种组合，原有 [45 行记录](../fixtures/match_screen_truth.jsonl)逐字节未变。另跑 macOS 2.0.53、54、57 双架构，所列分支相同。探针从后端轮询后开始，广告节点置空，在调用边界记录被调项。〔未知〕没有观测到正常玩家操作能否在主菜单或玩家设置模式收到 `Setup`。
+
+〔逐位〕[战役探针](../tools/check_save_level_oracle.py)另从 Linux 的上述旧状态读点执行，保留实际的模块查询、胜方读取、`check_save_level` 与嵌套存档逻辑，拦截停止调用、切屏和 Godot 接口。与[直接调用的 65 例](../fixtures/check_save_level_truth.jsonl)比较，模块访问序列、打开方式、写入字节、关闭次数、解锁上限完全一致。旧状态已是 `Setup` 时，外层直接跳过存档检查，直接调用也没有文件操作。胜方门槛见 [§103](#103-战役胜利后的存档时机)。
+
+〔观测〕[实机场景脚本](../tools/campaign_scene.py)从关卡开始操作。胜利后自动返回、手动返回、保留更高进度、失败后返回、开局主动退出共五组。比较同一次运行中 `EntityDrawer` 直属精灵的实例号、删除队列和可见标记。原版在选关页 `visibility_changed` 及返回稳定后保留同一批 4 个精灵，命中样本中 3 个自身可见，父页面隐藏。重开第一关的三组在新一局稳定后全部换成新实例。旧发行包 `c7fa79fa` 自动返回时切屏前已将 4 个全部标为待删，手动退出在切屏后删除。当前开发版与发行版均与原版相符。只测了上述时点，未确定重开时具体哪一帧替换精灵。第八关发行版一次运行有两条多边形三角剖分失败的引擎诊断，原版也有此类历史记录。〔未知〕两端独立生成地图，不能确定触发条件是否相同。
+
+```bash
+.reference/venv/bin/python re/tools/match_screen.py --history --check
+.reference/venv/bin/python re/tools/check_save_level_oracle.py --check
+cargo test --offline --test root_foundation_truth
+unshare -Urn sh -ec 'ip link set lo up; python3 re/tools/campaign_scene.py --check'
+unshare -Urn sh -ec 'ip link set lo up; python3 re/tools/campaign_scene.py --check --client .gw2-build/client'
+```
+
+## 163. 房主回到大厅后的广播记录
+
+〔观测〕Linux 2.0.60 的 `GraphwarBackend::stop_client`（`0x5147f0`）断开并释放客户端与回放器，`stop_server`（`0x514860`）停止本地服务器，均保留 `+0x110` 的局域网广播器。`start_lan_broadcaster` 在 `0x514eb4` 检查空槽。槽已存在时 `0x514ebb` 直接跳到返回路径。广播器内的本机房间信息和收到的房间表是两份数据。后端只在 `Setup` 更新本机房间信息，离开该状态仍可沿用上次的内容，见[验证 §51](#51-本机服务端与房间广播)。
+
+〔观测〕[原版实机对照](../tools/lan_return.py)只在私有回环网络运行。以两组真实按钮驱动自建房间，在原版后端入口和返回处依次读取客户端、服务器和 LAN 槽的判别值。两个入口的调用顺序不同。
+
+| 玩家操作 | 返回大厅途中原版调用顺序 | 回到大厅 |
+|---|---|---|
+| 单人房准备页 `exit_game_setup` | 停客户端、停服务器、请求广播器 | 两个会话槽为空，保留 1 人的 `Setup` 记录 |
+| 加入一名电脑玩家，开局确认 `exit_play` | 请求广播器、停客户端、停服务器 | 两个会话槽为空，保留 2 人的 `Setup` 记录 |
+
+〔观测〕两次 `exit_lan_lobby` 都调用 `0x514d20`，LAN 槽由有房间变成空槽。此前将停服、清理棋盘、撤销广播合成单一操作的实现，导致 `c7fa79fa` 返回大厅后两组均观测不到发送尝试。现在按钮分别调用后端，按调用点即时生效。`server_lifetime_check.gd` 与 `selftest.gd` 同时核对端口或服务端槽确已释放、缓存仍在及退出大厅后的撤销。
+
+〔逐位〕脚本只检查本次启动的测试进程发往 `ff02::1` 的 `sendto` 参数。每次在大厅观察 100 帧，原版和复原端各自的发送内容与本进程当局最后一次准备页内容逐字节一致。不同进程使用的端口可以不同。每次回到主菜单再观察 100 帧，均无此类调用。〔未知〕本机隔离环境的发送返回 `-1`，未检验其他机器收到数据或列出过期房间的情况。此处只涉及 LAN，Global 房间目录另走 Broker。
+
+```bash
+.reference/venv/bin/python re/tools/lan_lifetime_oracle.py --check
+.reference/venv/bin/python re/tools/backend_lan_oracle.py --check
+.reference/venv/bin/python re/tools/server_lifetime_oracle.py --check
+unshare -Urn sh -ec 'ip link set lo up; .reference/venv/bin/python re/tools/lan_return.py --check'
+unshare -Urn sh -ec 'ip link set lo up; .reference/venv/bin/python re/tools/lan_return.py --check --client .gw2-build/client'
+```

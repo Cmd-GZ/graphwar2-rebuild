@@ -335,6 +335,60 @@ fn game_state_transitions_match_eight_arm_process_table() {
     assert_eq!(st.previous_game_state, None);
 }
 
+// Compare the observable order, including the old state seen by the save gate.
+#[test]
+fn setup_transition_matches_root_calls_before_writeback() {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        mode: u8,
+        previous: Option<u8>,
+        events: Vec<String>,
+    }
+    struct Trace {
+        previous: Option<GraphwarGameState>,
+        events: Vec<&'static str>,
+    }
+    impl GameStateTransitionHost for Trace {
+        fn on_show_screen(&mut self, screen: Screen) {
+            self.events.push(screen.name());
+        }
+        fn on_show_pop_up(&mut self, popup: Screen) {
+            panic!("unexpected {popup:?}");
+        }
+        fn on_check_save_level(&mut self, state: &RootControlState) {
+            assert_eq!(state.previous_game_state, self.previous);
+            assert_eq!(state.app_mode, AppMode::Campaign);
+            self.events.push("check");
+        }
+        fn on_stop_client(&mut self) {
+            self.events.push("stop_client");
+        }
+        fn on_stop_server(&mut self) {
+            self.events.push("stop_server");
+        }
+        fn on_plane_clear_state(&mut self) {
+            self.events.push("clear");
+        }
+    }
+
+    let rows = include_str!("../fixtures/setup_transition_truth.jsonl");
+    assert_eq!(rows.lines().count(), 45);
+    for (i, line) in rows.lines().enumerate() {
+        let Case { mode, previous, events } = serde_json::from_str(line).unwrap();
+        assert_eq!((mode as usize, previous.unwrap_or(8) as usize), (i / 9, i % 9));
+        let previous = previous.map(|raw| GraphwarGameState::from_u8(raw).unwrap());
+        let current = Some(GraphwarGameState::Setup);
+        let mut state = RootControlState::new();
+        state.app_mode = AppMode::from_u8(mode).unwrap();
+        state.previous_game_state = previous;
+        let mut trace = Trace { previous, events: vec![] };
+        let changed = process_game_state_transition(&mut state, &mut trace, current);
+        assert_eq!(changed, current != previous);
+        assert_eq!(state.previous_game_state, current);
+        assert_eq!(trace.events, events, "mode={mode}, {previous:?} → {current:?}");
+    }
+}
+
 // Run the same state matrix as tools/match_screen.py. Each true bit is an
 // observed show_screen("PlayScreen") call, which also clears stacked popups.
 #[test]

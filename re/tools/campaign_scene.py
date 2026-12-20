@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Play short campaign rounds and record the progress file at observable scene boundaries."""
+"""Play short campaign rounds and compare saved progress and entity lifetime at scene boundaries."""
 import argparse
 import json
 from pathlib import Path
@@ -14,9 +14,38 @@ var play
 var popup
 var campaign
 var next_key
+var first_sprites = []
 
 func _initialize():
     run.call_deferred()
+
+func board_counts(phase):
+    var board = play.find_child("GraphwarPlane", true, false)
+    var ids = []
+    var freeing = 0
+    var old = 0
+    var visible = 0
+    for spr in board.find_children("*", "Sprite2D", true, false):
+        if spr.get_parent().is_class("EntityDrawer"):
+            ids.append(spr.get_instance_id())
+            freeing += int(spr.is_queued_for_deletion())
+            old += int(first_sprites.has(spr.get_instance_id()))
+            visible += int(spr.visible)
+    if first_sprites.is_empty():
+        first_sprites = ids
+    print("BOARD ", JSON.stringify([phase, ids.size(), freeing, old, visible]))
+
+func on_return():
+    if campaign.visible:
+        board_counts("show")
+
+func watch_return():
+    board_counts("before")
+    campaign.visibility_changed.connect(on_return)
+
+func finish_return():
+    board_counts("return")
+    campaign.visibility_changed.disconnect(on_return)
 
 func track(event):
     var next = campaign.find_child(next_key, true, false)
@@ -68,7 +97,9 @@ func run():
         press(play, "8")
         for i in 5:
             await process_frame
+        watch_return()
         await leave_first()
+        finish_return()
         await restart(field, "18", true)
         finish()
         return
@@ -89,6 +120,7 @@ func run():
     for i in 5:
         await process_frame
     track("reading")
+    watch_return()
     if opts[3] == "exit":
         press(popup, "exit_play")
     for i in 600:
@@ -101,6 +133,7 @@ func run():
     for i in 4:
         await process_frame
     track("campaign")
+    finish_return()
     if opts[0] == null and opts[1] == "level_0":
         await restart(field, submitted, false)
     finish()
@@ -156,6 +189,7 @@ func restart(field, original_text, exercise_keys):
                 break
     for i in 75:
         await process_frame
+    board_counts("restart")
     print("REOPEN ", JSON.stringify([play.visible, field.text == original_text, field.editable,
         field.is_editing(), field.has_focus(), saw_disabled, label.text == old_label]))
     if exercise_keys:
@@ -208,7 +242,19 @@ def run(work, program, label, case):
     quick = case[2] == 'restart'
     if proc.returncode or errors or 'DONE' not in proc.stdout.splitlines() or len(rows) != (4 if quick else 8):
         raise RuntimeError(f'{label}: {proc.stdout[-2800:]}')
-    if case[0] is None and case[1] == 'level_0':
+    board = [json.loads(r[6:]) for r in proc.stdout.splitlines() if r.startswith('BOARD ')]
+    restart = case[0] is None and case[1] == 'level_0'
+    assert len(board) == (4 if restart else 3), (label, board)
+    _, count, _, _, visible = board[0]
+    assert count > 0 and board[:3] == [
+        ['before', count, 0, 0, visible],
+        ['show', count, 0, count, visible],
+        ['return', count, 0, count, visible],
+    ], (label, board)
+    if restart:
+        assert board[3] == ['restart', count, 0, 0, count], (label, board)
+    print(f'{label}: sprites {board}', flush=True)
+    if restart:
         def trace(key):
             val, = [json.loads(r[len(key) + 1:]) for r in proc.stdout.splitlines() if r.startswith(key + ' ')]
             return val

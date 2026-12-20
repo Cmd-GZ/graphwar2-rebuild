@@ -1633,7 +1633,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 〔观测〕Linux 根节点 `0x3b2b4f..0x3b2b5c` 和 `0x3b3605..0x3b3612` 均取 `+0x16f8/+0x16fa` 的端口选项，经槽 `0x9baa88` 启动服务端。战役首关和 Battle → Create 都支持 `-- --server-port 35245` 或 `-- --server-port=35245`。省略时由系统分配。`--broadcast-port` 控制 UDP 房间发现，独立于游戏 TCP 端口。
 
-〔观测〕复原端通过同一个 `GraphwarBackend` 完成开房、等待端口、连接本机、启动关卡和退出，不再另存监听句柄与端口副本。`server_lifetime_check.gd` 先占用请求端口，确认失败后两槽都为空。释放后原地重试，核对握手、房间广播登记、退出释放及同端口启动战役。开发版、Linux 发布版和 Wine 下的 Windows x64 发布版各通过 28 项。原版按钮和线程证据见[验证 §51](06-verification.md#51-本机服务端与房间广播)。
+〔观测〕复原端通过同一个 `GraphwarBackend` 完成开房、等待端口、连接本机、启动关卡和退出，不再另存监听句柄与端口副本。`server_lifetime_check.gd` 先占用请求端口，确认失败后两槽都为空。释放后原地重试，核对握手、房间广播登记、退回大厅释放 TCP 端口及同端口启动战役。返回大厅仍保留最后一次 LAN 广播的内容，离开大厅才释放广播器。实机顺序与发送边界见[房主回到大厅后的广播记录](06-verification.md#163-房主回到大厅后的广播记录)。开发版、Linux 发布版和 Wine 下的 Windows x64 发布版各通过 28 项。原版按钮和线程证据见[验证 §51](06-verification.md#51-本机服务端与房间广播)。
 
 〔未知〕原版客户端在本机服务端失联、等不到玩家时的完整退出条件。复原端在确认连接失败后结束等待。
 
@@ -1839,3 +1839,9 @@ cmp "$(find "$D/original/home" -name player.config)" "$(find "$D/ours/home" -nam
 〔观测〕在 `AppMode::Replay` 回放模式下到达 `GraphwarGameState::EndingGame` 时，原版 Linux 2.0.60 在 `0x3a6f50..0x3a6f5e -> 0x3a8a09` 显式限定仅 `AppMode::Campaign(1)` 与 `AppMode::Multiplayer(2)` 才调用 `update_end_game_pop_up`（`0x3da130`）并弹出 `EndGamePopUp`；回放模式保持 `EndGamePopUp` 隐藏（`popup_visible=False`）。Wave N 在 `src/graphwar_root_node.rs` 补齐该 `matches!(state.app_mode, AppMode::Campaign | AppMode::Multiplayer)` 门控，经实机双端回放套件 [dual_end_replay_truth.py](../tools/dual_end_replay_truth.py) 在冻结语料 `1783012445`（`US Room 1`）上 5 阶段全过（`divergences=0`，CP 4 两侧 `popup_visible=False`）。
 
 〔观测〕Wave N 将 `player_screen_host.rs` 和 `replay_screen.rs` 中的宿主并入 `src/graphwar_player_screen_control.rs` 与 `src/graphwar_replay_control.rs`。当时 Linux `player-build` 的 `re/scaffold` 依赖数从 63 经 24 降至 19，动态导出仍为 2 项。Linux x86-64 release 根节点在开启视频时为原版的 5,896 B，关闭视频时为 520 B。根节点两个地址及后端九个字段的偏移复核见 [验证记录第 156 节](06-verification.md#156-根节点地址字段与房间目录)。
+
+## 116. 从对局回到准备页或选关页
+
+〔观测〕根节点在状态变化时直接按分支顺序执行操作，最后写回新状态。回到准备状态会清理曲线和特效，并标记实体需要更新。战役自然结束时，选关页的显示回调发生在棋盘清场之前。停客户端或停服务器本身不要求删除隐藏棋盘上的精灵。回到选关页后，原有精灵仍在树上，重新开始第一关后才观察到新实例。
+
+〔观测〕回放进入 `Setup` 显示对局页。主菜单、多人、玩家设置三种模式在该分支共用 `GameSetup`。〔未知〕主菜单或玩家设置下能否实际收到这一状态，仍需实机路径确认。分支矩阵、战役存档和五组场景复跑见[进入准备状态时的调用顺序](06-verification.md#162-进入准备状态时的调用顺序)。

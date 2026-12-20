@@ -5570,7 +5570,7 @@ func _test_lobby_fixes() -> void:
 	_expect(_lobby_row_count(list) == 0,
 		"退出大厅再进来：Local 页没有残留房间（实际 %d 行）" % _lobby_row_count(list))
 
-	# --- bug 1（b）：打完一局退出，房间同样不许留 ---
+	# The cached advertisement outlives the server until the lobby closes.
 	_command("exit_lan_lobby")
 	await _frames(2)
 	native_root.call("lan_listen", 0)
@@ -5585,14 +5585,19 @@ func _test_lobby_fixes() -> void:
 		% _current_base_screen())
 	_command("exit_play")
 	await _frames(3)
-	_expect(not bool(native_root.call("lan_has_local_room")), "退出对局：本机房间广播被收掉")
+	_expect(not native_root.call("live_server_active") and not native_root.call("live_client_active")
+		and native_root.call("lan_listening") and native_root.call("lan_has_local_room"),
+		"退出对局回到大厅时停服，保留最后的准备页广播记录")
+	_command("exit_lan_lobby")
+	await _frames(3)
+	var cleared := not bool(native_root.call("lan_listening")) and not bool(native_root.call("lan_has_local_room"))
 	_command("multiplayer")
 	await _frames(3)
 	_command("show_local")
 	await _frames(3)
 	list = _lobby_list()
-	_expect(_lobby_row_count(list) == 0,
-		"退出对局再进大厅：Local 页没有残留房间（实际 %d 行）" % _lobby_row_count(list))
+	_expect(cleared and not native_root.call("lan_has_local_room") and _lobby_row_count(list) == 0,
+		"退出大厅释放广播器，重新进大厅时无本机广播和旧行（实际 %d 行）" % _lobby_row_count(list))
 
 	# --- bug 2：无 Broker 时 Global 页画 0 行、不弹提示也不发起连接 ---
 	_command("show_global")
