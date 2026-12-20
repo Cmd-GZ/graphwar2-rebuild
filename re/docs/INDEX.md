@@ -35,6 +35,7 @@
 | [14-turn.md](14-turn.md) | 60 Hz tick 时钟、回合状态机、同时回合制结算分组与管理器规格 |
 | [13-ai.md](13-ai.md) | AI 遗传算法与爬山法、难度区间映射、适应度公式、25 s 墙钟预算与行为特征 |
 | [12-rng.md](12-rng.md) | ChaCha12 随机源、惰性播种与两类非确定性来源（ChaCha vs HashMap 序） |
+| [id-lifetime.md](id-lifetime.md) | 同进程连局的取号、订阅、回调与跨房间 ID 漂移 |
 | [11-levelgen.md](11-levelgen.md) | 关卡障碍生成器（随机散布与中心单障碍）、ziggurat 正态采样公式与调用链 |
 | [10-campaign.md](10-campaign.md) | 战役 21 关参数表与描述原文、存档格式、解锁机制与队伍配色 |
 
