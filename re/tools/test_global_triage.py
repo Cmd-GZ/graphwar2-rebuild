@@ -136,6 +136,16 @@ class GlobalEntryChecks(unittest.TestCase):
             with mock.patch.dict(table, {pc: []}), self.assertRaises(ValueError):
                 gt.function_collectors.linux_sites(self.ctx)
 
+    def test_campaign_collector_requires_all_five_callers(self):
+        pc = gt.target_collectors.validate(self.ctx)
+        row = self.rows[pc]
+        self.assertEqual((row["cls"], row["layer"]), (gt.CLS_STD, "L6-collect"))
+        self.assertIn("GraphwarLevelManager", row["evid"])
+        calls = self.ctx.index()[0]
+        for site in gt.target_collectors.SITES.values():
+            with mock.patch.dict(calls, {pc: set(calls[pc]) - {site}}), self.assertRaises(ValueError):
+                gt.target_collectors.validate(self.ctx)
+
     def test_mutation_collector_and_drop(self):
         expected = gt.mutation_sites.validate(self.ctx)
         actual = {pc: row["name"] for pc, row in self.rows.items() if row["layer"] == "L6-mutation"}

@@ -2,6 +2,36 @@
     use crate::_scaffold::level_catalog::*;
 
     #[test]
+    fn target_layout_keeps_the_three_shared_borrows_through_position_queries() {
+        use std::rc::Weak;
+
+        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        let mut handler = GraphwarEventHandler::new(queue.clone());
+        let targets = GraphwarTargetManager::new(&mut handler, queue.clone(), Weak::new());
+        let soldiers = SoldierTable::new(&mut handler, queue.clone(), Weak::new());
+        let positions = GraphwarPlanePosManager::new(&mut handler, queue);
+        let (target, shooter) = (u32::MAX, 1 << 31);
+        targets.borrow_mut().add_target(target);
+        soldiers.borrow_mut().add_soldier(shooter, 90);
+        positions.borrow().set_position(target, [16., 8., 0.5].into());
+        positions.borrow().set_position(shooter, [-16., 0., 0.5].into());
+        let locks = || [
+            targets.try_borrow_mut().is_err(),
+            soldiers.try_borrow_mut().is_err(),
+            positions.try_borrow_mut().is_err(),
+        ];
+        let attempt = TargetAttempt::read(&targets, &soldiers, &positions);
+        assert_eq!(locks(), [true; 3]);
+        assert!(attempt.slope());
+        let one = attempt.single();
+        assert!(std::ptr::eq(&one.targets[0], targets.borrow().get_all_targets().next().unwrap()));
+        assert!(std::ptr::eq(&one.humans[0], soldiers.borrow().get_all_soldiers().next().unwrap()));
+        assert_eq!(locks(), [true; 3]);
+        drop(attempt);
+        assert_eq!(locks(), [false; 3]);
+    }
+
+    #[test]
     fn original_layout_callbacks_and_probe_sequences() {
         use crate::graphwar_event_handler::GraphwarEventHandler;
         use crate::graphwar_event_queue::GraphwarEventQueue;

@@ -1,7 +1,7 @@
 //! Campaign level preview metadata table, per-level match setup routines, and terrain acceptance
 //! predicates (`GraphwarLevelManager`).
 
-use std::cell::RefCell;
+use std::cell::{Ref, RefCell};
 use std::rc::Rc;
 
 use crate::graphwar_campaign_control::LEVEL_INFO;
@@ -215,52 +215,53 @@ fn path_lookup(modules: &Modules) -> impl Fn(u32, &[u32]) -> Option<bool> {
     move |id, goals| CampaignLayout::reaches(&paths, id, goals)
 }
 
-/// Snapshot of entity IDs and plane positions read on each layout-acceptance attempt.
+/// Manager borrows held for one layout check, in release order.
 struct TargetAttempt<'a> {
-    shooter: u32,
-    targets: Vec<u32>,
-    positions: &'a RefCell<GraphwarPlanePosManager>,
+    positions: Ref<'a, GraphwarPlanePosManager>,
+    soldiers: Ref<'a, SoldierTable>,
+    targets: Ref<'a, GraphwarTargetManager>,
 }
 
 impl<'a> TargetAttempt<'a> {
     fn read(
-        targets: &RefCell<GraphwarTargetManager>,
-        soldiers: &RefCell<SoldierTable>,
+        targets: &'a RefCell<GraphwarTargetManager>,
+        soldiers: &'a RefCell<SoldierTable>,
         positions: &'a RefCell<GraphwarPlanePosManager>,
     ) -> Self {
         Self {
-            targets: targets.borrow().get_all_targets().copied().collect(),
-            shooter: soldiers
-                .borrow()
-                .get_all_soldiers()
-                .copied()
-                .next()
-                .expect("campaign soldier"),
-            positions,
+            targets: targets.borrow(),
+            soldiers: soldiers.borrow(),
+            positions: positions.borrow(),
         }
     }
 
-    fn layout(&self) -> CampaignLayout<'_> {
+    fn layout<'b>(&'b self, targets: &'b [u32]) -> CampaignLayout<'b> {
+        let shooter = self.soldiers.get_all_soldiers().next().expect("campaign soldier");
         CampaignLayout {
-            humans: std::slice::from_ref(&self.shooter),
+            humans: std::slice::from_ref(shooter),
             #[cfg(test)]
             bots: &[],
-            targets: &self.targets,
+            targets,
         }
+    }
+
+    fn single(&self) -> CampaignLayout<'_> {
+        let target = self.targets.get_all_targets().next().expect("campaign target");
+        self.layout(std::slice::from_ref(target))
     }
 
     fn position(&self, id: u32) -> [f64; 2] {
-        let p = self.positions.borrow().get_position(id).expect("placed entity");
+        let p = self.positions.get_position(id).expect("placed entity");
         [p.pos_x, p.pos_y]
     }
 
     fn slope(&self) -> bool {
-        self.layout().slope(|id| self.position(id))
+        self.single().slope(|id| self.position(id))
     }
 
     fn barrier(&self, modules: &Modules, rule: Barrier) -> bool {
         let obstacles = obstacles(modules);
-        self.layout().barrier(
+        self.single().barrier(
             rule,
             |id| self.position(id),
             |p| obstacles.borrow().is_obstacle(p),
@@ -268,8 +269,8 @@ impl<'a> TargetAttempt<'a> {
         )
     }
 
-    fn connected(&self, modules: &Modules, leftmost: bool) -> bool {
-        self.layout()
+    fn connected(&self, modules: &Modules, targets: &[u32], leftmost: bool) -> bool {
+        self.layout(targets)
             .connected(leftmost, |id| self.position(id), || path_lookup(modules))
     }
 }
@@ -554,7 +555,11 @@ impl GraphwarLevelManager {
             .set_turn_limit(Some(6));
         room.generate_and_start(
             |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10, next),
-            || TargetAttempt::read(&targets, &soldiers, &positions).connected(modules, true),
+            || {
+                let attempt = TargetAttempt::read(&targets, &soldiers, &positions);
+                let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
+                attempt.connected(modules, &ids, true)
+            },
         );
         Some(())
     }
@@ -594,7 +599,11 @@ impl GraphwarLevelManager {
             .set_turn_limit(Some(6));
         room.generate_and_start(
             |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10, next),
-            || TargetAttempt::read(&targets, &soldiers, &positions).connected(modules, false),
+            || {
+                let attempt = TargetAttempt::read(&targets, &soldiers, &positions);
+                let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
+                attempt.connected(modules, &ids, false)
+            },
         );
         Some(())
     }
@@ -631,7 +640,11 @@ impl GraphwarLevelManager {
             .set_turn_limit(Some(6));
         room.generate_and_start(
             |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10, next),
-            || TargetAttempt::read(&targets, &soldiers, &positions).connected(modules, false),
+            || {
+                let attempt = TargetAttempt::read(&targets, &soldiers, &positions);
+                let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
+                attempt.connected(modules, &ids, false)
+            },
         );
         Some(())
     }
@@ -697,7 +710,11 @@ impl GraphwarLevelManager {
             .set_turn_limit(Some(5));
         room.generate_and_start(
             |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10, next),
-            || TargetAttempt::read(&targets, &soldiers, &positions).connected(modules, false),
+            || {
+                let attempt = TargetAttempt::read(&targets, &soldiers, &positions);
+                let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
+                attempt.connected(modules, &ids, false)
+            },
         );
         Some(())
     }
@@ -775,7 +792,11 @@ impl GraphwarLevelManager {
             .set_turn_limit(Some(6));
         room.generate_and_start(
             |next| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10, next),
-            || TargetAttempt::read(&targets, &soldiers, &positions).connected(modules, true),
+            || {
+                let attempt = TargetAttempt::read(&targets, &soldiers, &positions);
+                let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
+                attempt.connected(modules, &ids, true)
+            },
         );
         Some(())
     }

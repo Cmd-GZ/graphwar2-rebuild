@@ -9,7 +9,7 @@
 # L6-diagnostic 为错误接口与原版诊断输出使用的格式化器，见 tools/diagnostic_sites.py。
 # L6-rng 为线程随机源的 u32、u64 取数入口，见 tools/random_stream_oracle.py。
 # L6-classdb 为方法注册、虚方法包装、占位实例报错及切段，见 classdb_bindings.tsv。
-# L6-collect 为归属查询、两种活动窗口和已绘制线条取键的标准库收集器，来源见各行证据。
+# L6-collect 为归属查询、两种活动窗口、已绘制线条和战役靶子编号的收集器，来源见各行证据。
 # L6-cyclic 为 Rc::new_cyclic_in 的 13 个表外特化，见 cyclic_sites.tsv。
 # L6-retain 为容器特化或逐元素谓词适配器，见 retain_sites.tsv。
 # L6-contact 为目标扫描所用的排序和哈希函数，见 contact_sites.tsv。
@@ -321,7 +321,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3be540	alloc::vec::spec_from_iter_nested::SpecFromIterNested::from_iter	0x290	0x288	—	entry	na:std-mono	spec-from-iter	L6-collect	1	0	观测 GraphwarFunctionManager::get_active_functions_on_tick 的键值对筛选和取键。Linux 与 Android 同种子逐项核对，Mac Intel 保留两层闭包类型。见 tools/function_collectors.py
 0x3be7d0	Vec<FunctionToken>::from_iter(Splice<IntoIter<FunctionToken>>)	0x270	0x26e	—	entry	na:std-mono	spec-from-iter	L6-mutation	1	0	观测 0x4ee5c9 收集旧区间，非空时在 0x4ee5ec 释放。Android 析构符号与 Mac 双架构完整类型，见 tools/function_mutation.py
 0x3bea40	Vec<u32>::from_iter(Map<Keys<u32, u32>, _>)	0x210	0x208	—	entry	na:std-mono	spec-from-iter	L6-turn	3	0	观测 initialize_players_turns / initialize_soldiers_turns / remove_all_players。Linux 直接调用或 GOT 调用共 24 次，Mac 具名实例与两份 ELF 的返回值检查见 tools/turn_initialization_oracle.py
-0x3bec50		0x210	0x208	—	—	real-missing	prop:game	L4-prop	5	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x3bec50	alloc::vec::spec_from_iter_nested::SpecFromIterNested::from_iter	0x210	0x208	—	entry	na:std-mono	spec-from-iter	L6-collect	5	0	观测 GraphwarLevelManager 的 5 个多靶布局回调。Mac 双架构保留各自的 HashSet Iter 映射类型，Linux 核对收集顺序与管理器借用。见 tools/target_collectors.py
 0x3bee60		0x1b0	0x1ac	—	—	na:std-mono	prop:std	L4-prop	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
 0x3bf010	alloc::vec::spec_from_iter_nested::SpecFromIterNested::from_iter	0x220	0x212	—	entry	na:std-mono	spec-from-iter	L6-collect	1	0	观测 FunctionDrawer::get_all_functions 的已绘制线条取键。Linux 与 Android 核对移除顺序，Mac 双架构保留 Keys<u32, FunctionData> 映射类型。见 tools/line_collector.py
 0x3bf230	alloc::vec::spec_from_iter_nested::SpecFromIterNested::from_iter	0x200	0x1fa	—	entry	na:std-mono	spec-from-iter	L6-collect	59	0	观测 26 处按连接取玩家，33 处按玩家取士兵。Mac 两个具名实例共用入口。见 fixtures/owner_queries.tsv

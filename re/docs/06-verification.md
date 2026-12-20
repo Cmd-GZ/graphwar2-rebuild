@@ -6404,3 +6404,30 @@ cargo test --offline --test root_args_truth
 .reference/venv/bin/python re/tools/evolution_search_oracle.py --check
 cargo test --offline -p gw2-rebuild --lib mutation_vectors_and_cursor
 ```
+
+## 216. 战役靶子编号与管理器借用
+
+〔观测〕本节使用内部编号，玩家看到的关号要加一。[回调表](../fixtures/campaign_callbacks.tsv) 的 13 个打靶关中，`level_3` 有三个靶子但无额外布局条件。Linux `0x49f360` 是 `mov al, 1` 接 `ret`。其余 12 关依次共享借用靶子、士兵、位置管理器。单靶的 0、1、2、4、7、12、16 取表中首项。多靶的 6、8、10、13、17 先收集编号，未按编号或坐标排序。
+
+| 内部关号 | Linux 收集器调用点 | Android 调用点 | 第二个路径查询起点 |
+| --- | --- | --- | --- |
+| 6 | `0x4a1d93` | `0x3f9358` | 最左靶，横坐标相等时保留先遇到的靶子 |
+| 8 | `0x4a3eb5` | `0x3fb468` | 表中第一项 |
+| 10 | `0x4a5455` | `0x3fc958` | 表中第一项 |
+| 13 | `0x4a6495` | `0x3fd948` | 表中第一项 |
+| 17 | `0x4a9fc3` | `0x4015a4` | 与 6 相同 |
+
+〔观测〕[检查器](../tools/target_collectors.py) 核对 Linux `0x3bec50`、Android `0x3b3150` 和 Mac Intel `0xe4410`、ARM64 `0xa3420` 的直接调用。Mac 两份镜像各有五个别名，均为 `setup_level_N::{closure#1}::{closure#0}` 映射 `HashSet<u32>::iter` 后收集到 `Vec<u32>`。复原端两种带符号构建逐关核对闭包归属。由此修订[历史审计](../fixtures/triage_248_audit.tsv)第 017 行的 `Keys/Copied` 归属，纳入 `L6-collect`。
+
+〔观测〕Linux 在[原布局样本](../fixtures/campaign_layout_truth.jsonl)中执行这 12 关的 346 次判定，另对每组加入其他玩家的士兵再测一次，共 363 次。记录三处借用计数的写入顺序，确认收集、662 次位置读取和 303 次路径查询时均保持三个共享借用，最后按相反顺序释放。障碍物表在 45,112 次采样中逐次借还。多靶的两种种子下，240 次收集的 544 个编号逐个符合桶遍历顺序。以 `level_6` 为例，第二个靶子移到左边时改查第二项，横坐标与第一项相同时仍查第一项。种子切换后靶子表次序反转，结果跟着表变。
+
+〔推断〕源码用三个 `Ref` 表达此生命周期，保留各自的取号闭包。旧实现读号后没有保留表借用，每次取位置才借还，单靶也构造向量。〔未知〕无法确定原作者使用的局部变量写法。判定探针传入受控路径表，完整生成、重试和对局另由[开场](../fixtures/campaign_open_truth.jsonl)与[回合](../fixtures/campaign_cycle_truth.jsonl)覆盖。
+
+```bash
+.reference/venv/bin/python re/tools/target_collectors.py --check --library client/libgw2_rebuild.so
+.reference/venv/bin/python re/tools/campaign_callbacks.py --check --history
+.reference/venv/bin/python re/tools/campaign_open_oracle.py --check
+.reference/venv/bin/python re/tools/campaign_cycle_oracle.py --check
+cargo test --offline -p gw2-rebuild --lib graphwar_level_manager::
+cargo test --offline --test campaign_open_truth --test campaign_cycle_truth
+```

@@ -65,7 +65,8 @@ POSITIVE_LEA_TARGET = 0x454420
 POSITIVE_LEA_CALLER = 0x454770
 
 EXPECTED_PROMOTED_GAME_FNS = {0x4581D0, 0x4F8770, 0x501D50}
-TRAJECTORY_COLLECTORS = {
+ID_COLLECTORS = {
+    0x3BEC50: ("GraphwarLevelManager", "tools/target_collectors.py"),
     0x3BE540: ("GraphwarFunctionManager::get_active_functions_on_tick", "tools/function_collectors.py"),
     0x3BF620: ("GraphwarFunctionManager::get_active_functions_on_tick_no_fade", "tools/function_collectors.py"),
     0x3BF010: ("FunctionDrawer::get_all_functions", "tools/line_collector.py"),
@@ -74,7 +75,7 @@ ARG_COLLECTORS = {
     0x3C0030: "Vec<String>::from_iter(std::env::Args)",
     0x3BFB50: "Vec<String>::from_iter(Chain<Once<String>, IntoIter<String>>)",
 }
-CONFIRMED_LIBRARY_STARTS = {0x47E180, *TRAJECTORY_COLLECTORS, *ARG_COLLECTORS, *mutation_sites.NAMES}
+CONFIRMED_LIBRARY_STARTS = {0x47E180, *ID_COLLECTORS, *ARG_COLLECTORS, *mutation_sites.NAMES}
 EXPECTED_C08_ROWS = 261
 EXPECTED_T248_ROWS = 248
 EXPECTED_GTE_ROWS = 132
@@ -638,12 +639,12 @@ def validate_three_table_linkage(
             errors.append(f"3-table linkage mismatch: incorrect library identity at {addr:#x}")
 
     collectors = {addr for addr, row in gt_by_addr.items() if row["layer"] == "L6-collect"}
-    expected = {0x3BF230, *TRAJECTORY_COLLECTORS}
+    expected = {0x3BF230, *ID_COLLECTORS}
     if collectors != expected:
         errors.append(f"Unexpected L6-collect starts: {sorted(hex(a) for a in collectors ^ expected)}")
     for addr in expected:
         row = gt_by_addr.get(addr, {})
-        owner, source = TRAJECTORY_COLLECTORS.get(addr, (None, "fixtures/owner_queries.tsv"))
+        owner, source = ID_COLLECTORS.get(addr, (None, "fixtures/owner_queries.tsv"))
         if (row.get("name") != "alloc::vec::spec_from_iter_nested::SpecFromIterNested::from_iter"
                 or row.get("cls") != "na:std-mono" or row.get("sub") != "spec-from-iter"
                 or source not in row.get("evid", "")
