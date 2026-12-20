@@ -2123,81 +2123,69 @@ impl GraphwarSetupControl {
                         }
                     }
 
-                    // 4. Refresh any changed mode button icons.
-                    let (axis, function, time) = {
-                        let modes = client.get_module::<GraphwarModeManager>();
-                        let m = modes.borrow();
-                        (m.axis_mode, m.function_mode, m.time_mode)
-                    };
-                    let turns = client
-                        .get_module::<GraphwarTurnManager>()
-                        .borrow()
-                        .get_turn_mode();
+                    // 4. Borrow modes across the four button updates.
                     {
                         let loader = texture_loader.borrow();
-                        if axis != self.prev_axis_mode {
-                            self.prev_axis_mode = axis;
-                            if let (Some(btn), Some(tex)) = (
-                                self.axis_mode_button.as_mut(),
-                                godot_host::resolve_setup_texture(&loader, axis.icon_path()),
-                            ) {
-                                btn.set_button_icon(&tex);
+                        let modes = client.get_module::<GraphwarModeManager>();
+                        let modes = modes.borrow();
+                        let turns = client.get_module::<GraphwarTurnManager>();
+                        if let Some(btn) = self.axis_mode_button.as_mut() {
+                            let axis = modes.get_axis_mode();
+                            if axis != self.prev_axis_mode {
+                                self.prev_axis_mode = axis;
+                                if let Some(tex) = loader.get_axis_mode_texture(&axis) {
+                                    btn.set_button_icon(&tex);
+                                }
                             }
                         }
-                        if function != self.prev_function_mode {
-                            self.prev_function_mode = function;
-                            if let (Some(btn), Some(tex)) = (
-                                self.function_mode_button.as_mut(),
-                                godot_host::resolve_setup_texture(&loader, function.icon_path()),
-                            ) {
-                                btn.set_button_icon(&tex);
+                        if let Some(btn) = self.function_mode_button.as_mut() {
+                            let function = modes.get_function_mode();
+                            if function != self.prev_function_mode {
+                                self.prev_function_mode = function;
+                                if let Some(tex) = loader.get_function_mode_texture(&function) {
+                                    btn.set_button_icon(&tex);
+                                }
                             }
                         }
-                        if turns != self.prev_turn_mode {
-                            self.prev_turn_mode = turns;
-                            if let (Some(btn), Some(tex)) = (
-                                self.turn_mode_button.as_mut(),
-                                godot_host::resolve_setup_texture(&loader, turns.icon_path()),
-                            ) {
-                                btn.set_button_icon(&tex);
+                        if let Some(btn) = self.turn_mode_button.as_mut() {
+                            let turn = turns.borrow().get_turn_mode();
+                            if turn != self.prev_turn_mode {
+                                self.prev_turn_mode = turn;
+                                if let Some(tex) = loader.get_turn_mode_texture(&turn) {
+                                    btn.set_button_icon(&tex);
+                                }
                             }
                         }
-                        if time != self.prev_time_mode {
-                            self.prev_time_mode = time;
-                            if let (Some(btn), Some(tex)) = (
-                                self.turn_time_button.as_mut(),
-                                godot_host::resolve_setup_texture(&loader, time.icon_path()),
-                            ) {
-                                btn.set_button_icon(&tex);
+                        if let Some(btn) = self.turn_time_button.as_mut() {
+                            let time = modes.get_time_mode();
+                            if time != self.prev_time_mode {
+                                self.prev_time_mode = time;
+                                if let Some(tex) = loader.get_time_mode_texture(&time) {
+                                    btn.set_button_icon(&tex);
+                                }
                             }
                         }
                     }
 
-                    // 5. Update `RoomNameLineEdit` editability and mirror the room name on non-leader clients.
+                    // 5. Only the leader may edit the room name.
                     if let Some(edit) = self.room_name_line_edit.as_mut() {
                         let leader_now = GraphwarSetupControl::is_leader_local(client);
                         edit.set_editable(leader_now);
                         if !leader_now {
-                            let room_name = client
-                                .get_module::<GraphwarGameStateManager>()
-                                .borrow()
-                                .game_name
-                                .clone();
-                            edit.set_text(&GString::from(room_name.as_str()));
+                            let state = client.get_module::<GraphwarGameStateManager>();
+                            edit.set_text(state.borrow_mut().game_name.as_str());
                         }
                     }
 
-                    // 6. Refresh `LockButton` icon when the room lock state changes.
-                    if let Some(lock_btn) = self.lock_button.as_mut() {
-                        let locked = client.get_module::<GraphwarGameStateManager>().borrow().lock;
+                    // 6. Update the lock icon independently of the mode buttons.
+                    let loader = texture_loader.borrow();
+                    if let Some(btn) = self.lock_button.as_mut() {
+                        let state = client.get_module::<GraphwarGameStateManager>();
+                        let locked = state.borrow().lock;
                         if locked != self.prev_locked {
                             self.prev_locked = locked;
-                            let loader = texture_loader.borrow();
-                            if let Some(tex) = godot_host::resolve_setup_texture(
-                                &loader,
-                                setup::lock_option_icon_path(locked),
-                            ) {
-                                lock_btn.set_button_icon(&tex);
+                            if let Some(tex) = loader.get_lock_option_texture(locked) {
+                                btn.set_button_icon(&tex);
                             }
                         }
                     }
@@ -2594,6 +2582,9 @@ use godot::classes::{BaseButton, Control, IControl, LineEdit};
 use godot::prelude::*;
 
 use super::*;
+use crate::graphwar_game_state_manager::GraphwarGameStateManager;
+use crate::graphwar_nodes::GraphwarNodes;
+use crate::graphwar_root_node::GraphwarRootNode;
 use crate::graphwar_setup_control as setup;
 
 #[godot_api]
@@ -2657,20 +2648,23 @@ impl GraphwarSetupControl {
     #[func]
     pub(crate) fn force_title_update(&mut self) {
         #[cfg(not(feature = "player-build"))]
-        self.diag_on_force_title_update();
-        if self.room_name_line_edit.is_some() {
-            if let Some((backend, _)) = self.live_root_handles() {
-                let name = backend.borrow().client.as_ref().map(|client| {
-                    client
-                        .get_module::<crate::graphwar_game_state_manager::GraphwarGameStateManager>()
-                        .borrow()
-                        .game_name
-                        .clone()
-                });
-                if let (Some(edit), Some(name)) = (self.room_name_line_edit.as_mut(), name) {
-                    edit.set_text(&GString::from(name.as_str()));
-                }
+        {
+            self.diag_on_force_title_update();
+            if !self.has_bound_live_nodes() {
+                return;
             }
+        }
+        let backend = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
+            self.to_gd().upcast::<Node>(),
+            "GraphwarRootNode",
+        )
+        .unwrap()
+        .bind()
+        .get_graphwar_backend();
+        let backend = backend.borrow();
+        if let (Some(edit), Some(client)) = (self.room_name_line_edit.as_mut(), &backend.client) {
+            let state = client.get_module::<GraphwarGameStateManager>();
+            edit.set_text(state.borrow_mut().game_name.as_str());
         }
     }
 
@@ -2769,8 +2763,6 @@ impl IControl for GraphwarSetupControl {
         if !self.has_bound_live_nodes()
             && myself.get_name() == StringName::from("GraphwarSetupControl")
         {
-            use crate::graphwar_nodes::GraphwarNodes;
-            use crate::graphwar_root_node::GraphwarRootNode;
             let node = myself.clone().upcast::<Node>();
             let handles = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
                 node.clone(),
@@ -2863,19 +2855,15 @@ fn cycle_probe() -> (AxisMode, FunctionMode, TurnMode, TimeMode) {
 mod tests { include!("../re/scaffold/unit_tests/graphwar_setup_control__d1_tests.rs"); }
 }
 
-/// Godot resource and local-IP helpers shared by `GraphwarSetupControl`.
+/// Local IP and player appearance helpers.
 #[cfg(feature = "gdext-bindings")]
 pub mod godot_host {
     use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 
     use godot::builtin::GString;
     use godot::classes::file_access::ModeFlags;
-    use godot::classes::{FileAccess, Texture2D};
-    use godot::obj::Gd;
+    use godot::classes::FileAccess;
 
-    use crate::graphwar_texture_loader::{
-        load_texture_resource, GodotTextureLoader, DEFAULT_ASSETS_ROOT,
-    };
     #[cfg(not(feature = "player-build"))]
     use crate::graphwar_texture_loader::{FACES, HATS, SKINS};
 
@@ -2883,46 +2871,6 @@ pub mod godot_host {
     pub const DEFAULT_LOCAL_SERVER_PORT: u16 = 35245;
 
     pub use crate::graphwar_game_client::live_runtime::LivePlayerRecord as LiveSetupPlayer;
-
-    /// Resolves a texture by `res://` path from `GodotTextureLoader` preloaded tables,
-    /// falling back to on-disk resource loading if uncached.
-    pub fn resolve_setup_texture(
-        loader: &GodotTextureLoader,
-        res_path: &str,
-    ) -> Option<Gd<Texture2D>> {
-        if res_path == super::EMPTY_RANK_FALLBACK_ICON_PATH {
-            return loader.get_empty_texture();
-        }
-        let stripped = res_path.strip_prefix("res://").unwrap_or(res_path);
-        let without_ext = stripped.strip_suffix(".svg").unwrap_or(stripped);
-        let normalized = without_ext.replace("//", "/");
-        if let Some(key) = normalized.strip_prefix("skins/") {
-            if let Some(tex) = loader.get_skin_texture(key) {
-                return Some(tex);
-            }
-        } else if let Some(key) = normalized.strip_prefix("faces/") {
-            if let Some(tex) = loader.get_face_texture(key) {
-                return Some(tex);
-            }
-        } else if let Some(key) = normalized.strip_prefix("hats/") {
-            if let Some(tex) = loader.get_hat_texture(key) {
-                return Some(tex);
-            }
-        } else if let Some(key) = normalized.strip_prefix("ranks/") {
-            if let Some(tex) = crate::graphwar_texture_loader::RANKS
-                .iter()
-                .position(|&name| name == key)
-                .and_then(|rank| loader.get_rank_texture(rank as u32))
-            {
-                return Some(tex);
-            }
-        } else if !normalized.contains('/') {
-            if let Some(tex) = loader.ui_by_name(&normalized) {
-                return Some(tex);
-            }
-        }
-        load_texture_resource(DEFAULT_ASSETS_ROOT, res_path)
-    }
 
     /// Reads the `user://local_ip.config` canary file via `FileAccess`.
     pub fn read_local_ip_config(path: &str) -> Option<String> {

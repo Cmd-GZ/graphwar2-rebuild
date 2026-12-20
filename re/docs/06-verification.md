@@ -5638,3 +5638,22 @@ P=.reference/venv/bin/python
 "$P" re/tools/host_scene.py --check
 cargo test --offline --features gdext-bindings --test setup_control_ownership_truth --test setup_control_truth
 ```
+
+## 193. 准备页模式按钮和房名刷新
+
+〔观测〕Linux 2.0.60 [设置探针](../tools/setup_mode_oracle.py)使用[准备页单帧入口](../tools/setup_messages_oracle.py)，保留原版报文解码、管理器、查表和按钮更新逻辑。场景句柄、贴图表的内容和 Godot 的读写调用由探针提供。在同一个客户端连续送入 `4 × 2 × 2 × 6 × 2 = 192` 种轴线、函数、轮次、限时、锁定组合。另查五个按钮的 32 种存在情况，分别覆盖准备页隐藏、可见、相同值重复送达和复位，再让四张模式表各缺少键 1。受控缺按钮试验从清零的缓存开始。
+
+- `0x4d4651` 借贴图表，`0x4d467c` 取模式管理器并保持共享借用，`0x4d46df` 取回合管理器。轴线、函数、轮次、限时分别在 `0x4d473b / 0x4d48a0 / 0x4d4a41 / 0x4d4bbc` 以局部变量查表。轮次只在按钮存在时于 `0x4d49fa` 读取，先释放管理器借用再比较旧值。模式管理器和贴图表在 `0x4d4cf6 / 0x4d4d15` 释放。
+- 按钮缺失时保留旧字段。按钮存在且值改变时，先记新值再查表，缺键不写图。锁定图标单独借贴图表，`0x4d4e65` 获取状态管理器，比较 `+0x1f2`，变化时从两个固定槽之一克隆。复原端已去除将枚举换成文件名、扫描按钮名称并尝试读盘的中间步骤。
+- `process` 在 `0x4d4d56` 设房主编辑权限，非房主再经 `0x4d4de4` 更新房名。`force_title_update` 自行取后端，输入框或客户端缺失时不写，有两者时即使本地是房主也在 `0x4c49f1` 写入。两处写入期间后端借用值为 1、游戏状态管理器为 −1，参数指针和长度就是管理器的 `game_name`。两个入口的五构建调用边界仍按[独立检查](#164-用调用点核对行号跨度重叠的入口)记录。
+
+〔观测〕[房间场景](../tools/setup_mode_scene.py)使用真实的回环连接。`5bd73692` 在 17 个界面观察点已与原版一致，但提前读了轮次，写图前已释放模式管理器，写房名时传递另行转换的字符串。修订后开发与带符号玩家构建各对齐 25 组更新中的 264 次调用。仅合并连续相同的空闲帧。隐藏引起的延迟刷新与最后一次主动刷新均发生在客户端移除后，分别保留两次空记录。对照运行删去最后一次主动刷新，原版与复原端各剩 24 组，写入次数不变。去符号玩家版只比较五个实际图标路径、文本与可编辑状态。〔未知〕缺键实验说明查表失败的处理，不代表发行包缺图。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/setup_mode_oracle.py --check
+# Use a private loopback-only network namespace for the following runs.
+"$P" re/tools/setup_mode_scene.py --check
+"$P" re/tools/setup_mode_scene.py --check --ui-only --client .gw2-build/client
+"$P" re/tools/setup_room_live.py --check
+```
