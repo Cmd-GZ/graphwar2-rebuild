@@ -132,6 +132,8 @@ impl GraphwarLanBroadcasterV6 {
 
     /// Polls at most one incoming datagram, prunes expired entries, and sends a due announcement.
     pub fn process(&mut self) -> LanTickSummary {
+        let _probe =
+            crate::time_probe::TimeProbe::new("src/graphwar_lan_broadcaster_v6.rs:78", false);
         self.process_with_clock(Instant::now)
     }
 

@@ -6257,3 +6257,33 @@ do
   "$P" "re/tools/${t}_oracle.py" --check
 done
 ```
+
+## 209. 六处计时器及其析构副本
+
+〔观测〕Linux 和 Android 2.0.60 在下列 `process` 入口拼好标签、读取 `Instant::now`，存入 `String`、时间和 `always_print = false`。标签内的行号是运行时输出。两端都用受控时钟和预填非零的栈逐项读取。表中“内联”只指正常结束时的计时，异常清理还可调用独立副本。
+
+| 日志标签 | Linux 入口 | Android 入口 | Linux 正常结束 | Android 正常结束 |
+|---|---|---|---|---|
+| `src/graphwar_play_screen_control.rs:561` | `0x3dcbb0` | `0x3e1ea0` | 内联 | `0x3eabcc` |
+| `src/graphwar_lan_broadcaster_v6.rs:78` | `0x457790` | `0x3de310` | `0x45f530` | `0x3eabcc` |
+| `src/graphwar_server_broker_handler.rs:94` | `0x4588d0` | `0x48a078` | `0x45f530` | 内联 |
+| `src/entity_drawer.rs:585` | `0x4b4b60` | `0x4bb508` | 内联 | 内联 |
+| `src/effect_drawer.rs:507` | `0x4e2f80` | `0x43dbf4` | 内联 | 内联 |
+| `src/graphwar_function_input.rs:519` | `0x4fd4a0` | `0x4547a0` | 内联 | 内联 |
+
+〔逐位〕[检查器](../tools/time_probe_sites.py)核对直接调用及 GOT 正对照、模板 `0x1b7989` 与阈值 `0x19fdc0` 的引用。Linux `0x3e6750 / 0x45f530 / 0x4da730 / 0x501d50` 各有一个长 `0xdc` 的 FDE。逐条保留 RIP 寻址与外部转移的绝对目标后，53 条指令的其余字节完全一致。〔观测〕八个直接调用点中，LAN 和目录各有两处，另外四个入口各有一处。原有 `0x501d50` 代表 `TimeProbe::drop`，新增的三处只登记为 `L6-time / na:other / drop-glue`。相对 `bf918be0`，全局 `unknown` 从 2,896 降为 2,893，`implemented` 仍为 555，`real-missing` 仍为 244。
+
+〔逐位〕Android 符号表给出同名 `drop_in_place<TimeProbe>` 四份，地址为 `0x3eabcc / 0x458af8 / 0x493518 / 0x4d72f0`。两端共八份各实跑[八组输入](../fixtures/time_probe_drop_truth.jsonl)。拦截 `elapsed`、打印与释放，调用各自原版 `core::fmt::write` 输出到内存。逐项比对静默或打印、打印时的 `f64` 位型及含换行的文本，另核释放参数。空标签零容量不释放，强制输出在零耗时也打印。前三个入口还实跑无客户端、无套接字、无目录连接的返回路径。5,000,000 ns 均静默，5,000,001 ns 均输出标签和 `: dt:0.005000001`。后三个入口的模拟只到首次构造完成。
+
+〔观测〕[场景检查](../tools/time_probe_scene.py)在回环隔离下从菜单进入多人大厅。原版在 `elapsed` 入口按返回地址筛选，复原端在 `Drop::drop` 入口读计时器。每种标签只在第一次人为等待 12 ms，检查真实标准输出。此次开发版及带符号玩家版和对应原版各见前端四处各 25 次，联网两处各 17 次，每个处理调用各有一次对应读数。对照 `bf918be0` 玩家库，实体绘制 26 次、对局界面 25 次、LAN 和目录各 17 次均未计时，特效和输入各 26 次均有计时。附加探针的时机影响次数，验收按逐次配对。现已补上四处，打印直接使用两个参数。
+
+〔未知〕未测真实设备的耗时分布、异常展开时的日志和 Android 界面实机行为。编译时生成标签的源码写法也未确定。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/time_probe_drop_oracle.py --check --android
+"$P" re/tools/global_triage.py --self-check
+"$P" re/tools/test_global_triage.py -k timer
+unshare -Urn bash -ec 'ip link set lo up
+  .reference/venv/bin/python re/tools/time_probe_scene.py --check --client client'
+```

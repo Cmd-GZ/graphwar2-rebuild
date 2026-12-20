@@ -32,6 +32,7 @@ impl TimeProbe {
     }
 
     /// Formats the timing report line (without trailing newline) as `"{name}: dt:{dt_secs}"`.
+    #[cfg(not(feature = "player-build"))]
     pub fn format_report(&self, dt_secs: f64) -> String {
         format!("{}: dt:{}", self.name, dt_secs)
     }
@@ -41,7 +42,7 @@ impl Drop for TimeProbe {
     fn drop(&mut self) {
         let dt = self.start_time.elapsed().as_secs_f64();
         if self.should_print(dt) {
-            println!("{}", self.format_report(dt));
+            println!("{}: dt:{}", self.name, dt);
         }
     }
 }

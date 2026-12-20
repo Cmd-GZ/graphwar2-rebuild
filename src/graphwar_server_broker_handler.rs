@@ -242,6 +242,8 @@ impl GraphwarServerBrokerHandler {
 
     /// Drain incoming frames under the connection lock, then apply room table updates.
     pub fn process(&mut self) -> BrokerTickSummary {
+        let _probe =
+            crate::time_probe::TimeProbe::new("src/graphwar_server_broker_handler.rs:94", false);
         let events = {
             let mut connection = self.connection.lock().unwrap();
             let Some(client) = connection.as_mut() else {

@@ -1078,6 +1078,7 @@ mod node_class {
 
         /// Updates sprite layers on dirty frames, fades dead name labels every frame, frees removed entities, and queues a redraw.
         fn process(&mut self, _delta: f64) {
+            let _probe = crate::time_probe::TimeProbe::new("src/entity_drawer.rs:585", false);
             #[cfg(not(feature = "player-build"))]
             self.diag_inc_process_calls();
             let Some(root) = self.scene_root() else {

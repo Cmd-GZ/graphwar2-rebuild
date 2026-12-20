@@ -50,7 +50,7 @@
 # 逆序线索 src/graphwar_root_node.rs 0x3a5760 → 0x3afcf0  635..1445 → 656..676（跨度重叠）  GraphwarRootNode::process:3044 → GraphwarRootNode::check_save_level:2742
 # 逆序线索 src/graphwar_setup_control.rs 0x4d3180 → 0x4c1e40  100..831 → 178..180（跨度重叠）  GraphwarSetupControl::process:2111 → GraphwarSetupControl::update_name:1592
 # 逆序线索 src/entity_drawer.rs 0x4b4b60 → 0x4b9530  60..597 → 192..192（跨度重叠）  EntityDrawer::process:1080 → EntityDrawer::update_sprite:682
-# 逆序线索 src/entity_drawer.rs 0x4b2890 → 0x4bb6b0  244..608 → 323..323（跨度重叠）  EntityDrawer::draw:1139 → EntityDrawer::get_entity_skin_sprite:819
+# 逆序线索 src/entity_drawer.rs 0x4b2890 → 0x4bb6b0  244..608 → 323..323（跨度重叠）  EntityDrawer::draw:1140 → EntityDrawer::get_entity_skin_sprite:819
 # 逆序线索 src/graphwar_plane.rs 0x4b5df0 → 0x4be3e0  84..292 → 174..174（跨度重叠）  GraphwarPlane::draw:895 → GraphwarPlane::obstacle_partial_update_event:607
 # 逆序线索 src/player_showcase.rs 0x4e6480 → 0x4efd70  18..52 → 31..33（跨度重叠）  PlayerShowcase::ready:95 → PlayerShowcase::on_text_change:71
 原版文件	行号	我方函数	我方文件:行	位置序	与前一锚行号差	判定	与前锚无锚空白	锚点数	行号跨度	同锚组funcstart数	定序	函数地址(代表+组内)	匹配档	hyb 候选（线索）
@@ -172,10 +172,10 @@ src/graphwar_play_screen_control.rs	119	GraphwarPlayScreenControl::update_end_ga
 src/graphwar_play_screen_control.rs	233	GraphwarPlayScreenControl::add_player_victory_icon	src/graphwar_play_screen_control.rs:1980	4	114	顺序一致	10	8	233..256	1	是	0x3db3e0	S	—
 src/graphwar_play_screen_control.rs	265	GraphwarPlayScreenControl::add_tie_icon	src/graphwar_play_screen_control.rs:2020	5	32	顺序一致	8	3	265..270	1	是	0x3d9000	S	—
 src/graphwar_play_screen_control.rs	275	GraphwarPlayScreenControl::process	src/graphwar_play_screen_control.rs:2036	6	10	顺序一致	4	18	275..544	1	是	0x3dcbb0	S	—
-src/graphwar_play_screen_control.rs	591	GraphwarPlayScreenControl::enable_replay_buttons	src/graphwar_play_screen_control.rs:2214	7	316	顺序一致	46	5	591..600	1	是	0x3d9b50	S	—
-src/graphwar_play_screen_control.rs	605	GraphwarPlayScreenControl::disable_replay_buttons	src/graphwar_play_screen_control.rs:2238	8	14	顺序一致	4	5	605..614	1	是	0x3d9e40	S	—
-src/graphwar_play_screen_control.rs	619	GraphwarPlayScreenControl::update_view_function_button_texture	src/graphwar_play_screen_control.rs:2262	9	14	顺序一致	4	1	619..619	1	是	0x3dc630	S	—
-src/graphwar_play_screen_control.rs	625	GraphwarPlayScreenControl::update_names_button_texture	src/graphwar_play_screen_control.rs:2269	10	6	顺序一致	5	1	625..625	1	是	0x3dc470	S	—
+src/graphwar_play_screen_control.rs	591	GraphwarPlayScreenControl::enable_replay_buttons	src/graphwar_play_screen_control.rs:2216	7	316	顺序一致	46	5	591..600	1	是	0x3d9b50	S	—
+src/graphwar_play_screen_control.rs	605	GraphwarPlayScreenControl::disable_replay_buttons	src/graphwar_play_screen_control.rs:2240	8	14	顺序一致	4	5	605..614	1	是	0x3d9e40	S	—
+src/graphwar_play_screen_control.rs	619	GraphwarPlayScreenControl::update_view_function_button_texture	src/graphwar_play_screen_control.rs:2264	9	14	顺序一致	4	1	619..619	1	是	0x3dc630	S	—
+src/graphwar_play_screen_control.rs	625	GraphwarPlayScreenControl::update_names_button_texture	src/graphwar_play_screen_control.rs:2271	10	6	顺序一致	5	1	625..625	1	是	0x3dc470	S	—
 src/graphwar_game_client.rs	53	GraphwarGameClient::new	src/graphwar_game_client.rs:151	1	0	首个匹配	—	22	53..74	1	是	0x517690	S	—
 src/graphwar_game_client.rs	84	GraphwarBackend::start_client_to_local_server	src/graphwar_backend.rs:628	2	31	他在别文件	9	2	84..222	1	是	0x515590	A	—
 src/graphwar_game_client.rs	84	GraphwarBackend::start_client_to_remote_server	src/graphwar_backend.rs:661	3	0	交叠(G2)	0	1	84..84	1	是	0x5159a0	A	—
@@ -218,7 +218,7 @@ src/entity_drawer.rs	38	—	—	1	0	未匹配	—	1	38..38	1	是	0x4bbcc0	—	�
 src/entity_drawer.rs	56	—	—	2	18	同锚组不可定序	17	1	56..56	4	否	0x4b1f60,0x4b20e0,0x4bbee0,0x4bc090	—	—
 src/entity_drawer.rs	60	EntityDrawer::process	src/entity_drawer.rs:1080	3	4	首个匹配	3	7	60..597	1	是	0x4b4b60	S	—
 src/entity_drawer.rs	192	EntityDrawer::update_sprite	src/entity_drawer.rs:682	4	132	交叠(G2)	0	1	192..192	1	是	0x4b9530	S	—
-src/entity_drawer.rs	244	EntityDrawer::draw	src/entity_drawer.rs:1139	5	52	顺序一致	51	11	244..608	1	是	0x4b2890	S	—
+src/entity_drawer.rs	244	EntityDrawer::draw	src/entity_drawer.rs:1140	5	52	顺序一致	51	11	244..608	1	是	0x4b2890	S	—
 src/entity_drawer.rs	323	EntityDrawer::get_entity_skin_sprite	src/entity_drawer.rs:819	6	79	交叠(G2)	0	1	323..323	1	是	0x4bb6b0	S	—
 src/entity_drawer.rs	346	EntityDrawer::get_entity_face_sprite	src/entity_drawer.rs:828	7	23	顺序一致	22	1	346..346	1	是	0x4bb0a0	S	—
 src/entity_drawer.rs	369	EntityDrawer::get_entity_hat_sprite	src/entity_drawer.rs:837	8	23	顺序一致	22	1	369..369	1	是	0x4b9e70	S	—

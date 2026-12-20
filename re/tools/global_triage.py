@@ -94,6 +94,7 @@ import cyclic_sites  # noqa: E402
 import contact_sites  # noqa: E402
 import turn_sites  # noqa: E402
 import value_sites  # noqa: E402
+import time_probe_sites  # noqa: E402
 import server_table_sites  # noqa: E402
 import ban_sites  # noqa: E402
 import media_drop_sites  # noqa: E402
@@ -1078,6 +1079,16 @@ def observed_entries(ctx, starts, cov):
             evid=(f"观测 Linux {'尾跳' if addr == ban_sites.CONTAINS else '调用点'} "
                   f"{', '.join(hex(pc) for pc in sites)}。"
                   "Mac 具名特化和五份原版握手见 tools/ban_lookup_oracle.py"))
+    if out.get(time_probe_sites.PRIMARY, {}).get("cls") != CLS_IMPL:
+        raise ValueError("TimeProbe 主入口未登记")
+    for addr, sites in time_probe_sites.validate(ctx).items():
+        if addr not in starts or addr in out or addr in cov:
+            raise ValueError(f"{addr:#x} TimeProbe 析构入口冲突")
+        out[addr] = dict(
+            cls=CLS_OTHER, sub="drop-glue", layer="L6-time", module="—", attributed="entry",
+            name="core::ptr::drop_in_place<graphwarrust::time_probe::TimeProbe>",
+            evid=(f"观测 调用点 {', '.join(hex(pc) for pc in sites)}。与 0x501d50 逐指令核对，"
+                  "仅相对位移不同，见 tools/time_probe_drop_oracle.py"))
     for addr, (role, name, evidence) in media_drop_sites.validate(ctx, starts).items():
         if addr not in starts or addr in out or addr in cov:
             raise ValueError(f"{addr:#x} 根节点析构入口冲突")
@@ -1932,6 +1943,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L6-parser 为正则分词时的收集、迭代与释放，见 tools/macos_parser.py。\n")
         fh.write("# L6-turn 为玩家表取键和 TurnHolder 的哈希表操作，见 turn_sites.tsv。\n")
         fh.write("# L6-media 为根节点、视频写入器析构、Rc 特化与 FDE 内切段，见 tools/media_drop_sites.py。\n")
+        fh.write("# L6-time 为 TimeProbe 析构副本，0x501d50 已单列，见 tools/time_probe_sites.py。\n")
         fh.write("# L6-socket 为连接、封禁及共用 u32 映射的哈希表特化，见 tools/server_table_sites.py。\n")
         fh.write("# L6-ban 为封禁地址集合的查询和键处理特化，见 tools/ban_sites.py。\n")
         fh.write("# L6-value 为位置、效果、队伍、生命表的共用或独立特化，见 tools/value_sites.py。\n")
@@ -3911,6 +3923,8 @@ def cmd_write_diff(old_path, path=None):
         elif n["layer"] == "L6-parser":
             add("std-mono" if n["cls"] == CLS_STD else "drop-glue",
                 a, n["evid"], "tools/macos_parser.py")
+        elif n["layer"] == "L6-time":
+            add("drop-glue", a, n["evid"], "tools/time_probe_drop_oracle.py")
         elif n["layer"] == "L6-media":
             add("std-mono" if n["cls"] == CLS_STD else "drop-glue",
                 a, n["evid"], "tools/media_drop_sites.py")

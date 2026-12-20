@@ -396,6 +396,30 @@ class GlobalEntryChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "调用点"):
                 gt.observed_entries(self.ctx, self.starts, self.cov)
 
+    def test_timers_share_one_counted_drop(self):
+        copies = {pc for pc, r in self.rows.items() if r["layer"] == "L6-time"}
+        self.assertEqual(copies, {0x3e6750, 0x45f530, 0x4da730})
+        for pc in copies:
+            row = self.rows[pc]
+            self.assertEqual((row["cls"], row["sub"]), (gt.CLS_OTHER, "drop-glue"))
+            self.assertEqual(row["name"], "core::ptr::drop_in_place<graphwarrust::time_probe::TimeProbe>")
+        owners = {pc for pc, r in self.rows.items() if "TimeProbe" in r["name"] and r["cls"] == gt.CLS_IMPL}
+        self.assertEqual(owners, {0x501d50})
+
+    def test_timer_normalization_retains_targets_and_flag_offset(self):
+        read = self.ctx.read
+        # Change the elapsed GOT target, flag field, or unwind call target.
+        for index in (0x10, 0x50, 0xd8):
+            def changed(addr, size):
+                data = read(addr, size)
+                if addr != 0x45f530 or size != 0xdc:
+                    return data
+                return data[:index] + bytes([data[index] ^ 1]) + data[index + 1:]
+
+            with self.subTest(index=index), mock.patch.object(self.ctx, "read", changed):
+                with self.assertRaisesRegex(ValueError, "TimeProbe drop copy at 0x45f530"):
+                    gt.time_probe_sites.validate(self.ctx)
+
     def test_button_ready_and_nan_comparisons(self):
         # ASCII NAN as an integer coincides with the last byte of a lea.
         target = int.from_bytes(b"NAN", "little")

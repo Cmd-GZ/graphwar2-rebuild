@@ -2044,6 +2044,8 @@ impl GraphwarPlayScreenControl {
         use crate::graphwar_tick_handler::GraphwarTickHandler;
         use crate::graphwar_turn_manager::GraphwarTurnManager;
 
+        let _probe =
+            crate::time_probe::TimeProbe::new("src/graphwar_play_screen_control.rs:561", false);
         let Some(client) = &backend.client else {
             return;
         };

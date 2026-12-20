@@ -17,6 +17,7 @@
 # L6-parser 为正则分词时的收集、迭代与释放，见 tools/macos_parser.py。
 # L6-turn 为玩家表取键和 TurnHolder 的哈希表操作，见 turn_sites.tsv。
 # L6-media 为根节点、视频写入器析构、Rc 特化与 FDE 内切段，见 tools/media_drop_sites.py。
+# L6-time 为 TimeProbe 析构副本，0x501d50 已单列，见 tools/time_probe_sites.py。
 # L6-socket 为连接、封禁及共用 u32 映射的哈希表特化，见 tools/server_table_sites.py。
 # L6-ban 为封禁地址集合的查询和键处理特化，见 tools/ban_sites.py。
 # L6-value 为位置、效果、队伍、生命表的共用或独立特化，见 tools/value_sites.py。
@@ -519,7 +520,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3e6290		0x1a0	0x1	—	—	unknown	no-evidence	L-none	4	2	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3e6430		0x1d0	0xaf	—	—	unknown	no-evidence	L-none	27	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3e6600		0x150	0x14d	—	—	unknown	no-evidence	L-none	11	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x3e6750		0xe0	0xdc	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x3e6750	core::ptr::drop_in_place<graphwarrust::time_probe::TimeProbe>	0xe0	0xdc	—	entry	na:other	drop-glue	L6-time	1	0	观测 调用点 0x3dedd3。与 0x501d50 逐指令核对，仅相对位移不同，见 tools/time_probe_drop_oracle.py
 0x3e6830		0x140	0xd5	—	—	real-missing	prop:game	L4-prop	43	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x3e6970		0x40	0x36	—	—	unknown	no-evidence	L-none	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x3e69b0		0x320	0x71	—	—	unknown	no-evidence	L-none	6	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -1422,7 +1423,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x45f0a0		0xc0	0xc0	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x45f160		0xd0	0xaf	—	—	real-missing	prop:game	L4-prop	41	3	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x45f230		0x300	0x258	—	—	unknown	no-evidence	L-none	7	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x45f530		0x140	0xdc	—	—	unknown	no-evidence	L-none	7	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x45f530	core::ptr::drop_in_place<graphwarrust::time_probe::TimeProbe>	0x140	0xdc	—	entry	na:other	drop-glue	L6-time	7	0	观测 调用点 0x457dd6, 0x45801b, 0x458f05, 0x4592b2。与 0x501d50 逐指令核对，仅相对位移不同，见 tools/time_probe_drop_oracle.py
 0x45f670		0x1d0	0xd5	—	—	real-missing	prop:game	L4-prop	10	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x45f840		0xa0	0x96	—	—	na:gdext-glue	prop:gdext	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x45f8e0		0x2d0	0xf0	—	—	na:gdext-glue	prop:gdext	L4-prop	99	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
@@ -2182,7 +2183,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x4da500		0xd0	0xc5	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4da5d0		0xb0	0xaf	—	—	real-missing	prop:game	L4-prop	7	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
 0x4da680		0xb0	0xf	—	—	unknown	no-evidence	L-none	3	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x4da730		0xe0	0xdc	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x4da730	core::ptr::drop_in_place<graphwarrust::time_probe::TimeProbe>	0xe0	0xdc	—	entry	na:other	drop-glue	L6-time	1	0	观测 调用点 0x4b5b97。与 0x501d50 逐指令核对，仅相对位移不同，见 tools/time_probe_drop_oracle.py
 0x4da810		0xf	0x5a	—	—	unknown	no-evidence	L-none	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4da81f		0x51	—	—	—	unknown	no-evidence	L-none	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x4da870		0x50	0x2c	—	—	real-missing	prop:game	L4-prop	5	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
