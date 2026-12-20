@@ -724,11 +724,9 @@ fn live_play_screen_control_contract2_api_surface_compiles_with_exact_signatures
     let _reset: fn(&mut GraphwarPlayScreenControl) = GraphwarPlayScreenControl::reset_for_match;
     let _append_debug: fn(&mut GraphwarPlayScreenControl, String) =
         GraphwarPlayScreenControl::append_debug_text;
-    let _set_replay: fn(&mut GraphwarPlayScreenControl, bool) -> usize =
-        GraphwarPlayScreenControl::set_replay_buttons;
-    let _enable_replay: fn(&mut GraphwarPlayScreenControl) -> usize =
+    let _enable_replay: fn(&mut GraphwarPlayScreenControl) =
         GraphwarPlayScreenControl::enable_replay_buttons;
-    let _disable_replay: fn(&mut GraphwarPlayScreenControl) -> usize =
+    let _disable_replay: fn(&mut GraphwarPlayScreenControl) =
         GraphwarPlayScreenControl::disable_replay_buttons;
     let _toggle_names: fn(&mut GraphwarPlayScreenControl) -> bool = GraphwarPlayScreenControl::toggle_names;
     let _toggle_view: fn(&mut GraphwarPlayScreenControl) -> bool =

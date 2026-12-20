@@ -1324,15 +1324,18 @@ impl GraphwarRootNode {
         self.play_screen_control.is_some()
     }
 
-    /// 切换 5 个对局/回放布局节点的可见性（直接走 `CanvasItem::set_visible`）。
     #[func]
-    fn play_screen_set_replay_buttons(&mut self, replay: bool) -> i64 {
+    fn play_screen_set_replay_buttons(&mut self, replay: bool) {
         self.ensure_scene_graph();
         self.mount_play_screen_control_if_present();
         let Some(psc) = &self.play_screen_control else {
-            return 0;
+            return;
         };
-        psc.borrow_mut().set_replay_buttons(replay) as i64
+        if replay {
+            psc.borrow_mut().enable_replay_buttons();
+        } else {
+            psc.borrow_mut().disable_replay_buttons();
+        }
     }
 
     /// 对局屏当前二态函数历史开关态（原版初值 `false`）。

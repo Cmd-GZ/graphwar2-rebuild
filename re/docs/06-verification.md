@@ -5456,3 +5456,36 @@ for flags in "--no-default-features --features player-build" "--features gdext-b
     --test play_screen_ownership_truth --test live_client_lifecycle_truth
 done
 ```
+
+## 187. 回放版式逐次查找控件
+
+〔观测〕Linux 2.0.60 的 `enable_replay_buttons 0x3d9b50` 和 `disable_replay_buttons 0x3d9e40` 都有五段相同的调用顺序。每段复制根节点引用，经 `0x3ab190` 从根窗口查找 `Control`，再调用 `CanvasItem::set_visible`（槽 `0x9ba978`）。`0x4068f0 / 0x4066c0` 检查时分别带字符串 `clone / upcast_ref`。类型、名称与窗口入口另见 `shared_entries.tsv` 和 `graphwar_nodes_truth.jsonl`。
+
+| 控件 | 回放 | 对局 | 缺失时的原版行号（回放 / 对局） | 列 |
+|---|---|---|---|---|
+| LeftButtonGrid | 隐藏 | 显示 | 591 / 605 | 113 |
+| RightButtonGrid | 隐藏 | 显示 | 593 / 607 | 114 |
+| FireContainer | 隐藏 | 显示 | 595 / 609 | 112 |
+| LeftReplaysButtonsGrid | 显示 | 隐藏 | 598 / 612 | 121 |
+| RightReplaysButtonsGrid | 显示 | 隐藏 | 600 / 614 | 122 |
+
+〔观测〕在原版构造器生成的面板上逐次令一次查询返回空值，十个分支均命中 `src/graphwar_play_screen_control.rs` 对应的 `unwrap_failed`，只保留此前的设置。两次完整切换另验五次写入顺序、目标和值。缺件分支只在机器码执行中替代引擎查询，未在游戏进程中触发崩溃。
+
+〔观测〕Godot 4.7.2 分别记录进入回放列表、打开录像、请求退出、返回列表、退出列表后的本地 `visible`。正常场景另加三组对照，在主场景之前放同名 `Node2D`，其下再放同名 `Control`。`30d88c42` 只在主场景内部找 `CanvasItem`，正常层级相同，三组外部控件的信号均为零。修订后开发版和发行玩家版四组均与原版相同。
+
+| 先到的兄弟分支 | 原版外部信号数 | 对照结果 |
+|---|---|---|
+| 位置不动 | 10 | 进列表切换五处，退出列表复位五处 |
+| 打开后移到主场景之后 | 5 | 退出列表查到主场景，原分支保持回放版式 |
+| 首次隐藏左栏的回调内移到最后 | 1 | 后四次改主场景，打开录像后主场景左栏也隐藏 |
+
+〔观测〕两条生产方法各自按顺序查找并写入，已去掉缓存五个节点的适配器。客户端自检只看场景中的五个实际属性。这里没有测量窗口像素。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/graphwar_nodes_oracle.py --check
+"$P" re/tools/play_layout_oracle.py --check
+"$P" re/tools/play_layout_scene.py --check
+"$P" re/tools/play_layout_scene.py --check --client .gw2-build/client
+"$P" re/tools/replay_openings.py --check --jobs 4 --client client --client .gw2-build/client
+```

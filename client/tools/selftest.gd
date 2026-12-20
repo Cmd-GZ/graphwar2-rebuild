@@ -1841,13 +1841,13 @@ func _test_play_screen() -> void:
 		await _frames(1)
 		_expect(bool(native_root.call("play_screen_view_functions")) == vf_before,
 			"toggle_view_functions 二次翻转回到原态（非 3 档 VIEW_MODES）")
-		var n_on := int(native_root.call("play_screen_set_replay_buttons", true))
-		var left_grid := play.find_child("LeftButtonGrid", true, false) as CanvasItem
-		var right_grid := play.find_child("RightButtonGrid", true, false) as CanvasItem
-		var fire_box := play.find_child("FireContainer", true, false) as CanvasItem
-		var rep_left := play.find_child("LeftReplaysButtonsGrid", true, false) as CanvasItem
-		var rep_right := play.find_child("RightReplaysButtonsGrid", true, false) as CanvasItem
-		_expect(n_on == 5 and left_grid != null and not left_grid.visible
+		native_root.call("play_screen_set_replay_buttons", true)
+		var left_grid := play.find_child("LeftButtonGrid", true, false) as Control
+		var right_grid := play.find_child("RightButtonGrid", true, false) as Control
+		var fire_box := play.find_child("FireContainer", true, false) as Control
+		var rep_left := play.find_child("LeftReplaysButtonsGrid", true, false) as Control
+		var rep_right := play.find_child("RightReplaysButtonsGrid", true, false) as Control
+		_expect(left_grid != null and not left_grid.visible
 			and right_grid != null and not right_grid.visible
 			and fire_box != null and not fire_box.visible
 			and rep_left != null and rep_left.visible
@@ -1870,8 +1870,8 @@ func _test_play_screen() -> void:
 			and paused_icon.resource_path.get_file().get_basename() == "play_option"
 			and play_icon.resource_path.get_file().get_basename() == "pause_option",
 			"PlayPauseButton 冻结时显示播放图标，运行时（1_000_000_000）显示暂停图标")
-		var n_off := int(native_root.call("play_screen_set_replay_buttons", false))
-		_expect(n_off == 5 and left_grid.visible and right_grid.visible
+		native_root.call("play_screen_set_replay_buttons", false)
+		_expect(left_grid.visible and right_grid.visible
 			and fire_box.visible and not rep_left.visible and not rep_right.visible,
 			"对局版式：Rust disable_replay_buttons 精确切换 5 个节点 (1,1,1,0,0)")
 		await _frames(1)

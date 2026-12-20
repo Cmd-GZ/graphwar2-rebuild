@@ -1768,7 +1768,7 @@ use {
     crate::graphwar_nodes::GraphwarNodes,
     crate::graphwar_texture_loader::GodotTextureLoader,
     crate::weak_caller::WeakCaller,
-    godot::classes::{Button, CanvasItem, Label, Node, RichTextLabel, Texture2D},
+    godot::classes::{Button, CanvasItem, Control, Label, Node, RichTextLabel, Texture2D},
     godot::prelude::{Color, Gd, ToGodot, Variant},
     std::cell::RefCell,
     std::collections::HashMap,
@@ -2233,27 +2233,52 @@ impl GraphwarPlayScreenControl {
 
 #[cfg(feature = "gdext-bindings")]
 impl GraphwarPlayScreenControl {
-    /// Toggles visibility across the five play/replay layout widgets under `root_node`.
-    pub fn set_replay_buttons(&mut self, replay: bool) -> usize {
-        let mut sink = LiveWidgetSink {
-            root: self.root_node.clone(),
-            nodes: Vec::new(),
-        };
-        if replay {
-            PlayScreenState::enable_replay_buttons(&mut sink)
-        } else {
-            PlayScreenState::disable_replay_buttons(&mut sink)
-        }
+    pub fn enable_replay_buttons(&mut self) {
+        GraphwarNodes::get_node_by_name::<Control>(self.root_node.clone(), "LeftButtonGrid")
+            .unwrap()
+            .set_visible(false);
+        GraphwarNodes::get_node_by_name::<Control>(self.root_node.clone(), "RightButtonGrid")
+            .unwrap()
+            .set_visible(false);
+        GraphwarNodes::get_node_by_name::<Control>(self.root_node.clone(), "FireContainer")
+            .unwrap()
+            .set_visible(false);
+        GraphwarNodes::get_node_by_name::<Control>(
+            self.root_node.clone(),
+            "LeftReplaysButtonsGrid",
+        )
+        .unwrap()
+        .set_visible(true);
+        GraphwarNodes::get_node_by_name::<Control>(
+            self.root_node.clone(),
+            "RightReplaysButtonsGrid",
+        )
+        .unwrap()
+        .set_visible(true);
     }
 
-    /// Switches the five layout widgets to replay mode.
-    pub fn enable_replay_buttons(&mut self) -> usize {
-        self.set_replay_buttons(true)
-    }
-
-    /// Switches the five layout widgets to live play mode.
-    pub fn disable_replay_buttons(&mut self) -> usize {
-        self.set_replay_buttons(false)
+    pub fn disable_replay_buttons(&mut self) {
+        GraphwarNodes::get_node_by_name::<Control>(self.root_node.clone(), "LeftButtonGrid")
+            .unwrap()
+            .set_visible(true);
+        GraphwarNodes::get_node_by_name::<Control>(self.root_node.clone(), "RightButtonGrid")
+            .unwrap()
+            .set_visible(true);
+        GraphwarNodes::get_node_by_name::<Control>(self.root_node.clone(), "FireContainer")
+            .unwrap()
+            .set_visible(true);
+        GraphwarNodes::get_node_by_name::<Control>(
+            self.root_node.clone(),
+            "LeftReplaysButtonsGrid",
+        )
+        .unwrap()
+        .set_visible(false);
+        GraphwarNodes::get_node_by_name::<Control>(
+            self.root_node.clone(),
+            "RightReplaysButtonsGrid",
+        )
+        .unwrap()
+        .set_visible(false);
     }
 
     fn update_view_function_button_texture(&mut self) {
@@ -2424,36 +2449,6 @@ pub fn find_node_rec(root: &Gd<Node>, name: &str) -> Option<Gd<Node>> {
         }
     }
     None
-}
-
-#[cfg(feature = "gdext-bindings")]
-struct LiveWidgetSink {
-    root: Gd<Node>,
-    nodes: Vec<Gd<CanvasItem>>,
-}
-
-#[cfg(feature = "gdext-bindings")]
-impl WidgetSink for LiveWidgetSink {
-    type Node = usize;
-
-    fn get_node(&mut self, name: &str) -> Option<usize> {
-        let node = find_node_rec(&self.root, name)?
-            .try_cast::<CanvasItem>()
-            .ok()?;
-        let idx = self.nodes.len();
-        self.nodes.push(node);
-        Some(idx)
-    }
-
-    fn upcast_ref(&mut self, node: usize) -> usize {
-        node
-    }
-
-    fn set_flag(&mut self, node: usize, value: bool) {
-        if let Some(ci) = self.nodes.get_mut(node) {
-            ci.set_visible(value);
-        }
-    }
 }
 
 #[cfg(feature = "gdext-bindings")]
