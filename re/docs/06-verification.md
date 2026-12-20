@@ -5116,3 +5116,30 @@ P=.reference/venv/bin/python
 cargo build --offline -p gw2-rebuild --lib --features gdext-bindings,player-build
 "$P" re/tools/server_spawn_capture.py --check --player --lib "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so"
 ```
+
+## 175. 普通房间的命令释放与房间信息访问
+
+〔观测〕[线程入口](#174-战役房名与服务线程的启动闭包)改为只捕获通道组后，`dae9af53` 仍在工作线程创建默认测试配置。它在全部管理器装配完毕后又取一次游戏状态、写一次默认房名，并把每条命令放进 `Vec<String>`。普通房间不使用返回的统计，却要等退出才释放这些字符串，绑定失败时也会锁房间来复制退出快照。
+
+〔观测〕原版 Linux 2.0.60 的 `0x438830 → 0x4500c0` 实际消费预置的七条命令。顺序为 `unknown`、`name_最初`、`reset_modes`、`level_0`、`stop`、`name_after`、`tail`。没有接入客户端。跟踪 `0x451c95 → 0x3faf60` 的返回槽、每次 `0x452464` 的析构和底层 `free` 的实参，七个非空字符串都在下一次取命令前释放。`0x451ccf` 清除运行位后继续取命令。最后的房名是 `after`。
+
+〔观测〕`0x46aa50` 和 `0x46be70` 分别取时钟与游戏状态，`0x3d3630` 排空队列。房间信息锁在捕获的 `Arc` 起点后 16 字节，写入见 `0x44eba6` 和 `0x44ece9`。只计进入临界区的次数。成功样本在最后处理事件时有十次更新，结束后没有为读取快照而再次加锁。原版绑定错误样本在 `0x452a1c` 上报失败，从未进入这把锁。模拟器接管线程边界、监听、系统时钟、TLS、随机源和日志输出。复原端使用本机测试进程与隔离网络下实际 TCP 绑定。
+
+| Linux x86-64 工作线程 | 取时钟前额外取状态 | 成功时返回前已释放的命令 | 成功时房间锁次数 | 端口占用时房间锁次数 |
+|---|---:|---:|---:|---:|
+| 原版 | 0 | 7 | 10 | 0 |
+| `dae9af53` 默认配置 | 1 | 0 | 11 | 1 |
+| 去掉隐式统计的普通入口，开发和玩家特性 | 0 | 7 | 10 | 0 |
+
+〔观测〕成功路径共比较 42 次操作的先后顺序，含最后一次空队列返回。玩家特性在带调试信息的测试程序中重复 3 次。另对发布库的编译输入做检查。§167、§171 两侧事件分派改用真正的管理器后，`remote.rs` 只供离线观测，Linux 玩家库的 `re/scaffold/` 输入从 Wave N 的 19 份降至 18 份。再隔离 `server_clock.rs` 和 `server_scope.rs` 后为 16 份。独立对局模拟器已移至 `re/scaffold/serve_match.rs`，不进入玩家库。直接运行原版线程或复原端普通线程均不依赖虚拟时钟配置。〔未知〕操作系统各次分配的地址、总内存和线程调度。控制发送端全部断开时的差异仍见[本机服务端](#51-本机服务端与房间广播)。
+
+在只启用回环的隔离网络中执行。`--check` 默认编译普通测试程序。可另传 `--binary` 指向用 `--no-default-features --features player-build` 编出的相同测试程序。`--baseline` 接受链接旧库的测试程序，旧签名需在传参时加上 `Default::default()` 作为首个参数。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/server_worker_trace.py --check
+"$P" re/tools/server_spawn_capture.py --check
+"$P" re/tools/server_shutdown_trace.py --check
+cargo test --offline --test server_worker_truth --test server_loop_truth --test server_lifetime_truth
+python3 re/tools/check_player_build_isolation.py --check
+```

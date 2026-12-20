@@ -25,7 +25,8 @@ use gw2_rebuild::graphwar_game_client::live_runtime::{LiveClientMode, LiveGameCl
 #[cfg(not(feature = "player-build"))]
 use gw2_rebuild::graphwar_game_client::live_runtime::live_client_diag_entry_count;
 use gw2_rebuild::graphwar_game_recorder::EventInfo;
-use gw2_rebuild::graphwar_game_server::{GraphwarGameServer, ServerThreadConfig};
+use gw2_rebuild::_scaffold::server_clock::ServerThreadConfig;
+use gw2_rebuild::graphwar_game_server::GraphwarGameServer;
 use gw2_rebuild::graphwar_game_state_manager::{GraphwarGameState, GraphwarGameStateManager};
 use gw2_rebuild::graphwar_local_player_manager::{GraphwarLocalPlayerManager, LocalPlayerProfile};
 use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;

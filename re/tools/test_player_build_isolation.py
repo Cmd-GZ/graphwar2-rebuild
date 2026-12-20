@@ -93,6 +93,9 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
             "re/scaffold/turn_probe.rs",
             "re/scaffold/remote.rs",
             "re/scaffold/room_server_room_provider.rs",
+            "re/scaffold/serve_match.rs",
+            "re/scaffold/server_clock.rs",
+            "re/scaffold/server_scope.rs",
             "re/scaffold/server_broker_http_handler.rs",
         ):
             with self.subTest(leaked_file=leaked_file):
@@ -122,6 +125,9 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
             "remote",
             "replaydiff",
             "root_wiring",
+            "serve_match",
+            "server_clock",
+            "server_scope",
             "tick_probe",
             "turn_probe",
         ):

@@ -1,5 +1,5 @@
 //! Linux 0x466d20 via tools/level_generator_oracle.py. One case uses both
-//! native callbacks. Two more supply only an acceptance sequence.
+//! native callbacks. Three supply only an acceptance sequence.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -58,8 +58,10 @@ fn payload(event: GraphwarEvent) -> Vec<u64> {
 
 #[test]
 fn linux_generation_both_callbacks_and_buffered_retries() {
+    let mut attempts = Vec::new();
     for row in include_str!("../fixtures/level_generation_flow_truth.jsonl").lines() {
         let flow: Flow = serde_json::from_str(row).unwrap();
+        attempts.push(flow.accept_on);
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
         let mut handler = GraphwarEventHandler::new(queue.clone());
         let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
@@ -120,4 +122,5 @@ fn linux_generation_both_callbacks_and_buffered_retries() {
             .collect();
         assert_eq!(events, flow.events);
     }
+    assert_eq!(attempts, [None, Some(3), Some(6), Some(26)]);
 }

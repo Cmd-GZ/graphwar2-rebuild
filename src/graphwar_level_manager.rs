@@ -375,9 +375,16 @@ impl CampaignSetup<'_> {
             container: Rc::downgrade(self.modules),
             event_queue: self.queue.clone(),
         };
+        #[cfg(not(feature = "player-build"))]
         let stream = crate::_scaffold::server_scope::generator(self.queue);
         generator.generate_level_custom(
-            &mut || stream.borrow_mut().next_u64(),
+            &mut || {
+                #[cfg(not(feature = "player-build"))]
+                if let Some(rng) = &stream {
+                    return rng.borrow_mut().next_u64();
+                }
+                rand::random()
+            },
             Box::new(terrain),
             Box::new(accept),
         );

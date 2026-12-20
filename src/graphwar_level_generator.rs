@@ -104,8 +104,11 @@ impl GraphwarLevelGenerator {
     /// Generates a standard multiplayer/skirmish level with scattered terrain (`min_count = 5`)
     /// and balanced cross-team reachability validation.
     pub fn generate_level(&self) {
-        let rng = crate::_scaffold::server_scope::generator(&self.event_queue);
-        self.generate_level_with_rng(&mut || rng.borrow_mut().next_u64());
+        #[cfg(not(feature = "player-build"))]
+        if let Some(rng) = crate::_scaffold::server_scope::generator(&self.event_queue) {
+            return self.generate_level_with_rng(&mut || rng.borrow_mut().next_u64());
+        }
+        self.generate_level_with_rng(&mut rand::random);
     }
 
     /// Generates a standard level drawing random words from `next`.

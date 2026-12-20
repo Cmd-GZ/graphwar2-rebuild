@@ -231,6 +231,7 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
                     let list = self.ban_list();
                     list.borrow_mut().by_connection.insert(id, address.ip());
                     self.connections.insert(id, ConnectionInfo { address, stream });
+                    #[cfg(not(feature = "player-build"))]
                     crate::_scaffold::server_scope::record_accept(&self.event_queue);
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,

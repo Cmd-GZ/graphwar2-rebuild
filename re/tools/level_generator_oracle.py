@@ -137,7 +137,8 @@ class Oracle(LinuxOracle):
         # Terrain one uses a central stack. Later generations use a distinct
         # layout, so leaked old events cannot hide behind equal payloads.
         words = [small] + [small, HALF, HALF] * 5 + [HALF] * 20
-        words += [small] + [small, HALF, HALF // 2] * 5 + [HALF] * 4
+        for _ in range(((accept_on or 1) - 1) // 5):
+            words += [small] + [small, HALF, HALF // 2] * 5 + [HALF] * 20
         self.words = iter(words)
         staged, paths = [], []
 
@@ -194,7 +195,7 @@ def main():
     for row in rows:
         print(row['case'], [(n, len(p)) for n, _, p in row['trials']], row['gave_up'])
     jsonl(OUT, rows, write)
-    flows = [Oracle().generate(accept_on) for accept_on in (None, 3, 6)]
+    flows = [Oracle().generate(accept_on) for accept_on in (None, 3, 6, 26)]
     jsonl(ROOT / 'fixtures/level_generation_flow_truth.jsonl', flows, write)
 
 

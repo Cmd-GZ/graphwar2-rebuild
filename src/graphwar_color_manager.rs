@@ -168,39 +168,8 @@ impl ColorRng for crate::_scaffold::rng::ChaCha12 {
     }
 }
 
-/// Deterministic RNG stub returning preset `u64` and `u8` sequences for unit tests.
-#[derive(Debug, Clone, Default)]
-pub struct SeqRng {
-    /// Preset `u64` values (returns `0` once exhausted).
-    pub u64s: Vec<u64>,
-    /// Preset `u8` values (returns `0` once exhausted).
-    pub u8s: Vec<u8>,
-    /// Cursor into `u64s`.
-    pub u64_pos: usize,
-    /// Cursor into `u8s`.
-    pub u8_pos: usize,
-}
-
-impl SeqRng {
-    /// Creates a deterministic RNG stub from preset `u64` and `u8` sequences.
-    pub fn new(u64s: Vec<u64>, u8s: Vec<u8>) -> Self {
-        Self { u64s, u8s, u64_pos: 0, u8_pos: 0 }
-    }
-}
-
-impl ColorRng for SeqRng {
-    fn next_usize(&mut self) -> usize {
-        let v = self.u64s.get(self.u64_pos).copied().unwrap_or(0);
-        self.u64_pos += 1;
-        v as usize
-    }
-
-    fn next_u8(&mut self) -> u8 {
-        let v = self.u8s.get(self.u8_pos).copied().unwrap_or(0);
-        self.u8_pos += 1;
-        v
-    }
-}
+#[cfg(not(feature = "player-build"))]
+pub use crate::_scaffold::rng::SeqRng;
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -295,8 +264,11 @@ impl GraphwarColorManager {
     /// Any previous color held by `entity_id` remains in `used` during selection so team changes
     /// will not re-pick an already occupied slot before overwriting.
     pub fn add_team_color(&mut self, entity_id: u32, team: GraphwarTeam) {
-        let rng = crate::_scaffold::server_scope::generator(&self.event_queue);
-        self.add_team_color_with_rng(entity_id, team, &mut *rng.borrow_mut());
+        #[cfg(not(feature = "player-build"))]
+        if let Some(rng) = crate::_scaffold::server_scope::generator(&self.event_queue) {
+            return self.add_team_color_with_rng(entity_id, team, &mut *rng.borrow_mut());
+        }
+        self.add_team_color_with_rng(entity_id, team, &mut crate::_scaffold::rng::ChaCha12::Thread);
     }
 
     /// Assigns a team color using an explicit [`ColorRng`] source.

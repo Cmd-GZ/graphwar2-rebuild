@@ -5,7 +5,7 @@ use crate::_scaffold::receive_probe::ReceiveProbe;
 use crate::_scaffold::root_wiring::{self, Wired};
 use crate::function_history_recorder::{FunctionData, FunctionHistoryRecorder};
 use crate::graphwar_campaign_control::CAMPAIGN_LEVEL_COUNT;
-use crate::graphwar_game_server::ServerThreadConfig;
+use crate::_scaffold::server_clock::ServerThreadConfig;
 use crate::graphwar_audio_control::{GraphwarAudioControl, SoundSlot, HUM_BUFFER_LENGTH, HUM_MIX_RATE, MASTER_BUS, PCM_FULL_SCALE, SFX_HUMM};
 use crate::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
 use crate::graphwar_function_manager::GraphwarFunctionManager;

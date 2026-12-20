@@ -19,8 +19,6 @@ pub struct ServerScope(Rc<Session>);
 
 thread_local! {
     static ACTIVE: RefCell<Option<ServerScope>> = const { RefCell::new(None) };
-    // 独立调用上行入口时没有指定种子，沿用本线程随机流。
-    static DEFAULT_RNG: Generator = Rc::new(RefCell::new(ChaCha12::Thread));
 }
 
 impl ServerScope {
@@ -36,14 +34,18 @@ impl ServerScope {
         self.0.accepted.get()
     }
 
-    pub fn during<T>(&self, pump: impl FnOnce() -> T) -> T {
+    pub(crate) fn enter(&self) -> impl Drop {
         struct Restore(Option<ServerScope>);
         impl Drop for Restore {
             fn drop(&mut self) {
                 ACTIVE.replace(self.0.take());
             }
         }
-        let _outer = Restore(ACTIVE.replace(Some(self.clone())));
+        Restore(ACTIVE.replace(Some(self.clone())))
+    }
+
+    pub fn during<T>(&self, pump: impl FnOnce() -> T) -> T {
+        let _outer = self.enter();
         pump()
     }
 
@@ -63,11 +65,8 @@ pub(crate) fn record_accept(queue: &Rc<Queue>) {
     }
 }
 
-pub(crate) fn generator(queue: &Rc<Queue>) -> Generator {
-    match ServerScope::current(queue) {
-        Some(ServerScope(session)) => session.rng.clone(),
-        None => DEFAULT_RNG.with(Clone::clone),
-    }
+pub(crate) fn generator(queue: &Rc<Queue>) -> Option<Generator> {
+    ServerScope::current(queue).map(|s| s.0.rng.clone())
 }
 
 #[cfg(test)]
@@ -84,17 +83,17 @@ mod tests {
         outer.during(|| {
             record_accept(&a);
             record_accept(&b);
-            assert!(Rc::ptr_eq(&generator(&a), &outer.0.rng));
+            assert!(Rc::ptr_eq(&generator(&a).unwrap(), &outer.0.rng));
             let failed = catch_unwind(AssertUnwindSafe(|| {
                 inner.during(|| {
-                    assert!(Rc::ptr_eq(&generator(&b), &inner.0.rng));
+                    assert!(Rc::ptr_eq(&generator(&b).unwrap(), &inner.0.rng));
                     record_accept(&a);
                     record_accept(&b);
                     panic!("unwind nested server");
                 })
             }));
             assert!(failed.is_err());
-            assert!(Rc::ptr_eq(&generator(&a), &outer.0.rng));
+            assert!(Rc::ptr_eq(&generator(&a).unwrap(), &outer.0.rng));
             record_accept(&a);
         });
         record_accept(&a);

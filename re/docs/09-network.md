@@ -225,7 +225,8 @@
 ## 6. 我方服务端、Broker 与协议实现
 
 - **`re/scaffold/protocol.rs`**：完整 74 事件线格式编解码与 `Frame`（`u16` BE + JSON）。
-- **`src/graphwar_game_server.rs` & `re/scaffold/offline_match.rs`**：完整对局 TCP 服务端循环（支持顺回合与同时回合、`Match::fire_batch`、AI 进化接入），可通过 `re/examples/serve_match.rs` 启动并用 `re/tests/server_match.rs` 验证。
+- [本机房间](../../src/graphwar_game_server.rs)从 `GraphwarGameServer::start` 进入 `game_server_thread`，负责端口回报、20 个管理器与 60 Hz 的事件循环。普通启动与发给测试的统计分开，见[命令与退出](06-verification.md#175-普通房间的命令释放与房间信息访问)。
+- [独立单连接模拟器](../scaffold/serve_match.rs)配合 `re/scaffold/offline_match.rs` 支持顺回合、同时回合、`Match::fire_batch` 和 AI 进化。入口为 `re/examples/serve_match.rs`，验收见 `re/tests/server_match.rs`。复原客户端开房直接运行本机房间。
 - `re/scaffold/server_broker_*.rs`（注：`ServerBrokerRequestConnectionServer` 已迁入 `src/server_broker_request_connection.rs`）与 `re/scaffold/room_server_room_provider.rs` 分别复原 Windows 目录的收发及房间提供端的管理逻辑，见 `re/tests/windows_broker_truth.rs`。`re/examples/serve_broker.rs` 启动的是独立的本地模拟器 `re/scaffold/broker.rs`，见 `re/tests/broker.rs`。
 - **`src/graphwar_lan_vbox.rs`、`src/graphwar_client_connection_handler.rs`、`src/graphwar_backend.rs`、`src/graphwar_stream_buffer.rs`、`src/graphwar_lan_broadcaster_v6.rs`、`src/graphwar_server_broker_handler.rs`**：对应原版模块的状态机、活体非阻塞 UDP LAN / TCP Broker 收发及 `GraphwarBackend` 接线实现（环回 UDP/TCP 与 `LanVBoxCore` 验收见 `re/tests/lan_broker_live_truth.rs`）。
 

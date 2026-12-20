@@ -26,11 +26,11 @@ use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::graphwar_game_info::GameInfo;
+use gw2_rebuild::_scaffold::server_clock::{run_configured, ServerThreadConfig};
 use gw2_rebuild::graphwar_game_server::{
-    game_server_thread, GraphwarGameServer, ServerThreadChannels,
-    ServerThreadConfig, ROOM_INFO_UPDATE_EVENTS, SERVER_JOIN_FAILED_MSG, SERVER_MANAGER_COUNT,
-    SERVER_MANAGER_NAMES, SERVER_PERIODIC_TICK_MODULO, SERVER_RESET_MODES_CMD, SERVER_STOP_CMD,
-    SERVER_STOP_LOG_MSG,
+    GraphwarGameServer, ServerThreadChannels, ROOM_INFO_UPDATE_EVENTS, SERVER_JOIN_FAILED_MSG,
+    SERVER_MANAGER_COUNT, SERVER_MANAGER_NAMES, SERVER_PERIODIC_TICK_MODULO,
+    SERVER_RESET_MODES_CMD, SERVER_STOP_CMD, SERVER_STOP_LOG_MSG,
 };
 use gw2_rebuild::graphwar_game_state_manager::{
     ENDING_TO_SETUP_DELAY_TICKS,
@@ -371,7 +371,7 @@ fn game_server_thread_assembles_20_managers_runs_60hz_and_handles_all_control_co
         check_single_connection: false,
     };
 
-    let summary = game_server_thread(cfg, channels);
+    let summary = run_configured(cfg, channels);
     let reported_port = port_rx.recv().expect("port message").expect("bind ok");
     assert_eq!(summary.bound_port, Some(reported_port));
     assert!(reported_port > 0);
@@ -416,7 +416,7 @@ fn game_server_thread_reset_modes_and_stop_command_restore_defaults() {
         max_ticks: Some(100),
         max_sleep_ms: 0,
     };
-    let summary = game_server_thread(
+    let summary = run_configured(
         cfg,
         ServerThreadChannels {
             inbound: cmd_rx,
@@ -454,7 +454,7 @@ fn embedded_game_server_and_client_connection_handler_complete_loopback_tcp_hand
             seed: Some([9u8; 32]),
             ..Default::default()
         };
-        tx.send(game_server_thread(config, channels)).unwrap();
+        tx.send(run_configured(config, channels)).unwrap();
     });
     assert_eq!(handle.thread.as_ref().unwrap().thread().name(), Some("room-auto"));
     let port = handle.get_server_port().expect("embedded server port");

@@ -114,3 +114,40 @@ mod tests {
         assert_ne!(s, t, "两次种子不应相同");
     }
 }
+
+/// Deterministic RNG stub returning preset `u64` and `u8` sequences for unit tests.
+#[cfg(not(feature = "player-build"))]
+#[derive(Debug, Clone, Default)]
+pub struct SeqRng {
+    /// Preset `u64` values (returns `0` once exhausted).
+    pub u64s: Vec<u64>,
+    /// Preset `u8` values (returns `0` once exhausted).
+    pub u8s: Vec<u8>,
+    /// Cursor into `u64s`.
+    pub u64_pos: usize,
+    /// Cursor into `u8s`.
+    pub u8_pos: usize,
+}
+
+#[cfg(not(feature = "player-build"))]
+impl SeqRng {
+    /// Creates a deterministic RNG stub from preset `u64` and `u8` sequences.
+    pub fn new(u64s: Vec<u64>, u8s: Vec<u8>) -> Self {
+        Self { u64s, u8s, u64_pos: 0, u8_pos: 0 }
+    }
+}
+
+#[cfg(not(feature = "player-build"))]
+impl crate::graphwar_color_manager::ColorRng for SeqRng {
+    fn next_usize(&mut self) -> usize {
+        let v = self.u64s.get(self.u64_pos).copied().unwrap_or(0);
+        self.u64_pos += 1;
+        v as usize
+    }
+
+    fn next_u8(&mut self) -> u8 {
+        let v = self.u8s.get(self.u8_pos).copied().unwrap_or(0);
+        self.u8_pos += 1;
+        v
+    }
+}

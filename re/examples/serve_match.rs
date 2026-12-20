@@ -3,7 +3,7 @@
 //! ```bash
 //! cargo run --quiet --example serve_match -- 127.0.0.1:39997
 //! ```
-use gw2_rebuild::graphwar_game_server::{run, Config};
+use gw2_rebuild::_scaffold::serve_match::{run, Config};
 
 fn main() {
     let addr = std::env::args().nth(1).unwrap_or_else(|| "127.0.0.1:0".to_string());

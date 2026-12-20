@@ -6,8 +6,8 @@ Checks three invariants on Linux x86-64:
    symbols (`__cxa_thread_atexit_impl`, `gdext_rust_init`) and zero `gw2_*`
    research C-ABI symbols (matching `.reference/game/libgraphwarrust.so` when present).
 2. Release `player-build` `dep-info` `re/scaffold/**/*.rs` input count drops cleanly
-   from the Wave F baseline (63) to <= 18 with zero forbidden research modules and all
-   14 runtime-critical `keep-runtime` modules intact.
+   from the Wave F baseline (63) to <= 16 with zero forbidden research modules and all
+   12 runtime-critical `keep-runtime` modules intact.
 3. Dev-build (`--features gdext-bindings`) `libgw2_rebuild.so` retains all 8
    `gw2_*` C-ABI exports required by Python ctypes oracles (`capi_check.py`, etc.).
 """
@@ -26,7 +26,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 ORIG_LINUX_SO = REPO_ROOT / ".reference" / "game" / "libgraphwarrust.so"
 
 BASELINE_LINUX_SCAFFOLD_COUNT = 63
-MAX_LINUX_SCAFFOLD_COUNT = 18
+MAX_LINUX_SCAFFOLD_COUNT = 16
 
 EXPECTED_PLAYER_EXPORTS = frozenset({
     "__cxa_thread_atexit_impl",
@@ -56,8 +56,6 @@ REQUIRED_KEEP_RUNTIME_LINUX = frozenset({
     "re/scaffold/replay_inflate.rs",
     "re/scaffold/replay_store.rs",
     "re/scaffold/rng.rs",
-    "re/scaffold/server_clock.rs",
-    "re/scaffold/server_scope.rs",
     "re/scaffold/token.rs",
 })
 
@@ -95,12 +93,15 @@ FORBIDDEN_ISOLATED_RESEARCH = frozenset({
     "re/scaffold/replaydiff.rs",
     "re/scaffold/room_server_room_provider.rs",
     "re/scaffold/root_wiring.rs",
+    "re/scaffold/serve_match.rs",
     "re/scaffold/server.rs",
     "re/scaffold/server_broker_http_handler.rs",
     "re/scaffold/server_broker_provider_connection.rs",
     "re/scaffold/server_broker_request_connection.rs",
     "re/scaffold/server_broker_room_provider_handler.rs",
     "re/scaffold/server_broker_room_request_handler.rs",
+    "re/scaffold/server_clock.rs",
+    "re/scaffold/server_scope.rs",
     "re/scaffold/shot_settle.rs",
     "re/scaffold/tick_probe.rs",
     "re/scaffold/turn_probe.rs",

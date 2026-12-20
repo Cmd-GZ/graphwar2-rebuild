@@ -17,9 +17,8 @@ use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
 use gw2_rebuild::graphwar_game_client::live_runtime::{
     LiveClientMode, LiveEntityRecord, LiveGameClient,
 };
-use gw2_rebuild::graphwar_game_server::{
-    GraphwarGameServer, ServerThreadConfig, SERVER_DEFAULT_BIND_ADDR,
-};
+use gw2_rebuild::_scaffold::server_clock::ServerThreadConfig;
+use gw2_rebuild::graphwar_game_server::{GraphwarGameServer, SERVER_DEFAULT_BIND_ADDR};
 use gw2_rebuild::graphwar_local_player_manager::LocalPlayerProfile;
 use gw2_rebuild::graphwar_mode_manager::FunctionMode;
 use gw2_rebuild::graphwar_game_recorder::EventInfo;

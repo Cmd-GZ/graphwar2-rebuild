@@ -41,6 +41,9 @@ pub mod plane;
 pub mod receive_probe;
 #[cfg(not(feature = "player-build"))]
 pub mod server;
+#[cfg(not(feature = "player-build"))]
+pub mod serve_match;
+#[cfg(not(feature = "player-build"))]
 pub mod server_scope;
 #[cfg(not(feature = "player-build"))]
 pub mod shot_settle;
@@ -295,6 +298,7 @@ pub mod offline_events;
 pub mod offline_handshake;
 
 pub mod rng;
+#[cfg(not(feature = "player-build"))]
 pub mod server_clock;
 pub mod sampler;
 pub mod token;

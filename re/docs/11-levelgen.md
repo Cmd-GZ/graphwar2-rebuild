@@ -74,6 +74,8 @@ for i in 0..n:
 
 〔逐位〕在两个实体的样本中，第 3 次通过时各次验收看到的暂存长度为 `[8,10,12]`，第 6 次通过时为 `[8,10,12,14,16,8]`。同地形早先尝试的 `PosInfo` 仍在，换地形才清掉。这两组替换了验收闭包。第三组执行默认地形与原验收 `0x4661a0 → 0x467530`，在 `0x468639` 核对实际路径表，见 [08-plane.md](08-plane.md) §5。
 
-〔未知〕各战役关卡的验收判据仍需逐项确认。原版 `0x466d20` 外层没有固定重试上限。当前 `graphwar_game_server.rs` 战役宿主在第 24 次进入验收时放行属于本地保护，不能用于推断原游戏。
+〔观测〕原版 `0x466d20` 外层未见固定重试上限。当前战役由 `CampaignSetup::generate_and_start` 将验收回调传入 `GraphwarLevelGenerator::generate_level_custom`，两处都没有第 24 次强行放行的分支。
+
+〔逐位〕[受控重试样本](../fixtures/level_generation_flow_truth.jsonl)保留原版地形生成逻辑，将验收回调设为前 25 次拒绝、第 26 次通过。暂存长度 `[8, 10, 12, 14, 16]` 重复五轮后为 `8`。复原端正好读完 200 个给定的 64 位随机字，最后主队列的 9 条事件与原版逐字段相同，浮点数按位型比较。复跑 `.reference/venv/bin/python re/tools/level_generator_oracle.py --check` 和 `cargo test --offline --test level_generation_flow_truth`。〔未知〕这次实验没有检验自然条件下各战役验收回调的完整判据。
 
 原版探针、Rust 回归和选种的完整命令见 [06-verification.md](06-verification.md) §11。

@@ -399,8 +399,11 @@ impl GraphwarTurnManager {
 
     /// Shuffle registered players, interleave teams, and rotate the starting offset.
     pub fn initialize_players_turns(&mut self) {
-        let rng = crate::_scaffold::server_scope::generator(&self.event_queue);
-        self.initialize_players_turns_with_rng(&mut || rng.borrow_mut().next_u32());
+        #[cfg(not(feature = "player-build"))]
+        if let Some(rng) = crate::_scaffold::server_scope::generator(&self.event_queue) {
+            return self.initialize_players_turns_with_rng(&mut || rng.borrow_mut().next_u32());
+        }
+        self.initialize_players_turns_with_rng(&mut rand::random);
     }
 
     /// Shuffle and interleave player turn order using an explicit `u32` RNG stream.

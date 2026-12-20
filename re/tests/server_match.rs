@@ -43,7 +43,7 @@
 //!    有 4 个障碍，当时第 18 回合 3 死并触发 EndingGame。
 //! 5. 0x51b440 的完整代循环和 0x4785f0 的士兵记忆归位后，沿用 [12;32]，
 //!    两条回归均在第 9 回合收场。20 回合上限和断言保持不变。
-use gw2_rebuild::graphwar_game_server::{serve_stream, serve_stream_logged, Config, TurnLog};
+use gw2_rebuild::_scaffold::serve_match::{serve_stream, serve_stream_logged, Config, TurnLog};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

@@ -39,9 +39,8 @@ use gw2_rebuild::graphwar_function_evolutionator::{
     Evaluation, GraphwarFunctionEvolutionator, Individual, Phase, VarMode,
 };
 use gw2_rebuild::graphwar_function_manager::{GraphwarFunctionData, GraphwarFunctionManager};
-use gw2_rebuild::graphwar_game_server::{
-    game_server_thread_with, GraphwarGameServer, ServerThreadConfig,
-};
+use gw2_rebuild::_scaffold::server_clock::{game_server_thread_with, ServerThreadConfig};
+use gw2_rebuild::graphwar_game_server::GraphwarGameServer;
 use gw2_rebuild::graphwar_life_manager::{GraphwarLifeData, GraphwarLifeManager, LifeState};
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;

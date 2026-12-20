@@ -5,9 +5,9 @@ mod server_io;
 
 use gw2_rebuild::_scaffold::{id_probe::IdProbe, server_clock::ServerClock};
 use gw2_rebuild::graphwar_event_handler::DISPATCH_NAME_TAGS;
+use gw2_rebuild::_scaffold::server_clock::{game_server_thread_on, ServerThreadConfig};
 use gw2_rebuild::graphwar_game_server::{
-    game_server_thread_on, GameServerData, RxTxData, ServerThreadChannels, ServerThreadConfig,
-    SERVER_STOP_LOG_MSG,
+    GameServerData, RxTxData, ServerThreadChannels, SERVER_STOP_LOG_MSG,
 };
 use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;

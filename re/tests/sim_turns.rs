@@ -631,13 +631,13 @@ mod tcp {
     }
 
     pub fn start_server(
-        cfg: gw2_rebuild::graphwar_game_server::Config,
+        cfg: gw2_rebuild::_scaffold::serve_match::Config,
     ) -> (std::net::SocketAddr, std::thread::JoinHandle<()>) {
         let l = TcpListener::bind(&cfg.addr).expect("bind");
         let addr = l.local_addr().unwrap();
         let h = std::thread::spawn(move || {
             let mut sock = l.accept().expect("accept").0;
-            gw2_rebuild::graphwar_game_server::serve_stream(&mut sock, &cfg).ok();
+            gw2_rebuild::_scaffold::serve_match::serve_stream(&mut sock, &cfg).ok();
         });
         (addr, h)
     }
@@ -654,7 +654,7 @@ mod tcp {
 ///   `FunctionInfo` / `FunctionPoints` / `FunctionActive` 各 N 条。
 #[test]
 fn simultaneous_round_over_tcp_emits_one_grouped_batch() {
-    use gw2_rebuild::graphwar_game_server::{Config, FIRST_PLAYER_ID};
+    use gw2_rebuild::_scaffold::serve_match::{Config, FIRST_PLAYER_ID};
     use std::io::Write;
     use std::net::TcpStream;
     use tcp::*;
