@@ -5,8 +5,13 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-#[cfg(not(feature = "player-build"))] use crate::_scaffold::{broker_runtime::BrokerDiagnostics, lan_runtime::LanDiagnostics};
-use crate::_scaffold::lan_runtime::LanTickSummary;
+#[cfg(not(feature = "player-build"))]
+pub use crate::_scaffold::lan_runtime::BackendNetworkTickSummary;
+#[cfg(not(feature = "player-build"))]
+use crate::_scaffold::{
+    broker_runtime::BrokerDiagnostics,
+    lan_runtime::{LanDiagnostics, LanTickSummary},
+};
 use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_game_client::{CommandAction, GraphwarGameClient};
 use crate::graphwar_game_server::GraphwarGameServer;
@@ -76,15 +81,6 @@ pub struct GraphwarBackend {
 
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<GraphwarBackend>() == if cfg!(windows) { 616 } else { 608 });
-
-/// Per-frame network polling summary returned by [`GraphwarBackend::process_live_network`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct BackendNetworkTickSummary {
-    /// Single-frame UDP receive/transmit/TTL summary if a LAN broadcaster is installed.
-    pub lan: Option<LanTickSummary>,
-    /// Single-frame TCP polling summary if a global broker handler is installed.
-    pub broker: Option<BrokerTickSummary>,
-}
 
 /// Placeholder `[::1]:0` address passed when constructing an offline replay client.
 pub const REPLAY_CLIENT_ADDR: ([u8; 16], u16) =
@@ -178,7 +174,11 @@ impl GraphwarBackend {
                 }
             }
         }
-        self.process_lan(None);
+        if let Some(lan) = &mut self.lan_broadcaster {
+            let _tick = lan.process();
+            #[cfg(not(feature = "player-build"))]
+            self.record_lan_diagnostics(&_tick);
+        }
         self.process_broker();
     }
 
@@ -375,58 +375,12 @@ impl GraphwarBackend {
         }
     }
 
-    pub fn set_live_lan_room_info(
-        &mut self,
-        info: crate::graphwar_game_info::GameInfo,
-        server_port: u16,
-    ) -> bool {
-        let Some(lan) = &mut self.lan_broadcaster else {
-            return false;
-        };
-        lan.publish(info, server_port);
-        true
-    }
-
-    pub fn clear_live_lan_room_info(&mut self) -> bool {
-        let Some(lan) = &mut self.lan_broadcaster else {
-            return false;
-        };
-        lan.clear_room_info();
-        true
-    }
-
-    pub fn is_live_lan_running(&self) -> bool {
-        self.lan_broadcaster
-            .as_ref()
-            .is_some_and(GraphwarLanBroadcasterV6::is_live)
-    }
-
-    pub fn live_lan_local_addr(&self) -> Option<std::net::SocketAddr> {
-        self.lan_broadcaster.as_ref()?.local_addr()
-    }
-
-    pub fn live_lan_has_room_info(&self) -> bool {
-        self.lan_broadcaster
-            .as_ref()
-            .is_some_and(GraphwarLanBroadcasterV6::has_room_info)
-    }
-
     #[cfg(not(feature = "player-build"))] pub fn live_lan_packets_received(&self) -> u64 {
         self.lan_diagnostics_counts().0
     }
 
     #[cfg(not(feature = "player-build"))] pub fn live_lan_broadcasts_sent(&self) -> u64 {
         self.lan_diagnostics_counts().1
-    }
-
-    fn process_lan(&mut self, now: Option<std::time::Instant>) -> Option<LanTickSummary> {
-        let lan = self.lan_broadcaster.as_mut()?;
-        let tick = match now {
-            Some(t) => lan.process_at(t),
-            None => lan.process(),
-        };
-        #[cfg(not(feature = "player-build"))] self.record_lan_diagnostics(&tick);
-        Some(tick)
     }
 
     pub fn live_broker_running(&self) -> bool {
@@ -503,7 +457,7 @@ impl GraphwarBackend {
         self.broker_diagnostics_counts().1
     }
 
-    fn process_broker(&mut self) -> Option<BrokerTickSummary> {
+    pub(crate) fn process_broker(&mut self) -> Option<BrokerTickSummary> {
         let tick = self.broker.as_mut()?.process();
         #[cfg(not(feature = "player-build"))] self.observe_broker_diagnostics(&tick);
         Some(tick)
@@ -537,25 +491,6 @@ impl GraphwarBackend {
         addr: &std::net::SocketAddr,
     ) -> Option<crate::graphwar_lan_vbox::RoomSnapshot> {
         self.broker.as_ref()?.get_room_snapshot(addr)
-    }
-
-    /// Polls installed LAN and broker network handlers for one frame using the current monotonic clock.
-    pub fn process_live_network(&mut self) -> BackendNetworkTickSummary {
-        BackendNetworkTickSummary {
-            lan: self.process_lan(None),
-            broker: self.process_broker(),
-        }
-    }
-
-    /// Polls installed LAN and broker network handlers for one frame at explicit timestamp `now`.
-    pub fn process_live_network_at(
-        &mut self,
-        now: std::time::Instant,
-    ) -> BackendNetworkTickSummary {
-        BackendNetworkTickSummary {
-            lan: self.process_lan(Some(now)),
-            broker: self.process_broker(),
-        }
     }
 
     /// Allocates a subscription ID, records `(name, callback)` in `self.subscriptions`, and attaches a proxy to `self.client` if active.
@@ -890,7 +825,7 @@ impl GraphwarBackend {
             .unwrap_or((0, 0))
     }
 
-    fn record_lan_diagnostics(&self, tick: &LanTickSummary) {
+    pub(crate) fn record_lan_diagnostics(&self, tick: &LanTickSummary) {
         let key = self.diagnostics_key();
         if let Ok(mut table) = backend_diagnostics_table().lock() {
             table.entry(key).or_default().lan.record(tick);

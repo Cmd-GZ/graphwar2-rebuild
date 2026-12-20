@@ -72,6 +72,7 @@
 
     #[test]
     fn lan_constructor_guard_and_stop_use_the_owned_socket() {
+        let _guard = crate::_scaffold::lan_runtime::socket_test_guard();
         let mut b = GraphwarBackend::default();
         b.stop_lan_broadcaster();
         let bound = b.start_lan_broadcaster(0).unwrap();
@@ -89,6 +90,7 @@
 
     #[test]
     fn lan_bind_failure_still_installs_and_requires_a_stop() {
+        let _guard = crate::_scaffold::lan_runtime::socket_test_guard();
         let mut b = GraphwarBackend::default();
         let occupied = std::net::UdpSocket::bind("[::]:0").unwrap();
         let port = occupied.local_addr().unwrap().port();

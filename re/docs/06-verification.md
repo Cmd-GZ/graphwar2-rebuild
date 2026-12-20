@@ -1314,7 +1314,7 @@ GODOT=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
 
 ## 50. 局域网广播器与大厅端口
 
-〔逐位〕`re/tools/lan_lifetime_oracle.py` 使用 Linux 和 Android 原版，固定哈希种子与时钟，接管 UDP 调用和诊断输出。两侧 38 步的调用序列、时间戳、实际发送字节、表项及待收包数一致，结果在 `fixtures/lan_lifetime_truth.jsonl`。每次有表项时也检查 `get_game_info` 返回桶内 +32 的指针。未比较内存填充、哈希桶的排列和真实系统分配的句柄号。
+〔逐位〕`re/tools/lan_lifetime_oracle.py` 使用 Linux 和 Android 原版，固定哈希种子与时钟，接管 UDP 调用并采集标准输出（§210）。两侧 38 步的调用序列、时间戳、实际发送字节、表项及待收包数一致，结果在 `fixtures/lan_lifetime_truth.jsonl`。每次有表项时也检查 `get_game_info` 返回桶内 +32 的指针。未比较内存填充、哈希桶的排列和真实系统分配的句柄号。
 
 | 动作 | Linux | Android | 核对内容 |
 |---|---|---|---|
@@ -6286,4 +6286,23 @@ P=.reference/venv/bin/python
 "$P" re/tools/test_global_triage.py -k timer
 unshare -Urn bash -ec 'ip link set lo up
   .reference/venv/bin/python re/tools/time_probe_scene.py --check --client client'
+```
+
+## 210. 局域网公告与玩家构建
+
+〔观测〕§50 的广播器在 Linux `0x457790`、Android `0x3de310` 处理一帧。无效 UTF-8 和 `WouldBlock` 静默。能解码为文本却不能还原为 `GameInfo` 时，原版把收到的文本原样写入标准输出，限于本次读取的 1000 B 缓冲区。其余接收错误先打印再关套接字。发送失败保留套接字并更新广播时刻。三条消息分别标来源行 97、104、126，对应 Linux `0x4579da / 0x457aa7 / 0x457d87` 和 Android `0x3de4c0 / 0x3de554 / 0x3de8b4`。
+
+〔逐位〕[广播器探针](../tools/lan_lifetime_oracle.py)让两份原版执行格式化，在 `write(1, …)` 收取字节。时钟、UDP 和错误码 9 的系统译文 `Bad file descriptor` 由探针给定。两端三条反序列化失败和一条接收错误连时间戳、换行一致。与 `ca366250` 的 38 步相比只有第 22–24、29 步多出标准输出。复原端 Linux 测试另以真实系统错误驱动，忽略墙钟后核对四条消息。
+
+〔观测〕另在 Linux `0x5060d0`、Android `0x46b210` 注入序列化失败，接管合成错误对象的释放。两端打印第 126 行，未尝试发送，保留句柄，末次广播时刻推进到 1,000,000,001 ns。〔未知〕未找到正常房间输入自然触发此分支的样本。
+
+〔观测〕[大厅场景](../tools/lan_output_scene.py)在独立网络空间用两个 IPv6 回环发送端连续排入七包。前六帧依次显示空、空、A、B、B、C，随后出现 C 和 D。同一发送端沿用一行，切到 Global 再返回会重建两行，退出大厅重进为空。每侧 18 个快照核对文字、人数、锁定、四枚图标与行实例复用，双行顺序按房名归一。两条错误仅在标准输出中出现，未进入本地 `/log` 响应。再让同一端先报锁定旧端口，再报解锁新端口，按加入键时只有新端口收到连接。开发版另保留测试用 `room_address`，原版与玩家版均无此元数据。未测跨主机组播或公网目录。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/lan_lifetime_oracle.py --check
+"$P" re/tools/check_player_build_isolation.py --check --build
+unshare -Urn bash -ec 'ip link set lo up
+  .reference/venv/bin/python re/tools/lan_output_scene.py --check
+  .reference/venv/bin/python re/tools/lan_output_scene.py --check --player --client .gw2-build/client'
 ```

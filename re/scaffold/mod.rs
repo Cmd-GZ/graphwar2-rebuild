@@ -125,6 +125,7 @@ pub mod server_broker_request_connection;
 pub mod server_broker_room_request_handler;
 #[cfg(not(feature = "player-build"))]
 pub(crate) mod broker_runtime;
+#[cfg(not(feature = "player-build"))]
 pub mod lan_runtime;
 #[cfg(not(feature = "player-build"))]
 pub mod capi;

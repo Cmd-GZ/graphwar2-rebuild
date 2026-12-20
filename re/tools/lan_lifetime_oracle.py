@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the supplied Linux and Android LAN slots and packet paths.
 
-No network or Godot calls. Mock clock, RandomState, std UDP I/O and logs.
+No network or Godot calls. Mock clock, RandomState, std UDP I/O and libc.
 Run original address parsing, GameInfo setter and serde, HashMap, timeout
 comparisons, socket replacement, backend install and drop instructions.
 """
@@ -56,19 +56,19 @@ class Lan(GodotCalls):
         self.hook(0x8f44f0, 0x80b674, self.nonblocking)
         self.hook(0x8f46f0, 0x80b8c8, self.recv)
         self.hook(0x9026a0, 0x81678c, self.send)
-        self.hook(0x906630, 0x81a7fc, lambda: None)
-        self.hook(0 if self.arm else e.rq(0x9ba718), 0x82fa28,
-                  lambda: e.wr(self.out(), struct.pack('<3Q', 0, 1, 0)))  # fmt for logs only
         for linux, android, name in (
             (0x457480, 0x3de064, 'new'),
             (0x457600, 0x3de19c, 'start'),
         ):
             p = android if self.arm else linux
             self.uc.hook_add(UC_HOOK_CODE, self.trace, name, begin=p, end=p)
+        imports = {'clock_gettime': self.clock, 'write': self.stdout,
+                   'strerror_r': self.strerror, '__xpg_strerror_r': self.strerror,
+                   'strlen': lambda: self.e.rd(self.arg(0), 128).index(0)}
         for p, name in e.imports.copy().items():
-            if name == 'clock_gettime':
+            if name in imports:
                 e.imports.pop(p)
-                self.hook(p, p, self.clock)
+                self.hook(p, p, imports[name])
         self.fd = 37
         self.t = 0
         self.steps = []
@@ -88,6 +88,18 @@ class Lan(GodotCalls):
     def clock(self):
         self.e.wr(self.arg(1), struct.pack('<QQ', 100 + self.t // NS, self.t % NS))
         return 0
+
+    def strerror(self):
+        message = b'Bad file descriptor\0'
+        assert self.arg(0) == 9 and self.arg(2) >= len(message)
+        self.e.wr(self.arg(1), message)
+        return 0
+
+    def stdout(self):
+        assert self.arg(0) == 1
+        data = self.e.rd(self.arg(1), self.arg(2))
+        self.steps.append(['stdout', data.decode()])
+        return len(data)
 
     def time(self, p):
         sec, nano = struct.unpack('<QI', self.e.rd(p, 12))
@@ -266,11 +278,41 @@ class Lan(GodotCalls):
         yield self.run('stop')
 
 
+def serialization_failure(vm):
+    """Force a serializer error and intercept only the opaque error's drop."""
+    lan = Lan(vm)
+    lan.run('start', PORT)
+    lan.run('set', 'LAN')
+    opaque = vm.alloc(64)
+
+    def fail():
+        lan.steps.append('serialize')
+        return opaque
+
+    def drop():
+        assert lan.arg(0) == NO_INFO and lan.arg(1) == opaque
+        lan.steps.append('drop-error')
+
+    lan.hook(0x5060d0, 0x46b210, fail)
+    lan.hook(0x45eb10, 0x3ea804, drop)
+    row = lan.run('process', at=NS + 1)
+    msg = ('[1970-01-01 00:01:41.000000001 UTC] src/graphwar_lan_broadcaster_v6.rs:126'
+           ' - Failed to serialize game info.\n')
+    assert row['steps'] == [['recv', 37, 1000], 'serialize', ['stdout', msg], 'drop-error']
+    assert row['after']['last'] == NS + 1 and row['after']['fd'] == 37
+    return row
+
+
 def main():
     write = fixture_mode(__doc__)
     rows = list(Lan(LinuxOracle()).rows())
     android = list(Lan(AndroidOracle()).rows())
     assert rows == android
+    logs = [(row, step) for row in rows for step in row['steps'] if step[0] == 'stdout']
+    assert len(logs) == 4
+    assert [s[0] for s in logs[-1][0]['steps']] == ['recv', 'stdout', 'close']
+    assert serialization_failure(LinuxOracle()) == serialization_failure(AndroidOracle())
+    print('Linux/Android: four stdout writes, plus one injected serializer error per image')
     jsonl(ROOT / 'fixtures/lan_lifetime_truth.jsonl', rows, write)
 
 

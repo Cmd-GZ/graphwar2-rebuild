@@ -177,8 +177,8 @@ src/graphwar_play_screen_control.rs	605	GraphwarPlayScreenControl::disable_repla
 src/graphwar_play_screen_control.rs	619	GraphwarPlayScreenControl::update_view_function_button_texture	src/graphwar_play_screen_control.rs:2264	9	14	顺序一致	4	1	619..619	1	是	0x3dc630	S	—
 src/graphwar_play_screen_control.rs	625	GraphwarPlayScreenControl::update_names_button_texture	src/graphwar_play_screen_control.rs:2271	10	6	顺序一致	5	1	625..625	1	是	0x3dc470	S	—
 src/graphwar_game_client.rs	53	GraphwarGameClient::new	src/graphwar_game_client.rs:151	1	0	首个匹配	—	22	53..74	1	是	0x517690	S	—
-src/graphwar_game_client.rs	84	GraphwarBackend::start_client_to_local_server	src/graphwar_backend.rs:628	2	31	他在别文件	9	2	84..222	1	是	0x515590	A	—
-src/graphwar_game_client.rs	84	GraphwarBackend::start_client_to_remote_server	src/graphwar_backend.rs:661	3	0	交叠(G2)	0	1	84..84	1	是	0x5159a0	A	—
+src/graphwar_game_client.rs	84	GraphwarBackend::start_client_to_local_server	src/graphwar_backend.rs:563	2	31	他在别文件	9	2	84..222	1	是	0x515590	A	—
+src/graphwar_game_client.rs	84	GraphwarBackend::start_client_to_remote_server	src/graphwar_backend.rs:596	3	0	交叠(G2)	0	1	84..84	1	是	0x5159a0	A	—
 src/graphwar_game_client.rs	93	GraphwarGameClient::connect	src/graphwar_game_client.rs:202	4	9	顺序一致	8	2	93..152	1	是	0x518320	S	—
 src/graphwar_game_client.rs	101	GraphwarGameClient::wait_for_players	src/graphwar_game_client.rs:235	5	8	交叠(G2)	0	3	101..152	1	是	0x516fd0	S	—
 src/graphwar_game_client.rs	118	GraphwarGameClient::disconnect	src/graphwar_game_client.rs:360	6	17	交叠(G2)	0	2	118..152	1	是	0x516370	S	—
@@ -190,7 +190,7 @@ src/graphwar_game_client.rs	152	GraphwarGameClient::request_add_bot	src/graphwar
 src/graphwar_game_client.rs	152	GraphwarGameClient::send_chat_message	src/graphwar_game_client.rs:466	12	0	交叠(G2)	0	3	152..242	1	是	0x5172d0	S	—
 src/graphwar_game_client.rs	152	GraphwarGameClient::request_lock_change	src/graphwar_game_client.rs:480	13	0	交叠(G2)	0	3	152..228	1	是	0x517490	S	—
 src/graphwar_game_client.rs	152	GraphwarGameClient::process	src/graphwar_game_client.rs:369	14	0	交叠(G2)	0	1	152..152	5	否	0x3d6080,0x3d7380,0x3d7630,0x516450…	W	—
-src/graphwar_game_client.rs	186	GraphwarBackend::button_pressed	src/graphwar_backend.rs:782	15	34	他在别文件	33	1	186..186	1	是	0x514a10	X	—
+src/graphwar_game_client.rs	186	GraphwarBackend::button_pressed	src/graphwar_backend.rs:717	15	34	他在别文件	33	1	186..186	1	是	0x514a10	X	—
 src/graphwar_game_client.rs	190	—	—	16	4	同锚组不可定序	3	1	190..190	2	否	0x4c5b50,0x4d8d30	—	—
 src/graphwar_game_client.rs	194	—	—	17	4	同锚组不可定序	3	1	194..194	2	否	0x4c5d60,0x4d9370	—	—
 src/graphwar_game_client.rs	198	—	—	18	4	同锚组不可定序	3	1	198..198	2	否	0x4c5c00,0x4d9270	—	—

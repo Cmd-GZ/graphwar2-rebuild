@@ -5,7 +5,10 @@ use std::io;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6, UdpSocket};
 use std::time::{Duration, Instant};
 
+#[cfg(not(feature = "player-build"))]
 pub use crate::_scaffold::lan_runtime::LanTickSummary;
+#[cfg(feature = "player-build")]
+type LanTickSummary = ();
 use crate::graphwar_game_info::GameInfo;
 use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
 use crate::graphwar_lan_vbox::RoomSnapshot;
@@ -149,31 +152,45 @@ impl GraphwarLanBroadcasterV6 {
         recv: impl FnOnce(&UdpSocket, &mut [u8]) -> io::Result<(usize, SocketAddr)>,
         send: impl FnOnce(&UdpSocket, &[u8], SocketAddr) -> io::Result<usize>,
     ) -> LanTickSummary {
-        let mut summary = LanTickSummary::default();
         let Some(socket) = &self.socket else {
-            return summary;
+            return Default::default();
         };
         let mut buf = [0; RECV_BUF];
-        match recv(socket, &mut buf) {
-            Ok((n, from)) => summary.received = usize::from(self.receive(from, &buf[..n], &now)),
-            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
-            Err(_) => {
+        let _received = match recv(socket, &mut buf) {
+            Ok((n, from)) => self.receive(from, &buf[..n], &now),
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => false,
+            Err(err) => {
+                println!(
+                    "[{}] src/graphwar_lan_broadcaster_v6.rs:104 - {}",
+                    chrono::Utc::now(),
+                    format!("LAN broadcast socket error, closing: {err}")
+                );
                 self.stop();
-                summary.socket_closed_on_error = true;
-                return summary;
+                #[cfg(feature = "player-build")]
+                return;
+                #[cfg(not(feature = "player-build"))]
+                return LanTickSummary {
+                    socket_closed_on_error: true,
+                    ..Default::default()
+                };
             }
-        }
+        };
 
-        summary.expired = self.expire(&now);
-        if let Some(info) = &self.room_info {
-            if self.due_to_broadcast(now()) {
-                let data = info.to_json();
-                summary.broadcast_sent =
-                    send(self.socket.as_ref().unwrap(), data.as_bytes(), self.group).is_ok();
-                self.last_broadcast = now();
+        let _expired = self.expire(&now);
+        let mut _sent = false;
+        if self.room_info.is_some() && self.due_to_broadcast(now()) {
+            if let Some(data) = self.broadcast_payload() {
+                _sent = send(self.socket.as_ref().unwrap(), data.as_bytes(), self.group).is_ok();
             }
+            self.last_broadcast = now();
         }
-        summary
+        #[cfg(not(feature = "player-build"))]
+        LanTickSummary {
+            received: usize::from(_received),
+            expired: _expired,
+            broadcast_sent: _sent,
+            socket_closed_on_error: false,
+        }
     }
 
     /// Updates the local room metadata to broadcast, storing `port` as the game server port.
@@ -204,7 +221,17 @@ impl GraphwarLanBroadcasterV6 {
     }
 
     pub fn broadcast_payload(&self) -> Option<String> {
-        self.room_info.as_ref().map(GameInfo::to_json)
+        match serde_json::to_string(self.room_info.as_ref()?) {
+            Ok(text) => Some(text),
+            Err(_) => {
+                println!(
+                    "[{}] src/graphwar_lan_broadcaster_v6.rs:126 - {}",
+                    chrono::Utc::now(),
+                    "Failed to serialize game info.".to_owned()
+                );
+                None
+            }
+        }
     }
 
     pub fn due_to_broadcast(&self, now: Instant) -> bool {
@@ -233,6 +260,11 @@ impl GraphwarLanBroadcasterV6 {
             return false;
         };
         let Ok(mut info) = serde_json::from_str::<GameInfo>(text) else {
+            println!(
+                "[{}] src/graphwar_lan_broadcaster_v6.rs:97 - {}",
+                chrono::Utc::now(),
+                format!("Failed to deserialize {text}.")
+            );
             return false;
         };
         let port = info.address.port();

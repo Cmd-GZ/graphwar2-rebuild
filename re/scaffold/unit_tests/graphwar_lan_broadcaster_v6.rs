@@ -49,6 +49,7 @@
 
     #[test]
     fn stop_releases_only_the_bound_socket() {
+        let _guard = crate::_scaffold::lan_runtime::socket_test_guard();
         let mut b = GraphwarLanBroadcasterV6::new(0);
         let local = b.bind("127.0.0.1:0".parse().unwrap()).unwrap();
         let room = info("[::1]:9876");
@@ -143,6 +144,37 @@
         assert_eq!(offset_of!(LanGameInfoInt, seen_at), 72);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn lan_stdout_matches_the_two_images() {
+        let _guard = crate::_scaffold::lan_runtime::socket_test_guard();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["lan_lifetime_matches_supplied_binaries", "--nocapture"])
+            .env("LC_ALL", "C")
+            .output()
+            .unwrap();
+        assert!(child.status.success(), "{child:?}");
+        let prefix = "] src/graphwar_lan_broadcaster_v6.rs:";
+        let mut expected = Vec::new();
+        for line in include_str!("../../fixtures/lan_lifetime_truth.jsonl").lines() {
+            let row: serde_json::Value = serde_json::from_str(line).unwrap();
+            for step in row["steps"].as_array().unwrap() {
+                if step[0] == "stdout" {
+                    let log = step[1].as_str().unwrap();
+                    let body = log.split_once(prefix).unwrap().1;
+                    expected.push(body.strip_suffix('\n').unwrap().to_owned());
+                }
+            }
+        }
+        assert_eq!(expected.len(), 4);
+        let output = String::from_utf8(child.stdout).unwrap();
+        let actual: Vec<_> = output
+            .lines()
+            .filter_map(|line| line.split_once(prefix).map(|(_, body)| body))
+            .collect();
+        assert_eq!(actual, expected);
+    }
+
     /// Replay the two original ELFs' observations with synthetic UDP boundaries.
     /// Real loopback descriptors stand in for the recorded fds. Forced join and
     /// nonblocking failures are observations of the original, not local OS tests.
@@ -166,6 +198,7 @@
             }
         }
 
+        let _guard = crate::_scaffold::lan_runtime::socket_test_guard();
         let mut backend = GraphwarBackend::default();
         let local = "127.0.0.1:0".parse::<SocketAddr>().unwrap();
         let occupied = UdpSocket::bind(local).unwrap();
@@ -230,7 +263,7 @@
                                 buf[..data.len()].copy_from_slice(&data);
                                 Ok((data.len(), from))
                             } else if fail == Some("recv") {
-                                Err(io::ErrorKind::ConnectionReset.into())
+                                Err(io::Error::from_raw_os_error(9))
                             } else {
                                 Err(io::ErrorKind::WouldBlock.into())
                             }

@@ -748,6 +748,7 @@ impl GraphwarLanVBox {
                     .unwrap();
             join.set_disabled(info.locked);
             // Exposed for headless inspection scripts; join callbacks always re-query the directory.
+            #[cfg(not(feature = "player-build"))]
             join.set_meta(
                 "room_address",
                 &GString::from(info.address.to_string().as_str()).to_variant(),

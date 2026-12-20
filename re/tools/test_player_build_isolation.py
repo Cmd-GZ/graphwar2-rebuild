@@ -88,6 +88,7 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
             "re/scaffold/capi.rs",
             "re/scaffold/audio_control_host.rs",
             "re/scaffold/audio_wav.rs",
+            "re/scaffold/lan_runtime.rs",
             "re/scaffold/function_probe.rs",
             "re/scaffold/history_probe.rs",
             "re/scaffold/id_probe.rs",
