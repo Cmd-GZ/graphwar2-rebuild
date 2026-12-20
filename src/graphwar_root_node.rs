@@ -2395,14 +2395,11 @@ impl GraphwarRootNode {
             plane.bind_mut().mount_live_drawers();
             self.play_plane = Some(plane);
         }
-        let self_node = self.to_gd().upcast::<Node>();
-        if let Some(ctrl) = LivePlayScreenControl::mount_live_rc(
-            self_node,
-            &self.backend,
+        self.play_screen_control = Some(LivePlayScreenControl::new(
+            self.to_gd().upcast::<Node>(),
+            self.backend.clone(),
             self.texture_loader.clone(),
-        ) {
-            self.play_screen_control = Some(ctrl);
-        }
+        ));
     }
 
     /// Mounts `GodotAudioControl`, binds `MuteButton`, and applies the persisted mute setting.

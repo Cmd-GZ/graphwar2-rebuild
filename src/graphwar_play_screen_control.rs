@@ -1841,6 +1841,7 @@ pub mod godot_host {
         TIE_SLOT_CONTAINER, VICTORY_LABELS, VIEW_FUNCTIONS_LABEL_Z_INDEX,
     };
     use crate::graphwar_backend::GraphwarBackend;
+    use crate::graphwar_nodes::GraphwarNodes;
     use crate::graphwar_texture_loader::GodotTextureLoader;
     use crate::weak_caller::WeakCaller;
 
@@ -2004,42 +2005,48 @@ pub mod godot_host {
             ]
         }
 
-        fn bind_live_widgets(
+        /// Resolve the overlay first, then build the remaining controls around a weak self handle.
+        pub fn new(
             root_node: Gd<Node>,
+            backend: Rc<RefCell<GraphwarBackend>>,
             texture_loader: Rc<RefCell<GodotTextureLoader>>,
-        ) -> Option<Rc<RefCell<Self>>> {
-            let mut view_functions_label = find_node_rec(&root_node, "ViewFunctionsLabel")?
-                .try_cast::<RichTextLabel>()
-                .ok()?;
+        ) -> Rc<RefCell<Self>> {
+            let mut view_functions_label = GraphwarNodes::get_node_by_name::<RichTextLabel>(
+                root_node.clone(),
+                "ViewFunctionsLabel",
+            )
+            .unwrap();
             view_functions_label.set_z_index(VIEW_FUNCTIONS_LABEL_Z_INDEX);
-            let timer_label = find_node_rec(&root_node, "TimerLabel")?
-                .try_cast::<Label>()
-                .ok()?;
-            let view_function_button = find_node_rec(&root_node, "ViewFunctionButton")?
-                .try_cast::<Button>()
-                .ok()?;
-            let show_names_button = find_node_rec(&root_node, "ShowNames")?
-                .try_cast::<Button>()
-                .ok()?;
-            let play_pause_button = find_node_rec(&root_node, "PlayPauseButton")?
-                .try_cast::<Button>()
-                .ok()?;
-            let y_button = find_node_rec(&root_node, "YButton")?
-                .try_cast::<Button>()
-                .ok()?;
 
             let control = Rc::new_cyclic(|weak| {
                 RefCell::new(Self {
                     refresh_tick: None,
                     weak_self: weak.clone(),
                     texture_loader,
-                    root_node,
-                    timer_label,
+                    timer_label: GraphwarNodes::get_node_by_name::<Label>(
+                        root_node.clone(),
+                        "TimerLabel",
+                    )
+                    .unwrap(),
                     view_functions_label,
-                    view_function_button,
-                    show_names_button,
-                    play_pause_button,
-                    y_button,
+                    view_function_button: GraphwarNodes::get_node_by_name::<Button>(
+                        root_node.clone(),
+                        "ViewFunctionButton",
+                    )
+                    .unwrap(),
+                    show_names_button: GraphwarNodes::get_node_by_name::<Button>(
+                        root_node.clone(),
+                        "ShowNames",
+                    )
+                    .unwrap(),
+                    play_pause_button: GraphwarNodes::get_node_by_name::<Button>(
+                        root_node.clone(),
+                        "PlayPauseButton",
+                    )
+                    .unwrap(),
+                    y_button: GraphwarNodes::get_node_by_name::<Button>(root_node.clone(), "YButton")
+                        .unwrap(),
+                    root_node,
                     view_functions: false,
                     show_names: true,
                     view_functions_toggle_dirty: false,
@@ -2047,86 +2054,36 @@ pub mod godot_host {
                     last_game_state: INITIAL_LAST_GAME_STATE,
                 })
             });
+            control.borrow_mut().update_view_function_button_texture();
+            control.borrow_mut().update_names_button_texture();
 
-            {
-                let mut ctrl = control.borrow_mut();
-                ctrl.apply_view_function_button_texture();
-                ctrl.apply_names_button_texture();
-                ctrl.clear_state_live();
+            let info = control.borrow().weak_self.clone();
+            backend
+                .borrow_mut()
+                .subscribe_to_event(SUBSCRIBED_SIGNALS[0], move |event| {
+                    WeakCaller::call(info.clone(), |screen, _| screen.on_function_event(), event);
+                });
+            let fire = control.borrow().weak_self.clone();
+            backend
+                .borrow_mut()
+                .subscribe_to_event(SUBSCRIBED_SIGNALS[1], move |event| {
+                    WeakCaller::call(fire.clone(), |screen, _| screen.on_function_event(), event);
+                });
+            control
+        }
+
+        fn update_names_button_texture(&mut self) {
+            let loader = self.texture_loader.borrow();
+            if let Some(tex) = loader.get_names_button_texture(self.show_names) {
+                self.show_names_button.set_button_icon(&tex);
             }
-
-            Some(control)
         }
 
-        fn subscribe_backend_events(
-            control: &Rc<RefCell<Self>>,
-            backend: &mut GraphwarBackend,
-        ) {
-            let (info_weak, fire_weak) = {
-                let ctrl = control.borrow();
-                (ctrl.weak_self.clone(), ctrl.weak_self.clone())
-            };
-            backend.subscribe_to_event(SUBSCRIBED_SIGNALS[0], move |event| {
-                WeakCaller::call(info_weak.clone(), |screen, _| screen.on_function_event(), event);
-            });
-            backend.subscribe_to_event(SUBSCRIBED_SIGNALS[1], move |event| {
-                WeakCaller::call(fire_weak.clone(), |screen, _| screen.on_function_event(), event);
-            });
-        }
-
-        /// Binds play-screen widgets under `root_node`, sets `ViewFunctionsLabel.z_index = 10`, initializes icons, and subscribes function events on `backend`.
-        pub fn mount_live(
-            root_node: Gd<Node>,
-            backend: &mut GraphwarBackend,
-            texture_loader: Rc<RefCell<GodotTextureLoader>>,
-        ) -> Option<Rc<RefCell<Self>>> {
-            let control = Self::bind_live_widgets(root_node, texture_loader)?;
-            Self::subscribe_backend_events(&control, backend);
-            Some(control)
-        }
-
-        /// Binds play-screen widgets first, then subscribes to `backend` without holding a `RefCell` borrow across Godot FFI.
-        pub fn mount_live_rc(
-            root_node: Gd<Node>,
-            backend: &Rc<RefCell<GraphwarBackend>>,
-            texture_loader: Rc<RefCell<GodotTextureLoader>>,
-        ) -> Option<Rc<RefCell<Self>>> {
-            let control = Self::bind_live_widgets(root_node, texture_loader)?;
-            {
-                let mut backend_guard = backend.borrow_mut();
-                Self::subscribe_backend_events(&control, &mut backend_guard);
+        fn update_view_function_button_texture(&mut self) {
+            let loader = self.texture_loader.borrow();
+            if let Some(tex) = loader.get_view_functions_button_texture(self.view_functions) {
+                self.view_function_button.set_button_icon(&tex);
             }
-            Some(control)
-        }
-
-        fn apply_names_button_texture(&mut self) -> bool {
-            let icon = {
-                let loader = self.texture_loader.borrow();
-                if loader.names.is_empty() {
-                    return false;
-                }
-                loader.get_names_button_texture(self.show_names)
-            };
-            let Some(tex) = icon else {
-                return false;
-            };
-            self.show_names_button.set_button_icon(&tex);
-            true
-        }
-
-        fn apply_view_function_button_texture(&mut self) -> bool {
-            let icon = {
-                let loader = self.texture_loader.borrow();
-                if loader.view.is_empty() {
-                    return false;
-                }
-                loader.get_view_functions_button_texture(self.view_functions)
-            };
-            let Some(tex) = icon else {
-                return false;
-            };
-            self.view_function_button.set_button_icon(&tex);
-            true
         }
 
         fn end_game_search_root(&self) -> Gd<Node> {
@@ -2354,17 +2311,17 @@ pub mod godot_host {
             self.set_replay_buttons(false)
         }
 
-        /// Flips `show_names` and updates the `ShowNames` button icon without holding a texture-loader borrow across Godot FFI.
+        /// Flips `show_names` and updates the `ShowNames` button icon.
         pub fn toggle_names(&mut self) -> bool {
             self.show_names = !self.show_names;
-            self.apply_names_button_texture();
+            self.update_names_button_texture();
             self.show_names
         }
 
         /// Flips `view_functions`, marks the overlay dirty, and updates the `ViewFunctionButton` icon.
         pub fn toggle_view_functions(&mut self) -> bool {
             self.view_functions = !self.view_functions;
-            self.apply_view_function_button_texture();
+            self.update_view_function_button_texture();
             self.view_functions_toggle_dirty = true;
             self.view_functions
         }

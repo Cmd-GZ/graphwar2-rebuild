@@ -1,41 +1,110 @@
 #!/usr/bin/env python3
 """Run the Linux play-screen constructor and both callbacks across client replacement.
 
-Stub Godot lookup, type checks and button drawing. Keep new_cyclic, both
-backend subscriptions, the replay client, queue, proxies and weak dispatch.
+Stub the typed Godot lookup, clone, draw and drop edges. Keep new_cyclic,
+the two icon update functions, backend subscriptions, the replay client,
+queue, proxies and weak dispatch.
 """
 import json
 import struct
 
 from unicorn.x86_const import UC_X86_REG_R8 as R8, UC_X86_REG_RCX as CX
 
-from backend_subscription_oracle import Subscriptions, HIGH, DI
+from backend_subscription_oracle import Subscriptions, HIGH, DI, SI, DX
 from linux_oracle import ROOT, fixture_mode, jsonl
 
 OUT = ROOT / 'fixtures/play_subscriptions.jsonl'
 MASK = (1 << 64) - 1
 
 
+class MissingNode(Exception):
+    pass
+
+
 class Play(Subscriptions):
-    def __init__(self):
+    def __init__(self, missing=None):
         super().__init__()
         self.nodes = []
         self.visits = []
-        self.loader = self.rc(240)
-        for addr in (0x4068f0, 0x4079b0, self.rq(0x9bb028), 0x3dc630, 0x3dc470):
+        self.missing = missing
+        self.startup = []
+        self.loader = self.rc(0x150)
+        self.textures([0, 1], [0, 1])
+        for addr in (0x4068f0, 0x4079b0, 0x407630, 0x405d20, self.rq(0x9ba8b8)):
             self.hook(addr, lambda _: 0)
         for addr in (0x3ab790, 0x3ab290, 0x3ab390):
             self.hook(addr, self.node)
+        self.hook(self.rq(0x9bb028), self.z_index)
+        self.hook(0x41ce80, self.texture)
+        self.hook(0x3ec6f0, self.icon)
+        self.hook(self.rq(0x9ba870), self.panic)
+        self.trace(self.rq(0x9bb030), self.subscribed)
+        self.trace(0x3dc630, self.begin)
+        self.trace(0x3dc470, self.begin)
+        self.trace(0x3dc8e7, self.released)
+        self.trace(0x3dc9ab, self.released)
         self.trace(0x3dcb90, self.proxy)
         self.trace(0x3d22a0, self.weak)
-        self.screen = self.invoke_sparse(0x3dc7f0, 44, 45, self.backend-24, self.loader)
+        screen = self.invoke_sparse(0x3dc7f0, 44, 45, self.backend-24, self.loader)
+        assert screen == self.screen and not missing
         assert self.rq(self.screen+32) == self.screen
         assert self.counts() == [1, 4, 0]
         assert self.rd(self.screen+24+0x88, 5) == bytes((0, 1, 0, 0, 7))
 
+    def textures(self, view, names):
+        # ViewFunctionMode and bool have different hash functions.
+        key = self.alloc(1)
+        for off, hash_fn, values, base in [(0xd8, 0x47e020, view, 200), (0x108, 0x47ef40, names, 300)]:
+            p = self.loader + off
+            self.wr(p+32, struct.pack('<2Q', 12345, 67890))
+            ctrl = self.alloc(16*24 + 32) + 16*24
+            group = bytearray([255]*16)
+            for k in values:
+                self.wr(key, bytes([k]))
+                h = self.invoke_sparse(hash_fn, p+32, key)
+                i = h & 15
+                while group[i] != 255:
+                    i = (i+1) & 15
+                group[i] = h >> 57
+                self.wr(ctrl-24*(i+1), struct.pack('<3Q', k, k+base, k+base+50))
+            self.wr(ctrl, group*2)
+            self.wr(p, struct.pack('<4Q', ctrl, 15, 14-len(values), len(values)))
+
     def node(self, uc):
-        self.nodes.append(self.rd(uc.reg_read(CX), uc.reg_read(R8)).decode())
-        self.wr(uc.reg_read(DI), struct.pack('<3Q', 1, len(self.nodes)+100, len(self.nodes)+400))
+        name = self.rd(uc.reg_read(CX), uc.reg_read(R8)).decode()
+        self.nodes.append(name)
+        self.startup.append(name)
+        data = struct.pack('<3Q', 1, len(self.nodes)+100, len(self.nodes)+400)
+        self.wr(uc.reg_read(DI), bytes(24) if name == self.missing else data)
+
+    def z_index(self, uc):
+        self.startup.append(('z', self.rq(uc.reg_read(DI)), uc.reg_read(SI)))
+
+    def texture(self, uc):
+        p = uc.reg_read(DI)
+        uc.reg_write(DX, self.rq(p+8))
+        return self.rq(p)
+
+    def record(self, name, *args):
+        self.startup.append((name, *args, *self.counts(), self.rq(self.backend-8), self.rq(self.loader+16)))
+
+    def begin(self, uc, pc):
+        self.screen = uc.reg_read(DI)-24
+        self.record(hex(pc))
+
+    def released(self, uc, pc):
+        self.record('free')
+
+    def subscribed(self, uc, pc):
+        self.record(self.rd(uc.reg_read(SI), uc.reg_read(DX)).decode())
+
+    def icon(self, uc):
+        self.record('icon', self.rq(uc.reg_read(DI)), self.rq(uc.reg_read(SI)))
+
+    def panic(self, uc):
+        loc = uc.reg_read(DI)
+        assert self.rd(self.rq(loc), self.rq(loc+8)) == b'src/graphwar_play_screen_control.rs'
+        raise MissingNode(self.startup, self.u32(loc+16), self.u32(loc+20))
 
     def counts(self):
         return list(struct.unpack('<3Q', self.rd(self.screen, 24)))
@@ -102,6 +171,49 @@ class Play(Subscriptions):
         yield dict(op='expired', event=obj, tag=tag, visits=self.visits, counts=self.counts())
 
 
+def check_startup():
+    play = Play()
+    assert play.startup == [
+        'ViewFunctionsLabel', ('z', 101, 10), 'TimerLabel', 'ViewFunctionButton',
+        'ShowNames', 'PlayPauseButton', 'YButton',
+        ('0x3dc630', 1, 2, MASK, 0, 0), ('icon', 103, 200, 1, 2, MASK, 0, 1),
+        ('free', 1, 2, 0, 0, 0),
+        ('0x3dc470', 1, 2, MASK, 0, 0), ('icon', 104, 301, 1, 2, MASK, 0, 1),
+        ('function_info_event', 1, 3, 0, MASK, 0), ('free', 1, 3, 0, 0, 0),
+        ('function_fire_event', 1, 4, 0, MASK, 0),
+    ], play.startup
+    locations = [(71, 127), (79, 90), (81, 107), (82, 90), (83, 101), (84, 84)]
+    for name, (line, col) in zip(play.nodes, locations, strict=True):
+        try:
+            Play(name)
+        except MissingNode as exc:
+            assert exc.args == (play.startup[:play.startup.index(name)+1], line, col)
+        else:
+            raise AssertionError(name)
+    choices = ([], [0], [1], [0, 1])
+    for v in choices:
+        for n in choices:
+            play.textures(v, n)
+            for state in range(4):
+                view, names = state & 1, state >> 1
+                play.wr(play.screen+24+136, bytes((view, names)))
+                play.startup.clear()
+                play.wq(play.screen+16, MASK)
+                expected = []
+                for fn, node, key, base, keys in [
+                    (0x3dc630, 103, view, 200, v), (0x3dc470, 104, names, 300, n)
+                ]:
+                    play.invoke_sparse(fn, play.screen+24)
+                    expected.append((hex(fn), 1, 4, MASK, 0, 0))
+                    if key in keys:
+                        expected.append(('icon', node, base+key, 1, 4, MASK, 0, 1))
+                    assert play.rq(play.loader+16) == 0
+                play.wq(play.screen+16, 0)
+                assert play.startup == expected
+    print('6 required nodes, 2 icon guards, 2 weak captures and 64 texture cases matched')
+
+
 if __name__ == '__main__':
     write = fixture_mode(__doc__)
+    check_startup()
     jsonl(OUT, list(Play().rows()), write)

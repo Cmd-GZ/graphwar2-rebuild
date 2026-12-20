@@ -5409,3 +5409,29 @@ P=.reference/venv/bin/python
 "$P" re/tools/play_screen_scene.py --check
 "$P" re/tools/play_screen_scene.py --check --client .gw2-build/client --ui-only
 ```
+
+## 185. 对局面板初始化与控件查找范围
+
+〔观测〕Linux 2.0.60 的 `GraphwarPlayScreenControl::new 0x3dc7f0` 先在 `0x3dc856` 查 `ViewFunctionsLabel` 并于 `0x3dc890` 把 Z 索引设为 10。`0x3dc8b4 → 0x522070` 进入 `Rc::new_cyclic`，在闭包中依次查其余五个节点。对六次类型查询分别返回空值，原版均走 `unwrap_failed`。下表为 `src/graphwar_play_screen_control.rs` 中的行和列。
+
+| 所需类型 | 名称 | 查询位置 | 缺失时的位置 |
+|---|---|---|---|
+| RichTextLabel | ViewFunctionsLabel | `0x3dc856` | 71, 127 |
+| Label | TimerLabel | `0x5221a7` | 79, 90 |
+| Button | ViewFunctionButton | `0x52221f` | 81, 107 |
+| Button | ShowNames | `0x522285` | 82, 90 |
+| Button | PlayPauseButton | `0x5222eb` | 83, 101 |
+| Button | YButton | `0x522347` | 84, 84 |
+
+〔观测〕`0x3dc8de → 0x3dc630` 更新查看模式，释放面板独占借用后 `0x3dc8f8 → 0x3dc470` 更新显示名字。两次均借用纹理加载器直到设置和释放临时图标之后。前者在 `0x3dc67d` 用查看模式哈希，后者在 `0x3dc4bd` 用布尔哈希。两表各四种键集合和四种按钮状态组成 64 组，缺键或空表时跳过设置。`0x3dc9a1 / 0x3dca3c` 分别订阅 `function_info_event` 和 `function_fire_event`，每次单独复制弱引用再独占后端，调用时弱计数依次为 3 和 4（含隐式弱引用）。原有两轮换客户端及失效弱引用的十条夹具未改。
+
+〔观测〕`play_mount_scene.py` 在 Godot 4.7.2 中运行正常层级和额外兄弟节点两组。第二组在主场景之前放六个同名异型节点，每个下面再放正确类型。原版和修订后的复原端均选中外层分支中的正确类型。`d96f984e` 只查主场景内部，清掉预填文字，图标设置时已释放加载器，第一次订阅的弱计数也是 4。现在预填文字保留，两次往返切换后图标复位。两次快进分别得到计时 `00:59` 与五个空格、Y 键启用与禁用。开发版和带符号的 `player-build` 在每种层级均与原版对上 14 处调用及借用记录。正式玩家版验证两组各七处界面状态。`view_all_functions` 和 `hide_names` 在本地可为同名 `.ctex`，没有比较像素。缺件异常只在原版机器码隔离调用中检查。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/graphwar_nodes_oracle.py --check
+"$P" re/tools/play_subscription_oracle.py --check
+"$P" re/tools/subscriber_slots.py --check
+"$P" re/tools/play_mount_scene.py --check
+"$P" re/tools/play_mount_scene.py --check --client .gw2-build/client --ui-only
+```

@@ -696,9 +696,9 @@ fn live_play_screen_control_contract2_api_surface_compiles_with_exact_signatures
 
     let _mount: fn(
         Gd<Node>,
-        &mut GraphwarBackend,
+        Rc<RefCell<GraphwarBackend>>,
         Rc<RefCell<GodotTextureLoader>>,
-    ) -> Option<Rc<RefCell<LivePlayScreenControl>>> = LivePlayScreenControl::mount_live;
+    ) -> Rc<RefCell<LivePlayScreenControl>> = LivePlayScreenControl::new;
     let _process_live: fn(&mut LivePlayScreenControl, &GraphwarBackend) =
         LivePlayScreenControl::process_live;
     let _process_snap: fn(&mut LivePlayScreenControl, &PlayScreenFrameSnapshot) -> ProcessReport =
