@@ -245,25 +245,42 @@ def resolve_rebuilt_config(so_path: Path) -> dict:
     }
 
 
+_STAGE_LOCK = threading.Lock()
+
+
+def _atomic_copy(src: Path, dst: Path) -> None:
+    tmp = dst.with_name(f".{dst.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        shutil.copy2(src, tmp)
+        os.replace(tmp, dst)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
 def stage_target(
     target: str, work_dir: Path, client_dir: Path, shared_orig_stage: Path | None = None
 ) -> tuple[list[str], dict, dict]:
     """Return (argv_prefix, meta, hook_cfg) for original or rebuilt target."""
     if target == "original":
         stage = shared_orig_stage if shared_orig_stage is not None else (work_dir / "stage_orig")
-        stage.mkdir(parents=True, exist_ok=True)
-        engine = stage / "Graphwar.x86_64"
-        if not engine.is_file():
-            shutil.copy2(GODOT_BIN, engine)
-        hashes = {"godot": sha256_file(GODOT_BIN)}
-        for fname, want in ORIG_FILES.items():
-            dst = stage / fname
-            if not dst.is_file():
-                shutil.copy2(GAME_DIR / fname, dst)
-            got = sha256_file(dst)
-            if got != want:
-                raise RuntimeError(f"SHA-256 mismatch for {fname}: got {got}, want {want}")
-            hashes[fname] = got
+        with _STAGE_LOCK:
+            stage.mkdir(parents=True, exist_ok=True)
+            engine = stage / "Graphwar.x86_64"
+            if not engine.is_file():
+                _atomic_copy(GODOT_BIN, engine)
+            hashes = {"godot": sha256_file(GODOT_BIN)}
+            for fname, want in ORIG_FILES.items():
+                dst = stage / fname
+                if not dst.is_file():
+                    _atomic_copy(GAME_DIR / fname, dst)
+                got = sha256_file(dst)
+                if got != want:
+                    raise RuntimeError(f"SHA-256 mismatch for {fname}: got {got}, want {want}")
+                hashes[fname] = got
         argv = [str(engine), "--main-pack", str(stage / "Graphwar.pck")]
         return argv, {"target": "original", "version": "Linux 2.0.60", "hashes": hashes}, ORIG_CONFIG
 
@@ -402,77 +419,80 @@ def run_single_process(
         if pid_out == pid_box[0]:
             stdout_chunks.append(data.decode("utf-8", errors="replace"))
 
-    pid_box = [None]
-    dev.on("output", on_output)
-    pid = dev.spawn(argv, env=env, cwd=str(work_dir), stdio="pipe")
-    pid_box[0] = pid
-    session = dev.attach(pid)
+    pid_box: list[int | None] = [None]
+    session = None
     script_errors: list[str] = []
-
-    def on_detached(reason, crash):
-        detach_reason.append(f"{reason}:{crash}")
-        detached_evt.set()
-
-    session.on("detached", on_detached)
-    script = session.create_script(src, runtime="v8")
-
-    done_evt = threading.Event()
-    pushed_trace: list[dict | None] = [None]
-    pushed_done: list[bool] = [False]
-
-    def on_msg(message, _data):
-        if message.get("type") == "error":
-            script_errors.append(message.get("stack") or message.get("description") or str(message))
-        elif message.get("type") == "send":
-            payload = message.get("payload")
-            if isinstance(payload, dict) and payload.get("kind") == "final_trace":
-                pushed_trace[0] = payload.get("trace")
-                pushed_done[0] = bool(payload.get("done"))
-                done_evt.set()
-
-    script.on("message", on_msg)
-    script.load()
-    dev.resume(pid)
-
-    # Wait until Frida synchronously pushes final_trace at scenario_done, process detaches, or timeout.
-    deadline = time.monotonic() + timeout_s
     flushed = None
     saw_done = False
-    while time.monotonic() < deadline and not detached_evt.is_set() and not done_evt.is_set():
-        time.sleep(0.02)
 
-    if done_evt.is_set():
-        flushed = pushed_trace[0]
-        saw_done = pushed_done[0]
-        detached_evt.wait(timeout=3.0)
-    else:
-        joined = "".join(stdout_chunks)
-        if "PHASE_MARK scenario_done" in joined:
-            saw_done = True
-        if pushed_trace[0] is not None:
+    dev.on("output", on_output)
+    try:
+        pid = dev.spawn(argv, env=env, cwd=str(work_dir), stdio="pipe")
+        pid_box[0] = pid
+        session = dev.attach(pid)
+
+        def on_detached(reason, crash):
+            detach_reason.append(f"{reason}:{crash}")
+            detached_evt.set()
+
+        session.on("detached", on_detached)
+        script = session.create_script(src, runtime="v8")
+
+        done_evt = threading.Event()
+        pushed_trace: list[dict | None] = [None]
+        pushed_done: list[bool] = [False]
+
+        def on_msg(message, _data):
+            if message.get("type") == "error":
+                script_errors.append(message.get("stack") or message.get("description") or str(message))
+            elif message.get("type") == "send":
+                payload = message.get("payload")
+                if isinstance(payload, dict) and payload.get("kind") == "final_trace":
+                    pushed_trace[0] = payload.get("trace")
+                    pushed_done[0] = bool(payload.get("done"))
+                    done_evt.set()
+
+        script.on("message", on_msg)
+        script.load()
+        dev.resume(pid)
+
+        # Wait until Frida synchronously pushes final_trace at scenario_done, process detaches, or timeout.
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline and not detached_evt.is_set() and not done_evt.is_set():
+            time.sleep(0.02)
+
+        if done_evt.is_set():
             flushed = pushed_trace[0]
-            saw_done = saw_done or pushed_done[0]
-        elif not detached_evt.is_set():
+            saw_done = pushed_done[0]
+            detached_evt.wait(timeout=3.0)
+        else:
+            joined = "".join(stdout_chunks)
+            if "PHASE_MARK scenario_done" in joined:
+                saw_done = True
+            if pushed_trace[0] is not None:
+                flushed = pushed_trace[0]
+                saw_done = saw_done or pushed_done[0]
+            elif not detached_evt.is_set():
+                try:
+                    flushed = script.exports_sync.flush()
+                except Exception as exc:
+                    script_errors.append(f"flush_at_timeout: {exc}")
+    finally:
+        if pid_box[0] is not None and not detached_evt.is_set():
             try:
-                flushed = script.exports_sync.flush()
-            except Exception as exc:
-                script_errors.append(f"flush_at_timeout: {exc}")
-
-    if not detached_evt.is_set():
+                dev.kill(pid_box[0])
+            except Exception:
+                pass
+            detached_evt.wait(timeout=2.0)
+        if session is not None:
+            try:
+                session.detach()
+            except Exception:
+                pass
         try:
-            dev.kill(pid)
+            dev.off("output", on_output)
         except Exception:
             pass
-        detached_evt.wait(timeout=2.0)
-
-    try:
-        session.detach()
-    except Exception:
-        pass
-    try:
-        dev.off("output", on_output)
-    except Exception:
-        pass
 
     elapsed = time.monotonic() - t_start
     stdout_text = "".join(stdout_chunks)
@@ -517,14 +537,20 @@ def run_two_process_pair(
     use_frida: bool,
     timeout_s: int = 90,
     shared_orig_stage: Path | None = None,
+    *,
+    turn_mode: str = "seq",
+    soldiers: int = 2,
+    pin_hash: str = "",
+    pin_chacha: str = "",
 ) -> dict[str, dict]:
     sub_dir.mkdir(parents=True, exist_ok=True)
+    stage_dir = shared_orig_stage if shared_orig_stage is not None else (sub_dir / "stage_orig")
     ip_file = sub_dir / "host_ip.txt"
     host_cfg = {
         "scenario": "restart_proc",
         "matches": 1,
-        "turn_mode": "seq",
-        "soldiers": 2,
+        "turn_mode": turn_mode,
+        "soldiers": soldiers,
         "add_bot": False,
         "wait_remote_players": 1,
         "write_ip_file": str(ip_file),
@@ -538,18 +564,26 @@ def run_two_process_pair(
         "disconnect_midmatch": True,
     }
     box: dict[str, dict] = {}
+    errors: list[tuple[str, BaseException]] = []
 
     def worker(role_name: str, rcfg: dict) -> None:
-        box[role_name] = run_single_process(
-            target,
-            rcfg,
-            sub_dir,
-            client_dir,
-            use_frida=use_frida,
-            timeout_s=timeout_s,
-            home_suffix=f"home_{target}_{role_name}",
-            shared_orig_stage=shared_orig_stage,
-        )
+        role_dir = sub_dir / role_name
+        role_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            box[role_name] = run_single_process(
+                target,
+                rcfg,
+                role_dir,
+                client_dir,
+                use_frida=use_frida,
+                pin_hash=pin_hash,
+                pin_chacha=pin_chacha,
+                timeout_s=timeout_s,
+                home_suffix=f"home_{target}_{role_name}",
+                shared_orig_stage=stage_dir,
+            )
+        except BaseException as exc:
+            errors.append((role_name, exc))
 
     t1 = threading.Thread(target=worker, args=("host", host_cfg))
     t2 = threading.Thread(target=worker, args=("remote", remote_cfg))
@@ -557,6 +591,9 @@ def run_two_process_pair(
     t2.start()
     t1.join()
     t2.join()
+    if errors:
+        role_name, exc = errors[0]
+        raise RuntimeError(f"two_process_remote worker {role_name!r} failed: {exc}") from exc
     return box
 
 
@@ -921,6 +958,7 @@ def main() -> None:
     if args.live_smoke:
         smoke_dir = args.out or (run_base / "live_smoke")
         smoke_dir.mkdir(parents=True, exist_ok=True)
+        shared_orig_stage = smoke_dir / "_shared_stage_orig"
         base_mid = {
             "scenario": "exit_recreate_midmatch",
             "matches": 2,
@@ -930,24 +968,37 @@ def main() -> None:
             "tt_presses": 2,
             "play_wait_frames": 5,
         }
-        for label, seed, want_m2 in (
-            ("SeedA_450", SEED_A, [450, 451, 453, 454]),
-            ("SeedC_446", SEED_C, [446, 447, 449, 450]),
-        ):
-            res_pair = {}
-            for tgt in ("original", "rebuilt"):
-                w = smoke_dir / f"{label}_{tgt}"
-                w.mkdir(parents=True, exist_ok=True)
-                res_pair[tgt] = run_single_process(
-                    tgt, base_mid, w, args.client,
-                    use_frida=True, pin_hash=seed, pin_chacha=CHACHA_PIN, timeout_s=60,
-                )
-                a = res_pair[tgt]["analysis"]
-                assert a["conservation_ok"], (label, tgt)
-                assert a["per_server"]["server#2"]["soldiers"] == want_m2, (label, tgt, a["per_server"]["server#2"])
-            cmp_res = compare_summaries(res_pair["original"], res_pair["rebuilt"])
-            assert cmp_res["first_diff"] is None, (label, cmp_res)
-            print(f"live-smoke {label}: original == rebuilt (soldiers_m2={want_m2}, first_diff=None)")
+        try:
+            for label, seed, want_m2 in (
+                ("SeedA_450", SEED_A, [450, 451, 453, 454]),
+                ("SeedC_446", SEED_C, [446, 447, 449, 450]),
+            ):
+                res_pair = {}
+                for tgt in ("original", "rebuilt"):
+                    w = smoke_dir / f"{label}_{tgt}"
+                    w.mkdir(parents=True, exist_ok=True)
+                    res_pair[tgt] = run_single_process(
+                        tgt,
+                        base_mid,
+                        w,
+                        args.client,
+                        use_frida=True,
+                        pin_hash=seed,
+                        pin_chacha=CHACHA_PIN,
+                        timeout_s=60,
+                        shared_orig_stage=shared_orig_stage,
+                    )
+                    assert res_pair[tgt]["saw_done"], (label, tgt)
+                    assert not res_pair[tgt]["script_errors"], (label, tgt, res_pair[tgt]["script_errors"])
+                    a = res_pair[tgt]["analysis"]
+                    assert a["conservation_ok"], (label, tgt)
+                    assert a["per_server"]["server#2"]["soldiers"] == want_m2, (label, tgt, a["per_server"]["server#2"])
+                cmp_res = compare_summaries(res_pair["original"], res_pair["rebuilt"])
+                assert cmp_res["first_diff"] is None, (label, cmp_res)
+                print(f"live-smoke {label}: original == rebuilt (soldiers_m2={want_m2}, first_diff=None)")
+        finally:
+            if args.out is None:
+                shutil.rmtree(smoke_dir, ignore_errors=True)
         return
 
     if args.suite:
@@ -976,44 +1027,17 @@ def main() -> None:
     if args.scenario == "two_process_remote":
         for tgt in targets:
             sub_dir = work_dir / f"remote_{tgt}"
-            sub_dir.mkdir(parents=True, exist_ok=True)
-            ip_file = sub_dir / "host_ip.txt"
-            host_cfg = {
-                "scenario": "restart_proc",
-                "matches": 1,
-                "turn_mode": args.turn_mode,
-                "soldiers": args.soldiers,
-                "add_bot": False,
-                "wait_remote_players": 1,
-                "write_ip_file": str(ip_file),
-                "action": "exit_immediately",
-                "play_wait_frames": 90,
-            }
-            remote_cfg = {
-                "scenario": "remote_client",
-                "read_ip_file": str(ip_file),
-                "play_wait_frames": 25,
-                "disconnect_midmatch": True,
-            }
-            box: dict[str, dict] = {}
-            def run_role(role_name: str, rcfg: dict) -> None:
-                box[role_name] = run_single_process(
-                    tgt,
-                    rcfg,
-                    sub_dir,
-                    args.client,
-                    use_frida=not args.no_frida,
-                    pin_hash=args.pin_hash,
-                    pin_chacha=args.pin_chacha,
-                    timeout_s=args.timeout,
-                    home_suffix=f"home_{tgt}_{role_name}",
-                )
-            t_host = threading.Thread(target=run_role, args=("host", host_cfg))
-            t_rem = threading.Thread(target=run_role, args=("remote", remote_cfg))
-            t_host.start()
-            t_rem.start()
-            t_host.join()
-            t_rem.join()
+            box = run_two_process_pair(
+                tgt,
+                sub_dir,
+                args.client,
+                use_frida=not args.no_frida,
+                timeout_s=args.timeout,
+                turn_mode=args.turn_mode,
+                soldiers=args.soldiers,
+                pin_hash=args.pin_hash,
+                pin_chacha=args.pin_chacha,
+            )
             results[tgt] = box
             print_summary(f"{tgt}/host", box["host"])
             print_summary(f"{tgt}/remote", box["remote"])
