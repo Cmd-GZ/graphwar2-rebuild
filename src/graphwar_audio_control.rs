@@ -439,105 +439,50 @@ impl GraphwarAudioControl {
     pub fn normalize_pcm(sample: i16) -> f32 {
         f32::from(sample) / PCM_FULL_SCALE
     }
+}
 
-    /// Updates user mute state and synchronizes both the mute button icon and Master bus on `host`.
-    pub fn set_muted_with_host<H>(&mut self, mute: bool, host: &mut H) -> bool
-    where
-        H: AudioControlHost + ?Sized,
-    {
-        let effective = self.set_muted(mute);
-        host.set_mute_button_icon(mute);
-        host.set_master_bus_mute(effective);
-        effective
-    }
-
-    /// Updates hidden mute state and synchronizes only the Master bus on `host`.
-    pub fn set_hidden_muted_with_host<H>(&mut self, hidden: bool, host: &mut H) -> bool
-    where
-        H: AudioControlHost + ?Sized,
-    {
-        let effective = self.set_hidden_muted(hidden);
-        host.set_master_bus_mute(effective);
-        effective
-    }
+trait AudioPlayers<P> {
+    fn has_humm_player(&self, id: u32) -> bool;
+    fn spawn_humm_player(&mut self, id: u32, base_tick: f32);
+    fn retain_humm_players(&mut self, active: &[u32]);
+    fn is_effect_playing(&self, index: usize, slot: &P) -> bool;
+    fn play_effect(&mut self, index: usize, data: &mut EffectAudioData<P>, now: u32);
+    fn free_effect(&mut self, _index: usize, _slot: &mut P) {}
 }
 
 impl<P, R> GraphwarAudioControl<P, R> {
-    /// Drives one frame of trajectory `humm` player synchronization, PCM synthesis, and one-shot playback.
-    pub fn process_with_host<H: AudioControlHost<P> + ?Sized>(
-        &mut self,
-        host: &mut H,
-    ) -> AudioProcessReport {
-        let mut report = AudioProcessReport::default();
-        if !host.has_game_client() {
-            return report;
-        }
-        report.ran = true;
-        Self::create_new_function_audios(host, &mut report);
-        Self::pump_functions(host, &mut report);
-        Self::process_effect_audio(&mut self.queue, host, &mut report);
-        report
-    }
-
-    /// Spawns `humm` stream players for newly active trajectories and frees finished ones, even while paused.
-    fn create_new_function_audios<H: AudioControlHost<P> + ?Sized>(
-        host: &mut H,
-        report: &mut AudioProcessReport,
-    ) {
-        let now = host.now_tick();
-        let active = host.active_functions_no_fade(now);
-        for &id in &active {
-            if !host.has_humm_player(id) {
-                host.spawn_humm_player(id, now as f32);
-                report.humm_spawned.push(id);
+    /// Keep generators in sync with moving trajectories, including while paused.
+    fn create_new_function_audios(players: &mut impl AudioPlayers<P>, active: &[u32], now: u32) {
+        for &id in active {
+            if !players.has_humm_player(id) {
+                players.spawn_humm_player(id, now as f32);
             }
         }
-        host.retain_humm_players(&mut |id| {
-            if active.contains(&id) {
-                true
-            } else {
-                report.humm_freed.push(id);
-                false
-            }
-        });
+        players.retain_humm_players(active);
     }
 
-    fn pump_functions<H: AudioControlHost<P> + ?Sized>(
-        host: &mut H,
-        report: &mut AudioProcessReport,
-    ) {
-        if host.tick_override_nanos() == HUMM_RUNNING_NANOS {
-            for id in host.humm_player_ids() {
-                report.humm_frames_pushed += host.pump_humm_frames(id);
-            }
-        }
-    }
-
-    /// Starts at most one due one-shot effect per frame, then retains only future or still-playing entries.
-    fn process_effect_audio<H: AudioControlHost<P> + ?Sized>(
+    /// Start one due effect and discard the rest unless already playing.
+    fn process_effect_audio(
         queue: &mut Vec<EffectAudioData<P>>,
-        host: &mut H,
-        report: &mut AudioProcessReport,
+        players: &mut impl AudioPlayers<P>,
+        now: u32,
     ) {
-        let now = host.now_tick();
         for (index, item) in queue.iter_mut().enumerate() {
-            if now < item.value || host.is_effect_playing(index, &item.slot) || item.started {
+            if now < item.value || players.is_effect_playing(index, &item.slot) || item.started {
                 continue;
             }
-            host.play_effect(index, item);
+            players.play_effect(index, item, now);
             item.started = true;
-            report.effects_started += 1;
             break;
         }
 
         let mut kept = 0;
         queue.retain_mut(|item| {
-            if now < item.value || host.is_effect_playing(kept, &item.slot) {
+            if now < item.value || players.is_effect_playing(kept, &item.slot) {
                 kept += 1;
                 true
             } else {
-                host.free_effect(kept, &mut item.slot);
-                report.effects_freed += 1;
+                players.free_effect(kept, &mut item.slot);
                 false
             }
         });
@@ -615,17 +560,26 @@ pub fn synthesize_humm_frames_i16(
     for _ in 0..frames_available {
         state.sample_tick_offset += HUM_TICKS_PER_SAMPLE;
         let t = state.base_tick + state.sample_tick_offset;
-        let pt_idx =
-            (((t - active_tick as f32).max(0.0) * HUM_POINTS_PER_TICK) as usize).min(points.len());
-        if pt_idx < 2 {
-            continue;
+        if let Some(v) = humm_sample(samples, &mut state.phase, t, points, active_tick) {
+            out.push((v, v));
         }
-        let step = humm_phase_step(points[pt_idx - 2], points[pt_idx - 1]);
-        state.phase += step;
-        let v = sample_humm_pcm_i16(samples, state.phase);
-        out.push((v, v));
     }
     out
+}
+
+fn humm_sample(
+    samples: &[i16],
+    phase: &mut f32,
+    t: f32,
+    points: &[(f64, f64)],
+    active_tick: u32,
+) -> Option<f32> {
+    let end = (((t - active_tick as f32) * HUM_POINTS_PER_TICK) as usize).min(points.len());
+    if end < 2 {
+        return None;
+    }
+    *phase += humm_phase_step(points[end - 2], points[end - 1]);
+    Some(sample_humm_pcm_i16(samples, *phase))
 }
 
 /// Synthesizes up to `frames_available` stereo `(v, v)` samples for an active trajectory from normalized `f32` PCM data.
@@ -662,65 +616,8 @@ pub fn audio_asset_candidates(assets_root: &str, res_path: &str) -> Vec<String> 
     vec![res_path.to_string(), format!("{assets_root}/{rel}")]
 }
 
-/// Host interface required by [`GraphwarAudioControl::process_with_host`] and mute synchronization helpers.
-pub trait AudioControlHost<P = SoundSlot> {
-    /// Returns `true` if an active `GraphwarGameClient` session is present.
-    fn has_game_client(&self) -> bool;
-    /// Returns the current integer game tick.
-    fn now_tick(&self) -> u32;
-    /// Returns the tick-override nanosecond sentinel (`1_000_000_000` when unpaused).
-    fn tick_override_nanos(&self) -> u32;
-
-    /// Queries `GraphwarFunctionManager::get_active_functions_on_tick_no_fade(now_tick)`.
-    fn active_functions_no_fade(&self, now_tick: u32) -> Vec<u32>;
-    /// Returns `true` if a `humm` stream player already exists for trajectory `id`.
-    fn has_humm_player(&self, id: u32) -> bool;
-    /// Returns all currently active `humm` player IDs.
-    fn humm_player_ids(&self) -> Vec<u32>;
-    /// Spawns and starts a `16000 Hz` / `0.1 s` `AudioStreamGenerator` player for trajectory `id`.
-    fn spawn_humm_player(&mut self, id: u32, base_tick: f32);
-    /// Frees the `humm` player associated with trajectory `id`.
-    fn free_humm_player(&mut self, id: u32);
-    /// Retains `humm` players matching `keep`, freeing all others.
-    fn retain_humm_players(&mut self, keep: &mut dyn FnMut(u32) -> bool) {
-        for id in self.humm_player_ids() {
-            if !keep(id) {
-                self.free_humm_player(id);
-            }
-        }
-    }
-    /// Synthesizes and pushes available stereo `humm` frames for trajectory `id`.
-    fn pump_humm_frames(&mut self, id: u32) -> usize;
-
-    /// Returns `true` if the queued one-shot player at `index` is currently playing.
-    fn is_effect_playing(&self, index: usize, slot: &P) -> bool;
-    /// Starts playback of the queued one-shot effect at `index`.
-    fn play_effect(&mut self, index: usize, data: &mut EffectAudioData<P>);
-    /// Frees the queued one-shot player at `index`.
-    fn free_effect(&mut self, index: usize, slot: &mut P);
-
-    /// Sets the mute state of the Godot `"Master"` audio bus.
-    fn set_master_bus_mute(&mut self, muted: bool);
-    /// Updates the `MuteButton` icon texture.
-    fn set_mute_button_icon(&mut self, muted: bool);
-}
-
-/// Per-frame execution summary returned by [`GraphwarAudioControl::process_with_host`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct AudioProcessReport {
-    /// Whether processing ran past the active-client check.
-    pub ran: bool,
-    /// Trajectory IDs for which new `humm` players were spawned this frame.
-    pub humm_spawned: Vec<u32>,
-    /// Trajectory IDs whose `humm` players were freed this frame.
-    pub humm_freed: Vec<u32>,
-    /// Total stereo frames pushed across all active `humm` generators this frame.
-    pub humm_frames_pushed: usize,
-    /// Number of queued one-shot effects started this frame.
-    pub effects_started: usize,
-    /// Number of finished or unplayable one-shot effects removed and freed this frame.
-    pub effects_freed: usize,
-}
+#[cfg(not(feature = "player-build"))]
+include!("../re/scaffold/audio_control_host.rs");
 
 /// Live Godot audio integration backing [`GraphwarAudioControl`].
 #[cfg(feature = "gdext-bindings")]
@@ -737,10 +634,9 @@ pub mod godot_host {
     use godot::prelude::*;
 
     use super::{
-        audio_asset_candidates, synthesize_humm_frames_i16, AudioControlHost, AudioOutput,
-        AudioProcessReport, EffectAudioData, GraphwarAudioControl, HummStreamState, SoundSlot,
-        HUMM_RUNNING_NANOS, HUM_BUFFER_LENGTH, HUM_MIX_RATE, MASTER_BUS, MUTE_BUTTON_NODE,
-        SFX_HUMM,
+        audio_asset_candidates, humm_sample, AudioOutput, AudioPlayers, EffectAudioData,
+        GraphwarAudioControl, SoundSlot, HUM_BUFFER_LENGTH, HUM_MIX_RATE, HUM_TICKS_PER_SAMPLE,
+        MASTER_BUS, MUTE_BUTTON_NODE, SFX_HUMM,
     };
     use crate::graphwar_backend::GraphwarBackend;
     use crate::graphwar_function_manager::GraphwarFunctionManager;
@@ -799,31 +695,24 @@ pub mod godot_host {
     }
 
     impl FunctionAudioData {
-        fn push(&mut self, active_tick: u32, points: &[(f64, f64)]) -> usize {
-            let Some(pb) = self.player.get_stream_playback() else {
-                return 0;
-            };
-            let Ok(mut pb) = pb.try_cast::<AudioStreamGeneratorPlayback>() else {
-                return 0;
-            };
-            let mut state = HummStreamState {
-                phase: self.phase,
-                base_tick: self.base_tick,
-                sample_tick_offset: self.sample_tick_offset,
-            };
-            let available = pb.get_frames_available().max(0) as usize;
-            let frames =
-                synthesize_humm_frames_i16(&self.pcm, points, active_tick, &mut state, available);
-            self.phase = state.phase;
-            self.sample_tick_offset = state.sample_tick_offset;
+        fn push<'a>(
+            &mut self,
+            playback: &mut Gd<AudioStreamGeneratorPlayback>,
+            trajectory: impl Fn() -> Option<(&'a [(f64, f64)], u32)>,
+        ) {
             let mut packed = PackedVector2Array::new();
-            packed.resize(frames.len());
-            for (i, (l, r)) in frames.iter().enumerate() {
-                packed[i] = Vector2::new(*l, *r);
+            let available = usize::try_from(playback.get_frames_available()).unwrap();
+            for _ in 0..available {
+                self.sample_tick_offset += HUM_TICKS_PER_SAMPLE;
+                let t = self.base_tick + self.sample_tick_offset;
+                let Some((points, tick)) = trajectory() else {
+                    continue;
+                };
+                if let Some(v) = humm_sample(&self.pcm, &mut self.phase, t, points, tick) {
+                    packed.push(Vector2::new(v, v));
+                }
             }
-            // push_buffer is invoked unconditionally, even when zero frames are available.
-            pb.push_buffer(&packed);
-            frames.len()
+            playback.push_buffer(&packed);
         }
     }
 
@@ -850,24 +739,6 @@ pub mod godot_host {
         }
     }
 
-    /// Trajectory snapshot used by standalone audio verification probes.
-    #[derive(Debug, Clone)]
-    pub struct ActiveFunctionSnapshot {
-        pub id: u32,
-        pub active_tick: u32,
-        pub points: Vec<(f64, f64)>,
-    }
-
-    /// Diagnostic record emitted when a queued one-shot `AudioStreamPlayer` begins playing.
-    #[derive(Debug, Clone, Copy, PartialEq)]
-    pub struct AudioPlayedRecord {
-        pub slot: SoundSlot,
-        pub event: &'static str,
-        pub start_tick: u32,
-        pub played_tick: u32,
-        pub volume_db: f32,
-    }
-
     /// Godot handles and loaded audio streams stored inline inside [`GodotAudioControl`].
     #[repr(C)]
     pub struct AudioResources {
@@ -878,14 +749,6 @@ pub mod godot_host {
         parent: Gd<Node>,
         mute_button: Gd<Button>,
         slot_streams: [Gd<AudioStreamMp3>; 5],
-    }
-
-    impl AudioResources {
-        fn slot_of(&self, player: &Gd<AudioStreamPlayer>) -> Option<SoundSlot> {
-            let stream = player.get_stream()?.try_cast::<AudioStreamMp3>().ok()?;
-            let i = self.slot_streams.iter().position(|s| s == &stream)?;
-            Some(SoundSlot::ALL[i])
-        }
     }
 
     impl AudioOutput<Player> for AudioResources {
@@ -1035,129 +898,64 @@ pub mod godot_host {
             server.set_bus_mute(bus, muted);
         }
 
-        /// Runs one frame of audio updates with staged `RefCell` borrows matching the client module container.
-        pub fn process(
-            &mut self,
-            backend: &GraphwarBackend,
-            manual_tick: Option<u32>,
-            manual: &[ActiveFunctionSnapshot],
-            played: &mut Vec<AudioPlayedRecord>,
-        ) -> AudioProcessReport {
-            let mut report = AudioProcessReport::default();
-            let client = backend.client.as_ref();
-            if client.is_none() && manual_tick.is_none() {
-                return report;
-            }
-            report.ran = true;
-            let functions = || client.map(|c| c.get_module::<GraphwarFunctionManager>());
-            let clock = || client.map(|c| c.get_module::<GraphwarTickHandler>());
-
-            // Hold shared borrows of FunctionManager and TickHandler through player creation and cleanup.
-            {
-                let fm = functions();
-                let fm = fm.as_ref().map(|m| m.borrow());
-                let th = clock();
-                let time = th.as_ref().map(|t| t.borrow());
-                let mut host = LiveAudioHostAdapter {
-                    resources: &mut self.resources,
-                    functions: fm.as_deref(),
-                    now: manual_tick.unwrap_or_else(|| time.as_ref().unwrap().current_tick()),
-                    nanos: HUMM_RUNNING_NANOS,
-                    manual,
-                    played,
-                };
-                Self::create_new_function_audios(&mut host, &mut report);
-            }
-
-            // Release the TickHandler Ref borrow immediately after reading pause state.
-            {
-                let fm = functions();
-                let fm = fm.as_ref().map(|m| m.borrow());
-                let th = clock();
-                let paused = manual_tick.is_none() && th.as_ref().unwrap().borrow().is_paused();
-                let mut host = LiveAudioHostAdapter {
-                    resources: &mut self.resources,
-                    functions: fm.as_deref(),
-                    now: 0,
-                    nanos: if paused { 0 } else { HUMM_RUNNING_NANOS },
-                    manual,
-                    played,
-                };
-                Self::pump_functions(&mut host, &mut report);
-            }
-
-            // Re-query the current tick for one-shot effect scheduling without borrowing FunctionManager.
-            let th = clock();
-            let time = th.as_ref().map(|t| t.borrow());
-            let mut host = LiveAudioHostAdapter {
-                resources: &mut self.resources,
-                functions: None,
-                now: manual_tick.unwrap_or_else(|| time.as_ref().unwrap().current_tick()),
-                nanos: HUMM_RUNNING_NANOS,
-                manual,
-                played,
+        /// Synchronize players, fill running generators, then start due effects.
+        pub fn process(&mut self, backend: &GraphwarBackend) {
+            let Some(client) = &backend.client else {
+                return;
             };
-            Self::process_effect_audio(&mut self.queue, &mut host, &mut report);
-            report
-        }
-    }
-
-    struct LiveAudioHostAdapter<'a> {
-        resources: &'a mut AudioResources,
-        now: u32,
-        nanos: u32,
-        functions: Option<&'a GraphwarFunctionManager>,
-        manual: &'a [ActiveFunctionSnapshot],
-        played: &'a mut Vec<AudioPlayedRecord>,
-    }
-
-    impl AudioControlHost<Player> for LiveAudioHostAdapter<'_> {
-        fn has_game_client(&self) -> bool {
-            true
-        }
-
-        fn now_tick(&self) -> u32 {
-            self.now
-        }
-
-        fn tick_override_nanos(&self) -> u32 {
-            self.nanos
-        }
-
-        fn active_functions_no_fade(&self, now_tick: u32) -> Vec<u32> {
-            let mut ids = self
-                .functions
-                .as_ref()
-                .map(|f| f.get_active_functions_on_tick_no_fade(now_tick))
-                .unwrap_or_default();
-            for f in self.manual {
-                if !ids.contains(&f.id) {
-                    ids.push(f.id);
+            {
+                let functions = client.get_module::<GraphwarFunctionManager>();
+                let functions = functions.borrow();
+                let clock = client.get_module::<GraphwarTickHandler>();
+                let clock = clock.borrow();
+                let now = clock.current_tick();
+                let active = functions.get_active_functions_on_tick_no_fade(now);
+                Self::create_new_function_audios(&mut self.resources, &active, now);
+            }
+            {
+                let functions = client.get_module::<GraphwarFunctionManager>();
+                let functions = functions.borrow();
+                let clock = client.get_module::<GraphwarTickHandler>();
+                if !clock.borrow().is_paused() {
+                    for (&id, entry) in &mut self.resources.humm_players {
+                        let Some(playback) = entry.player.get_stream_playback() else {
+                            continue;
+                        };
+                        let mut playback = playback.cast::<AudioStreamGeneratorPlayback>();
+                        let data = functions.get_data();
+                        let data = data.lock().unwrap();
+                        entry.push(&mut playback, || {
+                            Some((
+                                data.get_function_points(id)?,
+                                data.get_function_active_tick(id)?,
+                            ))
+                        });
+                    }
                 }
             }
-            ids
+            let clock = client.get_module::<GraphwarTickHandler>();
+            let clock = clock.borrow();
+            Self::process_effect_audio(&mut self.queue, &mut self.resources, clock.current_tick());
         }
+    }
 
+    impl AudioPlayers<Player> for AudioResources {
         fn has_humm_player(&self, id: u32) -> bool {
-            self.resources.humm_players.contains_key(&id)
-        }
-
-        fn humm_player_ids(&self) -> Vec<u32> {
-            self.resources.humm_players.keys().copied().collect()
+            self.humm_players.contains_key(&id)
         }
 
         fn spawn_humm_player(&mut self, id: u32, base_tick: f32) {
             let mut player = AudioStreamPlayer::new_alloc();
-            self.resources.parent.add_child(&player);
+            self.parent.add_child(&player);
             let mut gen = AudioStreamGenerator::new_gd();
             gen.set_mix_rate(HUM_MIX_RATE);
             gen.set_buffer_length(HUM_BUFFER_LENGTH);
             player.set_stream(&gen);
             player.play();
-            self.resources.humm_players.insert(
+            self.humm_players.insert(
                 id,
                 FunctionAudioData {
-                    pcm: self.resources.humm_pcm.clone(),
+                    pcm: self.humm_pcm.clone(),
                     phase: 0.0,
                     player,
                     base_tick,
@@ -1166,81 +964,19 @@ pub mod godot_host {
             );
         }
 
-        fn free_humm_player(&mut self, id: u32) {
-            self.resources.humm_players.remove(&id);
-        }
-
-        fn retain_humm_players(&mut self, keep: &mut dyn FnMut(u32) -> bool) {
-            self.resources.humm_players.retain(|&id, _| keep(id));
-        }
-
-        fn pump_humm_frames(&mut self, id: u32) -> usize {
-            let Some(entry) = self.resources.humm_players.get_mut(&id) else {
-                return 0;
-            };
-            if let Some(f) = self.manual.iter().find(|f| f.id == id) {
-                return entry.push(f.active_tick, &f.points);
-            }
-            let Some(fm) = &self.functions else { return 0 };
-            let data = fm.data.lock().unwrap();
-            let Some(tick) = data.get_function_active_tick(id) else {
-                return 0;
-            };
-            let Some(points) = data.get_function_points(id) else {
-                return 0;
-            };
-            entry.push(tick, points)
+        fn retain_humm_players(&mut self, active: &[u32]) {
+            self.humm_players.retain(|id, _| active.contains(id));
         }
 
         fn is_effect_playing(&self, _: usize, slot: &Player) -> bool {
-            slot.0.is_instance_valid() && slot.0.is_playing()
+            slot.0.is_playing()
         }
 
-        fn play_effect(&mut self, _: usize, data: &mut EffectAudioData<Player>) {
-            let p = &mut data.slot.0;
-            if !p.is_instance_valid() || p.get_stream().is_none() {
-                return;
-            }
-            p.play();
-            if let Some(slot) = self.resources.slot_of(p) {
-                let event = match slot {
-                    SoundSlot::Pop => "soldier_info_event",
-                    SoundSlot::Unpop => "entity_removed_event",
-                    _ => "effect_info_event",
-                };
-                self.played.push(AudioPlayedRecord {
-                    slot,
-                    event,
-                    start_tick: data.value,
-                    played_tick: self.now,
-                    volume_db: p.get_volume_db(),
-                });
-            }
+        fn play_effect(&mut self, _: usize, data: &mut EffectAudioData<Player>, _now: u32) {
+            data.slot.0.play();
+            #[cfg(not(feature = "player-build"))]
+            self.record_effect(data, _now);
         }
-
-        fn free_effect(&mut self, _: usize, _: &mut Player) {
-            // Player's Drop implementation calls queue_free() when retain_mut removes the entry.
-        }
-
-        fn set_master_bus_mute(&mut self, muted: bool) {
-            GodotAudioControl::apply_master_bus_mute(muted);
-        }
-
-        fn set_mute_button_icon(&mut self, muted: bool) {
-            self.resources.mute_icon(muted);
-        }
-    }
-}
-
-impl GraphwarAudioControl {
-    /// Headless convenience constructor.
-    #[cfg(not(feature = "gdext-bindings"))]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn process<H: AudioControlHost + ?Sized>(&mut self, host: &mut H) -> AudioProcessReport {
-        self.process_with_host(host)
     }
 }
 

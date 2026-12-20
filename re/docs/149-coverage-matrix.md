@@ -100,7 +100,7 @@
 | module | orig_funcs | anchors | ours_file | ours_funcs | status |
 |---|---|---|---|---|---|
 | `graphwar_ad_switch.rs` | 6 | 3 | `src/graphwar_ad_switch.rs` | 14 | 观测 |
-| `graphwar_audio_control.rs` | 7 | 16 | `src/graphwar_audio_control.rs` | 92 | 观测 |
+| `graphwar_audio_control.rs` | 7 | 16 | `src/graphwar_audio_control.rs` | 67 | 观测 |
 | `graphwar_backend.rs` | 6 | 12 | `src/graphwar_backend.rs` | 84 | 观测 |
 | `graphwar_ban_list.rs` | 0 | 0 | `src/graphwar_ban_list.rs` | 2 | 观测 |
 | `graphwar_button.rs` | 6 | 3 | `src/graphwar_button.rs` | 10 | 观测 |
@@ -261,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（83 个文件、2743 条 `fn`） | `96b69d8bfd3b7bf0cbb7dd712d5d3ecee82c7ae93f7399d1bab705dc483caa11` |
+| `src/` 树（83 个文件、2718 条 `fn`） | `b0b8a6e4edd5f86486379c4ac1e04c33181303bb6f5087d68774960ae2feddb6` |
 

@@ -60,6 +60,7 @@ REQUIRED_KEEP_RUNTIME_LINUX = frozenset({
 
 FORBIDDEN_ISOLATED_RESEARCH = frozenset({
     "re/scaffold/ai_explain.rs",
+    "re/scaffold/audio_control_host.rs",
     "re/scaffold/audio_wav.rs",
     "re/scaffold/api.rs",
     "re/scaffold/axis_drawer_class.rs",

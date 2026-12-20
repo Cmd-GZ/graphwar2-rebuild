@@ -127,6 +127,7 @@ struct RootNodeDiagnostics {
     last_selected_replay_path: String,
     replay_path_rx: Option<Receiver<String>>,
     audio_tick: u32,
+    manual_audio: bool,
     audio_plays: Vec<AudioPlayedRecord>,
     manual_audio_functions: Vec<ActiveFunctionSnapshot>,
     last_disconnect_reason: String,
@@ -158,6 +159,7 @@ impl Default for RootNodeDiagnostics {
             last_selected_replay_path: String::new(),
             replay_path_rx: None,
             audio_tick: 0,
+            manual_audio: false,
             audio_plays: Vec::new(),
             manual_audio_functions: Vec::new(),
             last_disconnect_reason: String::new(),
@@ -185,6 +187,12 @@ impl Default for RootNodeDiagnostics {
 thread_local! {
     static ROOT_DIAGNOSTICS: RefCell<HashMap<usize, RootNodeDiagnostics>> =
         RefCell::new(HashMap::new());
+}
+
+pub(crate) fn record_audio_play(key: usize, play: AudioPlayedRecord) {
+    ROOT_DIAGNOSTICS.with(|map| {
+        map.borrow_mut().entry(key).or_default().audio_plays.push(play);
+    });
 }
 
 fn broker_disabled(key: usize) -> bool {
@@ -342,12 +350,22 @@ impl GraphwarRootNode {
         self.with_diag_mut(|d| d.screen_order.push(name));
     }
 
-    fn diag_audio_snapshot(&self) -> (u32, Vec<ActiveFunctionSnapshot>) {
-        self.with_diag(|d| (d.audio_tick, d.manual_audio_functions.clone()))
-    }
-
-    fn diag_extend_audio_plays(&self, played: Vec<AudioPlayedRecord>) {
-        self.with_diag_mut(|d| d.audio_plays.extend(played));
+    fn diag_pump_manual_audio(&self, audio: &RefCell<GodotAudioControl>) -> bool {
+        let Some((now, functions)) = self.with_diag(|d| {
+            d.manual_audio.then(|| (d.audio_tick, d.manual_audio_functions.clone()))
+        }) else {
+            return false;
+        };
+        if functions.is_empty() && self.backend.borrow().has_client() {
+            self.with_diag_mut(|d| d.manual_audio = false);
+            return false;
+        }
+        let mut audio = audio.borrow_mut();
+        audio.process_manual(now, &functions);
+        if functions.is_empty() && audio.pending() == 0 {
+            self.with_diag_mut(|d| d.manual_audio = false);
+        }
+        true
     }
 
     fn diag_set_audio_tick(&self, tick: u32) {
@@ -1639,7 +1657,10 @@ impl GraphwarRootNode {
             .borrow_mut()
             .effect_info_event(kind.clamp(0, 255) as u8, tick_u32);
         let loaded = audio.borrow().slot_loaded(data.slot);
-        let audio_tick = self.with_diag(|d| d.audio_tick);
+        let audio_tick = self.with_diag_mut(|d| {
+            d.manual_audio = true;
+            d.audio_tick
+        });
         if tick_u32 <= audio_tick {
             self.pump_audio_frame();
         }
@@ -1664,6 +1685,7 @@ impl GraphwarRootNode {
         };
         let data = audio.borrow_mut().soldier_info_event();
         let loaded = audio.borrow().slot_loaded(data.slot);
+        self.with_diag_mut(|d| d.manual_audio = true);
         self.pump_audio_frame();
         let label = Self::sound_slot_hex_label(data.slot);
         d.set("ok", loaded);
@@ -1685,6 +1707,7 @@ impl GraphwarRootNode {
         };
         let data = audio.borrow_mut().entity_removed_event();
         let loaded = audio.borrow().slot_loaded(data.slot);
+        self.with_diag_mut(|d| d.manual_audio = true);
         self.pump_audio_frame();
         let label = Self::sound_slot_hex_label(data.slot);
         d.set("ok", loaded);
@@ -1775,6 +1798,7 @@ impl GraphwarRootNode {
             .map(|p| (f64::from(p.x), f64::from(p.y)))
             .collect();
         self.with_diag_mut(|d| {
+            d.manual_audio = true;
             d.manual_audio_functions.retain(|f| f.id != fid);
             d.manual_audio_functions.push(ActiveFunctionSnapshot {
                 id: fid,
@@ -1798,6 +1822,7 @@ impl GraphwarRootNode {
     /// 停止并释放所有活跃的一次性音效与 `humm` 播放器。
     #[func]
     fn audio_stop_all(&mut self) {
+        self.with_diag_mut(|d| d.manual_audio = false);
         self.diag_clear_manual_audio_functions();
         if let Some(audio) = &self.audio_control {
             audio.borrow_mut().stop_all();

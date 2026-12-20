@@ -1,10 +1,26 @@
 """Resolve a class by its derive shard when the impls live in another scope."""
 import unittest
 
-from gdext_symbols import INIT, player_binding, player_initializers
+from gdext_symbols import INIT, player_binding, player_free_symbols, player_initializers
 
 
 class PlayerBinding(unittest.TestCase):
+    def test_shared_free_needs_a_registered_peer_with_the_surviving_name(self):
+        rows = {c: {'free': 1} for c in ('AxisDrawer', 'GraphwarAdSwitch', 'PlayerShowcase')}
+        rows['Other'] = {'free': 2}
+        owners = {c: 'crate::' + c for c in rows}
+        prefix = 'godot_core::registry::callbacks::free::<crate::'
+        symbols = {prefix + 'AxisDrawer>': {1}, prefix + 'Other>': {2}}
+        player_free_symbols(symbols, owners, rows)
+        for bad in ({}, {prefix + 'AxisDrawer>': {1}},
+                    {prefix + 'Other>': {2}},
+                    {**symbols, prefix + 'PlayerShowcase>': {3}}):
+            with self.subTest(bad=bad), self.assertRaises(AssertionError):
+                player_free_symbols(bad, owners, rows)
+        for pc in (2, 3):
+            with self.subTest(pc=pc), self.assertRaises(AssertionError):
+                player_free_symbols(symbols, owners, {**rows, 'PlayerShowcase': {'free': pc}})
+
     def test_init_array_keeps_order_and_requires_all_symbols(self):
         entries = list(reversed(range(48)))
         symbols = {'gw2_rebuild::root' + INIT: set(entries), 'other::root' + INIT: {77}}

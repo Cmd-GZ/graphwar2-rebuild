@@ -2382,33 +2382,10 @@ impl GraphwarRootNode {
     fn pump_audio_frame(&mut self) {
         if let Some(audio) = &self.audio_control {
             #[cfg(not(feature = "player-build"))]
-            {
-                let (audio_tick, manual_funcs) = self.diag_audio_snapshot();
-                let mut played = Vec::new();
-                {
-                    let backend = self.backend.borrow();
-                    let mut controller = audio.borrow_mut();
-                    let use_clock = !manual_funcs.is_empty()
-                        || (!backend.has_client()
-                            && (controller.pending() > 0 || controller.has_active_humm_players()));
-                    controller.process(
-                        &backend,
-                        use_clock.then_some(audio_tick),
-                        &manual_funcs,
-                        &mut played,
-                    );
-                }
-                if !played.is_empty() {
-                    self.diag_extend_audio_plays(played);
-                }
+            if self.diag_pump_manual_audio(audio) {
+                return;
             }
-            #[cfg(feature = "player-build")]
-            {
-                let mut played = Vec::new();
-                audio
-                    .borrow_mut()
-                    .process(&self.backend.borrow(), None, &[], &mut played);
-            }
+            audio.borrow_mut().process(&self.backend.borrow());
         }
     }
 

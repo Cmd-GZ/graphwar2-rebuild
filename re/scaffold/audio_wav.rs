@@ -1,5 +1,64 @@
 // Development-only audio inspection and synthetic PCM checks.
+/// Trajectory snapshot used by standalone audio verification probes.
+#[derive(Debug, Clone)]
+pub struct ActiveFunctionSnapshot {
+    pub id: u32,
+    pub active_tick: u32,
+    pub points: Vec<(f64, f64)>,
+}
+
+/// Diagnostic record emitted when a queued one-shot `AudioStreamPlayer` begins playing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AudioPlayedRecord {
+    pub slot: SoundSlot,
+    pub event: &'static str,
+    pub start_tick: u32,
+    pub played_tick: u32,
+    pub volume_db: f32,
+}
+
+impl AudioResources {
+    fn slot_of(&self, player: &Gd<AudioStreamPlayer>) -> Option<SoundSlot> {
+        let stream = player.get_stream()?.try_cast::<AudioStreamMp3>().ok()?;
+        let i = self.slot_streams.iter().position(|s| s == &stream)?;
+        Some(SoundSlot::ALL[i])
+    }
+
+    fn record_effect(&self, data: &EffectAudioData<Player>, now: u32) {
+        let Some(slot) = self.slot_of(&data.slot.0) else {
+            return;
+        };
+        let event = match slot {
+            SoundSlot::Pop => "soldier_info_event",
+            SoundSlot::Unpop => "entity_removed_event",
+            _ => "effect_info_event",
+        };
+        let play = AudioPlayedRecord {
+            slot,
+            event,
+            start_tick: data.value,
+            played_tick: now,
+            volume_db: data.slot.0.get_volume_db(),
+        };
+        crate::graphwar_root_node::record_audio_play(self.parent.obj_sys() as usize, play);
+    }
+}
+
 impl GodotAudioControl {
+    pub(crate) fn process_manual(&mut self, now: u32, entries: &[ActiveFunctionSnapshot]) {
+        let active: Vec<_> = entries.iter().map(|f| f.id).collect();
+        Self::create_new_function_audios(&mut self.resources, &active, now);
+        for (&id, entry) in &mut self.resources.humm_players {
+            let Some(playback) = entry.player.get_stream_playback() else {
+                continue;
+            };
+            let mut playback = playback.cast::<AudioStreamGeneratorPlayback>();
+            let f = entries.iter().find(|f| f.id == id).unwrap();
+            entry.push(&mut playback, || Some((&f.points, f.active_tick)));
+        }
+        Self::process_effect_audio(&mut self.queue, &mut self.resources, now);
+    }
+
     pub(crate) fn probe_missing_assets(root: &str) -> PackedStringArray {
         let mut missing = PackedStringArray::new();
         for path in SoundSlot::ALL

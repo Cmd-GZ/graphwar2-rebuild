@@ -1546,7 +1546,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ## 88. 士兵音效和曲线嗡鸣何时播放
 
-〔观测〕原版后端分别订阅 `effect_info_event`、`soldier_info_event`、`entity_removed_event` 和 `game_state_info_event`。复原端通过这四条弱引用接收事件。换客户端时转发器重装，控制器保留。进入 `Setup` 清一次性队列，停止会话释放动态播放器。静音按钮与暂停状态分别写两个标志。
+〔观测〕原版后端分别订阅 `effect_info_event`、`soldier_info_event`、`entity_removed_event` 和 `game_state_info_event`。复原端通过这四条弱引用接收事件。换客户端时转发器重装，控制器保留。进入 `Setup` 清一次性队列。退出回放返回列表时，尚存的播放器可能继续挂在根节点，见[再次打开回放](06-verification.md#2033-退出后保留到何时)。静音按钮与暂停状态分别写两个标志。
 
 〔观测〕一次调用 `GraphwarAudioControl::process` 最多启动一个一次性音效。队头尚未到期时，会继续找后面的可播条目。播放以后立即保留尚未到期或正在播放的条目。同轮到期又没有播放的条目直接移除。例子见 [资源 §3.1](17-resources.md)。诊断接口 `audio_played_log` 记录实际 `play` 调用的槽位、原到期刻、实播刻和增益。已挂接的节点数不代表播放次数。
 
@@ -1814,7 +1814,7 @@ GW2_BROKER_ADDR=off .reference/godot/Godot_v4.7.2-stable_linux.x86_64 \
 
 〔观测〕实机的 `GodotAudioControl` 是 `GraphwarAudioControl<Player, AudioResources>` 的类型别名。`new(parent, backend, loader)` 在读完音效与嗡鸣样本后查找窗口内第一个同名 `Button`，随后把四个弱订阅交给后端，换客户端时由后端重装。原版与两份带符号库的构造次序、主音量和存档对照见[音频构造器](06-verification.md#199-音频构造器与静音按钮查找范围)。无引擎的测试用 `GraphwarAudioControl::default()` 创建空控制器，录制宿主可提供自己的播放器类型。Linux 入口 `0x4bf550`、`0x4bfe10` 的落点分别指向现场构造和处理方法。
 
-曲线音源由按士兵号索引的表拥有。一次性音效由队列元素拥有。删除记录时释放对应播放器，音效排队和实际启动分开统计。`audio_replay_check.gd` 从场景装入合成回放，核对原始增益、首个到期项、暂停、跳转、重复订阅和曲线尚可见时的音源移除。原版证据见[时钟与回调](06-verification.md#79-音频订阅和三次时钟查询)，听感的验证范围见[本章的士兵音效与曲线嗡鸣](#88-士兵音效和曲线嗡鸣何时播放)。
+曲线音源由按士兵号索引的表拥有。一次性音效由队列元素拥有。删除记录时释放对应播放器，音效排队和实际启动分开统计。`audio_replay_check.gd` 从场景装入合成回放，核对原始增益、首个到期项、暂停、跳转、重复订阅和曲线尚可见时的音源移除。正常帧只向控制器传入后端。手动轨迹和离线报告在开发工具中处理。原版证据见[时钟与回调](06-verification.md#79-音频订阅和三次时钟查询)与[双端采样](06-verification.md#2032-从回放按钮到双声道样本)，听感的验证范围见[本章的士兵音效与曲线嗡鸣](#88-士兵音效和曲线嗡鸣何时播放)。
 
 ## 112. 玩家页点选和重新进页
 

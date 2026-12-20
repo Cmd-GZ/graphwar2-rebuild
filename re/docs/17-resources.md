@@ -105,6 +105,7 @@ PCK 中共有 **11 个音频内容文件**（6 个 `.mp3str`、3 个 `.sample`�
 - **读取**：`0x4bf681` 通过 `FileAccess::get_file_as_bytes("res://sounds/humm.wav")` 直接读取原始 WAV 字节，不走 Godot 资源导入器，再交由 **`hound-3.5.1`**（`0x50a080`）解码为 16-bit PCM——这就是为何 `humm.wav` 是包内唯一保留的原始 WAV 文件〔观测〕。
 - **播放**：`GraphwarAudioControl::process`（`0x4bfe10`）使用 `AudioStreamGenerator`（`mix_rate = 16000.0f`、`buffer_length = 0.1f`），将 `i16` 样本除以 `32767.0f` 后调用 `AudioStreamGeneratorPlayback::push_buffer`（`0x8ba630`）〔观测〕。
 - 〔观测〕`0x4bff08` 调 `0x456f80`，在 `0x3bf6e1..0x3bf6ed` 判断 `d = 当前整数刻 − active_tick > 0` 且 `30d < 点数`。绘制侧 `0x4b6339` 调 `0x456df0`，`0x3be60b` 给点数加 1800，通常多显示 60 刻。旧实测记录的是上一条 tick 入口缓存值，见 [C-21](CONFLICTS.md)。
+- 〔观测〕向引擎取到播放对象并转型后才锁定轨迹。已暂停时不填缓冲区，余量为零时提交空数组。返回回放列表时可能保留先前的生成器。两种轨迹的双声道样本、暂停和退出测试见[验证 §203](06-verification.md#203-音频帧的时钟和锁)。
 
 ### 3.3 静音机制
 

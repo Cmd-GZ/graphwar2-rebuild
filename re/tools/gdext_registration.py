@@ -23,7 +23,7 @@ from unicorn import arm64_const as arm, x86_const as x86
 import addr_probe
 from arm64_sym import Elf, find_so, pretty
 import classdb_sites
-from gdext_symbols import INIT, player_binding, player_initializers
+from gdext_symbols import INIT, SCALAR_CONTROLS, player_binding, player_free_symbols, player_initializers
 from linux_oracle import ROOT, LinuxOracle, emu
 from macos_machine import MachMachine, mac_imports
 from macos_symbols import images
@@ -243,6 +243,32 @@ def empty(v, system, pc):
     return v.rd(pc, 1) == b'\xc3' or v.rd(pc, 6) == bytes.fromhex('554889e55dc3')
 
 
+def check_scalar_free(t, rows):
+    """Run each registered free on unborrowed storage with one surviving Rc."""
+    v = t.vm
+    if t.system == 'linux':
+        dealloc = v.rq(0x9ba5a0)
+        assert dealloc == 0x528070
+    else:
+        dealloc, = t.symbols['__rustc::__rust_dealloc']
+    frees = []
+
+    def release(uc):
+        frees.append(tuple(uc.reg_read(r) for r in
+                           (x86.UC_X86_REG_RDI, x86.UC_X86_REG_RSI, x86.UC_X86_REG_RDX)))
+
+    v.hook(dealloc, release)
+    for cls in SCALAR_CONTROLS:
+        storage, cell, base = v.alloc(40), v.alloc(80), v.alloc(32)
+        v.wr(storage, struct.pack('<5Q', cell, base, 0, 0, 0))
+        v.wr(cell, struct.pack('<Q', base) + bytes(72))
+        v.wr(base, struct.pack('<4Q', 3, 1, 0, 0))
+        frees.clear()
+        v.invoke(rows[cls]['free'], 0, storage)
+        assert v.rd(storage + 32, 1) == b'\x01' and v.rq(base) == 1, (t.system, cls)
+        assert frees == [(cell, 80, 8), (storage, 40, 8)], (t.system, cls, frees)
+
+
 def audit(t, modules, sites):
     pcs = t.initializers()
     rows, vectors = initialize(t, pcs)
@@ -259,11 +285,13 @@ def audit(t, modules, sites):
                 line.split('\t') for line in (OUT.parent / 'boundary_audit.tsv').read_text().splitlines()
                 if line.startswith('0x'))}
     found = set()
+    owners = {}
     v = t.vm
     for cls, r in sorted(rows.items()):
         module, storage = modules[cls]
         if t.system == 'player':
             owner, initializers = player_binding(t.symbols, module, cls, r[0])
+            owners[cls] = owner
         else:
             path = 'graphwarrust::' + module
             owner = path + '::' + cls
@@ -277,6 +305,8 @@ def audit(t, modules, sites):
             drivers = {methods, constants}
             for fields in CALLBACKS:
                 for _, role in fields:
+                    if t.system == 'player' and role == 'free':
+                        continue  # Check names and aliases together after resolving every owner.
                     symbol = 'godot_core::registry::callbacks::' + role
                     if t.locks is not None or t.system == 'player':
                         symbol += f'::<{owner}>'
@@ -309,6 +339,10 @@ def audit(t, modules, sites):
                  r['register_user_rpcs'], r['create'], r['recreate'], r['get_virtual'])
         yield '\t'.join((t.system, module, cls, *map(hex, addrs)))
     assert len(found) == 12
+    if t.system == 'player':
+        player_free_symbols(t.symbols, owners, rows)
+    if t.system in ('player', 'linux'):
+        check_scalar_free(t, rows)
     if t.system == 'linux':
         expected = {a: (k, role, name, r) for a, k, role, name, _, r in sites if r}
         assert v.methods == expected

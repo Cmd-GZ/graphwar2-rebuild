@@ -330,6 +330,65 @@ def check_tick_source():
     print('4 tick-entry / live-play clock pairs verified')
 
 
+def check_buffer_access():
+    """Inspect the Arc, mutex and sample loop at the actual player boundary."""
+    class NegativeCapacity(Exception):
+        pass
+
+    class Probe(Audio):
+        def panic(self, uc):
+            loc = uc.reg_read(R8)
+            assert self.rd(self.rq(loc), self.rq(loc + 8)) == b'src/graphwar_audio_control.rs'
+            assert (self.u32(loc + 16), self.u32(loc + 20)) == (430, 83)
+            assert self.rd(uc.reg_read(DI), uc.reg_read(SI)) == b'called `Result::unwrap()` on an `Err` value'
+            raise NegativeCapacity
+
+        def playback(self, uc):
+            super().playback(uc)
+            if self.case == 'missing':
+                self.wq(uc.reg_read(DI), 0)
+            elif self.case == 'empty':
+                # Force the empty-map branch after the no-fade query, in this VM only.
+                self.wq(self.functions + 0x30, 0)
+
+        def note(self, _, pc):
+            self.states.append((pc, self.rq(self.functions), self.u32(self.functions + 16)))
+
+    start = [(0x4c0505, 1, 0)]
+    available = start + [(0x4c0520, 1, 0), (0x4c05d3, 2, 1)]
+    lookup = [(0x4c09e6, 2, 1), (0x4c06c8, 2, 1)]
+    end = [(0x4c0a5d, 2, 1), (0x4c0aaf, 2, 0), (0x4c0ac0, 1, 0)]
+    for case, n in [('missing', 4), ('empty', 4), ('full', 0), ('partial', 4), ('negative', -1)]:
+        a = Probe()
+        a.case = case
+        a.states = []
+        a.send([frame('GameStateInfo', game_state='Setup')] + path(SID, 100))
+        a.hook(a.rq(0x9ba678), a.panic)
+        for pc, _, _ in available + lookup + end:
+            a.trace(pc, a.note)
+        try:
+            result = a.run_frame(101, avail=n)
+        except NegativeCapacity:
+            assert n == -1 and a.states == available
+            continue
+        assert n >= 0
+        count = n if case == 'partial' else 0
+        assert a.states == (start if case == 'missing' else available + lookup * count + end), a.states
+        lengths = [len(c[1]) for c in a.actions if c[0] == 'buffer']
+        assert lengths == ([] if case == 'missing' else [count])
+        _, _, phase, _, offset = result['humm'][0]
+        assert phase == (0x40800000 if count else 0)
+        assert offset == (0x3c75c28f if case in ('empty', 'partial') else 0)
+
+    for text, x, points_count, stop in [('0', 1., 214, 108), ('sin(x)+x/2', 7., 952, 132)]:
+        a = Audio()
+        a.send([frame('GameStateInfo', game_state='Setup')] + path(SID, 100, text, x))
+        assert a.stores == [[SID, points_count]]
+        assert a.sample(stop - 1)['revealing'] == [SID]
+        assert a.sample(stop)['revealing'] == [] and a.sample(stop)['visible'] == [SID]
+    print('5 playback, buffer and lock controls, 2 moving windows verified')
+
+
 def rows(factory=Audio):
     a = factory()
     yield dict(case='new', files=a.files, pcm=PCM, callbacks=a.callbacks, layout=a.layout, **a.snapshot())
@@ -388,6 +447,7 @@ def rows(factory=Audio):
 if __name__ == '__main__':
     write = fixture_mode(__doc__)
     check_tick_source()
+    check_buffer_access()
     samples = list(rows())
     jsonl(OUT, samples, write)
     print(len(samples), 'cases,', sum(len(s.get('steps', [])) for s in samples), 'steps')
