@@ -72,6 +72,7 @@ def linux(present):
     g.hook(0x409fb0, bind)
     g.hook(0x47fa50, lambda _: g.scene)
     g.hook(g.rq(0x9bb050), disabled)
+    icons = g.trace_chat()
     for addr in (0x4c5e10, 0x4c1ae0):
         g.traces.setdefault(addr, []).append(entry)
     for start, end, target, enabled in (
@@ -82,6 +83,7 @@ def linux(present):
         g.hook(end, done)
         g.draw.clear()
         called.clear()
+        icons.clear()
         g.uc.reg_write(UC_X86_REG_RBX, g.root)
         g.uc.reg_write(UC_X86_REG_RAX, obj)
         try:
@@ -94,8 +96,11 @@ def linux(present):
         assert called == [(target, enabled)] and not g.rq(g.loader + 16)
         writes = list(g.draw)
         if enabled is not None:
+            assert not icons
             assert writes == android(enabled, present)
         else:
+            reset = [('get', 1, 0, 0), ('clone', 1, 0, 0), ('icon', 1, 0, None)]
+            assert icons == [('clear', 1, 0, None)] + reset * (1 + present) + [('visible', 1, 0, None)]
             g.traces[target].remove(entry)
             assert writes == g.run('clear')['draw']
         yield dict(lookup=hex(start + 11), target=hex(target), present=present,

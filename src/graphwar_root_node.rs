@@ -2167,9 +2167,7 @@ impl super::CommandBusHost for GraphwarRootNode {
 
     fn on_setup_clear_state(&mut self) {
         if let Some(mut setup) = self.find_setup_control() {
-            let mut node = setup.bind_mut();
-            node.clear_state_live(&self.texture_loader);
-            node.on_root_session_stopped();
+            setup.bind_mut().clear_state(&self.texture_loader.borrow());
         }
     }
 

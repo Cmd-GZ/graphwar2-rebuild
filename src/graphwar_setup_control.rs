@@ -1962,52 +1962,25 @@ impl GraphwarSetupControl {
         });
     }
 
-    /// Releases all currently tracked team entry rows and invalidates cached leader gating.
-    pub(crate) fn free_all_entry_rows(&mut self) {
-        for (_, mut row) in self.team1_entries.drain() {
-            if row.is_instance_valid() {
-                row.queue_free();
-            }
-        }
-        for (_, mut row) in self.team2_entries.drain() {
-            if row.is_instance_valid() {
-                row.queue_free();
-            }
-        }
-        self.prev_is_leader_local = None;
-    }
-
-    /// Contract 1 hook called when the active session stops so no stale player rows survive restart.
-    pub(crate) fn on_root_session_stopped(&mut self) {
-        self.free_all_entry_rows();
-    }
-
-    /// Contract 1 `clear_state`: clears `ChatBox`, resets both chat toggle icons and state, and hides `ChatPopUp`,
-    /// releasing any `texture_loader` borrow before Godot FFI.
-    pub(crate) fn clear_state_live(&mut self, texture_loader: &RefCell<GodotTextureLoader>) {
-        let closed_icon = setup::ChatIconState::ClosedNoUnread.icon_path();
-        let tex = {
-            let loader = texture_loader.borrow();
-            godot_host::resolve_setup_texture(&loader, closed_icon)
-        };
+    /// Clear the displayed history without discarding messages or player rows.
+    pub fn clear_state(&mut self, loader: &GodotTextureLoader) {
         if let Some(chat_box) = self.chat_box.as_mut() {
             chat_box.clear();
         }
-        if let Some(tex) = tex.as_ref() {
-            if let Some(btn) = self.chat_button_setup.as_mut() {
-                btn.set_button_icon(tex);
-            }
-            if let Some(btn) = self.chat_button_play.as_mut() {
-                btn.set_button_icon(tex);
-            }
+        let closed = setup::ChatIconState::ClosedNoUnread;
+        if let Some(btn) = self.chat_button_setup.as_mut() {
+            btn.set_button_icon(&loader.get_chat_texture(closed));
         }
-        self.chat_icon_state = setup::ChatIconState::ClosedNoUnread;
+        if let Some(btn) = self.chat_button_play.as_mut() {
+            btn.set_button_icon(&loader.get_chat_texture(closed));
+        }
+        self.chat_icon_state = closed;
         if let Some(popup) = self.chat_pop_up.as_mut() {
             popup.set_visible(false);
         }
     }
 
-    /// Toggles `ChatPopUp` visibility and updates the clicked chat button's icon texture without borrowing across Godot FFI.
+    /// A click changes the selected button only.
     pub(crate) fn on_chat_button_pressed_live(
         &mut self,
         slot: setup::ChatButtonSlot,
@@ -2015,16 +1988,12 @@ impl GraphwarSetupControl {
     ) {
         let new_open = self.chat_icon_state.toggled_open();
         let next_state = self.chat_icon_state.toggled_state();
-        let tex = {
-            let loader = texture_loader.borrow();
-            godot_host::resolve_setup_texture(&loader, next_state.icon_path())
-        };
         let target = match slot {
             setup::ChatButtonSlot::Setup => self.chat_button_setup.as_mut(),
             setup::ChatButtonSlot::Play => self.chat_button_play.as_mut(),
         };
-        if let (Some(btn), Some(tex)) = (target, tex.as_ref()) {
-            btn.set_button_icon(tex);
+        if let Some(btn) = target {
+            btn.set_button_icon(&texture_loader.borrow().get_chat_texture(next_state));
         }
         self.chat_icon_state = next_state;
         if let Some(popup) = self.chat_pop_up.as_mut() {
@@ -2032,32 +2001,7 @@ impl GraphwarSetupControl {
         }
     }
 
-    /// Toggles `ChatPopUp` visibility and updates the clicked chat button's icon texture.
-    #[cfg(not(feature = "player-build"))]
-    pub(crate) fn on_chat_button_pressed_with_loader(
-        &mut self,
-        slot: setup::ChatButtonSlot,
-        loader: &GodotTextureLoader,
-    ) {
-        let new_open = self.chat_icon_state.toggled_open();
-        let next_state = self.chat_icon_state.toggled_state();
-        let target = match slot {
-            setup::ChatButtonSlot::Setup => self.chat_button_setup.as_mut(),
-            setup::ChatButtonSlot::Play => self.chat_button_play.as_mut(),
-        };
-        if let (Some(btn), Some(tex)) = (
-            target,
-            godot_host::resolve_setup_texture(loader, next_state.icon_path()),
-        ) {
-            btn.set_button_icon(&tex);
-        }
-        self.chat_icon_state = next_state;
-        if let Some(popup) = self.chat_pop_up.as_mut() {
-            popup.set_visible(new_open);
-        }
-    }
-
-    /// Appends a received `ChatMessage` and marks closed chat buttons unread without borrowing across Godot FFI.
+    /// The first unread message updates both buttons.
     pub(crate) fn push_chat_message_live(
         &mut self,
         sender_connection_id: u32,
@@ -2071,48 +2015,14 @@ impl GraphwarSetupControl {
         });
         self.chat_dirty = true;
         if self.chat_icon_state == setup::ChatIconState::ClosedNoUnread {
-            let unread_icon = setup::ChatIconState::ClosedUnread.icon_path();
-            let tex = {
-                let loader = texture_loader.borrow();
-                godot_host::resolve_setup_texture(&loader, unread_icon)
-            };
-            if let Some(tex) = tex.as_ref() {
-                if let Some(btn) = self.chat_button_setup.as_mut() {
-                    btn.set_button_icon(tex);
-                }
-                if let Some(btn) = self.chat_button_play.as_mut() {
-                    btn.set_button_icon(tex);
-                }
+            let unread = setup::ChatIconState::ClosedUnread;
+            if let Some(btn) = self.chat_button_setup.as_mut() {
+                btn.set_button_icon(&texture_loader.borrow().get_chat_texture(unread));
             }
-            self.chat_icon_state = setup::ChatIconState::ClosedUnread;
-        }
-    }
-
-    /// Appends a received `ChatMessage` and marks closed chat buttons unread.
-    #[cfg(not(feature = "player-build"))]
-    pub(crate) fn push_chat_message_with_loader(
-        &mut self,
-        sender_connection_id: u32,
-        message: String,
-        loader: &GodotTextureLoader,
-    ) {
-        self.chat_messages.push(setup::ChatMessageEntry {
-            sender_connection_id,
-            cached_sender_name: None,
-            text: message,
-        });
-        self.chat_dirty = true;
-        if self.chat_icon_state == setup::ChatIconState::ClosedNoUnread {
-            let unread_icon = setup::ChatIconState::ClosedUnread.icon_path();
-            if let Some(tex) = godot_host::resolve_setup_texture(loader, unread_icon) {
-                if let Some(btn) = self.chat_button_setup.as_mut() {
-                    btn.set_button_icon(&tex);
-                }
-                if let Some(btn) = self.chat_button_play.as_mut() {
-                    btn.set_button_icon(&tex);
-                }
+            if let Some(btn) = self.chat_button_play.as_mut() {
+                btn.set_button_icon(&texture_loader.borrow().get_chat_texture(unread));
             }
-            self.chat_icon_state = setup::ChatIconState::ClosedUnread;
+            self.chat_icon_state = unread;
         }
     }
 
@@ -2358,21 +2268,19 @@ impl GraphwarSetupControl {
                     }
                 }
 
-                // 8. Reset chat button icons if `ChatPopUp` was hidden externally.
+                // 8. An external popup close resets both icons.
+                let loader = texture_loader.borrow();
                 if self.chat_pop_up.as_ref().is_some_and(|p| !p.is_visible())
                     && self.chat_icon_state == setup::ChatIconState::Open
                 {
-                    let closed_icon = setup::ChatIconState::ClosedNoUnread.icon_path();
-                    let loader = texture_loader.borrow();
-                    if let Some(tex) = godot_host::resolve_setup_texture(&loader, closed_icon) {
-                        if let Some(btn) = self.chat_button_setup.as_mut() {
-                            btn.set_button_icon(&tex);
-                        }
-                        if let Some(btn) = self.chat_button_play.as_mut() {
-                            btn.set_button_icon(&tex);
-                        }
+                    let closed = setup::ChatIconState::ClosedNoUnread;
+                    if let Some(btn) = self.chat_button_setup.as_mut() {
+                        btn.set_button_icon(&loader.get_chat_texture(closed));
                     }
-                    self.chat_icon_state = setup::ChatIconState::ClosedNoUnread;
+                    if let Some(btn) = self.chat_button_play.as_mut() {
+                        btn.set_button_icon(&loader.get_chat_texture(closed));
+                    }
+                    self.chat_icon_state = closed;
                 }
             }
 
@@ -2682,7 +2590,7 @@ use std::cell::RefCell;
 #[cfg(not(feature = "player-build"))]
 use std::rc::Rc;
 
-use godot::classes::{BaseButton, Control, IControl, LineEdit, RichTextLabel};
+use godot::classes::{BaseButton, Control, IControl, LineEdit};
 use godot::prelude::*;
 
 use super::*;
@@ -2725,27 +2633,7 @@ impl GraphwarSetupControl {
             button
                 .upcast_mut::<BaseButton>()
                 .set_disabled(setup::play_chat_button_disabled(enabled));
-            return;
         }
-        let Some(node) = self
-            .base()
-            .find_child_ex(setup::PLAY_CHAT_BUTTON_NODE)
-            .owned(false)
-            .done()
-        else {
-            #[cfg(not(feature = "player-build"))]
-            self.diag_push_missing(setup::PLAY_CHAT_BUTTON_NODE.to_owned());
-            return;
-        };
-        let Ok(mut button) = node.try_cast::<BaseButton>() else {
-            #[cfg(not(feature = "player-build"))]
-            self.diag_push_missing(format!(
-                "{}: not a BaseButton",
-                setup::PLAY_CHAT_BUTTON_NODE
-            ));
-            return;
-        };
-        button.set_disabled(setup::play_chat_button_disabled(enabled));
     }
 
     /// Handles `RoomNameLineEdit.text_changed`.
@@ -2784,53 +2672,6 @@ impl GraphwarSetupControl {
                 }
             }
         }
-    }
-
-    /// Clears `ChatBox`, resets both chat button icons to closed, and hides `ChatPopUp`.
-    pub fn clear_state(&mut self) {
-        if self.has_bound_live_nodes() {
-            // Avoid re-borrowing `GraphwarRootNode` when invoked mid-frame from Root's command bus.
-            if let Some(chat_box) = self.chat_box.as_mut() {
-                chat_box.clear();
-            }
-            let closed_tex = crate::graphwar_texture_loader::load_texture_resource(
-                crate::graphwar_texture_loader::DEFAULT_ASSETS_ROOT,
-                setup::ChatIconState::ClosedNoUnread.icon_path(),
-            );
-            if let Some(tex) = closed_tex.as_ref() {
-                if let Some(btn) = self.chat_button_setup.as_mut() {
-                    btn.set_button_icon(tex);
-                }
-                if let Some(btn) = self.chat_button_play.as_mut() {
-                    btn.set_button_icon(tex);
-                }
-            }
-            self.chat_icon_state = setup::ChatIconState::ClosedNoUnread;
-            if let Some(popup) = self.chat_pop_up.as_mut() {
-                popup.set_visible(false);
-            }
-            return;
-        }
-        // Fallback path for standalone signal tests without bound live scene nodes.
-        if let Some(node) = self
-            .base()
-            .find_child_ex(setup::CLEAR_STATE_CHAT_NODE)
-            .owned(false)
-            .done()
-        {
-            match node.try_cast::<RichTextLabel>() {
-                Ok(mut label) => label.clear(),
-                Err(_) => {
-                    #[cfg(not(feature = "player-build"))]
-                    self.diag_push_missing(format!(
-                        "{}: not a RichTextLabel",
-                        setup::CLEAR_STATE_CHAT_NODE
-                    ));
-                }
-            }
-        }
-        #[cfg(not(feature = "player-build"))]
-        self.diag_clear_state_pure();
     }
 
     /// Handles `ChatLineEdit.text_submitted`, sending the message over the active client and clearing the input.

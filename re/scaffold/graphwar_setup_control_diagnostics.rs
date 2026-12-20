@@ -9,7 +9,6 @@ struct SetupControlDiagnostics {
     room_name: GString,
     title: GString,
     chat_log: Vec<String>,
-    icon_keys: [u8; 2],
     wired: i64,
     missing: Rc<RefCell<Vec<String>>>,
     ready_calls: i64,
@@ -28,7 +27,6 @@ impl Default for SetupControlDiagnostics {
             room_name: GString::new(),
             title: GString::new(),
             chat_log: Vec::new(),
-            icon_keys: [setup::CLEAR_STATE_DEFAULT_ICON_KEY; 2],
             wired: 0,
             missing: Rc::new(RefCell::new(Vec::new())),
             ready_calls: 0,
@@ -131,11 +129,16 @@ impl GraphwarSetupControl {
         });
     }
 
-    fn diag_clear_state_pure(&self) {
-        self.with_diag_mut(|d| {
-            let reset = setup::clear_state_pure(&mut d.chat_log, &mut d.icon_keys);
-            assert_eq!(reset, setup::CLEAR_STATE_ICON_BUTTON_OFFSETS.len());
-        });
+    /// Discard team widgets when explicitly replacing a diagnostic scene.
+    pub(crate) fn free_all_entry_rows(&mut self) {
+        for team in [&mut self.team1_entries, &mut self.team2_entries] {
+            for (_, mut row) in team.drain() {
+                if row.is_instance_valid() {
+                    row.queue_free();
+                }
+            }
+        }
+        self.prev_is_leader_local = None;
     }
 
     fn diag_on_chat_submitted(&self, text_str: &str) {
@@ -189,7 +192,7 @@ impl GraphwarSetupControl {
     #[allow(dead_code)]
     pub(crate) fn diag_push_chat_message(&mut self, connection_id: u32, text: String) {
         if let Some((_, loader)) = self.live_root_handles() {
-            self.push_chat_message_with_loader(connection_id, text, &loader.borrow());
+            self.push_chat_message_live(connection_id, text, &loader);
         }
     }
 
@@ -197,7 +200,7 @@ impl GraphwarSetupControl {
     #[allow(dead_code)]
     pub(crate) fn diag_toggle_chat(&mut self, slot: setup::ChatButtonSlot) {
         if let Some((_, loader)) = self.live_root_handles() {
-            self.on_chat_button_pressed_with_loader(slot, &loader.borrow());
+            self.on_chat_button_pressed_live(slot, &loader);
         }
     }
 

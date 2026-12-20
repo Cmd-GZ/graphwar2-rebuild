@@ -165,6 +165,52 @@ class Setup(Subscriptions):
             assert self.rq(p + 8) == HIGH  # no cached sender name
             yield self.u32(p), self.rd(self.rq(p + 40), self.rq(p + 48)).decode()
 
+    def trace_chat(self):
+        """Observe lookups and controller-side clones before the mock setter."""
+        calls = []
+
+        def observe(uc, pc):
+            readers = self.rq(self.loader + 16)
+            state = self.rd(self.scene + 0x1f6, 1)[0]
+            if pc in (0x4d2197, 0x4d29b3, 0x4d2b63):
+                # A received message releases the first guard before trying Play.
+                assert readers == 0, (hex(pc), readers)
+                return
+            op = actions[pc]
+            if op == 'get':
+                assert uc.reg_read(DI) == self.loader + 0x248
+                key = self.rd(uc.reg_read(SI), 1)[0]
+            elif op == 'clone':
+                key = self.rq(uc.reg_read(DI)) - 101
+            else:
+                key = None
+            calls.append((op, readers, state, key))
+
+        actions = {0x47ea80: 'get', 0x41ce80: 'clone', 0x3ec6f0: 'icon',
+                   self.rq(0x9ba908): 'clear', self.rq(0x9ba978): 'visible'}
+        for pc in (*actions, 0x4d2197, 0x4d29b3, 0x4d2b63):
+            self.trace(pc, observe)
+        return calls
+
+    def checked_chat(self, calls, step):
+        previous = self.rd(self.scene + 0x1f6, 1)[0]
+        calls.clear()
+        row = self.run(*step)
+        # Direct invocation passes &Loader. setup_chat_oracle covers its caller.
+        guard = int(step[0] != 'clear')
+        expected = []
+        for node, key in row['draw']:
+            if node == 'ChatBox':
+                expected.append(('clear', 0, previous, None))
+            elif node == 'ChatPopUp':
+                expected.append(('visible', 0, row['icon'], None))
+            else:
+                assert node in ('ChatButtonSetup', 'ChatButtonPlay')
+                expected.extend([('get', guard, previous, key), ('clone', guard, previous, key),
+                                 ('icon', guard, previous, None)])
+        assert calls == expected and not self.rq(self.loader + 16), (step, calls, expected)
+        return row
+
     def run(self, op, value=None):
         self.draw.clear()
         p = self.scene
@@ -209,7 +255,8 @@ def rows():
             steps += [('click', b), ('click', a)]
         steps += [('clear',), ('state', 'Setup'), ('stop',), ('open',),
                   ('chat', (0, '')), ('chat', (44, '[b]again[/b]')), ('clear',)]
-        row['steps'] = [x.run(*step) for step in steps]
+        calls = x.trace_chat()
+        row['steps'] = [x.checked_chat(calls, step) for step in steps]
         yield row
 
 

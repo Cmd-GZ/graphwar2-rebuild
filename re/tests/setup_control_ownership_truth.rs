@@ -9,8 +9,7 @@
 //!    a) Human player arriving before `NameInfo` (missing name -> later `NameInfo`),
 //!    b) Bot player entry creation, icons, rank fallback, and row button controls,
 //!    c) Late-arriving `TeamInfo` and Team 1 <-> Team 2 re-parenting without orphans/duplicates,
-//!    d) Row reuse across `clear_state` / rejoin / session-restart cycles with no stale labels
-//!       or leaked child rows.
+//!    d) Row pruning after removal and reuse across a hidden session boundary.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -344,19 +343,6 @@ impl RealClientSceneHost {
         let client = backend.client.as_ref().expect("active client");
         let out = client.event_queue.borrow_mut().drain_entries();
         out
-    }
-
-    fn stop_session_and_free_rows(&mut self, core: &mut SetupControlCore) {
-        self.backend.borrow_mut().stop_client();
-        for (_, row) in self.team1_entries.drain() {
-            self.freed_instances.push(row.instance_id);
-            self.team1_children.retain(|&id| id != row.instance_id);
-        }
-        for (_, row) in self.team2_entries.drain() {
-            self.freed_instances.push(row.instance_id);
-            self.team2_children.retain(|&id| id != row.instance_id);
-        }
-        core.prev_is_leader_local = None;
     }
 
     fn start_fresh_client(&mut self, addr: Option<SocketAddr>) {
@@ -1141,7 +1127,7 @@ fn edge_case_c_late_team_info_and_team_switch_without_orphans_or_duplicates() {
 }
 
 #[test]
-fn edge_case_d_clear_rejoin_and_restart_cycles_leave_no_stale_labels_or_leaked_rows() {
+fn edge_case_d_remove_then_rejoin_differs_from_matching_a_row_on_the_first_visible_frame() {
     let addr = Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 35245));
     let mut host = RealClientSceneHost::new_with_client(addr);
     let mut core = SetupControlCore::new();
@@ -1269,17 +1255,23 @@ fn edge_case_d_clear_rejoin_and_restart_cycles_leave_no_stale_labels_or_leaked_r
     assert_eq!(host.row(Team::One, 102).unwrap().label_text, "RejoinedPlayer");
     assert_eq!(host.row(Team::One, 102).unwrap().instance_id, rejoined_row_id);
 
-    // 3. Full session stop + restart cycle reusing the exact same player_id = 101 WITHOUT NameInfo yet.
+    // Exit leaves the hidden rows in place. The next visible setup prunes them.
+    let writes = host.row(Team::One, 101).unwrap().label_set_calls;
+    let previous_leader = core.prev_is_leader_local;
+    host.backend.borrow_mut().stop_client();
     core.clear_state(&mut host);
-    host.stop_session_and_free_rows(&mut core);
-    assert!(host.freed_instances.contains(&alice_row_1));
-    assert!(host.freed_instances.contains(&rejoined_row_id));
-    assert!(host.team1_children.is_empty() && host.team2_children.is_empty());
-    assert!(host.team1_entries.is_empty() && host.team2_entries.is_empty());
-    assert_eq!(core.prev_is_leader_local, None);
+    host.visible_in_tree = false;
+    core.process(&mut host);
+    assert!(!host.freed_instances.contains(&alice_row_1));
+    assert!(!host.freed_instances.contains(&rejoined_row_id));
+    assert_eq!(core.prev_is_leader_local, previous_leader);
+    assert!(host.chat_box_text.is_empty());
 
     // Start Room 2 on a brand-new client reusing player_id = 101.
     host.start_fresh_client(addr);
+    core.process(&mut host);
+    assert_eq!(host.team1_children, vec![alice_row_1, rejoined_row_id]);
+    host.visible_in_tree = true;
     core.on_game_state_info_event(Event::GameStateInfo, GAME_STATE_SETUP_BYTE);
     host.deliver(&[
         GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 1 }),
@@ -1299,12 +1291,9 @@ fn edge_case_d_clear_rejoin_and_restart_cycles_leave_no_stale_labels_or_leaked_r
 
     let room2_row_id = {
         let row = host.row(Team::One, 101).expect("Room 2 player 101 row");
-        assert_ne!(row.instance_id, alice_row_1);
-        assert_eq!(
-            row.label_text, "",
-            "Room 2 row for reused player_id 101 must NOT leak Room 1 label 'Alice'"
-        );
-        assert_eq!(row.label_set_calls, 0);
+        assert_eq!(row.instance_id, alice_row_1);
+        assert_eq!(row.label_text, "Alice");
+        assert_eq!(row.label_set_calls, writes);
         assert_eq!(row.rank_texture.as_deref(), Some(EMPTY_RANK_FALLBACK_ICON_PATH));
         row.instance_id
     };
@@ -1313,6 +1302,8 @@ fn edge_case_d_clear_rejoin_and_restart_cycles_leave_no_stale_labels_or_leaked_r
     assert!(!host.player_list_buttons_disabled);
     assert!(host.room_name_editable);
     assert_eq!(host.game_ip_text, "127.0.0.1:35245");
+    assert!(host.freed_instances.contains(&rejoined_row_id));
+    assert!(!host.freed_instances.contains(&alice_row_1));
 
     // Late NameInfo in Room 2 populates "Bob" cleanly on the same row.
     host.deliver(&[GraphwarEvent::NameInfo(ge::NameInfoEvent {
@@ -1324,6 +1315,14 @@ fn edge_case_d_clear_rejoin_and_restart_cycles_leave_no_stale_labels_or_leaked_r
     assert_eq!(host.row(Team::One, 101).unwrap().instance_id, room2_row_id);
     assert_eq!(host.team1_children, vec![room2_row_id]);
     assert!(host.team2_children.is_empty());
+
+    // A visible frame with no matching player retires the old row.
+    host.backend.borrow_mut().stop_client();
+    core.clear_state(&mut host);
+    host.start_fresh_client(addr);
+    core.process(&mut host);
+    assert!(host.freed_instances.contains(&room2_row_id));
+    assert!(host.team1_entries.is_empty() && host.team1_children.is_empty());
 }
 
 impl RealClientSceneHost {

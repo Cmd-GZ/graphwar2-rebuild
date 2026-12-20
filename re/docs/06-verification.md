@@ -5610,3 +5610,31 @@ P=.reference/venv/bin/python
 "$P" re/tools/global_triage.py --denom-outside --check-ledger
 cargo test --offline --features gdext-bindings --test graphwar_texture_loader --test play_screen_ownership_truth
 ```
+
+## 192. 准备页聊天和跨房间玩家行
+
+〔观测〕Linux 2.0.60 [聊天回调](../tools/setup_control_oracle.py)和[根按钮调用](../tools/setup_chat_oracle.py)分别从注册的回调与按键分支进入。直接调用 `clear_state` 只传入纹理表引用，根节点进入该方法时才可观察到调用者的借用。两种入口分别核对。缺少按钮时跳过该按钮的查表。已有六组 88 步和根节点六条样本逐条复算，保留原[回调](../fixtures/setup_control_truth.jsonl)和[根节点](../fixtures/setup_chat.jsonl)记录。
+
+| 入口 | 原版顺序 |
+|---|---|
+| 点击 `0x4d1f10` | 只更新按下的按钮。`0x4d2073` 查表、`0x4d2134` 写图、`0x4d2192` 释放借用，再写状态和弹窗可见性。 |
+| 新消息 `0x4d2600` | 仅原状态 0 改为未读 2。准备与对局按钮分别在 `0x4d289f / 0x4d2a52` 查表，`0x4d29ae / 0x4d2b5f` 各释放一次，`0x4d2b99` 才写 2。 |
+| 帧刷新 `0x4d3180` | `0x4d58f9` 借表后才查询弹窗可见性。状态 1 且弹窗已隐藏时，`0x4d5991 / 0x4d5ae3` 分别取键 0，复位状态后在 `0x4d5c03` 释放。 |
+| `exit_game_setup` | 根节点 `0x3b2f8b` 调 `0x4c1ae0`，`0x3b2f90` 才释放。先清 `ChatBox`，逐个查表复位按钮，再写状态 0 并隐藏弹窗。消息向量保留。 |
+
+〔观测〕[真实场景](../tools/setup_chat_scene.py)在隔离回环内使用两次独立 TCP 连接。三个图标按完整资源路径比较，聊天框取解析后的文字。`b2f1cda3` 的十个界面样本已与原版相同，内部却提前释放借用、把两个按钮合并为一次取图，还在清聊天框之前先查表。修订版把 `clear_state` 同名落点接入实际退房分支，移除自行读盘的备用实现。开发版与带符号玩家版逐项对齐 9 次回调或有效更新中的 50 次调用，含查表和传给 Godot 时的两次纹理克隆。空闲帧逐帧检查弹窗查询时的借用，帧数不参与比较。
+
+〔观测〕六组重连共 39 个观察点。旧标签的实例号在各自进程内比较，绝对实例号不能跨进程对拍。`b2f1cda3` 退出后 8 帧已经删行，原版在大厅和下次建连后仍保留。修订版把清理留给[准备页可见时的玩家表和队伍表检查](#75-清理旧玩家行与回放列表点击)。同号同队、换连接号、先在隐藏页收资料三组均保留旧行，迟到的 `NameInfo` 原位更新。首个可见帧缺玩家、缺队伍或异队三组均释放旧行，缺名的新行留空。六组下一条消息到达时都重绘了前一间房的缓存消息。〔未知〕这些本地显示记录不能证明旧消息会向新房间重发，也没有测量公网同号同队的出现频率。
+
+在只启用回环的网络命名空间中复跑，带符号构建用第一条场景命令，去符号构建只查界面。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/setup_control_oracle.py --check
+"$P" re/tools/setup_chat_oracle.py --check
+"$P" re/tools/setup_chat_scene.py --check
+"$P" re/tools/setup_chat_scene.py --check --ui-only --client .gw2-build/client
+"$P" re/tools/setup_room_live.py --check
+"$P" re/tools/host_scene.py --check
+cargo test --offline --features gdext-bindings --test setup_control_ownership_truth --test setup_control_truth
+```

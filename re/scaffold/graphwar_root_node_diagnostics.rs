@@ -80,7 +80,7 @@ impl GraphwarRootNode {
         self.on_stop_server();
         let _ = self.backend.borrow_mut().clear_live_lan_room_info();
         if let Some(mut setup) = self.find_setup_control() {
-            setup.bind_mut().on_root_session_stopped();
+            setup.bind_mut().free_all_entry_rows();
         }
         if let Some(audio) = &self.audio_control {
             let mut a = audio.borrow_mut();
@@ -1064,9 +1064,7 @@ impl GraphwarRootNode {
     fn setup_clear_state(&mut self) {
         self.ensure_scene_graph();
         if let Some(mut setup) = self.find_setup_control() {
-            let mut node = setup.bind_mut();
-            node.clear_state_live(&self.texture_loader);
-            node.on_root_session_stopped();
+            setup.bind_mut().clear_state(&self.texture_loader.borrow());
         }
     }
 
