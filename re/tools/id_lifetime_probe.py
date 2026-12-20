@@ -94,7 +94,7 @@ def ensure_loopback_only() -> None:
         )
 
 
-def resolve_rebuilt_config(so_path: Path) -> dict:
+def resolve_rebuilt_config(so_path: Path, *, wire_only: bool = False) -> dict:
     """Resolve symbol addresses and caller ranges directly from libgw2_rebuild.so .symtab."""
     data = so_path.read_bytes()
     require(data[:6] == b"\x7fELF\x02\x01" and data[18:20] == b"\x3e\x00",
@@ -225,6 +225,11 @@ def resolve_rebuilt_config(so_path: Path) -> dict:
         elif name.endswith("22GraphwarSoldierManager27handle_entity_removed_event"):
             hooks["soldier_entity_removed_cb"] = st_value
 
+    if wire_only:
+        # The release build inlines ID allocation. Only the simulation thread
+        # entry is needed for the opening-packet test.
+        require("server_thread" in hooks, f"Missing local server entry in {so_path}")
+        return {"lib_name": so_path.name, "hooks": hooks, "wire_only": True}
     if counter_rva is None or get_unique_id_rva is None:
         raise RuntimeError(f"Could not find get_unique_id/CURRENT_ID in {so_path}")
 
@@ -241,7 +246,7 @@ def resolve_rebuilt_config(so_path: Path) -> dict:
     }
 
 
-def stage_target(target: str, client_dir: Path, stage: Path, use_frida: bool) -> tuple[list[str], dict, dict]:
+def stage_target(target: str, client_dir: Path, stage: Path, use_frida: bool, wire_only: bool) -> tuple[list[str], dict, dict]:
     """Use the same private deployment for every process. Hash the files actually launched."""
     if target == "original":
         engine = stage / "Graphwar.x86_64"
@@ -250,13 +255,13 @@ def stage_target(target: str, client_dir: Path, stage: Path, use_frida: bool) ->
             path = engine if name == "godot" else stage / name
             require(sha256_file(path) == want, f"wrong digest for {path}")
         argv = [str(engine), "--main-pack", str(stage / "Graphwar.pck")]
-        return argv, {"target": target, "version": "Linux 2.0.60", "hashes": hashes}, ORIG_CONFIG
+        return argv, {"target": target, "version": "Linux 2.0.60", "hashes": hashes}, dict(ORIG_CONFIG, wire_only=wire_only)
     require(target == "rebuilt", f"unknown target {target}")
     so = client_dir / "libgw2_rebuild.so"
     hashes = expected_hashes(target, sha256_file(so))
     require(sha256_file(GODOT_BIN) == GODOT_SHA, "wrong Godot binary")
     require(sha256_file(client_dir / "scenes/main.tscn") == hashes["main.tscn"], "wrong main scene")
-    cfg = resolve_rebuilt_config(so) if use_frida else {}
+    cfg = resolve_rebuilt_config(so, wire_only=wire_only) if use_frida else {}
     argv = [str(GODOT_BIN), "--path", str(client_dir.resolve())]
     return argv, {"target": target, "version": "gw2-rebuild", "hashes": hashes}, cfg
 
@@ -310,12 +315,14 @@ def run_single_process(
     max_fps: int = 60,
     *,
     stage: Path,
+    wire_only: bool = False,
+    registration_sites: dict[str, int] | None = None,
 ) -> dict:
     ensure_loopback_only()
     for pin, size in ((pin_hash, 32), (pin_chacha, 64)):
         require(not pin or (use_frida and len(pin) == size and re.fullmatch("[0-9a-f]+", pin)),
                 f"test input requires a traced run and {size} lowercase hex digits")
-    argv_prefix, meta, hook_cfg = stage_target(target, client_dir, stage, use_frida)
+    argv_prefix, meta, hook_cfg = stage_target(target, client_dir, stage, use_frida, wire_only)
     script_path = work_dir / "driver.gd"
     with script_path.open("x", encoding="utf-8") as f:
         f.write(DRIVER_GDSCRIPT)
@@ -365,6 +372,8 @@ def run_single_process(
     import frida
 
     dev = frida.get_local_device()
+    if registration_sites:
+        hook_cfg = dict(hook_cfg, registration_sites=registration_sites)
     src = make_frida_source(target, hook_cfg, pin_hash, pin_chacha)
 
     # Spawn with Frida; capture stdio via Frida's stdio='pipe' so we also have full Godot output.
@@ -475,7 +484,7 @@ def run_single_process(
         "replays": replays,
         "trace": flushed,
     }
-    if flushed is not None:
+    if flushed is not None and not wire_only:
         result["analysis"] = analyze_trace(flushed)
     return result
 

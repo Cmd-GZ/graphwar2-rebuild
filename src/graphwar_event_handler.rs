@@ -301,7 +301,8 @@ impl GraphwarEventHandler {
 
     pub fn subscribe_to_event(&mut self, name: &str, callback: Callback) {
         let key = Self::get_event_discriminant(name);
-        let callbacks = self.subscribers.entry(key).or_default();
+        // Construct even on a hit. Later maps on this thread depend on the sequence.
+        let callbacks = self.subscribers.entry(key).or_insert(Subscribers::new());
         let id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
         callbacks.insert(id, callback);
     }

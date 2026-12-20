@@ -104,7 +104,7 @@ function attachLibrary(mod) {{
   threadRoles[mainTid] = 'main';
   modBase = mod.base;
   modEnd = modBase.add(mod.size);
-  counterPtr = modBase.add(CFG.counter_rva);
+  if (!CFG.wire_only) counterPtr = modBase.add(CFG.counter_rva);
   pushLife('dlopen_attach', {{ lib: mod.name, base: modBase.toString(), initial_counter: readCounter() }});
 
   const H = CFG.hooks;
@@ -120,6 +120,16 @@ function attachLibrary(mod) {{
       onLeave() {{
         pushLife('server_thread_exit', {{}});
       }},
+    }});
+  }}
+
+  if (CFG.wire_only) return;
+
+  for (const [what, addr] of Object.entries(CFG.registration_sites || {{}})) {{
+    Interceptor.attach(modBase.add(addr), function () {{
+      if (roleOf(Process.getCurrentThreadId()).startsWith('server#')) {{
+        pushLife('registration_' + what);
+      }}
     }});
   }}
 

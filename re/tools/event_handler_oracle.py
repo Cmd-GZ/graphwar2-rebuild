@@ -161,6 +161,25 @@ class Router:
             vm.invoke(self.register, *args, self.vtable)
         return env
 
+    def check_eager_creation(self):
+        # Record the construction ordinal of a newly stored inner map.
+        # A repeat consumes one ordinal while retaining the existing map.
+        vm = self.vm
+        seen = {}
+        first = None
+        entries = ("tick_event", "tick_event", "new_connection_event",
+                   "tick_event", "new_connection_event", "entity_removed_event")
+        for ordinal, name in enumerate(entries):
+            self.subscribe(name)
+            actual = {vm.rq(b): vm.rq(b + 40) for b in LinuxOracle.buckets(vm, self.handler + 8, 56)}
+            if not ordinal:
+                first = actual[0]
+            tag = {"tick_event": 0, "new_connection_event": 5, "entity_removed_event": 14}[name]
+            seen.setdefault(tag, ordinal)
+            observed = {k: (n - first) & ((1 << 64) - 1) for k, n in actual.items()}
+            assert observed == seen and self.u32(self.counter) == ordinal + 2, (self.platform, observed, seen)
+        print(self.platform, "six registrations, table ordinals", list(seen.values()))
+
     def check_registration(self, names):
         vm = self.vm
         assert self.u32(self.counter) == 1
@@ -358,6 +377,8 @@ def main():
     parser.add_argument('--check', action='store_true', required=True)
     parser.add_argument('--history', action='store_true', help='also run the earlier Steam macOS archives')
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("This oracle requires Python assertions")
     image = event_tags.Image(REPO_ROOT / '.reference/upstream/libgraphwarrust.so')
     names = sorted((r['disc'], r['name']) for r in event_tags.Decoder(image).decode())
     assert [tag for tag, _ in names] == [i for i in range(74) if i not in (63, 65)]
@@ -370,6 +391,7 @@ def main():
     else:
         versions = {'2.0.60': images()}
     for platform in ('Linux', 'Windows', 'Android'):
+        Router(platform).check_eager_creation()
         router = Router(platform)
         router.check_registration(names)
         if platform == 'Windows':
@@ -380,6 +402,7 @@ def main():
             print('Linux callback queued a Tick behind the pending TickReply in the same pump')
     for version, slices in versions.items():
         for image in slices.values():
+            MachRouter(version, image).check_eager_creation()
             router = MachRouter(version, image)
             router.check_registration(names)
             router.check_pump(rows, names)

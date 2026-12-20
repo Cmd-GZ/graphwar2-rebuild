@@ -8,9 +8,7 @@ import re
 import subprocess
 
 from godot_pair import AUDIO_CLEANUP, REPO_ROOT, pair
-from play_endgame_scene import run
 from remote_output_scene import COMMON, ROOM_SETUP
-from replay_start_scene import ROOT_TYPE, debug_layout
 
 
 SCENE = COMMON + r'''
@@ -73,9 +71,15 @@ func step(peer, label, events, click):
     await step(peer, "assign", [b], true)
     await step(peer, "left", [{"EntityRemoved":{"entity_id":7}}], false)
     await step(peer, "rejoin", [player, name_info, a], true)
-    await create_timer(0.25).timeout
-    drain(peer)
-    print("RESULT ", JSON.stringify([seen, sent, incoming.size()]))
+    # A time-based read can stop between a periodic request's length and payload.
+    var sync_request = '{"TickRequest":{}}'
+    var ticks = sent.count(sync_request)
+    for _frame in range(150):
+        await process_frame
+        drain(peer)
+        if sent.count(sync_request) > ticks and sent[-1] == sync_request and incoming.is_empty():
+            break
+    print("RESULT ", JSON.stringify([seen, sent, incoming.size(), ticks]))
     peer.disconnect_from_host()
     server.stop()
     await finish_audio(main, active_generators(main))
@@ -168,6 +172,8 @@ for (const key of ['query','free','entry','rank','root','button','child','write'
 
 
 def source(client=None):
+    from replay_start_scene import ROOT_TYPE, debug_layout
+
     library = 'libgraphwarrust.so'
     layout = dict(backend=0x1668, texture_loader=0x16a0)
     calls = dict(tick=0x3a5760, process=0x4d3180, leader=0x4c2b90,
@@ -217,16 +223,23 @@ def source(client=None):
 ACTIONS = ["ChangeTeam", "RemovePlayer", "AddSoldier", "RemoveSoldier"]
 
 
+def check_requests(requests, pending, previous_ticks):
+    tick = '{"TickRequest":{}}'
+    hello = '{"NewConnectionRequest":{"major_version":"2.0","minor_version":"60"}}'
+    four = ['{"' + action + 'Request":{"player_id":7}}' for action in ACTIONS]
+    assert pending == 0 and requests.count(tick) > previous_ticks, (requests, pending, previous_ticks)
+    assert requests[0] == hello and requests[-1] == tick, requests
+    assert [s for s in requests if s != tick] == [hello] + four * 4, requests
+
+
 def check_ui(ui):
-    rows, requests, pending = ui
+    rows, requests, pending, previous_ticks = ui
     a, b = [["Team1", "七", False, False]], [["Team2", "七", False, False]]
     expected = [["empty", []], ["waiting", []], ["first", [["Team1", "七", False, True]]],
                 ["same", [["Team1", "七", True, True]]], ["switch", b], ["unassigned", []],
                 ["assign", b], ["left", []], ["rejoin", a]]
     assert rows == expected, rows
-    hello = '{"NewConnectionRequest":{"major_version":"2.0","minor_version":"60"}}'
-    four = ['{"' + action + 'Request":{"player_id":7}}' for action in ACTIONS]
-    assert requests == [hello] + four * 4 and pending == 0, (requests, pending)
+    check_requests(requests, pending, previous_ticks)
 
 
 def check_trace(raw):
@@ -270,6 +283,8 @@ def check_trace(raw):
 
 
 def main():
+    from play_endgame_scene import run
+
     if not __debug__:
         raise SystemExit("Enable assertion checks")
     parser = argparse.ArgumentParser(description=__doc__)
@@ -287,7 +302,7 @@ def main():
             check_ui(ui)
             if js:
                 traces.append(check_trace(raw))
-        print("9 setup states, 4 distinct rows and 17 raw request frames matched")
+        print("9 setup states, 4 distinct rows, 17 raw action/handshake frames and a complete tick request matched")
         if traces:
             for frame, (left, right) in enumerate(zip(*traces, strict=True)):
                 for k, (a, b) in enumerate(zip(left, right, strict=True)):
