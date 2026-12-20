@@ -192,8 +192,8 @@ SUBS = {
 }
 
 
-def validate_result(res: dict, *, archived: bool = False) -> None:
-    """Recompute observations from the trace. Never accept an embedded analysis as evidence."""
+def validate_capture(res: dict, *, search_inputs: tuple[str, ...] = ()) -> list[str]:
+    """Check the process and its capture, including wire-only player builds."""
     stdout = res["stdout"]
     marks = [s.removeprefix("PHASE_MARK ").strip() for s in stdout.splitlines() if s.startswith("PHASE_MARK ")]
     require(marks and marks[0] == "boot_ready" and marks[-1] == "scenario_done" and
@@ -204,8 +204,9 @@ def validate_result(res: dict, *, archived: bool = False) -> None:
         require((u32(rp["num_events"]) == 0) == (rp["sha256"] == EMPTY_REPLAY_SHA),
                 "empty replay fingerprint mismatch")
     if not res["instrumented"]:
-        require(res["returncode"] == 0 and not res.get("trace"), "invalid uninstrumented run")
-        return
+        require(res["returncode"] == 0 and not res.get("trace") and not search_inputs,
+                "invalid uninstrumented run")
+        return marks
     require(res["saw_done"] is True and not res["script_errors"] and res.get("trace"), "incomplete instrumentation")
     require(res["detach_reason"] == ["process-terminated:None"] and not res.get("forced_stop"),
             "abnormal or forced termination")
@@ -217,6 +218,27 @@ def validate_result(res: dict, *, archived: bool = False) -> None:
         require(seq == sorted(seq), f"reordered {name}")
         all_events.extend(seq)
     require(sorted(all_events) == list(range(len(all_events))), "gaps or duplicate sequence numbers")
+    worker = [e for e in trace["lifecycle"] if e["kind"].startswith("search_") or e["role"] == "search"]
+    if worker or search_inputs:
+        require(search_inputs and [e["kind"] for e in worker] ==
+                ["search_enter"] + ["search_input"] * len(search_inputs) + ["search_leave"],
+                "unexpected search draws or worker lifetime")
+        tid = worker[0]["tid"]
+        require(all(e["role"] == "search" and e["tid"] == tid for e in worker) and
+                all(e["tid"] != tid for e in trace["lifecycle"] if e["role"] != "search"),
+                "search inputs must stay on one separate thread")
+        require([(e["index"], e["test_input"]) for e in worker[1:-1]] == list(enumerate(search_inputs)),
+                "incorrect search input sequence")
+    require([e["tag"] for e in trace["lifecycle"] if e["kind"] == "phase_mark"] == marks, "missing phase marks")
+    return marks
+
+
+def validate_result(res: dict, *, archived: bool = False, search_inputs: tuple[str, ...] = ()) -> None:
+    """Recompute observations from the trace. Never accept an embedded analysis as evidence."""
+    marks = validate_capture(res, search_inputs=search_inputs)
+    if not res["instrumented"]:
+        return
+    trace = res["trace"]
     a = analyze_trace(trace)
     require(a["initial_counter"] == 1 and a["conservation_ok"], "trace counter mismatch")
     require([s["tag"] for s in a["mark_snapshots"]] == marks, "missing phase marks")

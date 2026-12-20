@@ -31,11 +31,10 @@ def scenarios():
     yield "extra", "1234567890abcdef" * 2, "ab" * 32, MID
 
 
-def opening(frames: list[dict], index: int, soldiers: int) -> dict:
-    """Include the initial creation batch and the full resynchronization batch."""
+def notifications(frames: list[dict], index: int) -> list:
+    """Keep the order of one server's notifications, excluding periodic replies."""
     events = []
     logical_conn = None
-    indexed = defaultdict(list)
     for frame in frames:
         if frame["dir"] != "tx" or frame["role"] != f"server#{index}":
             continue
@@ -57,9 +56,17 @@ def opening(frames: list[dict], index: int, soldiers: int) -> dict:
             del v["game_name"]
         elif tag == "EndOfTurnInfo":
             del v["end_of_turn_tick"]
-        indexed[tag].append(v)
         events.append([tag, v])
     require(logical_conn is not None and events[0][0] == "NewConnection", "no handshake")
+    return events
+
+
+def opening(frames: list[dict], index: int, soldiers: int) -> dict:
+    """Include the initial creation batch and the full resynchronization batch."""
+    events = notifications(frames, index)
+    indexed = defaultdict(list)
+    for tag, v in events:
+        indexed[tag].append(v)
     require(any(s["game_state"] == "WaitingForFunctions" for s in indexed["GameStateInfo"]), "no opening")
     require(indexed["AddObstacle"] and indexed["TurnInfo"] and not indexed["FunctionFire"],
             "expected a generated level before the first shot")

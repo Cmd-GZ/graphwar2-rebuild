@@ -317,8 +317,13 @@ def run_single_process(
     stage: Path,
     wire_only: bool = False,
     registration_sites: dict[str, int] | None = None,
+    bot_test: tuple[int, tuple[str, ...]] | None = None,
 ) -> dict:
     ensure_loopback_only()
+    if bot_test is not None:
+        entry, inputs = bot_test
+        require(pin_hash and pin_chacha and entry > 0 and inputs and
+                all(re.fullmatch("[0-9a-f]{64}", x) for x in inputs), "expected room and search inputs")
     for pin, size in ((pin_hash, 32), (pin_chacha, 64)):
         require(not pin or (use_frida and len(pin) == size and re.fullmatch("[0-9a-f]+", pin)),
                 f"test input requires a traced run and {size} lowercase hex digits")
@@ -374,6 +379,8 @@ def run_single_process(
     dev = frida.get_local_device()
     if registration_sites:
         hook_cfg = dict(hook_cfg, registration_sites=registration_sites)
+    if bot_test is not None:
+        hook_cfg = dict(hook_cfg, bot_test=dict(entry=entry, inputs=inputs))
     src = make_frida_source(target, hook_cfg, pin_hash, pin_chacha)
 
     # Spawn with Frida; capture stdio via Frida's stdio='pipe' so we also have full Godot output.

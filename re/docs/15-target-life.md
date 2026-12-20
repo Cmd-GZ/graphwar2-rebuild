@@ -20,11 +20,13 @@
 
 ### 死亡在协议上的三段记录
 
-一次实体死亡在协议上产生三条 tick 对齐的消息〔观测〕：
+〔观测〕普通射击击杀士兵时可在服务端通知里分辨三个环节。
 
-1. `LifeQueuedDeath { entity_id, tick }`：计划死亡时刻（不立即生效）；
-2. `EffectInfo { effect_id, pos_x, pos_y, effect_type: "DeathEffect", start_tick }`：**坐标等于死者站立位置**（而非弹道停点），`start_tick == tick`；
-3. `LifeInfo { entity_id, alive: false }`：到达计划时刻后的最终状态确认（回放中常见同一死亡被服务端与客户端侧各播报一次，去重后与物理预测逐发一致）。
+1. `LifeQueuedDeath` 给出实体和预定死亡 tick，发出时生命值尚未改变。
+2. `EffectInfo` 的 `DeathEffect` 坐标取死者位置，`start_tick` 等于预定 tick。
+3. `LifeInfo(alive=false)` 给出最终状态。消息本身没有死亡时刻字段。
+
+〔观测〕客户端录制器订阅 `LifeInfo`，不直接录入 `LifeQueuedDeath`。本地定时处理会发出一条 `LifeInfo`。服务端确认到达时，若这个实体还在任一待处理桶里，确认被忽略。否则再次写状态并发出本地通知。因而同一个击杀可能录下两条死亡，甚至两条的 tick 相同。另有同一 tick 重复排队也能产生两条死亡。不能单凭重复次数判定原因。见[死亡确认的时序对照](06-verification.md#201-机器人搜索输入与死亡确认)。
 
 ### 三张表与实体移除
 

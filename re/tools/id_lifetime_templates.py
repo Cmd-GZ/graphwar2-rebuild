@@ -123,6 +123,22 @@ function attachLibrary(mod) {{
     }});
   }}
 
+  if (CFG.bot_test) {{
+    // Only the local search worker may use this separate set of test inputs.
+    Interceptor.attach(modBase.add(CFG.bot_test.entry), {{
+      onEnter() {{
+        const tid = Process.getCurrentThreadId();
+        if (threadRoles[tid]) throw new Error('expected a separate search worker');
+        threadRoles[tid] = 'search';
+        pushLife('search_enter');
+      }},
+      onLeave() {{
+        pushLife('search_leave');
+        delete threadRoles[Process.getCurrentThreadId()];
+      }},
+    }});
+  }}
+
   if (CFG.wire_only) return;
 
   for (const [what, addr] of Object.entries(CFG.registration_sites || {{}})) {{
@@ -336,17 +352,17 @@ if (dlopenPtr) {{
   }});
 }}
 
-// Supply test inputs only to this game's local simulation thread.
-function gameServerCaller(addr) {{
+// Restrict test data to callers inside the game on known simulation threads.
+function gameCaller(addr, role) {{
   return modEnd && addr.compare(modBase) >= 0 && addr.compare(modEnd) < 0 &&
-    roleOf(Process.getCurrentThreadId()).startsWith('server#');
+    roleOf(Process.getCurrentThreadId()).startsWith(role);
 }}
 if (PIN_HASH) {{
   const gr = libc.findExportByName('getrandom');
   if (gr) {{
     Interceptor.attach(gr, {{
       onEnter(args) {{
-        if (args[1].toUInt32() === 16 && gameServerCaller(this.returnAddress)) this._buf = args[0];
+        if (args[1].toUInt32() === 16 && gameCaller(this.returnAddress, 'server#')) this._buf = args[0];
       }},
       onLeave(r) {{
         const n = r.toInt32();
@@ -361,19 +377,27 @@ if (PIN_HASH) {{
   }}
 }}
 if (PIN_CHACHA) {{
+  let draws = 0;
   const sc = libc.findExportByName('syscall');
   if (sc) {{
     Interceptor.attach(sc, {{
       onEnter(args) {{
-        if (args[0].toInt32() === 318 && args[2].toUInt32() === 32 &&
-            gameServerCaller(this.returnAddress)) this._buf = args[1];
+        if (args[0].toInt32() !== 318 || args[2].toUInt32() !== 32) return;
+        this.bot = CFG.bot_test && gameCaller(this.returnAddress, 'search');
+        if (this.bot || gameCaller(this.returnAddress, 'server#')) this._buf = args[1];
       }},
       onLeave(r) {{
         if (this._buf && r.toInt32() === 32) {{
+          const input = this.bot ? CFG.bot_test.inputs[draws] : PIN_CHACHA;
+          if (!input) throw new Error('unexpected extra search input');
           const b = [];
-          for (let i = 0; i < 32; i++) b.push(parseInt(PIN_CHACHA.substr(i * 2, 2), 16));
+          for (let i = 0; i < 32; i++) b.push(parseInt(input.substr(i * 2, 2), 16));
           this._buf.writeByteArray(b);
-          entropyLog.push({{ kind: 'chacha32', tid: Process.getCurrentThreadId(), role: roleOf(Process.getCurrentThreadId()), t_ms: nowNs() }});
+          if (this.bot) {{
+            pushLife('search_input', {{ index: draws++, test_input: input }});
+          }} else {{
+            entropyLog.push({{ kind: 'chacha32', tid: Process.getCurrentThreadId(), role: roleOf(Process.getCurrentThreadId()), t_ms: nowNs() }});
+          }}
         }}
       }},
     }});
@@ -959,7 +983,7 @@ func run_scenario() -> void:
 			if int(cfg.get("wait_frames_in_play", 0)) > 0:
 				await wait_frames(int(cfg.get("wait_frames_in_play", 0)))
 			else:
-				await wait_frames(wait_f)
+				await wait_frames(wait_f if m == 1 else int(cfg.get("later_wait_frames", wait_f)))
 			mark(tag + "_before_exit")
 			press_key(screen_node("PlayScreen"), "ask_exit_play")
 			if not await wait_screen("ConfirmPlayExitPopUp"): quit(1); return

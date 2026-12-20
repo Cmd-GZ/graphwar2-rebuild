@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Play one local bot turn, reopen a second room and compare both observed ID paths."""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+import gzip
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+
+from godot_pair import REPO_ROOT, pair
+from id_lifetime_analysis import require
+from id_lifetime_cases import CHACHA_PIN, MID, SEED_B
+from id_lifetime_evidence import room_replays, validate_capture, validate_result
+from id_lifetime_probe import DEFAULT_CLIENT, run_single_process
+from room_opening_scene import notifications, opening
+
+
+OUT = REPO_ROOT / "re/fixtures/bot_opening_truth.jsonl"
+CONFIG = dict(MID, play_wait_frames=972, later_wait_frames=5)
+CASES = (1, 2, 3, 4)
+WORKER = ("<gw2_rebuild::graphwar_computer_player_manager::GraphwarComputerPlayerManager>"
+          "::handle_turn_info_event::{closure#0}::{closure#0}")
+
+
+def inputs(case: int) -> tuple[str, ...]:
+    require(case in CASES, "unknown search case")
+    return tuple(f"{case + 256 * i:064x}" for i in range(15))
+
+
+def worker_entry(so: Path) -> int:
+    """Debug names the search closure. Optimized builds inline it into the worker trampoline."""
+    names = subprocess.check_output(["nm", "-C", "--defined-only", str(so)], text=True).splitlines()
+    trampoline = ("<std::thread::lifecycle::spawn_unchecked<" + WORKER +
+                  ", ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}")
+    for symbol in (WORKER, trampoline):
+        found = [int(line.split()[0], 16) for line in names if line.endswith(" t " + symbol)]
+        if found:
+            require(len(found) == 1, "ambiguous search worker")
+            return found[0]
+    raise ValueError("expected a Linux x86-64 client with local symbols")
+
+
+def play(stage: Path, client: Path, target: str, case: int, wire_only: bool) -> dict:
+    entry = 0x438780 if target == "original" else worker_entry(client / "libgw2_rebuild.so")
+    with tempfile.TemporaryDirectory(dir=stage) as tmp:
+        result = run_single_process(target, CONFIG, Path(tmp), client, stage=stage, wire_only=wire_only,
+                                    pin_hash=SEED_B, pin_chacha=CHACHA_PIN, bot_test=(entry, inputs(case)))
+        paths = sorted(p for p in Path(tmp).rglob("replays/*") if p.is_file())
+        for path, saved in zip(paths, result["replays"], strict=True):
+            require(path.name == saved["file"], "unexpected replay filename")
+            with gzip.open(path) as stream:
+                saved["deaths"] = [(life["entity_id"], row["tick"]) for row in map(json.loads, stream)
+                                   if (life := row["event"].get("LifeInfo")) and not life["alive"]]
+        return result
+
+
+def check_saves(events, saves):
+    """A late echo may be recorded even on the same tick as the local notification."""
+    states = [v["game_state"] for k, v in events if k == "GameStateInfo"]
+    ended = states[-2:] == ["EndingGame", "Setup"]
+    rooms = room_replays(saves, "search", allow_empty=ended)
+    require(len(rooms) == 2 and (len(saves) == 2 or
+            (len(saves) == 3 and not saves[1]["num_events"])), "unexpected save order")
+    pending = {v["entity_id"]: v["tick"] for k, v in events if k == "LifeQueuedDeath"}
+    recorded = rooms[0]["deaths"]
+    require({i for i, _ in recorded} == pending.keys() and not rooms[1]["deaths"], "wrong replay deaths")
+    for entity, due in pending.items():
+        ticks = [t for i, t in recorded if i == entity]
+        require(1 <= len(ticks) <= 2 and ticks[0] == due and ticks[-1] >= due,
+                f"{entity}: scheduled at {due}, recorded at {ticks}")
+    return rooms
+
+
+def digest(events) -> str:
+    data = json.dumps(events, separators=(",", ":"), sort_keys=True, allow_nan=False).encode()
+    return hashlib.sha256(data).hexdigest()
+
+
+def shot(events: list) -> dict:
+    """Compare the shot's relative timing, including when deaths and effects are due."""
+    def values(tag):
+        return [v for k, v in events if k == tag]
+
+    active, = values("FunctionActive")
+    fire, = values("FunctionFire")
+    points, = values("FunctionPoints")
+    submitted, corrected = [v for v in values("FunctionInfo") if v["function"]]
+    owner = active["owner_id"]
+    require(owner == fire["soldier_id"] == submitted["owner_id"] == corrected["owner_id"] ==
+            points["owner_id"] == values("TurnInfo")[0]["soldier_id"], "inconsistent shooter")
+    require(submitted["function"] == corrected["function"] and submitted["corrected_function"] is None
+            and corrected["corrected_function"], "expected a committed function")
+    tick = active["active_tick"]
+    offsets = dict(FunctionActive="active_tick", LifeQueuedDeath="tick", EffectInfo="start_tick")
+    relative = [[k, dict(v, **{offsets[k]: v[offsets[k]] - tick}) if k in offsets else v] for k, v in events]
+    hits = [v["entity_id"] for v in values("LifeQueuedDeath")]
+    require(hits == [v["entity_id"] for v in values("LifeInfo") if not v["alive"]], "unsettled shot")
+    effects = values("EffectInfo")
+    require([v["effect_type"] for v in effects] == ["DeathEffect"] * len(hits) + ["ExplosionEffect"],
+            "expected deaths and a single explosion")
+    return dict(notifications=len(relative), sha256=digest(relative), shooter=owner,
+                function=corrected["function"], corrected=corrected["corrected_function"],
+                endpoints=points, deaths=hits, effects=[e["effect_id"] for e in effects])
+
+
+def summarize(result: dict, case: int, wire_only: bool = False) -> dict:
+    require(result["driver_cfg"] == CONFIG and result["pin_hash"] == SEED_B and
+            result["pin_chacha"] == CHACHA_PIN, "wrong room configuration")
+    validate = validate_capture if wire_only else validate_result
+    validate(result, search_inputs=inputs(case))
+    trace = result["trace"]
+    expected = Counter((role, kind) for role in ("server#1", "server#2") for kind in ("hash16", "chacha32"))
+    require(Counter((e["role"], e["kind"]) for e in trace["entropy"]) == expected,
+            "different server inputs")
+    phases = [e for e in trace["lifecycle"] if e["kind"] == "phase_mark"]
+    span = [e["seq"] for e in phases if e["tag"] in ("m1_start_pressed", "m1_before_exit")]
+    require(len(span) == 2 and all(span[0] < e["seq"] < span[1] for e in trace["lifecycle"]
+                                   if e["role"] == "search"), "search outside the first turn")
+    frames = trace["wire_frames"]
+    events = notifications(frames, 1)
+    first = shot(events)
+    second = opening(frames, 2, CONFIG["soldiers"])
+    soldiers = [list(dict.fromkeys(v["soldier_id"] for k, v in notifications(frames, i)
+                                   if k == "SoldierInfo")) for i in (1, 2)]
+    saves = check_saves(events, result["replays"])
+    require([s["soldiers"] for s in saves] == soldiers, "wrong recorded roster")
+    require([e["id"] for e in saves[0]["effects"]] == first["effects"] and not saves[1]["effects"],
+            "wrong recorded effects")
+    row = dict(case=case, search_inputs=len(inputs(case)), first=first, second=second,
+               next_soldier=soldiers[1][0])
+    if not wire_only:
+        analysis = result["analysis"]
+        a, b = [analysis["per_server"][role] for role in ("server#1", "server#2")]
+        require([a["soldiers"], b["soldiers"]] == soldiers and
+                a["effect_hit"] + a["effect_explosion"] == first["effects"], "ID and packet disagreement")
+        row["allocations"] = dict(sha256=digest(analysis["allocation_order"]), final=analysis["counter_final"],
+                                  hit=a["effect_hit"], explosion=a["effect_explosion"],
+                                  removal=a["effect_remove_death"])
+    return row
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--client", type=Path, default=DEFAULT_CLIENT)
+    ap.add_argument("--wire-only", action="store_true", help="Optimized rebuild with inlined allocation sites")
+    mode = ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--write", action="store_true", help="Update observations after comparing both builds")
+    args = ap.parse_args()
+    if args.write and args.wire_only:
+        ap.error("use a debug build to update all fields")
+    rows = []
+    with pair(args.client, snapshot_client=True) as (stage, _, client):
+        for case in CASES:
+            reference = play(stage, client[-1], "original", case, False)
+            ref = summarize(reference, case)
+            run = play(stage, client[-1], "rebuilt", case, args.wire_only)
+            rebuilt = summarize(run, case, args.wire_only)
+            expected = dict(ref)
+            if args.wire_only:
+                del expected["allocations"]
+            require(expected == rebuilt, f"case {case}: original {expected}, rebuilt {rebuilt}")
+            rows.append(ref)
+            print(case, ref["first"]["function"], "hit", ref["first"]["deaths"],
+                  "next soldier", ref["next_soldier"],
+                  "deaths in replay", [r["replays"][0]["deaths"] for r in (reference, run)], flush=True)
+    encoded = "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows)
+    if args.write:
+        OUT.write_text(encoded)
+    else:
+        require(OUT.read_text() == encoded, "observations differ from the reference")
+    scope = "server notifications" if args.wire_only else "server notifications and allocation order"
+    print(f"{len(rows)} paired searches matched: {scope}")
+
+
+if __name__ == "__main__":
+    main()
