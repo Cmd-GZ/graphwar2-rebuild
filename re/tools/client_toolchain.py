@@ -150,7 +150,17 @@ def godot_path(explicit, offline):
         raise ValueError(f"找不到 Godot {GODOT} 可执行文件 {engine}")
     console = engine.with_name(engine.stem + "_console.exe")
     check = console if WINDOWS and console.is_file() else engine
-    version = subprocess.check_output([check, "--headless", "--version"], timeout=60)
+    # The Windows console wrapper can hang after printing the version.
+    # Reserve part of the original minute for a direct, independently checked launch.
+    try:
+        version = subprocess.check_output([check, "--headless", "--version"],
+                                          timeout=15 if check != engine else 60)
+    except subprocess.TimeoutExpired:
+        if check == engine:
+            raise
+        print("Godot 控制台启动器查询版本超时，改用引擎主程序重新检查。", flush=True)
+        check = engine
+        version = subprocess.check_output([check, "--headless", "--version"], timeout=45)
     if not version.strip().startswith(f"{GODOT}.stable.".encode()):
         raise ValueError(f"需要 Godot {GODOT} stable，请检查 --godot 指定的文件 {engine}")
     return engine, check

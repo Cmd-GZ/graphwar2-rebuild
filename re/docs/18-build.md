@@ -34,6 +34,10 @@
 
 〔观测〕调整为 RsProxy 优先后，断网重跑 Linux 和 Windows 入口，默认模式均可复用中科大缓存。复用旧 Wine 环境时曾在 Godot 版本查询阶段超时，尚未进入 Rust 编译。保留项目和缓存，换干净的 Wine 环境后通过。两端均取得 `GW2_CLIENT_READY`，锁文件不变。〔未知〕Windows 原生系统的首次联网下载及不同运营商的实际速度。
 
+〔观测〕2026-12-20 在两个隔离的 Wine 环境中，`build.cmd original.zip --portable --offline --build-only` 都曾在第 2 步查询 Godot 版本时等满 60 秒。此时本地工具已就绪。Windows 入口现给相邻的 `_console.exe` 15 秒查询版本，仅在超时时给同目录主程序 45 秒重新查询。仍须取得 `4.7.2.stable.` 前缀，控制台返回错误或版本不符时直接报错。若没有控制台程序，仍只查询主程序一次，限时 60 秒。
+
+〔观测〕在出现超时的路径（含中文、空格和 `&`）复测，构建和 `play.cmd -- --version` 都触发回退。构建用通过版本检查的主程序完成导入，主场景检查输出 `GW2_CLIENT_READY`。〔未知〕超时根因及原生 Windows 能否触发同样的超时。
+
 〔观测〕Linux x86_64 和 Wine 下的 Windows x64 工具链均用无 `.reference/` 的独立检出目录试跑，含中文、空格和 `&`。Linux 以独立 PCK 构建。Windows 以 EXE 构建，另用原版 ZIP 在工具和 Cargo 缓存均空的目录运行 `build.cmd --build-only`。测试通过 Wine 调用 Windows 版 PowerShell 7.4.6，实际下载并校验 Python、Godot 与五个 Rust 组件，完成编译、导入和主场景检查。还单独核验了文件选择框、文本形式的符号链接、离线复用与 `play.cmd` 进入可见主菜单。上述检查只说明构建与加载路径，不计入源码复原分子。
 
 〔观测〕Windows 11 Pro 26H2 x64（KVM，26300.10251）的两次独立构建分别取 `c2e7de5` 和 `d41e12c` 的 Git 归档，符号链接在检出时按普通文本处理。先放入核对过的工具下载缓存、Cargo 依赖和玩家的 2.0.60 Windows 原始 ZIP，以系统 `powershell.exe` 引导本地 Python 3.14.11。两次 `build.cmd original.zip --portable --offline --build-only` 均从空目标目录用 GNU Rust 1.99.0 编译 `player-build`，耗时 277、255 秒，Godot 4.7.2 导入并返回 `GW2_CLIENT_READY`。未启用视频编码器。这里的离线缓存路径不覆盖 Windows 下的首次外网下载、代理、文件对话框或实体显卡。

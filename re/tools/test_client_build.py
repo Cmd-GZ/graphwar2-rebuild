@@ -105,6 +105,61 @@ class Package(TempCase):
 
 
 class Installation(TempCase):
+    def godot_pair(self):
+        engine = self.tmp.resolve() / "Godot.exe"
+        console = engine.with_name("Godot_console.exe")
+        engine.touch()
+        console.touch()
+        return engine, console
+
+    def test_console_timeout_rechecks_engine_and_uses_it_for_import(self):
+        engine, console = self.godot_pair()
+        timeout = subprocess.TimeoutExpired(str(console), 15, output=b"4.7.2.stable.partial")
+        out = StringIO()
+        with patch.object(toolchain, "WINDOWS", True), patch.object(
+            subprocess, "check_output", side_effect=[timeout, b"4.7.2.stable.official\r\n"]
+        ) as run, patch("sys.stdout", out):
+            self.assertEqual(toolchain.godot_path(engine, True), (engine, engine))
+        self.assertIn("超时", out.getvalue())
+        self.assertEqual([c.args[0] for c in run.call_args_list],
+                         [[path, "--headless", "--version"] for path in (console, engine)])
+        self.assertEqual([c.kwargs["timeout"] for c in run.call_args_list], [15, 45])
+
+    def test_console_fallback_cannot_accept_wrong_version_or_another_timeout(self):
+        engine, console = self.godot_pair()
+        first = subprocess.TimeoutExpired(str(console), 15, output=b"4.7.2.stable.partial")
+        for reply, error in [(b"4.6.stable.other", ValueError), (b"", ValueError),
+                             (subprocess.TimeoutExpired(str(engine), 45), subprocess.TimeoutExpired)]:
+            with self.subTest(reply=reply), patch.object(toolchain, "WINDOWS", True), patch.object(
+                subprocess, "check_output", side_effect=[first, reply]
+            ) as run, patch("sys.stdout", StringIO()), self.assertRaises(error):
+                toolchain.godot_path(engine, True)
+            self.assertEqual(run.call_count, 2)
+
+    def test_working_console_stays_selected_and_non_timeout_errors_are_not_retried(self):
+        engine, console = self.godot_pair()
+        with patch.object(toolchain, "WINDOWS", True), patch.object(
+            subprocess, "check_output", return_value=b"4.7.2.stable.official"
+        ) as run:
+            self.assertEqual(toolchain.godot_path(engine, True), (engine, console))
+        self.assertEqual(run.call_count, 1)
+        for reply, error in [(b"4.6.stable.other", ValueError),
+                             (subprocess.CalledProcessError(1, str(console)), subprocess.CalledProcessError)]:
+            with self.subTest(reply=reply), patch.object(toolchain, "WINDOWS", True), patch.object(
+                subprocess, "check_output", side_effect=[reply]
+            ) as run, self.assertRaises(error):
+                toolchain.godot_path(engine, True)
+            self.assertEqual(run.call_count, 1)
+
+    def test_engine_without_console_keeps_single_timeout(self):
+        engine, console = self.godot_pair()
+        console.unlink()
+        with patch.object(toolchain, "WINDOWS", True), patch.object(
+            subprocess, "check_output", side_effect=subprocess.TimeoutExpired(str(engine), 60)
+        ) as run, self.assertRaises(subprocess.TimeoutExpired):
+            toolchain.godot_path(engine, True)
+        run.assert_called_once_with([engine, "--headless", "--version"], timeout=60)
+
     def test_portable_rust_falls_back_and_reuses_verified_server(self):
         # Minimal archives with the same five component prefixes as rust-dist.
         files = {
