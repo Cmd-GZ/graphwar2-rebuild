@@ -757,7 +757,7 @@ cargo test --offline --test replay_player_truth -- --nocapture
 
 ### 32.3 同帧点击与根节点
 
-〔观测〕点击时 `0x4c69ce` 对栈上新读取器列目录，`0x4c69ef` 用捕获的文件名重新打开，`0x4c6a01` 发送。原版的 40 字节捕获区含发送端和文件名。复原端 `ReplaySelection` 保持这两个字段，外层 Godot 测试桥另带目录覆盖和路径报告。原件改写两次又移走，三次点击得到长度 2、1、0 的向量。文件名已不在目录里也尝试打开。读取器原有目录保持不变。
+〔观测〕点击时 `0x4c69ce` 对栈上新读取器列目录，`0x4c69ef` 用捕获的文件名重新打开，`0x4c6a01` 发送。原版的 40 字节捕获区含发送端和文件名。玩家版的实际按钮也直接保存这两个字段（§211）。开发版另带目录覆盖和路径报告。原件改写两次又移走，三次点击得到长度 2、1、0 的向量。文件名已不在目录里也尝试打开。读取器原有目录保持不变。
 
 〔观测〕从 `0x3a6a23` 执行到 `0x3a6b18`。`0x3a6dd8` 接收后每次都在 `0x3a6e3d` 通过槽 `0x9ba948` 调 `0x514f20`。逐次核对送入后端的向量与发送时的容量、指针和长度相同。三次启动后才运行 `0x3a6a4e → 0x515dc0` 和 `0x3a6b0b → 0x4c6f40`。最后的空回放也替换播放器。原版探针未挂接对局屏、服务端、LAN 或 Broker。对局屏存在时另有 `0x3a6e69` 和 `0x3a6aaf` 调用，未据此断言声画同步。
 
@@ -6305,4 +6305,23 @@ P=.reference/venv/bin/python
 unshare -Urn bash -ec 'ip link set lo up
   .reference/venv/bin/python re/tools/lan_output_scene.py --check
   .reference/venv/bin/python re/tools/lan_output_scene.py --check --player --client .gw2-build/client'
+```
+
+## 211. 回放按钮的捕获内容与列表刷新
+
+〔观测〕[回放列表探针](../tools/replay_rows_scene.py)等列表稳定后检查真实按钮。Linux `0x4c6f40` 传入的控制器前两个字给出发送端，`0x4ef560` 传入的按钮在 `+0x38` 存订阅向量。所选行只有一项，表 `0x95f150` 的 `+32` 指向 `0x4c69a0`（§75）。捕获区为 40 B、对齐 8 B。首 16 B 与同一进程控制器的发送端相同，`+16` 为字符串，实读内容为文件名 `9`。
+
+〔观测〕`bcd22ff6` 的玩家版按钮也报告 40 B，但保存了目录 `user://replays/` 和另一个装箱回调，后者才持有 40 B 的发送端与文件名。`ReplayScreenHost::instantiate_replay_row` 现按值接收具体闭包，测试宿主自行装箱。玩家版不再为固定目录分配字符串。带符号调试玩家库和两份优化玩家库（含与不含视频编解码）均在按钮最外层读到发送端和 `9`。开发版保留目录覆盖、路径通知和两个行标记，实际外层 104 B。原版及玩家版行上没有 `replay_path` 或 `replay_file`。
+
+〔观测〕两组各 21 个快照。目录含 `bad`、`9`、`1767225600`、`1234`、`10`、`-1`，本次按这个顺序每帧取一个。非数字名字对应空时间标签，空事件文件 `1234` 占一帧但不建行，局名取最后一次更新，回合上限零替换时间图标。前两行出现后返回菜单，隐藏列表仍继续读完。删除 `1767225600` 再进入，旧行全部替换。按钮按下时重读 `9`，未换文件时下一帧进入对局，原位替换成 `Connecting` 后旧标签保留，下一帧显示回放列表和连接弹窗。实例号仅在各进程内按首次出现排序。
+
+〔观测〕无窗口默认 64×64 下，`PlaneContainer` 高 72，宽在 23 与 56 之间反复变化。[ExtraOptionsHBox](../recovered-src/ExtraOptionsHBox.gd) 的显示条件为 `高 − 宽 / 1.66667 ≥ 40`，分别满足和不满足。两端的前 14 次尺寸与可见性信号相同，随后主动恢复到 1600×900，均能进入播放。常规两组用 1600×900 与 1920×1160。〔未知〕不恢复尺寸时曾见原版异常退出和复原端超时，原因与适用范围见 C-26。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/replay_control_oracle.py --check
+"$P" re/tools/replay_callback.py --history --check
+unshare -Urn bash -ec 'ip link set lo up
+  .reference/venv/bin/python re/tools/replay_rows_scene.py --check --check-narrow
+  .reference/venv/bin/python re/tools/replay_rows_scene.py --check --check-narrow --player --release --client .gw2-build/client'
 ```

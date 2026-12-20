@@ -71,12 +71,12 @@ impl ReplayScreenHost for MiniReplayHost {
         &mut self,
         container: &mut ReplayRowId,
         file_name: &str,
-        selection: ReplaySelection,
+        selection: impl FnMut(&mut dyn ReplayFiles) -> bool + 'static,
     ) -> ReplayRowId {
         assert_eq!(*container, [3, 4]);
         let row_id = [self.callbacks.len() as u64 + 10, 11];
         let file_name = file_name.to_owned();
-        self.callbacks.insert(file_name.clone(), selection);
+        self.callbacks.insert(file_name.clone(), Box::new(selection));
         self.instantiated.push((row_id, file_name));
         row_id
     }

@@ -20,6 +20,8 @@
 
 〔观测〕按 `check_player_build_isolation.py --check --build` 的 Linux 依赖记录，开发库和玩家库分别编入 63 和 14 份 `re/scaffold/` 文件。LAN 的固定时钟、测试房间注入、网络帧统计及加入按钮的 `room_address` 元数据只供开发构建使用。玩家版保留实际收发和错误输出，见[局域网公告](06-verification.md#210-局域网公告与玩家构建)。
 
+〔观测〕回放行上的 `replay_path` 和 `replay_file` 也只在开发版可见。无窗口验收进入播放前应设置正常视口尺寸。Godot 4.7.2 在此环境下默认使用 64×64，播放页的控件会反复调整大小。见[回放按钮与窗口尺寸](06-verification.md#211-回放按钮的捕获内容与列表刷新)。
+
 **下载与校验**　Windows 的 `build.cmd` 只为引导脚本的 PowerShell 子进程指定 `-ExecutionPolicy Bypass`，不会改写机器或用户的执行策略，并显式传入根目录的 `-WorkDir "%CD%\.gw2-build"`。`re/tools/bootstrap_python.ps1` 单独运行时也会从 `re/tools` 上退两层定位仓库根 `.gw2-build`（绝不写入 `re/.gw2-build`），已有有效 `python.exe` 时保持幂等；若目标目录损坏或被冲突文件占用，则报明具体路径并退出，不自动删除用户缓存。下载阶段先检查缓存，再依次尝试 python.org、[阿里云](https://mirrors.aliyun.com/python-release/windows/)和[华为云](https://mirrors.huaweicloud.com/python/3.14.11/)。响应和每次读数据各等待至多 15 秒，单站限时 120 秒。只有 SHA-256 正确才替换 ZIP，并在临时目录解压。`--offline` 与 `--play` 禁止引导脚本联网。`GW2_PYTHON` 或已装好的本地解释器优先。
 
 **GitHub 回退范围**　`re/tools/client_toolchain.py` 支持 `GW2_GITHUB=auto`（默认）、`direct` 和 `proxy`，用法见[玩家指南](../../client/README.md#mirror--proxy-fallbacks)。仅 Godot Release ZIP 和锁定的公开 Git 仓库使用 [gh-proxy.org](https://gh-proxy.org/)。

@@ -42,7 +42,7 @@ pub trait ReplayScreenHost: ReplayFiles {
         &mut self,
         container: &mut Self::Container,
         file_name: &str,
-        selection: ReplaySelection,
+        selection: impl FnMut(&mut dyn ReplayFiles) -> bool + 'static,
     ) -> Self::Node;
     fn set_replay_name(&mut self, row: &Self::Node, text: &str);
     fn set_game_name(&mut self, row: &Self::Node, text: &str);
@@ -185,8 +185,8 @@ fn replay_entry(
     info
 }
 
-/// Callback invoked when `PlayReplayButton` is pressed on a replay row: reloads the
-/// replay file from disk and sends its event list over the replay channel.
+/// Offline hosts can retain selections without owning a Godot button.
+#[cfg(not(feature = "player-build"))]
 pub type ReplaySelection = Box<dyn FnMut(&mut dyn ReplayFiles) -> bool>;
 
 #[repr(C)]
@@ -362,7 +362,7 @@ impl<N: Clone, C> GraphwarReplayScreenControl<N, C> {
             replay_tx: self.replay_tx.clone(),
             file_name: file_name.clone(),
         };
-        let selection: ReplaySelection = Box::new(move |files| {
+        let selection = move |files: &mut dyn ReplayFiles| {
             let ReplayCapture {
                 replay_tx,
                 file_name,
@@ -371,7 +371,7 @@ impl<N: Clone, C> GraphwarReplayScreenControl<N, C> {
             reader.load_games(files.load_games());
             let events = files.load_game(&reader, file_name);
             replay_tx.send(events).is_ok()
-        });
+        };
         let row =
             host.instantiate_replay_row(&mut self.replays_container, &file_name, selection);
         self.entries.insert(file_name, row.clone());
@@ -418,7 +418,7 @@ pub mod godot_host {
     use godot::prelude::*;
 
     use super::{
-        GraphwarReplayScreenControl, LoadedGame, ReplayFiles, ReplayScreenHost, ReplaySelection,
+        GraphwarReplayScreenControl, LoadedGame, ReplayFiles, ReplayScreenHost,
         ENTRY_GAME_NAME_LABEL, ENTRY_NAME_LABEL, ENTRY_SCENE, MODE_BUTTONS, PLAY_REPLAY_BUTTON,
         REPLAYS_CONTAINER, SET_BUTTON_ICON,
     };
@@ -465,30 +465,42 @@ pub mod godot_host {
         });
     }
 
-    #[derive(Clone)]
-    struct Directory(String);
+    #[derive(Clone, Default)]
+    struct Directory {
+        #[cfg(not(feature = "player-build"))]
+        scan_dir: Option<String>,
+    }
 
     impl Directory {
+        fn root(&self) -> &str {
+            #[cfg(not(feature = "player-build"))]
+            if let Some(dir) = &self.scan_dir {
+                return dir;
+            }
+            REPLAY_DIR
+        }
+
+        #[cfg(not(feature = "player-build"))]
         fn path(&self, file_name: &str) -> String {
-            let separator = if self.0.ends_with('/') { "" } else { "/" };
-            format!("{}{separator}{file_name}", self.0)
+            let dir = self.root();
+            let separator = if dir.ends_with('/') { "" } else { "/" };
+            format!("{dir}{separator}{file_name}")
         }
     }
 
     impl ReplayFiles for Directory {
         fn load_games(&mut self) -> Vec<String> {
-            let packed = crate::_scaffold::replay_store::replay_file_names(&self.0);
+            let packed = crate::_scaffold::replay_store::replay_file_names(self.root());
             packed.as_slice().iter().map(ToString::to_string).collect()
         }
 
         fn load_game(&mut self, reader: &GraphwarReplayReader, file_name: &str) -> LoadedGame {
             reader.load_game(file_name.to_owned(), |path, cap| {
-                let path = if self.0 == REPLAY_DIR {
-                    GString::from(path)
-                } else {
-                    GString::from(self.path(file_name).as_str())
-                };
-                let mut file = FileAccess::open(&path, ModeFlags::READ)?;
+                #[cfg(not(feature = "player-build"))]
+                let custom = (self.root() != REPLAY_DIR).then(|| self.path(file_name));
+                #[cfg(not(feature = "player-build"))]
+                let path = custom.as_deref().unwrap_or(path);
+                let mut file = FileAccess::open(&GString::from(path), ModeFlags::READ)?;
                 Some(file.get_buffer(i64::from(cap)).to_vec())
             })
         }
@@ -550,38 +562,37 @@ pub mod godot_host {
         fn instantiate_replay_row(
             &mut self,
             container: &mut Self::Container,
-            file_name: &str,
-            mut selection: ReplaySelection,
+            _file_name: &str,
+            mut selection: impl FnMut(&mut dyn ReplayFiles) -> bool + 'static,
         ) -> Self::Node {
-            let mut row = ResourceLoader::singleton()
+            let row = ResourceLoader::singleton()
                 .load(ENTRY_SCENE)
                 .expect("replay_entry.tscn")
                 .cast::<PackedScene>()
                 .instantiate()
                 .expect("instantiate replay_entry");
             let mut directory = self.directory.clone();
-            let full_path = directory.path(file_name);
-            row.set_meta(
-                "replay_path",
-                &GString::from(full_path.as_str()).to_variant(),
-            );
-            row.set_meta(
-                "replay_file",
-                &GString::from(file_name).to_variant(),
-            );
-            container.add_child(&row);
             #[cfg(not(feature = "player-build"))]
-            let path_tx = self.selected_path_tx.clone();
+            let (row, full_path, path_tx) = {
+                let mut row = row;
+                let path = directory.path(_file_name);
+                row.set_meta("replay_path", &GString::from(path.as_str()).to_variant());
+                row.set_meta("replay_file", &GString::from(_file_name).to_variant());
+                (row, path, self.selected_path_tx.clone())
+            };
+            container.add_child(&row);
+            let on_pressed = move |_text: &str| {
+                let _sent = selection(&mut directory);
+                #[cfg(not(feature = "player-build"))]
+                if _sent {
+                    if let Some(tx) = &path_tx {
+                        let _ = tx.send(full_path.clone());
+                    }
+                }
+            };
             child::<GraphwarButton>(&row, PLAY_REPLAY_BUTTON)
                 .bind_mut()
-                .add_pressed_callback(Box::new(move |_text| {
-                    if selection(&mut directory) {
-                        #[cfg(not(feature = "player-build"))]
-                        if let Some(tx) = &path_tx {
-                            let _ = tx.send(full_path.clone());
-                        }
-                    }
-                }));
+                .add_pressed_callback(Box::new(on_pressed));
             row
         }
 
@@ -648,15 +659,14 @@ pub mod godot_host {
             #[cfg(not(feature = "player-build"))]
             {
                 let key = self.diag_key();
-                let (dir, selected_path_tx) = REPLAY_DIAG.with(|map| {
+                let (scan_dir, selected_path_tx) = REPLAY_DIAG.with(|map| {
                     let map = map.borrow();
-                    match map.get(&key) {
-                        Some(entry) => (entry.scan_dir.clone(), entry.selected_path_tx.clone()),
-                        None => (REPLAY_DIR.to_owned(), None),
-                    }
+                    map.get(&key)
+                        .map(|entry| (Some(entry.scan_dir.clone()), entry.selected_path_tx.clone()))
+                        .unwrap_or_default()
                 });
                 GodotReplayHost {
-                    directory: Directory(dir),
+                    directory: Directory { scan_dir },
                     texture_loader,
                     selected_path_tx,
                 }
@@ -664,7 +674,7 @@ pub mod godot_host {
             #[cfg(feature = "player-build")]
             {
                 GodotReplayHost {
-                    directory: Directory(REPLAY_DIR.to_owned()),
+                    directory: Directory::default(),
                     texture_loader,
                 }
             }
@@ -673,7 +683,7 @@ pub mod godot_host {
         /// Mounts `LiveReplayScreenControl` when `ReplaysContainer` is present under `root`.
         pub fn mount(root: &Gd<Node>) -> Option<(Rc<RefCell<Self>>, Receiver<LoadedGame>)> {
             let mut host = GodotReplayHost {
-                directory: Directory(REPLAY_DIR.to_owned()),
+                directory: Directory::default(),
                 texture_loader: None,
                 #[cfg(not(feature = "player-build"))]
                 selected_path_tx: None,

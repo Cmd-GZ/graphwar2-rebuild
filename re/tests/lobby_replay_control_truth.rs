@@ -662,12 +662,12 @@ impl ReplayScreenHost for RecordingReplayHost {
         &mut self,
         container: &mut ReplayRowId,
         file_name: &str,
-        selection: ReplaySelection,
+        selection: impl FnMut(&mut dyn ReplayFiles) -> bool + 'static,
     ) -> ReplayRowId {
         assert_eq!(*container, [3, 4]);
         let row_id = [self.callbacks.len() as u64 + 10, 11];
-        assert_eq!(std::mem::size_of_val(&*selection), 40);
-        self.callbacks.insert(file_name.to_owned(), selection);
+        assert_eq!(std::mem::size_of_val(&selection), 40);
+        self.callbacks.insert(file_name.to_owned(), Box::new(selection));
         self.rows.insert(
             row_id,
             RecordedReplayRow {

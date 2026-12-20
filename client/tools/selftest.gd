@@ -3645,13 +3645,7 @@ func _check_replay_history(native_root: Node, play: Node) -> void:
 		_command("toggle_view_functions")
 
 
-## 在 ReplayLobby 里找"文件名 = `title`"那一行的播放键。
-##
-## ⚠️ T5 改版后这里**按行的元数据找**，不再比 `ReplayName` 的文本：
-## 原版 `ReplayName` 显示的是**录制时间**（`2026-11-05 16:48:18`），不是文件名
-## （详见 `docs/06-verification.md` (6-56.1) 的真帧证据）。`replay_lobby.gd::_entry` 把
-## `replay_path` / `replay_ts` 写在行节点的 meta 上，本函数改读它。
-## **只改了"怎么找这一行"；这一组的断言一条没动**（docs/16 §62.7）。
+## 开发版在行节点上标记 replay_path。ReplayName 显示录制时间，不能当作文件名。
 func _replay_play_button(lobby: Node, title: String) -> Button:
 	var box := lobby.find_child("ReplaysContainer", true, false)
 	if box == null:
