@@ -44,10 +44,18 @@ def worker_entry(so: Path) -> int:
     raise ValueError("expected a Linux x86-64 client with local symbols")
 
 
-def play(stage: Path, client: Path, target: str, case: int, wire_only: bool) -> dict:
+def configuration(case: int, popup: bool) -> dict:
+    require(not popup or case == 4, "only the two-kill case reaches ending")
+    if case == 4:
+        return dict(CONFIG, first_exit_screen="EndGamePopUp" if popup else "GameSetup")
+    return CONFIG
+
+
+def play(stage: Path, client: Path, target: str, case: int, wire_only: bool, *, popup=False) -> dict:
     entry = 0x438780 if target == "original" else worker_entry(client / "libgw2_rebuild.so")
     with tempfile.TemporaryDirectory(dir=stage) as tmp:
-        result = run_single_process(target, CONFIG, Path(tmp), client, stage=stage, wire_only=wire_only,
+        result = run_single_process(target, configuration(case, popup), Path(tmp), client,
+                                    stage=stage, wire_only=wire_only,
                                     pin_hash=SEED_B, pin_chacha=CHACHA_PIN, bot_test=(entry, inputs(case)))
         paths = sorted(p for p in Path(tmp).rglob("replays/*") if p.is_file())
         for path, saved in zip(paths, result["replays"], strict=True):
@@ -58,13 +66,19 @@ def play(stage: Path, client: Path, target: str, case: int, wire_only: bool) -> 
         return result
 
 
-def check_saves(events, saves):
+def check_saves(events, saves, exit_screen=None):
     """A late echo may be recorded even on the same tick as the local notification."""
     states = [v["game_state"] for k, v in events if k == "GameStateInfo"]
-    ended = states[-2:] == ["EndingGame", "Setup"]
-    rooms = room_replays(saves, "search", allow_empty=ended)
-    require(len(rooms) == 2 and (len(saves) == 2 or
-            (len(saves) == 3 and not saves[1]["num_events"])), "unexpected save order")
+    popup = exit_screen == "EndGamePopUp"
+    if popup:
+        require(states[-1:] == ["EndingGame"], "missed the end popup")
+    elif exit_screen == "GameSetup":
+        require(states[-2:] == ["EndingGame", "Setup"], "missing return to setup")
+    else:
+        require(exit_screen is None and "EndingGame" not in states, "unexpected match end")
+    rooms = room_replays(saves, "search", allow_empty=popup)
+    require(len(rooms) == 2 and len(saves) == 2 + int(popup) and
+            (not popup or not saves[1]["num_events"]), "unexpected save order")
     pending = {v["entity_id"]: v["tick"] for k, v in events if k == "LifeQueuedDeath"}
     recorded = rooms[0]["deaths"]
     require({i for i, _ in recorded} == pending.keys() and not rooms[1]["deaths"], "wrong replay deaths")
@@ -107,8 +121,9 @@ def shot(events: list) -> dict:
                 endpoints=points, deaths=hits, effects=[e["effect_id"] for e in effects])
 
 
-def summarize(result: dict, case: int, wire_only: bool = False) -> dict:
-    require(result["driver_cfg"] == CONFIG and result["pin_hash"] == SEED_B and
+def summarize(result: dict, case: int, wire_only: bool = False, *, popup=False) -> dict:
+    cfg = configuration(case, popup)
+    require(result["driver_cfg"] == cfg and result["pin_hash"] == SEED_B and
             result["pin_chacha"] == CHACHA_PIN, "wrong room configuration")
     validate = validate_capture if wire_only else validate_result
     validate(result, search_inputs=inputs(case))
@@ -117,6 +132,9 @@ def summarize(result: dict, case: int, wire_only: bool = False) -> dict:
     require(Counter((e["role"], e["kind"]) for e in trace["entropy"]) == expected,
             "different server inputs")
     phases = [e for e in trace["lifecycle"] if e["kind"] == "phase_mark"]
+    screen = cfg.get("first_exit_screen")
+    markers = [e["tag"] for e in phases if "_exit_from_" in e["tag"]]
+    require(markers == ([f"m1_exit_from_{screen}"] if screen else []), "wrong exit screen")
     span = [e["seq"] for e in phases if e["tag"] in ("m1_start_pressed", "m1_before_exit")]
     require(len(span) == 2 and all(span[0] < e["seq"] < span[1] for e in trace["lifecycle"]
                                    if e["role"] == "search"), "search outside the first turn")
@@ -126,7 +144,7 @@ def summarize(result: dict, case: int, wire_only: bool = False) -> dict:
     second = opening(frames, 2, CONFIG["soldiers"])
     soldiers = [list(dict.fromkeys(v["soldier_id"] for k, v in notifications(frames, i)
                                    if k == "SoldierInfo")) for i in (1, 2)]
-    saves = check_saves(events, result["replays"])
+    saves = check_saves(events, result["replays"], screen)
     require([s["soldiers"] for s in saves] == soldiers, "wrong recorded roster")
     require([e["id"] for e in saves[0]["effects"]] == first["effects"] and not saves[1]["effects"],
             "wrong recorded effects")
@@ -141,6 +159,17 @@ def summarize(result: dict, case: int, wire_only: bool = False) -> dict:
                                   hit=a["effect_hit"], explosion=a["effect_explosion"],
                                   removal=a["effect_remove_death"])
     return row
+
+
+def check_popup(stage, client, target, late, row, wire_only):
+    """Trigger the play-exit command during the end popup, before the room returns to setup."""
+    run = play(stage, client, target, 4, wire_only, popup=True)
+    result = summarize(run, 4, wire_only, popup=True)
+    events = notifications(late["trace"]["wire_frames"], 1)
+    require(events[-1] == ["GameStateInfo", {"game_state": "Setup"}], "expected a final setup")
+    require(result == dict(row, first=shot(events[:-1])), "different shot, ID stream or next room")
+    print(target, "setup and popup exit replay sizes (events)",
+          [[s["num_events"] for s in r["replays"]] for r in (late, run)], flush=True)
 
 
 def main():
@@ -168,6 +197,9 @@ def main():
             print(case, ref["first"]["function"], "hit", ref["first"]["deaths"],
                   "next soldier", ref["next_soldier"],
                   "deaths in replay", [r["replays"][0]["deaths"] for r in (reference, run)], flush=True)
+            if case == 4:
+                check_popup(stage, client[-1], "original", reference, ref, False)
+                check_popup(stage, client[-1], "rebuilt", run, rebuilt, args.wire_only)
     encoded = "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows)
     if args.write:
         OUT.write_text(encoded)

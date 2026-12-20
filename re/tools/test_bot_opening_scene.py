@@ -5,7 +5,7 @@ import unittest
 
 from bot_opening_scene import CASES, OUT, check_saves, inputs, shot
 from id_lifetime_evidence import validate_capture
-from life_confirmation_scene import check, expected
+from life_confirmation_scene import check, check_calls, expected
 
 
 def capture():
@@ -57,6 +57,26 @@ def replay():
 
 
 class BotOpeningTests(unittest.TestCase):
+    def test_life_dispatch_keeps_the_clock_only_for_direct_writes(self):
+        get = ["life", [2, 0], None]
+        finish = ["return", [1, 0], None]
+        direct = (27, [get, ["tick", [2, 0], [4, 0]], ["alive", [2, -1], [4, 0], 11, 1],
+                       ["return", [1, 0], [3, 0]]])
+        skip = (27, [get, finish])
+        queued = (28, [get, ["queue", [2, -1], None, 11, 90], finish])
+        calls = [direct] * 15 + [skip] * 5 + [queued] * 11 + [(30, [get, finish])]
+        check_calls(calls)
+        for i, step, slot, value in ((0, 2, 2, [3, 0]), (0, 2, 2, [4, -1]),
+                                     (0, 3, 1, [2, 0]), (15, 1, 2, [3, 0]),
+                                     (20, 1, 1, [2, 0])):
+            bad = list(calls)
+            bad[i] = copy.deepcopy(calls[i])
+            bad[i][1][step][slot] = value
+            with self.assertRaises(ValueError):
+                check_calls(bad)
+        with self.assertRaises(ValueError):
+            check_calls(calls[1:] + [skip])
+
     def test_search_inputs_are_explicit_and_separate_from_other_threads(self):
         validate_capture(capture(), search_inputs=inputs(1))
         for plan in ((), inputs(2), inputs(1)[:-1]):
@@ -116,6 +136,26 @@ class BotOpeningTests(unittest.TestCase):
                 check_deaths(invalid)
         with self.assertRaises(ValueError):
             check_deaths(one, one)
+
+    def test_only_play_exit_at_the_end_popup_saves_an_empty_buffer(self):
+        end = example(11) + [("GameStateInfo", {"game_state": "EndingGame"})]
+        setup = end + [("GameStateInfo", {"game_state": "Setup"})]
+        a = dict(num_events=20, deaths=[(17, 15)])
+        b = dict(num_events=10, deaths=[])
+        empty = dict(num_events=0, players=[], soldiers=[], targets=[], effects=[], deaths=[])
+        self.assertEqual(check_saves(end, [a, empty, b], "EndGamePopUp"), [a, b])
+        self.assertEqual(check_saves(setup, [a, b], "GameSetup"), [a, b])
+        for events, screen, saves in (
+            (end, "GameSetup", [a, b]),
+            (setup, "EndGamePopUp", [a, empty, b]),
+            (setup, "GameSetup", [a, empty, b]),
+            (end, "EndGamePopUp", [a, b]),
+            (end, "EndGamePopUp", [a, b, empty]),
+            (end, "EndGamePopUp", [a, dict(empty, soldiers=[17]), b]),
+            (example(11), None, [a, empty, b]),
+        ):
+            with self.assertRaises(ValueError):
+                check_saves(events, saves, screen)
 
     def test_queued_and_echoed_events_have_distinct_windows(self):
         rows = replay()

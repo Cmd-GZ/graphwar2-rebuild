@@ -122,59 +122,24 @@ impl GraphwarLifeManager {
         );
     }
 
-    pub fn set(&mut self, soldier_id: u32, alive: bool, actual_tick: Option<u32>) {
-        self.data
-            .lock()
-            .unwrap()
-            .set(soldier_id, alive, actual_tick);
-    }
-
-    /// Removes and returns the committed death tick for `soldier_id` without touching `pending_deaths`.
-    pub fn take_death_record(&mut self, soldier_id: u32) -> Option<u32> {
-        self.data
-            .lock()
-            .unwrap()
-            .actual_death_tick
-            .remove(&soldier_id)
-    }
-
-    /// Compatibility alias for [`Self::take_death_record`].
-    pub fn take_queued_death(&mut self, soldier_id: u32) -> Option<u32> {
-        self.take_death_record(soldier_id)
-    }
-
-    /// Returns `(alive.len(), actual_death_tick.len())` from the shared [`GraphwarLifeData`].
-    pub fn lens(&self) -> (usize, usize) {
-        let data = self.data.lock().unwrap();
-        (data.alive.len(), data.actual_death_tick.len())
-    }
-
-    /// Total number of queued death entries across all tick buckets, including duplicates.
-    pub fn pending_count(&self) -> usize {
-        self.pending_deaths.values().map(Vec::len).sum()
-    }
-
-    /// Checks whether `entity_id` is queued in any pending death bucket.
-    pub fn has_pending_entity(&self, entity_id: u32) -> bool {
-        self.pending_deaths
-            .values()
-            .any(|ids| ids.contains(&entity_id))
-    }
-
     pub fn get_data(&self) -> Arc<Mutex<GraphwarLifeData>> {
         Arc::clone(&self.data)
     }
 
-    pub fn is_death_queued(&self, entity_id: u32) -> bool {
-        self.has_pending_entity(entity_id)
-    }
-
     /// Updates liveness and emits a `LifeInfo` event after releasing the data mutex.
     pub fn set_alive(&mut self, entity_id: u32, alive: bool, death_tick: Option<u32>) {
-        self.set(entity_id, alive, death_tick);
+        self.data.lock().unwrap().set(entity_id, alive, death_tick);
         self.event_queue
             .borrow_mut()
             .add_event(GraphwarEvent::LifeInfo(ge::LifeInfoEvent { entity_id, alive }));
+    }
+
+    pub fn get_alive(&self, soldier_id: u32) -> Option<bool> {
+        self.data.lock().unwrap().get_alive(soldier_id)
+    }
+
+    pub fn get_death_tick(&self, soldier_id: u32) -> Option<u32> {
+        self.data.lock().unwrap().get_death_tick(soldier_id)
     }
 
     /// Queues `soldier_id` to die at `death_tick` and emits `LifeQueuedDeath` without modifying `alive`.
@@ -191,25 +156,30 @@ impl GraphwarLifeManager {
             }));
     }
 
-    /// Commits only the exact bucket for `tick`, preserving insertion order and duplicates.
-    pub fn handle_tick(&mut self, tick: u32) -> Vec<u32> {
-        let due = self.pending_deaths.remove(&tick).unwrap_or_default();
-        for &id in &due {
-            self.set_alive(id, false, Some(tick));
-        }
-        due
-    }
-
-    pub fn get_alive(&self, soldier_id: u32) -> Option<bool> {
-        self.data.lock().unwrap().get_alive(soldier_id)
-    }
-
-    pub fn get_death_tick(&self, soldier_id: u32) -> Option<u32> {
-        self.data.lock().unwrap().get_death_tick(soldier_id)
+    /// Checks whether `entity_id` is queued in any pending death bucket.
+    pub fn is_death_queued(&self, entity_id: u32) -> bool {
+        self.pending_deaths
+            .values()
+            .any(|ids| ids.contains(&entity_id))
     }
 
     pub fn get_all_entities(&self) -> Vec<u32> {
         self.data.lock().unwrap().get_all_entities().copied().collect()
+    }
+
+    /// Broadcasts `LifeInfo` for all currently tracked entities without replaying queued deaths.
+    pub fn send_all_info_events(&mut self) {
+        for entity_id in self.get_all_entities() {
+            let data = self.data.lock().unwrap();
+            if let Some(alive) = data.get_alive(entity_id) {
+                self.event_queue
+                    .borrow_mut()
+                    .add_event(GraphwarEvent::LifeInfo(ge::LifeInfoEvent {
+                        entity_id,
+                        alive,
+                    }));
+            }
+        }
     }
 
     /// Removes `entity_id` from both shared data tables and all pending death buckets.
@@ -228,33 +198,14 @@ impl GraphwarLifeManager {
     }
 
     pub fn handle_tick_event(&mut self, event: &GraphwarEvent) {
-        let GraphwarEvent::Tick(ge::TickEvent { current_tick }) = event else {
+        let GraphwarEvent::Tick(ge::TickEvent { current_tick }) = *event else {
             panic!()
         };
-        self.handle_tick(*current_tick);
-    }
-
-    /// Broadcasts `LifeInfo` for all currently tracked entities without replaying queued deaths.
-    pub fn send_all_info_events(&mut self) {
-        let data = self.data.lock().unwrap();
-        for (&entity_id, &alive) in &data.alive {
-            self.event_queue
-                .borrow_mut()
-                .add_event(GraphwarEvent::LifeInfo(ge::LifeInfoEvent {
-                    entity_id,
-                    alive,
-                }));
+        if let Some(due) = self.pending_deaths.remove(&current_tick) {
+            for id in due {
+                self.set_alive(id, false, Some(current_tick));
+            }
         }
-    }
-
-    /// Drains local outbox event tags when used standalone without a live event pump.
-    pub fn take_outbox(&mut self) -> Vec<Event> {
-        self.local_outbox().drain_tags()
-    }
-
-    pub(crate) fn local_outbox(&self) -> std::cell::RefMut<'_, GraphwarEventQueue> {
-        assert_eq!(self.self_weak.strong_count(), 0);
-        self.event_queue.borrow_mut()
     }
 }
 

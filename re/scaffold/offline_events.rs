@@ -3,9 +3,66 @@
 use crate::events::Event;
 use crate::game::OfflineMatch;
 use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_game_state_manager::SUBSCRIBED_EVENTS;
 use crate::graphwar_life_manager::LifeState;
 use crate::graphwar_shot_calculator::settle::Target;
+
+/// Direct state access for standalone replay and match checks.
+impl LifeState {
+    pub fn set(&mut self, soldier_id: u32, alive: bool, actual_tick: Option<u32>) {
+        self.data
+            .lock()
+            .unwrap()
+            .set(soldier_id, alive, actual_tick);
+    }
+
+    /// Removes and returns the committed death tick for `soldier_id` without touching `pending_deaths`.
+    pub fn take_death_record(&mut self, soldier_id: u32) -> Option<u32> {
+        self.data
+            .lock()
+            .unwrap()
+            .actual_death_tick
+            .remove(&soldier_id)
+    }
+
+    /// Compatibility alias for [`Self::take_death_record`].
+    pub fn take_queued_death(&mut self, soldier_id: u32) -> Option<u32> {
+        self.take_death_record(soldier_id)
+    }
+
+    /// Returns the counts of tracked entities and committed deaths.
+    pub fn lens(&self) -> (usize, usize) {
+        let data = self.data.lock().unwrap();
+        (data.alive.len(), data.actual_death_tick.len())
+    }
+
+    /// Total number of queued death entries across all tick buckets, including duplicates.
+    pub fn pending_count(&self) -> usize {
+        self.pending_deaths.values().map(Vec::len).sum()
+    }
+
+    pub fn has_pending_entity(&self, entity_id: u32) -> bool {
+        self.is_death_queued(entity_id)
+    }
+
+    /// Return the due IDs to offline predictors while running the normal tick callback.
+    pub fn handle_tick(&mut self, tick: u32) -> Vec<u32> {
+        let due = self.pending_deaths.get(&tick).cloned().unwrap_or_default();
+        self.handle_tick_event(&GraphwarEvent::Tick(ge::TickEvent { current_tick: tick }));
+        due
+    }
+
+    /// Drains local outbox event tags when used standalone without a live event pump.
+    pub fn take_outbox(&mut self) -> Vec<Event> {
+        self.local_outbox().drain_tags()
+    }
+
+    pub(crate) fn local_outbox(&self) -> std::cell::RefMut<'_, GraphwarEventQueue> {
+        assert_eq!(self.self_weak.strong_count(), 0);
+        self.event_queue.borrow_mut()
+    }
+}
 
 /// 位置和存活状态必须同时移除。原版生命管理器 0x454420 还会取消待处理的死亡。
 /// 原始回放已包含玩家移除后 0x4556d0 产生的各士兵 ID，逐条消费，避免重复派发。

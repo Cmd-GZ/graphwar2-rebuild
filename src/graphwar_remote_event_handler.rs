@@ -448,10 +448,9 @@ impl GraphwarRemoteEventHandler {
             }
             GraphwarEvent::LifeInfo(e) => {
                 let life = manager!(modules, GraphwarLifeManager);
-                if !life.borrow().has_pending_entity(e.entity_id) {
-                    let tick = manager!(modules, GraphwarTickHandler)
-                        .borrow_mut()
-                        .current_tick();
+                if !life.borrow().is_death_queued(e.entity_id) {
+                    let clock = manager!(modules, GraphwarTickHandler);
+                    let tick = clock.borrow_mut().current_tick();
                     life.borrow_mut()
                         .set_alive(e.entity_id, e.alive, (!e.alive).then_some(tick));
                 }

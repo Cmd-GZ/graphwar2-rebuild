@@ -54,6 +54,9 @@ class LifeTeam(LinuxOracle):
         self.seen = {0, MAX}
         self.outputs = []
         self.calls = []
+        self.resend = []
+        for pc in (0x454139, 0x45413e, 0x45419b, 0x4542eb, 0x4542f3):
+            self.trace(pc, self.resend_step)
         self.trace(0x3d3530, self.publish)
         actual = sorted((self.u32(slot), self.rq(entry), self.rq(slot + 16))
                         for entry in self.buckets(self.handler + 8, 56)
@@ -63,6 +66,11 @@ class LifeTeam(LinuxOracle):
             assert self.rq(vtable + 32) == callback
             for address in (callback, method):
                 self.trace(address, lambda uc, pc: self.calls.append(pc))
+
+    def resend_step(self, uc, pc):
+        assert self.op == 'connect'
+        assert self.u32(self.alive - 8) == int(pc == 0x4542eb)
+        self.resend.append(pc)
 
     def publish(self, uc, pc):
         event = uc.reg_read(UC_X86_REG_RSI)
@@ -79,12 +87,15 @@ class LifeTeam(LinuxOracle):
             assert tag == 25, tag
         assert self.u32(self.teams - 8) == int(tag in (24, 25))
         assert self.u32(self.alive - 8) == int(tag == 27 and self.op == 'connect')
+        if tag == 27 and self.op == 'connect':
+            self.resend.append(pc)
         self.outputs.append(row)
 
     def dispatch(self, op, *args):
         self.op = op
         self.outputs.clear()
         self.calls.clear()
+        self.resend.clear()
         if op not in ('connect', 'tick'):
             self.seen.add(args[0])
         if op in BUS:
@@ -99,6 +110,10 @@ class LifeTeam(LinuxOracle):
         expected = [item[3:] for item in SUBSCRIPTIONS if item[1] == BUS.get(op)]
         assert sorted(zip(self.calls[::2], self.calls[1::2])) == sorted(expected)
         assert len(self.calls) == 2 * len(expected)
+        if op == 'connect':
+            # Snapshot keys first, then lock and publish each current value separately.
+            per_entity = [0x45419b, 0x3d3530, 0x4542eb, 0x4542f3]
+            assert self.resend == [0x454139, 0x45413e] + per_entity * self.rq(self.alive + 24)
         # Preserve the observed order. NewConnection walks two randomized maps,
         # so only that operation is compared as a multiset in the Rust test.
         return dict(op=op, args=args, emit=self.outputs.copy(), **self.snapshot())

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import gzip
 import json
 from pathlib import Path
+import subprocess
 
 from godot_pair import AUDIO_CLEANUP, REPO_ROOT, pair
 from id_lifetime_analysis import require
@@ -52,6 +54,97 @@ func stage(peer, label, events):
 ''' + AUDIO_CLEANUP
 
 
+TRACE = r'''
+const base = Process.getModuleByName(library).base;
+const watch = (key, fn) => Interceptor.attach(base.add(sites[key]), fn);
+let current;
+
+function state(rc) {
+    return rc ? [rc.readU64().toNumber(), rc.add(16).readS64().toNumber()] : null;
+}
+
+function note(name, ...args) {
+    current.calls.push([name, state(current.life), state(current.tick), ...args]);
+}
+
+watch('remote', {
+    onEnter(args) {
+        if (current) throw Error('nested dispatch');
+        current = {tid: this.threadId, tag: args[0].readU8(), calls: []};
+    },
+    onLeave() {
+        if (current.life) {
+            // Both modules still belong to the client after the temporary handles are gone.
+            note('return');
+            send([current.tag, current.calls]);
+        }
+        current = null;
+    }
+});
+for (const stage of ['life', 'tick']) {
+    watch(stage, {
+        onEnter() { this.record = Boolean(current && current.tid === this.threadId); },
+        onLeave(retval) {
+            if (!this.record) return;
+            current[stage] = ptr(retval.toString());
+            note(stage);
+        }
+    });
+}
+for (const action of ['alive', 'queue']) {
+    watch(action, {
+        onEnter(args) {
+            if (!current || current.tid !== this.threadId) return;
+            if (!current.life || !current.life.add(24).equals(args[0])) throw Error('wrong life receiver');
+            const value = action === 'queue' ? args[2].toUInt32() : args[2].toUInt32() & 255;
+            note(action, args[1].toUInt32(), value);
+        }
+    });
+}
+'''
+
+
+def source(client=None):
+    library = "libgraphwarrust.so"
+    sites = dict(remote=0x3E2830, life=0x46D6A0, tick=0x46D040, alive=0x454B40, queue=0x453DE0)
+    if client is not None:
+        library = "libgw2_rebuild.so"
+        lines = subprocess.check_output(["nm", "-C", str(client / library)], text=True).splitlines()
+
+        def site(suffix):
+            found, = [int(s.split()[0], 16) for s in lines if
+                      ' t <gw2_rebuild::' in s and s.endswith(suffix)]
+            return found
+
+        def module(kind):
+            return site("GraphwarModuleContainer>::get_module_wk::<gw2_rebuild::" + kind + ">")
+
+        sites = dict(remote=site("GraphwarRemoteEventHandler>::handle_server_remote_event"),
+                     life=module("graphwar_life_manager::GraphwarLifeManager"),
+                     tick=module("graphwar_tick_handler::GraphwarTickHandler"),
+                     alive=site("GraphwarLifeManager>::set_alive"),
+                     queue=site("GraphwarLifeManager>::set_queued_death"))
+    return "const {library,sites} = " + json.dumps(dict(library=library, sites=sites)) + ";\n" + TRACE
+
+
+def check_calls(calls):
+    paths = Counter((tag, tuple(entry[0] for entry in steps)) for tag, steps in calls)
+    require(paths == {(27, ("life", "tick", "alive", "return")): 15,
+                      (27, ("life", "return")): 5,
+                      (28, ("life", "queue", "return")): 11,
+                      (30, ("life", "return")): 1}, f"unexpected dispatch paths {paths}")
+    for i, (_, steps) in enumerate(calls):
+        for name, life_ref, clock_ref, *_ in steps:
+            last = name == "return"
+            writing = name in ("alive", "queue")
+            require(life_ref == [1 if last else 2, -1 if writing else 0],
+                    f"dispatch {i}, {name}: life references {life_ref}")
+            clock = None
+            if name != "life" and len(steps) == 4:
+                clock = [3 if last else 4, 0]
+            require(clock_ref == clock, f"dispatch {i}, {name}: clock references {clock_ref}")
+
+
 def life(i, alive=False):
     return {"LifeInfo": dict(entity_id=i, alive=alive)}
 
@@ -94,18 +187,27 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--client", type=Path, default=REPO_ROOT / "client")
     ap.add_argument("--check", action="store_true", required=True)
+    ap.add_argument("--trace", action="store_true", help="Check module ownership in a debug build")
     args = ap.parse_args()
+    traces = []
     with pair(args.client, snapshot_client=True) as (work, original, rebuilt):
         script = work / "life.gd"
         script.write_text(SCENE)
         for name, program in (("original", original), ("rebuilt", rebuilt)):
             home = work / name
-            state, _ = run(home, program, script, [])
+            js = source(None if name == "original" else rebuilt[-1]) if args.trace else None
+            state, calls = run(home, program, script, [], js=js)
+            if js:
+                check_calls(calls)
+                traces.append(calls)
             require(state == [2], f"{name}: lost connection")
             path, = (p for p in home.rglob("replays/*") if p.is_file())
             with gzip.open(path) as stream:
                 rows = [json.loads(line) for line in stream]
             print(name, len(rows), "recorded events, markers", check(rows))
+    if args.trace:
+        require(traces[0] == traces[1], "different life dispatch order or arguments")
+        print(len(traces[0]), "life lookups matched, including handle and borrow counts")
 
 
 if __name__ == "__main__":

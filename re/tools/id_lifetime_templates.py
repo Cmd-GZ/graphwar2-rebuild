@@ -980,14 +980,27 @@ func run_scenario() -> void:
 			if fire_first:
 				await wait_frames(15)
 				fire_formula(str(cfg.get("fire_expr", "0")))
-			if int(cfg.get("wait_frames_in_play", 0)) > 0:
+			var exit_screen := str(cfg.get("first_exit_screen", "")) if m == 1 else ""
+			if exit_screen in ["GameSetup", "EndGamePopUp"]:
+				if not await wait_screen("EndGamePopUp", 2400): quit(1); return
+				if exit_screen == "GameSetup":
+					if not await wait_screen("GameSetup", 900): quit(1); return
+				else:
+					# Keep the two saves in different Unix seconds.
+					await create_timer(1.25).timeout
+					if not is_screen_visible("EndGamePopUp"): quit(1); return
+				mark(tag + "_exit_from_" + exit_screen)
+			elif int(cfg.get("wait_frames_in_play", 0)) > 0:
 				await wait_frames(int(cfg.get("wait_frames_in_play", 0)))
 			else:
 				await wait_frames(wait_f if m == 1 else int(cfg.get("later_wait_frames", wait_f)))
 			mark(tag + "_before_exit")
-			press_key(screen_node("PlayScreen"), "ask_exit_play")
-			if not await wait_screen("ConfirmPlayExitPopUp"): quit(1); return
-			press_key(screen_node("ConfirmPlayExitPopUp"), "exit_play")
+			if exit_screen == "GameSetup":
+				press_key(screen_node("GameSetup"), "exit_game_setup")
+			else:
+				press_key(screen_node("PlayScreen"), "ask_exit_play")
+				if not await wait_screen("ConfirmPlayExitPopUp"): quit(1); return
+				press_key(screen_node("ConfirmPlayExitPopUp"), "exit_play")
 			if not await wait_screen("LanLobby"): quit(1); return
 			await wait_frames(15)
 			mark(tag + "_exited_to_lobby")
