@@ -467,11 +467,11 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 - **结论**：它读**根节点的两个持有单元**：`+0x16a8` 的 `GraphwarPlayerConfig`（名字 `+0x00` / 皮肤 `+0x60` / 脸 `+0x78` / 帽 `+0x90` / 变更计数 `+0xa8`）与 `+0x16a0` 的 `GraphwarTextureLoader`（三张外观表相对加载器本体为 `+0x150`/`+0x180`/`+0x1b0`，相对 `Rc` 分配起点为 `+0x168`/`+0x198`/`+0x1c8`，见 [验证 §97](06-verification.md#97-房间模板和贴图加载器)）；**它自己的状态只有一个 `u32`**（`+0x18` = 上次看到的变更计数）。
 - **证据**：18 个 Location → panic 种类（本节最强的一条）；`x86` 侧 `0x4e5717..0x4e5c69` 三段内联 SwissTable 查表，arm64 保留成 `bl`。
 - **档位**：观测（地址、矩形、颜色、字段偏移）/ 推断（**字段名**）。
-- **否证**：`__register_constants` 那 4 个候选（`0x4e1160`/`0x4e12e0`/`0x4e87d0`/`0x4e8970`）**全部是真函数**，用的是 gdext 自己文件里的 Location（x86 `.data.rel.ro 0x853ce8`）—— 旧记"候选全是垃圾"作废。
+- 〔观测〕[注册链台账](../fixtures/gdext_registration.tsv) 已区分四个入口。Linux 的 `__register_methods` 为 `0x4e1160`，`__register_constants` 为 `0x4e12e0`，`0x4e87d0` 和 `0x4e8970` 分别为 InherentImpl 注册与写入入口。名字初始化、连接与绘制顺序见[名字编辑与外观预览](06-verification.md#160-名字编辑与外观预览)。
 
 ### 22.6 `on_text_change`（`0x4efd70`，672 B）
 
-- 文本变更 → 写档案 `+0x00`（名字）、调用 `save 0x417560`（内联 `set_name`，Win `0x180175550`），随后 `+0xa8` wrapping 加一（不受 `+0xac` 开关影响，且**不调用 `queue_redraw()`**）；`process` 靠这个计数判断"要不要重建三层贴图"。穷举直接与 GOT 调用确认其为全局唯一写盘保存 `name` 的路径（见 §26.4）。
+- 〔观测〕文本变更后先写档案 `+0x00`（名字），再调用 `save 0x417560`（内联 `set_name`，Win `0x180175550`），随后 `+0xa8` 以环绕方式加一，不受 `+0xac` 开关影响。这里接收编辑后的名字。其他路径保存整份档案也会写出已有名字（见 §26.4）。`process` 在可见时比较计数，发现变化才调用 `queue_redraw()`。
 
 ### 22.9 它读谁：根节点两个"持有单元"，与颜色表**无关**
 

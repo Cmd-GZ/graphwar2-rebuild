@@ -4654,3 +4654,21 @@ done
 unshare -Urn sh -ec 'ip link set lo up; python3 re/tools/replay_scene.py --check --check-life'
 unshare -Urn sh -ec 'ip link set lo up; python3 re/tools/replay_scene.py --check --check-life --client .gw2-build/client'
 ```
+
+## 160. 名字编辑与外观预览
+
+〔观测〕Linux 2.0.60 的 `PlayerShowcase::ready`（`0x4e6480`）两次查 `PlayerNameLineEdit`。在 `0x4e65eb` 和 `0x4e66e3` 让查找返回不同的对象，只有第一个收到档案中的名字（`0x4e6649`），只有第二个连接 `text_changed → on_text_change`（`0x4e672b / 0x4e675c`）。写文本时档案有一个共享借用，两次查找时均无借用。连接返回 0 或 31 均只尝试一次。第一次查找、信号连接和信号响应是三件事，不能用 Location 最小行号直接排列方法。
+
+〔观测〕用原版指令执行空串、Unicode 和重复同名编辑，两组共 6 次。`on_text_change`（`0x4efd70`）每次都先保存（`0x4efeb5 → 0x417560`），再使变更计数加一。`process`（`0x4e68f0`）在树中不可见时跳过根节点查找，重新可见且计数变化时先排队重绘（`0x4e6a69`），再更新 `self+0x18`（`0x4e6a77`）。缺根节点时四个方法的解包失败分别指向 `player_showcase.rs` 的 18、31、59、72 行，缺第一个或第二个输入框指向 21、52 行。
+
+〔观测〕`draw`（`0x4e5400`）先读皮肤、脸和帽名（`0x4e5580 / 0x4e5617 / 0x4e56bb`），再依次查三张贴图表（`0x4e5760 / 0x4e5928 / 0x4e5ad8`），最后取控件尺寸（`0x4e5cbd`）并画存在的层。三层有无的 8 种组合均核对调用次序、借用、矩形、白色调制和两个布尔参数。原版探针替代 Godot 对象与文件系统，缺层用合成表模拟，未测 GPU 像素。
+
+〔观测〕另在独立用户目录启动原版、开发构建和玩家构建。检查首次载入 `初始 Ω`、真实连接、给 `LineEdit.text` 赋值不落盘，手动发出信号则在返回前改写名字。每次先写入哨兵，防止重复同名时读到上一次的结果。玩家构建严格核对 12 类、25 个注册方法及 27 项场景观察。〔未知〕编辑信号手动发出，未覆盖各平台输入法。
+
+```bash
+for t in player_showcase_oracle player_config_oracle player_grid_oracle; do
+  .reference/venv/bin/python "re/tools/$t.py" --check || exit 1
+done
+unshare -Urn sh -ec 'ip link set lo up; python3 re/tools/classdb_scene.py --check'
+unshare -Urn sh -ec 'ip link set lo up; python3 re/tools/classdb_scene.py --check --exact --client .gw2-build/client'
+```

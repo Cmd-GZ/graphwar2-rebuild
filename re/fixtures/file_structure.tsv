@@ -19,9 +19,9 @@
 # 地址口径：ELF vaddr（RVA），不是 Ghidra 的 +0x100000
 # 原版目标库：libgraphwarrust.so | arch=x86_64 | size=10227896 B | symtab=stripped | debuginfo=no | sha256=9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # Location 槽 5301 / 其中非原版 crate 路径 3259 被排除（plan §1.3）
-# τ_eff=474 行（plan §4.1 由 control-b 标定）；G1 灵敏度（τ=100/200/400 下的缺口数）：100:11 / 200:2 / 400:0
+# τ_eff=608 行（plan §4.1 由 control-b 标定）；G1 灵敏度（τ=100/200/400 下的缺口数）：100:11 / 200:2 / 400:0
 # 自对照 control-b 构建配置：libgw2_rebuild.so | profile=dev/debug | arch=x86_64 | symtab=not-stripped | debuginfo=yes（我方开发自对照，不等于原版 release 或 player-build）
-# 自对照 control-b 结果（我方自己的二进制，plan §5.2）：相邻对一致率 99.26%（402/405）；Δ=lo−源码行 中位数 3 / p99 517 / 最大 1007
+# 自对照 control-b 结果（我方自己的二进制，plan §5.2）：相邻对一致率 99.26%（401/404）；Δ=lo−源码行 中位数 3 / p99 517 / 最大 1007
 #
 # ── 每模块骨架摘要 ──
 #   src/graphwar_level_manager.rs                  槽=590  锚点行=449  同锚组=40  可定序=40  funcstart=40  lines=121..1888 S/W/A/X=14/18/0/0 相邻对一致=100%(19/19) 全局一致=100% [扩展口径 100%(19/19)] 缺口G1/G2/G3/G4=0/14/0/0(+G1灵敏度0) hyb未锚定=12
@@ -52,7 +52,7 @@
 # 逆序线索 src/entity_drawer.rs 0x4b4b60 → 0x4b9530  60..597 → 192..192（跨度重叠）  EntityDrawer::process:1435 → EntityDrawer::update_sprite:1034
 # 逆序线索 src/entity_drawer.rs 0x4b2890 → 0x4bb6b0  244..608 → 323..323（跨度重叠）  EntityDrawer::draw:1496 → EntityDrawer::get_entity_skin_sprite:1171
 # 逆序线索 src/graphwar_plane.rs 0x4b5df0 → 0x4be3e0  84..292 → 174..174（跨度重叠）  GraphwarPlane::draw:1064 → GraphwarPlane::obstacle_partial_update_event:612
-# 逆序线索 src/player_showcase.rs 0x4e6480 → 0x4efd70  18..52 → 31..33（跨度重叠）  PlayerShowcase::ready:183 → PlayerShowcase::on_text_change:157
+# 逆序线索 src/player_showcase.rs 0x4e6480 → 0x4efd70  18..52 → 31..33（跨度重叠）  PlayerShowcase::ready:95 → PlayerShowcase::on_text_change:71
 原版文件	行号	我方函数	我方文件:行	位置序	与前一锚行号差	判定	与前锚无锚空白	锚点数	行号跨度	同锚组funcstart数	定序	函数地址(代表+组内)	匹配档	hyb 候选（线索）
 src/graphwar_level_manager.rs	121	GraphwarLevelManager::setup_level	src/graphwar_level_manager.rs:397	1	0	首个匹配	—	128	121..1302	1	是	0x499740	S	—
 src/graphwar_level_manager.rs	148	GraphwarLevelManager::setup_level_0	—	2	27	交叠(G2)	0	2	148..149	1	是	0x49e570	—	hyb:fp:歧义:score=0.7273:margin=0.0000 src/graphwar_level_manager.rs:438
@@ -282,12 +282,12 @@ src/graphwar_replay_player.rs	181	GraphwarReplayPlayer::go_to_next_checkpoint	sr
 src/graphwar_replay_player.rs	210	GraphwarReplayPlayer::inject_events	src/graphwar_replay_player.rs:150	4	29	顺序一致	27	5	210..239	1	是	0x3d61a0	S	—
 src/graphwar_replay_player.rs	249	GraphwarReplayPlayer::pause	src/graphwar_replay_player.rs:190	5	39	顺序一致	9	2	249..250	1	是	0x3d7270	S	—
 src/player_showcase.rs	9	—	—	1	0	未匹配	—	1	9..9	1	是	0x4e8d70	—	—
-src/player_showcase.rs	18	PlayerShowcase::ready	src/player_showcase.rs:183	2	9	首个匹配	8	4	18..52	1	是	0x4e6480	S	—
+src/player_showcase.rs	18	PlayerShowcase::ready	src/player_showcase.rs:95	2	9	首个匹配	8	4	18..52	1	是	0x4e6480	S	—
 src/player_showcase.rs	27	—	—	3	9	交叠(G2)	0	1	27..27	4	否	0x4e1160,0x4e12e0,0x4e87d0,0x4e8970	—	—
-src/player_showcase.rs	31	PlayerShowcase::on_text_change	src/player_showcase.rs:157	4	4	逆序线索	3	2	31..33	1	是	0x4efd70	S	—
+src/player_showcase.rs	31	PlayerShowcase::on_text_change	src/player_showcase.rs:71	4	4	逆序线索	3	2	31..33	1	是	0x4efd70	S	—
 src/player_showcase.rs	37	—	—	5	6	未匹配	3	1	37..37	1	是	0x4e8b20	—	—
-src/player_showcase.rs	59	PlayerShowcase::process	src/player_showcase.rs:217	6	22	顺序一致	21	2	59..62	1	是	0x4e68f0	S	—
-src/player_showcase.rs	72	PlayerShowcase::draw	src/player_showcase.rs:245	7	13	顺序一致	9	7	72..82	1	是	0x4e5400	S	—
+src/player_showcase.rs	59	PlayerShowcase::process	src/player_showcase.rs:121	6	22	顺序一致	21	2	59..62	1	是	0x4e68f0	S	—
+src/player_showcase.rs	72	PlayerShowcase::draw	src/player_showcase.rs:144	7	13	顺序一致	9	7	72..82	1	是	0x4e5400	S	—
 src/math_function.rs	52	—	—	1	0	未匹配	—	2	52..53	1	是	0x4eb830	—	—
 src/math_function.rs	75	MathFunction::new	src/math_function.rs:126	2	23	首个匹配	21	1	75..75	1	是	0x4ed670	S	—
 src/math_function.rs	184	MathFunction::simplify_recursive	src/math_function.rs:266	3	109	同锚组不可定序	108	1	184..184	3	否	0x4eb920,0x4eb9d0,0x4ebbe0	A	—

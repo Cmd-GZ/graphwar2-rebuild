@@ -65,6 +65,12 @@ func probe():
     if DisplayServer.get_name() == "headless" and mini(root.size.x, root.size.y) < 100:
         root.size = Vector2i(1920, 1160)
     var path := "res://main.tscn" if original else "res://scenes/main.tscn"
+    # Both processes have a private user://. Exercise the actual LineEdit signal
+    # as well as the direct method call in the recorded ClassDB trace.
+    const PROFILE := "user://player.config"
+    var profile := FileAccess.open(PROFILE, FileAccess.WRITE)
+    profile.store_string("name: 初始 Ω\nskin: yellow\nface: regular_eyes\nhat: soldier_helmet\nmuted: false\n")
+    profile.close()
     var node = load(path).instantiate()
     var holder = node.get_node("Ad_holder")
     holder.set_script(FakeAdHolder)
@@ -73,6 +79,26 @@ func probe():
     await process_frame
     var ad = node.get_node("Ad_holder/GraphwarAdSwitch")
     var show = node.find_child("PlayerShowcase", true, false)
+    var edit = node.find_child("PlayerNameLineEdit", true, false) as LineEdit
+    if edit.text != "初始 Ω" or not edit.text_changed.is_connected(Callable(show, "on_text_change")):
+        push_error("PlayerShowcase did not initialize the name and bind the editor")
+        quit(6)
+        return
+    for text in ["", "玩家 Ω", "玩家 Ω"]:
+        # Force the second identical edit to prove it persists again.
+        profile = FileAccess.open(PROFILE, FileAccess.WRITE)
+        profile.store_string("pending")
+        profile.close()
+        edit.text = text
+        if FileAccess.get_file_as_string(PROFILE) != "pending":
+            push_error("Programmatic assignment unexpectedly saved the name")
+            quit(7)
+            return
+        edit.text_changed.emit(edit.text)
+        if not FileAccess.get_file_as_string(PROFILE).begins_with("name: " + text + "\n"):
+            push_error("PlayerShowcase failed to save the name during text_changed")
+            quit(8)
+            return
     var input = node.find_child("GraphwarFunctionInput", true, false)
     var setup = node.find_child("GraphwarSetupControl", true, false)
     var skin = show.get_node("../SkinBlock")

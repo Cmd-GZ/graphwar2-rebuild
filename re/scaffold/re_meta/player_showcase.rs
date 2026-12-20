@@ -1,9 +1,25 @@
 //! Reverse-engineering audit metadata for `player_showcase`.
 
 use crate::player_showcase::{
-    TextureKind, DEFAULT_FACE, DEFAULT_HAT, DEFAULT_SKIN, METHOD_ON_TEXT_CHANGE, NODE_NAME_EDIT,
-    NODE_ROOT, SIGNAL_TEXT_CHANGED,
+    METHOD_ON_TEXT_CHANGE, NODE_NAME_EDIT, NODE_ROOT, SIGNAL_TEXT_CHANGED,
 };
+
+/// Default skin identifier in a newly initialized player profile.
+pub const DEFAULT_SKIN: &str = "yellow";
+
+/// Default face identifier in a newly initialized player profile.
+pub const DEFAULT_FACE: &str = "regular_eyes";
+
+/// Default hat identifier in a newly initialized player profile.
+pub const DEFAULT_HAT: &str = "soldier_helmet";
+
+/// Avatar texture layer category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextureKind {
+    Skin,
+    Face,
+    Hat,
+}
 
 pub const SOURCE_FILE: &str = "src/player_showcase.rs";
 pub const CLASS_NAME: &str = "PlayerShowcase";

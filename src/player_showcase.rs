@@ -20,101 +20,15 @@ pub const SIGNAL_TEXT_CHANGED: &str = "text_changed";
 /// Signal-to-handler connection pair wired during `ready`.
 pub const TEXT_CHANGED_LINK: (&str, &str) = (SIGNAL_TEXT_CHANGED, METHOD_ON_TEXT_CHANGE);
 
-/// Default skin identifier in a newly initialized player profile.
-pub const DEFAULT_SKIN: &str = "yellow";
-
-/// Default face identifier in a newly initialized player profile.
-pub const DEFAULT_FACE: &str = "regular_eyes";
-
-/// Default hat identifier in a newly initialized player profile.
-pub const DEFAULT_HAT: &str = "soldier_helmet";
-
-/// Avatar texture layer category.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TextureKind {
-    Skin,
-    Face,
-    Hat,
-}
-
 #[cfg(feature = "gdext-bindings")]
 mod node_class {
-    #[cfg(not(feature = "player-build"))]
-    use godot::classes::image::Format;
-    #[cfg(not(feature = "player-build"))]
-    use godot::classes::{Image, ImageTexture};
-    use godot::classes::{Control, IControl, LineEdit, Node, Texture2D};
+    use godot::classes::{Control, IControl, LineEdit, Node};
     use godot::prelude::*;
 
     use crate::_scaffold::player_config_file::GodotPlayerConfigFile;
     use crate::graphwar_nodes::GraphwarNodes;
-    #[cfg(not(feature = "player-build"))]
-    use crate::graphwar_player_config::GraphwarPlayerConfig;
     use crate::graphwar_root_node::GraphwarRootNode;
-    #[cfg(not(feature = "player-build"))]
-    use crate::player_showcase::TextureKind;
     use crate::player_showcase as ps;
-
-    /// Default edge length in pixels for fallback solid-color textures in standalone tests.
-    #[cfg(not(feature = "player-build"))]
-    pub const DEFAULT_TEXTURE_SIZE: i32 = 8;
-
-    /// Fallback RGBA colors for standalone tests without a live `GraphwarRootNode`,
-    /// ordered back-to-front (skin, face, hat).
-    #[cfg(not(feature = "player-build"))]
-    const LAYER_COLORS: [(f32, f32, f32, f32); 3] = [
-        (0.93, 0.76, 0.62, 1.0), // Skin
-        (1.00, 1.00, 1.00, 1.0), // Face
-        (0.20, 0.32, 0.62, 1.0), // Hat
-    ];
-
-    /// Builds an `edge x edge` solid-color `ImageTexture` for standalone fallback rendering.
-    #[cfg(not(feature = "player-build"))]
-    fn solid_texture(edge: i32, rgba: (f32, f32, f32, f32)) -> Option<Gd<Texture2D>> {
-        let edge = edge.max(1);
-        let bytes_per_pixel = 4usize;
-        let pixel_count = (edge as usize) * (edge as usize);
-
-        let channel = |v: f32| -> u8 { (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8 };
-        let pixel = [
-            channel(rgba.0),
-            channel(rgba.1),
-            channel(rgba.2),
-            channel(rgba.3),
-        ];
-
-        let mut data = PackedByteArray::new();
-        data.resize(pixel_count * bytes_per_pixel);
-        for i in 0..pixel_count {
-            for (k, &b) in pixel.iter().enumerate() {
-                data[i * bytes_per_pixel + k] = b;
-            }
-        }
-
-        let image = Image::create_from_data(edge, edge, false, Format::RGBA8, &data)?;
-        let texture = ImageTexture::create_from_image(&image)?;
-        Some(texture.upcast::<Texture2D>())
-    }
-
-    /// Maps a [`TextureKind`] to its back-to-front layer index.
-    #[cfg(not(feature = "player-build"))]
-    fn layer_index(kind: TextureKind) -> usize {
-        match kind {
-            TextureKind::Skin => 0,
-            TextureKind::Face => 1,
-            TextureKind::Hat => 2,
-        }
-    }
-
-    /// Returns the configured appearance identifier for `kind`.
-    #[cfg(not(feature = "player-build"))]
-    fn appearance_name(config: &GraphwarPlayerConfig, kind: TextureKind) -> &str {
-        match kind {
-            TextureKind::Skin => &config.skin,
-            TextureKind::Face => &config.face,
-            TextureKind::Hat => &config.hat,
-        }
-    }
 
     /// Godot `Control` subclass rendering the player's layered avatar preview and name field.
     #[repr(C)]
@@ -155,15 +69,13 @@ mod node_class {
         /// Persists the edited player name and increments the profile change counter.
         #[func]
         fn on_text_change(&mut self, text: GString) {
-            if let Some(root) = self.live_root() {
-                let mut file = GodotPlayerConfigFile::default();
-                let cfg_rc = root.bind().player_config();
-                let mut cfg = cfg_rc.borrow_mut();
-                cfg.set_name(text.to_string(), &mut file);
-                return;
-            }
+            let root = self.live_root();
             #[cfg(not(feature = "player-build"))]
-            self.diag_on_text_change(text.to_string());
+            if root.is_none() {
+                return self.diag_on_text_change(text.to_string());
+            }
+            let config = root.unwrap().bind().player_config();
+            config.borrow_mut().set_name(text.to_string(), &mut GodotPlayerConfigFile::default());
         }
     }
 
@@ -184,33 +96,25 @@ mod node_class {
             #[cfg(not(feature = "player-build"))]
             self.diag_inc_ready();
 
-            let self_node = self.to_gd().upcast::<Node>();
-            if let Some(root) = self.live_root() {
-                let name = root.bind().player_config().borrow().name.clone();
-
-                if let Some(mut first) =
-                    GraphwarNodes::get_node_by_name::<LineEdit>(self_node.clone(), ps::NODE_NAME_EDIT)
-                {
-                    first.set_text(&GString::from(name.as_str()));
-                }
-                if let Some(mut second) =
-                    GraphwarNodes::get_node_by_name::<LineEdit>(self_node, ps::NODE_NAME_EDIT)
-                {
-                    let (signal, handler) = ps::TEXT_CHANGED_LINK;
-                    let myself = self.to_gd();
-                    let callable = myself.callable(handler);
-                    if !second.is_connected(signal, &callable) {
-                        let err = second.connect(signal, &callable);
-                        if err != godot::global::Error::OK {
-                            godot_warn!("PlayerShowcase::ready failed to connect {signal}: {err:?}");
-                        }
-                    }
-                }
-                return;
-            }
-
+            let root = self.live_root();
             #[cfg(not(feature = "player-build"))]
-            self.ready_standalone_fallback();
+            if root.is_none() {
+                return self.ready_standalone_fallback();
+            }
+            let node = self.to_gd().upcast::<Node>();
+            {
+                let config = root.unwrap().bind().player_config();
+                let mut edit = GraphwarNodes::get_node_by_name::<LineEdit>(
+                    node.clone(),
+                    ps::NODE_NAME_EDIT,
+                )
+                .unwrap();
+                edit.set_text(&GString::from(config.borrow().name.as_str()));
+            }
+            let mut edit =
+                GraphwarNodes::get_node_by_name::<LineEdit>(node, ps::NODE_NAME_EDIT).unwrap();
+            let (signal, handler) = ps::TEXT_CHANGED_LINK;
+            let _ = edit.connect(signal, &self.to_gd().callable(handler));
         }
 
         /// Polls the player config change counter while visible and queues a redraw on change.
@@ -221,18 +125,13 @@ mod node_class {
             if !self.base().is_visible_in_tree() {
                 return;
             }
-            let counter = if let Some(root) = self.live_root() {
-                root.bind().player_config().borrow().change_counter
-            } else {
-                #[cfg(not(feature = "player-build"))]
-                {
-                    self.diag_change_counter()
-                }
-                #[cfg(feature = "player-build")]
-                {
-                    return;
-                }
-            };
+            let root = self.live_root();
+            #[cfg(not(feature = "player-build"))]
+            if root.is_none() {
+                return self.process_standalone_fallback();
+            }
+            let config = root.unwrap().bind().player_config();
+            let counter = config.borrow().change_counter;
             if self.last_counter != counter {
                 #[cfg(not(feature = "player-build"))]
                 self.diag_inc_redraw_requests();
@@ -246,49 +145,31 @@ mod node_class {
             #[cfg(not(feature = "player-build"))]
             self.diag_inc_draw();
 
-            let size = self.base().get_size();
-            let textures: [Option<Gd<Texture2D>>; 3] = if let Some(root) = self.live_root() {
-                let bound = root.bind();
-                let cfg_rc = bound.player_config();
-                let tex_rc = bound.texture_loader();
-                let cfg = cfg_rc.borrow();
-                let loader = tex_rc.borrow();
-                [
-                    loader.get_skin_texture(&cfg.skin),
-                    loader.get_face_texture(&cfg.face),
-                    loader.get_hat_texture(&cfg.hat),
-                ]
-            } else {
-                #[cfg(not(feature = "player-build"))]
-                {
-                    [
-                        self.texture_for(TextureKind::Skin),
-                        self.texture_for(TextureKind::Face),
-                        self.texture_for(TextureKind::Hat),
-                    ]
-                }
-                #[cfg(feature = "player-build")]
-                {
-                    [None, None, None]
-                }
-            };
-
-            let rect = Rect2::new(Vector2::ZERO, size);
-            let mut drawn = 0i64;
-            {
-                let mut base = self.base_mut();
-                for texture in textures.iter().flatten() {
-                    base.draw_texture_rect_ex(texture, rect, false)
-                        .modulate(Color::WHITE)
-                        .transpose(false)
-                        .done();
-                    drawn += 1;
-                }
-            }
+            let root = self.live_root();
             #[cfg(not(feature = "player-build"))]
-            self.diag_add_rect_total(drawn);
-            #[cfg(feature = "player-build")]
-            let _ = drawn;
+            if root.is_none() {
+                return self.draw_standalone_fallback();
+            }
+            let root = root.unwrap();
+            let config = root.bind().player_config();
+            let loader = root.bind().texture_loader();
+            let skin = config.borrow().skin.clone();
+            let face = config.borrow().face.clone();
+            let hat = config.borrow().hat.clone();
+            let skin = loader.borrow().get_skin_texture(&skin);
+            let face = loader.borrow().get_face_texture(&face);
+            let hat = loader.borrow().get_hat_texture(&hat);
+
+            let rect = Rect2::new(Vector2::ZERO, self.base().get_size());
+            for texture in [skin, face, hat].into_iter().flatten() {
+                self.base_mut()
+                    .draw_texture_rect_ex(&texture, rect, false)
+                    .modulate(Color::WHITE)
+                    .transpose(false)
+                    .done();
+                #[cfg(not(feature = "player-build"))]
+                self.diag_add_rect_total(1);
+            }
         }
 
         #[cfg(not(feature = "player-build"))]

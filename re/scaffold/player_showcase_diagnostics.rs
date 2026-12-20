@@ -1,8 +1,66 @@
 // 开发版 Godot 自测接口。通过 include! 与节点共用模块，诊断状态存于侧挂表不占节点布局。
 use crate::_scaffold::player_showcase_model as psm;
-use godot::classes::Sprite2D;
+use crate::graphwar_player_config::GraphwarPlayerConfig;
+use crate::player_showcase::TextureKind;
+use godot::classes::{image::Format, Image, ImageTexture, Sprite2D, Texture2D};
 use std::cell::RefCell;
 use std::collections::HashMap;
+
+/// Default edge length in pixels for fallback solid-color textures in standalone tests.
+pub const DEFAULT_TEXTURE_SIZE: i32 = 8;
+
+/// Fallback RGBA colors for standalone tests without a live `GraphwarRootNode`,
+/// ordered back-to-front (skin, face, hat).
+const LAYER_COLORS: [(f32, f32, f32, f32); 3] = [
+    (0.93, 0.76, 0.62, 1.0), // Skin
+    (1.00, 1.00, 1.00, 1.0), // Face
+    (0.20, 0.32, 0.62, 1.0), // Hat
+];
+
+/// Builds an `edge x edge` solid-color `ImageTexture` for standalone fallback rendering.
+fn solid_texture(edge: i32, rgba: (f32, f32, f32, f32)) -> Option<Gd<Texture2D>> {
+    let edge = edge.max(1);
+    let bytes_per_pixel = 4usize;
+    let pixel_count = (edge as usize) * (edge as usize);
+
+    let channel = |v: f32| -> u8 { (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8 };
+    let pixel = [
+        channel(rgba.0),
+        channel(rgba.1),
+        channel(rgba.2),
+        channel(rgba.3),
+    ];
+
+    let mut data = PackedByteArray::new();
+    data.resize(pixel_count * bytes_per_pixel);
+    for i in 0..pixel_count {
+        for (k, &b) in pixel.iter().enumerate() {
+            data[i * bytes_per_pixel + k] = b;
+        }
+    }
+
+    let image = Image::create_from_data(edge, edge, false, Format::RGBA8, &data)?;
+    let texture = ImageTexture::create_from_image(&image)?;
+    Some(texture.upcast::<Texture2D>())
+}
+
+/// Maps a [`TextureKind`] to its back-to-front layer index.
+fn layer_index(kind: TextureKind) -> usize {
+    match kind {
+        TextureKind::Skin => 0,
+        TextureKind::Face => 1,
+        TextureKind::Hat => 2,
+    }
+}
+
+/// Returns the configured appearance identifier for `kind`.
+fn appearance_name(config: &GraphwarPlayerConfig, kind: TextureKind) -> &str {
+    match kind {
+        TextureKind::Skin => &config.skin,
+        TextureKind::Face => &config.face,
+        TextureKind::Hat => &config.hat,
+    }
+}
 
 struct ShowcaseDiagnostics {
     texture_size: i64,
@@ -187,6 +245,25 @@ impl PlayerShowcase {
                 !appearance_name(&d.config, TextureKind::Hat).is_empty(),
             ]
         })
+    }
+
+    fn process_standalone_fallback(&mut self) {
+        let counter = self.diag_change_counter();
+        if self.last_counter != counter {
+            self.diag_inc_redraw_requests();
+            self.base_mut().queue_redraw();
+            self.last_counter = counter;
+        }
+    }
+
+    fn draw_standalone_fallback(&mut self) {
+        let rect = Rect2::new(Vector2::ZERO, self.base().get_size());
+        for kind in [TextureKind::Skin, TextureKind::Face, TextureKind::Hat] {
+            if let Some(texture) = self.texture_for(kind) {
+                self.base_mut().draw_texture_rect(&texture, rect, false);
+                self.diag_add_rect_total(1);
+            }
+        }
     }
 
     fn texture_for(&self, kind: TextureKind) -> Option<Gd<Texture2D>> {
