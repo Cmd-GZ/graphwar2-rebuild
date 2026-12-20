@@ -725,4 +725,3 @@ fn committed_dual_binary_ledger_satisfies_conservation_and_parity() {
     assert_eq!(instrumented, 58);
     assert_eq!(uninstrumented, 10);
 }
-

@@ -110,7 +110,7 @@
 
 ### 6.1 可复跑命令
 
-在隔离回环命名空间下从仓库根执行（离线只用本地二进制与依赖）：
+探测工具拆分为入口 `re/tools/id_lifetime_probe.py` 与两个辅助模块（`re/tools/id_lifetime_templates.py` 存放 Frida/Godot 驱动模板，`re/tools/id_lifetime_analysis.py` 存放离线账本分析、对拍与校验逻辑）。在隔离回环命名空间下从仓库根执行（离线只用本地二进制与依赖）：
 
 ```bash
 # 1. 离线核验已提交的 68 轮双端台账与 10 处原版机器码取号真值
