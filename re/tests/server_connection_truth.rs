@@ -501,6 +501,179 @@ fn compare_frames(mut ours: Vec<Vec<u8>>, mut linux: Vec<Vec<u8>>, with_tables: 
     }
 }
 
+fn opening_roster(server: &GameServerData) -> Value {
+    use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
+    use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
+    use gw2_rebuild::graphwar_soldier_manager::GraphwarSoldierManager;
+    use gw2_rebuild::graphwar_team_manager::GraphwarTeamManager;
+
+    let players = module::<GraphwarPlayerManager>(server);
+    let teams = module::<GraphwarTeamManager>(server);
+    let soldiers = module::<GraphwarSoldierManager>(server);
+    let state = module::<GraphwarGameStateManager>(server);
+    let state = state.borrow();
+    let soldiers = soldiers.borrow();
+    let mut roster = vec![];
+    for (&id, &owner) in &players.borrow().players {
+        let team = teams.borrow().get_team(id).expect("player lost its team");
+        let units = soldiers.get_soldiers_from_owner(id).len();
+        roster.push([id, owner, team.as_byte() as u32, units as u32]);
+    }
+    roster.sort_unstable();
+    let pending: Vec<_> = state
+        .removed_entities
+        .iter()
+        .map(|&id| match soldiers.get_soldier_owner(id) {
+            Some(owner) => json!(["soldier", owner]),
+            None => json!(["player", id]),
+        })
+        .collect();
+    json!({"roster": roster, "pending": pending, "state": state.state.as_u8()})
+}
+
+// Apply the observed permutation to the local bucket order. Players on the
+// same team retain their relative shuffle rank through interleaving.
+fn expected_order(server: &GameServerData, case: &Value) -> Vec<u32> {
+    use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
+    let orders = case["orders"].as_array().unwrap();
+    if orders.is_empty() {
+        return vec![];
+    }
+    let [keys, shuffled, order]: [Vec<u32>; 3] =
+        serde_json::from_value(case["orders"].clone()).unwrap();
+    let players = module::<GraphwarPlayerManager>(server);
+    let local: Vec<u32> = players.borrow().get_all_players().copied().collect();
+    let actual: Vec<_> = shuffled
+        .iter()
+        .map(|pid| local[keys.iter().position(|id| id == pid).unwrap()])
+        .collect();
+    let roster = case["at_setup"]["roster"].as_array().unwrap();
+    let mut ids = BTreeMap::new();
+    for side in 0..2 {
+        let team = |pid: &&u32| roster.iter().any(|row| row[0] == **pid && row[2] == side);
+        ids.extend(
+            shuffled
+                .iter()
+                .filter(team)
+                .copied()
+                .zip(actual.iter().filter(team).copied()),
+        );
+    }
+    assert_eq!(ids.len(), local.len());
+    order.iter().map(|pid| ids[pid]).collect()
+}
+
+fn opening_tick(
+    server: &mut GameServerData,
+    io: &Listener,
+    step: &Value,
+    trial: Option<(&Value, &[Value])>,
+) {
+    use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
+    use gw2_rebuild::graphwar_team_manager::GraphwarTeamManager;
+    use gw2_rebuild::graphwar_turn_manager::GraphwarTurnManager;
+
+    let current_tick = number(&step["tick"]);
+    with_input(
+        io,
+        &json!({"accept": step["accept"], "receive": step["receive"], "fail": []}),
+    );
+    module::<GraphwarTickHandler>(server)
+        .borrow_mut()
+        .set_tick(current_tick);
+    server
+        .event_queue
+        .borrow_mut()
+        .add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick }));
+    let tick = server.event_handler.process_next_event().unwrap().0;
+    assert!(matches!(tick, GraphwarEvent::Tick(_)));
+    assert_eq!(opening_roster(server), step["head"]);
+    let mut expected = step;
+    let mut first = None;
+    if let Some((case, trials)) = trial {
+        let want = expected_order(server, case);
+        let turns = module::<GraphwarTurnManager>(server).borrow().get_data();
+        assert_eq!(turns.lock().unwrap().order, want);
+        first = want.get(1).copied();
+        if want.len() == 3 && case["action"] == "disconnect" && case["later"] == false {
+            // The last player shares a team with the leader. Follow the ELF
+            // branch for the predicted shooter before reading the responses.
+            expected = trials
+                .iter()
+                .filter(|t| t["action"] == "disconnect" && t["later"] == false)
+                .map(|t| &t["steps"][0])
+                .find(|s| s["turns"] == json!([first.unwrap()]))
+                .expect("first shooter absent from the native observations");
+        }
+    }
+    let mut states = vec![];
+    let mut turns = vec![];
+    let mut count = 0;
+    let players = module::<GraphwarPlayerManager>(server);
+    let teams = module::<GraphwarTeamManager>(server);
+    while let Some((event, _)) = server.event_handler.process_next_event() {
+        for &id in players.borrow().get_all_players() {
+            assert!(teams.borrow().get_team(id).is_some(), "after {event:?}");
+        }
+        match event {
+            GraphwarEvent::GameStateInfo(info) => states.push(info.game_state.as_str()),
+            GraphwarEvent::TurnInfo(info) => turns.push(info.player_id),
+            _ => {}
+        }
+        count += 1;
+        assert!(count < 512);
+    }
+    assert_eq!(turns, first.into_iter().collect::<Vec<_>>());
+    assert_eq!(json!(states), expected["states"]);
+    assert_eq!(json!(io.0.borrow().closed), expected["closed"]);
+    assert_eq!(opening_roster(server), expected["end"]);
+}
+
+#[test]
+fn queued_changes_at_start_match_the_observed_server_boundaries() {
+    let mut runs = 0;
+    for line in include_str!("../fixtures/start_roster_truth.jsonl").lines() {
+        let group: Value = serde_json::from_str(line).unwrap();
+        let trials = group["trials"].as_array().unwrap();
+        for case in trials {
+            let key = case["key"].to_string();
+            let initial = group["boot"][&key].as_array().unwrap();
+            let ids = IdProbe::install(1);
+            let listener = Listener::default();
+            let mut server = room(listener.clone(), false);
+            assert_eq!(ids.cursor(), 89);
+            let rng = ChaCha12::from_seed(&std::array::from_fn(|i| i as u8));
+            let scope = ServerScope::new(&server.event_queue, Rc::new(RefCell::new(rng)));
+            scope.during(|| {
+                for step in initial {
+                    opening_tick(&mut server, &listener, step, None);
+                }
+                let input: Vec<u32> = case["words"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(number)
+                    .collect();
+                let source = Rc::new(RefCell::new(input.into_iter()));
+                let words = source.clone();
+                let replay = ServerScope::with_turn_words(&server.event_queue, move || {
+                    words.borrow_mut().next().expect("unexpected turn draw")
+                });
+                replay.during(|| {
+                    let (start, before) = case["steps"].as_array().unwrap().split_last().unwrap();
+                    for step in before {
+                        opening_tick(&mut server, &listener, step, None);
+                    }
+                    opening_tick(&mut server, &listener, start, Some((case, trials)));
+                });
+                assert_eq!(source.borrow_mut().next(), None, "{case}");
+            });
+            runs += 1;
+        }
+    }
+    assert_eq!(runs, 30);
+}
+
 fn compare_step(
     server: &mut GameServerData,
     listener: &Listener,

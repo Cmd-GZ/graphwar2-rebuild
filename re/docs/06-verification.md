@@ -6505,3 +6505,30 @@ cargo build --offline -p gw2-rebuild --lib --features gdext-bindings
 .reference/venv/bin/python re/tools/turn_initialization_oracle.py --check
 cargo test --offline --test turn_manager_truth
 ```
+
+## 220. 名单变化与开局请求的先后
+
+〔观测〕[start_roster.py](../tools/start_roster.py) 从 Linux 2.0.60 `0x4500c0` 构造实际的 20 个房主模块和 88 个订阅。沿用 [server_connection_oracle.py](../tools/server_connection_oracle.py) 的内存套接字、时钟和固定熵，手动送 Tick。保留原版读包、`0x3dee00` 分派、`0x3d3630` 事件循环、地形生成和首轮选择。每个玩家起初都有两名士兵。
+
+[30 间房](../fixtures/start_roster_truth.jsonl)中每间先接入两人或三人。首个连接为房主，最后加入者为移除、断线、减兵或换队的对象。加人、加机器人走房主连接。每项分别在同一 Tick 或下一个 Tick 送开始请求。断线通过末位连接的流结束触发，其他同轮命令用房主的同一条字节流。两种人数各追加三次同轮断线，覆盖两种连接读取顺序及两种首轮归属。
+
+| 开始前的操作 | 两人同轮 | 两人下一轮 | 三人同轮 | 三人下一轮 |
+|---|---|---|---|---|
+| 断线 | 开 | 停留 | 开 | 开 |
+| 房主移除玩家 | 停留 | 停留 | 停留 | 开 |
+| 房主减一名士兵 | 停留 | 开 | 停留 | 开 |
+| 增加真人玩家或机器人 | 开 | 开 | 开 | 开 |
+| 换队 | 停留 | 停留 | 开 | 开 |
+
+〔观测〕表中“开”表示通过 `0x474490` 并进入 `0x466d20 → 0x46f690 → 0x46fa55`。出现 22 次。“停留”表示留在 Setup。主动移除时待移除表先写入 ID，挡住同轮请求。流结束只先入队 `ConnectionRemoved`，同轮检查尚未看到待移除项。两个操作即使按断线在前的顺序分派，首轮也可能轮到即将离开者。此时有 `WaitingForFunctions → CalculatingResults → ExecutingResults`。首轮轮到其他玩家时，本轮排空后仍等待输入。
+
+〔观测〕三人同轮断线的键 4 和 7 产生相同的四个洗牌与起点随机字。玩家桶序分别为 `[95,98,92]`、`[92,95,98]`，出场表为 `[95,98,92]`、`[95,92,98]`。第二格正好在离开的 98 和留在房内的 92 之间变化。单看连接读取顺序或这四个随机字均不足以确定首轮。
+
+〔观测〕147 个 Tick 中，`0x3d3530` 入队时可短暂观测到玩家已登记、队伍缺失。此时入队的是 `PlayerInfo` 83 次、`RemoveTeam` 11 次、`EntityRemoved` 16 次。标签表示当时的队列写入，不代表消息本身造成缺队伍。`0x3d3841` 的 3,393 次出队和上述开局检查点均未出现该缺口。统计含每间房重新执行的接入过程，夹具只按人数和哈希键共享相同的前缀。
+
+复原端以同样的帧驱动服务端，对照 Tick 回调结束及队列排空后的名单、每人兵数、待移除角色、状态和关闭的连接。检查每条事件处理完后仍有队伍。两端均生成地形，复原端单独注入原版开局洗牌和起点随机字，按各自玩家桶序与同队排名换算整张出场表。三人同轮断线按预测首轮选择原版状态序列再检查回调。测试未比较地形、士兵顺序和全部网络字节，未在真实网络测时。〔未知〕其他路径能否在缺队伍时进入洗牌后的循环，见 [C-27](CONFLICTS.md)。
+
+```bash
+.reference/venv/bin/python re/tools/start_roster.py --check
+cargo test --offline --test server_connection_truth queued_changes
+```

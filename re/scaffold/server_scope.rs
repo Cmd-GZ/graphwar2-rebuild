@@ -30,7 +30,8 @@ impl ServerScope {
 
     /// Feed one recorded u32 stream to both draws during turn initialization.
     pub fn with_turn_words(queue: &Rc<Queue>, read: impl FnMut() -> u32 + 'static) -> Self {
-        let rng = Rc::new(RefCell::new(ChaCha12::Thread));
+        // A nested replay overrides only the two turn draws, never terrain or colors.
+        let rng = generator(queue).unwrap_or_else(|| Rc::new(RefCell::new(ChaCha12::Thread)));
         Self::create(queue, rng, Some(Rc::new(RefCell::new(read))))
     }
 
