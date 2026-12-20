@@ -4628,3 +4628,29 @@ done
 cargo test --offline --test setup_rows_truth --test setup_control_ownership_truth
 unshare -Urn sh -ec 'ip link set lo up; python3 re/tools/setup_room_live.py --check'
 ```
+
+## 159. 实体贴图创建与布局的顺序
+
+〔观测〕在 §157 的两对 `EntityDrawer` 线索中，`update_sprite` 和 `get_entity_skin_sprite` 的下列调用均来自 Linux 2.0.60 `process`（`0x4b4b60`）。[节点探针](../tools/entity_sprite_oracle.py)在原版执行中按实体和分支检查指令次序。刷新标志为真时，命中一层立即执行该层右侧操作，缺层就继续。查询名字标签在三层之后。
+
+| 层 | 存活或尚无生命记录时查询 → 更新 | 已死亡时查询 → 隐藏 |
+|---|---|---|
+| 皮肤 | `0x4b5069 → 0x4b50a1` | `0x4b51df → 0x4b5215` |
+| 脸 | `0x4b50c1 → 0x4b50f9` | `0x4b5236 → 0x4b526c` |
+| 帽子 | `0x4b5119 → 0x4b5151` | `0x4b528d → 0x4b52c3` |
+
+〔观测〕没有刷新标志时存活实体跳过布局。死亡实体仍从 `0x4b52df` 取名字标签，命中后才在 `0x4b5306` 读死亡 tick。新建精灵时，外观表的读借用跨过挂树和缓存插入。标签路径同样持有士兵、名字、颜色三张表。更新精灵和标签各在 `0x4b9593`、`0x4b988d` 重查队伍视角。四次清理期间位置管理器的读计数为 2，生命管理器为 1。
+
+〔观测〕取不到精灵时跳过该层。已取得精灵但引擎返回空纹理时，`0x4b97d9` 指向 `src/entity_drawer.rs:192:50` 的 `unwrap` 失败。〔逐位〕[布局探针](../tools/entity_layout_oracle.py)另将引擎提供的宽度设为零，在 712.25 × 427.75、未镜像的六个精灵上读到两轴缩放 `0x7f800000 / 0xff800000`。这是刻意构造的接口输入。正常贴图的尺寸未改动。
+
+〔观测〕[回放对照](../tools/replay_scene.py)仅操作 `1782640359` 的临时副本，按贴图名筛选士兵以避开靶子遍历顺序。监听场景树 `node_added`，在脸部加入时读皮肤、在帽子加入时读前两层、在名字加入时读三层。修订前 `899312b3` 的玩家版在第一处仍保留默认缩放，模拟开场死亡时仍然可见。此时原版已分别缩放或隐藏。修订后，原版、开发版、玩家版在保留生命事件、全部移除、全部设为死亡和只保留死亡事件四组中，挂树观察与两个检查点的可见性均一致。三份回放另各核对 15 个界面样本。
+
+〔未知〕该差异能否持续到屏幕呈现。节点信号只证明同一帧内的状态，不据此认定存在屏幕闪烁。§157 的区间交叠也不足以确定方法的源码声明次序。
+
+```bash
+for t in entity_sprite_oracle entity_layout_oracle entity_ring_oracle drawer_callbacks; do
+  .reference/venv/bin/python "re/tools/$t.py" --check || exit 1
+done
+unshare -Urn sh -ec 'ip link set lo up; python3 re/tools/replay_scene.py --check --check-life'
+unshare -Urn sh -ec 'ip link set lo up; python3 re/tools/replay_scene.py --check --check-life --client .gw2-build/client'
+```

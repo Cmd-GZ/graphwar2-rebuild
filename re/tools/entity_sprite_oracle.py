@@ -7,6 +7,8 @@ life / position queries, cache writes and retain loops run in the original ELF.
 """
 import struct
 
+from unicorn import x86_const as x86
+
 from entity_layout_oracle import Labels, initial, DI, SI, DX
 from linux_oracle import ROOT, fixture_mode, jsonl
 from setup_rows_oracle import Rows
@@ -15,6 +17,15 @@ OUT = ROOT / 'fixtures/entity_sprite_truth.jsonl'
 RETAIN = (0x4b548c, 0x4b5498, 0x4b54a7, 0x4b54b6)
 LAYERS = ('Skin', 'Face', 'Hat')
 NAMES = ('yellow', 'regular_eyes', 'soldier_helmet')
+# For each layer, the process call site of the getter and the subsequent
+# update_sprite (alive) or set_visible(false) (dead), then the label getter.
+ALIVE = ((0x4b5069, 0x4b50a1), (0x4b50c1, 0x4b50f9), (0x4b5119, 0x4b5151))
+DEAD = ((0x4b51df, 0x4b5215), (0x4b5236, 0x4b526c), (0x4b528d, 0x4b52c3))
+LABELS = (0x4b516c, 0x4b52df)
+# Godot instantiation, add_child and HashMap insertion in each getter.
+SPRITE_CREATION = (0x4bba6d, 0x4bbb4e, 0x4bbba3, 0x4bb45d, 0x4bb53e, 0x4bb593,
+                   0x4ba249, 0x4ba32d, 0x4ba382)
+LABEL_CREATION = (0x4baa5f, 0x4bacee, 0x4bad42)
 
 
 class Sprites(Labels):
@@ -35,6 +46,44 @@ class Sprites(Labels):
             self.hook(self.rq(slot), lambda uc, n=name: self.calls.append([n, uc.reg_read(SI) & 255]))
         for pc in (*RETAIN, 0x444468, 0x444658):
             self.trace(pc, self.visit)
+        managers = {self.types[add][0]: rc for _, add, _, rc in self.registry}
+        self.watched = [managers['Graphwar' + name + 'Manager'] for name in
+                        ('PlanePos', 'Life', 'Graphics', 'Soldier', 'Name', 'Color')]
+        self.watched += [self.owner, self.loader, self.play]
+        self.covered = set()
+        for pc in (*SPRITE_CREATION, *LABEL_CREATION, *RETAIN, 0x4b9593, 0x4b988d):
+            self.trace(pc, self.borrow_span)
+        for pc in (0x4b503b, *LABELS, 0x4b5306, *(p for pair in ALIVE + DEAD for p in pair)):
+            self.trace(pc, self.record_call)
+
+    def borrow_span(self, uc, pc):
+        label = int(pc in LABEL_CREATION)
+        counts = [self.rq(rc + 16) for rc in self.watched]
+        assert counts == [1 + (pc in RETAIN), 1, int(pc in SPRITE_CREATION),
+                          label, label, label, 1, 1, 1], (hex(pc), counts)
+        self.covered.add(pc)
+
+    def record_call(self, uc, pc):
+        if pc == 0x4b503b:  # immediately after get_alive, including None
+            self.passes.append((uc.reg_read(x86.UC_X86_REG_R15D),
+                                uc.reg_read(x86.UC_X86_REG_AL) != 0, []))
+        else:
+            self.passes[-1][2].append(pc)
+
+    def check_order(self, dirty, children):
+        for eid, alive, calls in self.passes:
+            expected = []
+            if dirty:
+                for index, (get, apply) in enumerate(ALIVE if alive else DEAD):
+                    expected.append(get)
+                    if (eid, index) in children:
+                        expected.append(apply)
+            if dirty or not alive:
+                expected.append(LABELS[0 if alive else 1])
+            if not alive and (eid, 3) in children:
+                expected.append(0x4b5306)  # get_death_tick only after a label hit
+            assert calls == expected, (eid, alive, dirty, calls, expected)
+        assert len(self.overviews) == self.visits.count(0x4b9530) + self.visits.count(0x4b9810)
 
     def clone_texture(self, uc):
         tex = self.rq(uc.reg_read(DI))
@@ -69,6 +118,7 @@ class Sprites(Labels):
         if events:
             self.feed(events)
         self.calls.clear()
+        self.passes = []
         self.probes, self.expected = [], []
         old = {h: k for k, h in self.children().items()}
         self.process(tick, dirty)
@@ -78,6 +128,8 @@ class Sprites(Labels):
                 assert self.calls[i + 1:i + 4] == [['filter', 4], ['flip_v', 1], ['add_child']]
         visible = []
         live = self.children()
+        self.check_order(dirty, live)
+        assert all(self.rq(rc + 16) == 0 for rc in self.watched)
         freed = [old[c[1]] for c in self.calls if c[0] == 'queue_free']
         assert sorted(freed) == sorted(k for h, k in old.items() if h not in live.values())
         for (eid, layer), h in sorted(live.items()):
@@ -111,7 +163,26 @@ def frames():
     yield 152, False, [remove(107), remove(111)]
 
 
+def first_dead_frame():
+    drawer = Sprites()
+    row = drawer.step(80, True, [
+        *initial(), *graphics(107), ('LifeInfo', dict(entity_id=107, alive=False)),
+        ('TargetInfo', dict(target_id=119)),
+        ('PosInfo', dict(entity_id=119, pos_x=3., pos_y=0., radius=.5)),
+        ('SkinGraphicsInfo', dict(entity_id=119, graphics_str='target')),
+        ('LifeInfo', dict(entity_id=119, alive=False)),
+    ])
+    assert [(layer, shown) for eid, layer, _, _, shown in row['nodes']
+            if eid == 107 and layer < 3] == [(0, False), (1, False), (2, False)]
+    assert [(layer, shown) for eid, layer, _, _, shown in row['nodes']
+            if eid == 119] == [(0, False)]
+    drawer.step(81, False, [])
+
+
 if __name__ == '__main__':
     write = fixture_mode(__doc__)
+    first_dead_frame()
     drawer = Sprites()
-    jsonl(OUT, [drawer.step(*args) for args in frames()], write)
+    rows = [drawer.step(*args) for args in frames()]
+    assert drawer.covered == {*SPRITE_CREATION, *LABEL_CREATION, *RETAIN, 0x4b9593, 0x4b988d}
+    jsonl(OUT, rows, write)

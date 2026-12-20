@@ -2610,7 +2610,8 @@ impl GraphwarRootNode {
 
     #[func(rename = play_screen_show_names)]
     fn inspect_play_screen_show_names(&self) -> bool {
-        self.play_screen_show_names()
+        self.play_screen_control()
+            .is_none_or(|screen| screen.borrow().show_names())
     }
 }
 

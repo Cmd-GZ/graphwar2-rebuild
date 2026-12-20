@@ -208,7 +208,37 @@ def rows():
                    size=r.dimensions, overview=overview, **out)
 
 
+def texture_boundaries():
+    """After a successful getter, update_sprite requires a texture and uses its width as is."""
+    class NoTexture(Exception):
+        pass
+
+    layout = Layout()
+    layout.feed(list(initial()))
+
+    def missing(uc):
+        loc = uc.reg_read(DI)
+        assert layout.rd(layout.rq(loc), layout.rq(loc + 8)) == b'src/entity_drawer.rs'
+        raise NoTexture(layout.u32(loc + 16), layout.u32(loc + 20))
+
+    layout.hook(layout.rq(0x9ba870), missing)
+    layout.hook(layout.rq(0x9bc068), lambda uc: layout.wr(uc.reg_read(DI), bytes(24)))
+    try:
+        layout.process(80, True)
+    except NoTexture as e:
+        assert e.args == (192, 50)
+    else:
+        raise AssertionError('missing texture did not raise at the original unwrap')
+
+    layout = Layout()
+    layout.feed(list(initial()))
+    layout.hook(layout.rq(0x9bc070), lambda _: 0)
+    events = layout.process(80, True)['events']
+    assert [e[3:] for e in events if e[2] == 'scale'] == [[0x7f800000, 0xff800000]] * 6
+
+
 if __name__ == '__main__':
     write = fixture_mode(__doc__)
+    texture_boundaries()
     jsonl(ROOT / 'fixtures/entity_layout_truth.jsonl', list(rows()), write)
     jsonl(ROOT / 'fixtures/entity_label_truth.jsonl', list(label_rows()), write)

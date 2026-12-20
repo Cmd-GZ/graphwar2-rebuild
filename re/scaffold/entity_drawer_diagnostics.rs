@@ -395,13 +395,19 @@ impl EntityDrawer {
         });
     }
 
-    fn diag_entity_name(&self, id: i64) -> Option<GString> {
+    fn diag_create_name_label(&mut self, id: u32) -> Option<Gd<RichTextLabel>> {
         let key = self.diag_key();
-        ENTITY_DIAG.with(|map| {
+        let name = ENTITY_DIAG.with(|map| {
             map.borrow()
                 .get(&key)
-                .and_then(|d| d.entities.get(&id).map(|e| e.name.clone()))
-        })
+                .and_then(|d| d.entities.get(&i64::from(id)).map(|e| e.name.clone()))
+        })?;
+        let mut label = load::<PackedScene>(entity_drawer::NAME_LABEL_SCENE)
+            .instantiate_as::<RichTextLabel>();
+        label.set_text(&name);
+        self.base_mut().add_child(&label);
+        self.name_labels.insert(id, label.clone());
+        Some(label)
     }
 
     fn diag_entity_look_name(&self, id: i64, kind: EntityChildNode) -> Option<String> {
@@ -466,7 +472,7 @@ impl EntityDrawer {
             self.kernel_dirty = dirty;
         }
         let key = self.diag_key();
-        let (pos_table_enabled, pos_manager, team_overview, show_names, snapshot) =
+        let (pos_table_enabled, pos_manager, show_names, snapshot) =
             ENTITY_DIAG.with(|map| {
                 let mut map = map.borrow_mut();
                 let diag = map.entry(key).or_default();
@@ -478,7 +484,6 @@ impl EntityDrawer {
                 (
                     diag.pos_table_enabled,
                     Rc::clone(&diag.pos_manager),
-                    diag.team_overview as u32,
                     diag.show_names,
                     snapshot,
                 )
@@ -494,7 +499,7 @@ impl EntityDrawer {
                 .find(|(key, _)| i64::from(*key) == id)
                 .map(|(_, pos)| BoardVec2::new(pos[0], pos[1]))
                 .unwrap_or(entity_board);
-            self.layout_entity(id, board, dead_ticks, dirty, team_overview, show_names, None);
+            self.layout_entity(id, board, dirty, dead_ticks.is_none(), show_names, None, || dead_ticks);
         }
     }
 

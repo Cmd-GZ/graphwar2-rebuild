@@ -923,7 +923,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 ## 44. 士兵/靶子不再是纯色方块：`GraphwarTextureLoader` 三张表接上真贴图
 
 - **结论**：原版按 **`skin` / `face` / `hat` 三个名字**取图，名字链：`ready` 订的三个 graphics 事件（判别值 **51/53/55**）→ 写 `HashMap<i32, String>`（`+0x30`）→ `get_entity_*_sprite` 按**实体 id** 查表取贴图（`get_entity_skin_sprite` x86 **`0x4bb6b0`** / arm64 `0x4c1068`，表项步长 `0x20`、键在 `-0x20`）。
-- 〔观测〕实机场景 `EntityDrawer::layout_live_entities` 与房间共用根节点加载器的三张外观表，详见 [验证 §97](06-verification.md#97-房间模板和贴图加载器)。本节早期 `set_entity_look()` 探针仍有自己的离线路径表。
+- 〔观测〕实机场景 `EntityDrawer::process` 与房间共用根节点加载器的三张外观表，详见 [验证 §97](06-verification.md#97-房间模板和贴图加载器)。本节早期 `set_entity_look()` 探针仍有自己的离线路径表。
 - **证据**：默认外观名 = `GraphwarPlayerConfig::new` 的字面量 `yellow` / `regular_eyes` / `soldier_helmet`（arm64 `0x39152c..0x3915a4`）；写入者 `GraphwarGraphicsManager::set_skin_graphics` x86 `0x468c70` / `set_face_graphics 0x468b60` / `set_hat_graphics 0x468a50`；`EntityDrawer::ready 0x4b4130` 订 6 个事件（第 4/5/6 个是三个 graphics 事件，`.rodata 0x1c2a95..0x1c2af6`）。
 - **档位**：观测（名字链、地址）。每实例独立表限于早期探针。
 
@@ -1785,6 +1785,8 @@ GW2_BROKER_ADDR=off .reference/godot/Godot_v4.7.2-stable_linux.x86_64 \
 ## 109. 实体贴图和位置的生命周期
 
 〔观测〕实机 `EntityDrawer::ready` 在连接 `resized` 后置位并向后端登记六个处理器，分别接收位置、生命、实体移除、皮肤、脸、帽子事件。每次只置一个刷新标志，多个事件可以合成一次布局。尺寸变化和 `GraphwarPlane::update_entities` 也能置位。
+
+〔观测〕同一实体按皮肤、脸、帽子依次查询。每次命中都先摆好或隐藏这一层，再查下一层。场景树收到下一层的 `node_added` 时能观察到前一层的状态。只在一帧结束后检查会漏掉这个差别。见[实体贴图创建与布局的顺序](06-verification.md#159-实体贴图创建与布局的顺序)。
 
 `process` 从当前位置表取键，逐个查询位置和生命。位置存在就能查外观。每一层都先看该实体的节点缓存，首次创建才向外观管理器查实体自己的名字，再查根节点的共享贴图加载器。两次都命中才有这一层。已有节点不因改名或重新收到外观消息而换图。标签使用另一条路径，刷新帧重新按所属玩家查名字和颜色。独立控件的手动换图、纯色缺图显示和排序接口仍供诊断。
 

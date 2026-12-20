@@ -517,6 +517,15 @@ fn team_mirror_is_the_bit_test_from_the_binary() {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn zero_texture_width_preserves_the_two_scale_signs() {
+    // Same size and width as the engine stub in entity_layout_oracle.texture_boundaries.
+    let view = Vec2::new(712.25, 427.75);
+    let scale = sprite_transform(view, 0, 0, -6.125, 12.25).scale;
+    assert_eq!((scale.x as f32).to_bits(), 0x7f80_0000);
+    assert_eq!((scale.y as f32).to_bits(), 0xff80_0000);
+}
+
+#[test]
 fn sprite_transform_matches_update_sprite_arithmetic() {
     // 常量先自查
     assert_eq!(PIXELS_PER_UNIT_DIVISOR, 50.0); // 槽 0x1b9fc8 = 0x42480000

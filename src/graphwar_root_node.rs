@@ -3597,14 +3597,6 @@ impl GraphwarRootNode {
         dispatch_button_pressed(state, host, cmd)
     }
 
-    /// Returns whether entity name labels are currently enabled on `PlayScreen`.
-    pub(crate) fn play_screen_show_names(&self) -> bool {
-        self.play_screen_control
-            .as_ref()
-            .map(|p| p.borrow().show_names())
-            .unwrap_or(true)
-    }
-
     /// Returns the number of direct child nodes under `GraphwarRootNode`.
     fn child_slot_count(&self) -> i64 {
         self.base().get_child_count() as i64

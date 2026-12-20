@@ -53,7 +53,9 @@ func start():
     if rows.get_child_count() != 1 or root.get_visible_rect().size != Vector2(1920, 1080):
         quit(3)
         return
-    rows.get_child(0).find_child("PlayReplayButton", true, false).emit_signal("pressed")
+'''
+
+PLAY = r'''    rows.get_child(0).find_child("PlayReplayButton", true, false).emit_signal("pressed")
     for i in 5: await process_frame
 '''
 
@@ -65,7 +67,29 @@ BUTTONS = r'''    snap("open")
         snap(k)
 '''
 
-LIFE = r'''    var plane = play.find_child("GraphwarPlane", true, false)
+WATCH = r'''    # This clip has a single soldier. Inspect each layer before the next one
+    # enters the tree. A snapshot taken after process misses this distinction.
+    var entered := []
+    var watch := func(child):
+        if not (child is Sprite2D or child is RichTextLabel): return
+        var parent = child.get_parent()
+        if not parent or not parent.is_class("EntityDrawer"): return
+        if entered.size() >= 4: return
+        var key = child.texture.resource_path.get_file().get_basename() if child is Sprite2D else "name"
+        if key == "target": return
+        var earlier := {}
+        for layer in parent.get_children():
+            if layer == child or not layer is Sprite2D: continue
+            var name = layer.texture.resource_path.get_file().get_basename()
+            if name != "target":
+                earlier[name] = [layer.visible, layer.scale != Vector2.ONE]
+        entered.append([key, earlier])
+    node_added.connect(watch)
+'''
+
+LIFE = r'''    node_added.disconnect(watch)
+    print("ROW ", JSON.stringify(["attach", entered]))
+    var plane = play.find_child("GraphwarPlane", true, false)
     var drawer = plane.find_children("*", "EntityDrawer", true, false)[0]
     for step in 2:
         if step == 1: press(play, "⏭")
@@ -142,7 +166,7 @@ def observe(work, program, name, case, fps=120):
 
 def check_life(work, original, rebuilt):
     """Change only LifeInfo in disposable copies of a stationary-target replay."""
-    (work / 'buttons.gd').write_text(OPEN + LIFE + CLOSE)
+    (work / 'buttons.gd').write_text(OPEN + WATCH + PLAY + LIFE + CLOSE)
     with gzip.open(SNAPSHOT / CASES[0], 'rb') as src:
         lines = src.readlines()
     records = [json.loads(line) for line in lines]
@@ -161,7 +185,13 @@ def check_life(work, original, rebuilt):
                     row = dict(row, event={'LifeInfo': dict(life, alive=False)})
                     line = json.dumps(row, separators=(',', ':')).encode() + b'\n'
                 out.write(line)
-        expected = []
+        # Alive layers have already been positioned and scaled. Dead layers have
+        # been hidden and retain their initial scale. Target order varies.
+        order = ('yellow', 'regular_eyes', 'soldier_helmet', 'name')
+        expected = [['attach', [
+            [key, {k: [variant != 'dead'] * 2 for k in order[:i]}]
+            for i, key in enumerate(order)
+        ]]]
         for step, shown in enumerate(target):
             layers = {key: [variant != 'dead'] * 2 for key in
                       ('yellow', 'regular_eyes', 'soldier_helmet', 'RichTextLabel')}
@@ -170,7 +200,7 @@ def check_life(work, original, rebuilt):
         for side, program in [('original', original), ('rebuilt', rebuilt)]:
             observed = capture(work, program, f'{side}-{variant}', clip)
             assert observed == expected, (variant, side, observed, expected)
-        print(f'LifeInfo {variant}: soldier, name and target visibility matched at both checkpoints')
+        print(f'LifeInfo {variant}: layer creation order and both visibility checkpoints matched')
 
 
 def main():
@@ -184,7 +214,7 @@ def main():
     with pair(args.client) as (work, original, rebuilt):
         if args.check_life:
             check_life(work, original, rebuilt)
-        (work / 'buttons.gd').write_text(OPEN + BUTTONS + CLOSE)
+        (work / 'buttons.gd').write_text(OPEN + PLAY + BUTTONS + CLOSE)
         for case in CASES:
             a = observe(work, original, 'original', case)
             b = observe(work, rebuilt, 'rebuilt', case)

@@ -932,57 +932,6 @@ mod node_class {
             Some(backend)
         }
 
-        /// Synchronizes all live entities from the client's `GraphwarPlanePosManager`, clears the dirty flag,
-        /// and frees cached sprites and labels whose entity IDs are no longer in the position table.
-        fn layout_live_entities(
-            &mut self,
-            client: &GraphwarGameClient,
-            loader: &GodotTextureLoader,
-            show_names: bool,
-        ) {
-            use crate::graphwar_tick_handler::GraphwarTickHandler;
-
-            let positions = client.get_module::<GraphwarPlanePosManager>();
-            let life = client.get_module::<LifeState>();
-            let tick = client
-                .get_module::<GraphwarTickHandler>()
-                .borrow()
-                .current_tick();
-            let team_overview =
-                crate::graphwar_draw_util::GraphwarDrawUtil::get_team_overview(Some(client))
-                    .packed();
-            #[cfg(not(feature = "player-build"))]
-            self.diag_sync_live_state(i64::from(team_overview), show_names);
-            let positions = positions.borrow();
-            let life = life.borrow();
-            for id in positions.get_all_positions() {
-                let Some(pos) = positions.get_position(id) else {
-                    continue;
-                };
-                let dead_ticks = (life.get_alive(id) == Some(false)).then(|| {
-                    life.get_death_tick(id)
-                        .map(|start| tick.saturating_sub(start))
-                        .unwrap_or(entity_drawer::DEATH_FADE_TICKS)
-                });
-                self.layout_entity(
-                    i64::from(id),
-                    BoardVec2::new(pos.pos_x, pos.pos_y),
-                    dead_ticks,
-                    self.kernel_dirty,
-                    team_overview,
-                    show_names,
-                    Some((client, loader)),
-                );
-            }
-            self.kernel_dirty = false;
-            let positions = client.get_module::<GraphwarPlanePosManager>();
-            let positions = positions.borrow();
-            for table in &mut self.sprites {
-                Self::remove_sprites_from_hashmap(table, &positions);
-            }
-            Self::remove_labels_from_hashmap(&mut self.name_labels, &positions);
-        }
-
         fn remove_sprites_from_hashmap(
             sprites: &mut HashMap<u32, Gd<Sprite2D>>,
             positions: &GraphwarPlanePosManager,
@@ -1074,13 +1023,23 @@ mod node_class {
                 .collect()
         }
 
-        /// Positions, scales, makes visible, and sets horizontal flip on an entity `Sprite2D`.
-        fn update_sprite(&self, sprite: &mut Gd<Sprite2D>, board: BoardVec2, team_overview: u32) {
+        fn layout_team_overview(&self, client: Option<&GraphwarGameClient>) -> u32 {
+            #[cfg(not(feature = "player-build"))]
+            if client.is_none() {
+                return self.diag_read_team_overview() as u32;
+            }
+            crate::graphwar_draw_util::GraphwarDrawUtil::get_team_overview(client).packed()
+        }
+
+        fn update_sprite(
+            &self,
+            sprite: &mut Gd<Sprite2D>,
+            board: BoardVec2,
+            client: Option<&GraphwarGameClient>,
+        ) {
             let size = self.base().get_size();
-            let tex_width = sprite
-                .get_texture()
-                .map(|t| t.get_width().max(1) as u32)
-                .unwrap_or(1);
+            let team_overview = self.layout_team_overview(client);
+            let tex_width = sprite.get_texture().unwrap().get_width() as u32;
             let transform = entity_drawer::sprite_transform(
                 BoardVec2::new(size.x as f64, size.y as f64),
                 team_overview,
@@ -1106,9 +1065,10 @@ mod node_class {
             label: &mut Gd<RichTextLabel>,
             board: BoardVec2,
             alpha: f64,
-            team_overview: u32,
+            client: Option<&GraphwarGameClient>,
         ) {
             let size = self.base().get_size();
+            let team_overview = self.layout_team_overview(client);
             let min_size = label.get_minimum_size();
             let layout = entity_drawer::name_label_layout(
                 BoardVec2::new(size.x as f64, size.y as f64),
@@ -1150,48 +1110,49 @@ mod node_class {
             &mut self,
             id: i64,
             board: BoardVec2,
-            dead_ticks: Option<u32>,
             dirty: bool,
-            team_overview: u32,
+            alive: bool,
             show_names: bool,
             live: Option<(&GraphwarGameClient, &GodotTextureLoader)>,
+            death_age: impl FnOnce() -> Option<u32>,
         ) {
-            if dirty {
-                // Dead entities hide their sprite layers while keeping cached nodes until removed from the position table.
-                let sprites = [
-                    self.get_entity_skin_sprite(id, live),
-                    self.get_entity_face_sprite(id, live),
-                    self.get_entity_hat_sprite(id, live),
-                ];
-                for mut sprite in sprites.into_iter().flatten() {
-                    if dead_ticks.is_some() {
-                        sprite.set_visible(false);
-                    } else {
-                        self.update_sprite(&mut sprite, board, team_overview);
-                    }
-                }
-            }
-            if !dirty && dead_ticks.is_none() {
+            if alive && !dirty {
                 return;
             }
-            let Some(mut label) = self.get_entity_name_label(id, live.map(|(client, _)| client))
-            else {
+            let client = live.map(|(client, _)| client);
+            if dirty {
+                // Each layer is ready before the next one enters the tree.
+                let apply = |drawer: &Self, mut sprite: Gd<Sprite2D>| {
+                    if alive {
+                        drawer.update_sprite(&mut sprite, board, client);
+                    } else {
+                        sprite.set_visible(false);
+                    }
+                };
+                if let Some(skin) = self.get_entity_skin_sprite(id, live) {
+                    apply(self, skin);
+                }
+                if let Some(face) = self.get_entity_face_sprite(id, live) {
+                    apply(self, face);
+                }
+                if let Some(hat) = self.get_entity_hat_sprite(id, live) {
+                    apply(self, hat);
+                }
+            }
+            let Some(mut label) = self.get_entity_name_label(id, client) else {
                 return;
             };
-            match dead_ticks {
-                Some(t) if t < entity_drawer::DEATH_FADE_TICKS => {
-                    self.update_name_label(
-                        &mut label,
-                        board,
-                        entity_drawer::death_alpha(t),
-                        team_overview,
-                    );
-                }
-                None if show_names => {
-                    self.update_name_label(&mut label, board, 1.0, team_overview)
-                }
-                _ if label.is_visible() => label.set_visible(false),
-                _ => {}
+            let alpha = if alive {
+                show_names.then_some(1.0)
+            } else {
+                death_age()
+                    .filter(|&age| age < entity_drawer::DEATH_FADE_TICKS)
+                    .map(entity_drawer::death_alpha)
+            };
+            if let Some(alpha) = alpha {
+                self.update_name_label(&mut label, board, alpha, client);
+            } else if label.is_visible() {
+                label.set_visible(false);
             }
         }
 
@@ -1248,59 +1209,35 @@ mod node_class {
                 self.name_labels.remove(&key)?.queue_free();
             }
 
-            let content = if let Some(client) = live_client {
-                use crate::graphwar_color_manager::GraphwarColorManager;
-                use crate::graphwar_name_manager::GraphwarNameManager;
-                let modules = client.modules.borrow();
-                let soldiers =
-                    modules.get_module::<crate::graphwar_soldier_manager::SoldierTable>()?;
-                let names = modules.get_module::<GraphwarNameManager>()?;
-                let colors = modules.get_module::<GraphwarColorManager>()?;
-                let data = entity_drawer::NameLabelContent::for_soldier(
-                    key,
-                    self.base().get_size().x,
-                    &soldiers.borrow(),
-                    &names.borrow(),
-                    &colors.borrow(),
-                )?;
-                Some(data)
-            } else {
-                None
+            let Some(client) = live_client else {
+                #[cfg(not(feature = "player-build"))]
+                return self.diag_create_name_label(key);
+                #[cfg(feature = "player-build")]
+                return None;
             };
-            #[cfg(feature = "player-build")]
-            let content = content?;
-            #[cfg(not(feature = "player-build"))]
-            let standalone_name = if content.is_none() {
-                Some(self.diag_entity_name(id)?)
-            } else {
-                None
-            };
+            let soldiers = client.get_module::<crate::graphwar_soldier_manager::SoldierTable>();
+            let soldiers = soldiers.borrow();
+            let names = client.get_module::<crate::graphwar_name_manager::GraphwarNameManager>();
+            let names = names.borrow();
+            let colors = client.get_module::<crate::graphwar_color_manager::GraphwarColorManager>();
+            let colors = colors.borrow();
+            let content = entity_drawer::NameLabelContent::for_soldier(
+                key,
+                self.base().get_size().x,
+                &soldiers,
+                &names,
+                &colors,
+            )?;
             let mut label = load::<PackedScene>(entity_drawer::NAME_LABEL_SCENE)
                 .instantiate_as::<RichTextLabel>();
-            #[cfg(feature = "player-build")]
-            {
-                label.push_color(color_of(content.color));
-                label.push_font_size(content.font_size);
-                label.push_outline_size(content.outline_size);
-                label.push_outline_color(color_of(content.outline_color));
-                label.append_text(&GString::from(content.text.as_str()));
-                label.pop();
-                label.pop();
-                label.pop();
-            }
-            #[cfg(not(feature = "player-build"))]
-            if let Some(content) = content {
-                label.push_color(color_of(content.color));
-                label.push_font_size(content.font_size);
-                label.push_outline_size(content.outline_size);
-                label.push_outline_color(color_of(content.outline_color));
-                label.append_text(&GString::from(content.text.as_str()));
-                label.pop();
-                label.pop();
-                label.pop();
-            } else if let Some(name) = standalone_name {
-                label.set_text(&name);
-            }
+            label.push_color(color_of(content.color));
+            label.push_font_size(content.font_size);
+            label.push_outline_size(content.outline_size);
+            label.push_outline_color(color_of(content.outline_color));
+            label.append_text(&GString::from(content.text.as_str()));
+            label.pop();
+            label.pop();
+            label.pop();
             self.base_mut().add_child(&label);
             self.name_labels.insert(key, label.clone());
             Some(label)
@@ -1317,10 +1254,12 @@ mod node_class {
             if let Some(sprite) = self.sprites[index].get(&key) {
                 return Some(sprite.clone());
             }
+            let graphics_handle;
+            let graphics;
             let texture = if let Some((client, loader)) = live {
-                let graphics = client
-                    .get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
-                let graphics = graphics.borrow();
+                graphics_handle =
+                    client.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
+                graphics = graphics_handle.borrow();
                 match kind {
                     EntityChildNode::SkinSprite => {
                         loader.get_skin_texture(graphics.get_skin_graphics(key)?)
@@ -1497,19 +1436,52 @@ mod node_class {
             #[cfg(not(feature = "player-build"))]
             self.diag_inc_process_calls();
             if let Some(root) = self.scene_root() {
-                let (backend, loader, show_names) = {
-                    let r = root.bind();
+                use crate::graphwar_tick_handler::GraphwarTickHandler;
+
+                let (backend, loader, play) = {
+                    let root = root.bind();
                     (
-                        r.get_graphwar_backend(),
-                        r.get_texture_loader(),
-                        r.play_screen_show_names(),
+                        root.get_graphwar_backend(),
+                        root.get_texture_loader(),
+                        root.play_screen_control(),
                     )
                 };
                 let backend = backend.borrow();
+                let loader = loader.borrow();
+                let play = play.as_ref().map(|screen| screen.borrow());
+                let show_names = play.as_ref().is_none_or(|screen| screen.show_names());
                 let Some(client) = backend.client.as_ref() else {
                     return;
                 };
-                self.layout_live_entities(client, &loader.borrow(), show_names);
+                let positions = client.get_module::<GraphwarPlanePosManager>();
+                let positions = positions.borrow();
+                let life = client.get_module::<LifeState>();
+                let life = life.borrow();
+                let tick = client.get_module::<GraphwarTickHandler>().borrow().current_tick();
+                #[cfg(not(feature = "player-build"))]
+                self.diag_sync_live_state(i64::from(self.layout_team_overview(Some(client))), show_names);
+
+                for id in positions.get_all_positions() {
+                    let Some(pos) = positions.get_position(id) else {
+                        continue;
+                    };
+                    self.layout_entity(
+                        i64::from(id),
+                        BoardVec2::new(pos.pos_x, pos.pos_y),
+                        self.kernel_dirty,
+                        life.get_alive(id) != Some(false),
+                        show_names,
+                        Some((client, &loader)),
+                        || life.get_death_tick(id).map(|start| tick.saturating_sub(start)),
+                    );
+                }
+                self.kernel_dirty = false;
+                let positions = client.get_module::<GraphwarPlanePosManager>();
+                let positions = positions.borrow();
+                for table in &mut self.sprites {
+                    Self::remove_sprites_from_hashmap(table, &positions);
+                }
+                Self::remove_labels_from_hashmap(&mut self.name_labels, &positions);
             } else {
                 #[cfg(not(feature = "player-build"))]
                 {
