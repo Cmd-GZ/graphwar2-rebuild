@@ -17,7 +17,7 @@ from remote_output_scene import COMMON
 
 STATES = ("Connecting", "Setup", "WaitingForFunctions", "CalculatingResults",
           "SynchronizingResults", "ExecutingResults", "EndingGame", "Disconnected")
-SCENE = COMMON + r'''
+REPLAY_READY = COMMON + r'''
 func snapshot():
     var result := {}
     for key in ["ReplayLobby", "PlayScreen", "GameSetup", "ConnectingPopUp", "DisconnectedPopUp", "EndGamePopUp", "MainMenu"]:
@@ -51,6 +51,9 @@ func run():
     while not FileAccess.file_exists(go):
         await process_frame
     var button = box.get_child(0).find_child("PlayReplayButton", true, false)
+'''
+
+SCENE = REPLAY_READY + r'''
     var before = snapshot()
     for key in before:
         if key == "master_mute":

@@ -134,7 +134,8 @@ impl EffectDrawer {
         })
     }
 
-    fn diag_append_standalone_primitives(&self, now: u32, primitives: &mut Vec<Primitive>) {
+    fn diag_emit_standalone(&self, now: u32, emit: impl FnMut(Primitive)) {
+        let mut primitives = Vec::new();
         let key = self.diag_key();
         EFFECT_DIAG.with(|map| {
             let map = map.borrow();
@@ -154,6 +155,7 @@ impl EffectDrawer {
                 }
             }
         });
+        primitives.into_iter().for_each(emit);
     }
 
     fn diag_add_draw_totals(&self, transform: i64, circle: i64, polygon: i64, line: i64) {

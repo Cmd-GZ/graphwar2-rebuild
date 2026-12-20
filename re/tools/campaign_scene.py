@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from godot_pair import ROOT, REPO_ROOT, isolated_home, pair
+from godot_pair import AUDIO_CLEANUP, ROOT, REPO_ROOT, isolated_home, pair
 
 SCRIPT = r'''extends SceneTree
 const SAVE := "user://campaign.save"
@@ -101,7 +101,7 @@ func run():
         await leave_first()
         finish_return()
         await restart(field, "18", true)
-        finish()
+        await finish_audio(node, active_generators(node))
         return
     var slope = target_slope()
     var miss := "-20*x" if slope >= 0.0 else "20*x"
@@ -136,14 +136,7 @@ func run():
     finish_return()
     if opts[0] == null and opts[1] == "level_0":
         await restart(field, submitted, false)
-    finish()
-
-func finish():
-    node.queue_free()
-    for i in 5:
-        await process_frame
-    print("DONE")
-    quit()
+    await finish_audio(node, active_generators(node))
 
 func target_slope():
     var board = play.find_child("GraphwarPlane", true, false)
@@ -218,7 +211,7 @@ func restart(field, original_text, exercise_keys):
         print("NEXT ", JSON.stringify([entered in ["18+1-20*x", "18+1+20*x"], popup.visible,
             field.text == entered, field.editable, field.is_editing(), field.has_focus()]))
     await leave_first()
-'''
+''' + AUDIO_CLEANUP
 
 
 def run(work, program, label, case):

@@ -100,6 +100,7 @@ FORBIDDEN_ISOLATED_RESEARCH = frozenset({
     "re/scaffold/server_broker_request_connection.rs",
     "re/scaffold/server_broker_room_provider_handler.rs",
     "re/scaffold/server_broker_room_request_handler.rs",
+    "re/scaffold/effect_drawer_model.rs",
     "re/scaffold/server_clock.rs",
     "re/scaffold/server_scope.rs",
     "re/scaffold/shot_settle.rs",

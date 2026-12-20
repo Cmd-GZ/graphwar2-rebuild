@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from godot_pair import ROOT, REPO_ROOT, isolated_home, pair
+from godot_pair import AUDIO_CLEANUP, ROOT, REPO_ROOT, isolated_home, pair
 
 SNAPSHOT = REPO_ROOT / '.reference/replays/gw2-replays-snapshot/replays'
 CASES = ('1782640359', '1782640520', '1782640836')
@@ -17,13 +17,6 @@ var play
 
 func _initialize():
     start.call_deferred()
-
-func active_generators():
-    var ids := []
-    for player in scene.find_children("*", "AudioStreamPlayer", true, false):
-        if player.playing and player.stream is AudioStreamGenerator:
-            ids.append(player.get_stream_playback().get_instance_id())
-    return ids
 
 func press(where, key):
     for b in where.find_children("*", "GraphwarButton", true, false):
@@ -155,40 +148,13 @@ LIFE = r'''    node_added.disconnect(watch)
 '''
 
 CLOSE = r'''    # A live shot may still have a generator in the audio mixer.
-    var playing = active_generators()
+    var playing = active_generators(scene)
     press(play, "ask_exit_play")
     for i in 5: await process_frame
     press(scene, "exit_play")
     for i in 5: await process_frame
-    # All UI observations are complete. At high FPS the last pop can still be
-    # referenced by AudioStreamPlaybackMP3 after the scene has left the tree.
-    var sounds: Array[String] = []
-    for path in ["res://sounds/", "res://assets/sounds/"]:
-        for name in ["pop", "unpop", "squash", "spark", "explosion"]:
-            var file_name = path + name + ".mp3"
-            if ResourceLoader.has_cached(file_name):
-                sounds.append(file_name)
-    if sounds.size() != 5:
-        push_error("Expected the five in-game effect streams, got " + str(sounds))
-        quit(4)
-        return
-    scene.queue_free()
-    var deadline := Time.get_ticks_msec() + 1500
-    while not sounds.is_empty() or not playing.is_empty():
-        await process_frame
-        for i in range(sounds.size() - 1, -1, -1):
-            if not ResourceLoader.has_cached(sounds[i]):
-                sounds.remove_at(i)
-        for i in range(playing.size() - 1, -1, -1):
-            if not is_instance_id_valid(playing[i]):
-                playing.remove_at(i)
-        if (not sounds.is_empty() or not playing.is_empty()) and Time.get_ticks_msec() >= deadline:
-            push_error("Live audio after teardown: " + str([sounds, playing.size()]))
-            quit(5)
-            return
-    print("DONE")
-    quit()
-'''
+    await finish_audio(scene, playing)
+''' + AUDIO_CLEANUP
 
 
 def capture(work, program, name, source, fps=120):

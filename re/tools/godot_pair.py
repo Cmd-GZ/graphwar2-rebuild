@@ -40,3 +40,44 @@ def pair(client=REPO_ROOT / 'client'):
             local = Path(shutil.copy(GAME / filename, work / filename))
             assert sha256(local.read_bytes()).hexdigest() == digest, filename
         yield work, [engine, '--main-pack', work / 'Graphwar.pck'], [GODOT, '--path', client.resolve()]
+
+
+# The UI checks end before the last audio frame has necessarily mixed.
+AUDIO_CLEANUP = r'''
+func active_generators(container):
+    var ids := []
+    for player in container.find_children("*", "AudioStreamPlayer", true, false):
+        if player.playing and player.stream is AudioStreamGenerator:
+            ids.append(player.get_stream_playback().get_instance_id())
+    return ids
+
+func finish_audio(container, playing):
+    # All UI observations are complete. At high FPS the last pop can still be
+    # referenced by AudioStreamPlaybackMP3 after the scene has left the tree.
+    var sounds: Array[String] = []
+    for path in ["res://sounds/", "res://assets/sounds/"]:
+        for name in ["pop", "unpop", "squash", "spark", "explosion"]:
+            var file_name = path + name + ".mp3"
+            if ResourceLoader.has_cached(file_name):
+                sounds.append(file_name)
+    if sounds.size() != 5:
+        push_error("Expected the five in-game effect streams, got " + str(sounds))
+        quit(4)
+        return
+    container.queue_free()
+    var deadline := Time.get_ticks_msec() + 1500
+    while not sounds.is_empty() or not playing.is_empty():
+        await process_frame
+        for i in range(sounds.size() - 1, -1, -1):
+            if not ResourceLoader.has_cached(sounds[i]):
+                sounds.remove_at(i)
+        for i in range(playing.size() - 1, -1, -1):
+            if not is_instance_id_valid(playing[i]):
+                playing.remove_at(i)
+        if (not sounds.is_empty() or not playing.is_empty()) and Time.get_ticks_msec() >= deadline:
+            push_error("Live audio after teardown: " + str([sounds, playing.size()]))
+            quit(5)
+            return
+    print("DONE")
+    quit()
+'''

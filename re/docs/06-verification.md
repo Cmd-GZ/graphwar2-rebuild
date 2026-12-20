@@ -5143,3 +5143,46 @@ P=.reference/venv/bin/python
 cargo test --offline --test server_worker_truth --test server_loop_truth --test server_lifetime_truth
 python3 re/tools/check_player_build_isolation.py --check
 ```
+
+## 176. 粒子绘制的调用顺序与三角剖分
+
+〔观测〕Linux 2.0.60 的 `EffectDrawer::draw` 从 `0x4e1520` 开始。`0x4e1695` 取得后端，缺客户端时在读尺寸前返回。连接时依次经过 `0x4e16fe`（尺寸）、`0x4e1721`（队伍视角）、`0x4e17c0`（设置变换）和 `0x4e17f7`（查当前时钟）。圆、三角形、线各取 `0x4e1a23/0x4e1d8f/0x4e2104`，时钟和后端的共享借用分别在 `0x4e2351/0x4e237f` 释放。空表、断开及七种相位参数见 §35。
+
+〔观测〕[场景对照](../tools/effect_scene.py)在隔离用户目录中用一个爆炸事件进入播放画面。只在绘制期间替换七个粒子的位置和相位，隐藏其余粒子及后续帧中的整组，返回前恢复。跟踪一次读尺寸、取视角、设变换和查钟，五个三角形、一个圆、一条线及返回，共 12 处。共享借用计数直接读 `Rc<RefCell<_>>` 内存。
+
+| 库 | 变换与查钟 | 提交七个图元时的后端、时钟借用 | 返回 |
+|---|---|---|---|
+| Linux 原版 | 先变换 | 1、1 | 0、0 |
+| `8f4172ce` 开发版 | 先查钟，整帧收集后才变换 | 0、0 | 0、0 |
+| 本次开发版和启用 `player-build` 的带符号调试库 | 先变换 | 1、1 | 0、0 |
+
+〔逐位〕同一 Godot 4.7.2 Linux 引擎下，五次 `canvas_item_add_polygon` 的 30 个坐标位型逐项相同。第 2、3 个三角形的输入分别重现旧开发版第一关实际命中后捕获的两组 `f32` 坐标。脚本从这些坐标构造一个可行的 `f64` 中心和偏移，未还原该局随机流。
+
+〔观测〕两库都仅在这两组进入 Godot `0x3ba2c28` 的错误分支。引擎调用链 `0x3ba2880 → 0x4ca3650 → 0x4423450`，在 `0x442349c..0x44234b9` 用单精度累加各边的叉积。直接向 `Geometry2D.triangulate_polygon` 传入同一位型，再试每个顶点减去尖端坐标。表中面积用引擎运算顺序复算，索引数来自引擎。
+
+| 输入 | 原坐标有向面积 | 平移后有向面积 | 索引数 |
+|---|---:|---:|---|
+| 第 2 个 | −1.52587890625e−5 | +5.661509931087494e−6 | 0 → 3 |
+| 第 3 个 | 0 | +6.339512765407562e−6 | 0 → 3 |
+
+〔推断〕近共线三角形在远离原点时，单精度消去误差会影响绕向判断。平移仅用于实验，运行时保持原版坐标。〔未知〕其余多边形诊断是否同源、各渲染器实际像素和自然发生率。
+
+〔观测〕另做退出检查。第一关重开后仅等 0 到 6 帧即释放场景，收尾帧率上限调至 240。固定等 0、1 或 5 帧的六组试验中，两端的详细日志都出现过 `AudioStreamMP3` 与 `AudioStreamPlaybackMP3`，对应 `pop.mp3` 或 `unpop.mp3`。原先偶发的退出提示没有对象名，不能回填。回放、战役和本探针共用 §125.1 的检查，退出前须看到五个流离开缓存及已捕获的生成器播放实例释放，超过 1.5 秒仍失败。此项只改测试的退出条件。
+
+`effect_scene.py` 需要带符号的本机构建，指令地址按脚本固定的 Linux 引擎和原版散列校验。`--baseline --client <旧项目目录>` 可核对保留的旧调试库。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/effect_draw_oracle.py --check
+"$P" re/tools/effect_drawer_oracle.py --check
+cargo test --offline --test effect_draw_truth
+unshare --user --map-root-user --net bash -ec '
+  ip link set lo up
+  P=.reference/venv/bin/python
+  "$P" re/tools/effect_scene.py --check
+  for c in client .gw2-build/client; do
+    "$P" re/tools/replay_scene.py --check --check-life --check-lines --client "$c"
+    "$P" re/tools/campaign_scene.py --check --client "$c"
+  done
+'
+```

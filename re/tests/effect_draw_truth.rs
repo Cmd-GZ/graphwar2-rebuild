@@ -130,7 +130,10 @@ fn empty_and_disconnected_frames_use_current_client_even_before_cache_refresh() 
         .borrow_mut()
         .add_to_team(94, GraphwarTeam::Team2);
     drop(modules);
-    let (tick, calls) = rt.draw_frame(Some(&new), size).unwrap();
+    let mut calls = Vec::new();
+    let tick = rt
+        .draw_frame(Some(&new), || size, |p| calls.push(p))
+        .unwrap();
     let row: Sample = include_str!("../fixtures/effect_draw_truth.jsonl")
         .lines()
         .map(|s| serde_json::from_str::<Sample>(s).unwrap())
@@ -140,5 +143,55 @@ fn empty_and_disconnected_frames_use_current_client_even_before_cache_refresh() 
     assert_eq!(calls.len(), 1);
     assert_eq!(args(calls[0].clone()), row.calls[0]);
     assert_eq!(rt.now(), initial);
-    assert!(rt.draw_frame(None, size).is_none());
+    assert!(rt
+        .draw_frame(None, || unreachable!(), |_| unreachable!())
+        .is_none());
+}
+
+#[test]
+fn transform_precedes_clock_borrow_and_particles_hold_it_until_return() {
+    use gw2_rebuild::effect_drawer::runtime::EffectRuntime;
+    use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
+    use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
+
+    let mut rt = EffectRuntime::default();
+    let client = GraphwarGameClient::new(None, None);
+    let clock = client.get_module::<GraphwarTickHandler>();
+    clock.borrow_mut().set_tick(5);
+    rt.groups.insert(
+        42,
+        EffectData {
+            center: Vec2D::ZERO,
+            source_start_tick: 0,
+            raw_group_2c: 10,
+            raw_group_30: 15,
+            particles: [Phase::Polygon, Phase::CircleSmall, Phase::LineA]
+                .map(|phase| Particle {
+                    pos: Vec2D::new(2.0, 3.0),
+                    vel: Vec2D::new(0.5, -0.25),
+                    start_tick: 0,
+                    duration_ticks: 20,
+                    phase,
+                })
+                .to_vec(),
+        },
+    );
+    let mut actual = vec![];
+    let tick = rt.draw_frame(
+        Some(&client),
+        || (720., 360.),
+        |p| {
+            if let Primitive::SetTransform(_) = p {
+                assert!(actual.is_empty());
+                clock.borrow_mut().set_tick(6);
+            } else {
+                assert!(clock.try_borrow_mut().is_err());
+                actual.push(p);
+            }
+        },
+    );
+    assert!(clock.try_borrow_mut().is_ok());
+    assert_eq!(tick, Some(6));
+    assert_eq!(actual.len(), 3);
+    assert_eq!(actual, rt.groups[&42].primitives(6));
 }
