@@ -250,7 +250,7 @@ impl CommandBusHost for RecordingCommandHost {
     fn on_is_leader_local(&self) -> bool {
         self.is_leader_local
     }
-    fn on_start_server(&mut self) {
+    fn on_start_server(&mut self, _: Option<&str>) {
         self.events.push("start_server".to_owned());
     }
     fn on_stop_server(&mut self) {

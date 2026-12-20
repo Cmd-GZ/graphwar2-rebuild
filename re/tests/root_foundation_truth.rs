@@ -458,7 +458,7 @@ impl CommandBusHost for BusRecorder {
     fn on_is_leader_local(&self) -> bool {
         self.leader
     }
-    fn on_start_server(&mut self) {
+    fn on_start_server(&mut self, _: Option<&str>) {
         self.ops.push("start_server".into());
     }
     fn on_stop_server(&mut self) {
@@ -559,18 +559,16 @@ impl CommandBusHost for BusRecorder {
     fn on_play_screen_queue_redraw(&mut self) {
         self.ops.push("play_redraw".into());
     }
-    fn on_request_permissions(&mut self) -> bool {
+    fn on_request_permissions(&mut self, _: &RootControlState) -> bool {
         self.ops.push("req_perms".into());
         self.perms_granted
     }
-    fn on_video_end_tick(&self, _summary: bool) -> Option<u32> {
-        Some(180)
+    fn with_video_target(&mut self, _: bool, apply: impl FnOnce(&mut Self, Option<u32>)) {
+        apply(self, Some(180));
     }
-    fn on_start_video_clip(&mut self) {
-        self.ops.push("start_clip".into());
-    }
-    fn on_start_video_summary(&mut self) {
-        self.ops.push("start_summary".into());
+    fn on_start_video(&mut self, summary: bool, _: &mut RootControlState) -> bool {
+        self.ops.push(if summary { "start_summary" } else { "start_clip" }.into());
+        true
     }
     fn on_drop_video_writer(&mut self) {
         self.ops.push("drop_video".into());
@@ -874,10 +872,11 @@ fn gdext_foundation_api_signatures_compile_cleanly() {
     // GraphwarRootNode 暴露 texture_loader 与 process_button_pressed
     let _r1: fn(&GraphwarRootNode) -> std::rc::Rc<std::cell::RefCell<GodotTextureLoader>> =
         GraphwarRootNode::texture_loader;
+    let _r2: fn(&mut GraphwarRootNode, &str) = GraphwarRootNode::process_button_pressed;
     let mut st = RootControlState::new();
     let mut rec = BusRecorder::default();
     assert_eq!(
-        GraphwarRootNode::process_button_pressed(&mut st, &mut rec, "campaign"),
+        process_button_pressed(&mut st, &mut rec, "campaign"),
         ButtonCommand::Campaign
     );
 }

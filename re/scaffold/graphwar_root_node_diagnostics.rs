@@ -39,6 +39,41 @@ impl GraphwarRootNode {
         }
     }
 
+    fn discard_video(&mut self) {
+        #[cfg(feature = "video-codecs")]
+        {
+            self.video_writer = None;
+        }
+        self.video_end_tick = 0;
+        if self.is_saving_summary {
+            self.capture_countdown = None;
+            self.is_saving_summary = false;
+        }
+    }
+
+    fn diag_action(&self, make: impl FnOnce() -> AppBridgeAction) {
+        self.with_diag_mut(|d| {
+            if let Some(actions) = &mut d.command_actions {
+                actions.push(make());
+            }
+        });
+    }
+
+    fn dispatch_command_collecting_actions(&mut self, cmd: &str) -> VarArray {
+        self.ensure_scene_graph();
+        let mut out = VarArray::new();
+        if cmd.is_empty() {
+            return out;
+        }
+        self.with_diag_mut(|d| d.command_actions = Some(Vec::new()));
+        self.process_button_pressed(cmd);
+        let actions = self.with_diag_mut(|d| d.command_actions.take().unwrap());
+        for action in actions {
+            out.push(&action.to_variant_dict());
+        }
+        out
+    }
+
     fn stop_live_session(&mut self) {
         self.discard_video();
         self.on_stop_client();
@@ -87,6 +122,7 @@ impl GraphwarRootNode {
 }
 
 struct RootNodeDiagnostics {
+    command_actions: Option<Vec<AppBridgeAction>>,
     broker_disabled: bool,
     screen_order: Vec<String>,
     last_selected_replay_path: String,
@@ -117,6 +153,7 @@ struct RootNodeDiagnostics {
 impl Default for RootNodeDiagnostics {
     fn default() -> Self {
         Self {
+            command_actions: None,
             broker_disabled: false,
             screen_order: Vec::new(),
             last_selected_replay_path: String::new(),
@@ -729,7 +766,7 @@ impl GraphwarRootNode {
             }
             _ => {}
         }
-        self.dispatch_command_collecting_actions(&text, false)
+        self.dispatch_command_collecting_actions(&text)
     }
 
     #[func]
@@ -2468,7 +2505,7 @@ impl GraphwarRootNode {
         self.stop_live_session();
         self.app_mode = AppMode::Campaign;
         self.selected_level = Some(format!("level_{clamped}"));
-        self.dispatch_command_collecting_actions("start_level", false);
+        self.dispatch_command_collecting_actions("start_level");
         self.backend.borrow().has_client()
     }
 
@@ -2480,7 +2517,7 @@ impl GraphwarRootNode {
         self.stop_live_session();
         self.app_mode = AppMode::Multiplayer;
         self.selected_level = None;
-        self.dispatch_command_collecting_actions("create_game", false);
+        self.dispatch_command_collecting_actions("create_game");
         self.backend.borrow().local_server_port().map_or(-1, i64::from)
     }
 
@@ -2557,12 +2594,10 @@ impl GraphwarRootNode {
 
     #[func]
     fn live_replay_prev_checkpoint(&mut self) -> i64 {
-        self.apply_runtime_ops(vec![
-            RootRuntimeOp::PlaneClearState,
-            RootRuntimeOp::PlayScreenClearState,
-            RootRuntimeOp::ReplayPrevCheckpoint,
-            RootRuntimeOp::PlaneQueueRedraw,
-        ]);
+        super::CommandBusHost::on_plane_clear_state(self);
+        super::CommandBusHost::on_play_screen_clear_state(self);
+        super::CommandBusHost::on_replay_prev_checkpoint(self);
+        super::CommandBusHost::on_plane_queue_redraw(self);
         self.live_backend_current_tick()
             .map(i64::from)
             .unwrap_or(-1)
@@ -2811,5 +2846,134 @@ impl GraphwarRootNode {
             }
         }
         self.process_frame_controls();
+    }
+}
+
+use crate::graphwar_root_node::ButtonCommand;
+
+/// Bridge action record returned from diagnostic command dispatch calls.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum AppBridgeAction {
+    ShowScreen(&'static str),
+    ShowPopUp(&'static str),
+    SelectLevel(String),
+    StartLevel(String),
+    ConnectRemote(String),
+    StopMatch,
+    StartLanAndBroker,
+    StopLanAndBroker,
+    AddBot(u32),
+    ToggleMute(bool),
+    ToggleNames(bool),
+    ToggleViewFunctions(bool),
+    ReplayUpdate,
+    SyncSetupState,
+    BackendButton(String),
+}
+
+impl AppBridgeAction {
+    fn to_variant_dict(&self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        match self {
+            Self::ShowScreen(screen) => {
+                d.set("op", &GString::from("show_screen"));
+                d.set("screen", &GString::from(*screen));
+            }
+            Self::ShowPopUp(popup) => {
+                d.set("op", &GString::from("show_pop_up"));
+                d.set("popup", &GString::from(*popup));
+            }
+            Self::SelectLevel(key) => {
+                d.set("op", &GString::from("select_level"));
+                d.set("key", &GString::from(key.as_str()));
+            }
+            Self::StartLevel(key) => {
+                d.set("op", &GString::from("start_level"));
+                d.set("key", &GString::from(key.as_str()));
+            }
+            Self::ConnectRemote(addr) => {
+                d.set("op", &GString::from("connect_remote"));
+                d.set("addr", &GString::from(addr.as_str()));
+            }
+            Self::StopMatch => {
+                d.set("op", &GString::from("stop_match"));
+            }
+            Self::StartLanAndBroker => {
+                d.set("op", &GString::from("start_lan_and_broker"));
+            }
+            Self::StopLanAndBroker => {
+                d.set("op", &GString::from("stop_lan_and_broker"));
+            }
+            Self::AddBot(strength) => {
+                d.set("op", &GString::from("add_bot"));
+                d.set("strength", *strength as i64);
+            }
+            Self::ToggleMute(muted) => {
+                d.set("op", &GString::from("toggle_mute"));
+                d.set("muted", *muted);
+            }
+            Self::ToggleNames(show_names) => {
+                d.set("op", &GString::from("toggle_names"));
+                d.set("show_names", *show_names);
+            }
+            Self::ToggleViewFunctions(view_functions) => {
+                d.set("op", &GString::from("toggle_view_functions"));
+                d.set("view_functions", *view_functions);
+            }
+            Self::ReplayUpdate => {
+                d.set("op", &GString::from("replay_update"));
+            }
+            Self::SyncSetupState => {
+                d.set("op", &GString::from("sync_setup_state"));
+            }
+            Self::BackendButton(cmd) => {
+                d.set("op", &GString::from("backend_button"));
+                d.set("cmd", &GString::from(cmd.as_str()));
+            }
+        }
+        d
+    }
+}
+
+/// Short diagnostic tag name for [`ButtonCommand`].
+fn button_command_tag(cmd: ButtonCommand<'_>) -> &'static str {
+    match cmd {
+        ButtonCommand::PlayerSettings => "player_settings",
+        ButtonCommand::ExitPlayerSettings => "exit_player_settings",
+        ButtonCommand::Campaign => "campaign",
+        ButtonCommand::Level(_) => "level",
+        ButtonCommand::NextCheckpoint => "next_checkpoint",
+        ButtonCommand::Replay => "replay",
+        ButtonCommand::PrevCheckpoint => "prev_checkpoint",
+        ButtonCommand::AddBot => "add_bot",
+        ButtonCommand::JoinIp => "join_ip",
+        ButtonCommand::ExitPlay => "exit_play",
+        ButtonCommand::AddBotTier(_) => "add_bot_tier",
+        ButtonCommand::SaveClip => "save_clip",
+        ButtonCommand::PlayPause => "play_pause",
+        ButtonCommand::StartLevel => "start_level",
+        ButtonCommand::Multiplayer => "multiplayer",
+        ButtonCommand::CreateGame => "create_game",
+        ButtonCommand::ToggleMute => "toggle_mute",
+        ButtonCommand::CancelLevel => "cancel_level",
+        ButtonCommand::JoinJoinIp => "join_join_ip",
+        ButtonCommand::ToggleNames => "toggle_names",
+        ButtonCommand::SaveSummary => "save_summary",
+        ButtonCommand::UnlockSkins => "unlock_skins",
+        ButtonCommand::ExitCampaign => "exit_campaign",
+        ButtonCommand::AskExitPlay => "ask_exit_play",
+        ButtonCommand::CancelAddBot => "cancel_add_bot",
+        ButtonCommand::ExitLanLobby => "exit_lan_lobby",
+        ButtonCommand::CancelJoinIp => "cancel_join_ip",
+        ButtonCommand::ExitGameSetup => "exit_game_setup",
+        ButtonCommand::OkDisconnected => "ok_disconnected",
+        ButtonCommand::SaveScreenshot => "save_screenshot",
+        ButtonCommand::CancelExitPlay => "cancel_exit_play",
+        ButtonCommand::ExitReplayLobby => "exit_replay_lobby",
+        ButtonCommand::CancelConnecting => "cancel_connecting",
+        ButtonCommand::ToggleViewFunctions => "toggle_view_functions",
+        ButtonCommand::BackendStartGame => "start_game",
+        ButtonCommand::BackendFire => "fire",
+        ButtonCommand::Unhandled(_) => "unhandled",
     }
 }

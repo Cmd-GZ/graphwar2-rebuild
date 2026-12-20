@@ -71,7 +71,7 @@ struct ButtonHost {
 impl CommandBusHost for ButtonHost {
     fn on_show_screen(&mut self, _: Screen) {}
     fn on_show_pop_up(&mut self, _: Screen) {}
-    fn on_request_permissions(&mut self) -> bool {
+    fn on_request_permissions(&mut self, _: &RootControlState) -> bool {
         self.permitted
     }
     fn on_log(&mut self, line: u32, message: &str) {

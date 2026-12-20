@@ -5307,3 +5307,37 @@ P=.reference/venv/bin/python
 cargo test --offline --test graphwar_backend --test backend_lan_truth
 "$P" re/tools/backend_frame_trace.py --check
 ```
+
+## 181. 实际回放按钮与导出次序
+
+〔观测〕Linux `0x3a6d7d → 0x3b0830` 对每条命令立即执行对应动作。`866638e0` 的台账指向未被运行时调用的同名关联函数。真实根节点在另一条路径上先静音和查询剪辑点，处理完命令才创建写入器、隐藏界面与暂停。现在收件循环直接调用 `GraphwarRootNode::process_button_pressed`，复用无引擎测试的分类和分支。已移除延后执行的 12 个操作变体，调试命令的动作记录和返回字典只留在 `re/scaffold/graphwar_root_node_diagnostics.rs`。
+
+〔观测〕`re/tools/replay_export_scene.py` 在独立 Xvfb 和同一 Godot 4.7.2 下运行原版 Linux 扩展及复原库。由回放列表进入，依次触发下表六次按钮。记录按钮进出、关键调用、后端与两个控制器的借用计数，以及根节点的捕获开关、摘要标志和目标 tick。调试库从 DWARF 取偏移。原版按 `+0x15c8 / +0x1702 / +0x16fc` 读取相应字段。修改前六次中五次有差异，改后共 33 处记录相同。
+
+| 操作 | 原版观测 |
+|---|---|
+| 前进 | `0x3b0c26 → 0x3d68b0` 仅独占后端。 |
+| 后退 | `0x3b0b37 → 0x4bded0` 清平面，`0x3b0b6c → 0x3d8fd0` 清文字，释放面板后 `0x3b0baf → 0x3d6bb0` 回退。复原端此前额外执行 `reset_for_match`。 |
+| 保存片段 | 新建、隐藏控件、临时静音、暂停、查目标。`0x3b1c5b` 释放后端，`0x3b1c73` 再次独占，`0x3b1cc0` 经 `0x9baa68` 查询 `0x515140`，随后才写 14。 |
+| 保存摘要 | 新建时捕获和摘要标志均已为 1，目标仍为 14。`0x3b3c8d → 0x3d6a40` 回到首检查点，清平面、隐藏控件，`0x3b3da7` 写 18。 |
+| 终点再次保存片段 | 查不到更晚的剪辑点。仍独占后端，`0x3b42bd / 0x3b42ec / 0x3b431a` 依次丢弃写入器、恢复控件和解除临时静音。未生成第三份视频。 |
+| 保存截图 | 隐藏控件时捕获位为 1，摘要位为 0，目标仍为 18。目标值单独存在不表示仍在录制。 |
+
+〔观测〕合成回放在 tick 11、16 进入 `ExecutingResults`，14、18 进入 `WaitingForFunctions`。含视频功能的开发版、玩家版与原版在片段、摘要和截图按钮之后分别隔 4、6、2 帧恢复控件。`ffprobe -count_frames` 读到两份 H.264 的 4 和 89 帧及一张 PNG，均为 768×464。这是解码帧数，另一个输入的 5 和 90 帧见[客户端 §97](16-client.md#97-回放视频导出)。未比较整帧像素或要求视口文件逐字节相同。片段与摘要的文件名都按秒生成，一次原版连续导出只留下同秒的一份 MP4。为分别检查两份文件，测试在按摘要前等待秒数变化。此等待不在客户端中。
+
+〔观测〕无编码器的玩家构建单独验证，仅保存截图。视频按钮失败时维持控件可见与原静音状态。这是复原项目的构建选项。〔未知〕原版初始化编码器失败时的完整行为，其他平台的实际导出时序。
+
+〔观测〕`host_buttons.py` 另执行八种后端兜底命令，包括空串、`play_replay`、`show_global` 与 `toggle_chat`。无客户端、未连、已连三组共 24 次均进入 `0x514a10`，没有排入请求。根节点现在也转发这些命令。具体按钮在何处挂载还需看各自的回调。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/host_buttons.py --check
+"$P" re/tools/replay_capture_oracle.py --check
+"$P" re/tools/media_capture_oracle.py --check
+"$P" re/tools/video_writer_oracle.py --check
+# 以下仅在回环网络命名空间内运行。第二条使用开启 video-codecs 的一键构建。
+"$P" re/tools/replay_export_scene.py --check --trace-debug
+"$P" re/tools/replay_export_scene.py --check --client .gw2-build/client
+# 测试未编入编码器的玩家构建时，在相应客户端路径后加 --no-video。
+bash client/tools/media_capture_check.sh
+```

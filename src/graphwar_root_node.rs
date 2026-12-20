@@ -705,7 +705,7 @@ pub trait CommandBusHost {
     fn on_is_leader_local(&self) -> bool {
         false
     }
-    fn on_start_server(&mut self) {}
+    fn on_start_server(&mut self, _level: Option<&str>) {}
     fn on_stop_server(&mut self) {}
     fn on_start_client_to_local_server(&mut self) {}
     fn on_start_client_to_remote_server(&mut self, _addr: std::net::SocketAddr) {}
@@ -740,15 +740,16 @@ pub trait CommandBusHost {
     fn on_plane_queue_redraw(&mut self) {}
     fn on_play_screen_clear_state(&mut self) {}
     fn on_play_screen_queue_redraw(&mut self) {}
-    fn on_request_permissions(&mut self) -> bool {
+    fn on_request_permissions(&mut self, _state: &RootControlState) -> bool {
         true
     }
     fn on_replay_pause(&mut self) {}
-    fn on_video_end_tick(&self, _summary: bool) -> Option<u32> {
-        None
+    fn on_start_video(&mut self, _summary: bool, _state: &mut RootControlState) -> bool {
+        true
     }
-    fn on_start_video_clip(&mut self) {}
-    fn on_start_video_summary(&mut self) {}
+    fn with_video_target(&mut self, _summary: bool, apply: impl FnOnce(&mut Self, Option<u32>)) {
+        apply(self, None);
+    }
     fn on_drop_video_writer(&mut self) {}
     fn on_log(&mut self, _line: u32, _message: &str) {}
     fn on_iap_unlock_skins(&mut self) {}
@@ -854,19 +855,23 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             host.on_show_screen(Screen::GameSetup);
         }
         ButtonCommand::SaveClip => {
-            host.on_start_video_clip();
+            if !host.on_start_video(false, state) {
+                return parsed;
+            }
             host.on_disable_replay_buttons();
             host.on_play_screen_queue_redraw();
             host.on_plane_queue_redraw();
             // Mute and pause playback first, then resolve the next clip checkpoint strictly after the current tick.
             host.on_set_hidden_muted(true);
             host.on_replay_pause();
-            state.video_end_tick = host.on_video_end_tick(false);
-            if state.video_end_tick.is_none() {
-                host.on_drop_video_writer();
-                host.on_enable_replay_buttons();
-                host.on_set_hidden_muted(false);
-            }
+            host.with_video_target(false, |host, target| {
+                state.video_end_tick = target;
+                if state.video_end_tick.is_none() {
+                    host.on_drop_video_writer();
+                    host.on_enable_replay_buttons();
+                    host.on_set_hidden_muted(false);
+                }
+            });
         }
         ButtonCommand::PlayPause => {
             if state.app_mode == AppMode::Replay {
@@ -875,10 +880,12 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             }
         }
         ButtonCommand::StartLevel => {
-            if let Some(level_key) = state.selected_level.clone() {
-                host.on_start_server();
+            if let Some(level_key) = state.selected_level.as_deref() {
+                host.on_start_server(
+                    (state.app_mode == AppMode::Campaign).then_some(level_key),
+                );
                 host.on_start_client_to_local_server();
-                host.on_setup_level(&level_key);
+                host.on_setup_level(level_key);
             }
         }
         ButtonCommand::Multiplayer => {
@@ -888,7 +895,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             host.on_show_screen(Screen::LanLobby);
         }
         ButtonCommand::CreateGame => {
-            host.on_start_server();
+            host.on_start_server(None);
             host.on_start_client_to_local_server();
         }
         ButtonCommand::ToggleMute => {
@@ -912,23 +919,27 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             state.capture_active = true;
             state.capture_countdown = 1;
             state.is_saving_summary = true;
-            if !host.on_request_permissions() {
+            if !host.on_request_permissions(state) {
                 host.on_log(532, "Waiting for permissions.");
                 state.waiting_for_permissions = true;
             }
-            host.on_start_video_summary();
+            if !host.on_start_video(true, state) {
+                return parsed;
+            }
             host.on_replay_first_checkpoint();
             host.on_plane_clear_state();
             host.on_disable_replay_buttons();
             host.on_play_screen_queue_redraw();
             host.on_plane_queue_redraw();
             // Summary export targets the final clip checkpoint while stepping across regular checkpoints.
-            state.video_end_tick = host.on_video_end_tick(true);
-            if state.video_end_tick.is_none() {
-                host.on_drop_video_writer();
-                host.on_enable_replay_buttons();
-                state.is_saving_summary = false;
-            }
+            host.with_video_target(true, |host, target| {
+                state.video_end_tick = target;
+                if state.video_end_tick.is_none() {
+                    host.on_drop_video_writer();
+                    host.on_enable_replay_buttons();
+                    state.is_saving_summary = false;
+                }
+            });
         }
         ButtonCommand::UnlockSkins => {
             host.on_log(613, "unlock_skins");
@@ -981,7 +992,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
         ButtonCommand::SaveScreenshot => {
             state.capture_active = true;
             state.capture_countdown = 1;
-            if !host.on_request_permissions() {
+            if !host.on_request_permissions(state) {
                 host.on_log(513, "Waiting for permissions.");
                 state.waiting_for_permissions = true;
             }
@@ -1276,8 +1287,7 @@ use crate::graphwar_replay_control::{LiveReplayScreenControl, LoadedGame};
 use crate::graphwar_replay_player::ReplayInjectTarget;
 use crate::graphwar_root_node::{
     screen_swap, process_button_pressed as dispatch_button_pressed,
-    process_game_state_transition, AppMode, ButtonCommand,
-    CommandBusHost, GameStateTransitionHost, RootControlState,
+    process_game_state_transition, AppMode, GameStateTransitionHost, RootControlState,
     Screen,
 };
 #[cfg(not(feature = "player-build"))]
@@ -1325,23 +1335,6 @@ impl CampaignLevelNodes for NoopCampaignNodes {
     fn set_level_visible(&mut self, _node_name: &str, _visible: bool) -> Option<()> {
         Some(())
     }
-}
-
-/// Deferred runtime operations executed on `GraphwarRootNode` after command dispatch completes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum RootRuntimeOp {
-    ReplayNextCheckpoint,
-    ReplayPrevCheckpoint,
-    ReplayFirstCheckpoint,
-    ReplayPause,
-    StartVideo { summary: bool },
-    DropVideoWriter,
-    PlayScreenQueueRedraw,
-    EnableReplayButtons(bool),
-    PlaneClearState,
-    PlayScreenClearState,
-    PlaneQueueRedraw,
-    PlaneUpdateEntities,
 }
 
 /// Drains queued client events directly on `GraphwarGameClient`, cancelling pending bot workers
@@ -1515,99 +1508,6 @@ impl GameStateTransitionHost for GraphwarRootNode {
     }
 }
 
-/// Bridge action record returned from diagnostic command dispatch calls.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum AppBridgeAction {
-    ShowScreen(&'static str),
-    ShowPopUp(&'static str),
-    SelectLevel(String),
-    StartLevel(String),
-    CreateGame,
-    ConnectRemote(String),
-    StopMatch,
-    StartLanAndBroker,
-    StopLanAndBroker,
-    AddBot(u32),
-    ToggleMute(bool),
-    ToggleNames(bool),
-    ToggleViewFunctions(bool),
-    ReplayUpdate,
-    PlayReplay(String),
-    SyncSetupState,
-    BackendButton(String),
-}
-
-impl AppBridgeAction {
-    fn to_variant_dict(&self) -> VarDictionary {
-        let mut d = VarDictionary::new();
-        match self {
-            Self::ShowScreen(screen) => {
-                d.set("op", &GString::from("show_screen"));
-                d.set("screen", &GString::from(*screen));
-            }
-            Self::ShowPopUp(popup) => {
-                d.set("op", &GString::from("show_pop_up"));
-                d.set("popup", &GString::from(*popup));
-            }
-            Self::SelectLevel(key) => {
-                d.set("op", &GString::from("select_level"));
-                d.set("key", &GString::from(key.as_str()));
-            }
-            Self::StartLevel(key) => {
-                d.set("op", &GString::from("start_level"));
-                d.set("key", &GString::from(key.as_str()));
-            }
-            Self::CreateGame => {
-                d.set("op", &GString::from("create_game"));
-            }
-            Self::ConnectRemote(addr) => {
-                d.set("op", &GString::from("connect_remote"));
-                d.set("addr", &GString::from(addr.as_str()));
-            }
-            Self::StopMatch => {
-                d.set("op", &GString::from("stop_match"));
-            }
-            Self::StartLanAndBroker => {
-                d.set("op", &GString::from("start_lan_and_broker"));
-            }
-            Self::StopLanAndBroker => {
-                d.set("op", &GString::from("stop_lan_and_broker"));
-            }
-            Self::AddBot(strength) => {
-                d.set("op", &GString::from("add_bot"));
-                d.set("strength", *strength as i64);
-            }
-            Self::ToggleMute(muted) => {
-                d.set("op", &GString::from("toggle_mute"));
-                d.set("muted", *muted);
-            }
-            Self::ToggleNames(show_names) => {
-                d.set("op", &GString::from("toggle_names"));
-                d.set("show_names", *show_names);
-            }
-            Self::ToggleViewFunctions(view_functions) => {
-                d.set("op", &GString::from("toggle_view_functions"));
-                d.set("view_functions", *view_functions);
-            }
-            Self::ReplayUpdate => {
-                d.set("op", &GString::from("replay_update"));
-            }
-            Self::PlayReplay(path) => {
-                d.set("op", &GString::from("play_replay"));
-                d.set("path", &GString::from(path.as_str()));
-            }
-            Self::SyncSetupState => {
-                d.set("op", &GString::from("sync_setup_state"));
-            }
-            Self::BackendButton(cmd) => {
-                d.set("op", &GString::from("backend_button"));
-                d.set("cmd", &GString::from(cmd.as_str()));
-            }
-        }
-        d
-    }
-}
-
 /// Populates `JoinLevelPopUp` labels, mode icons, and optional turn-limit text for `level_key`.
 fn populate_join_level_popup_nodes(
     screens: &ScreenMap,
@@ -1686,33 +1586,6 @@ fn populate_join_level_popup_nodes(
         }
     }
     true
-}
-
-/// Live [`CommandBusHost`] implementation wired to the active `GraphwarRootNode` scene and controllers.
-struct LiveCommandBusHost<'a> {
-    self_node: Gd<Node>,
-    screens: &'a mut ScreenMap,
-    iap_holder: Option<Gd<Control>>,
-    ad_holder: Option<Gd<Control>>,
-    root_key: usize,
-    texture_loader: &'a Rc<RefCell<GodotTextureLoader>>,
-    level_manager: &'a GraphwarLevelManager,
-    player_config: &'a Rc<RefCell<GraphwarPlayerConfig>>,
-    backend: &'a Rc<RefCell<GraphwarBackend>>,
-    requested_server_port: Option<u16>,
-    #[cfg(not(feature = "player-build"))]
-    campaign_index: Option<u32>,
-    campaign_control: Option<&'a RefCell<LiveCampaignControl>>,
-    lobby_control: Option<&'a Rc<RefCell<LiveLobbyControl>>>,
-    replay_screen_control: Option<&'a RefCell<LiveReplayScreenControl>>,
-    play_screen_control: Option<&'a Rc<RefCell<LivePlayScreenControl>>>,
-    audio_control: Option<&'a Rc<RefCell<GodotAudioControl>>>,
-    lan_listen_port: u16,
-    broker_address: Option<std::net::SocketAddr>,
-    from_button_channel: bool,
-    logger: &'a RefCell<GraphwarLogger>,
-    actions: Vec<AppBridgeAction>,
-    runtime_ops: Vec<RootRuntimeOp>,
 }
 
 #[cfg(feature = "video-codecs")]
@@ -1881,7 +1754,9 @@ impl GraphwarRootNode {
         self.previous_game_state = state.previous_game_state;
         self.selected_level = state.selected_level;
         self.is_saving_summary = state.is_saving_summary;
-        self.video_end_tick = state.video_end_tick.unwrap_or(0);
+        if let Some(end) = state.video_end_tick {
+            self.video_end_tick = end;
+        }
         self.waiting_for_permissions = state.waiting_for_permissions;
         self.capture_countdown = state.capture_active.then_some(state.capture_countdown);
         self.clear_media_message_at = state.clear_media_message_at;
@@ -1981,69 +1856,76 @@ impl super::VideoCaptureHost for RootCaptureProxy<'_> {
     }
 }
 
-impl CommandBusHost for LiveCommandBusHost<'_> {
-    fn on_request_permissions(&mut self) -> bool {
+impl super::CommandBusHost for GraphwarRootNode {
+    fn on_request_permissions(&mut self, state: &RootControlState) -> bool {
+        self.capture_countdown = Some(state.capture_countdown);
+        self.is_saving_summary = state.is_saving_summary;
         Os::singleton().request_permissions()
     }
 
     fn on_play_screen_queue_redraw(&mut self) {
-        self.runtime_ops.push(RootRuntimeOp::PlayScreenQueueRedraw);
-    }
-
-    fn on_replay_pause(&mut self) {
-        self.runtime_ops.push(RootRuntimeOp::ReplayPause);
-    }
-
-    fn on_start_video_clip(&mut self) {
-        self.runtime_ops.push(RootRuntimeOp::StartVideo { summary: false });
-    }
-
-    fn on_start_video_summary(&mut self) {
-        self.runtime_ops.push(RootRuntimeOp::StartVideo { summary: true });
-    }
-
-    fn on_drop_video_writer(&mut self) {
-        self.runtime_ops.push(RootRuntimeOp::DropVideoWriter);
-    }
-
-    fn on_video_end_tick(&self, summary: bool) -> Option<u32> {
-        let backend = self.backend.borrow();
-        if summary {
-            backend.replay.as_ref()?.clip_checkpoints.last().copied()
-        } else {
-            let clock = backend.client.as_ref()?.get_module::<crate::graphwar_tick_handler::GraphwarTickHandler>();
-            let tick = clock.borrow().current_tick();
-            backend.get_next_clip_checkpoint(tick)
+        if let Some(screen) = self.screens.get_mut(Screen::PlayScreen.name()) {
+            screen.queue_redraw();
         }
     }
 
+    fn on_replay_pause(&mut self) {
+        self.backend.borrow_mut().pause_replay();
+    }
+
+    fn on_start_video(&mut self, summary: bool, state: &mut RootControlState) -> bool {
+        if let Err(reason) = self.start_video(summary) {
+            self.show_save_result_live(reason.to_owned());
+            self.finish_capture_live();
+            state.clear_media_message_at = self.clear_media_message_at;
+            state.capture_active = false;
+            state.is_saving_summary = false;
+            return false;
+        }
+        true
+    }
+
+    fn on_drop_video_writer(&mut self) {
+        #[cfg(feature = "video-codecs")]
+        {
+            self.video_writer = None;
+        }
+    }
+
+    fn with_video_target(&mut self, summary: bool, apply: impl FnOnce(&mut Self, Option<u32>)) {
+        // Keep the backend exclusive until any no-target cleanup is complete.
+        let shared = Rc::clone(&self.backend);
+        let backend = shared.borrow_mut();
+        let end = if summary {
+            backend.replay.as_ref().and_then(|replay| replay.clip_checkpoints.last().copied())
+        } else {
+            backend.client.as_ref().and_then(|client| {
+                let clock = client.get_module::<GraphwarTickHandler>();
+                let tick = clock.borrow().current_tick();
+                backend.get_next_clip_checkpoint(tick)
+            })
+        };
+        apply(self, end);
+    }
+
     fn on_show_screen(&mut self, screen: Screen) {
-        let writes = GraphwarRootNode::show_screen(
-            self.screens, screen.name(), &mut self.ad_holder, self.root_key,
-        );
+        self.switch_to(screen.name());
         #[cfg(not(feature = "player-build"))]
-        record_root_show_screen(self.root_key, writes, screen.name());
-        #[cfg(feature = "player-build")]
-        let _ = writes;
-        self.actions.push(AppBridgeAction::ShowScreen(screen.name()));
+        self.diag_action(|| AppBridgeAction::ShowScreen(screen.name()));
     }
+
     fn on_show_pop_up(&mut self, popup: Screen) {
-        let shown = GraphwarRootNode::show_pop_up(self.screens, popup.name());
+        self.open_popup(popup.name());
         #[cfg(not(feature = "player-build"))]
-        record_root_visibility_writes(self.root_key, i64::from(shown));
-        #[cfg(feature = "player-build")]
-        let _ = shown;
-        self.actions.push(AppBridgeAction::ShowPopUp(popup.name()));
+        self.diag_action(|| AppBridgeAction::ShowPopUp(popup.name()));
     }
+
     fn on_populate_join_level_popup(&mut self, level_key: &str) {
         populate_join_level_popup_nodes(
-            self.screens,
-            self.texture_loader,
-            self.level_manager,
-            level_key,
+            &self.screens, &self.texture_loader, &self.level_manager, level_key,
         );
-        self.actions
-            .push(AppBridgeAction::SelectLevel(level_key.to_owned()));
+        #[cfg(not(feature = "player-build"))]
+        self.diag_action(|| AppBridgeAction::SelectLevel(level_key.to_owned()));
     }
 
     fn on_is_leader_local(&self) -> bool {
@@ -2051,10 +1933,10 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
             .is_some_and(crate::graphwar_setup_control::GraphwarSetupControl::is_leader_local)
     }
 
-    fn on_start_server(&mut self) {
+    fn on_start_server(&mut self, _level: Option<&str>) {
         let mut backend = self.backend.borrow_mut();
         #[cfg(not(feature = "player-build"))]
-        if let Some(index) = self.campaign_index {
+        if let Some(index) = _level.and_then(GraphwarCampaignControl::get_level_as_int) {
             return GraphwarRootNode::start_campaign_server(
                 &mut backend, self.requested_server_port, index as usize,
             );
@@ -2067,24 +1949,25 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
             .start_client_to_local_server(GraphwarBackend::network_client);
         #[cfg(not(feature = "player-build"))]
         if _started {
-            GraphwarRootNode::diag_attach_live_session(self.root_key, self.backend, true);
+            GraphwarRootNode::diag_attach_live_session(self.base.obj_sys() as usize, &self.backend, true);
         }
     }
 
     fn on_setup_level(&mut self, level_key: &str) {
         self.backend.borrow_mut().setup_level(level_key, |core| {
-            process_root_client_frame(self.root_key, false, core);
+            process_root_client_frame(self.base.obj_sys() as usize, false, core);
         });
-        self.actions
-            .push(AppBridgeAction::StartLevel(level_key.to_owned()));
+        #[cfg(not(feature = "player-build"))]
+        self.diag_action(|| AppBridgeAction::StartLevel(level_key.to_owned()));
     }
 
     fn on_read_join_ip_text(&self) -> String {
-        let found = if self.self_node.is_inside_tree() {
-            GraphwarNodes::get_node_by_name::<LineEdit>(self.self_node.clone(), "JoinIpIpLineEdit")
+        let self_node = self.to_gd().upcast::<Node>();
+        let found = if self_node.is_inside_tree() {
+            GraphwarNodes::get_node_by_name::<LineEdit>(self_node, "JoinIpIpLineEdit")
         } else {
             GraphwarNodes::get_node_by_name_rec::<LineEdit>(
-                self.self_node.clone(),
+                self_node,
                 "JoinIpIpLineEdit",
             )
         };
@@ -2097,14 +1980,15 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
         self.backend.borrow_mut()
             .start_client_to_remote_server(&addr, GraphwarBackend::network_client);
         #[cfg(not(feature = "player-build"))]
-        GraphwarRootNode::diag_attach_live_session(self.root_key, self.backend, true);
-        self.actions
-            .push(AppBridgeAction::ConnectRemote(addr.to_string()));
+        GraphwarRootNode::diag_attach_live_session(self.base.obj_sys() as usize, &self.backend, true);
+        #[cfg(not(feature = "player-build"))]
+        self.diag_action(|| AppBridgeAction::ConnectRemote(addr.to_string()));
     }
 
     fn on_stop_client(&mut self) {
-        GraphwarRootNode::stop_live_client(self.backend);
-        self.actions.push(AppBridgeAction::StopMatch);
+        GameStateTransitionHost::on_stop_client(self);
+        #[cfg(not(feature = "player-build"))]
+        self.diag_action(|| AppBridgeAction::StopMatch);
     }
 
     fn on_stop_server(&mut self) {
@@ -2113,26 +1997,28 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
 
     fn on_start_lan_broadcaster(&mut self) {
         let _ = self.backend.borrow_mut().start_lan_broadcaster(self.lan_listen_port);
-        self.actions.push(AppBridgeAction::StartLanAndBroker);
+        #[cfg(not(feature = "player-build"))]
+        self.diag_action(|| AppBridgeAction::StartLanAndBroker);
     }
 
     fn on_stop_lan_broadcaster(&mut self) {
         self.backend.borrow_mut().stop_lan_broadcaster();
-        if let Some(lobby) = self.lobby_control {
+        if let Some(lobby) = &self.lobby_control {
             if !lobby.borrow().show_global() {
                 lobby.borrow().lan_vbox().bind_mut().clear_live_rows();
             }
         }
-        self.actions.push(AppBridgeAction::StopLanAndBroker);
+        #[cfg(not(feature = "player-build"))]
+        self.diag_action(|| AppBridgeAction::StopLanAndBroker);
     }
 
     fn on_start_server_broker_handler(&mut self) {
-        start_broker(self.backend, self.broker_address, self.root_key);
+        start_broker(&self.backend, self.broker_address, self.base.obj_sys() as usize);
     }
 
     fn on_stop_server_broker_handler(&mut self) {
         let _ = self.backend.borrow_mut().stop_server_broker_handler();
-        if let Some(lobby) = self.lobby_control {
+        if let Some(lobby) = &self.lobby_control {
             if lobby.borrow().show_global() {
                 lobby.borrow().lan_vbox().bind_mut().clear_live_rows();
             }
@@ -2141,67 +2027,74 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
 
     fn on_request_add_bot(&mut self, strength: u32) {
         self.backend.borrow_mut().request_add_bot(strength);
-        self.actions.push(AppBridgeAction::AddBot(strength));
-        self.actions.push(AppBridgeAction::SyncSetupState);
+        #[cfg(not(feature = "player-build"))]
+        self.diag_action(|| AppBridgeAction::AddBot(strength));
+        #[cfg(not(feature = "player-build"))]
+        self.diag_action(|| AppBridgeAction::SyncSetupState);
     }
 
     fn on_toggle_mute(&mut self) {
-        let Some(audio) = self.audio_control else {
+        let Some(audio) = &self.audio_control else {
             return;
         };
         let next = !audio.borrow().muted;
         audio.borrow_mut().set_muted(next);
         let mut file = GodotPlayerConfigFile::default();
         self.player_config.borrow_mut().set_muted(next, &mut file);
-        self.actions.push(AppBridgeAction::ToggleMute(next));
+        #[cfg(not(feature = "player-build"))]
+        self.diag_action(|| AppBridgeAction::ToggleMute(next));
     }
 
     fn on_toggle_names(&mut self) {
-        let show_names = if let Some(psc) = self.play_screen_control {
+        let _show_names = if let Some(psc) = &self.play_screen_control {
             psc.borrow_mut().toggle_names()
         } else {
             true
         };
-        self.actions.push(AppBridgeAction::ToggleNames(show_names));
+        #[cfg(not(feature = "player-build"))]
+        self.diag_action(|| AppBridgeAction::ToggleNames(_show_names));
     }
 
     fn on_toggle_view_functions(&mut self) {
-        let view_functions = if let Some(psc) = self.play_screen_control {
+        let _view_functions = if let Some(psc) = &self.play_screen_control {
             psc.borrow_mut().toggle_view_functions()
         } else {
             false
         };
-        self.actions
-            .push(AppBridgeAction::ToggleViewFunctions(view_functions));
+        #[cfg(not(feature = "player-build"))]
+        self.diag_action(|| AppBridgeAction::ToggleViewFunctions(_view_functions));
     }
 
     fn on_replay_update(&mut self) {
-        if let Some(replay_ctrl) = self.replay_screen_control {
+        if let Some(replay_ctrl) = &self.replay_screen_control {
             replay_ctrl.borrow_mut().update_live();
         }
-        self.actions.push(AppBridgeAction::ReplayUpdate);
+        #[cfg(not(feature = "player-build"))]
+        self.diag_action(|| AppBridgeAction::ReplayUpdate);
     }
 
     fn on_enable_replay_buttons(&mut self) {
-        self.runtime_ops
-            .push(RootRuntimeOp::EnableReplayButtons(true));
+        if let Some(panel) = &self.play_screen_control {
+            panel.borrow_mut().set_replay_buttons(true);
+        }
     }
 
     fn on_disable_replay_buttons(&mut self) {
-        self.runtime_ops
-            .push(RootRuntimeOp::EnableReplayButtons(false));
+        if let Some(panel) = &self.play_screen_control {
+            panel.borrow_mut().set_replay_buttons(false);
+        }
     }
 
     fn on_replay_next_checkpoint(&mut self) {
-        self.runtime_ops.push(RootRuntimeOp::ReplayNextCheckpoint);
+        self.replay_next_checkpoint_live();
     }
 
     fn on_replay_prev_checkpoint(&mut self) {
-        self.runtime_ops.push(RootRuntimeOp::ReplayPrevCheckpoint);
+        self.replay_prev_checkpoint_live();
     }
 
     fn on_replay_first_checkpoint(&mut self) {
-        self.runtime_ops.push(RootRuntimeOp::ReplayFirstCheckpoint);
+        self.replay_first_checkpoint_live();
     }
 
     fn on_replay_toggle_pause(&mut self) {
@@ -2209,75 +2102,59 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_update_replay_mute(&mut self) {
-        if let Some(audio) = self.audio_control {
+        if let Some(audio) = &self.audio_control {
             audio.borrow_mut().set_hidden_muted(self.backend.borrow().is_paused());
         }
     }
 
     fn on_plane_clear_state(&mut self) {
-        self.runtime_ops.push(RootRuntimeOp::PlaneClearState);
+        self.clear_plane_state();
     }
 
     fn on_play_screen_clear_state(&mut self) {
-        self.runtime_ops.push(RootRuntimeOp::PlayScreenClearState);
+        if let Some(panel) = &self.play_screen_control {
+            panel.borrow_mut().clear_state_live();
+        }
     }
 
     fn on_plane_queue_redraw(&mut self) {
-        self.runtime_ops.push(RootRuntimeOp::PlaneQueueRedraw);
+        if let Some(plane) = &mut self.play_plane {
+            plane.queue_redraw();
+        }
     }
 
     fn on_plane_update_entities(&mut self) {
-        self.runtime_ops.push(RootRuntimeOp::PlaneUpdateEntities);
+        if let Some(plane) = &mut self.play_plane {
+            plane.bind_mut().update_entities();
+        }
     }
 
     fn on_set_hidden_muted(&mut self, hidden: bool) {
-        if let Some(audio) = self.audio_control {
+        if let Some(audio) = &self.audio_control {
             audio.borrow_mut().set_hidden_muted(hidden);
         }
     }
 
     fn on_save_game(&mut self) {
-        GraphwarRootNode::save_live_game(self.backend);
+        Self::save_live_game(&self.backend);
     }
 
     fn on_check_save_level(&mut self, state: &RootControlState) {
         GraphwarRootNode::check_save_level(
-            state, self.backend, self.campaign_control, &mut GodotCampaignFileAccess::new(),
+            state, &self.backend, self.campaign_control.as_deref(), &mut GodotCampaignFileAccess::new(),
         );
     }
 
     fn on_enable_play_chat_button(&mut self, enabled: bool) {
-        let setup = if self.self_node.is_inside_tree() {
-            GraphwarNodes::get_node_by_name::<GraphwarSetupControl>(
-                self.self_node.clone(),
-                "GraphwarSetupControl",
-            )
-        } else {
-            GraphwarNodes::get_node_by_name_rec::<GraphwarSetupControl>(
-                self.self_node.clone(),
-                "GraphwarSetupControl",
-            )
-        };
-        if let Some(mut setup) = setup {
+        if let Some(mut setup) = self.find_setup_control() {
             setup.bind_mut().enable_play_chat_button(enabled);
         }
     }
 
     fn on_setup_clear_state(&mut self) {
-        let setup = if self.self_node.is_inside_tree() {
-            GraphwarNodes::get_node_by_name::<GraphwarSetupControl>(
-                self.self_node.clone(),
-                "GraphwarSetupControl",
-            )
-        } else {
-            GraphwarNodes::get_node_by_name_rec::<GraphwarSetupControl>(
-                self.self_node.clone(),
-                "GraphwarSetupControl",
-            )
-        };
-        if let Some(mut setup) = setup {
+        if let Some(mut setup) = self.find_setup_control() {
             let mut node = setup.bind_mut();
-            node.clear_state_live(self.texture_loader);
+            node.clear_state_live(&self.texture_loader);
             node.on_root_session_stopped();
         }
     }
@@ -2290,7 +2167,7 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
 
     fn on_iap_unlock_skins(&mut self) {
         let holder = self.iap_holder.clone().map(Gd::upcast::<Node>).or_else(|| {
-            GraphwarNodes::get_node_by_name_rec::<Node>(self.self_node.clone(), HOLDER_NAMES[1])
+            GraphwarNodes::get_node_by_name_rec::<Node>(self.to_gd().upcast(), HOLDER_NAMES[1])
         });
         if let Some(mut iap) = holder {
             if iap.has_method("purchase_graphwar_support") {
@@ -2300,66 +2177,11 @@ impl CommandBusHost for LiveCommandBusHost<'_> {
     }
 
     fn on_backend_button_pressed(&mut self, cmd: &str) {
-        if self.from_button_channel
-            && matches!(
-                cmd,
-                "show_local" | "show_global" | "lock_game" | "toggle_chat" | "play_replay"
-            )
-        {
-            return;
+        self.backend.borrow_mut().button_pressed(cmd);
+        #[cfg(not(feature = "player-build"))]
+        if !matches!(cmd, "start_game" | "fire") {
+            self.diag_action(|| AppBridgeAction::BackendButton(cmd.to_owned()));
         }
-        match cmd {
-            "start_game" | "fire" => {
-                self.backend.borrow_mut().button_pressed(cmd);
-            }
-            _ => {
-                self.actions
-                    .push(AppBridgeAction::BackendButton(cmd.to_owned()));
-            }
-        }
-    }
-}
-
-/// Short diagnostic tag name for [`ButtonCommand`].
-fn button_command_tag(cmd: ButtonCommand<'_>) -> &'static str {
-    match cmd {
-        ButtonCommand::PlayerSettings => "player_settings",
-        ButtonCommand::ExitPlayerSettings => "exit_player_settings",
-        ButtonCommand::Campaign => "campaign",
-        ButtonCommand::Level(_) => "level",
-        ButtonCommand::NextCheckpoint => "next_checkpoint",
-        ButtonCommand::Replay => "replay",
-        ButtonCommand::PrevCheckpoint => "prev_checkpoint",
-        ButtonCommand::AddBot => "add_bot",
-        ButtonCommand::JoinIp => "join_ip",
-        ButtonCommand::ExitPlay => "exit_play",
-        ButtonCommand::AddBotTier(_) => "add_bot_tier",
-        ButtonCommand::SaveClip => "save_clip",
-        ButtonCommand::PlayPause => "play_pause",
-        ButtonCommand::StartLevel => "start_level",
-        ButtonCommand::Multiplayer => "multiplayer",
-        ButtonCommand::CreateGame => "create_game",
-        ButtonCommand::ToggleMute => "toggle_mute",
-        ButtonCommand::CancelLevel => "cancel_level",
-        ButtonCommand::JoinJoinIp => "join_join_ip",
-        ButtonCommand::ToggleNames => "toggle_names",
-        ButtonCommand::SaveSummary => "save_summary",
-        ButtonCommand::UnlockSkins => "unlock_skins",
-        ButtonCommand::ExitCampaign => "exit_campaign",
-        ButtonCommand::AskExitPlay => "ask_exit_play",
-        ButtonCommand::CancelAddBot => "cancel_add_bot",
-        ButtonCommand::ExitLanLobby => "exit_lan_lobby",
-        ButtonCommand::CancelJoinIp => "cancel_join_ip",
-        ButtonCommand::ExitGameSetup => "exit_game_setup",
-        ButtonCommand::OkDisconnected => "ok_disconnected",
-        ButtonCommand::SaveScreenshot => "save_screenshot",
-        ButtonCommand::CancelExitPlay => "cancel_exit_play",
-        ButtonCommand::ExitReplayLobby => "exit_replay_lobby",
-        ButtonCommand::CancelConnecting => "cancel_connecting",
-        ButtonCommand::ToggleViewFunctions => "toggle_view_functions",
-        ButtonCommand::BackendStartGame => "start_game",
-        ButtonCommand::BackendFire => "fire",
-        ButtonCommand::Unhandled(_) => "unhandled",
     }
 }
 
@@ -2740,69 +2562,15 @@ impl GraphwarRootNode {
         d
     }
 
-    /// Dispatches a button command through the 39 + 2 command bus and applies resulting runtime operations.
-    pub(super) fn dispatch_command_collecting_actions(
-        &mut self,
-        cmd: &str,
-        from_button_channel: bool,
-    ) -> VarArray {
-        self.ensure_scene_graph();
-        if cmd.is_empty() {
-            return VarArray::new();
-        }
-        let self_node = self.to_gd().upcast::<Node>();
-        let lan_listen_port = self.lan_listen_port;
-        let root_key = self.base.obj_sys() as usize;
+    /// Handle one button before receiving the next command.
+    pub fn process_button_pressed(&mut self, cmd: &str) {
         let mut state = self.take_control_state();
-        let (matched_tag, actions, runtime_ops) = {
-            let mut host = LiveCommandBusHost {
-                self_node,
-                screens: &mut self.screens,
-                iap_holder: self.iap_holder.clone(),
-                ad_holder: self.ad_holder.clone(),
-                root_key,
-                texture_loader: &self.texture_loader,
-                level_manager: &self.level_manager,
-                player_config: &self.player_config,
-                backend: &self.backend,
-                requested_server_port: self.requested_server_port,
-                #[cfg(not(feature = "player-build"))]
-                campaign_index: state.selected_level.as_deref()
-                    .filter(|_| state.app_mode == AppMode::Campaign)
-                    .and_then(GraphwarCampaignControl::get_level_as_int),
-                campaign_control: self.campaign_control.as_deref(),
-                lobby_control: self.lobby_control.as_ref(),
-                replay_screen_control: self.replay_screen_control.as_deref(),
-                play_screen_control: self.play_screen_control.as_ref(),
-                audio_control: self.audio_control.as_ref(),
-                lan_listen_port,
-                broker_address: self.broker_address,
-                from_button_channel,
-                logger: &self.logger,
-                actions: Vec::new(),
-                runtime_ops: Vec::new(),
-            };
-            let matched = dispatch_button_pressed(&mut state, &mut host, cmd);
-            (button_command_tag(matched), host.actions, host.runtime_ops)
-        };
+        let matched = dispatch_button_pressed(&mut state, self, cmd);
         self.restore_control_state(state);
         #[cfg(not(feature = "player-build"))]
-        {
-            self.diag_set_last_command(matched_tag);
-            if actions.contains(&AppBridgeAction::StopMatch) {
-                self.diag_clear_session();
-                self.diag_clear_manual_audio_functions();
-            }
-        }
+        self.diag_set_last_command(button_command_tag(matched));
         #[cfg(feature = "player-build")]
-        let _ = matched_tag;
-        self.apply_runtime_ops(runtime_ops);
-
-        let mut out = VarArray::new();
-        for action in actions {
-            out.push(&action.to_variant_dict());
-        }
-        out
+        let _ = matched;
     }
 
     /// Shows `queried` exclusively while hiding all other screens and scheduling deferred ad-view transitions.
@@ -2872,18 +2640,6 @@ impl GraphwarRootNode {
     fn clear_plane_state(&mut self) {
         if let Some(plane) = &mut self.play_plane {
             plane.bind_mut().clear_state();
-        }
-    }
-
-    fn discard_video(&mut self) {
-        #[cfg(feature = "video-codecs")]
-        {
-            self.video_writer = None;
-        }
-        self.video_end_tick = 0;
-        if self.is_saving_summary {
-            self.capture_countdown = None;
-            self.is_saving_summary = false;
         }
     }
 
@@ -2974,63 +2730,6 @@ impl GraphwarRootNode {
             .start_client_to_replay(events, |core| RootReplayTarget { root_key, core });
         if let Some(panel) = &self.play_screen_control {
             panel.borrow_mut().enable_replay_buttons();
-        }
-    }
-
-    fn apply_runtime_ops(&mut self, ops: Vec<RootRuntimeOp>) {
-        for op in ops {
-            match op {
-                RootRuntimeOp::StartVideo { summary } => {
-                    if let Err(reason) = self.start_video(summary) {
-                        self.video_end_tick = 0;
-                        self.is_saving_summary = false;
-                        self.show_save_result_live(reason.to_owned());
-                        self.finish_capture_live();
-                        return;
-                    }
-                }
-                RootRuntimeOp::DropVideoWriter => self.discard_video(),
-                RootRuntimeOp::ReplayPause => {
-                    self.backend.borrow_mut().pause_replay();
-                }
-                RootRuntimeOp::PlayScreenQueueRedraw => {
-                    if let Some(screen) = self.screens.get_mut(Screen::PlayScreen.name()) {
-                        screen.queue_redraw();
-                    }
-                }
-                RootRuntimeOp::ReplayNextCheckpoint => {
-                    self.replay_next_checkpoint_live();
-                }
-                RootRuntimeOp::ReplayFirstCheckpoint => {
-                    self.replay_first_checkpoint_live();
-                }
-                RootRuntimeOp::ReplayPrevCheckpoint => {
-                    self.replay_prev_checkpoint_live();
-                }
-                RootRuntimeOp::EnableReplayButtons(enabled) => {
-                    if let Some(psc) = &self.play_screen_control {
-                        psc.borrow_mut().set_replay_buttons(enabled);
-                    }
-                }
-                RootRuntimeOp::PlaneClearState => {
-                    self.clear_plane_state();
-                }
-                RootRuntimeOp::PlayScreenClearState => {
-                    if let Some(psc) = &self.play_screen_control {
-                        psc.borrow_mut().reset_for_match();
-                    }
-                }
-                RootRuntimeOp::PlaneQueueRedraw => {
-                    if let Some(plane) = &mut self.play_plane {
-                        plane.queue_redraw();
-                    }
-                }
-                RootRuntimeOp::PlaneUpdateEntities => {
-                    if let Some(plane) = &mut self.play_plane {
-                        plane.bind_mut().update_entities();
-                    }
-                }
-            }
         }
     }
 
@@ -3129,15 +2828,6 @@ impl GraphwarRootNode {
         Self::process_video_capture(&mut proxy);
         let state = proxy.state;
         self.restore_control_state(state);
-    }
-
-    /// Associated-function entry point for `GraphwarRootNode::process_button_pressed`.
-    pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
-        state: &mut RootControlState,
-        host: &mut H,
-        cmd: &'a str,
-    ) -> ButtonCommand<'a> {
-        dispatch_button_pressed(state, host, cmd)
     }
 
     /// Returns the number of direct child nodes under `GraphwarRootNode`.
@@ -3493,7 +3183,7 @@ impl godot::classes::INode for GraphwarRootNode {
         self.process_media_capture_frame();
 
         while let Some(cmd) = self.button_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            let _ = self.dispatch_command_collecting_actions(&cmd, true);
+            self.process_button_pressed(&cmd);
         }
         while let Some(events) = self.replay_events_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             #[cfg(not(feature = "player-build"))]

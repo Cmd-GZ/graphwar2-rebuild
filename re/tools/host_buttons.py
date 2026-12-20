@@ -106,11 +106,13 @@ def main():
                 calls.append('queue')
                 payload = b'{"NewBotRequest":{"connection_id":74,"level":%d}}' % level
             e.press(f'add_bot_{tier}', [*calls, 'GameSetup'], payload)
-        e.press('add_bot_6', ['backend'])
+        for other in ('add_bot_6', 'show_local', 'show_global', 'lock_game',
+                      'toggle_chat', 'play_replay', 'unmatched', ''):
+            e.press(other, ['backend'])
         e.press('start_game', ['backend', 'queue'] if installed else ['backend'],
                 b'{"GameStartRequest":{}}' if installed else None)
         e.press('fire', ['backend', 'fire'] if installed else ['backend'])
-    print('4 create commands, 18 bot tiers, 3 unknowns, 3 starts, 3 fires and 8 serialized requests')
+    print('4 create commands, 18 bot tiers, 24 backend fallbacks, 3 starts, 3 fires and 8 serialized requests')
 
 
 if __name__ == '__main__':

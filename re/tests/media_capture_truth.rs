@@ -171,17 +171,16 @@ impl CommandBusHost for Host<'_> {
     fn on_show_pop_up(&mut self, _: Screen) {
         unreachable!()
     }
-    fn on_request_permissions(&mut self) -> bool {
+    fn on_request_permissions(&mut self, _: &RootControlState) -> bool {
         self.ops.push(json!(["permit"]));
         true
     }
-    fn on_start_video_clip(&mut self) {
+    fn on_start_video(&mut self, summary: bool, state: &mut RootControlState) -> bool {
+        assert_eq!(state.capture_active, summary);
+        assert_eq!(state.is_saving_summary, summary);
         self.viewport_image().unwrap();
-        self.ops.push(json!(["new", 33, 31, 0]));
-    }
-    fn on_start_video_summary(&mut self) {
-        self.viewport_image().unwrap();
-        self.ops.push(json!(["new", 33, 31, 1]));
+        self.ops.push(json!(["new", 33, 31, u8::from(summary)]));
+        true
     }
     fn on_play_screen_queue_redraw(&mut self) {
         self.ops.push(json!(["redraw"]));
@@ -204,16 +203,17 @@ impl CommandBusHost for Host<'_> {
     fn on_drop_video_writer(&mut self) {
         self.drop_writer();
     }
-    fn on_video_end_tick(&self, summary: bool) -> Option<u32> {
+    fn with_video_target(&mut self, summary: bool, apply: impl FnOnce(&mut Self, Option<u32>)) {
         let mut backend = GraphwarBackend::default();
         let mut player = GraphwarReplayPlayer::new(Vec::new());
         player.clip_checkpoints = serde_json::from_value(self.row["clips"].clone()).unwrap();
         backend.replay = Some(player);
-        if summary {
-            backend.replay.as_ref()?.clip_checkpoints.last().copied()
+        let tick = if summary {
+            backend.replay.as_ref().and_then(|p| p.clip_checkpoints.last().copied())
         } else {
             backend.get_next_clip_checkpoint(self.row["tick"].as_u64().unwrap() as u32)
-        }
+        };
+        apply(self, tick);
     }
 }
 
