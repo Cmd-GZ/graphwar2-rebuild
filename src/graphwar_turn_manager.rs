@@ -129,28 +129,44 @@ pub struct GraphwarTurnData {
 impl GraphwarTurnData {
     /// Return the player IDs currently on turn.
     pub fn get_current_turn_players(&self) -> Vec<u32> {
+        let mut players = Vec::new();
         match self.mode {
-            TurnMode::SequentialTurns if self.order.is_empty() => Vec::new(),
-            TurnMode::SequentialTurns => vec![self.order[self.current]],
-            TurnMode::SimultaneousTurns => self.players.keys().copied().collect(),
+            TurnMode::SequentialTurns => {
+                if !self.order.is_empty() {
+                    players.push(self.order[self.current]);
+                }
+            }
+            TurnMode::SimultaneousTurns => {
+                players = self.players.keys().map(|&id| id).collect();
+            }
         }
+        players
     }
 
-    /// Return the soldier IDs currently on turn.
+    /// A player can be on turn without having a soldier to select.
     pub fn get_current_turn_soldiers(&self) -> Vec<u32> {
+        let mut soldiers = Vec::new();
         match self.mode {
-            TurnMode::SequentialTurns if self.order.is_empty() => Vec::new(),
-            TurnMode::SequentialTurns => self
-                .players
-                .get(&self.order[self.current])
-                .map(|p| vec![p.soldiers[p.current]])
-                .unwrap_or_default(),
-            TurnMode::SimultaneousTurns => self
-                .players
-                .values()
-                .map(|p| p.soldiers[p.current])
-                .collect(),
+            TurnMode::SequentialTurns => {
+                if self.order.is_empty() {
+                    return soldiers;
+                }
+                let Some(player) = self.players.get(&self.order[self.current]) else {
+                    return soldiers;
+                };
+                if !player.soldiers.is_empty() {
+                    soldiers.push(player.soldiers[player.current]);
+                }
+            }
+            TurnMode::SimultaneousTurns => {
+                for player in self.players.values() {
+                    if !player.soldiers.is_empty() {
+                        soldiers.push(player.soldiers[player.current]);
+                    }
+                }
+            }
         }
+        soldiers
     }
 
     fn announce(&mut self, player_id: u32, soldier_id: u32) {

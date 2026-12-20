@@ -93,6 +93,7 @@ import retain_sites  # noqa: E402
 import cyclic_sites  # noqa: E402
 import contact_sites  # noqa: E402
 import turn_sites  # noqa: E402
+import turn_lists  # noqa: E402
 import value_sites  # noqa: E402
 import time_probe_sites  # noqa: E402
 import function_collectors  # noqa: E402
@@ -1043,6 +1044,9 @@ def observed_entries(ctx, starts, cov):
     collectors[target_collectors.validate(ctx)] = (
         "观测 GraphwarLevelManager 的 5 个多靶布局回调。Mac 双架构保留各自的 HashSet Iter 映射类型，"
         "Linux 核对收集顺序与管理器借用。见 tools/target_collectors.py")
+    collectors[turn_lists.validate(ctx)] = (
+        "观测 GraphwarTurnData::get_current_turn_players 的同时回合玩家编号收集。"
+        "Mac 双架构保留 Keys<u32, TurnHolder> 映射类型，五份映像逐项核对编号和容量。见 tools/turn_lists.py")
     for start, evidence in collectors.items():
         if start in out or start not in starts or start in cov:
             raise ValueError(f"{start:#x} 编号收集器与已有指认冲突")
@@ -1967,7 +1971,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L6-diagnostic 为错误接口与原版诊断输出使用的格式化器，见 tools/diagnostic_sites.py。\n")
         fh.write("# L6-rng 为线程随机源的 u32、u64 取数入口，见 tools/random_stream_oracle.py。\n")
         fh.write("# L6-classdb 为方法注册、虚方法包装、占位实例报错及切段，见 classdb_bindings.tsv。\n")
-        fh.write("# L6-collect 为归属查询、两种活动窗口、已绘制线条和战役靶子编号的收集器，来源见各行证据。\n")
+        fh.write("# L6-collect 为归属查询、活动窗口、已绘制线条、战役靶子和当前玩家编号的收集器，来源见各行证据。\n")
         fh.write("# L6-cyclic 为 Rc::new_cyclic_in 的 13 个表外特化，见 cyclic_sites.tsv。\n")
         fh.write("# L6-retain 为容器特化或逐元素谓词适配器，见 retain_sites.tsv。\n")
         fh.write("# L6-contact 为目标扫描所用的排序和哈希函数，见 contact_sites.tsv。\n")
@@ -3974,6 +3978,7 @@ def cmd_write_diff(old_path, path=None):
         elif n["layer"] == "L6-collect":
             source = {0x3bf230: "fixtures/owner_queries.tsv", line_collector.START: "tools/line_collector.py",
                       target_collectors.COLLECT: "tools/target_collectors.py",
+                      turn_lists.COLLECT: "tools/turn_lists.py",
                       **dict.fromkeys(function_collectors.DIGESTS, "tools/function_collectors.py")}[a]
             add("std-mono", a, n["evid"], source)
         elif n["layer"] == "L6-replay":

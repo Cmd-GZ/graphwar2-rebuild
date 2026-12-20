@@ -1,4 +1,4 @@
-//! Observations from the native Linux managers. Regenerate via tools/turn_manager_oracle.py.
+//! Native turn manager observations. See turn_manager_oracle.py and turn_lists.py.
 
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
@@ -271,6 +271,58 @@ impl Rig {
 }
 
 #[test]
+fn turn_lists_keep_empty_players_and_skip_their_soldiers() {
+    use gw2_rebuild::graphwar_turn_manager::TurnHolder;
+
+    #[derive(Deserialize)]
+    struct Lists {
+        players: (usize, Vec<u32>),
+        soldiers: (usize, Vec<u32>),
+    }
+    #[derive(Deserialize)]
+    struct Case {
+        state: State,
+        results: [Lists; 2],
+    }
+
+    let rows = include_str!("../fixtures/turn_lists_truth.jsonl");
+    assert_eq!(rows.lines().count(), 28);
+    for (index, line) in rows.lines().enumerate() {
+        let Case { state, results } = serde_json::from_str(line).unwrap();
+        let rig = Rig::new();
+        let turns = rig.turns.borrow();
+        let mut data = GraphwarTurnData::default();
+        for &(pid, _, _) in &state.entries {
+            data.players.insert(pid, TurnHolder::default());
+        }
+        // Relabel players in native bucket order without sorting either result.
+        let players: BTreeMap<_, _> = state
+            .entries
+            .iter()
+            .map(|e| e.0)
+            .zip(data.players.keys().copied())
+            .collect();
+        let rename = |id: &u32| players.get(id).copied().unwrap_or(*id);
+        data.order = state.order.iter().map(rename).collect();
+        data.current = state.current;
+        for (id, soldiers, current) in state.entries {
+            *data.players.get_mut(&rename(&id)).unwrap() = TurnHolder { soldiers, current };
+        }
+        *turns.data.lock().unwrap() = data;
+        for (mode, lists) in results.into_iter().enumerate() {
+            turns.data.lock().unwrap().mode = TurnMode::from_byte(mode as u8);
+            let pids = turns.get_current_turn_players();
+            let sids = turns.get_current_turn_soldiers();
+            let expected: Vec<_> = lists.players.1.iter().map(rename).collect();
+            assert_eq!(pids, expected, "players {index}/{mode}");
+            assert_eq!(sids, lists.soldiers.1, "soldiers {index}/{mode}");
+            assert_eq!(pids.capacity(), lists.players.0, "players {index}/{mode}");
+            assert_eq!(sids.capacity(), lists.soldiers.0, "soldiers {index}/{mode}");
+        }
+    }
+}
+
+#[test]
 fn linux_turn_events_and_timer_words() {
     for line in include_str!("../fixtures/turn_manager_truth.jsonl").lines() {
         let mut rig = Rig::new();
@@ -383,7 +435,8 @@ fn linux_opening_rounds_with_original_bucket_order_and_random_words() {
 
     let openings = include_str!("../fixtures/turn_start_truth.jsonl")
         .lines()
-        .chain(include_str!("../fixtures/turn_initialization_truth.jsonl").lines());
+        .chain(include_str!("../fixtures/turn_initialization_truth.jsonl").lines())
+        .chain(include_str!("../fixtures/turn_empty_start_truth.jsonl").lines());
     let mut swaps = 0;
     for line in openings {
         let case: Opening = serde_json::from_str(line).unwrap();

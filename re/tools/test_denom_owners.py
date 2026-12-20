@@ -121,6 +121,21 @@ impl<T: Fn() -> Option<Vec<u8>>> api::Factory<Vec<T>> for Widget<Gd<T>, Slot>
 
 
 class StatusTests(unittest.TestCase):
+    def test_archived_labels_are_checked_even_when_candidate_totals_match(self):
+        original = check_status.rows
+
+        def changed(name, **opts):
+            data = original(name, **opts)
+            if name == "triage_248_audit":
+                # Swap one mapped library with a pending split. Both totals survive.
+                lib = next(r for r in data if r["addr"] == "0x3c03b0")
+                split = next(r for r in data if r["bucket"] == "confirmed-fde-split")
+                lib["addr"], split["addr"] = split["addr"], lib["addr"]
+            return data
+
+        with patch.object(check_status, "rows", changed), self.assertRaisesRegex(SystemExit, "confirmed-std-or-3p"):
+            check_status.main()
+
     def test_f3_subclass_drift_with_same_total_and_exclusions(self):
         original = check_status.rows
 

@@ -146,6 +146,16 @@ class GlobalEntryChecks(unittest.TestCase):
             with mock.patch.dict(calls, {pc: set(calls[pc]) - {site}}), self.assertRaises(ValueError):
                 gt.target_collectors.validate(self.ctx)
 
+    def test_turn_list_collector_needs_the_player_query_and_both_wrappers(self):
+        pc = gt.turn_lists.validate(self.ctx)
+        row = self.rows[pc]
+        self.assertEqual((row["cls"], row["layer"]), (gt.CLS_STD, "L6-collect"))
+        self.assertIn("GraphwarTurnData::get_current_turn_players", row["evid"])
+        calls, refs, _ = self.ctx.index()
+        for table, key in ((calls, pc), (refs, 0x9bbec8), (refs, 0x9bacb8)):
+            with mock.patch.dict(table, {key: []}), self.assertRaises(ValueError):
+                gt.turn_lists.validate(self.ctx)
+
     def test_mutation_collector_and_drop(self):
         expected = gt.mutation_sites.validate(self.ctx)
         actual = {pc: row["name"] for pc, row in self.rows.items() if row["layer"] == "L6-mutation"}

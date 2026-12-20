@@ -66,6 +66,7 @@ POSITIVE_LEA_CALLER = 0x454770
 
 EXPECTED_PROMOTED_GAME_FNS = {0x4581D0, 0x4F8770, 0x501D50}
 ID_COLLECTORS = {
+    0x3C03B0: ("GraphwarTurnData::get_current_turn_players", "tools/turn_lists.py"),
     0x3BEC50: ("GraphwarLevelManager", "tools/target_collectors.py"),
     0x3BE540: ("GraphwarFunctionManager::get_active_functions_on_tick", "tools/function_collectors.py"),
     0x3BF620: ("GraphwarFunctionManager::get_active_functions_on_tick_no_fade", "tools/function_collectors.py"),

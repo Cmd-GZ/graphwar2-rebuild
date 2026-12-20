@@ -6451,3 +6451,31 @@ cargo test --offline --test campaign_open_truth --test campaign_cycle_truth
 .reference/venv/bin/python re/tools/replay_control_oracle.py --check
 GW2_ORACLE_PYTHON="$PWD/.reference/venv/bin/python" cargo test --offline --test replay_reader_truth --test lobby_replay_control_truth
 ```
+
+## 218. 当前玩家与空士兵名单
+
+〔观测〕[回合列表探针](../tools/turn_lists.py) 在五份 2.0.60 发行映像中调用同名的两个 `GraphwarTurnData` 方法。每份输入为 96 字节回合数据、相同的出场列表、玩家游标与哈希表。表用 Linux 原版 `u32` 哈希、固定键和 40 字节桶构建。下表中 Windows 为 RVA，其余沿用各自工具里的映像地址。
+
+| 映像 | 当前玩家 | 当前士兵 |
+|---|---|---|
+| Linux x86-64 | `0x4627c0` | `0x4628d0` |
+| Android ARM64 | `0x499c74` | `0x499d7c` |
+| Windows x64 | `0x4a350` | `0x4a470` |
+| Mac Intel | `0x17d380` | `0x17d4a0` |
+| Mac ARM64 | `0x83f8c` | `0x8408c` |
+
+〔逐位〕[28 张表](../fixtures/turn_lists_truth.jsonl) 各跑两种模式、两个入口，五份映像合计 560 次查询。返回的 `u32` 编号及顺序、长度和容量均相同。输入覆盖空表、出场表中已找不到记录的玩家、首尾与中间游标、空士兵表、重复的士兵编号、零与 `u32::MAX`。复原端测试按本次哈希桶顺序重标玩家号，直接对照有序结果及容量。没有对输出排序。
+
+〔观测〕顺序模式下，出场表有记录就返回当前玩家，查不到该玩家时士兵表为空。记录存在时，Linux `0x462aa2` 先检查士兵数量，非空才按游标索引。两个查询返回单项时，首次数组扩容到 4。同时模式下，`0x46282c` 调 `0x3c03b0` 按桶序收集**所有**玩家，士兵查询在 `0x46299f` 跳过空名单，其余逐个追加。例如五个玩家各有士兵时，两个返回数组的容量分别为 5 和 8。两种模式都保留了非空名单的索引边界检查。
+
+〔观测〕Linux `0x46338b` 与 `0x4634ab` 经 `0x9bbec8`、`0x9bacb8` 调用上表中的入口。Android `0x499cd8 → 0x3b4df4` 也是收集操作。Mac `0x17d3e7 → 0xe3de0`、`0x83fec → 0xa2eb4` 给出 `Map<Keys<u32, TurnHolder>, GraphwarTurnData::get_current_turn_players::{closure#0}>`。两个调试构建均有同型同归属收集器。Linux [历史第 022 条](../fixtures/triage_248_audit.tsv) 的 `0x3c03b0` 现归 `L6-collect`，函数分母和游戏实现入口数均未改变。〔推断〕用按键映射和逐项 `push` 表达两条路径，原作者是否使用相同的局部变量与分支写法仍未知。
+
+〔观测〕[两次直接开局](../fixtures/turn_empty_start_truth.jsonl) 向 Linux `0x46f690` 提供玩家 4 和 7，各属一队，均无士兵。首轮换人后，顺序模式保留两个空条目，当前玩家为 4，当前士兵为空。同时模式对两人各发一次士兵号 0 的通知，移除后两次查询均为空。`6c00dc92` 在两种模式查询空条目时都会发生越界。另见 §128 的[开局门槛](../fixtures/start_conditions_truth.jsonl)，仅靶子代表两队且无待移除实体时检查可以通过。〔未知〕没有用普通界面建立此布局并连跑地形生成和首次换人，无法据此估计玩家实际遇到的频率。
+
+```bash
+.reference/venv/bin/python re/tools/turn_lists.py --check --library client/libgw2_rebuild.so
+.reference/venv/bin/python re/tools/turn_manager_oracle.py --check
+.reference/venv/bin/python re/tools/turn_initialization_oracle.py --check
+.reference/venv/bin/python re/tools/start_conditions.py --check
+cargo test --offline --test turn_manager_truth
+```

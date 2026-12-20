@@ -68,8 +68,20 @@ def main():
     if {r[0] for r in f1} != {r["addr"] for r in entries if r["sub"] == "F1"}:
         raise SystemExit("Linux 两表中的 F1 地址不一致")
 
+    # Reconcile the archived cohort by address even if the global total did not move.
+    archive = rows("triage_248_audit")
+    current = {r["addr"]: r["cls"] for r in linux}
+    if (len(current) != len(linux) or len({r["addr"] for r in archive}) != len(archive)
+            or any(r["addr"] not in current for r in archive)):
+        raise SystemExit("历史候选与现行 Linux 地址重复或缺失")
+    pending = Counter(r["bucket"] for r in archive if current[r["addr"]] == "real-missing")
+    resolved = Counter(r["bucket"] for r in archive if current[r["addr"]] != "real-missing")
+    games, libraries = resolved["confirmed-game-fn"], resolved["confirmed-std-or-3p"]
+    old_libs, splits = pending["confirmed-std-or-3p"], pending["confirmed-fde-split"]
+
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     status = (ROOT / "docs/00-status.md").read_text(encoding="utf-8")
+    modules = (ROOT / "docs/02-module-map.md").read_text(encoding="utf-8")
     errors = []
 
     def check(doc, label, *values):
@@ -114,7 +126,11 @@ def main():
           f"{layered} 组分层锚点", f"{review} 组待核查")
     check(status, "| Linux `fixtures/global_triage.tsv`", f"{len(linux):,} 个", f"`{sum(candidates.values())}`",
           f"区域推断 {candidates['region:game']}", f"邻居传播 {candidates['prop:game']}",
-          f"字符串线索 {candidates['str-game']}")
+          f"字符串线索 {candidates['str-game']}", f"登记 {games} 个游戏入口和 {libraries} 个库入口",
+          f"其余 {old_libs} + {splits}")
+    check(modules, "| 零锚函数簇", f"`implemented = {len(entries)}`", f"`real-missing = {sum(candidates.values())}`",
+          f"{candidates['prop:game']} 条 `L4-prop`", f"{candidates['region:game']} 条 `L5-region`",
+          f"`{old_libs} confirmed-std-or-3p`", f"`{splits} confirmed-fde-split`")
     check(status, "Linux 全局表的", f"`implemented = {len(entries)}`", f"{m} 条 F1",
           f"{by_sub['entry:no-loc']} 个 `entry:no-loc`", f"{by_sub['entry:split-loc']} 个 `entry:split-loc`")
     check(status, "| 函数身份归属 |", f"{n} 个有项目行号归属",
@@ -122,6 +138,8 @@ def main():
           f"{len(linux):,} 个 `.text` 起点", f"{excluded} 条排除项")
     check(readme, "| **Unattributed entries**", f"{len(entries)} implemented entries",
           f"({m} + {by_sub['entry:no-loc']} + {by_sub['entry:split-loc']})",
+          f"{len(archive)} historical candidates", f"{games} game functions and {libraries} library functions",
+          f"The other {sum(pending.values())} comprise {old_libs} library labels and {splits} internal splits",
           f"{sum(candidates.values())} candidates", f"{x} no-Location source groups",
           f"{methods} same-type methods", f"{free} free function", f"{layered} layered anchors", f"{review} pending review")
     axes = json.loads((ROOT / "fixtures/guardrails.json").read_text(encoding="utf-8"))["axes"]

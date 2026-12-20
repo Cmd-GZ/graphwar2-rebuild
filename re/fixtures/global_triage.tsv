@@ -9,7 +9,7 @@
 # L6-diagnostic 为错误接口与原版诊断输出使用的格式化器，见 tools/diagnostic_sites.py。
 # L6-rng 为线程随机源的 u32、u64 取数入口，见 tools/random_stream_oracle.py。
 # L6-classdb 为方法注册、虚方法包装、占位实例报错及切段，见 classdb_bindings.tsv。
-# L6-collect 为归属查询、两种活动窗口、已绘制线条和战役靶子编号的收集器，来源见各行证据。
+# L6-collect 为归属查询、活动窗口、已绘制线条、战役靶子和当前玩家编号的收集器，来源见各行证据。
 # L6-cyclic 为 Rc::new_cyclic_in 的 13 个表外特化，见 cyclic_sites.tsv。
 # L6-retain 为容器特化或逐元素谓词适配器，见 retain_sites.tsv。
 # L6-contact 为目标扫描所用的排序和哈希函数，见 contact_sites.tsv。
@@ -331,7 +331,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	slots	evid
 0x3bfb50	Vec<String>::from_iter(Chain<Once<String>, IntoIter<String>>)	0x280	0x271	—	entry	na:std-mono	spec-from-iter	L6-startup	1	0	观测 GraphwarRootNode::user_args 在 0x3b550e 串接程序名和参数副本。五端执行见 tools/root_arg_collectors.py。见 tools/startup_sites.py
 0x3bfdd0	—	0x260	0x25b	src/graphwar_audio_control.rs	hard	na:std-mono	F3	L1-ledger	1	0	F3，na_ledger_full.tsv 核准 na:std-mono
 0x3c0030	Vec<String>::from_iter(std::env::Args)	0x380	0x371	—	entry	na:std-mono	spec-from-iter	L6-startup	1	0	观测 GraphwarRootNode::user_args 在 0x3b53bf 收集全部参数。五端执行见 tools/root_arg_collectors.py。见 tools/startup_sites.py
-0x3c03b0		0x210	0x20e	—	—	real-missing	prop:game	L4-prop	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
+0x3c03b0	alloc::vec::spec_from_iter_nested::SpecFromIterNested::from_iter	0x210	0x20e	—	entry	na:std-mono	spec-from-iter	L6-collect	1	0	观测 GraphwarTurnData::get_current_turn_players 的同时回合玩家编号收集。Mac 双架构保留 Keys<u32, TurnHolder> 映射类型，五份映像逐项核对编号和容量。见 tools/turn_lists.py
 0x3c05c0		0x200	0x1f2	—	—	na:other	third-party	L1-location	2	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/util/flat_map.rs
 0x3c07c0		0x270	0x261	—	—	na:other	third-party	L1-location	2	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/util/flat_map.rs
 0x3c0a30		0xd0	0xc3	—	—	real-missing	prop:game	L4-prop	5	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 game；**这是推断，不是观测**
