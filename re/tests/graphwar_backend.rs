@@ -51,30 +51,108 @@ fn eighteen_methods_match_both_elfs_with_four_unique_location_anchors() {
     assert_eq!((p.arm64, p.arm64_size), (0x407ef0, 1392));
 }
 
-/// 判据 2：`process()` 每帧的处理顺序是固定的 5 步，`mode == 2` 与 `state == 4` 各挡一处。
-///
-/// 真值（arm64 `0x407ef0`）：
-/// `0x407f20 cmp x8,#2`（模式 2 跳过 `ReplayPlayer::process`）、
-/// `0x407f54 cmp x8,#4`（后端状态 4 跳过房间信息刷新）、
-/// `0x407f60 cbz x8`（预索引后 +0x60 +0x180，即客户端槽为空也跳过）、
-/// `0x407f38 / 0x408110 / 0x408224 / 0x408250`（四个子模块的 `process`，最后一个尾调用）。
+/// Compare all seven frame gates to Linux and Android. The terminal polls
+/// and borrow scopes are observed separately in backend_frame_trace.py.
+#[derive(serde::Deserialize)]
+struct FrameCase {
+    client: bool,
+    replay: bool,
+    lan: bool,
+    server: bool,
+    setup: bool,
+    port: bool,
+    broker: bool,
+    events: Vec<String>,
+}
+
+impl FrameCase {
+    fn saw(&self, event: &str) -> bool {
+        self.events.iter().any(|step| step == event)
+    }
+
+    fn run_replay(&self) {
+        assert_eq!(self.events.first().map(String::as_str), Some("replay"));
+    }
+
+    fn run_client(&self, replayed: bool, is_replay: bool) {
+        assert_eq!(replayed, self.replay);
+        assert_eq!(is_replay, self.replay);
+        assert_eq!(self.events[usize::from(replayed)], "client");
+    }
+}
+
 #[test]
-fn process_is_five_ordered_steps_with_two_guards() {
-    use be::ProcessStep::*;
-    assert_eq!(
-        be::process_steps(0, true, true, 0, true, true),
-        vec![ReplayPlayer, GameClient, LanRoomInfo, LanBroadcaster, Broker]
-    );
-    // 客户端缺席时前两步都不跑（连"跳过回放"的分支都不进）
-    assert_eq!(be::process_steps(2, false, false, 0, false, false), Vec::new());
-    // 模式 2 = 跳过回放播放器，但客户端照跑
-    assert_eq!(be::process_steps(2, true, false, 0, false, false), vec![GameClient]);
-    // 状态 4 / lan_ready 只挡"刷新房间信息"，LAN 广播者本身照跑
-    assert_eq!(be::process_steps(0, false, true, 4, true, false), vec![LanBroadcaster]);
-    assert_eq!(be::process_steps(0, false, true, 0, true, false), vec![LanBroadcaster]);
-    assert_eq!(be::process_steps(0, false, true, 0, false, false), vec![LanBroadcaster]);
-    // broker 永远最后、且是尾调用
-    assert_eq!(be::process_steps(0, false, false, 0, false, true), vec![Broker]);
+fn backend_frame_matches_all_native_slot_combinations() {
+    use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
+    use gw2_rebuild::graphwar_game_server::GraphwarGameServer;
+    use gw2_rebuild::graphwar_game_state_manager::{GraphwarGameState, GraphwarGameStateManager};
+    use gw2_rebuild::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6;
+    use std::{cell::Cell, sync::mpsc};
+
+    let mut count = 0;
+    for line in include_str!("../fixtures/backend_frames.jsonl").lines() {
+        let row: FrameCase = serde_json::from_str(line).unwrap();
+        let mut backend = be::GraphwarBackend::default();
+        if row.client {
+            let client = GraphwarGameClient::new(None, None);
+            {
+                let state = client.get_module::<GraphwarGameStateManager>();
+                let mut state = state.borrow_mut();
+                state.state = if row.setup {
+                    GraphwarGameState::Setup
+                } else {
+                    GraphwarGameState::WaitingForFunctions
+                };
+                state.game_name = "房间".to_string();
+                state.lock = true;
+            }
+            backend.client = Some(client);
+        }
+        if row.server {
+            let mut server = GraphwarGameServer::new(None, false);
+            let (tx, rx) = mpsc::channel();
+            if row.port {
+                tx.send(Ok(21000)).unwrap();
+            }
+            server.port_rx = Some(rx);
+            backend.server = Some(server);
+        }
+        backend.replay = row.replay.then(Default::default);
+        backend.lan_broadcaster = row.lan.then(|| GraphwarLanBroadcasterV6::new(42968));
+        backend.broker = row.broker.then(Default::default);
+        let replayed = Cell::new(false);
+        let mut advanced = false;
+        backend.process(
+            |_, _| {
+                assert!(!replayed.replace(true));
+                row.run_replay();
+            },
+            |_, is_replay| {
+                assert!(!advanced);
+                row.run_client(replayed.get(), is_replay);
+                advanced = true;
+            },
+        );
+        assert_eq!(replayed.get(), row.saw("replay"), "{line}");
+        assert_eq!(advanced, row.saw("client"), "{line}");
+        let queried = backend
+            .server
+            .as_ref()
+            .is_some_and(|server| server.port_rx.is_none());
+        assert_eq!(queried, row.saw("port"), "{line}");
+        let room = backend
+            .lan_broadcaster
+            .as_ref()
+            .and_then(|lan| lan.room_info());
+        assert_eq!(room.is_some(), row.saw("set"), "{line}");
+        if let Some(room) = room {
+            assert_eq!(room.room_name, "房间");
+            assert_eq!(room.address.port(), 21000);
+            assert!(room.locked);
+        }
+        count += 1;
+    }
+    assert_eq!(count, 128);
 }
 
 /// 判据 3：**(b) 本机地址是 IPv6 环回 `::1` + 服务端端口**，不是 `127.0.0.1`。

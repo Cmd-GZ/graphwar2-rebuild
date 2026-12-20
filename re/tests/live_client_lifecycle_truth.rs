@@ -1311,11 +1311,10 @@ fn replay_start_rewind_resubscribe_and_no_campaign_save() {
 
 #[test]
 fn direct_backend_session_lifecycle_without_live_client_wrapper() {
-    use gw2_rebuild::graphwar_backend::BackendProcessHost;
     use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
     use gw2_rebuild::graphwar_life_manager::GraphwarLifeManager;
     use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
-    use gw2_rebuild::graphwar_replay_player::{GraphwarReplayPlayer, ReplayInjectTarget};
+    use gw2_rebuild::graphwar_replay_player::ReplayInjectTarget;
     use gw2_rebuild::graphwar_soldier_manager::GraphwarSoldierManager;
     use gw2_rebuild::graphwar_target_manager::GraphwarTargetManager;
     use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
@@ -1360,22 +1359,6 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
         }
     }
 
-    struct DirectBackendHost;
-
-    impl BackendProcessHost for DirectBackendHost {
-        fn process_replay_player(
-            &mut self,
-            player: &mut GraphwarReplayPlayer,
-            core: &mut GraphwarGameClient,
-        ) {
-            player.process(&mut DirectReplayTarget { core });
-        }
-
-        fn process_game_client(&mut self, core: &mut GraphwarGameClient) {
-            let _ = core.process();
-        }
-    }
-
     let backend = new_backend("DirectRoot");
     let state_events: Rc<RefCell<Vec<GraphwarGameState>>> = Rc::new(RefCell::new(Vec::new()));
     let obs_hits = Rc::new(RefCell::new(0usize));
@@ -1407,10 +1390,12 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
                         timeout_ms: u64,
                         mut pred: Box<dyn FnMut(&GraphwarGameClient) -> bool>|
      -> bool {
-        let mut pump_host = DirectBackendHost;
         let deadline = Instant::now() + Duration::from_millis(timeout_ms);
         while Instant::now() < deadline {
-            backend.borrow_mut().process(&mut pump_host);
+            backend.borrow_mut().process(
+                |player, core| player.process(&mut DirectReplayTarget { core }),
+                |core, _| { core.process(); },
+            );
             if let Some(client) = backend.borrow().client.as_ref() {
                 if pred(client) {
                     return true;

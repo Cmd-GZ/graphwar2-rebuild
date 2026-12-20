@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use gw2_rebuild::events::Event;
 use gw2_rebuild::game::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_backend::{
-    BackendButtonAction, GraphwarBackend, ProcessStep, RecordingBackendHost,
+    BackendButtonAction, GraphwarBackend,
     DEFAULT_ROOM_NAME, LOCAL_SERVER_IP,
 };
 use gw2_rebuild::graphwar_client_connection_handler::{
@@ -528,9 +528,8 @@ fn embedded_game_server_and_client_connection_handler_complete_loopback_tcp_hand
 // ===========================================================================
 
 #[test]
-fn backend_process_enforces_client_gate_replay_gate_lan_setup_gate_and_broker_tailcall() {
+fn backend_keeps_last_room_until_the_next_setup_publication() {
     let mut backend = GraphwarBackend::default();
-    let mut host = RecordingBackendHost::default();
     let set_state = |b: &GraphwarBackend, state| {
         b.client.as_ref().unwrap().modules.borrow()
             .get_module::<GraphwarGameStateManager>().unwrap().borrow_mut().state = state;
@@ -544,14 +543,11 @@ fn backend_process_enforces_client_gate_replay_gate_lan_setup_gate_and_broker_ta
     backend.server = Some(server);
     backend.start_lan_broadcaster(0).unwrap();
     backend.broker = Some(Default::default());
-    let steps = backend.process(&mut host);
-    assert_eq!(steps, vec![ProcessStep::LanBroadcaster, ProcessStep::Broker]);
-    assert_eq!(host.calls, steps);
-    assert_eq!(host.last_lan_port, None);
+    backend.process(|_, _| unreachable!(), |_, _| unreachable!());
+    assert!(!backend.live_lan_has_room_info());
 
     // ② 显式结束旧回放，随后以离线接线检查本地客户端的安装、订阅和房名请求。
     backend.stop_client();
-    host.calls.clear();
     assert!(backend.connect_local_server());
     let core = backend.client.as_ref().unwrap();
     assert!(core.modules.borrow().get_module::<
@@ -578,47 +574,32 @@ fn backend_process_enforces_client_gate_replay_gate_lan_setup_gate_and_broker_ta
     assert!(backend.replay.is_none());
 
     set_state(&backend, GameState::Setup);
-    let steps2 = backend.process(&mut host);
-    assert_eq!(
-        steps2,
-        vec![
-            ProcessStep::GameClient,
-            ProcessStep::LanRoomInfo,
-            ProcessStep::LanBroadcaster,
-            ProcessStep::Broker,
-        ]
-    );
-    assert_eq!(host.last_lan_port, Some(35245));
+    backend.process(|_, _| unreachable!(), |_, replay| assert!(!replay));
+    let info = backend.lan_broadcaster.as_ref().unwrap().room_info().unwrap();
+    assert_eq!(info.address.port(), 35245);
+    assert_eq!(info.room_name, DEFAULT_ROOM_NAME);
 
-    // ③ 对局进入 WaitingForFunctions 后，LanRoomInfo 必须跳过（仅 Setup 刷新）
-    host.calls.clear();
+    // ③ 对局中保留上次房间，不能发布新值。
     set_state(&backend, GameState::WaitingForFunctions);
-    let steps3 = backend.process(&mut host);
-    assert_eq!(
-        steps3,
-        vec![
-            ProcessStep::GameClient,
-            ProcessStep::LanBroadcaster,
-            ProcessStep::Broker,
-        ]
-    );
+    backend.server.as_mut().unwrap().cached_port = Some(35246);
+    backend.process(|_, _| unreachable!(), |_, replay| assert!(!replay));
+    let info = backend.lan_broadcaster.as_ref().unwrap().room_info().unwrap();
+    assert_eq!(info.address.port(), 35245);
 
-    // ④ 进入回放模式 + Setup：全部 5 步按精确二进制顺序执行
-    host.calls.clear();
+    // ④ 有回放播放器和客户端时，仍按客户端帧结束后的 Setup 刷新。
     backend.start_client_to_replay(Vec::new(), |_| gw2_rebuild::graphwar_replay_player::NoInjectTarget);
     assert!(backend.is_replay_active());
-    set_state(&backend, GameState::Setup);
-    let steps4 = backend.process(&mut host);
-    assert_eq!(
-        steps4,
-        vec![
-            ProcessStep::ReplayPlayer,
-            ProcessStep::GameClient,
-            ProcessStep::LanRoomInfo,
-            ProcessStep::LanBroadcaster,
-            ProcessStep::Broker,
-        ]
+    set_state(&backend, GameState::WaitingForFunctions);
+    let saw_replay = std::cell::Cell::new(false);
+    backend.process(
+        |_, _| saw_replay.set(true),
+        |client, replay| {
+            assert!(saw_replay.get() && replay);
+            client.get_module::<GraphwarGameStateManager>().borrow_mut().state = GameState::Setup;
+        },
     );
+    let info = backend.lan_broadcaster.as_ref().unwrap().room_info().unwrap();
+    assert_eq!(info.address.port(), 35246);
 }
 
 #[test]

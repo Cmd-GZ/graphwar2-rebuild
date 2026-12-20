@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use gw2_rebuild::_scaffold::broker::{game_info_event, game_removed_event};
 use gw2_rebuild::_scaffold::protocol::Broadcast;
 use gw2_rebuild::graphwar_backend::{
-    GraphwarBackend, LiveNetworkBackendHost, ProcessStep,
+    GraphwarBackend,
     FALLBACK_SOCKET_ADDR, GLOBAL_SERVER_URL,
 };
 use gw2_rebuild::graphwar_lan_broadcaster_v6::{
@@ -888,24 +888,15 @@ fn backend_process_live_lan_and_broker_lifecycle_feeding_lan_vbox() {
             players.borrow_mut().add_player(id, 1);
         }
     }
-    let mut host_process = LiveNetworkBackendHost;
-
-    let t0 = Instant::now();
-    let host_steps = host_backend.process_at(&mut host_process, t0 + Duration::from_secs(2));
-    assert_eq!(
-        host_steps,
-        vec![
-            ProcessStep::GameClient,
-            ProcessStep::LanRoomInfo,
-            ProcessStep::LanBroadcaster,
-        ]
-    );
+    host_backend.lan_broadcaster.as_mut().unwrap().last_broadcast =
+        Instant::now() - Duration::from_secs(2);
+    host_backend.process(|_, _| unreachable!(), |_, replay| assert!(!replay));
+    assert!(host_backend.live_lan_has_room_info());
+    assert_eq!(host_backend.live_lan_broadcasts_sent(), 1);
 
     // 4. 驱动 client_backend.process() 直到同时收到实时 LAN 房间和实时 Broker 房间
-    let mut client_host = LiveNetworkBackendHost;
     let ready = poll_until(Duration::from_secs(2), || {
-        let steps = client_backend.process(&mut client_host);
-        assert_eq!(steps, vec![ProcessStep::LanBroadcaster, ProcessStep::Broker]);
+        client_backend.process(|_, _| unreachable!(), |_, _| unreachable!());
         client_backend.get_lan_game_info(&host_lan_addr).is_some()
             && client_backend.get_broker_game_info(&global_room_addr).is_some()
             && client_backend.live_broker_unexpected() >= 1

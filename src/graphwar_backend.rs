@@ -48,49 +48,6 @@ pub const FALLBACK_SOCKET_ADDR: &str = "127.0.0.1:8080";
 /// Log message emitted when fetching [`GLOBAL_SERVER_URL`] fails.
 pub const MSG_NO_GLOBAL_ADDR: &str = "Failed to get global server address.";
 
-/// Subsystem step executed during a single [`GraphwarBackend::process`] frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProcessStep {
-    /// Advances `GraphwarReplayPlayer::process` when a replay player is active.
-    ReplayPlayer,
-    /// Advances `GraphwarGameClient::process`.
-    GameClient,
-    /// Publishes current setup room metadata to the LAN broadcaster when hosting.
-    LanRoomInfo,
-    /// Advances `GraphwarLanBroadcasterV6::process`.
-    LanBroadcaster,
-    /// Advances `GraphwarServerBrokerHandler::process`.
-    Broker,
-}
-
-/// Evaluates the ordered per-frame subsystem steps given slot discriminants and readiness flags.
-pub fn process_steps(
-    mode: u64,
-    has_client: bool,
-    has_lan: bool,
-    backend_state: u64,
-    lan_ready: bool,
-    has_broker: bool,
-) -> Vec<ProcessStep> {
-    let mut steps = Vec::new();
-    if has_client {
-        if mode != 2 {
-            steps.push(ProcessStep::ReplayPlayer);
-        }
-        steps.push(ProcessStep::GameClient);
-    }
-    if has_lan {
-        if backend_state != 4 && has_client && lan_ready {
-            steps.push(ProcessStep::LanRoomInfo);
-        }
-        steps.push(ProcessStep::LanBroadcaster);
-    }
-    if has_broker {
-        steps.push(ProcessStep::Broker);
-    }
-    steps
-}
-
 type Subscription = (String, Box<dyn FnMut(&GraphwarEvent)>);
 type Subscriptions = Rc<RefCell<HashMap<u32, Subscription>>>;
 
@@ -608,89 +565,52 @@ impl GraphwarBackend {
         self.go_to_next_replay_checkpoint(attach);
     }
 
-    /// Runs one 60 Hz frame across the replay player, game client, LAN broadcaster, and broker handler in fixed order.
-    pub fn process(&mut self, host: &mut dyn BackendProcessHost) -> Vec<ProcessStep> {
-        self.process_inner(host, None)
-    }
-
-    /// Runs one 60 Hz frame at explicit timestamp `now`.
-    pub fn process_at(
+    /// Advance the replay before the client. Publish the resulting setup state
+    /// before polling LAN and the broker, even if no new room is available.
+    pub fn process(
         &mut self,
-        host: &mut dyn BackendProcessHost,
-        now: std::time::Instant,
-    ) -> Vec<ProcessStep> {
-        self.process_inner(host, Some(now))
-    }
-
-    fn process_inner(
-        &mut self,
-        host: &mut dyn BackendProcessHost,
-        now: Option<std::time::Instant>,
-    ) -> Vec<ProcessStep> {
-        let mut steps = Vec::new();
-        if let Some(client) = &mut self.client {
-            if let Some(player) = &mut self.replay {
-                host.process_replay_player(player, client);
-                steps.push(ProcessStep::ReplayPlayer);
-            }
-            host.process_game_client(client);
-            steps.push(ProcessStep::GameClient);
-        }
-        if self.lan_broadcaster.is_some() {
-            if let Some(port) = self.refresh_lan_room() {
-                host.set_lan_room_info(port);
-                steps.push(ProcessStep::LanRoomInfo);
-            }
-            self.process_lan(now);
-            host.process_lan_broadcaster();
-            steps.push(ProcessStep::LanBroadcaster);
-        }
-        if self.process_broker().is_some() {
-            host.process_broker();
-            steps.push(ProcessStep::Broker);
-        }
-        steps
-    }
-
-    /// Refreshes LAN room broadcast metadata when hosting a local server in `GameState::Setup` with a bound port.
-    #[inline(always)]
-    fn refresh_lan_room(&mut self) -> Option<u16> {
-        use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
-        use crate::graphwar_game_state_manager::GraphwarGameStateManager;
+        replay_frame: impl FnOnce(
+            &mut crate::graphwar_replay_player::GraphwarReplayPlayer,
+            &mut GraphwarGameClient,
+        ),
+        client_frame: impl FnOnce(&mut GraphwarGameClient, bool),
+    ) {
+        use crate::graphwar_game_state_manager::{GraphwarGameState, GraphwarGameStateManager};
         use crate::graphwar_mode_manager::GraphwarModeManager;
         use crate::graphwar_player_manager::GraphwarPlayerManager;
         use crate::graphwar_turn_manager::TurnManager;
 
-        let server = self.server.as_mut()?;
-        let modules = self.client.as_ref()?.modules.borrow();
-        let state = modules
-            .get_module::<GraphwarGameStateManager>()
-            .expect("game state");
-        let state = state.borrow();
-        if state.game_state() != GameState::Setup {
-            return None;
+        if let Some(client) = &mut self.client {
+            if let Some(player) = &mut self.replay {
+                replay_frame(player, client);
+            }
+            client_frame(client, self.replay.is_some());
         }
-        let modes = modules.get_module::<GraphwarModeManager>().expect("modes");
-        let turns = modules.get_module::<TurnManager>().expect("turns");
-        let players = modules
-            .get_module::<GraphwarPlayerManager>()
-            .expect("players");
-        let name = state.game_name.clone();
-        let count = players.borrow().len() as u32;
-        let port = server.get_server_port()?;
-        let modes = modes.borrow();
-        self.lan_broadcaster.as_mut()?.set_room_info(
-            name,
-            GameState::Setup,
-            count,
-            port,
-            modes.axis_mode,
-            modes.function_mode,
-            turns.borrow().get_turn_mode(),
-            modes.time_mode,
-            state.lock,
-        );
-        Some(port)
+        if let (Some(lan), Some(server), Some(client)) =
+            (&mut self.lan_broadcaster, &mut self.server, &self.client)
+        {
+            let state = client.get_module::<GraphwarGameStateManager>();
+            if state.borrow().game_state() == GraphwarGameState::Setup {
+                let modes = client.get_module::<GraphwarModeManager>();
+                let turns = client.get_module::<TurnManager>();
+                let players = client.get_module::<GraphwarPlayerManager>();
+                // The exclusive borrow covers only the room name copy.
+                let name = state.borrow_mut().game_name.clone();
+                let locked = state.borrow().lock;
+                let count = players.borrow().len() as u32;
+                if let Some(port) = server.get_server_port() {
+                    let axis = modes.borrow().axis_mode;
+                    let function = modes.borrow().function_mode;
+                    let turn = turns.borrow().get_turn_mode();
+                    let time = modes.borrow().time_mode;
+                    lan.set_room_info(
+                        name, GraphwarGameState::Setup, count, port, axis, function, turn, time, locked,
+                    );
+                }
+            }
+        }
+        self.process_lan(None);
+        self.process_broker();
     }
 
     #[cfg(feature = "gdext-bindings")]
@@ -888,67 +808,6 @@ impl GraphwarBackend {
     /// Returns `true` if both a game client and a replay player are currently installed.
     pub fn is_replay_active(&self) -> bool {
         self.client.is_some() && self.replay.is_some()
-    }
-}
-
-/// Host callbacks invoked by [`GraphwarBackend::process`] for per-frame subsystem stepping.
-pub trait BackendProcessHost {
-    fn process_replay_player(
-        &mut self,
-        _player: &mut crate::graphwar_replay_player::GraphwarReplayPlayer,
-        _client: &mut GraphwarGameClient,
-    );
-    fn process_game_client(&mut self, _client: &mut GraphwarGameClient);
-    fn set_lan_room_info(&mut self, _port: u16) {}
-    fn process_lan_broadcaster(&mut self) {}
-    fn process_broker(&mut self) {}
-}
-
-/// No-op client/replay [`BackendProcessHost`] used when polling only live LAN and broker networking.
-#[derive(Debug, Clone, Default)]
-pub struct LiveNetworkBackendHost;
-
-impl BackendProcessHost for LiveNetworkBackendHost {
-    fn process_replay_player(
-        &mut self,
-        _player: &mut crate::graphwar_replay_player::GraphwarReplayPlayer,
-        _client: &mut GraphwarGameClient,
-    ) {
-    }
-    fn process_game_client(&mut self, _client: &mut GraphwarGameClient) {}
-}
-
-/// [`BackendProcessHost`] implementation that records the sequence of executed [`ProcessStep`]s.
-#[derive(Debug, Clone, Default)]
-pub struct RecordingBackendHost {
-    pub calls: Vec<ProcessStep>,
-    pub last_lan_port: Option<u16>,
-}
-
-impl BackendProcessHost for RecordingBackendHost {
-    fn process_replay_player(
-        &mut self,
-        _player: &mut crate::graphwar_replay_player::GraphwarReplayPlayer,
-        _client: &mut GraphwarGameClient,
-    ) {
-        self.calls.push(ProcessStep::ReplayPlayer);
-    }
-
-    fn process_game_client(&mut self, _client: &mut GraphwarGameClient) {
-        self.calls.push(ProcessStep::GameClient);
-    }
-
-    fn set_lan_room_info(&mut self, port: u16) {
-        self.last_lan_port = Some(port);
-        self.calls.push(ProcessStep::LanRoomInfo);
-    }
-
-    fn process_lan_broadcaster(&mut self) {
-        self.calls.push(ProcessStep::LanBroadcaster);
-    }
-
-    fn process_broker(&mut self) {
-        self.calls.push(ProcessStep::Broker);
     }
 }
 

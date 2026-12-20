@@ -114,7 +114,7 @@
 ### 3.2 `GraphwarBackend`（18 个方法）与按钮动作
 
 〔观测〕`GraphwarBackend` 控制会话。在 Linux 和 Android 上，原版 LAN 广播器位于 `+0x110`，玩家配置和持久订阅表在 `+0x1d0/+0x1d8`。`+0x1e0` 内联客户端的最后一个字段 `+0x220` 是模块容器的 Rc。Broker 槽从 `+0x228` 开始。复原端已在同一槽内装入战役、房间或回放客户端，Broker 也已按原版内联，处理器内部的字段位置见 §4.2。前缀依次为播放器 `+0`、服务端 `+0x60`、函数文本 `+0xe0` 和房名 `+0xf8`。原版 `+0 == 2` 和 `+0x60 == 4` 分别表示播放器、服务端为空。复原端从 `+0x260` 起另有宿主字段。Windows x64 从同一位置 `+0x110` 内联 200 字节的广播器，后续各槽相对 ELF 顺延 8 字节，见[Windows 布局](06-verification.md#130-房间命令与快照读取)。
-- 每帧 `process()`（arm64 `0x407ef0`）按固定顺序驱动：`ReplayPlayer`（若 `mode != 2`）→ `GameClient` → `LanBroadcaster`（同步房间信息并广播）→ `Broker`。
+- 〔观测〕每帧 `process()`（arm64 `0x407ef0`）先在有客户端时推进已安装的播放器，再更新客户端。只有 LAN、服务端和客户端同时存在且更新后处于 Setup，才会尝试读取端口并同步房间。LAN 和 Broker 各自存在就会轮询，未刷新时仍可能广播旧房间。见[验证 §180](06-verification.md#180-后端单帧与房间字段的借用范围)。
 - `GraphwarRootNode::process_button_pressed` 中的关键联机按钮流〔观测〕：
   - `create_game`（arm64 `0x3a9770`）：`start_server` + `start_client_to_local_server`（普通 Create 路径不激活 broker room provider，见 Windows 核对 `fixtures/windows_provider_activation.json`）；
   - `exit_lan_lobby`（arm64 `0x3a9520`）：`stop_lan_broadcaster` + `stop_server_broker_handler`；

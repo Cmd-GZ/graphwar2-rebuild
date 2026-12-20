@@ -1,8 +1,7 @@
 //! Only the monotonic clock is substituted. Run the actual live client,
 //! including the backend-owned player, queue, and managers.
-use crate::graphwar_backend::{BackendProcessHost, GraphwarBackend, ProcessStep};
+use crate::graphwar_backend::GraphwarBackend;
 use crate::graphwar_effect_manager::GraphwarEffectManager;
-use crate::graphwar_game_client::GraphwarGameClient;
 use crate::graphwar_game_client::live_runtime::LiveGameClient;
 use crate::graphwar_game_recorder::EventInfo;
 use crate::graphwar_game_state_manager::GraphwarGameStateManager;
@@ -73,29 +72,6 @@ struct Step {
     clips: Option<Vec<u32>>,
 }
 
-struct Host<'a>(&'a mut LiveGameClient);
-impl BackendProcessHost for Host<'_> {
-    fn process_replay_player(
-        &mut self,
-        player: &mut GraphwarReplayPlayer,
-        core: &mut GraphwarGameClient,
-    ) {
-        self.0.process_replay_player(player, core);
-    }
-    fn process_game_client(&mut self, core: &mut GraphwarGameClient) {
-        self.0.process_game_client(core);
-    }
-    fn set_lan_room_info(&mut self, _: u16) {
-        unreachable!()
-    }
-    fn process_lan_broadcaster(&mut self) {
-        unreachable!()
-    }
-    fn process_broker(&mut self) {
-        unreachable!()
-    }
-}
-
 fn run(session: Session, through_backend: bool) -> bool {
     let row_data = match session.rows {
         Some(events) => events,
@@ -139,12 +115,21 @@ fn run(session: Session, through_backend: bool) -> bool {
             "open" => assert_eq!(index, 0),
             "frame" => {
                 if through_backend {
-                    let order = backend.borrow_mut().process(&mut Host(&mut client));
-                    assert_eq!(
-                        order,
-                        [ProcessStep::ReplayPlayer, ProcessStep::GameClient],
-                        "{context}"
+                    let target = RefCell::new(&mut client);
+                    let replayed = Cell::new(false);
+                    let mut stepped = false;
+                    backend.borrow_mut().process(
+                        |player, core| {
+                            assert!(!replayed.replace(true), "{context}");
+                            target.borrow_mut().process_replay_player(player, core);
+                        },
+                        |core, is_replay| {
+                            assert!(is_replay && replayed.get(), "{context}");
+                            target.borrow_mut().process_game_client(core);
+                            stepped = true;
+                        },
                     );
+                    assert!(stepped, "{context}");
                 } else {
                     client.process();
                 }

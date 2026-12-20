@@ -1365,7 +1365,7 @@ GW2_NET_SERVER="$CARGO_TARGET_DIR/debug/examples/serve_match" bash client/run.sh
 
 〔观测〕Linux 直接执行捕获的 `0x438830 → 0x4500c0`，模拟监听、TLS、时钟、熵和系统输出。省略端口、指定 0、指定 9876 的成功样本均得到 9876。注入绑定错误 98 后 `0x452a1c` 报错，未执行 `0x45271a` 的正常退出日志。房间初值和结束值用原版 `0x5060d0` 序列化，Android 构造值用 `0x46b210`。〔未知〕主线程直接丢弃仍运行的服务端后，旧线程的最终回收时刻。复原端在命令发送端全部断开时退出，避免丢失监听器的控制权。
 
-〔逐位〕`re/tools/backend_lan_oracle.py` 从 Linux `0x515dc0` 和 Android `0x407ef0` 进入。接管客户端单帧更新、模块查询、端口回报和 UDP，保留原版状态判断、字段复制和报文编码。两侧 12 帧中有 8 帧发送，报文字节、调用次序与 `fixtures/backend_lan_truth.jsonl` 一致。`tests/backend_lan_truth.rs` 用复原端真实 IPv6 回环接收这些报文。未在本轮覆盖跨设备投递。
+〔逐位〕`re/tools/backend_lan_oracle.py` 从 Linux `0x515dc0` 和 Android `0x407ef0` 进入。接管客户端单帧更新、时钟和 UDP，预置端口缓存，保留原版模块查询、状态判断、字段复制、端口读取和报文编码。两侧 12 帧中有 8 帧发送，报文字节、调用次序与 `fixtures/backend_lan_truth.jsonl` 一致。`tests/backend_lan_truth.rs` 用复原端真实 IPv6 回环接收这些报文。未在本轮覆盖跨设备投递。
 
 〔观测〕`re/tools/server_cli_probe.py` 在独立 Xvfb 下点击 Linux 原版和复原端的 Battle → Create 与战役首关。四次均在请求的端口看到了本进程的 IPv6 监听和回环连接两端，进程退出后重新绑定成功。目录只用回环替身。端口冲突时两端的按钮与调用顺序见[§178](#178-开房失败后重试)，非零端口的客户端测试见[客户端](16-client.md#94-开房和战役端口)。
 
@@ -5280,4 +5280,30 @@ P=.reference/venv/bin/python
 "$P" re/tools/client_connection_oracle.py --check
 cargo test --offline --test client_connection_truth disconnects_do_not_decide
 cargo test --offline --test server_lifetime_truth backend_queues_the_level
+```
+
+## 180. 后端单帧与房间字段的借用范围
+
+〔观测〕Linux `0x515dc0` 和 Android `0x407ef0` 分别执行客户端、回放、LAN、服务端、Setup、端口、Broker 七个开关的 128 种组合。每端的 340 次访问顺序相同，见 `fixtures/backend_frames.jsonl`。用脚本控制回放、客户端和 Broker 回调，预置服务端的端口缓存。模块表、端口查询、LAN 房间写入和轮询均走原版，时钟与网络由探针接管。Linux 先以 `0x9bac98 → 0x3c2530` 校验重定位。
+
+| Linux 调用或读取位置 | 条件与次序 |
+|---|---|
+| `0x515df0 / 0x515df8` | 回放还需有客户端才推进，共 32 次。客户端独立推进 64 次。 |
+| `0x515e5d / 0x515e81` | LAN、服务端和客户端齐备才查状态，共 16 次。用客户端刚更新的值。 |
+| `0x515eae / 0x515ee8 / 0x515f2c` | 仅 Setup 继续查模式、回合、玩家。每次独立借用模块表，返回后释放。 |
+| `0x515f56–0x515fc6 / 0x515ffb / 0x516006` | 复制房名时独占状态管理器，释放后读锁标志与人数。ARM 在 `0x408074` 提前读长度，`0x40809c` 取非空字符串指针时两端计数均为 −1。 |
+| `0x51600d → 0x44f2b0` | 查询端口 8 次，模块表和四个管理器均已释放。 |
+| `0x51604e–0x516081 / 0x5160d5` | 取得端口才读坐标系、函数模式、回合模式、时限。`0x462c10` 期间仅回合管理器为 +1。写入房间的 4 次调用均无上述借用。 |
+| `0x51614e / 0x516177` | 只要各自存在就依次轮询 LAN 和 Broker，各 64 次。未更新房间也可广播上一次内容。 |
+
+〔观测〕`44503b01` 虽能匹配已有的 12 帧报文，调试库在 46 个可比位置有 38 处仍持有多余借用或借用类型不同。按上述范围收紧后，同一批 46 处和开关组合中可拦截的 312 处均符合预期。组合中另有 28 次直接读字段，含房名长度、锁各 8 次及坐标系、函数模式、时限各 4 次，未单独拦截复原端指令。调试库进状态与人数访问器时还持有共享借用，原版优化后可检查冲突并直接读取，未写回 +1。`process` 以两个静态分派的闭包传入回放和客户端更新，已去掉运行时步骤表与动态宿主。〔未知〕原始 Rust 的确切参数和局部变量写法。
+
+〔逐位〕另用 `backend_lan_truth.jsonl` 的连续 12 帧在 IPv6 回环核对原版有发送的 8 帧报文，字节相同。此项不验证公网目录或跨设备可达性。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/backend_frame_oracle.py --check
+"$P" re/tools/backend_lan_oracle.py --check
+cargo test --offline --test graphwar_backend --test backend_lan_truth
+"$P" re/tools/backend_frame_trace.py --check
 ```

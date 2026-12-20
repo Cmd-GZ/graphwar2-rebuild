@@ -17,7 +17,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gw2_rebuild::_scaffold::protocol::Broadcast;
-use gw2_rebuild::graphwar_backend::{GraphwarBackend, LiveNetworkBackendHost};
+use gw2_rebuild::graphwar_backend::GraphwarBackend;
 use gw2_rebuild::graphwar_lan_broadcaster_v6::{
     GraphwarLanBroadcasterV6, DEFAULT_BROADCAST_PORT,
 };
@@ -119,7 +119,6 @@ fn lan_broadcaster_ephemeral_port_sync_and_room_info_accessors() {
 #[test]
 fn backend_live_lan_and_broker_accessors_reflect_lifecycle() {
     let mut backend = GraphwarBackend::default();
-    let mut host = LiveNetworkBackendHost;
     assert!(!backend.live_lan_has_room_info());
     assert_eq!(backend.live_lan_packets_received(), 0);
     assert_eq!(backend.live_lan_broadcasts_sent(), 0);
@@ -137,7 +136,7 @@ fn backend_live_lan_and_broker_accessors_reflect_lifecycle() {
 
     let deadline = Instant::now() + Duration::from_secs(2);
     while Instant::now() < deadline && backend.live_lan_packets_received() == 0 {
-        backend.process(&mut host);
+        backend.process(|_, _| unreachable!(), |_, _| unreachable!());
         thread::sleep(Duration::from_millis(10));
     }
     assert!(backend.live_lan_broadcasts_sent() >= 1);

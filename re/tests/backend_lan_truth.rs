@@ -1,11 +1,10 @@
 //! Drive the same-frame publication sequence through real loopback UDP.
-use gw2_rebuild::graphwar_backend::{BackendProcessHost, GraphwarBackend, ProcessStep};
+use gw2_rebuild::graphwar_backend::GraphwarBackend;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_game_server::GraphwarGameServer;
 use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
-use gw2_rebuild::graphwar_replay_player::GraphwarReplayPlayer;
 use gw2_rebuild::graphwar_turn_manager::{TurnManager, TurnMode};
 use gw2_rebuild::turnstate::GameState;
 use std::{
@@ -23,11 +22,8 @@ struct Frame {
     packet: Option<String>,
 }
 
-impl BackendProcessHost for Frame {
-    fn process_replay_player(&mut self, _: &mut GraphwarReplayPlayer, _: &mut GraphwarGameClient) {
-        unreachable!()
-    }
-    fn process_game_client(&mut self, core: &mut GraphwarGameClient) {
+impl Frame {
+    fn apply(&self, core: &mut GraphwarGameClient) {
         let (state, name, count, lock, time, axis, function, turn) = &self.update;
         let modules = core.modules.borrow();
         let gsm = modules.get_module::<GraphwarGameStateManager>().unwrap();
@@ -75,12 +71,11 @@ fn backend_publishes_post_process_modules_before_lan_send() {
             receiver.local_addr().unwrap(),
         )
         .unwrap();
-    let start = Instant::now();
     for (i, line) in include_str!("../fixtures/backend_lan_truth.jsonl")
         .lines()
         .enumerate()
     {
-        let mut frame: Frame = serde_json::from_str(line).unwrap();
+        let frame: Frame = serde_json::from_str(line).unwrap();
         backend.client = frame
             .client
             .then(|| GraphwarGameClient::new(None, None));
@@ -94,34 +89,27 @@ fn backend_publishes_post_process_modules_before_lan_send() {
             server
         });
         let before = backend.live_lan_broadcasts_sent();
-        let steps = backend.process_at(&mut frame, start + Duration::from_secs((i as u64 + 1) * 2));
+        let start = Instant::now() - Duration::from_secs(2);
+        backend.lan_broadcaster.as_mut().unwrap().last_broadcast = start;
+        let mut stepped = false;
+        backend.process(|_, _| unreachable!(), |client, replay| {
+            assert!(!replay);
+            frame.apply(client);
+            stepped = true;
+        });
         let read_port = backend.server.as_ref().is_some_and(|s| s.port_rx.is_none());
         assert_eq!(
             read_port,
             frame.steps.iter().any(|s| s == "port"),
             "port guard at frame {i}"
         );
-        let mut observed = Vec::new();
-        for step in steps {
-            observed.push(match step {
-                ProcessStep::GameClient => "client",
-                ProcessStep::LanRoomInfo => "set",
-                ProcessStep::LanBroadcaster => "recv",
-                _ => panic!("unexpected {step:?}"),
-            });
+        assert_eq!(stepped, frame.steps.iter().any(|s| s == "client"));
+        assert_eq!(backend.live_lan_broadcasts_sent() - before, u64::from(frame.packet.is_some()));
+        if frame.steps.iter().any(|s| s == "set") {
+            let info = backend.lan_broadcaster.as_ref().unwrap().room_info().unwrap();
+            assert_eq!(info.room_name, frame.update.1);
+            assert_eq!(info.address.port(), frame.port.unwrap());
         }
-        if backend.live_lan_broadcasts_sent() > before {
-            observed.push("send");
-        }
-        assert_eq!(
-            observed,
-            frame
-                .steps
-                .iter()
-                .filter(|s| *s != "port")
-                .collect::<Vec<_>>(),
-            "frame {i}"
-        );
         if let Some(want) = frame.packet {
             let mut buffer = [0u8; 1000];
             let (n, from) = receiver.recv_from(&mut buffer).unwrap();

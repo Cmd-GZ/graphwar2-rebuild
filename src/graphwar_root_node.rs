@@ -1244,7 +1244,7 @@ use crate::graphwar_button::GraphwarButton;
 #[cfg(not(feature = "player-build"))]
 use crate::graphwar_audio_control::godot_host::{ActiveFunctionSnapshot, AudioPlayedRecord};
 use crate::graphwar_audio_control::{godot_host::GodotAudioControl, MUTE_BUTTON_NODE};
-use crate::graphwar_backend::{BackendProcessHost, GraphwarBackend};
+use crate::graphwar_backend::GraphwarBackend;
 #[cfg(not(feature = "player-build"))]
 use crate::graphwar_campaign_control::GraphwarCampaignControl;
 use crate::graphwar_campaign_control::{
@@ -1273,7 +1273,7 @@ use crate::graphwar_player_screen_control::{
     GodotPlayerScreenHost, GraphwarPlayerScreenControl, SKINS_VBOX,
 };
 use crate::graphwar_replay_control::{LiveReplayScreenControl, LoadedGame};
-use crate::graphwar_replay_player::{GraphwarReplayPlayer, ReplayInjectTarget};
+use crate::graphwar_replay_player::ReplayInjectTarget;
 use crate::graphwar_root_node::{
     screen_swap, process_button_pressed as dispatch_button_pressed,
     process_game_state_transition, AppMode, ButtonCommand,
@@ -1449,30 +1449,6 @@ impl ReplayInjectTarget for RootReplayTarget<'_> {
 
     fn toggle_tick_clock(&mut self) {
         self.core.toggle_tick_clock();
-    }
-}
-
-/// Connects the live replay and game client event pumps directly to `GraphwarBackend::process`.
-struct LiveRootBackendHost {
-    root_key: usize,
-    is_replay: bool,
-    ticks_stepped: u32,
-}
-
-impl BackendProcessHost for LiveRootBackendHost {
-    fn process_replay_player(
-        &mut self,
-        player: &mut GraphwarReplayPlayer,
-        core: &mut GraphwarGameClient,
-    ) {
-        player.process(&mut RootReplayTarget {
-            root_key: self.root_key,
-            core,
-        });
-    }
-
-    fn process_game_client(&mut self, core: &mut GraphwarGameClient) {
-        self.ticks_stepped = process_root_client_frame(self.root_key, self.is_replay, core);
     }
 }
 
@@ -3082,14 +3058,11 @@ impl GraphwarRootNode {
 
     pub(super) fn pump_live_backend_frame(&mut self) -> u32 {
         let root_key = self.base.obj_sys() as usize;
-        let is_replay = self.backend.borrow().is_replay_active();
-        let mut host = LiveRootBackendHost {
-            root_key,
-            is_replay,
-            ticks_stepped: 0,
-        };
-        let _steps = self.backend.borrow_mut().process(&mut host);
-        let ticks_stepped = host.ticks_stepped;
+        let mut ticks_stepped = 0;
+        self.backend.borrow_mut().process(
+            |player, core| player.process(&mut RootReplayTarget { root_key, core }),
+            |core, replay| ticks_stepped = process_root_client_frame(root_key, replay, core),
+        );
         #[cfg(not(feature = "player-build"))]
         self.diag_record_backend_pump(ticks_stepped);
 
