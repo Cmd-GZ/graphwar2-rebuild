@@ -299,20 +299,20 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 ### 16.1 分母：37 / 70 / 21 —— 三个数各有各的口径
 
 - `37` = 本模块可归属函数（`fixtures/module_funcs.tsv`）；`70` = 指向 `src/graphwar_setup_control.rs` 的 Location 槽数；`21` = **跨模块去重后**的锚数。两个口径都钉成常量并在测试里钉住。
-- ⚠️ **工具坑**：`re/tools/class_probe.py` 的 `Index.funcs_ref_slot()` 把 `xrefs.pkl` 里**已是 vaddr** 的 `t[0]` 又过了一次 `off2va()`（`.text` 的 Address 比 Off 大 `0x1000`）⇒ 打印的函数**再高 0x1000**，给出 23 个函数、与 37 只重合 6 个。**正确做法：直接 `bisect` 虚地址归属，不要过 `off2va`。**
+- 〔观测〕旧版 `re/tools/class_probe.py` 的 `Index.funcs_ref_slot()` 把 `xrefs.pkl` 中已经是虚址的 `t[0]` 再过一次 `off2va()`，令 `.text` 中的引用点偏高 `0x1000`。旧输出 23 个函数，与 37 个归属只重合 6 个。现由 `funcs_of_loc` 在虚址空间处理。
 
 #### 16.1.1 `class_probe.py` 偏移 `0x1000` 的具体症状
 
 - 复算三步：① 取 `addend == 0x1a4a55` 的 `R_X86_64_RELATIVE` 槽（70 个，全库只有这一份字面量）② 每槽 `+8` = 长度（必须 29）、`+16` = `(line,col)` ③ 按 `(line,col)` 归函数 → 与 fixture 逐条相同。
 
-### 16.2 37 个函数的分工（逐位 / 观测，核心链路已复原）
+### 16.2 37 个函数的分工与场景证据
 
-- 6 个是 gdext 虚方法/属性胶水（槽 `0x9bb670`/`0x9bb678`/`0x9ba278`/`0x9ba280`/`0x9ba288`/`0x9ba290`）；核心方法已跨 Linux/Win/arm64 逐一闭环并落入 `src/graphwar_setup_control.rs`（`SetupControlCore`、`SetupControlHost`、`godot_host`，见 `tests/setup_control_truth.rs`）：
+- 〔观测〕有 6 个 gdext 虚方法或属性入口（槽 `0x9bb670`、`0x9bb678`、`0x9ba278`、`0x9ba280`、`0x9ba288`、`0x9ba290`）。准备页由 `src/graphwar_setup_control.rs` 的 `GraphwarSetupControl` 驱动。`SetupControlCore` 与 `SetupControlHost` 用于离线检查。下列地址均为 Linux，其他平台的证据限于各对照所列范围。
   - `0x4c1e40`（`update_name`：`PlayerNameLabel`）、`0x4c2140`（`update_rank`：`RankIcon` 三互斥分支，缺省 `"res://hats//no_hat.svg"`）、`0x4c2b90`（**`is_leader_local`**，非早期误记的“模式面板同步”——对 `GraphwarPlayerManager` 取最小 `connection_id` 首个玩家并核对 `local_player_ids`）、`0x4c2ef0`（`update_soldiers`：Team1 右到左 `n-4, +1`、Team2 左到右 `n, -1`）、`0x4c1ae0`（`clear_state`：清 `ChatBox`/重置聊天图标/隐藏 `ChatPopUp`，保留 `chat_messages`）。
   - **4 条玩家条目按钮原生 `+0x40` 闭包（`connect_entry_buttons 0x4c4c20`）**：直接压入 `GraphwarButton.callbacks`（`+0x40`，不走 Godot 信号）——`ChangeTeamButton`（tag 11，`0x4c5b50`，18 场景对拍 `re/tools/entry_change_team_oracle.py --check`）、`RemovePlayerButton`（tag 12，`0x4c5d60`）、`AddSoldierButton`（tag 16，`0x4c5c00`）、`RemoveSoldierButton`（tag 17，`0x4c5cb0`），结束时重置 `prev_is_leader_local = None`。
   - **3 个 Godot 信号回调 + 7 个设置按钮原生 `+0x40` 闭包 + 2 个事件订阅（`ready 0x4cf670`）**：`RoomNameLineEdit.text_changed -> on_text_change 0x4c27f0`、`self.visibility_changed -> on_visibility_change -> call_deferred("force_title_update") 0x4c4850`、`ChatLineEdit.text_submitted -> on_chat_submitted 0x4c44b0`；4 模式按钮（tag 18..21）+ `LockButton` + `ChatButtonSetup`/`ChatButtonPlay`（3 态 `ChatIconState`：`0=no_chat.svg`, `1=view_chat.svg`, `2=no_chat_new_chat.svg`）；订阅 `game_state_info_event`（`Setup=1` 置 `ip_dirty`）与 `chat_message_event`（状态 0 时双按钮切未读 `2`）。
-  - **9 段主循环 `process`（`0x4d3180`，已由 F2 升至 F1）**：Team1/Team2 条目增删、房主差分按钮门控、4 模式+锁按钮差分刷新、房名可编辑态与非房主同步、`ChatBox` 逆序 RichText 渲染、`ChatPopUp` 外部关闭复位、以及 **`GameIpLabel` + `user://local_ip.config` 崩溃金丝雀**（当 `game_server` 存在时读 `user://local_ip.config`：若为 `"0"` 跳过 `local_ip()`，否则写 `"0"` → 调 `local_ip()` 保端口 → 写 `"1"`）。
-  - **〔Wave 3 Batch 3C 已活体切换〕**：`LiveSetupControl` 已挂载至 `GraphwarRootNode` 并接管 `game_setup.tscn` 与 `chat_pop_up.tscn`（`team1_entry.tscn`/`team2_entry.tscn` 原版场景），旧仿制 `client/src/screens/game_setup.gd`（392 行）与 `chat_pop_up.gd`（75 行）已删除，Xvfb 1920×1160 实测 `game_setup`/`add_bot` 剔除随机端口后 `0 px`、`chat_popup` 浮层 `0 px`（见 §15.10）。
+  - **主循环 `process`**（`0x4d3180`）更新两队玩家行、房主按钮权限、模式和锁按钮、房名与聊天。可见性分支后才处理 `ip_dirty`。加入房间直接显示连接地址，建房时只有本机 IP 探测成功才换地址，保留连接端口。配置标志和失败分支见[地址对照](06-verification.md#196-准备页的连接地址与本机探测)。
+  - 〔观测〕原场景 `res://GameSetup.tscn` 经 `.remap` 指向 `client/scenes/screens/game_setup.tscn`，子节点直接使用 `GraphwarSetupControl`。Wave 3 Batch 3C 删除旧 GDScript 控制器时，在 Xvfb 1920×1160 上测得 `game_setup` 和 `add_bot` 排除随机端口后差异为 0 像素，`chat_popup` 浮层差异为 0 像素（当时的截图范围见 §15.10）。
 
 #### 16.2.1 `0x4cf670` 的 11 个 `get_node` 实参（观测）
 
@@ -1654,7 +1654,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 | 三种 `*GraphicsInfo` | 按玩家 ID 各自查询。每层的可见性和贴图写入独立，隐藏槽也会写入查到的贴图。未命中保留该层旧值 |
 | `EntityRemoved` | 玩家移除时释放行。再次出现的同一编号不能继承已释放行的名字和贴图 |
 
-〔观测〕复原端 `LiveGameClient::players_snapshot` 保留队伍、名字、外观和颜色的缺省状态。`LiveSetupControl` 直接使用该记录。准备页在已有贴图表里按键查找。开发版、Linux 发布版和 Wine 中的 Windows x64 发布版都通过了[逐帧测试](06-verification.md#52-准备页消息分帧)。
+〔观测〕早期快照版开发构建、Linux 发布版和 Wine 下的 Windows x64 发布版通过了[逐帧测试](06-verification.md#52-准备页消息分帧)。现由 `GraphwarSetupControl` 直接查询模块。玩家行的删除要经过可见页扫描。同号同队在隐藏期间重新进入可能沿用旧行，见[聊天与重连](06-verification.md#192-准备页聊天和跨房间玩家行)及[玩家行扫描](06-verification.md#195-准备页玩家行的两次扫描与按钮注册)。
 
 ## 96. 回放截图与函数显示
 

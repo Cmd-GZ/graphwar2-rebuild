@@ -17,13 +17,14 @@ crate-type = ["cdylib", "rlib"]
 [features]
 default = ["video-codecs"]
 video-codecs = ["dep:openh264", "dep:openh264-sys2", "dep:minimp4"]
-gdext-bindings = ["dep:godot", "dep:reqwest"]
+gdext-bindings = ["dep:godot", "dep:reqwest", "dep:local-ip-address"]
 player-build = ["gdext-bindings"]
 
 [dependencies]
 regex = "1"
 clap = { version = "=4.5.11", features = ["derive"] }
 libc = "0.2"
+local-ip-address = { version = "=0.6.1", optional = true }
 chrono = "0.4.45"
 tiny_http = { version = "=0.12.0", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }

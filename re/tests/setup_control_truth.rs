@@ -1033,6 +1033,29 @@ fn game_ip_label_local_ip_canary_handles_fresh_crash_error_ipv6_and_remote() {
         vec!["write:0", "write:1", "set_ip:[fe80::1]:50002"]
     );
 
+    // A successful local probe keeps the port, dropping the old IPv6 scope.
+    // The injected local result exercises the same branch as setup_ip_oracle.py.
+    let scoped: SocketAddr = "[fe80::7%31]:4567".parse().unwrap();
+    host.connection_addr = Some(scoped);
+    host.local_ip_config = Some("0\n".into());
+    host.local_ip_probe_result = Ok("2001:db8::5".parse().unwrap());
+    host.ip_canary_log.clear();
+    core.on_game_state_info_event(Event::GameStateInfo, 1);
+    core.process(&mut host);
+    assert_eq!(
+        host.ip_canary_log,
+        ["write:0", "write:1", "set_ip:[2001:db8::5]:4567"]
+    );
+    host.local_ip_probe_result = Err("no route".into());
+    host.ip_canary_log.clear();
+    core.on_game_state_info_event(Event::GameStateInfo, 1);
+    core.process(&mut host);
+    assert_eq!(
+        host.ip_canary_log,
+        ["write:0", "write:1", "set_ip:[fe80::7%31]:4567"]
+    );
+    assert_eq!(host.connection_addr, Some(scoped));
+
     // (e) 远端客户端（has_local_server = false）：完全跳过 local_ip.config 与 probe_local_ip
     host.ip_canary_log.clear();
     host.has_local_server = false;

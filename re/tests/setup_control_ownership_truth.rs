@@ -64,7 +64,7 @@ const EXPECTED_SETUP_FIELDS: [(&str, &str); 26] = [
     ("chat_pop_up", "Option<Gd<Control>>"),
     ("chat_box", "Option<Gd<RichTextLabel>>"),
     ("chat_line_edit", "Option<Gd<LineEdit>>"),
-    ("chat_messages", "Vec<setup::ChatMessageEntry>"),
+    ("chat_messages", "Vec<ChatMessageEntry>"),
     ("prev_axis_mode", "AxisMode"),
     ("prev_function_mode", "FunctionMode"),
     ("prev_turn_mode", "TurnMode"),
@@ -73,7 +73,7 @@ const EXPECTED_SETUP_FIELDS: [(&str, &str); 26] = [
     ("chat_dirty", "bool"),
     ("ip_dirty", "bool"),
     ("prev_is_leader_local", "Option<bool>"),
-    ("chat_icon_state", "setup::ChatIconState"),
+    ("chat_icon_state", "ChatIconState"),
 ];
 
 fn extract_struct_body<'a>(src: &'a str, struct_name: &str) -> &'a str {

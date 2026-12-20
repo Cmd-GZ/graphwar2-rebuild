@@ -27,6 +27,7 @@ P1 为已完成的迁移记录，行数与截图数据仅对应各批次。接�
      - **回放启动**。每份已读回放都要重新订阅、定位检查点、切换按钮，取尽队列再执行一次常规帧。初次暂停和手动暂停的总线状态不同。11 组状态、401 个独立入口和复跑命令见[启动](06-verification.md#168-点击回放后由谁决定切屏)与[整库对照](06-verification.md#169-初次暂停静音与整库回放入口)。
      - **下行事件**。网络和回放直接进入 `handle_server_remote_event`（Linux `0x3e2830`，41 个显式 tag 和 33 个默认 tag）。`ModuleContainerRemoteHost` 仅用于测试。原版 22 槽客户端的队列和字段、19 种直接查表类型、轨迹裁剪前后以及接收 `TimerInf` 保留截止值的区别见[验证 §167](06-verification.md#167-客户端下行取用顺序与入队前后)。
      - **对局面板**。〔观测〕计时器、函数列表、暂停图标和 Y 键分段读管理器，见[验证 §184](06-verification.md#184-对局面板四段刷新与回放按钮)。六个必需控件从场景树根窗口查找，构造时保留已有文字，见[验证 §185](06-verification.md#185-对局面板初始化与控件查找范围)。运行时类型已归回 `GraphwarPlayScreenControl`，时钟纳秒字段及图标引用见[验证 §186](06-verification.md#186-对局控制器归属与暂停图标引用)。回放版式每次写入前重新查找控件，见[验证 §187](06-verification.md#187-回放版式逐次查找控件)。结算页直接读取当前客户端，按装扮原名查图，见[验证 §188](06-verification.md#188-结算时的客户端与头像槽)。函数列表和媒体提示使用的标签及借用顺序见[验证 §189](06-verification.md#189-函数列表和保存提示使用的标签)。
+     - **准备页地址显示**。〔观测〕加入远端显示连接地址，建房才探测本机 IP，失败保留原地址。`local_ip.config` 中的 `1` 也可能对应探测失败。五份原版调用点、隔离路由对照和准备页方法顺序见[验证 §196](06-verification.md#196-准备页的连接地址与本机探测)。
      - **准备页玩家行**。〔观测〕每队分别排队删除、再次检查并保留有效行。新行重新取后端，每个按钮单独绑定玩家号。调用与借用、行身份、原始请求及 Windows 节点实例见[验证 §195](06-verification.md#195-准备页玩家行的两次扫描与按钮注册)。
      - **准备页事件注册**。〔观测〕窗口内按名称和类型找控件。接收新消息和点击按钮使用注册时捕获的按钮，清屏使用控制器当时保存的按钮。八对闭包入口、两次后端订阅与改名对照见[验证 §194](06-verification.md#194-准备页注册顺序与聊天按钮的生命周期)。
      - **准备页按钮与房名**。〔观测〕保留模式管理器借用到四个按钮更新后。每帧仅非房主覆盖房名，强制刷新对房主也生效。设置组合、缺键和实机写入见[验证 §193](06-verification.md#193-准备页模式按钮和房名刷新)。
@@ -86,6 +87,9 @@ COVERAGE_MATRIX_UPSTREAM=$PWD/.reference/upstream \
 COVERAGE_MATRIX_PYTHON=$PWD/.reference/venv/bin/python \
 python3 re/tools/coverage_matrix.py --check
 .reference/venv/bin/python re/tools/global_triage.py --denom-outside --check-ledger
+# 修改方法位置后，先按当前 GDExtension 开发库重算 file_structure.tsv
+.reference/venv/bin/python re/tools/file_structure.py check --ours-so "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so"
+.reference/venv/bin/python re/tools/method_boundaries.py --check
 
 # 3. 文档结构与引用检查
 python3 re/tools/check_doc_refs.py

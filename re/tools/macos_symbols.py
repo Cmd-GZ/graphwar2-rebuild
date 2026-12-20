@@ -60,7 +60,7 @@ def normalize_path(path):
 
 
 class Mach:
-    def __init__(self, arch, data):
+    def __init__(self, arch, data, *, extra_crates=()):
         self.arch, self.data = arch, data
         symtab = starts = text = None
         count, size = struct.unpack_from("<II", data, 16)
@@ -89,7 +89,7 @@ class Mach:
                 continue
             start = strings + index
             name = data[start:data.index(b"\0", start, strings + size)]
-            if name.startswith(b"__R") and b"graphwarrust" in name:
+            if name.startswith(b"__R") and (b"graphwarrust" in name or any(c in name for c in extra_crates)):
                 raw.append(name[1:].decode("ascii"))
                 addresses.append(address)
         require(addresses and not set(addresses).difference(self.starts), "symbol without a start")

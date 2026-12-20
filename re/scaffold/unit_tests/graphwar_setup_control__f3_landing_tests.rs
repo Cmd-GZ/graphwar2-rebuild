@@ -104,8 +104,7 @@
 
     /// **T98**：`play/chat` 按钮的节点名是 11 个 `get_node` 串表里的那一项（`观测`）；绑定是推断。
     ///
-    /// ⚠️ `ALL_GET_NODE_NAMES` 住在 `mod node_class`（gdext 壳，`cfg(feature = "gdext-bindings")`）
-    /// ⇒ 这条断言也**只能**在打开该 feature 时跑（否则它不可见）。它同时是对 `pub use` 抬平的检查。
+    /// The view lookup table is available to the debug Godot bindings.
     #[cfg(feature = "gdext-bindings")]
     #[test]
     fn play_chat_button_node_name_is_from_the_get_node_table() {

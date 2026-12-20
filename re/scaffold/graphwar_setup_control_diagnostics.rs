@@ -1,6 +1,381 @@
 // 开发版 Godot 自测接口。通过 include! 与节点共用模块，诊断状态存于侧挂表不占节点布局。
 use crate::_scaffold::api::join_text;
-use crate::graphwar_setup_control::SetupAction;
+use std::cell::RefCell;
+use std::net::{IpAddr, Ipv6Addr};
+use std::rc::Rc;
+
+use godot::builtin::{VarArray, VarDictionary};
+
+use crate::graphwar_backend::GraphwarBackend;
+use crate::graphwar_campaign_control::LiveCampaignControl;
+use crate::graphwar_color_manager::GraphwarColor;
+use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
+use crate::graphwar_player_config::GraphwarPlayerConfig;
+use crate::graphwar_remote_event_handler::INITIAL_PLAYER_SOLDIERS;
+use crate::graphwar_setup_control as setup;
+
+/// The 11 optional controls looked up after the root node.
+pub const ALL_GET_NODE_NAMES: [&str; 11] = [
+    "RoomNameLineEdit",
+    "AxisModeButton",
+    "FunctionModeButton",
+    "TurnModeButton",
+    "TurnTimeButton",
+    "LockButton",
+    "ChatButtonSetup",
+    "ChatButtonPlay",
+    "ChatPopUp",
+    "ChatBox",
+    "ChatLineEdit",
+];
+
+/// Subset of child nodes synthesized by `build_stub_children` for standalone signal checks.
+pub const STUB_NODE_NAMES: [&str; 3] = ["RoomNameLineEdit", "ChatPopUp", "ChatLineEdit"];
+
+/// Marker type for standalone setup controller state helpers.
+pub struct GraphwarSetupControlStateMarker;
+
+/// Wrapper for a single chat message payload emitted to GDScript.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatMessage(pub String);
+
+/// Helpers for the standalone room inspector.
+pub mod godot_host {
+    use crate::graphwar_texture_loader::{FACES, HATS, SKINS};
+
+    /// Fallback port for rooms created by the inspector.
+    pub const DEFAULT_LOCAL_SERVER_PORT: u16 = 35245;
+
+    pub use crate::graphwar_game_client::live_runtime::LivePlayerRecord as LiveSetupPlayer;
+
+    pub(super) fn skin_index_by_name(name: &str) -> i64 {
+        SKINS
+            .iter()
+            .position(|&s| s == name)
+            .map(|i| i as i64)
+            .unwrap_or(0)
+    }
+
+    pub(super) fn face_index_by_name(name: &str) -> i64 {
+        if name == "no_face" || name.is_empty() {
+            return -1;
+        }
+        FACES
+            .iter()
+            .position(|&s| s == name)
+            .map(|i| i as i64)
+            .unwrap_or(-1)
+    }
+
+    pub(super) fn hat_index_by_name(name: &str) -> i64 {
+        if name == "no_hat" || name.is_empty() {
+            return -1;
+        }
+        HATS.iter()
+            .position(|&s| s == name)
+            .map(|i| i as i64)
+            .unwrap_or(-1)
+    }
+}
+
+impl GraphwarSetupControl {
+    /// Exports a Godot `VarDictionary` snapshot directly from `self` and `backend.client`.
+    pub(crate) fn snapshot_dict_with_backend(&self, backend: &GraphwarBackend) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        let game_ip_text =
+            GraphwarNodes::get_node_by_name::<Label>(self.to_gd().upcast::<Node>(), "GameIpLabel")
+                .map(|l| l.get_text())
+                .unwrap_or_default();
+
+        if let Some(client) = backend.client.as_ref() {
+            let state_mod = client.get_module::<GraphwarGameStateManager>();
+            let mode_mod = client.get_module::<GraphwarModeManager>();
+            let turn_mod = client.get_module::<GraphwarTurnManager>();
+            let local_mod = client.get_module::<GraphwarLocalPlayerManager>();
+            let player_mod = client.get_module::<GraphwarPlayerManager>();
+            let soldier_mod = client.get_module::<SoldierTable>();
+            let team_mod = client.get_module::<GraphwarTeamManager>();
+            let name_mod = client.get_module::<GraphwarNameManager>();
+            let gfx_mod = client.get_module::<GraphwarGraphicsManager>();
+            let rank_mod = client.get_module::<GraphwarRankManager>();
+            let bot_mod = client.get_module::<GraphwarComputerPlayerManager>();
+
+            let state = state_mod.borrow();
+            let modes = mode_mod.borrow();
+            let turns = turn_mod.borrow();
+            let local = local_mod.borrow();
+            let players_mgr = player_mod.borrow();
+            let soldiers = soldier_mod.borrow();
+            let teams = team_mod.borrow();
+            let names = name_mod.borrow();
+            let graphics = gfx_mod.borrow();
+            let ranks = rank_mod.borrow();
+            let bots = bot_mod.borrow();
+
+            let local_first_rank = local
+                .player_ids
+                .first()
+                .and_then(|&pid| ranks.get_rank(pid));
+            let rank_reqs: i64 = if local.player_ids.is_empty() { 0 } else { 1 };
+
+            d.set("active_client", true);
+            d.set("has_local_server", backend.local_server_port().is_some());
+            d.set(
+                "is_leader_local",
+                GraphwarSetupControl::is_leader_local(client),
+            );
+            d.set("room_name", &GString::from(state.game_name.as_str()));
+            d.set("locked", state.lock);
+            d.set("axis_mode", i64::from(modes.axis_mode.as_u8()));
+            d.set("function_mode", i64::from(modes.function_mode.as_u8()));
+            d.set("turn_mode", i64::from(turns.get_turn_mode().as_u8()));
+            d.set("time_mode", i64::from(modes.time_mode.as_u8()));
+            d.set("chat_icon_state", i64::from(self.chat_icon_state as u8));
+            d.set(
+                "chat_open",
+                self.chat_icon_state == setup::ChatIconState::Open,
+            );
+            d.set("chat_message_count", self.chat_messages.len() as i64);
+            d.set("team1_row_count", self.team1_entries.len() as i64);
+            d.set("team2_row_count", self.team2_entries.len() as i64);
+            d.set("game_ip_text", &game_ip_text);
+            d.set("rank_requests_sent", rank_reqs);
+            d.set("local_rank", local_first_rank.map(i64::from).unwrap_or(-1));
+
+            let mut pids: Vec<u32> = players_mgr.players.keys().copied().collect();
+            pids.sort_unstable();
+            let mut players = VarArray::new();
+            for pid in pids {
+                let is_bot = bots.is_computer_player(pid)
+                    || graphics
+                        .skins
+                        .get(&pid)
+                        .is_some_and(|s| s.starts_with("bot_"));
+                let bot_tier = bots
+                    .get(pid)
+                    .map(|b| i32::from(b.params.tier()))
+                    .unwrap_or_else(|| if is_bot { 0 } else { -1 });
+                let name = names.get_name(pid);
+                let team = teams.get_team(pid);
+                let soldier_count = soldiers.get_soldiers_from_owner(pid).len() as i64;
+                let skin = graphics.get_skin_graphics(pid).cloned();
+                let face = graphics.get_face_graphics(pid).cloned();
+                let hat = graphics.get_hat_graphics(pid).cloned();
+
+                let mut pd = VarDictionary::new();
+                pd.set("player_id", i64::from(pid));
+                pd.set("has_name", name.is_some());
+                pd.set("name", &GString::from(name.as_deref().unwrap_or_default()));
+                pd.set("team", team.map_or(-1, |t| i64::from(t.as_byte())));
+                pd.set("is_bot", is_bot);
+                pd.set("bot_tier", i64::from(bot_tier));
+                pd.set("soldiers", soldier_count);
+                pd.set(
+                    "skin",
+                    if is_bot {
+                        -1i64
+                    } else {
+                        skin.as_deref().map_or(-1, godot_host::skin_index_by_name)
+                    },
+                );
+                pd.set(
+                    "face",
+                    face.as_deref().map_or(-1, godot_host::face_index_by_name),
+                );
+                pd.set(
+                    "hat",
+                    hat.as_deref().map_or(-1, godot_host::hat_index_by_name),
+                );
+                pd.set(
+                    "skin_name",
+                    &GString::from(skin.as_deref().unwrap_or_default()),
+                );
+                pd.set(
+                    "face_name",
+                    &GString::from(face.as_deref().unwrap_or_default()),
+                );
+                pd.set(
+                    "hat_name",
+                    &GString::from(hat.as_deref().unwrap_or_default()),
+                );
+                pd.set("rank", ranks.get_rank(pid).map(i64::from).unwrap_or(-1));
+                players.push(&pd);
+            }
+            d.set("players", &players);
+        } else {
+            let defaults = setup::ROOM_DEFAULT_OPTIONS;
+            d.set("active_client", false);
+            d.set("has_local_server", false);
+            d.set("is_leader_local", false);
+            d.set("room_name", &GString::from("Graphwar Game"));
+            d.set("locked", false);
+            d.set("axis_mode", i64::from(defaults.axis.as_u8()));
+            d.set("function_mode", i64::from(defaults.function.as_u8()));
+            d.set("turn_mode", i64::from(defaults.turns.as_u8()));
+            d.set("time_mode", i64::from(defaults.time.as_u8()));
+            d.set("chat_icon_state", i64::from(self.chat_icon_state as u8));
+            d.set(
+                "chat_open",
+                self.chat_icon_state == setup::ChatIconState::Open,
+            );
+            d.set("chat_message_count", self.chat_messages.len() as i64);
+            d.set("team1_row_count", self.team1_entries.len() as i64);
+            d.set("team2_row_count", self.team2_entries.len() as i64);
+            d.set("game_ip_text", &game_ip_text);
+            d.set("rank_requests_sent", 0i64);
+            d.set("local_rank", -1i64);
+            d.set("players", &VarArray::new());
+        }
+        d
+    }
+
+    /// Initializes an offline local room directly on `backend.client` for diagnostic probes.
+    pub(crate) fn create_local_room_with_handles(
+        &mut self,
+        server_port: u16,
+        backend: &Rc<RefCell<GraphwarBackend>>,
+        player_config: &Rc<RefCell<GraphwarPlayerConfig>>,
+    ) {
+        self.free_all_entry_rows();
+        let (name, skin, face, hat) = {
+            let cfg = player_config.borrow();
+            (
+                cfg.name.clone(),
+                cfg.skin.clone(),
+                cfg.face.clone(),
+                cfg.hat.clone(),
+            )
+        };
+        let addr = SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), server_port);
+        let mut client = GraphwarGameClient::with_transport::<TcpStream>(
+            Some(addr),
+            Some(player_config.clone()),
+            Some(Box::new(LiveCampaignControl::get_current_level_from_disk)),
+        );
+        let pid = 1u32;
+        client.inject_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent {
+            connection_id: 1,
+        }));
+        client.process_events();
+        client.inject_event(GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent {
+            player_id: pid,
+            connection_id: 1,
+        }));
+        client.inject_event(GraphwarEvent::TeamInfo(ge::TeamInfoEvent {
+            entity_id: pid,
+            team: GraphwarTeam::Team1,
+        }));
+        client.inject_event(GraphwarEvent::NameInfo(ge::NameInfoEvent {
+            entity_id: pid,
+            name,
+        }));
+        client.inject_event(GraphwarEvent::SkinGraphicsInfo(ge::SkinGraphicsInfoEvent {
+            entity_id: pid,
+            graphics_str: skin,
+        }));
+        client.inject_event(GraphwarEvent::FaceGraphicsInfo(ge::FaceGraphicsInfoEvent {
+            entity_id: pid,
+            graphics_str: face,
+        }));
+        client.inject_event(GraphwarEvent::HatGraphicsInfo(ge::HatGraphicsInfoEvent {
+            entity_id: pid,
+            graphics_str: hat,
+        }));
+        client.inject_event(GraphwarEvent::ColorInfo(ge::ColorInfoEvent {
+            entity_id: pid,
+            color: GraphwarColor::new(186, 42, 32),
+        }));
+        for idx in 0..INITIAL_PLAYER_SOLDIERS {
+            client.inject_event(GraphwarEvent::SoldierInfo(ge::SoldierInfoEvent {
+                soldier_id: 100 + idx as u32,
+                player_id: pid,
+            }));
+        }
+        client.inject_event(GraphwarEvent::GameNameInfo(ge::GameNameInfoEvent {
+            game_name: "Graphwar Game".to_owned(),
+        }));
+        client.inject_event(GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent {
+            game_state: crate::graphwar_game_state_manager::GraphwarGameState::Setup,
+        }));
+        client.process_events();
+        let rank_events: Vec<GraphwarEvent> = client
+            .event_queue
+            .borrow_mut()
+            .drain_entries()
+            .into_iter()
+            .filter_map(|e| match e {
+                GraphwarEvent::RankRequest(ge::RankRequestEvent { entity_id, rank }) => {
+                    Some(GraphwarEvent::RankInfo(ge::RankInfoEvent {
+                        entity_id,
+                        rank,
+                    }))
+                }
+                _ => None,
+            })
+            .collect();
+        for ev in rank_events {
+            client.inject_event(ev);
+        }
+        client.process_events();
+        {
+            let mut b = backend.borrow_mut();
+            b.client = Some(client);
+            b.resubscribe_to_events();
+        }
+        self.prev_is_leader_local = None;
+        self.ip_dirty = true;
+        if let Some(edit) = self.room_name_line_edit.as_mut() {
+            edit.set_text(&GString::from("Graphwar Game"));
+        }
+    }
+
+    /// Updates `title` and emits `options_changed` in diagnostic builds, returning the current axis discriminant.
+    fn after_options_changed(&mut self) -> i64 {
+        self.force_title_update();
+        let (axis, function, turns, time) = self.diag_bump_options_changed();
+        self.signals()
+            .options_changed()
+            .emit(axis, function, turns, time);
+        axis
+    }
+
+    fn emit_start_requested(&mut self) {
+        self.signals().start_requested().emit();
+    }
+
+    fn emit_exit_requested(&mut self) {
+        self.signals().exit_requested().emit();
+    }
+
+    fn emit_chat_message(&mut self, text: &GString) {
+        let payload = text.clone();
+        self.signals().chat_message().emit(&payload);
+    }
+}
+
+/// Maps raw team ID `2` to `Team::Two` and all other values to `Team::One`.
+fn team_of(raw: i64) -> Team {
+    if raw == 2 {
+        Team::Two
+    } else {
+        Team::One
+    }
+}
+
+#[allow(dead_code)]
+fn cycle_probe() -> (AxisMode, FunctionMode, TurnMode, TimeMode) {
+    (
+        AxisMode::EveryUnit.next(),
+        FunctionMode::NormalFunction.next(),
+        TurnMode::SequentialTurns.next(),
+        TimeMode::Timer1m.next(),
+    )
+}
+
+#[cfg(all(test, not(feature = "player-build")))]
+mod tests {
+    include!("unit_tests/graphwar_setup_control__d1_tests.rs");
+}
 
 struct SetupControlDiagnostics {
     options: SetupOptions,

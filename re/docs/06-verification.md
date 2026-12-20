@@ -5715,3 +5715,55 @@ for probe in setup_entry_scene play_endgame_scene; do
     "$P" re/tools/$probe.py --check --ui-only --client .gw2-build/client
 done
 ```
+
+## 196. 准备页的连接地址与本机探测
+
+〔观测〕Linux 2.0.60 的 `GraphwarSetupControl::process`（`0x4d3180`）在准备页可见性分支之后检查 `ip_dirty`（`0x4d5c0a`，对象 `+0x1f4`）。初始化时已置位，收到 `GameStateInfo::Setup` 再置位。`0x4d5c8d → 0x3ab290` 从自身查 `GameIpLabel`。缺标签或缺客户端都跳过写入，仍在 `0x4d626d` 清标志。下一帧不会自行重试。
+
+〔观测〕`0x4d5cfc → 0x46b180` 取 `GraphwarClientConnectionHandler<TcpStream>`。`0x4d5d37..0x4d5d49` 复制连接地址，`0x4d5d53` 检查后端本地服务端是否存在。远端分支直接显示连接地址，端口为零也照写。`0x4d6229 → 0x3ec130` 将格式化后的字符串交给标签。处理器的共享借用保留到标签写完（`0x4d624e`）。多次查找节点时分别取自身句柄。
+
+| 本地服务端路径 | Linux 调用点和结果〔观测〕 |
+|---|---|
+| 读取 `user://local_ip.config` | `0x4d5d7b / 0x4d5dc1` 只读打开并取文本。`0x4d5e5d / 0x4d5e63` 仅单独一个 `0` 跳过两次写入和探测，`0\n`、空串、`00` 都继续 |
+| 探测前 | `0x4d5f12 / 0x4d5f5e / 0x4d5f84` 尝试写 `0` 并关闭。即使打开失败也到 `0x4d5ff1`，经槽 `0x9bc178` 调 `0x818ee0` |
+| 返回地址 | `0x4d6029..0x4d6099` 成功则用新 IP 和旧端口重新构造地址。失败则保留原地址，含 IPv6 作用域号。注入 IPv6 成功值时不继承旧作用域 |
+| 探测后 | `0x4d60b4` 起尝试写 `1` 并关闭，返回错误也走此处。读到 `1` 不能证明识别出了本机 IP。第二次打开失败也能留下 `0` |
+
+〔观测〕[机器码检查](../tools/setup_ip_oracle.py)驱动原版回调，替代引擎文件操作和本机探测。共 65 例，含五种初态 × 两次写打开的四种组合 × 三类返回值，另查无客户端、缺标签、远端端口零、远端 IPv6 和单个 `0`。每例再跑一帧。只模拟打开失败，未模拟存储介质在写入中途出错。注入的 IPv6 成功值只验证上层处理。
+
+〔观测〕[场景对照](../tools/setup_ip_scene.py)使用隔离网络和实际文件。每端同进程建房四次，依次使用文件缺失、`0`、`0\n` 和空文件。最终单字节分别为 `31 30 31 31`（十六进制）。仅回环时原版保留 `[::1]`。给回环添加指向 `192.0.2.0/32` 的测试路由后，三次实际探测都显示 `198.51.100.37`，第二房仍为 `[::1]`。两种环境下 `9d7fe658` 的 UDP 替代实现都在三次探测中显示 `127.0.0.1`。端口按各自本次连接核对。
+
+〔观测〕远端用回环对端，收到第二次 `Setup` 才覆盖中间手动写入的 `wait`，不创建配置文件。每种网络中，开发版和带符号玩家版分别对齐原版建房 41 次、远端 7 次受检调用及借用值。去符号玩家版复查界面和文件。未据此推断真实局域网的可达性。
+
+〔观测〕另外四份 2.0.60 映像均有从 `process` 直达 `local_ip_address::local_ip` 的具名调用。下表用 Windows RVA 和其他平台映像虚址，仅作静态核对。
+
+| 平台 | 入口 | 调用 | 目标 |
+|---|---|---|---|
+| Android arm64 | `0x4d00a8` | `0x4d270c` | `0x76653c` |
+| Windows x64 | `0xde640` | `0xe1496` | `0x5ad950` |
+| macOS x86_64 | `0x155750` | `0x158448` | `0x491960` |
+| macOS arm64 | `0x130e80` | `0x1334e8` | `0x3ed150` |
+
+〔观测〕Windows DLL 文件偏移 `0x1648a87` 留有 `/local-ip-address-0.6.1/src/windows.rs`。Linux 含 `/neli-0.6.4/src/` 路径（如文件偏移 `0x1a171b`）。〔推断〕按 Windows 版本为 Godot 构建选用 `local-ip-address 0.6.1`，锁定 `neli 0.6.4`。其他平台的原始依赖锁文件未知。
+
+〔观测〕另按[原版行号](../fixtures/file_structure.tsv)复查准备页方法顺序。`62e2f8a8` 合并实现块时把 `is_leader_local`（310–312）移到了三个输入回调和 `ready` 之后，产生四对互不重叠的逆序。现由两种构建共用同一实现，放在 `connect_entry_buttons`（257–281）和 `on_text_change`（462–464）之间。诊断快照和建房辅助移入开发用[诊断层](../scaffold/graphwar_setup_control_diagnostics.rs)。§164 的 31 对重叠记录无需改写。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/setup_ip_oracle.py --check --platforms
+"$P" re/tools/method_boundaries.py --check
+# Use separate namespaces. Never install the test route on the host.
+for mode in plain routed; do
+  unshare --user --map-root-user --net bash -ec '
+    ip link set lo up
+    opts=()
+    if [[ "$1" == routed ]]; then
+        ip addr add 198.51.100.37/32 dev lo
+        ip route add 192.0.2.0/32 dev lo src 198.51.100.37
+        opts=(--routed)
+    fi
+    "$2" re/tools/setup_ip_scene.py --check "${opts[@]}"
+    "$2" re/tools/setup_ip_scene.py --check "${opts[@]}" --ui-only --client .gw2-build/client
+  ' _ "$mode" "$P"
+done
+```

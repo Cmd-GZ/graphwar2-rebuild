@@ -76,6 +76,8 @@ python3 re/tools/test_feature_isolation.py -v
 
 ## 1. GDExtension 入口与两种绑定模式
 
+`gdext-bindings` 启用[准备页的本机 IP 探测](06-verification.md#196-准备页的连接地址与本机探测)。更新前的离线缓存若缺 `local-ip-address 0.6.1` 及其依赖，可在联网时按目标平台运行一次 `cargo fetch --locked --target <triple>`，再按下表离线构建。
+
 原版 `libgraphwarrust.so` 仅导出一个业务符号 `gdext_rust_init`（godot-rust ABI 入口）。本仓库在 `Cargo.toml` 中同时产出 `cdylib` 与 `rlib`，提供两种互斥的绑定模式：
 
 | 构建模式 | 命令 | 特点与用途 |
