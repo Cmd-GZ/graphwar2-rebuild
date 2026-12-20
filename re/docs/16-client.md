@@ -31,7 +31,7 @@
 | JoinIpPopUp | LanLobby | `127.0.0.1:1` → 2 s 内 `DisconnectedPopUp`；`10.255.255.1:12345` → `ConnectingPopUp` |
 | Connecting / Disconnected / ConfirmPlayExit / Chat / EndGame | 多处 | 版式数值见 §7；EndGame 结算框见 §76 |
 | PlayerScreen | MainMenu | 白卡为 `shop_theme.tres` 的 `Button/styles/normal`（非 `Panel`）；三页签：Skins 15 格 / Faces / Hats（§7.5） |
-| ReplayLobby | MainMenu | `user://replays/` 中有多少文件渲染多少条；条目为 `res://replay_entry.tscn`（§63） |
+| ReplayLobby | MainMenu | 从 `user://replays/` 逐帧读取，最后一次局名非空的文件各建一行 `res://replay_entry.tscn`（§63） |
 | GameSetup / PlayScreen | LanLobby / GameSetup | 见 §2.1.5 与 §2.1.10 |
 
 #### 2.1.3 JoinLevelPopUp（关卡预览 / 开局确认）
@@ -1217,7 +1217,8 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 ## 63. 回放列表（S2）行结构按原版重做：五段
 
 - **结论**：一行 = **[录制时间(带秒·UTC)] [关卡名] [4 个模式图标] [▶]**；整屏做到 **0 像素差**。
-- 〔观测〕列表左侧的 UTC 时间来自**文件名**，对局名来自最后一条 `GameNameInfo`。后者缺席或为空就不建行。现由 `GraphwarReplayScreenControl` 从读取器的 `EventInfo` 中提取，见[验证 §32](06-verification.md#32-回放列表与点击回读)。
+- 〔观测〕列表左侧的 UTC 时间来自**文件名**，对局名来自最后一条 `GameNameInfo`。后者缺席或为空就不建行。现由 `GraphwarReplayScreenControl` 从读取器的 `EventInfo` 中提取，见[回放列表与点击回读](06-verification.md#32-回放列表与点击回读)。
+- 〔观测〕首次打开时若目录尚未建立，`get_files_at` 会输出一次无法打开目录的错误，仍可进入空列表。目录存在且为空时没有这条错误。两个文件即使局名相同也能分别显示，见[回放目录刷新验证](06-verification.md#217-回放目录刷新与文件名生命周期)。
 - **证据**：真帧（正版二进制）；`re/tools/frame_capture.py --flow replay --seed-replays`。
 - **档位**：观测（行结构、像素差）。
 - 〔观测〕`client/scenes/screens/replay_lobby.tscn` 的 `ClipButton` 已设置 `clip_children = 2`。
@@ -1235,7 +1236,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ## 65. 回放列表与播放时钟
 
-- 〔观测〕主线程 `0x4c6b40` 建通道并返回控制器和接收端。`0x4c6cc0` 释放旧行并清空待处理队列，按目录逆序排入文件名。`0x4c6f40` 每帧取一份，扫描六类元数据，按对局名与重复文件名过滤。时间按钮的文字为空时才设图标。如有回合上限，再清图标写数字。完整字段、受控目录和 401 份回放见[验证 §32](06-verification.md#32-回放列表与点击回读)。
+- 〔观测〕主线程 `0x4c6b40` 建通道并返回控制器和接收端。`0x4c6cc0` 释放旧行并清空待处理队列，按目录逆序排入文件名。`0x4c6f40` 每帧取一份，扫描六类元数据，按对局名与重复文件名过滤。时间按钮的文字为空时才设图标。如有回合上限，再清图标写数字。完整字段、受控目录和 401 份回放见[回放列表与点击回读](06-verification.md#32-回放列表与点击回读)。
 - 〔观测〕按钮 `0x4c69a0` 点击时新建读取器重读文件，发送空表也会启动。根节点 `0x3a6dd8` 逐项接收，每次调用 `0x514f20` 再切换按钮。队列取尽后按后端、对局面板、回放列表和音频的顺序处理，见 §62。复原端保留调试目录和路径报告。
 - **结论**：原版播放时基 = `GraphwarTickHandler` 墙钟（`Instant::now()`）驱动的定步，`delta` **从不被读**；一 tick = **`16_666_666 ns`**（与我方 `TICK_PERIOD_NS` 一致）。
 - **证据**：Linux `0x4c6b40`/`0x4c6cc0`/`0x4c6f40`/`0x4c69a0`、Win `0x180175db0`/`0x180175f30`/`0x180176190`、arm64 `0x4cadfc`/`0x4caeec`/`0x4cb138` 三平台核对；`0x4b5df0` 侧 `get_fractional_tick 0x519530` 喂点。

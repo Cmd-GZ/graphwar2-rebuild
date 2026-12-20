@@ -903,6 +903,10 @@ func _test_player_screen() -> void:
 			"改名经 Rust GraphwarPlayerConfig 写入 user://player.config")
 
 func _test_replay_lobby() -> void:
+	# This case needs an empty directory. replay_directory.py covers a missing one.
+	if DirAccess.make_dir_recursive_absolute("user://replays/") != OK:
+		_expect(false, "创建空回放目录")
+		return
 	_command("exit_player_settings")
 	await _frames(2)
 	_command("replay")

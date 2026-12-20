@@ -3,7 +3,7 @@
 //! original load_game -> save_game compressed output bytes.
 use gw2_rebuild::_scaffold::replaydiff::gz::crc32;
 use gw2_rebuild::graphwar_game_recorder::{compress_replay, EventInfo};
-use gw2_rebuild::graphwar_replay_reader::{load_game, GraphwarReplayReader};
+use gw2_rebuild::graphwar_replay_reader::{load_game, load_games, GraphwarReplayReader};
 use std::io::Read;
 
 #[derive(serde::Deserialize)]
@@ -72,7 +72,8 @@ fn list_refresh_and_gzip_or_line_failure_scope() {
     for row in rows() {
         match row {
             Row::Directory { names, result } => {
-                reader.load_games(names);
+                reader.games = load_games(names);
+                assert_eq!(reader.games.capacity(), result.len());
                 assert_eq!(reader.games, result);
                 counts.0 += 1;
             }

@@ -18,18 +18,6 @@ pub trait ReplayStorage {
 #[derive(Clone, Copy)]
 pub struct GameFiles;
 
-/// Godot reports a missing directory as an error even though the result
-/// is empty. A fresh installation has no replays/ until its first save.
-#[cfg(feature = "gdext-bindings")]
-pub fn replay_file_names(path: &str) -> godot::builtin::PackedStringArray {
-    use godot::classes::DirAccess;
-    if DirAccess::dir_exists_absolute(path) {
-        DirAccess::get_files_at(path)
-    } else {
-        godot::builtin::PackedStringArray::new()
-    }
-}
-
 #[cfg(feature = "gdext-bindings")]
 impl ReplayStorage for GameFiles {
     type File = godot::obj::Gd<godot::classes::FileAccess>;

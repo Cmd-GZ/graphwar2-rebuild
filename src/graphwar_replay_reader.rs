@@ -55,12 +55,10 @@ pub struct GraphwarReplayReader {
 }
 
 impl GraphwarReplayReader {
-    pub fn load_games<I, S>(&mut self, files: I)
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
-        self.games = files.into_iter().map(Into::into).collect();
+    #[cfg(feature = "gdext-bindings")]
+    pub fn load_games(&mut self, root: &str) {
+        let files = godot::classes::DirAccess::get_files_at(root);
+        self.games = files.to_vec().into_iter().map(|name| name.to_string()).collect();
     }
 
     /// Read and decompress a replay file via the host reader callback.
@@ -77,14 +75,13 @@ impl GraphwarReplayReader {
     }
 }
 
+/// Model a directory listing without a Godot filesystem.
 pub fn load_games<I, S>(files: I) -> Vec<String>
 where
     I: IntoIterator<Item = S>,
     S: Into<String>,
 {
-    let mut reader = GraphwarReplayReader::default();
-    reader.load_games(files);
-    reader.games
+    files.into_iter().map(Into::into).collect()
 }
 
 pub const FILE_ACCESS_CLASS: &str = "FileAccess";

@@ -6431,3 +6431,23 @@ cargo test --offline -p gw2-rebuild --lib mutation_vectors_and_cursor
 cargo test --offline -p gw2-rebuild --lib graphwar_level_manager::
 cargo test --offline --test campaign_open_truth --test campaign_cycle_truth
 ```
+
+## 217. 回放目录刷新与文件名生命周期
+
+〔观测〕Linux `GraphwarReplayReader::load_games` 从 `0x3d76f0` 开始。`0x3d7715` 把 `0x1bf7d7` 起的 15 字节 `user://replays/` 交给 `0x3e9e80`，后者用 `0x1bfbac` 和 `0x1bfbb5` 取 `DirAccess` 与 `get_files_at`。Android `0x3da190` 在 `0x3da1c0` 调 `0x438550`，在 `0x3da294` 调收集器 `0x3b3f30`。Windows 对应的 RVA 为 `0x18f460`、`0x18f48b → 0xfbfe0` 和 `0x18f5a2 → 0x118e80`。
+
+〔观测〕Mac Intel `0x91f4c → 0xe84e0`、ARM64 `0xbabfc → 0xa6f00` 的符号给出了闭包类型。`load_games::{closure#0}` 在 `IntoIter<GString>` 上逐项映射，收集为 `Vec<String>`。两种复原端调试构建的收集器类型经替换包名后都吻合。读取器现在直接取目录，测试宿主通过 `ReplayFiles::load_games` 更新传入的读取器。离线自由函数 `load_games` 只模拟已有文件名的列表。
+
+〔观测〕[目录探针](../tools/replay_directory.py) 沿用[读取器探针](../tools/replay_reader_oracle.py) 提供的 Godot 边界，在同一个 Linux 原版读取器上依次输入空表、`["b", "", "01", "中", "a", "b"]`、单文件和空表。`0x3d7813` 先复制全部名字，`0x3d7869` 把临时向量交给 `0x3bf8a0`。每个元素在 `0x3bf9da` 格式化，紧接着在 `0x3bfa0d` 析构。`0x3bfa57` 释放非空临时向量后，`0x3d78aa`、`0x3d78c8` 才释放旧名字的分配和旧列表。`0x3d78ce..0x3d78dc` 装入新表，`0x3d78e5` 最后释放 Godot 数组。〔逐位〕四次的文件名字节与输入逐项相同，容量等于文件数。
+
+〔观测〕两端用 Godot 4.7.2、独立新存档和 1600 × 900 窗口连续进入四次列表。第一次目录缺失，`get_files_at` 报一次错，目录仍不存在。第二次目录为空，无报错，两次都能进入空列表。第三次八个文件中，空事件和最后一次把局名清空的两份都无行，另有两个文件同名为 `same` 的对局各占一行。局名依次为 `🐾、中文、same、2、10、same`。删除 `中文` 再进入只少该行。隐藏与点击期间的处理见 §211。
+
+〔推断〕复原端以 `to_vec().into_iter()` 表达上述所有权。〔未知〕原作者的具体写法、各平台文件系统的完整排序规则，以及 Godot 内部引用计数的逐次变化。冻结语料、原版边界模拟与真实目录分别验证，不能用离线名字列表证明磁盘行为。
+
+```bash
+.reference/venv/bin/python re/tools/replay_directory.py --check --library client/libgw2_rebuild.so --client client
+.reference/venv/bin/python re/tools/replay_rows_scene.py --check --client client
+.reference/venv/bin/python re/tools/replay_reader_oracle.py --check
+.reference/venv/bin/python re/tools/replay_control_oracle.py --check
+GW2_ORACLE_PYTHON="$PWD/.reference/venv/bin/python" cargo test --offline --test replay_reader_truth --test lobby_replay_control_truth
+```

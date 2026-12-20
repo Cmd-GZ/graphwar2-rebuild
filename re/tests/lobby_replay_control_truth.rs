@@ -25,7 +25,7 @@ use gw2_rebuild::graphwar_replay_control::{
     DEFAULT_FUNCTION_MODE, DEFAULT_TIME_MODE, DEFAULT_TURN_MODE, ENTRY_INFO_SIZE, RC_INNER_SIZE,
     STRUCT_SIZE,
 };
-use gw2_rebuild::graphwar_replay_reader::parse_event_lines;
+use gw2_rebuild::graphwar_replay_reader::{parse_event_lines, GraphwarReplayReader};
 use gw2_rebuild::graphwar_turn_manager::TurnMode;
 
 // ===========================================================================
@@ -622,14 +622,14 @@ impl RecordingReplayHost {
 }
 
 impl ReplayFiles for RecordingReplayHost {
-    fn load_games(&mut self) -> Vec<String> {
+    fn load_games(&mut self, reader: &mut GraphwarReplayReader) {
         self.load_games_calls += 1;
-        self.games.clone()
+        reader.games = self.games.clone();
     }
 
     fn load_game(
         &mut self,
-        reader: &gw2_rebuild::graphwar_replay_reader::GraphwarReplayReader,
+        reader: &GraphwarReplayReader,
         file_name: &str,
     ) -> LoadedGame {
         assert_eq!(reader.games, self.games);
@@ -1003,7 +1003,7 @@ fn replay_control_defaults_event_scanning_latest_wins_and_skip_guards() {
 /// `update_replay_list::{{closure}}`（Win `0x180175c20` / Linux `0x4c69a0` / arm64 `0x4cac88`）：
 /// * `TimeModeButton` 先判 `get_text() == ""` 才设时间图标；
 /// * 若存在 `TurnLimitInfo(Some(n))`，再调 `set_button_icon(nil)` 清空图标并 `set_text(n.to_string())`；
-/// * 点击 `PlayReplayButton` 回调调用 `load_games()` + `load_game(file_name)` 并把事件流发往 `Receiver`。
+/// * 点击 `PlayReplayButton` 后先刷新读取器，再次加载选中的文件并把事件流发往 `Receiver`。
 #[test]
 fn replay_control_time_mode_button_and_turn_limit_override_and_play_callback() {
     let files = HashMap::from([

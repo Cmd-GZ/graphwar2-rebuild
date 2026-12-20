@@ -21,6 +21,7 @@ use std::collections::HashMap;
 use gw2_rebuild::graphwar_game_recorder::{EventInfo, GraphwarEvent};
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use gw2_rebuild::graphwar_replay_control::*;
+use gw2_rebuild::graphwar_replay_reader::GraphwarReplayReader;
 use gw2_rebuild::graphwar_turn_manager::TurnMode;
 
 #[derive(Default)]
@@ -35,14 +36,14 @@ struct MiniReplayHost {
 }
 
 impl ReplayFiles for MiniReplayHost {
-    fn load_games(&mut self) -> Vec<String> {
+    fn load_games(&mut self, reader: &mut GraphwarReplayReader) {
         self.load_games_calls += 1;
-        self.games.clone()
+        reader.games = self.games.clone();
     }
 
     fn load_game(
         &mut self,
-        _reader: &gw2_rebuild::graphwar_replay_reader::GraphwarReplayReader,
+        _reader: &GraphwarReplayReader,
         file_name: &str,
     ) -> LoadedGame {
         self.load_game_calls.push(file_name.to_string());

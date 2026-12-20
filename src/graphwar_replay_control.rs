@@ -26,7 +26,7 @@ pub enum ReplayProcessStep<N = ReplayRowId> {
 
 /// Filesystem seam for enumerating and loading saved replay files.
 pub trait ReplayFiles {
-    fn load_games(&mut self) -> Vec<String>;
+    fn load_games(&mut self, reader: &mut GraphwarReplayReader);
     fn load_game(&mut self, reader: &GraphwarReplayReader, file_name: &str) -> LoadedGame;
 }
 
@@ -323,7 +323,7 @@ impl<N: Clone, C> GraphwarReplayScreenControl<N, C> {
             host.queue_free_row(row);
         }
         self.entries.clear();
-        self.replay_reader.load_games(host.load_games());
+        host.load_games(&mut self.replay_reader);
         self.pending_replays.clear();
         for name in self.replay_reader.games.iter().rev() {
             self.pending_replays.push_back(name.clone());
@@ -368,7 +368,7 @@ impl<N: Clone, C> GraphwarReplayScreenControl<N, C> {
                 file_name,
             } = &capture;
             let mut reader = GraphwarReplayReader::default();
-            reader.load_games(files.load_games());
+            files.load_games(&mut reader);
             let events = files.load_game(&reader, file_name);
             replay_tx.send(events).is_ok()
         };
@@ -489,9 +489,8 @@ pub mod godot_host {
     }
 
     impl ReplayFiles for Directory {
-        fn load_games(&mut self) -> Vec<String> {
-            let packed = crate::_scaffold::replay_store::replay_file_names(self.root());
-            packed.as_slice().iter().map(ToString::to_string).collect()
+        fn load_games(&mut self, reader: &mut GraphwarReplayReader) {
+            reader.load_games(self.root());
         }
 
         fn load_game(&mut self, reader: &GraphwarReplayReader, file_name: &str) -> LoadedGame {
@@ -532,8 +531,8 @@ pub mod godot_host {
     }
 
     impl ReplayFiles for GodotReplayHost<'_> {
-        fn load_games(&mut self) -> Vec<String> {
-            self.directory.load_games()
+        fn load_games(&mut self, reader: &mut GraphwarReplayReader) {
+            self.directory.load_games(reader);
         }
 
         fn load_game(&mut self, reader: &GraphwarReplayReader, file_name: &str) -> LoadedGame {
