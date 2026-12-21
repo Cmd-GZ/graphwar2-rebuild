@@ -15,16 +15,39 @@ from hashmap_order_scene import (
 )
 
 
-def orig_ev(ordinal: int, site: str, label: str, *, delta: int = 1, ev: str | None = None, phase: str = "m1") -> dict:
-    return dict(ordinal=ordinal, delta=delta, seq=ordinal, phase=phase, site=site, label=label, ev=ev, ctor=None)
+def orig_ev(
+    ordinal: int,
+    site: str,
+    label: str,
+    *,
+    delta: int = 1,
+    ev: str | None = None,
+    resub: bool = False,
+    phase: str = "m1",
+) -> dict:
+    return dict(
+        ordinal=ordinal, delta=delta, seq=ordinal, phase=phase, site=site,
+        label=label, ev=ev, ctor=None, resub=resub, release=False, site_rank=0,
+    )
 
 
-def reb_ev(ordinal: int, label: str, *, ev: str | None = None, ctor: str | None = None, phase: str = "m1") -> dict:
-    return dict(ordinal=ordinal, delta=1, seq=ordinal, phase=phase, site="0x1000", label=label, ev=ev, ctor=ctor)
+def reb_ev(
+    ordinal: int,
+    label: str,
+    *,
+    ev: str | None = None,
+    ctor: str | None = None,
+    resub: bool = False,
+    phase: str = "m1",
+) -> dict:
+    return dict(
+        ordinal=ordinal, delta=1, seq=ordinal, phase=phase, site="0x1000",
+        label=label, ev=ev, ctor=ctor, resub=resub, release=False, site_rank=0,
+    )
 
 
 class HashMapOrderTests(unittest.TestCase):
-    def test_conservation_gap_is_detected(self):
+    def test_conservation_gap_and_missing_seed_detected(self):
         base_trace = dict(
             map_inits=[
                 dict(seq=1, tid=10, role="server#1", phase="m1", k0="100", delta=1, site=0x450233, fn=0x4500C0, caller=0, ev=None),
@@ -44,6 +67,20 @@ class HashMapOrderTests(unittest.TestCase):
         bad = annotate_and_verify("original", gapped, [(0x4500C0, 0x453000)], [])
         self.assertEqual(len(bad["conservation_gaps"]), 1)
         self.assertEqual(bad["conservation_gaps"][0]["diff"], 1)
+
+        # Missing getrandom(16) seed (e.g. pre-dlopen .init_array gap) MUST be flagged.
+        no_seed = copy.deepcopy(base_trace)
+        no_seed["entropy"] = []
+        bad_seed = annotate_and_verify("original", no_seed, [(0x4500C0, 0x453000)], [])
+        self.assertEqual(len(bad_seed["conservation_gaps"]), 1)
+        self.assertEqual(bad_seed["conservation_gaps"][0].get("reason"), "missing_seed_getrandom16")
+
+        # Gap between seed_k0 and first observed k0 MUST be flagged.
+        pre_gap = copy.deepcopy(base_trace)
+        pre_gap["entropy"][0]["k0"] = "98"
+        bad_pre = annotate_and_verify("original", pre_gap, [(0x4500C0, 0x453000)], [])
+        self.assertEqual(len(bad_pre["conservation_gaps"]), 1)
+        self.assertEqual(bad_pre["conservation_gaps"][0]["diff"], 2)
 
     def test_control_a_server_startup_swap_detected(self):
         oe = [
@@ -77,7 +114,6 @@ class HashMapOrderTests(unittest.TestCase):
         ]
         self.assertEqual(compare_thread_ledgers(oe, re_post)["diffs"], [])
 
-        # Pre-e32f26d2 skipped constructing the discarded HashMap on duplicate subscriptions.
         re_pre = [re_post[0], re_post[3]]
         diffs = compare_thread_ledgers(oe, re_pre)["diffs"]
         self.assertGreaterEqual(len(diffs), 2)
@@ -101,15 +137,68 @@ class HashMapOrderTests(unittest.TestCase):
         ]
         self.assertEqual(compare_thread_ledgers(oe, re_with_parse)["diffs"], [])
 
-        # Missing MathFunction::new("0") drops the 3 regex maps between shot 0 and shot 1.
         re_const_only = [re_with_parse[0], re_with_parse[4]]
         diffs = compare_thread_ledgers(oe, re_const_only)["diffs"]
         self.assertEqual(len(diffs), 4)
         self.assertEqual(diffs[0]["orig"], "regex::GroupInfo")
         self.assertEqual(diffs[0]["reb"], "ShotCalculator::seen")
 
+    def test_multi_map_field_order_swaps_detected(self):
+        # BanList: HashSet<IpAddr> (banned) before HashMap<u32, IpAddr> (by_connection).
+        oe_ban = [orig_ev(0, "0x4503aa", "game_server_thread", delta=2)]
+        re_ban_ok = [
+            reb_ev(0, "HashSet<net::ip_addr::IpAddr> @ <GraphwarBanList>::new"),
+            reb_ev(1, "HashMap<u32, net::ip_addr::IpAddr> @ <GraphwarBanList>::new"),
+        ]
+        self.assertEqual(compare_thread_ledgers(oe_ban, re_ban_ok)["diffs"], [])
+        self.assertEqual(len(compare_thread_ledgers(oe_ban, [re_ban_ok[1], re_ban_ok[0]])["diffs"]), 2)
+
+        # ServerConnHandler: connections before last_received.
+        oe_conn = [orig_ev(0, "0x522a3a", "Rc::new_cyclic(GraphwarServerConnectionHandler)", delta=2)]
+        re_conn_ok = [
+            reb_ev(0, "HashMap<u32, ConnectionInfo<TcpStream>> @ <GraphwarServerConnectionHandler>::new"),
+            reb_ev(1, "HashMap<u32, u32> @ <GraphwarServerConnectionHandler>::new"),
+        ]
+        self.assertEqual(compare_thread_ledgers(oe_conn, re_conn_ok)["diffs"], [])
+        self.assertEqual(len(compare_thread_ledgers(oe_conn, [re_conn_ok[1], re_conn_ok[0]])["diffs"]), 2)
+
+        # LifeData: alive (bool) before death_tick (u32).
+        oe_life = [
+            orig_ev(0, "0x523e3e", "Rc::new_cyclic(GraphwarLifeManager)"),
+            orig_ev(1, "0x523e98", "Rc::new_cyclic(GraphwarLifeManager)"),
+        ]
+        re_life_ok = [
+            reb_ev(0, "HashMap<u32, bool> @ <GraphwarLifeData>::new"),
+            reb_ev(1, "HashMap<u32, u32> @ <GraphwarLifeData>::new"),
+        ]
+        self.assertEqual(compare_thread_ledgers(oe_life, re_life_ok)["diffs"], [])
+        self.assertEqual(len(compare_thread_ledgers(oe_life, [re_life_ok[1], re_life_ok[0]])["diffs"]), 2)
+
+        # EntityDrawer: closing_ticks (f64), sprites[0..3] (Sprite2D), name_labels (RichTextLabel).
+        oe_ent = [orig_ev(0, "0x4b4047", "EntityDrawer::init", delta=5)]
+        re_ent_ok = [
+            reb_ev(0, "HashMap<u32, f64> @ <EntityDrawer as IControl>::init"),
+            reb_ev(1, "HashMap<u32, gd::Gd<gd::Sprite2D>> @ <EntityDrawer as IControl>::init"),
+            reb_ev(2, "HashMap<u32, gd::Gd<gd::Sprite2D>> @ <EntityDrawer as IControl>::init"),
+            reb_ev(3, "HashMap<u32, gd::Gd<gd::Sprite2D>> @ <EntityDrawer as IControl>::init"),
+            reb_ev(4, "HashMap<u32, gd::Gd<gd::RichTextLabel>> @ <EntityDrawer as IControl>::init"),
+        ]
+        self.assertEqual(compare_thread_ledgers(oe_ent, re_ent_ok)["diffs"], [])
+        self.assertNotEqual(compare_thread_ledgers(oe_ent, list(reversed(re_ent_ok)))["diffs"], [])
+
+        # TextureLoader: swapping axis and chat MUST fail.
+        oe_tex = [
+            orig_ev(0, "0x4c91cd", "GraphwarTextureLoader::new"),
+            orig_ev(1, "0x4ce6db", "GraphwarTextureLoader::new"),
+        ]
+        re_tex_ok = [
+            reb_ev(0, "HashMap<AxisMode, gd::Gd<gd::Texture2D>> @ <GraphwarTextureLoader>::load_with_slot"),
+            reb_ev(1, "HashMap<ChatTextures, gd::Gd<gd::Texture2D>> @ <GraphwarTextureLoader>::load_with_slot"),
+        ]
+        self.assertEqual(compare_thread_ledgers(oe_tex, re_tex_ok)["diffs"], [])
+        self.assertEqual(len(compare_thread_ledgers(oe_tex, [re_tex_ok[1], re_tex_ok[0]])["diffs"]), 2)
+
     def test_regex_map_type_prefix_precedence(self):
-        # Even if fuzzy backtrace tail contains GroupInfoInner, the HashMap<State, ...> prefix wins.
         ev = reb_ev(
             0,
             "HashMap<regex_automata::util::determinize::state::State, regex_automata::hybrid::id::LazyStateID> @ "
@@ -117,32 +206,42 @@ class HashMapOrderTests(unittest.TestCase):
         )
         self.assertEqual(canonical_reb(ev, []), "regex::DfaCache")
 
-    def test_main_resubscribe_permutation_and_strict_dev_diagnostics(self):
+    def test_main_resubscribe_vs_deterministic_sub_and_dev_diag(self):
         oe = [
-            orig_ev(0, "0x8d3d16", "fn_0x8d3d00"),
+            orig_ev(0, "0x8bbfc2", "fn_0x8bbf90"),
             orig_ev(1, "0x3a28b1", "GraphwarRootNode::init"),
-            orig_ev(2, "0x3d4d3a", "GraphwarEventHandler::subscribe_to_event [tick_event]", ev="tick_event"),
-            orig_ev(3, "0x3d4d3a", "GraphwarEventHandler::subscribe_to_event [pos_info_event]", ev="pos_info_event"),
-            orig_ev(4, "0x4ad3b9", "GraphwarLevelManager::new"),
+            orig_ev(2, "0x3d4d3a", "GraphwarEventHandler::subscribe_to_event [tick_event]", ev="tick_event", resub=False),
+            orig_ev(3, "0x3d4d3a", "GraphwarEventHandler::subscribe_to_event [pos_info_event]", ev="pos_info_event", resub=False),
+            orig_ev(4, "0x3d4d3a", "GraphwarEventHandler::subscribe_to_event [tick_event]", ev="tick_event", resub=True),
+            orig_ev(5, "0x3d4d3a", "GraphwarEventHandler::subscribe_to_event [pos_info_event]", ev="pos_info_event", resub=True),
+            orig_ev(6, "0x4ad3b9", "GraphwarLevelManager::new"),
         ]
-        re_perm = [
-            reb_ev(0, "HashMap<TypeId, gd::DynTraitImpl> @ godot_core::registry::class::default_registration_info"),
+        # Permuting inside resubscribe_to_events (resub=True) is allowed; deterministic sub (resub=False) stays ordered.
+        re_ok = [
+            reb_ev(0, "HashMap<String, u16> @ <godot_core::meta::class_id::ClassIdCache>::new"),
             reb_ev(1, "HashMap<String, gd::Gd<gd::Control>> @ set_global_logger <- <GraphwarRootNode>"),
-            reb_ev(2, "<GraphwarEventHandler>::subscribe_to_event", ev="pos_info_event"),
-            reb_ev(3, "<GraphwarEventHandler>::subscribe_to_event", ev="tick_event"),
-            reb_ev(4, "HashMap<String, LevelData> @ <GraphwarLevelManager>::new"),
+            reb_ev(2, "<GraphwarEventHandler>::subscribe_to_event", ev="tick_event", resub=False),
+            reb_ev(3, "<GraphwarEventHandler>::subscribe_to_event", ev="pos_info_event", resub=False),
+            reb_ev(4, "<GraphwarEventHandler>::subscribe_to_event", ev="pos_info_event", resub=True),
+            reb_ev(5, "<GraphwarEventHandler>::subscribe_to_event", ev="tick_event", resub=True),
+            reb_ev(6, "HashMap<String, LevelData> @ <GraphwarLevelManager>::new"),
         ]
-        res = compare_main_ledger(oe, re_perm, strict_main=True)
+        res = compare_main_ledger(oe, re_ok, strict_main=True)
         self.assertEqual(res["diffs"], [])
         self.assertEqual(res["resub_perm_blocks"], 1)
 
-        # Substituting an event inside the sub:* block MUST fail.
-        re_bad_sub = copy.deepcopy(re_perm)
-        re_bad_sub[2]["ev"] = "life_info_event"
+        # Swapping deterministic (non-resubscribe) sub:* events MUST fail!
+        re_bad_det = copy.deepcopy(re_ok)
+        re_bad_det[2]["ev"], re_bad_det[3]["ev"] = re_bad_det[3]["ev"], re_bad_det[2]["ev"]
+        self.assertEqual(len(compare_main_ledger(oe, re_bad_det, strict_main=True)["diffs"]), 2)
+
+        # Substituting an event inside resub:* MUST fail.
+        re_bad_sub = copy.deepcopy(re_ok)
+        re_bad_sub[4]["ev"] = "life_info_event"
         self.assertNotEqual(compare_main_ledger(oe, re_bad_sub, strict_main=True)["diffs"], [])
 
         # Adding a dev-only diagnostic map is accounted for in dev mode and rejected in strict_main mode.
-        re_dev = copy.deepcopy(re_perm)
+        re_dev = copy.deepcopy(re_ok)
         re_dev.insert(2, reb_ev(2, "HashMap<usize, RootNodeDiagnostics> @ ROOT_DIAGNOSTICS::__rust_std_internal_init_fn"))
         dev_res = compare_main_ledger(oe, re_dev, strict_main=False)
         self.assertEqual(dev_res["diffs"], [])
@@ -150,9 +249,41 @@ class HashMapOrderTests(unittest.TestCase):
         strict_res = compare_main_ledger(oe, re_dev, strict_main=True)
         self.assertEqual(len(strict_res["diffs"]), 1)
 
+    def test_tier3_polling_regex_validation(self):
+        oe = [
+            orig_ev(0, "0x3a28b1", "GraphwarRootNode::init"),
+            orig_ev(1, "0x783dc6", "fn_0x783d10"),
+            orig_ev(2, "0x778605", "fn_0x7785b0"),
+            orig_ev(3, "0x778605", "fn_0x7785b0"),
+            orig_ev(4, "0x479014", "BotData::new"),
+        ]
+        # Extra complete polling regex triple on rebuilt is accepted under allow_polling_regex=True.
+        re_extra_rx = [
+            reb_ev(0, "HashMap<String, gd::Gd<gd::Control>> @ <GraphwarRootNode>"),
+            reb_ev(1, "HashMap<Arc<str>, regex_automata::util::primitives::SmallIndex> @ GroupInfoInner"),
+            reb_ev(2, "HashMap<regex_automata::util::determinize::state::State, ...> @ regex_automata::hybrid"),
+            reb_ev(3, "HashMap<regex_automata::util::determinize::state::State, ...> @ regex_automata::hybrid"),
+            reb_ev(4, "HashMap<Arc<str>, regex_automata::util::primitives::SmallIndex> @ GroupInfoInner"),
+            reb_ev(5, "HashMap<regex_automata::util::determinize::state::State, ...> @ regex_automata::hybrid"),
+            reb_ev(6, "HashMap<regex_automata::util::determinize::state::State, ...> @ regex_automata::hybrid"),
+            reb_ev(7, "HashMap<u32, SoldierBotData> @ <BotData>::new"),
+        ]
+        ok = compare_main_ledger(oe, re_extra_rx, strict_main=True, allow_polling_regex=True)
+        self.assertEqual(ok["diffs"], [])
+        self.assertEqual((ok["orig_non_regex_biz"], ok["reb_non_regex_biz"]), (2, 2))
+        self.assertEqual((ok["orig_regex_triples"], ok["reb_regex_triples"]), (1, 2))
+
+        # Truncated/malformed regex triple MUST fail.
+        re_bad_rx = re_extra_rx[:-2] + [re_extra_rx[-1]]
+        self.assertNotEqual(compare_main_ledger(oe, re_bad_rx, strict_main=True, allow_polling_regex=True)["diffs"], [])
+
+        # Missing non-regex business container (BotData::new) MUST fail even with allow_polling_regex=True!
+        re_missing_biz = re_extra_rx[:-1]
+        self.assertNotEqual(compare_main_ledger(oe, re_missing_biz, strict_main=True, allow_polling_regex=True)["diffs"], [])
+
     def test_fixtures_schema_and_invariants(self):
         ledger_rows = [l.split("\t") for l in LEDGER.read_text().splitlines() if l and not l.startswith("#")]
-        self.assertEqual(len(ledger_rows) - 1, 175)
+        self.assertEqual(len(ledger_rows) - 1, 177)
         self.assertEqual(ledger_rows[1][4], "EventHandler::new")
         self.assertEqual(ledger_rows[2][4], "ModuleContainer::new")
 
@@ -163,11 +294,11 @@ class HashMapOrderTests(unittest.TestCase):
             self.assertIn("p3_paired_turn", names)
             self.assertIn("p5_client_screens", names)
             for r in rows:
-                self.assertEqual(r["gdext_orig"], 30)
-                self.assertEqual(r["gdext_reb"], 26)
+                self.assertEqual(r["gdext_orig"], 32)
+                self.assertEqual(r["gdext_reb"], 27)
                 self.assertEqual(r["dev_diag_count"], 0)
-                if r["scenario"] not in ("p3_bot_case1", "p3_bot4_rematch"):
-                    self.assertEqual(r["main_diffs"], 0)
+                self.assertEqual(r["main_diffs"], 0)
+                if not r.get("polling_regex_allowed"):
                     self.assertEqual(r["main_orig_biz"], r["main_reb_biz"])
 
 

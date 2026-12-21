@@ -44,7 +44,7 @@
 
         let state = Arc::new(Mutex::new(false));
         let room_info = Arc::new(Mutex::new(GameInfo::default()));
-        let mut data = GameServerData::new(
+        let mut data = GameServerData::with_modules(
             Rc::clone(&modules),
             Arc::clone(&state),
             Arc::clone(&room_info),

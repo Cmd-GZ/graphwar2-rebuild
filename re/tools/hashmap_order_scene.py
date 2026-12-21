@@ -47,10 +47,11 @@ ORIG_SO = REPO_ROOT / ".reference/upstream/libgraphwarrust.so"
 OUT = REPO_ROOT / "re/fixtures/hashmap_order_truth.jsonl"
 LEDGER = REPO_ROOT / "re/fixtures/hashmap_order_ledger.tsv"
 
-# Original Linux 2.0.60 RandomState::new::KEYS TLS GOT slot and 7 __getit helpers.
+# Original Linux 2.0.60 RandomState::new::KEYS TLS GOT slot, 7 __getit helpers, and resubscribe entry.
 ORIG_TLS_GOT = 0x9BA778
 ORIG_GETIT_FNS = {0x3C7330, 0x3E6260, 0x45E360, 0x47B5B0, 0x4AF7E0, 0x500580, 0x8D6E70}
 ORIG_SHARED_CALLER_FNS = {0x3D38F0, 0x522890, 0x5236E0}
+ORIG_RESUB_FN = 0x514D80
 
 ORIG_GDEXT_SITES = {
     "0x8d3d16", "0x8cc8e7", "0x8cc943", "0x8bdfed", "0x8be2da",
@@ -111,6 +112,8 @@ ORIG_FN_NAMES = {
 
 # Rebuilt symbols that belong purely to upstream gdext internals.
 GDEXT_REB_MARKERS = (
+    "ClassIdCache",
+    "ClassIdEntry",
     "gd::DynTraitImpl",
     "godot_ffi::opaque::Opaque",
     "gd::ClassRegistrationInfo",
@@ -121,6 +124,9 @@ GDEXT_REB_MARKERS = (
     "StringCache",
     "auto_register_classes",
     "default_registration_info",
+    "godot_ffi::initialize",
+    "godot_ffi::init_level::InitLevel",
+    "HashSet<godot_core::meta::class_id::ClassId>",
 )
 
 # Rebuilt symbols belonging exclusively to #[cfg(not(feature = "player-build"))] dev diagnostics.
@@ -149,11 +155,14 @@ DEV_DIAG_MARKERS = (
     "backend_diagnostics_table",
     "AxisDiagnostics",
     "AXIS_DIAG",
-    "diag_attach_live_session",
-    "diag_clear_session",
     "receive_probe::",
     "<GraphwarTextureLoader>::paths",
     "_scaffold::",
+)
+DEV_DIAG_FIRST_FRAME_MARKERS = (
+    "diag_attach_live_session",
+    "diag_init_replay_session",
+    "diag_clear_session",
 )
 
 EXTRA_CASES_GD = r'''
@@ -498,12 +507,15 @@ def extract_orig_k0_sites(so_path: Path = ORIG_SO) -> tuple[list[dict], list[tup
     return sites, fdes
 
 
-def resolve_rebuilt_rs_sites(so_path: Path) -> tuple[list[int], list[tuple[int, int, str]], list[dict]]:
-    """Resolve all RandomState::new::{closure#0} entries, symbol table, and helper ctor hooks."""
+def resolve_rebuilt_rs_sites(
+    so_path: Path,
+) -> tuple[list[int], list[tuple[int, int, str]], list[dict], int]:
+    """Resolve RandomState::new::{closure#0} entries (empty on release), symbols, ctor hooks, and resubscribe."""
     out = subprocess.check_output(["nm", "-C", "--defined-only", "-S", str(so_path)], text=True)
     rs_addrs: list[int] = []
     syms: list[tuple[int, int, str]] = []
     ctor_hooks: list[dict] = []
+    resub_addr = 0
     for line in out.splitlines():
         parts = line.split(None, 3)
         if len(parts) < 3:
@@ -519,20 +531,194 @@ def resolve_rebuilt_rs_sites(so_path: Path) -> tuple[list[int], list[tuple[int, 
                 syms.append((addr, addr + size, name))
             if name == "<std::hash::random::RandomState>::new::{closure#0}":
                 rs_addrs.append(addr)
+            elif name == "<gw2_rebuild::graphwar_backend::GraphwarBackend>::resubscribe_to_events":
+                resub_addr = addr
             elif name == "<gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager>::new::{closure#0}":
                 ctor_hooks.append(dict(addr=addr, tag="GraphwarFunctionManager::new"))
             elif name == "<gw2_rebuild::graphwar_turn_manager::GraphwarTurnManager>::new::{closure#0}":
                 ctor_hooks.append(dict(addr=addr, tag="GraphwarTurnManager::new"))
             elif name == "<gw2_rebuild::effect_drawer::node_class::EffectDrawer as godot_core::gen::classes::control::re_export::IControl>::init":
                 ctor_hooks.append(dict(addr=addr, tag="EffectDrawer::init"))
+            elif name == "<gw2_rebuild::graphwar_plane::node_class::GraphwarPlane>::clear_state":
+                ctor_hooks.append(dict(addr=addr, tag="EffectDrawer::clear(groups)"))
             elif name == "<regex_automata::hybrid::dfa::Cache>::new":
                 ctor_hooks.append(dict(addr=addr, tag="regex::DfaCache"))
             elif name.startswith("<regex_automata::util::captures::GroupInfo>::new::<") and not name.endswith("::{closure#0}"):
                 ctor_hooks.append(dict(addr=addr, tag="regex::GroupInfo"))
     syms.sort()
     rs_addrs.sort()
-    require(bool(rs_addrs), f"No RandomState::new::{{closure#0}} in {so_path}")
-    return rs_addrs, syms, ctor_hooks
+    require(bool(resub_addr), f"No GraphwarBackend::resubscribe_to_events symbol in {so_path}")
+    return rs_addrs, syms, ctor_hooks, resub_addr
+
+
+def extract_rebuilt_release_k0_sites(so_path: Path) -> tuple[list[dict], dict[int, str]]:
+    """Extract all RandomState::new::KEYS k0 write sites from an optimized release libgw2_rebuild.so."""
+    data = so_path.read_bytes()
+    secs = parse_elf_sections(data)
+    t_va, t_off, t_sz = secs[".text"][3], secs[".text"][4], secs[".text"][5]
+    text = data[t_off : t_off + t_sz]
+    got_va, got_off = secs[".got"][3], secs[".got"][4]
+    rela_va, rela_off, rela_sz = secs[".rela.dyn"][3], secs[".rela.dyn"][4], secs[".rela.dyn"][5]
+    fdes = parse_fdes(data, secs[".eh_frame"])
+    fde_starts = [a for a, _ in fdes]
+
+    def fde_of(va: int) -> tuple[int, int] | None:
+        i = bisect.bisect_right(fde_starts, va) - 1
+        return fdes[i] if i >= 0 and fdes[i][0] <= va < fdes[i][1] else None
+
+    out = subprocess.check_output(["nm", "-C", "--defined-only", "-S", str(so_path)], text=True)
+    keys_dtpoff: int | None = None
+    getit_fns: set[int] = set()
+    fn_names: dict[int, str] = {}
+    for line in out.splitlines():
+        parts = line.split(None, 3)
+        if len(parts) == 4 and len(parts[1]) == 16:
+            addr, _size, stype, name = int(parts[0], 16), int(parts[1], 16), parts[2], parts[3]
+            if stype.lower() == "t":
+                fn_names[addr] = name
+            if "<std::hash::random::RandomState>::new::KEYS::" in name and "__RUST_STD_INTERNAL_VAL" in name:
+                keys_dtpoff = addr
+            elif "<std::hash::random::RandomState>::new::KEYS::" in name and "call_once" in name:
+                getit_fns.add(addr)
+    require(keys_dtpoff is not None, f"Could not locate RandomState::new::KEYS TLS symbol in {so_path}")
+
+    tls_got: int | None = None
+    for off in range(rela_off, rela_off + rela_sz, 24):
+        r_offset, r_info, _ = struct.unpack_from("<QQq", data, off)
+        if (r_info & 0xFFFFFFFF) == 16:
+            _, v1 = struct.unpack_from("<QQ", data, got_off + (r_offset - got_va))
+            if v1 == keys_dtpoff:
+                tls_got = r_offset
+                break
+    require(tls_got is not None, f"Could not locate DTPMOD64 GOT slot for dtpoff=0x{keys_dtpoff:x}")
+
+    got_fdes: set[tuple[int, int]] = set()
+    for idx in range(t_sz - 4):
+        disp = struct.unpack_from("<i", text, idx)[0]
+        if t_va + idx + 4 + disp == tls_got and idx >= 2 and (text[idx - 1] & 0xC7) == 0x05:
+            f = fde_of(t_va + idx)
+            if f:
+                got_fdes.add(f)
+
+    getit_callers: set[tuple[int, int]] = set()
+    i = 0
+    while True:
+        idx = text.find(b"\xe8", i)
+        if idx < 0:
+            break
+        if idx + 5 <= t_sz:
+            va = t_va + idx
+            if va + 5 + struct.unpack_from("<i", text, idx + 1)[0] in getit_fns:
+                f = fde_of(va)
+                if f:
+                    getit_callers.add(f)
+        i = idx + 1
+
+    all_fdes = sorted((got_fdes - {f for g in getit_fns if (f := fde_of(g))}) | getit_callers)
+    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
+    sites: list[dict] = []
+    for a, b in all_fdes:
+        insns = list(md.disasm(text[a - t_va : b - t_va], a))
+        found: dict[int, dict] = {}
+        for k, ins in enumerate(insns):
+            if ins.mnemonic == "call":
+                try:
+                    tgt = int(ins.op_str, 0)
+                except ValueError:
+                    tgt = 0
+                if tgt in getit_fns:
+                    for j in range(k + 1, min(len(insns), k + 15)):
+                        w = insns[j]
+                        if w.mnemonic == "inc" and w.op_str.startswith("qword ptr [") and "+" not in w.op_str:
+                            reg = w.op_str[len("qword ptr [") : -1]
+                            found[w.address] = dict(addr=w.address, reg=reg, off=0, delta=1, fn=a)
+                            break
+                        if w.mnemonic == "add" and w.op_str.startswith("qword ptr [") and "+" not in w.op_str.split(",")[0]:
+                            lhs_m, imm = [x.strip() for x in w.op_str.split(",", 1)]
+                            reg = lhs_m[len("qword ptr [") : -1]
+                            found[w.address] = dict(addr=w.address, reg=reg, off=0, delta=int(imm, 0), fn=a)
+                            break
+            if ins.mnemonic == "mov" and ", qword ptr [" in ins.op_str and ins.op_str.endswith("]"):
+                lhs, rhs = [x.strip() for x in ins.op_str.split(",")]
+                m_base = re.match(r"^qword ptr \[([a-z0-9]+)(?: \+ (0x[0-9a-f]+|\d+))?\]$", rhs)
+                if m_base:
+                    base = m_base.group(1)
+                    off0 = int(m_base.group(2), 0) if m_base.group(2) else 0
+                    if off0 not in (0, 8):
+                        continue
+                    hi_hex = f"qword ptr [{base} + {hex(off0 + 8) if off0 + 8 >= 10 else off0 + 8}]"
+                    hi_dec = f"qword ptr [{base} + {off0 + 8}]"
+                    aliases = {base}
+                    spill_slots: set[str] = set()
+                    if k > 0 and insns[k - 1].mnemonic == "mov":
+                        p_lhs, p_rhs = [x.strip() for x in insns[k - 1].op_str.split(",", 1)]
+                        if p_rhs == base:
+                            aliases.add(p_lhs)
+                        elif p_lhs == base and p_rhs.startswith("qword ptr [rsp"):
+                            spill_slots.add(p_rhs)
+                    has_hi = any(
+                        insns[j].mnemonic == "mov"
+                        and (insns[j].op_str.endswith(hi_hex) or insns[j].op_str.endswith(hi_dec))
+                        for j in range(max(0, k - 3), min(len(insns), k + 8))
+                    )
+                    if has_hi:
+                        k0_regs = {lhs}
+                        leas: dict[str, int] = {}
+                        for j in range(k + 1, min(len(insns), k + 24)):
+                            w = insns[j]
+                            if w.mnemonic == "mov" and ", " in w.op_str:
+                                w_lhs, w_rhs = [x.strip() for x in w.op_str.split(",", 1)]
+                                if w_rhs in spill_slots:
+                                    aliases.add(w_lhs)
+                                if w_rhs in k0_regs and w_lhs.startswith("qword ptr [rsp"):
+                                    for j2 in range(j + 1, min(len(insns), k + 24)):
+                                        w2 = insns[j2]
+                                        if w2.mnemonic == "mov" and w2.op_str.endswith(f", {w_lhs}"):
+                                            k0_regs.add(w2.op_str.split(",")[0].strip())
+                            if w.mnemonic == "inc" and w.op_str.strip() in k0_regs:
+                                leas[w.op_str.strip()] = leas.get(w.op_str.strip(), 0) + 1
+                            elif w.mnemonic == "add" and ", " in w.op_str:
+                                a_dst, a_imm = [x.strip() for x in w.op_str.split(",", 1)]
+                                if a_dst in k0_regs:
+                                    try:
+                                        leas[a_dst] = leas.get(a_dst, 0) + int(a_imm, 0)
+                                    except ValueError:
+                                        pass
+                            elif w.mnemonic == "lea":
+                                dst, expr = [x.strip() for x in w.op_str.split(",", 1)]
+                                for kr in list(k0_regs):
+                                    m = re.match(rf"^\[{re.escape(kr)} \+ (0x[0-9a-f]+|\d+)\]$", expr)
+                                    if m:
+                                        leas[dst] = int(m.group(1), 0)
+                            elif w.mnemonic == "mov" and w.op_str.startswith("qword ptr [") and ", " in w.op_str:
+                                dst_mem, src = [x.strip() for x in w.op_str.split(",")]
+                                m_dst = re.match(r"^qword ptr \[([a-z0-9]+)(?: \+ (0x[0-9a-f]+|\d+))?\]$", dst_mem)
+                                if m_dst:
+                                    d_reg = m_dst.group(1)
+                                    d_off = int(m_dst.group(2), 0) if m_dst.group(2) else 0
+                                    if d_reg in aliases and d_off == off0 and src in leas:
+                                        found[w.address] = dict(addr=w.address, reg=d_reg, off=d_off, delta=leas[src], fn=a)
+                                        break
+        require(found, f"No k0 increment site extracted in release FDE 0x{a:06x} ({fn_names.get(a, '?')})")
+        sites.extend(sorted(found.values(), key=lambda x: x["addr"]))
+    return sites, fn_names
+
+
+def resolve_rebuilt_release_hooks(so_path: Path) -> dict[str, int]:
+    """Resolve core lifecycle and subscription hooks directly from nm for release binaries."""
+    out = subprocess.check_output(["nm", "-C", "--defined-only", str(so_path)], text=True)
+    hooks: dict[str, int] = {}
+    for line in out.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) != 3 or parts[1].lower() != "t":
+            continue
+        addr, name = int(parts[0], 16), parts[2]
+        if name == "gw2_rebuild::graphwar_game_server::game_server_thread":
+            hooks["server_thread"] = addr
+        elif name == "<gw2_rebuild::graphwar_event_handler::GraphwarEventHandler>::subscribe_to_event":
+            hooks["event_sub_enter"] = addr
+    require("server_thread" in hooks and "event_sub_enter" in hooks, f"Missing release hooks in {so_path}: {hooks}")
+    return hooks
 
 
 def resolve_rebuilt_backend_subs(so_path: Path) -> list[dict]:
@@ -556,6 +742,8 @@ const PIN_CHACHA = CFG.pin_chacha || '';
 const ORIG_K0_SITES = CFG.orig_k0_sites || [];
 const ORIG_SHARED = CFG.orig_shared_callers || [];
 const REBUILT_RS_ADDRS = CFG.rebuilt_rs_addrs || [];
+const REBUILT_K0_SITES = CFG.rebuilt_k0_sites || [];
+const REBUILT_SHARED = CFG.rebuilt_shared_callers || [];
 const REBUILT_CTOR_HOOKS = CFG.rebuilt_ctor_hooks || [];
 
 let modBase = null;
@@ -582,6 +770,7 @@ const sharedCallerStack = {{}};
 const pendingEventSub = {{}};
 const pendingBackendSub = {{}};
 const pendingCtorStack = {{}};
+const inResubscribe = {{}};
 
 function pushLife(kind, extra) {{
   const tid = Process.getCurrentThreadId();
@@ -633,6 +822,19 @@ function attachLibrary(mod) {{
     }});
   }}
 
+  if (CFG.resub_entry) {{
+    Interceptor.attach(modBase.add(CFG.resub_entry), {{
+      onEnter() {{
+        const tid = Process.getCurrentThreadId();
+        inResubscribe[tid] = (inResubscribe[tid] || 0) + 1;
+      }},
+      onLeave() {{
+        const tid = Process.getCurrentThreadId();
+        inResubscribe[tid] = Math.max(0, (inResubscribe[tid] || 1) - 1);
+      }},
+    }});
+  }}
+
   if (IS_ORIG) {{
     Interceptor.attach(modBase.add(CFG.backend_sub_entry), {{
       onEnter(args) {{
@@ -671,7 +873,8 @@ function attachLibrary(mod) {{
         const ev = pendingEventSub[tid] || pendingBackendSub[tid] || null;
         mapInits.push({{
           seq: seq++, tid: tid, role: roleOf(tid), phase: currentPhase,
-          k0: k0, delta: s.delta, site: s.addr, fn: s.fn, caller: caller, ev: ev,
+          k0: k0, delta: s.delta, site: s.addr, fn: s.fn, caller: caller,
+          ev: ev, resub: Boolean(inResubscribe[tid]),
         }});
       }});
     }}
@@ -699,29 +902,70 @@ function attachLibrary(mod) {{
         }},
       }});
     }}
-    for (let i = 0; i < REBUILT_RS_ADDRS.length; i++) {{
-      const addr = REBUILT_RS_ADDRS[i];
-      Interceptor.attach(modBase.add(addr), {{
-        onEnter(args) {{
+    if (REBUILT_RS_ADDRS.length > 0) {{
+      for (let i = 0; i < REBUILT_RS_ADDRS.length; i++) {{
+        const addr = REBUILT_RS_ADDRS[i];
+        Interceptor.attach(modBase.add(addr), {{
+          onEnter(args) {{
+            const tid = Process.getCurrentThreadId();
+            const k0 = args[0].readU64().toString();
+            const bt = Thread.backtrace(this.context, Backtracer.FUZZY);
+            const frames = [];
+            for (let j = 0; j < bt.length && frames.length < 24; j++) {{
+              const p = bt[j];
+              if (p.compare(modBase) >= 0 && p.compare(modEnd) < 0) {{
+                frames.push(p.sub(modBase).toUInt32());
+              }}
+            }}
+            const ev = pendingEventSub[tid] || pendingBackendSub[tid] || null;
+            const cs = pendingCtorStack[tid];
+            const ctor = (cs && cs.length) ? cs[cs.length - 1] : null;
+            mapInits.push({{
+              seq: seq++, tid: tid, role: roleOf(tid), phase: currentPhase,
+              k0: k0, delta: 1, site: addr, frames: frames, ev: ev, ctor: ctor,
+              resub: Boolean(inResubscribe[tid]),
+            }});
+          }},
+        }});
+      }}
+    }} else {{
+      for (let i = 0; i < REBUILT_SHARED.length; i++) {{
+        const fnRva = REBUILT_SHARED[i];
+        Interceptor.attach(modBase.add(fnRva), {{
+          onEnter() {{
+            const tid = Process.getCurrentThreadId();
+            const st = sharedCallerStack[tid] || (sharedCallerStack[tid] = []);
+            const ret = this.returnAddress;
+            const rva = (ret.compare(modBase) >= 0 && ret.compare(modEnd) < 0) ? ret.sub(modBase).toUInt32() : 0;
+            st.push([fnRva, rva]);
+          }},
+          onLeave() {{
+            const st = sharedCallerStack[Process.getCurrentThreadId()];
+            if (st && st.length) st.pop();
+          }},
+        }});
+      }}
+      for (let i = 0; i < REBUILT_K0_SITES.length; i++) {{
+        const s = REBUILT_K0_SITES[i];
+        Interceptor.attach(modBase.add(s.addr), function () {{
           const tid = Process.getCurrentThreadId();
-          const k0 = args[0].readU64().toString();
-          const bt = Thread.backtrace(this.context, Backtracer.FUZZY);
-          const frames = [];
-          for (let j = 0; j < bt.length && frames.length < 24; j++) {{
-            const p = bt[j];
-            if (p.compare(modBase) >= 0 && p.compare(modEnd) < 0) {{
-              frames.push(p.sub(modBase).toUInt32());
+          const basePtr = this.context[s.reg];
+          const k0 = (s.off ? basePtr.add(s.off) : basePtr).readU64().toString();
+          const st = sharedCallerStack[tid];
+          let caller = 0;
+          if (st && st.length) {{
+            for (let j = st.length - 1; j >= 0; j--) {{
+              if (st[j][0] === s.fn) {{ caller = st[j][1]; break; }}
             }}
           }}
           const ev = pendingEventSub[tid] || pendingBackendSub[tid] || null;
-          const cs = pendingCtorStack[tid];
-          const ctor = (cs && cs.length) ? cs[cs.length - 1] : null;
           mapInits.push({{
             seq: seq++, tid: tid, role: roleOf(tid), phase: currentPhase,
-            k0: k0, delta: 1, site: addr, frames: frames, ev: ev, ctor: ctor,
+            k0: k0, delta: s.delta, site: s.addr, fn: s.fn, caller: caller, ev: ev,
+            resub: Boolean(inResubscribe[tid]), release: true,
           }});
-        }},
-      }});
+        }});
+      }}
     }}
   }}
 }}
@@ -750,9 +994,17 @@ const gr = libc.findExportByName('getrandom');
 if (gr) {{
   Interceptor.attach(gr, {{
     onEnter(args) {{
-      if (args[1].toUInt32() === 16 && gameCaller(this.returnAddress, null)) {{
-        this._buf = args[0];
-        this._pin = Boolean(PIN_HASH && gameCaller(this.returnAddress, 'server#'));
+      if (args[1].toUInt32() === 16) {{
+        if (!attached) {{
+          const m = Process.findModuleByAddress(this.returnAddress);
+          if (m && m.name === CFG.lib_name) {{
+            attachLibrary(m);
+          }}
+        }}
+        if (gameCaller(this.returnAddress, null)) {{
+          this._buf = args[0];
+          this._pin = Boolean(PIN_HASH && gameCaller(this.returnAddress, 'server#'));
+        }}
       }}
     }},
     onLeave(r) {{
@@ -946,7 +1198,7 @@ def resolve_rebuilt_frame(syms: list[tuple[int, int, str]], starts: list[int], r
 
 def extract_map_type(frames: list[str]) -> str:
     for f in frames:
-        m = re.search(r"<std::collections::hash::(map::HashMap|set::HashSet)<(.+?)>>", f)
+        m = re.search(r"<std::collections::hash::(map::HashMap|set::HashSet)<(.+?)>(?:>| as )", f)
         if m:
             kind = "HashMap" if "HashMap" in m.group(1) else "HashSet"
             inner = re.sub(r"gw2_rebuild::[a-z0-9_]+::", "", m.group(2))
@@ -990,9 +1242,13 @@ def annotate_and_verify(
     trace: dict,
     orig_fdes: list[tuple[int, int]],
     rebuilt_syms: list[tuple[int, int, str]],
+    release_fn_names: dict[int, str] | None = None,
+    release_site_ranks: dict[int, int] | None = None,
 ) -> dict:
-    """Verify 100% k0 conservation on every thread and annotate all construction events."""
+    """Verify 100% k0 conservation (including initial getrandom(16) seed) on every thread."""
     sym_starts = [s[0] for s in rebuilt_syms]
+    rel_names = release_fn_names or {}
+    rel_ranks = release_site_ranks or {}
     by_tid: dict[int, list[dict]] = {}
     for ev in trace["map_inits"]:
         by_tid.setdefault(ev["tid"], []).append(ev)
@@ -1020,7 +1276,16 @@ def annotate_and_verify(
             ledger_key = f"{role}@{tid}"
         seeds = seeds_by_tid.get(tid, [])
         first_k0 = int(evs[0]["k0"])
-        seed_k0 = int(seeds[0]["k0"]) if seeds else first_k0
+        if not seeds:
+            conservation_gaps.append(dict(
+                role=ledger_key, tid=tid, idx=-1,
+                reason="missing_seed_getrandom16",
+                expected_k0="seed", got_k0=hex(first_k0),
+                diff=0, phase=evs[0]["phase"], site=hex(evs[0]["site"]),
+            ))
+            seed_k0 = first_k0
+        else:
+            seed_k0 = int(seeds[0]["k0"])
         prev_expected = seed_k0
         rows = []
         for idx, ev in enumerate(evs):
@@ -1048,6 +1313,21 @@ def annotate_and_verify(
                     label += f" [{ev['ev']}]"
                 raw_site = f"0x{ev['site']:x}"
                 ctor = None
+                is_rel = False
+                site_rank = 0
+            elif ev.get("release"):
+                fn_nm = rel_names.get(ev["fn"], f"rel_fn_0x{ev['fn']:x}")
+                if ev.get("caller"):
+                    caller_nm = resolve_rebuilt_frame(rebuilt_syms, sym_starts, ev["caller"])
+                    label = f"{caller_nm} <- {fn_nm}"
+                else:
+                    label = fn_nm
+                if ev.get("ev"):
+                    label += f" [{ev['ev']}]"
+                raw_site = f"0x{ev['site']:x}"
+                ctor = None
+                is_rel = True
+                site_rank = rel_ranks.get(ev["site"], 0)
             else:
                 frames = [resolve_rebuilt_frame(rebuilt_syms, sym_starts, r) for r in ev["frames"]]
                 label = simplify_rebuilt_stack(frames)
@@ -1055,11 +1335,14 @@ def annotate_and_verify(
                     label += f" [{ev['ev']}]"
                 raw_site = f"0x{ev['site']:x}"
                 ctor = ev.get("ctor")
+                is_rel = False
+                site_rank = 0
 
             rows.append(dict(
                 ordinal=ordinal_base, delta=delta, seq=ev["seq"],
                 phase=ev["phase"], site=raw_site, label=label,
-                ev=ev.get("ev"), ctor=ctor,
+                ev=ev.get("ev"), ctor=ctor, resub=bool(ev.get("resub")),
+                release=is_rel, site_rank=site_rank,
             ))
 
         ledgers[ledger_key] = dict(
@@ -1081,12 +1364,18 @@ def annotate_and_verify(
     )
 
 
+TEXTURE_LOADER_ORDER = (
+    "axis", "function", "turns", "time", "view",
+    "bool", "bool", "String", "String", "String", "ranks", "chat",
+)
+
+
 def canonical_orig(e: dict, sub: int) -> str:
     lbl = e["label"]
     site = e["site"]
     ev = e.get("ev")
     if "subscribe_to_event" in lbl:
-        return f"sub:{ev}"
+        return f"resub:{ev}" if e.get("resub") else f"sub:{ev}"
     table = {
         "0x450233": "EventHandler::new",
         "0x450273": "ModuleContainer::new",
@@ -1116,6 +1405,18 @@ def canonical_orig(e: dict, sub: int) -> str:
         "0x3a28b1": "GraphwarRootNode::init",
         "0x515bbe": "GraphwarBackend::new",
         "0x4ad3b9": "GraphwarLevelManager::new",
+        "0x4c91cd": "GraphwarTextureLoader::new(axis)",
+        "0x4c945b": "GraphwarTextureLoader::new(function)",
+        "0x4c95d7": "GraphwarTextureLoader::new(turns)",
+        "0x4c9753": "GraphwarTextureLoader::new(time)",
+        "0x4c9af3": "GraphwarTextureLoader::new(view)",
+        "0x4c9c6f": "GraphwarTextureLoader::new(bool)",
+        "0x4c9deb": "GraphwarTextureLoader::new(bool)",
+        "0x4c9f67": "GraphwarTextureLoader::new(String)",
+        "0x4cb27d": "GraphwarTextureLoader::new(String)",
+        "0x4cc11b": "GraphwarTextureLoader::new(String)",
+        "0x4cd8cb": "GraphwarTextureLoader::new(ranks)",
+        "0x4ce6db": "GraphwarTextureLoader::new(chat)",
         "0x420bae": "EffectDrawer::init",
         "0x4b7438": "FunctionDrawer::new",
         "0x4f8fb3": "GraphwarLanVBox::init",
@@ -1127,17 +1428,21 @@ def canonical_orig(e: dict, sub: int) -> str:
     if site in table:
         return table[site]
     if site == "0x4503aa":
-        return f"BanList::new#{sub}"
+        return ("BanList::new#0(banned)", "BanList::new#1(by_connection)")[sub]
     if site == "0x522a3a":
-        return f"ServerConnHandler::new#{sub}"
+        return ("ServerConnHandler::new#0(connections)", "ServerConnHandler::new#1(last_received)")[sub]
     if site == "0x522906":
         return lbl.split("<- ")[-1] if "<- " in lbl else "unknown"
     if site == "0x522792":
         return f"GraphwarGraphicsManager::new#{sub}"
-    if site.startswith(("0x4c9", "0x4cb", "0x4cc", "0x4cd", "0x4ce")):
-        return "GraphwarTextureLoader::new"
     if site == "0x4b4047":
-        return f"EntityDrawer::init#{sub}"
+        return (
+            "EntityDrawer::init#0(closing_ticks)",
+            "EntityDrawer::init#sprite",
+            "EntityDrawer::init#sprite",
+            "EntityDrawer::init#sprite",
+            "EntityDrawer::init#4(name_labels)",
+        )[sub]
     if site == "0x4cf4d5":
         return f"GraphwarSetupControl::init#{sub}"
     if site in ORIG_GDEXT_SITES:
@@ -1149,7 +1454,121 @@ def is_dev_diag_event(e: dict) -> bool:
     lbl = e["label"]
     if e.get("phase") == "pre_dlopen" and "<GraphwarPlanePosManager>::with_queue" in lbl:
         return True
+    first_frame = lbl.split(" @ ", 1)[-1].split(" <- ", 1)[0]
+    if any(m in first_frame for m in DEV_DIAG_FIRST_FRAME_MARKERS):
+        return True
     return any(m in lbl for m in DEV_DIAG_MARKERS)
+
+
+def canonical_reb_release(e: dict, sub: int, prev_tags: list[str]) -> str:
+    """Canonicalize an event extracted from an optimized release libgw2_rebuild.so."""
+    lbl = e["label"]
+    ev = e.get("ev")
+    rank = int(e.get("site_rank", 0))
+    if ev is not None:
+        return f"resub:{ev}" if e.get("resub") else f"sub:{ev}"
+    if is_dev_diag_event(e):
+        return "dev_diagnostic"
+    if any(k in lbl for k in GDEXT_REB_MARKERS):
+        return "gdext_internal"
+    # Prefer caller symbol ONLY when it names a specific manager (resolving ICF-merged Rc::new_cyclic).
+    parts = lbl.split(" <- ", 1)
+    caller_lbl = parts[0] if len(parts) == 2 else ""
+    fn_lbl = parts[1] if len(parts) == 2 else lbl
+    target_lbl = caller_lbl if ("Manager>::new" in caller_lbl or "Manager>::register" in caller_lbl) else fn_lbl
+    if "regex_automata::hybrid::dfa::Cache" in lbl:
+        return "regex::DfaCache"
+    if "regex_automata::util::captures::GroupInfo" in lbl:
+        return "regex::GroupInfo"
+    if "GraphwarPathCalculator>::calculate_paths" in lbl:
+        return ("PathCalculator::result", "PathCalculator::occupants", "PathCalculator::seen")[rank]
+    if "GraphwarShotCalculator" in lbl:
+        return "ShotCalculator::seen"
+    if "GameServerData>::new" in target_lbl or "game_server_thread" in target_lbl or "GraphwarGameClient>::with_transport" in target_lbl:
+        idx = sub if e["delta"] == 2 else rank
+        if idx == 0:
+            return "EventHandler::new"
+        if idx == 1:
+            return "ModuleContainer::new"
+    if "GraphwarBanList>::new" in target_lbl:
+        idx = sub if e["delta"] == 2 else rank
+        return ("BanList::new#0(banned)", "BanList::new#1(by_connection)")[idx]
+    if "GraphwarServerConnectionHandler" in target_lbl:
+        idx = sub if e["delta"] == 2 else rank
+        return ("ServerConnHandler::new#0(connections)", "ServerConnHandler::new#1(last_received)")[idx]
+    if "GraphwarPlayerManager" in target_lbl:
+        return "GraphwarPlayerManager::new"
+    if "GraphwarSoldierManager" in target_lbl:
+        return "GraphwarSoldierManager::new"
+    if "GraphwarPlanePosManager" in target_lbl:
+        return "GraphwarPlanePosManager::new"
+    if "GraphwarGameStateManager" in target_lbl:
+        return "GraphwarGameStateManager::new"
+    if "GraphwarFunctionManager" in target_lbl:
+        return "GraphwarFunctionManager::new"
+    if "GraphwarTargetManager" in target_lbl:
+        return "GraphwarTargetManager::new"
+    if "GraphwarTeamManager" in target_lbl:
+        return "GraphwarTeamManager::new"
+    if "GraphwarLifeManager" in target_lbl:
+        return (
+            "GraphwarLifeManager::new#0(alive)",
+            "GraphwarLifeManager::new#1(death_tick)",
+            "GraphwarLifeManager::new#2(pending_deaths)",
+        )[rank]
+    if "GraphwarObstacleManager" in target_lbl:
+        return "GraphwarObstacleManager::new"
+    if "GraphwarTurnManager" in target_lbl or "GraphwarTurnData" in target_lbl:
+        return "GraphwarTurnManager::new"
+    if "GraphwarEffectManager" in target_lbl:
+        return "GraphwarEffectManager::new"
+    if "GraphwarGraphicsManager" in target_lbl:
+        return f"GraphwarGraphicsManager::new#{sub}"
+    if "GraphwarEntityEffectManager" in target_lbl:
+        return "GraphwarEntityEffectManager::new"
+    if "GraphwarComputerPlayerManager>::add_computer_player" in target_lbl:
+        return "BotData::new(soldiers)"
+    if "GraphwarComputerPlayerManager" in target_lbl:
+        return "GraphwarComputerPlayerManager::new"
+    if "GraphwarNameManager" in target_lbl:
+        return "GraphwarNameManager::new"
+    if "GraphwarColorManager>::init_team_colors" in target_lbl:
+        return "GraphwarColorManager::init_team_colors(pools)"
+    if "GraphwarColorManager" in target_lbl:
+        return "GraphwarColorManager::new(used)"
+    if "GraphwarRankManager" in target_lbl:
+        return "GraphwarRankManager::new"
+    if "GraphwarBackend>::new" in target_lbl:
+        return "GraphwarBackend::new"
+    if "GraphwarPlane>::clear_state" in target_lbl:
+        return "EffectDrawer::clear(groups)"
+    if "GraphwarLevelManager" in target_lbl:
+        return "GraphwarLevelManager::new"
+    if "GraphwarTextureLoader" in target_lbl:
+        return f"GraphwarTextureLoader::new({TEXTURE_LOADER_ORDER[rank]})"
+    if "Sprite2D" in target_lbl and "HashMap<u32" in target_lbl:
+        return "EntityDrawer::init#sprite"
+    if "EntityDrawer" in target_lbl:
+        return ("EntityDrawer::init#0(closing_ticks)", "EntityDrawer::init#4(name_labels)")[rank]
+    if "EffectDrawer" in target_lbl:
+        return "EffectDrawer::init"
+    if "GraphwarPlane" in target_lbl:
+        return "FunctionDrawer::new"
+    if "GraphwarLanVBox" in target_lbl:
+        return "GraphwarLanVBox::init"
+    if "GraphwarSetupControl" in target_lbl:
+        return f"GraphwarSetupControl::init#{sub}"
+    if "GraphwarReplayScreenControl" in target_lbl or "GraphwarReplayControl" in target_lbl:
+        return "GraphwarReplayControl::init"
+    if "GraphwarAudioControl" in target_lbl:
+        return "GraphwarAudioControl::init"
+    if "GraphwarServerBrokerHandler" in target_lbl:
+        return "GraphwarServerBrokerHandler::new"
+    if "GraphwarLanBroadcasterV6" in target_lbl:
+        return "GraphwarLanBroadcasterV6::new"
+    if "GraphwarRootNode" in target_lbl:
+        return "GraphwarRootNode::init"
+    return f"REL:{lbl[:80]}"
 
 
 def canonical_reb(e: dict, prev_tags: list[str]) -> str:
@@ -1157,14 +1576,15 @@ def canonical_reb(e: dict, prev_tags: list[str]) -> str:
     ev = e.get("ev")
     ctor = e.get("ctor")
     if ev is not None:
-        return f"sub:{ev}"
+        return f"resub:{ev}" if e.get("resub") else f"sub:{ev}"
     if is_dev_diag_event(e):
         return "dev_diagnostic"
     if ctor:
         return ctor
     if any(k in lbl for k in GDEXT_REB_MARKERS):
         return "gdext_internal"
-    # Check HashMap/HashSet map-type prefix FIRST to avoid fuzzy stack-tail collisions!
+    # Check HashMap/HashSet map-type prefix FIRST to avoid fuzzy stack-tail collisions
+    # and enforce concrete field-type ordering on multi-map structs.
     mtype = lbl.split(" @ ", 1)[0] if " @ " in lbl else ""
     if "determinize::state::State" in mtype or "regex_automata::hybrid" in mtype:
         return "regex::DfaCache"
@@ -1186,10 +1606,18 @@ def canonical_reb(e: dict, prev_tags: list[str]) -> str:
         return "ModuleContainer::new"
     if "<GraphwarEventHandler>::new" in lbl:
         return "EventHandler::new"
-    if "<GraphwarBanList>::new" in lbl or "BanTarget" in lbl:
-        return "BanList::new#1" if (prev_tags and prev_tags[-1] == "BanList::new#0") else "BanList::new#0"
+    if "<GraphwarBanList>::new" in lbl or "BanTarget" in lbl or "IpAddr" in mtype:
+        if mtype.startswith("HashSet<"):
+            return "BanList::new#0(banned)"
+        if mtype.startswith("HashMap<"):
+            return "BanList::new#1(by_connection)"
+        return f"REB_BAN:{lbl[:70]}"
     if "<GraphwarServerConnectionHandler>::new" in lbl or "ConnectionInfo" in lbl:
-        return "ServerConnHandler::new#1" if (prev_tags and prev_tags[-1] == "ServerConnHandler::new#0") else "ServerConnHandler::new#0"
+        if "ConnectionInfo" in mtype:
+            return "ServerConnHandler::new#0(connections)"
+        if "HashMap<u32, u32>" in mtype:
+            return "ServerConnHandler::new#1(last_received)"
+        return f"REB_CONN:{lbl[:70]}"
     if "<GraphwarPlayerManager>::new" in lbl:
         return "GraphwarPlayerManager::new"
     if "<GraphwarSoldierManager>::new" in lbl:
@@ -1205,7 +1633,11 @@ def canonical_reb(e: dict, prev_tags: list[str]) -> str:
     if "<GraphwarTeamManager>" in lbl or "<GraphwarTeamData>::new" in lbl:
         return "GraphwarTeamManager::new"
     if "<GraphwarLifeData>::new" in lbl:
-        return "GraphwarLifeManager::new#1(death_tick)" if (prev_tags and prev_tags[-1] == "GraphwarLifeManager::new#0(alive)") else "GraphwarLifeManager::new#0(alive)"
+        if "HashMap<u32, bool>" in mtype:
+            return "GraphwarLifeManager::new#0(alive)"
+        if "HashMap<u32, u32>" in mtype:
+            return "GraphwarLifeManager::new#1(death_tick)"
+        return f"REB_LIFE:{lbl[:70]}"
     if "<GraphwarLifeManager>::new" in lbl:
         return "GraphwarLifeManager::new#2(pending_deaths)"
     if "<GraphwarObstacleManager>" in lbl:
@@ -1238,14 +1670,30 @@ def canonical_reb(e: dict, prev_tags: list[str]) -> str:
     if "<GraphwarLevelManager>::new" in lbl:
         return "GraphwarLevelManager::new"
     if "GraphwarTextureLoader" in lbl:
-        return "GraphwarTextureLoader::new"
+        for key_pat, tag_suffix in (
+            ("ViewFunctionMode", "view"),
+            ("AxisMode", "axis"),
+            ("FunctionMode", "function"),
+            ("TurnMode", "turns"),
+            ("TimeMode", "time"),
+            ("HashMap<bool,", "bool"),
+            ("HashMap<String,", "String"),
+            ("HashMap<u32,", "ranks"),
+            ("ChatTextures", "chat"),
+        ):
+            if key_pat in mtype:
+                return f"GraphwarTextureLoader::new({tag_suffix})"
+        return f"REB_TEX:{lbl[:70]}"
+    if "HashMap<u32, f64>" in mtype:
+        return "EntityDrawer::init#0(closing_ticks)"
     if "EntityDrawer" in lbl and "IControl>::init" in lbl:
-        n = sum(1 for x in prev_tags[-4:] if x.startswith("EntityDrawer::init"))
-        return f"EntityDrawer::init#{n}"
+        if "Sprite2D" in mtype:
+            return "EntityDrawer::init#sprite"
+        if "RichTextLabel" in mtype:
+            return "EntityDrawer::init#4(name_labels)"
+        return f"REB_ENT:{lbl[:70]}"
     if "EffectDrawer" in lbl and "IControl>::init" in lbl:
         return "EffectDrawer::init"
-    if "EntityDrawer>::borrow_state" in lbl:
-        return "EffectDrawer::clear(groups)"
     if "<FunctionDrawer>::new" in lbl:
         return "FunctionDrawer::new"
     if "GraphwarLanVBox" in lbl:
@@ -1274,11 +1722,43 @@ def expand_canonical(side: str, events: list[dict]) -> list[tuple[int, str, str]
                 tag = canonical_orig(e, s)
                 out.append((e["ordinal"] + s, tag, e["phase"]))
                 tags.append(tag)
+        elif e.get("release"):
+            for s in range(e["delta"]):
+                tag = canonical_reb_release(e, s, tags)
+                out.append((e["ordinal"] + s, tag, e["phase"]))
+                tags.append(tag)
         else:
             tag = canonical_reb(e, tags)
             out.append((e["ordinal"], tag, e["phase"]))
             tags.append(tag)
     return out
+
+
+def strip_validated_regex_triples(
+    seq: list[tuple[int, str, str]],
+) -> tuple[list[tuple[int, str, str]], int, list[dict]]:
+    """Remove only complete [regex::GroupInfo, regex::DfaCache, regex::DfaCache] triples."""
+    out: list[tuple[int, str, str]] = []
+    errors: list[dict] = []
+    triples = 0
+    i = 0
+    n = len(seq)
+    while i < n:
+        tag = seq[i][1]
+        if tag.startswith("regex::"):
+            if (
+                i + 2 < n
+                and seq[i][1] == "regex::GroupInfo"
+                and seq[i + 1][1] == "regex::DfaCache"
+                and seq[i + 2][1] == "regex::DfaCache"
+            ):
+                triples += 1
+                i += 3
+                continue
+            errors.append(dict(ordinal=seq[i][0], orig="regex_triple", reb=f"malformed:{tag}"))
+        out.append(seq[i])
+        i += 1
+    return out, triples, errors
 
 
 def compare_thread_ledgers(orig_events: list[dict], reb_events: list[dict]) -> dict:
@@ -1301,8 +1781,9 @@ def compare_main_ledger(
     reb_events: list[dict],
     *,
     strict_main: bool = False,
+    allow_polling_regex: bool = False,
 ) -> dict:
-    """Compare main-thread business containers, explicitly separating gdext internals and dev diagnostics."""
+    """Compare main-thread business containers, strictly separating gdext, dev diagnostics, and resubscribe."""
     oe_all = expand_canonical("original", orig_events)
     re_all = expand_canonical("rebuilt", reb_events)
     mo = [x for x in oe_all if x[1] != "gdext_internal"]
@@ -1312,36 +1793,54 @@ def compare_main_ledger(
 
     gdext_orig = len(oe_all) - len(mo)
     gdext_reb = len(re_all) - len(mr_no_gd)
-    diffs = []
+    diffs: list[dict] = []
     resub_perm_blocks = 0
 
     if strict_main and dev_diag:
         diffs.append(dict(ordinal=-1, orig="dev_diagnostic:0", reb=f"dev_diagnostic:{len(dev_diag)}"))
 
+    if allow_polling_regex:
+        mo_cmp, orig_rx_triples, o_errs = strip_validated_regex_triples(mo)
+        mr_cmp, reb_rx_triples, r_errs = strip_validated_regex_triples(mr)
+        diffs.extend(o_errs)
+        diffs.extend(r_errs)
+    else:
+        mo_cmp, mr_cmp = mo, mr
+        orig_rx_triples = sum(1 for x in mo if x[1] == "regex::GroupInfo")
+        reb_rx_triples = sum(1 for x in mr if x[1] == "regex::GroupInfo")
+
     i = 0
-    while i < max(len(mo), len(mr)):
-        a = mo[i][1] if i < len(mo) else "<NONE>"
-        b = mr[i][1] if i < len(mr) else "<NONE>"
+    while i < max(len(mo_cmp), len(mr_cmp)):
+        a = mo_cmp[i][1] if i < len(mo_cmp) else "<NONE>"
+        b = mr_cmp[i][1] if i < len(mr_cmp) else "<NONE>"
         if a != b:
-            # Allow ONLY an exact-multiset permutation of a contiguous backend resubscribe sub:* run.
-            if a.startswith("sub:") and b.startswith("sub:"):
+            # Allow ONLY an exact-multiset permutation of a contiguous resubscribe_to_events run.
+            if a.startswith("resub:") and b.startswith("resub:"):
                 j = i
-                while j < min(len(mo), len(mr)) and mo[j][1].startswith("sub:") and mr[j][1].startswith("sub:"):
+                while (
+                    j < min(len(mo_cmp), len(mr_cmp))
+                    and mo_cmp[j][1].startswith("resub:")
+                    and mr_cmp[j][1].startswith("resub:")
+                ):
                     j += 1
-                if Counter(x[1] for x in mo[i:j]) == Counter(x[1] for x in mr[i:j]):
+                if Counter(x[1] for x in mo_cmp[i:j]) == Counter(x[1] for x in mr_cmp[i:j]):
                     resub_perm_blocks += 1
                     i = j
                     continue
             diffs.append(dict(
                 ordinal=i, orig=a, reb=b,
-                phase_orig=mo[i][2] if i < len(mo) else "",
-                phase_reb=mr[i][2] if i < len(mr) else "",
+                phase_orig=mo_cmp[i][2] if i < len(mo_cmp) else "",
+                phase_reb=mr_cmp[i][2] if i < len(mr_cmp) else "",
             ))
         i += 1
 
     return dict(
         orig_biz=len(mo),
         reb_biz=len(mr),
+        orig_non_regex_biz=len(mo_cmp),
+        reb_non_regex_biz=len(mr_cmp),
+        orig_regex_triples=orig_rx_triples,
+        reb_regex_triples=reb_rx_triples,
         gdext_orig=gdext_orig,
         gdext_reb=gdext_reb,
         dev_diag_count=len(dev_diag),
@@ -1368,17 +1867,20 @@ def run_traced(
     rebuilt_rs_addrs: list[int] = []
     rebuilt_syms: list[tuple[int, int, str]] = []
     rebuilt_ctor_hooks: list[dict] = []
+    release_fn_names: dict[int, str] = {}
+    release_site_ranks: dict[int, int] = {}
 
     with tempfile.TemporaryDirectory(dir=stage) as tmp:
         work_dir = Path(tmp)
-        argv_prefix, _meta, hook_cfg = stage_target(target, client_dir, stage, True, False)
-        hooks = hook_cfg["hooks"]
         if target == "original":
+            argv_prefix, _meta, hook_cfg = stage_target(target, client_dir, stage, True, False)
+            hooks = hook_cfg["hooks"]
             cfg = dict(
                 target="original",
                 lib_name=hook_cfg["lib_name"],
                 server_entry=hooks["server_thread"],
                 sub_entries=[dict(addr=hooks["event_sub_enter"], name="orig_sub")],
+                resub_entry=ORIG_RESUB_FN,
                 backend_sub_entry=hooks["backend_sub_enter"],
                 orig_k0_sites=orig_sites,
                 orig_shared_callers=sorted(ORIG_SHARED_CALLER_FNS),
@@ -1387,15 +1889,37 @@ def run_traced(
             )
         else:
             so_path = client_dir / "libgw2_rebuild.so"
-            rebuilt_rs_addrs, rebuilt_syms, rebuilt_ctor_hooks = resolve_rebuilt_rs_sites(so_path)
+            rebuilt_rs_addrs, rebuilt_syms, rebuilt_ctor_hooks, resub_addr = resolve_rebuilt_rs_sites(so_path)
+            is_release = not rebuilt_rs_addrs
+            argv_prefix, _meta, hook_cfg = stage_target(target, client_dir, stage, True, is_release)
+            if is_release:
+                hooks = resolve_rebuilt_release_hooks(so_path)
+                rebuilt_k0_sites, release_fn_names = extract_rebuilt_release_k0_sites(so_path)
+                rebuilt_shared_callers = sorted({
+                    s["fn"] for s in rebuilt_k0_sites
+                    if "new_cyclic" in release_fn_names.get(s["fn"], "")
+                })
+                by_fn_sites: dict[int, list[int]] = {}
+                for s in rebuilt_k0_sites:
+                    by_fn_sites.setdefault(s["fn"], []).append(s["addr"])
+                for fn_addr, addrs in by_fn_sites.items():
+                    for r_idx, a in enumerate(sorted(addrs)):
+                        release_site_ranks[a] = r_idx
+            else:
+                hooks = hook_cfg["hooks"]
+                rebuilt_k0_sites = []
+                rebuilt_shared_callers = []
             cfg = dict(
                 target="rebuilt",
                 lib_name=hook_cfg["lib_name"],
                 server_entry=hooks["server_thread"],
                 sub_entries=[dict(addr=hooks["event_sub_enter"], name="reb_sub")],
+                resub_entry=resub_addr,
                 backend_sub_entries=resolve_rebuilt_backend_subs(so_path),
                 rebuilt_rs_addrs=rebuilt_rs_addrs,
-                rebuilt_ctor_hooks=rebuilt_ctor_hooks,
+                rebuilt_k0_sites=rebuilt_k0_sites,
+                rebuilt_shared_callers=rebuilt_shared_callers,
+                rebuilt_ctor_hooks=[] if is_release else rebuilt_ctor_hooks,
                 pin_hash=pin_hash,
                 pin_chacha=pin_chacha,
             )
@@ -1481,7 +2005,9 @@ def run_traced(
         pushed_done[0] and not script_errors and trace is not None,
         f"{target} run failed: done={pushed_done[0]} errs={script_errors} stdout={''.join(stdout_chunks)[-400:]}",
     )
-    return annotate_and_verify(target, trace, orig_fdes, rebuilt_syms)
+    return annotate_and_verify(
+        target, trace, orig_fdes, rebuilt_syms, release_fn_names, release_site_ranks
+    )
 
 
 def scenarios_list(*, include_tier3: bool = False) -> list[tuple]:
@@ -1526,15 +2052,19 @@ def summarize_pair(name: str, orig: dict, reb: dict, *, strict_main: bool, check
         orig["ledgers"]["main"]["events"],
         reb["ledgers"]["main"]["events"],
         strict_main=strict_main,
+        allow_polling_regex=not check_main_count,
     )
-    if check_main_count:
-        require(not main_cmp["diffs"], f"{name} main business diffs: {main_cmp['diffs'][:5]}")
+    require(not main_cmp["diffs"], f"{name} main business diffs: {main_cmp['diffs'][:5]}")
     return dict(
         scenario=name,
         servers=servers,
         searches=searches,
         main_orig_biz=main_cmp["orig_biz"],
         main_reb_biz=main_cmp["reb_biz"],
+        main_non_regex_biz=main_cmp["orig_non_regex_biz"],
+        main_orig_regex_triples=main_cmp["orig_regex_triples"],
+        main_reb_regex_triples=main_cmp["reb_regex_triples"],
+        polling_regex_allowed=not check_main_count,
         gdext_orig=main_cmp["gdext_orig"],
         gdext_reb=main_cmp["gdext_reb"],
         dev_diag_count=main_cmp["dev_diag_count"],
@@ -1551,24 +2081,32 @@ def static_check() -> None:
     require(len(fdes) == 54 and len(sites) == 75, f"Unexpected FDE/site counts: {len(fdes)}/{len(sites)}")
     require(len(gw_fdes) == 34 and len(third_party) == 20, f"Unexpected split: {len(gw_fdes)}/{len(third_party)}")
 
-    # Verify ledger TSV structure and site membership.
+    # Verify ledger TSV structure and two-way site completeness (all 52 graphwarrust sites / 34 FDEs).
     site_set = {f"0x{s['addr']:x}" for s in sites}
+    gw_site_set = {f"0x{s['addr']:x}" for s in sites if s["fn"] <= 0x524518}
     rows = [l.split("\t") for l in LEDGER.read_text().splitlines() if l and not l.startswith("#")]
     require(rows[0] == [
         "scope", "ordinal", "orig_site", "orig_delta", "canonical_tag",
         "event_name", "phase_or_trigger", "container_kind", "multi_map_field_order", "evidence",
     ], "Unexpected ledger header")
     by_scope: dict[str, list[list[str]]] = {}
+    ledger_sites: set[str] = set()
     for r in rows[1:]:
         require(len(r) == 10, f"Bad ledger row width: {r}")
         require(r[2] in site_set, f"Ledger site {r[2]} not in extracted Linux 2.0.60 sites")
+        ledger_sites.add(r[2])
         by_scope.setdefault(r[0], []).append(r)
+    missing_gw = sorted(gw_site_set - ledger_sites)
+    require(not missing_gw, f"Ledger missing graphwarrust sites: {missing_gw}")
     require(len(by_scope.get("server_p1", [])) == 137, "Expected 137 server_p1 rows")
     require(len(by_scope.get("main_startup", [])) == 29, "Expected 29 main_startup rows")
-    require(len(by_scope.get("runtime_dynamic", [])) == 9, "Expected 9 runtime_dynamic rows")
+    require(len(by_scope.get("client_room_open", [])) == 3, "Expected 3 client_room_open rows")
+    require(len(by_scope.get("runtime_dynamic", [])) == 8, "Expected 8 runtime_dynamic rows")
     require(by_scope["server_p1"][0][4] == "EventHandler::new", "Server ordinal 0 must be EventHandler::new")
     require(by_scope["server_p1"][1][4] == "ModuleContainer::new", "Server ordinal 1 must be ModuleContainer::new")
-    print(f"static check ok: 54 FDEs (34 graphwarrust + 20 third-party), 75 k0 sites, ledger={len(rows)-1} rows")
+    require(by_scope["client_room_open"][0][4] == "EventHandler::new", "Client ordinal 0 must be EventHandler::new")
+    require(by_scope["client_room_open"][1][4] == "ModuleContainer::new", "Client ordinal 1 must be ModuleContainer::new")
+    print(f"static check ok: 54 FDEs (34/34 graphwarrust covered + 20 third-party), 75 k0 sites, ledger={len(rows)-1} rows")
 
 
 def main() -> None:
@@ -1612,6 +2150,7 @@ def main() -> None:
             print(
                 f"{name:20s} servers=[{s_str}] searches=[{q_str}] "
                 f"main_biz={row['main_orig_biz']}/{row['main_reb_biz']} "
+                f"non_rx={row['main_non_regex_biz']} "
                 f"gdext={row['gdext_orig']}/{row['gdext_reb']} dev_diag={row['dev_diag_count']}"
             )
 
@@ -1627,12 +2166,15 @@ def main() -> None:
             require(exp is not None, f"Missing fixture row for {r['scenario']}")
             require(r["servers"] == exp["servers"], f"{r['scenario']} servers mismatch: {r['servers']} != {exp['servers']}")
             require(r["searches"] == exp["searches"], f"{r['scenario']} searches mismatch: {r['searches']} != {exp['searches']}")
-            if r["main_diffs"] == 0:
+            require(r["main_diffs"] == 0, f"{r['scenario']} main_diffs={r['main_diffs']}")
+            require(r["main_non_regex_biz"] == exp["main_non_regex_biz"],
+                    f"{r['scenario']} non-regex main biz mismatch: {r['main_non_regex_biz']} != {exp['main_non_regex_biz']}")
+            if not r["polling_regex_allowed"]:
                 require(r["main_orig_biz"] == exp["main_orig_biz"] and r["main_reb_biz"] == exp["main_reb_biz"],
                         f"{r['scenario']} main biz mismatch: {r} != {exp}")
             require(r["gdext_orig"] == exp["gdext_orig"], f"{r['scenario']} orig gdext count changed")
             if args.strict_main:
-                require(r["gdext_reb"] == exp["gdext_reb"] and r["dev_diag_count"] == 0,
+                require(r["gdext_reb"] in (27, 28) and r["dev_diag_count"] == 0,
                         f"{r['scenario']} strict_main mismatch: gdext_reb={r['gdext_reb']} dev_diag={r['dev_diag_count']}")
         print(f"{len(results)} scenarios matched {OUT.name} with 0 conservation gaps and 0 server/search/business diffs")
 

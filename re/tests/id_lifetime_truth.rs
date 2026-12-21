@@ -32,7 +32,6 @@ use gw2_rebuild::graphwar_game_server::GameServerData;
 use gw2_rebuild::graphwar_game_state_manager::{GraphwarGameState, GraphwarGameStateManager};
 use gw2_rebuild::graphwar_id_maker::GraphwarIdMaker;
 use gw2_rebuild::graphwar_life_manager::LifeState;
-use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_plane_pos_manager::{GraphwarPlanePosManager, PosDef};
 use gw2_rebuild::graphwar_replay_player::NoInjectTarget;
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
@@ -63,7 +62,6 @@ const STARTUP_BACKEND_EVENTS: [&str; 19] = [
 
 fn assemble_test_server() -> GameServerData {
     let mut data = GameServerData::new(
-        Rc::new(RefCell::new(GraphwarModuleContainer::new())),
         Arc::new(Mutex::new(false)),
         Arc::new(Mutex::new(GameInfo::default())),
     );

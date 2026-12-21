@@ -45,7 +45,7 @@
     #[test]
     fn server_connection_slots_capture_one_weak_each() {
         use crate::graphwar_game_server::GameServerData;
-        let mut server = GameServerData::new(Default::default(), Default::default(), Default::default());
+        let mut server = GameServerData::new(Default::default(), Default::default());
         server.assemble(std::net::TcpListener::bind("127.0.0.1:0").unwrap(), false);
         let mut entries: Vec<_> = server.event_handler.subscribers.iter()
             .flat_map(|(&tag, bucket)| bucket.iter().map(move |(&id, cb)| {
