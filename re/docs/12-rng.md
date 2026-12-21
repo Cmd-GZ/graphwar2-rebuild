@@ -52,7 +52,20 @@
 
 〔观测〕事件处理器每次订阅时会新建一张默认回调表，已有同名订阅时也会构造再丢掉。这一步会改变后续表的创建序号。实测本机房间里，前 44 条订阅各不相同。玩家管理器追加两条重复订阅，再创建士兵管理器。漏掉这两次构造，士兵表的序号就发生了偏移。订阅编号仍全部相同。
 
-〔观测〕Linux 固定两路开局输入，按房间和士兵 ID 比较。旧版实测的 16 间房中，有 15 间的同 ID 士兵坐标与原版不同，见[重复订阅与开局顺序](06-verification.md#200-重复订阅与开局顺序)。改回每次都构造后，这 16 间房中的士兵、位置、回合通知与原版相符。尚未穷举所有管理器的建表次序。〔未知〕
+〔观测〕Linux 固定两路开局输入，按房间和士兵 ID 比较。旧版实测的 16 间房中，有 15 间的同 ID 士兵坐标与原版不同，见[重复订阅与开局顺序](06-verification.md#200-重复订阅与开局顺序)。改回每次都构造后，这 16 间房中的士兵、位置、回合通知与原版相符。后续全量建表次序审计见下文 3.3 节与[验证 §225](06-verification.md#225-业务-hashmap-构造次序与生命周期对照)。
+
+### 3.3 业务容器构造次序台账与差异归因
+
+〔观测〕静态扫描 Linux 2.0.60 `RandomState::new::KEYS` 唯一 TLS GOT 槽 `0x9ba778` 及 7 个 `__getit` 辅助入口，共检出 **54 个 FDE、75 处 `k0` 写回点**（34 个 `graphwarrust` crate FDE + 20 个第三方/依赖 FDE）。以 [hashmap_order_scene.py](../tools/hashmap_order_scene.py) 对原版与复原端同时执行 `k0` 守恒追踪（要求 `k0_before[i] == k0_after[i-1]`、零缺口），覆盖服务端装配至开局、增减玩家/机器人/士兵/换队、同步/顺序/微分方程回合、AI 搜索工作线程、同房续局/`-skip`/退房重建/战役切关及客户端界面，全部 34/34 个 `graphwarrust` FDE 均已命中，建表次序与 9 组多表结构体字段偏移见 [hashmap_order_ledger.tsv](../fixtures/hashmap_order_ledger.tsv)（175 行）。
+
+经单变量对照与五平台 2.0.60（Linux x86-64 / Windows x64 / Android arm64 / macOS x86-64 / macOS arm64）交叉核验，发现并归因四类差异〔观测〕：
+
+1. **生产实现差异（2 处，均已做最小源码修正）**：
+   - 服务端线程装配（`src/graphwar_game_server.rs` `GameServerData::for_thread`）：旧版先建 `GraphwarModuleContainer::new`（序号 0）再建 `GraphwarEventHandler::new`（序号 1）；五平台原版均先建 `EventHandler`（Linux `0x450233`）再建 `ModuleContainer`（`0x450273`）。修正后所有已测服务端线程序号 `0..N` 逐项一致。
+   - 普通模式 AI 超长候选重置（`src/graphwar_function_evolutionator.rs` `generation_with_lengths`）：旧版在 `tokens.len() > p.limit` 时直接构造 `vec![Token::constant(0.0)]`（0 张表）；五平台原版在父代与子代两处超限分支均调用 `MathFunction::new("0")`（Linux `0x51ba93` / `0x51beff → 0x4ed670`），每次重置触发 3 张 `regex_automata` 内部表（`1×GroupInfo` + `2×DfaCache`）。修正后 AI 搜索线程在 tier 0（`282/333/297/327`）与 tier 3（`31,862` / `31,316`）下均与原版逐序号一致。
+2. **测试/诊断设施（仅开发版，`player-build` 为 0）**：默认开发版主线程包含 17 张开发节点 `gdext` 注册表与 45 张 `#[cfg(not(feature = "player-build"))]` 诊断表（如 `ROOT_DIAGNOSTICS`、`ENTITY_DIAG` 触发的 `GraphwarTextureLoader::paths`×12 等）；服务端与 AI 搜索线程为 0，`player-build` 主线程亦为 0。
+3. **上游依赖与编译器差异**：原版 `gdext`（`477501f`）在主线程启动期构造 30 张内部表，复原端 `gdext 0.5.5` 为 26 张（恒定 `−4` 偏移，不影响服务端/搜索线程）；原版 release 编译器将多表结构体内的连续 `k0` 递增合并为单条 `lea + N`（`delta = 2/3/5`），复原端 debug 逐次调用 `RandomState::new`，总增量及反汇编核验的字段写回次序完全一致。
+4. **线程调度与墙钟时序**：主线程 `getrandom(16)` 未钉死且存在 `−4` `gdext` 偏移，使 `GraphwarBackend::resubscribe_to_events` 遍历 19 项订阅表呈逐次排列变化（多重集相同）；慢速 debug tier-3 搜索等待期间主线程执行更多 60 Hz tick（`GraphwarFunctionInput` 每 tick 调 `MathFunction::new` 增加 3 张 `regex` 表），且提前退房场景中后台未等待的搜索线程按各自运行速度停在不同迭代点。
 
 ## 4. 对复原实现与对拍口径的影响
 
@@ -64,4 +77,4 @@
 
 1. 历史记录中仅固定哈希键的 6 次实验有 1 次先手翻转。受控旋转足以改变先手，但缺少当时的随机字和哈希状态，无法追溯这一次翻转的直接原因〔未知〕。
 2. 〔观测〕同一进程重建房间后，临时连接、订阅和上一房退出时的移除特效都能改变下一房首个士兵 ID。[连局取号实验](id-lifetime.md)在两人各两兵的条件下复现了 446、450 和 451。〔未知〕原始历史样本缺逐次取号与回调记录，无法逐一归因。
-3. 各业务 `HashMap` 实例与 `RandomState` 序号的完整映射表尚未建立（未知）。
+3. 〔观测〕Linux 2.0.60 全部 34/34 个 `graphwarrust` FDE 的业务 `HashMap`/`HashSet` 构造次序与 9 组多表结构体字段偏移已建立 175 行台账（[hashmap_order_ledger.tsv](../fixtures/hashmap_order_ledger.tsv)）。〔未知〕14 个未在隔离实验命中的第三方依赖 FDE（`0x543f20..0x8d3b20`，含 `reqwest`/`http`/`h2`/`gdext` 路径）、异常展开路径及真实公网联机并发时序下的建表顺序尚未实测。

@@ -259,11 +259,7 @@ pub(crate) fn run_server<L: ServerListener>(
     let local_addr = listener
         .local_addr()
         .expect("bound listener must have local_addr");
-    let mut data = GameServerData::new(
-        Rc::new(RefCell::new(GraphwarModuleContainer::new())),
-        channels.room_state,
-        channels.room_info,
-    );
+    let mut data = GameServerData::for_thread(channels.room_state, channels.room_info);
     data.assemble(listener, channels.check_single_connection);
     #[cfg(not(feature = "player-build"))]
     let scope = probe.as_mut().map(|p| p.start(&data, local_addr));
@@ -403,6 +399,22 @@ pub(crate) fn run_server<L: ServerListener>(
 impl GameServerData {
     fn module<M: 'static>(&self) -> Rc<RefCell<M>> {
         self.modules.borrow().get_module().expect("server module")
+    }
+
+    fn for_thread(state: Arc<Mutex<bool>>, room_info: Arc<Mutex<GameInfo>>) -> Self {
+        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        // Construct the event handler before the module container to match server thread startup.
+        let event_handler = GraphwarEventHandler::new(Rc::clone(&queue));
+        let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+        Self {
+            default_name: String::new(),
+            event_queue: queue,
+            event_handler,
+            modules,
+            room_info,
+            state,
+            running: true,
+        }
     }
 
     /// Initialize an empty [`GameServerData`] prior to calling [`Self::assemble`].

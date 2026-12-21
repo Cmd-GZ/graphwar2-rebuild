@@ -6630,3 +6630,26 @@ do
 done
 cargo test --offline -p gw2-rebuild --lib graphwar_level_generator::generation_flow_tests
 ```
+
+## 225. 业务 HashMap 构造次序与生命周期对照
+
+〔观测〕在 Linux 2.0.60 中定位 `RandomState::new::KEYS` 唯一 TLS GOT 槽 `0x9ba778`（`dtpoff=0x1e0`，零 Local Dynamic 引用）与 7 个 `__getit` 入口，共提取 **54 个 FDE、75 处 `k0` 写回点**（34 个 `graphwarrust` + 20 个第三方/依赖）。[hashmap_order_scene.py](../tools/hashmap_order_scene.py) 对原版全部 75 处及复原端全部 `<RandomState>::new::{closure#0}` 插桩，在每条线程上校验 `k0` 严格守恒（`k0_before[i] == k0_after[i-1]`，零缺口）。另核验 9 组多表结构体反汇编字段写回顺序（`BanList`、`ServerConnectionHandler`、`LifeManager`、`GraphicsManager`、`ColorManager`、`GameClient`、`EntityDrawer`、`SetupControl`、`TextureLoader` 12 表），全量映射入库于 [hashmap_order_ledger.tsv](../fixtures/hashmap_order_ledger.tsv)（175 行）。
+
+〔观测〕**正负对照（`e32f26d2` 前后）**：先以隔离 worktree 构建修复前 `bb59f580` 与修复后 `e32f26d2` 验证方法灵敏度。`bb59f580` 在 `p1_mid` `server#1` 上为 96 对原版 137（零守恒缺口），序号 51 直接检出原版 `sub:new_connection_event` 对复原端 `GraphwarSoldierManager::new` 偏移（首局站位 `[230,234,231,233]` vs `[233,230,231,234]`，先手 `232` vs `229`）；`e32f26d2` 后 `server#1` 恢复 137==137，序号 `2..136` 全部对齐，同时暴露此前被掩盖的序号 `[0,1]` 颠倒。
+
+〔观测〕**两处生产实现差异及单变量复验（五平台 2.0.60 交叉核验）**：
+
+| 差异点 | 五平台原版（2.0.60） | 复原端原行为与修正 | 单变量前后对照 |
+|---|---|---|---|
+| 服务端装配 `[0,1]` | `EventHandler` 先于 `ModuleContainer`（Linux `0x450233→0x450273`，Win `0x170df7→0x170e37`，Android `0x483630→0x48366c`，macOS x64/arm64 同序） | `src/graphwar_game_server.rs` 新增 `GameServerData::for_thread` 先建 `EventHandler` | 全部已测服务端线程（15 房核心套件 + 扩展 6 房，共 21 线程）序号 `0..N` 差异 `2 → 0`，`search#*` 不变 |
+| AI 普通模式超限重置 | `len > limit` 在父/子两分支调 `MathFunction::new("0")`（Linux `0x51ba93/0x51beff→0x4ed670`，Win `0x138073/0x1384bc`，Android `0x412da4/0x413080`，macOS x64/arm64 同） | `src/graphwar_function_evolutionator.rs` 改调 `MathFunction::new("0".to_owned()).into_tokens()` | `p3_paired_turn` `search#1..4` 由 `159×4` 精确对齐 `282/333/297/327`；tier-3 `p3_bot_case1`（`31,862`）与 `p3_bot4_rematch`（`31,316`）全 63,178 项零差异；debug `bot_opening_scene.py --check` 4/4 通过 |
+
+〔观测〕**四类归因与 9 场景真值夹具**：[hashmap_order_truth.jsonl](../fixtures/hashmap_order_truth.jsonl) 记录覆盖优先级 1–5 的 9 组双端守恒实测（`p1_mid`、`p2_team_swap`、`p3_paired_turn`、`p3_diffeq_fire`、`p4_same_room_skip`、`p4_campaign_switch`、`p5_client_screens` 及 tier-3 `p3_bot_case1`、`p3_bot4_rematch`；另扩测 `p1_soldiers1/3`、`p2_roster_edit` 与双进程远端加入），命中全部 34/34 个 `graphwarrust` FDE。除上述 2 处生产差异外，其余差异分属：(a) 开发版主线程 `+62` 项（17 张开发节点 `gdext` 注册 + 45 张 `#[cfg(not(feature = "player-build"))]` 诊断表，`player-build` 为 `0`）；(b) 上游 `gdext` 版本差（原版 30 vs `gdext 0.5.5` 26，恒定 `−4`）；(c) 墙钟/调度差（主线程 `resubscribe` 19 项排列、慢速 debug 等待 tier-3 搜索的额外 tick 输入解析、提前退房时未等待的后台搜索线程进度）。〔未知〕14 个未命中的第三方 FDE（`0x543f20..0x8d3b20`）、异常展开及真实公网 Broker/多人并发网络时序未测。
+
+```bash
+P=.reference/venv/bin/python
+PYTHONPATH=re/tools "$P" -m unittest discover -s re/tools -p test_hashmap_order_scene.py -v
+"$P" re/tools/hashmap_order_scene.py --static-check
+"$P" re/tools/hashmap_order_scene.py --check
+cargo test --offline -p gw2-re --test hashmap_order_truth
+```
