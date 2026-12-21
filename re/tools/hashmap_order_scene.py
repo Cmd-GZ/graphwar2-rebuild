@@ -60,7 +60,7 @@ ORIG_GDEXT_SITES = {
 
 ORIG_FN_NAMES = {
     0x3A22F0: "GraphwarRootNode::init",
-    0x3C4790: "GraphwarShotCalculator::calculate_function",
+    0x3C2BC0: "GraphwarShotCalculator::calculate_shot_results",
     0x3D38F0: "GraphwarEventHandler::subscribe_to_event",
     0x3F2360: "GraphwarObstacleManager::new",
     0x420B40: "EffectDrawer::init",
@@ -1481,7 +1481,8 @@ def canonical_reb_release(e: dict, sub: int, prev_tags: list[str]) -> str:
     if "regex_automata::util::captures::GroupInfo" in lbl:
         return "regex::GroupInfo"
     if "GraphwarPathCalculator>::calculate_paths" in lbl:
-        return ("PathCalculator::result", "PathCalculator::occupants", "PathCalculator::seen")[rank]
+        tags = ("PathCalculator::result", "PathCalculator::occupants", "PathCalculator::seen")
+        return tags[rank] if 0 <= rank < len(tags) else f"REL_OOB:{rank}:{lbl[:70]}"
     if "GraphwarShotCalculator" in lbl:
         return "ShotCalculator::seen"
     if "GameServerData>::new" in target_lbl or "game_server_thread" in target_lbl or "GraphwarGameClient>::with_transport" in target_lbl:
@@ -1490,12 +1491,15 @@ def canonical_reb_release(e: dict, sub: int, prev_tags: list[str]) -> str:
             return "EventHandler::new"
         if idx == 1:
             return "ModuleContainer::new"
+        return f"REL_OOB:{idx}:{lbl[:70]}"
     if "GraphwarBanList>::new" in target_lbl:
         idx = sub if e["delta"] == 2 else rank
-        return ("BanList::new#0(banned)", "BanList::new#1(by_connection)")[idx]
+        tags = ("BanList::new#0(banned)", "BanList::new#1(by_connection)")
+        return tags[idx] if 0 <= idx < len(tags) else f"REL_OOB:{idx}:{lbl[:70]}"
     if "GraphwarServerConnectionHandler" in target_lbl:
         idx = sub if e["delta"] == 2 else rank
-        return ("ServerConnHandler::new#0(connections)", "ServerConnHandler::new#1(last_received)")[idx]
+        tags = ("ServerConnHandler::new#0(connections)", "ServerConnHandler::new#1(last_received)")
+        return tags[idx] if 0 <= idx < len(tags) else f"REL_OOB:{idx}:{lbl[:70]}"
     if "GraphwarPlayerManager" in target_lbl:
         return "GraphwarPlayerManager::new"
     if "GraphwarSoldierManager" in target_lbl:
@@ -1511,11 +1515,12 @@ def canonical_reb_release(e: dict, sub: int, prev_tags: list[str]) -> str:
     if "GraphwarTeamManager" in target_lbl:
         return "GraphwarTeamManager::new"
     if "GraphwarLifeManager" in target_lbl:
-        return (
+        tags = (
             "GraphwarLifeManager::new#0(alive)",
             "GraphwarLifeManager::new#1(death_tick)",
             "GraphwarLifeManager::new#2(pending_deaths)",
-        )[rank]
+        )
+        return tags[rank] if 0 <= rank < len(tags) else f"REL_OOB:{rank}:{lbl[:70]}"
     if "GraphwarObstacleManager" in target_lbl:
         return "GraphwarObstacleManager::new"
     if "GraphwarTurnManager" in target_lbl or "GraphwarTurnData" in target_lbl:
@@ -1545,11 +1550,14 @@ def canonical_reb_release(e: dict, sub: int, prev_tags: list[str]) -> str:
     if "GraphwarLevelManager" in target_lbl:
         return "GraphwarLevelManager::new"
     if "GraphwarTextureLoader" in target_lbl:
-        return f"GraphwarTextureLoader::new({TEXTURE_LOADER_ORDER[rank]})"
+        if 0 <= rank < len(TEXTURE_LOADER_ORDER):
+            return f"GraphwarTextureLoader::new({TEXTURE_LOADER_ORDER[rank]})"
+        return f"REL_OOB:{rank}:{lbl[:70]}"
     if "Sprite2D" in target_lbl and "HashMap<u32" in target_lbl:
         return "EntityDrawer::init#sprite"
     if "EntityDrawer" in target_lbl:
-        return ("EntityDrawer::init#0(closing_ticks)", "EntityDrawer::init#4(name_labels)")[rank]
+        tags = ("EntityDrawer::init#0(closing_ticks)", "EntityDrawer::init#4(name_labels)")
+        return tags[rank] if 0 <= rank < len(tags) else f"REL_OOB:{rank}:{lbl[:70]}"
     if "EffectDrawer" in target_lbl:
         return "EffectDrawer::init"
     if "GraphwarPlane" in target_lbl:
@@ -1799,15 +1807,11 @@ def compare_main_ledger(
     if strict_main and dev_diag:
         diffs.append(dict(ordinal=-1, orig="dev_diagnostic:0", reb=f"dev_diagnostic:{len(dev_diag)}"))
 
-    if allow_polling_regex:
-        mo_cmp, orig_rx_triples, o_errs = strip_validated_regex_triples(mo)
-        mr_cmp, reb_rx_triples, r_errs = strip_validated_regex_triples(mr)
-        diffs.extend(o_errs)
-        diffs.extend(r_errs)
-    else:
-        mo_cmp, mr_cmp = mo, mr
-        orig_rx_triples = sum(1 for x in mo if x[1] == "regex::GroupInfo")
-        reb_rx_triples = sum(1 for x in mr if x[1] == "regex::GroupInfo")
+    mo_non_rx, orig_rx_triples, o_errs = strip_validated_regex_triples(mo)
+    mr_non_rx, reb_rx_triples, r_errs = strip_validated_regex_triples(mr)
+    diffs.extend(o_errs)
+    diffs.extend(r_errs)
+    mo_cmp, mr_cmp = (mo_non_rx, mr_non_rx) if allow_polling_regex else (mo, mr)
 
     i = 0
     while i < max(len(mo_cmp), len(mr_cmp)):
@@ -1837,8 +1841,8 @@ def compare_main_ledger(
     return dict(
         orig_biz=len(mo),
         reb_biz=len(mr),
-        orig_non_regex_biz=len(mo_cmp),
-        reb_non_regex_biz=len(mr_cmp),
+        orig_non_regex_biz=len(mo_non_rx),
+        reb_non_regex_biz=len(mr_non_rx),
         orig_regex_triples=orig_rx_triples,
         reb_regex_triples=reb_rx_triples,
         gdext_orig=gdext_orig,
@@ -2074,10 +2078,15 @@ def summarize_pair(name: str, orig: dict, reb: dict, *, strict_main: bool, check
 
 
 def static_check() -> None:
-    sites, _ = extract_orig_k0_sites(ORIG_SO)
+    sites, all_fdes = extract_orig_k0_sites(ORIG_SO)
+    fde_starts = {a for a, _ in all_fdes}
+    bad_fn_names = {f"0x{a:x}": nm for a, nm in ORIG_FN_NAMES.items() if a not in fde_starts}
+    require(not bad_fn_names, f"ORIG_FN_NAMES entries not in .eh_frame FDE starts: {bad_fn_names}")
     fdes = sorted({s["fn"] for s in sites})
     gw_fdes = [f for f in fdes if f <= 0x524518]
     third_party = [f for f in fdes if f > 0x524518]
+    missing_fn_names = [f"0x{f:x}" for f in gw_fdes if f not in ORIG_FN_NAMES]
+    require(not missing_fn_names, f"graphwarrust FDEs missing from ORIG_FN_NAMES: {missing_fn_names}")
     require(len(fdes) == 54 and len(sites) == 75, f"Unexpected FDE/site counts: {len(fdes)}/{len(sites)}")
     require(len(gw_fdes) == 34 and len(third_party) == 20, f"Unexpected split: {len(gw_fdes)}/{len(third_party)}")
 

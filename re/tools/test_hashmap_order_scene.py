@@ -7,11 +7,15 @@ import unittest
 
 from hashmap_order_scene import (
     LEDGER,
+    ORIG_FN_NAMES,
+    ORIG_SO,
     OUT,
     annotate_and_verify,
     canonical_reb,
+    canonical_reb_release,
     compare_main_ledger,
     compare_thread_ledgers,
+    extract_orig_k0_sites,
 )
 
 
@@ -281,6 +285,65 @@ class HashMapOrderTests(unittest.TestCase):
         re_missing_biz = re_extra_rx[:-1]
         self.assertNotEqual(compare_main_ledger(oe, re_missing_biz, strict_main=True, allow_polling_regex=True)["diffs"], [])
 
+        # When allow_polling_regex=False, orig_non_regex_biz/reb_non_regex_biz still exclude regex triples,
+        # exact regex positioning is enforced, and malformed regex triples are rejected.
+        re_exact = re_extra_rx[:4] + [re_extra_rx[-1]]
+        strict_ok = compare_main_ledger(oe, re_exact, strict_main=True, allow_polling_regex=False)
+        self.assertEqual(strict_ok["diffs"], [])
+        self.assertEqual((strict_ok["orig_biz"], strict_ok["reb_biz"]), (5, 5))
+        self.assertEqual((strict_ok["orig_non_regex_biz"], strict_ok["reb_non_regex_biz"]), (2, 2))
+        self.assertEqual((strict_ok["orig_regex_triples"], strict_ok["reb_regex_triples"]), (1, 1))
+        self.assertNotEqual(compare_main_ledger(oe, re_extra_rx, strict_main=True, allow_polling_regex=False)["diffs"], [])
+        self.assertNotEqual(compare_main_ledger(oe, re_bad_rx, strict_main=True, allow_polling_regex=False)["diffs"], [])
+
+    def test_canonical_reb_release_mapping_and_bounds(self):
+        def rel_ev(label: str, *, delta: int = 1, rank: int = 0, ev: str | None = None, resub: bool = False) -> dict:
+            return dict(
+                ordinal=0, delta=delta, seq=0, phase="m1", site="0x4000",
+                label=label, ev=ev, ctor=None, resub=resub, release=True, site_rank=rank,
+            )
+
+        self.assertEqual(
+            canonical_reb_release(rel_ev("<gw2_rebuild::graphwar_game_server::GameServerData>::new", rank=0), 0, []),
+            "EventHandler::new",
+        )
+        self.assertEqual(
+            canonical_reb_release(rel_ev("<gw2_rebuild::graphwar_game_server::GameServerData>::new", rank=1), 0, []),
+            "ModuleContainer::new",
+        )
+        # ICF-merged Rc::new_cyclic resolves concrete manager via caller symbol.
+        icf_lbl = (
+            "<gw2_rebuild::graphwar_soldier_manager::GraphwarSoldierManager>::new <- "
+            "<alloc::rc::Rc<core::cell::RefCell<gw2_rebuild::graphwar_computer_player_manager::GraphwarComputerPlayerManager>>>::new_cyclic_in"
+        )
+        self.assertEqual(canonical_reb_release(rel_ev(icf_lbl), 0, []), "GraphwarSoldierManager::new")
+        # Merged delta=2 multi-map constructors split cleanly by sub-index.
+        ban_ev = rel_ev("<gw2_rebuild::graphwar_ban_list::GraphwarBanList>::new", delta=2)
+        self.assertEqual(canonical_reb_release(ban_ev, 0, []), "BanList::new#0(banned)")
+        self.assertEqual(canonical_reb_release(ban_ev, 1, []), "BanList::new#1(by_connection)")
+        # Out-of-bounds site rank degrades to an explicit mismatch tag instead of IndexError.
+        self.assertTrue(
+            canonical_reb_release(rel_ev("<GraphwarTextureLoader>::load_with_slot", rank=99), 0, []).startswith("REL_OOB:")
+        )
+        self.assertTrue(
+            canonical_reb_release(rel_ev("<GraphwarLifeManager>::new", rank=5), 0, []).startswith("REL_OOB:")
+        )
+        self.assertTrue(
+            canonical_reb_release(rel_ev("<EntityDrawer>::init", rank=3), 0, []).startswith("REL_OOB:")
+        )
+
+    def test_orig_fn_names_match_real_fdes(self):
+        self.assertIn(0x3C2BC0, ORIG_FN_NAMES)
+        self.assertNotIn(0x3C4790, ORIG_FN_NAMES)
+        if ORIG_SO.exists():
+            sites, all_fdes = extract_orig_k0_sites(ORIG_SO)
+            fde_starts = {a for a, _ in all_fdes}
+            for addr in ORIG_FN_NAMES:
+                self.assertIn(addr, fde_starts)
+            for s in sites:
+                if s["fn"] <= 0x524518:
+                    self.assertIn(s["fn"], ORIG_FN_NAMES)
+
     def test_fixtures_schema_and_invariants(self):
         ledger_rows = [l.split("\t") for l in LEDGER.read_text().splitlines() if l and not l.startswith("#")]
         self.assertEqual(len(ledger_rows) - 1, 177)
@@ -298,8 +361,11 @@ class HashMapOrderTests(unittest.TestCase):
                 self.assertEqual(r["gdext_reb"], 27)
                 self.assertEqual(r["dev_diag_count"], 0)
                 self.assertEqual(r["main_diffs"], 0)
+                self.assertEqual(r["main_non_regex_biz"], r["main_orig_biz"] - 3 * r["main_orig_regex_triples"])
+                self.assertEqual(r["main_non_regex_biz"], r["main_reb_biz"] - 3 * r["main_reb_regex_triples"])
                 if not r.get("polling_regex_allowed"):
                     self.assertEqual(r["main_orig_biz"], r["main_reb_biz"])
+                    self.assertEqual(r["main_orig_regex_triples"], r["main_reb_regex_triples"])
 
 
 if __name__ == "__main__":
