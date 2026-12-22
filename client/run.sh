@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 客户端的小启动器：负责"资产提取 + 第一次先 import"这两件事，然后按参数跑一种模式。
 #
-#   bash client/run.sh assets    # 从原版 PCK / EXE / ZIP 解出图形、字体和音频到 client/assets/
+#   bash client/run.sh assets    # 准备客户端资源（支持 --pck 原版直通、--pack 自定义包、--overlay、--fill-missing）
 #   bash client/run.sh           # 正常启动（需要显示器 / DISPLAY）
 #   bash client/run.sh selftest  # 无显示器自检（条数以 @@SELFTEST_COVERAGE 为准，退出码 0/1）
 #   bash client/run.sh dump      # 打印节点树
@@ -53,8 +53,11 @@ export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$repo/.agent-work/client/config}"
 mkdir -p "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME"
 
 missing_assets_hint() {
-    echo "[run.sh] 本地资源不齐。请在仓库根目录运行 bash client/run.sh assets --pck /path/to/Graphwar.pck" >&2
-    echo "[run.sh] 也可直接运行 ./build.sh /path/to/Graphwar.exe 构建独立的试玩目录。" >&2
+    echo "[run.sh] 本地资源不齐。请在仓库根目录运行：" >&2
+    echo "[run.sh]   路线 A（原版）：bash client/run.sh assets --pck /path/to/Graphwar.pck" >&2
+    echo "[run.sh]   路线 B（自定义包）：bash client/run.sh assets --pack /path/to/my-pack" >&2
+    echo "[run.sh]   占位试跑：bash client/run.sh assets --fill-missing" >&2
+    echo "[run.sh] 也可直接运行 ./build.sh 构建独立的试玩目录。" >&2
 }
 
 # 图形、音频和设置三者都要通过校验。

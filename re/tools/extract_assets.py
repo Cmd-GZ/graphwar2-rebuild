@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
-"""从本机 Graphwar II 2.0.60 的独立或内嵌 PCK 准备客户端资源。
+"""统一客户端资源准备入口：支持原版 2.0.60 直通（路线 A）与自定义 GW2 Asset Pack v1（路线 B）。
 
-    python3 tools/extract_assets.py --pck /path/to/Graphwar.pck
-    python3 tools/extract_assets.py --exe /path/to/Graphwar.exe
-    python3 tools/extract_assets.py --check
+    python3 re/tools/extract_assets.py --pck /path/to/Graphwar.pck
+    python3 re/tools/extract_assets.py --exe /path/to/Graphwar.exe --also-dump-rsc
+    python3 re/tools/extract_assets.py --pack /path/to/my-pack[.zip]
+    python3 re/tools/extract_assets.py --pck /path/to/Graphwar.pck --overlay /path/to/skin-patch
+    python3 re/tools/extract_assets.py --fill-missing
+    python3 re/tools/extract_assets.py --export-pack /path/to/gw2-ref-pack
+    python3 re/tools/extract_assets.py --init-pack /path/to/my-starter-pack
+    python3 re/tools/extract_assets.py --validate-pack /path/to/my-pack
+    python3 re/tools/extract_assets.py --check
 
-只读输入并与仓库 rsc/MANIFEST.tsv 逐条核对。运行时加载的图片、字体和音频不入库。
+原版路径只读输入并与仓库 rsc/MANIFEST.tsv 逐条核对；自定义包经 Godot 4.7 原生 --import 编译。
+运行时加载的图片、字体和音频均不入库。
 """
 
 import argparse
@@ -17,8 +24,9 @@ import sys
 
 # The Windows embeddable Python omits the script directory from sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import asset_pack
 from client_assets import (DEFAULT_PCK, GRAPHICS, ROOT, SETTINGS, SOUNDS, PackError,
-                           import_map, output_file, read_entry, verified_pack,
+                           dump_raw_rsc, import_map, output_file, read_entry, verified_pack,
                            verify_client, write_assets)
 
 DEFAULT_OUT = ROOT / "client/assets"
@@ -133,7 +141,7 @@ def plan(entries):
     return todo
 
 
-def prepare_assets(source, directory):
+def prepare_assets(source, directory, *, also_dump_rsc=False):
     entries = verified_pack(source)
     project = next(e for e in entries if e[0] == "project.binary")
     settings = parse_project_binary(read_entry(project))
@@ -146,33 +154,149 @@ def prepare_assets(source, directory):
     import extract_audio
     sounds = extract_audio.decode(entries)
     files = {dest: ("res://" + src, read_entry(e)) for src, dest, e in plan(entries)}
+    stale_marker = output_file(directory, asset_pack.STAGED_MARKER_NAME)
+    if stale_marker.is_file():
+        stale_marker.unlink()
     write_assets(directory, files, GRAPHICS)
     write_assets(Path(directory) / "sounds", sounds, SOUNDS)
     data = json.dumps(settings, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
     output_file(directory, SETTINGS).write_bytes(data.encode("utf-8"))
-    verify_client(directory)
+    verify_client(directory, strict_original=True)
+    if also_dump_rsc:
+        count, manifest_path = dump_raw_rsc(entries)
+        print(f"已同步写出原始 rsc/ 解包文件 {count} 个，清单 {manifest_path}")
 
 
 def main(argv):
-    ap = argparse.ArgumentParser(description="从 Graphwar.exe 或 Graphwar.pck 准备本地资源")
-    ap.add_argument("--pck", "--exe", "--zip", default=DEFAULT_PCK)
+    ap = argparse.ArgumentParser(
+        description="准备客户端资源：支持原版 2.0.60 PCK/EXE/ZIP（路线 A）与自定义 GW2 Asset Pack v1（路线 B）"
+    )
+    ap.add_argument("--pck", "--exe", "--zip", dest="pck", default=None,
+                    help="原版 Graphwar.pck / Graphwar.exe / ZIP 路径")
+    ap.add_argument("--pack", type=Path, default=None,
+                    help="路线 B：自定义 GW2 Asset Pack v1 目录或 .zip")
+    ap.add_argument("--overlay", type=Path, action="append", default=[],
+                    help="叠加自定义资源包（可重复指定，后叠加的优先生效）")
+    ap.add_argument("--fill-missing", action="store_true",
+                    help="为缺失的必需槽位自动生成程序化占位贴图、占位音频与系统备用字体")
+    ap.add_argument("--fallback-font", type=Path, default=None,
+                    help="配合 --fill-missing 或 --init-pack 指定备用 TTF/OTF 字体")
+    ap.add_argument("--godot", default=None,
+                    help="路线 B 编译所需 Godot 4.7 可执行文件路径（默认自动探测）")
+    ap.add_argument("--also-dump-rsc", action="store_true",
+                    help="路线 A 可选：顺带将原版全部 692 个原始文件解包至 rsc/")
+    ap.add_argument("--strict-original", action="store_true",
+                    help="配合 --check：强制按原版 2.0.60 SHA-256 校验，拒绝自定义资源包")
+    ap.add_argument("--required-only", action="store_true",
+                    help="配合 --export-pack：仅导出必需槽位，跳过孤儿音频与参考图")
+    ap.add_argument("--empty", action="store_true",
+                    help="配合 --init-pack：仅生成 pack.json 与说明，不生成占位模板文件")
+    ap.add_argument("--include-optional", action="store_true",
+                    help="配合 --init-pack：同时生成可选槽位的占位模板")
+    ap.add_argument("--partial", action="store_true",
+                    help="配合 --validate-pack：按局部叠加包（overlay）模式校验，允许缺少必需槽位")
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
     mode = ap.add_mutually_exclusive_group()
-    mode.add_argument("--list", action="store_true", help="列出图形与字体，不写文件")
-    mode.add_argument("--check", action="store_true", help="只校验两份清单、设置、大小与 SHA-256")
+    mode.add_argument("--list", action="store_true", help="列出原版包中的图形与字体，不写文件")
+    mode.add_argument("--check", action="store_true", help="校验目标目录资源清单、大小与 SHA-256")
+    mode.add_argument("--export-pack", type=Path, default=None,
+                      help="将原版 2.0.60 安装包导出为符合 GW2 Asset Pack v1 规范的目录或 .zip")
+    mode.add_argument("--init-pack", type=Path, default=None,
+                      help="生成零版权素材的 GW2 Asset Pack v1 创作者脚手架目录或 .zip")
+    mode.add_argument("--validate-pack", type=Path, default=None,
+                      help="仅校验指定 GW2 Asset Pack v1 的格式与完整性，不写文件")
     args = ap.parse_args(argv)
     try:
         if args.check:
-            verify_client(args.out)
-        elif args.list:
-            todo = plan(verified_pack(args.pck))
+            marker = verify_client(args.out, strict_original=args.strict_original)
+            if marker is None:
+                print(f"资源校验通过（原版 2.0.60），图形与字体 {GRAPHICS[2]} 个，音频 {SOUNDS[2]} 个，位于 {args.out}")
+            else:
+                c = marker["counts"]
+                print(
+                    f"资源校验通过（GW2 Asset Pack v1 / {marker['mode']}），"
+                    f"贴图 {c['textures']}、字体 {c['fonts']}、资源 {c['resources']}、音频 {c['sounds']}"
+                    f"（占位 {c['placeholders']}），位于 {args.out}"
+                )
+            return 0
+        if args.list:
+            todo = plan(verified_pack(args.pck or DEFAULT_PCK))
             for src, dest, entry in todo:
                 print(f"{dest} <- res://{src} ({entry[2]} B)")
             print(f"共 {len(todo)} 个")
             return 0
-        else:
-            prepare_assets(args.pck, args.out)
-        print(f"资源校验通过，图形与字体 {GRAPHICS[2]} 个，音频 {SOUNDS[2]} 个，位于 {args.out}")
+        if args.export_pack is not None:
+            meta = asset_pack.export_original_as_pack(
+                args.pck or DEFAULT_PCK, args.export_pack, required_only=args.required_only
+            )
+            c = meta["counts"]
+            print(
+                f"已导出 GW2 Asset Pack v1 至 {args.export_pack}："
+                f"贴图 {c['textures']}、字体 {c['fonts']}、音频 {c['sounds']}"
+                f"（{'仅必需项' if args.required_only else '含游戏内可选项'}）"
+            )
+            return 0
+        if args.init_pack is not None:
+            counts = asset_pack.init_starter_pack(
+                args.init_pack,
+                empty=args.empty,
+                include_optional=args.include_optional,
+                fallback_font=args.fallback_font,
+            )
+            print(
+                f"已生成 GW2 Asset Pack v1 创作者脚手架于 {args.init_pack}："
+                f"贴图模板 {counts['textures']}、字体 {counts['fonts']}、音频模板 {counts['sounds']}"
+            )
+            return 0
+        if args.validate_pack is not None:
+            report = asset_pack.validate_pack(args.validate_pack, partial=args.partial)
+            c = report["counts"]
+            print(
+                f"包结构统计：贴图 {c['textures']}、字体 {c['fonts']}、音频 {c['sounds']}、未识别 {c['unknown']}"
+            )
+            for w in report["warnings"]:
+                print(f"[WARN] {w}")
+            for e in report["errors"]:
+                print(f"[ERROR] {e}", file=sys.stderr)
+            if not report["ok"]:
+                return 1
+            print(f"GW2 Asset Pack v1 校验通过：{args.validate_pack}")
+            return 0
+
+        if args.pack is not None and args.pck is not None:
+            ap.error("--pck 与 --pack 不能同时使用；若需在原版之上局部替换，请用 --pck 配合 --overlay")
+
+        use_custom = bool(args.pack is not None or args.overlay or args.fill_missing)
+        if not use_custom:
+            prepare_assets(args.pck or DEFAULT_PCK, args.out, also_dump_rsc=args.also_dump_rsc)
+            print(f"资源校验通过（原版 2.0.60），图形与字体 {GRAPHICS[2]} 个，音频 {SOUNDS[2]} 个，位于 {args.out}")
+            return 0
+
+        if args.also_dump_rsc and args.pck is None:
+            ap.error("--also-dump-rsc 仅适用于配合原版 --pck/--exe/--zip")
+
+        pck_base = args.pck
+        if pck_base is None and args.pack is None and not args.fill_missing:
+            # Pure `--overlay` without `--pack` or `--fill-missing` layers onto the default original PCK.
+            pck_base = DEFAULT_PCK
+        marker = asset_pack.stage_asset_pack(
+            args.out,
+            pck_source=pck_base,
+            pack_source=args.pack,
+            overlays=args.overlay,
+            fill_missing=args.fill_missing,
+            fallback_font=args.fallback_font,
+            godot=args.godot,
+        )
+        if args.also_dump_rsc and pck_base is not None:
+            count, manifest_path = dump_raw_rsc(verified_pack(pck_base))
+            print(f"已同步写出原始 rsc/ 解包文件 {count} 个，清单 {manifest_path}")
+        c = marker["counts"]
+        print(
+            f"资源准备与校验通过（GW2 Asset Pack v1 / {marker['mode']}），"
+            f"贴图 {c['textures']}、字体 {c['fonts']}、资源 {c['resources']}、音频 {c['sounds']}"
+            f"（占位 {c['placeholders']}），位于 {args.out}"
+        )
         return 0
     except (OSError, ImportError, ValueError, struct.error) as error:
         ap.error(str(error))

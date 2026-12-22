@@ -1,6 +1,6 @@
 # Building and Running the Graphwar II Client
 
-You need your own copy of **Graphwar II v2.0.60** (`Graphwar.pck`, Windows `Graphwar.exe`, or an official `.zip` archive). The build script only reads asset data from the package — it never executes `Graphwar.exe`, loads bundled binaries, or modifies your installation directory.
+You need either your own copy of **Graphwar II v2.0.60** (`Graphwar.pck`, Windows `Graphwar.exe`, or an official `.zip` archive) **or** a custom **`GW2 Asset Pack v1`** replacement art/font/audio pack (or `--fill-missing` for procedural placeholders). When using an original package, the build script only reads asset data — it never executes `Graphwar.exe`, loads bundled binaries, or modifies your installation directory.
 
 > **Local Debug Logger Note:** Both the original v2.0.60 binary and this reconstruction listen on TCP port `46868` (`0.0.0.0:46868`, falling back to an OS-assigned port if busy or when `--logger-port 0` is passed) and expose `/log` over HTTP without authentication. Restrict inbound access to the game process on untrusted networks.
 
@@ -72,6 +72,30 @@ Supported flags (each option may be specified at most once; invalid or duplicate
 - `--broker-address <ADDR:PORT>` — custom room directory server address
 - `--logger-port <PORT>` — preferred HTTP debug logger port
 - `--crash-report-address <ADDR:PORT>` — parsed for CLI compatibility (automatic crash upload is not enabled)
+
+---
+
+## Custom Asset Packs (`GW2 Asset Pack v1`)
+
+You can build and run the client with custom replacement art (`.svg`/`.png`/`.webp`), fonts (`.ttf`/`.otf`), and audio (`.mp3`/`.wav`/`.ogg`) without hand-crafting `.ctex` or `.fontdata` files:
+
+```bash
+# Build from a custom asset pack directory or .zip
+./build.sh /path/to/my-pack.zip
+./build.sh --pack /path/to/my-pack --fill-missing
+
+# Layer partial custom art/audio overrides on top of your v2.0.60 package
+./build.sh /path/to/Graphwar.pck --overlay /path/to/my-overlay
+
+# Build with zero original assets (procedural SVG/audio placeholders + system font)
+./build.sh --fill-missing
+
+# Generate a copyright-free starter pack scaffold, or export a local reference pack from v2.0.60
+python3 re/tools/extract_assets.py --init-pack /path/to/my-starter-pack
+python3 re/tools/extract_assets.py --pck /path/to/Graphwar.pck --export-pack /path/to/gw2-ref-pack
+```
+
+See [`re/docs/22-asset-packs.md`](../re/docs/22-asset-packs.md) for the complete `GW2 Asset Pack v1` format specification and slot catalog.
 
 ---
 

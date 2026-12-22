@@ -3,6 +3,7 @@
 本篇记录 `Graphwar.pck`（PCK v4）的包格式与文件构成、音频资产的完整性校验结果，以及 `GraphwarAudioControl`的播放链路、音量常量与事件映射。
 
 - 客户端播放层见 [`16-client.md` §88](16-client.md)
+- 自定义美术/字体/音频资源包规范与双路线提取见 [`22-asset-packs.md`](22-asset-packs.md)
 - 文本源码（`.gd` / `.tscn` / `.tres`）回收见 [`20-source-recovery.md`](20-source-recovery.md)
 - 地址统一为 **ELF vaddr**（Ghidra 地址 = ELF vaddr + `0x100000`）。
 

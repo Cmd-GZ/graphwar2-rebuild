@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Unit and end-to-end checks for GW2 Asset Pack v1 (re/tools/asset_pack.py)."""
+
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import struct
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import asset_pack
+import build_client
+import client_assets
+import extract_assets
+import pck_extract
+
+
+def _make_pcm_wav(samples, rate=44100, channels=2, bits=16):
+    if bits == 16:
+        pcm = struct.pack(f"<{len(samples)}h", *samples)
+    elif bits == 8:
+        pcm = bytes(samples)
+    elif bits == 24:
+        buf = bytearray()
+        for v in samples:
+            if v < 0:
+                v += 0x1000000
+            buf.extend((v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF))
+        pcm = bytes(buf)
+    else:
+        raise ValueError(bits)
+    block_align = channels * (bits // 8)
+    hdr = b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVE"
+    hdr += b"fmt " + struct.pack("<IHHIIHH", 16, 1, channels, rate, rate * block_align, block_align, bits)
+    hdr += b"data" + struct.pack("<I", len(pcm))
+    return hdr + pcm
+
+
+class AssetPackUnitTests(unittest.TestCase):
+    def setUp(self):
+        td = TemporaryDirectory(prefix="gw2-pack-test-")
+        self.addCleanup(td.cleanup)
+        self.tmp = Path(td.name)
+
+    def test_slot_catalog_matches_tracked_client_imports(self):
+        client = pck_extract.ROOT / "client"
+        tracked_svg = {
+            p.relative_to(client).as_posix().removesuffix(".svg.import")
+            for p in client.rglob("*.svg.import")
+            if "assets" not in p.parts and ".godot" not in p.parts
+        }
+        self.assertEqual(set(asset_pack.TEXTURE_SLOTS.keys()), tracked_svg)
+        self.assertEqual(len(asset_pack.TEXTURE_SLOTS), 142)
+        self.assertEqual(len(asset_pack.REQUIRED_TEXTURE_SLOTS), 140)
+        self.assertEqual(asset_pack.REQUIRED_FONT_SLOTS, {"ComicRelief-Bold", "EraserRegular"})
+        self.assertEqual(
+            asset_pack.REQUIRED_AUDIO_SLOTS,
+            {"explosion", "squash", "spark", "pop", "unpop", "humm"},
+        )
+
+    def test_init_starter_pack_and_validate(self):
+        pack_dir = self.tmp / "starter"
+        counts = asset_pack.init_starter_pack(pack_dir)
+        self.assertEqual(counts["textures"], 140)
+        self.assertEqual(counts["fonts"], 0)
+        self.assertEqual(counts["sounds"], 6)
+        report = asset_pack.validate_pack(pack_dir)
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["missing"]["textures"], [])
+        self.assertEqual(report["missing"]["sounds"], [])
+        self.assertEqual(report["missing"]["fonts"], ["ComicRelief-Bold", "EraserRegular"])
+
+        # ZIP variant with single top-level wrapper folder
+        zip_path = self.tmp / "wrapped.zip"
+        with ZipFile(zip_path, "w") as zf:
+            for p in pack_dir.rglob("*"):
+                if p.is_file():
+                    zf.write(p, "my-wrapper/" + p.relative_to(pack_dir).as_posix())
+        self.assertTrue(asset_pack.is_asset_pack_source(zip_path))
+        partial = asset_pack.validate_pack(zip_path, partial=True)
+        self.assertTrue(partial["ok"], partial["errors"])
+        self.assertEqual(partial["counts"]["textures"], 140)
+
+    def test_is_asset_pack_source_distinguishes_original_pck_zip(self):
+        orig_zip = self.tmp / "orig.zip"
+        with ZipFile(orig_zip, "w") as zf:
+            zf.writestr("Graphwar II/Graphwar.pck", b"GDPC")
+        self.assertFalse(asset_pack.is_asset_pack_source(orig_zip))
+
+        pack_zip = self.tmp / "custom.zip"
+        with ZipFile(pack_zip, "w") as zf:
+            zf.writestr("pack/textures/return.svg", b"<svg/>")
+        self.assertTrue(asset_pack.is_asset_pack_source(pack_zip))
+
+    def test_reject_duplicate_stems_and_traversal_and_bad_magic(self):
+        dup = self.tmp / "dup"
+        (dup / "textures").mkdir(parents=True)
+        (dup / "textures/return.svg").write_bytes(b"<svg/>")
+        (dup / "textures/return.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
+        with self.assertRaisesRegex(pck_extract.PackError, "多个文件"):
+            asset_pack.read_pack(dup)
+
+        bad_zip = self.tmp / "evil.zip"
+        with ZipFile(bad_zip, "w") as zf:
+            zf.writestr("../escape.svg", b"<svg/>")
+        with self.assertRaises(pck_extract.PackError):
+            asset_pack.read_pack(bad_zip)
+
+        bad_png = self.tmp / "bad_png"
+        (bad_png / "textures").mkdir(parents=True)
+        (bad_png / "textures/return.png").write_bytes(b"not a png at all")
+        rep = asset_pack.validate_pack(bad_png, partial=True)
+        self.assertFalse(rep["ok"])
+        self.assertTrue(any("PNG" in e for e in rep["errors"]))
+
+    def test_normalize_humm_wav_resamples_stereo_and_24bit_pcm(self):
+        # 44.1 kHz stereo 16-bit PCM WAV -> 16 kHz mono 16-bit PCM WAV (pure stdlib)
+        stereo = [1000, -1000, 2000, 2000] * 2205
+        wav_44k = _make_pcm_wav(stereo, rate=44100, channels=2, bits=16)
+        out = asset_pack.normalize_humm_wav(wav_44k, ".wav")
+        asset_pack.validate_humm_wav(out)
+        fmt_tag, ch, rate, bits, pcm = asset_pack.parse_wav_chunks(out)
+        self.assertEqual((fmt_tag, ch, rate, bits), (1, 1, 16000, 16))
+        self.assertGreater(len(pcm), 1000)
+
+        # 24-bit mono 32 kHz PCM WAV -> 16 kHz mono 16-bit PCM WAV
+        wav_24 = _make_pcm_wav([100000, -100000] * 800, rate=32000, channels=1, bits=24)
+        out24 = asset_pack.normalize_humm_wav(wav_24, ".wav")
+        asset_pack.validate_humm_wav(out24)
+
+    def test_build_client_cli_accepts_new_pack_flags(self):
+        with patch.object(build_client, "build", return_value="godot") as mk, \
+                patch.object(build_client, "WINDOWS", False), \
+                patch.object(build_client.platform, "machine", return_value="x86_64"), \
+                patch.object(build_client.sys, "platform", "linux"):
+            rc = build_client.main(["--pack", str(self.tmp), "--fill-missing", "--build-only"])
+            self.assertEqual(rc, 0)
+            args = mk.call_args.args[0]
+            self.assertEqual(args.pack, self.tmp)
+            self.assertTrue(args.fill_missing)
+
+
+class AssetPackIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        td = TemporaryDirectory(prefix="gw2-pack-int-")
+        self.addCleanup(td.cleanup)
+        self.tmp = Path(td.name)
+        try:
+            self.godot = asset_pack.discover_godot()
+        except pck_extract.PackError:
+            self.godot = None
+        self.pck = Path(pck_extract.DEFAULT_PCK)
+
+    def test_fill_missing_standalone_stages_and_verifies(self):
+        if not self.godot:
+            self.skipTest("Godot 4.7 not found locally")
+        out = self.tmp / "placeholder-assets"
+        marker = asset_pack.stage_asset_pack(out, fill_missing=True, godot=self.godot)
+        self.assertEqual(marker["mode"], "placeholder")
+        self.assertEqual(marker["counts"]["textures"], 142)
+        self.assertEqual(marker["counts"]["fonts"], 2)
+        self.assertEqual(marker["counts"]["sounds"], 6)
+        self.assertEqual(marker["counts"]["placeholders"], 148)  # 140 req tex + 2 req fonts + 6 req sounds
+
+        # verify_client accepts custom pack by default, rejects under strict_original=True
+        copy_dir = self.tmp / "copy"
+        self.assertIsNotNone(client_assets.verify_client(out, copy_to=copy_dir))
+        self.assertIsNotNone(client_assets.verify_client(copy_dir))
+        with self.assertRaises(pck_extract.PackError):
+            client_assets.verify_client(out, strict_original=True)
+
+        # Tampering with a staged texture or ASSET_PACK.json must fail verification
+        tex = copy_dir / "basic_soldier.ctex"
+        orig = tex.read_bytes()
+        tex.write_bytes(b"!" + orig[1:])
+        with self.assertRaises(pck_extract.PackError):
+            client_assets.verify_client(copy_dir)
+        tex.write_bytes(orig)
+
+    def test_export_original_pack_round_trip_and_overlay(self):
+        if not self.godot or not self.pck.is_file():
+            self.skipTest("Requires local Godot 4.7 and original Graphwar.pck")
+
+        # 1) Full export (default: includes 142 textures, 5 fonts, 10 sounds)
+        exported_zip = self.tmp / "ref-full.zip"
+        meta = asset_pack.export_original_as_pack(self.pck, exported_zip, required_only=False)
+        self.assertEqual(meta["counts"], {"textures": 142, "fonts": 5, "sounds": 10})
+        rep = asset_pack.validate_pack(exported_zip)
+        self.assertTrue(rep["ok"], rep["errors"])
+
+        # 2) Required-only export (140 textures, 2 fonts, 6 sounds)
+        exported_min = self.tmp / "ref-min"
+        meta_min = asset_pack.export_original_as_pack(self.pck, exported_min, required_only=True)
+        self.assertEqual(meta_min["counts"], {"textures": 140, "fonts": 2, "sounds": 6})
+        rep_min = asset_pack.validate_pack(exported_min)
+        self.assertTrue(rep_min["ok"], rep_min["errors"])
+
+        # 3) Round-trip Route B build from exported required-only pack
+        staged_b = self.tmp / "staged-b"
+        marker_b = asset_pack.stage_asset_pack(staged_b, pack_source=exported_min, godot=self.godot)
+        self.assertEqual(marker_b["mode"], "custom")
+        self.assertEqual(marker_b["counts"]["placeholders"], 0)
+        self.assertIsNotNone(client_assets.verify_client(staged_b))
+
+        # 4) Overlay test: override 1 skin + 1 sound on top of original PCK
+        ov = self.tmp / "my-overlay"
+        (ov / "textures/skins").mkdir(parents=True)
+        (ov / "sounds").mkdir(parents=True)
+        (ov / "textures/skins/red.svg").write_bytes(asset_pack.make_placeholder_svg("skins/red"))
+        (ov / "sounds/pop.mp3").write_bytes(asset_pack.make_placeholder_mp3())
+        staged_ov = self.tmp / "staged-ov"
+        marker_ov = asset_pack.stage_asset_pack(
+            staged_ov, pck_source=self.pck, overlays=[ov], godot=self.godot
+        )
+        self.assertEqual(marker_ov["mode"], "overlay")
+        self.assertEqual((staged_ov / "sounds/pop.mp3").read_bytes(), asset_pack.make_placeholder_mp3())
+        # Verify an untouched texture kept exact original passthrough bytes
+        orig_staged = self.tmp / "orig-staged"
+        extract_assets.prepare_assets(self.pck, orig_staged)
+        self.assertEqual(
+            (staged_ov / "skins/blue.ctex").read_bytes(),
+            (orig_staged / "skins/blue.ctex").read_bytes(),
+        )
+        self.assertNotEqual(
+            (staged_ov / "skins/red.ctex").read_bytes(),
+            (orig_staged / "skins/red.ctex").read_bytes(),
+        )
+
+        # 5) Switching a directory back from Route B to Route A clears stale ASSET_PACK.json
+        extract_assets.prepare_assets(self.pck, staged_ov)
+        self.assertFalse((staged_ov / asset_pack.STAGED_MARKER_NAME).exists())
+        self.assertIsNone(client_assets.verify_client(staged_ov, strict_original=True))
+
+
+if __name__ == "__main__":
+    unittest.main()
