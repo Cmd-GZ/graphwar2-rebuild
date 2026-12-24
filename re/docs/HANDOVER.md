@@ -54,7 +54,7 @@ P1 为已完成的迁移记录，行数与截图数据仅对应各批次。接�
 
      - **特效调度**。`EffectDrawer` 以两个后端闭包接收 ID 和单步。回放暂停时仍可单步，切勿在场景同步里追加按帧步进。`0x4e2d50` 的归属、已知字段流与真实场景检查见 [06-verification.md](06-verification.md) §34。
 
-     - **台账**。F1 指认、类型核对、按行号去重和三类 `real-missing` 分开读，见[现行统计](00-status.md#21-函数级进度)。B 和 D_A 已到固定排除表及 X 下的上限，不宜据此排列后续工作。原 194 条 Linux 启发式 `real-missing` 候选已按六组逐地址实证审计并经独立复核转入 `L6-audit194-g1..g6`（25 `逐位` + 169 `观测`，现行 `global_triage.tsv` `real-missing = 0`，`implemented = 555`、`na:std-mono = 1,808`、`na:gdext-glue = 1,461`、`na:other = 6,546`、`unknown = 2,893`；G4 中 8 条外层已证但内层泛型 `T`/`Trait` 因 ICF/擦除仍为〔未知〕，历史 `triage_248_audit.tsv` 与冻结 527 分母不变，见[验证 §226](06-verification.md#226-194-条启发式候选的六组逐地址实证清底)）。
+     - **台账**。F1 指认、类型核对、按行号去重和三类 `real-missing` 分开读，见[现行统计](00-status.md#21-函数级进度)。B 和 D_A 已到固定排除表及 X 下的上限，不宜据此排列后续工作。原 194 条 Linux 启发式 `real-missing` 候选已按六组逐地址反向审计并经独立对抗复核转入 `L6-audit194-g1..g6`（194 `观测`，G1 25 条在明细中限定 `逐位[Linux stub+Unicorn TypeId+vtable]` 并实现 Android/Windows 25/25 逐项绑定；7 桶精确核对 `194 = 159 唯一具体类型 + 18 完整闭合 ICF 集合 + 17 G3 分段`，0 未决——原 G4 8 条 ICF/订阅者入口已全部闭合，并订正 `#209`/`#216`/`#061`/`#034` 等历史误判；现行 `global_triage.tsv` `real-missing = 0`，`implemented = 555`、`na:std-mono = 1,808`、`na:gdext-glue = 1,461`、`na:other = 6,546`、`unknown = 2,893`，历史 `triage_248_audit.tsv` 与冻结 527 分母不变，见[验证 §226](06-verification.md#226-194-条启发式候选的六组逐地址实证清底)）。
    - **1.2 Wave 1–4 全部批次均已完成落地**：入口 `client/scenes/main.tscn` 与回收文本逐字节一致，另有名字标签、20 份屏幕与条目场景、44 份 `views/*.gd`，全部 15 个界面/弹窗、5 绘制器、输入框与四模式 60 Hz 运行时由活体 Rust 控制器驱动，`client/src/` **0 份仿制 GDScript**（C-15 已关闭）。
      - **实体编号**。在线取号统一走 `GraphwarIdMaker`。测试线程可用 `IdProbe::install` 指定原版计数起点。靶子创建、原版十处内联取号与预加载边界见 [06-verification.md](06-verification.md) §22。
 

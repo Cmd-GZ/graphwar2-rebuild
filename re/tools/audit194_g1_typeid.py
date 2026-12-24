@@ -19,24 +19,42 @@ original-binary evidence across all four shipping 2.0.60 platforms (five archite
        with a PC hook proving dynamic dispatch to `vtable[3]`, negative vtable-swap downcast
        rejection, and exact `.rodata` address parity with each downcast `pcmpeqb` operand.
   2. Android arm64 (`libgraphwarrust.so`):
-     - ELF SHA-256 check, unstripped `.symtab` `<T as core::any::Any>::type_id`, exact
+     - ELF SHA-256 check, unstripped `.symtab` `<T as core::any::Any>::type_id` plus
+       `vtable[0]` `drop_in_place<RefCell<M>>` verification (22 unique + 3 ICF
+       `{Player,Rank,Soldier}` pinned by ARM64 `bl` registration order), exact
        5-insn ARM64 disassembly (`adrp/add/ldr q0/str q0, [x8]/ret`), Unicorn `add_module`
        + `vtable[3]` `x8` sret execution (25 distinct `TypeId`s disjoint from map keys) +
        dynamic downcast PC-hook verification.
   3. macOS universal (`libgraphwarrust.dylib`, both `x86_64` and `arm64` slices):
      - SHA-256 check via `itch_reference.tsv`, Unicorn execution of all 25 v0-named
        `<GraphwarModuleContainer>::add_module::<M>` and `vtable[3]` (`sret`), verifying
-       exact Rust v0 symbol `<core::cell::RefCell<graphwarrust::<mod>::<Type>> as core::any::Any>::type_id`
-       and identical `vtable+0x08 == sizeof(M) + 8`.
+       exact Rust v0 symbol `<core::cell::RefCell<graphwarrust::<mod>::<Type>> as core::any::Any>::type_id`,
+       identical `vtable+0x08 == sizeof(M) + 8`, and exact 20/20 + 22/22 + 1/1 `add_module`
+       call-order parity against Linux (`0x4500c0`, `0x517690`, `0x515590`/`0x5159a0`)
+       so `re_meta` is never blindly trusted.
   4. Windows x86-64 (`graphwarrust-2.0.60.dll`):
-     - PE SHA-256 check, 25 COFF `GraphwarModuleContainer::add_module` -> `.rdata` vtables
-       -> 25 distinct COFF `_ZN36_$LT$T$u20$as$u20$core..any..Any$GT$7type_id...` stubs,
-       exact 4-insn Win64 `sret` disassembly, and Unicorn execution returning 25 distinct
-       16-byte `TypeId`s.
+     - PE SHA-256 check, 25/25 per-item concrete correspondence via COFF `vtable[0]`
+       `drop_in_place<RefCell<M>>` (22 unique + 3 ICF `{Player,Rank,Soldier}` pinned by
+       exact 22/22 `GraphwarGameClient::new` and 20/20 `game_server_thread` registration
+       order), 25 distinct COFF `_ZN36_$LT$T$u20$as$u20$core..any..Any$GT$7type_id...` stubs,
+       exact 4-insn Win64 `sret` disassembly, Unicorn execution returning 25 distinct
+       16-byte `TypeId`s, and exact per-module layout check (24 exact sizes +
+       `GraphwarServerConnectionHandler` 144B on Windows vs 136B on Unix).
+
+Evidence-grade boundary (strict per AGENTS.md):
+  - Single-cell TSV `evidence_grade` is `观测` because per-module concrete Rust type `M`
+    binding on stripped Linux (and erased-`T` Android / Windows `type_id` symbols) relies on
+    registration-sequence parity, `vtable[0]` drop glue, and cross-platform vtable parity
+    (`TypeId` 128-bit hashes are compiler-build-specific).
+  - `逐位` applies strictly to (and is scoped inside `evidence_detail` as
+    `逐位[Linux stub+Unicorn TypeId+vtable]`): Linux 14B stub code, Unicorn `vtable[3]` 16B
+    `TypeId` == `.rodata` == `get_module`/`get_module_wk` `pcmpeqb` operand, dynamic
+    dispatch + negative vtable-swap rejection, and `vtable` size/align words.
 """
 from __future__ import annotations
 
 import argparse
+import bisect
 import csv
 import hashlib
 import re
@@ -188,7 +206,9 @@ def scan_x86_code_refs(
     return call_hits, lea_hits
 
 
-def verify_linux(ref: Path, meta: dict[str, dict], tools) -> dict[int, dict]:
+def verify_linux(
+    ref: Path, meta: dict[str, dict], tools, mac_reg_seqs: dict[str, list[str]] | None = None
+) -> dict[int, dict]:
     """Full static + Unicorn verification of all 25 stubs on Linux x86-64."""
     addr_probe, crossarch_emu, _, _, linux_oracle, _, _, _, _ = tools
     so_path = ref / "upstream/libgraphwarrust.so"
@@ -196,6 +216,32 @@ def verify_linux(ref: Path, meta: dict[str, dict], tools) -> dict[int, dict]:
     ctx = addr_probe.Ctx(str(so_path))
     lo = linux_oracle.LinuxOracle()
     md = Cs(CS_ARCH_X86, CS_MODE_64)
+
+    # Independently verify `re_meta` add_module -> M mapping against real Linux call sequences
+    # in game_server_thread (0x4500c0), GraphwarGameClient::new (0x517690), and
+    # GraphwarBackend::start_client_to_{local,remote}_server (0x515590, 0x5159a0).
+    if mac_reg_seqs is not None:
+        add_to_name = {info["x86"]["add"]: name for name, info in meta.items()}
+        assert len(add_to_name) == 25, "duplicate Linux add_module addresses in meta"
+        lin_reg_fns = {
+            "server": 0x4500C0,
+            "client": 0x517690,
+            "rec_local": 0x515590,
+            "rec_remote": 0x5159A0,
+        }
+        seen_names: set[str] = set()
+        for key, fn in lin_reg_fns.items():
+            fstart, fend = ctx.fde_extent(fn)
+            seq = [
+                add_to_name[int(i.op_str, 16)]
+                for i in md.disasm(ctx.read(fstart, fend - fstart), fstart)
+                if i.mnemonic == "call" and i.op_str.startswith("0x") and int(i.op_str, 16) in add_to_name
+            ]
+            assert seq == mac_reg_seqs[key], (
+                f"Linux {key} ({fn:#x}) add_module order mismatch vs macOS: {seq} != {mac_reg_seqs[key]}"
+            )
+            seen_names.update(seq)
+        assert seen_names == set(meta), f"registration sequences missed modules: {set(meta) - seen_names}"
 
     rel_inv: dict[int, list[int]] = {}
     for slot, target in ctx.rel.items():
@@ -353,11 +399,23 @@ def verify_linux(ref: Path, meta: dict[str, dict], tools) -> dict[int, dict]:
     return by_addr
 
 
-def verify_android(ref: Path, meta: dict[str, dict], tools) -> dict[str, dict]:
+def verify_android(
+    ref: Path, meta: dict[str, dict], tools, mac_reg_seqs: dict[str, list[str]] | None = None
+) -> dict[str, dict]:
     """Verify all 25 Android arm64 `.symtab` `<T as core::any::Any>::type_id` entries via Unicorn."""
     _, crossarch_emu, function_collectors, _, _, _, _, module_container_oracle, _ = tools
     android_so = str(ref / "steam/android-2.0.60/libgraphwarrust.so")
     symtab = function_collectors.symbols(android_so)
+    nm_out = subprocess.check_output(["nm", "-nSC", android_so], text=True)
+    and_all: dict[int, list[str]] = {}
+    and_by_name: dict[str, list[tuple[int, int]]] = {}
+    for line in nm_out.splitlines():
+        parts = line.split(maxsplit=3)
+        if len(parts) == 4 and parts[2] in ("t", "T"):
+            va, sz = int(parts[0], 16), int(parts[1], 16)
+            nm = re.sub(r"::h[0-9a-f]{16}$", "", parts[3])
+            and_all.setdefault(va, []).append(nm)
+            and_by_name.setdefault(nm, []).append((va, sz))
 
     class _AndroidOracle(module_container_oracle.AndroidOracle):
         def __init__(self):
@@ -367,6 +425,47 @@ def verify_android(ref: Path, meta: dict[str, dict], tools) -> dict[str, dict]:
 
     ao = _AndroidOracle()
     md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+
+    # Independently verify Android arm64 `re_meta` add_module -> M mapping via ARM64 `bl`
+    # registration order (22+20+1+1) AND immediately preceding `<M>::new` constructor calls
+    # for the 3 ICF drop_in_place modules (Player/Rank/Soldier).
+    if mac_reg_seqs is not None:
+        add_to_name = {info["arm64"]["add"]: name for name, info in meta.items()}
+        assert len(add_to_name) == 25, "duplicate Android add_module addresses in meta"
+        and_reg_syms = {
+            "server": "graphwarrust::graphwar_game_server::game_server_thread",
+            "client": "graphwarrust::graphwar_game_client::GraphwarGameClient::new",
+            "rec_local": "graphwarrust::graphwar_backend::GraphwarBackend::start_client_to_local_server",
+            "rec_remote": "graphwarrust::graphwar_backend::GraphwarBackend::start_client_to_remote_server",
+        }
+        seen_names: set[str] = set()
+        icf_ctors: dict[str, set[str]] = {}
+        icf_names = {"GraphwarPlayerManager", "GraphwarRankManager", "GraphwarSoldierManager"}
+        for key, sym in and_reg_syms.items():
+            cands = and_by_name.get(sym, [])
+            assert len(cands) == 1, f"Android {key} symbol {sym} count={len(cands)}"
+            fva, fsz = cands[0]
+            seq: list[str] = []
+            prev_bl: int | None = None
+            for ins in md.disasm(ao.rd(fva, fsz), fva):
+                if ins.mnemonic == "bl" and ins.op_str.startswith("#0x"):
+                    t = int(ins.op_str[1:], 16)
+                    if t in add_to_name:
+                        mname = add_to_name[t]
+                        seq.append(mname)
+                        if mname in icf_names and prev_bl is not None:
+                            icf_ctors.setdefault(mname, set()).update(and_all.get(prev_bl, ()))
+                    prev_bl = t
+            assert seq == mac_reg_seqs[key], (
+                f"Android {key} ({fva:#x}) add_module order mismatch vs macOS: {seq} != {mac_reg_seqs[key]}"
+            )
+            seen_names.update(seq)
+        assert seen_names == set(meta), f"Android registration sequences missed: {set(meta) - seen_names}"
+        for mname in icf_names:
+            want_ctor = f"graphwarrust::{meta[mname]['module_path']}::{mname}::new"
+            assert want_ctor in icf_ctors.get(mname, set()), (
+                f"Android ICF {mname} missing preceding ctor {want_ctor}, got {icf_ctors.get(mname)}"
+            )
 
     rc = ao.module_container()
     weak = ao.alloc(8)
@@ -381,12 +480,22 @@ def verify_android(ref: Path, meta: dict[str, dict], tools) -> dict[str, dict]:
         b, = [slot for slot in ao.buckets(rc + 24, 32) if ao.rq(slot + 16) == obj]
         map_key = ao.rd(b, 16)
         vt = ao.rq(b + 24)
+        drop_fn = ao.rq(vt + 0)
         vt_size = ao.rq(vt + 8)
         vt_align = ao.rq(vt + 16)
         tid_fn = ao.rq(vt + 24)
 
         assert vt_size == info["size"] + 8 and vt_align == 8, (name, vt_size, vt_align)
         assert symtab.get(tid_fn) == "<T as core::any::Any>::type_id", (name, hex(tid_fn), symtab.get(tid_fn))
+        expected_drop = (
+            f"core::ptr::drop_in_place<core::cell::RefCell<graphwarrust::{info['module_path']}::{name}>>"
+        )
+        drop_syms = and_all.get(drop_fn, [])
+        assert expected_drop in drop_syms, (name, hex(drop_fn), drop_syms, expected_drop)
+        if name not in ("GraphwarPlayerManager", "GraphwarRankManager", "GraphwarSoldierManager"):
+            assert drop_syms == [expected_drop], (name, hex(drop_fn), drop_syms)
+        else:
+            assert len(drop_syms) == 3, (name, hex(drop_fn), drop_syms)
         insns = list(md.disasm(ao.rd(tid_fn, 20), tid_fn))
         assert [i.mnemonic for i in insns] == ["adrp", "add", "ldr", "str", "ret"], (name, insns)
         assert insns[3].op_str == "q0, [x8]", (name, insns[3].op_str)
@@ -411,6 +520,7 @@ def verify_android(ref: Path, meta: dict[str, dict], tools) -> dict[str, dict]:
         out[name] = {
             "tid_fn": tid_fn,
             "vt": vt,
+            "drop_fn": drop_fn,
             "vt_size": vt_size,
             "tid_hex": tid_bytes.hex(),
             "sym": symtab[tid_fn],
@@ -421,12 +531,16 @@ def verify_android(ref: Path, meta: dict[str, dict], tools) -> dict[str, dict]:
     return out
 
 
-def verify_macos(ref: Path, meta: dict[str, dict], tools) -> dict[str, dict[str, dict]]:
-    """Verify all 25 macOS x86_64 and arm64 v0 demangled RefCell<M>::type_id symbols via Unicorn."""
+def verify_macos(
+    ref: Path, meta: dict[str, dict], tools
+) -> tuple[dict[str, dict[str, dict]], dict[str, list[str]]]:
+    """Verify all 25 macOS x86_64/arm64 v0 RefCell<M>::type_id symbols and extract registration order."""
     _, _, _, itch_reference, _, macos_module_check, macos_symbols, _, _ = tools
     dylib_path = ref / "macos" / itch_reference.DYLIB
     imgs = macos_symbols.images(dylib_path)
     results: dict[str, dict[str, dict]] = {}
+    reg_seqs: dict[str, list[str]] = {}
+    md_x86 = Cs(CS_ARCH_X86, CS_MODE_64)
 
     for arch in ("x86_64", "arm64"):
         mach = imgs[arch]
@@ -438,6 +552,25 @@ def verify_macos(ref: Path, meta: dict[str, dict], tools) -> dict[str, dict[str,
             mach, "graphwar_module_container::GraphwarModuleContainer", "add_module"
         )
         assert set(add_map) == set(meta), (arch, set(add_map) ^ set(meta))
+        if arch == "x86_64":
+            add_inv = {va: name for name, va in add_map.items()}
+            mac_reg_syms = {
+                "server": "graphwarrust::graphwar_game_server::game_server_thread",
+                "client": "<graphwarrust::graphwar_game_client::GraphwarGameClient>::new",
+                "rec_local": "<graphwarrust::graphwar_backend::GraphwarBackend>::start_client_to_local_server",
+                "rec_remote": "<graphwarrust::graphwar_backend::GraphwarBackend>::start_client_to_remote_server",
+            }
+            for key, sym in mac_reg_syms.items():
+                a0 = sorted(mach.names[sym])[0]
+                seq = [
+                    add_inv[int(i.op_str, 16)]
+                    for i in md_x86.disasm(mach.span(a0), a0)
+                    if i.mnemonic == "call" and i.op_str.startswith("0x") and int(i.op_str, 16) in add_inv
+                ]
+                reg_seqs[key] = seq
+            assert len(reg_seqs["server"]) == 20 and len(reg_seqs["client"]) == 22
+            assert reg_seqs["rec_local"] == ["GraphwarGameRecorder"]
+            assert reg_seqs["rec_remote"] == ["GraphwarGameRecorder"]
         emu = macos_module_check.Modules(mach)
         rc = emu.module_container()
         arch_out: dict[str, dict] = {}
@@ -485,14 +618,17 @@ def verify_macos(ref: Path, meta: dict[str, dict], tools) -> dict[str, dict[str,
         assert len(tids) == 25
         results[arch] = arch_out
 
-    return results
+    return results, reg_seqs
 
 
-def verify_windows(meta: dict[str, dict], tools) -> dict:
-    """Verify all 25 Windows COFF add_module -> vtable -> Any::type_id stubs via Unicorn."""
+def verify_windows(
+    meta: dict[str, dict], tools, mac_reg_seqs: dict[str, list[str]]
+) -> dict[str, dict]:
+    """Verify 25/25 per-item Windows COFF add_module -> vtable -> Any::type_id stubs via Unicorn."""
     _, _, _, _, _, _, _, _, windows_machine = tools
     w = windows_machine.WindowsMachine()
     md = Cs(CS_ARCH_X86, CS_MODE_64)
+    base = w.pe.image_base
 
     win_adds = sorted(
         pc
@@ -501,9 +637,47 @@ def verify_windows(meta: dict[str, dict], tools) -> dict:
     )
     assert len(win_adds) == 25, f"expected 25 Windows add_module symbols, got {len(win_adds)}"
 
+    # Extract ordered Windows add_module sequences in GraphwarGameClient::new & game_server_thread
+    # to uniquely pin the 3 ICF drop_in_place modules (Player/Soldier/Rank) and cross-check all 22+20.
+    win_add_set = set(win_adds)
+    all_w = sorted(w.text)
+
+    def _win_seq(pat: str, expect_n: int) -> list[tuple[int, int | None]]:
+        matches = [
+            pc
+            for pc, ns in w.text.items()
+            if any(pat in n and "closure" not in n and "drop" not in n for n in ns)
+        ]
+        for pc in matches:
+            nxt = all_w[bisect.bisect_right(all_w, pc)]
+            seq: list[tuple[int, int | None]] = []
+            prev_call: int | None = None
+            for i in md.disasm(w.rd(pc, min(nxt - pc, 0x10000)), pc):
+                if i.mnemonic == "call" and i.op_str.startswith("0x"):
+                    t = int(i.op_str, 16)
+                    if t in win_add_set:
+                        seq.append((t, prev_call))
+                    prev_call = t
+            if len(seq) == expect_n:
+                return seq
+        raise AssertionError(f"Windows registration sequence {pat} (len={expect_n}) not found")
+
+    w_client_seq = _win_seq("GraphwarGameClient3new", 22)
+    w_server_seq = _win_seq("game_server_thread", 20)
+    seq_name_by_add: dict[int, str] = {}
+    ctor_by_add: dict[int, set[str]] = {}
+    for seq, ref_seq in ((w_client_seq, mac_reg_seqs["client"]), (w_server_seq, mac_reg_seqs["server"])):
+        for (add_pc, prev_pc), mname in zip(seq, ref_seq):
+            prev = seq_name_by_add.get(add_pc)
+            assert prev is None or prev == mname, (hex(add_pc - base), prev, mname)
+            seq_name_by_add[add_pc] = mname
+            if prev_pc is not None:
+                ctor_by_add.setdefault(add_pc, set()).update(w.text.get(prev_pc, ()))
+
     tid_pcs: set[int] = set()
     tid_vals: set[bytes] = set()
-    vt_sizes: list[int] = []
+    by_name: dict[str, dict] = {}
+    icf_names = {"GraphwarPlayerManager", "GraphwarRankManager", "GraphwarSoldierManager"}
 
     for pc in win_adds:
         found = None
@@ -512,15 +686,41 @@ def verify_windows(meta: dict[str, dict], tools) -> dict:
                 raw_ins = bytes(ins.bytes)
                 disp = struct.unpack_from("<i", raw_ins, len(raw_ins) - 4)[0]
                 target = ins.address + ins.size + disp
-                if w.pe.image_base <= target < w.pe.image_base + w.pe.size_of_image - 32:
+                if base <= target < base + w.pe.size_of_image - 32:
                     slot3 = w.rq(target + 24)
                     syms = [n for n in w.text.get(slot3, ()) if "core..any..Any" in n and "type_id" in n]
                     if syms:
-                        found = (target, w.rq(target + 8), w.rq(target + 16), slot3, syms[0])
+                        found = (target, w.rq(target + 0), w.rq(target + 8), w.rq(target + 16), slot3)
                         break
         assert found is not None, f"no dyn Any vtable found in Windows add_module {pc:#x}"
-        vt, vt_size, vt_align, tid_fn, _sym = found
+        vt, drop_fn, vt_size, vt_align, tid_fn = found
         assert vt_align == 8, (hex(pc), vt_align)
+
+        s0_syms = [n for n in w.text.get(drop_fn, ()) if "drop_in_place" in n]
+        cands = sorted({
+            m.group(1)
+            for s in s0_syms
+            for m in [re.search(r"RefCell\$LT\$.*?(Graphwar\w+|FunctionHistoryRecorder)", s)]
+            if m
+        })
+        if len(cands) == 1:
+            name = cands[0]
+            if pc in seq_name_by_add:
+                assert seq_name_by_add[pc] == name, (hex(pc - base), name, seq_name_by_add[pc])
+            win_pin = "drop_sym"
+        else:
+            assert set(cands) == icf_names, (hex(pc - base), cands)
+            name = seq_name_by_add[pc]
+            assert name in icf_names, (hex(pc - base), name)
+            # Independently verify on Windows COFF itself that the immediately preceding call is `<name>::new`!
+            ctors = ctor_by_add.get(pc, set())
+            assert any(f"{name}3new" in s for s in ctors), (
+                f"Windows ICF add_module {pc - base:#x} claimed {name}, but preceding COFF call is {ctors}"
+            )
+            win_pin = "3-way-ICF+ctor_sym+reg_seq"
+
+        expected_sz = meta[name]["size"] + (16 if name == "GraphwarServerConnectionHandler" else 8)
+        assert vt_size == expected_sz, (name, vt_size, expected_sz)
 
         insns = list(md.disasm(w.rd(tid_fn, 14), tid_fn))
         assert [i.mnemonic for i in insns] == ["mov", "movups", "movups", "ret"], (hex(tid_fn), insns)
@@ -534,19 +734,25 @@ def verify_windows(meta: dict[str, dict], tools) -> dict:
         assert tid_bytes != b"\x00" * 16
         tid_pcs.add(tid_fn)
         tid_vals.add(tid_bytes)
-        vt_sizes.append(vt_size)
+        assert name not in by_name, f"duplicate Windows module binding: {name}"
+        by_name[name] = {
+            "add_rva": pc - base,
+            "vt_rva": vt - base,
+            "tid_rva": tid_fn - base,
+            "vt_size": vt_size,
+            "pin": win_pin,
+        }
 
-    assert len(tid_pcs) == 25 and len(tid_vals) == 25
-    # Compare size multiset against Linux/Android/macOS (24 exact matches + 1 Windows +8B layout delta: 136 -> 144).
-    unix_sizes = Counter(info["size"] + 8 for info in meta.values())
-    win_counter = Counter(vt_sizes)
-    assert sum((unix_sizes & win_counter).values()) == 24
-    assert (unix_sizes - win_counter) == Counter({136: 1})
-    assert (win_counter - unix_sizes) == Counter({144: 1})
-    return {"count": 25, "distinct_pcs": len(tid_pcs), "distinct_tids": len(tid_vals)}
+    assert set(by_name) == set(meta) and len(tid_pcs) == 25 and len(tid_vals) == 25
+    return by_name
 
 
-def build_rows(linux: dict[int, dict], android: dict[str, dict], macos: dict[str, dict[str, dict]]) -> list[list[str]]:
+def build_rows(
+    linux: dict[int, dict],
+    android: dict[str, dict],
+    macos: dict[str, dict[str, dict]],
+    win: dict[str, dict],
+) -> list[list[str]]:
     """Build deterministic TSV rows strictly from live verified binary evidence."""
     rows: list[list[str]] = []
     for idx, addr in ASSIGNED_ROWS:
@@ -555,6 +761,7 @@ def build_rows(linux: dict[int, dict], android: dict[str, dict], macos: dict[str
         an = android[name]
         mx = macos["x86_64"][name]
         ma = macos["arm64"][name]
+        wn = win[name]
 
         symbol = mx["sym"]
         assert symbol == ma["sym"]
@@ -566,13 +773,15 @@ def build_rows(linux: dict[int, dict], android: dict[str, dict], macos: dict[str
             f"add_module={lx['add_fn']:#x}; {get_part}; {wk_part}"
         )
         detail = (
-            f"Linux FDE={addr:#x}..{addr + 0xe:#x}(14B 4-insn mov/movups/movups/ret, 0 direct calls, "
-            f"sole .rela.dyn={lx['vt_slot']:#x}); vt={lx['vt']:#x} drop={lx['drop_fn']:#x} "
+            f"逐位[Linux stub+Unicorn TypeId+vtable]: FDE={addr:#x}..{addr + 0xe:#x}(14B 4-insn mov/movups/movups/ret, "
+            f"0 direct calls, sole .rela.dyn={lx['vt_slot']:#x}); vt={lx['vt']:#x} drop={lx['drop_fn']:#x} "
             f"sz={lx['vt_size']}(RefCell<{name}>={lx['size']}+8) align={lx['vt_align']}; "
             f"Unicorn TypeId={lx['tid_hex']}==.rodata@{lx['ro_addr']:#x}==downcast pcmpeqb "
             f"({'/'.join(lx['downcast_checks'])}) != map_key={lx['key_hex']}; "
-            f"Android arm64 tid_fn={an['tid_fn']:#x} vt={an['vt']:#x} sz={an['vt_size']} sym={an['sym']}; "
-            f"macOS x86_64={mx['tid_fn']:#x} arm64={ma['tid_fn']:#x} exact v0 sym"
+            f"观测[per-module M binding via 20+22+1 reg-order & drop/vtable parity]: "
+            f"Android arm64 tid_fn={an['tid_fn']:#x} vt={an['vt']:#x} drop={an['drop_fn']:#x} sz={an['vt_size']} sym={an['sym']}; "
+            f"macOS x86_64={mx['tid_fn']:#x} arm64={ma['tid_fn']:#x} exact v0 sym; "
+            f"Windows tid_rva={wn['tid_rva']:#x} vt_rva={wn['vt_rva']:#x} sz={wn['vt_size']}({wn['pin']})"
         )
         rows.append([
             idx,
@@ -582,7 +791,7 @@ def build_rows(linux: dict[int, dict], android: dict[str, dict], macos: dict[str
             "spec-any-type-id",
             symbol,
             owner,
-            "逐位",
+            "观测",
             detail,
             "-",
         ])
@@ -640,12 +849,12 @@ def main() -> int:
     tools = bind_tools(ref)
     meta = load_module_meta()
 
-    linux = verify_linux(ref, meta, tools)
-    android = verify_android(ref, meta, tools)
-    macos = verify_macos(ref, meta, tools)
-    win = verify_windows(meta, tools)
+    macos, mac_reg_seqs = verify_macos(ref, meta, tools)
+    linux = verify_linux(ref, meta, tools, mac_reg_seqs)
+    android = verify_android(ref, meta, tools, mac_reg_seqs)
+    win = verify_windows(meta, tools, mac_reg_seqs)
 
-    rows = build_rows(linux, android, macos)
+    rows = build_rows(linux, android, macos, win)
     rendered = render_tsv(rows).encode("utf-8")
 
     if args.write:
@@ -662,7 +871,7 @@ def main() -> int:
     print(
         f"audit194_g1_typeid: PASS | total={resolved + unresolved} resolved={resolved} "
         f"unresolved={unresolved} | linux=25/25 android=25/25 macos_x86_64=25/25 "
-        f"macos_arm64=25/25 windows={win['distinct_pcs']}/25 | sha256={digest}"
+        f"macos_arm64=25/25 windows={len(win)}/25(per-item) | sha256={digest}"
     )
     return 0
 

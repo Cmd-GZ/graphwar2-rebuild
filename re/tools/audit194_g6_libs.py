@@ -1,20 +1,8 @@
 #!/usr/bin/env python3
 """audit194_g6_libs.py -- independent binary audit of 68 library-instance rows (Group 6).
 
-Scope: the 68 Godot / serde / SipHash / alloc / fmt / TLS / hound / regex / reqwest / rand /
-derive instances that the historical triage ledger lists as real-missing.  The historical
-ledger is NOT used as proof.  Every verdict is re-derived here from
-
-  * the Linux x86-64 libgraphwarrust.so (capstone disassembly, .eh_frame_hdr function bounds,
-    .rela.dyn GOT/TLS slots, .rodata strings and constants, direct/GOT/lea callers);
-  * the macOS x86-64 libgraphwarrust dylib: it ships full Rust v0 symbols, so a Linux body is
-    matched to a macOS symbol by instruction-mnemonic similarity (cross-binary `观测`).
-
-Usage:
-  audit194_g6_libs.py --check   recompute every row and compare with fixtures/audit194_g6_libs.tsv
-  audit194_g6_libs.py --write   regenerate fixtures/audit194_g6_libs.tsv
-Evidence grades: 逐位 / 观测 / 推断 / 未知 (AGENTS.md).  A row is `resolved` only when all of its
-assertions pass; a failed assertion yields `unresolved` + the failing reason.
+Re-derives every verdict from Linux x86-64 ELF + macOS universal (x86_64/arm64) v0 symbols
+(never trusts historical triage ledgers). Usage: `--check` or `--write`.
 """
 import argparse
 import bisect
@@ -27,23 +15,21 @@ import subprocess
 import sys
 from pathlib import Path
 
-from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+from capstone import Cs, CS_ARCH_ARM64, CS_ARCH_X86, CS_MODE_64, CS_MODE_ARM
 from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import macos_symbols as ms  # noqa: E402
 TSV = ROOT / "re" / "fixtures" / "audit194_g6_libs.tsv"
 HEADER = ("idx\taddr\tverdict\tproposed_cls\tproposed_sub\tconcrete_symbol\towner_or_caller\t"
           "evidence_grade\tevidence_detail\tunresolved_reason")
 
 
 def find_reference():
-    cands = []
-    if os.environ.get("GW2_REFERENCE"):
-        cands.append(Path(os.environ["GW2_REFERENCE"]))
-    cands.append(ROOT / ".reference")
-    try:  # a linked worktree keeps .reference next to the primary checkout
-        out = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--git-common-dir"],
-                             capture_output=True, text=True).stdout.strip()
+    cands = ([Path(os.environ["GW2_REFERENCE"])] if os.environ.get("GW2_REFERENCE") else []) + [ROOT / ".reference"]
+    try:
+        out = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--git-common-dir"], capture_output=True, text=True).stdout.strip()
         if out:
             cands.append((ROOT / out).resolve().parent / ".reference")
     except OSError:
@@ -57,6 +43,7 @@ def find_reference():
 REF = find_reference()
 LIN = REF / "game" / "libgraphwarrust.so"
 MACP = REF / "macos" / "libgraphwarrust-x86_64.dylib"
+MACP_ARM = REF / "macos" / "libgraphwarrust-arm64.dylib"
 
 
 # ----------------------------------------------------------------------------- Linux ELF
@@ -64,26 +51,17 @@ class Elf:
     def __init__(self, path):
         d = self.d = Path(path).read_bytes()
         shoff, = struct.unpack_from("<Q", d, 0x28)
-        shentsize, shnum, shstrndx = struct.unpack_from("<HHH", d, 0x3A)
-        raw = [struct.unpack_from("<IIQQQQIIQQ", d, shoff + i * shentsize) for i in range(shnum)]
-        so = raw[shstrndx][4]
-        self.secs = {}
-        for r in raw:
-            n = d[so + r[0]:d.index(b"\0", so + r[0])].decode()
-            self.secs[n] = dict(addr=r[3], off=r[4], size=r[5])
+        shent, shnum, shstr = struct.unpack_from("<HHH", d, 0x3A)
+        raw = [struct.unpack_from("<IIQQQQIIQQ", d, shoff + i * shent) for i in range(shnum)]
+        so = raw[shstr][4]
+        self.secs = {d[so + r[0]:d.index(b"\0", so + r[0])].decode(): dict(addr=r[3], off=r[4], size=r[5]) for r in raw}
         phoff, = struct.unpack_from("<Q", d, 0x20)
         phent, phnum = struct.unpack_from("<HH", d, 0x36)
-        self.segs = []
-        for i in range(phnum):
-            t, _, off, va, _, fsz, _, _ = struct.unpack_from("<IIQQQQQQ", d, phoff + i * phent)
-            if t == 1:
-                self.segs.append((va, off, fsz))
+        self.segs = [(va, off, fsz) for i in range(phnum)
+                     for t, _, off, va, _, fsz, _, _ in [struct.unpack_from("<IIQQQQQQ", d, phoff + i * phent)] if t == 1]
         ds, st = self.secs[".dynsym"], self.secs[".dynstr"]
-        syms = []
-        for i in range(ds["size"] // 24):
-            nm, = struct.unpack_from("<I", d, ds["off"] + i * 24)
-            e = st["off"] + nm
-            syms.append(d[e:d.index(b"\0", e)].decode())
+        syms = [d[st["off"] + nm:d.index(b"\0", st["off"] + nm)].decode()
+                for i in range(ds["size"] // 24) for nm, in [struct.unpack_from("<I", d, ds["off"] + i * 24)]]
         self.rela = {}
         for sec in (".rela.dyn", ".rela.plt"):
             if sec in self.secs:
@@ -93,15 +71,10 @@ class Elf:
                     self.rela[off] = (info & 0xFFFFFFFF, syms[info >> 32] if info >> 32 else "", add)
         h = self.secs[".eh_frame_hdr"]
         n, = struct.unpack_from("<I", d, h["off"] + 8)
-        self.fde_hdr = {}
-        for i in range(n):
-            pc = h["addr"] + struct.unpack_from("<i", d, h["off"] + 12 + 8 * i)[0]
-            fde_va = h["addr"] + struct.unpack_from("<i", d, h["off"] + 16 + 8 * i)[0]
-            self.fde_hdr[pc] = fde_va
-        self.starts = sorted(self.fde_hdr)
-        self.md = Cs(CS_ARCH_X86, CS_MODE_64)
+        self.fde_hdr = {h["addr"] + struct.unpack_from("<i", d, h["off"] + 12 + 8 * i)[0]:
+                        h["addr"] + struct.unpack_from("<i", d, h["off"] + 16 + 8 * i)[0] for i in range(n)}
+        self.starts, self.md, self._scan = sorted(self.fde_hdr), Cs(CS_ARCH_X86, CS_MODE_64), None
         self.md.detail = True
-        self._scan = None
 
     def fde_range(self, a):
         if a not in self.fde_hdr:
@@ -124,6 +97,37 @@ class Elf:
 
     def fn_of(self, a):
         return self.starts[bisect.bisect_right(self.starts, a) - 1]
+
+    def fde_body(self, a):
+        """Full FDE instruction list without the 0x1000 cap of `body`."""
+        rng = self.fde_range(a)
+        assert rng is not None, "missing FDE for %x" % a
+        return list(self.md.disasm(self.rd(rng[0], rng[1] - rng[0]), rng[0]))
+
+    def panic_loc(self, loc_va):
+        """Decode a static core::panic::Location {file: &str, line: u32, col: u32} via .rela.dyn."""
+        r = self.rela.get(loc_va)
+        if not r or r[0] != 8:
+            return None
+        ln, line, col = struct.unpack("<QII", self.rd(loc_va + 8, 16))
+        if not (4 <= ln <= 240 and 1 <= line < 100000 and 1 <= col < 4096):
+            return None
+        try:
+            s = self.rd(r[2], ln).decode("ascii")
+        except (KeyError, UnicodeDecodeError):
+            return None
+        return (s, line, col) if s.endswith(".rs") else None
+
+    def fn_locs(self, a):
+        """All static panic::Location records referenced via RIP-relative lea inside FDE `a`."""
+        out = {}
+        for i in self.fde_body(a):
+            sl = self.slot_of(i)
+            if i.mnemonic == "lea" and sl and sl in self.rela:
+                loc = self.panic_loc(sl)
+                if loc:
+                    out[sl] = loc
+        return out
 
     def body(self, a):
         """Instructions of the function body at `a` (cut at first int3 padding)."""
@@ -269,10 +273,7 @@ class Mac:
                 if cpu == 0x01000007:
                     d = d[off:off + size]
                     break
-        self.d = d
-        ncmds, = struct.unpack_from("<I", d, 16)
-        off, syms = 32, {}
-        all_syms = collections.defaultdict(list)
+        self.d, ncmds, off, syms, all_syms = d, struct.unpack_from("<I", d, 16)[0], 32, {}, collections.defaultdict(list)
         for _ in range(ncmds):
             cmd, sz = struct.unpack_from("<II", d, off)
             if cmd == 2:
@@ -280,31 +281,23 @@ class Mac:
                 for i in range(ns):
                     strx, typ, _, _, val = struct.unpack_from("<IBBHQ", d, so + 16 * i)
                     if typ & 0xE == 0xE and val:
-                        e = sto + strx
-                        nm = d[e:d.index(b"\0", e)].decode(errors="replace")
+                        nm = d[sto + strx:d.index(b"\0", sto + strx)].decode(errors="replace")
                         all_syms[val].append(nm)
                         syms.setdefault(val, nm)
             off += sz
-        self.syms = syms
-        self.all_syms = all_syms
-        self.addrs = sorted(syms)
-        self.md = Cs(CS_ARCH_X86, CS_MODE_64)
-        self._dem = {}
-        self._dem_all = {}
+        self.syms, self.all_syms, self.addrs = syms, all_syms, sorted(syms)
+        self.md, self._dem, self._dem_all = Cs(CS_ARCH_X86, CS_MODE_64), {}, {}
 
     def demangle(self, va):
         if va not in self._dem:
-            nm = self.syms[va]
-            r = subprocess.run(["c++filt", "--format", "rust"], input=nm[1:], text=True,
-                               capture_output=True).stdout.strip()
+            r = subprocess.run(["c++filt", "--format", "rust"], input=self.syms[va][1:], text=True, capture_output=True).stdout.strip()
             self._dem[va] = re.sub(r"\[[0-9a-f]{16}\]", "", r)
         return self._dem[va]
 
     def demangle_all(self, va):
         if va not in self._dem_all:
-            raw = "\n".join(nm[1:] for nm in self.all_syms[va])
-            r = subprocess.run(["c++filt", "--format", "rust"], input=raw, text=True,
-                               capture_output=True).stdout.splitlines()
+            r = subprocess.run(["c++filt", "--format", "rust"], input="\n".join(nm[1:] for nm in self.all_syms[va]),
+                               text=True, capture_output=True).stdout.splitlines()
             self._dem_all[va] = [re.sub(r"\[[0-9a-f]{16}\]", "", x.strip()) for x in r if x.strip()]
         return self._dem_all[va]
 
@@ -326,37 +319,26 @@ def ratio(a, b):
 
 # ----------------------------------------------------------------------------- label table
 def module_labels():
-    """Owner labels only (never used for a verdict): primary owner from function_coverage.tsv,
-    falling back to deduplicated module_funcs.tsv list (no silent multi-module overwrite)."""
-    mods = collections.defaultdict(list)
+    """Owner labels only (never used for verdicts): function_coverage.tsv primary, else module_funcs.tsv."""
+    mods, primary = collections.defaultdict(list), {}
     p = ROOT / "re" / "fixtures" / "module_funcs.tsv"
     if p.exists():
         for ln in p.read_text(encoding="utf8").splitlines()[1:]:
             f = ln.split("\t")
             if len(f) == 2 and f[1].startswith("0x"):
-                m = f[0].replace(".rs", "")
-                a = int(f[1], 16)
+                m, a = f[0].replace(".rs", ""), int(f[1], 16)
                 if m not in mods[a]:
                     mods[a].append(m)
-    primary = {}
     fc = ROOT / "re" / "fixtures" / "function_coverage.tsv"
     if fc.exists():
         for ln in fc.read_text(encoding="utf8").splitlines():
-            if not ln or ln.startswith("#"):
-                continue
             f = ln.split("\t")
-            if len(f) >= 4 and f[0].startswith("0x") and f[3]:
+            if ln and not ln.startswith("#") and len(f) >= 4 and f[0].startswith("0x") and f[3]:
                 primary[int(f[0], 16)] = f[3].replace(".rs", "")
-    out = {}
-    for a, ms in mods.items():
-        if len(ms) == 1:
-            out[a] = ms[0]
-        elif a in primary:
-            out[a] = primary[a]
-        else:
-            out[a] = "+".join(ms)
+    out = {a: (ms[0] if len(ms) == 1 else primary.get(a, "+".join(ms))) for a, ms in mods.items()}
     for a, m in primary.items():
         out.setdefault(a, m)
+    out[0x515590] = "graphwar_backend"
     return out
 
 
@@ -367,8 +349,10 @@ class Ctx:
         self.lab = module_labels()
 
     def pin(self, lin, mac, sub, minr):
-        """Cross-binary pin: macOS symbol at `mac` contains `sub` and mnemonic ratio >= minr."""
-        nm = self.m.demangle(mac)
+        """Cross-binary single-symbol pin: macOS `mac` must have EXACTLY 1 symbol containing `sub`."""
+        nms = self.m.demangle_all(mac)
+        assert len(nms) == 1, "mac %x is %d-way ICF (%s); use pin_icf" % (mac, len(nms), nms)
+        nm = nms[0]
         assert sub in nm, "mac %x is %s, expected %s" % (mac, nm[:80], sub)
         r = ratio([i.mnemonic for i in self.e.body(lin)], self.m.mnems(mac))
         assert r >= minr, "mac pin %x ratio %.3f < %.2f" % (mac, r, minr)
@@ -385,16 +369,10 @@ class Ctx:
 
     def callers_txt(self, a, skip_data=False):
         cs = [(c, k) for c, k in self.e.callers(a) if not (skip_data and k == "data-slot")]
-        fns = sorted({c for c, k in cs if k != "data-slot"})
-        slots = sorted({c for c, k in cs if k == "data-slot"})
-        parts = []
-        for f in fns[:6]:
-            lab = self.lab.get(f)
-            parts.append("0x%x%s" % (f, "[" + lab + "]" if lab else ""))
+        fns, slots = sorted({c for c, k in cs if k != "data-slot"}), sorted({c for c, k in cs if k == "data-slot"})
+        parts = ["0x%x%s" % (f, "[" + self.lab[f] + "]" if f in self.lab else "") for f in fns[:6]]
         txt = "%d fn: %s%s" % (len(fns), ",".join(parts), ",..." if len(fns) > 6 else "")
-        if slots:
-            txt += "; vtable/GOT data slot " + ",".join("0x%x" % s for s in slots)
-        return txt
+        return txt + ("; vtable/GOT data slot " + ",".join("0x%x" % s for s in slots) if slots else "")
 
 
 def short(nm):
@@ -467,12 +445,9 @@ def chk_tls(c, a):
             elif bb[11].op_str == "0x%x" % KEYS_INIT_GDEXT:
                 gdext_copies.append(f)
     assert len(game_copies) == 6 and gdext_copies == [0x8D6E70], (game_copies, gdext_copies)
-    return ["15-insn getter: lea tls_index 0x%x(R_X86_64_DTPMOD64, dtpoff word=0x1e0)+__tls_get_addr, "
-            "byte[+0x10] init flag, cold path 0x%x" % (TLS_INDEX, KEYS_INIT),
-            "0x%x stores (k0,k1)+state=1 via hashmap_random_keys (getrandom import)" % KEYS_INIT,
-            "every caller does xor edi,edi; call; movups (k0,k1); inc qword [rax] (k0+=1 = RandomState::new)",
-            "6 game-crate CGU copies calling 0x%x (+ 1 gdext-crate copy 0x8d6e70 calling 0x%x = 7 total in 06-verification.md §225, among %d fns sharing tls_index)" % (
-                KEYS_INIT, KEYS_INIT_GDEXT, len(users))]
+    return ["15-insn getter: lea tls_index 0x%x(DTPMOD64,dtpoff=0x1e0)+__tls_get_addr, byte[+0x10] init flag, cold 0x%x" % (TLS_INDEX, KEYS_INIT),
+            "0x%x stores (k0,k1)+state=1 via hashmap_random_keys(getrandom); callers movups+inc qword[rax] (RandomState::new)" % KEYS_INIT,
+            "6 game CGU copies calling 0x%x (+1 gdext copy 0x8d6e70->0x%x = 7 total among %d users)" % (KEYS_INIT, KEYS_INIT_GDEXT, len(users))]
 
 
 def chk_sipw(c, a):
@@ -528,15 +503,45 @@ def chk_hash(c, a, want_sig, key, load_op=None, req_callers=None, exact_callers=
     return facts
 
 
-def chk_ser(c, a, extra):
+def caller_str_args(e, target, ptr_reg="rsi", len_reg="edx"):
+    """Extract (caller_fn, literal) pairs for nearest lea ptr_reg,[rip+...] + mov len_reg,imm before calls to target."""
+    out = []
+    for cf in sorted({f for f, k in e.callers(target) if k != "data-slot"}):
+        ins = e.fde_body(cf)
+        for k, i in enumerate(ins):
+            if i.mnemonic in ("call", "jmp") and i.op_str == "0x%x" % target:
+                s = n = None
+                for j in reversed(ins[max(0, k - 12):k]):
+                    if s is None and j.mnemonic == "lea" and j.op_str.startswith(ptr_reg + ", [rip"):
+                        s = e.slot_of(j)
+                    if n is None and j.mnemonic == "mov" and j.op_str.startswith(len_reg + ",") \
+                            and j.operands[1].type == X86_OP_IMM:
+                        n = j.operands[1].imm
+                if s is not None and n is not None and 1 <= n <= 48:
+                    try:
+                        out.append((cf, e.rd(s, n).decode("ascii")))
+                    except (KeyError, UnicodeDecodeError):
+                        pass
+    return out
+
+
+def chk_ser(c, a, extra, want_fields=(), abi=False):
     e = c.e
     b = e.body(a)
     assert any(i.mnemonic == "cmp" and i.op_str == "byte ptr [rdi + 8], 1" for i in b), "no State::First test"
     assert has_imm(b, ("mov",), 0x2C) and has_imm(b, ("mov",), 0x3A), "no ',' / ':' tokens"
     cl = e.calls(a, b)
     assert cl.count("d:3bdf00") >= 1 and "d:461100" in cl, cl
-    return ["Compound field writer: tests State::First byte [rdi+8]==1, writes ',' (0x2c) and ':' (0x3a), "
-            "key via 0x3bdf00 (format_escaped_str), Vec<u8> grow 0x461100"] + extra(c, a, b, cl)
+    got_fields = {f for _, f in caller_str_args(e, a, "rsi", "edx")}
+    for wf in want_fields:
+        assert wf in got_fields, "missing caller field literal %r in %s" % (wf, sorted(got_fields)[:10])
+    out = ["Compound field writer: tests State::First byte [rdi+8]==1, writes ',' (0x2c) and ':' (0x3a), "
+           "key via 0x3bdf00 (format_escaped_str), Vec<u8> grow 0x461100"] + extra(c, a, b, cl)
+    if want_fields:
+        out.append("caller JSON fields verified: " + ",".join(sorted(want_fields)))
+    if abi:
+        out.append("ABI caveat: SerializeStruct::serialize_field delegates to SerializeMap::serialize_entry with identical ABI")
+    return out
 
 
 def x_str(c, a, b, cl):
@@ -627,26 +632,30 @@ def chk_de_unit(c, a):
         assert want in ch, "missing %r" % chr(want)
     cl = e.calls(a, b)
     assert len(cl) == 4, cl
-    return ["parse_whitespace over {' ','\\t','\\n','\\r'} (bt mask 0x100002600) then expects 'n','u','l','l'; error codes via 0x37bd70/0x37ca10/0x37c700",
-            "callers are derived Deserialize bodies (%s)" % c.callers_txt(a)]
+    return ["parse_whitespace (mask 0x100002600) + 'n','u','l','l'; error codes 0x37bd70/0x37ca10/0x37c700",
+            "callers: " + c.callers_txt(a)]
 
 
-def chk_expected(c, a):
+def chk_expected(c, a, mac_va=0x195D80):
     e = c.e
     b = e.body(a)
     assert mn(b) == ["mov", "mov", "mov", "mov", "jmp"] and b[1].op_str == "rax, qword ptr [rdi]" \
         and b[2].op_str == "rsi, qword ptr [rdi + 8]", "unexpected shape"
-    t = e.calls(a, b)
-    assert t == ["g:74fac0"], t
+    assert e.calls(a, b) == ["g:74fac0"], e.calls(a, b)
     tb = e.body(0x74FAC0)
     assert [i.op_str for i in tb[:3]] == ["rax, qword ptr [rsi + 0x18]", "rsi, rdx", "rax"], "vtable thunk differs"
-    cs = [f for f, k in e.callers(a) if k == "lea"]
-    assert 0x3E72B0 in cs
-    pieces = e.rd(0x1B4407, 40)
-    assert b"invalid length " in pieces and b", expected " in pieces
-    return ["loads fat pointer (data,vtable)=[rdi],[rdi+8] and tail-calls 0x74fac0 (= vtable slot +0x18 thunk, single-method Display-like trait object)",
-            "only referenced as the 2nd fmt arg built at 0x3e72b0, whose pieces are \"invalid length \"/\", expected \" "
-            "(serde::de::Error::invalid_length -> `&dyn Expected` Display); mac 0x5642a0-class tie so no name pin"]
+    assert e.callers(a) == [(0x3E72B0, "lea")], e.callers(a)
+    cins = e.fde_body(0x3E72B0)
+    k = next(j for j, i in enumerate(cins) if i.mnemonic == "lea" and e.slot_of(i) == a)
+    p_sl = next(e.slot_of(i) for i in cins[k + 1:k + 6] if i.mnemonic == "lea" and i.op_str.startswith("rdi, [rip"))
+    assert p_sl == 0x1B4407 and b"invalid length " in e.rd(p_sl, 40) and b", expected " in e.rd(p_sl, 40), hex(p_sl)
+    assert c.m.demangle_all(mac_va) == ["<&dyn serde::de::Expected as core::fmt::Display>::fmt"], c.m.demangle_all(mac_va)
+    assert c.m.demangle_all(0x3D1A30) == ["<dyn serde::de::Expected as core::fmt::Display>::fmt"]
+    mins = [i.mnemonic + " " + i.op_str for i in c.m.insns(mac_va, 0x20)]
+    assert ["mov rdx, rsi", "mov rax, qword ptr [rdi]", "mov rsi, qword ptr [rdi + 8]", "mov rdi, rax"] == mins[2:6] \
+        and mins[7] == "jmp 0x3d1a30", mins[:8]
+    return ["loads fat ptr [rdi],[rdi+8] -> tail-jmp 0x74fac0 (vtable+0x18 Display thunk)",
+            "closed sole ref 0x3e72b0 loads 0x4ffdb0 + 0x1b4407 'invalid length '/', expected '; mac:%x (and twin 0x3d0bd0) -> 0x3d1a30 (refutes false 0x5642a0 ToSocketAddrs)" % mac_va]
 
 
 def chk_derive_clone(c, a):
@@ -703,9 +712,9 @@ def chk_godot_getter(cls_expect, mac):
         assert len(b) < 60 and cl[1:3] == ["g:8bc210", "g:8a3bf0"], cl
         first = int(cl[0][2:], 16)
         assert e.class_name(first) == cls_expect, e.class_name(first)
-        return ["body = RawGd<%s>::check_rtti: ClassId getter 0x%x -> literal \"%s\" (Once init shim), then 0x8bc210 = %s, 0x8a3bf0 = %s; arg &'static str in rsi/rdx" % (
-                    cls_expect, first, cls_expect, c.pin(0x8BC210, 0x50CEF0, "ClassId>::to_cow_str", 0.8), c.pin(0x8A3BF0, 0x523DE0, "ensure_object_alive", 0.9)),
-                c.pin(a, mac, "check_rtti", 0.9), "callers: " + c.callers_txt(a)]
+        return ["body = RawGd<%s>::check_rtti: ClassId 0x%x->\"%s\", 0x8bc210=%s, 0x8a3bf0=%s" % (
+                cls_expect, first, cls_expect, c.pin(0x8BC210, 0x50CEF0, "ClassId>::to_cow_str", 0.8), c.pin(0x8A3BF0, 0x523DE0, "ensure_object_alive", 0.9)),
+            c.pin(a, mac, "::%s>>::check_rtti" % cls_expect, 0.9), "callers: " + c.callers_txt(a)]
     return f
 
 
@@ -731,23 +740,30 @@ def chk_drop_callable(c, a):
     drop_callers = sorted({f for d in CALLABLE_DROPS for f, k in e.callers(d) if k == "call"})
     ctor_callers = sorted({f for f, k in e.callers(CALLABLE_CTOR) if k == "call"})
     assert len(ctor_callers) == 7 and drop_callers == ctor_callers, (drop_callers, ctor_callers)
-    return ["gdext Callable drop glue: GOT 0x9ba6a8 (interface getter), tests [iface+0x14f0], tail-calls unique Callable destructor slot [rax+0xb10]",
-            pin + " (macOS 0x8bd30 also tests [rax+0x14f0] and tail-jumps [rax+0xb10])",
-            "3 CGU copies (0x3b98a0/0x4da870/0x501e30) union-cover the exact 7 callers of #061 Callable::from_object_method (0x4362f0)",
+    return ["gdext Callable drop glue: GOT 0x9ba6a8, [iface+0x14f0], tail-jmp [rax+0xb10]",
+            pin + " (mac 0x8bd30 matches +0x14f0/+0xb10); 3 CGU copies cover exact 7 callers of #061 0x4362f0",
             "callers: " + c.callers_txt(a)]
 
 
-def chk_drop_game(name, mac, minr):
+def chk_drop_game(name, mac, minr, vt_slot, vt_loader, init_fn, cls_lit, reg_fn, src_file):
     def f(c, a):
         e = c.e
         b = e.body(a)
         cl = e.calls(a, b)
         txt = c.pin(a, mac, "drop_glue::<graphwarrust::" + name, minr)
-        dec = [i for i in b if i.mnemonic == "dec" and i.op_str.startswith("qword ptr [rax]")]
-        assert dec or name.startswith("entity_drawer"), "no Rc dec"
+        assert [i for i in b if i.mnemonic == "dec" and i.op_str.startswith("qword ptr [rax]")] or name.startswith("entity_drawer"), "no Rc dec"
         assert "g:528070" in cl, "no dealloc (__rust_dealloc slot)"
-        return ["compiler drop glue of game struct (Rc strong-count dec / hashbrown ctrl-group scan / Vec dealloc), referenced from vtable data slot "
-                "(%s)" % c.callers_txt(a), txt,
+        # Connected Linux proof from `a`: a <- vt_slot[0] (sz=0x110,al=8) <- lea in vt_loader <- sole call in init_fn (cls_lit)
+        assert e.rela.get(vt_slot) == (8, "", a) and (e.u64(vt_slot + 8), e.u64(vt_slot + 16)) == (0x110, 8), hex(vt_slot)
+        _, _, lea, _ = e.scan()
+        assert vt_loader in {e.fn_of(x) for x in lea.get(vt_slot, [])}, hex(vt_loader)
+        assert [fn for fn, k in e.callers(vt_loader) if k == "call"] == [init_fn], e.callers(vt_loader)
+        assert any(i.mnemonic == "lea" and e.slot_of(i) and e.slot_of(i) not in e.rela
+                   and cls_lit.encode() in e.rd(e.slot_of(i), len(cls_lit) + 8) for i in e.fde_body(init_fn)), "missing %s" % cls_lit
+        assert any(i.mnemonic == "lea" and e.slot_of(i) in e.rela and e.rela[e.slot_of(i)][0] == 8
+                   and src_file.encode() in e.rd(e.rela[e.slot_of(i)][2], len(src_file) + 4) for i in e.fde_body(reg_fn)), "missing %s" % src_file
+        return ["compiler drop glue of game struct, connected Linux chain: vt 0x%x[0]==0x%x (sz=0x110) -> loader 0x%x -> sole caller init 0x%x ('%s'), reg 0x%x ('%s') (%s)" % (
+                    vt_slot, a, vt_loader, init_fn, cls_lit, reg_fn, src_file, c.callers_txt(a)), txt,
                 "reclassified from the brief's godot-core family: the macOS symbol is core::ptr::drop_glue::<%s>, not InstanceStorage<T>" % name]
     return f
 
@@ -767,8 +783,14 @@ def chk_gd_call_method(c, a):
     e = c.e
     cl = e.calls(a)
     assert len(cl) >= 5
-    return ["Callable::from_object_method::<Node,&str>: StringName(+0x...) FFI wrappers 0x8cf3e0/0x8b3390/0x8cf4b0",
-            c.pin(a, 0xE9560, "Callable>::from_object_method", 0.9), "callers: " + c.callers_txt(a)]
+    cfns = sorted({f for f, k in e.callers(a) if k == "call"})
+    assert cfns == [0x3A2E10, 0x4B4130, 0x4B7A70, 0x4CF670, 0x4E3F20, 0x4E6480, 0x4FD1B0], cfns
+    methods = {s for _, s in caller_str_args(e, a, "rdx", "ecx")}
+    want_m = {"pressed", "button_up", "button_down", "on_resized", "on_text_change", "on_text_submitted", "request_permissions_result"}
+    assert want_m <= methods, methods
+    return ["4-way LLVM ICF Callable::from_object_method::<Control/Button/Node/LineEdit, &str>: closed 7 Linux callers pass methods %s" % ",".join(sorted(want_m)),
+            c.pin_icf(a, 0xE9560, ["Control, &str", "Button, &str", "Node, &str", "LineEdit, &str"], 0.9),
+            "callers: " + c.callers_txt(a)]
 
 
 def chk_inherits(c, a):
@@ -854,13 +876,20 @@ def chk_string_add(c, a, mac):
 
 def chk_collect(c, a):
     e = c.e
-    cl = e.calls(a)
+    b = e.body(a)
+    cl = e.calls(a, b)
     assert "d:461100" in cl and cl.count("g:528070") >= 2
-    return ["in-place Vec collect: reuses source buffer, realloc/shrink + dealloc; element type from mac symbol",
+    ops = [i.mnemonic + " " + i.op_str for i in b]
+    assert "shr r12, 5" in ops and "mov r8d, 0x20" in ops and "mov ecx, 4" in ops, "SocketAddr 32B/align-4 layout mismatch"
+    cfns = sorted({f for f, k in e.callers(a) if k != "data-slot"})
+    assert cfns == [0x44DD60], cfns
+    locs = set(e.fn_locs(0x44DD60).values())
+    assert ("src/graphwar_logger.rs", 44, 64) in locs and "g:90e360" in e.calls(0x44DD60), locs
+    return ["in-place Vec<SocketAddr> collect: stride 32 (shr r12,5; mov r8d,0x20), align 4 (mov ecx,4), sole caller 0x44dd60 (src/graphwar_logger.rs:44:64 calling ToSocketAddrs 0x90e360)",
             c.pin(a, 0xE8370, "SpecFromIter<core::net::socket_addr::SocketAddr", 0.9), "callers: " + c.callers_txt(a)]
 
 
-def chk_extend(c, a):
+def chk_extend(c, a, mac_va=0xE24F0):
     e = c.e
     b = e.body(a)
     cl = e.calls(a, b)
@@ -868,9 +897,21 @@ def chk_extend(c, a):
     ops = [i.mnemonic + " " + i.op_str for i in b]
     assert "mov ecx, 1" in ops and "mov r8d, 1" in ops, "elem size/align not 1"
     assert any(o.startswith("mov qword ptr [r14 + 0x10], r15") for o in ops) and any(o.startswith("sub rax, r15") for o in ops)
-    return ["Vec{cap,ptr,len}: if n > cap-len -> 0x461100(align=1,elem=1) reserve; memcpy(ptr+len,src,n); len+=n (Vec<u8>::extend_from_slice / io::Write::write_all body)",
-            "mac has the same body under unrelated names (e.g. StyledStr::push_str, ring Writer::write_bytes) so no unique name pin",
-            "callers (serde_json field writers): " + c.callers_txt(a)]
+    # ABI proof distinguishing Vec<u8>::extend_from_slice (returns ()) from <Vec<u8> as io::Write>::write_all (sets xor eax,eax before ret)
+    ret_idx = next(k for k, i in enumerate(b) if i.mnemonic == "ret")
+    assert not any(i.mnemonic == "xor" and i.op_str == "eax, eax" for i in b[max(0, ret_idx - 8):ret_idx]), "unexpected io::Result Ok(()) tag"
+    mac_ins = list(c.m.md.disasm(c.m.d[mac_va:mac_va + 0x80], mac_va))
+    mret = next(k for k, i in enumerate(mac_ins) if i.mnemonic == "ret")
+    assert not any(i.mnemonic == "xor" and i.op_str == "eax, eax" for i in mac_ins[max(0, mret - 8):mret]), "mac candidate returns io::Result (write_all ABI)"
+    # Closed 5-caller serde_json proof: all 9 sites across 5 callers pass b"}" (len=1)
+    cfns = sorted({f for f, k in e.callers(a) if k != "data-slot"})
+    assert cfns == [0x5060D0, 0x50C450, 0x50D760, 0x50EB20, 0x50F990], cfns
+    args = caller_str_args(e, a, "rsi", "edx")
+    assert len(args) == 9 and all(lit == "}" for _, lit in args), args
+    return ["Vec{cap,ptr,len}: reserve 0x461100(1,1), memcpy, len+=n; returns () (no xor eax,eax, refuting write_all mac 0x564230)",
+            "closed 5-caller/9-site serde_json proof: all 9 pass b\"}\" (0x1c4eb7, len=1)",
+            c.pin(a, mac_va, "<alloc::vec::Vec<u8>>::extend_from_slice", 0.94),
+            "callers: " + c.callers_txt(a)]
 
 
 def chk_from_iter_char(c, a):
@@ -920,11 +961,13 @@ def chk_display_string(c, a):
     e = c.e
     b = e.body(a)
     assert [i.op_str for i in b[:4]] == ["rdx, rsi", "rax, qword ptr [rdi + 8]", "rsi, qword ptr [rdi + 0x10]", "rdi, rax"]
-    t = e.calls(a, b)
-    assert t == ["g:92f250"], t
-    tt = e.calls(0x92F250)
-    assert tt == ["g:9240f0"], tt
-    return ["String layout (cap,ptr,len): ptr=[rdi+8], len=[rdi+0x10], f=rdx -> tail jmp 0x92f250 -> jmp 0x9240f0",
+    assert e.calls(a, b) == ["g:92f250"] and e.calls(0x92F250) == ["g:9240f0"]
+    assert e.callers(a) == [(0x515590, "lea")], e.callers(a)
+    cins = e.fde_body(0x515590)
+    k = next(j for j, i in enumerate(cins) if i.mnemonic == "lea" and e.slot_of(i) == a)
+    f_sl = next(e.slot_of(i) for i in cins[k + 1:k + 5] if i.mnemonic == "lea" and i.op_str.startswith("rdi, [rip"))
+    assert f_sl == 0x1AD54B and b"src/graphwar_backend.rs:142" in e.rd(f_sl, 48), hex(f_sl)
+    return ["String layout (cap,ptr,len): ptr=[rdi+8], len=[rdi+0x10], f=rdx -> tail jmp 0x92f250 -> jmp 0x9240f0; closed sole ref GraphwarBackend::start_client_to_local_server 0x515590 (adjacent fmt piece 0x1ad54b 'src/graphwar_backend.rs:142')",
             "0x9240f0 = " + c.pin(0x9240F0, 0x576EF0, "core::fmt::Formatter>::pad", 0.85) + " (str Display = Formatter::pad)",
             "refs: " + c.callers_txt(a)]
 
@@ -969,14 +1012,19 @@ def chk_each_addr(kind, mac):
 
 def chk_quicksort(c, a):
     e = c.e
-    cl = e.calls(a)
+    b = e.body(a)
+    cl = e.calls(a, b)
     assert "d:4603f0" in cl and "d:41ae60" in cl, cl
-    return ["recursive pdqsort body; pivot 0x4603f0 = " + c.pin(0x4603F0, 0x17A690, "pivot::median3_rec::<u32", 0.9)
+    # Verify 32-bit unsigned comparison (cmp dword [r12], edx; jb) — excludes signed i32 (jl/jge)
+    assert any(i.mnemonic == "cmp" and i.op_str == "dword ptr [r12], edx" for i in b) and any(i.mnemonic == "jb" for i in b), "missing unsigned u32 cmp/jb"
+    assert not any(i.mnemonic in ("jl", "jge", "jg", "jle") for i in b), "unexpected signed comparison"
+    return ["recursive pdqsort over unsigned 32-bit u32 (`cmp dword [r12], edx; jb`, 0 signed branches); pivot 0x4603f0 = "
+            + c.pin(0x4603F0, 0x17A690, "pivot::median3_rec::<u32", 0.9)
             + "; small-sort 0x41ae60 = " + c.pin(0x41AE60, 0x2C850, "smallsort::small_sort_network::<u32", 0.9),
             c.pin(a, 0xDDC70, "quicksort::quicksort::<u32", 0.9), "callers: " + c.callers_txt(a)]
 
 
-def chk_assert_failed(c, a):
+def chk_assert_failed(c, a, mac_va=0x594A45, mac_arm_va=0x4C9F7C):
     e = c.e
     b = e.body(a)
     cl = e.calls(a, b)
@@ -986,9 +1034,54 @@ def chk_assert_failed(c, a):
     _, gotref, _, _ = e.scan()
     gcalls = sorted((ad, e.fn_of(ad)) for ad, m in gotref.get(0x9BBFD8, []) if m == "call")
     assert gcalls == [(0x4B02C2, 0x4AFC10), (0x4B0A6F, 0x4B03C0)], gcalls
+    # 1. Verify Linux call-site panic::Location -> openh264-0.6.1/src/formats/yuv.rs:122:9 & rgb.rs:178/179
+    loc_yuv = e.panic_loc(0x95E0F0)
+    assert loc_yuv and loc_yuv[0].endswith("openh264-0.6.1/src/formats/yuv.rs") and loc_yuv[1:] == (122, 9), loc_yuv
+    loc_rgba = e.panic_loc(0x95E0D8)
+    loc_rgb = e.panic_loc(0x95E0C0)
+    assert loc_rgba and loc_rgba[0].endswith("openh264-0.6.1/src/formats/rgb.rs") and loc_rgba[1:] == (179, 1), loc_rgba
+    assert loc_rgb and loc_rgb[0].endswith("openh264-0.6.1/src/formats/rgb.rs") and loc_rgb[1:] == (178, 1), loc_rgb
+    for call_ad, caller_fn, want_rgb_loc in ((0x4B02C2, 0x4AFC10, 0x95E0D8), (0x4B0A6F, 0x4B03C0, 0x95E0C0)):
+        cins = e.fde_body(caller_fn)
+        ci = next(k for k, i in enumerate(cins) if i.address == call_ad)
+        win = cins[max(0, ci - 10):ci]
+        assert any(i.mnemonic == "lea" and i.op_str.startswith("r9, [rip") and e.slot_of(i) == 0x95E0F0 for i in win), hex(call_ad)
+        assert any(i.mnemonic == "lea" and "rsi, [rsp + 0xb8]" in i.op_str for i in win) \
+            and any(i.mnemonic == "lea" and "rdx, [rsp + 0xc8]" in i.op_str for i in win), "expected 16B (usize,usize) stack args"
+        assert want_rgb_loc in e.fn_locs(caller_fn), hex(caller_fn)
+    # 2. Verify Debug vtable 0x95e088 {drop:0, size:8 (ptr word size of &(usize,usize)!), align:8, fmt:0x43ad70}
     assert any(i.mnemonic == "lea" and i.op_str.startswith("rdx, [rip") and e.slot_of(i) == 0x95E088 for i in b), "no Debug vtable arg"
-    return ["FDE start 0x4af928..0x4af95b (in .eh_frame & .eh_frame_hdr, body %d insns) stores (&left,&right), passes Debug vtable 0x95e088 for both operands and calls assert_failed_inner via GOT 0x925535; invoked via GOT slot 0x9bbfd8 from 0x4b02c2 (0x4afc10) and 0x4b0a6f (0x4b03c0)" % len(b),
-            c.pin(a, 0x5B1B18, "core::panicking::assert_failed::<", 0.9) + " (u64/usize tie, 8-byte operands)",
+    assert (e.u64(0x95E088), e.u64(0x95E090), e.u64(0x95E098), e.rela[0x95E0A0][2]) == (0, 8, 8, 0x43AD70), "vtable 0x95e088 mismatch"
+    fmt_ins = e.body(0x43AD70)
+    assert any(i.mnemonic == "mov" and i.op_str == "r14, qword ptr [rdi]" for i in fmt_ins), "0x43ad70 missing &(usize,usize) deref"
+    assert any(i.mnemonic == "lea" and e.slot_of(i) == 0x955AF8 for i in fmt_ins), "0x43ad70 missing inner &usize vtable 0x955af8"
+    assert sum(1 for i in fmt_ins if i.mnemonic == "call" and i.op_str == "r15") == 2, "0x43ad70 must emit 2 DebugTuple::field calls"
+    assert any(e.slot_of(i) == 0x9BB9C8 and e.rela[0x9BB9C8][2] == 0x921600 for i in fmt_ins) \
+        and e.calls(0x43AD70, fmt_ins) == ["g:922a10", "g:921730"], "0x43ad70 debug_tuple/field/finish mismatch"
+    assert (e.u64(0x955AF8), e.u64(0x955B00), e.u64(0x955B08), e.rela[0x955B10][2]) == (0, 8, 8, 0x43ACF0), "inner &usize vtable 0x955af8"
+    # 3. Verify macOS x86_64 candidate by BOTH exact symbol AND openh264 YUVBuffer::read_rgb caller chain AND vtable fmt symbol
+    mac_pin = c.pin(a, mac_va, "core::panicking::assert_failed::<(usize, usize), (usize, usize)>", 0.9)
+    for msite, mcaller, mslice in ((0x115C3A, 0x1155A0, "RgbSliceU8"), (0x116399, 0x115D00, "RgbaSliceU8")):
+        assert any("YUVBuffer>::read_rgb" in s and mslice in s for s in c.m.demangle_all(mcaller)), hex(mcaller)
+        mi = list(c.m.md.disasm(c.m.d[msite:msite + 6], msite))[0]
+        assert mi.mnemonic == "call" and mi.op_str == "0x%x" % mac_va, "mac caller 0x%x calls %s != 0x%x" % (mcaller, mi.op_str, mac_va)
+    m59_ins = c.m.insns(mac_va, 0x40)
+    m_vts = []
+    for i in m59_ins:
+        if i.mnemonic == "lea" and "rip" in i.op_str:
+            s = i.op_str[i.op_str.index("rip") + 3:].split("]")[0].replace(" ", "")
+            m_vts.append(i.address + i.size + (int(s, 16) if s[0] == "+" else -int(s[1:], 16)))
+    assert 0x76A4D0 in m_vts and c.m.demangle_all(0xD90E0) == ["<&(usize, usize) as core::fmt::Debug>::fmt"], m_vts
+    # 4. Verify macOS arm64 candidate 0x4c9f7c & both YUVBuffer::read_rgb callers (0xa7c08, 0xa8110)
+    arm_m = ms.Mach("arm64", MACP_ARM.read_bytes(), extra_crates=(b"core", b"openh264"))
+    assert mac_arm_va in arm_m.names.get("core::panicking::assert_failed::<(usize, usize), (usize, usize)>", set()), hex(mac_arm_va)
+    amd = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+    for asite, acaller in ((0xA800C, 0xA7C08), (0xA8514, 0xA8110)):
+        ai = list(amd.disasm(arm_m.data[asite:asite + 4], asite))[0]
+        assert ai.mnemonic == "bl" and ai.op_str == "#0x%x" % mac_arm_va, (hex(acaller), ai.mnemonic, ai.op_str)
+    return ["FDE 0x4af928..0x4af95b (%d insns) -> GOT 0x925535 assert_failed_inner; GOT 0x9bbfd8 called solely by YUVBuffer::read_rgb::<RgbaSliceU8> 0x4afc10@0x4b02c2 (rgb.rs:179) & ::<RgbSliceU8> 0x4b03c0@0x4b0a6f (rgb.rs:178), passing 16B [rsp+0xb8]/[rsp+0xc8] & r9->0x95e0f0 openh264-0.6.1/src/formats/yuv.rs:122:9" % len(b),
+            "vtable 0x95e088={0,8(ptr sz of &(usize,usize)),8,0x43ad70}; 0x43ad70=<&(usize,usize) as Debug>::fmt calls debug_tuple(0x922a10), 2x field(0x921600) w/ &usize vt 0x955af8->0x43acf0, finish(0x921730)",
+            mac_pin + " (mac x86_64 0x1155a0/0x115d00->0x594a45 vt 0x76a4d0->0xd90e0; arm64 0xa7c08/0xa8110->0x4c9f7c; refutes wrong 0x5b1b18)",
             "callers: " + c.callers_txt(a)]
 
 
@@ -1011,13 +1104,24 @@ def chk_hound_next(c, a):
             "callers: " + c.callers_txt(a)]
 
 
-def chk_drop_regex(mac, sub):
+def chk_drop_regex(mac, sub, is_hybrid):
     def f(c, a):
         e = c.e
         cl = e.calls(a)
-        assert cl.count("g:528070") >= 1
-        return ["compiler drop glue: field-by-field deallocation (GOT 0x528070 dealloc x%d)" % cl.count("g:528070"), c.pin(a, mac, sub, 0.85),
-                "callers: " + c.callers_txt(a)]
+        assert cl.count("g:528070") >= 7
+        # Caller-chain proof: 0x3ca020 (meta::regex::Cache drop) called by 0x3c7cb0 (regex-automata-0.4.7/src/util/pool.rs)
+        c3ca = e.body(0x3CA020)
+        assert any(f.endswith("regex-automata-0.4.7/src/util/pool.rs") for f, _, _ in e.fn_locs(0x3C7CB0).values()), "missing pool.rs"
+        if is_hybrid:
+            assert "d:484e20" in cl and "d:3c9c00" in cl, cl
+            assert any(i.mnemonic == "lea" and i.op_str == "rdi, [rbx + 0x160]" for i in c3ca) \
+                and any(i.mnemonic == "lea" and i.op_str == "rdi, [rbx + 0x2c0]" for i in c3ca), "missing 0x160/0x2c0 hybrid offsets"
+            struct_note = "calls HashMap drop 0x484e20 + 0x3c9c00; invoked by 0x3ca020 at [rbx]/[rbx+0x160]/[rbx+0x2c0]"
+        else:
+            assert cl == ["g:528070"] * 7 and any(i.mnemonic == "lea" and i.op_str == "rdi, [rbx + 0x448]" for i in c3ca), cl
+            struct_note = "7 plain Vec deallocs (0 HashMap drops); invoked by 0x3ca020 at [rbx+0x448]"
+        return ["compiler drop glue (%s; caller chain 0x3c7cb0 regex-automata-0.4.7/src/util/pool.rs -> 0x3ca020)" % struct_note,
+                c.pin(a, mac, sub, 0.85), "callers: " + c.callers_txt(a)]
     return f
 
 
@@ -1035,21 +1139,50 @@ def chk_normal(c, a):
     assert abs(X[0] - 3.910757959537090045) < 1e-15 and abs(X[1] - 3.654152885361008796) < 1e-15, X[:2]
     assert X[256] == 0.0 and all(X[k] > X[k + 1] for k in range(256))
     assert F[256] == 1.0 and all(F[k] < F[k + 1] for k in range(256))
-    return ["Ziggurat: two 257-entry f64 tables 0x%x (X: X[0]=%.15f, X[1]=R=%.15f, X[256]=0, strictly decreasing) and 0x%x (F: increasing, F[256]=1.0) "
-            "match rand_distr ZIG_NORMAL_X/F; 4 draws of BlockRng::next_u64 (0x47f700), then mean+sd*x" % (xt, X[0], X[1], ft),
-            "mac has no pairable symbol (r=0.34), name is the rand_distr Normal<f64>::sample monomorph by table identity", "callers: " + c.callers_txt(a)]
+    return ["Ziggurat 257-entry f64 tables 0x%x (X[0]=%.15f, X[1]=%.15f, X[256]=0) & 0x%x (F[256]=1.0) match rand_distr ZIG_NORMAL_X/F; 4x BlockRng 0x47f700" % (xt, X[0], X[1], ft),
+            "mac unpairable (r=0.34), table-pinned rand_distr Normal<f64>::sample", "callers: " + c.callers_txt(a)]
 
 
 def chk_reqwest(c, a):
     e = c.e
     cl = e.calls(a)
     assert "g:597b90" in cl and cl.count("g:528070") >= 5
-    return ["compiler drop glue of Result<blocking::Response, reqwest::Error>", c.pin(a, 0x262B0, "reqwest::blocking::response::Response, reqwest::error::Error", 0.9),
+    cfns = sorted({f for f, k in e.callers(a) if k != "data-slot"})
+    assert cfns == [0x4C6520] and any(
+        i.mnemonic == "lea" and e.slot_of(i) and e.slot_of(i) not in e.rela
+        and b"https://graphwar.com/graphwar_II_ip.txt" in e.rd(e.slot_of(i), 48)
+        for i in e.fde_body(0x4C6520)
+    ), cfns
+    return ["compiler drop glue of Result<blocking::Response, reqwest::Error>; sole caller 0x4c6520 loads 'https://graphwar.com/graphwar_II_ip.txt'",
+            c.pin(a, 0x262B0, "reqwest::blocking::response::Response, reqwest::error::Error", 0.9),
             "callers: " + c.callers_txt(a)]
 
 
 def chk_variant_debug(c, a):
-    return chk_thunk(c, a, 0x8AA130, 0x5134B0, "Variant as core::fmt::Debug>::fmt", 0.85, "<&Variant as Debug>::fmt")
+    e = c.e
+    assert any("Variant" in s for s in e.strings(0x8AA130)), "0x8aa130 missing Variant"
+    for cf in (0x503A30, 0x503D60):
+        assert any(f.endswith("godot-ffi/src/toolbox.rs") for f, _, _ in e.fn_locs(cf).values()), hex(cf)
+    return chk_thunk(c, a, 0x8AA130, 0x5134B0, "Variant as core::fmt::Debug>::fmt", 0.85, "<&Variant as Debug>::fmt") \
+        + ["target 0x8aa130 carries 'Variant'; callers 0x503a30/0x503d60 carry godot-ffi/src/toolbox.rs:155/158"]
+
+
+def chk_sockaddr_v4_display(c, a):
+    e = c.e
+    assert any(f.endswith("serde-1.0.204/src/ser/impls.rs") and ln in (944, 964) for f, ln, _ in e.fn_locs(0x3E73A0).values()), "missing serde impls.rs"
+    return chk_thunk(c, a, 0x92DB40, 0x5802D0, "SocketAddrV4 as core::fmt::Display>::fmt", 0.9, "<&T as Display>::fmt deref thunk") \
+        + ["sole caller 0x3e73a0 carries serde-1.0.204/src/ser/impls.rs:944/964"]
+
+
+def chk_classid_debug(c, a):
+    e = c.e
+    assert e.rela.get(0x957758) == (8, "", a), "0x957758 slot != a"
+    _, _, lea, _ = e.scan()
+    assert {e.fn_of(x) for x in lea.get(0x957740, [])} == {0x45D4B0}, "vtable 0x957740 owner != 0x45d4b0"
+    assert "ClassId(none)" in e.strings(0x8C54D0), "0x8c54d0 missing ClassId(none)"
+    assert {"WrongClass", "BadType", "DeadObject"} <= set(e.strings(0x45D4B0)), "0x45d4b0 missing error strings"
+    return chk_thunk(c, a, 0x8C54D0, 0x512810, "ClassId as core::fmt::Debug>::fmt", 0.9, "<&T as Debug>::fmt deref thunk") \
+        + ["target 0x8c54d0 loads 'ClassId(none)'; connected vtable 0x957740 (slot 0x957758==0x47ac70) sole owner 0x45d4b0 loads WrongClass/BadType/DeadObject"]
 
 
 # ----------------------------------------------------------------------------- spec table
@@ -1059,6 +1192,7 @@ STD = "na:std-mono"
 OTH = "na:other"
 HASH = "<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<%s>"
 SER = "<serde_json::ser::Compound<&mut Vec<u8>, CompactFormatter> as serde::ser::SerializeStruct>::serialize_field::<%s>"
+SER_MAP = "<serde_json::ser::Compound<&mut Vec<u8>, CompactFormatter> as serde::ser::SerializeMap>::serialize_entry::<str, %s>"
 TLSN = "std::hash::random::RandomState::new::KEYS thread_local __getit (CGU copy %d)"
 ROWS = [
     ("001", 0x37F7F0, OTH, "spec:serde-json", "<serde_json::de::VariantAccess<StrRead> as serde::de::VariantAccess>::unit_variant",
@@ -1072,74 +1206,74 @@ ROWS = [
      chk_each_addr("&str", 0xC8290)),
     ("011", 0x3B98A0, GD, "godot-core", "core::ptr::drop_in_place<godot_core::builtin::callable::Callable> (CGU copy 1)", chk_drop_callable),
     ("012", 0x3B9AF0, OTH, "drop-glue", "core::ptr::drop_in_place::<graphwarrust::entity_drawer::EntityDrawer>",
-     chk_drop_game("entity_drawer::EntityDrawer", 0x404D0, 0.78)),
+     chk_drop_game("entity_drawer::EntityDrawer", 0x404D0, 0.78, 0x951188, 0x4218E0, 0x4B27A0, "EntityDrawer", 0x4BBCC0, "src/entity_drawer.rs")),
     ("013", 0x3B9DC0, OTH, "drop-glue", "core::ptr::drop_in_place::<graphwarrust::graphwar_plane::GraphwarPlane>",
-     chk_drop_game("graphwar_plane::GraphwarPlane", 0x133D80, 0.9)),
+     chk_drop_game("graphwar_plane::GraphwarPlane", 0x133D80, 0.9, 0x9511C8, 0x429650, 0x4B5BB0, "GraphwarPlane", 0x4BC490, "src/graphwar_plane.rs")),
     ("026", 0x3C6E90, STD, "spec-from-iter", "<Vec<SocketAddr> as SpecFromIter<SocketAddr, vec::IntoIter<SocketAddr>>>::from_iter", chk_collect),
     ("027", 0x3C70A0, OTH, "third-party", "<hound::Error as core::fmt::Debug>::fmt", chk_hound_debug),
     ("032", 0x3C8E70, OTH, "third-party", "core::ptr::drop_in_place::<regex_automata::hybrid::dfa::Cache>",
-     chk_drop_regex(0x3D6850, "drop_glue::<regex_automata::hybrid::dfa::Cache>")),
+     chk_drop_regex(0x3D6850, "drop_glue::<regex_automata::hybrid::dfa::Cache>", True)),
     ("033", 0x3C9A80, OTH, "third-party", "core::ptr::drop_in_place::<regex_automata::meta::wrappers::PikeVMCache>",
-     chk_drop_regex(0x405240, "drop_glue::<regex_automata::meta::wrappers::PikeVMCache>")),
-    ("034", 0x3CA9B0, STD, "spec-io", "alloc::vec::Vec::<u8>::extend_from_slice (== <Vec<u8> as io::Write>::write_all body)", chk_extend),
+     chk_drop_regex(0x405240, "drop_glue::<regex_automata::meta::wrappers::PikeVMCache>", False)),
+    ("034", 0x3CA9B0, STD, "spec-io", "alloc::vec::Vec::<u8>::extend_from_slice", chk_extend),
     ("035", 0x3CB250, OTH, "spec:serde-json", SER % "alloc::string::String",
-     lambda c, a: chk_ser(c, a, x_str) + [c.pin(a, 0xD6650, "serde_json::ser::Compound", 0.84)]),
+     lambda c, a: chk_ser(c, a, x_str, ("room_name", "graphics_str", "version", "system"), True)),
     ("036", 0x3CB330, OTH, "spec:serde-json", SER % "graphwarrust::graphwar_effect_manager::EffectType",
-     lambda c, a: chk_ser(c, a, x_effect_type) + [c.pin(a, 0xD6650, "serde_json::ser::Compound", 0.84)]),
+     lambda c, a: chk_ser(c, a, x_effect_type, ("effect_type",), True)),
     ("037", 0x3CB440, OTH, "spec:serde-json", SER % "core::option::Option<alloc::string::String>",
-     lambda c, a: chk_ser(c, a, x_opt_str) + [c.pin(a, 0xD6180, "serde_json::ser::Compound", 0.84)]),
+     lambda c, a: chk_ser(c, a, x_opt_str, ("reason", "corrected_function"), True)),
     ("038", 0x3CB760, OTH, "spec:serde-json", SER % "f64",
-     lambda c, a: chk_ser(c, a, x_f64) + [c.pin(a, 0xD6180, "serde_json::ser::Compound", 0.84)]),
-    ("039", 0x3CB910, OTH, "spec:serde-json", SER % "GraphwarEvent",
-     lambda c, a: chk_ser(c, a, x_event) + [c.pin(a, 0xD6650, "serialize_entry::<str, graphwarrust::graphwar_event::GraphwarEvent>", 0.9)]),
-    ("040", 0x3CB9E0, OTH, "spec:serde-json", SER % "GraphwarColor", lambda c, a: chk_ser(c, a, x_color)),
-    ("041", 0x3CC060, OTH, "spec:serde-json", SER % "u32",
-     lambda c, a: chk_ser(c, a, x_u32(False)) + [c.pin(a, 0xD68B0, "serialize_entry::<str, u32>", 0.9)]),
+     lambda c, a: chk_ser(c, a, x_f64, ("pos_x", "pos_y", "radius"), True)),
+    ("039", 0x3CB910, OTH, "spec:serde-json", SER_MAP % "GraphwarEvent",
+     lambda c, a: chk_ser(c, a, x_event, ("event",)) + [c.pin(a, 0xD6650, "serialize_entry::<str, graphwarrust::graphwar_event::GraphwarEvent>", 0.9)]),
+    ("040", 0x3CB9E0, OTH, "spec:serde-json", SER % "GraphwarColor",
+     lambda c, a: chk_ser(c, a, x_color, ("color",), True)),
+    ("041", 0x3CC060, OTH, "spec:serde-json", SER_MAP % "u32",
+     lambda c, a: chk_ser(c, a, x_u32(False), ("tick", "entity_id")) + [c.pin(a, 0xD68B0, "serialize_entry::<str, u32>", 0.9)]),
     ("042", 0x3CC4B0, OTH, "spec:serde-json", SER % "Option<u32>",
-     lambda c, a: chk_ser(c, a, x_u32(True)) + [c.pin(a, 0xD5D60, "serialize_field::<core::option::Option<u32>>", 0.9)]),
-    ("047", 0x3E6140, STD, "spec-fmt", "<&core::net::SocketAddrV4 as core::fmt::Display>::fmt",
-     lambda c, a: chk_thunk(c, a, 0x92DB40, 0x5802D0, "SocketAddrV4 as core::fmt::Display>::fmt", 0.9, "<&T as Display>::fmt deref thunk")),
+     lambda c, a: chk_ser(c, a, x_u32(True), ("rank", "turn_limit")) + [c.pin(a, 0xD5D60, "serialize_field::<core::option::Option<u32>>", 0.9)]),
+    ("047", 0x3E6140, STD, "spec-fmt", "<&core::net::SocketAddrV4 as core::fmt::Display>::fmt", chk_sockaddr_v4_display),
     ("048", 0x3E6260, STD, "spec-tls", TLSN % 1, chk_tls),
     ("050", 0x3E8A60, OTH, "macro-derive", "<graphwarrust::graphwar_event::GraphwarEvent as core::clone::Clone>::clone (#[derive(Clone)])", chk_derive_clone),
     ("051", 0x3E90F0, STD, "spec-from-iter", "<String as FromIterator<char>>::from_iter::<Take<Skip<Chars>>>", chk_from_iter_char),
     ("052", 0x400820, GD, "godot-core", "<&godot_core::builtin::Variant as core::fmt::Debug>::fmt", chk_variant_debug),
-    ("055", 0x4061A0, GD, "godot-core", "<godot_core::obj::raw_gd::RawGd<Label>>::check_rtti", chk_godot_getter("Label", 0x6A060)),
-    ("056", 0x4069A0, GD, "godot-core", "<godot_core::obj::raw_gd::RawGd<ViewportTexture>>::check_rtti", chk_godot_getter("ViewportTexture", 0x6A060)),
-    ("057", 0x406A50, GD, "godot-core", "<godot_core::obj::raw_gd::RawGd<AudioServer>>::check_rtti", chk_godot_getter("AudioServer", 0x6A060)),
-    ("058", 0x406DF0, GD, "godot-core", "<godot_core::obj::raw_gd::RawGd<PackedScene>>::check_rtti", chk_godot_getter("PackedScene", 0x6A060)),
-    ("059", 0x4074D0, GD, "godot-core", "<godot_core::obj::raw_gd::RawGd<Viewport>>::check_rtti", chk_godot_getter("Viewport", 0x6A060)),
-    ("060", 0x407630, GD, "godot-core", "<godot_core::obj::raw_gd::RawGd<Button>>::check_rtti", chk_godot_getter("Button", 0x6A060)),
-    ("061", 0x4362F0, GD, "godot-core", "<godot_core::builtin::Callable>::from_object_method::<Node, &str>", chk_gd_call_method),
+    ("055", 0x4061A0, GD, "godot-core", "<godot_core::obj::raw_gd::RawGd<Label>>::check_rtti", chk_godot_getter("Label", 0x69840)),
+    ("056", 0x4069A0, GD, "godot-core", "<godot_core::obj::raw_gd::RawGd<ViewportTexture>>::check_rtti", chk_godot_getter("ViewportTexture", 0x692A0)),
+    ("057", 0x406A50, GD, "godot-core", "<godot_core::obj::raw_gd::RawGd<AudioServer>>::check_rtti", chk_godot_getter("AudioServer", 0x68A80)),
+    ("058", 0x406DF0, GD, "godot-core", "<godot_core::obj::raw_gd::RawGd<PackedScene>>::check_rtti", chk_godot_getter("PackedScene", 0x68BC0)),
+    ("059", 0x4074D0, GD, "godot-core", "<godot_core::obj::raw_gd::RawGd<Viewport>>::check_rtti", chk_godot_getter("Viewport", 0x69DE0)),
+    ("060", 0x407630, GD, "godot-core", "<godot_core::obj::raw_gd::RawGd<Button>>::check_rtti", chk_godot_getter("Button", 0x698E0)),
+    ("061", 0x4362F0, GD, "godot-core", "<godot_core::builtin::Callable>::from_object_method::<Control / Button / Node / LineEdit, &str> (4-way ICF)", chk_gd_call_method),
     ("087", 0x460FA0, STD, "spec-std", "alloc::raw_vec::RawVecInner::finish_grow", chk_finish_grow),
     ("088", 0x461100, STD, "spec-std", "alloc::raw_vec::RawVecInner::reserve::do_reserve_and_handle::<Global>", chk_reserve),
     ("089", 0x4625B0, OTH, "third-party", "<rand_distr::Normal<f64> as rand_distr::Distribution<f64>>::sample (Ziggurat)", chk_normal),
-    ("115", 0x47AC70, GD, "godot-core", "<&godot_core::meta::ClassId as core::fmt::Debug>::fmt",
-     lambda c, a: chk_thunk(c, a, 0x8C54D0, 0x512810, "ClassId as core::fmt::Debug>::fmt", 0.9, "<&T as Debug>::fmt deref thunk")),
+    ("115", 0x47AC70, GD, "godot-core", "<&godot_core::meta::ClassId as core::fmt::Debug>::fmt", chk_classid_debug),
     ("116", 0x47AC90, GD, "godot-core", "<&godot_core::storage::borrow_info_noop::DebugBorrowTracker as core::fmt::Display>::fmt", chk_bindmut_noop),
     ("120", 0x47B5B0, STD, "spec-tls", TLSN % 2, chk_tls),
-    ("146", 0x47DAA0, STD, "spec-hash", HASH % "&str", lambda c, a: chk_hash(c, a, "*,1", "str: bytes then write_u8(0xff) (str::hash)") + [c.pin(a, 0x532D00, "hash_one::<&str>", 0.9)]),
+    ("146", 0x47DAA0, STD, "spec-hash", HASH % "&str",
+     lambda c, a: chk_hash(c, a, "*,1", "str: bytes then write_u8(0xff) (str::hash)", exact_callers=[0x3A5760, 0x3AF700, 0x3B0830, 0x3DB3E0, 0x445370, 0x4B9E70, 0x4BB0A0, 0x4BB6B0, 0x4C2EF0, 0x4E5400, 0x4F57D0, 0x4F8050]) + [c.pin(a, 0x532D00, "hash_one::<&str>", 0.9)]),
     ("147", 0x47DC00, STD, "spec-hash", HASH % "&graphwarrust::graphwar_mode_manager::AxisMode",
-     lambda c, a: chk_hash(c, a, "8", "1-byte fieldless enum AxisMode zero-extended to usize (write_usize)", load_op="movzx eax, byte ptr [rsi]", req_callers=[0x43F7C0, 0x492FD0])
+     lambda c, a: chk_hash(c, a, "8", "1-byte fieldless enum AxisMode zero-extended to usize (write_usize)", load_op="movzx eax, byte ptr [rsi]", exact_callers=[0x3B0830, 0x43F7C0, 0x492FD0, 0x4C6F40, 0x4D3180, 0x4F90B0])
      + [c.pin(a, 0x1363F0, "hash_one::<&graphwarrust::graphwar_mode_manager::AxisMode>", 0.95)]),
     ("148", 0x47DD60, STD, "spec-hash", HASH % "&graphwarrust::graphwar_mode_manager::TimeMode",
-     lambda c, a: chk_hash(c, a, "8", "1-byte fieldless enum TimeMode zero-extended to usize (write_usize)", load_op="movzx eax, byte ptr [rsi]", req_callers=[0x43FEE0, 0x48A390])
+     lambda c, a: chk_hash(c, a, "8", "1-byte fieldless enum TimeMode zero-extended to usize (write_usize)", load_op="movzx eax, byte ptr [rsi]", exact_callers=[0x3B0830, 0x43FEE0, 0x48A390, 0x4C6F40, 0x4D3180, 0x4F90B0])
      + [c.pin(a, 0x136540, "hash_one::<&graphwarrust::graphwar_mode_manager::TimeMode>", 0.95)]),
     ("149", 0x47E020, STD, "spec-hash", HASH % "&TurnMode / &ViewFunctionMode / &FunctionMode / &GraphwarTeam" + " (4-way ICF)",
-     lambda c, a: chk_hash(c, a, "8", "1-byte fieldless enum zero-extended to usize (write_usize), 4-way ICF", load_op="movzx eax, byte ptr [rsi]", req_callers=[0x43E930, 0x43FB50, 0x440490, 0x4406A0])
+     lambda c, a: chk_hash(c, a, "8", "1-byte fieldless enum zero-extended to usize (write_usize), 4-way ICF", load_op="movzx eax, byte ptr [rsi]", exact_callers=[0x3B0830, 0x3DC630, 0x43E930, 0x43FB50, 0x440490, 0x4406A0, 0x464D10, 0x4872E0, 0x488BE0, 0x494E30, 0x496640, 0x4C6F40, 0x4D3180, 0x4F90B0, 0x4FD4A0])
      + [c.pin_icf(a, 0x1362A0, ["TurnMode", "ViewFunctionMode", "FunctionMode", "GraphwarTeam"], 0.95)]),
-    ("151", 0x47E320, STD, "spec-hash", HASH % "&String", lambda c, a: chk_hash(c, a, "*,1", "String via [rsi+8]=ptr,[rsi+0x10]=len (cap,ptr,len layout) then 0xff") + [c.pin(a, 0x51BFA0, "hash_one::<&alloc::string::String>", 0.9)]),
+    ("151", 0x47E320, STD, "spec-hash", HASH % "&String", lambda c, a: chk_hash(c, a, "*,1", "String via [rsi+8]=ptr,[rsi+0x10]=len (cap,ptr,len layout) then 0xff", exact_callers=[0x440EE0, 0x441670, 0x441980, 0x442AA0, 0x487EC0, 0x490FB0, 0x492350, 0x4A51C0, 0x4C6F40]) + [c.pin(a, 0x51BFA0, "hash_one::<&alloc::string::String>", 0.9)]),
     ("152", 0x47E490, STD, "spec-hash", HASH % "&core::any::TypeId",
-     lambda c, a: chk_hash(c, a, "8", "TypeId 16B struct offset +8 (qword [rsi+8]) across 45 GraphwarModuleContainer::get_module/table callers", load_op="mov rax, qword ptr [rsi + 8]", min_callers=45)
+     lambda c, a: chk_hash(c, a, "8", "TypeId 16B struct offset +8 (qword [rsi+8]) across 45 GraphwarModuleContainer::get_module/table callers", load_op="mov rax, qword ptr [rsi + 8]", exact_callers=[0x443BC0, 0x4878E0, *range(0x46A490, 0x46C5A1, 0x170), *range(0x46C7C0, 0x46EE01, 0x220)])
      + [c.pin(a, 0x136150, "hash_one::<&core::any::TypeId>", 0.95)]),
     ("153", 0x47E5F0, STD, "spec-hash", HASH % "&core::mem::Discriminant<graphwarrust::graphwar_event::GraphwarEvent>",
      lambda c, a: chk_hash(c, a, "8", "Discriminant<GraphwarEvent> u64 via [rsi]; closed 3-caller set (process_events/subscribe_to_event/reserve_rehash)", load_op="mov rax, qword ptr [rsi]", exact_callers=[0x3D3630, 0x3D38F0, 0x490300])
      + [c.pin(a, 0x136000, "hash_one::<&core::mem::Discriminant<graphwarrust::graphwar_event::GraphwarEvent>>", 0.95)]),
-    ("154", 0x47E750, STD, "spec-hash", HASH % "&graphwar_path_calculator::V32", lambda c, a: chk_hash(c, a, "4,4", "two u32 writes (V32 {x,y}-like)") + [c.pin(a, 0x1367E0, "hash_one::<&graphwarrust::graphwar_path_calculator::V32>", 0.9)]),
-    ("155", 0x47E8D0, STD, "spec-hash", HASH % "&godot_ffi::extras::lazy_keys::ClassMethodKey", lambda c, a: chk_hash(c, a, "*,1,*,1,8", "(&str,&str,u64) struct: two 0xff-terminated strs + 8-byte word") + [c.pin(a, 0x51C110, "hash_one::<&godot_ffi::extras::lazy_keys::ClassMethodKey>", 0.9)]),
+    ("154", 0x47E750, STD, "spec-hash", HASH % "&graphwar_path_calculator::V32", lambda c, a: chk_hash(c, a, "4,4", "two u32 writes (V32 {x,y}-like)", exact_callers=[0x43FD40, 0x4421A0, 0x495A30, 0x496010]) + [c.pin(a, 0x1367E0, "hash_one::<&graphwarrust::graphwar_path_calculator::V32>", 0.9)]),
+    ("155", 0x47E8D0, STD, "spec-hash", HASH % "&godot_ffi::extras::lazy_keys::ClassMethodKey", lambda c, a: chk_hash(c, a, "*,1,*,1,8", "(&str,&str,u64) struct: two 0xff-terminated strs + 8-byte word", exact_callers=[0x43DA20]) + [c.pin(a, 0x51C110, "hash_one::<&godot_ffi::extras::lazy_keys::ClassMethodKey>", 0.9)]),
     ("156", 0x47EA80, STD, "spec-hash", HASH % "&graphwarrust::graphwar_texture_loader::ChatTextures",
      lambda c, a: chk_hash(c, a, "8", "1-byte fieldless enum ChatTextures zero-extended to usize (write_usize)", load_op="movzx eax, byte ptr [rsi]", exact_callers=[0x4424D0, 0x491D50, 0x4C1AE0, 0x4D1F10, 0x4D2600, 0x4D3180])
      + [c.pin(a, 0x136690, "hash_one::<&graphwarrust::graphwar_texture_loader::ChatTextures>", 0.95)]),
-    ("157", 0x47EBE0, STD, "spec-hash", HASH % "&core::net::SocketAddr", lambda c, a: chk_hash(c, a, "8,16,2,4,4,2", "SocketAddr derive(Hash): 8-byte discriminant, V6 {16,2,4,4}, V4 {4,2} (V4 ip write tail-merged with a 4-byte block)") + [c.pin(a, 0x136AC0, "hash_one::<&core::net::socket_addr::SocketAddr>", 0.88)]),
+    ("157", 0x47EBE0, STD, "spec-hash", HASH % "&core::net::SocketAddr", lambda c, a: chk_hash(c, a, "8,16,2,4,4,2", "SocketAddr derive(Hash): 8-byte discriminant, V6 {16,2,4,4}, V4 {4,2} (V4 ip write tail-merged with a 4-byte block)", exact_callers=[0x43DC10, 0x43EB20, 0x43EF70, 0x457110, 0x458030, 0x4588D0, 0x48BD70, 0x48D5B0, 0x48FBA0]) + [c.pin(a, 0x136AC0, "hash_one::<&core::net::socket_addr::SocketAddr>", 0.88)]),
     ("158", 0x47EDE0, STD, "spec-hash", HASH % "&godot_core::meta::class_id::ClassId",
      lambda c, a: chk_hash(c, a, "2", "ClassId 2-byte u16 key via [rsi] (write_u16)", load_op="movzx eax, word ptr [rsi]", exact_callers=[0x442E10, 0x48D030])
      + [c.pin(a, 0x137010, "hash_one::<&godot_core::meta::class_id::ClassId>", 0.95)]),
@@ -1151,7 +1285,7 @@ ROWS = [
      lambda c, a: chk_sipw(c, a) + [c.pin(a, 0x533460, "Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write", 0.95), "callers: " + c.callers_txt(a)]),
     ("162", 0x47FCF0, GD, "godot-core", "<godot_core::classes::CanvasItem as GodotClass>::inherits::<Node>", chk_inherits),
     ("207", 0x4AF7E0, STD, "spec-tls", TLSN % 3, chk_tls),
-    ("209", 0x4AF928, STD, "spec-std", "core::panicking::assert_failed::<u64|usize, u64|usize>", chk_assert_failed),
+    ("209", 0x4AF928, STD, "spec-std", "core::panicking::assert_failed::<(usize, usize), (usize, usize)>", chk_assert_failed),
     ("210", 0x4D9D60, OTH, "third-party", "core::ptr::drop_in_place::<Result<reqwest::blocking::Response, reqwest::Error>>", chk_reqwest),
     ("212", 0x4DA870, GD, "godot-core", "core::ptr::drop_in_place<godot_core::builtin::callable::Callable> (CGU copy 2)", chk_drop_callable),
     ("214", 0x4DC940, STD, "spec-std", "<alloc::string::String as core::ops::Add<&str>>::add (CGU copy 2)", lambda c, a: chk_string_add(c, a, 0x132A10)),
@@ -1167,25 +1301,14 @@ ROWS = [
 ASSIGNED = ("001,002,003,004,005,011,012,013,026,027,032,033,034,035,036,037,038,039,040,041,042,047,048,050,051,052,055,056,"
             "057,058,059,060,061,087,088,089,115,116,120,146,147,148,149,151,152,153,154,155,156,157,158,159,160,161,162,207,"
             "209,210,212,214,216,220,221,223,225,226,227,228").split(",")
-FAMILY = {}
-for _i in "003 011 012 013 052 055 056 057 058 059 060 061 115 116 162 212 220 221".split():
-    FAMILY[_i] = "godot-core"
-for _i in "001 035 036 037 038 039 040 041 042 216".split():
-    FAMILY[_i] = "serde"
-for _i in "050 227".split():
-    FAMILY[_i] = "derive"
-for _i in "146 147 148 149 151 152 153 154 155 156 157 158 159 161".split():
-    FAMILY[_i] = "siphash"
-for _i in "048 120 207".split():
-    FAMILY[_i] = "tls-random-state"
-for _i in "002 026 034 051 087 088 214 223".split():
-    FAMILY[_i] = "alloc"
-for _i in "047 226 228".split():
-    FAMILY[_i] = "fmt"
-for _i in "004 005".split():
-    FAMILY[_i] = "net-each-addr"
-FAMILY.update({"160": "quicksort", "209": "assert_failed", "027": "hound", "225": "hound", "032": "regex-automata",
-               "033": "regex-automata", "089": "rand-distr", "210": "reqwest"})
+FAMILY = {i: f for f, ids in [
+    ("godot-core", "003 011 012 013 052 055 056 057 058 059 060 061 115 116 162 212 220 221"),
+    ("serde", "001 035 036 037 038 039 040 041 042 216"), ("derive", "050 227"),
+    ("siphash", "146 147 148 149 151 152 153 154 155 156 157 158 159 161"),
+    ("tls-random-state", "048 120 207"), ("alloc", "002 026 034 051 087 088 214 223"),
+    ("fmt", "047 226 228"), ("net-each-addr", "004 005"), ("quicksort", "160"), ("assert_failed", "209"),
+    ("hound", "027 225"), ("regex-automata", "032 033"), ("rand-distr", "089"), ("reqwest", "210"),
+] for i in ids.split()}
 
 
 def build_rows(ctx):
@@ -1194,7 +1317,7 @@ def build_rows(ctx):
         try:
             facts = chk(ctx, addr)
             size = sum(i.size for i in ctx.e.body(addr))
-            verdict, ev, reason, c = "resolved", "观测", "", cls
+            verdict, ev, reason, c = "resolved", "观测", "-", cls
             detail = "size=0x%x; " % size + "; ".join(facts)
         except (AssertionError, StopIteration, KeyError, IndexError, ValueError) as ex:
             verdict, ev, c = "unresolved", "推断", "real-missing"
@@ -1220,11 +1343,9 @@ def main():
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--write", action="store_true")
     a = ap.parse_args()
-    assert len(ROWS) == 68 and [r[0] for r in ROWS] == ASSIGNED and len({r[1] for r in ROWS}) == 68, \
-        "row set or address uniqueness differs from the assigned 68"
-    assert all(r[2] in {STD, GD, OTH} for r in ROWS), "unexpected proposed_cls"
-    ctx = Ctx()
-    rows = build_rows(ctx)
+    assert len(ROWS) == 68 and [r[0] for r in ROWS] == ASSIGNED and len({r[1] for r in ROWS}) == 68
+    assert all(r[2] in {STD, GD, OTH} for r in ROWS)
+    rows = build_rows(Ctx())
     text = render(rows)
     if a.write:
         TSV.write_text(text, encoding="utf8")

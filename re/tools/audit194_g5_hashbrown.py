@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import difflib
 import hashlib
 import os
 import re
@@ -896,6 +897,19 @@ def _verify_insert_or_entry(ctx: ap.Ctx, md: Cs, spec: TargetSpec, checked_hashe
                 spec.unwind_drop_fn in direct_calls,
                 f"{spec.addr:#x}: missing value unwind drop helper {spec.unwind_drop_fn:#x}",
             )
+            uext = ctx.fde_extent(spec.unwind_drop_fn)
+            _require(uext is not None and uext[0] == spec.unwind_drop_fn, f"bad unwind helper {spec.unwind_drop_fn:#x}")
+            uins = list(md.disasm(ctx.read(uext[0], uext[1] - uext[0]), uext[0]))
+            uops = [f"{i.mnemonic} {i.op_str}" for i in uins]
+            if spec.unwind_drop_fn == 0x43BDC0:
+                _require("call rax" in uops and any("[r14 + 8]" in o for o in uops) and any("[r14 + 0x10]" in o for o in uops),
+                         "0x43bdc0 Box<dyn FnMut> drop layout mismatch")
+            elif spec.unwind_drop_fn == 0x43CDA0:
+                _require("shl rsi, 4" in uops and any("[rbx + 0x38]" in o for o in uops),
+                         "0x43cda0 SoldierBotData drop layout mismatch")
+            elif spec.unwind_drop_fn == 0x41D2E0:
+                _require("call 0x405d20" in uops and any("[rdi + 8]" in o for o in uops),
+                         "0x41d2e0 Gd<Texture2D> drop layout mismatch")
         op_note = "HashMap::insert"
 
     # 6. If TextureLoader caller, verify exact .rodata SVG paths loaded right before each call site
@@ -1082,8 +1096,8 @@ def _verify_remove_entry(ctx: ap.Ctx, md: Cs, spec: TargetSpec) -> str:
     )
 
 
-def _verify_cross_platform() -> tuple[dict[str, tuple[int, int]], dict[int, list[str]]]:
-    """Verify macOS (x86_64 + arm64) Rust v0 symbols and Android 2.0.60 arm64 .symtab."""
+def _verify_cross_platform(ctx: ap.Ctx, md: Cs) -> tuple[dict[str, tuple[int, int, float]], dict[int, list[str]]]:
+    """Verify macOS (x86_64 + arm64) Rust v0 symbols, Linux-vs-macOS mnemonic parity, and Android .symtab."""
     _require(MACOS_DYLIB.is_file(), f"missing macOS reference dylib: {MACOS_DYLIB}")
     _require(ANDROID_SO.is_file(), f"missing Android reference ELF: {ANDROID_SO}")
 
@@ -1098,7 +1112,7 @@ def _verify_cross_platform() -> tuple[dict[str, tuple[int, int]], dict[int, list
             for a in addrs:
                 x86_addr_to_syms.setdefault(a, []).append(sym)
 
-    mac_summary: dict[str, tuple[int, int]] = {}
+    mac_summary: dict[str, tuple[int, int, float]] = {}
     seen_non_icf_x86: set[int] = set()
     for spec in SPECS:
         x86_set = set()
@@ -1121,7 +1135,11 @@ def _verify_cross_platform() -> tuple[dict[str, tuple[int, int]], dict[int, list
         )
         _require(spec.macos_x86_addr not in seen_non_icf_x86, f"duplicate macOS x86_64 addr {spec.macos_x86_addr:#x}")
         seen_non_icf_x86.add(spec.macos_x86_addr)
-        mac_summary[spec.idx] = (spec.macos_x86_addr, next(iter(arm_set)))
+        lin_mn = [i.mnemonic for i in md.disasm(ctx.read(spec.addr, spec.fde_end - spec.addr), spec.addr) if i.mnemonic != "int3"]
+        mac_mn = [i.mnemonic for i in md.disasm(mac_x86.span(spec.macos_x86_addr), spec.macos_x86_addr) if i.mnemonic != "int3"]
+        r_mac = difflib.SequenceMatcher(None, lin_mn, mac_mn, autojunk=False).ratio()
+        _require(r_mac >= 0.70, f"idx {spec.idx}: Linux-vs-macOS mnemonic ratio {r_mac:.3f} < 0.70")
+        mac_summary[spec.idx] = (spec.macos_x86_addr, next(iter(arm_set)), r_mac)
 
     # Verify Android 2.0.60 SHA256 & .symtab hashbrown ICF counts
     android_sha = hashlib.sha256(ANDROID_SO.read_bytes()).hexdigest()
@@ -1144,6 +1162,33 @@ def _verify_cross_platform() -> tuple[dict[str, tuple[int, int]], dict[int, list
             )
 
     return mac_summary, android_by_addr
+
+
+def _verify_closed_callers(
+    ctx: ap.Ctx,
+    spec: TargetSpec,
+    direct: dict[int, list[int]],
+    rips: dict[int, list[int]],
+    imms: dict[int, list[int]],
+    rel_rev: dict[int, list[int]],
+) -> None:
+    """Verify exact closed-set direct callers + 0 indirect GOT/vtable/tail refs for `spec`."""
+    actual_direct = sorted(direct.get(spec.addr, ()))
+    expected_direct = sorted(site for site, _, _ in spec.call_sites)
+    _require(
+        actual_direct == expected_direct,
+        f"idx {spec.idx} ({spec.addr:#x}): direct callers {list(map(hex, actual_direct))} != {list(map(hex, expected_direct))}",
+    )
+    _require(
+        not rel_rev.get(spec.addr) and not rips.get(spec.addr) and not imms.get(spec.addr),
+        f"idx {spec.idx} ({spec.addr:#x}): unexpected indirect/tail reference",
+    )
+    for site, expected_owner, _ in spec.call_sites:
+        actual_owner = ctx.owner(site)
+        _require(
+            actual_owner == expected_owner,
+            f"idx {spec.idx} site {site:#x}: owner {actual_owner:#x} != {expected_owner:#x}",
+        )
 
 
 def build_rows() -> list[dict[str, str]]:
@@ -1176,7 +1221,62 @@ def build_rows() -> list[dict[str, str]]:
     md = Cs(CS_ARCH_X86, CS_MODE_64)
     md.detail = True
 
-    mac_summary, _ = _verify_cross_platform()
+    mac_summary, _ = _verify_cross_platform(ctx, md)
+    # Programmatic Linux caller panic::Location checks across all 35 callers with src/*.rs Locations
+    _caller_loc_expect = {
+        0x3C1980: "src/graphwar_team_manager.rs",
+        0x3D38F0: "src/graphwar_event_handler.rs",
+        0x3E2830: "src/graphwar_remote_event_handler.rs",
+        0x3F1D30: "src/graphwar_obstacle_manager.rs",
+        0x4500C0: "src/graphwar_game_server.rs",
+        0x454020: "src/graphwar_life_manager.rs",
+        0x454420: "src/graphwar_life_manager.rs",
+        0x457790: "src/graphwar_lan_broadcaster_v6.rs",
+        0x4588D0: "src/graphwar_server_broker_handler.rs",
+        0x463580: "src/graphwar_turn_manager.rs",
+        0x4638F0: "src/graphwar_turn_manager.rs",
+        0x463DA0: "src/graphwar_turn_manager.rs",
+        0x464D10: "src/graphwar_color_manager.rs",
+        0x4661A0: "src/graphwar_level_generator.rs",
+        0x467530: "src/graphwar_path_calculator.rs",
+        0x468A50: "src/graphwar_graphics_manager.rs",
+        0x468B60: "src/graphwar_graphics_manager.rs",
+        0x468C70: "src/graphwar_graphics_manager.rs",
+        0x469220: "src/graphwar_graphics_manager.rs",
+        0x470840: "src/graphwar_game_state_manager.rs",
+        0x4785F0: "src/graphwar_computer_player_manager.rs",
+        0x4A0DB0: "src/graphwar_level_manager.rs",
+        0x4A1CD0: "src/graphwar_level_manager.rs",
+        0x4A4C80: "src/graphwar_level_manager.rs",
+        0x4A5940: "src/graphwar_level_manager.rs",
+        0x4A73B0: "src/graphwar_level_manager.rs",
+        0x4A8320: "src/graphwar_level_manager.rs",
+        0x4A9F00: "src/graphwar_level_manager.rs",
+        0x4AAFC0: "src/graphwar_level_manager.rs",
+        0x4ABF00: "src/graphwar_level_manager.rs",
+        0x4ACE40: "src/graphwar_level_manager.rs",
+        0x4F90B0: "src/graphwar_lan_vbox.rs",
+        0x519030: "src/graphwar_name_manager.rs",
+        0x519350: "src/graphwar_name_manager.rs",
+        0x51EB90: "src/graphwar_function_evolutionator.rs",
+    }
+    for cfn, want_src in _caller_loc_expect.items():
+        cext = ctx.fde_extent(cfn)
+        _require(cext is not None, f"caller {cfn:#x}: missing FDE")
+        cins = list(md.disasm(ctx.read(cext[0], cext[1] - cext[0]), cext[0]))
+        locs = set()
+        for _, mn, slot in _rip_targets(cins):
+            if mn == "lea" and slot in ctx.rel:
+                p = ctx.rel[slot]
+                ln = struct.unpack_from("<Q", ctx.read(slot + 8, 8))[0]
+                if 5 <= ln <= 120:
+                    try:
+                        s = ctx.read(p, ln).decode("ascii")
+                        if s.endswith(".rs"):
+                            locs.add(s)
+                    except (UnicodeDecodeError, KeyError, ValueError):
+                        pass
+        _require(want_src in locs, f"caller {cfn:#x} expected Location {want_src}, got {sorted(locs)}")
     checked_hashes: set[int] = set()
     rows: list[dict[str, str]] = []
 
@@ -1189,22 +1289,7 @@ def build_rows() -> list[dict[str, str]]:
         )
 
         # 2. Closed-set caller verification (direct calls + 0 indirect GOT/vtable/tail refs)
-        actual_direct = sorted(direct.get(spec.addr, ()))
-        expected_direct = sorted(site for site, _, _ in spec.call_sites)
-        _require(
-            actual_direct == expected_direct,
-            f"idx {spec.idx} ({spec.addr:#x}): direct callers {list(map(hex, actual_direct))} != {list(map(hex, expected_direct))}",
-        )
-        _require(
-            not rel_rev.get(spec.addr) and not rips.get(spec.addr) and not imms.get(spec.addr),
-            f"idx {spec.idx} ({spec.addr:#x}): unexpected indirect/tail reference",
-        )
-        for site, expected_owner, _ in spec.call_sites:
-            actual_owner = ctx.owner(site)
-            _require(
-                actual_owner == expected_owner,
-                f"idx {spec.idx} site {site:#x}: owner {actual_owner:#x} != {expected_owner:#x}",
-            )
+        _verify_closed_callers(ctx, spec, direct, rips, imms, rel_rev)
 
         # 3. Verify vtable metadata for any drop-glue caller anchored via vtable
         vtable_notes = []
@@ -1237,10 +1322,10 @@ def build_rows() -> list[dict[str, str]]:
         ]
         owner_or_caller = "; ".join(caller_parts)
 
-        mac_x86_va, mac_arm_va = mac_summary[spec.idx]
+        mac_x86_va, mac_arm_va, mac_ratio = mac_summary[spec.idx]
         icf_n = len(spec.macos_symbols)
         mac_note = (
-            f"macOS v0 sym x86_64={mac_x86_va:#x}, arm64={mac_arm_va:#x}"
+            f"macOS v0 sym x86_64={mac_x86_va:#x}(r={mac_ratio:.2f}), arm64={mac_arm_va:#x}"
             + (f" ({icf_n}-way ICF)" if icf_n > 1 else " (unique)")
         )
         and_note = (

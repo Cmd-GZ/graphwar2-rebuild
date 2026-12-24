@@ -6656,38 +6656,41 @@ cargo test --offline -p gw2-re --test hashmap_order_truth
 
 ## 226. 194 条启发式候选的六组逐地址实证清底
 
-〔逐位/观测〕本轮对 `re/fixtures/global_triage.tsv` 此前保留的全部 **194 条** Linux `real-missing` 启发式候选（`117 L4-prop + 77 L5-region`，对应历史归档 [triage_248_audit.tsv](../fixtures/triage_248_audit.tsv) 中除 3 个 `L6-entry` 游戏入口与 51 个既有 `L6-*` 库/编译器入口之外的其余 194 行）按 6 个互不重叠的分组逐地址独立取证，并经 Group 7 独立对抗复核后合入 `re/tools/global_triage.py`（`L6-audit194-g1..g6`）。本次集成不修改历史 `triage_248_audit.tsv`、不放宽 `global_triage.py` 启发式规则（`VOL_CAP` / `struct_na` / `GAME_STRONG`）、不改动冻结分母（`13,263` `.text` 起点与 `527` `function_coverage.tsv`）与 `src/*.rs`。
+〔逐位/观测〕本轮对 `re/fixtures/global_triage.tsv` 此前保留的全部 **194 条** Linux `real-missing` 启发式候选（`117 L4-prop + 77 L5-region`，对应历史归档 [triage_248_audit.tsv](../fixtures/triage_248_audit.tsv) 中除 3 个 `L6-entry` 游戏入口与 51 个既有 `L6-*` 库/编译器入口之外的其余 194 行）按 6 个互不重叠的分组逐地址独立取证，并经独立反向审计与对抗复核后合入 `re/tools/global_triage.py`（`L6-audit194-g1..g6`）。本次集成不修改历史 `triage_248_audit.tsv`、不放宽 `global_triage.py` 启发式规则（`VOL_CAP` / `struct_na` / `GAME_STRONG`）、不改动冻结分母（`13,263` `.text` 起点与 `527` `function_coverage.tsv`）与 `src/*.rs`。
 
-| 分组层 | 条数 | 证据档位 | `cls / sub` 分布 | 台账与可复跑校验器 |
+| 分组层 | 条数 | TSV 证据档位 | `cls / sub` 分布 | 台账与可复跑校验器 |
 |---|---|---|---|---|
-| `L6-audit194-g1` | 25 | 25 `逐位` | `na:std-mono / spec-any-type-id`（25） | [audit194_g1_typeid.tsv](../fixtures/audit194_g1_typeid.tsv) · [audit194_g1_typeid.py](../tools/audit194_g1_typeid.py) |
+| `L6-audit194-g1` | 25 | 25 `观测`（明细限定 `逐位[Linux stub+Unicorn TypeId+vtable]`） | `na:std-mono / spec-any-type-id`（25） | [audit194_g1_typeid.tsv](../fixtures/audit194_g1_typeid.tsv) · [audit194_g1_typeid.py](../tools/audit194_g1_typeid.py) |
 | `L6-audit194-g2` | 28 | 28 `观测` | `na:other / drop-glue`（26）、`na:std-mono / spec-drop`（2） | [audit194_g2_mgrdrop.tsv](../fixtures/audit194_g2_mgrdrop.tsv) · [audit194_g2_mgrdrop.py](../tools/audit194_g2_mgrdrop.py) |
 | `L6-audit194-g3` | 17 | 17 `观测` | `na:other / dup:ghidra-split`（17） | [audit194_g3_fdesplit.tsv](../fixtures/audit194_g3_fdesplit.tsv) · [audit194_g3_fdesplit.py](../tools/audit194_g3_fdesplit.py) |
 | `L6-audit194-g4` | 33 | 33 `观测` | `na:other / drop-glue`（15）、`na:std-mono / mutex-guard-drop`（12）、`na:std-mono / spec-drop`（2）、`na:other / vtable-shim`（2）、`na:std-mono / spec-rc`（2） | [audit194_g4_dropmutex.tsv](../fixtures/audit194_g4_dropmutex.tsv) · [audit194_g4_dropmutex.py](../tools/audit194_g4_dropmutex.py) |
 | `L6-audit194-g5` | 23 | 23 `观测` | `na:std-mono / spec-hash`（23） | [audit194_g5_hashbrown.tsv](../fixtures/audit194_g5_hashbrown.tsv) · [audit194_g5_hashbrown.py](../tools/audit194_g5_hashbrown.py) |
 | `L6-audit194-g6` | 68 | 68 `观测` | `na:gdext-glue / godot-core`（16）、`na:std-mono / spec-hash`（14）、`na:other / spec:serde-json`（9）、`na:other / third-party`（7）、`na:std-mono / spec-std`（6）、`na:std-mono / spec-fmt`（3）、`na:std-mono / spec-tls`（3）、`na:std-mono / spec-net`（2）、`na:std-mono / spec-from-iter`（2）、`na:other / drop-glue`（2）、`na:other / macro-derive`（2）、`na:std-mono / spec-io`（1）、`na:std-mono / spec-sort`（1） | [audit194_g6_libs.tsv](../fixtures/audit194_g6_libs.tsv) · [audit194_g6_libs.py](../tools/audit194_g6_libs.py) |
-| **合计** | **194** | **25 `逐位` + 169 `观测`** | `na:std-mono = 98`、`na:other = 80`、`na:gdext-glue = 16` | 零重叠、零遗漏，6/6 实跑通过 |
+| **合计** | **194** | **194 `观测`**（G1 25 条在明细中显式限定 `逐位` 范围） | `na:std-mono = 98`、`na:other = 80`、`na:gdext-glue = 16` | 零重叠、零遗漏，6/6 校验器 + 10 项负测试全通 |
 
-〔观测〕**相对历史归档的关键订正与 Group 7 独立复核结论**（`triage_248_audit.tsv` 保持逐字节只读存档，所有订正记入新台账）：
+〔观测〕**7 桶精确对账（`194 = 159 唯一具体类型 + 18 完整闭合 ICF 集合 + 17 G3 分段`）**：反向审计证伪了初版 `54dd8e84` 所谓“186 条精确指认”口径（当时混入了 17 条 G3 非入口分段、10 条多类型 ICF、`#209` 假阳性、`#061` 隐蔽 4 路 ICF 与 `#034` 不实 ABI 等价）。订正后 194 条精确划分为：① 外层库/编译器/分段身份确认 `194 / 194`；② 唯一具体类型 `159` 条（G1 25、G2 26、G4 22、G5 20、G6 66）；③ 完整闭合 ICF 集合 `18` 条（G2 2：`#053/#218`；G4 11：`#028/#030/#077/#078/#080/#082/#143/#231/#233/#236/#244`；G5 3：`#167/#172/#173`；G6 2：`#061/#149`）；④ 部分候选 `0` 条；⑤ 内层类型未知 `0` 条；⑥ G3 FDE 内非入口切段 `17` 条（`dup:ghidra-split`，`0/17` 为合法内部入口）；⑦ 需退回 `real-missing` 候选池 `0` 条。
 
-- **G1（25 条，`逐位`）**：25 个模块 `RefCell<M> as core::any::Any::type_id` 的 14 B stub 均经 Unicorn 实跑输出 16 B `TypeId`，与 `.rodata`、`get_module`/`get_module_wk` `pcmpeqb` 及 5 平台（Linux / Android / macOS x86_64 & arm64 / Windows）逐项对拍。
-- **G2（28 条，`观测`）**：`#046 0x3cd220` 从旧归档的 `drop_in_place<Vec<GraphwarEvent>>` 订正为 `<alloc::vec::into_iter::IntoIter<EventInfo> as Drop>::drop`（`na:std-mono / spec-drop`）；`#224 0x50be00` 从 `drop_in_place<[GraphwarEvent]>` 订正为 `<VecDeque<GraphwarEvent> as Drop>::drop`（`na:std-mono / spec-drop`）；复核补充 `rip_mem_refs` 阳性对照扫描（`0x9bac98 → 0x3c30c1`），并在集成后忽略 `global_triage.tsv` 的 `L6-audit194-*` 行以避免回读循环。
-- **G3（17 条，`观测`）**：经复核统一归类为 `na:other / dup:ghidra-split`（`attributed = fragment`），全部 17 条实测落于 12 个 drop-glue / `Weak::drop` FDE 内部且在阳性对照（`0x9bac98`）通过前提下零外部引用。
-- **G5（23 条，`观测`）**：23 个 `hashbrown::map::HashMap` 单态化入口按元素步长、对齐、SipHash 回调、`reserve_rehash` GOT 槽与闭合调用方集合逐项核验。
-- **G6（68 条，`观测`）**：经独立复核完成 22 处条目修正；将 `#227 0x518a10` 所属模块由旧归档 `graphwar_turn_manager::TimeMode` 订正为 `graphwar_mode_manager::TimeMode`，并确认 `#050 0x3e8a60`（`GraphwarEvent::clone`）与 `#227` 为 `#[derive(...)]` 宏产物（`na:other / macro-derive`），`#051 0x3e90f0` 为内联子串迭代的 `<String as FromIterator<char>>::from_iter::<Take<Skip<Chars>>>`（`na:std-mono / spec-from-iter`）。
+〔观测〕**反向审计与对抗复核的关键订正**（`triage_248_audit.tsv` 保持逐字节只读存档，所有订正记入六组新台账）：
 
-〔未知〕**透明披露：G4 中 8 条外层已证但内层泛型 `T`/`Trait` 仍未确定的条目**。以下 8 行在 Linux 2.0.60 中外层标准库/编译器身份已由指令骨架、LSDA 展开点、futex/毒化逻辑及多平台对照确立（`观测`），但因同编译单元 ICF 合并或动态分派类型擦除，**内层类型参数 `T` 或 trait 对象集合无法从无符号 Linux 二进制唯一反推，按诚实边界明确记为〔未知〕**：
-
-| 序号 | Linux 地址 | 现行分类 | 已证外层身份（`观测`） | 未确定内层范围（`未知`） |
-|---|---|---|---|---|
-| `#028` | `0x3c75e0` | `na:std-mono / mutex-guard-drop` | `core::ptr::drop_in_place<MutexGuard<T>>`（按值标量化 `(lock, panicking)`） | 跨 `TeamData`、`PlanePosData` 与 `ShotCalculator` 多锁 CGU ICF 共用，完整 `T` 集合〔未知〕 |
-| `#030` | `0x3c7b90` | `na:std-mono / mutex-guard-drop` | `core::ptr::drop_in_place<PoisonError<MutexGuard<T>>>` | 跨 6 虚表 ICF 共用（`TeamData`/`PlanePosData`/`ShotCalculator` 锁），完整 `T` 集合〔未知〕 |
-| `#077` | `0x45e530` | `na:std-mono / mutex-guard-drop` | `core::ptr::drop_in_place<PoisonError<MutexGuard<T>>>` | 跨 3 虚表 ICF 共用（`ClientConnectionHandler`/`GameServerData` 闭包），完整 `T` 集合〔未知〕 |
-| `#078` | `0x45e580` | `na:std-mono / mutex-guard-drop` | `core::ptr::drop_in_place<MutexGuard<T>>`（按值 `(lock, panicking)`） | 跨 `GameServerData` 闭包、`ServerBrokerHandler` 与 `ClientConnectionHandler` ICF 共用，`T`〔未知〕 |
-| `#082` | `0x45ef10` | `na:std-mono / mutex-guard-drop` | `core::ptr::drop_in_place<PoisonError<MutexGuard<T>>>` | 跨 4 虚表 ICF 共用（`FunctionData`/`LifeData`/`GameServerData` 闭包/`ServerBrokerHandler`），`T`〔未知〕 |
-| `#217` | `0x5010f0` | `na:other / drop-glue` | `core::ptr::drop_in_place<Box<dyn Trait>>`（按值 `(data, vtable)` 胖指针） | 8 处 UI/控制器调用方经虚表擦除，完整 `Trait` 集合〔未知〕 |
-| `#231` | `0x520af0` | `na:std-mono / mutex-guard-drop` | `core::ptr::drop_in_place<MutexGuard<T>>`（按值 `(lock, panicking)`） | 跨 `GraphwarFunctionEvolutionator` 多个管理器锁 ICF 共用，`T`〔未知〕 |
-| `#236` | `0x521340` | `na:std-mono / mutex-guard-drop` | `core::ptr::drop_in_place<PoisonError<MutexGuard<T>>>` | 跨 5 虚表 `GraphwarFunctionEvolutionator` 管理器锁 ICF 共用，`T`〔未知〕 |
+- **G1（25 条，TSV 单格 `观测`，明细限定 `逐位[Linux stub+Unicorn TypeId+vtable]`）**：25 个 `RefCell<M> as core::any::Any::type_id` 14 B stub 经 Unicorn 实跑输出 16 B `TypeId`、`.rodata` 与 `pcmpeqb` 对拍、负对照虚表互换拦截均属 `逐位`；但无符号 Linux 与类型擦除端对具体模块类型 `M` 的绑定依赖跨平台注册序（`20+22+1+1`）与 `vtable[0]` 析构符号对应（128 位 `TypeId` 哈希随构建变化），故单格 `evidence_grade` 统一标为 `观测`。Android 与 Windows 均升至 **25/25 逐项绑定**（22 个唯一 `drop_in_place<RefCell<M>>` 符号 + 3 个 80 B ICF 模块 `{Player, Rank, Soldier}` 经注册序与紧邻前导 `<M>::new` 构造调用逐一钉死；Windows `GraphwarServerConnectionHandler` 为 144 B、Unix 为 136 B）。
+- **G2（28 条，`观测`）**：保留 `#046 0x3cd220`（`IntoIter<EventInfo>::drop`）与 `#224 0x50be00`（`VecDeque<GraphwarEvent>::drop`）订正；纠正 `#222` 调用方 `0x509760` 误标（旧误写为 `drop_in_place<Result<EventInfo, serde_json::Error>>`，实为 `VecDeque<GraphwarEvent>::push_back` = G6 `#223`）；四平台实证 `GraphwarBackend` 选项析构链 `0x3b7dd0`（连续 `lseq + lseq`：`0x3b76c0` 判别字 `4` → `Option<GraphwarGameServer>`、`0x3b7550` → `Option<GraphwarGameClient>`、`0x3b7920` 判别字 `2` → `Option<GraphwarReplayPlayer>`、`0x3b7ac0` → `Option<GraphwarLanBroadcasterV6>`），并将 `row_sq` 下限由 `0.44` 提至 `0.85`。
+- **G3（17 条，`观测`）**：统一归为 `na:other / dup:ghidra-split`（`attributed = fragment`），补充原始字节 `rel8`/`rel32`/`jcc32` 与 RIP 相对 `lea` 扫描（双阳性对照 `0x4eb9d0` 与 `0x9585f8`）、全 ELF 8 字节指针扫描及 12 个父 FDE 内 0 非 GOT 间接跳转，确认 `0/17` 为合法内部入口。
+- **G4（33 条，`观测`；原 8 条未决条目已全部闭合清零）**：
+  - `#217`（`0x5010f0`）：订正为唯一具体类型 `core::ptr::drop_in_place<Box<dyn for<'a> FnMut<(&'a str,), Output = ()>>>`——全部 8 个调用方的 21/21 处展开点均有配对正常路径经 `0x4098f0`（`Gd<GraphwarButton>::bind_mut`）、`GOT[0x9ba7f0]→0x460c20` 扩容向 `GraphwarButton::subscribers`（`[btn+0x38]`、`len@[btn+0x48]`、`GOT[0x9ba7e8]→0x8ca920`）推入闭包（同步纠正旧草稿 `[btn+0x40]` 误写）。
+  - `#028`（`0x3c75e0`）：闭合 **2 路 ICF** `{GraphwarTeamData, GraphwarPlanePosData}`（7 调用方 / 8 调用点，含 `0x3c2bc0` `[rsp+0x50]` TeamData 与 `[rsp+0x158]` PlanePosData）。
+  - `#030`（`0x3c7b90`）：闭合 **6 路 ICF** `{FunctionData, LifeData, PlanePosData, TurnData, TeamData, ObstacleData}`（17/17 直接调用点经 LSDA 着陆点 CFG 可达性核验；4 个 `ShotCalculator` 虚表由 `src/graphwar_shot_calculator.rs` `panic::Location` 精确行号 `0x952d70:416`、`0x952d90:299`、`0x952dd0:410`、`0x952e30:181/229` 钉定）。
+  - `#077`（`0x45e530`）：闭合 **3 路 ICF** `{ConnectionState, Option<TcpStream>, bool}`（7/7 直接调用点经 CFG 可达性核验；`ConnectionState` 由 `0x459840`/`0x45a340` 访问 `ClientConnectionHandler +0x48` 1 B `[r+0x15]` 钉定）。
+  - `#078`（`0x45e580`）：闭合 **4 路 ICF** `{bool, GameInfo, Option<ServerBrokerRequestConnectionClient>, Option<TcpStream>}`（5 调用方 / 6 调用点逐点钉定）。
+  - `#082`（`0x45ef10`）：闭合 **4 路 ICF** `{FunctionData, LifeData, GameInfo, Option<ServerBrokerRequestConnectionClient>}`（17/17 直接调用点经 CFG 可达性核验）。
+  - `#231`（`0x520af0`）：闭合 **5 路 ICF** `{FunctionData, LifeData, PlanePosData, TurnData, TeamData}`（8/8 调用点：`0x51a750` `0x51b36a/0x51b42d` 与 `0x51d080` `0x51e95c` 为 `FunctionData`；`0x51eb90` 5 处覆盖全 5 类，其中 `0x51fafa` 由展开着陆点 `0x51f9ed → 0x51f9f5: call 0x5210b0 (drop_in_place<GraphwarTurnData>) → jmp 0x51faf3 → 0x51fafa` 证明为 `TurnData`）。
+  - `#236`（`0x521340`）：闭合 **5 路 ICF** `{FunctionData, LifeData, PlanePosData, TurnData, TeamData}`（15/15 直接调用点经 CFG 可达性核验，且由 `0x51eb90` `src/graphwar_function_evolutionator.rs` `panic::Location` 行号 `0x962db8:67`、`0x962df8:69`、`0x962dd8:70`、`0x962e18:71`、`0x962e38:72` 逐一钉定）。
+- **G5（23 条，`观测`）**：23 个 `hashbrown::map::HashMap` 单态化入口全部核验元素步长、对齐、SipHash-1-3、macOS 精确 ICF 集合与助记符相似度（`>= 0.70`）、Android `.symtab` ICF 计数及全部 **35** 个含 `src/*.rs` `panic::Location` 的调用方；独立负测试对同体 `#172 ↔ #174` 直接调用真实 `_verify_closed_callers` 拒绝互换。
+- **G6（68 条，`观测`）**：`Ctx.pin` 强制 `len(demangle_all(mac)) == 1` 消除隐蔽 ICF，并推翻/订正多项历史误判：
+  - **`#209`（`0x4af928`）**：推翻旧误判 `assert_failed::<u64|usize, u64|usize>`（旧引错误 macOS `0x5b1b18`，与真目标同为 `28/31` 助记符比），订正为 **`core::panicking::assert_failed::<(usize, usize), (usize, usize)>`**（唯一 GOT `0x9bbfd8`、唯二调用方 `0x4afc10`/`0x4b03c0`、`0x95e0f0 → openh264-0.6.1/src/formats/yuv.rs:122:9`、虚表 `0x95e088` `size=8` 为 `&(usize, usize)` 指针尺寸、`0x43ad70` 为 `<&(usize, usize) as Debug>::fmt`、macOS `x86_64 0x594a45` / `arm64 0x4c9f7c`）。
+  - **`#061`（`0x4362f0`）**：推翻单类型 `Node`，订正为闭合 **4 路 ICF** `<Callable>::from_object_method::<Control / Button / Node / LineEdit, &str>`（macOS `0xe9560`、7 处 Linux 信号名调用方）。
+  - **`#034`（`0x3ca9b0`）**：推翻 `== write_all` 表述，订正为唯一 **`alloc::vec::Vec::<u8>::extend_from_slice`**（`()` 返回 ABI 无 `xor eax, eax`，证伪 macOS `0x564230` `write_all`；对拍 macOS `0xe24f0` 与 5 调用方 / 9 处 `b"}"` 闭合调用）。
+  - **`#216`（`0x4ffdb0`）**：移除错误 `mac 0x5642a0`（实为 `String::to_socket_addrs`），钉定真 macOS `0x195d80`（及孪生 `0x3d0bd0`）与闭合唯一引用方 `0x3e72b0`（加载 `0x4ffdb0` 与 `0x1b4407`）。
+  - **`#035..#042`、`#055..#060`、`#012/#013/#115`、`#226`**：`#039`/`#041` 对齐为 `SerializeMap::serialize_entry`；`#035..#038, #040` 补记 ABI 说明（`SerializeStruct::serialize_field` 直接委托 `SerializeMap::serialize_entry`，无符号 Linux 上 ABI 相同，值类型 `T` 均已由 JSON 键字面量与值编码逐一核实）；`#055..#060` 改用各自真实类 macOS 符号取代旧 `TextEdit 0x6a060`；`#012`/`#013`/`#115` 改为直接从地址经虚表链核验；`#226`（`0x514790`）唯一引用方 `owner_or_caller` 订正为 `0x515590[graphwar_backend]`（紧邻格式串 `0x1ad54b` `"src/graphwar_backend.rs:142"`）；保留 `#227 0x518a10`（`graphwar_mode_manager::TimeMode` `#[derive(Serialize)]`）、`#050 0x3e8a60`（`GraphwarEvent::clone`）与 `#051 0x3e90f0`（`<String as FromIterator<char>>::from_iter::<Take<Skip<Chars>>>`）订正。
 
 〔观测〕合入后 `re/fixtures/global_triage.tsv`（`13,263` 行）全量重算结果为：`implemented = 555`（4.18%）、`real-missing = 0`（0.00%）、`na:std-mono = 1,808`（13.63%）、`na:gdext-glue = 1,461`（11.02%）、`na:other = 6,546`（49.36%）、`unknown = 2,893`（21.81%）。`re/tools/check_evidence_ledgers.py` 已接入六表逐行双向校验，强制满足三表精确划分 `triage_248_audit 非游戏 (245) == real_missing (0) ∪ 既有 L6 库与编译器入口 (51) ∪ L6-audit194-g1..g6 (194)`。复跑下列命令：
 
@@ -6697,8 +6700,9 @@ for s in audit194_g1_typeid audit194_g2_mgrdrop audit194_g3_fdesplit audit194_g4
 do
     "$P" "re/tools/$s.py" --check
 done
+"$P" re/tools/test_audit194_negative.py
 "$P" re/tools/global_triage.py --control
-"$P" re/tools/global_triage.py --self-check
+"$P" re/tools/global_triage.py --denom-outside --check-ledger
 "$P" re/tools/check_evidence_ledgers.py --check
 "$P" -m unittest discover -s re/tools -p test_check_evidence_ledgers.py -v
 python3 re/tools/check_status.py

@@ -44,18 +44,11 @@ ASSIGNED = dict(zip(
 
 
 def find_ref() -> Path:
-    cands = []
-    if os.environ.get("GW2_REFERENCE"):
-        cands.append(Path(os.environ["GW2_REFERENCE"]))
-    cands.append(REPO / ".reference")
+    cands = ([Path(os.environ["GW2_REFERENCE"])] if os.environ.get("GW2_REFERENCE") else []) + [REPO / ".reference"]
     try:
-        common = subprocess.run(
-            ["git", "-C", str(REPO), "rev-parse", "--git-common-dir"],
-            text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        ).stdout.strip()
-        if common:
-            gdir = Path(common) if os.path.isabs(common) else (REPO / common)
-            cands.append(gdir.resolve().parent / ".reference")
+        c = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--git-common-dir"], text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.strip()
+        if c:
+            cands.append((Path(c) if os.path.isabs(c) else (REPO / c)).resolve().parent / ".reference")
     except OSError:
         pass
     for c in cands:
@@ -82,7 +75,6 @@ def need(cond, msg: str):
 
 # ----------------------------------------------------------------------------- helpers
 def feats(code: bytes, base: int, entry=None):
-    """Reachable-from-entry mnemonic skeleton and constant multiset (frame ops stripped)."""
     ins = {i.address: i for i in MD.disasm(code, base)}
     seen, stack = set(), [entry or base]
     while stack:
@@ -102,9 +94,7 @@ def feats(code: bytes, base: int, entry=None):
     for a in sorted(seen):
         i = ins[a]
         m = i.mnemonic
-        if m in ("push", "pop", "nop", "int3", "endbr64", "ret"):
-            continue
-        if m in ("sub", "add") and i.op_str.startswith("rsp,"):
+        if m in ("push", "pop", "nop", "int3", "endbr64", "ret") or (m in ("sub", "add") and i.op_str.startswith("rsp,")):
             continue
         if CS_GRP_CALL in i.groups:
             m = "call"
@@ -112,11 +102,13 @@ def feats(code: bytes, base: int, entry=None):
         for o in i.operands:
             if o.type == X86_OP_IMM and not (CS_GRP_JUMP in i.groups or CS_GRP_CALL in i.groups):
                 consts[("i", o.imm & 0xFFFFFFFFFFFFFFFF if o.imm < 0 else o.imm)] += 1
-            elif o.type == X86_OP_MEM:
-                b = i.reg_name(o.mem.base) if o.mem.base else None
-                if b not in ("rsp", "rbp", "rip"):
-                    consts[("d", o.mem.disp)] += 1
+            elif o.type == X86_OP_MEM and (i.reg_name(o.mem.base) if o.mem.base else None) not in ("rsp", "rbp", "rip"):
+                consts[("d", o.mem.disp)] += 1
     return skel, consts
+
+
+_DMAP = (("$LT$", "<"), ("$GT$", ">"), ("$C$", ","), ("$u20$", " "), ("$LP$", "("), ("$RP$", ")"),
+         ("$RF$", "&"), ("$u7b$", "{"), ("$u7d$", "}"), ("$u2b$", "+"), ("$u3d$", "="), ("..", "::"))
 
 
 def demangle_legacy(name: str) -> str:
@@ -132,11 +124,7 @@ def demangle_legacy(name: str) -> str:
     if parts and re.fullmatch(r"h[0-9a-f]{16}", parts[-1]):
         parts.pop()
     out = "::".join(re.sub(r"^_(?=\$)", "", x) for x in parts)
-    for a, b in (
-        ("$LT$", "<"), ("$GT$", ">"), ("$C$", ","), ("$u20$", " "),
-        ("$LP$", "("), ("$RP$", ")"), ("$RF$", "&"), ("$u7b$", "{"),
-        ("$u7d$", "}"), ("$u2b$", "+"), ("$u3d$", "="), ("..", "::"),
-    ):
+    for a, b in _DMAP:
         out = out.replace(a, b)
     return out
 
@@ -167,12 +155,9 @@ class Linux:
                     if o is not None:
                         self.fn_locs[o].add(f)
 
-    def _location_file(self, slot: int):
-        p = self.rel.get(slot)
-        if not p:
-            return None
-        hdr = self.ctx.read(slot + 8, 16)
-        if not hdr or len(hdr) < 16:
+    def loc_info(self, slot: int):
+        p, hdr = self.rel.get(slot), self.ctx.read(slot + 8, 16)
+        if not p or not hdr or len(hdr) < 16:
             return None
         ln, line, col = struct.unpack("<QII", hdr)
         if not (3 < ln < 300 and 1 <= line < 100000 and 1 <= col < 4096):
@@ -184,47 +169,36 @@ class Linux:
             s = raw.decode("utf-8")
         except UnicodeDecodeError:
             return None
-        return s if all(0x20 <= ord(ch) < 0x7F for ch in s) else None
+        return (s, line, col) if all(0x20 <= ord(ch) < 0x7F for ch in s) else None
+
+    def _location_file(self, slot: int):
+        x = self.loc_info(slot)
+        return x[0] if x else None
 
     @staticmethod
     def _imports(d: bytes):
         shoff, = struct.unpack_from("<Q", d, 0x28)
         ent, num, strndx = struct.unpack_from("<HHH", d, 0x3A)
-        secs = []
-        for i in range(num):
-            nm, typ, _f, addr, off, size, *_ = struct.unpack_from("<IIQQQQIIQQ", d, shoff + i * ent)
-            secs.append(dict(nm=nm, typ=typ, addr=addr, off=off, size=size))
-        so = secs[strndx]["off"]
-        by = {d[so + s["nm"]:d.index(b"\0", so + s["nm"])].decode(): s for s in secs}
-        ds, st = by[".dynsym"], by[".dynstr"]
-        imp = {}
+        secs = [struct.unpack_from("<IIQQQQIIQQ", d, shoff + i * ent) for i in range(num)]
+        so = secs[strndx][4]
+        by = {d[so + s[0]:d.index(b"\0", so + s[0])].decode(): s for s in secs}
+        ds, st, imp = by[".dynsym"], by[".dynstr"], {}
         for rn in (".rela.dyn", ".rela.plt"):
             s = by.get(rn)
-            for k in range((s["size"] // 24) if s else 0):
-                off, info, _add = struct.unpack_from("<QQq", d, s["off"] + k * 24)
+            for k in range((s[5] // 24) if s else 0):
+                off, info, _ = struct.unpack_from("<QQq", d, s[4] + k * 24)
                 if info & 0xFFFFFFFF in (6, 7) and info >> 32:
-                    nm, = struct.unpack_from("<I", d, ds["off"] + (info >> 32) * 24)
-                    imp[off] = d[st["off"] + nm:d.index(b"\0", st["off"] + nm)].decode()
+                    nm, = struct.unpack_from("<I", d, ds[4] + (info >> 32) * 24)
+                    imp[off] = d[st[4] + nm:d.index(b"\0", st[4] + nm)].decode()
         return imp
 
     @staticmethod
     def _parse_fde_lsdas(elf):
         eh = elf.sec(".eh_frame")
-        buf = elf.data[eh["offset"]:eh["offset"] + eh["size"]]
-        base = eh["addr"]
-        rel = elf.relative_relocs()
+        buf, base, rel = elf.data[eh["offset"]:eh["offset"] + eh["size"]], eh["addr"], elf.relative_relocs()
+        efmt = {2: ("<H", 2), 3: ("<I", 4), 4: ("<Q", 8), 10: ("<h", 2), 11: ("<i", 4), 12: ("<q", 8)}
 
-        def r_uleb(b, i):
-            v = sh = 0
-            while True:
-                x = b[i]
-                i += 1
-                v |= (x & 0x7F) << sh
-                if not (x & 0x80):
-                    return v, i
-                sh += 7
-
-        def r_sleb(b, i):
+        def r_leb(b, i, signed=False):
             v = sh = 0
             while True:
                 x = b[i]
@@ -232,37 +206,17 @@ class Linux:
                 v |= (x & 0x7F) << sh
                 sh += 7
                 if not (x & 0x80):
-                    if x & 0x40:
-                        v -= 1 << sh
-                    return v, i
+                    return (v - (1 << sh) if signed and (x & 0x40) else v), i
 
         def r_enc(b, i, enc, pc_va):
             if enc == 0xFF:
                 return None, i
-            fmt, app = enc & 0x0F, enc & 0x70
-            sva = pc_va + i
-            if fmt == 0x01:
-                val, i = r_uleb(b, i)
-            elif fmt == 0x02:
-                val, = struct.unpack_from("<H", b, i)
-                i += 2
-            elif fmt == 0x03:
-                val, = struct.unpack_from("<I", b, i)
-                i += 4
-            elif fmt == 0x04:
-                val, = struct.unpack_from("<Q", b, i)
-                i += 8
-            elif fmt == 0x09:
-                val, i = r_sleb(b, i)
-            elif fmt == 0x0A:
-                val, = struct.unpack_from("<h", b, i)
-                i += 2
-            elif fmt == 0x0B:
-                val, = struct.unpack_from("<i", b, i)
-                i += 4
-            elif fmt == 0x0C:
-                val, = struct.unpack_from("<q", b, i)
-                i += 8
+            fmt, app, sva = enc & 0x0F, enc & 0x70, pc_va + i
+            if fmt in (1, 9):
+                val, i = r_leb(b, i, fmt == 9)
+            elif fmt in efmt:
+                st, sz = efmt[fmt]
+                val, i = struct.unpack_from(st, b, i)[0], i + sz
             else:
                 raise ValueError("unsupported DWARF ptr enc %#x" % enc)
             if val == 0 and (enc & 0x80 or app == 0x10):
@@ -276,47 +230,36 @@ class Linux:
         pos, cies, fde_lsda = 0, {}, {}
         while pos + 4 <= len(buf):
             ln, = struct.unpack_from("<I", buf, pos)
-            if ln == 0:
+            if not ln:
                 break
             rs, re_ = pos + 4, pos + 4 + ln
             cid, = struct.unpack_from("<I", buf, rs)
             if cid == 0:
-                i = rs + 4
-                ver = buf[i]
-                i += 1
-                ae = buf.index(0, i)
-                aug = buf[i:ae].decode("ascii")
-                i = ae + 1
-                _, i = r_uleb(buf, i)
-                _, i = r_sleb(buf, i)
-                if ver == 1:
-                    i += 1
-                else:
-                    _, i = r_uleb(buf, i)
-                fde_enc, lsda_enc = 0x00, 0xFF
+                ver = buf[rs + 4]
+                ae = buf.index(0, rs + 5)
+                aug, i = buf[rs + 5:ae].decode("ascii"), ae + 1
+                _, i = r_leb(buf, i)
+                _, i = r_leb(buf, i, True)
+                i = (i + 1) if ver == 1 else r_leb(buf, i)[1]
+                fde_enc, lsda_enc = 0, 0xFF
                 if aug.startswith("z"):
-                    alen, i = r_uleb(buf, i)
+                    alen, i = r_leb(buf, i)
                     aend = i + alen
                     for ch in aug[1:]:
                         if ch == "L":
-                            lsda_enc = buf[i]
-                            i += 1
+                            lsda_enc, i = buf[i], i + 1
                         elif ch == "P":
-                            pe_ = buf[i]
-                            i += 1
-                            _, i = r_enc(buf, i, pe_, base)
+                            _, i = r_enc(buf, i + 1, buf[i], base)
                         elif ch == "R":
-                            fde_enc = buf[i]
-                            i += 1
+                            fde_enc, i = buf[i], i + 1
                     i = aend
                 cies[pos] = (aug, fde_enc, lsda_enc)
             else:
                 aug, fde_enc, lsda_enc = cies[rs - cid]
-                i = rs + 4
-                pc_begin, i = r_enc(buf, i, fde_enc, base)
-                _pc_range, i = r_enc(buf, i, fde_enc & 0x0F, base)
+                pc_begin, i = r_enc(buf, rs + 4, fde_enc, base)
+                _, i = r_enc(buf, i, fde_enc & 0x0F, base)
                 if aug.startswith("z"):
-                    alen, i = r_uleb(buf, i)
+                    alen, i = r_leb(buf, i)
                     if lsda_enc != 0xFF and alen:
                         lsda, _ = r_enc(buf, i, lsda_enc, base)
                         if lsda:
@@ -326,28 +269,21 @@ class Linux:
         out = {}
         for fs, lva in fde_lsda.items():
             d = elf.read(lva, 4096)
-            i = 0
-            need(d[i] == 0xFF, "unexpected LPStart enc in LSDA %#x" % lva)
-            i += 1
-            tt_enc = d[i]
-            i += 1
-            if tt_enc != 0xFF:
-                _, i = r_uleb(d, i)
+            need(d[0] == 0xFF, "unexpected LPStart enc in LSDA %#x" % lva)
+            i = 2 if d[1] == 0xFF else r_leb(d, 2)[1]
             cs_enc = d[i]
-            i += 1
-            cs_len, i = r_uleb(d, i)
-            end = i + cs_len
-            entries = []
+            cs_len, i = r_leb(d, i + 1)
+            end, entries = i + cs_len, []
             while i < end:
-                if (cs_enc & 0x0F) == 0x01:
-                    cs_s, i = r_uleb(d, i)
-                    cs_l, i = r_uleb(d, i)
-                    cs_p, i = r_uleb(d, i)
+                if (cs_enc & 0x0F) == 1:
+                    cs_s, i = r_leb(d, i)
+                    cs_l, i = r_leb(d, i)
+                    cs_p, i = r_leb(d, i)
                 else:
                     cs_s, i = r_enc(d, i, cs_enc & 0x0F, 0)
                     cs_l, i = r_enc(d, i, cs_enc & 0x0F, 0)
                     cs_p, i = r_enc(d, i, cs_enc & 0x0F, 0)
-                act, i = r_uleb(d, i)
+                act, i = r_leb(d, i)
                 entries.append((fs + cs_s, fs + cs_s + cs_l, (fs + cs_p) if cs_p else None, act))
             out[fs] = entries
         return out
@@ -398,12 +334,9 @@ class Linux:
     def canon(self, va: int):
         ins = self.ins(va)
         idx = {i.address: n for n, i in enumerate(ins)}
-        out = []
-        for t, i in zip(self.lines(va), ins):
-            if CS_GRP_JUMP in i.groups and i.operands and i.operands[0].type == X86_OP_IMM:
-                t = i.mnemonic + " L%s" % idx.get(i.operands[0].imm, "?")
-            out.append(t)
-        return out
+        return [(i.mnemonic + " L%s" % idx.get(i.operands[0].imm, "?"))
+                if CS_GRP_JUMP in i.groups and i.operands and i.operands[0].type == X86_OP_IMM else t
+                for t, i in zip(self.lines(va), ins)]
 
     def fp(self, va: int):
         lo, code = self.code(va)
@@ -417,34 +350,25 @@ class Linux:
 
     def refs(self, t: int):
         c = self.ctx
-        calls = sorted(self.calls.get(t, []))
-        jmps = sorted(set(self.imm.get(t, [])))
-        leas = sorted(set(self.rip.get(t, [])))
+        calls, jmps, leas = sorted(self.calls.get(t, [])), sorted(set(self.imm.get(t, []))), sorted(set(self.rip.get(t, [])))
         slots = {s: sorted(self.rip.get(s, [])) for s, a in sorted(self.rel.items()) if a == t}
-        owners = sorted({
-            c.owner(x)
-            for x in calls + jmps + leas + [y for v in slots.values() for y in v]
-            if c.owner(x) is not None
-        })
+        owners = sorted({c.owner(x) for x in calls + jmps + leas + [y for v in slots.values() for y in v] if c.owner(x) is not None})
         return dict(calls=calls, jmps=jmps, leas=leas, slots=slots, owners=owners)
 
 
 def ref_summary(r) -> str:
     return "calls=%d imm/jmp=%d lea=%d slots=%s" % (
         len(r["calls"]), len(r["jmps"]), len(r["leas"]),
-        ",".join("%#x(%d)" % (k, len(v)) for k, v in r["slots"].items()) or "0",
-    )
+        ",".join("%#x(%d)" % (k, len(v)) for k, v in r["slots"].items()) or "0")
 
 
-# ----------------------------------------------------------------------------- cross-platform binaries
 class Windows:
     def __init__(self):
         import win_names
         self.pe = win_names.PE(str(REF / "windows/graphwarrust-2.0.60.dll"))
         t = self.pe.sec(".text")
-        self.names = collections.defaultdict(list)
-        self.raw = []
-        for n, val, sec, _t, _s in self.pe.symbols():
+        self.names, self.raw = collections.defaultdict(list), []
+        for n, val, sec, _, _ in self.pe.symbols():
             if sec == t["idx"]:
                 rva = t["vaddr"] + val
                 self.names[rva].append(demangle_legacy(n))
@@ -459,31 +383,24 @@ class Windows:
         return [(r, n) for r, n in self.raw if re.search(pat, n)]
 
     def feats(self, rva: int):
-        i = bisect.bisect_right(self.starts, rva) - 1
-        b, e = self.pd[i]
+        b, e = self.pd[bisect.bisect_right(self.starts, rva) - 1]
         if b != rva:
             nxt = [x for x in self.names if rva < x <= rva + 0x400]
             b, e = rva, min(nxt) if nxt else rva + 0x100
         return feats(self.pe.read(self.pe.image_base + b, e - b), self.pe.image_base + b)
 
     def vtable_for_body(self, body_rva: int):
-        va = self.pe.image_base + body_rva
-        j = self.pe.data.find(struct.pack("<Q", va))
-        if j < 32:
-            return None
-        words = struct.unpack_from("<5Q", self.pe.data, j - 32)
         ib = self.pe.image_base
-        return tuple((w - ib) if w >= ib else w for w in words)
+        j = self.pe.data.find(struct.pack("<Q", ib + body_rva))
+        return tuple((w - ib) if w >= ib else w for w in struct.unpack_from("<5Q", self.pe.data, j - 32)) if j >= 32 else None
 
 
 class Mac:
     def __init__(self):
         import macos_symbols as ms
-        blob = (REF / "macos" / ms.DYLIB).read_bytes()
-        slices = ms.fat_slices(blob)
+        slices = ms.fat_slices((REF / "macos" / ms.DYLIB).read_bytes())
         extra = (b"drop_glue", b"4Weak", b"JoinHandle", b"Vec", b"Drop", b"MutexGuard", b"splice", b"io5error")
-        self.m = ms.Mach("x86_64", slices["x86_64"], extra_crates=extra)
-        self.arm = ms.Mach("arm64", slices["arm64"], extra_crates=extra)
+        self.m, self.arm = ms.Mach("x86_64", slices["x86_64"], extra_crates=extra), ms.Mach("arm64", slices["arm64"], extra_crates=extra)
         self.names = self.m.names
 
     def find(self, pat: str, arch: str = "x86_64"):
@@ -494,11 +411,8 @@ class Mac:
         return feats(self.m.span(a), a)
 
     def targets(self, a: int):
-        out = []
-        for i in MD.disasm(self.m.span(a), a):
-            if (CS_GRP_CALL in i.groups or i.mnemonic == "jmp") and i.operands and i.operands[0].type == X86_OP_IMM:
-                out.append(i.operands[0].imm)
-        return out
+        return [i.operands[0].imm for i in MD.disasm(self.m.span(a), a)
+                if (CS_GRP_CALL in i.groups or i.mnemonic == "jmp") and i.operands and i.operands[0].type == X86_OP_IMM]
 
     def vtable_at_shim(self, shim_va: int, arch: str = "x86_64"):
         mm = self.m if arch == "x86_64" else self.arm
@@ -509,23 +423,13 @@ class Mac:
 class Android:
     def __init__(self):
         so = REF / "steam/android-2.0.60/libgraphwarrust.so"
-        self.data = so.read_bytes()
-        txt = subprocess.run(
-            ["nm", "-C", "-S", "--defined-only", str(so)],
-            text=True, stdout=subprocess.PIPE, check=True,
-        ).stdout.splitlines()
-        self.syms = []
-        self.by_addr = collections.defaultdict(list)
-        for ln in txt:
+        self.data, self.syms, self.by_addr = so.read_bytes(), [], collections.defaultdict(list)
+        for ln in subprocess.run(["nm", "-C", "-S", "--defined-only", str(so)], text=True, stdout=subprocess.PIPE, check=True).stdout.splitlines():
             p = ln.split(None, 3)
-            if len(p) == 4 and p[2] in ("t", "T") and not p[3].startswith("$"):
-                va = int(p[0], 16)
-                self.syms.append((va, int(p[1], 16), p[3]))
-                self.by_addr[va].append(p[3])
-            elif len(p) == 3 and p[1] in ("t", "T") and not p[2].startswith("$"):
-                va = int(p[0], 16)
-                self.syms.append((va, 0, p[2]))
-                self.by_addr[va].append(p[2])
+            if len(p) in (3, 4) and p[-2] in ("t", "T") and not p[-1].startswith("$"):
+                va, sz, nm = int(p[0], 16), (int(p[1], 16) if len(p) == 4 else 0), p[-1]
+                self.syms.append((va, sz, nm))
+                self.by_addr[va].append(nm)
         self.rel, self.secs = self._parse_relocs(self.data)
 
     @staticmethod
@@ -534,12 +438,11 @@ class Android:
         ent, num, strndx = struct.unpack_from("<HHH", d, 0x3A)
         secs = [struct.unpack_from("<IIQQQQIIQQ", d, shoff + i * ent) for i in range(num)]
         so = secs[strndx][4]
-        by = {d[so + s[0]:d.index(b"\0", so + s[0])].decode(): s for s in secs}
-        rs = by[".rela.dyn"]
+        rs = {d[so + s[0]:d.index(b"\0", so + s[0])].decode(): s for s in secs}[".rela.dyn"]
         rel = {}
         for i in range(rs[5] // 24):
             off, info, add = struct.unpack_from("<QQq", d, rs[4] + i * 24)
-            if (info & 0xFFFFFFFF) == 1027:  # R_AARCH64_RELATIVE
+            if (info & 0xFFFFFFFF) == 1027:
                 rel[off] = add
         return rel, secs
 
@@ -586,10 +489,6 @@ def mac_equal(L: Linux, va: int, pat: str):
     return [(a, n) for a, n in M.find(pat) if M.feats(a)[1] == cs]
 
 
-def short_T(n: str) -> str:
-    return re.sub(r"^.*?<(.*)>.*$", r"\1", n)
-
-
 def P(L: Linux, a: int, pats):
     have = collections.Counter(L.lines(a))
     for p in pats:
@@ -624,31 +523,15 @@ def common_proofs(L: Linux):
     need(rel.get(SLOT_DEALLOC) == 0x528070 and L.lines(0x528070) == ["jmp 0x8f3620"], "dealloc wrapper chain")
     need(L.lines(0x8F3620) == ["jmp qword ptr [@0x9be1f0]"] and L.imports.get(0x9BE1F0) == "free", "dealloc->free")
     need(rel.get(0x9BA628) == 0x5280A0 and rel.get(SLOT_ALLOC) == 0x528060, "alloc slots")
-    need(
-        L.lines(FUTEX_WAKE) == [
-            "mov rsi, rdi", "mov edi, 0xca", "mov edx, 0x81",
-            "mov ecx, 1", "xor eax, eax", "jmp qword ptr [@0x9be368]",
-        ] and L.imports.get(0x9BE368) == "syscall",
-        "futex wake body",
-    )
-    need(
-        L.lines(PANIC_Z) == [
-            "push rbp", "mov rbp, rsp", "lea rdi, [@0x9ba548]", "call 0x94ecd0",
-            "cmp qword ptr [rax + 0x1d0], 0", "sete al", "pop rbp", "ret",
-        ],
-        "panic_count::is_zero_slow_path body",
-    )
-    need(
-        rel.get(0x9BA9C0) == GPC and rel.get(0x9BA9D0) == PANIC_Z and rel.get(0x9BA9D8) == FUTEX_WAKE,
-        "mutex guard GOT slots",
-    )
+    need(L.lines(FUTEX_WAKE) == ["mov rsi, rdi", "mov edi, 0xca", "mov edx, 0x81", "mov ecx, 1", "xor eax, eax",
+         "jmp qword ptr [@0x9be368]"] and L.imports.get(0x9BE368) == "syscall", "futex wake body")
+    need(L.lines(PANIC_Z) == ["push rbp", "mov rbp, rsp", "lea rdi, [@0x9ba548]", "call 0x94ecd0",
+         "cmp qword ptr [rax + 0x1d0], 0", "sete al", "pop rbp", "ret"], "panic_count::is_zero_slow_path body")
+    need(rel.get(0x9BA9C0) == GPC and rel.get(0x9BA9D0) == PANIC_Z and rel.get(0x9BA9D8) == FUTEX_WAKE, "mutex guard GOT slots")
     W, A = cross("win"), cross("android")
     need(W.find_raw(r"3std9panicking11panic_count17is_zero_slow_path"), "win is_zero_slow_path")
     need(W.find_raw(r"3std3sys4sync5mutex5futexNtB2_5Mutex4wake"), "win Mutex::wake")
-    need(
-        A.find(r"std::panicking::panic_count::is_zero_slow_path$") and A.find(r"futex::futex_wake$"),
-        "android std symbols",
-    )
+    need(A.find(r"std::panicking::panic_count::is_zero_slow_path$") and A.find(r"futex::futex_wake$"), "android std symbols")
     need(not W.find(r"MutexGuard<.*as core::ops::drop::Drop>::drop$"), "unexpected win MutexGuard::drop symbol")
     need(not A.find(r"MutexGuard.* as core::ops::drop::Drop>::drop$"), "unexpected android MutexGuard::drop symbol")
 
@@ -656,27 +539,66 @@ def common_proofs(L: Linux):
 # ----------------------------------------------------------------------------- row model & builders
 class Row:
     def __init__(self, idx, addr, cls, sub, sym, grade="观测"):
-        self.idx = idx
-        self.addr = addr
-        self.verdict = "resolved"
-        self.cls = cls
-        self.sub = sub
-        self.sym = sym
-        self.owner = ""
-        self.grade = grade
-        self.detail = ""
-        self.unres = "-"
+        self.idx, self.addr, self.verdict, self.cls, self.sub, self.sym = idx, addr, "resolved", cls, sub, sym
+        self.owner, self.grade, self.detail, self.unres = "", grade, "", "-"
 
     def tsv(self) -> str:
-        cols = [
-            self.idx, "%#x" % self.addr, self.verdict, self.cls, self.sub,
-            self.sym, self.owner, self.grade, self.detail, self.unres,
-        ]
+        cols = [self.idx, "%#x" % self.addr, self.verdict, self.cls, self.sub, self.sym, self.owner, self.grade, self.detail, self.unres]
         return "\t".join(x.replace("\t", " ").replace("\n", " ") for x in cols)
 
 
 def owners(r) -> str:
     return ";".join("%#x" % o for o in r["owners"]) or "-"
+
+
+def verify_217_vtable_push(L: Linux, owner: int, vt: int) -> bool:
+    """Verify `vt` is installed in `owner` via GraphwarButton::subscribers ([btn+0x38/+0x40/+0x48]) push."""
+    ins = L.ins(owner)
+    norms = [
+        k for k, i in enumerate(ins)
+        if i.mnemonic == "lea" and "[rip" in i.op_str and not i.op_str.startswith("rsi,")
+        and i.address + i.size + i.operands[1].mem.disp == vt
+    ]
+    for k in norms:
+        pre, post = ins[max(0, k - 12):k], ins[k:min(len(ins), k + 14)]
+        if (any(i.mnemonic == "call" and "[rip" in i.op_str and i.address + i.size + i.operands[0].mem.disp == 0x9BA7F0 for i in pre)
+                and any(i.mnemonic == "mov" and "+ 0x48]," in i.op_str for i in post)
+                and any(i.mnemonic == "call" and "[rip" in i.op_str and i.address + i.size + i.operands[0].mem.disp == 0x9BA7E8 for i in post)):
+            return True
+    return False
+
+
+def verify_poison_call_sites(L: Linux, target: int, vts: set):
+    """Verify every direct PoisonError drop site unwinds from a try-region loading a vtable in `vts`."""
+    for site in L.refs(target)["calls"]:
+        o = L.ctx.owner(site)
+        ins, lsda = L.ins(o), L.lsdas.get(o, [])
+        lps = {lp for lp in {x[2] for x in lsda if x[2]} if site in L.reachable(o, [lp])}
+        cs = [(x[0], x[1]) for x in lsda if x[2] in lps]
+        found = {
+            i.address + i.size + i.operands[1].mem.disp
+            for cs0, ce0 in cs for i in ins
+            if cs0 - 40 <= i.address < ce0 + 4 and i.mnemonic == "lea" and "[rip" in i.op_str
+            and (i.address + i.size + i.operands[1].mem.disp) in vts
+        }
+        need(bool(found), "PoisonError %#x site %#x in %#x lacks vtable" % (target, site, o))
+
+
+def verify_030_vt_lines(L: Linux, want_lines: dict, fn: int = 0x3C2BC0, tag: str = "#030"):
+    """Verify vtable refs in `fn` map to exact panic::Location lines."""
+    ins = L.ins(fn)
+    by_ad = {i.address: k for k, i in enumerate(ins)}
+    for vt, exp in want_lines.items():
+        got = set()
+        for rx in L.rip.get(vt, []):
+            if L.ctx.owner(rx) == fn:
+                k = by_ad[rx]
+                for j in ins[k:k + 6]:
+                    if j.mnemonic == "lea" and j.op_str.startswith("r8, [rip"):
+                        info = L.loc_info(j.address + j.size + j.operands[1].mem.disp)
+                        if info:
+                            got.add((info[0], info[1]))
+        need(got == exp, "%s vt %#x line mismatch: got %s want %s" % (tag, vt, got, exp))
 
 
 def mutex_rows(L: Linux, rows: dict):
@@ -769,7 +691,62 @@ def mutex_rows(L: Linux, rows: dict):
         need("src/graphwar_server_broker_handler.rs" in L.fn_locs[fn], "ServerBrokerHandler %#x Location" % fn)
     need("src/graphwar_game_server.rs" in L.fn_locs[0x44E8F0], "0x44e8f0 Location")
 
-    # Cross-build skeleton & ICF witnesses
+    # Closed-set T proofs for the 7 MutexGuard/PoisonError ICF groups
+    def _vt_owners(vt):
+        return {L.ctx.owner(x) for x in L.rip.get(vt, [])}
+
+    sc_drops = [L.rel[i.address + i.size + i.operands[0].mem.disp] for i in L.ins(0x47D6A0)
+                if i.mnemonic in ("call", "jmp") and "[rip" in i.op_str and (i.address + i.size + i.operands[0].mem.disp) in L.rel]
+    need(sc_drops[:6] == [0x43D410, 0x43D490, 0x43D380, 0x43D530, 0x43D1F0, 0x43D320], "#028/#030 ShotCalculator drops")
+    need(L.refs(0x3C75E0)["owners"] == [0x3C17D0, 0x3C1980, 0x3C1CF0, 0x3C2BC0, 0x3C64C0, 0x3C66A0, 0x3C6B40], "#028 callers")
+    for fn, src in ((0x3C17D0, "team"), (0x3C1980, "team"), (0x3C1CF0, "team"), (0x3C64C0, "plane_pos"), (0x3C66A0, "plane_pos"), (0x3C6B40, "plane_pos")):
+        need(f"src/graphwar_{src}_manager.rs" in L.fn_locs[fn], "#028 %#x" % fn)
+    vt_exp = {
+        0x952D70: {0x3C2BC0}, 0x952D90: {0x3C2BC0}, 0x952DD0: {0x3C2BC0}, 0x952E30: {0x3C2BC0},
+        0x952E10: {0x3C17D0, 0x3C1980, 0x3C1B40, 0x3C1CF0, 0x3C2120, 0x3C2BC0},
+        0x952DB0: {0x3C2BC0, 0x3C62B0, 0x3C64C0, 0x3C66A0, 0x3C6B40, 0x466D20},
+        0x9574B0: {0x4592D0, 0x459840, 0x45A340}, 0x9574F0: {0x4592D0, 0x459690}, 0x957530: {0x44E8F0},
+        0x9573F0: set(fm_6 + [0x455E30]), 0x957410: set(lm_4 + [0x453A60, 0x454950]),
+        0x957470: {0x44E8F0}, 0x9574D0: {0x4586D0, 0x4588D0},
+        0x962DB8: {0x51A750, 0x51D080, 0x51EB90}, 0x962DD8: {0x51EB90},
+        0x962DF8: {0x51B440, 0x51D080, 0x51EB90}, 0x962E18: {0x51EB90},
+        0x962E38: {0x51A750, 0x51B440, 0x51D080, 0x51EB90},
+    }
+    for vt, want in vt_exp.items():
+        need(_vt_owners(vt) == want, "vt %#x owners" % vt)
+    P(L, 0x43D450, ["mov edi, dword ptr [rbx + 0x18]", "cmp edi, -1", "call qword ptr [@0x9ba980]", "mov esi, 0x20"])
+    P(L, 0x43D4F0, ["cmp dword ptr [rbx + 0x20], 0x3b9aca00", "call qword ptr [@0x9ba980]", "mov esi, 0x50"])
+    need(deb[0x3C7B90] == [0x952D70, 0x952D90, 0x952DB0, 0x952DD0, 0x952E10, 0x952E30] and deb[0x45E530] == [0x9574B0, 0x9574F0, 0x957530]
+         and deb[0x45EF10] == [0x9573F0, 0x957410, 0x957470, 0x9574D0] and deb[0x521340] == [0x962DB8, 0x962DD8, 0x962DF8, 0x962E18, 0x962E38], "ICF vtable sets")
+    need(L.refs(0x45E580)["owners"] == [0x44E8F0, 0x4588D0, 0x4592D0, 0x459690, 0x459F20] and L.refs(0x520AF0)["owners"] == [0x51A750, 0x51D080, 0x51EB90]
+         and L.refs(0x521340)["owners"] == [0x51A750, 0x51B440, 0x51D080, 0x51EB90], "#078/#231/#236 callers")
+    for fn in (0x51A750, 0x51B440, 0x51D080, 0x51EB90):
+        need("src/graphwar_function_evolutionator.rs" in L.fn_locs[fn], "#231/#236 %#x" % fn)
+    for a in (0x3C7B90, 0x45E530, 0x45EF10, 0x521340):
+        verify_poison_call_sites(L, a, set(deb[a]))
+    sc_src, ev_src = "src/graphwar_shot_calculator.rs", "src/graphwar_function_evolutionator.rs"
+    verify_030_vt_lines(L, {0x952D70: {(sc_src, 416)}, 0x952D90: {(sc_src, 299)}, 0x952DD0: {(sc_src, 410)}, 0x952E30: {(sc_src, 181), (sc_src, 229)}})
+    verify_030_vt_lines(L, {0x962DB8: {(ev_src, 67)}, 0x962DF8: {(ev_src, 69)}, 0x962DD8: {(ev_src, 70)}, 0x962E18: {(ev_src, 71)}, 0x962E38: {(ev_src, 72)}}, 0x51EB90, "#236")
+    P(L, 0x459840, ["mov r14, qword ptr [rdi + 0x48]", "movzx eax, byte ptr [r14 + 0x15]"])
+    P(L, 0x45A340, ["mov r15, qword ptr [rdi + 0x48]", "mov byte ptr [r15 + 0x15], 1"])
+    def _near(fn, site, tok, lo=-6, hi=2):
+        ins, lns = L.ins(fn), L.lines(fn)
+        k = next(j for j, i in enumerate(ins) if i.address == site)
+        return any(tok in ln for ln in lns[max(0, k + lo):min(len(lns), k + hi)])
+    need(_near(0x3C2BC0, 0x3C57D8, "[rsp + 0x50]") and _near(0x3C2BC0, 0x3C5A72, "[rsp + 0x158]"), "#028 0x3c2bc0 slots")
+    need(_near(0x44E8F0, 0x44F0CC, "[rsp + 0x20]") and _near(0x44E8F0, 0x44F0E4, "[rsp + 0x60]")
+         and _near(0x4588D0, 0x459246, "rdi, r14"), "#078 0x44e8f0/0x4588d0 slots")
+    for fn, site in ((0x4592D0, 0x459625), (0x459690, 0x45980E), (0x459F20, 0x45A2D8)):
+        need(any("cmp dword ptr [" in x and "+ 0x18], -1" in x for x in L.lines(fn)) and site in L.refs(0x45E580)["calls"], "#078 TcpStream %#x" % fn)
+    need(L.refs(0x520AF0)["calls"] == [0x51B36A, 0x51B42D, 0x51E95C, 0x51F9AE, 0x51FA2B, 0x51FA61, 0x51FA97, 0x51FAFA], "#231 8 sites")
+    for fn, site, tok in ((0x51EB90, 0x51F9AE, "call 0x4841d0"), (0x51EB90, 0x51FA2B, "call 0x521040"),
+                          (0x51EB90, 0x51FA61, "call 0x484940"), (0x51EB90, 0x51FA97, "call 0x484f20"),
+                          (0x51EB90, 0x51F9F5, "call 0x5210b0")):
+        need(_near(fn, site, tok, -4, 10), "#231 %#x unwind %s" % (site, tok))
+    need(_near(0x51EB90, 0x51F9FA, "jmp 0x51faf3", 0, 1) and 0x51FAFA in L.reachable(0x51EB90, [0x51F9ED]), "#231 TurnData lpad")
+    need(_near(0x51A750, 0x51B36A, "rdi, rbx") and _near(0x51A750, 0x51B42D, "[rsp + 0x18]")
+         and _near(0x51D080, 0x51E95C, "rdi, rbx"), "#231 0x51a750/0x51d080 FunctionData sites")
+
     W, M = cross("win"), cross("mac")
     sv, _ = _lin_feats(L, MG_VAL)
     sr, _ = _lin_feats(L, MG_REF)
@@ -778,55 +755,58 @@ def mutex_rows(L: Linux, rows: dict):
     wr = [(r, n) for r, n in W.find(r"drop_in_place<std::sync::poison::PoisonError<std::sync::poison::mutex::MutexGuard<")
           if W.feats(r)[0] == sr]
     need(len(wv) >= 10 and len(wr) >= 5, "windows MutexGuard/PoisonError skeleton witnesses")
+    need(bool(M.find(r"graphwar_client_connection_handler::ConnectionState")), "mac ConnectionState witness")
 
+    MV = "core::ptr::drop_in_place<std::sync::poison::mutex::MutexGuard<"
+    MR = "core::ptr::drop_in_place<std::sync::poison::PoisonError<std::sync::poison::mutex::MutexGuard<"
     specs = [
         ("028", 0x3C75E0, "val",
-         "core::ptr::drop_in_place<std::sync::poison::mutex::MutexGuard<T>> [by-value (lock, panicking) pair; T=multi-type ICF/undetermined across TeamData, PlanePosData, and ShotCalculator locks]",
-         "Outer std identity proven; T is CGU-shared ICF across GraphwarTeamManager (0x3c17d0,0x3c1980,0x3c1cf0 -> GraphwarTeamData), GraphwarPlanePosManager (0x3c64c0,0x3c66a0,0x3c6b40 -> GraphwarPlanePosData), and multi-lock GraphwarShotCalculator::calculate_shot_results (0x3c2bc0; full T set undetermined)",
+         MV + "T>> [by-value (lock, panicking) pair; 2-way ICF: T in {GraphwarTeamData, GraphwarPlanePosData}]",
+         "Closed 2-way ICF across all 7 callers/8 sites: 3 TeamManager (0x3c17d0/0x3c1980/0x3c1cf0->TeamData), 3 PlanePosManager (0x3c64c0/0x3c66a0/0x3c6b40->PlanePosData), 2 sites in 0x3c2bc0 (0x3c57d8 [rsp+0x50] TeamData 0x952e10; 0x3c5a72 [rsp+0x158] PlanePosData 0x952db0)",
          "-"),
         ("030", 0x3C7B90, "ref",
-         "core::ptr::drop_in_place<std::sync::poison::PoisonError<std::sync::poison::mutex::MutexGuard<T>>> [by-ref; T=multi-type 6-vtable ICF/undetermined across TeamData, PlanePosData, and ShotCalculator locks]",
-         "Outer std identity proven; 6 PoisonError Debug vtables (0x952d70..0x952e30) share this stub: 0x952e10 (TeamData), 0x952db0 (PlanePosData, also in 0x466d20), plus 4 vtables in multi-lock calculate_shot_results 0x3c2bc0 (individual 4-vtable T mapping undetermined)",
+         MR + "T>>> [by-ref; 6-way ICF: T in {GraphwarFunctionData, GraphwarLifeData, GraphwarPlanePosData, GraphwarTurnData, GraphwarTeamData, GraphwarObstacleData}]",
+         "Closed 6-vtable ICF mapped 1-to-1 via ShotCalculator 0x47d6a0 Arc<Mutex<T>>::drop_slow (+0x08..+0x30) & Location lines: 0x952d70=FunctionData(:416), 0x952d90=LifeData(:299), 0x952db0=PlanePosData, 0x952dd0=TurnData(:410), 0x952e10=TeamData, 0x952e30=ObstacleData(:181/:229)",
          "-"),
         ("054", 0x400BE0, "val",
-         "core::ptr::drop_in_place<std::sync::poison::mutex::MutexGuard<graphwarrust::graphwar_obstacle_manager::GraphwarObstacleData>> [by-value (lock, panicking) pair; CGU copy 1]",
-         "1-to-1 proven T=GraphwarObstacleData: 4 GraphwarObstacleManager callers (0x3f15b0..0x3f1b30, Location src/graphwar_obstacle_manager.rs) + 2 ObstacleDrawer::update 0x3ee190 sites (0x3ef52b paired with Arc<Mutex<GraphwarObstacleData>>::drop_slow 0x43d410 @ 0x3ef546; 0x3ef5a5 paired with Rc<RefCell<GraphwarObstacleManager>>::drop_slow 0x525830 @ 0x3ef575)",
+         MV + "graphwarrust::graphwar_obstacle_manager::GraphwarObstacleData>> [by-value (lock, panicking) pair; CGU copy 1]",
+         "1-to-1 T=GraphwarObstacleData: 4 ObstacleManager callers (0x3f15b0..0x3f1b30, Location src/graphwar_obstacle_manager.rs) + 2 ObstacleDrawer::update 0x3ee190 sites (paired with Arc drop 0x43d410@0x3ef546 & Rc drop 0x525830@0x3ef575)",
          "-"),
         ("077", 0x45E530, "ref",
-         "core::ptr::drop_in_place<std::sync::poison::PoisonError<std::sync::poison::mutex::MutexGuard<T>>> [by-ref; T=multi-type 3-vtable ICF/undetermined across ClientConnectionHandler and GameServerData closure]",
-         "Outer std identity proven; 3 PoisonError Debug vtables share this stub: 0x9574b0 & 0x9574f0 in GraphwarClientConnectionHandler (0x4592d0,0x459690,0x459840,0x45a340) and 0x957530 in GameServerData::subscribe_to_room_info_updates::{closure#0} (0x44e8f0; exact per-vtable T undetermined)",
+         MR + "T>>> [by-ref; 3-way ICF: T in {ConnectionState, Option<std::net::tcp::TcpStream>, bool}]",
+         "Closed 3-vtable ICF mapped 1-to-1 (7/7 direct calls verified): 0x9574b0=ConnectionState (ClientConnectionHandler +0x48 1B [r+0x15] in 0x459840/0x45a340, 0x43d1c0), 0x9574f0=Option<TcpStream> (+0x30, 0x43d450 close), 0x957530=bool (0x44e8f0 +0x08, 0x43d1c0)",
          "-"),
         ("078", 0x45E580, "val",
-         "core::ptr::drop_in_place<std::sync::poison::mutex::MutexGuard<T>> [by-value (lock, panicking) pair; T=multi-type ICF/undetermined across GameServerData closure, ServerBrokerHandler, and ClientConnectionHandler]",
-         "Outer std identity proven; CGU-shared across GameServerData::subscribe_to_room_info_updates::{closure#0} (0x44e8f0, 2 sites), GraphwarServerBrokerHandler::process (0x4588d0), and GraphwarClientConnectionHandler (0x4592d0,0x459690,0x459f20; full T set undetermined)",
+         MV + "T>> [by-value (lock, panicking) pair; 4-way ICF: T in {bool, GameInfo, Option<ServerBrokerRequestConnectionClient>, Option<std::net::tcp::TcpStream>}]",
+         "Closed 4-way ICF across 5 callers/6 sites: 0x44e8f0 (0x44f0cc [rsp+0x20] GameInfo, 0x44f0e4 [rsp+0x60] bool), 0x4588d0 (0x459246 Option<ServerBrokerRequestConnectionClient> 0x43d4f0), 0x4592d0/0x459690/0x459f20 (Option<TcpStream> 0x43d450)",
          "-"),
         ("080", 0x45EBA0, "val",
-         "core::ptr::drop_in_place<std::sync::poison::mutex::MutexGuard<T>> [by-value (lock, panicking) pair; 2-way ICF: T in {GraphwarLifeData, GraphwarFunctionData}]",
-         "Closed 2-type ICF set proven by caller Locations: 4 GraphwarLifeManager methods (0x453c60..0x454b40 -> GraphwarLifeData) + 6 GraphwarFunctionManager methods (0x455b60..0x456f80 -> GraphwarFunctionData)",
+         MV + "T>> [by-value (lock, panicking) pair; 2-way ICF: T in {GraphwarLifeData, GraphwarFunctionData}]",
+         "Closed 2-type ICF by Locations: 4 LifeManager (0x453c60..0x454b40->LifeData) + 6 FunctionManager (0x455b60..0x456f80->FunctionData)",
          "-"),
         ("082", 0x45EF10, "ref",
-         "core::ptr::drop_in_place<std::sync::poison::PoisonError<std::sync::poison::mutex::MutexGuard<T>>> [by-ref; T=multi-type 4-vtable ICF/undetermined across FunctionData, LifeData, GameServerData closure, and ServerBrokerHandler]",
-         "Outer std identity proven; 4 PoisonError Debug vtables share this stub: 0x9573f0 (7 FunctionManager methods -> GraphwarFunctionData), 0x957410 (6 LifeManager methods -> GraphwarLifeData), 0x957470 (0x44e8f0), 0x9574d0 (ServerBrokerHandler 0x4586d0,0x4588d0; shared/undetermined per-vtable T)",
+         MR + "T>>> [by-ref; 4-way ICF: T in {GraphwarFunctionData, GraphwarLifeData, GameInfo, Option<ServerBrokerRequestConnectionClient>}]",
+         "Closed 4-vtable ICF mapped 1-to-1 (17/17 direct calls verified): 0x9573f0=FunctionData (7 FunctionManager), 0x957410=LifeData (6 LifeManager), 0x957470=GameInfo (0x44e8f0, 0x43d6b0), 0x9574d0=Option<ServerBrokerRequestConnectionClient> (0x4586d0/0x4588d0, 0x43d4f0)",
          "-"),
         ("135", 0x47CDA0, "val",
-         "core::ptr::drop_in_place<std::sync::poison::mutex::MutexGuard<graphwarrust::graphwar_turn_manager::GraphwarTurnData>> [by-value (lock, panicking) pair]",
-         "1-to-1 proven T=GraphwarTurnData: all 9 callers (8 GraphwarTurnManager methods 0x462d20..0x463da0 with Location src/graphwar_turn_manager.rs + start_game 0x46f690 using the same TurnData PoisonError vtable 0x95a090) lock Mutex<GraphwarTurnData>; matches Windows COFF 0x644c0",
+         MV + "graphwarrust::graphwar_turn_manager::GraphwarTurnData>> [by-value (lock, panicking) pair]",
+         "1-to-1 T=GraphwarTurnData: all 9 callers (8 TurnManager 0x462d20..0x463da0 + start_game 0x46f690 using TurnData vtable 0x95a090); Windows COFF 0x644c0",
          "-"),
         ("141", 0x47D130, "val",
-         "core::ptr::drop_in_place<std::sync::poison::mutex::MutexGuard<graphwarrust::graphwar_obstacle_manager::GraphwarObstacleData>> [by-value (lock, panicking) pair; CGU copy 2]",
-         "1-to-1 proven T=GraphwarObstacleData: both call sites (0x4723d0 in fire_functions 0x470eb0 and 0x47a2a5 in ComputerPlayerManager::handle_turn_info_event 0x479520) immediately drop Arc<Mutex<GraphwarObstacleData>> via slot 0x9bb258 -> 0x43d410 (ArcInner 0x30, Vec<u8> align 1); matches Windows COFF 0x64850 & Android 0x4b3800",
+         MV + "graphwarrust::graphwar_obstacle_manager::GraphwarObstacleData>> [by-value (lock, panicking) pair; CGU copy 2]",
+         "1-to-1 T=GraphwarObstacleData: both sites (0x4723d0 in 0x470eb0; 0x47a2a5 in 0x479520) drop Arc<Mutex<ObstacleData>> via 0x9bb258->0x43d410; Win 0x64850 & Android 0x4b3800",
          "-"),
         ("143", 0x47D4D0, "ref",
-         "core::ptr::drop_in_place<std::sync::poison::PoisonError<std::sync::poison::mutex::MutexGuard<T>>> [by-ref; 2-way ICF: T in {GraphwarTurnData, GraphwarObstacleData}]",
-         "Closed 2-vtable ICF set: 0x95a090 (10 TurnManager methods + start_game 0x46f690 -> GraphwarTurnData, 13 sites) and 0x95a0b0 (fire_functions 0x470eb0 + handle_turn_info_event 0x479520 -> GraphwarObstacleData, 2 sites)",
+         MR + "T>>> [by-ref; 2-way ICF: T in {GraphwarTurnData, GraphwarObstacleData}]",
+         "Closed 2-vtable ICF: 0x95a090 (10 TurnManager + 0x46f690 -> TurnData, 13 sites) and 0x95a0b0 (0x470eb0 + 0x479520 -> ObstacleData, 2 sites)",
          "-"),
         ("231", 0x520AF0, "val",
-         "core::ptr::drop_in_place<std::sync::poison::mutex::MutexGuard<T>> [by-value (lock, panicking) pair; T=multi-type ICF/undetermined across GraphwarFunctionEvolutionator manager locks]",
-         "Outer std identity proven; closed evolutionator caller set (score_function 0x51a750, calculate_functions_old 0x51d080, new 0x51eb90 with 5 distinct lock unwind sites across its manager Arc<Mutex<..Data>> inputs; shared across multiple T)",
+         MV + "T>> [by-value (lock, panicking) pair; 5-way ICF: T in {GraphwarFunctionData, GraphwarLifeData, GraphwarPlanePosData, GraphwarTurnData, GraphwarTeamData}]",
+         "Closed 5-way ICF across all 8 sites in Evolutionator: 0x51a750 (2 sites: 0x51b36a/0x51b42d FunctionData), 0x51d080 (1 site: 0x51e95c FunctionData), 0x51eb90 (5 sites: 0x51f9ae TeamData, 0x51fa2b LifeData, 0x51fa61 PlanePosData, 0x51fa97 FunctionData, 0x51fafa TurnData)",
          "-"),
         ("236", 0x521340, "ref",
-         "core::ptr::drop_in_place<std::sync::poison::PoisonError<std::sync::poison::mutex::MutexGuard<T>>> [by-ref; T=multi-type 5-vtable ICF/undetermined across GraphwarFunctionEvolutionator manager locks]",
-         "Outer std identity proven; 5 PoisonError Debug vtables (0x962db8,0x962dd8,0x962df8,0x962e18,0x962e38) share this stub across GraphwarFunctionEvolutionator (0x51a750..0x51eb90; per-vtable T mapping undetermined)",
+         MR + "T>>> [by-ref; 5-way ICF: T in {GraphwarFunctionData, GraphwarLifeData, GraphwarPlanePosData, GraphwarTurnData, GraphwarTeamData}]",
+         "Closed 5-vtable ICF in Evolutionator (15/15 direct calls verified across 0x51a750..0x51eb90; 0x51eb90 lines): 0x962db8=FunctionData(:67), 0x962dd8=LifeData(:70), 0x962df8=PlanePosData(:69), 0x962e18=TurnData(:71), 0x962e38=TeamData(:72)",
          "-"),
     ]
     for idx, a, v, sym, t_proof, unres in specs:
@@ -968,43 +948,38 @@ def other_rows(L: Linux, rows: dict):
         % (f[0], f[1], ms_[0][0], len(wsp), len(asp), ref_summary(r))
     )
 
-    # ---- #076 & #081: GameServerData::subscribe_to_room_info_updates::{closure#0} vtable shim & drop glue (5-image vtable parity)
+    # ---- #076 & #081: GameServerData::subscribe_to_room_info_updates::{closure#0} vtable shim & drop glue
     V1 = 0x956120
-    need(
-        L.word(V1) == 0x45EE00 and L.u64(V1 + 8) == 0x18 and L.u64(V1 + 16) == 8
-        and L.word(V1 + 24) == 0x45DF60 and L.word(V1 + 32) == 0x44E8F0,
-        "Linux vtable 0x956120 layout",
-    )
+    GSD = "graphwarrust::graphwar_game_server::GameServerData"
+    SUBC = "subscribe_to_room_info_updates::"
+    FNO = " as core::ops::function::FnOnce<"
+    need(L.word(V1) == 0x45EE00 and L.u64(V1 + 8) == 0x18 and L.u64(V1 + 16) == 8
+         and L.word(V1 + 24) == 0x45DF60 and L.word(V1 + 32) == 0x44E8F0, "Linux vtable 0x956120 layout")
     need({L.ctx.owner(x) for x in L.rip.get(V1, [])} == {0x4500C0} and "src/graphwar_game_server.rs" in L.fn_locs[0x4500C0], "0x956120 owner 0x4500c0")
-    msh = M.find(r"^<<graphwarrust::graphwar_game_server::GameServerData>::subscribe_to_room_info_updates::\{closure#0\} as core::ops::function::FnOnce<\(&graphwarrust::graphwar_event::GraphwarEvent,\)>>::call_once::\{shim:vtable#0\}$")
-    mcl = M.find(r"^<graphwarrust::graphwar_game_server::GameServerData>::subscribe_to_room_info_updates::\{closure#0\}$")
-    mdg = M.find(r"^core::ptr::drop_glue::<<graphwarrust::graphwar_game_server::GameServerData>::subscribe_to_room_info_updates::\{closure#0\}>$")
-    msh_a = M.find(r"GameServerData>::subscribe_to_room_info_updates::\{closure#0\} as core::ops::function::FnOnce.*::call_once::\{shim:vtable#0\}$", "arm64")
-    need(len(msh) == 1 and len(mcl) == 1 and len(mdg) == 1 and len(msh_a) == 1, "mac subscribe closure symbols")
+    msh = M.find(rf"^<<{GSD}>::{SUBC}\{{closure#0\}}{FNO}\(&graphwarrust::graphwar_event::GraphwarEvent,\)>>::call_once::\{{shim:vtable#0\}}$")
+    mcl = M.find(rf"^<{GSD}>::{SUBC}\{{closure#0\}}$")
+    mdg = M.find(rf"^core::ptr::drop_glue::<<{GSD}>::{SUBC}\{{closure#0\}}>$")
+    msh_a = M.find(rf"GameServerData>::{SUBC}\{{closure#0\}}{FNO}.*::call_once::\{{shim:vtable#0\}}$", "arm64")
+    need(len(msh) == len(mcl) == len(mdg) == len(msh_a) == 1, "mac subscribe closure symbols")
     S, C, D = msh[0][0], mcl[0][0], mdg[0][0]
     need(M.vtable_at_shim(S) == (D, 0x18, 8, S, C) and set(M.targets(S)) >= {C, D}, "mac x86_64 vtable 076")
     vt_ma = M.vtable_at_shim(msh_a[0][0], "arm64")
     need(vt_ma is not None and vt_ma[1:4] == (0x18, 8, msh_a[0][0]), "mac arm64 vtable 076")
-    wcl = W.find(r"GameServerData::subscribe_to_room_info_updates::\{\{closure\}\}$")
-    wdg = win_equal(L, 0x45EE00, r"drop_in_place<graphwarrust::graphwar_game_server::GameServerData::subscribe_to_room_info_updates::\{\{closure\}\}>$")
-    need(len(wcl) == 1 and len(wdg) == 1, "win subscribe closure/drop_in_place")
+    wcl = W.find(rf"GameServerData::{SUBC}\{{\{{closure\}}\}}$")
+    wdg = win_equal(L, 0x45EE00, rf"drop_in_place<{GSD}::{SUBC}\{{\{{closure\}}\}}>$")
+    need(len(wcl) == len(wdg) == 1, "win subscribe closure/drop_in_place")
     wvt = W.vtable_for_body(wcl[0][0])
     need(wvt == (wdg[0][0], 0x18, 8, wvt[3], wcl[0][0]) and any("FnOnce::call_once" in n for n in W.names[wvt[3]]), "win vtable 076")
-    acl = A.find(r"^graphwarrust::graphwar_game_server::GameServerData::subscribe_to_room_info_updates::\{\{closure\}\}$")
+    acl = A.find(rf"^{GSD}::{SUBC}\{{\{{closure\}}\}}$")
     need(len(acl) == 1, "android subscribe closure")
     avt_addr, avt = A.vtable_for_body(acl[0][0])
-    need(
-        avt is not None and avt[1:3] == (0x18, 8) and avt[4] == acl[0][0]
-        and any("drop_in_place<graphwarrust::graphwar_game_server::GameServerData::subscribe_to_room_info_updates::{{closure}}>" in s for s in A.by_addr[avt[0]])
-        and any("FnOnce::call_once{{vtable.shim}}" in s for s in A.by_addr[avt[3]]),
-        "android vtable 076",
-    )
+    need(avt is not None and avt[1:3] == (0x18, 8) and avt[4] == acl[0][0]
+         and any(f"drop_in_place<{GSD}::{SUBC}{{{{closure}}}}>" in s for s in A.by_addr[avt[0]])
+         and any("FnOnce::call_once{{vtable.shim}}" in s for s in A.by_addr[avt[3]]), "android vtable 076")
 
     a = 0x45DF60
-    row, r, f = mk(
-        "076", a, "na:other", "vtable-shim",
-        "<<graphwarrust::graphwar_game_server::GameServerData>::subscribe_to_room_info_updates::{closure#0} as core::ops::function::FnOnce<(&graphwarrust::graphwar_event::GraphwarEvent,)>>::call_once::{shim:vtable#0}",
-    )
+    row, r, f = mk("076", a, "na:other", "vtable-shim",
+                   f"<<{GSD}>::{SUBC}{{closure#0}}{FNO}(&graphwarrust::graphwar_event::GraphwarEvent,)>>::call_once::{{shim:vtable#0}}")
     need(L.lines(a) == [
         "push r14", "push rbx", "push rax", "mov rbx, rdi", "call 0x44e8f0", "mov rdi, rbx", "add rsp, 8",
         "pop rbx", "pop r14", "jmp 0x45ee00", "mov r14, rax", "mov rdi, rbx", "call 0x45ee00",
@@ -1020,8 +995,7 @@ def other_rows(L: Linux, rows: dict):
     )
 
     a = 0x45EE00
-    row, r, f = mk("081", a, "na:other", "drop-glue",
-                   "core::ptr::drop_in_place<<graphwarrust::graphwar_game_server::GameServerData>::subscribe_to_room_info_updates::{closure#0}>")
+    row, r, f = mk("081", a, "na:other", "drop-glue", f"core::ptr::drop_in_place<<{GSD}>::{SUBC}{{closure#0}}>")
     P(L, a, [
         "dec qword ptr [rax]", ("lock dec qword ptr [rax]", 2), "call qword ptr [@0x9bab40]",
         "call qword ptr [@0x9bab68]", "jmp qword ptr [@0x9bab60]",
@@ -1031,7 +1005,7 @@ def other_rows(L: Linux, rows: dict):
     P(L, 0x525410, ["pmovmskb ebp, xmm0", "dec qword ptr [rax]", "call qword ptr [@0x9bbbb8]", "mov edx, 0x10", "dec qword ptr [rbx + 8]"])
     P(L, 0x43D1C0, ["lock dec qword ptr [rdi + 8]", "mov esi, 0x18", "mov edx, 8"])
     P(L, 0x43D6B0, ["mov rsi, qword ptr [rbx + 0x18]", "mov rdi, qword ptr [rbx + 0x20]", "lock dec qword ptr [rbx + 8]", "mov esi, 0x60"])
-    need(len(mac_equal(L, a, r"^core::ptr::drop_glue::<<graphwarrust::graphwar_game_server::GameServerData>::subscribe_to_room_info_updates::\{closure#0\}>$")) == 1, "081 mac equal")
+    need(len(mac_equal(L, a, rf"^core::ptr::drop_glue::<<{GSD}>::{SUBC}\{{closure#0\}}>$")) == 1, "081 mac equal")
     row.owner = row.owner + ";vtable 0x956120+0"
     row.detail = (
         "FDE sha256[:16]=%s size=%#x. Drops the 24B 3-capture closure of GameServerData::subscribe_to_room_info_updates: +0 Rc (non-atomic dec -> 0x525410 "
@@ -1085,36 +1059,31 @@ def other_rows(L: Linux, rows: dict):
         % (f[0], f[1], ",".join(hex(x) for x, _ in wf), ",".join(hex(x) for x, _ in mf), ref_summary(r))
     )
 
-    # ---- #118: GraphwarGameStateManager::queue_end_turn_trigger::{closure#0} vtable shim (5-image vtable + LSDA proof)
+    # ---- #118: GraphwarGameStateManager::queue_end_turn_trigger::{closure#0} vtable shim
     V2 = 0x959350
-    need(
-        V2 not in L.rel and L.u64(V2) == 0 and L.u64(V2 + 8) == 0 and L.u64(V2 + 16) == 1
-        and L.word(V2 + 24) == 0x47B190 and L.word(V2 + 32) == 0x4759F0,
-        "Linux vtable 0x959350 layout",
-    )
+    GSM = "graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager"
+    QET = "queue_end_turn_trigger::"
+    need(V2 not in L.rel and L.u64(V2) == 0 and L.u64(V2 + 8) == 0 and L.u64(V2 + 16) == 1
+         and L.word(V2 + 24) == 0x47B190 and L.word(V2 + 32) == 0x4759F0, "Linux vtable 0x959350 layout")
     need(sorted(L.rip.get(V2, [])) == [0x472710, 0x47324C] and {L.ctx.owner(x) for x in L.rip.get(V2, [])} == {0x472470}, "0x959350 lea sites")
     need("src/graphwar_game_state_manager.rs" in L.fn_locs[0x472470], "0x472470 Location")
-    # LSDA proof on 0x472470: 0x472710 has lpad=None (normal install), 0x47324c is inside lpad 0x473249 for cs 0x4726f3..0x4726fd
     cs_472 = L.lsdas.get(0x472470, [])
     need(any(lo <= 0x472710 < hi and lp is None for lo, hi, lp, _ in cs_472), "0x472710 normal-path LSDA check")
-    need(
-        any(lo == 0x4726F3 and hi == 0x4726FD and lp == 0x473249 for lo, hi, lp, _ in cs_472)
-        and 0x47324C in L.reachable(0x472470, [0x473249]) and 0x47324C not in L.reachable(0x472470, [0x472470]),
-        "0x47324c LSDA lpad 0x473249 check",
-    )
-    q_sh = M.find(r"^<<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::queue_end_turn_trigger::\{closure#0\} as core::ops::function::FnOnce<\(&mut graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager,\)>>::call_once::\{shim:vtable#0\}$")
-    q_cl = M.find(r"^<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::queue_end_turn_trigger::\{closure#0\}$")
-    q_sha = M.find(r"GraphwarGameStateManager>::queue_end_turn_trigger::\{closure#0\} as core::ops::function::FnOnce.*::call_once::\{shim:vtable#0\}$", "arm64")
-    need(len(q_sh) == 1 and len(q_cl) == 1 and len(q_sha) == 1, "mac queue_end_turn_trigger symbols")
+    need(any(lo == 0x4726F3 and hi == 0x4726FD and lp == 0x473249 for lo, hi, lp, _ in cs_472)
+         and 0x47324C in L.reachable(0x472470, [0x473249]) and 0x47324C not in L.reachable(0x472470, [0x472470]), "0x47324c LSDA lpad 0x473249 check")
+    q_sh = M.find(rf"^<<{GSM}>::{QET}\{{closure#0\}}{FNO}\(&mut {GSM},\)>>::call_once::\{{shim:vtable#0\}}$")
+    q_cl = M.find(rf"^<{GSM}>::{QET}\{{closure#0\}}$")
+    q_sha = M.find(rf"GraphwarGameStateManager>::{QET}\{{closure#0\}}{FNO}.*::call_once::\{{shim:vtable#0\}}$", "arm64")
+    need(len(q_sh) == len(q_cl) == len(q_sha) == 1, "mac queue_end_turn_trigger symbols")
     qs, qc = q_sh[0][0], q_cl[0][0]
     need(M.vtable_at_shim(qs) == (0, 0, 1, qs, qc) and M.targets(qs) == [qc], "mac x86_64 vtable 118")
     q_vta = M.vtable_at_shim(q_sha[0][0], "arm64")
     need(q_vta is not None and q_vta[:4] == (0, 0, 1, q_sha[0][0]), "mac arm64 vtable 118")
-    wq = W.find(r"queue_end_turn_trigger::\{\{closure\}\}$")
+    wq = W.find(rf"{QET}\{{\{{closure\}}\}}$")
     need(len(wq) == 1, "win queue_end_turn_trigger closure")
     wvt2 = W.vtable_for_body(wq[0][0])
     need(wvt2 == (0, 0, 1, wvt2[3], wq[0][0]) and any("FnOnce::call_once" in n for n in W.names[wvt2[3]]), "win vtable 118")
-    aq = A.find(r"^graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager::queue_end_turn_trigger::\{\{closure\}\}$")
+    aq = A.find(rf"^{GSM}::{QET}\{{\{{closure\}}\}}$")
     need(len(aq) == 1, "android queue_end_turn_trigger closure")
     avt2_addr, avt2 = A.vtable_for_body(aq[0][0])
     need(avt2 is not None and avt2[:3] == (0, 0, 1) and avt2[4] == aq[0][0] and any("FnOnce::call_once{{vtable.shim}}" in s for s in A.by_addr[avt2[3]]), "android vtable 118")
@@ -1122,10 +1091,8 @@ def other_rows(L: Linux, rows: dict):
     ratio_w = difflib.SequenceMatcher(None, _lin_feats(L, 0x4759F0)[0], W.feats(wq[0][0])[0], autojunk=False).ratio()
     need(ratio_m >= 0.95 and ratio_w >= 0.95, "118 body similarity")
     a = 0x47B190
-    row, r, f = mk(
-        "118", a, "na:other", "vtable-shim",
-        "<<graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager>::queue_end_turn_trigger::{closure#0} as core::ops::function::FnOnce<(&mut graphwarrust::graphwar_game_state_manager::GraphwarGameStateManager,)>>::call_once::{shim:vtable#0}",
-    )
+    row, r, f = mk("118", a, "na:other", "vtable-shim",
+                   f"<<{GSM}>::{QET}{{closure#0}}{FNO}(&mut {GSM},)>>::call_once::{{shim:vtable#0}}")
     need(L.lines(a) == ["jmp 0x4759f0"], "118 listing")
     row.owner = "vtable 0x959350+24 (lea sites 0x472710,0x47324c in 0x472470)"
     row.detail = (
@@ -1198,20 +1165,36 @@ def other_rows(L: Linux, rows: dict):
         % (f[0], f[1], len(w129), len(m129), ref_summary(r))
     )
 
-    # ---- #217: Box<dyn Trait>
+    # ---- #217: Box<dyn for<'a> FnMut(&'a str)> (GraphwarButton callback unwind drop)
     a = 0x5010F0
     row, r, f = mk("217", a, "na:other", "drop-glue",
-                   "core::ptr::drop_in_place<alloc::boxed::Box<dyn Trait>> [by-value (data, vtable) fat-ptr; Trait=erased/undetermined across 8 UI/controller callers]")
+                   "core::ptr::drop_in_place<alloc::boxed::Box<dyn for<'a> core::ops::function::FnMut<(&'a str,), Output = ()>>> [by-value (data, vtable) fat-ptr]")
     need(L.lines(a)[:5] == ["push r15", "push r14", "push rbx", "mov r14, rsi", "mov rbx, rdi"], "217 prologue")
     P(L, a, ["mov rax, qword ptr [rsi]", "call rax", "mov rsi, qword ptr [r14 + 8]", "mov rdx, qword ptr [r14 + 0x10]", "jmp qword ptr [@0x9ba5a0]"])
+    # Prove 21/21 call sites across all 8 callers are unwind drops of GraphwarButton::subscribers ([btn+0x38])
+    need(set(r["owners"]) <= set(L.refs(0x4098F0)["owners"]) and len(r["calls"]) == 21 and not r["slots"], "217 GraphwarButton::bind_mut callers")
+    need(L.rel.get(0x9BA7F0) == 0x460C20 and L.rel.get(0x9BA7E8) == 0x8CA920, "217 grow_one/MutGuard::drop slots")
+    need(any("0x498240" in i.op_str for i in L.ins(0x4098F0)), "0x4098f0 bind_mut_failed")
+    b498 = b"".join(L.ctx.read(i.address + i.size + i.operands[1].mem.disp, 48)
+                    for i in L.ins(0x498240) if i.mnemonic == "lea" and "[rip" in i.op_str)
+    need(b"graphwarrust::graphwar_button::GraphwarButton" in b498 and b"bind_mut() failed" in b498, "0x498240 GraphwarButton")
+    vts217 = []
+    for site in r["calls"]:
+        own = L.ctx.owner(site)
+        ins = L.ins(own)
+        k = next(j for j, i in enumerate(ins) if i.address == site)
+        vt = next((j.address + j.size + j.operands[1].mem.disp for j in reversed(ins[max(0, k - 6):k])
+                   if j.mnemonic == "lea" and j.op_str.startswith("rsi, [rip")), None)
+        need(vt is not None and L.u64(vt + 16) in (1, 8) and L.ctx.fde_extent(L.word(vt + 24)) is not None
+             and L.ctx.fde_extent(L.word(vt + 32)) is not None and verify_217_vtable_push(L, own, vt), "217 vtable %#x" % site)
+        vts217.append(vt)
     wb = win_equal(L, a, r"drop_in_place<alloc::boxed::Box<dyn ")
-    need(len(wb) >= 10, "217 windows Box<dyn> witnesses")
+    need(len(wb) >= 10 and len(vts217) == 21, "217 witnesses")
     row.detail = (
-        "FDE sha256[:16]=%s size=%#x. Generic trait-object Box<dyn _> fat-pointer destructor (rdi=data, rsi=vtable): calls vtable[0](data) if non-null, "
-        "then if size=vtable[1]!=0 tail-jumps dealloc(data, size, align=vtable[2]) (plus unwind pad freeing data before _Unwind_Resume). Bytecode is "
-        "completely trait-erased and ICF-shared across 21 call sites in 8 controller/UI functions (RootNode::ready 0x3a2e10, LobbyControl::new 0x3ef990, "
-        "FunctionButtonManager::new 0x3f0270, SetupControl 0x4c4c20/0x4cf670, ReplayScreenControl 0x4c6f40, PlayerScreenControl 0x4f57d0, LanVBox 0x4f90b0); "
-        "%d same-rustc Windows drop_in_place<Box<dyn ..>> symbols share identical constants. %s."
+        "FDE sha256[:16]=%s size=%#x. Trait-object fat-ptr destructor (rdi=data, rsi=vtable): calls vtable[0](data), deallocs (size=[vt+8], align=[vt+16]). "
+        "Unique trait proven across closed 21-site/8-caller set (0 indirect refs): all 8 callers bind Gd<GraphwarButton> via 0x4098f0 (0x498240 carries "
+        "'graphwarrust::graphwar_button::GraphwarButton' + 'bind_mut() failed'), and 21/21 unwind vtables have verified normal push sites into "
+        "GraphwarButton::subscribers ([btn+0x38]: grow GOT 0x9ba7f0->0x460c20, len@[btn+0x48], MutGuard drop GOT 0x9ba7e8->0x8ca920); %d Windows Box<dyn ..> matches. %s."
         % (f[0], f[1], len(wb), ref_summary(r))
     )
 
@@ -1244,7 +1227,11 @@ def other_rows(L: Linux, rows: dict):
     ]
     # Programmatic checks on the Weak claims
     need(L.refs(0x522070)["owners"] == [0x3DC7F0] and "src/graphwar_play_screen_control.rs" in L.fn_locs[0x3DC7F0], "234 caller chain")
-    need(len(L.refs(0x522890)["owners"]) == 6, "233 6-manager Rc::new_cyclic_in")
+    need({f: next(iter(L.fn_locs[f])) for f in L.refs(0x522890)["owners"]} == {
+        0x454F30: "src/graphwar_rank_manager.rs", 0x455410: "src/graphwar_player_manager.rs",
+        0x455760: "src/graphwar_soldier_manager.rs", 0x465910: "src/graphwar_target_manager.rs",
+        0x478490: "src/graphwar_entity_effect_manager.rs", 0x47A720: "src/graphwar_computer_player_manager.rs",
+    }, "233 6-manager Rc::new_cyclic_in Locations")
     need([n for n, v in MODULES.items() if L.u64(v + 8) == 72] == ["GraphwarLocalPlayerManager"], "235 unique 72B manager")
     need([n for n, v in MODULES.items() if L.u64(v + 8) == 128] == ["GraphwarColorManager"], "245 unique 128B manager")
     for vt, sh in ((0x962BA8, 0x5203B0), (0x962BD0, 0x520420), (0x962BF8, 0x520020)):
@@ -1252,6 +1239,8 @@ def other_rows(L: Linux, rows: dict):
     need("src/graphwar_color_manager.rs" in L.fn_locs[0x465620], "245 ColorManager::new Location")
     for fn in (0x3C1FC0, 0x463790, 0x4F57D0, 0x3D10E0):
         need(bool(L.fn_locs[fn]), "244 caller %#x Location" % fn)
+    need(L.refs(0x3D2990)["owners"] == [0x5186A0, 0x520090] and L.word(0x9626C8 + 24) == 0x520090
+         and {L.ctx.owner(x) for x in L.rip.get(0x9626C8, [])} == {0x5186C0}, "244 ModeManager 0x3d2990 chain")
 
     for idx, a, size, cls, sub, byref, sym, proof in weak_specs:
         row, r, f = mk(idx, a, cls, sub, sym)
@@ -1284,16 +1273,13 @@ def build(L: Linux):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--write", action="store_true", help="regenerate re/fixtures/audit194_g4_dropmutex.tsv")
-    ap.add_argument("--check", action="store_true", help="verify all binary assertions and compare the TSV")
-    ap.add_argument("--dump", action="store_true", help="print TSV to stdout")
+    ap.add_argument("--write", action="store_true")
+    ap.add_argument("--check", action="store_true")
+    ap.add_argument("--dump", action="store_true")
     args = ap.parse_args()
-
-    L = Linux()
-    rows = build(L)
+    rows = build(Linux())
     ordered = [rows[k] for k in sorted(rows)]
     text = HEADER + "\n" + "\n".join(r.tsv() for r in ordered) + "\n"
-
     if args.dump:
         sys.stdout.write(text)
     if FAILS:
@@ -1303,20 +1289,13 @@ def main():
     if args.write:
         TSV.write_text(text, encoding="utf-8")
     if args.check:
-        if not TSV.exists():
-            print("FAIL: missing %s" % TSV, file=sys.stderr)
-            return 1
-        cur = TSV.read_text(encoding="utf-8")
-        if cur != text:
-            print("FAIL: %s differs from regenerated output (run --write)" % TSV, file=sys.stderr)
+        if not TSV.exists() or TSV.read_text(encoding="utf-8") != text:
+            print("FAIL: %s missing or differs from regenerated output (run --write)" % TSV, file=sys.stderr)
             return 1
         by_cls = collections.Counter((r.cls, r.sub) for r in ordered)
         res = sum(1 for r in ordered if r.verdict == "resolved")
-        unr = sum(1 for r in ordered if r.verdict != "resolved")
-        print(
-            "OK: audit194_g4_dropmutex verified %d rows (resolved=%d, unresolved=%d): %s"
-            % (len(ordered), res, unr, ", ".join("%s/%s=%d" % (c, s, n) for (c, s), n in sorted(by_cls.items())))
-        )
+        print("OK: audit194_g4_dropmutex verified %d rows (resolved=%d, unresolved=%d): %s" % (
+            len(ordered), res, len(ordered) - res, ", ".join("%s/%s=%d" % (c, s, n) for (c, s), n in sorted(by_cls.items()))))
     return 0
 
 

@@ -13,10 +13,12 @@ with zero reliance on historical `re/fixtures/triage_248_audit.tsv`:
      mid-instruction byte offset (`enc_va < addr < enc_va + enc_size`, 16/17) or
      an unbroken fallthrough instruction (`#134 0x47cc03: jo 0x47cc19` directly
      consuming `0x47cc00: neg rax` flags).
-  4. Scans ALL `.rela.dyn`/`.rela.plt` entries and ALL executable sections for
-     direct branches/calls, RIP-relative references, and immediate operands
-     targeting any of the 17 addresses (asserting 0 external refs for all 17),
-     with a positive-control self-check on GOT slot `0x9bac98 -> 0x3c2530`.
+  4. Scans ALL `.rela.dyn`/`.rela.plt` entries, ALL executable sections (Capstone
+     disassembly PLUS raw-byte `rel8`/`rel32`/`jcc32` scan), and ALL ELF sections
+     for 8-byte little-endian pointers targeting any of the 17 addresses, and
+     verifies zero non-GOT indirect jumps inside all 12 parent FDEs (asserting 0
+     external refs for all 17, with positive-control self-checks on GOT slot
+     `0x9bac98 -> 0x3c2530` and direct call `0x4eb9d0`).
   5. Independently verifies each of the 12 parent FDEs via `.data.rel.ro` vtables,
      GOT slots, dealloc sizes, element strides, and direct call sites.
 
@@ -398,6 +400,44 @@ def scan_binary_refs(
         raise RuntimeError(
             f"Positive control failed: 0 .text RIP refs to {POSITIVE_CONTROL_SLOT:#x}"
         )
+
+    # Raw-byte scan across all executable sections (independent of Capstone alignment)
+    # covering rel8/rel32/jcc32/RIP-lea, plus 8-byte pointer scan across the whole ELF.
+    raw_targets = set(target_set) | {0x4EB9D0, 0x9585F8}
+    raw_hits: dict[int, list[tuple[int, str]]] = {t: [] for t in raw_targets}
+    lo, hi = min(raw_targets), max(raw_targets)
+    for sec in elf.exec_sections():
+        buf = elf.data[sec["offset"] : sec["offset"] + sec["size"]]
+        base = sec["addr"]
+        n = len(buf)
+        for off in range(n):
+            b = buf[off]
+            if (0x70 <= b <= 0x7F or b == 0xEB) and off + 2 <= n:
+                dst = base + off + 2 + struct.unpack_from("<b", buf, off + 1)[0]
+                if lo <= dst <= hi and dst in raw_hits:
+                    raw_hits[dst].append((base + off, "raw-rel8"))
+            elif b in (0xE8, 0xE9) and off + 5 <= n:
+                dst = base + off + 5 + struct.unpack_from("<i", buf, off + 1)[0]
+                if lo <= dst <= hi and dst in raw_hits:
+                    raw_hits[dst].append((base + off, "raw-rel32"))
+            elif b == 0x0F and off + 6 <= n and 0x80 <= buf[off + 1] <= 0x8F:
+                dst = base + off + 6 + struct.unpack_from("<i", buf, off + 2)[0]
+                if lo <= dst <= hi and dst in raw_hits:
+                    raw_hits[dst].append((base + off, "raw-jcc32"))
+            elif b == 0x8D and off + 6 <= n and (buf[off + 1] & 0xC7) == 0x05:
+                dst = base + off + 6 + struct.unpack_from("<i", buf, off + 2)[0]
+                if lo <= dst <= hi and dst in raw_hits:
+                    raw_hits[dst].append((base + off, "raw-rip-lea"))
+    if not raw_hits[0x4EB9D0] or not raw_hits[0x9585F8]:
+        raise RuntimeError("Positive control failed: raw-byte scanner missed 0x4eb9d0 or 0x9585f8")
+    for t in target_set:
+        if raw_hits[t]:
+            raise RuntimeError(f"Raw-byte executable ref to {t:#x}: {raw_hits[t][:4]}")
+        packed = struct.pack("<Q", t)
+        pos = elf.data.find(packed)
+        if pos != -1:
+            raise RuntimeError(f"Raw 8-byte pointer match to {t:#x} at file off {pos:#x}")
+
     return rel_by_addend, branch_hits, rip_hits, imm_hits
 
 
@@ -547,6 +587,14 @@ def analyze_all(so_path: str) -> list[dict[str, str]]:
                     if fs <= dst < fe:
                         succs[ins.address].append((dst, "jmp"))
                         preds[dst].append((ins.address, "jmp"))
+                else:
+                    # Only allow RIP-relative GOT tail-jumps (e.g. __rust_dealloc), never register/table jumps.
+                    op0 = ins.operands[0] if ins.operands else None
+                    assert (
+                        op0 is not None
+                        and op0.type == X86_OP_MEM
+                        and op0.mem.base == X86_REG_RIP
+                    ), f"Unexpected indirect jmp in parent FDE {fs:#x} at {ins.address:#x}: {ins.op_str}"
             elif mn.startswith("j"):
                 dst = ins.operands[0].imm
                 if fs <= dst < fe:
@@ -660,9 +708,9 @@ def analyze_all(so_path: str) -> list[dict[str, str]]:
         concrete_symbol = f"mid-FDE({fs:#x}..{fe:#x}, {parent_name}, {cfg_role})"
         owner_or_caller = f"{fs:#x}..{fe:#x} via {via}"
         evidence_detail = (
-            f"split={split_kind}; FDE={fs:#x}..{fe:#x}(+{addr - fs:#x},linear={len(insns)} insns,0 gaps); "
+            f"split={split_kind}; FDE={fs:#x}..{fe:#x}(+{addr - fs:#x},linear={len(insns)} insns,0 gaps,0 indirect-jmp); "
             f"enc={enc.address:#x}+{off_in_insn}({enc.bytes.hex()}:{enc_desc}); "
-            f"{lpad_summary}; ext_refs=0(rel=0,br=0,rip=0,imm=0;ctrl 0x9bac98={len(rip_hits[POSITIVE_CONTROL_SLOT])} refs); "
+            f"{lpad_summary}; ext_refs=0(rel=0,br=0,rip=0,imm=0,raw=0,ptr8=0;ctrl 0x9bac98={len(rip_hits[POSITIVE_CONTROL_SLOT])} refs); "
             f"{pinfo['proof']}"
         )
 

@@ -150,7 +150,7 @@ VERIFIED_HELPER_LABELS = {
     0x47d9f0: "drop_in_place<GraphwarFunctionEvolutionator>",
     0x484d40: "<RawTable<(u32, BotData)> as Drop>::drop",
     0x5091f0: "drop_in_place<Result<GraphwarEvent, serde_json::Error>>",
-    0x509760: "drop_in_place<Result<EventInfo, serde_json::Error>>",
+    0x509760: "<alloc::collections::vec_deque::VecDeque<GraphwarEvent>>::push_back",
     0x50be00: "<VecDeque<GraphwarEvent> as Drop>::drop",
     0x520620: "drop_in_place<RefCell<GraphwarEventQueue>>",
     0x5215a0: "drop_in_place<GraphwarGameClient>",
@@ -221,11 +221,12 @@ SPECS = [
     dict(idx="237", addr=0x5215a0, kind="tw", claim=dg(CLIENT), sym=dip(CLIENT),
          fam=[dg(opt(CLIENT))], niche="plain_rc0", must_call=[0x5248a0, 0x484a80, 0x525410, 0x521820]),
     dict(idx="238", addr=0x521700, kind="tw", claim=dg(SERVER), sym=dip(SERVER),
-         fam=[dg(opt(SERVER))], must_call=[0x520500, 0x402820, 0x403550, 0x43d6b0, 0x43d1c0, 0x403bc0]),
+         fam=[dg(opt(SERVER))], niche="server_plain",
+         must_call=[0x520500, 0x402820, 0x403550, 0x43d6b0, 0x43d1c0, 0x403bc0]),
     dict(idx="239", addr=0x521820, kind="tw", claim=dg(EHANDLER), sym=dip(EHANDLER),
          fam=[], must_call=[0x5248a0, 0x484a80, 0x485990]),
     dict(idx="240", addr=0x521930, kind="tw", claim=dg(REPLAY), sym=dip(REPLAY),
-         fam=[dg(opt(REPLAY))], stride=0x50, elem_drop=0x3c9950),
+         fam=[dg(opt(REPLAY))], niche="replay_plain", stride=0x50, elem_drop=0x3c9950),
     dict(idx="241", addr=0x521b50, kind="tw", claim=dg(LAN), sym=dip(LAN),
          fam=[dg(opt(LAN))], niche="lan_plain"),
     dict(idx="242", addr=0x521ca0, kind="tw", claim=dg(f"alloc::vec::Vec<{EINFO}>"),
@@ -391,7 +392,9 @@ class Windows:
     def __init__(self, path):
         import win_names
         pe = win_names.PE(str(path))
+        self.pe = pe
         sec = pe.sec(".text")
+        self.tsec = sec
         items = [
             (sec["vaddr"] + off, name.split(".llvm.")[0])
             for name, off, idx, *_ in pe.symbols()
@@ -408,6 +411,10 @@ class Windows:
             clean = re.sub(r"::h[0-9a-f]{16}$", "", d)
             self.byname[squash(clean)].add(rva)
             self.byrva[rva].add(clean)
+
+    def read_rva(self, rva, n):
+        off = self.tsec["rawptr"] + (rva - self.tsec["vaddr"])
+        return self.pe.data[off:off + n]
 
 
 class Mac:
@@ -454,12 +461,13 @@ class Linux:
         self.tbase = text["addr"]
         self.text = self.ctx.elf.data[text["offset"]:text["offset"] + text["size"]]
         self.names = {}
-        for line in open(TRIAGE, encoding="utf-8"):
-            if line.startswith("#") or line.startswith("addr\t"):
-                continue
-            f = line.rstrip("\n").split("\t")
-            if f[1] and not (len(f) > 8 and f[8].startswith("L6-audit194-")):
-                self.names[int(f[0], 16)] = f[1]
+        with open(TRIAGE, encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("#") or line.startswith("addr\t"):
+                    continue
+                f = line.rstrip("\n").split("\t")
+                if f[1] and not (len(f) > 8 and f[8].startswith("L6-audit194-")):
+                    self.names[int(f[0], 16)] = f[1]
         self._callers = None
         self._jcc = None
         ctrl_refs = self.rip_mem_refs({0x9bac98}).get(0x9bac98, [])
@@ -640,6 +648,33 @@ class Audit:
             == {"nop": 50, "s8": 14, "s8+s32": 2, "o8": 1, "s8+o32": 1, "s0": 1},
             "reference GraphwarEvent 69-entry jump table mismatch",
         )
+        self._verify_helper_labels_and_index()
+
+    def _verify_helper_labels_and_index(self):
+        """Cross-check VERIFIED_HELPER_LABELS and raw-byte callers against Capstone ctx.index()."""
+        # Verify 0x509760 is <VecDeque<GraphwarEvent>>::push_back (NOT drop_in_place<Result<EventInfo, Error>>).
+        c509760 = self.lin.code(0x509760)
+        ins_s = "\n".join(f"{i.mnemonic} {i.op_str}" for i in XMD.disasm(c509760, 0x509760))
+        need("rax + rax*8" in ins_s and set(self.lin.all_callees(0x509760)) >= {0x5097f0, 0x5093f0},
+             "0x509760 must be VecDeque<GraphwarEvent>::push_back (stride 72, grow 0x5097f0, unwind drop 0x5093f0)")
+        need("VecDeque<GraphwarEvent>>::push_back" in VERIFIED_HELPER_LABELS[0x509760],
+             "VERIFIED_HELPER_LABELS[0x509760] mislabeled")
+        # Cross-validate direct callers against Capstone ctx.index() across all 28 rows:
+        # direct calls + tail jmps (stored in imms by ctx.index) must match raw scan 1-for-1,
+        # and every tail jmp must decode as `jmp addr` with 0 direct RIP refs.
+        direct, rips, imms = self.lin.ctx.index()
+        for s in SPECS:
+            a = s["addr"]
+            got = sorted(x for sites in self.lin.owners(a).values() for x in sites)
+            idx_calls = sorted(x for x in direct.get(a, ()) if self.lin.ctx.owner(x) != a)
+            idx_jmps = sorted(x for x in imms.get(a, ()) if self.lin.ctx.owner(x) != a)
+            for j in idx_jmps:
+                ins = next(XMD.disasm(self.lin.ctx.read(j, 8), j))
+                need(ins.mnemonic == "jmp" and ins.op_str == f"{a:#x}",
+                     f"{a:#x} unexpected imm ref at {j:#x}: {ins.mnemonic} {ins.op_str}")
+            need(got == sorted(set(idx_calls) | set(idx_jmps)),
+                 f"{a:#x} raw callers {got} != Capstone index {sorted(set(idx_calls) | set(idx_jmps))}")
+            need(not rips.get(a), f"{a:#x} unexpected direct RIP ref")
 
     def _decode_event_jt(self, fn, jt_va):
         e = self.lin.ctx.fde_extent(fn)
@@ -772,6 +807,13 @@ class Audit:
         elif niche == "lan_plain":
             need("[rdi + 0xb8]" in ins_l[1].op_str,
                  f"{a:#x} plain GraphwarLanBroadcasterV6 must close fd [rdi+0xb8] at entry")
+        elif niche == "server_plain":
+            need(ins_l[1].mnemonic == "add" and ins_l[1].op_str == "rdi, 0x58"
+                 and ins_l[2].mnemonic == "call" and ins_l[2].op_str == "0x520500",
+                 f"{a:#x} plain GraphwarGameServer must directly drop JoinHandle at [rdi+0x58] via 0x520500")
+        elif niche == "replay_plain":
+            need(ins_l[1].op_str.endswith("[rdi + 0x18]") and ins_l[2].op_str.endswith("[rdi + 0x20]"),
+                 f"{a:#x} plain GraphwarReplayPlayer must load buffer fields [rdi+0x18]/[rdi+0x20] without Option niche")
 
     def base(self, s):
         a = s["addr"]
@@ -857,6 +899,53 @@ class Audit:
         )
         return dict(sym=s["sym"], owner=self.owners_text(own), detail=det)
 
+    def verify_backend_option_chain(self, lo, mo, mseq, lseq):
+        """Cross-platform proof of the 4-slot GraphwarBackend Option drop sequence:
+        Linux 0x3b7dd0 ([0x3b76c0(disc=4), 0x3b7550, 0x3b7920(disc=2), 0x3b7ac0]) ==
+        macOS x86_64 0x117a00 == macOS arm64 0x15bc88 == Windows 0x1da1a0 ([0x1d9a70(disc=4), 0x1d9900, 0x1d9cd0(disc=2), 0x1d9e30])."""
+        # 1. Linux 0x3b7dd0 exact 4+4 normal+unwind call sequence AND sibling discriminants:
+        #    0x3b76c0 Option<GameServer> (disc 4) & 0x3b7920 Option<ReplayPlayer> (disc 2)
+        lseq_calls = [t for _, t in lin_callees(self.lin.code(lo), lo) if t in set(lseq)]
+        need(lseq_calls == lseq + lseq, f"Linux {lo:#x} Option drop sequence mismatch: {[hex(x) for x in lseq_calls]}")
+        s_srv = [f"{i.mnemonic} {i.op_str}" for i in XMD.disasm(self.lin.code(lseq[0]), lseq[0])][:6]
+        s_rep = [f"{i.mnemonic} {i.op_str}" for i in XMD.disasm(self.lin.code(lseq[2]), lseq[2])][:10]
+        need("cmp dword ptr [rdi], 4" in s_srv, f"{lseq[0]:#x} Option<GraphwarGameServer> missing disc=4 check")
+        need("cmp dword ptr [rdi], 2" in s_rep, f"{lseq[2]:#x} Option<GraphwarReplayPlayer> missing disc=2 check")
+        # 2. macOS x86_64 0x117a00 named call sequence
+        need(0x117a00 in self.mac.m.names[mo], f"macOS x86_64 {mo} missing 0x117a00")
+        names = [n for t in self.mac.callees(0x117a00) for n in self.mac.addr2names.get(t, [])]
+        idx = [names.index(n) for n in mseq]
+        need(idx == sorted(idx), "macOS x86_64 0x117a00 Option field drop order mismatch")
+        # 3. macOS arm64 0x15bc88 unwind call sequence
+        need(0x15bc88 in self.mac.arm.names[mo], f"macOS arm64 {mo} missing 0x15bc88")
+        arm_inv = {}
+        for nm, addrs in self.mac.arm.names.items():
+            for aa in addrs:
+                arm_inv.setdefault(aa, []).append(nm)
+        arm_seq = []
+        for ins in AMD.disasm(self.mac.arm.span(0x15bc88), 0x15bc88):
+            if ins.mnemonic in ("bl", "b") and ins.op_str.startswith("#0x"):
+                t = int(ins.op_str[1:], 16)
+                for nm in arm_inv.get(t, ()):
+                    if nm in mseq:
+                        arm_seq.append(nm)
+        need(arm_seq[-4:] == mseq, f"macOS arm64 0x15bc88 unwind drop order mismatch: {arm_seq}")
+        # 4. Windows 0x1da1a0 call sequence + Option<GameServer> 0x1d9a70 (disc 4) & Option<ReplayPlayer> 0x1d9cd0 (disc 2)
+        w_rvas = [next(iter(self.win.byname[squash(android_name(n))])) for n in mseq]
+        need(w_rvas == [0x1d9a70, 0x1d9900, 0x1d9cd0, 0x1d9e30], f"Windows Option drop RVAs mismatch: {w_rvas}")
+        w_srv = [f"{i.mnemonic} {i.op_str}" for i in XMD.disasm(self.win.read_rva(0x1d9a70, 0x20), 0x1d9a70)][:6]
+        w_rep = [f"{i.mnemonic} {i.op_str}" for i in XMD.disasm(self.win.read_rva(0x1d9cd0, 0x30), 0x1d9cd0)][:10]
+        need("cmp dword ptr [rcx], 4" in w_srv, "Windows 0x1d9a70 Option<GameServer> missing disc=4")
+        need("cmp dword ptr [rcx], 2" in w_rep, "Windows 0x1d9cd0 Option<ReplayPlayer> missing disc=2")
+        w_be = next(iter(self.win.byname[squash(android_name(mo))]))
+        need(w_be == 0x1da1a0, f"Windows GraphwarBackend drop RVA {w_be:#x} != 0x1da1a0")
+        w_calls = [
+            int(i.op_str, 16)
+            for i in XMD.disasm(self.win.read_rva(w_be, 0x450), w_be)
+            if i.mnemonic == "call" and i.op_str.startswith("0x") and int(i.op_str, 16) in w_rvas
+        ]
+        need(w_calls[:4] == w_rvas and w_calls[4:8] == w_rvas, f"Windows 0x1da1a0 Option drop order mismatch: {w_calls}")
+
     def row_sq(self, s):
         a = s["addr"]
         e, own, slots = self.base(s)
@@ -864,26 +953,24 @@ class Audit:
         lo, mo, pos, mseq, lseq = s["sq"]
         ratio, called = self.owner_pair(lo, mo, s["claim"])
         need(called, f"mac owner {mo} does not call {s['claim']}")
-        names = []
-        for x in sorted(self.mac.m.names[mo]):
-            names = [n for t in self.mac.callees(x) for n in self.mac.addr2names.get(t, [])]
-        idx = [names.index(n) for n in mseq]
-        need(idx == sorted(idx), "mac backend Option field drop order mismatch")
+        self.verify_backend_option_chain(lo, mo, mseq, lseq)
         lcalls = [t for _, t in lin_callees(self.lin.code(lo), lo)]
         lidx = [lcalls.index(t) for t in lseq]
         need(lidx == sorted(lidx) and lseq[pos] == a and mseq[pos] == s["claim"], "linux backend drop order mismatch")
         L, ranked = self.twin(a)
         fam = [s["claim"]] + s["fam"]
         rc = [x for x in ranked if x[1] == s["claim"]][0]
-        need(ranked[0][1] in fam and rc[0] >= 0.44, f"{a:#x} family twin mismatch")
+        need(ranked[0][1] in fam and rc[0] >= 0.85, f"{a:#x} family twin mismatch (r={rc[0]:.3f})")
         and_n = len(self.andr.byname[squash(s["sym"])])
         win_n = len(self.win.byname[squash(s["sym"])])
         need(and_n == 1 and win_n == 1, f"{a:#x} missing unique Android/Windows Option drop symbol")
         det = (
             f"Linux FDE {e[0]:#x}..{e[1]:#x} called twice (normal + unwind) from {lo:#x} "
-            f"`drop_in_place<RcInner<RefCell<GraphwarBackend>>>` (macOS twin `{mo}` ratio {ratio:.3f}), "
-            f"slot {pos + 1}/4 in ordered Option field-drop sequence {','.join(hex(x) for x in lseq)}; "
-            f"Option None-niche prologue verified (`{s['niche']}`); Android .symtab=1, Windows COFF=1"
+            f"`drop_in_place<RcInner<RefCell<GraphwarBackend>>>` (macOS x86_64 0x117a00 ratio {ratio:.3f}, "
+            f"macOS arm64 0x15bc88, Windows RVA 0x1da1a0), slot {pos + 1}/4 in verified Option field-drop sequence "
+            f"{','.join(hex(x) for x in lseq)} (0x3b76c0/Win 0x1d9a70 disc=4 GameServer; 0x3b7920/Win 0x1d9cd0 "
+            f"disc=2 ReplayPlayer); twin ratio {rc[0]:.3f}; Option None-niche prologue verified (`{s['niche']}`); "
+            f"Android .symtab=1, Windows COFF=1"
         )
         return dict(sym=s["sym"], owner=self.owners_text(own), detail=det)
 
