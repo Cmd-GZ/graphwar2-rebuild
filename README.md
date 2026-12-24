@@ -59,3 +59,12 @@ All reverse-engineering evidence, address mappings, machine-code oracles, and ga
 - Reverse-engineering overview & verification commands: [`re/README.md`](re/README.md)
 - Technical documentation index: [`re/docs/INDEX.md`](re/docs/INDEX.md)
 - Gameplay mechanism & strategy guide manual: [`re/docs/guide/README.md`](re/docs/guide/README.md)
+
+---
+
+## Notice & Licensing
+
+- **Unofficial Research Project**: This is an independent, non-commercial reverse-engineering project created to study game mechanics and document accurate gameplay behavior. It is not affiliated with, endorsed by, or sponsored by the creator of Graphwar II.
+- **Rights & Assets**: *Graphwar II*, its name, artwork, fonts, audio, and original game assets belong to their respective owner(s). Please support the developer by purchasing the official game.
+- **License (`UNLICENSED`)**: No open-source, commercial, or redistribution license is granted for this repository.
+- **Takedown / Contact**: If you are the copyright holder and have concerns about any material in this repository, please contact the repository maintainer and it will be addressed promptly.
