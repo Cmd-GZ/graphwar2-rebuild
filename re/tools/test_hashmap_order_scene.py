@@ -1,21 +1,35 @@
-"""Offline sensitivity and negative-control tests for hashmap_order_scene.py (no Godot startup)."""
+"""Offline sensitivity, D1/D2/D3 hardening, and negative-control tests for hashmap_order_scene.py."""
 from __future__ import annotations
 
 import copy
 import json
+from pathlib import Path
+import tempfile
 import unittest
 
 from hashmap_order_scene import (
     LEDGER,
     ORIG_FN_NAMES,
+    ORIG_FORCE_UPDATE_CB_FN,
+    ORIG_RESUB_FN,
     ORIG_SO,
     OUT,
+    ScenarioSpec,
     annotate_and_verify,
+    assert_executed_matches_requested,
+    atomic_write_truth,
     canonical_reb,
     canonical_reb_release,
     compare_main_ledger,
     compare_thread_ledgers,
     extract_orig_k0_sites,
+    load_truth_file,
+    main as scene_main,
+    resolve_selected_scenarios,
+    scenarios_list,
+    strip_validated_regex_triples,
+    validate_cli_modes,
+    verify_against_truth,
 )
 
 
@@ -28,10 +42,12 @@ def orig_ev(
     ev: str | None = None,
     resub: bool = False,
     phase: str = "m1",
+    polling_rx: bool = False,
 ) -> dict:
     return dict(
-        ordinal=ordinal, delta=delta, seq=ordinal, phase=phase, site=site,
-        label=label, ev=ev, ctor=None, resub=resub, release=False, site_rank=0,
+        ordinal=ordinal, delta=delta, seq=ordinal, role="main", phase=phase, site=site,
+        label=label, ev=ev, ctor=None, resub=resub, polling_rx=polling_rx,
+        release=False, site_rank=0,
     )
 
 
@@ -43,10 +59,59 @@ def reb_ev(
     ctor: str | None = None,
     resub: bool = False,
     phase: str = "m1",
+    polling_rx: bool = False,
 ) -> dict:
     return dict(
-        ordinal=ordinal, delta=1, seq=ordinal, phase=phase, site="0x1000",
-        label=label, ev=ev, ctor=ctor, resub=resub, release=False, site_rank=0,
+        ordinal=ordinal, delta=1, seq=ordinal, role="main", phase=phase, site="0x1000",
+        label=label, ev=ev, ctor=ctor, resub=resub, polling_rx=polling_rx,
+        release=False, site_rank=0,
+    )
+
+
+def orig_rx_triple(start_ord: int, *, phase: str, polling_rx: bool) -> list[dict]:
+    return [
+        orig_ev(start_ord, "0x783dc6", "fn_0x783d10", phase=phase, polling_rx=polling_rx),
+        orig_ev(start_ord + 1, "0x778605", "fn_0x7785b0", phase=phase, polling_rx=polling_rx),
+        orig_ev(start_ord + 2, "0x778605", "fn_0x7785b0", phase=phase, polling_rx=polling_rx),
+    ]
+
+
+def reb_rx_triple(start_ord: int, *, phase: str, polling_rx: bool) -> list[dict]:
+    return [
+        reb_ev(
+            start_ord,
+            "HashMap<Arc<str>, regex_automata::util::primitives::SmallIndex> @ GroupInfoInner",
+            phase=phase, polling_rx=polling_rx,
+        ),
+        reb_ev(
+            start_ord + 1,
+            "HashMap<regex_automata::util::determinize::state::State, ...> @ regex_automata::hybrid",
+            phase=phase, polling_rx=polling_rx,
+        ),
+        reb_ev(
+            start_ord + 2,
+            "HashMap<regex_automata::util::determinize::state::State, ...> @ regex_automata::hybrid",
+            phase=phase, polling_rx=polling_rx,
+        ),
+    ]
+
+
+def sample_truth_row(name: str, *, polling: bool = False) -> dict:
+    return dict(
+        scenario=name,
+        servers={"server#1": {"count": 137, "sha": "ad0d81f83fcffbf7"}},
+        searches={},
+        main_orig_biz=402,
+        main_reb_biz=402,
+        main_non_regex_biz=321,
+        main_orig_regex_triples=27,
+        main_reb_regex_triples=27,
+        polling_regex_allowed=polling,
+        gdext_orig=32,
+        gdext_reb=27,
+        dev_diag_count=0,
+        resub_perm_blocks=1,
+        main_diffs=0,
     )
 
 
@@ -148,7 +213,6 @@ class HashMapOrderTests(unittest.TestCase):
         self.assertEqual(diffs[0]["reb"], "ShotCalculator::seen")
 
     def test_multi_map_field_order_swaps_detected(self):
-        # BanList: HashSet<IpAddr> (banned) before HashMap<u32, IpAddr> (by_connection).
         oe_ban = [orig_ev(0, "0x4503aa", "game_server_thread", delta=2)]
         re_ban_ok = [
             reb_ev(0, "HashSet<net::ip_addr::IpAddr> @ <GraphwarBanList>::new"),
@@ -157,7 +221,6 @@ class HashMapOrderTests(unittest.TestCase):
         self.assertEqual(compare_thread_ledgers(oe_ban, re_ban_ok)["diffs"], [])
         self.assertEqual(len(compare_thread_ledgers(oe_ban, [re_ban_ok[1], re_ban_ok[0]])["diffs"]), 2)
 
-        # ServerConnHandler: connections before last_received.
         oe_conn = [orig_ev(0, "0x522a3a", "Rc::new_cyclic(GraphwarServerConnectionHandler)", delta=2)]
         re_conn_ok = [
             reb_ev(0, "HashMap<u32, ConnectionInfo<TcpStream>> @ <GraphwarServerConnectionHandler>::new"),
@@ -166,7 +229,6 @@ class HashMapOrderTests(unittest.TestCase):
         self.assertEqual(compare_thread_ledgers(oe_conn, re_conn_ok)["diffs"], [])
         self.assertEqual(len(compare_thread_ledgers(oe_conn, [re_conn_ok[1], re_conn_ok[0]])["diffs"]), 2)
 
-        # LifeData: alive (bool) before death_tick (u32).
         oe_life = [
             orig_ev(0, "0x523e3e", "Rc::new_cyclic(GraphwarLifeManager)"),
             orig_ev(1, "0x523e98", "Rc::new_cyclic(GraphwarLifeManager)"),
@@ -178,7 +240,6 @@ class HashMapOrderTests(unittest.TestCase):
         self.assertEqual(compare_thread_ledgers(oe_life, re_life_ok)["diffs"], [])
         self.assertEqual(len(compare_thread_ledgers(oe_life, [re_life_ok[1], re_life_ok[0]])["diffs"]), 2)
 
-        # EntityDrawer: closing_ticks (f64), sprites[0..3] (Sprite2D), name_labels (RichTextLabel).
         oe_ent = [orig_ev(0, "0x4b4047", "EntityDrawer::init", delta=5)]
         re_ent_ok = [
             reb_ev(0, "HashMap<u32, f64> @ <EntityDrawer as IControl>::init"),
@@ -190,7 +251,6 @@ class HashMapOrderTests(unittest.TestCase):
         self.assertEqual(compare_thread_ledgers(oe_ent, re_ent_ok)["diffs"], [])
         self.assertNotEqual(compare_thread_ledgers(oe_ent, list(reversed(re_ent_ok)))["diffs"], [])
 
-        # TextureLoader: swapping axis and chat MUST fail.
         oe_tex = [
             orig_ev(0, "0x4c91cd", "GraphwarTextureLoader::new"),
             orig_ev(1, "0x4ce6db", "GraphwarTextureLoader::new"),
@@ -220,7 +280,6 @@ class HashMapOrderTests(unittest.TestCase):
             orig_ev(5, "0x3d4d3a", "GraphwarEventHandler::subscribe_to_event [pos_info_event]", ev="pos_info_event", resub=True),
             orig_ev(6, "0x4ad3b9", "GraphwarLevelManager::new"),
         ]
-        # Permuting inside resubscribe_to_events (resub=True) is allowed; deterministic sub (resub=False) stays ordered.
         re_ok = [
             reb_ev(0, "HashMap<String, u16> @ <godot_core::meta::class_id::ClassIdCache>::new"),
             reb_ev(1, "HashMap<String, gd::Gd<gd::Control>> @ set_global_logger <- <GraphwarRootNode>"),
@@ -234,17 +293,14 @@ class HashMapOrderTests(unittest.TestCase):
         self.assertEqual(res["diffs"], [])
         self.assertEqual(res["resub_perm_blocks"], 1)
 
-        # Swapping deterministic (non-resubscribe) sub:* events MUST fail!
         re_bad_det = copy.deepcopy(re_ok)
         re_bad_det[2]["ev"], re_bad_det[3]["ev"] = re_bad_det[3]["ev"], re_bad_det[2]["ev"]
         self.assertEqual(len(compare_main_ledger(oe, re_bad_det, strict_main=True)["diffs"]), 2)
 
-        # Substituting an event inside resub:* MUST fail.
         re_bad_sub = copy.deepcopy(re_ok)
         re_bad_sub[4]["ev"] = "life_info_event"
         self.assertNotEqual(compare_main_ledger(oe, re_bad_sub, strict_main=True)["diffs"], [])
 
-        # Adding a dev-only diagnostic map is accounted for in dev mode and rejected in strict_main mode.
         re_dev = copy.deepcopy(re_ok)
         re_dev.insert(2, reb_ev(2, "HashMap<usize, RootNodeDiagnostics> @ ROOT_DIAGNOSTICS::__rust_std_internal_init_fn"))
         dev_res = compare_main_ledger(oe, re_dev, strict_main=False)
@@ -255,52 +311,762 @@ class HashMapOrderTests(unittest.TestCase):
 
     def test_tier3_polling_regex_validation(self):
         oe = [
-            orig_ev(0, "0x3a28b1", "GraphwarRootNode::init"),
-            orig_ev(1, "0x783dc6", "fn_0x783d10"),
-            orig_ev(2, "0x778605", "fn_0x7785b0"),
-            orig_ev(3, "0x778605", "fn_0x7785b0"),
-            orig_ev(4, "0x479014", "BotData::new"),
+            orig_ev(0, "0x3a28b1", "GraphwarRootNode::init", phase="pre_dlopen"),
+            *orig_rx_triple(1, phase="m1_play_active", polling_rx=True),
+            orig_ev(4, "0x479014", "BotData::new", phase="m2_setup_joined"),
         ]
-        # Extra complete polling regex triple on rebuilt is accepted under allow_polling_regex=True.
         re_extra_rx = [
-            reb_ev(0, "HashMap<String, gd::Gd<gd::Control>> @ <GraphwarRootNode>"),
-            reb_ev(1, "HashMap<Arc<str>, regex_automata::util::primitives::SmallIndex> @ GroupInfoInner"),
-            reb_ev(2, "HashMap<regex_automata::util::determinize::state::State, ...> @ regex_automata::hybrid"),
-            reb_ev(3, "HashMap<regex_automata::util::determinize::state::State, ...> @ regex_automata::hybrid"),
-            reb_ev(4, "HashMap<Arc<str>, regex_automata::util::primitives::SmallIndex> @ GroupInfoInner"),
-            reb_ev(5, "HashMap<regex_automata::util::determinize::state::State, ...> @ regex_automata::hybrid"),
-            reb_ev(6, "HashMap<regex_automata::util::determinize::state::State, ...> @ regex_automata::hybrid"),
-            reb_ev(7, "HashMap<u32, SoldierBotData> @ <BotData>::new"),
+            reb_ev(0, "HashMap<String, gd::Gd<gd::Control>> @ <GraphwarRootNode>", phase="pre_dlopen"),
+            *reb_rx_triple(1, phase="m1_play_active", polling_rx=True),
+            *reb_rx_triple(4, phase="m1_play_active", polling_rx=True),
+            reb_ev(7, "HashMap<u32, SoldierBotData> @ <BotData>::new", phase="m2_setup_joined"),
         ]
-        ok = compare_main_ledger(oe, re_extra_rx, strict_main=True, allow_polling_regex=True)
+        polling = frozenset({"m1_play_active"})
+        ok = compare_main_ledger(oe, re_extra_rx, strict_main=True, allowed_polling_phases=polling)
         self.assertEqual(ok["diffs"], [])
         self.assertEqual((ok["orig_non_regex_biz"], ok["reb_non_regex_biz"]), (2, 2))
         self.assertEqual((ok["orig_regex_triples"], ok["reb_regex_triples"]), (1, 2))
+        self.assertEqual((ok["orig_polling_regex_triples"], ok["reb_polling_regex_triples"]), (1, 2))
 
-        # Truncated/malformed regex triple MUST fail.
-        re_bad_rx = re_extra_rx[:-2] + [re_extra_rx[-1]]
-        self.assertNotEqual(compare_main_ledger(oe, re_bad_rx, strict_main=True, allow_polling_regex=True)["diffs"], [])
-
-        # Missing non-regex business container (BotData::new) MUST fail even with allow_polling_regex=True!
+        # Missing non-regex business container (BotData::new) MUST fail even with polling allowed.
         re_missing_biz = re_extra_rx[:-1]
-        self.assertNotEqual(compare_main_ledger(oe, re_missing_biz, strict_main=True, allow_polling_regex=True)["diffs"], [])
+        self.assertNotEqual(
+            compare_main_ledger(oe, re_missing_biz, strict_main=True, allowed_polling_phases=polling)["diffs"],
+            [],
+        )
 
-        # When allow_polling_regex=False, orig_non_regex_biz/reb_non_regex_biz still exclude regex triples,
-        # exact regex positioning is enforced, and malformed regex triples are rejected.
-        re_exact = re_extra_rx[:4] + [re_extra_rx[-1]]
-        strict_ok = compare_main_ledger(oe, re_exact, strict_main=True, allow_polling_regex=False)
+        # Without allowed_polling_phases, exact regex positioning and counts are enforced.
+        re_exact = re_extra_rx[:4] + [reb_ev(4, "HashMap<u32, SoldierBotData> @ <BotData>::new", phase="m2_setup_joined")]
+        strict_ok = compare_main_ledger(oe, re_exact, strict_main=True)
         self.assertEqual(strict_ok["diffs"], [])
         self.assertEqual((strict_ok["orig_biz"], strict_ok["reb_biz"]), (5, 5))
         self.assertEqual((strict_ok["orig_non_regex_biz"], strict_ok["reb_non_regex_biz"]), (2, 2))
         self.assertEqual((strict_ok["orig_regex_triples"], strict_ok["reb_regex_triples"]), (1, 1))
-        self.assertNotEqual(compare_main_ledger(oe, re_extra_rx, strict_main=True, allow_polling_regex=False)["diffs"], [])
-        self.assertNotEqual(compare_main_ledger(oe, re_bad_rx, strict_main=True, allow_polling_regex=False)["diffs"], [])
+        self.assertNotEqual(compare_main_ledger(oe, re_extra_rx, strict_main=True)["diffs"], [])
 
+    # ------------------------------------------------------------------ D3 mandatory 5 controls
+    def test_d3_control_1_startup_phase_triple_must_fail(self):
+        for startup_phase in ("pre_dlopen", "boot_ready"):
+            for polling_rx_flag in (False, True):
+                oe = [
+                    orig_ev(0, "0x3a28b1", "GraphwarRootNode::init", phase=startup_phase),
+                    orig_ev(1, "0x4ad3b9", "GraphwarLevelManager::new", phase=startup_phase),
+                ]
+                re_injected = [
+                    reb_ev(0, "HashMap<String, gd::Gd<gd::Control>> @ <GraphwarRootNode>", phase=startup_phase),
+                    *reb_rx_triple(1, phase=startup_phase, polling_rx=polling_rx_flag),
+                    reb_ev(4, "HashMap<String, LevelData> @ <GraphwarLevelManager>::new", phase=startup_phase),
+                ]
+                res = compare_main_ledger(
+                    oe, re_injected, strict_main=True, allowed_polling_phases={"m1_play_active"},
+                )
+                self.assertEqual(res["reb_polling_regex_triples"], 0)
+                self.assertNotEqual(res["diffs"], [], f"startup triple in {startup_phase} (rx={polling_rx_flag}) was stripped!")
+
+        # Explicitly passing a startup phase in allowed_polling_phases is forbidden.
+        for bad_phase in ("pre_dlopen", "boot_ready"):
+            with self.assertRaises(ValueError):
+                strip_validated_regex_triples([], role="main", allowed_polling_phases={bad_phase})
+
+    def test_d3_control_2_non_polling_business_phase_and_caller_must_fail(self):
+        # 2a: Complete triple inserted in non-polling business phases (even if polling_rx=True).
+        for biz_phase in ("m1_setup_joined", "m1_start_pressed", "m1_endgame_popup", "m2_start_pressed"):
+            oe = [
+                orig_ev(0, "0x3a28b1", "GraphwarRootNode::init", phase=biz_phase),
+                orig_ev(1, "0x479014", "BotData::new", phase=biz_phase),
+            ]
+            re_injected = [
+                reb_ev(0, "HashMap<String, gd::Gd<gd::Control>> @ <GraphwarRootNode>", phase=biz_phase),
+                *reb_rx_triple(1, phase=biz_phase, polling_rx=True),
+                reb_ev(4, "HashMap<u32, SoldierBotData> @ <BotData>::new", phase=biz_phase),
+            ]
+            res = compare_main_ledger(
+                oe, re_injected, strict_main=True, allowed_polling_phases={"m1_play_active"},
+            )
+            self.assertEqual(res["reb_polling_regex_triples"], 0)
+            self.assertNotEqual(res["diffs"], [], f"non-polling phase {biz_phase} triple was stripped!")
+
+        # 2b: Complete triple inserted INSIDE m1_play_active from non-polling business caller (polling_rx=False).
+        oe_biz = [
+            orig_ev(0, "0x3a28b1", "GraphwarRootNode::init", phase="m1_play_active"),
+            orig_ev(1, "0x479014", "BotData::new", phase="m1_play_active"),
+        ]
+        re_biz_rx = [
+            reb_ev(0, "HashMap<String, gd::Gd<gd::Control>> @ <GraphwarRootNode>", phase="m1_play_active"),
+            *reb_rx_triple(1, phase="m1_play_active", polling_rx=False),
+            reb_ev(4, "HashMap<u32, SoldierBotData> @ <BotData>::new", phase="m1_play_active"),
+        ]
+        res_biz = compare_main_ledger(
+            oe_biz, re_biz_rx, strict_main=True, allowed_polling_phases={"m1_play_active"},
+        )
+        self.assertEqual(res_biz["reb_polling_regex_triples"], 0)
+        self.assertNotEqual(res_biz["diffs"], [], "business caller (polling_rx=False) triple inside m1_play_active was stripped!")
+
+        # 2c: Non-main thread role MUST NEVER strip.
+        seq_thread = [
+            (0, "regex::GroupInfo", "m1_play_active", True),
+            (1, "regex::DfaCache", "m1_play_active", True),
+            (2, "regex::DfaCache", "m1_play_active", True),
+        ]
+        for non_main_role in ("server#1", "search#1"):
+            kept, total_t, stripped_t, errs = strip_validated_regex_triples(
+                seq_thread, role=non_main_role, allowed_polling_phases={"m1_play_active"},
+            )
+            self.assertEqual(errs, [])
+            self.assertEqual((total_t, stripped_t, len(kept)), (1, 0, 3))
+
+        # 2d: Legacy 3-tuples without polling_rx proof fail-closed (never stripped).
+        legacy_seq = [
+            (0, "regex::GroupInfo", "m1_play_active"),
+            (1, "regex::DfaCache", "m1_play_active"),
+            (2, "regex::DfaCache", "m1_play_active"),
+        ]
+        kept, total_t, stripped_t, errs = strip_validated_regex_triples(
+            legacy_seq, role="main", allowed_polling_phases={"m1_play_active"},
+        )
+        self.assertEqual(errs, [])
+        self.assertEqual((total_t, stripped_t, len(kept)), (1, 0, 3))
+
+    def test_d3_control_3_incomplete_and_extra_element_triple_must_fail(self):
+        polling = frozenset({"m1_play_active"})
+        oe = [
+            orig_ev(0, "0x3a28b1", "GraphwarRootNode::init", phase="m1_play_active"),
+            *orig_rx_triple(1, phase="m1_play_active", polling_rx=True),
+            orig_ev(4, "0x479014", "BotData::new", phase="m1_play_active"),
+        ]
+
+        # 3a: Missing 3rd element ([GroupInfo, DfaCache]).
+        re_missing_3rd = [
+            reb_ev(0, "HashMap<String, gd::Gd<gd::Control>> @ <GraphwarRootNode>", phase="m1_play_active"),
+            *reb_rx_triple(1, phase="m1_play_active", polling_rx=True)[:2],
+            reb_ev(3, "HashMap<u32, SoldierBotData> @ <BotData>::new", phase="m1_play_active"),
+        ]
+        res_a = compare_main_ledger(oe, re_missing_3rd, strict_main=True, allowed_polling_phases=polling)
+        self.assertEqual(res_a["reb_polling_regex_triples"], 0)
+        self.assertTrue(any("malformed:" in d["reb"] for d in res_a["diffs"]))
+
+        # 3b: Extra trailing 4th DfaCache element.
+        re_extra_dfa = [
+            reb_ev(0, "HashMap<String, gd::Gd<gd::Control>> @ <GraphwarRootNode>", phase="m1_play_active"),
+            *reb_rx_triple(1, phase="m1_play_active", polling_rx=True),
+            reb_ev(4, "HashMap<regex_automata::util::determinize::state::State, ...> @ regex_automata::hybrid",
+                   phase="m1_play_active", polling_rx=True),
+            reb_ev(5, "HashMap<u32, SoldierBotData> @ <BotData>::new", phase="m1_play_active"),
+        ]
+        res_b = compare_main_ledger(oe, re_extra_dfa, strict_main=True, allowed_polling_phases=polling)
+        self.assertEqual(res_b["reb_polling_regex_triples"], 0)
+        self.assertTrue(any("malformed:regex::DfaCache" in d["reb"] for d in res_b["diffs"]))
+        kept_b, valid_b, stripped_b, errs_b = strip_validated_regex_triples(
+            [
+                (1, "regex::GroupInfo", "m1_play_active", True),
+                (2, "regex::DfaCache", "m1_play_active", True),
+                (3, "regex::DfaCache", "m1_play_active", True),
+                (4, "regex::DfaCache", "m1_play_active", True),
+            ],
+            role="main", allowed_polling_phases=polling,
+        )
+        self.assertEqual((len(kept_b), valid_b, stripped_b), (4, 0, 0))
+        self.assertTrue(any("malformed:regex::DfaCache" in e["reb"] for e in errs_b))
+
+        # 3c: Extra leading GroupInfo element MUST NOT strip ANY element of the malformed burst.
+        re_extra_grp = [
+            reb_ev(0, "HashMap<String, gd::Gd<gd::Control>> @ <GraphwarRootNode>", phase="m1_play_active"),
+            reb_ev(1, "HashMap<Arc<str>, regex_automata::util::primitives::SmallIndex> @ GroupInfoInner",
+                   phase="m1_play_active", polling_rx=True),
+            *reb_rx_triple(2, phase="m1_play_active", polling_rx=True),
+            reb_ev(5, "HashMap<u32, SoldierBotData> @ <BotData>::new", phase="m1_play_active"),
+        ]
+        res_c = compare_main_ledger(oe, re_extra_grp, strict_main=True, allowed_polling_phases=polling)
+        self.assertEqual(res_c["reb_polling_regex_triples"], 0)
+        self.assertTrue(any("malformed:regex::GroupInfo" in d["reb"] for d in res_c["diffs"]))
+        kept_c, valid_c, stripped_c, errs_c = strip_validated_regex_triples(
+            [
+                (1, "regex::GroupInfo", "m1_play_active", True),
+                (2, "regex::GroupInfo", "m1_play_active", True),
+                (3, "regex::DfaCache", "m1_play_active", True),
+                (4, "regex::DfaCache", "m1_play_active", True),
+            ],
+            role="main", allowed_polling_phases=polling,
+        )
+        self.assertEqual((len(kept_c), valid_c, stripped_c), (4, 0, 0))
+        self.assertTrue(any("malformed:regex::GroupInfo" in e["reb"] for e in errs_c))
+
+        # 3f: Blank/whitespace phase in allowed_polling_phases is forbidden.
+        for bad_allowed in ({""}, {"   "}):
+            with self.assertRaises(ValueError):
+                strip_validated_regex_triples([], role="main", allowed_polling_phases=bad_allowed)
+
+        # 3g: Regex triple flagged resub=True inside a resubscribe block MUST NOT be stripped.
+        oe_resub = [
+            orig_ev(0, "0x3d4d3a", "GraphwarEventHandler::subscribe_to_event [tick_event]",
+                    ev="tick_event", resub=True, phase="m1_play_active"),
+            orig_ev(1, "0x3d4d3a", "GraphwarEventHandler::subscribe_to_event [pos_info_event]",
+                    ev="pos_info_event", resub=True, phase="m1_play_active"),
+        ]
+        re_resub_rx = [
+            reb_ev(0, "<GraphwarEventHandler>::subscribe_to_event",
+                   ev="tick_event", resub=True, phase="m1_play_active"),
+            *[dict(ev, resub=True) for ev in reb_rx_triple(1, phase="m1_play_active", polling_rx=True)],
+            reb_ev(4, "<GraphwarEventHandler>::subscribe_to_event",
+                   ev="pos_info_event", resub=True, phase="m1_play_active"),
+        ]
+        res_resub = compare_main_ledger(oe_resub, re_resub_rx, strict_main=True, allowed_polling_phases=polling)
+        self.assertEqual(res_resub["reb_polling_regex_triples"], 0)
+        self.assertNotEqual(res_resub["diffs"], [])
+
+        # 3d: Mixed polling_rx caller context inside one triple.
+        re_mixed = [
+            reb_ev(0, "HashMap<String, gd::Gd<gd::Control>> @ <GraphwarRootNode>", phase="m1_play_active"),
+            reb_ev(1, "HashMap<Arc<str>, regex_automata::util::primitives::SmallIndex> @ GroupInfoInner",
+                   phase="m1_play_active", polling_rx=True),
+            reb_ev(2, "HashMap<regex_automata::util::determinize::state::State, ...> @ regex_automata::hybrid",
+                   phase="m1_play_active", polling_rx=True),
+            reb_ev(3, "HashMap<regex_automata::util::determinize::state::State, ...> @ regex_automata::hybrid",
+                   phase="m1_play_active", polling_rx=False),
+            reb_ev(4, "HashMap<u32, SoldierBotData> @ <BotData>::new", phase="m1_play_active"),
+        ]
+        res_d = compare_main_ledger(oe, re_mixed, strict_main=True, allowed_polling_phases=polling)
+        self.assertEqual(res_d["reb_polling_regex_triples"], 0)
+        self.assertTrue(any("mixed_polling_ctx:" in d["reb"] for d in res_d["diffs"]))
+
+        # 3e: Non-consecutive ordinals (e.g. hidden gdext/diag map interleaved inside triple).
+        re_gap_ord = [
+            reb_ev(0, "HashMap<String, gd::Gd<gd::Control>> @ <GraphwarRootNode>", phase="m1_play_active"),
+            reb_ev(1, "HashMap<Arc<str>, regex_automata::util::primitives::SmallIndex> @ GroupInfoInner",
+                   phase="m1_play_active", polling_rx=True),
+            reb_ev(2, "HashMap<regex_automata::util::determinize::state::State, ...> @ regex_automata::hybrid",
+                   phase="m1_play_active", polling_rx=True),
+            reb_ev(3, "HashMap<String, u16> @ <godot_core::meta::class_id::ClassIdCache>::new",
+                   phase="m1_play_active", polling_rx=True),
+            reb_ev(4, "HashMap<regex_automata::util::determinize::state::State, ...> @ regex_automata::hybrid",
+                   phase="m1_play_active", polling_rx=True),
+            reb_ev(5, "HashMap<u32, SoldierBotData> @ <BotData>::new", phase="m1_play_active"),
+        ]
+        res_e = compare_main_ledger(oe, re_gap_ord, strict_main=True, allowed_polling_phases=polling)
+        self.assertEqual(res_e["reb_polling_regex_triples"], 0)
+        self.assertTrue(any("non_consecutive:" in d["reb"] for d in res_e["diffs"]))
+
+    def test_d3_control_4_cross_phase_triple_must_fail(self):
+        polling = frozenset({"m1_play_active"})
+        oe = [
+            orig_ev(0, "0x3a28b1", "GraphwarRootNode::init", phase="m1_start_pressed"),
+            orig_ev(1, "0x479014", "BotData::new", phase="m1_endgame_popup"),
+        ]
+        # 4a: Straddling entry into polling phase (m1_start_pressed -> m1_play_active).
+        re_enter = [
+            reb_ev(0, "HashMap<String, gd::Gd<gd::Control>> @ <GraphwarRootNode>", phase="m1_start_pressed"),
+            reb_ev(1, "HashMap<Arc<str>, regex_automata::util::primitives::SmallIndex> @ GroupInfoInner",
+                   phase="m1_start_pressed", polling_rx=True),
+            reb_ev(2, "HashMap<regex_automata::util::determinize::state::State, ...> @ regex_automata::hybrid",
+                   phase="m1_play_active", polling_rx=True),
+            reb_ev(3, "HashMap<regex_automata::util::determinize::state::State, ...> @ regex_automata::hybrid",
+                   phase="m1_play_active", polling_rx=True),
+            reb_ev(4, "HashMap<u32, SoldierBotData> @ <BotData>::new", phase="m1_endgame_popup"),
+        ]
+        res_enter = compare_main_ledger(oe, re_enter, strict_main=True, allowed_polling_phases=polling)
+        self.assertEqual(res_enter["reb_polling_regex_triples"], 0)
+        self.assertTrue(any("cross_phase:" in d["reb"] for d in res_enter["diffs"]))
+
+        # 4b: Straddling exit out of polling phase (m1_play_active -> m1_endgame_popup).
+        re_exit = [
+            reb_ev(0, "HashMap<String, gd::Gd<gd::Control>> @ <GraphwarRootNode>", phase="m1_start_pressed"),
+            reb_ev(1, "HashMap<Arc<str>, regex_automata::util::primitives::SmallIndex> @ GroupInfoInner",
+                   phase="m1_play_active", polling_rx=True),
+            reb_ev(2, "HashMap<regex_automata::util::determinize::state::State, ...> @ regex_automata::hybrid",
+                   phase="m1_play_active", polling_rx=True),
+            reb_ev(3, "HashMap<regex_automata::util::determinize::state::State, ...> @ regex_automata::hybrid",
+                   phase="m1_endgame_popup", polling_rx=True),
+            reb_ev(4, "HashMap<u32, SoldierBotData> @ <BotData>::new", phase="m1_endgame_popup"),
+        ]
+        res_exit = compare_main_ledger(oe, re_exit, strict_main=True, allowed_polling_phases=polling)
+        self.assertEqual(res_exit["reb_polling_regex_triples"], 0)
+        self.assertTrue(any("cross_phase:" in d["reb"] for d in res_exit["diffs"]))
+
+    def test_d3_control_5_legal_polling_frame_difference_must_pass(self):
+        # Mirrors real p3_bot_case1: deterministic m1_start_pressed triples, variable polling
+        # triples interleaved around 2 business FunctionInfo triples inside m1_play_active,
+        # and deterministic m2_start_pressed triples.
+        polling = frozenset({"m1_play_active"})
+        oe = [
+            orig_ev(0, "0x3a28b1", "GraphwarRootNode::init", phase="pre_dlopen"),
+            *orig_rx_triple(1, phase="m1_start_pressed", polling_rx=False),
+            *orig_rx_triple(4, phase="m1_start_pressed", polling_rx=True),
+            *orig_rx_triple(7, phase="m1_play_active", polling_rx=True),
+            *orig_rx_triple(10, phase="m1_play_active", polling_rx=False),
+            *orig_rx_triple(13, phase="m1_play_active", polling_rx=False),
+            *orig_rx_triple(16, phase="m1_play_active", polling_rx=True),
+            orig_ev(19, "0x517794", "GraphwarGameClient::new", phase="m2_create_game_pressed"),
+            *orig_rx_triple(20, phase="m2_start_pressed", polling_rx=False),
+        ]
+        re_legal = [
+            reb_ev(0, "HashMap<String, gd::Gd<gd::Control>> @ <GraphwarRootNode>", phase="pre_dlopen"),
+            *reb_rx_triple(1, phase="m1_start_pressed", polling_rx=False),
+            *reb_rx_triple(4, phase="m1_start_pressed", polling_rx=True),
+            *reb_rx_triple(7, phase="m1_play_active", polling_rx=True),
+            *reb_rx_triple(10, phase="m1_play_active", polling_rx=True),
+            *reb_rx_triple(13, phase="m1_play_active", polling_rx=False),
+            *reb_rx_triple(16, phase="m1_play_active", polling_rx=True),
+            *reb_rx_triple(19, phase="m1_play_active", polling_rx=False),
+            *reb_rx_triple(22, phase="m1_play_active", polling_rx=True),
+            *reb_rx_triple(25, phase="m1_play_active", polling_rx=True),
+            reb_ev(28, "HashMap<Discriminant<GraphwarEvent>, ...> @ <GraphwarEventHandler>::new",
+                   phase="m2_create_game_pressed"),
+            *reb_rx_triple(29, phase="m2_start_pressed", polling_rx=False),
+        ]
+        ok = compare_main_ledger(oe, re_legal, strict_main=True, allowed_polling_phases=polling)
+        self.assertEqual(ok["diffs"], [])
+        self.assertEqual((ok["orig_non_regex_biz"], ok["reb_non_regex_biz"]), (2, 2))
+        self.assertEqual((ok["orig_regex_triples"], ok["reb_regex_triples"]), (7, 10))
+        self.assertEqual((ok["orig_polling_regex_triples"], ok["reb_polling_regex_triples"]), (2, 5))
+
+        # Dropping one business FunctionInfo triple inside m1_play_active MUST still fail.
+        re_drop_biz_rx = re_legal[:19] + re_legal[22:]
+        self.assertNotEqual(
+            compare_main_ledger(oe, re_drop_biz_rx, strict_main=True, allowed_polling_phases=polling)["diffs"],
+            [],
+        )
+
+        # Flipping caller context on a retained m1_start_pressed triple MUST fail.
+        re_flip_ctx = copy.deepcopy(re_legal)
+        for k in range(4, 7):
+            re_flip_ctx[k]["polling_rx"] = False
+        self.assertNotEqual(
+            compare_main_ledger(oe, re_flip_ctx, strict_main=True, allowed_polling_phases=polling)["diffs"],
+            [],
+        )
+
+    def test_d3_phase_teleportation_must_fail(self):
+        polling = frozenset({"m1_play_active"})
+        # 1. Teleporting a retained polling_rx=True triple across a stripped polling window
+        #    (m1_start_pressed -> m1_endgame_popup) MUST fail loudly.
+        oe = [
+            orig_ev(0, "0x3a28b1", "GraphwarRootNode::init", phase="pre_dlopen"),
+            *orig_rx_triple(1, phase="m1_start_pressed", polling_rx=True),
+            *orig_rx_triple(4, phase="m1_play_active", polling_rx=True),
+            orig_ev(7, "0x517794", "GraphwarGameClient::new", phase="m2_create_game_pressed"),
+        ]
+        re_teleported = [
+            reb_ev(0, "HashMap<String, gd::Gd<gd::Control>> @ <GraphwarRootNode>", phase="pre_dlopen"),
+            *reb_rx_triple(1, phase="m1_play_active", polling_rx=True),
+            *reb_rx_triple(4, phase="m1_endgame_popup", polling_rx=True),
+            reb_ev(7, "HashMap<Discriminant<GraphwarEvent>, ...> @ <GraphwarEventHandler>::new",
+                   phase="m2_create_game_pressed"),
+        ]
+        res_tp = compare_main_ledger(oe, re_teleported, strict_main=True, allowed_polling_phases=polling)
+        self.assertNotEqual(res_tp["diffs"], [], "Teleported polling_rx=True triple into m1_endgame_popup silently passed!")
+
+        # 2. Teleporting a retained polling_rx=True triple into pre_dlopen startup phase MUST fail.
+        re_tp_startup = copy.deepcopy(re_teleported)
+        for k in range(4, 7):
+            re_tp_startup[k]["phase"] = "pre_dlopen"
+        self.assertNotEqual(
+            compare_main_ledger(oe, re_tp_startup, strict_main=True, allowed_polling_phases=polling)["diffs"],
+            [],
+        )
+
+        # 3. Teleporting a retained business (polling_rx=False) triple into startup phase MUST fail.
+        oe_biz = [
+            orig_ev(0, "0x3a28b1", "GraphwarRootNode::init", phase="pre_dlopen"),
+            *orig_rx_triple(1, phase="m1_start_pressed", polling_rx=False),
+            orig_ev(4, "0x517794", "GraphwarGameClient::new", phase="m2_create_game_pressed"),
+        ]
+        for bad_startup in ("pre_dlopen", "boot_ready"):
+            re_biz_startup = [
+                reb_ev(0, "HashMap<String, gd::Gd<gd::Control>> @ <GraphwarRootNode>", phase="pre_dlopen"),
+                *reb_rx_triple(1, phase=bad_startup, polling_rx=False),
+                reb_ev(4, "HashMap<Discriminant<GraphwarEvent>, ...> @ <GraphwarEventHandler>::new",
+                       phase="m2_create_game_pressed"),
+            ]
+            self.assertNotEqual(
+                compare_main_ledger(oe_biz, re_biz_startup, strict_main=True)["diffs"],
+                [],
+                f"Teleported business triple into {bad_startup} silently passed!",
+            )
+
+        # 4. Legitimate -O0/-O2 1-frame shift of a non-startup business (polling_rx=False) triple
+        #    between adjacent gameplay phases (m1_start_pressed <-> m1_play_active) MUST pass.
+        re_adjacent_biz = [
+            reb_ev(0, "HashMap<String, gd::Gd<gd::Control>> @ <GraphwarRootNode>", phase="pre_dlopen"),
+            *reb_rx_triple(1, phase="m1_play_active", polling_rx=False),
+            reb_ev(4, "HashMap<Discriminant<GraphwarEvent>, ...> @ <GraphwarEventHandler>::new",
+                   phase="m2_create_game_pressed"),
+        ]
+        self.assertEqual(compare_main_ledger(oe_biz, re_adjacent_biz, strict_main=True)["diffs"], [])
+
+    # ------------------------------------------------------------------ D1 selector & completeness tests
+    def test_d1_selector_rejects_unknown_empty_malformed_duplicate_and_partial_miss(self):
+        for bad in ("", "   ", ",", "p1_mid,", ",p1_mid", "p1_mid,,p2_team_swap", "p1_mid,p1_mid",
+                    "nonexistent", "p1_mid,nonexistent"):
+            with self.assertRaises(ValueError, msg=f"Expected ValueError for --only={bad!r}"):
+                resolve_selected_scenarios(bad, include_tier3=False)
+
+    def test_d1_selector_rejects_tier3_without_flag_and_preserves_7_and_9_runs(self):
+        for bad in ("p3_bot_case1", "p3_bot4_rematch", "p1_mid,p3_bot_case1"):
+            with self.assertRaises(ValueError) as ctx:
+                resolve_selected_scenarios(bad, include_tier3=False)
+            self.assertIn("--include-tier3", str(ctx.exception))
+
+        s_one = resolve_selected_scenarios("p3_bot_case1", include_tier3=True)
+        self.assertEqual([s.name for s in s_one], ["p3_bot_case1"])
+
+        default_7 = resolve_selected_scenarios(None, include_tier3=False)
+        self.assertEqual(len(default_7), 7)
+        full_9 = resolve_selected_scenarios(None, include_tier3=True)
+        self.assertEqual(len(full_9), 9)
+
+    def test_d1_assert_executed_matches_requested_strict_equality(self):
+        specs = resolve_selected_scenarios("p1_mid,p2_team_swap", include_tier3=False)
+        rows = [sample_truth_row("p1_mid"), sample_truth_row("p2_team_swap")]
+        assert_executed_matches_requested(specs, rows)
+
+        with self.assertRaises(ValueError):
+            assert_executed_matches_requested(specs, [])
+        with self.assertRaises(ValueError):
+            assert_executed_matches_requested(specs, rows[:1])
+        with self.assertRaises(ValueError):
+            assert_executed_matches_requested(specs, rows + [sample_truth_row("p3_paired_turn")])
+        with self.assertRaises(ValueError):
+            assert_executed_matches_requested(specs, [rows[1], rows[0]])
+        with self.assertRaises(ValueError):
+            assert_executed_matches_requested(specs, [rows[0], rows[0]])
+
+    def test_d1_cli_empty_and_unknown_only_exits_nonzero(self):
+        for argv in (
+            ["--only", "nonexistent", "--check"],
+            ["--only", "p1_mid,nonexistent", "--check"],
+            ["--only", "p3_bot_case1", "--check"],
+            ["--only", "", "--check"],
+        ):
+            with self.assertRaises(SystemExit) as ctx:
+                scene_main(argv)
+            self.assertNotEqual(ctx.exception.code, 0)
+
+    # ------------------------------------------------------------------ D2 write/check isolation & atomic I/O
+    def test_d2_forbids_write_and_check_together_and_misplaced_paths(self):
+        full_9 = scenarios_list(include_tier3=True)
+        full_names = [s.name for s in full_9]
+        with tempfile.TemporaryDirectory() as tmp:
+            tpath = Path(tmp) / "truth.jsonl"
+            tpath.write_text(
+                "\n".join(json.dumps(sample_truth_row(s.name, polling=bool(s.allowed_polling_phases))) for s in full_9) + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                validate_cli_modes(
+                    write=True, check=True, out_path=None, truth_path=None,
+                    only_arg=None, requested_specs=full_9, full_suite_names=full_names, default_out=tpath,
+                )
+            # Even with distinct --out and --truth, --write --check is forbidden.
+            with self.assertRaises(ValueError):
+                validate_cli_modes(
+                    write=True, check=True, out_path=Path(tmp) / "new.jsonl", truth_path=tpath,
+                    only_arg=None, requested_specs=full_9, full_suite_names=full_names, default_out=tpath,
+                )
+            with self.assertRaises(ValueError):
+                validate_cli_modes(
+                    write=False, check=True, out_path=Path(tmp) / "x.jsonl", truth_path=None,
+                    only_arg=None, requested_specs=full_9, full_suite_names=full_names, default_out=tpath,
+                )
+            with self.assertRaises(ValueError):
+                validate_cli_modes(
+                    write=True, check=False, out_path=None, truth_path=tpath,
+                    only_arg=None, requested_specs=full_9, full_suite_names=full_names, default_out=tpath,
+                )
+        with self.assertRaises(SystemExit) as ctx:
+            scene_main(["--write", "--check", "--include-tier3"])
+        self.assertNotEqual(ctx.exception.code, 0)
+
+    def test_d2_refuses_partial_overwrite_and_silent_shrink(self):
+        default_7 = scenarios_list(include_tier3=False)
+        full_9 = scenarios_list(include_tier3=True)
+        full_names = [s.name for s in full_9]
+        p1_only = resolve_selected_scenarios("p1_mid", include_tier3=False)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            default_truth = tmp_dir / "truth.jsonl"
+            orig_content = (
+                "\n".join(json.dumps(sample_truth_row(s.name, polling=bool(s.allowed_polling_phases)), sort_keys=True)
+                          for s in full_9) + "\n"
+            )
+            default_truth.write_text(orig_content, encoding="utf-8")
+
+            # Omitting --include-tier3 MUST NOT shrink 9-scenario truth down to 7.
+            with self.assertRaises(ValueError) as ctx:
+                validate_cli_modes(
+                    write=True, check=False, out_path=None, truth_path=None,
+                    only_arg=None, requested_specs=default_7, full_suite_names=full_names, default_out=default_truth,
+                )
+            self.assertIn("p3_bot_case1", str(ctx.exception))
+            self.assertEqual(default_truth.read_text(encoding="utf-8"), orig_content)
+
+            # --only targeting default truth MUST fail.
+            with self.assertRaises(ValueError):
+                validate_cli_modes(
+                    write=True, check=False, out_path=None, truth_path=None,
+                    only_arg="p1_mid", requested_specs=p1_only, full_suite_names=full_names, default_out=default_truth,
+                )
+
+            # Symlink to default truth passed as --out with --only MUST fail.
+            link_path = tmp_dir / "truth_link.jsonl"
+            link_path.symlink_to(default_truth)
+            with self.assertRaises(ValueError):
+                validate_cli_modes(
+                    write=True, check=False, out_path=link_path, truth_path=None,
+                    only_arg="p1_mid", requested_specs=p1_only, full_suite_names=full_names, default_out=default_truth,
+                )
+
+            # Distinct --out that ALREADY EXISTS with 9 scenarios MUST NOT be shrunk to 7.
+            other_9 = tmp_dir / "other_9.jsonl"
+            other_9.write_text(orig_content, encoding="utf-8")
+            with self.assertRaises(ValueError):
+                validate_cli_modes(
+                    write=True, check=False, out_path=other_9, truth_path=None,
+                    only_arg=None, requested_specs=default_7, full_suite_names=full_names, default_out=default_truth,
+                )
+            self.assertEqual(other_9.read_text(encoding="utf-8"), orig_content)
+
+            # Brand-new distinct --out with --only IS allowed and leaves default_truth untouched.
+            fresh_out = tmp_dir / "fresh_subset.jsonl"
+            tw, tc = validate_cli_modes(
+                write=True, check=False, out_path=fresh_out, truth_path=None,
+                only_arg="p1_mid", requested_specs=p1_only, full_suite_names=full_names, default_out=default_truth,
+            )
+            self.assertEqual((tw, tc), (fresh_out, None))
+            atomic_write_truth(fresh_out, [sample_truth_row("p1_mid")], requested_specs=p1_only, default_out=default_truth)
+            rows_fresh, _ = load_truth_file(fresh_out)
+            self.assertEqual([r["scenario"] for r in rows_fresh], ["p1_mid"])
+            self.assertEqual(default_truth.read_text(encoding="utf-8"), orig_content)
+
+            # Full 9-scenario update onto default_truth IS allowed.
+            tw, tc = validate_cli_modes(
+                write=True, check=False, out_path=None, truth_path=None,
+                only_arg=None, requested_specs=full_9, full_suite_names=full_names, default_out=default_truth,
+            )
+            self.assertEqual((tw, tc), (default_truth, None))
+
+    def test_d2_atomic_write_preserves_original_on_every_failure(self):
+        full_9 = scenarios_list(include_tier3=True)
+        default_7 = scenarios_list(include_tier3=False)
+        rows_9 = [sample_truth_row(s.name, polling=bool(s.allowed_polling_phases)) for s in full_9]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            truth = tmp_dir / "truth.jsonl"
+            sentinel_rows = [dict(r, main_orig_biz=r["main_orig_biz"] + 3, main_reb_biz=r["main_reb_biz"] + 3,
+                                  main_orig_regex_triples=r["main_orig_regex_triples"] + 1,
+                                  main_reb_regex_triples=r["main_reb_regex_triples"] + 1)
+                             for r in rows_9]
+            sentinel_bytes = (
+                "\n".join(json.dumps(r, sort_keys=True) for r in sentinel_rows) + "\n"
+            ).encode("utf-8")
+            truth.write_bytes(sentinel_bytes)
+
+            # 1. Crash during os.replace leaves original intact and cleans up temp file.
+            def failing_replace(_src, _dst):
+                raise OSError("simulated atomic rename failure")
+
+            with self.assertRaises(OSError):
+                atomic_write_truth(truth, rows_9, requested_specs=full_9, default_out=truth, replace_fn=failing_replace)
+            self.assertEqual(truth.read_bytes(), sentinel_bytes)
+            self.assertEqual([p.name for p in tmp_dir.iterdir()], ["truth.jsonl"])
+
+            # 2. NaN serialization failure leaves original intact and cleans up temp file.
+            nan_rows = copy.deepcopy(rows_9)
+            nan_rows[0]["main_orig_biz"] = float("nan")
+            with self.assertRaises(ValueError):
+                atomic_write_truth(truth, nan_rows, requested_specs=full_9, default_out=truth)
+            self.assertEqual(truth.read_bytes(), sentinel_bytes)
+            self.assertEqual([p.name for p in tmp_dir.iterdir()], ["truth.jsonl"])
+
+            # 3. Missing executed scenario leaves original intact.
+            with self.assertRaises(ValueError):
+                atomic_write_truth(truth, rows_9[:-1], requested_specs=full_9, default_out=truth)
+            self.assertEqual(truth.read_bytes(), sentinel_bytes)
+
+            # 4. Direct shrunken write (7 vs existing 9) fails and preserves original.
+            with self.assertRaises(ValueError):
+                atomic_write_truth(truth, rows_9[:7], requested_specs=default_7, default_out=truth)
+            self.assertEqual(truth.read_bytes(), sentinel_bytes)
+
+            # 4b. Debug/dev-diag rows targeting default_out MUST fail and preserve original.
+            debug_rows = copy.deepcopy(rows_9)
+            debug_rows[0]["dev_diag_count"] = 37
+            debug_rows[0]["gdext_reb"] = 45
+            with self.assertRaises(ValueError):
+                atomic_write_truth(truth, debug_rows, requested_specs=full_9, default_out=truth)
+            self.assertEqual(truth.read_bytes(), sentinel_bytes)
+
+            # 4c. Writing debug rows to a DISTINCT --out path IS allowed.
+            debug_out = tmp_dir / "debug_export.jsonl"
+            atomic_write_truth(debug_out, debug_rows, requested_specs=full_9, default_out=truth)
+            self.assertEqual(truth.read_bytes(), sentinel_bytes)
+            debug_out.unlink()
+
+            # 4d. Non-zero main_diffs or broken invariant rows MUST fail schema validation.
+            bad_diff_rows = copy.deepcopy(rows_9)
+            bad_diff_rows[0]["main_diffs"] = 1
+            with self.assertRaises(ValueError):
+                atomic_write_truth(truth, bad_diff_rows, requested_specs=full_9, default_out=truth)
+            self.assertEqual(truth.read_bytes(), sentinel_bytes)
+
+            bad_inv_rows = copy.deepcopy(rows_9)
+            bad_inv_rows[0]["main_non_regex_biz"] += 1
+            with self.assertRaises(ValueError):
+                atomic_write_truth(truth, bad_inv_rows, requested_specs=full_9, default_out=truth)
+            self.assertEqual(truth.read_bytes(), sentinel_bytes)
+
+            # 4e. Directory target is rejected cleanly.
+            with self.assertRaises(ValueError):
+                atomic_write_truth(tmp_dir, rows_9, requested_specs=full_9, default_out=truth)
+            with self.assertRaises(ValueError):
+                load_truth_file(tmp_dir)
+
+            # 5. Valid atomic write replaces cleanly with zero leftover temp files and preserves mode.
+            truth.chmod(0o644)
+            atomic_write_truth(truth, rows_9, requested_specs=full_9, default_out=truth)
+            loaded_rows, _ = load_truth_file(truth)
+            self.assertEqual(loaded_rows, rows_9)
+            self.assertEqual(truth.stat().st_mode & 0o777, 0o644)
+            self.assertEqual([p.name for p in tmp_dir.iterdir()], ["truth.jsonl"])
+
+    def test_d2_independent_verify_against_truth_detects_mismatches_and_is_readonly(self):
+        full_9 = scenarios_list(include_tier3=True)
+        rows_9 = [sample_truth_row(s.name, polling=bool(s.allowed_polling_phases)) for s in full_9]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            truth = Path(tmp) / "truth.jsonl"
+            atomic_write_truth(truth, rows_9, requested_specs=full_9, default_out=truth)
+            before_bytes = truth.read_bytes()
+
+            # Exact match succeeds and does not modify truth file.
+            verify_against_truth(rows_9, truth, requested_specs=full_9, strict_main=True)
+            self.assertEqual(truth.read_bytes(), before_bytes)
+
+            # Flipping polling_regex_allowed on a non-polling scenario MUST fail.
+            flipped = copy.deepcopy(rows_9)
+            flipped[0]["polling_regex_allowed"] = True
+            with self.assertRaises(ValueError):
+                verify_against_truth(flipped, truth, requested_specs=full_9, strict_main=True)
+
+            # Changing server count MUST fail.
+            bad_srv = copy.deepcopy(rows_9)
+            bad_srv[0]["servers"]["server#1"]["count"] = 136
+            with self.assertRaises(ValueError):
+                verify_against_truth(bad_srv, truth, requested_specs=full_9, strict_main=True)
+
+            # Dev diagnostic map in strict_main MUST fail.
+            bad_diag = copy.deepcopy(rows_9)
+            bad_diag[0]["dev_diag_count"] = 1
+            with self.assertRaises(ValueError):
+                verify_against_truth(bad_diag, truth, requested_specs=full_9, strict_main=True)
+
+            # Empty results MUST fail (no silent 0-scenario pass).
+            with self.assertRaises(ValueError):
+                verify_against_truth([], truth, requested_specs=full_9, strict_main=True)
+
+            # Corrupted truth fixture (main_diffs != 0) MUST fail at load_truth_file().
+            corrupt_truth = Path(tmp) / "corrupt_truth.jsonl"
+            corrupt_rows = copy.deepcopy(rows_9)
+            corrupt_rows[0]["main_diffs"] = 2
+            corrupt_truth.write_text(
+                "\n".join(json.dumps(r, sort_keys=True) for r in corrupt_rows) + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                load_truth_file(corrupt_truth)
+
+            # CLI --write onto default_out without --strict-main MUST fail fast.
+            with self.assertRaises(ValueError):
+                validate_cli_modes(
+                    write=True, check=False, out_path=None, truth_path=None,
+                    only_arg=None, requested_specs=full_9, full_suite_names=[s.name for s in full_9],
+                    default_out=truth, strict_main=False,
+                )
+            with self.assertRaises(SystemExit) as ctx:
+                scene_main(["--all", "--write"])
+            self.assertNotEqual(ctx.exception.code, 0)
+
+            self.assertEqual(truth.read_bytes(), before_bytes)
+
+    # ------------------------------------------------------------------ D4 extended scenarios & two-process truth
+    def test_d4_extended_selector_gates_and_all_11_scenarios(self):
+        for name in ("p3_diffeq_tier3", "p2_two_process_remote"):
+            with self.assertRaises(ValueError) as ctx:
+                resolve_selected_scenarios(name, include_tier3=True, include_extended=False)
+            self.assertIn("--include-extended", str(ctx.exception))
+
+        ext = resolve_selected_scenarios(
+            "p3_diffeq_tier3,p2_two_process_remote", include_tier3=False, include_extended=True,
+        )
+        self.assertEqual([s.name for s in ext], ["p3_diffeq_tier3", "p2_two_process_remote"])
+        for spec in ext:
+            self.assertEqual(spec.allowed_polling_phases, frozenset())
+
+        self.assertEqual(len(scenarios_list(include_tier3=False, include_extended=False)), 7)
+        self.assertEqual(len(scenarios_list(include_tier3=True, include_extended=False)), 9)
+        self.assertEqual(len(scenarios_list(include_tier3=True, include_extended=True)), 11)
+
+    def test_d4_two_process_truth_schema_atomic_write_and_verify(self):
+        all_11 = scenarios_list(include_tier3=True, include_extended=True)
+        full_9 = scenarios_list(include_tier3=True, include_extended=False)
+        all_names = [s.name for s in all_11]
+
+        def row_for(spec: ScenarioSpec) -> dict:
+            if spec.kind == "two_process":
+                host = dict(
+                    sample_truth_row(f"{spec.name}[host]", polling=False),
+                    servers={"server#1": {"count": 140, "sha": "610f6c812f486c0b"}},
+                    main_orig_biz=192, main_reb_biz=192, main_non_regex_biz=174,
+                    main_orig_regex_triples=6, main_reb_regex_triples=6,
+                )
+                remote = dict(
+                    sample_truth_row(f"{spec.name}[remote]", polling=False),
+                    servers={},
+                    main_orig_biz=270, main_reb_biz=270, main_non_regex_biz=174,
+                    main_orig_regex_triples=32, main_reb_regex_triples=32,
+                )
+                return dict(scenario=spec.name, kind="two_process", host=host, remote=remote)
+            return sample_truth_row(spec.name, polling=bool(spec.allowed_polling_phases))
+
+        rows_11 = [row_for(s) for s in all_11]
+        with tempfile.TemporaryDirectory() as tmp:
+            truth = Path(tmp) / "truth_11.jsonl"
+            atomic_write_truth(truth, rows_11, requested_specs=all_11, default_out=truth)
+            orig_bytes = truth.read_bytes()
+
+            # Independent verification of all 11 succeeds.
+            verify_against_truth(rows_11, truth, requested_specs=all_11, strict_main=True)
+
+            # Mutating remote main_orig_biz fails loudly.
+            bad_remote = copy.deepcopy(rows_11)
+            bad_remote[-1]["remote"]["main_orig_biz"] = 273
+            bad_remote[-1]["remote"]["main_orig_regex_triples"] = 33
+            with self.assertRaises(ValueError):
+                verify_against_truth(bad_remote, truth, requested_specs=all_11, strict_main=True)
+
+            # Mutating host server count fails loudly.
+            bad_host = copy.deepcopy(rows_11)
+            bad_host[-1]["host"]["servers"]["server#1"]["count"] = 139
+            with self.assertRaises(ValueError):
+                verify_against_truth(bad_host, truth, requested_specs=all_11, strict_main=True)
+
+            # Shrinking 11-scenario truth down to 9 (--include-tier3 without --include-extended) fails loudly!
+            with self.assertRaises(ValueError) as ctx:
+                validate_cli_modes(
+                    write=True, check=False, out_path=None, truth_path=None,
+                    only_arg=None, requested_specs=full_9, full_suite_names=all_names, default_out=truth,
+                )
+            self.assertIn("p3_diffeq_tier3", str(ctx.exception))
+            self.assertIn("p2_two_process_remote", str(ctx.exception))
+            self.assertEqual(truth.read_bytes(), orig_bytes)
+
+    # ------------------------------------------------------------------ Existing static & fixture tests
     def test_canonical_reb_release_mapping_and_bounds(self):
         def rel_ev(label: str, *, delta: int = 1, rank: int = 0, ev: str | None = None, resub: bool = False) -> dict:
             return dict(
-                ordinal=0, delta=delta, seq=0, phase="m1", site="0x4000",
-                label=label, ev=ev, ctor=None, resub=resub, release=True, site_rank=rank,
+                ordinal=0, delta=delta, seq=0, role="main", phase="m1", site="0x4000",
+                label=label, ev=ev, ctor=None, resub=resub, polling_rx=False, release=True, site_rank=rank,
             )
 
         self.assertEqual(
@@ -311,17 +1077,14 @@ class HashMapOrderTests(unittest.TestCase):
             canonical_reb_release(rel_ev("<gw2_rebuild::graphwar_game_server::GameServerData>::new", rank=1), 0, []),
             "ModuleContainer::new",
         )
-        # ICF-merged Rc::new_cyclic resolves concrete manager via caller symbol.
         icf_lbl = (
             "<gw2_rebuild::graphwar_soldier_manager::GraphwarSoldierManager>::new <- "
             "<alloc::rc::Rc<core::cell::RefCell<gw2_rebuild::graphwar_computer_player_manager::GraphwarComputerPlayerManager>>>::new_cyclic_in"
         )
         self.assertEqual(canonical_reb_release(rel_ev(icf_lbl), 0, []), "GraphwarSoldierManager::new")
-        # Merged delta=2 multi-map constructors split cleanly by sub-index.
         ban_ev = rel_ev("<gw2_rebuild::graphwar_ban_list::GraphwarBanList>::new", delta=2)
         self.assertEqual(canonical_reb_release(ban_ev, 0, []), "BanList::new#0(banned)")
         self.assertEqual(canonical_reb_release(ban_ev, 1, []), "BanList::new#1(by_connection)")
-        # Out-of-bounds site rank degrades to an explicit mismatch tag instead of IndexError.
         self.assertTrue(
             canonical_reb_release(rel_ev("<GraphwarTextureLoader>::load_with_slot", rank=99), 0, []).startswith("REL_OOB:")
         )
@@ -338,6 +1101,8 @@ class HashMapOrderTests(unittest.TestCase):
         if ORIG_SO.exists():
             sites, all_fdes = extract_orig_k0_sites(ORIG_SO)
             fde_starts = {a for a, _ in all_fdes}
+            self.assertIn(ORIG_RESUB_FN, fde_starts)
+            self.assertIn(ORIG_FORCE_UPDATE_CB_FN, fde_starts)
             for addr in ORIG_FN_NAMES:
                 self.assertIn(addr, fde_starts)
             for s in sites:
@@ -351,21 +1116,23 @@ class HashMapOrderTests(unittest.TestCase):
         self.assertEqual(ledger_rows[2][4], "ModuleContainer::new")
 
         if OUT.exists():
-            rows = [json.loads(l) for l in OUT.read_text().splitlines() if l.strip()]
+            rows, _ = load_truth_file(OUT)
             names = [r["scenario"] for r in rows]
             self.assertIn("p1_mid", names)
             self.assertIn("p3_paired_turn", names)
             self.assertIn("p5_client_screens", names)
             for r in rows:
-                self.assertEqual(r["gdext_orig"], 32)
-                self.assertEqual(r["gdext_reb"], 27)
-                self.assertEqual(r["dev_diag_count"], 0)
-                self.assertEqual(r["main_diffs"], 0)
-                self.assertEqual(r["main_non_regex_biz"], r["main_orig_biz"] - 3 * r["main_orig_regex_triples"])
-                self.assertEqual(r["main_non_regex_biz"], r["main_reb_biz"] - 3 * r["main_reb_regex_triples"])
-                if not r.get("polling_regex_allowed"):
-                    self.assertEqual(r["main_orig_biz"], r["main_reb_biz"])
-                    self.assertEqual(r["main_orig_regex_triples"], r["main_reb_regex_triples"])
+                sub_rows = [r["host"], r["remote"]] if r.get("kind") == "two_process" else [r]
+                for sr in sub_rows:
+                    self.assertEqual(sr["gdext_orig"], 32)
+                    self.assertEqual(sr["gdext_reb"], 27)
+                    self.assertEqual(sr["dev_diag_count"], 0)
+                    self.assertEqual(sr["main_diffs"], 0)
+                    self.assertEqual(sr["main_non_regex_biz"], sr["main_orig_biz"] - 3 * sr["main_orig_regex_triples"])
+                    self.assertEqual(sr["main_non_regex_biz"], sr["main_reb_biz"] - 3 * sr["main_reb_regex_triples"])
+                    if not sr.get("polling_regex_allowed"):
+                        self.assertEqual(sr["main_orig_biz"], sr["main_reb_biz"])
+                        self.assertEqual(sr["main_orig_regex_triples"], sr["main_reb_regex_triples"])
 
 
 if __name__ == "__main__":
