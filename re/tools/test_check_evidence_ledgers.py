@@ -41,6 +41,18 @@ LEDGER_FILES = (
     "unknown_b_weak.tsv",
     "unknown_c_mid.tsv",
     "unknown_c_edge.tsv",
+    "v2_task_b_review.tsv",
+    "v2_task_c1_intersect.tsv",
+    "v2_task_c23_parents.tsv",
+    "v2_task_c48_offdenom.tsv",
+    "v2_task_d12_calls.tsv",
+    "v2_task_d34_calls_lea.tsv",
+    "v2_task_e13_short.tsv",
+    "v2_task_e2_short.tsv",
+    "v2_task_f_c5missed.tsv",
+    "v2_task_g13_preclass.tsv",
+    "v2_task_g46_preclass.tsv",
+    "v2_task_h_missing_fdes.tsv",
 )
 
 
@@ -97,10 +109,12 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
         self.assertEqual(summary["c08_rows"], 261)
         self.assertEqual(summary["t248_rows"], 248)
         self.assertEqual(summary["gte_rows"], 132)
-        self.assertEqual(summary["gt_real_missing"], 0)
+        self.assertEqual(summary["gt_real_missing"], 3)
         self.assertEqual(summary["audit194_rows"], 194)
-        self.assertEqual(summary["unknown_b_rows"], 121)
+        self.assertEqual(summary["unknown_b_rows"], 115)
         self.assertEqual(summary["unknown_c_rows"], 264)
+        self.assertEqual(summary["v2_in_denom_rows"], 970)
+        self.assertEqual(summary["v2_off_denom_rows"], 1557)
         self.assertEqual(summary["cph_rows"], 24)
 
     def test_helper_locations_must_point_to_the_named_source(self) -> None:
@@ -212,7 +226,7 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x37f7f0", "layer", "L-none")
             mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x47e180", "cls", "real-missing")
             errors, summary = cel.validate_ledgers(fx, self.elf_index)
-            self.assertEqual(summary["gt_real_missing"], 1)
+            self.assertEqual(summary["gt_real_missing"], 4)
             self.assertTrue(any("missing_in_gt=['0x37f7f0']" in e for e in errors), errors)
             self.assertTrue(any("library addresses still" in e for e in errors), errors)
 
@@ -238,7 +252,7 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             self.assertEqual(len(dropped), len(edge_lines) - 1)
             edge_path.write_text("\n".join(dropped) + "\n", encoding="utf-8")
             errors, _ = cel.validate_ledgers(fx, self.elf_index)
-            self.assertTrue(any("unknown_bc entry at 0x438220" in e for e in errors), errors)
+            self.assertTrue(any("L6-v2-task-b entry at 0x438220" in e for e in errors), errors)
             self.assertTrue(any("unknown_bc entry at 0x39ef30" in e for e in errors), errors)
             self.assertTrue(any("Unexpected" in e or "unexpected L6-unknown-c starts" in e for e in errors), errors)
             self.assertTrue(any("unknown_c_edge.tsv expected 97 rows" in e for e in errors), errors)
@@ -282,7 +296,7 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             mutate_tsv_row(path, "addr", "0x3c0030", "name", cel.ARG_COLLECTORS[0x3BFB50])
             mutate_tsv_row(path, "addr", "0x3bfb50", "name", cel.ARG_COLLECTORS[0x3C0030])
             errors, summary = cel.validate_ledgers(fx, self.elf_index)
-            self.assertEqual(summary["gt_real_missing"], 0)
+            self.assertEqual(summary["gt_real_missing"], 3)
             for addr in cel.ARG_COLLECTORS:
                 self.assertTrue(any(f"startup collector at {addr:#x}" in e for e in errors), errors)
 
@@ -413,12 +427,12 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             self.assertTrue(any("0x4801ad" in e and "parent FDE" in e for e in errors), errors)
             self.assertTrue(any("0x485c10" in e and "parent_fde" in e for e in errors), errors)
 
-        # 4b. Wrong module on closure:recovered (0x438220) in global_triage.tsv
+        # 4b. Wrong module on closure:recovered (0x438220, now owned by L6-v2-task-b) in global_triage.tsv
         with tempfile.TemporaryDirectory() as tmp:
             fx = copy_ledgers(Path(tmp))
             mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x438220", "module", "src/graphwar_game_server.rs")
             errors, _ = cel.validate_ledgers(fx, self.elf_index)
-            self.assertTrue(any("unknown_bc entry at 0x438220" in e for e in errors), errors)
+            self.assertTrue(any("L6-v2-task-b entry at 0x438220" in e for e in errors), errors)
 
         # 4c. Wrong evidence grade (mismatching grade in evid AND forbidden '推断' in resolved ledger)
         with tempfile.TemporaryDirectory() as tmp:
@@ -526,6 +540,44 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 1, f"expected exit 1, got {res.returncode}: {res.stdout}\n{res.stderr}")
             self.assertIn("0x4c1ae0", res.stderr)
+
+    def test_v2_ledger_tamper_preclass_and_offdenom_leakage_rejected(self) -> None:
+        """Campaign v2 negative tests: tampering a resolved v2 row, leaking a preclass row
+        into global_triage.tsv, or leaking an off-denom FDE address MUST be rejected."""
+        # 1. Tamper resolved v2_task_d12_calls.tsv cls (0x4eb2c0 real-missing -> na:other)
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "v2_task_d12_calls.tsv", "addr", "0x4eb2c0", "cls", "na:other")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("L6-v2-d12 entry at 0x4eb2c0" in e for e in errors), errors)
+
+        # 2. Leak a preclass row from v2_task_g13_preclass.tsv (0x3b7460) into L6-v2-g13
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x3b7460", "cls", "na:gdext-glue")
+            mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x3b7460", "layer", "L6-v2-g13")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("v2 preclass/unknown leakage" in e and "0x3b7460" in e for e in errors), errors)
+
+        # 3. Leak an in-denominator Ghidra address into off-denom ledger v2_task_c1_intersect.tsv
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            p = fx / "v2_task_c1_intersect.tsv"
+            lines = p.read_text(encoding="utf-8").splitlines()
+            cells = lines[1].split("\t")
+            cells[0] = "0x3a22f0"  # in-denominator Ghidra start
+            lines[1] = "\t".join(cells)
+            p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("v2 off-denom leakage" in e and "0x3a22f0" in e for e in errors), errors)
+
+        # 4. Tamper non-248 real-missing set by dropping 0x4b9490 to na:other in global_triage.tsv
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x4b9490", "cls", "na:other")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("non-248 real-missing set" in e for e in errors), errors)
+            self.assertTrue(any("L6-v2-d34 entry at 0x4b9490" in e for e in errors), errors)
 
 
 if __name__ == "__main__":

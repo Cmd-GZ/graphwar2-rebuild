@@ -6761,3 +6761,59 @@ done
 "$P" -m unittest discover -s re/tools -p test_check_evidence_ledgers.py -v
 python3 re/tools/check_status.py
 ```
+
+## 228. Campaign v2 全库审计、调用图修复与 C-08 收口
+
+〔逐位/观测〕在 [§226](#226-194-条启发式候选的六组逐地址实证清底) 与 [§227](#227-385-条未知起点的跨台账与边界实证审计task-b--task-c) 之后，Campaign v2 对全库工具链、剩余 `unknown`、分母外 `.text` FDE 与历史悬案 C-08 开展了四阶段系统审计（A1–A4、B1–B4、C1–C8、D1–D4、E1–E3、F、G1–G6、H）并经 R1–R4 独立对抗复核，所有校验器均通过 `python -O` 无断言检查：
+
+1. **工具链加固与调用图归属修复（A1–A4）**：
+   - **A1 / A2 / A4**：在 [check_status.py](../tools/check_status.py)、[test_denom_owners.py](../tools/test_denom_owners.py)、[check_evidence_ledgers.py](../tools/check_evidence_ledgers.py) 与 [test_check_evidence_ledgers.py](../tools/test_check_evidence_ledgers.py) 中落实逐地址桶绑定、Layer-1/Layer-2 符号真名强校验、非循环自证与 `-O` 安全（零 `ast.Assert`）。
+   - **A3**：修复 [global_triage.py](../tools/global_triage.py) 早期 `bisect_right(starts, tgt) - 1` 将 `.plt`、`__lcxx_override`、函数间隙、缺漏 FDE 与指令错位调用错误归并到前驱 Ghidra 起点的问题，升级至 cache v3（精确 `.eh_frame` / no-FDE 代码单元划分），新增 `caller_fns`、`indirect_callers`、`indirect_caller_fns` 与保留追溯列 `callers_legacy`（不参与分类）。修复后原 `L4-prop` 新浮现 3 条 `real-missing/prop:game`：`0x497270` 与 `0x508910` 在 D1/D2 中实证归为标准库/第三方特化，`0x43c3c0` 诚实保留为 `real-missing/prop:game`（`L4-prop`）。
+
+2. **八组在分母实证定型层（`L6-v2-*`，共 `970` 条入表；严格隔离 `preclass` 与 `unknown`）**：
+
+| 层 / 批次 | 台账与校验器 | 总行 | 入表 `L6-v2-*` | 未入表（`preclass` / `unknown` / 既有 `L6`） | 核心结论（证据等级） |
+|---|---|---:|---:|---:|---|
+| `L6-v2-task-b`（B1–B4） | [v2_task_b_review.tsv](../fixtures/v2_task_b_review.tsv) / `v2_task_b_review.py` | 8 | **8** | 0（覆盖原 `L6-unknown-b-*` 6 址） | 〔观测〕闭合 B1（`0x43d1c0` 3-type `Arc<T>::drop_slow`）与 B2（`0x460c20` 6-type `RawVec::grow_one`）；**正式关闭 C-08（202/202）**（`0x52da20` `hyper`、`0x52fb80` `tokio::sync::oneshot`、`0x537c80` `Cursor<Vec<u8>>::read_until`）；B4 将 `0x438780`/`0x438830` 改判为 `na:std-mono/spec-std`（消除与父方法双计），保留 `0x438220` 为 `implemented/closure:recovered` 并标记 2 处源码缺口。 |
+| `L6-v2-c23`（C2/C3） | [v2_task_c23_parents.tsv](../fixtures/v2_task_c23_parents.tsv) / `v2_task_c23_parents.py` | 136 | **110** | 7 已在 `L6-unknown-b-std` 一致；19 分母外不入表 | 〔观测〕264 条 `unknown_c` 切段对应的 136 个宿主父 FDE 全部定型（`na:std-mono 46 / na:other 87 / na:gdext-glue 3`，0 条漏检游戏函数）。 |
+| `L6-v2-d12`（D1/D2） | [v2_task_d12_calls.tsv](../fixtures/v2_task_d12_calls.tsv) / `v2_task_d12_calls.py` | 95 | **95** | 0 | 〔逐位/观测〕游戏直调未知 FDE 全量定型；发现 1 条独立未建方法边界 **`0x4eb2c0`**（`EffectDrawer::clear_state`，`real-missing/entry:no-loc`，`逐位`）；解决 A3 浮现的 `0x497270`（`RawTable`）与 `0x508910`（`flate2::GzEncoder`）。 |
+| `L6-v2-d34`（D3/D4） | [v2_task_d34_calls_lea.tsv](../fixtures/v2_task_d34_calls_lea.tsv) / `v2_task_d34_calls_lea.py` | 40 | **40** | 0 | 〔逐位/观测〕GOT/LEA 游戏关联未知 FDE 全量定型；发现 1 条 Linux 专用信号处理器 **`0x4b9490`**（`backtracer::signal_handler`，`real-missing/backtracer`，`观测`）。 |
+| `L6-v2-e13`（E1/E3） | [v2_task_e13_short.tsv](../fixtures/v2_task_e13_short.tsv) / `v2_task_e13_short.py` | 286 | **280** | 6 `verdict=unknown` 保持 `unknown` | 〔逐位/观测〕≤32 B 短函数（E1/E3）实证定型 280 条（`openh264`、`libc++abi`、`godot-core`、`tiny_http`、`std` 等），0 条游戏逻辑。 |
+| `L6-v2-e2`（E2） | [v2_task_e2_short.tsv](../fixtures/v2_task_e2_short.tsv) / `v2_task_e2_short.py` | 273 | **265** | 8 `verdict=unknown` 保持 `unknown` | 〔观测〕≤32 B 短函数（E2）实证定型 265 条（`third-party`、`Any::type_id`、`fmt`、`godot-core`、`classdb:register`），0 条游戏逻辑。 |
+| `L6-v2-g13`（G1–G3） | [v2_task_g13_preclass.tsv](../fixtures/v2_task_g13_preclass.tsv) / `v2_task_g13_preclass.py` | 1,049 | **106** | 943 `verdict=preclass` 严禁入表 | 〔观测/推断〕>32 B 中小函数仅将 106 条独立实证 `verdict=resolved` 接入 `L6-v2-g13`；其余 943 条 `preclass`（`推断`）仅保留在独立台账供后续批次使用，0 条游戏函数。 |
+| `L6-v2-g46`（G4–G6） | [v2_task_g46_preclass.tsv](../fixtures/v2_task_g46_preclass.tsv) / `v2_task_g46_preclass.py` | 684 | **66** | 618 `verdict=preclass` 严禁入表 | 〔观测/推断〕>32 B 大函数仅将 66 条独立实证 `verdict=resolved`（45 `ring_crypto_asm` + 19 `String::write_char` + 2 `thread::Builder::spawn_unchecked_`）接入 `L6-v2-g46`；618 条 `preclass` 严禁入表，0 条游戏函数。 |
+
+3. **五组冻结分母外 `.text` FDE 独立台账（合计 `1,557` 条，与 13,263 Ghidra 起点严格零重叠，绝不混入 `global_triage.tsv`）**：
+   - `v2_task_c1_intersect.tsv`（**6** 条：C1 交集 FDE，全 `resolved`：`4 na:other + 2 na:std-mono`，0 漏检游戏行为）；
+   - `v2_task_c23_parents.tsv` 分母外子集（**19** 条：`in_ghidra_13263=false` 父 FDE，全 `resolved`）；
+   - `v2_task_c48_offdenom.tsv`（**177** 条：C4–C8 独立分母外 FDE，0 新游戏助手 / 0 源码缺口）；
+   - `v2_task_f_c5missed.tsv`（**21** 条：补扫修复原 C5 扫描器遗漏的 RIP-LEA 与 vtable 槽引用 FDE，全为 `std::fmt`/库代码，0 源码缺口）；
+   - `v2_task_h_missing_fdes.tsv`（**1,334** 条：`H_rest` 剩余分母外 FDE，7 `resolved` + 1,327 `preclass`，0 漏检游戏行为）。
+
+4. **新暴露的 4 处真实 `src/*.rs` 缺口与台账勘误（保留诚实记录，不越界修改 `src/`）**：
+   - **`0x4eb2c0`（`EffectDrawer::clear_state`，`逐位`，D1/D2）**：Linux 2.0.60 独立 388 B 方法，由 `GraphwarPlane::clear_state`（`0x4bdf71`）调用；当前 `src/graphwar_plane.rs:706` 内联重建 `runtime.groups`，`src/effect_drawer.rs` 尚缺独立 `EffectDrawer::clear_state(&mut self)` 方法边界，且 `re/fixtures/cross_platform_helpers.tsv:36` 将其误标为 `historical-standalone`（与 Linux 2.0.60 真机实证冲突，待后续源码与台账同步修正）。
+   - **`0x4b9490`（`backtracer::signal_handler`，`观测`，D3/D4）**：Linux 专用 `extern "C" fn(c_int)`，由 `GraphwarRootNode::ready`（`0x3a2e2b`）通过 `libc::signal` 注册至 `SIGUSR1`（10）与 `SIGUSR2`（12）；`src/backtracer.rs` 尚缺对应信号处理器。
+   - **`0x438220`（`GraphwarCrashReporter::send_pending_report::{closure#0}`，`观测`，B4）**：`src/graphwar_crash_reporter.rs` 已存在对应实现，但生产启动/退出路径尚未完成接线。
+   - **`0x438830`（`GraphwarGameServer::start::{closure#0}`，`观测`，B4）**：地址本身为 `std::sys::backtrace::__rust_begin_short_backtrace` 跳板（已改判 `na:std-mono/spec-std` 避免与 `GraphwarGameServer::start` 双计），但比对暴露 `src/graphwar_game_server.rs` 线程启动闭包存在行为细节差异待后续对齐。
+
+5. **收官后的 `global_triage.tsv`（冻结分母 `13,263` / `527` 均不变）**：
+   - `implemented = 556`（`426 F1 + 127 entry:no-loc + 2 entry:split-loc + 1 closure:recovered`）
+   - `real-missing = 3`（历史 `triage_248_audit.tsv` 待查 `0`；非 248 实缺/候选 `3`：`0x43c3c0` `L4-prop`、`0x4eb2c0` `L6-v2-d12`、`0x4b9490` `L6-v2-d34`）
+   - `na:std-mono = 2,144`、`na:gdext-glue = 1,568`、`na:other = 7,253`、`unknown = 1,739`（较前轮 `2,508` / A3 后 `2,668` 净收敛 `769` / `929` 条；剩余 1,739 条仍保持诚实 `unknown`，无任何 `preclass` 混入）。
+
+```bash
+P=.reference/venv/bin/python
+for s in v2_task_b_review v2_task_c1_intersect v2_task_c23_parents v2_task_c48_offdenom \
+         v2_task_d12_calls v2_task_d34_calls_lea v2_task_e13_short v2_task_e2_short \
+         v2_task_f_c5missed v2_task_g13_preclass v2_task_g46_preclass v2_task_h_missing_fdes
+do
+    "$P" -O "re/tools/$s.py" --check
+done
+"$P" -O re/tools/global_triage.py --control
+"$P" -O re/tools/global_triage.py --self-check
+"$P" -O re/tools/global_triage.py --check-entries
+"$P" -O re/tools/global_triage.py --denom-outside --check-ledger
+"$P" -O re/tools/check_evidence_ledgers.py --check
+PYTHONPATH=re/tools "$P" -O -m unittest test_denom_owners test_global_triage test_check_evidence_ledgers test_audit194_negative test_hashmap_order_scene
+python3 -O re/tools/check_status.py
+```

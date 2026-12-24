@@ -475,7 +475,7 @@ class TestAudit194Negative(unittest.TestCase):
                 perturbed.append(line)
                 continue
             layer = cells[hdr.index("layer")]
-            if layer.startswith("L6-unknown-"):
+            if layer.startswith(("L6-unknown-", "L6-v2-")):
                 mutated_n += 1
                 # Delete half, corrupt half to bogus implemented game rows
                 if mutated_n % 2 == 0:
@@ -488,7 +488,7 @@ class TestAudit194Negative(unittest.TestCase):
                 cells[hdr.index("cls")] = "implemented"
                 cells[hdr.index("module")] = "src/bogus_audit194.rs"
             perturbed.append("\t".join(cells))
-        self.assertEqual(mutated_n, 194 + 385)
+        self.assertEqual(mutated_n, 194 + 379 + 970)
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_gt = Path(tmp) / "global_triage.tsv"

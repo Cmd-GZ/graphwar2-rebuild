@@ -108,11 +108,47 @@ EXPECTED_C08_ROWS = 261
 EXPECTED_T248_ROWS = 248
 EXPECTED_GTE_ROWS = 132
 EXPECTED_GT_ROWS = 13263
+EXPECTED_NON_248_REAL_MISSING = frozenset({0x43C3C0, 0x4B9490, 0x4EB2C0})
 EXPECTED_GT_REAL_MISSING = (
     EXPECTED_T248_ROWS
     - len(CONFIRMED_LIBRARY_STARTS)
     - len(EXPECTED_PROMOTED_GAME_FNS)
     - EXPECTED_AUDIT194_ROWS
+    + len(EXPECTED_NON_248_REAL_MISSING)
+)
+V2_TASK_B_SUPERSEDED = frozenset({
+    0x43D1C0, 0x460C20, 0x438220, 0x438780, 0x438830, 0x537C80,
+})
+V2_C23_PRIOR_L6 = frozenset({
+    0x4846D0, 0x5091F0, 0x524520, 0x524920, 0x525830, 0x525A30, 0x526390,
+})
+V2_G13_FAMILY_SUB = {
+    "std_fmt_write_string": "spec-fmt",
+    "std_fmt_debug_error": "spec-fmt",
+    "std_sync_tls_io": "spec-std",
+    "hashbrown_swisstable": "spec-hash",
+    "gdext_class_name_init": "godot-core",
+    "gdext_drop_glue": "godot-core",
+    "gdext_glue": "godot-core",
+    "libcxxabi_demangle": "dep:libc++abi",
+    "http_reqwest_hyper_net": "third-party",
+    "libunwind_runtime": "dep:libunwind",
+    "ring_crypto_asm": "dep:ring",
+    "neli_netlink": "dep:neli",
+    "openh264_codec": "dep:openh264",
+    "clap_cli": "dep:clap",
+    "bytes_alloc_collections": "third-party",
+}
+V2_G46_FAMILY_SUB = {
+    "ring_crypto_asm": "dep:ring",
+    "std_fmt_write_char": "spec-fmt",
+    "std_thread_spawn_closure": "spec-std",
+}
+EXPECTED_V2_OFFDENOM_SPECS = (
+    ("v2_task_c1_intersect.tsv", "fde_start", 6),
+    ("v2_task_c48_offdenom.tsv", "addr", 177),
+    ("v2_task_f_c5missed.tsv", "fde_start", 21),
+    ("v2_task_h_missing_fdes.tsv", "fde_start", 1334),
 )
 EXPECTED_CPH_COUNTS = {
     "target-2.0.60-standalone": 2,
@@ -828,7 +864,15 @@ def validate_three_table_linkage(
 
     if gt_real_missing & (CONFIRMED_LIBRARY_STARTS | audit194_addrs):
         errors.append("3-table linkage mismatch: library addresses still in real-missing")
-    non_game = gt_real_missing | CONFIRMED_LIBRARY_STARTS | audit194_gt
+    t248_real_missing = gt_real_missing & t248_all
+    non_248_real_missing = gt_real_missing - t248_all
+    if non_248_real_missing != EXPECTED_NON_248_REAL_MISSING:
+        errors.append(
+            "3-table linkage mismatch: non-248 real-missing set "
+            f"{sorted(hex(a) for a in non_248_real_missing)} != "
+            f"expected {sorted(hex(a) for a in EXPECTED_NON_248_REAL_MISSING)}"
+        )
+    non_game = t248_real_missing | CONFIRMED_LIBRARY_STARTS | audit194_gt
     if t248_non_game != non_game:
         missing_in_gt = sorted(hex(a) for a in t248_non_game - non_game)
         extra_in_gt = sorted(hex(a) for a in non_game - t248_non_game)
@@ -1063,10 +1107,11 @@ def validate_three_table_linkage(
         )
     unknown_b_gt = {a for a, r in gt_by_addr.items() if r["layer"].startswith("L6-unknown-b-")}
     unknown_c_gt = {a for a, r in gt_by_addr.items() if r["layer"].startswith("L6-unknown-c-")}
-    if unknown_b_gt != b_addrs:
+    expected_b_gt = b_addrs - V2_TASK_B_SUPERSEDED
+    if unknown_b_gt != expected_b_gt:
         errors.append(
             "3-table linkage mismatch: unexpected L6-unknown-b starts: "
-            f"{sorted(hex(a) for a in unknown_b_gt ^ b_addrs)}"
+            f"{sorted(hex(a) for a in unknown_b_gt ^ expected_b_gt)}"
         )
     if unknown_c_gt != c_addrs:
         errors.append(
@@ -1074,6 +1119,8 @@ def validate_three_table_linkage(
             f"{sorted(hex(a) for a in unknown_c_gt ^ c_addrs)}"
         )
     for addr, exp in unknown_bc_expected.items():
+        if addr in V2_TASK_B_SUPERSEDED:
+            continue
         gt_row = gt_by_addr.get(addr, {})
         if exp["sub"] == "dup:ghidra-split":
             want_attr = "fragment"
@@ -1095,13 +1142,303 @@ def validate_three_table_linkage(
                 f"(gt_name={gt_row.get('name')!r}, tsv_name={exp['name']!r})"
             )
 
+    v2_stats = _validate_v2_ledgers(
+        global_triage_path.parent, gt_by_addr, errors, idx=idx
+    )
+
     return {
         "gt_rows": len(rows),
         "gt_real_missing": len(gt_real_missing),
         "audit194_rows": len(audit194_gt),
         "unknown_b_rows": len(unknown_b_gt),
         "unknown_c_rows": len(unknown_c_gt),
+        "v2_in_denom_rows": v2_stats["v2_in_denom_rows"],
+        "v2_off_denom_rows": v2_stats["v2_off_denom_rows"],
     }
+
+
+def _check_text_fde_start(
+    key: str, addr: int, idx: Optional[ElfEvidenceIndex], errors: List[str],
+    *, fde_end_str: Optional[str] = None, fde_size_str: Optional[str] = None,
+) -> None:
+    if idx is None:
+        return
+    text_end = idx.text_va + len(idx.text_bytes)
+    if not (idx.text_va <= addr < text_end):
+        errors.append(f"v2 ledger mismatch: {key} {addr:#x} not inside .text")
+        return
+    real_end = idx.frames.get(addr)
+    if real_end is None:
+        errors.append(f"v2 ledger mismatch: {key} {addr:#x} is not an ELF FDE start")
+        return
+    if fde_end_str is not None:
+        try:
+            fe = parse_hex(fde_end_str, f"{key} fde_end")
+            if fe != real_end:
+                errors.append(f"v2 ledger mismatch: {key} {addr:#x} fde_end={fe:#x} != ELF {real_end:#x}")
+        except ValueError as exc:
+            errors.append(str(exc))
+    if fde_size_str is not None:
+        try:
+            raw = fde_size_str.strip()
+            fsz = int(raw, 16) if raw.startswith("0x") else int(raw)
+            if fsz != real_end - addr:
+                errors.append(
+                    f"v2 ledger mismatch: {key} {addr:#x} fde_size={fsz:#x} != ELF {real_end - addr:#x}"
+                )
+        except ValueError:
+            errors.append(f"v2 ledger mismatch: {key} {addr:#x} invalid fde_size={fde_size_str!r}")
+
+
+def _validate_v2_ledgers(
+    fixtures_dir: Path,
+    gt_by_addr: Dict[int, Dict[str, str]],
+    errors: List[str],
+    idx: Optional[ElfEvidenceIndex] = None,
+) -> Dict[str, int]:
+    """Validate all 12 Campaign v2 ledgers (8 in-denominator formal layers + 5 off-denom sets)."""
+    v2_expected: Dict[int, Dict[str, str]] = {}
+    layer_expected_addrs: Dict[str, Set[int]] = collections.defaultdict(set)
+    must_stay_unknown: Dict[int, str] = {}
+    off_denom_total = 0
+
+    def record_in_denom(
+        layer: str, tsv_name: str, addr: int, cls: str, sub: str,
+        module: str, name: str, attributed: str, evid: str,
+    ) -> None:
+        if addr in v2_expected:
+            errors.append(f"v2 ledger mismatch: duplicate in-denom addr {addr:#x} in {tsv_name}")
+            return
+        v2_expected[addr] = {
+            "layer": layer, "tsv": tsv_name, "cls": cls, "sub": sub,
+            "module": module, "name": name, "attributed": attributed, "evid": evid,
+        }
+        layer_expected_addrs[layer].add(addr)
+
+    # 1. v2_task_b_review.tsv (8 rows)
+    tsv_name = "v2_task_b_review.tsv"
+    _, rows = read_tsv_rows(fixtures_dir / tsv_name)
+    if len(rows) != 8:
+        errors.append(f"v2 ledger mismatch: {tsv_name} expected 8 rows, got {len(rows)}")
+    for lineno, r in rows:
+        key = f"{tsv_name}:{lineno}"
+        addr = parse_hex(r["addr"], f"{key} addr")
+        _check_text_fde_start(key, addr, idx, errors, fde_size_str=r.get("fde_size"))
+        cls, sub = r["proposed_cls"].strip(), r["proposed_sub"].strip()
+        sym = r["concrete_symbol"].strip()
+        grade, tid, verdict = r["evidence_grade"].strip(), r["task_id"].strip(), r["verdict"].strip()
+        callers_s = r["linux_callers_and_slots"].strip()
+        if sub == "closure:recovered":
+            m = re.search(r"graphwarrust::([a-z0-9_]+)::", sym)
+            module = f"src/{m.group(1)}.rs" if m else "—"
+            attributed = "closure"
+        else:
+            module, attributed = "—", "entry"
+        evid = f"{grade} {tid} ({verdict}) {callers_s}；见 fixtures/{tsv_name} 与 tools/v2_task_b_review.py"
+        record_in_denom("L6-v2-task-b", tsv_name, addr, cls, sub, module, sym, attributed, evid)
+
+    # 2. v2_task_c23_parents.tsv (136 rows: 117 in-denom [7 prior L6 + 110 L6-v2-c23] + 19 off-denom)
+    tsv_name = "v2_task_c23_parents.tsv"
+    _, rows = read_tsv_rows(fixtures_dir / tsv_name)
+    if len(rows) != 136:
+        errors.append(f"v2 ledger mismatch: {tsv_name} expected 136 rows, got {len(rows)}")
+    c23_off = 0
+    for lineno, r in rows:
+        key = f"{tsv_name}:{lineno}"
+        addr = parse_hex(r["addr"], f"{key} addr")
+        _check_text_fde_start(
+            key, addr, idx, errors, fde_end_str=r.get("fde_end"), fde_size_str=r.get("fde_size")
+        )
+        if r.get("in_ghidra_13263") == "false":
+            c23_off += 1
+            if addr in gt_by_addr:
+                errors.append(f"v2 off-denom leakage: {key} {addr:#x} present in global_triage.tsv")
+            continue
+        cls, sub = r["proposed_cls"].strip(), r["proposed_sub"].strip()
+        sym = r["concrete_symbol"].strip()
+        if addr in V2_C23_PRIOR_L6:
+            gt_row = gt_by_addr.get(addr, {})
+            if gt_row.get("cls") != cls or gt_row.get("sub") != sub or gt_row.get("layer") != "L6-unknown-b-std":
+                errors.append(f"v2 ledger mismatch: {key} {addr:#x} prior L6-unknown-b-std mismatch")
+            continue
+        grade, subtask, owner = r["evidence_grade"].strip(), r["subtask"].strip(), r["owner_or_caller"].strip()
+        evid = f"{grade} {subtask} {owner}；见 fixtures/{tsv_name} 与 tools/v2_task_c23_parents.py"
+        record_in_denom("L6-v2-c23", tsv_name, addr, cls, sub, "—", sym, "entry", evid)
+    if c23_off != 19:
+        errors.append(f"v2 ledger mismatch: {tsv_name} expected 19 off-denom rows, got {c23_off}")
+    off_denom_total += c23_off
+
+    # 3. v2_task_d12_calls.tsv (95 rows)
+    tsv_name = "v2_task_d12_calls.tsv"
+    _, rows = read_tsv_rows(fixtures_dir / tsv_name)
+    if len(rows) != 95:
+        errors.append(f"v2 ledger mismatch: {tsv_name} expected 95 rows, got {len(rows)}")
+    for lineno, r in rows:
+        key = f"{tsv_name}:{lineno}"
+        addr = parse_hex(r["addr"], f"{key} addr")
+        _check_text_fde_start(
+            key, addr, idx, errors, fde_end_str=r.get("fde_end"), fde_size_str=r.get("fde_size")
+        )
+        cls, sub = r["cls"].strip(), r["sub"].strip()
+        sym = r["concrete_symbol"].strip()
+        grade, part, owner = r["evidence_grade"].strip(), r["partition"].strip(), r["owner_or_caller"].strip()
+        module = "—"
+        if cls == "real-missing":
+            m = re.search(r"graphwarrust::([a-z0-9_]+)::", sym)
+            if m:
+                module = f"src/{m.group(1)}.rs"
+        evid = f"{grade} {part} {owner}；见 fixtures/{tsv_name} 与 tools/v2_task_d12_calls.py"
+        record_in_denom("L6-v2-d12", tsv_name, addr, cls, sub, module, sym, "entry", evid)
+
+    # 4. v2_task_d34_calls_lea.tsv (40 rows)
+    tsv_name = "v2_task_d34_calls_lea.tsv"
+    _, rows = read_tsv_rows(fixtures_dir / tsv_name)
+    if len(rows) != 40:
+        errors.append(f"v2 ledger mismatch: {tsv_name} expected 40 rows, got {len(rows)}")
+    for lineno, r in rows:
+        key = f"{tsv_name}:{lineno}"
+        addr = parse_hex(r["addr"], f"{key} addr")
+        _check_text_fde_start(key, addr, idx, errors, fde_size_str=r.get("fde_size"))
+        cls, sub = r["proposed_cls"].strip(), r["proposed_sub"].strip()
+        sym = r["concrete_symbol"].strip()
+        grade, subtask, owner = r["evidence_grade"].strip(), r["subtask"].strip(), r["owner_or_caller"].strip()
+        module = "—"
+        if cls == "real-missing":
+            m = re.search(r"graphwarrust::([a-z0-9_]+)::", sym)
+            if m:
+                module = f"src/{m.group(1)}.rs"
+        evid = f"{grade} {subtask} {owner}；见 fixtures/{tsv_name} 与 tools/v2_task_d34_calls_lea.py"
+        record_in_denom("L6-v2-d34", tsv_name, addr, cls, sub, module, sym, "entry", evid)
+
+    # 5. v2_task_e13_short.tsv (286 rows: 280 resolved + 6 unknown)
+    tsv_name = "v2_task_e13_short.tsv"
+    _, rows = read_tsv_rows(fixtures_dir / tsv_name)
+    if len(rows) != 286:
+        errors.append(f"v2 ledger mismatch: {tsv_name} expected 286 rows, got {len(rows)}")
+    for lineno, r in rows:
+        key = f"{tsv_name}:{lineno}"
+        addr = parse_hex(r["addr"], f"{key} addr")
+        _check_text_fde_start(key, addr, idx, errors, fde_size_str=r.get("fde_size"))
+        if r.get("verdict") != "resolved":
+            must_stay_unknown[addr] = key
+            continue
+        cls, sub = r["proposed_cls"].strip(), r["proposed_sub"].strip()
+        sym = r["concrete_symbol"].strip()
+        grade, subtask, rbg = r["evidence_grade"].strip(), r["subtask"].strip(), r["raw_byte_group"].strip()
+        evid = f"{grade} {subtask} {rbg}；见 fixtures/{tsv_name} 与 tools/v2_task_e13_short.py"
+        record_in_denom("L6-v2-e13", tsv_name, addr, cls, sub, "—", sym, "entry", evid)
+
+    # 6. v2_task_e2_short.tsv (273 rows: 265 resolved + 8 unknown)
+    tsv_name = "v2_task_e2_short.tsv"
+    _, rows = read_tsv_rows(fixtures_dir / tsv_name)
+    if len(rows) != 273:
+        errors.append(f"v2 ledger mismatch: {tsv_name} expected 273 rows, got {len(rows)}")
+    for lineno, r in rows:
+        key = f"{tsv_name}:{lineno}"
+        addr = parse_hex(r["addr"], f"{key} addr")
+        _check_text_fde_start(key, addr, idx, errors, fde_size_str=r.get("fde_size"))
+        if r.get("verdict") != "resolved":
+            must_stay_unknown[addr] = key
+            continue
+        cls, sub = r["proposed_cls"].strip(), r["proposed_sub"].strip()
+        sym = r["concrete_symbol"].strip()
+        grade, rbg = r["evidence_grade"].strip(), r["raw_byte_group"].strip()
+        evid = f"{grade} E2 {rbg}；见 fixtures/{tsv_name} 与 tools/v2_task_e2_short.py"
+        record_in_denom("L6-v2-e2", tsv_name, addr, cls, sub, "—", sym, "entry", evid)
+
+    # 7. v2_task_g13_preclass.tsv (1,049 rows: 106 resolved + 943 preclass)
+    tsv_name = "v2_task_g13_preclass.tsv"
+    _, rows = read_tsv_rows(fixtures_dir / tsv_name)
+    if len(rows) != 1049:
+        errors.append(f"v2 ledger mismatch: {tsv_name} expected 1049 rows, got {len(rows)}")
+    for lineno, r in rows:
+        key = f"{tsv_name}:{lineno}"
+        addr = parse_hex(r["addr"], f"{key} addr")
+        _check_text_fde_start(key, addr, idx, errors, fde_size_str=r.get("fde_size"))
+        if r.get("verdict") != "resolved":
+            must_stay_unknown[addr] = key
+            continue
+        cls, fam = r["proposed_cls"].strip(), r["preclass_family"].strip()
+        sub = V2_G13_FAMILY_SUB.get(fam, "")
+        grade, bucket = r["evidence_grade"].strip(), r["bucket"].strip()
+        bin_ev = r["binary_evidence"].strip()
+        lead_ev = bin_ev.split(";")[0].strip() if bin_ev else fam
+        sym = f"{fam} ({lead_ev})"
+        evid = f"{grade} {bucket} {fam}；见 fixtures/{tsv_name} 与 tools/v2_task_g13_preclass.py"
+        record_in_denom("L6-v2-g13", tsv_name, addr, cls, sub, "—", sym, "entry", evid)
+
+    # 8. v2_task_g46_preclass.tsv (684 rows: 66 resolved + 618 preclass)
+    tsv_name = "v2_task_g46_preclass.tsv"
+    _, rows = read_tsv_rows(fixtures_dir / tsv_name)
+    if len(rows) != 684:
+        errors.append(f"v2 ledger mismatch: {tsv_name} expected 684 rows, got {len(rows)}")
+    for lineno, r in rows:
+        key = f"{tsv_name}:{lineno}"
+        addr = parse_hex(r["addr"], f"{key} addr")
+        _check_text_fde_start(key, addr, idx, errors, fde_size_str=r.get("fde_size"))
+        if r.get("verdict") != "resolved":
+            must_stay_unknown[addr] = key
+            continue
+        cls, fam = r["proposed_cls"].strip(), r["preclass_family"].strip()
+        sub = V2_G46_FAMILY_SUB.get(fam, "")
+        grade, bucket = r["evidence_grade"].strip(), r["bucket"].strip()
+        sym = r["concrete_symbol"].strip()
+        evid = f"{grade} {bucket} {fam}；见 fixtures/{tsv_name} 与 tools/v2_task_g46_preclass.py"
+        record_in_denom("L6-v2-g46", tsv_name, addr, cls, sub, "—", sym, "entry", evid)
+
+    # Verify exact 1-to-1 match of all L6-v2-* rows in global_triage.tsv
+    v2_gt_addrs = {a for a, r in gt_by_addr.items() if r["layer"].startswith("L6-v2-")}
+    if v2_gt_addrs != set(v2_expected):
+        errors.append(
+            "v2 ledger mismatch: unexpected L6-v2-* starts in global_triage.tsv: "
+            f"{sorted(hex(a) for a in v2_gt_addrs ^ set(v2_expected))[:10]}"
+        )
+    for addr, exp in v2_expected.items():
+        gt_row = gt_by_addr.get(addr, {})
+        if (
+            gt_row.get("cls") != exp["cls"]
+            or gt_row.get("sub") != exp["sub"]
+            or gt_row.get("layer") != exp["layer"]
+            or gt_row.get("module") != exp["module"]
+            or gt_row.get("name") != exp["name"]
+            or gt_row.get("attributed") != exp["attributed"]
+            or gt_row.get("evid") != exp["evid"]
+        ):
+            errors.append(
+                f"v2 ledger mismatch: incorrect {exp['layer']} entry at {addr:#x} "
+                f"(gt=({gt_row.get('cls')},{gt_row.get('sub')},{gt_row.get('layer')}), "
+                f"exp=({exp['cls']},{exp['sub']},{exp['layer']}))"
+            )
+    for addr, key in must_stay_unknown.items():
+        gt_row = gt_by_addr.get(addr, {})
+        if gt_row.get("layer", "").startswith("L6-v2-"):
+            errors.append(
+                f"v2 preclass/unknown leakage: {key} {addr:#x} must not be wired into L6-v2-*, "
+                f"got {gt_row.get('cls')}/{gt_row.get('layer')}"
+            )
+
+    # 9-12. Off-denominator ledgers: ZERO overlap with 13,263 Ghidra starts & real .text FDE starts
+    for off_tsv, key_col, exp_n in EXPECTED_V2_OFFDENOM_SPECS:
+        _, off_rows = read_tsv_rows(fixtures_dir / off_tsv)
+        if len(off_rows) != exp_n:
+            errors.append(f"v2 off-denom mismatch: {off_tsv} expected {exp_n} rows, got {len(off_rows)}")
+        seen_off: Set[int] = set()
+        for lineno, r in off_rows:
+            key = f"{off_tsv}:{lineno}"
+            addr = parse_hex(r[key_col], f"{key} {key_col}")
+            if addr in seen_off:
+                errors.append(f"v2 off-denom mismatch: duplicate {addr:#x} in {off_tsv}")
+                continue
+            seen_off.add(addr)
+            if addr in gt_by_addr:
+                errors.append(f"v2 off-denom leakage: {key} {addr:#x} present in global_triage.tsv")
+            _check_text_fde_start(
+                key, addr, idx, errors,
+                fde_end_str=r.get("fde_end"), fde_size_str=r.get("fde_size"),
+            )
+        off_denom_total += len(seen_off)
+
+    return {"v2_in_denom_rows": len(v2_expected), "v2_off_denom_rows": off_denom_total}
 
 
 def validate_cross_platform_helpers(path: Path, errors: List[str], *, root: Path) -> int:
@@ -1205,6 +1542,8 @@ def validate_ledgers(
         "audit194_rows": link_stats["audit194_rows"],
         "unknown_b_rows": link_stats["unknown_b_rows"],
         "unknown_c_rows": link_stats["unknown_c_rows"],
+        "v2_in_denom_rows": link_stats["v2_in_denom_rows"],
+        "v2_off_denom_rows": link_stats["v2_off_denom_rows"],
         "cph_rows": cph_rows,
     }
     return errors, summary
@@ -1291,7 +1630,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         f"triage_248={summary['t248_rows']}, entries={summary['gte_rows']}, "
         f"global_triage={summary['gt_rows']} (real_missing={summary['gt_real_missing']}, "
         f"audit194={summary['audit194_rows']}, unknown_b={summary['unknown_b_rows']}, "
-        f"unknown_c={summary['unknown_c_rows']}), "
+        f"unknown_c={summary['unknown_c_rows']}, v2_in={summary['v2_in_denom_rows']}, "
+        f"v2_off={summary['v2_off_denom_rows']}), "
         f"cross_platform_helpers={summary['cph_rows']}"
     )
     if errors:

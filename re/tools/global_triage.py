@@ -1479,6 +1479,14 @@ def observed_entries(ctx, starts, cov):
     out.update(audit194_entries(starts, cov, out))
     out.update(unknown_b_entries(starts, cov, out))
     out.update(unknown_c_entries(starts, cov, out))
+    out.update(v2_task_b_entries(starts, cov, out))
+    out.update(v2_c23_entries(starts, cov, out))
+    out.update(v2_d12_entries(starts, cov, out))
+    out.update(v2_d34_entries(starts, cov, out))
+    out.update(v2_e13_entries(starts, cov, out))
+    out.update(v2_e2_entries(starts, cov, out))
+    out.update(v2_g13_entries(starts, cov, out))
+    out.update(v2_g46_entries(starts, cov, out))
     return out
 
 
@@ -1504,6 +1512,365 @@ UNKNOWN_C_GROUPS = (
     ("edge", "unknown_c_edge.tsv", "tools/unknown_c_edge.py", 97),
 )
 UNKNOWN_C_EXPECTED_COUNT = 264
+
+V2_TASK_B_SUPERSEDED = frozenset({
+    0x43d1c0, 0x460c20, 0x438220, 0x438780, 0x438830, 0x537c80,
+})
+V2_C23_PRIOR_L6 = frozenset({
+    0x4846d0, 0x5091f0, 0x524520, 0x524920, 0x525830, 0x525a30, 0x526390,
+})
+V2_G13_FAMILY_SUB = {
+    "std_fmt_write_string": "spec-fmt",
+    "std_fmt_debug_error": "spec-fmt",
+    "std_sync_tls_io": "spec-std",
+    "hashbrown_swisstable": "spec-hash",
+    "gdext_class_name_init": "godot-core",
+    "gdext_drop_glue": "godot-core",
+    "gdext_glue": "godot-core",
+    "libcxxabi_demangle": "dep:libc++abi",
+    "http_reqwest_hyper_net": "third-party",
+    "libunwind_runtime": "dep:libunwind",
+    "ring_crypto_asm": "dep:ring",
+    "neli_netlink": "dep:neli",
+    "openh264_codec": "dep:openh264",
+    "clap_cli": "dep:clap",
+    "bytes_alloc_collections": "third-party",
+}
+V2_G46_FAMILY_SUB = {
+    "ring_crypto_asm": "dep:ring",
+    "std_fmt_write_char": "spec-fmt",
+    "std_thread_spawn_closure": "spec-std",
+}
+
+
+def _check_clean_fields(tsv_name, addr, *fields):
+    for field in fields:
+        if "\t" in field or "\n" in field or "\r" in field:
+            raise ValueError(f"{tsv_name} {addr:#x}: control char in field")
+
+
+def v2_task_b_entries(starts, cov, previous):
+    """加载 Campaign v2 Task B（8 条复核/C-08 收口，覆盖 V2_TASK_B_SUPERSEDED 6 址）。"""
+    tsv_name = "v2_task_b_review.tsv"
+    tool_path = "tools/v2_task_b_review.py"
+    starts_set = set(starts)
+    allowed_cls = (CLS_IMPL, CLS_STD, CLS_GDX, CLS_OTHER)
+    rows = read_tsv(os.path.join(ROOT, "fixtures", tsv_name), need_hex_first=False)
+    if len(rows) != 8:
+        raise ValueError(f"{tsv_name}: expected 8 rows, got {len(rows)}")
+    out = {}
+    for row in rows:
+        addr = int(row["addr"], 16)
+        if addr not in starts_set:
+            raise ValueError(f"{tsv_name} {addr:#x}: not in Ghidra starts")
+        if addr in cov or addr in T93_MANUAL_NA or addr in out:
+            raise ValueError(f"{tsv_name} {addr:#x}: address collision")
+        if addr in previous and addr not in V2_TASK_B_SUPERSEDED:
+            raise ValueError(f"{tsv_name} {addr:#x}: unexpected L6 collision")
+        cls = row["proposed_cls"].strip()
+        sub = row["proposed_sub"].strip()
+        grade = row["evidence_grade"].strip()
+        sym = row["concrete_symbol"].strip()
+        tid = row["task_id"].strip()
+        verdict = row["verdict"].strip()
+        callers_s = row["linux_callers_and_slots"].strip()
+        if cls not in allowed_cls or not sub or not sym or grade not in ("逐位", "观测"):
+            raise ValueError(f"{tsv_name} {addr:#x}: invalid cls/sub/sym/grade")
+        _check_clean_fields(tsv_name, addr, cls, sub, sym, tid, verdict, callers_s)
+        if sub == "closure:recovered":
+            m = re.search(r"graphwarrust::([a-z0-9_]+)::", sym)
+            if not m:
+                raise ValueError(f"{tsv_name} {addr:#x}: closure:recovered missing module in symbol")
+            module = f"src/{m.group(1)}.rs"
+            attributed = "closure"
+        else:
+            module = "—"
+            attributed = "entry"
+        evid = f"{grade} {tid} ({verdict}) {callers_s}；见 fixtures/{tsv_name} 与 {tool_path}"
+        out[addr] = dict(
+            cls=cls, sub=sub, layer="L6-v2-task-b", module=module,
+            name=sym, attributed=attributed, evid=evid,
+        )
+    if not V2_TASK_B_SUPERSEDED.issubset(out):
+        raise ValueError(f"{tsv_name}: missing V2_TASK_B_SUPERSEDED addresses")
+    return out
+
+
+def v2_c23_entries(starts, cov, previous):
+    """加载 Campaign v2 Task C2/C3（117 条在分母父 FDE；7 条已在 L6-unknown-b-std 保持一致，新增 110 条）。"""
+    tsv_name = "v2_task_c23_parents.tsv"
+    tool_path = "tools/v2_task_c23_parents.py"
+    starts_set = set(starts)
+    allowed_cls = (CLS_STD, CLS_GDX, CLS_OTHER)
+    rows = read_tsv(os.path.join(ROOT, "fixtures", tsv_name), need_hex_first=False)
+    if len(rows) != 136:
+        raise ValueError(f"{tsv_name}: expected 136 rows, got {len(rows)}")
+    out = {}
+    in_denom = 0
+    prior_matched = set()
+    for row in rows:
+        if row.get("in_ghidra_13263") != "true":
+            continue
+        in_denom += 1
+        addr = int(row["addr"], 16)
+        if addr not in starts_set:
+            raise ValueError(f"{tsv_name} {addr:#x}: in_ghidra_13263=true but not in Ghidra starts")
+        if row.get("verdict") != "resolved":
+            raise ValueError(f"{tsv_name} {addr:#x}: verdict != resolved")
+        cls = row["proposed_cls"].strip()
+        sub = row["proposed_sub"].strip()
+        grade = row["evidence_grade"].strip()
+        sym = row["concrete_symbol"].strip()
+        owner = row["owner_or_caller"].strip()
+        subtask = row["subtask"].strip()
+        if cls not in allowed_cls or not sub or not sym or grade not in ("逐位", "观测"):
+            raise ValueError(f"{tsv_name} {addr:#x}: invalid cls/sub/sym/grade")
+        _check_clean_fields(tsv_name, addr, cls, sub, sym, owner, subtask)
+        if addr in V2_C23_PRIOR_L6:
+            prev = previous.get(addr)
+            if not prev or prev["cls"] != cls or prev["sub"] != sub:
+                raise ValueError(f"{tsv_name} {addr:#x}: prior L6 mismatch")
+            prior_matched.add(addr)
+            continue
+        if addr in cov or addr in previous or addr in T93_MANUAL_NA or addr in out:
+            raise ValueError(f"{tsv_name} {addr:#x}: address collision")
+        evid = f"{grade} {subtask} {owner}；见 fixtures/{tsv_name} 与 {tool_path}"
+        out[addr] = dict(
+            cls=cls, sub=sub, layer="L6-v2-c23", module="—",
+            name=sym, attributed="entry", evid=evid,
+        )
+    if in_denom != 117 or prior_matched != V2_C23_PRIOR_L6 or len(out) != 110:
+        raise ValueError(
+            f"{tsv_name}: expected 117 in-denom (7 prior + 110 new), got {in_denom}/{len(prior_matched)}/{len(out)}"
+        )
+    return out
+
+
+def v2_d12_entries(starts, cov, previous):
+    """加载 Campaign v2 Task D1/D2（95 条游戏直调未知 FDE，含 0x4eb2c0 real-missing/entry:no-loc）。"""
+    tsv_name = "v2_task_d12_calls.tsv"
+    tool_path = "tools/v2_task_d12_calls.py"
+    starts_set = set(starts)
+    allowed_cls = (CLS_STD, CLS_GDX, CLS_OTHER, CLS_REAL)
+    rows = read_tsv(os.path.join(ROOT, "fixtures", tsv_name), need_hex_first=False)
+    if len(rows) != 95:
+        raise ValueError(f"{tsv_name}: expected 95 rows, got {len(rows)}")
+    out = {}
+    for row in rows:
+        addr = int(row["addr"], 16)
+        if addr not in starts_set:
+            raise ValueError(f"{tsv_name} {addr:#x}: not in Ghidra starts")
+        if addr in cov or addr in previous or addr in T93_MANUAL_NA or addr in out:
+            raise ValueError(f"{tsv_name} {addr:#x}: address collision")
+        cls = row["cls"].strip()
+        sub = row["sub"].strip()
+        grade = row["evidence_grade"].strip()
+        sym = row["concrete_symbol"].strip()
+        owner = row["owner_or_caller"].strip()
+        part = row["partition"].strip()
+        if cls not in allowed_cls or not sub or not sym or grade not in ("逐位", "观测"):
+            raise ValueError(f"{tsv_name} {addr:#x}: invalid cls/sub/sym/grade")
+        _check_clean_fields(tsv_name, addr, cls, sub, sym, owner, part)
+        module = "—"
+        if cls == CLS_REAL:
+            m = re.search(r"graphwarrust::([a-z0-9_]+)::", sym)
+            if m:
+                module = f"src/{m.group(1)}.rs"
+        evid = f"{grade} {part} {owner}；见 fixtures/{tsv_name} 与 {tool_path}"
+        out[addr] = dict(
+            cls=cls, sub=sub, layer="L6-v2-d12", module=module,
+            name=sym, attributed="entry", evid=evid,
+        )
+    return out
+
+
+def v2_d34_entries(starts, cov, previous):
+    """加载 Campaign v2 Task D3/D4（40 条 GOT/LEA 游戏关联未知 FDE，含 0x4b9490 real-missing/backtracer）。"""
+    tsv_name = "v2_task_d34_calls_lea.tsv"
+    tool_path = "tools/v2_task_d34_calls_lea.py"
+    starts_set = set(starts)
+    allowed_cls = (CLS_STD, CLS_GDX, CLS_OTHER, CLS_REAL)
+    rows = read_tsv(os.path.join(ROOT, "fixtures", tsv_name), need_hex_first=False)
+    if len(rows) != 40:
+        raise ValueError(f"{tsv_name}: expected 40 rows, got {len(rows)}")
+    out = {}
+    for row in rows:
+        addr = int(row["addr"], 16)
+        if addr not in starts_set:
+            raise ValueError(f"{tsv_name} {addr:#x}: not in Ghidra starts")
+        if addr in cov or addr in previous or addr in T93_MANUAL_NA or addr in out:
+            raise ValueError(f"{tsv_name} {addr:#x}: address collision")
+        if row.get("verdict") != "resolved":
+            raise ValueError(f"{tsv_name} {addr:#x}: verdict != resolved")
+        cls = row["proposed_cls"].strip()
+        sub = row["proposed_sub"].strip()
+        grade = row["evidence_grade"].strip()
+        sym = row["concrete_symbol"].strip()
+        owner = row["owner_or_caller"].strip()
+        subtask = row["subtask"].strip()
+        if cls not in allowed_cls or not sub or not sym or grade not in ("逐位", "观测"):
+            raise ValueError(f"{tsv_name} {addr:#x}: invalid cls/sub/sym/grade")
+        _check_clean_fields(tsv_name, addr, cls, sub, sym, owner, subtask)
+        module = "—"
+        if cls == CLS_REAL:
+            m = re.search(r"graphwarrust::([a-z0-9_]+)::", sym)
+            if m:
+                module = f"src/{m.group(1)}.rs"
+        evid = f"{grade} {subtask} {owner}；见 fixtures/{tsv_name} 与 {tool_path}"
+        out[addr] = dict(
+            cls=cls, sub=sub, layer="L6-v2-d34", module=module,
+            name=sym, attributed="entry", evid=evid,
+        )
+    return out
+
+
+def v2_e13_entries(starts, cov, previous):
+    """加载 Campaign v2 Task E1/E3（仅 280 条 verdict=resolved；6 条 unknown 保持 unknown）。"""
+    tsv_name = "v2_task_e13_short.tsv"
+    tool_path = "tools/v2_task_e13_short.py"
+    starts_set = set(starts)
+    allowed_cls = (CLS_STD, CLS_GDX, CLS_OTHER)
+    rows = read_tsv(os.path.join(ROOT, "fixtures", tsv_name), need_hex_first=False)
+    if len(rows) != 286:
+        raise ValueError(f"{tsv_name}: expected 286 rows, got {len(rows)}")
+    out = {}
+    for row in rows:
+        if row.get("verdict") != "resolved":
+            continue
+        addr = int(row["addr"], 16)
+        if addr not in starts_set:
+            raise ValueError(f"{tsv_name} {addr:#x}: not in Ghidra starts")
+        if addr in cov or addr in previous or addr in T93_MANUAL_NA or addr in out:
+            raise ValueError(f"{tsv_name} {addr:#x}: address collision")
+        cls = row["proposed_cls"].strip()
+        sub = row["proposed_sub"].strip()
+        grade = row["evidence_grade"].strip()
+        sym = row["concrete_symbol"].strip()
+        subtask = row["subtask"].strip()
+        rbg = row["raw_byte_group"].strip()
+        if cls not in allowed_cls or not sub or not sym or grade not in ("逐位", "观测"):
+            raise ValueError(f"{tsv_name} {addr:#x}: invalid cls/sub/sym/grade")
+        _check_clean_fields(tsv_name, addr, cls, sub, sym, subtask, rbg)
+        evid = f"{grade} {subtask} {rbg}；见 fixtures/{tsv_name} 与 {tool_path}"
+        out[addr] = dict(
+            cls=cls, sub=sub, layer="L6-v2-e13", module="—",
+            name=sym, attributed="entry", evid=evid,
+        )
+    if len(out) != 280:
+        raise ValueError(f"{tsv_name}: expected 280 resolved rows, got {len(out)}")
+    return out
+
+
+def v2_e2_entries(starts, cov, previous):
+    """加载 Campaign v2 Task E2（仅 265 条 verdict=resolved；8 条 unknown 保持 unknown）。"""
+    tsv_name = "v2_task_e2_short.tsv"
+    tool_path = "tools/v2_task_e2_short.py"
+    starts_set = set(starts)
+    allowed_cls = (CLS_STD, CLS_GDX, CLS_OTHER)
+    rows = read_tsv(os.path.join(ROOT, "fixtures", tsv_name), need_hex_first=False)
+    if len(rows) != 273:
+        raise ValueError(f"{tsv_name}: expected 273 rows, got {len(rows)}")
+    out = {}
+    for row in rows:
+        if row.get("verdict") != "resolved":
+            continue
+        addr = int(row["addr"], 16)
+        if addr not in starts_set:
+            raise ValueError(f"{tsv_name} {addr:#x}: not in Ghidra starts")
+        if addr in cov or addr in previous or addr in T93_MANUAL_NA or addr in out:
+            raise ValueError(f"{tsv_name} {addr:#x}: address collision")
+        cls = row["proposed_cls"].strip()
+        sub = row["proposed_sub"].strip()
+        grade = row["evidence_grade"].strip()
+        sym = row["concrete_symbol"].strip()
+        rbg = row["raw_byte_group"].strip()
+        if cls not in allowed_cls or not sub or not sym or grade not in ("逐位", "观测"):
+            raise ValueError(f"{tsv_name} {addr:#x}: invalid cls/sub/sym/grade")
+        _check_clean_fields(tsv_name, addr, cls, sub, sym, rbg)
+        evid = f"{grade} E2 {rbg}；见 fixtures/{tsv_name} 与 {tool_path}"
+        out[addr] = dict(
+            cls=cls, sub=sub, layer="L6-v2-e2", module="—",
+            name=sym, attributed="entry", evid=evid,
+        )
+    if len(out) != 265:
+        raise ValueError(f"{tsv_name}: expected 265 resolved rows, got {len(out)}")
+    return out
+
+
+def v2_g13_entries(starts, cov, previous):
+    """加载 Campaign v2 Task G1-G3（仅 106 条 verdict=resolved；943 条 preclass 不入表）。"""
+    tsv_name = "v2_task_g13_preclass.tsv"
+    tool_path = "tools/v2_task_g13_preclass.py"
+    starts_set = set(starts)
+    allowed_cls = (CLS_STD, CLS_GDX, CLS_OTHER)
+    rows = read_tsv(os.path.join(ROOT, "fixtures", tsv_name), need_hex_first=False)
+    if len(rows) != 1049:
+        raise ValueError(f"{tsv_name}: expected 1049 rows, got {len(rows)}")
+    out = {}
+    for row in rows:
+        if row.get("verdict") != "resolved":
+            continue
+        addr = int(row["addr"], 16)
+        if addr not in starts_set:
+            raise ValueError(f"{tsv_name} {addr:#x}: not in Ghidra starts")
+        if addr in cov or addr in previous or addr in T93_MANUAL_NA or addr in out:
+            raise ValueError(f"{tsv_name} {addr:#x}: address collision")
+        cls = row["proposed_cls"].strip()
+        fam = row["preclass_family"].strip()
+        sub = V2_G13_FAMILY_SUB.get(fam, "")
+        grade = row["evidence_grade"].strip()
+        bucket = row["bucket"].strip()
+        bin_ev = row["binary_evidence"].strip()
+        lead_ev = bin_ev.split(";")[0].strip() if bin_ev else fam
+        sym = f"{fam} ({lead_ev})"
+        if cls not in allowed_cls or not sub or not sym or grade not in ("逐位", "观测"):
+            raise ValueError(f"{tsv_name} {addr:#x}: invalid cls/sub/sym/grade (fam={fam!r})")
+        _check_clean_fields(tsv_name, addr, cls, sub, sym, bucket, fam)
+        evid = f"{grade} {bucket} {fam}；见 fixtures/{tsv_name} 与 {tool_path}"
+        out[addr] = dict(
+            cls=cls, sub=sub, layer="L6-v2-g13", module="—",
+            name=sym, attributed="entry", evid=evid,
+        )
+    if len(out) != 106:
+        raise ValueError(f"{tsv_name}: expected 106 resolved rows, got {len(out)}")
+    return out
+
+
+def v2_g46_entries(starts, cov, previous):
+    """加载 Campaign v2 Task G4-G6（仅 66 条 verdict=resolved；618 条 preclass 不入表）。"""
+    tsv_name = "v2_task_g46_preclass.tsv"
+    tool_path = "tools/v2_task_g46_preclass.py"
+    starts_set = set(starts)
+    allowed_cls = (CLS_STD, CLS_GDX, CLS_OTHER)
+    rows = read_tsv(os.path.join(ROOT, "fixtures", tsv_name), need_hex_first=False)
+    if len(rows) != 684:
+        raise ValueError(f"{tsv_name}: expected 684 rows, got {len(rows)}")
+    out = {}
+    for row in rows:
+        if row.get("verdict") != "resolved":
+            continue
+        addr = int(row["addr"], 16)
+        if addr not in starts_set:
+            raise ValueError(f"{tsv_name} {addr:#x}: not in Ghidra starts")
+        if addr in cov or addr in previous or addr in T93_MANUAL_NA or addr in out:
+            raise ValueError(f"{tsv_name} {addr:#x}: address collision")
+        cls = row["proposed_cls"].strip()
+        fam = row["preclass_family"].strip()
+        sub = V2_G46_FAMILY_SUB.get(fam, "")
+        grade = row["evidence_grade"].strip()
+        bucket = row["bucket"].strip()
+        sym = row["concrete_symbol"].strip()
+        if cls not in allowed_cls or not sub or not sym or sym in ("-", "—") or grade not in ("逐位", "观测"):
+            raise ValueError(f"{tsv_name} {addr:#x}: invalid cls/sub/sym/grade (fam={fam!r})")
+        _check_clean_fields(tsv_name, addr, cls, sub, sym, bucket, fam)
+        evid = f"{grade} {bucket} {fam}；见 fixtures/{tsv_name} 与 {tool_path}"
+        out[addr] = dict(
+            cls=cls, sub=sub, layer="L6-v2-g46", module="—",
+            name=sym, attributed="entry", evid=evid,
+        )
+    if len(out) != 66:
+        raise ValueError(f"{tsv_name}: expected 66 resolved rows, got {len(out)}")
+    return out
 
 
 def unknown_b_entries(starts, cov, previous):
@@ -2520,6 +2887,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L6-audit194-g1..g6 为原 194 条 real-missing 候选的六组逐地址实证审计，见 fixtures/audit194_g*.tsv 与 docs/06-verification.md §226。\n")
         fh.write("# L6-unknown-b-{core,std,weak} 为 121 条跨台账/弱证据未知地址审计，见 fixtures/unknown_b_*.tsv 与 docs/06-verification.md §227。\n")
         fh.write("# L6-unknown-c-{mid,edge} 为 264 条边界/切段/无 FDE 未知地址审计，见 fixtures/unknown_c_*.tsv 与 docs/06-verification.md §227。\n")
+        fh.write("# L6-v2-{task-b,c23,d12,d34,e13,e2,g13,g46} 为 Campaign v2 八组在分母实证定型层（仅 verdict=resolved；preclass 与分母外 FDE 不入表），见 fixtures/v2_task_*.tsv 与 docs/06-verification.md §228。\n")
         fh.write("# layer=L1-t93 的 %d 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；\n"
                  "#   证据 fixtures/gap_modcontainer.tsv + docs/06-verification.md (6-139、6-142.3)；表在 tools/global_triage.py::T93_MANUAL_NA\n"
                  % sum(r["layer"] == MANUAL_LAYER for r in rows))
@@ -4574,6 +4942,19 @@ def cmd_write_diff(old_path, path=None):
         elif n["layer"].startswith("L6-unknown-c-"):
             grp = n["layer"].split("-")[-1]
             tsv = dict((g, f) for g, f, _, _ in UNKNOWN_C_GROUPS).get(grp, "unknown_c_*.tsv")
+            add(n["sub"], a, n["evid"], f"fixtures/{tsv}")
+        elif n["layer"].startswith("L6-v2-"):
+            v2_map = {
+                "L6-v2-task-b": "v2_task_b_review.tsv",
+                "L6-v2-c23": "v2_task_c23_parents.tsv",
+                "L6-v2-d12": "v2_task_d12_calls.tsv",
+                "L6-v2-d34": "v2_task_d34_calls_lea.tsv",
+                "L6-v2-e13": "v2_task_e13_short.tsv",
+                "L6-v2-e2": "v2_task_e2_short.tsv",
+                "L6-v2-g13": "v2_task_g13_preclass.tsv",
+                "L6-v2-g46": "v2_task_g46_preclass.tsv",
+            }
+            tsv = v2_map.get(n["layer"], "v2_task_*.tsv")
             add(n["sub"], a, n["evid"], f"fixtures/{tsv}")
         elif n["layer"].startswith("L6-"):
             add("entry", a, n["evid"], "fixtures/global_triage_entries.tsv")
