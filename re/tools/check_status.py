@@ -81,6 +81,9 @@ def main():
     resolved_splits = resolved["confirmed-fde-split"]
     old_libs, splits = pending["confirmed-std-or-3p"], pending["confirmed-fde-split"]
     audit194 = sum(1 for r in linux if r["layer"].startswith("L6-audit194-"))
+    unknown_b = sum(1 for r in linux if r["layer"].startswith("L6-unknown-b-"))
+    unknown_c = sum(1 for r in linux if r["layer"].startswith("L6-unknown-c-"))
+    unknowns = sum(1 for r in linux if r["cls"] == "unknown")
 
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     status = (ROOT / "docs/00-status.md").read_text(encoding="utf-8")
@@ -129,23 +132,30 @@ def main():
           f"{layered} 组分层锚点", f"{review} 组待核查")
     check(status, "| Linux `fixtures/global_triage.tsv`", f"{len(linux):,} 个", f"`{sum(candidates.values())}`",
           f"区域推断 {candidates['region:game']}", f"邻居传播 {candidates['prop:game']}",
-          f"字符串线索 {candidates['str-game']}", f"{games} 个游戏入口",
+          f"字符串线索 {candidates['str-game']}", f"`implemented = {len(entries)}`",
+          f"`unknown = {unknowns:,}`", f"{games} 个游戏入口",
           f"库与编译器入口 {libraries} 条和 FDE 内切段 {resolved_splits} 条",
-          f"{audit194} 条 `L6-audit194-g1..g6`", f"其余 {old_libs} + {splits}")
+          f"{audit194} 条 `L6-audit194-g1..g6`", f"{unknown_b} 条 `L6-unknown-b-*`",
+          f"{unknown_c} 条 `L6-unknown-c-*`", f"其余 {old_libs} + {splits}")
     check(modules, "| 零锚函数簇", f"`implemented = {len(entries)}`", f"`real-missing = {sum(candidates.values())}`",
+          f"`unknown = {unknowns:,}`",
           f"{candidates['prop:game']} 条 `L4-prop`", f"{candidates['region:game']} 条 `L5-region`",
-          f"{audit194} 条 `L6-audit194-g1..g6`",
+          f"{audit194} 条 `L6-audit194-g1..g6`", f"{unknown_b} 条 `L6-unknown-b-*`",
+          f"{unknown_c} 条 `L6-unknown-c-*`",
           f"`{libraries} confirmed-std-or-3p`", f"`{resolved_splits} confirmed-fde-split`")
     check(status, "Linux 全局表的", f"`implemented = {len(entries)}`", f"{m} 条 F1",
-          f"{by_sub['entry:no-loc']} 个 `entry:no-loc`", f"{by_sub['entry:split-loc']} 个 `entry:split-loc`")
+          f"{by_sub['entry:no-loc']} 个 `entry:no-loc`", f"{by_sub['entry:split-loc']} 个 `entry:split-loc`",
+          f"{by_sub['closure:recovered']} 个 `closure:recovered`")
     check(status, "| 函数身份归属 |", f"{n} 个有项目行号归属",
           f"{by_sub['entry:no-loc'] + by_sub['entry:split-loc']} 个独立实现入口",
           f"{len(linux):,} 个 `.text` 起点", f"{excluded} 条排除项")
     check(readme, "| **Unattributed entries**", f"{len(entries)} implemented entries",
-          f"({m} + {by_sub['entry:no-loc']} + {by_sub['entry:split-loc']})",
+          f"({m} + {by_sub['entry:no-loc']} + {by_sub['entry:split-loc']} + {by_sub['closure:recovered']})",
+          f"`unknown = {unknowns:,}`",
           f"{len(archive)} historical candidates",
           f"{games} game functions, {libraries} library or compiler entries, and {resolved_splits} internal splits",
           f"{audit194} via `L6-audit194-g1..g6`",
+          f"{unknown_b} via `L6-unknown-b-*`", f"{unknown_c} via `L6-unknown-c-*`",
           f"{sum(candidates.values())} candidates", f"{x} no-Location source groups",
           f"{methods} same-type methods", f"{free} free function", f"{layered} layered anchors", f"{review} pending review")
     axes = json.loads((ROOT / "fixtures/guardrails.json").read_text(encoding="utf-8"))["axes"]

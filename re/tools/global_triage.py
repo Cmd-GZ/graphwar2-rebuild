@@ -1174,6 +1174,8 @@ def observed_entries(ctx, starts, cov):
                        attributed="fragment" if sub.startswith("dup:") else "entry",
                        evid=f"观测 {note}。见 tools/enum_codec_oracle.py")
     out.update(audit194_entries(starts, cov, out))
+    out.update(unknown_b_entries(starts, cov, out))
+    out.update(unknown_c_entries(starts, cov, out))
     return out
 
 
@@ -1186,6 +1188,146 @@ AUDIT194_GROUPS = (
     ("g6", "audit194_g6_libs.tsv", "tools/audit194_g6_libs.py"),
 )
 AUDIT194_EXPECTED_COUNT = 194
+
+UNKNOWN_B_GROUPS = (
+    ("core", "unknown_b_core.tsv", "tools/unknown_b_core.py", 39),
+    ("std", "unknown_b_std.tsv", "tools/unknown_b_std.py", 66),
+    ("weak", "unknown_b_weak.tsv", "tools/unknown_b_weak.py", 16),
+)
+UNKNOWN_B_EXPECTED_COUNT = 121
+
+UNKNOWN_C_GROUPS = (
+    ("mid", "unknown_c_mid.tsv", "tools/unknown_c_mid.py", 167),
+    ("edge", "unknown_c_edge.tsv", "tools/unknown_c_edge.py", 97),
+)
+UNKNOWN_C_EXPECTED_COUNT = 264
+
+
+def unknown_b_entries(starts, cov, previous):
+    """逐地址加载 Task B 三组 121 条跨台账未知地址审计（fixtures/unknown_b_*.tsv）。"""
+    starts_set = set(starts)
+    allowed_cls = (CLS_IMPL, CLS_STD, CLS_GDX, CLS_OTHER)
+    out = {}
+    for group, tsv_name, tool_path, expected_n in UNKNOWN_B_GROUPS:
+        path = os.path.join(ROOT, "fixtures", tsv_name)
+        rows = read_tsv(path, need_hex_first=False)
+        if len(rows) != expected_n:
+            raise ValueError(f"{tsv_name}: expected {expected_n} rows, got {len(rows)}")
+        for row in rows:
+            addr = int(row["addr"], 16)
+            if addr not in starts_set:
+                raise ValueError(f"{tsv_name} {addr:#x}: not in Ghidra starts")
+            if addr in cov or addr in previous or addr in T93_MANUAL_NA or addr in out:
+                raise ValueError(f"{tsv_name} {addr:#x}: address collision")
+            if row.get("verdict") != "resolved":
+                continue
+            cls = (row.get("proposed_cls") or row.get("cls") or "").strip()
+            if cls == CLS_UNK:
+                continue
+            sub = (row.get("proposed_sub") or row.get("sub") or "").strip()
+            grade = (row.get("evidence_grade") or "").strip()
+            sym = (row.get("concrete_symbol") or "").strip()
+            owner = (row.get("owner_or_caller") or "").strip()
+            if cls not in allowed_cls:
+                raise ValueError(f"{tsv_name} {addr:#x}: disallowed cls={cls!r}")
+            if not sub or not sym or grade not in ("逐位", "观测"):
+                raise ValueError(f"{tsv_name} {addr:#x}: invalid sub/symbol/grade")
+            for field in (cls, sub, sym, owner):
+                if "\t" in field or "\n" in field or "\r" in field:
+                    raise ValueError(f"{tsv_name} {addr:#x}: control char in field")
+            if sub == "closure:recovered":
+                m = re.search(r"\b(src/[A-Za-z0-9_]+\.rs)\b", owner)
+                if not m:
+                    raise ValueError(f"{tsv_name} {addr:#x}: closure:recovered missing src/*.rs module in owner")
+                module = m.group(1)
+                attributed = "closure"
+            elif sub == "dup:ghidra-split":
+                module = "—"
+                attributed = "fragment"
+            else:
+                module = "—"
+                attributed = "entry"
+            evid = f"{grade} {owner}；见 fixtures/{tsv_name} 与 {tool_path}"
+            out[addr] = dict(
+                cls=cls,
+                sub=sub,
+                layer=f"L6-unknown-b-{group}",
+                module=module,
+                name=sym,
+                attributed=attributed,
+                evid=evid,
+            )
+    if len(out) != UNKNOWN_B_EXPECTED_COUNT:
+        raise ValueError(
+            f"unknown_b_entries: expected {UNKNOWN_B_EXPECTED_COUNT} unique addrs, got {len(out)}"
+        )
+    return out
+
+
+def unknown_c_entries(starts, cov, previous):
+    """逐地址加载 Task C 两组 264 条边界/切段/无 FDE 未知地址审计（fixtures/unknown_c_*.tsv）。"""
+    starts_set = set(starts)
+    allowed_cls = (CLS_IMPL, CLS_STD, CLS_GDX, CLS_OTHER)
+    out = {}
+    for group, tsv_name, tool_path, expected_n in UNKNOWN_C_GROUPS:
+        path = os.path.join(ROOT, "fixtures", tsv_name)
+        rows = read_tsv(path, need_hex_first=False)
+        if len(rows) != expected_n:
+            raise ValueError(f"{tsv_name}: expected {expected_n} rows, got {len(rows)}")
+        for row in rows:
+            addr = int(row["addr"], 16)
+            if addr not in starts_set:
+                raise ValueError(f"{tsv_name} {addr:#x}: not in Ghidra starts")
+            if addr in cov or addr in previous or addr in T93_MANUAL_NA or addr in out:
+                raise ValueError(f"{tsv_name} {addr:#x}: address collision")
+            if row.get("verdict") != "resolved":
+                continue
+            cls = (row.get("proposed_cls") or "").strip()
+            if cls == CLS_UNK:
+                continue
+            sub = (row.get("proposed_sub") or "").strip()
+            grade = (row.get("evidence_grade") or row.get("grade") or "").strip()
+            if group == "mid":
+                pf_lo = row.get("parent_fde_lo", "").strip()
+                pf_hi = row.get("parent_fde_hi", "").strip()
+                enc_a = row.get("enc_insn_addr", "").strip()
+                enc_d = row.get("enc_delta", "").strip()
+                p_id = row.get("parent_identity", "-").strip()
+                sym = f"mid-insn({pf_lo}..{pf_hi}, +{enc_d}@{enc_a})"
+                owner = f"parent={pf_lo}..{pf_hi} ({p_id})"
+            else:
+                sym = (row.get("concrete_symbol") or "").strip()
+                pf = (row.get("parent_fde") or "-").strip()
+                role = (row.get("cfg_role") or "-").strip()
+                owner = f"parent={pf} ({role})"
+            if cls not in allowed_cls:
+                raise ValueError(f"{tsv_name} {addr:#x}: disallowed cls={cls!r}")
+            if not sub or not sym or grade not in ("逐位", "观测"):
+                raise ValueError(f"{tsv_name} {addr:#x}: invalid sub/symbol/grade")
+            for field in (cls, sub, sym, owner):
+                if "\t" in field or "\n" in field or "\r" in field:
+                    raise ValueError(f"{tsv_name} {addr:#x}: control char in field")
+            if sub == "dup:ghidra-split":
+                attributed = "fragment"
+            elif sub == "closure:recovered":
+                attributed = "closure"
+            else:
+                attributed = "entry"
+            evid = f"{grade} {owner}；见 fixtures/{tsv_name} 与 {tool_path}"
+            out[addr] = dict(
+                cls=cls,
+                sub=sub,
+                layer=f"L6-unknown-c-{group}",
+                module="—",
+                name=sym,
+                attributed=attributed,
+                evid=evid,
+            )
+    if len(out) != UNKNOWN_C_EXPECTED_COUNT:
+        raise ValueError(
+            f"unknown_c_entries: expected {UNKNOWN_C_EXPECTED_COUNT} unique addrs, got {len(out)}"
+        )
+    return out
 
 
 def audit194_entries(starts, cov, previous):
@@ -2056,6 +2198,8 @@ def write_tsv(rows, path=OUT):
         fh.write("# L6-level-once 为关卡生成两个实参表的 +24 消费入口，见 level_shims.tsv，普通调用走 +32。\n")
         fh.write("# L6-callback 为原版调用实参确认的表外闭包，归入父方法，见 campaign_callbacks.tsv。\n")
         fh.write("# L6-audit194-g1..g6 为原 194 条 real-missing 候选的六组逐地址实证审计，见 fixtures/audit194_g*.tsv 与 docs/06-verification.md §226。\n")
+        fh.write("# L6-unknown-b-{core,std,weak} 为 121 条跨台账/弱证据未知地址审计，见 fixtures/unknown_b_*.tsv 与 docs/06-verification.md §227。\n")
+        fh.write("# L6-unknown-c-{mid,edge} 为 264 条边界/切段/无 FDE 未知地址审计，见 fixtures/unknown_c_*.tsv 与 docs/06-verification.md §227。\n")
         fh.write("# layer=L1-t93 的 %d 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；\n"
                  "#   证据 fixtures/gap_modcontainer.tsv + docs/06-verification.md (6-139、6-142.3)；表在 tools/global_triage.py::T93_MANUAL_NA\n"
                  % sum(r["layer"] == MANUAL_LAYER for r in rows))
@@ -4073,6 +4217,14 @@ def cmd_write_diff(old_path, path=None):
         elif n["layer"].startswith("L6-audit194-"):
             grp = n["layer"].split("-")[-1]
             tsv = dict((g, f) for g, f, _ in AUDIT194_GROUPS).get(grp, "audit194_g*.tsv")
+            add(n["sub"], a, n["evid"], f"fixtures/{tsv}")
+        elif n["layer"].startswith("L6-unknown-b-"):
+            grp = n["layer"].split("-")[-1]
+            tsv = dict((g, f) for g, f, _, _ in UNKNOWN_B_GROUPS).get(grp, "unknown_b_*.tsv")
+            add(n["sub"], a, n["evid"], f"fixtures/{tsv}")
+        elif n["layer"].startswith("L6-unknown-c-"):
+            grp = n["layer"].split("-")[-1]
+            tsv = dict((g, f) for g, f, _, _ in UNKNOWN_C_GROUPS).get(grp, "unknown_c_*.tsv")
             add(n["sub"], a, n["evid"], f"fixtures/{tsv}")
         elif n["layer"].startswith("L6-"):
             add("entry", a, n["evid"], "fixtures/global_triage_entries.tsv")

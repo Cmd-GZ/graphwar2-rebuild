@@ -34,6 +34,11 @@ LEDGER_FILES = (
     "audit194_g4_dropmutex.tsv",
     "audit194_g5_hashbrown.tsv",
     "audit194_g6_libs.tsv",
+    "unknown_b_core.tsv",
+    "unknown_b_std.tsv",
+    "unknown_b_weak.tsv",
+    "unknown_c_mid.tsv",
+    "unknown_c_edge.tsv",
 )
 
 
@@ -84,6 +89,8 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
         self.assertEqual(summary["gte_rows"], 132)
         self.assertEqual(summary["gt_real_missing"], 0)
         self.assertEqual(summary["audit194_rows"], 194)
+        self.assertEqual(summary["unknown_b_rows"], 121)
+        self.assertEqual(summary["unknown_c_rows"], 264)
         self.assertEqual(summary["cph_rows"], 24)
 
     def test_helper_locations_must_point_to_the_named_source(self) -> None:
@@ -207,6 +214,24 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             errors, _ = cel.validate_ledgers(fx, self.elf_index)
             self.assertTrue(any("audit194 entry at 0x47aae0" in e for e in errors), errors)
             self.assertTrue(any("audit194 entry at 0x47b940" in e for e in errors), errors)
+
+    def test_unknown_bc_cls_sub_and_missing_row_mismatch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x438220", "sub", "entry:no-loc")
+            mutate_tsv_row(fx / "unknown_b_std.tsv", "addr", "0x39ef30", "cls", "na:other")
+            mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x4801ad", "layer", "L-none")
+            # Drop one row from unknown_c_edge.tsv to verify exact-count guard
+            edge_path = fx / "unknown_c_edge.tsv"
+            edge_lines = edge_path.read_text(encoding="utf-8").splitlines()
+            dropped = [ln for ln in edge_lines if not ln.startswith("0x485c10\t")]
+            self.assertEqual(len(dropped), len(edge_lines) - 1)
+            edge_path.write_text("\n".join(dropped) + "\n", encoding="utf-8")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("unknown_bc entry at 0x438220" in e for e in errors), errors)
+            self.assertTrue(any("unknown_bc entry at 0x39ef30" in e for e in errors), errors)
+            self.assertTrue(any("Unexpected" in e or "unexpected L6-unknown-c starts" in e for e in errors), errors)
+            self.assertTrue(any("unknown_c_edge.tsv expected 97 rows" in e for e in errors), errors)
 
     def test_drain_does_not_identify_a_splice(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

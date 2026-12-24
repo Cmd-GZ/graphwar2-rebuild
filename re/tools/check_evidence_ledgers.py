@@ -93,6 +93,17 @@ AUDIT194_GROUPS = (
     ("g6", "audit194_g6_libs.tsv"),
 )
 EXPECTED_AUDIT194_ROWS = 194
+UNKNOWN_B_GROUPS = (
+    ("core", "unknown_b_core.tsv", 39),
+    ("std", "unknown_b_std.tsv", 66),
+    ("weak", "unknown_b_weak.tsv", 16),
+)
+EXPECTED_UNKNOWN_B_ROWS = 121
+UNKNOWN_C_GROUPS = (
+    ("mid", "unknown_c_mid.tsv", 167),
+    ("edge", "unknown_c_edge.tsv", 97),
+)
+EXPECTED_UNKNOWN_C_ROWS = 264
 EXPECTED_C08_ROWS = 261
 EXPECTED_T248_ROWS = 248
 EXPECTED_GTE_ROWS = 132
@@ -827,10 +838,112 @@ def validate_three_table_linkage(
             f"3-table linkage: global_triage_entries starts absent from global_triage.tsv: {missing_gte}"
         )
 
+    # Validate Task B (121) + Task C (264) = 385 resolved unknown-ledger rows against global_triage.tsv.
+    unknown_bc_expected: Dict[int, Dict[str, str]] = {}
+    bc_specs = [
+        ("b", group, tsv_name, exp_n) for group, tsv_name, exp_n in UNKNOWN_B_GROUPS
+    ] + [
+        ("c", group, tsv_name, exp_n) for group, tsv_name, exp_n in UNKNOWN_C_GROUPS
+    ]
+    b_addrs: Set[int] = set()
+    c_addrs: Set[int] = set()
+    for task, group, tsv_name, exp_n in bc_specs:
+        tsv_path = global_triage_path.parent / tsv_name
+        try:
+            _, u_rows = read_tsv_rows(tsv_path)
+        except (PrerequisiteError, OSError, ValueError) as exc:
+            errors.append(f"3-table linkage mismatch: cannot read {tsv_name}: {exc}")
+            continue
+        if len(u_rows) != exp_n:
+            errors.append(
+                f"3-table linkage mismatch: {tsv_name} expected {exp_n} rows, got {len(u_rows)}"
+            )
+        for lineno, u_row in u_rows:
+            key = f"{tsv_name}:{lineno}"
+            try:
+                addr = parse_hex(u_row["addr"], f"{key} addr")
+            except ValueError as exc:
+                errors.append(str(exc))
+                continue
+            if addr in unknown_bc_expected:
+                errors.append(f"3-table linkage mismatch: duplicate unknown_bc addr {addr:#x} in {tsv_name}")
+                continue
+            if u_row.get("verdict") != "resolved":
+                errors.append(f"3-table linkage mismatch: {key} {addr:#x} verdict != 'resolved'")
+            cls = (u_row.get("proposed_cls") or u_row.get("cls") or "").strip()
+            sub = (u_row.get("proposed_sub") or u_row.get("sub") or "").strip()
+            grade = (u_row.get("evidence_grade") or u_row.get("grade") or "").strip()
+            if cls not in ("implemented", "na:std-mono", "na:gdext-glue", "na:other"):
+                errors.append(f"3-table linkage mismatch: {key} {addr:#x} invalid cls={cls!r}")
+            if not sub:
+                errors.append(f"3-table linkage mismatch: {key} {addr:#x} empty sub")
+            if grade not in ("逐位", "观测"):
+                errors.append(f"3-table linkage mismatch: {key} {addr:#x} invalid grade={grade!r}")
+            unknown_bc_expected[addr] = {
+                "layer": f"L6-unknown-{task}-{group}",
+                "tsv": tsv_name,
+                "cls": cls,
+                "sub": sub,
+            }
+            if task == "b":
+                b_addrs.add(addr)
+            else:
+                c_addrs.add(addr)
+
+    if len(b_addrs) != EXPECTED_UNKNOWN_B_ROWS:
+        errors.append(
+            f"3-table linkage mismatch: expected {EXPECTED_UNKNOWN_B_ROWS} unknown_b rows, got {len(b_addrs)}"
+        )
+    if len(c_addrs) != EXPECTED_UNKNOWN_C_ROWS:
+        errors.append(
+            f"3-table linkage mismatch: expected {EXPECTED_UNKNOWN_C_ROWS} unknown_c rows, got {len(c_addrs)}"
+        )
+    bc_addrs = set(unknown_bc_expected)
+    if bc_addrs & audit194_addrs:
+        errors.append(
+            "3-table linkage mismatch: unknown_bc overlaps audit194: "
+            f"{sorted(hex(a) for a in bc_addrs & audit194_addrs)}"
+        )
+    if bc_addrs & t248_all:
+        errors.append(
+            "3-table linkage mismatch: unknown_bc overlaps triage_248_audit: "
+            f"{sorted(hex(a) for a in bc_addrs & t248_all)}"
+        )
+    unknown_b_gt = {a for a, r in gt_by_addr.items() if r["layer"].startswith("L6-unknown-b-")}
+    unknown_c_gt = {a for a, r in gt_by_addr.items() if r["layer"].startswith("L6-unknown-c-")}
+    if unknown_b_gt != b_addrs:
+        errors.append(
+            "3-table linkage mismatch: unexpected L6-unknown-b starts: "
+            f"{sorted(hex(a) for a in unknown_b_gt ^ b_addrs)}"
+        )
+    if unknown_c_gt != c_addrs:
+        errors.append(
+            "3-table linkage mismatch: unexpected L6-unknown-c starts: "
+            f"{sorted(hex(a) for a in unknown_c_gt ^ c_addrs)}"
+        )
+    for addr, exp in unknown_bc_expected.items():
+        gt_row = gt_by_addr.get(addr, {})
+        if exp["sub"] == "dup:ghidra-split":
+            want_attr = "fragment"
+        elif exp["sub"] == "closure:recovered":
+            want_attr = "closure"
+        else:
+            want_attr = "entry"
+        if (
+            gt_row.get("cls") != exp["cls"]
+            or gt_row.get("sub") != exp["sub"]
+            or gt_row.get("layer") != exp["layer"]
+            or gt_row.get("attributed") != want_attr
+            or exp["tsv"] not in gt_row.get("evid", "")
+        ):
+            errors.append(f"3-table linkage mismatch: incorrect unknown_bc entry at {addr:#x}")
+
     return {
         "gt_rows": len(rows),
         "gt_real_missing": len(gt_real_missing),
         "audit194_rows": len(audit194_gt),
+        "unknown_b_rows": len(unknown_b_gt),
+        "unknown_c_rows": len(unknown_c_gt),
     }
 
 
@@ -932,6 +1045,8 @@ def validate_ledgers(
         "gt_rows": link_stats["gt_rows"],
         "gt_real_missing": link_stats["gt_real_missing"],
         "audit194_rows": link_stats["audit194_rows"],
+        "unknown_b_rows": link_stats["unknown_b_rows"],
+        "unknown_c_rows": link_stats["unknown_c_rows"],
         "cph_rows": cph_rows,
     }
     return errors, summary
@@ -993,7 +1108,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         f"c08={summary['c08_rows']} (prose_locs={summary['c08_prose_locs']}), "
         f"triage_248={summary['t248_rows']}, entries={summary['gte_rows']}, "
         f"global_triage={summary['gt_rows']} (real_missing={summary['gt_real_missing']}, "
-        f"audit194={summary['audit194_rows']}), "
+        f"audit194={summary['audit194_rows']}, unknown_b={summary['unknown_b_rows']}, "
+        f"unknown_c={summary['unknown_c_rows']}), "
         f"cross_platform_helpers={summary['cph_rows']}"
     )
     if errors:

@@ -466,7 +466,7 @@ class Linux:
                 if line.startswith("#") or line.startswith("addr\t"):
                     continue
                 f = line.rstrip("\n").split("\t")
-                if f[1] and not (len(f) > 8 and f[8].startswith("L6-audit194-")):
+                if f[1] and not (len(f) > 8 and f[8].startswith(("L6-audit194-", "L6-unknown-"))):
                     self.names[int(f[0], 16)] = f[1]
         self._callers = None
         self._jcc = None
