@@ -1173,6 +1173,64 @@ def observed_entries(ctx, starts, cov):
                        module=f"src/{module}.rs", name=name,
                        attributed="fragment" if sub.startswith("dup:") else "entry",
                        evid=f"观测 {note}。见 tools/enum_codec_oracle.py")
+    out.update(audit194_entries(starts, cov, out))
+    return out
+
+
+AUDIT194_GROUPS = (
+    ("g1", "audit194_g1_typeid.tsv", "tools/audit194_g1_typeid.py"),
+    ("g2", "audit194_g2_mgrdrop.tsv", "tools/audit194_g2_mgrdrop.py"),
+    ("g3", "audit194_g3_fdesplit.tsv", "tools/audit194_g3_fdesplit.py"),
+    ("g4", "audit194_g4_dropmutex.tsv", "tools/audit194_g4_dropmutex.py"),
+    ("g5", "audit194_g5_hashbrown.tsv", "tools/audit194_g5_hashbrown.py"),
+    ("g6", "audit194_g6_libs.tsv", "tools/audit194_g6_libs.py"),
+)
+AUDIT194_EXPECTED_COUNT = 194
+
+
+def audit194_entries(starts, cov, previous):
+    """逐地址加载六组 194 候选审计台账（fixtures/audit194_g*.tsv）。"""
+    starts_set = set(starts)
+    allowed_cls = (CLS_STD, CLS_GDX, CLS_OTHER)
+    out = {}
+    for group, tsv_name, tool_path in AUDIT194_GROUPS:
+        path = os.path.join(ROOT, "fixtures", tsv_name)
+        rows = read_tsv(path, need_hex_first=False)
+        if not rows:
+            raise ValueError(f"{tsv_name}: empty audit194 ledger")
+        for row in rows:
+            addr = int(row["addr"], 16)
+            if addr not in starts_set:
+                raise ValueError(f"{tsv_name} {addr:#x}: not in Ghidra starts")
+            if addr in cov or addr in previous or addr in T93_MANUAL_NA or addr in out:
+                raise ValueError(f"{tsv_name} {addr:#x}: address collision")
+            if row.get("verdict") != "resolved":
+                raise ValueError(f"{tsv_name} {addr:#x}: verdict={row.get('verdict')!r} != 'resolved'")
+            cls = row.get("proposed_cls", "")
+            sub = row.get("proposed_sub", "").strip()
+            grade = row.get("evidence_grade", "").strip()
+            sym = row.get("concrete_symbol", "").strip()
+            owner = row.get("owner_or_caller", "").strip()
+            idx = row.get("idx", "").strip()
+            if cls not in allowed_cls:
+                raise ValueError(f"{tsv_name} {addr:#x}: disallowed proposed_cls={cls!r}")
+            if not sub or not sym or grade not in ("逐位", "观测"):
+                raise ValueError(f"{tsv_name} {addr:#x}: invalid sub/symbol/grade")
+            for field in (cls, sub, sym, owner, idx):
+                if "\t" in field or "\n" in field or "\r" in field:
+                    raise ValueError(f"{tsv_name} {addr:#x}: control char in field")
+            evid = f"{grade} #{idx} {owner}；见 fixtures/{tsv_name} 与 {tool_path}"
+            out[addr] = dict(
+                cls=cls,
+                sub=sub,
+                layer=f"L6-audit194-{group}",
+                module="—",
+                name=sym,
+                attributed="fragment" if sub.startswith("dup:") else "entry",
+                evid=evid,
+            )
+    if len(out) != AUDIT194_EXPECTED_COUNT:
+        raise ValueError(f"audit194_entries: expected {AUDIT194_EXPECTED_COUNT} unique addrs, got {len(out)}")
     return out
 
 
@@ -1997,6 +2055,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L6-once 为实测闭包表的消费入口，见 button_callbacks.tsv，按编译器适配入口单列。\n")
         fh.write("# L6-level-once 为关卡生成两个实参表的 +24 消费入口，见 level_shims.tsv，普通调用走 +32。\n")
         fh.write("# L6-callback 为原版调用实参确认的表外闭包，归入父方法，见 campaign_callbacks.tsv。\n")
+        fh.write("# L6-audit194-g1..g6 为原 194 条 real-missing 候选的六组逐地址实证审计，见 fixtures/audit194_g*.tsv 与 docs/06-verification.md §226。\n")
         fh.write("# layer=L1-t93 的 %d 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；\n"
                  "#   证据 fixtures/gap_modcontainer.tsv + docs/06-verification.md (6-139、6-142.3)；表在 tools/global_triage.py::T93_MANUAL_NA\n"
                  % sum(r["layer"] == MANUAL_LAYER for r in rows))
@@ -4011,6 +4070,10 @@ def cmd_write_diff(old_path, path=None):
             add("registration", a, n["evid"], "fixtures/room_entries.jsonl")
         elif n["layer"] == "L6-callback":
             add("callback", a, n["evid"], "fixtures/campaign_callbacks.tsv")
+        elif n["layer"].startswith("L6-audit194-"):
+            grp = n["layer"].split("-")[-1]
+            tsv = dict((g, f) for g, f, _ in AUDIT194_GROUPS).get(grp, "audit194_g*.tsv")
+            add(n["sub"], a, n["evid"], f"fixtures/{tsv}")
         elif n["layer"].startswith("L6-"):
             add("entry", a, n["evid"], "fixtures/global_triage_entries.tsv")
         elif a in T93_MANUAL_NA:

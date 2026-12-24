@@ -84,11 +84,25 @@ CONFIRMED_LIBRARY_STARTS = {
     0x47E180, *ID_COLLECTORS, *ARG_COLLECTORS, *mutation_sites.NAMES, *argument_helpers.ARCHIVED,
     *level_shims.ARCHIVED,
 }
+AUDIT194_GROUPS = (
+    ("g1", "audit194_g1_typeid.tsv"),
+    ("g2", "audit194_g2_mgrdrop.tsv"),
+    ("g3", "audit194_g3_fdesplit.tsv"),
+    ("g4", "audit194_g4_dropmutex.tsv"),
+    ("g5", "audit194_g5_hashbrown.tsv"),
+    ("g6", "audit194_g6_libs.tsv"),
+)
+EXPECTED_AUDIT194_ROWS = 194
 EXPECTED_C08_ROWS = 261
 EXPECTED_T248_ROWS = 248
 EXPECTED_GTE_ROWS = 132
 EXPECTED_GT_ROWS = 13263
-EXPECTED_GT_REAL_MISSING = EXPECTED_T248_ROWS - len(CONFIRMED_LIBRARY_STARTS) - len(EXPECTED_PROMOTED_GAME_FNS)
+EXPECTED_GT_REAL_MISSING = (
+    EXPECTED_T248_ROWS
+    - len(CONFIRMED_LIBRARY_STARTS)
+    - len(EXPECTED_PROMOTED_GAME_FNS)
+    - EXPECTED_AUDIT194_ROWS
+)
 EXPECTED_CPH_COUNTS = {
     "target-2.0.60-standalone": 2,
     "target-2.0.60-confirmed-inline": 1,
@@ -690,21 +704,95 @@ def validate_three_table_linkage(
                 errors.append(f"3-table linkage mismatch: incorrect level adapter at {addr:#x}")
     except (OSError, KeyError, TypeError, ValueError) as exc:
         errors.append(f"Invalid level adapters: {exc}")
-    if gt_real_missing & CONFIRMED_LIBRARY_STARTS:
+
+    audit194_expected: Dict[int, Dict[str, str]] = {}
+    for group, tsv_name in AUDIT194_GROUPS:
+        tsv_path = global_triage_path.parent / tsv_name
+        try:
+            _, a_rows = read_tsv_rows(tsv_path)
+        except (PrerequisiteError, OSError, ValueError) as exc:
+            errors.append(f"3-table linkage mismatch: cannot read {tsv_name}: {exc}")
+            continue
+        for lineno, a_row in a_rows:
+            key = f"{tsv_name}:{lineno}"
+            try:
+                addr = parse_hex(a_row["addr"], f"{key} addr")
+            except ValueError as exc:
+                errors.append(str(exc))
+                continue
+            if addr in audit194_expected:
+                errors.append(f"3-table linkage mismatch: duplicate audit194 addr {addr:#x} in {tsv_name}")
+                continue
+            if a_row.get("verdict") != "resolved":
+                errors.append(f"3-table linkage mismatch: {key} {addr:#x} verdict != 'resolved'")
+            if a_row.get("proposed_cls") not in ("na:std-mono", "na:gdext-glue", "na:other"):
+                errors.append(
+                    f"3-table linkage mismatch: {key} {addr:#x} invalid proposed_cls={a_row.get('proposed_cls')!r}"
+                )
+            if not a_row.get("proposed_sub", "").strip():
+                errors.append(f"3-table linkage mismatch: {key} {addr:#x} empty proposed_sub")
+            if a_row.get("evidence_grade") not in ("逐位", "观测"):
+                errors.append(
+                    f"3-table linkage mismatch: {key} {addr:#x} invalid evidence_grade={a_row.get('evidence_grade')!r}"
+                )
+            audit194_expected[addr] = {
+                "group": group,
+                "tsv": tsv_name,
+                "cls": a_row["proposed_cls"],
+                "sub": a_row["proposed_sub"].strip(),
+                "name": a_row["concrete_symbol"].strip(),
+            }
+    if len(audit194_expected) != EXPECTED_AUDIT194_ROWS:
+        errors.append(
+            f"3-table linkage mismatch: expected {EXPECTED_AUDIT194_ROWS} audit194 rows across 6 TSVs, "
+            f"got {len(audit194_expected)}"
+        )
+    audit194_addrs = set(audit194_expected)
+    if audit194_addrs & CONFIRMED_LIBRARY_STARTS:
+        errors.append(
+            "3-table linkage mismatch: audit194 overlaps prior CONFIRMED_LIBRARY_STARTS: "
+            f"{sorted(hex(a) for a in audit194_addrs & CONFIRMED_LIBRARY_STARTS)}"
+        )
+    if audit194_addrs & EXPECTED_PROMOTED_GAME_FNS:
+        errors.append(
+            "3-table linkage mismatch: audit194 overlaps promoted game fns: "
+            f"{sorted(hex(a) for a in audit194_addrs & EXPECTED_PROMOTED_GAME_FNS)}"
+        )
+    audit194_gt = {a for a, r in gt_by_addr.items() if r["layer"].startswith("L6-audit194-")}
+    if audit194_gt != audit194_addrs:
+        errors.append(
+            "3-table linkage mismatch: unexpected L6-audit194 starts: "
+            f"{sorted(hex(a) for a in audit194_gt ^ audit194_addrs)}"
+        )
+    for addr, exp in audit194_expected.items():
+        gt_row = gt_by_addr.get(addr, {})
+        want_attr = "fragment" if exp["sub"].startswith("dup:") else "entry"
+        if (
+            gt_row.get("cls") != exp["cls"]
+            or gt_row.get("sub") != exp["sub"]
+            or gt_row.get("layer") != f"L6-audit194-{exp['group']}"
+            or gt_row.get("name") != exp["name"]
+            or gt_row.get("attributed") != want_attr
+            or exp["tsv"] not in gt_row.get("evid", "")
+        ):
+            errors.append(f"3-table linkage mismatch: incorrect audit194 entry at {addr:#x}")
+
+    if gt_real_missing & (CONFIRMED_LIBRARY_STARTS | audit194_addrs):
         errors.append("3-table linkage mismatch: library addresses still in real-missing")
-    non_game = gt_real_missing | CONFIRMED_LIBRARY_STARTS
+    non_game = gt_real_missing | CONFIRMED_LIBRARY_STARTS | audit194_gt
     if t248_non_game != non_game:
         missing_in_gt = sorted(hex(a) for a in t248_non_game - non_game)
         extra_in_gt = sorted(hex(a) for a in non_game - t248_non_game)
         errors.append(
             "3-table linkage mismatch between triage_248_audit non-game (245) and "
-            f"global_triage candidates + confirmed library: missing_in_gt={missing_in_gt}, extra_in_gt={extra_in_gt}"
+            f"global_triage candidates + confirmed library + audit194: "
+            f"missing_in_gt={missing_in_gt}, extra_in_gt={extra_in_gt}"
         )
 
     expected_union = non_game | EXPECTED_PROMOTED_GAME_FNS
     if t248_all != expected_union:
         errors.append(
-            "3-table linkage mismatch: triage_248_audit != candidates U libraries U "
+            "3-table linkage mismatch: triage_248_audit != candidates U libraries U audit194 U "
             f"{{0x4581d0,0x4f8770,0x501d50}} (diff={sorted(hex(a) for a in t248_all ^ expected_union)})"
         )
 
@@ -739,7 +827,11 @@ def validate_three_table_linkage(
             f"3-table linkage: global_triage_entries starts absent from global_triage.tsv: {missing_gte}"
         )
 
-    return {"gt_rows": len(rows), "gt_real_missing": len(gt_real_missing)}
+    return {
+        "gt_rows": len(rows),
+        "gt_real_missing": len(gt_real_missing),
+        "audit194_rows": len(audit194_gt),
+    }
 
 
 def validate_cross_platform_helpers(path: Path, errors: List[str], *, root: Path) -> int:
@@ -839,6 +931,7 @@ def validate_ledgers(
         "gte_rows": len(gte_addrs),
         "gt_rows": link_stats["gt_rows"],
         "gt_real_missing": link_stats["gt_real_missing"],
+        "audit194_rows": link_stats["audit194_rows"],
         "cph_rows": cph_rows,
     }
     return errors, summary
@@ -899,7 +992,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         f"Linux SHA-256 {idx.sha256}, {summary['fdes']} FDEs | "
         f"c08={summary['c08_rows']} (prose_locs={summary['c08_prose_locs']}), "
         f"triage_248={summary['t248_rows']}, entries={summary['gte_rows']}, "
-        f"global_triage={summary['gt_rows']} (real_missing={summary['gt_real_missing']}), "
+        f"global_triage={summary['gt_rows']} (real_missing={summary['gt_real_missing']}, "
+        f"audit194={summary['audit194_rows']}), "
         f"cross_platform_helpers={summary['cph_rows']}"
     )
     if errors:

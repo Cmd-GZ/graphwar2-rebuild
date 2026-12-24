@@ -6653,3 +6653,53 @@ PYTHONPATH=re/tools "$P" -m unittest discover -s re/tools -p test_hashmap_order_
 "$P" re/tools/hashmap_order_scene.py --check
 cargo test --offline -p gw2-re --test hashmap_order_truth
 ```
+
+## 226. 194 条启发式候选的六组逐地址实证清底
+
+〔逐位/观测〕本轮对 `re/fixtures/global_triage.tsv` 此前保留的全部 **194 条** Linux `real-missing` 启发式候选（`117 L4-prop + 77 L5-region`，对应历史归档 [triage_248_audit.tsv](../fixtures/triage_248_audit.tsv) 中除 3 个 `L6-entry` 游戏入口与 51 个既有 `L6-*` 库/编译器入口之外的其余 194 行）按 6 个互不重叠的分组逐地址独立取证，并经 Group 7 独立对抗复核后合入 `re/tools/global_triage.py`（`L6-audit194-g1..g6`）。本次集成不修改历史 `triage_248_audit.tsv`、不放宽 `global_triage.py` 启发式规则（`VOL_CAP` / `struct_na` / `GAME_STRONG`）、不改动冻结分母（`13,263` `.text` 起点与 `527` `function_coverage.tsv`）与 `src/*.rs`。
+
+| 分组层 | 条数 | 证据档位 | `cls / sub` 分布 | 台账与可复跑校验器 |
+|---|---|---|---|---|
+| `L6-audit194-g1` | 25 | 25 `逐位` | `na:std-mono / spec-any-type-id`（25） | [audit194_g1_typeid.tsv](../fixtures/audit194_g1_typeid.tsv) · [audit194_g1_typeid.py](../tools/audit194_g1_typeid.py) |
+| `L6-audit194-g2` | 28 | 28 `观测` | `na:other / drop-glue`（26）、`na:std-mono / spec-drop`（2） | [audit194_g2_mgrdrop.tsv](../fixtures/audit194_g2_mgrdrop.tsv) · [audit194_g2_mgrdrop.py](../tools/audit194_g2_mgrdrop.py) |
+| `L6-audit194-g3` | 17 | 17 `观测` | `na:other / dup:ghidra-split`（17） | [audit194_g3_fdesplit.tsv](../fixtures/audit194_g3_fdesplit.tsv) · [audit194_g3_fdesplit.py](../tools/audit194_g3_fdesplit.py) |
+| `L6-audit194-g4` | 33 | 33 `观测` | `na:other / drop-glue`（15）、`na:std-mono / mutex-guard-drop`（12）、`na:std-mono / spec-drop`（2）、`na:other / vtable-shim`（2）、`na:std-mono / spec-rc`（2） | [audit194_g4_dropmutex.tsv](../fixtures/audit194_g4_dropmutex.tsv) · [audit194_g4_dropmutex.py](../tools/audit194_g4_dropmutex.py) |
+| `L6-audit194-g5` | 23 | 23 `观测` | `na:std-mono / spec-hash`（23） | [audit194_g5_hashbrown.tsv](../fixtures/audit194_g5_hashbrown.tsv) · [audit194_g5_hashbrown.py](../tools/audit194_g5_hashbrown.py) |
+| `L6-audit194-g6` | 68 | 68 `观测` | `na:gdext-glue / godot-core`（16）、`na:std-mono / spec-hash`（14）、`na:other / spec:serde-json`（9）、`na:other / third-party`（7）、`na:std-mono / spec-std`（6）、`na:std-mono / spec-fmt`（3）、`na:std-mono / spec-tls`（3）、`na:std-mono / spec-net`（2）、`na:std-mono / spec-from-iter`（2）、`na:other / drop-glue`（2）、`na:other / macro-derive`（2）、`na:std-mono / spec-io`（1）、`na:std-mono / spec-sort`（1） | [audit194_g6_libs.tsv](../fixtures/audit194_g6_libs.tsv) · [audit194_g6_libs.py](../tools/audit194_g6_libs.py) |
+| **合计** | **194** | **25 `逐位` + 169 `观测`** | `na:std-mono = 98`、`na:other = 80`、`na:gdext-glue = 16` | 零重叠、零遗漏，6/6 实跑通过 |
+
+〔观测〕**相对历史归档的关键订正与 Group 7 独立复核结论**（`triage_248_audit.tsv` 保持逐字节只读存档，所有订正记入新台账）：
+
+- **G1（25 条，`逐位`）**：25 个模块 `RefCell<M> as core::any::Any::type_id` 的 14 B stub 均经 Unicorn 实跑输出 16 B `TypeId`，与 `.rodata`、`get_module`/`get_module_wk` `pcmpeqb` 及 5 平台（Linux / Android / macOS x86_64 & arm64 / Windows）逐项对拍。
+- **G2（28 条，`观测`）**：`#046 0x3cd220` 从旧归档的 `drop_in_place<Vec<GraphwarEvent>>` 订正为 `<alloc::vec::into_iter::IntoIter<EventInfo> as Drop>::drop`（`na:std-mono / spec-drop`）；`#224 0x50be00` 从 `drop_in_place<[GraphwarEvent]>` 订正为 `<VecDeque<GraphwarEvent> as Drop>::drop`（`na:std-mono / spec-drop`）；复核补充 `rip_mem_refs` 阳性对照扫描（`0x9bac98 → 0x3c30c1`），并在集成后忽略 `global_triage.tsv` 的 `L6-audit194-*` 行以避免回读循环。
+- **G3（17 条，`观测`）**：经复核统一归类为 `na:other / dup:ghidra-split`（`attributed = fragment`），全部 17 条实测落于 12 个 drop-glue / `Weak::drop` FDE 内部且在阳性对照（`0x9bac98`）通过前提下零外部引用。
+- **G5（23 条，`观测`）**：23 个 `hashbrown::map::HashMap` 单态化入口按元素步长、对齐、SipHash 回调、`reserve_rehash` GOT 槽与闭合调用方集合逐项核验。
+- **G6（68 条，`观测`）**：经独立复核完成 22 处条目修正；将 `#227 0x518a10` 所属模块由旧归档 `graphwar_turn_manager::TimeMode` 订正为 `graphwar_mode_manager::TimeMode`，并确认 `#050 0x3e8a60`（`GraphwarEvent::clone`）与 `#227` 为 `#[derive(...)]` 宏产物（`na:other / macro-derive`），`#051 0x3e90f0` 为内联子串迭代的 `<String as FromIterator<char>>::from_iter::<Take<Skip<Chars>>>`（`na:std-mono / spec-from-iter`）。
+
+〔未知〕**透明披露：G4 中 8 条外层已证但内层泛型 `T`/`Trait` 仍未确定的条目**。以下 8 行在 Linux 2.0.60 中外层标准库/编译器身份已由指令骨架、LSDA 展开点、futex/毒化逻辑及多平台对照确立（`观测`），但因同编译单元 ICF 合并或动态分派类型擦除，**内层类型参数 `T` 或 trait 对象集合无法从无符号 Linux 二进制唯一反推，按诚实边界明确记为〔未知〕**：
+
+| 序号 | Linux 地址 | 现行分类 | 已证外层身份（`观测`） | 未确定内层范围（`未知`） |
+|---|---|---|---|---|
+| `#028` | `0x3c75e0` | `na:std-mono / mutex-guard-drop` | `core::ptr::drop_in_place<MutexGuard<T>>`（按值标量化 `(lock, panicking)`） | 跨 `TeamData`、`PlanePosData` 与 `ShotCalculator` 多锁 CGU ICF 共用，完整 `T` 集合〔未知〕 |
+| `#030` | `0x3c7b90` | `na:std-mono / mutex-guard-drop` | `core::ptr::drop_in_place<PoisonError<MutexGuard<T>>>` | 跨 6 虚表 ICF 共用（`TeamData`/`PlanePosData`/`ShotCalculator` 锁），完整 `T` 集合〔未知〕 |
+| `#077` | `0x45e530` | `na:std-mono / mutex-guard-drop` | `core::ptr::drop_in_place<PoisonError<MutexGuard<T>>>` | 跨 3 虚表 ICF 共用（`ClientConnectionHandler`/`GameServerData` 闭包），完整 `T` 集合〔未知〕 |
+| `#078` | `0x45e580` | `na:std-mono / mutex-guard-drop` | `core::ptr::drop_in_place<MutexGuard<T>>`（按值 `(lock, panicking)`） | 跨 `GameServerData` 闭包、`ServerBrokerHandler` 与 `ClientConnectionHandler` ICF 共用，`T`〔未知〕 |
+| `#082` | `0x45ef10` | `na:std-mono / mutex-guard-drop` | `core::ptr::drop_in_place<PoisonError<MutexGuard<T>>>` | 跨 4 虚表 ICF 共用（`FunctionData`/`LifeData`/`GameServerData` 闭包/`ServerBrokerHandler`），`T`〔未知〕 |
+| `#217` | `0x5010f0` | `na:other / drop-glue` | `core::ptr::drop_in_place<Box<dyn Trait>>`（按值 `(data, vtable)` 胖指针） | 8 处 UI/控制器调用方经虚表擦除，完整 `Trait` 集合〔未知〕 |
+| `#231` | `0x520af0` | `na:std-mono / mutex-guard-drop` | `core::ptr::drop_in_place<MutexGuard<T>>`（按值 `(lock, panicking)`） | 跨 `GraphwarFunctionEvolutionator` 多个管理器锁 ICF 共用，`T`〔未知〕 |
+| `#236` | `0x521340` | `na:std-mono / mutex-guard-drop` | `core::ptr::drop_in_place<PoisonError<MutexGuard<T>>>` | 跨 5 虚表 `GraphwarFunctionEvolutionator` 管理器锁 ICF 共用，`T`〔未知〕 |
+
+〔观测〕合入后 `re/fixtures/global_triage.tsv`（`13,263` 行）全量重算结果为：`implemented = 555`（4.18%）、`real-missing = 0`（0.00%）、`na:std-mono = 1,808`（13.63%）、`na:gdext-glue = 1,461`（11.02%）、`na:other = 6,546`（49.36%）、`unknown = 2,893`（21.81%）。`re/tools/check_evidence_ledgers.py` 已接入六表逐行双向校验，强制满足三表精确划分 `triage_248_audit 非游戏 (245) == real_missing (0) ∪ 既有 L6 库与编译器入口 (51) ∪ L6-audit194-g1..g6 (194)`。复跑下列命令：
+
+```bash
+P=.reference/venv/bin/python
+for s in audit194_g1_typeid audit194_g2_mgrdrop audit194_g3_fdesplit audit194_g4_dropmutex audit194_g5_hashbrown audit194_g6_libs
+do
+    "$P" "re/tools/$s.py" --check
+done
+"$P" re/tools/global_triage.py --control
+"$P" re/tools/global_triage.py --self-check
+"$P" re/tools/check_evidence_ledgers.py --check
+"$P" -m unittest discover -s re/tools -p test_check_evidence_ledgers.py -v
+python3 re/tools/check_status.py
+```
