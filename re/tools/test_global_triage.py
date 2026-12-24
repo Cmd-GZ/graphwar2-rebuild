@@ -1,6 +1,11 @@
 """Run with .reference/venv/bin/python tools/test_global_triage.py."""
 import argparse
+import contextlib
 import copy
+import hashlib
+import io
+import os
+import pickle
 import tempfile
 import unittest
 from pathlib import Path
@@ -560,6 +565,418 @@ class GlobalEntryChecks(unittest.TestCase):
             gt.check_control(self.rows, old, set())
         with self.assertRaisesRegex(ValueError, "差集"):
             gt.check_control(self.rows, self.rows, {a})
+
+
+class CallAttributionAndCacheTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.ctx, cls.starts, cls.data = gt.build_index(verbose=False)
+        cls.starts_set = set(cls.starts)
+        cls.rows = gt.checked_rows(gt.OUT, cls.starts)
+        # Build exact instruction boundaries for the few FDEs exercised in boundary/interior tests.
+        md = gt.Cs(gt.CS_ARCH_X86, gt.CS_MODE_64)
+        cls.valid_sample_insns = set()
+        for addr in (0x37b940, 0x37cb00, 0x37cd20, 0x4eb9d0, 0x5085c0, 0x513ec0,
+                     0x64d4a0, 0x64d580, 0x64e900, 0x7a0a80):
+            lo, hi = cls.ctx.fde_extent(addr)
+            for ins in md.disasm(cls.ctx.read(lo, hi - lo), lo):
+                cls.valid_sample_insns.add(ins.address)
+        for no_fde in (0x64e360, 0x64e367, 0x64e3e0, 0x64e3e7, 0x64e400,
+                       0x94ea98, 0x94eaf8, 0x94eb50, 0x94eb70):
+            cls.valid_sample_insns.add(no_fde)
+
+    def test_0x94eb70_fstat64_wrapper_direct_indirect_and_legacy_traceability(self):
+        row = self.rows[0x94eb70]
+        self.assertEqual(row["callers"], "0")
+        self.assertEqual(row["caller_fns"], "0")
+        self.assertEqual(row["indirect_callers"], "3")
+        self.assertEqual(row["indirect_caller_fns"], "3")
+        self.assertEqual(row["callers_legacy"], "1571")
+        self.assertEqual(row["slots"], "1")
+        self.assertEqual(row["size"], "0x14")
+
+        self.assertEqual(self.data["callers"].get(0x94eb70, []), [])
+        self.assertEqual(self.data["direct_call_sites"].get(0x94eb70, []), [])
+        self.assertEqual(self.data["direct_caller_fns"].get(0x94eb70, []), [])
+        self.assertEqual(
+            self.data["indirect_call_sites"][0x94eb70],
+            [
+                (0x905120, 0x905196, 0x9bf6e8, "call"),
+                (0x907370, 0x9074f9, 0x9bf6e8, "call"),
+                (0x90b0f0, 0x90b24d, 0x9bf6e8, "call"),
+            ],
+        )
+        self.assertEqual(self.data["indirect_caller_fns"][0x94eb70], [0x905120, 0x907370, 0x90b0f0])
+        self.assertEqual(len(self.data["legacy_callers"][0x94eb70]), 1571)
+        self.assertEqual(
+            self.data["legacy_clamped_breakdown"][0x94eb70],
+            {
+                "cross_section:__lcxx_override": 39,
+                "plt": 1526,
+                "unmapped_mid_insn": 6,
+            },
+        )
+
+        # Sibling libc_nonshared stat64 wrapper 0x94eb50 via GOT 0x9bf810
+        row_stat = self.rows[0x94eb50]
+        self.assertEqual((row_stat["callers"], row_stat["caller_fns"], row_stat["callers_legacy"]), ("0", "0", "0"))
+        self.assertEqual((row_stat["indirect_callers"], row_stat["indirect_caller_fns"]), ("3", "3"))
+        self.assertEqual(
+            self.data["indirect_call_sites"][0x94eb50],
+            [
+                (0x9068a0, 0x906972, 0x9bf810, "call"),
+                (0x908920, 0x908a0b, 0x9bf810, "call"),
+                (0x9127a0, 0x91280d, 0x9bf810, "call"),
+            ],
+        )
+
+        # Positive GOT control 0x9bac98 -> 0x3c2530
+        self.assertEqual(self.data["callers"].get(0x3c2530, []), [])
+        self.assertEqual(
+            self.data["indirect_call_sites"][0x3c2530],
+            [
+                (0x3c2bc0, 0x3c30c1, 0x9bac98, "call"),
+                (0x3e2830, 0x3e2d35, 0x9bac98, "call"),
+            ],
+        )
+
+    def test_out_of_range_and_cross_section_targets_not_clamped(self):
+        # .plt targets must never be attributed to 0x94eb70 or any .text funcstart
+        for plt_va in (0x94ecb0, 0x94ecd0, 0x94f010, 0x94f020):
+            owner, kind, sec = gt.resolve_call_target(self.ctx, self.starts_set, plt_va, self.valid_sample_insns)
+            self.assertIsNone(owner, hex(plt_va))
+            self.assertEqual((kind, sec), ("plt", ".plt"))
+
+        # __lcxx_override targets must never be attributed to 0x94eb70
+        for ov_va in (0x94eb90, 0x94ec10, 0x94eca0):
+            owner, kind, sec = gt.resolve_call_target(self.ctx, self.starts_set, ov_va, self.valid_sample_insns)
+            self.assertIsNone(owner, hex(ov_va))
+            self.assertEqual((kind, sec), ("cross_section", "__lcxx_override"))
+
+        # Non-executable section addresses must not be attributed
+        rodata = self.ctx.elf.sec(".rodata")["addr"]
+        owner, kind, sec = gt.resolve_call_target(self.ctx, self.starts_set, rodata, self.valid_sample_insns)
+        self.assertIsNone(owner)
+        self.assertEqual((kind, sec), ("cross_section", ".rodata"))
+
+        # Section gap between .text end (0x94eb84) and __lcxx_override (0x94eb90), non-ALLOC low VAs,
+        # plus bogus unmapped mid-instruction targets
+        for bogus in (0x0, 0x10, 0x80, 0x94eb84, 0x94eb88, 0x248cdc64, 0x3f4710b1,
+                      0xffffffffc0d5a600, 0xfffffffff0ca1b06, 0xfffffffff0cb46c6, 0xfffffffff0cce096):
+            owner, kind, sec = gt.resolve_call_target(self.ctx, self.starts_set, bogus, self.valid_sample_insns)
+            self.assertIsNone(owner, hex(bogus))
+            self.assertEqual((kind, sec), ("unmapped", None))
+
+        # Every key in callers / indirect_call_sites must be a genuine .text start in starts_set
+        for table_name in ("callers", "direct_call_sites", "indirect_call_sites"):
+            for target in self.data[table_name]:
+                self.assertIn(target, self.starts_set, f"{table_name} has non-start {target:#x}")
+                self.assertEqual(gt._sec_of(self.ctx, target), ".text")
+
+    def test_function_gaps_missing_fdes_internal_splits_and_fde_boundaries(self):
+        # 1. Missing FDE starts inside a Ghidra partition must NOT clamp to the preceding start
+        for missing_fde in (0x37cbf0, 0x37ccb0, 0x37cd20, 0x37ce40, 0x45e8d0, 0x45eab0):
+            owner, kind, sec = gt.resolve_call_target(self.ctx, self.starts_set, missing_fde, self.valid_sample_insns)
+            self.assertIsNone(owner, hex(missing_fde))
+            self.assertEqual((kind, sec), ("missing_fde_start", ".text"))
+        self.assertEqual(self.rows[0x37cb00]["callers"], "77")
+        self.assertEqual(self.rows[0x37cb00]["callers_legacy"], "221")
+        self.assertEqual(self.data["legacy_clamped_breakdown"][0x37cb00], {"missing_fde_start": 144})
+
+        # Interior valid instruction of a missing FDE (0x37cd20..0x37cd74) must NOT clamp to 0x37cb00
+        inner_missing = sorted(a for a in self.valid_sample_insns if 0x37cd20 < a < 0x37cd74)[0]
+        self.assertEqual(
+            gt.resolve_call_target(self.ctx, self.starts_set, inner_missing, self.valid_sample_insns),
+            (None, "missing_fde_interior", ".text"),
+        )
+
+        # 2. Function gaps, trimmed trailing int3 padding, no-FDE interior instructions, and
+        #    exclusive FDE end boundary offsets
+        no_fde_ranges = gt._build_no_fde_ranges(self.ctx, self.starts)
+        self.assertIn((0x94eb50, 0x94eb65), no_fde_ranges)  # trailing 11x int3 at 0x94eb65..0x94eb6f trimmed
+        self.assertIn((0x94eb70, 0x94eb84), no_fde_ranges)
+        for gap_va in (
+            0x37cbe5,  # exact exclusive FDE end of 0x37cb00..0x37cbe5
+            0x94eb65,  # int3 padding between trimmed 0x94eb50..0x94eb65 and 0x94eb70
+            0x64fae0,  # embedded .text ASCII banner 0x64fada..0x64fb40
+        ):
+            owner, kind, sec = gt.resolve_call_target(self.ctx, self.starts_set, gap_va, self.valid_sample_insns)
+            self.assertIsNone(owner, hex(gap_va))
+            self.assertEqual((kind, sec), ("text_gap", ".text"))
+            # Also verify without precomputed valid_insns
+            self.assertEqual(gt.resolve_call_target(self.ctx, self.starts_set, gap_va), (None, "text_gap", ".text"))
+
+        # Valid interior instructions of no-FDE functions map to their no-FDE parent; mid-insn bytes rejected
+        for insn_va, want_parent in ((0x94eb54, 0x94eb50), (0x94eb71, 0x94eb70), (0x94eb74, 0x94eb70)):
+            self.assertEqual(
+                gt.resolve_call_target(self.ctx, self.starts_set, insn_va),
+                (want_parent, "no_fde_interior_parent", ".text"),
+            )
+        for mid_no_fde in (0x94eb55, 0x94eb72):
+            self.assertEqual(
+                gt.resolve_call_target(self.ctx, self.starts_set, mid_no_fde),
+                (None, "mid_insn_target", ".text"),
+            )
+
+        # 3. Genuine multi-entry asm entries inside FDEs resolve to themselves (with or without valid_insns)
+        for entry_va in (0x64d4f0, 0x64d5fa, 0x64e921):
+            owner, kind, sec = gt.resolve_call_target(self.ctx, self.starts_set, entry_va, self.valid_sample_insns)
+            self.assertEqual((owner, kind, sec), (entry_va, "fde_interior_entry", ".text"))
+            self.assertEqual(gt.resolve_call_target(self.ctx, self.starts_set, entry_va),
+                             (entry_va, "fde_interior_entry", ".text"))
+            self.assertEqual((self.rows[entry_va]["callers"], self.rows[entry_va]["caller_fns"]), ("1", "1"))
+        # 0x65ea14 is a genuine multi-entry ring asm routine reached via direct tail-call jmp (callers=0)
+        self.assertEqual(
+            gt.resolve_call_target(self.ctx, self.starts_set, 0x65ea14),
+            (0x65ea14, "fde_interior_entry", ".text"),
+        )
+        self.assertEqual((self.rows[0x65ea14]["callers"], self.rows[0x65ea14]["caller_fns"]), ("0", "0"))
+
+        # 4. Mid-instruction Ghidra split (0x508685 = +2 inside 0x508683) and mid-insn FDE byte (0x508684)
+        #    are rejected BOTH with and without valid_insns, and 0x508685's bogus call to 0x513fd2 is eliminated
+        for mid_va in (0x508684, 0x508685):
+            self.assertEqual(
+                gt.resolve_call_target(self.ctx, self.starts_set, mid_va, self.valid_sample_insns),
+                (None, "mid_insn_target", ".text"),
+            )
+            self.assertEqual(
+                gt.resolve_call_target(self.ctx, self.starts_set, mid_va),
+                (None, "mid_insn_target", ".text"),
+            )
+        self.assertEqual(self.rows[0x513fd2]["callers"], "0")
+        self.assertEqual(self.rows[0x513fd2]["callers_legacy"], "1")
+        self.assertEqual(self.data["legacy_clamped_breakdown"][0x513fd2], {"mid_insn_bogus_call": 1})
+
+        # 5. Valid instruction boundary strictly inside an indexed FDE (not in starts) maps to FDE parent,
+        #    even past an intermediate Ghidra split (0x7a0bcd inside 0x7a0a80..0x7a0e92); mid-insn byte rejected
+        parent_insns = sorted(a for a in self.valid_sample_insns if 0x7a0bcd < a < 0x7a0e92)
+        self.assertTrue(parent_insns)
+        self.assertEqual(
+            gt.resolve_call_target(self.ctx, self.starts_set, parent_insns[0], self.valid_sample_insns),
+            (0x7a0a80, "fde_interior_parent", ".text"),
+        )
+        self.assertEqual(
+            gt.resolve_call_target(self.ctx, self.starts_set, 0x7a0bcd, self.valid_sample_insns),
+            (None, "mid_insn_target", ".text"),
+        )
+
+        # 6. False self-calls from swallowed missing FDEs eliminated (both host->swallowed and
+        #    swallowed->host); real self-calls past split recovered
+        self.assertEqual(self.data["funcs"][0x45e5d0]["self_calls"], 0)
+        self.assertEqual(self.data["funcs"][0x5909c0]["self_calls"], 0)
+        self.assertEqual(self.data["funcs"][0x7a0a80]["self_calls"], 2)
+        self.assertEqual(self.rows[0x45e5d0]["layer"], "L-none")
+        self.assertEqual(self.rows[0x7a0a80]["layer"], "L2-struct")
+        self_anomalies = set(self.data["legacy_self_call_anomalies"])
+        for want_anom in (
+            (0x5909c0, 0x590ba8, 0x5909c0, "swallowed_fde_calling_host"),
+            (0x7ef1c0, 0x7ef621, 0x7ef1c0, "swallowed_fde_calling_host"),
+            (0x838730, 0x83909f, 0x838730, "swallowed_fde_calling_host"),
+        ):
+            self.assertIn(want_anom, self_anomalies)
+        # Internal-split self-calls on 0x4ec160 (18 inside splits + 1 sliced = 19 self-calls, 3 real external)
+        self.assertEqual(self.data["funcs"][0x4ec160]["self_calls"], 19)
+        self.assertEqual((self.rows[0x4ec160]["callers"], self.rows[0x4ec160]["caller_fns"]), ("3", "1"))
+        self.assertEqual(self.rows[0x4ec160]["callers_legacy"], "21")
+        self.assertEqual(self.data["legacy_clamped_breakdown"][0x4ec160], {"internal_split_self_call": 18})
+
+        # 7. Real direct call 0x505cf9 -> 0x3863b0 sliced by mid-insn split 0x505cf5 is recovered
+        self.assertEqual(self.rows[0x3863b0]["callers"], "1")
+        self.assertEqual(self.rows[0x3863b0]["callers_legacy"], "0")
+        self.assertIn((0x504a80, 0x505cf9), self.data["direct_call_sites"][0x3863b0])
+
+    def test_direct_vs_indirect_call_statistics_and_site_vs_fn_semantics(self):
+        # Invariant across all 13,263 rows: distinct caller functions <= call sites
+        for pc, row in self.rows.items():
+            d_sites = int(row["callers"])
+            d_fns = int(row["caller_fns"])
+            i_sites = int(row["indirect_callers"])
+            i_fns = int(row["indirect_caller_fns"])
+            self.assertLessEqual(d_fns, d_sites, f"{pc:#x}: direct caller_fns > callers")
+            self.assertLessEqual(i_fns, i_sites, f"{pc:#x}: indirect caller_fns > indirect_callers")
+            self.assertEqual(d_sites, len(self.data["direct_call_sites"].get(pc, ())))
+            self.assertEqual(d_fns, len(self.data["direct_caller_fns"].get(pc, ())))
+            self.assertEqual(i_sites, len(self.data["indirect_call_sites"].get(pc, ())))
+            self.assertEqual(i_fns, len(self.data["indirect_caller_fns"].get(pc, ())))
+
+        # Explicit positive proof that callers counts sites while caller_fns counts distinct functions:
+        # 0x3c2530 calls 0x4eb9d0 6 times directly, so 0x4eb9d0 must have callers > caller_fns.
+        self.assertGreater(int(self.rows[0x4eb9d0]["callers"]), int(self.rows[0x4eb9d0]["caller_fns"]))
+        self.assertGreater(int(self.rows[0x4eb9d0]["caller_fns"]), 0)
+
+        # Indirect call-sites vs distinct caller functions (__rust_dealloc 0x528070 via GOT)
+        self.assertGreater(int(self.rows[0x528070]["indirect_callers"]),
+                           int(self.rows[0x528070]["indirect_caller_fns"]))
+        self.assertGreater(int(self.rows[0x528070]["indirect_caller_fns"]), 100)
+
+        # Global whole-address-space target summary invariants
+        summary = self.data["call_target_summary"]
+        self.assertEqual(
+            summary["direct"],
+            {
+                "cross_section": 39,
+                "exact_fde_start": 32630,
+                "exact_no_fde_start": 27,
+                "fde_interior_entry": 3,
+                "missing_fde_start": 1722,
+                "plt": 1528,
+            },
+        )
+        self.assertEqual(
+            summary["indirect"],
+            {
+                "exact_fde_start": 57512,
+                "exact_no_fde_start": 6,
+                "missing_fde_start": 160,
+            },
+        )
+        self.assertEqual(summary["direct_self_calls"], 276)
+        self.assertEqual(summary["indirect_self_calls"], 33)
+        self.assertEqual(summary["legacy_bogus_mid_insn_calls"], 8)
+        # 40 real .text calls sliced by mid-insn Ghidra splits + 10 real calls inside __lcxx_override FDEs
+        self.assertEqual(summary["legacy_missed_real_calls"], 50)
+        # 23 host/swallowed -> missing_fde + 2 swallowed FDE self-calls + 8 swallowed FDE -> host = 33
+        self.assertEqual(summary["legacy_self_call_anomalies"], 33)
+        self.assertEqual(
+            summary["legacy_self_call_anomaly_kinds"],
+            {
+                "missing_fde_start": 23,
+                "swallowed_fde_calling_host": 8,
+                "swallowed_fde_self_call": 2,
+            },
+        )
+        # 1 (0x94eb70 tail clamp) + 458 (missing_fde_start) + 2 (mid_insn_bogus_call) + 3 (internal_split_self_call) = 464
+        self.assertEqual(summary["legacy_misattributed_owners"], 464)
+        # 1571 (0x94eb70) + 1695 (missing_fde_start) + 2 (mid_insn_bogus_call) + 21 (internal_split_self_call) = 3289
+        self.assertEqual(summary["legacy_misattributed_total"], 3289)
+        self.assertEqual(
+            summary["legacy_wrong_caller_sites"],
+            {
+                "internal_split_caller": 1238,
+                "swallowed_fde_caller": 1301,
+            },
+        )
+        self.assertEqual(
+            summary["legacy_recovered_external_sites"],
+            {
+                "cross_section_caller:__lcxx_override": 8,
+                "sliced_by_mid_insn_split": 37,
+                "swallowed_fde_calling_host": 8,
+            },
+        )
+
+        # Exact whole-binary call-site conservation laws
+        direct_ext_total = sum(len(v) for v in self.data["direct_call_sites"].values())
+        legacy_ext_total = sum(len(v) for v in self.data["legacy_callers"].values())
+        indirect_ext_total = sum(len(v) for v in self.data["indirect_call_sites"].values())
+        self.assertEqual(
+            direct_ext_total - legacy_ext_total,
+            sum(summary["legacy_recovered_external_sites"].values()) - summary["legacy_misattributed_total"],
+        )
+        self.assertEqual(
+            sum(summary["direct"].values()),
+            direct_ext_total
+            + summary["direct_self_calls"]
+            + summary["direct"]["missing_fde_start"]
+            + summary["direct"]["plt"]
+            + summary["direct"]["cross_section"],
+        )
+        self.assertEqual(
+            sum(summary["indirect"].values()),
+            indirect_ext_total
+            + summary["indirect_self_calls"]
+            + summary["indirect"]["missing_fde_start"],
+        )
+
+    def test_cmd_dump_and_legacy_12col_write_diff_compatibility(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            gt.cmd_dump(["0x94eb70", "0x94eb74", "0x94eb72", "0x94eb65", "0x508684", "0x94ecb0"])
+        out = buf.getvalue()
+        self.assertIn("direct_callers=0(fns=0) indirect_callers=3(fns=3) legacy=1571", out)
+        self.assertIn("0x94eb74 不是 funcstart，归属 0x94eb70（no_fde_interior_parent）", out)
+        self.assertIn("0x94eb72 不属于任何 Ghidra 起点（kind=mid_insn_target, sec=.text）", out)
+        self.assertIn("0x94eb65 不属于任何 Ghidra 起点（kind=text_gap, sec=.text）", out)
+        self.assertIn("0x508684 不属于任何 Ghidra 起点（kind=mid_insn_target, sec=.text）", out)
+        self.assertIn("0x94ecb0 不属于任何 Ghidra 起点（kind=plt, sec=.plt）", out)
+
+        # Synthetic pre-A3 12-column snapshot differing only on 0x94eb70 (callers=1571, size=0x10)
+        with tempfile.TemporaryDirectory() as tmp:
+            legacy_tsv = Path(tmp) / "old_12col.tsv"
+            diff_tsv = Path(tmp) / "refresh_diff.tsv"
+            with open(legacy_tsv, "w", encoding="utf-8") as fh:
+                fh.write("# synthetic pre-A3 12-col snapshot\n")
+                fh.write("\t".join(gt.LEGACY_GLOBAL_COLS) + "\n")
+                for a in self.starts:
+                    r = dict(self.rows[a])
+                    if a == 0x94eb70:
+                        r["callers"] = "1571"
+                        r["size"] = "0x10"
+                    fh.write("\t".join(r[c] for c in gt.LEGACY_GLOBAL_COLS) + "\n")
+            # Default checked_rows must stay strict on 16-col GLOBAL_COLS
+            with self.assertRaisesRegex(ValueError, "表头不符"):
+                gt.checked_rows(str(legacy_tsv), self.starts)
+            loaded = gt.checked_rows(str(legacy_tsv), self.starts, allow_legacy=True)
+            self.assertEqual(loaded[0x94eb70]["callers"], "1571")
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = gt.cmd_write_diff(str(legacy_tsv), str(diff_tsv))
+            self.assertEqual(rc, 0)
+            diff_lines = [l for l in diff_tsv.read_text(encoding="utf-8").splitlines()
+                          if l.strip() and not l.startswith("#")]
+            self.assertEqual(len(diff_lines), 2)  # header + exactly 1 changed row (0x94eb70)
+            self.assertIn("\t0x94eb70\t", diff_lines[1])
+
+    def test_cold_vs_hot_cache_parity_and_version_invalidation(self):
+        self.assertEqual(self.data.get("cache_version"), gt.INDEX_CACHE_VERSION)
+        self.assertGreaterEqual(gt.INDEX_CACHE_VERSION, 3)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            cache_file = tmp_dir / "text_index.pkl"
+
+            # 1. Poison cache with legacy unversioned v1 key format (must be ignored, never reused!)
+            legacy_key = "%s:%d:%d:%s" % (
+                os.path.abspath(self.ctx.so),
+                os.path.getsize(self.ctx.so),
+                os.stat(self.ctx.so).st_mtime_ns,
+                hashlib.sha256(b",".join(b"%x" % s for s in self.starts)).hexdigest()[:16],
+            )
+            poisoned = dict(funcs={}, callers={0x94eb70: [0] * 1571}, targets={})
+            with open(cache_file, "wb") as fh:
+                pickle.dump((legacy_key, poisoned), fh)
+
+            # Cold run against stale v1 cache must invalidate, rebuild current version, and produce exact TSV
+            cold_tsv = tmp_dir / "cold.tsv"
+            _, _, cold_data, cold_rows = gt.build_all(verbose=False, cache_path=str(cache_file))
+            gt.write_tsv(cold_rows, str(cold_tsv))
+            self.assertEqual(cold_data["cache_version"], gt.INDEX_CACHE_VERSION)
+            self.assertEqual(cold_data["callers"].get(0x94eb70, []), [])
+            with open(cache_file, "rb") as fh:
+                saved_key, saved_data = pickle.load(fh)
+            self.assertTrue(saved_key.startswith(f"v{gt.INDEX_CACHE_VERSION}:"))
+            self.assertEqual(saved_data["cache_version"], gt.INDEX_CACHE_VERSION)
+
+            # 2. Hot run reusing current cache must NOT rebuild code units and must match cold byte-for-byte
+            hot_tsv = tmp_dir / "hot.tsv"
+            with mock.patch.object(gt, "_build_code_units", side_effect=AssertionError("expected hot cache hit")):
+                _, _, hot_data, hot_rows = gt.build_all(verbose=False, cache_path=str(cache_file))
+            gt.write_tsv(hot_rows, str(hot_tsv))
+            self.assertEqual(hot_data["cache_version"], gt.INDEX_CACHE_VERSION)
+            self.assertEqual(cold_tsv.read_bytes(), hot_tsv.read_bytes())
+            self.assertEqual(cold_tsv.read_bytes(), Path(gt.OUT).read_bytes())
+
+            # 3. Cache with prior version key (v2) OR current key string with wrong inner cache_version
+            #    must both be rejected and trigger a full rebuild
+            prev_ver = gt.INDEX_CACHE_VERSION - 1
+            for stale_key, stale_val in (
+                (f"v{prev_ver}:{legacy_key}", dict(saved_data, cache_version=prev_ver)),
+                (saved_key, dict(saved_data, cache_version=prev_ver)),
+            ):
+                with open(cache_file, "wb") as fh:
+                    pickle.dump((stale_key, stale_val), fh)
+                with mock.patch.object(gt, "_build_code_units", side_effect=RuntimeError("rebuild_triggered")):
+                    with self.assertRaisesRegex(RuntimeError, "rebuild_triggered"):
+                        gt.build_index(verbose=False, cache_path=str(cache_file))
 
 
 if __name__ == "__main__":
